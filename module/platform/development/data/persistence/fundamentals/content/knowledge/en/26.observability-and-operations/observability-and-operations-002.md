@@ -1,78 +1,78 @@
-# Quan sát kết nối đang dùng, thời gian chờ và độ dài hàng đợi
+# Observing Active Connections, Wait Times, and Queue Length
 
-> **Chương:** Quan sát và vận hành  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu lưu trữ dữ liệu bền vững trong Java, từ mô hình, lược đồ, truy vấn, chỉ mục, giao dịch, cô lập và kiểm soát đồng thời đến xử lý lỗi kết nối, bảo mật, sao lưu và tối ưu hiệu năng.
+> **Chapter:** Observability and Operations  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding durable data persistence in Java, from data modeling, schemas, queries, indexes, transactions, isolation, and concurrency control to connection error handling, security, backups, and performance tuning.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt số connection **đang được mượn**, **nhàn rỗi**, **chờ được cấp** trong pool và số PostgreSQL backend đang chạy hoặc chờ một tài nguyên.
-2. Đọc metric HikariCP `active`, `idle`, `total`, `pending`, thời gian `acquire`, thời gian `usage` và connection timeout; hiểu giới hạn của từng metric.
-3. Sử dụng `pg_stat_activity`, `pg_blocking_pids` và các chỉ số PostgreSQL để phát hiện transaction dài, khóa chờ, session `idle in transaction` và áp lực số kết nối.
-4. Liên hệ độ dài hàng đợi với throughput và latency của ứng dụng Java, biết khi nào **không nên tăng pool** dù các request đang phải chờ.
-5. Thiết kế dashboard, cảnh báo, test tải và runbook để phân biệt pool exhaustion, lock contention, truy vấn chậm và giữ connection quá lâu.
+1. Distinguish between connections **currently borrowed**, **idle**, and **waiting to be allocated** in the pool versus PostgreSQL backends actively running or waiting on a resource.
+2. Read HikariCP metrics `active`, `idle`, `total`, `pending`, `acquire` time, `usage` time, and connection timeouts; and understand the limitations of each metric.
+3. Use `pg_stat_activity`, `pg_blocking_pids`, and PostgreSQL statistics to detect long-running transactions, lock waits, `idle in transaction` sessions, and connection count pressure.
+4. Relate queue length to Java application throughput and latency, and recognize when **not to increase pool size** even though requests are waiting.
+5. Design dashboards, alerts, load tests, and runbooks to distinguish pool exhaustion, lock contention, slow queries, and overly long connection hold times.
 
-## 1. Một sự cố điển hình: đầy pool nhưng CPU database không cao
+## 1. A Classic Incident: Full Pool While Database CPU Stays Low
 
-Ứng dụng đơn hàng Java dùng Spring Boot, HikariCP và PostgreSQL. Sau khi phát hành chức năng mới:
+A Java order application uses Spring Boot, HikariCP, and PostgreSQL. After releasing a new feature:
 
-- `POST /orders` tăng p95 từ khoảng 100 ms lên 2 giây.
-- Pool 20 kết nối có `active = 20` trong thời gian dài.
-- `pending` tăng; một số yêu cầu bị lỗi khi mượn kết nối.
-- CPU PostgreSQL chỉ ở mức vừa phải.
+- `POST /orders` p95 jumps from ~100 ms to 2 seconds.
+- The 20-connection pool stays at `active = 20` for an extended period.
+- `pending` rises; some requests fail while borrowing a connection.
+- PostgreSQL CPU remains only moderate.
 
-Chỉ nhìn CPU, người vận hành có thể tăng pool từ 20 lên 100. Nhưng nguyên nhân có thể là **các transaction cùng đợi một khóa hàng**, một phương thức `@Transactional` giữ connection khi gọi HTTP bên ngoài, hoặc `ResultSet`/stream không được đóng. Tăng pool khi ấy có thể làm thêm nhiều transaction cùng chờ tài nguyên, khiến tình hình tệ hơn.
+Looking solely at CPU, an operator might increase the pool from 20 to 100. Yet the root cause could be **transactions contending on the same row lock**, a `@Transactional` method holding a connection across an external HTTP call, or an unclosed `ResultSet`/stream. Enlarging the pool in those cases lets even more transactions pile up waiting on the same resource, making the incident worse.
 
-Ba câu hỏi đầu tiên:
+The first three diagnostic questions:
 
-1. **Ai đang chờ?** HTTP request, worker thread, thread mượn connection hay backend PostgreSQL?
-2. **Chờ điều gì?** Connection trong pool, row/table lock, I/O, query, network hay service bên ngoài?
-3. **Ai đang giữ tài nguyên?** Transaction dài, SQL tốn thời gian, client không trả connection hoặc cấu hình pool và tải không tương xứng?
+1. **Who is waiting?** HTTP requests, worker threads, threads borrowing connections, or PostgreSQL backends?
+2. **What are they waiting for?** Pool connections, row/table locks, I/O, queries, network, or an external service?
+3. **Who is holding the resource?** Long-running transactions, expensive SQL, clients failing to return connections, or a mismatch between pool sizing and load?
 
-Số connection cao là một **tín hiệu điều tra**, không tự nó chứng minh thiếu CPU hay RAM.
+High connection counts are an **investigation signal**, not proof by themselves of insufficient CPU or RAM.
 
-## 2. Ba hàng đợi có ý nghĩa khác nhau
+## 2. Three Queues with Different Meanings
 
 ```mermaid
 flowchart LR
-    A["HTTP request / background job"] --> B["Hàng đợi server / executor"]
-    B --> C["Mượn JDBC connection"]
-    C -->|"Có slot"| D["Connection đã được mượn"]
-    C -->|"Hết slot"| E["Hikari pending"]
+    A["HTTP request / background job"] --> B["Server / executor queue"]
+    B --> C["Borrow JDBC connection"]
+    C -->|"Slot available"| D["Connection borrowed"]
+    C -->|"No slot"| E["Hikari pending"]
     E --> D
     D --> F["PostgreSQL backend"]
-    F -->|"Thực thi"| G["CPU / buffer / I/O"]
-    F -->|"Đang chờ"| H["Lock / I/O / wait event"]
+    F -->|"Executing"| G["CPU / buffer / I/O"]
+    F -->|"Waiting"| H["Lock / I/O / wait event"]
 ```
 
-| Tầng | Số liệu chờ | Điều cần nhớ |
+| Layer | Queue / wait metrics | Key takeaway |
 | --- | --- | --- |
-| HTTP server/executor/message consumer | Request đang chờ được worker xử lý; executor queue | Request có thể **chưa chạm database**. |
-| HikariCP connection pool | `pending`, thời gian mượn connection, timeout | Thread chưa mượn được connection; không có nghĩa đang chờ row lock. |
-| PostgreSQL | `state`, `wait_event_type`, `pg_blocking_pids`, số backend | Backend đã có session, có thể thực thi SQL hoặc bị chặn. |
+| HTTP server / executor / message consumer | Requests waiting for a worker; executor queue | Requests may **not have touched the database yet**. |
+| HikariCP connection pool | `pending`, connection acquire time, timeouts | Threads have not obtained a connection yet; does not mean they are waiting on row locks. |
+| PostgreSQL | `state`, `wait_event_type`, `pg_blocking_pids`, backend count | Backend already has a session, and may be executing SQL or blocked. |
 
-**Ví dụ:** một thread đang chờ trong `Hikari pending` chưa có connection được cấp. Nó thường không xuất hiện như một backend `active` đang thực hiện query. Ngược lại, một PostgreSQL backend `state = 'active'` và `wait_event_type = 'Lock'` đã có connection, nhưng SQL bị khóa chặn.
+**Example:** A thread waiting in `Hikari pending` does not have an allocated connection yet. It generally will not show up as an `active` backend executing a query. Conversely, a PostgreSQL backend with `state = 'active'` and `wait_event_type = 'Lock'` already holds a connection, but its SQL is blocked by a lock.
 
-Không có một metric duy nhất mang tên “độ dài hàng đợi DB” bao quát ba tầng. Khi báo cáo, cần chỉ rõ **queue ở tầng nào và đơn vị đếm là gì**.
+There is no single metric named "DB queue length" spanning all three layers. When reporting, always specify **which layer's queue and what unit is being counted**.
 
-## 3. Connection pool: active, idle, total, pending
+## 3. Connection Pool: Active, Idle, Total, Pending
 
-HikariCP quản lý các kết nối JDBC để ứng dụng không phải mở TCP/TLS/authentication connection cho mỗi request. Một pool có thể có các trạng thái sau:
+HikariCP manages JDBC connections so the application avoids opening TCP/TLS/authentication connections on every request. A pool tracks the following states:
 
-| Metric | Ý nghĩa | Điều không nên suy ra |
+| Metric | Meaning | What not to infer |
 | --- | --- | --- |
-| `active` | Connection đang **được mượn** bởi code ứng dụng | Không đồng nghĩa tất cả đang chạy SQL hay tiêu thụ CPU. |
-| `idle` | Connection đang ở pool, có thể được mượn | Không có nghĩa mọi lần mượn tiếp theo sẽ nhanh nếu connection cần kiểm tra/tái tạo. |
-| `total` | Tổng connection pool đang giữ, thường bằng `active + idle` | Không phải tổng connection từ tất cả pod/service. |
-| `max` | Trần cấu hình số connection trong pool | Không phải mục tiêu phải duy trì `active = max`. |
-| `pending` | Thread đang đợi lấy connection từ pool | Không phải số backend PostgreSQL đang đợi khóa. |
-| `acquire time` | Thời gian từ khi mượn đến khi được cấp connection | Không phải thời gian thực thi câu SQL. |
-| `usage time` | Khoảng thời gian một connection được mượn rồi trả lại | Có thể gồm thời gian code Java làm việc không liên quan SQL. |
-| `creation time` | Thời gian tạo connection mới | Tăng có thể do mạng, DB, TLS, authentication, admission. |
-| `timeout count` | Lần chờ mượn connection vượt hạn | Không chứng minh transaction DB đã rollback. |
+| `active` | Connections currently **borrowed** by application code | Does not mean all are running SQL or consuming CPU. |
+| `idle` | Connections sitting in the pool available to borrow | Does not guarantee every subsequent borrow is instant if validation/recreation is needed. |
+| `total` | Total connections currently held by the pool, usually `active + idle` | Not the total connections across all pods or services. |
+| `max` | Configured ceiling for connections in this pool | Not a target you should strive to saturate at `active = max`. |
+| `pending` | Threads waiting to borrow a connection from the pool | Not the number of PostgreSQL backends waiting on locks. |
+| `acquire time` | Time from requesting to receiving a connection | Not SQL statement execution time. |
+| `usage time` | Duration a connection is borrowed before being returned | May include Java work unrelated to SQL. |
+| `creation time` | Time to establish a new connection | Increases can stem from network, DB, TLS, authentication, or admission delays. |
+| `timeout count` | Connection borrow attempts that exceeded the timeout | Does not prove a DB transaction rolled back. |
 
-Ở một snapshot tương đối ổn định:
+In a relatively steady snapshot:
 
 ```text
 total ≈ active + idle
@@ -80,31 +80,31 @@ total <= maximumPoolSize
 pending >= 0
 ```
 
-Các gauge được thu không đồng thời hoặc khi pool đang tái tạo connection có thể lệch nhau ít nhiều. Pool có thể còn dưới `max` nhưng `pending > 0` do tạo connection mới chậm; vì vậy không kết luận mọi waiting đều do cấu hình `max` quá thấp.
+Gauges sampled asynchronously or while the pool is recreating connections may differ slightly. A pool can still be below `max` while `pending > 0` if creating new connections is slow; therefore do not assume every wait is caused by `max` being too low.
 
-### 3.1. Chờ mượn và giữ lâu là hai nguyên nhân khác nhau
+### 3.1. Waiting to Borrow vs. Holding Too Long Are Different Causes
 
 ```text
 Request A:
-  Chờ Hikari cấp connection: 180 ms
-  Query PostgreSQL:          12 ms
-  Trả connection
-  Serialize JSON:             8 ms
+  Wait for Hikari connection: 180 ms
+  PostgreSQL query:            12 ms
+  Return connection
+  Serialize JSON:               8 ms
 
 Request B:
-  Chờ Hikari cấp connection:   2 ms
-  Query PostgreSQL:          20 ms
-  Gọi HTTP bên ngoài khi vẫn giữ connection: 900 ms
-  Trả connection
+  Wait for Hikari connection:   2 ms
+  PostgreSQL query:            20 ms
+  External HTTP call while holding connection: 900 ms
+  Return connection
 ```
 
-Request A có **acquire time** lớn vì các connection khác bận. Request B có **usage time** rất lớn vì giữ connection qua một hoạt động HTTP. Chỉnh index để query B từ 20 ms xuống 10 ms không xử lý được 900 ms còn lại.
+Request A has a high **acquire time** because other connections are busy. Request B has a very large **usage time** because it holds the connection across an HTTP call. Adding an index to cut Query B from 20 ms to 10 ms will not fix the remaining 900 ms.
 
-Với Spring `@Transactional`, connection có thể được mượn ở thời điểm truy cập DB đầu tiên và giữ đến lúc transaction kết thúc. Thời điểm thực tế phụ thuộc transaction manager, JDBC/ORM và datasource; phải quan sát bằng trace, không đồng nhất usage duration với toàn bộ thời gian method.
+With Spring `@Transactional`, a connection may be borrowed upon first DB access and held until the transaction finishes. Exact timing depends on the transaction manager, JDBC/ORM, and datasource; observe it via traces rather than equating usage duration with full method execution time.
 
-## 4. Spring Boot, HikariCP và Micrometer
+## 4. Spring Boot, HikariCP, and Micrometer
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```yaml
 spring:
@@ -117,7 +117,7 @@ spring:
       maximum-pool-size: 20
       minimum-idle: 5
       connection-timeout: 3000
-      # Chỉ bật ngắn hạn để điều tra:
+      # Enable only temporarily for investigation:
       # leak-detection-threshold: 20000
 
 management:
@@ -130,9 +130,9 @@ management:
       service: orders-api
 ```
 
-Ví dụ giả định dự án có Spring Boot Actuator, Micrometer, registry Prometheus thích hợp và một datasource Hikari do Spring quản lý. Các số `20`, `5`, `3000 ms` chỉ để minh họa; không phải khuyến nghị chung cho production. Cấp DB credentials qua secret manager/biến môi trường và hạn chế quyền truy cập endpoint metrics.
+This example assumes the project includes Spring Boot Actuator, Micrometer, a suitable Prometheus registry, and a Spring-managed Hikari datasource. Values `20`, `5`, and `3000 ms` are illustrative only, not universal production defaults. Supply DB credentials via a secret manager or environment variables and restrict access to metrics endpoints.
 
-Những tên meter thường gặp ở HikariCP/Micrometer:
+Common HikariCP/Micrometer meter names:
 
 ```text
 hikaricp.connections.active
@@ -145,26 +145,26 @@ hikaricp.connections.creation
 hikaricp.connections.timeout
 ```
 
-Ở Prometheus, tên thường được chuyển sang gạch dưới và có hậu tố cho timer/counter, ví dụ `hikaricp_connections_active` hoặc `hikaricp_connections_acquire_seconds_count`. **Cần xem danh sách metric thực sự xuất ra trước khi viết dashboard** vì phiên bản và cấu hình exporter có thể khác.
+In Prometheus, names are typically converted to underscores with timer/counter suffixes, such as `hikaricp_connections_active` or `hikaricp_connections_acquire_seconds_count`. **Inspect the actual exported metrics before building dashboards**, as versions and exporter configurations vary.
 
-Một dashboard pool tối thiểu nên giữ label **pool + instance/pod**. Nếu gộp cả cụm, một pod đầy pool có thể bị che bởi những pod còn rảnh. Ngược lại, không dùng `userId`, email, SQL nguyên văn hoặc request ID làm metric label có cardinality cao và rủi ro lộ dữ liệu.
+At minimum, a pool dashboard should keep **pool + instance/pod** labels. Aggregating across the whole cluster can allow healthy pods to mask one pod with an exhausted pool. Conversely, never use `userId`, email, verbatim SQL, or request ID as metric labels, which cause high cardinality and data exposure risks.
 
-## 5. Prometheus: độ dài hàng đợi, thời gian chờ, tỷ lệ lỗi
+## 5. Prometheus: Queue Length, Wait Time, and Timeout Rate
 
-Ví dụ PromQL dưới đây chỉ dùng khi exporter có đúng tên series/label:
+The following PromQL examples apply only when your exporter emits matching series and label names:
 
 ```promql
-# Active connection và pending thread theo pool.
+# Active connections and pending threads per pool.
 sum by (pool) (hikaricp_connections_active)
 sum by (pool) (hikaricp_connections_pending)
 
-# Tỷ lệ active / max cho nhiều pool; xem thêm theo pod.
+# Active / max ratio across pools; also inspect per pod.
 sum by (pool) (hikaricp_connections_active)
 /
 clamp_min(sum by (pool) (hikaricp_connections_max), 1)
 ```
 
-Ví dụ thời gian **trung bình** mượn connection trong 5 phút:
+Example **average** connection acquire time over 5 minutes:
 
 ```promql
 sum by (pool) (
@@ -179,7 +179,7 @@ clamp_min(
 )
 ```
 
-Đó là **trung bình**, không phải p95. Nếu registry đã cấu hình histogram và exporter thật sự có series `_bucket`, mới có thể tính percentile:
+That is the **mean**, not p95. Only when the registry enables histograms and the exporter emits `_bucket` series can you compute percentiles:
 
 ```promql
 histogram_quantile(
@@ -190,9 +190,9 @@ histogram_quantile(
 )
 ```
 
-Một timer mặc định có thể chỉ có count/sum/max, không có buckets. Không dựng biểu đồ “p95” bằng `sum/count`. Khi cần SLO phân vị, phải bật histogram hoặc SLO buckets một cách có chủ đích và tính chi phí cardinality.
+A default timer may publish only count/sum/max without buckets. Never plot "p95" using `sum/count`. When quantile SLOs are needed, deliberately enable histograms or SLO buckets and account for cardinality cost.
 
-Ví dụ timeout rate nếu exporter có counter `hikaricp_connections_timeout_total`:
+Example timeout rate if the exporter emits `hikaricp_connections_timeout_total`:
 
 ```promql
 sum by (pool) (
@@ -200,11 +200,11 @@ sum by (pool) (
 )
 ```
 
-Counter có thể reset sau restart nên dùng `rate`/`increase` thay vì tự lấy hai giá trị thô không kiểm soát. Đọc **timeout rate cùng request throughput, latency và số lượt mượn** để hiểu tác động; một số timeout tuyệt đối không phải là phần trăm lỗi.
+Counters can reset on restarts, so use `rate`/`increase` rather than raw subtraction across arbitrary samples. Read **timeout rate alongside request throughput, latency, and borrow count** to understand impact; an absolute timeout count is not an error percentage.
 
-## 6. PostgreSQL: tìm backend đang chạy, chờ và mở transaction
+## 6. PostgreSQL: Finding Running, Waiting, and Open-Transaction Backends
 
-`pg_stat_activity` là góc nhìn database về session/backend. Một tài khoản chỉ có thể thấy một phần thông tin của session khác nếu không có quyền phù hợp; vai trò giám sát được cấp `pg_read_all_stats` hoặc quyền tương ứng theo chính sách.
+`pg_stat_activity` provides the database's view of sessions/backends. An account may only see partial details of other sessions without sufficient privileges; monitoring roles are typically granted `pg_read_all_stats` or equivalent per policy.
 
 ```sql
 SELECT
@@ -223,15 +223,15 @@ WHERE datname = current_database()
 ORDER BY transaction_age DESC NULLS LAST, pid;
 ```
 
-**Cách hiểu trạng thái:**
+**Interpreting states:**
 
-- `active`: backend đang thực hiện query; **vẫn có thể chờ** khi `wait_event_type` không null.
-- `idle`: session chờ lệnh mới. Pool giữ connection idle là hành vi bình thường; tuổi session dài không tự chứng minh leak.
-- `idle in transaction`: transaction đã mở nhưng session đang chờ lệnh tiếp. Có thể giữ row lock, snapshot hoặc cản vacuum.
-- `wait_event_type = 'Lock'`: backend chờ một dạng khóa. Các loại `IO`, `Client`, `LWLock`, `Timeout` có ngữ nghĩa khác.
-- `query_start` của session idle có thể chỉ là câu lệnh gần nhất; **không được coi `query_age` của mọi idle session là thời gian query vẫn đang chạy**.
+- `active`: backend is executing a query; it **may still be waiting** whenever `wait_event_type` is non-null.
+- `idle`: session is waiting for a new command. Pools keeping idle connections open is normal; long `connection_age` alone does not prove a leak.
+- `idle in transaction`: a transaction is open, but the session is waiting for the client's next command. It can hold row locks, snapshots, or block vacuum.
+- `wait_event_type = 'Lock'`: backend is waiting on a lock. `IO`, `Client`, `LWLock`, and `Timeout` have different semantics.
+- `query_start` on an idle session typically refers to its last statement; **never treat `query_age` on idle sessions as a currently running query duration**.
 
-Đếm trạng thái và wait event:
+Counting states and wait events:
 
 ```sql
 SELECT state, wait_event_type, COUNT(*) AS sessions
@@ -242,9 +242,9 @@ GROUP BY state, wait_event_type
 ORDER BY sessions DESC;
 ```
 
-Đây là **snapshot nhất thời**, không phải histogram lịch sử. Cần lấy mẫu theo thời gian, tương quan với metrics của application, và không mở transaction giám sát lâu chỉ để đọc statistics.
+This is a **moment-in-time snapshot**, not a historical histogram. Sample periodically, correlate with application metrics, and avoid holding monitoring transactions open while reading statistics.
 
-### 6.1. Tổng connection khác connection ứng dụng
+### 6.1. Total Connections Differ from One Application's Connections
 
 ```sql
 SELECT datname, numbackends, xact_commit, xact_rollback, deadlocks
@@ -254,21 +254,21 @@ WHERE datname = current_database();
 SHOW max_connections;
 ```
 
-`numbackends` là số backend tại thời điểm xem; `xact_commit`, `xact_rollback` và `deadlocks` là counter tích lũy qua thời gian (có thể reset), nên khi đánh giá xu hướng phải tính mức tăng trong một cửa sổ.
+`numbackends` is the backend count at the moment of inspection; `xact_commit`, `xact_rollback`, and `deadlocks` are cumulative counters over time (subject to reset), so evaluate trends by computing deltas over a window.
 
-Không so sánh số Hikari active của **một pod** với `max_connections` rồi kết luận còn thừa. Tổng số connection tiềm năng có thể xấp xỉ:
+Never compare Hikari active connections on **a single pod** against `max_connections` and assume plenty of room remains. Total potential connections approximate:
 
 ```text
-Tổng capacity đã cấu hình từ ứng dụng
-≈ Σ(số instance của nhóm i × maximumPoolSize của nhóm i)
-  + connection của job/migration/admin/ứng dụng khác
+Total configured application capacity
+≈ Σ(instances in group i × maximumPoolSize of group i)
+  + connections from jobs/migrations/admin/other apps
 ```
 
-PostgreSQL còn có những session/slot dành cho quản trị và cơ chế khác; phải dành headroom tương ứng và đo giới hạn tài nguyên thực tế. Tăng pool ở nhiều pod có thể đồng loạt đẩy DB đến ngưỡng không còn nhận connection mới.
+PostgreSQL also reserves sessions/slots for administration and internal mechanisms; leave appropriate headroom and measure real resource limits. Enlarging pools across many pods simultaneously can push the DB past the point where it stops accepting new connections.
 
-## 7. Tìm ai đang chặn ai bằng `pg_blocking_pids`
+## 7. Finding Who Blocks Whom with `pg_blocking_pids`
 
-Một backend có `wait_event_type = 'Lock'` có thể đang chờ transaction khác. Truy vấn chỉ đọc:
+A backend with `wait_event_type = 'Lock'` may be waiting on another transaction. Read-only diagnostic query:
 
 ```sql
 SELECT
@@ -290,75 +290,75 @@ WHERE waiting.datname = current_database()
 ORDER BY waiting_query_age DESC NULLS LAST;
 ```
 
-Kết quả giúp dựng chuỗi **waiter → blocker**. Một blocker có thể `idle in transaction`, đang chạy query khác, hoặc không hiển thị đầy đủ với quyền hiện tại. Không mặc định blocker lâu nhất là một query “bị treo”; phải xem log, transaction ownership và mục đích nghiệp vụ.
+This constructs the **waiter → blocker** chain. A blocker might be `idle in transaction`, running a different query, or partially hidden under current permissions. Never assume the longest-running blocker is a "hung query"; inspect logs, transaction ownership, and business intent.
 
-**Quy trình điều tra:**
+**Investigation workflow:**
 
-1. Tìm các waiter/lock lâu bất thường và xác định blocker.
-2. Liên hệ `application_name`/trace ID với service, job hoặc giao dịch tương ứng.
-3. Kiểm tra thời gian transaction, hành vi ORM/JDBC và ranh giới `@Transactional`.
-4. Xác định vì sao transaction không kết thúc: chờ HTTP, xử lý file, câu SQL đắt, vòng lặp hoặc lỗi cleanup.
-5. Ưu tiên giảm tải và sửa nguyên nhân; chỉ hủy query/session nếu có thẩm quyền, bằng chứng và kế hoạch xử lý rollback/retry.
+1. Find abnormally long waiters/locks and identify blockers.
+2. Correlate `application_name`/trace IDs to the owning service, job, or transaction.
+3. Inspect transaction duration, ORM/JDBC behavior, and `@Transactional` boundaries.
+4. Determine why the transaction has not finished: HTTP wait, file processing, expensive SQL, loops, or cleanup bug.
+5. Prioritize shedding load and fixing the root cause; terminate queries/sessions only with authorization, evidence, and a rollback/retry handling plan.
 
-Đếm backend có wait event `Lock` **không tạo ra hàng đợi FIFO chính xác**. PostgreSQL sử dụng nhiều cơ chế lock/wait; số waiter tại một snapshot chỉ là ước lượng mức tranh chấp tại thời điểm đó.
+Counting backends with wait event `Lock` **does not give an exact FIFO queue**. PostgreSQL uses multiple lock/wait mechanisms; the waiter count in a snapshot is only an estimate of contention at that instant.
 
-## 8. Phân biệt các timeout có cùng triệu chứng “request chậm”
+## 8. Distinguishing Timeouts That Share the "Slow Request" Symptom
 
-| Timeout | Tầng chịu trách nhiệm | Ý nghĩa |
+| Timeout | Responsible layer | Meaning |
 | --- | --- | --- |
-| Hikari `connectionTimeout` | Pool | Thread chờ mượn connection quá lâu; **chưa chắc đã gửi SQL**. |
-| Driver connection/login timeout | Driver/network | Không thiết lập được connection tới PostgreSQL trong thời hạn. |
-| PostgreSQL `lock_timeout` | Database | Statement chờ lấy khóa vượt giới hạn. |
-| PostgreSQL `statement_timeout` | Database | Statement chạy/chờ vượt thời gian quy định. |
-| JDBC query/socket timeout | Driver/statement/socket | Driver hoặc network không hoàn thành hoạt động trong hạn. |
-| `idle_in_transaction_session_timeout` | Database/session | Session mở transaction nhưng idle quá lâu. |
-| HTTP/gateway timeout | Web/edge | Client/gateway hết thời gian chờ response; DB có thể vẫn đang xử lý. |
+| Hikari `connectionTimeout` | Pool | Thread waited too long to borrow a connection; **SQL may not have been sent**. |
+| Driver connection/login timeout | Driver/network | Failed to establish a connection to PostgreSQL within the limit. |
+| PostgreSQL `lock_timeout` | Database | Statement waited longer than allowed to acquire a lock. |
+| PostgreSQL `statement_timeout` | Database | Statement ran/waited longer than the configured limit. |
+| JDBC query/socket timeout | Driver/statement/socket | Driver or network failed to complete the operation within deadline. |
+| `idle_in_transaction_session_timeout` | Database/session | Session held an open transaction idle for too long. |
+| HTTP/gateway timeout | Web/edge | Client/gateway timed out waiting for a response; DB may still be processing. |
 
-Ví dụ `connectionTimeout = 3000 ms` **không có nghĩa mọi query phải xong trong 3 giây**. Nó chỉ giới hạn thời gian chờ lấy connection từ pool. Ngược lại, một câu SQL chạy dưới `statement_timeout` vẫn có thể khiến request HTTP timeout nếu cộng thêm hàng đợi hoặc thời gian khác.
+For example, `connectionTimeout = 3000 ms` **does not mean every query must finish within 3 seconds**. It only bounds the wait to borrow a connection from the pool. Conversely, an SQL query completing under `statement_timeout` can still cause an HTTP timeout when combined with queueing or other work.
 
-Trong các tác vụ ghi, timeout/mất kết nối **quanh `COMMIT`** có thể tạo trạng thái kết quả chưa xác định: DB có thể đã commit dù client không nhận xác nhận. Không lấy metric connection timeout hoặc network error làm bằng chứng rollback. Cần idempotency key, tra cứu kết quả ở nguồn chuẩn và retry có giới hạn theo đúng giao thức nghiệp vụ.
+For write operations, timeouts or disconnects **around `COMMIT`** can create an unknown outcome: the DB may have committed even though the client never received confirmation. Never treat a connection-timeout metric or network error as proof of rollback. Use idempotency keys, authoritative state lookups, and bounded retries aligned with the business protocol.
 
-## 9. Dùng Little's Law để ước lượng, không để đoán pool size
+## 9. Using Little's Law to Estimate, Not Guess Pool Size
 
-Định luật Little cho hệ ở trạng thái ổn định:
+Little's Law for a steady-state system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số đối tượng trung bình trong hệ, `λ` là tốc độ hoàn thành trung bình và `W` là thời gian trung bình đối tượng ở trong hệ.
+Where `L` is the average number of items in the system, `λ` is the average completion rate, and `W` is the average residence time in the system.
 
-Áp dụng vào **lượt mượn connection**, nếu workload tương đối ổn định:
+Applied to **connection borrows**, under relatively steady workload:
 
 ```text
-200 lượt mượn/giây × 0,030 giây giữ connection
-    ≈ 6 connection đang được mượn trung bình.
+200 borrows/s × 0.030 s connection hold time
+    ≈ 6 connections borrowed on average.
 
-200 lượt mượn/giây × 0,250 giây giữ connection
-    ≈ 50 connection đang được mượn trung bình.
+200 borrows/s × 0.250 s connection hold time
+    ≈ 50 connections borrowed on average.
 ```
 
-Với request mượn connection nhiều lần, `λ` phải đếm **lượt mượn/giây** thay vì tự thay bằng request/giây. Đây là số **trung bình**, không tính đầy đủ burst, tail latency, concurrency limit hay nguồn lực DB; không phải công thức chọn `maximumPoolSize` chính xác.
+If a request borrows a connection multiple times, `λ` must count **borrows/s**, not blindly substitute requests/s. This gives an **average**, omitting bursts, tail latency, concurrency limits, and DB capacity; it is not an exact formula for picking `maximumPoolSize`.
 
-Điểm quan trọng: khi thời gian giữ connection tăng từ 30 lên 250 ms, nhu cầu connection đồng thời trung bình tăng hơn tám lần **dù throughput không đổi**. Vì thế rút ngắn transaction, giảm lock wait hoặc loại bỏ công việc HTTP bên trong transaction có thể hiệu quả hơn tăng pool.
+Key takeaway: when connection hold time grows from 30 ms to 250 ms, average concurrent connections needed increase over eightfold **even at constant throughput**. Shortening transactions, reducing lock waits, or moving HTTP work outside transactions is often far more effective than increasing pool size.
 
-### 9.1. Ma trận chẩn đoán
+### 9.1. Diagnostic Matrix
 
-| Quan sát | Giả thuyết nên kiểm tra trước |
+| Observation | First hypothesis to test |
 | --- | --- |
-| Hikari `pending` cao, `active ≈ max`, usage time cao | Connection bị giữ lâu; xem transaction, trace, SQL và wait event. |
-| `pending` cao, PostgreSQL `Lock` wait nhiều | Pool hết connection là **hậu quả** của lock contention. |
-| `pending` cao, `active < max`, creation time cao | Connection establishment/validation chậm, DB không nhận connection, mạng/DNS/TLS. |
-| Pool nhiều idle nhưng API vẫn chậm | Nghẽn ở HTTP executor, business logic, downstream hoặc một câu SQL khác. |
-| DB CPU/I/O cao, SQL duration tăng | Query plan, index, số round-trip, N+1 hoặc concurrency gây bão hòa. |
-| `idle in transaction` tăng kéo dài | Luồng giữ transaction mở hoặc không cleanup đúng. |
-| `total` cao, `pending = 0`, timeout = 0 | Có thể chỉ là pool tái sử dụng connection bình thường. |
+| Hikari `pending` high, `active ≈ max`, `usage` time high | Connections held too long; inspect transactions, traces, SQL, and wait events. |
+| `pending` high, many PostgreSQL `Lock` waits | Pool exhaustion is a **consequence** of lock contention. |
+| `pending` high, `active < max`, `creation` time high | Slow connection setup/validation, DB rejecting connections, network/DNS/TLS issues. |
+| Pool has many `idle` connections, yet API is slow | Bottleneck in HTTP executor, business logic, downstream calls, or another SQL query. |
+| DB CPU/I/O high, SQL duration rising | Query plan, missing indexes, round-trips, N+1, or saturation from concurrency. |
+| `idle in transaction` climbing steadily | Code paths keeping transactions open or failing to clean up properly. |
+| `total` high, `pending = 0`, `timeout = 0` | Likely normal connection reuse by the pool. |
 
-## 10. Đo end-to-end trong Java
+## 10. Measuring End-to-End in Java
 
-Chỉ đo SQL bên trong JDBC không cho biết một request mất bao lâu trong hàng đợi, mapping, transaction commit hoặc service bên ngoài.
+Measuring only SQL inside JDBC misses time spent in queues, mapping, transaction commits, or external services.
 
-Với Micrometer, có thể đặt timer ở **caller khác bean** bao quanh lời gọi service đã được Spring `@Transactional` proxy. Khi lời gọi proxy trả về, commit/rollback thông thường đã được transaction interceptor xử lý:
+With Micrometer, place a timer in a **separate caller bean** wrapping the Spring `@Transactional`-proxied service call. When the proxy call returns, commit/rollback has normally been handled by the transaction interceptor:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -392,137 +392,137 @@ public class OrderUseCaseMetrics {
 }
 ```
 
-`OrderService`, `OrderResult`, `CreateOrderCommand` là những thành phần của ứng dụng minh họa. Timer ở **bên trong thân method `@Transactional`** không nhất thiết bao gồm commit vì transaction interceptor có thể commit **sau khi method body return**.
+`OrderService`, `OrderResult`, and `CreateOrderCommand` are illustrative application types. A timer **inside the `@Transactional` method body** does not necessarily include commit, because the transaction interceptor can commit **after the method body returns**.
 
-Một trace có ích tách được:
+A useful trace isolates:
 
-- Thời gian request chờ ở HTTP/executor.
-- Thời gian mượn Hikari connection.
-- Thời gian SQL trên DB, kể cả chờ lock/I/O.
-- Thời gian Java vẫn giữ connection nhưng không chạy SQL.
-- Thời gian commit/rollback, mapping và downstream.
+- Time spent waiting in HTTP/executor queues.
+- Time spent borrowing a Hikari connection.
+- Time spent executing SQL on the DB, including lock/I/O waits.
+- Time Java holds the connection without running SQL.
+- Time spent on commit/rollback, mapping, and downstream calls.
 
-Không đưa `requestId`/`accountId`/email/câu SQL có dữ liệu nhạy cảm vào metric label. Các thông tin điều tra chi tiết nên nằm trong trace/log được kiểm soát quyền và thời hạn lưu.
+Never put `requestId`, `accountId`, emails, or SQL containing sensitive values into metric labels. Detailed investigative context belongs in traces and logs with controlled access and retention.
 
-## 11. Thiết kế dashboard và cảnh báo theo tác động
+## 11. Designing Impact-Driven Dashboards and Alerts
 
-Một dashboard nên có, theo **pod + pool**:
+A dashboard should include, broken down by **pod + pool**:
 
-1. Request rate, p50/p95/p99 và HTTP error/timeout rate.
+1. Request rate, p50/p95/p99, and HTTP error/timeout rate.
 2. Hikari `active`/`idle`/`total`/`max`/`pending`.
-3. Acquire/usage/creation duration và connection timeout rate.
-4. PostgreSQL session count, `idle in transaction`, active wait events và blocker/waiter.
-5. SQL duration, số SQL/request, transaction age, lock wait, deadlock rate, CPU/I/O.
-6. Deploy marker, số pod, autoscaling, connection limit và trạng thái failover.
+3. Acquire/usage/creation duration and connection timeout rate.
+4. PostgreSQL session count, `idle in transaction`, active wait events, and blockers/waiters.
+5. SQL duration, SQL calls/request, transaction age, lock waits, deadlock rate, CPU/I/O.
+6. Deploy markers, pod count, autoscaling, connection limits, and failover status.
 
-Ví dụ **quy tắc cảnh báo cần hiệu chuẩn theo SLO**:
+Example **alert rules requiring calibration to SLOs**:
 
-| Dấu hiệu kết hợp | Hành động |
+| Combined signals | Action |
 | --- | --- |
-| `pending > 0` kéo dài **và** acquire p95/timeout tăng | Điều tra pool hoặc connection creation ngay. |
-| `active ≈ max` kéo dài **và** usage time tăng | Tìm transaction/SQL đang giữ connection. |
-| Nhiều `idle in transaction` lâu, có lock blockers | Tìm owner và nguyên nhân transaction chưa kết thúc. |
-| PostgreSQL sessions gần giới hạn, nhiều pod tăng pool cùng lúc | Xem ngân sách connection toàn cụm và bảo vệ headroom quản trị. |
-| Latency tăng sau deploy, lock wait/usage duration tăng | So sánh ranh giới transaction và SQL trước/sau deploy. |
+| Sustained `pending > 0` **and** rising acquire p95/timeouts | Investigate pool saturation or connection creation immediately. |
+| Sustained `active ≈ max` **and** rising usage time | Find transactions/SQL holding connections too long. |
+| Long-lived `idle in transaction` sessions with lock blockers | Identify owner and why transactions are not closing. |
+| PostgreSQL sessions near limit while multiple pods scale pools up | Review cluster-wide connection budget and protect admin headroom. |
+| Latency rises post-deploy with higher lock waits/usage duration | Compare transaction boundaries and SQL before vs. after deploy. |
 
-Một điểm spike `pending > 0` trong vài giây chưa đủ xác nhận sự cố. Ngược lại, `pending = 0` không có nghĩa hệ thống nhanh nếu request chưa đến pool hoặc SQL đã được mượn connection đang chờ khóa.
+A brief `pending > 0` spike lasting a few seconds does not confirm an incident. Conversely, `pending = 0` does not mean the system is fast if requests have not reached the pool yet or already borrowed connections are blocked on locks.
 
-## 12. Runbook khi Hikari pending tăng
+## 12. Runbook When Hikari Pending Rises
 
-**Bước 1 — Xác nhận tác động.** Ghi thời điểm, service version, request rate, p95/p99, timeout, pool/pod cụ thể và việc có sự kiện deploy, chạy batch hoặc failover.
+**Step 1 — Confirm impact.** Record timestamps, service version, request rate, p95/p99, timeouts, affected pools/pods, and any concurrent deploy, batch job, or failover.
 
-**Bước 2 — Xem ai giữ connection.** So sánh active/max và usage duration. Nếu usage cao nhưng SQL span ngắn, xem `@Transactional` bao HTTP/network/file processing, JDBC stream chưa đóng, thread treo, JVM GC hoặc vòng lặp quá dài trong transaction. Hikari leak detection chỉ là công cụ chẩn đoán: một transaction hợp lệ chạy lâu cũng có thể tạo cảnh báo, không phải bằng chứng rò rỉ.
+**Step 2 — Check who holds connections.** Compare `active`/`max` and usage duration. If usage is high while SQL spans are short, check for `@Transactional` wrapping HTTP/network/file I/O, unclosed JDBC streams, stuck threads, JVM GC pauses, or long loops inside transactions. Hikari leak detection is only a diagnostic aid: a valid long transaction can also trigger warnings without proving a permanent leak.
 
-**Bước 3 — Quan sát PostgreSQL.** Dùng các truy vấn chỉ đọc trong phần 6–7 để tìm lock waiter và blocker, session `idle in transaction`, query age và wait event. Nếu không có lock, xem I/O, CPU, SQL plan và tốc độ tạo connection.
+**Step 3 — Inspect PostgreSQL.** Run the read-only queries from Sections 6–7 to find lock waiters and blockers, `idle in transaction` sessions, query ages, and wait events. If no locks are blocking, check I/O, CPU, SQL plans, and connection creation times.
 
-**Bước 4 — Giảm tác động.** Có thể giới hạn request/job concurrency, ngăn retry storm và sửa transaction giữ khóa. Không tăng pool tùy tiện khi DB đã quá tải hoặc số backend gần giới hạn. Không hủy session chỉ vì tuổi transaction cao; cần xác định quyền thao tác, nghiệp vụ đang diễn ra và khả năng rollback/reconcile.
+**Step 4 — Mitigate impact.** Throttle request/job concurrency, prevent retry storms, and fix lock-holding transactions. Do not blindly raise pool sizes when the DB is overloaded or near backend limits. Never terminate sessions based solely on transaction age; confirm authorization, business operation in flight, and rollback/reconciliation plans.
 
-**Bước 5 — Kiểm chứng.** Đo lại cùng workload: pending, acquire/usage p95, timeout, DB lock wait, query latency, request throughput và tỷ lệ lỗi. Ghi nguyên nhân gốc, thay đổi code/config và bài test chống hồi quy.
+**Step 5 — Verify recovery.** Re-measure under the same workload: pending, acquire/usage p95, timeouts, DB lock waits, query latency, request throughput, and error rate. Document root cause, code/config changes, and regression tests.
 
 ```mermaid
 flowchart TD
-    A["Pending / acquire latency tăng"] --> B{"Active gần max?"}
-    B -- "Không" --> C["Kiểm tra creation, mạng và DB admission"]
-    B -- "Có" --> D{"Usage time cao?"}
-    D -- "Không" --> E["Xem burst, scheduling và giới hạn concurrency"]
-    D -- "Có" --> F{"DB lock wait lớn?"}
-    F -- "Có" --> G["Tìm blocker và transaction dài"]
-    F -- "Không" --> H["Xem SQL/I/O, HTTP trong transaction, leak, N+1"]
-    C --> I["Sửa nguyên nhân và đo lại"]
+    A["Pending / acquire latency rising"] --> B{"Active near max?"}
+    B -- "No" --> C["Check creation, network, and DB admission"]
+    B -- "Yes" --> D{"Usage time high?"}
+    D -- "No" --> E["Inspect bursts, scheduling, and concurrency limits"]
+    D -- "Yes" --> F{"High DB lock waits?"}
+    F -- "Yes" --> G["Find blockers and long transactions"]
+    F -- "No" --> H["Check SQL/I/O, HTTP in transaction, leaks, N+1"]
+    C --> I["Fix root cause and re-measure"]
     E --> I
     G --> I
     H --> I
 ```
 
-## 13. Kiểm thử tải có thể tái hiện nguyên nhân
+## 13. Load Tests to Reproduce Root Causes
 
-**Thử nghiệm A — pool exhaustion:** dùng pool nhỏ trong môi trường test (`maximumPoolSize = 2`), cho hai worker mượn rồi giữ connection với barrier có timeout. Worker thứ ba chờ. Quan sát `pending`, acquire duration và timeout; sau khi nhả connection, chờ giảm. Thread thứ ba chưa nhất thiết có backend PostgreSQL.
+**Experiment A — Pool exhaustion:** In a test environment, configure a small pool (`maximumPoolSize = 2`), have two workers borrow and hold connections on a bounded barrier. A third worker waits. Observe `pending`, acquire duration, and timeouts; after releasing connections, waits drop. The third thread does not necessarily show up as a PostgreSQL backend.
 
-**Thử nghiệm B — lock contention:** trên DB test, mở session A, `BEGIN` và cập nhật một hàng; giữ transaction A bằng barrier. Session B cố cập nhật cùng hàng. Quan sát `wait_event_type = 'Lock'` và `pg_blocking_pids` từ session thứ ba. Sau đó commit/rollback A, giải phóng B và dọn cả hai transaction. Lúc B chờ khóa, Hikari `pending` vẫn có thể bằng 0 nếu pool còn slot.
+**Experiment B — Lock contention:** On a test DB, open session A, `BEGIN`, and update a row; hold transaction A via a barrier. Session B attempts to update the same row. Observe `wait_event_type = 'Lock'` and `pg_blocking_pids` from a third session. Then commit/roll back A, unblock B, and clean up both transactions. While B waits on the lock, Hikari `pending` may still be 0 if pool slots remain.
 
 ```sql
--- Session A, CHỈ dùng trên PostgreSQL thử nghiệm.
+-- Session A, ONLY for test PostgreSQL.
 BEGIN;
 UPDATE wallet_account SET balance = balance - 1 WHERE id = 1;
--- Giữ transaction bằng barrier của bài test, không commit ngay.
+-- Hold transaction with test barrier; do not commit immediately.
 
--- Session B, connection độc lập.
+-- Session B, independent connection.
 BEGIN;
 UPDATE wallet_account SET balance = balance + 1 WHERE id = 1;
--- Chờ khóa từ A. Dùng session C quan sát pg_stat_activity.
+-- Waits on lock from A. Use session C to inspect pg_stat_activity.
 ```
 
-**Thử nghiệm C — giữ connection ngoài SQL:** service chạy một query ngắn trong transaction rồi chờ một barrier hữu hạn khi transaction còn mở. Usage duration tăng; SQL time có thể ngắn; PostgreSQL có thể hiển thị `idle in transaction`. Chuyển công việc không thuộc DB ra ngoài transaction và đo lại.
+**Experiment C — Holding connection outside SQL:** A service runs a quick query inside a transaction and then waits on a bounded barrier while the transaction stays open. Usage duration rises while SQL time stays short; PostgreSQL may report `idle in transaction`. Move non-DB work outside the transaction and re-measure.
 
-**Thử nghiệm D — tạo connection chậm:** trên môi trường cô lập, mô phỏng mạng/DB accept connection chậm. Quan sát creation duration, số active thấp hơn max, pending có thể dương, và lỗi establishing connection. Không thay đổi giới hạn PostgreSQL hoặc cố ý gây cạn connection ở production.
+**Experiment D — Slow connection creation:** In an isolated environment, simulate slow network or DB connection acceptance. Observe creation duration, active below max, positive pending, and connection-establishment errors. Never alter PostgreSQL limits or deliberately exhaust connections in production.
 
-Để kiểm thử race/concurrency ổn định, dùng latch/barrier với timeout hữu hạn, mỗi worker có transaction/connection riêng, dọn tài nguyên bằng `try-with-resources` hoặc cơ chế Spring phù hợp; không dùng thời gian ngủ ngẫu nhiên rồi suy diễn đã tái hiện đúng lịch trình.
+To test race/concurrency conditions reliably, use latches/barriers with finite timeouts, give each worker its own transaction/connection, and clean up with `try-with-resources` or Spring lifecycle mechanisms; never use arbitrary sleep durations and assume you reproduced exact scheduling.
 
-## 14. Bài thực hành: phân tích sự cố `POST /orders`
+## 14. Practice Lab: Analyzing a `POST /orders` Incident
 
-**Bối cảnh:** một hệ thống có 3 pod Java, mỗi pod dùng Hikari `maximumPoolSize = 20`. Sau deploy, API p95 tăng, cả ba pool đều có `active = 20`, pending cao và một số lần mượn connection timeout. CPU PostgreSQL không tăng tương ứng.
+**Context:** A system runs 3 Java pods, each configured with Hikari `maximumPoolSize = 20`. After a deploy, API p95 spikes, all three pools report `active = 20`, `pending` is high, and several connection borrows time out. PostgreSQL CPU does not increase proportionally.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ ba hàng đợi độc lập: HTTP/executor, Hikari pending và backend PostgreSQL chờ khóa/I/O; liệt kê metric cho từng tầng.
-2. Bật Micrometer/Hikari metrics trong môi trường thử, đối chiếu tên meter thực tế với endpoint exporter.
-3. Tạo biểu đồ active/max, pending, acquire/usage time, timeout rate theo pod và pool; tránh gộp che tình trạng một pod.
-4. Dùng `pg_stat_activity` để đếm active/idle/idle-in-transaction; tìm `Lock` wait và blocker qua `pg_blocking_pids`.
-5. Tái hiện pool exhaustion với pool chỉ có hai connection, xác nhận thứ tự diễn biến pending và timeout.
-6. Tái hiện lock contention trong PostgreSQL; giải thích tại sao một backend active có thể chờ lock mà CPU thấp.
-7. Dùng `L = λW` cho 200 lượt mượn/giây, thời gian giữ 30 ms và 250 ms. Giải thích giới hạn của phép ước lượng.
-8. Đề xuất sửa transaction/query/concurrency trước khi tăng pool; nêu điều kiện cần chứng minh DB có đủ khả năng xử lý nhiều connection hơn.
-9. Sau sửa, đo lại latency p95/p99, timeout, pending, usage, wait events, CPU/I/O và throughput ở cùng mức tải.
-10. Viết runbook với trigger cảnh báo, SQL read-only được dùng để điều tra, người phê duyệt can thiệp session và tiêu chí xác nhận phục hồi.
+1. Diagram the three independent queues: HTTP/executor, Hikari pending, and PostgreSQL backends waiting on locks/I/O; list metrics for each layer.
+2. Enable Micrometer/Hikari metrics in a test environment and verify actual meter names on the exporter endpoint.
+3. Chart active/max, pending, acquire/usage time, and timeout rate per pod and pool; avoid aggregating away a single degraded pod.
+4. Use `pg_stat_activity` to count active/idle/idle-in-transaction sessions; find `Lock` waits and blockers via `pg_blocking_pids`.
+5. Reproduce pool exhaustion with a 2-connection pool and confirm the progression of pending and timeouts.
+6. Reproduce lock contention in PostgreSQL; explain why an active backend can wait on a lock while CPU stays low.
+7. Apply `L = λW` for 200 borrows/s at 30 ms and 250 ms hold times. Explain the limits of this estimate.
+8. Propose transaction/query/concurrency fixes before raising pool size; list conditions needed to prove the DB can handle more connections.
+9. After fixing, re-measure p95/p99 latency, timeouts, pending, usage, wait events, CPU/I/O, and throughput at the same load.
+10. Draft a runbook specifying alert triggers, read-only investigative SQL, approval owners for session intervention, and recovery criteria.
 
-**Bảng kiểm chứng**
+**Verification Table**
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Pool hết connection, query khác vẫn nhanh | `pending` và acquire duration tăng trước khi request mới chạy SQL. |
-| Row lock contention, pool còn slot | Backend chờ `Lock`; pending có thể vẫn bằng 0. |
-| Transaction giữ connection qua HTTP | Usage duration cao hơn SQL duration, có thể có `idle in transaction`. |
-| Hikari connection timeout | Pool timeout tăng; không tự coi DB statement đã timeout. |
-| Tăng pool ở mọi pod | Tổng connection tiềm năng tăng; cần đo lại throughput và DB contention. |
-| Transaction được rút ngắn | Usage time, active trung bình, pending và request latency có thể giảm tại cùng tải. |
+| Pool exhausted while other queries stay fast | `pending` and acquire duration rise before new requests execute SQL. |
+| Row lock contention with free pool slots | Backends wait on `Lock`; pending may stay at 0. |
+| Transaction holds connection across HTTP call | Usage duration exceeds SQL duration; `idle in transaction` may appear. |
+| Hikari connection timeout | Pool timeouts rise; do not assume DB statement timed out. |
+| Raising pool size across all pods | Potential total connections rise; must re-measure throughput and DB contention. |
+| Shortened transactions | Usage time, average active, pending, and request latency drop under the same load. |
 
-**Câu hỏi tự đánh giá**
+**Self-Assessment Questions**
 
-1. Vì sao một thread Hikari `pending` có thể chưa xuất hiện dưới dạng active backend trong PostgreSQL?
-2. `active` của Hikari khác `active` trong `pg_stat_activity` như thế nào?
-3. `idle` khác `idle in transaction` ở điểm nào có ý nghĩa với khóa và vacuum?
-4. Phân biệt `acquire duration` và `usage duration` bằng hai ví dụ thực tế.
-5. Vì sao `sum/count` của acquire timer là mean chứ không phải p95?
-6. Cần cấu hình/metric nào để tính p95 bằng `histogram_quantile`?
-7. 200 lượt mượn mỗi giây, giữ trung bình 250 ms gợi ý khoảng bao nhiêu connection đang mượn?
-8. Vì sao tăng pool có thể làm tình trạng lock contention nghiêm trọng hơn?
-9. `connectionTimeout` của Hikari và PostgreSQL `statement_timeout` khác nhau ra sao?
-10. Nếu mất kết nối lúc commit, có thể dựa vào timeout metric để tuyên bố rollback không?
-11. Tại sao tổng connection của ba pod không phải toàn bộ connection trong PostgreSQL?
-12. Cần xác minh điều gì trước khi chủ động hủy một backend có transaction lâu?
+1. Why might a `pending` Hikari thread not appear as an active backend in PostgreSQL?
+2. How does Hikari `active` differ from `active` in `pg_stat_activity`?
+3. How does `idle` differ from `idle in transaction` regarding locks and vacuum?
+4. Distinguish `acquire duration` and `usage duration` with two practical examples.
+5. Why is `sum/count` on the acquire timer the mean rather than p95?
+6. What configuration/metrics are required to compute p95 with `histogram_quantile`?
+7. At 200 borrows/s and 250 ms average hold time, roughly how many connections are borrowed concurrently?
+8. Why can enlarging the pool make lock contention worse?
+9. How do Hikari `connectionTimeout` and PostgreSQL `statement_timeout` differ?
+10. If a connection drops during commit, can you rely on a timeout metric to claim it rolled back?
+11. Why is the sum of three pods' pools not the total connection count in PostgreSQL?
+12. What must be verified before manually terminating a backend with a long-running transaction?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Quan sát connection là quan sát cả lúc chờ mượn, lúc đang giữ và lúc trả lại.** Hikari `active/idle/pending` và thời gian acquire/usage phản ánh trạng thái pool; PostgreSQL `pg_stat_activity` và `pg_blocking_pids` cho biết session đang chạy, chờ khóa hoặc giữ transaction lâu. Hàng đợi ứng dụng, hàng đợi pool và chờ tài nguyên trong database **không phải một loại hàng đợi**.
+**Observing connections means watching borrowing, holding, and returning.** Hikari `active/idle/pending` and acquire/usage durations reflect pool health; PostgreSQL `pg_stat_activity` and `pg_blocking_pids` show sessions executing, waiting on locks, or holding open transactions. Application queues, pool queues, and database resource waits **are not the same queue**.
 
-Trong ứng dụng Java, hãy liên kết metric với trace SQL, transaction boundary, số liệu khóa/I/O và SLO. **Sửa nguyên nhân giữ connection lâu hoặc làm database chờ trước khi tăng pool hay tài nguyên.** Kiểm thử dưới tải đại diện, giới hạn timeout/retry theo ngữ nghĩa nghiệp vụ và chỉ can thiệp session với quy trình an toàn, tránh biến một sự cố hiệu năng thành sự cố nhất quán dữ liệu.
+In Java applications, correlate metrics with SQL traces, transaction boundaries, lock/I/O stats, and SLOs. **Fix whatever is keeping connections held or causing database waits before enlarging pools or hardware.** Test under representative load, align timeouts and retries with business semantics, and intervene on sessions only under safe procedures so a performance incident never turns into a data-consistency failure.

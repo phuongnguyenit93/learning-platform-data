@@ -1,34 +1,34 @@
-# Phân biệt tên host trong inventory với địa chỉ máy đích
+# Distinguishing Inventory Host Names from Target Machine Addresses
 
-Trong Ansible, **tên host trong inventory** là định danh mà Ansible dùng để chọn máy và tra cứu biến; **địa chỉ máy đích** là hostname hoặc IP mà plugin kết nối dùng để tìm tới hệ thống cần quản lý. Hai giá trị này **có thể giống hoặc khác nhau**. Phân biệt rõ chúng giúp bạn viết playbook ổn định khi IP thay đổi, tổ chức nhiều nhóm máy, dùng biến Jinja2 đúng cách và xử lý lỗi SSH chính xác.
+In Ansible, the **inventory host name** is the identifier Ansible uses to select machines and look up variables; the **target machine address** is the hostname or IP that the connection plugin uses to reach the managed system. These two values **can be identical or different**. Clearly distinguishing them helps you write playbooks that remain stable when IPs change, organize multiple machine groups, use Jinja2 variables properly, and troubleshoot SSH errors accurately.
 
-Bài học thuộc phần **Kết nối** của module tự động hóa cấu hình hạ tầng bằng Ansible. Nội dung lấy kết nối SSH tới máy Linux làm ví dụ chính; các kết nối khác như thiết bị mạng, Windows hoặc API có thể dùng plugin và biến riêng.
+This lesson belongs to the **Connections** section of the infrastructure configuration automation with Ansible module. It uses SSH connections to Linux machines as the primary example; other connections such as network devices, Windows, or APIs may use their own plugins and variables.
 
-## 1. Bốn tên gọi rất dễ bị nhầm
+## 1. Four Names That Are Easily Confused
 
-Giả sử bạn cần quản lý một web server. Nhóm vận hành gọi nó là `web-blue`, nhưng máy có IP `192.0.2.21` và hệ điều hành của nó tự nhận hostname là `prod-web-07`.
+Suppose you need to manage a web server. The operations team calls it `web-blue`, while the machine has IP `192.0.2.21` and its operating system reports its own hostname as `prod-web-07`.
 
-| Khái niệm | Ví dụ | Do đâu xác định? | Dùng để làm gì? |
+| Concept | Example | Determined By | Used For |
 | --- | --- | --- | --- |
-| **Tên inventory** (`inventory_hostname`) | `web-blue` | Tên khóa/alias khai báo trong inventory hoặc trả về bởi inventory plugin | Chọn host bằng `hosts`, hiển thị tên trong log, tra cứu `hostvars` và nhóm |
-| **Đích kết nối** (`ansible_host`) | `192.0.2.21` | Biến kết nối nếu được khai báo; nếu bỏ qua thì thường dùng tên inventory làm đích | Xác định IP/hostname mà SSH hoặc plugin kết nối sử dụng |
-| **Tên DNS** | `web07.internal.example` | Bản ghi DNS hoặc cơ chế phân giải tên của môi trường | Phân giải tên thành IP; có thể là giá trị của `ansible_host` |
-| **Hostname của hệ điều hành** | `prod-web-07` | Cấu hình thực tế trên máy Linux đích | Thông tin hệ thống nhận được khi thu thập facts |
+| **Inventory name** (`inventory_hostname`) | `web-blue` | Key/alias declared in inventory or returned by an inventory plugin | Selecting hosts via `hosts`, displaying names in logs, looking up `hostvars` and groups |
+| **Connection target** (`ansible_host`) | `192.0.2.21` | Connection variable if declared; if omitted, typically defaults to the inventory name as target | Specifying the IP/hostname used by SSH or the connection plugin |
+| **DNS name** | `web07.internal.example` | DNS record or name resolution mechanism of the environment | Resolving a name to an IP; may be the value of `ansible_host` |
+| **Operating system hostname** | `prod-web-07` | Actual configuration on the target Linux machine | System information received when gathering facts |
 
-Các tên này là **những lớp thông tin khác nhau**:
+These names represent **different layers of information**:
 
-- `inventory_hostname` luôn là tên mà Ansible biết về một host *trong inventory hiện tại*. Nó là định danh logic và không nhất thiết phân giải được bằng DNS.
-- `ansible_host` là biến dùng để chỉ định endpoint kết nối. Nó có thể là **IP hoặc hostname**; giá trị không bắt buộc là IP.
-- DNS chỉ giúp phân giải một tên dùng cho kết nối. Bản ghi DNS không tự động biến thành tên inventory.
-- Hostname của hệ điều hành là thuộc tính của máy đang chạy. Ansible có thể lấy nó qua facts sau khi kết nối, nhưng hostname thực tế không quyết định `inventory_hostname`.
+- `inventory_hostname` is always the name Ansible knows a host by *in the current inventory*. It is a logical identifier and does not necessarily resolve via DNS.
+- `ansible_host` is the variable used to specify the connection endpoint. It can be an **IP or a hostname**; the value does not have to be an IP.
+- DNS only helps resolve a name used for connecting. A DNS record does not automatically become an inventory name.
+- The OS hostname is a property of the running machine. Ansible can retrieve it via facts after connecting, but the actual hostname does not determine `inventory_hostname`.
 
-**Ví dụ quan trọng:** Một máy đích có thể được biểu diễn bằng `web-blue` trong inventory, được truy cập qua `192.0.2.21`, có bản ghi DNS `web07.internal.example` và có hostname hệ điều hành `prod-web-07` mà vẫn hoàn toàn hợp lệ.
+**Key example:** A target machine can be represented as `web-blue` in the inventory, accessed via `192.0.2.21`, have a DNS record `web07.internal.example`, and have an OS hostname `prod-web-07`—and still be completely valid.
 
-Các địa chỉ thuộc dải `192.0.2.0/24` và tên `.example` trong bài chỉ dùng để minh họa. Khi thực hành, thay bằng IP, tên DNS và tài khoản từ môi trường lab được phép sử dụng.
+Addresses in `192.0.2.0/24` and `.example` names in this lesson are illustrative only. In practice, replace them with IPs, DNS names, and accounts from an authorized lab environment.
 
-## 2. Ansible chọn host và thiết lập kết nối theo hai bước
+## 2. Ansible Selects Hosts and Establishes Connections in Two Steps
 
-Hãy xem sơ đồ sau:
+Consider the following diagram:
 
 ```text
 Playbook: hosts: web
@@ -46,22 +46,22 @@ ansible_host=192.0.2.21       ansible_host=web-green.internal.example
     +---- user, port, SSH key ----+
                   |
                   v
-        SSH tới các máy đích
+        SSH to target machines
                   |
                   v
-        Thực thi module trên máy
+        Execute modules on machines
 ```
 
-Có hai việc độc lập về mặt khái niệm:
+There are two conceptually independent actions:
 
-1. **Nhận diện và chọn mục tiêu:** Ansible đọc `hosts: web`, tra inventory, tìm các host thuộc nhóm `web` là `web-blue` và `web-green`. Những tên này trở thành `inventory_hostname`.
-2. **Thiết lập kết nối:** Với từng mục tiêu, plugin kết nối dùng `ansible_host` (nếu có), cùng `ansible_user`, `ansible_port`, SSH key và cấu hình liên quan để đi tới endpoint thực.
+1. **Target identification and selection:** Ansible reads `hosts: web`, queries the inventory, and finds the hosts belonging to group `web`: `web-blue` and `web-green`. These names become `inventory_hostname`.
+2. **Connection establishment:** For each target, the connection plugin uses `ansible_host` (if present), along with `ansible_user`, `ansible_port`, SSH key, and related settings to reach the actual endpoint.
 
-Vì vậy, đổi `ansible_host` từ IP cũ sang IP mới **không làm đổi tên host trong các play và log**. Ngược lại, đổi tên inventory là đổi định danh mà các host pattern và biểu thức truy xuất biến có thể đang phụ thuộc.
+Therefore, changing `ansible_host` from an old IP to a new IP **does not change the host name in plays and logs**. Conversely, renaming an inventory host changes the identifier that host patterns and variable lookup expressions may depend on.
 
-### 2.1. Ví dụ inventory dạng INI
+### 2.1. INI Format Inventory Example
 
-Tạo file `inventory.ini`:
+Create `inventory.ini`:
 
 ```ini
 [web]
@@ -72,21 +72,21 @@ web-green ansible_host=web-green.internal.example ansible_user=deploy
 db-primary.internal.example ansible_user=deploy
 ```
 
-Cách đọc ba dòng host:
+How to read the three host lines:
 
-| Tên inventory | Giá trị `ansible_host` | Đích SSH được dùng |
+| Inventory Name | `ansible_host` Value | SSH Target Used |
 | --- | --- | --- |
 | `web-blue` | `192.0.2.21` | `192.0.2.21` |
-| `web-green` | `web-green.internal.example` | Tên DNS `web-green.internal.example`, sau đó được phân giải theo cấu hình máy điều khiển |
-| `db-primary.internal.example` | Không khai báo | Ansible mặc định dùng `db-primary.internal.example` làm tên đích kết nối |
+| `web-green` | `web-green.internal.example` | DNS name `web-green.internal.example`, then resolved per control node configuration |
+| `db-primary.internal.example` | Undeclared | Ansible defaults to using `db-primary.internal.example` as the connection target |
 
-Dòng cuối minh họa một trường hợp **tên inventory đồng thời là hostname để kết nối**. Nó chỉ chạy được nếu máy điều khiển phân giải/tới được hostname này, kết nối được SSH và tài khoản có quyền hợp lệ.
+The last line illustrates a case where **the inventory name is also the hostname to connect to**. It only works if the control node can resolve/reach this hostname, SSH succeeds, and the account has valid permissions.
 
-Cú pháp `[web]` và `[database]` khai báo **nhóm**, không phải tên DNS hay địa chỉ đích. Mẫu `hosts: web` chọn cả hai host của nhóm `web`; `hosts: web-blue` chỉ chọn một host có đúng tên inventory `web-blue`.
+The `[web]` and `[database]` syntax declares **groups**, not DNS names or target addresses. The pattern `hosts: web` selects both hosts in the `web` group; `hosts: web-blue` selects only the single host with the exact inventory name `web-blue`.
 
-### 2.2. Cùng nội dung dưới dạng YAML
+### 2.2. The Same Content in YAML Format
 
-Có thể biểu diễn các host tương tự trong `inventory.yml`:
+Similar hosts can be represented in `inventory.yml`:
 
 ```yaml
 ---
@@ -107,61 +107,61 @@ all:
           ansible_user: deploy
 ```
 
-Ở dạng YAML, **khóa nằm dưới `hosts:`** là tên inventory; `ansible_host` nằm bên trong là biến chỉ endpoint. Đừng nhầm khóa `hosts:` của inventory (nơi khai báo các host) với trường `hosts:` trong playbook (nơi viết host pattern để chọn host).
+In YAML format, **the key under `hosts:`** is the inventory name; `ansible_host` nested inside it is the variable specifying the endpoint. Do not confuse the `hosts:` key in an inventory (where hosts are declared) with the `hosts:` field in a playbook (where a host pattern is written to select hosts).
 
-Hai file trên là **hai cách biểu diễn thay thế nhau** cho cùng một ví dụ. Trong bài thực hành bên dưới chỉ chọn một file inventory để tránh thêm host trùng khi không cần thiết.
+The two files above are **alternative representations** of the same example. In the hands-on steps below, choose only one inventory file to avoid needlessly adding duplicate hosts.
 
-## 3. Hiểu rõ các biến có tên gần giống nhau
+## 3. Understanding Similarly Named Variables
 
-### 3.1. `inventory_hostname`: định danh logic
+### 3.1. `inventory_hostname`: Logical Identifier
 
-`inventory_hostname` là biến đặc biệt (magic variable) được Ansible cung cấp cho từng host. Bạn không cần tự định nghĩa nó.
+`inventory_hostname` is a special (magic) variable provided by Ansible for each host. You do not need to define it yourself.
 
-Ví dụ khi play chạy trên `web-blue`:
+For example, when a play runs on `web-blue`:
 
 ```yaml
-- name: In ten host logic
+- name: Print logical host name
   ansible.builtin.debug:
-    msg: "Dang xu ly {{ inventory_hostname }}"
+    msg: "Processing {{ inventory_hostname }}"
 ```
 
-Kết quả thông báo là `Dang xu ly web-blue`, cho dù SSH thực tế đi tới địa chỉ `192.0.2.21`.
+The message output is `Processing web-blue`, even though SSH actually connects to `192.0.2.21`.
 
-Các vị trí thường dùng tên inventory:
+Common places where the inventory name is used:
 
-- Trường `hosts` trong play để chọn một host hoặc nhóm.
-- Khóa của `hostvars`, ví dụ `hostvars['web-blue']`.
-- Phần tử trong `groups['web']`.
-- Nhãn hiển thị trong kết quả chạy task và `PLAY RECAP`.
-- Tên file dưới `host_vars/` khi bạn tổ chức biến theo tên inventory.
+- The `hosts` field in a play to select a host or group.
+- Keys in `hostvars`, e.g., `hostvars['web-blue']`.
+- Elements in `groups['web']`.
+- Labels shown in task output and `PLAY RECAP`.
+- Filenames under `host_vars/` when organizing variables by inventory name.
 
-Nên chọn tên inventory **ổn định, rõ vai trò và duy nhất** trong inventory. Định danh ổn định giúp playbook không phải sửa theo mỗi lần máy đổi địa chỉ mạng.
+Choose inventory names that are **stable, role-clear, and unique** within the inventory. Stable identifiers keep playbooks from needing edits every time a machine changes its network address.
 
-### 3.2. `ansible_host`: đích kết nối
+### 3.2. `ansible_host`: Connection Target
 
-`ansible_host` là **biến kết nối**, không phải tên của host trong inventory. Ví dụ:
+`ansible_host` is a **connection variable**, not the host's name in the inventory. Example:
 
 ```ini
 web-blue ansible_host=192.0.2.21
 ```
 
-Khi chọn `web-blue`, Ansible dùng `192.0.2.21` làm đích kết nối SSH (trong cấu hình SSH thông thường).
+When selecting `web-blue`, Ansible uses `192.0.2.21` as the SSH connection target (under standard SSH configuration).
 
-Nếu bỏ `ansible_host`, Ansible thường dùng chính `inventory_hostname` làm đích. Do đó `ansible_host` **không bắt buộc có mặt** trong host variables; đừng viết template giả định lúc nào cũng tra được `hostvars[...]['ansible_host']`.
+If `ansible_host` is omitted, Ansible generally uses `inventory_hostname` itself as the target. Thus `ansible_host` **is not guaranteed to exist** in host variables; do not write templates assuming `hostvars[...]['ansible_host']` can always be looked up.
 
-Khi cần in địa chỉ đích mà vẫn hoạt động nếu `ansible_host` không được khai báo:
+When you need to print the target address safely even if `ansible_host` is undeclared:
 
 ```yaml
-- name: In diem ket noi
+- name: Print connection endpoint
   ansible.builtin.debug:
     msg: "{{ ansible_host | default(inventory_hostname) }}"
 ```
 
-Lưu ý: `ansible_host` chỉ chỉ định endpoint. Các biến khác còn quyết định **cách** kết nối: `ansible_connection` (plugin kết nối), `ansible_user` (tài khoản), `ansible_port` (cổng), `ansible_ssh_private_key_file` (khóa SSH, khi áp dụng) và tham số SSH nếu cần. Với jump host, VPN hoặc NAT, endpoint mà Ansible định địa chỉ có thể khác hostname/IP giao diện mạng nội bộ của máy đích.
+Note: `ansible_host` only specifies the endpoint. Other variables determine **how** to connect: `ansible_connection` (connection plugin), `ansible_user` (account), `ansible_port` (port), `ansible_ssh_private_key_file` (SSH key, when applicable), and SSH arguments if needed. With jump hosts, VPNs, or NAT, the endpoint Ansible addresses may differ from the hostname/IP of the target machine's internal network interface.
 
-### 3.3. `inventory_hostname_short` không phải hostname hệ điều hành
+### 3.3. `inventory_hostname_short` Is Not the OS Hostname
 
-`inventory_hostname_short` là dạng ngắn suy ra từ `inventory_hostname` bằng cách lấy phần trước dấu chấm đầu tiên.
+`inventory_hostname_short` is a short form derived from `inventory_hostname` by taking the portion before the first dot.
 
 | `inventory_hostname` | `inventory_hostname_short` |
 | --- | --- |
@@ -169,17 +169,17 @@ Lưu ý: `ansible_host` chỉ chỉ định endpoint. Các biến khác còn quy
 | `app-01.prod.example` | `app-01` |
 | `192.0.2.21` | `192` |
 
-Ví dụ cuối cho thấy dùng `inventory_hostname_short` để suy ra tên máy thực là một ý tưởng dễ gây lỗi khi tên inventory là IP. Đây chỉ là biến đổi trên **chuỗi tên inventory**, không phải truy vấn DNS hoặc hệ điều hành.
+The last example shows why using `inventory_hostname_short` to infer a real machine name is error-prone when the inventory name is an IP. It is purely a string transformation on the **inventory name string**, not a DNS or OS query.
 
-### 3.4. `ansible_hostname`, `ansible_fqdn` và facts
+### 3.4. `ansible_hostname`, `ansible_fqdn`, and Facts
 
-Khi bật `gather_facts: true` hoặc chạy module `ansible.builtin.setup`, Ansible cố gắng lấy thông tin từ máy được quản lý. Với máy Linux, các facts thường có:
+When `gather_facts: true` is enabled or `ansible.builtin.setup` is run, Ansible attempts to retrieve information from the managed machine. On Linux machines, typical facts include:
 
-- `ansible_facts['hostname']`: hostname ngắn mà hệ thống đích báo về.
-- `ansible_facts['fqdn']`: tên đầy đủ (FQDN) mà hệ thống đích báo về khi thu thập được.
-- Biến dạng cũ thường gặp `ansible_hostname` và `ansible_fqdn`: cách truy cập được cung cấp tùy cấu hình việc đưa facts vào namespace biến; ưu tiên `ansible_facts['hostname']` và `ansible_facts['fqdn']` trong ví dụ mới.
+- `ansible_facts['hostname']`: short hostname reported by the target system.
+- `ansible_facts['fqdn']`: fully qualified domain name (FQDN) reported by the target system when collected.
+- Legacy variable forms commonly seen: `ansible_hostname` and `ansible_fqdn`, whose availability depends on fact injection settings; prefer `ansible_facts['hostname']` and `ansible_facts['fqdn']` in new examples.
 
-Chẳng hạn:
+For example:
 
 ```text
 inventory_hostname        = web-blue
@@ -188,79 +188,79 @@ ansible_facts['hostname'] = prod-web-07
 ansible_facts['fqdn']     = prod-web-07.internal.example
 ```
 
-Đây là kết quả giả định để so sánh, không phải dữ liệu Ansible luôn trả về. Nếu không thu thập facts, các khóa trên có thể chưa tồn tại. Giá trị FQDN phụ thuộc cấu hình hostname và phân giải tên trên hệ thống đích; không nên mặc định nó bằng `ansible_host`.
+These are hypothetical values for comparison, not data Ansible always returns. If facts are not gathered, those keys may not exist yet. The FQDN value depends on hostname and name resolution configuration on the target system; do not assume it equals `ansible_host`.
 
-## 4. Chọn đúng tên khi viết playbook, biến và template
+## 4. Choosing the Right Name in Playbooks, Variables, and Templates
 
-### 4.1. `hosts` chọn tên/nhóm trong inventory
+### 4.1. `hosts` Selects Inventory Names/Groups
 
-Giả sử `inventory.ini` đã khai báo `web-blue`:
+Suppose `inventory.ini` defines `web-blue`:
 
 ```yaml
 ---
-- name: Kiem tra web-blue
+- name: Inspect web-blue
   hosts: web-blue
   gather_facts: false
   tasks:
-    - name: In host duoc chon
+    - name: Print selected host
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}"
 ```
 
-Bạn phải dùng `hosts: web-blue` hoặc `hosts: web` để chọn host đã khai báo. Ghi `hosts: 192.0.2.21` **không chọn được** `web-blue` chỉ vì IP đó xuất hiện trong `ansible_host`. Host pattern đối chiếu tên và nhóm inventory.
+You must use `hosts: web-blue` or `hosts: web` to select the declared host. Writing `hosts: 192.0.2.21` **will not select** `web-blue` just because that IP appears in `ansible_host`. Host patterns match inventory names and groups.
 
-### 4.2. `hostvars` tra theo tên inventory
+### 4.2. `hostvars` Looks Up by Inventory Name
 
-Để truy cập biến của `web-blue` từ một task:
+To access a variable of `web-blue` from a task:
 
 ```yaml
-- name: Xem dia chi cua web-blue
+- name: Check address of web-blue
   ansible.builtin.debug:
     msg: >-
-      Host web-blue ket noi qua
-      {{ hostvars['web-blue']['ansible_host'] | default('chua khai bao') }}
+      Host web-blue connects via
+      {{ hostvars['web-blue']['ansible_host'] | default('undeclared') }}
 ```
 
-Biểu thức `hostvars['web-blue']` dùng **khóa inventory**, không dùng IP đích. Nếu `ansible_host` chưa được khai báo, biểu thức sử dụng `default` để hiển thị thông báo thay vì ngầm giả định có biến.
+The expression `hostvars['web-blue']` uses the **inventory key**, not the target IP. If `ansible_host` is undeclared, the expression uses `default` to display a message instead of implicitly assuming the variable exists.
 
-Với host trong nhóm, bạn cũng có thể duyệt `groups['web']` và lấy từng phần tử làm khóa `hostvars`. Đây là cơ sở để xây dựng template cấu hình dựa trên danh sách server.
+For hosts in a group, you can also iterate over `groups['web']` and use each item as a `hostvars` key. This is the basis for building configuration templates from server lists.
 
-### 4.3. Đừng đồng nhất tên logic với tên ứng dụng cần công bố
+### 4.3. Do Not Equate Logical Names with Public Application Names
 
-Tên inventory giúp Ansible quản lý hệ thống. Tên DNS mà trình duyệt, load balancer hoặc dịch vụ khác phải truy cập có thể là giá trị riêng, ví dụ `public_name: app.example`. Tránh tự động dùng `inventory_hostname` làm DNS public hoặc dùng `ansible_host` làm hostname SSL/TLS nếu thiết kế dịch vụ không quy định như vậy.
+Inventory names help Ansible manage systems. The DNS name that browsers, load balancers, or other services access may be a separate value, such as `public_name: app.example`. Avoid automatically using `inventory_hostname` as public DNS or `ansible_host` as the SSL/TLS hostname unless the service design specifies so.
 
-Ví dụ khi khai báo biến ứng dụng:
+Example when declaring an application variable:
 
 ```yaml
-# Bien ung dung (khong phai bien ket noi)
+# Application variable (not a connection variable)
 public_name: app.example
 ```
 
-Trong một role cấu hình reverse proxy, bạn sẽ dùng `public_name` cho tên phục vụ ứng dụng. `ansible_host` chỉ phục vụ đường kết nối quản trị theo mục đích của inventory.
+In a reverse proxy configuration role, you will use `public_name` for the application-serving name. `ansible_host` only serves the administrative connection path as intended by the inventory.
 
-### 4.4. Đổi IP mà giữ tên logic
+### 4.4. Changing IPs While Keeping the Logical Name
 
-Trước khi đổi máy:
+Before changing machines:
 
 ```ini
 web-blue ansible_host=192.0.2.21
 ```
 
-Sau khi thay IP máy (hoặc chuyển sang máy thay thế được quản lý theo cùng định danh):
+After changing the machine's IP (or switching to a replacement machine managed under the same identifier):
 
 ```ini
 web-blue ansible_host=192.0.2.45
 ```
 
-Playbook vẫn dùng `hosts: web-blue`; `inventory_hostname` vẫn là `web-blue`; nơi cần cập nhật là endpoint kết nối. Cần bảo đảm khóa SSH, xác thực host key, quyền và trạng thái máy mới được kiểm tra theo quy trình trước khi triển khai thay đổi.
+Playbooks continue using `hosts: web-blue`; `inventory_hostname` remains `web-blue`; what needs updating is the connection endpoint. Ensure SSH keys, host key verification, permissions, and the new machine's state are checked per procedure before deploying changes.
 
-**Ngược lại**, nếu đổi khóa inventory từ `web-blue` thành `web-new`, bạn phải kiểm tra mọi host pattern, `host_vars`, biểu thức `hostvars['web-blue']`, template và tài liệu phụ thuộc vào tên cũ.
+**Conversely**, if you rename the inventory key from `web-blue` to `web-new`, you must inspect every host pattern, `host_vars`, `hostvars['web-blue']` expression, template, and document depending on the old name.
 
-## 5. Kiểm tra bằng công cụ Ansible theo đúng lớp
+## 5. Verifying Layer by Layer with Ansible Tools
 
-Các lệnh sau dùng file `inventory.ini` tại mục 2. Thay tất cả địa chỉ và tên ví dụ bằng thông tin lab thật nếu cần kết nối SSH.
+The following commands use `inventory.ini` from section 2. Replace all example addresses and names with real lab details if SSH connectivity is needed.
 
-### 5.1. Xem danh sách host, nhóm và hostvars mà không SSH
+### 5.1. Viewing Hosts, Groups, and hostvars Without SSH
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -269,58 +269,58 @@ ansible-inventory -i inventory.ini --host db-primary.internal.example
 ansible-inventory -i inventory.ini --list
 ```
 
-Ý nghĩa của từng lệnh:
+Meaning of each command:
 
-| Lệnh | Dùng để xác định |
+| Command | Used to Determine |
 | --- | --- |
-| `--graph` | Cấu trúc nhóm và **tên inventory** mà Ansible đã nạp |
-| `--host web-blue` | Các biến inventory của `web-blue`, trong đó có `ansible_host` nếu đã khai báo |
-| `--host db-primary.internal.example` | Biến của host dùng tên FQDN làm khóa inventory; có thể không có `ansible_host` |
-| `--list` | Cấu trúc đầy đủ của inventory và các biến liên quan |
+| `--graph` | Group structure and **inventory names** loaded by Ansible |
+| `--host web-blue` | Inventory variables of `web-blue`, including `ansible_host` if declared |
+| `--host db-primary.internal.example` | Variables of a host using an FQDN as its inventory key; may omit `ansible_host` |
+| `--list` | Full inventory structure and associated variables |
 
-Những lệnh này giúp kiểm tra cách Ansible **đọc inventory**; chúng **không chứng minh kết nối SSH thành công** và không tự trả về hostname thực tế của hệ điều hành đích.
+These commands verify how Ansible **reads the inventory**; they **do not prove SSH connectivity succeeds** and do not return the actual OS hostname of the target.
 
-### 5.2. Xem tập host sẽ được playbook chọn
+### 5.2. Viewing Which Hosts a Playbook Will Select
 
-Giả sử có playbook `inspect-hosts.yml`:
+Suppose you have playbook `inspect-hosts.yml`:
 
 ```yaml
 ---
-- name: So sanh ten inventory va diem ket noi
+- name: Compare inventory names and connection endpoints
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: In thong tin tu inventory
+    - name: Print information from inventory
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
           inventory_short_name: "{{ inventory_hostname_short }}"
           connect_to: "{{ ansible_host | default(inventory_hostname) }}"
-          connect_as_user: "{{ ansible_user | default('theo cau hinh ket noi') }}"
+          connect_as_user: "{{ ansible_user | default('per connection config') }}"
 ```
 
-Kiểm tra cú pháp và lựa chọn host:
+Check syntax and host selection:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-hosts.yml --syntax-check
 ansible-playbook -i inventory.ini inspect-hosts.yml --list-hosts
 ```
 
-`--list-hosts` cho biết những host inventory nào khớp `hosts: web`. Nó không kiểm tra SSH hay giá trị hostname trên máy đích.
+`--list-hosts` shows which inventory hosts match `hosts: web`. It does not test SSH or the hostname value on the target machine.
 
-Sau đó có thể chạy `inspect-hosts.yml`. Vì task `debug` này không cần truy cập máy đích và `gather_facts: false`, kết quả hiển thị biến inventory **không phải bằng chứng** máy đích đã kết nối được.
+Then you can run `inspect-hosts.yml`. Because this `debug` task does not access target machines and `gather_facts: false`, displaying inventory variables **is not proof** that target machines are reachable.
 
-### 5.3. Kiểm tra endpoint thực bằng SSH và Ansible ping
+### 5.3. Checking the Real Endpoint with SSH and Ansible Ping
 
-Khi có máy lab thật:
+When a real lab machine is available:
 
 ```bash
 ssh -p 22 deploy@192.0.2.21 'hostname'
 ansible -i inventory.ini web-blue -m ansible.builtin.ping
 ```
 
-Nếu bạn dùng private key riêng, truyền đường dẫn khóa phù hợp, chẳng hạn:
+If using a dedicated private key, pass the appropriate key path, for example:
 
 ```bash
 ansible -i inventory.ini web-blue \
@@ -328,29 +328,29 @@ ansible -i inventory.ini web-blue \
   --private-key ~/.ssh/id_ed25519_ansible
 ```
 
-SSH trực tiếp chứng minh bạn có thể liên hệ endpoint bằng user và phương thức xác thực đã chọn. Module `ansible.builtin.ping` kiểm tra việc kết nối và chạy module Ansible trên máy đích; nó **không gửi ICMP ping** và thường cần Python tương thích trên Linux đích.
+Direct SSH proves you can reach the endpoint with the chosen user and authentication method. The `ansible.builtin.ping` module checks connecting and running an Ansible module on the target machine; it **does not send ICMP pings** and typically requires compatible Python on the target Linux host.
 
-### 5.4. Đối chiếu với hostname của Linux sau khi có kết nối
+### 5.4. Cross-Checking with the Linux Hostname After Connecting
 
-Tạo `inspect-facts.yml`:
+Create `inspect-facts.yml`:
 
 ```yaml
 ---
-- name: So sanh ten logic, endpoint va ten Linux
+- name: Compare logical name, endpoint, and Linux name
   hosts: web
   gather_facts: true
 
   tasks:
-    - name: In bon gia tri can phan biet
+    - name: Print the four values to distinguish
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
           connection_target: "{{ ansible_host | default(inventory_hostname) }}"
-          os_hostname: "{{ ansible_facts['hostname'] | default('khong co fact') }}"
-          os_fqdn: "{{ ansible_facts['fqdn'] | default('khong co fact') }}"
+          os_hostname: "{{ ansible_facts['hostname'] | default('no fact') }}"
+          os_fqdn: "{{ ansible_facts['fqdn'] | default('no fact') }}"
 ```
 
-Chạy trên host thử nghiệm đã cấu hình SSH:
+Run against a test host configured for SSH:
 
 ```bash
 ansible-playbook -i inventory.ini inspect-facts.yml \
@@ -358,15 +358,15 @@ ansible-playbook -i inventory.ini inspect-facts.yml \
   --private-key ~/.ssh/id_ed25519_ansible
 ```
 
-Với `gather_facts: true`, Ansible thu thập facts từ máy đích trước khi chạy task. Nếu truy cập và thu thập facts thành công, bạn có thể nhìn thấy sự khác nhau giữa `inventory_name`, `connection_target`, `os_hostname` và `os_fqdn`. Lưu ý module `setup` cần Python phù hợp trên máy Linux và có thể báo lỗi trước khi chạy `debug` nếu môi trường chưa đáp ứng.
+With `gather_facts: true`, Ansible collects facts from the target before running tasks. If access and fact gathering succeed, you can observe the differences among `inventory_name`, `connection_target`, `os_hostname`, and `os_fqdn`. Note that the `setup` module requires appropriate Python on the Linux machine and may fail before `debug` runs if the environment does not meet requirements.
 
-## 6. Tình huống thực tế và các nhầm lẫn phổ biến
+## 6. Real-World Scenarios and Common Mistakes
 
-### Tình huống A — Cùng một máy, nhiều cách đặt tên
+### Scenario A — Same Machine, Multiple Naming Schemes
 
-Một máy được đặt tên `prod-web-07` trong Linux nhưng nhóm DevOps dùng `web-blue` trong inventory. Tình huống này bình thường: `web-blue` đại diện vai trò logic của máy; `prod-web-07` thể hiện tên do OS công bố. Không cần ép chúng giống nhau.
+A machine is named `prod-web-07` in Linux, but the DevOps team uses `web-blue` in the inventory. This is normal: `web-blue` represents the machine's logical role; `prod-web-07` reflects the OS-reported name. There is no need to force them to match.
 
-### Tình huống B — Cùng địa chỉ IP xuất hiện dưới hai alias
+### Scenario B — Same IP Address Appearing Under Two Aliases
 
 ```ini
 [web]
@@ -374,49 +374,49 @@ frontend-blue ansible_host=192.0.2.21
 frontend-legacy ansible_host=192.0.2.21
 ```
 
-Với Ansible, đây là **hai host inventory khác tên**, dù endpoint kết nối giống nhau. Một play chọn cả hai alias có thể áp dụng tác vụ **hai lần lên cùng endpoint**. Điều đó có thể làm tăng thời gian chạy, gây cạnh tranh thay đổi hoặc tác dụng phụ nếu task thiếu tính idempotent.
+To Ansible, these are **two differently named inventory hosts**, even though the connection endpoint is the same. A play targeting both aliases may apply tasks **twice to the same endpoint**. That can increase runtime, cause conflicting changes, or produce side effects if tasks lack idempotency.
 
-Việc một IP được dùng chung có thể là chủ đích trong môi trường đặc biệt, nhưng nếu hai alias thật ra là cùng một máy, nên kiểm tra inventory và tổ chức nhóm để tránh xử lý lặp ngoài ý muốn.
+Sharing an IP can be intentional in special environments, but if two aliases actually refer to the same machine, review the inventory and group organization to avoid unintended duplicate processing.
 
-### Tình huống C — Hai máy có cùng hostname Linux
+### Scenario C — Two Machines Share the Same Linux Hostname
 
-Hai VM có thể được tạo từ một image và cả hai vẫn báo `ansible_facts['hostname'] = 'template-vm'`. Nếu chúng được khai báo là `web-blue` và `web-green` trong inventory, Ansible vẫn nhận diện chúng là hai host logic riêng. Đây cũng là dấu hiệu cấu hình hostname của OS cần được xem xét, nhưng không làm thay đổi khóa inventory.
+Two VMs may be created from the same image and both still report `ansible_facts['hostname'] = 'template-vm'`. If they are declared as `web-blue` and `web-green` in the inventory, Ansible still treats them as two distinct logical hosts. This is also a sign that OS hostname configuration needs attention, though it does not alter the inventory keys.
 
-### Tình huống D — `ansible_host` là DNS, IP phía sau thay đổi
+### Scenario D — `ansible_host` Is DNS, Underlying IP Changes
 
 ```ini
 web-blue ansible_host=web-blue.internal.example
 ```
 
-Địa chỉ IP của `web-blue.internal.example` có thể được thay đổi qua DNS mà tên inventory không đổi. Máy điều khiển phải phân giải tên DNS đúng tại thời điểm kết nối, và hệ thống đích/SSH host key phải khớp với máy bạn định quản lý.
+The IP address of `web-blue.internal.example` can be changed via DNS while the inventory name remains unchanged. The control node must resolve the DNS name accurately at connection time, and the target system / SSH host key must match the machine you intend to manage.
 
-### Tình huống E — Kết nối qua jump host
+### Scenario E — Connecting Through a Jump Host
 
-Trong một mạng tách lớp, SSH có thể cần đi qua bastion:
+In a segmented network, SSH may need to pass through a bastion:
 
 ```ini
 [web]
 web-private ansible_host=10.10.2.15 ansible_user=deploy
 ```
 
-Địa chỉ `10.10.2.15` khi đó có thể chỉ được truy cập qua VPN hoặc SSH ProxyJump. Bạn vẫn dùng `web-private` trong playbook. Cơ chế định tuyến và SSH qua bastion được cấu hình riêng; tên inventory không biến thành tên bastion và `ansible_host` vẫn là endpoint máy đích theo mô hình kết nối đã thiết lập.
+The address `10.10.2.15` may then only be reachable via VPN or SSH ProxyJump. You still use `web-private` in playbooks. Routing and SSH through the bastion are configured separately; the inventory name does not turn into the bastion name, and `ansible_host` remains the target machine endpoint per the established connection model.
 
-### Bảng lỗi thường gặp
+### Common Errors Table
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `Could not match supplied host pattern` | Dùng IP/FQDN trong `hosts` nhưng inventory khai báo alias khác | Chạy `ansible-inventory --graph`; dùng đúng host/nhóm inventory |
-| `Could not resolve hostname web-blue` | Dùng alias không có DNS nhưng chưa đặt `ansible_host` | Xem `--host web-blue` và bổ sung IP/hostname kết nối hợp lệ |
-| `Connection timed out` | Đích `ansible_host`, port, route, firewall hoặc VPN có vấn đề | Thử SSH tới đúng endpoint và kiểm tra TCP/port |
-| `Permission denied (publickey)` | Sai `ansible_user`, khóa hoặc phân quyền SSH | Dùng `ssh -vv` với đúng tài khoản/khóa, đối chiếu inventory |
-| `Host key verification failed` | Định danh SSH máy đích không khớp thông tin tin cậy đã ghi | Xác minh host key bằng nguồn đáng tin cậy, đặc biệt sau thay máy/IP |
-| Template báo `'ansible_host' is undefined` | Host không có `ansible_host` và Ansible dùng tên inventory làm đích | Dùng `ansible_host | default(inventory_hostname)` khi cần giá trị dự phòng |
-| `ansible_facts['hostname']` không tồn tại | Không gather facts hoặc gather không thành công | Xem `gather_facts`, kết nối/Python trên máy đích và cách lấy facts |
-| Cùng một máy xuất hiện hai lần trong recap | Hai tên inventory khác nhau trỏ cùng một endpoint | Kiểm tra alias, IP và quan hệ nhóm trong inventory |
+| `Could not match supplied host pattern` | Using an IP/FQDN in `hosts` while inventory declares a different alias | Run `ansible-inventory --graph`; use the exact inventory host/group |
+| `Could not resolve hostname web-blue` | Using an alias without DNS and without setting `ansible_host` | Inspect `--host web-blue` and add a valid connection IP/hostname |
+| `Connection timed out` | Issue with `ansible_host` target, port, route, firewall, or VPN | Test SSH to the exact endpoint and check TCP/port |
+| `Permission denied (publickey)` | Wrong `ansible_user`, key, or SSH permissions | Use `ssh -vv` with the right account/key and compare with inventory |
+| `Host key verification failed` | Target SSH identity does not match recorded trusted info | Verify the host key via a trusted source, especially after replacing a machine/IP |
+| Template reports `'ansible_host' is undefined` | Host lacks `ansible_host` and Ansible uses the inventory name as target | Use `ansible_host | default(inventory_hostname)` when a fallback is needed |
+| `ansible_facts['hostname']` does not exist | Facts were not gathered or gathering failed | Check `gather_facts`, target connectivity/Python, and fact retrieval |
+| Same machine appears twice in recap | Two different inventory names point to the same endpoint | Check aliases, IPs, and group relationships in the inventory |
 
-## 7. Bài tập tự kiểm tra
+## 7. Self-Check Exercises
 
-Cho inventory:
+Given the inventory:
 
 ```ini
 [app]
@@ -425,28 +425,27 @@ api-b.internal.example ansible_user=deploy
 api-c ansible_host=api-c.internal.example ansible_user=deploy
 ```
 
-**Câu 1.** Playbook đặt `hosts: app` sẽ chạy trên bao nhiêu tên inventory?  
-**Câu 2.** Nếu dùng `hosts: 192.0.2.31`, host `api-a` có được chọn không?  
-**Câu 3.** Ansible sẽ thử kết nối `api-b.internal.example` qua tên nào nếu không đặt `ansible_host`?  
-**Câu 4.** Giá trị `inventory_hostname` và `ansible_host` trên `api-c` lần lượt là gì?  
-**Câu 5.** Nếu OS trên máy `api-a` báo hostname `app-node-18`, `inventory_hostname` có tự đổi theo không?
+**Question 1.** How many inventory names will a playbook with `hosts: app` run on?  
+**Question 2.** If using `hosts: 192.0.2.31`, will host `api-a` be selected?  
+**Question 3.** Which name will Ansible attempt to connect to for `api-b.internal.example` if `ansible_host` is not set?  
+**Question 4.** What are the values of `inventory_hostname` and `ansible_host` on `api-c`, respectively?  
+**Question 5.** If the OS on `api-a` reports hostname `app-node-18`, does `inventory_hostname` automatically change to match?
 
-**Đáp án giải thích:**
+**Explanatory Answers:**
 
-1. Có **3** host: `api-a`, `api-b.internal.example`, `api-c`.
-2. **Không**; mẫu `192.0.2.31` không khớp alias `api-a`, trừ khi inventory có một host khác được khai báo với chính tên đó.
-3. Thử kết nối tới **`api-b.internal.example`**; trong cấu hình SSH thông thường máy điều khiển cần phân giải được tên này.
-4. `inventory_hostname = api-c` và `ansible_host = api-c.internal.example`.
-5. **Không**; `inventory_hostname` vẫn là `api-a`. Hostname OS là fact riêng, chỉ quan sát được khi thu thập facts thành công.
+1. There are **3** hosts: `api-a`, `api-b.internal.example`, `api-c`.
+2. **No**; the pattern `192.0.2.31` does not match the alias `api-a`, unless the inventory declares another host with that exact name.
+3. It attempts to connect to **`api-b.internal.example`**; under standard SSH configuration, the control node must be able to resolve this name.
+4. `inventory_hostname = api-c` and `ansible_host = api-c.internal.example`.
+5. **No**; `inventory_hostname` remains `api-a`. The OS hostname is a separate fact, observable only when fact gathering succeeds.
 
-## 8. Ghi nhớ khi vận hành nhiều máy
+## 8. Key Takeaways for Operating Multiple Machines
 
-- Chọn **tên inventory ổn định và duy nhất** để biểu diễn đối tượng cần quản lý.
-- Dùng `ansible_host` khi **địa chỉ/hostname kết nối khác** với định danh inventory, hoặc khi muốn tách địa chỉ kết nối khỏi tên logic.
-- Khi không khai báo `ansible_host`, mặc định tên inventory thường được dùng làm đích; bảo đảm DNS, định tuyến và SSH hoạt động.
-- Dùng `inventory_hostname` và `groups`/`hostvars` để chọn và tham chiếu máy; dùng `ansible_facts['hostname']` khi cần **hostname do OS máy đích báo về**.
-- Kiểm tra inventory bằng `ansible-inventory`, kiểm tra chọn host bằng `--list-hosts`, kiểm tra SSH bằng kết nối thật và kiểm tra facts bằng play có `gather_facts: true`.
-- Khi đổi IP, DNS hoặc máy đích, kiểm tra lại kết nối, host key và quyền trước khi áp dụng playbook thay đổi cấu hình.
+- Choose **stable, unique inventory names** to represent managed targets.
+- Use `ansible_host` when the **connection address/hostname differs** from the inventory identifier, or when you want to decouple the connection address from the logical name.
+- When `ansible_host` is undeclared, the inventory name is typically used as the default target; ensure DNS, routing, and SSH work.
+- Use `inventory_hostname` and `groups`/`hostvars` to select and reference machines; use `ansible_facts['hostname']` when you need the **hostname reported by the target OS**.
+- Verify the inventory with `ansible-inventory`, verify host selection with `--list-hosts`, verify SSH with real connections, and verify facts with a play using `gather_facts: true`.
+- When changing an IP, DNS, or target machine, re-verify connectivity, host keys, and permissions before applying configuration-changing playbooks.
 
-Nắm vững khác biệt giữa **định danh inventory**, **endpoint kết nối** và **hostname hệ điều hành** giúp bạn viết playbook, biến Jinja2 và cấu trúc roles đáng tin cậy ngay cả khi triển khai trên nhiều máy hoặc nhiều môi trường.
-
+Mastering the distinction between the **inventory identifier**, **connection endpoint**, and **OS hostname** helps you write reliable playbooks, Jinja2 variables, and role structures even when deploying across many machines or environments.

@@ -1,79 +1,79 @@
-# So sánh RSocket với HTTP, WebSocket thuần, SSE và gRPC
+# Comparing RSocket with HTTP, Raw WebSocket, SSE, and gRPC
 
-Khi xây dựng một hệ thống realtime, có nhiều lựa chọn để truyền dữ liệu giữa client và server. HTTP phù hợp với API request-response phổ biến; WebSocket tạo một kênh hai chiều liên tục; Server-Sent Events (SSE) đẩy sự kiện từ server về client; gRPC cung cấp RPC có hợp đồng kiểu dữ liệu rõ ràng và hỗ trợ streaming; còn RSocket định nghĩa các kiểu tương tác bất đồng bộ, hai chiều và có điều tiết luồng.
+When building a real-time system, there are many options for transferring data between client and server. HTTP fits common request-response APIs; WebSocket creates a continuous bidirectional channel; Server-Sent Events (SSE) push events from server to client; gRPC provides RPC with clear data-type contracts and streaming support; and RSocket defines asynchronous, bidirectional, and flow-controlled interaction models.
 
-Không có giao thức nào luôn tốt nhất. Lựa chọn đúng phụ thuộc vào hướng truyền dữ liệu, cách ứng dụng cần trao đổi thông điệp, yêu cầu backpressure, nền tảng client, hạ tầng mạng và khả năng vận hành. Bài này đặt RSocket cạnh HTTP, WebSocket thuần, SSE và gRPC để làm rõ những điểm khác nhau đó.
+No single protocol is always best. The right choice depends on data transmission direction, how the application needs to exchange messages, backpressure requirements, client platforms, network infrastructure, and operational capabilities. This lesson places RSocket alongside HTTP, raw WebSocket, SSE, and gRPC to clarify those differences.
 
-## 1. Phân biệt giao thức ứng dụng và transport
+## 1. Distinguishing Application Protocol from Transport
 
-Trước khi so sánh, cần phân biệt hai lớp thường bị gọi chung là “giao thức giao tiếp”:
+Before comparing, distinguish two layers that are often grouped together as "communication protocols":
 
-- **Giao thức ứng dụng** quy định ý nghĩa của thông điệp và cách hai phía tương tác: gửi yêu cầu, nhận phản hồi, mở luồng dữ liệu, hủy luồng hay truyền metadata.
-- **Transport** chuyển byte giữa hai đầu và xử lý những vấn đề ở tầng truyền tải như kết nối, thứ tự byte và truyền lại gói tin.
+- **Application protocol** defines the meaning of messages and how the two sides interact: sending requests, receiving responses, opening data streams, canceling streams, or carrying metadata.
+- **Transport** moves bytes between both ends and handles transport-layer concerns such as connections, byte ordering, and packet retransmission.
 
-HTTP và WebSocket có đặc tả giao tiếp ứng dụng riêng. SSE là cách biểu diễn luồng sự kiện trên HTTP. gRPC định nghĩa mô hình RPC và thường sử dụng HTTP/2 làm transport. RSocket là một giao thức ứng dụng có thể chạy trên những transport được implementation hỗ trợ, phổ biến trong phạm vi bài học này là TCP và WebSocket.
+HTTP and WebSocket have their own application communication specifications. SSE is a way of representing an event stream over HTTP. gRPC defines an RPC model and commonly uses HTTP/2 as its transport. RSocket is an application protocol that can run over transports supported by an implementation—commonly TCP and WebSocket within the scope of this course.
 
-Vì vậy, **RSocket chạy trên WebSocket không đồng nghĩa với WebSocket thuần**. WebSocket cung cấp kết nối hai chiều và các frame dữ liệu; RSocket đóng gói thông điệp theo protocol riêng, gắn chúng với stream ID và quy định các kiểu tương tác như request-response, request-stream hay request-channel.
+Therefore, **RSocket running over WebSocket is not synonymous with raw WebSocket**. WebSocket provides a bidirectional connection and data frames; RSocket packages messages according to its own protocol, associates them with a stream ID, and defines interaction models such as request-response, request-stream, and request-channel.
 
-Tương tự, HTTP/2 có khả năng multiplex nhiều stream trên một kết nối và hỗ trợ truyền dữ liệu hai chiều ở tầng transport. Điều đó không tự động biến một API HTTP thông thường thành mô hình request-channel có ngữ nghĩa và điều tiết nhu cầu ở tầng ứng dụng. gRPC tận dụng HTTP/2 và bổ sung mô hình RPC, kiểu dữ liệu cùng quy tắc streaming.
+Similarly, HTTP/2 can multiplex multiple streams over a single connection and supports bidirectional data transfer at the transport layer. That does not automatically turn a typical HTTP API into a request-channel model with application-layer semantics and demand regulation. gRPC leverages HTTP/2 and adds an RPC model, data types, and streaming rules.
 
-## 2. RSocket cung cấp những kiểu tương tác nào?
+## 2. What Interaction Models Does RSocket Provide?
 
-Điểm nổi bật của RSocket là mô hình tương tác được định nghĩa sẵn. Ứng dụng chọn kiểu phù hợp với từng thao tác thay vì phải tự thiết kế toàn bộ quy ước thông điệp trên một kết nối thô.
+RSocket's standout feature is its predefined interaction models. Applications pick the model suited to each operation instead of designing all message conventions from scratch over a raw connection.
 
-| Kiểu tương tác | Hành vi | Ví dụ |
+| Interaction Model | Behavior | Example |
 |---|---|---|
-| Request-response | Client gửi một request và nhận tối đa một response cho request đó. | Lấy trạng thái đơn hàng hoặc giá hiện tại của một mã cổ phiếu. |
-| Fire-and-forget | Client gửi một thông điệp và không chờ response ở tầng ứng dụng. | Phát một sự kiện telemetry hoặc ghi nhận một tín hiệu không cần kết quả đồng bộ. |
-| Request-stream | Client gửi request ban đầu và nhận một stream gồm nhiều response. | Theo dõi giá cổ phiếu hoặc trạng thái thiết bị liên tục. |
-| Request-channel | Client gửi một stream thông điệp; server cũng có thể trả về một stream thông điệp trên cùng tương tác. | Client gửi lệnh điều khiển trong khi nhận trạng thái thiết bị. |
+| Request-response | Client sends one request and receives at most one response for that request. | Fetching order status or the current price of a stock ticker. |
+| Fire-and-forget | Client sends a message and waits for no application-layer response. | Emitting a telemetry event or recording a signal not needing a synchronous result. |
+| Request-stream | Client sends an initial request and receives a stream of multiple responses. | Monitoring stock prices or device statuses continuously. |
+| Request-channel | Client sends a stream of messages; server can also return a stream of messages within the same interaction. | Client sends control commands while receiving device status. |
 
-RSocket còn có **metadata push** cho việc gửi metadata trên kết nối. Đây là một loại thông điệp riêng, không phải kiểu tương tác thứ năm tương đương với bốn mô hình ở bảng trên.
+RSocket also has **metadata push** for sending metadata over a connection. This is a distinct message type, not a fifth interaction model equivalent to the four models in the table above.
 
-Với các tương tác dạng stream, RSocket có cơ chế demand-based flow control. Bên nhận có thể yêu cầu một số lượng phần tử tiếp theo; protocol biểu diễn nhu cầu đó bằng thông điệp `REQUEST_N`. Khi không còn cần dữ liệu, bên nhận có thể hủy stream. Cơ chế này giúp bên phát biết tốc độ mà bên nhận sẵn sàng tiếp nhận.
+For stream-based interactions, RSocket has a demand-based flow control mechanism. The receiver can request a number of subsequent elements; the protocol represents that demand with a `REQUEST_N` message. When data is no longer needed, the receiver can cancel the stream. This mechanism lets the producer know the rate at which the receiver is ready to accept data.
 
-Backpressure không thay thế giới hạn tài nguyên, rate limit hay kiểm soát tải toàn hệ thống. Nó cũng không tự bảo đảm dữ liệu đã được lưu bền vững hoặc xử lý đúng một lần. Với fire-and-forget, client không nhận response nghiệp vụ để xác nhận server đã hoàn tất xử lý; nếu cần xác nhận, hãy chọn mô hình có phản hồi hoặc thiết kế cơ chế acknowledgement riêng.
+Backpressure does not replace resource limits, rate limits, or system-wide load control. Nor does it guarantee that data is durably stored or processed exactly once. With fire-and-forget, the client receives no business response confirming the server finished processing; if confirmation is needed, choose a model with a response or design a separate acknowledgment mechanism.
 
-RSocket multiplex nhiều stream logic trên một kết nối vật lý. Mỗi stream có định danh và vòng đời riêng, nên các tương tác độc lập có thể cùng tồn tại trên kết nối đó. Điều này hữu ích khi một client cần vừa gọi request-response, vừa theo dõi nhiều luồng sự kiện và gửi lệnh hai chiều.
+RSocket multiplexes multiple logical streams over one physical connection. Each stream has its own identifier and lifecycle, so independent interactions can coexist on that connection. This is useful when a client needs to perform request-response calls, watch multiple event streams, and send bidirectional commands simultaneously.
 
-## 3. So sánh tổng quan
+## 3. High-Level Comparison
 
-Bảng sau mô tả cách các lựa chọn thường được sử dụng trong ứng dụng. Khả năng thực tế còn phụ thuộc phiên bản protocol, thư viện client/server và hạ tầng triển khai.
+The following table describes how these options are commonly used in applications. Actual capabilities also depend on protocol version, client/server libraries, and deployment infrastructure.
 
-| Tiêu chí | HTTP API | WebSocket thuần | SSE | gRPC | RSocket |
+| Criterion | HTTP API | Raw WebSocket | SSE | gRPC | RSocket |
 |---|---|---|---|---|---|
-| Mô hình chính | Request-response; có thể mở rộng bằng streaming hoặc các cơ chế khác | Kênh thông điệp hai chiều liên tục | Server đẩy sự kiện đến client | RPC unary và streaming | Request-response, fire-and-forget, request-stream, request-channel |
-| Hướng truyền | Thường là client request, server response | Hai chiều sau khi kết nối được thiết lập | Một chiều server → client | Một chiều hoặc hai chiều tùy loại RPC | Một chiều hoặc hai chiều tùy kiểu tương tác |
-| Streaming | Có thể thực hiện, nhưng cách dùng phụ thuộc HTTP version và API | Có thể gửi nhiều message trong cả hai hướng | Có luồng sự kiện server → client | Hỗ trợ client, server và bidirectional streaming | Hỗ trợ stream và channel ở tầng protocol |
-| Backpressure | Không có một mô hình demand của ứng dụng thống nhất cho mọi HTTP API | TCP có điều khiển luồng ở tầng transport; WebSocket API phổ biến không cung cấp demand nghiệp vụ chuẩn | EventSource không cung cấp API demand cho từng event | HTTP/2 flow control và cơ chế flow control của thư viện gRPC | Demand-based flow control cho các tương tác stream |
-| Hợp đồng dữ liệu | Thường dùng JSON/OpenAPI hoặc hợp đồng API riêng | Ứng dụng tự định nghĩa envelope, loại message và correlation ID | Thường là text/event-stream, dữ liệu event do ứng dụng định nghĩa | Protocol Buffers và service definition là lựa chọn phổ biến | Payload và metadata; schema/serialization do ứng dụng và hệ sinh thái chọn |
-| Hỗ trợ trình duyệt | Rất rộng | Rộng qua WebSocket API | Rộng qua EventSource | Thường cần gRPC-Web hoặc gateway phù hợp | Cần client RSocket chạy trên WebSocket và hạ tầng tương thích |
-| Tái kết nối | Client thực hiện retry theo chính sách API | Ứng dụng thường tự quản lý reconnect và đồng bộ trạng thái | EventSource hỗ trợ reconnect và `Last-Event-ID` theo cơ chế SSE | Thư viện có retry policy theo điều kiện; streaming cần xử lý lại phiên | Có keepalive; resume là khả năng tùy chọn và phụ thuộc implementation/cấu hình |
-| Điểm mạnh | Tương thích rộng, dễ cache, dễ tích hợp gateway và công cụ | Linh hoạt cho tương tác realtime hai chiều | Đơn giản cho luồng thông báo một chiều | Hợp đồng rõ, sinh client, hỗ trợ đa ngôn ngữ và streaming | Mô hình tương tác phong phú, multiplexing và backpressure ở tầng protocol |
-| Chi phí cần cân nhắc | Streaming và tương tác phức tạp cần thêm quy ước | Phải tự thiết kế protocol ứng dụng và quản lý luồng | Không phù hợp cho server nhận luồng message từ client | Phụ thuộc HTTP/2 và cần quản lý schema/code generation | Cần thư viện, công cụ quan sát và năng lực vận hành phù hợp |
+| Primary model | Request-response; extensible with streaming or other mechanisms | Continuous bidirectional message channel | Server pushes events to client | Unary and streaming RPC | Request-response, fire-and-forget, request-stream, request-channel |
+| Transfer direction | Usually client request, server response | Bidirectional after connection is established | Unidirectional server → client | Unidirectional or bidirectional depending on RPC type | Unidirectional or bidirectional depending on interaction model |
+| Streaming | Possible, though usage depends on HTTP version and API | Can send many messages in both directions | Has server → client event stream | Supports client, server, and bidirectional streaming | Supports stream and channel at the protocol layer |
+| Backpressure | No single unified application demand model across all HTTP APIs | TCP provides transport-layer flow control; standard WebSocket APIs do not provide standard business demand | EventSource provides no per-event demand API | HTTP/2 flow control and gRPC library flow control mechanisms | Demand-based flow control for stream interactions |
+| Data contract | Usually JSON/OpenAPI or custom API contract | Application defines envelope, message types, and correlation IDs | Usually `text/event-stream`, event data defined by application | Protocol Buffers and service definitions are common choices | Payload and metadata; schema/serialization chosen by application and ecosystem |
+| Browser support | Very broad | Broad via WebSocket API | Broad via EventSource | Usually requires gRPC-Web or compatible gateway | Requires an RSocket client running on WebSocket and compatible infrastructure |
+| Reconnection | Client retries per API policy | Application usually manages reconnect and state sync itself | EventSource supports reconnect and `Last-Event-ID` per SSE spec | Libraries have conditional retry policies; streaming needs session re-handling | Has keepalive; resume is optional and depends on implementation/config |
+| Strengths | Broad compatibility, easy caching, easy gateway and tooling integration | Flexible for bidirectional real-time interaction | Simple for unidirectional notification streams | Clear contracts, client generation, multi-language and streaming support | Rich interaction models, multiplexing, and protocol-level backpressure |
+| Costs to consider | Streaming and complex interactions require extra conventions | Must design application protocol and stream management yourself | Unsuitable for server receiving message streams from client | Depends on HTTP/2 and requires schema/code generation management | Requires suitable libraries, observability tools, and operational capability |
 
-## 4. RSocket và HTTP
+## 4. RSocket and HTTP
 
-### 4.1. HTTP phù hợp với API request-response
+### 4.1. HTTP Fits Request-Response APIs
 
-HTTP là lựa chọn mặc định hợp lý cho phần lớn API nghiệp vụ: tạo tài nguyên, truy vấn, cập nhật, xóa hoặc tải một kết quả. Phương thức, status code, header, cache và các công cụ trung gian đã được chuẩn hóa rộng rãi.
+HTTP is the sensible default choice for most business APIs: creating resources, querying, updating, deleting, or downloading a result. Methods, status codes, headers, caching, and intermediary tools are widely standardized.
 
-Ví dụ, client cần đọc giá hiện tại của một mã cổ phiếu có thể gọi:
+For example, a client needing to read the current price of a stock ticker can call:
 
 ```http
 GET /api/quotes/ACME
 Accept: application/json
 ```
 
-Server trả về một tài liệu JSON. Nếu client cần giá mới sau vài giây, nó có thể gọi lại endpoint theo chu kỳ. Cách polling này dễ triển khai nhưng tạo request lặp lại ngay cả khi dữ liệu không thay đổi; độ trễ cập nhật phụ thuộc chu kỳ polling.
+The server returns a JSON document. If the client needs a fresh price every few seconds, it can call the endpoint periodically. This polling approach is easy to implement but generates repeated requests even when data has not changed; update latency depends on the polling interval.
 
-HTTP cũng có thể truyền dữ liệu dạng stream, và HTTP/2 hỗ trợ multiplexing nhiều stream trên một kết nối. Tuy nhiên, ứng dụng phải chọn cơ chế cụ thể như streaming response, SSE hoặc một giao thức xây dựng trên HTTP. HTTP request-response thông thường không tự cung cấp bốn kiểu tương tác và demand protocol giống RSocket.
+HTTP can also transmit streaming data, and HTTP/2 supports multiplexing multiple streams over a single connection. However, the application must choose a specific mechanism such as streaming responses, SSE, or a protocol built atop HTTP. Standard HTTP request-response does not inherently provide four interaction models and a demand protocol like RSocket.
 
-### 4.2. RSocket phù hợp khi tương tác là một phần của API
+### 4.2. RSocket Fits When Interaction Is Part of the API
 
-Nếu client cần đăng ký một luồng giá và chỉ nhận dữ liệu theo nhu cầu, RSocket request-stream thể hiện trực tiếp ý định đó. Nếu client đồng thời gửi lệnh đăng ký/hủy hoặc lệnh điều khiển và nhận sự kiện liên tục, request-channel có thể biểu diễn hai luồng dữ liệu trong cùng một tương tác.
+If a client needs to subscribe to a price stream and receive data only on demand, RSocket request-stream directly expresses that intent. If the client simultaneously sends subscribe/unsubscribe commands or control commands while receiving continuous events, request-channel can represent both data streams within the same interaction.
 
-Một service Spring Boot có thể khai báo route cho stream như sau:
+A Spring Boot service can declare a stream route as follows:
 
 ```java
 @Controller
@@ -92,7 +92,7 @@ class QuoteRSocketController {
 }
 ```
 
-Client dùng `RSocketRequester` để nhận một `Flux`:
+The client uses `RSocketRequester` to receive a `Flux`:
 
 ```java
 Flux<Quote> quotes = requester
@@ -100,21 +100,21 @@ Flux<Quote> quotes = requester
     .retrieveFlux(Quote.class);
 ```
 
-Đoạn code minh họa cách ánh xạ route và stream trong Spring Messaging. Cấu hình transport, serialization, xác thực và cách tạo `RSocketRequester` cần được thiết lập trong ứng dụng thực tế.
+This code illustrates route and stream mapping in Spring Messaging. Transport configuration, serialization, authentication, and creating the `RSocketRequester` must be set up in a real application.
 
-### 4.3. Khi nào chọn HTTP, khi nào chọn RSocket?
+### 4.3. When to Choose HTTP, When to Choose RSocket?
 
-Chọn HTTP cho API công khai, CRUD, tích hợp đối tác, nội dung cần cache, hoặc khi client và hạ tầng đã hỗ trợ HTTP tốt. Chọn RSocket khi nghiệp vụ cần nhiều kiểu tương tác bất đồng bộ, stream liên tục, trao đổi hai chiều và điều tiết demand ở tầng protocol.
+Choose HTTP for public APIs, CRUD, partner integrations, cacheable content, or when clients and infrastructure already support HTTP well. Choose RSocket when business requirements call for multiple asynchronous interaction models, continuous streams, bidirectional exchange, and protocol-level demand regulation.
 
-Hai lựa chọn có thể cùng tồn tại trong một hệ thống. Ví dụ, HTTP cung cấp endpoint tra cứu snapshot và quản trị; RSocket cung cấp luồng cập nhật realtime cho các client cần theo dõi liên tục.
+Both choices can coexist in one system. For example, HTTP provides snapshot lookup and admin endpoints; RSocket provides real-time update streams for clients needing continuous monitoring.
 
-## 5. RSocket và WebSocket thuần
+## 5. RSocket and Raw WebSocket
 
-### 5.1. WebSocket cung cấp kênh hai chiều
+### 5.1. WebSocket Provides a Bidirectional Channel
 
-Sau bước handshake qua HTTP, WebSocket duy trì một kết nối để client và server gửi message cho nhau. Đây là lựa chọn tự nhiên cho chat, bảng điều khiển realtime, trò chơi nhiều người chơi hoặc ứng dụng cộng tác.
+After an HTTP handshake, WebSocket maintains a connection for client and server to send messages to each other. This is a natural choice for chat, real-time dashboards, multiplayer games, or collaborative applications.
 
-Ví dụ ở trình duyệt:
+Browser example:
 
 ```javascript
 const socket = new WebSocket("wss://api.example.com/live");
@@ -129,29 +129,29 @@ socket.addEventListener("open", () => {
 });
 ```
 
-WebSocket chỉ quy định cách mở kết nối và trao đổi frame/message. Ứng dụng phải tự thống nhất cấu trúc message, tên hành động, mã tương quan request-response, quy tắc lỗi, xác thực ở cấp ứng dụng, subscription, hủy subscription, phiên bản schema và cách khôi phục trạng thái sau reconnect.
+WebSocket only specifies how to open a connection and exchange frames/messages. The application must agree on message structure, action names, request-response correlation IDs, error rules, application-level authentication, subscriptions, unsubscriptions, schema versioning, and how to restore state after reconnecting.
 
-### 5.2. RSocket bổ sung ngữ nghĩa tương tác
+### 5.2. RSocket Adds Interaction Semantics
 
-RSocket có thể dùng WebSocket làm transport nhưng định nghĩa thêm lớp protocol. Thay vì tự quy ước rằng một JSON message có `type: "subscribe"` nghĩa là mở subscription, client có thể dùng request-stream. Thay vì tự quản lý một cặp message cho kênh hai chiều, client có thể dùng request-channel.
+RSocket can use WebSocket as a transport while defining an additional protocol layer. Instead of inventing a convention that a JSON message with `type: "subscribe"` means opening a subscription, the client can use request-stream. Instead of manually managing message pairs for a bidirectional channel, the client can use request-channel.
 
-RSocket cũng quy định stream ID, các loại frame và cơ chế demand cho stream. Nhờ vậy, thư viện hai phía có thể phối hợp việc gửi, nhận và hủy stream theo cùng một mô hình. Metadata có thể mang thông tin định tuyến hoặc thông tin phụ trợ tùy cách ứng dụng cấu hình.
+RSocket also defines stream IDs, frame types, and a demand mechanism for streams. As a result, libraries on both sides can coordinate sending, receiving, and canceling streams under the same model. Metadata can carry routing info or auxiliary information depending on how the application is configured.
 
-Điều đó không có nghĩa RSocket luôn thay thế WebSocket. WebSocket thuần thường phù hợp hơn nếu ứng dụng cần một kênh message đơn giản, client chủ yếu là trình duyệt, hoặc hệ thống đã có protocol message riêng và đội ngũ hiểu rõ cách vận hành nó. RSocket phù hợp khi lợi ích từ các kiểu tương tác, multiplexing và backpressure bù được chi phí đưa thêm protocol cùng thư viện vào hệ thống.
+That does not mean RSocket always replaces WebSocket. Raw WebSocket is often better suited if the application needs a simple message channel, clients are primarily browsers, or the system already has a custom message protocol that the team knows how to operate well. RSocket fits when the benefits of interaction models, multiplexing, and backpressure outweigh the cost of introducing another protocol and library into the system.
 
-### 5.3. So sánh cách xây dựng tính năng
+### 5.3. Comparing Feature Implementation
 
-| Nhu cầu | WebSocket thuần | RSocket |
+| Need | Raw WebSocket | RSocket |
 |---|---|---|
-| Gửi một lệnh và nhận một kết quả | Tự tạo request ID, response ID và timeout | Dùng request-response |
-| Gửi một thông điệp không chờ kết quả | Tự định nghĩa loại message và quy tắc lỗi | Dùng fire-and-forget khi không cần response nghiệp vụ |
-| Nhận luồng sự kiện | Tự định nghĩa subscribe, event và unsubscribe | Dùng request-stream và hủy stream |
-| Gửi và nhận hai luồng dữ liệu liên tục | Tự thiết kế giao thức hai chiều | Dùng request-channel |
-| Điều tiết tốc độ gửi theo demand của bên nhận | Phải tự thiết kế cơ chế ở tầng ứng dụng; TCP chỉ xử lý flow control ở tầng transport | Có demand-based flow control cho stream |
+| Send a command and receive a result | Create request IDs, response IDs, and timeouts yourself | Use request-response |
+| Send a message without waiting for a result | Define message types and error rules yourself | Use fire-and-forget when no business response is needed |
+| Receive an event stream | Define subscribe, event, and unsubscribe yourself | Use request-stream and stream cancellation |
+| Send and receive two continuous data streams | Design a bidirectional protocol yourself | Use request-channel |
+| Regulate send rate by receiver's demand | Must design an application-layer mechanism; TCP only handles transport-layer flow control | Has demand-based flow control for streams |
 
-## 6. RSocket và Server-Sent Events (SSE)
+## 6. RSocket and Server-Sent Events (SSE)
 
-SSE là cơ chế gửi sự kiện từ server về client qua một HTTP response có content type `text/event-stream`. Trình duyệt có thể dùng `EventSource` để mở và duy trì luồng sự kiện:
+SSE is a mechanism for sending events from server to client over an HTTP response with content type `text/event-stream`. Browsers can use `EventSource` to open and maintain the event stream:
 
 ```javascript
 const events = new EventSource("/api/quotes/ACME/events");
@@ -162,11 +162,11 @@ events.onmessage = (event) => {
 };
 
 events.onerror = () => {
-  showConnectionStatus("Đang kết nối lại...");
+  showConnectionStatus("Reconnecting...");
 };
 ```
 
-Một event SSE có thể gồm `event`, `data`, `id` và `retry`. Ví dụ response:
+An SSE event can include `event`, `data`, `id`, and `retry`. Example response:
 
 ```text
 HTTP/1.1 200 OK
@@ -179,17 +179,17 @@ data: {"symbol":"ACME","price":123.45}
 
 ```
 
-SSE có một hướng dữ liệu: server → client. Client gửi lệnh hoặc thay đổi subscription qua một request HTTP riêng. EventSource có cơ chế tự kết nối lại; nếu server phát event ID, trình duyệt có thể gửi `Last-Event-ID` khi reconnect để server tiếp tục từ vị trí phù hợp nếu ứng dụng hỗ trợ lưu và phát lại sự kiện.
+SSE has one data direction: server → client. Clients send commands or change subscriptions via a separate HTTP request. `EventSource` has built-in auto-reconnect; if the server emits event IDs, the browser can send `Last-Event-ID` upon reconnecting so the server resumes from an appropriate point if the application supports storing and replaying events.
 
-RSocket request-stream cũng phù hợp với dữ liệu server phát liên tục, nhưng có thể tham gia vào các tương tác hai chiều khác và hỗ trợ demand ở tầng protocol. Request-channel còn cho phép client gửi stream dữ liệu trong cùng tương tác. Vì vậy, SSE thường đơn giản hơn cho bảng tin, thông báo hoặc cập nhật chỉ đi từ server đến trình duyệt; RSocket phù hợp khi luồng dữ liệu là một phần của phiên tương tác hai chiều hoặc cần backpressure rõ ràng.
+RSocket request-stream also suits continuous server-emitted data, but can participate in other bidirectional interactions and supports protocol-level demand. Request-channel additionally lets clients send a data stream within the same interaction. Thus, SSE is usually simpler for feeds, notifications, or server-to-browser-only updates; RSocket fits when the data stream is part of a bidirectional interactive session or requires explicit backpressure.
 
-SSE không cần WebSocket upgrade và tận dụng hạ tầng HTTP thông thường, nhưng cần cấu hình proxy để tránh buffer response hoặc đóng kết nối nhàn rỗi quá sớm. API `EventSource` trên trình duyệt cũng không cung cấp cách đặt tùy ý header cho request; ứng dụng cần cân nhắc cookie, cùng origin hoặc một cơ chế xác thực phù hợp.
+SSE does not require a WebSocket upgrade and leverages standard HTTP infrastructure, though proxies must be configured to avoid buffering responses or closing idle connections too early. The browser `EventSource` API also offers no way to set arbitrary request headers; applications must consider cookies, same-origin policies, or an appropriate authentication mechanism.
 
-## 7. RSocket và gRPC
+## 7. RSocket and gRPC
 
-### 7.1. gRPC là RPC có hợp đồng dịch vụ
+### 7.1. gRPC Is RPC with a Service Contract
 
-gRPC thường dùng Protocol Buffers để mô tả service và message. Từ file `.proto`, công cụ có thể sinh mã client/server cho nhiều ngôn ngữ. Một service có thể khai báo các kiểu RPC sau:
+gRPC typically uses Protocol Buffers to describe services and messages. From a `.proto` file, tooling can generate client/server code for many languages. A service can declare the following RPC types:
 
 ```proto
 service QuoteService {
@@ -200,84 +200,84 @@ service QuoteService {
 }
 ```
 
-Các phương thức lần lượt minh họa unary request-response, server streaming, client streaming và bidirectional streaming. gRPC thường chạy trên HTTP/2, tận dụng multiplexing và flow control của HTTP/2. Thư viện gRPC còn cung cấp API điều khiển luồng ở một số nền tảng để ứng dụng điều chỉnh việc nhận dữ liệu.
+These methods illustrate unary request-response, server streaming, client streaming, and bidirectional streaming respectively. gRPC usually runs over HTTP/2, taking advantage of HTTP/2 multiplexing and flow control. gRPC libraries also provide flow control APIs on some platforms so applications can regulate data reception.
 
-### 7.2. Điểm giống và khác với RSocket
+### 7.2. Similarities and Differences with RSocket
 
-RSocket và gRPC đều hỗ trợ request-response và streaming; cả hai đều có thể dùng trong giao tiếp service-to-service. Một RPC bidirectional streaming của gRPC có mục tiêu gần với request-channel của RSocket: client và server trao đổi nhiều message trong một call. Server streaming của gRPC gần với request-stream. Tuy nhiên, mô hình và chi tiết điều khiển luồng của hai protocol không giống hệt nhau.
+RSocket and gRPC both support request-response and streaming; both can be used in service-to-service communication. A gRPC bidirectional streaming RPC is close in purpose to RSocket's request-channel: client and server exchange multiple messages within one call. gRPC server streaming is close to request-stream. However, the models and flow-control details of the two protocols are not identical.
 
-Khác biệt đáng chú ý nằm ở cách định nghĩa hợp đồng và phạm vi tương tác:
+Notable differences lie in how contracts are defined and the scope of interactions:
 
-- **gRPC** đặt trọng tâm vào service/method và schema được mô tả rõ, thường bằng Protocol Buffers. Code generation giúp các nhóm đa ngôn ngữ chia sẻ hợp đồng và giảm lỗi khi gọi service.
-- **RSocket** đặt trọng tâm vào các kiểu tương tác và stream. Route cùng payload/metadata được trao đổi qua protocol; schema và serialization của dữ liệu nghiệp vụ do ứng dụng lựa chọn và quản lý.
-- **RSocket** có fire-and-forget như một kiểu tương tác được định nghĩa trong protocol. Với gRPC, ứng dụng thường biểu diễn thao tác không cần kết quả bằng một RPC có response rỗng hoặc bằng một cơ chế gửi sự kiện khác; ngữ nghĩa không giống fire-and-forget của RSocket.
-- **gRPC** có hệ sinh thái sinh mã, interceptor, status, deadline và tích hợp đa ngôn ngữ trưởng thành. **RSocket** thuận tiện khi ứng dụng reactive cần nhiều kiểu tương tác trên một kết nối và muốn demand-based flow control thống nhất cho stream.
+- **gRPC** emphasizes services/methods and explicitly described schemas, usually via Protocol Buffers. Code generation helps polyglot teams share contracts and reduce errors when calling services.
+- **RSocket** emphasizes interaction models and streams. Routes along with payloads/metadata are exchanged via the protocol; schema and serialization of business data are chosen and managed by the application.
+- **RSocket** has fire-and-forget as a protocol-defined interaction model. In gRPC, applications typically represent an operation needing no result using an RPC with an empty response or a separate event-sending mechanism; its semantics are not the same as RSocket's fire-and-forget.
+- **gRPC** has a mature ecosystem of code generation, interceptors, statuses, deadlines, and multi-language integration. **RSocket** is convenient when reactive applications need multiple interaction types on a single connection and want unified demand-based flow control for streams.
 
-gRPC không chỉ dành cho request-response: bidirectional streaming là khả năng quan trọng của nó. Ngược lại, RSocket cũng không tự cung cấp hợp đồng kiểu dữ liệu sinh mã tương đương `.proto`. Khi cần hợp đồng liên ngôn ngữ chặt chẽ và API RPC chuẩn hóa, gRPC thường là lựa chọn rõ ràng. Khi cần mô hình reactive với request-channel, fire-and-forget và stream multiplexed, RSocket đáng cân nhắc.
+gRPC is not just for request-response: bidirectional streaming is a key capability. Conversely, RSocket does not automatically provide generated typed contracts equivalent to `.proto`. When strict cross-language contracts and standardized RPC APIs are needed, gRPC is usually the clear choice. When a reactive model with request-channel, fire-and-forget, and multiplexed streams is needed, RSocket is worth considering.
 
-### 7.3. Giới hạn khi gọi từ trình duyệt
+### 7.3. Limitations When Calling from Browsers
 
-gRPC thông thường dựa trên HTTP/2 và các khả năng của runtime gRPC. Trình duyệt không cung cấp đầy đủ API HTTP/2 mà gRPC native cần, nên ứng dụng web thường dùng gRPC-Web cùng proxy hoặc gateway tương thích. Khả năng streaming của gRPC-Web phụ thuộc implementation và không tương đương toàn bộ bidirectional streaming của gRPC native.
+gRPC normally relies on HTTP/2 and gRPC runtime capabilities. Browsers do not expose full HTTP/2 APIs required by native gRPC, so web apps usually use gRPC-Web with a compatible proxy or gateway. gRPC-Web's streaming capabilities depend on the implementation and do not equate to the full bidirectional streaming of native gRPC.
 
-RSocket trong trình duyệt thường cần một implementation client hỗ trợ WebSocket transport. WebSocket API sẵn có không tự hiểu RSocket; ứng dụng phải dùng thư viện RSocket tương ứng và server phải cho phép transport đó. WebSocket thuần và SSE thường dễ tiếp cận hơn nếu yêu cầu phía trình duyệt đơn giản.
+RSocket in browsers usually requires a client implementation supporting WebSocket transport. The built-in WebSocket API does not understand RSocket on its own; the application must use a corresponding RSocket library and the server must allow that transport. Raw WebSocket and SSE are usually more accessible if browser-side requirements are simple.
 
-## 8. Metadata, bảo mật và vòng đời kết nối
+## 8. Metadata, Security, and Connection Lifecycle
 
-### 8.1. Metadata và định tuyến
+### 8.1. Metadata and Routing
 
-Trong RSocket, payload có thể mang phần data và metadata. Data thường chứa nội dung nghiệp vụ; metadata có thể mang route, MIME type hoặc thông tin phụ trợ như xác thực và tracing tùy convention của ứng dụng. Composite metadata cho phép kết hợp nhiều mục metadata trên một payload. Hai phía phải thống nhất MIME type, encoding và quy ước metadata; không nên giả định mọi implementation tự hiểu cùng một metadata tùy biến.
+In RSocket, a payload can carry data and metadata. Data usually holds business content; metadata can carry routes, MIME types, or auxiliary info like authentication and tracing depending on application conventions. Composite metadata allows combining multiple metadata entries on a single payload. Both sides must agree on MIME types, encoding, and metadata conventions; do not assume every implementation automatically understands custom metadata identically.
 
-HTTP dùng header và URL; WebSocket thuần thường truyền metadata trong handshake hoặc message do ứng dụng tự định nghĩa; SSE dùng header của HTTP request và field của event; gRPC có metadata/header riêng cùng schema message. Mỗi cơ chế có phạm vi và quy tắc riêng, nên cần xác định rõ thông tin nào dùng để xác thực, thông tin nào dùng để định tuyến và thông tin nào chỉ phục vụ quan sát.
+HTTP uses headers and URLs; raw WebSocket usually passes metadata in the handshake or application-defined messages; SSE uses HTTP request headers and event fields; gRPC has its own metadata/headers alongside message schemas. Each mechanism has its own scope and rules, so clearly determine what is used for authentication, what is used for routing, and what is strictly for observability.
 
-### 8.2. Bảo mật
+### 8.2. Security
 
-RSocket không tự động làm cho kết nối an toàn. Ứng dụng cần dùng transport bảo mật phù hợp, chẳng hạn TLS cho kết nối TCP hoặc WSS khi chạy trên WebSocket; xác thực danh tính client; kiểm tra quyền trên từng route/thao tác; bảo vệ secret; và giới hạn kích thước, tốc độ cũng như thời gian sống của kết nối. Nếu dùng metadata để gửi thông tin xác thực, cần bảo vệ dữ liệu đó trên đường truyền và tránh ghi token vào log.
+RSocket does not automatically make a connection secure. Applications must use an appropriate secure transport, such as TLS for TCP connections or WSS when running over WebSocket; authenticate client identities; verify permissions per route/operation; protect secrets; and limit message size, rate, and connection lifetime. If metadata is used to transmit credentials, protect that data in transit and avoid logging tokens.
 
-HTTP, SSE và gRPC có thể tận dụng TLS, cơ chế xác thực ở gateway và các công cụ bảo mật HTTP. WebSocket thường xác thực qua handshake, cookie hoặc cơ chế token do ứng dụng thiết kế. Dù chọn công nghệ nào, xác thực kết nối không thay thế authorization cho từng tài nguyên hoặc hành động.
+HTTP, SSE, and gRPC can leverage TLS, gateway authentication mechanisms, and HTTP security tooling. WebSocket usually authenticates via handshake, cookies, or application-designed token mechanisms. Whichever technology is chosen, connection authentication does not replace authorization for individual resources or actions.
 
-### 8.3. Keepalive, reconnect và resume
+### 8.3. Keepalive, Reconnect, and Resume
 
-Kết nối realtime có thể bị gián đoạn bởi mạng di động, proxy, load balancer hoặc việc triển khai lại server. Cần phân biệt ba việc:
+Real-time connections can be interrupted by mobile networks, proxies, load balancers, or server redeployments. Distinguish three things:
 
-1. **Keepalive** giúp phát hiện kết nối không còn hoạt động trong khoảng thời gian cấu hình.
-2. **Reconnect** tạo một kết nối mới sau khi kết nối cũ bị mất. Ứng dụng phải quyết định đăng ký lại stream, gửi lại lệnh nào và đồng bộ trạng thái ra sao.
-3. **Resume** tiếp tục một phiên RSocket có thể khôi phục nếu cả hai phía, transport và cấu hình đều hỗ trợ. Resume có thể cần lưu trạng thái/frame trong một khoảng thời gian và không phải bảo đảm giao hàng đúng một lần cho mọi nghiệp vụ.
+1. **Keepalive** helps detect dead connections within a configured time interval.
+2. **Reconnect** creates a new connection after the old one is lost. The application must decide how to re-subscribe to streams, which commands to resend, and how to synchronize state.
+3. **Resume** continues a resumable RSocket session if both sides, the transport, and configuration support it. Resume may require retaining state/frames for a period of time and is not an exactly-once delivery guarantee for every business operation.
 
-RSocket có cơ chế keepalive và khả năng resume tùy chọn trong protocol, nhưng khả năng thực tế phụ thuộc implementation và cấu hình. WebSocket thuần thường cần ứng dụng tự thiết kế heartbeat, reconnect và đồng bộ lại subscription. SSE có reconnect tích hợp ở EventSource và có thể dùng event ID để tiếp tục luồng nếu server lưu được lịch sử. gRPC có retry policy cho một số trường hợp, nhưng stream đang hoạt động vẫn cần logic phục hồi phù hợp. HTTP request-response thường dễ retry hơn, với điều kiện thao tác có tính idempotent hoặc có idempotency key.
+RSocket has keepalive and optional resume capabilities in the protocol, though practical support depends on implementation and configuration. Raw WebSocket usually requires the application to design heartbeats, reconnects, and re-subscription synchronization itself. SSE has built-in reconnect in `EventSource` and can use event IDs to continue a stream if the server retains history. gRPC has retry policies for certain cases, though active streams still require appropriate recovery logic. HTTP request-response is usually easier to retry, provided the operation is idempotent or uses an idempotency key.
 
-Không nên coi reconnect là bằng chứng rằng mọi message trong thời gian mất mạng đã được xử lý. Với thao tác quan trọng như thanh toán hoặc tạo đơn hàng, cần thiết kế idempotency, acknowledgement, lưu trạng thái và đối soát ở tầng nghiệp vụ.
+Do not treat reconnect as proof that all messages during a network outage were processed. For critical operations like payments or order creation, design idempotency, acknowledgments, state persistence, and reconciliation at the business layer.
 
-## 9. Chọn công nghệ theo tình huống
+## 9. Choosing a Technology by Scenario
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically Suitable Choice | Reason |
 |---|---|---|
-| CRUD, API công khai, tích hợp hệ thống bên ngoài | HTTP/REST | Tương thích rộng, dễ cache, dễ kiểm thử và được hỗ trợ bởi gateway/tooling phổ biến. |
-| Server chỉ cần đẩy thông báo hoặc cập nhật đến trình duyệt | SSE | Mô hình một chiều đơn giản, EventSource hỗ trợ reconnect. |
-| Chat hoặc giao diện web cần gửi/nhận message hai chiều | WebSocket | Kênh hai chiều trực tiếp; phù hợp khi protocol message do ứng dụng kiểm soát. |
-| Giao tiếp giữa service đa ngôn ngữ, cần schema và code generation | gRPC | Hợp đồng `.proto`, client/server sinh mã và nhiều kiểu streaming. |
-| Ứng dụng Java reactive cần request-channel, nhiều kiểu tương tác và backpressure | RSocket | Mô hình tương tác phong phú, multiplexing và demand-based flow control. |
+| CRUD, public APIs, external system integration | HTTP/REST | Broad compatibility, easy caching, easy testing, and supported by common gateways/tooling. |
+| Server only needs to push notifications or updates to browser | SSE | Simple one-way model; `EventSource` supports reconnect. |
+| Chat or web UI needing bidirectional message send/receive | WebSocket | Direct bidirectional channel; fits when message protocol is controlled by the application. |
+| Multi-language service-to-service communication needing schemas and code generation | gRPC | `.proto` contracts, generated client/server code, and multiple streaming styles. |
+| Reactive Java apps needing request-channel, multiple interaction types, and backpressure | RSocket | Rich interaction models, multiplexing, and demand-based flow control. |
 
-Một hệ thống có thể dùng nhiều công nghệ ở các ranh giới khác nhau. Ví dụ, nền tảng quản lý thiết bị có thể dùng HTTP cho cấu hình và truy vấn lịch sử, SSE cho trang giám sát chỉ đọc, RSocket giữa các service reactive cần gửi lệnh và nhận telemetry hai chiều, hoặc gRPC cho các API nội bộ có schema được chia sẻ giữa nhiều ngôn ngữ.
+A single system can use multiple technologies at different boundaries. For instance, a device-management platform might use HTTP for configuration and historical queries, SSE for read-only monitoring pages, RSocket between reactive services needing bidirectional command sending and telemetry reception, or gRPC for internal APIs with schemas shared across multiple languages.
 
-Không nên chọn RSocket chỉ vì hệ thống có chữ “realtime”. Nếu dữ liệu chỉ cần đẩy một chiều đến trình duyệt, SSE có thể ít phức tạp hơn. Nếu cần một kênh hai chiều đơn giản, WebSocket có thể đủ. Nếu cần RPC có hợp đồng đa ngôn ngữ, gRPC thường phù hợp hơn. RSocket có giá trị khi các đặc tính của nó giải quyết trực tiếp nhu cầu tương tác và điều tiết luồng của hệ thống.
+Do not choose RSocket just because a system has the word "real-time." If data only needs one-way pushing to browsers, SSE may be less complex. If a simple bidirectional channel is needed, WebSocket may suffice. If multi-language contract-based RPC is needed, gRPC is usually a better fit. RSocket adds value when its features directly solve the system's interaction and flow-regulation needs.
 
-## 10. Những yếu tố cần đánh giá trước khi triển khai
+## 10. Factors to Evaluate Before Implementing
 
-Trước khi quyết định, hãy trả lời các câu hỏi sau:
+Before deciding, answer these questions:
 
-1. **Hướng dữ liệu:** Client chỉ gửi request, chỉ nhận event, hay hai phía đều gửi dữ liệu liên tục?
-2. **Số lượng và vòng đời stream:** Một kết nối cần một stream hay nhiều stream độc lập? Client có thường xuyên mở/hủy subscription không?
-3. **Điều tiết tải:** Bên nhận có thể xử lý chậm hơn bên phát không? Có cần demand-based backpressure hay chỉ cần giới hạn tốc độ ở tầng ứng dụng?
-4. **Client mục tiêu:** Client là Java service, ứng dụng mobile, trình duyệt hay nhiều nền tảng? Thư viện có hỗ trợ transport và tính năng cần dùng không?
-5. **Hạ tầng:** Load balancer, reverse proxy, firewall, service mesh và nền tảng triển khai có hỗ trợ kết nối dài, TCP hoặc WebSocket không?
-6. **Hợp đồng và phiên bản:** Schema được quản lý bằng OpenAPI, Protocol Buffers hay DTO/serialization riêng? Làm thế nào để nâng cấp client và server độc lập?
-7. **Phục hồi:** Khi mất kết nối, cần retry, reconnect, replay event hay resume? Có yêu cầu idempotency và acknowledgement nào?
-8. **Bảo mật và quan sát:** Xác thực, authorization, tracing, metrics, log và giới hạn tài nguyên được thực hiện ở đâu?
+1. **Data direction:** Does the client only send requests, only receive events, or do both sides continuously send data?
+2. **Stream count and lifecycle:** Does a connection need one stream or multiple independent streams? Do clients frequently open/cancel subscriptions?
+3. **Load regulation:** Can the receiver process slower than the producer? Is demand-based backpressure needed, or is application-level rate limiting sufficient?
+4. **Target clients:** Are clients Java services, mobile apps, browsers, or multiple platforms? Do libraries support the required transport and features?
+5. **Infrastructure:** Do load balancers, reverse proxies, firewalls, service meshes, and deployment platforms support long-lived connections, TCP, or WebSocket?
+6. **Contracts and versioning:** Are schemas managed with OpenAPI, Protocol Buffers, or custom DTOs/serialization? How are client and server upgraded independently?
+7. **Recovery:** On disconnect, do you need retries, reconnect, event replay, or resume? What are the idempotency and acknowledgment requirements?
+8. **Security and observability:** Where are authentication, authorization, tracing, metrics, logging, and resource limits enforced?
 
-Cuối cùng, không nên kết luận một protocol nhanh hơn chỉ dựa trên tên hoặc mô hình của nó. Độ trễ và throughput phụ thuộc kích thước payload, serialization, số lượng stream, tần suất message, mạng, cấu hình runtime và cách xử lý ở hai đầu. Hãy benchmark trên workload đại diện và đo cả latency, throughput, CPU, bộ nhớ, số kết nối, khả năng phục hồi cũng như độ phức tạp vận hành.
+Finally, do not conclude one protocol is faster solely from its name or model. Latency and throughput depend on payload size, serialization, stream count, message frequency, network, runtime configuration, and processing at both ends. Benchmark on a representative workload and measure latency, throughput, CPU, memory, connection count, recovery behavior, as well as operational complexity.
 
-## 11. Kết luận
+## 11. Conclusion
 
-HTTP là nền tảng linh hoạt cho API request-response và tích hợp phổ thông. WebSocket cung cấp kênh hai chiều nhưng để ứng dụng tự định nghĩa protocol message. SSE giải quyết tốt luồng sự kiện một chiều từ server đến trình duyệt. gRPC bổ sung mô hình RPC có schema và hỗ trợ unary cùng nhiều kiểu streaming. RSocket cung cấp các kiểu tương tác bất đồng bộ được định nghĩa ở tầng protocol, multiplexing và backpressure cho stream, đồng thời có thể chạy trên TCP hoặc WebSocket.
+HTTP is a flexible foundation for request-response APIs and general integrations. WebSocket provides a bidirectional channel while leaving message protocol definition to the application. SSE handles unidirectional server-to-browser event streams well. gRPC adds a schema-backed RPC model supporting unary and multiple streaming styles. RSocket provides protocol-defined asynchronous interaction models, multiplexing, and stream backpressure, and can run over TCP or WebSocket.
 
-Khi thiết kế hệ thống Java realtime, hãy bắt đầu từ mô hình tương tác và yêu cầu vận hành. Nếu cần request-channel, fire-and-forget, request-stream và điều tiết demand trong cùng một mô hình reactive, RSocket là một lựa chọn đáng thử nghiệm. Nếu nhu cầu đơn giản hơn, các công nghệ HTTP, SSE, WebSocket hoặc gRPC có thể đáp ứng với chi phí hệ thống thấp hơn.
+When designing real-time Java systems, start from the interaction model and operational requirements. If you need request-channel, fire-and-forget, request-stream, and demand regulation in one reactive model, RSocket is worth experimenting with. If needs are simpler, HTTP, SSE, WebSocket, or gRPC may satisfy them with lower system overhead.

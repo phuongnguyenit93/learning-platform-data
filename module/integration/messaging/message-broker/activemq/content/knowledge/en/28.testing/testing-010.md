@@ -1,13 +1,13 @@
-# Chờ điều kiện bất đồng bộ, cô lập destination và dọn dữ liệu kiểm thử
+# Waiting for Async Conditions, Isolating Destinations, and Cleaning Up Test Data
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Integration test Java/JMS với ActiveMQ Classic và Apache Artemis, sử dụng JDK 17, JUnit 5 và Jakarta Messaging. Bài tập trung vào ba việc thường làm test broker chập chờn: chờ điều kiện có deadline, cô lập queue/topic theo từng test và dọn đúng tài nguyên sau khi test kết thúc.
+> **Chapter:** Testing  
+> **Scope:** Java/JMS integration testing with ActiveMQ Classic and Apache Artemis using JDK 17, JUnit 5, and Jakarta Messaging. Focuses on three areas that commonly make broker tests flaky: deadline-bounded waiting for async conditions, isolating queues/topics per test, and cleaning up resources properly after tests finish.
 
-## 1. Ba nguyên nhân khiến test JMS chập chờn
+## 1. Three Reasons JMS Tests Become Flaky
 
-Một test gửi message rồi lập tức đọc database có thể thất bại dù hệ thống hoạt động đúng: producer chỉ vừa gửi, listener chưa được scheduler gọi, consumer còn đang ghi DB hoặc transaction chưa commit. Thêm một khoảng chờ cố định chỉ che race trong một số lần chạy; CI chậm hơn hoặc broker tải cao vẫn có thể làm test lỗi.
+A test that sends a message and immediately queries the database can fail even when the system works correctly: the producer only just sent the message, the listener hasn't been scheduled yet, the consumer is still writing to the DB, or the transaction hasn't committed. Adding a fixed sleep only hides the race on some runs; slower CI or higher broker load will still break the test.
 
-Test ổn định phải xác định **điều kiện cần chờ**, **thời hạn tối đa**, **event ID**, và **destination mà test sở hữu**.
+Stable tests explicitly define the **condition to wait for**, the **maximum deadline**, the **event ID**, and the **destination owned by the test**.
 
 ```text
 Test thread                  JMS broker / listener              Business store
@@ -16,32 +16,32 @@ Test thread                  JMS broker / listener              Business store
     |--------------------------------->|                              |
     | register consumer/listener       |                              |
     |--------------------------------->|                              |
-    | publish eventId=it-123            |                              |
-    |--------------------------------->| dispatch                      |
+    | publish eventId=it-123           |                              |
+    |--------------------------------->| dispatch                     |
     |                                  |----------------------------->|
     |                                  |                        persist result
     |                                  |<-----------------------------|
     | await(condition, deadline)       |                              |
-    |<----------- result/timeout -------|                              |
+    |<----------- result/timeout ------|                              |
     | assert eventId + state           |                              |
     | close consumer, delete own queue |                              |
 ```
 
-| Điều cần chờ | Cách phù hợp | Không nên |
+| What to wait for | Appropriate approach | What to avoid |
 |---|---|---|
-| Consumer nhận message | CompletableFuture hoặc CountDownLatch hoàn tất từ listener, có timeout | Chờ cố định rồi giả định listener đã chạy |
-| Message xuất hiện trên queue | JMS receive(timeout) | Poll vô hạn hoặc đọc queue dùng chung |
-| Side effect cuối cùng đã commit | Awaitility chờ trạng thái nghiệp vụ theo event ID | Chỉ assert send đã trả về |
+| Consumer receives message | CompletableFuture or CountDownLatch completed by listener, with timeout | Fixed sleep assuming listener ran |
+| Message appears on queue | JMS `receive(timeout)` | Infinite polling or reading a shared queue |
+| Final side effect committed | Awaitility waiting on business state keyed by event ID | Asserting only that `send` returned |
 
-send trả về phản ánh hợp đồng gửi và confirmation của provider; nó không chứng minh listener đã chạy hay DB đã commit. receive trả về cũng không chứng minh business side effect phía sau đã hoàn tất.
+A `send` return reflects the producer contract and provider confirmation; it does not prove the listener ran or the DB committed. Likewise, `receive` returning does not prove downstream business side effects finished.
 
-## 2. Chờ điều kiện bất đồng bộ bằng deadline
+## 2. Waiting for Async Conditions with Deadlines
 
-### 2.1. Dùng CompletableFuture cho callback JMS
+### 2.1. Using CompletableFuture for JMS Callbacks
 
-Khi test cần xác minh broker dispatch message tới consumer, đăng ký listener **trước khi publish** và chuyển kết quả callback thành CompletableFuture. Test thread chờ future với deadline; callback chỉ trích xuất dữ liệu bất biến rồi hoàn tất future.
+When a test needs to verify the broker dispatches a message to a consumer, register the listener **before publishing** and surface the callback result as a `CompletableFuture`. The test thread awaits the future with a deadline; the callback only extracts immutable data and completes the future.
 
-Dependency Awaitility cho test:
+Awaitility test dependency:
 
 ```xml
 <dependency>
@@ -52,9 +52,9 @@ Dependency Awaitility cho test:
 </dependency>
 ```
 
-Trong Spring Boot project, JUnit Jupiter thường đã được quản lý bởi spring-boot-starter-test theo BOM; chỉ thêm Awaitility nếu chưa có.
+In Spring Boot projects, JUnit Jupiter is usually already managed by `spring-boot-starter-test` via the BOM; add Awaitility only if not yet present.
 
-Listener dùng một JMSContext riêng:
+Listener using a dedicated `JMSContext`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -110,9 +110,9 @@ final class AsyncQueueListener implements AutoCloseable {
 }
 ```
 
-Callback không chia sẻ JMSContext với test thread và không gọi thêm thao tác JMS; nó chỉ đọc message rồi hoàn tất future. Context mặc định dùng AUTO_ACKNOWLEDGE, nên message có thể được acknowledge khi callback kết thúc. Ví dụ này xác minh **dispatch trên queue lab riêng**, không chứng minh transaction nghiệp vụ.
+The callback does not share a `JMSContext` with the test thread and performs no extra JMS calls; it simply reads the message and completes the future. Default context mode is `AUTO_ACKNOWLEDGE`, so the message may be acknowledged when the callback finishes. This example verifies **dispatch on an isolated lab queue**, not business transactions.
 
-Producer test:
+Test producer:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -136,7 +136,7 @@ final class TestPublisher {
 }
 ```
 
-Một test dùng hai helper trên:
+A test using both helpers:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -171,9 +171,9 @@ class AsyncJmsIntegrationTest {
 }
 ```
 
-TestBroker là fixture do dự án kiểm thử cung cấp, không phải class JMS có sẵn. QueueAdmin là adapter quản trị broker ở mục 5. Queue và event ID có UUID để test không nhận nhầm message cũ hoặc message của test song song. Listener đóng trước khi queue bị xóa.
+`TestBroker` is a project-provided test fixture, not a standard JMS class. `QueueAdmin` is the broker administration adapter in Section 5. Both queue and event ID carry UUIDs so tests never read old messages or parallel tests' messages. The listener closes before the queue is deleted.
 
-### 2.2. Dùng receive(timeout) khi cần polling đồng bộ
+### 2.2. Using receive(timeout) for Synchronous Polling
 
 ```java
 try (JMSContext context = factory.createContext(user, password);
@@ -185,11 +185,11 @@ try (JMSContext context = factory.createContext(user, password);
 }
 ```
 
-Timeout tính bằng **mili giây**. Khi hết thời gian mà không có message, receive trả null; test cần báo lỗi kèm queue/event ID. Không lặp receive(100) vô hạn vì test có thể treo và che lỗi consumer không chạy.
+Timeouts are in **milliseconds**. If the timeout expires with no message, `receive` returns `null`; tests should fail with the queue/event ID. Never loop `receive(100)` indefinitely, as tests can hang and hide a stalled consumer.
 
-### 2.3. Dùng Awaitility để chờ side effect ở DB
+### 2.3. Using Awaitility to Wait for DB Side Effects
 
-Khi listener nhận message rồi cập nhật database bất đồng bộ, assert trạng thái **được ghi bền vững** theo event ID:
+When a listener receives a message and updates a database asynchronously, assert the **durably persisted** state keyed by event ID:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -205,9 +205,9 @@ await()
             orderRepository.findStatusByEventId(eventId)));
 ```
 
-Điều kiện phải gắn với dữ liệu của test, không phải một order bất kỳ đã tồn tại. Awaitility lặp assertion cho tới khi đạt hoặc quá hạn. 100 ms chỉ là polling interval ví dụ, không phải cam kết broker giao message trong 100 ms. Chọn deadline theo SLA test và thời gian khởi động CI; không kéo dài timeout vô hạn để che consumer bị treo.
+The condition must bind to this test's specific data, not any pre-existing order. Awaitility retries the assertion until it passes or times out. `100 ms` is only an example polling interval, not a promise that the broker delivers within 100 ms. Choose deadlines matching test SLAs and CI startup speed; never stretch timeouts infinitely to mask hung consumers.
 
-### 2.4. Kiểm thử “không có message”
+### 2.4. Testing "No Message Arrives"
 
 ```java
 Message unexpected = consumer.receive(500L);
@@ -215,20 +215,20 @@ assertNull(unexpected,
     "No message should arrive during the 500 ms observation window");
 ```
 
-Kết quả chỉ chứng minh không nhận được message trong **500 ms đó**. Nó không chứng minh message sẽ không đến trong tương lai. Queue phải được cô lập và không có producer/test khác gửi vào.
+This result proves only that no message arrived within **that 500 ms window**. It does not prove a message won't arrive later. The queue must be isolated with no other producers/tests sending to it.
 
-## 3. Chờ broker sẵn sàng và tránh race lúc đăng ký consumer
+## 3. Waiting for Broker Readiness and Avoiding Consumer Registration Races
 
-### 3.1. Readiness không đồng nghĩa cổng TCP đã mở
+### 3.1. Readiness Is Not Simply an Open TCP Port
 
-Broker process có thể mở port trước khi hoàn tất recovery persistence, cấu hình security hoặc provisioning destination. Chờ điều kiện mà test thật sự cần:
+A broker process can open its port before finishing persistence recovery, security setup, or destination provisioning. Wait for the exact condition the test actually requires:
 
-- Có thể tạo JMS connection với credential test.
-- Destination đã được provision.
-- Consumer tạo được và start.
-- Nếu test HA, backup đã đồng bộ theo điều kiện topology trước khi fault injection.
+- A JMS connection can be created with test credentials.
+- Destinations are provisioned.
+- Consumers can be created and started.
+- For HA tests, backups are synchronized per topology rules before injecting faults.
 
-Ví dụ Awaitility kiểm tra consumer có thể đăng ký:
+Awaitility example verifying consumer registration works:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -256,36 +256,36 @@ static void awaitBrokerReady(ConnectionFactory factory,
 }
 ```
 
-healthQueue phải được provision trước và chỉ dùng cho probe. Hàm này xác nhận khả năng mở consumer, **không** chứng minh persistence, mọi destination hoặc business flow đã sẵn sàng. Khi timeout, log exception cuối cùng để chẩn đoán auth, DNS, port hoặc broker startup.
+`healthQueue` must be pre-provisioned and reserved strictly for probing. This helper verifies consumer creation works; it **does not** prove persistence, all other destinations, or business flows are ready. On timeout, log the last exception to diagnose auth, DNS, port, or broker startup issues.
 
-### 3.2. Đăng ký consumer trước khi publish
+### 3.2. Registering Consumers Before Publishing
 
-Với queue, persistent message có thể nằm lại chờ consumer; nhưng tạo consumer trước giúp test tránh phụ thuộc auto-create policy và xác nhận listener đã start. Với **Topic non-durable**, thứ tự càng quan trọng: publish trước khi subscriber tồn tại có thể khiến message bị bỏ qua đúng theo pub/sub semantics.
+For queues, persistent messages can sit waiting for a consumer; however, creating the consumer first avoids relying on auto-create policies and confirms the listener is running. For **non-durable topics**, ordering matters even more: publishing before the subscriber exists causes messages to be skipped per pub/sub semantics.
 
-Trình tự ổn định:
+Reliable sequence:
 
-1. Provision destination riêng và đợi broker xác nhận.
-2. Tạo consumer/listener, đăng ký callback rồi gọi JMSContext.start().
-3. Publish event với eventId riêng.
-4. Chờ callback hoặc business state bằng deadline.
-5. Đóng consumer/context rồi mới xóa destination.
+1. Provision the dedicated destination and wait for broker confirmation.
+2. Create the consumer/listener, attach callbacks, and call `JMSContext.start()`.
+3. Publish the event with a unique `eventId`.
+4. Await the callback or business state with a deadline.
+5. Close consumer/context before deleting the destination.
 
-Không dùng khoảng sleep sau khi tạo consumer để “đảm bảo đã sẵn sàng”. Nếu cần readiness rõ ràng, expose signal từ fixture sau khi consumer được tạo/start hoặc dùng health probe có kiểm soát.
+Never sleep after creating a consumer to "make sure it is ready." If explicit readiness is needed, expose a signal from the fixture after consumer creation/start or use a controlled health probe.
 
-## 4. Cô lập destination cho từng test
+## 4. Isolating Destinations per Test
 
-### 4.1. Vì sao một queue cố định gây nhiễm chéo?
+### 4.1. Why Does a Fixed Queue Cause Cross-Test Pollution?
 
-Nếu mọi test cùng dùng orders.test, test timeout có thể để lại persistent message; test sau nhận message cũ và pass sai. Khi chạy song song, test A có thể nhận message test B. Purge trước test chỉ che triệu chứng và có thể xóa dữ liệu test khác đang dùng.
+If every test shares `orders.test`, a timed-out test can leave persistent messages behind; the next test consumes stale messages and falsely passes. Under parallel runs, Test A can steal Test B's messages. Purging before tests only masks symptoms and risks wiping data another test is actively using.
 
-Ưu tiên **unique destination per test**:
+Prefer **unique destinations per test**:
 
 ```text
 it.orders.<build-id>.<test-run-id>.<uuid>
 it.inventory.<build-id>.<test-run-id>.<uuid>
 ```
 
-Tên destination nên có prefix it./test., dùng ký tự đơn giản, không chứa PII, có run ID/UUID để tránh trùng giữa parallel test và CI retry. Prefix giúp truy vết, nhưng không tự chứng minh quyền sở hữu.
+Destination names should use an `it.`/`test.` prefix, simple characters, no PII, and include a run ID/UUID to avoid collisions across parallel tests and CI retries. Prefixes aid traceability, though they do not enforce ownership by themselves.
 
 ```java
 String runId = UUID.randomUUID().toString().replace("-", "");
@@ -293,51 +293,51 @@ String queueName = "it.billing." + runId;
 String eventId = "evt-" + runId;
 ```
 
-### 4.2. Selector không thay thế queue riêng
+### 4.2. Selectors Do Not Replace Dedicated Queues
 
 ```java
 String selector = "testRunId = '" + runId + "'";
 JMSConsumer consumer = context.createConsumer(queue, selector);
 ```
 
-Selector chỉ giới hạn message consumer nhìn thấy. Message cũ không khớp selector vẫn nằm trong queue, chiếm memory/store hoặc được consumer khác nhận. Selector không tự cô lập queue và không phải cơ chế cleanup. Nếu buộc dùng queue chung, cần owner, selector duy nhất, không có consumer rộng và quy trình dọn dữ liệu được khóa đồng bộ; tốt hơn vẫn là queue riêng.
+Selectors only limit what messages a consumer sees. Unmatched old messages stay in the queue, consuming memory/store or getting consumed by broader consumers. Selectors do not isolate queues and are not a cleanup mechanism. If forced to share a queue, you need clear ownership, unique selectors, no unselective consumers, and synchronized cleanup; dedicated queues are still far better.
 
-### 4.3. Topic cần cô lập subscription identity
+### 4.3. Topics Need Isolated Subscription Identities
 
-- Non-durable subscriber chỉ nhận event trong thời gian subscription tồn tại.
-- Durable subscriber phải có identity duy nhất cho test, thường gồm clientID và subscription name; tái sử dụng identity có thể làm test nhận backlog cũ.
-- Shared durable subscription cho test song song cần subscription riêng cho từng test run nếu mục tiêu là cô lập. Dùng chung một subscription sẽ khiến các test cạnh tranh message.
-- Đóng consumer rồi unsubscribe durable subscription do test sở hữu; không unsubscribe subscription dùng chung.
+- Non-durable subscribers receive events only while the subscription exists.
+- Durable subscribers must have test-unique identities, typically including `clientID` and subscription name; reusing identities can make tests consume stale backlogs.
+- Shared durable subscriptions in parallel tests need separate subscriptions per test run if isolation is the goal. Sharing one subscription makes tests compete for messages.
+- Close consumers then unsubscribe test-owned durable subscriptions; never unsubscribe shared subscriptions.
 
-Ví dụ JMS 1.1-style:
+JMS 1.1-style example:
 
 ```java
 String suffix = UUID.randomUUID().toString().replace("-", "");
 String clientId = "it-billing-" + suffix;
 String subscription = "orders-" + suffix;
 
-connection.setClientID(clientId); // trước khi tạo Session/consumer
+connection.setClientID(clientId); // before creating Session/consumer
 MessageConsumer consumer =
     session.createDurableSubscriber(topic, subscription);
 ```
 
-Với JMS 2.x có thể dùng JMSContext.createDurableConsumer(topic, subscription). Unsubscribe đúng subscription sau khi consumer đã đóng; không xóa subscription do môi trường dùng chung sở hữu.
+With JMS 2.x, you can use `JMSContext.createDurableConsumer(topic, subscription)`. Unsubscribe the exact subscription after closing the consumer; never delete subscriptions owned by shared environments.
 
-### 4.4. Provision queue là trách nhiệm của fixture
+### 4.4. Queue Provisioning Is the Fixture's Responsibility
 
-context.createQueue("it.billing.x") tạo destination object/handle phía client; nó **không phải lệnh portable** bảo đảm physical queue đã được tạo trên mọi broker.
+`context.createQueue("it.billing.x")` creates a client-side destination handle; it **is not a portable command** guaranteeing a physical queue has been created on every broker.
 
 | Broker | Provision | Cleanup |
 |---|---|---|
-| ActiveMQ Classic | Management/JMX BrokerViewMBean.addQueue(name) hoặc provisioning được phép của broker | Sau khi consumer đóng, BrokerViewMBean.removeQueue(name) |
-| Artemis | Management API tạo address/queue với routing type phù hợp; ANYCAST cho competing consumers | Management API destroyQueue(name) hoặc admin adapter |
-| JMS TemporaryQueue | Session.createTemporaryQueue() hoặc JMSContext.createTemporaryQueue() | TemporaryQueue.delete() hoặc đóng connection sở hữu |
+| ActiveMQ Classic | Management/JMX `BrokerViewMBean.addQueue(name)` or permitted broker provisioning | After closing consumer, `BrokerViewMBean.removeQueue(name)` |
+| Artemis | Management API creates address/queue with proper routing type; ANYCAST for competing consumers | Management API `destroyQueue(name)` or admin adapter |
+| JMS `TemporaryQueue` | `Session.createTemporaryQueue()` or `JMSContext.createTemporaryQueue()` | `TemporaryQueue.delete()` or close owning connection |
 
-Trong Artemis, queue gắn với address và routing type; test competing consumers thường dùng **ANYCAST**. Không tạo multicast queue nếu test chỉ muốn một message được một worker nhận. Nếu bật auto-create destination, vẫn cần kiểm tra tài nguyên thực sự tồn tại và có chính sách auto-delete phù hợp; không dựa vào default khác nhau giữa phiên bản.
+In Artemis, queues belong to addresses and routing types; competing-consumer tests usually use **ANYCAST**. Never create a multicast queue if the test intends each message to go to a single worker. Even if destination auto-create is enabled, verify the resource actually exists and has matching auto-delete policies; never rely on defaults that change between versions.
 
-## 5. Cleanup đúng thứ tự và đúng quyền sở hữu
+## 5. Cleaning Up in the Right Order and with Clear Ownership
 
-### 5.1. Vòng đời teardown
+### 5.1. Teardown Lifecycle
 
 ```text
 Create unique queue/subscription
@@ -361,17 +361,17 @@ Create unique queue/subscription
        Record cleanup result
 ```
 
-Đóng consumer trước khi xóa queue để tránh race giữa callback đang chạy và management operation. Nếu listener thực hiện side effect bất đồng bộ, chờ side effect đạt trạng thái terminal trước khi đóng. Khi test fail do timeout, vẫn đóng resource trong finally/@AfterEach; không để connection mở và consumer giữ message.
+Close consumers before deleting queues to avoid races between running callbacks and management operations. If a listener runs async side effects, wait until side effects reach a terminal state before closing. Even when a test fails by timeout, still close resources in `finally`/`@AfterEach`; never leave connections open holding messages.
 
-### 5.2. Queue vĩnh viễn và TemporaryQueue
+### 5.2. Permanent Queues vs. TemporaryQueue
 
-TemporaryQueue phù hợp cho request/reply hoặc reply-to riêng. Nó được connection tạo và sở hữu; delete() hoặc đóng connection sẽ dọn destination tạm theo provider. Tuy nhiên:
+`TemporaryQueue` works well for request/reply or private reply-to queues. It is created and owned by a connection; calling `delete()` or closing that connection cleans up the temporary destination per provider. However:
 
-- Không dùng TemporaryQueue để kiểm tra persistent backlog qua broker restart.
-- Không dùng nó thay queue durable của ứng dụng.
-- Queue vĩnh viễn phải được xóa qua management/admin API hoặc lifecycle của test broker.
+- Never use `TemporaryQueue` to test persistent backlogs across broker restarts.
+- Never substitute it for durable application queues.
+- Permanent queues must be deleted via management/admin APIs or the test broker's lifecycle.
 
-### 5.3. Adapter quản trị riêng cho fixture
+### 5.3. Dedicated Admin Adapter for Fixtures
 
 ```java
 interface QueueAdmin {
@@ -385,7 +385,7 @@ record QueueState(long messageCount,
                   long consumerCount) {}
 ```
 
-ClassicQueueAdmin có thể dùng BrokerView MBean để add/remove queue và QueueView MBean để đọc trạng thái. ArtemisQueueAdmin dùng management API để tạo/xóa queue và đọc QueueControl. Hai adapter dùng **credential quản trị của broker test**, không cấp credential đó cho code nghiệp vụ.
+`ClassicQueueAdmin` can use `BrokerView` MBean to add/remove queues and `QueueView` MBean to inspect state. `ArtemisQueueAdmin` uses the management API to create/delete queues and read `QueueControl`. Both adapters use **test-broker admin credentials**—never grant admin credentials to business code.
 
 Pseudo-flow:
 
@@ -404,25 +404,25 @@ try {
 }
 ```
 
-Đây là cấu trúc teardown; closeAllJmsResources() phải đóng mọi resource do test mở. Nếu test đã ném exception và cleanup cũng lỗi, giữ exception gốc và đính cleanup exception bằng addSuppressed() để không che nguyên nhân ban đầu.
+This is the teardown structure; `closeAllJmsResources()` must close every resource opened by the test. If the test already threw an exception and cleanup also fails, preserve the original exception and attach the cleanup failure with `addSuppressed()` so the root cause is not hidden.
 
-**Không dùng purge() thay deleteQueue().** Purge xóa message nhưng để destination tồn tại; delete queue xóa cả tài nguyên test sở hữu. Chỉ xóa queue riêng khi chắc chắn nó thuộc run hiện tại.
+**Never use `purge()` in place of `deleteQueue()`.** Purging empties messages while leaving the destination behind; deleting removes the test-owned resource itself. Delete a queue only when certain it belongs to the current run.
 
-### 5.4. Classic và Artemis quản lý queue
+### 5.4. Queue Management in Classic and Artemis
 
-Classic BrokerView MBean thường có ObjectName:
+Classic `BrokerView` MBean typically uses the ObjectName:
 
 ```text
 org.apache.activemq:type=Broker,brokerName=<broker-name>
 ```
 
-BrokerViewMBean.addQueue(String) và removeQueue(String) là operation quản trị; removeQueue xóa destination cùng dữ liệu trong queue. QueueViewMBean cung cấp QueueSize, InFlightCount, ConsumerCount để kiểm tra trước cleanup. Chỉ gọi trên broker lab sau khi consumer/producer đã đóng.
+`BrokerViewMBean.addQueue(String)` and `removeQueue(String)` are administrative operations; `removeQueue` deletes the destination along with its queued data. `QueueViewMBean` exposes `QueueSize`, `InFlightCount`, and `ConsumerCount` to inspect before cleanup. Invoke only on a lab broker after consumers/producers have closed.
 
-Artemis dùng management API/JMX. Fixture admin có thể gọi operation destroyQueue(queueName) trên ActiveMQServerControl sau khi xác minh queue thuộc prefix test. Khi tạo queue, dùng routing type ANYCAST cho competing consumers; không xóa address dùng chung nếu queue khác còn gắn trên đó. Tên MBean và overload management API có thể phụ thuộc phiên bản/deployment, vì vậy adapter cần được kiểm tra với đúng Artemis version.
+Artemis uses its management API/JMX. Admin fixtures can invoke `destroyQueue(queueName)` on `ActiveMQServerControl` after confirming the queue carries the test prefix. When creating queues, use routing type `ANYCAST` for competing consumers; never delete shared addresses if other queues remain attached. MBean names and management API overloads can vary by version/deployment, so test the adapter against your exact Artemis version.
 
-## 6. JUnit 5 fixture: tạo, kiểm thử và dọn queue riêng
+## 6. JUnit 5 Fixture: Create, Test, and Clean Up an Isolated Queue
 
-Ví dụ cấu trúc test dùng helper ở trên:
+Example test structure using the helpers above:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -475,13 +475,13 @@ class OrderQueueIT {
 }
 ```
 
-TestBroker, QueueAdmin, QueueState, AsyncQueueListener và TestPublisher là helper của project test. Ví dụ nhấn mạnh thứ tự sở hữu resource; adapter admin cần xác định rõ hành vi khi queue không tồn tại (delete idempotent hoặc báo lỗi đã phân loại).
+`TestBroker`, `QueueAdmin`, `QueueState`, `AsyncQueueListener`, and `TestPublisher` are test-project helpers. The example highlights resource ownership order; the admin adapter should explicitly define behavior if a queue does not exist (idempotent delete or classified error).
 
-Trong Spring Boot có thể đóng gói fixture bằng JUnit extension hoặc BeforeEach/AfterEach, nhưng vẫn giữ nguyên tắc: mỗi test có run ID riêng, consumer đóng trước delete, chỉ xóa destination do fixture tạo và cleanup failure không che lỗi test gốc.
+In Spring Boot, fixtures can be packaged as a JUnit extension or `@BeforeEach`/`@AfterEach` methods while keeping the same rules: every test gets a unique run ID, consumers close before deletion, only fixture-created destinations are deleted, and cleanup errors never mask the original test failure.
 
-## 7. Chờ business side effect và kiểm tra idempotency
+## 7. Waiting for Business Side Effects and Testing Idempotency
 
-Nhận được JMS message chưa đủ nếu mục tiêu integration test là xác minh service xử lý message. Chờ trạng thái **được ghi bền vững**:
+Receiving a JMS message is not enough when the integration test aims to verify that a service processes the message. Wait for the **durably persisted** state:
 
 ```java
 @Test
@@ -501,93 +501,93 @@ void listenerUpdatesProjectionEventually() {
 }
 ```
 
-Repository phải đọc từ transaction/connection có thể nhìn thấy commit của listener; đừng giữ DB snapshot cũ từ transaction test mở trước đó.
+The repository must query from a transaction/connection that can see the listener's commit; never hold an older DB snapshot from an open test transaction.
 
-Nếu listener cập nhật DB rồi ACK message:
+When a listener updates a DB and then ACKs the message:
 
-- JMS local transaction không tự commit DB.
-- @Transactional mặc định có thể trỏ tới DB transaction manager chứ không phải JMS transaction manager.
-- Nếu không dùng XA/JTA, DB commit thành công nhưng JMS ACK thất bại có thể khiến message redeliver.
-- Test nên xác minh idempotency theo event ID: cùng event giao lại không tạo hai business records/side effects.
+- JMS local transactions do not automatically commit the DB.
+- Default `@Transactional` may point to the DB transaction manager rather than a JMS transaction manager.
+- Without XA/JTA, DB commit succeeding while JMS ACK fails can trigger redelivery.
+- Tests should verify idempotency by event ID: delivering the same event again must not create two business records/side effects.
 
-Không assert callback count bằng 1 như bảo đảm exactly-once. Assert số business record duy nhất và trạng thái cuối theo event ID.
+Do not assert callback count equals 1 as a proxy for exactly-once. Assert a single business record and the final state keyed by event ID.
 
-## 8. Chạy song song và chống dữ liệu tồn từ lần trước
+## 8. Running in Parallel and Preventing Leftover Data from Prior Runs
 
-| Tài nguyên | Quy tắc khi chạy song song |
+| Resource | Rule for parallel runs |
 |---|---|
-| Queue | Unique theo test method/run; không dùng queue cố định |
-| Topic durable subscription | Unique clientID + subscription name |
-| Event | eventId duy nhất; property runId để truy vết |
-| Database | Schema/tenant/partition hoặc khóa dữ liệu test riêng |
-| Broker admin | Không wildcard delete; ownership rõ |
-| ConnectionFactory | Có thể reuse theo provider contract; mỗi test dùng JMSContext/Session riêng |
+| Queue | Unique per test method/run; never use a fixed queue |
+| Durable topic subscription | Unique `clientID` + subscription name |
+| Event | Unique `eventId`; `runId` property for tracing |
+| Database | Separate schema/tenant/partition or isolated test data keys |
+| Broker admin | No wildcard deletes; explicit ownership |
+| ConnectionFactory | Reusable per provider contract; each test creates its own `JMSContext`/Session |
 
-JMSContext và Session không nên chia sẻ đồng thời giữa test threads. Có thể reuse factory được fixture quản lý, nhưng mỗi test tạo context/session riêng.
+`JMSContext` and `Session` must never be shared concurrently across test threads. You can reuse a fixture-managed factory, yet each test creates its own context/session.
 
-CI có thể retry trên cùng broker và persistence volume. Dùng buildId + retryId + UUID; nếu cần sweep resource cũ sau khi CI bị kill:
+CI may retry on the same broker and persistence volume. Include `buildId` + `retryId` + `UUID`; if sweeping stale resources after a killed CI job:
 
-1. Chỉ chọn queue thuộc prefix test do pipeline sở hữu.
-2. Kiểm tra tuổi, owner/run metadata và không có consumer hoạt động.
-3. Ghi danh sách queue sắp xóa vào log artifact.
-4. Xóa từng queue cụ thể qua admin API; lỗi cleanup phải được báo.
+1. Select only queues matching the test prefix owned by that pipeline.
+2. Check age, owner/run metadata, and zero active consumers.
+3. Write the list of queues scheduled for deletion to a log artifact.
+4. Delete each specific queue via the admin API; report cleanup failures.
 
-Không sweep wildcard it.> trên broker dùng chung bởi nhiều pipeline nếu không có lease/ownership. Prefix tên không tự chứng minh quyền sở hữu.
+Never sweep wildcard `it.>` on a broker shared across pipelines without leases/ownership. A name prefix alone does not prove ownership.
 
-### Dọn message hay xóa destination?
+### Drain Messages or Delete the Destination?
 
-| Mục đích | Hành động |
+| Purpose | Action |
 |---|---|
-| Test sở hữu queue độc lập, kết thúc run | Đóng consumer rồi delete queue qua admin API |
-| Test dùng TemporaryQueue | Gọi TemporaryQueue.delete() hoặc đóng connection sở hữu |
-| Chỉ xóa message của run trong queue dùng chung | Consume/ACK theo selector hoặc operation lọc đã được phê duyệt |
-| Queue shared có nhiều owner | Không purge; tách queue/namespace |
-| Durable Topic subscription do test tạo | Đóng consumer rồi unsubscribe đúng identity |
-| Broker test container bị hủy toàn bộ | Bỏ data directory cùng container; không tác động broker dùng chung |
+| Test owns dedicated queue, run finishes | Close consumers then delete queue via admin API |
+| Test uses `TemporaryQueue` | Call `TemporaryQueue.delete()` or close owning connection |
+| Remove only this run's messages from a shared queue | Consume/ACK by selector or approved filtered operation |
+| Shared queue with multiple owners | Never purge; split queues/namespaces |
+| Test-created durable topic subscription | Close consumer then unsubscribe that exact identity |
+| Ephemeral test broker container torn down | Discard data directory with container; never touch shared brokers |
 
-Database rollback không tự rollback message trên broker trừ khi đã cấu hình distributed transaction. Ngược lại, xóa queue không rollback database side effect mà listener đã ghi.
+Database rollbacks do not roll back messages on the broker unless a distributed transaction is configured. Conversely, deleting a queue does not roll back database side effects already written by a listener.
 
-## 9. Chẩn đoán timeout và cleanup lỗi
+## 9. Diagnosing Timeouts and Cleanup Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Điều tra |
+| Symptom | Common cause | Investigation |
 |---|---|---|
-| Future timeout, queue vẫn có message | Consumer chưa start, selector sai, listener không kết nối | Destination, consumer count, auth và event ID |
-| Future timeout, queue trống | Producer gửi nhầm broker/destination, message bị consumer khác nhận, TTL/expiry hoặc Topic không durable | Broker URL, message ID, expiry, subscriber identity |
-| Chạy riêng pass, chạy parallel fail | Queue/subscription dùng chung hoặc event ID trùng | Unique queue/subscription và DB namespace |
-| Nhận message cũ | Queue persistent được tái sử dụng sau CI retry | Unique destination/run ID |
-| Cleanup báo queue vẫn có consumer | Listener chưa đóng hoặc callback còn chạy | Đóng resource, đợi callback terminal |
-| Delete queue thất bại | Management policy, active consumer hoặc broker khác | Inspect consumer/in-flight; không force delete khi chưa rõ owner |
-| Test mất message sau callback | AUTO_ACKNOWLEDGE đã ACK khi callback kết thúc | Queue riêng; chọn transacted/client-ack nếu test ACK semantics |
-| Awaitility chờ quá lâu | Không có atMost, điều kiện thiếu deadline | Luôn đặt timeout, chỉ ignore lỗi tạm thời dự kiến |
-| Broker ready nhưng test không nhận | Port mở trước khi security/destination sẵn sàng | Readiness đúng tầng và ACL/destination |
-| CI cleanup xóa queue test khác | Sweep wildcard không có owner boundary | Run ID, lease, delete queue cụ thể |
+| Future times out, queue still has message | Consumer not started, wrong selector, listener disconnected | Destination, consumer count, auth, and event ID |
+| Future times out, queue empty | Producer sent to wrong broker/destination, stolen by another consumer, TTL/expiry, or non-durable topic | Broker URL, message ID, expiry, subscriber identity |
+| Passes alone, fails in parallel | Shared queue/subscription or colliding event IDs | Unique queue/subscription and DB namespace |
+| Receives old message | Persistent queue reused across CI retry | Unique destination/run ID |
+| Cleanup reports queue still has consumers | Listener not closed or callback still executing | Close resources, wait for callback completion |
+| Delete queue fails | Management policy, active consumer, or different broker | Inspect consumer/in-flight; never force delete without clear owner |
+| Test loses message after callback | `AUTO_ACKNOWLEDGE` ACKed when callback finished | Isolated queue; use transacted/client-ack when testing ACK semantics |
+| Awaitility waits too long | Missing `atMost`, unbounded condition | Always set timeout; ignore only expected transient errors |
+| Broker ready yet test receives nothing | Port open before security/destinations ready | Layer-appropriate readiness and ACL/destination checks |
+| CI cleanup deletes another test's queue | Wildcard sweep without owner boundary | Run ID, lease, delete specific queues |
 
-Mỗi test nên log testRunId, broker product/version, destination/subscription, eventId, JMSMessageID nếu có, thời điểm publish/receive/commit/cleanup, exception cause và queue state trước teardown. Không log password hoặc toàn bộ payload nhạy cảm.
+Every test should log `testRunId`, broker product/version, destination/subscription, `eventId`, `JMSMessageID` if available, publish/receive/commit/cleanup timestamps, exception causes, and queue state before teardown. Never log passwords or full sensitive payloads.
 
-## 10. Checklist nghiệm thu
+## 10. Acceptance Checklist
 
-- [ ] Mọi điều kiện bất đồng bộ có deadline hữu hạn; không dùng sleep để đồng bộ.
-- [ ] Listener đăng ký và JMSContext.start() trước khi publish; Topic test tạo subscription trước event.
-- [ ] Test chờ đúng điều kiện: message nhận được hoặc business state commit, gắn với event ID.
-- [ ] Queue/topic subscription có identity riêng cho test run; parallel tests không tranh message.
-- [ ] Không hiểu createQueue() là lệnh portable provision physical queue.
-- [ ] Mỗi test chỉ cleanup destination mà fixture sở hữu.
-- [ ] Consumer/context đóng trước khi delete queue hoặc unsubscribe durable subscription.
-- [ ] Queue permanent xóa qua management adapter; TemporaryQueue theo JMS lifecycle.
-- [ ] Không purge wildcard, DLQ, queue shared hoặc destination production.
-- [ ] CI retry dùng run ID mới; sweep resource cũ có owner, age và audit log.
-- [ ] Timeout/cleanup failure có run ID, destination, event ID và broker state.
-- [ ] Test xác minh side effect idempotent khi redelivery, không giả định exactly-once callback.
+- [ ] Every async condition uses a finite deadline; sleep is never used for synchronization.
+- [ ] Listeners register and `JMSContext.start()` runs before publishing; topic tests create subscriptions before events.
+- [ ] Tests wait on real conditions—received message or committed business state—keyed by event ID.
+- [ ] Queues/topic subscriptions have per-run identities; parallel tests never steal messages.
+- [ ] `createQueue()` is not mistaken for a portable command provisioning physical queues.
+- [ ] Each test cleans up only destinations owned by its fixture.
+- [ ] Consumers/contexts close before deleting queues or unsubscribing durable subscriptions.
+- [ ] Permanent queues are deleted via management adapters; `TemporaryQueue` follows JMS lifecycle.
+- [ ] Never purge wildcards, DLQs, shared queues, or production destinations.
+- [ ] CI retries generate new run IDs; stale resource sweeps verify owner, age, and audit logs.
+- [ ] Timeout/cleanup failures report run ID, destination, event ID, and broker state.
+- [ ] Tests verify idempotent side effects under redelivery rather than assuming exactly-once callbacks.
 
-**Kết luận:** Test JMS ổn định cần **chờ điều kiện thật bằng deadline**, **cô lập queue/subscription theo từng test**, và **dọn tài nguyên theo đúng quyền sở hữu sau khi consumer đóng**. CompletableFuture, receive(timeout) và Awaitility giải quyết các loại chờ khác nhau; unique destination cùng admin adapter ngăn message cũ và test song song nhiễm chéo.
+**Conclusion:** Stable JMS tests require **waiting for real conditions with deadlines**, **isolating queues/subscriptions per test**, and **cleaning up owned resources only after consumers close**. `CompletableFuture`, `receive(timeout)`, and Awaitility handle different wait shapes; unique destinations paired with admin adapters prevent stale messages and parallel cross-contamination.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Jakarta Messaging 3.1 — JMSContext](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext): tạo consumer, start context, close và session mode.
-2. [Jakarta Messaging 3.1 — JMSConsumer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsconsumer): receive(timeout), setMessageListener và close.
-3. [Jakarta Messaging 3.1 — TemporaryQueue](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/temporaryqueue): lifecycle và delete().
-4. [Apache ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): BrokerView MBean, destination management và quyền quản trị.
-5. [Apache ActiveMQ Classic — How Do I Find the Size of a Queue?](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue): QueueSize, InFlightCount, ConsumerCount và queue inspection.
-6. [Apache Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): ActiveMQServerControl, QueueControl, create/destroy queue và metrics.
-7. [Apache Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, ANYCAST/MULTICAST, queue lifecycle và auto-create/delete settings.
-8. [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage): await(), atMost, polling interval và untilAsserted.
+1. [Jakarta Messaging 3.1 — JMSContext](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext): creating consumers, starting context, closing, and session modes.
+2. [Jakarta Messaging 3.1 — JMSConsumer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsconsumer): `receive(timeout)`, `setMessageListener`, and close.
+3. [Jakarta Messaging 3.1 — TemporaryQueue](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/temporaryqueue): lifecycle and `delete()`.
+4. [Apache ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): `BrokerView` MBean, destination management, and admin permissions.
+5. [Apache ActiveMQ Classic — How Do I Find the Size of a Queue?](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue): `QueueSize`, `InFlightCount`, `ConsumerCount`, and queue inspection.
+6. [Apache Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): `ActiveMQServerControl`, `QueueControl`, creating/destroying queues, and metrics.
+7. [Apache Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, ANYCAST/MULTICAST, queue lifecycle, and auto-create/delete settings.
+8. [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage): `await()`, `atMost`, polling intervals, and `untilAsserted`.

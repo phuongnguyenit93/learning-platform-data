@@ -1,274 +1,274 @@
-# Kết hợp kết quả kiểm thử, chỉ báo hệ thống và kiểm tra nghiệp vụ
+# Combining Test Results, System Indicators, and Business Checks
 
-Một bản phát hành chỉ nên được mở rộng khi có đủ bằng chứng từ ba phía: **kết quả kiểm thử**, **chỉ báo vận hành của hệ thống** và **kiểm tra tính đúng đắn của nghiệp vụ**. Test suite có thể pass nhưng production vẫn gặp timeout do traffic thật; error rate và latency có thể tốt nhưng giao dịch ghi sai số tiền; kiểm tra nghiệp vụ trên vài bản ghi có thể đúng nhưng candidate lại làm tăng tải database tới mức không thể duy trì SLO. Mỗi nguồn bằng chứng trả lời một câu hỏi khác nhau và cần được kết hợp trước khi promotion.
+A release should only expand when backed by evidence from three sides: **test results**, **system operational indicators**, and **business correctness checks**. A test suite can pass yet production hits timeouts under real traffic; error rates and latency can look good yet transactions record wrong monetary amounts; business checks on a few records can look right yet the candidate drives database load high enough to violate SLOs. Each evidence source answers a different question and must be combined before promotion.
 
-Trong Canary, Blue-Green hoặc Rolling Update, mỗi lần tăng traffic là một quyết định phát hành. Quality gate tổng hợp kết quả unit/integration/contract/e2e test, error rate, latency, saturation, data correctness và các chỉ số nghiệp vụ phù hợp. Gate cần xác định nguồn dữ liệu, ngưỡng, phạm vi, số mẫu, thời gian quan sát và hành động. Error rate thấp nhưng traffic quá ít chưa đủ chứng minh phiên bản an toàn; latency trung bình tốt có thể che p99 rất xấu; dashboard phẳng do telemetry bị ngắt không phải tín hiệu để promote.
+In Canary, Blue-Green, or Rolling Update, every traffic increase is a release decision. Quality gates synthesize unit/integration/contract/e2e test results, error rates, latency, saturation, data correctness, and relevant business metrics. Gates need defined data sources, thresholds, scopes, sample sizes, observation windows, and actions. Low error rates on sparse traffic do not prove safety; good average latency can hide terrible p99; flat dashboards caused by broken telemetry are no signal to promote.
 
-Bài này hướng dẫn kết hợp bằng chứng trước và trong rollout trên Kubernetes hoặc cloud: kiểm tra code/artifact đã được test đúng phiên bản, quan sát SLI/SLO và capacity khi nhận traffic thật, rồi xác minh các invariant nghiệp vụ như tính đúng của đơn hàng, số tiền, tồn kho, quyền truy cập và trạng thái workflow. Các ngưỡng số trong ví dụ chỉ minh họa cách xây dựng policy; cần hiệu chỉnh theo SLO, baseline, loại dịch vụ, lưu lượng và mức độ ảnh hưởng thực tế.
+This lesson guides combining evidence before and during rollouts on Kubernetes or cloud: verifying code/artifacts were tested at the exact version, observing SLIs/SLOs and capacity under real traffic, and validating business invariants such as order correctness, monetary totals, inventory, access permissions, and workflow states. Numeric thresholds in examples only illustrate how to build policy; tune them to actual SLOs, baselines, service types, traffic, and impact.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt kết quả kiểm thử, chỉ báo hệ thống và kiểm tra nghiệp vụ; hiểu vai trò của từng nguồn bằng chứng.
-2. Đánh giá unit, integration, contract, end-to-end, security, performance và migration test theo đúng artifact được phát hành.
-3. Định nghĩa error rate, latency, saturation và business invariant với phạm vi đo rõ ràng.
-4. Kết hợp ngưỡng tuyệt đối, regression tương đối, số mẫu tối thiểu và thời gian quan sát.
-5. Chọn p50, p95, p99, error budget và burn rate phù hợp với loại dịch vụ.
-6. Phân biệt warning, hold, promotion block và rollback trigger khi một nguồn dữ liệu thiếu hoặc mâu thuẫn.
-7. Thiết kế promotion gate theo từng giai đoạn Canary/Blue-Green/Rolling Update và xác minh nghiệp vụ sau cutover.
-8. Tự động hóa quyết định nhưng vẫn có audit, manual override và điều kiện dừng an toàn.
+1. Distinguish test results, system indicators, and business checks, and understand each evidence source's role.
+2. Evaluate unit, integration, contract, end-to-end, security, performance, and migration tests against the exact released artifact.
+3. Define error rate, latency, saturation, and business invariants with clear measurement scopes.
+4. Combine absolute thresholds, relative regressions, minimum sample sizes, and observation durations.
+5. Choose p50, p95, p99, error budgets, and burn rates suited to each service type.
+6. Distinguish warning, hold, promotion block, and rollback triggers when a data source is missing or conflicting.
+7. Design promotion gates across Canary/Blue-Green/Rolling Update stages and verify business logic after cutover.
+8. Automate decisions while retaining audits, manual overrides, and safe stop conditions.
 
-## Kết hợp ba lớp bằng chứng trước promotion
+## Combining Three Layers of Evidence Before Promotion
 
-### Kết quả kiểm thử: phiên bản đã được xác minh trước khi nhận traffic chưa?
+### Test Results: Was the Version Verified Before Receiving Traffic?
 
-Kết quả test là bằng chứng đầu tiên. Cần biết test chạy trên commit, build và image digest nào; test suite nào đã chạy; test nào pass, fail, skipped hoặc flaky; môi trường và dữ liệu test có đại diện không. Tối thiểu, release gate thường xem xét:
+Test results are the first layer of evidence. Know which commit, build, and image digest tests ran on; which test suites ran; which passed, failed, skipped, or flaked; and whether test environments and data are representative. At minimum, release gates typically check:
 
-| Nhóm kiểm thử | Bằng chứng cần xem | Khi nào block release? |
+| Test Group | Evidence to Review | When to Block Release? |
 | --- | --- | --- |
-| Unit test | Logic từng module, branch quan trọng và kết quả của đúng commit | Test bắt buộc fail hoặc không chạy |
-| Integration test | Tương tác database, cache, queue và service dependency | Contract hoặc integration quan trọng fail |
-| Contract/API test | Producer-consumer compatibility, schema, enum và error behavior | Consumer được hỗ trợ không tương thích |
-| End-to-end/smoke test | Luồng người dùng cốt lõi trên artifact candidate | Luồng critical không hoàn tất |
-| Security test | SAST/DAST, dependency scan, secret scan và authorization checks | Finding vượt policy hoặc có lỗ hổng nghiêm trọng |
-| Performance/load test | Throughput, latency, resource usage và giới hạn capacity | Không đạt performance budget hoặc gây saturation |
-| Migration test | Schema upgrade, backfill, rollback/forward-fix và dữ liệu cũ | Migration không tương thích hoặc dữ liệu sai |
+| Unit test | Module-level logic, critical branches, and exact commit results | Mandatory tests fail or did not run |
+| Integration test | Database, cache, queue, and service dependency interactions | Critical contracts or integrations fail |
+| Contract/API test | Producer-consumer compatibility, schemas, enums, and error behaviors | Supported consumers break compatibility |
+| End-to-end/smoke test | Core user journeys on candidate artifact | Critical flows fail to complete |
+| Security test | SAST/DAST, dependency scans, secret scans, and authorization checks | Findings exceed policy or critical vulnerabilities exist |
+| Performance/load test | Throughput, latency, resource usage, and capacity limits | Misses performance budget or causes saturation |
+| Migration test | Schema upgrades, backfills, rollback/forward-fix, and legacy data | Migration incompatible or corrupts data |
 
-Không dùng riêng line coverage làm bằng chứng chất lượng. Coverage cao không bảo đảm assertion đúng, test data đại diện hoặc các integration quan trọng đã được kiểm tra. Với test flaky, cần phân biệt lỗi sản phẩm với lỗi hạ tầng test; trạng thái chưa xác định nên là `HOLD/UNKNOWN`, không tự động chuyển thành pass.
+Never use line coverage alone as proof of quality. High coverage does not guarantee meaningful assertions, representative test data, or coverage of critical integrations. For flaky tests, separate product bugs from test infrastructure failures; unknown test states should result in `HOLD/UNKNOWN`, never auto-pass.
 
-### Chỉ báo hệ thống: phiên bản mới hoạt động ra sao dưới tải thật?
+### System Indicators: How Does the New Version Behave Under Real Load?
 
-Sau khi candidate nhận traffic, theo dõi các SLI và operational guardrail:
+Once the candidate receives traffic, monitor SLIs and operational guardrails:
 
-- Error rate, timeout, retry và tỷ lệ request thành công.
-- p50/p95/p99 latency theo route và version.
-- CPU throttling, memory, connection pool, queue lag và saturation.
-- Dependency latency/error, database query count và cache hit rate.
-- Pod restart, OOMKill, readiness failure và rollout progress.
-- Telemetry freshness/completeness để bảo đảm dữ liệu quan sát đáng tin.
+- Error rate, timeouts, retries, and request success rate.
+- p50/p95/p99 latency by route and version.
+- CPU throttling, memory, connection pools, queue lag, and saturation.
+- Dependency latency/errors, database query counts, and cache hit rate.
+- Pod restarts, OOMKills, readiness failures, and rollout progress.
+- Telemetry freshness/completeness to ensure observational data is trustworthy.
 
-Các chỉ báo này phát hiện vấn đề mà test trước release không tái tạo được: traffic mix thực tế, dữ liệu lớn, client cũ, dependency biến động hoặc hành vi chỉ xuất hiện ở một region. Các mục tiếp theo của bài trình bày cách định nghĩa threshold, sample floor và observation window cho nhóm chỉ báo này.
+These indicators uncover problems pre-release tests cannot reproduce: real traffic mixes, large datasets, legacy clients, fluctuating dependencies, or region-specific behavior. Later sections detail how to define thresholds, sample floors, and observation windows for these indicators.
 
-### Kiểm tra nghiệp vụ: kết quả tạo ra có đúng không?
+### Business Checks: Are the Produced Outcomes Correct?
 
-HTTP 200 không chứng minh giao dịch đúng. Cần xác định các invariant nghiệp vụ quan trọng và kiểm tra trên dữ liệu đã được phép quan sát:
+HTTP 200 does not prove a transaction succeeded correctly. Identify key business invariants and check them over authorized observational data:
 
-| Luồng | Invariant/kiểm tra | Dấu hiệu cần dừng |
+| Flow | Invariant/Check | Signal to Stop |
 | --- | --- | --- |
-| Tạo đơn hàng | Mỗi yêu cầu nghiệp vụ tạo đúng một order; trạng thái hợp lệ | Order trùng, thiếu order hoặc trạng thái không thể chuyển |
-| Thanh toán | Số tiền, currency, idempotency và trạng thái provider khớp | Sai số tiền, charge trùng hoặc payment/order lệch trạng thái |
-| Tồn kho | Không bán vượt tồn; reservation được giải phóng đúng | Âm tồn, reservation rò rỉ hoặc cập nhật trùng |
-| Phân quyền | User/tenant chỉ đọc và sửa tài nguyên được phép | Cross-tenant access hoặc bypass authorization |
-| Event/workflow | Event phản ánh transaction đã commit; consumer xử lý đúng một tác động nghiệp vụ | Event thiếu/trùng, workflow stuck hoặc side effect lặp |
-| Báo cáo/đối soát | Aggregate, tổng tiền và số lượng khớp nguồn có thẩm quyền | Sai lệch vượt tolerance đã duyệt |
+| Order creation | Each business request creates exactly one order; valid state | Duplicate orders, missing orders, or invalid state transitions |
+| Payment | Amount, currency, idempotency, and provider state match | Wrong amount, duplicate charge, or payment/order mismatch |
+| Inventory | No overselling; reservations released properly | Negative stock, leaked reservations, or double updates |
+| Authorization | Users/tenants read and modify only permitted resources | Cross-tenant access or authorization bypass |
+| Event/workflow | Events reflect committed transactions; consumers apply exactly one business effect | Missing/duplicate events, stuck workflows, or repeated side effects |
+| Reporting/reconciliation | Aggregates, totals, and counts match authoritative sources | Discrepancies beyond approved tolerance |
 
-Chọn kiểm tra theo rủi ro của service. Với dữ liệu nhạy cảm, dùng aggregate, synthetic record hoặc đối soát đã masking; không đưa raw PII vào metric label. Một invariant critical có thể yêu cầu dừng ngay khi có một trường hợp đã xác minh, không đợi error rate tăng.
+Select checks based on service risk. For sensitive data, use aggregates, synthetic records, or masked reconciliation; never put raw PII in metric labels. Critical invariants may demand stopping immediately on a single confirmed case without waiting for error rates to climb.
 
-### Quy tắc kết hợp: không lấy điểm trung bình để bù một lỗi nghiêm trọng
+### Composition Rule: Never Average Scores to Hide a Severe Failure
 
-Quality gate nên dùng các điều kiện bắt buộc theo lớp. Ví dụ: test critical phải pass; system guardrail phải nằm trong ngưỡng với đủ mẫu; business invariant phải đúng; telemetry phải fresh. Một kết quả rất tốt ở lớp này không bù cho vi phạm ở lớp khác.
+Quality gates should enforce mandatory conditions per layer. For example: critical tests must pass; system guardrails must stay within thresholds with sufficient samples; business invariants must hold; telemetry must be fresh. Excellent results in one layer never offset violations in another.
 
-| Test results | System indicators | Business checks | Quyết định gợi ý |
+| Test Results | System Indicators | Business Checks | Suggested Decision |
 | --- | --- | --- | --- |
-| Pass | Pass, đủ mẫu | Pass | Có thể promotion theo stage |
-| Fail critical | Bất kỳ | Bất kỳ | Block/rollback theo policy |
-| Pass | Error/latency vượt hard threshold | Chưa rõ | Hold hoặc rollback; không promote |
-| Pass | Pass | Invariant sai | Dừng ngay theo severity, đối soát và incident |
-| Pass | Chưa đủ mẫu/telemetry stale | Chưa đủ dữ liệu | Hold, không tự động promote |
-| Chưa xác định do test infra | Pass | Pass | Hold tới khi có kết quả test đáng tin |
+| Pass | Pass, sufficient samples | Pass | Eligible to promote by stage |
+| Critical fail | Any | Any | Block/rollback per policy |
+| Pass | Errors/latency exceed hard thresholds | Unknown | Hold or rollback; do not promote |
+| Pass | Pass | Invariant broken | Stop immediately by severity, reconcile, and open incident |
+| Pass | Insufficient samples/stale telemetry | Insufficient data | Hold, never auto-promote |
+| Unknown due to test infra | Pass | Pass | Hold until trustworthy test results arrive |
 
-Quality gate là cổng an toàn và tính đúng đắn; các chỉ số conversion/revenue có thể cần thời gian dài hơn để kết luận hiệu quả. Không trộn mục tiêu tăng KPI với yêu cầu không gây hại vào một điểm tổng hợp duy nhất.
+Quality gates serve as safety and correctness gates; conversion/revenue metrics may need longer horizons to prove effectiveness. Never blend KPI growth goals with "do no harm" requirements into a single composite score.
 
-## 1. Quality gate trong quy trình rollout
+## 1. Quality Gates in the Rollout Process
 
-### 1.1. Quality gate là gì?
+### 1.1. What Is a Quality Gate?
 
-Quality gate là điều kiện cần đạt trước khi chuyển release sang bước tiếp theo. Ví dụ, một candidate bắt đầu nhận 5% traffic; sau khi quan sát đủ thời gian và mẫu, hệ thống đánh giá lỗi, latency và saturation. Nếu đạt gate, traffic tăng lên 10% hoặc 25%. Nếu không đạt, rollout giữ nguyên, giảm tỷ lệ hoặc dừng.
+A quality gate is a condition that must be satisfied before advancing a release to the next step. For instance, a candidate starts at 5% traffic; after observing sufficient duration and samples, the system checks errors, latency, and saturation. If the gate passes, traffic rises to 10% or 25%. If not, the rollout holds, lowers weight, or stops.
 
-Gate cần có ba phần:
+A gate requires three parts:
 
-- **Measurement:** đo cái gì, từ nguồn nào, cho version/route/cohort nào.
-- **Decision rule:** điều kiện nào là pass, warn, hold hoặc fail.
-- **Action:** tăng traffic, tiếp tục quan sát, dừng rollout, tắt feature hoặc rollback.
+- **Measurement:** what is measured, from which source, for which version/route/cohort.
+- **Decision rule:** which conditions map to pass, warn, hold, or fail.
+- **Action:** increase traffic, keep observing, stop rollout, disable feature, or rollback.
 
-Một dashboard có metric nhưng không có ngưỡng và hành động chưa phải quality gate. Một câu “theo dõi hệ thống thấy ổn” cũng không đủ để review vì không thể tái lập quyết định.
+A dashboard with metrics but no thresholds or actions is not a quality gate. Saying "system looks fine on monitoring" is also unreviewable because the decision cannot be reproduced.
 
-### 1.2. Quality gate khác với health check
+### 1.2. Quality Gates Differ From Health Checks
 
-Health check thường trả lời một instance đã khởi động và có thể nhận traffic hay chưa. Quality gate đánh giá chất lượng của release khi đã có traffic thực tế hoặc dữ liệu kiểm thử đại diện.
+Health checks generally answer whether an instance has started and can accept traffic. Quality gates evaluate release quality under real traffic or representative test data.
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 | --- | --- | --- |
-| Startup/readiness probe | Pod đã khởi tạo và có thể nhận request chưa? | Listener, config và local state sẵn sàng |
-| Liveness probe | Process có thể tiếp tục chạy không? | Event loop không deadlock |
-| Quality gate | Candidate có đủ an toàn để tăng traffic không? | Error rate và p95/p99 nằm trong giới hạn đủ lâu |
-| Business acceptance | Thay đổi có đạt mục tiêu nghiệp vụ không? | Conversion hoặc thời gian xử lý cải thiện |
+| Startup/readiness probe | Has the Pod initialized and can it take requests? | Listener, config, and local state ready |
+| Liveness probe | Can the process keep running? | Event loop not deadlocked |
+| Quality gate | Is the candidate safe enough to increase traffic? | Error rate and p95/p99 within limits long enough |
+| Business acceptance | Does the change meet business goals? | Conversion or processing time improves |
 
-Pod Ready không có nghĩa release đạt quality gate. Ngược lại, một dependency optional có thể lỗi nhưng candidate vẫn đáp ứng các gate quan trọng cho route đang phục vụ.
+Pod Ready does not mean the release passes quality gates. Conversely, an optional dependency might fail while the candidate still passes key gates for its served routes.
 
-### 1.3. Gate theo từng bước rollout
+### 1.3. Gates at Each Rollout Step
 
-Một luồng đơn giản:
+A simple flow:
 
 ```mermaid
 flowchart TD
-    A[Deploy candidate, chưa nhận traffic] --> B[Startup/readiness và smoke test]
+    A[Deploy candidate, no traffic yet] --> B[Startup/readiness and smoke tests]
     B --> C[Canary 5%]
-    C --> D[Quan sát đủ mẫu và thời gian]
+    C --> D[Observe sufficient samples and duration]
     D --> E{Quality gate}
-    E -- Pass --> F[Tăng lên 10% / 25%]
-    E -- Warn --> G[Giữ tỷ lệ, điều tra]
-    E -- Fail --> H[Giảm traffic hoặc rollback]
-    F --> I[Quan sát lại với gate kế tiếp]
-    I --> J{Pass ở mọi gate?}
-    J -- Có --> K[Promote / hoàn tất rollout]
-    J -- Không --> G
+    E -- Pass --> F[Increase to 10% / 25%]
+    E -- Warn --> G[Hold percentage, investigate]
+    E -- Fail --> H[Reduce traffic or rollback]
+    F --> I[Re-observe with next gate]
+    I --> J{Pass all gates?}
+    J -- Yes --> K[Promote / complete rollout]
+    J -- No --> G
 ```
 
-Mỗi lần tăng traffic làm thay đổi exposure và tải; vì thế cần đánh giá lại sau từng bước. Không nên dùng một lần kiểm tra duy nhất ở 5% để mặc định rằng 100% traffic cũng an toàn.
+Every traffic increase alters exposure and load; re-evaluate after each step. Never treat a single check at 5% as proof that 100% traffic is safe.
 
-## 2. Chọn SLI và metric cho quality gate
+## 2. Selecting SLIs and Metrics for Quality Gates
 
-### 2.1. Service Level Indicator (SLI)
+### 2.1. Service Level Indicators (SLIs)
 
-SLI là phép đo định lượng một khía cạnh chất lượng dịch vụ. Ví dụ:
+An SLI is a quantitative measure of an aspect of service quality. Examples:
 
-- Availability: tỷ lệ request hợp lệ được xử lý thành công.
-- Error rate: tỷ lệ request lỗi theo định nghĩa đã chọn.
-- Latency: thời gian phản hồi, thường xem phân vị.
-- Correctness: tỷ lệ kết quả đúng hoặc giao dịch được xử lý đúng.
-- Freshness: độ trễ cập nhật dữ liệu.
-- Queue processing: tuổi message lâu nhất hoặc thời gian hoàn tất task.
+- Availability: fraction of valid requests handled successfully.
+- Error rate: fraction of failing requests per the chosen definition.
+- Latency: response time, usually examined via percentiles.
+- Correctness: fraction of accurate outputs or properly processed transactions.
+- Freshness: data update lag.
+- Queue processing: oldest message age or task completion time.
 
-Không phải mọi metric đều là SLI. CPU, memory và queue depth thường là chỉ số vận hành/saturation giúp giải thích rủi ro; chúng có thể làm guardrail nhưng không thay thế phép đo trải nghiệm người dùng.
+Not every metric is an SLI. CPU, memory, and queue depth are usually operational/saturation indicators explaining risk; they make useful guardrails but do not replace user-experience measures.
 
-### 2.2. Định nghĩa error rate
+### 2.2. Defining Error Rate
 
-Một công thức phổ biến:
+A common formula:
 
 \[
 ErrorRate = \frac{FailedEligibleRequests}{TotalEligibleRequests} \times 100\%
 \]
 
-Trong đó cần định nghĩa chính xác:
+Explicitly define:
 
-- Request nào được tính vào denominator?
-- Status code nào được xem là lỗi?
-- Timeout ở client/gateway có được tính không?
-- Retry được tính theo attempt hay logical request?
-- Request bị hủy bởi client có tính là lỗi không?
-- Health check, bot hoặc synthetic traffic có được loại trừ không?
+- Which requests enter the denominator?
+- Which status codes count as errors?
+- Are client/gateway timeouts included?
+- Are retries counted per attempt or per logical request?
+- Are client-canceled requests counted as errors?
+- Are health checks, bots, or synthetic traffic excluded?
 
-Ví dụ, nếu API trả 4xx do người dùng gửi dữ liệu không hợp lệ, không phải lúc nào cũng là lỗi hệ thống. Tuy nhiên, một đợt release làm tăng 400 do validation thay đổi có thể là regression cần xem xét. Có thể tách 5xx, timeout, 4xx theo nhóm và business failure thay vì gộp mọi status khác 2xx thành một error rate.
+For example, API 4xx responses from invalid user input are not always system errors. Yet a release causing a spike in 400s due to changed validation may be a regression worth inspecting. Separate 5xx, timeouts, grouped 4xx, and business failures instead of lumping every non-2xx status into one error rate.
 
-### 2.3. Định nghĩa latency
+### 2.3. Defining Latency
 
-Latency cần xác định điểm bắt đầu và kết thúc. Có thể đo tại gateway, server handler, client hoặc workflow end-to-end. Các phép đo này không tương đương.
+Latency requires start and end boundaries. It can be measured at the gateway, server handler, client, or end-to-end workflow. These measurements are not equivalent.
 
-Ví dụ:
+Examples:
 
-- Server latency: từ lúc server nhận request tới lúc gửi response.
-- End-to-end latency: từ lúc client gửi request tới khi client nhận kết quả.
-- Workflow latency: từ lúc task được enqueue tới khi hoàn tất.
-- Dependency latency: thời gian một service chờ database hoặc API bên ngoài.
+- Server latency: from when the server receives a request until it sends a response.
+- End-to-end latency: from when the client sends a request until it receives the response.
+- Workflow latency: from when a task is enqueued until completion.
+- Dependency latency: time a service waits on a database or external API.
 
-Quality gate nên dùng SLI gần với trải nghiệm hoặc cam kết của service. Trace giúp phân tích nguyên nhân nhưng metric latency tổng hợp mới phù hợp để đánh giá xu hướng và ngưỡng.
+Quality gates should use SLIs close to user experience or service commitments. Traces help analyze root cause, while aggregated latency metrics suit trend and threshold evaluation.
 
-### 2.4. Các guardrail bổ sung
+### 2.4. Supplemental Guardrails
 
-Ngoài error rate và latency, tùy dịch vụ có thể cần:
+Depending on the service, beyond error rate and latency you may need:
 
-| Guardrail | Vì sao cần |
+| Guardrail | Why Needed |
 | --- | --- |
-| Saturation: CPU throttling, memory, connection pool | Candidate có thể làm tăng tài nguyên trên mỗi request |
-| Dependency error/latency | Phát hiện candidate gây tải hoặc lỗi ở downstream |
-| Queue lag/oldest message age | Phát hiện worker mới xử lý chậm hoặc retry nhiều |
-| Restart/OOM/Pod Pending | Phát hiện lỗi runtime, resource limit hoặc scheduling |
-| Data correctness/duplicate rate | Phát hiện lỗi nghiệp vụ dù HTTP trả thành công |
-| Security/authorization event | Dừng sớm khi có truy cập sai phạm vi hoặc lộ dữ liệu |
-| Telemetry freshness/completeness | Bảo đảm quyết định dựa trên dữ liệu hiện có |
+| Saturation: CPU throttling, memory, connection pools | Candidate may increase per-request resource usage |
+| Dependency errors/latency | Detects candidate overloading or breaking downstream services |
+| Queue lag/oldest message age | Detects slower new workers or excessive retries |
+| Restarts/OOM/Pod Pending | Detects runtime bugs, resource limits, or scheduling failures |
+| Data correctness/duplicate rate | Detects business errors even when HTTP returns success |
+| Security/authorization events | Stops early on unauthorized access or data leaks |
+| Telemetry freshness/completeness | Ensures decisions rely on current, intact data |
 
-Không đưa mọi metric vào một biểu thức quá phức tạp. Chọn một tập guardrail nhỏ nhưng có khả năng phát hiện những rủi ro quan trọng nhất; các metric chẩn đoán khác hỗ trợ điều tra.
+Do not cram every metric into one overly complex expression. Pick a small set of guardrails covering the highest risks; use diagnostic metrics to support investigation.
 
-## 3. Xây dựng ngưỡng error rate
+## 3. Building Error Rate Thresholds
 
-### 3.1. Ngưỡng tuyệt đối
+### 3.1. Absolute Thresholds
 
-Ngưỡng tuyệt đối đặt giới hạn không được vượt, ví dụ error rate của endpoint thanh toán không được vượt SLO đã công bố. Ngưỡng này bảo vệ mức dịch vụ tối thiểu ngay cả khi Stable cũng đang có lỗi.
+Absolute thresholds set a ceiling not to cross—for example, checkout endpoint error rate must not exceed its published SLO. This protects minimum service quality even when Stable has errors.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Candidate 5xx rate <= 1.0% trong cửa sổ 10 phút
+Candidate 5xx rate <= 1.0% over a 10-minute window
 ```
 
-Con số 1% không phải chuẩn chung. Một endpoint đọc nội dung có thể có mức chấp nhận khác endpoint tạo giao dịch hoặc cập nhật số dư. Hãy lấy ngưỡng từ SLO, baseline và hậu quả nghiệp vụ.
+1% is not a universal standard. A content-read endpoint has a different tolerance than a transaction-creation or balance-update endpoint. Derive thresholds from SLOs, baselines, and business consequences.
 
-### 3.2. Ngưỡng regression tương đối so với Stable
+### 3.2. Relative Regression Thresholds vs. Stable
 
-Ngưỡng tương đối phát hiện candidate tệ hơn phiên bản hiện tại:
+Relative thresholds catch candidates performing worse than the current version:
 
 \[
 RelativeRegression = CandidateMetric - StableMetric
 \]
 
-Với tỷ lệ lỗi, có thể so sánh chênh lệch điểm phần trăm hoặc tỷ số tương đối. Cần ghi rõ cách dùng vì hai cách có ý nghĩa khác nhau.
+For error rates, you can compare percentage-point differences or relative ratios. Document which is used because their meanings differ.
 
-Ví dụ:
+Example:
 
-- Stable 5xx = 0,2%.
-- Candidate 5xx = 0,7%.
-- Chênh lệch = 0,5 điểm phần trăm.
-- Tỷ số candidate/stable = 3,5 lần.
+- Stable 5xx = 0.2%.
+- Candidate 5xx = 0.7%.
+- Difference = 0.5 percentage points.
+- Candidate/stable ratio = 3.5×.
 
-Một policy có thể yêu cầu candidate không vượt Stable quá 0,3 điểm phần trăm, đồng thời không vượt ngưỡng tuyệt đối. Khi Stable gần 0, tỷ số tương đối có thể rất lớn và thiếu ổn định; chênh lệch tuyệt đối thường dễ diễn giải hơn.
+A policy might require the candidate not to exceed Stable by more than 0.3 percentage points while also staying below the absolute limit. When Stable is near 0, relative ratios become huge and unstable; absolute differences are usually easier to interpret.
 
-### 3.3. Kết hợp absolute và relative threshold
+### 3.3. Combining Absolute and Relative Thresholds
 
-Không nên chỉ dùng một loại ngưỡng. Ví dụ:
+Never rely on only one threshold type. Example:
 
 ```text
-PASS khi:
+PASS when:
   candidate_5xx_rate <= absolute_limit
   AND candidate_5xx_rate - stable_5xx_rate <= allowed_regression
 
-FAIL khi:
+FAIL when:
   candidate_5xx_rate > critical_absolute_limit
   OR confirmed_critical_error_event
 ```
 
-Một candidate có thể pass so với Stable nhưng cả hai đang vi phạm SLO. Ngược lại, Stable có lỗi nền thấp và candidate tăng nhẹ nhưng vẫn nằm trong SLO; policy có thể cho phép giữ hoặc promote nếu regression nằm trong budget đã duyệt. Quyết định phải xét cả baseline và mức dịch vụ tối thiểu.
+A candidate might pass relative to Stable while both breach SLO. Conversely, Stable may have a low background error rate and the candidate rises slightly yet stays within SLO; policy might allow holding or promoting if the regression fits within approved budgets. Decisions must consider both baseline and minimum service levels.
 
-### 3.4. Phân biệt warning, hold và fail
+### 3.4. Distinguishing Warning, Hold, and Fail
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| Pass | Đạt tất cả gate, đủ dữ liệu | Có thể chuyển bước rollout |
-| Warning | Có dấu hiệu xấu nhưng chưa vượt stop threshold | Giữ tỷ lệ, điều tra và quan sát thêm |
-| Hold / Insufficient data | Chưa đủ mẫu, telemetry stale hoặc kết quả chưa ổn định | Không tăng traffic; chờ hoặc khôi phục dữ liệu |
-| Fail | Vượt ngưỡng dừng hoặc có sự kiện nghiêm trọng | Giảm/tắt candidate, rollback theo runbook |
+| Pass | All gates pass, sufficient data | Can advance rollout step |
+| Warning | Negative signs without crossing stop thresholds | Hold share, investigate, and observe longer |
+| Hold / Insufficient data | Insufficient samples, stale telemetry, or unstable results | Do not increase traffic; wait or restore data |
+| Fail | Stop threshold breached or critical event | Reduce/disable candidate, rollback per runbook |
 
-Không coi “không đủ dữ liệu” là Pass. Không coi Warning là lý do tự động rollback nếu policy chỉ yêu cầu giữ tỷ lệ và điều tra.
+Never treat "insufficient data" as Pass. Never treat Warning as an automatic rollback trigger if policy only calls for holding and investigating.
 
-## 4. Chọn latency threshold và percentile
+## 4. Choosing Latency Thresholds and Percentiles
 
-### 4.1. Vì sao không chỉ dùng average?
+### 4.1. Why Not Use Averages Alone?
 
-Average latency có thể vẫn tốt khi một nhóm nhỏ request rất chậm. Ví dụ 99 request mất 100 ms và một request mất 10 giây; trung bình khoảng 199 ms nhưng một người dùng phải chờ 10 giây. Với hệ thống có tail latency quan trọng, percentile giúp thấy phần đuôi phân phối.
+Average latency can look fine even when a small batch of requests is very slow. Suppose 99 requests take 100 ms and 1 request takes 10 seconds; the average is ~199 ms yet one user waited 10 seconds. Where tail latency matters, percentiles reveal the distribution tail.
 
-| Metric | Diễn giải | Dùng khi |
+| Metric | Interpretation | Use When |
 | --- | --- | --- |
-| p50 | Một nửa request nhanh hơn hoặc bằng giá trị này | Theo dõi trải nghiệm điển hình |
-| p95 | 95% request nhanh hơn hoặc bằng giá trị này | Guardrail latency phổ biến |
-| p99 | 99% request nhanh hơn hoặc bằng giá trị này | Phát hiện tail latency nghiêm trọng khi đủ mẫu |
-| Max | Request chậm nhất trong cửa sổ | Chẩn đoán; rất nhạy với outlier và sample size |
+| p50 | Half of requests are faster than or equal to this | Tracking typical experience |
+| p95 | 95% of requests are faster than or equal to this | Common latency guardrail |
+| p99 | 99% of requests are faster than or equal to this | Catching severe tail latency when samples suffice |
+| Max | Slowest request in window | Diagnostics; very sensitive to outliers and sample size |
 
-Không có percentile nào phù hợp cho mọi service. API có SLA p95 có thể dùng p95 làm gate chính; luồng thanh toán hoặc xử lý tương tác nhạy cảm có thể cần p99 cùng timeout/error rate.
+No single percentile fits all services. An API with a p95 SLA can use p95 as its main gate; sensitive payment or interactive flows may need p99 alongside timeout/error rates.
 
-### 4.2. Ngưỡng tuyệt đối theo SLO
+### 4.2. Absolute Thresholds From SLOs
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 POST /orders:
@@ -276,17 +276,17 @@ POST /orders:
   p99 <= 1,200 ms
 ```
 
-Ngưỡng cần dựa trên SLO và latency budget. Nếu SLO chỉ quy định p95, có thể thêm p99 như guardrail nội bộ nhưng phải xác định cách đo và số mẫu tối thiểu. Đừng đặt p99 quá chặt khi lượng request thấp vì một vài outlier có thể làm metric nhảy mạnh.
+Thresholds must derive from SLOs and latency budgets. If the SLO specifies only p95, p99 can still serve as an internal guardrail with defined measurement and minimum samples. Avoid overly strict p99 caps at low request rates where a couple of outliers swing the metric wildly.
 
-### 4.3. Regression latency so với Stable
+### 4.3. Latency Regression vs. Stable
 
-So sánh candidate với Stable trên cùng route, region và request class. Ví dụ candidate p95 không được tăng quá 15% so với Stable và đồng thời không vượt 500 ms. Dùng cả ngưỡng tương đối và tuyệt đối để tránh tình huống Stable vốn đã chậm khiến candidate được phép chậm hơn nữa.
+Compare candidate against Stable on the same route, region, and request class. For example, candidate p95 must not increase >15% over Stable and must not exceed 500 ms. Combining relative and absolute thresholds avoids allowing an already-slow Stable to justify an even slower candidate.
 
-### 4.4. Histogram và percentile aggregation
+### 4.4. Histograms and Percentile Aggregation
 
-Nếu dùng histogram, cần bucket đủ chi tiết quanh ngưỡng SLO. Khi gộp nhiều instance, tính percentile từ histogram buckets đã cộng theo đúng chiều, không lấy trung bình các p95 riêng lẻ của Pod. Percentile của tổng phân phối không bằng trung bình percentile của từng instance.
+When using histograms, ensure buckets are granular enough around SLO thresholds. When aggregating across instances, compute percentiles from summed histogram buckets across the right dimensions—never average individual Pods' p95 values. The percentile of a combined distribution is not the average of per-instance percentiles.
 
-Với Prometheus histogram, truy vấn tham khảo:
+Reference Prometheus histogram query:
 
 ```promql
 histogram_quantile(
@@ -297,126 +297,126 @@ histogram_quantile(
 )
 ```
 
-Tên metric/label phụ thuộc instrumentation. Xác minh histogram buckets, route template và version label trước khi dùng truy vấn làm gate tự động.
+Metric and label names depend on instrumentation. Verify histogram buckets, route templates, and version labels before automating gates with the query.
 
-## 5. Thời gian quan sát và số mẫu tối thiểu
+## 5. Observation Duration and Minimum Sample Sizes
 
-### 5.1. Vì sao cần cả thời gian và sample count?
+### 5.1. Why Both Time and Sample Count Are Needed
 
-Chỉ quan sát 10 phút có thể không đủ nếu candidate chỉ nhận vài request. Chỉ đủ 10.000 request cũng có thể không đủ nếu tất cả request tới trong một burst 20 giây và không đại diện cho chu kỳ traffic. Gate cần kết hợp:
+Observing for 10 minutes may not suffice if the candidate sees only a few requests. Reaching 10,000 requests may also be insufficient if all arrived in a 20-second burst unrepresentative of normal cycles. Gates should combine:
 
-- **Minimum sample count:** số request/task tối thiểu cho mỗi nhóm.
-- **Observation window:** khoảng thời gian tối thiểu cần theo dõi.
-- **Coverage:** các giờ cao điểm, region hoặc loại traffic quan trọng có được đại diện không.
-- **Data freshness:** metrics đã ingest đầy đủ và cập nhật gần thời gian thực chưa.
+- **Minimum sample count:** minimum requests/tasks per group.
+- **Observation window:** minimum monitoring duration.
+- **Coverage:** whether key peak hours, regions, or traffic types are represented.
+- **Data freshness:** whether metrics are ingested completely and near real time.
 
-Ví dụ minh họa: chỉ đánh giá gate sau khi candidate có ít nhất 1.000 request hợp lệ và đã quan sát liên tục tối thiểu 10 phút. Đây không phải ngưỡng chung; endpoint ít traffic có thể cần thời gian dài hơn hoặc synthetic/load test bổ sung.
+Illustrative example: evaluate the gate only after the candidate has ≥1,000 valid requests and ≥10 minutes of continuous observation. This is not a universal rule; low-traffic endpoints may need longer windows or supplemental synthetic/load tests.
 
-### 5.2. Chọn sample count theo mức rủi ro
+### 5.2. Choosing Sample Counts by Risk Level
 
-Sample count cần xét tỷ lệ lỗi nền, mức regression muốn phát hiện và mức độ nghiêm trọng. Với lỗi hiếm, vài trăm request không đủ chứng minh tỷ lệ lỗi thấp. Với endpoint có traffic rất lớn, một cửa sổ ngắn có thể nhanh chóng đủ mẫu nhưng chưa bao phủ giờ cao điểm.
+Sample counts must factor in baseline error rates, regression magnitude to detect, and severity. For rare bugs, a few hundred requests cannot prove low error rates. For very high-traffic endpoints, a short window fills sample counts fast yet misses peak hours.
 
-Không dùng một sample floor chung cho mọi route. Có thể đặt theo nhóm:
+Do not apply one sample floor across all routes. Group by risk:
 
-- Route critical: sample floor và guardrail riêng.
-- Route ít traffic: quan sát lâu hơn, dùng synthetic test hoặc không tự động promote.
-- Background job: số task hoàn tất, task duration và oldest message age thay cho HTTP request count.
-- Batch workload: số partition/chunk và dữ liệu đại diện đã xử lý.
+- Critical routes: dedicated sample floors and guardrails.
+- Low-traffic routes: longer observation, synthetic tests, or no auto-promotion.
+- Background jobs: completed task count, task duration, and oldest message age instead of HTTP request counts.
+- Batch workloads: processed partitions/chunks and representative datasets.
 
-### 5.3. Tính bất định của tỷ lệ lỗi
+### 5.3. Error Rate Uncertainty
 
-Khi số request ít, một lỗi có thể làm tỷ lệ tăng mạnh. Ví dụ 1 lỗi trên 20 request là 5%; 1 lỗi trên 2.000 request là 0,05%. Cùng một số lỗi nhưng ý nghĩa thống kê và rủi ro có thể khác nhau.
+At low request counts, a single error causes sharp rate swings. 1 error in 20 requests is 5%; 1 in 2,000 is 0.05%. The same error count carries very different statistical weight and risk.
 
-Với tỷ lệ lỗi hiếm, xem thêm khoảng tin cậy hoặc giới hạn trên thay vì chỉ điểm ước lượng. Nếu cần ra quyết định thống kê chặt chẽ, chọn phương pháp interval phù hợp với tỷ lệ nhị thức và thiết kế sequential đã định trước. Không coi việc quan sát 0 lỗi trong mẫu nhỏ là bằng chứng tỷ lệ lỗi bằng 0.
+For rare error rates, examine confidence intervals or upper bounds rather than point estimates alone. For rigorous statistical decisions, choose interval methods fit for binomial proportions and pre-registered sequential designs. Never treat 0 observed errors in a tiny sample as proof of a 0% error rate.
 
-### 5.4. Observation window phải bao phủ hành vi cần kiểm tra
+### 5.4. Observation Windows Must Cover Target Behaviors
 
-Một số lỗi chỉ xuất hiện:
+Some bugs appear only:
 
-- Khi tải tăng vào giờ cao điểm.
-- Sau khi cache hết TTL hoặc cache cold.
-- Khi token/session hết hạn.
-- Khi batch hoặc scheduled job chạy.
-- Khi có retry, redelivery hoặc message cũ.
-- Khi một tenant lớn hoặc một region nhận traffic.
+- Under peak load.
+- After cache TTL expiration or cold caches.
+- When tokens/sessions expire.
+- When batches or scheduled jobs run.
+- During retries, redeliveries, or stale messages.
+- When a major tenant or specific region sends traffic.
 
-Thời gian quan sát nên bao phủ các trigger có liên quan. Nếu không thể chờ hết một chu kỳ nghiệp vụ, dùng test bổ sung và giữ rollout ở phạm vi giới hạn cho tới khi có bằng chứng.
+Observation windows should cover relevant triggers. If waiting for an entire business cycle is impractical, add targeted testing and keep rollout scope constrained until evidence arrives.
 
-### 5.5. Đừng để các cửa sổ chồng lấn tạo cảm giác đủ mẫu giả
+### 5.5. Do Not Let Overlapping Windows Create False Sample Confidence
 
-Nếu đánh giá mỗi phút trên cửa sổ 10 phút, hai lần đánh giá liên tiếp dùng 9/10 phút dữ liệu giống nhau. Đây không phải hai mẫu độc lập. Khi dùng thống kê hoặc sequential test, phải tính tới việc quan sát lặp lại và tương quan giữa các cửa sổ. Với gate vận hành đơn giản, có thể yêu cầu điều kiện duy trì qua nhiều cửa sổ nhưng không diễn giải chúng như các mẫu độc lập.
+Evaluating every minute over a rolling 10-minute window means two consecutive checks share 9 out of 10 minutes of data. They are not independent samples. When using statistical or sequential tests, account for repeated looks and window correlation. For simple operational gates, requiring persistence across multiple windows is valid, provided you do not treat them as independent trials.
 
-## 6. Error budget và burn rate
+## 6. Error Budgets and Burn Rate
 
-### 6.1. Error budget
+### 6.1. Error Budget
 
-Nếu SLO availability là 99,9% trong một kỳ, error budget là phần lỗi tối đa tương ứng 0,1% request hợp lệ trong kỳ đó. Release tiêu thụ error budget khi tạo thêm lỗi. Một đợt rollout không nên tiếp tục tăng traffic nếu đang làm burn rate vượt mức policy.
+With a 99.9% availability SLO over a period, the error budget is the maximum allowed errors corresponding to 0.1% of valid requests in that period. Releases spend error budget when they introduce errors. A rollout should not keep ramping traffic if it drives burn rate past policy limits.
 
-### 6.2. Burn rate
+### 6.2. Burn Rate
 
-Burn rate so sánh tốc độ tiêu thụ error budget hiện tại với tốc độ cho phép theo SLO. Burn rate 1 nghĩa là đang tiêu thụ budget đúng tốc độ tương ứng với SLO; burn rate 10 nghĩa là tiêu thụ nhanh gấp 10 lần tốc độ đó.
+Burn rate compares the current error-budget consumption speed to the SLO-allowed speed. A burn rate of 1 consumes budget at the exact pace matching the SLO; a burn rate of 10 burns budget 10× faster.
 
-Có thể dùng burn-rate alert ở nhiều cửa sổ để phát hiện cả sự cố nhanh và suy giảm kéo dài. Quality gate có thể yêu cầu candidate không làm burn rate vượt ngưỡng đã duyệt.
+Multi-window burn-rate alerts detect both sudden spikes and prolonged degradation. Quality gates can require the candidate not to push burn rate beyond approved thresholds.
 
-### 6.3. Không thay thế version comparison bằng SLO tổng
+### 6.3. Do Not Replace Version Comparison With Global SLOs
 
-SLO toàn service có thể vẫn đạt khi Stable chiếm 95% traffic và Candidate chỉ chiếm 5%. Vì vậy, gate nên có cả:
+Service-wide SLOs can still look healthy when Stable takes 95% of traffic and Candidate takes 5%. Therefore, gates should include:
 
-- Service-level SLO/error budget để bảo vệ toàn hệ thống.
-- Candidate-vs-Stable regression để phát hiện lỗi riêng của bản mới.
-- Absolute threshold cho các lỗi nghiêm trọng.
+- Service-level SLO/error budget to protect the whole system.
+- Candidate-vs-Stable regression to catch bugs specific to the new version.
+- Absolute thresholds for critical failures.
 
-Khi traffic candidate còn thấp, error budget toàn service có thể che khuất regression. Cần phân tích theo version nhưng không quên tổng thể service.
+At low candidate shares, global error budgets hide regressions. Analyze per version without losing sight of service-wide totals.
 
-## 7. So sánh candidate và Stable công bằng
+## 7. Fair Comparison Between Candidate and Stable
 
-### 7.1. Phân đoạn đúng
+### 7.1. Proper Segmentation
 
-So sánh theo các chiều có thể ảnh hưởng kết quả:
+Compare across dimensions that influence outcomes:
 
-- Service version và image digest.
-- Route/method hoặc job type.
+- Service version and image digest.
+- Route/method or job type.
 - Region/availability zone.
 - Client version/platform.
-- Tenant tier hoặc cohort đã được phê duyệt.
-- Request size, item count hoặc workload class.
+- Tenant tier or approved cohort.
+- Request size, item count, or workload class.
 - Feature flag/config revision.
 
-Không tạo metric label với ID gần như duy nhất như trace ID, order ID hoặc raw user ID. Dùng dimension có cardinality giới hạn; chi tiết từng request thuộc logs/traces.
+Never use near-unique IDs like trace ID, order ID, or raw user ID as metric labels. Keep label dimensions bounded in cardinality; per-request details belong in logs/traces.
 
-### 7.2. Traffic mix có thể làm sai so sánh
+### 7.2. Traffic Mix Can Skew Comparisons
 
-Candidate có thể nhận phần lớn request đơn giản, hoặc ngược lại chỉ nhận tenant lớn. Error rate và latency thô khi đó không cùng điều kiện. Có thể so sánh theo từng phân đoạn rồi tổng hợp theo trọng số phù hợp, hoặc dùng routing để phân phối candidate/stable trên các cohort tương đồng.
+The candidate might receive mostly simple requests, or conversely only large tenants. Raw error rates and latencies then compare unequal conditions. Compare per segment and weight appropriately, or use routing that distributes candidate/stable evenly across matching cohorts.
 
-Không thay đổi cách phân nhóm giữa các bước mà không ghi lại. Sticky routing/session affinity có thể khiến một nhóm người dùng chỉ gặp một version; điều này hữu ích cho consistency nhưng cần biết khi tính traffic share.
+Do not change grouping logic mid-rollout without recording it. Sticky routing/session affinity keeps users on one version—good for consistency, yet important to account for when calculating traffic shares.
 
-### 7.3. Kiểm tra dependency và saturation
+### 7.3. Checking Dependencies and Saturation
 
-Candidate có thể có error rate thấp nhưng tạo gấp đôi query tới database, làm tăng tải chung. Theo dõi dependency call rate, DB connection, queue lag, cache miss và CPU throttling theo version nếu có thể. Nếu dependency shared bị ảnh hưởng, dừng tăng traffic trước khi lỗi lan sang Stable.
+A candidate might show low error rates while doubling database queries, driving up shared load. Track dependency call rates, DB connections, queue lag, cache misses, and CPU throttling per version where possible. If shared dependencies strain, halt traffic expansion before failures spill over into Stable.
 
-### 7.4. Gắn release và config metadata
+### 7.4. Attaching Release and Config Metadata
 
-Ghi `service.version`, image digest, release ID, rollout revision, config revision và feature variant. Nếu version mới đi cùng migration hoặc flag change, cần tách timeline để xác định yếu tố gây regression. Không dùng image tag có thể bị ghi đè làm bằng chứng duy nhất.
+Record `service.version`, image digest, release ID, rollout revision, config revision, and feature variants. If a new version ships alongside a migration or flag change, separate timelines to isolate what caused any regression. Never rely on mutable image tags as sole proof.
 
-## 8. Quy tắc quyết định promotion
+## 8. Promotion Decision Rules
 
-### 8.1. Ví dụ quality gate theo giai đoạn
+### 8.1. Staged Quality Gate Example
 
-Bảng dưới đây chỉ là mẫu để nhóm thiết kế policy:
+The table below is only a template for designing team policy:
 
-| Giai đoạn | Traffic candidate | Điều kiện trước khi tăng | Hành động nếu chưa đạt |
+| Stage | Candidate Traffic | Pre-Expansion Conditions | Action if Unmet |
 | --- | ---: | --- | --- |
-| Smoke | 0% user traffic | Startup/readiness, synthetic test và dependency check đạt | Không mở traffic |
-| Canary 1 | 5% | Đủ 1.000 request hoặc thời gian tối thiểu 10 phút; 5xx dưới absolute limit; p95 trong SLO | Hold hoặc rollback theo severity |
-| Canary 2 | 10–25% | Đủ mẫu ở route quan trọng; không có regression vượt budget; saturation ổn định | Giữ tỷ lệ, điều tra |
-| Expansion | 50% | Bao phủ thêm region/cohort; p95/p99 và dependency guardrail đạt | Không tăng thêm |
-| Full rollout | 100% | Gate toàn bộ đạt, error budget không bị burn vượt policy | Dừng rollout/rollback |
+| Smoke | 0% user traffic | Startup/readiness, synthetic tests, and dependency checks pass | Do not open traffic |
+| Canary 1 | 5% | ≥1,000 requests or ≥10m minimum; 5xx below absolute limit; p95 within SLO | Hold or rollback by severity |
+| Canary 2 | 10–25% | Sufficient samples on critical routes; regression within budget; saturation stable | Hold share, investigate |
+| Expansion | 50% | Broader region/cohort coverage; p95/p99 and dependency guardrails pass | Do not expand further |
+| Full rollout | 100% | All gates pass, error budget burn within policy | Halt rollout/rollback |
 
-Sample count và thời gian phải được tính theo traffic thực tế. Với route critical hoặc ít traffic, cần gate riêng. Không tăng tỷ lệ chỉ vì đã hết thời gian nếu sample floor chưa đạt.
+Sample counts and durations must reflect real traffic. Critical or low-traffic routes require dedicated gates. Never ramp simply because time elapsed if sample floors are unmet.
 
-### 8.2. Một biểu thức gate có thể đọc được
+### 8.2. A Readable Gate Expression
 
-Ví dụ policy minh họa:
+Illustrative policy:
 
 ```text
 PROMOTE candidate when all are true:
@@ -438,103 +438,103 @@ FAIL when:
   OR sustained regression exceeds stop threshold
 ```
 
-Các giá trị trên là ví dụ, không phải mặc định production. Trong triển khai thật, cần định nghĩa cách xử lý khi Stable metric bằng 0, khi denominator bằng 0, khi route không có traffic và khi metric không tồn tại.
+These values are examples, not production defaults. Real implementations must define behavior when Stable metrics equal 0, denominators equal 0, routes have zero traffic, or metrics do not exist.
 
-### 8.3. Critical event có thể override metric tổng
+### 8.3. Critical Events Can Override Aggregate Metrics
 
-Một trường hợp đã xác minh về cross-tenant data exposure, giao dịch sai số tiền, mất dữ liệu hoặc bypass authorization có thể đủ để dừng ngay. Không đợi error rate hoặc latency vượt ngưỡng. Các sự kiện critical phải được định nghĩa riêng và có owner/incident policy.
+One verified instance of cross-tenant data exposure, wrong transaction amounts, data loss, or authorization bypass can warrant stopping immediately. Never wait for error rates or latency to cross thresholds. Critical events must be defined separately with explicit owners and incident policies.
 
-### 8.4. Hold không đồng nghĩa rollback
+### 8.4. Hold Does Not Mean Rollback
 
-Nếu sample chưa đủ hoặc telemetry chậm, hành động đúng thường là giữ nguyên tỷ lệ hoặc pause ramp-up. Rollback chỉ cần khi có lỗi đã vượt điều kiện dừng hoặc mức rủi ro không thể chấp nhận. Phân biệt rõ để hệ thống tự động không rollback chỉ vì traffic thấp hoặc metric chưa được ingest.
+When samples are short or telemetry lags, the right action is usually holding the current share or pausing ramp-up. Rollback is warranted only when errors exceed stop conditions or unacceptable risk. Keeping this distinction prevents automation from rolling back simply over low traffic or un-ingested metrics.
 
-## 9. Cửa sổ quan sát và cách đánh giá liên tục
+## 9. Observation Windows and Continuous Evaluation
 
-### 9.1. Rolling window
+### 9.1. Rolling Windows
 
-Rolling window như 5 hoặc 10 phút giúp gate phản ứng với sự cố gần thời điểm hiện tại. Cửa sổ ngắn phản ứng nhanh nhưng nhạy với nhiễu và sample ít; cửa sổ dài ổn định hơn nhưng phát hiện chậm. Có thể kết hợp:
+Rolling windows like 5 or 10 minutes help gates react to recent incidents. Short windows react fast but are sensitive to noise and small samples; long windows are steadier but detect slowly. Combine:
 
-- Short window để phát hiện lỗi đột biến.
-- Long window để xác nhận regression kéo dài.
-- Minimum sample để tránh quyết định từ lượng traffic quá nhỏ.
+- Short windows to catch sudden spikes.
+- Long windows to confirm sustained regressions.
+- Minimum samples to avoid deciding on tiny traffic.
 
-### 9.2. Consecutive windows
+### 9.2. Consecutive Windows
 
-Một policy có thể yêu cầu ngưỡng warning xuất hiện trong 2 hoặc 3 cửa sổ liên tiếp trước khi hold hoặc fail. Điều này giảm flapping do một spike ngắn. Với hard SLO breach hoặc critical event, không cần chờ nhiều cửa sổ.
+A policy may require warning thresholds to persist for 2 or 3 consecutive windows before holding or failing, reducing flapping on brief spikes. For hard SLO breaches or critical events, do not wait across multiple windows.
 
-### 9.3. Không peek tùy tiện vào hiệu quả thống kê
+### 9.3. Do Not Peek Arbitrarily for Statistical Significance
 
-Quality gate vận hành thường dùng ngưỡng SLO và regression để bảo vệ hệ thống. Nếu gate còn dùng kiểm định thống kê lặp lại để tuyên bố một biến thể tốt hơn, cần thiết kế sequential testing/alpha spending hoặc phương pháp phù hợp. Không dừng sớm mỗi khi p-value vừa nhỏ hơn 0,05 rồi coi kết quả là kết luận cuối cùng.
+Operational quality gates use SLO and regression thresholds to protect systems. If a gate also uses repeated statistical testing to declare a variant better, design sequential testing/alpha spending or an appropriate method. Never stop early whenever a p-value briefly dips below 0.05 and treat it as final.
 
-### 9.4. Telemetry freshness và completeness
+### 9.4. Telemetry Freshness and Completeness
 
-Trước khi tính gate, xác minh:
+Before computing gates, verify:
 
-- Metrics timestamp gần thời gian hiện tại.
-- Ingestion pipeline không bị mất dữ liệu.
-- Version label và route label có mặt.
-- Request counter và latency histogram cùng phạm vi.
-- Không có exporter/collector outage làm metric phẳng giả tạo.
-- Không có thay đổi sampling ảnh hưởng denominator.
+- Metric timestamps are recent.
+- Ingestion pipelines are not dropping data.
+- Version and route labels are present.
+- Request counters and latency histograms cover matching scopes.
+- No exporter/collector outage is creating artificially flat metrics.
+- No sampling changes skew denominators.
 
-Nếu dữ liệu không đáng tin, trạng thái gate là `HOLD/UNKNOWN`, không phải `PASS`. Cần cảnh báo riêng cho quality-gate evaluator và telemetry pipeline.
+If data is untrustworthy, gate state is `HOLD/UNKNOWN`, never `PASS`. Set dedicated alerts for the quality-gate evaluator and telemetry pipelines.
 
-## 10. Tự động hóa quality gate
+## 10. Automating Quality Gates
 
-### 10.1. Các thành phần
+### 10.1. Components
 
-Một hệ thống tự động có thể gồm:
+An automated system typically includes:
 
-1. Rollout controller tạo candidate và điều chỉnh traffic weight.
-2. Metrics backend thu thập request/error/latency/saturation.
-3. Trace/log backend hỗ trợ điều tra, không nhất thiết làm denominator.
-4. Gate evaluator truy vấn metrics và đánh giá policy.
-5. Action controller promote, pause hoặc rollback theo kết quả.
-6. Audit store ghi quyết định, dữ liệu và actor.
+1. Rollout controller creating candidates and adjusting traffic weights.
+2. Metrics backend collecting requests/errors/latency/saturation.
+3. Trace/log backend supporting investigation, not necessarily serving as denominators.
+4. Gate evaluator querying metrics and evaluating policy.
+5. Action controller promoting, pausing, or rolling back based on outcomes.
+6. Audit store recording decisions, data, and actors.
 
-Gate evaluator nên có timeout, retry giới hạn và xử lý `UNKNOWN`. Không nên mặc định pass nếu metrics backend không phản hồi.
+The gate evaluator must have timeouts, bounded retries, and explicit `UNKNOWN` handling. Never default to pass when the metrics backend fails to respond.
 
-### 10.2. Trạng thái quyết định
+### 10.2. Decision States
 
-Có thể dùng các trạng thái:
+States you can use:
 
-- `PASS`: đủ dữ liệu và tất cả điều kiện đạt.
-- `WARN`: metric có dấu hiệu suy giảm nhưng chưa vượt ngưỡng dừng.
-- `HOLD`: thiếu mẫu, telemetry stale hoặc cần quan sát thêm.
-- `FAIL`: vi phạm hard threshold hoặc safety condition.
-- `ERROR`: evaluator không thể chạy hoặc policy/query lỗi.
+- `PASS`: sufficient data and all conditions pass.
+- `WARN`: metrics show degradation without crossing stop thresholds.
+- `HOLD`: insufficient samples, stale telemetry, or needs more observation.
+- `FAIL`: hard threshold or safety condition breached.
+- `ERROR`: evaluator failed to run or policy/query errored.
 
-`ERROR` và `HOLD` không được chuyển thành `PASS`. Quy định rõ fail-safe behavior: dừng tăng traffic và báo người trực; với một số hệ thống, giữ candidate ở tỷ lệ hiện tại trong thời gian ngắn có thể chấp nhận, nhưng không tự promote.
+`ERROR` and `HOLD` must never become `PASS`. Define fail-safe behavior explicitly: halt traffic increases and notify on-call; holding candidate at its current small share briefly may be acceptable in some systems, but never auto-promote.
 
-### 10.3. Audit decision
+### 10.3. Decision Audits
 
-Mỗi lần đánh giá cần lưu:
+Each evaluation should store:
 
-- Release ID, application version, image digest và rollout stage.
-- Thời điểm bắt đầu/kết thúc observation window.
-- Query/policy version và metric source.
-- Numerator, denominator, percentile và giá trị threshold.
-- Trạng thái `PASS/WARN/HOLD/FAIL/ERROR`.
-- Hành động thực hiện và traffic weight trước/sau.
-- Người override, lý do và ticket/incident nếu có.
+- Release ID, application version, image digest, and rollout stage.
+- Start/end timestamps of the observation window.
+- Query/policy version and metric source.
+- Numerator, denominator, percentiles, and threshold values.
+- `PASS/WARN/HOLD/FAIL/ERROR` status.
+- Action taken and before/after traffic weights.
+- Overrider, reason, and ticket/incident ID if applicable.
 
-Lưu snapshot giá trị metric hoặc liên kết truy vấn có thể tái lập. Không chỉ lưu một dòng “promotion succeeded”.
+Save metric snapshots or reproducible query links—never just a single line reading "promotion succeeded."
 
-### 10.4. Manual override
+### 10.4. Manual Overrides
 
-Manual override có thể cần thiết khi có sự kiện nghiệp vụ hoặc metric chưa phản ánh đầy đủ. Tuy nhiên, override phải:
+Manual overrides may be needed when business context or missing metric coverage applies. However, overrides must:
 
-- Có người đủ thẩm quyền.
-- Có lý do và change/incident ID.
-- Có phạm vi và thời hạn cụ thể.
-- Không được bỏ qua hard safety event như rò rỉ dữ liệu hoặc giao dịch sai nghiêm trọng.
-- Được ghi audit và review sau release.
+- Be performed by an authorized person.
+- Include a reason and change/incident ID.
+- Carry specific scope and expiration.
+- Never bypass hard safety events such as data leaks or severe wrong transactions.
+- Be audited and reviewed post-release.
 
-Không dùng override thường xuyên để né gate đang đặt sai. Nếu gate tạo quá nhiều false positive, sửa policy qua quy trình review và versioning.
+Do not use overrides routinely to dodge poorly tuned gates. If a gate produces excessive false positives, fix the policy through review and versioning.
 
-## 11. Ví dụ cấu hình promotion policy
+## 11. Promotion Policy Configuration Example
 
-Một file YAML minh họa cấu trúc policy:
+Illustrative YAML showing policy structure:
 
 ```yaml
 qualityGate:
@@ -587,165 +587,165 @@ qualityGate:
       onFailure: PAUSE
 ```
 
-Đây là schema minh họa, không phải cấu hình trực tiếp cho Argo Rollouts, Flagger hoặc một controller cụ thể. Cần xác định metric type, đơn vị, label selectors, cách tính delta, precedence giữa các stage và hành động khi evaluator lỗi. Trong YAML thật, tỷ lệ `0.01` phải được hiểu thống nhất là 1% chứ không phải 0,01 điểm phần trăm.
+This is an illustrative schema, not a drop-in config for Argo Rollouts, Flagger, or any specific controller. Define metric types, units, label selectors, delta calculations, stage precedence, and evaluator error actions. In real YAML, a ratio like `0.01` must consistently mean 1%, not 0.01 percentage points.
 
-### 11.1. Áp dụng quality gate theo deployment strategy
+### 11.1. Applying Quality Gates by Deployment Strategy
 
-| Chiến lược | Gate trước khi chuyển traffic | Gate trong/sau chuyển traffic |
+| Strategy | Pre-Traffic Shift Gates | In/Post-Traffic Shift Gates |
 | --- | --- | --- |
-| Recreate | Kiểm tra artifact, migration compatibility, startup/readiness, smoke test và dependency trước khi dừng bản cũ | Sau khi version mới nhận traffic, theo dõi error/latency và có ngưỡng rollback; lưu ý có thể có khoảng downtime nên cần xác minh nhanh các luồng cốt lõi |
-| Rolling Update | Xác nhận Pod mới Ready, contract tương thích với Pod cũ và capacity đủ cho `maxSurge` | Phân đoạn metric theo ReplicaSet/version; giữ gate trong lúc hai version cùng nhận request; không chỉ nhìn metric tổng |
-| Blue-Green | Kiểm tra Green bằng smoke/synthetic test, schema và dependency; xác nhận Blue vẫn có thể rollback | Sau cutover, theo dõi Green theo traffic thật; giữ rollback window và xác minh Blue đọc được dữ liệu do Green tạo nếu phải quay lại |
-| Canary | Kiểm tra smoke test và chọn cohort/traffic ban đầu có kiểm soát | Áp dụng sample floor, observation window và guardrail ở từng mức 1/5/10/25/50%; chỉ tăng khi gate pass |
+| Recreate | Verify artifact, migration compatibility, startup/readiness, smoke tests, and dependencies before stopping old version | Once new version gets traffic, track errors/latency with rollback thresholds; note potential downtime requires rapid verification of core flows |
+| Rolling Update | Confirm new Pods Ready, contract compatibility with old Pods, and capacity for `maxSurge` | Segment metrics by ReplicaSet/version; maintain gates while both versions serve; never look only at aggregates |
+| Blue-Green | Validate Green via smoke/synthetic tests, schemas, and dependencies; confirm Blue remains rollback-ready | Post-cutover, monitor Green under real traffic; keep rollback window and verify Blue can read data written by Green if reverting |
+| Canary | Run smoke tests and pick controlled initial cohort/traffic | Apply sample floors, observation windows, and guardrails at each 1/5/10/25/50% step; ramp only when gates pass |
 
-Quality gate cần theo đúng cơ chế chuyển traffic. Với Recreate, không có giai đoạn hai ReplicaSet cùng chia traffic như Rolling Update; với Blue-Green, smoke test trên Green chưa thay thế quan sát sau cutover; với Canary, mỗi lần tăng weight là một quyết định promotion mới. Trong mọi trường hợp, kiểm tra migration, queue/worker và side effect dùng chung trước khi cho phép rollback hoặc tăng traffic.
+Quality gates must match the traffic-shifting mechanism. Recreate has no dual-ReplicaSet traffic split like Rolling Update; Blue-Green smoke tests on Green do not replace post-cutover observation; in Canary, every weight increase is a fresh promotion decision. In every case, check migrations, queues/workers, and shared side effects before permitting rollback or traffic increases.
 
-## 12. Tình huống vận hành
+## 12. Operational Scenarios
 
-### Tình huống A — Error rate thấp nhưng sample quá ít
+### Scenario A — Low Error Rate With Too Few Samples
 
-Canary nhận 5 request trong 10 phút, không có lỗi. Dashboard hiển thị error rate 0%. Nhóm phát hành muốn tăng lên 50%.
+Canary gets 5 requests in 10 minutes with 0 errors. The dashboard shows 0% error rate. The release team wants to jump to 50%.
 
-**Cách xử lý:** gate trả `HOLD` vì sample floor chưa đạt. Không thể suy ra tỷ lệ lỗi thực bằng 0 từ 5 request. Giữ traffic nhỏ, tăng thời gian quan sát hoặc dùng synthetic/load test bổ sung nếu phù hợp.
+**Handling:** gate returns `HOLD` because sample floor is unmet. A true 0% error rate cannot be inferred from 5 requests. Hold low traffic, extend observation, or add synthetic/load tests if appropriate.
 
-### Tình huống B — Candidate tốt hơn Stable nhưng cả hai vi phạm SLO
+### Scenario B — Candidate Beats Stable Yet Both Breach SLO
 
-Stable 5xx là 2%, Candidate 1,5%, trong khi hard SLO threshold là 1%.
+Stable 5xx is 2%, Candidate is 1.5%, while the hard SLO threshold is 1%.
 
-**Cách xử lý:** candidate có regression tương đối tốt hơn Stable nhưng vẫn không đạt ngưỡng tuyệt đối. Không tự động promote chỉ vì candidate ít lỗi hơn. Đánh giá nguyên nhân sự cố nền và quyết định release theo policy.
+**Handling:** candidate shows better relative performance than Stable yet still fails the absolute threshold. Do not auto-promote simply because the candidate has fewer errors. Investigate the underlying incident and decide per release policy.
 
-### Tình huống C — p95 đạt nhưng p99 tăng mạnh
+### Scenario C — p95 Passes Yet p99 Spikes Hard
 
-Candidate p95 gần Stable nhưng p99 tăng từ 900 ms lên 4 giây. Lỗi tập trung ở tenant có dữ liệu lớn.
+Candidate p95 is close to Stable, but p99 jumps from 900 ms to 4 seconds. Failures cluster on tenants with large datasets.
 
-**Cách xử lý:** giữ tỷ lệ và phân đoạn theo tenant/workload class. Kiểm tra trace và dependency latency. Nếu p99 là guardrail đã định trước và vượt ngưỡng, không promote dù p95 đạt.
+**Handling:** hold traffic share and segment by tenant/workload class. Inspect traces and dependency latency. If p99 is a predefined guardrail and exceeds its limit, do not promote even though p95 passes.
 
-### Tình huống D — Metrics pipeline bị stale
+### Scenario D — Metrics Pipeline Goes Stale
 
-Collector mất kết nối 5 phút, dashboard hiển thị error rate phẳng ở 0%. Gate evaluator vẫn chạy.
+The collector disconnects for 5 minutes; dashboards show flat 0% error rate. The gate evaluator keeps running.
 
-**Cách xử lý:** telemetry freshness/completeness thất bại nên gate là `HOLD` hoặc `ERROR`. Không promote. Khôi phục pipeline, xác định khoảng dữ liệu thiếu và đánh giá lại bằng dữ liệu hợp lệ.
+**Handling:** telemetry freshness/completeness fails, so the gate returns `HOLD` or `ERROR`. Do not promote. Restore the pipeline, identify the missing interval, and re-evaluate on valid data.
 
-### Tình huống E — Regression chỉ xuất hiện ở một region
+### Scenario E — Regression Appears in Only One Region
 
-Candidate có error rate tổng thấp, nhưng region C có 5xx tăng gấp 4 lần do kết nối tới dependency khu vực đó.
+Candidate has a low overall error rate, yet Region C sees 5xx jump 4× due to a regional dependency connection.
 
-**Cách xử lý:** gate phải có phân đoạn region cho luồng quan trọng. Giữ hoặc giảm traffic ở region C, kiểm tra dependency và routing. Không để số liệu tốt ở các region khác che khuất sự cố cục bộ.
+**Handling:** gates must segment by region for critical paths. Hold or drain traffic in Region C, inspect dependencies and routing. Never let healthy numbers in other regions mask a local outage.
 
-### Tình huống F — Traffic tăng làm dependency shared quá tải
+### Scenario F — Increasing Traffic Overloads a Shared Dependency
 
-Candidate không có lỗi ở 5%, nhưng khi lên 25%, số truy vấn DB tăng và connection pool gần cạn.
+Candidate shows zero errors at 5%, but at 25%, DB queries jump and the connection pool nearly exhausts.
 
-**Cách xử lý:** đặt saturation/dependency guardrail bên cạnh error/latency. Dừng tăng traffic, đánh giá query count và capacity. Có thể tối ưu code hoặc giới hạn rollout; không đợi tới khi 5xx tăng mới phản ứng.
+**Handling:** enforce saturation/dependency guardrails alongside error/latency. Stop ramping traffic, check query counts and capacity. Optimize code or limit rollout; never wait until 5xx rises to react.
 
-### Tình huống G — Gate dao động giữa Pass và Fail
+### Scenario G — Gate Flaps Between Pass and Fail
 
-Error rate thay đổi mạnh theo từng cửa sổ 1 phút do lượng request thấp.
+Error rate swings sharply across 1-minute windows due to low request volume.
 
-**Cách xử lý:** dùng sample floor, cửa sổ dài hơn, hysteresis hoặc nhiều cửa sổ liên tiếp; critical event vẫn dừng ngay. Không tăng traffic dựa trên một cửa sổ Pass đơn lẻ.
+**Handling:** apply sample floors, longer windows, hysteresis, or consecutive windows; critical events still stop immediately. Never ramp traffic on a single passing window.
 
-### Tình huống H — Metrics tốt nhưng integration test chưa chạy
+### Scenario H — Metrics Look Good Yet Integration Tests Were Skipped
 
-Candidate có error rate và latency tốt ở Canary 5%, nhưng pipeline bỏ qua integration test do môi trường test bị lỗi.
+Candidate shows good error rate and latency at 5% Canary, but the pipeline skipped integration tests because the test environment was down.
 
-**Cách xử lý:** không xem trạng thái skipped là pass. Giữ rollout ở mức hiện tại hoặc đưa về 0 tùy policy; khôi phục test environment và chạy lại suite bắt buộc trên đúng image digest. Nếu không thể chạy test, cần quyết định exception có thẩm quyền và ghi audit; không tự động promote.
+**Handling:** never treat skipped as pass. Hold rollout at current level or dial to 0 per policy; restore the test environment and rerun mandatory suites on the exact image digest. If tests cannot run, obtain an authorized audited exception; never auto-promote.
 
-### Tình huống I — API thành công nhưng dữ liệu nghiệp vụ sai
+### Scenario I — API Succeeds Yet Business Data Is Wrong
 
-Candidate trả 201 cho mọi request tạo đơn, error rate thấp, nhưng đối soát phát hiện một số đơn có tổng tiền khác với payment provider.
+Candidate returns 201 for all order creation requests with a low error rate, yet reconciliation finds several orders whose totals disagree with the payment provider.
 
-**Cách xử lý:** business invariant bị vi phạm nên dừng candidate theo severity, bảo toàn trace/log và đối soát order/payment. Kiểm tra currency, rounding, retry và idempotency. Không dùng HTTP success để kết luận release đạt chất lượng.
+**Handling:** business invariants are violated, so stop the candidate by severity, preserve traces/logs, and reconcile orders/payments. Inspect currency, rounding, retries, and idempotency. Never use HTTP success to conclude release quality.
 
-## 13. Runbook khi quality gate không đạt
+## 13. Runbook When Quality Gates Fail
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to Store |
 | --- | --- | --- |
-| 1. Xác định stage | Candidate version, traffic weight, route và region | Release ID, rollout stage |
-| 2. Kiểm tra dữ liệu | Freshness, completeness, numerator/denominator và sample count | Query snapshot và data timestamp |
-| 3. Phân loại gate | Warning, Hold, Fail hay evaluator Error | Policy version và metric values |
-| 4. Giữ traffic | Ngăn tăng weight khi chưa đủ bằng chứng | Traffic weight trước/sau |
-| 5. Điều tra | So sánh Stable/Candidate, trace, logs và dependency | Trace/log links, giả thuyết |
-| 6. Containment | Pause, giảm candidate, tắt flag hoặc rollback theo severity | Actor, thời điểm và hành động |
-| 7. Xác minh | Đo lại error, latency, saturation và SLO | Dashboard sau containment |
-| 8. Quyết định | Sửa lỗi, thử lại hoặc kết thúc release | Owner, approver và ticket |
-| 9. Ghi audit | Lưu metric, query, threshold và override nếu có | Gate decision record |
+| 1. Identify stage | Candidate version, traffic weight, route, and region | Release ID, rollout stage |
+| 2. Check data | Freshness, completeness, numerator/denominator, and sample count | Query snapshot and data timestamp |
+| 3. Classify gate | Warning, Hold, Fail, or evaluator Error | Policy version and metric values |
+| 4. Hold traffic | Prevent weight increases while evidence lacks | Before/after traffic weights |
+| 5. Investigate | Compare Stable/Candidate, traces, logs, and dependencies | Trace/log links, hypotheses |
+| 6. Containment | Pause, reduce candidate, toggle flag, or rollback by severity | Actor, timestamp, and action |
+| 7. Verify | Re-measure errors, latency, saturation, and SLO | Post-containment dashboard |
+| 8. Decide | Fix, retry, or terminate release | Owner, approver, and ticket |
+| 9. Record audit | Store metrics, queries, thresholds, and overrides if any | Gate decision record |
 
-Không thay threshold ngay trong lúc gate fail chỉ để rollout tiếp tục. Nếu phát hiện threshold sai, dừng promotion, review policy và tạo revision mới có người duyệt.
+Never tweak thresholds during a failing gate just to push a rollout forward. If a threshold is wrong, stop promotion, review policy, and publish a new approved revision.
 
-## 14. Checklist quality gate
+## 14. Quality Gate Checklist
 
-### Trước khi mở candidate traffic
+### Before Opening Candidate Traffic
 
-- [ ] Xác định SLI chính cho error, latency và saturation.
-- [ ] Định nghĩa numerator, denominator, status/error classification và route scope.
-- [ ] Chọn absolute threshold và allowed regression so với Stable.
-- [ ] Chọn p95/p99 hoặc metric latency phù hợp SLO.
-- [ ] Đặt minimum sample count và minimum observation duration.
-- [ ] Xác định các giờ/region/cohort/workload cần được bao phủ.
-- [ ] Có telemetry freshness/completeness gate.
-- [ ] Có critical safety trigger không phụ thuộc metric tổng.
-- [ ] Có hành động Pass/Warn/Hold/Fail/Error rõ ràng.
-- [ ] Kiểm thử query, unit, label và policy evaluator trước production.
+- [ ] Primary SLIs defined for errors, latency, and saturation.
+- [ ] Numerators, denominators, status/error classifications, and route scopes defined.
+- [ ] Absolute thresholds and allowed regressions vs. Stable selected.
+- [ ] p95/p99 or latency metric selected matching SLO.
+- [ ] Minimum sample count and minimum observation duration set.
+- [ ] Required hours/regions/cohorts/workloads to cover identified.
+- [ ] Telemetry freshness/completeness gate exists.
+- [ ] Critical safety triggers exist independent of aggregate metrics.
+- [ ] Clear Pass/Warn/Hold/Fail/Error actions defined.
+- [ ] Queries, units, labels, and policy evaluator tested before production.
 
-### Trong rollout
+### During Rollout
 
-- [ ] So sánh Candidate và Stable trên cùng route/traffic class khi có thể.
-- [ ] Hiển thị request count cùng error rate và percentile.
-- [ ] Theo dõi p95/p99, dependency saturation và queue lag.
-- [ ] Không promote khi sample chưa đủ hoặc telemetry stale.
-- [ ] Đánh giá lại sau mỗi lần tăng traffic.
-- [ ] Ghi release/config/flag revision và traffic weight.
-- [ ] Có người trực và khả năng pause/rollback.
+- [ ] Candidate and Stable compared on same routes/traffic classes where possible.
+- [ ] Request counts displayed alongside error rates and percentiles.
+- [ ] p95/p99, dependency saturation, and queue lag monitored.
+- [ ] No promotion when samples are insufficient or telemetry is stale.
+- [ ] Re-evaluated after every traffic increase.
+- [ ] Release/config/flag revisions and traffic weights recorded.
+- [ ] On-call responder and pause/rollback capability available.
 
-### Sau rollout hoặc rollback
+### Post-Rollout or Post-Rollback
 
-- [ ] Xác minh SLO và guardrail toàn service.
-- [ ] Xác minh candidate không còn nhận traffic ngoài phạm vi dự kiến.
-- [ ] Lưu metric snapshot, query, policy version và quyết định.
-- [ ] Ghi nhận false positive/false negative và điều chỉnh gate qua review.
-- [ ] Theo dõi đủ thời gian để phát hiện lỗi trễ hoặc batch/queue effects.
+- [ ] Service-wide SLOs and guardrails verified.
+- [ ] Confirmed candidate receives no unintended traffic outside scope.
+- [ ] Metric snapshots, queries, policy versions, and decisions saved.
+- [ ] False positives/false negatives logged and gates tuned via review.
+- [ ] Observed long enough to catch delayed failures or batch/queue effects.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Viết gate cho error rate
+### Exercise 1 — Writing an Error Rate Gate
 
-Stable có 5xx rate 0,2%, Candidate có 0,6%. Policy cho phép regression tối đa 0,25 điểm phần trăm và hard limit là 1%. Candidate có 2.000 request trong 10 phút. Gate nên trả trạng thái nào?
+Stable has a 0.2% 5xx rate; Candidate has 0.6%. Policy allows a maximum 0.25 percentage point regression and sets a 1% hard limit. Candidate has 2,000 requests in 10 minutes. What state should the gate return?
 
-**Gợi ý:** Candidate tăng 0,4 điểm phần trăm so với Stable, vượt allowed regression 0,25 nhưng vẫn dưới hard limit 1%. Nếu policy định nghĩa regression vượt ngưỡng là Fail, không promote; có thể Hold/Fail tùy severity/action đã ghi trước. Không tự chọn trạng thái sau khi xem kết quả.
+**Hint:** Candidate increased 0.4 percentage points over Stable, exceeding the 0.25 allowed regression while remaining under the 1% hard limit. If policy defines exceeding regression as Fail, do not promote; return Hold/Fail per predefined severity/action. Never invent the status after seeing results.
 
-### Bài tập 2 — Kết hợp p95, p99 và sample floor
+### Exercise 2 — Combining p95, p99, and Sample Floor
 
-Candidate có p95 420 ms, p99 2.100 ms; Stable có p95 400 ms, p99 900 ms. Số request Candidate mới là 80. Hãy nêu lý do chưa nên promote và dữ liệu cần thêm.
+Candidate has p95 420 ms, p99 2,100 ms; Stable has p95 400 ms, p99 900 ms. Candidate has only 80 requests so far. Explain why it should not promote and what data is still needed.
 
-**Gợi ý:** p95 tăng 5%, p99 tăng mạnh hơn gấp đôi; sample 80 có thể chưa đủ cho p99 ổn định. Giữ tỷ lệ, thu thập thêm mẫu, phân đoạn route/tenant và mở trace chậm. Nếu p99 hard limit đã bị vượt, hành động theo policy dù sample floor chưa đạt.
+**Hint:** p95 rose 5%, p99 more than doubled; 80 samples may be too few for stable p99. Hold share, collect more samples, segment by route/tenant, and inspect slow traces. If a p99 hard limit is already breached, act per policy even before sample floors are met.
 
-### Bài tập 3 — Chọn observation window
+### Exercise 3 — Selecting an Observation Window
 
-Một dịch vụ có traffic cao điểm vào 9–11 giờ và một batch chạy lúc 2 giờ sáng. Rollout bắt đầu lúc 14 giờ. Một cửa sổ 15 phút có đủ chứng minh release an toàn không? Hãy đề xuất kế hoạch quan sát.
+A service has peak traffic from 09:00–11:00 and a batch job at 02:00 AM. Rollout starts at 14:00. Is a 15-minute window enough to prove the release safe? Propose an observation plan.
 
-**Gợi ý:** chưa bao phủ peak hoặc batch. Có thể giữ rollout ở tỷ lệ nhỏ qua các chu kỳ liên quan, chạy synthetic/load test đại diện và đặt gate riêng cho batch worker. Nêu rõ phạm vi hành vi chưa quan sát.
+**Hint:** neither peak nor batch is covered. Keep rollout at a small share across relevant cycles, run representative synthetic/load tests, and set a dedicated gate for the batch worker. Explicitly state which behaviors remain unobserved.
 
-### Bài tập 4 — Telemetry stale
+### Exercise 4 — Stale Telemetry
 
-Gate evaluator nhận error rate bằng 0% nhưng timestamp metric đã cũ 4 phút, trong khi policy cho phép tối đa 1 phút. Hãy quyết định và giải thích.
+The gate evaluator sees a 0% error rate, yet the metric timestamp is 4 minutes old while policy allows at most 1 minute. Decide and explain.
 
-**Gợi ý:** trạng thái `HOLD` hoặc `ERROR`, không phải Pass. Dừng tăng traffic, khôi phục pipeline và xác minh completeness trước khi đánh giá lại.
+**Hint:** status is `HOLD` or `ERROR`, not Pass. Stop ramping traffic, restore the pipeline, and verify completeness before re-evaluating.
 
-### Bài tập 5 — Thiết kế promotion stage
+### Exercise 5 — Designing Promotion Stages
 
-Thiết kế các bước 5% → 10% → 25% → 50% → 100% cho API tạo đơn hàng. Mỗi bước cần nêu sample floor, observation duration, error threshold, p95/p99 và dependency guardrail. Giải thích cách xử lý khi một region không đủ traffic.
+Design 5% → 10% → 25% → 50% → 100% steps for an order creation API. Each step must specify sample floor, observation duration, error threshold, p95/p99, and dependency guardrails. Explain handling when one region lacks traffic.
 
-**Gợi ý:** dùng policy khác nhau theo traffic volume nhưng cùng SLO; không coi thiếu mẫu là Pass. Với region ít traffic, quan sát lâu hơn hoặc chạy synthetic test bổ sung; không gộp region nếu việc gộp che khuất lỗi cục bộ.
+**Hint:** vary policies by traffic volume while keeping the same SLO; never treat missing samples as Pass. For low-traffic regions, observe longer or add synthetic tests; never merge regions if merging masks local failures.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Quality gate là phép đo, điều kiện quyết định và hành động rõ ràng trước khi tăng traffic.
-- Readiness chỉ xác nhận instance có thể nhận traffic; nó không chứng minh release đạt SLO.
-- Error rate phải có numerator, denominator và phân loại lỗi; latency phải xác định điểm đo và percentile.
-- Kết hợp ngưỡng tuyệt đối với regression so với Stable để không bỏ qua sự cố nền hoặc regression mới.
-- Cần cả sample floor, observation window, coverage và telemetry freshness; thiếu dữ liệu là Hold/Unknown, không phải Pass.
-- p95/p99 và saturation/dependency guardrail giúp phát hiện vấn đề bị che bởi average hoặc error rate tổng.
-- Đánh giá lại sau mỗi lần tăng traffic; 5% ổn định không bảo đảm 100% ổn định.
-- Tự động hóa phải có trạng thái Pass/Warn/Hold/Fail/Error, audit và fail-safe behavior.
-- Critical safety event có thể dừng ngay mà không chờ đủ mẫu hoặc hết observation window.
-- Mọi ngưỡng ví dụ phải được hiệu chỉnh theo SLO, baseline, traffic và hậu quả nghiệp vụ của dịch vụ.
+- Quality gates are clear measurements, decision rules, and actions prior to ramping traffic.
+- Readiness only confirms an instance can take traffic; it does not prove the release meets SLOs.
+- Error rates require numerators, denominators, and error classifications; latency requires measurement boundaries and percentiles.
+- Combine absolute thresholds with regressions relative to Stable so neither baseline incidents nor new regressions go unseen.
+- Require sample floors, observation windows, coverage, and telemetry freshness together; missing data is Hold/Unknown, never Pass.
+- p95/p99 and saturation/dependency guardrails surface problems hidden by averages or aggregate error rates.
+- Re-evaluate after every traffic increase; stability at 5% does not guarantee stability at 100%.
+- Automation needs Pass/Warn/Hold/Fail/Error states, audits, and fail-safe behavior.
+- Critical safety events can stop immediately without waiting for sample floors or full observation windows.
+- All example thresholds must be calibrated to each service's SLO, baseline, traffic, and business consequences.

@@ -1,56 +1,56 @@
-# Phân biệt 200, 201, 202 và 204 theo kết quả xử lý
+# Distinguishing 200, 201, 202, and 204 by Processing Outcome
 
-## 1. Cùng thuộc nhóm 2xx nhưng không mang cùng một lời hứa
+## 1. Same 2xx class, different promises
 
-Trong **INTEGRATION_API_FUNDAMENTALS**, API được thiết kế như một **hợp đồng giao tiếp giữa các hệ thống**. Khi client gọi API, mã trạng thái HTTP là một phần quan trọng của hợp đồng: nó giúp bên gọi biết **việc gì đã hoàn tất**, **có tài nguyên nào mới được tạo**, **có cần theo dõi xử lý tiếp hay không**, và **có nên đọc response body**.
+In **INTEGRATION_API_FUNDAMENTALS**, an API is designed as a **communication contract between systems**. When a client calls an API, the HTTP status code is a crucial part of the contract: it tells the caller **what has completed**, **whether a new resource was created**, **whether further tracking is needed**, and **whether to read a response body**.
 
-Bốn mã thường gặp trong nhóm thành công là **200 OK**, **201 Created**, **202 Accepted** và **204 No Content**. Cả bốn đều thuộc nhóm **2xx**, nhưng nếu dùng thay thế cho nhau, client sẽ hiểu sai kết quả và khó xây dựng luồng tích hợp đáng tin cậy.
+Four common codes in the success class are **200 OK**, **201 Created**, **202 Accepted**, and **204 No Content**. All four belong to the **2xx** class, but using them interchangeably causes clients to misinterpret results and makes building reliable integration flows difficult.
 
-Hãy bắt đầu bằng bốn câu hỏi:
+Start with four questions:
 
-1. **Server đã xử lý xong yêu cầu chưa?** Nếu mới tiếp nhận để xử lý sau, cân nhắc **202**.
-2. **Server đã tạo tài nguyên mới chưa?** Nếu đã tạo thành công, thường dùng **201**.
-3. **Nếu xử lý xong mà không tạo tài nguyên, có biểu diễn/kết quả cần trả trong body không?** Nếu có, thường dùng **200**.
-4. **Nếu xử lý xong và không cần trả body?** **204** cho biết thành công nhưng không có nội dung phản hồi.
+1. **Has the server finished processing the request?** If it was only accepted for later processing, consider **202**.
+2. **Did the server create a new resource?** If created successfully, **201** is usually used.
+3. **If finished without creating a resource, is there a representation/result to return in the body?** If yes, **200** is usually used.
+4. **What if it finished and does not need to return a body?** **204** indicates success with no response content.
 
-| Mã | Kết quả server cam kết tại thời điểm phản hồi | Có response body? | Header/metadata đáng quan tâm | Ví dụ điển hình |
+| Code | Outcome guaranteed by server at response time | Response body present? | Notable headers/metadata | Typical example |
 | --- | --- | --- | --- | --- |
-| **200 OK** | Request đã thành công; kết quả tương ứng với method đã có | Thường có; với **HEAD** không gửi body | **Content-Type**, **ETag**, **Cache-Control** nếu phù hợp | GET đơn hàng, cập nhật và trả bản ghi mới |
-| **201 Created** | Đã tạo một hoặc nhiều tài nguyên mới | **Có thể có hoặc không** | **Location** chỉ URI tài nguyên chính vừa tạo; **Content-Type** nếu có body | POST tạo đơn hàng |
-| **202 Accepted** | Đã nhận request để xử lý, **chưa cam kết xử lý hoàn tất** | Có thể trả thông tin theo dõi | URI theo dõi tác vụ trong body hoặc header, theo hợp đồng API | Yêu cầu xuất báo cáo, nhập dữ liệu lớn |
-| **204 No Content** | Request đã thành công và **không trả response content** | **Không được có body** | Có thể có **ETag** và metadata liên quan | DELETE thành công, PATCH/PUT không trả tài nguyên |
+| **200 OK** | Request succeeded; method-appropriate result is available | Usually yes; **HEAD** sends no body | **Content-Type**, **ETag**, **Cache-Control** when appropriate | GET order, update returning the new record |
+| **201 Created** | One or more new resources were created | **Optional (may or may not be present)** | **Location** pointing to primary newly created resource URI; **Content-Type** if body present | POST creating an order |
+| **202 Accepted** | Request accepted for processing, **completion not yet guaranteed** | May return tracking info | Task tracking URI in body or header, per API contract | Report export request, bulk data import |
+| **204 No Content** | Request succeeded and **no response content is returned** | **Must not have a body** | May include **ETag** and related metadata | Successful DELETE, PATCH/PUT not returning the resource |
 
-**Điểm mấu chốt:** Mã HTTP nói về **kết quả xử lý request**, không đơn thuần mô tả việc body có tồn tại hay không. Ví dụ, **201** vẫn đúng khi server tạo tài nguyên mà không trả JSON; không nên đổi thành **204** chỉ vì response body rỗng.
+**Key takeaway:** HTTP codes describe the **request processing outcome**, not merely whether a body exists. For example, **201** is still valid when the server creates a resource without returning JSON; do not switch it to **204** just because the response body is empty.
 
-## 2. Cách chọn mã theo kết quả thực tế
+## 2. How to choose a code based on actual outcome
 
-Quy trình sau phù hợp với nhiều API dùng HTTP để tạo, truy xuất, cập nhật và xử lý tác vụ:
+The following flow suits many HTTP APIs used to create, retrieve, update, and process tasks:
 
 ~~~mermaid
 flowchart TD
-    A["Request hợp lệ và được phép xử lý"] --> B{"Đã hoàn thành thao tác theo hợp đồng?"}
-    B -- "Chưa: đã chấp nhận để xử lý sau" --> C["202 Accepted"]
-    B -- "Đã hoàn thành" --> D{"Có tạo tài nguyên mới?"}
-    D -- "Có" --> E["201 Created"]
-    D -- "Không" --> F{"Cần trả kết quả/biểu diễn?"}
-    F -- "Có" --> G["200 OK"]
-    F -- "Không" --> H["204 No Content"]
+    A["Request is valid and authorized"] --> B{"Operation completed per contract?"}
+    B -- "No: accepted for later processing" --> C["202 Accepted"]
+    B -- "Completed" --> D{"New resource created?"}
+    D -- "Yes" --> E["201 Created"]
+    D -- "No" --> F{"Need to return result/representation?"}
+    F -- "Yes" --> G["200 OK"]
+    F -- "No" --> H["204 No Content"]
 ~~~
 
-Đây là **cây quyết định thực hành**, không phải quy tắc thay thế toàn bộ chuẩn HTTP. Cần xét thêm **method**, ngữ nghĩa thao tác và hợp đồng cụ thể. Chẳng hạn, GET thường trả **200** cùng representation, còn HEAD thành công trả **200** nhưng **không có body**. Các mã **206 Partial Content** hoặc **205 Reset Content** phục vụ những ngữ nghĩa riêng nằm ngoài bốn mã đang xét.
+This is a **practical decision tree**, not a rule that replaces the entire HTTP standard. You must also consider the **method**, operation semantics, and specific contract. For example, GET usually returns **200** with a representation, while a successful HEAD returns **200** with **no body**. Codes like **206 Partial Content** or **205 Reset Content** serve distinct semantics outside these four codes.
 
-Nếu request không hợp lệ, chưa xác thực, xung đột hoặc server gặp lỗi, cần chọn mã thuộc nhóm **4xx/5xx** phù hợp thay vì cố dùng một trong bốn mã trên.
+If the request is invalid, unauthenticated, conflicting, or encounters a server error, choose an appropriate **4xx/5xx** code instead of forcing one of the four above.
 
-## 3. 200 OK — Đã hoàn tất và trả kết quả theo method
+## 3. 200 OK — Completed and returning a method-appropriate result
 
-**200 OK** xác nhận request đã thành công. Nội dung body, khi có, phụ thuộc vào method:
+**200 OK** confirms the request succeeded. The body content, when present, depends on the method:
 
-- **GET:** thông thường trả representation của tài nguyên được yêu cầu.
-- **POST:** có thể trả kết quả xử lý một hành động, phép tính hoặc thao tác không nhất thiết tạo tài nguyên mới.
-- **PUT/PATCH:** có thể trả representation sau khi cập nhật.
-- **HEAD:** có ý nghĩa thành công tương ứng với GET nhưng response **không chứa body**.
+- **GET:** typically returns a representation of the requested resource.
+- **POST:** may return the result of an action, calculation, or operation that does not necessarily create a new resource.
+- **PUT/PATCH:** may return the representation after updating.
+- **HEAD:** carries the same success meaning as GET, except the response **contains no body**.
 
-Ví dụ GET một đơn hàng:
+Example GET of an order:
 
 ~~~http
 GET /v1/orders/ORD-742 HTTP/1.1
@@ -69,9 +69,9 @@ Cache-Control: private, max-age=30
 }
 ~~~
 
-Server đã cung cấp representation hiện tại của đơn hàng. Client đọc **Content-Type** để parse body và có thể dùng **ETag** cho lần truy xuất hoặc cập nhật có điều kiện sau này.
+The server provided the current representation of the order. The client reads **Content-Type** to parse the body and can use **ETag** for future conditional retrievals or updates.
 
-Một ví dụ khác là POST để **tính toán và trả kết quả tức thời**, không tạo một tài nguyên mới:
+Another example is POST to **calculate and return an immediate result** without creating a new resource:
 
 ~~~http
 POST /v1/shipping/quotes HTTP/1.1
@@ -86,15 +86,15 @@ Content-Type: application/json
 {"fee":32000,"currency":"VND","estimatedDays":2}
 ~~~
 
-Vì thao tác tính phí đã kết thúc và API trả kết quả, **200** hợp lý. Không phải mọi POST đều phải trả **201**. Điều kiện quyết định là **kết quả thực sự**, không chỉ method.
+Because the fee calculation finished and the API returns the result, **200** makes sense. Not every POST must return **201**. The deciding factor is the **actual outcome**, not just the method.
 
-**Lưu ý về body:** 200 thường đi cùng body, nhưng **không thể dùng việc có body làm định nghĩa của 200**. HEAD là ngoại lệ rõ ràng; một phản hồi 200 cũng có thể mang nội dung độ dài bằng 0 theo ngữ nghĩa phù hợp. Nếu chủ đích của API là xác nhận thao tác đã xong và hoàn toàn không trả response content, **204** thường diễn đạt ý đó rõ hơn.
+**Note on body:** 200 usually carries a body, but **having a body cannot be used as the definition of 200**. HEAD is a clear exception; a 200 response can also carry zero-length content when semantically appropriate. If the API's intent is to confirm an operation finished and return no response content at all, **204** usually expresses that intent more clearly.
 
-## 4. 201 Created — Tài nguyên mới đã được tạo thành công
+## 4. 201 Created — New resource was created successfully
 
-**201 Created** cho biết request đã được thực hiện thành công **và đã tạo ra một hoặc nhiều tài nguyên mới**. Đây là lời cam kết mạnh hơn 202: tài nguyên được nói đến **đã tồn tại** ở thời điểm server trả response.
+**201 Created** indicates the request succeeded **and resulted in one or more new resources being created**. This is a stronger commitment than 202: the referenced resource **already exists** at the moment the server returns the response.
 
-Ví dụ client tạo đơn hàng:
+Example client creating an order:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -118,18 +118,18 @@ Content-Type: application/json
 }
 ~~~
 
-Client có thể lưu ID và URI trả về để theo dõi đơn hàng. **Location** là header quan trọng: khi có, nó xác định tài nguyên chính được tạo; nếu không có, định danh tài nguyên chính theo ngữ nghĩa của chuẩn có thể là URI đích của request. Trong thực hành thiết kế API tạo tài nguyên, **nên trả Location khi có URI mới riêng biệt**, giúp bên gọi tích hợp dễ dàng.
+The client can store the returned ID and URI to track the order. **Location** is an important header: when present, it identifies the primary created resource; if absent, the primary resource identifier by specification semantics may be the target URI of the request. In resource-creating API design practice, **Location should be returned whenever there is a distinct new URI**, making integration easier for callers.
 
-Không bắt buộc phải có body trong một phản hồi **201**. Ví dụ sau **vẫn là 201**, không phải 204:
+A **201** response does not require a body. The following example **is still 201**, not 204:
 
 ~~~http
 HTTP/1.1 201 Created
 Location: /v1/orders/ORD-744
 ~~~
 
-### 201 không chỉ dành cho POST
+### 201 is not only for POST
 
-**PUT** đôi khi tạo tài nguyên tại URI mà client đã chọn. Nếu URI trước đó chưa có tài nguyên và PUT thành công tạo mới, server trả **201**:
+**PUT** sometimes creates a resource at a client-chosen URI. If no resource existed at that URI previously and PUT succeeds in creating it, the server returns **201**:
 
 ~~~http
 PUT /v1/preferences/CUS-81 HTTP/1.1
@@ -142,22 +142,22 @@ HTTP/1.1 201 Created
 Location: /v1/preferences/CUS-81
 ~~~
 
-Ngược lại, nếu PUT **thay thế/cập nhật tài nguyên đã tồn tại** thành công, phản hồi thường là **200** (có representation) hoặc **204** (không trả nội dung). Cùng một method có thể dẫn đến mã khác nhau tùy **tài nguyên đã tồn tại hay mới được tạo**.
+Conversely, if PUT successfully **replaces/updates an existing resource**, the response is usually **200** (with representation) or **204** (without returning content). The same method can lead to different codes depending on **whether the resource already existed or was newly created**.
 
-### Một nhầm lẫn trong hệ thống nghiệp vụ
+### A common confusion in business systems
 
-Tạo một đơn hàng với trạng thái **new**, **pending_payment** hoặc **awaiting_fulfillment** vẫn có thể trả **201** nếu **bản ghi đơn hàng đã được tạo**. Những trạng thái nghiệp vụ đó không có nghĩa request HTTP còn đang xử lý.
+Creating an order with status **new**, **pending_payment**, or **awaiting_fulfillment** can still return **201** if **the order record has been created**. Those business states do not mean the HTTP request is still being processed.
 
-Ngược lại, nếu server chỉ đưa **yêu cầu tạo đơn hàng** vào hàng đợi và **chưa tạo bản ghi đơn hàng**, **202** phản ánh trạng thái tiếp nhận chính xác hơn. Cần phân biệt:
+Conversely, if the server only placed the **order creation request** into a queue and **has not yet created the order record**, **202** reflects the acceptance state more accurately. Distinguish clearly:
 
-- **Hoàn tất tạo tài nguyên đơn hàng** và đơn hàng còn chờ các bước nghiệp vụ sau đó → **201**.
-- **Chỉ tiếp nhận công việc để tạo tài nguyên sau này** → **202**.
+- **Finished creating the order resource** while the order awaits subsequent business steps → **201**.
+- **Only accepted the work to create the resource later** → **202**.
 
-## 5. 202 Accepted — Đã tiếp nhận nhưng kết quả cuối chưa xác định
+## 5. 202 Accepted — Accepted, final outcome not yet determined
 
-**202 Accepted** nói rằng server đã nhận request để xử lý nhưng công việc **chưa hoàn tất**, thậm chí có thể **chưa bắt đầu**. Sau đó, tác vụ có thể **thành công hoặc thất bại**. HTTP không tự động gửi phản hồi cuối cùng bổ sung cho request đã nhận 202.
+**202 Accepted** states that the server received the request for processing, but the work **has not completed** and might not even have started. Afterward, the task may **succeed or fail**. HTTP does not automatically send a follow-up final response for a request that received 202.
 
-Ví dụ gửi yêu cầu nhập 50.000 sản phẩm:
+Example request to import 50,000 products:
 
 ~~~http
 POST /v1/product-imports HTTP/1.1
@@ -177,9 +177,9 @@ Location: /v1/operations/IMP-91
 }
 ~~~
 
-Phản hồi này xác nhận **yêu cầu nhập dữ liệu đã được ghi nhận để xử lý**; nó **không** xác nhận tất cả sản phẩm đã được nhập. Trong ví dụ, hợp đồng API quy định **Location** và **statusUrl** trỏ tới tài nguyên theo dõi tác vụ. Đây là **quy ước của API cụ thể**, không có nghĩa chuẩn HTTP bắt buộc mọi phản hồi 202 phải có Location.
+This response confirms **the import request was recorded for processing**; it does **not** confirm all products were imported. In this example, the API contract defines **Location** and **statusUrl** pointing to the operation tracking resource. This is a **specific API convention**, not an HTTP standard requirement that every 202 response must include Location.
 
-Client có thể truy vấn:
+The client can query:
 
 ~~~http
 GET /v1/operations/IMP-91 HTTP/1.1
@@ -197,9 +197,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây **GET tác vụ trả 200**, vì **lệnh truy vấn trạng thái** đã được xử lý thành công. Trường **state: running** là trạng thái của **tác vụ nghiệp vụ**, không phải dấu hiệu GET phải trả 202. Hai tầng trạng thái không nên trộn lẫn.
+Here **GET operation returns 200**, because the **status query command** was processed successfully. The **state: running** field is the status of the **business operation**, not a reason for GET to return 202. The two status layers should not be conflated.
 
-Khi tác vụ hoàn tất, cùng endpoint theo dõi có thể trả:
+When the operation finishes, the same tracking endpoint can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -214,7 +214,7 @@ Content-Type: application/json
 }
 ~~~
 
-Hoặc khi thất bại:
+Or when it fails:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -230,26 +230,26 @@ Content-Type: application/json
 }
 ~~~
 
-**Vì sao trạng thái tác vụ failed vẫn có thể đi với HTTP 200?** Bởi request **GET /operations/IMP-91** đã thành công trong việc trả về trạng thái. **HTTP status của lần đọc** và **business status của công việc đang được đọc** là hai điều khác nhau. Nếu chính lần GET đó gặp lỗi, server mới cần trả mã lỗi HTTP phù hợp.
+**Why can a failed operation state still come with HTTP 200?** Because the **GET /operations/IMP-91** request succeeded in returning the status. The **HTTP status of the read** and the **business status of the job being read** are two separate things. Only if the GET itself encounters an error should the server return an appropriate HTTP error code.
 
-### Hợp đồng 202 cần mô tả những gì?
+### What should a 202 contract specify?
 
-Để một API bất đồng bộ sử dụng được, nên quy định rõ:
+For an asynchronous API to be usable, clearly specify:
 
-1. **Điều kiện tiếp nhận:** request được kiểm tra tới đâu trước khi trả 202; các lỗi đầu vào nào trả ngay **400/422/409**.
-2. **Cách theo dõi:** URI trạng thái, phương thức truy vấn, các trạng thái như **queued**, **running**, **succeeded**, **failed**, **cancelled**.
-3. **Cách nhận kết quả:** URI kết quả, webhook/callback nếu dùng, hoặc trường mô tả kết quả khi hoàn tất.
-4. **Độ bền và vòng đời:** trạng thái tác vụ tồn tại trong bao lâu, cách xử lý tác vụ bị mất/hết hạn và thời hạn chờ tối đa.
-5. **An toàn khi gửi lại:** request trùng có tạo tác vụ mới không, có dùng **Idempotency-Key** hay định danh nghiệp vụ để chống lặp không.
-6. **Nhịp truy vấn:** client cần áp dụng polling có giới hạn và backoff để tránh tạo tải không cần thiết.
+1. **Acceptance criteria:** how far the request is validated before returning 202; which input errors immediately return **400/422/409**.
+2. **Tracking method:** status URI, query method, and states such as **queued**, **running**, **succeeded**, **failed**, **cancelled**.
+3. **Result retrieval:** result URI, webhook/callback if used, or fields describing the result upon completion.
+4. **Durability and lifecycle:** how long operation state persists, how lost/expired tasks are handled, and maximum wait time.
+5. **Resend safety:** whether duplicate requests create new tasks, and whether **Idempotency-Key** or a business identifier is used for deduplication.
+6. **Polling cadence:** clients should use bounded polling with backoff to avoid unnecessary load.
 
-**202 không có nghĩa “server chắc chắn sẽ thực hiện thành công”.** Nếu không có đường theo dõi kết quả, bên gọi khó biết công việc đã hoàn tất hay bị lỗi.
+**202 does not mean “the server will definitely succeed”.** Without a path to track the result, the caller has no reliable way to know whether the work completed or failed.
 
-## 6. 204 No Content — Đã xong và cố ý không trả nội dung
+## 6. 204 No Content — Done and intentionally returning no content
 
-**204 No Content** xác nhận server đã đáp ứng thành công request và **không có response content**. Đây là lựa chọn phổ biến khi client chỉ cần biết thao tác thành công.
+**204 No Content** confirms the server successfully fulfilled the request and **there is no response content**. This is a common choice when the client only needs to know the operation succeeded.
 
-Ví dụ cập nhật trạng thái đơn hàng:
+Example updating an order's note:
 
 ~~~http
 PATCH /v1/orders/ORD-743 HTTP/1.1
@@ -262,9 +262,9 @@ HTTP/1.1 204 No Content
 ETag: "order-743-v5"
 ~~~
 
-Tài nguyên đã được cập nhật và server không gửi lại JSON. Header **ETag**, nếu được hỗ trợ, có thể cung cấp thông tin về phiên bản biểu diễn sau cập nhật.
+The resource was updated and the server sends no JSON back. The **ETag** header, if supported, can inform the client of the post-update representation version.
 
-Ví dụ DELETE:
+Example DELETE:
 
 ~~~http
 DELETE /v1/orders/ORD-743 HTTP/1.1
@@ -273,33 +273,33 @@ Host: api.example.com
 HTTP/1.1 204 No Content
 ~~~
 
-**204 không có nghĩa server bắt buộc phải xóa vật lý bản ghi.** Hợp đồng nghiệp vụ có thể dùng xóa mềm hoặc ẩn tài nguyên; điều mà 204 nói chắc chắn là **request đã thành công và không có nội dung phản hồi**. Nếu xóa chỉ được đưa vào hàng đợi và chưa hoàn tất theo ý nghĩa API, **202** có thể phù hợp hơn.
+**204 does not mean the server must physically delete the record.** The business contract may use soft delete or hiding; what 204 states with certainty is that **the request succeeded and there is no response content**. If deletion is only queued and not yet completed under the API's semantics, **202** may be more suitable.
 
-### Quy tắc kỹ thuật quan trọng
+### Important technical rules
 
-- Response **204 không được chứa message body**. Không gửi JSON rỗng **{}**, chuỗi **null** hay thông điệp **{"success":true}** trong body.
-- Không dùng **Content-Length** để khai báo độ dài body cho 204; theo chuẩn HTTP, server **không được** gửi trường này trong 204.
-- **Content-Type: application/json** thường không có ý nghĩa khi không có representation để parse; client không nên gọi hàm giải mã JSON trên phản hồi 204.
-- **204 vẫn có thể chứa response headers** hữu ích, như **ETag** hoặc **Cache-Control**, tùy ngữ nghĩa.
+- A **204 response must not contain a message body**. Do not send empty JSON **{}**, the string **null**, or **{"success":true}** in the body.
+- Do not use **Content-Length** to declare body length for 204; per HTTP specifications, a server **must not** send this header in 204.
+- **Content-Type: application/json** generally makes no sense when there is no representation to parse; clients should not invoke JSON decoding on a 204 response.
+- **204 may still include useful response headers**, such as **ETag** or **Cache-Control**, depending on semantics.
 
-Nếu muốn trả trạng thái hoặc representation sau thao tác, dùng **200** kèm body sẽ rõ ràng hơn. **204** cũng khác **205 Reset Content**: 205 mang ngữ nghĩa yêu cầu user agent đặt lại giao diện nhập liệu, không chỉ báo thiếu nội dung.
+If you want to return status or a representation after an operation, using **200** with a body is clearer. **204** also differs from **205 Reset Content**: 205 instructs the user agent to reset its input view, not merely indicate the absence of content.
 
-## 7. Một hệ thống đơn hàng, bốn kết quả khác nhau
+## 7. One order system, four different outcomes
 
-Đặt bài toán: một nền tảng bán hàng tích hợp với hệ thống kho. Cùng nhóm API đơn hàng nhưng mỗi thao tác có điểm hoàn tất khác nhau.
+Consider a scenario: a sales platform integrates with a warehouse system. Under the same orders API group, each operation has a different completion point.
 
-| Yêu cầu nghiệp vụ | Mức hoàn tất ở thời điểm trả response | Mã nên dùng | Client làm gì tiếp? |
+| Business request | Completion level at response time | Code to use | What does the client do next? |
 | --- | --- | --- | --- |
-| GET /v1/orders/ORD-742 | Đã đọc và có representation đơn hàng | **200** | Parse JSON; có thể lưu ETag |
-| POST /v1/orders | Đã tạo bản ghi đơn hàng mới | **201** | Lưu ID/Location; có thể GET đơn hàng |
-| POST /v1/large-order-imports | Mới nhận công việc nhập hàng loạt để xử lý sau | **202** | Theo dõi URI tác vụ đến khi có kết quả |
-| PATCH /v1/orders/ORD-742 | Đã cập nhật ghi chú, không cần trả lại đơn hàng | **204** | Xác nhận thành công; không parse body |
+| GET /v1/orders/ORD-742 | Read and have order representation | **200** | Parse JSON; optionally save ETag |
+| POST /v1/orders | New order record created | **201** | Save ID/Location; optionally GET order |
+| POST /v1/large-order-imports | Bulk import job accepted for later processing | **202** | Track task URI until result is ready |
+| PATCH /v1/orders/ORD-742 | Note updated, no need to return order | **204** | Confirm success; do not parse body |
 
-### Cùng một thao tác cập nhật có thể trả 200 hoặc 204
+### The same update operation can return 200 or 204
 
-Giả sử PATCH được hỗ trợ hai chế độ theo hợp đồng:
+Suppose PATCH supports two modes under the contract:
 
-**Trả representation cập nhật:**
+**Returning the updated representation:**
 
 ~~~http
 PATCH /v1/orders/ORD-742 HTTP/1.1
@@ -316,7 +316,7 @@ Content-Type: application/json
 {"id":"ORD-742","status":"paid","note":"Leave at reception"}
 ~~~
 
-**Chỉ xác nhận cập nhật thành công:**
+**Confirming update success only:**
 
 ~~~http
 PATCH /v1/orders/ORD-742 HTTP/1.1
@@ -330,42 +330,42 @@ HTTP/1.1 204 No Content
 Preference-Applied: return=minimal
 ~~~
 
-Ở đây **Prefer: return=representation** và **Prefer: return=minimal** là cơ chế tùy chọn trong HTTP (RFC 7240); client và server **phải cùng hỗ trợ** nếu muốn áp dụng. API cũng có thể chọn một kiểu phản hồi cố định. Điều quan trọng là **status và body phải khớp**, được tài liệu hóa ổn định để client dựa vào.
+Here **Prefer: return=representation** and **Prefer: return=minimal** are optional mechanisms in HTTP (RFC 7240); both client and server **must support them** if used. An API may also choose one fixed response style. What matters is that **status and body match** and are stably documented for clients to rely on.
 
-### Vì sao không đổi 201 thành 202 chỉ vì đơn hàng còn chờ giao?
+### Why not change 201 to 202 just because the order is awaiting delivery?
 
-Hãy tách hai ranh giới:
+Separate the two boundaries:
 
-1. **Request tạo đơn hàng:** đã tạo bản ghi mới thành công → **201**.
-2. **Quy trình giao hàng:** đơn hàng có thể ở trạng thái **waiting_for_pickup** nhiều giờ sau đó.
+1. **Order creation request:** new record created successfully → **201**.
+2. **Delivery workflow:** the order may remain in **waiting_for_pickup** for hours afterward.
 
-Quy trình nghiệp vụ chưa kết thúc không tự động khiến request HTTP trở thành **202**. Chỉ dùng 202 khi **chính công việc mà request giao cho server** vẫn chưa hoàn tất theo hợp đồng, và server hiện chỉ xác nhận **đã tiếp nhận**.
+An unfinished business workflow does not automatically turn an HTTP request into **202**. Use 202 only when **the specific work the request delegated to the server** is not yet complete under the contract, and the server currently confirms only **acceptance**.
 
-## 8. Kết hợp method và trạng thái tài nguyên
+## 8. Combining method and resource state
 
-Method cho biết mục đích request; status code cho biết server thực sự đã làm được gì. Vì vậy không thể gán một mã 2xx cố định cho mỗi method.
+The method expresses request intent; the status code reports what the server actually accomplished. Therefore, a single fixed 2xx code cannot be assigned to each method.
 
-| Method và tình huống | Mã phổ biến | Giải thích |
+| Method and scenario | Common code | Explanation |
 | --- | --- | --- |
-| **GET** lấy representation có sẵn | **200** | Request đọc hoàn tất; trả dữ liệu |
-| **HEAD** truy vấn metadata thành công | **200** | Giống ngữ nghĩa GET nhưng không trả body |
-| **POST** tính phí, tìm kiếm có body hoặc chạy hành động trả kết quả ngay | **200** | Đã hoàn tất và trả kết quả; không nhất thiết tạo tài nguyên |
-| **POST** tạo bản ghi mới | **201** | Tài nguyên đã được tạo |
-| **POST** nhận công việc chạy sau | **202** | Chưa hoàn tất công việc |
-| **PUT** vào URI chưa có, tạo tài nguyên mới | **201** | Tạo tài nguyên tại URI đã chỉ định |
-| **PUT** cập nhật tài nguyên đã có, trả representation | **200** | Cập nhật hoàn tất và có body |
-| **PUT** cập nhật tài nguyên đã có, không trả nội dung | **204** | Cập nhật hoàn tất và không có body |
-| **PATCH** cập nhật, trả representation | **200** | Client có thể dùng kết quả ngay |
-| **PATCH** cập nhật, không trả nội dung | **204** | Client chỉ nhận xác nhận thành công |
-| **DELETE** đã thực hiện xóa, không có body | **204** | Thành công, không có nội dung phản hồi |
-| **DELETE** trả kết quả mô tả việc xóa | **200** | Thành công và trả representation kết quả |
-| **DELETE** được nhận để thực hiện bất đồng bộ | **202** | Chưa hoàn tất thao tác xóa theo hợp đồng |
+| **GET** fetching available representation | **200** | Read request completed; returns data |
+| **HEAD** querying metadata successfully | **200** | Same semantics as GET without returning a body |
+| **POST** fee calculation, body-based search, or action returning immediate result | **200** | Completed and returning result; does not necessarily create a resource |
+| **POST** creating a new record | **201** | Resource has been created |
+| **POST** accepting a job to run later | **202** | Work not yet completed |
+| **PUT** to nonexistent URI, creating new resource | **201** | Resource created at specified URI |
+| **PUT** updating existing resource, returning representation | **200** | Update completed with body |
+| **PUT** updating existing resource, returning no content | **204** | Update completed with no body |
+| **PATCH** updating, returning representation | **200** | Client can use the result immediately |
+| **PATCH** updating, returning no content | **204** | Client receives success confirmation only |
+| **DELETE** deletion completed, no body | **204** | Succeeded, no response content |
+| **DELETE** returning result describing the deletion | **200** | Succeeded and returning result representation |
+| **DELETE** accepted for asynchronous execution | **202** | Deletion operation not yet completed per contract |
 
-Bảng này nêu các trường hợp thường gặp, **không thay thế việc xem xét chuẩn HTTP, điều kiện tiền đề, lỗi và đặc điểm tài nguyên**. Ví dụ, PUT có điều kiện với **If-Match** thất bại có thể nhận **412 Precondition Failed**, không phải 2xx.
+This table lists common cases and **does not replace reviewing HTTP standards, preconditions, errors, and resource characteristics**. For example, a conditional PUT with a failing **If-Match** may receive **412 Precondition Failed**, not 2xx.
 
-## 9. Những sai lầm khiến hệ thống tích hợp hiểu sai
+## 9. Mistakes that cause integration systems to misinterpret results
 
-### Sai lầm 1: Mọi response thành công đều trả 200
+### Mistake 1: Returning 200 for every successful response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -374,9 +374,9 @@ Content-Type: application/json
 {"id":"ORD-743","created":true}
 ~~~
 
-Response này có thể đọc được, nhưng nếu endpoint thực sự vừa **tạo tài nguyên**, **201 + Location** diễn đạt rõ hơn và giúp các client/gateway nhận biết ngữ nghĩa tạo mới. Không nên coi 200, 201, 202, 204 chỉ là bốn kiểu trình bày dữ liệu tương đương.
+This response is readable, but if the endpoint actually **created a resource**, **201 + Location** expresses it more clearly and lets clients/gateways recognize creation semantics. Do not treat 200, 201, 202, and 204 as four equivalent data presentation styles.
 
-### Sai lầm 2: Nhận job vào hàng đợi nhưng trả 201 cho kết quả chưa được tạo
+### Mistake 2: Queuing a job while returning 201 for an uncreated result
 
 ~~~http
 HTTP/1.1 201 Created
@@ -385,13 +385,13 @@ Content-Type: application/json
 {"reportId":null,"state":"queued"}
 ~~~
 
-Nếu **báo cáo chưa tồn tại** và request mới được chấp nhận để tạo báo cáo, **202** phù hợp hơn. Tuy nhiên, nếu API thực sự đã tạo một **tài nguyên job** ngay lập tức, 201 có thể mô tả việc tạo job. Cần xác định chính xác tài nguyên mà endpoint cam kết tạo, rồi thiết kế trạng thái và URI một cách nhất quán. Đừng dùng 201 khiến client hiểu nhầm **báo cáo cuối đã sẵn sàng** khi nó chưa có.
+If **the report does not exist yet** and the request was only accepted to generate it, **202** is more appropriate. However, if the API genuinely created a **job resource** immediately, 201 can describe creating the job. Pin down the exact resource the endpoint commits to creating, then design state and URI consistently. Do not use 201 in a way that tricks the client into thinking **the final report is ready** when it is not.
 
-### Sai lầm 3: Trả 202 nhưng không cho client biết kết quả cuối
+### Mistake 3: Returning 202 without letting the client know the final outcome
 
-Client cần một đường để biết tác vụ **succeeded/failed**. Nếu chỉ trả **{"accepted":true}** và không quy định URI trạng thái, webhook hoặc callback, hệ thống gọi sẽ không có cách đáng tin cậy để hoàn thành quy trình.
+The client needs a path to learn whether the task **succeeded/failed**. Returning only **{"accepted":true}** without specifying a status URI, webhook, or callback leaves the calling system with no reliable way to complete the workflow.
 
-### Sai lầm 4: Trả 204 nhưng vẫn gửi JSON
+### Mistake 4: Returning 204 while still sending JSON
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -400,9 +400,9 @@ Content-Type: application/json
 {"success":true}
 ~~~
 
-Đây là ví dụ **sai**: 204 không cho phép response body. Nếu muốn gửi JSON, chọn **200** với body tương ứng; nếu không cần body, trả 204 và bỏ phần JSON.
+This example is **wrong**: 204 prohibits a response body. If you want to send JSON, choose **200** with the corresponding body; if no body is needed, return 204 and omit the JSON.
 
-### Sai lầm 5: Dùng 200 để che lỗi thực sự
+### Mistake 5: Using 200 to mask an actual error
 
 ~~~http
 HTTP/1.1 200 OK
@@ -411,17 +411,17 @@ Content-Type: application/json
 {"success":false,"error":"INVALID_QUANTITY"}
 ~~~
 
-Nếu request bị từ chối vì số lượng không hợp lệ, cần một status lỗi thích hợp, chẳng hạn **422 Unprocessable Content** theo quy ước API. Trả 200 khiến monitoring và client HTTP hiểu request đã thành công. Phân biệt với trường hợp **GET thông tin tác vụ** trả 200 và body nói tác vụ trước đó **failed**: lần GET đó vẫn thực hiện thành công.
+If the request is rejected due to invalid quantity, an appropriate error status is needed, such as **422 Unprocessable Content** per API convention. Returning 200 causes monitoring and HTTP clients to treat the request as successful. Distinguish this from **GET operation info** returning 200 with a body stating the earlier operation **failed**: that GET request itself succeeded.
 
-## 10. Retry, tính idempotent và tính đúng đắn của hệ thống
+## 10. Retries, idempotency, and system correctness
 
-Việc chọn giữa **201** và **202** ảnh hưởng trực tiếp đến cách client xác nhận kết quả và xử lý khi kết nối gặp sự cố.
+Choosing between **201** and **202** directly affects how clients confirm results and handle connection failures.
 
-### Khi không nhận được phản hồi, không suy diễn request thất bại
+### When no response is received, do not assume the request failed
 
-Giả sử client gửi **POST /orders**, server đã tạo đơn và chuẩn bị trả **201**, nhưng kết nối bị cắt. Client chỉ thấy timeout. Nếu gửi POST lại ngay, có thể tạo **hai** đơn hàng.
+Suppose a client sends **POST /orders**, the server creates the order and prepares to return **201**, and the connection drops. The client only observes a timeout. Immediately resending the POST may create **two** orders.
 
-Một phương án là hỗ trợ **Idempotency-Key** theo hợp đồng riêng của API:
+One approach is supporting **Idempotency-Key** per the API's own contract:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -432,23 +432,23 @@ Idempotency-Key: 9d6a1fe2-6c12-4d92-965d-774693ff4d3d
 {"customerId":"CUS-81","items":[{"sku":"BK-01","quantity":2}]}
 ~~~
 
-Server lưu quan hệ giữa khóa và kết quả xử lý trong khoảng thời gian được công bố, kiểm tra cùng khóa có đi với cùng payload hay không và tránh tạo trùng nếu client gửi lại. **Idempotency-Key** trong ví dụ là một cơ chế cần được cả hai phía thỏa thuận, **không tự động có ở mọi API HTTP**.
+The server stores the mapping between key and processing result for a published retention window, verifies whether the same key matches the same payload, and prevents duplicates when the client retries. **Idempotency-Key** in this example is a mechanism that both sides must agree upon; it is **not automatically present in every HTTP API**.
 
-Với tác vụ **202**, retry khi mất phản hồi cũng có thể tạo **hai job** nếu server không có cơ chế nhận diện trùng. API nên định nghĩa cách truy vấn theo request ID hoặc idempotency key.
+For **202** operations, retrying after a lost response can also create **two jobs** if the server lacks deduplication. The API should define how to look up by request ID or idempotency key.
 
-### Một số quy tắc thực hành
+### Practical rules
 
-- **GET** thường có tính idempotent theo ngữ nghĩa method, nhưng vẫn cần tuân thủ timeout, cache và giới hạn lưu lượng.
-- **PUT** có tính idempotent theo định nghĩa method; gửi lại cùng thao tác có cùng hiệu ứng mong muốn trên tài nguyên, dù response code giữa lần đầu tạo (**201**) và lần sau cập nhật (**200/204**) có thể khác.
-- **POST** mặc định không có bảo đảm idempotent; cần cơ chế chống lặp cho những thao tác có thể gây tác dụng phụ như tạo đơn, thanh toán hoặc xếp tác vụ.
-- **202** không phải chỉ dẫn “hãy gửi lại POST để kiểm tra tiến độ”; client cần dùng **endpoint trạng thái** hoặc cơ chế do API công bố.
-- **204** là xác nhận thành công ngay tại thời điểm phản hồi; client không cần chờ thêm JSON. Nếu phải đọc bản ghi cập nhật, gửi **GET** theo URI đã biết hoặc dùng cách trả **200** theo hợp đồng.
+- **GET** is idempotent by method semantics, yet still subject to timeouts, caching, and rate limits.
+- **PUT** is idempotent by method definition; repeating the same operation has the same intended effect on the resource, even though response codes between initial creation (**201**) and subsequent updates (**200/204**) may differ.
+- **POST** has no default idempotency guarantee; deduplication mechanisms are required for operations with side effects like creating orders, payments, or queuing tasks.
+- **202** is not an instruction to “resend POST to check progress”; the client must use the **status endpoint** or mechanism published by the API.
+- **204** confirms success at response time; the client must not wait for extra JSON. If the updated record must be read, send **GET** to the known URI or use a **200** return style per contract.
 
-Với các lỗi tạm thời như **503/504**, retry nên có giới hạn, backoff và jitter; đặc biệt với POST, cần xác minh kết quả hoặc chống trùng trước khi gửi lại. Status 2xx chỉ phản ánh phần request đã đi đến kết quả như mô tả, không loại bỏ nhu cầu thiết kế an toàn cho tình huống **không nhận được response**.
+For transient errors such as **503/504**, retries should be bounded with backoff and jitter; especially for POST, verify the outcome or prevent duplicates before resending. A 2xx status only reflects the portion of the request that reached the described outcome; it does not eliminate the need to design safely for **missing responses**.
 
-## 11. Mô tả hợp đồng response rõ ràng
+## 11. Documenting a clear response contract
 
-Một API nên tài liệu hóa status **theo từng operation và từng kết quả**, thay vì ghi chung “2xx = success”. Ví dụ minh họa một phần tài liệu OpenAPI:
+An API should document statuses **per operation and per outcome**, rather than writing generically “2xx = success”. Illustrative OpenAPI excerpt:
 
 ~~~yaml
 paths:
@@ -509,37 +509,37 @@ paths:
                     type: string
 ~~~
 
-Trong tài liệu chính thức, cần bổ sung **requestBody**, định nghĩa schema đầy đủ, authentication, lỗi và ví dụ theo chuẩn OpenAPI mà dự án sử dụng. Điểm cần chú ý: phản hồi **204** không định nghĩa **content**, trong khi **201** và **202** thể hiện đúng dữ liệu mà client cần để tiếp tục quy trình.
+In formal documentation, add **requestBody**, full schema definitions, authentication, errors, and examples following the OpenAPI standard used by the project. Note: the **204** response defines no **content**, whereas **201** and **202** surface the exact data the client needs to continue the workflow.
 
-### Checklist trước khi triển khai
+### Pre-implementation checklist
 
-1. Có phân biệt rõ **tạo tài nguyên hoàn tất (201)** với **mới nhận yêu cầu để xử lý (202)** không?
-2. Khi tạo mới, client có nhận được **URI/ID tài nguyên** ở vị trí được quy định rõ không?
-3. Khi trả 202, client có cách nhận biết **đang chạy**, **thành công**, **thất bại** và truy xuất **kết quả cuối** không?
-4. Khi trả 204, server có thật sự **không gửi body**, và client có xử lý response rỗng đúng cách không?
-5. Khi trả 200, body có đúng **schema và Content-Type** mà hợp đồng mô tả không?
-6. Khi response bị mất do timeout, client có cơ chế **kiểm tra trạng thái/chống gửi trùng** trước khi retry các thao tác có tác dụng phụ không?
+1. Is there a clear distinction between **resource creation completed (201)** and **request accepted for processing (202)**?
+2. Upon creation, does the client receive the **resource URI/ID** in a clearly specified location?
+3. When returning 202, can the client recognize **running**, **succeeded**, **failed**, and retrieve the **final result**?
+4. When returning 204, does the server truly **send no body**, and does the client handle empty responses properly?
+5. When returning 200, do the body and **schema and Content-Type** match what the contract describes?
+6. When a response is lost due to timeout, does the client have a **status-check/deduplication** mechanism before retrying side-effecting operations?
 
-## 12. Bài tập tình huống
+## 12. Scenario exercises
 
-**Tình huống A:** Client POST tạo khách hàng. Server đã ghi thành công khách hàng **CUS-99** và trả URI **/v1/customers/CUS-99**, nhưng không cần trả JSON. Chọn mã nào?
+**Scenario A:** Client POSTs to create a customer. The server successfully saves customer **CUS-99** and returns URI **/v1/customers/CUS-99**, without needing to return JSON. Which code should be chosen?
 
-**Tình huống B:** Client POST khởi tạo báo cáo tháng. Server chỉ ghi yêu cầu vào hàng đợi; báo cáo có thể mất 10 phút và có thể thất bại. Chọn mã nào? Cần cung cấp thông tin gì?
+**Scenario B:** Client POSTs to initiate a monthly report. The server only writes the request to a queue; the report may take 10 minutes and may fail. Which code should be chosen? What information must be provided?
 
-**Tình huống C:** Client PATCH thay đổi tên hiển thị và server trả lại object đã cập nhật. Chọn mã nào?
+**Scenario C:** Client PATCHes to change a display name and the server returns the updated object. Which code should be chosen?
 
-**Tình huống D:** Client DELETE một tài nguyên thành công, API chỉ cần xác nhận, không trả body. Chọn mã nào?
+**Scenario D:** Client DELETEs a resource successfully; the API only needs to confirm, returning no body. Which code should be chosen?
 
-**Tình huống E:** Client GET trạng thái job, truy vấn thành công và thấy trường **state = failed**. Mã HTTP của **lần GET** nên là gì?
+**Scenario E:** Client GETs a job's status; the query succeeds and shows **state = failed**. What should the HTTP code of the **GET call** be?
 
-**Đáp án và lý do:**
+**Answers and rationale:**
 
-- **A — 201 Created:** tài nguyên khách hàng đã tạo; body là tùy chọn, URI nên ở **Location**.
-- **B — 202 Accepted:** công việc chưa xong; cần cung cấp cách theo dõi kết quả, trạng thái lỗi và hướng dẫn kiểm tra tiến độ.
-- **C — 200 OK:** cập nhật hoàn tất và trả representation.
-- **D — 204 No Content:** thao tác hoàn tất, cố ý không trả response content.
-- **E — 200 OK:** GET trạng thái đã thành công; **failed** là trạng thái của job trước đó, được thể hiện trong body.
+- **A — 201 Created:** customer resource has been created; body is optional, URI should be in **Location**.
+- **B — 202 Accepted:** work is not finished; must provide a way to track the result, failure states, and instructions for checking progress.
+- **C — 200 OK:** update completed and returns representation.
+- **D — 204 No Content:** operation completed, intentionally returning no response content.
+- **E — 200 OK:** the status GET succeeded; **failed** is the state of the earlier job, expressed in the body.
 
 ---
 
-**Ghi nhớ:** Chọn **200** khi request thành công và trả kết quả theo ngữ nghĩa method; **201** khi đã tạo tài nguyên mới; **202** khi mới tiếp nhận công việc chưa hoàn tất; **204** khi đã hoàn tất nhưng không có nội dung phản hồi. Xác định đúng **ranh giới hoàn tất** và mô tả rõ **status + headers + body** giúp hai hệ thống tích hợp hiểu cùng một hợp đồng, xử lý an toàn và dễ vận hành.
+**Takeaway:** Choose **200** when the request succeeded and returns a result per method semantics; **201** when a new resource has been created; **202** when unfinished work was accepted; **204** when completed with no response content. Defining the exact **completion boundary** and clearly specifying **status + headers + body** helps integrating systems share the same contract, handle requests safely, and operate reliably.

@@ -1,48 +1,48 @@
-# Kiểm thử xác thực, phân quyền và token hết hạn
+# Testing Authentication, Authorization, and Expired Tokens
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một RSocket server có thể nhận được request hợp lệ về mặt giao thức nhưng vẫn phải từ chối vì người gọi chưa đăng nhập, token không còn hiệu lực hoặc danh tính không có quyền gọi route. Kiểm thử bảo mật cần xác nhận cả ba lớp này, đồng thời bảo đảm request bị từ chối không chạy vào handler nghiệp vụ.
+An RSocket server may receive a protocol-valid request that must still be rejected because the caller is unauthenticated, the token is no longer valid, or the identity lacks permission to call the route. Security testing must verify all three layers while ensuring rejected requests never execute the business handler.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt authentication, authorization và kiểm tra thời hạn JWT.
-- Cấu hình Spring Security cho RSocket bằng `@EnableRSocketSecurity`.
-- Gửi bearer token trong metadata của SETUP hoặc từng request.
-- Viết integration test với `RSocketRequester`, `@SpringBootTest` và `StepVerifier`.
-- Kiểm tra request không có token, token sai, token hết hạn và token thiếu authority.
-- Kiểm thử quy tắc phân quyền theo route và thứ tự matcher.
-- Dùng `JwtTimestampValidator` cùng `Clock` cố định để test thời gian ổn định.
-- Phân biệt test dùng decoder giả với test xác minh chữ ký JWT thực.
-- Kiểm tra token refresh, clock skew và hành vi khi connection được chia sẻ.
+- Distinguish authentication, authorization, and JWT expiration checks.
+- Configure Spring Security for RSocket with `@EnableRSocketSecurity`.
+- Send bearer tokens in SETUP metadata or per-request metadata.
+- Write integration tests with `RSocketRequester`, `@SpringBootTest`, and `StepVerifier`.
+- Test requests with missing tokens, invalid tokens, expired tokens, and missing authorities.
+- Test route-based authorization rules and matcher ordering.
+- Use `JwtTimestampValidator` with a fixed `Clock` for deterministic time tests.
+- Distinguish tests using a fake decoder from tests verifying real JWT signatures.
+- Test token refresh, clock skew, and behavior on shared connections.
 
-## Ba câu hỏi bảo mật phải được kiểm tra riêng
+## Three Security Questions That Must Be Tested Separately
 
-| Lớp | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Example Failure |
 |---|---|---|
-| Authentication | Request thuộc về ai? Credential có hợp lệ không? | Không có token, token sai chữ ký, token hết hạn |
-| Authorization | Danh tính đó có quyền gọi route này không? | Có token hợp lệ nhưng thiếu `SCOPE_inventory.read` |
-| Token validity | JWT có đúng thời hạn và claims được yêu cầu không? | `exp` đã qua, `nbf` ở tương lai, sai `iss` hoặc `aud` |
+| Authentication | Who made the request? Are the credentials valid? | Missing token, invalid signature, expired token |
+| Authorization | Is that identity permitted to call this route? | Valid token lacking `SCOPE_inventory.read` |
+| Token validity | Does the JWT satisfy time bounds and required claims? | Past `exp`, future `nbf`, wrong `iss` or `aud` |
 
-Một token được ký đúng vẫn có thể hết hạn. Một token còn hạn vẫn có thể thiếu quyền. Vì vậy, test chỉ kiểm tra “request có token thì thành công” chưa đủ để chứng minh hệ thống an toàn.
+A properly signed token can still be expired. An unexpired token can still lack the required scope. Therefore, testing only that "a request with a token succeeds" does not prove the system is secure.
 
 ~~~mermaid
 flowchart TD
-    A[RSocket request] --> B{Có credential?}
-    B -->|Không| X[Authentication failed]
-    B -->|Có| C{JWT hợp lệ?}
-    C -->|Không| X
-    C -->|Có| D{Có authority cho route?}
-    D -->|Không| Y[Authorization denied]
-    D -->|Có| E[Spring handler]
+    A[RSocket request] --> B{Has credentials?}
+    B -->|No| X[Authentication failed]
+    B -->|Yes| C{Valid JWT?}
+    C -->|No| X
+    C -->|Yes| D{Has route authority?}
+    D -->|No| Y[Authorization denied]
+    D -->|Yes| E[Spring handler]
     E --> F[Response]
 ~~~
 
-## Cấu hình Spring Security cho RSocket
+## Configuring Spring Security for RSocket
 
-Spring Security tích hợp với RSocket qua `PayloadSocketAcceptorInterceptor`. Với JWT, DSL `.jwt(...)` đăng ký converter để đọc bearer authentication metadata và dùng `ReactiveJwtDecoder` xác minh token.
+Spring Security integrates with RSocket via `PayloadSocketAcceptorInterceptor`. For JWTs, the `.jwt(...)` DSL registers a converter to read bearer authentication metadata and uses `ReactiveJwtDecoder` to verify tokens.
 
-Ví dụ cấu hình server:
+Server configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -76,20 +76,20 @@ class RSocketSecurityConfiguration {
 }
 ~~~
 
-Các quy tắc được đánh giá theo thứ tự khai báo; quy tắc đầu tiên khớp sẽ được áp dụng. Vì vậy, route cụ thể phải đứng trước quy tắc tổng quát.
+Rules are evaluated in declaration order; the first matching rule applies. Therefore, specific routes must precede catch-all rules.
 
-Trong ví dụ:
+In this example:
 
-- `inventory.read` yêu cầu authority `SCOPE_inventory.read`.
-- `inventory.admin` yêu cầu authority `SCOPE_inventory.admin`.
-- Request có metadata nhưng không khớp route cụ thể phải được xác thực.
-- Exchange không có request metadata được cho phép theo chính sách ví dụ.
+- `inventory.read` requires the `SCOPE_inventory.read` authority.
+- `inventory.admin` requires the `SCOPE_inventory.admin` authority.
+- Requests with metadata not matching a specific route must be authenticated.
+- Exchanges without request metadata are permitted under this example policy.
 
-Nếu muốn yêu cầu credential ngay khi mở connection, có thể thêm quy tắc `.setup().hasRole("SETUP")`. Khi đó client phải gửi credential có authority `ROLE_SETUP` trong SETUP. Đừng thêm quy tắc này vào test per-request authentication nếu mục tiêu là cho phép mở connection trước rồi xác thực từng request.
+If you want to require credentials upon opening the connection, add `.setup().hasRole("SETUP")`. Clients must then supply credentials with `ROLE_SETUP` in SETUP. Do not add this rule to per-request authentication tests if the goal is allowing unauthenticated connection setup and authenticating each request individually.
 
-### Cấu hình ReactiveJwtDecoder
+### Configuring ReactiveJwtDecoder
 
-Với issuer hỗ trợ discovery/JWK Set, Spring Security có thể tạo decoder từ issuer URI:
+For issuers supporting discovery/JWK Sets, Spring Security can construct a decoder from the issuer URI:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -109,17 +109,17 @@ class JwtConfiguration {
 }
 ~~~
 
-Decoder production cần xác minh chữ ký bằng khóa tin cậy và các claim cần thiết. Resource Server JWT mặc định kiểm tra các timestamp như `exp`, `nbf` và issuer khi được cấu hình tương ứng. Nếu hệ thống yêu cầu audience cụ thể, hãy thêm validator cho `aud`; không giả định kiểm tra issuer tự động kiểm tra mọi claim nghiệp vụ.
+A production decoder must verify signatures against trusted keys and validate required claims. Resource Server JWT validates timestamps like `exp`, `nbf`, and issuer by default when configured accordingly. If your system requires a specific audience, add a validator for `aud`; do not assume issuer validation checks every business claim automatically.
 
-Spring Boot có thể tự cấu hình phần RSocket Security khi các dependency phù hợp được đưa vào application context. Nếu không dùng Boot auto-configuration, cần đăng ký `SecuritySocketAcceptorInterceptor` với RSocket server customizer.
+Spring Boot can auto-configure parts of RSocket Security when the relevant dependencies are in the application context. Without Boot auto-configuration, register `SecuritySocketAcceptorInterceptor` with the RSocket server customizer.
 
-## Gửi token trong SETUP hay trong từng request?
+## Sending Tokens in SETUP or Per Request?
 
-RSocket cho phép gửi authentication metadata ở hai phạm vi.
+RSocket supports authentication metadata at two scopes.
 
-### Authentication tại SETUP
+### Authentication at SETUP
 
-Dùng khi một connection chỉ đại diện cho một danh tính, ví dụ một thiết bị di động hoặc một service account:
+Use this when a connection represents a single identity, such as a mobile device or a service account:
 
 ~~~java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -141,13 +141,13 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-`BearerTokenMetadata` là wrapper mà Spring Security cung cấp; `BearerTokenAuthenticationEncoder` mã hóa wrapper theo Bearer Authentication Metadata Extension. Dùng encoder này trong `RSocketStrategies` khi client gửi bearer token bằng API Spring.
+`BearerTokenMetadata` is the wrapper provided by Spring Security; `BearerTokenAuthenticationEncoder` encodes it per the Bearer Authentication Metadata Extension. Register this encoder in `RSocketStrategies` when clients send bearer tokens through Spring's API.
 
-Token được dùng để xác thực connection khi SETUP. Các request sau đó dùng identity gắn với session theo cấu hình bảo mật.
+The token authenticates the connection during SETUP. Subsequent requests use the session-bound identity according to security configuration.
 
-### Authentication tại request time
+### Authentication at Request Time
 
-Dùng khi một connection được chia sẻ bởi nhiều người dùng hoặc token có thể thay đổi giữa các request:
+Use this when a connection is shared across multiple users or when tokens can change between requests:
 
 ~~~java
 import org.springframework.security.rsocket.metadata.BearerTokenMetadata;
@@ -164,13 +164,13 @@ Mono<InventoryView> result = requester
     .retrieveMono(InventoryView.class);
 ~~~
 
-Với cách này, mỗi request có thể mang token riêng. Đây là lựa chọn phù hợp để test token hết hạn hoặc quyền khác nhau trên cùng một RSocket connection.
+With this approach, each request can carry its own token. This is well suited for testing expired tokens or differing permissions over a single RSocket connection.
 
-**Lưu ý về token hết hạn:** nếu token chỉ được gửi trong SETUP, việc JWT hết hạn sau khi session đã được xác thực không đồng nghĩa RSocket tự đóng connection hoặc tự xác thực lại ở từng request. Nếu cần áp dụng thời hạn token cho từng thao tác, hãy gửi credential ở request time hoặc xây dựng chính sách giới hạn tuổi session và tái xác thực rõ ràng.
+**Note on expired tokens:** when a token is sent only during SETUP, the JWT expiring after the session is authenticated does not automatically close the RSocket connection or re-authenticate every request. If you need token expiration enforced on every operation, send credentials at request time or implement an explicit session-lifetime and re-authentication policy.
 
-## Tạo handler để kiểm thử
+## Creating Handlers to Test
 
-Ví dụ service expose hai route với quyền khác nhau:
+Example service exposing two routes with different permissions:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -195,21 +195,21 @@ class InventoryController {
 }
 ~~~
 
-Trong test, `inventory.read` và `inventory.admin` là hai route có cùng kiểu payload nhưng yêu cầu authority khác nhau. Điều này giúp kiểm tra authorization độc lập với business logic.
+In the tests, `inventory.read` and `inventory.admin` share the same payload types while requiring different authorities. This lets you test authorization independently of business logic.
 
-## Kiểm thử qua RSocket server thật trong Spring Boot
+## Testing Against a Real RSocket Server in Spring Boot
 
-Unit test cho validator hoặc authorization rule hữu ích, nhưng integration test qua transport còn xác nhận metadata được encode, server nhận đúng payload, security interceptor được gắn vào RSocket server và route thực sự bị chặn.
+Unit tests for validators or authorization rules are helpful, but integration tests over a transport also confirm metadata encoding, server payload reception, security interceptor registration on the RSocket server, and actual route blocking.
 
-Các dependency test thường gồm:
+Typical test dependencies include:
 
-- `spring-boot-starter-rsocket` cho RSocket server/requester.
-- `spring-boot-starter-security` cho nền tảng Spring Security.
-- `spring-security-rsocket` và `spring-security-messaging` cho RSocket authentication/authorization integration.
-- `spring-boot-starter-oauth2-resource-server` cho JWT decoder và xác minh chữ ký/claims.
-- `spring-boot-starter-test` cho JUnit Jupiter, AssertJ và Spring Test.
+- `spring-boot-starter-rsocket` for the RSocket server and requester.
+- `spring-boot-starter-security` for Spring Security core.
+- `spring-security-rsocket` and `spring-security-messaging` for RSocket authentication/authorization integration.
+- `spring-boot-starter-oauth2-resource-server` for the JWT decoder and signature/claims verification.
+- `spring-boot-starter-test` for JUnit Jupiter, AssertJ, and Spring Test.
 
-Ví dụ Maven (các phiên bản được quản lý bởi Spring Boot BOM):
+Maven example (versions managed by the Spring Boot BOM):
 
 ~~~xml
 <dependencies>
@@ -246,9 +246,9 @@ Ví dụ Maven (các phiên bản được quản lý bởi Spring Boot BOM):
 </dependencies>
 ~~~
 
-Dùng dependency management của Spring Boot để giữ Spring Framework, Spring Security, Reactor và RSocket ở các phiên bản tương thích.
+Use Spring Boot dependency management to keep Spring Framework, Spring Security, Reactor, and RSocket at compatible versions.
 
-### Khởi động server trên port ngẫu nhiên
+### Starting the Server on a Random Port
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -300,9 +300,9 @@ class RSocketSecurityIntegrationTests {
 }
 ~~~
 
-`spring.rsocket.server.port=0` yêu cầu hệ điều hành cấp một port trống. `@LocalRSocketServerPort` đưa port thực tế vào test. Requester có thể được tái sử dụng để gửi nhiều request với token khác nhau.
+`spring.rsocket.server.port=0` asks the operating system for an available port. `@LocalRSocketServerPort` injects the actual port into the test. The requester can be reused to send multiple requests with different tokens.
 
-### Helper gửi request có hoặc không có token
+### Helper to Send Requests With or Without a Token
 
 ~~~java
 private Mono<InventoryView> call(String route, String token) {
@@ -321,26 +321,26 @@ private Mono<InventoryView> call(String route, String token) {
 }
 ~~~
 
-Đây là phần helper của test class ở trên. Metadata mặc định của Spring requester là composite metadata, cho phép route và bearer authentication cùng nằm trong request.
+This is a helper method on the test class above. The default metadata format of Spring's requester is composite metadata, allowing routing and bearer authentication to coexist in a single request.
 
-## Ma trận test authentication và authorization
+## Authentication and Authorization Test Matrix
 
-Một bộ test cơ bản nên bao gồm:
+A baseline test suite should cover:
 
-| Tình huống | Credential | Authority | Kết quả mong đợi |
+| Scenario | Credentials | Authority | Expected Outcome |
 |---|---|---|---|
-| Không gửi token | Không có | Không có | Bị từ chối |
-| Token sai hoặc không giải mã được | Không hợp lệ | Không xác định | Bị từ chối |
-| Token hợp lệ gọi route read | Còn hạn | `SCOPE_inventory.read` | Thành công |
-| Token read gọi route admin | Còn hạn | Chỉ có `SCOPE_inventory.read` | Bị từ chối |
-| Token admin gọi route admin | Còn hạn | Có `SCOPE_inventory.admin` | Thành công |
-| Token hết hạn gọi route read | Hết hạn | Có scope read trong claim | Bị từ chối |
-| Token có `nbf` ở tương lai | Chưa có hiệu lực | Có scope | Bị từ chối |
-| Token sai issuer hoặc audience | Sai claim | Có scope | Bị từ chối theo validator |
+| No token sent | None | None | Rejected |
+| Invalid or undecodable token | Invalid | Unknown | Rejected |
+| Valid token calling read route | Unexpired | `SCOPE_inventory.read` | Succeeds |
+| Read token calling admin route | Unexpired | Only `SCOPE_inventory.read` | Rejected |
+| Admin token calling admin route | Unexpired | Has `SCOPE_inventory.admin` | Succeeds |
+| Expired token calling read route | Expired | Read scope in claims | Rejected |
+| Token with future `nbf` | Not yet valid | Has scope | Rejected |
+| Token with wrong issuer or audience | Invalid claim | Has scope | Rejected per validator |
 
-Authentication thành công không có nghĩa authorization thành công. Test “read token gọi admin route” là test quan trọng để phát hiện cấu hình chỉ kiểm tra `authenticated()` mà quên quyền cụ thể.
+Successful authentication does not imply successful authorization. The "read token calling admin route" test is crucial to catch configurations that check only `authenticated()` while forgetting specific route authorities.
 
-### Test token hợp lệ và quyền đúng
+### Testing a Valid Token and Right Authority
 
 ~~~java
 import java.time.Duration;
@@ -360,9 +360,9 @@ void readScopeCanAccessInventoryRead() {
 }
 ~~~
 
-Test này xác nhận request đã qua authentication, route authorization, payload decoding và handler.
+This verifies the request passed authentication, route authorization, payload decoding, and the handler.
 
-### Test thiếu token
+### Testing Missing Tokens
 
 ~~~java
 @Test
@@ -375,7 +375,7 @@ void anonymousRequestCannotAccessProtectedRoute() {
 }
 ~~~
 
-Test token không giải mã được:
+Testing an undecodable token:
 
 ~~~java
 @Test
@@ -388,9 +388,9 @@ void unknownTokenCannotAccessProtectedRoute() {
 }
 ~~~
 
-RSocket không trả HTTP status 401 như REST endpoint. Lỗi bảo mật được chuyển thành lỗi của RSocket interaction; phía client thường quan sát một exception từ remote peer. Vì vậy, test nên xác nhận interaction thất bại và kiểm tra nguyên nhân ở server log/diagnostic nếu cần phân biệt authentication với authorization.
+RSocket does not return an HTTP 401 status like a REST endpoint. Security failures become RSocket interaction errors; on the client, you typically observe an exception from the remote peer. Therefore, tests should verify the interaction fails and check server logs or diagnostics when distinguishing authentication from authorization failures.
 
-### Test token hợp lệ nhưng thiếu quyền
+### Testing a Valid Token Lacking Authority
 
 ~~~java
 @Test
@@ -403,9 +403,9 @@ void readScopeCannotAccessAdminRoute() {
 }
 ~~~
 
-Token vẫn được xác thực thành công nhưng thiếu `SCOPE_inventory.admin`. Handler admin không được chạy. Nếu cần xác minh điều này, có thể dùng spy/mock cho service nghiệp vụ và xác nhận method không được gọi.
+The token authenticates successfully yet lacks `SCOPE_inventory.admin`. The admin handler must not execute. To verify this, you can spy/mock the business service and assert the method was never called.
 
-### Test quyền admin
+### Testing Admin Authority
 
 ~~~java
 @Test
@@ -420,13 +420,13 @@ void adminScopeCanAccessAdminRoute() {
 }
 ~~~
 
-Các test này dùng cùng một connection và thay token trên từng request. Điều đó xác nhận authorization được thực hiện theo credential gắn với request.
+These tests reuse one connection while changing tokens per request. That proves authorization is evaluated against the credentials attached to each request.
 
-## Tạo test JWT có thời hạn xác định
+## Creating Test JWTs with Deterministic Expiration
 
-Không dùng `Instant.now()` độc lập ở nhiều chỗ trong test hết hạn. Đồng hồ thật khiến test dễ dao động khi chạy chậm hoặc khi máy CI lệch giờ.
+Do not scatter independent `Instant.now()` calls throughout expiration tests. Real clocks make tests flaky when execution slows down or CI runners experience clock drift.
 
-Dùng `Clock.fixed(...)` để kiểm soát thời điểm xác minh. `JwtTimestampValidator` cho phép đặt clock và clock skew:
+Use `Clock.fixed(...)` to control verification time. `JwtTimestampValidator` lets you configure both the clock and clock skew:
 
 ~~~java
 import java.time.Clock;
@@ -465,9 +465,9 @@ class JwtExpiryTests {
 }
 ~~~
 
-Ở đây, token hết hạn trước thời điểm cố định một giây. Clock skew bằng zero giúp kết quả không phụ thuộc khoảng dung sai mặc định.
+Here the token expired one second before the fixed timestamp. Zero clock skew ensures results do not depend on a default tolerance window.
 
-Có thể kiểm tra token còn hạn:
+You can test an unexpired token similarly:
 
 ~~~java
 @Test
@@ -489,11 +489,11 @@ void acceptsJwtWithinItsValidityWindow() {
 }
 ~~~
 
-Hai test trên kiểm tra timestamp validator. Chúng không kiểm tra chữ ký JWT vì object `Jwt` đã được tạo trực tiếp trong test. Chữ ký phải được kiểm tra ở test riêng với decoder thật và khóa test.
+These two tests verify the timestamp validator. They do not verify JWT signatures because the `Jwt` objects were built directly in the test. Signatures must be verified in dedicated tests using a real decoder and test keys.
 
-## Đưa kiểm tra hết hạn vào RSocket integration test
+## Wiring Expiration Checks into RSocket Integration Tests
 
-Có thể thay decoder production bằng một decoder test chuyên biệt để tập trung kiểm tra luồng RSocket authentication và authorization. Decoder test tạo JWT fixture và áp dụng timestamp validator với clock cố định.
+You can replace the production decoder with a specialized test decoder to focus on the RSocket authentication and authorization flow. The test decoder builds `Jwt` fixtures and runs the timestamp validator against a fixed clock.
 
 ~~~java
 import java.time.Clock;
@@ -573,9 +573,9 @@ class TestJwtDecoderConfiguration {
 }
 ~~~
 
-Test configuration đã được gắn vào integration test bằng `@Import(TestJwtDecoderConfiguration.class)` ở phần khởi tạo server.
+The test configuration was attached to the integration test via `@Import(TestJwtDecoderConfiguration.class)` in the server setup.
 
-Test expired token:
+Expired token test:
 
 ~~~java
 @Test
@@ -588,25 +588,25 @@ void expiredTokenCannotAccessProtectedRoute() {
 }
 ~~~
 
-Decoder ở ví dụ này là fixture kiểm thử: token string chỉ là khóa tra cứu JWT được tạo sẵn, và validator kiểm tra claim thời gian. Nó không xác minh chữ ký, issuer hoặc audience. Cách này cô lập việc truyền authentication metadata qua RSocket và kiểm tra quyết định từ chối token hết hạn.
+The decoder in this example is a test fixture: the token string acts purely as a lookup key for pre-built `Jwt` objects, and the validator checks timestamp claims. It does not verify signatures, issuer, or audience. This isolates authentication metadata propagation over RSocket and checks the decision to reject expired tokens.
 
-Không dùng decoder giả làm bằng chứng rằng xác minh JWT production đã an toàn. Cần thêm test decoder thật ở phần tiếp theo.
+Never use a fake decoder as proof that production JWT verification is secure. Add real-decoder tests as described next.
 
-## Kiểm tra chữ ký, issuer và audience bằng decoder thật
+## Testing Signatures, Issuer, and Audience with a Real Decoder
 
-Test tích hợp với decoder thật cần dùng JWT được ký bằng private key test và decoder chỉ tin cậy public key tương ứng, hoặc dùng test Authorization Server/JWK Set. Không dùng token `alg=none` hay decoder chấp nhận mọi chữ ký.
+Integration tests with a real decoder must use JWTs signed with a test private key and a decoder trusting only the corresponding public key, or use a test Authorization Server / JWK Set. Never use `alg=none` tokens or a decoder that accepts any signature.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-- Chữ ký đúng với khóa tin cậy.
-- Chữ ký bị sửa hoặc ký bằng khóa không được tin cậy.
-- `iss` đúng và sai.
-- `aud` có và không chứa audience của RSocket service.
-- `exp` còn hạn và đã hết hạn.
-- `nbf` đã có hiệu lực và còn ở tương lai.
-- Signing key rotation: decoder nhận khóa mới từ JWK Set theo cấu hình.
+- Valid signature matching a trusted key.
+- Tampered signature or token signed with an untrusted key.
+- Valid and invalid `iss`.
+- `aud` containing or missing the RSocket service's audience.
+- Unexpired and expired `exp`.
+- Already-valid and future `nbf`.
+- Signing key rotation: decoder fetches new keys from the JWK Set as configured.
 
-Ví dụ decoder từ issuer trong production:
+Production-style decoder from issuer:
 
 ~~~java
 @Bean
@@ -617,63 +617,63 @@ ReactiveJwtDecoder jwtDecoder() {
 }
 ~~~
 
-Nếu có yêu cầu audience, thêm `OAuth2TokenValidator<Jwt>` kiểm tra claim `aud` bên cạnh validator mặc định cho issuer và timestamp. Dùng cùng decoder production trong integration test để xác nhận chữ ký và claim thật được kiểm tra. Test fixture ở phần trước chỉ phù hợp cho test RSocket security flow.
+If an audience is required, add an `OAuth2TokenValidator<Jwt>` validating the `aud` claim alongside the default issuer and timestamp validators. Use the production decoder configuration in integration tests to verify real signatures and claims. The fixture decoder shown earlier is meant only for testing the RSocket security flow.
 
-## Kiểm tra clock skew và thời điểm hết hạn
+## Testing Clock Skew and Expiration Boundaries
 
-Các máy trong hệ thống phân tán có thể lệch đồng hồ. Spring Security dùng `JwtTimestampValidator` để kiểm tra `exp` và `nbf`, đồng thời hỗ trợ clock skew.
+Machines in distributed systems can experience clock drift. Spring Security uses `JwtTimestampValidator` to validate `exp` and `nbf`, with configurable clock skew.
 
-Ví dụ cấu hình dung sai 30 giây:
+Example configuring a 30-second tolerance:
 
 ~~~java
 JwtTimestampValidator timestamps =
     new JwtTimestampValidator(Duration.ofSeconds(30));
 ~~~
 
-Nếu clock skew được bật, token vừa qua thời điểm `exp` trong khoảng dung sai có thể vẫn được chấp nhận. Vì vậy, test nên bao gồm:
+When clock skew is enabled, a token just past `exp` within the skew window may still be accepted. Therefore, tests should cover:
 
-| Thời điểm của JWT so với clock | Clock skew | Kết quả mong đợi |
+| JWT Timestamp Relative to Clock | Clock Skew | Expected Result |
 |---|---:|---|
-| Còn hạn 60 giây | 0 giây | Hợp lệ |
-| Hết hạn 1 giây | 0 giây | Không hợp lệ |
-| Hết hạn 10 giây | 30 giây | Có thể vẫn được chấp nhận trong dung sai |
-| Hết hạn 31 giây | 30 giây | Không hợp lệ |
-| `nbf` ở tương lai 1 giây | 0 giây | Chưa hợp lệ |
-| `nbf` ở tương lai 31 giây | 30 giây | Chưa hợp lệ |
+| Valid for 60 seconds | 0 seconds | Valid |
+| Expired 1 second ago | 0 seconds | Invalid |
+| Expired 10 seconds ago | 30 seconds | May still be accepted within skew |
+| Expired 31 seconds ago | 30 seconds | Invalid |
+| `nbf` 1 second in the future | 0 seconds | Not yet valid |
+| `nbf` 31 seconds in the future | 30 seconds | Not yet valid |
 
-Giá trị clock skew cần phản ánh độ lệch đồng hồ thực tế của hạ tầng. Không tăng dung sai chỉ để test pass hoặc để che lỗi đồng bộ thời gian.
+Clock skew should reflect realistic clock drift in your infrastructure. Never raise the skew merely to make tests pass or hide time-synchronization issues.
 
-## Test authentication tại SETUP và request time
+## Testing Authentication at SETUP and Request Time
 
-Hai mô hình cần bộ test riêng.
+Both models need dedicated test suites.
 
-### SETUP authentication
+### SETUP Authentication
 
-Kiểm tra:
+Verify:
 
-1. Client không có credential bị từ chối ngay khi mở connection nếu policy yêu cầu SETUP authority.
-2. Credential SETUP hợp lệ tạo được session.
-3. Credential SETUP thiếu authority không được phép mở session.
-4. Token hết hạn trước SETUP bị từ chối.
-5. Khi token hết hạn sau khi session đã mở, hành vi phải khớp chính sách tuổi session và tái xác thực của ứng dụng.
+1. Clients without credentials are rejected immediately on connection open when policy requires a SETUP authority.
+2. Valid SETUP credentials establish a session.
+3. SETUP credentials lacking the required authority cannot open a session.
+4. Tokens already expired at SETUP are rejected.
+5. When a token expires after the session opens, behavior matches the application's session-lifetime and re-authentication policy.
 
-### Request-time authentication
+### Request-Time Authentication
 
-Kiểm tra:
+Verify:
 
-1. Có thể mở connection nếu policy cho phép SETUP không xác thực.
-2. Request không có token bị từ chối.
-3. Request có token hợp lệ được xử lý.
-4. Token thiếu authority bị từ chối theo route.
-5. Token hết hạn bị từ chối dù connection vẫn mở.
-6. Token mới có thể được dùng trên request tiếp theo nếu client đã refresh token.
-7. Hai người dùng với quyền khác nhau trên cùng connection vẫn nhận quyết định authorization riêng.
+1. A connection can open if policy permits unauthenticated SETUP.
+2. Requests without a token are rejected.
+3. Requests with a valid token are processed.
+4. Tokens lacking required authorities are rejected per route.
+5. Expired tokens are rejected even while the connection stays open.
+6. A new token works on the subsequent request once the client refreshes it.
+7. Two users with different permissions on the same connection still receive distinct authorization decisions.
 
-Đối với connection dùng chung, test request-time authentication đặc biệt quan trọng. Không giả định danh tính của người đầu tiên mở connection sẽ phù hợp với tất cả người dùng sử dụng connection đó.
+For shared connections, request-time authentication tests are especially critical. Never assume the identity of the first user who opened the connection applies to everyone sharing it.
 
-## Kiểm thử token refresh
+## Testing Token Refresh
 
-Giả sử frontend hoặc service lấy access token mới sau khi token cũ hết hạn. Client nên gửi token mới ở request tiếp theo:
+Suppose a frontend or service obtains a new access token after the old one expires. The client should send the new token on subsequent requests:
 
 ~~~java
 Mono<InventoryView> readWithToken(
@@ -688,86 +688,86 @@ Mono<InventoryView> readWithToken(
 }
 ~~~
 
-Một test refresh có thể mô phỏng:
+A refresh test can simulate:
 
-1. Gửi request với token còn hạn và nhận thành công.
-2. Gửi request với token đã hết hạn và xác nhận bị từ chối.
-3. Thay token bằng token mới còn hạn.
-4. Gửi lại request trên connection đang mở và xác nhận thành công.
+1. Sending a request with a valid token and succeeding.
+2. Sending a request with an expired token and verifying rejection.
+3. Replacing the token with a newly issued valid token.
+4. Sending the request again over the still-open connection and succeeding.
 
-Không retry mù quáng một request nghiệp vụ chỉ vì token hết hạn. Hãy refresh credential rồi gửi lại theo chính sách idempotency của thao tác; nếu server có thể đã commit trước khi response bị mất, phải dùng command ID hoặc idempotency key.
+Never blindly retry a business request merely because a token expired. Refresh credentials first, then retry according to the operation's idempotency policy; if the server might have committed before the response was lost, use a command ID or idempotency key.
 
-## Phân biệt lỗi authentication và authorization trong test
+## Distinguishing Authentication and Authorization Failures in Tests
 
-Hai lỗi có thể cùng xuất hiện dưới dạng RSocket remote error ở client, nhưng nguyên nhân khác nhau:
+Both failures can surface as RSocket remote errors on the client, yet their root causes differ:
 
-| Tình huống | Thành phần từ chối | Cách chẩn đoán |
+| Scenario | Rejecting Component | How to Diagnose |
 |---|---|---|
-| Không có token | Authentication | Kiểm tra metadata và policy authenticated |
-| Token sai chữ ký | JWT decoder | Kiểm tra key, algorithm và decoder |
-| Token hết hạn | Timestamp validator | Kiểm tra `exp`, clock và skew |
-| Sai issuer/audience | JWT claim validator | Kiểm tra `iss`, `aud` và cấu hình service |
-| Token hợp lệ nhưng thiếu scope | Authorization | Kiểm tra authority mapping và route rule |
-| Token đủ scope nhưng route sai | Route mapping hoặc authorization matcher | Kiểm tra route metadata và thứ tự rule |
+| No token | Authentication | Check metadata and `authenticated` policy |
+| Invalid signature | JWT decoder | Check keys, algorithms, and decoder |
+| Expired token | Timestamp validator | Check `exp`, clock, and skew |
+| Wrong issuer/audience | JWT claim validator | Check `iss`, `aud`, and service config |
+| Valid token lacking scope | Authorization | Check authority mapping and route rules |
+| Token has scope but wrong route | Route mapping or authorization matcher | Check route metadata and rule ordering |
 
-Không nên kiểm tra duy nhất chuỗi thông báo exception ở client vì cách đóng gói lỗi có thể thay đổi theo phiên bản và transport. Dùng assertion thành công/thất bại ở client, đồng thời kiểm tra decoder, security event hoặc log phía server để xác nhận đúng nguyên nhân.
+Do not rely solely on client exception message strings, as error wrapping can vary by version and transport. Combine pass/fail assertions on the client with inspections of decoders, security events, or server logs to verify the exact cause.
 
-## Những lỗi cấu hình thường gặp
+## Common Configuration Mistakes
 
-### Dùng `permitAll()` trước route cần bảo vệ
+### Placing `permitAll()` Before Protected Routes
 
-Authorization rules được đánh giá theo thứ tự. Một matcher tổng quát đặt trước có thể khớp trước route cụ thể. Đặt route nhạy cảm lên trước và kiểm tra cả route không có rule riêng.
+Authorization rules are evaluated in order. A broad matcher placed early can match before specific routes. Place sensitive routes first and also test routes without explicit rules.
 
-### Chỉ kiểm tra authenticated mà quên authority
+### Checking Only `authenticated()` Without Authorities
 
-`authenticated()` chỉ yêu cầu danh tính đã được xác thực. Nó không đảm bảo user có scope hoặc role cần thiết. Dùng `hasAuthority`, `hasRole` hoặc custom authorization phù hợp.
+`authenticated()` checks only that an identity was authenticated. It does not ensure the user holds the required scope or role. Use `hasAuthority`, `hasRole`, or appropriate custom authorization.
 
-### Dùng nhầm MIME type
+### Using the Wrong MIME Type
 
-Bearer token phải dùng RSocket Authentication Metadata Extension:
+Bearer tokens must use the RSocket Authentication Metadata Extension:
 
 ```text
 message/x.rsocket.authentication.v0
 ```
 
-Dùng MIME type chuẩn từ `WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION`. Không dùng hằng `BearerTokenMetadata.BEARER_AUTHENTICATION_MIME_TYPE` đã deprecated.
+Use the standard MIME type from `WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION`. Do not use the deprecated `BearerTokenMetadata.BEARER_AUTHENTICATION_MIME_TYPE` constant.
 
-### Token hết hạn nhưng connection vẫn dùng được
+### Expired Token Yet Connection Remains Usable
 
-Nếu chỉ xác thực ở SETUP, request tiếp theo có thể tiếp tục dùng identity đã thiết lập theo session policy. Nếu yêu cầu kiểm tra expiry mỗi lần gọi, gửi token trong request metadata và test trên cùng connection.
+If you authenticate only during SETUP, later requests may continue under the session's established identity per session policy. If every call must enforce expiration, attach tokens in request metadata and test over the same connection.
 
-### Test chỉ dùng decoder giả
+### Testing Only with a Fake Decoder
 
-Decoder giả giúp kiểm tra route và security interceptor nhưng không xác minh chữ ký JWT, issuer, audience hoặc JWK rotation. Bổ sung test với decoder thật và khóa test.
+A fake decoder checks routing and security interceptors, but never validates JWT signatures, issuers, audiences, or JWK rotation. Add tests using a real decoder and test keys.
 
-### Dùng đồng hồ thật trong test expiry
+### Using the Real Clock in Expiry Tests
 
-Test có thể chập chờn khi chạy chậm hoặc clock lệch. Dùng `Clock.fixed` và đặt clock skew rõ ràng.
+Tests become flaky under slow runs or clock skew. Use `Clock.fixed` and configure explicit clock skew.
 
-### Nhầm lỗi RSocket với HTTP 401/403
+### Confusing RSocket Errors with HTTP 401/403
 
-RSocket TCP không có HTTP status code. Client nhận lỗi interaction/protocol; không viết assertion dựa trên status HTTP cho test TCP. Với WebSocket, HTTP status chỉ áp dụng ở handshake, không thay thế lỗi authorization sau khi RSocket session đã được thiết lập.
+RSocket TCP has no HTTP status codes. Clients receive interaction or protocol errors; do not write assertions expecting HTTP status codes in TCP tests. With WebSocket, HTTP statuses apply only during the handshake and do not replace authorization errors after the RSocket session is established.
 
-## Checklist kiểm thử trước production
+## Pre-Production Testing Checklist
 
-1. Request không có token bị từ chối ở route cần bảo vệ?
-2. Token sai định dạng hoặc không giải mã được bị từ chối?
-3. Chữ ký, issuer và audience được xác minh bằng decoder thật?
-4. Token hết hạn và token chưa tới `nbf` bị từ chối?
-5. Clock skew được test với clock cố định?
-6. Token hợp lệ nhưng thiếu scope bị từ chối?
-7. Token có đúng scope được phép gọi route tương ứng?
-8. Route admin không bị matcher tổng quát cho phép?
-9. Handler nghiệp vụ không chạy khi authentication hoặc authorization thất bại?
-10. SETUP auth và request-time auth được test riêng?
-11. Token refresh được kiểm tra trên connection đang mở?
-12. Lỗi ở client được đối chiếu với nguyên nhân tại server?
-13. Integration test chạy qua transport RSocket thật và không chỉ gọi method handler?
-14. Test decoder giả được tách biệt khỏi test chữ ký và claim production?
+1. Are requests without tokens rejected on protected routes?
+2. Are malformed or undecodable tokens rejected?
+3. Are signatures, issuer, and audience verified by a real decoder?
+4. Are expired tokens and tokens before `nbf` rejected?
+5. Is clock skew tested with a fixed clock?
+6. Are valid tokens lacking required scopes rejected?
+7. Are tokens with matching scopes permitted on their routes?
+8. Are admin routes protected from broad earlier matchers?
+9. Do business handlers stay uninvoked when authentication or authorization fails?
+10. Are SETUP auth and request-time auth tested separately?
+11. Is token refresh tested over an open connection?
+12. Are client errors cross-checked against server-side causes?
+13. Do integration tests traverse a real RSocket transport rather than calling handler methods directly?
+14. Are fake-decoder tests separated from production signature and claims tests?
 
-Kiểm thử bảo mật RSocket phải xác nhận token được xác thực, route được phân quyền và thời hạn JWT được kiểm tra theo đúng phạm vi connection hoặc request. Dùng integration test với RSocketRequester để kiểm tra luồng thực, StepVerifier để xác nhận kết quả reactive và Clock cố định để test expiry ổn định. Kết hợp decoder giả cho test luồng bảo mật với decoder thật cho chữ ký và claims giúp phát hiện cả lỗi cấu hình RSocket lẫn lỗi xác minh JWT.
+RSocket security testing must confirm that tokens are authenticated, routes are authorized, and JWT expiration is enforced at the intended connection or request scope. Use integration tests with `RSocketRequester` to exercise real flows, `StepVerifier` to verify reactive outcomes, and a fixed `Clock` for stable expiry tests. Pairing a fake decoder for security-flow tests with a real decoder for signatures and claims catches both RSocket wiring bugs and JWT verification flaws.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference: RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Security API: RSocketSecurity](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html)
@@ -777,4 +777,3 @@ Kiểm thử bảo mật RSocket phải xác nhận token được xác thực, 
 - [Spring Boot API: LocalRSocketServerPort](https://docs.spring.io/spring-boot/docs/3.2.11/api/org/springframework/boot/test/rsocket/server/LocalRSocketServerPort.html)
 - [Spring Boot Reference: Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 - [Spring Boot RSocket security integration test example](https://github.com/spring-projects/spring-boot/blob/main/spring-boot-tests/spring-boot-smoke-tests/spring-boot-smoke-test-rsocket/src/test/java/smoketest/rsocket/SampleRSocketApplicationTests.java)
-

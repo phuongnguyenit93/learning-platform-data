@@ -1,17 +1,17 @@
-# Cấu hình hành vi setter đối với null bằng JsonSetter
+# Configuring Setter Behavior for Null with JsonSetter
 
-Khi Jackson đọc JSON thành một Java object, một property có thể không xuất hiện trong input, có thể xuất hiện với giá trị `null`, hoặc có một giá trị cụ thể. Ba trường hợp này không đồng nghĩa với nhau. Đặc biệt, trong mô hình JavaBean, Jackson thường gọi setter khi property có mặt; nếu JSON chứa `null`, setter có thể nhận null và ghi đè giá trị đã được khởi tạo trong constructor hoặc field initializer.
+When Jackson reads JSON into a Java object, a property may be absent from the input, may appear with a `null` value, or may have a concrete value. These three cases are not synonymous. In particular, in the JavaBean model, Jackson normally calls the setter when the property is present; if the JSON contains `null`, the setter can receive `null` and overwrite a value initialized in a constructor or field initializer.
 
-Annotation `@JsonSetter` cho phép điều khiển cách Jackson xử lý giá trị null khi deserialize. Hai thuộc tính quan trọng nhất là:
+The `@JsonSetter` annotation allows controlling how Jackson handles `null` values during deserialization. The two most important attributes are:
 
-- `nulls`: chính sách cho giá trị null của chính property.
-- `contentNulls`: chính sách cho phần tử null bên trong container như array, collection hoặc map.
+- `nulls`: policy for the `null` value of the property itself.
+- `contentNulls`: policy for `null` elements inside a container such as an array, collection, or map.
 
-Bằng cách chọn đúng chính sách, ứng dụng có thể từ chối null, bỏ qua setter, chuyển null thành giá trị rỗng hoặc dùng chính sách mặc định. Điều này đặc biệt quan trọng với API nhận request, dữ liệu cập nhật từng phần và các DTO có giá trị khởi tạo.
+By choosing the right policy, the application can reject `null`, skip the setter, convert `null` to an empty value, or use the default policy. This is especially important for request-receiving APIs, partial update data, and DTOs with initial values.
 
-## 1. Phân biệt property bị thiếu và property có giá trị null
+## 1. Distinguishing Missing Properties from Null-Valued Properties
 
-Xét DTO:
+Consider the DTO:
 
 ```java
 public class Profile {
@@ -30,17 +30,17 @@ public class Profile {
 }
 ```
 
-Có ba input cần phân biệt:
+There are three inputs to distinguish:
 
-**Trường hợp A — property bị thiếu:**
+**Case A — missing property:**
 
 ```json
 {}
 ```
 
-Jackson không đọc thấy property `nickname`, vì vậy setter không được gọi. Giá trị `guest` từ field initializer được giữ lại.
+Jackson does not read the `nickname` property, so the setter is not called. The value `guest` from the field initializer is retained.
 
-**Trường hợp B — property có mặt với null:**
+**Case B — property present with null:**
 
 ```json
 {
@@ -48,9 +48,9 @@ Jackson không đọc thấy property `nickname`, vì vậy setter không đư�
 }
 ```
 
-Với chính sách null mặc định thông thường, Jackson gọi `setNickname(null)`. Giá trị `guest` bị thay bằng null.
+With the typical default null policy, Jackson calls `setNickname(null)`. The value `guest` is replaced with `null`.
 
-**Trường hợp C — property có giá trị:**
+**Case C — property with a value:**
 
 ```json
 {
@@ -58,27 +58,27 @@ Với chính sách null mặc định thông thường, Jackson gọi `setNickna
 }
 ```
 
-Jackson gọi `setNickname("an")`; giá trị sau deserialize là `an`.
+Jackson calls `setNickname("an")`; the value after deserialization is `an`.
 
-| Input | Setter có được gọi? | Kết quả với DTO trên |
+| Input | Is setter called? | Result with the DTO above |
 |---|---|---|
-| Không có key `nickname` | Không | `guest` |
-| `"nickname": null` | Có, theo mặc định | `null` |
-| `"nickname": "an"` | Có | `an` |
+| Missing key `nickname` | No | `guest` |
+| `"nickname": null` | Yes, by default | `null` |
+| `"nickname": "an"` | Yes | `an` |
 
-`@JsonSetter` điều khiển trường hợp property hiện diện nhưng có giá trị null. Nó không biến một property bị thiếu thành null và không tự tạo giá trị cho key không có trong JSON.
+`@JsonSetter` controls the case where the property is present but has a `null` value. It does not turn a missing property into `null` and does not automatically create a value for a key absent from the JSON.
 
-## 2. @JsonSetter và hai thuộc tính nulls/contentNulls
+## 2. @JsonSetter and the Two Attributes nulls/contentNulls
 
-Trong Jackson 2.x, `@JsonSetter` thuộc package:
+In Jackson 2.x, `@JsonSetter` belongs to the package:
 
 ```java
 com.fasterxml.jackson.annotation.JsonSetter
 ```
 
-Các chính sách null qua `nulls` và `contentNulls` được hỗ trợ từ Jackson 2.9.
+Null policies via `nulls` and `contentNulls` are supported starting from Jackson 2.9.
 
-Có thể đặt annotation trên setter:
+You can place the annotation on the setter:
 
 ```java
 public class Profile {
@@ -91,7 +91,7 @@ public class Profile {
 }
 ```
 
-Hoặc đặt trên field khi class dùng field-based binding:
+Or place it on the field when the class uses field-based binding:
 
 ```java
 public class Profile {
@@ -100,11 +100,11 @@ public class Profile {
 }
 ```
 
-Với JavaBean, đặt trên setter thường làm rõ ý định xử lý input. Nếu một logical property có cả field, getter và setter, nên tránh đặt các chính sách mâu thuẫn trên nhiều accessor; hãy khai báo annotation tại vị trí đại diện rõ ràng cho quy tắc deserialize.
+With a JavaBean, placing it on the setter usually clarifies the intent of input handling. If a logical property has a field, getter, and setter, avoid placing conflicting policies on multiple accessors; declare the annotation at the location that clearly represents the deserialization rule.
 
-### 2.1. nulls: null của chính property
+### 2.1. nulls: null of the property itself
 
-`nulls` điều khiển điều gì xảy ra khi giá trị JSON của property là `null`:
+`nulls` controls what happens when the property's JSON value is `null`:
 
 ```java
 @JsonSetter(nulls = Nulls.SKIP)
@@ -113,11 +113,11 @@ public void setNickname(String nickname) {
 }
 ```
 
-Ở đây, Jackson bỏ qua việc gán khi input có `"nickname": null`. Setter không được gọi cho giá trị null đó.
+Here, Jackson skips the assignment when the input has `"nickname": null`. The setter is not invoked for that `null` value.
 
-### 2.2. contentNulls: null bên trong container
+### 2.2. contentNulls: null inside a container
 
-`contentNulls` áp dụng cho các phần tử null bên trong array, collection hoặc value của map. Nó không điều khiển null của chính container.
+`contentNulls` applies to `null` elements inside an array, collection, or map values. It does not control `null` for the container itself.
 
 ```java
 public class Preferences {
@@ -130,7 +130,7 @@ public class Preferences {
 }
 ```
 
-Với input:
+With input:
 
 ```json
 {
@@ -138,9 +138,9 @@ Với input:
 }
 ```
 
-Jackson bỏ qua phần tử null trong danh sách và setter nhận list chứa `java` và `jackson`.
+Jackson skips the `null` element in the list, and the setter receives a list containing `java` and `jackson`.
 
-Hai chính sách có thể kết hợp:
+The two policies can be combined:
 
 ```java
 @JsonSetter(
@@ -152,28 +152,28 @@ public void setTags(List<String> tags) {
 }
 ```
 
-Kết quả:
+Result:
 
-- Nếu `tags` là null, setter bị bỏ qua.
-- Nếu `tags` là một array nhưng có phần tử null, deserialize thất bại.
+- If `tags` is `null`, the setter is skipped.
+- If `tags` is an array containing a `null` element, deserialization fails.
 
-Đây là hai cấp kiểm soát khác nhau. Nếu chỉ khai báo `nulls = Nulls.SKIP`, các phần tử null bên trong list vẫn theo chính sách `contentNulls` mặc định.
+These are two different levels of control. If you only declare `nulls = Nulls.SKIP`, `null` elements inside the list still follow the default `contentNulls` policy.
 
-## 3. Các lựa chọn của enum Nulls
+## 3. Options of the Nulls Enum
 
-Jackson cung cấp enum `Nulls` để mô tả chính sách null:
+Jackson provides the `Nulls` enum to describe null policies:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `Nulls.SET` | Gán null như một giá trị bình thường; thường gọi setter với null |
-| `Nulls.SKIP` | Bỏ qua việc gán property/phần tử null |
-| `Nulls.FAIL` | Từ chối null và phát sinh lỗi mapping |
-| `Nulls.AS_EMPTY` | Dùng giá trị rỗng do deserializer của kiểu đích cung cấp |
-| `Nulls.DEFAULT` | Dùng chính sách mặc định đã cấu hình ở phạm vi cao hơn; nếu không có cấu hình khác thì hành vi mặc định thường là SET |
+| `Nulls.SET` | Assigns `null` as a normal value; typically calls the setter with `null` |
+| `Nulls.SKIP` | Skips assigning the `null` property/element |
+| `Nulls.FAIL` | Rejects `null` and raises a mapping error |
+| `Nulls.AS_EMPTY` | Uses the empty value provided by the target type's deserializer |
+| `Nulls.DEFAULT` | Uses the default policy configured at a higher scope; if no other configuration exists, the default behavior is usually `SET` |
 
-### 3.1. Nulls.SET — gán null
+### 3.1. Nulls.SET — assign null
 
-`SET` là lựa chọn mặc định thông dụng:
+`SET` is the common default choice:
 
 ```java
 public class UserInput {
@@ -190,7 +190,7 @@ public class UserInput {
 }
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -198,13 +198,13 @@ Với JSON:
 }
 ```
 
-setter được gọi với null, vì vậy giá trị `Anonymous` bị ghi đè.
+the setter is called with `null`, so the value `Anonymous` is overwritten.
 
-Có thể không ghi thuộc tính `nulls` vì `Nulls.DEFAULT` là mặc định của annotation, và chính sách mặc định cuối cùng thường tương đương `SET` nếu mapper không cấu hình khác.
+You can omit writing the `nulls` attribute because `Nulls.DEFAULT` is the annotation's default, and the final default policy is typically equivalent to `SET` if the mapper is not configured otherwise.
 
-### 3.2. Nulls.SKIP — bỏ qua khi input là null
+### 3.2. Nulls.SKIP — skip when input is null
 
-`SKIP` yêu cầu Jackson không gán giá trị null cho property:
+`SKIP` instructs Jackson not to assign a `null` value to the property:
 
 ```java
 public class UserInput {
@@ -221,7 +221,7 @@ public class UserInput {
 }
 ```
 
-Khi đọc:
+When reading:
 
 ```json
 {
@@ -229,13 +229,13 @@ Khi đọc:
 }
 ```
 
-Jackson không gọi setter cho property này. Giá trị `Anonymous` được giữ lại.
+Jackson does not call the setter for this property. The value `Anonymous` is preserved.
 
-`SKIP` hữu ích khi null có nghĩa là “không cập nhật giá trị hiện tại”. Tuy nhiên, đây là một quyết định về hợp đồng API: nếu client cần xóa giá trị bằng cách gửi null, `SKIP` sẽ làm mất khả năng phân biệt ý định xóa với ý định giữ nguyên.
+`SKIP` is useful when `null` means "do not update the current value". However, this is an API contract decision: if the client needs to clear a value by sending `null`, `SKIP` eliminates the ability to distinguish the intent to clear from the intent to keep unchanged.
 
-### 3.3. Nulls.FAIL — từ chối null
+### 3.3. Nulls.FAIL — reject null
 
-Nếu property bắt buộc không được null, có thể từ chối ngay ở bước deserialize:
+If a required property must not be `null`, it can be rejected right at the deserialization step:
 
 ```java
 public class CreateUserRequest {
@@ -256,13 +256,13 @@ Input:
 }
 ```
 
-sẽ gây lỗi mapping thay vì gọi setter với null. Jackson 2.x thường biểu diễn lỗi này bằng `InvalidNullException` (một loại `MismatchedInputException`), kèm đường dẫn property để xác định vị trí.
+will cause a mapping error instead of calling the setter with `null`. Jackson 2.x typically represents this error with `InvalidNullException` (a kind of `MismatchedInputException`), along with the property path to pinpoint the location.
 
-Lưu ý rằng `FAIL` chỉ xử lý trường hợp key có mặt và giá trị null. Nếu key `username` hoàn toàn không có trong JSON, `@JsonSetter(nulls = Nulls.FAIL)` không tự động xem đó là lỗi. Để bắt buộc property phải xuất hiện, cần cơ chế required-property hoặc validation phù hợp với mô hình dữ liệu.
+Note that `FAIL` only handles the case where the key is present and its value is `null`. If the `username` key is completely absent from the JSON, `@JsonSetter(nulls = Nulls.FAIL)` does not automatically treat that as an error. To require the property to appear, use a required-property mechanism or validation suited to the data model.
 
-### 3.4. Nulls.AS_EMPTY — chuyển null thành giá trị rỗng
+### 3.4. Nulls.AS_EMPTY — convert null to an empty value
 
-`AS_EMPTY` yêu cầu Jackson dùng empty value do deserializer của kiểu đích cung cấp:
+`AS_EMPTY` asks Jackson to use the empty value provided by the target type's deserializer:
 
 ```java
 public class SearchRequest {
@@ -279,7 +279,7 @@ public class SearchRequest {
 }
 ```
 
-Với String deserializer, empty value thường là chuỗi rỗng `""`. Vì vậy, JSON:
+With the `String` deserializer, the empty value is typically the empty string `""`. Therefore, the JSON:
 
 ```json
 {
@@ -287,15 +287,15 @@ Với String deserializer, empty value thường là chuỗi rỗng `""`. Vì v�
 }
 ```
 
-có thể làm setter nhận `""`, thay vì null hoặc giữ `default`.
+can cause the setter to receive `""` instead of `null` or keeping `default`.
 
-Với collection, empty value thường là collection rỗng; với kiểu khác, giá trị rỗng phụ thuộc implementation của deserializer. Không nên giả định mọi kiểu đều chuyển thành cùng một giá trị. Nếu ứng dụng cần giá trị thay thế cụ thể, hãy dùng setter logic, custom deserializer hoặc một default value rõ ràng.
+With collections, the empty value is typically an empty collection; with other types, the empty value depends on the deserializer implementation. Do not assume all types convert to the same value. If the application requires a specific replacement value, use setter logic, a custom deserializer, or an explicit default value.
 
-### 3.5. Nulls.DEFAULT — dùng chính sách mặc định
+### 3.5. Nulls.DEFAULT — use the default policy
 
-`DEFAULT` không phải là “giữ giá trị Java mặc định” và cũng không phải “bỏ qua null”. Nó yêu cầu Jackson tra cứu null policy được cấu hình ở phạm vi khác.
+`DEFAULT` does not mean "keep the Java default value" and does not mean "skip null". It tells Jackson to look up the null policy configured at another scope.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonSetter(nulls = Nulls.DEFAULT)
@@ -304,15 +304,15 @@ public void setNickname(String nickname) {
 }
 ```
 
-Nếu mapper có global default là `SKIP`, property này dùng chính sách `SKIP`. Nếu không có cấu hình thay thế, hành vi thường quay về `SET`.
+If the mapper has a global default of `SKIP`, this property uses the `SKIP` policy. If there is no overriding configuration, the behavior usually falls back to `SET`.
 
-Vì vậy, `DEFAULT` hữu ích khi class muốn tuân theo chính sách chung của ứng dụng thay vì khóa cứng một hành vi tại property.
+Therefore, `DEFAULT` is useful when a class wants to follow the application's general policy instead of hardcoding a behavior at the property level.
 
-## 4. Điều khiển null cho phần tử collection và map
+## 4. Controlling Null for Collection and Map Elements
 
-`contentNulls` có cùng các lựa chọn `Nulls`, nhưng áp dụng cho từng phần tử của container.
+`contentNulls` has the same `Nulls` options, but applies to each element of a container.
 
-### 4.1. Bỏ qua phần tử null trong List
+### 4.1. Skipping null elements in a List
 
 ```java
 public class BatchRequest {
@@ -337,15 +337,15 @@ Input:
 }
 ```
 
-Kết quả list có hai phần tử:
+The resulting list has two elements:
 
 ```text
 ["new", "priority"]
 ```
 
-Lưu ý: đây là bỏ qua các phần tử null trong container. Nếu toàn bộ property `labels` là null, chính sách `nulls` của property mới quyết định setter được gọi hay không.
+Note: this skips `null` elements inside the container. If the entire `labels` property is `null`, the property's `nulls` policy determines whether the setter is called.
 
-### 4.2. Từ chối phần tử null
+### 4.2. Rejecting null elements
 
 ```java
 @JsonSetter(contentNulls = Nulls.FAIL)
@@ -354,9 +354,9 @@ public void setLabels(List<String> labels) {
 }
 ```
 
-Với input có phần tử null, Jackson từ chối payload. Điều này phù hợp khi mọi phần tử trong collection đều phải có giá trị.
+With input containing a `null` element, Jackson rejects the payload. This is suitable when every element in the collection must have a value.
 
-### 4.3. Chuyển phần tử null thành empty value
+### 4.3. Converting null elements to an empty value
 
 ```java
 @JsonSetter(contentNulls = Nulls.AS_EMPTY)
@@ -365,17 +365,17 @@ public void setLabels(List<String> labels) {
 }
 ```
 
-Với `List<String>`, phần tử null có thể trở thành chuỗi rỗng vì empty value của String deserializer là `""`. Kết quả minh họa:
+With `List<String>`, a `null` element can become an empty string because the `String` deserializer's empty value is `""`. Illustrative result:
 
 ```text
 ["new", "", "priority"]
 ```
 
-Với phần tử có kiểu phức tạp, empty value có thể khác và phụ thuộc deserializer. Cần kiểm tra đúng kiểu phần tử của container.
+With elements of complex types, the empty value can differ and depends on the deserializer. Check the exact element type of the container.
 
-### 4.4. Map: contentNulls áp dụng cho value
+### 4.4. Map: contentNulls applies to values
 
-JSON object được ánh xạ thành map. Với `Map<String, String>`, các value null chịu tác động của `contentNulls`:
+JSON objects map to maps. With `Map<String, String>`, `null` values are governed by `contentNulls`:
 
 ```java
 public class UserMetadata {
@@ -400,13 +400,13 @@ Input:
 }
 ```
 
-Khi áp dụng `SKIP`, entry `nickname` bị bỏ qua; các entry còn lại được giữ.
+When `SKIP` is applied, the `nickname` entry is omitted; the remaining entries are kept.
 
-`contentNulls` điều khiển value bên trong map, không điều khiển tên key JSON. Key vẫn phải được chuyển đổi theo key deserializer tương ứng.
+`contentNulls` controls values inside the map, not JSON key names. Keys must still be converted according to the corresponding key deserializer.
 
-## 5. Kết hợp nulls và contentNulls
+## 5. Combining nulls and contentNulls
 
-Một property container có thể cần chính sách riêng cho cả container và các phần tử:
+A container property may need separate policies for both the container and its elements:
 
 ```java
 public class ImportRequest {
@@ -426,25 +426,25 @@ public class ImportRequest {
 }
 ```
 
-Hành vi:
+Behavior:
 
-| JSON input | Kết quả |
+| JSON input | Result |
 |---|---|
-| Không có key `tags` | Setter không được gọi; giữ list khởi tạo |
-| `"tags": null` | Setter bị bỏ qua; giữ list khởi tạo |
-| `"tags": []` | Setter nhận list rỗng |
-| `"tags": ["a", "b"]` | Setter nhận list hai phần tử |
-| `"tags": ["a", null]` | Deserialize thất bại vì phần tử null bị từ chối |
+| Missing key `tags` | Setter is not called; keeps initialized list |
+| `"tags": null` | Setter is skipped; keeps initialized list |
+| `"tags": []` | Setter receives an empty list |
+| `"tags": ["a", "b"]` | Setter receives a two-element list |
+| `"tags": ["a", null]` | Deserialization fails because `null` element is rejected |
 
-Ví dụ này minh họa rõ hai cấp chính sách. `nulls` chỉ kiểm tra giá trị của property; `contentNulls` chỉ kiểm tra nội dung container.
+This example clearly illustrates the two policy levels. `nulls` only checks the property's value; `contentNulls` only checks the container's content.
 
-## 6. Áp dụng chính sách null ở phạm vi mapper
+## 6. Applying Null Policies at the Mapper Scope
 
-Không phải lúc nào cũng cần lặp lại `@JsonSetter` trên từng property. Jackson 2.x cho phép đặt default setter null policy ở cấp mapper hoặc cấu hình override theo kiểu.
+It is not always necessary to repeat `@JsonSetter` on every property. Jackson 2.x allows setting a default setter null policy at the mapper level or configuring overrides by type.
 
-### 6.1. Default setter info cho toàn mapper
+### 6.1. Default setter info for the entire mapper
 
-Ví dụ áp dụng `SKIP` cho giá trị null và `FAIL` cho phần tử null trong container:
+Example applying `SKIP` for `null` values and `FAIL` for `null` elements in containers:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -454,13 +454,13 @@ mapper.setDefaultSetterInfo(
 );
 ```
 
-Cấu hình này cung cấp default cho các property không có chính sách riêng. Khi annotation trên property chỉ định `Nulls.DEFAULT` hoặc không khai báo thuộc tính null policy, Jackson có thể dùng giá trị default tương ứng.
+This configuration provides defaults for properties that do not have their own policy. When a property annotation specifies `Nulls.DEFAULT` or does not declare a null policy attribute, Jackson can use the corresponding default value.
 
-Đây là lựa chọn có ảnh hưởng rộng. Trước khi bật, cần xác định null có cùng ý nghĩa trên mọi DTO hay không. Ví dụ, một endpoint dùng null để xóa trường nhưng endpoint khác dùng null để giữ nguyên; một global `SKIP` có thể làm sai hợp đồng của endpoint đầu tiên.
+This is a broad-impact option. Before enabling it, verify whether `null` has the same meaning across all DTOs. For example, one endpoint uses `null` to clear a field while another endpoint uses `null` to leave it unchanged; a global `SKIP` could break the first endpoint's contract.
 
-### 6.2. Override theo kiểu dữ liệu
+### 6.2. Override by data type
 
-Jackson 2.x còn hỗ trợ config override theo kiểu Java:
+Jackson 2.x also supports config overrides by Java type:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -469,23 +469,23 @@ mapper.configOverride(String.class)
         .setSetterInfo(JsonSetter.Value.forValueNulls(Nulls.FAIL));
 ```
 
-Cấu hình trên đặt chính sách mặc định cho property có kiểu `String` khi deserialize. Nó hữu ích khi muốn mọi chuỗi trong một nhóm model tuân thủ một quy tắc nhất quán, nhưng cũng cần xem xét phạm vi ảnh hưởng: một `String` có thể là trường bắt buộc ở DTO này nhưng lại tùy chọn ở DTO khác.
+The configuration above sets the default policy for `String` properties during deserialization. It is useful when you want every string in a group of models to follow a consistent rule, but you also need to consider the scope of impact: a `String` might be a required field in one DTO yet optional in another.
 
-Ưu tiên annotation property-level khi hợp đồng khác nhau theo từng trường; chỉ dùng global hoặc type override khi đó thực sự là quy tắc chung.
+Prefer property-level annotations when contracts vary per field; only use global or type overrides when it is genuinely a universal rule.
 
-### 6.3. Độ ưu tiên giữa annotation và cấu hình mặc định
+### 6.3. Precedence between annotations and default configuration
 
-Có thể hiểu theo nguyên tắc:
+It can be understood by the following principle:
 
-1. Chính sách tường minh trên property mô tả hành vi riêng của property.
-2. Nếu property dùng `Nulls.DEFAULT` hoặc không chỉ định chính sách, Jackson tra cứu cấu hình override theo kiểu/default mapper.
-3. Nếu không có cấu hình thay thế, Jackson dùng hành vi mặc định của databind, thường là gán null.
+1. An explicit policy on the property describes that property's specific behavior.
+2. If the property uses `Nulls.DEFAULT` or specifies no policy, Jackson looks up the type override/mapper default configuration.
+3. If there is no overriding configuration, Jackson uses databind's default behavior, usually assigning `null`.
 
-Khi có nhiều lớp cấu hình, hãy kiểm thử trên mapper thực tế thay vì chỉ nhìn một annotation riêng lẻ.
+When multiple configuration layers exist, test on the actual mapper rather than looking at a single annotation in isolation.
 
-## 7. Null policy với primitive và wrapper
+## 7. Null Policy with Primitives and Wrappers
 
-Primitive không thể lưu null, trong khi wrapper có thể:
+Primitives cannot store `null`, whereas wrappers can:
 
 ```java
 public class RetryConfig {
@@ -504,10 +504,10 @@ public class RetryConfig {
 }
 ```
 
-- Với `maxAttempts`, `SKIP` khiến setter không được gọi khi input null, do đó giá trị 3 được giữ.
-- Với `delaySeconds`, `FAIL` từ chối null thay vì gán null vào wrapper.
+- For `maxAttempts`, `SKIP` causes the setter not to be called on `null` input, so the value `3` is preserved.
+- For `delaySeconds`, `FAIL` rejects `null` instead of assigning `null` to the wrapper.
 
-Nếu không có null policy cụ thể, hành vi null đối với primitive còn phụ thuộc `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`. Khi feature này tắt (mặc định trong nhiều cấu hình Jackson 2.x), null cho primitive thường trở thành giá trị mặc định như 0 hoặc false. Khi bật, Jackson từ chối null cho primitive.
+Without a specific null policy, null behavior for primitives also depends on `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`. When this feature is disabled (the default in many Jackson 2.x configurations), `null` for a primitive usually becomes the default value such as `0` or `false`. When enabled, Jackson rejects `null` for primitives.
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -515,11 +515,11 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Đừng dùng primitive nếu API cần phân biệt rõ ba trạng thái: không gửi property, gửi null và gửi giá trị mặc định như 0. Wrapper type hoặc mô hình cập nhật riêng sẽ thể hiện ý nghĩa này tốt hơn.
+Do not use primitives if the API needs to clearly distinguish three states: omitting the property, sending `null`, and sending a default value such as `0`. A wrapper type or a dedicated update model expresses this meaning better.
 
-## 8. Dùng JsonSetter trong API cập nhật từng phần
+## 8. Using JsonSetter in Partial Update APIs
 
-Một trường hợp quan trọng là cập nhật object hiện có. Ví dụ, một API PATCH muốn giữ giá trị cũ khi client gửi null:
+An important use case is updating an existing object. For example, a `PATCH` API wants to keep the old value when the client sends `null`:
 
 ```java
 public class UserProfile {
@@ -546,7 +546,7 @@ public class UserProfile {
 }
 ```
 
-Có thể đọc JSON để cập nhật instance hiện có bằng `readerForUpdating(...)`:
+You can read JSON to update an existing instance using `readerForUpdating(...)`:
 
 ```java
 UserProfile existing = loadProfile();
@@ -561,31 +561,31 @@ UserProfile updated = updater.readValue("""
         """);
 ```
 
-Với `SKIP`, `displayName` được cập nhật thành `An`, còn `phone` giữ giá trị hiện tại.
+With `SKIP`, `displayName` is updated to `An`, while `phone` keeps its current value.
 
-Tuy nhiên, đây là một quy ước API cụ thể. Trong nhiều hợp đồng PATCH, client cần ba trạng thái:
+However, this is one specific API convention. In many `PATCH` contracts, the client needs three states:
 
-- Không có key: không thay đổi.
-- Có key và null: xóa giá trị.
-- Có key và giá trị: thay bằng giá trị mới.
+- Missing key: no change.
+- Key present with `null`: clear the value.
+- Key present with value: replace with the new value.
 
-Nếu đặt `Nulls.SKIP`, hai trạng thái đầu tiên bị nhập làm một. Khi cần hỗ trợ thao tác xóa, hãy dùng `SET` hoặc một mô hình patch biểu diễn rõ presence/null, rồi xử lý nghiệp vụ tại service. Không nên để annotation vô tình quyết định ngữ nghĩa cập nhật của toàn bộ API.
+If `Nulls.SKIP` is set, the first two states are merged into one. When clear operations must be supported, use `SET` or a patch model that explicitly represents presence/null, and handle the business logic in the service. Do not let annotations accidentally dictate the update semantics of the entire API.
 
-## 9. Những giới hạn và điểm cần lưu ý
+## 9. Limitations and Points to Note
 
-### 9.1. JsonSetter không thay thế validation
+### 9.1. JsonSetter does not replace validation
 
-`Nulls.FAIL` chỉ từ chối null. Nó không xác nhận chuỗi có đúng định dạng, số có nằm trong khoảng hợp lệ hay object có thỏa invariant nghiệp vụ không. Ví dụ `"age": -10` không null nhưng vẫn không hợp lệ nếu domain không cho phép tuổi âm.
+`Nulls.FAIL` only rejects `null`. It does not verify that a string matches a format, that a number is within a valid range, or that an object satisfies business invariants. For example, `"age": -10` is not `null` but is still invalid if the domain does not allow negative ages.
 
-Dùng Bean Validation như `@NotNull`, `@NotBlank`, `@Min` và validation ở tầng nghiệp vụ cho các quy tắc tương ứng. Cần nhớ rằng validation thường chạy sau khi Jackson tạo object; `@JsonSetter(nulls = Nulls.FAIL)` giúp từ chối null ngay trong quá trình binding.
+Use Bean Validation such as `@NotNull`, `@NotBlank`, `@Min`, and business-layer validation for those respective rules. Remember that validation typically runs after Jackson constructs the object; `@JsonSetter(nulls = Nulls.FAIL)` helps reject `null` directly during binding.
 
-### 9.2. JsonSetter áp dụng cho property binding, không phải mọi null trong mọi ngữ cảnh
+### 9.2. JsonSetter applies to property binding, not every null in every context
 
-`nulls` điều khiển null của property. `contentNulls` điều khiển null bên trong container. Null ở root JSON, null cho constructor creator parameter hoặc null được xử lý bởi custom deserializer có thể đi theo đường xử lý riêng. Không nên giả định annotation setter sẽ bao phủ mọi ngữ cảnh null trong tài liệu.
+`nulls` controls property `null`. `contentNulls` controls `null` inside containers. `null` at the JSON root, `null` for constructor creator parameters, or `null` handled by custom deserializers may follow separate processing paths. Do not assume setter annotations cover every `null` context in a document.
 
-### 9.3. Null trong collection khác null của collection
+### 9.3. Null inside a collection differs from null of the collection
 
-Với:
+With:
 
 ```json
 {
@@ -593,9 +593,9 @@ Với:
 }
 ```
 
-đó là null của property `tags`, do `nulls` điều khiển.
+that is `null` of the `tags` property, controlled by `nulls`.
 
-Với:
+With:
 
 ```json
 {
@@ -603,19 +603,19 @@ Với:
 }
 ```
 
-đó là null của phần tử trong list, do `contentNulls` điều khiển.
+that is `null` of an element in the list, controlled by `contentNulls`.
 
-Hai cấu hình có thể khác nhau: ví dụ property null được skip nhưng phần tử null bị fail.
+The two configurations can differ: for example, a `null` property is skipped while a `null` element fails.
 
-### 9.4. Default và cấu hình phụ thuộc phiên bản
+### 9.4. Defaults and configuration depend on version
 
-Các ví dụ API cấu hình mapper trong bài hướng theo Jackson 2.x. Jackson 3 thay đổi package và chuyển mapper/factory sang mô hình bất biến, do đó cần cấu hình qua builder API tương ứng. Annotation null policy vẫn là khái niệm quan trọng, nhưng khi nâng major version cần xác nhận artifact annotation/databind và API builder trong phiên bản đang dùng.
+The mapper configuration API examples in this article target Jackson 2.x. Jackson 3 changes packages and moves mappers/factories to an immutable model, requiring configuration via the corresponding builder API. Annotation null policies remain an important concept, but when upgrading major versions, verify the annotation/databind artifacts and builder API in the version in use.
 
-Không trộn class `com.fasterxml.jackson.databind` của Jackson 2 với `tools.jackson.databind` của Jackson 3 trong cùng đoạn code.
+Do not mix Jackson 2's `com.fasterxml.jackson.databind` classes with Jackson 3's `tools.jackson.databind` in the same code.
 
-## 10. Ví dụ kiểm thử các chính sách null
+## 10. Examples Testing Null Policies
 
-Một test đơn giản có thể xác nhận `SKIP` giữ giá trị khởi tạo:
+A simple test can confirm that `SKIP` preserves the initial value:
 
 ```java
 class Preferences {
@@ -650,7 +650,7 @@ void shouldKeepInitialValueWhenJsonPropertyIsNull() throws Exception {
 }
 ```
 
-Test cho `FAIL`:
+Test for `FAIL`:
 
 ```java
 class RequiredInput {
@@ -678,58 +678,58 @@ void shouldRejectExplicitNull() {
 }
 ```
 
-Khi viết test, nên kiểm tra riêng:
+When writing tests, separately check:
 
-- Key không xuất hiện.
-- Key xuất hiện với null.
-- Key xuất hiện với giá trị hợp lệ.
-- Container có giá trị null.
-- Container có phần tử null.
-- Input sai kiểu hoặc vi phạm validation.
+- Key absent.
+- Key present with `null`.
+- Key present with a valid value.
+- Container with a `null` value.
+- Container with a `null` element.
+- Wrong-typed input or validation violations.
 
-Test nên xác nhận kết quả cuối cùng và exception contract mà ứng dụng cần, không phụ thuộc vào việc Jackson gọi một implementation method nội bộ cụ thể.
+Tests should verify the final outcome and the exception contract the application needs, without depending on Jackson calling a specific internal implementation method.
 
-## 11. Cách lựa chọn chính sách
+## 11. How to Choose a Policy
 
-| Yêu cầu của property | Chính sách gợi ý |
+| Property requirement | Suggested policy |
 |---|---|
-| Null là giá trị hợp lệ và phải xóa giá trị hiện tại | `Nulls.SET` |
-| Null có nghĩa giữ giá trị hiện tại | `Nulls.SKIP` |
-| Null là input không hợp lệ | `Nulls.FAIL` |
-| Null cần chuyển thành giá trị rỗng theo kiểu đích | `Nulls.AS_EMPTY` |
-| Property tuân theo cấu hình chung của ứng dụng | `Nulls.DEFAULT` |
-| Bỏ phần tử null trong collection/map | `contentNulls = Nulls.SKIP` |
-| Từ chối phần tử null trong collection/map | `contentNulls = Nulls.FAIL` |
+| `null` is a valid value and must clear the current value | `Nulls.SET` |
+| `null` means keep the current value | `Nulls.SKIP` |
+| `null` is invalid input | `Nulls.FAIL` |
+| `null` needs to be converted to an empty value for the target type | `Nulls.AS_EMPTY` |
+| Property follows the application's general configuration | `Nulls.DEFAULT` |
+| Omit `null` elements in a collection/map | `contentNulls = Nulls.SKIP` |
+| Reject `null` elements in a collection/map | `contentNulls = Nulls.FAIL` |
 
-Không có một chính sách null đúng cho mọi property. Hãy chọn theo ý nghĩa nghiệp vụ và hợp đồng API. Với request tạo mới, `FAIL` có thể phù hợp cho trường bắt buộc; với cập nhật từng phần, `SKIP` có thể giữ dữ liệu cũ; với trường nullable thông thường, `SET` thường là hành vi mong muốn.
+There is no single null policy right for every property. Choose based on business meaning and the API contract. For creation requests, `FAIL` may fit required fields; for partial updates, `SKIP` may preserve old data; for ordinary nullable fields, `SET` is usually the desired behavior.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`@JsonSetter` cho phép kiểm soát chính xác cách Jackson xử lý null trong quá trình deserialize. `nulls` điều khiển giá trị null của property, còn `contentNulls` điều khiển null bên trong collection, array hoặc map. Các lựa chọn `SET`, `SKIP`, `FAIL`, `AS_EMPTY` và `DEFAULT` giúp biểu diễn những chính sách khác nhau thay vì để hành vi null phụ thuộc hoàn toàn vào mặc định.
+`@JsonSetter` allows precise control over how Jackson handles `null` during deserialization. `nulls` controls the property's `null` value, while `contentNulls` controls `null` inside a collection, array, or map. The `SET`, `SKIP`, `FAIL`, `AS_EMPTY`, and `DEFAULT` options express different policies instead of leaving null behavior entirely up to defaults.
 
-Cần phân biệt key bị thiếu với key có giá trị null, đồng thời cân nhắc primitive, collection, cập nhật từng phần và cấu hình ở phạm vi mapper. Khi hợp đồng API quan trọng, hãy viết test riêng cho từng trạng thái null để bảo đảm Jackson thực hiện đúng ý nghĩa mà ứng dụng mong muốn.
+Distinguish missing keys from `null`-valued keys, and consider primitives, collections, partial updates, and mapper-wide configuration. When the API contract matters, write dedicated tests for each `null` state to ensure Jackson enforces the exact semantics the application intends.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Annotations — JsonSetter](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonSetter.html)
 - [Jackson Annotations — Nulls enum](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/Nulls.html)
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson Databind — Deserialization Features](https://github.com/FasterXML/jackson-databind/wiki/Deserialization-Features)
 
-# Cấu hình hành vi setter đối với null bằng JsonSetter
+# Configuring Setter Behavior for Null with JsonSetter
 
-Khi Jackson đọc JSON thành một Java object, một property có thể không xuất hiện trong input, có thể xuất hiện với giá trị `null`, hoặc có một giá trị cụ thể. Ba trường hợp này không đồng nghĩa với nhau. Đặc biệt, trong mô hình JavaBean, Jackson thường gọi setter khi property có mặt; nếu JSON chứa `null`, setter có thể nhận null và ghi đè giá trị đã được khởi tạo trong constructor hoặc field initializer.
+When Jackson reads JSON into a Java object, a property may be absent from the input, may appear with a `null` value, or may have a concrete value. These three cases are not synonymous. In particular, in the JavaBean model, Jackson normally calls the setter when the property is present; if the JSON contains `null`, the setter can receive `null` and overwrite a value initialized in a constructor or field initializer.
 
-Annotation `@JsonSetter` cho phép điều khiển cách Jackson xử lý giá trị null khi deserialize. Hai thuộc tính quan trọng nhất là:
+The `@JsonSetter` annotation allows controlling how Jackson handles `null` values during deserialization. The two most important attributes are:
 
-- `nulls`: chính sách cho giá trị null của chính property.
-- `contentNulls`: chính sách cho phần tử null bên trong container như array, collection hoặc map.
+- `nulls`: policy for the `null` value of the property itself.
+- `contentNulls`: policy for `null` elements inside a container such as an array, collection, or map.
 
-Bằng cách chọn đúng chính sách, ứng dụng có thể từ chối null, bỏ qua setter, chuyển null thành giá trị rỗng hoặc dùng chính sách mặc định. Điều này đặc biệt quan trọng với API nhận request, dữ liệu cập nhật từng phần và các DTO có giá trị khởi tạo.
+By choosing the right policy, the application can reject `null`, skip the setter, convert `null` to an empty value, or use the default policy. This is especially important for request-receiving APIs, partial update data, and DTOs with initial values.
 
-## 1. Phân biệt property bị thiếu và property có giá trị null
+## 1. Distinguishing Missing Properties from Null-Valued Properties
 
-Xét DTO:
+Consider the DTO:
 
 ```java
 public class Profile {
@@ -748,17 +748,17 @@ public class Profile {
 }
 ```
 
-Có ba input cần phân biệt:
+There are three inputs to distinguish:
 
-**Trường hợp A — property bị thiếu:**
+**Case A — missing property:**
 
 ```json
 {}
 ```
 
-Jackson không đọc thấy property `nickname`, vì vậy setter không được gọi. Giá trị `guest` từ field initializer được giữ lại.
+Jackson does not read the `nickname` property, so the setter is not called. The value `guest` from the field initializer is retained.
 
-**Trường hợp B — property có mặt với null:**
+**Case B — property present with null:**
 
 ```json
 {
@@ -766,9 +766,9 @@ Jackson không đọc thấy property `nickname`, vì vậy setter không đư�
 }
 ```
 
-Với chính sách null mặc định thông thường, Jackson gọi `setNickname(null)`. Giá trị `guest` bị thay bằng null.
+With the typical default null policy, Jackson calls `setNickname(null)`. The value `guest` is replaced with `null`.
 
-**Trường hợp C — property có giá trị:**
+**Case C — property with a value:**
 
 ```json
 {
@@ -776,27 +776,27 @@ Với chính sách null mặc định thông thường, Jackson gọi `setNickna
 }
 ```
 
-Jackson gọi `setNickname("an")`; giá trị sau deserialize là `an`.
+Jackson calls `setNickname("an")`; the value after deserialization is `an`.
 
-| Input | Setter có được gọi? | Kết quả với DTO trên |
+| Input | Is setter called? | Result with the DTO above |
 |---|---|---|
-| Không có key `nickname` | Không | `guest` |
-| `"nickname": null` | Có, theo mặc định | `null` |
-| `"nickname": "an"` | Có | `an` |
+| Missing key `nickname` | No | `guest` |
+| `"nickname": null` | Yes, by default | `null` |
+| `"nickname": "an"` | Yes | `an` |
 
-`@JsonSetter` điều khiển trường hợp property hiện diện nhưng có giá trị null. Nó không biến một property bị thiếu thành null và không tự tạo giá trị cho key không có trong JSON.
+`@JsonSetter` controls the case where the property is present but has a `null` value. It does not turn a missing property into `null` and does not automatically create a value for a key absent from the JSON.
 
-## 2. @JsonSetter và hai thuộc tính nulls/contentNulls
+## 2. @JsonSetter and the Two Attributes nulls/contentNulls
 
-Trong Jackson 2.x, `@JsonSetter` thuộc package:
+In Jackson 2.x, `@JsonSetter` belongs to the package:
 
 ```java
 com.fasterxml.jackson.annotation.JsonSetter
 ```
 
-Các chính sách null qua `nulls` và `contentNulls` được hỗ trợ từ Jackson 2.9.
+Null policies via `nulls` and `contentNulls` are supported starting from Jackson 2.9.
 
-Có thể đặt annotation trên setter:
+You can place the annotation on the setter:
 
 ```java
 public class Profile {
@@ -809,7 +809,7 @@ public class Profile {
 }
 ```
 
-Hoặc đặt trên field khi class dùng field-based binding:
+Or place it on the field when the class uses field-based binding:
 
 ```java
 public class Profile {
@@ -818,11 +818,11 @@ public class Profile {
 }
 ```
 
-Với JavaBean, đặt trên setter thường làm rõ ý định xử lý input. Nếu một logical property có cả field, getter và setter, nên tránh đặt các chính sách mâu thuẫn trên nhiều accessor; hãy khai báo annotation tại vị trí đại diện rõ ràng cho quy tắc deserialize.
+With a JavaBean, placing it on the setter usually clarifies the intent of input handling. If a logical property has a field, getter, and setter, avoid placing conflicting policies on multiple accessors; declare the annotation at the location that clearly represents the deserialization rule.
 
-### 2.1. nulls: null của chính property
+### 2.1. nulls: null of the property itself
 
-`nulls` điều khiển điều gì xảy ra khi giá trị JSON của property là `null`:
+`nulls` controls what happens when the property's JSON value is `null`:
 
 ```java
 @JsonSetter(nulls = Nulls.SKIP)
@@ -831,11 +831,11 @@ public void setNickname(String nickname) {
 }
 ```
 
-Ở đây, Jackson bỏ qua việc gán khi input có `"nickname": null`. Setter không được gọi cho giá trị null đó.
+Here, Jackson skips the assignment when the input has `"nickname": null`. The setter is not invoked for that `null` value.
 
-### 2.2. contentNulls: null bên trong container
+### 2.2. contentNulls: null inside a container
 
-`contentNulls` áp dụng cho các phần tử null bên trong array, collection hoặc value của map. Nó không điều khiển null của chính container.
+`contentNulls` applies to `null` elements inside an array, collection, or map values. It does not control `null` for the container itself.
 
 ```java
 public class Preferences {
@@ -848,7 +848,7 @@ public class Preferences {
 }
 ```
 
-Với input:
+With input:
 
 ```json
 {
@@ -856,9 +856,9 @@ Với input:
 }
 ```
 
-Jackson bỏ qua phần tử null trong danh sách và setter nhận list chứa `java` và `jackson`.
+Jackson skips the `null` element in the list, and the setter receives a list containing `java` and `jackson`.
 
-Hai chính sách có thể kết hợp:
+The two policies can be combined:
 
 ```java
 @JsonSetter(
@@ -870,28 +870,28 @@ public void setTags(List<String> tags) {
 }
 ```
 
-Kết quả:
+Result:
 
-- Nếu `tags` là null, setter bị bỏ qua.
-- Nếu `tags` là một array nhưng có phần tử null, deserialize thất bại.
+- If `tags` is `null`, the setter is skipped.
+- If `tags` is an array containing a `null` element, deserialization fails.
 
-Đây là hai cấp kiểm soát khác nhau. Nếu chỉ khai báo `nulls = Nulls.SKIP`, các phần tử null bên trong list vẫn theo chính sách `contentNulls` mặc định.
+These are two different levels of control. If you only declare `nulls = Nulls.SKIP`, `null` elements inside the list still follow the default `contentNulls` policy.
 
-## 3. Các lựa chọn của enum Nulls
+## 3. Options of the Nulls Enum
 
-Jackson cung cấp enum `Nulls` để mô tả chính sách null:
+Jackson provides the `Nulls` enum to describe null policies:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `Nulls.SET` | Gán null như một giá trị bình thường; thường gọi setter với null |
-| `Nulls.SKIP` | Bỏ qua việc gán property/phần tử null |
-| `Nulls.FAIL` | Từ chối null và phát sinh lỗi mapping |
-| `Nulls.AS_EMPTY` | Dùng giá trị rỗng do deserializer của kiểu đích cung cấp |
-| `Nulls.DEFAULT` | Dùng chính sách mặc định đã cấu hình ở phạm vi cao hơn; nếu không có cấu hình khác thì hành vi mặc định thường là SET |
+| `Nulls.SET` | Assigns `null` as a normal value; typically calls the setter with `null` |
+| `Nulls.SKIP` | Skips assigning the `null` property/element |
+| `Nulls.FAIL` | Rejects `null` and raises a mapping error |
+| `Nulls.AS_EMPTY` | Uses the empty value provided by the target type's deserializer |
+| `Nulls.DEFAULT` | Uses the default policy configured at a higher scope; if no other configuration exists, the default behavior is usually `SET` |
 
-### 3.1. Nulls.SET — gán null
+### 3.1. Nulls.SET — assign null
 
-`SET` là lựa chọn mặc định thông dụng:
+`SET` is the common default choice:
 
 ```java
 public class UserInput {
@@ -908,7 +908,7 @@ public class UserInput {
 }
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -916,13 +916,13 @@ Với JSON:
 }
 ```
 
-setter được gọi với null, vì vậy giá trị `Anonymous` bị ghi đè.
+the setter is called with `null`, so the value `Anonymous` is overwritten.
 
-Có thể không ghi thuộc tính `nulls` vì `Nulls.DEFAULT` là mặc định của annotation, và chính sách mặc định cuối cùng thường tương đương `SET` nếu mapper không cấu hình khác.
+You can omit writing the `nulls` attribute because `Nulls.DEFAULT` is the annotation's default, and the final default policy is typically equivalent to `SET` if the mapper is not configured otherwise.
 
-### 3.2. Nulls.SKIP — bỏ qua khi input là null
+### 3.2. Nulls.SKIP — skip when input is null
 
-`SKIP` yêu cầu Jackson không gán giá trị null cho property:
+`SKIP` instructs Jackson not to assign a `null` value to the property:
 
 ```java
 public class UserInput {
@@ -939,7 +939,7 @@ public class UserInput {
 }
 ```
 
-Khi đọc:
+When reading:
 
 ```json
 {
@@ -947,13 +947,13 @@ Khi đọc:
 }
 ```
 
-Jackson không gọi setter cho property này. Giá trị `Anonymous` được giữ lại.
+Jackson does not call the setter for this property. The value `Anonymous` is preserved.
 
-`SKIP` hữu ích khi null có nghĩa là “không cập nhật giá trị hiện tại”. Tuy nhiên, đây là một quyết định về hợp đồng API: nếu client cần xóa giá trị bằng cách gửi null, `SKIP` sẽ làm mất khả năng phân biệt ý định xóa với ý định giữ nguyên.
+`SKIP` is useful when `null` means "do not update the current value". However, this is an API contract decision: if the client needs to clear a value by sending `null`, `SKIP` eliminates the ability to distinguish the intent to clear from the intent to keep unchanged.
 
-### 3.3. Nulls.FAIL — từ chối null
+### 3.3. Nulls.FAIL — reject null
 
-Nếu property bắt buộc không được null, có thể từ chối ngay ở bước deserialize:
+If a required property must not be `null`, it can be rejected right at the deserialization step:
 
 ```java
 public class CreateUserRequest {
@@ -974,13 +974,13 @@ Input:
 }
 ```
 
-sẽ gây lỗi mapping thay vì gọi setter với null. Jackson 2.x thường biểu diễn lỗi này bằng `InvalidNullException` (một loại `MismatchedInputException`), kèm đường dẫn property để xác định vị trí.
+will cause a mapping error instead of calling the setter with `null`. Jackson 2.x typically represents this error with `InvalidNullException` (a kind of `MismatchedInputException`), along with the property path to pinpoint the location.
 
-Lưu ý rằng `FAIL` chỉ xử lý trường hợp key có mặt và giá trị null. Nếu key `username` hoàn toàn không có trong JSON, `@JsonSetter(nulls = Nulls.FAIL)` không tự động xem đó là lỗi. Để bắt buộc property phải xuất hiện, cần cơ chế required-property hoặc validation phù hợp với mô hình dữ liệu.
+Note that `FAIL` only handles the case where the key is present and its value is `null`. If the `username` key is completely absent from the JSON, `@JsonSetter(nulls = Nulls.FAIL)` does not automatically treat that as an error. To require the property to appear, use a required-property mechanism or validation suited to the data model.
 
-### 3.4. Nulls.AS_EMPTY — chuyển null thành giá trị rỗng
+### 3.4. Nulls.AS_EMPTY — convert null to an empty value
 
-`AS_EMPTY` yêu cầu Jackson dùng empty value do deserializer của kiểu đích cung cấp:
+`AS_EMPTY` asks Jackson to use the empty value provided by the target type's deserializer:
 
 ```java
 public class SearchRequest {
@@ -997,7 +997,7 @@ public class SearchRequest {
 }
 ```
 
-Với String deserializer, empty value thường là chuỗi rỗng `""`. Vì vậy, JSON:
+With the `String` deserializer, the empty value is typically the empty string `""`. Therefore, the JSON:
 
 ```json
 {
@@ -1005,15 +1005,15 @@ Với String deserializer, empty value thường là chuỗi rỗng `""`. Vì v�
 }
 ```
 
-có thể làm setter nhận `""`, thay vì null hoặc giữ `default`.
+can cause the setter to receive `""` instead of `null` or keeping `default`.
 
-Với collection, empty value thường là collection rỗng; với kiểu khác, giá trị rỗng phụ thuộc implementation của deserializer. Không nên giả định mọi kiểu đều chuyển thành cùng một giá trị. Nếu ứng dụng cần giá trị thay thế cụ thể, hãy dùng setter logic, custom deserializer hoặc một default value rõ ràng.
+With collections, the empty value is typically an empty collection; with other types, the empty value depends on the deserializer implementation. Do not assume all types convert to the same value. If the application requires a specific replacement value, use setter logic, a custom deserializer, or an explicit default value.
 
-### 3.5. Nulls.DEFAULT — dùng chính sách mặc định
+### 3.5. Nulls.DEFAULT — use the default policy
 
-`DEFAULT` không phải là “giữ giá trị Java mặc định” và cũng không phải “bỏ qua null”. Nó yêu cầu Jackson tra cứu null policy được cấu hình ở phạm vi khác.
+`DEFAULT` does not mean "keep the Java default value" and does not mean "skip null". It tells Jackson to look up the null policy configured at another scope.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonSetter(nulls = Nulls.DEFAULT)
@@ -1022,15 +1022,15 @@ public void setNickname(String nickname) {
 }
 ```
 
-Nếu mapper có global default là `SKIP`, property này dùng chính sách `SKIP`. Nếu không có cấu hình thay thế, hành vi thường quay về `SET`.
+If the mapper has a global default of `SKIP`, this property uses the `SKIP` policy. If there is no overriding configuration, the behavior usually falls back to `SET`.
 
-Vì vậy, `DEFAULT` hữu ích khi class muốn tuân theo chính sách chung của ứng dụng thay vì khóa cứng một hành vi tại property.
+Therefore, `DEFAULT` is useful when a class wants to follow the application's general policy instead of hardcoding a behavior at the property level.
 
-## 4. Điều khiển null cho phần tử collection và map
+## 4. Controlling Null for Collection and Map Elements
 
-`contentNulls` có cùng các lựa chọn `Nulls`, nhưng áp dụng cho từng phần tử của container.
+`contentNulls` has the same `Nulls` options, but applies to each element of a container.
 
-### 4.1. Bỏ qua phần tử null trong List
+### 4.1. Skipping null elements in a List
 
 ```java
 public class BatchRequest {
@@ -1055,15 +1055,15 @@ Input:
 }
 ```
 
-Kết quả list có hai phần tử:
+The resulting list has two elements:
 
 ```text
 ["new", "priority"]
 ```
 
-Lưu ý: đây là bỏ qua các phần tử null trong container. Nếu toàn bộ property `labels` là null, chính sách `nulls` của property mới quyết định setter được gọi hay không.
+Note: this skips `null` elements inside the container. If the entire `labels` property is `null`, the property's `nulls` policy determines whether the setter is called.
 
-### 4.2. Từ chối phần tử null
+### 4.2. Rejecting null elements
 
 ```java
 @JsonSetter(contentNulls = Nulls.FAIL)
@@ -1072,9 +1072,9 @@ public void setLabels(List<String> labels) {
 }
 ```
 
-Với input có phần tử null, Jackson từ chối payload. Điều này phù hợp khi mọi phần tử trong collection đều phải có giá trị.
+With input containing a `null` element, Jackson rejects the payload. This is suitable when every element in the collection must have a value.
 
-### 4.3. Chuyển phần tử null thành empty value
+### 4.3. Converting null elements to an empty value
 
 ```java
 @JsonSetter(contentNulls = Nulls.AS_EMPTY)
@@ -1083,17 +1083,17 @@ public void setLabels(List<String> labels) {
 }
 ```
 
-Với `List<String>`, phần tử null có thể trở thành chuỗi rỗng vì empty value của String deserializer là `""`. Kết quả minh họa:
+With `List<String>`, a `null` element can become an empty string because the `String` deserializer's empty value is `""`. Illustrative result:
 
 ```text
 ["new", "", "priority"]
 ```
 
-Với phần tử có kiểu phức tạp, empty value có thể khác và phụ thuộc deserializer. Cần kiểm tra đúng kiểu phần tử của container.
+With elements of complex types, the empty value can differ and depends on the deserializer. Check the exact element type of the container.
 
-### 4.4. Map: contentNulls áp dụng cho value
+### 4.4. Map: contentNulls applies to values
 
-JSON object được ánh xạ thành map. Với `Map<String, String>`, các value null chịu tác động của `contentNulls`:
+JSON objects map to maps. With `Map<String, String>`, `null` values are governed by `contentNulls`:
 
 ```java
 public class UserMetadata {
@@ -1118,13 +1118,13 @@ Input:
 }
 ```
 
-Khi áp dụng `SKIP`, entry `nickname` bị bỏ qua; các entry còn lại được giữ.
+When `SKIP` is applied, the `nickname` entry is omitted; the remaining entries are kept.
 
-`contentNulls` điều khiển value bên trong map, không điều khiển tên key JSON. Key vẫn phải được chuyển đổi theo key deserializer tương ứng.
+`contentNulls` controls values inside the map, not JSON key names. Keys must still be converted according to the corresponding key deserializer.
 
-## 5. Kết hợp nulls và contentNulls
+## 5. Combining nulls and contentNulls
 
-Một property container có thể cần chính sách riêng cho cả container và các phần tử:
+A container property may need separate policies for both the container and its elements:
 
 ```java
 public class ImportRequest {
@@ -1144,25 +1144,25 @@ public class ImportRequest {
 }
 ```
 
-Hành vi:
+Behavior:
 
-| JSON input | Kết quả |
+| JSON input | Result |
 |---|---|
-| Không có key `tags` | Setter không được gọi; giữ list khởi tạo |
-| `"tags": null` | Setter bị bỏ qua; giữ list khởi tạo |
-| `"tags": []` | Setter nhận list rỗng |
-| `"tags": ["a", "b"]` | Setter nhận list hai phần tử |
-| `"tags": ["a", null]` | Deserialize thất bại vì phần tử null bị từ chối |
+| Missing key `tags` | Setter is not called; keeps initialized list |
+| `"tags": null` | Setter is skipped; keeps initialized list |
+| `"tags": []` | Setter receives an empty list |
+| `"tags": ["a", "b"]` | Setter receives a two-element list |
+| `"tags": ["a", null]` | Deserialization fails because `null` element is rejected |
 
-Ví dụ này minh họa rõ hai cấp chính sách. `nulls` chỉ kiểm tra giá trị của property; `contentNulls` chỉ kiểm tra nội dung container.
+This example clearly illustrates the two policy levels. `nulls` only checks the property's value; `contentNulls` only checks the container's content.
 
-## 6. Áp dụng chính sách null ở phạm vi mapper
+## 6. Applying Null Policies at the Mapper Scope
 
-Không phải lúc nào cũng cần lặp lại `@JsonSetter` trên từng property. Jackson 2.x cho phép đặt default setter null policy ở cấp mapper hoặc cấu hình override theo kiểu.
+It is not always necessary to repeat `@JsonSetter` on every property. Jackson 2.x allows setting a default setter null policy at the mapper level or configuring overrides by type.
 
-### 6.1. Default setter info cho toàn mapper
+### 6.1. Default setter info for the entire mapper
 
-Ví dụ áp dụng `SKIP` cho giá trị null và `FAIL` cho phần tử null trong container:
+Example applying `SKIP` for `null` values and `FAIL` for `null` elements in containers:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -1172,13 +1172,13 @@ mapper.setDefaultSetterInfo(
 );
 ```
 
-Cấu hình này cung cấp default cho các property không có chính sách riêng. Khi annotation trên property chỉ định `Nulls.DEFAULT` hoặc không khai báo thuộc tính null policy, Jackson có thể dùng giá trị default tương ứng.
+This configuration provides defaults for properties that do not have their own policy. When a property annotation specifies `Nulls.DEFAULT` or does not declare a null policy attribute, Jackson can use the corresponding default value.
 
-Đây là lựa chọn có ảnh hưởng rộng. Trước khi bật, cần xác định null có cùng ý nghĩa trên mọi DTO hay không. Ví dụ, một endpoint dùng null để xóa trường nhưng endpoint khác dùng null để giữ nguyên; một global `SKIP` có thể làm sai hợp đồng của endpoint đầu tiên.
+This is a broad-impact option. Before enabling it, verify whether `null` has the same meaning across all DTOs. For example, one endpoint uses `null` to clear a field while another endpoint uses `null` to leave it unchanged; a global `SKIP` could break the first endpoint's contract.
 
-### 6.2. Override theo kiểu dữ liệu
+### 6.2. Override by data type
 
-Jackson 2.x còn hỗ trợ config override theo kiểu Java:
+Jackson 2.x also supports config overrides by Java type:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -1187,23 +1187,23 @@ mapper.configOverride(String.class)
         .setSetterInfo(JsonSetter.Value.forValueNulls(Nulls.FAIL));
 ```
 
-Cấu hình trên đặt chính sách mặc định cho property có kiểu `String` khi deserialize. Nó hữu ích khi muốn mọi chuỗi trong một nhóm model tuân thủ một quy tắc nhất quán, nhưng cũng cần xem xét phạm vi ảnh hưởng: một `String` có thể là trường bắt buộc ở DTO này nhưng lại tùy chọn ở DTO khác.
+The configuration above sets the default policy for `String` properties during deserialization. It is useful when you want every string in a group of models to follow a consistent rule, but you also need to consider the scope of impact: a `String` might be a required field in one DTO yet optional in another.
 
-Ưu tiên annotation property-level khi hợp đồng khác nhau theo từng trường; chỉ dùng global hoặc type override khi đó thực sự là quy tắc chung.
+Prefer property-level annotations when contracts vary per field; only use global or type overrides when it is genuinely a universal rule.
 
-### 6.3. Độ ưu tiên giữa annotation và cấu hình mặc định
+### 6.3. Precedence between annotations and default configuration
 
-Có thể hiểu theo nguyên tắc:
+It can be understood by the following principle:
 
-1. Chính sách tường minh trên property mô tả hành vi riêng của property.
-2. Nếu property dùng `Nulls.DEFAULT` hoặc không chỉ định chính sách, Jackson tra cứu cấu hình override theo kiểu/default mapper.
-3. Nếu không có cấu hình thay thế, Jackson dùng hành vi mặc định của databind, thường là gán null.
+1. An explicit policy on the property describes that property's specific behavior.
+2. If the property uses `Nulls.DEFAULT` or specifies no policy, Jackson looks up the type override/mapper default configuration.
+3. If there is no overriding configuration, Jackson uses databind's default behavior, usually assigning `null`.
 
-Khi có nhiều lớp cấu hình, hãy kiểm thử trên mapper thực tế thay vì chỉ nhìn một annotation riêng lẻ.
+When multiple configuration layers exist, test on the actual mapper rather than looking at a single annotation in isolation.
 
-## 7. Null policy với primitive và wrapper
+## 7. Null Policy with Primitives and Wrappers
 
-Primitive không thể lưu null, trong khi wrapper có thể:
+Primitives cannot store `null`, whereas wrappers can:
 
 ```java
 public class RetryConfig {
@@ -1222,10 +1222,10 @@ public class RetryConfig {
 }
 ```
 
-- Với `maxAttempts`, `SKIP` khiến setter không được gọi khi input null, do đó giá trị 3 được giữ.
-- Với `delaySeconds`, `FAIL` từ chối null thay vì gán null vào wrapper.
+- For `maxAttempts`, `SKIP` causes the setter not to be called on `null` input, so the value `3` is preserved.
+- For `delaySeconds`, `FAIL` rejects `null` instead of assigning `null` to the wrapper.
 
-Nếu không có null policy cụ thể, hành vi null đối với primitive còn phụ thuộc `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`. Khi feature này tắt (mặc định trong nhiều cấu hình Jackson 2.x), null cho primitive thường trở thành giá trị mặc định như 0 hoặc false. Khi bật, Jackson từ chối null cho primitive.
+Without a specific null policy, null behavior for primitives also depends on `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`. When this feature is disabled (the default in many Jackson 2.x configurations), `null` for a primitive usually becomes the default value such as `0` or `false`. When enabled, Jackson rejects `null` for primitives.
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -1233,11 +1233,11 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Đừng dùng primitive nếu API cần phân biệt rõ ba trạng thái: không gửi property, gửi null và gửi giá trị mặc định như 0. Wrapper type hoặc mô hình cập nhật riêng sẽ thể hiện ý nghĩa này tốt hơn.
+Do not use primitives if the API needs to clearly distinguish three states: omitting the property, sending `null`, and sending a default value such as `0`. A wrapper type or a dedicated update model expresses this meaning better.
 
-## 8. Dùng JsonSetter trong API cập nhật từng phần
+## 8. Using JsonSetter in Partial Update APIs
 
-Một trường hợp quan trọng là cập nhật object hiện có. Ví dụ, một API PATCH muốn giữ giá trị cũ khi client gửi null:
+An important use case is updating an existing object. For example, a `PATCH` API wants to keep the old value when the client sends `null`:
 
 ```java
 public class UserProfile {
@@ -1264,7 +1264,7 @@ public class UserProfile {
 }
 ```
 
-Có thể đọc JSON để cập nhật instance hiện có bằng `readerForUpdating(...)`:
+You can read JSON to update an existing instance using `readerForUpdating(...)`:
 
 ```java
 UserProfile existing = loadProfile();
@@ -1279,31 +1279,31 @@ UserProfile updated = updater.readValue("""
         """);
 ```
 
-Với `SKIP`, `displayName` được cập nhật thành `An`, còn `phone` giữ giá trị hiện tại.
+With `SKIP`, `displayName` is updated to `An`, while `phone` keeps its current value.
 
-Tuy nhiên, đây là một quy ước API cụ thể. Trong nhiều hợp đồng PATCH, client cần ba trạng thái:
+However, this is one specific API convention. In many `PATCH` contracts, the client needs three states:
 
-- Không có key: không thay đổi.
-- Có key và null: xóa giá trị.
-- Có key và giá trị: thay bằng giá trị mới.
+- Missing key: no change.
+- Key present with `null`: clear the value.
+- Key present with value: replace with the new value.
 
-Nếu đặt `Nulls.SKIP`, hai trạng thái đầu tiên bị nhập làm một. Khi cần hỗ trợ thao tác xóa, hãy dùng `SET` hoặc một mô hình patch biểu diễn rõ presence/null, rồi xử lý nghiệp vụ tại service. Không nên để annotation vô tình quyết định ngữ nghĩa cập nhật của toàn bộ API.
+If `Nulls.SKIP` is set, the first two states are merged into one. When clear operations must be supported, use `SET` or a patch model that explicitly represents presence/null, and handle the business logic in the service. Do not let annotations accidentally dictate the update semantics of the entire API.
 
-## 9. Những giới hạn và điểm cần lưu ý
+## 9. Limitations and Points to Note
 
-### 9.1. JsonSetter không thay thế validation
+### 9.1. JsonSetter does not replace validation
 
-`Nulls.FAIL` chỉ từ chối null. Nó không xác nhận chuỗi có đúng định dạng, số có nằm trong khoảng hợp lệ hay object có thỏa invariant nghiệp vụ không. Ví dụ `"age": -10` không null nhưng vẫn không hợp lệ nếu domain không cho phép tuổi âm.
+`Nulls.FAIL` only rejects `null`. It does not verify that a string matches a format, that a number is within a valid range, or that an object satisfies business invariants. For example, `"age": -10` is not `null` but is still invalid if the domain does not allow negative ages.
 
-Dùng Bean Validation như `@NotNull`, `@NotBlank`, `@Min` và validation ở tầng nghiệp vụ cho các quy tắc tương ứng. Cần nhớ rằng validation thường chạy sau khi Jackson tạo object; `@JsonSetter(nulls = Nulls.FAIL)` giúp từ chối null ngay trong quá trình binding.
+Use Bean Validation such as `@NotNull`, `@NotBlank`, `@Min`, and business-layer validation for those respective rules. Remember that validation typically runs after Jackson constructs the object; `@JsonSetter(nulls = Nulls.FAIL)` helps reject `null` directly during binding.
 
-### 9.2. JsonSetter áp dụng cho property binding, không phải mọi null trong mọi ngữ cảnh
+### 9.2. JsonSetter applies to property binding, not every null in every context
 
-`nulls` điều khiển null của property. `contentNulls` điều khiển null bên trong container. Null ở root JSON, null cho constructor creator parameter hoặc null được xử lý bởi custom deserializer có thể đi theo đường xử lý riêng. Không nên giả định annotation setter sẽ bao phủ mọi ngữ cảnh null trong tài liệu.
+`nulls` controls property `null`. `contentNulls` controls `null` inside containers. `null` at the JSON root, `null` for constructor creator parameters, or `null` handled by custom deserializers may follow separate processing paths. Do not assume setter annotations cover every `null` context in a document.
 
-### 9.3. Null trong collection khác null của collection
+### 9.3. Null inside a collection differs from null of the collection
 
-Với:
+With:
 
 ```json
 {
@@ -1311,9 +1311,9 @@ Với:
 }
 ```
 
-đó là null của property `tags`, do `nulls` điều khiển.
+that is `null` of the `tags` property, controlled by `nulls`.
 
-Với:
+With:
 
 ```json
 {
@@ -1321,19 +1321,19 @@ Với:
 }
 ```
 
-đó là null của phần tử trong list, do `contentNulls` điều khiển.
+that is `null` of an element in the list, controlled by `contentNulls`.
 
-Hai cấu hình có thể khác nhau: ví dụ property null được skip nhưng phần tử null bị fail.
+The two configurations can differ: for example, a `null` property is skipped while a `null` element fails.
 
-### 9.4. Default và cấu hình phụ thuộc phiên bản
+### 9.4. Defaults and configuration depend on version
 
-Các ví dụ API cấu hình mapper trong bài hướng theo Jackson 2.x. Jackson 3 thay đổi package và chuyển mapper/factory sang mô hình bất biến, do đó cần cấu hình qua builder API tương ứng. Annotation null policy vẫn là khái niệm quan trọng, nhưng khi nâng major version cần xác nhận artifact annotation/databind và API builder trong phiên bản đang dùng.
+The mapper configuration API examples in this article target Jackson 2.x. Jackson 3 changes packages and moves mappers/factories to an immutable model, requiring configuration via the corresponding builder API. Annotation null policies remain an important concept, but when upgrading major versions, verify the annotation/databind artifacts and builder API in the version in use.
 
-Không trộn class `com.fasterxml.jackson.databind` của Jackson 2 với `tools.jackson.databind` của Jackson 3 trong cùng đoạn code.
+Do not mix Jackson 2's `com.fasterxml.jackson.databind` classes with Jackson 3's `tools.jackson.databind` in the same code.
 
-## 10. Ví dụ kiểm thử các chính sách null
+## 10. Examples Testing Null Policies
 
-Một test đơn giản có thể xác nhận `SKIP` giữ giá trị khởi tạo:
+A simple test can confirm that `SKIP` preserves the initial value:
 
 ```java
 class Preferences {
@@ -1368,7 +1368,7 @@ void shouldKeepInitialValueWhenJsonPropertyIsNull() throws Exception {
 }
 ```
 
-Test cho `FAIL`:
+Test for `FAIL`:
 
 ```java
 class RequiredInput {
@@ -1396,41 +1396,40 @@ void shouldRejectExplicitNull() {
 }
 ```
 
-Khi viết test, nên kiểm tra riêng:
+When writing tests, separately check:
 
-- Key không xuất hiện.
-- Key xuất hiện với null.
-- Key xuất hiện với giá trị hợp lệ.
-- Container có giá trị null.
-- Container có phần tử null.
-- Input sai kiểu hoặc vi phạm validation.
+- Key absent.
+- Key present with `null`.
+- Key present with a valid value.
+- Container with a `null` value.
+- Container with a `null` element.
+- Wrong-typed input or validation violations.
 
-Test nên xác nhận kết quả cuối cùng và exception contract mà ứng dụng cần, không phụ thuộc vào việc Jackson gọi một implementation method nội bộ cụ thể.
+Tests should verify the final outcome and the exception contract the application needs, without depending on Jackson calling a specific internal implementation method.
 
-## 11. Cách lựa chọn chính sách
+## 11. How to Choose a Policy
 
-| Yêu cầu của property | Chính sách gợi ý |
+| Property requirement | Suggested policy |
 |---|---|
-| Null là giá trị hợp lệ và phải xóa giá trị hiện tại | `Nulls.SET` |
-| Null có nghĩa giữ giá trị hiện tại | `Nulls.SKIP` |
-| Null là input không hợp lệ | `Nulls.FAIL` |
-| Null cần chuyển thành giá trị rỗng theo kiểu đích | `Nulls.AS_EMPTY` |
-| Property tuân theo cấu hình chung của ứng dụng | `Nulls.DEFAULT` |
-| Bỏ phần tử null trong collection/map | `contentNulls = Nulls.SKIP` |
-| Từ chối phần tử null trong collection/map | `contentNulls = Nulls.FAIL` |
+| `null` is a valid value and must clear the current value | `Nulls.SET` |
+| `null` means keep the current value | `Nulls.SKIP` |
+| `null` is invalid input | `Nulls.FAIL` |
+| `null` needs to be converted to an empty value for the target type | `Nulls.AS_EMPTY` |
+| Property follows the application's general configuration | `Nulls.DEFAULT` |
+| Omit `null` elements in a collection/map | `contentNulls = Nulls.SKIP` |
+| Reject `null` elements in a collection/map | `contentNulls = Nulls.FAIL` |
 
-Không có một chính sách null đúng cho mọi property. Hãy chọn theo ý nghĩa nghiệp vụ và hợp đồng API. Với request tạo mới, `FAIL` có thể phù hợp cho trường bắt buộc; với cập nhật từng phần, `SKIP` có thể giữ dữ liệu cũ; với trường nullable thông thường, `SET` thường là hành vi mong muốn.
+There is no single null policy right for every property. Choose based on business meaning and the API contract. For creation requests, `FAIL` may fit required fields; for partial updates, `SKIP` may preserve old data; for ordinary nullable fields, `SET` is usually the desired behavior.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`@JsonSetter` cho phép kiểm soát chính xác cách Jackson xử lý null trong quá trình deserialize. `nulls` điều khiển giá trị null của property, còn `contentNulls` điều khiển null bên trong collection, array hoặc map. Các lựa chọn `SET`, `SKIP`, `FAIL`, `AS_EMPTY` và `DEFAULT` giúp biểu diễn những chính sách khác nhau thay vì để hành vi null phụ thuộc hoàn toàn vào mặc định.
+`@JsonSetter` allows precise control over how Jackson handles `null` during deserialization. `nulls` controls the property's `null` value, while `contentNulls` controls `null` inside a collection, array, or map. The `SET`, `SKIP`, `FAIL`, `AS_EMPTY`, and `DEFAULT` options express different policies instead of leaving null behavior entirely up to defaults.
 
-Cần phân biệt key bị thiếu với key có giá trị null, đồng thời cân nhắc primitive, collection, cập nhật từng phần và cấu hình ở phạm vi mapper. Khi hợp đồng API quan trọng, hãy viết test riêng cho từng trạng thái null để bảo đảm Jackson thực hiện đúng ý nghĩa mà ứng dụng mong muốn.
+Distinguish missing keys from `null`-valued keys, and consider primitives, collections, partial updates, and mapper-wide configuration. When the API contract matters, write dedicated tests for each `null` state to ensure Jackson enforces the exact semantics the application intends.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Annotations — JsonSetter](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonSetter.html)
 - [Jackson Annotations — Nulls enum](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/Nulls.html)
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson Databind — Deserialization Features](https://github.com/FasterXML/jackson-databind/wiki/Deserialization-Features)
-

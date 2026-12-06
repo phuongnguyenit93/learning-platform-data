@@ -1,60 +1,60 @@
-# Cache cho kết quả ngoài dự kiến hoặc khiến tưởng thay đổi chưa có
+# Cache Producing Unexpected Results or Appearing to Hide Changes
 
-Bạn vừa sửa source code, chạy `docker build` hoặc `docker compose up -d`, nhưng HTTP response vẫn là phiên bản cũ. Hoặc vừa đổi token để tải dependency, build báo thành công nhưng không thấy request tải lại. Có khi người học liên tục chạy `docker system prune -a` để “xóa cache”, trong khi nguyên nhân thật là **build sai thư mục**, **container chưa được tạo lại**, **volume che nội dung image** hay **ứng dụng tự cache dữ liệu**.
+You just edited source code, ran `docker build` or `docker compose up -d`, yet HTTP responses still return the old version. Or you rotated a token to fetch dependencies, the build reported success, yet no fresh network request happened. Sometimes learners repeatedly run `docker system prune -a` to "clear cache," when the real cause is **building the wrong directory**, **not recreating the container**, **a volume masking image contents**, or **the application caching data itself**.
 
-Docker có **nhiều lớp lưu trạng thái** khác nhau. Không phải lớp nào cũng là BuildKit cache, và không phải mọi thay đổi source đều phải khiến mọi lệnh trong Dockerfile chạy lại. Để xử lý an toàn, hãy xác định **giá trị cũ xuất hiện ở tầng nào** trước khi vô hiệu cache hoặc xóa bất kỳ tài nguyên nào.
+Docker has **multiple state-caching layers**. Not every layer is BuildKit cache, and not every source edit should force every instruction in a Dockerfile to re-run. To troubleshoot safely, identify **at which layer the stale value appears** before invalidating caches or deleting any resources.
 
-Bài thuộc chương **Sự cố và chẩn đoán** của module Docker, liên hệ Dockerfile, images/layers, BuildKit/buildx, Docker Compose, volumes, container lifecycle, CI/CD và supply-chain security. Bài trình bày quy tắc vô hiệu hóa cache, các tình huống giả cũ–mới, quy trình kiểm tra dựa trên bằng chứng và một **lab hoàn chỉnh với Alpine/BusyBox**, không cần registry riêng, secret hay xóa cache hàng loạt.
+This lesson belongs to the **Troubleshooting and Diagnostics** chapter of the Docker module, connecting Dockerfiles, images/layers, BuildKit/buildx, Docker Compose, volumes, container lifecycle, CI/CD, and supply-chain security. It covers cache invalidation rules, stale-vs-new illusions, an evidence-driven inspection workflow, and a **complete Alpine/BusyBox lab** requiring no private registry, secrets, or bulk cache deletion.
 
-> **Phạm vi:** Ví dụ dùng Docker Engine có BuildKit, Docker Compose v2 và terminal Bash/Linux/macOS/WSL. Thực hành trong thư mục mới, dùng image `cache-trace-lab:local` và project `cache-trace-lab`. **Không chạy `docker builder prune`, `docker buildx prune`, `docker system prune` hoặc `docker volume prune` trên host chia sẻ để tìm lỗi cache.** Các cờ cache-bypass là công cụ *chẩn đoán có phạm vi*, không phải chính sách build mặc định.
+> **Scope:** Examples use Docker Engine with BuildKit, Docker Compose v2, and a Bash/Linux/macOS/WSL terminal. Practice inside a new directory using image `cache-trace-lab:local` and project `cache-trace-lab`. **Never run `docker builder prune`, `docker buildx prune`, `docker system prune`, or `docker volume prune` on a shared host to hunt cache bugs.** Cache-bypass flags are *scoped diagnostic tools*, not default build policies.
 
-## 1. Đặt đúng câu hỏi: đang nhìn thấy “cũ” ở tầng nào?
+## 1. Ask the Right Question: Which Layer Shows "Old" Data?
 
-Một luồng triển khai thông thường gồm nhiều bước độc lập:
+A standard deployment pipeline spans several independent steps:
 
 ```mermaid
 flowchart LR
-    SRC["Source code trên host<br/>đúng commit và file?"] --> CTX["Build context<br/>.dockerignore, -f, COPY"]
-    CTX --> BK["BuildKit builder<br/>cache từng instruction"]
-    BK --> IMG["Image kết quả<br/>ID / digest / tag"]
-    IMG --> CTR["Container được tạo<br/>từ image ID nào?"]
-    CTR --> FS["Filesystem thực tế<br/>bind/volume/tmpfs mounts"]
-    FS --> APP["Process ứng dụng<br/>runtime config/cache"]
+    SRC["Source code on host<br/>right commit and files?"] --> CTX["Build context<br/>.dockerignore, -f, COPY"]
+    CTX --> BK["BuildKit builder<br/>per-instruction cache"]
+    BK --> IMG["Resulting image<br/>ID / digest / tag"]
+    IMG --> CTR["Created container<br/>from which image ID?"]
+    CTR --> FS["Actual filesystem<br/>bind/volume/tmpfs mounts"]
+    FS --> APP["Application process<br/>runtime config/cache"]
     APP --> CLIENT["HTTP client / proxy<br/>CDN/browser cache"]
 ```
 
-Mỗi điểm có thể tạo ảo giác “Docker không nhận thay đổi”:
+Any stage can create the illusion that "Docker ignored my changes":
 
-| Nơi giá trị trở nên cũ | Triệu chứng thường thấy | Kiểm tra đầu tiên |
+| Where data becomes stale | Common symptom | First check |
 | --- | --- | --- |
-| **Source/working directory** | Sửa file ở thư mục A, build context ở thư mục B | `pwd`, `git rev-parse HEAD` (nếu là Git), đường dẫn `build.context` |
-| **Build context / .dockerignore** | File thay đổi không xuất hiện trong image | `.dockerignore`, `COPY`, đường dẫn context cuối lệnh build |
-| **Build cache** | `RUN` không thực thi lại khi dữ liệu bên ngoài thay đổi | Build log `CACHED`, Dockerfile instruction/parent layer |
-| **Base image** | Chạy rebuild nhưng OS/JDK/package vẫn cũ | `FROM`, `--pull`, tag/digest base image |
-| **Image output** | Build thành công nhưng CLI khác không thấy image mới | Buildx selected builder, `--load`/`--push`, image ID |
-| **Container cũ** | Image mới đã có, process vẫn chạy bản cũ | `docker inspect .Image` của container, recreate |
-| **Volume / bind mount** | Image đúng nhưng file ứng dụng trong container vẫn cũ | `docker inspect .Mounts`, `ls/cat` file thực tế |
-| **Application/runtime cache** | File đã đổi nhưng web vẫn trả dữ liệu cũ | App logs, compiled artifacts, reload behavior, Redis/in-memory cache |
-| **Client/CDN/proxy cache** | Gọi nội bộ đúng, trình duyệt vẫn cũ | Cache-Control, ETag, reverse proxy, CDN invalidation |
+| **Source/working directory** | Edited file in folder A, build context is folder B | `pwd`, `git rev-parse HEAD` (if Git), `build.context` path |
+| **Build context / `.dockerignore`** | Edited file missing from built image | `.dockerignore`, `COPY`, trailing context path of build command |
+| **Build cache** | `RUN` does not re-execute when external data changed | Build log `CACHED`, Dockerfile instruction/parent layer |
+| **Base image** | Rebuild still carries old OS/JDK/packages | `FROM`, `--pull`, base image tag/digest |
+| **Image output** | Build succeeds yet another CLI doesn't see new image | Selected Buildx builder, `--load`/`--push`, image ID |
+| **Old container** | New image exists, process still runs old build | Container `.Image` in `docker inspect`, recreate |
+| **Volume / bind mount** | Image is right yet files inside container are old | `docker inspect .Mounts`, `ls/cat` actual files |
+| **Application/runtime cache** | Files changed yet web still serves stale responses | App logs, compiled artifacts, reload behavior, Redis/in-memory cache |
+| **Client/CDN/proxy cache** | Direct internal call is right, browser is stale | `Cache-Control`, `ETag`, reverse proxy, CDN invalidation |
 
-**Không kết luận lỗi do BuildKit chỉ từ dòng chữ “vẫn là phiên bản cũ”.** Dữ liệu nguồn có thể đã đi qua BuildKit chính xác nhưng dừng ở image khác, container khác hoặc được che bởi volume.
+**Never blame BuildKit solely from seeing "still the old version."** Source changes may have passed through BuildKit cleanly and stopped at another image, another container, or behind a masking volume.
 
-### 1.1. Dấu hiệu mạnh nhất: so sánh các ID theo từng tầng
+### 1.1. Strongest Signal: Compare IDs Across Every Layer
 
-- **Source revision/hash** xác định chính xác nội dung định build.
-- **Build context** xác định tệp nào được gửi đến builder.
-- **Image ID** xác định artifact local trên Docker daemon; **registry digest** dùng để tham chiếu artifact khi phân phối.
-- **Container image ID** (`.Image` trong `docker inspect`) cho biết container được tạo từ image nào, độc lập với tag hiện đang trỏ tới image mới.
-- **Mount source/destination** cho biết filesystem thực tế container đang đọc.
-- **App version/health endpoint** xác định tiến trình đang phục vụ phiên bản nào.
+- **Source revision/hash** identifies the exact content intended to be built.
+- **Build context** determines which files reach the builder.
+- **Image ID** identifies the local artifact on the Docker daemon; **registry digest** references the distributed artifact.
+- **Container image ID** (`.Image` in `docker inspect`) reveals which image created the container, independent of any tag later reassigned to a newer image.
+- **Mount source/destination** shows the actual filesystem the container reads.
+- **App version/health endpoint** confirms which version the running process serves.
 
-**Cùng một tag không chứng minh cùng một image.** `myapp:dev` có thể được gán lại cho image mới trong khi container cũ vẫn gắn với image ID trước đó.
+**Sharing the same tag does not prove the same image.** `myapp:dev` can be re-pointed to a new image while the old container remains bound to the previous image ID.
 
-## 2. BuildKit cache hoạt động như thế nào?
+## 2. How Does BuildKit Caching Work?
 
-BuildKit phân tích Dockerfile thành đồ thị các bước build. Với mỗi bước, nó kiểm tra có kết quả phù hợp đã được cache và còn có thể tái sử dụng hay không. Nếu cache hit, builder dùng lại kết quả thay vì chạy lệnh đó; nếu cache miss, bước sẽ thực thi và có thể làm các bước phụ thuộc phía sau phải thực thi lại.
+BuildKit parses a Dockerfile into a graph of build steps. For each step, it checks whether a matching cached result exists and can be reused. On a cache hit, the builder reuses the result instead of executing the command; on a cache miss, the step runs and may invalidate dependent downstream steps.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -66,44 +66,44 @@ RUN echo "resolve application requirements"
 COPY src/ /app/src/
 ```
 
-Đổi một file trong `src/` thường làm thay đổi kết quả của bước `COPY src/` và các bước phụ thuộc phía sau; **không nhất thiết** chạy lại `apk add` ở phía trước. Đây là cache **đúng**, giúp tăng tốc build.
+Editing a file in `src/` invalidates `COPY src/` and steps after it; it **does not necessarily** re-run the earlier `apk add`. That is **correct** caching, accelerating builds.
 
-### 2.1. Quy tắc cache theo từng loại instruction
+### 2.1. Cache Rules by Instruction Type
 
-| Dockerfile instruction / dependency | Builder dựa vào gì để so cache? | Lỗi chẩn đoán thường gặp |
+| Dockerfile instruction / dependency | What does the builder check for cache? | Common diagnostic pitfall |
 | --- | --- | --- |
-| `FROM` | Base image đã được resolve/có cache trong builder, content/reference | Tag base image vẫn cũ vì không pull/resolve lại nguồn như kỳ vọng |
-| `RUN echo ...` | Instruction, build inputs, parent state và các điều kiện liên quan | Lệnh không tự chạy lại khi đồng hồ/ngày hoặc web API thay đổi |
-| `RUN apt-get update` | Không tự hỏi package mirror đã thay đổi chưa | Tưởng rebuild sẽ luôn cập nhật package index |
-| `COPY`, `ADD` | Checksum dựa trên metadata/nội dung file đầu vào được tham chiếu | File đã sửa nhưng bị ignore hoặc không thuộc source của instruction |
-| `RUN --mount=type=bind` | File metadata/checksum của mount inputs liên quan | File mount chỉ thay `mtime` có thể vẫn cache hit |
-| `RUN --mount=type=secret` | Secret ID, mount properties, instruction; **không xét nội dung secret** | Token thay đổi nhưng dependency fetch step không chạy lại |
-| `RUN --mount=type=cache` | Cache directory là storage được reuse riêng, không phải output artifact | Dữ liệu cũ trong npm/Maven cache vẫn có thể được đọc |
-| `ARG` | Giá trị khi được dùng trong build graph có thể ảnh hưởng cache | Đổi ARG không được instruction quan tâm nên không đổi output |
+| `FROM` | Base image resolved/cached in builder, content/reference | Base tag remains stale without pull/re-resolution as expected |
+| `RUN echo ...` | Instruction, build inputs, parent state, and related conditions | Command does not re-run when system clock/date or web API changes |
+| `RUN apt-get update` | Does not query whether upstream package mirror changed | Assuming rebuild always refreshes package index |
+| `COPY`, `ADD` | Checksum over metadata/contents of referenced input files | Edited file was ignored or outside instruction source |
+| `RUN --mount=type=bind` | File metadata/checksum of relevant mount inputs | Files with only `mtime` changed may still hit cache |
+| `RUN --mount=type=secret` | Secret ID, mount properties, instruction; **not secret contents** | Token rotated yet dependency fetch step stays cached |
+| `RUN --mount=type=cache` | Cache directory is separately reused storage, not an output artifact | Stale data inside npm/Maven cache can still be read |
+| `ARG` | Value when used in the build graph can affect cache | Changing an `ARG` unused by an instruction leaves output unchanged |
 
-Docker Docs xác nhận **modification time (`mtime`) không được đưa vào cache checksum** cho `COPY/ADD` và `RUN` có bind mount. Vì vậy `touch file` không phải cách đáng tin cậy để invalidate cache. Thay đổi thực sự trong **nội dung/metadata được xét** mới quan trọng; không nên đoán mọi trường hợp từ mtime.
+Docker Docs confirms **modification time (`mtime`) is excluded from cache checksums** for `COPY`/`ADD` and `RUN` bind mounts. Therefore `touch file` is not a reliable way to invalidate cache. Only changes to **tracked content/metadata** matter; do not infer cache behavior from `mtime`.
 
-### 2.2. RUN không tự biết dữ liệu bên ngoài đã đổi
+### 2.2. `RUN` Does Not Know External Data Changed
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```dockerfile
 FROM alpine:3.21
 RUN date -u +"%Y-%m-%dT%H:%M:%SZ" > /built-at.txt
 ```
 
-Build lần 1 sẽ thực thi `date`. Build lần 2, nếu Dockerfile, base và inputs phù hợp cache, **có thể tái sử dụng output ngày giờ của lần 1**. BuildKit không dùng “giờ hiện tại” làm cache key cho chính lệnh `RUN date`.
+Build 1 runs `date`. Build 2, if Dockerfile, base, and inputs match cache, **can reuse Build 1's timestamp output**. BuildKit does not include "current wall clock" in the cache key for `RUN date`.
 
-Tương tự:
+Similarly:
 
 ```dockerfile
-# Không phải cách đáng tin để cập nhật package mỗi lần build.
+# Not a reliable way to refresh packages on every build.
 RUN apk update && apk add curl
 ```
 
-Nếu layer được cache, lệnh không liên hệ lại với package repository. Mặt khác, nếu buộc chạy lại theo ngày, **kết quả mới cũng có thể không tái lập được** nếu repository đã đổi. Quy trình production cần kiểm soát base image, package versions, lockfiles và patch cadence, không chỉ tắt cache.
+If the layer hits cache, the command never contacts the package repository. Conversely, forcing it to re-run daily makes **results non-reproducible** as upstream repos shift. Production pipelines should govern base images, package versions, lockfiles, and patch cadences rather than just turning off cache.
 
-### 2.3. Lệnh trước bị cache miss sẽ ảnh hưởng các bước phụ thuộc
+### 2.3. An Earlier Cache Miss Cascades to Dependent Steps
 
 ```mermaid
 flowchart TD
@@ -112,33 +112,33 @@ flowchart TD
     C --> D["RUN resolve dependencies"]
     D --> E["COPY source"]
     E --> F["RUN compile"]
-    C -. "Manifest đổi" .-> G["C, D, E, F phải đánh giá lại"]
-    E -. "Source đổi" .-> H["E, F phải đánh giá lại<br/>B và D có thể vẫn cached"]
+    C -. "Manifest changed" .-> G["C, D, E, F must re-evaluate"]
+    E -. "Source changed" .-> H["E, F must re-evaluate<br/>B and D can stay cached"]
 ```
 
-Đặt các instruction ít đổi lên trước các instruction hay đổi giúp build nhanh; nhưng phải bảo đảm **mọi input có ý nghĩa** của bước đó đều được khai báo trong Dockerfile/build graph. Không được “tối ưu cache” bằng cách bỏ file cấu hình hoặc lockfile quan trọng khỏi dependency input.
+Ordering stable instructions before frequently changing ones speeds builds, provided **every meaningful input** is declared in the Dockerfile/build graph. Never "optimize caching" by omitting critical config files or lockfiles from dependency inputs.
 
-## 3. Những thứ KHÔNG tự làm cache mất hiệu lực
+## 3. Things That Do NOT Automatically Invalidate Cache
 
-### 3.1. Chỉ thay mtime
+### 3.1. Changing Only `mtime`
 
 ```bash
-# Ví dụ kiểm tra ở một thư mục lab có file source.
+# Example check in a lab directory with source files.
 touch message.txt
 ```
 
-Chỉ `touch` thay đổi timestamp không nhất thiết khiến `COPY message.txt` cache miss. Nếu muốn chứng minh source đổi, hãy thay **nội dung** và kiểm tra image kết quả, thay vì dựa vào đồng hồ file.
+Merely running `touch` to update timestamps does not force `COPY message.txt` to cache-miss. To prove a source changed, change its **content** and inspect the built image instead of relying on file timestamps.
 
-### 3.2. Thay dữ liệu trên mạng hoặc trong package index
+### 3.2. Changing Network Resources or Package Indexes
 
 ```dockerfile
-# ANTI-PATTERN nếu muốn tự cập nhật mã nguồn từ branch luôn thay đổi.
+# ANTI-PATTERN if you expect automatic updates from a mutable URL.
 RUN wget -qO /app/data.json https://example.invalid/latest-data.json
 ```
 
-Khi Dockerfile/inputs không đổi, build có thể cache lại file tải từ hôm trước. Nếu dữ liệu online là một phần artifact, hãy **pin version/checksum** và cập nhật có chủ đích, hoặc dùng tham số cache-bust **không nhạy cảm**. Không dùng nhãn `latest` như một bảo đảm bất biến.
+When Dockerfile/inputs stay unchanged, builds can keep yesterday's cached download. If external data belongs in the artifact, **pin versions/checksums** and update deliberately, or pass a **non-sensitive** cache-bust parameter. Never rely on `latest` labels for immutability.
 
-### 3.3. Đổi giá trị build secret
+### 3.3. Changing a Build Secret's Value
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -148,33 +148,33 @@ RUN --mount=type=secret,id=repo_token,required=true \
     sh -eu -c 'test -s /run/secrets/repo_token; printf "%s\n" "$DEPENDENCY_REV" >/dependency-revision.txt'
 ```
 
-Nội dung secret mount **không nằm trong cache checksum**: đổi credential có thể vẫn cache hit. `DEPENDENCY_REV` ở ví dụ là **revision công khai/không nhạy cảm** để kiểm soát việc rebuild. Không đưa chính token, hash bí mật hoặc credential vào `ARG`, bởi ARG có thể xuất hiện trong history/provenance.
+Secret mount contents are **excluded from the cache checksum**: rotating a credential can still hit cache. `DEPENDENCY_REV` above is a **public/non-sensitive revision** controlling rebuilds. Never put tokens, secret hashes, or credentials into `ARG`, since `ARG` can appear in image history/provenance.
 
-Nếu cần xác minh credential đã đổi có tác dụng, buộc step đó thực thi và kiểm tra request đến hệ thống đích trong môi trường được phép; cache hit không chứng minh token mới hợp lệ.
+To verify a rotated credential works, force that step to execute and test the request against the target system in an authorized environment; a cache hit does not prove the new token is valid.
 
-### 3.4. Sửa tệp ngoài build context hoặc bị bỏ qua
+### 3.4. Editing Files Outside the Build Context or Excluded by `.dockerignore`
 
-Các tình huống:
+Common cases:
 
-- Lệnh `docker build -f docker/Dockerfile ./backend` sử dụng **`./backend` làm context**, không phải toàn bộ repository chỉ vì Dockerfile nằm trong `docker/`.
-- File bị loại bởi `.dockerignore` không được gửi trong build context bình thường, nên không thể kỳ vọng `COPY . .` mang nó vào image.
-- Một Dockerfile stage chỉ `COPY src/main`; sửa file bên ngoài `src/main` không buộc step đó invalidation.
-- Một CI job checkout commit khác với commit developer vừa sửa; BuildKit nhận context hoàn toàn hợp lệ nhưng là revision không mong muốn.
-- Dockerfile-specific ignore file có thể có quy tắc khác ignore file ở gốc context; phải kiểm tra **đúng** ignore file áp dụng cho build được chọn.
+- `docker build -f docker/Dockerfile ./backend` uses **`./backend` as context**, not the whole repo just because the Dockerfile lives in `docker/`.
+- Files excluded by `.dockerignore` are omitted from normal build context, so `COPY . .` will not bring them into the image.
+- A Dockerfile stage only runs `COPY src/main`; editing files outside `src/main` will not invalidate that step.
+- A CI job checks out a different commit than the one the developer just edited; BuildKit receives a completely valid context for the wrong revision.
+- A Dockerfile-specific ignore file may have different rules from the root `.dockerignore`; inspect the **exact** ignore file applied to the build.
 
-**Không dùng `--no-cache` để sửa nhầm `build.context` hoặc `.dockerignore`.** Nếu source chưa vào context thì rebuild bao nhiêu lần vẫn thiếu file.
+**Never use `--no-cache` to fix a wrong `build.context` or `.dockerignore`.** If the source never entered the context, rebuilding a hundred times still omits the file.
 
-## 4. Phân biệt ba loại cache trong BuildKit
+## 4. Distinguish Three Types of Cache in BuildKit
 
-| Cơ chế | Chứa gì? | Khi nào có thể tái sử dụng? | Vì sao cho kết quả “cũ”? |
+| Mechanism | What does it hold? | When is it reused? | Why does it yield "old" results? |
 | --- | --- | --- | --- |
-| **Layer/graph cache** | Output của Dockerfile instructions | Cache key phù hợp | `RUN` không chạy lại; file build-time giữ kết quả cũ |
-| **`RUN --mount=type=cache`** | Thư mục cache cho tool như npm, Maven, pip, apt, compiler | Giữa các bước/build trên cùng builder theo cache ID/target/chính sách | Tool đọc index/artifact cũ trong thư mục đã được reuse |
-| **External cache** (`--cache-from/to`) | Cache records/layers được import/export qua registry/local/CI backend | Khi builder có quyền và source cache được khai báo | Một CI mới tái sử dụng output từ build trước, kể cả builder local vừa tạo |
+| **Layer/graph cache** | Outputs of Dockerfile instructions | Matching cache key | `RUN` skipped; build-time file retains old output |
+| **`RUN --mount=type=cache`** | Tool cache directory (npm, Maven, pip, apt, compiler) | Across steps/builds on the same builder by cache ID/target/policy | Tool reads stale index/artifact from reused folder |
+| **External cache** (`--cache-from/to`) | Cache records/layers imported/exported via registry/local/CI backend | When builder has access and cache source is declared | Fresh CI runner reuses output from an earlier build, even on a brand-new local builder |
 
-**Secret mount không phải cache mount.** `type=secret` đưa credential tạm vào step; nội dung secret không được commit vào layer theo thiết kế. Nhưng lệnh trong `RUN` có thể tự ghi credential vào output/cache/log; đây là rủi ro supply-chain riêng, không được chữa bằng cách chỉ đổi cờ cache.
+**A secret mount is not a cache mount.** `type=secret` passes temporary credentials to a step; secret contents are not committed to the layer by design. However, a `RUN` command itself could write credentials into outputs/caches/logs—a separate supply-chain risk that changing cache flags will not fix.
 
-### 4.1. Cache mounts không nằm trong image output thông thường
+### 4.1. Cache Mounts Do Not Live in the Normal Image Output
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -185,18 +185,18 @@ RUN --mount=type=cache,id=npm-cache,target=/root/.npm \
     npm ci
 ```
 
-`/root/.npm` ở ví dụ là **BuildKit cache mount**, hữu ích để tăng tốc network downloads, nhưng nội dung có thể tồn tại ở builder và được reuse. `docker build --no-cache` **không phải lời hứa xóa thư mục cache mount này**: bước `RUN` có thể chạy lại và vẫn gặp cached package data do package manager quản lý.
+`/root/.npm` above is a **BuildKit cache mount**, useful for speeding network downloads, whose contents persist on the builder and get reused. `docker build --no-cache` **does not promise to wipe this cache mount**: `RUN` may re-execute and still read cached package data managed by the package manager.
 
-Nếu nghi stale dependency, kiểm tra **lockfile, registry URL, checksum, policy của package manager và đúng cache ID** trước khi xóa cache của cả builder. Cache mounts có thể bị garbage collected hoặc không còn trên một builder khác; đừng thiết kế build phụ thuộc vào việc thư mục đó luôn tồn tại.
+If you suspect stale dependencies, inspect the **lockfile, registry URL, checksums, package manager policy, and exact cache ID** before wiping the entire builder cache. Cache mounts can also be garbage-collected or absent on another builder; never design builds that break if the cache directory is empty.
 
-### 4.2. External cache và builder từ xa
+### 4.2. External Cache and Remote Builders
 
 ```bash
-# Read-only: xem danh sách và builder đang chọn.
+# Read-only: view builders and selected builder.
 docker buildx ls
 docker buildx du
 
-# Ví dụ cú pháp CI, cần registry đã cấu hình; KHÔNG chạy nếu chưa được phép.
+# CI syntax example requiring configured registry; DO NOT run without authorization.
 docker buildx build \
   --cache-from type=registry,ref=registry.example.invalid/team/app:cache \
   --cache-to type=registry,ref=registry.example.invalid/team/app:cache,mode=min \
@@ -204,75 +204,75 @@ docker buildx build \
   --push .
 ```
 
-Một build trên CI có thể cache hit dù local laptop không có layer đó, vì `--cache-from` đã import từ registry. Cache scope nên gắn với **branch/trust boundary/architecture/dependencies** phù hợp. Không để untrusted PR có quyền ghi đè cache mà release builds tin tưởng; cache là **đầu vào ảnh hưởng tính toàn vẹn**, không chỉ công cụ tăng tốc.
+A CI build can hit cache even with an empty local runner because `--cache-from` imported layers from the registry. Scope caches appropriately by **branch/trust boundary/architecture/dependencies**. Never allow untrusted PRs to overwrite caches trusted by release builds; cache is an **integrity-affecting input**, not just a speed optimization.
 
-Với Buildx driver `docker-container` hoặc remote builder, `docker buildx build -t app:dev .` **không phải lúc nào cũng nạp image về local Docker Engine**. Dùng `--load` nếu cần image chạy local, hoặc `--push` để phát hành lên registry theo đúng yêu cầu, và kiểm tra metadata/output của build.
+With the Buildx `docker-container` driver or a remote builder, `docker buildx build -t app:dev .` **does not always load the image into the local Docker Engine**. Pass `--load` when you need the image locally, or `--push` to publish to a registry as required, and verify build metadata/output.
 
-## 5. Build log: hiểu đúng CACHED, DONE, COPY và image output
+## 5. Build Logs: Reading `CACHED`, `DONE`, `COPY`, and Image Outputs Correctly
 
-Để quan sát BuildKit chi tiết, dùng:
+To view detailed BuildKit output, run:
 
 ```bash
 docker build --progress=plain -t cache-trace-lab:local .
 ```
 
-BuildKit có thể ghi `CACHED` cho bước được tái sử dụng, `DONE` hoặc thông tin export khi build hoàn tất. **Một dòng `CACHED` không phải lỗi**; nó là bằng chứng bước đó được reuse theo cache key. Nếu kết quả cũ ngoài mong muốn, tìm **bước đầu tiên đáng lẽ phụ thuộc dữ liệu mới nhưng không có input đó**.
+BuildKit prints `CACHED` for reused steps and `DONE` or export details on completion. **A `CACHED` line is not an error**; it is evidence that the step matched its cache key. If output is unexpectedly stale, locate the **first step that should have depended on the new data yet lacked that input**.
 
-| Điều nhìn thấy | Nên suy ra gì? | Không nên suy ra gì? |
+| What you see | What to infer | What NOT to infer |
 | --- | --- | --- |
-| `RUN ... CACHED` | Builder không thực thi lại step, đã reuse kết quả | Image chắc chắn cũ hoặc có lỗi |
-| `COPY ... CACHED` | Source/metadata theo tiêu chí cache của step khớp | Tất cả files trong repository đều được kiểm tra |
-| `exporting to image` | Builder tạo/chuẩn bị output image theo exporter | Running container đã chuyển sang image mới |
-| `writing image sha256:...` | Có image ID/digest được ghi theo log builder | Registry tag hoặc Compose container khác đã cập nhật |
-| Build kết thúc exit code 0 | Build graph đạt yêu cầu của nó | Artifact đã chạy test, mới nhất hoặc phù hợp production |
-| Không thấy log từ shell `RUN` | Step có thể cached hoặc bị tối giản log | Script không tồn tại hay không được đóng gói |
+| `RUN ... CACHED` | Builder skipped re-running step and reused result | Image is definitely outdated or buggy |
+| `COPY ... CACHED` | Source/metadata matched the step's cache criteria | Every file in the repository was checked |
+| `exporting to image` | Builder created/prepared output image per exporter | Running container switched to the new image |
+| `writing image sha256:...` | An image ID/digest was recorded in builder logs | Registry tag or Compose container already updated |
+| Build exits with code 0 | Build graph satisfied its own steps | Artifact passed tests, is latest, or is prod-ready |
+| No shell output from `RUN` | Step was cached or log output minimized | Script is missing or omitted from image |
 
-### 5.1. Khi nào cần so sánh digest/ID?
+### 5.1. When Should You Compare Digests/IDs?
 
 ```bash
 docker image inspect cache-trace-lab:local --format '{{.Id}}'
 docker image inspect cache-trace-lab:local --format '{{json .RepoDigests}}'
 
-# Nếu container thuộc project Compose cụ thể:
+# If the container belongs to a specific Compose project:
 docker compose -p cache-trace-lab ps -q reader
 docker inspect --format 'container_image_id={{.Image}}' CONTAINER_ID
 ```
 
-`.Image` của container là image ID mà container đã được tạo từ đó. `RepoDigests` có thể rỗng cho image chỉ build và tag local; đừng giả định mọi image local đều có registry digest. So sánh đúng daemon/context và platform trước khi kết luận image nào đang chạy.
+A container's `.Image` is the image ID that created it. `RepoDigests` may be empty for locally built and tagged images; do not assume every local image has a registry digest. Verify you are inspecting the right daemon/context and platform before concluding which image is running.
 
-## 6. Bài lab A: source thay đổi nhưng một RUN vẫn trả output cũ
+## 6. Lab A: Source Changes Yet an Earlier `RUN` Still Returns Old Output
 
-**Mục tiêu:** Chứng minh một build có thể **đồng thời** mang nội dung source mới và kết quả `RUN` cũ được cache — đây là hành vi đúng theo Dockerfile, không phải Docker bỏ qua toàn bộ thay đổi.
+**Objective:** Prove that a single build can **simultaneously** include new source contents and a cached older `RUN` result—expected Dockerfile behavior, not Docker ignoring changes.
 
-Chỉ thực hiện trên Docker context/daemon học tập. Trước khi bắt đầu, kiểm tra chưa có container/project hoặc image trùng tên `cache-trace-lab` của người khác.
+Run this only on a learning Docker context/daemon. Before starting, verify no one else already has containers/projects/images named `cache-trace-lab`.
 
-### 6.1. Tạo một thư mục lab và hai file
+### 6.1. Create a Lab Directory and Two Files
 
-Tạo thư mục mới không chứa file thật, rồi đặt `Dockerfile` như sau:
+Create a fresh directory free of real files, and write `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.21
 WORKDIR /app
 
-# Không có input từ source; thời gian chỉ được tính khi RUN thực thi.
+# No source input; timestamp is computed only when RUN executes.
 RUN date -u +%Y-%m-%dT%H:%M:%SZ > /app/build-time.txt
 
-# Bước này có input là message.txt trong build context.
+# This step takes message.txt from the build context as input.
 COPY message.txt /app/message.txt
 
 CMD ["sh", "-c", "printf 'source='; cat /app/message.txt; printf 'built_at='; cat /app/build-time.txt"]
 ```
 
-Tạo `message.txt` ban đầu:
+Create initial `message.txt`:
 
 ```text
 version=one
 ```
 
-**Vị trí quan trọng:** `RUN date` **đứng trước** `COPY message.txt`. Thay nội dung `message.txt` chỉ tác động `COPY` và các step phụ thuộc nó; không yêu cầu chạy lại `RUN date` phía trước.
+**Order matters:** `RUN date` **precedes** `COPY message.txt`. Modifying `message.txt` affects `COPY` and steps after it; it does not require re-running the earlier `RUN date`.
 
-### 6.2. Build lần 1
+### 6.2. Build 1
 
 ```bash
 docker context show
@@ -282,58 +282,58 @@ docker build --progress=plain -t cache-trace-lab:local .
 docker run --rm cache-trace-lab:local
 ```
 
-Kết quả minh họa (thời gian thực tế khác):
+Illustrative output (actual timestamp will differ):
 
 ```text
 source=version=one
 built_at=2026-11-30T10:00:00Z
 ```
 
-Không dùng chính chuỗi thời gian minh họa để làm tiêu chí; lưu giá trị `built_at` của lần build vào ghi chú của bạn.
+Do not treat the sample timestamp string as a literal pass criterion; save your own build's `built_at` value in your notes.
 
-### 6.3. Đổi source, build lần 2
+### 6.3. Edit Source, Build 2
 
-Thay `message.txt` thành:
+Change `message.txt` to:
 
 ```text
 version=two
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 docker build --progress=plain -t cache-trace-lab:local .
 docker run --rm cache-trace-lab:local
 ```
 
-Kỳ vọng:
+Expected:
 
-- `source=version=two`: source mới đã được đưa vào image.
-- `built_at` có thể **giống lần 1**: `RUN date` cache hit, không chạy lại.
-- Build log cho thấy `COPY message.txt` được đánh giá với nội dung mới, còn `RUN date` có thể là `CACHED`.
+- `source=version=two`: the new source entered the image.
+- `built_at` may **match Build 1**: `RUN date` hit cache and did not re-run.
+- Build logs show `COPY message.txt` evaluated with new content while `RUN date` shows `CACHED`.
 
-Đây không phải lỗi `COPY`. Đó là sự khác nhau giữa **một input được theo dõi** và **giá trị động do `RUN` tạo ra**.
+This is not a `COPY` bug. It is the difference between a **tracked input** and a **dynamic value produced inside `RUN`**.
 
-### 6.4. Dùng no-cache để kiểm tra giả thuyết, không dùng làm mặc định
+### 6.4. Use `--no-cache` to Test a Hypothesis, Not as Default Policy
 
-Sau khi đợi đủ để đồng hồ UTC khác giây:
+After waiting a second so the UTC clock advances:
 
 ```bash
 docker build --no-cache --progress=plain -t cache-trace-lab:local .
 docker run --rm cache-trace-lab:local
 ```
 
-Kỳ vọng `built_at` có giá trị mới vì `RUN date` đã được chạy lại. Đây là **phép thử xác minh nguồn cũ nằm ở cache của build instruction**. `--no-cache` không tự đảm bảo base image mới nhất, không xóa mọi cache mount và không cập nhật running containers nếu bạn chỉ chạy build.
+Expect `built_at` to update because `RUN date` re-executed. This is a **verification test confirming the stale value came from build-instruction cache**. `--no-cache` does not guarantee the newest base image, does not clear every cache mount, and does not update running containers by itself.
 
-**Trong hệ thống thật:** Nếu thời điểm build cần dùng để truy vết, nên đưa version/build metadata theo pipeline có provenance rõ ràng thay vì làm `RUN date` không quyết định; đừng bật no-cache cho mọi lần build chỉ để thấy timestamp đổi.
+**In real systems:** If build timestamps are needed for traceability, pass version/build metadata from a pipeline with clear provenance instead of non-deterministic `RUN date`; never enable `--no-cache` on every build just to see timestamps update.
 
-## 7. Bài lab B: image mới có rồi nhưng Compose container vẫn là bản cũ
+## 7. Lab B: New Image Exists Yet the Compose Container Still Shows the Old Build
 
-**Mục tiêu:** Chứng minh “Dockerfile build cache” và “vòng đời Compose container” là **hai lớp khác nhau**. Một lệnh `docker compose restart` không tạo image mới; `docker compose up` không mặc định build mọi thay đổi source.
+**Objective:** Prove that "Dockerfile build cache" and "Compose container lifecycle" are **two separate layers**. `docker compose restart` does not build a new image; `docker compose up` does not automatically rebuild every source edit by default.
 
-### 7.1. Tạo compose.yaml
+### 7.1. Create `compose.yaml`
 
-Dùng thư mục có `Dockerfile` và `message.txt` của mục 6. Tạo `compose.yaml`:
+Reuse the directory containing `Dockerfile` and `message.txt` from Section 6. Create `compose.yaml`:
 
 ```yaml
 services:
@@ -344,17 +344,17 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Vì `command` override `CMD` của image, service `reader` chạy lâu để chúng ta dùng `docker compose exec` đọc file. Không dùng published ports, bind mounts hay named volumes để giảm những nguyên nhân phụ gây nhiễu.
+Because `command` overrides the image `CMD`, `reader` stays running long enough for us to read files via `docker compose exec`. No published ports, bind mounts, or named volumes are used, avoiding confounding factors.
 
-### 7.2. Khởi tạo project và ghi nhận image ID
+### 7.2. Initialize Project and Record Image ID
 
-Nếu bạn đã làm mục 6 và `message.txt` hiện là `version=two`, trước hết:
+Assuming you completed Section 6 and `message.txt` is currently `version=two`, first run:
 
 ```bash
 docker compose -p cache-trace-lab config
 docker compose -p cache-trace-lab ps -a
 
-# Chỉ tiếp tục nếu project này chưa thuộc người khác.
+# Proceed only if this project does not belong to someone else.
 docker compose -p cache-trace-lab up -d --build reader
 docker compose -p cache-trace-lab exec -T reader cat /app/message.txt
 
@@ -362,31 +362,31 @@ CID_BEFORE="$(docker compose -p cache-trace-lab ps -q reader)"
 docker inspect --format '{{.Image}}' "$CID_BEFORE"
 ```
 
-Kỳ vọng file trong container trả `version=two`. Lưu container ID và image ID để đối chiếu.
+Expect the file inside the container to return `version=two`. Save both container ID and image ID for comparison.
 
-### 7.3. Đổi file nhưng không build
+### 7.3. Edit File Without Building
 
-Đổi `message.txt` thành:
+Update `message.txt` to:
 
 ```text
 version=three
 ```
 
-Sau đó:
+Then run:
 
 ```bash
-# Chỉ restart container cũ, không build image mới.
+# Restarts only the existing container; does not build a new image.
 docker compose -p cache-trace-lab restart reader
 docker compose -p cache-trace-lab exec -T reader cat /app/message.txt
 
-# up không có --build không có nghĩa tự build lại mọi sửa đổi source.
+# up without --build does not automatically rebuild source edits.
 docker compose -p cache-trace-lab up -d reader
 docker compose -p cache-trace-lab exec -T reader cat /app/message.txt
 ```
 
-Kỳ vọng vẫn thấy `version=two` nếu không có tác động ngoài dự kiến. **Không phải BuildKit vừa chọn cache sai**: trong bước này Compose chưa được yêu cầu build lại source.
+Expect it to still return `version=two`. **BuildKit did not pick a stale cache**: Compose was never instructed to rebuild from source in this step.
 
-### 7.4. Build đúng service và áp dụng image mới
+### 7.4. Build the Target Service and Apply the New Image
 
 ```bash
 docker compose -p cache-trace-lab build reader
@@ -397,36 +397,36 @@ CID_AFTER="$(docker compose -p cache-trace-lab ps -q reader)"
 docker inspect --format '{{.Image}}' "$CID_AFTER"
 ```
 
-Kỳ vọng `version=three`, container mới dùng image đã build lại. Compose thông thường phát hiện image ID/config thay đổi và recreate service container khi chạy `up`.
+Expect `version=three` and a recreated container referencing the newly built image ID. Compose detects that the image ID/config changed and recreates the service container during `up`.
 
-Nếu cần kiểm tra riêng trường hợp container không được recreate vì không có thay đổi image/config, có `--force-recreate`, nhưng **đừng dùng nó để che lỗi source không vào build context**. `--force-recreate` cũng không tự làm build lại image.
+If you specifically need to recreate when neither image nor config changed, `--force-recreate` exists, yet **never use it to mask a failure of sources to enter the build context**. `--force-recreate` does not rebuild images either.
 
-### 7.5. Dọn bài lab đúng phạm vi
+### 7.5. Scoped Lab Cleanup
 
 ```bash
 docker compose -p cache-trace-lab down
 
-# Chỉ khi image đúng là image của lab và không còn container dùng:
+# Only if this exact image belongs to your lab and no container uses it:
 docker image rm cache-trace-lab:local
 ```
 
-Không chạy `down -v` (lab không cần volumes), `docker system prune` hoặc `docker builder prune`. Thư mục source lab nằm trên host có thể giữ lại để ôn tập. Nếu tên project/image đã tồn tại trước khi bạn làm lab, **không xóa tài nguyên của người khác**.
+Do not run `down -v` (this lab uses no volumes), `docker system prune`, or `docker builder prune`. The lab source folder on the host can remain for review. If the project/image name already existed prior to your lab, **do not delete someone else's resources**.
 
-## 8. Compose Watch, bind mounts và "sửa code nhưng vẫn thấy cũ"
+## 8. Compose Watch, Bind Mounts, and "I Edited Code Yet Still See Old Behavior"
 
-Với workflow phát triển, nhiều nhóm dùng một trong ba cơ chế:
+In dev workflows, teams commonly use one of these patterns:
 
-| Cơ chế | Khi sửa source trên host | Khi nào process nhận code mới? |
+| Mechanism | When host source changes | When does the running process get new code? |
 | --- | --- | --- |
-| `build: .` + `docker compose up --build` | Build image mới nếu input đổi theo Dockerfile/cache | Khi container được recreate từ image mới |
-| Bind mount `./src:/app/src` | File trên host xuất hiện trực tiếp ở mount trong container | Khi runtime có cơ chế hot reload, hoặc app được restart/recompile |
-| Compose Watch `action: sync` | Đồng bộ file phù hợp watch rules vào container | Khi app có hot reload hoặc file được đọc lại |
-| Compose Watch `action: rebuild` | Build image và thay container khi file theo dõi thay đổi | Khi service mới sẵn sàng theo lifecycle |
-| Compose Watch `action: sync+restart` | Đồng bộ file rồi restart container | Khi process mới đọc lại cấu hình/source đã sync |
+| `build: .` + `docker compose up --build` | Builds new image if inputs change per Dockerfile/cache | When container is recreated from the new image |
+| Bind mount `./src:/app/src` | Host file appears immediately inside container mount | When runtime hot-reloads, or app restarts/recompiles |
+| Compose Watch `action: sync` | Syncs matching files into container | When app hot-reloads or re-reads files |
+| Compose Watch `action: rebuild` | Rebuilds image and replaces container on watched edits | When new service starts per lifecycle |
+| Compose Watch `action: sync+restart` | Syncs files then restarts container | When restarted process reads synced config/source |
 
-**Bind mount không tự biên dịch Java JAR, TypeScript hoặc Go binary.** Nếu app chạy `/app/app.jar` nhưng bạn chỉ mount source `/workspace/src`, source đổi trên host có thể không ảnh hưởng bytecode đang chạy.
+**Bind mounts do not automatically recompile a Java JAR, TypeScript bundle, or Go binary.** If the app executes `/app/app.jar` while you only bind-mount `/workspace/src`, host edits do not update running bytecode.
 
-### 8.1. Mount có thể che đúng file đã build vào image
+### 8.1. A Mount Can Mask Files Built into the Image
 
 ```yaml
 services:
@@ -436,9 +436,9 @@ services:
       - ./web:/app
 ```
 
-Nếu Dockerfile đã `COPY` mã nguồn và compiled assets vào `/app`, nhưng Compose **bind mount `./web` lên đúng `/app`**, nội dung image ở đường dẫn đó bị **che** bởi dữ liệu host. Build image mới thành công **không bảo đảm** file bạn nhìn thấy trong container là file mới từ image. Volume không rỗng cũng có thể che file tương tự. Docker Docs xác nhận mount lên thư mục đã có nội dung che dữ liệu sẵn trong image cho đến khi mount được bỏ/recreate thích hợp.
+If the Dockerfile ran `COPY` to place source/compiled assets into `/app`, yet Compose **bind-mounts `./web` over `/app`**, the image's contents at that path are **obscured** by the host directory. Successfully building a new image **does not ensure** files seen inside the container come from the new image. Non-empty named volumes can obscure image paths similarly. Docker Docs notes that mounting over a non-empty destination hides existing image data until the mount is removed or handled cleanly.
 
-Để phân biệt, đọc-only:
+To verify read-only:
 
 ```bash
 CID="$(docker compose -p PROJECT ps -q web)"
@@ -447,15 +447,15 @@ docker inspect --format 'image_id={{.Image}}' "$CID"
 docker compose -p PROJECT exec -T web sh -c 'ls -la /app'
 ```
 
-Lệnh `sh` chỉ chạy được nếu image có shell. Với distroless image, dùng `docker inspect`, debug tooling được phép hoặc app endpoint; không chỉnh production image chỉ để có shell.
+`sh` requires a shell inside the image. For distroless images, rely on `docker inspect`, approved debug tooling, or app version endpoints—never alter production images just to add a shell.
 
-### 8.2. Watch không theo dõi mọi tệp
+### 8.2. Watch Does Not Track Every File
 
-Compose Watch yêu cầu `develop.watch` và hành vi `sync`, `rebuild`, `sync+restart` cụ thể. Nó xét `.dockerignore`, các đường ignore của watch rules và đường dẫn project. Nhiều trường hợp thay đổi không nhận vì `path`/ignore sai hoặc service chỉ có `image:` mà không `build:`.
+Compose Watch relies on `develop.watch` and explicit `sync`, `rebuild`, or `sync+restart` actions. It respects `.dockerignore`, watch ignore rules, and project paths. Missed updates often trace back to wrong `path`/ignore patterns or a service defining `image:` without `build:`.
 
-Đừng kỳ vọng `docker compose up -d` có nghĩa tính năng Watch đã được bật. Dùng `docker compose up --watch` hoặc `docker compose watch` theo workflow. Trên nền tảng không hỗ trợ, kiểm tra phiên bản Compose.
+Do not assume `docker compose up -d` enables Watch. Run `docker compose up --watch` or `docker compose watch` per workflow, and check Compose version support on your platform.
 
-## 9. Base image, tags và chuyện rebuild vẫn mang môi trường cũ
+## 9. Base Images, Tags, and Rebuilds Still Carrying Old Environments
 
 ```dockerfile
 FROM eclipse-temurin:21-jre-jammy
@@ -463,23 +463,23 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Tag `21-jre-jammy` có thể thay đổi theo thời gian khi nhà phát hành cập nhật JRE và OS. Nếu build không làm mới base image theo chính sách, kết quả có thể vẫn dựa trên base đã cache.
+The tag `21-jre-jammy` can move over time as maintainers update JRE and OS packages. If a build does not refresh the base image per policy, outputs may continue using a cached base layer.
 
-| Mục tiêu | Lựa chọn | Ghi chú |
+| Goal | Option | Notes |
 | --- | --- | --- |
-| Rebuild steps bằng inputs hiện tại | `docker build --no-cache` | Không đồng nghĩa luôn pull base mới |
-| Thử lấy base mới khi tag có thể đổi | `docker build --pull` | Không đảm bảo tự update dependencies khác trong image |
-| Vừa kiểm chứng cache vừa cập nhật base theo policy | `docker build --pull --no-cache` | Có thể chậm và thay đổi nhiều dependency; không dùng cho mọi build |
-| Dùng base image cố định, có kiểm soát | `FROM repo@sha256:...` | Giúp tái lập nhưng phải có quy trình cập nhật digest |
-| Xác định image được chạy | `docker inspect --format '{{.Image}}' CID` | Không suy chỉ từ tag ở Compose/YAML |
+| Rebuild steps using current local inputs | `docker build --no-cache` | Does not guarantee pulling a newer base |
+| Fetch fresher base when tag may have moved | `docker build --pull` | Does not guarantee updating other unpinned dependencies |
+| Both bypass cache and refresh base per policy | `docker build --pull --no-cache` | Slow and can shift many versions; not for every build |
+| Pin a fixed, controlled base image | `FROM repo@sha256:...` | Aids reproducibility; requires planned digest bumps |
+| Verify which image runs | `docker inspect --format '{{.Image}}' CID` | Never infer solely from Compose/YAML tags |
 
-Tương tự, `docker compose pull` tải image từ registry; nó không tự build source trong `build.context`. Với service dùng image prebuilt, cần chính sách `pull_policy`/`--pull` phù hợp và kiểm tra digest. Với service `build:`, muốn tạo artifact mới từ source thì dùng `docker compose build` hoặc `up --build` đúng dự án.
+Similarly, `docker compose pull` downloads registry images; it does not build local sources in `build.context`. For prebuilt `image:` services, manage `pull_policy`/`--pull` and check digests. For `build:` services, run `docker compose build` or `up --build` on the target project.
 
-**Đừng dùng `--pull` và `--no-cache` như thuốc chữa mọi lỗi production**. Chúng có thể làm image khác với bản đã được kiểm thử, thay đổi package versions và kéo dài thời gian khôi phục. Quy trình phát hành nên gắn image digest với commit/build provenance và chạy deployment có thể rollback.
+**Never treat `--pull` and `--no-cache` as a cure-all for production errors.** They can produce an image that diverges from tested builds, change package versions unexpectedly, and slow recovery. Release pipelines should tie image digests to commit/build provenance and allow clean rollbacks.
 
-## 10. Multi-stage build và mục tiêu output sai
+## 10. Multi-Stage Builds and Targeting the Wrong Output
 
-Trong multi-stage Dockerfile:
+In a multi-stage Dockerfile:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -493,9 +493,9 @@ COPY --from=build /work/compiled.txt /app/result.txt
 CMD ["cat", "/app/result.txt"]
 ```
 
-Có thể build nhầm `--target build` và chỉ chạy/test builder stage thay vì runtime stage. Một `COPY --from=build` sai path hoặc copy artifact cũ không được build lại cũng làm image cuối thiếu code mong muốn.
+You might accidentally build with `--target build` and test only the builder stage instead of the runtime stage. A wrong `COPY --from=build` path or copying a stale un-rebuilt artifact also leaves the final image missing intended code.
 
-Chẩn đoán:
+Diagnose:
 
 ```bash
 docker buildx ls
@@ -504,68 +504,68 @@ docker image inspect stage-lab:local --format '{{.Id}}'
 docker run --rm stage-lab:local
 ```
 
-Đoạn lệnh này là **ví dụ cú pháp**, chỉ chạy nếu bạn đã tạo file `src.txt` phù hợp trong **thư mục lab riêng**. `--load` giúp image có mặt ở Docker Engine local khi selected builder không tự load. Nếu build đa nền tảng, việc dùng `--load` có giới hạn phụ thuộc image store/backend; cần kiểm tra chiến lược `--push` và platform tương ứng.
+This snippet is **illustrative syntax**; run it only if you created a matching `src.txt` in a **dedicated lab folder**. `--load` brings the built image into the local Docker Engine when the selected builder does not load automatically. On multi-platform builds, `--load` has backend/image-store limitations; check `--push` and platform strategy accordingly.
 
-Khi thấy “thay đổi không có”, xác minh **target cuối, artifact path, builder/output driver và platform** trước khi xóa cache. BuildKit có thể cache đúng một stage nhưng bạn đang kiểm tra một image khác.
+When "changes are missing," verify the **final target, artifact path, builder/output driver, and platform** before wiping cache. BuildKit may have cached or built a stage properly while you are inspecting the wrong image.
 
-## 11. Quy trình điều tra theo bằng chứng, từ ít tác động đến nhiều tác động
+## 11. Evidence-Driven Investigation Workflow, Least-to-Most Impact
 
-Một lần chẩn đoán tốt cần **giữ lại bằng chứng ban đầu**. Nếu vừa gặp sự cố đã xóa tất cả images, containers và build cache, bạn có thể không còn biết vì sao phiên bản cũ xuất hiện, đồng thời làm mất dữ liệu hoặc phá rollback.
+Good diagnostics **preserve initial evidence**. If you wipe all images, containers, and build caches as soon as an error occurs, you lose the ability to see why old code ran while risking data loss or breaking rollback.
 
-### 11.1. Bước 0 — Đóng băng giả thuyết và xác định đích
+### 11.1. Step 0 — Freeze Hypotheses and Identify the Target
 
-Ghi rõ:
+Document clearly:
 
-- URL/port/service nào cho kết quả cũ? Truy vấn từ host hay bên trong Docker network?
-- Nội dung mong muốn thuộc **source revision/commit** nào, và kết quả quan sát được là gì?
-- Lần thay đổi gần nhất chạm **source**, **Dockerfile**, **Compose configuration**, **base image**, **secret**, hay **dữ liệu ở volume**?
-- Có nhiều builders/contexts, nhiều Compose projects, nhiều replicas hay reverse proxy không?
-- Môi trường này có dữ liệu cần bảo vệ, release rollback hoặc workload CI đang chạy không?
+- Which URL/port/service returns stale data? Queried from host or inside the Docker network?
+- Which **source revision/commit** has the expected content, and what is actually observed?
+- Did the last edit touch **source**, **Dockerfile**, **Compose config**, **base image**, **secrets**, or **volume data**?
+- Are multiple builders/contexts, Compose projects, replicas, or reverse proxies involved?
+- Does this environment hold critical data, rollback releases, or active CI workloads?
 
-Không làm giả định “file được lưu ở IDE” đồng nghĩa “builder đã đọc đúng file”. Kiểm tra cả **đường dẫn trên host, commit ở CI và model Compose đã resolve**.
+Never assume "saved in IDE" equals "read by builder." Check **host paths, CI commits, and resolved Compose models**.
 
-### 11.2. Bước 1 — Kiểm tra Docker context và Compose model
+### 11.2. Step 1 — Inspect Docker Context and Compose Model
 
 ```bash
-# Không thay đổi container, image hay cache.
+# Does not alter containers, images, or cache.
 docker context show
 docker version
 docker buildx ls
 
-# Nếu dùng Compose, chạy trong đúng thư mục/bộ -f của project.
+# If using Compose, run in the project's exact directory and -f set.
 docker compose -p PROJECT config
 docker compose -p PROJECT config --services
 docker compose -p PROJECT ps -a
 ```
 
-Trong output `docker compose config`, quan sát `name`, `build.context`, `build.dockerfile`, `build.target`, `image`, `volumes`, `develop.watch`, `profiles`, `platform` và các biến môi trường đã được resolve. **Không chia sẻ toàn bộ output nếu có secrets, địa chỉ nội bộ hoặc tên tài nguyên nhạy cảm.**
+In `docker compose config`, examine `name`, `build.context`, `build.dockerfile`, `build.target`, `image`, `volumes`, `develop.watch`, `profiles`, `platform`, and resolved environment variables. **Never share full output if it contains secrets, internal addresses, or sensitive resource names.**
 
-Nếu `PROJECT` khác project dùng khi deploy, một lệnh `up` hoàn toàn có thể tác động **một nhóm container khác**. Fix project/context trước, không cần đụng BuildKit cache.
+If `PROJECT` differs from the deployment project name, running `up` targets **a completely different group of containers**. Fix project/context first—no need to touch BuildKit cache.
 
-### 11.3. Bước 2 — Xem build steps và image output
+### 11.3. Step 2 — Inspect Build Steps and Image Output
 
 ```bash
-# Chỉ build trong môi trường được phép và đúng source context.
+# Build only in an authorized environment with the right source context.
 docker build --progress=plain -t diagnostic-image:local .
 
-# Metadata image local sau build.
+# Local image metadata after build.
 docker image inspect diagnostic-image:local --format '{{.Id}}'
 docker history --no-trunc diagnostic-image:local
 ```
 
-Tìm step đầu tiên bất thường:
+Find the first anomalous step:
 
-- Nếu `COPY` đáng lẽ nhận file mới nhưng lại `CACHED`, kiểm tra context, ignore rules, source path, metadata và việc file có thực sự đổi nội dung không.
-- Nếu `RUN` tải dữ liệu bên ngoài bị `CACHED`, cache key không có dependency động phù hợp; cân nhắc version input hoặc invalidate **stage đó**.
-- Nếu build log thể hiện image mới nhưng runtime chưa đổi, chuyển sang **container image ID** thay vì tiếp tục tắt cache.
-- Nếu build dùng remote Buildx nhưng local image ID không đổi, kiểm tra `--load`/`--push` và selected builder.
+- If a `COPY` that should reflect a new file shows `CACHED`, inspect context, ignore rules, source path, metadata, and whether file contents truly changed.
+- If a `RUN` fetching external data shows `CACHED`, its cache key lacked the dynamic dependency; consider pinning a version input or invalidating **only that stage**.
+- If build logs show a new image yet runtime stays unchanged, inspect the **container image ID** instead of disabling build cache further.
+- If using a remote Buildx builder and local image ID stayed unchanged, check `--load`/`--push` and the selected builder.
 
-**`docker history` là công cụ xem instruction/history**, không phải cách kiểm định hoàn chỉnh mọi file/layer/cache. Nó có thể lộ metadata, build arguments hoặc câu lệnh nhạy cảm; chỉ xuất output đã được phân quyền.
+**`docker history` inspects instructions/history**, not a full audit of every file/layer/cache. It can expose metadata, build args, or sensitive commands; share output only with authorized reviewers.
 
-### 11.4. Bước 3 — Đối chiếu image đang chạy và mounts
+### 11.4. Step 3 — Compare Running Image ID and Mounts
 
 ```bash
-# PROJECT và SERVICE là ví dụ ký hiệu, không chạy nguyên mẫu.
+# PROJECT and SERVICE are symbolic placeholders; do not run verbatim.
 CID="$(docker compose -p PROJECT ps -q SERVICE)"
 
 docker inspect --format \
@@ -573,62 +573,62 @@ docker inspect --format \
   "$CID"
 docker inspect --format '{{json .Mounts}}' "$CID"
 
-# Đối chiếu với image tag mà Compose config đã chỉ ra.
+# Compare against the image tag referenced in Compose config.
 docker image inspect IMAGE_TAG --format '{{.Id}}'
 ```
 
-Nếu image ID của container khác image ID của tag hiện tại, container có thể chưa recreate. Nếu chúng khớp mà file trong container vẫn cũ, xem mount và app behavior. **Không vội `down -v`**: xóa volume không phải cách hợp lệ để xử lý một cache build chưa được chẩn đoán.
+If the container's image ID differs from the tag's current image ID, the container has not been recreated. If they match yet files inside the container are old, check mounts and application behavior. **Never run `down -v` hastily**: deleting volumes is never a valid fix for an undiagnosed build cache issue.
 
-### 11.5. Bước 4 — Đối chiếu filesystem với kết quả ứng dụng
+### 11.5. Step 4 — Compare Container Filesystem Against App Response
 
-Trên container lab hoặc service bạn được phép kiểm tra:
+On a lab container or authorized service:
 
 ```bash
 docker compose -p PROJECT logs --tail=100 SERVICE
 docker compose -p PROJECT exec -T SERVICE sh -c 'pwd; ls -la /app'
 ```
 
-Nếu file thật đã là phiên bản mới nhưng HTTP response vẫn cũ, chuyển sang cache/reload của application server hoặc lớp client/proxy. Nếu image distroless không có shell, dùng app version endpoint, logs và công cụ debug chuyên trách được phê duyệt; không thay đổi production filesystem để “chứng minh” build cache.
+If the actual files are updated yet HTTP responses remain stale, move to application server caching/reloading or client/proxy layers. For distroless images without a shell, use app version endpoints, logs, and approved debug tools; never mutate a production filesystem just to "prove" build cache behavior.
 
-### 11.6. Cây quyết định nhanh
+### 11.6. Quick Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Vẫn thấy kết quả cũ"] --> B{"File mới có nằm<br/>trong build context?"}
-    B -->|"Không"| C["Sửa context/.dockerignore/<br/>COPY và source revision"]
-    B -->|"Có"| D{"Build log có step<br/>CACHED ngoài mong muốn?"}
-    D -->|"Có"| E["Xác định input thiếu:<br/>RUN remote/secret/cache mount"]
-    D -->|"Không"| F{"Image mới có được<br/>load/push đúng đích?"}
-    E --> G["Pin revision hoặc invalidate<br/>stage cần thiết"]
+    A["Still seeing old output"] --> B{"Is new file in<br/>the build context?"}
+    B -->|"No"| C["Fix context/.dockerignore/<br/>COPY and source revision"]
+    B -->|"Yes"| D{"Build log shows unexpected<br/>CACHED step?"}
+    D -->|"Yes"| E["Identify missing input:<br/>remote RUN/secret/cache mount"]
+    D -->|"No"| F{"Was new image loaded/<br/>pushed to right target?"}
+    E --> G["Pin revision or invalidate<br/>only needed stage"]
     G --> F
-    F -->|"Không"| H["Sửa selected builder,<br/>--load/--push/tag/digest"]
-    F -->|"Có"| I{"Container image ID<br/>đã khớp image mới?"}
-    I -->|"Không"| J["Compose up -d đúng project<br/>để recreate khi cần"]
-    I -->|"Có"| K{"Mount che /app hoặc<br/>artifact cần đọc?"}
-    K -->|"Có"| L["Sửa bind/volume/paths,<br/>không xóa dữ liệu vội"]
-    K -->|"Không"| M["Chẩn đoán app/runtime cache,<br/>proxy, CDN/browser"]
+    F -->|"No"| H["Fix selected builder,<br/>--load/--push/tag/digest"]
+    F -->|"Yes"| I{"Does container image ID<br/>match new image?"}
+    I -->|"No"| J["Run Compose up -d on right project<br/>to recreate when needed"]
+    I -->|"Yes"| K{"Does a mount mask /app or<br/>target artifact?"}
+    K -->|"Yes"| L["Fix bind/volume/paths;<br/>do not delete data hastily"]
+    K -->|"No"| M["Diagnose app/runtime cache,<br/>proxy, CDN/browser"]
 ```
 
-## 12. Các cách vô hiệu cache: chọn công cụ nhỏ nhất
+## 12. Cache Invalidation Tools: Pick the Smallest Tool
 
-| Công cụ | Nó thực sự làm gì? | Khi nên dùng | Điều **không** được nó bảo đảm |
+| Tool | What does it actually do? | When to use | What it does **NOT** guarantee |
 | --- | --- | --- | --- |
-| Sửa `COPY` path/context đúng | Đưa source mới vào đúng build graph | File bị thiếu/sai thư mục | Không tự recreate container |
-| Thay lockfile/revision pin hợp lệ | Thay build input có ý nghĩa | Dependency/source thay đổi thật | Không cập nhật runtime nếu không deploy |
-| `docker build --no-cache` | Bỏ reuse cache của Dockerfile build steps trong lần build | Chứng minh RUN cache là nguyên nhân | Không tự pull base mới, xóa cache mounts hay thay running container |
-| `docker buildx build --no-cache-filter STAGE` | Bỏ cache **một hoặc nhiều named stages** | Nguồn động chỉ ở một stage | Không bảo đảm mọi tool cache bên trong stage sạch |
-| `docker build --pull` | Thử lấy base image mới cho tag mutable | Cập nhật base theo release policy | Không làm mọi `RUN` chạy lại |
-| `docker compose build --no-cache SERVICE` | Rebuild image của service không reuse layer cache | Cần chẩn đoán build của một service | Không tự recreate running container khi chỉ build |
-| `docker compose up -d --build SERVICE` | Build image trước rồi reconcile container | Source đổi và cần triển khai bản mới | Không tự sửa nguồn file sai/volume che image |
-| `docker compose up -d --force-recreate SERVICE` | Tạo container mới ngay cả khi config/image chưa đổi | Container stale state hoặc cần test lifecycle | **Không tự rebuild**; writable layer container cũ bị mất |
-| `docker compose pull SERVICE` | Pull image của service từ registry | Dùng image prebuilt/tag từ registry | Không build local source |
-| `docker builder prune` / `buildx prune` | **Xóa build cache của builder** theo scope | Cleanup/incident được phê duyệt | Không sửa context/container/app cache; ảnh hưởng build khác |
+| Fix `COPY` path/context | Feeds new sources into build graph | Missing file / wrong folder | Does not recreate container |
+| Update valid lockfile/revision pin | Changes a meaningful build input | Dependency/source truly changed | Does not update runtime until deployed |
+| `docker build --no-cache` | Skips Dockerfile layer cache reuse for this build | Proving `RUN` cache is the cause | Does not pull newer base, wipe cache mounts, or update running containers |
+| `docker buildx build --no-cache-filter STAGE` | Skips cache for **one or more named stages** | Dynamic input isolated to one stage | Does not guarantee tool caches inside stage are clean |
+| `docker build --pull` | Attempts to pull newer base image for mutable tag | Updating base per release policy | Does not force every `RUN` to re-run |
+| `docker compose build --no-cache SERVICE` | Rebuilds one service image without layer cache | Diagnosing a single service's build | Does not recreate running container on build alone |
+| `docker compose up -d --build SERVICE` | Builds image then reconciles container | Source changed and needs deployment | Does not fix wrong source files or masking volumes |
+| `docker compose up -d --force-recreate SERVICE` | Recreates container even if config/image unchanged | Stale container state or lifecycle test | **Does not rebuild**; old writable layer is discarded |
+| `docker compose pull SERVICE` | Pulls service image from registry | Using prebuilt/tagged registry image | Does not build local sources |
+| `docker builder prune` / `buildx prune` | **Deletes builder cache records** in scope | Approved cleanup/incident remediation | Does not fix context/container/app cache; impacts other builds |
 
-**Phân biệt `--no-cache` và `prune`:** `--no-cache` *bỏ dùng* cache khi build hiện tại; `prune` *xóa* cache records, có thể ảnh hưởng các project/jobs khác trên builder. Không dùng phép xóa toàn cục khi chỉ cần xác nhận một step có đang bị cache.
+**Distinguish `--no-cache` from `prune`:** `--no-cache` *bypasses* cache for the current build; `prune` *deletes* cache records, impacting other projects/jobs on the builder. Never issue global deletions just to verify whether one step is cached.
 
-### 12.1. No-cache-filter theo stage thay vì buộc build lại mọi thứ
+### 12.1. Stage-Scoped `--no-cache-filter` Instead of Rebuilding Everything
 
-Giả sử Dockerfile có:
+Suppose a Dockerfile defines:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -641,7 +641,7 @@ COPY --from=fetch /tmp/revision.txt /app/revision.txt
 CMD ["cat", "/app/revision.txt"]
 ```
 
-Cú pháp chọn lọc:
+Targeted syntax:
 
 ```bash
 docker buildx build \
@@ -649,67 +649,67 @@ docker buildx build \
   --load -t stage-cache-lab:local .
 ```
 
-`fetch` phải là **tên stage thật** trong Dockerfile. Flag này yêu cầu bỏ cache của stage chỉ định, còn những stage khác có thể vẫn reuse kết quả khi hợp lệ. Với một fetch thực tế, nên pin **revision/checksum** để biết artifact nào được sử dụng; chỉ invalidate mà không kiểm soát đầu vào vẫn có thể cho kết quả thay đổi khó tái lập.
+`fetch` must be an **actual stage name** in the Dockerfile. This flag skips cache only for the specified stage while allowing valid reuse on other stages. For real fetches, pin **revisions/checksums** so you know which artifact was used; invalidating without controlling inputs can still yield non-reproducible results.
 
-### 12.2. Không xóa volume hoặc container trên production để chữa build cache
+### 12.2. Never Delete Production Volumes or Containers to Fix Build Cache
 
-Một lệnh như `docker compose down -v` sẽ dỡ containers và có thể **xóa named/anonymous volumes được Compose quản lý**, gây mất database/uploads. `docker system prune -a --volumes` dọn nhiều nhóm tài nguyên trên **toàn daemon**; nó không biết bạn đang chẩn đoán một service cụ thể.
+`docker compose down -v` tears down containers and can **delete Compose-managed named/anonymous volumes**, destroying databases or uploads. `docker system prune -a --volumes` sweeps across **the entire daemon**, unaware that you are debugging one specific service.
 
-Nếu container cần recreate, kiểm kê writable layer/logs/volumes trước. Khi image đúng nhưng volume che file, **sửa mount destination/thiết kế lưu trữ**, không coi volume chứa dữ liệu là “cache cần xóa”.
+If containers must be recreated, inventory writable layers/logs/volumes first. When the image is correct yet a volume masks files, **fix the mount destination/storage layout**—never treat data-bearing volumes as "cache to wipe."
 
-## 13. Cache không phải nguyên nhân duy nhất: bảng tình huống xử lý sự cố
+## 13. Cache Is Not Always the Cause: Troubleshooting Scenarios Table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng cần lấy | Cách khắc phục |
+| Symptom | Possible cause | Evidence to gather | Fix |
 | --- | --- | --- | --- |
-| `RUN date` vẫn ghi ngày hôm qua | Step `RUN` được cache hợp lệ | `--progress=plain` cho `CACHED` | Dùng metadata build được pin, hoặc invalidate stage nếu cần |
-| Source file sửa nhưng `COPY` không đổi | Sai context, `.dockerignore`, file không nằm trong input | `docker compose config`, path của `COPY` | Sửa đường dẫn/ignore và rebuild |
-| Chỉ `touch` rồi build không chạy lại | `mtime` không phải input checksum | File contents giống, COPY cache hit | Thay nội dung đúng hoặc input version thực |
-| `apt-get update` không lấy metadata mới | RUN layer reuse | Build log, image build history | Quản lý update stage/base với `--pull`/invalidation có chủ đích |
-| Đổi secret nhưng không có network request | Nội dung secret không là cache key | Bước fetch báo `CACHED` | Test stage no-cache, cache-bust non-sensitive |
-| `--no-cache` vẫn lấy package cũ | Package manager dùng cache mount, lockfile pin version, mirror/proxy cache | Cache mount ID, lockfile, package registry diagnostics | Điều chỉnh đúng lớp cache/lockfile, không prune bừa |
-| Build đúng nhưng `docker images` vẫn là image cũ | Remote Buildx output chưa `--load` | Builder driver và build output | `--load` hoặc deploy từ registry digest |
-| Image tag đã đổi nhưng app chưa đổi | Container đang chạy từ image ID cũ | So sánh container `.Image` và image inspect | `docker compose up -d` để reconcile/recreate |
-| `docker compose restart` vẫn trả code cũ | Restart không build/recreate | Logs, image ID trước/sau restart | Build + `up` đúng project |
-| `docker compose up` chỉ khởi động service cũ | Không yêu cầu build mới | Build log vắng, compose model | `compose build` rồi `up`, hoặc `up --build` |
-| `up --force-recreate` vẫn trả code cũ | Image vẫn cũ | Image ID trước/sau, build context | Rebuild đúng image trước khi recreate |
-| File image mới nhưng trong container là file cũ | Bind/volume mount che image | `docker inspect .Mounts` | Thiết kế lại mount path, giữ dữ liệu quan trọng |
-| Chỉ một replica trả version cũ | Nhiều replicas/images, proxy routing cũ | Liệt kê container IDs/digests, ingress logs | Rolling deploy đồng nhất, kiểm tra traffic |
-| Dev đổi code nhưng Java server cũ vẫn chạy | Chưa compile JAR, chưa restart Java process | Class/JAR mtime/content, process info | Build JAR đúng, recreate hoặc reload phù hợp |
-| Compose Watch không sync | Wrong watch path, ignore rule, không bật watch | Compose config và watch logs | Sửa `develop.watch`, dùng `up --watch` |
-| Source ở laptop mới nhưng daemon remote cũ | Sai Docker context/bind source host | `docker context show`, mount source | Chọn context đúng, chuyển artifact đúng daemon |
-| Tag registry vẫn có cùng tên nhưng digest khác | Mutable tag, pull policy khác kỳ vọng | `RepoDigests`, registry manifest/digest | Deploy theo digest đã kiểm chứng |
-| Browser vẫn thấy JS/CSS cũ | CDN/browser/proxy cache | Response headers, asset hashes, direct origin | Cache-control/versioned assets/targeted invalidation |
-| Database vẫn có dữ liệu cũ sau image rebuild | Dữ liệu ở named volume/external DB | Mounts, connection strings, DB schema/version | Migration/dataset policy, không xóa volume như cache |
+| `RUN date` still prints yesterday | `RUN` step validly cached | `--progress=plain` shows `CACHED` | Use pinned build metadata or invalidate stage if needed |
+| Edited file yet `COPY` unchanged | Wrong context, `.dockerignore`, file outside inputs | `docker compose config`, `COPY` path | Fix path/ignore and rebuild |
+| `touch` didn't trigger rebuild | `mtime` is excluded from checksum | Same contents, `COPY` cache hit | Change actual content or real version input |
+| `apt-get update` misses new metadata | `RUN` layer reused | Build log, image build history | Manage update stage/base with `--pull`/deliberate invalidation |
+| Rotated secret yet no network request | Secret value not in cache key | Fetch step shows `CACHED` | Test stage no-cache, non-sensitive cache-bust |
+| `--no-cache` still pulls old package | Package manager cache mount, lockfile pin, mirror/proxy cache | Cache mount ID, lockfile, registry diagnostics | Adjust exact cache layer/lockfile; don't prune blindly |
+| Build right yet `docker images` still old | Remote Buildx output not `--load`ed | Builder driver and build output | `--load` or deploy by registry digest |
+| Image tag updated yet app unchanged | Container running from old image ID | Compare container `.Image` vs. image inspect | `docker compose up -d` to reconcile/recreate |
+| `docker compose restart` serves old code | Restart does not build or recreate | Logs, image ID before/after restart | Build + `up` on right project |
+| `docker compose up` starts old service | No build requested | No build log, compose model | `compose build` then `up`, or `up --build` |
+| `up --force-recreate` serves old code | Image itself is still old | Image ID before/after, build context | Rebuild right image before recreating |
+| Image file new yet container shows old | Bind/volume mount masks image | `docker inspect .Mounts` | Redesign mount paths, preserve important data |
+| Only one replica serves old version | Mixed replicas/images, stale proxy routing | List container IDs/digests, ingress logs | Uniform rolling deploy, check traffic |
+| Edited code yet Java server runs old logic | Unrecompiled JAR, un-restarted JVM | Class/JAR mtime/content, process info | Build JAR properly, recreate or reload |
+| Compose Watch does not sync | Wrong watch path, ignore rule, Watch not started | Compose config and Watch logs | Fix `develop.watch`, run `up --watch` |
+| Laptop source new yet remote daemon old | Wrong Docker context / daemon bind source | `docker context show`, mount source | Select right context, ship artifact to right daemon |
+| Registry tag name identical yet digest differs | Mutable tag, unexpected pull policy | `RepoDigests`, registry manifest/digest | Deploy by verified digest |
+| Browser still sees old JS/CSS | CDN/browser/proxy cache | Response headers, asset hashes, direct origin | `Cache-Control`/versioned assets/targeted purge |
+| Database retains old data after rebuild | Data lives in named volume/external DB | Mounts, connection strings, DB schema/version | Migration/dataset policy; never delete volume as cache |
 
-### 13.1. Đọc bảng từ trái sang phải
+### 13.1. Read the Table Left to Right
 
-Chọn **một** hiện tượng thực tế và lấy bằng chứng trước khi thay đổi cấu hình. Nếu container có image ID mới nhưng `Mounts` cho thấy `./web:/app`, điều tra cache BuildKit thêm sẽ không giải thích vì sao runtime đang đọc nội dung host. Ngược lại, nếu image ID không đổi dù đã chạy build, cần trở lại output của builder và kiểm tra context/cache.
+Pick **one** observed symptom and collect evidence before editing configuration. If the container already has the new image ID yet `.Mounts` shows `./web:/app`, investigating BuildKit cache further will never explain why runtime reads host files. Conversely, if the image ID never changed after building, go back to builder output and check context/cache.
 
-## 14. CI/CD: phát hiện build đúng nhưng triển khai sai artifact
+## 14. CI/CD: Detecting When Build Succeeded Yet the Wrong Artifact Deployed
 
-CI thường có nhiều điểm mà người phát triển không nhìn thấy trực tiếp:
+CI introduces indirection developers do not see directly:
 
 ```mermaid
 flowchart LR
-    GIT["Commit đã checkout"] --> CI["CI runner: Dockerfile/context"]
+    GIT["Checked-out commit"] --> CI["CI runner: Dockerfile/context"]
     CI --> BK["Selected Buildx builder"]
     CACHE["Remote cache ref"] --> BK
     BK --> OUT{"Output exporter?"}
-    OUT -->|"--load"| LOCAL["Image trong runner daemon"]
+    OUT -->|"--load"| LOCAL["Image in runner daemon"]
     OUT -->|"--push"| REG["Registry: tag/digest"]
-    OUT -->|"Chỉ lưu cache"| NONE["Chưa có artifact ở đích deploy"]
+    OUT -->|"Cache only"| NONE["No artifact at deploy target"]
     REG --> DEP["Deployment pulls digest"]
-    LOCAL --> TEST["Container CI test"]
+    LOCAL --> TEST["CI container test"]
     DEP --> APP["Production container ID"]
 ```
 
-### 14.1. Ba ID nên gắn trong log phát hành
+### 14.1. Three IDs to Record in Release Logs
 
-1. **Source revision:** commit SHA/immutable source reference đã được build, không phải tên branch mơ hồ.
-2. **Build artifact:** image digest hoặc image ID/platform từ build output. Nếu multi-platform, phân biệt manifest index digest và per-platform image digest.
-3. **Deployment:** image ID/digest của những containers thực sự đang chạy, cùng project/cluster/environment.
+1. **Source revision:** built commit SHA/immutable source ref, not an ambiguous branch name.
+2. **Build artifact:** image digest or image ID/platform from build output. For multi-platform, distinguish the manifest index digest from per-platform image digests.
+3. **Deployment:** image ID/digest of actually running containers, along with project/cluster/environment.
 
-Ví dụ đính revision không nhạy cảm vào image metadata:
+Example attaching non-sensitive revision metadata to an image:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -720,7 +720,7 @@ CMD ["true"]
 ```
 
 ```bash
-# Chỉ chạy trong đúng Git checkout mà CI đã kiểm tra.
+# Run only inside the exact Git checkout verified by CI.
 REV="$(git rev-parse --verify HEAD)"
 docker buildx build \
   --build-arg VCS_REF="$REV" \
@@ -730,104 +730,104 @@ docker image inspect revision-lab:local \
   --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
 
-Label là **metadata do build pipeline khai báo**, không phải bằng chứng mã nguồn đã được Dockerfile `COPY` đúng. Kết hợp với artifact checksum, automated tests, provenance và nguồn được tin cậy để có bằng chứng đầy đủ.
+A label is **pipeline-declared metadata**, not proof that the Dockerfile copied the right source files. Pair it with artifact checksums, automated tests, provenance, and trusted sources for complete evidence.
 
-### 14.2. Coi remote cache là đầu vào của release build
+### 14.2. Treat Remote Cache as an Input to Release Builds
 
-Nếu CI import `--cache-from` từ nơi nhiều người có quyền ghi, kết quả build có thể phụ thuộc vào cache records từ pipeline khác. Không cho nhánh PR chưa tin cậy ghi đè cache ref của release, không truyền production secrets vào Dockerfile/scripts chưa review và cần kiểm soát provenance/checksum của dependencies.
+If CI imports `--cache-from` from a location writable by many contributors, build outputs can depend on cache records from other pipelines. Never let untrusted PR branches overwrite release cache refs, never pass production secrets into unreviewed Dockerfiles/scripts, and enforce dependency provenance/checksum checks.
 
-**Cache hit không đồng nghĩa artifact đã qua test**. Test stage có thể được cache nếu inputs phù hợp; pipeline vẫn phải xác định điều kiện công nhận kết quả và chính sách re-run các bước cần thiết như security scanning hoặc integration tests có external dependencies.
+**A cache hit does not prove the artifact passed tests.** A test stage can be cached if its inputs match; pipelines must define acceptance criteria and re-run policies for checks such as security scans or integration tests with external dependencies.
 
-### 14.3. Reproducibility khác cập nhật liên tục
+### 14.3. Reproducibility vs. Continuous Updates
 
-Hai nhu cầu đôi khi xung đột:
+Two goals often compete:
 
-- **Reproducible build:** Cùng source revision, base digest, dependency lockfile và build inputs → artifact tương đương, không phụ thuộc thời điểm/mirror.
-- **Fresh dependency update:** Chủ động chấp nhận base/package mới theo phiên bản và chạy lại tests để nhận bản vá.
+- **Reproducible builds:** Identical source revision, base digest, dependency lockfile, and build inputs → equivalent artifact independent of time or mirrors.
+- **Fresh dependency updates:** Deliberately adopting newer base/package versions and re-running tests to ship patches.
 
-Không nên lấy `RUN date` hay `curl latest` không pin làm cách “bảo đảm luôn mới”. Tốt hơn là **nâng version có chủ đích, pin nguồn, ghi provenance và cho cache reuse các bước xác định**.
+Never rely on `RUN date` or unpinned `curl latest` to "stay fresh." Instead, **bump versions intentionally, pin sources, record provenance, and let deterministic steps reuse cache**.
 
-BuildKit cũng có tham số `SOURCE_DATE_EPOCH` phục vụ mốc thời gian tái lập; Docker Docs ghi nhận thay đổi tham số này có thể ảnh hưởng cache của `WORKDIR` và bước sau. Nếu pipeline đặt nó bằng timestamp của commit thay đổi liên tục, nhiều cache misses là hành vi dự kiến, không phải hỏng cache.
+BuildKit also supports `SOURCE_DATE_EPOCH` for reproducible timestamps; Docker Docs notes that changing it can affect cache for `WORKDIR` and subsequent steps. If a pipeline sets it to an ever-changing commit timestamp, frequent cache misses are expected behavior—not a broken cache.
 
-## 15. Khi nào lỗi thật nằm ở application/cache bên ngoài Docker?
+## 15. When Is the Real Fault in Application/External Caches Outside Docker?
 
-Đôi khi container image và file trong container đã đúng, nhưng ứng dụng vẫn trả dữ liệu cũ:
+Sometimes the container image and files inside it are completely up to date, yet the app still serves old output:
 
-- **Java/Spring Boot:** Chạy `app.jar` đã compile trước, hoặc classloader/HTTP response cache; việc mount `src` không thay bytecode JVM.
-- **Node/Next/Vite:** Build artifacts `dist/`, `.next/`, hashed assets hoặc browser service worker chưa cập nhật; dev server có cơ chế hot reload riêng.
-- **Python:** Interpreter/process chưa reload module, `__pycache__` hoặc framework worker đang phục vụ code đã import.
-- **Redis/application data cache:** Dữ liệu nằm trong cache server riêng hoặc local memory của process; build image lại không invalidation dữ liệu nghiệp vụ.
-- **CDN/reverse proxy/browser:** Response cache, proxy upstream chọn replica cũ, ETag/Cache-Control hoặc service worker.
-- **Database schema/volume:** Migration chưa chạy hoặc ứng dụng kết nối nhầm DB URL; data volume còn sau container recreate là hành vi đúng.
+- **Java/Spring Boot:** Running a precompiled `app.jar`, or classloader/HTTP response caches; mounting `src` does not replace JVM bytecode.
+- **Node/Next/Vite:** Stale `dist/`, `.next/`, hashed assets, or browser service workers; dev servers use separate hot-reload mechanisms.
+- **Python:** Worker processes haven't reloaded imported modules, stale `__pycache__`, or framework worker caching.
+- **Redis/application data cache:** Data lives in an external cache server or process memory; rebuilding the image does not invalidate business data.
+- **CDN/reverse proxy/browser:** Cached responses, upstream proxy routing to an old replica, `ETag`/`Cache-Control`, or service workers.
+- **Database schema/volume:** Unrun migrations or app pointing to the wrong DB URL; a data volume surviving container recreate is expected behavior.
 
-Phương pháp:
+Approach:
 
-1. Gọi **trực tiếp** app origin/health/version endpoint (đúng quyền và network) và so với request qua proxy/browser.
-2. Đọc file/artifact hoặc version metadata thực tế trong container đang phục vụ.
-3. Đối chiếu container/replica IDs, mounts, startup logs và environment.
-4. Chỉ khi image/container đã được xác minh đúng mới xem xét invalidation cache của app/CDN hoặc restart theo lifecycle phù hợp.
+1. Query the app origin/health/version endpoint **directly** (with proper permissions/network) and compare against proxy/browser results.
+2. Inspect the actual file/artifact or version metadata inside the serving container.
+3. Verify container/replica IDs, mounts, startup logs, and environment.
+4. Only after confirming image/container accuracy should you invalidate app/CDN caches or restart per lifecycle.
 
-**Cảnh báo:** `docker compose down -v` để làm “trống cache” có thể xóa database và uploads. Các cache dữ liệu ứng dụng phải có **chính sách riêng**: TTL, versioned keys, targeted purge, consistency và quyền vận hành rõ ràng.
+**Warning:** `docker compose down -v` to "clear cache" can wipe databases and uploads. Application data caches need **their own policies**: TTLs, versioned keys, targeted purges, consistency rules, and clear operational ownership.
 
-## 16. Bảo mật và vận hành khi điều tra cache
+## 16. Security and Operations When Debugging Cache
 
-Một build stale không chỉ gây lỗi chức năng; nó còn có thể giữ package/base image **chưa được vá**. Nhưng ép no-cache trên một pipeline chưa pin dependencies cũng có thể đột ngột lấy về bản mới không được kiểm thử.
+A stale build isn't only a functional bug; it can also retain **unpatched** packages or base images. Conversely, forcing `--no-cache` on a pipeline with unpinned dependencies can suddenly pull untested versions.
 
-### 16.1. Những hành động có thể gây hại
+### 16.1. Potentially Harmful Actions
 
-| Hành động theo phản xạ | Rủi ro | Hướng an toàn |
+| Reflex action | Risk | Safer path |
 | --- | --- | --- |
-| `docker system prune -a --volumes -f` | Dọn nhiều resources trên toàn daemon, mất writable data/anonymous volumes/cache, ảnh hưởng nhóm khác | Không dùng để chẩn đoán; inventory rồi xử lý đúng object |
-| `docker builder prune -a -f` | Xóa cache chung, CI chậm/tốn egress, mất dữ liệu cache cần forensic | Dùng `--no-cache-filter` hoặc cache-bust đúng stage |
-| `docker compose down -v` | Có thể xóa named volume/database | Kiểm tra source/mount, giữ dữ liệu |
-| `docker image rm -f` nhiều tag | Gỡ artifact rollback hoặc image được project khác cần | Không force-remove; xác định owner và digest |
-| Đưa token vào `ARG CACHEBUST` | Lộ secret qua history/cache/provenance | Chỉ dùng cache-bust non-sensitive |
-| Bật verbose logs khi dùng secret | Token/headers có thể xuất hiện trong CI logs | Redaction, secrets mount, hạn chế debug scope |
-| Dùng `latest` để “lúc nào cũng mới” | Mutable tag gây thiếu khả năng tái lập | Pin digest và định kỳ nâng dependency có kiểm soát |
-| Tắt cache cho toàn bộ CI mãi mãi | Build chậm, tải dependencies không cần thiết, dễ bị outage repo | Giữ cache đúng chỗ, định danh inputs và GC policy |
+| `docker system prune -a --volumes -f` | Wipes daemon-wide resources, losing writable data/anonymous volumes/caches and hurting other teams | Never use to diagnose; inventory and act on exact objects |
+| `docker builder prune -a -f` | Wipes shared cache, slows CI/egress, destroys forensic cache data | Use `--no-cache-filter` or targeted non-sensitive cache-bust |
+| `docker compose down -v` | May delete named volumes/databases | Inspect sources/mounts; preserve data |
+| `docker image rm -f` across tags | Deletes rollback artifacts or images used by other projects | Never force-remove; verify owner and digest |
+| Putting tokens in `ARG CACHEBUST` | Leaks secrets in history/cache/provenance | Use only non-sensitive cache-busters |
+| Enabling verbose logs around secrets | Tokens/headers can land in CI logs | Redaction, secret mounts, narrow debug scope |
+| Using `latest` to "always stay fresh" | Mutable tags break reproducibility | Pin digests and run controlled dependency bumps |
+| Disabling CI caching permanently | Slow builds, excess dependency downloads, exposed to repo outages | Keep valid caching, declare inputs, use managed GC |
 
-### 16.2. Một secret đã đổi không phải tín hiệu cần xóa mọi cache
+### 16.2. A Rotated Secret Is Not a Signal to Wipe Every Cache
 
-BuildKit secret mounts không tự làm cache key thay đổi theo **giá trị** secret. Nếu token mới có vai trò xác thực để tải một **revision** dependency cụ thể, hãy quản lý **dependency revision** độc lập, rồi bảo đảm fetch step thực thi khi revision thay đổi.
+BuildKit secret mounts do not alter cache keys when a secret's **value** changes. If a new token authenticates fetching a specific dependency **revision**, track the **dependency revision** independently so the fetch step runs whenever the revision updates.
 
-Nếu nghi credential đã từng lộ vào image/cache, đó là **sự cố chuỗi cung ứng**, không chỉ là lỗi stale cache. Ưu tiên revoke/rotate và kiểm toán artifacts, logs, cache exports, registry/CI permissions; prune nội bộ không thu hồi được những bản sao đã phân phối.
+If you suspect a credential leaked into an image or cache, that is a **supply-chain incident**, not merely stale cache. Prioritize revocation/rotation and auditing artifacts, logs, cache exports, and registry/CI permissions; local pruning cannot recall already-distributed copies.
 
-## 17. Quy trình chuẩn hóa cách phòng tránh stale builds
+## 17. Standardizing Prevention of Stale Builds
 
-### 17.1. Khi thiết kế Dockerfile
+### 17.1. Designing Dockerfiles
 
-1. Tổ chức các bước ổn định trước (base, dependencies) và source hay thay đổi sau.
-2. `COPY` **manifest + lockfile** trước khi cài dependencies; sau đó `COPY` source cần compile.
-3. Khai báo mọi input ảnh hưởng output: generated code, env build-time (không phải secrets), compiler flags, dependency repositories/version.
-4. Pin image base/dependencies theo chính sách và ghi cách nâng cấp định kỳ.
-5. Không phụ thuộc vào output động của `RUN` (clock/network “latest”) nếu không có version/TTL control.
-6. Dùng `.dockerignore` để loại secrets, caches/rác khỏi context; nhưng kiểm tra file cần build không bị loại nhầm.
-7. Khi dùng multi-stage, chỉ copy artifact đúng và kiểm thử runtime stage thực.
+1. Put stable steps first (base, dependencies) and fast-changing sources later.
+2. `COPY` **manifest + lockfile** before installing dependencies; then `COPY` source code to compile.
+3. Declare every output-affecting input: generated code, non-secret build-time env, compiler flags, dependency repos/versions.
+4. Pin base images/dependencies per policy with documented update cadences.
+5. Avoid relying on dynamic `RUN` outputs (clock/network "latest") without version/TTL controls.
+6. Use `.dockerignore` to keep secrets and junk out of context, while ensuring required build inputs aren't excluded.
+7. With multi-stage builds, copy only the right artifact and test the actual runtime stage.
 
-### 17.2. Khi thiết kế Compose/CI
+### 17.2. Designing Compose and CI
 
-1. Dùng project name và build context **rõ ràng**, không phụ thuộc tên thư mục mặc định trên shared CI.
-2. Chỉ định image tag/digest gắn với commit hoặc release; không dùng chung một mutable tag giữa nhiều deployments mà không kiểm soát.
-3. Quy định rõ bước **build → test → load/push → deploy/recreate → verify**.
-4. Xuất image digest, source revision, platform và container image ID vào release audit.
-5. Tách Buildx builder/cache của untrusted PR khỏi trusted release; kiểm soát cache import/export và permissions.
-6. Dùng Compose Watch/bind mounts có chủ đích trong dev; production deploy image bất biến, không mount source ngẫu nhiên lên artifact path.
-7. Có health/version endpoint và log startup revision; tránh log credentials/secret values.
-8. Khi cần dọn, dùng BuildKit GC/retention được quản lý thay vì cron `prune -a -f` không phân biệt owner.
+1. Use **explicit** project names and build contexts instead of relying on default directory names in shared CI.
+2. Tie image tags/digests to commits or releases; never share one mutable tag across uncontrolled deployments.
+3. Enforce **build → test → load/push → deploy/recreate → verify**.
+4. Emit image digest, source revision, platform, and container image ID into release audit logs.
+5. Isolate untrusted PR Buildx builders/caches from trusted releases; govern cache import/export and permissions.
+6. Use Compose Watch/bind mounts deliberately in dev; deploy immutable images in production without mounting random host source over artifact paths.
+7. Expose health/version endpoints and log startup revisions; never log credentials/secrets.
+8. Use managed BuildKit GC/retention policies rather than indiscriminate `prune -a -f` cron jobs.
 
-### 17.3. Ví dụ Dockerfile tối ưu cache mà vẫn đúng input
+### 17.3. Cache-Optimized Dockerfile Example with Accurate Inputs
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM node:22-alpine AS build
 WORKDIR /app
 
-# Lockfile là input rõ ràng của dependency install.
+# Lockfile is an explicit input to dependency installation.
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm \
     npm ci --ignore-scripts
 
-# Source đổi chỉ làm invalidation từ đây trở đi.
+# Source edits invalidate only from here onward.
 COPY src/ ./src/
 RUN npm run build
 
@@ -837,100 +837,100 @@ COPY --from=build /app/dist /app/dist
 CMD ["node", "/app/dist/main.js"]
 ```
 
-**Mẫu này có tiền điều kiện:** npm project thật phải tạo `/app/dist/main.js`, build không cần install scripts bị tắt, dependencies runtime phù hợp (đã được bundle hoặc copy đúng), và scripts đã qua security review. Không sao chép ví dụ vào mọi Node project; mục tiêu là nhìn thấy **lockfile là input của dependency step, source là input của compile step**.
+**Preconditions for this template:** the real npm project must emit `/app/dist/main.js`, build must work with install scripts disabled, runtime dependencies must be bundled or copied cleanly, and scripts must pass security review. Do not blindly copy this into every Node project; the goal is seeing **lockfiles as inputs to dependency install, and source as input to compilation**.
 
-Nếu ứng dụng không bundle runtime dependencies, final stage cần copy đúng production dependencies theo phương án có kiểm soát. Tắt install scripts có thể không phù hợp với native modules; lựa chọn phải được kiểm thử.
+If the app does not bundle runtime dependencies, the final stage must copy production dependencies cleanly. Disabling install scripts may not suit native modules; validate every choice with tests.
 
-## 18. Checklist quyết định trước khi chạm vào cache
+## 18. Decision Checklist Before Touching Cache
 
-| Câu hỏi | Bằng chứng đủ dùng |
+| Question | Sufficient evidence |
 | --- | --- |
-| Đang dùng đúng Docker daemon/context? | `docker context show`, server version/context |
-| Đúng Buildx builder và output? | `docker buildx ls`, `--load`/`--push`, artifact ID |
-| Source revision thực tế là gì? | Git checkout/source checksum/CI metadata |
-| Dockerfile và context có đúng không? | `docker compose config`, `-f`, `.dockerignore`, COPY path |
-| Lệnh nào cache hit? | `docker build --progress=plain` |
-| Input thay đổi có nằm trong cache key? | `COPY/ADD`, ARG, remote data, secret ID/value, cache mount |
-| Base image đã được kiểm soát? | Base tag/digest và chính sách `--pull` |
-| Image mới có đúng ở đích triển khai? | Local image ID, registry digest, platform |
-| Container đã recreate? | Container ID và `.Image` trước/sau deploy |
-| Mount có che artifact? | `docker inspect .Mounts` |
-| App có hot reload/recompile không? | App logs, process, JAR/dist artifact |
-| Có proxy/CDN/Redis/cache data khác? | So sánh direct origin với các lớp phía trước |
-| Thao tác sửa có phá dữ liệu? | Kiểm tra named volumes, logs, rollback images, CI cache owners |
-| Đã có phép thử scope nhỏ? | `--no-cache-filter STAGE` hoặc rebuild một service |
-| Đã xác minh bản mới từ ứng dụng? | Version/health endpoint, response và image/container digest |
+| Using the right Docker daemon/context? | `docker context show`, server version/context |
+| Right Buildx builder and exporter? | `docker buildx ls`, `--load`/`--push`, artifact ID |
+| What is the actual source revision? | Git checkout/source checksum/CI metadata |
+| Are Dockerfile and context right? | `docker compose config`, `-f`, `.dockerignore`, `COPY` path |
+| Which steps hit cache? | `docker build --progress=plain` |
+| Is the changed input in the cache key? | `COPY`/`ADD`, `ARG`, remote data, secret ID/value, cache mount |
+| Is the base image controlled? | Base tag/digest and `--pull` policy |
+| Is the new image at the deploy target? | Local image ID, registry digest, platform |
+| Was the container recreated? | Container ID and `.Image` before/after deploy |
+| Does a mount mask the artifact? | `docker inspect .Mounts` |
+| Does the app hot-reload/recompile? | App logs, processes, JAR/dist artifact |
+| Are proxy/CDN/Redis/other caches involved? | Direct origin vs. upstream layer comparison |
+| Will the fix destroy data? | Check named volumes, logs, rollback images, CI cache owners |
+| Tested a narrow-scope check first? | `--no-cache-filter STAGE` or rebuilding one service |
+| Verified the new version from the app? | Version/health endpoint, response, and image/container digest |
 
-## 19. Bài tập và câu hỏi tự đánh giá
+## 19. Exercises and Self-Assessment Questions
 
-### 19.1. Bài thực hành
+### 19.1. Hands-On Practice
 
-1. Tạo Dockerfile và `message.txt` ở mục 6, build lần 1. Ghi lại `source`, `built_at` và image ID.
-2. Đổi file thành `version=two`, build lại bằng cache. Giải thích vì sao source đã mới nhưng `built_at` có thể vẫn cũ.
-3. Chạy `docker build --no-cache` trong **lab riêng** và so sánh thời gian build với lần reuse cache.
-4. Dùng Compose ở mục 7: đổi source thành `version=three`, thử `restart` và `up -d` không build. Giải thích vì sao content chưa đổi.
-5. Dùng `docker compose build reader` rồi `up -d reader`; so sánh container image IDs và kết quả `cat /app/message.txt`.
-6. Đọc một `compose.yaml` có `build.context` và `volumes`. Chỉ ra một trường hợp mount che file đã có trong image.
-7. Thiết kế Dockerfile cho Java/Maven hoặc Node/npm có `COPY` lockfile trước source. Chỉ ra step nào cần cache miss khi thay lockfile và khi thay source.
-8. Trên giấy, phân biệt “token thay đổi nhưng `RUN` cached” với “BuildKit secret bị lộ”. Nêu cách kiểm tra an toàn mà không in credential.
-9. Với Buildx driver `docker-container`, giải thích vì sao cần `--load` để chạy image local và khi nào dùng `--push`.
-10. Phân tích một CI build dùng `--cache-from` chung giữa untrusted PR và release. Đề xuất trust boundary an toàn.
-11. Lập cây quyết định cho lỗi “build thành công nhưng web vẫn trả JS cũ”, lần lượt kiểm tra image, container, mount, reverse proxy, CDN và browser cache.
-12. Đánh giá một đề nghị chạy `docker system prune -a --volumes -f` để chữa stale code: nêu loại dữ liệu có thể mất và phép thử thay thế an toàn.
+1. Create the `Dockerfile` and `message.txt` from Section 6 and run Build 1. Record `source`, `built_at`, and image ID.
+2. Update the file to `version=two` and rebuild with cache. Explain why `source` updated while `built_at` stayed old.
+3. Run `docker build --no-cache` in your **dedicated lab** and compare build duration against the cached build.
+4. Use Compose from Section 7: update source to `version=three`, run `restart` and `up -d` without building. Explain why contents stayed unchanged.
+5. Run `docker compose build reader` then `up -d reader`; compare container image IDs and `cat /app/message.txt` output.
+6. Inspect a `compose.yaml` with both `build.context` and `volumes`. Identify a case where a mount masks a file built into the image.
+7. Design a Dockerfile for Java/Maven or Node/npm copying the lockfile before source. Indicate which steps miss cache when changing the lockfile vs. changing source.
+8. On paper, distinguish "rotated token yet `RUN` cached" from "BuildKit secret leaked." Describe how to verify safely without printing credentials.
+9. For the Buildx `docker-container` driver, explain why `--load` is needed to run images locally and when to use `--push`.
+10. Analyze a CI setup sharing `--cache-from` between untrusted PRs and releases. Propose a safe trust boundary.
+11. Draw a decision tree for "build succeeded yet web still serves old JS," checking image, container, mounts, reverse proxy, CDN, and browser cache in order.
+12. Evaluate a proposal to run `docker system prune -a --volumes -f` to fix stale code: list what data could be lost and propose safe alternative checks.
 
-### 19.2. Câu hỏi suy luận
+### 19.2. Reasoning Questions
 
-1. Vì sao chỉ đổi `mtime` của source có thể không làm `COPY` cache miss?
-2. Khi `RUN date` đứng trước `COPY message.txt`, vì sao source mới không buộc `RUN date` chạy lại?
-3. `RUN apt-get update` tự biết package mirror đã đổi chưa?
-4. Đổi nội dung secret mount có invalidate cache của `RUN` không? Secret ID/target có khác gì?
-5. Vì sao `docker build --no-cache` không tương đương `docker build --pull`?
-6. Cache mount `/root/.npm` có thể được reuse dù đã `--no-cache` không? Vì sao?
-7. `.dockerignore` và `build.context` có thể làm source vừa sửa không vào image như thế nào?
-8. Nếu Buildx build thành công nhưng Docker Engine local không thấy tag mới, phải kiểm tra builder/output gì?
-9. Khi nào `docker compose up -d` có thể recreate container, và khi nào cần `--build`?
-10. Vì sao `docker compose restart` không triển khai source/JAR mới?
-11. `--force-recreate` có tự build image mới không?
-12. Vì sao `docker inspect .Image` hữu ích hơn việc chỉ nhìn tag image trong Compose file?
-13. Một bind mount ở `/app` có thể khiến build image mới vẫn hiển thị code cũ như thế nào?
-14. Image mới đúng và file trong container đúng, nhưng browser vẫn thấy old HTML: có phải lỗi BuildKit cache không?
-15. Cache từ remote registry có thể ảnh hưởng CI dù builder local trống không? Tại sao?
-16. Vì sao nên dùng revision/digest làm input có ý nghĩa hơn thay timestamp ngẫu nhiên để luôn invalidate cache?
-17. Nếu cần refresh chỉ một fetch stage trong multi-stage build, công cụ nào phù hợp hơn full builder prune?
-18. Khi nào việc xóa cache có thể che mất bằng chứng hoặc làm chậm phục hồi sự cố?
+1. Why might changing only `mtime` on a source file fail to cache-miss `COPY`?
+2. When `RUN date` precedes `COPY message.txt`, why doesn't editing source force `RUN date` to re-run?
+3. Does `RUN apt-get update` automatically detect upstream package mirror changes?
+4. Does changing secret mount contents invalidate `RUN`'s cache? How do secret ID/target differ?
+5. Why isn't `docker build --no-cache` equivalent to `docker build --pull`?
+6. Can cache mount `/root/.npm` still reuse data even with `--no-cache`? Why?
+7. How can `.dockerignore` and `build.context` stop edited source files from entering an image?
+8. If Buildx succeeds yet the local Docker Engine lacks the new tag, what builder/output settings should you check?
+9. When does `docker compose up -d` recreate containers, and when is `--build` required?
+10. Why doesn't `docker compose restart` deploy updated source/JARs?
+11. Does `--force-recreate` rebuild images?
+12. Why is `docker inspect .Image` more reliable than reading the image tag in the Compose file?
+13. How can a bind mount at `/app` make a newly built image still show old code?
+14. New image is right and files inside the container are right, yet the browser still shows old HTML: is that a BuildKit cache bug?
+15. Can remote registry caches affect CI even when the local runner starts empty? Why?
+16. Why are meaningful revision/digest inputs better than random timestamps for cache invalidation?
+17. To refresh only a fetch stage in a multi-stage build, what tool fits better than full builder prune?
+18. When can wiping cache destroy forensic evidence or slow incident recovery?
 
-## 20. Kết luận và tài liệu tham khảo
+## 20. Conclusion and References
 
-### 20.1. Những nguyên tắc cần nhớ
+### 20.1. Principles to Remember
 
-| Nguyên tắc | Cách áp dụng |
+| Principle | How to apply |
 | --- | --- |
-| **Đừng gọi mọi dữ liệu cũ là build cache** | Phân tách source → context → builder → image → container → mount → app/client |
-| **Cache hit là hành vi có điều kiện** | Xem cache key/instruction, tránh đánh giá chỉ từ `CACHED` |
-| **COPY và RUN theo dõi input khác nhau** | `mtime` không đủ; RUN không tự thấy dữ liệu mạng/đồng hồ đổi |
-| **Secret không là cache-bust value** | Cấp bằng secret mount, dùng revision không nhạy cảm để invalidation |
-| **Build mới không phải container mới** | Reconcile/deploy sau khi xác minh image ID |
-| **Mount có thể che image** | Inspect source/destination/RW trước khi nghi Dockerfile |
-| **Remote Buildx cần exporter rõ ràng** | `--load` local, `--push` registry; kiểm tra platform/digest |
-| **No-cache để chẩn đoán có chọn lọc** | Ưu tiên `--no-cache-filter` hoặc build một service |
-| **Không dọn hàng loạt để chữa sự cố** | Tránh `prune`, `down -v` trên dữ liệu/host quan trọng |
-| **Truy vết theo artifact bất biến** | Commit SHA, image digest, container image ID và app version |
+| **Never call every stale value "build cache"** | Trace source → context → builder → image → container → mount → app/client |
+| **Cache hits are conditional** | Inspect cache keys/instructions rather than judging solely by `CACHED` |
+| **`COPY` and `RUN` track inputs differently** | `mtime` isn't hashed; `RUN` doesn't watch external URLs or clocks |
+| **Secrets are not cache-busters** | Supply via secret mounts; use non-sensitive revisions for invalidation |
+| **A new build is not a new container** | Reconcile/deploy after verifying image IDs |
+| **Mounts can mask images** | Inspect source/destination/RW before blaming the Dockerfile |
+| **Remote Buildx needs an explicit exporter** | `--load` for local, `--push` for registry; check platform/digest |
+| **Use `--no-cache` selectively for diagnostics** | Prefer `--no-cache-filter` or single-service rebuilds |
+| **Never bulk-prune to fix incidents** | Avoid `prune` and `down -v` on valuable data or shared hosts |
+| **Trace by immutable artifacts** | Commit SHA, image digest, container image ID, and app version |
 
-**Kết luận:** Khi một thay đổi “không xuất hiện”, hãy tìm **điểm đầu tiên mà phiên bản mới không đi qua được**. Cache của Docker/BuildKit thường làm đúng theo đầu vào mà nó biết; lỗi thường là thiếu input quan trọng, kiểm tra sai builder/image/container, volume che artifact hoặc một cache ứng dụng khác. Chẩn đoán bằng **log, ID, build context và mount metadata**, sửa tại tầng bị sai rồi xác minh end-to-end; đừng xóa toàn bộ cache để thử vận may.
+**Conclusion:** When a change "doesn't show up," find the **first boundary the new version failed to cross**. Docker/BuildKit caching usually behaves accurately for the inputs it knows about; faults typically stem from missing declared inputs, inspecting the wrong builder/image/container, a volume masking artifacts, or downstream application caches. Diagnose using **logs, IDs, build context, and mount metadata**, fix the faulty layer, and verify end-to-end rather than wiping all caches by guesswork.
 
-### 20.2. Tài liệu tham khảo chính thức
+### 20.2. Official References
 
-- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): `COPY/ADD`, `RUN`, `mtime`, secret contents và cách vô hiệu cache.
-- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): thứ tự Dockerfile, context, cache mounts và build efficiency.
+- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): `COPY`/`ADD`, `RUN`, `mtime`, secret contents, and cache invalidation.
+- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): Dockerfile ordering, context, cache mounts, and build efficiency.
 - [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN --mount`, `ARG`, `COPY`, `FROM`, `--mount=type=cache`.
 - [Docker Docs — Buildx build CLI](https://docs.docker.com/reference/cli/docker/buildx/build/): `--no-cache`, `--no-cache-filter`, `--load`, `--push`, `--cache-from/to`, `--progress`.
-- [Docker Docs — Cache storage backends](https://docs.docker.com/build/cache/backends/): local, inline, registry, gha và shared cache.
-- [Docker Docs — Build garbage collection](https://docs.docker.com/build/cache/garbage-collection/): cache retention và BuildKit GC policies.
-- [Docker CLI — docker compose build](https://docs.docker.com/reference/cli/docker/compose/build/): build/rebuild services và `--no-cache`.
-- [Docker CLI — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): build, recreate, `--force-recreate` và `--build`.
-- [Docker CLI — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/): restart không tự cập nhật container configuration.
-- [Docker Docs — Use Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/): sync, sync+restart, rebuild, ignore files và watch.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): bind mount che nội dung đã có trong image.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): volume content/lifecycle và ảnh hưởng khi mount đè.
-- [Docker CLI — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): tags thay đổi theo thời gian và pin digest.
-- [Docker Docs — Compose in production](https://docs.docker.com/compose/how-tos/production/): rebuild image và recreate service để triển khai code mới.
+- [Docker Docs — Cache storage backends](https://docs.docker.com/build/cache/backends/): local, inline, registry, gha, and shared caches.
+- [Docker Docs — Build garbage collection](https://docs.docker.com/build/cache/garbage-collection/): cache retention and BuildKit GC policies.
+- [Docker CLI — docker compose build](https://docs.docker.com/reference/cli/docker/compose/build/): building/rebuilding services and `--no-cache`.
+- [Docker CLI — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): building, recreating, `--force-recreate`, and `--build`.
+- [Docker CLI — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/): restart does not update container configuration.
+- [Docker Docs — Use Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/): sync, sync+restart, rebuild, ignore rules, and watch.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): bind mounts obscuring image contents.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): volume content/lifecycle and mount masking.
+- [Docker CLI — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): mutable tags over time and digest pinning.
+- [Docker Docs — Compose in production](https://docs.docker.com/compose/how-tos/production/): rebuilding images and recreating services to deploy new code.

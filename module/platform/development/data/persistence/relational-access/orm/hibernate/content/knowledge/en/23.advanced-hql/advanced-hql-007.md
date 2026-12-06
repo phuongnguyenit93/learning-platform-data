@@ -1,47 +1,47 @@
-# Truy vấn lateral hoặc bảng suy ra trong phạm vi hỗ trợ
+# Lateral Queries and Derived Tables Within Supported Scope
 
-## 1. Bối cảnh: khi một JOIN thông thường chưa biểu đạt đủ bài toán
+## 1. Context: When a Regular `JOIN` Cannot Express the Problem
 
-Trong Hibernate ORM, HQL (*Hibernate Query Language*) thường được dùng để truy vấn các entity và association thay vì viết tên bảng/cột SQL. Hầu hết nhu cầu cơ bản có thể giải quyết với `join`, `where`, `group by` và `order by`. Tuy nhiên, một số báo cáo, bảng tổng hợp và màn hình cần cấu trúc phức tạp hơn:
+In Hibernate ORM, HQL (*Hibernate Query Language*) is commonly used to query entities and associations instead of writing SQL table and column names. Most basic needs are handled by `join`, `where`, `group by`, and `order by`. However, certain reports, summaries, and screens require richer structures:
 
-- Lấy **dòng có giá trị lớn nhất trong từng đơn hàng**, vẫn hiển thị đơn hàng không có dòng nào.
-- Lấy **hai lần thanh toán mới nhất của từng khách hàng**.
-- Tổng hợp doanh thu theo khách hàng trong một truy vấn con, rồi lọc hoặc kết hợp bảng kết quả tổng hợp với entity khác.
-- Tạo một **bảng kết quả trung gian** từ phép nhóm, sau đó sử dụng các cột của bảng đó ở câu truy vấn bên ngoài.
-- Cho truy vấn con trong JOIN tham chiếu **giá trị của từng hàng từ phía bên trái**.
+- Retrieve the **highest-value line of each order**, while still displaying orders that have no lines.
+- Retrieve the **two most recent payments for each customer**.
+- Aggregate revenue per customer in a subquery, then filter or join that summary table with another entity.
+- Build an **intermediate result table** from grouping, then use its columns in an outer query.
+- Allow a subquery inside a `JOIN` to reference **values of each row from the left side**.
 
-Trong SQL, hai công cụ thường được nhắc tới là **derived table** (bảng suy ra từ subquery trong FROM/JOIN) và **LATERAL JOIN** (JOIN tới subquery tương quan). Hibernate HQL hiện đại hỗ trợ những ý tưởng này, nhưng chúng **không phải cú pháp JPQL truyền thống có thể dùng nguyên vẹn trên mọi provider**. Ngoài ra, bản dịch sang SQL và mức hỗ trợ của database phụ thuộc dialect, phiên bản Hibernate và cấu trúc câu truy vấn.
+In SQL, two tools commonly address these needs: **derived tables** (tables produced by subqueries in `FROM`/`JOIN`) and **`LATERAL JOIN`** (joining to a correlated subquery). Modern Hibernate HQL supports these concepts, though they are **not traditional JPQL syntax portable across every provider**. Moreover, SQL translation and database support depend on the dialect, Hibernate version, and query shape.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Nhận biết khác biệt giữa subquery trong `where`, **derived root**, **derived join** và **lateral join**.
-2. Viết HQL với những projection alias cần thiết để truy cập cột của bảng suy ra.
-3. Dùng `join lateral`/`left join lateral` cho bài toán *top N per parent*.
-4. Hiểu **correlation scope**, loại JOIN và hành vi khi child không tồn tại.
-5. Phân biệt cú pháp HQL với SQL PostgreSQL, SQL Server hoặc các database khác.
-6. Biết khi nào Hibernate có thể dịch/emulate và khi nào cần phương án thay thế.
-7. Hiểu rủi ro hiệu năng: số hàng, phép sắp xếp, index, plan và phân trang.
-8. Tạo DTO projection có kiểu, tổ chức test trên database thật và xử lý lỗi thường gặp.
+1. Distinguish `where` subqueries, **derived roots**, **derived joins**, and **lateral joins**.
+2. Write HQL with the projection aliases needed to reference derived table columns.
+3. Use `join lateral`/`left join lateral` for *top N per parent* problems.
+4. Understand **correlation scope**, join types, and behavior when no child exists.
+5. Distinguish HQL syntax from PostgreSQL, SQL Server, and other database SQL.
+6. Know when Hibernate can translate/emulate and when to choose alternatives.
+7. Recognize performance risks: row counts, sorting, indexes, plans, and pagination.
+8. Create typed DTO projections, organize tests on real databases, and handle common errors.
 
-**Ngữ cảnh:** ví dụ dựa trên khả năng HQL của Hibernate ORM 6.6. Một số khả năng đã xuất hiện trong các phiên bản Hibernate 6 trước đó và tiếp tục phát triển ở phiên bản mới; không giả định cú pháp/API giống nhau trong Hibernate 5.x hoặc giữa mọi bản 6.x/7.x. Cần kiểm tra [Hibernate HQL Guide 6.6](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) và Javadoc của version đang chạy.
+**Context:** examples are based on Hibernate ORM 6.6 HQL capabilities. Several capabilities appeared in earlier Hibernate 6 releases and continue evolving; do not assume identical syntax/APIs in Hibernate 5.x or across all 6.x/7.x releases. Consult the [Hibernate HQL Guide 6.6](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) and Javadoc for your running version.
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Giả sử ứng dụng thương mại có một đơn đặt hàng (`PurchaseOrder`) và nhiều dòng chi tiết (`OrderLine`):
+Suppose an e-commerce application has purchase orders (`PurchaseOrder`) and order line items (`OrderLine`):
 
 ~~~text
-Customer (khách hàng)
+Customer
   1
   |
-  * PurchaseOrder (đơn hàng)
+  * PurchaseOrder
        1
        |
-       * OrderLine (dòng hàng)
+       * OrderLine
 ~~~
 
-Một PurchaseOrder có thể chưa có dòng hàng, ví dụ đơn nháp. Mỗi dòng hàng có số lượng, đơn giá và tên mặt hàng tại thời điểm đặt.
+A `PurchaseOrder` may have no lines yet, such as a draft order. Each line stores quantity, unit price, and product name at order time.
 
-### 2.1. Entity PurchaseOrder
+### 2.1. Entity `PurchaseOrder`
 
 ~~~java
 package com.example.orders;
@@ -73,11 +73,11 @@ public class PurchaseOrder {
 
     protected PurchaseOrder() {}
 
-    // Các getter và nghiệp vụ tạo/sửa đơn được lược bỏ.
+    // Getters and order creation/modification methods omitted.
 }
 ~~~
 
-### 2.2. Entity OrderLine
+### 2.2. Entity `OrderLine`
 
 ~~~java
 package com.example.orders;
@@ -107,11 +107,11 @@ public class OrderLine {
 
     protected OrderLine() {}
 
-    // Các getter và phương thức nghiệp vụ được lược bỏ.
+    // Getters and domain methods omitted.
 }
 ~~~
 
-Enum minh họa:
+Illustrative enum:
 
 ~~~java
 public enum OrderStatus {
@@ -119,29 +119,29 @@ public enum OrderStatus {
 }
 ~~~
 
-**Lưu ý:** đây là các đoạn mapping tập trung vào query, không phải toàn bộ một dự án có thể chạy độc lập; còn cần cấu hình SessionFactory/EntityManagerFactory, schema, migration, service, transaction và dữ liệu thử nghiệm.
+**Note:** these mapping snippets focus on querying, not a complete standalone runnable project; you still need `SessionFactory`/`EntityManagerFactory` setup, schema, migrations, services, transactions, and test data.
 
-### 2.3. Dữ liệu giả định
+### 2.3. Assumed Data
 
-| Đơn | Khách hàng | Trạng thái | Dòng hàng |
+| Order | Customer | Status | Lines |
 |---|---:|---|---|
 | 101 | 7 | PAID | Java Book: 200 × 2; USB: 50 × 1; Keyboard: 350 × 1 |
 | 102 | 7 | PAID | Monitor: 1000 × 1; Cable: 20 × 2 |
-| 103 | 8 | DRAFT | Không có dòng |
+| 103 | 8 | DRAFT | No lines |
 | 104 | 9 | PAID | Laptop: 1500 × 1; Mouse: 25 × 3 |
 
-Mỗi dòng có **thành tiền** = `quantity * unitPrice`.
+Each line has **line amount** = `quantity * unitPrice`.
 
-Hai truy vấn quan trọng trong bài:
+Two core queries in this lesson:
 
-- **A.** Với mỗi khách hàng, tổng doanh thu của những đơn PAID là bao nhiêu?
-- **B.** Với **mỗi đơn hàng**, dòng nào có thành tiền lớn nhất? Đơn không có dòng vẫn phải được hiển thị.
+- **A.** For each customer, what is the total revenue of `PAID` orders?
+- **B.** For **each order**, which line has the largest line amount? Orders with no lines must still appear.
 
-Bài A hợp với **derived root** (bảng tổng hợp không phụ thuộc root bên ngoài). Bài B hợp với **lateral join** vì cần chạy top-1 theo từng đơn.
+Problem A fits a **derived root** (an aggregated table independent of an outer root). Problem B fits a **lateral join** because it needs top-1 per order.
 
-## 3. Subquery ở WHERE chưa phải derived table
+## 3. A `WHERE` Subquery Is Not a Derived Table
 
-Trước khi thêm derived root, cần phân biệt với subquery truyền thống trong `where`.
+Before introducing derived roots, distinguish them from traditional subqueries in `where`.
 
 ~~~sql
 select o
@@ -154,9 +154,9 @@ where exists (
 )
 ~~~
 
-Đây là **correlated subquery ở WHERE**: query bên trong tham chiếu `o` của query ngoài. Nó trả lời điều kiện có/không cho từng order, nhưng không tạo bảng trung gian để lấy nhiều cột của một child trong phần `select`.
+This is a **correlated subquery in `WHERE`**: the inner query references `o` from the outer query. It answers a yes/no condition per order, yet creates no intermediate table from which to select multiple columns of a child in `select`.
 
-Ta cũng có thể viết:
+You can also write:
 
 ~~~sql
 select o.id, (
@@ -167,18 +167,18 @@ select o.id, (
 from PurchaseOrder o
 ~~~
 
-Đây là scalar subquery trong SELECT. Nó phù hợp nếu chỉ cần một giá trị tổng hợp (ở đây giá đơn vị cao nhất), không cần trả đồng thời ID, tên hàng, số lượng của **chính cùng dòng đạt cực đại**.
+This is a scalar subquery in `SELECT`. It works when you need only a single aggregate value (here, highest unit price), not the ID, product name, and quantity of **the exact row achieving that maximum**.
 
-**Khác biệt cốt lõi:** subquery trong `where` hoặc `select` có thể correlated trong phạm vi ngữ pháp cho phép. Nhưng một **derived root trong FROM** theo HQL phải **không correlated**; muốn subquery trong JOIN tham chiếu root đứng trước, dùng **lateral join**.
+**Core difference:** subqueries in `where` or `select` can be correlated within grammar limits. By contrast, a **derived root in `FROM`** in HQL must be **uncorrelated**; to let a subquery inside `JOIN` reference a preceding root, use a **lateral join**.
 
-## 4. Derived table, derived root và derived join
+## 4. Derived Tables, Derived Roots, and Derived Joins
 
-**Bảng suy ra (derived table)** là bảng logic được tạo từ kết quả một truy vấn con. Trong HQL 6.6, một subquery trong `from` có thể làm **derived root**; trong `join`, nếu không correlated, nó có thể làm **derived join**.
+A **derived table** is a logical table produced by a subquery. In HQL 6.6, a subquery in `from` acts as a **derived root**; in `join`, when uncorrelated, it acts as a **derived join**.
 
-Một hình dung:
+Mental model:
 
 ~~~text
-Query con: GROUP BY customerId
+Inner query: GROUP BY customerId
     +---------------------+
     | customerId | total  |
     +------------+--------+
@@ -191,15 +191,15 @@ Query con: GROUP BY customerId
      Derived root "revenue"
                |
                v
- Query ngoài: WHERE, JOIN, ORDER BY,
-             projection DTO
+ Outer query: WHERE, JOIN, ORDER BY,
+             DTO projection
 ~~~
 
-Dữ liệu trong bảng minh họa chỉ có tính diễn giải; nếu query con lọc PAID, khách hàng chỉ có đơn DRAFT có thể không xuất hiện. Tùy cách query viết, phải phân biệt không có hàng với tổng bằng 0.
+The table values are illustrative; if the inner query filters `PAID`, a customer with only `DRAFT` orders will not appear. Depending on query phrasing, distinguish missing rows from a zero sum.
 
-### 4.1. Derived root: subquery độc lập trong FROM
+### 4.1. Derived Root: Independent Subquery in `FROM`
 
-Ví dụ tổng doanh thu theo khách hàng chỉ tính đơn PAID:
+Example total revenue per customer for `PAID` orders:
 
 ~~~sql
 select sales.customerId, sales.totalAmount
@@ -215,17 +215,17 @@ where sales.totalAmount >= :minimumRevenue
 order by sales.totalAmount desc, sales.customerId asc
 ~~~
 
-Điểm cần đọc:
+Key points to read:
 
-1. Phần trong ngoặc tạo tập hàng gồm hai cột được đặt alias: `customerId` và `totalAmount`.
-2. `sales` là identification variable (alias) của **bảng suy ra**.
-3. Query ngoài có thể truy cập `sales.customerId` và `sales.totalAmount` giống các cột logic.
-4. Query con **không tham chiếu bất kỳ root nào được khai báo bên ngoài**.
-5. Tham số `:paidStatus`/`:minimumRevenue` vẫn là value parameter; không nối trực tiếp dữ liệu người dùng vào HQL.
+1. The parenthesized block produces a row set with two aliased columns: `customerId` and `totalAmount`.
+2. `sales` is the identification variable (alias) of the **derived table**.
+3. The outer query accesses `sales.customerId` and `sales.totalAmount` like logical columns.
+4. The subquery **does not reference any outer root**.
+5. `:paidStatus` and `:minimumRevenue` remain value parameters; never concatenate user data into HQL.
 
-Đây là một dạng HQL extension, không nên coi là JPQL portable cho mọi provider.
+This is an HQL extension and should not be treated as portable JPQL across providers.
 
-### 4.2. Ví dụ Java: lấy tuple từ derived root
+### 4.2. Java Example: Reading `Tuple` from a Derived Root
 
 ~~~java
 import jakarta.persistence.Tuple;
@@ -259,13 +259,13 @@ List<Tuple> rows = query
 for (Tuple row : rows) {
     Long customerId = row.get("customerId", Long.class);
     BigDecimal total = row.get("totalAmount", BigDecimal.class);
-    // Đóng gói response hoặc ghi báo cáo.
+    // Build response or record report.
 }
 ~~~
 
-`EntityManager.unwrap(Session.class)` ràng buộc code vào Hibernate provider. Nếu ứng dụng đã dùng Session native, gọi trực tiếp `session.createSelectionQuery` là đủ. Kiểu numeric aggregate cần phù hợp mapping thực tế; BigDecimal là ví dụ cho phép nhân integer và NUMERIC trong HQL.
+`EntityManager.unwrap(Session.class)` ties the code to the Hibernate provider. If the application already uses native `Session`, calling `session.createSelectionQuery` directly suffices. Numeric aggregate types must match the actual mapping; `BigDecimal` is shown for multiplying integer and `NUMERIC` in HQL.
 
-### 4.3. Trả DTO thay cho Tuple
+### 4.3. Returning a DTO Instead of `Tuple`
 
 ~~~java
 package com.example.orders;
@@ -297,14 +297,14 @@ where sales.totalAmount >= :minimumRevenue
 order by sales.totalAmount desc, sales.customerId
 ~~~
 
-`CustomerRevenue` là DTO, không được Hibernate dirty-check như managed entity. Constructor expression cần đúng tên package, số và kiểu tham số.
+`CustomerRevenue` is a DTO and is not dirty-checked by Hibernate like a managed entity. Constructor expressions must match package name, parameter count, and parameter types.
 
-### 4.4. Derived root không được phép correlate tới query ngoài
+### 4.4. Derived Roots Cannot Correlate to an Outer Query
 
-Ví dụ sau biểu diễn **ý định sai**:
+The following illustrates **invalid intent**:
 
 ~~~sql
--- KHÔNG hợp lệ theo semantics derived root:
+-- INVALID under derived root semantics:
 from PurchaseOrder o,
 (
     select max(li.unitPrice) as highestPrice
@@ -313,15 +313,15 @@ from PurchaseOrder o,
 ) best
 ~~~
 
-Query trong ngoặc tham chiếu `o` từ FROM bên ngoài. Nó không phải derived root độc lập. Nếu muốn tham chiếu `o`, hãy dùng **lateral join** hoặc viết lại bằng scalar subquery trong SELECT/WHERE.
+The inner query references `o` from the outer `FROM`. It is not an independent derived root. To reference `o`, use a **lateral join** or rewrite using a scalar subquery in `SELECT`/`WHERE`.
 
-Kết luận quan trọng: **vị trí xuất hiện subquery trong FROM/JOIN và việc nó có correlation hay không quyết định loại cú pháp cần dùng.**
+Key takeaway: **the position of the subquery in `FROM`/`JOIN` and whether it is correlated determine which syntax must be used.**
 
-## 5. Derived join: subquery độc lập, ghép bằng ON
+## 5. Derived Join: Independent Subquery Joined with `ON`
 
-Không nhất thiết phải đặt bảng suy ra làm root chính. Có thể đặt nó ở phía phải của JOIN và nối bằng điều kiện.
+A derived table does not have to be the main root. It can appear on the right side of a `JOIN` and be linked by a join condition.
 
-Giả sử cần mỗi PurchaseOrder kèm tổng tiền được tính từ các dòng:
+Suppose you want every `PurchaseOrder` along with its line-sum total:
 
 ~~~sql
 select o.id, totals.totalAmount
@@ -337,17 +337,17 @@ where o.status = :status
 order by o.id
 ~~~
 
-Đọc theo từng phần:
+Reading each part:
 
-- Root chính: `PurchaseOrder o`.
-- Query con: tổng hợp **toàn bộ** các OrderLine theo orderId; query con không tham chiếu `o`.
-- `totals` là alias của derived join.
-- `on totals.orderId = o.id` nối hàng kết quả tổng hợp với từng Order.
-- `left join` giữ lại Order không có dòng hàng; `totals.totalAmount` khi ấy có thể là `null`.
+- Main root: `PurchaseOrder o`.
+- Subquery: aggregates **all** `OrderLine` rows by `orderId`; the subquery does not reference `o`.
+- `totals` is the alias of the derived join.
+- `on totals.orderId = o.id` links aggregated rows to each `Order`.
+- `left join` keeps orders with no lines; `totals.totalAmount` will be `null` for them.
 
-### 5.1. Vì sao không dùng WHERE thay cho ON khi cần giữ parent rỗng?
+### 5.1. Why Not Use `WHERE` Instead of `ON` When Preserving Empty Parents?
 
-Nếu đổi thành:
+If changed to:
 
 ~~~sql
 select o.id, totals.totalAmount
@@ -361,18 +361,18 @@ left join (
 where totals.totalAmount >= :minimum
 ~~~
 
-thì những order không có dòng bị loại vì phép so sánh với `NULL` không đúng. Khi muốn giữ order không có dòng, cân nhắc:
+orders with no lines are filtered out because comparing `NULL >= :minimum` fails. To keep empty orders, consider:
 
 ~~~sql
 where totals.totalAmount is null
    or totals.totalAmount >= :minimum
 ~~~
 
-hoặc dùng `coalesce(totals.totalAmount, 0)` **nếu** nghiệp vụ thật sự xem “chưa có dòng” là tổng 0. Không được dùng `coalesce` bừa bãi nếu không có dòng và tổng thực bằng 0 mang hai ý nghĩa khác nhau.
+or `coalesce(totals.totalAmount, 0)` **only if** business rules genuinely equate "no lines" with a total of 0. Never apply `coalesce` indiscriminately when "no lines" and "zero total" have distinct meanings.
 
-### 5.2. Derived join không có phép LIMIT riêng cho từng order
+### 5.2. Derived Joins Cannot Apply Per-Order `LIMIT`
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~sql
 from PurchaseOrder o
@@ -385,36 +385,36 @@ left join (
 ) best on best.orderId = o.id
 ~~~
 
-`limit 1` bên trong query con độc lập chọn **một dòng lớn nhất trên toàn bộ tập OrderLine** trước khi JOIN, không phải chọn một dòng cho **từng** order. Sau JOIN, phần lớn đơn có thể không có dòng nào khớp, dù chúng có nhiều OrderLine.
+`limit 1` inside an independent subquery selects **one single highest-priced line across the entire `OrderLine` table** before joining, not one line **per** order. After the `JOIN`, most orders will have no match even though they have multiple `OrderLine`s.
 
-Muốn top-1 **trên mỗi** PurchaseOrder, query con phải biết order đang xét. Đó là mục đích của lateral join.
+To select top-1 **per** `PurchaseOrder`, the subquery must know which order is being evaluated. That is the purpose of a lateral join.
 
-## 6. Lateral join: truy vấn con được quyền tham chiếu root đứng trước
+## 6. Lateral Join: A Subquery Allowed to Reference Preceding Roots
 
-**LATERAL** cho phép subquery ở phía phải của JOIN truy cập root/alias đã xuất hiện **trước nó** trong cùng FROM clause.
+**`LATERAL`** allows a subquery on the right side of a `JOIN` to access roots/aliases appearing **before it** in the same `FROM` clause.
 
-Hình dung:
+Mental model:
 
 ~~~text
 FROM PurchaseOrder o
       |
-      | mỗi hàng o
+      | for each row o
       v
 LEFT JOIN LATERAL (
-    query trên OrderLine
+    query on OrderLine
     WHERE li.order = o
-    ORDER BY thành tiền DESC
+    ORDER BY line amount DESC
     LIMIT 1
 ) best
       |
       v
-1 order + dòng hàng top-1 tương ứng
-hoặc 1 order + NULL nếu không có dòng
+1 order + matching top-1 line
+or 1 order + NULL if no lines
 ~~~
 
-HQL 6.6 cho phép `join lateral` và `left join lateral` với correlated subquery; không hỗ trợ **right lateral join** hoặc **full lateral join**. Tùy dialect, Hibernate có thể phát SQL native tương ứng hoặc **emulate** (mô phỏng), nhưng emulation không bao phủ mọi query shape và có thể kém hiệu quả. Vì vậy phải kiểm thử với DB thực tế.
+HQL 6.6 supports `join lateral` and `left join lateral` with correlated subqueries; **right lateral join** and **full lateral join** are not supported. Depending on the dialect, Hibernate emits native SQL or **emulates** it, though emulation does not cover every query shape and may be inefficient. Always test on the real database.
 
-### 6.1. Lateral top-1 OrderLine theo thành tiền
+### 6.1. Lateral Top-1 `OrderLine` by Line Amount
 
 ~~~sql
 select o.id,
@@ -434,31 +434,31 @@ where o.status = :status
 order by o.id
 ~~~
 
-Điều quan trọng:
+Key details:
 
-1. `o` được khai báo trước `left join lateral`.
-2. `from o.lines li` là **correlated path**, tham chiếu collection của đơn hiện tại.
-3. `order by ... desc, li.id asc` sắp theo thành tiền và có tie-breaker bằng ID.
-4. `limit 1` giới hạn **bên trong** subquery correlated, tức top-1 cho mỗi order.
-5. `left join lateral` giữ order không có dòng; các cột `best.*` là null với order đó.
-6. `select` bên ngoài lấy các scalar projection, không fetch một entity graph đầy đủ.
+1. `o` is declared before `left join lateral`.
+2. `from o.lines li` is a **correlated path**, referencing the current order's collection.
+3. `order by ... desc, li.id asc` orders by line amount with an ID tie-breaker.
+4. `limit 1` limits **inside** the correlated subquery—meaning top-1 per order.
+5. `left join lateral` keeps orders without lines; `best.*` columns are null for them.
+6. The outer `select` takes scalar projections rather than fetching a full entity graph.
 
-Đây là **HQL**, không phải SQL PostgreSQL viết trực tiếp. Hibernate dịch HQL qua dialect sang SQL phù hợp database.
+This is **HQL**, not raw PostgreSQL SQL. Hibernate translates HQL via the dialect into database-appropriate SQL.
 
-### 6.2. Kết quả minh họa
+### 6.2. Illustrative Output
 
-Với dữ liệu ở phần 2, nếu lọc cả đơn PAID và DRAFT trong một truy vấn không có `where` trạng thái:
+With the sample data from Section 2, querying both `PAID` and `DRAFT` orders without a status filter:
 
 | orderId | lineId | productName | lineAmount |
 |---:|---:|---|---:|
-| 101 | ID dòng Java Book | Java Book | 400.00 |
-| 102 | ID dòng Monitor | Monitor | 1000.00 |
+| 101 | Java Book line ID | Java Book | 400.00 |
+| 102 | Monitor line ID | Monitor | 1000.00 |
 | 103 | null | null | null |
-| 104 | ID dòng Laptop | Laptop | 1500.00 |
+| 104 | Laptop line ID | Laptop | 1500.00 |
 
-Với order 101, dòng Java Book có thành tiền 400.00 (200 × 2), nên **đó mới là dòng top-1** theo tiêu chí thành tiền. Giá trị chính xác của ID dòng do dữ liệu/thao tác insert quyết định.
+For order 101, Java Book has line amount 400.00 (200 × 2), making **that the top-1 line** by line amount. Exact line IDs depend on insertion order/data.
 
-### 6.3. Inner lateral và left lateral
+### 6.3. Inner Lateral vs. Left Lateral
 
 **Inner lateral:**
 
@@ -472,7 +472,7 @@ join lateral (
 ) picked
 ~~~
 
-Nếu order không có dòng, subquery không trả row, nên order đó bị loại khỏi kết quả.
+If an order has no lines, the subquery returns no rows, so that order is excluded from the result.
 
 **Left lateral:**
 
@@ -486,14 +486,15 @@ left join lateral (
 ) picked
 ~~~
 
-Nếu không có dòng, order vẫn được giữ và `picked.lineId` là null.
+If there are no lines, the order is still retained with `picked.lineId` set to null.
 
-### 6.4. Tại sao không dùng RIGHT/FULL LATERAL?
+### 6.4. Why Not `RIGHT`/`FULL LATERAL`?
 
-HQL mô hình hóa lateral join như phép join tới biểu thức phía phải **phụ thuộc root đã có phía trái**. Hibernate 6.6 hỗ trợ dạng inner/left, không cho right/full lateral theo tài liệu. Nếu cần một dạng FULL OUTER với hai bên độc lập, phải thiết kế lại query hoặc dùng SQL/CTE theo database; không đổi từ khóa một cách máy móc.
-+## 7. Thực thi lateral query qua Hibernate Session và DTO
+HQL models lateral joins as joining to a right-side expression **dependent on an already-declared left-side root**. Hibernate 6.6 supports inner/left forms and does not support right/full lateral per the docs. If you need a `FULL OUTER` style over two independent sides, redesign the query or use DB-specific SQL/CTEs rather than swapping keywords blindly.
 
-Nếu chỉ cần dữ liệu hiển thị, không cần tải đầy đủ Order và OrderLine vào persistence context. Một DTO dạng record biểu diễn đúng những field cần đọc:
+## 7. Executing Lateral Queries via Hibernate `Session` and DTOs
+
+When you only need display data, loading full `Order` and `OrderLine` entities into the persistence context is unnecessary. A Java record DTO models just the required fields:
 
 ~~~java
 package com.example.orders;
@@ -508,9 +509,9 @@ public record OrderTopLine(
 ) {}
 ~~~
 
-Khi dùng `left join lateral`, `lineId`, `productName` và `lineAmount` có thể null vì đơn hàng không có dòng. Đừng dùng primitive `long` cho trường có thể null.
+With `left join lateral`, `lineId`, `productName`, and `lineAmount` can be null for orders without lines. Never use primitive `long` for nullable fields.
 
-### 7.1. HQL với constructor projection
+### 7.1. HQL with Constructor Projection
 
 ~~~java
 import org.hibernate.Session;
@@ -543,9 +544,9 @@ List<OrderTopLine> cards = query
     .getResultList();
 ~~~
 
-Đây là Hibernate-specific HQL, không phải JPQL portable. `entityManager.unwrap(Session.class)` đòi hỏi provider Hibernate; khi Session được unwrap từ EntityManager do Spring/Jakarta EE quản lý, không tự đóng Session/transaction ngoài cơ chế quản lý đó.
+This is Hibernate-specific HQL, not portable JPQL. `entityManager.unwrap(Session.class)` requires Hibernate as provider; when `Session` is unwrapped from a Spring/Jakarta EE-managed `EntityManager`, never close the `Session` or manage transactions outside that container mechanism.
 
-### 7.2. Dùng Tuple nếu danh sách field động
+### 7.2. Using `Tuple` When Fields Are Dynamic
 
 ~~~java
 import jakarta.persistence.Tuple;
@@ -574,17 +575,17 @@ for (Tuple row : query.getResultList()) {
 }
 ~~~
 
-`Tuple` hợp với báo cáo ad hoc; record DTO giúp ràng buộc cấu trúc kết quả khi API có hợp đồng ổn định. Tên alias và Java type phải khớp với SELECT. Đặc biệt, phép nhân `int * BigDecimal` và aggregate phải được ánh xạ sang numeric Java type phù hợp với Hibernate/JDBC version.
+`Tuple` suits ad-hoc reporting; record DTOs enforce structural contracts for stable APIs. Alias names and Java types must match `SELECT`. In particular, expressions like `int * BigDecimal` and aggregates must map to numeric Java types compatible with your Hibernate/JDBC version.
 
-### 7.3. DTO không phải managed entity
+### 7.3. DTOs Are Not Managed Entities
 
-`OrderTopLine` không tự tham gia dirty checking, cascade hoặc lazy loading. Nếu DTO chứa một trường kiểu entity như `PurchaseOrder order`, entity component có thể vẫn là managed. Khi mục tiêu chỉ là read model thuần, nên chọn giá trị scalar thay vì nhúng entity.
+`OrderTopLine` does not participate in dirty checking, cascades, or lazy loading. If a DTO contains an entity field such as `PurchaseOrder order`, that entity component may still be managed. When the goal is a pure read model, prefer scalar fields over embedding entities.
 
-Nếu cần sửa đơn sau khi hiển thị, hãy nhận command DTO, nạp managed PurchaseOrder trong transaction cập nhật rồi áp dụng domain logic; không merge read DTO như thể entity.
+If an order must be edited after display, accept a command DTO, load the managed `PurchaseOrder` inside an update transaction, and apply domain logic—never merge a read DTO as if it were an entity.
 
-## 8. Top-N theo mỗi parent: kết quả có thể nhiều hàng
+## 8. Top-N per Parent: Multiple Output Rows Possible
 
-Lateral join hữu ích hơn khi muốn lấy N dòng hàng cho mỗi đơn, chẳng hạn top 2:
+Lateral joins are even more useful when fetching N lines per order, such as top 2:
 
 ~~~sql
 select o.id as orderId,
@@ -603,9 +604,9 @@ left join lateral (
 order by o.id, picked.amount desc, picked.lineId
 ~~~
 
-Mỗi PurchaseOrder có thể xuất hiện 1–2 lần, hoặc một lần với các trường phía phải là null nếu không có dòng. Vì vậy **row kết quả không còn tương ứng duy nhất một Order**.
+Each `PurchaseOrder` may appear 1–2 times, or once with null right-side columns if it has no lines. Therefore, **each result row no longer corresponds one-to-one with a single `Order`**.
 
-### 8.1. Có thể nhóm kết quả ở tầng Java
+### 8.1. Grouping Results in Java
 
 ~~~java
 public record TopLineRow(
@@ -616,7 +617,7 @@ public record TopLineRow(
 ) {}
 ~~~
 
-Sau khi truy vấn lấy list DTO:
+After fetching the DTO list:
 
 ~~~java
 Map<Long, List<TopLineRow>> byOrder = rows.stream()
@@ -627,27 +628,27 @@ Map<Long, List<TopLineRow>> byOrder = rows.stream()
     ));
 ~~~
 
-Trong bước tạo DTO cha, loại hàng “child null” nếu `lineId == null`. Nếu không, response có thể chứa một child giả. Record DTO constructor không tự gom collection từ nhiều SQL rows thành một object lồng nhau.
+When assembling parent DTOs, filter out "null child" rows where `lineId == null`. Otherwise, responses may contain a phantom child item. A record DTO constructor does not automatically aggregate multiple SQL rows into a nested collection.
 
-### 8.2. ORDER BY trong subquery và outer query khác nhau
+### 8.2. Subquery `ORDER BY` vs. Outer Query `ORDER BY`
 
-- `order by` **trong** lateral subquery quyết định dòng nào thuộc top-N của mỗi parent.
-- `order by` **ngoài** quyết định thứ tự cuối cùng của kết quả gửi về application.
-- `limit N` **trong** subquery giới hạn child cho mỗi parent.
-- `setMaxResults(N)` **ngoài** hoặc limit ở outer query giới hạn **tổng số output rows**, không giới hạn N per parent.
+- `order by` **inside** the lateral subquery picks which rows belong to the top-N of each parent.
+- `order by` **outside** determines the final display order returned to the application.
+- `limit N` **inside** the subquery limits children per parent.
+- Outer `setMaxResults(N)` or outer `limit` limits **total output rows**, not N per parent.
 
-Nếu một order có nhiều child, outer pagination có thể cắt ngang nhóm child của một parent. Đừng dùng `setFirstResult()/setMaxResults()` trên row kết quả top-N rồi diễn giải thành phân trang theo số đơn hàng.
+When an order has multiple children, outer pagination can slice right through a parent's child rows. Never use `setFirstResult()/setMaxResults()` on top-N result rows expecting pagination by order count.
 
-### 8.3. Cách phân trang parent rồi lấy child
+### 8.3. Paginating Parents First, Then Fetching Children
 
-Một chiến lược dễ kiểm soát:
+A controllable strategy:
 
-1. Query trước một page gồm PurchaseOrder IDs theo một thứ tự ổn định, ví dụ `createdAt, id`.
-2. Lấy danh sách IDs đó.
-3. Chạy lateral top-N giới hạn vào `o.id in :orderIds`.
-4. Ghép kết quả theo ID và khôi phục thứ tự parent như page đầu.
+1. Query a page of `PurchaseOrder` IDs using a deterministic sort such as `createdAt, id`.
+2. Collect those IDs.
+3. Run the lateral top-N query restricted to `o.id in :orderIds`.
+4. Group by ID and restore the parent ordering from step 1.
 
-Ví dụ query thứ hai:
+Second query example:
 
 ~~~sql
 select o.id, picked.lineId, picked.amount
@@ -663,27 +664,27 @@ where o.id in :pageIds
 order by o.id, picked.amount desc, picked.lineId
 ~~~
 
-Tránh truyền collection parameter rỗng nếu dialect/provider không hỗ trợ tốt; xử lý page trống ở Java. Cần hiểu transaction isolation nếu data có thể thay đổi giữa hai query. Nếu dùng keyset pagination, cursor phải phản ánh đầy đủ thứ tự sort của parent.
+Avoid passing empty collection parameters if your dialect/provider handles them poorly; short-circuit empty pages in Java. Account for transaction isolation if data can change between the two queries. With keyset pagination, ensure the cursor captures the full parent sort order.
 
-### 8.4. Ties: chọn một hay tất cả dòng đồng hạng?
+### 8.4. Ties: Pick One or All Tied Rows?
 
 ~~~sql
 order by li.quantity * li.unitPrice desc
 limit 1
 ~~~
 
-Nếu hai dòng có cùng thành tiền cao nhất, thứ tự không được bảo đảm. Thêm tie-breaker:
+If two lines tie for the highest amount, selection order is unspecified. Add a tie-breaker:
 
 ~~~sql
 order by li.quantity * li.unitPrice desc, li.id asc
 limit 1
 ~~~
 
-Câu này chọn đúng một dòng đại diện. Nếu yêu cầu lấy **tất cả** dòng đồng hạng cao nhất, cần một thiết kế khác (rank/dense_rank, subquery với max, hoặc native SQL), không thể chỉ dựa vào limit 1.
+This chooses one representative row. If business rules require **all** tied top rows, use a different design (`rank`/`dense_rank`, max-subquery, or native SQL), not `limit 1` alone.
 
-## 9. Vị trí predicate: ON, WHERE và WHERE bên trong lateral
+## 9. Predicate Placement: `ON`, `WHERE`, and Inside Lateral
 
-Xét truy vấn lấy top line có thành tiền tối thiểu:
+Consider finding the top line if its amount meets a minimum:
 
 ~~~sql
 select o.id, picked.lineId, picked.amount
@@ -697,17 +698,17 @@ left join lateral (
 ) picked on picked.amount >= :minimumAmount
 ~~~
 
-Khi top line nhỏ hơn ngưỡng, phía JOIN trở thành null nhưng parent vẫn được giữ.
+When the top line is below the threshold, the joined columns become null, yet the parent remains.
 
-Nếu đặt predicate ở outer WHERE:
+If placed in the outer `WHERE`:
 
 ~~~sql
 where picked.amount >= :minimumAmount
 ~~~
 
-những parent có child null hoặc top line dưới ngưỡng sẽ bị loại, khiến `left join` không còn tác dụng giữ mọi parent đối với điều kiện đó.
+parents with no children or top lines below the threshold are dropped, defeating `left join`'s preservation of parents.
 
-Còn nếu đưa predicate vào lateral subquery trước ORDER BY/LIMIT:
+Whereas placing a predicate inside the lateral subquery before `ORDER BY`/`LIMIT`:
 
 ~~~sql
 left join lateral (
@@ -719,11 +720,11 @@ left join lateral (
 ) picked
 ~~~
 
-nghĩa là “lấy dòng giá cao nhất **trong các dòng có tên khớp**”. Đây có thể là kết quả khác với “lấy dòng giá cao nhất của toàn bộ đơn rồi chỉ giữ nếu tên khớp”. Hãy diễn đạt rõ nghiệp vụ trước khi chuyển predicate.
+means "pick the highest-priced line **among lines matching the name**." That can yield a different result from "pick the highest-priced line overall and keep it only if the name matches." Clarify business intent before moving predicates.
 
-## 10. Correlation scope: chỉ tham chiếu alias đã có trước
+## 10. Correlation Scope: Reference Only Previously Declared Aliases
 
-Ví dụ hợp lệ về ý tưởng:
+Conceptually valid example:
 
 ~~~sql
 from PurchaseOrder o
@@ -735,10 +736,10 @@ left join lateral (
 ) picked
 ~~~
 
-Ở đây `o` được khai báo trước lateral subquery. Ví dụ sai:
+Here `o` is declared before the lateral subquery. Invalid example:
 
 ~~~sql
--- Không dùng được o khi o chưa được khai báo:
+-- Cannot reference o before o is declared:
 from lateral (
     select li.id as lineId
     from o.lines li
@@ -746,9 +747,9 @@ from lateral (
 PurchaseOrder o
 ~~~
 
-Lateral **không** có quyền tham chiếu các alias được khai báo sau nó. Nếu cần hai root khác nhau trong subquery tương quan, phải bảo đảm chúng đều nằm trước subquery trong FROM và query shape được HQL/dialect hỗ trợ.
+Lateral **cannot** reference aliases declared after it. If two outer roots are needed inside a correlated subquery, both must precede the subquery in `FROM` and the query shape must be supported by HQL/dialect.
 
-Một parent có thể có nhiều lateral joins:
+A parent can have multiple lateral joins:
 
 ~~~sql
 select o.id,
@@ -769,13 +770,13 @@ left join lateral (
 ) highQuantity
 ~~~
 
-Hai lateral joins có thể chọn những child khác nhau. Nhưng mỗi lateral subquery có thể gây thêm công việc cho optimizer; với dataset lớn, cân nhắc window query hoặc một derived table tổng hợp thay thế.
+Two lateral joins can pick different child lines. However, each lateral subquery adds optimizer work; on large datasets, compare against a window query or aggregated derived table.
 
-## 11. HQL và SQL của từng database không giống nhau
+## 11. HQL Differs from Each Database's Native SQL
 
-### 11.1. PostgreSQL có SQL LEFT JOIN LATERAL
+### 11.1. PostgreSQL Uses SQL `LEFT JOIN LATERAL`
 
-Đây là **SQL PostgreSQL**, không phải HQL:
+This is **PostgreSQL SQL**, not HQL:
 
 ~~~sql
 SELECT o.id,
@@ -795,11 +796,11 @@ LEFT JOIN LATERAL (
 ORDER BY o.id;
 ~~~
 
-Lateral subquery có thể tham chiếu `o.id`. `ON TRUE` hoàn thiện điều kiện LEFT JOIN SQL khi correlation đã nằm trong subquery. Khi dùng HQL `from o.lines li`, Hibernate tạo điều kiện FK phù hợp.
+The lateral subquery references `o.id`. `ON TRUE` completes the SQL `LEFT JOIN` clause since correlation occurs inside the subquery. When writing HQL `from o.lines li`, Hibernate supplies the appropriate FK condition.
 
-### 11.2. SQL Server dùng APPLY
+### 11.2. SQL Server Uses `APPLY`
 
-Trong SQL Server, truy vấn tương đương có thể viết:
+In SQL Server, the equivalent query is written:
 
 ~~~sql
 SELECT o.id, picked.id AS line_id, picked.amount
@@ -815,32 +816,33 @@ OUTER APPLY (
 ORDER BY o.id;
 ~~~
 
-- `OUTER APPLY` thường có semantics tương đương giữ parent như LEFT JOIN LATERAL.
-- `CROSS APPLY` thường tương đương inner lateral.
-- `TOP (1)` là cú pháp SQL Server trong ví dụ; không phải cú pháp HQL cần viết trong subquery.
-- Cách Hibernate dịch SQL phụ thuộc dialect/version, không nên tự coi bản SQL minh họa là SQL Hibernate chắc chắn tạo ra.
+- `OUTER APPLY` generally matches parent-preserving `LEFT JOIN LATERAL` semantics.
+- `CROSS APPLY` generally matches inner lateral semantics.
+- `TOP (1)` is SQL Server syntax in this example; do not write it inside HQL subqueries.
+- How Hibernate translates SQL depends on dialect and version; never treat an illustrative SQL snippet as guaranteed Hibernate output.
 
-### 11.3. Dialect, version và emulation
+### 11.3. Dialects, Versions, and Emulation
 
-Không phải database nào cũng hỗ trợ native `LATERAL` hoặc `APPLY` theo cùng cú pháp và cùng giới hạn. Hibernate có thể emulation cho một số database/shape không hỗ trợ trực tiếp, nhưng tài liệu HQL cảnh báo emulation có thể **không hiệu quả** và **không hỗ trợ mọi hình dạng query**.
+Not every database supports native `LATERAL` or `APPLY` with identical syntax and constraints. Hibernate can emulate lateral for some unsupported databases/shapes, yet HQL documentation warns that emulation can be **inefficient** and **does not support all query shapes**.
 
-Đối với mỗi dự án, xác định:
+For each project, verify:
 
 - Hibernate ORM major/minor version.
-- Dialect mà Hibernate thực sự sử dụng.
-- Database engine và version.
-- Sự hiện diện của ORDER BY/LIMIT trong correlated subquery.
-- Loại JOIN (inner/left), số level correlation, phép nhóm và projection.
-- SQL được sinh ra, số row, index và execution plan.
+- The actual Dialect Hibernate uses.
+- Database engine and version.
+- Presence of `ORDER BY`/`LIMIT` inside the correlated subquery.
+- Join type (inner/left), correlation depth, grouping, and projection.
+- Generated SQL, row counts, indexes, and execution plan.
 
-Không nên khẳng định “nếu HQL parse được thì mọi DB đều chạy hiệu quả”. Query có thể parse thành công rồi SQL bị DB từ chối, hoặc chạy được nhưng kém hiệu quả.
-+## 12. Khi không dùng được LATERAL: các lựa chọn thay thế
+Never assume "if HQL parses, every DB executes it efficiently." A query can parse cleanly and still be rejected by the DB, or run poorly.
 
-Không phải bài toán nào cũng cần lateral join. Nếu database/dialect không hỗ trợ hoặc SQL dịch ra chạy chậm, hãy cân nhắc aggregate, correlated subquery, derived table với window function, CTE, hai truy vấn hoặc native SQL.
+## 12. Alternatives When `LATERAL` Cannot Be Used
 
-### 12.1. Chỉ cần một giá trị MAX: GROUP BY hoặc scalar subquery
+Not every problem requires a lateral join. If the database/dialect lacks support or translated SQL is slow, consider aggregates, correlated subqueries, derived tables with window functions, CTEs, two queries, or native SQL.
 
-Nếu chỉ hỏi “đơn giá lớn nhất của mỗi đơn”, không cần ID và tên của dòng đạt cực đại:
+### 12.1. Need Only a `MAX` Value: `GROUP BY` or Scalar Subquery
+
+If you only need "the highest unit price per order" without the winning line's ID and product name:
 
 ~~~sql
 select o.id, max(li.unitPrice)
@@ -850,7 +852,7 @@ group by o.id
 order by o.id
 ~~~
 
-Hoặc:
+Or:
 
 ~~~sql
 select o.id,
@@ -860,9 +862,9 @@ select o.id,
 from PurchaseOrder o
 ~~~
 
-Hai query này không yêu cầu lateral. Với order không có dòng, `max` có thể null. Nếu muốn cả tên và ID **của chính dòng có giá trị lớn nhất**, chỉ biết max là không đủ; phải xác định quy tắc xử lý tie và chọn một kỹ thuật khác.
+Neither query requires lateral. For orders without lines, `max` is null. When you also need the name and ID **of the exact line achieving the maximum**, knowing `max` alone is insufficient; define tie semantics and pick another technique.
 
-### 12.2. Chỉ cần kiểm tra tồn tại: EXISTS
+### 12.2. Need Only an Existence Check: `EXISTS`
 
 ~~~sql
 select o.id
@@ -875,11 +877,11 @@ where exists (
 )
 ~~~
 
-`exists` thường diễn đạt đúng hơn nhu cầu yes/no, thay vì tạo derived/lateral table chỉ để xem có child hay không.
+`exists` directly expresses yes/no checks instead of building a derived/lateral table merely to test child presence.
 
-### 12.3. Window function và derived join: top-1 mỗi order
+### 12.3. Window Functions and Derived Joins: Top-1 per Order
 
-Hibernate HQL 6.6 hỗ trợ window expressions như `row_number() over (...)`. Có thể đánh số thứ tự của dòng theo từng order, rồi ghép hạng 1:
+Hibernate HQL 6.6 supports window expressions like `row_number() over (...)`. You can number lines per order and join rank 1:
 
 ~~~sql
 select o.id, ranked.lineId, ranked.name, ranked.amount
@@ -899,15 +901,15 @@ left join (
 order by o.id
 ~~~
 
-Câu này sử dụng **derived join không correlated**. Correlation diễn ra ở `on` của query ngoài, còn subquery trong ngoặc tự đánh số tất cả dòng. `left join` giữ order rỗng.
+This uses an **uncorrelated derived join**. Correlation happens in the outer `on` clause while the subquery numbers all lines. `left join` keeps empty orders.
 
-Nếu muốn top-3, đổi điều kiện `ranked.rn <= 3`. Để giữ **tất cả dòng đồng hạng**, cân nhắc `rank` hoặc `dense_rank` và định nghĩa tie semantics; `row_number` luôn gán thứ hạng số nguyên riêng cho từng row.
+For top-3, change to `ranked.rn <= 3`. To keep **all tied lines**, consider `rank` or `dense_rank` with clear tie semantics; `row_number` always assigns unique integers per row.
 
-So với lateral, window query có thể cho database xử lý theo một phép phân vùng lớn thay vì nhiều index seeks. Nhưng nó cũng có thể cần sort nhiều hàng và bộ nhớ. Không mặc định window luôn nhanh hơn; cần đo plan/khối lượng dữ liệu.
+Compared to lateral, a window query can let the database run one large partition pass instead of repeated index seeks, yet it may also require sorting many rows in memory. Do not assume windows are always faster; measure plans and data volumes.
 
-### 12.4. CTE: đặt tên cho bảng tổng hợp
+### 12.4. CTEs: Naming an Aggregated Table
 
-Hibernate HQL hiện đại có Common Table Expressions:
+Modern Hibernate HQL supports Common Table Expressions:
 
 ~~~sql
 with revenueByCustomer as (
@@ -924,30 +926,30 @@ where r.revenue >= :minimum
 order by r.revenue desc, r.customerId
 ~~~
 
-CTE về cơ bản là một subquery được đặt tên, giúp chia query phức tạp thành phần có nghĩa. HQL CTE có khả năng và giới hạn phụ thuộc version/dialect. Không suy luận CTE bắt buộc được DB materialize hoặc sẽ nhanh hơn derived root; optimizer có thể inline.
+A CTE is essentially a named subquery breaking complex queries into meaningful blocks. HQL CTE capabilities and limits depend on version/dialect. Never assume a CTE is guaranteed to be materialized by the DB or faster than a derived root; the optimizer may inline it.
 
-Một CTE không correlated tự nó không giải bài toán “top-1 row cho từng parent” nếu chưa có chiến lược `row_number`/aggregate hoặc cơ chế khác.
+An uncorrelated CTE by itself does not solve "top-1 row per parent" without `row_number`, aggregation, or another mechanism.
 
-### 12.5. Hai query rồi ghép ở Java
+### 12.5. Two Queries Merged in Java
 
-Một chiến lược đơn giản nếu chỉ cần dữ liệu của page nhỏ:
+A straightforward strategy for small pages:
 
-1. Query một page PurchaseOrder IDs theo sort ổn định.
-2. Query tất cả OrderLine thuộc IDs đó và order theo orderId, amount desc, lineId.
-3. Lấy tối đa N dòng trong từng nhóm ở Java.
-4. Ghép DTO.
+1. Query one page of `PurchaseOrder` IDs with a stable sort.
+2. Query all `OrderLine`s for those IDs ordered by `orderId, amount desc, lineId`.
+3. Take at most N lines per group in Java.
+4. Assemble DTOs.
 
-Cách này tránh lateral, có thể dễ bảo trì và chạy trên nhiều provider. Nhưng query child có thể tải rất nhiều row khi mỗi parent có hàng nghìn lines, nên cần đánh giá memory/network và giới hạn page.
+This avoids lateral, is easy to maintain, and works across providers. However, the child query can load huge row counts if each parent has thousands of lines, so evaluate memory/network usage and page size limits.
 
-### 12.6. Native SQL khi yêu cầu phụ thuộc database
+### 12.6. Native SQL When Database-Specific Features Are Needed
 
-Nếu ứng dụng chỉ hỗ trợ PostgreSQL và muốn tối ưu bằng SQL LATERAL chuyên biệt, native SQL có thể hợp lý. Nếu ứng dụng chỉ hỗ trợ SQL Server, APPLY cũng có thể hợp lý. Khi đó dùng tên bảng/cột thật và result mapping rõ ràng; không đưa chuỗi SQL native vào HQL `createSelectionQuery()`.
+If an app targets only PostgreSQL and wants tuned SQL `LATERAL`, native SQL can be justified. If targeting only SQL Server, `APPLY` can be justified too. Use physical table/column names and explicit result mappings; never pass native SQL strings to HQL `createSelectionQuery()`.
 
-Sự phụ thuộc DB là một quyết định kiến trúc, không phải lỗi. Điều quan trọng là document và test version tương thích.
+A DB dependency is an architectural choice, not a bug. What matters is documenting and testing compatible versions.
 
-## 13. Kiểu dữ liệu và alias của bảng suy ra
+## 13. Data Types and Aliases on Derived Tables
 
-### 13.1. Projection alias là “cột” của derived table
+### 13.1. Projection Aliases Are the Derived Table's "Columns"
 
 ~~~sql
 select d.customerId, d.total
@@ -960,11 +962,11 @@ from (
 ) d
 ~~~
 
-Outer query truy cập `d.customerId` và `d.total` vì query con đã khai báo alias. Không nên trông đợi một biểu thức `sum(...)` không có alias tự sinh tên `total`.
+The outer query accesses `d.customerId` and `d.total` because the inner query declared those aliases. Do not expect an unaliased `sum(...)` expression to automatically expose the name `total`.
 
-### 13.2. Alias bên trong không rò ra bên ngoài
+### 13.2. Inner Aliases Do Not Leak Outward
 
-Ví dụ sai về phạm vi:
+Scope error example:
 
 ~~~sql
 select li.productName
@@ -977,111 +979,112 @@ left join lateral (
 ) picked
 ~~~
 
-`li` chỉ tồn tại bên trong lateral subquery. Outer SELECT phải dùng `picked.productName`.
+`li` exists only inside the lateral subquery. The outer `SELECT` must use `picked.productName`.
 
-### 13.3. HQL dùng property, không dùng tên cột vật lý
+### 13.3. HQL Uses Properties, Not Physical Column Names
 
-Nếu entity field là `productName` và cột DB là `product_name`, viết `li.productName` trong HQL. Việc ánh xạ thành `product_name` thuộc Hibernate dialect/mapping. Với native SQL thì dùng tên cột DB.
+If the entity field is `productName` and the DB column is `product_name`, write `li.productName` in HQL. Mapping to `product_name` is handled by Hibernate's dialect/mapping. Use DB column names only in native SQL.
 
-### 13.4. NULL do LEFT JOIN
+### 13.4. `NULL`s from `LEFT JOIN`
 
-Sau `left join lateral`, field phía phải có thể null. Vì vậy:
+After `left join lateral`, right-side fields can be null. Therefore:
 
-- Dùng `Long`/`BigDecimal` dạng reference cho field nullable trong record DTO.
-- Không dùng Java primitive `long` cho ID phía phải.
-- Tránh `where picked.amount > ...` nếu muốn giữ parent không có child.
-- Chỉ dùng `coalesce(picked.amount, 0)` nếu 0 phản ánh đúng ý nghĩa nghiệp vụ.
-- Nếu cần biết “không có child” khác “child có amount 0”, hãy giữ `picked.lineId` và kiểm tra null.
+- Use reference types like `Long`/`BigDecimal` for nullable fields in record DTOs.
+- Never use primitive `long` for right-side IDs.
+- Avoid `where picked.amount > ...` if parents without children must be preserved.
+- Use `coalesce(picked.amount, 0)` only when 0 accurately reflects business meaning.
+- If you must distinguish "no child" from "child with amount 0," keep `picked.lineId` and check it for null.
 
-### 13.5. Parameter binding
+### 13.5. Parameter Binding
 
-`:status`, `:minimum` và `:pageIds` là value parameters. Bind bằng `setParameter`/`setParameterList` theo API/version. Không ghép chuỗi dữ liệu người dùng vào HQL, kể cả khi query nằm sâu trong derived/lateral subquery.
+`:status`, `:minimum`, and `:pageIds` are value parameters. Bind via `setParameter`/`setParameterList` per API/version. Never concatenate user input into HQL, even deep inside derived/lateral subqueries.
 
-Sort field động không thể thay bằng bind parameter tên cột; chỉ ghép tên attribute từ allowlist của ứng dụng.
+Dynamic sort fields cannot be parameterized as column names; only interpolate attribute names from an application allowlist.
 
-## 14. Phân trang, fetch join và persistence context
+## 14. Pagination, Fetch Joins, and Persistence Context
 
-`limit 2` trong lateral có nghĩa tối đa 2 child cho **mỗi** parent, còn `setMaxResults(20)` của outer SelectionQuery chỉ giới hạn **20 result rows**. Nếu mỗi Order có 2 child, 20 result rows có thể chỉ tương ứng 10 Order IDs.
+`limit 2` inside lateral means at most 2 children **per** parent, whereas `setMaxResults(20)` on the outer `SelectionQuery` limits **20 result rows**. If every `Order` has 2 children, 20 output rows cover only 10 `Order` IDs.
 
-Vì vậy, với API phân trang danh sách đơn hàng kèm top-N lines, thường nên:
+Thus, for paginated order-list APIs with top-N lines, usually:
 
-1. Page parent IDs/summary trước với `order by` ổn định và tie-breaker.
-2. Chạy lateral query cho `where o.id in :pageIds`.
-3. Nhóm lại theo parent IDs và trả theo đúng thứ tự page ban đầu.
+1. Paginate parent IDs/summaries first using deterministic `order by` and a tie-breaker.
+2. Execute the lateral query for `where o.id in :pageIds`.
+3. Group by parent IDs and restore the initial page ordering.
 
-Một query DTO không cần tự tải managed OrderLine entities, giảm nguy cơ lazy loading/N+1 ở tầng ORM. Nhưng nếu sau query service lại gọi repository một lần cho mỗi DTO, vẫn có thể phát sinh N+1 ở tầng ứng dụng.
+A DTO query does not load managed `OrderLine` entities, reducing lazy-loading/N+1 risk at the ORM layer. However, if the service loops over DTOs and calls a repository per DTO afterward, application-level N+1 still occurs.
 
-**Không dùng `join fetch` trong subquery** để cố “tối ưu”: fetch join dành cho entity graph có owner thích hợp; tài liệu HQL không cho phép fetch join trong subquery. Với query chỉ chọn DTO scalar, join thông thường đủ.
+**Do not use `join fetch` inside a subquery** trying to "optimize": fetch joins belong to entity graphs with an appropriate owner; HQL docs disallow fetch joins in subqueries. For scalar DTO projections, ordinary joins suffice.
 
-Nếu output DTO chứa entity `PurchaseOrder` thay vì chỉ ID, entity đó vẫn có thể là managed và nằm trong persistence context. Lateral không tự làm mọi thứ trở thành read-only hay detached.
+If an output DTO embeds a `PurchaseOrder` entity instead of just its ID, that entity can still be managed in the persistence context. Lateral queries do not automatically make everything read-only or detached.
 
-## 15. Hiệu năng: một SQL statement vẫn có thể rất đắt
+## 15. Performance: A Single SQL Statement Can Still Be Expensive
 
-Lateral không nhất thiết tạo N+1 SQL round-trips từ ứng dụng: Hibernate có thể phát **một SQL statement** cho tất cả orders. Nhưng database có thể thực hiện correlated seeks/scans/sorts cho từng row parent trong execution plan.
+Lateral does not necessarily cause N+1 SQL round-trips from the application: Hibernate can emit **one SQL statement** for all orders. Yet the database may perform correlated seeks/scans/sorts for every parent row in the execution plan.
 
-Cần phân biệt:
+Distinguish:
 
-- **N+1 từ ORM/application:** 1 SELECT parent rồi N SELECT child do lazy loading/repository loop.
-- **Correlated work trong database:** một SQL statement thực hiện nested-loop/index lookup cho nhiều parent.
+- **Application/ORM N+1:** 1 parent `SELECT` followed by N child `SELECT`s from lazy loading or repository loops.
+- **In-database correlated work:** one SQL statement performing nested-loop index lookups across many parents.
 
-Giảm round-trip là có ích, nhưng không đảm bảo query tối ưu.
+Reducing round-trips helps, but does not guarantee an optimal query.
 
-### 15.1. Chỉ số nên quan sát
+### 15.1. Metrics to Watch
 
-- Số root rows và phân bố child counts.
-- Số row output sau lateral.
-- Index trên `order_lines.order_id`, biểu thức sắp xếp.
-- Chi phí sort/temp memory, nested loop, repeated index scans.
-- SQL Hibernate sinh ra: native LATERAL/APPLY hay emulation?
-- Số round-trips, thời gian DB và thời gian mapping DTO.
-- Outer pagination/count query và tính nhất quán giữa hai lượt đọc.
+- Root row count and child-count distribution.
+- Output row count after lateral.
+- Indexes on `order_lines.order_id` and sort expressions.
+- Sort/temp memory cost, nested loops, repeated index scans.
+- Generated SQL: native `LATERAL`/`APPLY` or emulation?
+- Round-trips, DB execution time, and DTO mapping time.
+- Outer pagination/count queries and read consistency between two reads.
 
-### 15.2. Index gợi ý theo workload
+### 15.2. Workload-Driven Indexes
 
 ~~~sql
 CREATE INDEX idx_order_lines_order_id
 ON order_lines(order_id);
 ~~~
 
-Khi sort thường xuyên theo `quantity * unit_price`, có thể xem expression index hoặc generated computed column `line_amount` ở DB hỗ trợ. Không giả định index trên riêng `quantity` tự giúp sort theo tích với unitPrice. Việc thêm index phải xét chi phí ghi và kích thước dữ liệu thực tế.
+When frequently sorting by `quantity * unit_price`, consider an expression index or generated computed column `line_amount` on supporting DBs. Do not assume an index on `quantity` alone accelerates sorting by its product with `unitPrice`. Balance new indexes against write cost and table size.
 
-### 15.3. Derived root không chắc là bảng tạm vật lý
+### 15.3. Derived Roots Are Not Guaranteed Materialized Temp Tables
 
-Database optimizer có thể inline derived table, push predicates hoặc materialize kết quả. CTE cũng có những lựa chọn tương tự tùy DB. Cấu trúc dấu ngoặc trong HQL không cho biết chính xác plan. Khi đánh giá, sử dụng `EXPLAIN` và benchmark trên dữ liệu gần production.
-+## 16. Phạm vi phiên bản, JPQL compliance và dialect
+The database optimizer can inline derived tables, push predicates down, or materialize results. CTEs face similar optimizer choices depending on the DB. Parentheses in HQL do not dictate the physical plan. Use `EXPLAIN` and benchmark on production-like data.
 
-### 16.1. Hibernate 5, Hibernate 6 và Hibernate 7
+## 16. Version Scope, JPQL Compliance, and Dialects
 
-Đừng giả định code dùng derived root/lateral trong tài liệu Hibernate 6.6 chạy y nguyên trên Hibernate 5. Query language được mở rộng qua các phiên bản và có thể thay đổi cú pháp, parser, semantic checks hoặc SQL translation.
+### 16.1. Hibernate 5, Hibernate 6, and Hibernate 7
 
-| Môi trường | Điều cần xác nhận |
+Do not assume code using derived roots/lateral from Hibernate 6.6 docs runs unchanged on Hibernate 5. The query language evolved across versions and can change syntax, parser checks, semantic validation, or SQL translation.
+
+| Environment | What to verify |
 |---|---|
-| Hibernate 5.x | Tính năng HQL có sẵn trong đúng version; cân nhắc native SQL nếu thiếu |
-| Hibernate 6.6 | Có hướng dẫn chính thức về derived roots, subqueries in joins và lateral joins |
-| Hibernate 7.x+ | Đọc HQL guide/migration guide đúng phiên bản; không suy ra mọi overload/dialect tương đồng |
-| Provider JPA khác Hibernate | HQL extension không mặc định được hỗ trợ |
-| DB thiếu native LATERAL/APPLY | Hibernate có thể emulate nhưng không với mọi query shape và không chắc tối ưu |
+| Hibernate 5.x | Available HQL features in your exact version; consider native SQL if missing |
+| Hibernate 6.6 | Officially documents derived roots, subqueries in joins, and lateral joins |
+| Hibernate 7.x+ | Read version-matched HQL and migration guides; do not assume identical overloads/dialects |
+| Non-Hibernate JPA providers | HQL extensions are not supported by default |
+| DBs lacking native `LATERAL`/`APPLY` | Hibernate may emulate, yet not all shapes are covered or optimal |
 
-### 16.2. HQL extension không tự trở thành JPQL portable
+### 16.2. HQL Extensions Do Not Automatically Become Portable JPQL
 
-Ví dụ cấu hình:
+Example setting:
 
 ~~~properties
 hibernate.jpa.compliance.query=true
 ~~~
 
-Khi bật strict JPQL compliance, các HQL features ngoài tập chuẩn có thể bị từ chối. Derived roots và lateral joins cần được xét như tính năng đặc thù HQL. Việc đổi interface Java từ `SelectionQuery` sang `TypedQuery` hoặc ngược lại không làm cú pháp thành portable.
+When strict JPQL compliance is enabled, non-standard HQL features may be rejected. Derived roots and lateral joins must be treated as Hibernate-specific features. Switching Java interfaces between `SelectionQuery` and `TypedQuery` does not make syntax portable.
 
-Nếu portability giữa các JPA providers là yêu cầu quan trọng, cân nhắc aggregate/EXISTS/scalar subquery chuẩn JPQL hoặc thiết kế query adapter để cô lập phần HQL-specific.
+If portability across JPA providers is essential, consider standard JPQL aggregates/`EXISTS`/scalar subqueries, or isolate HQL-specific logic behind a query adapter.
 
-### 16.3. Xác định tầng gây lỗi
+### 16.3. Isolating the Failing Layer
 
 ~~~text
 Java source / HQL string
       |
       v
 Hibernate parser + semantic model
-  alias / correlation / kiểu projection
+  aliases / correlation / projection types
       |
       v
 SQL AST + Dialect
@@ -1095,38 +1098,38 @@ JDBC -> Database
 Tuple / DTO result
 ~~~
 
-Nếu HQL parser báo không hiểu `lateral`, đó là vấn đề khác với SQL sinh ra bị DB từ chối. Nếu query chạy đúng nhưng chậm, cần execution plan và số lượng hàng, không chỉ đổi từ khóa trong HQL.
+If the HQL parser rejects `lateral`, that is a different issue from generated SQL being rejected by the DB. If the query returns accurate results slowly, inspect the execution plan and row counts rather than tweaking HQL keywords blindly.
 
-## 17. Thử nghiệm với database mục tiêu
+## 17. Testing Against the Target Database
 
-Vì Hibernate có thể dịch/emulate lateral khác nhau theo dialect, integration test là cần thiết khi ứng dụng phụ thuộc kết quả và hiệu năng của query. Unit test mock repository không kiểm chứng được SQL dialect hay optimizer.
+Because Hibernate translates/emulates lateral differently per dialect, integration tests are essential whenever an app depends on query results and performance. Mocked repository unit tests verify neither SQL dialects nor optimizers.
 
-### 17.1. Dataset tối thiểu
+### 17.1. Minimal Dataset
 
-- Order A có ba lines thành tiền 100, 400, 250.
-- Order B không có line.
-- Order C có một line thành tiền 50.
-- Order D có hai lines bằng tiền nhưng ID khác nhau.
-- Một số đơn PAID/DRAFT để kiểm tra filter.
-- Một đơn có nhiều lines để quan sát chi phí sorting.
+- Order A with three lines totaling 100, 400, 250.
+- Order B with no lines.
+- Order C with one line totaling 50.
+- Order D with two equal-amount lines having distinct IDs.
+- Mix of `PAID`/`DRAFT` orders to test filtering.
+- An order with many lines to observe sorting cost.
 
-### 17.2. Trường hợp cần kiểm chứng
+### 17.2. Cases to Verify
 
-| Trường hợp | Kết quả logic mong đợi |
+| Case | Expected logical outcome |
 |---|---|
-| Inner lateral top-1 | Order B không xuất hiện |
-| Left lateral top-1 | Order B xuất hiện, trường child null |
-| Left lateral top-2 | Order A có tối đa hai output rows |
-| ORDER BY có tie-breaker ID | Order D có lựa chọn ổn định |
-| Derived join với tổng theo order | Order B có tổng null nếu không có nhóm |
-| Derived join global `limit 1` | Chỉ một child trên toàn bộ tập, không phải top-1 per order |
-| Condition trên child ở outer WHERE | Có thể làm mất order không có line |
-| Predicate trong ON | Có thể giữ order với child null |
-| Outer limit top-2 | Giới hạn rows, không phải số đơn |
+| Inner lateral top-1 | Order B omitted |
+| Left lateral top-1 | Order B included, child fields null |
+| Left lateral top-2 | Order A yields at most two output rows |
+| `ORDER BY` with ID tie-breaker | Order D produces deterministic choice |
+| Derived join with per-order sum | Order B has null sum when ungrouped |
+| Derived join with global `limit 1` | Only one child across the whole set, not top-1 per order |
+| Child condition in outer `WHERE` | Drops orders with no lines |
+| Predicate in `ON` | Preserves orders with null child |
+| Outer limit top-2 | Limits output rows, not order count |
 
-Chạy query trong transaction rõ ràng và dùng dữ liệu đã commit để kết quả test không bị ảnh hưởng bởi state cũ của persistence context.
+Run tests inside clear transactions using committed fixture data so results are not skewed by stale persistence context state.
 
-### 17.3. Mẫu repository đơn giản
+### 17.3. Simple Repository Example
 
 ~~~java
 @Repository
@@ -1163,54 +1166,54 @@ public class HibernateOrderHighlightsReader {
 }
 ~~~
 
-Mẫu minh họa cần import `jakarta.persistence.EntityManager`, `PersistenceContext`, `org.hibernate.Session` và các annotation của Spring. Giả định Spring đã cấu hình Hibernate và transaction manager phù hợp. Không tự đóng Session được unwrap từ EntityManager do Spring quản lý.
+This sample requires imports for `jakarta.persistence.EntityManager`, `PersistenceContext`, `org.hibernate.Session`, and Spring annotations. It assumes Spring configures Hibernate and a transaction manager. Do not close a `Session` unwrapped from a Spring-managed `EntityManager`.
 
-`@Transactional(readOnly = true)` là hint/optimization của framework, không phải quyền DB đảm bảo tuyệt đối cấm thao tác ghi.
+`@Transactional(readOnly = true)` is a framework hint/optimization, not a DB-level guarantee prohibiting writes.
 
-### 17.4. Quan sát SQL và execution plan
+### 17.4. Observing SQL and Execution Plans
 
-Trong môi trường test:
+In your test environment:
 
-1. Bật SQL logging phù hợp Hibernate version.
-2. Xem SQL sinh ra dùng LATERAL, APPLY hay emulation.
-3. Kiểm tra số SQL statements, số rows và các trường được select.
-4. Dùng `EXPLAIN` hoặc execution plan của DB đích.
-5. So sánh lateral với window/CTE/aggregate trên dataset đại diện.
-6. Không ghi bind values nhạy cảm vào log production nếu chưa có chính sách bảo vệ.
+1. Enable SQL logging matching your Hibernate version.
+2. Inspect whether generated SQL uses `LATERAL`, `APPLY`, or emulation.
+3. Check SQL statement count, row counts, and selected columns.
+4. Run `EXPLAIN` or the target DB's execution plan tool.
+5. Compare lateral against window/CTE/aggregate queries on representative datasets.
+6. Never log sensitive bind values to production logs without data protection policies.
 
-Không dùng kết quả benchmark trên DB in-memory khác production để khẳng định khả năng hay hiệu năng của PostgreSQL/SQL Server đang triển khai.
+Do not cite benchmarks from a non-production in-memory DB to claim capability or performance on deployed PostgreSQL or SQL Server.
 
-## 18. Các lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng tiếp cận |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| HQL parser không nhận `lateral` | Hibernate version hoặc strict JPQL compliance | Xem HQL guide/version/config |
-| Derived root báo lỗi correlation | Subquery FROM tham chiếu alias ngoài | Chuyển sang lateral hoặc viết lại |
-| Derived table không có `total` | Projection thiếu alias | Đặt `sum(...) as total` |
-| Outer SELECT không nhận `li.id` | `li` là alias nội bộ | Dùng alias projection `picked.lineId` |
-| Lateral không nhận outer alias | Alias được khai báo sau hoặc ngoài scope | Đặt root trước lateral |
-| Chọn top-1 nhưng chỉ một parent có kết quả | Derived join với global LIMIT 1 | Dùng correlated lateral/window |
-| Parent rỗng bị mất | Inner lateral hoặc outer WHERE lọc null | Left lateral và predicate phù hợp |
-| Top-1 thay đổi giữa các lần chạy | Thiếu tie-breaker | Thêm `li.id` vào ORDER BY |
-| Top-2 tạo duplicate order IDs | Một parent có nhiều result rows | Flat DTO/grouping đúng |
-| Pagination trả ít parent | Giới hạn outer result rows | Page parent IDs trước |
-| Query chạy trên Postgres nhưng DB khác báo lỗi | Dialect emulation/support | Xem SQL, dùng fallback |
-| Query chạy được nhưng chậm | Repeated scan/sort, index thiếu, emulation | EXPLAIN/index/window alternative |
-| DTO constructor không khớp | Kiểu/thứ tự/nullability projection | Sửa constructor và alias |
-| HQL dùng `order_id` sai | Tên cột SQL thay cho Java attribute | Dùng `li.order.id` |
-| Native SQL Server không chạy trên Postgres | `TOP/APPLY` khác `LIMIT/LATERAL` | Dùng SQL đúng DB hoặc HQL dialect |
-| Count page không khớp | Join top-N nhân rows | Count parent riêng |
-| Parent có no lines bị render child giả | Left join tạo row với child null | Lọc `lineId == null` khi nhóm |
+| HQL parser rejects `lateral` | Hibernate version or strict JPQL compliance | Check HQL guide/version/config |
+| Derived root reports correlation error | `FROM` subquery references outer alias | Switch to lateral or rewrite |
+| Derived table lacks `total` | Projection missing alias | Add `sum(...) as total` |
+| Outer `SELECT` rejects `li.id` | `li` is an inner alias | Use projection alias `picked.lineId` |
+| Lateral fails to see outer alias | Alias declared afterward or out of scope | Declare root before lateral |
+| Top-1 returns match for only one parent | Derived join with global `LIMIT 1` | Use correlated lateral or window |
+| Empty parents disappear | Inner lateral or outer `WHERE` drops nulls | Use left lateral and proper predicates |
+| Top-1 changes across runs | Missing tie-breaker | Add `li.id` to `ORDER BY` |
+| Top-2 emits duplicate order IDs | Multiple output rows per parent | Flat DTO and group cleanly |
+| Pagination returns fewer parents | Limiting outer result rows | Paginate parent IDs first |
+| Works on Postgres, fails on another DB | Dialect emulation/support | Check SQL, use fallback |
+| Runs correctly yet slowly | Repeated scans/sorts, missing index, emulation | `EXPLAIN`, index, window alternative |
+| DTO constructor mismatch | Projection types/order/nullability mismatch | Align constructor and aliases |
+| HQL uses `order_id` wrongly | SQL column name instead of Java attribute | Use `li.order.id` |
+| Native SQL Server fails on Postgres | `TOP/APPLY` differs from `LIMIT/LATERAL` | Use DB-appropriate SQL or HQL dialect |
+| Page count mismatches | Top-N join multiplies rows | Count parents separately |
+| Parent with no lines renders fake child | Left join produces null-child row | Filter `lineId == null` when grouping |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1 — Derived root
+### Exercise 1 — Derived Root
 
-Viết HQL derived root tổng doanh thu theo `customerId` cho đơn PAID, sau đó lọc khách có doanh thu vượt `:minimum`.
+Write an HQL derived root summing revenue by `customerId` for `PAID` orders, then filtering customers whose revenue exceeds `:minimum`.
 
-**Gợi ý:** group by `o.customerId`, đặt alias `customerId`/`revenue`, outer query dùng `sales.revenue`.
+**Hint:** group by `o.customerId`, alias `customerId`/`revenue`, reference `sales.revenue` in the outer query.
 
-### Bài 2 — Sai correlation
+### Exercise 2 — Invalid Correlation
 
 ~~~sql
 from PurchaseOrder o,
@@ -1221,125 +1224,122 @@ from PurchaseOrder o,
 ) d
 ~~~
 
-**Câu hỏi:** tại sao không phải derived root hợp lệ?
+**Question:** why is this not a valid derived root?
 
-**Đáp án:** Subquery trong FROM tham chiếu `o` của root ngoài; derived root phải uncorrelated. Có thể dùng scalar subquery hoặc lateral.
+**Answer:** The `FROM` subquery references `o` from the outer root; derived roots must be uncorrelated. Use a scalar subquery or lateral instead.
 
-### Bài 3 — Global LIMIT
+### Exercise 3 — Global `LIMIT`
 
-Một derived join độc lập dùng `order by li.unitPrice desc limit 1`.
+An independent derived join uses `order by li.unitPrice desc limit 1`.
 
-**Câu hỏi:** nó chọn top-1 mỗi order không?
+**Question:** does it select top-1 per order?
 
-**Đáp án:** Không. Nó chọn một dòng global trong subquery trước khi JOIN.
+**Answer:** No. It picks one global row inside the subquery before joining.
 
-### Bài 4 — Không mất parent
+### Exercise 4 — Preserving Parents
 
-Một Order không có lines vẫn phải xuất hiện.
+An `Order` without lines must still appear.
 
-**Câu hỏi:** dùng loại lateral nào?
+**Question:** which lateral join type should be used?
 
-**Đáp án:** `left join lateral`; DTO phía child phải cho phép null.
+**Answer:** `left join lateral`; child fields in the DTO must allow null.
 
-### Bài 5 — Top-2 và phân trang
+### Exercise 5 — Top-2 and Pagination
 
-Lateral dùng `limit 2`, query ngoài `setMaxResults(20)`.
+Lateral uses `limit 2`, outer query sets `setMaxResults(20)`.
 
-**Câu hỏi:** có chắc API trả 20 orders không?
+**Question:** is the API guaranteed to return 20 orders?
 
-**Đáp án:** Không. 20 là số output rows, có thể có nhiều rows cho mỗi Order.
+**Answer:** No. 20 caps output rows, and each `Order` can occupy multiple rows.
 
-### Bài 6 — Tie-breaker
+### Exercise 6 — Tie-Breaker
 
-Hai OrderLine có cùng thành tiền.
+Two `OrderLine` rows have identical line amounts.
 
-**Câu hỏi:** `order by amount desc limit 1` có luôn chọn cùng một lineId?
+**Question:** will `order by amount desc limit 1` always pick the same `lineId`?
 
-**Đáp án:** Không có bảo đảm. Thêm khóa ổn định như `li.id asc`.
+**Answer:** No guarantee. Add a deterministic key such as `li.id asc`.
 
-### Bài 7 — ON khác WHERE
+### Exercise 7 — `ON` vs. `WHERE`
 
-Truy vấn left lateral nhưng có `where picked.amount > :minimum`.
+A left lateral query adds `where picked.amount > :minimum`.
 
-**Câu hỏi:** vì sao Order không có lines bị loại?
+**Question:** why are `Order`s without lines dropped?
 
-**Đáp án:** WHERE trên giá trị null không thỏa điều kiện; cân nhắc đặt predicate trong ON hoặc xử lý null theo nghiệp vụ.
+**Answer:** `WHERE` fails on null values; consider placing the predicate in `ON` or handling nulls per business rules.
 
-### Bài 8 — Strict JPQL
+### Exercise 8 — Strict JPQL
 
-Ứng dụng bật `hibernate.jpa.compliance.query=true`.
+The application enables `hibernate.jpa.compliance.query=true`.
 
-**Câu hỏi:** có thể mặc định dùng `left join lateral` không?
+**Question:** can you rely on `left join lateral` by default?
 
-**Định hướng:** Không. LATERAL là extension HQL; phải kiểm tra compliance setting và feature support.
+**Direction:** No. `LATERAL` is an HQL extension; check compliance settings and feature support.
 
-### Bài 9 — Truy vấn chỉ cần MAX
+### Exercise 9 — Only `MAX` Needed
 
-Dashboard chỉ cần giá đơn vị cao nhất trên mỗi Order.
+A dashboard needs only the highest unit price per `Order`.
 
-**Câu hỏi:** lateral có phải lựa chọn duy nhất?
+**Question:** is lateral the only option?
 
-**Đáp án:** Không. `max` + group by hoặc scalar correlated subquery đơn giản hơn.
+**Answer:** No. `max` + `group by` or a scalar correlated subquery is simpler.
 
-### Bài 10 — Window alternative
+### Exercise 10 — Window Alternative
 
-DB không hỗ trợ lateral query shape mong muốn nhưng hỗ trợ window functions.
+A DB lacks support for the desired lateral shape yet supports window functions.
 
-**Câu hỏi:** làm sao chọn top-1 per order?
+**Question:** how do you pick top-1 per order?
 
-**Định hướng:** derived join với `row_number() over(partition by orderId order by amount desc, lineId)` rồi lọc `rn = 1` ở ON.
+**Direction:** derived join with `row_number() over(partition by orderId order by amount desc, lineId)` and filter `rn = 1` in `ON`.
 
-### Bài 11 — SQL khác dialect
+### Exercise 11 — Cross-Dialect SQL
 
-Một developer copy SQL PostgreSQL `LEFT JOIN LATERAL` sang SQL Server.
+A developer copies PostgreSQL `LEFT JOIN LATERAL` SQL to SQL Server.
 
-**Câu hỏi:** hướng thay thế?
+**Question:** what are the alternatives?
 
-**Định hướng:** `OUTER APPLY`/`CROSS APPLY` khi viết SQL Server native, hoặc để Hibernate dialect dịch HQL nếu hỗ trợ.
+**Direction:** `OUTER APPLY`/`CROSS APPLY` for native SQL Server, or let the Hibernate dialect translate HQL if supported.
 
-### Bài 12 — Plan chậm
+### Exercise 12 — Slow Plan
 
-Một lateral top-1 mất nhiều thời gian khi có 100.000 orders.
+A lateral top-1 query slows down at 100,000 orders.
 
-**Câu hỏi:** nên kiểm tra gì trước khi đổi sang window query?
+**Question:** what should you inspect before switching to a window query?
 
-**Định hướng:** index FK, expression sort, SQL được dịch/emulate, parent-child cardinality, execution plan, memory và latency trên DB thật.
+**Direction:** FK index, expression sort, generated/emulated SQL, parent-child cardinality, execution plan, memory, and latency on the real DB.
 
-## 20. Tổng kết
+## 20. Summary
 
-Ba hình thức quan trọng:
+Three key forms:
 
-| Hình thức | Có được correlate tới root trước trong FROM? | Trường hợp phù hợp |
+| Form | Can correlate to preceding `FROM` root? | Best suited for |
 |---|---|---|
-| **Derived root** | Không | Một bảng trung gian tổng hợp độc lập để query ngoài lọc/sort |
-| **Derived join** không lateral | Không ở trong subquery; liên kết bằng ON | Ghép dữ liệu tổng hợp theo khóa với parent |
-| **Lateral join** | Có, với root/alias đã khai báo trước | Top-N theo từng parent, correlated result |
+| **Derived root** | No | An independent aggregated intermediate table filtered/sorted by an outer query |
+| **Non-lateral derived join** | Not inside subquery; linked via `ON` | Joining key-aggregated data to a parent |
+| **Lateral join** | Yes, to previously declared roots/aliases | Top-N per parent, correlated row results |
 
-Những điểm cần nhớ:
+Points to remember:
 
-- Derived root phải **uncorrelated**; lateral cho phép subquery tương quan với phía trái.
-- `limit 1` trong derived query độc lập là **global top-1**, không phải top-1 mỗi parent.
-- Inner lateral có thể loại parent không có child; left lateral giữ parent với field child null.
-- Alias trong projection của subquery quyết định những field outer query truy cập được.
-- Lateral HQL là extension Hibernate, không tự portable như JPQL chuẩn.
-- Hibernate có thể dịch hoặc emulate theo dialect, nhưng không đảm bảo mọi hình dạng truy vấn được hỗ trợ hoặc tối ưu.
-- Với nhu cầu MAX/EXISTS, aggregate và scalar subquery thường đơn giản hơn.
-- Với top-N, so sánh lateral, window, derived join/CTE và query tách theo page.
-- Pagination, tie-breaker, nullability, type mapping và execution plan đều quan trọng.
+- Derived roots must be **uncorrelated**; lateral allows subqueries to correlate with the left side.
+- `limit 1` inside an independent derived query is **global top-1**, not top-1 per parent.
+- Inner lateral excludes parents without children; left lateral keeps parents with null child fields.
+- Projection aliases inside the subquery define which fields the outer query can access.
+- HQL lateral is a Hibernate extension, not automatically portable JPQL.
+- Hibernate can translate or emulate per dialect, yet does not guarantee all shapes are supported or optimal.
+- For `MAX`/`EXISTS`, aggregates and scalar subqueries are usually simpler.
+- For top-N, compare lateral, windows, derived joins/CTEs, and two-step paged queries.
+- Pagination, tie-breakers, nullability, type mapping, and execution plans all matter.
 
-Câu hỏi dẫn dắt: **“Subquery này tính một lần trên toàn tập dữ liệu, hay cần tham chiếu từng parent đang được xử lý?”** Nếu độc lập, cân nhắc derived root/join; nếu phụ thuộc parent, lateral có thể là công cụ thích hợp trong phạm vi hỗ trợ.
+Guiding question: **"Is this subquery computed once over the dataset, or must it reference each parent row being processed?"** If independent, consider derived roots/joins; if parent-dependent, lateral can be the right tool within supported bounds.
 
-### Tài liệu chính thức
+### Official References
 
-- [Hibernate ORM 6.6 — A Guide to Hibernate Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — derived roots, subqueries in joins, lateral, window functions và CTE.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — HQL, fetching và thực thi truy vấn.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — chọn hướng dẫn/Javadoc khớp version.
-- [SelectionQuery API — Hibernate 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/SelectionQuery.html) — truy vấn đọc có kiểu.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — giới hạn JPQL portable.
-- [PostgreSQL — Table Expressions](https://www.postgresql.org/docs/current/queries-table-expressions.html) — SQL LATERAL.
-- [Microsoft SQL Server — FROM/APPLY](https://learn.microsoft.com/en-us/sql/t-sql/queries/from-transact-sql) — CROSS APPLY và OUTER APPLY.
+- [Hibernate ORM 6.6 — A Guide to Hibernate Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — derived roots, subqueries in joins, lateral, window functions, and CTEs.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — HQL, fetching, and query execution.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — select guides/Javadoc matching your version.
+- [SelectionQuery API — Hibernate 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/SelectionQuery.html) — typed selection queries.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — portable JPQL boundaries.
+- [PostgreSQL — Table Expressions](https://www.postgresql.org/docs/current/queries-table-expressions.html) — SQL `LATERAL`.
+- [Microsoft SQL Server — FROM/APPLY](https://learn.microsoft.com/en-us/sql/t-sql/queries/from-transact-sql) — `CROSS APPLY` and `OUTER APPLY`.
 
-> Khi triển khai, hãy đối chiếu Hibernate major/minor version, dialect, database engine/version và SQL thực sự được sinh ra. Kiểm thử trên database đích trước khi dựa vào một HQL lateral/derived query trong logic nghiệp vụ quan trọng.
-
-
-
+> In implementation, cross-check your Hibernate major/minor version, dialect, database engine/version, and actual generated SQL. Test on the target database before relying on an HQL lateral/derived query in critical business logic.

@@ -1,24 +1,24 @@
-# Vùng đệm thực thể, tập hợp và khóa tự nhiên
+# Entity, Collection, and Natural-ID Cache Regions
 
-Hibernate có thể giảm số lượt truy cập database bằng cách giữ lại một phần dữ liệu đã đọc trong cache. Tuy nhiên, nói “bật cache cho entity” chưa đủ để hiểu hệ thống sẽ lưu cái gì, dùng khóa nào và cache đó có giúp truy vấn liên quan đến collection hoặc natural ID hay không.
+Hibernate can reduce database round-trips by retaining previously read data in a cache. However, saying "enable caching for an entity" is not enough to understand what the system will store, which key it uses, or whether that cache helps queries involving collections or natural IDs.
 
-Trong **second-level cache (L2 cache)**, Hibernate phân biệt các nhóm vùng đệm (**cache region**) với trách nhiệm khác nhau:
+In the **second-level cache (L2 cache)**, Hibernate distinguishes **cache regions** with different responsibilities:
 
-1. **Entity region:** lưu trạng thái persistent của entity để có thể nạp entity theo **primary key** mà không phải luôn thực hiện SQL SELECT.
-2. **Collection region:** lưu trạng thái của một collection association theo **collection role và owner key**; với collection chứa entity, dữ liệu chủ yếu giúp biết **những phần tử nào thuộc collection**.
-3. **Natural-id region:** lưu phép ánh xạ từ **natural key** (ví dụ SKU, ISBN) sang **primary key** của entity để tối ưu việc tra cứu bằng business key.
+1. **Entity region:** stores the persistent state of an entity so it can be loaded by **primary key** without always executing a SQL SELECT.
+2. **Collection region:** stores the state of a collection association by **collection role and owner key**; for collections of entities, the data primarily identifies **which elements belong to the collection**.
+3. **Natural-id region:** stores the mapping from a **natural key** (e.g., SKU, ISBN) to the entity's **primary key** to optimize lookups by business key.
 
-Ví dụ:
+For example:
 
 ~~~text
-Product có:
+Product has:
     id  = 42
     sku = "BOOK-001"
     name = "Hibernate Fundamentals"
     category_id = 7
 
 Entity region:
-    (Product, 42) -> trạng thái name, sku, category_id, ...
+    (Product, 42) -> state for name, sku, category_id, ...
 
 Natural-id region:
     (Product, "BOOK-001") -> 42
@@ -27,15 +27,15 @@ Collection region:
     (Category.products, 7) -> [42, 51, 89, ...]
 ~~~
 
-Ba vùng trên không thay thế nhau. Natural-id region **không chứa toàn bộ Product**, collection region **không nhất thiết chứa mọi thuộc tính Product**, và entity region **không tự cho biết danh sách các Product thuộc Category 7**.
+These three regions do not substitute for one another. The natural-id region **does not contain the full Product**, the collection region **does not necessarily hold all Product attributes**, and the entity region **does not automatically know the list of Products belonging to Category 7**.
 
-Bài học thuộc chương **Bộ nhớ đệm** trong module *Data Persistence Relational Access ORM Hibernate*. Chúng ta sẽ phân biệt ba loại region, tìm hiểu cách đánh dấu cache bằng annotation, cách cache phối hợp với persistence context, chiến lược nhất quán dữ liệu, tình huống cập nhật, vấn đề hiệu năng và cách quan sát hành vi khi triển khai.
+This lesson belongs to the **Caching** chapter in the *Data Persistence Relational Access ORM Hibernate* module. We will distinguish the three region types, learn how to mark caches with annotations, see how caching coordinates with the persistence context, examine data consistency strategies, update scenarios, performance pitfalls, and observability in deployment.
 
-Ví dụ dùng Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM 6.x/7.x và cú pháp SQL thông dụng. Vài API thuộc riêng Hibernate hoặc phụ thuộc cache provider; những điểm này được nêu rõ.
+Examples use Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM 6.x/7.x, and standard SQL syntax. Some APIs are Hibernate-specific or cache-provider-dependent; these cases are explicitly noted.
 
-## 1. Cache giải quyết vấn đề gì?
+## 1. What problem does caching solve?
 
-Giả sử 10.000 request cùng cần thông tin một loại sản phẩm phổ biến. Nếu mỗi request có Session riêng và đều truy vấn:
+Suppose 10,000 requests need details for the same popular product. If each request opens its own Session and runs:
 
 ~~~sql
 SELECT id, sku, name, category_id
@@ -43,9 +43,9 @@ FROM products
 WHERE id = 42;
 ~~~
 
-database phải phục vụ nhiều lượt đọc gần như giống nhau. Với entity được phép lưu trong L2 cache và backend có dữ liệu hợp lệ, một số request có thể tạo entity từ cached state, giảm round trip.
+the database must serve thousands of nearly identical reads. If the entity is eligible for L2 caching and the backend holds valid data, subsequent requests can materialize the entity from cached state, reducing round-trips.
 
-Nhưng một request khác muốn xem danh sách sản phẩm của Category 7:
+However, another request wants the product list for Category 7:
 
 ~~~sql
 SELECT id
@@ -53,9 +53,9 @@ FROM products
 WHERE category_id = 7;
 ~~~
 
-Ngay cả khi đã cache từng Product theo ID, Hibernate **không tự suy ra tất cả Product thuộc Category 7** từ những entry Product đã từng được lưu. Đó là bài toán membership của collection, hoặc một query result riêng.
+Even if every individual `Product` is cached by ID, Hibernate **cannot infer all Products belonging to Category 7** from previously stored Product entries. That is a collection membership problem, or a separate query result.
 
-Tương tự, một request biết SKU `BOOK-001` nhưng không biết ID 42:
+Similarly, a request knows SKU `BOOK-001` but not ID 42:
 
 ~~~sql
 SELECT id
@@ -63,19 +63,19 @@ FROM products
 WHERE sku = 'BOOK-001';
 ~~~
 
-Entity region chỉ được tra theo ID, nên có thể cần thêm bước đổi SKU thành ID. Natural-id region phục vụ chính bước này.
+The entity region is only looked up by ID, so an extra step to resolve SKU to ID may be required. The natural-id region serves precisely this step.
 
-**Ba loại region giải quyết ba dạng tra cứu khác nhau:**
+**The three region types address three distinct lookup patterns:**
 
-| Câu hỏi | Loại region phù hợp |
+| Question | Appropriate region type |
 | --- | --- |
-| “Product ID 42 có những thuộc tính gì?” | Entity region |
-| “Category ID 7 có những Product nào?” | Collection region |
-| “SKU BOOK-001 ứng với Product ID nào?” | Natural-id region |
+| "What attributes does Product ID 42 have?" | Entity region |
+| "Which Products belong to Category ID 7?" | Collection region |
+| "Which Product ID corresponds to SKU BOOK-001?" | Natural-id region |
 
-## 2. Cache tầng một và cache tầng hai không giống nhau
+## 2. First-level cache and second-level cache are not the same
 
-Trước khi bàn về cache region, cần phân biệt hai cấp:
+Before discussing cache regions, distinguish the two levels:
 
 ~~~text
 Application code
@@ -100,76 +100,76 @@ Database
 
 ### First-level cache (L1)
 
-L1 là persistence context gắn với một `Session` hoặc `EntityManager`. Nó lưu managed entity instance và thông tin tracking cần thiết cho dirty checking.
+L1 is the persistence context bound to a single `Session` or `EntityManager`. It stores managed entity instances and tracking state needed for dirty checking.
 
 ~~~java
 Product first = session.find(Product.class, 42L);
 Product second = session.find(Product.class, 42L);
 
-System.out.println(first == second); // true trong cùng Session.
+System.out.println(first == second); // true within the same Session.
 ~~~
 
-Trong cùng persistence context, một entity identity được biểu diễn bởi cùng managed instance. Nếu không có yêu cầu refresh đặc biệt, `find` lần hai thường không cần đọc lại trạng thái entity từ database.
+Within the same persistence context, an entity identity is represented by the same managed instance. Without a special refresh request, the second `find` generally does not need to re-read entity state from the database.
 
-L1 có những đặc điểm:
+Characteristics of L1:
 
-- Tự tồn tại cùng persistence context, không cần `@Cache`.
-- Không được chia sẻ trực tiếp giữa các Session.
-- Quản lý Java object, identity, dirty checking và vòng đời entity.
-- `clear()`/`detach()` có tác động đến managed state trong L1.
-- L1 có thể giữ object đã đọc/cập nhật trong transaction ngay cả khi L2 đã bị evict.
+- Exists automatically with the persistence context; does not need `@Cache`.
+- Is not shared directly across Sessions.
+- Manages Java objects, identity, dirty checking, and entity lifecycle.
+- `clear()`/`detach()` affect managed state in L1.
+- L1 can still hold objects read/updated in a transaction even if L2 has been evicted.
 
 ### Second-level cache (L2)
 
-L2 được phối hợp bởi `SessionFactory` và backend cache. Nó có thể chia sẻ cached data giữa nhiều Session cùng SessionFactory. Nếu provider hỗ trợ phân tán, dữ liệu có thể được chia sẻ giữa nhiều node theo cấu hình.
+L2 is coordinated by `SessionFactory` and a cache backend. It can share cached data across multiple Sessions of the same `SessionFactory`. If the provider supports distribution, data can be shared across multiple nodes per configuration.
 
-Đặc điểm:
+Characteristics:
 
-- Không tự động cache mọi entity/collection chỉ vì chúng có mapping.
-- Cần cấu hình region factory/provider và đánh dấu những entity/collection đủ điều kiện cache.
-- Lưu dữ liệu dạng cache entry, **không lưu và chia sẻ cùng managed Java instance** giữa các Session.
-- Cache eviction/TTL/concurrency được điều phối ở vùng đệm và cache provider.
-- Có rủi ro stale data nếu dữ liệu bị thay đổi ngoài Hibernate.
+- Does not automatically cache every entity/collection just because it is mapped.
+- Requires configuring a region factory/provider and marking eligible entities/collections.
+- Stores data as cache entries, **does not store and share the same managed Java instance** across Sessions.
+- Cache eviction/TTL/concurrency are coordinated at the region and cache provider level.
+- Carries stale data risks if data is modified outside Hibernate.
 
-**L2 hit không có nghĩa hai Session sử dụng cùng object Java.** Mỗi Session vẫn tạo/quản lý entity instance riêng trong L1 của nó.
+**An L2 hit does not mean two Sessions share the same Java object.** Each Session still creates/manages its own entity instance inside its L1.
 
-## 3. “Region” là gì?
+## 3. What is a "region"?
 
-Cache region là một namespace logic trong L2 cache. Hibernate dùng tên region để nhóm các cache entry thuộc cùng entity hierarchy, collection role hoặc natural-id mapping.
+A cache region is a logical namespace in the L2 cache. Hibernate uses region names to group cache entries belonging to the same entity hierarchy, collection role, or natural-id mapping.
 
-Một provider có thể cấu hình riêng cho từng region:
+A provider can configure each region independently for:
 
-- Dung lượng tối đa và chính sách eviction.
+- Maximum capacity and eviction policy.
 - TTL/time-to-idle.
-- Memory/disk tier.
-- Local cache hay distributed cache.
-- Chính sách replication/invalidation giữa node.
-- Serialization và object copy.
+- Memory/disk tiers.
+- Local vs. distributed caching.
+- Replication/invalidation policies across nodes.
+- Serialization and object copying.
 - Transaction/concurrency support.
-- Monitoring, số lần hit/miss/put.
+- Monitoring and hit/miss/put counts.
 
-Ví dụ định danh region trong một catalog:
+Example region naming in a catalog:
 
 ~~~text
-catalog.product            entity region cho Product
-catalog.category           entity region cho Category
-catalog.category.products  collection region cho Category.products
-catalog.product-natural    natural-id region cho Product.sku
+catalog.product            entity region for Product
+catalog.category           entity region for Category
+catalog.category.products  collection region for Category.products
+catalog.product-natural    natural-id region for Product.sku
 ~~~
 
-Tên ở đây do ứng dụng lựa chọn. Không phải table name bắt buộc và không phải một schema database.
+These names are chosen by the application. They are not mandatory table names or database schemas.
 
-Nếu không chỉ định tên region, Hibernate có quy tắc đặt tên mặc định theo entity name hoặc collection role. Với natural ID, tên mặc định thường có dạng `EntityName##NaturalId`; nên kiểm tra theo phiên bản/provider thực tế.
+If no region name is specified, Hibernate applies default naming rules based on entity name or collection role. For natural IDs, the default name is typically shaped like `EntityName##NaturalId`; verify against your actual version/provider.
 
-**Region là ranh giới cache configuration và lookup, không phải bảng dữ liệu mới trong database.**
+**A region is a boundary for cache configuration and lookup, not a new table in the database.**
 
-## 4. Hình dung nội dung ba loại region
+## 4. Visualizing the contents of the three region types
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ~~~sql
 INSERT INTO categories(id, code, name)
-VALUES (7, 'JAVA', 'Sách Java');
+VALUES (7, 'JAVA', 'Java Books');
 
 INSERT INTO products(id, sku, name, category_id)
 VALUES
@@ -178,42 +178,42 @@ VALUES
     (89, 'BOOK-003', 'SQL Design', 7);
 ~~~
 
-Lược đồ logical cache:
+Logical cache layout:
 
 ~~~text
 Entity: Product
   cache key: (Product, id=42)
-  value:    các thuộc tính persistent của Product 42
+  value:    persistent attributes of Product 42
             (sku, name, category association key, ...)
 
 Entity: Category
   cache key: (Category, id=7)
-  value:    code="JAVA", name="Sách Java", ...
+  value:    code="JAVA", name="Java Books", ...
 
 Collection: Category.products
   cache key: (role="Category.products", ownerId=7)
-  value:    [42, 51, 89]  // membership theo mapping
+  value:    [42, 51, 89]  // membership per mapping
 
 Natural ID: Product
   cache key: (Product, sku="BOOK-001")
   value:    id=42
 ~~~
 
-Đây là **mô hình logic**, không phải định dạng binary/serialization mà mọi provider bắt buộc dùng. Provider/version có thể tối ưu cache entry layout khác nhau.
+This is a **logical model**, not a binary/serialization format mandated for all providers. Providers/versions can optimize cache entry layouts differently.
 
-### Vì sao mỗi region cần được đánh giá riêng?
+### Why must each region be evaluated separately?
 
-- Entity Product có thể được đọc theo ID rất thường xuyên.
-- Category.products có thể thay đổi khi sản phẩm được thêm/gỡ.
-- SKU có thể bất biến; natural-id lookup có thể tiết kiệm thêm một SELECT.
-- Nếu catalog cập nhật liên tục, chi phí invalidation có thể lớn hơn lợi ích.
-- Nếu chỉ có rất ít request truy cập lại cùng dữ liệu, cache có thể chỉ làm tốn thêm memory.
+- `Product` entities may be read by ID very frequently.
+- `Category.products` may change when products are added or removed.
+- `SKU` may be immutable; natural-id lookups can save an extra SELECT.
+- If the catalog updates constantly, invalidation costs may outweigh the benefits.
+- If very few requests access the same data repeatedly, caching may merely consume memory.
 
-Không chọn cache strategy chỉ dựa vào việc dữ liệu là “bảng master” hay “bảng transaction”. Hãy xem cả **read/write ratio, cardinality, staleness tolerance và access pattern**.
+Do not pick a cache strategy solely on whether data is a "master table" or "transaction table". Examine **read/write ratio, cardinality, staleness tolerance, and access pattern**.
 
-## 5. Cấu hình L2 cache: annotation chưa đủ
+## 5. Configuring L2 cache: annotations are not enough
 
-Chỉ thêm:
+Merely adding:
 
 ~~~java
 @Cache(usage = CacheConcurrencyStrategy.READ_WRITE)
@@ -223,18 +223,18 @@ public class Product {
 }
 ~~~
 
-không bảo đảm ứng dụng đã có backend L2 cache hoạt động.
+does not guarantee the application has a working L2 cache backend.
 
-Hibernate có cơ chế tích hợp cache provider thông qua `RegionFactory` và những thư viện như Hibernate JCache integration. Trong triển khai thực, cần:
+Hibernate integrates cache providers through `RegionFactory` and libraries like Hibernate JCache integration. In a real deployment, you need to:
 
-1. Thêm dependency phù hợp của Hibernate cache integration.
-2. Cung cấp cache backend/provider (ví dụ nhà cung cấp JCache tương thích).
-3. Cấu hình RegionFactory và cache manager/provider.
-4. Cấu hình cách tạo region, size/TTL và concurrency policy.
-5. Đánh dấu entity/collection cần cache.
-6. Xác nhận L2 thực sự bật, không vô tình dùng no-op cache region factory.
+1. Add the appropriate Hibernate cache integration dependency.
+2. Provide a cache backend/provider (e.g., a compatible JCache provider).
+3. Configure `RegionFactory` and the cache manager/provider.
+4. Configure region creation, size/TTL, and concurrency policies.
+5. Mark entities/collections to be cached.
+6. Confirm L2 is genuinely active rather than accidentally using a no-op cache region factory.
 
-Ví dụ định hướng Hibernate JCache:
+Directional Hibernate JCache example:
 
 ~~~properties
 hibernate.cache.use_second_level_cache=true
@@ -242,47 +242,47 @@ hibernate.cache.region.factory_class=org.hibernate.cache.jcache.internal.JCacheR
 hibernate.generate_statistics=true
 ~~~
 
-Các thuộc tính trên là **khung minh họa**, chưa phải cấu hình chạy độc lập. Cần dependency `hibernate-jcache` và provider thực tế, cùng file config cho JCache manager/regions.
+These properties are an **illustrative skeleton**, not a standalone runnable config. You need the `hibernate-jcache` dependency and an actual provider, along with a config file for the JCache manager/regions.
 
-Tên class, cấu hình bootstrapping và các alias setting có thể khác theo Hibernate version. Không sao chép nguyên vào mọi dự án rồi kỳ vọng cache hoạt động.
+Class names, bootstrapping config, and alias settings can vary by Hibernate version. Do not copy them verbatim into every project and expect caching to work.
 
-### Mặc định có cache hay không?
+### Is caching enabled by default?
 
-First-level cache luôn gắn với persistence context. Ngược lại, second-level cache cần backend và opt-in theo entity/collection mapping. Hibernate không tự đem mọi hàng trong database đặt vào một L2 cache mặc định.
+The first-level cache is always bound to the persistence context. By contrast, the second-level cache requires a backend and opt-in per entity/collection mapping. Hibernate does not automatically place every database row into a default L2 cache.
 
-JPA có `@Cacheable` cho entity, nhưng Hibernate-specific `@Cache` còn thể hiện region và concurrency usage. Cách `@Cacheable` và shared-cache-mode tương tác phụ thuộc cấu hình JPA/provider. Đừng đánh đồng `@Cacheable(true)` với việc đã cấu hình backend.
+JPA provides `@Cacheable` for entities, while Hibernate-specific `@Cache` also specifies region and concurrency usage. How `@Cacheable` and `shared-cache-mode` interact depends on JPA/provider configuration. Do not equate `@Cacheable(true)` with having a configured backend.
 
-## 6. Entity region: lưu trạng thái entity theo primary key
+## 6. Entity region: storing entity state by primary key
 
-Entity region cho phép Hibernate tìm cached state khi ứng dụng nạp một entity theo ID.
+An entity region enables Hibernate to find cached state when the application loads an entity by ID.
 
 ~~~java
 Product product = session.find(Product.class, 42L);
 ~~~
 
-Nếu Session chưa có Product 42 ở L1, Hibernate có thể kiểm tra L2 entity region. Khi cache có entry hợp lệ, provider có thể tạo managed Product cho Session hiện tại mà không cần SQL SELECT entity đó.
+If the Session does not yet have Product 42 in L1, Hibernate can check the L2 entity region. When the cache has a valid entry, the provider can construct a managed `Product` for the current Session without needing a SQL SELECT for that entity.
 
 Pseudo-flow:
 
 ~~~mermaid
 flowchart TD
-    A["session.find(Product, 42)"] --> B{"L1 có entity ID 42?"}
-    B -- "Có" --> C["Trả managed object hiện có"]
-    B -- "Không" --> D{"Product entity region có state?"}
-    D -- "Có" --> E["Hydrate managed entity trong Session"]
-    D -- "Không" --> F["SQL SELECT products WHERE id=42"]
-    F --> G["Tạo managed entity; có thể put vào L2"]
-    E --> H["Trả managed entity"]
+    A["session.find(Product, 42)"] --> B{"Does L1 have entity ID 42?"}
+    B -- "Yes" --> C["Return existing managed object"]
+    B -- "No" --> D{"Does Product entity region have state?"}
+    D -- "Yes" --> E["Hydrate managed entity in Session"]
+    D -- "No" --> F["SQL SELECT products WHERE id=42"]
+    F --> G["Create managed entity; optionally put into L2"]
+    E --> H["Return managed entity"]
     G --> H
 ~~~
 
-Đây là lược đồ tư duy, không thể hiện mọi trường hợp: lock mode, cache mode, refresh, trạng thái deleted, version, inheritance và cache provider có thể ảnh hưởng đường đi.
+This is a conceptual diagram and does not cover every case: lock modes, cache modes, refresh, deleted state, versioning, inheritance, and cache providers can alter the path.
 
-### Entity cache không giữ cùng Java object
+### Entity cache does not retain the same Java object
 
-L2 thường lưu **dehydrated/disassembled persistent state**, không phải reference tới một object managed được chia sẻ cho mọi Session.
+L2 normally stores **dehydrated/disassembled persistent state**, not a reference to a single managed object shared across all Sessions.
 
-Ví dụ Session A và B:
+Example with Session A and B:
 
 ~~~java
 Product a;
@@ -296,16 +296,16 @@ try (Session sessionB = sessionFactory.openSession()) {
     b = sessionB.find(Product.class, 42L);
 }
 
-System.out.println(a == b); // Thường là false.
+System.out.println(a == b); // Typically false.
 ~~~
 
-Hai object có thể đại diện cùng database row nhưng được tạo trong hai Session khác nhau. Chúng không phải cùng instance, dù việc nạp B có thể dùng cached state từ L2.
+The two objects can represent the same database row yet were instantiated in two different Sessions. They are not the same instance, even though loading `b` may have used cached state from L2.
 
-**Không thay đổi thuộc tính của một object rồi kỳ vọng object managed ở Session khác tự đổi ngay qua shared reference.** Hibernate đồng bộ state thông qua transaction và cache concurrency policy, không chia sẻ managed Java object theo cách đó.
+**Do not mutate an attribute on one object and expect a managed object in another Session to update immediately via a shared reference.** Hibernate synchronizes state via transactions and cache concurrency policies, not by sharing managed Java objects in that manner.
 
-## 7. Khai báo entity cache với `@Cache`
+## 7. Declaring entity cache with `@Cache`
 
-Giả sử Product được đọc thường xuyên và có cập nhật có kiểm soát:
+Suppose `Product` is read frequently with controlled updates:
 
 ~~~java
 package com.example.catalog.domain;
@@ -366,39 +366,39 @@ public class Product {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@Entity`: Product là persistent entity.
-- `@Cache`: cho phép entity tham gia Hibernate L2 cache với chiến lược `READ_WRITE`.
-- `region = "catalog.product"`: tên vùng entity cache được lựa chọn tường minh.
-- `@Version`: hỗ trợ optimistic locking ở tầng ORM; tương tác cache update phụ thuộc concurrency strategy.
-- `@ManyToOne(fetch=LAZY)`: cách tải Category khi đọc Product, độc lập với việc Product có entity cache.
+- `@Entity`: `Product` is a persistent entity.
+- `@Cache`: allows the entity to participate in Hibernate L2 cache with the `READ_WRITE` strategy.
+- `region = "catalog.product"`: explicitly chosen entity cache region name.
+- `@Version`: supports optimistic locking at the ORM layer; cache update interaction depends on concurrency strategy.
+- `@ManyToOne(fetch=LAZY)`: determines how `Category` is loaded when reading `Product`, independent of whether `Product` has an entity cache.
 
-Không cần Hibernate tạo bảng `catalog.product`; region này tồn tại ở cache provider, không ở database.
+Hibernate does not create a `catalog.product` database table; this region lives in the cache provider, not in the database.
 
-### Khi nào entity region có ích?
+### When is an entity region helpful?
 
-- Nạp lặp lại entity theo ID.
-- Entity có read-heavy access pattern.
-- Đọc entity không cần lock mạnh trong mọi request.
-- Dữ liệu thay đổi không quá thường xuyên.
-- Backend cache đủ memory và có eviction phù hợp.
-- Nhiều Session trong cùng SessionFactory truy cập cùng các ID.
+- Repeatedly loading an entity by ID.
+- The entity has a read-heavy access pattern.
+- Reading the entity does not require strong locking on every request.
+- Data does not change too frequently.
+- The cache backend has enough memory and suitable eviction.
+- Multiple Sessions within the same `SessionFactory` access the same IDs.
 
-### Khi nào không nên cache entity?
+### When should an entity NOT be cached?
 
-- Dữ liệu thay đổi liên tục, invalidation thường xuyên.
-- Dữ liệu có tính nhạy cảm về freshness và khó phối hợp multi-node.
-- Hầu hết ID chỉ được đọc một lần.
-- Region có cardinality rất lớn, chi phí memory vượt lợi ích.
-- Dữ liệu bị thay đổi ngoài Hibernate quá nhiều nhưng không có cơ chế invalidation.
-- Query chủ yếu cần aggregate/projection và không nạp entity theo ID.
+- Data mutates constantly with frequent invalidation.
+- Data is sensitive to freshness and hard to coordinate across multiple nodes.
+- Most IDs are read only once.
+- The region has huge cardinality where memory cost outweighs benefits.
+- Data is frequently modified outside Hibernate with no invalidation mechanism.
+- Queries mostly need aggregates/projections and do not load entities by ID.
 
-## 8. Entity region trong inheritance hierarchy
+## 8. Entity regions in an inheritance hierarchy
 
-Hibernate thường quản lý entity cache region theo **entity hierarchy**, không đơn giản một region cho mỗi subclass tùy ý.
+Hibernate generally manages entity cache regions by **entity hierarchy**, rather than arbitrarily assigning a separate region to every subclass.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -418,19 +418,19 @@ public class BusinessAccount extends Account {
 }
 ~~~
 
-Tùy mapping và phiên bản, `@Cache` được khai báo trên root của inheritance hierarchy. Không mặc định mỗi subclass có region hoàn toàn độc lập rồi đặt cấu hình xung đột.
+Depending on the mapping and version, `@Cache` is declared on the root of the inheritance hierarchy. Do not assume every subclass gets a completely independent region and then apply conflicting configurations.
 
-Điều quan trọng là hiểu entity hierarchy được Hibernate nhận diện như thế nào, cache key có thông tin entity type/identifier ra sao và region nào thực sự được sử dụng.
+The key is understanding how Hibernate identifies the entity hierarchy, how cache keys encode entity type/identifier, and which region is actually used.
 
-**Không lấy tên bảng con làm tên region chỉ vì dùng JOINED inheritance.** Region thuộc metadata của entity hierarchy, không phải từng bảng SQL.
+**Do not treat child table names as region names just because `JOINED` inheritance is used.** Regions belong to the entity hierarchy's metadata, not individual SQL tables.
 
-## 9. Collection region: lưu membership của association
+## 9. Collection region: storing association membership
 
-Entity region trả lời: “Product 42 có những thuộc tính gì?”
+An entity region answers: "What attributes does Product 42 have?"
 
-Collection region trả lời: “Category 7 có những phần tử nào trong `Category.products`?”
+A collection region answers: "Which elements belong to `Category.products` for Category 7?"
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -466,31 +466,31 @@ public class Category {
 }
 ~~~
 
-`@Cache` ở class định nghĩa **entity region cho Category**. `@Cache` ở field `products` định nghĩa **collection region cho role Category.products**.
+`@Cache` on the class defines the **entity region for Category**. `@Cache` on the `products` field defines the **collection region for the `Category.products` role**.
 
-Đây là hai region khác nhau. Chỉ cache Category entity không tự động cache collection products.
+These are two separate regions. Caching only the `Category` entity does not automatically cache the `products` collection.
 
-### Collection role là gì?
+### What is a collection role?
 
-Collection role thường gắn với tên entity sở hữu mapping và tên collection attribute:
+A collection role is typically tied to the owning entity name and the collection attribute name:
 
 ~~~text
 com.example.catalog.domain.Category.products
 ~~~
 
-Hibernate dùng role này để định danh một persistent collection mapping. Tên region tường minh có thể là `catalog.category.products`.
+Hibernate uses this role to identify a persistent collection mapping. An explicit region name can be `catalog.category.products`.
 
-Cache key của collection thường liên quan đến **collection role + owner identifier** (kèm thông tin liên quan như tenant nếu mapping multi-tenant). Ví dụ:
+A collection's cache key typically involves **collection role + owner identifier** (plus contextual details like tenant in multi-tenant mappings). Example:
 
 ~~~text
 (role=Category.products, ownerId=7) -> [Product IDs 42, 51, 89]
 ~~~
 
-Collection cache không phải một dictionary toàn cục `productId -> ProductState`. Nó tập trung vào **cấu trúc/membership** của collection thuộc owner.
+A collection cache is not a global `productId -> ProductState` dictionary. It focuses on the **structure/membership** of the collection belonging to the owner.
 
-## 10. Vì sao collection cache không thay entity cache?
+## 10. Why collection caching does not replace entity caching
 
-Giả sử Category 7 có ba Product.
+Suppose Category 7 has three Products.
 
 ~~~text
 Collection region:
@@ -503,22 +503,22 @@ Entity region:
   Product / 89 -> ("BOOK-003", "SQL Design", ...)
 ~~~
 
-Khi `category.getProducts()` được khởi tạo, Hibernate có thể:
+When `category.getProducts()` is initialized, Hibernate can:
 
-1. Dùng collection region để biết membership/identifier của phần tử.
-2. Tra Product entity region để lấy state cho từng Product chưa có trong L1.
-3. Nếu Product entity cache miss, phải lấy state từ database.
-4. Dựng các managed Product instances trong Session.
+1. Use the collection region to determine element membership/identifiers.
+2. Check the `Product` entity region to get state for any Product not already in L1.
+3. On a `Product` entity cache miss, fetch state from the database.
+4. Construct managed `Product` instances in the Session.
 
-Nếu chỉ cache collection mà không cache Product, có thể giảm SQL để xác định membership nhưng vẫn phát SQL nạp Product state. Tùy batch fetching và cache hit rate, điều này có thể không đáng giá.
+If you cache only the collection without caching `Product`, you may avoid SQL to find membership yet still emit SQL to load `Product` state. Depending on batch fetching and cache hit rates, that might not be worthwhile.
 
-Ngược lại, chỉ cache Product mà không cache Category.products thì khi truy cập collection Hibernate vẫn có thể cần truy vấn membership bằng SQL, dù trạng thái từng Product đã có trong entity cache.
+Conversely, caching only `Product` without caching `Category.products` means Hibernate may still need SQL to query collection membership whenever accessing the collection, even though each Product's state is in the entity cache.
 
-**Muốn tăng tỷ lệ cache hit cho toàn bộ truy cập collection entity, thường cần đánh giá cả collection region và entity region của các phần tử.**
+**To maximize cache hits across an entire entity collection traversal, you usually need to evaluate both the collection region and the elements' entity region.**
 
-## 11. Collection cache với `@ElementCollection`
+## 11. Collection caching with `@ElementCollection`
 
-Không phải mọi collection đều chứa entity có primary key riêng. Một entity có thể chứa collection value types:
+Not every collection holds entities with their own primary keys. An entity can contain a collection of value types:
 
 ~~~java
 @Entity
@@ -545,22 +545,22 @@ public class Product {
 }
 ~~~
 
-Collection `tags` chứa `String` chứ không phải ProductTag entity. Với collection giá trị, cache có thể lưu các **element values** theo collection owner/role, vì không có entity region riêng cho String element.
+The `tags` collection holds `String` values rather than a `ProductTag` entity. For value collections, the cache can store the **element values** by collection owner/role, because there is no separate entity region for `String` elements.
 
-So sánh:
+Comparison:
 
-| Collection | Collection region thường biểu diễn |
+| Collection | What the collection region typically represents |
 | --- | --- |
-| `Category.products` (`OneToMany<Product>`) | Identifiers/membership của Product |
-| `Article.tags` (`ManyToMany<Tag>`) | Identifiers của Tag và cấu trúc liên kết |
-| `Product.tags` (`ElementCollection<String>`) | Element values của collection |
-| `Order.addresses` (`ElementCollection<Embeddable>`) | Trạng thái element values theo mapping |
-| `List` có `@OrderColumn` | Thông tin collection cùng vị trí/index cần thiết |
-| `Map` được map persistent | Các key/value cần thiết theo cấu trúc mapping |
+| `Category.products` (`OneToMany<Product>`) | Identifiers/membership of `Product` |
+| `Article.tags` (`ManyToMany<Tag>`) | Identifiers of `Tag` and association structure |
+| `Product.tags` (`ElementCollection<String>`) | Element values of the collection |
+| `Order.addresses` (`ElementCollection<Embeddable>`) | State of element values per mapping |
+| `List` with `@OrderColumn` | Collection data along with required positions/indexes |
+| Persistent mapped `Map` | Keys/values required by the mapping structure |
 
-Định dạng lưu cụ thể phụ thuộc Hibernate version và loại persistent collection. Không nên viết logic ứng dụng dựa vào cache entry binary layout.
+The exact storage format depends on the Hibernate version and persistent collection type. Do not write application logic relying on the binary layout of cache entries.
 
-### Collection fetch strategy vẫn độc lập
+### Collection fetch strategy remains independent
 
 ~~~java
 @ElementCollection(fetch = FetchType.LAZY)
@@ -568,13 +568,13 @@ So sánh:
 private Set<String> tags;
 ~~~
 
-`LAZY` cho biết Hibernate có thể trì hoãn truy cập collection. `@Cache` cho biết khi collection cần load, có thể tra L2 region.
+`LAZY` indicates Hibernate can defer accessing the collection. `@Cache` indicates that when the collection needs loading, it can consult the L2 region.
 
-Cache annotation **không biến LAZY thành EAGER**. Và collection không được cache chỉ vì nó được JOIN FETCH ở một truy vấn khác.
+Cache annotations **do not turn `LAZY` into `EAGER`**. Nor is a collection cached just because it was `JOIN FETCH`ed in another query.
 
-## 12. Collection region có thể giúp giảm những SQL nào?
+## 12. Which SQL queries can a collection region reduce?
 
-Giả sử Session A đã tải Category 7 và `products`, backend cache giữ collection entry sau các thao tác hợp lệ.
+Suppose Session A loaded Category 7 and `products`, and the cache backend holds the collection entry after valid operations.
 
 Session B:
 
@@ -589,39 +589,39 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Nếu collection region có entry hợp lệ, Hibernate có thể dùng cached membership và giảm hoặc tránh SELECT cần thiết để tìm các Product thuộc Category 7. Nhưng số SQL chính xác còn phụ thuộc:
+If the collection region has a valid entry, Hibernate can use cached membership and reduce or avoid the SELECT needed to find Products in Category 7. However, the exact SQL count still depends on:
 
-- Product entities đã có ở L1 hay L2 chưa.
-- Proxy và fetch strategy.
-- Collection mapping, extra-lazy behavior hoặc batch fetching.
+- Whether `Product` entities are already in L1 or L2.
+- Proxies and fetch strategy.
+- Collection mapping, extra-lazy behavior, or batch fetching.
 - Cache concurrency strategy.
 - Transaction/cache mode.
-- Hibernate version và cache provider.
+- Hibernate version and cache provider.
 
-Không khẳng định “collection cache hit thì toàn bộ truy cập collection bằng 0 SQL” trong mọi trường hợp. Một entry membership có thể vẫn cần nạp từng Product state từ database.
+Do not claim "a collection cache hit means zero SQL for the entire collection access" in all scenarios. A membership entry may still require loading individual `Product` states from the database.
 
-## 13. Khi collection thay đổi, cache region phải được đồng bộ
+## 13. When a collection changes, the cache region must stay in sync
 
-Giả sử thêm một Product vào Category 7:
+Suppose we add a Product to Category 7:
 
 ~~~java
 category.addProduct(product);
 ~~~
 
-Nếu Hibernate quản lý đầy đủ hai phía quan hệ và transaction commit thành công, Hibernate có cơ chế cập nhật/invalidate collection cache entry bị ảnh hưởng theo mapping và cache strategy.
+If Hibernate manages both sides of the relationship properly and the transaction commits, Hibernate has mechanisms to update/invalidate affected collection cache entries according to mapping and cache strategy.
 
-Nhưng có hai rủi ro:
+However, there are two risks:
 
-**Rủi ro 1 — Chỉ cập nhật phía inverse side**
+**Risk 1 — Updating only the inverse side**
 
 ~~~java
 category.getProducts().add(product);
-// product.setCategory(category) chưa được gọi.
+// product.setCategory(category) was not called.
 ~~~
 
-Nếu `Category.products` dùng `mappedBy="category"`, `Product.category` thường là owning side chứa foreign key. Chỉ thêm vào collection trong Java không bảo đảm FK thực sự thay đổi như mong đợi.
+If `Category.products` uses `mappedBy="category"`, `Product.category` is usually the owning side holding the foreign key. Adding only to the Java collection does not ensure the FK actually updates as expected.
 
-Nên dùng helper giữ hai phía nhất quán:
+Use a helper keeping both sides consistent:
 
 ~~~java
 public void addProduct(Product product) {
@@ -630,9 +630,9 @@ public void addProduct(Product product) {
 }
 ~~~
 
-**Rủi ro 2 — Thay đổi ngoài Hibernate**
+**Risk 2 — Changes outside Hibernate**
 
-Một chương trình khác hoặc JDBC trực tiếp chạy:
+Another program or direct JDBC executes:
 
 ~~~sql
 UPDATE products
@@ -640,18 +640,18 @@ SET category_id = 8
 WHERE id = 42;
 ~~~
 
-Hibernate không tự biết collection region của Category 7 và 8 đã thay đổi. Cache membership có thể cũ nếu không được evict/update qua cơ chế tích hợp.
+Hibernate does not automatically know that the collection regions for Category 7 and Category 8 changed. Cached membership can go stale unless evicted/updated through an integration mechanism.
 
-**Collection region đặc biệt nhạy với các thay đổi quan hệ**, không chỉ với cập nhật các field scalar của Product.
+**Collection regions are especially sensitive to relationship changes**, not just updates to Product's scalar fields.
 
-## 14. Collection cache không phải query cache
+## 14. Collection cache is not query cache
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- “Các phần tử thuộc `Category.products` cho owner ID 7 là gì?” — collection region.
-- “Kết quả của truy vấn `select p from Product p where p.price > :price` là những Product nào?” — query result cache.
+- "What are the elements of `Category.products` for owner ID 7?" — collection region.
+- "What are the Products returned by `select p from Product p where p.price > :price`?" — query result cache.
 
-Ví dụ query:
+Query example:
 
 ~~~java
 List<Product> products = session.createQuery(
@@ -662,9 +662,9 @@ List<Product> products = session.createQuery(
 .getResultList();
 ~~~
 
-Chỉ cache Product entity state không tự lưu danh sách ID phù hợp với mọi giá trị `:minimum`.
+Caching only `Product` entity state does not store the list of IDs matching arbitrary `:minimum` values.
 
-Nếu bật query cache và đặt query cacheable, Hibernate có thể lưu result-set representation riêng; đây là **một lớp cache khác** với ba region chính của bài.
+If the query cache is enabled and the query is marked cacheable, Hibernate can store a separate result-set representation; this is **a different cache layer** from the three primary regions of this lesson.
 
 ~~~java
 List<Product> products = session.createQuery(
@@ -677,35 +677,35 @@ List<Product> products = session.createQuery(
 .getResultList();
 ~~~
 
-`setCacheable(true)` là API Hibernate-specific; cần bật query cache và có backend phù hợp.
+`setCacheable(true)` is a Hibernate-specific API; query caching must be enabled with a compatible backend.
 
-**Không nên bật query cache chỉ vì đã có entity cache.** Query cache có chi phí invalidation và có thể kém hiệu quả với nhiều điều kiện hoặc dữ liệu thường xuyên cập nhật.
+**Do not enable the query cache merely because you already have an entity cache.** The query cache incurs invalidation overhead and can perform poorly with highly varied predicates or frequently updated data.
 
-## 15. Natural ID: business key không phải primary key
+## 15. Natural ID: a business key that is not the primary key
 
-Primary key là định danh chính trong bảng:
+Primary key is the primary identifier in the table:
 
 ~~~text
 Product.id = 42
 ~~~
 
-Natural ID là giá trị có ý nghĩa từ domain và có thể dùng để nhận diện duy nhất một entity:
+A Natural ID is a domain-meaningful value that can uniquely identify an entity:
 
 ~~~text
 Product.sku = "BOOK-001"
 ~~~
 
-Ví dụ khác:
+Other examples:
 
-- ISBN + edition của một bản sách.
-- Mã quốc gia ISO, nếu domain bảo đảm uniqueness.
-- Mã nhân viên duy nhất trong một tổ chức.
-- Cặp (tenantId, username) trong ứng dụng nhiều tenant.
-- Mã nhà cung cấp hoặc mã nghiệp vụ ổn định.
+- ISBN + edition of a book copy.
+- ISO country code, if the domain guarantees uniqueness.
+- Unique employee code within an organization.
+- `(tenantId, username)` pair in a multi-tenant application.
+- Supplier code or stable business code.
 
-Natural ID cần được thiết kế theo invariant thực tế. Email không phải lúc nào cũng phù hợp làm natural ID bất biến vì người dùng có thể đổi email. Một trường được gọi là `code` cũng không tự nhiên trở thành unique business key nếu database/domain không bảo đảm uniqueness.
+Natural IDs should be designed around actual domain invariants. Email is not always suited as an immutable natural ID because users can change emails. Likewise, a field named `code` does not automatically become a unique business key unless the database/domain enforces uniqueness.
 
-Natural ID Hibernate được khai báo bằng:
+A Hibernate Natural ID is declared with:
 
 ~~~java
 @NaturalId
@@ -713,17 +713,17 @@ Natural ID Hibernate được khai báo bằng:
 private String sku;
 ~~~
 
-`@NaturalId` là annotation riêng của Hibernate; khác với JPA `@Id` hoặc `@Column(unique=true)`.
+`@NaturalId` is a Hibernate-specific annotation, distinct from JPA `@Id` or `@Column(unique=true)`.
 
-### Vì sao vẫn cần primary key?
+### Why is a primary key still needed?
 
-Natural ID thường có thể dài, thay đổi theo business rule hoặc gồm nhiều thuộc tính. Database schema có thể dùng numeric/UUID primary key ổn định để tạo FK và quản lý entity identity.
+Natural IDs can be long, change per business rules, or span multiple attributes. Database schemas often use a stable numeric/UUID primary key for FKs and entity identity management.
 
-Natural ID phục vụ tra cứu theo business key, còn primary key vẫn phục vụ identity và nhiều cơ chế ORM.
+Natural IDs serve business-key lookups, while primary keys continue to serve identity and core ORM mechanisms.
 
-## 16. Natural-id region: ánh xạ business key sang primary key
+## 16. Natural-id region: mapping business key to primary key
 
-Nếu lookup Product theo SKU:
+When looking up a Product by SKU:
 
 ~~~java
 Product product = session
@@ -731,45 +731,45 @@ Product product = session
     .load("BOOK-001");
 ~~~
 
-Hibernate phải xác định ID từ natural ID:
+Hibernate must resolve the ID from the natural ID:
 
 ~~~text
 "BOOK-001" -> Product ID 42
 ~~~
 
-Nếu natural-id cache được bật và có entry hợp lệ:
+If the natural-id cache is enabled and holds a valid entry:
 
 ~~~text
 Natural-id region:
   ("BOOK-001") -> 42
 ~~~
 
-Sau khi biết ID 42, Hibernate có thể tra L1/Entity region để lấy Product state. Nếu entity state chưa được cache, vẫn có thể cần SQL SELECT để tải Product.
+Once ID 42 is known, Hibernate can consult L1/Entity region for the Product state. If entity state is not cached, a SQL SELECT may still be required to load the Product.
 
-Lược đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["bySimpleNaturalId(Product).load(BOOK-001)"] --> B{"Session có natural-id resolution?"}
-    B -- "Có" --> C["Lấy primary key 42"]
-    B -- "Không" --> D{"Natural-id L2 region có mapping?"}
-    D -- "Có" --> C
-    D -- "Không" --> E["SQL lookup theo SKU / natural key"]
-    E --> F["Nhận Product ID 42; có thể cache resolution"]
+    A["bySimpleNaturalId(Product).load(BOOK-001)"] --> B{"Does Session have natural-id resolution?"}
+    B -- "Yes" --> C["Get primary key 42"]
+    B -- "No" --> D{"Does natural-id L2 region have mapping?"}
+    D -- "Yes" --> C
+    D -- "No" --> E["SQL lookup by SKU / natural key"]
+    E --> F["Receive Product ID 42; optionally cache resolution"]
     F --> C
-    C --> G{"Product 42 có state trong L1/L2?"}
-    G -- "Có" --> H["Trả managed Product"]
-    G -- "Không" --> I["SQL SELECT Product theo ID"]
+    C --> G{"Does L1/L2 have state for Product 42?"}
+    G -- "Yes" --> H["Return managed Product"]
+    G -- "No" --> I["SQL SELECT Product by ID"]
     I --> H
 ~~~
 
-Đây là hình dung khái niệm: thứ tự cache lookup thực tế, cách provider tối ưu hóa SQL, trạng thái managed object và cache mode có thể phức tạp hơn.
+This is a conceptual view: actual cache lookup order, provider SQL optimizations, managed object states, and cache modes can be more intricate.
 
-**Natural-id cache không phải entity cache.** Nó chỉ giúp một bước giải quyết key; để tránh luôn round trip khi đọc entity bằng SKU, entity state cũng nên có khả năng được cache.
+**The natural-id cache is not an entity cache.** It only assists the key-resolution step; to avoid round-trips altogether when reading entities by SKU, entity state should also be cacheable.
 
-## 17. Khai báo `@NaturalIdCache` cùng entity cache
+## 17. Declaring `@NaturalIdCache` alongside entity cache
 
-Ví dụ Product với SKU bất biến:
+Example `Product` with an immutable SKU:
 
 ~~~java
 package com.example.catalog.domain;
@@ -832,33 +832,33 @@ public class Product {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@NaturalId` đánh dấu SKU là natural key của Product.
-- `@NaturalIdCache` cho phép natural-id-to-PK resolution tham gia L2 cache.
-- `@Cache` cho phép Product entity state tham gia L2 entity region.
-- `region` trên mỗi annotation đặt tên **hai region độc lập**.
-- `@Version` giúp Hibernate optimistic locking trong luồng cập nhật entity thông thường.
-- `updatable=false` là ràng buộc mapping phù hợp với SKU bất biến; database còn nên có unique constraint thực sự.
+- `@NaturalId` marks SKU as the natural key of Product.
+- `@NaturalIdCache` allows natural-id-to-PK resolution to participate in L2 cache.
+- `@Cache` allows Product entity state to participate in the L2 entity region.
+- `region` on each annotation names **two independent regions**.
+- `@Version` supports Hibernate optimistic locking in normal entity update flows.
+- `updatable=false` is an appropriate mapping constraint for an immutable SKU; the database should also have an actual unique constraint.
 
-Trong Hibernate hiện đại, `@NaturalIdCache` không bắt buộc entity phải có `@Cache` về mặt cú pháp, nhưng natural-id cache sẽ ít mang lại lợi ích nếu sau khi resolve ID lại luôn phải SELECT entity state từ database.
+In modern Hibernate, `@NaturalIdCache` does not syntactically require the entity to have `@Cache`, though the natural-id cache yields little value if after resolving the ID it must always SELECT entity state from the database.
 
-### Natural ID bất biến theo mặc định
+### Natural IDs are immutable by default
 
-Với Hibernate `@NaturalId`, default là natural ID **immutable**. Provider có thể phát hiện thay đổi không hợp lệ ở lúc flush.
+With Hibernate `@NaturalId`, the default is an **immutable** natural ID. The provider may detect invalid changes at flush time.
 
-Nếu business key thực sự có thể đổi, cần khai báo tường minh:
+If a business key truly can change, declare it explicitly:
 
 ~~~java
 @NaturalId(mutable = true)
 private String email;
 ~~~
 
-Không đánh dấu mutable chỉ vì muốn sửa field trong tương lai; nó tạo thêm chi phí đồng bộ/invalidation và thay đổi hợp đồng domain.
+Do not mark it mutable just in case you want to edit the field in the future; it adds synchronization/invalidation overhead and alters the domain contract.
 
-## 18. Dùng `bySimpleNaturalId` và `byNaturalId`
+## 18. Using `bySimpleNaturalId` and `byNaturalId`
 
-Nếu entity có **một** natural-id attribute:
+If an entity has **one** natural-id attribute:
 
 ~~~java
 Product product = session
@@ -866,11 +866,11 @@ Product product = session
     .load("BOOK-001");
 ~~~
 
-Đây là lookup đơn giản bằng natural key.
+This is a simple lookup by natural key.
 
-Nếu entity có **nhiều** natural-id attributes, dùng API `byNaturalId` với từng thuộc tính.
+If an entity has **multiple** natural-id attributes, use the `byNaturalId` API with each attribute.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -913,19 +913,19 @@ ApplicationUser user = session
     .load();
 ~~~
 
-Cặp (tenantId, username) là natural ID tổng hợp trong model này. Database unique constraint phải phù hợp invariant nghiệp vụ.
+The `(tenantId, username)` pair forms a composite natural ID in this model. The database unique constraint must match the business invariant.
 
-Nếu chỉ tra `username` mà không có tenantId, giá trị không nhất thiết unique. Natural ID chỉ được định nghĩa đúng khi tập thuộc tính tạo một định danh duy nhất theo domain.
+Looking up only `username` without `tenantId` is not necessarily unique. A natural ID is only well-defined when the attribute set forms a unique identifier in the domain.
 
-### `load()` và `getReference()`
+### `load()` and `getReference()`
 
-Hibernate có những API natural-id lookup cho trường hợp cần entity đã nạp hoặc chỉ reference. Quy tắc proxy/initialization có thể khác theo version và trạng thái context. Đừng dựa vào `getReference()` để bảo đảm row tồn tại tại thời điểm lấy reference nếu provider có thể trì hoãn SELECT.
+Hibernate offers natural-id lookup APIs for cases needing a loaded entity or merely a reference. Proxy/initialization rules may differ by version and context state. Do not rely on `getReference()` to confirm a row exists at reference-acquisition time if the provider can defer the SELECT.
 
-## 19. Natural-id resolution cache trong Session và L2 là hai cấp riêng
+## 19. Natural-id resolution cache in Session and L2 are two separate levels
 
-Ngay cả khi không bật shared natural-id cache, Hibernate có thể giữ một **cross-reference giữa natural ID và entity ID trong Session**.
+Even when the shared natural-id cache is off, Hibernate can maintain a **cross-reference between natural ID and entity ID inside the Session**.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -941,15 +941,15 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Nếu entity đã được managed và natural-id resolution biết mapping, Session có thể tái sử dụng dữ liệu và object instance. Đây là hành vi persistence context/session-local, không chứng minh L2 natural-id region đã có hiệu quả.
+If the entity is already managed and natural-id resolution knows the mapping, the Session can reuse data and the object instance. This is persistence-context/session-local behavior and does not prove the L2 natural-id region is effective.
 
-Để quan sát shared cache, cần so sánh **nhiều Session khác nhau** trong điều kiện provider/cache được cấu hình phù hợp.
+To observe shared caching, compare across **different Sessions** under an appropriately configured provider/cache.
 
-Không nhầm cache key natural ID với Java `Map<String,Product>` tự tạo trong service. Hibernate quản lý resolution theo metadata entity và scope context; cache provider còn cần xử lý concurrency và invalidation.
+Do not confuse natural-id cache keys with a hand-rolled Java `Map<String, Product>` in a service. Hibernate manages resolution per entity metadata and context scope; the cache provider must also handle concurrency and invalidation.
 
-## 20. Natural ID có thể thay đổi: vấn đề synchronization
+## 20. Mutable natural IDs: the synchronization problem
 
-Giả sử email được đánh dấu:
+Suppose `email` is marked:
 
 ~~~java
 @NaturalId(mutable = true)
@@ -957,7 +957,7 @@ Giả sử email được đánh dấu:
 private String email;
 ~~~
 
-Trong một Session:
+Within a Session:
 
 ~~~java
 ApplicationUser user = session
@@ -967,9 +967,9 @@ ApplicationUser user = session
 user.changeEmail("new@example.test");
 ~~~
 
-Trước lúc flush, object Java đã có email mới nhưng database có thể vẫn lưu email cũ. Session còn giữ natural-id cross-reference; nếu không kiểm tra đồng bộ, một lookup theo email cũ/mới có thể dùng mapping chưa cập nhật.
+Before flush, the Java object has the new email while the database may still store the old email. The Session also holds a natural-id cross-reference; without checking synchronization, a lookup by old/new email might use an outdated mapping.
 
-Hibernate có cơ chế synchronization cho mutable natural IDs khi thực hiện natural-id lookup. API thông dụng:
+Hibernate provides a synchronization mechanism for mutable natural IDs when performing natural-id lookups. Common API:
 
 ~~~java
 ApplicationUser result = session
@@ -978,49 +978,49 @@ ApplicationUser result = session
     .load("new@example.test");
 ~~~
 
-Với mutable natural ID, synchronization thường bật mặc định và có chi phí duyệt/kiểm tra managed entities liên quan.
+For mutable natural IDs, synchronization is usually enabled by default and incurs the cost of inspecting/checking relevant managed entities.
 
-Có thể tắt:
+It can be disabled:
 
 ~~~java
 .setSynchronizationEnabled(false)
 ~~~
 
-nhưng chỉ khi chắc chắn không có mutable natural-id changes chưa được đồng bộ trong Session. Nếu tắt sai, lookup có thể trả kết quả cũ hoặc không tìm thấy entity.
+but only when you are sure there are no unsynchronized mutable natural-id changes in the Session. Disabling it wrongly can cause lookups to return stale results or fail to find the entity.
 
-### Vì sao mutable natural ID khó cache?
+### Why are mutable natural IDs hard to cache?
 
-Khi business key đổi:
+When a business key changes:
 
 ~~~text
-Trước: old@example.test -> User ID 9
-Sau:   new@example.test -> User ID 9
+Before: old@example.test -> User ID 9
+After:  new@example.test -> User ID 9
 ~~~
 
-Natural-id region phải bỏ hoặc cập nhật mapping cũ, tạo mapping mới và phối hợp entity region/invalidation theo transaction.
+The natural-id region must remove or update the old mapping, create the new mapping, and coordinate entity region/invalidation with the transaction.
 
-Nếu email được đổi thường xuyên, natural-id cache có thể có churn lớn và performance kém hơn kỳ vọng. Hãy cân nhắc cache dựa vào access pattern thực thay vì mặc định mọi natural ID đều có lợi.
+If emails change frequently, the natural-id cache may experience high churn and perform worse than expected. Evaluate caching based on real access patterns rather than assuming every natural ID benefits.
 
-## 21. Collection role và natural ID khác nhau về key
+## 21. Collection roles and natural IDs differ in keys
 
-Một lỗi thiết kế là coi collection region cũng là cache “tra theo business key”.
+A common design mistake is treating a collection region as a "lookup by business key" cache.
 
-Không đúng:
+Incorrect:
 
 ~~~text
 categoryCode = "JAVA"
-    => products collection cache trực tiếp tra theo "JAVA"
+    => products collection cache looks up directly by "JAVA"
 ~~~
 
-Thông thường collection cache dùng **owner entity ID**:
+Normally, collection caches use the **owner entity ID**:
 
 ~~~text
 (Category.products, ownerId=7) -> [42, 51, 89]
 ~~~
 
-Nếu ứng dụng chỉ biết `Category.code = "JAVA"`, cần resolve Category bằng ID hoặc natural-id lookup trước, rồi truy cập collection theo owner ID.
+If the application only knows `Category.code = "JAVA"`, it must resolve the Category via ID or natural-id lookup first, then access the collection by owner ID.
 
-Có thể phối hợp:
+They can work together:
 
 ~~~text
 Category natural ID:
@@ -1038,17 +1038,17 @@ Product entity region:
     89 -> Product state
 ~~~
 
-Mỗi tầng làm một việc rõ ràng. Nếu thiếu một region, các tầng khác có thể vẫn hoạt động nhưng có thể phải đi database ở một số bước.
+Each layer performs one clear job. If one region is missing, the other layers can still work, though certain steps may hit the database.
 
-## 22. Kịch bản thực tế: mở trang Category theo mã
+## 22. Real-world scenario: opening a Category page by code
 
-Giả sử endpoint:
+Suppose an endpoint:
 
 ~~~text
 GET /categories/JAVA
 ~~~
 
-cần trả:
+must return:
 
 ~~~text
 Category "JAVA"
@@ -1057,39 +1057,39 @@ Category "JAVA"
   - Product BOOK-003
 ~~~
 
-Nếu mapping có natural ID của Category, entity region Category, collection region Category.products và entity region Product:
+If the mapping includes Category's natural ID, Category entity region, `Category.products` collection region, and Product entity region:
 
-1. Lookup Category theo code `JAVA`.
-2. Natural-id region có thể resolve `JAVA -> 7`.
-3. Entity region có thể cung cấp state Category 7.
-4. Khi truy cập `Category.products`, collection region có thể cung cấp IDs Product.
-5. Entity region Product có thể cung cấp state của Product 42, 51, 89.
+1. Look up Category by code `JAVA`.
+2. Natural-id region can resolve `JAVA -> 7`.
+3. Entity region can supply Category 7 state.
+4. When accessing `Category.products`, the collection region can provide the Product IDs.
+5. Product entity region can supply the state for Products 42, 51, and 89.
 
-Khi tất cả vùng có hit hợp lệ, nhiều SQL SELECT có thể được tránh.
+When all regions have valid hits, many SQL SELECTs can be avoided.
 
-Nhưng nếu một trong số đó miss:
+However, if any of them misses:
 
-- Natural-id miss: có thể phải query theo code.
-- Category entity miss: có thể phải query Category theo ID.
-- Collection miss: có thể phải query các Product IDs theo category FK.
-- Product entity miss: có thể phải query các Product state tương ứng.
+- Natural-id miss: may need a query by code.
+- Category entity miss: may need a query for Category by ID.
+- Collection miss: may need a query for Product IDs by category FK.
+- Product entity miss: may need queries for the corresponding Product states.
 
-**Cache hit ở một region không bảo đảm không có SQL cho toàn bộ endpoint.** Để đánh giá đúng, xem SQL count và cache hit/miss theo cả workflow.
+**A cache hit in one region does not guarantee zero SQL across the whole endpoint.** To evaluate properly, inspect SQL counts and cache hits/misses across the entire workflow.
 
-## 23. Cache concurrency strategy là gì?
+## 23. What are cache concurrency strategies?
 
-Hibernate hỗ trợ những chiến lược dùng L2 region khi concurrent sessions đọc và ghi dữ liệu.
+Hibernate supports several strategies for using L2 regions when concurrent sessions read and write data.
 
-| Strategy | Mục tiêu | Tình huống điển hình | Cảnh báo |
+| Strategy | Goal | Typical situation | Caveat |
 | --- | --- | --- | --- |
-| `READ_ONLY` | Dữ liệu không thay đổi qua ORM | Danh mục bất biến | Không phù hợp với dữ liệu cập nhật |
-| `NONSTRICT_READ_WRITE` | Cho phép một khoảng dữ liệu có thể stale | Dữ liệu hiếm khi đổi, không yêu cầu nhất quán mạnh | Cần chấp nhận stale reads |
-| `READ_WRITE` | Điều phối read/write bằng cơ chế lock/soft lock cache | Entity thay đổi nhưng cần cache | Overhead và giới hạn consistency tùy provider |
-| `TRANSACTIONAL` | Tích hợp cache với transaction khi provider hỗ trợ | Cần consistency transaction đặc biệt | Yêu cầu backend/transaction manager phù hợp |
+| `READ_ONLY` | Data does not change via ORM | Immutable catalogs | Unsuitable for mutable data |
+| `NONSTRICT_READ_WRITE` | Allows a window where data may be stale | Rarely changing data without strict consistency requirements | Must tolerate stale reads |
+| `READ_WRITE` | Coordinates reads/writes with cache locks/soft locks | Mutable entities needing caching | Overhead and consistency limits depend on provider |
+| `TRANSACTIONAL` | Integrates cache with transactions when supported by provider | Special transactional consistency needs | Requires compatible backend/transaction manager |
 
-Không phải cache provider nào cũng hỗ trợ mọi strategy với cùng semantics. `READ_WRITE` dùng soft-locking/invalidation ở cache không đồng nghĩa với distributed ACID transaction tuyệt đối giữa database và cache trong mọi cấu hình.
+Not every cache provider supports all strategies with identical semantics. `READ_WRITE` using soft-locking/invalidation in the cache does not equate to absolute distributed ACID transactions between database and cache in every configuration.
 
-### Ví dụ READ_ONLY
+### `READ_ONLY` example
 
 ~~~java
 @Entity
@@ -1106,11 +1106,11 @@ public class Country {
 }
 ~~~
 
-Dữ liệu Country nên được quản lý theo quy trình bất biến hoặc release migration có invalidation tường minh. Nếu database bị sửa từ bên ngoài, cache READ_ONLY có thể stale mãi cho đến khi evict/TTL theo provider.
+`Country` data should be managed as immutable or via release migrations with explicit invalidation. If the database is modified externally, a `READ_ONLY` cache can stay stale indefinitely until evicted or expired by provider TTL.
 
-`@Immutable` là annotation Hibernate khác với `@Cache(READ_ONLY)`; một cái định nghĩa entity mutation semantics, cái kia là concurrency strategy của cache. Kết hợp chúng thể hiện rõ ý định chỉ đọc.
+`@Immutable` is a Hibernate annotation distinct from `@Cache(READ_ONLY)`; one defines entity mutation semantics, the other the cache concurrency strategy. Combining them clearly expresses read-only intent.
 
-### Ví dụ READ_WRITE
+### `READ_WRITE` example
 
 ~~~java
 @Entity
@@ -1129,17 +1129,17 @@ public class Product {
 }
 ~~~
 
-Product có thể cập nhật trong transaction bình thường. Strategy `READ_WRITE` được thiết kế để giảm nguy cơ stale cache khi ứng dụng Hibernate update entity, nhưng vẫn cần đánh giá transaction behavior và external writes.
+`Product` can be updated in normal transactions. The `READ_WRITE` strategy is designed to reduce stale cache risk when the Hibernate application updates entities, though transaction behavior and external writes must still be assessed.
 
-### Chọn strategy theo cách dữ liệu đổi
+### Choosing a strategy by how data changes
 
-Nếu một dữ liệu cần cập nhật thường xuyên từng giây và mọi request phải thấy giá trị mới, L2 cache có thể không phù hợp dù có strategy mạnh hơn. Có những workload mà database/index/query tối ưu trực tiếp an toàn và nhanh hơn.
+If a piece of data updates every second and every request must see the latest value, L2 cache may be unsuitable even with a stronger strategy. Some workloads are safer and faster with direct database/index/query optimizations.
 
-## 24. Natural-id region thường gắn với policy của entity
+## 24. Natural-id regions generally align with the entity's policy
 
-`@NaturalIdCache` chỉ định region để cache natural-id-to-PK mapping. Nó không có tham số `usage = CacheConcurrencyStrategy...` như `@Cache` trên entity.
+`@NaturalIdCache` specifies a region for caching natural-id-to-PK mappings. It does not take a `usage = CacheConcurrencyStrategy...` parameter like `@Cache` on an entity.
 
-Cách Hibernate xử lý concurrency/invalidation cho natural-id region dựa trên metadata và cơ chế region provider. Vì vậy không viết:
+How Hibernate handles concurrency/invalidation for a natural-id region relies on entity metadata and the region provider mechanism. Therefore, do not write:
 
 ~~~java
 @NaturalIdCache(
@@ -1147,9 +1147,9 @@ Cách Hibernate xử lý concurrency/invalidation cho natural-id region dựa tr
 )
 ~~~
 
-vì `usage` không phải thuộc tính của `@NaturalIdCache`.
+because `usage` is not an attribute of `@NaturalIdCache`.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~java
 @Entity
@@ -1167,13 +1167,13 @@ class ApplicationUser {
 }
 ~~~
 
-Khi thay đổi natural ID mutable hoặc xóa entity, phải tin cậy các cơ chế update/invalidation đúng của Hibernate/provider, và kiểm thử behavior trong transaction concurrency tương ứng.
+When changing a mutable natural ID or deleting an entity, rely on proper Hibernate/provider update/invalidation mechanisms and test behavior under corresponding transaction concurrency.
 
-## 25. Những gì entity cache thường lưu — và không lưu
+## 25. What the entity cache typically stores — and does not store
 
-Entity L2 cache lưu state persistent ở dạng tối ưu cho ORM. Nó không phải một phiên bản full object graph được serialize tự động với mọi association đã initialized.
+The L2 entity cache stores persistent state in an ORM-optimized form. It is not an automatically serialized full object graph with every association pre-initialized.
 
-Ví dụ Product:
+Example `Product`:
 
 ~~~java
 @Entity
@@ -1192,20 +1192,20 @@ public class Product {
 }
 ~~~
 
-Cache state của Product có thể chứa những field scalar và identifier của Category, nhưng **không tự chứa toàn bộ Category object và tất cả Reviews**.
+Product's cached state may include scalar fields and Category's identifier, **not the entire Category object and all Reviews**.
 
-Lý do:
+Reasons:
 
-- Associations có lifecycle, fetch plan và region riêng.
-- Collection membership có thể thay đổi độc lập.
-- Hibernate không thể coi object graph như một khối nguyên tử không thay đổi.
-- Việc cache nguyên graph lớn sẽ tăng memory và làm invalidation khó kiểm soát.
+- Associations have independent lifecycles, fetch plans, and regions.
+- Collection membership can change independently.
+- Hibernate cannot treat an entire object graph as a single immutable atomic block.
+- Caching huge graphs increases memory usage and complicates invalidation.
 
-Muốn tối ưu màn hình Product + Category + Reviews, cần đánh giá entity regions liên quan, collection region, query fetch plan và DTO projection. Chỉ đặt `@Cache` trên Product chưa đủ.
+To optimize a Product + Category + Reviews screen, evaluate the relevant entity regions, collection region, query fetch plan, and DTO projections. Putting `@Cache` on `Product` alone is insufficient.
 
-## 26. L2 cache không tự giải quyết N+1
+## 26. L2 cache does not solve N+1 by itself
 
-Giả sử:
+Suppose:
 
 ~~~java
 List<Product> products = session.createQuery(
@@ -1218,16 +1218,16 @@ for (Product p : products) {
 }
 ~~~
 
-Nếu Category là LAZY, mỗi Product có thể kích hoạt lazy lookup khi truy cập `getCategory()`.
+If `Category` is `LAZY`, each `Product` can trigger a lazy lookup when accessing `getCategory()`.
 
-L2 entity cache của Category có thể giúp nhiều lookup theo ID được đáp ứng từ cache, giảm SQL. Nhưng:
+L2 entity caching on `Category` can satisfy many ID lookups from cache, reducing SQL. However:
 
-- Khi cache cold, có thể vẫn phát nhiều SQL.
-- Nếu mỗi Product thuộc Category khác nhau, số lookup vẫn lớn.
-- Query root và collection membership không tự biến thành một JOIN.
-- Tăng hit rate bằng cache không sửa cấu trúc truy vấn thiếu fetch plan.
+- On a cold cache, many SQL queries may still run.
+- If each Product belongs to a different Category, the lookup count stays high.
+- Root queries and collection memberships do not magically turn into a JOIN.
+- Raising hit rates with cache does not fix a query structure lacking a proper fetch plan.
 
-Một lựa chọn có thể là:
+One option is:
 
 ~~~java
 List<Product> products = session.createQuery(
@@ -1237,13 +1237,13 @@ List<Product> products = session.createQuery(
 ).getResultList();
 ~~~
 
-Hoặc dùng Entity Graph, DTO projection, batch fetching.
+Or use an Entity Graph, DTO projection, or batch fetching.
 
-**Cache là công cụ tối ưu reuse dữ liệu; fetch plan là công cụ tối ưu cách lấy association của một use case cụ thể.** Hai cơ chế bổ sung cho nhau chứ không thay thế hoàn toàn.
+**Caching optimizes data reuse; fetch plans optimize how a specific use case retrieves associations.** The two complement rather than fully replace each other.
 
-## 27. Entity graph, collection cache và query cache có thể cùng tham gia
+## 27. Entity graphs, collection caches, and query caches can participate together
 
-Giả sử một trang cần Category và Products.
+Suppose a page needs a Category and its Products:
 
 ~~~java
 Category category = session.createQuery(
@@ -1256,49 +1256,49 @@ Category category = session.createQuery(
 .getSingleResult();
 ~~~
 
-Vì query yêu cầu JOIN FETCH, Hibernate có thể nạp collection trong query đó. Nếu các entity/collection đủ điều kiện cache và cache mode cho phép, data được nạp có thể đóng góp cache state theo cơ chế provider. Nhưng không nên suy luận rằng mọi query fetch join đều tạo đúng một cache put cho từng entry như nhau.
+Because the query requests `JOIN FETCH`, Hibernate can load the collection in that query. If the entities/collections are cache-eligible and the cache mode permits, the loaded data can populate cache state per the provider's mechanism. Still, do not assume every fetch-join query produces the exact same cache puts per entry.
 
-Một query khác:
+Another query:
 
 ~~~java
 Category category = session.find(Category.class, 7L);
 int size = category.getProducts().size();
 ~~~
 
-có thể dùng entity region + collection region. Query thứ nhất tối ưu một fetch plan cụ thể; query thứ hai có thể tận dụng cache membership khi truy cập LAZY collection.
+can utilize the entity region + collection region. The first query optimizes a specific fetch plan; the second can leverage cached membership when accessing a `LAZY` collection.
 
-Đừng chuyển mọi association sang EAGER chỉ vì region đã cache. Tải nhiều dữ liệu không cần thiết vẫn tốn CPU, memory và object hydration dù phần lớn data đến từ cache.
+Do not flip every association to `EAGER` simply because a region is cached. Loading unnecessary data still costs CPU, memory, and object hydration even if most data comes from cache.
 
-## 28. Query result cache: phân biệt với ba vùng chính
+## 28. Query result cache: distinguish from the three primary regions
 
-Một query cache entry thường gắn với query string/parameters/pagination và các metadata cần kiểm tra invalidation. Trong Hibernate hiện đại, layout có thể lưu identifier/shallow representation hoặc dữ liệu fetched đầy đủ tùy cấu hình và provider.
+A query cache entry typically pairs with query string/parameters/pagination and invalidation metadata. In modern Hibernate, its layout may store shallow/identifier representations or full fetched data depending on configuration and provider.
 
-Vì vậy câu khái quát “query cache chỉ lưu ID” có thể không chính xác cho mọi Hibernate version và query shape. Nhưng điểm cốt lõi không đổi:
+Hence the generalization "query cache only stores IDs" may be inaccurate across Hibernate versions and query shapes. Yet the core distinction remains:
 
-- Entity region phục vụ identity lookup.
-- Collection region phục vụ persistent collection role.
-- Natural-id region phục vụ natural-key-to-PK resolution.
-- Query cache phục vụ **kết quả của một query cụ thể**.
+- Entity region serves identity lookups.
+- Collection region serves persistent collection roles.
+- Natural-id region serves natural-key-to-PK resolution.
+- Query cache serves **the result of a specific query**.
 
-Query cache còn cần cơ chế tracking/invalidation khi các bảng liên quan thay đổi. Region cho query results và region timestamps/update information có thể riêng biệt.
+The query cache also requires tracking/invalidation when underlying tables change. The query results region and the timestamps/update-tracking region can be separate.
 
-Ví dụ:
+Example:
 
 ~~~properties
 hibernate.cache.use_query_cache=true
 ~~~
 
-Bật query cache toàn cục không khiến mọi query tự cache. Query thường cần được đánh dấu cacheable.
+Enabling query caching globally does not cache every query automatically. Queries generally must be marked cacheable.
 
-### Lựa chọn query cache theo trường hợp
+### Choosing query cache selectively
 
-Có thể cân nhắc cho query ít đổi điều kiện, lặp lại thường xuyên, dữ liệu update ít. Tránh dùng bừa bãi với query có vô số tổ hợp parameters, frequently changing data hoặc result set rất lớn.
+Consider it for queries with few condition variations, high repetition, and rarely updated data. Avoid indiscriminate use on queries with countless parameter combinations, frequently changing data, or very large result sets.
 
-Trong nhiều ứng dụng, entity/natural-id cache đem lợi ích dễ dự đoán hơn query cache. Nhưng điều này vẫn phụ thuộc workload thực tế.
+In many applications, entity/natural-id caching offers more predictable gains than query caching. Still, this depends on the actual workload.
 
-## 29. Eviction: xóa cache entry không phải xóa database row
+## 29. Eviction: removing a cache entry does not delete a database row
 
-Hibernate cung cấp API cache để evict entries khi cần.
+Hibernate provides cache APIs to evict entries when needed.
 
 ~~~java
 SessionFactory sessionFactory = // ...
@@ -1307,9 +1307,9 @@ sessionFactory.getCache()
     .evictEntityData(Product.class, 42L);
 ~~~
 
-Thao tác này làm cache entry cho Product 42 không còn được giữ theo vùng entity tương ứng; nó **không DELETE Product row khỏi database**.
+This removes the cache entry for Product 42 from its entity region; it **does not DELETE the Product row from the database**.
 
-Trong JPA:
+In JPA:
 
 ~~~java
 EntityManagerFactory emf = // ...
@@ -1317,20 +1317,20 @@ EntityManagerFactory emf = // ...
 emf.getCache().evict(Product.class, 42L);
 ~~~
 
-JPA cache API cho phép evict entity entry. Nhưng quản lý collection region và natural-id region chi tiết thường cần Hibernate-specific API.
+The JPA cache API allows evicting entity entries. Fine-grained management of collection regions and natural-id regions usually requires Hibernate-specific APIs.
 
-### Evict toàn entity region
+### Evicting an entire entity region
 
 ~~~java
 sessionFactory.getCache()
     .evictEntityData(Product.class);
 ~~~
 
-Thao tác có phạm vi rộng hơn evict một ID, có thể khiến nhiều request tiếp theo phải đọc lại Product state từ database.
+This has a broader scope than evicting a single ID and can force many subsequent requests to re-read Product state from the database.
 
-### Evict collection region
+### Evicting a collection region
 
-Với Hibernate, có các API cho collection region theo role:
+With Hibernate, APIs exist for collection regions by role:
 
 ~~~java
 sessionFactory.getCache()
@@ -1339,22 +1339,22 @@ sessionFactory.getCache()
     );
 ~~~
 
-Đây là minh họa evict collection region. Role phải khớp mapping thực tế; nếu có thể, dùng API/class mapping được Hibernate version hỗ trợ để tránh sai tên.
+This illustrates evicting a collection region. The role must match the actual mapping; when possible, use class/mapping-based APIs supported by your Hibernate version to avoid typos.
 
-### Evict natural-id region
+### Evicting a natural-id region
 
 ~~~java
 sessionFactory.getCache()
     .evictNaturalIdData(Product.class);
 ~~~
 
-Đây là API Hibernate-specific dùng để làm mất natural-id resolution cached cho loại entity tương ứng; version cụ thể có thể hỗ trợ thêm overload theo key.
+This Hibernate-specific API invalidates cached natural-id resolutions for the corresponding entity type; specific versions may support additional overloads by key.
 
-**Đừng evict Product entity state rồi mặc định collection membership hoặc natural-id mapping liên quan cũng được evict theo cách mình mong muốn.** Khi sửa dữ liệu ngoài Hibernate, phải xác định vùng nào thực sự đã stale.
+**Do not evict Product entity state and assume related collection memberships or natural-id mappings are automatically evicted the way you expect.** When modifying data outside Hibernate, determine which regions are actually stale.
 
-## 30. Evict L2 không làm Session đang mở tự quên entity
+## 30. Evicting L2 does not make an open Session forget the entity
 
-Giả sử:
+Suppose:
 
 ~~~java
 Product product = session.find(Product.class, 42L);
@@ -1364,30 +1364,30 @@ sessionFactory.getCache()
 
 Product again = session.find(Product.class, 42L);
 
-System.out.println(product == again); // true trong cùng Session.
+System.out.println(product == again); // true in the same Session.
 ~~~
 
-Entity vẫn đang managed trong L1. Eviction khỏi L2 không buộc Session tự refresh object đang có.
+The entity is still managed in L1. Eviction from L2 does not force the Session to refresh an existing managed object.
 
-Để làm mới một managed entity từ database:
+To refresh a managed entity from the database:
 
 ~~~java
 session.refresh(product);
 ~~~
 
-Hoặc kết thúc persistence context hiện tại và load bằng Session mới.
+Or end the current persistence context and load in a new Session.
 
-### Cẩn thận với pending changes
+### Beware pending changes
 
-`session.clear()` detach toàn bộ entities. Nếu có thay đổi chưa flush, clear có thể khiến thay đổi đó không được đồng bộ như mong muốn. `refresh(product)` có thể ghi đè state Java local chưa lưu.
+`session.clear()` detaches all entities. If there are unflushed changes, clearing can prevent those changes from synchronizing as intended. `refresh(product)` can overwrite unsaved local Java state.
 
-Không dùng clear/refresh như một cách sửa tất cả vấn đề cache mà không hiểu transaction và dirty checking.
+Do not use `clear`/`refresh` as a blanket fix for every cache issue without understanding transactions and dirty checking.
 
-## 31. Dữ liệu thay đổi ngoài Hibernate: nguy cơ lớn nhất
+## 31. Data modified outside Hibernate: the biggest risk
 
-L2 cache không tự nhận notification từ mọi writer của database.
+The L2 cache does not automatically receive notifications from every database writer.
 
-Ví dụ một công cụ ETL:
+For example, an ETL tool runs:
 
 ~~~sql
 UPDATE products
@@ -1395,9 +1395,9 @@ SET name = 'New Catalog Name'
 WHERE id = 42;
 ~~~
 
-Nếu Product 42 đã cache ở entity region, Hibernate Session mới có thể nhận name cũ từ cache, tùy TTL/concurrency và trạng thái entry.
+If Product 42 is cached in the entity region, a new Hibernate Session may receive the old name from cache, depending on TTL/concurrency and entry state.
 
-Nếu ETL đổi SKU:
+If the ETL changes the SKU:
 
 ~~~sql
 UPDATE products
@@ -1405,26 +1405,26 @@ SET sku = 'BOOK-NEW'
 WHERE id = 42;
 ~~~
 
-có thể ảnh hưởng đồng thời:
+this can simultaneously affect:
 
-- Entity region Product 42.
-- Natural-id region mapping SKU cũ/mới.
-- Query cache có kết quả lọc theo SKU.
-- Collection region nếu ETL còn thay đổi category FK hoặc các hàng liên kết.
+- Product 42 entity region.
+- Natural-id region mapping old/new SKUs.
+- Query cache entries filtering by SKU.
+- Collection regions if the ETL also changes category FKs or linked rows.
 
-Các chiến lược có thể dùng:
+Strategies to consider:
 
-1. Đưa các mutation qua Hibernate khi phù hợp để provider xử lý cache consistency.
-2. Evict những region/entries bị ảnh hưởng sau external write.
-3. Thiết kế TTL phù hợp khi chấp nhận dữ liệu stale trong thời gian ngắn.
-4. Cung cấp integration/event invalidation khi có nhiều writer.
-5. Không cache dữ liệu luôn cần freshness mạnh nếu việc invalidation không đáng tin cậy.
+1. Route mutations through Hibernate where appropriate so the provider handles cache consistency.
+2. Evict affected regions/entries after external writes.
+3. Design suitable TTLs if brief stale reads are acceptable.
+4. Provide integration/event invalidation when multiple writers exist.
+5. Do not cache data that strictly requires strong freshness if invalidation is unreliable.
 
-**TTL không phải một transaction consistency guarantee.** Nó chỉ giới hạn thời gian sống theo chính sách cache, có thể vẫn đọc dữ liệu cũ trước khi hết hạn.
+**TTL is not a transaction consistency guarantee.** It only bounds lifetime per cache policy; stale reads can still occur before expiration.
 
-## 32. SQL bulk update/delete cũng cần chú ý
+## 32. SQL bulk updates/deletes also need attention
 
-Một ứng dụng Hibernate có thể dùng HQL bulk mutation:
+A Hibernate application might run an HQL bulk mutation:
 
 ~~~java
 int changed = session.createMutationQuery(
@@ -1437,17 +1437,17 @@ int changed = session.createMutationQuery(
 .executeUpdate();
 ~~~
 
-Bulk HQL update/delete không đi qua lifecycle callback/dirty checking từng entity như sửa managed instance rồi flush.
+Bulk HQL updates/deletes do not pass through per-entity lifecycle callbacks/dirty checking like modifying a managed instance and flushing.
 
-Hibernate có các cơ chế invalidation cache liên quan đến bulk operations do ORM biết, nhưng không được coi bulk mutation giống hệt entity-by-entity update. Trong cùng Session, managed Product objects có thể vẫn giữ state cũ; có thể cần clear/refresh tùy workflow.
+Hibernate has cache invalidation mechanisms for ORM-aware bulk operations, but bulk mutations must not be treated identically to entity-by-entity updates. Within the same Session, managed `Product` objects may retain old state; `clear`/`refresh` may be needed depending on the workflow.
 
-Native JDBC/SQL từ ngoài Hibernate còn khó hơn vì ORM không tự biết query space, affected tables/rows hoặc natural-id changes.
+Native JDBC/SQL from outside Hibernate is even harder because the ORM does not automatically know query spaces, affected tables/rows, or natural-id changes.
 
-**Sau một thao tác bulk**, đánh giá riêng L1 state, L2 entity/collection/natural-id regions và query cache; không chỉ hỏi “SQL chạy thành công chưa?”.
+**After a bulk operation**, evaluate L1 state, L2 entity/collection/natural-id regions, and query cache individually; do not just ask "did the SQL succeed?".
 
-## 33. Tính nhất quán nhiều node và cache provider
+## 33. Multi-node consistency and cache providers
 
-Một ứng dụng có hai node:
+An application with two nodes:
 
 ~~~text
 Node A ── SessionFactory A ── Cache A
@@ -1457,56 +1457,56 @@ Node A ── SessionFactory A ── Cache A
 Node B ── SessionFactory B ── Cache B
 ~~~
 
-Nếu Cache A và Cache B là local độc lập, việc Node A cập nhật database và cache của nó không tự bảo đảm Node B biết để invalidate cached entry.
+If Cache A and Cache B are independent local caches, Node A updating the database and its own cache does not guarantee Node B knows to invalidate its cached entry.
 
-Một distributed cache provider hoặc event-based invalidation có thể giải quyết một phần, nhưng cần thiết kế:
+A distributed cache provider or event-based invalidation can partially solve this, provided you design for:
 
 - Topology/replication/invalidation.
 - Staleness tolerance.
 - Network partitions.
 - Transaction coordination.
-- Failover và cache warmup.
-- Schema/version compatibility của serialized entries.
-- Cache region naming nhất quán giữa node.
+- Failover and cache warm-up.
+- Schema/version compatibility of serialized entries.
+- Consistent cache region naming across nodes.
 - Upgrade/rolling deployment compatibility.
 
-`READ_WRITE` trong mapping không tự biến hai backend cache local độc lập thành một hệ thống nhất quán toàn cụm.
+`READ_WRITE` in a mapping does not turn two independent local cache backends into a cluster-consistent system.
 
-### Cache không thay thế isolation/locking
+### Caching does not replace isolation/locking
 
-Nếu nghiệp vụ có tranh chấp cập nhật số dư hoặc tồn kho cao, cần database constraint, optimistic/pessimistic locking và transaction isolation phù hợp. Cache không được dùng làm nguồn sự thật duy nhất để quyết định phép cập nhật tài chính quan trọng.
+If the business involves high contention on balances or inventory, you need appropriate database constraints, optimistic/pessimistic locking, and transaction isolation. The cache must never be the sole source of truth governing critical financial updates.
 
-## 34. Kích thước và thời gian sống của từng region
+## 34. Sizing and lifetime per region
 
-Các loại region có access pattern khác nhau:
+Different region types have different access patterns:
 
-| Region | Cardinality thường gặp | Chọn TTL/size |
+| Region | Typical cardinality | Choosing TTL/size |
 | --- | --- | --- |
-| Entity Country/Reference | Nhỏ, dữ liệu hiếm đổi | Có thể lưu lâu nếu có invalidation/migration rõ |
-| Entity Product | Trung bình/lớn, có cập nhật | Giới hạn size; cân nhắc churn |
-| Collection Category.products | Một entry mỗi owner được tải; value có thể lớn | Cân nhắc collection size và frequency update |
-| Natural-ID Product.sku | Gần một entry mỗi Product được tra theo SKU | Cần memory cho key→ID; lợi ích theo lookup rate |
-| Query cache Search | Nhiều tổ hợp parameters | Dễ churn; thường TTL/size chặt chẽ hơn |
+| Entity Country/Reference | Small, rarely changes | Can stay longer if invalidation/migration is clear |
+| Entity Product | Medium/large, updated | Bound size; consider churn |
+| Collection `Category.products` | One entry per loaded owner; value can be large | Consider collection size and update frequency |
+| Natural-ID `Product.sku` | Roughly one entry per SKU-queried Product | Needs memory for key→ID; payoff depends on lookup rate |
+| Query cache Search | Many parameter combinations | Prone to churn; usually stricter TTL/size |
 
-Không mặc định collection region luôn nhỏ hơn entity region. Một collection khổng lồ có thể tạo entry rất lớn. Ngược lại, natural-id region lưu mapping gọn nhưng có thể có hàng triệu keys.
+Do not assume collection regions are always smaller than entity regions. A massive collection can create a huge entry. Conversely, a natural-id region stores compact mappings yet may accumulate millions of keys.
 
-Các policy như expiry và eviction được cấu hình **ở cache provider**, không chỉ bằng `@Cache(region=...)`.
+Policies such as expiry and eviction are configured **in the cache provider**, not solely via `@Cache(region=...)`.
 
-### Hot keys và cache pressure
+### Hot keys and cache pressure
 
-Một Category cực phổ biến có thể được đọc nhiều, có lợi cho caching. Nhưng nếu collection liên tục thay đổi khi sản phẩm được thêm/gỡ, cached membership có thể liên tục bị invalidate/put lại.
+An extremely popular Category may be read heavily, making caching helpful. Yet if the collection changes constantly as products are added/removed, the cached membership will be invalidated and re-put repeatedly.
 
-Hit rate thấp, churn cao và eviction nhiều có thể khiến cache gây overhead thay vì cải thiện performance.
+Low hit rates, high churn, and frequent evictions can turn caching into net overhead instead of a performance win.
 
-## 35. Đo cache hit/miss bằng Hibernate Statistics
+## 35. Measuring cache hits/misses with Hibernate Statistics
 
-Hibernate cung cấp statistics khi được bật:
+Hibernate provides statistics when enabled:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 SessionFactory sf = // ...
@@ -1523,7 +1523,7 @@ long beforeMisses =
 long beforePuts =
     stats.getSecondLevelCachePutCount();
 
-// Chạy một workflow đọc dữ liệu trong Session mới.
+// Run a read workflow in a new Session.
 
 long hitDelta =
     stats.getSecondLevelCacheHitCount() - beforeHits;
@@ -1535,44 +1535,44 @@ long putDelta =
     stats.getSecondLevelCachePutCount() - beforePuts;
 ~~~
 
-Cần import `org.hibernate.stat.Statistics`. Các statistic counters được tính theo SessionFactory và chịu ảnh hưởng hoạt động đồng thời của toàn ứng dụng; trong test cần cô lập workload để diễn giải chính xác.
+Requires importing `org.hibernate.stat.Statistics`. Statistic counters are scoped to the `SessionFactory` and reflect concurrent activity across the entire application; isolate workloads in tests to interpret them accurately.
 
-### Các chỉ số nên quan sát
+### Metrics to observe
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| L2 cache hit | Truy xuất dữ liệu được đáp ứng từ cache |
-| L2 cache miss | Không có entry phù hợp; có thể cần query DB |
-| L2 cache put | Hibernate đưa data vào cache |
-| Query cache hit/miss | Chỉ áp dụng khi query cache được dùng |
-| JDBC SQL count | Bao nhiêu SQL thực sự được chạy |
-| Entity load/fetch count | Số entity được nạp/fetch theo statistics |
-| Collection load/fetch count | Việc tải collection và lazy fetch |
-| Cache provider eviction/expiration | Dữ liệu bị đẩy ra/hết hạn |
-| Query latency | Tác động thực tế lên request time |
-| Memory/network use | Chi phí của cache ngoài SQL savings |
+| L2 cache hit | Data retrieval satisfied from cache |
+| L2 cache miss | No valid entry found; may need DB query |
+| L2 cache put | Hibernate puts data into cache |
+| Query cache hit/miss | Applies only when query cache is used |
+| JDBC SQL count | How many SQL queries actually executed |
+| Entity load/fetch count | Entities loaded/fetched per statistics |
+| Collection load/fetch count | Collection loading and lazy fetches |
+| Cache provider eviction/expiration | Data evicted/expired |
+| Query latency | Real impact on request time |
+| Memory/network use | Cache costs beyond SQL savings |
 
-**Một số cache hit nhiều không tự chứng minh endpoint nhanh hơn.** Cần xem độ trễ, cache lookup overhead và memory footprint.
+**A high cache hit count alone does not prove an endpoint is faster.** Evaluate latency, cache lookup overhead, and memory footprint.
 
-### Cẩn thận với tỉ lệ hit
+### Beware hit ratio illusions
 
-Công thức thường dùng:
+Common formula:
 
 \[
 \text{Hit rate} =
 \frac{\text{hits}}{\text{hits}+\text{misses}}
 \]
 
-Nếu workload có 1 hit và 0 miss, hit rate 100% nhưng dữ liệu quá ít để kết luận cache hiệu quả. Nếu cache được warmup từ trước hoặc trong cùng Session L1 luôn hit, statistics L2 cũng cần được giải thích đúng scope.
+If a workload has 1 hit and 0 misses, the hit rate is 100%, yet the sample is far too small to conclude the cache is effective. If the cache was pre-warmed or L1 always hits within the same Session, L2 statistics must also be interpreted in the right scope.
 
-## 36. Một kịch bản quan sát ba region qua nhiều Session
+## 36. Scenario observing three regions across multiple Sessions
 
-Giả sử mapping:
+Suppose the mapping is:
 
-- `Category` có `@NaturalId(code)` và `@NaturalIdCache`.
-- `Category` có entity cache.
-- `Category.products` có collection cache.
-- `Product` có entity cache.
+- `Category` has `@NaturalId(code)` and `@NaturalIdCache`.
+- `Category` has an entity cache.
+- `Category.products` has a collection cache.
+- `Product` has an entity cache.
 
 Pseudo-workflow:
 
@@ -1588,7 +1588,7 @@ void openCategoryPage(SessionFactory sessionFactory) {
 
             if (category == null) {
                 throw new IllegalArgumentException(
-                    "Category không tồn tại"
+                    "Category does not exist"
                 );
             }
 
@@ -1610,31 +1610,31 @@ void openCategoryPage(SessionFactory sessionFactory) {
 }
 ~~~
 
-Nếu gọi workflow hai lần ở hai Session khác nhau:
+If invoked twice in two different Sessions:
 
 ~~~java
-openCategoryPage(sessionFactory); // Cache cold hoặc chưa warmup.
-openCategoryPage(sessionFactory); // Có thể hit các region nếu đủ điều kiện.
+openCategoryPage(sessionFactory); // Cold or un-warmed cache.
+openCategoryPage(sessionFactory); // May hit regions if eligible.
 ~~~
 
-Ở lượt đầu, Hibernate có thể phải truy vấn Category theo code, lấy Product membership và tải Product state; các entry phù hợp có thể được đưa vào L2.
+On the first pass, Hibernate may query Category by code, retrieve Product membership, and load Product state; eligible entries can be put into L2.
 
-Ở lượt tiếp theo, nếu entries còn hợp lệ và cache provider hoạt động, Hibernate có thể:
+On the second pass, if entries remain valid and the cache provider is working, Hibernate can:
 
-- Resolve `JAVA -> categoryId` từ natural-id region.
-- Nạp Category state từ entity region.
-- Nạp collection membership từ collection region.
-- Nạp Product state từ Product entity region.
+- Resolve `JAVA -> categoryId` from the natural-id region.
+- Load Category state from the entity region.
+- Load collection membership from the collection region.
+- Load Product state from the Product entity region.
 
-Kết quả cụ thể còn tùy loading strategy, cache configuration, transaction handling và trạng thái cache. Đo Statistics/SQL để biết hiệu quả thật.
+Exact results depend on loading strategy, cache configuration, transaction handling, and cache state. Measure Statistics/SQL to verify actual effects.
 
-Đây là **một tình huống minh họa**, không phải một bài kiểm thử được chạy trong giai đoạn viết Markdown.
+This is **an illustrative scenario**, not a test executed while authoring this Markdown document.
 
-## 37. Cache key và tenant isolation
+## 37. Cache keys and tenant isolation
 
-Với multi-tenancy, hai tenant có thể cùng có Product ID 42 hoặc SKU `BOOK-001` nhưng biểu diễn hai bản ghi khác nhau.
+With multi-tenancy, two tenants can both have Product ID 42 or SKU `BOOK-001` representing two completely different records.
 
-Cache cần phân biệt tenant để không trộn dữ liệu:
+The cache must distinguish tenants so data is never mixed:
 
 ~~~text
 Tenant A:
@@ -1646,22 +1646,22 @@ Tenant B:
   SKU BOOK-001 -> ID 42
 ~~~
 
-Hibernate có cơ chế cache key phù hợp với multi-tenancy khi được cấu hình đúng. Nhưng application code không nên tự tạo vùng cache dùng chung theo `sku` hoặc `id` mà quên tenant dimension.
+Hibernate has tenant-aware cache keys when multi-tenancy is properly configured. Still, application code should never build shared cache areas keyed solely by `sku` or `id` while forgetting the tenant dimension.
 
-Điều cần đánh giá:
+Aspects to evaluate:
 
-- Chiến lược multi-tenancy của SessionFactory.
-- Entity/collection/natural-id cache keys theo provider.
-- Region naming và cache isolation.
+- `SessionFactory` multi-tenancy strategy.
+- Entity/collection/natural-id cache keys per provider.
+- Region naming and cache isolation.
 - Tenant eviction policies.
-- SQL direct access không bypass tenant filter/schema.
-- Object/DTO cache do ứng dụng tự xây dựng có tenant scope đúng.
+- Direct SQL access not bypassing tenant filters/schemas.
+- Application-built object/DTO caches carrying proper tenant scope.
 
-**Không dùng cache tối ưu hiệu năng để làm suy yếu ranh giới bảo mật giữa tenant.**
+**Do not use performance caching in a way that weakens security boundaries between tenants.**
 
-## 38. Cache region và JPA Entity Graph là hai thứ khác nhau
+## 38. Cache regions and JPA Entity Graphs are two different things
 
-Một `EntityGraph` chỉ rõ association cần fetch trong use case:
+An `EntityGraph` specifies which associations to fetch in a use case:
 
 ~~~java
 EntityGraph<Product> graph =
@@ -1676,9 +1676,9 @@ Product product = em.find(
 );
 ~~~
 
-Nó không tạo region mới hoặc thay đổi concurrency strategy của cache. Nếu Product/Category đủ điều kiện cache, provider có thể tận dụng L2 cho các bước tải; nhưng graph bản thân nó là **fetch plan**, không phải cache policy.
+It does not create a new region or change cache concurrency strategies. If `Product`/`Category` are cache-eligible, the provider can leverage L2 during loading steps; however, the graph itself is a **fetch plan**, not a cache policy.
 
-Tương tự:
+Similarly:
 
 ~~~jpql
 select p
@@ -1686,42 +1686,42 @@ from Product p
 join fetch p.category
 ~~~
 
-là yêu cầu tải Category cùng Product trong query, không phải chỉ thị “hãy đặt cả hai vào cùng một cache entry”.
+is a request to fetch `Category` alongside `Product` in the query, not a directive to "store both in the same single cache entry".
 
-Ba quyết định phải tách riêng:
+Keep three decisions separate:
 
-1. **Fetch plan:** use case cần dữ liệu liên quan nào?
-2. **Cache eligibility:** entity/collection/natural ID có đáng cache không?
-3. **Cache consistency:** read/write/TTL/invalidation hoạt động thế nào?
+1. **Fetch plan:** which related data does the use case need?
+2. **Cache eligibility:** are the entity/collection/natural ID worth caching?
+3. **Cache consistency:** how do reads/writes/TTLs/invalidation behave?
 
-## 39. Những lỗi thường gặp
+## 39. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Thêm `@Cache` nhưng vẫn SELECT mọi lần | Chưa cấu hình backend, L2 tắt, entry miss | RegionFactory, provider, statistics |
-| `find` lần hai trong một Session không có SQL | L1 hit, không nhất thiết L2 | Thử bằng Session khác |
-| Cache Product nhưng tải Category.products vẫn SELECT | Entity cache không chứa collection membership | `@Cache` trên collection role |
-| Cache collection nhưng vẫn SELECT nhiều Product | Product entity region chưa cache hoặc miss | Caching của phần tử, fetch/batch |
-| Natural-id lookup vẫn SELECT theo SKU | Thiếu `@NaturalIdCache`/region miss/provider | Mapping và stats |
-| Natural-id hit nhưng vẫn SELECT Product theo ID | Natural-id cache chỉ có key→PK | Entity cache Product |
-| Bật `@NaturalIdCache` mà không cache entity | Bước lookup có thể nhanh hơn, state vẫn tải DB | Cân nhắc `@Cache` entity |
-| Cache trả Product name cũ sau ETL | External JDBC write không invalidation | Evict/TTL/event strategy |
-| Cache collection bị cũ khi đổi FK | Collection membership chưa được invalidated | Owning side và external changes |
-| READ_ONLY cache gây lỗi khi update | Entity không thật sự bất biến | Chọn READ_WRITE hoặc bỏ cache |
-| Cache hit rate thấp dù nhiều entries | High churn hoặc query ít reuse ID | Xem access pattern, TTL/size |
-| L2 hit nhưng API vẫn N+1 | Fetch plan/lazy loading không tối ưu | JOIN FETCH, batch fetching, DTO |
-| `session.clear()` rồi mất pending changes | Clear detach các managed entities | Flush trước nếu hợp lệ |
-| Evict L2 nhưng `find` vẫn trả object cũ | Object còn trong L1 | Refresh/new Session |
-| Mọi node thấy dữ liệu khác nhau | Local caches không đồng bộ | Distributed invalidation/topology |
-| Query cache không hoạt động | Chưa bật `use_query_cache` hoặc query không cacheable | Config và query flags |
-| Natural ID mutable đổi nhưng lookup sai | Cross-reference chưa đồng bộ hoặc sync disabled | Mutable natural-id synchronization |
-| Cache region quá lớn | Không có eviction/TTL/size phù hợp | Cache provider config |
-| Data nhiều tenant bị trộn | Cache key hoặc app cache thiếu tenant | Tenant isolation design |
-| `@Cacheable` có nhưng không có backend | JPA eligibility không tự tạo provider | SharedCacheMode/RegionFactory |
+| Added `@Cache` yet still SELECTs every time | Backend unconfigured, L2 off, entry miss | `RegionFactory`, provider, statistics |
+| Second `find` in one Session emits no SQL | L1 hit, not necessarily L2 | Test with a separate Session |
+| Cached `Product`, yet loading `Category.products` still SELECTs | Entity cache does not hold collection membership | `@Cache` on collection role |
+| Cached collection, yet still SELECTs many Products | Product entity region uncached or missing | Element caching, fetch/batch |
+| Natural-id lookup still SELECTs by SKU | Missing `@NaturalIdCache`/region miss/provider | Mapping and stats |
+| Natural-id hit, yet still SELECTs Product by ID | Natural-id cache only holds key→PK | Product entity cache |
+| Enabled `@NaturalIdCache` without caching entity | Lookup step may be faster, state still loads from DB | Consider entity `@Cache` |
+| Cache returns old Product name after ETL | External JDBC write bypassed invalidation | Evict/TTL/event strategy |
+| Collection cache stale after changing FK | Collection membership was not invalidated | Owning side and external changes |
+| `READ_ONLY` cache throws errors on update | Entity is not truly immutable | Switch to `READ_WRITE` or remove cache |
+| Low cache hit rate despite many entries | High churn or queries rarely reuse IDs | Review access pattern, TTL/size |
+| L2 hits yet API still suffers N+1 | Unoptimized fetch plan/lazy loading | `JOIN FETCH`, batch fetching, DTO |
+| `session.clear()` lost pending changes | Clear detaches managed entities | Flush first if valid |
+| Evicted L2 yet `find` still returns old object | Object still in L1 | Refresh/new Session |
+| Different nodes see different data | Unsynchronized local caches | Distributed invalidation/topology |
+| Query cache not working | `use_query_cache` off or query not cacheable | Config and query flags |
+| Mutable natural ID changed, lookup wrong | Cross-reference out of sync or sync disabled | Mutable natural-id synchronization |
+| Cache region grows too large | Missing suitable eviction/TTL/size | Cache provider config |
+| Multi-tenant data mixed | Cache key or app cache missing tenant | Tenant isolation design |
+| `@Cacheable` present but no backend | JPA eligibility does not create a provider | `SharedCacheMode`/`RegionFactory` |
 
-## 40. Cách chọn region theo domain
+## 40. Choosing regions by domain
 
-### Danh mục Country — dữ liệu gần như bất biến
+### `Country` catalog — virtually immutable data
 
 ~~~java
 @Entity
@@ -1738,9 +1738,9 @@ public class Country {
 }
 ~~~
 
-READ_ONLY có thể phù hợp khi hệ thống chỉ thay đổi Country theo quy trình deployment/migration và có cách xóa cache đúng lúc.
+`READ_ONLY` can work well when `Country` only changes via controlled deployment/migration processes that clear the cache at the right time.
 
-### Product — được đọc nhiều, đôi lúc cập nhật
+### `Product` — frequently read, occasionally updated
 
 ~~~java
 @Entity
@@ -1761,9 +1761,9 @@ public class Product {
 }
 ~~~
 
-Entity region giúp ID lookup. Natural-id region giúp SKU lookup. Cần xem TTL và invalidation theo tần suất chỉnh sửa.
+Entity region accelerates ID lookups. Natural-id region accelerates SKU lookups. Tune TTL and invalidation according to edit frequency.
 
-### Category.products — collection membership
+### `Category.products` — collection membership
 
 ~~~java
 @OneToMany(mappedBy = "category")
@@ -1774,178 +1774,178 @@ Entity region giúp ID lookup. Natural-id region giúp SKU lookup. Cần xem TTL
 private Set<Product> products;
 ~~~
 
-Nếu collection membership được xem nhiều và thay đổi ít, region có thể hữu ích. Nhưng nếu collection gồm hàng chục nghìn sản phẩm và thường xuyên thay đổi, caching membership có thể làm nặng memory/invalidation.
+If collection membership is viewed frequently and changes rarely, the region can be helpful. However, if the collection contains tens of thousands of products and changes often, caching membership can burden memory and invalidation.
 
-### InventoryBalance — dữ liệu thay đổi liên tục
+### `InventoryBalance` — continuously changing data
 
-Một entity biểu diễn số lượng tồn kho thay đổi từng giây có thể không phù hợp L2 nếu độ tươi dữ liệu quan trọng và invalidation rất thường xuyên.
+An entity representing inventory quantities changing every second may not suit L2 if freshness is critical and invalidation occurs constantly.
 
-Thay vì mặc định bật READ_WRITE, hãy xem workload, database locking/versioning, query và consistency requirements.
+Instead of defaulting to `READ_WRITE`, examine workload, database locking/versioning, queries, and consistency requirements.
 
-## 41. Bài tập tình huống
+## 41. Scenario exercises
 
-**Bài 1 — Hai Session đọc cùng Product ID.**
+**Exercise 1 — Two Sessions reading the same Product ID.**
 
-Session A đọc Product 42, đóng. Session B đọc Product 42. L2 entity region có thể giúp gì?
+Session A reads Product 42 and closes. Session B reads Product 42. How can the L2 entity region help?
 
-**Đáp án:** Nếu Product cacheable và region có entry hợp lệ, Session B có thể hydrate Product state mà không cần SELECT entity đó. Hai Session không dùng cùng Java object.
+**Answer:** If `Product` is cacheable and the region holds a valid entry, Session B can hydrate Product state without emitting a SELECT for that entity. The two Sessions do not share the same Java object.
 
-**Bài 2 — Một Session gọi `find` hai lần.**
+**Exercise 2 — One Session calls `find` twice.**
 
-Có thể kết luận L2 hit không?
+Can we conclude L2 hit?
 
-**Đáp án:** Không. L1 persistence context đã có thể phục vụ lần gọi thứ hai; cần nhiều Session để quan sát L2 riêng.
+**Answer:** No. The L1 persistence context can satisfy the second call; multiple Sessions are needed to observe L2 independently.
 
-**Bài 3 — Category entity đã cache, nhưng products chưa cache.**
+**Exercise 3 — Category entity is cached, but `products` is not.**
 
-Lần truy cập `category.getProducts()` có thể cần SQL không?
+Can accessing `category.getProducts()` still require SQL?
 
-**Đáp án:** Có. Entity region Category không tự chứa collection membership.
+**Answer:** Yes. The Category entity region does not automatically contain collection membership.
 
-**Bài 4 — Collection region chứa Product IDs.**
+**Exercise 4 — Collection region holds Product IDs.**
 
-Nếu Product entity region chưa có state, có chắc không phát SQL khi duyệt collection không?
+If the Product entity region lacks state, is traversing the collection guaranteed to emit no SQL?
 
-**Đáp án:** Không. Hibernate có thể vẫn phải load Product attributes theo ID.
+**Answer:** No. Hibernate may still need to load Product attributes by ID.
 
-**Bài 5 — Lookup Product bằng SKU.**
+**Exercise 5 — Looking up a Product by SKU.**
 
-Region nào xử lý `"BOOK-001" -> 42`?
+Which region handles `"BOOK-001" -> 42`?
 
-**Đáp án:** Natural-id region, không phải entity region.
+**Answer:** The natural-id region, not the entity region.
 
-**Bài 6 — Natural-id cache hit nhưng Product entity cache miss.**
+**Exercise 6 — Natural-id cache hit, but Product entity cache miss.**
 
-Điều gì có thể xảy ra?
+What can happen?
 
-**Đáp án:** Hibernate biết primary key nhưng vẫn có thể SELECT Product state từ database.
+**Answer:** Hibernate knows the primary key, yet it may still SELECT Product state from the database.
 
-**Bài 7 — SKU đổi mỗi ngày.**
+**Exercise 7 — SKU changes every day.**
 
-Có nên cache natural ID bất biến?
+Should you cache it as an immutable natural ID?
 
-**Đáp án:** Nếu SKU thực sự có thể đổi, mapping phải phản ánh mutable natural ID hoặc chọn business key khác. Cache natural ID mutable có thêm chi phí invalidation/synchronization; không mặc định có lợi.
+**Answer:** If the SKU genuinely changes, the mapping must reflect a mutable natural ID or pick another business key. Caching a mutable natural ID incurs extra invalidation/synchronization cost and is not automatically beneficial.
 
-**Bài 8 — External JDBC UPDATE Product.name.**
+**Exercise 8 — External JDBC `UPDATE Product.name`.**
 
-Hibernate L2 có tự biết không?
+Does Hibernate L2 know automatically?
 
-**Đáp án:** Không được bảo đảm. Cần cache eviction/invalidation/TTL hoặc đưa mutation qua ORM.
+**Answer:** Not guaranteed. You need cache eviction/invalidation/TTL or to route mutations through the ORM.
 
-**Bài 9 — Chỉ evict entity L2 nhưng Session đang mở vẫn trả Product cũ.**
+**Exercise 9 — Evicted entity L2, yet open Session still returns stale Product.**
 
-Vì sao?
+Why?
 
-**Đáp án:** Product đang managed trong L1. Evict L2 không làm refresh instance đó.
+**Answer:** Product is still managed in L1. Evicting L2 does not refresh that instance.
 
-**Bài 10 — Bật query cache cho mọi query.**
+**Exercise 10 — Enabling query cache for every query.**
 
-Có phải luôn nhanh hơn không?
+Is it always faster?
 
-**Đáp án:** Không. Query cache có key/invalidations riêng, tốn memory và thường kém hiệu quả với nhiều tổ hợp tham số hoặc data thường cập nhật.
+**Answer:** No. The query cache has its own keys/invalidations, consumes memory, and often performs poorly with many parameter combinations or frequent updates.
 
-**Bài 11 — READ_ONLY region cho entity được sửa thường xuyên.**
+**Exercise 11 — `READ_ONLY` region for a frequently edited entity.**
 
-Rủi ro gì?
+What is the risk?
 
-**Đáp án:** Không đúng concurrency strategy, có thể lỗi hoặc dữ liệu stale. Dùng policy phù hợp hoặc không cache.
+**Answer:** Wrong concurrency strategy; can throw errors or leave stale data. Use an appropriate policy or skip caching.
 
-**Bài 12 — L2 cache và N+1.**
+**Exercise 12 — L2 cache and N+1.**
 
-Có phải entity cache giúp hết N+1 không?
+Does entity caching eliminate N+1?
 
-**Đáp án:** Cache có thể giảm SQL khi hit, nhưng query shape vẫn có nhiều lazy lookups; cần fetch plan/batch loading.
+**Answer:** Caching can reduce SQL on hits, yet the query shape still performs many lazy lookups; fetch plans/batch loading are still needed.
 
-**Bài 13 — Product trong Category bị chuyển sang Category khác bằng SQL ngoài ứng dụng.**
+**Exercise 13 — A Product is moved to another Category by external SQL.**
 
-Region nào có thể stale?
+Which regions can go stale?
 
-**Đáp án:** Product entity region và collection memberships của Category cũ/mới; query cache cũng có thể stale nếu đã cache kết quả phụ thuộc.
+**Answer:** Product entity region and collection memberships of both the old and new Categories; the query cache may also go stale if dependent query results were cached.
 
-**Bài 14 — Hai tenant dùng chung SKU.**
+**Exercise 14 — Two tenants share the same SKU.**
 
-Natural-id cache được phép chỉ key theo SKU không?
+May the natural-id cache be keyed solely by SKU?
 
-**Đáp án:** Không nếu vậy làm trộn tenant. Cần cache key/isolation đúng theo multi-tenancy configuration.
+**Answer:** No, doing so leaks data across tenants. Cache keys/isolation must match the multi-tenancy configuration.
 
-**Bài 15 — Cache hit rate 95% nhưng memory gấp đôi và request vẫn chậm.**
+**Exercise 15 — 95% cache hit rate, yet memory doubled and requests remain slow.**
 
-Có nên giữ cache chỉ vì hit rate cao?
+Should you keep the cache just because the hit rate is high?
 
-**Đáp án:** Không. Cần đo latency, cache overhead, GC, DB query count và memory pressure; tối ưu theo tổng chi phí.
+**Answer:** No. Measure latency, cache overhead, GC, DB query counts, and memory pressure; optimize for total cost.
 
-## 42. Quy trình quyết định cache region
+## 42. Cache region decision flow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng muốn giảm database reads"] --> B{"Tầng L1 hay L2?"}
-    B -- "Trong một Session" --> C["L1 đã có sẵn; xem entity lifecycle"]
-    B -- "Nhiều Session" --> D{"Mẫu truy cập là gì?"}
-    D -- "Theo primary key" --> E["Entity region"]
-    D -- "Theo collection owner" --> F["Collection region"]
-    D -- "Theo business/natural key" --> G["Natural-id region + entity region"]
-    D -- "Theo query và parameters" --> H["Cân nhắc query cache riêng"]
-    E --> I{"Dữ liệu thường bị update không?"}
+    A["Application wants to reduce database reads"] --> B{"L1 or L2 layer?"}
+    B -- "Within one Session" --> C["L1 already exists; review entity lifecycle"]
+    B -- "Across Sessions" --> D{"What is the access pattern?"}
+    D -- "By primary key" --> E["Entity region"]
+    D -- "By collection owner" --> F["Collection region"]
+    D -- "By business/natural key" --> G["Natural-id region + entity region"]
+    D -- "By query and parameters" --> H["Consider separate query cache"]
+    E --> I{"Is data updated often?"}
     F --> I
     G --> I
     H --> I
-    I -- "Ít đổi" --> J["READ_ONLY/READ_WRITE theo domain"]
-    I -- "Thường đổi" --> K["Xem churn, consistency và có nên cache"]
-    J --> L["Cấu hình backend, TTL, size và region"]
+    I -- "Rarely changes" --> J["READ_ONLY/READ_WRITE per domain"]
+    I -- "Changes often" --> K["Evaluate churn, consistency, and whether to cache"]
+    J --> L["Configure backend, TTL, size, and region"]
     K --> L
-    L --> M["Quan sát SQL, hit/miss/put, latency và memory"]
+    L --> M["Observe SQL, hit/miss/put, latency, and memory"]
 ~~~
 
-Sơ đồ không thay thế phân tích hệ thống thực tế. Nó nhấn mạnh rằng **chọn region theo cách truy cập dữ liệu**, rồi mới quyết định concurrency/expiry/invalidation.
+This diagram does not replace real system analysis. It emphasizes **choosing regions based on data access patterns**, then deciding concurrency, expiry, and invalidation.
 
-## 43. Checklist trước khi bật cache
+## 43. Checklist before enabling cache
 
-- **Có thật sự nhiều Session đọc lại cùng dữ liệu không?** Nếu chỉ lặp trong một Session, L1 đã xử lý identity reuse.
-- **Cần lookup theo ID, collection owner hay natural key?** Chọn đúng loại region.
-- **Entity có bất biến không?** Có thể cân nhắc READ_ONLY nếu thật sự không update.
-- **Region entity và collection có phụ thuộc nhau không?** Membership cache có thể cần entity cache của phần tử để giảm tối đa SQL.
-- **Natural ID có unique và stable không?** Bảo đảm bằng mapping và database constraint.
-- **Cache provider đã hoạt động chưa?** Annotation không đủ.
-- **Có writer ngoài Hibernate không?** Phải có invalidation/TTL hợp lý.
-- **Có nhiều application node không?** Cần topology/invalidation giữa node.
-- **Có nhiều tenant không?** Cache key và region isolation phải đúng.
-- **Có query cache không?** Đừng nhầm cache entity với cache kết quả query.
-- **Có update thường xuyên không?** Churn/invalidation có thể làm cache phản tác dụng.
-- **Region có quá lớn không?** Thiết kế max size và eviction.
-- **Có dùng SQL bulk/direct JDBC không?** Rà soát L1/L2 và query cache stale.
-- **Có theo dõi Statistics/metrics không?** Đo trước-sau.
-- **Cache có làm giảm SQL nhưng tăng GC/heap không?** Xem tổng chi phí.
-- **Phiên bản Hibernate/provider có hỗ trợ policy định dùng không?** Không mặc định mọi provider tương đương.
+- **Do multiple Sessions truly re-read the same data?** If repetition only occurs within a single Session, L1 already handles identity reuse.
+- **Do you need lookup by ID, collection owner, or natural key?** Pick the right region type.
+- **Is the entity immutable?** Consider `READ_ONLY` only if truly never updated.
+- **Do entity and collection regions depend on each other?** Membership caching may need element entity caching to minimize SQL.
+- **Is the natural ID unique and stable?** Enforce via mapping and database constraints.
+- **Is the cache provider active?** Annotations alone are not enough.
+- **Are there writers outside Hibernate?** Must have proper invalidation/TTL.
+- **Are there multiple application nodes?** Need cross-node topology/invalidation.
+- **Are there multiple tenants?** Cache keys and region isolation must be accurate.
+- **Is query caching involved?** Do not confuse entity caching with query result caching.
+- **Are updates frequent?** Churn/invalidation can make caching counterproductive.
+- **Is the region too large?** Design max size and eviction.
+- **Is bulk SQL or direct JDBC used?** Audit L1/L2 and query cache staleness.
+- **Are Statistics/metrics monitored?** Measure before and after.
+- **Does caching cut SQL at the expense of higher GC/heap?** Watch total cost.
+- **Does your Hibernate/provider version support the chosen policy?** Never assume all providers behave identically.
 
-## 44. Tổng kết
+## 44. Summary
 
-**Second-level cache của Hibernate không phải một bộ nhớ đệm duy nhất cho toàn bộ object graph.** Nó gồm nhiều **region** với những chức năng chuyên biệt:
+**Hibernate's second-level cache is not a single cache holding entire object graphs.** It consists of multiple **regions** with specialized roles:
 
-- **Entity region:** lưu persistent state theo primary key, hỗ trợ nạp entity theo ID giữa nhiều Session.
-- **Collection region:** lưu membership hoặc element values của một persistent collection theo collection role và owner key.
-- **Natural-id region:** lưu ánh xạ natural ID → primary key, hỗ trợ tra entity theo business key; thường hiệu quả hơn khi entity state cũng được cache.
+- **Entity region:** stores persistent state by primary key, supporting entity loads by ID across Sessions.
+- **Collection region:** stores membership or element values of a persistent collection by collection role and owner key.
+- **Natural-id region:** stores natural ID → primary key mappings, supporting business-key lookups; usually most effective when entity state is also cached.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **L1 khác L2:** L1 thuộc Session và giữ managed objects; L2 thuộc cache backend chia sẻ ở phạm vi SessionFactory/cụm khi được cấu hình.
-2. **Entity cache không tự chứa collection:** cache Product theo ID không tự cache danh sách Product thuộc Category.
-3. **Collection cache không thay entity cache:** membership hit có thể vẫn cần SELECT để tải entity state.
-4. **Natural-id cache chỉ resolve key:** biết SKU → ID chưa bảo đảm entity state có trong cache.
-5. **`@Cache` và `@NaturalIdCache` là Hibernate-specific:** cần provider hoạt động và region policy phù hợp.
-6. **READ_ONLY/READ_WRITE/NONSTRICT/TRANSACTIONAL khác nhau:** chọn theo mô hình cập nhật và consistency requirement.
-7. **L2 không tự phát hiện mọi external write:** JDBC trực tiếp, ETL và ứng dụng khác cần cơ chế invalidation rõ ràng.
-8. **Evict L2 không tự refresh L1:** Session đang giữ managed object có thể vẫn đọc state cũ.
-9. **Query cache là lớp khác:** không nhầm kết quả query với entity, collection và natural ID regions.
-10. **Cache không tự sửa N+1 hoặc fetch plan thiếu tối ưu:** Entity Graph, JOIN FETCH, batch fetching và projection vẫn quan trọng.
-11. **Đo hiệu quả bằng cache statistics lẫn SQL/latency/memory:** cache hit rate đơn lẻ chưa đủ.
-12. **Natural key và tenant isolation phải đúng:** cache không thay database constraints và authorization.
+1. **L1 differs from L2:** L1 belongs to a Session and holds managed objects; L2 belongs to a shared cache backend scoped to `SessionFactory`/cluster when configured.
+2. **Entity caching does not include collections:** caching Product by ID does not automatically cache the list of Products in a Category.
+3. **Collection caching does not replace entity caching:** a membership hit may still emit SELECTs to load entity state.
+4. **Natural-id caching only resolves keys:** resolving SKU → ID does not ensure entity state is cached.
+5. **`@Cache` and `@NaturalIdCache` are Hibernate-specific:** they require an active provider and proper region policies.
+6. **`READ_ONLY`/`READ_WRITE`/`NONSTRICT`/`TRANSACTIONAL` differ:** choose based on update model and consistency requirements.
+7. **L2 does not detect all external writes:** direct JDBC, ETL, and other apps require explicit invalidation strategies.
+8. **Evicting L2 does not refresh L1:** open Sessions holding managed objects can still read stale state.
+9. **Query cache is a separate layer:** do not confuse query results with entity, collection, and natural-ID regions.
+10. **Caching does not fix N+1 or suboptimal fetch plans:** Entity Graphs, `JOIN FETCH`, batch fetching, and projections remain vital.
+11. **Measure both cache statistics and SQL/latency/memory:** cache hit rate alone is insufficient.
+12. **Natural keys and tenant isolation must be sound:** caching does not replace database constraints and authorization.
 
-Một thiết kế tốt không chỉ hỏi **“có bật cache hay không?”** mà hỏi rõ **“mỗi request tra dữ liệu bằng khóa nào, region nào chứa thông tin đó, khi dữ liệu đổi ai làm cache invalidation và nếu cache miss thì hệ thống còn bao nhiêu SQL?”**. Trả lời được những câu hỏi ấy giúp Hibernate cache tăng hiệu năng mà không làm dữ liệu khó kiểm soát.
+A good design does not stop at asking **"should we turn caching on?"**—it asks **"by which key does each request look up data, which region holds it, who invalidates caches when data changes, and if the cache misses, how much SQL remains?"**. Answering those questions lets Hibernate caching boost performance without sacrificing data control.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 7.2 User Guide — Caching](https://docs.hibernate.org/orm/7.2/userguide/html_single/)
-- [Hibernate ORM 7.2 — A Short Guide: Second-level cache và caching by natural id](https://docs.hibernate.org/orm/7.2/introduction/html_single/)
-- [Hibernate ORM 6.6 User Guide — Natural ID, mutable natural IDs và cache](https://docs.hibernate.org/orm/6.6/userguide/html_single/)
+- [Hibernate ORM 7.2 — A Short Guide: Second-level cache and caching by natural id](https://docs.hibernate.org/orm/7.2/introduction/html_single/)
+- [Hibernate ORM 6.6 User Guide — Natural ID, mutable natural IDs and cache](https://docs.hibernate.org/orm/6.6/userguide/html_single/)
 - [Hibernate ORM 7.0 Javadocs — NaturalIdCache](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/annotations/NaturalIdCache.html)
 - [Hibernate ORM 6.6 Javadocs — Cache API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Cache.html)

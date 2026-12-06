@@ -1,34 +1,34 @@
-# Đường dẫn tuyệt đối, tương đối và URL cơ sở
+# Absolute Paths, Relative Paths, and Base URLs
 
-Giả sử một trang tài liệu đang mở tại **https://docs.example.com/guide/http/intro.html**. Trong trang có liên kết **../urls.html**. Khi người dùng nhấn liên kết, trình duyệt sẽ đi đến đâu? Nếu API client được cấu hình base URL **https://api.example.com/v1** rồi gọi **books/42**, liệu request có đi tới **/v1/books/42** không?
+Suppose a documentation page is currently open at **https://docs.example.com/guide/http/intro.html**. Inside the page is a link **../urls.html**. When the user clicks the link, where will the browser go? If an API client is configured with base URL **https://api.example.com/v1** and then calls **books/42**, will the request go to **/v1/books/42**?
 
-Để trả lời chính xác, cần hiểu ba khái niệm: **URI/URL tuyệt đối**, **URI reference tương đối** và **URL cơ sở (base URL/base URI)**. Cùng một reference có thể trỏ đến những đích khác nhau tùy base. Quy tắc này tác động trực tiếp đến link trên website, file tĩnh, HTTP redirect, API client, HTTP request target, cache và lỗi định tuyến.
+To answer accurately, you need to understand three concepts: **absolute URI/URL**, **relative URI reference**, and **base URL/base URI**. The exact same reference can point to different targets depending on the base. This rule directly affects website links, static files, HTTP redirects, API clients, HTTP request targets, caches, and routing bugs.
 
-Bài học thuộc chương **Địa chỉ và URL** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Nội dung tập trung vào cơ chế định vị tài nguyên để client giao tiếp đúng ngữ nghĩa trong hành trình HTTP request-response.
+This lesson belongs to the **Addresses and URLs** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The content focuses on resource-location mechanisms so clients communicate with the right semantics in the HTTP request-response journey.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt **absolute URI**, **đường dẫn bắt đầu bằng /**, **đường dẫn tương đối**, **reference bắt đầu bằng //**, query-only và fragment-only.
-- Giải thích base URI và tính kết quả **resolve** theo RFC 3986.
-- Hiểu vai trò của dấu **/** cuối base, các phân đoạn **.**, **..**, query và fragment.
-- Nhận diện cách trình duyệt, header **Location** của HTTP redirect và Java xử lý relative reference.
-- Biết cách tránh lỗi ghép chuỗi URL, encode sai thành phần, redirect không mong muốn và kiểm tra quyền truy cập dựa trên path chưa chuẩn hóa.
-- Tự tính được URL đích, sau đó liên hệ với HTTP request thực tế.
+- Distinguish **absolute URI**, **paths starting with /**, **relative paths**, **references starting with //**, query-only, and fragment-only references.
+- Explain base URI and compute **resolution** results according to RFC 3986.
+- Understand the role of a trailing **/** on the base, **.**, **..** segments, query, and fragment.
+- Recognize how browsers, the HTTP redirect **Location** header, and Java handle relative references.
+- Know how to avoid URL string-concatenation bugs, encoding the wrong component, unintended redirects, and access-control checks based on unnormalized paths.
+- Calculate the target URL manually and then connect it to the actual HTTP request.
 
-## 1. “Tuyệt đối” và “tương đối” đang nói về điều gì?
+## 1. What are “absolute” and “relative” referring to?
 
-Trong hội thoại kỹ thuật, “đường dẫn tuyệt đối” có thể chỉ **path tuyệt đối** hoặc **URL tuyệt đối**, nhưng hai cách gọi này không đồng nhất.
+In technical conversation, “absolute path” can mean an **absolute path** or an **absolute URL**, yet the two terms are not identical.
 
-| Dạng | Ví dụ | Đã có scheme? | Cần base để xác định URL HTTP đầy đủ? |
+| Form | Example | Already has a scheme? | Needs a base to determine a full HTTP URL? |
 |---|---|---|---|
-| **Absolute URI/URL** | **https://api.example.com/v1/books/42** | Có: https | **Không** |
-| **Path-absolute reference** | **/v1/books/42** | Không | **Có**, cần scheme và authority |
-| **Path-relative reference** | **books/42**, **../books/42** | Không | **Có**, cần vị trí base |
-| **Network-path reference** | **//cdn.example.com/app.js** | Không | **Có**, cần scheme từ base |
-| **Query-only reference** | **?lang=vi** | Không | **Có**, giữ path từ base |
-| **Fragment-only reference** | **#examples** | Không | **Có**, giữ các phần phù hợp của base |
+| **Absolute URI/URL** | **https://api.example.com/v1/books/42** | Yes: https | **No** |
+| **Path-absolute reference** | **/v1/books/42** | No | **Yes**, needs scheme and authority |
+| **Path-relative reference** | **books/42**, **../books/42** | No | **Yes**, needs base position |
+| **Network-path reference** | **//cdn.example.com/app.js** | No | **Yes**, needs scheme from base |
+| **Query-only reference** | **?lang=vi** | No | **Yes**, keeps path from base |
+| **Fragment-only reference** | **#examples** | No | **Yes**, keeps appropriate parts of base |
 
-**Absolute URI** có một scheme đứng đầu, ví dụ **https:**. Với HTTP(S), URL tuyệt đối thường có dạng:
+An **Absolute URI** begins with a scheme, such as **https:**. For HTTP(S), an absolute URL typically has the form:
 
 ~~~text
 scheme://authority/path?query#fragment
@@ -36,25 +36,25 @@ scheme://authority/path?query#fragment
 https://api.example.com:8443/v1/books/42?lang=vi#details
 ~~~
 
-Reference bắt đầu bằng **/** chỉ tuyệt đối **trong không gian path của một authority hiện tại**; nó chưa nói dùng HTTPS hay HTTP, cũng chưa nói liên hệ hostname nào.
+A reference starting with **/** is only absolute **within the path space of a current authority**; it does not state whether to use HTTPS or HTTP, nor which hostname to contact.
 
 ~~~text
 /v1/books/42
 ~~~
 
-Khi base là **https://api.example.com/docs/intro.html**, reference trên trỏ tới **https://api.example.com/v1/books/42**. Khi base thuộc **https://other.example.net/**, nó trỏ tới **https://other.example.net/v1/books/42**.
+When the base is **https://api.example.com/docs/intro.html**, the reference above points to **https://api.example.com/v1/books/42**. When the base belongs to **https://other.example.net/**, it points to **https://other.example.net/v1/books/42**.
 
-> **Phân biệt với filesystem:** Đường dẫn **/var/log/app.log** có thể là đường dẫn tuyệt đối của hệ điều hành Unix, nhưng trong URL **https://example.com/var/log/app.log**, path là một tên trong không gian URI do server quyết định. Không thể suy ra server đang dùng một file vật lý tương ứng.
+> **Distinction from a filesystem:** The path **/var/log/app.log** may be an absolute path on a Unix operating system, but in the URL **https://example.com/var/log/app.log**, the path is a name in a URI space decided by the server. You cannot infer that the server is using a corresponding physical file.
 
-### Thuật ngữ URI reference trong chuẩn
+### The term URI reference in the standard
 
-RFC 3986 dùng thuật ngữ **URI reference**, bao gồm **URI** và **relative reference**. Absolute URI có scheme; relative reference thì không. Cách nói “URL tương đối” rất thường gặp trong phát triển web, nhưng về mặt chuẩn xác hơn nên hiểu là **URI reference tương đối có thể được resolve thành URL** khi biết base.
+RFC 3986 uses the term **URI reference**, encompassing both **URI** and **relative reference**. An absolute URI has a scheme; a relative reference does not. Saying “relative URL” is very common in web development, though more precisely it should be understood as a **relative URI reference that can be resolved into a URL** once the base is known.
 
-Một URI như **urn:isbn:9780134685991** là absolute URI vì có scheme **urn**, nhưng không phải một URL HTTP có host để HTTP client kết nối. Trong bài này, các ví dụ resolve chủ yếu dùng base URL **HTTP(S)**.
+A URI like **urn:isbn:9780134685991** is an absolute URI because it has the **urn** scheme, yet it is not an HTTP URL with a host for an HTTP client to connect to. In this lesson, resolution examples primarily use **HTTP(S)** base URLs.
 
-## 2. URL cơ sở (base URI) dùng để làm gì?
+## 2. What is a base URI used for?
 
-**Base URI** là địa chỉ đầy đủ làm ngữ cảnh để giải một relative reference. Phép tính này gọi là **URI reference resolution**.
+A **Base URI** is the complete address serving as context to resolve a relative reference. This computation is called **URI reference resolution**.
 
 ~~~text
 Base URI:   https://docs.example.com/guide/http/intro.html
@@ -62,17 +62,17 @@ Reference:  ../urls.html
 Result:     https://docs.example.com/guide/urls.html
 ~~~
 
-Không thể biết chính xác đích của **../urls.html** nếu chỉ nhìn mỗi chuỗi đó. Cần base vì **..** có nghĩa “lùi một mức trong đường dẫn đang được dùng để resolve”, không phải “lùi một thư mục tùy ý trên filesystem”.
+You cannot know the exact target of **../urls.html** by looking at that string alone. You need a base because **..** means “move up one level in the path being used for resolution,” not “move up an arbitrary directory on a filesystem.”
 
-### Một base có những thành phần nào?
+### Which components does a base have?
 
-Xét:
+Consider:
 
 ~~~text
 https://docs.example.com/guide/http/intro.html?lang=vi#top
 ~~~
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Scheme | https |
 | Authority/host | docs.example.com |
@@ -80,71 +80,71 @@ https://docs.example.com/guide/http/intro.html?lang=vi#top
 | Query | lang=vi |
 | Fragment | top |
 
-Khi resolve, scheme và authority của base thường được kế thừa nếu reference không ghi các phần đó. Path mới được tính theo dạng reference. Query được giữ hay thay tùy reference; **fragment của base không được tự động kế thừa**.
+During resolution, the base's scheme and authority are typically inherited if the reference does not specify them. The new path is computed based on the reference form. The query is kept or replaced depending on the reference; **the base's fragment is not automatically inherited**.
 
-Nếu reference có **scheme riêng**, ví dụ **https://api.example.net/books**, nó đã là absolute URI và không cần “nối thêm” path hoặc host của base.
+If the reference has **its own scheme**, such as **https://api.example.net/books**, it is already an absolute URI and does not need the base's path or host “prepended.”
 
-### Base đến từ đâu?
+### Where does the base come from?
 
-Base không phải lúc nào cũng được lập trình viên viết ngay cạnh relative reference. Nó có thể đến từ:
+The base is not always written by a developer right next to the relative reference. It can come from:
 
-- **Địa chỉ tài liệu** đang được mở trên trình duyệt.
-- Một thẻ **HTML base** do trang khai báo.
-- **URI của request** mà server trả một redirect với **Location** tương đối.
-- **Base URL cấu hình** của API client hoặc router.
-- Tham số **base URI** truyền trực tiếp cho hàm resolve trong thư viện.
+- The **document address** currently open in the browser.
+- An **HTML base** element declared by the page.
+- The **request URI** to which a server returned a redirect with a relative **Location**.
+- The **configured base URL** of an API client or router.
+- The **base URI** argument passed directly to a resolution function in a library.
 
-Khi gặp một URL tương đối “đi sai chỗ”, câu hỏi đầu tiên nên là: **Phần mềm thực sự đang dùng base URI nào?**
+When a relative URL “goes to the wrong place,” the first question should be: **Which base URI is the software actually using?**
 
-## 3. Phân loại reference qua ký tự đầu tiên
+## 3. Classifying references by their first characters
 
-Cho base:
+Given base:
 
 ~~~text
 https://docs.example.com/guide/http/intro.html?lang=vi#top
 ~~~
 
-Các reference sau có ý nghĩa khác nhau:
+The following references have different meanings:
 
-| Reference | Kết quả sau khi resolve | Diễn giải |
+| Reference | Result after resolution | Interpretation |
 |---|---|---|
-| **headers.html** | https://docs.example.com/guide/http/headers.html | Thay phân đoạn cuối của path base |
-| **./headers.html** | https://docs.example.com/guide/http/headers.html | **.** chỉ thư mục hiện tại |
-| **../urls.html** | https://docs.example.com/guide/urls.html | **..** lùi một mức |
-| **/assets/site.css** | https://docs.example.com/assets/site.css | Bắt đầu từ path gốc của authority |
-| **//cdn.example.net/app.js** | https://cdn.example.net/app.js | Thay authority, kế thừa scheme |
-| **?lang=en** | https://docs.example.com/guide/http/intro.html?lang=en | Giữ path, thay query |
-| **#examples** | https://docs.example.com/guide/http/intro.html?lang=vi#examples | Giữ path/query, thay fragment |
-| **https://api.example.net/v2** | https://api.example.net/v2 | Absolute URI tự xác định đích |
+| **headers.html** | https://docs.example.com/guide/http/headers.html | Replaces the last segment of the base path |
+| **./headers.html** | https://docs.example.com/guide/http/headers.html | **.** refers to the current directory |
+| **../urls.html** | https://docs.example.com/guide/urls.html | **..** moves up one level |
+| **/assets/site.css** | https://docs.example.com/assets/site.css | Starts from the authority's root path |
+| **//cdn.example.net/app.js** | https://cdn.example.net/app.js | Replaces authority, inherits scheme |
+| **?lang=en** | https://docs.example.com/guide/http/intro.html?lang=en | Keeps path, replaces query |
+| **#examples** | https://docs.example.com/guide/http/intro.html?lang=vi#examples | Keeps path/query, replaces fragment |
+| **https://api.example.net/v2** | https://api.example.net/v2 | Absolute URI specifies its own target |
 
-Quan sát ba dấu mở đầu dễ nhầm:
+Observe three commonly confused prefixes:
 
-- **/**: path-absolute, giữ scheme và authority.
-- **//**: network-path reference, dùng authority mới nhưng **kế thừa scheme**.
-- **https://**: absolute URI, tự có scheme và authority.
+- **/**: path-absolute, keeps scheme and authority.
+- **//**: network-path reference, uses a new authority while **inheriting scheme**.
+- **https://**: absolute URI, brings its own scheme and authority.
 
-Reference **//cdn.example.net/app.js** đôi khi được gọi là *protocol-relative URL*; cách nói chính xác hơn là **network-path reference** hoặc **scheme-relative reference**. Vì nó kế thừa scheme, dùng nó trên trang HTTP có thể tạo kết nối HTTP; thường nên ghi rõ **https://** khi tài nguyên yêu cầu HTTPS.
+A reference like **//cdn.example.net/app.js** is sometimes called a *protocol-relative URL*; more accurate names are **network-path reference** or **scheme-relative reference**. Because it inherits the scheme, using it on an HTTP page can create an HTTP connection; it is usually better to write **https://** explicitly when a resource requires HTTPS.
 
-## 4. Quy tắc cốt lõi khi resolve path tương đối
+## 4. Core rule when resolving relative paths
 
-Với base có authority, cách hiểu thông dụng là: **thay phân đoạn cuối của path base bằng reference tương đối, rồi loại bỏ các phân đoạn dấu chấm theo thuật toán chuẩn**.
+For a base with an authority, the common rule of thumb is: **replace the last segment of the base path with the relative reference, then remove dot segments according to the standard algorithm**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Base:      https://example.com/a/b/page.html
 Reference: css/site.css
 
-Phần thư mục của base: /a/b/
-Ghép reference:        /a/b/css/site.css
-Kết quả:               https://example.com/a/b/css/site.css
+Directory portion of base: /a/b/
+Merge reference:           /a/b/css/site.css
+Result:                    https://example.com/a/b/css/site.css
 ~~~
 
-Tại sao không giữ **page.html**? Vì khi reference là relative path không bắt đầu bằng **/**, thuật toán gộp vào path của base theo quy tắc thay phân đoạn cuối. Trường hợp base là một URL có dấu **/** cuối, phân đoạn cuối là rỗng và reference được gộp vào sau dấu **/** đó.
+Why isn't **page.html** kept? Because when the reference is a relative path not starting with **/**, the merge algorithm replaces the final segment of the base path. When the base is a URL with a trailing **/**, that final segment is empty and the reference is merged right after that **/**.
 
-### 4.1. Dấu / cuối base thay đổi kết quả
+### 4.1. A trailing / on the base changes the result
 
-Đây là lỗi rất thường gặp trong cấu hình API:
+This is a very common bug in API configuration:
 
 ~~~text
 Base A:     https://api.example.com/v1/
@@ -156,11 +156,11 @@ Reference:  books/42
 Result:     https://api.example.com/books/42
 ~~~
 
-**Base A** kết thúc bằng **/**, nên **v1/** được xem như path thư mục để thêm **books/42**. **Base B** không có dấu **/** cuối, nên phân đoạn **v1** là phân đoạn cuối bị thay khi resolve reference tương đối.
+**Base A** ends with **/**, so **v1/** is treated as a directory path to which **books/42** is appended. **Base B** lacks a trailing **/**, so **v1** is the last segment and gets replaced when resolving the relative reference.
 
-Đây là **quy tắc cú pháp**; nó không xem xét liệu **/v1** “trông giống thư mục” hay “trông giống endpoint API” trong business logic.
+This is a **syntactic rule**; it does not inspect whether **/v1** “looks like a directory” or “looks like an API endpoint” in business logic.
 
-### 4.2. Relative reference không phụ thuộc ý nghĩa của tên file
+### 4.2. Relative references do not depend on filename semantics
 
 ~~~text
 Base:      https://example.com/v1/users/42
@@ -168,19 +168,19 @@ Reference: orders
 Result:     https://example.com/v1/users/orders
 ~~~
 
-Dù **42** là ID người dùng trong API, thuật toán URI không biết điều đó. Nó thay **42** bằng **orders**, chứ không mặc định tạo **/v1/users/42/orders**.
+Even though **42** is a user ID in the API, the URI algorithm does not know that. It replaces **42** with **orders**, rather than defaulting to **/v1/users/42/orders**.
 
-Muốn tạo path sau ID, chọn base có dấu **/** phù hợp hoặc ghi reference từ root một cách rõ ràng.
+To create a path after the ID, choose a base with an appropriate trailing **/** or write the reference explicitly from root.
 
-## 5. Dấu chấm . và .. được xử lý thế nào?
+## 5. How are . and .. handled?
 
-Trong path, **.** và **..** là các **dot segments** đặc biệt khi resolve URI:
+In paths, **.** and **..** are special **dot segments** during URI resolution:
 
-- **.** trỏ đến vị trí path hiện tại.
-- **..** lùi một mức.
-- Quá trình chuẩn hóa path loại bỏ những dot segments tương ứng.
+- **.** points to the current path position.
+- **..** moves up one level.
+- Path normalization removes the corresponding dot segments.
 
-Cho base:
+Given base:
 
 ~~~text
 https://docs.example.com/guide/http/intro.html
@@ -194,11 +194,11 @@ https://docs.example.com/guide/http/intro.html
 | **./examples/../headers.html** | https://docs.example.com/guide/http/headers.html |
 | **../../../home.html** | https://docs.example.com/home.html |
 
-Ở ví dụ cuối, đi lên quá root không làm path vượt sang một “thư mục cha của hostname”; thuật toán loại bỏ dot segments dẫn tới path ở root của authority.
+In the last example, going above the root does not move the path into a “parent directory of the hostname”; the dot-segment removal algorithm stops at the root of the authority.
 
-### Không được nhầm dot segments với chuỗi dữ liệu thông thường
+### Do not confuse dot segments with ordinary data strings
 
-Các ví dụ sau **không tương đương trong mọi môi trường**:
+The following examples are **not equivalent in every environment**:
 
 ~~~text
 /a/b/../c
@@ -206,13 +206,13 @@ Các ví dụ sau **không tương đương trong mọi môi trường**:
 /a/%2E%2E/c
 ~~~
 
-RFC có các quy tắc chuẩn hóa liên quan dot segments và ký tự percent-encoded. Nhưng proxy, web server, router, chương trình ứng dụng hoặc bộ kiểm tra quyền truy cập có thể giải mã ở những bước khác nhau. Với logic bảo mật, **đừng tự kết luận rằng mọi biến thể encoded đều được diễn giải giống nhau**.
+The RFC defines normalization rules involving dot segments and percent-encoded characters. However, proxies, web servers, routers, applications, or access-control checks may decode at different stages. For security logic, **do not assume every encoded variant is interpreted identically**.
 
-Dấu **/** được percent-encode thành **%2F** khi cần biểu diễn như dữ liệu trong một segment; decode trước khi định tuyến có thể làm thay đổi ranh giới segment. Nên dùng URI builder theo ngữ cảnh và chính sách canonicalization thống nhất ở các lớp.
+The **/** character is percent-encoded as **%2F** when needed as data inside a segment; decoding before routing can alter segment boundaries. Use a context-aware URI builder and a consistent canonicalization policy across layers.
 
-### Phần query không phải nơi áp dụng dot-segment resolution
+### The query is not where dot-segment resolution applies
 
-Xét:
+Consider:
 
 ~~~text
 Base:      https://example.com/a/b/page
@@ -220,27 +220,27 @@ Reference: ../search?next=/x/../y
 Result:     https://example.com/a/search?next=/x/../y
 ~~~
 
-**../** trong path reference được resolve. Nhưng **/x/../y** bên trong **query value** không bị xem như các phân đoạn path của target; nó là dữ liệu query. Nếu ứng dụng dùng giá trị **next** làm URL khác, đó là **một phép xử lý URL thứ hai**, cần quy tắc riêng.
+The **../** in the path reference is resolved. However, **/x/../y** inside the **query value** is not treated as path segments of the target; it is query data. If the application uses the **next** value as another URL, that is **a second URL-handling step** requiring its own rules.
 
-## 6. Query-only, fragment-only và reference rỗng
+## 6. Query-only, fragment-only, and empty references
 
-Đừng chỉ học mỗi **../**. HTTP API và browser thường dùng các reference chỉ thay query hoặc fragment.
+Do not focus only on **../**. HTTP APIs and browsers frequently use references that only change query or fragment.
 
-Cho base:
+Given base:
 
 ~~~text
 https://example.com/catalog/items?page=1#top
 ~~~
 
-| Reference | Kết quả | Lý do |
+| Reference | Result | Reason |
 |---|---|---|
-| **?page=2** | https://example.com/catalog/items?page=2 | Giữ path, thay query |
-| **#details** | https://example.com/catalog/items?page=1#details | Giữ path và query, thay fragment |
-| **?page=2#results** | https://example.com/catalog/items?page=2#results | Thay query và fragment |
-| **items?page=2** | https://example.com/catalog/items?page=2 | Thay phân đoạn cuối bằng **items** |
-| **(reference rỗng)** | https://example.com/catalog/items?page=1 | Giữ path/query, không kế thừa fragment |
+| **?page=2** | https://example.com/catalog/items?page=2 | Keeps path, replaces query |
+| **#details** | https://example.com/catalog/items?page=1#details | Keeps path and query, replaces fragment |
+| **?page=2#results** | https://example.com/catalog/items?page=2#results | Replaces query and fragment |
+| **items?page=2** | https://example.com/catalog/items?page=2 | Replaces last segment with **items** |
+| **(empty reference)** | https://example.com/catalog/items?page=1 | Keeps path/query, does not inherit fragment |
 
-Trong cú pháp URI, **không có query** và **query rỗng** là hai trạng thái khác nhau. Tương tự, không có fragment khác với một fragment rỗng.
+In URI syntax, **no query** and an **empty query** are two distinct states. Similarly, no fragment differs from an empty fragment.
 
 ~~~text
 https://example.com/catalog/items
@@ -248,58 +248,58 @@ https://example.com/catalog/items?
 https://example.com/catalog/items#
 ~~~
 
-Các chuỗi trên khác nhau về cấu trúc dù ứng dụng có thể xử lý giống nhau. Không nên tự xóa dấu **?** hoặc **#** khỏi URL trong quá trình ký request, làm cache key hoặc so sánh bảo mật nếu không có quy tắc cụ thể.
+These strings differ structurally even if an application handles them identically. Do not strip **?** or **#** from URLs during request signing, cache-key generation, or security comparisons without explicit rules.
 
-### Fragment không gửi đến server
+### Fragment is not sent to the server
 
-Khi người dùng mở:
+When a user opens:
 
 ~~~text
 https://docs.example.com/guide/http.html#examples
 ~~~
 
-request HTTP/1.1 truy cập origin server thường có:
+an HTTP/1.1 request sent directly to the origin server typically has:
 
 ~~~http
 GET /guide/http.html HTTP/1.1
 Host: docs.example.com
 ~~~
 
-**#examples** phục vụ diễn giải ở phía user agent, không nằm trong request target. Nếu muốn server nhận **section=examples**, ứng dụng phải đưa nó vào path, query, header hoặc body theo hợp đồng API, thay vì dùng fragment.
+**#examples** is for user-agent interpretation and is not included in the request target. If you want the server to receive **section=examples**, the application must put it in path, query, header, or body per the API contract, rather than using a fragment.
 
-## 7. Reference bắt đầu bằng / và // liên quan đến origin ra sao?
+## 7. How do / and // references relate to origin?
 
-**Root-relative path** như:
+A **root-relative path** like:
 
 ~~~text
 /static/app.css
 ~~~
 
-kế thừa scheme, host và port từ base. Do đó, với base **https://docs.example.com/manual/page.html**, nó trỏ tới **https://docs.example.com/static/app.css**.
+inherits scheme, host, and port from the base. Therefore, with base **https://docs.example.com/manual/page.html**, it points to **https://docs.example.com/static/app.css**.
 
-Nhưng **network-path reference**:
+However, a **network-path reference**:
 
 ~~~text
 //cdn.example.net/static/app.css
 ~~~
 
-kế thừa scheme và dùng **authority mới** là **cdn.example.net**. Với base HTTPS, kết quả là **https://cdn.example.net/static/app.css**. Đây là một **origin khác** nếu host khác, dù cùng scheme và port.
+inherits the scheme and uses the **new authority** **cdn.example.net**. With an HTTPS base, the result is **https://cdn.example.net/static/app.css**. This is a **different origin** because the host differs, even with the same scheme and port.
 
-### Origin được tính như thế nào?
+### How is origin computed?
 
-Với HTTP(S), origin về cơ bản là bộ ba:
+For HTTP(S), origin is essentially the tuple:
 
 ~~~text
 (scheme, host, effective port)
 ~~~
 
-Ví dụ **https://docs.example.com/guide/page** và **https://docs.example.com/assets/logo.png** có cùng origin nếu cả hai dùng port hiệu dụng 443. Nhưng **https://cdn.example.net/logo.png** khác origin. Khi đổi base hoặc dùng network-path reference, browser có thể chịu các chính sách như CORS, CSP hoặc mixed content tùy loại tài nguyên.
+For example, **https://docs.example.com/guide/page** and **https://docs.example.com/assets/logo.png** share the same origin if both use effective port 443. However, **https://cdn.example.net/logo.png** has a different origin. When changing the base or using a network-path reference, browsers may apply policies such as CORS, CSP, or mixed content depending on the resource type.
 
-**Không nên tin rằng mọi relative reference luôn giữ nguyên origin.** Reference bắt đầu bằng **//** có thể đổi host; một URI tuyệt đối có thể đổi cả scheme, host và port.
+**Do not assume every relative reference preserves the same origin.** A reference starting with **//** can change host; an absolute URI can change scheme, host, and port altogether.
 
-## 8. Base URL trong HTML: tại sao link có thể đi sai?
+## 8. Base URL in HTML: why can links go to the wrong place?
 
-Nếu trang HTML không khai báo base khác, relative URL thường được giải dựa vào URL của tài liệu:
+If an HTML page does not declare a different base, relative URLs are normally resolved against the document's URL:
 
 ~~~text
 Document URL: https://docs.example.com/guide/http/intro.html
@@ -307,7 +307,7 @@ Link href:    headers.html
 Destination:  https://docs.example.com/guide/http/headers.html
 ~~~
 
-Một trang HTML có thể khai báo thẻ **base**:
+An HTML page can declare a **base** tag:
 
 ~~~html
 <head>
@@ -318,31 +318,31 @@ Một trang HTML có thể khai báo thẻ **base**:
 </body>
 ~~~
 
-Trong trường hợp này, **logo.svg** được resolve thành **https://static.example.net/assets/logo.svg**, chứ không dùng thư mục của URL tài liệu.
+In this case, **logo.svg** resolves to **https://static.example.net/assets/logo.svg**, rather than using the document URL's directory.
 
-Quy tắc HTML hiện hành dùng **base href đầu tiên hợp lệ** để xác định document base URL cho các reference liên quan. Thẻ base ảnh hưởng đến nhiều relative URL trong tài liệu, nên đặt hoặc thay đổi nó cần cân nhắc kỹ.
+Current HTML rules use the **first valid base href** to determine the document base URL for relevant references. The base tag affects many relative URLs in the document, so adding or changing it requires care.
 
-### Những lỗi HTML thường gặp
+### Common HTML mistakes
 
-1. Trang chuyển từ **/guide/** sang **/guide/page.html** nhưng giữ link **assets/site.css**, khiến đường dẫn resolve sang nơi khác.
-2. Thẻ **base href** được cấu hình khác trên môi trường phát triển và production.
-3. Reference **//cdn.example.net/lib.js** kế thừa scheme HTTP của trang cũ, trong khi tài nguyên mong đợi HTTPS.
-4. Link chứa **#section** vẫn liên quan document base URL; nếu base trỏ sang một tài liệu khác, trình duyệt có thể tạo navigation tới URL của tài liệu đó.
+1. A page changes from **/guide/** to **/guide/page.html** while keeping the link **assets/site.css**, causing the path to resolve elsewhere.
+2. The **base href** tag is configured differently in development and production.
+3. A **//cdn.example.net/lib.js** reference inherits an older page's HTTP scheme, whereas the resource expects HTTPS.
+4. A link containing **#section** still depends on the document base URL; if the base points to another document, the browser may trigger navigation to that document's URL.
 
-Khi debug trong browser, hãy kiểm tra cả **document URL**, **document.baseURI** và URL cuối cùng sau resolution; đọc mỗi giá trị thuộc tính **href** là chưa đủ.
+When debugging in the browser, check **document URL**, **document.baseURI**, and the final URL after resolution; reading the **href** attribute alone is not enough.
 
-## 9. Base URL trong HTTP redirect
+## 9. Base URL in HTTP redirects
 
-HTTP response chuyển hướng có thể chứa header **Location**. Theo HTTP semantics, **Location** có thể là một **URI reference**, bao gồm reference tương đối. Khi cần, client resolve nó theo **target URI của request liên quan**.
+A redirect HTTP response may contain the **Location** header. According to HTTP semantics, **Location** can be a **URI reference**, including a relative reference. When needed, the client resolves it against the **target URI of the corresponding request**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request URL:
 https://api.example.com/v1/old/42
 ~~~
 
-Server trả:
+Server returns:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -350,7 +350,7 @@ Location: ../books/42
 Content-Length: 0
 ~~~
 
-Kết quả resolve:
+Resolution result:
 
 ~~~text
 Base:       https://api.example.com/v1/old/42
@@ -358,25 +358,25 @@ Location:   ../books/42
 Resolved:   https://api.example.com/v1/books/42
 ~~~
 
-Nếu client được cấu hình theo redirect, nó có thể gửi request tiếp theo đến URL đã resolve. **308 Permanent Redirect** giữ method khi redirect. Các mã **301**, **302**, **303**, **307**, **308** có những quy tắc riêng về cách client xử lý method và chuyển hướng; không nên coi chúng hoàn toàn tương đương.
+If the client is configured to follow redirects, it can send the next request to the resolved URL. **308 Permanent Redirect** preserves the method across the redirect. Codes **301**, **302**, **303**, **307**, and **308** have distinct rules regarding how clients handle methods and redirection; do not treat them as completely identical.
 
-### Redirect khác với nối đường dẫn
+### Redirect differs from simple path appending
 
-**Location: /v2/books/42** giữ scheme/authority hiện tại và thay path từ root. **Location: https://other.example.net/books/42** chỉ đến một absolute URL khác. **Location: //other.example.net/books/42** thay authority nhưng giữ scheme của request URI.
+**Location: /v2/books/42** keeps the current scheme/authority and replaces the path from root. **Location: https://other.example.net/books/42** points to another absolute URL. **Location: //other.example.net/books/42** replaces the authority while keeping the request URI's scheme.
 
-Không phải mọi redirect đều an toàn để tự động đi theo. Khi URL đích có thể đến từ dữ liệu bên ngoài, cần kiểm tra chính sách scheme, host, port và việc chuyển tiếp credentials; không nên mặc định gửi token sang bất kỳ origin nào có trong Location.
+Not every redirect is safe to follow automatically. When target URLs can come from external data, check policies on scheme, host, port, and credential forwarding; do not send tokens by default to arbitrary origins in Location.
 
-Header **Content-Location** không có cùng ý nghĩa điều hướng như **Location**. Nó liên quan đến representation và cần được xử lý theo ngữ nghĩa riêng trong HTTP.
+The **Content-Location** header does not carry the same navigation meaning as **Location**. It relates to the representation and must be handled according to its separate HTTP semantics.
 
-## 10. Base URL trong API client và Java
+## 10. Base URL in API clients and Java
 
-Các ứng dụng tích hợp HTTP thường có base URL:
+HTTP integration applications commonly configure a base URL:
 
 ~~~text
 https://api.example.com/v1/
 ~~~
 
-rồi dùng các reference như:
+and then use references such as:
 
 ~~~text
 users/42
@@ -384,11 +384,11 @@ orders?page=2
 /health
 ~~~
 
-Sự khác nhau giữa **users/42** và **/health** rất quan trọng: reference đầu tiên đi theo thư mục path của base, trong khi reference có **/** đầu tiên đi từ root path.
+The difference between **users/42** and **/health** is crucial: the first follows the base path's directory, while the reference with leading **/** starts from the root path.
 
-### 10.1. Resolve bằng java.net.URI
+### 10.1. Resolving with java.net.URI
 
-Java cung cấp **java.net.URI** để biểu diễn URI và phương thức **resolve** để giải URI reference. Ví dụ Java 11+:
+Java provides **java.net.URI** to represent URIs and the **resolve** method to resolve URI references. Java 11+ example:
 
 ~~~java
 import java.net.URI;
@@ -412,9 +412,9 @@ public class BaseUriDemo {
 }
 ~~~
 
-Đoạn code chỉ thực hiện thao tác URI; **không gửi HTTP request**.
+This snippet only performs URI operations; **it does not send any HTTP request**.
 
-### 10.2. Dấu / cuối base trong Java
+### 10.2. Trailing / on base in Java
 
 ~~~java
 import java.net.URI;
@@ -429,9 +429,9 @@ System.out.println(withoutSlash.resolve("books/42"));
 // https://api.example.com/books/42
 ~~~
 
-Đây là lý do cấu hình base URL cho API client cần quy định rõ có dấu **/** cuối hay không. Nếu ứng dụng muốn coi **/v1** là thư mục, hãy cấu hình base thích hợp rồi kiểm tra kết quả resolve thay vì chỉ nối chuỗi theo cảm tính.
+This is why base URL configuration for an API client should explicitly specify whether it has a trailing **/**. If an application intends **/v1** to act as a directory, configure the base accordingly and verify the resolved output rather than concatenating strings by guesswork.
 
-### 10.3. Từ resolved URI thành HTTP request
+### 10.3. From resolved URI to HTTP request
 
 ~~~java
 import java.net.URI;
@@ -449,17 +449,17 @@ System.out.println(request.uri());
 // https://api.example.com/v1/books/42?lang=vi
 ~~~
 
-Method **GET** và header **Accept** thuộc HTTP request, không phải nội dung của base URI. Việc resolve chỉ tạo URI đích; client gửi request sau đó mới tạo ra HTTP response và status code.
+The **GET** method and **Accept** header belong to the HTTP request, not the base URI's content. Resolving only creates the target URI; the client sending the request later produces an HTTP response and status code.
 
-### 10.4. Khi reference đến từ dữ liệu người dùng
+### 10.4. When the reference comes from user data
 
-Giả sử người dùng nhập từ khóa **java & http**. Ghép chuỗi thô vào query:
+Suppose a user enters the keyword **java & http**. Concatenating the raw string into the query:
 
 ~~~text
 /search?q=java & http
 ~~~
 
-có thể làm hỏng cấu trúc URL hoặc khiến **&** bị hiểu là phân cách các tham số. Một ứng dụng dùng quy ước query dạng form có thể mã hóa **giá trị** như sau:
+can break URL syntax or cause **&** to be interpreted as a parameter delimiter. An application using form-style query conventions can encode the **value** like this:
 
 ~~~java
 import java.net.URI;
@@ -475,22 +475,22 @@ System.out.println(target);
 // https://api.example.com/v1/search?q=java+%26+http
 ~~~
 
-Trong **application/x-www-form-urlencoded**, dấu cách thường thành **+** và dấu **&** trong dữ liệu thành **%26**. Đây là quy tắc cho form encoding; **URLEncoder không phải công cụ encode cả URL hay mọi loại path segment**. Các API với quy ước query khác cần chọn bộ mã hóa phù hợp.
+In **application/x-www-form-urlencoded**, spaces typically become **+** and **&** in data becomes **%26**. This is the rule for form encoding; **URLEncoder is not a tool for encoding an entire URL or arbitrary path segments**. APIs with other query conventions must choose an appropriate encoder.
 
-### Không nối base và reference bằng phép cộng chuỗi đơn giản
+### Do not join base and reference with naive string addition
 
 ~~~text
 base = "https://api.example.com/v1"
 path = "books/42"
 
-base + path -> "https://api.example.com/v1books/42"  (sai)
+base + path -> "https://api.example.com/v1books/42"  (wrong)
 ~~~
 
-Ngay cả khi lập trình viên tự thêm dấu **/**, các trường hợp **../**, **?query**, **#fragment**, **//other-host** và absolute URL vẫn rất dễ gây sai. Dùng cơ chế parse/resolve và thiết kế rõ hợp đồng “relative path” tốt hơn việc ghép chuỗi tùy tiện.
+Even if a developer manually inserts **/**, cases with **../**, **?query**, **#fragment**, **//other-host**, and absolute URLs still fail easily. Using a parse/resolve mechanism and clearly defining the “relative path” contract is better than ad-hoc string concatenation.
 
-## 11. Resolve URL và HTTP request target
+## 11. Resolved URL and HTTP request target
 
-Khi đã resolve một reference thành URL HTTP(S), client có thể dùng URL để xác định kết nối và tạo request. Với:
+Once a reference is resolved into an HTTP(S) URL, the client can use it to establish a connection and build a request. Given:
 
 ~~~text
 Base:      https://api.example.com/v1/
@@ -498,7 +498,7 @@ Reference: books/42?lang=vi#reviews
 Resolved:  https://api.example.com/v1/books/42?lang=vi#reviews
 ~~~
 
-Nếu gửi GET trực tiếp tới origin bằng HTTP/1.1, minh họa:
+If sending GET directly to the origin using HTTP/1.1, an illustration:
 
 ~~~http
 GET /v1/books/42?lang=vi HTTP/1.1
@@ -506,43 +506,43 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Chỉ **path và query** đi vào request target dạng origin-form; **fragment** không được gửi. Scheme **https** quyết định cơ chế kết nối bảo mật. HTTP/2/3 biểu diễn thông tin đích bằng pseudo-header như **:scheme**, **:authority** và **:path**.
+Only **path and query** enter the origin-form request target; **fragment** is not sent. The **https** scheme determines the secure connection mechanism. HTTP/2/3 convey target information via pseudo-headers such as **:scheme**, **:authority**, and **:path**.
 
-### Khi target thay đổi, cache và nội dung có thể thay đổi
+### When the target changes, cache and content can change
 
-Đổi reference từ **books/42** thành **/books/42** dưới base **https://api.example.com/v1/** tạo hai target URI:
+Changing the reference from **books/42** to **/books/42** under base **https://api.example.com/v1/** produces two target URIs:
 
 ~~~text
 https://api.example.com/v1/books/42
 https://api.example.com/books/42
 ~~~
 
-Đây có thể là hai API route khác nhau, có cache entry khác nhau và status code khác nhau. Không thể kết luận hai request tương đương chỉ vì phần tên cuối đều là **books/42**. Bên cạnh URI, HTTP response còn phụ thuộc method, headers như **Accept**/**Accept-Language**, **Vary**, trạng thái server và cơ chế xác thực.
+These may be two different API routes with different cache entries and status codes. You cannot conclude two requests are equivalent just because both end with **books/42**. Beyond the URI, an HTTP response also depends on method, headers like **Accept**/**Accept-Language**, **Vary**, server state, and authentication mechanisms.
 
-## 12. Những bẫy thường gặp khi thiết kế URL
+## 12. Common pitfalls when designing URLs
 
-### 12.1. Trộn absolute path với absolute URL
+### 12.1. Mixing up absolute path and absolute URL
 
-Nếu API client dùng base **https://api.example.com/v1/**, gọi reference **/users** sẽ dẫn tới **https://api.example.com/users**, không phải **https://api.example.com/v1/users**.
+If an API client uses base **https://api.example.com/v1/**, calling reference **/users** leads to **https://api.example.com/users**, not **https://api.example.com/v1/users**.
 
-**Giải pháp:** Xác định rõ mỗi API method nhận relative path theo base nào. Khi cần một endpoint cố định từ root, dùng root-relative path có chủ đích.
+**Solution:** Define clearly which base each API method resolves relative paths against. When an endpoint fixed from root is intended, use a root-relative path deliberately.
 
-### 12.2. Ký tự : ở phân đoạn đầu của relative path
+### 12.2. Colon : in the first segment of a relative path
 
-Theo ngữ pháp URI, chuỗi bắt đầu **g:h** được hiểu là một URI có scheme **g**, không phải một relative path có dấu hai chấm trong segment đầu.
+According to URI grammar, a string starting with **g:h** is parsed as a URI with scheme **g**, not a relative path with a colon in the first segment.
 
 ~~~text
-g:h       -> có dạng scheme:path
-./g:h     -> relative path với segment "g:h"
+g:h       -> looks like scheme:path
+./g:h     -> relative path with segment "g:h"
 ~~~
 
-Khi path thực sự cần dấu hai chấm ở segment đầu, có thể dùng **./** để tránh bị hiểu thành scheme.
+When a path genuinely needs a colon in its first segment, **./** can be used to avoid being interpreted as a scheme.
 
-### 12.3. Tự chuẩn hóa làm thay đổi ngữ nghĩa path
+### 12.3. Self-normalization altering path semantics
 
-Tự gộp dấu **//**, lower-case toàn bộ path, decode **%2F**, bỏ dấu **/** cuối hoặc đổi thứ tự query có thể làm request trỏ vào route khác hoặc khiến chữ ký request không khớp.
+Collapsing **//**, lowercasing the entire path, decoding **%2F**, stripping trailing **/**, or reordering query parameters can route the request differently or cause request signatures to fail.
 
-Ví dụ, server có thể xử lý:
+For example, a server may handle:
 
 ~~~text
 /Users/42
@@ -550,35 +550,35 @@ Ví dụ, server có thể xử lý:
 /users/42/
 ~~~
 
-theo ba cách khác nhau. RFC cho phép một số hình thức chuẩn hóa URI, nhưng không có quy tắc chung rằng mọi path khác chữ hoa hay khác dấu **/** cuối đều tương đương.
+in three different ways. RFCs allow certain forms of URI normalization, but there is no universal rule that paths differing in letter case or trailing **/** are equivalent.
 
-### 12.4. Path traversal và thứ tự decode/normalize
+### 12.4. Path traversal and decode/normalize order
 
-Một đường dẫn chứa **../** hoặc dạng percent-encoded có thể đi qua nhiều lớp: reverse proxy, router, static file server và ứng dụng. Nếu kiểm tra quyền truy cập trên chuỗi chưa chuẩn hóa rồi một lớp khác decode/normalize tiếp, kết quả có thể vượt khỏi thư mục hoặc route được cho phép.
+A path containing **../** or percent-encoded forms may pass through multiple layers: reverse proxy, router, static file server, and application. If access control checks the unnormalized string and another layer decodes/normalizes it afterward, the result can escape the permitted directory or route.
 
-Khi phục vụ file từ đường dẫn do người dùng nhập, cần kiểm tra canonical path theo chính sách filesystem sau khi phân giải trong phạm vi an toàn, đồng thời nhất quán giữa các lớp. **URI.resolve() chỉ là phép xử lý cú pháp URI; không phải chức năng bảo vệ path traversal.**
+When serving files from user-supplied paths, verify the canonical path against filesystem policy after safe resolution, and keep behavior consistent across layers. **URI.resolve() is only a URI syntax operation; it is not a path-traversal protection feature.**
 
-### 12.5. Network-path reference làm đổi host ngoài dự kiến
+### 12.5. Network-path reference changing the host unexpectedly
 
-Nếu cho phép một redirect URI bất kỳ được resolve với base nội bộ, reference **//attacker.example/path** có thể chuyển đích sang hostname khác. Khi nhận relative reference từ bên ngoài, phải kiểm tra **URL cuối cùng sau resolve**, bao gồm scheme, authority, host, port và địa chỉ kết nối theo chính sách ứng dụng.
+If an arbitrary redirect URI is resolved against an internal base, a reference like **//attacker.example/path** can redirect the target to another hostname. When receiving external relative references, validate the **final URL after resolution**, including scheme, authority, host, port, and connection address according to application policy.
 
-Rủi ro này cũng xuất hiện khi backend được yêu cầu tải tài nguyên từ URL do người dùng cung cấp: cần có biện pháp chống **open redirect** hoặc **server-side request forgery (SSRF)** tùy chức năng.
+This risk also arises when a backend is asked to fetch resources from user-supplied URLs: defenses against **open redirect** or **server-side request forgery (SSRF)** are needed depending on the feature.
 
-### 12.6. Query chứa URL của một request khác
+### 12.6. Query containing the URL of another request
 
-Ví dụ:
+Example:
 
 ~~~text
 https://example.com/login?next=%2Fdashboard%3Fview%3Dfull
 ~~~
 
-Ở cấp URL bên ngoài, toàn bộ **next=...** là dữ liệu query. Nếu ứng dụng giải mã giá trị này thành **/dashboard?view=full**, rồi đem resolve như một URL khác, nó đang thực hiện **một phép resolve thứ hai**. Cần validate lại URL đích sau bước này, nhất là khi dùng cho redirect hoặc HTTP request phía server.
+At the outer URL level, all of **next=...** is query data. If the application decodes this value to **/dashboard?view=full** and resolves it as another URL, it is performing **a second resolution**. Re-validate the target URL after this step, especially when used for redirects or server-side HTTP requests.
 
-## 13. Bảng tra nhanh các tình huống
+## 13. Quick reference table of scenarios
 
-Cho base **https://example.com/a/b/page.html?theme=dark#intro**:
+Given base **https://example.com/a/b/page.html?theme=dark#intro**:
 
-| Reference | URL đích |
+| Reference | Target URL |
 |---|---|
 | **next.html** | https://example.com/a/b/next.html |
 | **./next.html** | https://example.com/a/b/next.html |
@@ -590,101 +590,101 @@ Cho base **https://example.com/a/b/page.html?theme=dark#intro**:
 | **#advanced** | https://example.com/a/b/page.html?theme=dark#advanced |
 | **page.html?theme=light#advanced** | https://example.com/a/b/page.html?theme=light#advanced |
 
-Nhìn vào bảng, có thể xác định thứ gì được kế thừa và thứ gì bị thay:
+Looking at the table, you can identify what is inherited and what is replaced:
 
-1. Reference có **scheme**: dùng scheme mới cùng các thành phần được khai báo.
-2. Reference bắt đầu bằng **//**: dùng authority mới và kế thừa scheme.
-3. Reference bắt đầu bằng **/**: dùng path mới từ root authority hiện tại.
-4. Reference có relative path: gộp với path thư mục của base và xử lý dot segments.
-5. Reference chỉ có query: giữ path và thay query.
-6. Reference chỉ có fragment: giữ path/query và thay fragment.
+1. Reference has a **scheme**: uses the new scheme along with its declared components.
+2. Reference starts with **//**: uses a new authority and inherits scheme.
+3. Reference starts with **/**: uses a new path from the current authority's root.
+4. Reference has a relative path: merges with the base's directory path and processes dot segments.
+5. Reference has only a query: keeps path and replaces query.
+6. Reference has only a fragment: keeps path/query and replaces fragment.
 
-Đây là cách nhớ thuận tiện. Khi triển khai resolver cho đủ các trường hợp, phải tuân theo thuật toán cụ thể của RFC 3986 thay vì tự viết một vài phép nối chuỗi.
+This is a handy mental model. When implementing a resolver for all edge cases, follow the exact RFC 3986 algorithm rather than writing ad-hoc string concatenations.
 
-## 14. Thực hành và đáp án
+## 14. Practice and answers
 
-### Bài 1 — Link tương đối trong tài liệu
+### Exercise 1 — Relative link in documentation
 
-Base là **https://docs.example.com/java/http/intro.html**, reference là **../uri.html**. URL cuối cùng là gì?
+The base is **https://docs.example.com/java/http/intro.html**, and the reference is **../uri.html**. What is the final URL?
 
-**Đáp án:** **https://docs.example.com/java/uri.html**. Thư mục base **/java/http/** được lùi lên **/java/** trước khi thêm **uri.html**.
+**Answer:** **https://docs.example.com/java/uri.html**. The base directory **/java/http/** moves up to **/java/** before appending **uri.html**.
 
-### Bài 2 — Path tuyệt đối trong URL
+### Exercise 2 — Absolute path in a URL
 
-Base **https://api.example.com/v2/books/42**; reference **/health**. Kết quả có giữ **/v2/** không?
+Base **https://api.example.com/v2/books/42**; reference **/health**. Does the result keep **/v2/**?
 
-**Đáp án:** **https://api.example.com/health**. Dấu **/** đầu reference cho biết path bắt đầu từ root của authority; không giữ thư mục **/v2/**.
+**Answer:** **https://api.example.com/health**. The leading **/** on the reference means the path starts from the authority's root; it does not keep the **/v2/** directory.
 
-### Bài 3 — Thiếu dấu / cuối base
+### Exercise 3 — Missing trailing / on base
 
-Hãy resolve **users/1** với hai base:
+Resolve **users/1** against two bases:
 
 ~~~text
 A. https://api.example.com/v1/
 B. https://api.example.com/v1
 ~~~
 
-**Đáp án:** A → **https://api.example.com/v1/users/1**. B → **https://api.example.com/users/1**. Vì B coi **v1** là phân đoạn cuối bị thay.
+**Answer:** A → **https://api.example.com/v1/users/1**. B → **https://api.example.com/users/1**, because B treats **v1** as the last segment to be replaced.
 
-### Bài 4 — Chỉ thay query và fragment
+### Exercise 4 — Replacing only query and fragment
 
-Base **https://example.com/list?page=1#top**. Tính kết quả của **?page=2** và **#bottom**.
+Base **https://example.com/list?page=1#top**. Compute the results for **?page=2** and **#bottom**.
 
-**Đáp án:** **?page=2** → **https://example.com/list?page=2**. **#bottom** → **https://example.com/list?page=1#bottom**.
+**Answer:** **?page=2** → **https://example.com/list?page=2**. **#bottom** → **https://example.com/list?page=1#bottom**.
 
-### Bài 5 — Reference đổi origin
+### Exercise 5 — Reference that changes origin
 
-Base **https://docs.example.com/a/page.html**. Reference **//cdn.example.net/lib.js** tạo URL nào? Có cùng origin với base không?
+Base **https://docs.example.com/a/page.html**. Which URL does **//cdn.example.net/lib.js** produce? Does it share the same origin as the base?
 
-**Đáp án:** **https://cdn.example.net/lib.js**, do kế thừa scheme **https** nhưng đổi host sang **cdn.example.net**; **khác origin**.
+**Answer:** **https://cdn.example.net/lib.js**, since it inherits the **https** scheme while switching host to **cdn.example.net**; **different origin**.
 
-### Bài 6 — Dot segments và query
+### Exercise 6 — Dot segments and query
 
-Base **https://example.com/a/b/page.html**, reference **../search?next=/x/../y**. Kết quả là gì?
+Base **https://example.com/a/b/page.html**, reference **../search?next=/x/../y**. What is the result?
 
-**Đáp án:** **https://example.com/a/search?next=/x/../y**. **../** trước **search** được resolve trong path; **/x/../y** vẫn là giá trị query theo cú pháp URL bên ngoài.
+**Answer:** **https://example.com/a/search?next=/x/../y**. The **../** before **search** is resolved in the path; **/x/../y** remains a query value in the outer URL syntax.
 
-### Bài 7 — HTTP redirect với Location tương đối
+### Exercise 7 — HTTP redirect with relative Location
 
-Client GET **https://api.example.com/v1/old/42** và nhận **308 Permanent Redirect**, **Location: ../books/42**. URL đích sau resolve là gì?
+Client sends GET **https://api.example.com/v1/old/42** and receives **308 Permanent Redirect**, **Location: ../books/42**. What is the resolved target URL?
 
-**Đáp án:** **https://api.example.com/v1/books/42**. Redirect location là relative reference, được giải theo request URI tương ứng.
+**Answer:** **https://api.example.com/v1/books/42**. The redirect location is a relative reference resolved against the corresponding request URI.
 
-### Bài 8 — Request target và fragment
+### Exercise 8 — Request target and fragment
 
-Base **https://api.example.com/v1/**, reference **books/42?lang=vi#reviews**. Hãy viết request line của HTTP/1.1 GET khi gọi trực tiếp origin.
+Base **https://api.example.com/v1/**, reference **books/42?lang=vi#reviews**. Write the HTTP/1.1 GET request line when calling the origin directly.
 
-**Đáp án:**
+**Answer:**
 
 ~~~http
 GET /v1/books/42?lang=vi HTTP/1.1
 Host: api.example.com
 ~~~
 
-Fragment **#reviews** không gửi trong request target.
+The **#reviews** fragment is not sent in the request target.
 
-### Bài 9 — Điều gì xảy ra nếu encode cả URL?
+### Exercise 9 — What happens if you encode the entire URL?
 
-Một lập trình viên percent-encode toàn bộ **https://api.example.com/v1/books** thành một chuỗi dữ liệu, làm các dấu **:** và **/** phân cách bị encode. Điều gì có thể xảy ra?
+A developer percent-encodes the entire **https://api.example.com/v1/books** as a single data string, causing delimiter **:** and **/** characters to be encoded. What can happen?
 
-**Đáp án:** Chuỗi thu được không còn giữ đúng cấu trúc absolute URL HTTP(S) để client parse theo ý định. Phải phân biệt ký tự phân cách trong URL với dữ liệu cần encode bên trong các thành phần.
+**Answer:** The resulting string no longer retains valid HTTP(S) absolute URL structure for a client to parse as intended. You must distinguish URL delimiter characters from data that needs encoding inside components.
 
-### Bài 10 — Chứng minh URL cơ sở quan trọng
+### Exercise 10 — Proving why base URL matters
 
-Trong hai trang **https://example.com/blog/2026/post.html** và **https://example.com/blog/**, cùng một link **images/cover.png** có trỏ cùng URL không?
+On two pages **https://example.com/blog/2026/post.html** and **https://example.com/blog/**, does the same link **images/cover.png** point to the same URL?
 
-**Đáp án:** **Không.** Với base **https://example.com/blog/2026/post.html**, kết quả là **https://example.com/blog/2026/images/cover.png**; với base **https://example.com/blog/**, kết quả là **https://example.com/blog/images/cover.png**. Thư mục path của hai base khác nhau. Nếu base đổi thành **https://example.com/blog/2026/** thì kết quả sẽ giống trường hợp đầu.
+**Answer:** **No.** With base **https://example.com/blog/2026/post.html**, the result is **https://example.com/blog/2026/images/cover.png**; with base **https://example.com/blog/**, the result is **https://example.com/blog/images/cover.png**. The directory paths of the two bases differ. If the second base changed to **https://example.com/blog/2026/**, the result would match the first case.
 
-## 15. Tổng kết
+## 15. Summary
 
-Một URL tuyệt đối như **https://api.example.com/v1/books/42** có scheme và đủ ngữ cảnh để xác định endpoint HTTP. Reference **/v1/books/42** là path-absolute nhưng cần scheme/authority của base; reference **books/42** còn cần cả vị trí thư mục path của base. Reference **//other.example** có thể đổi authority; query-only và fragment-only thay các thành phần tương ứng.
+An absolute URL like **https://api.example.com/v1/books/42** has a scheme and enough context to identify an HTTP endpoint. A reference **/v1/books/42** is path-absolute but needs the base's scheme/authority; a reference **books/42** also needs the base's directory path position. A reference **//other.example** can change the authority; query-only and fragment-only references replace the corresponding parts.
 
-Quy tắc thiết thực nhất là: **xác định base chính xác, resolve theo thuật toán URI, rồi mới phân tích URL cuối cùng để kết nối và gửi HTTP request**. Với API, chú ý dấu **/** cuối base; với trình duyệt, kiểm tra **document base URI**; với redirect, kiểm tra **Location** sau resolve; với dữ liệu từ người dùng, xác thực scheme/host/port/path và encode đúng ngữ cảnh. Những bước này giúp request đến đúng route, tránh lỗi HTTP 404, redirect sai, cache không mong muốn và các lỗi bảo mật liên quan đường dẫn.
+The most practical rule is: **determine the base accurately, resolve using the URI algorithm, and only then parse the final URL to connect and send the HTTP request**. For APIs, watch the trailing **/** on the base; for browsers, check the **document base URI**; for redirects, inspect **Location** after resolution; for user-supplied data, validate scheme/host/port/path and encode in the proper context. These steps help requests hit the right route and prevent HTTP 404 errors, wrong redirects, unexpected caching, and path-related security flaws.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986), đặc biệt mục 4.2 về relative reference và mục 5 về reference resolution.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), mục về target URI và Location trong response.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): cách phân tích URL và xử lý relative URL trong môi trường web.
-- [HTML Living Standard — The base element](https://html.spec.whatwg.org/multipage/semantics.html#the-base-element): cách HTML định nghĩa document base URL.
-- [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parse, resolve và normalize URI trong Java.
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986), especially Section 4.2 on relative references and Section 5 on reference resolution.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), sections on target URI and Location in responses.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing and relative URL handling in web environments.
+- [HTML Living Standard — The base element](https://html.spec.whatwg.org/multipage/semantics.html#the-base-element): how HTML defines the document base URL.
+- [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parsing, resolving, and normalizing URIs in Java.

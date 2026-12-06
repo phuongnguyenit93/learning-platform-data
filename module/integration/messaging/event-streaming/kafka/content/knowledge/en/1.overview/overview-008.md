@@ -1,55 +1,55 @@
-# Các API chính và vị trí của Connect, Streams trong hệ sinh thái
+# Core APIs and the Role of Connect and Streams in the Ecosystem
 
-Apache Kafka cung cấp nhiều API để ứng dụng ghi, đọc, quản trị và xử lý luồng sự kiện. Bên cạnh các API client cốt lõi, Kafka còn có hai thành phần thường được dùng trong kiến trúc dữ liệu là **Kafka Connect** và **Kafka Streams**. Chúng cùng làm việc với topic nhưng giải quyết những bài toán khác nhau: Connect đưa dữ liệu giữa Kafka và các hệ thống bên ngoài; Streams xử lý, kết hợp và tổng hợp dữ liệu đang chạy trong Kafka.
+Apache Kafka provides several APIs for applications to write, read, administer, and process event streams. Alongside the core client APIs, Kafka also offers two components commonly used in data architectures: **Kafka Connect** and **Kafka Streams**. Both work with topics, yet they solve different problems: Connect moves data between Kafka and external systems; Streams processes, joins, and aggregates data flowing inside Kafka.
 
-Hiểu ranh giới giữa các thành phần giúp chọn đúng công cụ khi xây dựng hệ thống Java/Spring: dùng Producer và Consumer cho luồng trao đổi sự kiện giữa các dịch vụ, dùng Streams cho xử lý dữ liệu theo thời gian thực, dùng Connect cho tích hợp nguồn và đích dữ liệu, và dùng Admin API để tự động hóa quản trị cluster.
+Understanding the boundaries between components helps you pick the right tool when building Java/Spring systems: use Producer and Consumer for event exchange between services, Streams for real-time data processing, Connect for source and sink data integration, and the Admin API to automate cluster administration.
 
-## 1. Bản đồ API trong hệ sinh thái Kafka
+## 1. Map of APIs in the Kafka Ecosystem
 
-Kafka có thể được nhìn qua hai lớp:
+Kafka can be viewed across two layers:
 
-- **Lớp giao tiếp với broker:** các Kafka client gửi yêu cầu qua Kafka wire protocol. Producer, Consumer, AdminClient và Kafka Streams sử dụng lớp giao tiếp này để làm việc với cluster.
-- **Lớp tích hợp và vận hành:** Kafka Connect chạy trong các worker riêng, cung cấp REST API để quản lý connector. Bản thân connector lại dùng Kafka client để đọc hoặc ghi topic.
+- **Broker communication layer:** Kafka clients send requests over the Kafka wire protocol. Producer, Consumer, AdminClient, and Kafka Streams use this communication layer to interact with the cluster.
+- **Integration and operations layer:** Kafka Connect runs in separate workers, providing a REST API to manage connectors. The connectors themselves use Kafka clients under the hood to read or write topics.
 
-Ở phía cluster, KRaft quản lý metadata và controller quorum của Kafka. Đây là cơ chế nội bộ để vận hành metadata của cluster, không phải API mà service gọi để gửi event. Ứng dụng vẫn bootstrap qua địa chỉ broker và sử dụng Producer, Consumer, Admin hoặc Streams API; các thao tác quản trị được client gửi qua Kafka protocol.
+On the cluster side, KRaft manages Kafka's metadata and controller quorum. This is an internal mechanism for operating cluster metadata, not an API that services call to emit events. Applications still bootstrap via broker addresses and use the Producer, Consumer, Admin, or Streams APIs; administrative operations are sent by clients over the Kafka protocol.
 
-Sơ đồ dưới đây thể hiện vị trí của các thành phần trong một luồng dữ liệu điển hình:
+The diagram below shows where each component sits in a typical data flow:
 
 ```mermaid
 flowchart LR
-    DB1["Cơ sở dữ liệu / SaaS / file"]
-    DB2["Kho dữ liệu / hệ thống đích"]
+    DB1["Database / SaaS / file"]
+    DB2["Data warehouse / target system"]
     CONNECT["Kafka Connect workers"]
     REST["Connect REST API"]
-    APP["Ứng dụng Java / Spring"]
+    APP["Java / Spring application"]
     ADMIN["AdminClient"]
     STREAMS["Kafka Streams application"]
     T1[("Topic: orders")]
     T2[("Topic: orders.valid")]
 
     DB1 -->|Source connector| CONNECT
-    CONNECT -->|Ghi sự kiện| T1
+    CONNECT -->|Write events| T1
     T1 -->|Consumer API| APP
     APP -->|Producer API| T1
-    T1 -->|Đọc và xử lý| STREAMS
-    STREAMS -->|Ghi kết quả| T2
+    T1 -->|Read and process| STREAMS
+    STREAMS -->|Write results| T2
     T2 -->|Sink connector| CONNECT
-    CONNECT -->|Ghi dữ liệu đích| DB2
-    REST -->|HTTP quản lý connector| CONNECT
-    ADMIN -->|Kafka protocol: quản trị| T1
+    CONNECT -->|Write target data| DB2
+    REST -->|HTTP manage connectors| CONNECT
+    ADMIN -->|Kafka protocol: administer| T1
 ```
 
-Trong sơ đồ, topic là nơi lưu trữ và phân phối sự kiện. Producer, Consumer, Streams và Connect đều có thể tương tác với topic, nhưng mục đích và cách vận hành của chúng khác nhau. Connect REST API chỉ điều khiển worker và connector; nó không phải API mặc định để ứng dụng gửi hoặc nhận từng message từ broker.
+In the diagram, topics are where events are stored and distributed. Producer, Consumer, Streams, and Connect all interact with topics, but their purposes and operational models differ. The Connect REST API only controls workers and connectors; it is not the default API for applications to send or receive individual messages from brokers.
 
-## 2. Các Kafka client API cốt lõi
+## 2. Core Kafka Client APIs
 
-### Producer API — ghi sự kiện
+### Producer API — Writing Events
 
-Producer API cho phép ứng dụng tạo `ProducerRecord` và gửi record đến một topic. Một record có thể gồm topic, key, value, timestamp, partition chỉ định và headers. Ứng dụng thường dùng key để xác định partition đích. Với partitioner mặc định, các record có cùng key thường được đưa vào cùng partition, nhờ đó giữ được thứ tự của chúng trong partition đó.
+The Producer API lets an application construct a `ProducerRecord` and send it to a topic. A record can include a topic, key, value, timestamp, explicit partition, and headers. Applications commonly use a key to determine the target partition. With the default partitioner, records sharing the same key generally go to the same partition, thereby preserving their order within that partition.
 
-`send()` hoạt động bất đồng bộ và trả về một `Future<RecordMetadata>`. Ứng dụng có thể nhận kết quả qua callback thay vì chặn luồng xử lý để chờ từng lần gửi. Metadata trả về cho biết topic, partition và offset mà broker đã ghi nhận.
+`send()` operates asynchronously and returns a `Future<RecordMetadata>`. Applications can receive results via callbacks instead of blocking the processing thread for each send. The returned metadata indicates the topic, partition, and offset recorded by the broker.
 
-Ví dụ Java gửi một sự kiện đơn giản:
+Java example sending a simple event:
 
 ```java
 Properties props = new Properties();
@@ -70,7 +70,7 @@ try (KafkaProducer<String, String> producer =
 
     producer.send(record, (metadata, exception) -> {
         if (exception != null) {
-            // Ghi log và chuyển lỗi vào cơ chế xử lý phù hợp.
+            // Log error and forward to an appropriate handling mechanism.
             exception.printStackTrace();
             return;
         }
@@ -81,20 +81,20 @@ try (KafkaProducer<String, String> producer =
 }
 ```
 
-Ví dụ đặt `acks=all` để yêu cầu các replica đang nằm trong tập ISR xác nhận việc ghi, đồng thời bật idempotence để giảm nguy cơ ghi trùng do retry của producer. Độ bền thực tế còn phụ thuộc cấu hình replication và `min.insync.replicas` của topic/cluster. Idempotence của producer cũng không tự làm cho toàn bộ nghiệp vụ bên ngoài Kafka trở nên idempotent.
+The example sets `acks=all` to require in-sync replicas (ISR) to acknowledge writes, while enabling idempotence to reduce the risk of duplicate writes from producer retries. Actual durability also depends on topic/cluster replication and `min.insync.replicas` settings. Producer idempotence also does not automatically make external business logic outside Kafka idempotent.
 
-Khi thiết kế producer, cần xác định rõ:
+When designing a producer, clearly define:
 
-- **Key:** chọn key theo thực thể cần giữ thứ tự, chẳng hạn `orderId` hoặc `accountId`. Key phân phối không đều có thể tạo partition nóng.
-- **Acknowledgement và retry:** cân bằng giữa độ bền, độ trễ và khả năng tiếp tục ghi khi replica gặp sự cố.
-- **Serialization:** serializer của key/value phải tương thích với định dạng mà consumer mong đợi. Trong hệ thống lớn, nên quản lý schema và khả năng tương thích thay vì tự thay đổi cấu trúc JSON tùy ý.
-- **Callback và lỗi:** phân biệt lỗi có thể retry, lỗi dữ liệu không hợp lệ và lỗi cấu hình; tránh bỏ qua exception trong callback.
+- **Key:** choose a key matching the entity requiring ordering, such as `orderId` or `accountId`. Unevenly distributed keys can create hot partitions.
+- **Acknowledgements and retries:** balance durability, latency, and write availability when replicas experience failures.
+- **Serialization:** key/value serializers must be compatible with the format consumers expect. In larger systems, manage schemas and compatibility instead of changing JSON structures arbitrarily.
+- **Callbacks and errors:** distinguish retryable errors, invalid data errors, and configuration errors; avoid silently ignoring exceptions in callbacks.
 
-### Consumer API — đọc và xử lý sự kiện
+### Consumer API — Reading and Processing Events
 
-Consumer API cho phép ứng dụng subscribe một hoặc nhiều topic, nhận record qua `poll()` và quản lý offset. Khi nhiều consumer dùng chung một `group.id`, Kafka phân chia các partition của topic cho các thành viên trong group. Tại một thời điểm, một partition chỉ được giao cho tối đa một consumer trong cùng group. Các group khác nhau có thể đọc độc lập cùng một topic.
+The Consumer API allows an application to subscribe to one or more topics, receive records via `poll()`, and manage offsets. When multiple consumers share the same `group.id`, Kafka distributes the topic's partitions among group members. At any given time, a partition is assigned to at most one consumer in the same group. Different groups can read the same topic independently.
 
-Ví dụ consumer tắt auto commit và chỉ commit sau khi xử lý xong một batch:
+Example consumer disabling auto-commit and committing only after finishing processing a batch:
 
 ```java
 Properties props = new Properties();
@@ -115,7 +115,7 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
                 consumer.poll(Duration.ofMillis(500));
 
         for (ConsumerRecord<String, String> record : records) {
-            // Thực hiện nghiệp vụ; chỉ xem là thành công khi xử lý hoàn tất.
+            // Execute business logic; only consider successful once fully processed.
             processOrder(record.key(), record.value());
         }
 
@@ -126,23 +126,23 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Đây là ví dụ minh họa; `processOrder` đại diện cho logic của ứng dụng. Nếu xử lý thất bại trước khi commit, batch có thể được đọc lại. Nếu ứng dụng xử lý thành công nhưng dừng trước khi commit, record cũng có thể được phát lại. Vì vậy mô hình phổ biến là **at-least-once** kết hợp với xử lý idempotent ở phía consumer. Nếu commit trước khi xử lý hoàn tất, ứng dụng có thể mất khả năng đọc lại record khi gặp lỗi.
+This is an illustrative example; `processOrder` represents application logic. If processing fails before commit, the batch may be re-read. If the application succeeds in processing but stops before committing, records may also be redelivered. Thus the common model is **at-least-once** combined with idempotent processing on the consumer side. If you commit before processing finishes, the application may lose the ability to re-read records upon error.
 
-Một số khái niệm cần phân biệt:
+Several concepts to distinguish:
 
-- **Offset:** vị trí của record trong một partition. Offset không phải số thứ tự toàn cục cho cả topic.
-- **Committed offset:** vị trí mà consumer group đã lưu để tiếp tục đọc sau khi khởi động lại hoặc rebalance.
-- **`auto.offset.reset`:** chỉ được dùng khi group chưa có committed offset hợp lệ cho partition. Đặt `earliest` không tự động tua lại một group đang có offset đã commit.
-- **`subscribe()` và `assign()`:** `subscribe()` tham gia cơ chế quản lý group và rebalance; `assign()` cho phép ứng dụng tự chỉ định partition và tự chịu trách nhiệm về phân phối.
-- **`poll()`:** vừa lấy dữ liệu vừa duy trì tiến trình tham gia group. Xử lý một batch quá lâu có thể vượt `max.poll.interval.ms` và làm consumer bị loại khỏi group.
+- **Offset:** position of a record within a partition. An offset is not a topic-wide global sequence number.
+- **Committed offset:** position saved by a consumer group to resume reading after a restart or rebalance.
+- **`auto.offset.reset`:** used only when a group has no valid committed offset for a partition. Setting `earliest` does not automatically rewind a group that already has committed offsets.
+- **`subscribe()` and `assign()`:** `subscribe()` participates in group management and rebalances; `assign()` lets the application manually assign partitions and manage distribution itself.
+- **`poll()`:** both fetches data and maintains group membership liveness. Taking too long to process a batch can exceed `max.poll.interval.ms` and cause the consumer to be kicked out of the group.
 
-Số consumer đang hoạt động trong một group không thể khai thác song song vượt quá số partition được gán cho group. Muốn tăng năng lực xử lý, cần xem xét đồng thời số partition, thời gian xử lý mỗi record và khả năng cân bằng tải.
+Active consumers in a group cannot achieve parallelism exceeding the number of partitions assigned to the group. To increase processing capacity, examine partition count, per-record processing time, and load balance together.
 
-### Admin API — quản trị metadata và tài nguyên
+### Admin API — Administering Metadata and Resources
 
-Admin API, thường được sử dụng qua `AdminClient`, phục vụ các thao tác quản trị cluster: tạo hoặc xóa topic, mô tả topic và cluster, thay đổi cấu hình, xem consumer group và quản lý ACL ở những phiên bản hỗ trợ tương ứng. API này không thay thế Producer hoặc Consumer để truyền dữ liệu nghiệp vụ.
+The Admin API, typically accessed via `AdminClient`, handles cluster administration operations: creating or deleting topics, describing topics and clusters, modifying configurations, inspecting consumer groups, and managing ACLs in supported versions. This API does not replace Producer or Consumer for transmitting business data.
 
-Ví dụ tạo topic có sáu partition và replication factor bằng ba:
+Example creating a topic with six partitions and a replication factor of three:
 
 ```java
 Properties props = new Properties();
@@ -154,33 +154,33 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ```
 
-Cluster cần có đủ broker để đáp ứng replication factor đã chọn. Trong ứng dụng thực tế, nên xử lý các trường hợp topic đã tồn tại, timeout, lỗi quyền truy cập và lỗi một phần khi thao tác trên nhiều tài nguyên. Các phương thức Admin thường trả về kết quả bất đồng bộ; gọi `get()` trong ví dụ chỉ để làm rõ thời điểm chờ thao tác hoàn tất.
+The cluster must have enough brokers to satisfy the chosen replication factor. In production applications, handle cases where topics already exist, timeouts, permission errors, and partial failures when operating on multiple resources. Admin methods usually return asynchronous results; calling `get()` in the example only clarifies waiting for the operation to finish.
 
-## 3. Spring Kafka nằm ở đâu?
+## 3. Where Does Spring Kafka Fit?
 
-Spring Kafka là lớp tích hợp Kafka cho ứng dụng Spring. Nó cung cấp các abstraction quen thuộc để cấu hình và vận hành producer, consumer và admin trong Spring container:
+Spring Kafka is the Kafka integration layer for Spring applications. It provides familiar abstractions for configuring and operating producers, consumers, and admin operations within the Spring container:
 
-| Thành phần Spring Kafka | API Kafka nền tảng | Vai trò |
+| Spring Kafka Component | Underlying Kafka API | Role |
 |---|---|---|
-| `KafkaTemplate` | Producer | Gửi record từ service hoặc component Spring |
-| `@KafkaListener` và listener container | Consumer | Nhận record, quản lý vòng đời listener và container |
-| `KafkaAdmin` | AdminClient | Khai báo hoặc quản lý tài nguyên Kafka từ ứng dụng |
-| Hỗ trợ transaction và error handler | Producer/Consumer và cơ chế container | Tích hợp xử lý lỗi, retry và giao dịch với ứng dụng Spring |
+| `KafkaTemplate` | Producer | Sends records from Spring services or components |
+| `@KafkaListener` and listener container | Consumer | Receives records, manages listener and container lifecycle |
+| `KafkaAdmin` | AdminClient | Declares or manages Kafka resources from the application |
+| Transaction and error handler support | Producer/Consumer and container mechanisms | Integrates error handling, retries, and transactions with Spring apps |
 
-Ví dụ, service có thể dùng `KafkaTemplate` để gửi sự kiện, còn một listener dùng `@KafkaListener` để nhận sự kiện thuộc consumer group. Các abstraction này giúp tích hợp dependency injection, cấu hình, lifecycle và xử lý lỗi theo cách của Spring. Tuy nhiên, những khái niệm Kafka như topic, partition, key, offset, group, commit và rebalance vẫn áp dụng như cũ.
+For example, a service can use `KafkaTemplate` to send events, while a listener uses `@KafkaListener` to receive events belonging to a consumer group. These abstractions integrate dependency injection, configuration, lifecycle, and error handling in the Spring style. However, Kafka concepts like topics, partitions, keys, offsets, groups, commits, and rebalances still apply as usual.
 
-Vì vậy, khi đọc log hoặc điều tra lỗi production, cần hiểu API Kafka nền tảng phía dưới abstraction. Ví dụ, lỗi listener có thể liên quan đến deserialization, commit offset, rebalance hoặc thời gian xử lý; chỉ nhìn vào annotation sẽ chưa đủ để xác định nguyên nhân.
+Therefore, when reading logs or investigating production errors, you need to understand the underlying Kafka APIs beneath the abstractions. For instance, a listener failure might involve deserialization, offset commits, rebalances, or processing duration; looking only at annotations is not enough to identify the root cause.
 
-## 4. Kafka Streams API — xử lý dữ liệu trong luồng
+## 4. Kafka Streams API — Processing Data in Streams
 
-Kafka Streams là thư viện xử lý stream cho ứng dụng Java. Ứng dụng nhúng thư viện này trong tiến trình của mình, khai báo một **topology** gồm các nguồn đọc, bước xử lý và đích ghi. Kafka Streams sử dụng các Kafka client bên dưới để đọc input topic và ghi output topic, đồng thời quản lý việc phân chia công việc theo partition.
+Kafka Streams is a stream processing library for Java applications. An application embeds this library inside its own process and declares a **topology** consisting of input sources, processing steps, and output sinks. Kafka Streams uses Kafka clients underneath to read input topics and write output topics, while managing work distribution by partition.
 
-Kafka Streams phù hợp khi cần biến đổi dữ liệu liên tục, lọc sự kiện, chuẩn hóa, kết hợp nhiều luồng, đếm hoặc tổng hợp theo cửa sổ thời gian. Hai cách xây dựng topology chính là:
+Kafka Streams fits when you need continuous data transformation, event filtering, normalization, joining multiple streams, counting, or window-based aggregation. Two main ways to build a topology are:
 
-- **DSL (Domain Specific Language):** API mức cao với các thao tác như `filter`, `map`, `groupByKey`, `aggregate`, `join`, `windowedBy` và `to`. Đây thường là điểm bắt đầu phù hợp cho phần lớn pipeline.
-- **Processor API:** API mức thấp hơn, cho phép kiểm soát luồng xử lý và tương tác với state store khi DSL không diễn đạt đủ rõ nghiệp vụ.
+- **DSL (Domain Specific Language):** high-level API with operations such as `filter`, `map`, `groupByKey`, `aggregate`, `join`, `windowedBy`, and `to`. This is usually the right starting point for most pipelines.
+- **Processor API:** lower-level API enabling finer control over processing flow and state store interaction when the DSL cannot express business logic cleanly.
 
-Ví dụ một topology đọc topic `orders`, loại record rỗng và ghi record hợp lệ sang topic khác:
+Example of a topology reading the `orders` topic, filtering out null records, and writing valid records to another topic:
 
 ```java
 Properties props = new Properties();
@@ -202,62 +202,62 @@ streams.start();
 Runtime.getRuntime().addShutdownHook(new Thread(streams::close));
 ```
 
-Đoạn mã chỉ minh họa cấu trúc topology. Một pipeline nghiệp vụ thực tế cần deserialize event thành kiểu dữ liệu phù hợp, kiểm tra schema và quy tắc nghiệp vụ, rồi xác định rõ cách xử lý record lỗi.
+This snippet illustrates only topology structure. A real business pipeline must deserialize events into appropriate types, validate schemas and business rules, and clearly define how malformed records are handled.
 
-### Xử lý có trạng thái và khả năng mở rộng
+### Stateful Processing and Scalability
 
-Với các phép tính như đếm đơn hàng theo khách hàng, tổng doanh thu theo cửa sổ thời gian hoặc join đơn hàng với trạng thái khách hàng, Streams cần lưu trạng thái. **State store** có thể giữ dữ liệu cục bộ trên instance; Kafka Streams có thể tạo changelog topic để phục hồi trạng thái khi task được chuyển sang instance khác. Một số thao tác đổi key hoặc join cũng có thể cần repartition topic để đưa các record cùng key về đúng partition.
+For computations like counting orders per customer, summing revenue over time windows, or joining orders with customer state, Streams needs to store state. **State stores** can hold data locally on an instance; Kafka Streams can create changelog topics to recover state when a task moves to another instance. Certain key-changing operations or joins may also require repartition topics to route records with the same key to the right partition.
 
-`application.id` định danh một ứng dụng Streams logic và được dùng trong cơ chế consumer group cũng như tên các tài nguyên nội bộ. Các instance chạy cùng một topology cần dùng cùng `application.id` để chia sẻ workload; những ứng dụng logic độc lập cần ID riêng.
+`application.id` identifies a logical Streams application and is used in consumer group coordination as well as internal resource naming. Instances running the same topology must share the same `application.id` to divide workload; independent logical applications need distinct IDs.
 
-Khả năng song song của Streams gắn với partition của input topic. Một topology không thể tạo thêm mức song song hữu ích vượt quá số task mà partition đầu vào cho phép. Khi join hoặc aggregate, key và partitioning phải tương thích để dữ liệu liên quan được xử lý cùng nơi.
+Streams parallelism is tied to input topic partitions. A topology cannot gain useful parallelism beyond the number of tasks allowed by input partitions. When joining or aggregating, keys and partitioning must align so related data is processed in the same place.
 
-Kafka Streams hỗ trợ xử lý theo thời gian sự kiện, window, join, state store và cơ chế phục hồi. Có thể cấu hình `processing.guarantee=exactly_once_v2` khi cần bảo đảm exactly-once cho các thao tác Kafka nằm trong phạm vi mà Streams quản lý. Nếu nghiệp vụ còn gọi API thanh toán, gửi email hoặc ghi vào hệ thống ngoài Kafka, các side effect đó vẫn cần cơ chế idempotency hoặc phối hợp giao dịch riêng.
+Kafka Streams supports event-time processing, windows, joins, state stores, and recovery mechanisms. You can configure `processing.guarantee=exactly_once_v2` when needing exactly-once guarantees for Kafka operations managed by Streams. If business logic also calls payment APIs, sends emails, or writes to systems outside Kafka, those side effects still require separate idempotency or transaction coordination mechanisms.
 
-## 5. Kafka Connect — tích hợp Kafka với hệ thống bên ngoài
+## 5. Kafka Connect — Integrating Kafka with External Systems
 
-Kafka Connect là framework và runtime để chuyển dữ liệu giữa Kafka với các hệ thống khác. Ví dụ, Source Connector có thể đọc thay đổi từ cơ sở dữ liệu và đưa chúng vào topic; Sink Connector có thể đọc topic rồi ghi sang data warehouse, object storage hoặc hệ thống tìm kiếm.
+Kafka Connect is a framework and runtime for moving data between Kafka and other systems. For example, a Source Connector can read changes from a database and push them into topics; a Sink Connector can read topics and write to a data warehouse, object storage, or search engine.
 
-Connect tách phần tích hợp thành các thành phần:
+Connect separates integration into distinct components:
 
-- **Worker:** tiến trình chạy connector và task. Có thể chạy standalone cho thử nghiệm hoặc distributed để phân phối task trên nhiều worker.
-- **Connector:** mô tả nguồn hoặc đích dữ liệu, kiểm tra cấu hình và quyết định các task cần chạy.
-- **Task:** đơn vị thực thi công việc đọc từ nguồn hoặc ghi vào đích. `tasks.max` đặt giới hạn trên; số task thực tế còn phụ thuộc connector và khả năng chia nhỏ nguồn dữ liệu.
-- **Converter:** chuyển đổi key/value giữa định dạng trên Kafka và biểu diễn mà connector sử dụng, chẳng hạn JSON hoặc Avro tùy cấu hình và plugin.
-- **Single Message Transform (SMT):** thực hiện biến đổi đơn giản trên từng record, ví dụ đổi tên field, thêm field hoặc định tuyến topic.
+- **Worker:** the process running connectors and tasks. Can run standalone for testing or distributed to spread tasks across multiple workers.
+- **Connector:** describes the data source or sink, validates configuration, and determines which tasks need to run.
+- **Task:** the execution unit performing work reading from the source or writing to the sink. `tasks.max` sets an upper limit; actual task count also depends on the connector and how the data source can be partitioned.
+- **Converter:** converts keys/values between Kafka format and the representation the connector uses, such as JSON or Avro depending on configuration and plugins.
+- **Single Message Transform (SMT):** performs simple per-record transformations, such as renaming fields, adding fields, or routing topics.
 
-### Source và Sink Connector
+### Source and Sink Connectors
 
-**Source Connector** đọc dữ liệu từ hệ thống ngoài và phát record vào Kafka. Connector cần theo dõi tiến độ đọc của nguồn để có thể tiếp tục sau khi worker khởi động lại. Với nguồn cơ sở dữ liệu, cách lấy dữ liệu có thể là polling, đọc log thay đổi (CDC) hoặc cơ chế riêng của plugin.
+**Source Connectors** read data from external systems and emit records into Kafka. A connector needs to track source reading progress so it can resume after a worker restarts. For database sources, extraction can use polling, change log reading (CDC), or plugin-specific mechanisms.
 
-**Sink Connector** đọc record từ Kafka và ghi sang hệ thống đích. Việc ghi thành công, retry, xử lý record lỗi và commit offset phụ thuộc vào connector cùng cấu hình của nó. Không nên mặc định mọi connector đều có cùng semantics hoặc cùng khả năng bảo đảm exactly-once đối với hệ thống đích.
+**Sink Connectors** read records from Kafka and write them to target systems. Write success, retries, failed record handling, and offset commits depend on the connector and its configuration. Do not assume every connector shares the same semantics or the same exactly-once capability toward target systems.
 
-Connect có thể chạy ở hai chế độ phổ biến:
+Connect commonly runs in two modes:
 
-| Chế độ | Đặc điểm | Trường hợp sử dụng |
+| Mode | Characteristics | Use Case |
 |---|---|---|
-| Standalone | Một worker quản lý cấu hình và task trong một tiến trình; thường lưu offset theo cấu hình local | Phát triển, thử nghiệm hoặc pipeline nhỏ |
-| Distributed | Nhiều worker phối hợp, phân phối task và lưu cấu hình/trạng thái/offset trong các topic nội bộ của Kafka | Môi trường cần khả năng mở rộng và phục hồi worker |
+| Standalone | One worker manages configuration and tasks in a single process; typically stores offsets via local configuration | Development, testing, or small pipelines |
+| Distributed | Multiple workers coordinate, distribute tasks, and store configs/status/offsets in internal Kafka topics | Environments needing scalability and worker recovery |
 
-Trong distributed mode, các worker thuộc cùng Connect cluster phải dùng cấu hình phù hợp và truy cập được các topic nội bộ. Cần thiết kế replication, quyền truy cập và dung lượng cho các topic này như một phần của vận hành Connect.
+In distributed mode, workers belonging to the same Connect cluster must use compatible configurations and be able to access the internal topics. Design replication, access permissions, and storage capacity for these topics as part of Connect operations.
 
-### Connect REST API — quản lý connector
+### Connect REST API — Managing Connectors
 
-Connect worker cung cấp REST API qua HTTP để tạo, xem, cập nhật, tạm dừng, khởi động lại và xóa connector. Đây là API điều khiển vòng đời connector, tách biệt với Kafka wire protocol mà producer và consumer dùng để trao đổi record.
+Connect workers expose an HTTP REST API to create, inspect, update, pause, restart, and delete connectors. This API controls connector lifecycle and is separate from the Kafka wire protocol that producers and consumers use to exchange records.
 
-Một số endpoint thường dùng:
+Commonly used endpoints:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| `GET /connectors` | Liệt kê connector |
-| `POST /connectors` | Tạo connector mới cùng cấu hình |
-| `GET /connectors/{name}` | Xem cấu hình connector |
-| `GET /connectors/{name}/status` | Xem trạng thái connector và task |
-| `PUT /connectors/{name}/config` | Cập nhật cấu hình connector |
-| `DELETE /connectors/{name}` | Xóa connector |
-| `GET /connector-plugins` | Liệt kê plugin connector mà worker nhận diện được |
+| `GET /connectors` | List connectors |
+| `POST /connectors` | Create a new connector with configuration |
+| `GET /connectors/{name}` | Inspect connector configuration |
+| `GET /connectors/{name}/status` | Inspect connector and task status |
+| `PUT /connectors/{name}/config` | Update connector configuration |
+| `DELETE /connectors/{name}` | Delete a connector |
+| `GET /connector-plugins` | List connector plugins recognized by the worker |
 
-Ví dụ tạo connector qua REST API (giá trị `connector.class` và các thuộc tính còn lại phải thay bằng cấu hình của plugin đã cài):
+Example creating a connector via the REST API (replace `connector.class` and remaining properties with the configuration of your installed plugin):
 
 ```bash
 curl -X POST http://localhost:8083/connectors \
@@ -272,60 +272,60 @@ curl -X POST http://localhost:8083/connectors \
   }'
 ```
 
-REST API thường được expose trên cổng cấu hình của worker; `8083` là cổng mặc định thường gặp trong các bản phân phối Kafka Connect. Trong môi trường thật, cần bảo vệ endpoint bằng mạng nội bộ, xác thực và phân quyền phù hợp. Không đưa thông tin đăng nhập nguồn dữ liệu vào log hoặc repository.
+The REST API is typically exposed on the worker's configured port; `8083` is a common default port in Kafka Connect distributions. In production environments, protect the endpoint using internal networks, authentication, and proper authorization. Do not put data source credentials into logs or repositories.
 
-### API dành cho người phát triển connector
+### API for Connector Developers
 
-Khi không có plugin phù hợp, có thể viết connector riêng bằng Connect API. Connector nguồn thường triển khai các lớp như `SourceConnector` và `SourceTask`; connector đích triển khai `SinkConnector` và `SinkTask`. Connector chịu trách nhiệm chuyển đổi giao thức của hệ thống ngoài thành record Kafka hoặc ngược lại, đồng thời phối hợp với cơ chế lưu offset của Connect.
+When no suitable plugin exists, you can write a custom connector using the Connect API. Source connectors typically implement classes such as `SourceConnector` and `SourceTask`; sink connectors implement `SinkConnector` and `SinkTask`. The connector handles translating the external system's protocol into Kafka records or vice versa, while coordinating with Connect's offset storage mechanism.
 
-Với đa số đội phát triển ứng dụng, nên ưu tiên connector có sẵn và cấu hình vận hành. Chỉ viết connector riêng khi giao thức nguồn/đích hoặc yêu cầu kiểm soát tiến độ không được đáp ứng bởi plugin hiện có.
+For most application teams, prefer existing connectors and operational configuration. Write custom connectors only when the source/sink protocol or progress-tracking requirements are not satisfied by available plugins.
 
-## 6. Phân biệt Kafka Connect và Kafka Streams
+## 6. Distinguishing Kafka Connect and Kafka Streams
 
-Connect và Streams đều có thể đọc/ghi topic, nhưng được thiết kế cho hai nhóm trách nhiệm khác nhau:
+Both Connect and Streams can read/write topics, yet they are designed for two different sets of responsibilities:
 
-| Tiêu chí | Kafka Connect | Kafka Streams |
+| Criterion | Kafka Connect | Kafka Streams |
 |---|---|---|
-| Mục tiêu | Kết nối Kafka với nguồn và đích dữ liệu | Xử lý và biến đổi các luồng sự kiện |
-| Cách xây dựng | Cài plugin, khai báo và quản lý cấu hình connector | Viết topology trong ứng dụng Java |
-| Đơn vị chạy | Worker và connector task | Instance và stream task trong ứng dụng |
-| Xử lý dữ liệu | Di chuyển dữ liệu; SMT phù hợp với biến đổi đơn giản trên từng record | Filter, map, join, aggregate, window và xử lý có trạng thái |
-| Vận hành | Connect REST API quản lý connector và task | Ứng dụng quản lý lifecycle của `KafkaStreams` |
-| Ví dụ | Đồng bộ bảng đơn hàng từ DB vào topic; đẩy topic sang kho dữ liệu | Tính tổng đơn hàng theo khách hàng trong mỗi cửa sổ 5 phút |
+| Goal | Connect Kafka with data sources and sinks | Process and transform event streams |
+| How it is built | Install plugins, declare and manage connector configs | Write topologies in a Java application |
+| Runtime unit | Workers and connector tasks | Application instances and stream tasks |
+| Data processing | Moves data; SMT suits simple per-record transformations | Filter, map, join, aggregate, window, and stateful processing |
+| Operations | Connect REST API manages connectors and tasks | Application manages the `KafkaStreams` lifecycle |
+| Example | Sync an orders table from a DB to a topic; push a topic to a data warehouse | Sum order totals per customer in every 5-minute window |
 
-Một quy tắc lựa chọn thực tế:
+A practical selection rule:
 
-- Nếu câu hỏi là **“làm sao đưa dữ liệu từ hệ thống A vào Kafka hoặc từ Kafka sang hệ thống B?”**, hãy xem Kafka Connect trước.
-- Nếu câu hỏi là **“làm sao tính toán, kết hợp hoặc tạo ra sự kiện mới từ các event đang chạy?”**, hãy xem Kafka Streams.
-- Nếu câu hỏi là **“làm sao một service Java phát hoặc nhận sự kiện để thực hiện nghiệp vụ?”**, hãy dùng Producer/Consumer API hoặc Spring Kafka.
-- Nếu câu hỏi là **“làm sao tạo topic, kiểm tra cấu hình hay quản lý metadata?”**, hãy dùng Admin API.
+- If the question is **"how do we move data from system A into Kafka or from Kafka to system B?"**, look at Kafka Connect first.
+- If the question is **"how do we compute, join, or produce new events from events in flight?"**, look at Kafka Streams.
+- If the question is **"how does a Java service emit or receive events to execute business logic?"**, use the Producer/Consumer API or Spring Kafka.
+- If the question is **"how do we create topics, check configurations, or manage metadata?"**, use the Admin API.
 
-SMT có thể thực hiện một số biến đổi đơn giản trong Connect, nhưng không nên biến cấu hình connector thành nơi chứa logic nghiệp vụ phức tạp. Ngược lại, không cần viết một ứng dụng Streams chỉ để sao chép dữ liệu nguyên trạng từ một cơ sở dữ liệu vào Kafka nếu một Source Connector phù hợp đã đáp ứng yêu cầu.
+SMTs can perform simple transformations inside Connect, but you should not turn connector configurations into a place holding complex business logic. Conversely, there is no need to write a Streams application solely to copy data verbatim from a database into Kafka when a suitable Source Connector already meets the requirement.
 
-## 7. Kết hợp các API trong một kiến trúc thực tế
+## 7. Combining the APIs in a Real-World Architecture
 
-Giả sử hệ thống thương mại điện tử cần đồng bộ đơn hàng từ cơ sở dữ liệu, kiểm tra và phân loại sự kiện, sau đó cung cấp dữ liệu cho dịch vụ khác và kho phân tích. Một luồng có thể được tổ chức như sau:
+Suppose an e-commerce system needs to sync orders from a database, validate and classify events, and then supply data to other services and an analytics warehouse. A flow can be organized as follows:
 
-1. **Connect Source** đọc thay đổi đơn hàng từ cơ sở dữ liệu và ghi vào topic `orders.raw`.
-2. **Kafka Streams** đọc `orders.raw`, kiểm tra cấu trúc và quy tắc nghiệp vụ, rồi ghi sự kiện hợp lệ vào `orders.valid`; sự kiện không hợp lệ có thể được định tuyến sang topic riêng để điều tra.
-3. **Consumer service** dùng Spring Kafka đọc `orders.valid` để cập nhật trạng thái đơn hàng hoặc phát lệnh cho một bước nghiệp vụ tiếp theo.
-4. **Connect Sink** đọc `orders.valid` và chuyển dữ liệu sang kho phân tích.
-5. **AdminClient hoặc công cụ quản trị** tạo topic, kiểm tra cấu hình và giám sát metadata theo quy trình triển khai.
+1. **Connect Source** reads order changes from the database and writes them to the `orders.raw` topic.
+2. **Kafka Streams** reads `orders.raw`, validates structure and business rules, and writes valid events to `orders.valid`; invalid events can be routed to a separate topic for investigation.
+3. **Consumer service** using Spring Kafka reads `orders.valid` to update order state or emit commands for a subsequent business step.
+4. **Connect Sink** reads `orders.valid` and forwards data to the analytics warehouse.
+5. **AdminClient or administrative tools** create topics, verify configurations, and monitor metadata as part of the deployment process.
 
-Trong kiến trúc này, mỗi thành phần có ranh giới rõ ràng. Connect đảm nhiệm kết nối và di chuyển dữ liệu; Streams thực hiện phép biến đổi trên luồng; Consumer service thực thi nghiệp vụ của ứng dụng; Admin API phục vụ quản trị. Có thể thay đổi một connector hoặc mở rộng số instance Streams mà không cần biến toàn bộ pipeline thành một ứng dụng đơn khối.
+In this architecture, every component has a clear boundary. Connect handles connectivity and data movement; Streams performs stream transformations; the Consumer service executes application business logic; the Admin API serves administration. You can modify a connector or scale Streams instances without turning the entire pipeline into a monolithic application.
 
-## 8. Các quyết định cần thống nhất giữa các API
+## 8. Decisions to Align Across APIs
 
-Dù chọn API nào, một số quyết định vẫn phải nhất quán trên toàn pipeline:
+Regardless of which API you choose, several decisions must remain consistent across the entire pipeline:
 
-**Key và thứ tự.** Kafka bảo đảm thứ tự trong từng partition. Nếu cần giữ thứ tự theo đơn hàng hoặc tài khoản, các producer phải dùng key ổn định và các bước xử lý không được làm mất quan hệ partition cần thiết. Không có thứ tự tổng thể giữa nhiều partition.
+**Keys and ordering.** Kafka guarantees ordering within each partition. If ordering per order or account is needed, producers must use stable keys and processing steps must not break the required partition relationship. There is no global order across multiple partitions.
 
-**Schema và serialization.** Producer, Consumer, Streams và Connect phải thống nhất cách mã hóa key/value. Thay đổi schema cần có quy tắc tương thích để các consumer cũ và mới cùng hoạt động trong giai đoạn triển khai.
+**Schemas and serialization.** Producer, Consumer, Streams, and Connect must agree on how keys/values are encoded. Schema changes require compatibility rules so old and new consumers can operate together during rollouts.
 
-**Retry và dữ liệu lỗi.** Retry phù hợp với lỗi tạm thời như timeout hoặc dịch vụ đích chưa sẵn sàng. Dữ liệu sai schema hoặc vi phạm quy tắc nghiệp vụ cần được cách ly, ghi nhận nguyên nhân và có quy trình xử lý lại. Retry vô hạn một record lỗi có thể chặn tiến độ của partition hoặc task.
+**Retries and failed data.** Retries fit transient errors like timeouts or unavailable target services. Data with invalid schemas or business rule violations must be isolated, logged with cause information, and have a reprocessing workflow. Infinitely retrying a poison record can stall partition or task progress.
 
-**Offset và side effect.** Commit offset quá sớm có thể làm mất record khỏi góc nhìn của consumer; commit quá muộn có thể khiến record được xử lý lại. Khi ghi kết quả trở lại Kafka, producer transaction và `sendOffsetsToTransaction` có thể phối hợp output với offset đầu vào. Khi side effect nằm ngoài Kafka, cần thiết kế idempotency, outbox/inbox hoặc cơ chế đối soát tương ứng.
+**Offsets and side effects.** Committing offsets too early can lose records from the consumer's perspective; committing too late can cause records to be reprocessed. When writing results back to Kafka, producer transactions and `sendOffsetsToTransaction` can coordinate outputs with input offsets. When side effects occur outside Kafka, design idempotency, outbox/inbox, or corresponding reconciliation mechanisms.
 
-**Quan sát và vận hành.** Theo dõi consumer lag, tốc độ vào/ra, lỗi gửi và nhận, rebalance, trạng thái connector/task, thời gian xử lý, dung lượng disk và sức khỏe broker. Với Connect, cần quan sát cả worker lẫn từng task; với Streams, cần theo dõi trạng thái instance, task, state store và các topic nội bộ.
+**Observability and operations.** Monitor consumer lag, ingress/egress rates, send and receive errors, rebalances, connector/task status, processing duration, disk usage, and broker health. With Connect, monitor both workers and individual tasks; with Streams, monitor instance state, tasks, state stores, and internal topics.
 
-Khi đã xác định đúng ranh giới trách nhiệm, có thể ghép các API thành pipeline phù hợp: client API cho tương tác của service, Streams cho tính toán trên event, Connect cho tích hợp dữ liệu và Admin API cho quản trị cluster.
+Once responsibility boundaries are clearly defined, the APIs can be composed into the right pipeline: client APIs for service interactions, Streams for event computation, Connect for data integration, and the Admin API for cluster administration.

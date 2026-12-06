@@ -1,40 +1,40 @@
-# Phân loại ứng dụng không trạng thái, có trạng thái và tác vụ nền
+# Classifying Stateless Applications, Stateful Applications, and Background Workloads
 
-> **Chương:** Tiêu chí lựa chọn  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — lựa chọn giữa Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên, rủi ro; thực hành chuyển lưu lượng, health check, quan sát bản phát hành, tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Selection Criteria  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — choosing between Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practicing traffic shifting, health checks, release observability, data compatibility, and rollbacks on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **ứng dụng không trạng thái (stateless)**, **ứng dụng có trạng thái (stateful)** và **tác vụ nền (background workload)** dựa trên nơi lưu trạng thái, vòng đời xử lý và điều kiện dừng an toàn.
-2. Nhận biết rằng **stateless/stateful** mô tả cách quản lý trạng thái, còn **chạy nền** mô tả cách nhận và xử lý công việc: một worker nền vẫn có thể có trạng thái.
-3. Xác định hệ quả của từng loại workload đối với các chiến lược **Recreate, Rolling Update, Blue-Green, Canary**.
-4. Đặt câu hỏi đúng về downtime, số replica, lưu trữ, hàng đợi, tương thích dữ liệu, sức khỏe ứng dụng và khả năng rollback.
-5. Lập kế hoạch triển khai thực tế trên Kubernetes với các biện pháp hạn chế mất dữ liệu, xử lý trùng và gián đoạn dịch vụ.
+1. Distinguish **stateless applications**, **stateful applications**, and **background workloads** based on where state is stored, processing lifecycle, and safe termination conditions.
+2. Recognize that **stateless/stateful** describes how state is managed, while **background** describes how work is received and processed: a background worker can still be stateful.
+3. Determine the implications of each workload type for **Recreate, Rolling Update, Blue-Green, and Canary** strategies.
+4. Ask the right questions regarding downtime, replica counts, storage, queues, data compatibility, application health, and rollback capability.
+5. Plan practical deployments on Kubernetes with safeguards against data loss, duplicate processing, and service disruption.
 
-## 1. Vì sao phải phân loại workload trước khi chọn chiến lược?
+## 1. Why Classify Workloads Before Choosing a Strategy?
 
-Giả sử nhóm vận hành cần phát hành phiên bản mới cho ba thành phần của một hệ thống đặt hàng:
+Suppose an operations team needs to release a new version of three components in an ordering system:
 
-- **API giỏ hàng** chạy nhiều replica, lưu đơn hàng trong PostgreSQL và phiên đăng nhập trong Redis.
-- **Cụm PostgreSQL** giữ dữ liệu giao dịch trên ổ đĩa bền vững.
-- **Worker gửi email xác nhận** đọc thông điệp từ hàng đợi và xử lý trong nhiều giây.
+- **Shopping cart API** running multiple replicas, storing orders in PostgreSQL and login sessions in Redis.
+- **PostgreSQL cluster** holding transactional data on persistent disks.
+- **Email confirmation worker** reading messages from a queue and processing them over several seconds.
 
-Thay toàn bộ Pod của ba thành phần bằng cùng một lệnh cập nhật có thể tạo ra ba vấn đề khác nhau: API trả lỗi khi chuyển lưu lượng, cơ sở dữ liệu mất khả năng ghi hoặc worker bỏ dở một thông điệp rồi xử lý lại. Ngược lại, chọn chiến lược từ tên công nghệ như “đều là container” cũng không phản ánh ràng buộc của chúng.
+Replacing all Pods across these three components with the exact same update command can trigger three different failures: the API returns errors during traffic shifting, the database loses write availability, or the worker abandons an in-flight message and reprocesses it. Conversely, picking a strategy from a tech label like "they are all containers" fails to reflect their actual constraints.
 
-**Đơn vị cần phân loại là từng workload/deployment unit, không phải toàn bộ sản phẩm.** Một sản phẩm thường chứa cả API stateless, cơ sở dữ liệu stateful và công việc chạy nền. Cũng cần phân biệt **trạng thái của tiến trình** với **trạng thái của toàn hệ thống**: API có thể không lưu dữ liệu bền vững trong Pod nhưng vẫn phụ thuộc cơ sở dữ liệu có trạng thái.
+**The unit to classify is each individual workload/deployment unit, not the entire product.** One product typically includes stateless APIs, stateful databases, and background jobs. It is also crucial to distinguish **process state** from **system-wide state**: an API may store no persistent data inside its Pod yet still depend on a stateful database.
 
-Sơ đồ luồng dữ liệu điển hình:
+Typical data flow diagram:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> I[Ingress / Load Balancer]
+    U[User] --> I[Ingress / Load Balancer]
     I --> A[API replica A]
     I --> B[API replica B]
     A --> DB[(Database / PVC)]
     B --> DB
-    A --> Q[(Hàng đợi)]
+    A --> Q[(Queue)]
     B --> Q
     Q --> W1[Worker 1]
     Q --> W2[Worker 2]
@@ -42,197 +42,197 @@ flowchart LR
     W2 --> E
 ```
 
-Ở sơ đồ này, **API** có thể triển khai kiểu Rolling Update hoặc Canary nếu phiên bản cũ/mới cùng truy cập được dữ liệu; **database** đòi hỏi kế hoạch riêng cho lưu trữ, replication và schema; **worker** cần bảo đảm thông điệp đang xử lý được hoàn tất hoặc khôi phục.
+In this diagram, the **API** can deploy via Rolling Update or Canary if old and new versions can access data concurrently; the **database** requires a dedicated plan for storage, replication, and schema; and the **worker** must ensure in-flight messages are completed or safely recovered.
 
-## 2. Ba nhóm workload và dấu hiệu nhận biết
+## 2. Three Workload Groups and Identifying Signs
 
-### 2.1. Ứng dụng không trạng thái (stateless)
+### 2.1. Stateless Applications
 
-Một instance **stateless** có thể bị thay thế mà không làm mất trạng thái cần thiết để tiếp tục phục vụ yêu cầu sau đó. Trạng thái bền vững — nếu có — nằm ở dịch vụ ngoài như database, object storage, cache phân tán hay session store. Các replica đủ tương đương để load balancer chuyển một request mới sang replica khác.
+A **stateless** instance can be replaced without losing state needed to continue serving subsequent requests. Persistent state—if any—resides in external services like a database, object storage, distributed cache, or session store. Replicas are interchangeable enough that a load balancer can route a new request to a different replica.
 
-**Ví dụ:** frontend tĩnh, HTTP API lưu dữ liệu vào PostgreSQL, gateway có cấu hình tập trung, dịch vụ đọc dữ liệu từ nguồn ngoài. API “stateless” vẫn có thể giữ biến tạm hoặc cache trong RAM; điều kiện quan trọng là mất RAM của một Pod **không làm hỏng nghiệp vụ hoặc mất dữ liệu không thể khôi phục**.
+**Examples:** static frontends, HTTP APIs storing data in PostgreSQL, gateways with centralized config, services reading from external sources. A "stateless" API may still hold temporary variables or in-memory caches; the key condition is that losing a Pod's RAM **does not break business logic or cause unrecoverable data loss**.
 
-**Điểm cần kiểm tra:**
+**Checks to perform:**
 
-- Request mới có thể đến bất cứ replica nào hay phải đi đúng Pod cũ (sticky session)?
-- Token/session, tệp upload tạm, giao dịch đang mở, bộ đếm hoặc khóa có bị lưu độc quyền trong RAM/ổ đĩa của Pod?
-- Kết nối dài (WebSocket, streaming, gRPC stream) có cơ chế reconnect hoặc drain an toàn không?
-- Khi Pod nhận `SIGTERM`, nó có dừng nhận việc mới và hoàn tất request đang xử lý trong thời gian cho phép không?
-- Mọi replica cũ và mới có dùng chung API, cache và schema dữ liệu tương thích không?
+- Can new requests go to any replica, or must they hit the exact old Pod (sticky sessions)?
+- Are tokens/sessions, temporary uploaded files, open transactions, counters, or locks stored exclusively in a Pod's RAM/local disk?
+- Do long-lived connections (WebSockets, streaming, gRPC streams) have safe reconnect or draining mechanisms?
+- When a Pod receives `SIGTERM`, does it stop accepting new work and finish in-flight requests within the allowed grace period?
+- Do all old and new replicas share compatible APIs, caches, and data schemas?
 
-**Hệ quả triển khai:** stateless thường là nhóm dễ dùng Rolling Update, Blue-Green và Canary nhất, nhưng **stateless không đồng nghĩa chắc chắn zero downtime**. Muốn không gián đoạn còn cần đủ replica, capacity, readiness probe, timeout, graceful shutdown và cách định tuyến chính xác.
+**Deployment implications:** stateless workloads are typically the easiest to use with Rolling Update, Blue-Green, and Canary, yet **stateless does not automatically guarantee zero downtime**. Zero disruption still requires adequate replicas, capacity, readiness probes, timeouts, graceful shutdown, and accurate routing.
 
-### 2.2. Ứng dụng có trạng thái (stateful)
+### 2.2. Stateful Applications
 
-Một instance **stateful** phải bảo toàn một hoặc nhiều yếu tố giữa các lần khởi động: dữ liệu bền vững, danh tính/địa chỉ ổn định, thứ tự khởi động, trạng thái replication, vị trí phân vùng hoặc quyền leader. Việc thay Pod sai thứ tự hoặc gắn nhầm volume có thể gây lỗi dữ liệu, mất quorum hay split-brain.
+A **stateful** instance must preserve one or more elements across restarts: persistent data, stable identity/network address, startup ordering, replication state, partition placement, or leader election. Replacing Pods out of order or mounting the wrong volume can cause data corruption, loss of quorum, or split-brain.
 
-**Ví dụ:** PostgreSQL/MySQL, Kafka broker, Elasticsearch/OpenSearch data node, Redis có bật persistence, hệ thống lưu file cục bộ, dịch vụ gắn ổ lưu trữ riêng theo instance.
+**Examples:** PostgreSQL/MySQL, Kafka brokers, Elasticsearch/OpenSearch data nodes, Redis with persistence enabled, systems storing local files, services attaching per-instance storage volumes.
 
-**Điểm cần kiểm tra:**
+**Checks to perform:**
 
-- Dữ liệu đang nằm trong PVC/volume nào? Có backup và quy trình khôi phục đã thử nghiệm chưa?
-- Các replica là bản sao **thay thế lẫn nhau** hay mỗi replica giữ **dữ liệu/phân vùng riêng**?
-- Hệ thống có leader, quorum, replication lag, thứ tự nâng cấp và quy tắc version skew không?
-- Thay một node có làm mất quorum hoặc làm gián đoạn ghi không? Một replica duy nhất có chấp nhận downtime không?
-- Bản mới có thay đổi định dạng dữ liệu trên đĩa, log, protocol hoặc schema theo cách bản cũ không đọc được không?
+- Which PVC/volumes hold the data? Are backups and tested restore procedures in place?
+- Are replicas **interchangeable copies**, or does each replica hold **distinct data/partitions**?
+- Does the system have leaders, quorum, replication lag, upgrade ordering, and version skew rules?
+- Does replacing one node break quorum or interrupt writes? Can a single replica accept downtime?
+- Does the new version change on-disk data formats, logs, protocols, or schemas in a way the old version cannot read?
 
-**Hệ quả triển khai:** không được suy từ việc có nhiều replica rằng có thể tăng/giảm Pod như API. Stateful thường cần **rollout tuần tự theo tài liệu của hệ quản trị**, theo dõi replication và khả năng failover. Trên Kubernetes, `StatefulSet` thường hữu ích vì cung cấp danh tính Pod ổn định và hỗ trợ mẫu PVC theo Pod; bản thân StatefulSet **không** cung cấp backup, replication, quorum hay migration an toàn.
+**Deployment implications:** do not assume having multiple replicas means you can scale or replace Pods like an API. Stateful workloads usually require **sequential rollouts following the datastore vendor's documentation**, monitoring replication and failover capability. On Kubernetes, `StatefulSet` is often useful because it provides stable Pod identities and per-Pod PVC templates; `StatefulSet` itself **does not** provide backups, replication, quorum, or safe migrations.
 
-### 2.3. Tác vụ nền (background workload)
+### 2.3. Background Workloads
 
-Tác vụ nền **không nhất thiết nhận request trực tiếp từ người dùng**. Nó nhận việc từ queue, scheduler, sự kiện, luồng dữ liệu hoặc thực hiện một job hữu hạn. Vì thế cần phân loại **thêm một chiều**: worker/job đó có trạng thái khôi phục được hay không.
+Background workloads **do not necessarily receive direct user requests**. They pull work from queues, schedulers, events, data streams, or execute finite jobs. Therefore, classify along **an additional axis**: whether the worker/job holds recoverable state.
 
-Các dạng phổ biến:
+Common forms:
 
-- **Queue worker:** lấy thông điệp, tính toán và ACK sau khi xử lý; ví dụ gửi email, tạo hóa đơn, xử lý ảnh.
-- **Scheduled job:** chạy định kỳ; ví dụ tổng hợp báo cáo hằng đêm, dọn dữ liệu cũ.
-- **Batch/one-off job:** chạy đến khi hoàn tất rồi dừng; ví dụ backfill dữ liệu, nhập dữ liệu lớn.
-- **Stream consumer:** xử lý luồng liên tục, duy trì checkpoint/offset, đôi khi gắn với partition cụ thể.
+- **Queue workers:** pull a message, compute, and ACK after processing; e.g., sending emails, generating invoices, image processing.
+- **Scheduled jobs:** run periodically; e.g., nightly report aggregation, cleaning up old data.
+- **Batch/one-off jobs:** run to completion and stop; e.g., data backfill, bulk imports.
+- **Stream consumers:** continuously process streams, maintaining checkpoints/offsets, sometimes tied to specific partitions.
 
-**Điểm cần kiểm tra:**
+**Checks to perform:**
 
-- Sau khi tiến trình chết giữa chừng, công việc còn trong queue hay bị mất?
-- Hệ thống có thể **giao lại một thông điệp** không? Thao tác có **idempotent** để tránh ghi tiền/gửi email hai lần không?
-- Worker có ACK trước hay sau khi commit tác dụng phụ? Có dead-letter queue và retry/backoff không?
-- Job dài bao lâu, cần checkpoint hay có thể chạy lại từ đầu?
-- Khi deploy hai phiên bản đồng thời, chúng có thể cùng lấy và xử lý việc không? Payload/offset/khóa có tương thích không?
-- Với CronJob, chạy chồng lịch có được phép không?
+- If the process crashes mid-way, does the work remain in the queue or get lost?
+- Can the system **redeliver a message**? Are operations **idempotent** to prevent double-charging or sending duplicate emails?
+- Does the worker ACK before or after committing side effects? Are there dead-letter queues and retry/backoff policies?
+- How long does a job run—does it need checkpoints, or can it restart from scratch?
+- When deploying two versions concurrently, can both pull and process work safely? Are payloads/offsets/locks compatible?
+- For CronJobs, are overlapping runs allowed?
 
-**Hệ quả triển khai:** thay Pod worker không làm mất traffic HTTP nhưng vẫn có thể làm mất việc, xử lý trùng hoặc trì hoãn backlog. Cần **graceful drain**, cơ chế retry và idempotency. Kubernetes `Deployment` phù hợp worker chạy liên tục; `Job` dành cho việc chạy đến hoàn thành; `CronJob` lập lịch tạo Job. Cách đóng gói không tự bảo đảm ngữ nghĩa xử lý “exactly once”.
+**Deployment implications:** replacing worker Pods does not drop HTTP traffic, yet it can still lose work, cause duplicate processing, or delay backlogs. **Graceful draining**, retry mechanisms, and idempotency are essential. Kubernetes `Deployment` fits continuously running workers; `Job` suits run-to-completion tasks; `CronJob` schedules Jobs. Packaging format alone does not guarantee "exactly-once" processing semantics.
 
-### 2.4. Bảng so sánh theo hành vi
+### 2.4. Behavior Comparison Table
 
-| Câu hỏi | Stateless service | Stateful service | Background worker / job |
+| Question | Stateless Service | Stateful Service | Background Worker / Job |
 |---|---|---|---|
-| Đầu vào chính | Request qua HTTP/gRPC, traffic từ load balancer | Kết nối đọc/ghi, replication, thông điệp nội bộ | Queue, event, lịch hoặc batch |
-| Trạng thái cần giữ | Chủ yếu ở dịch vụ ngoài; instance thay thế được | Dữ liệu/identity/quorum/checkpoint gắn với node hoặc cụm | Công việc đang chạy, ACK, offset, checkpoint; có thể stateless hoặc stateful |
-| Khi một Pod mất | Request đang chạy có thể đứt; request mới chuyển Pod khác nếu cấu hình đúng | Có thể mất leader, quorum hoặc cần gắn lại volume/đồng bộ | Việc dở dang phải retry, resume hoặc được xử lý an toàn |
-| Điều kiện triển khai an toàn | Readiness, drain, capacity, tương thích với dependencies | Backup, replication, thứ tự nâng cấp, failover, tương thích dữ liệu | Stop fetching, finish/ACK, retry, idempotency, xử lý backlog |
-| Kubernetes thường gặp | `Deployment` + `Service` | `StatefulSet` + PVC/Operator; đôi khi dịch vụ managed | `Deployment` cho consumer, `Job` / `CronJob` cho việc hữu hạn |
-| Tín hiệu quan sát quan trọng | 5xx, latency, request success, Pod Ready | Read/write availability, replication lag, quorum, integrity | Queue depth, oldest message age, retries, duplicate effects, job failures |
+| Primary input | HTTP/gRPC requests, load balancer traffic | Read/write connections, replication, internal messages | Queues, events, schedules, or batches |
+| State to preserve | Mostly in external services; instances are replaceable | Data/identity/quorum/checkpoints tied to node or cluster | In-flight work, ACKs, offsets, checkpoints; can be stateless or stateful |
+| When a Pod is lost | In-flight requests may drop; new requests route to other Pods if configured properly | May lose leader, quorum, or require volume reattachment/resync | Interrupted work must retry, resume, or be handled safely |
+| Safe deployment prerequisites | Readiness, draining, capacity, dependency compatibility | Backups, replication, upgrade order, failover, data compatibility | Stop fetching, finish/ACK, retries, idempotency, backlog handling |
+| Common Kubernetes resources | `Deployment` + `Service` | `StatefulSet` + PVC/Operator; sometimes managed services | `Deployment` for consumers, `Job` / `CronJob` for finite tasks |
+| Key observability signals | 5xx, latency, request success, Pod Ready | Read/write availability, replication lag, quorum, integrity | Queue depth, oldest message age, retries, duplicate effects, job failures |
 
-**Chú ý:** cột “background” mô tả **kiểu thực thi**, khác trục với hai cột đầu. Ví dụ một Kafka consumer có thể là background **và** stateful vì nó cần giữ offset/partition assignment; một worker gửi email có thể là background **và** gần như stateless nếu queue giữ trạng thái còn ACK được quản lý đúng.
+**Note:** the "background" column describes **execution model**, an orthogonal axis to the first two columns. For example, a Kafka consumer can be background **and** stateful because it maintains offsets/partition assignments; an email worker can be background **and** nearly stateless if the queue holds state and ACKs are handled properly.
 
-## 3. Quy trình phân loại một workload
+## 3. Process for Classifying a Workload
 
-Phân loại bắt đầu từ **hành vi khi thay instance**, không từ tên ngôn ngữ hoặc hình thức container:
+Classification starts from **behavior when an instance is replaced**, not programming language or container packaging:
 
-1. **Vẽ đường đi của dữ liệu:** ai gọi thành phần này; yêu cầu, thông điệp và kết quả đi đâu?
-2. **Tắt giả định một instance:** trạng thái nào mất, yêu cầu nào lỗi, có cách khôi phục nào?
-3. **Xác định cơ chế thay thế:** request mới chuyển instance khác, node khác tiếp quản replica, hay message được phát lại?
-4. **Xác định tương thích lúc chạy song song:** hai phiên bản có cùng đọc/ghi schema, payload, protocol và định dạng lưu trữ không?
-5. **Ghi nhận thời gian dừng tối đa và độ an toàn:** request/job dài bao lâu; giới hạn downtime, backlog, RTO/RPO và tài nguyên là bao nhiêu?
+1. **Trace the data path:** who calls this component; where do requests, messages, and outputs go?
+2. **Simulate terminating one instance:** what state is lost, which requests fail, and what recovery exists?
+3. **Identify replacement mechanics:** do new requests route to another instance, does another node take over the replica, or is the message redelivered?
+4. **Assess compatibility during parallel runs:** can two versions concurrently read/write schemas, payloads, protocols, and storage formats?
+5. **Record max pause limits and safety bounds:** how long is the longest request/job; what are the limits for downtime, backlog, RTO/RPO, and resources?
 
 ```mermaid
 flowchart TD
-    S[Bắt đầu với một workload] --> A{Nhận và phục vụ request trực tiếp?}
-    A -->|Có| B{Pod khác thay thế được mà không mất state thiết yếu?}
-    B -->|Có| C[Stateless service]
-    B -->|Không| D[Stateful service]
-    A -->|Không / chủ yếu nhận việc| E{Nhận việc qua queue, lịch, event hoặc batch?}
-    E -->|Có| F[Background workload]
-    E -->|Không| G[Kiểm tra lại topology và hành vi]
-    F --> H{Có dữ liệu, offset hoặc identity bắt buộc gắn với instance?}
-    H -->|Có| I[Background + stateful]
-    H -->|Không; trạng thái ngoài có thể khôi phục| J[Background + stateless]
+    S[Start with a workload] --> A{Receives and serves direct requests?}
+    A -->|Yes| B{Can another Pod replace it without losing essential state?}
+    B -->|Yes| C[Stateless service]
+    B -->|No| D[Stateful service]
+    A -->|No / mainly pulls work| E{Receives work via queue, schedule, event, or batch?}
+    E -->|Yes| F[Background workload]
+    E -->|No| G[Re-examine topology and behavior]
+    F --> H{Does it have data, offsets, or identity strictly bound to an instance?}
+    H -->|Yes| I[Background + stateful]
+    H -->|No; external state is recoverable| J[Background + stateless]
 ```
 
-**Ví dụ phân loại:**
+**Classification examples:**
 
-| Thành phần | Phân loại đúng hơn | Lý do cần quan tâm khi phát hành |
+| Component | Better Classification | Why It Matters During Release |
 |---|---|---|
-| REST API nhiều replica, session trong Redis | Stateless service | Có thể chuyển request nhưng phải tương thích session/schema |
-| API lưu tệp upload chưa xử lý vào `/tmp` trong Pod | Chưa đủ điều kiện stateless an toàn | Pod mới có thể không nhìn thấy tệp; cần chuyển sang object storage hoặc quy trình resume |
-| WebSocket gateway giữ kết nối đang mở trong RAM | Stateless đối với dữ liệu bền vững, **có trạng thái kết nối** | Drain/reconnect hoặc affinity có thể cần thiết |
-| PostgreSQL primary và standby | Stateful service | Quorum/failover, replication, PVC và data compatibility |
-| Worker lấy đơn hàng từ queue rồi gửi email | Background, thường stateless khi queue bền vững | ACK, retry, idempotency, graceful shutdown |
-| Kafka consumer lưu offset và xử lý theo partition | Background + có trạng thái tiến độ xử lý | Rebalance, commit offset, replay và tương thích sự kiện |
-| CronJob chạy báo cáo ngày | Background job | Chạy chồng, chạy lại, giới hạn lịch và tính duy nhất kết quả |
-| Job thay đổi schema dữ liệu | Background job **có tác động lên state chung** | Phải có thứ tự triển khai, migration và rollback riêng |
+| Multi-replica REST API, sessions in Redis | Stateless service | Requests can shift, but session/schema compatibility is required |
+| API saving unprocessed uploads to `/tmp` inside Pod | Not safely stateless yet | New Pods cannot see local files; move to object storage or add resume flow |
+| WebSocket gateway holding open connections in RAM | Stateless for persistent data, **connection-stateful** | Draining/reconnect or affinity may be needed |
+| PostgreSQL primary and standby | Stateful service | Quorum/failover, replication, PVCs, and data compatibility |
+| Worker pulling orders from queue to send emails | Background, usually stateless with durable queue | ACKs, retries, idempotency, graceful shutdown |
+| Kafka consumer storing offsets and processing partitions | Background + processing-progress stateful | Rebalancing, offset commits, replay, and event compatibility |
+| CronJob running daily reports | Background job | Overlapping runs, reruns, schedule limits, and output uniqueness |
+| Job altering data schema | Background job **affecting shared state** | Requires dedicated deploy ordering, migration, and rollback plan |
 
-## 4. Ghép loại workload với chiến lược triển khai
+## 4. Mapping Workload Types to Deployment Strategies
 
-### 4.1. Bốn chiến lược cần phân biệt
+### 4.1. Four Strategies to Distinguish
 
-- **Recreate:** dừng phiên bản cũ rồi tạo phiên bản mới. Có khoảng trống phục vụ nếu không có đường thay thế; ít tốn capacity chạy đồng thời, tránh hai phiên bản ứng dụng cùng hoạt động.
-- **Rolling Update:** thay dần một phần replica. Cũ và mới cùng chạy tạm thời; mức gián đoạn phụ thuộc health, capacity, số replica và giới hạn `maxSurge`/`maxUnavailable`.
-- **Blue-Green:** chuẩn bị môi trường mới (“green”) song song với môi trường đang phục vụ (“blue”), kiểm tra rồi chuyển traffic hoặc điểm truy cập. Có thể chuyển lại nhanh **khi** dữ liệu, kết nối và hợp đồng tương thích; thường cần nhiều tài nguyên hơn.
-- **Canary:** cho một tỷ lệ nhỏ request, người dùng hoặc công việc chạy bản mới, quan sát rồi tăng dần. Cần đo lường tốt và cơ chế điều hướng/giảm tải có kiểm soát; thêm độ phức tạp và giai đoạn nhiều phiên bản cùng tồn tại.
+- **Recreate:** stops the old version then creates the new version. Leaves a serving gap if no alternative path exists; consumes less concurrent capacity and avoids running two application versions simultaneously.
+- **Rolling Update:** gradually replaces subsets of replicas. Old and new run concurrently for a time; disruption depends on health, capacity, replica count, and `maxSurge`/`maxUnavailable` limits.
+- **Blue-Green:** prepares a new environment ("green") alongside the live environment ("blue"), verifies it, then shifts traffic or entrypoints. Allows rapid revert **when** data, connections, and contracts are compatible; typically requires more resources.
+- **Canary:** directs a small percentage of requests, users, or jobs to the new version, observes, and ramps up gradually. Requires strong telemetry and controlled routing/shedding; adds operational complexity and a multi-version coexistence window.
 
-### 4.2. Ma trận định hướng
+### 4.2. Guidance Matrix
 
-| Loại workload | Recreate | Rolling Update | Blue-Green | Canary |
+| Workload Type | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| **Stateless API** | Phù hợp khi downtime chấp nhận được hoặc không thể chạy chồng | **Lựa chọn mặc định thường hợp lý** nếu có nhiều replica, capacity và readiness tốt | Phù hợp khi cần kiểm thử môi trường đầy đủ và cắt chuyển có kiểm soát; tốn tài nguyên | Phù hợp với thay đổi rủi ro, có metrics và traffic router |
-| **Stateful database/service** | Có thể cần cho nâng cấp không hỗ trợ chạy chồng; phải dự trù downtime, backup | **Chỉ khi sản phẩm hỗ trợ** nâng cấp từng node và giữ quorum, volume, version compatibility | Nhân đôi dữ liệu/đồng bộ phức tạp; không được vô ý tạo hai nguồn ghi | Trên **tập khách hàng/read path** hoặc replica hỗ trợ; không tùy tiện canary một phần node ghi |
-| **Queue worker liên tục** | Có thể tạo khoảng trống xử lý, queue phải giữ việc | Thường phù hợp với drain và retry; kiểm tra xử lý trùng | Phải ngăn hai tập consumer gây tác dụng phụ không mong muốn | Có thể canary nhóm worker/partition/queue riêng, nhưng % Pod **không mặc nhiên bằng % công việc** |
-| **Job/CronJob** | Chạy job mới theo lịch/kế hoạch; tránh hủy job cũ giữa chừng | Không áp dụng cơ học như web Deployment; cần tạo Job version mới | Chạy thử với dữ liệu/đầu ra cô lập | Chạy thử trên subset dữ liệu/sự kiện có kiểm soát, có cơ chế đối soát |
+| **Stateless API** | Suitable when downtime is acceptable or overlap is impossible | **Usually sensible default** with multiple replicas, capacity, and solid readiness | Suitable when full environment testing and controlled cutover are needed; resource-heavy | Suitable for risky changes when metrics and traffic router exist |
+| **Stateful database/service** | May be needed for upgrades disallowing overlap; budget downtime and backups | **Only if product supports** node-by-node upgrades preserving quorum, volumes, version compatibility | Complex data duplication/sync; must not accidentally create split-brain writers | On **customer subset/read paths** or supported replicas; never arbitrarily canary a subset of writer nodes |
+| **Continuous queue worker** | Can create a processing gap; queue must retain work | Usually suitable with draining and retries; check for duplicate processing | Must prevent both consumer sets from causing unwanted side effects | Can canary a separate worker/partition/queue group, though % Pods **does not automatically equal % work** |
+| **Job/CronJob** | Run new job per schedule/plan; avoid killing old jobs mid-flight | Does not apply mechanically like web Deployments; create new Job version | Test run against isolated data/outputs | Test run on a controlled subset of data/events with reconciliation |
 
-Ma trận này là **điểm khởi đầu**. Quyết định cuối cùng còn phụ thuộc RTO/RPO, hợp đồng dữ liệu, khả năng chạy cùng lúc, quan sát được lỗi và ngân sách tài nguyên.
+This matrix is a **starting point**. Final choices still depend on RTO/RPO, data contracts, concurrency tolerance, error observability, and resource budgets.
 
-### 4.3. Những lựa chọn dễ nhầm
+### 4.3. Common Misconceptions
 
-**Một Pod stateless:** Rolling Update không tự biến thành không downtime. Nếu cụm không còn capacity để tạo Pod mới trước khi gỡ Pod cũ, rollout có thể bị kẹt hoặc gây gián đoạn; readiness sai còn làm Pod nhận traffic quá sớm.
+**Single stateless Pod:** Rolling Update does not magically yield zero downtime. If the cluster lacks capacity to start a new Pod before removing the old one, rollouts can stall or cause outages; faulty readiness checks can also send traffic too early.
 
-**Ba Pod database:** tăng số replica không bảo đảm thay thế độc lập. Replication/quorum và role của từng Pod mới là yếu tố quyết định.
+**Three database Pods:** increasing replica counts does not guarantee independent replaceability. Replication/quorum mechanics and each Pod's role are what decide.
 
-**Hai Pod worker:** có thể cùng kéo job và hoàn tất theo tốc độ khác nhau; thêm Pod không phải là canary cố định 50% thông điệp. Nếu muốn kiểm tra 5% dữ liệu, phải có cách phân luồng dữ liệu/sự kiện phù hợp.
+**Two worker Pods:** both can pull jobs and finish at different speeds; adding a Pod does not create an exact 50% message canary. To test 5% of data, you need proper data/event routing.
 
-**Blue-Green với database chung:** cắt traffic API nhanh không có nghĩa rollback dữ liệu nhanh. Nếu green ghi dữ liệu dưới định dạng blue không hiểu, đổi lại route chưa đủ để khôi phục.
+**Blue-Green with a shared database:** fast API traffic cutover does not mean fast data rollback. If green writes data in a format blue cannot understand, switching routes back is insufficient to recover.
 
-## 5. Các tiêu chí kỹ thuật phải khóa trước khi triển khai
+## 5. Technical Criteria to Lock In Before Deploying
 
-### 5.1. Downtime, năng lực phục vụ và mức rủi ro
+### 5.1. Downtime, Serving Capacity, and Risk Level
 
-Nên ghi bằng chỉ tiêu đo được thay vì nói chung “không được downtime”:
+Specify measurable targets rather than vague phrases like "no downtime allowed":
 
-| Tiêu chí | Câu hỏi kiểm tra | Ảnh hưởng đến chiến lược |
+| Criterion | Check Question | Impact on Strategy |
 |---|---|---|
-| Downtime/SLO | Cho phép bao nhiêu request lỗi hoặc phút gián đoạn? | Recreate có thể không phù hợp với đường phục vụ nghiêm ngặt |
-| Replica & capacity | Có đủ CPU/RAM/quota cho Pod chạy đồng thời? | Rolling cần tài nguyên surge; Blue-Green gần như nhân đôi phần ứng dụng |
-| Thời gian xử lý | Request/Job dài nhất bao lâu? | Xác định drain và `terminationGracePeriodSeconds` |
-| Bán kính ảnh hưởng | Lỗi bản mới được phép ảnh hưởng bao nhiêu người dùng/job? | Canary giúp giới hạn phơi nhiễm nếu định tuyến chính xác |
-| Quan sát | Có đủ error rate, latency, saturation, queue lag, kiểm thử nghiệp vụ? | Không nên mở rộng Canary khi không thể phát hiện lỗi |
-| Tương thích | Cũ/mới có cùng dùng dữ liệu, API, message schema? | Rolling/Blue-Green/Canary thường cần giai đoạn chạy song song |
-| Khôi phục | Rollback image đã thử? Dữ liệu có giữ được khả năng đọc ngược? | Rollback code dễ hơn rollback schema hoặc sự kiện đã phát |
+| Downtime/SLO | How many failed requests or outage minutes are permitted? | Recreate may violate strict serving paths |
+| Replicas & capacity | Is there enough CPU/RAM/quota for concurrent Pods? | Rolling needs surge resources; Blue-Green nearly doubles application footprint |
+| Processing duration | How long is the longest request/job? | Determines draining and `terminationGracePeriodSeconds` |
+| Blast radius | How many users/jobs may a bug in the new version affect? | Canary limits exposure if routing is accurate |
+| Observability | Are error rates, latency, saturation, queue lag, and business checks sufficient? | Do not expand Canary without fault detection |
+| Compatibility | Do old/new share compatible data, APIs, and message schemas? | Rolling/Blue-Green/Canary usually require an overlap phase |
+| Recovery | Is image rollback tested? Does data remain backward-readable? | Code rollback is easier than rolling back schemas or emitted events |
 
-**Tài nguyên phải tính trên đỉnh rollout**, không chỉ lúc ổn định: một Deployment có `replicas: 3` và `maxSurge: 1` có thể cần sức chứa cho **4 Pod** trong quá trình thay thế. Với Blue-Green, tính capacity cho cả hai màu và các dependency liên quan.
+**Resources must be sized for rollout peak**, not steady state: a Deployment with `replicas: 3` and `maxSurge: 1` can require capacity for **4 Pods** during replacement. With Blue-Green, calculate capacity for both colors and related dependencies.
 
-### 5.2. Health check không giống kiểm thử nghiệp vụ
+### 5.2. Health Checks Are Not Business Verification
 
-Với Kubernetes:
+In Kubernetes:
 
-- **`startupProbe`:** cho ứng dụng khởi động chậm đủ thời gian trước khi áp dụng các kiểm tra khác.
-- **`readinessProbe`:** xác định Pod có nên nhận traffic qua Service hay không; phải phản ánh mức sẵn sàng phục vụ.
-- **`livenessProbe`:** phát hiện tiến trình kẹt không thể phục hồi, để Kubernetes khởi động lại. Không nên cho liveness phụ thuộc máy móc vào một hệ thống ngoài đang lỗi tạm thời vì dễ tạo vòng restart hàng loạt.
+- **`startupProbe`:** gives slow-starting apps enough time before other checks take effect.
+- **`readinessProbe`:** determines whether a Pod should receive traffic via a Service; must reflect true serving readiness.
+- **`livenessProbe`:** detects deadlocked processes so Kubernetes can restart them. Avoid making liveness mechanically depend on a transiently failing external system, as this can trigger cascading restart loops.
 
-Probe qua HTTP thành công chỉ là **một tín hiệu**. Trong rollout còn phải theo dõi hành trình người dùng, tỷ lệ lỗi, độ trễ p95/p99, truy vấn database, queue lag, retry và các sự kiện Kubernetes. Hãy thiết kế cửa sổ quan sát đủ dài để lỗi phát sinh dưới tải thực xuất hiện.
+A passing HTTP probe is only **one signal**. During rollouts, also monitor user journeys, error rates, p95/p99 latency, database queries, queue lag, retries, and Kubernetes events. Design observation windows long enough for load-dependent bugs to surface.
 
-### 5.3. Tương thích dữ liệu khi nhiều version cùng hoạt động
+### 5.3. Data Compatibility When Multiple Versions Run Concurrently
 
-Chiến lược Rolling/Canary/Blue-Green thường có **khoảng thời gian phiên bản cũ và mới tồn tại đồng thời**. Khi đó cần kiểm tra cả:
+Rolling/Canary/Blue-Green strategies typically involve **a window where old and new versions coexist**. Verify both directions:
 
-- **Backward compatibility:** phiên bản mới đọc được dữ liệu/message do bản cũ tạo.
-- **Forward compatibility:** bản cũ còn đọc được dữ liệu/message do bản mới tạo, ít nhất trong khoảng rollout và rollback dự kiến.
-- **API/protocol compatibility:** contract từ client, worker, producer/consumer, DB driver và cache key không bị phá vỡ.
+- **Backward compatibility:** the new version can read and process data/messages created by the old version.
+- **Forward compatibility:** the old version can still read data/messages created by the new version, at least through the expected rollout and rollback window.
+- **API/protocol compatibility:** contracts across clients, workers, producers/consumers, DB drivers, and cache keys remain unbroken.
 
-Một mẫu migration an toàn thường dùng **expand → migrate → contract**:
+A safe migration pattern usually uses **expand → migrate → contract**:
 
-1. **Expand:** bổ sung schema mới theo cách bản cũ vẫn chạy được, ví dụ thêm cột nullable hoặc bảng mới; tránh xóa/đổi nghĩa cột đang được dùng.
-2. **Deploy compatible code:** bản mới hỗ trợ đọc dữ liệu cũ và dữ liệu mới; nếu dual-write, cần thiết kế xử lý lỗi và đối soát rõ ràng.
-3. **Backfill/verify:** chuyển dữ liệu theo lô, giám sát chênh lệch và xác minh integrity.
-4. **Switch:** chuyển luồng đọc/ghi theo kế hoạch, theo dõi cả hai loại version.
-5. **Contract:** chỉ loại bỏ schema/hành vi cũ sau khi không còn consumer phụ thuộc và qua cửa sổ rollback đã định.
+1. **Expand:** add new schema elements so the old version continues running, e.g., adding nullable columns or new tables; avoid dropping or repurposing active columns.
+2. **Deploy compatible code:** the new version supports reading both old and new formats; if dual-writing, clearly design error handling and reconciliation.
+3. **Backfill/verify:** migrate data in batches, monitor discrepancies, and verify integrity.
+4. **Switch:** shift read/write flows as planned while monitoring both versions.
+5. **Contract:** remove old schemas/behaviors only after no dependent consumers remain and the rollback window has passed.
 
-Nếu bản mới ghi định dạng mà bản cũ không hiểu, **rollback ứng dụng có thể không an toàn** dù `kubectl rollout undo` thành công. Cần phương án dữ liệu riêng (backup/PITR/restore, chuyển đổi ngược hoặc forward fix) đã được xem xét trước phát hành.
+If the new version writes formats the old version cannot parse, **application rollback may be unsafe** even if `kubectl rollout undo` succeeds. A separate data plan (backup/PITR/restore, reverse conversion, or forward fix) must be reviewed prior to release.
 
-## 6. Ví dụ thực hành trên Kubernetes
+## 6. Hands-On Examples on Kubernetes
 
-Các ví dụ sau minh họa nguyên tắc. Thay tên image, resource, probe, quota và cấu hình bằng giá trị thực của hệ thống trước khi sử dụng.
+The following examples illustrate principles. Replace image names, resources, probes, quotas, and settings with your system's actual values before use.
 
-### 6.1. Stateless API: rolling an toàn cần readiness và capacity
+### 6.1. Stateless API: Safe Rolling Updates Need Readiness and Capacity
 
-Ví dụ Deployment ba replica:
+Example three-replica Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -287,9 +287,9 @@ spec:
               memory: 512Mi
 ```
 
-**Diễn giải:** `maxSurge: 1` cho phép tạo thêm một Pod; `maxUnavailable: 0` yêu cầu giữ số replica available theo điều kiện rollout; readiness không đưa Pod mới vào Service trước khi sẵn sàng. Đây là **điều kiện cần**, chưa phải bảo chứng tuyệt đối về zero downtime: ứng dụng còn phải xử lý SIGTERM, request đang chạy, kết nối dài, load balancer, thời gian propagation và tài nguyên thực.
+**Explanation:** `maxSurge: 1` permits creating one extra Pod; `maxUnavailable: 0` requires maintaining available replicas per rollout rules; readiness keeps new Pods out of the Service until ready. These are **necessary conditions**, not absolute zero-downtime guarantees: the app must also handle SIGTERM, in-flight requests, long-lived connections, load balancers, propagation delays, and real resource limits.
 
-Các lệnh quan sát mẫu:
+Sample observation commands:
 
 ```bash
 kubectl apply -f orders-api.yaml
@@ -299,7 +299,7 @@ kubectl get pods -l app=orders-api -o wide
 kubectl describe deployment orders-api
 ```
 
-Trong môi trường đã kiểm thử tương thích dữ liệu, có thể quay lại revision Deployment trước:
+In an environment where data compatibility is verified, you can revert to a previous Deployment revision:
 
 ```bash
 kubectl rollout history deployment/orders-api
@@ -307,11 +307,11 @@ kubectl rollout undo deployment/orders-api
 kubectl rollout status deployment/orders-api --timeout=5m
 ```
 
-**Lưu ý:** `rollout undo` thay revision Deployment; nó không hoàn tác dữ liệu đã ghi hoặc tác dụng phụ của phiên bản mới.
+**Note:** `rollout undo` swaps the Deployment revision; it does not undo written data or side effects from the new version.
 
-### 6.2. Stateful: nâng cấp từng node phải dựa trên tính chất cụm
+### 6.2. Stateful: Node-by-Node Upgrades Must Respect Cluster Properties
 
-Kubernetes `StatefulSet` thường có các thành phần như:
+A Kubernetes `StatefulSet` typically includes elements like:
 
 ```yaml
 apiVersion: apps/v1
@@ -347,15 +347,15 @@ spec:
             storage: 10Gi
 ```
 
-Đây **chỉ là cấu trúc minh họa**, không phải manifest PostgreSQL/Kafka sẵn sàng production: chưa có Service headless, cấu hình replication, secrets, bảo mật, backup, leader election hay health check theo sản phẩm. Không tự áp dụng manifest này vào database thật.
+This is **strictly an illustrative structure**, not a production-ready PostgreSQL/Kafka manifest: it omits the headless Service, replication config, secrets, security, backups, leader election, and product-specific health checks. Never apply this manifest directly to a real database.
 
-Quy trình chọn strategy cho stateful nên dựa trên thông tin từ hệ quản trị:
+The strategy selection workflow for stateful workloads should follow datastore guidance:
 
-1. Kiểm tra backup và khôi phục thử, tình trạng replica/leader/quorum, disk, replication lag.
-2. Xác nhận lộ trình version upgrade và quy tắc tương thích protocol/data format.
-3. Chọn thứ tự nâng cấp node, quy tắc failover và thời điểm dừng ghi nếu cần.
-4. Theo dõi read/write availability, lag, catch-up, failover và dữ liệu sau từng bước.
-5. Chỉ nâng cấp node tiếp theo khi cụm ổn định; chuẩn bị phục hồi dữ liệu nếu bản mới thay đổi định dạng bất tương thích.
+1. Verify backups and test restores, replica/leader/quorum health, disk space, and replication lag.
+2. Confirm version upgrade paths and protocol/data format compatibility rules.
+3. Determine node upgrade order, failover rules, and when to pause writes if necessary.
+4. Monitor read/write availability, lag, catch-up, failover, and data integrity after each step.
+5. Proceed to the next node only once the cluster stabilizes; prepare data recovery if the new version introduces an incompatible format.
 
 ```bash
 kubectl get statefulset example-db
@@ -364,29 +364,29 @@ kubectl get pvc
 kubectl rollout status statefulset/example-db --timeout=10m
 ```
 
-**Không kết luận** “StatefulSet RollingUpdate = nâng cấp database không downtime”. Kubernetes quản lý Pod; ứng dụng/operator mới biết khi nào có thể chuyển leader, bảo toàn quorum và khôi phục dữ liệu.
+**Never assume** "StatefulSet RollingUpdate = zero-downtime database upgrade." Kubernetes manages Pods; only the application or operator knows when leaders can step down, quorum stays intact, and data can recover.
 
-### 6.3. Worker nhận queue: drain và idempotency
+### 6.3. Queue Workers: Draining and Idempotency
 
-Giả sử worker xử lý `order.created`:
+Suppose a worker processes `order.created`:
 
 ```text
 receive(message)
-  -> kiểm tra idempotency_key đã hoàn tất hay chưa
-  -> thực thi tác dụng phụ theo cơ chế chống trùng phù hợp
-  -> ghi nhận kết quả bền vững
-  -> ACK thông điệp
+  -> check whether idempotency_key has already completed
+  -> execute side effects with appropriate deduplication mechanism
+  -> persist the result durably
+  -> ACK message
 
-khi nhận SIGTERM
-  -> dừng nhận thông điệp mới
-  -> hoàn tất hoặc chuyển giao an toàn việc đang xử lý
-  -> ACK chỉ với việc đã hoàn tất
-  -> thoát trước khi hết grace period nếu có thể
+upon receiving SIGTERM
+  -> stop fetching new messages
+  -> finish or safely hand off in-flight work
+  -> ACK only completed work
+  -> exit before grace period expires if possible
 ```
 
-Nếu worker ACK **trước** khi lưu kết quả, crash có thể làm mất việc. Nếu ACK **sau**, crash giữa lúc đã gửi email/ghi tiền nhưng chưa ACK có thể khiến queue giao lại; vì vậy phải thiết kế idempotency bằng **khóa nghiệp vụ duy nhất**, transaction/outbox hoặc khả năng đối soát ở hệ thống đích. Không giả định queue cung cấp exactly-once end-to-end.
+If the worker ACKs **before** saving results, a crash can lose work. If it ACKs **after**, crashing between sending an email/recording a charge and ACKing can cause the queue to redeliver; hence idempotency must be designed via **unique business keys**, transactional outbox patterns, or destination reconciliation. Never assume queues provide end-to-end exactly-once delivery.
 
-Ví dụ cấu hình phần Pod cho worker chạy liên tục:
+Example Pod spec for a continuously running worker:
 
 ```yaml
 spec:
@@ -396,15 +396,15 @@ spec:
       containers:
         - name: worker
           image: example.registry/email-worker:v2
-          # Ứng dụng tự bắt SIGTERM, ngừng lấy việc mới,
-          # hoàn tất hoặc checkpoint việc đang chạy.
+          # Application catches SIGTERM, stops pulling new jobs,
+          # and completes or checkpoints in-flight work.
 ```
 
-Giới hạn 120 giây chỉ hợp lý nếu thời gian xử lý tối đa và hành vi shutdown đã được đo. Với job kéo dài hàng giờ, cần **checkpoint/resume hoặc cơ chế retry bền vững**, không chỉ tăng thời gian chờ. Khi Rolling hay Canary worker, theo dõi queue depth, tuổi thông điệp lâu nhất, lỗi retry, dead-letter và tác dụng phụ trùng.
+A 120-second limit is only valid if maximum processing duration and shutdown behavior have been measured. For multi-hour jobs, use **checkpoint/resume or durable retry mechanisms**, not just longer grace periods. When rolling out or canarying workers, monitor queue depth, oldest message age, retry errors, dead-letter queues, and duplicate side effects.
 
-### 6.4. Job và CronJob: bảo đảm tính hữu hạn và chống chồng lịch
+### 6.4. Jobs and CronJobs: Ensuring Bounded Runs and Preventing Overlaps
 
-Với một tác vụ tổng hợp chạy mỗi đêm, `CronJob` có thể dùng:
+For a nightly aggregation task, a `CronJob` can use:
 
 ```yaml
 apiVersion: batch/v1
@@ -425,90 +425,90 @@ spec:
               image: example.registry/report-job:v2
 ```
 
-`concurrencyPolicy: Forbid` tránh việc hai Job từ **cùng CronJob** chạy đồng thời khi lần trước chưa kết thúc; có thể bỏ qua một lần chạy nếu lịch mới đến lúc Job cũ vẫn hoạt động. Nó **không** bảo đảm toàn hệ thống chỉ xử lý nghiệp vụ một lần: scheduler, retry hoặc các nguồn phát việc khác vẫn đòi hỏi idempotency và kiểm soát kết quả. Nếu muốn canary một batch, nên chia tập dữ liệu đầu vào hoặc chạy dry-run/đối soát với đầu ra cô lập, thay vì đổi image của toàn bộ lịch sản xuất ngay.
+`concurrencyPolicy: Forbid` prevents two Jobs from **the same CronJob** from running concurrently if the previous run has not finished; it may skip a scheduled run if the next trigger arrives while the old Job is still active. It **does not** guarantee system-wide single business execution: schedulers, retries, or other job triggers still require idempotency and output checks. To canary a batch job, partition input datasets or run dry-runs/reconciliations against isolated outputs rather than immediately swapping the image across the entire production schedule.
 
-## 7. Thực hành chọn chiến lược theo ba tình huống
+## 7. Practicing Strategy Selection Across Three Scenarios
 
-### Tình huống A — API thanh toán có database dùng chung
+### Scenario A — Payment API with a Shared Database
 
-**Hiện trạng:** API ba replica, session lưu ngoài Pod; thay đổi logic tính phí; database dùng chung cho hai phiên bản. Mục tiêu là hạn chế tối đa request lỗi, phát hiện sớm lỗi tính tiền.
+**Current state:** Three-replica API, sessions stored outside Pods; billing logic changes; shared database across both versions. Goal is minimizing failed requests and detecting billing bugs early.
 
-**Phân loại:** API stateless về dữ liệu của Pod nhưng nghiệp vụ nhạy cảm; database là dependency stateful.
+**Classification:** API is stateless regarding Pod data, yet business-critical; the database is a stateful dependency.
 
-**Lựa chọn gợi ý:** Canary cho nhóm người dùng hoặc tỷ lệ request có kiểm soát, với điều kiện có routing thật và metrics nghiệp vụ; Rolling Update cũng có thể phù hợp cho bản sửa nhỏ đã đủ kiểm thử. Chuẩn bị migration tương thích ngược trước khi canary.
+**Suggested choice:** Canary for a controlled user group or request percentage, provided real traffic routing and business metrics exist; Rolling Update can also work for small, thoroughly tested fixes. Prepare backward-compatible migrations prior to canarying.
 
-**Kiểm chứng:** success rate thanh toán, giá trị đơn/đối soát, 5xx, p95 latency, số lần ghi trùng. Nếu vượt ngưỡng lỗi, ngừng tăng canary và đưa traffic về bản ổn định; đối soát những giao dịch bản canary đã thực hiện. Không xem việc trả traffic là hoàn tác giao dịch.
+**Verification:** payment success rate, order totals/reconciliation, 5xx, p95 latency, duplicate write counts. If thresholds are breached, stop ramping the canary and revert traffic to stable; reconcile transactions processed by the canary. Never treat reverting traffic as undoing completed transactions.
 
-### Tình huống B — Cụm database ba node
+### Scenario B — Three-Node Database Cluster
 
-**Hiện trạng:** mỗi node giữ dữ liệu/role riêng; có replication và quy tắc version upgrade do sản phẩm quy định. Mục tiêu giữ read/write availability trong khi nâng phiên bản.
+**Current state:** each node holds distinct data/roles; replication and vendor-defined version upgrade rules exist. Goal is preserving read/write availability during version upgrades.
 
-**Phân loại:** stateful; cần giữ identity, PVC, quorum/replication và tương thích định dạng.
+**Classification:** stateful; must preserve identity, PVCs, quorum/replication, and format compatibility.
 
-**Lựa chọn gợi ý:** dùng quy trình nâng cấp lần lượt từng node **nếu** sản phẩm/operator xác nhận hỗ trợ và cụm đủ redundancy. Nếu nâng cấp không hỗ trợ chạy đồng thời các phiên bản, phải cân nhắc cửa sổ bảo trì/Recreate hoặc giải pháp chuyển đổi được sản phẩm hỗ trợ.
+**Suggested choice:** follow the node-by-node upgrade procedure **if** the product/operator confirms support and the cluster has sufficient redundancy. If the upgrade does not support concurrent versions, consider a maintenance window/Recreate or a vendor-supported cutover solution.
 
-**Kiểm chứng:** backup khôi phục được, các replica khỏe trước từng bước, replication lag, failover test theo tài liệu, đọc/ghi sau từng bước và toàn vẹn dữ liệu. Không tạo “green database” rồi chuyển traffic ghi khi chưa có giải pháp nhất quán dữ liệu và vai trò writer.
+**Verification:** restorable backups, healthy replicas before each step, replication lag, failover tests per documentation, read/write checks after each step, and data integrity. Never spin up a "green database" and switch write traffic without a data consistency and writer-role solution.
 
-### Tình huống C — Worker xử lý ảnh từ queue
+### Scenario C — Queue-Driven Image Processing Worker
 
-**Hiện trạng:** mỗi job mất 2–4 phút, queue lưu bền vững, worker có thể xử lý cùng lúc nhiều job; phiên bản mới thay thư viện nén ảnh.
+**Current state:** each job takes 2–4 minutes, queue storage is durable, workers handle multiple jobs concurrently; the new version swaps the image compression library.
 
-**Phân loại:** background, tiến trình gần stateless nhưng có **in-flight jobs** và trạng thái kết quả.
+**Classification:** background; nearly stateless processes, yet carrying **in-flight jobs** and output state.
 
-**Lựa chọn gợi ý:** Rolling Update với worker biết dừng nhận job, checkpoint/retry và idempotency; nếu thay đổi có nguy cơ tạo file sai, thử Canary trên queue/partition/nhóm job tách biệt trước.
+**Suggested choice:** Rolling Update with workers that stop pulling jobs, support checkpointing/retries, and are idempotent; if the change risks producing corrupted files, test Canary on an isolated queue/partition/job subset first.
 
-**Kiểm chứng:** queue backlog và độ tuổi job, số kết quả hỏng, retry và duplicate file, tỷ lệ hoàn thành, thời gian chờ drain. Với quá trình > grace period, phải chuyển công việc về queue/checkpoint an toàn; không giết giữa chừng rồi coi như thành công.
+**Verification:** queue backlog and job age, corrupted output count, retries and duplicate files, completion rate, drain duration. For work exceeding the grace period, safely return jobs to the queue or checkpoint; never kill mid-flight and treat it as a clean exit.
 
-## 8. Checklist triển khai và rollback theo loại workload
+## 8. Deployment and Rollback Checklist by Workload Type
 
-Sử dụng checklist này khi lập kế hoạch phát hành:
+Use this checklist when planning releases:
 
-| Thời điểm | Stateless API | Stateful service | Background workload |
+| Stage | Stateless API | Stateful Service | Background Workload |
 |---|---|---|---|
-| **Trước rollout** | Xác nhận replica, request routing, probes, surge capacity, API/schema compatibility | Kiểm tra backup, replication, quorum, PVC, version skew, failover plan | Kiểm tra ACK/retry, tính idempotent, thời gian job, queue retention, checkpoint |
-| **Trong rollout** | Kiểm tra Pod Ready, 5xx, latency, saturation, chuyển lưu lượng | Theo dõi role/leader, catch-up, lag, ghi/đọc, dừng theo cổng an toàn | Theo dõi backlog, độ trễ job, retry, dead-letter, in-flight jobs |
-| **Quyết định tiếp tục** | Error budget ổn, business metrics ổn | Cụm nhất quán và redundancy đạt yêu cầu | Kết quả đúng, không trùng/mất việc, backlog không tăng bất thường |
-| **Rollback** | Đưa traffic/revision về bản cũ nếu dữ liệu tương thích | Theo runbook ứng dụng/operator; có thể cần restore/forward fix | Dừng version lỗi, bảo toàn in-flight, kiểm tra retry và đối soát tác dụng phụ |
+| **Pre-rollout** | Verify replicas, request routing, probes, surge capacity, API/schema compatibility | Check backups, replication, quorum, PVCs, version skew, failover plan | Check ACK/retries, idempotency, job duration, queue retention, checkpoints |
+| **During rollout** | Monitor Pod Ready, 5xx, latency, saturation, traffic shift | Watch role/leader, catch-up, lag, reads/writes, pause at safety gates | Watch backlog, job latency, retries, dead-letter, in-flight jobs |
+| **Proceed decision** | Error budget healthy, business metrics stable | Cluster consistent and redundancy meets requirements | Outputs accurate, no lost/duplicated work, backlog not growing abnormally |
+| **Rollback** | Revert traffic/revision to old version if data compatible | Follow app/operator runbook; may need restore/forward fix | Stop faulty version, preserve in-flight work, verify retries and reconcile side effects |
 
-Một **runbook** tối thiểu phải trả lời được: ai có quyền dừng rollout, chỉ số nào là ngưỡng dừng, chờ quan sát bao lâu, thao tác đảo traffic hay thay image, dữ liệu nào cần đối soát, và làm thế nào biết hệ thống đã ổn định.
+A minimal **runbook** must answer: who is authorized to halt a rollout, which metrics are stop thresholds, how long to observe, how to revert traffic or swap images, what data needs reconciliation, and how to confirm system stability.
 
-**Các cạm bẫy hay gặp:**
+**Common pitfalls:**
 
-1. **Đồng nhất “không lưu database trong Pod” với stateless hoàn toàn.** Session cục bộ, WebSocket hoặc tệp tạm vẫn có thể ràng buộc instance.
-2. **Dùng liveness để kiểm tra phụ thuộc ngoài quá nhạy.** Hỏng database tạm thời có thể khiến mọi Pod ứng dụng bị restart liên tục.
-3. **Cho rằng thêm replica giải quyết mọi downtime.** Quorum, storage, capacity và startup vẫn có thể là nút thắt.
-4. **Coi Canary của Deployment là chia phần trăm request chính xác.** Số Pod không chắc phản ánh tỷ lệ traffic hoặc số job; cần router và cách phân luồng có thể đo.
-5. **Chỉ rollback image.** Schema, message, tiền, email, tệp và cache đã thay đổi cần kế hoạch dữ liệu/tác dụng phụ độc lập.
-6. **Giết worker rồi dựa vào retry mà không chống trùng.** Retry giúp chống mất việc nhưng có thể thực hiện tác dụng phụ nhiều lần.
+1. **Equating "no database inside Pod" with fully stateless.** Local sessions, WebSockets, or temp files can still bind state to an instance.
+2. **Making liveness probes overly sensitive to external dependencies.** A brief database hiccup can send every application Pod into a restart loop.
+3. **Assuming adding replicas solves all downtime.** Quorum, storage, capacity, and startup remain potential bottlenecks.
+4. **Treating Deployment pod ratios as exact Canary percentages.** Pod counts rarely match traffic ratios or job shares; use a router and measurable splitting.
+5. **Rolling back only the container image.** Altered schemas, messages, payments, emails, files, and caches need independent data/side-effect plans.
+6. **Killing workers and relying on retries without deduplication.** Retries prevent data loss, yet can repeat side effects multiple times.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Một API có ba replica, dữ liệu đơn hàng lưu trong PostgreSQL, nhưng session đăng nhập lưu trong RAM từng Pod. Có thể khẳng định API stateless hoàn toàn và Rolling Update không downtime không?
+**Question 1.** An API has three replicas and stores orders in PostgreSQL, but stores login sessions in each Pod's RAM. Can you declare the API fully stateless and roll out with zero downtime?
 
-*Gợi ý trả lời:* Không. Session phụ thuộc Pod; cần externalize session hoặc cơ chế phiên phù hợp, rồi kiểm tra readiness, capacity và drain trước khi chọn Rolling.
+*Suggested answer:* No. Sessions are tied to Pods; externalize sessions or adopt an appropriate session mechanism, then verify readiness, capacity, and draining before choosing Rolling Update.
 
-**Câu 2.** Một queue worker hoàn tất giao dịch ở hệ thống ngoài nhưng crash trước khi ACK. Khi khởi động lại, queue giao lại thông điệp. Cơ chế nào cần ưu tiên?
+**Question 2.** A queue worker completes a transaction on an external system but crashes before ACKing. On restart, the queue redelivers the message. Which mechanism takes priority?
 
-*Gợi ý trả lời:* Idempotency key/đối soát hoặc transaction/outbox phù hợp; tránh lặp tác dụng phụ. Đổi image hay tăng grace period không giải quyết triệt để cửa sổ lỗi này.
+*Suggested answer:* Idempotency keys/reconciliation or an appropriate transactional outbox; prevent repeated side effects. Changing images or extending grace periods will not close this failure window.
 
-**Câu 3.** Blue-Green API với database chung đã cắt sang green, bản green ghi thêm một loại bản ghi mà blue không đọc được. Việc trỏ traffic về blue có phải rollback an toàn?
+**Question 3.** A Blue-Green API sharing a database cuts over to green, and green writes a new record type blue cannot parse. Is pointing traffic back to blue a safe rollback?
 
-*Gợi ý trả lời:* Không. Cần thiết kế compatibility và migration dữ liệu; rollback code không tự đảo dữ liệu.
+*Suggested answer:* No. Data compatibility and migrations must be designed upfront; rolling back code does not reverse data changes.
 
-**Câu 4.** Khi nào được Rolling Update một cluster database ba node?
+**Question 4.** When is a Rolling Update permitted on a three-node database cluster?
 
-*Gợi ý trả lời:* Khi sản phẩm hỗ trợ nâng cấp từng node theo đúng thứ tự, còn đủ quorum/replication, tương thích version/data và có backup, giám sát, runbook failover/rollback đáng tin cậy. “Ba replica” riêng lẻ chưa đủ.
+*Suggested answer:* When the datastore supports ordered node-by-node upgrades, sufficient quorum/replication remains, version/data compatibility holds, and reliable backups, monitoring, and failover/rollback runbooks exist. "Three replicas" alone is insufficient.
 
-**Câu 5.** Một CronJob đặt `concurrencyPolicy: Forbid` đã bảo đảm báo cáo chỉ tạo một lần cho mỗi ngày chưa?
+**Question 5.** Does setting `concurrencyPolicy: Forbid` on a CronJob guarantee a report is generated only once per day?
 
-*Gợi ý trả lời:* Chưa. Chính sách chỉ hạn chế chồng Job từ cùng CronJob; retry, lịch bỏ lỡ và nguồn thực thi khác vẫn yêu cầu khóa nghiệp vụ, idempotency hoặc kiểm tra đầu ra.
+*Suggested answer:* No. That policy only stops overlapping Jobs from the same CronJob; retries, missed schedules, and other execution triggers still require business keys, idempotency, or output checks.
 
-## Kết luận
+## Conclusion
 
-Khi chọn chiến lược deployment, hãy **phân loại mỗi thành phần theo nơi giữ trạng thái và cách tiếp nhận công việc**, rồi đánh giá điều kiện vận hành cụ thể:
+When choosing a deployment strategy, **classify each component by where it keeps state and how it receives work**, then evaluate concrete operational conditions:
 
-- **Stateless** dễ thay instance và chuyển traffic hơn, nhưng vẫn cần đủ capacity, health check, drain và contract tương thích.
-- **Stateful** ưu tiên bảo toàn dữ liệu, định danh, quorum và thứ tự nâng cấp trước khi tối ưu thời gian rollout.
-- **Background workload** ưu tiên không mất việc, không lặp tác dụng phụ, checkpoint/retry và kiểm soát backlog; có thể đồng thời mang tính stateful hoặc stateless.
+- **Stateless** workloads are easier to replace and reroute, yet still require capacity, health checks, draining, and compatible contracts.
+- **Stateful** workloads prioritize data preservation, identity, quorum, and upgrade ordering before optimizing rollout speed.
+- **Background workloads** prioritize zero lost work, zero duplicate side effects, checkpoint/retry logic, and backlog control; they can simultaneously be stateful or stateless.
 
-Sau khi hiểu rõ các đặc tính đó, mới dùng yêu cầu **downtime, tài nguyên và mức rủi ro** để lựa chọn Recreate, Rolling Update, Blue-Green hoặc Canary, kèm kế hoạch quan sát, chuyển lưu lượng và rollback **cả ứng dụng lẫn dữ liệu**.
+Only after understanding those traits should you use **downtime, resource, and risk** requirements to select Recreate, Rolling Update, Blue-Green, or Canary—paired with plans for observability, traffic shifting, and rolling back **both application and data**.

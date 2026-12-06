@@ -1,40 +1,40 @@
-# Gắn tên image cho bản build để phục vụ push và chia sẻ
+# Naming Built Images for Pushing and Sharing
 
-Khi Docker Compose build một service, kết quả là **Docker image** có thể được dùng để tạo nhiều container. Nếu muốn nhóm khác, máy CI hoặc môi trường kiểm thử tích hợp sử dụng **đúng bản build đó**, bạn cần đặt một tên image có thể tham chiếu từ registry, gắn tag phù hợp rồi đẩy image lên registry. Chỉ có Dockerfile và lệnh `docker compose up` chưa đủ để chia sẻ một image đã build trên máy của bạn.
+When Docker Compose builds a service, the output is a **Docker image** that can be used to create multiple containers. If you want another team, a CI machine, or an integration testing environment to use that **exact build**, you must assign an image name that can be referenced from a registry, tag it appropriately, and push the image to the registry. Having only a Dockerfile and `docker compose up` is not enough to share an image built on your machine.
 
-Bài thuộc chương **Image và registry** của module **DEVOPS_DOCKER_COMPOSE**. Chúng ta sẽ phân biệt tên image, repository, tag và digest; học cách kết hợp `build:` với `image:` trong Compose; thực hành build và kiểm tra tên image ở máy local; sau đó thực hiện quy trình xác thực, push, pull và kiểm chứng để nhiều môi trường có thể dùng chung artifact. Cách làm này giúp phát hành một stack nhiều service có network, volume, biến môi trường, secrets và healthcheck mà không phải build lại ứng dụng ở từng máy triển khai.
+This lesson belongs to the **Images and Registries** chapter of the **DEVOPS_DOCKER_COMPOSE** module. We will distinguish image name, repository, tag, and digest; learn how to combine `build:` with `image:` in Compose; practice building and inspecting image names locally; and then walk through authenticating, pushing, pulling, and verifying so multiple environments can share the same artifact. This approach enables releasing a multi-service stack with networks, volumes, environment variables, secrets, and healthchecks without rebuilding the application on each deployment host.
 
-## 1. Image, repository, tag và registry là gì?
+## 1. What Are Image, Repository, Tag, and Registry?
 
-Một tham chiếu image đầy đủ thường có dạng:
+A full image reference typically looks like:
 
 ```text
 registry.example.com:5000/team/catalog-api:1.4.2
 │                         │             │
-│                         │             └── tag: tên phiên bản/phát hành
-│                         └──────────────── repository: vùng tên + image
-└────────────────────────────────────────── registry host và cổng (nếu có)
+│                         │             └── tag: version/release name
+│                         └──────────────── repository: namespace + image
+└────────────────────────────────────────── registry host and port (if any)
 ```
 
-Trong thực tế có những cách viết thường gặp:
+In practice, common forms include:
 
-| Tham chiếu | Giải thích |
+| Reference | Explanation |
 | --- | --- |
-| `nginx:stable-alpine` | Tên ngắn; Docker mặc định phân giải image trên Docker Hub với namespace phù hợp. |
-| `docker.io/acme-team/catalog-api:1.4.2` | Repository `acme-team/catalog-api` trên Docker Hub, tag `1.4.2`. |
-| `ghcr.io/acme-team/catalog-api:1.4.2` | Image trên GitHub Container Registry (GHCR). |
-| `registry.example.com:5000/team/catalog-api:1.4.2` | Registry tự quản lý, có thể chạy ở cổng riêng. |
-| `docker.io/acme-team/catalog-api@sha256:<digest>` | Tham chiếu bằng digest nội dung manifest, dùng để xác định artifact chính xác. |
+| `nginx:stable-alpine` | Short name; Docker defaults to resolving the image on Docker Hub under the appropriate namespace. |
+| `docker.io/acme-team/catalog-api:1.4.2` | Repository `acme-team/catalog-api` on Docker Hub, tag `1.4.2`. |
+| `ghcr.io/acme-team/catalog-api:1.4.2` | Image on GitHub Container Registry (GHCR). |
+| `registry.example.com:5000/team/catalog-api:1.4.2` | Self-managed registry, potentially running on a custom port. |
+| `docker.io/acme-team/catalog-api@sha256:<digest>` | Reference by manifest content digest, used to identify an exact artifact. |
 
-Các tên `acme-team` và `registry.example.com` chỉ để minh họa, không phải tài khoản hay registry có sẵn để push.
+Names such as `acme-team` and `registry.example.com` are illustrative only, not accounts or registries available for you to push to.
 
-**Repository** là vị trí lưu các phiên bản image trên registry. **Tag** là tên dễ đọc trỏ tới một manifest image; có thể dùng tag mô tả phiên bản như `1.4.2`, commit như `sha-a1b2c3d` hoặc môi trường như `staging`. **Digest** (ví dụ bắt đầu bằng `sha256:`) nhận diện nội dung manifest theo hàm băm. Đối với image đa kiến trúc, digest của manifest list/index có thể khác digest của manifest cho từng platform.
+A **repository** is the location storing image versions on a registry. A **tag** is a readable name pointing to an image manifest; tags may describe a version such as `1.4.2`, a commit such as `sha-a1b2c3d`, or an environment such as `staging`. A **digest** (e.g., starting with `sha256:`) identifies manifest content by cryptographic hash. For multi-architecture images, the manifest list/index digest may differ from each per-platform manifest digest.
 
-Đừng nhầm tag Docker image với Git tag: hai loại tag ở hai hệ thống độc lập. Tag image **có thể được ghi đè** trên registry nếu chính sách registry cho phép. Vì vậy `myapp:latest` hoặc `myapp:staging` không phải bằng chứng một bản build bất biến. Với môi trường cần tái tạo chính xác, có thể dùng tag duy nhất cho mỗi bản build và tham chiếu bằng digest ở bước triển khai.
+Do not confuse Docker image tags with Git tags: the two exist in independent systems. Image tags **can be overwritten** on a registry if registry policy permits. Therefore `myapp:latest` or `myapp:staging` is not proof of an immutable build. For environments requiring exact reproducibility, use a unique tag per build and reference by digest during deployment.
 
-## 2. Hai khóa quan trọng trong Compose: `build` và `image`
+## 2. Two Important Keys in Compose: `build` and `image`
 
-Ví dụ một service tự build và có tên image rõ ràng:
+Example of a self-built service with an explicit image name:
 
 ```yaml
 services:
@@ -45,28 +45,28 @@ services:
     image: "docker.io/acme-team/catalog-api:1.4.2"
 ```
 
-Hai khóa có trách nhiệm khác nhau:
+The two keys have distinct responsibilities:
 
-- `build:` chỉ ra **nguồn để tạo image**: build context, Dockerfile, build args, secrets phục vụ build và các tùy chọn được Compose CLI hỗ trợ.
-- `image:` đặt **tham chiếu cho image thành phẩm**. Khi build service này, Compose gắn tag theo giá trị `image:` để image có thể được tìm thấy và push qua registry tương ứng.
+- `build:` specifies the **source to build the image**: build context, Dockerfile, build args, build secrets, and options supported by the Compose CLI.
+- `image:` sets the **reference for the resulting image**. When building this service, Compose tags it with the `image:` value so the image can be located and pushed to the corresponding registry.
 
-Nếu service chỉ có `build:` mà không có `image:`, Compose vẫn có thể build để chạy local và thường đặt tên image theo project/service. Tuy nhiên, đó không phải tên repository publish rõ ràng mà các môi trường khác sẽ dùng; lệnh `docker compose push` thường cảnh báo hoặc bỏ qua service không khai báo `image:`. Để chủ động push và chia sẻ, **khai báo `image:` tường minh**.
+If a service defines only `build:` without `image:`, Compose can still build and run locally and usually names the image after the project/service. However, that is not an explicit publish repository name for other environments; `docker compose push` typically warns or skips services lacking `image:`. To push and share intentionally, **declare `image:` explicitly**.
 
-Nếu service chỉ có `image:` mà không có `build:`, Compose có thể pull image từ registry và chạy container, phù hợp với máy staging/production không có source code hay Dockerfile.
+If a service defines only `image:` without `build:`, Compose can pull the image from a registry and run containers, which suits staging/production hosts without source code or Dockerfiles.
 
-| Cấu hình service | Hành vi mong muốn | Trường hợp sử dụng |
+| Service configuration | Desired behavior | Use case |
 | --- | --- | --- |
-| Chỉ `build:` | Tạo image từ mã nguồn ở máy hiện tại, dùng nội bộ | Phát triển local; chưa có quy trình publish rõ ràng. |
-| `build:` và `image:` | Build image từ source và đặt đúng tên/tag để push | Build trong CI, tạo bản release hoặc image dùng chung. |
-| Chỉ `image:` | Pull và chạy image có sẵn | Deploy hoặc chạy kiểm thử từ artifact đã phát hành. |
+| `build:` only | Build image from source on current machine for internal use | Local development; no explicit publish workflow yet. |
+| `build:` and `image:` | Build from source and assign the exact name/tag for pushing | CI builds, creating release artifacts, or shared images. |
+| `image:` only | Pull and run an existing image | Deploying or running tests from a published artifact. |
 
-**Không mặc định rằng `docker compose up` luôn build lại.** Với service có cả `build` và `image`, việc Compose ưu tiên pull hay build còn chịu ảnh hưởng từ `pull_policy`, cache và phiên bản CLI. Khi cần chắc chắn tạo image mới từ source, dùng lệnh `docker compose build` tường minh hoặc `docker compose up --build`. Khi cần chắc chắn chạy artifact đã publish, cấu hình deployment nên dùng `image:` đã chốt, sau đó `docker compose pull` và kiểm chứng tag/digest.
+**Do not assume `docker compose up` always rebuilds.** For a service with both `build` and `image`, whether Compose prefers pulling or building is influenced by `pull_policy`, cache, and CLI version. When you need to ensure a fresh build from source, run an explicit `docker compose build` or `docker compose up --build`. When you need to ensure running a published artifact, deployment config should use a pinned `image:`, followed by `docker compose pull` and tag/digest verification.
 
-## 3. Phòng lab: build một image có tên và tag tại local
+## 3. Lab: Building a Named and Tagged Image Locally
 
-Phòng lab này không yêu cầu tài khoản registry. Bạn chỉ cần Docker Engine hoặc Docker Desktop đang chạy, Docker Compose V2 và kết nối để lấy base image nếu máy chưa có cache. Hãy tạo một thư mục thực hành mới, đặt **hai tệp** dưới đây trong đó.
+This lab requires no registry account. You only need Docker Engine or Docker Desktop running, Docker Compose V2, and internet connectivity to pull the base image if not already cached. Create a new practice directory and place the **two files** below inside it.
 
-Tệp `Dockerfile`:
+File `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.20
@@ -77,7 +77,7 @@ RUN printf '%s\n' "$BUILD_REVISION" > /opt/build-revision
 CMD ["sh", "-c", "printf 'Image revision: '; cat /opt/build-revision"]
 ```
 
-Tệp `compose.yaml`:
+File `compose.yaml`:
 
 ```yaml
 services:
@@ -90,11 +90,11 @@ services:
     image: "compose-tag-lab/api:${IMAGE_TAG:-dev}"
 ```
 
-`compose-tag-lab/api` ở đây là **tên repository local**; tag mặc định `dev` đến từ phép nội suy `${IMAGE_TAG:-dev}`. Tham chiếu này chưa phải repository bạn có quyền push trên một registry công cộng. Giá trị `BUILD_REVISION` được ghi thành file trong image để ta nhìn thấy nội dung artifact; không nên đưa secret vào build arg như cách minh họa này.
+`compose-tag-lab/api` here is a **local repository name**; the default tag `dev` comes from `${IMAGE_TAG:-dev}` interpolation. This reference is not a repository you have permission to push to on a public registry. `BUILD_REVISION` is written to a file inside the image so we can inspect artifact contents; do not pass secrets in build args as done in this illustration.
 
-### Bước 1 — Kiểm tra cấu hình hiệu lực trước khi build
+### Step 1 — Inspect Effective Configuration Before Building
 
-Chạy từ thư mục chứa hai tệp:
+Run from the directory containing the two files:
 
 ```bash
 docker compose version
@@ -103,9 +103,9 @@ docker compose -p image-tag-lab -f compose.yaml config --quiet
 docker compose -p image-tag-lab -f compose.yaml config --images
 ```
 
-Kỳ vọng lệnh `config --images` hiển thị `compose-tag-lab/api:dev`. Nó cho biết **tên image mà Compose sẽ dùng**, chưa chứng minh image đã được build. Nếu plugin Compose quá cũ không hỗ trợ một tùy chọn của `config`, kiểm tra phiên bản CLI và xem output cấu hình đầy đủ bằng `docker compose ... config`.
+Expected: `config --images` displays `compose-tag-lab/api:dev`. It shows the **image name Compose will use**, not that the image has already been built. If an older Compose plugin lacks a `config` option, check the CLI version and view the full resolved config with `docker compose ... config`.
 
-### Bước 2 — Build và kiểm tra tag của image
+### Step 2 — Build and Inspect the Image Tag
 
 ```bash
 docker compose -p image-tag-lab -f compose.yaml build api
@@ -113,25 +113,25 @@ docker image ls compose-tag-lab/api
 docker image inspect compose-tag-lab/api:dev --format '{{.Id}}'
 ```
 
-Kỳ vọng `docker image ls` cho thấy repository `compose-tag-lab/api` với tag `dev`; `inspect` in ID của image local. ID là mã định danh của image trong Docker Engine, **không phải** đường dẫn registry hay digest manifest dùng để pull ở máy khác.
+Expected: `docker image ls` shows repository `compose-tag-lab/api` with tag `dev`; `inspect` prints the local image ID. That ID identifies the image within the Docker Engine; it is **not** a registry path or a manifest digest used for pulling on another machine.
 
-Chạy một container tạm từ image:
+Run a temporary container from the image:
 
 ```bash
 docker compose -p image-tag-lab -f compose.yaml run --rm api
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Image revision: demo-001
 ```
 
-Tệp `/opt/build-revision` đã được đóng gói vào image lúc build. Lệnh `run --rm` tạo container tạm và xóa container đó khi kết thúc; nó **không** xóa image.
+The `/opt/build-revision` file was packaged into the image at build time. `run --rm` creates a temporary container and removes that container when it exits; it **does not** remove the image.
 
-### Bước 3 — Đổi tag mà không đổi mã nguồn
+### Step 3 — Change the Tag Without Changing Source Code
 
-Bạn có thể gắn thêm một tag cho **cùng image đã build**:
+You can add another tag to the **same built image**:
 
 ```bash
 docker image tag compose-tag-lab/api:dev compose-tag-lab/api:0.1.0
@@ -139,35 +139,35 @@ docker image inspect compose-tag-lab/api:dev --format '{{.Id}}'
 docker image inspect compose-tag-lab/api:0.1.0 --format '{{.Id}}'
 ```
 
-Hai lệnh `inspect` thường in **cùng image ID**, vì `docker image tag` tạo một tham chiếu tên/tag mới tới image đã có, không chạy lại Dockerfile. Đây là thao tác hữu ích khi CI quyết định tên release sau khi đã build và kiểm thử một artifact.
+Both `inspect` commands usually print the **same image ID**, because `docker image tag` creates a new name/tag reference to an existing image without re-running the Dockerfile. This is useful when CI decides the release name after building and testing an artifact.
 
-Nếu thay `BUILD_REVISION` trong Compose file và muốn nội dung `/opt/build-revision` đổi, bạn cần **build lại**; chỉ đổi tên/tag sẽ không làm thay đổi các layer. Nếu đặt `IMAGE_TAG` thành giá trị mới rồi gọi `docker compose build`, Compose sẽ gắn tag ứng với giá trị nội suy mới. Hai việc **thay tên image** và **thay nội dung image** cần được đánh giá riêng.
+If you change `BUILD_REVISION` in the Compose file and want `/opt/build-revision` to change, you must **rebuild**; renaming/retagging will not alter layers. If you set `IMAGE_TAG` to a new value and run `docker compose build`, Compose tags the image with the new interpolated value. Evaluate **changing the image name** and **changing the image content** separately.
 
-## 4. Từ image local tới tên có thể push
+## 4. From a Local Image to a Pushable Name
 
-Để người khác pull được, tên image phải trỏ tới registry và repository bạn có quyền ghi. Ví dụ với Docker Hub:
+For others to pull it, the image name must point to a registry and repository where you have write permission. For example, on Docker Hub:
 
 ```text
 docker.io/<dockerhub-user>/compose-tag-lab-api:0.1.0
 ```
 
-Thay `<dockerhub-user>` bằng namespace thực mà bạn quản lý. Đối với registry khác, dùng hostname và namespace tương ứng, ví dụ `ghcr.io/<organization>/compose-tag-lab-api:0.1.0` hoặc `registry.company.example/team/compose-tag-lab-api:0.1.0` theo tài liệu của registry.
+Replace `<dockerhub-user>` with a real namespace you manage. For other registries, use the corresponding hostname and namespace, such as `ghcr.io/<organization>/compose-tag-lab-api:0.1.0` or `registry.company.example/team/compose-tag-lab-api:0.1.0` per the registry's documentation.
 
-Có hai cách hợp lệ để đặt tên publish cho image:
+There are two valid ways to set a publish name for an image:
 
-**Cách A — Gắn tag từ image local:**
+**Option A — Tag from a local image:**
 
 ```bash
-# Chỉ là cú pháp minh họa: thay YOUR_USER bằng namespace thật của bạn
+# Illustrative syntax only: replace YOUR_USER with your real namespace
 docker image tag compose-tag-lab/api:dev docker.io/YOUR_USER/compose-tag-lab-api:0.1.0
 docker image ls docker.io/YOUR_USER/compose-tag-lab-api
 ```
 
-Sau bước này, image local có thêm tham chiếu `docker.io/YOUR_USER/compose-tag-lab-api:0.1.0`. Khi đã xác thực với Docker Hub và có quyền push, chạy `docker push docker.io/YOUR_USER/compose-tag-lab-api:0.1.0` để đẩy tham chiếu đó. Lệnh `docker image tag` **không** tự tải image lên mạng.
+After this step, the local image has an additional reference `docker.io/YOUR_USER/compose-tag-lab-api:0.1.0`. Once authenticated to Docker Hub with push permissions, run `docker push docker.io/YOUR_USER/compose-tag-lab-api:0.1.0` to upload that reference. `docker image tag` **does not** upload anything over the network.
 
-**Cách B — Khai báo tên publish trong Compose (khuyến nghị cho pipeline):**
+**Option B — Declare the publish name in Compose (recommended for pipelines):**
 
-Giữ `compose.yaml` của lab và tạo thêm `compose.publish.yaml`:
+Keep the lab's `compose.yaml` and create an additional `compose.publish.yaml`:
 
 ```yaml
 services:
@@ -175,10 +175,10 @@ services:
     image: "${PUBLISH_IMAGE:?Set PUBLISH_IMAGE to a full registry/repository:tag}"
 ```
 
-Tệp publish chỉ ghi đè trường `image`; `build` và `build.args` từ tệp nền vẫn có hiệu lực. Các lệnh dùng **cùng thứ tự `-f`** để build và push:
+The publish file overrides only the `image` field; `build` and `build.args` from the base file remain effective. Use the **same `-f` order** for building and pushing:
 
 ```bash
-# Bash / Zsh: thay YOUR_USER bằng namespace Docker Hub thật
+# Bash / Zsh: replace YOUR_USER with your real Docker Hub namespace
 export PUBLISH_IMAGE="docker.io/YOUR_USER/compose-tag-lab-api:0.1.0"
 
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml config --quiet
@@ -187,7 +187,7 @@ docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml build ap
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml push api
 ```
 
-Trên Windows PowerShell, đặt biến tương đương:
+On Windows PowerShell, set the equivalent variable:
 
 ```powershell
 $env:PUBLISH_IMAGE = "docker.io/YOUR_USER/compose-tag-lab-api:0.1.0"
@@ -196,64 +196,64 @@ docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml build ap
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml push api
 ```
 
-**Chỉ chạy `push` khi đã thay namespace mẫu, xác định đúng registry, đăng nhập và có quyền publish.** Nếu chưa có registry, có thể thực hiện đến `config` và `build` để thấy image được đặt tên thế nào, rồi bỏ qua bước push. `build` có thể tận dụng cache khi nội dung build không đổi; tên publish vẫn được gắn trên image đầu ra.
+**Only run `push` after replacing the example namespace, verifying the registry, logging in, and confirming publish permissions.** If you do not have a registry yet, you can run through `config` and `build` to see how the image gets named, then skip the push step. `build` can reuse cache when build inputs have not changed; the publish name is still applied to the resulting image.
 
-### Vì sao phải dùng cùng cấu hình khi build và push?
+### Why Must You Use the Same Configuration for Build and Push?
 
-`docker compose push` lấy tên image từ **cấu hình hiệu lực** của service. Nếu bạn build với `compose.yaml` (image `compose-tag-lab/api:dev`) nhưng push bằng `compose.publish.yaml` trỏ tới tên `docker.io/YOUR_USER/...` mà chưa có tag publish tương ứng trên daemon, lệnh push có thể thất bại vì không tìm thấy image local đó. Vì vậy hãy:
+`docker compose push` takes the image name from the service's **effective configuration**. If you built with `compose.yaml` (image `compose-tag-lab/api:dev`) but push with `compose.publish.yaml` pointing to `docker.io/YOUR_USER/...` when no corresponding publish tag exists on the daemon, the push command can fail because that local image is not found. Therefore:
 
-- Build theo **cùng tập `-f` và các biến nội suy** sẽ dùng khi push; hoặc
-- Gắn tag publish tường minh bằng `docker image tag` rồi dùng `docker push`.
+- Build with the **exact same `-f` set and interpolated variables** that will be used for pushing; or
+- Explicitly attach the publish tag with `docker image tag`, then run `docker push`.
 
-Đặc biệt tránh vô ý thay `-p`, `PUBLISH_IMAGE` hoặc Docker context giữa các bước; điều đó có thể khiến lệnh kiểm tra và lệnh push làm việc với image khác mong đợi. Với Docker daemon ở xa, cache/image nằm tại daemon mà CLI đang giao tiếp, không nhất thiết ở máy chạy terminal.
+In particular, avoid accidentally changing `-p`, `PUBLISH_IMAGE`, or the Docker context between steps; doing so can cause inspection and push commands to operate on a different image than expected. With a remote Docker daemon, the cache/images live on the daemon the CLI talks to, not necessarily on the terminal host.
 
-## 5. Đăng nhập registry và push image
+## 5. Logging In to a Registry and Pushing Images
 
-Registry thường yêu cầu xác thực và quyền ghi vào repository. Với Docker Hub, chạy `docker login` rồi làm theo phương thức đăng nhập của CLI. Với registry riêng, dùng `docker login registry.company.example` hoặc tên host cụ thể. Đăng nhập thành công **không đồng nghĩa có quyền push mọi repository**; quyền thường bị giới hạn theo namespace và token.
+Registries typically require authentication and write permission on the repository. For Docker Hub, run `docker login` and follow the CLI login prompt. For a private registry, use `docker login registry.company.example` or the specific hostname. Successful login **does not imply permission to push to every repository**; access is typically restricted by namespace and token scope.
 
 ```bash
-# Docker Hub: đăng nhập tương tác theo hướng dẫn của Docker CLI
+# Docker Hub: interactive login following Docker CLI instructions
 docker login
 
-# Sau khi đã build và gắn đúng tag publish
+# After building and applying the correct publish tag
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml push api
 ```
 
-Lệnh `docker compose push api` đẩy image của service `api` theo thuộc tính `image:` trong cấu hình hiệu lực. Nếu có nhiều service được build, có thể đặt `image:` riêng cho từng service, ví dụ `api` và `worker`, rồi push theo danh sách service cần publish. Các service chỉ tham chiếu image bên thứ ba hoặc không khai báo `image:` không cần dùng `build`/`push` theo cùng cách. `docker compose up` thông thường **không tự push** bản build lên registry.
+`docker compose push api` pushes the `api` service's image according to its `image:` property in the effective configuration. If multiple services are built, each can have its own `image:`, e.g., `api` and `worker`, and you can push the specific services to publish. Services referencing third-party images or omitting `image:` should not be pushed the same way. Normal `docker compose up` **does not automatically push** local builds to a registry.
 
-Trong CI, nên dùng token có quyền tối thiểu và đăng nhập bằng đầu vào chuẩn thay vì đặt mật khẩu trực tiếp trên dòng lệnh:
+In CI, use a least-privilege token and log in via standard input instead of placing passwords directly on the command line:
 
 ```bash
-# REGISTRY_USER và REGISTRY_TOKEN do secret store của CI cung cấp
+# REGISTRY_USER and REGISTRY_TOKEN supplied by CI secret store
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.company.example \
     --username "$REGISTRY_USER" \
     --password-stdin
 ```
 
-Không đặt token trong `image:`, `build.args`, `environment` của Compose file chia sẻ, không in token ra log và không commit tệp xác thực Docker vào Git. Docker CLI có thể lưu thông tin đăng nhập qua credential helper hoặc cấu hình người dùng; cần bảo vệ môi trường runner và thực hiện `docker logout` trên runner tạm khi chính sách yêu cầu.
+Do not put tokens in `image:`, `build.args`, or `environment` of shared Compose files, do not print tokens to logs, and do not commit Docker authentication files to Git. The Docker CLI may store credentials via a credential helper or user config; protect the runner environment and run `docker logout` on ephemeral runners when policy requires.
 
-Sau push, registry lưu các image layer và manifest cần để client khác pull. Nó **không** nhận dữ liệu từ named volume, thư mục bind mount, file `.env` trên máy local hay database đang chạy trong container. Các thành phần đó có vòng đời, sao lưu và cơ chế phân phối riêng.
+After a push, the registry stores the image layers and manifest needed for other clients to pull. It **does not** receive data from named volumes, bind-mount directories, local `.env` files, or running container databases. Those components have separate lifecycles, backups, and distribution mechanisms.
 
-## 6. Kiểm chứng image đã có trên registry và chạy từ máy khác
+## 6. Verifying the Image on the Registry and Running from Another Machine
 
-Sau khi push thành công, không nên chỉ dựa vào thông báo lệnh để kết luận nhóm khác có thể chạy cùng artifact. Với **một Docker daemon/context khác** đã được cấp quyền đọc registry, thử pull image theo đúng tham chiếu publish:
+After a successful push, do not rely solely on command output to conclude other teams can run the exact artifact. From **another Docker daemon/context** granted read access to the registry, try pulling the image by the exact publish reference:
 
 ```bash
-# Thay YOUR_USER bằng namespace thật, và đảm bảo có quyền pull nếu repository riêng tư
+# Replace YOUR_USER with a real namespace, and ensure pull access if repository is private
 docker pull docker.io/YOUR_USER/compose-tag-lab-api:0.1.0
 docker run --rm docker.io/YOUR_USER/compose-tag-lab-api:0.1.0
 ```
 
-Kỳ vọng container in:
+Expected container output:
 
 ```text
 Image revision: demo-001
 ```
 
-Đó là kết quả của Dockerfile trong lab. Nếu thực tế build với `BUILD_REVISION` khác, kết quả tương ứng sẽ khác. Kiểm tra trên **daemon khác hoặc môi trường sạch** đáng tin cậy hơn so với chạy lại image đang có sẵn trong cache của máy build.
+That is the output of the lab Dockerfile. If built with a different `BUILD_REVISION`, the output will vary accordingly. Testing on **another daemon or a clean environment** is more reliable than re-running an image sitting in the build machine's cache.
 
-Trên máy triển khai, bạn có thể dùng cấu hình Compose chỉ có `image:`:
+On a deployment host, you can use a Compose configuration containing only `image:`:
 
 ```yaml
 services:
@@ -261,7 +261,7 @@ services:
     image: "${PUBLISH_IMAGE:?Set PUBLISH_IMAGE before deployment}"
 ```
 
-Giả sử lưu là `compose.deploy.yaml`, đặt `PUBLISH_IMAGE` bằng cùng tên đã push:
+Assuming this is saved as `compose.deploy.yaml`, set `PUBLISH_IMAGE` to the same pushed name:
 
 ```bash
 docker compose -p image-deploy-lab -f compose.deploy.yaml config --images
@@ -269,48 +269,48 @@ docker compose -p image-deploy-lab -f compose.deploy.yaml pull api
 docker compose -p image-deploy-lab -f compose.deploy.yaml run --rm api
 ```
 
-Vì không có `build:`, Compose không cần source code hoặc Dockerfile để chạy artifact đã publish. Một stack thật vẫn phải cung cấp network, volume, biến môi trường, runtime secrets, healthcheck và các service liên quan theo cấu hình triển khai; **image không đóng gói toàn bộ trạng thái của Compose project**.
+Because there is no `build:`, Compose does not need source code or a Dockerfile to run the published artifact. A real stack still needs networks, volumes, environment variables, runtime secrets, healthchecks, and companion services supplied by deployment config; **an image does not package the entire state of a Compose project**.
 
-### Kiểm tra digest sau khi publish
+### Inspecting Digests After Publishing
 
-Trên máy đã pull từ registry, có thể kiểm tra:
+On a host that pulled from the registry, you can inspect:
 
 ```bash
 docker image inspect docker.io/YOUR_USER/compose-tag-lab-api:0.1.0 \
   --format '{{json .RepoDigests}}'
 ```
 
-`RepoDigests` cho biết các tham chiếu digest gắn với image theo trạng thái Docker Engine. Với image mới build local chưa từng pull/push qua registry, trường này có thể trống; đừng suy ra image bị lỗi. Nếu hệ thống có Docker Buildx hỗ trợ, `docker buildx imagetools inspect docker.io/YOUR_USER/compose-tag-lab-api:0.1.0` cho phép xem manifest từ registry, kể cả các platform nếu là image đa kiến trúc.
+`RepoDigests` reports the digest references associated with the image in Docker Engine state. For a freshly built local image never pulled/pushed through a registry, this field may be empty; do not conclude the image is broken. If Docker Buildx is available, `docker buildx imagetools inspect docker.io/YOUR_USER/compose-tag-lab-api:0.1.0` lets you view the manifest directly from the registry, including platforms if it is multi-architecture.
 
-Khi cần triển khai đúng artifact, lưu **digest từ registry** sau push và xác nhận digest ở bước deploy. Ví dụ một tham chiếu ghim artifact:
+When you need to deploy an exact artifact, save the **registry digest** after pushing and verify it at deployment time. Example pinned reference:
 
 ```yaml
 services:
   api:
-    image: "docker.io/acme-team/catalog-api@sha256:<digest-thuc-te>"
+    image: "docker.io/acme-team/catalog-api@sha256:<actual-digest>"
 ```
 
-Đây là cú pháp minh họa: phải thay `<digest-thuc-te>` bằng digest hợp lệ được registry trả về. Không nhập nguyên chuỗi placeholder. Nếu tag `1.4.2` bị gắn lại cho một image mới, digest của artifact cũ vẫn cho phép tham chiếu đúng nội dung đã kiểm chứng (miễn là registry còn lưu giữ manifest và layer tương ứng).
+This syntax is illustrative: replace `<actual-digest>` with a valid digest returned by the registry. Do not enter the literal placeholder string. Even if tag `1.4.2` is later reassigned to a new image, the old artifact's digest still allows referencing the exact verified content (provided the registry still retains the manifest and corresponding layers).
 
-## 7. Quy ước đặt tên/tag cho dev, CI và release
+## 7. Naming and Tagging Conventions for Dev, CI, and Releases
 
-Một repository có thể có nhiều tag cho cùng một artifact hoặc nhiều artifact khác nhau. Đặt tên nên giúp phân biệt **dịch vụ**, **nguồn build** và **bản phát hành**:
+A repository can hold many tags for the same artifact or across different artifacts. Naming should distinguish the **service**, **build source**, and **release**:
 
-| Ngữ cảnh | Ví dụ | Mục đích |
+| Context | Example | Purpose |
 | --- | --- | --- |
-| Local chưa push | `compose-tag-lab/api:dev` | Dễ chạy và kiểm thử trên máy build. |
-| Commit CI | `docker.io/acme-team/catalog-api:sha-a1b2c3d` | Liên kết image với commit/bản build đã kiểm tra. |
-| Release | `docker.io/acme-team/catalog-api:1.4.2` | Dễ truyền đạt phiên bản tới người triển khai. |
-| Nhánh phát triển | `docker.io/acme-team/catalog-api:main` | Thuận tiện để theo dõi bản mới nhất của một nhánh; tag có thể thay đổi. |
-| Artifact được ghim | `docker.io/acme-team/catalog-api@sha256:<digest>` | Triển khai chính xác bản manifest đã chọn. |
+| Unpushed local | `compose-tag-lab/api:dev` | Easy to run and test on the build machine. |
+| CI commit | `docker.io/acme-team/catalog-api:sha-a1b2c3d` | Links the image to a tested commit/build. |
+| Release | `docker.io/acme-team/catalog-api:1.4.2` | Communicates the version clearly to deployers. |
+| Development branch | `docker.io/acme-team/catalog-api:main` | Convenient for tracking the latest build of a branch; tag is mutable. |
+| Pinned artifact | `docker.io/acme-team/catalog-api@sha256:<digest>` | Deploys the exact chosen manifest. |
 
-**Khuyến nghị cho CI:** tạo tag duy nhất từ commit SHA đầy đủ hoặc ID build không trùng; build, test rồi push **chính artifact đó**. Nếu cần gắn thêm tag dễ đọc như `1.4.2` hoặc `stable`, hãy xác nhận tag đó trỏ tới cùng artifact đã kiểm thử. Tránh hai job song song ghi đè một tag `latest` rồi khiến môi trường kiểm thử pull nhầm bản.
+**CI recommendation:** create a unique tag from the full commit SHA or a non-colliding build ID; build, test, and push **that exact artifact**. If you need human-friendly tags such as `1.4.2` or `stable`, ensure they point to the same tested artifact. Avoid having two concurrent jobs overwrite a shared `latest` tag and cause test environments to pull the wrong build.
 
-Không lấy `:latest` làm mặc định để suy ra “mới nhất”. Khi bỏ tag khỏi tham chiếu Docker thông thường, client có thể mặc định dùng tag `latest`, nhưng điều này không bảo đảm image được cập nhật hoặc phù hợp mục tiêu. `docker compose pull` giúp yêu cầu tải lại image theo tham chiếu; với tag mutable, kết quả có thể khác theo thời điểm.
+Do not rely on `:latest` to mean "newest." When omitting a tag in standard Docker references, the client may default to `latest`, which provides no guarantee that the image is up to date or suitable for your target. `docker compose pull` requests pulling by reference; with mutable tags, the result can vary over time.
 
-### Multi-platform cần kiểm chứng riêng
+### Multi-Platform Requires Dedicated Verification
 
-Image build trên máy `linux/amd64` không mặc nhiên có bản `linux/arm64`. Nếu đội dùng nhiều kiến trúc, hãy xác định yêu cầu `platforms`, builder Buildx, khả năng push manifest đa kiến trúc của CLI/daemon và registry. Ví dụ Compose Build Specification có thuộc tính `build.platforms` khi bản CLI hỗ trợ:
+An image built on a `linux/amd64` machine does not automatically include a `linux/arm64` variant. If your team uses multiple architectures, verify `platforms` requirements, Buildx builders, and multi-architecture manifest push support in your CLI/daemon and registry. For example, the Compose Build Specification includes `build.platforms` when supported by your CLI version:
 
 ```yaml
 services:
@@ -323,38 +323,38 @@ services:
         - linux/arm64
 ```
 
-Đây là mẫu cấu hình, **không phải bảo đảm mọi Docker Engine tự build/push được đa kiến trúc**. Build đa platform cần builder và cách xuất/push phù hợp; kiểm tra manifest trên registry và thử pull từ kiến trúc đích trước khi thông báo release dùng chung.
+This is a configuration template, **not a guarantee that every Docker Engine can build/push multi-architecture images out of the box**. Multi-platform builds require an appropriate builder and export/push setup; inspect the manifest on the registry and test pulling from the target architecture before announcing a shared release.
 
-## 8. Những lỗi thường gặp khi build, tag và push
+## 8. Common Errors When Building, Tagging, and Pushing
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common cause | How to check and resolve |
 | --- | --- | --- |
-| `docker compose push` báo service không có image để push | Service chỉ khai báo `build:`, không có `image:` có thể publish | Thêm `image: registry/namespace/repository:tag`, kiểm tra `docker compose config --images`, build rồi push. |
-| `image does not exist locally` khi push | Build theo tên khác, dùng override `-f` khác, chưa build hoặc context khác | So khớp tham chiếu từ `config --images` với `docker image ls`; build theo cùng cấu hình hoặc retag đúng. |
-| `denied`, `unauthorized`, `insufficient_scope` | Chưa đăng nhập, token không đủ quyền, namespace không thuộc tài khoản | Kiểm tra host registry, `docker login` và quyền push repository; không đưa credential vào log. |
-| `repository does not exist` hoặc `name unknown` | Sai đường dẫn namespace/repository hoặc registry chưa cho tạo repo tự động | Kiểm tra chính sách registry và tên repository chính xác. |
-| Lỗi `x509`/TLS hoặc kết nối registry | Chứng chỉ, proxy, DNS, HTTPS hoặc network có vấn đề | Xác nhận endpoint và cấu hình TLS với quản trị viên; không tắt xác minh TLS tùy tiện. |
-| Push thành công nhưng máy khác chạy bản cũ | Dùng tag mutable/cached, nhầm registry hoặc chưa pull lại | Đối chiếu digest và image tham chiếu; thử `pull` trên daemon khác. |
-| Dịch vụ chạy local nhưng image không pull trên arm64 | Registry chỉ có manifest cho một platform | Kiểm tra manifest list, kiến trúc đích và pipeline build đa platform. |
-| Chỉ push image mà database/secret chưa có | Image không chứa trạng thái volume hay runtime secrets | Phân phối Compose config và cấu hình runtime riêng; chuẩn bị volume/backup/secret store. |
-| Đổi `image:tag` nhưng dữ liệu trong volume vẫn là dữ liệu cũ | Image và volume có vòng đời độc lập | Đánh giá migration dữ liệu; không xóa volume để “đồng bộ” image. |
+| `docker compose push` reports service has no image to push | Service only declares `build:`, lacking a publishable `image:` | Add `image: registry/namespace/repository:tag`, check `docker compose config --images`, build, then push. |
+| `image does not exist locally` on push | Built under a different name, different `-f` override, never built, or different context | Match `config --images` against `docker image ls`; build with the same config or retag properly. |
+| `denied`, `unauthorized`, `insufficient_scope` | Not logged in, token lacks scope, namespace not owned by account | Check registry host, `docker login`, and repository push permissions; do not log credentials. |
+| `repository does not exist` or `name unknown` | Wrong namespace/repository path or registry disables automatic repo creation | Check registry policy and exact repository name. |
+| `x509`/TLS or registry connection error | Certificate, proxy, DNS, HTTPS, or network issue | Confirm endpoint and TLS configuration with administrators; do not disable TLS verification arbitrarily. |
+| Push succeeded, yet another host runs an old version | Using mutable/cached tag, wrong registry, or forgot to pull again | Compare digests and referenced images; test `pull` on another daemon. |
+| Service runs locally, fails to pull on arm64 | Registry only holds a single-platform manifest | Check manifest list, target architecture, and multi-platform build pipeline. |
+| Only pushed image, database/secrets missing | Images do not contain volume state or runtime secrets | Distribute Compose config and runtime setup separately; prepare volumes/backups/secret stores. |
+| Changed `image:tag` yet database volume still holds old data | Images and volumes have independent lifecycles | Evaluate data migrations; do not delete volumes to "sync" with an image. |
 
-Lưu ý thêm: nếu service có cả `image:` và `build:`, có thể thấy hành vi pull/build khác nhau khi chạy `up` theo `pull_policy`. Khi debug quy trình publish, tách rõ ba bước **build source → xác minh image local/tag → push registry** để không nhầm lỗi registry với lỗi Dockerfile.
+Additional note: if a service has both `image:` and `build:`, `up` may behave differently depending on `pull_policy`. When debugging publishing pipelines, separate the three steps—**build source → verify local image/tag → push to registry**—so registry errors are not confused with Dockerfile errors.
 
-## 9. Quy trình publish gọn cho một pipeline nhiều service
+## 9. Concise Publish Workflow for a Multi-Service Pipeline
 
-Trong CI, thông thường cần xuất bản các image do đội tự xây dựng (ví dụ `api`, `worker`) và dùng lại image bên thứ ba như `postgres`, `redis` theo tham chiếu đã lựa chọn. Một quy trình có thể áp dụng:
+In CI, you usually publish team-built images (e.g., `api`, `worker`) while reusing third-party images like `postgres` and `redis` by chosen references. A practical workflow:
 
-1. **Chốt repository và tag:** mỗi service tự build có `image:` riêng; tag sinh từ commit hoặc release ID đã xác minh, không chứa ký tự không hợp lệ.
-2. **Chốt input build:** Dockerfile, context, build args công khai, base image/tag/digest và phiên bản Compose/Buildx/Engine cần thiết. Không truyền secrets qua `build.args`.
-3. **Đọc cấu hình hiệu lực:** kiểm tra `docker compose ... config --quiet` và `config --images` để phát hiện namespace, tag hoặc file override sai.
-4. **Build image:** `docker compose ... build <service>` hoặc quy trình builder đã được chuẩn hóa. Ghi lại image ID/tag và thực hiện kiểm thử cần thiết trên image đã build.
-5. **Xác thực registry:** dùng credential tối thiểu, tốt nhất là token ngắn hạn từ secret store của CI, không hard-code vào YAML.
-6. **Push đúng artifact:** dùng `docker compose ... push <service>` với cùng tập cấu hình/tên tag; xác minh artifact có trên registry và lấy digest thực tế.
-7. **Triển khai bằng image đã publish:** Compose file ở môi trường chạy chỉ cần `image:` của từng service; cấu hình mạng, phụ thuộc, healthcheck, runtime secrets và volume được quản lý riêng.
-8. **Kiểm tra và rollback:** xác minh pull theo digest/tag, trạng thái `docker compose ps`, logs và healthcheck; giữ lại thông tin digest của bản trước để có thể rollback image, đồng thời lưu ý thay đổi schema database có thể cần kế hoạch rollback dữ liệu riêng.
+1. **Lock repositories and tags:** each self-built service gets its own `image:`; tags derive from verified commits or release IDs with no invalid characters.
+2. **Lock build inputs:** Dockerfile, context, public build args, base image/tag/digest, and required Compose/Buildx/Engine versions. Never pass secrets via `build.args`.
+3. **Inspect effective config:** run `docker compose ... config --quiet` and `config --images` to catch wrong namespaces, tags, or override files.
+4. **Build images:** `docker compose ... build <service>` or your standardized builder pipeline. Record the image ID/tag and run required tests on the built image.
+5. **Authenticate to registry:** use least-privilege credentials, preferably short-lived tokens from CI's secret store, never hard-coded into YAML.
+6. **Push the exact artifacts:** run `docker compose ... push <service>` with the identical configuration/tag set; verify the artifact appears on the registry and capture the actual digest.
+7. **Deploy with published images:** Compose files in runtime environments need only each service's `image:`; networks, dependencies, healthchecks, runtime secrets, and volumes are managed separately.
+8. **Verify and support rollback:** verify pull by digest/tag, `docker compose ps`, logs, and healthchecks; retain the previous release's digest for image rollback while noting that database schema changes may require a separate data rollback plan.
 
-Ví dụ các lệnh của bước build/publish nếu `PUBLISH_IMAGE` đã được pipeline đặt đúng và đã đăng nhập registry:
+Example build/publish commands assuming `PUBLISH_IMAGE` is properly set by the pipeline and registry login has completed:
 
 ```bash
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml config --quiet
@@ -363,28 +363,28 @@ docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml build ap
 docker compose -p image-tag-lab -f compose.yaml -f compose.publish.yaml push api
 ```
 
-Đây là ví dụ cho một service trong lab; với nhiều service, cấu hình và kiểm thử cần mở rộng cho từng image do dự án sở hữu. Đừng tự push image third-party dưới namespace của đội nếu không có nhu cầu và quyền phân phối phù hợp.
+This example covers a single lab service; with multiple services, extend configuration and testing to every project-owned image. Do not push third-party images under your team's namespace without an explicit need and appropriate distribution rights.
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-- [ ] Phân biệt được repository, registry host, tag, digest và image ID local.
-- [ ] Hiểu `build:` mô tả cách tạo image, còn `image:` đặt tên cho image thành phẩm.
-- [ ] Biết vì sao service muốn dùng `docker compose push` nên khai báo `image:` tường minh.
-- [ ] Biết kiểm tra tham chiếu qua `docker compose config --images` và tag local qua `docker image ls`.
-- [ ] Biết `docker image tag` chỉ gắn thêm tham chiếu, không build lại và không push.
-- [ ] Dùng đúng cấu hình Compose và biến nội suy nhất quán giữa bước build với bước push.
-- [ ] Phân biệt `docker compose push` với `docker compose pull` và `docker compose up`.
-- [ ] Biết xác thực registry an toàn bằng token/credential helper; không ghi secrets vào Dockerfile `ARG` hoặc Compose.
-- [ ] Hiểu tag có thể thay đổi và digest phù hợp hơn để ghim artifact chính xác.
-- [ ] Biết image push không chứa named volume, bind mount, runtime secrets hay trạng thái database.
-- [ ] Xác nhận platform và manifest khi cần chia sẻ image cho máy có kiến trúc khác.
+- [ ] Can distinguish repository, registry host, tag, digest, and local image ID.
+- [ ] Understands `build:` describes how to create an image, while `image:` names the resulting image.
+- [ ] Knows why services intended for `docker compose push` should explicitly declare `image:`.
+- [ ] Can inspect references via `docker compose config --images` and local tags via `docker image ls`.
+- [ ] Knows `docker image tag` only adds a reference without rebuilding or pushing.
+- [ ] Uses consistent Compose configuration and interpolated variables between build and push steps.
+- [ ] Distinguishes `docker compose push` from `docker compose pull` and `docker compose up`.
+- [ ] Knows how to authenticate safely to a registry using tokens/credential helpers without putting secrets in Dockerfile `ARG` or Compose.
+- [ ] Understands tags can change and digests are better suited for pinning exact artifacts.
+- [ ] Knows pushed images do not contain named volumes, bind mounts, runtime secrets, or database state.
+- [ ] Verifies platforms and manifests when sharing images across machines with different architectures.
 
-**Câu hỏi 1:** Compose service có `build: .` nhưng không có `image:`. Có thể khởi chạy local không, và vì sao `docker compose push` có thể bỏ qua service? **Có thể build/chạy local**, nhưng chưa khai báo một tham chiếu repository/tag publish rõ ràng cho service.
+**Question 1:** A Compose service has `build: .` without `image:`. Can it run locally, and why might `docker compose push` skip the service? **It can build/run locally**, because local execution does not need an explicit publish repository/tag reference, whereas pushing requires one.
 
-**Câu hỏi 2:** Đã build image `compose-tag-lab/api:dev`. Sau lệnh `docker image tag ...:dev ...:0.1.0`, Dockerfile có được chạy lại không? **Không.** Hai tag có thể trỏ cùng image ID; muốn đổi nội dung image phải build lại.
+**Question 2:** You built `compose-tag-lab/api:dev`. After running `docker image tag ...:dev ...:0.1.0`, does the Dockerfile run again? **No.** Both tags can point to the same image ID; changing image contents requires rebuilding.
 
-**Câu hỏi 3:** Hai máy cùng pull `catalog-api:latest` vào hai thời điểm khác nhau, liệu chắc chắn nhận cùng image không? **Không**, vì tag có thể bị cập nhật. Muốn xác nhận bản phát hành chính xác, đối chiếu hoặc ghim digest manifest do registry cung cấp.
+**Question 3:** Two machines pull `catalog-api:latest` at different times—are they guaranteed to receive the same image? **No**, because the tag can be updated. To ensure the exact release, compare or pin the manifest digest provided by the registry.
 
-**Câu hỏi 4:** Nhóm đã push image của PostgreSQL service kèm dữ liệu kiểm thử trong named volume ở laptop. Máy CI pull image đó có tự có database và dữ liệu trong volume không? **Không.** Image và named volume tách vòng đời; dữ liệu cần được khởi tạo/restore theo quy trình riêng.
+**Question 4:** A team pushed their PostgreSQL service image while test data sat in a named volume on a laptop. Will a CI machine pulling that image automatically get the database and volume data? **No.** Images and named volumes have separate lifecycles; data must be initialized/restored through its own process.
 
-Đặt tên image rõ ràng bằng `image:` ngay trong Compose giúp nối quá trình **build → kiểm thử → push → pull → vận hành** thành một chuỗi có thể kiểm chứng. Repository/tag cho phép các môi trường cùng tìm thấy image; digest giúp xác nhận artifact chính xác; còn runtime configuration, secrets và dữ liệu bền vững phải được quản lý độc lập với image đã phát hành.
+Explicitly naming images with `image:` in Compose links **build → test → push → pull → operate** into a verifiable chain. Repository/tag lets environments locate images consistently; digests verify exact artifacts; and runtime configuration, secrets, and persistent data must be managed independently of the released image.

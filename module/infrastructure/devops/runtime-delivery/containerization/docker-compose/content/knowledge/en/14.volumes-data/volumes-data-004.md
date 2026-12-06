@@ -1,26 +1,26 @@
-# Hiểu tên volume theo project và ảnh hưởng của thay đổi tên project
+# Understanding Project-Scoped Volume Names and the Impact of Changing Project Names
 
-## 1. Bài toán: đổi project name, dữ liệu biến đi đâu?
+## 1. The Problem: Change the Project Name, Where Did the Data Go?
 
-Bạn có một stack Docker Compose gồm API và PostgreSQL. Hôm qua, chạy `docker compose up -d` vẫn thấy đầy đủ bảng và bản ghi; hôm nay đổi tên thư mục dự án, đổi `name:` trong Compose hoặc chạy thêm `-p staging`, rồi khởi động lại stack. Database vẫn báo “ready to accept connections” nhưng ứng dụng lại thấy **database rỗng như lần đầu cài đặt**.
+You have a Docker Compose stack with an API and PostgreSQL. Yesterday, running `docker compose up -d` showed all your tables and rows; today you rename the project directory, change `name:` in Compose, or run with `-p staging`, then start the stack again. The database reports "ready to accept connections", yet the application sees **an empty database as if freshly installed**.
 
-Một khả năng rất thường gặp là: **Compose đã tạo và gắn một named volume mới**, bởi volume mặc định được đặt tên theo **Compose project**. Dữ liệu cũ thường vẫn nằm trong volume thuộc project cũ, chứ không tự biến mất. Tuy nhiên, dữ liệu **có thể bị mất thật** nếu người vận hành xóa nhầm volume bằng `down -v`, `docker volume rm` hoặc thao tác dọn dẹp khác.
+A very common explanation is: **Compose created and mounted a new named volume**, because default volumes are named after the **Compose project**. Your old data usually still sits in the volume belonging to the old project rather than having vanished. However, data **can truly be lost** if an operator accidentally removes volumes with `down -v`, `docker volume rm`, or another cleanup command.
 
-Trong chương **Volume và dữ liệu** của module **DEVOPS_DOCKER_COMPOSE**, bài này giúp bạn hiểu:
+In the **Volumes and Data** chapter of the **DEVOPS_DOCKER_COMPOSE** module, this lesson helps you understand:
 
-- Vì sao một khai báo logic `volumes: data:` có thể tạo ra các volume vật lý như `catalog-dev_data` và `catalog-it_data`.
-- Project name được chọn như thế nào và khi đổi tên, những tài nguyên nào sẽ thay đổi theo.
-- Tại sao `docker compose down` thường giữ dữ liệu, còn `down -v` có thể xóa dữ liệu.
-- Khi nào nên để Compose tự đặt tên volume, khi nào nên dùng `name:` hay `external: true`.
-- Cách kiểm tra, tách môi trường dev/test, tái sử dụng volume cũ hoặc di chuyển dữ liệu an toàn khi đổi project.
+- Why a single logical declaration `volumes: data:` can produce physical volumes like `catalog-dev_data` and `catalog-it_data`.
+- How the project name is resolved and which resources change when it changes.
+- Why `docker compose down` typically preserves data, whereas `down -v` can delete it.
+- When to let Compose auto-name volumes versus when to use `name:` or `external: true`.
+- How to inspect, isolate dev/test environments, reuse an old volume, or migrate data safely when renaming a project.
 
-Đây là kỹ năng nền tảng khi dùng Docker Compose dựng stack nhiều container có service, network, biến môi trường, healthcheck, secrets và dữ liệu bền vững trong phát triển hoặc kiểm thử tích hợp.
+This is a foundational skill when using Docker Compose to run multi-container stacks with services, networks, environment variables, healthchecks, secrets, and persistent data in development or integration testing.
 
-> **Câu quan trọng nhất:** **đổi project name không tự đổi tên volume đang có và cũng không tự di chuyển dữ liệu**. Compose thường nhìn thấy một tên volume vật lý mới, tạo nó nếu chưa tồn tại rồi mount vào container mới.
+> **Most important rule:** **changing the project name does not automatically rename existing volumes and does not automatically migrate data**. Compose simply sees a new physical volume name, creates it if missing, and mounts it into the new container.
 
-## 2. Phân biệt tên logic của volume và tên vật lý trên Docker Engine
+## 2. Distinguishing Logical Volume Names from Physical Docker Engine Names
 
-Giả sử `compose.yaml`:
+Suppose `compose.yaml` is:
 
 ```yaml
 services:
@@ -33,12 +33,12 @@ volumes:
   db_data: {}
 ```
 
-Có **hai tầng tên**:
+There are **two naming layers**:
 
-1. `db_data` trong `services.db.volumes` và `volumes.db_data` là **khóa logic** của Compose model, dùng để liên kết service tới khai báo volume.
-2. Tên vật lý trong Docker Engine thường được Compose tạo theo quy tắc **`<project>_<volume-key>`**. Ví dụ project `catalog-dev` sẽ có volume `catalog-dev_db_data`.
+1. `db_data` in `services.db.volumes` and `volumes.db_data` is the **logical key** in the Compose model, linking the service to the volume declaration.
+2. The physical name in Docker Engine is typically constructed by Compose following **`<project>_<volume-key>`**. For example, project `catalog-dev` gets volume `catalog-dev_db_data`.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -46,8 +46,8 @@ flowchart TD
     D["Docker Engine"]
     P1["Project catalog-dev"]
     P2["Project catalog-it"]
-    C1["Container db của catalog-dev"]
-    C2["Container db của catalog-it"]
+    C1["Container db of catalog-dev"]
+    C2["Container db of catalog-it"]
     V1["Named volume<br/>catalog-dev_db_data"]
     V2["Named volume<br/>catalog-it_db_data"]
     Y --> P1
@@ -60,32 +60,32 @@ flowchart TD
     C2 -->|"mount /var/lib/postgresql/data"| V2
 ```
 
-Hai project dùng **cùng một tệp Compose**, cùng tên service `db`, cùng khóa `db_data` và thậm chí cùng image PostgreSQL. Nhưng theo quy tắc đặt tên mặc định, chúng nhận **hai named volume khác nhau** trên cùng Docker Engine.
+Both projects use the **same Compose file**, the same service name `db`, the same `db_data` key, and even the same PostgreSQL image. Yet under default naming rules, they receive **two separate named volumes** on the same Docker Engine.
 
-### Các khái niệm không được trộn lẫn
+### Concepts That Must Not Be Confused
 
-| Khái niệm | Ví dụ | Đóng vai trò gì? |
+| Concept | Example | Role |
 |---|---|---|
-| Compose project name | `catalog-dev` | Định danh một instance ứng dụng Compose trên một Engine. |
-| Volume key trong Compose | `db_data` | Tên logic dùng trong YAML để service tham chiếu. |
-| Tên volume vật lý | `catalog-dev_db_data` | Tên mà Docker Engine dùng để nhận diện named volume. |
-| Mount destination | `/var/lib/postgresql/data` | Đường dẫn **trong container** nơi filesystem của volume xuất hiện. |
-| Image | `postgres:17-alpine` | Khuôn mẫu tạo container, không phải nơi lưu dữ liệu database lâu dài. |
-| Docker context/Engine | `desktop-linux` hoặc một Engine staging | Xác định **bộ tài nguyên Docker nào** đang được thao tác. |
+| Compose project name | `catalog-dev` | Identifies one Compose application instance on an Engine. |
+| Volume key in Compose | `db_data` | Logical name used in YAML for services to reference. |
+| Physical volume name | `catalog-dev_db_data` | Name used by Docker Engine to identify the named volume. |
+| Mount destination | `/var/lib/postgresql/data` | Path **inside the container** where the volume's filesystem appears. |
+| Image | `postgres:17-alpine` | Blueprint for creating containers, not long-term database storage. |
+| Docker context/Engine | `desktop-linux` or a staging Engine | Determines **which set of Docker resources** is being operated on. |
 
-**Tên volume vật lý không phải đường dẫn filesystem trên host.** Docker volume driver quyết định cách lưu và gắn dữ liệu thực tế; Docker Desktop và remote Engine có thể lưu volume trong VM hoặc host khác. Để quản lý volume, ưu tiên Docker CLI thay vì tự sửa thư mục nội bộ `/var/lib/docker/volumes`.
+**A physical volume name is not a host filesystem path.** The Docker volume driver governs how actual data is stored and mounted; Docker Desktop and remote Engines may store volumes inside a VM or on another host. To manage volumes, prefer the Docker CLI rather than manually modifying `/var/lib/docker/volumes`.
 
-## 3. Project name được chọn như thế nào?
+## 3. How Is the Project Name Selected?
 
-Để biết volume mới sẽ mang tên gì, trước hết phải biết **project name hiệu lực**. Docker Compose thường chọn theo thứ tự ưu tiên từ cao xuống thấp:
+To know what a new volume will be named, you must first know the **effective project name**. Docker Compose generally resolves it in descending order of precedence:
 
-1. `docker compose -p NAME ...` hoặc `--project-name NAME`.
-2. Biến môi trường `COMPOSE_PROJECT_NAME`.
-3. Khóa `name:` ở cấp cao nhất của Compose model; khi ghép nhiều tệp `-f`, giá trị `name` cuối cùng có thể được sử dụng.
-4. Tên thư mục project chứa cấu hình Compose (hoặc thư mục tệp Compose đầu tiên khi có nhiều `-f`).
-5. Tên thư mục làm việc hiện tại trong trường hợp không chỉ định cấu hình bằng tệp.
+1. `docker compose -p NAME ...` or `--project-name NAME`.
+2. Environment variable `COMPOSE_PROJECT_NAME`.
+3. Top-level `name:` in the Compose model; when merging multiple `-f` files, the final `name` value may take effect.
+4. The project directory name containing the Compose config (or the directory of the first Compose file when multiple `-f` files are used).
+5. The current working directory name when no file-based config is specified.
 
-Ví dụ:
+Example:
 
 ```yaml
 name: inventory
@@ -101,39 +101,39 @@ volumes:
   results: {}
 ```
 
-| Lệnh/cách chạy | Project name hiệu lực | Tên volume mặc định |
+| Command/invocation | Effective project name | Default volume name |
 |---|---|---|
 | `docker compose up -d` | `inventory` | `inventory_results` |
 | `docker compose -p inventory-dev up -d` | `inventory-dev` | `inventory-dev_results` |
 | `COMPOSE_PROJECT_NAME=inventory-ci docker compose up -d` | `inventory-ci` | `inventory-ci_results` |
-| Bỏ root `name:` và các cơ chế ghi đè | Thường lấy tên thư mục project | `<project-directory>_results` |
+| Omit root `name:` and overrides | Usually the project directory name | `<project-directory>_results` |
 
-Dòng lệnh đặt biến môi trường ở đầu chỉ minh họa cú pháp **Bash**; PowerShell có cú pháp riêng. Dùng `-p` là cách rõ ràng nhất khi muốn chủ động chọn project cho một lần chạy cụ thể.
+The leading environment-variable syntax only illustrates **Bash**; PowerShell uses its own syntax. Passing `-p` is the clearest way to choose a project explicitly for a specific invocation.
 
-Khi chuyển thư mục repository hoặc đổi tên thư mục cha, project name **chỉ thay đổi vì thư mục** nếu bạn đang dựa vào quy tắc tên thư mục; nếu đã dùng `-p` hoặc root `name:` ổn định, đổi thư mục không nhất thiết đổi project.
+When moving a repository directory or renaming a parent folder, the project name **only changes due to the folder** if you rely on directory-based naming; if you already specify `-p` or a stable root `name:`, renaming the directory does not necessarily change the project.
 
-### Project name phải hợp lệ
+### Project Names Must Be Valid
 
-Theo quy tắc Docker Compose, project name chỉ gồm chữ thường `a-z`, chữ số `0-9`, `-`, `_`, và bắt đầu bằng chữ thường hoặc số. Chẳng hạn `billing_dev` và `billing-it` hợp lệ. Đừng đưa tên branch Git chứa `/`, ký tự hoa hay khoảng trắng thẳng vào `-p` mà không chuẩn hóa.
+Under Docker Compose rules, a project name may contain only lowercase letters `a-z`, digits `0-9`, `-`, and `_`, and must begin with a lowercase letter or digit. For instance, `billing_dev` and `billing-it` are valid. Never pass a Git branch name containing `/`, uppercase letters, or spaces directly into `-p` without sanitizing it.
 
-### Không chỉ volume đổi tên
+### More Than Just the Volume Changes Name
 
-Khi thay project name từ `catalog-dev` sang `catalog-it` trên **cùng Engine**, Compose thường tạo nhóm tài nguyên mới:
+When switching the project name from `catalog-dev` to `catalog-it` on the **same Engine**, Compose typically creates a new group of resources:
 
-| Tài nguyên | Project cũ | Project mới |
+| Resource | Old project | New project |
 |---|---|---|
-| Container service `db` | `catalog-dev-db-1` (tên V2 thường gặp) | `catalog-it-db-1` |
+| Service container `db` | `catalog-dev-db-1` (typical V2 name) | `catalog-it-db-1` |
 | Default network | `catalog-dev_default` | `catalog-it_default` |
 | Named volume `db_data` | `catalog-dev_db_data` | `catalog-it_db_data` |
-| Image `postgres:17-alpine` | Có thể dùng chung kho image của Engine | Có thể dùng chung image |
-| Bind mount `./data:/data` | Phụ thuộc đường dẫn nguồn trên host | **Không tự thêm prefix project** |
-| Host port `8080` | Thuộc không gian cổng host | Có thể **xung đột** khi hai project cùng publish |
+| Image `postgres:17-alpine` | May share the Engine's image cache | May share the image |
+| Bind mount `./data:/data` | Depends on host source path | **Does not auto-prepend project prefix** |
+| Host port `8080` | Belongs to host port namespace | Can **collide** if both projects publish it |
 
-Vì vậy, **project khác tên là ranh giới quản lý tài nguyên mặc định**, không phải ranh giới an ninh tuyệt đối. Các project có thể chia sẻ host port, host filesystem, image và tài nguyên dùng chung nếu được cấu hình theo cách đó.
+Thus, **distinct project names provide default resource-management boundaries**, not absolute isolation boundaries. Projects can still share host ports, host filesystems, images, and shared external resources if configured to do so.
 
-## 4. Cơ chế volume bền vững và vòng đời container
+## 4. Persistent Volume Mechanism and Container Lifecycle
 
-Named volume được Docker Engine quản lý ngoài writable layer của container. Khi một service mount:
+Named volumes are managed by Docker Engine outside a container's writable layer. When a service mounts:
 
 ```yaml
 services:
@@ -147,29 +147,29 @@ volumes:
   app_data: {}
 ```
 
-nội dung ghi vào `/data` được lưu trong **named volume**, không phải chỉ trong filesystem ghi tạm của container. Việc Compose tạo lại container của **cùng project** với cùng tham chiếu volume thường gắn lại chính volume ấy.
+contents written to `/data` are stored in the **named volume**, not merely in the container's temporary writable filesystem. Having Compose recreate containers in the **same project** with the same volume reference normally reattaches that exact volume.
 
-### So sánh ba loại mount
+### Comparing the Three Mount Types
 
-| Kiểu mount | Ví dụ trong service | Định danh/vòng đời | Có bị đổi theo project name? |
+| Mount type | Service example | Identity/lifecycle | Affected by project name changes? |
 |---|---|---|---|
-| **Named volume mặc định** | `app_data:/data` | Docker volume có tên do Compose đặt | **Có**, vì tên mặc định mang prefix project. |
-| **Bind mount** | `./host-data:/data` | Tham chiếu đường dẫn của host/Engine | **Không theo quy tắc prefix volume**; phụ thuộc đường dẫn nguồn. |
-| **Anonymous volume** | `/data` | Docker tạo volume không có tên logic ổn định trong Compose | Không thể dựa vào project prefix để tìm lại như named volume. |
+| **Default named volume** | `app_data:/data` | Docker volume named by Compose | **Yes**, because the default name carries the project prefix. |
+| **Bind mount** | `./host-data:/data` | Host/Engine path reference | **Not via volume prefix rules**; depends on source path. |
+| **Anonymous volume** | `/data` | Docker creates a volume with no stable logical name in Compose | Cannot rely on project prefix to rediscover it like a named volume. |
 
-Anonymous volume có thể vẫn tồn tại sau khi container bị xóa, nhưng vì không có tên ổn định trong mô hình, một lần `up` tiếp theo **không được bảo đảm tự gắn lại đúng anonymous volume cũ**. Với database hoặc dữ liệu cần giữ, nên sử dụng **named volume rõ ràng** hoặc chiến lược lưu trữ được quản trị phù hợp.
+An anonymous volume may still exist after its container is removed, but without a stable name in the model, a subsequent `up` **is not guaranteed to reattach that old anonymous volume**. For databases or data that must be kept, use an **explicit named volume** or an appropriately managed storage strategy.
 
-Bind mount cũng có thể bền vững, nhưng việc đổi đường dẫn thư mục dự án làm đường dẫn `./host-data` trỏ sang vị trí khác, từ đó khiến ứng dụng **trông như mất dữ liệu**. Đó là một nguyên nhân khác với đổi tên named volume theo project, cần chẩn đoán riêng.
+Bind mounts can also persist data, yet changing the working directory or project path can point `./host-data` to a different host location, making the app **look like it lost data**. That is a different cause from project-prefixed named volume renaming and must be diagnosed separately.
 
-## 5. Điều gì thật sự xảy ra khi đổi tên project?
+## 5. What Actually Happens When You Change the Project Name?
 
-Giả sử ban đầu dùng:
+Suppose you initially ran:
 
 ```bash
 docker compose -p shop-dev up -d
 ```
 
-với:
+with:
 
 ```yaml
 services:
@@ -182,35 +182,35 @@ volumes:
   db_data: {}
 ```
 
-Docker Compose thường tạo `shop-dev_db_data`. Sau khi database đã có dữ liệu, bạn chạy:
+Docker Compose typically creates `shop-dev_db_data`. After the database has data, you run:
 
 ```bash
 docker compose -p shop-test up -d
 ```
 
-trên **cùng Docker Engine**, từ **cùng tệp Compose**.
+on the **same Docker Engine**, from the **same Compose file**.
 
-Compose coi `shop-test` là **một project khác** và tìm volume `shop-test_db_data`. Nếu volume đó chưa tồn tại, Engine tạo volume mới. PostgreSQL gắn volume mới có thể khởi tạo data directory mới; ứng dụng vì vậy thấy database trống, dù `shop-dev_db_data` vẫn còn.
+Compose treats `shop-test` as **a separate project** and looks for `shop-test_db_data`. If that volume does not exist, the Engine creates a new volume. PostgreSQL mounts the empty volume and initializes a fresh data directory; the application therefore sees an empty database, even though `shop-dev_db_data` still exists.
 
-### Những điều không tự xảy ra
+### What Does Not Happen Automatically
 
-- Compose **không tự đổi tên** `shop-dev_db_data` thành `shop-test_db_data`.
-- Compose **không tự copy** dữ liệu từ volume cũ sang volume mới.
-- Compose **không tự xóa** volume cũ chỉ vì bạn gọi `up` với tên project mới.
-- Chạy `docker compose -p shop-test down` không đồng nghĩa dọn tất cả tài nguyên từng tạo từ file Compose này dưới project `shop-dev`.
-- Việc cùng dùng image PostgreSQL **không** làm hai volume có chung dữ liệu.
+- Compose **does not rename** `shop-dev_db_data` to `shop-test_db_data`.
+- Compose **does not copy** data from the old volume to the new volume.
+- Compose **does not delete** the old volume just because you ran `up` with a new project name.
+- Running `docker compose -p shop-test down` does not clean up resources previously created from this Compose file under `shop-dev`.
+- Using the same PostgreSQL image **does not** cause the two volumes to share data.
 
-### Đừng nhầm “database rỗng” với “dữ liệu đã bị xóa”
+### Do Not Confuse an "Empty Database" with "Deleted Data"
 
-Khi một service mới được khởi tạo, một số image như PostgreSQL có thể chạy initialization trên data directory **chưa có database**. Log có thể xuất hiện thông báo khởi tạo mới; đó là dấu hiệu image đang nhìn vào volume mới/sạch, **chưa chứng minh** dữ liệu cũ đã mất.
+When a new service initializes, images like PostgreSQL may run initialization on a data directory that **has no database yet**. Logs may show fresh initialization messages; that indicates the image is looking at a new/clean volume, **not proof** that old data was deleted.
 
-Trước khi thử “khôi phục” bằng cách chạy lệnh hủy volume, hãy kiểm tra tên volume cũ và mới, Docker context, mount thực tế và trạng thái backup.
+Before attempting to "fix" it with volume-destroying commands, inspect old and new volume names, Docker context, actual mounts, and backup status.
 
-## 6. Xác minh volume thuộc project nào
+## 6. Verifying Which Project Owns a Volume
 
-### 6.1. Liệt kê theo tên và nhãn
+### 6.1. Listing by Name and Labels
 
-Một số lệnh an toàn, chỉ đọc:
+Several safe, read-only commands:
 
 ```bash
 docker context show
@@ -220,51 +220,51 @@ docker volume ls --filter label=com.docker.compose.project=shop-dev
 docker volume ls --filter label=com.docker.compose.project=shop-test
 ```
 
-Docker Compose gắn các nhãn quản lý với nhiều volume do nó tạo, ví dụ:
+Docker Compose attaches management labels to many volumes it creates, for example:
 
-- `com.docker.compose.project=shop-dev`: project đã tạo/quản lý volume.
-- `com.docker.compose.volume=db_data`: khóa logic của volume trong Compose.
+- `com.docker.compose.project=shop-dev`: the project that created/manages the volume.
+- `com.docker.compose.volume=db_data`: the logical volume key in Compose.
 
-Có thể xem metadata của volume:
+You can inspect volume metadata:
 
 ```bash
 docker volume inspect shop-dev_db_data
 ```
 
-Lệnh `inspect` cho biết các trường như `Name`, `Driver`, `Mountpoint`, `Labels`, `Scope`. Không nên suy ra “volume không tồn tại” chỉ vì bộ lọc nhãn không thấy kết quả: volume external, volume được tạo bằng Docker CLI hoặc volume cũ có thể không mang các nhãn Compose như mong đợi.
+`inspect` reveals fields like `Name`, `Driver`, `Mountpoint`, `Labels`, and `Scope`. Do not conclude "the volume does not exist" just because a label filter returns nothing: external volumes, volumes created via Docker CLI, or older volumes may lack expected Compose labels.
 
-### 6.2. Xem container đang mount đúng volume nào
+### 6.2. Inspecting Which Volume a Container Currently Mounts
 
-Nếu service `db` đang chạy, trước tiên lấy container ID:
+If service `db` is running, first obtain its container ID:
 
 ```bash
 docker compose -p shop-dev ps -q db
 ```
 
-Trên Bash, có thể dùng:
+On Bash, you can run:
 
 ```bash
 docker inspect "$(docker compose -p shop-dev ps -q db)" \
   --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}'
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 volume shop-dev_db_data /var/lib/postgresql/data
 ```
 
-Nếu service chưa tạo container, `ps -q` có thể trả rỗng. Khi đó dùng `docker volume ls` và `docker volume inspect` để tìm volume hiện có, hoặc kiểm tra lại model cấu hình.
+If the service has no container created yet, `ps -q` may return empty. In that case, use `docker volume ls` and `docker volume inspect` to locate existing volumes, or review the configuration model.
 
-**Không chỉ dựa vào tên container**: người dùng có thể đặt `container_name` cố định. Metadata mount và labels giúp xác minh tài nguyên đáng tin cậy hơn so với đoán tên.
+**Do not rely solely on container names:** users can set a fixed `container_name`. Mount metadata and labels verify resources much more reliably than guessing names.
 
-## 7. Lab tự chứa: hai project, hai volume, hai bộ dữ liệu
+## 7. Self-Contained Lab: Two Projects, Two Volumes, Two Datasets
 
-Lab này cố tình **không dùng database** để bạn kiểm chứng chính xác cơ chế đặt tên volume mà không có rủi ro khởi tạo hoặc làm hỏng dữ liệu DB. Chỉ cần Docker Engine và Compose V2 hoạt động.
+This lab intentionally **avoids databases** so you can verify exact volume-naming behavior without database initialization quirks or corruption risks. It only requires a working Docker Engine and Compose V2.
 
-### 7.1. Tạo compose.yaml
+### 7.1. Create `compose.yaml`
 
-Trong thư mục thực hành `volume-project-lab`, tạo một tệp:
+In practice directory `volume-project-lab`, create one file:
 
 ```yaml
 name: volume-demo
@@ -280,11 +280,11 @@ volumes:
   data: {}
 ```
 
-Bản thân `name: volume-demo` là giá trị mặc định của project. Trong lab, mọi lệnh chủ động dùng `-p` nên **ghi đè root `name`**. Service `writer` tồn tại để chúng ta chạy `exec` ghi và đọc một file trong volume; nó không publish cổng host nên hai project có thể chạy song song mà không tranh cổng.
+`name: volume-demo` itself is the default project value. In this lab, every command explicitly passes `-p`, thereby **overriding the root `name`**. Service `writer` exists so we can run `exec` to write and read a file in the volume; it publishes no host ports, allowing two projects to run side by side without port conflicts.
 
-### 7.2. Chạy project thứ nhất và ghi dữ liệu
+### 7.2. Run the First Project and Write Data
 
-Từ thư mục `volume-project-lab`:
+From `volume-project-lab`:
 
 ```bash
 docker compose version
@@ -297,32 +297,32 @@ docker compose -p catalog-dev exec writer sh -c 'printf "%s\n" "created-by-catal
 docker compose -p catalog-dev exec writer cat /data/marker.txt
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 created-by-catalog-dev
 ```
 
-Tệp được ghi vào mount `/data`, nên nằm trong named volume `catalog-dev_data`.
+The file is written to the `/data` mount, so it resides in named volume `catalog-dev_data`.
 
-### 7.3. Chạy một project khác từ cùng file
+### 7.3. Run Another Project from the Same File
 
-Không sửa YAML, chạy:
+Without editing the YAML, run:
 
 ```bash
 docker compose -p catalog-it up -d
 docker compose -p catalog-it exec writer sh -c 'if test -f /data/marker.txt; then cat /data/marker.txt; else echo "marker not found in catalog-it"; fi'
 ```
 
-Nếu `catalog-it` chưa được sử dụng trước đó, kết quả dự kiến là:
+If `catalog-it` has not been used before, expected output is:
 
 ```text
 marker not found in catalog-it
 ```
 
-Đó là hành vi đúng: `catalog-it_data` là volume mới, **khác** `catalog-dev_data`. Nếu thấy marker cũ, cần điều tra xem bạn đã dùng đúng project/Engine hay chưa và `catalog-it_data` có tồn tại từ một lượt thực hành trước hay không.
+This is the correct behavior: `catalog-it_data` is a new volume, **distinct** from `catalog-dev_data`. If you see the old marker, verify whether you used the right project/Engine and whether `catalog-it_data` already existed from a prior practice run.
 
-### 7.4. Xem hai volume riêng biệt
+### 7.4. Inspect the Two Separate Volumes
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=catalog-dev
@@ -332,70 +332,70 @@ docker volume inspect catalog-dev_data
 docker volume inspect catalog-it_data
 ```
 
-Bạn sẽ thường thấy hai tên vật lý:
+You will typically see two physical names:
 
 ```text
 catalog-dev_data
 catalog-it_data
 ```
 
-Cả hai có khóa logic `data` trong Compose nhưng thuộc hai project riêng. Mỗi volume giữ dữ liệu độc lập theo mặc định.
+Both share the logical key `data` in Compose, yet belong to two distinct projects. Each volume holds independent data by default.
 
-### 7.5. Down không làm mất named volume
+### 7.5. `down` Does Not Lose Named Volumes
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p catalog-dev down
 docker compose -p catalog-it down
 ```
 
-Dừng/xóa container và network **không tự xóa named volume** với `down` thông thường. Kiểm tra:
+Stopping and removing containers and networks **does not delete named volumes** with regular `down`. Verify:
 
 ```bash
 docker volume ls
 docker volume inspect catalog-dev_data
 ```
 
-Sau đó khởi động lại `catalog-dev`:
+Then start `catalog-dev` again:
 
 ```bash
 docker compose -p catalog-dev up -d
 docker compose -p catalog-dev exec writer cat /data/marker.txt
 ```
 
-Dự kiến vẫn in:
+Expected to still print:
 
 ```text
 created-by-catalog-dev
 ```
 
-Đây là bằng chứng rằng tên **project + volume key** ổn định cho phép Compose gắn lại named volume và giữ dữ liệu qua vòng đời container.
+This proves that a stable **project + volume key** lets Compose reattach the named volume and retain data across container lifecycles.
 
-Để kết thúc phần này mà vẫn giữ dữ liệu lab:
+To finish this part while keeping the lab data:
 
 ```bash
 docker compose -p catalog-dev down
 ```
 
-### 7.6. Đối chiếu thao tác nguy hiểm: down -v
+### 7.6. Contrast with the Dangerous Operation: `down -v`
 
-**Không cần chạy lệnh sau trong lab** nếu mục tiêu là giữ dữ liệu:
+**Do not run the following command in the lab** if your goal is to keep the data:
 
 ```bash
-# CHỈ MINH HỌA: xóa volume của project có thể làm mất dữ liệu
+# ILLUSTRATION ONLY: removing project volumes can cause data loss
 docker compose -p catalog-dev down -v
 ```
 
-`down -v` yêu cầu xóa những named volumes khai báo trong phần `volumes` của model cùng anonymous volumes gắn với container, trong phạm vi quản lý của Compose; **khác** với `down` thông thường. Tài nguyên `external: true` không được Compose xóa theo cách này.
+`down -v` requests deleting named volumes declared in the model's `volumes` section along with anonymous volumes attached to containers within Compose's management scope—**unlike** regular `down`. `external: true` resources are not deleted by Compose this way.
 
-Trước mọi cleanup có `-v`, cần chắc chắn project name, Engine, volume vật lý và khả năng khôi phục dữ liệu. Đừng dùng `down -v` chỉ vì lỗi kết nối DB hoặc thấy database rỗng sau khi đổi project.
+Before any cleanup using `-v`, confirm the project name, Engine, physical volumes, and data recovery options. Never run `down -v` merely due to a DB connection error or seeing an empty database after changing projects.
 
-## 8. Khi nào tên volume không được thêm prefix project?
+## 8. When Is a Volume Name Not Prefixed with the Project Name?
 
-Có hai trường hợp quan trọng: **tên vật lý được chỉ định tường minh** và **volume external**.
+There are two important cases: **explicitly specified physical names** and **external volumes**.
 
-### 8.1. volumes.<key>.name — tên vật lý tường minh
+### 8.1. `volumes.<key>.name` — Explicit Physical Name
 
 ```yaml
 services:
@@ -410,18 +410,18 @@ volumes:
     name: shared-data
 ```
 
-Trong mọi project dùng cấu hình này trên cùng Engine, khóa logic vẫn là `data` nhưng tên vật lý là **`shared-data`**, không tự thành `catalog-dev_shared-data` hay `catalog-it_shared-data`.
+Across every project using this configuration on the same Engine, the logical key remains `data` while the physical name is **`shared-data`**—not `catalog-dev_shared-data` or `catalog-it_shared-data`.
 
-Tuy nhiên, nếu hai project cùng mount `shared-data`:
+However, if two projects both mount `shared-data`:
 
-- Dữ liệu được chia sẻ ở mức Docker volume.
-- Hai ứng dụng có thể ghi đè hoặc gây lỗi nếu thao tác lên cùng file.
-- Compose có thể coi volume không-external là tài nguyên thuộc mô hình; các thao tác cleanup, đặc biệt `down -v`, trở nên rủi ro và có thể gặp vấn đề ownership/labels.
-- Tên tường minh **không tự cấp chính sách sao lưu, phân quyền hoặc khóa ghi**.
+- Data is shared at the Docker volume level.
+- Two applications can overwrite or corrupt files if operating on the same files.
+- Compose may still treat a non-external volume as a model-managed resource; cleanup commands, especially `down -v`, become risky and can face ownership/label issues.
+- An explicit name **does not automatically provide backup policies, access control, or write locking**.
 
-Vì vậy, **đừng dùng `name: shared-data` chỉ để “chữa” cảm giác mất dữ liệu** mà chưa thiết kế rõ vòng đời và trách nhiệm sở hữu.
+Therefore, **do not use `name: shared-data` just to "fix" perceived missing data** without clearly designing lifecycle and ownership.
 
-### 8.2. external: true — dùng volume đã tồn tại
+### 8.2. `external: true` — Using an Already-Existing Volume
 
 ```yaml
 services:
@@ -437,34 +437,34 @@ volumes:
     name: catalog-dev_data
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Khóa logic `data` trong project mới trỏ đến volume vật lý đã tồn tại `catalog-dev_data`.
-- Compose **không tạo volume này** nếu nó chưa tồn tại; thay vào đó có lỗi yêu cầu chuẩn bị volume external.
-- Compose **không sở hữu vòng đời xóa** của external volume; `docker compose down -v` không xóa volume được khai báo external qua mô hình này.
-- Việc volume đang có nhãn `com.docker.compose.project=catalog-dev` không có nghĩa chỉ project cũ mới có thể mount. Nhãn chủ yếu phản ánh **nguồn quản lý ban đầu**, không phải cơ chế ACL.
+- Logical key `data` in the new project points to the pre-existing physical volume `catalog-dev_data`.
+- Compose **will not create this volume** if it does not exist; instead, an error prompts you to provision the external volume.
+- Compose **does not own deletion lifecycle** for external volumes; `docker compose down -v` will not delete a volume declared external in this model.
+- The fact that the volume carries label `com.docker.compose.project=catalog-dev` does not mean only the old project can mount it. Labels mainly reflect **original management origin**, not an ACL mechanism.
 
-Khi khai báo volume external, không trộn các thuộc tính tạo volume như `driver`, `driver_opts` vào cùng phần cấu hình; Compose Specification giới hạn các thuộc tính hợp lệ trong trường hợp `external: true`, với `name` là tùy chọn để chỉ tên vật lý.
+When declaring an external volume, do not mix volume-creation properties such as `driver` or `driver_opts` into the same block; the Compose Specification restricts valid properties under `external: true`, with `name` optional to identify the physical name.
 
-### So sánh ba cách đặt tên
+### Comparing Three Naming Approaches
 
-| Cách khai báo root `volumes` | Tên vật lý khi project là `catalog-it` | Hành vi vòng đời |
+| Root `volumes` declaration | Physical name when project is `catalog-it` | Lifecycle behavior |
 |---|---|---|
-| `data: {}` | `catalog-it_data` | Compose có thể tạo và quản lý volume theo project. |
-| `data: {name: shared-data}` | `shared-data` | Tên không được thêm prefix; cần đặc biệt cẩn trọng với chia sẻ và cleanup. |
-| `data: {external: true, name: catalog-dev_data}` | `catalog-dev_data` | Volume phải có sẵn và được quản lý vòng đời bên ngoài project đang dùng. |
+| `data: {}` | `catalog-it_data` | Compose can create and manage the volume scoped to the project. |
+| `data: {name: shared-data}` | `shared-data` | Name is unprefixed; exercise extreme caution with sharing and cleanup. |
+| `data: {external: true, name: catalog-dev_data}` | `catalog-dev_data` | Volume must already exist and have its lifecycle managed outside the active project. |
 
-**Không có cơ chế “tự di chuyển dữ liệu” nào ở cả ba cách.** Chúng chỉ xác định volume nào được tìm hoặc tạo và gắn vào container.
+**None of these three approaches "auto-migrate data".** They solely determine which volume is looked up or created and attached to the container.
 
-## 9. Thực hành nâng cao: đổi project nhưng cố ý dùng lại volume cũ
+## 9. Advanced Lab: Changing Project Name While Intentionally Reusing the Old Volume
 
-Đây là bài thực hành **chỉ dành cho file marker của lab**, không thực hiện trực tiếp trên PostgreSQL có dữ liệu thật.
+This exercise is **strictly for the lab marker file**; never perform it directly on PostgreSQL holding real data.
 
-Giả sử bạn đã chạy phần 7, đang có volume `catalog-dev_data` và đã dừng container của project `catalog-dev` bằng `down` **không có `-v`**.
+Suppose you completed Section 7, still have volume `catalog-dev_data`, and stopped `catalog-dev`'s containers using `down` **without `-v`**.
 
-### 9.1. Tạo tệp override cho project mới
+### 9.1. Create an Override File for the New Project
 
-Tạo thêm `compose.reuse.yaml` trong thư mục lab:
+Add `compose.reuse.yaml` in the lab directory:
 
 ```yaml
 volumes:
@@ -473,63 +473,63 @@ volumes:
     name: catalog-dev_data
 ```
 
-Giữ `compose.yaml` ban đầu. Khi dùng hai tệp `-f`, Compose ghép mô hình rồi dùng phần volume external trong override.
+Keep the original `compose.yaml`. When passing both `-f` files, Compose merges the model and applies the external volume definition from the override.
 
-Trước khi chạy, xác minh source volume thật sự tồn tại:
+Before running, verify the source volume actually exists:
 
 ```bash
 docker volume inspect catalog-dev_data
 docker compose -f compose.yaml -f compose.reuse.yaml -p catalog-next config --quiet
 ```
 
-Nếu `docker volume inspect` báo không tìm thấy, **không khởi động** để rồi thử sai lung tung. Bạn cần xác minh lại Engine, project name gốc và tình trạng dữ liệu trước khi tiếp tục.
+If `docker volume inspect` reports not found, **do not start the stack** and experiment blindly. Verify the Engine, original project name, and data state before proceeding.
 
-### 9.2. Chạy project mới với volume cũ
+### 9.2. Run the New Project with the Old Volume
 
-Chỉ sau khi chắc chắn **project cũ đã ngừng ghi dữ liệu**, chạy:
+Only after confirming the **old project has stopped writing data**, run:
 
 ```bash
 docker compose -f compose.yaml -f compose.reuse.yaml -p catalog-next up -d
 docker compose -f compose.yaml -f compose.reuse.yaml -p catalog-next exec writer cat /data/marker.txt
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 created-by-catalog-dev
 ```
 
-Đây là lần chạy project **catalog-next** nhưng nó **cố ý mount volume vật lý của catalog-dev**. Điều này chứng minh ranh giới đặt tên mặc định là một quy ước, không phải khóa bảo vệ volume khỏi project khác.
+This runs project **catalog-next** while **intentionally mounting `catalog-dev`'s physical volume**. It demonstrates that default naming boundaries are a convention, not a lock preventing another project from accessing a volume.
 
-Dừng project mới bằng đúng bộ tệp cấu hình:
+Stop the new project using the same configuration files:
 
 ```bash
 docker compose -f compose.yaml -f compose.reuse.yaml -p catalog-next down
 ```
 
-Volume `catalog-dev_data` vẫn còn vì thuộc cấu hình external của project mới.
+Volume `catalog-dev_data` remains because it is configured as external in the new project.
 
-### 9.3. Cảnh báo cực kỳ quan trọng cho database
+### 9.3. Critical Warning for Databases
 
-**Không chạy hai instance PostgreSQL độc lập cùng ghi vào một thư mục PGDATA**, kể cả khi một instance thuộc project cũ và một instance thuộc project mới. Dùng chung named volume không tạo ra cơ chế cluster, leader election, locking hay phân tán dữ liệu an toàn. PostgreSQL có thể từ chối khởi động hoặc dữ liệu bị hỏng nếu cấu hình sai.
+**Never run two independent PostgreSQL instances writing concurrently to the same PGDATA directory**, even if one belongs to the old project and one to the new project. Sharing a named volume does not provide clustering, leader election, locking, or safe distributed storage. PostgreSQL may refuse to start or suffer data corruption if misconfigured.
 
-Nếu cần đổi project cho database thật, hãy:
+To switch projects for a real database:
 
-1. Xác định ai đang sở hữu dữ liệu và phiên bản PostgreSQL/runtime.
-2. Sao lưu và **kiểm tra khả năng khôi phục**.
-3. Dừng ghi và dừng database cũ một cách sạch sẽ trước khi project mới mount volume cũ.
-4. Bảo đảm image và cấu hình mới tương thích với data directory hiện có.
-5. Chỉ cho phép **một** instance sử dụng volume ghi dữ liệu tại một thời điểm, trừ khi hệ thống lưu trữ/DB được thiết kế đặc biệt cho phương án khác.
+1. Identify who owns the data and the PostgreSQL/runtime version.
+2. Back up and **verify restore capability**.
+3. Stop writes and shut down the old database cleanly before the new project mounts the old volume.
+4. Ensure the new image and configuration are compatible with the existing data directory.
+5. Allow only **one** instance to use the writable data volume at a time, unless the storage/DB system is explicitly architected otherwise.
 
-Việc giữ nguyên volume không giải quyết mọi vấn đề khác khi đổi project: hostname trong network, port host, biến môi trường, secrets, UID/GID của tiến trình và đường dẫn mount vẫn có thể thay đổi.
+Keeping the volume unchanged does not solve everything else when switching projects: network hostnames, host ports, environment variables, secrets, process UID/GID, and mount paths can still change.
 
-## 10. Ba chiến lược khi đổi tên project ở môi trường thật
+## 10. Three Strategies When Renaming a Project in Real Environments
 
-### Chiến lược A — Giữ project name ổn định
+### Strategy A — Keep the Project Name Stable
 
-Đây thường là cách **đơn giản nhất** nếu chỉ đổi tên thư mục repository hoặc refactor cách triển khai.
+This is usually the **simplest** option if you only rename the repository directory or refactor deployment layout.
 
-Ví dụ bạn muốn project luôn là `billing-dev`, dù thư mục đổi tên:
+For instance, if you always want the project to be `billing-dev` regardless of directory name:
 
 ```yaml
 name: billing-dev
@@ -545,29 +545,29 @@ volumes:
   data: {}
 ```
 
-Hoặc chủ động chạy:
+Or run explicitly:
 
 ```bash
 docker compose -p billing-dev up -d
 ```
 
-Ưu điểm: Compose tiếp tục tìm `billing-dev_data` và những tài nguyên theo project cũ. Nhược điểm: phải bảo đảm không có **hai hệ thống độc lập** trên cùng Engine vô tình dùng chung tên project `billing-dev`.
+Pros: Compose continues finding `billing-dev_data` and existing project resources. Cons: you must ensure no **two independent systems** on the same Engine accidentally share the project name `billing-dev`.
 
-Cẩn thận khi chạy tệp Compose **khác nhau nhưng cùng tên project**: một số container có thể bị xem là orphan, và các thao tác `--remove-orphans` hoặc `down` có thể ảnh hưởng tới tài nguyên của luồng khác. **Project name không phải tên tùy ý không có hậu quả vận hành.**
+Be careful when running **different Compose files with the same project name**: some containers may be flagged as orphans, and `--remove-orphans` or `down` can affect resources from the other workflow. **A project name is not an arbitrary label free of operational consequences.**
 
-### Chiến lược B — Project mới, tiếp tục dùng volume cũ có chủ đích
+### Strategy B — New Project, Intentionally Reusing the Old Volume
 
-Khi yêu cầu là **đổi định danh stack nhưng giữ nguyên data directory**, có thể khai báo `external: true` và trỏ về tên volume cũ sau khi đã dừng app/DB cũ.
+When the requirement is to **change stack identity while keeping the same data directory**, you can declare `external: true` pointing to the old volume name after stopping the old app/DB.
 
-Ưu điểm: tránh copy toàn bộ dữ liệu khi tương thích về định dạng và quyền. Nhược điểm: project mới vẫn phụ thuộc volume có tên/nhãn lịch sử; cần tài liệu ownership và quy trình cleanup rõ ràng.
+Pros: avoids copying large amounts of data when format and permissions remain compatible. Cons: the new project still depends on a volume with legacy name/labels; clear ownership documentation and cleanup procedures are needed.
 
-Không dùng `down -v` trên project **cũ** khi nó vẫn coi volume là tài nguyên được quản lý, nhất là khi project mới đang dùng volume đó. Hãy để một quy trình bảo trì dữ liệu riêng quyết định lúc nào volume được xóa.
+Never run `down -v` on the **old** project while it still treats the volume as managed, especially if the new project is now using that volume. Let a dedicated data-maintenance workflow decide when the volume is retired.
 
-### Chiến lược C — Project mới, volume mới, di chuyển dữ liệu có kiểm soát
+### Strategy C — New Project, New Volume, Controlled Data Migration
 
-Khi cần tách hoàn toàn môi trường hoặc muốn volume mới thuộc project mới, hãy tạo volume mới và thực hiện **di chuyển dữ liệu** thay vì chỉ đổi tên project.
+When full environment isolation is needed or the new project should own a fresh volume, create a new volume and perform a **controlled data migration** rather than merely renaming the project.
 
-Ví dụ với dữ liệu tệp thông thường trong volume, sau khi dừng mọi tiến trình đang ghi và xác minh backup:
+For plain file data inside a volume, after stopping all writers and verifying backups:
 
 ```bash
 docker volume inspect billing-old_data
@@ -578,145 +578,145 @@ docker run --rm \
   alpine:3.21 sh -c 'cp -a /source/. /target/'
 ```
 
-**Đây là ví dụ minh họa theo cú pháp Bash và chỉ dành cho tệp thông thường.** Cần xác minh đúng tên volume thực tế, Engine, owner/mode và quyền ghi trước khi chạy. `docker volume create billing-new_data` tạo volume bằng Docker CLI, không tự gắn các nhãn Compose của project `billing-new`. Nếu Compose sau đó quản lý volume này, hãy thiết kế rõ cách khai báo `external: true` hoặc quy trình ownership thay vì mặc định nó được Compose tạo.
+**This is a Bash-syntax illustration strictly for plain files.** Verify exact physical volume names, Engine, owner/mode, and write permissions before running. `docker volume create billing-new_data` creates the volume via Docker CLI and does not attach Compose project labels for `billing-new`. If Compose will manage this volume afterward, plan clearly whether to declare `external: true` or handle ownership rather than assuming Compose created it.
 
-Đối với **PostgreSQL/MySQL**, **không coi `cp -a` trên database đang chạy là backup hợp lệ**. Hãy dùng phương án backup/restore hoặc replication/migration được chính database hỗ trợ, bảo đảm snapshot nhất quán và kiểm chứng tính toàn vẹn. Ví dụ PostgreSQL có thể dùng `pg_dump`/`pg_restore` phù hợp, nhưng kế hoạch khôi phục còn cần roles, extensions, schema, phiên bản và thời gian dừng ghi.
+For **PostgreSQL/MySQL**, **do not treat `cp -a` on a running database as a valid backup**. Use a database-supported backup/restore or replication/migration method ensuring a consistent snapshot and integrity verification. For example, PostgreSQL can use `pg_dump`/`pg_restore`, while restore planning must also cover roles, extensions, schemas, versions, and write downtime.
 
-### Bảng chọn chiến lược
+### Strategy Selection Table
 
-| Mục tiêu | Cách tiếp cận phù hợp | Rủi ro cần quản lý |
+| Goal | Suitable approach | Risks to manage |
 |---|---|---|
-| Đổi tên thư mục dự án nhưng giữ stack như cũ | Giữ `-p` hoặc root `name:` ổn định | Trùng tên project với ứng dụng khác trên Engine. |
-| Đổi tên project và giữ volume vật lý cũ | Dừng workload cũ; project mới dùng `external: true`, `name: <old-volume>` | Ownership, cleanup, không được ghi đồng thời với DB cũ. |
-| Tạo môi trường dev và test độc lập | Hai project name khác nhau, để Compose tự đặt tên volume | Cổng host, bind mount hoặc tài nguyên external có thể vẫn xung đột. |
-| Chuyển DB sang project mới nhưng có dữ liệu độc lập | Backup/restore sang volume mới được kiểm soát | Tính nhất quán, compatibility, rollback, quyền và dung lượng. |
-| Chia sẻ dữ liệu read-only giữa các service | Có thể dùng volume external với mount `:ro` khi phù hợp | Không tự bảo đảm ACL, cách dữ liệu được tạo/cập nhật và bảo mật. |
+| Rename project folder while keeping stack intact | Keep `-p` or root `name:` stable | Project name collision with another app on the Engine. |
+| Rename project and keep old physical volume | Stop old workload; new project uses `external: true`, `name: <old-volume>` | Ownership, cleanup, avoiding concurrent DB writes with old stack. |
+| Create isolated dev and test environments | Two different project names, let Compose name volumes | Host ports, bind mounts, or external resources may still collide. |
+| Move DB to a new project with independent data | Backup/restore into a new controlled volume | Consistency, compatibility, rollback, permissions, and disk space. |
+| Share read-only data across services | Can use an external volume with `:ro` mount where appropriate | Does not automatically enforce ACLs, update coordination, or security. |
 
-## 11. Những yếu tố khác có thể khiến data “không còn”
+## 11. Other Factors That Can Make Data Look "Gone"
 
-Không phải mọi trường hợp dữ liệu trống đều do đổi project.
+Not every empty-data incident comes from changing the project name.
 
-### 11.1. Đổi khóa volume trong Compose
+### 11.1. Changing the Volume Key in Compose
 
-Giả sử cùng project `billing-dev`, bạn đổi:
+Suppose within the same `billing-dev` project you change:
 
 ```yaml
 volumes:
   db_data: {}
 ```
 
-thành:
+to:
 
 ```yaml
 volumes:
   postgres_data: {}
 ```
 
-đồng thời đổi mount của service từ `db_data:/var/lib/postgresql/data` sang `postgres_data:/var/lib/postgresql/data`. Compose sẽ tìm **`billing-dev_postgres_data`** thay vì **`billing-dev_db_data`**. Đây là thay đổi tên **khóa logic**, có tác động tương tự đổi project prefix.
+and update the service mount from `db_data:/var/lib/postgresql/data` to `postgres_data:/var/lib/postgresql/data`. Compose will look for **`billing-dev_postgres_data`** instead of **`billing-dev_db_data`**. Changing the **logical key** has the same effect as changing the project prefix.
 
-### 11.2. Đổi vị trí mount trong container
+### 11.2. Changing the Mount Location Inside the Container
 
 ```yaml
 volumes:
   - db_data:/different/location
 ```
 
-Nếu ứng dụng PostgreSQL vẫn đọc `/var/lib/postgresql/data`, nó **không thấy dữ liệu đã mount ở vị trí khác**, dù volume cũ còn nguyên. Cần kiểm tra đường dẫn dữ liệu thực mà image sử dụng, không chỉ tên volume.
+If PostgreSQL still reads `/var/lib/postgresql/data`, it **will not see data mounted elsewhere**, even though the old volume is intact. Always check the actual data path used by the image, not just the volume name.
 
-### 11.3. Đổi Engine hoặc Docker context
+### 11.3. Changing Engine or Docker Context
 
-Cùng một lệnh:
+Running the exact same command:
 
 ```bash
 docker compose -p billing-dev up -d
 ```
 
-nhưng chạy trên Engine laptop và Engine staging tạo **hai nhóm tài nguyên vật lý độc lập**. Cùng tên `billing-dev_db_data` trên hai Engine **không có nghĩa chúng chứa cùng dữ liệu**.
+on a laptop Engine versus a staging Engine creates **two independent sets of physical resources**. Having the same name `billing-dev_db_data` on two Engines **does not mean they hold the same data**.
 
-Hãy xem `docker context show`, `docker info` và `docker volume ls` trên **đúng endpoint**. Nếu `DOCKER_HOST` hoặc `DOCKER_CONTEXT` được cấu hình, cần kiểm tra endpoint hiệu lực, không chỉ nhìn tên context mặc định.
+Check `docker context show`, `docker info`, and `docker volume ls` on the **right endpoint**. If `DOCKER_HOST` or `DOCKER_CONTEXT` is set, inspect the effective endpoint rather than assuming the default context.
 
-### 11.4. Đổi bind mount path
+### 11.4. Changing a Bind Mount Path
 
-Với `./data:/data`, đổi thư mục làm việc/đường dẫn project có thể trỏ `./data` sang thư mục host khác. Việc này không liên quan quy tắc project prefix dành cho named volume. Kiểm tra đường dẫn được Compose resolve và volume mounts thực tế.
+With `./data:/data`, changing the working directory or project location can point `./data` to a different host directory. This is unrelated to project-prefix rules for named volumes. Inspect how Compose resolves the path and what the actual mounts are.
 
-### 11.5. Sai quyền hoặc ownership
+### 11.5. Wrong Permissions or Ownership
 
-Named volume có dữ liệu nhưng service chạy với UID/GID khác có thể không đọc/ghi được. Đổi `user:`, đổi image hoặc chạy trên nền tảng khác có thể phát sinh `Permission denied`. Đừng xử lý bằng cách xóa volume hoặc `chmod -R 777`; hãy kiểm tra quyền, owner, mount mode và yêu cầu ứng dụng.
+A named volume may contain data that a service running under a different UID/GID cannot read or write. Changing `user:`, switching images, or changing platforms can trigger `Permission denied`. Never "fix" this by deleting the volume or running `chmod -R 777`; inspect permissions, owner, mount mode, and application requirements.
 
-### 11.6. Thay mật khẩu khởi tạo database
+### 11.6. Changing Database Init Passwords
 
-Với nhiều image database, biến mật khẩu khởi tạo và các script init chỉ có tác dụng khi **data directory chưa có database**. Đổi `POSTGRES_PASSWORD_FILE` hoặc biến môi trường sau khi volume đã được khởi tạo **không tự thay mật khẩu database**. Cần dùng quy trình thay đổi credential của DB và giữ secrets đồng bộ.
+In many database images, initialization password variables and init scripts only take effect when **the data directory has no database yet**. Changing `POSTGRES_PASSWORD_FILE` or environment variables after the volume has been initialized **does not update the existing database password**. Use the database's credential-change procedure and keep secrets synchronized.
 
-## 12. Cẩn trọng khi xóa và dọn tài nguyên
+## 12. Caution When Deleting and Cleaning Up Resources
 
-| Thao tác | Tác động thường gặp đối với named volume |
+| Action | Typical impact on named volumes |
 |---|---|
-| `docker compose stop` | Dừng container, không xóa named volume. |
-| `docker compose up -d` cùng project/model | Dùng hoặc gắn lại volume theo tên; có thể recreate container khi cần. |
-| `docker compose down` | Xóa container/network do Compose quản lý; **giữ named volume** mặc định. |
-| `docker compose down -v` | **Có thể xóa** named volume khai báo trong model và anonymous volume liên quan. |
-| `docker volume rm <name>` | Yêu cầu xóa volume vật lý được chỉ định, thường cần không còn container sử dụng. |
-| `docker volume prune` | Xóa volume không được sử dụng theo phạm vi và tùy chọn của Docker; cần kiểm tra kỹ, kể cả khi hiện không có container mount. |
-| `docker compose down` với volume external | Không xóa external volume theo cấu hình đó. |
+| `docker compose stop` | Stops containers, does not delete named volumes. |
+| `docker compose up -d` same project/model | Uses or reattaches volumes by name; may recreate containers as needed. |
+| `docker compose down` | Removes Compose-managed containers/networks; **keeps named volumes** by default. |
+| `docker compose down -v` | **Can delete** named volumes declared in the model and associated anonymous volumes. |
+| `docker volume rm <name>` | Deletes the specified physical volume, typically requiring no containers using it. |
+| `docker volume prune` | Deletes unused volumes according to Docker scope and flags; inspect carefully even when no container mounts them. |
+| `docker compose down` with external volume | Does not delete external volumes under that declaration. |
 
-**Lưu ý:** volume được gắn vào container đã dừng có thể vẫn được Docker xem là “đang sử dụng”. Ngược lại, một volume không có container nào mount **chưa chắc đã hết giá trị**: nó có thể chứa dữ liệu cần giữ để khôi phục hệ thống. Không suy luận “unused = disposable”.
+**Note:** a volume attached to a stopped container may still be considered "in use" by Docker. Conversely, an unattached volume **is not necessarily disposable**: it may hold data needed for recovery. Never assume "unused = disposable".
 
-### Kiểm tra trước khi cleanup
+### Pre-Cleanup Checklist
 
-1. Xác định **Docker Engine/context** đích.
-2. Xác định **project name** đã dùng khi tạo dữ liệu.
-3. Liệt kê và `inspect` các volume liên quan.
-4. Đối chiếu container nào đang mount volume đó.
-5. Kiểm tra backup và thử khôi phục nếu dữ liệu quan trọng.
-6. Chỉ sau đó thực hiện lệnh xóa được phê duyệt, đúng phạm vi.
+1. Identify the target **Docker Engine/context**.
+2. Identify the **project name** used when the data was created.
+3. List and `inspect` the relevant volumes.
+4. Check which containers currently mount each volume.
+5. Verify backups and test restores if the data is important.
+6. Only then execute approved, properly scoped deletion commands.
 
-Với một project đổi tên, **đừng chạy `down -v` lặp lại ở cả tên cũ lẫn tên mới** chỉ vì muốn “làm sạch”. Đây là cách dễ xóa cả dữ liệu cần phục hồi.
+When a project has been renamed, **never run `down -v` repeatedly under both the old and new names** just to "clean up". That is an easy way to destroy recoverable data.
 
-## 13. Tình huống CI, kiểm thử tích hợp và môi trường dùng chung
+## 13. CI, Integration Testing, and Shared Environments
 
-Project name giúp chạy nhiều bản application stack trên cùng Engine. Ví dụ mỗi pipeline job dùng:
+Project names allow multiple application stack instances to run on the same Engine. For example, each pipeline job sets:
 
 ```text
 COMPOSE_PROJECT_NAME=ci_1042
 COMPOSE_PROJECT_NAME=ci_1043
 ```
 
-Dù cả hai dùng khóa `db_data`, volume mặc định là `ci_1042_db_data` và `ci_1043_db_data`. Nhờ đó test trong job này không tự ghi vào database của job kia.
+Although both use volume key `db_data`, default volumes become `ci_1042_db_data` and `ci_1043_db_data`. Thus tests in one job do not overwrite the other job's database.
 
-Tuy vậy, để cô lập thực tế cần thêm:
+Even so, real isolation requires more:
 
-- Mỗi job có **project name riêng**, được chuẩn hóa và không trùng.
-- Không dùng `volumes.<key>.name` cố định cho các database test chạy song song.
-- Không để nhiều job trỏ cùng thư mục bind mount chứa dữ liệu ghi nếu không có cơ chế chia sẻ.
-- Không publish trùng host port trên cùng Engine; khi test giao tiếp nội bộ thì dùng service DNS và container port.
-- Quản lý secrets và biến môi trường theo job, không làm rò rỉ sang project khác.
-- Đợi database healthy theo healthcheck, đồng thời test/app vẫn cần retry khi dependency gián đoạn.
-- Dọn container và network đúng project; **chỉ xóa volume test khi dữ liệu thực sự có thể bỏ**, không xóa nhầm volume của job khác.
+- Each job gets a **distinct**, sanitized, non-colliding **project name**.
+- Never set a fixed `volumes.<key>.name` for parallel test databases.
+- Never point multiple jobs to the same writable bind-mount directory without a sharing mechanism.
+- Do not publish overlapping host ports on the same Engine; for internal test communication, use service DNS and container ports.
+- Scope secrets and environment variables per job so they never leak across projects.
+- Wait for the database to become healthy via healthchecks, while tests/apps still implement retries for transient dependency delays.
+- Clean up project containers and networks cleanly; **only delete test volumes when data is truly disposable**, never touching another job's volume.
 
-Nếu job CI chết giữa chừng, named volume có thể vẫn còn. Nên có quy trình kiểm kê/retention theo nhãn project và tuổi tài nguyên, đồng thời kiểm tra dữ liệu trước khi tự động prune.
+If a CI job aborts mid-run, named volumes may linger. Establish an inventory/retention policy based on project labels and age, checking data before automated pruning.
 
-## 14. Bảng khắc phục sự cố nhanh
+## 14. Quick Troubleshooting Table
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Thao tác ưu tiên |
+| Symptom | Hypothesis to check | First action |
 |---|---|---|
-| Đổi tên thư mục xong DB rỗng | Project name mặc định đổi theo thư mục | Xác định project cũ/mới, liệt kê volume theo tên/nhãn. |
-| Đổi `-p` từ `dev` sang `test`, mất dữ liệu | Compose dùng `test_db_data` thay vì `dev_db_data` | Xác nhận hai volume, chọn cách giữ project/reuse/migrate. |
-| `docker compose down` xong vẫn còn volume | Hành vi mặc định giữ named volume | Bình thường; không chạy `-v` khi chưa muốn xóa dữ liệu. |
-| `down -v` xong không thấy volume | Volume do Compose quản lý đã bị xóa | Dừng mọi thao tác ghi, đánh giá khôi phục từ backup; không hứa lấy lại được. |
-| `docker volume ls --filter label=...` không thấy volume | External/manual volume không có nhãn Compose | Xem `docker volume ls` toàn bộ và `inspect` tên dự kiến. |
-| Tên volume không có project prefix | Có `volumes.*.name` hoặc `external: true` | Kiểm tra Compose model đã nội suy và metadata. |
-| Hai project ảnh hưởng dữ liệu của nhau | Cùng trỏ volume vật lý hoặc bind mount | Kiểm tra `Mounts`; tách volume, không để DB ghi chung. |
-| DB báo `Permission denied` | UID/GID/mount mode không phù hợp | Kiểm tra quyền và owner, không xóa volume để “sửa”. |
-| Đổi project nhưng app báo cổng host bị chiếm | Hai stack muốn publish cùng host port | Đổi host port hoặc dừng đúng stack; volume không liên quan. |
-| Dữ liệu cũ còn nhưng app đọc bảng khác | DB/schema/name/connection string đổi | Kiểm tra database thực, user, schema, biến môi trường và logs. |
-| Cùng tên project nhưng trên server khác dữ liệu khác | Engine/context khác | Xác minh endpoint và volume store nơi app chạy. |
-| Volume còn nhưng không được mount lại | Đổi volume key hoặc đường dẫn mount | Kiểm tra `services.*.volumes` và tên vật lý được resolve. |
+| Renamed folder and DB is empty | Default project name changed with folder | Identify old/new project, list volumes by name/label. |
+| Changed `-p` from `dev` to `test`, data missing | Compose uses `test_db_data` instead of `dev_db_data` | Confirm both volumes; choose to keep project, reuse, or migrate. |
+| Volume still present after `docker compose down` | Default behavior keeps named volumes | Normal; do not pass `-v` unless intending to delete data. |
+| Volume gone after `down -v` | Compose-managed volume was removed | Halt all writes, assess backup recovery; do not promise undelete. |
+| `docker volume ls --filter label=...` misses volume | External/manual volume lacks Compose labels | Run full `docker volume ls` and `inspect` expected name. |
+| Volume name has no project prefix | `volumes.*.name` or `external: true` is set | Check interpolated Compose model and metadata. |
+| Two projects affect each other's data | Pointing to the same physical volume or bind mount | Check `Mounts`; separate volumes, never share DB writes. |
+| DB reports `Permission denied` | Mismatched UID/GID/mount mode | Inspect permissions and owner; never delete volume to "fix". |
+| Changed project but app says host port in use | Two stacks publishing the same host port | Change host port or stop the conflicting stack; unrelated to volumes. |
+| Old data exists but app reads different tables | DB/schema/name/connection string changed | Check actual database, user, schema, env vars, and logs. |
+| Same project name on another server shows different data | Different Engine/context | Verify endpoint and volume store where app runs. |
+| Volume exists but is not remounted | Changed volume key or mount path | Check `services.*.volumes` and resolved physical name. |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Dự đoán tên volume
+### Exercise 1 — Predicting the Volume Name
 
-Cho:
+Given:
 
 ```yaml
 name: notes
@@ -732,27 +732,27 @@ volumes:
   files: {}
 ```
 
-Nếu chạy `docker compose -p notes-it up -d` trên một Engine chưa có volume, tên volume vật lý theo quy tắc mặc định là gì?
+If you run `docker compose -p notes-it up -d` on an Engine with no existing volumes, what is the default physical volume name?
 
-**Đáp án:** **`notes-it_files`**. Tùy chọn `-p notes-it` ưu tiên hơn root `name: notes`.
+**Answer:** **`notes-it_files`**. The `-p notes-it` option takes precedence over top-level `name: notes`.
 
-### Bài 2 — Vì sao DB có vẻ “mất dữ liệu”?
+### Exercise 2 — Why Does the DB Look Like It "Lost Data"?
 
-Hôm trước bạn chạy `docker compose -p orders-dev up -d`; hôm sau chạy `docker compose -p orders-test up -d`. Cả hai cùng dùng `db_data:/var/lib/postgresql/data`. Bạn có cơ sở kết luận dữ liệu cũ đã bị xóa chưa?
+Yesterday you ran `docker compose -p orders-dev up -d`; today you ran `docker compose -p orders-test up -d`. Both use `db_data:/var/lib/postgresql/data`. Can you conclude the old data was deleted?
 
-**Đáp án:** **Chưa.** Thông thường có hai volume `orders-dev_db_data` và `orders-test_db_data`. Phải kiểm tra Engine, `docker volume ls`, `inspect` và mount của container trước khi kết luận. Dữ liệu mới trống có thể vì project mới dùng volume mới.
+**Answer:** **No.** Typically there are two volumes, `orders-dev_db_data` and `orders-test_db_data`. Inspect the Engine, `docker volume ls`, `inspect`, and container mounts before drawing conclusions. The empty data may simply be the new project using a new volume.
 
-### Bài 3 — Named volume khác bind mount ra sao?
+### Exercise 3 — Named Volume vs. Bind Mount
 
-Với `db_data:/data`, thay project name sẽ ảnh hưởng gì? Với `./data:/data` thì sao?
+With `db_data:/data`, how does changing the project name affect it? What about `./data:/data`?
 
-**Đáp án:** Named volume mặc định mang project prefix, nên đổi project name có thể tạo volume khác. Bind mount dùng **đường dẫn host**; không tự thêm project prefix, nhưng đổi đường dẫn/thư mục nguồn có thể khiến nó trỏ sang dữ liệu khác.
+**Answer:** Default named volumes carry a project prefix, so changing the project name can create a new volume. Bind mounts use a **host path**; they do not get a project prefix, though changing the working directory or source path can point them at different data.
 
-### Bài 4 — Khi nào nên external?
+### Exercise 4 — When to Use External
 
-Một project mới phải đọc dữ liệu từ volume `oldproject_reports` đã tồn tại. Bạn muốn Compose **không tự tạo và không tự xóa** volume đó. Viết khai báo root volume thế nào?
+A new project must read data from an existing volume `oldproject_reports`. You want Compose **neither to auto-create nor auto-delete** that volume. How should you write the top-level volume declaration?
 
-**Đáp án:**
+**Answer:**
 
 ```yaml
 volumes:
@@ -761,42 +761,45 @@ volumes:
     name: oldproject_reports
 ```
 
-Service phải mount `reports:/đường/dẫn/phù/hợp`. Dù volume được khai báo external, vẫn cần kiểm soát quyền và việc nhiều service cùng đọc/ghi dữ liệu.
+The service must mount `reports:/appropriate/path`. Even when declared external, you must still manage permissions and concurrent read/write safety across services.
 
-### Bài 5 — Cleanup có xóa dữ liệu không?
+### Exercise 5 — Does Cleanup Delete Data?
 
-Giải thích khác biệt giữa:
+Explain the difference between:
 
 ```bash
 docker compose -p reports-dev down
 docker compose -p reports-dev down -v
 ```
 
-**Đáp án:** `down` thường giữ named volumes; `down -v` còn yêu cầu xóa named volumes khai báo trong model và anonymous volumes liên quan, có thể làm mất dữ liệu. External volumes không được Compose xóa qua cấu hình external.
+**Answer:** `down` normally keeps named volumes; `down -v` additionally requests removing model-declared named volumes and associated anonymous volumes, which can cause data loss. External volumes are not removed by Compose via their external declaration.
 
-### Bài 6 — Hai database dùng một volume?
+### Exercise 6 — Two Databases Sharing One Volume?
 
-Hai project PostgreSQL cùng mount volume `shared-postgres-data` vào `/var/lib/postgresql/data`, rồi chạy đồng thời để “chia sẻ một database”. Có an toàn không?
+Two PostgreSQL projects both mount volume `shared-postgres-data` at `/var/lib/postgresql/data` and run concurrently to "share one database". Is this safe?
 
-**Đáp án:** **Không.** Việc dùng chung thư mục dữ liệu không tạo thành cluster; hai PostgreSQL độc lập cùng ghi có thể hỏng dữ liệu hoặc từ chối khởi động. Muốn chia sẻ database, nên có **một** database service được truy cập qua mạng theo mô hình quyền phù hợp, hoặc xây dựng replication/cluster chính thức.
+**Answer:** **No.** Sharing a data directory does not form a cluster; two independent PostgreSQL servers writing concurrently can corrupt data or refuse to start. To share a database, run **one** database service accessed over the network with proper permissions, or build an official replication/clustering setup.
 
-### Bài 7 — Tìm tài nguyên trong Docker Engine
+### Exercise 7 — Finding Resources on Docker Engine
 
-Bạn biết project cũ là `billing-dev`, khóa volume là `data` nhưng không chắc volume còn tồn tại. Hai lệnh chỉ đọc nào nên chạy trước?
+You know the old project was `billing-dev` and the volume key was `data`, but you are unsure if the volume still exists. What two read-only commands check this on the active Engine?
 
-**Đáp án gợi ý:**
+**Answer:**
 
 ```bash
-docker info --format 'Engine={{.Name}}'
-docker volume ls
+docker volume ls --filter label=com.docker.compose.project=billing-dev
 docker volume inspect billing-dev_data
 ```
 
-Nếu không thấy volume theo tên, kiểm tra root volume có `name:`/`external: true` hay không và có đang ở đúng Docker context hay không; không tự tạo một volume cùng tên rồi tưởng đó là dữ liệu cũ.
+Also run `docker context show` to confirm you are querying the right Engine.
 
----
+### Exercise 8 — Inspecting Effective Mounts
 
-## Tài liệu tham khảo
+How do you confirm that the `db` container of project `orders-dev` is actually mounting `orders-dev_db_data` at `/var/lib/postgresql/data`?
+
+**Answer:** Run `docker compose -p orders-dev ps -q db` to get the container ID, then inspect `.Mounts` via `docker inspect <ID> --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}'`.
+
+## 16. Official References
 
 - [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/)
 - [Docker Docs — Use a volume in Docker Compose](https://docs.docker.com/engine/storage/volumes/)
@@ -806,4 +809,4 @@ Nếu không thấy volume theo tên, kiểm tra root volume có `name:`/`extern
 - [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/)
 - [Docker Docs — Compose services: volumes](https://docs.docker.com/reference/compose-file/services/#volumes)
 
-**Ghi nhớ:** với named volume không có tên vật lý tường minh, Compose thường đặt tên theo **`<project>_<volume-key>`**. Đổi project name làm thay đổi tên volume mà Compose tìm, nên ứng dụng có thể gắn một volume mới và thấy dữ liệu rỗng trong khi volume cũ vẫn còn. Luôn xác minh **Docker Engine, project name, volume key, tên volume vật lý và mount thực tế** trước khi dọn dẹp hoặc chuyển dữ liệu. Để đổi project an toàn, hãy giữ tên project ổn định, tái sử dụng volume external có kiểm soát hoặc sao lưu/khôi phục sang volume mới — **không để các database độc lập ghi chung một data directory**.
+**Key Takeaway:** For named volumes without an explicit physical name, Compose normally names them **`<project>_<volume-key>`**. Changing the project name changes the volume name Compose looks for, so the application may mount a fresh volume and appear empty while the old volume still remains. Always verify the **Docker Engine, project name, volume key, physical volume name, and actual mounts** before cleaning up or moving data. To change projects safely, keep the project name stable, reuse an external volume in a controlled manner, or back up and restore into a new volume—**never let independent databases write concurrently to the same data directory**.

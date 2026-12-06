@@ -1,465 +1,465 @@
-# Kích hoạt kênh điều phối và xác nhận các vai trò đang đảm nhiệm
+# Activating the Coordination Channel and Confirming Active Roles
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Thiết lập **một kênh điều phối chính thức** ngay sau khi sự cố được tuyên bố, liên kết kênh với định danh sự cố và bản ghi vận hành.
-2. Phân biệt kênh điều phối trực tiếp, bản ghi sự cố, kênh thông báo và các cuộc trao đổi kỹ thuật phụ trợ; tránh phân mảnh thông tin.
-3. Xác định vai trò cần có trong Incident Command, biết cách **giao vai trò, nhận xác nhận thực sự và ghi nhận trách nhiệm**.
-4. Vận hành kênh với quy tắc cập nhật, ra quyết định, giao hành động, kiểm soát thông tin và xử lý trục trặc liên lạc.
-5. Bàn giao vai trò, huy động dự phòng, phân bổ lại nhân lực và duy trì điều phối khi nhiều nhóm hoặc nhiều sự cố cùng diễn ra.
+1. Establish **one official coordination channel** immediately after an incident is declared, linking the channel to the incident identifier and operational record.
+2. Distinguish between the live coordination channel, the incident record, notification channels, and auxiliary technical discussions; avoiding information fragmentation.
+3. Identify the required roles in Incident Command and know how to **assign roles, obtain genuine acknowledgment, and record accountability**.
+4. Operate the channel with rules for updates, decision-making, task assignment, information control, and handling communication failures.
+5. Hand off roles, mobilize backups, reallocate staffing, and maintain coordination when multiple teams or multiple incidents run concurrently.
 
-Bài học thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Trong quy trình quản lý sự cố dịch vụ, việc tổ chức một nơi điều phối rõ ràng là cầu nối giữa phát hiện/phân cấp ảnh hưởng và các hoạt động tiếp theo: điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency. Within the service incident management lifecycle, organizing a clear coordination hub bridges detection/impact classification and subsequent activities: investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and response drills.
 
-> **Nguyên tắc trung tâm:** Có kênh không có nghĩa là đã có điều phối; có tên người trong danh sách cũng không có nghĩa người đó đã nhận vai trò. Một kênh chỉ phát huy hiệu quả khi người tham gia biết **mã sự cố, ai quyết định, ai thực hiện, thông tin nào đã xác minh và khi nào cập nhật tiếp**.
+> **Core Principle:** Having a channel does not mean coordination exists; having someone's name on a roster does not mean they have accepted the role. A channel is effective only when participants know **the incident ID, who decides, who executes, what information is verified, and when the next update is due**.
 
-## 1. Kênh điều phối giải quyết vấn đề gì?
+## 1. What Problem Does a Coordination Channel Solve?
 
-Trong một sự cố ảnh hưởng dịch vụ, thông tin thường xuất hiện ở nhiều nơi: cảnh báo của monitoring, ticket hỗ trợ, dashboard SLO, các nhóm chat on-call, cuộc gọi với nhà cung cấp, bản ghi triển khai và báo cáo của khách hàng. Nếu không có một điểm tập hợp, các nhóm có thể:
+During a service-impacting incident, information surfaces in many places: monitoring alerts, support tickets, SLO dashboards, on-call chats, vendor calls, deployment logs, and customer reports. Without a single gathering point, teams can:
 
-- Điều tra cùng một giả thuyết mà không biết nhau.
-- Triển khai các thao tác trái chiều, ví dụ một nhóm rollback trong khi nhóm khác tiếp tục rollout.
-- Lẫn lộn giữa cảnh báo mới, tác động thực tế và kết luận chưa được chứng minh.
-- Gửi nhiều thông báo với severity hoặc thời điểm khôi phục khác nhau.
-- Không biết ai có quyền chấp thuận một hành động rủi ro.
-- Mất dấu thời điểm quyết định và căn cứ để phục vụ postmortem.
+- Investigate the exact same hypothesis without knowing about each other.
+- Execute conflicting actions, such as one team rolling back while another continues rolling out.
+- Confuse new alerts, actual impact, and unproven conclusions.
+- Send out multiple updates with different severities or recovery times.
+- Not know who has authority to approve a risky action.
+- Lose track of decision timestamps and rationale needed for the postmortem.
 
-**Kênh điều phối sự cố (incident coordination channel)** là nơi các vai trò ứng phó giao tiếp và đưa ra quyết định vận hành trong thời gian thực. Kênh có thể là phòng chat chuyên biệt, một cầu hội nghị thoại kèm chat hoặc một không gian trong công cụ quản lý sự cố.
+An **incident coordination channel** is where response roles communicate and make operational decisions in real time. The channel may be a dedicated chat room, a voice conference bridge paired with chat, or a workspace inside an incident-management tool.
 
-Một kênh chính thức cần được:
+An official channel must be:
 
-- **Định danh:** trỏ đến đúng incident ID, không chỉ mang tên dịch vụ hoặc tên người.
-- **Truy cập được:** những người có trách nhiệm biết đường vào và quyền tham gia.
-- **Điều hành:** có Incident Commander (IC) được xác nhận hoặc IC tạm thời.
-- **Có ngữ cảnh:** thành viên đến muộn có thể xem trạng thái, ảnh hưởng, quyết định và tác vụ hiện tại.
-- **Truy vết:** các quyết định, mốc thời gian và liên kết cần thiết được lưu trong incident record/timeline.
+- **Identified:** pointing to the exact incident ID, not just a service name or person's name.
+- **Accessible:** responsible responders know how to enter and have permissions to participate.
+- **Commanded:** has a confirmed Incident Commander (IC) or interim IC.
+- **Contextualized:** latecomers can view current state, impact, decisions, and active tasks.
+- **Traceable:** key decisions, milestones, and required links are stored in the incident record/timeline.
 
-### 1.1. Phân biệt các không gian thông tin
+### 1.1. Distinguishing Information Spaces
 
-| Không gian | Mục đích chính | Quy tắc sử dụng |
+| Space | Primary Purpose | Usage Rules |
 | --- | --- | --- |
-| **Bản ghi sự cố chuẩn (incident record/registry)** | Lưu ID bất biến, trạng thái, severity, người phụ trách, đường dẫn và lịch sử | Là nơi tra cứu bền vững; mọi kênh khác liên kết về đây. |
-| **Kênh điều phối chính (command channel/war room)** | Điều phối quyết định, phân công, chốt kết quả, giải quyết phụ thuộc | Một kênh chính được công bố cho incident; lời chỉ huy và trạng thái cần rõ. |
-| **Cuộc gọi/bridge** | Đồng bộ nhanh khi cần tương tác liên tục hoặc giao tiếp bằng lời | Đăng tóm tắt quyết định vào kênh và timeline; cuộc gọi không thay thế bản ghi. |
-| **Nhóm kỹ thuật phụ** | Debug chuyên sâu, log, trace, triển khai phương án trong phạm vi giao việc | Báo lại phát hiện, rủi ro và kết quả vào kênh chính. |
-| **Kênh cập nhật nội bộ** | Thông tin đến hỗ trợ khách hàng, quản lý, nhóm liên quan | Nhận bản tóm tắt do Communications Lead/IC thống nhất. |
-| **Status page / thông báo bên ngoài** | Cho khách hàng và đối tác biết mức ảnh hưởng, tiến triển | Thông tin được kiểm tra và công bố theo quy trình phê duyệt; không sao chép nguyên nội dung kỹ thuật nhạy cảm. |
+| **Canonical incident record (incident record/registry)** | Stores immutable ID, state, severity, owners, links, and history | The durable lookup source; every other channel links back here. |
+| **Primary coordination channel (command channel/war room)** | Coordinates decisions, assignments, outcomes, and dependency resolution | One primary channel announced for the incident; command directives and status must be clear. |
+| **Call / bridge** | Fast synchronization when continuous interaction or verbal communication is needed | Post decision summaries into the channel and timeline; a call does not replace the record. |
+| **Technical sub-groups** | Deep debugging, logs, traces, implementing options within delegated scope | Report findings, risks, and outcomes back to the primary channel. |
+| **Internal update channel** | Informs customer support, management, and related teams | Receives summaries agreed upon by Communications Lead / IC. |
+| **Status page / external notifications** | Keeps customers and partners informed of impact and progress | Verified and published per approval workflow; never copy raw sensitive technical details. |
 
-**Một điểm chỉ huy không đồng nghĩa chỉ có một cuộc trò chuyện.** Nhóm kỹ thuật vẫn có thể thảo luận sâu tại nơi phù hợp, nhưng thông tin ảnh hưởng đến quyết định chung phải quay lại kênh chính. Phần lịch sử bền vững thuộc về incident record và timeline, không nên phụ thuộc hoàn toàn vào bộ nhớ chat.
+**One command point does not mean only one conversation.** Technical teams can still discuss deeply where appropriate, but information affecting shared decisions must return to the primary channel. Durable history belongs in the incident record and timeline, rather than relying solely on chat scrollback.
 
-## 2. Khi nào và ai kích hoạt kênh?
+## 2. When and Who Activates the Channel?
 
-Thông thường, **ngay khi incident được tuyên bố** hoặc khi chính sách cho phép kích hoạt cầu điều phối khẩn cấp trong lúc hoàn tất bước tuyên bố, người trực phải mở hoặc chọn kênh chính thức.
+Typically, **as soon as an incident is declared**—or when policy permits activating an emergency bridge while completing declaration—the on-call engineer must open or designate the official channel.
 
-Quyền kích hoạt cần được nêu trước trong runbook: người trực on-call, người tuyên bố sự cố, công cụ tự động hóa hoặc IC được chỉ định. Không chờ đủ tất cả thành viên mới tạo kênh.
+Activation authority must be predefined in the runbook: the on-call responder, incident declarer, automation tooling, or designated IC. Do not wait until everyone is present to create the channel.
 
-Với sự cố mức độ thấp, chính sách có thể cho phép một luồng ticket nhẹ. Khi ảnh hưởng vượt ngưỡng, nhiều nhóm cần phối hợp hoặc quyết định phải được thống nhất nhanh, kênh điều phối chuyên biệt giúp giảm nguy cơ bỏ sót. Không dùng bài học này để áp đặt thời hạn phản hồi, tiêu chí severity hoặc số lượng người bắt buộc cho mọi tổ chức; các yêu cầu đó do chính sách ứng phó quy định.
+For low-severity incidents, policy may allow a lightweight ticket flow. When impact crosses thresholds, multiple teams must coordinate, or decisions must align rapidly, a dedicated coordination channel reduces the risk of dropped items. Do not use this lesson to impose fixed response SLAs, severity criteria, or mandatory headcounts across every organization; those requirements are set by your response policy.
 
-### 2.1. Điều kiện cần trước khi mời người
+### 2.1. Prerequisites Before Inviting Responders
 
-Tối thiểu cần biết:
+At minimum, establish:
 
-- **ID sự cố chuẩn** từ hệ thống quản lý sự cố, hoặc alias tạm có ghi nhận nếu registry đang lỗi.
-- **Triệu chứng và ảnh hưởng đã biết**, với sự phân biệt giữa dữ kiện, ước lượng và giả thuyết.
-- **Severity tạm thời** và trạng thái điều tra/giảm thiểu.
-- **Người điều phối ban đầu**; nếu IC chính thức chưa nhận, người có trách nhiệm trực ghi rõ mình là IC tạm.
-- **Danh sách nhóm/role cần huy động** theo dịch vụ bị ảnh hưởng, mức độ và runbook.
-- **Quy định truy cập** nếu có dữ liệu cá nhân, thông tin an ninh hoặc nội dung pháp lý nhạy cảm.
+- **Canonical incident ID** from the incident management system, or a recorded temporary alias if the registry is down.
+- **Known symptoms and impact**, separating facts, estimates, and hypotheses.
+- **Provisional severity** and investigation/mitigation state.
+- **Initial coordinator**; if the official IC has not accepted yet, the responsible on-call states clearly that they are interim IC.
+- **List of teams/roles to mobilize** based on affected service, severity, and runbook.
+- **Access controls** if personal data, security details, or legally sensitive content is involved.
 
-Định danh chuẩn có thể theo một quy ước minh họa như `INC-20260416-0042`. Nếu công cụ có chức năng tạo tự động, hệ thống phải chống tạo trùng, đồng bộ liên kết và kiểm tra sự cố đang mở.
+Canonical identifiers may follow an illustrative convention like `INC-20260416-0042`. If tooling auto-creates channels, it must guard against duplicate creation, sync links, and check for open incidents.
 
-## 3. Kích hoạt kênh theo một trình tự có thể lặp lại
+## 3. Activating the Channel in a Repeatable Sequence
 
 ```mermaid
 flowchart TD
-    A["Sự cố được tuyên bố hoặc kích hoạt ứng phó khẩn"] --> B["Tra cứu incident record và kênh hiện có"]
-    B --> C{"Đã có kênh điều phối chuẩn?"}
-    C -- "Có" --> D["Tham gia kênh hiện có; xác nhận chủ trì"]
-    C -- "Chưa" --> E["Tạo kênh chính và gắn incident ID"]
-    E --> F["Công bố entry point, ghim thông tin khởi đầu"]
+    A["Incident declared or emergency response triggered"] --> B["Look up incident record and existing channels"]
+    B --> C{"Does a canonical coordination channel already exist?"}
+    C -- "Yes" --> D["Join existing channel; confirm who is leading"]
+    C -- "No" --> E["Create primary channel and attach incident ID"]
+    E --> F["Announce entry point, pin initial context"]
     D --> F
-    F --> G["Gọi người trực và chỉ định vai trò tạm"]
-    G --> H{"Vai trò then chốt đã ACK?"}
-    H -- "Chưa" --> I["Nhắc/leo thang đến người dự phòng; IC tạm giữ điều phối"]
+    F --> G["Page on-call responders and assign interim roles"]
+    G --> H{"Have key roles ACKed?"}
+    H -- "Not yet" --> I["Remind/escalate to backup; interim IC maintains coordination"]
     I --> H
-    H -- "Rồi" --> J["Ghi bảng vai trò, quyết định ưu tiên, mốc cập nhật"]
-    J --> K["Điều tra, giảm thiểu, truyền thông; ghi timeline"]
-    K --> L["Bàn giao vai trò hoặc thay đổi phạm vi khi cần"]
+    H -- "Yes" --> J["Post role roster, priority objectives, update checkpoint"]
+    J --> K["Investigate, mitigate, communicate; log timeline"]
+    K --> L["Hand off roles or adjust scope as needed"]
     L --> J
 ```
 
-Thực hiện theo các bước sau:
+Follow these steps:
 
-**Bước 1 — Kiểm tra có kênh/bản ghi đang hoạt động hay chưa.** Tra cứu incident ID và những kênh liên quan được công bố. Nếu một nhóm khác đã kích hoạt kênh đúng sự cố, gia nhập và thông báo trong đó; không tạo thêm “war room” cạnh tranh.
+**Step 1 — Check whether an active channel/record already exists.** Look up the incident ID and announced related channels. If another team already activated a channel for the same incident, join and announce there; do not spin up a competing "war room."
 
-**Bước 2 — Tạo kênh với tên có thể tìm kiếm.** Ví dụ: `#inc-20260416-0042-payments`. Thành phần quan trọng là ID chuẩn; phần mô tả chức năng chỉ để nhận biết nhanh, có thể cập nhật khi phát hiện thêm ảnh hưởng. Không đưa tên khách hàng, mật khẩu, email, thông tin cá nhân hoặc nguyên nhân chưa chứng minh vào tên.
+**Step 2 — Create a searchable channel name.** For example: `#inc-20260416-0042-payments`. The critical component is the canonical ID; the functional descriptor is only for quick recognition and can be updated as more impact is discovered. Never put customer names, passwords, emails, PII, or unproven root causes in the name.
 
-**Bước 3 — Gắn liên kết và thông tin mở đầu.** Trong incident record, lưu URL kênh/bridge, IC tạm, severity và thời gian khởi tạo. Tại kênh, ghim ID, trạng thái, phạm vi ảnh hưởng, link incident record, timeline, dashboard cần thiết và hướng dẫn cách tham gia. Link phải có quyền truy cập phù hợp với người trực được gọi.
+**Step 3 — Attach links and opening context.** In the incident record, store the channel/bridge URL, interim IC, severity, and creation timestamp. In the channel, pin the ID, state, impact scope, incident record link, timeline, required dashboards, and join instructions. Links must grant appropriate access for paged responders.
 
-**Bước 4 — Mời đúng người theo vai trò.** Gọi on-call service chịu ảnh hưởng, IC/backup, Communications Lead, người ghi timeline và chuyên gia hệ thống liên quan. Ưu tiên đúng người có trách nhiệm thay vì tag toàn công ty; với nghi vấn an ninh, chỉ mời người trong phạm vi được phép.
+**Step 4 — Invite the right people by role.** Page the affected service on-call, IC/backup, Communications Lead, timeline scribe, and relevant system specialists. Prioritize responsible owners instead of tagging the entire company; for suspected security issues, invite only authorized personnel.
 
-**Bước 5 — Giao vai trò và đợi xác nhận.** Người được tag phải trả lời rõ ràng mình **nhận** hoặc **không thể nhận** vai trò. Trong thời gian chưa được xác nhận, người trực/IC tạm phải chỉ rõ ai đang đảm nhiệm thực tế.
+**Step 5 — Assign roles and wait for acknowledgment.** Tagged responders must explicitly reply whether they **accept** or **cannot accept** the role. Until confirmed, the on-call/interim IC must state who is actively covering it.
 
-**Bước 6 — Công bố bản trạng thái đầu tiên và nhịp phối hợp.** IC tóm tắt “biết gì/chưa biết gì”, mục tiêu đầu tiên, chủ sở hữu hành động và lần cập nhật tiếp theo. Đặt quy ước thông báo thay đổi nghiêm trọng ngay, không phải chờ tới lần cập nhật định kỳ.
+**Step 6 — Publish the first status summary and coordination cadence.** The IC summarizes "what we know / what we don't know," initial objectives, action owners, and the next update time. Establish the rule to report major changes immediately rather than waiting for periodic updates.
 
-**Bước 7 — Duy trì hồ sơ quyết định.** Các phát hiện và quyết định quan trọng phải có thời điểm, người phụ trách, căn cứ và kết quả. Sau khi bridge kết thúc hoặc kênh tạm thay đổi, timeline vẫn đầy đủ.
+**Step 7 — Maintain the decision log.** Major findings and decisions must include timestamp, owner, rationale, and outcome. After a bridge ends or a temporary channel changes, the timeline remains complete.
 
-### 3.1. Mẫu thông tin ghim khi kích hoạt
+### 3.1. Pinned Activation Context Template
 
 ```text
 [INCIDENT CONTROL] INC-20260416-0042
-Tiêu đề: Tăng lỗi thanh toán tại khu vực APAC
-Severity: SEV-2 (tạm) | Trạng thái: INVESTIGATING
-Được tuyên bố: 2026-04-16 09:12 ICT (UTC+07:00)
-Ảnh hưởng đã xác nhận: Một phần yêu cầu checkout thất bại.
-Chưa rõ: Nguyên nhân, phạm vi khách hàng chính xác.
-IC hiện tại: payments-oncall (tạm, đang chờ ACK bàn giao)
-Operations: đang gọi payments-primary
-Communications: đang gọi comms-oncall
-Scribe: đang gọi sre-secondary
-Incident record / timeline: <đường dẫn nội bộ>
-Dashboard: <đường dẫn được cấp quyền>
-Bridge: <đường dẫn nếu sử dụng>
-Lần cập nhật điều phối kế tiếp: 09:27 ICT
-Quy tắc: Quyết định và thay đổi ảnh hưởng phải báo ở kênh chính.
+Title: Elevated payment errors in APAC region
+Severity: SEV-2 (provisional) | State: INVESTIGATING
+Declared: 2026-04-16 09:12 ICT (UTC+07:00)
+Confirmed impact: Subset of checkout requests failing.
+Unknown: Root cause, exact affected customer scope.
+Current IC: payments-oncall (interim, awaiting handoff ACK)
+Operations: paging payments-primary
+Communications: paging comms-oncall
+Scribe: paging sre-secondary
+Incident record / timeline: <internal link>
+Dashboard: <authorized link>
+Bridge: <link if used>
+Next coordination update: 09:27 ICT
+Rule: Decisions and impact changes must be reported in the primary channel.
 ```
 
-Nếu chưa biết một trường, ghi **“chưa xác minh”, “đang gọi”** hoặc **“chưa có”** cùng người chịu trách nhiệm cập nhật. Tránh điền tên người khi họ chưa chấp nhận vai trò.
+If a field is unknown, write **"unverified," "paging,"** or **"none yet"** along with who is responsible for updating it. Avoid listing someone's name as owning a role before they have accepted it.
 
-## 4. Các vai trò cốt lõi trong Incident Command
+## 4. Core Roles in Incident Command
 
-Tên vai trò và phạm vi có thể thay đổi theo quy mô tổ chức. Điều quan trọng là tách **quyền quyết định**, **thực hiện kỹ thuật**, **truyền thông** và **ghi chép** đủ rõ để không ai phải suy đoán.
+Role titles and scope may vary by organization size. What matters is separating **decision authority**, **technical execution**, **communications**, and **scribing** clearly enough that no one has to guess.
 
-| Vai trò | Trách nhiệm chính trong kênh | Dấu hiệu đã đảm nhiệm tốt |
+| Role | Primary Channel Responsibilities | Signs It Is Covered Well |
 | --- | --- | --- |
-| **Incident Commander (IC)** | Thiết lập ưu tiên, phân công, quyết định hướng xử lý chung, xử lý xung đột, chốt cập nhật tình trạng; triệu tập người hỗ trợ khi cần | Nêu được mục tiêu hiện tại, ai đang làm gì, quyết định kế tiếp vào lúc nào. |
-| **Operations Lead (Ops)** | Điều phối điều tra và thực thi các hành động kỹ thuật, gom kết quả từ nhiều kỹ sư, nêu rủi ro khi thay đổi | Hành động có chủ sở hữu, giả thuyết được kiểm chứng, kết quả quay lại kênh chính. |
-| **Communications Lead (Comms)** | Chuẩn bị thông báo nội bộ, phối hợp CS/đối tác/status page và quy trình duyệt nội dung | Các bên nhận thông tin nhất quán, nêu tác động và mốc cập nhật, không công bố suy đoán. |
-| **Scribe / Timeline Keeper** | Ghi diễn biến, quyết định, thời điểm và người thực hiện; chỉ ra dữ liệu còn thiếu | Timeline tái dựng được và liên kết đến bằng chứng mà không làm gián đoạn IC. |
-| **Subject Matter Expert (SME)** | Cung cấp chẩn đoán/chuyên môn theo lĩnh vực; thực hiện việc được Ops/IC giao | Trả về quan sát, độ tin cậy, phương án, rủi ro và kết quả có thời gian. |
-| **Security/Privacy Lead** *(khi cần)* | Điều phối hành động theo quy trình bảo mật, phân loại thông tin và xử lý bằng chứng nhạy cảm | Quyền truy cập và chia sẻ phù hợp; các quyết định an ninh tuân thủ playbook. |
+| **Incident Commander (IC)** | Set priorities, delegate, decide overall direction, resolve conflicts, approve status updates; summon support when needed | Can state the current objective, who is doing what, and when the next decision occurs. |
+| **Operations Lead (Ops)** | Coordinate investigation and technical execution, synthesize findings across engineers, surface change risks | Actions have owners, hypotheses are tested, results return to the primary channel. |
+| **Communications Lead (Comms)** | Draft internal notices, coordinate CS/partners/status page and content approval workflows | Stakeholders receive consistent info citing verified impact and update times, without speculation. |
+| **Scribe / Timeline Keeper** | Record events, decisions, timestamps, and owners; flag missing data | Timeline is reconstructible and linked to evidence without interrupting the IC. |
+| **Subject Matter Expert (SME)** | Provide domain diagnostics/expertise; execute tasks assigned by Ops/IC | Returns observations, confidence levels, options, risks, and timestamped results. |
+| **Security/Privacy Lead** *(when needed)* | Coordinate actions per security procedures, classify information, and handle sensitive evidence | Access and sharing remain restricted; security decisions follow playbooks. |
 
-Không phải mọi sự cố đều cần sáu người riêng biệt. Với sự cố nhỏ, IC có thể tạm kiêm Ops và Scribe hoặc điều phối Comms theo chính sách. Khi sự cố kéo dài, ảnh hưởng mở rộng hoặc tải thông tin quá cao, cần tách nhiệm vụ.
+Not every incident requires six separate individuals. For minor incidents, the IC may temporarily cover Ops and Scribe or coordinate Comms per policy. When an incident drags on, impact widens, or information load spikes, split responsibilities.
 
-**Cảnh báo về kiêm nhiệm:** IC trực tiếp gõ lệnh sửa lỗi đồng thời ra quyết định liên tục dễ mất khả năng quan sát toàn cảnh. Nếu phải kiêm, hãy ghi rõ thời điểm kiêm và điều kiện tách vai; ưu tiên bàn giao kỹ thuật cho Ops khi có người phù hợp.
+**Warning on dual-hatting:** An IC who directly types remediation commands while making continuous decisions easily loses sight of the big picture. If dual-hatting is unavoidable, log the start time and split criteria; prioritize handing off technical execution to Ops once someone suitable joins.
 
-### 4.1. Ma trận trách nhiệm minh họa
+### 4.1. Illustrative Responsibility Matrix
 
-| Công việc | Người chịu trách nhiệm chính | Người phối hợp / cần được biết |
+| Activity | Primary Owner | Consulted / Informed |
 | --- | --- | --- |
-| Chốt mục tiêu ứng phó và thứ tự ưu tiên | IC | Ops, Comms |
-| Điều tra/đề xuất rollback hoặc failover | Ops | SME, IC |
-| Phê duyệt hành động rủi ro cao | Vai trò có thẩm quyền theo runbook, phối hợp IC | Ops, Security nếu liên quan |
-| Tóm tắt trạng thái nội bộ | Comms, thống nhất cùng IC | Scribe, CS/on-call liên quan |
-| Ghi quyết định và timeline | Scribe | IC và người ra quyết định |
-| Xác minh chức năng phục hồi | Ops và đầu mối sở hữu dịch vụ | IC, nhóm quan sát SLO |
-| Công bố hết sự cố | Vai trò được chính sách giao quyền, phối hợp IC/Comms | Ops, CS, người theo dõi |
+| Lock in response objectives and priorities | IC | Ops, Comms |
+| Investigate/propose rollback or failover | Ops | SME, IC |
+| Approve high-risk actions | Authorized role per runbook, coordinated with IC | Ops, Security if relevant |
+| Summarize internal status | Comms, aligned with IC | Scribe, CS/related on-call |
+| Record decisions and timeline | Scribe | IC and decision-maker |
+| Verify functional recovery | Ops and service owner | IC, SLO monitoring team |
+| Declare incident resolved | Policy-authorized role, coordinated with IC/Comms | Ops, CS, followers |
 
-Bảng này không tự trao quyền cho IC vượt quy trình triển khai, bảo mật, vận hành dữ liệu hoặc phê duyệt thay đổi. **Vai trò điều phối không thay thế quyền hạn kỹ thuật/chính sách có sẵn.** Nếu người có thẩm quyền chưa có mặt, ghi hạn chế đó và tìm người dự phòng đúng quy định.
+This table does not grant the IC authority to bypass deployment, security, data operations, or change-approval processes. **Coordination roles do not override existing technical/policy authorities.** If the authorized approver is unavailable, log that constraint and page the designated backup.
 
-## 5. Xác nhận vai trò bằng cơ chế giao–nhận–công bố–ghi nhận
+## 5. Confirming Roles via Assign–Ack–Announce–Record
 
-Một sai sót phổ biến là nghĩ rằng “đã tag tên” hoặc “đã nhìn thấy tin nhắn” đồng nghĩa người đó đang chịu trách nhiệm. Để không có khoảng trống chỉ huy, nên áp dụng **role acknowledgment handshake** gồm bốn thao tác:
+A common failure mode is assuming that "@mentioning someone" or "seeing a message" means that person owns the responsibility. To prevent command gaps, apply a four-step **role acknowledgment handshake**:
 
-1. **ASSIGN — Giao:** IC hoặc người trực nêu rõ vai trò, phạm vi, incident ID, người được gọi và yêu cầu xác nhận.
-2. **ACK / DECLINE — Trả lời:** Người nhận trả lời rõ **đồng ý nhận**, **không thể nhận**, hoặc nêu điều kiện giới hạn. Sự im lặng không phải ACK.
-3. **ANNOUNCE — Công bố:** IC cập nhật danh sách vai trò hiện hành, giải quyết các trường hợp trùng vai hoặc không ai nhận.
-4. **RECORD — Ghi nhận:** Scribe hoặc công cụ lưu thời điểm bắt đầu, kết thúc, người nhận và đường dẫn thông điệp xác nhận.
+1. **ASSIGN:** The IC or on-call states the role, scope, incident ID, person paged, and requests confirmation.
+2. **ACK / DECLINE:** The recipient replies explicitly **accepting**, **declining**, or stating scope limits. Silence is not an ACK.
+3. **ANNOUNCE:** The IC updates the active roster, resolving duplicate coverage or unowned roles.
+4. **RECORD:** The Scribe or tooling records start time, end time, assignee, and link to the confirmation message.
 
 ```text
 [ASSIGN] INC-20260416-0042
-@ops-primary — đề nghị nhận Operations Lead.
-Phạm vi: gom kết quả debug Payments API, đề xuất phương án giảm thiểu.
-Vui lòng trả lời [ACK OPS] hoặc [DECLINE OPS] ngay khi nhận.
+@ops-primary — please take Operations Lead.
+Scope: consolidate Payments API debug findings, propose mitigation options.
+Please reply [ACK OPS] or [DECLINE OPS] upon receipt.
 
-[ACK OPS] INC-20260416-0042 — Tôi nhận Operations Lead lúc 09:15 ICT.
-Tôi sẽ tổng hợp kết quả từ nhóm Payments và báo IC trước 09:22.
+[ACK OPS] INC-20260416-0042 — Taking Operations Lead as of 09:15 ICT.
+Will synthesize findings from Payments team and report to IC before 09:22.
 
 [ROLE UPDATE] INC-20260416-0042 — 09:15 ICT
-IC: @payments-oncall (tạm, đã nhận)
-Ops: @ops-primary (đã ACK)
-Comms: @comms-oncall (chờ ACK)
-Scribe: @sre-secondary (đã ACK)
-Người điều phối đầu mối: @payments-oncall
+IC: @payments-oncall (interim, accepted)
+Ops: @ops-primary (ACKed)
+Comms: @comms-oncall (awaiting ACK)
+Scribe: @sre-secondary (ACKed)
+Primary coordinator: @payments-oncall
 ```
 
-Định dạng trên là mẫu minh họa, có thể thay bằng tính năng role assignment của công cụ. Dù dùng bot hay thao tác thủ công, cần lưu **kết quả xác nhận thực** và người đang có trách nhiệm ở thời điểm đó.
+The format above is an illustrative example and can be replaced by a tool's built-in role assignment feature. Whether using a bot or manual messages, store **the actual acknowledgment outcome** and who holds accountability at that timestamp.
 
-### 5.1. Điều gì được tính là ACK?
+### 5.1. What Counts as an ACK?
 
-| Phản hồi | Có thể coi là xác nhận nhận vai? | Việc tiếp theo |
+| Response | Counts as Accepting the Role? | Next Step |
 | --- | --- | --- |
-| “Tôi nhận IC cho INC-… từ 09:18 ICT.” | **Có** | Công bố chuyển vai, cập nhật registry/timeline. |
-| “Đã nhận thông báo nhưng đang xử lý incident khác.” | **Không** | Tìm người dự phòng hoặc hỏi khả năng đảm nhiệm rõ ràng. |
-| Emoji/seen hoặc tham gia bridge nhưng im lặng | **Không đủ** | Yêu cầu xác nhận bằng lời hoặc qua thao tác nhận vai có lưu thời gian. |
-| “Tôi hỗ trợ debug 10 phút; không thể làm Ops Lead.” | **Không** đối với Ops | Giao nhiệm vụ SME cụ thể và tìm Ops khác. |
-| “Nhận Comms sau 09:30; hiện không khả dụng.” | **Chưa** | Giữ người phụ trách tạm; lên lịch bàn giao đúng lúc. |
-| Bot báo “đã gửi page” | **Không** | Đợi người trực phản hồi hoặc áp dụng escalation. |
+| "Taking IC for INC-… from 09:18 ICT." | **Yes** | Announce role transfer, update registry/timeline. |
+| "Got the page, but currently handling another incident." | **No** | Find backup or explicitly clarify remaining capacity. |
+| Emoji reaction / "seen" / joining bridge silently | **Insufficient** | Request explicit verbal or timestamped role acceptance. |
+| "I can help debug for 10 minutes; cannot take Ops Lead." | **No** for Ops | Assign a bounded SME task and find another Ops Lead. |
+| "Can take Comms after 09:30; unavailable right now." | **Not yet** | Keep interim owner; schedule handoff at that time. |
+| Bot reports "page delivered" | **No** | Wait for on-call response or trigger escalation. |
 
-Trong môi trường tự động hóa, “ACK” có thể là thao tác trong pager/incident tool; nên lưu cả **thời gian phản hồi** lẫn **vai trò nào được nhận**. Xác nhận paging chỉ cho biết đã thấy cảnh báo nếu công cụ không hỗ trợ nhận vai trò riêng; không tự suy ra thành chấp nhận chức trách IC.
+In automated environments, "ACK" may be an action in a pager/incident tool; record both **response time** and **which role was accepted**. Pager acknowledgment alone only confirms alert receipt if the tool lacks role-specific acceptance; do not infer IC acceptance from it.
 
-### 5.2. Nếu người được gọi không phản hồi
+### 5.2. If the Paged Responder Does Not Reply
 
-- Nhắc lại theo kênh trực đã quy định, tránh gửi quá nhiều tin nhắn vào các công cụ khác nhau mà không có đầu mối.
-- Dùng chuỗi escalation đến backup hoặc quản lý ca trực theo **thời hạn của runbook**; không tự áp một thời gian cố định.
-- Trong lúc chờ, công khai **ai đang làm IC tạm**, ai đang điều phối kỹ thuật, hoạt động nào đã có chủ sở hữu.
-- Nếu một người phải kiêm nhiều vai trò, nêu rõ phạm vi và giới hạn. Yêu cầu thêm hỗ trợ nếu tình hình phức tạp.
-- Ghi lại mốc page, phản hồi, chuyển cấp và việc ai đã nhận. Điều này giúp cải thiện lịch trực và diễn tập về sau, không nhằm đổ lỗi cá nhân.
+- Re-ping via the designated on-call channel; avoid spamming multiple disconnected tools without a single point of contact.
+- Follow the escalation chain to backup or on-call manager per the **runbook's time thresholds**; do not invent an arbitrary wait time.
+- While waiting, announce publicly **who is interim IC**, who coordinates technical work, and which actions have owners.
+- If one person must cover multiple roles, state the scope and limits explicitly. Request additional support if complexity rises.
+- Record page, response, escalation, and acceptance timestamps. This improves on-call rotations and drills later rather than blaming individuals.
 
-### 5.3. Không tạo “hai IC” cho một quyết định
+### 5.3. Never Allow "Two ICs" for One Decision
 
-Trong tình huống hai người cùng xuất hiện và tự nhận điều phối, IC đang được ghi nhận phải chốt chuyển giao công khai. Nếu hai tổ chức có quyền hạn khác nhau, xác định một **incident commander điều phối** và mô tả rõ các đầu mối đồng hành cho từng hệ thống; tránh hai luồng chỉ đạo mâu thuẫn. Với sự cố an ninh hoặc khủng hoảng có mô hình chỉ huy riêng, ưu tiên cơ cấu theo chính sách đã ban hành và liên kết rõ người có quyền phê duyệt.
+When two people show up claiming coordination, the currently recorded IC must resolve and announce the transfer publicly. If two organizational units hold distinct authorities, designate one **coordinating incident commander** and clearly list parallel leads for each system; avoid two conflicting command streams. For security incidents or crises with dedicated command models, follow the published policy structure and clearly link approvers.
 
-## 6. Quy tắc giao tiếp giúp kênh không trở thành tiếng ồn
+## 6. Communication Rules to Keep the Channel from Becoming Noise
 
-Trong áp lực sự cố, người tham gia có xu hướng gửi ảnh chụp dashboard, log dài, phỏng đoán và tin nhắn “đang xem” cùng lúc. Cần một cấu trúc đủ nhẹ để mọi người hiểu bức tranh chung.
+Under incident pressure, participants tend to dump dashboard screenshots, long logs, speculation, and "looking" messages simultaneously. A lightweight structure is needed so everyone shares the same picture.
 
-### 6.1. Quy ước nhãn tin nhắn
+### 6.1. Message Tag Conventions
 
-| Nhãn | Dùng khi nào? | Thông tin cần có |
+| Tag | When to Use | Required Information |
 | --- | --- | --- |
-| `[STATUS]` | Cập nhật trạng thái chung, theo nhịp hoặc khi có thay đổi lớn | Thời điểm, ảnh hưởng, việc đã làm, rủi ro, mốc cập nhật tiếp. |
-| `[FINDING]` | Có dữ kiện mới đã xác minh | Nguồn chứng cứ, thời điểm, vùng/dịch vụ liên quan, độ tin cậy. |
-| `[HYPOTHESIS]` | Đề xuất giả thuyết cần kiểm tra | Giả thuyết, bằng chứng ủng hộ/phản bác, cách xác minh, người thực hiện. |
-| `[ACTION]` | Giao việc cụ thể | Người nhận, việc cần làm, hạn hoặc thời điểm báo lại. |
-| `[DECISION]` | Chốt một quyết định có ảnh hưởng | Người quyết định, lý do, giới hạn, phương án và thời điểm. |
-| `[RISK]` | Phát hiện rủi ro khi giảm thiểu hoặc khôi phục | Tác động nếu tiếp tục, điều kiện dừng/rollback. |
-| `[ROLE UPDATE]` | Vai trò đổi người hoặc phạm vi | Ai nhận, ai rời, lúc nào, đã ACK hay chưa. |
-| `[HANDOFF]` | Bàn giao trách nhiệm | Trạng thái hiện tại, hành động đang chạy, điểm cần chú ý. |
+| `[STATUS]` | General status update, on cadence or upon major change | Timestamp, impact, actions taken, risks, next update checkpoint. |
+| `[FINDING]` | New verified fact | Evidence source, timestamp, affected region/service, confidence. |
+| `[HYPOTHESIS]` | Proposed hypothesis to test | Hypothesis, supporting/contradicting evidence, verification method, executor. |
+| `[ACTION]` | Specific task assignment | Assignee, task to perform, deadline or report-back time. |
+| `[DECISION]` | Locking in an impactful decision | Decision-maker, rationale, boundaries, option chosen, timestamp. |
+| `[RISK]` | Risk discovered during mitigation or recovery | Impact if continued, stop/rollback conditions. |
+| `[ROLE UPDATE]` | Role owner or scope change | Who took over, who stepped down, when, whether ACKed. |
+| `[HANDOFF]` | Responsibility transfer | Current state, active actions, watch-outs. |
 
-Có thể dùng thread để thảo luận kỹ thuật, nhưng **kết luận có tác động đến incident phải được đăng lại ở kênh chính**, có liên kết tới bằng chứng. Cấm đặt khóa truy cập, token, thông tin xác thực, dữ liệu cá nhân hoặc dữ liệu điều tra bảo mật vào kênh đông người chỉ để tiết kiệm một bước.
+Threads can be used for deep technical discussion, but **conclusions affecting the incident must be posted back to the primary channel**, linked to evidence. Never paste access keys, tokens, credentials, PII, or security investigation data into a wide channel just to save a step.
 
-### 6.2. Một cập nhật tốt trông như thế nào?
+### 6.2. What Does a Good Update Look Like?
 
 ```text
 [STATUS] INC-20260416-0042 | 09:27 ICT
 Severity: SEV-2 | State: MITIGATING
-Ảnh hưởng: Checkout APAC còn lỗi khoảng 6% yêu cầu (theo dashboard 09:25–09:27).
-Đã xác minh: 5xx giảm từ mức đỉnh sau khi ngừng rollout.
-Đang làm: Ops theo dõi rollback và hàng đợi, owner @ops-primary.
-Chưa rõ: Backlog có chứa giao dịch cần replay hay không.
-Rủi ro: Không tự replay trước khi xác minh idempotency.
-Quyết định cần IC: Có mở rộng rollback sang region còn lại không?
-Cập nhật tiếp theo: trước 09:42 ICT.
+Impact: APAC Checkout still seeing errors on ~6% of requests (dashboard 09:25–09:27).
+Verified: 5xx down from peak after halting rollout.
+In progress: Ops monitoring rollback and queue, owner @ops-primary.
+Unknown: Whether backlog contains transactions requiring replay.
+Risk: Do not replay before verifying idempotency.
+IC decision needed: Expand rollback to the remaining region?
+Next update: before 09:42 ICT.
 ```
 
-Ở tin nhắn trên, số liệu và thời gian được ghi cụ thể; ý kiến chuyên môn được tách khỏi phần đã quan sát. **Một cập nhật trạng thái không phải báo cáo toàn bộ log**; nó phải giúp IC hiểu tác động, tiến độ và quyết định sắp cần đưa ra.
+In this message, metrics and time windows are concrete; expert judgment is separated from raw observations. **A status update is not a full log dump**; it must help the IC understand impact, progress, and upcoming decisions.
 
-### 6.3. Giao việc có điểm kết thúc
+### 6.3. Assigning Tasks with Clear Exit Criteria
 
-Tin nhắn “@A kiểm tra database” thường thiếu điều kiện hoàn thành. Nên viết:
+A message like "@A check the database" lacks completion criteria. Write instead:
 
 ```text
 [ACTION] INC-20260416-0042
 Owner: @db-oncall
-Nhiệm vụ: Kiểm tra lỗi connection pool và khả năng gây timeout checkout.
-Đầu ra: báo số liệu, xác nhận/loại trừ giả thuyết, rủi ro và đề xuất.
-Báo lại: trước 09:25 ICT hoặc ngay nếu phát hiện ảnh hưởng lan rộng.
+Task: Check connection pool errors and potential cause of checkout timeouts.
+Output: report metrics, confirm/rule out hypothesis, risks, and recommendation.
+Report back: before 09:25 ICT or immediately if impact widens.
 ```
 
-Người được giao nên phản hồi nhận nhiệm vụ; Scribe hoặc Ops theo dõi trạng thái đang làm/đã xong/bị chặn. Những thao tác có thể ảnh hưởng dữ liệu hoặc dịch vụ phải đi qua quyền chấp thuận trong runbook.
+The assignee should acknowledge the task; the Scribe or Ops tracks in-progress/done/blocked states. Actions capable of altering data or service availability must pass through runbook approval authority.
 
-### 6.4. Nhịp cập nhật và thông báo khẩn
+### 6.4. Update Cadence and Urgent Alerts
 
-IC đặt nhịp cập nhật dựa trên mức độ ảnh hưởng và chính sách. Nhịp có thể dày với sự cố nghiêm trọng, thưa hơn khi đã giảm thiểu ổn định. Dù hẹn cập nhật vào một giờ cố định, **các sự kiện lớn phải được thông báo ngay**: ảnh hưởng mở rộng, mất dữ liệu nghi ngờ, rollback thất bại, thay đổi severity, phát hiện rủi ro an ninh hoặc khôi phục đã được xác nhận.
+The IC sets update cadence based on impact severity and policy. Cadence may be tight during severe incidents and looser once mitigation stabilizes. Even with scheduled updates, **major events must be announced immediately**: expanding impact, suspected data loss, failed rollback, severity change, security risk discovery, or confirmed recovery.
 
-Communications Lead dùng dữ kiện thống nhất để soạn thông tin đến các bên liên quan; câu chữ đối ngoại nên tập trung vào ảnh hưởng, hành động đang làm và lần cập nhật tiếp theo. Không đăng giả thuyết nguyên nhân như kết luận.
+The Communications Lead uses unified facts to draft messages for stakeholders; external wording should focus on impact, active mitigation, and the next update time. Never publish root-cause hypotheses as conclusions.
 
-## 7. Bàn giao vai trò khi ca trực thay đổi hoặc tải tăng
+## 7. Role Handoffs During Shift Changes or Rising Load
 
-Bàn giao không chỉ là đổi tên trong bảng phân công. Phải bảo đảm **người mới hiểu tình hình và chấp nhận trách nhiệm trước khi người cũ rời**. Một quy trình chặt chẽ:
+Handoff is not merely swapping a name on a roster. You must ensure **the incoming person understands the situation and accepts accountability before the outgoing person leaves**. A rigorous process:
 
-1. Người đang giữ vai trò thông báo ý định bàn giao và người kế nhiệm được đề xuất.
-2. Người cũ tóm tắt ảnh hưởng, giả thuyết, quyết định, hành động đang diễn ra, rủi ro, deadline và các đầu mối liên quan.
-3. Người mới đọc tóm tắt, đặt câu hỏi, xác nhận có quyền truy cập kênh/dashboard và trả lời **ACK** với thời gian nhận vai.
-4. IC hoặc người có quyền điều phối công bố thay đổi; registry và timeline cập nhật `role_started_at`/`role_ended_at`.
-5. Người cũ xác nhận đã bàn giao; nếu điều kiện chưa đạt, giữ quyền điều phối hiện hành hoặc dùng người dự phòng theo runbook.
+1. The current role holder announces intent to hand off and proposes a successor.
+2. The outgoing holder summarizes impact, hypotheses, decisions, active actions, risks, deadlines, and relevant contacts.
+3. The incoming holder reads the summary, asks questions, confirms channel/dashboard access, and replies **ACK** with takeover time.
+4. The IC or authorized coordinator announces the change; registry and timeline record `role_started_at`/`role_ended_at`.
+5. The outgoing holder confirms transfer complete; if conditions are not met, retain current command or use the runbook backup.
 
 ```text
 [HANDOFF PROPOSED] INC-20260416-0042 | IC
-Từ: @ic-a -> Đề xuất: @ic-b
-Thời điểm dự kiến: 10:00 ICT
-Trạng thái: MITIGATING; tỷ lệ lỗi đang giảm, cần xác minh backlog.
-Quyết định gần nhất: rollback Payments API release 2026.04.16-1.
-Đang chờ: @db-oncall báo tính toàn vẹn giao dịch; Comms cập nhật 10:05.
-Rủi ro: Không replay hàng đợi trước khi có xác nhận idempotency.
+From: @ic-a -> Proposed: @ic-b
+Target time: 10:00 ICT
+State: MITIGATING; error rate decreasing, backlog verification needed.
+Latest decision: rollback Payments API release 2026.04.16-1.
+Pending: @db-oncall report on transaction integrity; Comms update at 10:05.
+Risk: Do not replay queue before idempotency confirmation.
 Incident record/timeline: <link>
-@ic-b vui lòng trả lời [ACK IC HANDOFF] sau khi đọc.
+@ic-b please reply [ACK IC HANDOFF] after reading.
 
-[ACK IC HANDOFF] Tôi nhận IC cho INC-20260416-0042 từ 10:00 ICT.
-Đã kiểm tra timeline, dashboard và các đầu việc mở.
+[ACK IC HANDOFF] Taking IC for INC-20260416-0042 from 10:00 ICT.
+Reviewed timeline, dashboards, and open work items.
 
-[ROLE UPDATE] IC chuyển @ic-a -> @ic-b lúc 10:00 ICT.
-Bàn giao hoàn tất; @ic-a rời vai trò IC, có thể hỗ trợ SME khi cần.
+[ROLE UPDATE] IC transferred @ic-a -> @ic-b at 10:00 ICT.
+Handoff complete; @ic-a stepping down from IC, available as SME if needed.
 ```
 
-Nếu người được chỉ định vắng mặt, không ghi “đã bàn giao”. Một IC chưa phản hồi không thể được mặc định là người ra quyết định. Trong sự cố nghiêm trọng, yêu cầu **đọc lại mối nguy và quyết định chưa xong** trước khi kết thúc chuyển giao giúp giảm hiểu nhầm.
+If the designated person is absent, do not record "handed off." An unresponsive IC cannot be assumed to be the active decision-maker. In severe incidents, requiring **a read-back of active hazards and pending decisions** before closing transfer reduces misunderstandings.
 
-### 7.1. Đổi vai trò khi phạm vi sự cố lớn dần
+### 7.1. Adjusting Roles as Incident Scope Grows
 
-Khi có thêm dịch vụ bị ảnh hưởng, IC có thể bổ sung Ops Lead theo workstream, SME hoặc liaison giữa các nhóm. Mỗi workstream nên có đầu mối báo cáo cho Ops/IC và giới hạn quyền điều hành rõ ràng. Với nhiều sự cố độc lập diễn ra đồng thời, tránh gắn một người làm IC toàn thời gian cho hai cuộc ứng phó có tải lớn; điều phối lịch trực và dự phòng, đồng thời giữ mã và kênh riêng cho từng incident.
+As additional services are impacted, the IC may add workstream-level Ops Leads, SMEs, or inter-team liaisons. Each workstream should have a single lead reporting to Ops/IC with clear operational boundaries. During simultaneous independent incidents, avoid assigning one person as full-time IC for two high-load responses; coordinate on-call schedules and backups while keeping separate IDs and channels per incident.
 
-## 8. Tình huống xuyên suốt: Payments API suy giảm trong giờ cao điểm
+## 8. End-to-End Scenario: Payments API Degradation During Peak Hours
 
-Giả sử một nền tảng thương mại điện tử có Payments API, API Gateway, cơ sở dữ liệu giao dịch và nhóm hỗ trợ khách hàng. Các mốc thời gian, con số, tên người trong tình huống sau **chỉ phục vụ học tập**.
+Suppose an e-commerce platform has a Payments API, API Gateway, transaction database, and customer support team. Timestamps, metrics, and names in this scenario are **for learning purposes only**.
 
-| Giờ ICT | Diễn biến | Hành động phối hợp cần thiết |
+| Time (ICT) | Event | Required Coordination Action |
 | --- | --- | --- |
-| **09:12** | On-call tuyên bố `INC-20260416-0042`, severity tạm `SEV-2` vì checkout APAC lỗi tăng mạnh. | Xác nhận incident ID, kiểm tra chưa có kênh trùng. |
-| **09:13** | Tạo `#inc-20260416-0042-payments`, liên kết registry, timeline và dashboard. | Ghim tác động đã biết, điều chưa rõ, IC tạm và lần cập nhật sau. |
-| **09:14** | IC tạm gọi Ops, Comms, Scribe, Payments SME. | Giao từng vai trò bằng thông điệp rõ phạm vi. |
-| **09:15** | Ops và Scribe ACK; Comms chưa phản hồi. | Không đánh dấu Comms đã nhận; gọi người dự phòng theo runbook. |
-| **09:17** | Comms dự phòng ACK; IC công bố bảng vai trò mới. | CS nhận một đầu mối truyền thông nhất quán. |
-| **09:20** | Ops đề xuất rollback sau khi xác minh dấu hiệu lỗi liên quan bản phát hành. | IC ghi quyết định, ai thực thi, điều kiện dừng và thời điểm xác nhận. |
-| **09:27** | Lỗi giảm nhưng backlog chưa được kiểm tra. | Đăng `[STATUS]`, giữ trạng thái đang giảm thiểu, không vội báo đã khôi phục. |
-| **09:40** | Synthetic checkout, tỷ lệ lỗi và xử lý hàng đợi đạt điều kiện khôi phục. | Ops cung cấp bằng chứng, IC chốt trạng thái theo quy trình, Comms cập nhật. |
-| **10:00** | Ca trực đổi người trong giai đoạn theo dõi. | IC mới ACK bàn giao, incident record ghi người chịu trách nhiệm mới. |
+| **09:12** | On-call declares `INC-20260416-0042`, provisional `SEV-2` due to surging APAC checkout errors. | Confirm incident ID, verify no duplicate channel exists. |
+| **09:13** | Creates `#inc-20260416-0042-payments`, links registry, timeline, and dashboards. | Pin known impact, unknowns, interim IC, and next update time. |
+| **09:14** | Interim IC pages Ops, Comms, Scribe, and Payments SME. | Assign each role with explicit scope messages. |
+| **09:15** | Ops and Scribe ACK; Comms does not reply. | Do not mark Comms as covered; page backup per runbook. |
+| **09:17** | Backup Comms ACKs; IC posts updated role roster. | CS gets one consistent communications point of contact. |
+| **09:20** | Ops proposes rollback after verifying error signs linked to recent release. | IC logs decision, executor, stop conditions, and verification timestamp. |
+| **09:27** | Errors drop, but backlog has not been checked. | Post `[STATUS]`, remain in mitigating state, do not rush recovery announcement. |
+| **09:40** | Synthetic checkout, error rate, and queue processing meet recovery criteria. | Ops supplies evidence, IC finalizes state per process, Comms updates. |
+| **10:00** | Shift changes during monitoring phase. | New IC ACKs handoff; incident record logs new accountable owner. |
 
-Tình huống thể hiện ba điểm:
+The scenario highlights three points:
 
-- Tạo kênh chỉ là **khởi đầu**; nếu Comms chưa ACK thì vai trò vẫn trống và phải chuyển cấp đến người dự phòng.
-- Quyết định rollback được công bố rõ trong kênh; thảo luận kỹ thuật riêng chỉ cung cấp bằng chứng và thực thi theo thẩm quyền.
-- Sau khi giảm lỗi, kênh vẫn tồn tại đủ lâu để xác nhận khôi phục, thông báo và bàn giao. Không cần tạo ID mới khi chuyển trạng thái hoặc đổi người.
+- Creating a channel is only **the start**; if Comms has not ACKed, the role remains vacant and must escalate to backup.
+- Rollback decisions are announced clearly in the channel; separate technical threads only supply evidence and execute within authority.
+- After errors drop, the channel stays open long enough to verify recovery, notify stakeholders, and hand off. No new ID is needed for state transitions or role changes.
 
-### 8.1. Trích đoạn hội thoại mẫu
+### 8.1. Sample Conversation Excerpt
 
 ```text
-09:13 [ACTIVATE] INC-20260416-0042 — Kênh điều phối chính cho Payments.
-IC tạm @payments-oncall. Mời các vai trò phản hồi ACK tại đây.
+09:13 [ACTIVATE] INC-20260416-0042 — Primary coordination channel for Payments.
+Interim IC @payments-oncall. Roles please reply ACK here.
 
-09:14 [ASSIGN] @ops-primary: Ops Lead, điều phối debug và giảm thiểu.
-09:14 [ASSIGN] @comms-primary: Communications Lead, cập nhật CS.
-09:14 [ASSIGN] @sre-secondary: Scribe, ghi timeline.
+09:14 [ASSIGN] @ops-primary: Ops Lead, coordinate debugging and mitigation.
+09:14 [ASSIGN] @comms-primary: Communications Lead, update CS.
+09:14 [ASSIGN] @sre-secondary: Scribe, maintain timeline.
 
-09:15 [ACK OPS] @ops-primary nhận Ops Lead; cập nhật đầu tiên trước 09:22.
-09:15 [ACK SCRIBE] @sre-secondary nhận timeline.
-09:16 [ROLE UPDATE] Comms chưa ACK, gọi @comms-backup.
-09:17 [ACK COMMS] @comms-backup nhận Comms từ 09:17.
+09:15 [ACK OPS] @ops-primary taking Ops Lead; first update before 09:22.
+09:15 [ACK SCRIBE] @sre-secondary taking timeline.
+09:16 [ROLE UPDATE] Comms unacknowledged, paging @comms-backup.
+09:17 [ACK COMMS] @comms-backup taking Comms from 09:17.
 
-09:20 [DECISION] IC phê duyệt rollback theo runbook.
-Owner: @ops-primary. Điều kiện dừng: phát sinh lỗi dữ liệu hoặc vùng khác xấu đi.
-Scribe ghi quyết định vào timeline.
+09:20 [DECISION] IC approves rollback per runbook.
+Owner: @ops-primary. Stop condition: data errors occur or other regions degrade.
+Scribe logs decision in timeline.
 
-09:27 [STATUS] Tỷ lệ lỗi giảm; tiếp tục theo dõi backlog.
-Chưa xác nhận khôi phục. Cập nhật tiếp trước 09:42.
+09:27 [STATUS] Error rate dropping; continuing to monitor backlog.
+Recovery not yet confirmed. Next update before 09:42.
 ```
 
-Trong thực tế, mỗi dòng cần có timestamp thật của công cụ hoặc timestamp đi kèm, đường dẫn tới chứng cứ và người gửi. Bản ghi điều phối có thể tích hợp bot, nhưng bot phải phân biệt **đã gọi**, **đã phản hồi** và **đã nhận vai trò**.
+In production, each line needs real tool timestamps or explicit timestamps, evidence links, and senders. Coordination records may integrate bots, but bots must distinguish **paged**, **responded**, and **role accepted**.
 
-## 9. Xử lý các tình huống khó
+## 9. Handling Difficult Situations
 
-### 9.1. Có hai kênh khác nhau cho cùng sự cố
+### 9.1. Two Different Channels Opened for the Same Incident
 
-IC xác định kênh nào đang là kênh chính dựa trên incident registry và thông báo tập trung. Tại kênh còn lại, đăng thông báo chuyển hướng kèm ID, kênh chuẩn và người điều phối, hạn chế quyết định mới tại kênh cũ. Sao chép **các quyết định và dữ kiện quan trọng** còn thiếu vào timeline; không giả định việc đổi channel name tự động hợp nhất lịch sử.
+The IC determines which channel is primary based on the incident registry and centralized announcements. In the secondary channel, post a redirect notice with the ID, canonical channel, and coordinator, restricting new decisions in the old room. Copy missing **key decisions and facts** into the timeline; do not assume renaming a channel automatically merges history.
 
-Nếu hai incident khác nhau nhưng có quan hệ phụ thuộc, giữ các kênh riêng, chỉ định liaison và cập nhật quyết định liên quan với cả hai ID. Không gộp chỉ vì cùng thời điểm.
+If two incidents are distinct yet dependent, keep channels separate, assign a liaison, and cross-reference shared decisions under both IDs. Do not merge solely due to overlapping timing.
 
-### 9.2. Người giữ vai trò biến mất giữa sự cố
+### 9.2. A Role Holder Disappears Mid-Incident
 
-Scribe/IC kiểm tra lần phản hồi cuối và nghĩa vụ đang mở. Khi đã vượt quy tắc trực và không thể liên lạc, gọi dự phòng, bàn giao thông qua timeline và các người tham gia còn lại. Ghi rõ mốc thay thế vai, tránh hai người tin rằng người kia đang chịu trách nhiệm.
+Scribe/IC checks last response time and open obligations. Once runbook thresholds expire without contact, page backup, announce transfer in the timeline, and notify remaining participants. Record the exact replacement timestamp so two people do not assume the other is holding responsibility.
 
-### 9.3. Kênh chat hoặc công cụ incident-management bị lỗi
+### 9.3. Chat Channel or Incident-Management Tool Fails
 
-Dùng **kênh dự phòng đã được quy định trước**: cuộc gọi thoại, bridge dự phòng, pager hoặc nơi lưu log tạm được kiểm soát. Người điều phối tuyên bố ở kênh dự phòng:
+Use the **pre-designated fallback channel**: voice call, backup bridge, pager, or a controlled temporary log. The coordinator announces in the fallback channel:
 
 ```text
 [FALLBACK] INC-20260416-0042
-Kênh chat chính đang lỗi từ khoảng 09:28 ICT.
-IC: @ic-a (đã xác nhận).
-Điểm điều phối tạm: <bridge dự phòng>
-Người ghi nhật ký tạm: @scribe-a
-Quyết định sẽ được nhập lại vào incident timeline khi công cụ phục hồi.
-Cập nhật tiếp: 09:35 ICT qua bridge dự phòng.
+Primary chat channel experiencing outage since ~09:28 ICT.
+IC: @ic-a (confirmed).
+Temporary coordination point: <backup bridge>
+Interim timeline keeper: @scribe-a
+Decisions will be backfilled into the incident timeline upon tool recovery.
+Next update: 09:35 ICT via backup bridge.
 ```
 
-Khi hệ thống bình thường trở lại, nhập lại mốc thời gian **thực tế xảy ra sự kiện**, đánh dấu thời điểm nhập bổ sung nếu cần, công bố nơi tiếp tục điều phối và đóng luồng dự phòng. Không tạo một ID mới chỉ vì kênh hỏng.
+When systems recover, backfill **actual occurrence timestamps**, mark backfill timestamps if needed, announce where coordination resumes, and close the fallback thread. Do not create a new ID just because a channel broke.
 
-### 9.4. Có thông tin an ninh hoặc dữ liệu cá nhân
+### 9.4. Security Information or Personal Data Involved
 
-Phân tách kênh kỹ thuật hạn chế quyền và thông báo rộng hơn. IC/Comms chỉ chia sẻ dữ kiện phù hợp với người nhận, theo playbook sự cố an ninh và quy định về dữ liệu. Không dán log thô chứa token, dữ liệu giao dịch cá nhân, bí mật hay bằng chứng nhạy cảm vào kênh nhiều người. Khi cần chuyên gia Security/Privacy, ghi vai trò và quyền phê duyệt trong kế hoạch điều phối.
+Separate restricted technical channels from broader announcements. IC/Comms share only facts appropriate for each audience per security playbooks and data regulations. Never paste raw logs containing tokens, personal transaction data, secrets, or sensitive evidence into crowded channels. When Security/Privacy specialists are needed, record their role and approval authority in the coordination plan.
 
-### 9.5. Có nhiều ý kiến trái chiều về phương án giảm thiểu
+### 9.5. Conflicting Opinions on Mitigation Options
 
-Ops trình bày các phương án cùng lợi ích, rủi ro, điều kiện rollback và dữ kiện ủng hộ. IC chốt hướng đi hoặc escalte đến người có thẩm quyền kỹ thuật phù hợp; ghi lại lý do quyết định và người thực hiện. Khi chạy một phương án, các nhóm còn lại tránh thao tác xung đột cho tới khi được phối hợp.
+Ops presents options alongside benefits, risks, rollback criteria, and supporting facts. The IC selects the path or escalates to the appropriate technical authority; record decision rationale and executor. While one option runs, other teams avoid conflicting changes until coordinated.
 
-### 9.6. Họp bridge dài nhưng kênh không có cập nhật
+### 9.6. Long Bridge Call Without Channel Updates
 
-IC chỉ định Scribe ghi `[DECISION]` và `[STATUS]` sau các bước then chốt; có thể dùng người điều phối cầu nối riêng nếu tải cao. Người đến muộn phải nhìn thấy hiện trạng trong kênh, không cần nghe lại cả cuộc họp. Thông tin đã xác nhận từ bridge cần cập nhật vào bản ghi bền vững.
+The IC tasks the Scribe with posting `[DECISION]` and `[STATUS]` after key milestones; a dedicated bridge moderator may be used under heavy load. Latecomers must see current status in the channel without re-listening to the entire call. Verified facts from the bridge must be recorded in the durable record.
 
-### 9.7. Hết ảnh hưởng nhưng vẫn chưa đóng vai trò
+### 9.7. Impact Ends but Roles Are Never Closed
 
-Sau khi Ops cung cấp bằng chứng khôi phục và IC xác nhận theo chính sách, Comms phát bản cập nhật phù hợp; Scribe hoàn thiện timeline và liên kết postmortem. IC thông báo kết thúc bridge hoặc chuyển sang theo dõi có chủ sở hữu, rồi **giải phóng vai trò công khai**. Nếu còn công việc hậu kiểm, giao sang ticket/action item thay vì giữ on-call trong kênh khẩn cấp vô thời hạn.
+Once Ops provides recovery evidence and the IC confirms per policy, Comms issues the appropriate update; Scribe finalizes the timeline and postmortem links. The IC announces ending the bridge or transitioning to owned monitoring, then **explicitly releases roles**. Follow-up items move to tickets/action items rather than keeping on-call engineers in an emergency channel indefinitely.
 
-## 10. Kiểm tra mức sẵn sàng và cải tiến runbook
+## 10. Readiness Checks and Runbook Improvements
 
-Một buổi diễn tập điều phối không cần gây lỗi sản xuất. Có thể mô phỏng cảnh báo, cấp ID thử nghiệm ở môi trường diễn tập, mở kênh, gọi các vai trò được định nghĩa và yêu cầu từng người thực hiện ACK, cập nhật, bàn giao.
+A coordination drill does not require breaking production. Simulate an alert, issue a test ID in a staging/drill environment, open a channel, page defined roles, and require each responder to practice ACK, status updates, and handoffs.
 
-Các chỉ số hữu ích để xem xét sau diễn tập hoặc sự cố thật:
+Useful metrics to review after drills or real incidents:
 
-| Chỉ số | Câu hỏi cần trả lời | Rủi ro khi diễn giải |
+| Metric | Question Answered | Interpretation Risk |
 | --- | --- | --- |
-| Thời gian từ tuyên bố đến kênh chính hoạt động | Nhóm có một điểm điều phối nhanh không? | Tạo kênh nhanh nhưng không có IC cũng chưa bảo đảm hiệu quả. |
-| Thời gian từ page đến **ACK vai trò** | Có khoảng trống trách nhiệm kéo dài không? | ACK nhanh không chứng minh người nhận đủ quyền/năng lực; cần kiểm tra kết quả. |
-| Tỷ lệ vai trò trọng yếu có chủ sở hữu | Đã có IC/Ops/Comms/Scribe hoặc người kiêm rõ ràng chưa? | Không buộc mọi sự cố có cùng số người. |
-| Số kênh điều phối trùng | Có gây phân mảnh chỉ huy không? | Nhiều nhóm kỹ thuật phụ không mặc nhiên là trùng kênh chỉ huy. |
-| Tỷ lệ quyết định được ghi vào timeline | Có thể tái dựng nguyên nhân của hành động không? | Chất lượng ghi chép quan trọng hơn số tin nhắn. |
-| Tỷ lệ bàn giao có ACK | Có mất người chịu trách nhiệm giữa ca không? | Cần kiểm tra người mới có nắm được công việc và rủi ro còn mở. |
+| Time from declaration to active primary channel | Did the team establish a coordination hub quickly? | Opening a fast channel without an IC still fails to guarantee effectiveness. |
+| Time from page to **role ACK** | Were there prolonged accountability gaps? | Fast ACK does not prove sufficient permissions/skill; verify outcomes. |
+| Percentage of critical roles with owners | Were IC/Ops/Comms/Scribe or explicit dual-hats covered? | Do not force identical headcounts on every incident. |
+| Number of duplicate coordination channels | Did command fragment? | Multiple technical sub-groups do not automatically equal duplicate command channels. |
+| Percentage of decisions logged in timeline | Can we reconstruct why actions were taken? | Recording quality matters more than message count. |
+| Percentage of handoffs with ACK | Did accountability drop between shifts? | Verify whether the incoming responder understood open work and risks. |
 
-Dữ liệu này dùng để sửa cấu hình paging, lịch trực, quyền truy cập dashboard, mẫu tin nhắn, quy trình escalation và bố trí nhân sự. **Postmortem không đổ lỗi** tập trung vào điều kiện hệ thống khiến kênh, vai trò hoặc việc bàn giao không hoạt động như mong đợi.
+Use this data to fix paging configs, on-call rotations, dashboard permissions, message templates, escalation paths, and staffing. **Blameless postmortems** examine systemic conditions that caused channels, roles, or handoffs to underperform.
 
-Một runbook có thể chuẩn bị trước: mẫu kênh/bridge, danh sách role theo severity, on-call và backup, lệnh bot tạo incident, mẫu ghim đầu kênh, checklist xác nhận ACK, kênh dự phòng và điều kiện kết thúc ứng phó. Những phần đó cần được diễn tập định kỳ để bảo đảm có thể thực hiện trong trạng thái áp lực.
+A runbook can prepare ahead of time: channel/bridge templates, role lists by severity, primary and backup rosters, incident creation bot commands, pinned message templates, ACK checklists, fallback channels, and closure criteria. Practice these periodically so they remain executable under stress.
 
-## 11. Checklist thao tác nhanh cho người trực
+## 11. Quick On-Call Action Checklist
 
-- [ ] Tôi đã có **incident ID chuẩn** hoặc alias tạm được ghi lại, và đã kiểm tra có kênh đang hoạt động chưa.
-- [ ] Kênh chính được đặt tên dễ tìm, gắn link vào incident record và truyền đúng cho người cần tham gia.
-- [ ] Tin nhắn ghim mô tả sự cố, severity tạm, tác động đã biết, giả thuyết chưa chứng minh, timeline và mốc cập nhật.
-- [ ] Có người đang giữ vai trò **IC**, kể cả IC tạm trong lúc chờ bàn giao.
-- [ ] Ops, Comms, Scribe và người chuyên môn cần thiết đã được giao vai trò theo mức độ sự cố.
-- [ ] Tôi phân biệt người **được page**, người **đã phản hồi** và người **đã ACK nhận vai trò**.
-- [ ] Danh sách vai trò hiện tại có thời điểm bắt đầu và đường dẫn xác nhận; khoảng trống có người xử lý/escalation.
-- [ ] Quyết định, hành động, rủi ro, owner và kết quả được ghi trong kênh chính/timeline.
-- [ ] Có nhịp cập nhật và tiêu chí thông báo ngay khi tình hình thay đổi lớn.
-- [ ] Có đường liên lạc dự phòng và quy tắc chia sẻ dữ liệu phù hợp.
-- [ ] Mọi bàn giao vai trò có tóm tắt, ACK và công bố trước khi người cũ rời.
-- [ ] Khi kết thúc ứng phó, có xác nhận khôi phục, bàn giao công việc sau sự cố và thông báo giải phóng vai trò.
+- [ ] I have the **canonical incident ID** or recorded temporary alias, and verified whether an active channel already exists.
+- [ ] Primary channel is searchably named, linked in the incident record, and shared with needed responders.
+- [ ] Pinned message covers incident summary, provisional severity, known impact, unproven hypotheses, timeline, and update checkpoint.
+- [ ] Someone actively holds **IC**, including an interim IC while awaiting handoff.
+- [ ] Ops, Comms, Scribe, and required specialists have been assigned roles appropriate to severity.
+- [ ] I distinguish **paged**, **responded**, and **role-ACKed** responders.
+- [ ] Active roster shows start times and confirmation links; gaps have interim coverage or escalation.
+- [ ] Decisions, actions, risks, owners, and outcomes are logged in the primary channel/timeline.
+- [ ] Update cadence and immediate-notification triggers for major changes are defined.
+- [ ] Fallback communication paths and data-sharing rules are established.
+- [ ] Every role handoff includes a summary, ACK, and announcement before the outgoing holder leaves.
+- [ ] Upon ending response, recovery is verified, follow-up work is handed off, and roles are explicitly released.
 
-## 12. Bài tập thực hành và tự đánh giá
+## 12. Practice Exercises and Self-Assessment
 
-### Bài tập A — Kênh đã mở nhưng chưa có người điều phối
+### Exercise A — Channel Open Without a Coordinator
 
-On-call mở `#inc-20260416-0042-payments` và tag IC dự kiến. Sau một khoảng thời gian theo ngưỡng escalation của runbook, người đó vẫn chưa phản hồi. Ops hỏi có nên rollback không. Bạn làm gì?
+On-call opens `#inc-20260416-0042-payments` and tags the expected IC. After the runbook's escalation threshold passes, that person still has not replied. Ops asks whether to roll back. What do you do?
 
-*Gợi ý đáp án:* Không đánh dấu IC dự kiến là đã nhận vai. Người có trách nhiệm trực giữ vai trò IC tạm theo chính sách, kiểm tra quyền chấp thuận rollback, ghi người ra quyết định và đánh giá rủi ro; đồng thời kích hoạt backup/escalation và yêu cầu ACK. Mọi quyết định đi qua kênh chính và timeline.
+*Suggested answer:* Do not mark the expected IC as having accepted the role. The responsible on-call retains interim IC per policy, checks rollback approval authority, logs the decision-maker, and evaluates risk; simultaneously trigger backup/escalation and request an ACK. All decisions go through the primary channel and timeline.
 
-### Bài tập B — ACK mơ hồ
+### Exercise B — Ambiguous ACKs
 
-Ba phản hồi nhận được:
+Three replies arrive:
 
-1. `@comms-a: "Đã thấy thông báo"`
-2. `@ops-b: "Nhận Ops từ 09:18 ICT, sẽ cập nhật trước 09:25"`
-3. `@scribe-c: "Đang có việc gấp, tôi chỉ có thể hỗ trợ 5 phút"`
+1. `@comms-a: "Seen the notification"`
+2. `@ops-b: "Taking Ops from 09:18 ICT, will update before 09:25"`
+3. `@scribe-c: "In an urgent task, I can only help for 5 minutes"`
 
-*Gợi ý đáp án:* Chỉ phản hồi thứ hai đủ rõ để ghi nhận Ops. Thứ nhất chưa nhận vai Comms; thứ ba chưa thể mặc định nhận Scribe trong toàn giai đoạn. IC cần yêu cầu làm rõ và bố trí người dự phòng/kiêm nhiệm phù hợp.
+*Suggested answer:* Only the second response is clear enough to record Ops ownership. The first has not accepted Comms; the third cannot be assumed to cover Scribe for the duration. The IC must request clarification and arrange appropriate backup/dual-hatting.
 
-### Bài tập C — Bàn giao có nguy cơ mất ngữ cảnh
+### Exercise C — Handoff Risking Context Loss
 
-IC cũ nhắn “Hết ca, @ic-b tiếp nhận nhé” rồi thoát. Trong timeline còn một quyết định rollback đang chờ. Hãy viết thông điệp sửa lại.
+The outgoing IC posts "Shift ended, @ic-b take over" and disconnects. A pending rollback decision remains in the timeline. Rewrite the handoff message.
 
-*Gợi ý đáp án:* IC cũ nêu severity, trạng thái, ảnh hưởng, giả thuyết, quyết định đang chờ, rủi ro, owner và mốc cập nhật; hỏi người mới đã truy cập dashboard/timeline và yêu cầu ACK. IC cũ hoặc người dự phòng tiếp tục điều phối cho đến khi người mới nhận; sau đó công bố thời điểm chuyển giao.
+*Suggested answer:* The outgoing IC lists severity, state, impact, hypotheses, pending decisions, risks, owners, and update checkpoint; verifies whether the incoming IC has dashboard/timeline access and requests ACK. The outgoing IC or backup retains coordination until the incoming IC accepts; then announce the transfer timestamp.
 
-### Bài tập D — Diễn tập 10 phút
+### Exercise D — 10-Minute Drill
 
-Phân bốn người thành IC, Ops, Comms và Scribe. Giả lập một cảnh báo lỗi API lan rộng, gắn incident ID thử nghiệm, mở kênh, thực hiện chuỗi `ASSIGN → ACK → ROLE UPDATE`, giao hai hành động có owner và hạn báo lại, rồi thực hiện một lần bàn giao IC. Nhóm quan sát đánh giá xem người tham gia muộn có hiểu **ai đang chỉ huy, tác động hiện tại và quyết định nào còn mở** chỉ từ thông tin ghim và timeline hay không.
+Assign four people as IC, Ops, Comms, and Scribe. Simulate a spreading API error alert, attach a test incident ID, open a channel, execute the `ASSIGN → ACK → ROLE UPDATE` sequence, assign two tasks with owners and report-back deadlines, and perform one IC handoff. Observers evaluate whether a latecomer can tell **who is commanding, what the current impact is, and which decisions remain open** solely from pinned context and the timeline.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao kênh chat và incident record có vai trò khác nhau?
-2. Việc tham gia bridge hoặc nhấn ACK trên pager đã chắc chắn là nhận vai trò IC chưa?
-3. Khi hai nhóm mở hai kênh cho cùng sự cố, cần làm gì để tránh “hai nơi chỉ huy”?
-4. Một bản giao việc hữu ích cần những trường nào?
-5. Trước khi người giữ vai trò cũ rời kênh, phải có bằng chứng gì về việc bàn giao?
-6. Khi kênh chính bị gián đoạn, làm thế nào để vẫn giữ một dòng quyết định và timeline liên tục?
+1. Why do a chat channel and an incident record serve different purposes?
+2. Does joining a bridge or hitting ACK on a pager guarantee IC role acceptance?
+3. When two teams open two channels for the same incident, what must be done to prevent "two command centers"?
+4. Which fields make a task assignment genuinely actionable?
+5. Before an outgoing role holder leaves the channel, what proof of handoff is required?
+6. When the primary channel is disrupted, how do you preserve a continuous decision stream and timeline?
 
-**Kết quả mong đợi:** Trong một sự cố có ảnh hưởng dịch vụ, người học có thể nhanh chóng thiết lập nơi điều phối chính thức, xác nhận người chịu trách nhiệm bằng hành động nhận vai rõ ràng và duy trì được quá trình ra quyết định, truyền thông, bàn giao và truy vết từ lúc kích hoạt đến khi khôi phục.
+**Expected outcome:** During a service-impacting incident, learners can rapidly establish an official coordination hub, confirm accountable owners via explicit role acceptance, and sustain decision-making, communications, handoffs, and traceability from activation through recovery.

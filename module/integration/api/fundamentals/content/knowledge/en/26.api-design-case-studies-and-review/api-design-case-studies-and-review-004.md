@@ -1,12 +1,12 @@
-# Thiết kế cập nhật có điều kiện khi nhiều phía cùng chỉnh sửa dữ liệu
+# Designing Conditional Updates When Multiple Parties Edit Data Simultaneously
 
-Trong một hệ thống tích hợp, cùng một tài nguyên có thể được cập nhật từ nhiều nơi: nhân viên thay đổi thông tin trên trang quản trị, hệ thống ERP đồng bộ giá bán, ứng dụng đối tác sửa mô tả và một tiến trình nền điều chỉnh trạng thái. Nếu hai bên cùng đọc dữ liệu cũ rồi lần lượt ghi lại, cập nhật sau có thể **âm thầm ghi đè** công việc của bên trước. Đây là lỗi *lost update* — một vấn đề về tính đúng đắn của hợp đồng API, không chỉ là lỗi hiển thị.
+In an integrated system, the same resource can be updated from multiple places: staff members change details in an admin portal, an ERP system syncs selling prices, a partner application edits descriptions, and a background process adjusts status. If two parties read stale data and then write back sequentially, the later update can **silently overwrite** the earlier party's work. This is a *lost update* bug — an API contract correctness issue, not merely a display glitch.
 
-Bài học sử dụng một tình huống xuyên hệ thống để thiết kế API cập nhật có điều kiện (*conditional update*). Trọng tâm gồm HTTP `ETag` và `If-Match`, mã trạng thái khi xung đột, cách xử lý ở cơ sở dữ liệu, lựa chọn `PUT`/`PATCH`, khôi phục sau lỗi mạng và kiểm thử hợp đồng giữa các client. Mục tiêu là tạo ra một thiết kế mà **mọi người gọi đều biết khi nào dữ liệu mình đọc đã lỗi thời**, đồng thời dịch vụ nghiệp vụ vẫn kiểm soát quyền và quy tắc cập nhật.
+This lesson uses a cross-system scenario to design a *conditional update* API. The focus covers HTTP `ETag` and `If-Match`, status codes on conflict, database handling, choosing between `PUT`/`PATCH`, recovery after network errors, and contract testing across clients. The goal is a design where **every caller knows when the data it read has gone stale**, while the business service retains control over authorization and update rules.
 
-## 1. Tình huống: ERP và CMS cùng chỉnh sửa một sản phẩm
+## 1. Scenario: ERP and CMS Edit the Same Product
 
-Giả sử Product service quản lý một sản phẩm:
+Suppose a Product service manages a product:
 
 ```json
 {
@@ -21,36 +21,36 @@ Giả sử Product service quản lý một sản phẩm:
 }
 ```
 
-Lúc 09:00, hệ thống **ERP** và giao diện quản trị nội dung (**CMS**) đều tải phiên bản 17 của tài nguyên. ERP dự kiến đổi giá thành 365.000 VND; CMS dự kiến đổi mô tả thành “Giữ nhiệt 8 giờ”.
+At 09:00, both the **ERP** system and the content management interface (**CMS**) load version 17 of the resource. ERP plans to change the price to 365,000 VND; CMS plans to change the description to "Giữ nhiệt 8 giờ".
 
-Nếu API chấp nhận cập nhật vô điều kiện, một chuỗi thao tác có thể xảy ra:
+If the API accepts unconditional updates, a sequence of operations can unfold:
 
-| Thời điểm | ERP | CMS | Trạng thái có thể xảy ra ở server |
+| Time | ERP | CMS | Possible server state |
 | --- | --- | --- | --- |
-| T0 | Đọc giá 380.000, mô tả 6 giờ | Đọc cùng dữ liệu | Phiên bản 17 |
-| T1 | Gửi tài nguyên đầy đủ với giá 365.000 | Chưa lưu | Giá 365.000, mô tả 6 giờ |
-| T2 | — | Gửi bản dữ liệu cũ nhưng sửa mô tả thành 8 giờ | Giá bị ghi lại 380.000, mô tả 8 giờ |
-| T3 | Tưởng giá mới đã được lưu | Tưởng mô tả đã cập nhật | Thay đổi giá của ERP bị mất |
+| T0 | Reads price 380,000, description 6 hours | Reads the same data | Version 17 |
+| T1 | Sends full resource with price 365,000 | Not saved yet | Price 365,000, description 6 hours |
+| T2 | — | Sends old data copy with description changed to 8 hours | Price overwritten back to 380,000, description 8 hours |
+| T3 | Assumes new price was saved | Assumes description was updated | ERP's price change is lost |
 
-Đây là nguy cơ rõ nhất với `PUT` thay thế toàn bộ trạng thái tài nguyên, nhưng `PATCH` cũng có thể gây lỗi khi cùng sửa một trường, khi thay đổi phụ thuộc vào giá trị cũ hoặc khi server tính toán dựa trên snapshot không còn mới.
+This risk is most obvious with `PUT` replacing the entire resource state, but `PATCH` can also cause errors when editing the same field, when a change depends on the old value, or when the server computes based on a snapshot that is no longer current.
 
-**Yêu cầu nghiệp vụ:** Không bên nào được ghi đè âm thầm một phiên bản đã thay đổi sau thời điểm họ đọc. Client phải được biết cập nhật của mình bị từ chối vì dữ liệu đã cũ, có thể đọc bản mới và quyết định gửi lại thay đổi.
+**Business requirement:** No party may silently overwrite a version that changed after the point they read it. The client must be informed that its update was rejected because the data is stale, so it can read the new version and decide whether to resend the change.
 
-## 2. Ba chiến lược cạnh tranh và lựa chọn cho bài toán
+## 2. Three Concurrency Strategies and the Choice for This Problem
 
-| Chiến lược | Cách hoạt động | Đánh đổi |
+| Strategy | How it works | Trade-offs |
 | --- | --- | --- |
-| *Last write wins* | Request đến sau ghi đè kết quả đến trước | Dễ triển khai nhưng có thể làm mất thay đổi mà không cảnh báo |
-| *Pessimistic locking* | Client hoặc server giữ khóa trong khi sửa | Giảm cạnh tranh nhưng có rủi ro khóa lâu, timeout và khó vận hành qua mạng |
-| *Optimistic concurrency control* | Client gửi phiên bản đã đọc; server chỉ cập nhật nếu phiên bản vẫn khớp | Phù hợp API HTTP độc lập, đổi lại client cần xử lý xung đột |
+| *Last write wins* | Later request overwrites earlier result | Easy to implement, but can lose changes without warning |
+| *Pessimistic locking* | Client or server holds a lock while editing | Reduces contention, but risks long-held locks, timeouts, and is hard to operate over a network |
+| *Optimistic concurrency control* | Client sends the version it read; server updates only if the version still matches | Fits independent HTTP APIs, at the cost of requiring clients to handle conflicts |
 
-Với ERP, CMS và đối tác gọi API qua mạng, lựa chọn thường hợp lý là **kiểm soát cạnh tranh lạc quan** (*optimistic concurrency control*). Không giữ khóa cơ sở dữ liệu xuyên suốt thời gian một người đang mở màn hình sửa. Thay vào đó, mỗi tài nguyên có một dấu hiệu phiên bản và mọi yêu cầu thay đổi phải mang điều kiện.
+For ERP, CMS, and partners calling APIs over a network, the usually sensible choice is **optimistic concurrency control**. Database locks are not held across the entire time a user has an edit screen open. Instead, each resource carries a version marker and every change request must carry a precondition.
 
-Hệ thống có thể triển khai điều kiện theo số phiên bản ứng dụng, nhưng khi thiết kế một HTTP API dùng chung, `ETag` kết hợp `If-Match` là cơ chế tiêu chuẩn thuận tiện để diễn đạt điều này ở giao thức.
+A system can implement conditions via an application version number, but when designing a shared HTTP API, `ETag` combined with `If-Match` is a convenient standard mechanism to express this at the protocol level.
 
-## 3. Hợp đồng HTTP: lấy ETag, cập nhật bằng If-Match
+## 3. HTTP Contract: Fetching an ETag and Updating with If-Match
 
-### Bước 1 — Hai client cùng đọc tài nguyên
+### Step 1 — Both clients read the resource
 
 ```http
 GET /v1/products/p-42 HTTP/1.1
@@ -73,13 +73,13 @@ Cache-Control: private, no-cache
 }
 ```
 
-`ETag` là **validator** của phiên bản biểu diễn đã chọn. Giá trị nằm trong dấu ngoặc kép; ở đây `"product-p42-v17"` chỉ là token minh họa, client phải coi nó là giá trị **opaque** và lưu nguyên chuỗi. Trong hệ thống thực, server có thể sinh token từ phiên bản tài nguyên kết hợp định dạng biểu diễn hoặc từ hash thích hợp; client không nên tách chuỗi để tự suy ra số phiên bản.
+`ETag` is the **validator** of the selected representation version. The value is enclosed in double quotes; here `"product-p42-v17"` is only an illustrative token, and clients must treat it as an **opaque** value and store the exact string. In a real system, the server might generate the token from the resource version combined with the representation format or from an appropriate hash; clients should not split the string to infer the version number themselves.
 
-`Cache-Control: private, no-cache` ở ví dụ cho phép bộ nhớ đệm riêng lưu nhưng phải xác thực lại trước khi dùng lại; chính sách cache thực tế phụ thuộc dữ liệu và yêu cầu bảo mật. Nếu biểu diễn chứa dữ liệu nhạy cảm không được phép lưu đệm, có thể cần `no-store`. Dù có cache hay không, client vẫn phải lấy được validator tương ứng dữ liệu mình đang chỉnh sửa.
+`Cache-Control: private, no-cache` in the example allows a private cache to store the response but requires revalidation before reuse; actual caching policy depends on the data and security requirements. If the representation contains sensitive data that must not be cached, `no-store` may be needed. Regardless of caching, the client must still obtain the validator corresponding to the data it is editing.
 
-### Bước 2 — ERP cập nhật giá khi phiên bản còn khớp
+### Step 2 — ERP updates the price while the version still matches
 
-ERP gửi **JSON Patch** với `If-Match` mang ETag đã đọc:
+ERP sends a **JSON Patch** with `If-Match` carrying the ETag it read:
 
 ```http
 PATCH /v1/products/p-42 HTTP/1.1
@@ -92,7 +92,7 @@ Authorization: Bearer <access-token>
 ]
 ```
 
-Product service kiểm tra danh tính, quyền sửa giá, tính hợp lệ nghiệp vụ và điều kiện phiên bản. Vì tài nguyên vẫn ở phiên bản 17, dịch vụ lưu giá mới và phát hành phiên bản 18.
+The Product service checks identity, permission to edit price, business validity, and the version precondition. Because the resource is still at version 17, the service saves the new price and issues version 18.
 
 ```http
 HTTP/1.1 200 OK
@@ -108,11 +108,11 @@ ETag: "product-p42-v18"
 }
 ```
 
-Một lựa chọn khác là `204 No Content` kèm ETag mới khi client không cần body. Dù chọn cách nào, contract phải nói rõ response nào mang biểu diễn mới, client sẽ lấy validator mới từ đâu và body có cấu trúc gì.
+Another option is `204 No Content` with the new ETag when the client does not need the body. Whichever option is chosen, the contract must clearly state which responses carry the new representation, where the client gets the new validator, and what the body structure is.
 
-### Bước 3 — CMS gửi cập nhật từ phiên bản cũ
+### Step 3 — CMS sends an update from the stale version
 
-CMS vẫn giữ `"product-p42-v17"`, dù chỉ muốn đổi mô tả:
+CMS still holds `"product-p42-v17"`, even though it only wants to change the description:
 
 ```http
 PATCH /v1/products/p-42 HTTP/1.1
@@ -125,7 +125,7 @@ Authorization: Bearer <access-token>
 ]
 ```
 
-Server thấy phiên bản hiện tại đã là 18 và **không thực hiện thay đổi**:
+The server sees that the current version is already 18 and **makes no change**:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -133,17 +133,17 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/stale-representation",
-  "title": "Tài nguyên đã thay đổi",
+  "title": "Resource has changed",
   "status": 412,
   "code": "STALE_RESOURCE_VERSION",
-  "detail": "Hãy tải lại tài nguyên trước khi gửi cập nhật.",
+  "detail": "Reload the resource before sending an update.",
   "traceId": "req-84fb2"
 }
 ```
 
-CMS cần tải lại bản mới, so sánh phần mình định sửa với dữ liệu hiện tại, rồi tạo request có `If-Match: "product-p42-v18"`. Nếu người dùng xác nhận cập nhật mô tả, request mới có thể thành công và tạo phiên bản 19. Không được âm thầm thay ETag cũ bằng ETag mới trong khi giữ nguyên một bản `PUT` cũ, vì như vậy vô hiệu hóa mục tiêu phát hiện cập nhật bị mất.
+CMS must reload the latest version, compare the part it intends to edit with the current data, and then build a request with `If-Match: "product-p42-v18"`. If the user confirms the description update, the new request can succeed and create version 19. Never silently swap the old ETag for the new ETag while keeping a stale `PUT` payload, because doing so defeats the purpose of lost-update detection.
 
-### Luồng tổng thể
+### Overall flow
 
 ```mermaid
 sequenceDiagram
@@ -154,32 +154,32 @@ sequenceDiagram
     P-->>E: 200 + ETag "v17"
     C->>P: GET /products/p-42
     P-->>C: 200 + ETag "v17"
-    E->>P: PATCH giá + If-Match "v17"
-    Note over P: So sánh và ghi nguyên tử
+    E->>P: PATCH price + If-Match "v17"
+    Note over P: Compare and write atomically
     P-->>E: 200 + ETag "v18"
-    C->>P: PATCH mô tả + If-Match "v17"
+    C->>P: PATCH description + If-Match "v17"
     P-->>C: 412 Precondition Failed
     C->>P: GET /products/p-42
     P-->>C: 200 + ETag "v18"
-    Note over C: So sánh và quyết định áp dụng lại
-    C->>P: PATCH mô tả + If-Match "v18"
+    Note over C: Compare and decide to reapply
+    C->>P: PATCH description + If-Match "v18"
     P-->>C: 200 + ETag "v19"
 ```
 
-## 4. Hiểu đúng các điều kiện HTTP và mã phản hồi
+## 4. Understanding HTTP Preconditions and Response Codes Correctly
 
-| Tình huống | Phản hồi thường dùng | Lý do |
+| Scenario | Typical response | Reason |
 | --- | --- | --- |
-| `PATCH`/`PUT` có ETag hiện hành và dữ liệu hợp lệ | `200 OK` hoặc `204 No Content` | Cập nhật thành công, trả phiên bản mới nếu phù hợp |
-| Request thiếu `If-Match`, trong khi API quy định bắt buộc | `428 Precondition Required` | Buộc client nêu điều kiện trước khi thay đổi |
-| `If-Match` gửi ETag cũ, không còn khớp | `412 Precondition Failed` | Điều kiện HTTP đã thất bại; không ghi dữ liệu |
-| ETag hợp lệ, nhưng quy tắc nghiệp vụ xung đột (ví dụ đơn đã khóa) | `409 Conflict` hoặc mã khác theo hợp đồng | Đây là xung đột trạng thái nghiệp vụ, không nhất thiết là validator cũ |
-| Body có schema không hợp lệ | `400 Bad Request` hoặc `422 Unprocessable Content` tùy loại lỗi | Phân biệt cú pháp với ngữ nghĩa |
-| Client thiếu quyền sửa tài nguyên hoặc trường dữ liệu | `403 Forbidden`, đôi khi `404 Not Found` theo chính sách không tiết lộ tồn tại | Kiểm tra quyền độc lập với điều kiện phiên bản |
-| Tài nguyên không tồn tại | `404 Not Found` nếu phù hợp chính sách truy cập | Không đồng nhất tự động với tình huống ETag cũ |
-| Request không có thông tin xác thực hợp lệ | `401 Unauthorized` | Trả lỗi xác thực theo hợp đồng, không lộ dữ liệu |
+| `PATCH`/`PUT` has current ETag and valid data | `200 OK` or `204 No Content` | Update succeeded; returns new version if appropriate |
+| Request is missing `If-Match` when required by API policy | `428 Precondition Required` | Forces client to state a precondition before modifying |
+| `If-Match` sends a stale ETag that no longer matches | `412 Precondition Failed` | HTTP precondition failed; no data written |
+| ETag is valid, but a business rule conflicts (e.g., order is locked) | `409 Conflict` or another contract code | This is a business state conflict, not necessarily a stale validator |
+| Body has an invalid schema | `400 Bad Request` or `422 Unprocessable Content` depending on error type | Distinguishes syntax from semantics |
+| Client lacks permission to edit the resource or field | `403 Forbidden`, sometimes `404 Not Found` under a non-disclosure policy | Authorization checked independently of version preconditions |
+| Resource does not exist | `404 Not Found` if consistent with access policy | Do not automatically conflate with a stale ETag |
+| Request lacks valid authentication credentials | `401 Unauthorized` | Returns authentication error per contract without leaking data |
 
-Chính sách “mọi cập nhật phải có điều kiện” có thể trả:
+A policy requiring "all updates must be conditional" can return:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -187,35 +187,35 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/precondition-required",
-  "title": "Thiếu điều kiện cập nhật",
+  "title": "Update precondition is missing",
   "status": 428,
   "code": "IF_MATCH_REQUIRED"
 }
 ```
 
-**Những khác biệt cần nhớ:**
+**Key distinctions to remember:**
 
-- `412 Precondition Failed` nói rằng **điều kiện gắn trong request HTTP không còn thỏa**. Nó khác `409 Conflict` do ràng buộc nghiệp vụ, dù hai tình huống đều có thể cần người dùng can thiệp.
-- `If-Match` dùng **strong comparison**. Một weak ETag như `W/"product-p42-v17"` không thể dùng để so khớp mạnh cho `If-Match`; server không được coi nó như strong ETag cùng nội dung.
-- `If-Match: *` chỉ kiểm tra có biểu diễn hiện hành của tài nguyên, **không ràng buộc phiên bản cụ thể**. Nó không chống lost update theo cách bài học yêu cầu; nếu API bắt buộc token phiên bản cụ thể, cần quy định rõ cách từ chối wildcard trong contract.
-- `If-None-Match` thường gặp khi kiểm tra cache hoặc tạo tài nguyên có điều kiện; không thay thế `If-Match` cho việc chống ghi đè phiên bản đã đọc. `GET` với `If-None-Match` có thể nhận `304 Not Modified` khi dữ liệu chưa thay đổi.
-- `If-Unmodified-Since` có thể dùng khi không có ETag phù hợp, nhưng mốc thời gian HTTP thường có độ chính xác thấp và khó xử lý nhiều cập nhật sát nhau; strong ETag được ưu tiên cho trường hợp cần phát hiện cạnh tranh chặt chẽ.
+- `412 Precondition Failed` means **the precondition attached to the HTTP request no longer holds**. It differs from `409 Conflict` caused by a business constraint, even though both situations may require user intervention.
+- `If-Match` uses **strong comparison**. A weak ETag such as `W/"product-p42-v17"` cannot be used for strong matching in `If-Match`; the server must not treat it as equivalent to a strong ETag with the same content.
+- `If-Match: *` only checks whether a current representation of the resource exists; it **does not bind to a specific version**. It does not prevent lost updates in the way this lesson requires; if the API requires a specific version token, the contract must specify how wildcards are rejected.
+- `If-None-Match` is typically used for cache validation or conditional resource creation; it does not replace `If-Match` for preventing overwrites of a previously read version. A `GET` with `If-None-Match` can receive `304 Not Modified` when the data has not changed.
+- `If-Unmodified-Since` can be used when no suitable ETag exists, but HTTP timestamps typically have low precision and struggle with rapid consecutive updates; strong ETags are preferred when strict contention detection is needed.
 
-Không đưa ETag hoặc nội dung của một tài nguyên chưa được phép đọc vào thông báo lỗi. API nên xác thực và ủy quyền nhất quán trước khi cung cấp thông tin về phiên bản hiện tại.
+Do not include the ETag or contents of a resource the caller is not authorized to read in error messages. The API should authenticate and authorize consistently before disclosing information about the current version.
 
-## 5. Thiết kế PUT hay PATCH để giảm rủi ro ghi đè?
+## 5. Designing PUT or PATCH to Reduce Overwrite Risk
 
-`PUT` biểu đạt việc thay thế trạng thái của tài nguyên đích theo biểu diễn được gửi (trong phạm vi hợp đồng); `PATCH` gửi một tài liệu mô tả phép thay đổi. Cả hai đều cần cơ chế phát hiện phiên bản cũ khi có nhiều người sửa cùng dữ liệu.
+`PUT` expresses replacing the state of the target resource with the submitted representation (within contract boundaries); `PATCH` sends a document describing a set of changes. Both require a stale-version detection mechanism when multiple actors edit the same data.
 
-| Khía cạnh | `PUT` | `PATCH` |
+| Aspect | `PUT` | `PATCH` |
 | --- | --- | --- |
-| Ý nghĩa | Cập nhật/thay thế biểu diễn đích theo hợp đồng | Thực hiện tập thay đổi đối với tài nguyên |
-| Body | Thường là biểu diễn tài nguyên được phép ghi | JSON Patch, JSON Merge Patch hoặc định dạng patch do API định nghĩa |
-| Nguy cơ vô tình ghi đè trường không sửa | Cao nếu gửi lại bản đầy đủ đã cũ | Thấp hơn với patch theo trường, nhưng vẫn có cạnh tranh và điều kiện nghiệp vụ |
-| Tính idempotent theo ngữ nghĩa phương thức | `PUT` là phương thức idempotent | `PATCH` không được bảo đảm idempotent cho mọi loại phép biến đổi |
-| Kiểm soát cạnh tranh | Kèm `If-Match` | Kèm `If-Match`, có thể kết hợp điều kiện trong patch khi thích hợp |
+| Meaning | Updates/replaces the target representation per contract | Applies a set of changes to the resource |
+| Body | Usually the writable resource representation | JSON Patch, JSON Merge Patch, or an API-defined patch format |
+| Risk of accidentally overwriting unedited fields | High if resending a stale full copy | Lower with field-level patches, though contention and business preconditions still apply |
+| Idempotency by method semantics | `PUT` is an idempotent method | `PATCH` is not guaranteed idempotent for all transformation types |
+| Concurrency control | Paired with `If-Match` | Paired with `If-Match`, optionally combined with in-patch conditions where appropriate |
 
-Trong ví dụ, sử dụng `application/json-patch+json` giúp thể hiện chính xác thao tác thay trường:
+In the example, using `application/json-patch+json` expresses the field-replacement operation precisely:
 
 ```json
 [
@@ -223,7 +223,7 @@ Trong ví dụ, sử dụng `application/json-patch+json` giúp thể hiện ch�
 ]
 ```
 
-JSON Patch cũng có phép `test` để kiểm tra giá trị một đường dẫn trước khi thay đổi:
+JSON Patch also provides the `test` operation to check a path's value before applying changes:
 
 ```json
 [
@@ -232,29 +232,29 @@ JSON Patch cũng có phép `test` để kiểm tra giá trị một đường d�
 ]
 ```
 
-`test` là kiểm tra một giá trị cụ thể ở thời điểm áp dụng patch và phải được thực hiện nguyên tử cùng patch; nó **không phải** thay thế chung cho `If-Match` trong chính sách cập nhật theo toàn bộ phiên bản tài nguyên. Nếu `test` không thỏa, cách ánh xạ sang HTTP error cần được API định nghĩa. Với JSON Merge Patch (`application/merge-patch+json`), trường có giá trị `null` có ý nghĩa xóa thành viên, và mảng thường được thay toàn bộ; đây là điểm quan trọng khi cập nhật một phần dữ liệu.
+`test` checks a specific value at patch application time and must execute atomically with the patch; it is **not** a general replacement for `If-Match` in a full-resource versioned update policy. If `test` fails, the mapping to an HTTP error must be defined by the API. With JSON Merge Patch (`application/merge-patch+json`), a field with value `null` means removing that member, and arrays are generally replaced as a whole; this is an important detail when doing partial updates.
 
-Nếu ERP và CMS thường xuyên cập nhật hai phần hoàn toàn độc lập, kiểm tra ETag của **toàn bộ sản phẩm** có thể dẫn đến xung đột dù nội dung hai bên không đụng nhau. Có thể cân nhắc tách nguồn tài nguyên theo ranh giới nghiệp vụ, ví dụ `/products/p-42/pricing` và `/products/p-42/content`, với validator riêng và quyền sở hữu rõ ràng. Cần đảm bảo màn hình tổng hợp có hợp đồng nhất quán; đừng tách chỉ để né việc giải quyết xung đột nghiệp vụ thực.
+If ERP and CMS frequently update two completely independent parts, checking an ETag over the **entire product** can cause conflicts even when their edits do not overlap. Consider splitting resources along business boundaries, such as `/products/p-42/pricing` and `/products/p-42/content`, with separate validators and clear ownership. Ensure any composite view has a consistent contract; do not split resources merely to avoid resolving real business conflicts.
 
-## 6. Điều kiện HTTP chỉ có ích nếu thao tác kiểm tra và ghi là nguyên tử
+## 6. HTTP Preconditions Only Help If Check-and-Write Is Atomic
 
-Một lỗi triển khai phổ biến:
+A common implementation bug:
 
 ```text
 1. SELECT version FROM products WHERE id = 'p-42'  -> 17
-2. So sánh với If-Match -> khớp
-3. Request khác cũng đọc được version 17 và so sánh -> khớp
-4. Cả hai UPDATE mà không có điều kiện phiên bản
-5. Một thay đổi bị ghi đè
+2. Compare with If-Match -> match
+3. Another request also reads version 17 and compares -> match
+4. Both execute UPDATE without a version condition
+5. One change is overwritten
 ```
 
-Server đã “kiểm tra ETag” nhưng vẫn có *race condition*. Quyết định và thao tác ghi phải được nối bằng một cơ chế **atomic compare-and-set**, chẳng hạn khóa bản ghi trong giao dịch hoặc câu `UPDATE ... WHERE version = :expected_version`.
+The server "checked the ETag" yet still has a *race condition*. The check and the write must be linked by an **atomic compare-and-set** mechanism, such as locking the row within a transaction or executing `UPDATE ... WHERE version = :expected_version`.
 
-Ví dụ SQL mang tính minh họa:
+Illustrative SQL example:
 
 ```sql
--- Chỉ chạy sau khi xác thực, kiểm tra quyền sửa giá,
--- phân tích If-Match và xác thực dữ liệu đầu vào.
+-- Run only after authentication, checking price-edit permissions,
+-- parsing If-Match, and validating input data.
 UPDATE products
 SET price_amount = :new_amount,
     version = version + 1
@@ -262,150 +262,150 @@ WHERE product_id = :product_id
   AND version = :expected_version;
 ```
 
-Nếu số bản ghi bị cập nhật là **1**, phiên bản đã khớp tại thời điểm ghi. Nếu là **0**, có thể đã xảy ra cạnh tranh hoặc tài nguyên không còn tồn tại; server cần kiểm tra trạng thái thực tế và chính sách truy cập để trả lỗi phù hợp. Không được xem kết quả bằng 0 như thành công.
+If the number of affected rows is **1**, the version matched at write time. If it is **0**, contention occurred or the resource no longer exists; the server must inspect the actual state and access policy to return the appropriate error. Never treat 0 affected rows as success.
 
-Một lộ trình triển khai ở Product service:
+An implementation flow inside the Product service:
 
-1. **Xác thực request:** kiểm tra credentials, quyền truy cập tài nguyên và quyền sửa **từng trường**. ERP có thể được sửa giá, CMS chỉ được sửa nội dung.
-2. **Kiểm tra hợp đồng:** xác nhận phương thức, media type, cú pháp `If-Match`, schema patch và các path được phép thay đổi. Thiếu điều kiện thì trả `428`.
-3. **Lấy snapshot có thẩm quyền:** xác định biểu diễn hiện hành và ánh xạ validator sang phiên bản lưu trữ hợp lệ. Không sử dụng bản cache cũ để quyết định cập nhật.
-4. **Kiểm tra điều kiện trước khi có tác dụng phụ:** nếu không khớp thì trả `412`. Kiểm tra điều kiện và ghi phải an toàn trước thay đổi đồng thời.
-5. **Kiểm tra bất biến nghiệp vụ:** tính hợp lệ của giá, trạng thái sản phẩm, phạm vi tenant, quy định thay đổi trường; thực hiện trên trạng thái phù hợp với giao dịch.
-6. **Ghi nguyên tử:** áp dụng thay đổi và tăng version cùng giao dịch/cơ chế CAS. Nếu CAS thất bại do một request khác thắng, trả `412` theo contract.
-7. **Phát hành biểu diễn và ETag mới:** trả `200` + body, hoặc `204`; ghi log/trace, phát event bằng cơ chế nhất quán như transactional outbox nếu cần.
+1. **Authenticate and authorize the request:** verify credentials, resource access permission, and **field-level** edit permission. ERP may edit prices; CMS may only edit content.
+2. **Validate the contract:** verify method, media type, `If-Match` syntax, patch schema, and allowed paths. Return `428` if the precondition is missing.
+3. **Fetch the authoritative snapshot:** determine the current representation and map the validator to the authoritative storage version. Do not use a stale cache copy to make update decisions.
+4. **Evaluate the precondition before side effects:** if mismatched, return `412`. The condition check and write must be safe against concurrent modifications.
+5. **Validate business invariants:** price validity, product status, tenant scope, field-change rules; perform checks against transactionally consistent state.
+6. **Write atomically:** apply the change and increment version in the same transaction/CAS mechanism. If CAS fails because another request won, return `412` per contract.
+7. **Issue the new representation and ETag:** return `200` + body or `204`; emit logs/traces and publish events using a consistent mechanism such as transactional outbox if needed.
 
 ```mermaid
 flowchart TD
-    A["Nhận PUT/PATCH"] --> B{"Có điều kiện phiên bản cụ thể?"}
-    B -- "Không" --> R428["428 Precondition Required / lỗi contract phù hợp"]
-    B -- "Có" --> C["Xác thực, phân quyền, kiểm tra schema"]
-    C --> D{"Phiên bản hiện tại khớp?"}
-    D -- "Không" --> R412["412 Precondition Failed"]
-    D -- "Có" --> E["Kiểm tra quy tắc nghiệp vụ"]
-    E --> F{"Hợp lệ?"}
-    F -- "Không" --> R409["Lỗi nghiệp vụ phù hợp"]
-    F -- "Có" --> G["Ghi atomically với version = expected"]
-    G --> H{"Ghi thành công?"}
-    H -- "Không, bị cạnh tranh" --> R412
-    H -- "Có" --> OK["200/204 + ETag mới"]
+    A["Receive PUT/PATCH"] --> B{"Specific version precondition present?"}
+    B -- "No" --> R428["428 Precondition Required / appropriate contract error"]
+    B -- "Yes" --> C["Authenticate, authorize, validate schema"]
+    C --> D{"Current version matches?"}
+    D -- "No" --> R412["412 Precondition Failed"]
+    D -- "Yes" --> E["Validate business rules"]
+    E --> F{"Valid?"}
+    F -- "No" --> R409["Appropriate business error"]
+    F -- "Yes" --> G["Write atomically with version = expected"]
+    G --> H{"Write succeeded?"}
+    H -- "No, lost race" --> R412
+    H -- "Yes" --> OK["200/204 + new ETag"]
 ```
 
-Sơ đồ đơn giản hóa thứ tự để nhấn mạnh điều kiện cập nhật. Triển khai thực tế cần xử lý xác thực/ủy quyền trước khi tiết lộ tình trạng tồn tại hay phiên bản, và kiểm tra dữ liệu trong cùng ranh giới giao dịch thích hợp.
+The diagram simplifies the order to emphasize the update precondition. A real implementation must handle authentication/authorization before disclosing existence or version status, and validate data within the appropriate transaction boundary.
 
-**Cảnh báo về ETag và biểu diễn:** HTTP ETag xác thực **biểu diễn được chọn**, không phải mặc định là một cột version dùng chung cho mọi response. Nếu API hỗ trợ nhiều biểu diễn, định dạng/`Content-Encoding` hoặc tập trường, các biến thể khác byte không được tùy tiện dùng chung một strong ETag chỉ vì cùng bản ghi. Thiết kế token cần phù hợp với cách sinh biểu diễn, cơ chế `Vary` khi có content negotiation và so khớp mạnh của `If-Match`. Số version trong DB là công cụ thực hiện CAS; HTTP validator phải tuân theo ngữ nghĩa của biểu diễn bên ngoài.
+**Warning about ETag and representations:** An HTTP ETag validates **the selected representation**, not by default a single database version column shared across every response. If the API supports multiple representations, formats/`Content-Encoding`, or field sets, byte-different variants must not arbitrarily share the same strong ETag just because they come from the same row. Token generation must align with representation serialization, `Vary` behavior under content negotiation, and strong comparison for `If-Match`. The DB version number is an internal CAS tool; the HTTP validator must obey external representation semantics.
 
-## 7. Client xử lý 412 như thế nào để không mất thay đổi?
+## 7. How Should Clients Handle 412 Without Losing Changes?
 
-Không phải mọi xung đột đều cần một hộp thoại. Nhưng client phải phân biệt **sửa được một cách chắc chắn** với **cần người dùng quyết định**.
+Not every conflict needs a dialog box. However, clients must distinguish **safely auto-resolvable changes** from **changes requiring user decision**.
 
-Quy trình gợi ý cho CMS:
+Recommended flow for CMS:
 
-1. Lưu **snapshot gốc**, ETag và **ý định chỉnh sửa** của người dùng, ví dụ “đổi mô tả từ 6 giờ thành 8 giờ”.
-2. Gửi `PATCH` hoặc `PUT` có `If-Match` tương ứng.
-3. Nếu `2xx`: dùng body/ETag mới trả về hoặc đọc lại tài nguyên theo contract.
-4. Nếu `412`: `GET` bản mới và so sánh **snapshot gốc – bản hiện tại – thay đổi người dùng**.
-5. Nếu bản hiện tại chỉ thay đổi các trường độc lập, có thể đề xuất áp dụng lại patch trên bản mới; chỉ tự động thực hiện khi quy tắc merge đã được kiểm chứng là an toàn.
-6. Nếu cùng một trường thay đổi, ví dụ CMS A sửa mô tả “8 giờ” còn CMS B sửa “10 giờ”, cần chọn giữ bản mới, sửa tiếp hoặc yêu cầu người dùng quyết định.
-7. Gửi yêu cầu tiếp theo với **ETag mới**, có thể gặp thêm xung đột nếu có bên thứ ba sửa trong lúc xử lý.
+1. Store the **original snapshot**, ETag, and the user's **edit intent**, e.g., "change description from 6 hours to 8 hours".
+2. Send `PATCH` or `PUT` with the corresponding `If-Match`.
+3. On `2xx`: adopt the returned new body/ETag or re-read the resource per contract.
+4. On `412`: `GET` the new version and compare **original snapshot – current version – user's changes**.
+5. If the current version only changed independent fields, offer to reapply the patch onto the new version; automate this only when merge rules have been verified safe.
+6. If the same field changed — for example CMS A edited description to "8 hours" while CMS B edited it to "10 hours" — choose to keep the new version, edit further, or prompt the user to decide.
+7. Send the next request with the **new ETag**, which may still encounter another conflict if a third party edits in the meantime.
 
 ```text
-Snapshot gốc (v17)     Hiện tại (v18)         Ý định của CMS
-price = 380000         price = 365000         không đổi giá
-description = 6 giờ    description = 6 giờ    description = 8 giờ
+Original snapshot (v17) Current (v18)          CMS intent
+price = 380000          price = 365000         price unchanged
+description = 6 hours   description = 6 hours  description = 8 hours
 
-=> Có thể đề xuất giữ price=365000 và đổi description=8 giờ.
+=> Can offer to keep price=365000 and apply description=8 hours.
 
-Snapshot gốc (v17)     Hiện tại (v18)         Ý định của CMS
-description = 6 giờ    description = 10 giờ   description = 8 giờ
+Original snapshot (v17) Current (v18)          CMS intent
+description = 6 hours   description = 10 hours description = 8 hours
 
-=> Trùng trường sửa: cần quy tắc phân giải hoặc quyết định của người dùng.
+=> Conflicting field edit: requires resolution rule or user decision.
 ```
 
-Với hệ thống đồng bộ tự động, không nên retry `412` vô hạn bằng cách tải ETag mới rồi gửi lại cùng toàn bộ nội dung cũ. Cần một chính sách xung đột xác định được: quyền ưu tiên nguồn dữ liệu, hợp nhất theo trường, hàng đợi phê duyệt hoặc chuyển trạng thái “cần đối soát”. Mọi lần retry phải có giới hạn thời gian và số lần thử; xung đột kéo dài nên tạo sự kiện để vận hành xử lý.
+For automated sync systems, do not infinitely retry `412` by fetching the new ETag and resending the entire old payload. Define a deterministic conflict policy: source-of-truth priority, field-level merge, approval queue, or transition to a "needs reconciliation" state. Every retry loop must have time and attempt limits; persistent conflicts should raise an operational alert.
 
-## 8. Phân biệt ba vấn đề: stale version, request trùng và thay đổi nghiệp vụ
+## 8. Distinguishing Three Problems: Stale Version, Duplicate Request, and Business Change
 
-Khi tích hợp qua mạng, người gọi có thể gặp ba trường hợp độc lập:
+Over a network integration, callers can encounter three independent issues:
 
-| Vấn đề | Biểu hiện | Công cụ chính |
+| Issue | Symptom | Primary tool |
 | --- | --- | --- |
-| **Stale version** | Client sửa dựa trên phiên bản cũ | `If-Match`, ETag, CAS, `412` |
-| **Yêu cầu lặp lại** | Client không nhận được response, gửi request lần nữa | Idempotency theo ngữ nghĩa và/hoặc khóa idempotency có cơ chế lưu kết quả |
-| **Xung đột quy tắc nghiệp vụ** | Trạng thái mới vi phạm điều kiện, dù ETag hiện hành | Kiểm tra nghiệp vụ, mã lỗi nhất quán, có thể là `409` |
+| **Stale version** | Client edits based on an outdated version | `If-Match`, ETag, CAS, `412` |
+| **Duplicate request** | Client never receives response and resends the request | Semantic idempotency and/or an idempotency key with result storage |
+| **Business rule conflict** | New state violates a rule even with the current ETag | Business validation, consistent error code, possibly `409` |
 
-Ví dụ, ERP cập nhật giá thành công nhưng response bị mất giữa đường. ERP không được kết luận rằng server chưa ghi; gửi lại `PATCH` với ETag cũ có thể nhận `412` vì **chính request trước đó đã tăng version**. Client cần truy vấn trạng thái mới, xác định giá đã là 365.000 hay chưa, rồi mới quyết định thao tác tiếp theo.
+For example, ERP updates the price successfully, but the response is lost in transit. ERP must not conclude that the server failed to write; resending `PATCH` with the old ETag may return `412` because **the previous request itself incremented the version**. The client must query the current state, verify whether the price is already 365,000, and then decide the next step.
 
-Nếu API hỗ trợ `Idempotency-Key`, server phải mô tả phạm vi khóa, thời gian lưu, cách nhận diện cùng payload và cách trả lại kết quả cho request gửi lặp. Chỉ thêm header mà không lưu và tra soát khóa ở server không tạo ra idempotency. `If-Match` và idempotency có thể bổ sung cho nhau, nhưng phục vụ hai mục tiêu khác nhau.
+If an API supports `Idempotency-Key`, the server must document the key scope, retention window, how matching payloads are identified, and how stored results are replayed on retry. Simply adding the header without storing and checking keys server-side does not provide idempotency. `If-Match` and idempotency can complement each other, but they serve two distinct goals.
 
-Một tình huống khác: CMS có ETag mới nhất, nhưng sản phẩm đã bị khóa vì chương trình khuyến mãi. Request không được sửa giá dù phiên bản khớp. Đó là quyết định của Product service theo chính sách nghiệp vụ, không thể bỏ qua nhờ ETag hợp lệ.
+Another scenario: CMS holds the latest ETag, but the product is locked due to a promotional campaign. The request cannot modify the price even though the version matches. That is a business-policy decision by the Product service and cannot be bypassed by a valid ETag.
 
-## 9. Các ranh giới khó: gateway, BFF, cache và nhiều dịch vụ
+## 9. Tricky Boundaries: Gateway, BFF, Cache, and Multiple Services
 
-### Gateway và BFF phải giữ nguyên ý nghĩa điều kiện
+### Gateway and BFF must preserve precondition semantics
 
-API gateway có thể xác thực, giới hạn lưu lượng, định tuyến và ghi trace, nhưng không nên âm thầm bỏ `If-Match`. Nếu BFF biến đổi response cho ứng dụng mobile, cần xác định ETag nào thuộc **biểu diễn BFF**, ETag nào thuộc **biểu diễn của Product service**. Không tùy tiện sao chép strong ETag của một JSON nội bộ sang JSON được biến đổi rồi coi chúng hoàn toàn tương đương.
+An API gateway may authenticate, rate-limit, route, and trace, but must not silently strip `If-Match`. If a BFF transforms responses for a mobile app, define which ETag belongs to the **BFF representation** and which belongs to the **Product service representation**. Never blindly copy a strong ETag from an internal JSON payload onto a transformed JSON payload and treat them as equivalent.
 
-Một thiết kế hợp lệ là BFF phát hành version token thuộc hợp đồng của nó, ánh xạ đúng về revision có thẩm quyền khi gửi thay đổi và giải quyết race bằng điều kiện nguyên tử ở Product service. Nếu BFF chỉ forward nguyên dạng biểu diễn và ETag, nó cần bảo đảm các điều kiện của HTTP validator vẫn đúng. Không để BFF tự `GET` ETag mới nhất rồi gắn vào request có nội dung cũ chỉ nhằm làm request vượt qua `412`.
+A valid design has the BFF issue version tokens belonging to its own contract, map them accurately to the authoritative revision when submitting changes, and resolve races via atomic preconditions at the Product service. If the BFF forwards representations and ETags verbatim, it must ensure HTTP validator conditions remain intact. Never let the BFF automatically `GET` the latest ETag and attach it to a stale request just to bypass `412`.
 
-### Cache và replica đọc có thể làm client nhìn thấy phiên bản cũ
+### Caches and read replicas can expose stale versions to clients
 
-Client có thể lấy một response được cache hợp lệ, sau đó tài nguyên được bên khác thay đổi. `If-Match` vẫn bảo vệ cập nhật nếu server so sánh với bản có thẩm quyền tại thời điểm ghi. Ngược lại, nếu server so sánh trên read replica đang chậm rồi ghi ở primary không dùng CAS, điều kiện có thể được đánh giá sai.
+A client may receive a valid cached response while another party subsequently updates the resource. `If-Match` still protects updates as long as the server compares against the authoritative copy at write time. Conversely, if the server evaluates the precondition against a lagging read replica and then writes to the primary without CAS, the condition can be evaluated incorrectly.
 
-Để đảm bảo đúng, lớp ghi cần một cơ chế kiểm tra phiên bản nguyên tử với nguồn dữ liệu chủ; không dựa vào dữ liệu cache hoặc replica không đồng bộ làm quyết định cuối cùng. Có thể yêu cầu dữ liệu GET mới đủ tính nhất quán cho loại tác vụ đang hỗ trợ, nhưng ngay cả khi đọc rất mới, update vẫn cần kiểm tra cạnh tranh.
+To guarantee correctness, the write path needs an atomic version check against the primary source of truth; do not rely on cached data or asynchronous replicas for the final decision. You may require sufficiently fresh `GET` reads for the supported workflow, but even with fresh reads, updates still require concurrency checks.
 
-### Một ETag không giải quyết giao dịch xuyên nhiều dịch vụ
+### One ETag does not solve cross-service transactions
 
-Giả sử thao tác “xác nhận đơn” vừa cập nhật Order service, vừa yêu cầu Inventory giữ hàng và Payment thu tiền. ETag của Order resource chỉ bảo vệ điều kiện phiên bản của **Order**; nó không tự làm cả ba hệ thống commit nguyên tử.
+Suppose an "order confirmation" operation updates the Order service, asks Inventory to reserve stock, and calls Payment to capture funds. The Order resource's ETag protects only the **Order** version condition; it does not make all three systems commit atomically.
 
-Cần phân định quy trình nghiệp vụ: service nào sở hữu trạng thái, thao tác nào đồng bộ, trạng thái trung gian như `PENDING`/`CONFIRMED`/`FAILED`, idempotency giữa các bước, phát sự kiện bằng outbox, và hành động bù trừ/đối soát khi dependency lỗi. Đặc biệt, timeout ở Payment không chứng minh giao dịch chắc chắn thất bại; phải kiểm tra trạng thái với mã tương quan thay vì gửi lệnh thu tiền mới không kiểm soát.
+Define the business workflow explicitly: which service owns which state, which steps are synchronous, intermediate states such as `PENDING`/`CONFIRMED`/`FAILED`, idempotency across steps, event publication via outbox, and compensation/reconciliation when a dependency fails. In particular, a Payment timeout does not prove the transaction failed; check status using a correlation ID rather than blindly issuing a new charge.
 
-## 10. Bộ kiểm thử hợp đồng cho cập nhật có điều kiện
+## 10. Contract Test Suite for Conditional Updates
 
-Chỉ kiểm tra request thành công là chưa đủ. Cần cố tình tạo xung đột để chứng minh rằng API không đánh mất dữ liệu:
+Testing only successful requests is not enough. Intentionally provoke conflicts to prove the API does not lose data:
 
-| Kịch bản kiểm thử | Kỳ vọng | Điểm cần xác minh |
+| Test scenario | Expected result | What to verify |
 | --- | --- | --- |
-| `GET` trả tài nguyên hiện hành | `200` với strong `ETag` đúng biểu diễn | Body và validator đồng bộ |
-| Cập nhật với `If-Match` khớp | `200`/`204`, phiên bản mới | Giá trị lưu đúng, ETag mới và version tăng |
-| Thiếu `If-Match` khi policy bắt buộc | `428`, không ghi | Không phát side effect hoặc event nghiệp vụ |
-| Cập nhật bằng ETag cũ | `412`, không ghi | Dữ liệu bên thắng giữ nguyên |
-| Hai client PATCH đồng thời với cùng ETag | Tối đa một update thành công trên version đó | CAS nguyên tử, không lost update |
-| Weak ETag trong `If-Match` | Không được khớp như strong validator | Chính sách báo lỗi nhất quán |
-| `If-Match: *` | Không được xem như bảo vệ version cụ thể | Contract từ chối hoặc xử lý theo chính sách rõ |
-| Client không có quyền sửa giá | `403`/`404` theo chính sách | Không lộ dữ liệu và không thay đổi giá |
-| ETag đúng nhưng giá âm hoặc trạng thái bị khóa | Lỗi validation/nghiệp vụ phù hợp | Bất biến nghiệp vụ được giữ |
-| Response sau khi update bị mất | Client đọc lại, giải quyết request mơ hồ an toàn | Không cập nhật trùng có tác dụng phụ |
-| BFF chuyển tiếp request | Điều kiện không bị bỏ, mã `412` đến client | Contract trên từng hop phù hợp |
-| Client gửi `PATCH` nhiều thao tác, một thao tác lỗi | Patch thất bại theo ngữ nghĩa định dạng, không lưu một nửa | Tính nguyên tử của áp dụng patch |
-| Có nhiều biến thể response | ETag strong không sai ngữ nghĩa của biểu diễn | Vary/serialization/định dạng phù hợp |
+| `GET` returns current resource | `200` with strong `ETag` matching representation | Body and validator are in sync |
+| Update with matching `If-Match` | `200`/`204`, new version | Stored value is correct, new ETag issued, version incremented |
+| Missing `If-Match` when policy requires it | `428`, no write | No side effects or business events emitted |
+| Update with stale ETag | `412`, no write | Winning party's data remains intact |
+| Two clients `PATCH` concurrently with the same ETag | At most one update succeeds on that version | Atomic CAS, no lost update |
+| Weak ETag in `If-Match` | Must not match as a strong validator | Consistent error-reporting policy |
+| `If-Match: *` | Must not count as specific-version protection | Contract rejects or handles per explicit policy |
+| Client lacks permission to edit price | `403`/`404` per policy | No data leaked and price unchanged |
+| Valid ETag but negative price or locked state | Appropriate validation/business error | Business invariants preserved |
+| Response lost after update | Client re-reads and safely resolves ambiguous request | No duplicate update with unintended side effects |
+| BFF forwards request | Precondition is preserved, `412` reaches client | Per-hop contract is consistent |
+| Client sends multi-op `PATCH`, one op fails | Patch fails per format semantics, no partial save | Atomicity of patch application |
+| Multiple response variants exist | Strong ETag does not violate representation semantics | Appropriate `Vary`/serialization/format handling |
 
-Một kiểm thử cạnh tranh đáng giá là cho hai request đọc cùng version, rồi dùng barrier hoặc công cụ kiểm thử đồng thời để cả hai bắt đầu ghi gần như cùng lúc. Sau khi hoàn tất, xác minh kết quả lưu và số bản ghi cập nhật thay vì chỉ nhìn mã HTTP. Nếu một request trả `200` và request còn lại trả `412`, đồng thời trạng thái cuối đúng và không có side effect thừa, hành vi đã phù hợp với chính sách “một cập nhật thắng trên một version”.
+A valuable concurrency test has two requests read the same version, then uses a barrier or concurrency harness so both begin writing nearly simultaneously. After completion, inspect the persisted state and affected row count rather than checking HTTP status codes alone. If one request returns `200` and the other returns `412`, while the final state is right and no extra side effects occurred, the behavior matches the "one winning update per version" policy.
 
-## 11. Bài tập rà soát thiết kế
+## 11. Design Review Exercise
 
-Hãy xem đề xuất sau của một nhóm phát triển:
+Examine the following proposal from a development team:
 
-> “Cho CMS gửi `PUT /products/p-42` với toàn bộ JSON. Nếu có `409`, BFF sẽ tự gọi GET lấy ETag mới nhất rồi gửi lại đúng JSON cũ. Gateway sẽ gắn thêm `If-Match` cho các request chưa có để mobile không cần quản lý phiên bản.”
+> "Let CMS send `PUT /products/p-42` with the full JSON. If it gets `409`, the BFF will automatically call GET for the latest ETag and resend the exact same old JSON. The gateway will attach `If-Match` for requests missing it so mobile does not have to manage versions."
 
-Đề xuất có ba vấn đề:
+The proposal has three flaws:
 
-1. **Gateway tự gắn phiên bản mới nhất:** client không còn chứng minh rằng mình đã chỉnh sửa trên phiên bản nào. Điều kiện bị biến thành hình thức và không bảo vệ lost update.
-2. **BFF tự retry toàn bộ JSON cũ:** dữ liệu khác vừa được ERP cập nhật vẫn có thể bị ghi đè sau khi BFF dùng ETag mới. Client phải quyết định merge hoặc giải quyết xung đột.
-3. **Không phân biệt lỗi:** `409` có thể là xung đột nghiệp vụ; ETag cũ phải được xử lý theo `412`. Dùng chung mọi mã lỗi khiến client xử lý sai.
+1. **Gateway auto-attaching the latest version:** the client no longer proves which version it edited against. The precondition becomes ceremonial and fails to prevent lost updates.
+2. **BFF auto-retrying the full old JSON:** unrelated fields just updated by ERP will still be overwritten once the BFF swaps in the new ETag. The client must decide how to merge or resolve the conflict.
+3. **Conflating errors:** `409` may represent a business conflict; a stale ETag should be handled as `412`. Collapsing all errors causes clients to take the wrong recovery path.
 
-Phương án sửa là giữ ETag đúng với biểu diễn mà client đọc, bắt buộc `If-Match` khi cập nhật, kiểm tra quyền/điều kiện/ghi nguyên tử ở Product service, và thiết kế nhánh xử lý `412` rõ ràng trong CMS. Với dữ liệu có chủ sở hữu theo lĩnh vực khác nhau, cân nhắc API cập nhật và quyền sửa theo ranh giới đó.
+The fix is to keep ETags bound to the representation the client actually read, require `If-Match` on updates, enforce authorization/precondition/atomic writes in the Product service, and design an explicit `412` handling path in CMS. For data with distinct domain owners, consider splitting update APIs and write permissions along those boundaries.
 
-## 12. Checklist cho bản thiết kế cuối
+## 12. Checklist for the Final Design
 
-Trước khi thông qua hợp đồng cập nhật một tài nguyên dùng chung, nhóm cần trả lời:
+Before approving an update contract for a shared resource, the team should answer:
 
-- **Nguồn chân lý:** dịch vụ nào sở hữu tài nguyên và quyền đổi từng trường? Có bên nào đang đồng bộ giá trị theo chiều ngược lại khiến phiên bản thay đổi liên tục không?
-- **Validator:** `GET` có trả strong ETag tương ứng biểu diễn không? Mọi đường cập nhật có dùng điều kiện phiên bản cụ thể không? ETag có được quản lý đúng khi thay đổi định dạng hoặc phiên bản API không?
-- **Phương thức và body:** chọn `PUT` hay `PATCH` vì ngữ nghĩa nào? Các đường dẫn patch được phép là gì? Thao tác trên mảng, `null` và dữ liệu thiếu được hiểu thế nào?
-- **Atomicity:** server có CAS/transaction bảo đảm không có khoảng trống giữa so sánh và ghi không? Nếu CAS thất bại, có tránh mọi tác dụng phụ không?
-- **Mã lỗi:** phân biệt thiếu điều kiện (`428`), điều kiện không khớp (`412`), xung đột nghiệp vụ (`409`) và lỗi xác thực/phân quyền không?
-- **Client sau xung đột:** có giữ bản gốc, ý định sửa và trạng thái hiện tại để merge có kiểm soát? Có giới hạn retry và cảnh báo đồng bộ lỗi kéo dài không?
-- **Độ tin cậy:** có xử lý mất response sau commit, retry và idempotency? Có bảo vệ dữ liệu khi BFF/gateway/cache/read replica tham gia không?
-- **Kiểm thử:** đã chạy đồng thời hai request cùng ETag và xác minh trạng thái cuối, side effect, event và phản hồi chưa?
+- **Source of truth:** which service owns the resource and edit rights for each field? Is another system syncing values in the reverse direction and causing constant version churn?
+- **Validator:** does `GET` return a strong ETag matching the representation? Do all update paths enforce a specific version precondition? Are ETags handled properly when formats or API versions change?
+- **Method and body:** is `PUT` or `PATCH` chosen for clear semantic reasons? Which patch paths are allowed? How are arrays, `null`, and missing fields interpreted?
+- **Atomicity:** does the server use CAS/transactions so there is no gap between compare and write? If CAS fails, are all side effects avoided?
+- **Error codes:** are missing precondition (`428`), precondition mismatch (`412`), business conflict (`409`), and authn/authz errors clearly separated?
+- **Client post-conflict:** does the client retain the original snapshot, edit intent, and current state for controlled merging? Are there retry limits and alerts for persistent sync failures?
+- **Reliability:** are lost responses after commit, retries, and idempotency handled? Is data protected when BFFs, gateways, caches, or read replicas are involved?
+- **Testing:** have two concurrent requests with the same ETag been executed and verified against final state, side effects, events, and responses?
 
-**Điểm cần ghi nhớ:** Khi nhiều hệ thống cùng chỉnh sửa một tài nguyên, “request hợp lệ” chưa đủ để cho phép ghi. Client cần trình bày **phiên bản mà mình đã đọc**, server cần **so khớp và cập nhật nguyên tử**, còn hợp đồng API phải giúp người gọi **nhận diện và xử lý xung đột**. `ETag` + `If-Match` cùng một cơ chế lưu trữ có điều kiện giúp bảo vệ dữ liệu khỏi cập nhật bị mất mà không phải giữ khóa mạng xuyên suốt thời gian người dùng chỉnh sửa.
+**Key takeaway:** When multiple systems edit the same resource, a "valid request" is not enough to allow a write. The client must present **the version it read**, the server must **compare and update atomically**, and the API contract must help callers **detect and resolve conflicts**. `ETag` + `If-Match` paired with conditional persistence protect data from lost updates without holding network locks while users edit.

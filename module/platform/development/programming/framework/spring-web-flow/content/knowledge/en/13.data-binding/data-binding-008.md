@@ -1,16 +1,16 @@
-# Dữ liệu kết quả trong FlowExecutionOutcome
+# Result data in FlowExecutionOutcome
 
-Spring Web Flow điều khiển hành trình web nhiều bước bằng flow, state, event và transition. Trong quá trình đó, dữ liệu có thể được giữ trong request scope, view scope, flow scope hoặc conversation scope để phục vụ các bước đang chạy. Khi một flow kết thúc, ứng dụng thường cần chuyển một phần kết quả ra ngoài flow, chẳng hạn mã đặt chỗ vừa tạo, trạng thái hoàn tất hoặc mã tham chiếu của giao dịch.
+Spring Web Flow drives multi-step web journeys using flows, states, events, and transitions. Along the way, data may be held in request scope, view scope, flow scope, or conversation scope to serve active steps. When a flow finishes, the application often needs to pass part of the result outside the flow—such as a newly created booking ID, a completion status, or a transaction reference code.
 
-**FlowExecutionOutcome** là đối tượng thể hiện kết quả khi một flow execution kết thúc. Nó cung cấp thông tin về flow và các giá trị output được khai báo ở end-state. Trong tích hợp Spring MVC, một **FlowHandler** có thể nhận outcome này để quyết định phản hồi tiếp theo, ví dụ chuyển hướng người dùng đến trang chi tiết dựa trên mã đặt chỗ.
+**FlowExecutionOutcome** is the object representing the result when a flow execution ends. It provides information about the flow outcome and the output values declared on the end-state. In Spring MVC integration, a **FlowHandler** can receive this outcome to decide the next response, such as redirecting the user to a details page based on the booking ID.
 
-Điểm quan trọng là phân biệt dữ liệu nội bộ của flow với dữ liệu kết quả được xuất ra. Không phải mọi biến trong flow scope đều tự động trở thành output. Flow cần khai báo rõ giá trị nào được xuất tại end-state để lớp tích hợp bên ngoài nhận được một hợp đồng dữ liệu nhỏ, có chủ đích.
+The key point is distinguishing internal flow data from exported result data. Not every variable in flow scope automatically becomes an output. A flow must explicitly declare which values are exported at the end-state so external integration layers receive a small, intentional data contract.
 
-## 1. FlowExecutionOutcome xuất hiện khi nào?
+## 1. When does FlowExecutionOutcome appear?
 
-Một flow execution có thể tạm dừng tại view-state hoặc action-state để chờ request tiếp theo. Khi flow đi đến end-state, execution kết thúc và Spring Web Flow tạo kết quả hoàn tất. **FlowExecutionOutcome** mang output được khai báo cho end-state đó.
+A flow execution can pause at a view-state or action-state to wait for the next request. When the flow reaches an end-state, the execution terminates and Spring Web Flow produces the completion result. **FlowExecutionOutcome** carries the outputs declared for that end-state.
 
-Luồng xử lý tổng quát:
+Overall processing flow:
 
 ~~~text
 Browser / Spring MVC
@@ -40,18 +40,18 @@ FlowHandler.handleExecutionOutcome(...)
 Spring MVC response / redirect
 ~~~
 
-**FlowExecutionOutcome** chỉ xuất hiện khi execution kết thúc. Khi flow đang ở một view-state và chờ người dùng nhập dữ liệu, ứng dụng vẫn đang làm việc với flow execution đang hoạt động; chưa có outcome cuối cùng để xử lý.
+**FlowExecutionOutcome** only appears when the execution ends. While the flow is paused at a view-state waiting for user input, the application is still working with an active flow execution; there is no final outcome yet to handle.
 
-Trong Spring MVC, **FlowHandlerAdapter** làm việc với **FlowExecutor**. Khi execution kết thúc, adapter có thể gọi callback **handleExecutionOutcome(...)** của flow handler tương ứng. Flow handler sử dụng output để chọn view hoặc URL tiếp theo. Nếu ứng dụng không cần xử lý kết quả tùy chỉnh, có thể dùng cách xử lý mặc định của cấu hình handler.
+In Spring MVC, **FlowHandlerAdapter** works with **FlowExecutor**. When the execution finishes, the adapter can invoke the **handleExecutionOutcome(...)** callback on the matching flow handler. The flow handler uses the outputs to pick the next view or URL. If the application does not need custom result handling, it can rely on the handler configuration's default handling.
 
-## 2. Khai báo output tại end-state
+## 2. Declaring outputs on an end-state
 
-Output được khai báo trong định nghĩa flow, bên trong end-state. Mỗi phần tử **output** có:
+Outputs are declared in the flow definition, inside an end-state. Each **output** element has:
 
-- **name**: tên thuộc tính mà bên nhận sẽ dùng để đọc kết quả.
-- **value**: biểu thức được đánh giá trong context của flow khi flow kết thúc.
+- **name**: the attribute name the receiver will use to read the result.
+- **value**: an expression evaluated in the flow's context when the flow finishes.
 
-Ví dụ, flow đặt chỗ giữ đối tượng **booking** trong flow scope. Sau khi xác nhận thành công, flow xuất mã đặt chỗ:
+For example, a booking flow holds a **booking** object in flow scope. After confirmation succeeds, the flow exports the booking ID:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -77,17 +77,17 @@ Ví dụ, flow đặt chỗ giữ đối tượng **booking** trong flow scope. 
 </flow>
 ~~~
 
-Trong ví dụ, biểu thức **booking.id** được đánh giá khi flow đi đến end-state **bookingConfirmed**. Giá trị được đưa vào output với tên **bookingId**. Flow handler có thể đọc giá trị này mà không cần truy cập trực tiếp toàn bộ flow scope.
+In this example, the expression **booking.id** is evaluated when the flow reaches the **bookingConfirmed** end-state. The value is placed into the output map under the name **bookingId**. The flow handler can read this value without accessing the entire flow scope directly.
 
-Tên output là một phần của hợp đồng giữa flow và thành phần nhận kết quả. Hãy chọn tên có ý nghĩa nghiệp vụ, ổn định và thống nhất giữa flow definition với code Java. Tránh phụ thuộc vào tên biến nội bộ hoặc xuất cả đối tượng lớn khi bên nhận chỉ cần một mã định danh.
+Output names are part of the contract between the flow and the receiving component. Choose business-meaningful, stable names that stay consistent between the flow definition and Java code. Avoid depending on internal variable names or exporting large objects when the receiver only needs an identifier.
 
-Nếu flow có nhiều end-state, mỗi end-state có thể xuất tập output phù hợp với kết quả tương ứng. Ví dụ, trạng thái hoàn tất có thể xuất **bookingId**, còn trạng thái hủy có thể xuất **cancellationReason**. Bên nhận cần xử lý theo end-state và kiểm tra output có thực sự tồn tại trước khi sử dụng.
+If a flow has multiple end-states, each end-state can export outputs appropriate for its outcome. For instance, a completion state might export **bookingId**, while a cancel state might export **cancellationReason**. Receivers should branch on the end-state and verify that an output actually exists before using it.
 
-## 3. Đọc output trong FlowHandler
+## 3. Reading outputs in FlowHandler
 
-Trong tích hợp Spring MVC, có thể tùy chỉnh hành vi sau khi flow kết thúc bằng cách triển khai **AbstractFlowHandler** và ghi đè **handleExecutionOutcome(...)**.
+In Spring MVC integration, you can customize post-flow behavior by extending **AbstractFlowHandler** and overriding **handleExecutionOutcome(...)**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.webflow.execution.FlowExecutionOutcome;
@@ -115,37 +115,37 @@ public class BookingFlowHandler extends AbstractFlowHandler {
 }
 ~~~
 
-Flow handler đọc thuộc tính **bookingId** từ output map. Nếu dữ liệu thiếu hoặc sai kiểu, handler chuyển đến trang an toàn; nếu hợp lệ, handler tạo redirect đến trang xác nhận.
+The flow handler reads the **bookingId** attribute from the output map. If the data is missing or has the wrong type, the handler redirects to a safe fallback page; if valid, it constructs a redirect to the confirmation page.
 
-Ví dụ dùng **javax.servlet** cho các dòng Spring Framework và Servlet API tương ứng. Với ứng dụng đã chuyển sang Jakarta EE, hãy thay bằng package **jakarta.servlet** theo phiên bản Spring đang sử dụng. Tên class và callback của Spring Web Flow cũng cần tương thích với phiên bản thư viện trong dự án.
+This example uses **javax.servlet** for matching Spring Framework and Servlet API lines. For applications migrated to Jakarta EE, replace it with the **jakarta.servlet** package matching your Spring version. Spring Web Flow class names and callbacks must also match the library version in your project.
 
-**handleExecutionOutcome(...)** trả về tên view hoặc redirect view theo cơ chế xử lý view của Spring MVC. Chuỗi **redirect:/...** yêu cầu Spring MVC thực hiện redirect. Giá trị output không tự động được thêm vào URL; chính flow handler quyết định cách dùng nó.
+**handleExecutionOutcome(...)** returns a view name or redirect view per Spring MVC's view resolution mechanism. The **redirect:/...** prefix tells Spring MVC to perform a redirect. Output values are not appended to the URL automatically; the flow handler decides how to use them.
 
-Flow handler cần được Spring đăng ký và được cơ chế mapping của Spring Web Flow chọn cho flow tương ứng. Cách khai báo mapping cụ thể phụ thuộc cấu hình **FlowHandlerMapping** của ứng dụng. Phần quan trọng trong ví dụ là callback nhận **FlowExecutionOutcome**, không phải việc controller thông thường tự đọc flow scope.
+The flow handler must be registered as a Spring bean and selected by Spring Web Flow's mapping mechanism for that flow. Exact mapping setup depends on the application's **FlowHandlerMapping** configuration. The key point in the example is the callback receiving **FlowExecutionOutcome**, rather than a regular controller trying to read flow scope itself.
 
-## 4. Phân biệt output với các scope của flow
+## 4. Distinguishing outputs from flow scopes
 
-Các scope quản lý dữ liệu theo vòng đời khác nhau. Output có mục đích riêng: xuất một tập giá trị tại thời điểm flow kết thúc.
+Scopes manage data across different lifecycles. Output serves a distinct purpose: exporting a set of values at the moment the flow finishes.
 
-| Nơi lưu dữ liệu | Vòng đời | Mục đích |
+| Data location | Lifecycle | Purpose |
 |---|---|---|
-| Request scope | Một HTTP request | Dữ liệu tạm thời trong lần xử lý hiện tại. |
-| View scope | Trong thời gian flow ở view-state tương ứng | Dữ liệu phục vụ màn hình hiện tại. |
-| Flow scope | Trong suốt flow execution | Dữ liệu nghiệp vụ cần dùng qua nhiều state. |
-| Conversation scope | Trong conversation, có thể chia sẻ giữa flow cha và subflow | Dữ liệu được các flow liên quan sử dụng chung. |
-| Output của end-state | Được tạo khi flow kết thúc | Công bố rõ các giá trị cần chuyển cho flow handler hoặc bên gọi. |
+| Request scope | A single HTTP request | Temporary data during the current request processing. |
+| View scope | While the flow stays in the corresponding view-state | Data serving the current screen. |
+| Flow scope | Across the entire flow execution | Business data needed across multiple states. |
+| Conversation scope | Within the conversation, optionally shared between parent flow and subflows | Data shared by related flows. |
+| End-state output | Produced when the flow finishes | Explicitly exposes values to pass to the flow handler or caller. |
 
-Ví dụ, **booking** có thể tồn tại trong flow scope suốt quá trình nhập và xác nhận. Khi kết thúc, flow chỉ xuất **booking.id**. Flow handler nhận mã này để tạo URL. Các trường như tên khách hàng, địa chỉ hoặc thông tin thanh toán không cần được xuất nếu bên nhận không sử dụng chúng.
+For example, **booking** may live in flow scope throughout entry and confirmation. On completion, the flow exports only **booking.id**. The flow handler takes that ID to build a URL. Fields such as customer name, address, or payment details do not need to be exported if the receiver does not use them.
 
-Output không phải là một scope mới để giữ dữ liệu trong suốt flow. Nó là kết quả được tạo từ các biểu thức output ở end-state. Do đó, không thể đọc output cuối cùng từ một view-state khi flow chưa kết thúc.
+Output is not a new scope for retaining data during the flow. It is a result generated from output expressions at an end-state. Consequently, you cannot read final outputs from a view-state while the flow has not yet ended.
 
-Output cũng không tự động được ghi vào HTTP session, query string hoặc response body. Nếu cần lưu kết quả để người dùng mở lại sau này, hãy ghi dữ liệu nghiệp vụ vào nơi lưu trữ thích hợp và chỉ xuất khóa tham chiếu cần thiết.
+Outputs are also not written automatically to the HTTP session, query string, or response body. If results must be persisted so users can reopen them later, store business data in appropriate storage and export only the reference key needed.
 
-## 5. Dùng output để trả kết quả từ subflow
+## 5. Using outputs to return results from a subflow
 
-Subflow là một flow được gọi từ flow cha để đóng gói một phần hành trình, chẳng hạn thu thập thông tin địa chỉ hoặc xác thực danh tính. Khi subflow kết thúc, output của end-state là dữ liệu kết quả mà flow cha có thể nhận theo cấu hình liên kết output của subflow-state.
+A subflow is a flow invoked from a parent flow to encapsulate part of a journey, such as collecting an address or verifying identity. When the subflow finishes, the end-state's outputs are the result data the parent flow can receive according to the subflow-state's output mapping configuration.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Parent flow
@@ -156,7 +156,7 @@ Subflow-state: collectAddress
     v
 Child flow: address-flow
     |
-    | Người dùng nhập và xác nhận địa chỉ
+    | User enters and confirms address
     v
 Child end-state
     |
@@ -165,13 +165,13 @@ Child end-state
 Subflow outcome
     |
     v
-Parent flow nhận kết quả
+Parent flow receives result
     |
     v
-State tiếp theo
+Next state
 ~~~
 
-Trong flow con, khai báo output tại end-state:
+In the child flow, declare outputs on the end-state:
 
 ~~~xml
 <end-state id="addressConfirmed">
@@ -179,7 +179,7 @@ Trong flow con, khai báo output tại end-state:
 </end-state>
 ~~~
 
-Flow cha khai báo subflow-state để gọi flow con và transition theo end-state mà flow con trả về:
+The parent flow declares a subflow-state to call the child flow and transitions on the end-states returned by the child:
 
 ~~~xml
 <subflow-state id="collectAddress" subflow="address">
@@ -187,109 +187,109 @@ Flow cha khai báo subflow-state để gọi flow con và transition theo end-st
 </subflow-state>
 ~~~
 
-Output của flow con được chuyển qua cơ chế output mapping của subflow-state để flow cha sử dụng sau khi subflow kết thúc. Với mapping mặc định, thuộc tính được công bố như **addressId** có thể được đọc trong context của flow cha theo cùng tên. Nếu ứng dụng cần đổi tên hoặc chọn lọc dữ liệu, hãy cấu hình output mapper tương ứng theo schema và API của phiên bản Spring Web Flow đang dùng.
+Child flow outputs are passed through the subflow-state's output mapping mechanism for the parent flow to consume after the subflow finishes. With default mapping, an exposed attribute such as **addressId** can be accessed in the parent flow's context under that name. If the application needs to rename or filter data, configure the corresponding output mapper per the schema and API of your Spring Web Flow version.
 
-Khi thiết kế hợp đồng giữa flow cha và flow con, hãy thống nhất tên, kiểu và ý nghĩa output. Flow con nên xuất dữ liệu tối thiểu cần thiết cho flow cha, thay vì chia sẻ trực tiếp toàn bộ object graph nội bộ.
+When designing the contract between parent and child flows, agree on output names, types, and semantics. The child flow should export the minimum data needed by the parent rather than sharing its entire internal object graph directly.
 
-## 6. Chọn kiểu dữ liệu output phù hợp
+## 6. Choosing appropriate output data types
 
-Output được chuyển từ flow sang flow handler trong cùng ứng dụng. Dù không tự động gửi cho trình duyệt, dữ liệu vẫn đi qua ranh giới giữa hai thành phần và cần có hợp đồng rõ ràng.
+Outputs are passed from a flow to a flow handler inside the same application. Although not sent automatically to the browser, the data still crosses a boundary between two components and needs a clear contract.
 
-Nên ưu tiên:
+Prefer:
 
-- String, số hoặc UUID cho mã định danh và mã tham chiếu.
-- Enum hoặc giá trị trạng thái ổn định nếu bên nhận cần phân biệt kết quả.
-- DTO nhỏ, có cấu trúc rõ nếu cần truyền nhiều trường liên quan.
+- Strings, numbers, or UUIDs for identifiers and reference codes.
+- Enums or stable status values when the receiver needs to distinguish results.
+- Small, well-structured DTOs when multiple related fields must be returned.
 
-Hạn chế xuất:
+Avoid exporting:
 
-- Entity ORM có quan hệ lazy loading hoặc vòng tham chiếu.
-- Đối tượng lớn chứa nhiều dữ liệu không cần thiết.
-- Dữ liệu nhạy cảm như mật khẩu, token, thông tin thanh toán hoặc dữ liệu cá nhân không cần cho bước tiếp theo.
-- Đối tượng phụ thuộc vào session, request hoặc tài nguyên đã đóng.
+- ORM entities with lazy-loading associations or circular references.
+- Large objects containing unnecessary data.
+- Sensitive data such as passwords, tokens, payment details, or personal data not needed by the next step.
+- Objects tied to closed sessions, requests, or resources.
 
-Output thường được xử lý ngay khi flow kết thúc, nhưng không nên giả định mọi object đều an toàn để serialize hoặc giữ lâu. Nếu flow execution được lưu trữ hoặc phục hồi theo cấu hình ứng dụng, hãy kiểm tra yêu cầu serialization của các dữ liệu liên quan.
+Outputs are typically consumed right when the flow ends, but do not assume every object is safe to serialize or retain long-term. If flow executions are persisted or restored under your application's configuration, verify serialization requirements for involved data.
 
-## 7. Kiểm tra output trước khi sử dụng
+## 7. Validating outputs before using them
 
-Flow handler nên xem output là dữ liệu đầu vào cần kiểm tra. Dù flow do chính ứng dụng định nghĩa, lỗi cấu hình, nhánh kết thúc khác hoặc dữ liệu nghiệp vụ thiếu vẫn có thể khiến một thuộc tính không tồn tại.
+A flow handler should treat outputs as input data requiring validation. Even though the flow is defined by your own application, misconfigurations, alternate ending branches, or missing business data can still leave an attribute absent.
 
-Khi đọc output:
+When reading outputs:
 
-1. Dùng đúng tên thuộc tính đã khai báo trong **name** của phần tử **output**.
-2. Kiểm tra giá trị có null hay không.
-3. Kiểm tra kiểu dữ liệu trước khi ép kiểu.
-4. Kiểm tra miền giá trị nếu dùng để tạo URL, truy vấn dữ liệu hoặc chọn quyền truy cập.
-5. Không coi một ID nhận được là bằng chứng người dùng có quyền xem bản ghi tương ứng; endpoint đích vẫn phải kiểm tra quyền.
-6. Xử lý rõ trường hợp flow kết thúc ở end-state khác và không xuất thuộc tính đang mong đợi.
+1. Use the exact attribute name declared in the **name** attribute of the **output** element.
+2. Check whether the value is null.
+3. Verify the data type before casting.
+4. Validate value ranges if used to construct URLs, query data, or drive access decisions.
+5. Never treat a received ID as proof that the user is authorized to view the corresponding record; the target endpoint must still check permissions.
+6. Explicitly handle cases where the flow ended at another end-state and did not export the expected attribute.
 
-Ví dụ, nếu **bookingId** được dùng để mở trang chi tiết, controller xử lý trang đó vẫn phải xác minh người dùng hiện tại có quyền xem booking. Không được chỉ dựa vào việc flow handler đã nhận được ID.
+For example, if **bookingId** is used to open a details page, the controller serving that page must still verify that the current user is permitted to view the booking. Never rely solely on the fact that the flow handler received the ID.
 
-Không đưa trực tiếp một chuỗi output chưa kiểm tra vào redirect URL. Với ID số, xác nhận giá trị là **Number** và chuyển thành kiểu số phù hợp. Với mã dạng chuỗi, giới hạn định dạng hoặc encode theo ngữ cảnh URL trước khi sử dụng.
+Do not interpolate an unchecked output string directly into a redirect URL. For numeric IDs, verify the value is a **Number** and convert to an appropriate numeric type. For string codes, restrict formats or URL-encode properly before use.
 
-## 8. Các lỗi thường gặp
+## 8. Common mistakes
 
-### Không khai báo output ở end-state
+### Forgetting to declare output on the end-state
 
-Flow scope có thể chứa **booking**, nhưng nếu end-state không khai báo output, flow handler không có thuộc tính **bookingId** để đọc. Hãy thêm phần tử **output** vào end-state và kiểm tra biểu thức được đánh giá đúng.
+Flow scope may hold **booking**, but if the end-state does not declare an output, the flow handler will have no **bookingId** attribute to read. Add an **output** element to the end-state and verify the expression evaluates properly.
 
-### Nhầm tên biến với tên output
+### Confusing variable names with output names
 
-Tên biến flow là **booking**, còn tên output có thể là **bookingId**. Bên nhận phải đọc theo thuộc tính **name** của output, không tự suy đoán tên từ biến flow.
+The flow variable is **booking**, while the output name might be **bookingId**. Receivers must read using the output's **name** attribute rather than guessing from flow variable names.
 
-### Đọc output khi flow chưa kết thúc
+### Reading outputs before the flow ends
 
-Output được tạo khi flow đi đến end-state. Nếu cần dữ liệu trong lúc flow vẫn chạy, hãy dùng flow scope, view scope hoặc một cơ chế trao đổi dữ liệu phù hợp.
+Outputs are produced when the flow enters an end-state. If you need data while the flow is still running, use flow scope, view scope, or another appropriate exchange mechanism.
 
-### Một nhánh kết thúc không cung cấp đủ output
+### One ending branch does not provide all outputs
 
-Nếu flow có nhiều end-state, không phải nhánh nào cũng có **bookingId**. Flow handler cần kiểm tra trạng thái và giá trị output, hoặc thiết kế một hợp đồng kết quả nhất quán cho các nhánh.
+If a flow has multiple end-states, not every branch will have **bookingId**. The flow handler must inspect the outcome status and output values, or design a consistent result contract across branches.
 
-### Xuất toàn bộ entity
+### Exporting an entire entity
 
-Đưa entity lớn vào output làm tăng liên kết giữa flow và bên nhận, có thể gây lỗi lazy loading hoặc vô tình mang theo dữ liệu nhạy cảm. Chỉ xuất ID hoặc DTO tối thiểu.
+Putting a large entity into outputs increases coupling between the flow and its receiver, risks lazy-loading errors, and may leak sensitive fields. Export only an ID or minimal DTO.
 
-### Coi output là dữ liệu đã được phân quyền
+### Treating outputs as already authorized
 
-Output chỉ là dữ liệu kết quả của flow. Nó không thay thế kiểm tra quyền truy cập ở controller, service hoặc endpoint nhận redirect.
+Outputs are merely result data from the flow. They do not replace access control checks in controllers, services, or redirect target endpoints.
 
-### Nhầm output với HTTP response
+### Confusing outputs with an HTTP response
 
-**FlowExecutionOutcome** không tự gửi JSON, HTML hoặc query parameter cho trình duyệt. Flow handler hoặc thành phần tích hợp tiếp theo phải quyết định cách biểu diễn kết quả thành phản hồi HTTP.
+**FlowExecutionOutcome** does not automatically send JSON, HTML, or query parameters to the browser. The flow handler or downstream integration layer must decide how to turn the result into an HTTP response.
 
-## 9. Kiểm thử FlowExecutionOutcome
+## 9. Testing FlowExecutionOutcome
 
-Nên có kiểm thử cho cả định nghĩa flow và flow handler. Mục tiêu là xác nhận end-state công bố đúng dữ liệu, outcome chứa đúng giá trị và bên nhận xử lý được những trường hợp thiếu hoặc sai kiểu.
+Write tests for both the flow definition and the flow handler. The goal is to confirm that end-states export the right data, outcomes hold expected values, and receivers handle missing or mistyped values.
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-1. **Kết thúc thành công.** Flow đi đến end-state thành công và output chứa **bookingId** đúng với booking đã lưu.
-2. **Kết thúc ở nhánh khác.** Flow hủy hoặc từ chối không bị giả định có **bookingId** nếu nhánh đó không xuất giá trị này.
-3. **Biểu thức output sai.** Cấu hình tham chiếu thuộc tính không tồn tại phải được phát hiện trong kiểm thử hoặc khi khởi chạy flow.
-4. **Output thiếu hoặc null.** Flow handler trả phản hồi dự phòng phù hợp và không phát sinh lỗi ép kiểu.
-5. **Output sai kiểu.** Handler từ chối dữ liệu không hợp lệ thay vì dùng trực tiếp để tạo URL.
-6. **Redirect sau outcome.** Xác nhận Spring MVC tạo redirect đúng và endpoint đích thực hiện kiểm tra quyền.
-7. **Subflow output.** Flow cha nhận đúng giá trị được flow con công bố và ánh xạ.
-8. **Tách biệt dữ liệu.** Chỉ các giá trị được khai báo mới xuất hiện trong output; các biến nội bộ khác vẫn thuộc scope của flow.
+1. **Success completion.** The flow reaches the success end-state and the output contains **bookingId** matching the saved booking.
+2. **Alternate branch completion.** Cancelled or rejected flows are not assumed to have **bookingId** if that branch does not export it.
+3. **Broken output expression.** Configuration referencing a nonexistent property is caught in tests or at flow execution.
+4. **Missing or null output.** The flow handler returns an appropriate fallback response without throwing a cast exception.
+5. **Wrong output type.** The handler rejects invalid data rather than using it directly to build a URL.
+6. **Post-outcome redirect.** Verify Spring MVC produces the expected redirect and the target endpoint enforces authorization.
+7. **Subflow outputs.** The parent flow receives the exact values published and mapped by the child flow.
+8. **Data isolation.** Only declared values appear in outputs; other internal variables remain scoped to the flow.
 
-Ở cấp tích hợp, hãy kiểm tra cả URL hoặc view cuối cùng và trạng thái nghiệp vụ trong database. Một redirect đúng không chứng minh giao dịch đã được lưu đúng; tương tự, dữ liệu đã lưu đúng không chứng minh flow handler đọc đúng output.
+At integration level, check both the final URL or view and the business state in the database. A correct redirect does not prove the transaction saved properly; likewise, properly saved data does not prove the flow handler read the output correctly.
 
-## 10. Quy trình thiết kế hợp đồng output
+## 10. Process for designing an output contract
 
-Khi cần chuyển dữ liệu từ flow sang Spring MVC hoặc flow cha, thực hiện theo trình tự:
+When passing data from a flow to Spring MVC or a parent flow, follow this sequence:
 
-1. Xác định bên nhận cần giá trị nào và dùng nó vào việc gì.
-2. Chọn end-state tương ứng với kết quả nghiệp vụ và khai báo **output** với tên có ý nghĩa.
-3. Dùng biểu thức lấy dữ liệu từ flow context hoặc kết quả action tại thời điểm kết thúc.
-4. Trong flow handler hoặc subflow-state, đọc đúng tên output và kiểm tra null, kiểu dữ liệu.
-5. Chỉ xuất dữ liệu tối thiểu, ưu tiên mã tham chiếu thay vì entity đầy đủ.
-6. Kiểm tra quyền truy cập ở endpoint đích nếu output được dùng để tạo URL hoặc tải tài nguyên.
-7. Viết kiểm thử cho mọi nhánh kết thúc, gồm cả nhánh thành công, hủy và lỗi nghiệp vụ.
+1. Identify which values the receiver needs and what it uses them for.
+2. Select the end-state matching the business outcome and declare **output** with a meaningful name.
+3. Use an expression reading from the flow context or action result at completion time.
+4. In the flow handler or subflow-state, read the exact output name and validate nullability and type.
+5. Export minimal data, preferring reference IDs over full entities.
+6. Enforce access control at the target endpoint when outputs are used to build URLs or load resources.
+7. Write tests for every ending branch, including success, cancellation, and business errors.
 
-Hợp đồng output nên ổn định theo thời gian. Nếu đổi tên thuộc tính hoặc thay kiểu dữ liệu, cần cập nhật đồng thời định nghĩa flow, flow handler, ánh xạ subflow và kiểm thử liên quan.
+Output contracts should remain stable over time. If you rename an attribute or change its type, update the flow definition, flow handler, subflow mappings, and related tests together.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-**FlowExecutionOutcome** biểu diễn kết quả khi một flow execution kết thúc và mang các giá trị output được khai báo tại end-state. Phần tử **output** xác định tên và biểu thức của từng giá trị; flow handler có thể đọc output trong **handleExecutionOutcome(...)** để chọn view hoặc redirect. Flow cha cũng có thể nhận output từ subflow thông qua cấu hình ánh xạ tương ứng.
+**FlowExecutionOutcome** represents the result when a flow execution ends and carries the output values declared at the end-state. The **output** element specifies the name and expression of each value; a flow handler can read outputs inside **handleExecutionOutcome(...)** to choose a view or redirect. A parent flow can also receive outputs from a subflow via its corresponding mapping configuration.
 
-Hãy xem output là hợp đồng dữ liệu tường minh giữa flow và bên nhận. Chỉ xuất giá trị cần thiết, kiểm tra kiểu và giá trị trước khi dùng, đồng thời giữ kiểm tra quyền ở endpoint đích. Cách tổ chức này giúp dữ liệu kết quả rời flow có kiểm soát, giảm phụ thuộc vào scope nội bộ và làm cho tích hợp Spring Web Flow với Spring MVC dễ kiểm thử hơn.
+Treat outputs as an explicit data contract between the flow and its receiver. Export only necessary values, validate types and values before use, and keep authorization checks on target endpoints. This organization keeps result data leaving a flow controlled, reduces coupling to internal scopes, and makes Spring Web Flow and Spring MVC integration easier to test.

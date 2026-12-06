@@ -1,26 +1,26 @@
-# Lựa chọn XML hoặc annotation theo độ phức tạp truy vấn
+# Choosing XML or Annotations Based on Query Complexity
 
-MyBatis cho phép khai báo SQL trong Mapper XML hoặc trên phương thức Java bằng annotation. Cả hai cách đều đi qua hệ thống statement, tham số, ánh xạ kết quả và executor của MyBatis. Lựa chọn nơi đặt SQL chủ yếu ảnh hưởng khả năng đọc, bảo trì và kiểm thử; nó không tự làm câu truy vấn chạy nhanh hơn.
+MyBatis allows declaring SQL in Mapper XML or on Java methods using annotations. Both routes go through MyBatis's statement, parameter, result-mapping, and executor pipeline. Choosing where SQL lives primarily affects readability, maintainability, and testability; it does not make a query execute faster on its own.
 
-Một câu tìm theo khóa chính thường dễ đọc ngay trên interface. Một truy vấn tìm kiếm có nhiều điều kiện động, nhiều phép JOIN và cấu trúc kết quả lồng nhau thường cần không gian riêng để người đọc thấy rõ toàn bộ hợp đồng. Mục tiêu là chọn cách thể hiện phù hợp với độ phức tạp thực tế, thay vì buộc mọi statement trong dự án theo một hình thức duy nhất.
+A primary-key lookup is usually easy to read right on the interface. A search query with many dynamic conditions, multiple JOINs, and nested result structures often needs dedicated space so readers can see the full contract clearly. The goal is choosing the representation matching actual complexity rather than forcing every statement in a project into a single format.
 
-## 1. Đánh giá ba loại độ phức tạp
+## 1. Assessing Three Dimensions of Complexity
 
-Đừng chỉ đếm số dòng SQL. Một câu dài nhưng cố định có thể dễ hiểu hơn một câu ngắn có nhiều nhánh và quy tắc ẩn.
+Do not just count SQL lines. A long but static query can be easier to understand than a short query full of branches and hidden rules.
 
-| Loại độ phức tạp | Câu hỏi cần đặt ra | Dấu hiệu cần chú ý |
+| Complexity Dimension | Question to Ask | Signals to Watch For |
 | --- | --- | --- |
-| Cấu trúc SQL | Câu truy vấn có bao nhiêu phần liên quan với nhau? | Nhiều JOIN, CTE, truy vấn con, biểu thức tính toán |
-| Biến thể SQL | Những điều kiện nào làm hình dạng SQL thay đổi? | Nhiều `if`, `choose`, `foreach`, điều kiện phụ thuộc nhau |
-| Ánh xạ kết quả | ResultSet được chuyển thành cấu trúc Java nào? | Constructor, association, collection, prefix và TypeHandler |
+| SQL structure | How many parts of the query interact? | Multiple JOINs, CTEs, subqueries, computed expressions |
+| SQL variability | Which conditions alter the SQL shape? | Many `if`, `choose`, `foreach`, interdependent conditions |
+| Result mapping | What Java structure is the ResultSet turned into? | Constructors, associations, collections, prefixes, and TypeHandlers |
 
-Ngoài ra còn có độ phức tạp tổ chức: ai thường sửa SQL, công cụ review nào được dùng, quy ước hiện tại của module là gì, và các mảnh SQL có cần tái sử dụng không.
+Organizational complexity matters too: who typically edits SQL, what review tools are used, what conventions the module follows, and whether SQL fragments need reuse.
 
-Ví dụ một SELECT mười dòng chỉ đọc năm cột theo ID có thể vẫn phù hợp với annotation. Một UPDATE sáu dòng nhưng có mười trường tùy chọn, hai quy tắc version và ý nghĩa đặc biệt của `null` có thể cần XML hoặc một cơ chế sinh SQL có cấu trúc rõ hơn.
+For instance, a ten-line SELECT reading five columns by ID may still fit annotations nicely. A six-line UPDATE with ten optional fields, two version rules, and special `null` semantics may call for XML or a more structured SQL generation mechanism.
 
-## 2. Annotation phù hợp khi SQL và hợp đồng đều gọn
+## 2. Annotations Fit When Both SQL and Contract Are Compact
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 public interface AccountLookupMapper {
@@ -33,27 +33,27 @@ public interface AccountLookupMapper {
 }
 ```
 
-Giả sử `AccountRow` là JavaBean có thuộc tính `id`, `email` cùng getter và setter phù hợp. SQL ngắn, cột trùng tên thuộc tính, và phương thức thể hiện ngay mục đích đọc dữ liệu.
+Suppose `AccountRow` is a JavaBean with `id` and `email` properties plus matching getters and setters. The SQL is short, columns match property names, and the method immediately conveys its read intent.
 
-Annotation thường thuận tiện khi:
+Annotations are usually convenient when:
 
-- SQL cố định và không có nhiều nhánh động.
-- Quy tắc ánh xạ phẳng, đơn giản.
-- Người đọc muốn xem chữ ký phương thức và SQL cùng một chỗ.
-- Statement không cần dùng nhiều fragment chung.
-- Thay đổi thường chỉ tác động một phương thức độc lập.
+- SQL is static without heavy dynamic branching.
+- Mapping rules are flat and straightforward.
+- Readers want to see the method signature and SQL in one place.
+- The statement does not need many shared fragments.
+- Changes typically affect a single independent method.
 
-Các thao tác INSERT, UPDATE hoặc DELETE đơn giản cũng có thể giữ trên interface. Tuy nhiên, câu SQL ngắn vẫn phải có điều kiện đúng, bind đúng tham số và được đặt trong giao dịch phù hợp. Annotation không tự thêm điều kiện `WHERE`, optimistic locking hoặc commit.
+Simple INSERT, UPDATE, or DELETE operations can also stay on the interface. Still, short SQL must have right conditions, bind parameters properly, and run inside an appropriate transaction. Annotations do not add `WHERE` clauses, optimistic locking, or commits automatically.
 
-### Text block cải thiện cách viết, không xóa độ phức tạp
+### Text blocks improve formatting, not complexity
 
-Java text block giúp câu SQL nhiều dòng dễ đọc hơn các chuỗi nối bằng dấu `+`. Nó không làm một cây điều kiện động lớn trở nên đơn giản.
+Java text blocks make multi-line SQL much cleaner than `+` concatenation. They do not make a large tree of dynamic conditions simple.
 
-Nếu reviewer phải liên tục phân biệt cú pháp Java, cú pháp XML trong `<script>`, biểu thức OGNL và SQL, chi phí đọc có thể đã cao hơn lợi ích của việc giữ mọi thứ trong interface.
+If reviewers must constantly juggle Java syntax, XML syntax inside `<script>`, OGNL expressions, and SQL together, reading overhead may outweigh keeping everything in the interface.
 
-## 3. Annotation vẫn hỗ trợ SQL động
+## 3. Annotations Still Support Dynamic SQL
 
-Không nên chọn XML dựa trên giả định annotation chỉ chứa được SQL tĩnh. Với language driver XML mặc định, có thể dùng `<script>`:
+Do not choose XML based on the assumption that annotations can hold only static SQL. With the default XML language driver, `<script>` works:
 
 ```java
 @Select("""
@@ -71,42 +71,42 @@ Không nên chọn XML dựa trên giả định annotation chỉ chứa đượ
 List<AccountRow> search(@Param("email") String email);
 ```
 
-Ví dụ này có cùng loại phần tử SQL động mà ta thường thấy trong XML. Sự khác biệt nằm ở nơi chứa và cách trình bày.
+This example uses the same dynamic SQL elements commonly seen in XML. The difference lies in storage location and presentation.
 
-Khi số nhánh tăng lên, hãy xem liệu người đọc còn dễ trả lời các câu hỏi sau không:
+As branches grow, check whether readers can still easily answer these questions:
 
-1. Không có điều kiện đầu vào thì SQL cuối cùng là gì?
-2. Có tổ hợp nào tạo ra câu SQL không hợp lệ không?
-3. Danh sách rỗng có làm mất điều kiện hoặc tạo `IN ()` không?
-4. Cùng một nhánh có đang được sao chép ở nhiều phương thức không?
-5. Có dễ kiểm tra phạm vi tác động của câu UPDATE hoặc DELETE không?
+1. With no input conditions, what is the final SQL?
+2. Can any combination produce invalid SQL?
+3. Does an empty list drop a condition or emit `IN ()`?
+4. Is the same branch duplicated across multiple methods?
+5. Is the scope of an UPDATE or DELETE easy to verify?
 
-Chỉ chuyển từ chuỗi annotation sang XML không tự giải quyết các vấn đề logic đó, nhưng có thể tạo một cách thể hiện dễ kiểm tra hơn.
+Moving from annotation strings to XML does not solve those logic questions by itself, yet it can offer a clearer layout for auditing them.
 
-## 4. XML phù hợp khi cần nhìn rõ cấu trúc và tái sử dụng
+## 4. XML Fits When Clear Structure and Reuse Are Needed
 
-Mapper XML thường thuận tiện cho:
+Mapper XML is often convenient for:
 
-| Nhu cầu | Cơ chế hoặc lợi ích trong XML |
+| Need | XML Mechanism or Benefit |
 | --- | --- |
-| SQL động nhiều nhánh | `if`, `choose`, `where`, `set`, `trim`, `foreach` được trình bày thành cấu trúc riêng |
-| Dùng chung danh sách cột hoặc đoạn SQL | `sql` và `include` |
-| Ánh xạ kết quả phức tạp | `resultMap`, constructor, association, collection và các thuộc tính liên quan |
-| Mở rộng một result map | `extends` |
-| Kiểm soát auto-mapping tại map | `autoMapping` trên `resultMap` |
-| SQL dài cần review riêng | SQL và metadata được tách khỏi chữ ký Java |
+| Heavily branched dynamic SQL | `if`, `choose`, `where`, `set`, `trim`, `foreach` laid out in dedicated structure |
+| Shared column lists or SQL snippets | `sql` and `include` |
+| Complex result mapping | `resultMap`, constructors, associations, collections, and related attributes |
+| Extending a result map | `extends` |
+| Per-map auto-mapping control | `autoMapping` on `resultMap` |
+| Long SQL needing separate review | SQL and metadata separated from Java signatures |
 
-XML cũng có chi phí riêng: thêm tài nguyên phải đóng gói, tên statement phải khớp phương thức, refactor Java không tự bảo đảm mọi namespace và property trong XML được sửa đúng, và nhiều lỗi chỉ xuất hiện khi MyBatis phân tích hoặc thực thi mapping.
+XML carries its own costs: extra resource files to package, statement names must stay synced with methods, Java refactoring tools do not guarantee all namespaces and properties in XML update accurately, and many errors surface only when MyBatis parses or executes the mapping.
 
-Vì vậy, chuyển mọi SELECT một dòng sang XML chưa chắc giúp module dễ đọc hơn. Lợi ích phải đến từ cấu trúc cần biểu đạt, không chỉ từ việc thay đuôi file.
+Therefore, moving every one-line SELECT into XML may not make a module easier to read. The benefit must come from the structure you need to express, not merely changing file extensions.
 
-## 5. Ví dụ kết hợp: đọc đơn giản bằng annotation, tìm kiếm bằng XML
+## 5. Hybrid Example: Simple Read via Annotation, Search via XML
 
-Một Mapper interface có thể chứa cả phương thức dùng annotation và phương thức có statement trong XML. Không cần tách thành hai mapper chỉ vì nơi đặt SQL khác nhau.
+One Mapper interface can contain both annotation-based methods and XML-backed statements. There is no need to split into two mappers solely because SQL lives in different places.
 
-Ví dụ sau sử dụng bảng `app_account` có các cột `id`, `email`, `display_name`, `status`, `created_at`. Phân trang sử dụng cú pháp `LIMIT ... OFFSET ...` như PostgreSQL; cần đổi cú pháp nếu hệ quản trị mục tiêu yêu cầu khác.
+The following example uses an `app_account` table with columns `id`, `email`, `display_name`, `status`, and `created_at`. Pagination uses PostgreSQL-style `LIMIT ... OFFSET ...`; adapt syntax if the target database engine requires otherwise.
 
-### 5.1. Đối tượng kết quả
+### 5.1. Result object
 
 ```java
 package com.example.account;
@@ -142,7 +142,7 @@ public class AccountSummary {
 }
 ```
 
-### 5.2. Interface Mapper
+### 5.2. Mapper interface
 
 ```java
 package com.example.account;
@@ -171,11 +171,11 @@ public interface AccountSearchMapper {
 }
 ```
 
-`findById` chứa SQL trên annotation và tham chiếu result map trong XML. `search` chỉ khai báo chữ ký; statement nằm trong XML với ID bằng tên phương thức.
+`findById` keeps SQL in the annotation and references a result map in XML. `search` declares only the signature; its statement resides in XML with an ID matching the method name.
 
 ### 5.3. Mapper XML
 
-Tài nguyên có namespace khớp interface:
+Resource with namespace matching the interface:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -221,89 +221,89 @@ Tài nguyên có namespace khớp interface:
 </mapper>
 ```
 
-Các quyết định được thể hiện rõ:
+The design decisions are explicit:
 
-- `<where>` thêm `WHERE` khi có điều kiện và loại `AND` đứng đầu khi cần.
-- Khi cả hai bộ lọc đều vắng mặt, truy vấn trả trang dữ liệu không lọc; đây phải là hành vi đã được chấp nhận của API.
-- Giá trị dữ liệu được bind bằng `#{...}`.
-- Thứ tự sắp xếp chọn từ các đoạn SQL cố định bằng `<choose>`, không chèn tên cột do người dùng nhập qua `${sort}`.
-- Khóa `id` làm tiêu chí phụ để thứ tự phân trang ổn định khi tên hoặc thời điểm tạo bằng nhau.
-- `summaryMap` được dùng cho cả statement annotation và statement XML.
+- `<where>` inserts `WHERE` when conditions exist and strips leading `AND` when needed.
+- When both filters are absent, the query returns an unfiltered page; this must be accepted API behavior.
+- Data values are bound with `#{...}`.
+- Sort order selects from fixed SQL snippets via `<choose>`, never interpolating user-supplied column names via `${sort}`.
+- Key `id` serves as a tie-breaker so pagination order stays deterministic when names or creation times match.
+- `summaryMap` is shared by both the annotation statement and the XML statement.
 
-Service cần kiểm tra `limit` nằm trong khoảng cho phép, `offset` không âm và `sort` thuộc tập giá trị API hỗ trợ. Có thể chuẩn hóa chuỗi rỗng thành không có bộ lọc theo hợp đồng của ứng dụng.
+The service should check that `limit` stays within allowed bounds, `offset` is non-negative, and `sort` belongs to API-supported values. Blank strings may be normalized to absent filters per the application contract.
 
-`namePattern` ở đây là mẫu LIKE đã được chuẩn bị, chẳng hạn `%An%`. Nếu API muốn tìm một chuỗi nguyên văn, cần xử lý ký tự wildcard `%`, `_` và quy tắc escape theo dialect. Bind tham số bảo vệ ranh giới dữ liệu với cú pháp SQL, nhưng không tự thay đổi ý nghĩa wildcard của LIKE.
+Here `namePattern` is a pre-built LIKE pattern such as `%An%`. If the API needs literal substring matching, handle wildcards `%`, `_` and dialect-appropriate escaping. Parameter binding protects the boundary between data and SQL syntax, but does not alter LIKE wildcard semantics.
 
-### 5.4. Đóng gói XML đúng cách
+### 5.4. Packaging XML properly
 
-Có thể đặt XML ở đường dẫn classpath tương ứng:
+The XML can live at the matching classpath location:
 
 ```text
 com/example/account/AccountSearchMapper.xml
 ```
 
-MyBatis có cơ chế tìm tài nguyên XML tương ứng khi đăng ký mapper. Dự án cũng có thể tải mapper resource qua cấu hình hoặc `mapper-locations` trong tích hợp Spring Boot.
+MyBatis can locate the matching XML resource when the mapper is registered. Projects can also load mapper resources via configuration or `mapper-locations` in Spring Boot integration.
 
-Điều phải xác nhận là file nằm trong sản phẩm build và được đúng `SqlSessionFactory` tải. Trong ví dụ này, ngay cả `findById` có SQL trên annotation vẫn phụ thuộc XML vì nó tham chiếu `summaryMap` ở đó.
+What must be confirmed is that the file lands in the built artifact and is loaded by the right `SqlSessionFactory`. In this example, even `findById` with annotation SQL depends on XML because it references `summaryMap` there.
 
-Không suy ra rằng có một file XML trong thư mục source nghĩa là nó chắc chắn có mặt lúc chạy.
+Never assume an XML file existing in a source directory is guaranteed to be present at runtime.
 
-## 6. Hình dạng kết quả có thể quyết định lựa chọn mạnh hơn SQL
+## 6. Result Shape Can Drive the Choice More Strongly Than SQL
 
-Một câu JOIN chỉ mười dòng nhưng trả một cha cùng nhiều con cần xử lý định danh, hàng con rỗng, alias trùng nhau và khử trùng theo cấu trúc nested mapping.
+A ten-line JOIN returning one parent with many children must manage identities, empty child rows, duplicate aliases, and deduplication through nested mapping rules.
 
-Ngược lại, một câu CTE dài nhưng chỉ trả ba cột phẳng có thể không cần result map phức tạp. Vì vậy, SQL dài và mapping phức tạp là hai trục độc lập.
+Conversely, a long CTE returning just three flat columns may need no complex result map at all. Thus, SQL length and mapping complexity are two independent axes.
 
-| Hình dạng kết quả | Hướng tổ chức nên cân nhắc |
+| Result Shape | Organizational Approach to Consider |
 | --- | --- |
-| Object phẳng, tên cột rõ | Annotation hoặc XML đều gọn; ưu tiên quy ước module |
-| Nhiều SELECT dùng cùng phép đổi tên cột | Map có tên qua `@Results` và `@ResultMap`, hoặc result map XML |
-| Constructor và đối tượng con bất biến | Chọn cách thể hiện giúp kiểm tra đủ argument và thời điểm tạo object |
-| Cha-con qua JOIN | Result map có alias, khóa định danh và prefix rõ; XML thường dễ trình bày |
-| Aggregate có nhiều collection | Xem xét cả chiến lược truy vấn, không chỉ nơi chứa SQL |
+| Flat object, clear column names | Either annotation or XML stays concise; follow module conventions |
+| Multiple SELECTs sharing column renames | Named map via `@Results` and `@ResultMap`, or XML result map |
+| Constructors and immutable children | Choose the format making argument completeness and instantiation timing easy to check |
+| Parent-child via JOIN | Result map with explicit aliases, identity keys, and prefixes; XML is often clearer |
+| Aggregate with multiple collections | Revisit query strategy itself, not just SQL storage format |
 
-Không chọn một map phức tạp dùng chung cho mọi phương thức chỉ để giảm số dòng khai báo. Nếu map chi tiết chứa nested select, việc dùng nó cho danh sách có thể kéo theo N+1. Tách projection phẳng và projection chi tiết có thể giúp hành vi rõ hơn.
+Do not reuse one complex map everywhere just to cut down declarations. If a detail map uses nested selects, reusing it on lists can cause N+1 queries. Separating flat projections from detail projections keeps behavior clearer.
 
-Với collection bất biến, việc chuyển mapping sang XML không tự giải quyết thời điểm collection được hoàn tất. Có thể cần projection phẳng rồi lắp ghép aggregate sau khi đọc đủ dữ liệu, tùy phiên bản và chiến lược MyBatis đang dùng.
+For immutable collections, moving mapping to XML does not by itself resolve when a collection completes construction. Flat projections followed by application-level aggregate assembly after reading all rows may be needed, depending on MyBatis version and strategy.
 
-## 7. XML và annotation không tạo ra chênh lệch hiệu năng tự động
+## 7. XML and Annotations Create No Automatic Performance Difference
 
-Nếu hai cách khai báo tạo cùng SQL, tham số, result map và options, không có cơ sở để mặc định một cách sẽ làm cơ sở dữ liệu xử lý nhanh hơn cách kia.
+If two declarations produce the same SQL, parameters, result map, and options, there is no basis for assuming one makes the database run faster than the other.
 
-Những yếu tố ảnh hưởng hiệu năng cần kiểm tra là:
+Performance factors to check include:
 
-- SQL cuối cùng và execution plan.
-- Index, thống kê và số hàng được đọc.
-- Số lần truy cập cơ sở dữ liệu, đặc biệt nested select.
-- Dung lượng dữ liệu lặp do JOIN nhiều collection.
-- Cách phân trang và giới hạn kết quả.
-- Fetch size, executor, batch và vòng đời session.
-- Cache và ranh giới giao dịch.
+- Final SQL and execution plan.
+- Indexes, statistics, and rows scanned.
+- Number of database round trips, especially nested selects.
+- Row duplication volume from multi-collection JOINs.
+- Pagination and result-limiting strategy.
+- Fetch size, executor type, batching, and session lifecycle.
+- Caching and transaction boundaries.
 
-Một thay đổi từ annotation sang XML có thể làm hiệu năng khác đi nếu nó vô tình thay options hoặc SQL, nhưng đó là thay đổi của cấu hình thực thi, không phải ưu thế vốn có của đuôi file.
+Switching between annotations and XML can change performance only if it accidentally alters options or SQL—that is an execution-configuration change, not an inherent advantage of the file extension.
 
-Ví dụ bỏ `@Options(useGeneratedKeys = true, ...)` khi chuyển INSERT sang XML có thể làm mất việc gán ID. Quên chính sách cache hoặc timeout cũng làm hành vi khác trước dù câu SQL trông giống nhau.
+For example, forgetting `@Options(useGeneratedKeys = true, ...)` when moving an INSERT to XML can break ID assignment. Dropping cache or timeout settings likewise alters behavior even when the SQL looks identical.
 
-## 8. Chuyển một statement từ annotation sang XML
+## 8. Migrating a Statement from Annotations to XML
 
-Có thể chuyển từng statement thay vì đổi toàn bộ mapper trong một lần.
+Statements can be migrated one by one instead of rewriting an entire mapper at once.
 
-### Bước 1: Ghi nhận hợp đồng hiện tại
+### Step 1: Record the existing contract
 
-Xác định:
+Identify:
 
-- Namespace và tên phương thức.
-- Tên tham số từ `@Param`.
-- Cột và alias được trả về.
-- Kiểu kết quả, result map hoặc constructor mapping.
+- Namespace and method name.
+- Parameter names from `@Param`.
+- Returned columns and aliases.
+- Result type, result map, or constructor mapping.
 - Options: timeout, fetch size, cache, statement type, generated keys.
-- Hành vi khi đầu vào rỗng, không có hàng hoặc có nhiều hàng.
+- Behavior for empty inputs, zero rows, or multiple rows.
 
-Đây là danh sách các đặc tính cần giữ trong chuyển đổi, không phải chỉ sao chép chuỗi SQL.
+This is the specification to preserve during migration, not just copying the SQL string.
 
-### Bước 2: Tạo statement XML cùng ID phương thức
+### Step 2: Create the XML statement with the matching method ID
 
-Ví dụ phương thức `findById` có thể được chuyển thành:
+For instance, `findById` can move into:
 
 ```xml
 <select id="findById" resultMap="summaryMap">
@@ -313,21 +313,21 @@ Ví dụ phương thức `findById` có thể được chuyển thành:
 </select>
 ```
 
-Interface sau chuyển đổi chỉ còn:
+After migration, the interface retains only:
 
 ```java
 AccountSummary findById(@Param("id") Long id);
 ```
 
-### Bước 3: Xóa định nghĩa SQL cũ trên annotation
+### Step 3: Remove the old SQL annotation
 
-Không để `@Select` cho `findById` đồng thời với `<select id="findById">` trong cùng namespace. Cả hai cùng muốn đăng ký một mapped statement; không có hợp đồng đáng tin cậy rằng một bản sẽ tự ghi đè bản kia theo ý người viết.
+Do not leave `@Select` on `findById` alongside `<select id="findById">` in the same namespace. Both attempt to register the same mapped statement; there is no reliable contract saying one will silently override the other as intended.
 
-Tương tự, không khai báo cùng ID result map ở cả `@Results` và XML. Chọn một nơi sở hữu định nghĩa, nơi còn lại tham chiếu khi cần.
+Similarly, do not declare the same result map ID in both `@Results` and XML. Pick one owner for the definition and reference it elsewhere when needed.
 
-### Bước 4: Chuyển metadata thực thi tương ứng
+### Step 4: Transfer corresponding execution metadata
 
-Ví dụ INSERT trước đây có generated keys thì XML cần các thuộc tính phù hợp:
+If a prior INSERT used generated keys, XML needs matching attributes:
 
 ```xml
 <insert id="insert"
@@ -339,77 +339,77 @@ Ví dụ INSERT trước đây có generated keys thì XML cần các thuộc t�
 </insert>
 ```
 
-Chữ ký tương ứng phải giữ tên tham số:
+The method signature must keep its parameter name:
 
 ```java
 int insert(@Param("account") NewAccountCommand account);
 ```
 
-`NewAccountCommand` cần có thuộc tính `id` ghi được cùng các getter cho dữ liệu đầu vào. Ví dụ minh họa việc giữ đường dẫn tham số và generated keys; schema phải có chiến lược sinh khóa tương thích với driver.
+`NewAccountCommand` needs a writable `id` property along with getters for input fields. The example illustrates preserving parameter paths and generated keys; the schema must use a key-generation strategy compatible with the driver.
 
-### Bước 5: Kiểm thử hành vi và sản phẩm đóng gói
+### Step 5: Test runtime behavior and packaged output
 
-Khởi tạo MyBatis với tài nguyên thật, gọi statement, so sánh dữ liệu trả về hoặc số hàng tác động và kiểm tra options quan trọng. Chạy cấu hình gần với ứng dụng build để phát hiện tài nguyên XML bị thiếu.
+Initialize MyBatis with actual resources, invoke the statement, check returned data or affected row counts, and verify key options. Run in a build setup close to deployment to catch missing XML resources.
 
-Nếu SQL hoặc mapping có thay đổi chức năng trong cùng lần chuyển đổi, cần kiểm thử cả hành vi mới và hành vi trước đây được yêu cầu giữ lại.
+If SQL or mapping behavior also changed during migration, test both the new behavior and previously required behavior.
 
-## 9. Cẩn thận với tên, overload và công cụ refactor
+## 9. Watch Out for Names, Overloading, and Refactoring Tools
 
-Mapped statement thường được định danh bằng:
+Mapped statements are typically identified by:
 
 ```text
-<tên đầy đủ interface>.<tên phương thức>
+<fully-qualified-interface-name>.<method-name>
 ```
 
-Ví dụ:
+For example:
 
 ```text
 com.example.account.AccountSearchMapper.search
 ```
 
-ID không được phân biệt bằng toàn bộ danh sách kiểu tham số như overload Java. Vì vậy, không thiết kế nhiều phương thức Mapper cùng tên với các bộ tham số khác nhau rồi kỳ vọng XML chứa các statement overload riêng biệt. Dùng các tên thể hiện mục đích như `findById`, `findByEmail`, `searchByCriteria`.
+The ID is not differentiated by parameter type lists as in Java method overloading. Therefore, do not define multiple Mapper methods with the same name and different parameter lists expecting XML to host separate overloaded statements. Use intent-revealing names such as `findById`, `findByEmail`, and `searchByCriteria`.
 
-Khi đổi package hoặc tên interface, kiểm tra namespace XML. Khi đổi tên phương thức, kiểm tra ID statement. Khi đổi getter hoặc tên `@Param`, kiểm tra các placeholder và biểu thức OGNL.
+When renaming a package or interface, update the XML namespace. When renaming a method, update the statement ID. When renaming a getter or `@Param` name, update placeholders and OGNL expressions.
 
-Annotation nằm trong Java không có nghĩa mọi chuỗi SQL và tên thuộc tính đều được trình biên dịch kiểm tra. Ngược lại, IDE hỗ trợ XML tốt có thể hỗ trợ điều hướng và kiểm tra một số quan hệ. Độ an toàn của refactor phụ thuộc cả công cụ lẫn kiểm thử tích hợp.
+Keeping annotations in Java does not mean every SQL string or property name is compiler-checked. Conversely, IDEs with solid XML support can assist navigation and some cross-checks. Refactoring safety depends on both tooling and integration tests.
 
-## 10. Khi nào cân nhắc SQL provider?
+## 10. When to Consider a SQL Provider
 
-Ngoài SQL trực tiếp trên annotation và XML, MyBatis còn có các annotation provider như `@SelectProvider` hoặc `@UpdateProvider`. Chúng cho phép một lớp Java cung cấp SQL.
+Beyond direct annotation SQL and XML, MyBatis offers provider annotations like `@SelectProvider` or `@UpdateProvider`. They allow a Java class to supply SQL.
 
-Provider có thể phù hợp khi việc sinh SQL cần cấu trúc Java hoặc một cơ chế builder được tổ chức tốt. Tuy nhiên, nó không nên trở thành nơi ghép chuỗi tùy ý chứa giá trị người dùng. Các giá trị dữ liệu vẫn cần được biểu diễn bằng tham số bind phù hợp.
+Providers fit when SQL construction benefits from Java logic or a well-structured builder. However, they must not become a place for arbitrary string concatenation of user values. Data values still need proper bind parameters.
 
-Đặt logic trong provider cũng tạo một nơi cần kiểm thử: SQL sinh ra theo từng tổ hợp đầu vào, tên tham số và khả năng tương thích dialect. Không chuyển sang provider chỉ để giấu một chuỗi annotation dài khỏi interface mà không làm cấu trúc dễ hiểu hơn.
+Putting logic inside a provider also creates another unit to test: generated SQL across input combinations, parameter names, and dialect compatibility. Do not switch to a provider solely to hide a long annotation string from the interface without making the structure clearer.
 
-Một module có thể dùng cả ba hình thức, nhưng nên có lý do nhất quán cho từng nhóm statement. Quy ước đơn giản như “CRUD cố định dùng annotation; tìm kiếm động và mapping lồng nhau dùng XML” thường dễ hiểu hơn một tập lựa chọn ngẫu nhiên.
+A module can use all three forms, provided there is a consistent rationale per statement group. A simple convention like "static CRUD uses annotations; dynamic search and nested mappings use XML" is usually easier to follow than ad-hoc choices.
 
-## 11. Kiểm thử phù hợp với quyết định tổ chức SQL
+## 11. Testing Aligned with SQL Organization Decisions
 
-| Trường hợp | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| SQL annotation đơn giản | Placeholder, kiểu tham số và kết quả đúng |
-| SQL XML | Namespace, statement ID và tài nguyên được tải |
-| SQL động | Không lọc, từng bộ lọc và các tổ hợp quan trọng tạo đúng SQL |
-| Danh sách tham số | Một phần tử, nhiều phần tử và đầu vào rỗng có hành vi xác định |
-| Sắp xếp động | Chỉ dùng các đoạn SQL được cho phép, thứ tự có khóa phụ ổn định |
-| Ánh xạ lồng nhau | Cha nhiều con, cha không có con và alias không mơ hồ |
-| Chuyển hình thức khai báo | Options, generated keys và chính sách cache được giữ đúng |
-| Giao dịch | Lỗi ở thao tác sau không để dữ liệu lưu một phần ngoài hợp đồng |
+| Simple annotation SQL | Placeholders, parameter types, and results are accurate |
+| XML SQL | Namespace, statement ID, and resources load properly |
+| Dynamic SQL | No filters, single filters, and key combinations produce valid SQL |
+| List parameters | One element, multiple elements, and empty input behave deterministically |
+| Dynamic sorting | Only allowlisted SQL snippets used, deterministic tie-breaker key |
+| Nested mapping | Parent with many children, parent with zero children, unambiguous aliases |
+| Format migration | Options, generated keys, and cache policies preserved |
+| Transactions | Failure in a later step does not leave partial writes unexpectedly |
 
-Mock mapper hữu ích khi kiểm tra phản ứng của service, nhưng không xác nhận annotation hoặc XML được MyBatis đọc đúng. Các ranh giới SQL thực tế cần kiểm thử tích hợp bằng mapper thật.
+Mocking mappers helps test service reactions, yet never confirms MyBatis reads annotations or XML accurately. Real SQL boundaries require integration tests through real mappers.
 
-Đối với một truy vấn động nhiều nhánh, không nhất thiết kiểm tra mọi tổ hợp theo cách lặp lại cơ học. Chọn các tổ hợp có khả năng thay đổi cấu trúc SQL hoặc gây lỗi, chẳng hạn không có nhánh nào, nhiều nhánh cùng bật, list rỗng và trường hợp điều kiện phụ thuộc nhau.
+For a multi-branched dynamic query, you do not need to test every combination mechanically. Pick combinations that alter SQL structure or risk errors, such as zero branches active, multiple branches active, empty lists, and interdependent conditions.
 
-## 12. Ma trận lựa chọn thực tế
+## 12. Practical Selection Matrix
 
-| Tình huống | Hướng khởi đầu hợp lý | Tín hiệu cần xem lại |
+| Scenario | Reasonable Starting Choice | Signal to Re-evaluate |
 | --- | --- | --- |
-| Tìm một hàng theo khóa, kết quả phẳng | Annotation | Thêm nhiều biến thể, mapping đặc biệt hoặc dùng chung SQL |
-| INSERT/UPDATE/DELETE cố định | Annotation | Patch nhiều trường, khóa phức tạp hoặc nhiều dialect |
-| SQL dài nhưng ít động | Chọn cách dễ review theo quy ước module | Chuỗi khó điều hướng hoặc phải lặp fragment |
-| Tìm kiếm nhiều điều kiện động | XML | Logic sinh SQL phù hợp hơn với một builder có cấu trúc |
-| Result map nhiều association hoặc collection | XML | Truy vấn đang tạo quá nhiều hàng hoặc N+1, cần đổi chiến lược đọc |
-| Nhiều SELECT chung một mapping | Map có tên, có thể dùng từ cả annotation và XML | Các SELECT bắt đầu trả hình dạng hoặc miền giá trị khác nhau |
-| Nhiều đoạn SQL cần tái sử dụng | XML fragment hoặc provider thích hợp | Fragment quá tổng quát, khó biết SQL cuối cùng |
+| Single-row lookup by key, flat result | Annotation | Adding many variants, special mappings, or shared SQL |
+| Static INSERT/UPDATE/DELETE | Annotation | Multi-field patches, complex keys, or multiple dialects |
+| Long SQL, little dynamism | Follow module review convention | Hard to navigate strings or duplicated fragments |
+| Search with many dynamic conditions | XML | Generation logic better served by a structured builder |
+| Result map with multiple associations/collections | XML | Query producing excessive rows or N+1, needing a different read strategy |
+| Multiple SELECTs sharing one mapping | Named map usable from both annotations and XML | SELECTs start returning different shapes or value domains |
+| Many reusable SQL snippets | XML fragments or appropriate provider | Fragments over-generalized, final SQL hard to see |
 
-Quyết định tốt giúp người sửa dễ xác định SQL cuối cùng, tham số nào được bind, object nào được trả về và truy vấn nào thực sự được gửi tới cơ sở dữ liệu. Khi truy vấn phát triển, có thể đổi nơi khai báo từng statement mà vẫn giữ Mapper interface và hợp đồng nghiệp vụ ổn định.
+Good choices make it easy for maintainers to see the final SQL, which parameters bind, what objects return, and how many queries actually hit the database. As queries evolve, individual statements can change format while keeping the Mapper interface and business contracts stable.

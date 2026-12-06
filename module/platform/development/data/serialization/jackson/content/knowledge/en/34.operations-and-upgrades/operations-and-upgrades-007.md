@@ -1,68 +1,68 @@
-# Đánh giá đổi API và module khi chuyển dòng phiên bản Jackson
+# Assessing API and Module Changes When Migrating Jackson Major Lines
 
-Nâng Jackson từ một minor/patch release lên bản mới trong cùng major line thường ít ảnh hưởng hơn so với chuyển từ Jackson 2.x sang Jackson 3.x. Khi đổi major line, ứng dụng phải xử lý đồng thời dependency coordinates, package Java, baseline JDK, module, custom serializer/deserializer và integration với framework. Việc code biên dịch thành công cũng chưa chứng minh JSON wire contract còn tương thích.
+Upgrading Jackson from one minor/patch release to a newer one within the same major line usually has far less impact than migrating from Jackson 2.x to Jackson 3.x. When changing major lines, an application must simultaneously handle dependency coordinates, Java packages, JDK baseline, modules, custom serializers/deserializers, and framework integration. Code compiling cleanly also does not prove that JSON wire contracts remain compatible.
 
-Một lần migration an toàn cần đánh giá ba lớp riêng:
+A safe migration must evaluate three separate layers:
 
-1. **Build/source compatibility:** project có resolve đúng dependency và compile được với API mới không?
-2. **Runtime behavior:** mapper, module, annotation, coercion, date/time và exception có còn hoạt động như trước không?
-3. **Wire compatibility:** JSON gửi/nhận có giữ nguyên tên field, kiểu dữ liệu, null semantics, discriminator và format mà consumer mong đợi không?
+1. **Build/source compatibility:** does the project resolve dependencies cleanly and compile against the new APIs?
+2. **Runtime behavior:** do mappers, modules, annotations, coercion, dates/times, and exceptions still behave as before?
+3. **Wire compatibility:** does sent/received JSON preserve the field names, data types, null semantics, discriminators, and formats consumers expect?
 
-Bài học này tập trung vào quy trình đánh giá và chuyển từ Jackson 2.x sang Jackson 3.x, đồng thời áp dụng được cho các lần nâng cấp lớn khác. Các ví dụ Maven/Gradle minh họa hai release line; luôn dùng đúng version được Spring Boot hoặc dependency management của dự án hỗ trợ.
+This lesson focuses on the process of assessing and migrating from Jackson 2.x to Jackson 3.x, while also applying to other major upgrades. Maven/Gradle examples illustrate both release lines; always use the exact versions supported by Spring Boot or your project's dependency management.
 
-## 1. Phân biệt nâng cấp trong major line và migration sang major mới
+## 1. Distinguishing In-Line Upgrades from Major Migrations
 
-Không phải mọi lần tăng version đều có cùng mức rủi ro.
+Not every version bump carries the same risk.
 
-| Thay đổi | Mức độ thường gặp | Việc cần làm |
+| Change | Typical Severity | Required Actions |
 |---|---|---|
-| Patch release trong cùng major | Thấp đến trung bình | Đọc release notes/security fixes, chạy regression tests |
-| Minor release trong cùng major | Trung bình | Kiểm tra API mới/deprecated, default và module compatibility |
-| Jackson 2.x sang 3.x | Cao | Đổi dependency/package, kiểm tra JDK, framework integration và behavior |
-| Thay một module riêng lẻ | Trung bình đến cao | Kiểm tra module có cùng release line và tương thích Databind |
-| Đổi Spring Boot major | Cao | Đánh giá cả Spring, Jackson, HTTP converter/codec và dependency graph |
+| Patch release in same major | Low to medium | Read release notes/security fixes, run regression tests |
+| Minor release in same major | Medium | Check new/deprecated APIs, defaults, and module compatibility |
+| Jackson 2.x to 3.x | High | Update dependencies/packages, check JDK, framework integration, and behavior |
+| Changing a single module | Medium to high | Verify module aligns with release line and Databind compatibility |
+| Spring Boot major upgrade | High | Evaluate Spring, Jackson, HTTP converters/codecs, and dependency graph together |
 
-Không xem việc đổi jackson-databind là toàn bộ migration. Jackson gồm nhiều artifact: Core, Databind, Annotations, datatype modules, dataformat modules và các module tích hợp ngôn ngữ/framework.
+Do not treat swapping `jackson-databind` as the entire migration. Jackson spans multiple artifacts: Core, Databind, Annotations, datatype modules, dataformat modules, and language/framework integration modules.
 
-Nếu một ứng dụng nâng Spring Boot major đồng thời nâng Jackson major, cần xác định lỗi đến từ thay đổi framework hay Jackson. Tách các thay đổi thành từng bước hoặc ít nhất có commit/branch rõ ràng để dễ khoanh vùng.
+If an application upgrades Spring Boot's major version at the same time as Jackson's major version, isolate whether errors stem from framework changes or Jackson changes. Split changes into steps or at least clear commits/branches to simplify triage.
 
-## 2. Những thay đổi nền tảng khi chuyển Jackson 2 sang Jackson 3
+## 2. Foundational Changes When Moving from Jackson 2 to Jackson 3
 
-Jackson 3 là một major line với thay đổi source/binary compatibility. Các khác biệt nền tảng cần đưa vào inventory:
+Jackson 3 is a major line introducing source/binary compatibility changes. Foundational differences to inventory:
 
-- Package Java chính chuyển từ com.fasterxml.jackson.* sang tools.jackson.*.
-- Maven group ID của các artifact Jackson chuyển sang các group tools.jackson....
-- Jackson 3 yêu cầu Java 17 trở lên; ứng dụng còn chạy JDK thấp hơn không thể chỉ thay dependency rồi tiếp tục build.
-- Các module và integration phải là bản tương thích với Jackson 3; module Jackson 2 không thể đăng ký trực tiếp vào mapper Jackson 3.
-- Spring Boot/Spring Framework release line quyết định Jackson integration nào được hỗ trợ và converter/codec nào được dùng.
-- API, SPI và một số default có thể thay đổi; cần đối chiếu migration guide/release notes của đúng version đích.
+- Primary Java packages move from `com.fasterxml.jackson.*` to `tools.jackson.*`.
+- Maven group IDs for Jackson artifacts move to `tools.jackson...` groups.
+- Jackson 3 requires Java 17 or higher; applications running on older JDKs cannot just swap dependencies and keep building.
+- Modules and integrations must be Jackson 3-compatible releases; Jackson 2 modules cannot be registered directly on a Jackson 3 mapper.
+- The Spring Boot/Spring Framework release line dictates which Jackson integration is supported and which converters/codecs are used.
+- APIs, SPIs, and some defaults may change; check the migration guide and release notes for the exact target version.
 
-Ví dụ về package:
+Package examples:
 
 | Jackson 2.x | Jackson 3.x |
 |---|---|
-| com.fasterxml.jackson.core.JsonParser | tools.jackson.core.JsonParser |
-| com.fasterxml.jackson.core.JsonFactory | tools.jackson.core.JsonFactory |
-| com.fasterxml.jackson.databind.ObjectMapper | tools.jackson.databind.ObjectMapper |
-| com.fasterxml.jackson.databind.JsonNode | tools.jackson.databind.JsonNode |
-| com.fasterxml.jackson.annotation.JsonProperty | tools.jackson.annotation.JsonProperty |
-| com.fasterxml.jackson.datatype.jsr310.JavaTimeModule | tools.jackson.datatype.jsr310.JavaTimeModule |
+| `com.fasterxml.jackson.core.JsonParser` | `tools.jackson.core.JsonParser` |
+| `com.fasterxml.jackson.core.JsonFactory` | `tools.jackson.core.JsonFactory` |
+| `com.fasterxml.jackson.databind.ObjectMapper` | `tools.jackson.databind.ObjectMapper` |
+| `com.fasterxml.jackson.databind.JsonNode` | `tools.jackson.databind.JsonNode` |
+| `com.fasterxml.jackson.annotation.JsonProperty` | `tools.jackson.annotation.JsonProperty` |
+| `com.fasterxml.jackson.datatype.jsr310.JavaTimeModule` | `tools.jackson.datatype.jsr310.JavaTimeModule` |
 
-Đây là thay đổi package có hệ thống. Một file source có thể cần đổi import ở nhiều vị trí, kể cả test, custom module, mix-in, helper và annotation trên DTO.
+This is a systematic package change. A single source file may require updating imports in many places, including tests, custom modules, mix-ins, helpers, and DTO annotations.
 
-Không dùng search/replace mù quáng trên toàn repository. Một số chuỗi com.fasterxml.jackson có thể xuất hiện trong tài liệu, tên cấu hình, reflection string, metadata hoặc dependency của thư viện khác. Thay đổi theo source imports và build coordinates, sau đó kiểm tra diff.
+Do not run blind search-and-replace across the entire repository. Strings like `com.fasterxml.jackson` may appear in documentation, configuration keys, reflection strings, metadata, or third-party dependencies. Update source imports and build coordinates deliberately, then inspect the diff.
 
-## 3. Java baseline và toolchain
+## 3. Java Baseline and Toolchain
 
-Jackson 3 đặt baseline Java 17. Trước khi đổi dependency, kiểm tra:
+Jackson 3 sets a Java 17 baseline. Before changing dependencies, check:
 
-- JDK dùng để chạy build trên máy developer.
-- JDK toolchain trong Gradle hoặc Maven compiler configuration.
-- JDK của CI.
-- JDK runtime trong container/production.
-- JDK của plugin build, annotation processor và test runtime.
+- The JDK used to run builds on developer machines.
+- JDK toolchains in Gradle or Maven compiler configuration.
+- CI JDKs.
+- Container/production runtime JDKs.
+- JDKs used by build plugins, annotation processors, and test runtimes.
 
-Gradle toolchain ví dụ:
+Gradle toolchain example:
 
 ~~~groovy
 java {
@@ -72,7 +72,7 @@ java {
 }
 ~~~
 
-Maven compiler ví dụ:
+Maven compiler example:
 
 ~~~xml
 <properties>
@@ -80,15 +80,15 @@ Maven compiler ví dụ:
 </properties>
 ~~~
 
-Đừng chỉ đổi sourceCompatibility mà bỏ qua runtime. Bytecode có thể được compile theo target cao hơn môi trường production đang chạy.
+Do not change only `sourceCompatibility` while overlooking runtime. Bytecode may compile to a target newer than the production environment.
 
-Nếu ứng dụng vẫn phải hỗ trợ runtime Java thấp hơn 17, cần giữ Jackson 2.x hoặc thiết kế một tiến trình nâng cấp runtime trước khi chuyển Jackson 3.
+If the application must still support Java runtimes older than 17, stay on Jackson 2.x or plan a runtime upgrade path prior to adopting Jackson 3.
 
-## 4. Dependency coordinates và BOM
+## 4. Dependency Coordinates and BOMs
 
-Jackson 2 và Jackson 3 dùng các group ID khác nhau. Cần đổi đồng bộ cả BOM lẫn các artifact trực tiếp.
+Jackson 2 and Jackson 3 use different group IDs. Update both the BOM and direct artifacts consistently.
 
-Ví dụ khái quát với Maven:
+Illustrative Maven overview:
 
 ~~~xml
 <!-- Jackson 2.x -->
@@ -104,7 +104,7 @@ Ví dụ khái quát với Maven:
     </dependencies>
 </dependencyManagement>
 
-<!-- Jackson 3.x: dùng BOM của release line 3.x -->
+<!-- Jackson 3.x: use the 3.x release line BOM -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -118,7 +118,7 @@ Ví dụ khái quát với Maven:
 </dependencyManagement>
 ~~~
 
-Ví dụ Gradle cho Jackson 3:
+Gradle example for Jackson 3:
 
 ~~~groovy
 dependencies {
@@ -128,27 +128,27 @@ dependencies {
 }
 ~~~
 
-Tên group/artifact ở các dòng module phản ánh release line tương ứng. Hãy kiểm tra BOM và repository metadata của version đích trước khi chốt tọa độ, nhất là với module bên thứ ba.
+Module group/artifact names reflect their respective release lines. Verify the BOM and repository metadata for the target version before finalizing coordinates, especially for third-party modules.
 
-Nếu dùng Spring Boot, ưu tiên BOM của Spring Boot đang chọn. Không override riêng jackson-databind hoặc SnakeYAML/CBOR/YAML module nếu Boot chưa hỗ trợ tổ hợp đó. Nếu buộc phải override, ghi rõ lý do và kiểm tra dependency graph/runtime.
+If using Spring Boot, prefer the BOM provided by the selected Spring Boot release. Do not override `jackson-databind` or SnakeYAML/CBOR/YAML modules individually if Boot does not support that combination yet. If an override is unavoidable, document the reason and verify the dependency graph/runtime.
 
-### 4.1. Những artifact cần tìm trong dự án
+### 4.1. Artifacts to Audit in the Project
 
-Không chỉ tìm jackson-databind. Hãy rà soát:
+Do not search only for `jackson-databind`. Audit:
 
-- jackson-core
-- jackson-annotations
-- jackson-databind
-- jackson-datatype-*
-- jackson-module-*
-- jackson-dataformat-*
-- Jackson integration của Spring Boot/Spring Framework
-- Jackson module do thư viện nội bộ hoặc bên thứ ba cung cấp
-- Test fixtures, plugin và code generation có phụ thuộc Jackson
+- `jackson-core`
+- `jackson-annotations`
+- `jackson-databind`
+- `jackson-datatype-*`
+- `jackson-module-*`
+- `jackson-dataformat-*`
+- Spring Boot/Spring Framework Jackson integrations
+- Jackson modules provided by internal or third-party libraries
+- Test fixtures, plugins, and code generators depending on Jackson
 
-Dependency có thể được kéo gián tiếp bởi Spring Boot starter, HTTP client, search client, database library, message broker hoặc SDK. Một artifact 2.x còn sót có thể gây compile/runtime conflict hoặc làm hai mapper thế hệ khác nhau xuất hiện trong cùng ứng dụng.
+Dependencies can be pulled transitively by Spring Boot starters, HTTP clients, search clients, database libraries, message brokers, or SDKs. A leftover 2.x artifact can cause compile/runtime conflicts or introduce two different mapper generations into the same application.
 
-## 5. Kiểm tra dependency graph trước và sau migration
+## 5. Checking the Dependency Graph Before and After Migration
 
 Maven:
 
@@ -162,28 +162,28 @@ Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể dùng dependency insight để tìm ai kéo một module cũ vào:
+Use `dependencyInsight` to locate who pulls in an older module:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Sau migration, kiểm tra:
+After migration, verify:
 
-- Các artifact Jackson trong runtime đều thuộc release line dự định.
-- Không còn com.fasterxml.jackson.* module 2.x trong classpath ứng dụng đã chuyển hoàn toàn sang 3.x.
-- Module ngoài đã có bản hỗ trợ Jackson 3.
-- Không có version bị force hoặc conflict resolution chọn ngoài dự kiến.
-- CI và production dùng cùng lockfile/BOM.
-- Dependency của test cũng không kéo Jackson 2 trở lại.
+- All Jackson artifacts at runtime belong to the intended release line.
+- No `com.fasterxml.jackson.*` 2.x modules remain on the classpath of an app fully migrated to 3.x.
+- External modules have Jackson 3-compatible releases.
+- No forced versions or unexpected conflict resolution results exist.
+- CI and production share the same lockfile/BOM.
+- Test dependencies do not pull Jackson 2 back in.
 
-Đừng suy luận từ build file rằng dependency graph đã sạch. Dependency mediation có thể chọn version khác với version khai báo trực tiếp.
+Do not assume the dependency graph is clean just from reading build files. Dependency mediation can select versions different from direct declarations.
 
-## 6. Source migration: đổi import và API
+## 6. Source Migration: Updating Imports and APIs
 
-Sau khi chọn dependency set và JDK, cập nhật imports theo package mới.
+Once the dependency set and JDK are selected, update imports to the new packages.
 
-Ví dụ Jackson 2:
+Jackson 2 example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -194,7 +194,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Tương ứng Jackson 3:
+Jackson 3 equivalent:
 
 ~~~java
 import tools.jackson.core.JsonFactory;
@@ -205,26 +205,26 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Đây là ví dụ về thay package cho API tương ứng; không có nghĩa mọi method/constructor của mọi class đều giữ nguyên. Với custom code, đọc Javadoc và migration notes của đúng version 3.x.
+This illustrates package updates for corresponding APIs; it does not imply every method or constructor on every class stays identical. For custom code, read the Javadoc and migration notes for the exact 3.x version.
 
-Các vị trí thường bị bỏ sót:
+Commonly overlooked locations:
 
-- Import trong production source.
-- Test source và test utilities.
-- Annotation trên DTO/record.
-- Custom serializer/deserializer.
-- SimpleModule và module setup code.
-- Mix-in class.
-- Exception handler và code phân loại lỗi.
-- Helper nhận JsonParser, JsonGenerator, JsonNode hoặc ObjectMapper.
-- Reflection/class name string.
-- Tài liệu ví dụ và code snippet được compile trong test.
+- Imports in production sources.
+- Test sources and test utilities.
+- Annotations on DTOs/records.
+- Custom serializers/deserializers.
+- `SimpleModule` and module setup code.
+- Mix-in classes.
+- Exception handlers and error-classification code.
+- Helpers taking `JsonParser`, `JsonGenerator`, `JsonNode`, or `ObjectMapper`.
+- Reflection or class-name strings.
+- Documentation examples and code snippets compiled in tests.
 
-Nếu thư viện nội bộ công khai API nhận com.fasterxml.jackson.databind.ObjectMapper, việc đổi sang tools.jackson.databind.ObjectMapper là thay đổi API của chính thư viện đó. Cần có version mới và migration note cho consumer, không thể chỉ đổi import bên trong mà giữ binary compatibility.
+If an internal library exposes a public API accepting `com.fasterxml.jackson.databind.ObjectMapper`, switching to `tools.jackson.databind.ObjectMapper` is a breaking API change for that library itself. Release a new version with migration notes for consumers rather than changing imports internally and assuming binary compatibility.
 
-## 7. Đổi annotation và model contract
+## 7. Updating Annotations and Model Contracts
 
-Annotation cũng thuộc package Jackson và cần đổi cùng release line:
+Annotations also belong to Jackson packages and must move to the matching release line:
 
 ~~~java
 // Jackson 2
@@ -238,28 +238,28 @@ import tools.jackson.annotation.JsonProperty;
 import tools.jackson.annotation.JsonIgnore;
 ~~~
 
-Các annotation có thể giữ tên và mục đích tương tự, nhưng cần kiểm tra API và behavior thực tế của version đích.
+Annotations may keep similar names and purposes, yet actual APIs and behavior in the target version must be verified.
 
-Rà soát các nhóm annotation:
+Audit annotation groups:
 
-- JsonProperty, JsonAlias, JsonIgnore
-- JsonInclude, JsonFormat
-- JsonCreator, JsonValue
-- JsonTypeInfo, JsonSubTypes, JsonTypeName
-- JsonView, JsonFilter
-- JsonIdentityInfo
-- JsonSerialize, JsonDeserialize
+- `JsonProperty`, `JsonAlias`, `JsonIgnore`
+- `JsonInclude`, `JsonFormat`
+- `JsonCreator`, `JsonValue`
+- `JsonTypeInfo`, `JsonSubTypes`, `JsonTypeName`
+- `JsonView`, `JsonFilter`
+- `JsonIdentityInfo`
+- `JsonSerialize`, `JsonDeserialize`
 - Mix-in annotations
 
-Test cả serialize lẫn deserialize. Một annotation có thể chỉ ảnh hưởng một chiều, hoặc behavior khi đặt trên field/getter/constructor parameter có thể thay đổi do introspection/defaults.
+Test both serialization and deserialization. An annotation may affect only one direction, or its behavior when placed on fields/getters/constructor parameters may shift due to introspection or defaults.
 
-Đặc biệt, không coi migration package là đủ cho polymorphic type. Type ID, default typing, subtype allowlist và cách xử lý unknown subtype là phần contract và security boundary.
+In particular, never treat package migration as sufficient for polymorphic types. Type IDs, default typing, subtype allowlists, and unknown-subtype handling are part of the contract and security boundary.
 
-## 8. Chuyển custom serializer/deserializer và module SPI
+## 8. Migrating Custom Serializers/Deserializers and Module SPIs
 
-Code mở rộng Jackson thường phụ thuộc trực tiếp vào các lớp Core/Databind. Đây là khu vực dễ phát sinh compile error sau đổi major.
+Jackson extension code often depends directly on Core/Databind classes. This is where compile errors commonly appear after a major change.
 
-Jackson 2 module ví dụ:
+Jackson 2 module example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -277,26 +277,26 @@ public class MoneySerializer extends JsonSerializer<Money> {
 }
 ~~~
 
-Trong Jackson 3, các type tương ứng chuyển sang package tools.jackson.*. Nhưng hãy kiểm tra signature của serialize, exception type, provider/context và method trên generator trong đúng version. Không thay package rồi mặc định toàn bộ SPI tương thích.
+In Jackson 3, corresponding types move to `tools.jackson.*` packages. Verify the `serialize` signature, exception types, provider/context types, and generator methods in the exact version. Do not simply swap packages and assume the entire SPI is identical.
 
-Rà soát:
+Audit:
 
-- JsonSerializer và JsonDeserializer.
-- ContextualSerializer / ContextualDeserializer.
-- ResolvableSerializer / ResolvableDeserializer.
-- BeanSerializerModifier và BeanDeserializerModifier.
-- Serializers / Deserializers.
-- SimpleModule và Module.SetupContext.
-- TypeSerializer / TypeDeserializer.
-- KeySerializer / KeyDeserializer.
-- ValueInstantiator, AnnotationIntrospector, TypeResolverBuilder.
-- SerializerProvider, DeserializationContext, DatabindContext.
+- `JsonSerializer` and `JsonDeserializer`.
+- `ContextualSerializer` / `ContextualDeserializer`.
+- `ResolvableSerializer` / `ResolvableDeserializer`.
+- `BeanSerializerModifier` and `BeanDeserializerModifier`.
+- `Serializers` / `Deserializers`.
+- `SimpleModule` and `Module.SetupContext`.
+- `TypeSerializer` / `TypeDeserializer`.
+- `KeySerializer` / `KeyDeserializer`.
+- `ValueInstantiator`, `AnnotationIntrospector`, `TypeResolverBuilder`.
+- `SerializerProvider`, `DeserializationContext`, `DatabindContext`.
 
-Các module nên được biên dịch và phát hành lại với Jackson 3. Không đưa module Jackson 2 vào mapper Jackson 3 chỉ vì class của nó có cùng tên đơn giản.
+Modules must be recompiled and re-released against Jackson 3. Never pass a Jackson 2 module into a Jackson 3 mapper just because its class shares a simple name.
 
-### 8.1. Tách module nghiệp vụ khỏi Jackson khi có thể
+### 8.1. Decouple Business Logic from Jackson Where Possible
 
-Nếu thư viện nội bộ có nhiều custom serializer, cân nhắc tách logic chuyển đổi nghiệp vụ thành lớp độc lập, rồi để adapter Jackson 2 và adapter Jackson 3 gọi cùng logic đó.
+If an internal library maintains many custom serializers, consider extracting business conversion logic into an independent class so both a Jackson 2 adapter and a Jackson 3 adapter call the same logic.
 
 ~~~text
                  Domain conversion rules
@@ -308,24 +308,24 @@ Nếu thư viện nội bộ có nhiều custom serializer, cân nhắc tách lo
         Mapper 2.x           Mapper 3.x
 ~~~
 
-Cách này hữu ích khi cần giai đoạn chuyển tiếp hoặc một thư viện phải hỗ trợ hai nhánh ứng dụng. Adapter vẫn cần được compile riêng theo đúng dependency line.
+This helps during transition periods or when a library must support two application branches. Each adapter still needs separate compilation against its corresponding dependency line.
 
-Không cố dùng cùng một class serializer implement hai SPI khác package. Hai major line có các type system khác nhau dù tên class tương tự.
+Do not try to make one serializer class implement both SPIs across different packages. The two major lines have distinct type systems despite similar class names.
 
-## 9. Module auto-discovery và đăng ký tường minh
+## 9. Module Auto-Discovery and Explicit Registration
 
-Một ứng dụng có thể đăng ký module bằng nhiều cách:
+Applications register modules in various ways:
 
-- Gọi registerModule(...).
-- Dùng findAndRegisterModules() hoặc cơ chế discovery của release line.
-- Đăng ký module qua Spring bean/customizer.
-- Dùng builder có module được cấu hình sẵn.
+- Calling `registerModule(...)`.
+- Using `findAndRegisterModules()` or the release line's discovery mechanism.
+- Registering modules via Spring beans/customizers.
+- Using builders with pre-configured modules.
 
-Khi migration, đừng thay đổi đồng thời cách discovery và module set nếu không cần. Một module có thể không còn được tìm thấy tự động do artifact, service metadata hoặc integration thay đổi.
+During migration, avoid changing both discovery mechanics and the module set at the same time unnecessarily. A module might stop being auto-discovered due to artifact, service metadata, or integration changes.
 
-Ưu tiên một cách đăng ký dễ quan sát. Với Spring, dùng extension point chính thức của Spring Boot release line. Với ứng dụng độc lập, builder/factory có thể đăng ký module tường minh.
+Prefer an observable registration approach. With Spring, use the official extension points of the Spring Boot release line. In standalone applications, builders/factories can register modules explicitly.
 
-Ví dụ nguyên tắc:
+Principle example:
 
 ~~~java
 JsonMapper mapper = JsonMapper.builder()
@@ -334,80 +334,80 @@ JsonMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Cú pháp cụ thể phải khớp API version đích. Quan trọng là danh sách module được xác định rõ và có test xác nhận module thực sự hoạt động.
+Exact syntax must match the target version's API. What matters is an explicit module list paired with tests confirming the modules actually take effect.
 
-## 10. Spring Boot và Spring Framework là một phần của migration
+## 10. Spring Boot and Spring Framework Are Part of the Migration
 
-Không nâng Jackson độc lập với Spring mà không kiểm tra compatibility matrix. Spring Boot quản lý dependency versions và cung cấp auto-configuration, builder, HTTP converter/codec và test slice.
+Do not upgrade Jackson independently of Spring without checking the compatibility matrix. Spring Boot manages dependency versions and provides auto-configuration, builders, HTTP converters/codecs, and test slices.
 
-Khi đổi Spring Boot major, hãy xác định:
+When changing Spring Boot major versions, verify:
 
-- Release line đó hỗ trợ Jackson 2 hay Jackson 3 làm integration chính.
-- Package và class của ObjectMapper builder/customizer được dùng.
-- Module bean nào được auto-register.
-- MVC converter và WebFlux codec nào được tạo.
-- JsonComponent hoặc serializer scanning có thay đổi không.
-- JsonTest và test auto-configuration có load đúng module không.
-- Các thư viện starter nội bộ đã được nâng tương thích chưa.
+- Whether that release line integrates Jackson 2 or Jackson 3 as its primary integration.
+- Packages and classes of the `ObjectMapper` builder/customizer used.
+- Which module beans are auto-registered.
+- Which MVC converters and WebFlux codecs are created.
+- Whether `JsonComponent` or serializer scanning changed.
+- Whether `JsonTest` and test auto-configurations load the expected modules.
+- Whether internal starter libraries have been upgraded compatibly.
 
-Trong ứng dụng Spring MVC, Jackson tham gia qua message converter. WebFlux dùng encoder/decoder codec. Tên class và extension point có thể thay đổi theo Spring Framework/Boot release line; không sao chép cấu hình converter của một major version vào major khác mà chưa kiểm tra API.
+In Spring MVC applications, Jackson participates via message converters. WebFlux uses encoder/decoder codecs. Class names and extension points can change across Spring Framework/Boot release lines; do not copy converter configuration from one major version to another without verifying the API.
 
-### 10.1. Đừng mang customizer cũ sang framework mới theo tên
+### 10.1. Do Not Carry Old Customizers Over by Name
 
-Một ứng dụng Spring Boot 2/3 có thể dùng Jackson2ObjectMapperBuilderCustomizer. Khi framework chuyển sang Jackson 3, hãy dùng customizer/builder được release line mới công bố. Hậu tố 2 trong tên class là tín hiệu API gắn với integration Jackson 2, không phải một adapter đa phiên bản.
+A Spring Boot 2/3 application may use `Jackson2ObjectMapperBuilderCustomizer`. When the framework moves to Jackson 3, adopt the customizer/builder published by the new release line. The `2` suffix signals an API tied to Jackson 2 integration, not a cross-version adapter.
 
-Nếu ứng dụng cần hỗ trợ nhiều Boot major, tách cấu hình Spring theo source set/module hoặc phát hành starter riêng theo release line thay vì cố compile một cấu hình duy nhất với hai bộ API.
+If an application must support multiple Boot majors, split Spring configuration across source sets/modules or publish separate starters per release line instead of forcing one configuration to compile against two API sets.
 
-### 10.2. Kiểm tra mapper thực tế được HTTP layer dùng
+### 10.2. Verify the Actual Mapper Used by the HTTP Layer
 
-Inject ObjectMapper trong service chưa chứng minh converter/codec dùng đúng instance. Kiểm thử HTTP integration để xác nhận:
+Injecting `ObjectMapper` in a service does not prove converters/codecs use that exact instance. Run HTTP integration tests to verify:
 
-- Request body được deserialize theo module mới.
-- Response dùng naming strategy và inclusion policy mong muốn.
-- Date/time có wire format ổn định.
-- Unknown property và enum policy đúng.
-- Custom serializer/deserializer hoạt động qua endpoint thật.
+- Request bodies deserialize using the new modules.
+- Responses apply the intended naming strategy and inclusion policy.
+- Dates/times preserve a stable wire format.
+- Unknown property and enum policies are enforced.
+- Custom serializers/deserializers run through real endpoints.
 
-## 11. Đánh giá thay đổi default và coercion
+## 11. Evaluating Default and Coercion Changes
 
-Một major upgrade có thể thay đổi default, kể cả khi code không còn compile error. Không giả định mapper mới có cùng semantics với mapper cũ.
+A major upgrade can change defaults even after compile errors are resolved. Do not assume the new mapper shares identical semantics with the old one.
 
-Những nhóm behavior cần so sánh:
+Behavior groups to compare:
 
-| Nhóm | Trường hợp cần kiểm tra |
+| Group | Cases to Check |
 |---|---|
-| Unknown property | Từ chối hay bỏ qua field lạ |
-| Scalar coercion | "12" vào integer, decimal vào integer, boolean thành string |
-| Null/missing | Field thiếu, explicit null, default value |
-| Enum | Chữ hoa/thường, unknown enum, JsonValue |
-| Duplicate property | Key JSON trùng và cách phát hiện |
+| Unknown properties | Reject or ignore unfamiliar fields |
+| Scalar coercion | `"12"` to integer, decimal to integer, boolean to string |
+| Null/missing | Missing field, explicit `null`, default value |
+| Enum | Case sensitivity, unknown enum, `JsonValue` |
+| Duplicate properties | Duplicate JSON keys and detection behavior |
 | Polymorphism | Type ID, unknown subtype, default typing |
-| Visibility | Getter/field/record component được phát hiện |
-| Creator | Constructor, record, parameter names |
+| Visibility | Getter/field/record component discovery |
+| Creators | Constructors, records, parameter names |
 | Date/time | Timestamp/string, timezone, precision |
-| Number | BigDecimal, BigInteger, exponent và scale |
+| Numbers | `BigDecimal`, `BigInteger`, exponents, and scale |
 | Binary | Base64 variant, padding, whitespace |
-| Exception | Type exception, path, location và error message |
+| Exceptions | Exception type, path, location, and error message |
 
-Nếu một behavior là contract, cấu hình nó tường minh thay vì dựa vào default. Nếu behavior không phải contract, vẫn cần test để phát hiện thay đổi có ảnh hưởng thực tế.
+If a behavior is part of a contract, configure it explicitly instead of relying on defaults. Even when a behavior is not part of a formal contract, test it to catch unexpected operational impact.
 
-Đặc biệt kiểm tra coercion. Một payload JSON sai kiểu có thể trước đây được ép thành giá trị hợp lệ, nhưng sau nâng cấp lại bị từ chối, hoặc ngược lại. Cả hai đều có thể ảnh hưởng client.
+Check coercion carefully. A wrongly typed JSON payload might previously have been coerced into a valid value yet now fail after upgrading—or vice versa. Both directions can impact clients.
 
-## 12. Date/time và module JDK
+## 12. Date/Time and JDK Modules
 
-Ứng dụng dùng Instant, LocalDate, OffsetDateTime, ZonedDateTime hoặc Optional cần xác nhận module tương ứng có mặt và được đăng ký.
+Applications using `Instant`, `LocalDate`, `OffsetDateTime`, `ZonedDateTime`, or `Optional` must confirm that the corresponding modules are present and registered.
 
-Các điểm cần kiểm tra:
+Checkpoints:
 
-- Module artifact thuộc đúng major line.
-- Auto-discovery hoặc Spring registration vẫn hoạt động.
-- WRITE_DATES_AS_TIMESTAMPS và các feature tương đương có behavior đúng.
-- Timezone không bị áp dụng sai cho LocalDateTime.
-- Epoch seconds/milliseconds không đổi đơn vị.
-- Precision phần nano/micro/millisecond được giữ theo contract.
-- Null và Optional có semantics nhất quán.
+- Module artifacts belong to the right major line.
+- Auto-discovery or Spring registration still works.
+- `WRITE_DATES_AS_TIMESTAMPS` and equivalent features behave properly.
+- Timezones are not misapplied to `LocalDateTime`.
+- Epoch seconds/milliseconds do not change units.
+- Nano/micro/millisecond precision matches the contract.
+- `null` and `Optional` keep consistent semantics.
 
-Ví dụ contract test:
+Contract test example:
 
 ~~~java
 @Test
@@ -420,98 +420,98 @@ void writesInstantAsExpectedWireValue() throws Exception {
 }
 ~~~
 
-Không chỉ test round-trip bằng cùng mapper. Serializer và deserializer cùng thay đổi theo một cách vẫn có thể round-trip thành công trong khi wire value đã đổi. Hãy assert giá trị JSON mà client nhìn thấy.
+Do not test only round-trips with the same mapper. A serializer and deserializer shifting identically will still round-trip successfully while altering the wire value. Assert the exact JSON value seen by clients.
 
-## 13. Number, null và property inclusion
+## 13. Numbers, Nulls, and Property Inclusion
 
-Kiểm tra kỹ những field mà client có thể phân biệt:
+Inspect fields where clients distinguish:
 
 - Missing property.
-- Property có giá trị null.
+- Property with `null` value.
 - Empty string.
 - Zero.
-- false.
+- `false`.
 - Empty array/object.
 
-Ví dụ, NON_NULL khác NON_EMPTY; thay đổi inclusion có thể làm response mất field mà client cũ đang dựa vào.
+For example, `NON_NULL` differs from `NON_EMPTY`; changing inclusion can omit fields that older clients depend on.
 
-Với BigDecimal, kiểm tra cả giá trị và scale nếu scale thuộc contract. Với integer lớn, kiểm tra consumer JavaScript hoặc hệ thống khác có thể giữ chính xác giá trị hay không.
+For `BigDecimal`, check both numeric value and scale if scale is contractual. For large integers, verify whether JavaScript or other consumers can preserve exact precision.
 
-Không thay đổi number thành string hoặc ngược lại trong migration chỉ để làm test qua. Nếu wire representation cần thay đổi, xử lý như một API versioning decision riêng.
+Do not flip numbers to strings or vice versa during migration just to make tests pass. If wire representation must change, handle it as an explicit API versioning decision.
 
-## 14. Polymorphism, default typing và security
+## 14. Polymorphism, Default Typing, and Security
 
-Các ứng dụng dùng polymorphic deserialization cần đánh giá kỹ hơn migration package.
+Applications using polymorphic deserialization require deeper review than package migration.
 
-Rà soát:
+Audit:
 
-- JsonTypeInfo và JsonSubTypes.
-- JsonTypeName.
-- Id.CLASS / Id.MINIMAL_CLASS.
-- Default typing và PolymorphicTypeValidator.
-- Custom TypeResolverBuilder.
-- Unknown type ID và fallback/default implementation.
+- `JsonTypeInfo` and `JsonSubTypes`.
+- `JsonTypeName`.
+- `Id.CLASS` / `Id.MINIMAL_CLASS`.
+- Default typing and `PolymorphicTypeValidator`.
+- Custom `TypeResolverBuilder`.
+- Unknown type IDs and fallback/default implementations.
 
-Type metadata có thể là một phần của JSON contract. Nếu output dùng class name, đổi package com.fasterxml sang tools có thể làm type ID hoặc class metadata khác đi tùy cách ứng dụng cấu hình. Đây có thể là breaking change với dữ liệu lưu lâu dài hoặc consumer phụ thuộc type string.
+Type metadata can be part of the JSON contract. If output uses class names, changing packages from `com.fasterxml` to `tools` can alter type IDs or class metadata depending on configuration. This can break long-lived persisted data or consumers expecting specific type strings.
 
-Ưu tiên logical type ID ổn định như kind: "card" thay cho tên class. Chỉ cho phép subtype trong allowlist. Không nới default typing để làm payload cũ deserialize thành công mà chưa đánh giá security impact.
+Prefer stable logical type IDs like `kind: "card"` instead of class names. Allow only allowlisted subtypes. Never relax default typing merely to make legacy payloads deserialize without assessing security impact.
 
-Nếu cần đọc dữ liệu cũ, có thể tạo một migration reader riêng chỉ chấp nhận các type ID/shape được kiểm soát, sau đó ghi lại bằng schema mới.
+If legacy data must still be read, build a separate migration reader accepting only controlled type IDs/shapes, then rewrite under the new schema.
 
-## 15. Dataformat và module ngoài
+## 15. Dataformats and External Modules
 
-Ngoài JSON, ứng dụng có thể dùng YAML, CBOR, Smile, XML, CSV hoặc Avro. Mỗi dataformat module có release line và compatibility riêng.
+Beyond JSON, applications may use YAML, CBOR, Smile, XML, CSV, or Avro. Each dataformat module has its own release line and compatibility constraints.
 
-Với từng module:
+For each module:
 
-1. Xác nhận artifact có bản tương thích Jackson 3.
-2. Xác nhận group ID và package mới.
-3. Xác nhận parser/generator API.
-4. Kiểm tra behavior riêng của format.
-5. Kiểm tra dependency bắc cầu (ví dụ YAML parser library).
-6. Chạy test fixture cũ và mới.
-7. Kiểm tra media type, framing và encoding ở transport.
+1. Confirm a Jackson 3-compatible artifact exists.
+2. Confirm new group IDs and packages.
+3. Confirm parser/generator APIs.
+4. Check format-specific behavior.
+5. Check transitive dependencies (such as YAML parser libraries).
+6. Run old and new test fixtures.
+7. Check media types, framing, and transport encodings.
 
-Không giả định một module Jackson 2 có thể chạy với Core/Databind 3. Một số module bên thứ ba có thể chưa hỗ trợ Jackson 3; khi đó cần giữ adapter riêng, thay thư viện hoặc trì hoãn migration.
+Never assume a Jackson 2 module can run with Core/Databind 3. Some third-party modules may not support Jackson 3 yet; in that case, maintain an isolated adapter, replace the library, or defer migration.
 
-Với module có plugin SPI hoặc custom factory, kiểm tra cả ServiceLoader metadata và registration code. Đổi package Java nhưng quên file service provider có thể khiến module không được phát hiện.
+For modules with SPI plugins or custom factories, check `ServiceLoader` metadata and registration code too. Renaming Java packages while forgetting service-provider descriptor files can prevent modules from being discovered.
 
-## 16. Kiểm tra annotation processing, Kotlin và record
+## 16. Testing Annotation Processing, Kotlin, and Records
 
-Ứng dụng có Kotlin, Java record, constructor-based DTO hoặc annotation processor nên thêm các test riêng.
+Applications using Kotlin, Java records, constructor-based DTOs, or annotation processors should add dedicated tests:
 
-- Kotlin module phải tương thích Jackson 3 và Kotlin compiler/runtime version của ứng dụng.
-- Record/constructor creator phải bind đúng tên property.
-- Nullability/default parameter của Kotlin cần được giữ đúng.
-- Mix-in phải còn gắn đúng method/constructor signature.
-- Annotation trên record component, field và accessor cần được kiểm tra.
-- Lombok-generated getter/constructor không nên làm thay đổi property visibility ngoài ý muốn.
+- Kotlin modules must match Jackson 3 and the application's Kotlin compiler/runtime versions.
+- Record/constructor creators must bind property names accurately.
+- Kotlin nullability and default parameters must be preserved.
+- Mix-ins must still match method/constructor signatures.
+- Annotations on record components, fields, and accessors must be verified.
+- Lombok-generated getters/constructors must not alter property visibility unintentionally.
 
-Đừng giả định module Kotlin hoặc parameter names module tự động tương thích chỉ vì tên artifact tương tự. Dùng bản module đúng release line và test DTO đại diện.
+Do not assume Kotlin or parameter-names modules are automatically compatible just because artifact names look similar. Use modules from the matching release line and test representative DTOs.
 
-## 17. Thiết kế bộ regression tests trước khi đổi
+## 17. Designing a Regression Test Suite Before Changing Anything
 
-Trước migration, tạo một baseline từ mapper đang chạy production. Test nên tập trung vào wire contract và các payload thật đã được sanitize.
+Before migrating, build a baseline from the production mapper. Tests should focus on wire contracts and sanitized real payloads.
 
-Một tập fixture hữu ích gồm:
+A useful fixture set includes:
 
-- JSON request/response đại diện cho từng endpoint.
-- Timestamp có Z, offset dương/âm và precision khác nhau.
-- Decimal, integer lớn, exponent và trailing zeros.
-- Null, missing, empty string, zero và false.
-- Enum hợp lệ/không hợp lệ.
-- Unknown property và duplicate key.
-- Polymorphic type ID và subtype không được phép.
-- Unicode, newline, escaped quote/backslash.
-- Base64 binary và payload lớn.
-- YAML/CBOR/Smile nếu ứng dụng sử dụng.
-- Payload cũ được lưu trong database, queue hoặc object storage.
+- Representative JSON requests/responses per endpoint.
+- Timestamps with `Z`, positive/negative offsets, and varying precisions.
+- Decimals, large integers, exponents, and trailing zeros.
+- `null`, missing, empty string, zero, and `false`.
+- Valid and invalid enums.
+- Unknown properties and duplicate keys.
+- Polymorphic type IDs and disallowed subtypes.
+- Unicode, newlines, escaped quotes/backslashes.
+- Base64 binaries and large payloads.
+- YAML/CBOR/Smile if used by the application.
+- Legacy payloads persisted in databases, queues, or object storage.
 
-Test so sánh semantic JSON khi thứ tự field/whitespace không phải contract. Nếu payload được ký số, hash hoặc cache theo byte chính xác, cần test canonicalization/byte output riêng.
+Run semantic JSON comparisons when field ordering/whitespace is not contractual. If payloads are digitally signed, hashed, or cached by exact bytes, test canonicalization/byte output separately.
 
-### 17.1. Dùng fixture để so sánh hai mapper
+### 17.1. Using Fixtures to Compare Two Mappers
 
-Có thể tạo test chạy cùng một bộ DTO/payload qua mapper 2.x và mapper 3.x trong hai module/build riêng hoặc hai tiến trình độc lập.
+You can run the same DTOs/payloads through a 2.x mapper and a 3.x mapper in separate modules/builds or separate processes.
 
 ~~~text
               Shared JSON fixtures
@@ -527,105 +527,105 @@ Có thể tạo test chạy cùng một bộ DTO/payload qua mapper 2.x và mapp
                 Contract comparison
 ~~~
 
-Không cố đưa type từ cả hai major line vào cùng một method signature. Package khác nhau nên có thể coexist ở một số classpath, nhưng module/SPI của hai line không thể trộn. Cách cô lập bằng module/build/process thường dễ kiểm soát hơn.
+Do not mix types from both major lines in the same method signature. Different packages might allow coexistence on some classpaths, yet modules/SPIs from the two lines cannot be mixed. Isolation by module, build, or process is much easier to control.
 
-### 17.2. Semantic comparison và byte comparison
+### 17.2. Semantic Comparison vs. Byte Comparison
 
-Semantic comparison phù hợp khi thứ tự object property, whitespace và cách viết escape không quan trọng. Parse cả hai output thành tree rồi so sánh cấu trúc và giá trị.
+Semantic comparison fits when object property ordering, whitespace, and escaping style do not matter. Parse both outputs into trees and compare structure and values.
 
-Byte comparison cần thiết khi có:
+Byte comparison is required when dealing with:
 
-- Chữ ký số trên JSON bytes.
-- Hash/cache key tính trên representation.
+- Digital signatures over JSON bytes.
+- Hash/cache keys computed on representations.
 - Canonical JSON.
-- Snapshot hoặc protocol yêu cầu exact bytes.
-- Consumer phụ thuộc thứ tự field/format đặc biệt.
+- Snapshots or protocols requiring exact bytes.
+- Consumers sensitive to field order or formatting.
 
-Nếu cần byte-stable JSON, hãy định nghĩa canonicalization riêng. Đừng mặc định hai phiên bản Jackson sẽ phát cùng byte sequence.
+If byte-stable JSON is required, define explicit canonicalization. Never assume two Jackson versions emit identical byte sequences.
 
-## 18. Quy trình migration theo từng bước
+## 18. Step-by-Step Migration Workflow
 
-Một kế hoạch có thể chia thành các giai đoạn sau.
+A migration plan can be broken into the following phases.
 
-### Giai đoạn 1: Inventory
+### Phase 1: Inventory
 
-- Ghi lại JDK, Spring Boot, Spring Framework và Jackson versions.
-- Liệt kê artifact Jackson trực tiếp/gián tiếp.
-- Tìm toàn bộ imports com.fasterxml.jackson.
-- Liệt kê custom modules, serializers, deserializers, mix-ins và annotation.
-- Xác định data formats và nơi lưu JSON lâu dài.
-- Thu thập fixture request/response thực tế đã loại dữ liệu nhạy cảm.
+- Record JDK, Spring Boot, Spring Framework, and Jackson versions.
+- List direct and transitive Jackson artifacts.
+- Locate all `com.fasterxml.jackson` imports.
+- List custom modules, serializers, deserializers, mix-ins, and annotations.
+- Identify data formats and long-term JSON storage locations.
+- Collect sanitized realistic request/response fixtures.
 
-### Giai đoạn 2: Chốt compatibility set
+### Phase 2: Lock Compatibility Set
 
-- Chọn JDK tối thiểu.
-- Chọn Spring Boot/Framework release line hỗ trợ Jackson đích.
-- Chọn Jackson BOM.
-- Chọn phiên bản module datatype/dataformat.
-- Xác nhận module bên thứ ba có bản tương thích.
-- Xác định các thư viện nội bộ cần phát hành lại.
+- Choose minimum JDK.
+- Choose a Spring Boot/Framework release line supporting the target Jackson version.
+- Choose the Jackson BOM.
+- Choose datatype/dataformat module versions.
+- Confirm third-party modules have compatible releases.
+- Identify internal libraries that need new releases.
 
-### Giai đoạn 3: Dependency và source
+### Phase 3: Dependencies and Source
 
-- Thay BOM/group IDs/artifact versions.
-- Đổi package imports trong source/test.
-- Cập nhật custom module và SPI.
-- Chuyển builder/customizer theo API mới.
-- Cập nhật annotation và mix-in.
-- Xử lý compile errors theo migration guide, không sửa bằng cast hoặc reflection workaround tùy tiện.
+- Update BOMs, group IDs, and artifact versions.
+- Update package imports in sources and tests.
+- Update custom modules and SPIs.
+- Migrate builders/customizers to the new APIs.
+- Update annotations and mix-ins.
+- Fix compile errors following migration guides, avoiding arbitrary casts or reflection workarounds.
 
-### Giai đoạn 4: Runtime configuration
+### Phase 4: Runtime Configuration
 
-- Đăng ký module tường minh.
-- Xác định mapper Spring dùng.
-- Cấu hình default cần giữ nguyên.
-- Kiểm tra converter/codec.
-- Kiểm tra exception handler và logging.
-- Kiểm tra security cho polymorphic deserialization.
+- Register modules explicitly.
+- Verify which mapper Spring uses.
+- Configure defaults that must be preserved.
+- Check converters/codecs.
+- Check exception handlers and logging.
+- Check polymorphic deserialization security.
 
-### Giai đoạn 5: Regression
+### Phase 5: Regression
 
-- Chạy unit tests cho serializer/deserializer.
-- Chạy fixture tests.
-- Chạy Spring context test.
-- Chạy MockMvc/WebTestClient.
-- So sánh JSON semantic và exact bytes theo yêu cầu.
-- Chạy integration test với database, queue và external API nếu có.
+- Run unit tests for serializers/deserializers.
+- Run fixture tests.
+- Run Spring context tests.
+- Run MockMvc/WebTestClient tests.
+- Compare JSON semantics and exact bytes as required.
+- Run integration tests against databases, queues, and external APIs if applicable.
 
-### Giai đoạn 6: Rollout
+### Phase 6: Rollout
 
-- Phát hành lên môi trường test/staging.
-- Chạy canary hoặc một nhóm traffic nhỏ nếu kiến trúc cho phép.
-- Theo dõi deserialize failures, HTTP 4xx/5xx, consumer lag và message DLQ.
-- So sánh payload output và log lỗi đã sanitize.
-- Giữ rollback artifact/config rõ ràng.
-- Chỉ xóa compatibility adapter sau khi dữ liệu và consumer cũ đã được xử lý.
+- Release to test/staging environments.
+- Run a canary or small traffic cohort if architecture permits.
+- Monitor deserialization failures, HTTP 4xx/5xx, consumer lag, and DLQ messages.
+- Compare output payloads and sanitized error logs.
+- Keep rollback artifacts/configurations clear.
+- Remove compatibility adapters only after old data and old consumers have been handled.
 
-## 19. Migration dữ liệu đã lưu và message đang chờ
+## 19. Migrating Persisted Data and In-Flight Messages
 
-Nâng Jackson không chỉ ảnh hưởng request mới. Dữ liệu JSON đã ghi vào database, cache, file hoặc message queue có thể tồn tại nhiều năm.
+Upgrading Jackson does not affect only new requests. JSON written to databases, caches, files, or message queues may persist for years.
 
-Cần xác định:
+Check:
 
-- Payload cũ có chứa class-name type ID không?
-- Có field date/number được ghi theo default cũ không?
-- Có dữ liệu dùng alias/legacy property name không?
-- Có duplicate key hoặc scalar YAML mơ hồ không?
-- Queue có message được producer cũ gửi nhưng consumer mới đọc không?
-- Cache có key/value cần invalidation hoặc migration không?
+- Do old payloads contain class-name type IDs?
+- Were date/number fields written under legacy defaults?
+- Does stored data use aliases or legacy property names?
+- Are there duplicate keys or ambiguous YAML scalars?
+- Do queues hold messages sent by old producers to be read by new consumers?
+- Do caches hold keys/values requiring invalidation or migration?
 
-Một chiến lược an toàn là đọc schema cũ bằng reader tương thích, chuyển thành domain object, rồi ghi lại bằng schema chuẩn mới. Không nên dùng một mapper permissive vô hạn để nhận mọi dạng payload.
+A safe strategy is reading old schemas with a compatible reader, converting to domain objects, and rewriting using the canonical new schema. Do not configure an overly permissive mapper to accept every arbitrary payload shape.
 
-Với message queue, giữ consumer có thể đọc payload từ producer cũ trong thời gian rollout. Nếu thay đổi wire contract, version hóa event/schema và triển khai consumer trước producer khi cần.
+For message queues, keep consumers able to read payloads from old producers during rollout. If wire contracts change, version events/schemas and deploy consumers before producers when needed.
 
-## 20. Dual-read và dual-write có kiểm soát
+## 20. Controlled Dual-Read and Dual-Write
 
-Trong migration kéo dài, đôi khi cần hai adapter:
+During extended migrations, two adapters are sometimes needed:
 
-- Reader cũ đọc payload legacy.
-- Reader mới đọc payload mới.
-- Writer mới chỉ phát schema canonical sau khi consumer đã sẵn sàng.
-- Một adapter chuyển dữ liệu legacy sang domain model trung lập.
+- Legacy reader reads legacy payloads.
+- New reader reads new payloads.
+- New writer emits canonical schemas only once consumers are ready.
+- An adapter converts legacy data into a neutral domain model.
 
 ~~~text
 Legacy JSON --------> Legacy reader ----+
@@ -642,94 +642,93 @@ New JSON ------------> New reader -------+
                                   Canonical JSON
 ~~~
 
-Không nhất thiết dual-write cả hai dạng. Dual-write có thể tạo nguồn dữ liệu mâu thuẫn, tăng chi phí và khiến rollback khó hơn. Chỉ duy trì hai format nếu có yêu cầu consumer cụ thể và có kế hoạch kết thúc.
+Avoid dual-writing both formats unless necessary. Dual-writing creates conflicting data sources, increases cost, and complicates rollback. Maintain two formats only when required by specific consumers with a clear retirement plan.
 
-Nếu cần phân biệt schema, dùng version field hoặc envelope rõ ràng. Không đoán version bằng cách thử deserialize tuần tự nhiều DTO khác nhau nếu các schema có thể bị parse thành công một cách mơ hồ.
+When distinguishing schemas, use an explicit version field or envelope. Do not guess versions by trying multiple DTO deserializations sequentially if schemas could parse ambiguously.
 
-## 21. Quan sát runtime sau nâng cấp
+## 21. Observing Runtime After Upgrade
 
-Trong rollout, theo dõi các chỉ số liên quan trực tiếp tới serialization:
+During rollout, monitor signals directly tied to serialization:
 
-- Số lượng JSON parse/mapping exceptions theo endpoint/message type.
-- Tỷ lệ HTTP 400/415/500 và lỗi response serialization.
-- Số message vào dead-letter queue.
-- Consumer retry/lag.
-- Kích thước request/response.
-- Latency và allocation/GC trong các endpoint payload lớn.
-- Lỗi parse date/time, enum, number và polymorphic type.
-- Tỷ lệ payload legacy và payload mới.
+- JSON parse/mapping exception counts by endpoint/message type.
+- HTTP 400/415/500 rates and response serialization errors.
+- Messages entering dead-letter queues.
+- Consumer retries and lag.
+- Request/response payload sizes.
+- Latency and allocation/GC on large-payload endpoints.
+- Parse errors for dates/times, enums, numbers, and polymorphic types.
+- Ratio of legacy payloads vs. new payloads.
 
-Không log raw payload để chẩn đoán migration. Dùng request ID, schema version, endpoint/message type và exception category đã sanitize.
+Never log raw payloads to diagnose migrations. Use sanitized request IDs, schema versions, endpoint/message types, and exception categories.
 
-Nếu lỗi tăng sau rollout, xác định đó là compile/runtime integration, payload incompatibility hay lỗi nghiệp vụ downstream. Giữ canary/rollback window đủ dài để quan sát cả batch và queue backlog.
+If errors spike after rollout, determine whether the cause is compile/runtime integration, payload incompatibility, or downstream business errors. Keep the canary/rollback window long enough to observe batch jobs and queue backlogs.
 
-## 22. Rollback và khả năng tương thích ngược
+## 22. Rollback and Backward Compatibility
 
-Rollback không chỉ là deploy lại binary cũ. Nếu version mới đã ghi dữ liệu theo representation mà version cũ không đọc được, rollback ứng dụng có thể làm hệ thống mất khả năng xử lý dữ liệu mới.
+Rollback is not just redeploying the old binary. If the new version wrote data in a representation the old version cannot read, rolling back the application can leave the system unable to process newly written data.
 
-Trước khi rollout, trả lời:
+Before rolling out, answer:
 
-- Writer mới có phát JSON mà reader cũ không hiểu không?
-- Có thay đổi type ID, date/time format, enum value hoặc numeric type không?
-- Có ghi dữ liệu mới vào database/cache/queue không?
-- Có cần dual-read trong cửa sổ rollback không?
-- Có thể replay message hoặc tái tạo cache không?
-- Có migration dữ liệu ngược hay chỉ forward migration?
+- Does the new writer emit JSON that old readers cannot understand?
+- Did type IDs, date/time formats, enum values, or numeric types change?
+- Is new data written to databases, caches, or queues?
+- Is dual-read required during the rollback window?
+- Can messages be replayed or caches rebuilt?
+- Is reverse data migration possible, or only forward migration?
 
-Trong thời gian rollback window, nên giữ wire format tương thích nếu có thể. Nếu phải thay đổi format, version hóa rõ và bảo đảm reader cũ không bị buộc đọc payload mới.
+During the rollback window, keep wire formats compatible if possible. If formats must change, version explicitly and ensure old readers are not forced to consume new payloads.
 
-## 23. Checklist quyết định có thể nâng cấp hay chưa
+## 23. Readiness Checklist for Upgrading
 
-| Nhóm | Điều kiện cần xác nhận |
+| Group | Condition to Verify |
 |---|---|
-| JDK | Runtime và build toolchain đáp ứng baseline của Jackson đích |
-| Spring | Spring Boot/Framework release line hỗ trợ integration tương ứng |
-| Dependencies | Core, Databind, Annotations và modules cùng release line |
-| Source | Imports, annotations, custom SPI và exception handlers đã cập nhật |
-| Modules | Module bên thứ ba có bản tương thích |
-| Defaults | Coercion, null, enum, date/time và visibility đã được so sánh |
-| Security | Polymorphic typing và subtype allowlist đã được kiểm tra |
-| Wire contract | Fixture cũ/new payload cho kết quả mong đợi |
-| Persistence | Dữ liệu JSON lưu lâu dài vẫn đọc được hoặc có migration |
-| Tests | Unit, context, HTTP và consumer contract tests đã chạy |
-| Operations | Metrics, canary và rollback plan sẵn sàng |
+| JDK | Runtime and build toolchain meet target Jackson baseline |
+| Spring | Spring Boot/Framework release line supports the corresponding integration |
+| Dependencies | Core, Databind, Annotations, and modules share the same release line |
+| Source | Imports, annotations, custom SPIs, and exception handlers updated |
+| Modules | Third-party modules have compatible releases |
+| Defaults | Coercion, nulls, enums, dates/times, and visibility compared |
+| Security | Polymorphic typing and subtype allowlists verified |
+| Wire contract | Old/new payload fixtures produce expected results |
+| Persistence | Long-lived stored JSON remains readable or has a migration path |
+| Tests | Unit, context, HTTP, and consumer contract tests executed |
+| Operations | Metrics, canary, and rollback plans ready |
 
-Nếu một điều kiện chưa xác nhận, hãy ghi nhận blocker cụ thể. Không đánh đồng việc build thành công với migration hoàn tất.
+If any condition is unverified, document the concrete blocker. Do not equate a successful build with a completed migration.
 
-## 24. Các lỗi thường gặp
+## 24. Common Mistakes
 
-**Chỉ đổi version của jackson-databind.** Core, annotations và module khác có thể còn ở major line cũ.
+**Updating only the `jackson-databind` version.** Core, annotations, and other modules may remain on the old major line.
 
-**Đổi package nhưng không đổi dependency coordinates.** Source có thể import tools.jackson.* nhưng build vẫn kéo artifact 2.x.
+**Changing packages without updating dependency coordinates.** Sources may import `tools.jackson.*` while the build still pulls 2.x artifacts.
 
-**Bỏ qua JDK baseline.** Build/production runtime thấp hơn Java 17 không đáp ứng yêu cầu Jackson 3.
+**Overlooking the JDK baseline.** Build/production runtimes below Java 17 do not satisfy Jackson 3 requirements.
 
-**Ép module bên thứ ba lên classpath mới.** Module compile với Jackson 2 không tự tương thích Jackson 3 vì SPI và package khác nhau.
+**Forcing third-party modules onto the new classpath.** Modules compiled against Jackson 2 are not automatically compatible with Jackson 3 because SPIs and packages differ.
 
-**Tin rằng compile pass chứng minh wire compatibility.** Default, coercion, date/time và type metadata có thể đổi mà source vẫn compile.
+**Assuming passing compilation proves wire compatibility.** Defaults, coercion, dates/times, and type metadata can change while code still compiles.
 
-**Chỉ test round-trip bằng một mapper.** Serializer/deserializer cùng đổi có thể che giấu việc JSON output đã khác.
+**Testing only round-trips with a single mapper.** Serializer and deserializer shifting together can mask changed JSON output.
 
-**Nâng Spring Boot và Jackson trong một bước không có baseline.** Khi lỗi xuất hiện sẽ khó xác định nguồn thay đổi.
+**Upgrading Spring Boot and Jackson in one step without a baseline.** When failures occur, isolating the source of change becomes difficult.
 
-**Dùng mapper mới để đọc mọi payload cũ mà không giới hạn.** Compatibility reader cần schema/allowlist rõ ràng, nhất là với polymorphic typing.
+**Using a new mapper to read all legacy payloads unrestricted.** Compatibility readers need clear schemas/allowlists, especially with polymorphic typing.
 
-**Dual-write vô thời hạn.** Hai representation có thể lệch nhau và làm rollback phức tạp.
+**Dual-writing indefinitely.** Two representations can diverge and complicate rollback.
 
-**Log raw payload khi điều tra.** JSON có thể chứa credential, PII hoặc dữ liệu nội bộ; log metadata đã sanitize.
+**Logging raw payloads during investigation.** JSON can contain credentials, PII, or internal data; log sanitized metadata instead.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Phân biệt nâng cấp trong cùng major line với migration Jackson 2.x sang 3.x; hai việc có mức rủi ro khác nhau.
-- Jackson 3 đổi package từ com.fasterxml.jackson.* sang tools.jackson.*, đổi artifact group IDs và yêu cầu Java 17 trở lên.
-- Nâng Core, Databind, Annotations, datatype/dataformat modules và integration đồng bộ theo release line.
-- Dùng BOM/Dependency Management phù hợp với Spring Boot; kiểm tra runtime dependency graph thay vì chỉ đọc build file.
-- Chuyển custom serializer/deserializer, module SPI, mix-in, annotation và exception handling theo API đích.
-- Không trộn module Jackson 2 với mapper Jackson 3.
-- Kiểm tra Spring Boot/Framework converter, codec, builder và customizer; API integration phụ thuộc release line.
-- So sánh default behavior của coercion, null, enum, date/time, number, polymorphism và visibility.
-- Dùng fixture/contract tests để so sánh wire JSON; round-trip đơn lẻ không đủ chứng minh compatibility.
-- Đánh giá dữ liệu JSON đã lưu, message queue và cache, không chỉ request mới.
-- Rollout theo giai đoạn, quan sát lỗi runtime và chuẩn bị rollback dựa trên khả năng đọc dữ liệu đã ghi.
-- Chỉ coi migration hoàn tất khi source, runtime behavior, wire contract và vận hành đều được xác nhận.
-
+- Distinguish in-line upgrades from a Jackson 2.x to 3.x migration; they carry very different risk profiles.
+- Jackson 3 changes packages from `com.fasterxml.jackson.*` to `tools.jackson.*`, updates artifact group IDs, and requires Java 17 or higher.
+- Upgrade Core, Databind, Annotations, datatype/dataformat modules, and integrations together on the same release line.
+- Use BOMs/Dependency Management aligned with Spring Boot; inspect the runtime dependency graph rather than reading build files alone.
+- Migrate custom serializers/deserializers, module SPIs, mix-ins, annotations, and exception handling to the target APIs.
+- Never mix Jackson 2 modules with a Jackson 3 mapper.
+- Inspect Spring Boot/Framework converters, codecs, builders, and customizers; integration APIs depend on the release line.
+- Compare default behaviors across coercion, nulls, enums, dates/times, numbers, polymorphism, and visibility.
+- Use fixtures/contract tests to verify wire JSON; round-trip tests alone do not prove compatibility.
+- Audit persisted JSON, message queues, and caches—not just new requests.
+- Roll out in phases, monitor runtime errors, and plan rollbacks accounting for already-written data.
+- Consider migration complete only when source, runtime behavior, wire contracts, and operations are all verified.

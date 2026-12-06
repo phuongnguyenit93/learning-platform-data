@@ -1,34 +1,34 @@
-# Thực hiện `become` trên Windows với cơ chế phù hợp
+# Using `become` on Windows with the Appropriate Mechanism
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Trên Linux, người quản trị Ansible thường dùng `become: true` cùng `sudo` để chạy tác vụ cần quyền cao hơn. **Windows không có cơ chế `sudo` tương đương cho Ansible**: khi kết nối Windows qua WinRM, phương thức `become` phù hợp là **`runas`** (`ansible.builtin.runas`). Ansible tạo một tiến trình Windows với token của tài khoản được chỉ định thông qua API hệ thống. Hành vi này chịu ảnh hưởng bởi User Account Control (UAC), quyền đăng nhập, loại token và các giới hạn của phiên WinRM.
+On Linux, Ansible administrators commonly use `become: true` with `sudo` to run tasks needing higher privileges. **Windows has no equivalent `sudo` mechanism for Ansible**: when connecting to Windows over WinRM, the appropriate `become` method is **`runas`** (`ansible.builtin.runas`). Ansible creates a Windows process using a token for the specified account via system APIs. This behavior is affected by User Account Control (UAC), logon rights, token type, and WinRM session limitations.
 
-Ví dụ, Ansible kết nối thành công tới máy Windows bằng tài khoản thuộc nhóm `Administrators`, nhưng một lệnh quản trị chạy trong phiên WinRM vẫn gặp `Access is denied`. Trên Windows, **thuộc nhóm Administrators không bảo đảm mọi tiến trình tự động có token quản trị đầy đủ**. Trong trường hợp thích hợp, chạy task dưới ngữ cảnh `runas` có thể tạo token `High` hoặc cho phép sử dụng API mà phiên WinRM thông thường bị hạn chế. Ngược lại, nếu tài khoản kết nối chỉ là người dùng thường, `become` không phải cơ chế vượt quyền để biến họ thành Administrator.
+For example, Ansible connects successfully to a Windows host with an account in the `Administrators` group, yet an administrative command inside the WinRM session still hits `Access is denied`. On Windows, **belonging to the Administrators group does not guarantee every automated process gets a full administrative token**. Where appropriate, running a task under a `runas` context can produce a `High` token or allow using APIs restricted in normal WinRM sessions. Conversely, if the connection account is only a standard user, `become` is not a privilege-bypass mechanism to turn them into an Administrator.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Cấu hình `become: true`, `become_method: runas`, `become_user` và mật khẩu riêng khi cần.
-- Phân biệt tài khoản kết nối WinRM, tài khoản chạy task, UAC và mức đặc quyền của token.
-- Dùng `ansible.windows.win_whoami` xác minh token trước khi làm thay đổi hệ thống.
-- Chọn `runas` thông thường, `SYSTEM`, `batch` hoặc `new_credentials` theo đúng mục đích.
-- Xử lý lỗi `Access is denied`, thiếu quyền logon, `seclogon` và vấn đề truy cập file share mà không làm suy yếu bảo mật Windows.
+- Configure `become: true`, `become_method: runas`, `become_user`, and a separate password when needed.
+- Distinguish the WinRM connection account, task execution account, UAC, and token privilege levels.
+- Use `ansible.windows.win_whoami` to inspect tokens before making system changes.
+- Choose regular `runas`, `SYSTEM`, `batch`, or `new_credentials` according to purpose.
+- Troubleshoot `Access is denied`, missing logon rights, `seclogon`, and file-share access issues without weakening Windows security.
 
-Các ví dụ dùng một **Windows lab đã được quản trị viên cho phép**, controller Ansible chạy trên Linux và kết nối `ansible_connection: winrm`. Mật khẩu trong bài được **tham chiếu qua biến Vault**, không có bí mật thật được nhúng trong playbook. Các ví dụ chỉnh sửa trạng thái máy chỉ nên chạy sau khi đã xác nhận quyền và tập host đích.
+The examples use an **administrator-approved Windows lab**, an Ansible controller running on Linux, and `ansible_connection: winrm`. Passwords in this lesson are **referenced via Vault variables**, with no real secrets embedded in playbooks. Examples that modify machine state should only be run after verifying permissions and the target host list.
 
-## 2. `become` trên Windows khác gì Linux?
+## 2. How `become` on Windows Differs from Linux
 
-| Tiêu chí | Linux/Unix thông dụng | Windows qua WinRM |
+| Criterion | Common Linux/Unix | Windows over WinRM |
 |---|---|---|
-| Plugin thường dùng | `sudo` | `runas` |
-| Tài khoản mặc định khi become | Thường là `root` | **Phải chỉ định `become_user`** |
-| Tài khoản kết nối có thể là user thường? | Có thể, nếu chính sách `sudo` cho phép | Với `runas` trên Windows, tài khoản kết nối **phải đã là Administrator** |
-| Cơ chế cấp quyền | `sudoers`, UID/GID, PAM... | Windows access token, group membership, UAC, logon rights |
-| Ngữ cảnh thực thi | Tiến trình dưới UID khác hoặc quyền root | Tiến trình dưới token/logon session do `runas` tạo |
-| Tác dụng khác của become | Đổi user hoặc nâng quyền | Đổi user, lấy token đầy đủ và tránh một số hạn chế phiên WinRM |
-| Kiểm chứng quyền | `id`, `whoami`, kiểm tra UID | `ansible.windows.win_whoami`, integrity label, group/privileges |
+| Typical plugin | `sudo` | `runas` |
+| Default account when becoming | Typically `root` | **Must specify `become_user`** |
+| Can the connection account be a regular user? | Yes, if `sudo` policy allows | For `runas` on Windows, the connection account **must already be an Administrator** |
+| Privilege mechanism | `sudoers`, UID/GID, PAM... | Windows access token, group membership, UAC, logon rights |
+| Execution context | Process under another UID or root rights | Process under the token/logon session created by `runas` |
+| Other uses of become | Switch user or elevate | Switch user, obtain a full token, and avoid certain WinRM session limits |
+| Privilege verification | `id`, `whoami`, UID checks | `ansible.windows.win_whoami`, integrity label, groups/privileges |
 
-Ở Windows, ba directive thường gặp là:
+On Windows, three directives commonly appear together:
 
 ```yaml
 become: true
@@ -36,45 +36,45 @@ become_method: runas
 become_user: 'LAB\ansible_ops'
 ```
 
-`become: true` là công tắc bật; **chỉ đặt `become_user` không tự bật become**. `runas` là tên become plugin của Ansible, không phải lời gọi trực tiếp tới lệnh `runas.exe`; plugin sử dụng Windows API trong module handler và không dùng tùy chọn `become_exe`.
+`become: true` is the activation switch; **setting `become_user` alone does not enable become**. `runas` is the name of Ansible's become plugin, not a direct call to `runas.exe`; the plugin calls Windows APIs inside the module handler and does not use `become_exe`.
 
-Các thuộc tính có thể được khai báo tại play, task hoặc bằng biến inventory:
+Attributes can be declared on a play, task, or via inventory variables:
 
-| Directive tại play/task | Biến tương ứng | Ý nghĩa |
+| Play/task directive | Corresponding variable | Meaning |
 |---|---|---|
-| `become: true` | `ansible_become: true` | Bật become |
-| `become_method: runas` | `ansible_become_method: runas` | Chọn plugin Windows |
-| `become_user: ...` | `ansible_become_user: ...` | Tài khoản chạy task |
-| `become_flags: ...` | `ansible_become_flags: ...` | Kiểu logon, cách tải profile, credentials mạng |
-| — | `ansible_become_password` | Mật khẩu tài khoản đích, nếu phương thức cần |
+| `become: true` | `ansible_become: true` | Enables become |
+| `become_method: runas` | `ansible_become_method: runas` | Selects the Windows plugin |
+| `become_user: ...` | `ansible_become_user: ...` | Account executing the task |
+| `become_flags: ...` | `ansible_become_flags: ...` | Logon type, profile loading, network credentials |
+| — | `ansible_become_password` | Target account password, if required by the method |
 
-Biến kết nối có thể có độ ưu tiên khác directive trong play; nên kiểm tra cấu hình hiệu lực khi kết quả bất ngờ. Đừng đặt `become: true` cho mọi task nếu chỉ một số task cần đặc quyền.
+Connection variables can have different precedence from play directives; inspect effective configuration if results are unexpected. Do not set `become: true` for every task if only specific tasks require elevated privileges.
 
-## 3. Điều kiện để `runas` hoạt động
+## 3. Prerequisites for `runas` to Work
 
-Ansible không tự tạo quyền quản trị. Với kết nối WinRM và `become_method: runas`, cần hiểu các điều kiện sau:
+Ansible does not create administrative rights out of thin air. With WinRM connections and `become_method: runas`, understand these requirements:
 
-1. **Tài khoản dùng để kết nối đã là thành viên nhóm Administrators trên host.** Việc kết nối WinRM thành công bằng một tài khoản không có đặc quyền không cho phép Ansible dùng `runas` để tự nâng tài khoản đó lên Administrator.
-2. **Dịch vụ Secondary Logon (`seclogon`) phải đang chạy** để cơ chế `runas` hoạt động. Chính sách bảo mật hoặc cấu hình máy có thể vô hiệu hóa dịch vụ này.
-3. **Tài khoản `become_user` phải có quyền đăng nhập phù hợp** với `logon_type` được dùng và không bị policy chặn. Ví dụ, `interactive` yêu cầu quyền logon tương ứng; account bị `Deny log on locally` có thể thất bại.
-4. **Để lấy token đầy đủ, tài khoản kết nối cần quyền `SeDebugPrivilege`.** Mặc định, các thành viên Administrators thường có quyền này; nếu bị GPO hoặc chính sách bảo mật loại bỏ, `runas` có thể không tạo được token quản trị đầy đủ.
-5. **Controller phải có các collection, thư viện và phương thức kết nối đúng.** `ansible.builtin.runas` thuộc `ansible-core`; module `ansible.windows.win_whoami` thuộc collection `ansible.windows` và cần cài nếu môi trường chưa có.
+1. **The connection account is already a member of the Administrators group on the host.** Connecting over WinRM with an unprivileged account does not allow Ansible to use `runas` to elevate that account to Administrator.
+2. **The Secondary Logon service (`seclogon`) must be running** for the `runas` mechanism to operate. Security policies or host hardening may disable this service.
+3. **The `become_user` account must hold appropriate logon rights** for the `logon_type` used and not be blocked by policy. For instance, `interactive` requires interactive logon rights; an account subject to `Deny log on locally` may fail.
+4. **To obtain a full token, the connection account needs `SeDebugPrivilege`.** By default, Administrators members typically hold this privilege; if removed by GPO or security policy, `runas` may fail to produce a full administrative token.
+5. **The controller must have the right collections, libraries, and connection method.** `ansible.builtin.runas` ships in `ansible-core`; `ansible.windows.win_whoami` belongs to `ansible.windows` and must be installed if missing.
 
 ```bash
-# Trên Ansible controller (Linux), kiểm tra môi trường
+# On the Ansible controller (Linux), check the environment
 ansible --version
 ansible-doc -t become ansible.builtin.runas
 ansible-galaxy collection list
 
-# Chỉ khi chưa có ansible.windows trong môi trường được quản lý
+# Only if ansible.windows is not yet present in the managed environment
 ansible-galaxy collection install ansible.windows
 ```
 
-Trong CI/CD nên **ghim phiên bản collection** trong `requirements.yml`, sau đó cài đúng phiên bản đã kiểm thử; lệnh cài trực tiếp ở trên chỉ minh họa khâu chuẩn bị ban đầu. Không nên sửa UAC hoặc cấp quyền hệ thống rất mạnh chỉ để cho một bài thử chạy được. Trước tiên cần xác minh tài khoản, token, `seclogon` và quyền logon.
+In CI/CD, **pin collection versions** in `requirements.yml`, then install the tested version; the direct install command above illustrates initial preparation only. Do not weaken UAC or grant overly broad system rights just to make a test pass. Verify the account, token, `seclogon`, and logon rights first.
 
-## 4. Kết nối Windows lab và giữ credentials ngoài mã
+## 4. Connecting to the Windows Lab and Keeping Credentials Out of Code
 
-Giả sử tổ chức có một máy Windows dành cho lab:
+Suppose the organization has a dedicated Windows lab host:
 
 ```text
 windows-lab/
@@ -82,11 +82,11 @@ windows-lab/
 ├── group_vars/
 │   └── windows/
 │       ├── main.yml
-│       └── vault.yml          # được mã hóa bằng Ansible Vault
+│       └── vault.yml          # encrypted with Ansible Vault
 └── check_become.yml
 ```
 
-Inventory chọn nhóm Windows rõ ràng:
+The inventory explicitly targets the Windows group:
 
 ```yaml
 # inventory.yml
@@ -99,7 +99,7 @@ all:
           ansible_host: 192.0.2.50
 ```
 
-`192.0.2.50` thuộc dải IP dùng cho ví dụ tài liệu, phải thay bằng địa chỉ host thật. Ví dụ kết nối dùng WinRM qua HTTPS và xác thực NTLM cho môi trường lab không triển khai Kerberos:
+`192.0.2.50` belongs to the documentation IP range and must be replaced with the real host address. Example connection using WinRM over HTTPS and NTLM authentication for a lab without Kerberos:
 
 ```yaml
 # group_vars/windows/main.yml
@@ -111,84 +111,84 @@ ansible_winrm_transport: ntlm
 ansible_user: 'LAB\ansible_ops'
 ansible_password: '{{ vault_winrm_password }}'
 
-# Chỉ chọn plugin và danh tính; bật become cho từng task cần thiết.
+# Select only the plugin and identity here; enable become on tasks that need it.
 ansible_become_method: runas
 ansible_become_user: '{{ ansible_user }}'
 ansible_become_password: '{{ vault_winrm_password }}'
 ```
 
-Tài khoản `LAB\ansible_ops` là tên minh họa; cần thay theo domain và tài khoản được cấp quyền ở lab. Cấu hình WinRM HTTPS **phải dùng certificate được controller tin cậy**; không tắt xác minh chứng chỉ chỉ để vượt lỗi TLS. Trong domain, Kerberos thường phù hợp hơn NTLM khi môi trường hỗ trợ; chọn transport theo chính sách của tổ chức. Không dùng `ansible_connection: ssh` hoặc mặc định plugin Linux rồi kỳ vọng ví dụ `runas` WinRM hoạt động y hệt; support còn phụ thuộc connection plugin và phiên bản Ansible.
+`LAB\ansible_ops` is an illustrative name; replace it with the domain and account authorized in your lab. WinRM HTTPS **must use a certificate trusted by the controller**; do not disable certificate validation just to bypass TLS errors. In a domain, Kerberos is generally preferable to NTLM when supported; choose transport according to organizational policy. Do not use `ansible_connection: ssh` or assume a Linux plugin and expect `runas` WinRM examples to behave identically; support depends on the connection plugin and Ansible version.
 
-Tạo tệp Vault chứa `vault_winrm_password` mà không viết mật khẩu vào Git ở dạng rõ:
+Create the Vault file containing `vault_winrm_password` without writing passwords into Git in plaintext:
 
 ```bash
-# Tạo file mã hóa, nhập biến qua editor do Vault mở
+# Create encrypted file and enter variables via the editor opened by Vault
 ansible-vault create group_vars/windows/vault.yml
 ```
 
-Nội dung **bên trong trình soạn thảo Vault** có dạng `vault_winrm_password: <mật khẩu thực>`; tệp lưu xuống đĩa là bản mã. Cấp quyền Vault password qua prompt hoặc nguồn secret an toàn trong CI. Không tạo file plaintext chứa password rồi mới đưa vào repository. Nếu dùng tài khoản `become_user` khác tài khoản kết nối, khai báo **biến secret khác** cho `ansible_become_password` và giới hạn quyền giải mã tương ứng.
+Content **inside the Vault editor** has the form `vault_winrm_password: <actual password>`; the file saved to disk is ciphertext. Supply the Vault password via prompt or a secure secret source in CI. Do not create a plaintext password file first and commit it to the repository. If `become_user` differs from the connection account, define a **separate secret variable** for `ansible_become_password` and restrict decryption access accordingly.
 
-Kiểm tra tập host trước khi kết nối:
+Verify the host selection before connecting:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ansible-playbook -i inventory.yml check_become.yml --list-hosts
 ```
 
-## 5. Kiểm tra token trước và sau `become` bằng `win_whoami`
+## 5. Inspecting Tokens Before and After `become` with `win_whoami`
 
-`ansible.windows.win_whoami` trả về tên account, loại phiên đăng nhập, integrity label, nhóm và privileges của **tiến trình đang chạy**. Đây là phương pháp quan sát tốt hơn việc chỉ nhìn xem tác vụ trả `ok` hay `failed`.
+`ansible.windows.win_whoami` returns the account name, logon session type, integrity label, groups, and privileges of the **running process**. This provides better visibility than merely observing whether a task returns `ok` or `failed`.
 
 ```yaml
 # check_become.yml
 ---
-- name: Kiểm tra token Windows trước khi đổi cấu hình
+- name: Check Windows tokens before modifying configuration
   hosts: windows
   gather_facts: false
 
   tasks:
-    - name: Xem token của phiên WinRM ban đầu
+    - name: View initial WinRM session token
       ansible.windows.win_whoami:
       become: false
       register: before_token
 
-    - name: Xem token khi dùng runas với tài khoản kết nối
+    - name: View token when using runas with the connection account
       ansible.windows.win_whoami:
       become: true
       become_method: runas
       become_user: '{{ ansible_user }}'
       register: after_token
 
-    - name: So sánh tên tài khoản, loại đăng nhập và integrity label
+    - name: Compare account name, logon type, and integrity label
       ansible.builtin.debug:
         msg:
-          - 'Trước: {{ before_token.account.account_name }} | {{ before_token.label.account_name }} | {{ before_token.logon_type }}'
-          - 'Sau: {{ after_token.account.account_name }} | {{ after_token.label.account_name }} | {{ after_token.logon_type }}'
+          - 'Before: {{ before_token.account.account_name }} | {{ before_token.label.account_name }} | {{ before_token.logon_type }}'
+          - 'After: {{ after_token.account.account_name }} | {{ after_token.label.account_name }} | {{ after_token.logon_type }}'
 ```
 
-Chạy với inventory lab và Vault password được cấp phép:
+Run with the lab inventory and an authorized Vault password:
 
 ```bash
 ansible-playbook -i inventory.yml check_become.yml --syntax-check
 ansible-playbook -i inventory.yml check_become.yml --ask-vault-pass
 ```
 
-Mẫu trên **chỉ đọc thông tin token**, không thay đổi cấu hình Windows. Nếu muốn xem chi tiết, kiểm tra các trường của kết quả `win_whoami` như `groups`, `privileges`, `rights`, `logon_type` và `token_type`; cần hạn chế lưu output chi tiết ở môi trường nhạy cảm vì nó tiết lộ thông tin về tài khoản và quyền.
+This sample **only reads token information** and does not change Windows configuration. To inspect details, check fields returned by `win_whoami` such as `groups`, `privileges`, `rights`, `logon_type`, and `token_type`; restrict storing detailed output in sensitive environments because it reveals account and privilege information.
 
-| Giá trị thường thấy trong `label.account_name` | Diễn giải |
+| Common values in `label.account_name` | Interpretation |
 |---|---|
-| `Medium Mandatory Level` | Token mức Medium, thường chưa có quyền quản trị đầy đủ |
-| `High Mandatory Level` | Token mức High, có thể dùng quyền quản trị đã được cấp |
-| `System Mandatory Level` | Token của ngữ cảnh SYSTEM (mức đặc quyền hệ thống rất cao) |
+| `Medium Mandatory Level` | Medium-level token, typically lacking full administrative rights |
+| `High Mandatory Level` | High-level token, able to exercise granted administrative privileges |
+| `System Mandatory Level` | Token for the SYSTEM context (very high system privilege level) |
 
-Không suy ra mọi quyền chỉ từ một label: kiểm tra cả `groups`, `privileges`, trạng thái `SeDebugPrivilege` và hành vi task thực tế. Một privilege có giá trị `disabled` trong token có thể là quyền **đã được cấp nhưng chưa bật** tại thời điểm đo; không đồng nghĩa quyền đó bị xóa khỏi tài khoản.
+Do not infer all permissions from a single label alone: also inspect `groups`, `privileges`, `SeDebugPrivilege` state, and actual task behavior. A privilege marked `disabled` in a token may be **granted to the account but not currently enabled** at measurement time; it does not mean the right was removed from the account.
 
-## 6. Cách phổ biến: `runas` với chính tài khoản đăng nhập
+## 6. Common Pattern: `runas` with the Same Login Account
 
-Một tình huống điển hình là tài khoản kết nối đã thuộc nhóm Administrators nhưng phiên WinRM gặp hạn chế UAC hoặc những API không cho phép trong network logon. Khi đó `become_user` **có thể bằng chính `ansible_user`**.
+A typical scenario is that the connection account already belongs to Administrators, yet the WinRM session hits UAC restrictions or APIs disallowed under network logon. In that case, `become_user` **can be the same as `ansible_user`**.
 
 ```yaml
-- name: Tạo thư mục quản trị trong Windows lab
+- name: Create administrative directory in Windows lab
   ansible.windows.win_file:
     path: 'C:\ProgramData\AnsibleLab'
     state: directory
@@ -197,36 +197,36 @@ Một tình huống điển hình là tài khoản kết nối đã thuộc nhó
   become_user: '{{ ansible_user }}'
 ```
 
-Task tạo thư mục là ví dụ idempotent: nếu thư mục đã tồn tại đúng trạng thái, chạy lại thường không gây thay đổi. Hãy chỉ dùng lab cho phép ghi vào `C:\ProgramData`. Cũng có thể gắn `become` ở mức `block` khi có vài tác vụ quản trị liên tiếp:
+The directory creation task is an idempotent example: if the directory already exists in the right state, re-running normally reports no change. Only use a lab authorized to write to `C:\ProgramData`. You can also apply `become` at the `block` level when several consecutive administrative tasks run together:
 
 ```yaml
 tasks:
-  - name: Xác minh quyền truy cập thông thường
+  - name: Verify standard access rights
     ansible.windows.win_whoami:
     register: ordinary_token
 
-  - name: Các thao tác cần runas
+  - name: Operations requiring runas
     become: true
     become_method: runas
     become_user: '{{ ansible_user }}'
     block:
-      - name: Kiểm tra token đặc quyền
+      - name: Inspect elevated token
         ansible.windows.win_whoami:
 
-      - name: Đảm bảo có thư mục của bài lab
+      - name: Ensure lab directory exists
         ansible.windows.win_file:
           path: 'C:\ProgramData\AnsibleLab'
           state: directory
 ```
 
-`block` là cách nhóm các tác vụ dùng chung đặc quyền; những task nằm ngoài block vẫn chạy theo ngữ cảnh kết nối mặc định. Phạm vi nhỏ giúp dễ review, vì chạy tất cả task với quyền quá cao khiến lỗi cấu hình có ảnh hưởng lớn hơn.
+`block` groups tasks sharing elevated privileges; tasks outside the block still run under the default connection context. Keeping scope narrow makes code review easier, because running every task with excessive privileges magnifies the blast radius of configuration errors.
 
-## 7. Dùng một tài khoản khác để chạy tác vụ
+## 7. Using a Different Account to Run Tasks
 
-`become_user` không bắt buộc trùng `ansible_user`. Khi cần chạy lệnh dưới một **tài khoản ứng dụng hoặc domain account đã được cấp quyền**, có thể khai báo:
+`become_user` does not have to match `ansible_user`. When you need to run a command under an **authorized application or domain account**, declare:
 
 ```yaml
-- name: Quan sát token của tài khoản vận hành được ủy quyền
+- name: Observe token of authorized operations account
   ansible.windows.win_whoami:
   become: true
   become_method: runas
@@ -237,22 +237,22 @@ tasks:
   no_log: true
 ```
 
-`vault_app_operator_password` phải được cấp qua Vault hoặc secret manager. `no_log: true` giúp tránh đưa thông tin tài khoản và token vào log playbook; vẫn phải bảo vệ file Vault, biến môi trường, callback plugins và các kết quả bị debug ở task khác. Tài khoản kết nối WinRM **vẫn cần thuộc Administrators** để cơ chế `runas` hoạt động, dù tài khoản đích `app_operator` có thể có quyền khác nhau tùy tác vụ. Cấp quyền tối thiểu cho tài khoản đích theo nhu cầu thực tế.
+`vault_app_operator_password` must be provided via Vault or a secret manager. `no_log: true` helps keep account and token data out of playbook logs; still protect Vault files, environment variables, callback plugins, and debug outputs in other tasks. The WinRM connection account **still needs to belong to Administrators** for `runas` to work, even though the target `app_operator` account may have different permissions depending on the task. Grant least privilege to the target account according to real needs.
 
-### Trường hợp không khai báo mật khẩu `become_user`
+### Cases without specifying a `become_user` password
 
-Trong một số điều kiện, Ansible có thể tạo token mà **không cần password của tài khoản đích** bằng cách nhân bản một logon session sẵn có hoặc dùng cơ chế Windows **S4U**. Điều này không có nghĩa tài khoản đích là tài khoản đặt mật khẩu rỗng.
+Under certain conditions, Ansible can create a token **without the target account's password** by duplicating an existing logon session or using Windows **S4U**. This does not mean the target account has an empty password.
 
-Các điều kiện chủ yếu: tài khoản kết nối thuộc `BUILTIN\Administrators`, có `SeDebugPrivilege`; tài khoản đích có `SeBatchLogonRight` hoặc `SeNetworkLogonRight`. Khi Ansible phải sử dụng S4U, token thường chỉ dùng được tài nguyên **trên máy cục bộ**, không có credentials để truy cập tài nguyên mạng khác. Vì vậy, với tác vụ cần SMB/UNC hoặc tài nguyên domain, ưu tiên cung cấp credentials hợp lệ theo cơ chế được phép thay vì kỳ vọng session không password truy cập mạng được.
+Primary conditions: the connection account belongs to `BUILTIN\Administrators` and holds `SeDebugPrivilege`; the target account holds `SeBatchLogonRight` or `SeNetworkLogonRight`. When Ansible must fall back to S4U, the token can usually access **local machine resources only**, without credentials to reach other network resources. Therefore, for tasks needing SMB/UNC or domain resources, prefer supplying valid credentials through an approved mechanism instead of expecting a passwordless session to access the network.
 
-Một account **thật sự không có password** là tình huống khác, thường yêu cầu sửa policy Windows và tạo rủi ro không cần thiết; không dùng account mật khẩu rỗng để giải quyết lỗi become.
+An account that **truly has no password** is a different case, usually requiring Windows policy edits and introducing unnecessary risk; never use blank-password accounts to resolve become errors.
 
-## 8. `become_user: SYSTEM`: khi nào thực sự cần?
+## 8. `become_user: SYSTEM`: When Is It Actually Needed?
 
-Windows có những **service accounts** nội bộ như `System`, `NetworkService` và `LocalService`. Ansible hỗ trợ chúng trong `runas`; không cần cung cấp mật khẩu cho các account đặc biệt này. Ví dụ kiểm tra ngữ cảnh SYSTEM trên máy thử nghiệm:
+Windows has built-in **service accounts** such as `System`, `NetworkService`, and `LocalService`. Ansible supports them in `runas`; no password is required for these special accounts. Example inspecting the SYSTEM context on a test host:
 
 ```yaml
-- name: Xem token dưới tài khoản SYSTEM của Windows lab
+- name: Inspect token under lab Windows SYSTEM account
   ansible.windows.win_whoami:
   become: true
   become_method: runas
@@ -260,28 +260,28 @@ Windows có những **service accounts** nội bộ như `System`, `NetworkServi
   register: system_token
 ```
 
-`SYSTEM` (`NT AUTHORITY\SYSTEM`) có đặc quyền cực cao trên máy cục bộ. Nó chỉ nên dùng cho tác vụ đã xác minh thực sự cần service-account token; nhiều tác vụ quản trị thông thường có thể dùng tài khoản Administrator với token High. Chạy một role cấu hình không được kiểm thử dưới SYSTEM có thể thay đổi các vùng hệ thống nằm ngoài dự kiến.
+`SYSTEM` (`NT AUTHORITY\SYSTEM`) holds extremely high privileges on the local machine. Use it only for tasks verified to actually require a service-account token; many ordinary administrative tasks can use an Administrator account with a High token. Running an untested configuration role under SYSTEM can modify unexpected system areas.
 
-Không áp dụng `logon_type=new_credentials` hoặc các `become_flags` dành cho tài khoản người dùng thông thường lên `SYSTEM`/`LocalService`/`NetworkService`. Khi truy cập tài nguyên mạng, các service account có mô hình định danh và quyền khác người dùng domain; SYSTEM trên domain-joined host thường sử dụng danh tính tài khoản máy tính đối với dịch vụ mạng phù hợp, **không mặc nhiên dùng được tài nguyên của một người dùng khác**.
+Do not apply `logon_type=new_credentials` or `become_flags` intended for normal user accounts to `SYSTEM`/`LocalService`/`NetworkService`. For network resources, service accounts have a different identity and authorization model than domain users; SYSTEM on a domain-joined host typically uses the computer account's identity toward applicable network services and **does not automatically access another user's resources**.
 
-## 9. `become_flags` và các loại đăng nhập Windows
+## 9. `become_flags` and Windows Logon Types
 
-`runas` cho phép chỉ rõ `become_flags` dưới dạng những cặp `key=value` cách nhau bởi khoảng trắng. Hai key quan trọng là `logon_type` và `logon_flags`.
+`runas` lets you specify `become_flags` as space-separated `key=value` pairs. Two key parameters are `logon_type` and `logon_flags`.
 
-| `logon_type` | Ý nghĩa | Khi cân nhắc |
+| `logon_type` | Meaning | When to consider |
 |---|---|---|
-| `interactive` (mặc định) | Tạo phiên tương tự đăng nhập cục bộ, vượt nhiều giới hạn network logon của WinRM | Tác vụ cài đặt, Windows Update API, DPAPI hoặc cần token người dùng |
-| `batch` | Tạo phiên kiểu batch như scheduled task | Account không được phép interactive logon nhưng được cấp quyền batch phù hợp |
-| `new_credentials` | Giữ danh tính/quyền local của caller nhưng dùng credentials được chỉ định khi truy cập mạng | Kết nối SMB/UNC bằng account mạng khác; dùng thêm `logon_flags=netcredentials_only` |
-| `network` | Phiên kiểu network logon, thiếu cached credentials | Trường hợp riêng cần giữ mô hình network logon, không thường dùng để tránh giới hạn WinRM |
-| `network_cleartext` | Network logon có credentials dùng cho tài nguyên mạng | Chỉ khi mô hình bảo mật và nhu cầu đã được đánh giá |
+| `interactive` (default) | Creates a session similar to a local logon, bypassing many WinRM network logon limits | Installers, Windows Update API, DPAPI, or needing a user token |
+| `batch` | Creates a batch-style session like a scheduled task | Account is denied interactive logon but granted appropriate batch rights |
+| `new_credentials` | Keeps caller's local identity/rights while using specified credentials for outbound network access | Connecting to SMB/UNC with another network account; pair with `logon_flags=netcredentials_only` |
+| `network` | Network logon session, lacking cached credentials | Special cases needing network logon semantics, rarely used to bypass WinRM limits |
+| `network_cleartext` | Network logon preserving credentials for network resources | Only when the security model and requirement have been reviewed |
 
-Các cờ `logon_flags` gồm `with_profile` (mặc định: tải user profile) và `netcredentials_only` (dùng credentials đích cho kết nối ra mạng). Mỗi loại logon đòi hỏi quyền thích hợp; ví dụ account bị policy từ chối interactive logon có thể dùng `logon_type=batch` **nếu** đã có quyền batch, không phải bằng cách bỏ qua policy.
+`logon_flags` options include `with_profile` (default: loads user profile) and `netcredentials_only` (uses target credentials for outbound network connections). Each logon type requires corresponding rights; for instance, an account denied interactive logon by policy can use `logon_type=batch` **if** it has batch rights, not as a policy bypass.
 
-### Ví dụ: chỉ đổi sang batch cho task phù hợp
+### Example: switching to batch only for an appropriate task
 
 ```yaml
-- name: Kiểm tra token dưới batch logon đã được cấp quyền
+- name: Inspect token under authorized batch logon
   ansible.windows.win_whoami:
   become: true
   become_method: runas
@@ -292,14 +292,14 @@ Các cờ `logon_flags` gồm `with_profile` (mặc định: tải user profile)
   no_log: true
 ```
 
-Nếu user không có `SeBatchLogonRight` hoặc bị deny batch logon theo GPO, tác vụ vẫn có thể thất bại. Không sửa quyền hệ thống một cách tùy tiện trước khi hỏi người quản trị chính sách Windows.
+If the user lacks `SeBatchLogonRight` or is denied batch logon by GPO, the task can still fail. Do not modify system rights arbitrarily before consulting Windows policy administrators.
 
-### Ví dụ: đọc file SMB bằng credentials mạng khác
+### Example: reading SMB files with different network credentials
 
-Một task `win_copy` với `remote_src: true` lấy tệp từ đường dẫn có thể truy cập **bởi host Windows**, không phải từ đường dẫn cục bộ của Ansible controller. Muốn xác thực tới share dưới một domain account khác, có thể dùng `new_credentials`:
+A `win_copy` task with `remote_src: true` pulls files from paths accessible **by the Windows host**, not local paths on the Ansible controller. To authenticate to a share under another domain account, `new_credentials` can be used:
 
 ```yaml
-- name: Sao chép tệp đã được phê duyệt từ file share vào lab
+- name: Copy approved file from file share into lab
   ansible.windows.win_copy:
     src: '\\fileserver.lab.local\packages\agent.msi'
     dest: 'C:\ProgramData\AnsibleLab\agent.msi'
@@ -313,121 +313,121 @@ Một task `win_copy` với `remote_src: true` lấy tệp từ đường dẫn 
   no_log: true
 ```
 
-Đoạn trên **chỉ có thể chạy** khi share, file và tài khoản thực tồn tại và đã được cấp quyền đọc; đây là ví dụ minh họa, không nên dùng nguyên địa chỉ. Với `new_credentials`, quyền truy cập **trên host cục bộ không được nâng thành quyền của `share_reader`**; đó là chế độ dùng credentials khác **chỉ cho kết nối outbound**. Thư mục đích phải được tạo trước bằng tác vụ có quyền phù hợp và mọi kết nối SMB phải đáp ứng chính sách bảo mật mạng. Không ghi mật khẩu SMB vào `vars` ở dạng chuỗi rõ.
+The snippet above **can run only** when the share, file, and account actually exist and read rights have been granted; this is an illustrative example and addresses should not be used verbatim. With `new_credentials`, privileges **on the local host are not elevated to `share_reader`**; it applies the alternate credentials **only to outbound connections**. The target directory must be created beforehand by a task with suitable rights, and all SMB traffic must comply with network security policy. Do not place SMB passwords as plaintext strings in `vars`.
 
-Nếu đơn giản cần truy cập share bằng danh tính đăng nhập hiện tại, có thể xem xét Kerberos với delegation hoặc CredSSP trong phạm vi được phép; đây là quyết định xác thực kết nối, khác với `become` và có rủi ro ủy quyền thông tin xác thực cần được đánh giá riêng.
+If you simply want to reach the share using the current login identity, consider Kerberos with delegation or CredSSP within permitted boundaries; that is a connection authentication decision distinct from `become` and carries credential delegation risks that must be evaluated separately.
 
-## 10. Vì sao lỗi quyền xuất hiện dù tài khoản đã là Administrator?
+## 10. Why Do Permission Errors Occur Even When the Account Is Already an Administrator?
 
-### UAC và token giới hạn
+### UAC and filtered tokens
 
-UAC có thể tạo token với integrity level thấp hơn cho một phiên đăng nhập quản trị. Khi chạy lệnh bằng phiên WinRM, module có thể thiếu quyền thực thi API quản trị hoặc không thể sử dụng một số cơ chế hệ thống. Kiểm tra `win_whoami` **trước và sau** `become` sẽ cho biết `High` có xuất hiện sau runas hay không.
+UAC can issue a lower-integrity token for an administrative logon session. When running commands inside a WinRM session, a module may lack permission to call administrative APIs or certain system mechanisms. Checking `win_whoami` **before and after** `become` reveals whether `High` appears after runas.
 
-### Giới hạn riêng của WinRM
+### Specific limitations of WinRM
 
-WinRM tạo session không tương tác và có các giới hạn, ví dụ truy cập Windows Update API (WUA), DPAPI hoặc tài nguyên mạng mà không có credential delegation. Một số installer chạy bình thường trên console nhưng thất bại trong phiên WinRM. `become` với `runas` và logon type phù hợp có thể thay đổi ngữ cảnh để vượt các giới hạn **nếu** quyền và credentials đáp ứng điều kiện.
+WinRM creates non-interactive sessions and has restrictions, such as accessing the Windows Update API (WUA), DPAPI, or network resources without credential delegation. Some installers work normally on the console yet fail in a WinRM session. `become` with `runas` and an appropriate logon type can change the execution context to overcome these limits **if** permissions and credentials meet the prerequisites.
 
-### Kiểm tra Secondary Logon service
+### Checking the Secondary Logon service
 
-Nếu `runas` báo lỗi liên quan dịch vụ Secondary Logon, kiểm tra dịch vụ `seclogon` trên host trước khi chạy lại. Qua Ansible có thể **đọc** thông tin dịch vụ bằng:
+If `runas` reports errors related to the Secondary Logon service, inspect the `seclogon` service on the host before re-running. Through Ansible you can **read** service status with:
 
 ```yaml
-- name: Xem trạng thái dịch vụ Secondary Logon
+- name: View Secondary Logon service status
   ansible.windows.win_service_info:
     name: seclogon
   register: seclogon_status
 
-- name: Báo trạng thái dịch vụ
+- name: Report service status
   ansible.builtin.debug:
     msg: '{{ seclogon_status.services | default([]) }}'
 ```
 
-Với môi trường sử dụng GPO hoặc hardening, hãy phối hợp đội quản trị để xác định trạng thái được phép của dịch vụ. Không tự đổi policy hoặc khởi chạy dịch vụ bị cấm chỉ để thử vượt lỗi quyền.
+In environments governed by GPO or hardening, coordinate with administrators to determine the permitted service state. Do not alter policy or start prohibited services just to try bypassing a permission error.
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Diagnosing by Symptom
 
-| Triệu chứng | Khả năng thường gặp | Cách xử lý đúng hướng |
+| Symptom | Common possibilities | Proper direction to troubleshoot |
 |---|---|---|
-| `Missing become_user` hoặc task cố dùng `root` | Quên đặt `become_user` cho Windows | Chỉ định Windows account rõ ràng và `become_method: runas` |
-| Task kết nối được nhưng `become` thất bại | Account kết nối không thuộc Administrators; `seclogon` không chạy | Xác minh nhóm Administrators và Secondary Logon; không giả định `runas` nâng quyền tài khoản thường |
-| Sau become vẫn không có quyền admin | Token vẫn Medium, thiếu `SeDebugPrivilege`, UAC/policy hạn chế | So sánh `win_whoami` trước/sau và kiểm tra group, privileges, policy |
-| `The user has not been granted the requested logon type` | Tài khoản bị từ chối hoặc chưa có quyền interactive/batch phù hợp | Chọn loại logon được cấp phép; phối hợp quản trị GPO, tránh tắt các biện pháp bảo vệ |
-| `Access is denied` khi truy cập share SMB | WinRM không ủy quyền credentials, token S4U chỉ dùng tài nguyên local | Dùng credentials mạng hợp lệ với `new_credentials` hoặc cấu hình delegation được cho phép |
-| Lệnh console hoạt động, WinRM không hoạt động | Bị giới hạn network logon, API WUA/DPAPI, non-interactive session | Dùng `runas` với `interactive` đúng điều kiện; xác minh khả năng của ứng dụng/installer |
-| `ansible.windows.win_whoami` không tìm thấy | Thiếu collection `ansible.windows` hoặc sai collection path | Kiểm tra `ansible-galaxy collection list`, requirements và môi trường controller |
-| `new_credentials` không cho phép sửa file hệ thống | Cờ chỉ đổi network credentials, không nâng quyền local | Dùng admin token thích hợp cho sửa local; tách task truy cập share và task cài đặt |
-| Thêm password vào inventory vẫn lỗi | Mật khẩu sai, account bị khóa, policy logon hoặc session quyền hạn không đúng | Kiểm tra event log được cấp quyền, tài khoản, transport, Vault và token |
-| Chạy ổn ở lab nhưng CI thất bại | Cấu hình WinRM, Vault key, collection, GPO hoặc danh tính CI khác | Chuẩn hóa môi trường controller, inventory, credentials và kiểm tra task `win_whoami` trong job được phép |
+| `Missing become_user` or task tries to use `root` | Forgot to set `become_user` for Windows | Specify a Windows account explicitly and `become_method: runas` |
+| Task connects yet `become` fails | Connection account not in Administrators; `seclogon` not running | Verify Administrators membership and Secondary Logon; do not assume `runas` elevates a standard user |
+| Still lacks admin rights after become | Token stays Medium, missing `SeDebugPrivilege`, UAC/policy restrictions | Compare `win_whoami` before/after and inspect groups, privileges, policy |
+| `The user has not been granted the requested logon type` | Account denied or lacks interactive/batch right | Pick a permitted logon type; coordinate GPO changes rather than disabling protections |
+| `Access is denied` accessing SMB share | WinRM does not delegate credentials; S4U token works locally only | Use valid network credentials with `new_credentials` or permitted delegation |
+| Console command works, WinRM fails | Blocked by network logon limits, WUA/DPAPI APIs, non-interactive session | Use `runas` with `interactive` where conditions hold; check app/installer capabilities |
+| `ansible.windows.win_whoami` not found | Missing `ansible.windows` collection or wrong collection path | Check `ansible-galaxy collection list`, requirements, and controller environment |
+| `new_credentials` cannot edit system files | Flags only swap network credentials, not local rights | Use an admin token for local edits; split share access and install tasks |
+| Adding password to inventory still fails | Wrong password, locked account, logon policy, or wrong session rights | Check authorized event logs, account, transport, Vault, and token |
+| Works in lab yet fails in CI | Different WinRM config, Vault key, collections, GPO, or CI identity | Standardize controller environment, inventory, credentials, and run `win_whoami` in an authorized job |
 
-Nếu lỗi thực sự phát sinh, tăng mức verbose Ansible có chọn lọc để xem thông báo kết nối và token, nhưng không in mật khẩu hoặc dữ liệu nhạy cảm vào log. Các thuộc tính `ansible_password`, `ansible_become_password` phải được quản lý qua Vault hay secret manager. `no_log: true` giúp bảo vệ output task có secrets, nhưng không thay thế chính sách lưu log và bảo mật máy controller.
+When an error occurs, raise Ansible verbosity selectively to inspect connection and token messages, while avoiding printing passwords or sensitive data into logs. `ansible_password` and `ansible_become_password` must be managed via Vault or a secret manager. `no_log: true` protects output from **Ansible tasks**, but does not replace log retention policies and controller security.
 
-## 12. Quy trình kiểm tra trước khi áp dụng cấu hình Windows trên nhiều máy
+## 12. Verification Workflow Before Applying Configuration Across Many Windows Hosts
 
-Hãy dùng chuỗi bước nhất quán dưới đây:
+Follow this consistent sequence:
 
 ```mermaid
 flowchart TD
-    A[Chọn đúng inventory Windows] --> B[Kiểm tra host và WinRM TLS]
-    B --> C[Kiểm tra tài khoản kết nối thuộc Administrators]
-    C --> D[Kiểm tra seclogon và quyền logon]
-    D --> E[Đọc token trước và sau runas]
-    E --> F{Đạt quyền mong đợi?}
-    F -->|Không| G[Phân tích GPO token và credentials]
-    F -->|Có| H[Check mode và thử trên host lab]
-    H --> I[Triển khai từng batch]
-    I --> J[Kiểm tra kết quả và event logs]
+    A[Select right Windows inventory] --> B[Verify host and WinRM TLS]
+    B --> C[Verify connection account is in Administrators]
+    C --> D[Verify seclogon and logon rights]
+    D --> E[Read token before and after runas]
+    E --> F{Expected privileges achieved?}
+    F -->|No| G[Analyze GPO, token, and credentials]
+    F -->|Yes| H[Check mode and test on lab host]
+    H --> I[Roll out in batches]
+    I --> J[Verify results and event logs]
 ```
 
-Lệnh kiểm tra cơ bản trên controller:
+Basic verification commands on the controller:
 
 ```bash
-# Bước chỉ đọc: kiểm tra host được chọn và cú pháp
+# Read-only steps: verify targeted hosts and syntax
 ansible-inventory -i inventory.yml --graph
 ansible-playbook -i inventory.yml check_become.yml --list-hosts
 ansible-playbook -i inventory.yml check_become.yml --syntax-check
 
-# Chạy bài kiểm tra token trên máy lab được phép
+# Run token check on an authorized lab host
 ansible-playbook -i inventory.yml check_become.yml --ask-vault-pass
 ```
 
-Khi triển khai role thật, nên dùng `--limit win-lab-01` trước, rồi mở rộng tới nhóm Windows staging và production theo từng đợt. Có thể đặt `serial: 1` trong play quản trị để chỉ thay đổi một host mỗi batch. `--check` hữu ích khi module hỗ trợ check mode nhưng **không bảo đảm mô phỏng chính xác installer, reboot, token của mọi task và các tương tác Windows API**. Cần thử nghiệm trên máy lab tương đồng và có rollback phù hợp.
+When deploying real roles, use `--limit win-lab-01` first, then expand to Windows staging and production groups in batches. You can set `serial: 1` in management plays to modify one host per batch. `--check` is helpful where modules support check mode, yet **cannot guarantee accurate simulation of installers, reboots, every task's token, or Windows API interactions**. Test on an equivalent lab machine and have a proper rollback plan.
 
-Hạn chế bật become cả play nếu hầu hết task chỉ đọc thông tin. Với các task cần thay đổi cài đặt hệ thống, đặt `become` theo task hoặc block và gắn `tags` rõ ràng; tách credential của production và chỉ cấp cho những pipeline đã được phê duyệt.
+Avoid enabling `become` for an entire play when most tasks only read information. For tasks that modify system settings, set `become` per task or block with clear `tags`; isolate production credentials and grant access only to approved pipelines.
 
-## 13. Bài tập thực hành có kiểm soát
+## 13. Controlled Practice Exercises
 
-### Bài 1 — Phân biệt login token và token của runas
+### Exercise 1 — Distinguishing login tokens and runas tokens
 
-Tạo `inventory.yml`, `group_vars/windows/main.yml`, Vault và `check_become.yml` như ví dụ. Sử dụng một Windows lab có quyền quản trị hợp lệ và dịch vụ WinRM cấu hình an toàn. Chạy playbook kiểm tra token, ghi lại `account_name`, `label.account_name`, `logon_type` trước và sau become. Giải thích vì sao cùng tên tài khoản có thể có token khác nhau.
+Create `inventory.yml`, `group_vars/windows/main.yml`, Vault, and `check_become.yml` as shown. Use a Windows lab with valid administrative rights and securely configured WinRM. Run the token-check playbook and record `account_name`, `label.account_name`, and `logon_type` before and after become. Explain why the same account name can have different tokens.
 
-### Bài 2 — Bật become đúng phạm vi
+### Exercise 2 — Scoping become properly
 
-Tạo một play có task `win_whoami` bình thường, một block `become: true` chứa `win_whoami` và `win_file` tạo `C:\ProgramData\AnsibleLab`. Chạy lần thứ nhất và lần thứ hai, quan sát việc task tạo thư mục có tiếp tục báo `changed` hay không. Không ghi vào đường dẫn hệ thống khác khi chưa được phép.
+Create a play with an un-elevated `win_whoami` task, followed by a `become: true` block containing `win_whoami` and `win_file` creating `C:\ProgramData\AnsibleLab`. Run it a first and second time, observing whether the directory creation task continues reporting `changed`. Do not write to other system paths without permission.
 
-### Bài 3 — Đọc lỗi chính xác
+### Exercise 3 — Reading errors accurately
 
-Giả sử tài khoản WinRM chỉ thuộc nhóm `Users` nhưng playbook khai báo `become_user: Administrator`. Hãy dự đoán task `runas` có hoạt động hay không. **Đáp án:** không thể dùng `runas` để nâng một tài khoản kết nối Windows bình thường; phải dùng kết nối đã có quyền Administrator theo cơ chế được cấp phép.
+Suppose the WinRM account belongs only to `Users`, yet the playbook declares `become_user: Administrator`. Predict whether the `runas` task will work. **Answer:** `runas` cannot elevate an ordinary Windows connection account; you must connect with an account that already holds Administrator rights through an authorized mechanism.
 
-### Bài 4 — Chọn phương thức cho tình huống cụ thể
+### Exercise 4 — Selecting the method for specific scenarios
 
-Với ba yêu cầu sau, chọn phương thức và giải thích: (a) sửa registry cục bộ bằng admin token; (b) đọc tệp SMB qua một domain account riêng; (c) chạy tác vụ dịch vụ chỉ có thể thực hiện dưới SYSTEM. **Gợi ý:** (a) `runas` với admin account và kiểm tra token High; (b) `runas` với `new_credentials` + `netcredentials_only` và credentials được bảo vệ; (c) `become_user: SYSTEM` khi đúng là yêu cầu được phê duyệt.
+For these three requirements, select the method and explain: (a) edit the local registry with an admin token; (b) read an SMB file via a separate domain account; (c) run a service task that can only execute as SYSTEM. **Hint:** (a) `runas` with an admin account and verify a High token; (b) `runas` with `new_credentials` + `netcredentials_only` and protected credentials; (c) `become_user: SYSTEM` when genuinely required and approved.
 
-## 14. Các điểm cần nhớ
+## 14. Key Points to Remember
 
-- Windows sử dụng `runas` thay vì `sudo`; luôn đặt `become_user` khi bật become trên Windows.
-- `runas` **không** biến tài khoản WinRM thường thành Administrator; tài khoản kết nối cần có quyền quản trị từ trước.
-- Kiểm chứng kết quả bằng `ansible.windows.win_whoami`, đặc biệt các trường label, groups, privileges và logon type.
-- `seclogon`, `SeDebugPrivilege` và quyền logon ảnh hưởng trực tiếp khả năng có token mong đợi.
-- `new_credentials` dùng credentials khác cho **kết nối mạng outbound**, không tăng quyền local.
-- SYSTEM có đặc quyền rất cao; chỉ dùng khi cần, không đặt mặc định cho cả playbook.
-- Mật khẩu kết nối và become phải được bảo vệ bằng Vault/secret manager; không nhúng trực tiếp vào YAML plaintext.
-- Chọn đúng inventory, kiểm tra `--list-hosts`, thử trên lab và triển khai theo batch trước khi vận hành nhiều máy Windows.
+- Windows uses `runas` instead of `sudo`; always specify `become_user` when enabling become on Windows.
+- `runas` **does not** turn a normal WinRM account into an Administrator; the connection account must already hold administrative privileges.
+- Verify results with `ansible.windows.win_whoami`, especially the label, groups, privileges, and logon type fields.
+- `seclogon`, `SeDebugPrivilege`, and logon rights directly affect whether the expected token can be obtained.
+- `new_credentials` uses alternate credentials for **outbound network connections** only; it does not raise local privileges.
+- SYSTEM holds very high privileges; use it only when needed, never as a playbook-wide default.
+- Connection and become passwords must be protected with Vault/secret managers; never embed plaintext in YAML.
+- Target the right inventory, check `--list-hosts`, test on a lab, and roll out in batches before operating across many Windows machines.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — Understanding privilege escalation: become (Windows)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html#become-and-windows): điều kiện `runas`, kiểm tra token, service accounts, S4U và các logon flags.
-- [Ansible — ansible.builtin.runas become plugin](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/runas_become.html): tham số, biến môi trường, quyền và dịch vụ `seclogon`.
-- [Ansible — ansible.windows.win_whoami](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_whoami_module.html): cấu trúc kết quả token, label, privileges và rights.
-- [Ansible — Managing Windows hosts](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html): WinRM, PSRP, module Windows và giới hạn network logon.
-- [Ansible — Windows Remote Management](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_winrm.html): TLS, NTLM/Kerberos, delegation và giới hạn WinRM.
-- [Ansible — Protecting sensitive variables with Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): tạo, chỉnh sửa và sử dụng secrets trong Ansible.
+- [Ansible — Understanding privilege escalation: become (Windows)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html#become-and-windows): `runas` requirements, token inspection, service accounts, S4U, and logon flags.
+- [Ansible — ansible.builtin.runas become plugin](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/runas_become.html): parameters, environment variables, privileges, and the `seclogon` service.
+- [Ansible — ansible.windows.win_whoami](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_whoami_module.html): token, label, privileges, and rights output structure.
+- [Ansible — Managing Windows hosts](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html): WinRM, PSRP, Windows modules, and network logon limits.
+- [Ansible — Windows Remote Management](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_winrm.html): TLS, NTLM/Kerberos, delegation, and WinRM limitations.
+- [Ansible — Protecting sensitive variables with Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): creating, editing, and using secrets in Ansible.

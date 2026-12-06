@@ -1,32 +1,32 @@
-# auto.offset.reset khi chưa có offset hoặc offset không còn hợp lệ
+# auto.offset.reset When No Offset Exists or the Offset Is No Longer Valid
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka consumer dùng committed offset của consumer group để tiếp tục đọc sau khi restart. Nhưng một group mới có thể chưa có offset, offset cũ có thể đã hết hạn hoặc log có thể bị retention xóa qua vị trí consumer cần đọc. Trong các tình huống đó, consumer cần một chính sách xác định vị trí bắt đầu. Cấu hình `auto.offset.reset` quyết định consumer sẽ đọc từ dữ liệu sớm nhất còn lại, bắt đầu ở cuối log hay dừng để ứng dụng xử lý rõ ràng.
+A Kafka consumer uses its consumer group's committed offset to resume reading after a restart. However, a new group may not have an offset yet, an old offset may have expired, or the log may have been deleted past the position the consumer needs to read due to retention. In those situations, the consumer needs a policy to determine where to start. The `auto.offset.reset` configuration decides whether the consumer will read from the earliest remaining data, start at the end of the log, or stop so the application can handle it explicitly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khi nào Kafka áp dụng `auto.offset.reset`.
-- Phân biệt group chưa có committed offset với committed offset nằm ngoài phạm vi log hiện tại.
-- Chọn `earliest`, `latest`, `none` hoặc `by_duration` khi phiên bản client hỗ trợ.
-- Hiểu vì sao `earliest` không có nghĩa luôn đọc từ offset 0 và vì sao `latest` có thể bỏ qua dữ liệu cũ.
-- Phân biệt auto offset reset với commit offset, topic retention và thao tác replay thủ công.
-- Cấu hình Java consumer và kiểm tra hành vi khi group mới, topic mới hoặc dữ liệu đã bị xóa.
-- Reset offset bằng Kafka CLI một cách có kiểm soát.
+- Explain when Kafka applies `auto.offset.reset`.
+- Distinguish between a group with no committed offset and a committed offset outside the current log range.
+- Choose `earliest`, `latest`, `none`, or `by_duration` when supported by the client version.
+- Understand why `earliest` does not always mean reading from offset 0 and why `latest` can skip old data.
+- Distinguish auto offset reset from offset commits, topic retention, and manual replay operations.
+- Configure a Java consumer and verify behavior when a group is new, a topic is new, or data has been deleted.
+- Reset offsets in a controlled manner using the Kafka CLI.
 
-## 1. Vì sao consumer cần chính sách reset offset?
+## 1. Why Does a Consumer Need an Offset Reset Policy?
 
-Kafka consumer group lưu tiến độ đọc theo từng topic-partition. Khi consumer khởi động, nó thường lấy committed offset của group rồi tiếp tục đọc từ vị trí đó. Tuy nhiên, đôi khi không có vị trí hợp lệ để tiếp tục:
+A Kafka consumer group stores reading progress per topic-partition. When a consumer starts, it normally fetches the group's committed offset and resumes reading from that position. However, sometimes there is no valid position to resume from:
 
-- Group mới chưa từng commit offset cho partition.
-- Group cũ không còn committed offset vì metadata offset đã hết thời gian lưu.
-- Topic có partition mới mà group chưa có offset cho partition đó.
-- Retention đã xóa các segment chứa offset mà group đã commit.
-- Log bị truncate hoặc thay đổi sau sự cố, khiến offset đã lưu không còn nằm trong phạm vi hợp lệ.
+- A new group has never committed an offset for the partition.
+- An existing group no longer has a committed offset because offset metadata expired.
+- A topic gets new partitions for which the group does not yet have offsets.
+- Retention deleted the segments containing the offset the group committed.
+- The log was truncated or altered after an incident, leaving the saved offset outside the valid range.
 
-Khi consumer không có committed offset hợp lệ, `auto.offset.reset` chỉ định cách tìm vị trí bắt đầu thay thế.
+When the consumer has no valid committed offset, `auto.offset.reset` specifies how to determine an alternative starting position.
 
-Ví dụ một partition có trạng thái:
+Example state of a partition:
 
 ```text
 Partition orders-0
@@ -34,136 +34,136 @@ Partition orders-0
 Log start offset                         Log end offset
        500                                      900
         |----------------------------------------|
-        500 ... 899: các offset còn trong log
+        500 ... 899: offsets remaining in the log
 
-Group A committed offset = 650  -> hợp lệ, tiếp tục từ 650
-Group B committed offset = none -> dùng auto.offset.reset
-Group C committed offset = 420  -> out of range, dùng auto.offset.reset
+Group A committed offset = 650  -> valid, resume from 650
+Group B committed offset = none -> use auto.offset.reset
+Group C committed offset = 420  -> out of range, use auto.offset.reset
 ```
 
-Committed offset thường biểu thị offset kế tiếp cần đọc. Vì vậy group A commit 650 sẽ tiếp tục đọc từ 650; nó không có nghĩa record offset 650 đã được xử lý rồi.
+The committed offset typically represents the next offset to read. Thus, Group A with committed offset 650 will resume reading from 650; it does not mean the record at offset 650 has already been processed.
 
-## 2. Khi nào `auto.offset.reset` được áp dụng?
+## 2. When Is `auto.offset.reset` Applied?
 
-### 2.1. Group chưa có committed offset
+### 2.1. Group Has No Committed Offset
 
-Trường hợp phổ biến nhất là một `group.id` mới. Group chưa có tiến độ đọc được lưu cho partition nên consumer phải chọn vị trí ban đầu.
+The most common case is a new `group.id`. The group has no saved reading progress for the partition, so the consumer must choose an initial position.
 
-Ví dụ:
+Example:
 
 ```properties
 group.id=order-projection-v2
 auto.offset.reset=earliest
 ```
 
-Nếu group `order-projection-v2` chưa từng commit offset, consumer bắt đầu ở offset sớm nhất còn có thể đọc của từng partition. Việc đổi `group.id` tạo một tiến độ tiêu thụ độc lập; committed offset của group cũ không tự động được sao chép sang group mới.
+If group `order-projection-v2` has never committed offsets, the consumer starts at the earliest readable offset of each partition. Changing `group.id` creates an independent consumption progress; committed offsets from an old group are not automatically copied to a new group.
 
-### 2.2. Committed offset không còn nằm trong log
+### 2.2. Committed Offset Is No Longer in the Log
 
-Giả sử group đã commit offset 420, nhưng topic retention đã xóa segment cũ và log start offset hiện là 500. Consumer không thể đọc offset 420 vì dữ liệu tương ứng không còn trong log.
+Suppose a group committed offset 420, but topic retention deleted old segments and the log start offset is now 500. The consumer cannot read offset 420 because the corresponding data is no longer in the log.
 
-Khi client phát hiện offset đã lưu không còn hợp lệ, `auto.offset.reset` quyết định vị trí thay thế:
+When the client detects that the saved offset is no longer valid, `auto.offset.reset` determines the replacement position:
 
-- `earliest`: chuyển đến log start offset hiện tại.
-- `latest`: chuyển đến log end offset hiện tại.
-- `none`: không tự chọn; báo lỗi để ứng dụng hoặc operator quyết định.
+- `earliest`: move to the current log start offset.
+- `latest`: move to the current log end offset.
+- `none`: do not choose automatically; throw an error for the application or operator to decide.
 
-Việc reset không khôi phục được record đã bị retention xóa. Nếu cần dữ liệu cũ hơn log start offset, phải lấy từ bản lưu trữ khác, backup hoặc nguồn dữ liệu gốc.
+Resetting does not recover records already deleted by retention. If data older than the log start offset is required, it must be retrieved from another archive, backup, or original data source.
 
-### 2.3. Partition mới trong topic hiện có
+### 2.3. New Partitions in an Existing Topic
 
-Giả sử topic `orders` ban đầu có bốn partition và consumer group đã commit offset cho cả bốn. Sau đó topic được tăng lên sáu partition. Group có thể nhận thêm partition 4 và 5 nhưng chưa có committed offset cho hai partition mới.
+Suppose the `orders` topic originally had four partitions and a consumer group committed offsets for all four. Later, the topic is increased to six partitions. The group may be assigned partitions 4 and 5, for which it has no committed offsets yet.
 
-`auto.offset.reset` được áp dụng cho những partition chưa có offset hợp lệ. Các partition cũ vẫn tiếp tục từ committed offset của chúng. Không phải toàn bộ group đều bị đưa về đầu hoặc cuối log chỉ vì topic có partition mới.
+`auto.offset.reset` is applied to the partitions without valid offsets. Existing partitions still resume from their committed offsets. The entire group is not sent to the beginning or end of the log just because the topic gained new partitions.
 
-### 2.4. Offset của group hết hạn khác dữ liệu topic hết hạn
+### 2.4. Group Offset Expiry Differs from Topic Data Expiry
 
-Kafka quản lý record trong topic và committed offset của consumer group bằng hai cơ chế retention khác nhau:
+Kafka manages records in a topic and committed offsets of a consumer group using two distinct retention mechanisms:
 
-- **Topic retention:** xóa log segment theo thời gian/dung lượng hoặc cleanup policy. Nó làm record cũ không còn đọc được.
-- **Consumer offset retention:** lưu committed offset và metadata group theo chính sách broker. Group không hoạt động đủ lâu có thể mất committed offset dù record trong topic vẫn còn.
+- **Topic retention:** deletes log segments based on time/size or cleanup policy. It makes old records unreadable.
+- **Consumer offset retention:** retains committed offsets and group metadata per broker policy. An inactive group can lose its committed offsets even while records remain in the topic.
 
-Nếu committed offset của group hết hạn nhưng record vẫn còn, lần chạy tiếp theo có thể dùng `auto.offset.reset` để chọn vị trí mới. Nếu record đã bị xóa nhưng committed offset vẫn còn, offset đó có thể trở thành out of range và cũng kích hoạt chính sách reset.
+If a group's committed offsets expire while records still exist, the next run can use `auto.offset.reset` to pick a new position. If records were deleted while committed offsets still exist, those offsets may become out of range and also trigger the reset policy.
 
-Không nhầm thời gian giữ record của topic với thời gian giữ offset của group.
+Do not confuse topic record retention time with consumer group offset retention time.
 
-## 3. Các giá trị của `auto.offset.reset`
+## 3. Values of `auto.offset.reset`
 
 ### 3.1. `earliest`
 
-`earliest` yêu cầu consumer bắt đầu từ offset sớm nhất còn có thể đọc trong partition.
+`earliest` instructs the consumer to start from the earliest offset still readable in the partition.
 
-Ví dụ:
+Example:
 
 ```java
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 ```
 
-Phù hợp khi:
+Appropriate when:
 
-- Group mới cần xử lý lại toàn bộ dữ liệu hiện còn trong topic.
-- Consumer cần dựng projection hoặc cache từ event còn được lưu.
-- Môi trường lab muốn quan sát các record đã được produce trước khi consumer khởi động.
+- A new group needs to process all data currently remaining in the topic.
+- A consumer needs to build a projection or cache from retained events.
+- A lab environment wants to observe records produced before the consumer started.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `earliest` không đảm bảo bắt đầu từ offset 0. Log start offset có thể đã lớn hơn 0 do retention, compaction hoặc thao tác quản trị.
-- `earliest` không lấy lại record đã bị xóa.
-- Với compacted topic, các phiên bản cũ của cùng key có thể đã bị compaction loại bỏ; đọc từ earliest chỉ trả dữ liệu còn tồn tại trong log.
-- Nếu group đã có committed offset hợp lệ, consumer tiếp tục từ offset đó; `earliest` không tự rewind group mỗi lần restart.
+- `earliest` does not guarantee starting at offset 0. The log start offset may already be greater than 0 due to retention, compaction, or administrative operations.
+- `earliest` does not recover deleted records.
+- For compacted topics, older versions of the same key may have been removed by compaction; reading from earliest only returns data still present in the log.
+- If the group already has a valid committed offset, the consumer resumes from that offset; `earliest` does not automatically rewind the group on every restart.
 
 ### 3.2. `latest`
 
-`latest` yêu cầu consumer bắt đầu từ cuối log hiện tại khi không có offset hợp lệ. Consumer bỏ qua những record đang có trước vị trí bắt đầu và đọc record mới được append sau đó.
+`latest` instructs the consumer to start from the current end of the log when no valid offset exists. The consumer skips records existing before the starting position and reads new records appended afterward.
 
-Ví dụ:
+Example:
 
 ```java
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
 ```
 
-Phù hợp khi:
+Appropriate when:
 
-- Một consumer mới chỉ cần event phát sinh từ thời điểm nó bắt đầu hoạt động.
-- Dữ liệu cũ không cần được xử lý bởi group mới.
-- Ứng dụng có nguồn dữ liệu khác để dựng trạng thái hiện tại và Kafka chỉ dùng cho cập nhật mới.
+- A new consumer only needs events produced from the time it starts running.
+- Historical data does not need to be processed by the new group.
+- The application has another data source to build initial state and Kafka is used only for new updates.
 
-Rủi ro lớn nhất là bỏ qua lịch sử. Nếu một group mới dùng `latest`, các event đã tồn tại trong topic trước khi consumer lấy vị trí ban đầu có thể không được group xử lý.
+The biggest risk is skipping history. If a new group uses `latest`, events that already existed in the topic before the consumer obtained its initial position may not be processed by that group.
 
-Ví dụ:
+Example:
 
 ```text
-Trước khi group mới bắt đầu:
-  P0: offset 0 ... 99 đã có trong log
+Before the new group starts:
+  P0: offsets 0 ... 99 already in the log
 
 auto.offset.reset=latest
-  -> vị trí bắt đầu được đặt ở cuối log, ví dụ 100
+  -> starting position is set at the end of the log, e.g. 100
 
-Sau đó producer ghi offset 100, 101, 102
-  -> group đọc các record mới từ vị trí bắt đầu
+Then producer writes offsets 100, 101, 102
+  -> group reads new records from the starting position
 ```
 
-Trong môi trường nhiều producer/consumer, thời điểm consumer lấy end offset và thời điểm producer ghi record mới có thể xen kẽ. Vì vậy, hãy kiểm tra hành vi thực tế nếu yêu cầu nghiệp vụ cần một ranh giới thời gian chính xác.
+In multi-producer/multi-consumer environments, the timing of when a consumer fetches the end offset and when a producer writes new records can interleave. Therefore, verify actual behavior if business requirements demand an exact time boundary.
 
 ### 3.3. `none`
 
-`none` yêu cầu consumer không tự chọn vị trí khi không có committed offset hợp lệ. Consumer báo lỗi để ứng dụng hoặc người vận hành đưa ra quyết định rõ ràng.
+`none` instructs the consumer not to automatically pick a position when no valid committed offset exists. The consumer raises an error so the application or operator makes an explicit decision.
 
 ```java
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none");
 ```
 
-Phù hợp khi:
+Appropriate when:
 
-- Không được phép âm thầm bỏ qua lịch sử hoặc tự replay dữ liệu.
-- Việc thiếu offset là một điều kiện cần operator điều tra.
-- Hệ thống muốn kiểm soát rõ vị trí bắt đầu trước khi xử lý nghiệp vụ.
+- Silently skipping history or automatically replaying data is unacceptable.
+- Missing offsets require operator investigation.
+- The system wants explicit control over the starting position before processing business logic.
 
-Ứng dụng cần bắt và xử lý lỗi phù hợp. Tùy trường hợp, client có thể báo lỗi không có offset hoặc offset nằm ngoài phạm vi log, chẳng hạn `NoOffsetForPartitionException` hoặc `OffsetOutOfRangeException`. Không nên chỉ log rồi tiếp tục vòng lặp như thể consumer đã có vị trí đọc hợp lệ.
+The application must catch and handle the error appropriately. Depending on the case, the client may throw errors for missing offsets or offsets outside the log range, such as `NoOffsetForPartitionException` or `OffsetOutOfRangeException`. Do not merely log and continue the loop as if the consumer had a valid read position.
 
-### 3.4. `by_duration` trên các phiên bản hỗ trợ
+### 3.4. `by_duration` on Supported Versions
 
-Một số phiên bản Kafka client hỗ trợ giá trị `by_duration:<duration>` để đặt vị trí bắt đầu tương đối theo thời gian, ví dụ:
+Some Kafka client versions support `by_duration:<duration>` to set a starting position relative to time, for example:
 
 ```java
 props.put(
@@ -172,51 +172,51 @@ props.put(
 );
 ```
 
-Ví dụ biểu thị mong muốn bắt đầu từ dữ liệu trong khoảng một giờ gần đây, dựa trên timestamp index của partition. Cú pháp duration dùng định dạng ISO-8601. Tính năng và hành vi chi tiết phụ thuộc phiên bản Kafka client/broker; hãy xác nhận hỗ trợ trong tài liệu phiên bản đang triển khai.
+This example expresses the intent to start from data within approximately the past hour, based on the partition's timestamp index. The duration syntax uses ISO-8601 format. Feature availability and exact behavior depend on the Kafka client/broker version; verify support in your deployed version's documentation.
 
-`by_duration` vẫn là chính sách fallback khi không có offset hợp lệ. Nó không tự thay thế committed offset còn hợp lệ và cũng không thể đọc record đã bị retention xóa.
+`by_duration` is still a fallback policy when no valid offset exists. It does not replace valid committed offsets and cannot read records already deleted by retention.
 
-### 3.5. So sánh nhanh
+### 3.5. Quick Comparison
 
-| Giá trị | Vị trí bắt đầu khi không có offset hợp lệ | Rủi ro chính |
+| Value | Starting position when no valid offset exists | Main Risk |
 |---|---|---|
-| `earliest` | Offset sớm nhất còn trong log | Có thể replay nhiều dữ liệu; lịch sử đã xóa không thể khôi phục |
-| `latest` | Cuối log tại thời điểm reset | Có thể bỏ qua các record cũ đang còn trong topic |
-| `none` | Không tự chọn; ném lỗi | Ứng dụng phải xử lý lỗi và quyết định thủ công |
-| `by_duration:...` | Vị trí theo timestamp trong khoảng thời gian chỉ định, nếu phiên bản hỗ trợ | Kết quả phụ thuộc timestamp, dữ liệu còn giữ và hỗ trợ phiên bản |
+| `earliest` | Earliest offset remaining in the log | May replay large amounts of data; deleted history cannot be recovered |
+| `latest` | End of log at reset time | May skip older records still present in the topic |
+| `none` | Do not auto-select; throw error | Application must handle errors and decide manually |
+| `by_duration:...` | Position by timestamp within the specified duration, if supported by version | Result depends on timestamps, retained data, and version support |
 
-Trong nhiều Kafka Java client, giá trị mặc định là `latest`; không nên phụ thuộc ngầm vào mặc định. Hãy khai báo tường minh để hành vi group mới được review và kiểm thử.
+In many Kafka Java clients, the default value is `latest`; do not rely implicitly on the default. Declare it explicitly so new group behavior is reviewed and tested.
 
-## 4. `auto.offset.reset` không phải lệnh replay mỗi lần khởi động
+## 4. `auto.offset.reset` Is Not a Replay Command on Every Startup
 
-Một nhầm lẫn thường gặp là đặt `auto.offset.reset=earliest` rồi mong consumer luôn đọc lại từ đầu sau mỗi lần restart. Điều đó không đúng.
+A common misconception is setting `auto.offset.reset=earliest` and expecting the consumer to always read from the beginning after each restart. That is incorrect.
 
-Ví dụ group `order-projection` đã commit offset 250:
+For example, group `order-projection` committed offset 250:
 
 ```text
-Lần chạy 1:
+Run 1:
   committed offset = 250
-  consumer đọc từ 250
-  xử lý đến 299
-  commit offset = 300
+  consumer reads from 250
+  processes up to 299
+  commits offset = 300
 
-Lần chạy 2:
-  committed offset = 300 vẫn hợp lệ
-  consumer tiếp tục từ 300
-  auto.offset.reset=earliest không được dùng
+Run 2:
+  committed offset = 300 is still valid
+  consumer resumes from 300
+  auto.offset.reset=earliest is not used
 ```
 
-`auto.offset.reset` chỉ được dùng khi group không có committed offset hoặc offset đó không còn hợp lệ. Nếu muốn replay từ đầu trong khi committed offset hiện tại vẫn hợp lệ, cần chủ động reset offset, dùng group ID mới hoặc gọi API seek theo thiết kế ứng dụng.
+`auto.offset.reset` is only used when the group has no committed offset or that offset is no longer valid. If you want to replay from the beginning while the current committed offset is still valid, you must proactively reset offsets, use a new group ID, or call the seek API according to application design.
 
-### 4.1. Đổi group ID để có tiến độ độc lập
+### 4.1. Changing Group ID for Independent Progress
 
-Đổi từ `order-projection` sang `order-projection-rebuild` tạo group mới. Group mới không kế thừa committed offset cũ và sẽ áp dụng `auto.offset.reset`.
+Changing from `order-projection` to `order-projection-rebuild` creates a new group. The new group does not inherit the old committed offsets and will apply `auto.offset.reset`.
 
-Cách này hữu ích để chạy song song một pipeline rebuild, nhưng cần tính đến tải đọc tăng, side effect có thể lặp và retention của topic. Không đổi group ID mỗi lần deploy nếu mục tiêu là tiếp tục tiến độ cũ.
+This approach is useful for running a parallel rebuild pipeline, but you must account for increased read load, potentially repeated side effects, and topic retention. Do not change the group ID on every deployment if the goal is to continue previous progress.
 
-### 4.2. Dùng `seek()` khi cần điều khiển vị trí trong code
+### 4.2. Using `seek()` When Code-Level Position Control Is Needed
 
-Ứng dụng có thể điều khiển vị trí đọc bằng `seek()` sau khi partition được assign:
+An application can control the read position using `seek()` after partitions are assigned:
 
 ```java
 TopicPartition partition = new TopicPartition("orders", 0);
@@ -224,13 +224,13 @@ consumer.assign(List.of(partition));
 consumer.seek(partition, 100L);
 ```
 
-Ví dụ này minh họa manual assignment và seek đến offset 100. Nếu offset không còn hợp lệ, consumer vẫn cần xử lý lỗi phù hợp. Khi dùng group-managed `subscribe()`, thao tác seek phải diễn ra sau khi partition được assign, thường trong callback assignment hoặc sau khi `poll()` hoàn tất assignment.
+This example illustrates manual assignment and seeking to offset 100. If the offset is no longer valid, the consumer still must handle the appropriate error. When using group-managed `subscribe()`, `seek()` must happen after partitions are assigned, typically in an assignment callback or after `poll()` completes assignment.
 
-`seek()` là chỉ dẫn vị trí trực tiếp cho consumer hiện tại; nó không giống việc thay đổi `auto.offset.reset` và cũng không tự commit vị trí mới cho group. Muốn vị trí được lưu cho lần chạy sau, ứng dụng cần commit offset theo chính sách.
+`seek()` is a direct position instruction for the current consumer; it is not the same as changing `auto.offset.reset` and does not automatically commit the new position for the group. To persist the position for future runs, the application must commit offsets per its policy.
 
-## 5. Ví dụ Java: cấu hình `earliest`
+## 5. Java Example: Configuring `earliest`
 
-Ví dụ dưới đây tạo consumer mới, dùng group ID riêng và đọc dữ liệu còn tồn tại từ đầu log mỗi partition khi group chưa có offset:
+The example below creates a new consumer, uses a dedicated group ID, and reads remaining data from the start of each partition's log when the group has no offsets:
 
 ```java
 import java.time.Duration;
@@ -264,51 +264,51 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
             processOrderEvent(record.key(), record.value());
         }
 
-        // Commit sau khi các record trong batch đã xử lý thành công.
+        // Commit after records in the batch have been processed successfully.
         consumer.commitSync();
     }
 }
 ```
 
-`running` và `processOrderEvent` là phần logic của ứng dụng. Nếu một record lỗi và batch chưa được xử lý hoàn tất, không nên commit vượt qua record đó. Với xử lý song song, cần theo dõi offset hoàn tất liên tục theo từng partition thay vì commit toàn batch một cách mù quáng.
+`running` and `processOrderEvent` belong to application logic. If a record fails and the batch is not completely processed, do not commit past that record. With parallel processing, track contiguous completed offsets per partition instead of blindly committing the whole batch.
 
-Vì `group.id` trong ví dụ là group mới, `earliest` sẽ được dùng nếu chưa có committed offset. Nếu chạy lại cùng group sau khi đã commit, consumer tiếp tục từ offset đã lưu thay vì tự đọc lại từ đầu.
+Because `group.id` in the example is a new group, `earliest` will be used when no committed offset exists. If the same group runs again after committing, the consumer resumes from the saved offset rather than re-reading from the start.
 
-## 6. Ví dụ chọn `latest` hoặc `none`
+## 6. Examples of Choosing `latest` or `none`
 
-### 6.1. Chỉ nhận sự kiện mới
+### 6.1. Receiving Only New Events
 
 ```java
 props.put(ConsumerConfig.GROUP_ID_CONFIG, "live-notification-v1");
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
 ```
 
-Group mới sẽ bắt đầu ở cuối log khi lấy vị trí ban đầu. Cấu hình này phù hợp nếu notification service chỉ cần event phát sinh sau khi group bắt đầu. Nếu notification cần gửi lại các thông báo chưa xử lý từ trước, `latest` có thể làm mất cơ hội xử lý các event cũ còn trong topic.
+The new group will start at the end of the log when obtaining its initial position. This configuration fits when a notification service only needs events occurring after the group starts. If notifications must be sent for previously unprocessed events, `latest` may cause the group to miss older events still in the topic.
 
-### 6.2. Buộc operator quyết định khi thiếu offset
+### 6.2. Requiring Operator Decision When Offsets Are Missing
 
 ```java
 props.put(ConsumerConfig.GROUP_ID_CONFIG, "financial-ledger-reader");
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none");
 ```
 
-Với luồng dữ liệu tài chính, ứng dụng có thể muốn dừng khi không có vị trí đọc hợp lệ để operator xác minh dữ liệu và quyết định replay. Khi chọn `none`, cần có quy trình vận hành để:
+For financial data streams, an application may prefer to stop when no valid read position exists so operators can verify data and decide on replay. When choosing `none`, an operational procedure is needed to:
 
-1. Xác định topic-partition gặp lỗi.
-2. Kiểm tra log start/end offset và committed offset hiện tại.
-3. Xác định dữ liệu đã bị retention xóa hay group offset đã hết hạn.
-4. Chọn offset bắt đầu có căn cứ.
-5. Reset offset hoặc khôi phục dữ liệu theo quy trình được phê duyệt.
+1. Identify the affected topic-partition.
+2. Inspect log start/end offsets and current committed offsets.
+3. Determine whether data was deleted by retention or group offsets expired.
+4. Select a well-founded starting offset.
+5. Reset offsets or recover data according to an approved procedure.
 
-## 7. Log start offset, log end offset và out-of-range
+## 7. Log Start Offset, Log End Offset, and Out-of-Range
 
-Để hiểu reset, cần phân biệt ba giá trị:
+To understand resets, distinguish three values:
 
-- **Log start offset:** offset sớm nhất còn có thể đọc trong partition.
-- **Log end offset:** vị trí kế tiếp sau record cuối cùng đã append vào log.
-- **Committed offset:** vị trí kế tiếp mà consumer group đã lưu để tiếp tục đọc.
+- **Log start offset:** the earliest offset still readable in the partition.
+- **Log end offset:** the next position after the last record appended to the log.
+- **Committed offset:** the next position saved by the consumer group to resume reading.
 
-Ví dụ:
+Example:
 
 ```text
 Log start offset = 500
@@ -318,31 +318,31 @@ Log end offset   = 900
              420        500                         900
               |          |                           |
               v          v                           v
-          offset cũ   dữ liệu còn đọc được       cuối log
-          đã bị xóa   500..899
+          old offset  readable data              end of log
+          deleted     500..899
 ```
 
-Committed offset 420 thấp hơn log start 500 nên không còn hợp lệ. Consumer cần áp dụng `auto.offset.reset` hoặc báo lỗi nếu dùng `none`.
+Committed offset 420 is lower than log start 500 and is therefore no longer valid. The consumer needs to apply `auto.offset.reset` or throw an error if `none` is configured.
 
-Một offset lớn hơn log end cũng có thể không hợp lệ, ví dụ sau khi log bị truncate hoặc trạng thái thay đổi. Không nên tự suy luận rằng mọi lỗi offset out of range đều do retention; hãy kiểm tra log start/end, broker log và lịch sử sự cố.
+An offset greater than log end can also be invalid, for example after log truncation or state changes. Do not assume all out-of-range errors are caused by retention; check log start/end, broker logs, and incident history.
 
-### 7.1. Offset gap không đồng nghĩa dữ liệu bị mất
+### 7.1. Offset Gaps Do Not Mean Data Loss
 
-Offset không nhất thiết liên tục theo những record mà ứng dụng quan sát. Transaction control record, aborted transaction, compaction hoặc các cơ chế log có thể tạo khoảng trống. Consumer có thể đọc record tiếp theo ở offset lớn hơn mà không có nghĩa record nghiệp vụ ở giữa đã bị retention xóa.
+Offsets are not necessarily contiguous across the records observed by an application. Transaction control records, aborted transactions, compaction, or log mechanisms can create gaps. A consumer may read the next record at a higher offset without intervening business records having been deleted by retention.
 
-Khi điều tra, so sánh committed offset với log start/end và xem record thực tế có thể đọc. Không chỉ dựa vào việc hai offset không liền nhau để kết luận mất dữ liệu.
+When investigating, compare the committed offset with log start/end and inspect actual readable records. Do not conclude data loss solely because two offsets are not consecutive.
 
-### 7.2. Compaction ảnh hưởng đến ý nghĩa của `earliest`
+### 7.2. How Compaction Affects the Meaning of `earliest`
 
-Với topic `cleanup.policy=compact`, Kafka có thể loại bỏ phiên bản cũ của cùng key trong quá trình compaction. `earliest` chỉ đưa consumer đến offset sớm nhất còn trong log; nó không tái tạo toàn bộ lịch sử thay đổi ban đầu.
+For topics with `cleanup.policy=compact`, Kafka can remove older versions of the same key during compaction. `earliest` only brings the consumer to the earliest offset remaining in the log; it does not reconstruct the full original change history.
 
-Nếu cần event history đầy đủ, dùng topic có retention phù hợp hoặc lưu lịch sử ở hệ thống lưu trữ khác. Compacted topic thường phù hợp hơn để tái dựng trạng thái mới nhất theo key.
+If full event history is needed, use a topic with appropriate retention or store history in another storage system. Compacted topics are typically better suited for rebuilding the latest state per key.
 
-## 8. Reset offset thủ công bằng Kafka CLI
+## 8. Manual Offset Reset Using the Kafka CLI
 
-`auto.offset.reset` là fallback tự động. Khi cần chủ động replay một group đang có committed offset hợp lệ, operator có thể reset offset bằng Kafka CLI.
+`auto.offset.reset` is an automatic fallback. When you need to proactively replay a group that already has valid committed offsets, operators can reset offsets via the Kafka CLI.
 
-### 8.1. Xem trạng thái group trước khi reset
+### 8.1. Inspect Group State Before Resetting
 
 ```bash
 kafka-consumer-groups.sh \
@@ -351,9 +351,9 @@ kafka-consumer-groups.sh \
   --group order-projection
 ```
 
-Ghi nhận topic, partition, current offset, log end offset và lag. Xác định rõ group nào cần replay; không reset nhầm group đang phục vụ production.
+Record the topic, partition, current offset, log end offset, and lag. Clearly verify which group needs replay; do not accidentally reset a group actively serving production.
 
-### 8.2. Lập kế hoạch reset về earliest
+### 8.2. Plan a Reset to Earliest
 
 ```bash
 kafka-consumer-groups.sh \
@@ -365,11 +365,11 @@ kafka-consumer-groups.sh \
   --dry-run
 ```
 
-`--dry-run` hiển thị offset dự kiến mà không thực hiện thay đổi. Đọc kỹ kết quả cho từng partition và xác nhận phạm vi group/topic.
+`--dry-run` displays the planned offsets without making changes. Carefully review the output for each partition and confirm the group/topic scope.
 
-### 8.3. Thực thi sau khi xác nhận
+### 8.3. Execute After Verification
 
-Khi đã xác nhận kế hoạch và group không còn consumer active theo yêu cầu của công cụ, chạy:
+Once the plan is confirmed and the group has no active consumers as required by the tool, run:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -381,103 +381,103 @@ kafka-consumer-groups.sh \
   --execute
 ```
 
-Sau đó mô tả group lại để xác minh committed offset mới. Khởi động consumer và theo dõi lag, throughput, lỗi xử lý trùng cùng tác động lên downstream.
+Then describe the group again to verify the new committed offsets. Start the consumer and monitor lag, throughput, duplicate processing errors, and downstream impact.
 
-### 8.4. Một số lựa chọn reset khác
+### 8.4. Other Reset Options
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| `--to-earliest` | Đặt về offset sớm nhất còn trong log |
-| `--to-latest` | Đặt về cuối log hiện tại |
-| `--to-offset <n>` | Đặt về offset cụ thể theo yêu cầu |
-| `--shift-by <n>` | Dịch committed offset một số vị trí tương đối |
-| `--to-datetime <timestamp>` | Chọn vị trí theo timestamp nếu topic có timestamp index phù hợp |
+| `--to-earliest` | Set to the earliest offset remaining in the log |
+| `--to-latest` | Set to the current end of the log |
+| `--to-offset <n>` | Set to a specific requested offset |
+| `--shift-by <n>` | Shift the committed offset by a relative number of positions |
+| `--to-datetime <timestamp>` | Choose a position by timestamp if the topic has a suitable timestamp index |
 
-Reset offset là thao tác thay đổi tiến độ đọc của group. Replay có thể làm side effect chạy lại; skip có thể bỏ qua dữ liệu chưa xử lý. Dùng dry-run, dừng consumer group và có kế hoạch idempotency trước khi execute.
+Offset reset changes a group's reading progress. Replay can cause side effects to run again; skipping can bypass unprocessed data. Use dry-run, stop the consumer group, and have an idempotency plan before executing.
 
-## 9. `auto.offset.reset` và các cấu hình liên quan
+## 9. `auto.offset.reset` and Related Configurations
 
-| Cấu hình/cơ chế | Vai trò | Có thay thế `auto.offset.reset` không? |
+| Configuration/Mechanism | Role | Does it replace `auto.offset.reset`? |
 |---|---|---|
-| `group.id` | Định danh tiến độ đọc của group | Không; group mới có thể chưa có offset |
-| `enable.auto.commit` | Bật/tắt commit offset tự động | Không; quyết định cách lưu tiến độ sau khi đọc |
-| `auto.commit.interval.ms` | Chu kỳ commit khi auto commit bật | Không; không chọn vị trí bắt đầu |
-| `auto.offset.reset` | Chọn fallback khi offset không có/không hợp lệ | Đây là chính sách reset tự động |
-| `seek()` | Đặt vị trí đọc cho consumer hiện tại | Có thể ghi đè vị trí đọc sau assignment nhưng không tự commit |
-| CLI `--reset-offsets` | Operator thay đổi committed offset của group | Là thao tác quản trị chủ động |
-| Topic retention | Xác định dữ liệu còn tồn tại bao lâu | Không; retention có thể khiến offset cũ thành invalid |
+| `group.id` | Identifies the group's reading progress | No; a new group may not have offsets yet |
+| `enable.auto.commit` | Enables/disables automatic offset commits | No; determines how progress is saved after reading |
+| `auto.commit.interval.ms` | Commit interval when auto commit is enabled | No; does not choose the starting position |
+| `auto.offset.reset` | Selects fallback when offset is missing/invalid | This is the automatic reset policy |
+| `seek()` | Sets read position for the current consumer | Can override read position after assignment but does not auto-commit |
+| CLI `--reset-offsets` | Operator modifies the group's committed offsets | An explicit administrative operation |
+| Topic retention | Determines how long data remains | No; retention can cause old offsets to become invalid |
 
-Điểm quan trọng: `auto.offset.reset` không commit offset thay cho ứng dụng. Sau khi consumer bắt đầu đọc, tiến độ chỉ được lưu theo chính sách auto commit hoặc manual commit.
+Important point: `auto.offset.reset` does not commit offsets on behalf of the application. After the consumer begins reading, progress is saved only via auto commit or manual commit policies.
 
-## 10. Các lỗi và tình huống thường gặp
+## 10. Common Errors and Scenarios
 
-| Tình huống | Điều có thể xảy ra | Hướng xử lý |
+| Scenario | What Can Happen | Resolution |
 |---|---|---|
-| Group mới dùng `earliest` | Đọc dữ liệu còn lại từ đầu log mỗi partition | Kiểm tra retention và tải replay lên downstream |
-| Group mới dùng `latest` | Bỏ qua các record đã có trước vị trí bắt đầu | Chỉ dùng khi nghiệp vụ chấp nhận chỉ nhận event mới |
-| Group restart với committed offset hợp lệ | Tiếp tục từ offset đã commit | Không kỳ vọng `earliest` tự rewind |
-| Committed offset thấp hơn log start | Offset out of range do dữ liệu cũ không còn | Chọn reset policy hoặc phục hồi từ nguồn lưu trữ khác |
-| Offset group hết hạn nhưng topic còn dữ liệu | Group không có committed offset và dùng fallback | Xem lại group retention và chính sách reset |
-| Topic tăng partition | Partition mới chưa có offset cho group | `auto.offset.reset` chỉ áp dụng cho partition mới |
-| Dùng `none` nhưng không có quy trình vận hành | Consumer dừng với lỗi offset | Xây dựng runbook kiểm tra và reset có kiểm soát |
-| Reset CLI khi consumer vẫn chạy | Consumer có thể commit lại offset hoặc hành vi cạnh tranh | Dừng group, dry-run, execute rồi xác minh |
-| Replay dữ liệu vào hệ thống có side effect | Email, thanh toán hoặc cập nhật có thể lặp | Dùng event ID, idempotency key và kiểm soát replay |
-| Dùng `earliest` trên compacted topic để mong lịch sử đầy đủ | Phiên bản cũ có thể đã bị compaction xóa | Chọn nguồn event history phù hợp |
+| New group uses `earliest` | Reads remaining data from the start of each partition's log | Check retention and replay load on downstream |
+| New group uses `latest` | Skips records existing before the starting position | Use only when the business accepts receiving only new events |
+| Group restarts with valid committed offset | Resumes from committed offset | Do not expect `earliest` to auto-rewind |
+| Committed offset lower than log start | Offset out of range because old data is gone | Choose reset policy or recover from another storage source |
+| Group offset expired while topic still has data | Group has no committed offset and uses fallback | Review group retention and reset policy |
+| Topic increases partitions | New partitions have no offsets for the group | `auto.offset.reset` applies only to the new partitions |
+| Using `none` without an operational procedure | Consumer stops with an offset error | Establish a runbook for inspecting and controlled resetting |
+| CLI reset while consumers are still running | Consumers may re-commit offsets or race | Stop group, dry-run, execute, then verify |
+| Replaying data into a system with side effects | Emails, payments, or updates may repeat | Use event IDs, idempotency keys, and replay controls |
+| Using `earliest` on a compacted topic expecting full history | Older versions may have been deleted by compaction | Choose an appropriate event history source |
 
-## 11. Quy trình chọn chính sách reset
+## 11. Workflow for Choosing a Reset Policy
 
-Trước khi chọn giá trị, hãy trả lời:
+Before choosing a value, answer:
 
-1. Đây là group mới hay group đang hoạt động có committed offset?
-2. Group có cần xử lý dữ liệu cũ còn trong topic không?
-3. Nếu offset đã hết hạn hoặc out of range, có được phép bỏ qua dữ liệu không?
-4. Topic dùng `delete`, `compact` hay cả hai?
-5. Retention của topic có đủ cho thời gian gián đoạn và replay không?
-6. Nếu chọn `earliest`, downstream có chịu được lượng dữ liệu phát lại không?
-7. Nếu chọn `latest`, nghiệp vụ có chấp nhận bỏ qua event đang còn trong log không?
-8. Nếu chọn `none`, ai chịu trách nhiệm điều tra và quyết định offset?
-9. Có cần reset theo timestamp hoặc offset cụ thể thay vì fallback tự động không?
-10. Consumer có idempotent để chịu được replay không?
+1. Is this a new group or an active group with committed offsets?
+2. Does the group need to process historical data still in the topic?
+3. If offsets expired or are out of range, is skipping data permitted?
+4. Does the topic use `delete`, `compact`, or both?
+5. Is the topic's retention sufficient for outage duration and replay?
+6. If choosing `earliest`, can downstream handle the volume of replayed data?
+7. If choosing `latest`, does the business accept skipping events already in the log?
+8. If choosing `none`, who is responsible for investigating and deciding the offset?
+9. Do you need to reset by timestamp or specific offset instead of automatic fallback?
+10. Is the consumer idempotent enough to withstand replay?
 
-Gợi ý lựa chọn:
+Selection guidelines:
 
-- Chọn `earliest` cho group cần đọc lại dữ liệu còn lưu hoặc rebuild trạng thái.
-- Chọn `latest` cho group chỉ cần sự kiện mới và đã có nguồn trạng thái ban đầu khác.
-- Chọn `none` khi thiếu offset cần dừng để operator xác minh.
-- Chọn `by_duration` nếu client hỗ trợ và yêu cầu bắt đầu theo một khoảng thời gian tương đối.
+- Choose `earliest` for groups that need to re-read retained data or rebuild state.
+- Choose `latest` for groups that only need new events and already have another source of initial state.
+- Choose `none` when missing offsets must halt for operator verification.
+- Choose `by_duration` if supported by the client and starting at a relative time window is required.
 
-Đây là lựa chọn theo nghiệp vụ, không phải quy tắc áp dụng chung cho mọi topic.
+This is a business-driven choice, not a uniform rule applied to every topic.
 
-## 12. Checklist vận hành
+## 12. Operational Checklist
 
-- Khai báo `auto.offset.reset` tường minh trong cấu hình consumer.
-- Giữ `group.id` ổn định nếu cần tiếp tục tiến độ cũ qua restart/deploy.
-- Dùng group ID mới có chủ đích khi muốn một tiến độ tiêu thụ độc lập.
-- Phân biệt committed offset với log start và log end offset.
-- Xác nhận `earliest` nghĩa là offset sớm nhất còn tồn tại, không nhất thiết là 0.
-- Xác nhận `latest` có thể bỏ qua dữ liệu cũ còn trong topic.
-- Không coi `auto.offset.reset` là lệnh replay cho mỗi lần khởi động.
-- Thiết kế retention đủ cho consumer lag và yêu cầu replay.
-- Theo dõi offset out of range, group offset expiry và consumer lag.
-- Với `none`, có runbook xử lý lỗi và chọn offset.
-- Với reset CLI, dừng group, chạy `--dry-run`, xác nhận rồi mới `--execute`.
-- Bảo đảm downstream idempotent trước khi replay dữ liệu cũ.
+- Declare `auto.offset.reset` explicitly in consumer configuration.
+- Keep `group.id` stable if previous progress must continue across restarts/deployments.
+- Intentionally use a new group ID when independent consumption progress is desired.
+- Distinguish committed offset from log start and log end offset.
+- Confirm `earliest` means the earliest surviving offset, not necessarily 0.
+- Confirm `latest` can skip older data still in the topic.
+- Do not treat `auto.offset.reset` as a replay command for every startup.
+- Design retention sufficient for consumer lag and replay requirements.
+- Monitor offset out-of-range errors, group offset expiry, and consumer lag.
+- With `none`, maintain a runbook for handling errors and selecting offsets.
+- With CLI resets, stop the group, run `--dry-run`, verify, and only then `--execute`.
+- Ensure downstream idempotency before replaying historical data.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Kafka áp dụng `auto.offset.reset` trong những tình huống nào?
-2. Vì sao group mới chưa có committed offset cần chính sách chọn vị trí bắt đầu?
-3. `earliest` có luôn đưa consumer về offset 0 không? Vì sao?
-4. `latest` có thể làm mất cơ hội xử lý những record nào đối với group mới?
-5. Vì sao `auto.offset.reset=earliest` không làm group đọc lại từ đầu sau mỗi lần restart?
-6. Committed offset 420 thấp hơn log start 500 sẽ tạo ra tình huống gì?
-7. Topic retention và consumer offset retention khác nhau như thế nào?
-8. Khi topic tăng partition, vì sao reset policy chỉ áp dụng cho partition chưa có offset hợp lệ?
-9. `none` phù hợp với loại yêu cầu vận hành nào?
-10. `by_duration` có ý nghĩa gì và cần lưu ý điều gì về phiên bản?
-11. Khác biệt giữa `auto.offset.reset`, `seek()` và CLI `--reset-offsets` là gì?
-12. Vì sao cần `--dry-run` và dừng consumer group trước khi reset offset?
+1. In what situations does Kafka apply `auto.offset.reset`?
+2. Why does a new group without committed offsets need a starting position policy?
+3. Does `earliest` always place the consumer at offset 0? Why or why not?
+4. Which records can `latest` cause a new group to miss processing?
+5. Why does `auto.offset.reset=earliest` not make a group re-read from the beginning on every restart?
+6. What situation arises when committed offset 420 is lower than log start 500?
+7. How do topic retention and consumer offset retention differ?
+8. When a topic adds partitions, why does the reset policy apply only to partitions without valid offsets?
+9. What kind of operational requirement suits `none`?
+10. What does `by_duration` mean, and what should be noted regarding versions?
+11. What are the differences between `auto.offset.reset`, `seek()`, and CLI `--reset-offsets`?
+12. Why are `--dry-run` and stopping the consumer group necessary before resetting offsets?
 
-## Kết luận
+## Conclusion
 
-`auto.offset.reset` là chính sách fallback khi consumer group chưa có committed offset hoặc offset đã lưu không còn hợp lệ. `earliest` đọc từ dữ liệu sớm nhất còn trong log, `latest` bắt đầu ở cuối log, `none` yêu cầu ứng dụng xử lý lỗi rõ ràng và `by_duration` có thể chọn vị trí theo thời gian trên các phiên bản hỗ trợ. Cấu hình này không rewind một group đang có offset hợp lệ, không khôi phục dữ liệu đã bị retention xóa và không thay thế thao tác commit/reset chủ động. Hiểu đúng các ranh giới đó giúp consumer replay có kiểm soát và tránh vô tình bỏ qua hoặc xử lý lại dữ liệu.
+`auto.offset.reset` is a fallback policy used when a consumer group has no committed offset or the saved offset is no longer valid. `earliest` reads from the earliest data remaining in the log, `latest` starts at the end of the log, `none` requires the application to handle the error explicitly, and `by_duration` can select a position by time on supported versions. This setting does not rewind a group that has valid offsets, does not recover data deleted by retention, and does not replace explicit commit or reset operations. Understanding those boundaries enables controlled consumer replay and prevents accidental data skipping or reprocessing.

@@ -1,55 +1,55 @@
-# Chọn phiên bản OpenAPI theo công cụ và khả năng JSON Schema
+# Choosing an OpenAPI Version Based on Tooling and JSON Schema Capabilities
 
-> **Module:** INTEGRATION_API_REST — thiết kế REST API từ resource, URI, HTTP method/status và hợp đồng dữ liệu; thực hành với Java/Spring, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API.  
-> **Chương:** Hợp đồng OpenAPI.  
-> **Mục tiêu:** Biết chọn **OpenAPI 3.0.x, 3.1.x hoặc 3.2.x** dựa trên **khả năng của chuỗi công cụ và nhu cầu JSON Schema**, thay vì chỉ đổi số phiên bản ở đầu tệp YAML.
+> **Module:** INTEGRATION_API_REST — designing REST APIs from resources, URIs, HTTP methods/statuses, and data contracts; practicing with Java/Spring, OpenAPI, authentication, authorization, error handling, and API testing.  
+> **Chapter:** OpenAPI Contracts.  
+> **Objective:** Know how to choose **OpenAPI 3.0.x, 3.1.x, or 3.2.x** based on **toolchain capabilities and JSON Schema needs**, rather than merely changing the version number at the top of a YAML file.
 
-## 1. Tình huống: hợp đồng hợp lệ nhưng SDK đọc sai
+## 1. Scenario: A Valid Contract That the SDK Misreads
 
-Một nhóm cung cấp REST API quản lý đơn hàng:
+A team provides a REST API for order management:
 
-- Backend Java/Spring tạo tài liệu API.
-- Frontend TypeScript sinh client từ OpenAPI.
-- QA dùng validator và mock server để kiểm tra request/response.
-- Đối tác nhập tài liệu vào API gateway, portal hoặc công cụ sinh SDK riêng.
+- A Java/Spring backend generates the API documentation.
+- A TypeScript frontend generates a client from OpenAPI.
+- QA uses a validator and mock server to verify requests/responses.
+- Partners import the documentation into an API gateway, portal, or custom SDK generator.
 
-Nhóm muốn mô tả trường `note` có thể là chuỗi hoặc `null`, và ràng buộc rằng khi `paymentType` bằng `CARD` thì `cardToken` là bắt buộc. Họ đổi:
+The team wants to describe a `note` field as either a string or `null`, and constrain that when `paymentType` equals `CARD`, `cardToken` is required. They change:
 
 ```yaml
 openapi: 3.0.3
 ```
 
-thành:
+to:
 
 ```yaml
 openapi: 3.1.2
 ```
 
-rồi dùng `type: [string, "null"]` cùng `if/then`. Tài liệu có thể đúng theo OpenAPI 3.1, nhưng một generator cũ vẫn đọc bằng parser 3.0, bỏ qua điều kiện hoặc sinh kiểu dữ liệu không đúng. Kết quả: **schema đúng theo tiêu chuẩn nhưng chuỗi công cụ không hỗ trợ trọn vẹn**.
+and use `type: [string, "null"]` along with `if/then`. The document may be valid under OpenAPI 3.1, yet an older generator still reads it with a 3.0 parser, ignoring the condition or generating incorrect data types. Result: **the schema is valid by the standard, but the toolchain does not fully support it**.
 
-Lựa chọn phiên bản vì thế là một quyết định kỹ thuật của **toàn bộ hệ sinh thái tích hợp**, không chỉ của người viết YAML.
+Choosing a version is therefore an engineering decision across the **entire integration ecosystem**, not just for the person writing YAML.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt phiên bản **đặc tả OpenAPI** với phiên bản **API nghiệp vụ**.
-2. So sánh chính xác Schema Object của OpenAPI 3.0 với **JSON Schema Draft 2020-12** trong 3.1/3.2.
-3. Chọn phiên bản từ ma trận hỗ trợ của editor, parser, generator, validator, UI, gateway và Spring.
-4. Thiết kế hợp đồng HTTP có schema, response, security và lỗi đúng phiên bản.
-5. Thực hiện migration, kiểm thử tính tương thích và chống **contract drift**.
+1. Distinguish the **OpenAPI specification** version from the **business API** version.
+2. Accurately compare OpenAPI 3.0's Schema Object with **JSON Schema Draft 2020-12** in 3.1/3.2.
+3. Choose a version from a support matrix covering editors, parsers, generators, validators, UIs, gateways, and Spring.
+4. Design an HTTP contract with version-appropriate schemas, responses, security, and errors.
+5. Perform migrations, test compatibility, and prevent **contract drift**.
 
-## 2. Ba nhánh phiên bản và ý nghĩa thực tế
+## 2. Three Version Branches and Practical Implications
 
-Tính đến **18/11/2026**, đặc tả chính thức liệt kê các bản vá mới nhất của ba nhánh là **3.0.4**, **3.1.2** và **3.2.1**. Bản 3.2.1 được công bố ngày 10/09/2026. Đây là thông tin về **đặc tả**, không phải khẳng định mọi công cụ đã hỗ trợ 3.2.1.
+As of **18/11/2026**, the official specification lists the latest patch releases of the three branches as **3.0.4**, **3.1.2**, and **3.2.1**. Version 3.2.1 was published on 10/09/2026. This refers to the **specification** itself, not a claim that every tool already supports 3.2.1.
 
-| Nhánh | Schema Object | Điểm mạnh | Lưu ý lựa chọn |
+| Branch | Schema Object | Strengths | Selection Notes |
 |---|---|---|---|
-| **OAS 3.0.x** | Biến thể giới hạn của JSON Schema, **không phải** Draft 2020-12 đầy đủ | Chuỗi công cụ cũ có thể hỗ trợ tốt hơn | `nullable` riêng; hạn chế keyword JSON Schema hiện đại |
-| **OAS 3.1.x** | Tương thích **JSON Schema Draft 2020-12**, có OpenAPI dialect | `type` nhiều giá trị, `if/then/else`, `const`, `unevaluatedProperties`, `$schema` | Phải kiểm tra generator/validator có thực sự áp dụng keyword |
-| **OAS 3.2.x** | Tiếp tục dựa trên Draft 2020-12 và dialect OAS 3.2 | Bổ sung khả năng như method `QUERY`, mô tả streaming bằng `itemSchema`, nâng cấp tags và URI resolution | Hỗ trợ tool có thể chưa đồng đều; chỉ dùng tính năng mới nếu toàn chuỗi chấp nhận |
+| **OAS 3.0.x** | Restricted variant of JSON Schema, **not** full Draft 2020-12 | Legacy toolchains may support it better | Dedicated `nullable`; limited modern JSON Schema keywords |
+| **OAS 3.1.x** | Compatible with **JSON Schema Draft 2020-12**, with an OpenAPI dialect | Multi-valued `type`, `if/then/else`, `const`, `unevaluatedProperties`, `$schema` | Must verify generators/validators actually enforce keywords |
+| **OAS 3.2.x** | Continues on Draft 2020-12 and the OAS 3.2 dialect | Adds capabilities such as the `QUERY` method, streaming descriptions via `itemSchema`, enhanced tags, and URI resolution | Tool support may be uneven; only use new features if the entire chain accepts them |
 
-Không nên suy ra “OAS 3.0 lỗi thời nên bị cấm dùng”. Một doanh nghiệp có các hệ thống đối tác phụ thuộc generator 3.0 vẫn có thể chủ động giữ 3.0.x trong giai đoạn chuyển tiếp. Ngược lại, khi cần schema chính xác và toolchain hỗ trợ đầy đủ, **3.1.x là điểm cân bằng tốt**; chọn 3.2.x nếu có lợi ích cụ thể và đã kiểm thử hỗ trợ.
+Do not assume "OAS 3.0 is obsolete and forbidden". An enterprise with partner systems dependent on 3.0 generators can deliberately stay on 3.0.x during a transition period. Conversely, when accurate schemas are needed and the toolchain fully supports it, **3.1.x is a strong balance**; choose 3.2.x if there is a concrete benefit and support has been verified.
 
-### 2.1. `openapi` khác `info.version` và URL `/v1`
+### 2.1. `openapi` Differs from `info.version` and `/v1` URLs
 
 ```yaml
 openapi: 3.1.2
@@ -60,30 +60,30 @@ servers:
   - url: https://api.example.com/v1
 ```
 
-Ba giá trị **khác mục đích**:
+Three values with **different purposes**:
 
-- `openapi: 3.1.2`: phiên bản **ngôn ngữ đặc tả** để tool hiểu cú pháp.
-- `info.version: 2.4.0`: phiên bản **mô tả/API** do nhóm quản lý, không bị ràng buộc phải theo OAS.
-- `/v1`: một chiến lược **versioning URI** của API đang chạy, không được quyết định tự động bởi hai giá trị trên.
+- `openapi: 3.1.2`: the **specification language** version so tools understand the syntax.
+- `info.version: 2.4.0`: the **API/documentation** version managed by the team, not tied to OAS.
+- `/v1`: a **URI versioning** strategy of the running API, not automatically determined by the two values above.
 
-Bạn có thể nâng từ OAS 3.0 sang 3.1 **mà không đổi HTTP endpoints**, nếu hợp đồng wire và code sinh ra vẫn tương thích. Ngược lại, đổi kiểu trường từ string sang integer có thể là breaking change của API dù `openapi` vẫn giữ 3.1.2.
+You can upgrade from OAS 3.0 to 3.1 **without changing HTTP endpoints**, provided wire contracts and generated code remain compatible. Conversely, changing a field type from string to integer can be a breaking API change even while `openapi` stays at 3.1.2.
 
-## 3. JSON Schema là yếu tố phân định lớn nhất
+## 3. JSON Schema Is the Biggest Differentiator
 
-### 3.1. OAS 3.0: không thể đưa mọi keyword JSON Schema vào Schema Object
+### 3.1. OAS 3.0: You Cannot Put Every JSON Schema Keyword into Schema Object
 
-Trong OAS 3.0, kiểu nullable phổ biến được mô tả:
+In OAS 3.0, a nullable type is commonly described as:
 
 ```yaml
-# Schema Object hợp lệ cho OpenAPI 3.0
+# Valid Schema Object for OpenAPI 3.0
 type: string
 nullable: true
 maxLength: 200
 ```
 
-`nullable` là keyword riêng của OAS 3.0 và cần chú ý cách nó tương tác với `type`. Không được mặc định validator JSON Schema Draft 2020-12 nguyên bản sẽ diễn giải `nullable: true` như một ràng buộc chuẩn; nhiều validator thuần JSON Schema sẽ coi nó là keyword không biết.
+`nullable` is an OAS 3.0-specific keyword, and how it interacts with `type` requires care. Do not assume a standard JSON Schema Draft 2020-12 validator will interpret `nullable: true` as a standard constraint; many pure JSON Schema validators treat it as an unknown keyword.
 
-OAS 3.0 cũng có cú pháp `exclusiveMinimum` dạng boolean đi kèm `minimum`:
+OAS 3.0 also uses boolean `exclusiveMinimum` paired with `minimum`:
 
 ```yaml
 type: number
@@ -91,11 +91,11 @@ minimum: 0
 exclusiveMinimum: true
 ```
 
-Nếu lấy cấu trúc này đặt trong Schema Object 3.1, bạn đã trộn hai dialect không tương thích. Chỉ đổi dòng `openapi` mà không đổi schema sẽ tạo lỗi hoặc ngữ nghĩa sai.
+If you place this structure in a 3.1 Schema Object, you have mixed two incompatible dialects. Changing only the `openapi` line without updating schemas creates errors or wrong semantics.
 
-### 3.2. OAS 3.1: đồng bộ với Draft 2020-12
+### 3.2. OAS 3.1: Aligned with Draft 2020-12
 
-Trong 3.1, trường có thể là chuỗi hoặc null:
+In 3.1, a field that can be a string or null:
 
 ```yaml
 type:
@@ -104,14 +104,14 @@ type:
 maxLength: 200
 ```
 
-Giới hạn lớn hơn 0 được mô tả trực tiếp:
+A strict greater-than-0 bound is written directly:
 
 ```yaml
 type: number
 exclusiveMinimum: 0
 ```
 
-Với kiểu dữ liệu có điều kiện:
+For conditional data shapes:
 
 ```yaml
 type: object
@@ -132,35 +132,35 @@ then:
   required: [cardToken]
 ```
 
-Ý nghĩa: khi `paymentType = CARD` thì `cardToken` bắt buộc. Chú ý `if/then` là quy tắc JSON Schema, **không** khiến Spring/Jackson/Bean Validation tự động thực thi ràng buộc đó; cần validator hỗ trợ, business validation hoặc test riêng.
+Meaning: when `paymentType = CARD`, `cardToken` is required. Note that `if/then` is a JSON Schema rule and does **not** cause Spring/Jackson/Bean Validation to automatically enforce that constraint; you need a supporting validator, business validation, or dedicated tests.
 
-Một số keyword bạn có thể dùng theo Draft 2020-12 gồm `const`, `if`/`then`/`else`, `dependentRequired`, `prefixItems`, `contains`, `unevaluatedProperties` và `$defs`. Tuy nhiên, hỗ trợ **cú pháp** của công cụ chưa chắc đồng nghĩa hỗ trợ **đúng nghĩa validation**.
+Other keywords usable under Draft 2020-12 include `const`, `if`/`then`/`else`, `dependentRequired`, `prefixItems`, `contains`, `unevaluatedProperties`, and `$defs`. However, a tool's **syntactic** support does not necessarily mean **proper validation semantics**.
 
-### 3.3. Schema examples khác Media Type examples
+### 3.3. Schema `examples` Differs from Media Type `examples`
 
-Trong Schema Object 3.0 thường thấy:
+In OAS 3.0 Schema Objects, you often see:
 
 ```yaml
 # OAS 3.0
 type: string
-example: "Giao buổi sáng"
+example: "Morning delivery"
 ```
 
-Với Schema Object 3.1/3.2, nên dùng keyword JSON Schema:
+With OAS 3.1/3.2 Schema Objects, use the JSON Schema keyword:
 
 ```yaml
 # OAS 3.1+
 type: string
 examples:
-  - "Giao buổi sáng"
-  - "Để ở quầy lễ tân"
+  - "Morning delivery"
+  - "Leave at front desk"
 ```
 
-Đừng chuyển **mọi** `example` thành `examples` một cách mù quáng. `Media Type Object` và `Parameter Object` có trường `example`/`examples` theo cấu trúc OpenAPI riêng. Vị trí của keyword quyết định cú pháp đúng.
+Do not blindly convert **every** `example` into `examples`. `Media Type Object` and `Parameter Object` have their own OpenAPI `example`/`examples` fields. The keyword's location determines the valid syntax.
 
-### 3.4. `required` và `null` là hai khái niệm độc lập
+### 3.4. `required` and `null` Are Independent Concepts
 
-Đây là nguồn lỗi khá thường gặp khi chuyển từ Java record/DTO sang OpenAPI.
+This is a frequent source of bugs when converting from Java records/DTOs to OpenAPI.
 
 ```yaml
 type: object
@@ -172,16 +172,16 @@ properties:
     type: [string, "null"]
 ```
 
-- `orderId` **phải xuất hiện**, và phải là string.
-- `note` có thể **không xuất hiện**; nếu xuất hiện, được phép là string hoặc null.
-- Muốn `note` phải xuất hiện nhưng được phép null, thêm `note` vào `required`.
-- Dùng `type: [string, "null"]` không tự thêm một trường vào `required`.
+- `orderId` **must be present**, and must be a string.
+- `note` may be **absent**; if present, it may be a string or null.
+- To require `note` to be present while still allowing null, add `note` to `required`.
+- Using `type: [string, "null"]` does not automatically add a field to `required`.
 
-Phân biệt này quan trọng với Java: `@NotNull`, `Optional<T>`, Jackson property inclusion và trường nullable trong database không tương đương nhau 1:1.
+This distinction matters for Java: `@NotNull`, `Optional<T>`, Jackson property inclusion, and nullable database columns do not map 1:1 to each other.
 
-## 4. Dialect, `$schema` và tham chiếu bên ngoài
+## 4. Dialect, `$schema`, and External References
 
-Từ OAS 3.1, `Schema Object` sử dụng một **JSON Schema dialect**. Mặc định của 3.1 là `https://spec.openapis.org/oas/3.1/dialect/base`; OAS 3.2 dùng dialect thuộc nhánh `/oas/3.2/dialect/...` theo schema iteration tương ứng. Trường `jsonSchemaDialect` ở cấp OpenAPI đặt mặc định; `$schema` tại **schema resource root** có thể chỉ định dialect riêng.
+Starting in OAS 3.1, `Schema Object` uses a **JSON Schema dialect**. The default for 3.1 is `https://spec.openapis.org/oas/3.1/dialect/base`; OAS 3.2 uses a dialect under `/oas/3.2/dialect/...` per its corresponding schema iteration. The top-level `jsonSchemaDialect` field sets the default; `$schema` at a **schema resource root** can specify a distinct dialect.
 
 ```yaml
 openapi: 3.1.2
@@ -199,30 +199,30 @@ components:
           type: string
 ```
 
-Nếu không khai báo, công cụ OAS-aware dùng dialect mặc định của nhánh đặc tả. Không đặt URI 3.1 vào 3.2 chỉ vì copy template cũ, và không giả định mọi JSON Schema engine đều hiểu các keyword mở rộng OpenAPI.
+If omitted, OAS-aware tools use the specification branch's default dialect. Do not put a 3.1 URI into 3.2 just from copying an old template, and do not assume every JSON Schema engine understands OpenAPI extension keywords.
 
-Với tham chiếu:
+For references:
 
 ```yaml
 customer:
   $ref: "./schemas/customer.yaml"
 ```
 
-cần kiểm tra **base URI**, JSON Pointer, `$id`/`$anchor`, dialect và khả năng bundle. `$ref` trong **Schema Object** 3.1+ tuân quy tắc JSON Schema; `Reference Object` ở các vị trí OpenAPI khác có quy tắc riêng, kể cả sibling fields.
+you must verify **base URI**, JSON Pointer, `$id`/`$anchor`, dialect, and bundling behavior. `$ref` inside OAS 3.1+ **Schema Objects** follows JSON Schema rules; `Reference Object` in other OpenAPI locations has its own rules, including sibling fields.
 
-**Bảo mật:** resolver tải remote `$ref` có thể gây SSRF hoặc đọc tệp ngoài ý muốn. Dùng local refs/allowlist, pin phiên bản phụ thuộc và hạn chế quyền mạng, filesystem của CI. Đừng dùng `$schema` để giả vờ một parser cũ đã hỗ trợ keyword mới.
+**Security:** resolvers fetching remote `$ref` can trigger SSRF or unintended file reads. Use local refs/allowlists, pin dependency versions, and restrict CI network and filesystem permissions. Do not use `$schema` to pretend an older parser supports new keywords.
 
-## 5. OAS 3.2 bổ sung gì và khi nào đáng dùng?
+## 5. What Does OAS 3.2 Add, and When Is It Worth Using?
 
-Nhánh **3.2.x** không bỏ nền tảng JSON Schema Draft 2020-12 của 3.1, nhưng mở rộng những khả năng mô tả HTTP mới, ví dụ:
+The **3.2.x** branch keeps 3.1's JSON Schema Draft 2020-12 foundation while adding new HTTP description capabilities, for example:
 
-- Khả năng mô tả HTTP method **`QUERY`** trong Path Item.
-- `additionalOperations` cho một số HTTP method không có field tên riêng.
-- Mô hình tag phong phú hơn như `summary`, `parent`, `kind`.
-- `itemSchema` để mô tả **từng item của luồng dữ liệu tuần tự** thay vì bắt toàn bộ stream thành một tài liệu JSON duy nhất.
-- Cải thiện cách định danh tài liệu và phân giải URI, với field cấp cao `$self`.
+- Describing the HTTP **`QUERY`** method on a Path Item.
+- `additionalOperations` for HTTP methods that do not have dedicated field names.
+- Richer tag modeling such as `summary`, `parent`, and `kind`.
+- `itemSchema` to describe **individual items of a sequential data stream** rather than forcing an entire stream into a single JSON document.
+- Improved document identification and URI resolution, with the top-level `$self` field.
 
-Ví dụ mô tả response sự kiện theo item stream **chỉ dùng khi công cụ hỗ trợ OAS 3.2**:
+Example describing an event stream response with `itemSchema` — **only use when tooling supports OAS 3.2**:
 
 ```yaml
 openapi: 3.2.1
@@ -234,7 +234,7 @@ paths:
     get:
       responses:
         "200":
-          description: Dòng sự kiện đơn hàng
+          description: Order event stream
           content:
             text/event-stream:
               itemSchema:
@@ -247,24 +247,24 @@ paths:
                     type: string
 ```
 
-Trong triển khai thật, còn cần mô tả cú pháp SSE, event metadata, xác thực, reconnect, `Last-Event-ID` và cách parse từng event. Ví dụ chỉ minh họa điểm khác về **khả năng mô tả stream**.
+In a real implementation, you still need to document SSE syntax, event metadata, authentication, reconnects, `Last-Event-ID`, and per-event parsing. This example only illustrates the difference in **stream description capability**.
 
-Cẩn trọng: OAS 3.2 mô tả được method `QUERY` **không có nghĩa** tất cả browser, gateway, load balancer hay SDK đã hỗ trợ vận chuyển method đó. Nếu hệ thống không dùng tính năng 3.2, nâng phiên bản chỉ vì nó mới nhất thường không mang lại lợi ích tương xứng với rủi ro tool compatibility.
+Caution: OAS 3.2 being able to describe the `QUERY` method **does not mean** all browsers, gateways, load balancers, or SDKs support transporting that method. If the system does not use 3.2 features, upgrading purely because it is newest rarely brings benefits worth the tool compatibility risk.
 
-## 6. Ma trận chọn phiên bản theo công cụ
+## 6. Version Selection Matrix by Tooling
 
-Chọn theo **phiên bản cụ thể** của mọi thành phần đang dùng, không chỉ theo lời quảng cáo “supports OpenAPI”.
+Choose based on the **concrete versions** of every component in use, not marketing claims like "supports OpenAPI".
 
-| Thành phần | Phép thử quyết định |
+| Component | Decisive Test |
 |---|---|
-| Editor/parser/bundler | Đọc đúng minor version, resolve `$ref` và không đánh rơi schema constraints |
-| JSON Schema validator | Thực thi `type: [string, "null"]`, `if/then`, `unevaluatedProperties` |
-| Java/TypeScript generator | Sinh kiểu null/enum/union đúng; code biên dịch và chạy |
-| Swagger UI/portal | Hiển thị required, auth, examples và response đúng |
-| Gateway/Spring exporter | Import/export không làm biến đổi method/schema, triển khai được |
-| Diff tool/đối tác | Bắt breaking changes và tiêu thụ được artifact đã xuất bản |
+| Editor/parser/bundler | Reads the exact minor version, resolves `$ref`, and does not drop schema constraints |
+| JSON Schema validator | Enforces `type: [string, "null"]`, `if/then`, `unevaluatedProperties` |
+| Java/TypeScript generator | Emits accurate null/enum/union types; generated code compiles and runs |
+| Swagger UI/portal | Displays required fields, auth, examples, and responses accurately |
+| Gateway/Spring exporter | Imports/exports without mutating methods/schemas, deploys cleanly |
+| Diff tool/partners | Catches breaking changes and consumes published artifacts |
 
-### 6.1. “Canary contract” để phát hiện hỗ trợ giả
+### 6.1. A "Canary Contract" to Detect Fake Support
 
 ```yaml
 openapi: 3.1.2
@@ -288,13 +288,13 @@ components:
       unevaluatedProperties: false
 ```
 
-Kỳ vọng validator: `{"kind":"B","note":null}` **pass**; `{"kind":"A"}` **fail** (thiếu code); `{"kind":"B","extra":1}` **fail** (field dư); `{"kind":"B","note":1}` **fail** (kiểu sai). Parser chỉ mở được YAML **chưa đủ**. Hãy sinh SDK, compile và chạy cùng bộ mẫu.
+Validator expectations: `{"kind":"B","note":null}` **passes**; `{"kind":"A"}` **fails** (missing `code`); `{"kind":"B","extra":1}` **fails** (extra field); `{"kind":"B","note":1}` **fails** (wrong type). A parser merely opening the YAML **is not enough**. Generate the SDK, compile it, and run it against the test suite.
 
-**Ra quyết định:** giữ 3.0.x khi đối tác chỉ có tool 3.0; chọn 3.1.x khi cần JSON Schema 2020-12 và chuỗi công cụ đã qua test; chọn 3.2.x khi cần khả năng như streaming/itemSchema hoặc QUERY **và đã kiểm chứng end-to-end**. Nếu phải xuất bản artifact tương thích cho đối tác cũ, chuyển đổi có kiểm chứng; không âm thầm bỏ ràng buộc để hạ phiên bản.
+**Decision rule:** keep 3.0.x when partners only have 3.0 tools; choose 3.1.x when you need JSON Schema 2020-12 and the toolchain passes tests; choose 3.2.x when you need capabilities like streaming/`itemSchema` or `QUERY` **and have verified them end-to-end**. If you must publish compatible artifacts for legacy partners, perform a verified conversion; never silently drop constraints to downgrade versions.
 
-## 7. Hợp đồng OpenAPI 3.1 cho một REST API
+## 7. OpenAPI 3.1 Contract for a REST API
 
-Ví dụ `POST /api/orders` mô tả status, header, dữ liệu, lỗi và bảo mật Bearer. Đây là contract minh họa, không phải response đã chạy:
+This `POST /api/orders` example describes status, headers, payload, errors, and Bearer security. It is an illustrative contract, not a live response:
 
 ```yaml
 openapi: 3.1.2
@@ -320,7 +320,7 @@ paths:
               $ref: "#/components/schemas/CreateOrder"
       responses:
         "201":
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               schema: {type: string}
@@ -329,13 +329,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Order"
         "400":
-          description: Request không hợp lệ
+          description: Invalid request
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
-        "401": {description: Chưa xác thực}
-        "403": {description: Không đủ quyền}
-        "409": {description: Xung đột nghiệp vụ hoặc idempotency}
+        "401": {description: Unauthenticated}
+        "403": {description: Insufficient permissions}
+        "409": {description: Business or idempotency conflict}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -365,7 +365,7 @@ components:
         detail: {type: string}
 ```
 
-HTTP thực phải khớp:
+Real HTTP must match:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -384,11 +384,11 @@ Content-Type: application/json
 {"id":"ord-901","customerId":"cus-17","quantity":2,"note":null}
 ```
 
-`bearerFormat` chỉ là metadata; Spring Security vẫn phải xác thực và phân quyền. `Problem` không tự tạo handler. `additionalProperties: false` là ràng buộc hợp đồng, cần validator/runtime tương ứng. `note` cho phép **vắng hoặc null**; `Idempotency-Key` đòi service lưu kết quả theo scope/TTL, không chỉ nhận header.
+`bearerFormat` is only metadata; Spring Security still has to authenticate and authorize. `Problem` does not create an error handler automatically. `additionalProperties: false` is a contract constraint requiring a corresponding validator/runtime config. `note` allows **omission or null**; `Idempotency-Key` requires the service to store results by scope/TTL, not just accept the header.
 
-## 8. Java/Spring: sinh OpenAPI từ code có đủ không?
+## 8. Java/Spring: Is Generating OpenAPI from Code Enough?
 
-Spring Boot có thể tạo OpenAPI từ controller và annotation bằng hệ sinh thái `springdoc-openapi` hoặc công cụ tương đương. **Khả năng xuất OAS 3.1/3.2 phụ thuộc phiên bản thật**; phải kiểm tra artifact mà build tạo.
+Spring Boot can generate OpenAPI from controllers and annotations using the `springdoc-openapi` ecosystem or equivalent tools. **Support for emitting OAS 3.1/3.2 depends on the actual library version**; inspect the artifact produced by the build.
 
 ```java
 import jakarta.validation.Valid;
@@ -422,21 +422,21 @@ class OrderController {
 }
 ```
 
-`OrderService` và `CurrentTenant` do dự án định nghĩa. Cấu hình Spring Security, idempotency store và exception handler **không** xuất hiện chỉ nhờ annotations.
+`OrderService` and `CurrentTenant` are project-defined. Spring Security configuration, the idempotency store, and exception handlers do **not** appear solely from annotations.
 
-Kiểm tra generated spec có: `quantity.minimum=1`, `customerId` required, `note` nullable đúng dialect, `Idempotency-Key` bắt buộc, `201 + Location`, lỗi `400/409` và security. Đặc biệt `String note` trong Java không tự nói rõ null hay field vắng; phải công bố và test Jackson/annotations.
+Check that the generated spec includes: `quantity.minimum=1`, `customerId` required, `note` nullable in the right dialect, `Idempotency-Key` required, `201 + Location`, `400/409` errors, and security. In particular, `String note` in Java does not clearly indicate null vs. omitted field; publish and test Jackson/annotation behavior.
 
-**Code-first:** nhanh, nhưng dễ thiếu domain constraints và lỗi HTTP. **Contract-first:** thống nhất trước với consumer, nhưng runtime có thể lệch. Cách kết hợp tốt là xác định **một nguồn chân lý**, rồi so generated artifact, contract tests và kiểm tra breaking changes trong CI.
+**Code-first:** fast, yet easily misses domain constraints and HTTP errors. **Contract-first:** aligned early with consumers, yet runtime can drift. A solid hybrid is establishing **one source of truth**, then diffing generated artifacts, running contract tests, and checking breaking changes in CI.
 
-## 9. JSON Schema validator không phải toàn bộ HTTP validator
+## 9. A JSON Schema Validator Is Not a Full HTTP Validator
 
-Một contract cần ít nhất **ba tầng kiểm tra**:
+A contract needs at least **three layers of verification**:
 
-1. **Cấu trúc OpenAPI:** `openapi`, `paths`, `components`, reference, security fields, response status có đúng đặc tả không?
-2. **Schema của payload:** body JSON có tuân `type`, `required`, `if/then`, `format` và những constraint đã hỗ trợ không?
-3. **Giao thức/nghiệp vụ:** HTTP method/status, header, quyền tenant, idempotency, concurrency, trạng thái resource có được thực thi không?
+1. **OpenAPI structure:** are `openapi`, `paths`, `components`, references, security fields, and response statuses valid per the spec?
+2. **Payload schema:** do JSON bodies conform to `type`, `required`, `if/then`, `format`, and supported constraints?
+3. **Protocol/business rules:** are HTTP methods/statuses, headers, tenant permissions, idempotency, concurrency, and resource states enforced?
 
-Ví dụ JSON Schema 3.1 có thể mô tả:
+For example, JSON Schema 3.1 can describe:
 
 ```yaml
 type: object
@@ -447,25 +447,25 @@ properties:
 required: [email]
 ```
 
-Nhưng với JSON Schema Draft 2020-12, `format` thường là **annotation** trong dialect mặc định; việc có **assert** format hay không tùy cấu hình/capability của validator. Vì vậy, đừng chỉ nhìn thấy `format: email` rồi khẳng định mọi runtime sẽ từ chối chuỗi `"not-email"`.
+Yet in JSON Schema Draft 2020-12, `format` is often an **annotation** in the default dialect; whether `format` is **asserted** depends on the validator's configuration/capabilities. Therefore, do not see `format: email` and assume every runtime will reject the string `"not-email"`.
 
-Tương tự, `readOnly` và `writeOnly` là metadata có ý nghĩa theo ngữ cảnh request/response; validator JSON Schema thuần chưa chắc tự phân biệt các ngữ cảnh này.
+Similarly, `readOnly` and `writeOnly` are context-dependent metadata across request/response; a standalone JSON Schema validator may not automatically distinguish those contexts.
 
-### 9.1. Một test mang giá trị hơn lời cam kết “supports 3.1”
+### 9.1. One Test Is Worth More Than a "Supports 3.1" Claim
 
-Cho canary ở mục 6:
+Given the canary in section 6:
 
-| Payload | Kỳ vọng |
+| Payload | Expectation |
 |---|---|
 | `{"kind":"A","code":"x"}` | Pass |
-| `{"kind":"A"}` | Fail vì thiếu `code` |
+| `{"kind":"A"}` | Fail due to missing `code` |
 | `{"kind":"B","note":null}` | Pass |
-| `{"kind":"B","note":23}` | Fail kiểu dữ liệu |
-| `{"kind":"B","extra":1}` | Fail khi `unevaluatedProperties: false` |
+| `{"kind":"B","note":23}` | Fail due to data type |
+| `{"kind":"B","extra":1}` | Fail when `unevaluatedProperties: false` |
 
-Nếu một validator trả Pass cho tất cả, có thể nó chỉ parse tài liệu mà **không thực hiện validation** cho keyword hiện đại. Ghi rõ phạm vi kiểm tra và không dùng validator đó làm lớp bảo vệ runtime duy nhất.
+If a validator returns Pass for all of them, it may only parse the document without **enforcing validation** for modern keywords. Document the validation scope and never rely on that validator as your sole runtime defense.
 
-## 10. Bảo mật khi mô tả và dùng OpenAPI
+## 10. Security When Describing and Using OpenAPI
 
 ```yaml
 components:
@@ -478,20 +478,20 @@ security:
   - bearerAuth: []
 ```
 
-Đây là **mô tả** auth. Spring Security vẫn phải kiểm tra chữ ký, issuer/audience/expiry và quyền tenant/resource. `security: [{a: [], b: []}]` thể hiện **AND**; `security: [{a: []}, {b: []}]` thể hiện **OR**. Override `security: []` cho endpoint công khai chỉ sau khi review.
+This is an auth **description**. Spring Security must still verify signatures, issuer/audience/expiry, and tenant/resource permissions. `security: [{a: [], b: []}]` expresses **AND**; `security: [{a: []}, {b: []}]` expresses **OR**. Override with `security: []` for public endpoints only after review.
 
-Các rủi ro cần chặn:
+Risks to prevent:
 
-- **Schema không được thực thi:** `additionalProperties: false` trong contract nhưng Jackson âm thầm bỏ field lạ; kiểm tra runtime và test payload xấu.
-- **Polymorphic deserialization:** `oneOf`/`discriminator` không cho phép client tùy chọn Java class name; dùng mapping allowlist.
-- **Lộ thông tin:** không đưa token thật, PII, server nội bộ, admin route hoặc secret vào examples/UI công khai.
-- **“Try it out”:** không để thao tác POST/PATCH trong docs gây thay đổi production không kiểm soát.
-- **Remote `$ref`:** hạn chế mạng/file của resolver để giảm SSRF và supply-chain risk.
-- **Public/private docs:** công bố theo audience, nhưng endpoint thật phải có AuthN/AuthZ dù tài liệu bị ẩn.
+- **Unenforced schemas:** `additionalProperties: false` in the contract while Jackson silently ignores extra fields; verify runtime and test bad payloads.
+- **Polymorphic deserialization:** `oneOf`/`discriminator` must not allow clients to pick arbitrary Java class names; use an allowlist mapping.
+- **Information disclosure:** never put real tokens, PII, internal servers, admin routes, or secrets in public examples/UIs.
+- **"Try it out":** prevent POST/PATCH actions in docs from mutating production unexpectedly.
+- **Remote `$ref`:** restrict resolver network/file access to reduce SSRF and supply-chain risk.
+- **Public/private docs:** publish by audience, while real endpoints must enforce AuthN/AuthZ even if docs are hidden.
 
-## 11. Kiểm thử và CI: chứng minh toolchain thực sự tương thích
+## 11. Testing and CI: Proving the Toolchain Is Truly Compatible
 
-Pipeline gợi ý:
+Suggested pipeline:
 
 ```mermaid
 flowchart LR
@@ -503,7 +503,7 @@ flowchart LR
     D --> R["Publish versioned artifact"]
 ```
 
-### 11.1. MockMvc kiểm tra HTTP ngoài việc lint YAML
+### 11.1. MockMvc Checks HTTP Beyond YAML Linting
 
 ```java
 @SpringBootTest
@@ -535,59 +535,59 @@ class OrderContractTest {
 }
 ```
 
-Test là mẫu, **chưa chạy**. Cần principal/tenant giả lập, DB fixture, service và handler phản hồi lỗi. Chạy thêm test contract với validator **đúng dialect**, không chỉ Bean Validation.
+These tests are samples and **have not been executed**. They require a mock principal/tenant, DB fixtures, service, and error handler. Add contract tests with a **dialect-accurate** validator, not just Bean Validation.
 
-| Test | Bằng chứng |
+| Test | Evidence |
 |---|---|
-| OAS-01 | Parser đọc nhánh OAS đã chọn, resolve `$ref` không mất constraint |
-| OAS-02 | Null/conditional/extra-field payload đúng/sai được phân biệt |
-| OAS-03 | Java + TypeScript SDK compile; union/nullable/enums đúng |
-| OAS-04 | Spring trả status/body/header đúng; 201 có Location |
-| OAS-05 | Không auth/khác tenant bị từ chối, Problem Details đúng |
-| OAS-06 | UI/gateway import và gọi endpoint thành công |
-| OAS-07 | Diff bắt thêm required, đổi type, xóa endpoint/status |
-| OAS-08 | Nếu dùng 3.2, streaming/QUERY được kiểm tra end-to-end |
+| OAS-01 | Parser reads the selected OAS branch and resolves `$ref` without dropping constraints |
+| OAS-02 | Valid/invalid null, conditional, and extra-field payloads are distinguished |
+| OAS-03 | Java + TypeScript SDKs compile; unions/nullables/enums are accurate |
+| OAS-04 | Spring returns expected status/body/headers; 201 includes `Location` |
+| OAS-05 | Missing auth/wrong tenant rejected; Problem Details conforms |
+| OAS-06 | UI/gateway imports and invokes the endpoint successfully |
+| OAS-07 | Diff catches added required fields, type changes, and removed endpoints/statuses |
+| OAS-08 | If using 3.2, streaming/`QUERY` are verified end-to-end |
 
-**Breaking changes** có thể gồm: thêm field bắt buộc cho request, đổi kiểu response, xóa status/endpoint, siết enum/`additionalProperties` hoặc thay security. Thay description/examples thường không phá wire contract. Diff tool chỉ là bộ lọc; vẫn cần review ngữ nghĩa nghiệp vụ.
+**Breaking changes** can include: adding required request fields, changing response types, removing statuses/endpoints, tightening enums/`additionalProperties`, or altering security. Changing descriptions/examples usually does not break the wire contract. Diff tools are only filters; business semantic review is still required.
 
-## 12. Lộ trình nâng từ 3.0 lên 3.1, rồi cân nhắc 3.2
+## 12. Upgrade Path from 3.0 to 3.1, Then Evaluating 3.2
 
-### 12.1. Trước khi đổi dòng version
+### 12.1. Before Changing the Version Line
 
-1. **Chốt đầu ra cần tương thích:** UI/portal, gateway, generator SDK, validator, code exporters và các đối tác.
-2. **Pin versions** của từng tool cùng container/runtime trong CI.
-3. Tạo canary schema chứa đúng những keyword dự định dùng.
-4. Chạy parse, generate, compile, validator negative tests và contract tests.
-5. Chọn thời điểm phát hành artifact mới; giữ bản cũ nếu đối tác còn phụ thuộc.
+1. **Lock down required outputs:** UI/portal, gateway, SDK generators, validators, code exporters, and partners.
+2. **Pin versions** of each tool alongside containers/runtimes in CI.
+3. Create a canary schema containing the exact keywords you plan to use.
+4. Run parsing, generation, compilation, validator negative tests, and contract tests.
+5. Choose when to publish the new artifact; keep the old version while partners still depend on it.
 
-### 12.2. Những thay đổi schema cần rà soát khi 3.0 → 3.1
+### 12.2. Schema Changes to Review When Moving 3.0 → 3.1
 
-| OAS 3.0 | OAS 3.1+ | Vì sao |
+| OAS 3.0 | OAS 3.1+ | Why |
 |---|---|---|
-| `type: string` + `nullable: true` | `type: [string, "null"]` | Dùng union type chuẩn JSON Schema |
-| `minimum: 0` + `exclusiveMinimum: true` | `exclusiveMinimum: 0` | Keyword nhận giá trị số |
-| Schema `example: x` | Schema `examples: [x]` | Theo JSON Schema, không nhầm vị trí Media Type |
-| `type: string` + `format: binary` cho raw bytes | Mô tả media type binary thích hợp, thường không cần schema `format: binary` | Tách binary HTTP representation khỏi JSON string |
-| Sử dụng keyword ngoài OAS 3.0 không được hỗ trợ | `if/then/else`, `const`, `unevaluatedProperties` nếu toolchain hỗ trợ | Validation giàu biểu đạt hơn |
-| Không có `jsonSchemaDialect` | Có thể khai báo `jsonSchemaDialect`/`$schema` ở root thích hợp | Xác định dialect rõ ràng |
+| `type: string` + `nullable: true` | `type: [string, "null"]` | Uses standard JSON Schema union type |
+| `minimum: 0` + `exclusiveMinimum: true` | `exclusiveMinimum: 0` | Keyword takes a numeric value |
+| Schema `example: x` | Schema `examples: [x]` | Aligns with JSON Schema without confusing Media Type placement |
+| `type: string` + `format: binary` for raw bytes | Describe appropriate binary media type, usually without `format: binary` schema | Separates binary HTTP representation from JSON strings |
+| Unsupported non-OAS-3.0 keywords | `if/then/else`, `const`, `unevaluatedProperties` if toolchain supports them | Richer validation expressiveness |
+| No `jsonSchemaDialect` | Optionally declare `jsonSchemaDialect`/`$schema` at the appropriate root | Makes dialect explicit |
 
-Nếu dự án có `$ref` kèm `nullable` trong OAS 3.0, đừng tìm–thay đơn giản. Cần xác định constraint thực tế và chuyển sang `anyOf` hoặc union type đúng ngữ nghĩa.
+If a project has `$ref` combined with `nullable` in OAS 3.0, do not perform a blind search-and-replace. Determine the actual constraint and convert to `anyOf` or a semantically accurate union type.
 
-Với **binary/multipart**, cần kiểm tra lại ví dụ, `encoding`, media type, SDK generator và cách serialize; không tự động coi `contentEncoding` là lệnh đổi cách truyền bytes ở HTTP.
+For **binary/multipart**, re-verify examples, `encoding`, media types, SDK generators, and serialization; do not automatically assume `contentEncoding` instructs HTTP how to transmit bytes.
 
-### 12.3. 3.1 → 3.2: chỉ khi có yêu cầu cụ thể
+### 12.3. 3.1 → 3.2: Only When There Is a Concrete Requirement
 
-Nếu không dùng feature 3.2, việc nâng chỉ nên thực hiện sau khi toàn bộ toolchain xác nhận tương thích. Với streaming hoặc HTTP QUERY, test end-to-end trên gateway/proxy, SDK và runtime trước khi công bố. Không phải cứ thêm `openapi: 3.2.1` là có thể gửi HTTP QUERY qua mọi môi trường.
+If you do not use 3.2 features, upgrading should wait until the entire toolchain confirms compatibility. For streaming or HTTP `QUERY`, test end-to-end across gateways/proxies, SDKs, and runtime before publishing. Adding `openapi: 3.2.1` does not magically make HTTP `QUERY` pass through every environment.
 
-Cần **rollback plan**: giữ artifact/SDK đã phát hành, có thể quay lại mô tả 3.1 tương thích nếu đối tác chưa sẵn sàng. Không để pipeline tự “downgrade” 3.2 sang 3.0 bằng cách âm thầm bỏ keyword.
+Maintain a **rollback plan**: keep published artifacts/SDKs so you can revert to a compatible 3.1 description if partners are not ready. Do not let pipelines automatically "downgrade" 3.2 to 3.0 by silently stripping keywords.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài A — Chọn phiên bản có lý do
+### Exercise A — Justified Version Selection
 
-Ba dự án: **A** có gateway chỉ nhận 3.0, schema đơn giản; **B** cần `if/then` và mọi validator/SDK hỗ trợ 2020-12; **C** cần `itemSchema` cho luồng sự kiện và đã thử OAS 3.2 end-to-end. Chọn phiên bản, nêu rủi ro và **bằng chứng từ toolchain** cho từng dự án.
+Three projects: **A** has a gateway that only accepts 3.0 and simple schemas; **B** needs `if/then` and all validators/SDKs support 2020-12; **C** needs `itemSchema` for event streams and has tested OAS 3.2 end-to-end. Choose a version, state risks, and list **toolchain evidence** for each project.
 
-### Bài B — Sửa schema trộn dialect
+### Exercise B — Fixing a Mixed-Dialect Schema
 
 ```yaml
 openapi: 3.1.2
@@ -602,42 +602,42 @@ components:
     Note:
       type: string
       nullable: true
-      example: "Giao chiều mai"
+      example: "Deliver tomorrow afternoon"
 ```
 
-Đổi sang cú pháp OAS 3.1, tạo các payload pass/fail và chỉ ra sự khác nhau giữa schema examples với media type examples.
+Convert to OAS 3.1 syntax, create pass/fail payloads, and point out the difference between schema `examples` and media type `examples`.
 
-### Bài C — Kiểm thử Spring và generated SDK
+### Exercise C — Testing Spring and Generated SDKs
 
-Thiết kế `POST /api/orders` có Bearer auth, `Idempotency-Key`, `201 + Location` và lỗi `400/409`. Viết ít nhất sáu tests: không auth, sai tenant, thiếu key, quantity 0, tạo đúng, retry cùng key. Sau đó thử hai generator/validator với canary `type: [string, "null"]` và `if/then`; ghi nhận trường hợp tool parse được nhưng không enforce.
+Design `POST /api/orders` with Bearer auth, `Idempotency-Key`, `201 + Location`, and `400/409` errors. Write at least six tests: no auth, wrong tenant, missing key, quantity 0, valid creation, and retry with the same key. Then test two generators/validators with a canary using `type: [string, "null"]` and `if/then`; record cases where a tool parses without enforcing.
 
-## 14. Checklist trước khi chốt phiên bản
+## 14. Pre-Decision Version Checklist
 
-- [ ] Phân biệt `openapi`, `info.version` và version URI của API.
-- [ ] Có danh sách **phiên bản công cụ thật**: parser, editor, UI, generator, validator, gateway, Spring exporter.
-- [ ] Canary chứng minh tính năng JSON Schema cần dùng, không chỉ parse thành công.
-- [ ] 3.0.x: không dùng tùy ý keyword Draft 2020-12/`$schema` như thể đã được hỗ trợ.
-- [ ] 3.1+: nullable, exclusive bounds và schema examples dùng cú pháp đúng dialect.
-- [ ] `jsonSchemaDialect`/`$schema` và external refs được giải quyết bằng tool phù hợp, hạn chế SSRF.
-- [ ] `format`, `readOnly`/`writeOnly`, `if/then` được runtime thực thi hoặc có validation bổ sung đã test.
-- [ ] HTTP method/status, header, request/response, `Location` và Problem Details đúng hợp đồng.
-- [ ] Security scheme chỉ mô tả; backend thực thi AuthN/AuthZ/tenant isolation.
-- [ ] Generated Java/TypeScript SDK biên dịch và hoạt động với API thật.
-- [ ] CI có lint, schema positive/negative tests, contract tests và breaking-change diff.
-- [ ] Nếu dùng 3.2, các feature như `itemSchema`/`QUERY` đã được xác minh qua gateway/SDK.
-- [ ] Migration có versioned artifacts, kế hoạch chuyển đối tác và rollback.
+- [ ] Distinguished `openapi`, `info.version`, and the API's URI version.
+- [ ] Compiled a list of **actual tool versions**: parser, editor, UI, generator, validator, gateway, Spring exporter.
+- [ ] Canary proves required JSON Schema features are enforced, not merely parsed.
+- [ ] 3.0.x: not arbitrarily inserting Draft 2020-12/`$schema` keywords as if supported.
+- [ ] 3.1+: nullables, exclusive bounds, and schema examples use dialect-appropriate syntax.
+- [ ] `jsonSchemaDialect`/`$schema` and external refs are resolved by appropriate tools with SSRF safeguards.
+- [ ] `format`, `readOnly`/`writeOnly`, and `if/then` are enforced at runtime or backed by tested validation.
+- [ ] HTTP methods/statuses, headers, requests/responses, `Location`, and Problem Details match the contract.
+- [ ] Security schemes are descriptive only; backend enforces AuthN/AuthZ/tenant isolation.
+- [ ] Generated Java/TypeScript SDKs compile and work against the live API.
+- [ ] CI runs linting, positive/negative schema tests, contract tests, and breaking-change diffs.
+- [ ] If using 3.2, features such as `itemSchema`/`QUERY` are verified across gateways/SDKs.
+- [ ] Migration includes versioned artifacts, a partner transition plan, and rollback.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Chọn OpenAPI theo khả năng chuỗi công cụ và nhu cầu mô tả dữ liệu, không phải theo số phiên bản cao nhất.** OAS **3.0.x** hữu ích khi cần tương thích công cụ cũ; **3.1.x** mở ra JSON Schema Draft 2020-12; **3.2.x** thêm mô tả HTTP/streaming nhưng đòi xác minh hỗ trợ thực tế.
+**Choose OpenAPI based on toolchain capability and data-modeling needs, not the highest version number.** OAS **3.0.x** remains useful when legacy tool compatibility is required; **3.1.x** unlocks JSON Schema Draft 2020-12; **3.2.x** adds HTTP/streaming descriptions but demands real-world support verification.
 
-Bản YAML hợp lệ **chưa phải** hợp đồng đúng khi triển khai. Muốn đáng tin cậy, hãy test **schema dialect → generator → runtime Spring → HTTP/security → consumer**, dùng những payload hợp lệ và bất hợp lệ cụ thể. Khi chuyển phiên bản, giữ nguyên semantics của API nếu không có thay đổi nghiệp vụ chủ đích, và không âm thầm bỏ ràng buộc schema để công cụ cũ đọc được.
+Valid YAML **is not yet** a correct deployed contract. To be reliable, test **schema dialect → generator → Spring runtime → HTTP/security → consumers** using concrete valid and invalid payloads. When upgrading versions, preserve API semantics unless making an intentional business change, and never silently drop schema constraints just so old tools can parse the file.
 
-### Tài liệu chính thức để đối chiếu
+### Official References
 
 - [OpenAPI Specification v3.0.4](https://spec.openapis.org/oas/v3.0.4.html)
 - [OpenAPI Specification v3.1.2](https://spec.openapis.org/oas/v3.1.2.html)
 - [OpenAPI Specification v3.2.1](https://spec.openapis.org/oas/v3.2.1.html)
-- [Hướng dẫn nâng từ OpenAPI 3.0 lên 3.1](https://learn.openapis.org/upgrading/v3.0-to-v3.1.html)
-- [Hướng dẫn nâng từ OpenAPI 3.1 lên 3.2](https://learn.openapis.org/upgrading/v3.1-to-v3.2.html)
+- [Guide for Upgrading from OpenAPI 3.0 to 3.1](https://learn.openapis.org/upgrading/v3.0-to-v3.1.html)
+- [Guide for Upgrading from OpenAPI 3.1 to 3.2](https://learn.openapis.org/upgrading/v3.1-to-v3.2.html)
 - [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12)

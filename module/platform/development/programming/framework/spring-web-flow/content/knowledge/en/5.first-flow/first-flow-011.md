@@ -1,61 +1,61 @@
-# Đối chiếu hành vi trên trình duyệt với sơ đồ đã thiết kế
+# Comparing Browser Behavior Against the Designed Diagram
 
-> **Chương:** Flow đầu tiên  
+> **Chapter:** First Flow  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring Web Flow với Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Bài này tập trung vào bước kiểm chứng đầu tiên sau khi thiết kế: chạy flow trong trình duyệt, ghi lại những gì thực sự xảy ra và đối chiếu chuỗi state/event/transition đó với sơ đồ.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys with states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring Web Flow with Spring MVC; and test and recover flows on errors. This lesson focuses on the first verification step after designing: running the flow in a browser, recording what actually happens, and comparing that state/event/transition sequence against your diagram.
 
-Một trang hiển thị đúng chưa đủ chứng minh flow chạy đúng. Cần xác định thao tác nào đã gửi event nào, flow đang ở state nào trước và sau thao tác, transition nào được chọn, và dữ liệu có được giữ đúng qua các bước hay không.
+Seeing the right page render is not enough to prove the flow works properly. You must verify which action emitted which event, which state the flow was in before and after the action, which transition was chosen, and whether data was retained properly across steps.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khởi chạy một flow trong một phiên trình duyệt mới và thực hiện từng nhánh theo sơ đồ.
-- Nhận biết state, event và transition qua cấu hình, request mạng và log phía máy chủ.
-- Đối chiếu đường đi bình thường, thao tác quay lại, dữ liệu không hợp lệ và các nhánh kết thúc.
-- Phân biệt lỗi điều hướng với lỗi binding, validation, action, session hoặc flow execution key.
-- Ghi lại sai khác đủ rõ để sửa cấu hình hoặc cập nhật sơ đồ thiết kế.
+- Launch a flow in a clean browser session and exercise every branch on the diagram.
+- Identify states, events, and transitions across configuration, network requests, and server logs.
+- Compare the normal path, back navigation, invalid data, and termination branches.
+- Distinguish navigation issues from binding, validation, action, session, or flow execution key errors.
+- Document discrepancies clearly enough to fix configuration or update the design diagram.
 
-## 1. Sơ đồ mô tả điều gì, trình duyệt cho ta thấy điều gì?
+## 1. What does the diagram describe, and what does the browser show?
 
-Sơ đồ flow biểu diễn cấu trúc điều khiển ở phía máy chủ:
+A flow diagram represents the server-side control structure:
 
-| Thành phần | Ý nghĩa khi kiểm chứng |
+| Element | Meaning during verification |
 |---|---|
-| **State** | Một trạng thái của flow, chẳng hạn một màn hình cần người dùng nhập liệu, một bước xử lý hoặc điểm kết thúc. |
-| **Event** | Tín hiệu được gửi để yêu cầu flow xử lý, thường xuất phát từ một nút hoặc thao tác trên form. |
-| **Transition** | Quy tắc chuyển từ state hiện tại sang state tiếp theo khi event phù hợp được nhận và điều kiện cho phép. |
-| **Guard / điều kiện** | Điều kiện quyết định một transition có được chọn hay không. |
-| **Action** | Công việc chạy trong một bước hoặc trong quá trình chuyển trạng thái, ví dụ gọi service hoặc ghi nhận kết quả. |
-| **Subflow** | Một flow con được gọi từ flow cha; flow cha tiếp tục dựa trên kết quả kết thúc mà flow con trả về. |
-| **End state** | Điểm kết thúc của flow hoặc kết quả mà flow con trả về cho flow cha. |
+| **State** | A state of the flow, such as an input screen, a processing step, or an endpoint. |
+| **Event** | A signal sent to ask the flow to act, usually originating from a button or form action. |
+| **Transition** | A rule moving from the current state to the next state when a matching event arrives and conditions allow. |
+| **Guard / condition** | A condition deciding whether a transition may be selected. |
+| **Action** | Work executed during a step or transition, such as calling a service or recording a result. |
+| **Subflow** | A child flow invoked from a parent flow; the parent continues based on the child's end outcome. |
+| **End state** | A termination point of the flow or the outcome a child flow returns to its parent. |
 
-Trình duyệt chỉ quan sát được phần biểu hiện của quá trình: nội dung trang, nút bấm, URL, request, response và cookie phiên. Phần state và quyết định chọn transition được thực hiện trong Spring Web Flow ở máy chủ.
+The browser only observes the surface manifestation of the process: page content, buttons, URLs, requests, responses, and session cookies. State tracking and transition decisions execute inside Spring Web Flow on the server.
 
-Vì vậy, không nên suy ra state chỉ từ tên trang hoặc URL. Một view có thể được dùng ở nhiều tình huống; một action-state có thể chạy mà không hiển thị trang mới; một validation error có thể khiến flow ở lại view-state hiện tại. URL thường chứa thông tin định danh flow execution để máy chủ tiếp tục đúng phiên thực thi. Giá trị đó không phải tên state và cũng không nên được diễn giải như dữ liệu nghiệp vụ.
+Therefore, do not infer the state solely from a page title or URL. One view can be reused in multiple situations; an `action-state` can run without rendering a new page; a validation error can keep the flow in the current `view-state`. URLs typically contain flow execution identifier info so the server resumes the right execution session. That value is neither a state name nor business data.
 
-Khi đối chiếu, hãy ghi lại chuỗi **state trước → event → transition → state sau**. Nội dung trang và URL là bằng chứng bổ sung để xác nhận chuỗi đó.
+When verifying, record the sequence **prior state → event → transition → next state**. Page content and URLs serve as supporting evidence to confirm that sequence.
 
-## 2. Dùng một flow nhỏ làm chuẩn đối chiếu
+## 2. Using a small flow as a verification baseline
 
-Giả sử flow đặt lịch có ba bước: nhập thông tin, xem lại và hoàn tất. Người dùng có thể quay lại để sửa thông tin. Khi dữ liệu nhập không hợp lệ, ứng dụng hiển thị lỗi và yêu cầu sửa ngay tại bước nhập.
+Suppose a booking flow has three steps: enter details, review, and complete. Users can go back to edit details. When entered data is invalid, the application displays errors and asks the user to fix them right at the entry step.
 
-Sơ đồ hành vi mong đợi:
+Expected behavior diagram:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> enter
-    enter --> review: next / dữ liệu hợp lệ
-    enter --> enter: lỗi binding hoặc validation
+    enter --> review: next / valid data
+    enter --> enter: binding or validation error
     review --> enter: back
     review --> done: confirm
     done --> [*]
 ~~~
 
-Vòng lặp tại **enter** biểu diễn kết quả quan sát được khi dữ liệu không hợp lệ: người dùng vẫn ở màn hình nhập và thấy thông báo lỗi. Tùy cấu hình validation, đây có thể là trường hợp transition chưa được thực hiện, chứ không nhất thiết là một transition tự trỏ về chính nó được khai báo trong XML.
+The self-loop on **enter** illustrates the observable result when data is invalid: the user remains on the input screen and sees error messages. Depending on validation configuration, this may simply be a transition that did not advance, rather than necessarily an explicit self-pointing transition declared in XML.
 
-Một flow XML rút gọn có thể có cấu trúc như sau:
+An abbreviated flow XML might look like this:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -78,93 +78,93 @@ Một flow XML rút gọn có thể có cấu trúc như sau:
 </flow>
 ~~~
 
-Đây là bộ khung để đọc đường đi, không phải cấu hình đầy đủ cho một ứng dụng đặt lịch. Model, binding, validation, action và view resolver cần được bổ sung theo ứng dụng thực tế. Khi kiểm chứng, hãy dùng đúng flow XML và cấu hình đang chạy; đừng dùng sơ đồ minh họa này để kết luận về một nhánh chưa được cấu hình.
+This is a skeleton for tracing paths, not a complete configuration for a booking application. Models, binding, validation, actions, and the view resolver must be added to match your real application. When verifying, test against the actual running flow XML and configuration; do not use this illustrative diagram to draw conclusions about unconfigured branches.
 
-Trong view của Spring Web Flow, nút gửi event thường dùng quy ước tên tham số **_eventId_<tên-event>**. Ví dụ, nút chuyển từ bước nhập sang bước xem lại có thể được viết như sau:
+In Spring Web Flow views, event-emitting buttons typically use the **`_eventId_<event-name>`** parameter naming convention. For example, a button moving from the entry step to review can be written as:
 
 ~~~html
 <form method="post">
-    <!-- Đặt action của form là URL flow execution hiện tại -->
-    <!-- Các trường nhập được binding vào model của view-state -->
+    <!-- Set the form action to the current flow execution URL -->
+    <!-- Input fields bind to the view-state's model -->
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ~~~
 
-URL flow execution được phần tích hợp Spring Web Flow cung cấp cho view; cách biểu diễn thuộc tính action có thể khác theo công nghệ view và cấu hình Spring MVC. Điều cần xác minh là form gửi đến đúng URL của flow execution hiện tại và request mang event mà transition đang chờ. Nếu cấu hình dùng event khác, tên tham số trên form phải khớp với event trong flow definition.
+The flow execution URL is exposed to the view by Spring Web Flow's integration; how the `action` attribute is written varies with your view technology and Spring MVC configuration. What matters is verifying that the form posts to the current flow execution URL and carries the event expected by the transition. If your configuration uses different event names, form parameter names must match the events in the flow definition.
 
-## 3. Chuẩn bị một lần chạy có thể lặp lại
+## 3. Preparing a repeatable test run
 
-Trước khi mở trình duyệt, hãy xác định:
+Before opening the browser, establish:
 
-1. **Flow khởi chạy ở đâu:** URL hoặc endpoint Spring MVC dùng để bắt đầu flow.
-2. **Sơ đồ phiên bản nào đang được kiểm chứng:** sơ đồ phải phản ánh cấu hình hiện tại, gồm cả nhánh lỗi và nhánh quay lại.
-3. **Dữ liệu thử:** một bộ dữ liệu hợp lệ và ít nhất một bộ dữ liệu cố ý không hợp lệ.
-4. **Kết quả mong đợi:** view, event, state đích và dữ liệu cần giữ lại sau mỗi thao tác.
-5. **Phiên thử:** bắt đầu bằng phiên mới để tránh nhầm flow execution cũ với lần chạy hiện tại.
+1. **Where the flow starts:** the Spring MVC URL or endpoint used to launch the flow.
+2. **Which diagram version is being verified:** the diagram must reflect the current configuration, including error and back branches.
+3. **Test data:** one valid dataset and at least one intentionally invalid dataset.
+4. **Expected results:** view, event, target state, and data that must survive after each action.
+5. **Test session:** start with a fresh session to avoid confusing an old flow execution with the current run.
 
-Mở cửa sổ riêng tư hoặc xóa trạng thái phiên thử nghiệm theo cách phù hợp với môi trường, sau đó truy cập URL khởi chạy flow. Không bắt đầu bằng cách dán lại một URL flow execution cũ từ lịch sử trình duyệt: URL đó có thể gắn với execution đã kết thúc hoặc đã hết hạn.
+Open a private window or clear test session state appropriately for your environment, then visit the flow launch URL. Do not start by pasting an old flow execution URL from browser history: that URL may belong to an ended or expired execution.
 
-Mở Developer Tools trước khi thao tác. Trong thẻ **Network**, bật giữ lại lịch sử request khi điều hướng nếu trình duyệt hỗ trợ. Điều này giúp xem được request trước khi trang chuyển hướng hoặc tải lại. Không chia sẻ cookie, session identifier, flow execution key hay dữ liệu cá nhân trong ảnh chụp màn hình và log gửi cho người khác.
+Open Developer Tools before interacting. On the **Network** tab, enable preserving request logs across navigations if your browser supports it. This lets you inspect requests before redirects or page reloads occur. Never share cookies, session identifiers, flow execution keys, or personal data in screenshots or logs sent to others.
 
-## 4. Theo dõi từng event trong trình duyệt
+## 4. Tracking each event in the browser
 
-Thực hiện mỗi thao tác một lần rồi chờ response hoàn tất. Đừng bấm liên tiếp nhiều nút vì khi đó khó xác định request nào tạo ra thay đổi đang quan sát.
+Perform one action at a time and wait for the response to finish. Do not click multiple buttons rapidly, as that makes it hard to tell which request produced an observed change.
 
-Với mỗi bước, ghi lại bốn nhóm bằng chứng:
+For every step, record four groups of evidence:
 
-- **Trước thao tác:** trang đang hiển thị, dữ liệu đã nhập và bước mà sơ đồ cho biết flow đang ở.
-- **Thao tác:** nút được bấm hoặc form được gửi; event mà nút dự kiến phát ra.
-- **Request/response:** method, endpoint, tham số event, mã trạng thái HTTP, redirect nếu có và view được trả về.
-- **Sau thao tác:** nội dung trang, thông báo validation, dữ liệu còn được giữ và state mà log hoặc debugger phía máy chủ xác nhận.
+- **Before action:** the displayed page, entered data, and the step where the diagram says the flow resides.
+- **Action:** the clicked button or submitted form; the event it is expected to emit.
+- **Request/response:** HTTP method, endpoint, event parameter, HTTP status code, any redirect, and returned view.
+- **After action:** page content, validation messages, retained data, and the state confirmed by server logs or debugger.
 
-Trong Network, chọn request tương ứng với thao tác và xem phần payload hoặc form data. Với ví dụ ở trên, thao tác Tiếp tục cần phát event **next**, thường thể hiện qua tham số **_eventId_next**. Nếu request không có tham số event dự kiến, hãy kiểm tra tên nút, form, JavaScript xử lý submit và cấu trúc HTML được render.
+In the Network tab, select the request for the action and inspect its payload or form data. In the example above, clicking Continue should emit event **next**, typically appearing as parameter **_eventId_next**. If the request lacks the expected event parameter, inspect button names, form markup, submit JavaScript handlers, and rendered HTML structure.
 
-Một lần chuyển state có thể tạo ra nhiều request tùy cơ chế điều hướng và cấu hình redirect. Hãy đọc toàn bộ chuỗi request liên quan, thay vì chỉ nhìn request cuối cùng. Mã HTTP 200 hoặc 302 tự nó không chứng minh transition đúng; cần xác nhận view và state đích.
+A single state transition can produce multiple HTTP requests depending on navigation mechanics and redirect settings. Read the entire chain of related requests rather than looking only at the last one. An HTTP 200 or 302 status alone does not prove the right transition ran; confirm the resulting view and target state.
 
-Ở phía máy chủ, dùng log hoặc debugger để đối chiếu flow id, flow execution, state hiện tại, event nhận được và transition được chọn. Có thể đặt breakpoint trong action/service liên quan hoặc dùng cơ chế theo dõi flow execution của phiên bản Spring Web Flow đang chạy. Chỉ ghi các định danh kỹ thuật cần thiết; tránh ghi nội dung nhạy cảm của form, cookie hoặc session key.
+On the server side, use logs or a debugger to match flow ID, flow execution, current state, received event, and selected transition. You can place breakpoints in relevant actions/services or use the flow execution tracing mechanisms of your Spring Web Flow version. Log only necessary technical identifiers; avoid logging sensitive form payloads, cookies, or session keys.
 
-## 5. Đối chiếu đường đi bình thường và đường đi quay lại
+## 5. Comparing normal and back-navigation paths
 
-Với flow mẫu, chạy theo thứ tự sau:
+With the sample flow, run in this order:
 
-| Bước | Thao tác trên trình duyệt | Kết quả mong đợi theo sơ đồ |
+| Step | Browser action | Expected result per diagram |
 |---|---|---|
-| 1 | Mở endpoint khởi chạy flow | Flow bắt đầu ở state **enter**, hiển thị view nhập thông tin. |
-| 2 | Nhập dữ liệu hợp lệ, bấm Tiếp tục | Request phát event **next**; flow chuyển sang **review**. |
-| 3 | Bấm Quay lại | Request phát event **back**; flow trở lại **enter**. |
-| 4 | Kiểm tra các trường đã nhập | Dữ liệu cần giữ vẫn còn theo thiết kế của model và scope. |
-| 5 | Bấm Tiếp tục rồi Xác nhận | Flow đi qua **review**, nhận event **confirm** và kết thúc ở **done**. |
+| 1 | Open the flow launch endpoint | Flow starts in state **enter**, displaying the input view. |
+| 2 | Enter valid data, click Continue | Request emits event **next**; flow transitions to **review**. |
+| 3 | Click Back | Request emits event **back**; flow returns to **enter**. |
+| 4 | Inspect entered fields | Data meant to persist remains intact per model and scope design. |
+| 5 | Click Continue then Confirm | Flow passes through **review**, receives **confirm**, and ends at **done**. |
 
-Sau mỗi bước, đánh dấu transition tương ứng trên sơ đồ. Nếu trang thay đổi đúng nhưng log cho thấy flow đi qua một state khác dự kiến, sơ đồ hoặc cấu hình đang không đồng nhất. Nếu log xác nhận state đúng nhưng trang sai, hãy kiểm tra ánh xạ view, view resolver và dữ liệu được đưa vào model.
+After each step, mark the matching transition on the diagram. If the displayed page changes as expected yet logs show the flow passed through an unexpected state, the diagram and configuration are out of sync. If logs confirm the right state while the wrong page appears, inspect view mappings, the view resolver, and data placed in the model.
 
-Ở bước quay lại, đừng chỉ kiểm tra rằng trang nhập xuất hiện. Hãy xác nhận dữ liệu cần thiết còn nguyên, dữ liệu tạm không còn phù hợp đã được xử lý, và thao tác tiếp tục lần nữa không tạo ra một nhánh ngoài sơ đồ.
+On the back-navigation step, do not stop at verifying the entry page appears. Verify required data survived, stale temporary data was handled, and continuing a second time does not create an undocumented branch.
 
-## 6. Kiểm chứng binding và validation
+## 6. Verifying binding and validation
 
-Dùng một bộ dữ liệu không hợp lệ, chẳng hạn bỏ trống trường bắt buộc hoặc nhập giá trị sai định dạng. Gửi form theo đúng cách người dùng thực hiện.
+Use an invalid dataset, such as leaving a required field empty or entering a malformed value. Submit the form just as a real user would.
 
-Kết quả thường được mong đợi ở bước nhập là:
+Typical expected behavior at the input step:
 
-- Các thông báo lỗi xuất hiện cạnh trường hoặc ở vùng thông báo phù hợp.
-- Giá trị hợp lệ mà người dùng đã nhập vẫn được giữ để họ sửa tiếp.
-- Flow không đi sang bước xem lại nếu điều kiện validation của transition chưa đạt.
-- Người dùng có thể sửa dữ liệu và gửi lại mà không cần khởi chạy một flow mới.
+- Error messages appear beside fields or in the designated message area.
+- Valid values already entered by the user stay intact so they can fix mistakes.
+- The flow does not advance to the review step while the transition's validation condition fails.
+- The user can correct the data and resubmit without starting a new flow.
 
-Nếu trang vẫn chuyển sang bước tiếp theo, kiểm tra nơi validation được kích hoạt và điều kiện cho phép transition. Nếu trang ở lại nhưng không có thông báo lỗi, kiểm tra binding, cấu hình validator, message code và cách view hiển thị lỗi. Nếu giá trị biến mất, kiểm tra model gắn với view-state và scope chứa dữ liệu.
+If the page still advances to the next step, check where validation is triggered and what conditions govern the transition. If the page stays put without error messages, check binding, validator configuration, message codes, and how the view renders errors. If field values disappear, check the model bound to the view-state and the scope holding the data.
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **Binding error:** dữ liệu request không thể chuyển thành kiểu dữ liệu của thuộc tính model, ví dụ nhập chữ vào trường số.
-2. **Validation error:** dữ liệu đã binding được nhưng vi phạm quy tắc nghiệp vụ, ví dụ ngày kết thúc sớm hơn ngày bắt đầu.
-3. **Action/service error:** dữ liệu qua binding và validation nhưng bước xử lý phía máy chủ gặp lỗi, ví dụ dịch vụ lưu dữ liệu không khả dụng.
+1. **Binding error:** request data cannot convert to the model property's type, e.g., typing letters into a numeric field.
+2. **Validation error:** data bound successfully, yet violates a business rule, e.g., end date earlier than start date.
+3. **Action/service error:** data passed binding and validation, yet server-side processing failed, e.g., the persistence service is unavailable.
 
-Ba trường hợp này có thể hiển thị thông báo gần giống nhau, nhưng nguyên nhân và cách phục hồi khác nhau. Hãy xem lỗi trong response, message context, log và action được gọi để xác định đúng tầng gây lỗi.
+These three cases may display similar-looking messages, but their root causes and recovery paths differ. Inspect response errors, message context, logs, and invoked actions to pinpoint which layer failed.
 
-## 7. Kiểm chứng subflow và kết quả trả về
+## 7. Verifying subflows and returned outcomes
 
-Nếu sơ đồ có flow con, hãy coi thời điểm gọi subflow và thời điểm flow cha tiếp tục là hai mốc cần xác minh riêng. Ví dụ, flow đặt lịch có thể gọi flow thanh toán:
+If the diagram includes child flows, treat calling the subflow and resuming the parent flow as two separate milestones to verify. For example, a booking flow might call a payment flow:
 
 ~~~xml
 <subflow-state id="payment" subflow="payment-flow">
@@ -173,97 +173,97 @@ Nếu sơ đồ có flow con, hãy coi thời điểm gọi subflow và thời �
 </subflow-state>
 ~~~
 
-Trong ví dụ, flow cha tạm dừng tại state **payment** trong khi flow **payment-flow** thực thi. Khi flow con kết thúc, kết quả kết thúc của nó được dùng để chọn transition tương ứng trong flow cha. Tên event trên transition của flow cha cần khớp với end state mà flow con trả về.
+Here, the parent flow pauses at state **payment** while **payment-flow** executes. When the child flow ends, its end outcome selects the matching transition in the parent flow. Event names on the parent flow's transitions must match the end-state outcomes returned by the child flow.
 
-Chạy ít nhất hai tình huống: thanh toán thành công và người dùng hủy. Với mỗi tình huống, kiểm tra:
+Run at least two scenarios: successful payment and user cancellation. For each scenario, check:
 
-- Flow cha đã thực sự gọi đúng flow con chưa.
-- Người dùng có nhìn thấy các view thuộc flow con theo đúng thứ tự không.
-- Kết quả kết thúc của flow con có làm flow cha đi đúng transition không.
-- Dữ liệu đầu vào và đầu ra cần trao đổi giữa hai flow có được ánh xạ đúng không.
-- Khi hủy hoặc lỗi, flow cha có trở lại state hợp lý và giữ được dữ liệu cần thiết không.
+- Did the parent flow actually launch the right child flow?
+- Did the user see the child flow's views in the proper sequence?
+- Did the child flow's end outcome trigger the expected transition in the parent flow?
+- Were inputs and outputs exchanged between the two flows mapped accurately?
+- On cancel or error, did the parent flow return to a sensible state and keep required data?
 
-Nếu flow con hiển thị đúng nhưng flow cha không tiếp tục, hãy kiểm tra tên end state, transition của **subflow-state** và mapping dữ liệu đầu ra. Không suy ra flow cha đã hoàn tất chỉ vì trình duyệt đã rời khỏi màn hình của flow con.
+If the child flow renders properly yet the parent fails to advance, check end-state names, `subflow-state` transitions, and output mappings. Never assume the parent flow finished simply because the browser left the child flow's screen.
 
-## 8. Kiểm tra scope, session và lịch sử trình duyệt
+## 8. Testing scopes, sessions, and browser history
 
-Hành vi khi quay lại trang, tải lại hoặc mở tab mới có thể phụ thuộc vào flow execution repository, cách ứng dụng xử lý continuation và cấu hình session. Hãy kiểm tra theo cấu hình thật của ứng dụng.
+Behavior when going back, refreshing, or opening a new tab can depend on the flow execution repository, continuation handling, and session configuration. Test against your application's actual settings.
 
-| Phạm vi dữ liệu | Vòng đời cần nhớ khi kiểm thử |
+| Data scope | Lifecycle to remember when testing |
 |---|---|
-| **requestScope** | Chỉ gắn với request hiện tại; không dùng để giữ dữ liệu qua nhiều bước. |
-| **viewScope** | Gắn với một view-state; phù hợp với dữ liệu phục vụ view đó. |
-| **flashScope** | Dùng cho dữ liệu tạm đi qua một lần chuyển tiếp theo cơ chế flash của flow. |
-| **flowScope** | Giữ dữ liệu trong vòng đời flow hiện tại, qua các state của flow. |
-| **conversationScope** | Chia sẻ dữ liệu trong vòng đời conversation, hữu ích khi flow cha và subflow cần cùng truy cập dữ liệu. |
+| **requestScope** | Bound only to the current request; never used to retain data across steps. |
+| **viewScope** | Bound to one view-state; fits data serving that view. |
+| **flashScope** | Used for transient data surviving across one redirect via the flow's flash mechanism. |
+| **flowScope** | Retains data throughout the current flow's lifecycle across its states. |
+| **conversationScope** | Shares data across the conversation lifecycle, useful when parent and child flows share access. |
 
-Hãy xác định rõ dữ liệu nào phải tồn tại khi người dùng quay lại, dữ liệu nào chỉ cần trong một màn hình và dữ liệu nào được chia sẻ với subflow. Không đặt dữ liệu cần lưu bền vững vào flow scope rồi coi nó là bản ghi nghiệp vụ đã được lưu. Scope của flow phục vụ điều phối một lần thực thi; dữ liệu nghiệp vụ cần được lưu qua service và kho dữ liệu phù hợp.
+Clearly define which data must survive going back, which is needed on only one screen, and which is shared with subflows. Never store data meant for durable persistence in flow scope and treat it as a saved business record. Flow scopes coordinate a single execution; business records must be persisted through services and appropriate data stores.
 
-Thực hiện thêm các thử nghiệm sau:
+Run these additional checks:
 
-- **Refresh sau khi submit:** xem trình duyệt gửi lại request hay hiển thị response đã có. Xác nhận thao tác lưu hoặc thanh toán không bị thực hiện lặp ngoài ý muốn.
-- **Browser Back:** xem ứng dụng khôi phục snapshot trước đó, yêu cầu tải lại hay báo execution đã hết hạn. Hành vi cụ thể phụ thuộc repository và cấu hình continuation.
-- **Mở tab mới:** xác nhận tab mới đang tiếp tục cùng execution hay bắt đầu một flow độc lập theo cách ứng dụng thiết kế.
-- **Double click:** kiểm tra hai request gần nhau có thể gọi action hai lần hay không; các thao tác nghiệp vụ quan trọng cần có cơ chế chống xử lý trùng phù hợp.
-- **Session timeout:** để phiên hết hạn rồi tiếp tục thao tác. Ứng dụng cần đưa người dùng về điểm bắt đầu hoặc hiển thị hướng dẫn khởi tạo lại rõ ràng.
-- **Dùng URL execution cũ:** thử mở lại URL của một flow đã kết thúc hoặc hết hạn. Ứng dụng phải xử lý trạng thái không còn hợp lệ theo cấu hình, không để người dùng đi tắt qua các bước nghiệp vụ.
+- **Refresh after submit:** see whether the browser resends the request or displays an existing response. Confirm saving or payment actions do not execute twice unintentionally.
+- **Browser Back:** observe whether the application restores an earlier snapshot, asks to reload, or reports an expired execution. Exact behavior depends on repository and continuation settings.
+- **Open a new tab:** confirm whether the new tab continues the same execution or begins an independent flow as designed.
+- **Double click:** check whether two rapid requests can invoke an action twice; critical business operations need proper duplicate-submission protection.
+- **Session timeout:** let the session expire, then continue interacting. The application should return the user to the start or show clear restart instructions.
+- **Reusing an old execution URL:** try reopening the URL of an ended or expired flow. The application must handle invalid state per configuration without letting users shortcut business steps.
 
-Flow execution key là thông tin điều phối phiên thực thi. Không tự chỉnh sửa giá trị này để thử đi đến một state khác và không dùng nó như một cơ chế phân quyền. Quyền truy cập và tính hợp lệ của hành động phải được kiểm tra ở phía máy chủ.
+The flow execution key is execution-coordination metadata. Never tamper with it to try jumping to another state, and never use it as an authorization mechanism. Access rights and action validity must be enforced server-side.
 
-## 9. Phân loại sai khác khi kết quả không khớp sơ đồ
+## 9. Classifying discrepancies when results do not match the diagram
 
-Khi quan sát thấy sai khác, hãy xác định request và event đầu tiên mà kết quả lệch khỏi dự kiến. Một số nguyên nhân thường gặp:
+When you observe a mismatch, pinpoint the first request and event where reality diverged from expectation. Common causes:
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Where to inspect |
 |---|---|
-| Bấm nút nhưng không có request | Nút có nằm trong form không, form có hợp lệ không, JavaScript có chặn submit không. |
-| Request có nhưng thiếu event | Tên tham số **_eventId_...**, tên event trong view và cấu hình transition có khớp không. |
-| Có event nhưng flow ở nguyên state | Transition có tồn tại cho event đó không; validation hoặc guard có ngăn chuyển không. |
-| Flow sang state không mong muốn | Có transition khác cùng event, điều kiện hoặc action nào làm thay đổi kết quả không. |
-| State đúng nhưng view sai | Kiểm tra thuộc tính view, view resolver, tên template và dữ liệu model. |
-| Dữ liệu biến mất khi quay lại | Kiểm tra model, binding và vòng đời view/flow/conversation scope. |
-| Subflow kết thúc nhưng flow cha không đi tiếp | Kiểm tra end state của flow con, event trả về và transition của flow cha. |
-| Request báo execution không hợp lệ hoặc hết hạn | Kiểm tra session, flow execution key, lịch sử trình duyệt và repository. |
-| Action được gọi nhiều lần | Kiểm tra refresh, double click, retry của client và tính idempotent của nghiệp vụ. |
+| Clicking button sends no request | Whether button is inside form, form validity, or JavaScript blocking submit. |
+| Request sent without event | Whether `_eventId_...` parameter name, view event name, and transition config match. |
+| Event sent yet flow stays in same state | Whether a transition exists for that event; whether validation or a guard blocked it. |
+| Flow moves to unexpected state | Whether another transition shares the event, or a condition/action altered the result. |
+| Right state yet wrong view | Inspect `view` attribute, view resolver, template name, and model data. |
+| Data disappears on going back | Inspect model, binding, and view/flow/conversation scope lifetimes. |
+| Subflow ends yet parent does not advance | Inspect child flow end-states, returned outcomes, and parent transitions. |
+| Request reports invalid or expired execution | Inspect session, flow execution key, browser history, and repository. |
+| Action invoked multiple times | Inspect refresh, double clicks, client retries, and business idempotency. |
 
-Dùng một ví dụ cụ thể để phân tích: sơ đồ nói từ **enter** nhận **next** sẽ sang **review**, nhưng trình duyệt vẫn hiển thị trang nhập. Trước hết kiểm tra Network xem request có gửi **_eventId_next** hay không. Nếu không có, lỗi nằm ở form hoặc event của view. Nếu có, xem log để biết flow có nhận event không. Nếu flow nhận event nhưng không chuyển, kiểm tra validation và guard. Nếu flow đã sang **review**, kiểm tra view mapping và response. Cách lần theo từng tầng giúp tránh sửa nhầm sơ đồ khi nguyên nhân thực tế nằm ở form hoặc cấu hình view.
+Analyze with a concrete example: the diagram says **enter** receiving **next** goes to **review**, yet the browser still displays the entry page. First check Network to see if the request sent **_eventId_next**. If not, the bug lies in the form or view event. If it did, inspect logs to see whether the flow received the event. If the flow received it without transitioning, inspect validation and guards. If the flow already entered **review**, inspect view mapping and the response. Tracing layer by layer prevents editing the diagram by mistake when the real cause sits in a form or view configuration.
 
-Không cập nhật sơ đồ chỉ để làm cho nó khớp với một hành vi sai. Trước khi sửa sơ đồ, xác định hành vi quan sát được có phải yêu cầu nghiệp vụ đã thống nhất hay là lỗi triển khai. Khi yêu cầu nghiệp vụ thay đổi, cập nhật sơ đồ và cấu hình cùng một quyết định thiết kế.
+Never update the diagram merely to match buggy behavior. Before changing the diagram, determine whether the observed behavior is an agreed business requirement or an implementation bug. When business requirements change, update both the diagram and configuration under one design decision.
 
-## 10. Ghi nhận kết quả kiểm chứng
+## 10. Recording verification results
 
-Với mỗi đường đi, ghi lại state, event và bằng chứng tương ứng. Có thể dùng mẫu sau trong ghi chú kiểm thử:
+For each path, record states, events, and supporting evidence. You can use a template like this in your test notes:
 
-| State trước | Event / thao tác | State mong đợi | State thực tế | Bằng chứng và kết luận |
+| Prior state | Event / action | Expected state | Actual state | Evidence & conclusion |
 |---|---|---|---|---|
-| **enter** | **next**, dữ liệu hợp lệ | **review** | … | Request, response, log |
-| **enter** | **next**, dữ liệu không hợp lệ | **enter** | … | Lỗi binding/validation, dữ liệu còn lại |
-| **review** | **back** | **enter** | … | Event, view và dữ liệu được giữ |
-| **review** | **confirm** | **done** | … | Action, kết quả xử lý, end state |
-| **payment** | Flow con trả **paid** hoặc **cancelled** | State tương ứng trong flow cha | … | End state và transition của flow cha |
+| **enter** | **next**, valid data | **review** | … | Request, response, logs |
+| **enter** | **next**, invalid data | **enter** | … | Binding/validation errors, preserved data |
+| **review** | **back** | **enter** | … | Event, view, and retained data |
+| **review** | **confirm** | **done** | … | Action, processing result, end-state |
+| **payment** | Child flow returns **paid** or **cancelled** | Matching state in parent flow | … | Child end-state and parent transition |
 
-Đánh dấu từng dòng là **PASS**, **FAIL** hoặc **NEEDS INVESTIGATION**. Với dòng FAIL, ghi request cụ thể, event, state trước/sau theo log, thông báo lỗi và bước tái hiện. Không đưa cookie, session identifier, flow execution key hoặc dữ liệu cá nhân vào báo cáo.
+Mark each row **PASS**, **FAIL**, or **NEEDS INVESTIGATION**. For FAIL rows, record the specific request, event, before/after states from logs, error messages, and reproduction steps. Omit cookies, session identifiers, flow execution keys, and personal data from reports.
 
-Một lần kiểm chứng có thể coi là hoàn tất khi:
+A verification pass can be considered complete when:
 
-- Đường đi bình thường khớp sơ đồ từ state bắt đầu đến end state.
-- Các nhánh quay lại và validation cho kết quả đúng.
-- Các nhánh subflow trả kết quả đúng cho flow cha, nếu có.
-- Dữ liệu tồn tại đúng vòng đời scope đã thiết kế.
-- Refresh, Back, submit lặp và session timeout có hành vi đã được xác định.
-- Mọi sai khác đều có bằng chứng và được phân loại là lỗi triển khai hoặc thay đổi yêu cầu thiết kế.
+- The happy path matches the diagram from start state to end-state.
+- Back navigation and validation branches behave properly.
+- Subflow branches return the right outcomes to the parent flow, if applicable.
+- Data lives for the exact scope lifetimes designed.
+- Refresh, Back, duplicate submits, and session timeouts have defined behavior.
+- Every discrepancy has evidence and is classified as either an implementation bug or a design requirement change.
 
-## 11. Từ kiểm tra thủ công đến kiểm thử tự động
+## 11. From manual checking to automated testing
 
-Kiểm tra trên trình duyệt giúp xác nhận tích hợp thực tế giữa flow, Spring MVC, view, session và trình duyệt. Để kết quả ổn định qua các lần sửa, hãy chuyển những đường đi quan trọng thành kiểm thử tự động ở đúng tầng:
+Browser verification confirms real-world integration across the flow, Spring MVC, views, sessions, and the browser. To keep results stable across future edits, turn important paths into automated tests at the appropriate layers:
 
-- **Kiểm thử service:** xác nhận quy tắc nghiệp vụ và validation độc lập với điều hướng.
-- **Kiểm thử flow execution:** xác nhận event, transition, điều kiện và kết quả của state theo flow definition.
-- **Kiểm thử tích hợp Spring MVC:** xác nhận form binding, response, redirect, session và cách view được render.
-- **Kiểm thử trình duyệt đầu cuối:** xác nhận người dùng thực sự nhìn thấy trang, thông báo lỗi và điều hướng đúng qua các thao tác.
+- **Service tests:** verify business rules and validation independently of navigation.
+- **Flow execution tests:** verify events, transitions, conditions, and state outcomes against the flow definition.
+- **Spring MVC integration tests:** verify form binding, responses, redirects, sessions, and view rendering.
+- **End-to-end browser tests:** verify users actually see the expected pages, error messages, and navigation across interactions.
 
-Không nên chỉ kiểm thử rằng một URL trả về mã 200. Một kiểm thử hữu ích cần xác nhận cả event gửi vào, kết quả chuyển state hoặc việc ở lại state, dữ liệu cần giữ và nội dung phản hồi có ý nghĩa với người dùng. Giữ lại một số kịch bản trình duyệt cho các luồng nghiệp vụ quan trọng; dùng kiểm thử ở tầng thấp hơn để bao phủ nhanh các tổ hợp event và điều kiện.
+Do not merely test that a URL returns HTTP 200. A useful test asserts the submitted event, resulting state transition or state retention, preserved data, and meaningful response content for the user. Keep a targeted set of browser scenarios for critical business journeys; use lower-layer tests to cover combinations of events and conditions quickly.
 
-## Kết luận
+## Conclusion
 
-Đối chiếu flow trên trình duyệt là quá trình nối ba nguồn bằng chứng: sơ đồ thiết kế, request/response từ trình duyệt và state/event được Spring Web Flow xử lý ở máy chủ. Khi ghi nhận được chuỗi state trước, event, transition và state sau cho cả đường đi bình thường lẫn đường đi lỗi, bạn có thể xác định chính xác phần nào đang sai và sửa đúng cấu hình, view, validation hoặc thiết kế flow.
+Verifying a flow in the browser means connecting three sources of evidence: the design diagram, requests/responses from the browser, and states/events processed by Spring Web Flow on the server. When you record the prior state, event, transition, and next state for both normal and error paths, you can pinpoint exactly which layer is failing and fix the right configuration, view, validation, or flow design.

@@ -1,48 +1,48 @@
-# Xuất definitions khác sao lưu dữ liệu thông điệp như thế nào trong RabbitMQ
+# How Definitions Export Differs from Message Data Backup in RabbitMQ
 
-## 1. Mục tiêu: phục hồi cấu hình khác phục hồi công việc đang chờ
+## 1. Objective: configuration recovery differs from pending-work recovery
 
-Bài thuộc chương **Vận hành và nâng cấp** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Module hướng tới xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ, hiểu exchange, queue, binding, routing, Java Client hoặc Spring AMQP; đồng thời thực hành publisher confirms, consumer acknowledgements, retry, dead-lettering, quorum queues, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Operations and Upgrades** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. The module aims at building asynchronous messaging systems with RabbitMQ, understanding exchanges, queues, bindings, routing, Java Client or Spring AMQP; while practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Giả sử dịch vụ thanh toán dùng RabbitMQ Cluster A:
+Suppose a payment service uses RabbitMQ Cluster A:
 
-- Exchange `payment.events` có routing key `payment.authorized`.
-- Quorum queue `payment.capture.work` có ba members trên ba node và đang giữ **120.000 messages chưa được tiêu thụ**.
-- Consumer Spring Boot xác nhận delivery bằng ACK **sau khi database transaction thành công**.
-- DLQ `payment.capture.dlq` có 1.500 messages cần phân tích.
-- Một stream `payment.audit.stream` giữ lịch sử events theo retention trong bảy ngày.
-- Đội vận hành xuất `definitions.json` rồi thử import trên RabbitMQ Cluster B mới.
+- Exchange `payment.events` has routing key `payment.authorized`.
+- Quorum queue `payment.capture.work` has three members across three nodes and holds **120,000 unconsumed messages**.
+- The Spring Boot consumer confirms delivery with ACK **after the database transaction succeeds**.
+- DLQ `payment.capture.dlq` holds 1,500 messages needing analysis.
+- A stream `payment.audit.stream` retains event history for seven days.
+- The operations team exports `definitions.json` and tries importing it onto a new RabbitMQ Cluster B.
 
-Sau khi import:
+After importing:
 
-- Exchange, queue, bindings, policies và các metadata hợp lệ có thể được tạo lại.
-- `payment.capture.work` ở Cluster B **không tự có 120.000 messages**.
-- `payment.capture.dlq` cũng **không tự có 1.500 messages**.
-- `payment.audit.stream` có thể xuất hiện như một stream definition, nhưng **không tự có các log records cũ**.
-- Database transactions đã commit và outbox records của ứng dụng **không nằm trong RabbitMQ definitions**.
+- Exchanges, queues, bindings, policies, and valid metadata can be recreated.
+- `payment.capture.work` on Cluster B **does not automatically have the 120,000 messages**.
+- `payment.capture.dlq` also **does not automatically have the 1,500 messages**.
+- `payment.audit.stream` may appear as a stream definition, yet **does not automatically contain old log records**.
+- Committed database transactions and application outbox records **are not inside RabbitMQ definitions**.
 
-Điểm cốt lõi:
+Core point:
 
-> **Definitions export là bản sao cấu trúc/quy tắc của broker; message backup là bản sao dữ liệu đang nằm trong queue/stream. Một file definitions JSON không biến thành bản sao toàn bộ RabbitMQ data directory.**
+> **Definitions export is a copy of broker structure/rules; message backup is a copy of data sitting in queues/streams. A JSON definitions file does not turn into a full copy of the RabbitMQ data directory.**
 
-### 1.1. Học xong bạn sẽ
+### 1.1. After completing this lesson, you will be able to
 
-1. Giải thích chính xác **definitions (schema/topology)** là gì và **messages/queue state** được lưu ở đâu.
-2. Liệt kê những thành phần được export/import: vhosts, users, permissions, exchanges, queues, bindings, policies, runtime parameters.
-3. Phân biệt definitions với **payloads, pending/unacked messages, stream log segments và offset tracking**.
-4. Xuất definitions bằng `rabbitmqctl`, `rabbitmqadmin` hoặc HTTP API và kiểm soát nội dung nhạy cảm.
-5. Import topology an toàn trên cluster rỗng; hiểu import/merge behavior và hạn chế của boot-time import.
-6. Hiểu nơi RabbitMQ lưu message data theo loại **classic**, **quorum**, **stream**.
-7. Đánh giá backup ổ đĩa chỉ khi node đã dừng, giới hạn khôi phục theo **cùng RabbitMQ node name**, storage/PVC và cluster identities.
-8. Thiết kế kết hợp **definitions-as-code + backup data/DR + transactional outbox/replay + confirms/ACK/idempotency**.
-9. Tính RPO/RTO theo business contract thay vì nhầm “có definitions” với “không mất message”.
-10. Kiểm thử một recovery drill phân biệt rõ cấu hình phục hồi, message đang chờ, DLQ, stream data và side effects.
+1. Accurately explain what **definitions (schema/topology)** are and where **messages/queue state** are stored.
+2. List what gets exported/imported: vhosts, users, permissions, exchanges, queues, bindings, policies, and runtime parameters.
+3. Distinguish definitions from **payloads, pending/unacked messages, stream log segments, and offset tracking**.
+4. Export definitions using `rabbitmqctl`, `rabbitmqadmin`, or the HTTP API and control sensitive contents.
+5. Import topology safely onto an empty cluster; understand import/merge behavior and boot-time import limitations.
+6. Understand where RabbitMQ stores message data for **classic**, **quorum**, and **stream** types.
+7. Evaluate disk backups only when nodes are stopped, and recovery constraints requiring the **exact same RabbitMQ node name**, storage/PVC, and cluster identities.
+8. Design a combination of **definitions-as-code + data backup/DR + transactional outbox/replay + confirms/ACK/idempotency**.
+9. Calculate RPO/RTO by business contract instead of mistaking "having definitions" for "zero message loss".
+10. Test a recovery drill that clearly separates recovered configuration, pending messages, DLQ, stream data, and side effects.
 
-> **Phiên bản:** Căn cứ RabbitMQ 4.4 documentation (tại thời điểm biên soạn cuối năm 2026). Từ RabbitMQ **4.3**, **Khepri** là metadata store duy nhất; các bản trước có thể sử dụng Mnesia. Hướng dẫn disk-level restore không được suy từ một ví dụ dành cho release khác: phải đối chiếu **RabbitMQ/Erlang versions**, cluster node names, queue types, storage layout và plugin compatibility.
+> **Version note:** Based on RabbitMQ 4.4 documentation (as of late 2026). From RabbitMQ **4.3**, **Khepri** is the sole metadata store; earlier releases could use Mnesia. Disk-level restore instructions must not be extrapolated from examples for another release: always verify **RabbitMQ/Erlang versions**, cluster node names, queue types, storage layout, and plugin compatibility.
 
-## 2. Hai loại dữ liệu trong RabbitMQ: định nghĩa và nội dung
+## 2. Two kinds of data in RabbitMQ: definitions and contents
 
-### 2.1. Cách hình dung dễ nhớ
+### 2.1. An easy mental model
 
 ```mermaid
 flowchart TB
@@ -58,80 +58,80 @@ flowchart TB
       BP["Bindings / Policies / Runtime Parameters"]
     end
 
-    subgraph DISK["Message data trên node disks"]
+    subgraph DISK["Message data on node disks"]
       C["Classic message store"]
       QQ["Quorum queue Raft message data"]
       SL["Stream append-only log + retained data"]
     end
 
-    T -.->|"Mô tả đối tượng"| EX
-    T -.->|"Mô tả queue"| Q
-    BP -.->|"Quy tắc routing và policy"| EX
+    T -.->|"Describes objects"| EX
+    T -.->|"Describes queue"| Q
+    BP -.->|"Routing and policy rules"| EX
     Q -.->|"Message records"| QQ
     ST -.->|"Log records"| SL
 ```
 
-| Nhóm | Ví dụ | Chức năng | Có trong definitions JSON? |
+| Category | Example | Function | In definitions JSON? |
 | --- | --- | --- | --- |
-| **Metadata – vhost** | `/payments` | Namespace logic | **Có** |
-| **Metadata – user/permission** | `capture-worker`, regex `read` | AuthN/AuthZ | **Có** nếu export đủ, có giới hạn backend |
-| **Metadata – exchange** | `payment.events`, `topic`, durable | Định tuyến | **Có** |
-| **Metadata – queue** | `payment.capture.work`, `quorum` | Kiểu queue, durability, arguments | **Có** |
-| **Metadata – binding** | Routing `payment.authorized` | Quy tắc kết nối exchange→queue | **Có** |
-| **Metadata – policy** | `dead-letter-exchange`, TTL, delivery limit | Áp quy tắc vận hành | **Có** |
-| **Metadata – runtime parameter** | Federation upstream, Shovel config | Liên kết broker/plugin | **Có**, có thể chứa secrets |
-| **Message payload** | JSON giao dịch `eventId=E-19` | Nội dung công việc | **Không** |
-| **Queue backlog** | 120.000 messages Ready | Pending deliveries | **Không** |
-| **Unacked delivery state** | 80 deliveries in-flight | Trạng thái chưa xác nhận | **Không** |
-| **DLQ messages** | 1.500 payloads lỗi | Các events cần xử lý | **Không** |
-| **Stream log data** | 7 ngày audit events | Event records để replay | **Không** |
-| **Offset/consumer progress** | Offset tracking của stream | Vị trí tiêu thụ | **Không** trong definitions JSON |
-| **Business DB/outbox** | Order committed, pending outbox | Nguồn sự thật nghiệp vụ | **Không**; thuộc storage ứng dụng |
-| **Node configuration** | `rabbitmq.conf`, TLS private key | Cấu hình hệ điều hành/ứng dụng | **Không mặc nhiên** trong definitions |
+| **Metadata – vhost** | `/payments` | Logical namespace | **Yes** |
+| **Metadata – user/permission** | `capture-worker`, `read` regex | AuthN/AuthZ | **Yes** if full export, subject to backend limits |
+| **Metadata – exchange** | `payment.events`, `topic`, durable | Routing | **Yes** |
+| **Metadata – queue** | `payment.capture.work`, `quorum` | Queue type, durability, arguments | **Yes** |
+| **Metadata – binding** | Routing `payment.authorized` | Exchange→queue connection rule | **Yes** |
+| **Metadata – policy** | `dead-letter-exchange`, TTL, delivery limit | Operational rule application | **Yes** |
+| **Metadata – runtime parameter** | Federation upstream, Shovel config | Broker/plugin links | **Yes**, may contain secrets |
+| **Message payload** | Transaction JSON `eventId=E-19` | Work payload | **No** |
+| **Queue backlog** | 120,000 Ready messages | Pending deliveries | **No** |
+| **Unacked delivery state** | 80 in-flight deliveries | Unconfirmed status | **No** |
+| **DLQ messages** | 1,500 failed payloads | Events needing triage | **No** |
+| **Stream log data** | 7 days of audit events | Event records for replay | **No** |
+| **Offset/consumer progress** | Stream offset tracking | Consumption position | **No** in definitions JSON |
+| **Business DB/outbox** | Order committed, pending outbox | Business source of truth | **No**; belongs to app storage |
+| **Node configuration** | `rabbitmq.conf`, TLS private key | OS/application configuration | **Not by default** in definitions |
 
-**Chú ý từ “có”:** Một definitions export có thể được giới hạn theo vhost hoặc chạy transformation để loại bỏ mục như users/permissions/runtime parameters. Vì thế “có” nghĩa là **có thể bao gồm trong full export**, không phải mọi JSON file đều có đủ dữ liệu đó.
+**Note on "Yes":** A definitions export can be scoped to a vhost or transformed to strip items like users/permissions/runtime parameters. Thus "Yes" means **can be included in a full export**, not that every JSON file contains all of those items.
 
-### 2.2. Một ví dụ đơn giản
+### 2.2. A simple example
 
-Cùng một RabbitMQ object có hai tầng:
+The same RabbitMQ object has two layers:
 
 ```text
-Tên queue:       payment.capture.work
-Queue type:      quorum
-Durable:         true
-DLX policy:      payment.dlx
-Binding:         payment.events --payment.authorized--> payment.capture.work
-Messages Ready:  120000
+Queue name:       payment.capture.work
+Queue type:       quorum
+Durable:          true
+DLX policy:       payment.dlx
+Binding:          payment.events --payment.authorized--> payment.capture.work
+Messages Ready:   120000
 Messages Unacked: 80
-Consumer Count:  12
+Consumer Count:   12
 
-Definitions export giữ thông tin cấu trúc:
+Definitions export keeps structural info:
   name, vhost, durable, arguments/type, bindings, policies...
 
-Definitions export KHÔNG giữ:
+Definitions export DOES NOT keep:
   120000 message bodies/properties, 80 in-flight payloads,
   exact delivery/recovery state, queue Raft log...
 ```
 
-Một **queue declaration rỗng** khác với **queue data được phục hồi**. Điều này quyết định cách trả lời các yêu cầu như:
+An **empty queue declaration** differs from **recovered queue data**. This dictates how to answer requests like:
 
-- “Tôi muốn dựng môi trường staging giống production nhưng không sao chép PII”: **export definitions đã scrub**.
-- “Tôi muốn có lại các messages chưa ACK sau sự cố disk”: **definitions không đủ**.
-- “Tôi muốn replay 30 phút events sau disaster”: cần **nguồn events bền vững, stream còn retention, outbox hoặc DR strategy**, không chỉ JSON.
+- "I want to spin up a staging environment like production without copying PII": **export scrubbed definitions**.
+- "I want unACKed messages back after a disk failure": **definitions are not enough**.
+- "I want to replay 30 minutes of events after a disaster": needs **a durable event source, retained stream, outbox, or DR strategy**, not just JSON.
 
-## 3. Metadata store ở RabbitMQ 4.3+ không phải message store
+## 3. The metadata store in RabbitMQ 4.3+ is not the message store
 
-### 3.1. Vai trò của Khepri
+### 3.1. Role of Khepri
 
-RabbitMQ 4.3 trở lên dùng **Khepri**, một metadata store dựa trên **Raft**, để quản lý:
+RabbitMQ 4.3 and later use **Khepri**, a **Raft-based** metadata store, to manage:
 
-- User records/permissions trong internal authentication backend;
+- User records/permissions in the internal authentication backend;
 - Virtual hosts;
-- Exchanges, queues, streams và bindings;
-- Policies và runtime parameters;
+- Exchanges, queues, streams, and bindings;
+- Policies and runtime parameters;
 - Cluster metadata.
 
-Metadata được replicate giữa cluster nodes, nhưng **payloads của queues/streams là phần lưu trữ khác**.
+Metadata is replicated among cluster nodes, while **queue/stream payloads are stored separately**.
 
 ```mermaid
 flowchart LR
@@ -153,56 +153,56 @@ flowchart LR
     QA --- QC
 ```
 
-Sơ đồ biểu diễn **hai consensus groups logic khác nhau**. Việc có Khepri majority không tự chứng minh quorum queue nhất định có majority. Ví dụ một cluster năm nodes metadata còn ba members online nhưng một quorum queue có ba members ở ba nodes khác đã mất hai members: metadata có thể vẫn phục vụ, queue đó lại unavailable.
+The diagram shows **two distinct logical consensus groups**. Having Khepri majority does not automatically prove a given quorum queue has majority. For example, in a five-node cluster, metadata may have three members online while a specific quorum queue with three members on three other nodes has lost two members: metadata can still serve requests while that queue is unavailable.
 
-### 3.2. Cluster membership và queue messages
+### 3.2. Cluster membership and queue messages
 
-Định nghĩa queue nói rằng queue có tên X, loại quorum và arguments nhất định. Nó **không mang toàn bộ log records và replica membership trạng thái thực tế như một gói data có thể import sang bất kỳ cluster nào**.
+A queue definition states that a queue has name X, type quorum, and specific arguments. It **does not carry all log records and live replica membership state as a portable data bundle importable into any cluster**.
 
-Hệ quả:
+Consequences:
 
-- Import definitions vào một cluster mới **không kết nạp members đã cũ** vào một quorum group chứa dữ liệu cũ.
-- Queue mới sẽ có topology theo import + policy/config của target cluster, nhưng **chưa có các messages đã tồn tại bên nguồn**.
-- Cấu trúc tên queue/stream giống nhau **không đồng nghĩa** hai objects là cùng thực thể dữ liệu.
-- Thêm node vào cluster **không tự clone** mọi message đang nằm ở nodes khác; member management có luật riêng.
+- Importing definitions into a new cluster **does not enroll old members** into a quorum group holding old data.
+- The new queue receives topology from the import + target cluster policy/config, yet **contains none of the messages from the source**.
+- Matching queue/stream names **do not make** two objects the same data entity.
+- Adding a node to a cluster **does not automatically clone** all messages residing on other nodes; member management follows its own rules.
 
-### 3.3. Không nhầm Raft replication với backup
+### 3.3. Do not confuse Raft replication with backup
 
-Quorum queue có nhiều replicas để tiếp tục hoạt động khi một phần nodes chết. Nhưng nếu:
+Quorum queues maintain multiple replicas to continue operating when a minority of nodes fail. However, if:
 
-- Một consumer ack sai rồi ứng dụng xóa DB record;
-- User admin `purge` queue;
-- Policy TTL/max-length làm message expire/drop;
-- Poison message bị DLX hoặc bị drop theo configuration;
-- Lỗi ứng dụng publish sai payload;
-- Cả cluster/data disks bị mất hoặc cùng region/AZ gặp sự cố;
+- A consumer ACKs erroneously and the app deletes the DB record;
+- An admin user runs `purge` on the queue;
+- A TTL/max-length policy expires/drops messages;
+- Poison messages are DLXed or dropped per configuration;
+- An application bug publishes corrupted payloads;
+- The entire cluster/data disks are lost or an entire region/AZ fails;
 
-thì replicas có thể **cùng phản ánh trạng thái đã bị xóa/sai**. Replication giúp HA/data safety trong các failure modes được hỗ trợ, **không thay một bản backup độc lập theo thời điểm**.
+then the replicas can **all reflect the same deleted/corrupted state**. Replication provides HA/data safety within supported failure modes, **not an independent point-in-time backup**.
 
-## 4. Full definitions export bao gồm những gì?
+## 4. What does a full definitions export include?
 
-### 4.1. Phạm vi các đối tượng
+### 4.1. Scope of objects
 
-| Phần JSON thường gặp | Ví dụ | Lưu ý restore |
+| Common JSON section | Example | Restore notes |
 | --- | --- | --- |
-| `rabbit_version` / metadata phụ | Release export | Giúp kiểm tra tương thích nhưng không phải payload |
-| `users` | Internal users, tags, password hashes | Sensitive; external LDAP/OAuth users có thể không là internal user records |
-| `vhosts` | `/payments`, `/sales` | Tạo namespace |
-| `permissions` | Configure/write/read regex | Cần đúng users/vhosts |
-| `topic_permissions` | Routing permission rules | Cần review quyền cross-tenant |
-| `parameters` | Federation upstream, Shovel runtime config | Có thể chứa full URI/credentials |
-| `global_parameters` | Cluster tags, global settings | Không phải bản sao mọi `rabbitmq.conf` |
-| `policies` | DLX, TTL, queue settings | Có thể khác behavior theo release |
-| `operator_policies` | Guardrails do operator đặt | Có trong export tương ứng nếu backend hỗ trợ |
-| `queues` | Name, durable, auto_delete, arguments | **Không có message bodies** |
-| `exchanges` | Name, type, durable, arguments | Chưa có messages |
-| `bindings` | Source, destination, routing_key, arguments | Có thể tạo route tới queue vừa import rỗng |
+| `rabbit_version` / auxiliary metadata | Export release | Helps verify compatibility, not payloads |
+| `users` | Internal users, tags, password hashes | Sensitive; external LDAP/OAuth users may not appear as internal records |
+| `vhosts` | `/payments`, `/sales` | Creates namespaces |
+| `permissions` | Configure/write/read regex | Needs matching users/vhosts |
+| `topic_permissions` | Routing permission rules | Review cross-tenant access |
+| `parameters` | Federation upstream, Shovel runtime config | Can contain full URIs/credentials |
+| `global_parameters` | Cluster tags, global settings | Not a copy of all `rabbitmq.conf` settings |
+| `policies` | DLX, TTL, queue settings | Behavior may vary across releases |
+| `operator_policies` | Operator-defined guardrails | Included in corresponding exports if backend supports |
+| `queues` | Name, durable, auto_delete, arguments | **No message bodies** |
+| `exchanges` | Name, type, durable, arguments | No messages |
+| `bindings` | Source, destination, routing_key, arguments | Can route to newly imported empty queues |
 
-**Plugins:** một số objects được khai báo bởi plugins hoặc chỉ hợp lệ khi plugin có mặt. Ví dụ dynamic Shovel/Federation parameters có thể hiện diện trong definitions, nhưng plugin, TLS key files, CA certificates và remote credentials hợp lệ vẫn phải được provision trên đích.
+**Plugins:** some objects are declared by plugins or are only valid when the plugin is present. For example, dynamic Shovel/Federation parameters can exist in definitions, yet the plugin, TLS key files, CA certificates, and valid remote credentials must still be provisioned on the target.
 
-### 4.2. Mẫu JSON giản lược để đọc hiểu
+### 4.2. Simplified JSON sample for reading comprehension
 
-Đoạn dưới là **minh họa cấu trúc**, **không phải file import production hoàn chỉnh** và cố ý không chứa users/password hashes thật:
+The snippet below is **structurally illustrative**, **not a complete production import file**, and intentionally omits real users/password hashes:
 
 ```json
 {
@@ -262,64 +262,64 @@ thì replicas có thể **cùng phản ánh trạng thái đã bị xóa/sai**. 
 }
 ```
 
-Trong thực tế, mỗi trường có thể khác theo exporter/version và objects; dùng **file export thật từ cùng version** làm nguồn schema. Mẫu này chỉ minh họa cái gì tồn tại trong topology và cái gì **không có**.
+In practice, fields vary by exporter/version and objects; use an **actual export file from the exact version** as the schema source. This sample only illustrates what exists in topology and what **does not**.
 
-### 4.3. Những thứ thường không có trong definitions
+### 4.3. Things normally absent from definitions
 
-- Message bodies/payload bytes, AMQP basic properties của các messages đang nằm trong queue;
-- Ready, Unacked, redelivery/in-flight delivery state và consumer channel runtime state;
-- Sequence/transaction state của publisher confirms ở producer;
-- Stream records, segment files, retention data và consumer offsets được lưu theo stream storage;
-- Exact Raft log/state của từng quorum queue, lịch sử elections và replica catch-up progress;
+- Message bodies/payload bytes and AMQP basic properties of messages sitting in queues;
+- Ready, Unacked, redelivery/in-flight delivery state, and consumer channel runtime state;
+- Publisher confirm sequence/transaction state on producers;
+- Stream records, segment files, retention data, and consumer offsets stored in stream storage;
+- Exact Raft logs/states of each quorum queue, election history, and replica catch-up progress;
 - RabbitMQ node runtime flags/`rabbitmq.conf`/`advanced.config`/enabled plugin files;
 - Erlang cookie, private TLS keys, keystore passwords, K8s Secrets, PVC/PV contents;
-- App business DB, Kafka/HTTP dependencies, outbox, idempotency inbox và DLQ triage decisions;
-- Monitoring histories, logs và traces từ Prometheus/Tempo/ELK.
+- App business DB, Kafka/HTTP dependencies, outbox, idempotency inbox, and DLQ triage decisions;
+- Monitoring histories, logs, and traces from Prometheus/Tempo/ELK.
 
-**Có tên queue không nghĩa là đã backup message trong queue.**
+**Having the queue name does not mean the messages inside the queue were backed up.**
 
-## 5. Xuất definitions: ba cách chính thức
+## 5. Exporting definitions: three official methods
 
-### 5.1. `rabbitmqctl export_definitions` – không cần Management plugin
+### 5.1. `rabbitmqctl export_definitions` – no Management plugin needed
 
-Trên một RabbitMQ node đang chạy, có quyền CLI phù hợp:
+On a running RabbitMQ node with proper CLI permissions:
 
 ```bash
-# Chỉ đọc broker metadata và ghi file JSON ở nơi có quyền thích hợp.
+# Read-only broker metadata export to a JSON file in an authorized location.
 rabbitmqctl export_definitions \
   /var/backups/rabbitmq/definitions-2026-11-28.json
 
-# Kiểm tra file là JSON hợp lệ (nếu có jq):
+# Validate JSON syntax (if jq is available):
 jq empty /var/backups/rabbitmq/definitions-2026-11-28.json
 
-# In tên keys; KHÔNG in toàn nội dung chứa user hashes/URIs:
+# Print key names; DO NOT print full contents containing user hashes/URIs:
 jq -r 'keys[]' /var/backups/rabbitmq/definitions-2026-11-28.json
 ```
 
-Ưu điểm: **không cần enable Management plugin hoặc HTTP API**, phù hợp môi trường chặn traffic quản trị HTTP.
+Advantage: **does not require enabling the Management plugin or HTTP API**, suitable for environments blocking HTTP management traffic.
 
-Giới hạn:
+Limitations:
 
-- Node/broker phải đủ healthy để export metadata; đây không phải cold disk snapshot.
-- File có thể chứa thông tin nhạy cảm, không đưa trực tiếp vào Git/chat.
-- Nếu export **theo một vhost** sẽ không có mọi users/objects/vhosts như full cluster export.
-- Export không đứng yên traffic publishing: **messages không được đưa vào file**.
+- The node/broker must be healthy enough to export metadata; this is not a cold disk snapshot.
+- The file can contain sensitive info; never commit directly to Git/chat.
+- Exporting **for a single vhost** omits users/objects/vhosts outside that scope unlike a full cluster export.
+- Exporting does not quiesce publishing traffic: **messages are not placed in the file**.
 
-### 5.2. `rabbitmqadmin` v2 – sử dụng Management HTTP API
+### 5.2. `rabbitmqadmin` v2 – using the Management HTTP API
 
 ```bash
-# Command trên là ví dụ; rabbitmqadmin phải được cấu hình
-# HTTPS, endpoint, user và credentials qua quy trình an toàn.
+# Example command; rabbitmqadmin must have HTTPS, endpoint,
+# user, and credentials configured through a secure procedure.
 rabbitmqadmin definitions export \
   --file /var/backups/rabbitmq/definitions-2026-11-28.json
 
-# Để tạo bản topology có thể chia sẻ sau khi review:
+# To create a topology version safe to share after review:
 rabbitmqadmin definitions export \
   --file /var/backups/rabbitmq/topology-scrubbed.json \
   --transformations exclude_users,exclude_permissions,exclude_runtime_parameters
 ```
 
-Các transformation names bên trên là chức năng của **rabbitmqadmin v2** theo tài liệu. Lệnh không tự làm toàn bộ file trở nên “public-safe”: patterns, vhost names, hostnames trong policies, topology names và other plugin params cũng có thể tiết lộ cấu trúc hạ tầng.
+The transformation names above are documented features of **rabbitmqadmin v2**. This command does not automatically make the entire file "public-safe": patterns, vhost names, hostnames in policies, topology names, and other plugin params can still expose infrastructure structure.
 
 ### 5.3. Management API `GET /api/definitions`
 
@@ -327,35 +327,35 @@ Các transformation names bên trên là chức năng của **rabbitmqadmin v2**
 GET /api/definitions
 Content-Type / Accept: application/json
 
-Đây là export cluster-wide definitions.
-Cần Management plugin và auth.
-HTTPS và quyền truy cập API phải được kiểm soát.
-Không gồm messages trong queue/stream.
+This exports cluster-wide definitions.
+Requires Management plugin and auth.
+HTTPS and API access permissions must be controlled.
+Does not include messages in queues/streams.
 ```
 
-Nếu cần export đúng một vhost, RabbitMQ hỗ trợ endpoint phù hợp theo vhost, nhưng **cluster-wide và per-vhost definitions có format khác nhau**; khi import cũng phải dùng đúng endpoint.
+If you need to export a single vhost, RabbitMQ provides a vhost-scoped endpoint, though **cluster-wide and per-vhost definitions have different formats**; on import, you must also use the matching endpoint.
 
-Không đặt Basic Auth credentials trong sample terminal command được log. Trong pipeline, dùng credential provider/service account, TLS verify, masked logs, tránh lộ token trong argv/history.
+Never put Basic Auth credentials in logged terminal sample commands. In pipelines, use a credential provider/service account, TLS verification, and masked logs, avoiding exposing tokens in argv/history.
 
-### 5.4. Điểm lưu ý về thời điểm export
+### 5.4. Timing considerations during export
 
-Definitions có thể thay đổi trong lúc export:
+Definitions can change while being exported:
 
-- Ops tạo policy mới hoặc thay đổi permissions;
-- App tạo xóa auto-delete/exclusive queues;
-- Dynamic Shovel hoặc Federation parameter bị đổi;
-- Một hệ thống IaC và một Job import definitions chạy đồng thời.
+- Ops creates a new policy or edits permissions;
+- Apps create/delete auto-delete/exclusive queues;
+- Dynamic Shovel or Federation parameters change;
+- An IaC system and a definitions import job run concurrently.
 
-Dù metadata được replicate/transactional, để dùng backup như **source of truth**, cần freeze hoặc quản lý change window, version control, compare/hash và ghi lại timestamp cùng RabbitMQ release.
+Although metadata is replicated/transactional, using a backup as a **source of truth** requires freezing or managing a change window, version control, diff/hashing, and recording both timestamp and RabbitMQ release.
 
-Definitions backup **không có RPO theo message payload**. Một file mới export cách đây 5 giây vẫn không giúp lấy lại messages chưa tiêu thụ cách đó 5 giây.
+Definitions backups **have no message-payload RPO**. A file exported 5 seconds ago still cannot recover unconsumed messages from 5 seconds ago.
 
-## 6. Bảo mật definitions JSON: có thể chứa thông tin nhạy cảm
+## 6. Securing definitions JSON: it can contain sensitive info
 
-### 6.1. Hai nhóm secret dễ bị bỏ sót
+### 6.1. Two commonly overlooked secret groups
 
-1. `users` trong definitions chứa **password hashes** và thông tin hashing algorithm của internal authentication backend. Hashes không phải password plaintext nhưng **vẫn là tài sản nhạy cảm** có rủi ro offline attacks.
-2. `parameters` có thể lưu **runtime parameters** của **Dynamic Shovel/Federation upstream URIs**, trong đó chứa username/password hoặc remote endpoints.
+1. `users` in definitions contain **password hashes** and hashing algorithm details for the internal authentication backend. Hashes are not plaintext passwords, yet **remain sensitive assets** vulnerable to offline attacks.
+2. `parameters` can store **runtime parameters** for **Dynamic Shovel/Federation upstream URIs**, containing usernames/passwords or remote endpoints.
 
 ```text
 definitions.json:
@@ -369,31 +369,31 @@ definitions.json:
     value.dest-uri = amqps://...
 ```
 
-`REDACTED` là placeholder, không phải credential thật. Dùng `amqps` bảo vệ **network hop**, không làm mã hóa mọi giá trị có trong export JSON.
+`REDACTED` is a placeholder, not a real credential. Using `amqps` protects the **network hop**, not every value stored inside the exported JSON.
 
-### 6.2. Khi nào giữ bản đầy đủ, khi nào scrub?
+### 6.2. When to keep full vs. scrubbed exports
 
-| Mục đích | Bản definitions | Tại sao |
+| Purpose | Definitions variant | Why |
 | --- | --- | --- |
-| Disaster recovery cùng security domain | Full encrypted export, RBAC + audit | Cần khôi phục đúng users/permissions/policies/parameters |
-| Staging/CI test topology | Loại user hashes, credentials, runtime parameters | Không đưa secrets production vào test |
-| Share công khai ví dụ học tập | Tự tạo file tối giản, dùng fake resource names | Tránh leak hostnames/policies/infrastructure |
-| Migration cluster sang môi trường mới | Review/transform có chủ đích | Old credentials, vhosts và policies có thể không phù hợp |
-| GitOps quản lý topology | Declassified definitions-as-code, secrets ngoài repo | Tách schema và secrets |
+| Disaster recovery in the same security domain | Full encrypted export, RBAC + audit | Must restore exact users/permissions/policies/parameters |
+| Staging/CI topology testing | Exclude user hashes, credentials, runtime parameters | Never bring production secrets into test |
+| Public sharing as learning examples | Build minimal handcrafted files with fake resource names | Avoid leaking hostnames/policies/infrastructure |
+| Cluster migration to a new environment | Intentional review/transform | Old credentials, vhosts, and policies may not fit |
+| GitOps topology management | Declassified definitions-as-code, secrets outside repo | Separate schema from secrets |
 
-### 6.3. Các transformations hữu ích trong rabbitmqadmin v2
+### 6.3. Useful transformations in rabbitmqadmin v2
 
-| Transformation | Công dụng |
+| Transformation | Purpose |
 | --- | --- |
-| `exclude_users` | Bỏ users |
-| `exclude_permissions` | Bỏ permissions (thường kết hợp exclude_users) |
-| `exclude_runtime_parameters` | Bỏ dynamic Shovel/Federation và các runtime params |
-| `obfuscate_usernames` | Thay usernames/password hash-like fields bằng giá trị giả theo tool |
-| `exclude_policies` | Loại policies khi cần import topology độc lập |
-| `strip_cmq_keys_from_policies` | Bỏ keys classic mirroring cũ |
-| `drop_empty_policies` | Bỏ policies rỗng sau transformation |
+| `exclude_users` | Remove users |
+| `exclude_permissions` | Remove permissions (often combined with `exclude_users`) |
+| `exclude_runtime_parameters` | Remove dynamic Shovel/Federation and runtime params |
+| `obfuscate_usernames` | Replace usernames/password-hash-like fields with tool-generated dummy values |
+| `exclude_policies` | Strip policies when importing topology independently |
+| `strip_cmq_keys_from_policies` | Strip legacy classic mirroring keys |
+| `drop_empty_policies` | Drop policies left empty after transformation |
 
-Ví dụ cleanup dữ liệu từ 3.x trước khi review nâng cấp 4.x:
+Example cleaning up 3.x data before a 4.x upgrade review:
 
 ```bash
 rabbitmqadmin definitions export \
@@ -401,82 +401,82 @@ rabbitmqadmin definitions export \
   --transformations strip_cmq_keys_from_policies,drop_empty_policies,exclude_runtime_parameters
 ```
 
-**Không dùng transformation này trực tiếp như một bước sửa topology production.** Trước import, review legacy queue types, deprecated parameters, plugin availability, operator policies và authentication setup.
+**Do not use this transformation directly as a production topology-fix step.** Before importing, review legacy queue types, deprecated parameters, plugin availability, operator policies, and authentication setup.
 
-### 6.4. Quy định lưu trữ
+### 6.4. Storage rules
 
-- Cần mã hóa at rest, giới hạn nhóm có quyền đọc definitions backup.
-- Không đăng JSON thật vào ticket/CI artifacts không kiểm soát.
-- Backup phải có retention, immutability/versioning, audit và phương án revoke/rotate nếu leak.
-- Bản đầy đủ phục hồi user/password hash không thay bản sao **keystore/private key** hoặc external Identity Provider setup.
-- Khi import lên test, **không** sử dụng remote URI/credentials của production từ Federation/Shovel; phải disable/remap.
-- Phải kiểm thử quy trình secret redaction trên **toàn file** chứ không chỉ trường `users`.
+- Encrypt at rest and restrict who can read definitions backups.
+- Never post real JSON into uncontrolled tickets/CI artifacts.
+- Backups need retention, immutability/versioning, audit trails, and a revoke/rotate plan if leaked.
+- A full backup restoring user/password hashes does not replace backups of **keystores/private keys** or external Identity Provider setups.
+- When importing to test, **never** retain production remote URIs/credentials from Federation/Shovel; disable/remap them.
+- Test secret redaction across **the entire file**, not only the `users` field.
 
-## 7. Import definitions: dựng lại topology, không phục hồi messages
+## 7. Importing definitions: rebuilds topology, does not restore messages
 
-### 7.1. Import bằng CLI hoặc Management API
+### 7.1. Import via CLI or Management API
 
-Với file definitions đã review, trên broker/cluster test:
+With a reviewed definitions file, on a test broker/cluster:
 
 ```bash
-# Không cần rabbitmq_management plugin:
+# Does not require rabbitmq_management plugin:
 rabbitmqctl import_definitions /secure/backup/definitions.json
 
-# Dùng rabbitmqadmin v2 + Management HTTP API:
+# Using rabbitmqadmin v2 + Management HTTP API:
 rabbitmqadmin definitions import /secure/backup/definitions.json
 ```
 
-Nếu `payment.capture.work` là một quorum queue chứa 120.000 messages ở cluster nguồn nhưng target cluster rỗng, sau import:
+If `payment.capture.work` is a quorum queue holding 120,000 messages on the source cluster while the target cluster is empty, after import:
 
-- Exchange, queues, bindings và policies có thể được tạo lại;
-- Queue `payment.capture.work` được tạo ở target nhưng **Ready=0, Unacked=0** trước khi producer gửi message;
-- DLQ có tên cũ nhưng không mang payload lỗi cũ;
-- Stream có definition tương ứng nhưng không mang historical records cũ;
-- Runtime values/permissions phải được kiểm tra trước khi mở traffic.
+- Exchanges, queues, bindings, and policies can be recreated;
+- Queue `payment.capture.work` is created on target yet has **Ready=0, Unacked=0** before producers send messages;
+- The DLQ has its old name yet carries no old failed payloads;
+- Streams get matching definitions yet carry no old historical records;
+- Runtime values/permissions must be checked before opening traffic.
 
-**Đây là bước phục hồi cấu trúc, không phải message restore.**
+**This is a structural recovery step, not a message restore.**
 
-### 7.2. Import có semantics merge, không phải full sync xóa tất cả
+### 7.2. Import has merge semantics, not a wipe-all full sync
 
-RabbitMQ HTTP API `POST /api/definitions` hoạt động theo cơ chế **merge**: các object đã có trên server nhưng không nằm trong file upload vẫn tồn tại. Khi định nghĩa mutable xung đột, một số phần có thể được ghi đè; với immutable objects (như queue type hoặc exchange type), định nghĩa hiện có thường được bảo toàn. Nếu import lỗi, có thể còn một tập object đã được áp dụng.
+The RabbitMQ HTTP API `POST /api/definitions` uses **merge** semantics: objects already on the server not listed in the uploaded file remain intact. When mutable definitions conflict, some parts may be overwritten; for immutable objects (such as queue type or exchange type), existing definitions are generally preserved. If an import errors out partway, a subset of objects may remain applied.
 
-| Tình huống | Không được giả định | Cần kiểm chứng |
+| Situation | Do not assume | Must verify |
 | --- | --- | --- |
-| File không có queue X | X bị xóa | X có thể vẫn còn trên target |
-| File khai báo quorum nhưng queue X đang classic | Queue tự đổi thành quorum | Queue type không đổi; cần migration riêng |
-| Policy TTL/priority thay đổi | Không tác động tới dữ liệu | Review precedence và retention |
-| File chứa bindings nhưng queue nguồn có pending messages | Messages được copy sang queue đích | Binding chỉ route các messages được publish theo đường đi tương ứng |
-| Một object import lỗi giữa quá trình | Tất cả thao tác rollback | Kiểm tra import có partial apply |
-| Per-vhost JSON dùng endpoint cluster-wide | API tự đoán format | Dùng endpoint import đúng scope |
-| Federation/Shovel param được import | Link remote tự an toàn | Provision plugin, TLS, secrets, network, authz |
+| File omits queue X | X gets deleted | X may still remain on target |
+| File declares quorum while queue X is classic | Queue converts to quorum | Queue type does not change; requires separate migration |
+| Policy TTL/priority changed | No impact on data | Review precedence and retention |
+| File has bindings while source queue had pending messages | Messages copy to destination queue | Bindings only route newly published messages along matching paths |
+| One object fails midway through import | All operations roll back | Check for partial apply |
+| Per-vhost JSON sent to cluster-wide endpoint | API auto-guesses format | Use the scope-appropriate import endpoint |
+| Federation/Shovel param imported | Remote link is automatically safe | Provision plugins, TLS, secrets, network, authz |
 
-Bởi vậy phải so sánh **diff trước/sau import** theo vhost, queue type, exchange type, bindings, policies, users và resource permissions. Không kết luận success chỉ từ HTTP 2xx.
+Therefore, compare **pre/post-import diffs** by vhost, queue type, exchange type, bindings, policies, users, and resource permissions. Never infer success from HTTP 2xx alone.
 
-### 7.3. Import tại boot bằng `rabbitmq.conf`
+### 7.3. Boot-time import via `rabbitmq.conf`
 
-RabbitMQ hỗ trợ import definitions ngay khi node khởi động:
+RabbitMQ supports importing definitions automatically at node boot:
 
 ```ini
-# Đường dẫn thật phải do IaC/ConfigMap/PV provisioning cung cấp:
+# Real path must be provided by IaC/ConfigMap/PV provisioning:
 definitions.import_backend = local_filesystem
 definitions.local.path = /etc/rabbitmq/definitions.json
 
-# Tránh import lặp khi file không đổi:
+# Avoid re-importing when the file has not changed:
 definitions.skip_if_unchanged = true
 ```
 
-- Thích hợp để tạo schema mặc định, blue-green deployment hoặc test cluster;
-- Import sau plugin activation, nên custom exchange type/plugin objects cần plugin có sẵn;
-- Không yêu cầu Management plugin;
-- Với cluster lớn, nhiều nodes cùng import file có thể tốn thời gian; cân nhắc import một lần sau khi cluster boot;
-- **Không chứa message bodies**, dù file boot import đến từ production.
+- Useful for default schemas, blue-green deployments, or test clusters;
+- Imports after plugin activation, so custom exchange types/plugin objects require plugins to be available;
+- Does not require the Management plugin;
+- On large clusters, many nodes importing simultaneously can take time; consider importing once after cluster boot;
+- **Contains no message bodies**, even if the boot-import file came from production.
 
-**Chú ý bảo mật:** nếu import file đã scrub users/permissions, một cluster mới có thể chưa có service users để apps kết nối. Không bật `guest` truy cập từ mọi host chỉ để test production.
+**Security note:** if importing a file stripped of users/permissions, a fresh cluster may lack service users for apps to connect. Do not enable remote `guest` access from every host just to test production.
 
-### 7.4. Xác nhận topology và số message sau import
+### 7.4. Verify topology and message counts after import
 
 ```bash
-# Chỉ đọc trên cluster test:
+# Read-only on test cluster:
 rabbitmqctl list_vhosts
 rabbitmqctl list_queues -p /payments \
   name type durable messages_ready messages_unacknowledged consumers
@@ -486,80 +486,80 @@ rabbitmqctl list_bindings -p /payments \
 rabbitmqctl list_policies -p /payments
 ```
 
-Hãy ghi giá trị **trước import ở source**, **sau import ở target**, rồi chứng minh rằng số lượng messages không được sao chép, dù số queue/exchange/binding có thể giống nhau.
+Record values **before import on source**, **after import on target**, and demonstrate that message counts were not copied even though queue/exchange/binding counts may match.
 
-## 8. Nơi message data nằm trên các node RabbitMQ
+## 8. Where message data lives on RabbitMQ nodes
 
-### 8.1. Các khu vực lưu trữ
+### 8.1. Storage areas
 
-Theo RabbitMQ backup guide, node data directory có những vùng:
+Per the RabbitMQ backup guide, a node's data directory contains these areas:
 
-| Thư mục theo queue type | Chứa | Điều cần nhớ |
+| Directory by queue type | Contains | Things to remember |
 | --- | --- | --- |
-| `msg_stores` | Nội dung message data cho classic queues | Classic queue 4.x không có replicated payload copy ở peers |
-| `quorum` | Raft log/message data của quorum queue members | Replication group riêng theo queue |
-| `stream` | Append-only stream log records | Retention và stream offsets gắn với log data |
-| Metadata store / Khepri | Users/vhosts/definitions/policies | Khác message stores; có thể export thành JSON |
-| Config files ngoài data dir | `rabbitmq.conf`, TLS keys, enabled plugins | Không tự nằm trong JSON export |
+| `msg_stores` | Message data for classic queues | Classic queues in 4.x have no replicated payload copies on peers |
+| `quorum` | Raft log/message data of quorum queue members | Per-queue replication group |
+| `stream` | Append-only stream log records | Retention and stream offsets tied to log data |
+| Metadata store / Khepri | Users/vhosts/definitions/policies | Separate from message stores; exportable as JSON |
+| Config files outside data dir | `rabbitmq.conf`, TLS keys, enabled plugins | Not automatically in JSON exports |
 
-Có thể đọc đường dẫn data directory từ:
+You can read the data directory path from:
 
 ```bash
 rabbitmq-diagnostics status
-# Trong output tìm "Node data directory".
+# Look for "Node data directory" in the output.
 ```
 
-Ví dụ đường dẫn trên nhiều hệ thống Linux package là `/var/lib/rabbitmq/mnesia`; deployment có thể cấu hình nơi lưu khác. Trong Kubernetes, phải kiểm tra PVC/PV mount, node name và volume permissions **thực tế**, không hardcode từ ví dụ của distro khác.
+For example, on many Linux package installations, the root is related to `/var/lib/rabbitmq/mnesia`; deployments may configure another location. In Kubernetes, verify actual PVC/PV mounts, node names, and volume permissions instead of hardcoding paths from another distro's example.
 
-### 8.2. Copy một node không bằng backup toàn cluster
+### 8.2. Copying one node does not back up the whole cluster
 
 ```text
 Cluster A: Nodes A/B/C
 
 Classic queue classic.mail:
-  Data chỉ nằm ở Node B.
+  Data resides only on Node B.
 
 Quorum queue quorum.payment:
-  Raft members và replicated messages nằm trên A/B/C.
+  Raft members and replicated messages reside on A/B/C.
 
 Stream audit.events:
-  Các stream members/logs nằm theo stream topology.
+  Stream members/logs reside per stream topology.
 
-Sao chép Node A data directory:
-  Không mang theo classic.mail messages trên B.
-  Không tự đồng bộ một trạng thái point-in-time của toàn cluster.
-  Không bảo đảm có thể chuyển A data sang một node tên khác.
+Copying Node A's data directory:
+  Does not include classic.mail messages on B.
+  Does not automatically sync a cluster-wide point-in-time state.
+  Does not guarantee Node A's data can move to a differently named node.
 ```
 
-Metadata được replicated giữa cluster nodes, nhưng **message payload placement phụ thuộc queue type**. Không nhầm metadata consistency với khả năng restore đồng thời tất cả queue/stream members của cluster.
+Metadata is replicated across cluster nodes, whereas **message payload placement depends on queue type**. Do not confuse metadata consistency with the ability to restore all cluster queue/stream members simultaneously.
 
-### 8.3. Vì sao PVC/cloud snapshot không tự an toàn?
+### 8.3. Why PVC/cloud snapshots are not automatically safe
 
-Một snapshot disk/PVC có thể hoàn tất kỹ thuật nhưng không nhất thiết là **application-consistent snapshot**:
+A disk/PVC snapshot may complete technically yet not be an **application-consistent snapshot**:
 
-- RabbitMQ vẫn đang append/quorum commit messages trong lúc chụp;
-- A, B, C snapshots có thể có timestamps khác nhau;
-- Queue Raft logs, Khepri metadata và stream segments có thể không khớp cùng checkpoint;
-- Có thể có messages đã publisher-confirm nhưng chưa xuất hiện trong snapshot cần thiết;
-- Khi restore sang pod khác tên, queue Raft/nodename identities không tương thích;
-- Một kết quả filesystem `snapshot succeeded` không chứng minh message replay hay DB reconciliation đạt yêu cầu.
+- RabbitMQ may still be appending/quorum-committing messages during the snapshot;
+- Snapshots of A, B, and C can have slightly different timestamps;
+- Queue Raft logs, Khepri metadata, and stream segments may not align to the same checkpoint;
+- Publisher-confirmed messages might be missing from a snapshot if taken inconsistently;
+- When restoring to a pod with a different name, queue Raft/nodename identities are incompatible;
+- A filesystem `snapshot succeeded` result does not prove message replay or DB reconciliation will satisfy requirements.
 
-Vì vậy **không coi VolumeSnapshot/rsync của một broker đang chạy là bản backup message có thể phục hồi theo tài liệu RabbitMQ**. Cần quy trình được thẩm định theo RabbitMQ release và storage backend.
+Therefore, **do not treat a VolumeSnapshot/rsync of a running broker as a recoverable message backup per RabbitMQ documentation**. You need a validated procedure tailored to the RabbitMQ release and storage backend.
 
-## 9. Cold backup dữ liệu message: điều kiện và giới hạn
+## 9. Cold backup of message data: conditions and limits
 
-### 9.1. Nguyên tắc chính thức
+### 9.1. Official principles
 
-RabbitMQ hướng dẫn:
+RabbitMQ guidance states:
 
-1. **Để sao lưu messages của một node, dừng node trước.**
-2. Với cluster có replicated queues, **nên dừng toàn cluster có kiểm soát** để có bản backup phối hợp và giảm nguy cơ inconsistent state.
-3. Backup lần lượt từng node trong khi các nodes khác vẫn publish/ack có thể gây **duplicates hoặc state lệch** khi restore.
-4. Raw disk restore chỉ hỗ trợ vào node có **đúng nodename** lúc backup; quorum/stream data không hỗ trợ node renaming.
-5. Message data muốn load thì definitions của vhost/queue tương ứng phải hiện diện; data của queue/vhost không biết có thể bị bỏ qua/xóa.
-6. Thao tác sao chép file chỉ có ý nghĩa khi đã có kế hoạch backup **ứng dụng-consistent**, không phải tùy ý copy dữ liệu live.
+1. **To back up messages of a node, stop the node first.**
+2. For clusters with replicated queues, **perform a controlled cluster-wide stop** for a coordinated backup to reduce inconsistent-state risk.
+3. Backing up nodes sequentially while peers continue publishing/acking can cause **duplicates or skewed state** upon restore.
+4. Raw disk restore is only supported onto a node with the **exact same nodename** used at backup; quorum/stream data does not support node renaming.
+5. For message data to load, definitions for the corresponding vhosts/queues must exist; data for unknown queues/vhosts may be ignored/removed.
+6. Copying files is only meaningful with an **application-consistent** backup plan, not ad-hoc live data copying.
 
-### 9.2. Sao lưu từng node tại thời điểm khác nhau nguy hiểm thế nào?
+### 9.2. Why backing up nodes at different times is dangerous
 
 ```mermaid
 sequenceDiagram
@@ -569,75 +569,75 @@ sequenceDiagram
     participant BK as Backups
     P->>Q: Publish E-47
     Q-->>P: Publisher confirm
-    BK->>Q: Snapshot node A tại T1
+    BK->>Q: Snapshot node A at T1
     Q->>C: Deliver E-47
-    C-->>Q: ACK sau DB commit
-    BK->>Q: Snapshot node B tại T2
-    BK->>Q: Snapshot node C tại T3
-    Note over BK,Q: Các replicas có thể không cùng checkpoint
+    C-->>Q: ACK after DB commit
+    BK->>Q: Snapshot node B at T2
+    BK->>Q: Snapshot node C at T3
+    Note over BK,Q: Replicas may not share the same checkpoint
 ```
 
-Sau restore, message E-47 có thể cần replay, bị trùng với DB commit hoặc trạng thái queue có thể không tương ứng với một mốc thời gian thống nhất. **Không suy exactly-once restoration từ một tập snapshot chụp lệch giờ.**
+After restore, message E-47 might need replay, collide with a committed DB entry, or leave queue state misaligned with a single consistent timestamp. **Never infer exactly-once restoration from snapshots taken at staggered times.**
 
-### 9.3. Runbook cold backup có các gates
+### 9.3. Cold backup runbook gates
 
-**Trước backup**
+**Before backup**
 
-1. Đặt RPO/RTO và phân loại queues/streams theo SLA;
-2. Kiểm kê các RabbitMQ/Erlang releases, plugins, nodenames, PVC/data paths, queue membership;
-3. Chọn change window, thông báo publisher/consumer owners;
-4. Đảm bảo producer có confirms/outbox, consumer ACK sau commit và idempotency;
-5. Freeze thay đổi topology/permissions/policies và export definitions;
-6. Hạn chế/điều phối incoming messages, bảo vệ nguồn events có thể replay;
-7. Chuẩn bị encrypted backup destination, đủ storage, checksums và access controls;
-8. Kiểm tra quorum/cluster health và kế hoạch dừng/khởi động nodes.
+1. Define RPO/RTO and classify queues/streams by SLA;
+2. Inventory RabbitMQ/Erlang releases, plugins, nodenames, PVC/data paths, and queue membership;
+3. Select a change window and notify publisher/consumer owners;
+4. Ensure producers use confirms/outbox and consumers ACK after commit with idempotency;
+5. Freeze topology/permission/policy changes and export definitions;
+6. Throttle/quiesce incoming messages and protect replayable event sources;
+7. Prepare encrypted backup destination, sufficient storage, checksums, and access controls;
+8. Verify quorum/cluster health and node stop/start sequence.
 
-**Trong backup**
+**During backup**
 
-9. Dừng luồng publish/consume theo business contract;
-10. Dừng RabbitMQ nodes có phối hợp; xác minh processes đã ngừng ghi data directories;
-11. Sao chép **đúng toàn bộ dữ liệu cần thiết của từng node**, giữ ownership/permissions và mapping nodename;
-12. Lưu file manifest mô tả release, node names, paths, timestamps, backup contents;
-13. Ghi checksums và bảo vệ backup at rest; không lộ TLS private keys hoặc credential exports;
-14. Không trộn data directories giữa các nodes, không rename members.
+9. Quiesce publish/consume flows per business contract;
+10. Stop RabbitMQ nodes in coordination; verify processes have stopped writing to data directories;
+11. Copy **all required data for each node**, preserving ownership/permissions and nodename mapping;
+12. Write a manifest describing release, node names, paths, timestamps, and backup contents;
+13. Compute checksums and protect backups at rest; never expose TLS private keys or credential exports;
+14. Never mix data directories across nodes or rename members.
 
-**Sau backup**
+**After backup**
 
-15. Khởi động lại theo hướng dẫn cluster/Khepri của release;
-16. Đợi cluster majority, queue/stream members healthy và followers catch up;
-17. Cho publishers/consumers resume dần, xác minh confirm/ack/retry;
-18. Đối soát Ready/Unacked/DLQ/stream retention, business DB/outbox/eventIds;
-19. Lập lịch restore drill riêng, không dùng backup success log làm bằng chứng đủ.
+15. Restart following cluster/Khepri guidance for your release;
+16. Wait for cluster majority, healthy queue/stream members, and follower catch-up;
+17. Resume publishers/consumers gradually; verify confirm/ack/retry;
+18. Reconcile Ready/Unacked/DLQ/stream retention, business DB/outbox/eventIds;
+19. Schedule a separate restore drill; do not treat backup success logs as sufficient proof.
 
-### 9.4. Những cách không được coi là message backup đúng chuẩn
+### 9.4. Methods that must NOT be considered proper message backups
 
 ```bash
-# CẢNH BÁO: không chạy khi RabbitMQ còn ghi dữ liệu.
+# WARNING: do not run while RabbitMQ is still writing data.
 # tar -C /var/lib/rabbitmq -cpf rabbitmq-live.tar mnesia
 # rsync -a /var/lib/rabbitmq/mnesia/ /backup/live/
 ```
 
-Ngay cả khi process trên trả exit code 0, đó chỉ là **file copy thành công**, không chứng minh data set gồm Khepri, queue Raft logs và stream segments có tính nhất quán.
+Even if the commands above return exit code 0, that only means **file copy succeeded**, not that the dataset across Khepri, queue Raft logs, and stream segments is consistent.
 
-### 9.5. Mẫu cấu trúc backup set minh họa
+### 9.5. Illustrative backup set layout
 
 ```text
 rabbitmq-cold-backup-2026-11-28/
   manifest.json                # version, node names, timestamps
-  definitions-full.json        # nhạy cảm, mã hóa/bảo vệ truy cập
-  config-inventory.txt         # không chứa private secrets
-  rabbit-node-a/              # data dir của rabbit@node-a
-  rabbit-node-b/              # data dir của rabbit@node-b
-  rabbit-node-c/              # data dir của rabbit@node-c
+  definitions-full.json        # sensitive, encrypt/restrict access
+  config-inventory.txt         # contains no private secrets
+  rabbit-node-a/              # data dir of rabbit@node-a
+  rabbit-node-b/              # data dir of rabbit@node-b
+  rabbit-node-c/              # data dir of rabbit@node-c
   checksums.sha256
   restore-runbook.md
 ```
 
-Đây là **sơ đồ minh họa**, không phải RabbitMQ prescribed folder schema. Nếu chỉ lưu JSON thì cần ghi rõ **definitions-only** trong backup inventory.
+This is an **illustrative layout**, not a RabbitMQ-prescribed folder schema. If only JSON is saved, explicitly label it **definitions-only** in the backup inventory.
 
-## 10. Khôi phục message data: đúng identity và metadata
+## 10. Restoring message data: exact identity and metadata
 
-### 10.1. Chỉ hỗ trợ raw disk restore cùng nodename
+### 10.1. Raw disk restore only supports the exact same nodename
 
 ```text
 Source node names:
@@ -645,169 +645,169 @@ Source node names:
   rabbit@node-b -> backed-up data B
   rabbit@node-c -> backed-up data C
 
-Restore target names phải giữ nguyên:
+Restore target names must remain identical:
   rabbit@node-a <- data A
   rabbit@node-b <- data B
   rabbit@node-c <- data C
 
-KHÔNG tự đổi thành:
+DO NOT arbitrarily change to:
   rabbit@new-pod-a <- data A
   rabbit@new-pod-b <- data B
   rabbit@new-pod-c <- data C
 ```
 
-RabbitMQ docs yêu cầu **exact node name** đối với disk restore hiện đại; đặc biệt quorum queues/streams không cho rename trong cách này. Cluster DNS/hostname/PVC mapping phải được chuẩn bị để node thực sự nhìn thấy identity và data directory tương ứng.
+RabbitMQ docs require the **exact node name** for modern disk restores; quorum queues/streams in particular do not allow renaming via this method. Cluster DNS/hostname/PVC mappings must be prepared so each node sees its corresponding identity and data directory.
 
-**Definitions JSON là ngoại lệ theo nghĩa khác:** nó chỉ khôi phục schema nên có thể import vào một cluster mới có node names khác; không vì vậy mà message Raft logs cũng portable.
+**Definitions JSON is an exception in a different sense:** because it only restores schema, it can be imported into a new cluster with different node names; that does not make message Raft logs portable too.
 
-### 10.2. Full node backup khác message-folders-only
+### 10.2. Full node backup vs. message-folders-only
 
-- **Full node data-directory backup:** đã chứa metadata + messages của node đó. Khi restore đúng data dir/nodename, RabbitMQ có thể boot với metadata/messages tương ứng; thường không cần import definitions riêng trước.
-- **Chỉ message directories:** definitions của vhost/queue phải tồn tại trước khi RabbitMQ load các data files ấy.
-- **Chỉ definitions JSON:** không có dữ liệu message/stream để restore.
+- **Full node data-directory backup:** already contains metadata + messages for that node. When restored to the exact data dir/nodename, RabbitMQ can boot with matching metadata/messages; importing definitions separately beforehand is usually unnecessary.
+- **Message directories only:** definitions for vhosts/queues must exist before RabbitMQ loads those data files.
+- **Definitions JSON only:** contains no message/stream data to restore.
 
-**Không diễn giải** lời khuyên “import definitions trước khi restore message folders” thành lệnh phổ quát để tạo một cluster mới rồi chép các thư mục `quorum` và `stream` từ cluster cũ vào bất kỳ vị trí nào. Raft membership, cluster identity, release và restore order vẫn phải đúng.
+**Do not interpret** the advice "import definitions before restoring message folders" as a universal recipe to spin up a fresh cluster and copy `quorum` and `stream` folders from an old cluster anywhere you like. Raft membership, cluster identity, release, and restore order still must match.
 
-### 10.3. Decision tree chọn đường restore
+### 10.3. Decision tree for selecting the restore path
 
 ```mermaid
 flowchart TD
-    S["Có incident cần phục hồi"] --> Q{"Backup set gồm những gì?"}
-    Q -- "Chỉ definitions JSON" --> A["Tạo cluster mới với đúng plugins/config"]
-    A --> B["Import definitions -> kiểm tra topology/permissions"]
-    B --> C["Queues/streams rỗng, replay từ source events/outbox"]
-    Q -- "Cold full node data dirs" --> D["Dựng đúng release/nodename/PVC mapping"]
-    D --> E["Restore từng node data dir cùng identity"]
-    E --> F["Boot cluster, Khepri/queue majority và data verification"]
-    Q -- "Chỉ message folders" --> G["Escalate: metadata+Raft-aware restore procedure"]
+    S["Recovery incident occurred"] --> Q{"What does the backup set contain?"}
+    Q -- "Definitions JSON only" --> A["Create new cluster with matching plugins/config"]
+    A --> B["Import definitions -> check topology/permissions"]
+    B --> C["Queues/streams empty; replay from event sources/outbox"]
+    Q -- "Cold full node data dirs" --> D["Provision exact release/nodename/PVC mapping"]
+    D --> E["Restore each node data dir with same identity"]
+    E --> F["Boot cluster, verify Khepri/queue majority and data"]
+    Q -- "Message folders only" --> G["Escalate: metadata+Raft-aware restore procedure"]
     G --> F
-    F --> H["Reconcile events với app DB/outbox/inbox"]
+    F --> H["Reconcile events with app DB/outbox/inbox"]
     C --> H
 ```
 
-### 10.4. Tại sao restore thành công vẫn cần idempotency?
+### 10.4. Why does a successful restore still require idempotency?
 
-Một snapshot tại T0 có thể chứa event E-99; consumer xử lý và ACK E-99 tại T1, business DB đã commit. Nếu DR đưa RabbitMQ message data về T0 nhưng database giữ trạng thái T1:
+A snapshot at T0 may contain event E-99; the consumer processed and ACKed E-99 at T1, and the business DB committed. If DR reverts RabbitMQ message data to T0 while the database retains T1 state:
 
-- E-99 có thể được consumer nhìn thấy lại;
-- RabbitMQ không biết business DB đã commit E-99 tại T1;
-- Consumer phải kiểm tra idempotency key và tránh double charge;
-- Nếu E-100 được publish **sau T0** nhưng source không còn, cold backup không tự phục hồi được E-100.
+- E-99 can become visible to the consumer again;
+- RabbitMQ does not know the business DB already committed E-99 at T1;
+- The consumer must check its idempotency key and avoid double charging;
+- If E-100 was published **after T0** and the source is gone, a cold backup alone cannot recover E-100.
 
-**Đối soát theo eventId/business transaction** mới cho biết kết quả DR đúng, không phải queue count = 0 hay Pod Ready.
+**Reconciliation by eventId/business transaction** proves true DR correctness, not queue count = 0 or Pod Ready.
 
-### 10.5. Disk restore qua các release phải theo upgrade path
+### 10.5. Cross-release disk restore must follow the upgrade path
 
-- Metadata Khepri 4.3+ khác Mnesia thời 3.x/4.2.
-- Internal queue/stream storage formats, Raft logs và enabled feature flags có tương thích theo upgrade path cụ thể.
-- Không copy raw disks của một RabbitMQ 4.2 cluster vào một 4.4 cluster trắng rồi bỏ qua documented upgrade/migration.
-- Không chạy `reset`/`force_reset`, xóa PVC hoặc thay đổi nodename trong quá trình “thử” restore.
-- Diễn tập trên **cô lập**, bảo tồn backup gốc immutable để có thể thử lại.
+- RabbitMQ 4.3+ Khepri metadata differs from Mnesia in 3.x/4.2.
+- Internal queue/stream storage formats, Raft logs, and enabled feature flags have compatibility rules tied to specific upgrade paths.
+- Do not copy raw disks from a RabbitMQ 4.2 cluster onto a blank 4.4 cluster bypassing documented upgrade/migration steps.
+- Never run `reset`/`force_reset`, delete PVCs, or change nodenames during a "trial" restore.
+- Rehearse in **isolation**, keeping original backups immutable so retries remain possible.
 
-## 11. Replication, high availability và backup không thay thế nhau
+## 11. Replication, high availability, and backup do not replace each other
 
-### 11.1. Bảng lựa chọn theo failure model
+### 11.1. Selection matrix by failure model
 
-| Cơ chế | Bảo vệ chính | Không bảo vệ |
+| Mechanism | Primary protection | Does NOT protect against |
 | --- | --- | --- |
-| Durable queue + persistent message | Tồn tại qua restart/crash theo queue semantics | Xóa nhầm, toàn bộ storage failure |
-| Publisher confirms | Broker nhận trách nhiệm message | Consumer DB commit hay independent backup |
-| Consumer ACK sau DB commit | Giảm mất messages do ack sớm | Redelivery khi ACK bị mất |
-| Quorum queue/stream replicas | Chịu mất một số members khi còn majority | Purge/delete, logical corruption, disaster cả cluster |
-| Definitions export | Khôi phục topology/users/policies | Message bodies/stream logs |
-| Cold full data backup | Phục hồi điểm dữ liệu đã được chụp nhất quán | Zero RPO tự nhiên, portability sang nodename khác |
-| Transactional outbox | Giữ business event được ghi cùng DB transaction | Tự động giữ mọi event sau khi retention hết |
-| Stream retention/replay | Đọc lại events còn trong log retention | Dữ liệu đã bị retention xóa hoặc cả log mất |
-| Shovel/Federation | Di chuyển/phân phối data giữa brokers | Immutable point-in-time backup và exactly-once |
-| Warm standby DR | Rút ngắn RTO/RPO nếu thiết kế phù hợp | Cần kiểm chứng lag, split-brain, access control |
-| Business event journal độc lập | Replay lịch sử theo event IDs | Không tự tái tạo broker topology hoặc runtime config |
+| Durable queue + persistent message | Survives restarts/crashes per queue semantics | Accidental deletion, total storage failure |
+| Publisher confirms | Broker took responsibility for message | Consumer DB commit or independent backup |
+| Consumer ACK after DB commit | Reduces message loss from premature ACK | Redelivery if ACK is lost |
+| Quorum queue/stream replicas | Survives minority member loss while majority holds | Purge/delete, logical corruption, cluster-wide disaster |
+| Definitions export | Restores topology/users/policies | Message bodies/stream logs |
+| Cold full data backup | Restores a consistently captured data checkpoint | Automatic zero RPO, portability to different nodenames |
+| Transactional outbox | Records business event atomically with DB transaction | Automatically retaining events past retention |
+| Stream retention/replay | Re-reads events still within log retention | Data already evicted by retention or total log loss |
+| Shovel/Federation | Moves/distributes data across brokers | Immutable point-in-time backup and exactly-once |
+| Warm standby DR | Shortens RTO/RPO when properly designed | Requires verifying lag, split-brain, access control |
+| Independent business event journal | Replays history by event IDs | Does not rebuild broker topology or runtime config |
 
-**Replication đồng bộ trạng thái hiện tại; backup giữ một checkpoint riêng để có thể quay lại quá khứ.**
+**Replication synchronizes current state; backup preserves a separate checkpoint to return to the past.**
 
-### 11.2. Quorum queues không phải “backup ba bản độc lập”
+### 11.2. Quorum queues are not "three independent backups"
 
-Quorum queue ba members có thể chịu một member failure khi còn 2/3 majority. Nhưng nếu:
+A three-member quorum queue can survive one member failure while keeping a 2/3 majority. Yet if:
 
-- Application ACK trước DB commit rồi crash;
-- User có quyền `purge` hoặc xóa queue;
-- Policy TTL/maximum length xóa/dlq messages;
-- Một producer gửi payload sai nhưng vẫn được confirm;
-- Một ransomware/admin action làm thay đổi logical content;
-- Cả availability zone/region và các members bị mất đồng thời;
+- An application ACKs before DB commit and crashes;
+- An authorized user `purge`s or deletes the queue;
+- A TTL/max-length policy drops/dead-letters messages;
+- A producer sends a bad payload that still gets confirmed;
+- Ransomware or an admin action alters logical contents;
+- An entire availability zone/region and all members fail simultaneously;
 
-thì việc có ba replicas không tự tạo một **restore point độc lập**. Logical operations và policies ảnh hưởng tới data được replicated, và cluster failure domain có thể chung.
+having three replicas does not automatically create an **independent restore point**. Logical operations and policies affect replicated data, and cluster failure domains may overlap.
 
-### 11.3. Shovel/Federation không phải full message backup
+### 11.3. Shovel/Federation is not a full message backup
 
-Dynamic Shovel thường consume source queue rồi republish tại destination. Với `ack-mode=on-confirm`, nó ack nguồn sau khi destination broker confirm.
+Dynamic Shovel typically consumes from a source queue and republishes to a destination. With `ack-mode=on-confirm`, it ACKs the source after the destination broker confirms.
 
 ```text
 Cluster A: source.queue -> Shovel -> Cluster B: dest.queue
 
-Khi destination confirm:
-  Source có thể ACK và message được xóa khỏi source queue.
-  Destination hiện giữ message để consumer dùng.
-  Không có snapshot bất biến độc lập của source tại một mốc T0.
+When destination confirms:
+  Source can ACK and the message is removed from source queue.
+  Destination now holds the message for consumers.
+  There is no independent immutable snapshot of source at T0.
 ```
 
-Federation áp dụng nhiều semantics theo queue/exchange federation và không đồng nghĩa replay mọi message quá khứ. Sử dụng bridge cho DR đòi hỏi:
+Federation applies different semantics depending on queue/exchange federation and does not automatically replay all past messages. Using bridges for DR requires:
 
-1. Hai clusters/vhosts/users/TLS credentials riêng;
-2. Destination confirmations, routing/mandatory-return checks;
-3. Monitoring link lag, backlog, dead-lettering và consistency;
-4. EventId ổn định và consumer idempotency;
-5. Cutover/failback tránh xử lý một event ở hai clusters;
-6. RPO/RTO được đo khi mạng phân vùng đúng thời điểm publish/ack.
+1. Separate clusters/vhosts/users/TLS credentials;
+2. Destination confirmations and routing/mandatory-return checks;
+3. Monitoring link lag, backlog, dead-lettering, and consistency;
+4. Stable eventIds and consumer idempotency;
+5. Cutover/failback preventing dual-cluster event processing;
+6. Measuring RPO/RTO under network partitions right at publish/ack time.
 
-Đừng ghi trong thiết kế “Shovel = sao lưu messages” nếu không có nguồn immutable/retained events và runbook DR rõ ràng.
+Never write "Shovel = message backup" in a design without an immutable/retained event source and clear DR runbook.
 
-### 11.4. Streams có replay nhưng retention là giới hạn
+### 11.4. Streams support replay, but retention is bounded
 
-RabbitMQ Stream là append-only persistent log có thể đọc lại trong cửa sổ retention.
+A RabbitMQ Stream is an append-only persistent log re-readable within its retention window.
 
 ```text
 Stream audit.events
-  - max-age = 7D (ví dụ)
-  - Consumer A đã đọc E-1 và offset tiến lên
-  - Consumer B có thể replay E-1 nếu segment chứa E-1 còn retention
-  - Sau khi retention dọn segment: không còn E-1 để replay
+  - max-age = 7D (example)
+  - Consumer A read E-1 and advanced its offset
+  - Consumer B can replay E-1 while the segment containing E-1 remains in retention
+  - After retention cleans up the segment: E-1 is no longer available to replay
 
-Definitions export vẫn có tên audit.events và retention arguments,
-nhưng KHÔNG có E-1 log data hay offset-tracking state.
+Definitions export still contains the name audit.events and retention arguments,
+but DOES NOT contain E-1 log data or offset-tracking state.
 ```
 
-Broker-side stream offset tracking có thể lưu trong **chính stream** dưới dạng dữ liệu ngoài message records. Export/import definitions **không thay thế** khôi phục stream data lẫn offsets.
+Broker-side stream offset tracking may be stored inside **the stream itself** outside message records. Exporting/importing definitions **does not replace** restoring stream data and offsets.
 
-### 11.5. Blue-green deployment không phải disk-level restore
+### 11.5. Blue-green deployment is not disk-level restore
 
-Nếu mục tiêu là chuyển RabbitMQ từ old cluster sang new cluster:
+If the goal is migrating RabbitMQ from an old cluster to a new cluster:
 
-- Import definitions giúp dựng đúng exchanges/queues/bindings/policies;
-- Cần kế hoạch chuyển messages đang còn nằm trong old queues hoặc tạm giữ producers/consumers;
-- Có thể dùng outbox/replay hoặc bridge (Shovel/Federation) theo semantics thích hợp;
-- Cần tránh cùng lúc hai cụm xử lý cùng event gây double side effect;
-- Queue type/version/topology compatibility phải được kiểm tra;
-- Khi đã cutover, vẫn cần old cluster data retention/rollback window có kiểm soát.
+- Importing definitions rebuilds exchanges/queues/bindings/policies;
+- You need a plan to transfer messages sitting in old queues or pause producers/consumers;
+- Outbox/replay or bridges (Shovel/Federation) may be used with appropriate semantics;
+- Prevent both clusters from processing the same event simultaneously and causing double side effects;
+- Verify queue type/version/topology compatibility;
+- After cutover, maintain a controlled old-cluster retention/rollback window.
 
 ```mermaid
 flowchart LR
   P["Producer + transaction outbox"] --> OLD["Old Cluster A"]
-  P -.->|"Cutover có kiểm soát"| NEW["New Cluster B"]
-  OLD -->|"Move/drain/replay theo contract"| NEW
+  P -.->|"Controlled cutover"| NEW["New Cluster B"]
+  OLD -->|"Move/drain/replay per contract"| NEW
   NEW --> C["Idempotent consumer + inbox"]
   DEF["Scrubbed/IaC definitions"] -.-> NEW
   RET["Backup/retained event log"] -.->|"Replay missing event IDs"| NEW
 ```
 
-Không suy rằng import JSON đã chuyển cả in-flight deliveries. Publisher confirms có thể bị mất khi endpoint chuyển, kết quả là **UNKNOWN**; retry có thể tạo duplicate, consumer phải idempotent.
+Do not assume importing JSON transferred in-flight deliveries. Publisher confirms can be lost during endpoint switches, resulting in **UNKNOWN**; retries can create duplicates, so consumers must be idempotent.
 
-## 12. Transactional outbox/inbox là nguồn khôi phục hợp đồng nghiệp vụ
+## 12. Transactional outbox/inbox as the recovery source for business contracts
 
-### 12.1. Tại sao outbox cần được thiết kế từ đầu?
+### 12.1. Why should outbox be designed from the start?
 
-Một ứng dụng lưu trạng thái đơn hàng trong database nhưng publish RabbitMQ bằng call riêng. Nếu DB commit xong mà producer chết trước publish, message có thể chưa từng vào RabbitMQ. Nếu publish đã được confirm nhưng outbox row lại đánh dấu không đúng vì crash, sẽ có duplicate khi retry.
+An application stores order state in a database yet publishes to RabbitMQ in a separate call. If the DB commits and the producer dies before publishing, the message may never enter RabbitMQ. If publishing is confirmed yet the outbox row is not updated properly due to a crash, retries will create duplicates.
 
-Mô hình:
+Model:
 
 ```mermaid
 sequenceDiagram
@@ -819,21 +819,21 @@ sequenceDiagram
     API->>DB: Transaction: payment + event E-102
     DB-->>API: Commit
     PUB->>MQ: Publish E-102 durable message
-    MQ-->>PUB: Publisher confirm (hoặc UNKNOWN)
+    MQ-->>PUB: Publisher confirm (or UNKNOWN)
     PUB->>DB: Mark confirmed / record attempt
     MQ->>CON: Deliver E-102
-    CON->>CON: Dedupe by eventId trong DB transaction
+    CON->>CON: Dedupe by eventId in DB transaction
     CON-->>MQ: ACK after business commit
 ```
 
-Lưu ý:
+Notes:
 
-- Trạng thái `CONFIRMED` trong outbox không có nghĩa downstream business đã commit.
-- Nếu outbox row được xóa ngay sau confirm và RabbitMQ message data mất trước consumer commit, **không có gì để replay** nếu không giữ business journal khác.
-- RPO cần xác định giữ outbox/events lâu đến khi nào, có nguồn gốc event nào khác.
-- Nếu mất broker, publisher có thể gửi lại từ outbox/journal vào queues vừa tạo lại từ definitions; consumer dedupe theo event ID.
+- Outbox status `CONFIRMED` does not mean downstream business logic has committed.
+- If the outbox row is deleted immediately upon confirm and RabbitMQ message data is lost before consumer commit, **nothing remains to replay** unless another business journal is kept.
+- RPO must define how long outbox/events are retained and whether any other event origin exists.
+- If the broker is lost, publishers can resend from the outbox/journal into queues recreated from definitions; consumers dedupe by event ID.
 
-### 12.2. Pseudocode chiến lược replay
+### 12.2. Replay strategy pseudocode
 
 ```text
 For each business event E in durable journal:
@@ -857,74 +857,74 @@ Consumer:
   ACK RabbitMQ delivery
 ```
 
-**Đây là thuật toán khái niệm**, cần xử lý outbox row locking, dedupe unique constraints, transaction boundaries, poison-message policies, retry backoff và secure data retention đúng implementation.
+**This is a conceptual algorithm**; production requires outbox row locking, unique dedupe constraints, transaction boundaries, poison-message policies, retry backoff, and secure data retention.
 
-### 12.3. Đo RPO bằng event IDs chứ không bằng queue counts
+### 12.3. Measure RPO by event IDs, not queue counts
 
-Queue Q có 10.000 messages trước disaster và sau restore còn 10.000 messages **không đủ** chứng minh 10.000 events giống nhau:
+Queue Q having 10,000 messages before disaster and 10,000 messages after restore **is not enough** to prove they are the same 10,000 events:
 
-- Có thể thiếu E-100 và trùng E-101;
-- Có thể replay events đã commit vào DB;
-- Có thể mất những events đã confirm nhưng chưa consumer ACK;
-- Có thể có TTL/DLX differences;
-- Stream retention có thể dọn một số segments.
+- E-100 may be missing while E-101 is duplicated;
+- Events already committed to DB may be replayed;
+- Events confirmed yet unACKed by consumers may be lost;
+- TTL/DLX differences may occur;
+- Stream retention may have purged older segments.
 
-Cần so sánh tập event IDs/sequence numbers từ source journal, broker delivery logs có kiểm soát và consumer inbox/DB. Không đưa raw PII payloads ra monitoring không được phê duyệt.
+Compare sets of event IDs/sequence numbers from the source journal, controlled broker delivery logs, and consumer inbox/DB. Never expose raw PII payloads to unapproved monitoring.
 
-## 13. RPO/RTO: tính theo dữ liệu và thời gian thật
+## 13. RPO/RTO: measure by real data and time
 
-### 13.1. Định nghĩa
+### 13.1. Definitions
 
-- **RPO (Recovery Point Objective):** mức sai lệch/mất dữ liệu theo thời gian tối đa tổ chức chấp nhận, hoặc điểm dữ liệu cần tái tạo bằng replay.
-- **RTO (Recovery Time Objective):** thời gian tối đa để dịch vụ phục hồi mức functionality theo SLO.
-- **RPA/RTA:** recovery point/time thực đạt được trong một lần diễn tập.
+- **RPO (Recovery Point Objective):** maximum acceptable data deviation/loss over time, or the data point reconstructible via replay.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service functionality to SLO.
+- **RPA/RTA:** actual recovery point/time achieved during a drill.
 
-RPO topology và RPO message **khác nhau**. Export definitions mỗi 15 phút có thể giới hạn mức mất **schema changes**, nhưng không làm message RPO = 15 phút vì file không mang payloads.
+Topology RPO and message RPO **differ**. Exporting definitions every 15 minutes bounds loss of **schema changes**, not message RPO = 15 minutes because the file carries no payloads.
 
-### 13.2. Ví dụ capacity khi broker outage 30 phút
+### 13.2. Capacity example for a 30-minute broker outage
 
-Giả sử:
+Assume:
 
-- Input `500 events/giây`;
-- Payload trung bình `2.000 bytes`;
-- Broker outage `30 phút`;
-- Events còn ở outbox/event journal để replay.
+- Input `500 events/second`;
+- Average payload `2,000 bytes`;
+- Broker outage `30 minutes`;
+- Events remain in outbox/event journal for replay.
 
-Số events cần buffer:
+Events needing buffering:
 
 \[
 N = 500 \times 30 \times 60 = 900{,}000
 \]
 
-Dung lượng payload tối thiểu:
+Minimum payload size:
 
 \[
 B = N \times 2{,}000 = 1.8\ \text{GB}
 \]
 
-Nếu replay toàn bộ vào quorum queues ba members, tổng payload writes lý tưởng trên các replicas khoảng **5,4 GB**, chưa tính Raft logs, metadata, indexes, compaction, DLQ và network. Đây chỉ là **ước lượng ban đầu**, không phải benchmark.
+If replayed entirely into three-member quorum queues, ideal aggregate payload writes across replicas are roughly **5.4 GB**, excluding Raft logs, metadata, indexes, compaction, DLQ, and network. This is only a **first-order estimate**, not a benchmark.
 
-Cần tính thêm:
+Also account for:
 
-- App database/outbox storage để giữ events trong lúc outage;
-- Normal traffic và replay traffic chạy cùng lúc khi cluster trở lại;
-- Retention window đủ dài để replay không phụ thuộc thời gian xử lý ngay lập tức;
-- Target queue/stream disks còn headroom;
-- Producer confirms, retry backoff và consumer throughput hạn chế replay burst.
+- App database/outbox storage to hold events during the outage;
+- Normal traffic plus replay traffic running concurrently when the cluster returns;
+- Retention windows long enough that replay does not depend on immediate processing;
+- Remaining disk headroom on target queues/streams;
+- Producer confirms, retry backoff, and consumer throughput limiting replay bursts.
 
-### 13.3. Ma trận chiến lược
+### 13.3. Strategy matrix
 
-| Kịch bản | Metadata RPO | Message RPO | RTO trade-off |
+| Scenario | Metadata RPO | Message RPO | RTO trade-off |
 | --- | --- | --- | --- |
-| Definitions export mỗi giờ | Tối đa gần một giờ nếu không có IaC | **Không bảo vệ messages** | Cluster dựng nhanh nhưng queues rỗng |
-| GitOps topology + secret store | Theo versioned config/audit | Không bảo vệ messages | Triển khai topology tự động được |
-| Cold full data backup mỗi ngày | Theo backup phối hợp | Theo snapshot + khả năng replay sau đó | Có downtime/lượng data lớn |
-| Quorum replication 3 members | Metadata độc lập | Bảo vệ node failure theo majority; không point-in-time backup | Failover nhanh khi còn quorum |
-| Stream log retention 7 ngày | Definitions độc lập | Replay trong retention **nếu log còn** | Phục hồi phụ thuộc lượng log cần đọc |
-| Transactional outbox/retained journal | Không mang topology | Có thể tái phát các events chưa xử lý nếu đủ retention | Nạp lại event có chi phí và dedupe |
-| Warm standby cluster | Theo topology sync/IaC | Theo replication lag/cutover contract | Hạ RTO với chi phí và orchestration |
+| Hourly definitions export | Up to ~1 hour without IaC | **Does not protect messages** | Cluster builds fast yet queues start empty |
+| GitOps topology + secret store | Per versioned config/audit | Does not protect messages | Topology deploys automatically |
+| Daily cold full data backup | Per coordinated backup | Per snapshot + subsequent replay | Involves downtime/large data volume |
+| Quorum replication (3 members) | Independent metadata | Protects minority node failures; not point-in-time backup | Fast failover while quorum holds |
+| 7-day stream log retention | Independent definitions | Replayable within retention **if logs remain** | Recovery speed depends on log read volume |
+| Transactional outbox/retained journal | Carries no topology | Can republish unprocessed events if retention suffices | Re-ingestion has overhead and needs dedupe |
+| Warm standby cluster | Per topology sync/IaC | Per replication lag/cutover contract | Lowers RTO at higher cost and orchestration effort |
 
-### 13.4. Sơ đồ RTO theo giai đoạn
+### 13.4. Phased RTO diagram
 
 ```text
 T0 Incident detected
@@ -938,122 +938,122 @@ T7 Backlog/DLQ/stream retention state acceptable
 T8 Business SLO back to target
 ```
 
-Một dashboard Pod Ready tại T2 hoặc queues visible ở T3 **không phải DR completed** nếu events vẫn chưa được phục hồi/replayed.
+A Pod Ready dashboard at T2 or visible queues at T3 **is not DR completed** if events have not yet been recovered/replayed.
 
-## 14. Runbook chọn đường khôi phục theo tình huống
+## 14. Runbook for choosing recovery path by scenario
 
-### 14.1. Các câu hỏi trước khi bắt đầu
+### 14.1. Questions before starting
 
-1. Cluster chỉ mất topology hay message data cũng mất?
-2. Nodes còn PersistentVolume/data directories và node identity gốc không?
-3. Metadata Khepri có majority, từng quorum queue/stream có majority không?
-4. File definitions mới nhất có checksum và từ đúng RabbitMQ version không?
-5. Có **cold coordinated backup** của mỗi node, hay chỉ JSON export?
-6. Có event source bền vững: business DB, outbox, stream còn retention hoặc journal không?
-7. Những event IDs nào đã publisher-confirm, consumer-ACK và DB-commit?
-8. External users/IdP, secrets, CA, plugins, policies, Shovel/Federation endpoints có cần cấp mới không?
-9. Business RPO/RTO là bao nhiêu và ai phê duyệt loss/replay window?
-10. Có thể ngừng producer/consumer, đóng traffic, hoặc dùng blue-green fencing để ngăn double side effects không?
+1. Did the cluster lose only topology or message data as well?
+2. Do nodes retain original PersistentVolumes/data directories and node identities?
+3. Does Khepri metadata have majority, and does each quorum queue/stream have majority?
+4. Does the latest definitions file have a valid checksum from the matching RabbitMQ version?
+5. Is there a **coordinated cold backup** of each node, or only a JSON export?
+6. Is there a durable event source: business DB, outbox, retained stream, or journal?
+7. Which event IDs were publisher-confirmed, consumer-ACKed, and DB-committed?
+8. Do external users/IdP, secrets, CAs, plugins, policies, or Shovel/Federation endpoints need reprovisioning?
+9. What are the business RPO/RTO targets and who approves loss/replay windows?
+10. Can producers/consumers be paused, traffic fenced, or blue-green fencing used to prevent double side effects?
 
-### 14.2. Runbook A — Chỉ cần topology, không cần messages cũ
+### 14.2. Runbook A — Topology only needed, old messages not needed
 
-1. Tạo target cluster cùng supported RabbitMQ version và plugins.
-2. Provision TLS, credentials, vhosts, permissions/secret manager riêng.
-3. Review definitions; loại production-specific URIs hoặc secrets.
-4. Import definitions qua `rabbitmqctl`/`rabbitmqadmin`.
-5. Verify exchanges, queues, bindings, queue types, policies và DLX.
-6. Kiểm tra queues **rỗng** trước khi có messages mới.
-7. Publish test event có `eventId` ổn định và chờ publisher confirm.
-8. Consume/commit DB/ACK trong test; kiểm tra idempotency.
-9. Report `TOPOLOGY_RESTORED`, **không** report `MESSAGES_RESTORED`.
+1. Provision a target cluster with supported RabbitMQ version and plugins.
+2. Provision TLS, credentials, vhosts, and separate secret-manager permissions.
+3. Review definitions; strip production-specific URIs or secrets.
+4. Import definitions via `rabbitmqctl`/`rabbitmqadmin`.
+5. Verify exchanges, queues, bindings, queue types, policies, and DLX.
+6. Confirm queues are **empty** before new messages arrive.
+7. Publish a test event with a stable `eventId` and await publisher confirm.
+8. Consume/DB-commit/ACK in test; verify idempotency.
+9. Report `TOPOLOGY_RESTORED`; **do not** report `MESSAGES_RESTORED`.
 
-### 14.3. Runbook B — Có full cold data backup
+### 14.3. Runbook B — Full cold data backup available
 
-1. Đọc manifests, integrity checksums, snapshot timestamp, owners và node names.
-2. Xác nhận bản backup được lấy khi RabbitMQ **stopped/quiesced**, có trạng thái cluster phối hợp.
-3. Bảo vệ bản backup gốc, thực hiện thử restore ở môi trường cô lập.
-4. Provision **đúng nodenames, versions và volume mapping**, không copy data sang node renamed.
-5. Restore full data directories theo mapping đã ghi, giữ permissions/ownership.
-6. Khởi động cluster có phối hợp; đợi Khepri majority và quorum/stream member recovery.
-7. Kiểm tra classic queues trên node data owners, quorum queues và stream logs/offsets.
-8. Đối chiếu message/event IDs với application DB/outbox checkpoint.
-9. Replay events missing từ source journal, chống trùng với inbox/unique constraints.
-10. Xác nhận Ready/Unacked/DLQ, publisher confirms, consumer ACKs, business SLO.
-11. Không chạy `force_reset`/xóa PVC/chỉnh nodename khi chưa được phê duyệt.
+1. Read manifests, integrity checksums, snapshot timestamps, owners, and node names.
+2. Verify the backup was taken while RabbitMQ was **stopped/quiesced** in a coordinated cluster state.
+3. Protect the original backup; run trial restore in an isolated environment.
+4. Provision **exact nodenames, versions, and volume mappings**; never copy data onto a renamed node.
+5. Restore full data directories per recorded mapping, preserving permissions/ownership.
+6. Start the cluster in coordination; wait for Khepri majority and quorum/stream member recovery.
+7. Inspect classic queues on data-owning nodes, quorum queues, and stream logs/offsets.
+8. Reconcile message/event IDs against application DB/outbox checkpoints.
+9. Replay missing events from the source journal, preventing duplicates with inbox/unique constraints.
+10. Verify Ready/Unacked/DLQ, publisher confirms, consumer ACKs, and business SLO.
+11. Never run `force_reset`/delete PVCs/rename nodenames without explicit approval.
 
-### 14.4. Runbook C — Không có message backup, có business event source
+### 14.4. Runbook C — No message backup, business event source available
 
-1. Xác định journal/outbox còn giữ **đủ thời gian** để replay events.
-2. Chọn checkpoint theo event sequence/timestamp/consumer inbox, không đoán bằng queue depth.
-3. Import definitions vào new cluster rỗng.
-4. Test route với `mandatory`/returns và publisher confirms.
-5. Replay event IDs theo batches có giới hạn tốc độ/đường quay lại nếu publisher nhận UNKNOWN.
-6. Consumer dedupe trong transaction DB rồi ACK sau commit.
-7. Đối chiếu source count, unique IDs committed, DLQ và retries.
-8. Report RPO/RTO thực đạt và những events không thể replay do nguồn đã hết retention.
+1. Confirm the journal/outbox retains **enough history** to replay events.
+2. Select checkpoint by event sequence/timestamp/consumer inbox rather than guessing by queue depth.
+3. Import definitions into a new empty cluster.
+4. Test routing with `mandatory`/returns and publisher confirms.
+5. Replay event IDs in rate-limited batches with retry handling if publishers get UNKNOWN.
+6. Consumers dedupe inside DB transactions and ACK after commit.
+7. Reconcile source counts, unique committed IDs, DLQ, and retries.
+8. Report actual achieved RPO/RTO and any un-replayable events whose source retention expired.
 
-### 14.5. Runbook D — Blue-green migration giữa hai clusters
+### 14.5. Runbook D — Blue-green migration between two clusters
 
-1. Tạo Cluster B bằng definitions được review/transform, dùng users/TLS riêng.
-2. Bật xác minh topology, consumer inbox và khả năng xử lý duplicate.
-3. Dùng Shovel `on-confirm` hoặc outbox replay theo contract; đo lag/confirm/returns.
-4. Chặn race: không để A/B cùng cập nhật business DB không có fencing.
-5. Drain A theo Ready **và** Unacked, cùng DLQ/orphan messages.
-6. Chuyển producers/consumers theo cutover window; theo dõi in-flight confirms UNKNOWN.
-7. Đối chiếu IDs/side effects rồi mới retire A sau rollback window.
-8. Không dùng việc B đã import definitions làm bằng chứng “A không còn messages”.
+1. Create Cluster B using reviewed/transformed definitions with separate users/TLS.
+2. Enable topology verification, consumer inbox, and duplicate handling.
+3. Use Shovel `on-confirm` or outbox replay per contract; monitor lag/confirms/returns.
+4. Prevent races: do not let A and B update the business DB simultaneously without fencing.
+5. Drain A across both Ready **and** Unacked, plus DLQ/orphan messages.
+6. Switch producers/consumers during the cutover window; track in-flight UNKNOWN confirms.
+7. Reconcile IDs/side effects before retiring A after the rollback window.
+8. Never treat B having imported definitions as proof that "A has no messages left".
 
-## 15. Lab A — Export/import: queue có tên nhưng messages biến mất ở target
+## 15. Lab A — Export/import: queue name exists yet messages vanish on target
 
-### 15.1. Môi trường
+### 15.1. Environment
 
-Dùng hai RabbitMQ test instances/clusters riêng `source` và `target`, cùng release. Tạo vhost `/lab`, exchange `lab.events` kiểu direct, queue durable `lab.orders` và binding `orders.created`.
+Use two separate RabbitMQ test instances/clusters `source` and `target` on the same release. Create vhost `/lab`, direct exchange `lab.events`, durable queue `lab.orders`, and binding `orders.created`.
 
 ```text
 Source:
   lab.events --orders.created--> lab.orders
-  E-01, E-02, E-03, E-04, E-05 đang Ready.
+  E-01, E-02, E-03, E-04, E-05 are Ready.
 
-Export definitions.json -> import trên Target.
+Export definitions.json -> import on Target.
 
 Target:
   lab.events --orders.created--> lab.orders
-  Queue tồn tại nhưng Ready = 0.
+  Queue exists yet Ready = 0.
 ```
 
-### 15.2. Thực hiện
+### 15.2. Execution
 
-1. Tạo topology trên source bằng Management UI/IaC hoặc CLI đã được phê duyệt.
-2. Publish năm messages với persistent delivery mode và chờ publisher confirms.
-3. Không start consumers; kiểm tra queue Ready=5 tại source.
-4. Export definitions từ source bằng `rabbitmqctl export_definitions`.
-5. Import JSON vào target rỗng bằng `rabbitmqctl import_definitions`.
-6. Kiểm tra tên exchange/queue/binding tại target giống source.
-7. Kiểm tra target Ready=0/Unacked=0; source vẫn Ready=5.
-8. Publish E-06 **chỉ ở target**; consumer target nhận E-06, không nhận E-01…E-05.
-9. Kết luận: topology import không chuyển messages.
+1. Create topology on source via Management UI/IaC or approved CLI.
+2. Publish five messages with persistent delivery mode and wait for publisher confirms.
+3. Do not start consumers; verify source queue Ready=5.
+4. Export definitions from source with `rabbitmqctl export_definitions`.
+5. Import JSON into empty target with `rabbitmqctl import_definitions`.
+6. Confirm exchange/queue/binding names on target match source.
+7. Confirm target Ready=0/Unacked=0 while source still has Ready=5.
+8. Publish E-06 **only on target**; target consumer receives E-06, not E-01…E-05.
+9. Conclude: topology import does not transfer messages.
 
-**Đạt:** nêu chính xác cần thêm cold data backup, transfer hay replay để khôi phục E-01…E-05.
+**Pass criteria:** accurately state that cold data backup, transfer, or replay is additionally needed to recover E-01…E-05.
 
-## 16. Lab B — DLQ policy được import, DLQ message không được import
+## 16. Lab B — DLQ policy imported, DLQ messages not imported
 
-1. Tạo source queue và DLX/DLQ trên source.
-2. Publish `eventId=E-BAD`, consumer reject `requeue=false`.
-3. Xác nhận DLQ chứa E-BAD (không ack/xóa bằng Management Get).
-4. Export/import definitions sang target.
-5. Đọc target DLX/queue/binding/policy: vẫn có cấu trúc.
-6. Kiểm tra target DLQ không có E-BAD.
-7. Giải thích dữ liệu DLQ cũng là **message payload** cần message backup hoặc nguồn replay.
-8. Đo DLQ age/owner, không auto-replay poison message vô hạn.
+1. Create a source queue and DLX/DLQ on source.
+2. Publish `eventId=E-BAD`, have consumer reject with `requeue=false`.
+3. Confirm DLQ holds E-BAD (do not ack/delete via Management Get).
+4. Export/import definitions to target.
+5. Inspect target DLX/queue/binding/policy: structure exists.
+6. Confirm target DLQ does not contain E-BAD.
+7. Explain that DLQ data is also **message payload** needing message backup or replay source.
+8. Measure DLQ age/owner; never auto-replay poison messages indefinitely.
 
-**Đạt:** hiểu “đã backup DLQ definition” khác “đã backup failed messages”.
+**Pass criteria:** understand "backed up DLQ definition" differs from "backed up failed messages".
 
-## 17. Lab C — Scrub definitions chứa thông tin nhạy cảm
+## 17. Lab C — Scrub definitions containing sensitive information
 
-1. Tạo test service user có permissions giới hạn.
-2. Khai báo test Shovel/Federation runtime parameter với fake URI, không đưa mật khẩu thật vào bài.
-3. Export full definitions; kiểm tra sections `users`/`parameters` có data nhạy cảm.
-4. Export bản scrub:
+1. Create a test service user with restricted permissions.
+2. Declare a test Shovel/Federation runtime parameter with a fake URI; never put real passwords in the exercise.
+3. Export full definitions; verify `users`/`parameters` sections hold sensitive data.
+4. Export scrubbed version:
 
 ```bash
 rabbitmqadmin definitions export \
@@ -1061,278 +1061,269 @@ rabbitmqadmin definitions export \
   --transformations exclude_users,exclude_permissions,exclude_runtime_parameters
 ```
 
-5. Kiểm tra user hashes và dynamic link URIs đã bị loại.
-6. Review toàn JSON xem còn hostnames, policies hoặc plugin-specific metadata cần bảo vệ không.
-7. Import bản scrub vào target; provision users/secrets riêng cho target.
-8. Kiểm tra quyền truy cập backup/retention/audit.
+5. Confirm user hashes and dynamic link URIs were stripped.
+6. Review the entire JSON to see if hostnames, policies, or plugin-specific metadata still need protection.
+7. Import the scrubbed file into target; provision separate users/secrets for target.
+8. Verify backup access controls, retention, and audit logging.
 
-**Đạt:** sử dụng transformations như thao tác lọc có kiểm chứng, không nghĩ `definitions.json` tự an toàn để đưa lên Git.
+**Pass criteria:** use transformations as a verified filtering step, without assuming `definitions.json` is automatically safe to commit to Git.
 
-## 18. Lab D — Import khi boot và ứng xử với drift
+## 18. Lab D — Boot-time import and handling drift
 
-1. Tạo broker test mới, chuẩn bị definitions JSON có topology `/lab`.
-2. Thêm `definitions.import_backend=local_filesystem` và `definitions.local.path`.
-3. Bật `definitions.skip_if_unchanged=true` nếu release hỗ trợ.
-4. Boot RabbitMQ; xác minh plugin activation rồi import hoàn tất.
-5. Kiểm tra queues rỗng trước khi publish test.
-6. Restart broker; kiểm tra không có dữ liệu queue tự xuất hiện chỉ vì import.
-7. Thử thay policy/topology theo hướng dẫn test, so sánh behavior với merge semantics.
-8. Nếu file loại users/permissions, provision service account bằng IaC/secret manager.
-9. Ghi lại khác biệt `schema-as-code` với message backup.
+1. Create a new test broker and prepare a definitions JSON with `/lab` topology.
+2. Add `definitions.import_backend=local_filesystem` and `definitions.local.path`.
+3. Enable `definitions.skip_if_unchanged=true` if supported by the release.
+4. Boot RabbitMQ; verify plugin activation completes before import.
+5. Confirm queues are empty before publishing test messages.
+6. Restart the broker; verify no queue data magically appears simply from import.
+7. Try modifying a policy/topology per test guide and compare behavior with merge semantics.
+8. If the file stripped users/permissions, provision service accounts via IaC/secret manager.
+9. Document the difference between `schema-as-code` and message backup.
 
-**Đạt:** không dùng boot-time import như một cơ chế restore pending deliveries.
+**Pass criteria:** do not use boot-time import as a mechanism to restore pending deliveries.
 
-## 19. Lab E — Cold backup khác JSON export
+## 19. Lab E — Cold backup vs. JSON export
 
-**Chỉ làm trên RabbitMQ test node với dữ liệu có thể xóa; không tiến hành destructive restore production.**
+**Perform only on a RabbitMQ test node with disposable data; never run destructive restores in production.**
 
-1. Ghi chính xác `rabbit@nodename`, data directory, RabbitMQ/Erlang versions.
-2. Tạo durable classic queue test; publish 5 persistent messages và chờ confirms.
-3. Dừng broker hoàn toàn theo service manager; xác minh data directory không còn bị ghi.
-4. Copy **full node data directory** sang nơi backup an toàn, giữ ownership/permissions.
-5. Dựng môi trường restore cô lập với **cùng nodename** và version hỗ trợ.
-6. Restore full data directory, start broker và kiểm tra E-01…E-05 theo event IDs.
-7. Dựng **một target khác** chỉ import definitions JSON.
-8. So sánh: cold data restore có thể phục hồi message store; definitions-only target có queue rỗng.
-9. Ghi rõ business limitations: snapshot point, idempotency và dữ liệu sau snapshot cần replay.
-10. Không tự đổi nodename hoặc copy Raft data sang target tên khác.
+1. Record exact `rabbit@nodename`, data directory, and RabbitMQ/Erlang versions.
+2. Create a durable classic test queue; publish 5 persistent messages and wait for confirms.
+3. Stop the broker completely via the service manager; verify the data directory is no longer written to.
+4. Copy the **full node data directory** to a secure backup location, preserving ownership/permissions.
+5. Provision an isolated restore environment with the **exact same nodename** and supported version.
+6. Restore the full data directory, start the broker, and verify E-01…E-05 by event IDs.
+7. Provision **another target** importing only definitions JSON.
+8. Compare: cold data restore can recover the message store; definitions-only target has empty queues.
+9. Document business limitations: snapshot point, idempotency, and post-snapshot data requiring replay.
+10. Do not rename nodenames or copy Raft data to a differently named target.
 
-**Đạt:** phân biệt ba kết quả: cấu hình khôi phục, messages khôi phục, business side effects khôi phục.
+**Pass criteria:** distinguish three outcomes: configuration recovered, messages recovered, business side effects recovered.
 
-## 20. Lab F — Quorum/stream replication khác full backup
+## 20. Lab F — Quorum/stream replication vs. full backup
 
-1. Tạo cluster test ba node, quorum queue ba members và một stream retention ngắn.
-2. Ghi publisher-confirmed event IDs vào test journal độc lập.
-3. Kiểm tra `rabbitmq-queues quorum_status` và `rabbitmq-streams stream_status`.
-4. Dừng một node trong lab, xác minh queue/stream còn majority khi phù hợp.
-5. Khôi phục node cũ; đợi replicated member catch-up.
-6. Thực hiện **coordinated cold backup** cả cluster test vào một backup set.
-7. Restore trên hosts/pods có cùng node names trong isolated lab.
-8. Kiểm tra Khepri majority, queue/stream members, records và offsets.
-9. So event IDs với source journal để nhận diện replay/duplicate.
-10. Không gọi một replica data dir là full cluster backup.
+1. Create a three-node test cluster, a three-member quorum queue, and a short-retention stream.
+2. Record publisher-confirmed event IDs in an independent test journal.
+3. Check `rabbitmq-queues quorum_status` and `rabbitmq-streams stream_status`.
+4. Stop one lab node and verify the queue/stream retains majority as expected.
+5. Bring the node back; wait for the replicated member to catch up.
+6. Perform a **coordinated cold backup** of the entire test cluster into one backup set.
+7. Restore onto hosts/pods with identical node names in an isolated lab.
+8. Verify Khepri majority, queue/stream members, records, and offsets.
+9. Compare event IDs against the source journal to identify replays/duplicates.
+10. Do not call a single replica's data dir a full cluster backup.
 
-**Đạt:** chỉ ra sự khác nhau giữa failure tolerance (replication) và recoverable checkpoint (backup).
+**Pass criteria:** articulate the difference between failure tolerance (replication) and recoverable checkpoints (backup).
 
-## 21. Lab G — Replay bằng outbox khi chỉ có definitions
+## 21. Lab G — Replay via outbox when only definitions exist
 
-1. Tạo 20 events trong transactional outbox, có sequence/eventId duy nhất.
-2. Publisher gửi messages có confirms, consumer dùng inbox dedupe và ACK sau DB commit.
-3. Giữ database/journal, nhưng tạo **broker target rỗng trong lab** để mô phỏng broker loss.
-4. Import definitions, quan sát queues tồn tại nhưng không có messages cũ.
-5. Dùng journal/inbox chọn các events cần replay.
-6. Replay với event IDs không đổi và publisher confirms, xử lý `NO_ROUTE` và UNKNOWN.
-7. Gây một tình huống consumer ACK thất lạc, quan sát duplicate delivery nhưng chỉ một DB side effect.
-8. Đối soát 20 event IDs cuối cùng, xác định events đã/đang chờ commit.
-9. Đo thời gian phục hồi và lượng data tạm giữ.
-10. Kết luận outbox/journal + dedupe mới giúp business recovery, không phải bản thân JSON.
+1. Create 20 events in a transactional outbox with unique sequences/eventIds.
+2. Have the publisher send messages with confirms, and the consumer use inbox dedupe and ACK after DB commit.
+3. Keep the database/journal, but spin up an **empty target broker in the lab** to simulate broker loss.
+4. Import definitions; observe queues exist without old messages.
+5. Use the journal/inbox to select events needing replay.
+6. Replay with unchanged event IDs and publisher confirms, handling `NO_ROUTE` and UNKNOWN.
+7. Inject a lost consumer ACK scenario; observe duplicate delivery yet only one DB side effect.
+8. Reconcile all 20 event IDs at the end, identifying committed vs. pending events.
+9. Measure recovery duration and temporary buffering volume.
+10. Conclude that outbox/journal + dedupe—not JSON itself—enables business recovery.
 
-**Đạt:** chứng minh topology restore + replay + idempotency đạt contract dù RabbitMQ message store cũ mất.
+**Pass criteria:** prove topology restore + replay + idempotency satisfy the contract even if the old RabbitMQ message store is lost.
 
-## 22. Lab H — Cutover sang cluster mới và tránh double consume
+## 22. Lab H — Cutover to a new cluster without double consumption
 
-1. Cluster A có 100 pending events; Cluster B có definitions đã import nhưng queue rỗng.
-2. Thiết lập Shovel `on-confirm` hoặc mô hình replay được thiết kế riêng.
-3. Đo source/destination queue states và confirmed IDs.
-4. Ngắt WAN trong lab đúng lúc publish/confirm; ghi retry, UNKNOWN/duplicate.
-5. Dùng consumer inbox/unique DB constraint ngăn double apply.
-6. Khi target đã nhận đủ, cutover producers rồi consumers theo fencing plan.
-7. Đối soát both Ready + Unacked, DLQ và event IDs.
-8. Không retire A khi còn orphan messages chưa reconcile.
-9. Ghi những việc JSON làm (topology) và những việc bridge làm (message transfer).
-10. Báo RPO/RTO đo được, không mặc định zero-loss.
+1. Cluster A holds 100 pending events; Cluster B has imported definitions yet empty queues.
+2. Set up Shovel `on-confirm` or a custom replay model.
+3. Measure source/destination queue states and confirmed IDs.
+4. Sever the WAN in the lab right during publish/confirm; record retries, UNKNOWN/duplicates.
+5. Use consumer inbox/unique DB constraint to prevent double application.
+6. Once target has caught up, cut over producers then consumers per fencing plan.
+7. Reconcile both Ready + Unacked, DLQ, and event IDs.
+8. Do not retire A while unreconciled orphan messages remain.
+9. Document what JSON handled (topology) and what the bridge handled (message transfer).
+10. Report measured RPO/RTO; do not assume zero-loss by default.
 
-**Đạt:** không nhầm live message movement với immutable backup.
+**Pass criteria:** never confuse live message movement with immutable backup.
 
-## 23. Ma trận kiểm thử backup và recovery
+## 23. Backup and recovery test matrix
 
-| ID | Đầu vào / lỗi giả lập | Kết quả cần kiểm chứng |
+| ID | Input / simulated fault | Verification result required |
 | --- | --- | --- |
-| DEF-01 | Export full definitions từ cluster đang chạy | JSON có vhost/exchanges/queues/bindings/policies theo source |
-| DEF-02 | Source queue chứa 5 Ready messages, target import JSON | Target queue có tên nhưng **0 messages** |
-| DEF-03 | Source DLQ có 3 poison messages, target import JSON | DLQ definition tồn tại nhưng payload không được copy |
-| DEF-04 | Source stream có 10.000 records, target import JSON | Target stream definition không có historical records |
-| DEF-05 | Metadata được export từ một cluster node healthy | Dữ liệu schema là view cluster metadata, không phải node-local queue contents |
-| DEF-06 | Export theo vhost thay vì cluster-wide | Các users/other vhosts có thể không có trong JSON |
-| DEF-07 | JSON có users/password hashes | Security scanner/RBAC coi file là sensitive |
-| DEF-08 | JSON có Shovel/Federation URI | Phát hiện credentials trong runtime parameters |
-| DEF-09 | rabbitmqadmin export với `exclude_users` | Target phải provision users riêng |
-| DEF-10 | Export với `exclude_runtime_parameters` | Shovel/Federation links không tự xuất hiện trên target |
-| DEF-11 | Definitions có binding cũ | Route metadata được import; không tự replay messages |
-| DEF-12 | Target có queue immutable type mâu thuẫn | Import không chuyển classic sang quorum |
-| DEF-13 | Target có object không có trong JSON | Import không xóa mọi object ngoài file |
-| DEF-14 | Import bị lỗi giữa các sections | Phát hiện partial-applied state và reconcile |
-| DEF-15 | Boot-time definitions import | Schema được tạo, messages cũ không xuất hiện |
-| DEF-16 | Boot-time import trên cluster nhiều nodes | Không gây import storms; dùng skip-if-unchanged khi phù hợp |
-| DATA-01 | Copy live data directory bằng tar/rsync | Quy trình bị đánh dấu **không phải consistent backup** |
-| DATA-02 | Cold backup node A nhưng classic queue nằm trên B | Backup A không chứa payload của classic queue trên B |
-| DATA-03 | Raw restore với nodename khác | Nhận diện unsupported restore path |
-| DATA-04 | Full node data dir backed up với same nodename | Restore drill kiểm tra metadata lẫn messages |
-| DATA-05 | Chỉ backup `msg_stores` nhưng target thiếu queue definition | Có nguy cơ message data không load |
-| DATA-06 | Chỉ backup quorum/stream folder sang fresh cluster | Không coi đây là portable import; dùng version-specific DR |
-| DATA-07 | Metadata và messages snapshots lệch nhau | Test reconciliation, xác định duplicates/missing |
-| DATA-08 | Rolling backups trong lúc publishers vẫn gửi | Nhận diện inconsistency/replay risk |
-| DATA-09 | Backup checksum mismatch | Không dùng set dữ liệu chưa toàn vẹn để restore |
-| DATA-10 | PVC bị map sai sang Pod mới | Dừng thay đổi; bảo toàn data dir/node identity |
-| DATA-11 | Full cluster backup phải restore thành 3 pods đúng identity | Khepri/queue majority và stream members healthy |
-| DATA-12 | Cross-version raw disk import bỏ qua upgrade path | Test fail/blocked trước khi ảnh hưởng production |
-| MSG-01 | Persistent publish + confirm | Ghi bằng chứng broker nhận message theo semantics |
-| MSG-02 | Publish outcome UNKNOWN trước crash | Outbox giữ lại để retry với stable eventId |
-| MSG-03 | Consumer DB commit rồi ACK thất lạc | Redelivery có thể xảy ra, inbox không double-apply |
-| MSG-04 | Consumer ACK trước DB transaction | Test phát hiện nguy cơ mất side effect nghiệp vụ |
-| MSG-05 | Producer route không có binding | Mandatory returns phát hiện `NO_ROUTE` |
-| MSG-06 | TTL/max-length policy xóa messages | Replication không bảo vệ logical expiration |
-| MSG-07 | Quorum 3 members mất 1 | Còn majority, không có nghĩa đã có cold backup |
-| MSG-08 | Quorum 3 members mất 2 | Queue thiếu majority; không dùng definitions để phục hồi messages |
-| MSG-09 | Retention stream loại segment cũ | Event ngoài retention không thể replay từ stream |
-| MSG-10 | Outbox retention quá ngắn | Source không còn event cần replay, RPO không đạt |
-| MSG-11 | Replay 1.000 events vào target | Business DB unique event count đúng, không double commit |
-| MSG-12 | Destination confirm nhưng source Shovel ACK chưa tới | Có thể duplicate; idempotent consumer pass |
-| DR-01 | Target cluster chỉ import definitions | Chỉ đánh dấu `TOPOLOGY_RESTORED` |
-| DR-02 | Target restored data but business DB khác checkpoint | Reconciliation eventId/commit timestamps bắt buộc |
-| DR-03 | RTO measurement dừng tại Pod Ready | Test fail vì chưa chứng minh business SLO |
-| DR-04 | Cutover A→B có hai consumer groups tác động DB | Fencing/inbox ngăn double side effect |
-| DR-05 | Backup set còn nguyên nhưng restore drill chưa từng pass | Không tuyên bố `RECOVERY_VERIFIED` |
-| DR-06 | Full DR drill trên test data không chứa PII | Bằng chứng RPA/RTA và RPO/RTO rõ ràng |
+| DEF-01 | Export full definitions from running cluster | JSON contains vhost/exchanges/queues/bindings/policies matching source |
+| DEF-02 | Source queue has 5 Ready messages; target imports JSON | Target queue has the name yet **0 messages** |
+| DEF-03 | Source DLQ has 3 poison messages; target imports JSON | DLQ definition exists yet payloads are not copied |
+| DEF-04 | Source stream has 10,000 records; target imports JSON | Target stream definition contains no historical records |
+| DEF-05 | Metadata exported from one healthy cluster node | Schema data reflects cluster metadata view, not node-local queue contents |
+| DEF-06 | Export per-vhost instead of cluster-wide | Users/other vhosts may be absent from JSON |
+| DEF-07 | JSON contains users/password hashes | Security scanner/RBAC classifies file as sensitive |
+| DEF-08 | JSON contains Shovel/Federation URI | Credentials detected inside runtime parameters |
+| DEF-09 | `rabbitmqadmin` export with `exclude_users` | Target must provision users separately |
+| DEF-10 | Export with `exclude_runtime_parameters` | Shovel/Federation links do not appear on target |
+| DEF-11 | Definitions include old bindings | Route metadata is imported; messages are not replayed automatically |
+| DEF-12 | Target has conflicting immutable queue type | Import does not convert classic to quorum |
+| DEF-13 | Target has objects absent from JSON | Import does not delete extra objects outside the file |
+| DEF-14 | Import fails midway through sections | Partial-applied state detected and reconciled |
+| DEF-15 | Boot-time definitions import | Schema created; old messages do not appear |
+| DEF-16 | Boot-time import on multi-node cluster | No import storms; uses skip-if-unchanged where appropriate |
+| DATA-01 | Copy live data directory via tar/rsync | Process flagged as **not a consistent backup** |
+| DATA-02 | Cold backup node A while classic queue lives on B | Backup A lacks payloads of classic queue on B |
+| DATA-03 | Raw restore with different nodename | Unsupported restore path flagged |
+| DATA-04 | Full node data dir backed up with same nodename | Restore drill validates both metadata and messages |
+| DATA-05 | Only `msg_stores` backed up while target lacks queue definition | Risk of message data failing to load |
+| DATA-06 | Only quorum/stream folder copied to fresh cluster | Not treated as portable import; use version-specific DR |
+| DATA-07 | Metadata and message snapshots taken out of sync | Reconciliation test identifies duplicates/missing entries |
+| DATA-08 | Rolling backups while publishers still send | Inconsistency/replay risk identified |
+| DATA-09 | Backup checksum mismatch | Incomplete/corrupt dataset rejected for restore |
+| DATA-10 | PVC mapped to wrong new Pod | Halt changes; preserve data dir/node identity |
+| DATA-11 | Full cluster backup restored to 3 pods with exact identities | Khepri/queue majority and stream members healthy |
+| DATA-12 | Cross-version raw disk import skipping upgrade path | Test fails/blocked before affecting production |
+| MSG-01 | Persistent publish + confirm | Evidence recorded of broker accepting message per semantics |
+| MSG-02 | Publish outcome UNKNOWN before crash | Outbox retains for retry with stable eventId |
+| MSG-03 | Consumer DB commit followed by lost ACK | Redelivery may happen; inbox prevents double-apply |
+| MSG-04 | Consumer ACK before DB transaction | Test flags risk of losing business side effect |
+| MSG-05 | Producer routes with no binding | Mandatory returns detect `NO_ROUTE` |
+| MSG-06 | TTL/max-length policy drops messages | Replication does not protect against logical expiration |
+| MSG-07 | 3-member quorum loses 1 | Majority holds; does not mean a cold backup exists |
+| MSG-08 | 3-member quorum loses 2 | Queue lacks majority; cannot use definitions to recover messages |
+| MSG-09 | Stream retention purges old segment | Events outside retention cannot be replayed from stream |
+| MSG-10 | Outbox retention too short | Source lacks replayable events; RPO missed |
+| MSG-11 | Replay 1,000 events to target | Business DB unique event count accurate; no double commits |
+| MSG-12 | Destination confirms yet source Shovel ACK lost | Possible duplicate; idempotent consumer passes |
+| DR-01 | Target cluster imports definitions only | Marked `TOPOLOGY_RESTORED` only |
+| DR-02 | Target restores data yet business DB has different checkpoint | EventId/commit timestamp reconciliation mandatory |
+| DR-03 | RTO timer stopped at Pod Ready | Test fails since business SLO not yet proven |
+| DR-04 | Cutover A→B with two consumer groups touching DB | Fencing/inbox prevents double side effects |
+| DR-05 | Backup set intact yet restore drill never passed | Cannot declare `RECOVERY_VERIFIED` |
+| DR-06 | Full DR drill on non-PII test data | Clear RPA/RTA and RPO/RTO evidence |
 
-**Tiêu chí của kiểm thử:** không dựa chỉ vào tên queue hoặc số lượng queue; phải kiểm tra event IDs, AMQP payloads khi cần, queue state, consumer processing và business database results.
+**Test criteria:** do not rely solely on queue names or queue counts; verify event IDs, AMQP payloads where needed, queue state, consumer processing, and business database results.
 
-## 24. Troubleshooting: triệu chứng và quyết định xử lý
+## 24. Troubleshooting: symptoms and handling decisions
 
-| Triệu chứng | Khả năng | Hành động ưu tiên |
+| Symptom | Likely cause | Priority action |
 | --- | --- | --- |
-| Import báo thành công nhưng queue vẫn rỗng | Đúng semantics definitions-only | Tìm cold backup, outbox hoặc retained journal |
-| Import có queues nhưng không có users | JSON đã scrub hoặc per-vhost export | Provision authn/authz bằng IaC/secret manager |
-| Permission `ACCESS_REFUSED` sau import | Users/vhost regex khác target | So users/permissions/topic permissions |
-| Quorum queue ở target có group size khác source | Target nodes/policy/config khác | Review queue arguments và target topology |
-| Queue tên giống nhưng type không đổi | Immutable queue declaration | Thực hiện migration queue type riêng |
-| Shovel links tự chạy sang production | Import runtime params có prod URIs | Cắt link, rotate leaked credentials, remap params |
-| Import một phần rồi lỗi | Partial application/invalid object | Diff, fix incompatible schema, import lại có review |
-| Old classic mirroring policy không hợp release mới | `ha-mode` bị loại ở RabbitMQ 4.x | Apply supported transformation và migration plan |
-| Definition file không có recent queue changes | Export cũ/IaC drift | Reconcile changes và thiết kế metadata RPO |
-| Sau restart vẫn không có queue data | Chỉ import JSON; không restore disks | Chọn đúng recovery mode |
-| Cold disk backup không boot do nodename | Restore khác identity | Khôi phục same nodename/PVC, không rename files mù quáng |
-| Backed-up node A thiếu classic payload | Classic leader nằm node B | Inventory queue owners và backup tất cả nodes liên quan |
-| Quorum queue thiếu leader sau restore | Membership/quorum/state mismatch | Kiểm tra Khepri vs per-queue majority, giữ data gốc |
-| Stream có tên nhưng replay không thấy records | Chỉ có definitions hoặc retention đã hết | Restore stream logs hoặc source journal |
-| Replayed messages trùng trong DB | Snapshot cũ hơn DB commit; ACK bị mất | Inbox/unique constraint theo eventId |
-| Một phần messages sau T0 không tồn tại | Backup RPO gap và thiếu journal | Ghi loss impact và khôi phục nguồn sự thật khác |
-| Target bắt đầu nhận old credentials | Full definitions chứa user hashes | Rotate/re-provision auth nếu security domain thay đổi |
-| Backend không còn TLS trust | TLS key/CA không thuộc definitions | Provision secrets/certs và verify hostname |
-| Consumer thấy queue nhưng không nhận messages | Routing key/binding/permissions hoặc queue rỗng | Test canary và trace route |
-| Disk full sau replay nhanh | Data size/replica multiplication | Throttle replay, expand storage, monitor alarms |
-| Quorum replicas healthy nhưng thiếu event | Publish chưa confirmed/expired/ACKed | Reconcile publisher outbox/returns và app DB |
-| Backups pass checksum nhưng restore fail | Identity/version/application inconsistency | DR drill, backup protocol review |
-| RTO vượt SLA | Data copy/replay quá chậm, target thiếu headroom | Incremental source events, warm standby, recovery rehearsals |
-| Pod Ready nhưng business pipeline chưa chạy | Chỉ đo broker TCP/cluster health | End-to-end canary confirms/consumer DB ACK |
+| Import reports success yet queues remain empty | Expected definitions-only semantics | Locate cold backup, outbox, or retained journal |
+| Import creates queues yet lacks users | Scrubbed JSON or per-vhost export | Provision authn/authz via IaC/secret manager |
+| `ACCESS_REFUSED` permission error after import | Users/vhost regex differ on target | Compare users/permissions/topic permissions |
+| Target quorum queue has different group size from source | Different target nodes/policy/config | Review queue arguments and target topology |
+| Queue name matches yet type unchanged | Immutable queue declaration | Perform separate queue-type migration |
+| Shovel links auto-start toward production | Imported runtime params with prod URIs | Sever links, rotate leaked credentials, remap params |
+| Import partially applies then fails | Partial application/invalid object | Diff, fix incompatible schema, re-import after review |
+| Old classic mirroring policy rejected on new release | `ha-mode` removed in RabbitMQ 4.x | Apply supported transformation and migration plan |
+| Definitions file lacks recent queue changes | Stale export/IaC drift | Reconcile changes and define metadata RPO |
+| Still no queue data after restart | Only JSON imported; disks not restored | Select proper recovery mode |
+| Cold disk backup fails to boot due to nodename | Restored under different identity | Restore same nodename/PVC; do not rename files blindly |
+| Backed-up node A lacks classic payloads | Classic leader lived on node B | Inventory queue owners and back up all relevant nodes |
+| Quorum queue lacks leader after restore | Membership/quorum/state mismatch | Check Khepri vs. per-queue majority; preserve original data |
+| Stream exists yet replay finds no records | Definitions-only or retention expired | Restore stream logs or source journal |
+| Replayed messages duplicate in DB | Snapshot older than DB commit; lost ACK | Inbox/unique constraint on eventId |
+| Subset of messages after T0 missing | Backup RPO gap and missing journal | Report loss impact and recover from other sources of truth |
+| Target accepts old credentials | Full definitions contained user hashes | Rotate/re-provision auth if security domain changed |
+| Backend lacks TLS trust | TLS key/CA not included in definitions | Provision secrets/certs and verify hostname |
+| Consumer sees queue yet receives no messages | Routing key/binding/permissions or empty queue | Send canary and trace route |
+| Disk full after rapid replay | Data size/replica multiplication | Throttle replay, expand storage, monitor alarms |
+| Quorum replicas healthy yet event missing | Unconfirmed publish/expired/ACKed | Reconcile publisher outbox/returns and app DB |
+| Backups pass checksum yet restore fails | Identity/version/application mismatch | DR drill, review backup protocol |
+| RTO exceeds SLA | Data copy/replay too slow, target lacks headroom | Incremental source events, warm standby, recovery rehearsals |
+| Pod Ready yet business pipeline idle | Only measured broker TCP/cluster health | End-to-end canary confirms/consumer DB ACK |
 
-## 25. Checklist backup và khôi phục trong production
+## 25. Production backup and recovery checklist
 
-- [ ] Phân biệt rõ `definitions export`, `message data backup`, `HA replication` và `DR replay` trong tài liệu vận hành.
-- [ ] Mỗi business queue có owner, queue type, durability và RPO/RTO theo nghiệp vụ.
-- [ ] Full definitions được export từ running broker qua phương án chính thức.
-- [ ] Export có version, timestamp, checksum, retention và encryption/access controls.
-- [ ] Có IaC source of truth cho topology và review drift.
-- [ ] `users` password hashes và `parameters` Shovel/Federation URIs được coi là dữ liệu nhạy cảm.
-- [ ] Có bản topology scrubbed để dùng test/staging, không copy production credentials.
-- [ ] Import được test trên target mới, kiểm tra policy/queue type/binding/permission.
-- [ ] Không coi import JSON đã khôi phục Ready/Unacked/DLQ hoặc stream records.
-- [ ] Nếu cần message backup, có documented stop/backup/restore protocol theo release.
-- [ ] Không chạy live `tar`/`rsync` và tự nhận là RabbitMQ application-consistent backup.
-- [ ] Với cluster, có full backup set của tất cả nodes liên quan, không chỉ node được snapshot gần nhất.
-- [ ] Nodenames/hostname/PVC mapping, RabbitMQ/Erlang versions và plugin list được lưu trong manifest.
-- [ ] Backup data dirs khôi phục với cùng nodename, không rename quorum/stream members.
-- [ ] Đã test Khepri majority và từng quorum queue/stream group majority sau restore.
-- [ ] Có kế hoạch restore definitions trước message dirs khi chỉ backup một phần, nhưng không tự ghép Raft logs sai identity.
-- [ ] Classic queue data placement được biết rõ; không giả định replication qua cluster metadata.
-- [ ] Stream retention/offset replay và boundary thời gian đã được kiểm tra.
-- [ ] Quorum replication và publisher confirms được triển khai đúng nhưng không coi là backup lịch sử.
-- [ ] Consumer ACK sau DB commit, có idempotent inbox hoặc unique event ID constraints.
-- [ ] Transactional outbox/event journal có retention đủ dài cho RPO yêu cầu.
-- [ ] Replay có rate limit/backoff và monitor publisher confirm/return/UNKNOWN.
-- [ ] Có quy trình migrate/cutover Shovel/Federation/blue-green và tránh double consume.
-- [ ] Có backup integrity checks, immutable copy và access audit.
-- [ ] Restore drill độc lập, không ghi đè nguồn backup hoặc ảnh hưởng production.
-- [ ] Đã đo RPA/RTA và có evidence đáp ứng RPO/RTO mục tiêu.
-- [ ] Business acceptance dựa trên confirmed/committed event IDs, không chỉ Pods Ready hoặc queue count.
-- [ ] Incident owner biết khi nào cần công bố data gap thay vì báo “không mất message” thiếu căn cứ.
-- [ ] Đã có runbook khẩn cấp cho việc lộ definitions backup chứa credentials.
-- [ ] Sau upgrade RabbitMQ/Erlang, quy trình backup/restore được kiểm thử lại trên exact release.
+- [ ] Clearly distinguish `definitions export`, `message data backup`, `HA replication`, and `DR replay` in operational docs.
+- [ ] Every business queue has an owner, queue type, durability, and business-defined RPO/RTO.
+- [ ] Full definitions are exported from a running broker via an official method.
+- [ ] Exports include version, timestamp, checksum, retention, and encryption/access controls.
+- [ ] IaC acts as topology source of truth with drift reviews.
+- [ ] `users` password hashes and `parameters` Shovel/Federation URIs are treated as sensitive data.
+- [ ] Scrubbed topology exports exist for test/staging without copying production credentials.
+- [ ] Imports are tested on fresh targets, validating policies/queue types/bindings/permissions.
+- [ ] JSON import is never assumed to restore Ready/Unacked/DLQ messages or stream records.
+- [ ] When message backups are required, a documented stop/backup/restore protocol matching the release exists.
+- [ ] Live `tar`/`rsync` is never run and claimed as a RabbitMQ application-consistent backup.
+- [ ] For clusters, full backup sets cover all relevant nodes, not just the most recently snapshotted node.
+- [ ] Nodenames/hostname/PVC mappings, RabbitMQ/Erlang versions, and plugin lists are saved in the manifest.
+- [ ] Data dir backups restore with the exact same nodename, without renaming quorum/stream members.
+- [ ] Khepri majority and per-quorum-queue/stream group majorities are verified post-restore.
+- [ ] Plans exist to restore definitions before message dirs for partial backups, without splicing Raft logs across mismatched identities.
+- [ ] Classic queue data placement is tracked; no assumption of cluster-metadata replication.
+- [ ] Stream retention/offset replay and time boundaries are verified.
+- [ ] Quorum replication and publisher confirms are properly implemented, not treated as historical backups.
+- [ ] Consumers ACK after DB commit with idempotent inboxes or unique event ID constraints.
+- [ ] Transactional outbox/event journals retain data long enough for required RPO.
+- [ ] Replay is rate-limited/backed off and monitors publisher confirms/returns/UNKNOWN.
+- [ ] Shovel/Federation/blue-green migration/cutover procedures prevent double consumption.
+- [ ] Backup integrity checks, immutable copies, and access audits are in place.
+- [ ] Restore drills run independently without overwriting backup sources or impacting production.
+- [ ] RPA/RTA are measured with evidence meeting target RPO/RTO.
+- [ ] Business acceptance relies on confirmed/committed event IDs, not merely Pods Ready or queue counts.
+- [ ] Incident owners know when to declare a data gap rather than making unsupported "zero message loss" claims.
+- [ ] Emergency runbook exists for leaked definitions backups containing credentials.
+- [ ] After RabbitMQ/Erlang upgrades, backup/restore procedures are re-tested on the exact release.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-1. **Definitions JSON là gì?** — Bản mô tả metadata/topology như vhosts, queues, exchanges, bindings, users/permissions, policies và runtime parameters.
-2. **Definitions có chứa pending messages không?** — Không.
-3. **DLQ definition có chứa các failed message bodies không?** — Không.
-4. **Stream definition có chứa log records và offset tracking không?** — Không.
-5. **Metadata store duy nhất từ RabbitMQ 4.3 là gì?** — Khepri.
-6. **Khepri majority có bảo đảm mọi quorum queue có majority không?** — Không, mỗi queue có group riêng.
-7. **RabbitMQ message data có thư mục gì?** — `msg_stores`, `quorum`, `stream` theo queue type.
-8. **Classic queue 4.x có message copy trên mọi node không?** — Không.
-9. **Quorum queue replicas có thay cold backup không?** — Không, là replication/availability chứ không immutable point-in-time snapshot.
-10. **Một full definitions file có thể chứa password hashes không?** — Có, nên bảo vệ như dữ liệu nhạy cảm.
-11. **Shovel/Federation secrets có thể nằm ở đâu?** — Runtime parameters và definitions export.
-12. **Cách export không cần Management plugin?** — `rabbitmqctl export_definitions`.
-13. **Cách import không cần Management plugin?** — `rabbitmqctl import_definitions`.
-14. **Cách boot-time import?** — `definitions.import_backend=local_filesystem` và `definitions.local.path`.
-15. **`definitions.skip_if_unchanged` để làm gì?** — Tránh import lặp không cần thiết khi file không đổi.
-16. **Import definitions có xóa mọi object target không nằm trong file không?** — Không; có merge semantics.
-17. **Import có tự chuyển classic thành quorum khi queue trùng tên không?** — Không, queue type bất biến, cần migration.
-18. **Lệnh transformation bỏ runtime parameters?** — `exclude_runtime_parameters` của rabbitmqadmin v2.
-19. **Tại sao phải kiểm tra schema sau import?** — Có thể partial apply, conflicts/permissions/plugin khác.
-20. **Chụp live PVC snapshot có mặc nhiên thành RabbitMQ consistent backup không?** — Không.
-21. **Muốn backup node message data phải làm gì trước?** — Dừng node; cluster replicated nên coordinated backup.
-22. **Có được restore raw disk vào node tên khác không?** — Không theo supported method, nhất là quorum/stream.
-23. **Nếu backup chỉ có message folders, cần điều gì?** — Definitions tương ứng và identity/restore procedure đúng.
-24. **Nếu restore full node data dir, có nhất thiết import definitions trước không?** — Không, metadata đã nằm trong full backup.
-25. **Một snapshot T0 và DB commit T1 có thể gây điều gì?** — Duplicate replay hoặc mismatch; cần idempotency.
-26. **Publisher confirm có chứng minh business DB consumer commit không?** — Không.
-27. **Confirm UNKNOWN có nghĩa message chắc chưa đến broker không?** — Không; có thể đã commit và confirm bị mất.
-28. **Consumer ACK sau DB commit giúp gì?** — Giảm mất business side effect; vẫn có thể redelivery.
-29. **Outbox giữ event tới lúc nào?** — Theo business DR/replay retention contract, không mặc định xóa ngay sau confirm.
-30. **Shovel `on-confirm` là immutable backup không?** — Không, đó là message movement.
-31. **Stream còn retention có thể replay không?** — Có nếu records/log segments vẫn tồn tại.
-32. **Stream retention đã xóa segment, definitions giúp replay không?** — Không.
-33. **Metadata RPO và message RPO có giống nhau không?** — Không.
-34. **Khi nào tuyên bố DR đã hoàn thành?** — Khi topology, messages/replay và business SLO/DB commits được xác nhận.
-35. **Backup copy thành công có chứng minh restore thành công không?** — Không, phải diễn tập restore.
+1. **What is Definitions JSON?** — A metadata/topology description such as vhosts, queues, exchanges, bindings, users/permissions, policies, and runtime parameters.
+2. **Do definitions contain pending messages?** — No.
+3. **Does a DLQ definition contain failed message bodies?** — No.
+4. **Does a stream definition contain log records and offset tracking?** — No.
+5. **What is the sole metadata store since RabbitMQ 4.3?** — Khepri.
+6. **Does Khepri majority guarantee every quorum queue has majority?** — No, each queue has its own group.
+7. **What directories hold RabbitMQ message data?** — `msg_stores`, `quorum`, `stream` by queue type.
+8. **Does a 4.x classic queue have message copies on every node?** — No.
+9. **Do quorum queue replicas replace cold backups?** — No; replication/availability is not an immutable point-in-time snapshot.
+10. **Can a full definitions file contain password hashes?** — Yes, so protect it as sensitive data.
+11. **Where can Shovel/Federation secrets reside?** — Runtime parameters and definitions exports.
+12. **How to export without the Management plugin?** — `rabbitmqctl export_definitions`.
+13. **How to import without the Management plugin?** — `rabbitmqctl import_definitions`.
+14. **How to configure boot-time import?** — `definitions.import_backend=local_filesystem` and `definitions.local.path`.
+15. **What is `definitions.skip_if_unchanged` for?** — Avoids unnecessary repeated imports when the file has not changed.
+16. **Does importing definitions delete target objects missing from the file?** — No; it uses merge semantics.
+17. **Does import convert a classic queue to quorum if the name matches?** — No, queue type is immutable and requires migration.
+18. **Which transformation strips runtime parameters?** — `exclude_runtime_parameters` in rabbitmqadmin v2.
+19. **Why verify schema after import?** — Partial apply, conflicts/permissions/plugin differences may occur.
+20. **Does taking a live PVC snapshot automatically create a RabbitMQ consistent backup?** — No.
+21. **What must you do before backing up node message data?** — Stop the node; for replicated clusters, do a coordinated backup.
+22. **Can raw disk be restored onto a node with a different name?** — Not under supported methods, especially with quorum/streams.
+23. **If a backup contains only message folders, what is needed?** — Corresponding definitions and proper identity/restore procedures.
+24. **If restoring a full node data dir, must you import definitions first?** — No, metadata is already inside the full backup.
+25. **What can a snapshot at T0 and DB commit at T1 cause?** — Duplicate replay or mismatch; requires idempotency.
+26. **Does a publisher confirm prove consumer DB commit?** — No.
+27. **Does confirm UNKNOWN mean the message definitely did not reach the broker?** — No; it may have committed and the confirm was lost.
+28. **What does consumer ACK after DB commit help achieve?** — Reduces lost business side effects; redelivery can still happen.
+29. **How long should an outbox retain events?** — Per business DR/replay retention contract, not deleted immediately upon confirm by default.
+30. **Is Shovel `on-confirm` an immutable backup?** — No, it is message movement.
+31. **Can a stream still within retention be replayed?** — Yes, if records/log segments still exist.
+32. **If stream retention deleted segments, can definitions help replay?** — No.
+33. **Are metadata RPO and message RPO the same?** — No.
+34. **When is DR declared complete?** — When topology, messages/replay, and business SLO/DB commits are verified.
+35. **Does a successful backup copy prove restore succeeds?** — No, you must rehearse restores.
 
-## 27. Tóm tắt
+## 27. Summary
 
-Cần phân biệt **ba cấp độ phục hồi**:
+Distinguish **three levels of recovery**:
 
-1. **Khôi phục definitions:** dựng lại vhosts, users, permissions, policies, exchanges, queues, bindings và runtime parameters. Đây là phần metadata; messages và stream records **không nằm trong JSON export**.
-2. **Khôi phục RabbitMQ message storage:** xử lý `msg_stores`/`quorum`/`stream` trong node data directories bằng quy trình cold backup/restore đúng identity, đồng bộ các cluster members và đúng RabbitMQ release. Nó không đơn giản là import JSON, và việc sao chép file từ broker đang chạy có thể không nhất quán.
-3. **Khôi phục nghiệp vụ:** xác minh confirmed events, consumer DB commits, outbox/inbox, DLQ và replay khi cần. Quorum replication, streams và Shovel/Federation giúp availability/data transfer nhưng không thay RPO/RTO plan và idempotency.
+1. **Definitions recovery:** rebuilds vhosts, users, permissions, policies, exchanges, queues, bindings, and runtime parameters. This is metadata; messages and stream records **are not in JSON exports**.
+2. **RabbitMQ message storage recovery:** handles `msg_stores`/`quorum`/`stream` in node data directories using a cold backup/restore procedure with exact identities, synchronized cluster members, and matching RabbitMQ release. It is not a simple JSON import, and copying files from a running broker can be inconsistent.
+3. **Business recovery:** verifies confirmed events, consumer DB commits, outbox/inbox, DLQ, and replay as needed. Quorum replication, streams, and Shovel/Federation aid availability/data transfer yet do not replace RPO/RTO planning and idempotency.
 
-Với một deployment quan trọng, nên kết hợp **definitions-as-code, encrypted backup, documented DR protocol, publisher confirms/returns, consumer acknowledgements, transactional outbox/event journal và idempotent replay**. Đo mức độ phục hồi bằng **event IDs và business SLO**, không chỉ bằng sự hiện diện của queue names sau import.
+For critical deployments, combine **definitions-as-code, encrypted backups, documented DR protocols, publisher confirms/returns, consumer acknowledgements, transactional outbox/event journals, and idempotent replay**. Measure recovery by **event IDs and business SLOs**, not just the presence of queue names after import.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): hai loại node data; disk paths; cold message backup, same nodename và restore metadata order.
-- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): CLI/API export/import, transformations, boot-time import và schema semantics.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `GET/POST /api/definitions`, merge behavior, per-vhost formats và partial apply.
-- [RabbitMQ — Metadata Store/Khepri](https://www.rabbitmq.com/docs/metadata-store): schema vs payloads, Raft metadata, Khepri 4.3+.
-- [RabbitMQ — Clustering with Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): metadata majority và cluster recovery.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): two kinds of node data; disk paths; cold message backup, same nodename, and restore metadata order.
+- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): CLI/API export/import, transformations, boot-time imports, and schema semantics.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `GET/POST /api/definitions`, merge behavior, per-vhost formats, and partial apply.
+- [RabbitMQ — Metadata Store/Khepri](https://www.rabbitmq.com/docs/metadata-store): schema vs. payloads, Raft metadata, Khepri 4.3+.
+- [RabbitMQ — Clustering with Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): metadata majority and cluster recovery.
 - [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): node identity, peer discovery, cluster membership.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft members, publisher confirms và data safety assumptions.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only data, replay, offsets và retention.
-- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): source/destination message movement và AMQP safety.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft members, publisher confirms, and data safety assumptions.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only data, replay, offsets, and retention.
+- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): source/destination message movement and AMQP safety.
 - [RabbitMQ — Configuring Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic): `ack-mode=on-confirm`, runtime parameter storage.
-- [RabbitMQ — Federation](https://www.rabbitmq.com/docs/federation): liên kết nhiều clusters và data flow semantics.
-- [RabbitMQ — Runtime Parameters](https://www.rabbitmq.com/docs/parameters): tham số động trong metadata/definitions.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): nhận trách nhiệm message và redelivery.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): confirms, retransmit, duplicate và idempotency.
+- [RabbitMQ — Federation](https://www.rabbitmq.com/docs/federation): linking clusters and data flow semantics.
+- [RabbitMQ — Runtime Parameters](https://www.rabbitmq.com/docs/parameters): dynamic parameters in metadata/definitions.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): taking responsibility for messages and redelivery.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): confirms, retransmits, duplicates, and idempotency.
 - [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): version compatibility/rolling upgrade guidelines.
-- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): capacity, storage, availability và vận hành.
+- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): capacity, storage, availability, and operations.
 - [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitTemplate confirms/returns, consumer acknowledgements, listener recovery.
 - [Spring Boot — RabbitMQ AMQP Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): AMQP 0-9-1 configuration, reliable publishers and consumers.
-
-
-
-
-
-
-
-
-

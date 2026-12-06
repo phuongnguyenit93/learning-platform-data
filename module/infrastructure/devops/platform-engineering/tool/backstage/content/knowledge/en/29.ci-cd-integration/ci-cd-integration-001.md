@@ -1,33 +1,33 @@
-# Thiết kế pipeline kiểm tra, build và đóng gói Backstage
+# Designing a Backstage Testing, Build, and Packaging Pipeline
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Backstage là một ứng dụng TypeScript chạy theo mô hình monorepo Yarn workspaces. Một thay đổi trong portal có thể ảnh hưởng frontend app, backend package, plugin, module, Catalog processor, Software Template, TechDocs hoặc cấu hình triển khai. Vì vậy, pipeline CI/CD cần kiểm tra toàn bộ những phần liên quan trước khi tạo artifact có thể triển khai.
+Backstage is a TypeScript application built as a Yarn workspaces monorepo. A change in the portal can affect the frontend app, backend packages, plugins, modules, Catalog processors, Software Templates, TechDocs, or deployment configurations. Therefore, the CI/CD pipeline must validate all relevant parts before producing a deployable artifact.
 
-Pipeline tốt phải trả lời được bốn câu hỏi:
+A good pipeline must answer four questions:
 
-1. Mã nguồn có cài dependency tái lập được, lint sạch, type-check và test thành công không?
-2. Cấu hình và nội dung portal có hợp lệ với các plugin đã cài không?
-3. Frontend/backend có build được và Docker image có đóng gói được không?
-4. Artifact nào đã được kiểm tra, được tạo từ commit nào và có thể triển khai lại đúng phiên bản đó không?
+1. Can the source code install dependencies reproducibly, lint cleanly, type-check, and pass tests?
+2. Are the portal configuration and content valid against the installed plugins?
+3. Do the frontend/backend build successfully and can the Docker image be packaged?
+4. Which artifact was tested, which commit produced it, and can that exact version be redeployed?
 
-Trong developer portal DEVOPS_BACKSTAGE, Software Catalog và ownership metadata kết hợp với Software Templates, TechDocs và các tích hợp DevOps để tạo trải nghiệm tự phục vụ. CI/CD cần bảo vệ cả code lẫn nội dung cấu hình điều khiển các luồng này, bởi một YAML sai, một dependency không tương thích hoặc một plugin backend thiếu build output đều có thể làm portal lỗi khi khởi động.
+In the DEVOPS_BACKSTAGE developer portal, the Software Catalog and ownership metadata combine with Software Templates, TechDocs, and DevOps integrations to deliver a self-service experience. CI/CD must protect both the code and the configuration content driving these flows, because a malformed YAML file, an incompatible dependency, or a backend plugin missing build output can all cause the portal to fail at startup.
 
-Bài học thuộc chương **Tích hợp CI/CD** của module DEVOPS_BACKSTAGE. Sau bài học, bạn có thể:
+This lesson belongs to the **CI/CD Integration** chapter of the DEVOPS_BACKSTAGE module. After this lesson, you will be able to:
 
-1. Thiết kế pipeline cho pull request, protected branch và release.
-2. Cài dependency theo lockfile và phiên bản Node/Yarn đã pin.
-3. Chạy lint, TypeScript check, deprecation scan, unit test và build.
-4. Kiểm tra cấu hình Backstage cùng các nội dung Catalog/Template/TechDocs.
-5. Build backend bundle và Docker image đúng build context.
-6. Quản lý artifact, image tag/digest, secrets, cache và quyền pipeline.
-7. Thiết kế kiểm thử sau build, promotion và rollback.
+1. Design pipelines for pull requests, protected branches, and releases.
+2. Install dependencies using the lockfile and pinned Node/Yarn versions.
+3. Run lint, TypeScript checks, deprecation scans, unit tests, and builds.
+4. Validate Backstage configuration along with Catalog/Template/TechDocs content.
+5. Build the backend bundle and Docker image with the correct build context.
+6. Manage artifacts, image tags/digests, secrets, caches, and pipeline permissions.
+7. Design post-build testing, promotion, and rollback.
 
-## 2. Hiểu cấu trúc build và artifact của Backstage
+## 2. Understanding Backstage Build Structure and Artifacts
 
-### 2.1. Monorepo Yarn workspaces
+### 2.1. Yarn Workspaces Monorepo
 
-Một Backstage app thường có cấu trúc rút gọn:
+A Backstage app typically has a simplified structure:
 
 ```text
 backstage/
@@ -48,19 +48,19 @@ backstage/
     workflows/
 ```
 
-`packages/app` chứa frontend app, `packages/backend` chứa backend entry point và các plugin/module được đăng ký. `plugins/` có thể chứa plugin nội bộ. Tất cả package được quản lý bằng Yarn workspaces và có thể phụ thuộc lẫn nhau.
+`packages/app` contains the frontend app, and `packages/backend` contains the backend entry point and registered plugins/modules. `plugins/` can contain internal plugins. All packages are managed via Yarn workspaces and may depend on one another.
 
-Điều này ảnh hưởng trực tiếp đến CI:
+This directly impacts CI:
 
-- Cài dependency từ root để Yarn giải quyết workspace graph.
-- Commit `yarn.lock` và dùng immutable install để CI không tự sửa lockfile.
-- Chạy các lệnh repo-wide từ root khi cần kiểm tra toàn monorepo.
-- Khi build backend, phải bảo đảm local workspace dependencies đã được build/bundle.
-- Docker build context thường là root repository, dù Dockerfile nằm trong `packages/backend`.
+- Install dependencies from the root so Yarn resolves the workspace graph.
+- Commit `yarn.lock` and use immutable installs so CI does not silently modify the lockfile.
+- Run repo-wide commands from the root when validating the entire monorepo.
+- When building the backend, ensure local workspace dependencies have been built/bundled.
+- The Docker build context is typically the repository root, even though the Dockerfile resides in `packages/backend`.
 
-Không chạy `npm install` riêng bên trong từng package của Backstage monorepo. Cách đó có thể tạo nhiều dependency trees và làm sai workspace resolution.
+Do not run `npm install` separately inside individual packages of a Backstage monorepo. Doing so can create multiple dependency trees and break workspace resolution.
 
-### 2.2. Ba lớp artifact
+### 2.2. Three Layers of Artifacts
 
 ```mermaid
 flowchart TD
@@ -74,57 +74,57 @@ flowchart TD
     S --> D --> V --> B --> K --> R --> P
 ```
 
-Có thể phân biệt:
+We can distinguish:
 
-| Artifact | Nội dung | Mục đích |
+| Artifact | Contents | Purpose |
 | --- | --- | --- |
-| Workspace build output | `dist`, type declarations, frontend assets và backend bundle | Kiểm tra package build |
-| Backend bundle | Backend code cùng production dependency metadata cần thiết | Đóng gói runtime |
-| Container image | Frontend/backend và production dependencies | Đơn vị triển khai |
+| Workspace build output | `dist`, type declarations, frontend assets, and backend bundle | Verify package builds |
+| Backend bundle | Backend code along with required production dependency metadata | Runtime packaging |
+| Container image | Frontend/backend and production dependencies | Deployment unit |
 
-Với cấu hình mặc định, `@backstage/plugin-app-backend` phục vụ frontend build từ backend. Docker image thường chứa cả frontend và backend trong cùng một image. Một số kiến trúc có thể tách frontend và backend thành các image riêng, nhưng cần thiết kế deployment tương ứng.
+With the default configuration, `@backstage/plugin-app-backend` serves the frontend build from the backend. The Docker image usually contains both frontend and backend in a single image. Some architectures may separate frontend and backend into distinct images, but require corresponding deployment designs.
 
-### 2.3. Phân biệt CI và CD
+### 2.3. Distinguishing CI and CD
 
-- **Continuous Integration (CI):** xác minh thay đổi có thể tích hợp an toàn vào nhánh chính.
-- **Continuous Delivery/Deployment (CD):** đóng gói, phát hành, promotion và triển khai artifact qua môi trường.
+- **Continuous Integration (CI):** verifies that changes can be safely integrated into the main branch.
+- **Continuous Delivery/Deployment (CD):** packages, releases, promotes, and deploys artifacts across environments.
 
-CI không cần quyền production. Pull request từ fork hoặc nhánh chưa tin cậy chỉ chạy validation không có secret publish/deploy. CD chạy sau khi code đã được merge vào protected branch hoặc được phê duyệt trong release workflow.
+CI does not need production permissions. Pull requests from forks or untrusted branches only run validation without publish/deploy secrets. CD runs after code has been merged into a protected branch or approved in a release workflow.
 
-## 3. Thiết kế các stage của pipeline
+## 3. Designing Pipeline Stages
 
-### 3.1. Pipeline cho pull request
+### 3.1. Pull Request Pipeline
 
-Một pull request nên chạy các bước:
+A pull request should run the following steps:
 
-1. Checkout đúng commit và thiết lập Node/Yarn theo repository.
-2. Cài dependency bằng `yarn install --immutable`.
-3. Lint toàn bộ package hoặc phạm vi package bị ảnh hưởng.
-4. Type-check toàn dự án.
-5. Kiểm tra deprecated API khi cần.
-6. Chạy unit/integration tests.
-7. Validate cấu hình Backstage.
-8. Build package và backend bundle.
-9. Build Docker image để xác nhận khả năng đóng gói, nếu thời gian CI cho phép.
+1. Check out the exact commit and set up Node/Yarn according to the repository.
+2. Install dependencies with `yarn install --immutable`.
+3. Lint all packages or the affected package scope.
+4. Type-check the entire project.
+5. Check for deprecated APIs as needed.
+6. Run unit/integration tests.
+7. Validate Backstage configuration.
+8. Build packages and the backend bundle.
+9. Build the Docker image to verify packaging capability, if CI time permits.
 
-Các bước lint/type-check/test thường chạy trước full build để phản hồi nhanh. Docker build chạy sau build vì Dockerfile host-build cần backend bundle đã được tạo.
+Lint/type-check/test steps usually run before the full build for faster feedback. The Docker build runs after the build because the host-build Dockerfile requires the backend bundle to already be generated.
 
-### 3.2. Pipeline sau khi merge
+### 3.2. Post-Merge Pipeline
 
-Sau khi merge vào protected branch:
+After merging into a protected branch:
 
-1. Chạy lại các kiểm tra bắt buộc hoặc dùng kết quả đã được bảo vệ bằng commit SHA.
-2. Build Docker image với tag bất biến theo commit hoặc release version.
-3. Quét image và dependencies.
-4. Tạo SBOM và provenance nếu hệ thống hỗ trợ.
-5. Push image lên container registry.
-6. Lưu digest của image.
-7. Triển khai vào staging và chạy smoke test.
-8. Promotion cùng image digest sang production qua approval/protected environment.
+1. Re-run required checks or use results protected by the commit SHA.
+2. Build the Docker image with an immutable tag tied to the commit or release version.
+3. Scan the image and dependencies.
+4. Generate an SBOM and provenance if supported by the system.
+5. Push the image to the container registry.
+6. Record the image digest.
+7. Deploy to staging and run smoke tests.
+8. Promote the same image digest to production via approval/protected environment.
 
-Không build lại image khác cho production sau khi staging đã xác minh. Promotion cùng digest giúp bảo đảm artifact chạy production đúng artifact đã được kiểm tra.
+Do not rebuild a different image for production after staging has verified it. Promoting the same digest ensures the artifact running in production is the exact artifact that was tested.
 
-### 3.3. Sơ đồ tổng thể
+### 3.3. Overall Diagram
 
 ```mermaid
 flowchart TD
@@ -144,17 +144,17 @@ flowchart TD
     DB --> M --> IMG --> REG --> ST --> AP --> PROD
 ```
 
-Nếu một bước bắt buộc thất bại, pipeline phải dừng và không phát hành artifact. Không cho phép deploy chỉ vì một job kiểm tra bị skip hoặc được đánh dấu `continue-on-error`.
+If a required step fails, the pipeline must stop and not release an artifact. Do not allow deployment just because a check job was skipped or marked `continue-on-error`.
 
-## 4. Chuẩn hóa môi trường build
+## 4. Standardizing the Build Environment
 
-### 4.1. Pin Node.js và Yarn
+### 4.1. Pinning Node.js and Yarn
 
-Backstage hỗ trợ các phiên bản Node.js theo compatibility matrix của release đang dùng. Tài liệu hiện hành hướng dẫn Node.js 24 hoặc 26 cho app mới; cần chọn phiên bản được release Backstage và native dependencies hỗ trợ, sau đó dùng cùng phiên bản trong developer machine, CI và Docker build.
+Backstage supports Node.js versions according to the compatibility matrix of the release in use. Current documentation guides using Node.js 24 or 26 for new apps; choose a version supported by the Backstage release and native dependencies, then use that same version across developer machines, CI, and Docker builds.
 
-Yarn version nên được pin trong `package.json` qua trường `packageManager` hoặc cơ chế Corepack của repository. Không dùng `yarn@latest` trong CI vì cùng một commit có thể cài dependency khác nhau ở những lần chạy khác nhau.
+The Yarn version should be pinned in `package.json` via the `packageManager` field or the repository's Corepack mechanism. Do not use `yarn@latest` in CI because the same commit may install different dependencies across runs.
 
-Ví dụ thiết lập:
+Example configuration:
 
 ```json
 {
@@ -162,115 +162,115 @@ Ví dụ thiết lập:
 }
 ```
 
-Version trên chỉ là ví dụ; dùng giá trị thực tế mà repository đã pin.
+The version above is just an example; use the actual value pinned by the repository.
 
-### 4.2. Immutable install
+### 4.2. Immutable Install
 
 ```bash
 corepack enable
 yarn install --immutable
 ```
 
-`--immutable` làm pipeline thất bại nếu cài dependency cần thay đổi lockfile. Điều này giúp phát hiện package manifest và `yarn.lock` không đồng bộ.
+`--immutable` causes the pipeline to fail if installing dependencies requires modifying the lockfile. This detects when package manifests and `yarn.lock` are out of sync.
 
-Các nguyên tắc:
+Principles:
 
-- Commit `yarn.lock`, `.yarnrc.yml` và các file Yarn release/cache mà repository sử dụng.
-- Cache Yarn download cache theo lockfile và OS/Node version khi cần.
-- Không cache build output hoặc `node_modules` giữa các commit một cách thiếu kiểm soát.
-- Không dùng cache để thay thế install; cache chỉ tăng tốc tải dependency.
-- Nếu dùng Yarn Zero-Installs, tuân thủ đúng cấu hình repository và xác minh cache trong CI.
+- Commit `yarn.lock`, `.yarnrc.yml`, and any Yarn release/cache files used by the repository.
+- Cache the Yarn download cache keyed by lockfile and OS/Node version when needed.
+- Do not cache build outputs or `node_modules` across commits without strict controls.
+- Do not use caching as a replacement for installation; caching only speeds up dependency downloads.
+- If using Yarn Zero-Installs, follow the repository's exact configuration and verify the cache in CI.
 
-### 4.3. Reproducible build
+### 4.3. Reproducible Builds
 
-Để build có thể tái lập:
+To make builds reproducible:
 
-- Build từ commit SHA cố định.
-- Pin Node.js, Yarn, package versions và Docker base image.
-- Dùng immutable install.
-- Không tải dependency không pin trong bước build.
-- Không đưa timestamp hoặc secret động vào artifact nếu không cần.
-- Ghi nhận commit SHA, build run ID và image digest.
+- Build from a fixed commit SHA.
+- Pin Node.js, Yarn, package versions, and the Docker base image.
+- Use immutable installs.
+- Do not download unpinned dependencies during the build step.
+- Do not embed dynamic timestamps or secrets into artifacts unless necessary.
+- Record the commit SHA, build run ID, and image digest.
 
-Docker host-build yêu cầu Node version trên CI runner tương thích với Node version trong base image. Native module như SQLite hoặc các dependency dùng `node-gyp` có thể lỗi nếu hai môi trường lệch nhau.
+Docker host builds require the Node version on the CI runner to be compatible with the Node version in the base image. Native modules such as SQLite or dependencies using `node-gyp` may fail if the two environments diverge.
 
-## 5. Các bước kiểm tra mã nguồn
+## 5. Source Code Verification Steps
 
 ### 5.1. Lint
 
-Backstage CLI cung cấp repo lint:
+Backstage CLI provides repository linting:
 
 ```bash
 yarn backstage-cli repo lint
 ```
 
-Lệnh này chạy ESLint trên các package trong monorepo. Nếu repository có script `lint` riêng, hãy xác minh script đó có bao phủ package/plugin mới hay chỉ chạy trên phạm vi thay đổi.
+This command runs ESLint across the packages in the monorepo. If the repository has a custom `lint` script, verify whether it covers new packages/plugins or only runs on changed scopes.
 
-Không bỏ qua lint cho package mới chỉ vì package chưa được import vào frontend/backend. Plugin có thể được build và publish độc lập.
+Do not skip linting for a new package just because it has not yet been imported into the frontend/backend. Plugins can be built and published independently.
 
-### 5.2. TypeScript check
+### 5.2. TypeScript Check
 
-Có thể dùng:
+You can use:
 
 ```bash
 yarn tsc:full
 ```
 
-`tsc:full` chạy type check đầy đủ với cấu hình chặt hơn incremental compile. Nếu repository chưa có script này, xem `package.json` hiện tại và dùng lệnh TypeScript/Backstage CLI đã được cấu hình.
+`tsc:full` runs a full type check with stricter settings than incremental compilation. If the repository does not yet have this script, inspect the current `package.json` and use the configured TypeScript/Backstage CLI command.
 
-Type checking không thay thế package build. Build còn phát hiện lỗi bundling, import, package role và dependency mà một lượt type-check có thể chưa bộc lộ.
+Type checking does not replace package builds. Building also catches bundling, import, package role, and dependency errors that a type-check pass may not expose.
 
-### 5.3. Deprecated API scan
+### 5.3. Deprecated API Scan
 
 ```bash
 yarn backstage-cli repo list-deprecations
 ```
 
-Lệnh này giúp phát hiện API Backstage đã deprecated. Có thể dùng trong mọi pull request hoặc bật chặt hơn khi chuẩn bị nâng cấp Backstage. Nếu repository đang có deprecation cũ, đặt baseline và ngăn phát sinh deprecation mới thay vì bỏ hẳn bước kiểm tra.
+This command helps detect deprecated Backstage APIs. It can be used in every pull request or enforced more strictly when preparing for a Backstage upgrade. If the repository has existing deprecations, establish a baseline and prevent new deprecations instead of removing the check entirely.
 
-### 5.4. Unit và integration tests
+### 5.4. Unit and Integration Tests
 
 ```bash
 yarn backstage-cli repo test
 ```
 
-Backstage CLI tự chọn test runner theo cấu hình từng package và chạy test suite trong monorepo.
+Backstage CLI automatically selects the test runner based on each package's configuration and runs the test suite across the monorepo.
 
-Nên kiểm thử:
+You should test:
 
-- Frontend component và page plugin.
-- Backend plugin/module, router và service factory.
-- Catalog processors, entity providers và permission policies.
-- Scaffolder actions và template workflows.
-- Database migration, repository và transaction.
-- Integration clients và error handling.
-- Các contract giữa plugin nội bộ và core services.
+- Frontend components and plugin pages.
+- Backend plugins/modules, routers, and service factories.
+- Catalog processors, entity providers, and permission policies.
+- Scaffolder actions and template workflows.
+- Database migrations, repositories, and transactions.
+- Integration clients and error handling.
+- Contracts between internal plugins and core services.
 
-Test có dependency ngoài như PostgreSQL, Redis, Git provider hoặc Kubernetes nên dùng service container/mock phù hợp. Không để test gọi production integration hoặc dùng credential thật.
+Tests with external dependencies such as PostgreSQL, Redis, Git providers, or Kubernetes should use appropriate service containers/mocks. Do not let tests call production integrations or use real credentials.
 
-### 5.5. End-to-end tests
+### 5.5. End-to-End Tests
 
-Khi cần kiểm tra luồng người dùng, thêm Playwright/E2E suite:
+When user flows need to be verified, add a Playwright/E2E suite:
 
 ```bash
 yarn test:e2e
 ```
 
-Ví dụ luồng có thể kiểm tra:
+Example flows to test:
 
-- Người dùng đăng nhập và mở Software Catalog.
-- Entity detail hiển thị owner, lifecycle và links.
-- Software Template có thể load form và validate input.
-- Backend API trả response đúng.
-- TechDocs page mở được khi nội dung đã được build/publish.
+- User signs in and opens the Software Catalog.
+- Entity detail displays owner, lifecycle, and links.
+- Software Template loads the form and validates inputs.
+- Backend API returns the expected response.
+- TechDocs page opens when documentation has been built/published.
 
-E2E tests tốn thời gian và cần môi trường chạy app. Có thể chạy smoke subset trên pull request và chạy full suite trên merge/nightly.
+E2E tests are time-consuming and require a running app environment. You can run a smoke subset on pull requests and the full suite on merge/nightly.
 
-## 6. Kiểm tra cấu hình và nội dung portal
+## 6. Validating Portal Configuration and Content
 
-### 6.1. Validate app-config
+### 6.1. Validating app-config
 
-Backstage CLI có lệnh:
+Backstage CLI provides the command:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -278,74 +278,74 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-- `--strict` kiểm tra cấu trúc config theo schema.
-- `--lax` cho phép các environment variable chưa resolve trong CI, nơi không có production secrets.
-- Nhiều `--config` cho phép kiểm tra cả config mặc định và config production.
+- `--strict` validates the config structure against the schema.
+- `--lax` allows unresolved environment variables in CI, where production secrets are absent.
+- Multiple `--config` flags allow checking both the default config and production config.
 
-Lệnh này kiểm tra cấu trúc và schema, không chứng minh endpoint bên ngoài đang hoạt động hoặc credential có quyền đúng. Những kiểm tra runtime cần integration/smoke tests riêng.
+This command checks structure and schema; it does not prove external endpoints are operational or credentials have the right permissions. Runtime checks require separate integration/smoke tests.
 
-Không đưa secret thật vào file config chỉ để vượt qua config check. Dùng placeholder environment variable và cấu hình secret ở runtime.
+Do not put real secrets into config files just to pass the config check. Use environment variable placeholders and configure secrets at runtime.
 
-### 6.2. Kiểm tra Catalog descriptor
+### 6.2. Validating Catalog Descriptors
 
-Catalog descriptor là YAML có thể điều khiển entity, ownership, relations, location và placeholder reads. Pipeline nên:
+Catalog descriptors are YAML files that control entities, ownership, relations, locations, and placeholder reads. The pipeline should:
 
-- Parse YAML để phát hiện syntax error.
-- Kiểm tra `apiVersion`, `kind`, `metadata.name`, `spec.owner` và field bắt buộc theo kind.
-- Kiểm tra entity reference và naming convention.
-- Kiểm tra URL/location có host nằm trong allowlist.
-- Kiểm tra thay đổi owner/lifecycle/system/domain có phù hợp policy.
-- Chạy test cho custom processor/provider nếu descriptor phụ thuộc logic riêng.
+- Parse YAML to catch syntax errors.
+- Validate `apiVersion`, `kind`, `metadata.name`, `spec.owner`, and required fields per kind.
+- Validate entity references and naming conventions.
+- Check that URLs/locations use allowlisted hosts.
+- Check whether changes to owner/lifecycle/system/domain comply with policy.
+- Run tests for custom processors/providers if descriptors depend on custom logic.
 
-Backstage Catalog có validation khi ingest entity. CI có thể bổ sung script/schema validation hoặc test package riêng để fail sớm trước khi merge. Không giả định một YAML parser đơn thuần kiểm tra được toàn bộ Catalog semantic rules.
+Backstage Catalog performs validation during entity ingestion. CI can add validation scripts/schemas or dedicated package tests to fail early before merge. Do not assume a simple YAML parser can validate all Catalog semantic rules.
 
-### 6.3. Kiểm tra Software Templates
+### 6.3. Validating Software Templates
 
-Với mỗi template:
+For each template:
 
-- Parse `template.yaml` và kiểm tra `apiVersion`, `kind: Template`, metadata và spec.
-- Kiểm tra `parameters` và `steps` có cấu trúc hợp lệ.
-- Xác nhận action ID được đăng ký trong backend.
-- Kiểm tra input/output mapping giữa các step.
-- Test custom action với input hợp lệ, thiếu field và dữ liệu không tin cậy.
-- Kiểm tra repository target và publish permission.
+- Parse `template.yaml` and validate `apiVersion`, `kind: Template`, metadata, and spec.
+- Check that `parameters` and `steps` have valid structure.
+- Verify action IDs are registered in the backend.
+- Check input/output mapping between steps.
+- Test custom actions with valid inputs, missing fields, and untrusted data.
+- Check target repositories and publish permissions.
 
-Không để CI tự động publish repository thật khi test template. Dùng mock action, test SCM provider hoặc sandbox organization.
+Do not let CI automatically publish real repositories when testing templates. Use mock actions, test SCM providers, or sandbox organizations.
 
-### 6.4. Kiểm tra TechDocs
+### 6.4. Validating TechDocs
 
-Nếu thay đổi `mkdocs.yml`, docs source hoặc TechDocs plugin:
+If `mkdocs.yml`, docs sources, or TechDocs plugins change:
 
-- Kiểm tra YAML và cấu trúc MkDocs.
-- Build documentation trong CI bằng TechDocs generator phù hợp với cấu hình tổ chức.
-- Xác minh plugin dependencies và link nội bộ.
-- Kiểm tra entity annotation `backstage.io/techdocs-ref` trỏ tới nguồn hợp lệ.
-- Không để build docs phụ thuộc secret production không cần thiết.
+- Validate YAML and MkDocs structure.
+- Build documentation in CI using the TechDocs generator matching the organization's configuration.
+- Verify plugin dependencies and internal links.
+- Check that the `backstage.io/techdocs-ref` entity annotation points to a valid source.
+- Do not let docs builds depend on unnecessary production secrets.
 
-TechDocs build có thể chạy local hoặc trong container theo `techdocs.generator.runIn`. Chọn môi trường build nhất quán với production và chỉ chạy trên package/entity có tài liệu thay đổi nếu pipeline hỗ trợ incremental checks.
+TechDocs builds can run locally or in a container per `techdocs.generator.runIn`. Choose a build environment consistent with production and only run on packages/entities with changed documentation if the pipeline supports incremental checks.
 
-## 7. Build package và backend bundle
+## 7. Building Packages and the Backend Bundle
 
-### 7.1. Build toàn bộ package
+### 7.1. Building All Packages
 
 ```bash
 yarn build:all
 ```
 
-Trong app được tạo theo Backstage template, script này thường gọi `backstage-cli repo build --all`. Nó build package trong monorepo và tạo backend bundle mà Docker packaging cần.
+In apps created from the Backstage template, this script typically invokes `backstage-cli repo build --all`. It builds the packages in the monorepo and generates the backend bundle needed for Docker packaging.
 
-Lợi ích:
+Benefits:
 
-- Phát hiện lỗi build không xuất hiện trong type-check.
-- Xác nhận local workspace dependency có thể được bundle.
-- Xác nhận frontend/backend package roles tương thích.
-- Tạo output để bước Docker image dùng.
+- Detects build errors that do not appear in type-checking.
+- Confirms local workspace dependencies can be bundled.
+- Confirms frontend/backend package roles are compatible.
+- Produces output consumed by the Docker image step.
 
-Với monorepo lớn, có thể dùng phạm vi package bị ảnh hưởng để phản hồi nhanh trong PR, nhưng vẫn nên có full repo build trên protected branch hoặc nightly.
+For large monorepos, affected package scoping can be used for faster PR feedback, while still running a full repo build on protected branches or nightly.
 
-### 7.2. Build backend riêng
+### 7.2. Building the Backend Separately
 
-Trong host-build flow của Docker, các bước thường dùng:
+In the Docker host-build flow, common steps are:
 
 ```bash
 yarn install --immutable
@@ -353,28 +353,28 @@ yarn tsc
 yarn build:backend
 ```
 
-`yarn build:backend` thường gọi script build của workspace backend để tạo `packages/backend/dist/`. Một số repository dùng tên workspace khác hoặc script khác; phải dùng đúng script đã được sinh trong app.
+`yarn build:backend` usually calls the backend workspace's build script to generate `packages/backend/dist/`. Some repositories use different workspace names or scripts; use the exact script generated in the app.
 
-Không nhầm `yarn build:all` và `yarn build:backend`:
+Do not confuse `yarn build:all` and `yarn build:backend`:
 
-- `build:all` phục vụ build các package trong monorepo.
-- `build:backend` tạo backend bundle cho app cụ thể.
+- `build:all` builds packages across the monorepo.
+- `build:backend` creates the backend bundle for the specific app.
 
-Có thể chạy cả hai khi pipeline cần full package validation và image của backend.
+Both can be run when the pipeline needs full package validation and the backend image.
 
-### 7.3. Build frontend độc lập khi cần
+### 7.3. Building the Frontend Independently When Needed
 
-Nếu frontend được triển khai riêng, cần build app package bằng package build command tương ứng, ví dụ `backstage-cli package build` với role frontend theo package metadata. Không giả định output frontend độc lập luôn được tạo bởi backend build.
+If the frontend is deployed separately, build the app package using the corresponding package build command, e.g., `backstage-cli package build` with the frontend role per package metadata. Do not assume standalone frontend output is always produced by the backend build.
 
-Với mô hình mặc định có `plugin-app-backend`, frontend build được đóng gói và phục vụ cùng backend. Chỉ tách frontend/backend khi hạ tầng và routing đã hỗ trợ rõ ràng.
+In the default model with `plugin-app-backend`, the frontend build is packaged and served with the backend. Only separate frontend/backend when infrastructure and routing explicitly support it.
 
-## 8. Đóng gói Docker image
+## 8. Packaging the Docker Image
 
-### 8.1. Host build và Docker build
+### 8.1. Host Build vs. Docker Build
 
-Backstage khuyến nghị host build: cài dependency, type-check và build backend bundle trên CI runner; Docker chỉ đóng gói output. Cách này thường nhanh hơn và tận dụng cache tốt hơn full multi-stage build.
+Backstage recommends a host build: install dependencies, type-check, and build the backend bundle on the CI runner; Docker only packages the output. This approach is usually faster and utilizes caches better than a full multi-stage build.
 
-Ví dụ:
+Example:
 
 ```bash
 yarn install --immutable
@@ -385,53 +385,53 @@ docker image build . \
   --tag backstage:local
 ```
 
-Build context là repository root vì Dockerfile cần `yarn.lock`, root `package.json`, Yarn configuration và backend bundle. Không chạy lệnh docker build với context `packages/backend` nếu Dockerfile cần file ở root.
+The build context is the repository root because the Dockerfile needs `yarn.lock`, root `package.json`, Yarn configuration, and the backend bundle. Do not run `docker build` with `packages/backend` as the context if the Dockerfile requires root files.
 
-### 8.2. Dùng script build-image
+### 8.2. Using the build-image Script
 
-Một số Backstage app có script:
+Some Backstage apps have the script:
 
 ```bash
 yarn build-image
 ```
 
-Script này gọi Docker build với context và Dockerfile phù hợp với app template. Bước này cần backend bundle đã build trước. Dùng script hiện có giúp tránh lệch đường dẫn Dockerfile/context; nếu repository tùy chỉnh Dockerfile, kiểm tra lại script.
+This script invokes Docker build with the context and Dockerfile matching the app template. This step requires the backend bundle to be built beforehand. Using the existing script avoids Dockerfile/context path mismatches; if the repository customizes the Dockerfile, re-verify the script.
 
-### 8.3. Dockerfile và runtime image
+### 8.3. Dockerfile and Runtime Image
 
-Dockerfile mặc định thường nằm ở `packages/backend/Dockerfile`. Image có thể chứa:
+The default Dockerfile is typically located at `packages/backend/Dockerfile`. The image may contain:
 
-- Backend bundle.
-- Frontend assets được phục vụ bởi App backend plugin.
+- The backend bundle.
+- Frontend assets served by the App backend plugin.
 - Production dependencies.
-- Các config file cần cho runtime.
-- Tài nguyên runtime bổ sung mà plugin yêu cầu.
+- Config files required at runtime.
+- Additional runtime resources required by plugins.
 
-Các thực hành quan trọng:
+Key practices:
 
-- Dùng Node base image cùng version với host build.
-- Chạy process bằng user không phải root, thường là `node`.
-- Đặt `NODE_ENV=production`.
-- Chỉ cài production dependencies trong final image.
-- Giữ `.dockerignore` loại bỏ `.git`, cache, node_modules và local config.
-- Không copy secret, `.env` hoặc `app-config.*.local.yaml` vào image.
-- Pin base image bằng version/digest theo quy trình cập nhật bảo mật.
+- Use a Node base image with the same version as the host build.
+- Run the process as a non-root user, typically `node`.
+- Set `NODE_ENV=production`.
+- Install only production dependencies in the final image.
+- Keep `.dockerignore` excluding `.git`, caches, `node_modules`, and local configs.
+- Do not copy secrets, `.env`, or `app-config.*.local.yaml` into the image.
+- Pin the base image by version/digest according to security update procedures.
 
-Image mặc định của Backstage không biến cấu hình development thành production-ready. Cần thiết lập authentication provider phù hợp và database persistent; Guest auth provider mặc định không dành cho môi trường containerized production.
+The default Backstage image does not turn development configuration into production-ready configuration. You must configure an appropriate authentication provider and persistent database; the default Guest auth provider is not intended for containerized production environments.
 
-### 8.4. Kiểm tra image
+### 8.4. Verifying the Image
 
-CI nên xác minh:
+CI should verify:
 
-- Image build thành công.
-- Runtime command và config paths đúng.
-- Container khởi động được trong môi trường test.
-- Health/readiness endpoint hoạt động theo cấu hình app.
-- App kết nối được database và integration giả lập.
-- Container chạy non-root và không cần mount source code.
-- Không có secret trong layer, environment hoặc image metadata.
+- The image builds successfully.
+- Runtime command and config paths are correct.
+- The container starts in a test environment.
+- Health/readiness endpoints operate according to app configuration.
+- The app connects to a database and mocked integrations.
+- The container runs as non-root and does not require mounting source code.
+- No secrets exist in layers, environment, or image metadata.
 
-Có thể chạy:
+You can run:
 
 ```bash
 docker image build . \
@@ -442,13 +442,13 @@ docker image build . \
 docker run --rm -p 7007:7007 backstage:ci
 ```
 
-Trong CI, dùng smoke-test container với test database/config riêng, đợi readiness và gửi request kiểm tra. Không mở port hoặc gọi production database từ job pull request.
+In CI, use a smoke-test container with a dedicated test database/config, wait for readiness, and send test requests. Do not open ports or call a production database from a pull request job.
 
-## 9. Ví dụ GitHub Actions workflow
+## 9. Example GitHub Actions Workflow
 
-### 9.1. Pull request validation
+### 9.1. Pull Request Validation
 
-Ví dụ workflow dưới đây minh họa các lệnh CI phổ biến. Tên script và phiên bản Node/Yarn phải khớp repository; action bên thứ ba nên được pin bằng full commit SHA trong môi trường production.
+The workflow example below illustrates common CI commands. Script names and Node/Yarn versions must match the repository; third-party actions should be pinned by full commit SHA in production environments.
 
 ```yaml
 name: Backstage CI
@@ -509,19 +509,19 @@ jobs:
         run: yarn build-image
 ```
 
-Workflow này không cấp quyền ghi package registry hoặc deploy. Docker build chỉ chạy sau merge vào `main`, giảm thời gian cho PR và không cấp secret cho code chưa tin cậy.
+This workflow grants no package registry write or deploy permissions. The Docker build only runs after merging to `main`, reducing PR duration and avoiding exposing secrets to untrusted code.
 
-### 9.2. Tách job build/publish image
+### 9.2. Separating Image Build/Publish Jobs
 
-Với production pipeline, nên tách các quyền:
+For production pipelines, permissions should be separated:
 
-- Job validation: `contents: read`, không có registry credential.
-- Job publish: chỉ chạy trên protected branch/tag; có quyền ghi registry.
-- Job deploy: dùng protected environment, approval và quyền triển khai riêng.
+- Validation job: `contents: read`, no registry credentials.
+- Publish job: runs only on protected branches/tags; has registry write permissions.
+- Deploy job: uses protected environments, approvals, and dedicated deployment permissions.
 
-Nếu dùng GitHub Container Registry, job publish cần `packages: write`. Có thể dùng GitHub OIDC cho cloud registry nếu provider hỗ trợ; tránh lưu access key dài hạn trong repository secrets.
+If using GitHub Container Registry, the publish job needs `packages: write`. GitHub OIDC can be used for cloud registries if supported by the provider; avoid storing long-lived access keys in repository secrets.
 
-Ví dụ các lệnh đóng gói sau khi host build đã tạo bundle:
+Example packaging commands after the host build generates the bundle:
 
 ```bash
 docker buildx build \
@@ -531,173 +531,173 @@ docker buildx build \
   .
 ```
 
-`GITHUB_SHA` là commit SHA do GitHub Actions cung cấp. Với CI khác, dùng biến commit SHA tương ứng; cú pháp shell cần điều chỉnh theo runner. Không dùng giá trị từ pull request title hoặc branch name làm shell command.
+`GITHUB_SHA` is the commit SHA provided by GitHub Actions. For other CI systems, use the corresponding commit SHA variable; shell syntax should be adjusted for the runner. Do not use values from pull request titles or branch names in shell commands.
 
-Sau khi push, lưu image digest do registry trả về. Deploy bằng digest thay vì chỉ dùng tag có thể bị ghi đè.
+After pushing, save the image digest returned by the registry. Deploy by digest instead of relying solely on tags that can be overwritten.
 
-### 9.3. Trigger và quyền an toàn
+### 9.3. Triggers and Safe Permissions
 
-- Chỉ build/push image từ protected branch hoặc release tag.
-- Không dùng `pull_request_target` để checkout và thực thi code PR với secret.
-- Không cấp `contents: write`, `packages: write` hoặc cloud deploy role cho job test.
-- Dùng environment protection/required reviewers cho production.
-- Không chạy script từ repository chưa tin cậy trong job có cloud credentials.
-- Pin action theo full commit SHA và bật dependency update automation.
+- Only build/push images from protected branches or release tags.
+- Do not use `pull_request_target` to check out and execute PR code with secrets.
+- Do not grant `contents: write`, `packages: write`, or cloud deploy roles to test jobs.
+- Use environment protection/required reviewers for production.
+- Do not run scripts from untrusted repositories in jobs that hold cloud credentials.
+- Pin actions by full commit SHA and enable dependency update automation.
 
-## 10. Artifact, versioning và supply chain
+## 10. Artifacts, Versioning, and Supply Chain
 
-### 10.1. Image tag
+### 10.1. Image Tags
 
-Một quy ước tag dễ truy vết:
+A traceable tagging convention:
 
-| Tag | Ý nghĩa | Có thể ghi đè? |
+| Tag | Meaning | Overwritable? |
 | --- | --- | --- |
-| `sha-<commit>` | Artifact từ một commit cụ thể | Không nên |
-| `vX.Y.Z` | Release version | Không |
-| `main` | Image mới nhất từ nhánh main | Có thể |
-| `latest` | Alias do registry quy định | Có thể |
+| `sha-<commit>` | Artifact from a specific commit | Should not be |
+| `vX.Y.Z` | Release version | No |
+| `main` | Latest image from main branch | Yes |
+| `latest` | Registry-defined alias | Yes |
 
-Production nên deploy image digest hoặc tag bất biến. Tag `main`/`latest` hữu ích cho thử nghiệm nhưng không đủ để tái lập một deployment cũ.
+Production should deploy an image digest or immutable tag. `main`/`latest` tags are useful for experimentation but are insufficient to reproduce a past deployment.
 
-### 10.2. SBOM và image scanning
+### 10.2. SBOM and Image Scanning
 
-Sau khi build:
+After building:
 
-- Quét OS packages và application dependencies.
-- Tạo Software Bill of Materials (SBOM).
-- Phân loại CVE theo mức độ, khả năng khai thác và runtime exposure.
-- Có policy chặn release khi có vulnerability nghiêm trọng chưa được chấp nhận.
-- Lưu scan report gắn với image digest.
+- Scan OS packages and application dependencies.
+- Generate a Software Bill of Materials (SBOM).
+- Triage CVEs by severity, exploitability, and runtime exposure.
+- Have a policy blocking releases when unaccepted critical vulnerabilities exist.
+- Store scan reports linked to the image digest.
 
-Không chỉ scan source dependencies. Native libraries và OS packages trong Docker base image cũng cần được cập nhật.
+Do not scan only source dependencies. Native libraries and OS packages in the Docker base image must also be kept up to date.
 
-### 10.3. Provenance và chữ ký
+### 10.3. Provenance and Signing
 
-Nếu registry/deployment platform hỗ trợ, tạo build provenance và ký image. Provenance nên gắn:
+If the registry/deployment platform supports it, generate build provenance and sign images. Provenance should bind:
 
-- Repository và commit SHA.
+- Repository and commit SHA.
 - Workflow/run identity.
 - Builder identity.
 - Base image digest.
-- Build parameters quan trọng.
+- Important build parameters.
 - Artifact digest.
 
-Ở bước deploy, xác minh chữ ký/provenance theo policy trước khi cho image chạy. Không coi tag hoặc tên image là bằng chứng nguồn gốc.
+At deployment time, verify the signature/provenance against policy before allowing the image to run. Do not treat image tags or names as proof of origin.
 
-### 10.4. Lưu artifact và retention
+### 10.4. Artifact Storage and Retention
 
-- Lưu test report, coverage, config validation log và SBOM.
-- Lưu image digest và commit SHA trong release record.
-- Retain image đủ lâu để rollback theo policy.
-- Không lưu secret, production config đã resolved hoặc raw task data nhạy cảm trong artifact.
-- Có thể dọn cache/build output cũ nhưng không xóa release image còn nằm trong rollback window.
+- Store test reports, coverage, config validation logs, and SBOMs.
+- Record the image digest and commit SHA in release records.
+- Retain images long enough for rollback per policy.
+- Do not store secrets, resolved production configs, or sensitive raw task data in artifacts.
+- Old caches/build outputs can be cleaned up, but do not delete release images still within the rollback window.
 
-## 11. CD: promotion, smoke test và rollback
+## 11. CD: Promotion, Smoke Tests, and Rollback
 
-### 11.1. Promotion qua môi trường
+### 11.1. Promoting Across Environments
 
-Một quy trình thường dùng:
+A typical flow:
 
-1. Publish image từ commit đã merge.
-2. Deploy image digest vào staging.
-3. Chạy smoke test và integration checks.
-4. Kiểm tra log, readiness, database migration và plugin initialization.
-5. Yêu cầu approval nếu release production cần người xác nhận.
-6. Deploy cùng image digest vào production.
+1. Publish image from merged commit.
+2. Deploy image digest to staging.
+3. Run smoke tests and integration checks.
+4. Inspect logs, readiness, database migrations, and plugin initialization.
+5. Require approval if production release requires human confirmation.
+6. Deploy the same image digest to production.
 
-Không build lại giữa staging và production. Thay đổi môi trường được truyền qua runtime config/secrets, không nhúng vào image.
+Do not rebuild between staging and production. Environment differences are passed via runtime config/secrets, not baked into the image.
 
-### 11.2. Runtime configuration
+### 11.2. Runtime Configuration
 
-Image nên chứa application code và production dependencies. Các giá trị theo môi trường như database connection, auth secret, Git token, base URL và feature flag được cung cấp qua secret/config management lúc runtime.
+The image should contain application code and production dependencies. Environment-specific values such as database connections, auth secrets, Git tokens, base URLs, and feature flags are provided via secret/config management at runtime.
 
-Kiểm tra:
+Verify:
 
-- Config schema hợp lệ.
-- Secret tồn tại và có scope đúng.
-- Auth provider production được cấu hình.
-- Database persistent và migration policy rõ ràng.
-- Catalog locations/integrations cần thiết có thể truy cập.
-- TechDocs storage/generator phù hợp.
+- Config schema is valid.
+- Secrets exist and have the right scopes.
+- Production auth provider is configured.
+- Database is persistent and migration policy is clear.
+- Required Catalog locations/integrations are reachable.
+- TechDocs storage/generator is appropriate.
 
-### 11.3. Smoke test sau deploy
+### 11.3. Post-Deploy Smoke Tests
 
-Smoke test không cần chạy toàn bộ test suite. Nó nên kiểm tra nhanh:
+Smoke tests do not need to run the entire test suite. They should quickly verify:
 
-- Backend health/readiness endpoint.
-- Frontend route trả HTTP success.
-- Catalog API trả dữ liệu entity mẫu.
-- Auth flow hoạt động theo provider đã cấu hình.
-- Database query/migration đã sẵn sàng.
-- Một integration quan trọng trả response hợp lệ.
+- Backend health/readiness endpoints.
+- Frontend routes return HTTP success.
+- Catalog API returns sample entity data.
+- Auth flow works with the configured provider.
+- Database queries/migrations are ready.
+- A key integration returns a valid response.
 
-Không để smoke test tạo repository, trigger deployment hoặc thay đổi production data trừ khi đó là test transaction có cleanup và được phê duyệt.
+Do not let smoke tests create repositories, trigger deployments, or mutate production data unless it is an approved test transaction with cleanup.
 
 ### 11.4. Rollback
 
-Nếu deployment lỗi:
+If a deployment fails:
 
-1. Dừng promotion tiếp theo.
-2. Thu thập image digest, commit SHA, config version và log.
-3. Rollback về image digest đã chạy ổn định trước đó.
-4. Xác minh migration có tương thích ngược không.
-5. Kiểm tra database/schema changes có cần forward-fix hay không.
-6. Ghi lại nguyên nhân và thêm regression test.
+1. Stop further promotion.
+2. Collect the image digest, commit SHA, config version, and logs.
+3. Roll back to the previously known-good image digest.
+4. Verify whether migrations are backward compatible.
+5. Check whether database/schema changes require a forward-fix.
+6. Document the root cause and add regression tests.
 
-Rollback image không tự rollback database migration. Thiết kế migration theo expand/contract và duy trì backward compatibility để ứng dụng cũ có thể chạy trong giai đoạn rollback.
+Rolling back an image does not automatically roll back database migrations. Design migrations using expand/contract and maintain backward compatibility so the previous application version can run during a rollback.
 
-## 12. Troubleshooting và bài tập thực hành
+## 12. Troubleshooting and Hands-On Exercise
 
-### 12.1. Lỗi thường gặp
+### 12.1. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `yarn install --immutable` thất bại | Manifest thay đổi nhưng lockfile chưa cập nhật | Chạy install ở local, review và commit `yarn.lock` |
-| CI dùng package version khác local | Node/Yarn không được pin | Đồng bộ Node, Corepack và `packageManager` |
-| Lint không tìm thấy plugin mới | Workspace/package chưa được cấu hình đúng | Kiểm tra workspace globs và package manifest |
-| Type-check pass nhưng build fail | Import/bundle/package role lỗi | Chạy `yarn build:all` và xem package build output |
-| `config:check` báo missing env | CI không có production secret | Dùng unresolved env placeholder với `--lax`; không commit secret |
-| Docker không tìm thấy backend bundle | Chưa chạy build hoặc sai build context | Build trước và chạy Docker từ repository root |
-| Native module lỗi khi container chạy | Node version host và image khác nhau | Dùng cùng Node version và build platform phù hợp |
-| Image chạy local nhưng deploy fail | Thiếu config/secret/runtime dependency | Chạy smoke test với cấu hình môi trường tương tự |
-| PR fork truy cập được secret | Workflow cấp quyền quá rộng | Tách validation khỏi publish/deploy jobs |
-| Deploy image không tái lập được | Dùng tag mutable | Lưu và deploy theo digest |
-| Rollback app gây lỗi schema | Migration phá backward compatibility | Dùng expand/contract và kiểm thử rollback |
+| `yarn install --immutable` fails | Manifest changed but lockfile not updated | Run install locally, review, and commit `yarn.lock` |
+| CI uses different package versions than local | Node/Yarn not pinned | Synchronize Node, Corepack, and `packageManager` |
+| Lint does not find new plugin | Workspace/package misconfigured | Check workspace globs and package manifest |
+| Type-check passes but build fails | Import/bundle/package role error | Run `yarn build:all` and inspect package build output |
+| `config:check` reports missing env | CI lacks production secrets | Use unresolved env placeholders with `--lax`; never commit secrets |
+| Docker cannot find backend bundle | Build not run or wrong build context | Build first and run Docker from repository root |
+| Native module fails when container runs | Host and image Node versions differ | Use the same Node version and matching build platform |
+| Image runs locally but deploy fails | Missing config/secret/runtime dependency | Run smoke tests with similar environment config |
+| Fork PR accesses secrets | Workflow grants overly broad permissions | Separate validation from publish/deploy jobs |
+| Image deployment not reproducible | Using mutable tag | Record and deploy by digest |
+| App rollback causes schema error | Migration broke backward compatibility | Use expand/contract and test rollback |
 
-### 12.2. Checklist trước khi bật pipeline bắt buộc
+### 12.2. Checklist Before Enabling Required Pipeline Checks
 
-- [ ] Node.js và Yarn version được pin.
-- [ ] `yarn.lock` được commit và immutable install thành công.
-- [ ] Lint, type-check, deprecation scan và tests chạy từ root.
-- [ ] Config check bao gồm config production nhưng không cần secret thật.
-- [ ] Catalog descriptor, Software Template và TechDocs được kiểm tra khi thay đổi.
-- [ ] Full package/backend build thành công.
-- [ ] Docker build dùng đúng root context và backend Dockerfile.
-- [ ] Image chạy non-root và không chứa secrets.
-- [ ] CI PR không có registry/deploy credentials.
-- [ ] Release image được scan, gắn commit SHA và lưu digest.
-- [ ] Staging smoke test chạy trước production promotion.
-- [ ] Có rollback image và migration compatibility plan.
+- [ ] Node.js and Yarn versions are pinned.
+- [ ] `yarn.lock` is committed and immutable install succeeds.
+- [ ] Lint, type-check, deprecation scan, and tests run from root.
+- [ ] Config check includes production config without needing real secrets.
+- [ ] Catalog descriptors, Software Templates, and TechDocs are validated when changed.
+- [ ] Full package/backend build succeeds.
+- [ ] Docker build uses the correct root context and backend Dockerfile.
+- [ ] Image runs non-root and contains no secrets.
+- [ ] PR CI has no registry/deploy credentials.
+- [ ] Release image is scanned, tagged with commit SHA, and digest is recorded.
+- [ ] Staging smoke tests run before production promotion.
+- [ ] Image rollback and migration compatibility plan exist.
 
-### 12.3. Bài tập thực hành
+### 12.3. Hands-On Exercise
 
-Một nhóm Platform Engineering quản lý Backstage portal có Catalog, TechDocs, Scaffolder, plugin CI status và plugin nội bộ Release Insights. Hãy thiết kế pipeline GitHub Actions đáp ứng:
+A Platform Engineering team manages a Backstage portal with Catalog, TechDocs, Scaffolder, a CI status plugin, and an internal Release Insights plugin. Design a GitHub Actions pipeline that meets the following requirements:
 
-1. Dùng Node.js/Yarn version đã pin và `yarn install --immutable`.
-2. Chạy lint, `tsc:full`, deprecation scan và unit tests.
-3. Validate `app-config.yaml` cùng `app-config.production.yaml`.
-4. Kiểm tra Catalog descriptor và Software Template thay đổi trong pull request.
-5. Build TechDocs khi tài liệu thay đổi.
-6. Chạy `yarn build:all` và Docker build.
-7. Chỉ push image khi merge vào protected branch.
-8. Gắn tag commit SHA, scan image và lưu SBOM.
-9. Deploy staging, chạy smoke tests và ghi nhận image digest.
-10. Yêu cầu approval trước khi promotion cùng digest sang production.
-11. Thiết kế rollback khi application release cần quay lại nhưng database migration đã chạy.
+1. Use pinned Node.js/Yarn versions and `yarn install --immutable`.
+2. Run lint, `tsc:full`, deprecation scan, and unit tests.
+3. Validate `app-config.yaml` together with `app-config.production.yaml`.
+4. Validate Catalog descriptors and Software Templates changed in pull requests.
+5. Build TechDocs when documentation changes.
+6. Run `yarn build:all` and Docker build.
+7. Only push images when merged into a protected branch.
+8. Tag with commit SHA, scan the image, and store the SBOM.
+9. Deploy to staging, run smoke tests, and record the image digest.
+10. Require approval before promoting the same digest to production.
+11. Design rollback when the application release needs to revert but database migrations have already run.
 
-**Tiêu chí hoàn thành:** pipeline cài dependency tái lập; PR thất bại khi code/config/test/build lỗi; Docker image được tạo từ đúng commit; PR không có quyền publish/deploy; release image có digest truy vết; staging và production chạy cùng artifact; rollback có xét tới database compatibility.
+**Completion criteria:** the pipeline installs dependencies reproducibly; PRs fail when code/config/test/build errors occur; the Docker image is built from the exact commit; PRs have no publish/deploy permissions; release images have traceable digests; staging and production run the same artifact; rollback accounts for database compatibility.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Setting up CI](https://backstage.io/docs/getting-started/ci/)
 - [Backstage – Building a Docker image](https://backstage.io/docs/deployment/docker/)

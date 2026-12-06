@@ -1,363 +1,363 @@
-# Tiêu chí kích hoạt chế độ xử lý sự cố nghiêm trọng
+# Criteria for Activating Major-Incident Response Mode
 
-Một hệ thống thanh toán bắt đầu trả HTTP 5xx tăng mạnh. Đội trực vận hành chưa xác định được lỗi do bản phát hành mới, dependency hay hạ tầng. Tỷ lệ lỗi trên dashboard mới tăng trong một cửa sổ quan sát ngắn, nhưng giao dịch của nhiều khách hàng đang thất bại và có nguy cơ bị retry trùng. Một kỹ sư muốn “chờ đủ bằng chứng root cause” rồi mới khai báo sự cố nghiêm trọng; người khác muốn kích hoạt ngay để gọi Incident Commander, tập hợp các đội phụ trách và thống nhất kênh truyền thông.
+A payment system starts returning a sharp increase in HTTP 5xx responses. The on-call team has not yet determined whether the error is caused by a recent release, a dependency, or infrastructure. The error rate on the dashboard has only been elevated over a short observation window, yet many customer transactions are failing and risk duplicate retries. One engineer wants to "wait for enough root-cause evidence" before declaring a major incident; another wants to activate immediately to page an Incident Commander, assemble the owning teams, and establish a unified communication channel.
 
-Câu hỏi không phải *đã tìm ra nguyên nhân hay chưa*. Câu hỏi là: **mức ảnh hưởng hiện tại hoặc rủi ro có cơ sở đã đủ để cần một cơ chế chỉ huy, phối hợp và ra quyết định đặc biệt chưa?**
+The question is not *whether the root cause has been found*. The question is: **is the current impact or credible risk already sufficient to require a dedicated command, coordination, and decision-making mechanism?**
 
-Chế độ xử lý sự cố nghiêm trọng (*major-incident response mode*) giúp tổ chức sớm tập trung trách nhiệm, rút ngắn khoảng trống điều phối và giao tiếp nhất quán khi dịch vụ cốt lõi bị gián đoạn hoặc đối mặt nguy cơ lớn. Tuy nhiên, kích hoạt quá tùy tiện có thể gây báo động liên tục và làm loãng năng lực ứng phó; kích hoạt quá muộn có thể khiến người dùng chịu ảnh hưởng lâu hơn. Bài học này hướng dẫn thiết kế và áp dụng tiêu chí **dựa trên tác động, rủi ro và nhu cầu phối hợp**, không dựa duy nhất vào màu của dashboard hay cấp bậc người đưa ra cảnh báo.
+Major-incident response mode enables an organization to concentrate accountability early, close coordination gaps, and communicate consistently when core services are disrupted or face major risk. However, activating it too arbitrarily causes alert fatigue and dilutes response capacity; activating it too late prolongs user impact. This lesson guides how to design and apply activation criteria **based on impact, risk, and coordination needs**, rather than relying solely on dashboard colors or the seniority of the person raising the alert.
 
-Bài thuộc chương **Sự cố nghiêm trọng** trong mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun phát triển năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời bao gồm truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Mục tiêu cụ thể của bài là biết **khi nào cần chuyển từ xử lý vận hành thông thường sang chế độ sự cố nghiêm trọng**, ai có quyền kích hoạt, cần làm gì ngay khi kích hoạt và khi nào có thể điều chỉnh hoặc kết thúc chế độ này.
+This lesson belongs to the **Major Incidents** chapter in the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification; it also covers emergency communications, blameless postmortems, runbook improvement, and response drills. The specific goal of this lesson is to know **when to transition from normal operations to major-incident mode**, who has the authority to activate it, what to do immediately upon activation, and when the mode can be adjusted or ended.
 
-> **Nguyên tắc:** Có thể kích hoạt chế độ nghiêm trọng trên cơ sở *tác động đã xác nhận* hoặc *rủi ro nghiêm trọng có căn cứ*, ngay cả khi nguyên nhân gốc chưa biết. Phải ghi rõ bằng chứng và mức độ bất định, đặt người chịu trách nhiệm, đánh giá lại theo nhịp định sẵn. Không chờ tất cả tiêu chí định lượng cùng vượt ngưỡng nếu một tiêu chí an toàn quan trọng đã đủ điều kiện theo chính sách.
+> **Principle:** Major-incident mode may be activated based on *confirmed impact* or *credible severe risk*, even when the root cause is unknown. Document the evidence and uncertainty, assign accountable owners, and reassess on a defined cadence. Do not wait for every quantitative threshold to be breached simultaneously if a critical safety criterion is already met under policy.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một số sự cố cần chế độ Incident Command riêng, thay vì chỉ giao một người trực tự xử lý.
-2. Phân biệt **triệu chứng**, **mức độ nghiêm trọng (*severity*)**, **quyết định kích hoạt major-incident mode**, **ưu tiên xử lý** và **nguyên nhân gốc**.
-3. Xây dựng tiêu chí kích hoạt dựa trên tác động tới khách hàng, hành trình nghiệp vụ trọng yếu, độ rộng lan truyền, rủi ro dữ liệu, bảo mật, thời gian kéo dài và nhu cầu phối hợp.
-4. Đọc dashboard/alert cùng thông tin nghiệp vụ để tránh dùng một ngưỡng kỹ thuật đơn lẻ làm quyết định.
-5. Dùng **hard triggers**, **soft triggers** và cơ chế **kích hoạt tạm thời** với quy trình xác minh và đánh giá lại.
-6. Xác định quyền khai báo, đường escalation và trách nhiệm của Incident Commander, Technical Lead, Scribe và Communications Lead.
-7. Ghi quyết định kích hoạt, thời gian, căn cứ, phạm vi, giả định, chủ sở hữu và lịch đánh giá lại.
-8. Điều phối những phút đầu: tạo incident ID, tập hợp war room, phân vai, công bố tình trạng và ưu tiên giảm thiểu.
-9. Hạ cấp/kết thúc chế độ nghiêm trọng dựa trên điều kiện phục hồi được kiểm chứng, không chỉ do alert đã tắt hoặc một thao tác triển khai hoàn tất.
-10. Áp dụng tiêu chí vào các tình huống chưa rõ mức ảnh hưởng, mô phỏng cuộc diễn tập và cải tiến runbook sau hậu kiểm.
+1. Explain why certain incidents require a dedicated Incident Command mode rather than leaving a single on-call engineer to handle them alone.
+2. Distinguish **symptoms**, **severity**, **major-incident mode activation decisions**, **handling priority**, and **root cause**.
+3. Build activation criteria based on customer impact, critical business journeys, blast radius, data risk, security, duration, and coordination needs.
+4. Read dashboards/alerts alongside business context to avoid relying on a single technical threshold for decisions.
+5. Use **hard triggers**, **soft triggers**, and **provisional activation** mechanisms with verification and reassessment workflows.
+6. Define declaration authority, escalation paths, and responsibilities of the Incident Commander, Technical Lead, Scribe, and Communications Lead.
+7. Record the activation decision, timestamp, rationale, scope, assumptions, owners, and reassessment schedule.
+8. Coordinate the first minutes: create an incident ID, convene the war room, assign roles, announce status, and prioritize mitigation.
+9. De-escalate/exit major-incident mode based on verified recovery conditions, not merely because an alert cleared or a deployment job completed.
+10. Apply the criteria to ambiguous impact scenarios, tabletop exercises, and post-incident runbook improvements.
 
-## 2. “Sự cố nghiêm trọng” là gì và chế độ phản ứng thay đổi điều gì?
+## 2. What Is a "Major Incident" and What Does Response Mode Change?
 
-### 2.1. Sự cố nghiêm trọng không nhất thiết là sự cố có nguyên nhân phức tạp
+### 2.1. A Major Incident Does Not Necessarily Have a Complex Cause
 
-Một lỗi cấu hình chỉ cần đảo một feature flag cũng có thể trở thành sự cố nghiêm trọng nếu làm phần lớn người dùng không thanh toán được. Ngược lại, một lỗi kỹ thuật rất khó điều tra nhưng chỉ ảnh hưởng tới một hệ thử nghiệm cô lập có thể không cần quy trình major incident. **Mức nghiêm trọng gắn với tác động và rủi ro; độ khó kỹ thuật là một yếu tố hỗ trợ, không phải tiêu chí duy nhất.**
+A simple configuration error flipping a feature flag can become a major incident if it prevents most users from completing checkout. Conversely, a technically complex bug that only affects an isolated test environment may not require a major-incident process. **Severity is tied to impact and risk; technical difficulty is a supporting factor, not the sole criterion.**
 
-Thông thường, tổ chức xác lập mức SEV/priority và quy trình major incident riêng. Tên gọi có thể là SEV-0/1/2, P0/P1, Critical/High hoặc Major Incident. Không có một bảng ánh xạ bắt buộc phổ quát cho mọi công ty. Vì vậy, bài này dùng các ví dụ như `SEV-1`, `SEV-2` **chỉ để minh họa**; khi vận hành phải dùng ma trận đã được phê duyệt.
+Typically, organizations establish separate SEV/priority levels and major-incident processes. Naming may be SEV-0/1/2, P0/P1, Critical/High, or Major Incident. There is no single universal mapping table mandated for every company. Therefore, this lesson uses examples such as `SEV-1` and `SEV-2` **for illustration only**; in real operations, always follow the approved organizational matrix.
 
-### 2.2. Chế độ xử lý nghiêm trọng là một thay đổi về tổ chức công việc
+### 2.2. Major-Incident Mode Is a Change in Work Organization
 
-Khi kích hoạt, đội chuyển từ xử lý phân tán sang một cơ chế có:
+Upon activation, the team shifts from distributed handling to a mechanism with:
 
-| Khía cạnh | Xử lý thông thường | Khi kích hoạt major-incident mode |
+| Aspect | Normal Handling | When Major-Incident Mode Is Activated |
 | --- | --- | --- |
-| **Đầu mối chỉ huy** | On-call/owner tự điều phối | IC được chỉ định và có quyền điều phối trong phạm vi quy định |
-| **Mức độ ưu tiên** | Theo backlog và nhiệm vụ của đội | Ưu tiên khôi phục dịch vụ/rủi ro khách hàng theo chính sách |
-| **Trách nhiệm kỹ thuật** | Người trực có thể làm nhiều việc | Technical Lead và các SME được điều phối, tránh tranh quyền thao tác |
-| **Thông tin chuẩn** | Chat/ticket riêng từng nhóm | Incident document/timeline và một kênh điều phối chính |
-| **Truyền thông** | Theo nhu cầu nội bộ từng nhóm | Communications Lead và nhịp cập nhật có người duyệt |
-| **Bằng chứng** | Log/ticket để phục vụ sửa lỗi | Evidence IDs, quan sát/giả thuyết/quyết định/action phân biệt rõ |
-| **Giảm thiểu** | On-call chọn giải pháp trong quyền | IC ghi ưu tiên, đề xuất, owner, rủi ro và điều kiện kiểm chứng |
-| **Bàn giao và hậu kiểm** | Tùy đội | Handoff, trạng thái sự cố, postmortem và follow-up có owner |
+| **Command focal point** | On-call/owner self-coordinates | IC is designated with coordination authority within defined scope |
+| **Priority level** | Follows team backlog and tasks | Prioritizes service restoration/customer risk mitigation per policy |
+| **Technical responsibility** | On-call may handle multiple tasks | Technical Lead and SMEs are coordinated to avoid conflicting actions |
+| **Canonical information** | Separate team chats/tickets | Incident document/timeline and one primary coordination channel |
+| **Communications** | Per internal team needs | Communications Lead and approved update cadence |
+| **Evidence** | Logs/tickets for debugging | Evidence IDs, with observations/hypotheses/decisions/actions clearly separated |
+| **Mitigation** | On-call picks solutions within authority | IC records priorities, proposals, owners, risks, and verification criteria |
+| **Handover and postmortem** | Varies by team | Handoff, incident state, postmortem, and follow-ups with assigned owners |
 
-Kích hoạt major-incident mode **không tự cấp quyền phá vỡ chính sách an toàn**, không tự cho phép thay production database, bypass security control hoặc xem raw dữ liệu cá nhân. Những thay đổi rủi ro vẫn cần thẩm quyền, đánh giá tác động và quy trình phù hợp.
+Activating major-incident mode **does not automatically grant authority to bypass safety policies**, modify production databases directly, bypass security controls, or view raw personal data. High-risk changes still require appropriate authority, impact assessment, and approval processes.
 
-### 2.3. Phân biệt năm khái niệm thường bị gộp
+### 2.3. Distinguishing Five Frequently Conflated Concepts
 
-| Khái niệm | Trả lời câu hỏi | Không tự chứng minh điều gì |
+| Concept | Question Answered | What It Does Not Prove on Its Own |
 | --- | --- | --- |
-| **Alert** | Hệ giám sát thấy điều kiện gì, lúc nào? | Người dùng đã chịu ảnh hưởng tới mức nào |
-| **Severity** | Tác động/rủi ro được phân loại ở cấp nào theo policy? | Nguyên nhân gốc và giải pháp |
-| **Major-incident activation** | Có cần cơ chế IC/war room/truyền thông tăng cường không? | Mọi alert đều phải mở phòng họp khẩn |
-| **Priority** | Đội cần dành năng lực xử lý sớm đến đâu? | Sự cố nhất thiết thuộc một severity cụ thể |
-| **Root-cause finding** | Cơ chế nào góp phần gây sự cố theo bằng chứng? | Có thể đợi đến hậu kiểm; không là điều kiện mặc định để kích hoạt |
+| **Alert** | What condition did the monitoring system observe, and when? | How severely users are actually affected |
+| **Severity** | At what tier is the impact/risk classified per policy? | Root cause and solution |
+| **Major-incident activation** | Is an IC/war room/heightened communications mechanism needed? | That every alert must open an emergency bridge |
+| **Priority** | How urgently must teams allocate capacity to respond? | That the incident necessarily belongs to a specific severity tier |
+| **Root-cause finding** | What mechanisms contributed to the incident based on evidence? | Can wait until postmortem; not a prerequisite for activation |
 
-Một incident có thể tạm được phân loại `SEV-2` nhưng được **kích hoạt major mode** vì ảnh hưởng lan nhanh, nhiều đội phụ thuộc hoặc có nguy cơ dữ liệu. Ngược lại, một `SEV-1` theo chính sách thường tự động kích hoạt major mode, nhưng chỉ nếu tổ chức **quy định** như vậy. Việc thay mức severity và việc bật/tắt chế độ phối hợp cần được ghi riêng để không mâu thuẫn timeline.
+An incident may be provisionally classified as `SEV-2` yet have **major mode activated** because the impact is spreading rapidly, multiple teams depend on it, or data integrity is at risk. Conversely, a policy-defined `SEV-1` often triggers major mode automatically, but only if the organization **explicitly specifies** so. Severity changes and turning coordination mode on/off should be recorded separately so the timeline does not contradict itself.
 
-## 3. Nguyên tắc thiết kế tiêu chí kích hoạt
+## 3. Principles for Designing Activation Criteria
 
-Một bộ tiêu chí tốt phải **nhanh để áp dụng khi căng thẳng**, đủ rõ để những người trực khác nhau ra quyết định tương đối nhất quán, đồng thời cho phép xử lý trường hợp chưa đủ số liệu.
+A good set of criteria must be **fast to apply under stress**, clear enough that different on-call responders make reasonably consistent decisions, and able to handle incomplete telemetry.
 
-### 3.1. Dựa trên ảnh hưởng thực tế và rủi ro có cơ sở
+### 3.1. Based on Actual Impact and Credible Risk
 
-Sự cố có thể đáng kích hoạt khi:
+An incident may warrant activation when:
 
-- Người dùng không thực hiện được hành trình cốt lõi như đăng nhập, thanh toán, đặt hàng, truy cập dữ liệu hoặc nhận thông báo khẩn.
-- Có khả năng mất/sai/hỏng dữ liệu hoặc xử lý giao dịch không nhất quán.
-- Mất khả dụng trên phạm vi rộng (vùng, tenant trọng yếu, nhiều dịch vụ liên kết) hoặc ảnh hưởng lan nhanh.
-- Tính bí mật/toàn vẹn/thẩm quyền truy cập bị đe dọa và cần kích hoạt quy trình liên quan; các sự cố bảo mật có thể dùng cơ chế chỉ huy riêng hoặc phối hợp.
-- Dịch vụ vẫn đáp ứng một phần nhưng SLO, năng lực, độ trễ hoặc tỷ lệ thành công đã suy giảm đủ để gây tác động đáng kể.
-- Khả năng phục hồi đang giảm: dự phòng mất, failover không sẵn sàng, chỉ còn một vùng phục vụ, các lớp bảo vệ cùng suy yếu.
-- Cần nhiều team hoặc nhà cung cấp cùng hành động, một on-call đơn lẻ không thể phối hợp hiệu quả trong thời gian cho phép.
-- Có thời điểm kinh doanh hoặc sự kiện quan trọng làm cùng một mức lỗi kỹ thuật dẫn tới tác động rất khác.
+- Users cannot complete core journeys such as login, payment, ordering, data access, or receiving urgent notifications.
+- There is potential data loss, corruption, incorrect writes, or inconsistent transaction processing.
+- Availability is lost across a wide scope (region, critical tenant, multiple interconnected services) or impact is spreading rapidly.
+- Confidentiality, integrity, or access authority is threatened and requires invoking relevant procedures; security incidents may use separate or coordinated command mechanisms.
+- The service still partially responds, but SLOs, capacity, latency, or success rates have degraded enough to cause significant impact.
+- Resilience is declining: redundancy is lost, failover is unavailable, only a single serving region remains, or multiple protective layers are weakening simultaneously.
+- Multiple teams or external providers must act together, and a single on-call cannot coordinate effectively within the available window.
+- A critical business period or event makes the same level of technical error carry a vastly different impact.
 
-Tuy nhiên, không phải mọi yếu tố trên tự động là “major” ở mọi môi trường. **Dịch vụ, phạm vi, mức khẩn cấp và ngưỡng cụ thể** phải đến từ ma trận đã được tổ chức phê duyệt, không suy đoán từ một bài học.
+However, not every factor above automatically constitutes a "major" incident in every environment. **Specific services, scope, urgency levels, and thresholds** must come from an organization-approved matrix, not guessed from a single lesson.
 
-### 3.2. Hard trigger, soft trigger và đánh giá chủ động
+### 3.2. Hard Triggers, Soft Triggers, and Proactive Judgment
 
-**Hard trigger** là điều kiện mà policy quy định phải kích hoạt hoặc escalation ngay khi xác nhận đủ căn cứ, chẳng hạn một đường nghiệp vụ trọng yếu gần như ngừng hoạt động, nghi vấn dữ liệu bị phá hủy ngoài khả năng khôi phục thông thường, hoặc sự cố bảo mật thuộc cấp bắt buộc điều phối khẩn. Mục tiêu là giảm chậm trễ.
+A **hard trigger** is a condition where policy mandates immediate activation or escalation once sufficient basis is confirmed—for example, a critical business path is nearly unusable, suspected data destruction exceeds normal recovery capability, or a security incident falls into a mandatory emergency coordination tier. The goal is to reduce delay.
 
-**Soft trigger** là dấu hiệu cảnh báo rằng có thể cần major mode nhưng phải xem ngữ cảnh: error budget burn tăng, có nhiều cảnh báo tương quan, báo cáo người dùng tăng, telemetry mất đồng thời trên nhiều thành phần, nhà cung cấp chính đang suy giảm. Một soft trigger không đồng nghĩa root cause.
+A **soft trigger** is a warning sign that major mode may be needed depending on context: rising error budget burn, multiple correlated alerts, increasing user reports, simultaneous telemetry loss across components, or degradation at a key provider. A soft trigger does not equate to root cause.
 
-**Kích hoạt theo đánh giá của IC/người trực** áp dụng khi dữ liệu chưa đầy đủ nhưng rủi ro lớn và chi phí chờ đợi cao. Cơ chế này cần cho phép một người đã được quy định **raise the alarm** và chuyển tới IC/on-call có quyền xác nhận, không yêu cầu họ tự chứng minh toàn bộ thiệt hại trước khi nhận hỗ trợ.
+**IC/on-call judgment activation** applies when data is incomplete but risk is high and the cost of waiting is severe. This mechanism must allow a designated person to **raise the alarm** and escalate to an IC/on-call authorized to confirm, without requiring them to prove total damage before receiving support.
 
-### 3.3. Một khung câu hỏi nhanh
+### 3.3. A Quick Assessment Framework
 
-Khi alert phát ra hoặc có báo cáo nghiêm trọng, hỏi:
+When an alert fires or a serious report arrives, ask:
 
-1. **Dịch vụ nào và hành trình nào?** Nó có trọng yếu trong giờ hiện tại không?
-2. **Ảnh hưởng đã thấy gì?** SLI, synthetic, ticket, customer report, business success?
-3. **Phạm vi?** Một pod, một zone, cả region, nhiều tenant, toàn bộ critical path?
-4. **Số người và mức nghiêm trọng của hậu quả?** Có rủi ro giao dịch/dữ liệu, thu phí sai hoặc ngừng thao tác thiết yếu?
-5. **Xu hướng?** Đang mở rộng, ổn định hay co lại? Có nguy cơ mất redundancy?
-6. **Thời gian và khả năng tự khôi phục?** Kéo dài qua cửa sổ cho phép, có phương án giảm thiểu nhanh và an toàn?
-7. **Khả năng điều phối?** Một đội đủ xử lý, hay cần IC + nhiều owner + truyền thông?
-8. **Độ tin cậy của dữ liệu?** Có sampling/clock skew/mất traffic khiến metric đánh lừa?
-9. **Rủi ro nếu chờ?** Có thể mất chứng cứ, dữ liệu hỏng, khách hàng tiếp tục chịu thiệt hại?
-10. **Ai có quyền kích hoạt?** Có thể gọi IC ngay với dữ kiện hiện có không?
+1. **Which service and which journey?** Is it critical at this hour?
+2. **What impact is observed?** SLIs, synthetics, tickets, customer reports, business success?
+3. **What is the scope?** One pod, one zone, an entire region, multiple tenants, the entire critical path?
+4. **How many users and how severe are the consequences?** Is there transaction/data risk, incorrect charging, or blockage of essential operations?
+5. **What is the trend?** Expanding, stable, or shrinking? Is there a risk of losing redundancy?
+6. **Duration and self-recovery likelihood?** Has it exceeded the allowed window, and is there a fast, safe mitigation option?
+7. **Coordination complexity?** Can one team handle it, or does it need an IC + multiple owners + communications?
+8. **Data reliability?** Could sampling, clock skew, or traffic drop make metrics misleading?
+9. **What is the risk of waiting?** Could evidence be lost, data corrupted, or customers continue to suffer harm?
+10. **Who has activation authority?** Can an IC be paged immediately with the currently available facts?
 
-Nếu phần lớn số liệu chưa sẵn sàng nhưng có bằng chứng rủi ro nghiêm trọng, nên làm theo **quy trình kích hoạt tạm thời/escalation** đã quy định thay vì trả lời mọi ô “chưa biết” rồi dừng.
+If most figures are not yet ready but there is credible evidence of severe risk, follow the defined **provisional activation/escalation process** rather than marking every box "unknown" and stopping.
 
-## 4. Các nhóm tiêu chí kích hoạt chính
+## 4. Core Groups of Activation Criteria
 
-### 4.1. Mất khả dụng hoặc suy giảm hành trình cốt lõi
+### 4.1. Unavailability or Degradation of Core Journeys
 
-Tác động của một request `GET /health` báo lỗi khác với việc người dùng thực sự không đăng nhập hay thanh toán được. Kích hoạt nên ưu tiên **user journeys** và *service level indicators (SLIs)* gần trải nghiệm thực.
+The impact of a failing `GET /health` request is very different from users actually failing to log in or pay. Activation should prioritize **user journeys** and *service level indicators (SLIs)* close to real user experience.
 
-| Tín hiệu | Ý nghĩa | Lưu ý để không đánh giá sai |
+| Signal | Meaning | Watch-outs to Avoid Misjudgment |
 | --- | --- | --- |
-| HTTP 5xx tăng | Server-side errors trong phạm vi đo | Phân tách route, region, version; có request count |
-| Tỷ lệ giao dịch nghiệp vụ thành công giảm | Người dùng không hoàn tất hành trình | Chỉ số này thường sát tác động hơn healthcheck |
-| p95/p99 latency tăng | Hành trình quá chậm dù không trả 5xx | Có baseline, traffic và SLO phù hợp |
-| Timeout/queue tăng | Hệ đang quá tải hoặc dependency suy giảm | Queue có thể tồn đọng sau khi HTTP lỗi giảm |
-| Synthetic end-to-end thất bại | Hành trình kiểm thử không hoàn thành | Một vài điểm test không đại diện mọi cohort |
-| Tăng ticket/support reports | Có tín hiệu ảnh hưởng thật từ người dùng | Thời điểm báo thường trễ; không tự cho biết toàn bộ phạm vi |
-| SLO/error-budget burn bất thường | Mức tiêu thụ ngân sách lỗi nhanh theo policy | Cần hiểu cửa sổ đo và threshold đã phê duyệt |
+| Rising HTTP 5xx | Server-side errors within measured scope | Segment by route, region, version; include request count |
+| Drop in business transaction success rate | Users are not completing the journey | Usually closer to real impact than health checks |
+| Elevated p95/p99 latency | Journey is too slow even without 5xx errors | Compare against baseline, traffic, and appropriate SLOs |
+| Increasing timeouts/queues | System is overloaded or dependency degraded | Queues may remain backlogged after HTTP errors drop |
+| End-to-end synthetic failures | Test journey fails to complete | A few test probes do not represent every cohort |
+| Spike in tickets/support reports | Signal of real user impact | Reports are often delayed; do not show full scope alone |
+| Abnormal SLO/error-budget burn | Fast error-budget consumption per policy | Understand the measurement window and approved threshold |
 
-**Không coi tỷ lệ lỗi gần 0 là phục hồi nếu traffic rơi gần bằng 0.** Một hệ thống bị routing sai có thể không nhận request, nên mẫu số biến mất làm dashboard trông xanh. Kết hợp error rate, request volume và business success.
+**Do not treat a near-zero error rate as recovery if traffic has dropped near zero.** A misrouted system may receive no requests, causing the denominator to vanish and dashboards to look green. Combine error rate, request volume, and business success.
 
-### 4.2. Rủi ro mất dữ liệu hoặc sai tính nhất quán
+### 4.2. Data Loss or Consistency Risk
 
-Một số tình huống cần escalation nhanh ngay khi **có chỉ dấu có căn cứ**, dù số người dùng ban đầu chưa lớn:
+Certain situations require rapid escalation as soon as there are **credible indicators**, even if the initial user count is small:
 
-- Giao dịch có nguy cơ bị ghi lặp, thất lạc, trừ tiền nhiều lần hoặc idempotency không hoạt động.
-- Dữ liệu quan trọng có dấu hiệu bị xóa, ghi đè, không đồng bộ hoặc không thể phục hồi từ đường thông thường.
-- Replication lag hoặc split-brain có thể dẫn tới quyết định sai về nguồn dữ liệu được phép ghi.
-- Quá trình migration/rollback có thể làm binary cũ không tương thích schema hoặc dữ liệu đã ghi.
-- Job/queue đã chạy sai logic có thể tiếp tục lan tác động nếu không dừng có kiểm soát.
+- Transactions risk duplicate writes, loss, double charging, or broken idempotency.
+- Critical data shows signs of deletion, overwrite, desynchronization, or inability to recover via normal paths.
+- Replication lag or split-brain could lead to wrong decisions about the authoritative write source.
+- A migration or rollback could leave older binaries incompatible with the schema or written data.
+- A job or queue running faulty logic may continue spreading bad state unless stopped in a controlled manner.
 
-Không tự động tắt database, xóa message hoặc rollback schema khi vừa thấy nghi vấn. **Kích hoạt cơ chế phối hợp** để owner đánh giá và chọn biện pháp an toàn, với việc bảo toàn bằng chứng cần thiết.
+Do not automatically shut down databases, purge messages, or roll back schemas at the first suspicion. **Activate the coordination mechanism** so owners can assess and choose safe measures while preserving necessary evidence.
 
-### 4.3. Bảo mật, riêng tư và nghĩa vụ bên ngoài
+### 4.3. Security, Privacy, and External Obligations
 
-Dấu hiệu credential bị lạm dụng, data exposure hoặc integrity compromise có thể cần xử lý khẩn theo **Security Incident Response**, đôi khi độc lập hoặc phối hợp với Major Incident Command. Tiêu chí cụ thể, quyền truy cập bằng chứng và nghĩa vụ thông báo phụ thuộc policy/hợp đồng/pháp luật áp dụng.
+Signs of credential misuse, data exposure, or integrity compromise may require urgent handling under **Security Incident Response**, sometimes independently or in coordination with Major Incident Command. Specific criteria, evidence access rights, and notification obligations depend on applicable policies, contracts, and laws.
 
-Cần xác định:
+Determine:
 
-- Ai chịu trách nhiệm kích hoạt security track và tương tác với IC availability?
-- Có cần hạn chế chia sẻ log, trace, tài khoản hoặc thông tin về điều tra?
-- Có credential nào cần revoke/rotate nhưng thao tác có nguy cơ gây outage thứ cấp?
-- Việc lưu chứng cứ/hold cần quyền của Security/Privacy/Legal nào?
-- Phạm vi phát ngôn đã được duyệt; không tuyên bố vi phạm dữ liệu khi mới có giả thuyết.
+- Who is responsible for activating the security track and liaising with the availability IC?
+- Must sharing of logs, traces, accounts, or investigation details be restricted?
+- Do any credentials need revocation/rotation where the operation risks causing a secondary outage?
+- Which Security/Privacy/Legal approvals are required for evidence preservation/legal hold?
+- What messaging scope is approved; do not declare a data breach based solely on an unverified hypothesis.
 
-**Không biến một alert “suspicious login” thông thường thành sự cố nghiêm trọng nếu chưa xét policy và bối cảnh**; nhưng cũng không chờ xác nhận toàn bộ phạm vi rò rỉ nếu có nguy cơ nghiêm trọng cần phối hợp tức thời.
+**Do not turn an ordinary "suspicious login" alert into a major incident without checking policy and context**; equally, do not wait to confirm the full scope of exposure if severe risk requires immediate coordination.
 
-### 4.4. Phạm vi lan truyền và khả năng chịu lỗi giảm
+### 4.4. Blast Radius Expansion and Reduced Fault Tolerance
 
-Một zone lỗi với load balancer tự chuyển traffic có thể chưa gây ảnh hưởng tới user journey, nhưng rủi ro tăng nếu:
+A single zone failure where the load balancer automatically shifts traffic may not yet affect user journeys, but risk rises if:
 
-- Chỉ còn một vùng phục vụ, failover đích cũng có dấu hiệu suy giảm.
-- Autoscaling/auto-healing liên tục thay node và số replica ready giảm.
-- Database primary và replica đều bị ảnh hưởng hoặc cơ chế failover mất an toàn.
-- Nhiều service dùng chung identity, DNS, network, message broker hay cloud account đang lỗi.
-- Sự cố có khả năng *cascading failure*: retry storm, queue buildup, connection exhaustion.
-- Một critical dependency của nhiều tổ chức/đối tác đang suy giảm, chưa có phương án thay thế.
+- Only one serving region remains and the failover target also shows signs of degradation.
+- Autoscaling/auto-healing continuously replaces nodes and ready replicas drop.
+- Both database primary and replicas are impacted or failover mechanisms become unsafe.
+- Multiple services share a failing identity, DNS, network, message broker, or cloud account.
+- The incident shows *cascading failure* potential: retry storms, queue buildup, connection exhaustion.
+- A critical dependency across multiple organizations/partners is degrading with no alternative path.
 
-Đây là nhóm tiêu chí **rủi ro phía trước**. Ngay cả khi tổng số người dùng bị ảnh hưởng còn nhỏ, việc mất nhiều lớp dự phòng có thể tạo lý do kích hoạt trước khi sự cố lan rộng, theo chính sách đã phê duyệt.
+This is the **forward-looking risk** group. Even when the current affected user count is small, losing multiple redundancy layers can justify activation before impact spreads, according to approved policy.
 
-### 4.5. Ảnh hưởng kinh doanh và cam kết dịch vụ
+### 4.5. Business Impact and Service Commitments
 
-Tác động không chỉ thể hiện bằng phần trăm lỗi của một API. Cần xem:
+Impact is not expressed solely by one API's error percentage. Consider:
 
-- Các luồng tạo doanh thu, đối soát, giao nhận, đặt lịch, cấp quyền hoặc báo cáo bắt buộc.
-- Số lượng và loại khách hàng bị ảnh hưởng; có khách hàng thuộc cam kết đặc biệt không?
-- Thời điểm xảy ra: đợt mở bán, kỳ đối soát, giờ cao điểm, thay đổi lịch thanh toán.
-- Khả năng xử lý thủ công/fallback và giới hạn năng lực của phương án.
-- Tác động tích lũy trong thời gian kéo dài và deadline nghiệp vụ sắp tới.
-- Tổn thất tiềm năng hoặc nghĩa vụ hợp đồng **nếu đã có phương pháp tính**, không tự bịa con số.
+- Revenue-generating, reconciliation, fulfillment, booking, provisioning, or mandatory reporting flows.
+- Number and tier of affected customers; are customers with special commitments affected?
+- Timing: sales launches, settlement cutoffs, peak hours, billing schedule changes.
+- Availability and capacity limits of manual workarounds/fallbacks.
+- Cumulative impact over prolonged duration and approaching business deadlines.
+- Potential losses or contractual obligations **only if an approved calculation method exists**, never fabricate numbers.
 
-Một minor technical event trong môi trường dự phòng có thể **không** là major; cùng lỗi ấy ở dịch vụ xác thực trung tâm trong giờ cao điểm có thể là major. Phải ghi ngữ cảnh khi phân loại.
+A minor technical event in a backup environment may **not** be major; the same error in a central authentication service during peak hours may be major. Context must be documented when classifying.
 
-### 4.6. Mức độ phức tạp điều phối và không chắc chắn
+### 4.6. Coordination Complexity and Uncertainty
 
-Một nhóm kỹ thuật có thể tự khôi phục trong phạm vi quyền với một runbook an toàn. Nhưng khi cần cùng lúc Platform, Database, Application, Security, Customer Support và nhà cung cấp bên ngoài, **vấn đề điều phối tự nó có thể là lý do nâng chế độ**.
+A single technical group may recover within its own authority using a safe runbook. But when Platform, Database, Application, Security, Customer Support, and external vendors must act simultaneously, **coordination complexity itself can justify escalating the response mode**.
 
-Các dấu hiệu:
+Warning signs:
 
-- Nhiều đội đang thao tác production mà không có một người chốt ưu tiên.
-- Không rõ service owner hoặc quyền điều khiển failover.
-- Chưa có kênh chung để giữ timeline và quyết định.
-- Người dùng đã bị ảnh hưởng nhưng mỗi dashboard cho câu chuyện khác.
-- Truyền thông khách hàng/đối tác cần phối hợp nhiều bên.
-- Thiếu người theo dõi hậu quả dữ liệu khi đội kỹ thuật tập trung giảm 5xx.
+- Multiple teams are making production changes without a single person locking priorities.
+- Service ownership or failover control authority is unclear.
+- There is no shared channel maintaining a timeline and decisions.
+- Users are affected, yet different dashboards tell conflicting stories.
+- Customer/partner communications require multi-party alignment.
+- No one is tracking data consequences while technical teams focus on lowering 5xx errors.
 
-Độ phức tạp không thay thế tác động; nhưng khi ảnh hưởng là đáng kể, nhu cầu phối hợp có thể làm quyết định kích hoạt cấp thiết hơn.
+Complexity does not replace impact; however, when impact is material, coordination needs make activation more urgent.
 
-## 5. Thiết kế decision matrix thay vì một ngưỡng duy nhất
+## 5. Designing a Decision Matrix Instead of a Single Threshold
 
-### 5.1. Ma trận nền tảng cho runbook
+### 5.1. Baseline Matrix for Runbooks
 
-| Nhóm tín hiệu | Tiêu chí kích hoạt có thể cấu hình | Chứng cứ tối thiểu cần thu | Quyết định khuyến nghị theo policy |
+| Signal Group | Configurable Activation Criteria | Minimum Evidence to Gather | Policy-Recommended Decision |
 | --- | --- | --- | --- |
-| **Critical journey unavailable** | Người dùng không thể hoàn tất luồng trọng yếu vượt ngưỡng tác động/độ dài cho phép | Synthetic, business success, request count, ticket | Hard trigger nếu đạt ngưỡng được duyệt |
-| **Data integrity risk** | Có bằng chứng khả tín về mất/trùng/sai dữ liệu quan trọng | Ledger/queue status, error samples, service owner assessment | Escalate ngay, có thể activate tạm theo risk |
-| **High-blast-radius outage** | Nhiều vùng/tenant/service cùng suy giảm | Per-region SLI, dependency topology, user impact | Activate hoặc escalate theo policy |
-| **Security/privacy threat** | Nghi vấn đáng tin về rò rỉ hoặc lạm dụng quyền mức nghiêm trọng | Security signals, scope được phép chia sẻ | Kích hoạt security track/IC tương ứng |
-| **Rapid SLO deterioration** | Burn rate hoặc latency/error vượt mức trong cửa sổ đã định | SLI queries, numerator/denominator, baseline | Soft/hard tùy policy và journey |
-| **Redundancy at risk** | Dự phòng suy giảm, nguy cơ cascades | Health/replication/capacity/failed-over traffic | Escalate và cân nhắc proactive activation |
-| **Multi-team coordination** | Nhiều owner phải thao tác cùng lúc, chưa có người chốt | Team dependencies, actions/risk list | Activate để thiết lập command |
-| **Business deadline exposure** | Deadline quan trọng sắp trôi qua và hành trình không hoạt động | Business owner report + technical impact | Activate theo risk/priority được duyệt |
-| **Unknown but credible severe impact** | Chưa đủ telemetry nhưng có báo cáo tin cậy về hậu quả lớn | Source/report, why credible, unknowns | Provisional activation, xác minh nhanh |
+| **Critical journey unavailable** | Users cannot complete a critical flow beyond approved impact/duration limits | Synthetics, business success, request count, tickets | Hard trigger if approved threshold is met |
+| **Data integrity risk** | Credible evidence of loss/duplication/corruption of critical data | Ledger/queue state, error samples, service owner assessment | Escalate immediately; consider provisional risk-based activation |
+| **High-blast-radius outage** | Multiple regions/tenants/services degrading simultaneously | Per-region SLI, dependency topology, user impact | Activate or escalate per policy |
+| **Security/privacy threat** | Credible suspicion of severe data exposure or privilege misuse | Security signals, authorized shareable scope | Activate security track / corresponding IC |
+| **Rapid SLO deterioration** | Burn rate or latency/errors exceed limits within defined window | SLI queries, numerator/denominator, baseline | Soft/hard depending on policy and journey |
+| **Redundancy at risk** | Redundancy degraded, cascade risk | Health/replication/capacity/failed-over traffic | Escalate and consider proactive activation |
+| **Multi-team coordination** | Multiple owners must act simultaneously with no single decision lock | Team dependencies, actions/risk list | Activate to establish command |
+| **Business deadline exposure** | Critical deadline approaching while journey is non-functional | Business owner report + technical impact | Activate per approved risk/priority |
+| **Unknown but credible severe impact** | Insufficient telemetry but credible report of severe consequences | Source/report, why credible, unknowns | Provisional activation, rapid verification |
 
-Đây là **khung gợi ý để thiết kế**, không phải chính sách mặc định. Tổ chức cần thêm ngưỡng, owner, nguồn SLI, giới hạn đo và đường escalation cụ thể. Những mục “kích hoạt nếu vượt ngưỡng” chỉ có thể vận hành nhất quán khi ngưỡng đó đã được phê duyệt và thử nghiệm.
+This is a **design framework**, not a default policy. Each organization must supply specific thresholds, owners, SLI sources, measurement limits, and escalation paths. "Activate if threshold exceeded" items can only operate consistently once those thresholds are approved and tested.
 
-### 5.2. Ví dụ ngưỡng định lượng *hoàn toàn giả định*
+### 5.2. *Purely Hypothetical* Quantitative Threshold Examples
 
-Giả sử một tổ chức hư cấu vận hành checkout có quy tắc:
+Suppose a fictional organization operating checkout defines these rules:
 
-| Trigger minh họa | Tiêu chí giả định | Tính chất |
+| Illustrative Trigger | Hypothetical Criteria | Nature |
 | --- | --- | --- |
-| T1 | Tỷ lệ checkout thất bại ≥ 20% trong 5 phút, với ít nhất 200 request đo được, áp dụng cho prod ở một region hoạt động | Hard theo policy ví dụ |
-| T2 | Synthetic checkout thất bại liên tục ở ít nhất hai điểm đo độc lập, đồng thời business success giảm đáng kể | Hard theo policy ví dụ |
-| T3 | Có dấu hiệu đáng tin cậy về double charge/mất giao dịch bất kể chưa đủ số request | Risk trigger/escalation tức thời |
-| T4 | Có hai lớp dự phòng độc lập đồng thời suy yếu trong critical path | Provisional activation nếu blast radius có thể lớn |
-| T5 | Dự kiến cần ba team trở lên cùng thay đổi production để khôi phục một user journey quan trọng | Coordination trigger cần IC đánh giá |
+| T1 | Checkout failure rate ≥ 20% over 5 minutes, with at least 200 measured requests, in prod in an active region | Hard per example policy |
+| T2 | Synthetic checkout fails continuously at at least two independent probes while business success drops significantly | Hard per example policy |
+| T3 | Credible signs of double charge/lost transactions regardless of request volume | Immediate risk trigger/escalation |
+| T4 | Two independent redundancy layers simultaneously weakened in a critical path | Provisional activation if blast radius could be large |
+| T5 | Three or more teams expected to make coordinated production changes to restore a critical user journey | Coordination trigger requiring IC evaluation |
 
-Các con số **20%, 5 phút, 200 request, hai điểm đo, ba team** chỉ dùng để minh họa cách viết điều kiện cụ thể; **không** phải khuyến nghị chuẩn cho production. Mỗi dịch vụ phải có mức nền, SLO, lưu lượng, loại giao dịch và rủi ro riêng.
+The numbers **20%, 5 minutes, 200 requests, two probes, three teams** only illustrate how to write concrete conditions; they are **not** standard production recommendations. Every service has its own baseline, SLO, traffic, transaction profile, and risk.
 
-### 5.3. Đọc ngưỡng với mẫu số, phân đoạn và baseline
+### 5.3. Reading Thresholds with Denominators, Segmentation, and Baselines
 
-Giả sử một service xử lý 10 request trong 5 phút và có hai lỗi: error rate 20% nhưng chỉ có 2 request lỗi. Nếu user journey không trọng yếu hoặc nguồn ở staging, có thể không nên tự kích hoạt major mode chỉ dựa trên tỉ lệ. Ngược lại, tỷ lệ lỗi aggregate 1% với một tenant đặc biệt có 100% giao dịch thất bại có thể là major theo policy.
+Suppose a service handles 10 requests in 5 minutes and has 2 errors: the error rate is 20%, yet only 2 requests failed. If the user journey is non-critical or the source is staging, major mode probably should not auto-activate on percentage alone. Conversely, an aggregate error rate of 1% where one key tenant experiences 100% transaction failure may be a major incident under policy.
 
-Luôn kiểm tra:
+Always check:
 
-- **Numerator/denominator:** số lỗi và tổng request, tránh chia cho 0 hoặc tập thiếu traffic.
-- **Phân đoạn:** region, route, tenant/cohort, version, error type, business tier.
-- **Baseline:** tải hiện tại so với bình thường và giờ cao điểm.
-- **Độ trễ telemetry:** dữ liệu metrics/log/trace có thể trễ, sampled hoặc bị downsample.
-- **Nguồn sự thật khác:** synthetic, ticket, customer report, business transaction outcome.
-- **Clock/timestamp:** event time khác alert fired time; bucket không đồng nghĩa timestamp chính xác đến giây.
-- **Định nghĩa “failure”:** HTTP 200 với giao dịch không hoàn tất vẫn có thể là thất bại nghiệp vụ.
+- **Numerator/denominator:** error count and total requests; avoid dividing by zero or low-traffic samples.
+- **Segmentation:** region, route, tenant/cohort, version, error type, business tier.
+- **Baseline:** current load compared to normal and peak hours.
+- **Telemetry lag:** metrics/logs/traces may be delayed, sampled, or downsampled.
+- **Other sources of truth:** synthetics, tickets, customer reports, business transaction outcomes.
+- **Clock/timestamp:** event time differs from alert fired time; bucketed timestamps do not mean second-level precision.
+- **Definition of "failure":** HTTP 200 with an incomplete transaction may still be a business failure.
 
-### 5.4. Ngưỡng định lượng không triệt tiêu quyền escalation của con người
+### 5.4. Quantitative Thresholds Do Not Override Human Escalation Authority
 
-Một dashboard có thể chưa đủ 200 request vì lưu lượng tụt đột ngột; nhưng Support xác nhận khách hàng đang không thể đăng nhập và SRE thấy authentication dependency mất sẵn sàng toàn vùng. Đội **không phải chờ tích đủ mẫu số** nếu chính sách cho phép kích hoạt theo rủi ro có căn cứ.
+A dashboard may not reach 200 requests because traffic dropped abruptly; meanwhile Support confirms customers cannot log in and SRE sees the authentication dependency down across a whole region. The team **does not have to wait for the denominator to fill** if policy permits risk-based activation.
 
-Một câu mô tả decision hợp lý:
+A sound decision statement:
 
-> “Các ngưỡng định lượng chưa đánh giá được vì traffic thấp bất thường. Tuy nhiên, synthetic login liên tục thất bại ở các điểm kiểm thử và identity service dùng chung đang mất khả năng phục vụ; IC kích hoạt major-incident mode tạm thời với giả định tác động rộng, yêu cầu xác minh số user/region ngay sau đó.”
+> "Quantitative thresholds cannot be evaluated due to abnormally low traffic. However, synthetic logins are continuously failing across test probes and the shared identity service is unavailable; IC is provisionally activating major-incident mode assuming broad impact, requesting immediate verification of affected users/regions."
 
-Kích hoạt tạm không có nghĩa phỏng đoán chắc chắn nguyên nhân; nó là **quyết định điều phối dưới bất định**.
+Provisional activation does not mean guessing a root cause; it is a **coordination decision under uncertainty**.
 
-## 6. Kích hoạt tạm thời và cơ chế đánh giá lại
+## 6. Provisional Activation and Reassessment Mechanisms
 
-### 6.1. Vì sao cần provisional activation?
+### 6.1. Why Is Provisional Activation Needed?
 
-Có những phút đầu không có số liệu đáng tin: dashboard hỏng cùng hệ thống đang lỗi, alert từ nhiều nguồn mâu thuẫn hoặc đối tác báo sự cố trước khi monitor nội bộ phản ánh. Chờ “xác nhận mọi thứ” có thể bỏ lỡ thời điểm khống chế blast radius.
+In the first minutes, reliable numbers may be unavailable: dashboards break alongside the failing system, alerts from multiple sources conflict, or partners report issues before internal monitors reflect them. Waiting to "confirm everything" risks missing the window to contain blast radius.
 
-**Provisional activation** là cơ chế công khai điều chưa biết trong khi chuẩn bị phản ứng đầy đủ:
+**Provisional activation** makes unknowns explicit while mobilizing a full response:
 
-- Kích hoạt IC/war room để xác minh tác động và giảm thiểu sớm.
-- Ghi lý do, tín hiệu và giới hạn hiện tại.
-- Phân công owner cho các unknown quan trọng.
-- Đặt mốc đánh giá lại cụ thể theo severity/policy.
-- Có thể tiếp tục, nâng hoặc hạ chế độ sau khi có dữ kiện.
+- Activate an IC/war room to verify impact and mitigate early.
+- Document the rationale, signals, and current limitations.
+- Assign owners to critical unknowns.
+- Set a concrete reassessment time per severity/policy.
+- Continue, upgrade, or de-escalate once facts emerge.
 
-Không được dùng “provisional” để né quy trình phê duyệt các thao tác nguy hiểm hoặc bỏ qua security controls. Quyền thực hiện rollback/failover/thay dữ liệu vẫn có đường phê duyệt riêng.
+Never use "provisional" to bypass approval workflows for dangerous operations or ignore security controls. Rollbacks, failovers, and data mutations still follow their dedicated approval paths.
 
-### 6.2. Ba trạng thái cần phân biệt
+### 6.2. Working States to Distinguish
 
-| Trạng thái làm việc | Ý nghĩa | Hành động |
+| Working State | Meaning | Action |
 | --- | --- | --- |
-| **CANDIDATE / ESCALATED** | Có tín hiệu nghiêm trọng, đang gọi người có quyền đánh giá | Bảo toàn alert, tác động ban đầu, gọi IC/on-call |
-| **PROVISIONAL_ACTIVE** | Kích hoạt tạm chế độ chỉ huy trong khi xác minh | Mở war room, Scribe/Technical Lead, ưu tiên user impact |
-| **ACTIVE_CONFIRMED** | Đã có căn cứ đáp ứng trigger/policy hoặc IC chốt rõ | Duy trì command, cập nhật theo cadence, giảm thiểu và verify |
-| **DE-ESCALATED / NORMAL_HANDLING** | Điều kiện major không còn, owner được bàn giao | Thu hồi nhịp ứng phó khẩn, giữ evidence và follow-up |
-| **RESOLVED_INCIDENT** | Các tiêu chí phục hồi/thẩm quyền được đáp ứng | Chốt thời gian trạng thái, kiểm chứng và postmortem |
+| **CANDIDATE / ESCALATED** | Severe signal observed; paging authorized evaluator | Preserve alert, initial impact, page IC/on-call |
+| **PROVISIONAL_ACTIVE** | Command mode temporarily activated while verifying | Open war room, assign Scribe/Technical Lead, prioritize user impact |
+| **ACTIVE_CONFIRMED** | Basis confirmed meeting trigger/policy or IC locks status | Maintain command, update on cadence, mitigate and verify |
+| **DE-ESCALATED / NORMAL_HANDLING** | Major conditions no longer hold; owner handed off | Stand down emergency cadence, retain evidence and follow-ups |
+| **RESOLVED_INCIDENT** | Recovery/authority criteria satisfied | Record state timestamps, verify, and run postmortem |
 
-Đây là một **mô hình mẫu**, không phải trạng thái bắt buộc của ticketing system. Đặc biệt, **tắt major mode** và **đóng incident** là hai quyết định có thể xảy ra khác thời điểm. Nếu vẫn còn khắc phục tồn đọng, incident có thể tiếp tục mở trong chế độ vận hành bình thường.
+This is a **sample model**, not a mandatory ticketing system state machine. In particular, **turning off major mode** and **closing the incident** are two decisions that can happen at different times. If follow-up remediation remains, the incident can remain open under normal operational handling.
 
-### 6.3. Quy trình quyết định và vòng phản hồi
+### 6.3. Decision Flow and Feedback Loop
 
 ~~~mermaid
 flowchart TD
-    A["Alert, customer report hoặc rủi ro phát hiện"] --> B["Xác định journey, phạm vi và tác động ban đầu"]
-    B --> C{"Đạt hard trigger có căn cứ?"}
-    C -- "Có" --> D["Khai báo major mode theo quyền/policy"]
-    C -- "Chưa rõ" --> E{"Có credible severe risk hoặc cần phối hợp khẩn?"}
-    E -- "Có" --> F["Provisional activation + thời điểm review"]
-    E -- "Không" --> G["Xử lý thường, theo dõi và escalation trigger"]
-    D --> H["IC/Scribe/TL/Comms điều phối và giảm thiểu"]
+    A["Alert, customer report, or detected risk"] --> B["Identify journey, scope, and initial impact"]
+    B --> C{"Credible hard trigger met?"}
+    C -- "Yes" --> D["Declare major mode per authority/policy"]
+    C -- "Unclear" --> E{"Credible severe risk or urgent coordination needed?"}
+    E -- "Yes" --> F["Provisional activation + review timestamp"]
+    E -- "No" --> G["Normal handling, monitor, and watch escalation triggers"]
+    D --> H["IC/Scribe/TL/Comms coordinate and mitigate"]
     F --> H
     G --> B
-    H --> I["Kiểm chứng SLI, business, scope, unknowns"]
-    I --> J{"Mức tác động/rủi ro còn cần major mode?"}
-    J -- "Có" --> H
-    J -- "Không" --> K["IC de-escalate và bàn giao"]
-    K --> L["Tiếp tục theo dõi/đóng incident theo tiêu chí riêng"]
+    H --> I["Verify SLI, business outcomes, scope, unknowns"]
+    I --> J{"Does impact/risk still require major mode?"}
+    J -- "Yes" --> H
+    J -- "No" --> K["IC de-escalates and hands off"]
+    K --> L["Continue monitoring / close incident per separate criteria"]
 ~~~
 
-Sơ đồ không tạo ra một cơ chế tự động đòi vòng lặp vô hạn. Các chu kỳ đánh giá lại phải có cadence phù hợp với tác động, mốc cập nhật stakeholder, quyết định lớn và độ trễ telemetry.
+The diagram does not create an automatic infinite loop. Reassessment cycles must follow a cadence suited to impact, stakeholder update checkpoints, major decisions, and telemetry lag.
 
-## 7. Quyền khai báo và đường escalation
+## 7. Declaration Authority and Escalation Paths
 
-### 7.1. “Ai có thể báo động?” khác “ai có thể chốt?”
+### 7.1. "Who Can Sound the Alarm?" Differs from "Who Can Lock Activation?"
 
-Mô hình phổ biến là **bất kỳ người có tín hiệu đáng tin** (on-call, Support, SRE, SME, account manager...) đều có thể báo nguy và yêu cầu triage; một người hoặc vai trò được policy quy định có quyền **chốt activation/severity**. Như vậy, không chặn người phát hiện đầu tiên vì họ không nằm trong đúng bộ phận.
+A common model is that **anyone with a credible signal** (on-call, Support, SRE, SME, account manager, etc.) can raise the alarm and request triage; a policy-designated person or role holds authority to **lock activation/severity**. This prevents blocking the first responder simply because they belong to a different department.
 
-| Hành động | Vai trò gợi ý | Giới hạn |
+| Action | Suggested Role | Limits |
 | --- | --- | --- |
-| Raise alarm/escalate | Bất kỳ nhân sự có thông tin và kênh báo phù hợp | Cung cấp nguồn, không phóng đại số liệu |
-| Triage ban đầu | On-call/Service Owner hoặc Duty Manager | Xác định journey, scope, severity tạm |
-| Quyết định kích hoạt | Incident Commander/Duty Manager hoặc vai trò được policy ủy quyền | Ghi trigger, decision ID và timestamp |
-| Phân công chỉ huy | IC hoặc lịch phân công đã định | Có handoff nếu IC chính không sẵn |
-| Chỉ đạo kỹ thuật | Technical Lead và các owner | Thao tác trong thẩm quyền, tránh nhiều người thay đổi đồng thời |
-| Lưu timeline/bằng chứng | Scribe | Không tự thay thế chuyên môn xác nhận |
-| Phát ngôn | Communications Lead theo người duyệt | Không lộ raw secrets, không suy nguyên nhân |
-| Bảo mật riêng | Security Incident Lead/Privacy Owner | Quyền hạn và luồng chuyên biệt khi có security case |
+| Raise alarm/escalate | Any staff with credible info and proper reporting channel | Provide source; do not exaggerate numbers |
+| Initial triage | On-call/Service Owner or Duty Manager | Identify journey, scope, provisional severity |
+| Activation decision | Incident Commander/Duty Manager or policy-delegated role | Record trigger, decision ID, and timestamp |
+| Command assignment | IC or predefined rotation | Hand off if primary IC is unavailable |
+| Technical direction | Technical Lead and owners | Act within authority; avoid concurrent conflicting changes |
+| Timeline/evidence logging | Scribe | Do not replace domain verification |
+| External/internal comms | Communications Lead per approver | Do not expose raw secrets or speculate on cause |
+| Dedicated security track | Security Incident Lead/Privacy Owner | Specialized authority and workflow when security case exists |
 
-Nếu policy cho phép SRE on-call **tự kích hoạt ngay để tránh chậm**, điều đó vẫn cần recorded decision và thông báo cho IC nhận bàn giao. Nếu người có thẩm quyền không phản hồi, runbook phải nêu escalation tier tiếp theo và điều kiện provisional mode; không để một lỗi gọi điện biến thành “không ai được làm gì”.
+If policy permits an SRE on-call to **self-activate immediately to avoid delay**, it still requires a recorded decision and notifying the incoming IC for handover. If the authorized person does not respond, the runbook must define the next escalation tier and provisional mode conditions; never let a paging failure turn into "no one is allowed to do anything."
 
-### 7.2. Đường escalation khi không phản hồi
+### 7.2. Escalation Path When Unresponsive
 
-Một runbook có thể quy định:
+A runbook may specify:
 
-1. Primary on-call xác nhận báo động và đánh giá ban đầu.
-2. Gọi IC/duty role theo hệ thống paging; ghi mốc gửi và hồi đáp.
-3. Nếu chưa nhận, chuyển secondary/on-call backup và quản lý trực theo thời gian do policy xác định.
-4. Trong lúc chờ, triển khai **các hành động an toàn nằm trong thẩm quyền sẵn có**, không tự ý vượt quyền.
-5. Khi IC tiếp quản, truyền impact, evidence, actions, chưa biết và decisions đã thực hiện.
-6. Thêm role Scribe/Comms khi cần, giảm nguy cơ IC vừa xử lý kỹ thuật vừa gánh tất cả truyền thông.
+1. Primary on-call acknowledges the alarm and performs initial assessment.
+2. Page the IC/duty role via the paging system; record page sent and response timestamps.
+3. If unacknowledged, escalate to secondary/backup on-call and duty manager per policy-defined timeouts.
+4. While waiting, execute **safe actions within existing authority**, without overstepping permissions.
+5. When the IC takes over, transfer impact, evidence, actions, unknowns, and decisions already made.
+6. Add Scribe/Comms roles as needed to reduce the risk of the IC handling technical work and all communications simultaneously.
 
-Mốc escalation phải được tổ chức thiết lập và diễn tập, không giả định một giá trị phút chung cho mọi hệ.
+Escalation timeouts must be set and drilled by the organization, never assuming a universal minute value for every system.
 
-### 7.3. Chống trùng Incident Command
+### 7.3. Preventing Duplicate Incident Command
 
-Khi hai đội nhìn cùng một lỗi dependency và đều mở major incident riêng, có thể xuất hiện hai IC đưa chỉ thị trái nhau. Cần một **Incident ID chuẩn**, cơ chế hợp nhất/liên kết incident và phạm vi chỉ huy rõ. Trong trường hợp có nhiều sự cố độc lập thực sự, có thể cần nhiều IC và một cấp điều phối chung, tùy policy.
+When two teams see the same dependency failure and each opens a separate major incident, two ICs may issue conflicting orders. Establish a **canonical Incident ID**, a mechanism to merge/link incidents, and clear command boundaries. When two truly independent incidents occur, multiple ICs and an overarching resource coordinator may be needed per policy.
 
-Không nhập nhằng giữa **incident bridge**, **security incident room** và **customer communication channel**. Chúng có thể liên kết nhưng không mặc định có cùng thành viên hoặc mức quyền xem bằng chứng.
+Do not conflate the **incident bridge**, **security incident room**, and **customer communication channel**. They can be linked, but do not default to the same membership or evidence access permissions.
 
-## 8. Bằng chứng tối thiểu khi quyết định kích hoạt
+## 8. Minimum Evidence for an Activation Decision
 
-Một quyết định kích hoạt nên nhanh nhưng vẫn **có thể kiểm tra lại**. Không cần root cause, nhưng cần ghi nguồn nào đưa ra tín hiệu và điều gì còn chưa biết.
+An activation decision should be fast yet **auditable**. Root cause is not required, but the source of the signal and what remains unknown must be recorded.
 
-### 8.1. Bản ghi tối thiểu
+### 8.1. Minimum Record Fields
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Incident ID** | Mã duy nhất để gắn alert, evidence, decision, action và truyền thông |
-| **Decided at UTC** | Thời điểm quyết định kích hoạt, phân biệt alert/fire và event start |
-| **Raised by / decided by** | Người báo, vai trò chốt và owner IC |
-| **Journey/service** | Luồng/đường nghiệp vụ quan trọng nào |
-| **Impact scope** | User, region, tenant, route, dependency; các giới hạn chưa xác định |
-| **Evidence refs** | Alert ID, SLI/query, synthetic, support report, event windows |
-| **Trigger type** | Hard/soft/provisional + điều khoản policy hoặc lý do risk-based |
-| **Current severity** | Theo ma trận hiện hành, có thể tạm và cần review |
-| **Credibility/uncertainty** | Điều đã kiểm tra, điều còn chờ xác minh |
-| **Immediate objective** | Giảm tác động gì trước: failover, rollback, capacity, incident containment |
+| **Incident ID** | Unique ID linking alerts, evidence, decisions, actions, and communications |
+| **Decided at UTC** | Activation decision timestamp, distinct from alert fire and event start |
+| **Raised by / decided by** | Reporter, locking role, and IC owner |
+| **Journey/service** | Which critical business flow/service is affected |
+| **Impact scope** | Users, region, tenant, route, dependency; unverified boundaries |
+| **Evidence refs** | Alert ID, SLI/query, synthetics, support reports, event windows |
+| **Trigger type** | Hard/soft/provisional + policy clause or risk-based rationale |
+| **Current severity** | Per active matrix; may be provisional and subject to review |
+| **Credibility/uncertainty** | What has been checked; what awaits verification |
+| **Immediate objective** | What impact to reduce first: failover, rollback, capacity, containment |
 | **Owners** | IC, TL, Scribe, Communications, Verification |
-| **Next review/next update** | Mốc rà soát ngưỡng và stakeholder cadence |
-| **Sensitive data boundary** | Nơi raw evidence được giữ và ai có quyền; không dán token/PII |
+| **Next review/next update** | Threshold review time and stakeholder cadence |
+| **Sensitive data boundary** | Where raw evidence is stored and who has access; no tokens/PII pasted |
 
-### 8.2. Ví dụ declaration
+### 8.2. Example Declaration
 
 ~~~yaml
 incident_id: INC-20261014-104
@@ -372,14 +372,14 @@ severity: "SEV-1 (hypothetical policy)"
 trigger:
   type: CREDIBLE_SEVERE_IMPACT
   policy_ref: "ORG-MAJOR-INCIDENT-EXAMPLE"
-  rationale: "Business success giam, synthetic payment that bai; risk retry/duplicate"
+  rationale: "Business success dropped, synthetic payment failed; risk of retry/duplicate"
 observations:
-  - "E01: 5xx checkout tang trong cua so 10:04-10:05 UTC"
-  - "E02: synthetic checkout that bai o 2 diem do"
+  - "E01: checkout 5xx increased in 10:04-10:05 UTC window"
+  - "E02: synthetic checkout failed at 2 probes"
 unknowns:
-  - "U01: so giao dich/khach hang bi anh huong chua biet"
-  - "U02: co duplicate settlement hay khong"
-  - "U03: root cause chua xac nhan"
+  - "U01: number of affected transactions/customers unknown"
+  - "U02: whether duplicate settlement occurred"
+  - "U03: root cause unconfirmed"
 response:
   incident_commander_role: Incident Commander
   technical_lead_role: Payments Technical Lead
@@ -392,59 +392,58 @@ response:
 evidence_access: "Incident refs sanitized; raw evidence in restricted systems"
 ~~~
 
-Đây là **tình huống, thời gian, policy và severity giả định**. Mã incident, E/U IDs phải dẫn đến nguồn có thật trong hệ thống thực. Mốc review không phải ETA phục hồi. Việc khai báo `PROVISIONAL_ACTIVE` được sử dụng theo cơ chế có thẩm quyền đã được quy định; nó không hợp thức hóa các thao tác production chưa được phê duyệt.
+The scenario, timestamps, policy, and severity above are **hypothetical**. Incident IDs and E/U IDs must point to real sources in real systems. Review timestamps are not recovery ETAs. Declaring `PROVISIONAL_ACTIVE` follows designated authority; it does not authorize unapproved production changes.
 
-### 8.3. Ghi mốc thời gian đúng để tránh đánh giá sai tốc độ
+### 8.3. Recording Accurate Timestamps to Avoid Misjudging Speed
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- `first_observed_event_window`: cửa sổ đầu tiên thấy triệu chứng, không tự chính xác đến giây.
-- `alert_fired_at`: thời điểm alert engine kích hoạt.
-- `person_acknowledged_at`: khi on-call thực sự nhận/ack.
-- `escalation_requested_at`: lúc gọi người có quyền.
-- `major_mode_declared_at`: khi quyền chốt đã được sử dụng.
-- `mitigation_started_at` và `mitigation_completed_at`: lúc hành động diễn ra, không nhầm với decision.
-- `service_recovery_verified_at`: bằng chứng kiểm chứng ảnh hưởng người dùng.
-- `major_mode_deescalated_at` và `incident_resolved_at`: hai mốc riêng nếu có.
+- `first_observed_event_window`: first window showing symptoms, not automatically precise to the second.
+- `alert_fired_at`: when the alert engine triggered.
+- `person_acknowledged_at`: when on-call actually acknowledged/received.
+- `escalation_requested_at`: when the authorized role was paged.
+- `major_mode_declared_at`: when locking authority was exercised.
+- `mitigation_started_at` and `mitigation_completed_at`: when the action occurred, not confused with the decision.
+- `service_recovery_verified_at`: evidence verifying user impact recovery.
+- `major_mode_deescalated_at` and `incident_resolved_at`: two separate timestamps if applicable.
 
-Những mốc này phục vụ cải tiến **detect → triage → declare → mitigate → recover**, không dùng để quy trách nhiệm cá nhân khi hệ thống paging, telemetry hoặc authority chain có vấn đề. Nếu clock skew hoặc ingestion delay, ghi nguồn và độ bất định; không tự chuẩn hóa thành timestamp giả chính xác.
+These timestamps support improving **detect → triage → declare → mitigate → recover**, not blaming individuals when paging, telemetry, or authority chains fail. If clock skew or ingestion delay exists, record the source and uncertainty; do not fabricate artificial second-level precision.
 
+## 9. The First Minutes After Activation
 
-## 9. Những phút đầu sau khi kích hoạt
+Activating major-incident mode is not just changing a ticket label from "High" to "Critical." Its value appears only when the **coordination structure actually operates**.
 
-Kích hoạt major-incident mode không chỉ là đổi nhãn ticket từ “High” thành “Critical”. Giá trị của quyết định chỉ xuất hiện khi **cấu trúc điều phối thực sự hoạt động**.
+### 9.1. Logical Priority Order
 
-### 9.1. Ưu tiên theo thứ tự hợp lý
+Early on, the IC should coordinate the following in parallel:
 
-Trong giai đoạn đầu, IC nên điều phối đồng thời những việc sau:
+1. **Confirm and announce the response objective:** which system/journey is impacted and what must be restored safely first.
+2. **Establish a unified information hub:** incident ID, one main coordination channel, canonical document, and evidence ref storage.
+3. **Assign stream owners:** Technical Lead, Scribe, Communications, Verification, and required SMEs. When understaffed, the IC defines minimum duties and escalates.
+4. **Measure scope/impact:** SLIs, synthetics, traffic counts, business success, and data that must be preserved before changes.
+5. **Select mitigation options:** evaluate rollback, feature flag disable, traffic routing, degraded mode, rate limiting, failover, etc., along with risks.
+6. **Record decisions and actions:** who approved, scope, rationale, safety conditions, action owner, start/completion timestamps.
+7. **Communicate status:** appropriate channels, cadence, approver, and verified content.
+8. **Set reassessment checkpoints:** severity, major mode, P0 unknowns, and conditions to continue/de-escalate.
 
-1. **Xác nhận và công bố mục tiêu ứng phó:** hệ thống/hành trình nào đang chịu ảnh hưởng, điều gì cần khôi phục an toàn trước.
-2. **Lập nơi tập hợp thông tin thống nhất:** incident ID, một kênh điều phối chính, tài liệu chuẩn và nơi lưu evidence refs.
-3. **Đặt owner cho các luồng:** Technical Lead, Scribe, Communications, Verification và các SME cần thiết. Khi thiếu người, IC xác định nhiệm vụ tối thiểu và escalation.
-4. **Đo phạm vi/tác động:** SLI, synthetic, traffic count, business success và dữ liệu cần bảo toàn trước thao tác.
-5. **Lựa chọn biện pháp giảm tác động:** xem khả năng rollback, tắt feature flag, chuyển tuyến, degraded mode, rate limit, failover… kèm rủi ro.
-6. **Ghi quyết định và hành động:** ai phê duyệt, scope, lý do, điều kiện an toàn, action owner, thời điểm bắt đầu/hoàn tất.
-7. **Thông báo trạng thái:** kênh phù hợp, cadence, người duyệt và nội dung đã được xác minh.
-8. **Đặt mốc đánh giá lại:** severity, major mode, unknowns P0 và điều kiện tiếp tục/giảm mức.
+Steps need not execute strictly sequentially before mitigating; many run in parallel. **Do not delay saving the service for "perfect documentation,"** but every major decision must be logged by the Scribe as soon as feasible.
 
-Không bắt buộc làm tuần tự từng bước mới được giảm thiểu; nhiều việc có thể chạy song song. **Không trì hoãn cứu dịch vụ để đạt “tài liệu hoàn hảo”**, nhưng mọi quyết định quan trọng phải được Scribe ghi lại sớm nhất có thể.
+### 9.2. The IC Coordinates Rather Than Debugging Everything
 
-### 9.2. Vai trò của IC là điều phối, không phải debug tất cả
-
-| Vai trò | Hành động ngay sau kích hoạt | Đầu ra kỳ vọng |
+| Role | Immediate Actions After Activation | Expected Output |
 | --- | --- | --- |
-| **Incident Commander** | Nêu priority, phạm vi, phân quyền quyết định, giải quyết xung đột | Trạng thái, owner và nhịp quyết định |
-| **Technical Lead** | Xác định hệ bị ảnh hưởng, giả thuyết và phép kiểm tra phân biệt, phương án giảm thiểu | Bằng chứng E IDs, phương án và rủi ro |
-| **Scribe** | Ghi timeline UTC, known/unknown, decision/action, người làm và link | Tài liệu sự cố chuẩn có thể bàn giao |
-| **Operations/Action Owner** | Triển khai hành động đã được duyệt, xác minh đúng tài nguyên | Action ID, change/job refs, kết quả |
-| **Verification Owner** | Đo phục hồi theo SLO/luồng người dùng/queue/data | Bằng chứng trước–sau, rủi ro còn lại |
-| **Communications Lead** | Chuẩn bị nội dung, đối tượng nhận, mốc cập nhật | Thông điệp nhất quán có phê duyệt |
-| **Service/Business SME** | Xác định ảnh hưởng kinh doanh, tính nhất quán dữ liệu, dependency | Định nghĩa user impact và các vấn đề phải xử lý |
-| **Security/Privacy Lead khi cần** | Xử lý nghi vấn bảo mật/dữ liệu theo quyền riêng | Scope an toàn và đường điều phối phù hợp |
+| **Incident Commander** | State priority, scope, decision authority, resolve conflicts | Status, owners, and decision cadence |
+| **Technical Lead** | Identify affected systems, hypotheses, differentiating tests, mitigation options | Evidence E IDs, options, and risks |
+| **Scribe** | Log UTC timeline, knowns/unknowns, decisions/actions, owners, and links | Handover-ready canonical incident doc |
+| **Operations/Action Owner** | Execute approved actions; verify exact target resources | Action ID, change/job refs, results |
+| **Verification Owner** | Measure recovery across SLOs/user paths/queues/data | Before–after evidence, residual risks |
+| **Communications Lead** | Prepare message, audience, update schedule | Consistent approved updates |
+| **Service/Business SME** | Assess business impact, data consistency, dependencies | User impact definition and issues to resolve |
+| **Security/Privacy Lead (when needed)** | Handle security/data suspicions under separate authority | Safe scope and proper coordination path |
 
-Một người có thể kiêm vai trò khi nhóm nhỏ, nhưng phải nêu rõ **đầu mối ra quyết định**, tránh hai người cùng restart/rollback một workload hoặc một người đổi cấu hình trong lúc người khác xác minh một trạng thái khác.
+One person may wear multiple hats in small teams, but the **decision focal point** must be explicit so two people do not restart/roll back the same workload or change config while another verifies a different state.
 
-### 9.3. Bảng "first response" tối giản
+### 9.3. Minimal "First Response" Template
 
 ~~~markdown
 ## Major incident first response — <INCIDENT_ID>
@@ -463,287 +462,287 @@ Một người có thể kiêm vai trò khi nhóm nhỏ, nhưng phải nêu rõ 
 - Source-of-truth document and restricted evidence locations: ...
 ~~~
 
-Việc điền câu “impacted scope” theo mức **đã xác minh** rất quan trọng. “Toàn bộ khách hàng bị lỗi” không phù hợp nếu mới có vài trace mẫu; có thể ghi “không thể xác định toàn bộ phạm vi, nhưng hiện có báo cáo đồng thời từ hai vùng và synthetic fail”.
+Writing the "impacted scope" statement strictly to the level **verified** is crucial. "All customers are failing" is inappropriate if only a few sample traces exist; instead state "full scope cannot yet be determined, but simultaneous reports exist from two regions and synthetics are failing."
 
-## 10. Đánh giá lại severity, phạm vi và mức phản ứng
+## 10. Reassessing Severity, Scope, and Response Level
 
-### 10.1. Severity là đánh giá tại một thời điểm
+### 10.1. Severity Is a Point-in-Time Assessment
 
-Một sự cố thường thay đổi theo diễn biến. Lúc 10:05 có thể chỉ thấy một vùng lỗi. Lúc 10:09, hai dependency khác bắt đầu suy giảm, đội nâng severity. Lúc 10:25, failover thành công nhưng queue chưa drain hết, đội chưa hạ mức ngay. Phải ghi **severity history** thay vì chỉnh âm thầm giá trị cũ.
+Incidents evolve. At 10:05 only one region may appear broken. At 10:09 two more dependencies degrade, so the team upgrades severity. At 10:25 failover succeeds but queues have not drained, so the team does not downgrade yet. Record **severity history** rather than silently overwriting the old value.
 
-| Mốc UTC | Mode | Severity giả định | Vì sao | Quyết định |
+| UTC | Mode | Hypothetical Severity | Rationale | Decision |
 | --- | --- | --- | --- | --- |
-| 10:07 | PROVISIONAL_ACTIVE | SEV-2 | 5xx tăng ở checkout sg, còn thiếu scope | D01: activate tạm |
-| 10:12 | ACTIVE_CONFIRMED | SEV-1 | Business success giảm mạnh, nhiều cohort bị ảnh hưởng | D02: nâng severity |
-| 10:26 | ACTIVE_CONFIRMED | SEV-1 | HTTP lỗi giảm, backlog/dữ liệu chưa xác minh | D03: giữ major mode |
-| 10:42 | MONITORING_WITH_MAJOR_MODE | SEV-2 tạm | SLI ổn nhưng còn giám sát/đối soát | D04: review mức |
-| 11:05 | DE-ESCALATED | Theo policy | Các điều kiện major không còn, owner đã nhận follow-up | D05: bàn giao |
+| 10:07 | PROVISIONAL_ACTIVE | SEV-2 | 5xx elevated in checkout sg, scope incomplete | D01: provisional activation |
+| 10:12 | ACTIVE_CONFIRMED | SEV-1 | Business success dropped sharply, multiple cohorts hit | D02: upgrade severity |
+| 10:26 | ACTIVE_CONFIRMED | SEV-1 | HTTP errors dropped; backlog/data unverified | D03: keep major mode |
+| 10:42 | MONITORING_WITH_MAJOR_MODE | Provisional SEV-2 | SLIs stable; monitoring/reconciliation ongoing | D04: review level |
+| 11:05 | DE-ESCALATED | Per policy | Major conditions cleared; follow-ups assigned | D05: handoff |
 
-Các mốc và mapping chỉ là ví dụ. Trong tổ chức thật, có thể không tồn tại trạng thái `MONITORING_WITH_MAJOR_MODE`. Không nên tự sáng tạo trạng thái trong công cụ khi không có policy; quy trình có thể biểu diễn bằng decision log và trạng thái sẵn có.
+Timestamps and mappings are examples only. In real organizations, a state like `MONITORING_WITH_MAJOR_MODE` may not exist. Do not invent tooling states absent from policy; represent the workflow through the decision log and existing states.
 
-### 10.2. Những tín hiệu buộc đánh giá lại sớm
+### 10.2. Signals That Force Early Reassessment
 
-Không chờ đúng lịch nếu:
+Do not wait for the scheduled checkpoint if:
 
-- Có báo cáo mới về dữ liệu sai hoặc tài khoản bị ảnh hưởng ngoài scope ban đầu.
-- Một dependency mới suy giảm hoặc dự phòng mất nốt.
-- SLI đang phục hồi nhưng business success chưa tăng tương ứng.
-- Mitigation gây tác động phụ, lỗi lan sang region mới.
-- Nhà cung cấp thông báo outage có phạm vi lớn hơn dự kiến.
-- Security/Privacy phát hiện rủi ro khiến phải kích hoạt luồng chuyên trách.
-- Telemetry trước đó bị sai: metric tag/clock skew/traffic denominator, làm severity dựa trên dữ kiện không còn hợp lệ.
+- New reports show corrupted data or affected accounts outside initial scope.
+- Another dependency degrades or remaining redundancy is lost.
+- SLIs recover while business success does not rise correspondingly.
+- Mitigation causes side effects or errors spread to a new region.
+- A provider announces an outage broader than expected.
+- Security/Privacy discovers risks requiring a dedicated response track.
+- Prior telemetry was wrong (metric tags, clock skew, traffic denominator), invalidating the basis for severity.
 
-**Thay severity/mode phải có lý do mới và chủ sở hữu rõ**, không vì sự cố “đã kéo dài đủ lâu” hay người điều tra cảm thấy căng thẳng.
+**Changing severity/mode requires new rationale and a clear owner**, not because the incident has "lasted long enough" or responders feel stressed.
 
-### 10.3. Nguy cơ dùng thời gian xử lý làm tiêu chí duy nhất
+### 10.3. Risk of Using Duration as the Sole Criterion
 
-Một lỗi 10 phút ở hệ critical có thể nghiêm trọng hơn một lỗi 3 giờ ở chức năng phụ. Thời gian kéo dài là yếu tố quan trọng nhưng không tự quyết định mọi thứ. Một policy có thể nêu “sự cố đã kéo dài vượt thời gian X cần escalation”, song phải kết hợp **dịch vụ, tác động, mức suy giảm và rủi ro đang tiếp diễn**.
+A 10-minute outage in a critical system can be far worse than a 3-hour bug in a secondary feature. Duration matters, but does not decide everything on its own. A policy may state "incidents lasting beyond X require escalation," yet it must combine **service, impact, degradation depth, and ongoing risk**.
 
-### 10.4. Không dùng “nhiều người trong war room” làm bằng chứng severity
+### 10.4. Do Not Use "War Room Headcount" as Proof of Severity
 
-Cơ chế huy động có thể rộng để xử lý sự cố chưa rõ, không có nghĩa tác động thật chắc chắn lớn. Severity cần dựa trên **tác động/rủi ro và policy**, không suy từ số người tham gia họp. Tương tự, ít kỹ sư tham gia không chứng minh sự cố không nghiêm trọng: một vấn đề dữ liệu độc hại có thể chỉ do vài chuyên gia điều tra nhưng tác động cao.
+Mobilization can be broad for an unclear incident without proving actual impact is massive. Severity must rest on **impact/risk and policy**, not meeting headcount. Likewise, few engineers involved does not prove low severity: a subtle data-corruption issue may involve only a few specialists yet carry huge impact.
 
-## 11. Hạ cấp chế độ nghiêm trọng và xác nhận khôi phục
+## 11. De-escalating Major Mode and Verifying Recovery
 
-Bước **de-escalation** không nên là hành động phản xạ ngay khi đồ thị 5xx đi xuống. Đội cần chứng minh các điều kiện kích hoạt major mode đã mất hiệu lực hoặc rủi ro đã được quản lý theo cơ chế khác.
+**De-escalation** must not be a knee-jerk reaction when a 5xx graph dips. The team must verify that major-mode activation triggers no longer hold or that residual risks are managed under another mechanism.
 
-### 11.1. Major mode de-escalation không đồng nghĩa incident resolution
+### 11.1. Major-Mode De-escalation Is Not Incident Resolution
 
-Ba quyết định có thể khác nhau:
+Three decisions can be distinct:
 
-1. **Mitigation applied:** đã thực hiện một hành động; chưa chắc người dùng hết lỗi.
-2. **De-escalate major mode:** không còn cần mô hình chỉ huy khẩn với nhịp cao, nhưng còn monitoring, follow-up hoặc một số vấn đề phải xử lý.
-3. **Resolve incident:** dịch vụ đạt tiêu chí recovery/closure và IC hoặc người có thẩm quyền xác nhận theo quy trình.
+1. **Mitigation applied:** an action ran; users may not yet be error-free.
+2. **De-escalate major mode:** high-cadence emergency command is no longer needed, though monitoring, follow-ups, or remaining tasks continue.
+3. **Resolve incident:** the service meets recovery/closure criteria and the IC or authorized role confirms per process.
 
-Một sự cố có thể chuyển từ major sang normal handling trong khi vẫn mở một ticket nghiệp vụ đối soát giao dịch. Ngược lại, nếu có rủi ro nghiêm trọng đang lan, chỉ số ứng dụng có thể tạm ổn mà vẫn cần giữ major mode.
+An incident may move from major to normal handling while a business transaction reconciliation ticket stays open. Conversely, if severe risk is spreading, app metrics might look temporarily fine while major mode must remain active.
 
-### 11.2. Câu hỏi để cân nhắc de-escalation
+### 11.2. Questions Before Considering De-escalation
 
-| Khía cạnh | Kiểm chứng cần có |
+| Dimension | Verification Required |
 | --- | --- |
-| **User journey** | Synthetic và business success đã trở lại mức được phê duyệt trong scope liên quan? |
-| **SLI/SLO** | Error, latency, availability, RPS/traffic và thời gian ổn định đúng runbook? |
-| **Blast radius** | Những region/tenant/cohort có ảnh hưởng đã được kiểm tra, còn nhóm nào chưa? |
-| **Độ an toàn của mitigation** | Rollback/flag/failover có hiệu lực thực ở runtime, dữ liệu/config tương thích? |
-| **Backlog** | Queue, retry, dead-letter, long-running jobs có đang được xử lý an toàn? |
-| **Data integrity** | Có giao dịch trùng/mất/sai trạng thái chưa được đánh giá? |
-| **Security/Privacy** | Còn vấn đề thuộc luồng bắt buộc xử lý khẩn không? |
-| **Tài nguyên và dự phòng** | Dự phòng đã khôi phục hay vẫn còn single point of failure đáng kể? |
-| **Truyền thông** | Thông điệp phục hồi đã được duyệt và lịch cập nhật follow-up rõ? |
-| **Ownership** | Ai nhận monitoring, open unknowns, postmortem và khách hàng còn tồn đọng? |
+| **User journey** | Have synthetics and business success returned to approved levels in relevant scope? |
+| **SLI/SLO** | Do error rate, latency, availability, RPS/traffic, and stability duration match runbook criteria? |
+| **Blast radius** | Have affected regions/tenants/cohorts been checked; are any unverified? |
+| **Mitigation safety** | Are rollback/flag/failover actually effective at runtime, with compatible data/config? |
+| **Backlog** | Are queues, retries, dead-letter queues, and long-running jobs draining safely? |
+| **Data integrity** | Are there unevaluated duplicate/missing/corrupted-state transactions? |
+| **Security/Privacy** | Are any mandatory urgent issues still open? |
+| **Capacity and redundancy** | Is redundancy restored or does a significant single point of failure remain? |
+| **Communications** | Is the recovery message approved and follow-up schedule clear? |
+| **Ownership** | Who owns ongoing monitoring, open unknowns, postmortem, and remaining customer cases? |
 
-Không thể kết luận “không còn ảnh hưởng” chỉ vì tổng error rate bằng 0 khi **lưu lượng đã bị chuyển đi** hoặc các request không còn tới service lỗi. Phải xem cả vùng đích, số lượng request, customer outcomes và việc làm sạch backlog.
+You cannot conclude "no remaining impact" simply because the aggregate error rate is 0 when **traffic was shifted away** or requests no longer reach the broken service. Inspect destination regions, request counts, customer outcomes, and backlog clearance.
 
-### 11.3. Ghi quyết định hạ cấp
+### 11.3. Recording a De-escalation Decision
 
-Một mẫu quyết định:
+Sample decision:
 
-> “D08, 11:05 UTC — IC quyết định kết thúc major response mode cho checkout/sg sau khi verification E21–E26 cho thấy 5xx/p95 và business checkout success ổn định theo tiêu chí của runbook, routing mục tiêu có hiệu lực, backlog đang được xử lý an toàn và Payments SME chấp nhận kế hoạch đối soát các transaction pending. Incident tiếp tục được theo dõi trong ticket vận hành; 2 unknowns hậu kiểm có owner và mốc review. Không tuyên bố root cause đã xác định.”
+> "D08, 11:05 UTC — IC decides to end major response mode for checkout/sg after verification E21–E26 confirms 5xx/p95 and business checkout success are stable per runbook criteria, target routing is active, backlog is draining safely, and Payments SME accepts the reconciliation plan for pending transactions. Incident remains monitored in the operational ticket; 2 postmortem unknowns have owners and review dates. Root cause is not declared confirmed."
 
-Nếu còn nghi vấn double charge có thể tác động tài chính trực tiếp và chưa có biện pháp kiểm soát rủi ro, **không dùng de-escalation để đẩy rủi ro chưa quản lý sang ca sau**. Cần IC và chủ sở hữu nghiệp vụ/bảo mật xem xét điều kiện chốt theo policy.
+If unresolved double-charge suspicion carries direct financial impact without risk controls, **do not use de-escalation to push unmanaged risk onto the next shift**. IC and business/security owners must review closure gates per policy.
 
-### 11.4. Kết thúc major mode không được làm mất chứng cứ
+### 11.4. Ending Major Mode Must Not Lose Evidence
 
-Ngay sau khi hạ cấp, người tiếp nhận cần:
+Immediately upon de-escalation, the receiving owner needs:
 
-- Incident ID, decision/action/evidence IDs và bản tóm tắt trạng thái.
-- Timeline có event, decision, completed, verified times phân biệt.
-- Những giả thuyết chưa xác nhận, log/trace sắp hết retention.
-- Các quyết định rollback/failover, trạng thái runtime, config/flag và việc dọn dẹp tạm thời.
-- Đối soát giao dịch và các rủi ro còn tồn đọng.
-- Lịch cập nhật khách hàng/đối tác, postmortem owner.
-- Quyền truy cập vào nguồn phù hợp, không tiếp tục để guest/raw evidence ở kênh rộng.
+- Incident ID, decision/action/evidence IDs, and status summary.
+- Timeline distinguishing event, decision, completion, and verification timestamps.
+- Unconfirmed hypotheses and logs/traces nearing retention expiry.
+- Rollback/failover decisions, runtime state, config/flag state, and temporary cleanup tasks.
+- Transaction reconciliation and remaining risks.
+- Customer/partner update schedule and postmortem owner.
+- Appropriate access to evidence stores, without leaving guest access or raw evidence in broad channels.
 
-## 12. Những trường hợp khó phân loại
+## 12. Hard-to-Classify Edge Cases
 
-### 12.1. Bảng tình huống đánh giá nhanh
+### 12.1. Quick Assessment Scenarios Table
 
-| Tình huống | Tín hiệu | Quyết định hợp lý cần cân nhắc | Điều cần xác minh |
+| Scenario | Signal | Reasonable Decision to Consider | What to Verify |
 | --- | --- | --- | --- |
-| **Một pod staging CrashLoop** | Không có production impact, không có dữ liệu chung bị đe dọa | Thường xử lý vận hành thông thường | Tách biệt môi trường và dependency |
-| **Checkout 25% thất bại ở region chính** | Tác động tới user journey + traffic đủ mẫu | Major mode nếu đáp ứng policy; không chờ RCA | Business success, denominator, scope |
-| **Một tenant có toàn bộ giao dịch lỗi** | Aggregate toàn hệ vẫn xanh | Escalate theo hợp đồng/tầm quan trọng và policy | Mức ảnh hưởng tenant, customer tier, fallback |
-| **Database replication lag, chưa thấy 5xx** | Rủi ro consistency/data loss | Provisional activation hoặc chuyên trách nếu hậu quả lớn | Replica state, write safety, failover risk |
-| **Một cụm cache lỗi nhưng autoscaling tự hồi ngay** | Có hoặc không có tác động người dùng | Theo dõi thông thường nếu hồi an toàn; kích hoạt nếu nguy cơ cascades | Synthetic, DB fallback, cache warm-up, load |
-| **Login chung lỗi ở nhiều dịch vụ** | Identity dependency shared | Có thể là major với blast radius lớn | Authentication success theo application/cohort |
-| **Provider thanh toán công bố outage** | Nguồn bên ngoài; nội bộ có thể chưa phản ánh | Escalate/activate nếu critical journey/khả năng failover có rủi ro | Nội bộ phụ thuộc endpoint nào, transaction impact |
-| **Alert 5xx 100% nhưng chỉ 1 request** | Mẫu số quá nhỏ | Chưa đủ định lượng, kiểm tra khách hàng và rủi ro | Traffic thật, route trọng yếu, thời gian |
-| **Chuyển traffic làm 5xx về 0 ở vùng lỗi** | Nguồn không còn request | Không tự hạ cấp khi chưa kiểm tra đường đích | Target RPS, success, latency, queue |
-| **Nghi credential bị lộ** | Rủi ro security, chưa biết dùng được không | Kích hoạt luồng bảo mật theo policy, phối hợp availability nếu cần | Credential type, exposure, validation, scope |
-| **Mất hai AZ dự phòng, user chưa thấy lỗi** | Capacity/redundancy suy giảm nghiêm trọng | Provisional theo threat-to-availability khi có căn cứ | Dự phòng cuối, traffic, restore plan |
-| **Khách hàng báo giao dịch trừ tiền hai lần** | Tác động dữ liệu quan trọng dù ít reports | Escalate nhanh tới business/security owner; major nếu policy/risk yêu cầu | Idempotency/ledger, có đang tiếp tục lặp không |
+| **Staging pod in CrashLoop** | No prod impact, no shared data threatened | Usually normal operational handling | Environment and dependency isolation |
+| **25% Checkout failure in primary region** | User journey impact + sufficient traffic sample | Major mode if policy met; do not wait for RCA | Business success, denominator, scope |
+| **One tenant failing 100% of transactions** | System-wide aggregate looks green | Escalate per contract/criticality and policy | Tenant impact, customer tier, fallback |
+| **DB replication lag, no 5xx yet** | Consistency/data-loss risk | Provisional activation or specialist track if severe | Replica state, write safety, failover risk |
+| **Cache cluster failed, autoscaling self-recovered** | Minimal or no user impact | Normal monitoring if safe; activate if cascade risk | Synthetics, DB fallback, cache warm-up, load |
+| **Shared login failing across services** | Shared identity dependency | Likely major due to wide blast radius | Auth success by application/cohort |
+| **Payment provider announces outage** | External source; internal may not reflect yet | Escalate/activate if critical journey/failover is risky | Which internal endpoints depend on it, transaction impact |
+| **100% 5xx alert on 1 request** | Denominator too small | Insufficient quantitatively; check customer and risk | Real traffic, critical route, duration |
+| **Traffic shift drops source 5xx to 0** | Source receives no requests | Do not de-escalate before checking destination | Target RPS, success, latency, queues |
+| **Suspected credential exposure** | Security risk, usability unknown | Activate security track per policy; coordinate availability | Credential type, exposure, validation, scope |
+| **Two backup AZs lost, no user errors yet** | Severe capacity/redundancy loss | Provisional threat-to-availability if credible | Last redundancy, traffic, restore plan |
+| **Customer reports double charge** | High data impact despite few reports | Rapid escalation to business/security owner; major if policy/risk requires | Idempotency/ledger, whether still recurring |
 
-Không có “đáp án major/non-major” cứng cho mọi dòng. Mục đích là thực hành **đặt câu hỏi đúng**, ghi bằng chứng và áp dụng ma trận dịch vụ thực tế. Một báo cáo đơn lẻ vẫn có thể kích hoạt nhanh nếu hậu quả có thể nghiêm trọng hoặc mất khả năng khôi phục.
+There is no rigid "major/non-major" answer for every row. The goal is practicing **asking the right questions**, recording evidence, and applying the real service matrix. Even a single report can justify rapid escalation if consequences may be severe or unrecoverable.
 
-### 12.2. Trường hợp dữ liệu giám sát bị mất
+### 12.2. When Monitoring Data Is Lost
 
-Nếu monitoring mất đúng lúc API quan trọng ngừng hoạt động, số 0 từ metrics có thể là “không ghi nhận dữ liệu” thay vì “không lỗi”. Hỏi:
+If monitoring breaks right when a critical API goes down, zeros on metrics may mean "no data recorded" rather than "no errors." Ask:
 
-- Collector có hoạt động và ingest đúng không?
-- Request count/traffic có vẫn đến edge/gateway không?
-- Synthetic và báo cáo user có thất bại độc lập không?
-- Có sự kiện mạng/control plane/identity chung khiến cả monitoring lẫn ứng dụng suy giảm?
-- Có cơ sở để bật provisional mode dù chưa có error-rate chuẩn không?
+- Is the collector alive and ingesting properly?
+- Are requests/traffic still reaching the edge/gateway?
+- Are synthetics and user reports failing independently?
+- Is a shared network/control plane/identity event degrading both monitoring and the app?
+- Is there basis for provisional mode despite lacking standard error-rate graphs?
 
-Không ngừng kích hoạt chỉ vì không thể mở dashboard. Tuy nhiên, cần ghi rõ **độ tin cậy của từng nguồn** và tránh công bố một tỷ lệ lỗi không đo được.
+Do not refrain from activating simply because a dashboard will not load. However, record **each source's reliability** and avoid announcing unmeasured error rates.
 
-### 12.3. Planned maintenance và thay đổi có dự kiến
+### 12.3. Planned Maintenance and Scheduled Changes
 
-Một giai đoạn bảo trì đã thông báo không tự là major incident nếu tác động đúng kế hoạch và được phê duyệt. Nhưng nếu:
+An announced maintenance window is not automatically a major incident if impact stays within approved plan and scope. However, if:
 
-- tác động vượt phạm vi hoặc thời gian được phê duyệt,
-- rollback/fallback không hoạt động,
-- dữ liệu không an toàn,
-- khách hàng ngoài scope bị ảnh hưởng,
-- đội mất khả năng phối hợp,
+- impact exceeds approved scope or duration,
+- rollback/fallback fails,
+- data becomes unsafe,
+- out-of-scope customers are affected, or
+- the team loses coordination,
 
-thì cần triage và có thể kích hoạt major mode theo policy. Không dùng nhãn “đang bảo trì” để miễn đánh giá impact ngoài dự kiến.
+then triage is required and major mode may activate per policy. Do not use a "maintenance in progress" label to skip assessing unexpected impact.
 
-### 12.4. “Đã từng báo nhầm” không phải lý do bỏ qua rủi ro mới
+### 12.4. "False Positive Before" Is No Reason to Ignore New Risk
 
-Nếu một alert trước đây nhiễu, cần sửa rule/triage để giảm false positives; không được mặc định mọi lần xuất hiện sau đều vô hại. Dữ kiện khách hàng, business success hoặc redundancy mới có thể làm cùng alert trở thành một rủi ro khác. Khuyến khích **nâng báo động có trách nhiệm**, không trừng phạt người đưa ra cảnh báo hợp lý.
+If an alert was noisy in the past, fix the rule/triage to cut false positives; never assume subsequent occurrences are harmless. New customer facts, business success drops, or lost redundancy can turn the same alert into a different risk. Encourage **responsible alarm raising**, never penalizing someone for a reasonable warning.
 
-## 13. Truyền thông trong quá trình phân loại và kích hoạt
+## 13. Communications During Triage and Activation
 
-Kích hoạt chế độ nghiêm trọng thường tạo nhu cầu cập nhật nhiều nhóm. **Không nên chờ root cause được xác nhận để có thông báo đầu tiên**; thông điệp cần tách điều đã biết, điều đang điều tra và bước tiếp theo.
+Activating major mode creates immediate update needs across audiences. **Do not wait for a confirmed root cause to send the first update**; separate what is known, what is under investigation, and next steps.
 
-### 13.1. Nội dung cho từng đối tượng
+### 13.1. Audience-Appropriate Content
 
-| Đối tượng | Điều cần biết | Tránh |
+| Audience | What They Need to Know | Avoid |
 | --- | --- | --- |
-| **War room** | Current impact, severity/mode, owners, quyết định, evidence IDs, next review | Mệnh lệnh trùng lặp, giả thuyết được ghi như fact |
-| **Đội vận hành liên quan** | Incident ID, action owner, phạm vi tài nguyên, điều kiện dừng và kênh cập nhật | Tự thao tác production ngoài command structure |
-| **Lãnh đạo/nghiệp vụ** | Mức độ ảnh hưởng, ưu tiên, rủi ro chính, kế hoạch, lịch cập nhật | Con số khách hàng/doanh thu chưa có nguồn |
-| **Customer Support** | Hành trình bị ảnh hưởng, workaround được duyệt, trạng thái và lịch tiếp theo | Danh sách raw account/transaction ID trong nhóm rộng |
-| **Khách hàng/đối tác** | Tính năng/region ảnh hưởng, đang xử lý/đã khôi phục, cách liên hệ và cập nhật | Topology, secrets, root cause suy đoán, ETA không có căn cứ |
-| **Security/Privacy** | Nghi vấn liên quan dữ liệu/credential có scope và evidence đúng quyền | Phát tán raw nhạy cảm cho toàn bộ war room |
+| **War room** | Current impact, severity/mode, owners, decisions, evidence IDs, next review | Duplicate orders, hypotheses stated as facts |
+| **Involved ops teams** | Incident ID, action owner, resource scope, stop conditions, update channel | Uncoordinated production changes outside command |
+| **Leadership/business** | Impact level, priorities, key risks, plan, update schedule | Unsourced customer/revenue estimates |
+| **Customer Support** | Affected journeys, approved workarounds, status, next update | Raw account/transaction IDs in broad groups |
+| **Customers/partners** | Affected features/regions, mitigating/recovered status, contact and update channel | Topology, secrets, guessed root cause, unsupported ETAs |
+| **Security/Privacy** | Data/credential suspicions with scoped access and authorized evidence | Broadcasting raw sensitive data to the whole war room |
 
-### 13.2. Thông điệp đầu tiên có thể ngắn
+### 13.2. First Updates Can Be Brief
 
-Ví dụ nội bộ:
+Internal example:
 
-> “10:07 UTC — Chúng tôi kích hoạt chế độ xử lý sự cố nghiêm trọng tạm thời cho checkout tại prod/sg vì synthetic checkout thất bại và tỷ lệ HTTP 5xx tăng trong cửa sổ gần đây. Phạm vi khách hàng và nguyên nhân gốc đang được xác minh. IC đã được chỉ định; đội kỹ thuật đang đánh giá phương án giảm tác động và bảo vệ tính nhất quán giao dịch. Thông tin và quyết định được ghi tại incident document; cập nhật tiếp theo lúc 10:20 UTC.”
+> "10:07 UTC — We have provisionally activated major-incident mode for checkout in prod/sg due to failing synthetic checkouts and elevated HTTP 5xx in the recent window. Customer scope and root cause are being verified. An IC is assigned; engineering is evaluating impact mitigation and transaction consistency safeguards. Facts and decisions are tracked in the incident document; next update at 10:20 UTC."
 
-Ở đây “10:20 UTC” là **mốc cập nhật tình hình giả định**, không hứa dịch vụ phục hồi hoặc root cause có kết quả vào thời điểm đó.
+Here "10:20 UTC" is a **hypothetical status checkpoint**, not a promise of recovery or root cause by that time.
 
-Ví dụ cho khách hàng nếu được phép công bố:
+Customer-facing example (if publication is authorized):
 
-> “Chúng tôi đang điều tra tình trạng một số giao dịch thanh toán không hoàn tất. Đội kỹ thuật đã kích hoạt quy trình ứng phó tăng cường và đang thực hiện biện pháp giảm ảnh hưởng. Chúng tôi sẽ cập nhật tại kênh trạng thái chính thức khi có thông tin được xác minh.”
+> "We are investigating an issue causing some payment transactions not to complete. Our engineering team has activated our heightened response process and is applying mitigation measures. We will post verified updates on our official status channel."
 
-Không tự tuyên bố “chúng tôi đã xác định lỗi do deployment” hoặc “mọi thanh toán đều thất bại” khi chưa có bằng chứng.
+Never declare "we confirmed the issue was caused by a deployment" or "all payments are failing" without evidence.
 
-### 13.3. Cập nhật về việc hạ cấp
+### 13.3. De-escalation Updates
 
-Khi major mode kết thúc, thông điệp nên nêu:
+When major mode ends, communications should state:
 
-- Luồng dịch vụ nào đã đạt tiêu chí phục hồi trong phạm vi nào.
-- Những chỉ số nào được xác minh, trong cửa sổ nào.
-- Còn việc đối soát dữ liệu/khách hàng nào và ai phụ trách.
-- Mức độ chắc chắn về nguyên nhân và lịch hậu kiểm.
-- Cách tiếp tục nhận hỗ trợ nếu còn người dùng bị ảnh hưởng.
+- Which service flows met recovery criteria and in which scope.
+- Which metrics were verified and in what window.
+- What data/customer reconciliation remains and who owns it.
+- Confidence level regarding cause and postmortem schedule.
+- How affected users can continue receiving support if any remain impacted.
 
-Không dùng “incident resolved” trong thông báo bên ngoài nếu IC mới chỉ hạ cấp **nhịp điều phối khẩn** và người dùng vẫn có sự cố chưa xử lý. Cần thống nhất thuật ngữ giữa công cụ incident và status page.
+Do not say "incident resolved" externally if the IC only de-escalated **emergency coordination cadence** and user issues remain open. Align terminology between incident tooling and the status page.
 
-## 14. Tình huống xuyên suốt: quyết định kích hoạt cho checkout
+## 14. End-to-End Scenario: Activation Decision for Checkout
 
-Tình huống dưới đây **hoàn toàn giả định** để thực hành áp dụng chính sách ví dụ ở mục 5.2. Ngày 14/10/2026, dịch vụ `checkout-api` tại vùng Singapore có HTTP 5xx tăng trong một phần lưu lượng. Đội chưa xác định root cause; một feature flag mới được bật và provider thanh toán cũng có dấu hiệu latency tăng.
+The following scenario is **purely hypothetical** to practice applying the example policy from Section 5.2. On 2026-10-14, `checkout-api` in Singapore experienced rising HTTP 5xx across part of its traffic. The team had not confirmed root cause; a new feature flag had been enabled and the payment provider also showed elevated latency.
 
-### 14.1. Dữ kiện quan sát ban đầu
+### 14.1. Initial Observations
 
-| Event time UTC | Nguồn | Nội dung | Điều được xác nhận |
+| Event time UTC | Source | Content | Confirmed Fact |
 | --- | --- | --- | --- |
-| 09:54 | E01 — CI/CD | Release checkout v2.7.1 đã triển khai, job complete | Tool báo hoàn tất; chưa biết actual serving cho từng request |
-| 10:01 | E02 — Config audit | Rule `new-payment-routing` được publish | Có thay đổi rule; chưa chứng minh đã có hiệu lực mọi cohort |
-| 10:04–10:05 | E03 — Metrics | 5xx trên `POST /checkout` tăng trong bucket một phút | Triệu chứng có tín hiệu; chưa xác định start tới giây |
-| 10:06 | E04 — Synthetic | Hai điểm kiểm thử checkout thất bại | Có user-journey signal độc lập trong hai điểm |
-| 10:07 | E05 — Alert/on-call | Alert fired và on-call xác nhận | Mốc phát hiện/phản hồi, không phải root cause |
-| 10:08 | E06 — Business monitoring | Checkout completion giảm, RPS vẫn duy trì mức đáng kể | Tác động có ý nghĩa đến hành trình |
-| 10:09 | E07 — Trace sample | Một số `flag_on` spans timeout ở payment provider | Có cơ chế cần điều tra; sample không đại diện toàn bộ |
-| 10:10 | E08 — Support | Có báo cáo giao dịch retry, một khách hàng nghi bị trừ tiền hai lần | Tín hiệu cần Payments SME kiểm tra; chưa xác nhận double settlement |
+| 09:54 | E01 — CI/CD | Release checkout v2.7.1 deployed, job complete | Tool reported job complete; actual serving per request unknown |
+| 10:01 | E02 — Config audit | Rule `new-payment-routing` published | Rule change occurred; effective evaluation across cohorts unproven |
+| 10:04–10:05 | E03 — Metrics | 5xx on `POST /checkout` rose in 1-minute bucket | Symptom signal present; second-level start unconfirmed |
+| 10:06 | E04 — Synthetic | Two checkout probes failed | Independent user-journey signal in two probes |
+| 10:07 | E05 — Alert/on-call | Alert fired and on-call acknowledged | Detection/response timestamp, not root cause |
+| 10:08 | E06 — Business monitoring | Checkout completion dropped; RPS remained substantial | Material journey impact |
+| 10:09 | E07 — Trace sample | Some `flag_on` spans timed out at payment provider | Mechanism to investigate; sample not exhaustive |
+| 10:10 | E08 — Support | Retry reports; one customer suspects double charge | Signal needing Payments SME check; double settlement unconfirmed |
 
-Giả sử monitoring tại 10:08 cho thấy tỷ lệ HTTP 5xx khoảng **24% với 500 request trong cửa sổ 5 phút** ở phạm vi được đo. Với policy giả định T1 (≥20% và ≥200 request/5 phút), điều kiện định lượng được đáp ứng **nếu metric query, denominator và scope được kiểm chứng**. Ngoài ra, E04 cho thấy thất bại end-to-end; E08 đưa ra rủi ro dữ liệu cần chủ sở hữu nghiệp vụ xem xét.
+Suppose monitoring at 10:08 shows an HTTP 5xx rate around **24% across 500 requests in a 5-minute window** within measured scope. Under hypothetical policy T1 (≥20% and ≥200 requests/5 min), the quantitative threshold is met **once metric query, denominator, and scope are verified**. Additionally, E04 shows end-to-end failures and E08 introduces a data risk requiring business-owner review.
 
-### 14.2. Tại sao không chờ “chứng minh do deploy”?
+### 14.2. Why Not Wait to "Prove Deployment Fault"?
 
-Có ít nhất bốn giả thuyết cạnh tranh:
+At least four competing hypotheses exist:
 
-| Mã | Giả thuyết | Kiểm tra phân biệt |
+| ID | Hypothesis | Differentiating Check |
 | --- | --- | --- |
-| H01 | Bản v2.7.1 có lỗi xử lý thanh toán | Tỷ lệ lỗi theo runtime digest, version và variant |
-| H02 | Rule flag mở đường gọi mới có timeout | So actual variant/trace, lỗi trên flag-on/off và scope |
-| H03 | Provider suy giảm độc lập với release | Đo dependency latency, caller không thay version, provider status |
-| H04 | Retry/configuration làm trầm trọng vấn đề vốn nhỏ | Xem retry volume, saturation, timeout, queue |
+| H01 | v2.7.1 binary has a payment-handling bug | Error rate by runtime digest, version, and variant |
+| H02 | Flag rule opens a new path with timeouts | Compare actual variant/trace, errors across flag-on/off and scope |
+| H03 | Provider degraded independently of release | Measure dependency latency, unchanged callers, provider status |
+| H04 | Retries/config amplified an initially small issue | Inspect retry volume, saturation, timeouts, queues |
 
-Việc chọn một trong bốn giả thuyết không phải điều kiện để IC khai báo major mode. **User impact đã có căn cứ** và sự phối hợp kỹ thuật/nghiệp vụ là cần thiết.
+Selecting one of the four hypotheses is not a prerequisite for the IC declaring major mode. **User impact is substantiated**, and technical/business coordination is required.
 
-### 14.3. Quyết định kích hoạt và giao vai trò
+### 14.3. Activation Decision and Role Assignment
 
-**D01, 10:08 UTC (giả định):** Duty IC kích hoạt `ACTIVE_CONFIRMED`, phân loại `SEV-1` theo policy hư cấu. Căn cứ: E03, E04, E06 đáp ứng trigger critical checkout journey; E08 phát sinh rủi ro tính nhất quán cần xác minh. IC yêu cầu phân nhóm technical/verification, không tự kết luận release gây lỗi.
+**D01, 10:08 UTC (hypothetical):** Duty IC activates `ACTIVE_CONFIRMED`, classified `SEV-1` under the fictional policy. Basis: E03, E04, E06 meet the critical checkout journey trigger; E08 raises a consistency risk needing verification. IC assigns technical/verification workstreams without concluding the release caused the fault.
 
-| Vai trò | Owner minh họa | Việc cần làm |
+| Role | Illustrative Owner | Tasks |
 | --- | --- | --- |
-| IC | Duty Incident Commander | Ưu tiên giảm tác động, chốt D02/D03, lịch update |
-| Technical Lead | Checkout Tech Lead | Đối chiếu trace, config/flag, các giả thuyết |
-| Scribe | Incident Scribe | Timeline UTC, evidence, unknowns, decisions |
-| Action Owner | Feature Platform + Checkout Owner | Tắt flag/rollback nếu có phê duyệt an toàn |
-| Business SME | Payments Lead | Đánh giá retry, idempotency, giao dịch pending |
-| Verification Owner | On-call SRE | SLI, synthetic, transaction success, backlog |
-| Communications Lead | Incident Comms | Thông báo theo scope đã duyệt |
-| Security/Privacy nếu cần | Appropriate Lead | Chỉ xử lý nếu có tín hiệu riêng về dữ liệu/secret |
+| IC | Duty Incident Commander | Prioritize mitigation, lock D02/D03, update schedule |
+| Technical Lead | Checkout Tech Lead | Correlate traces, config/flag, hypotheses |
+| Scribe | Incident Scribe | UTC timeline, evidence, unknowns, decisions |
+| Action Owner | Feature Platform + Checkout Owner | Disable flag/roll back once safely approved |
+| Business SME | Payments Lead | Assess retries, idempotency, pending transactions |
+| Verification Owner | On-call SRE | SLIs, synthetics, transaction success, backlog |
+| Communications Lead | Incident Comms | Approved scoped updates |
+| Security/Privacy (if needed) | Appropriate Lead | Engage only if separate data/secret signals arise |
 
-Câu hỏi chưa biết ban đầu:
+Initial unknowns:
 
-- U01: Cửa sổ impact start chính xác và nhóm khách hàng bị ảnh hưởng?
-- U02: Flag đã có hiệu lực trên request lỗi hay chỉ publish?
-- U03: Có double settlement hoặc giao dịch pending bất thường không?
-- U04: Provider suy giảm độc lập hay do nhánh mới gọi khác?
-- U05: Có rủi ro rollback tương thích schema/idempotency không?
+- U01: Exact impact start window and affected customer cohorts?
+- U02: Was the flag active on failing requests or only published?
+- U03: Did any double settlement or abnormal pending transactions occur?
+- U04: Is the provider degrading independently or due to different calls from the new branch?
+- U05: Are there schema/idempotency compatibility risks with rollback?
 
-**U03 có thể là blocker của quyết định khôi phục hoàn tất**, không nên tự chuyển hết unknowns sang postmortem. U04 về root cause có thể được điều tra sau khi hệ thống phục hồi an toàn.
+**U03 can block full recovery sign-off**, so do not defer all unknowns to postmortem automatically. U04 regarding root cause can be investigated after safe restoration.
 
-### 14.4. Phương án giảm tác động, không đồng nhất với quyết định kích hoạt
+### 14.4. Mitigation Options Are Distinct from Activation Decisions
 
-IC và Payments Lead cân nhắc:
+IC and Payments Lead evaluate:
 
-| Phương án | Lợi ích tiềm năng | Rủi ro/cần đánh giá |
+| Option | Potential Benefit | Risk / Assessment Needed |
 | --- | --- | --- |
-| Tắt `new-payment-routing` | Thu hẹp vào nhánh đang nghi vấn | Propagation, request đang chạy, fallback consistency |
-| Rollback image v2.7.1 | Trở về binary cũ | Schema/config compatibility, version mix |
-| Chuyển traffic sang provider dự phòng | Giảm phụ thuộc provider chậm | Capacity, contractual scope, idempotency |
-| Rate limit/degraded mode | Bảo vệ dependency và giảm retry storm | Khách hàng không thể hoàn tất một số hành trình |
-| Chờ thêm telemetry | Tránh thay đổi khi chưa đủ hiểu | Kéo dài tác động thanh toán và nguy cơ dữ liệu |
+| Disable `new-payment-routing` | Narrows away from suspected path | Propagation, in-flight requests, fallback consistency |
+| Roll back image v2.7.1 | Returns to previous binary | Schema/config compatibility, version mix |
+| Shift traffic to backup provider | Reduces reliance on slow provider | Capacity, contractual scope, idempotency |
+| Rate limit / degraded mode | Protects dependency and curbs retry storm | Customers cannot complete certain journeys |
+| Wait for more telemetry | Avoids changes under low understanding | Extends payment impact and data risk |
 
-Để minh họa, **D02, 10:13 UTC:** IC phê duyệt tắt flag có điều kiện sau khi Payments Lead xác nhận fallback không làm xử lý lặp những giao dịch đang chạy, Feature Owner có runbook/phạm vi an toàn và SRE chuẩn bị kiểm chứng. D02 là một **quyết định giảm thiểu riêng**, không phải nội dung tự động được cho phép khi kích hoạt major mode.
+For illustration, **D02, 10:13 UTC:** IC conditionally approves disabling the flag after Payments Lead confirms fallback will not duplicate in-flight transactions, Feature Owner confirms safe runbook/scope, and SRE prepares verification. D02 is a **separate mitigation decision**, not automatically authorized merely by activating major mode.
 
-### 14.5. Kết quả và đánh giá lại
+### 14.5. Outcomes and Reassessment
 
-| UTC | Mốc | Bằng chứng/ý nghĩa |
+| UTC | Milestone | Evidence / Meaning |
 | --- | --- | --- |
-| 10:14 | Action owner publish flag OFF | E09 audit; **chưa** chứng minh effective |
-| 10:16 | Runtime logs cho thấy actual flag evaluation OFF trong scope được kiểm tra | E10; đủ căn cứ cho scope đo |
-| 10:24 | Checkout 5xx giảm dưới ngưỡng runbook ví dụ; RPS ổn | E11, query có numerator/denominator |
-| 10:31 | Synthetic checkout thành công tại nhiều điểm đo | E12, kiểm tra hành trình |
-| 10:38 | Queue/retry giảm, Payments SME tiếp tục đối soát | E13; rủi ro dữ liệu chưa kết luận |
-| 10:44 | Payments SME xác nhận kết quả đủ để chuyển monitoring theo policy giả định; còn một số giao dịch pending có owner | E14; không nói “mọi giao dịch chắc chắn an toàn” |
-| 10:50 | IC xem lại mode/severity | D03: duy trì theo dõi, quyết định de-escalation có điều kiện |
-| 11:05 | IC bàn giao phần xử lý còn lại theo runbook | D04: de-escalate mode; incident status được quản lý riêng |
+| 10:14 | Action owner publishes flag OFF | E09 audit; does **not** yet prove effective |
+| 10:16 | Runtime logs show actual flag evaluation OFF in checked scope | E10; sufficient basis for measured scope |
+| 10:24 | Checkout 5xx drops below example runbook threshold; RPS stable | E11, query with numerator/denominator |
+| 10:31 | Synthetic checkout succeeds across probes | E12, journey verification |
+| 10:38 | Queue/retries drop; Payments SME continues reconciliation | E13; data risk not yet concluded |
+| 10:44 | Payments SME confirms results sufficient for monitoring per hypothetical policy; some pending transactions have owners | E14; do not say "all transactions guaranteed safe" |
+| 10:50 | IC reviews mode/severity | D03: sustain monitoring, conditional de-escalation decision |
+| 11:05 | IC hands off remaining work per runbook | D04: de-escalate mode; incident status managed separately |
 
-Điểm quan trọng: error rate giảm **không chứng minh** feature flag là root cause duy nhất. Có thể dependency phục hồi đồng thời, traffic composition thay đổi hoặc bộ lọc metric khác. Hậu kiểm cần xem cả bằng chứng ủng hộ và phản bác.
+Crucial point: the error rate dropping **does not prove** the feature flag was the sole root cause. A dependency might have recovered concurrently, traffic composition shifted, or metric filters differed. Postmortem must review both supporting and contradicting evidence.
 
-### 14.6. Tóm tắt kết luận của case
+### 14.6. Case Takeaways
 
-- Quyết định kích hoạt có căn cứ ở **tác động user journey và rủi ro dữ liệu**, không ở giả thuyết deploy.
-- Hai nguồn quan trắc độc lập và metric có mẫu số giúp tránh chỉ nhìn màu cảnh báo.
-- Việc tắt flag là hành động sau khi major mode hoạt động, vẫn cần phê duyệt.
-- Hạ cấp cần xác nhận kết quả người dùng và trạng thái dữ liệu, không chỉ một CD/flag job.
-- Unknowns về phiên bản, root cause và rủi ro giao dịch có owner và được theo dõi sau recovery.
-- Truyền thông nêu điều đã biết và điều chưa xác nhận, không trừng phạt người bật flag trong postmortem.
+- Activation rested on **user-journey impact and credible data risk**, not a deployment hypothesis.
+- Two independent telemetry sources and metrics with denominators avoided relying purely on alert color.
+- Disabling the flag happened after major mode stood up and still required explicit approval.
+- De-escalation verified user outcomes and data state, not just a CD/flag job.
+- Unknowns about version, root cause, and transaction risk retained owners and tracking post-recovery.
+- Communications stated verified facts and unconfirmed unknowns without blaming whoever enabled the flag during postmortem.
 
-## 15. Chuyển tiêu chí kích hoạt thành runbook có thể thực thi
+## 15. Turning Activation Criteria into an Actionable Runbook
 
-Một quy tắc chỉ phát huy tác dụng nếu người trực **biết nơi xem dữ liệu, quyền chốt và cách liên lạc**. Chính sách “Major nếu ảnh hưởng lớn” mà không có chỉ số/owner/escalation cụ thể dễ tạo quyết định tùy hứng.
+Rules only work if on-call responders **know where to check data, who holds lock authority, and how to escalate**. Policies saying "Major if big impact" without concrete metrics, owners, and escalation breed arbitrary decisions.
 
-### 15.1. Cấu trúc runbook
+### 15.1. Runbook Structure
 
 ~~~markdown
 # Major-incident activation runbook — <SERVICE/JOURNEY>
@@ -793,189 +792,187 @@ Một quy tắc chỉ phát huy tác dụng nếu người trực **biết nơi 
 - Evidence retention, postmortem and action items:
 ~~~
 
-Những trường trong runbook phải trỏ tới **metric, policy và team thực** của dịch vụ, không điền số giả ở production. Tài liệu nên được thử trong diễn tập để đảm bảo người trực mở đúng dashboard, pager và ticket ngay cả khi hạ tầng quan trắc chính gặp vấn đề.
+Fields in the runbook must point to **real metrics, policies, and teams** for the service—never fill in fake production thresholds. Test the runbook in drills to confirm responders can open the right dashboards, pagers, and tickets even when primary observability infra struggles.
 
-### 15.2. Cấu hình ngưỡng thay đổi thì điều gì cần review?
+### 15.2. What Needs Review When Thresholds Change?
 
-Nếu traffic tăng gấp nhiều lần hoặc architecture thay đổi từ một region sang đa vùng, một ngưỡng lỗi cố định có thể trở nên thiếu nhạy hoặc quá nhiễu. Người sở hữu SLO/runbook cần:
+If traffic grows severalfold or architecture shifts from single-region to multi-region, a static error threshold may become insensitive or overly noisy. SLO/runbook owners should:
 
-1. Đánh giá baseline và error budget theo hành trình.
-2. Kiểm tra query có route/version/cohort đúng và denominator hợp lệ.
-3. Xem các trường hợp đã bỏ sót hoặc kích hoạt quá nhiều lần.
-4. Thảo luận với business owner về critical period và hậu quả dữ liệu.
-5. Sửa threshold theo quy trình phê duyệt, ghi version và ngày hiệu lực.
-6. Diễn tập một case có traffic giảm, một case một tenant lỗi hoàn toàn và một case mất cả monitoring.
-7. Cập nhật training cho on-call, không chỉ thay dashboard.
+1. Re-evaluate baselines and error budgets per journey.
+2. Verify queries include accurate route/version/cohort labels and valid denominators.
+3. Review past missed incidents or overly frequent activations.
+4. Discuss critical periods and data consequences with business owners.
+5. Update thresholds through the approval workflow, recording version and effective date.
+6. Drill a traffic-drop case, a single-tenant total-failure case, and a monitoring-outage case.
+7. Update on-call training, not just dashboards.
 
-Không tối ưu ngưỡng chỉ để “giảm số lần major được ghi nhận” nếu hậu quả là người trực khó báo động khi có rủi ro thật.
+Never tune thresholds merely to "reduce major incident counts" if doing so makes on-call reluctant to raise alarms on real risk.
 
-## 16. Diễn tập và đánh giá chất lượng quyết định
+## 16. Drills and Evaluating Decision Quality
 
-### 16.1. Mô hình diễn tập tabletop
+### 16.1. Tabletop Exercise Model
 
-Một buổi diễn tập mô phỏng có thể phân vai IC, Scribe, Technical Lead, Verification, Communications và người quan sát. Người điều phối cấp thông tin theo thời điểm; người tham gia không biết root cause ngay từ đầu.
+A simulation drill can assign IC, Scribe, Technical Lead, Verification, Communications, and observer roles. The facilitator injects updates over time; participants do not know the root cause initially.
 
 ~~~text
 Inject A, 00:00:
-  Login synthetic fail ở region sg; error-rate dashboard chưa có dữ liệu.
-  Support báo người dùng không thể truy cập ứng dụng.
+  Login synthetic fails in region sg; error-rate dashboard has no data yet.
+  Support reports users cannot access the app.
 
 Inject B, 00:05:
-  Identity service dùng chung có tăng timeout ở ba ứng dụng khác nhau.
-  Capacity dự phòng giảm, chưa biết 5xx tổng thể.
+  Shared identity service shows rising timeouts across three applications.
+  Backup capacity is dropping; overall 5xx still unknown.
 
 Inject C, 00:10:
-  Một kỹ sư đề xuất restart cluster; Security cảnh báo có session token trong logs.
-  Chưa có chứng minh restart sẽ giúp.
+  An engineer proposes restarting the cluster; Security warns session tokens appear in logs.
+  No proof restart will help.
 
 Inject D, 00:20:
-  Traffic được chuyển region; 5xx tại sg về gần 0,
-  nhưng login business success toàn hệ chưa phục hồi.
+  Traffic shifts across regions; sg 5xx drops near 0,
+  but overall login business success has not recovered.
 
 Inject E, 00:30:
-  Synthetic multi-region bắt đầu thành công. Queue còn backlog.
-  Có lời đề nghị đóng incident vì "dashboard xanh".
+  Multi-region synthetics start passing. Queue still has backlog.
+  Someone suggests closing the incident because "the dashboard is green."
 ~~~
 
-Yêu cầu người học ở mỗi inject phải trả lời **kích hoạt hay chưa, mức tin cậy, owner, bước kiểm chứng tiếp và điều kiện đánh giá lại**.
+Require participants at each inject to answer **activate or not, confidence level, owner, next verification step, and reassessment conditions**.
 
-### 16.2. Thước đo của một buổi diễn tập
+### 16.2. Evaluation Rubric for a Drill
 
-| Năng lực | Điều cần quan sát |
+| Capability | What to Observe |
 | --- | --- |
-| **Phát hiện và escalation** | Người nhận tin có biết raise alarm và đúng route liên hệ? |
-| **Kích hoạt có căn cứ** | Trigger và rủi ro được nêu, không chỉ “cảm giác nghiêm trọng”? |
-| **Tốc độ ra quyết định** | Có tránh chờ RCA trước khi triệu tập IC? |
-| **Phân vai** | Có owner cho decision, technical, scribe, verification, communications? |
-| **Đo ảnh hưởng** | Có dùng business success, synthetic, volume, phân đoạn và scope? |
-| **An toàn thao tác** | Có đánh giá restart/failover và quyền trước khi thực hiện? |
-| **Truyền thông** | Có câu đúng về tác động, bất định và lịch cập nhật? |
-| **Đánh giá lại** | Có chuyển severity/mode dựa trên bằng chứng mới và ghi lịch sử? |
-| **De-escalation** | Có kiểm tra traffic đích, backlog, dữ liệu và user journey? |
-| **Hậu kiểm** | Có action item rõ với owner, bằng chứng và acceptance criteria? |
+| **Detection and escalation** | Do recipients know how to raise the alarm and follow the right contact route? |
+| **Evidence-based activation** | Are triggers and risks stated rather than "it feels serious"? |
+| **Decision speed** | Did they avoid waiting for RCA before paging the IC? |
+| **Role assignment** | Are owners set for decisions, technical lead, scribe, verification, communications? |
+| **Impact measurement** | Did they use business success, synthetics, volume, segmentation, and scope? |
+| **Operational safety** | Did they assess restart/failover risks and authority before acting? |
+| **Communications** | Were statements accurate on impact, uncertainty, and update schedule? |
+| **Reassessment** | Did severity/mode adjust on new evidence and get logged? |
+| **De-escalation** | Did they verify destination traffic, backlog, data, and user journeys? |
+| **Postmortem** | Are action items clear with owners, evidence, and acceptance criteria? |
 
-Không nên chấm một nhóm “thất bại” chỉ vì đã kích hoạt tạm một tình huống hóa ra nhỏ, nếu quyết định lúc đó **hợp lý theo thông tin có sẵn** và họ hạ cấp đúng quy trình. Mục tiêu diễn tập là cải thiện hệ thống phát hiện và điều phối, không tạo văn hóa ngại báo động.
+Do not grade a team as "failed" for provisionally activating on an issue that turned out minor, if the decision was **reasonable given the information available at the time** and they de-escalated properly. Drills aim to strengthen detection and coordination, not create a culture afraid of raising alarms.
 
-## 17. Bài tập thực hành: chọn thời điểm kích hoạt
+## 17. Practice Exercises: Choosing When to Activate
 
-### 17.1. Đề bài A — lỗi login với telemetry không đầy đủ
+### 17.1. Exercise A — Login Failures with Incomplete Telemetry
 
-Giả sử một dịch vụ identity dùng chung cho ứng dụng thương mại điện tử. Các mốc **hư cấu**:
+Suppose a shared identity service supports an e-commerce platform. **Fictional** timeline:
 
 ~~~text
-09:00 UTC | Monitoring: tỉ lệ 5xx /login tăng ở sg nhưng request count giảm.
-09:02 UTC | Support: 12 khách hàng báo không đăng nhập được.
-09:03 UTC | Synthetic sg thất bại liên tục 3 lần.
-09:04 UTC | Monitoring eu chưa báo lỗi; chưa biết traffic eu có bị chuyển không.
-09:06 UTC | Identity dependency timeout xuất hiện trong logs của 2 services.
-09:07 UTC | Primary IC chưa ack; secondary đang được page.
-09:08 UTC | Một nhóm đề xuất rollout config mới để chữa lỗi.
-09:09 UTC | Business owner cho biết đây là khung giờ có nhiều người đăng nhập.
+09:00 UTC | Monitoring: /login 5xx rate rises in sg while request count drops.
+09:02 UTC | Support: 12 customers report inability to log in.
+09:03 UTC | Synthetic sg fails 3 consecutive checks.
+09:04 UTC | Monitoring eu shows no errors; unknown if eu traffic is shifted.
+09:06 UTC | Identity dependency timeouts appear in logs of 2 services.
+09:07 UTC | Primary IC has not acked; secondary is being paged.
+09:08 UTC | One team proposes rolling out a new config to fix the error.
+09:09 UTC | Business owner notes this is a peak login window.
 ~~~
 
-Nhiệm vụ:
+Tasks:
 
-1. Nêu ít nhất **ba lý do** nên hoặc không nên kích hoạt major mode; tách observation và unknown.
-2. Áp dụng khung hard/soft/provisional với policy giả định chưa có ngưỡng cụ thể. Có được tự điền `SEV-1` không?
-3. Ghi decision đề xuất với người cần có thẩm quyền chốt, Evidence ID dự kiến, priority và mốc review.
-4. Xác định **các bước an toàn** trong lúc chưa có IC, và việc nào phải chờ owner/approval.
-5. Soạn một thông báo nội bộ ngắn chưa khẳng định root cause.
-6. Nêu tiêu chí kiểm tra user recovery sau khi config/traffic thay đổi, không dựa duy nhất vào 5xx.
+1. State at least **three reasons** for or against activating major mode; separate observations from unknowns.
+2. Apply hard/soft/provisional framing under a hypothetical policy lacking a concrete threshold. Can you arbitrarily assign `SEV-1`?
+3. Draft the proposed decision naming the required locking authority, expected Evidence IDs, priority, and review timestamp.
+4. Identify **safe steps** while awaiting the IC, and what must wait for owners/approvals.
+5. Draft a brief internal update without asserting root cause.
+6. List user recovery verification checks after config/traffic changes without relying solely on 5xx.
 
-**Gợi ý:** Tín hiệu 5xx tăng, synthetic login thất bại và dependency dùng chung là căn cứ cho **escalation khẩn**. Khi phạm vi chưa rõ và request count giảm, có thể đề xuất **provisional activation** theo quy trình, không tự gắn severity tùy tiện. Xác minh traffic, business login success, scope theo region/cohort, kết quả synthetic độc lập và dependency health. Không cho phép thay config chưa được đánh giá chỉ vì người trực muốn thử.
+**Hint:** Rising 5xx, failing login synthetics, and a shared dependency justify **urgent escalation**. With unclear scope and dropping request counts, propose **provisional activation** per process rather than assigning severity arbitrarily. Verify traffic, business login success, region/cohort scope, independent synthetics, and dependency health. Do not permit unevaluated config changes simply because on-call wants to try something.
 
-### 17.2. Đề bài B — đối chiếu ma trận điều kiện giả định
+### 17.2. Exercise B — Matching Against the Hypothetical Criteria Matrix
 
-Tổ chức giả định dùng chính sách T1/T2/T3 của mục 5.2. Phân tích bốn tình huống:
+The hypothetical organization uses T1/T2/T3 from Section 5.2. Analyze four cases:
 
-| Case | Dữ kiện | Câu hỏi |
+| Case | Facts | Question |
 | --- | --- | --- |
-| **B1** | Checkout sg 24% 5xx với 500 request/5 phút, metric cùng scope được xác minh | Có đạt T1? |
-| **B2** | Checkout sg 30% 5xx nhưng chỉ 20 request/5 phút; synthetic thành công | Có đạt T1? Có nên ngừng triage? |
-| **B3** | Một báo cáo khả tín có giao dịch bị double charge, số request chưa biết | T3 cần phản ứng thế nào? |
-| **B4** | Monitoring báo 0% 5xx do RPS checkout giảm về gần 0, synthetic thất bại ở hai điểm, business completion giảm | Vì sao dashboard “xanh” có thể sai? |
+| **B1** | Checkout sg 24% 5xx on 500 requests/5 min; metric scope verified | Is T1 met? |
+| **B2** | Checkout sg 30% 5xx but only 20 requests/5 min; synthetics pass | Is T1 met? Should triage stop? |
+| **B3** | Credible report of double-charged transaction; request count unknown | How should T3 respond? |
+| **B4** | Monitoring shows 0% 5xx as checkout RPS drops near 0; synthetics fail at two probes; business completion drops | Why can a "green" dashboard be wrong? |
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-- **B1:** T1 giả định được đáp ứng vì 24% ≥ 20%, 500 ≥ 200 trong đúng cửa sổ 5 phút. Nếu policy quy định T1 là hard trigger, người có thẩm quyền kích hoạt. Không cần biết root cause.
-- **B2:** T1 **không** được đáp ứng vì mẫu số dưới 200. Nhưng điều đó không chứng minh an toàn: phải xem tác động đối tượng trọng yếu, cohort và các nguồn khác. Khi synthetic thành công và ảnh hưởng nhỏ, có thể tiếp tục triage thông thường theo policy với mốc review.
-- **B3:** Escalate ngay theo risk trigger T3 tới IC/Payments SME, bảo vệ dữ liệu và đánh giá có cần major mode theo mức rủi ro, không chờ số request đủ lớn. Đừng tự khẳng định double settlement chỉ từ một báo cáo.
-- **B4:** Mất traffic có thể làm tỷ lệ lỗi bị diễn giải sai. Phải xem synthetic, business success, nguồn/đích traffic và health của gateway; đây có thể là căn cứ mạnh cho major mode theo user journey dù error-rate aggregate thấp.
+- **B1:** Hypothetical T1 is met because 24% ≥ 20% and 500 ≥ 200 within the 5-minute window. If policy designates T1 as a hard trigger, authorized role activates without waiting for root cause.
+- **B2:** T1 is **not** met because the denominator is below 200. That does not prove safety: check critical customers, cohorts, and other sources. With passing synthetics and small impact, continue normal triage per policy with a review time.
+- **B3:** Escalate immediately under risk trigger T3 to IC/Payments SME, safeguard data, and evaluate major mode based on risk without waiting for large request volume. Do not confirm double settlement from a single report alone.
+- **B4:** Traffic loss distorts error percentages. Check synthetics, business success, traffic origin/destination, and gateway health; this can strongly justify major mode based on user journey despite low aggregate error rates.
 
-Một bản giải tốt phải phân biệt **“không đạt một trigger”** với **“không có lý do kích hoạt nào khác”**.
+A strong answer distinguishes **"failed to match one trigger"** from **"no other reason to activate."**
 
-### 17.3. Đề bài C — viết declaration và handoff
+### 17.3. Exercise C — Drafting Declaration and Handoff
 
-Giả sử sau khi kích hoạt tạm, nhóm phát hiện phần lớn traffic checkout đã được chuyển sang region dự phòng và dịch vụ bắt đầu hồi phục. Hãy soạn:
+Suppose after provisional activation, the team discovers most checkout traffic had shifted to a backup region and service begins recovering. Draft:
 
-- Bản declaration 6–10 trường có Incident ID, trigger, known facts, unknowns, severity theo policy, owner, review/update.
-- Một decision riêng cho mitigation; nêu người chốt, action owner, scope, nguy cơ dữ liệu và verification.
-- Một quyết định **chưa hạ cấp** dù 5xx nguồn đã về 0 vì chưa kiểm tra traffic đích/backlog.
-- Một handoff sau de-escalation gồm open unknowns, postmortem owner, retention risks và next update.
+- A 6–10 field declaration with Incident ID, trigger, known facts, unknowns, policy severity, owners, and review/update times.
+- A separate mitigation decision noting approver, action owner, scope, data risk, and verification.
+- A decision **not to de-escalate yet** even though source 5xx reached 0, because destination traffic/backlog are unverified.
+- A post-de-escalation handoff covering open unknowns, postmortem owner, retention risks, and next update.
 
-Không ghi “đã hạ cấp” trước khi nguồn bài tập xác nhận quyết định của IC; hãy dùng `PROPOSED` nếu chỉ là đề xuất.
+Do not mark "de-escalated" until the exercise source confirms IC decision; use `PROPOSED` if it is only a proposal.
 
-### 17.4. Tiêu chí tự chấm
+### 17.4. Self-Grading Criteria
 
-Bài làm đạt nếu:
+Your work passes if you:
 
-1. Không đồng nhất một alert hoặc một sự kiện deploy với major incident.
-2. Biết dịch vụ/hành trình/khách hàng nào đang bị ảnh hưởng và mức độ chắc chắn.
-3. Dùng ngưỡng kỹ thuật kèm denominator/time range/scope và một nguồn user/business impact.
-4. Biết escalation sớm với dữ liệu chưa đầy đủ khi rủi ro có cơ sở.
-5. Phân biệt người raise alarm, người chốt activation và owner thao tác production.
-6. Có một incident document chuẩn, decision/action/evidence IDs, timeline UTC.
-7. Không dùng major mode để bỏ qua quy trình bảo mật hoặc thay dữ liệu nguy hiểm.
-8. Có mốc reassessment, nhịp truyền thông và kiểm chứng khách hàng thực tế.
-9. Hạ cấp dựa trên recovery/risks đã quản lý, không chỉ một job successful.
-10. Có mô tả những điều chưa biết và việc tiếp theo phục vụ postmortem không đổ lỗi.
+1. Do not equate a single alert or deployment event with a major incident.
+2. Identify which service/journey/customers are impacted and with what confidence.
+3. Pair technical thresholds with denominator/time range/scope and at least one user/business impact source.
+4. Escalate early on incomplete data when credible risk exists.
+5. Distinguish who raises the alarm, who locks activation, and who owns production actions.
+6. Maintain one canonical incident document, decision/action/evidence IDs, and UTC timeline.
+7. Never use major mode to bypass security procedures or perform risky data mutations.
+8. Include reassessment checkpoints, comms cadence, and real user verification.
+9. Base de-escalation on verified recovery and managed risks, not just a successful job.
+10. Document unknowns and follow-ups for a blameless postmortem.
 
-## 18. Những lỗi thường gặp và checklist cuối bài
+## 18. Common Pitfalls and Final Checklist
 
-### 18.1. Những lỗi thường gặp
+### 18.1. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chờ biết root cause mới khai báo | Kéo dài tác động, không có IC điều phối | Kích hoạt theo impact/credible risk, điều tra RCA sau |
-| Chỉ nhìn error-rate và bỏ qua request volume | Tỷ lệ có thể nhiễu do mẫu số nhỏ hoặc mất traffic | Query số request, business success và phân đoạn |
-| “Một service đỏ nên toàn hệ thống chết” | Phóng đại phạm vi, ưu tiên sai | Xác định critical journey/region/tenant thực |
-| “Chỉ 1 tenant nên không major” | Bỏ qua khách hàng trọng yếu và cam kết | Xem business criticality, hợp đồng, khả năng xử lý |
-| Ngưỡng cứng duy nhất cho mọi dịch vụ | Bỏ sót failure mode đặc thù | Thiết kế per-journey policy và risk triggers |
-| Kích hoạt vì CEO hỏi, không ghi impact | Khó đánh giá nhất quán, dễ gây nhiễu | Ghi lý do theo chứng cứ và authority |
-| Ngại raise alarm vì trước đó false positive | Bỏ lỡ rủi ro lớn có căn cứ | Văn hóa báo động có trách nhiệm, review threshold |
-| Kích hoạt xong không có IC/Scribe | Nhãn ticket đổi nhưng điều phối vẫn hỗn loạn | First-response roles, source of truth và cadence |
-| Hai đội lập hai war rooms cho cùng dependency | Chỉ đạo trái nhau, phân tán dữ kiện | Một incident ID/hợp nhất và phân vai |
-| Chỉnh status severity cũ không để lịch sử | Không tái dựng quyết định lúc đó | Decision log có timestamp, reason và source |
-| Không phân biệt deploy complete với runtime effective | Kết luận sai thời điểm và root cause | Ghi version/digest/traffic actual serving |
-| Dùng “0 lỗi” sau khi traffic chuyển vùng | Báo hồi phục giả | Kiểm tra traffic đích, synthetic và business flow |
-| Chỉ tập trung 5xx, bỏ qua giao dịch trùng/backlog | Dịch vụ xanh nhưng hậu quả dữ liệu tồn đọng | Data SME, reconciliation và closure criteria |
-| Kích hoạt major = bỏ qua phê duyệt | Rủi ro tạo outage thứ cấp hoặc ảnh hưởng dữ liệu | Thao tác có thẩm quyền, stop trigger, verification |
-| Phát thông báo “nguyên nhân do release” khi chỉ tương quan | Truyền thông sai, postmortem thiên lệch | Quan sát/giả thuyết/kết luận tách biệt |
-| Đưa raw PII/secret lên war room vì “khẩn cấp” | Rò rỉ dữ liệu/credential | Evidence refs hạn chế, sanitized summaries |
-| Hạ cấp ngay khi alert cleared | Chưa kiểm chứng recovery end-to-end | SLI + traffic + synthetic + backlog + risk |
-| Duy trì major vô hạn dù không còn điều kiện | Fatigue, giảm khả năng ứng phó sự cố khác | Review cadence, de-escalation với owner |
-| Đóng incident cùng lúc hạ cấp nhưng không giao ca | Unknowns không owner, mất chứng cứ | Handoff, postmortem, retention và ticket |
-| Chấm lỗi người phát cảnh báo hợp lý nhưng sau đó sai | Tạo văn hóa giấu rủi ro | Đánh giá quyết định theo thông tin tại thời điểm |
+| Waiting for root cause before declaring | Prolonged impact, no IC coordination | Activate on impact/credible risk; investigate RCA afterward |
+| Watching error rate while ignoring request volume | Percentages noisy from small denominator or traffic drop | Query request counts, business success, and segmentation |
+| "One red service means the whole system is dead" | Exaggerated scope, wrong priorities | Identify actual critical journeys/regions/tenants |
+| "Only 1 tenant, so not major" | Neglects critical customer and SLA commitments | Check business criticality, contracts, remediation options |
+| One rigid threshold for every service | Misses domain-specific failure modes | Design per-journey policies and risk triggers |
+| Activating because CEO asked without logging impact | Inconsistent decisions, noise | Log evidence-backed rationale and authority |
+| Hesitating to raise alarm over past false positives | Misses credible high risks | Foster responsible escalation culture, tune thresholds |
+| Activating without IC/Scribe | Ticket label changes while coordination stays chaotic | First-response roles, source of truth, cadence |
+| Two teams open two war rooms for one dependency | Conflicting orders, fragmented facts | Single incident ID/merge and clear role assignments |
+| Overwriting old severity without history | Cannot reconstruct decisions made at the time | Decision log with timestamp, reason, and source |
+| Confusing deploy complete with runtime effective | Wrong timing and root cause conclusions | Record version/digest/actual serving traffic |
+| Calling "0 errors" after regional traffic shift | False recovery claim | Verify destination traffic, synthetics, and business flows |
+| Focusing only on 5xx, ignoring duplicate transactions/backlog | Service looks green while data debt accumulates | Data SME, reconciliation, closure criteria |
+| Major activation = skipping approvals | Secondary outage or data corruption risk | Authorized actions, stop triggers, verification |
+| Announcing "release caused it" from correlation alone | Misleading comms, biased postmortem | Separate observations, hypotheses, and conclusions |
+| Pasting raw PII/secrets into war room due to "urgency" | Data/credential exposure | Restricted evidence refs, sanitized summaries |
+| De-escalating as soon as alert clears | End-to-end recovery unverified | SLIs + traffic + synthetics + backlog + risks |
+| Keeping major mode indefinitely without criteria | Fatigue, reduced capacity for other incidents | Review cadence, owner-driven de-escalation |
+| Closing incident upon de-escalation without handoff | Orphaned unknowns, lost evidence | Handoff, postmortem, retention, operational ticket |
+| Blaming someone for a reasonable alarm that turned out wrong | Encourages hiding risks | Judge decisions by information available at the time |
 
-### 18.2. Checklist khi cân nhắc kích hoạt
+### 18.2. Checklist When Considering Activation
 
-- **Dịch vụ/hành trình:** Hệ đang lỗi có trọng yếu tại thời điểm này không?
-- **Người dùng:** Có bằng chứng từ SLI, synthetic, business outcome hoặc customer report?
-- **Phạm vi:** Đã biết region, tenant, cohort, route và dependency nào; phần nào chưa?
-- **Mẫu số:** Có numerator/denominator, traffic và baseline để đọc threshold?
-- **Dữ liệu:** Có nguy cơ mất/trùng/sai giao dịch hoặc rò rỉ bảo mật cần escalation tức thời?
-- **Lan truyền:** Có dấu hiệu cascade, mất dự phòng hoặc nhiều service cùng ảnh hưởng?
-- **Phối hợp:** Có cần IC và nhiều owner để xử lý an toàn, tránh hành động mâu thuẫn?
-- **Ngưỡng:** Hard/soft trigger nào theo policy hiện hành? Nếu chưa đủ số liệu, có provisional path?
-- **Thẩm quyền:** Người có quyền chốt là ai, đường backup/escalation khi không phản hồi?
-- **Chứng cứ:** Cần ghi alert/source/query/UTC, confidence và unknowns gì?
-- **Kích hoạt:** Đã có Incident ID, IC, Technical Lead, Scribe, Comms, Verification Owner?
-- **Truyền thông:** Có mốc cập nhật và thông tin đủ đúng, không bịa ETA/root cause?
-- **An toàn:** Mitigation có đánh giá dữ liệu, privacy, quyền và rollback/failover preconditions?
-- **Review:** Lúc nào và theo dữ kiện nào sẽ nâng/hạ severity hoặc major mode?
-- **Hạ cấp:** Recovery có chứng minh end-to-end, traffic nguồn/đích, backlog và rủi ro còn lại?
-- **Hậu kiểm:** Decision history, unknowns, owner, evidence và runbook improvement đã được bàn giao?
+- **Service/journey:** Is the failing system critical at this time?
+- **Users:** Is there evidence from SLIs, synthetics, business outcomes, or customer reports?
+- **Scope:** Which regions, tenants, cohorts, routes, and dependencies are known vs. unknown?
+- **Denominator:** Are numerator/denominator, traffic, and baseline present to interpret thresholds?
+- **Data:** Is there data loss/duplication/corruption or security exposure needing instant escalation?
+- **Spread:** Are there signs of cascade, lost redundancy, or multi-service impact?
+- **Coordination:** Are IC and multiple owners needed to act safely without conflicting changes?
+- **Thresholds:** Which hard/soft triggers apply per current policy? If data is missing, is there a provisional path?
+- **Authority:** Who holds locking authority, and what is the backup/escalation path if unresponsive?
+- **Evidence:** Which alert/source/query/UTC, confidence, and unknowns must be logged?
+- **Activation:** Are Incident ID, IC, Technical Lead, Scribe, Comms, and Verification Owner assigned?
+- **Communications:** Are update checkpoints and accurate messaging set without inventing ETAs/root causes?
+- **Safety:** Do mitigations assess data, privacy, authority, and rollback/failover preconditions?
+- **Review:** When and on what evidence will severity or major mode be upgraded/downgraded?
+- **De-escalation:** Is recovery proven end-to-end across source/destination traffic, backlog, and residual risk?
+- **Postmortem:** Are decision history, unknowns, owners, evidence, and runbook improvements handed off?
 
-**Ghi nhớ:** *Sự cố nghiêm trọng* không có nghĩa “phải biết nguyên nhân chính xác” hay “cứ một alert đỏ thì mở war room”. Chế độ ứng phó nghiêm trọng được kích hoạt khi **tác động đã xác nhận hoặc rủi ro có căn cứ** đạt tiêu chí tổ chức, hoặc khi việc phối hợp khẩn là cần thiết để giảm tác động an toàn. Quyết định tốt dùng SLI cùng tín hiệu người dùng, scope, confidence và thẩm quyền; kích hoạt kịp thời, đánh giá lại theo bằng chứng, không làm mất quyền/kiểm soát an toàn và chỉ hạ cấp sau khi trạng thái phục hồi đã được kiểm chứng. Đó là nền tảng để Incident Command phối hợp hiệu quả, truyền thông rõ ràng, postmortem không đổ lỗi và cải tiến runbook/diễn tập liên tục.
-
-
+**Takeaway:** *Major incident* does not mean "must know the exact root cause" or "open a war room for every red alert." Major-incident response mode activates when **confirmed impact or credible risk** meets organizational criteria, or when urgent coordination is required to reduce harm safely. Sound decisions pair SLIs with user signals, scope, confidence, and authority; activate promptly, reassess on evidence, preserve safety controls and permissions, and de-escalate only after verified recovery. That is the foundation for effective Incident Command, clear communication, blameless postmortems, and continuous improvement of runbooks and drills.

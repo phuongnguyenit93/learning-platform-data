@@ -1,40 +1,40 @@
-# Thứ tự thông điệp trong từng luồng và giới hạn giữa các luồng
+# Per-Stream Message Ordering and Cross-Stream Boundaries
 
-RSocket cho phép nhiều tương tác cùng chạy trên một kết nối TCP hoặc WebSocket. Mỗi tương tác được gắn với một stream ID và có vòng đời riêng. Nhờ multiplexing, một kết nối vật lý có thể đồng thời phục vụ request-response, fire-and-forget, request-stream và request-channel. Tuy nhiên, việc nhiều luồng dùng chung kết nối không có nghĩa là mọi thông điệp đều thuộc về một thứ tự nghiệp vụ toàn cục.
+RSocket allows multiple interactions to run simultaneously on a single TCP or WebSocket connection. Each interaction is associated with a stream ID and has its own lifecycle. Thanks to multiplexing, a single physical connection can concurrently serve request-response, fire-and-forget, request-stream, and request-channel. However, sharing a connection across multiple streams does not mean all messages belong to a single global business order.
 
-Khi thiết kế ứng dụng realtime, cần phân biệt ba điều: thứ tự frame được truyền trên transport, thứ tự payload trong từng stream và thứ tự công việc hoàn tất ở tầng ứng dụng. TCP và WebSocket bảo toàn thứ tự dữ liệu trên một kết nối; RSocket duy trì thứ tự của các frame thuộc cùng stream; còn các handler độc lập có thể xử lý song song và hoàn tất theo thứ tự khác nhau. Bài học này trình bày phạm vi của từng bảo đảm và cách xây dựng thứ tự nghiệp vụ khi hệ thống cần nó.
+When designing realtime applications, distinguish three things: the order of frames transmitted on the transport, the order of payloads within each stream, and the order in which work completes at the application layer. TCP and WebSocket preserve data ordering on a single connection; RSocket preserves the order of frames belonging to the same stream; while independent handlers can process concurrently and finish in a different order. This lesson explains the scope of each guarantee and how to build business ordering when the system requires it.
 
-## 1. Stream ID và multiplexing trong RSocket
+## 1. Stream ID and Multiplexing in RSocket
 
-RSocket không mở một kết nối TCP hoặc WebSocket riêng cho mỗi request. Thay vào đó, các tương tác logic được ghép kênh trên một kết nối. Mỗi stream có một ID để receiver biết frame đang thuộc về tương tác nào.
+RSocket does not open a separate TCP or WebSocket connection for each request. Instead, logical interactions are multiplexed over one connection. Each stream has an ID so the receiver knows which interaction a frame belongs to.
 
-Các điểm cần nhớ về stream ID:
+Key points to remember about stream IDs:
 
-- Stream ID xác định một tương tác trong phạm vi một kết nối RSocket.
-- Stream ID bằng `0` được dành cho các frame ở cấp kết nối, chẳng hạn một số thông điệp điều khiển kết nối.
-- Các stream do hai đầu kết nối khởi tạo sử dụng hai dải ID chẵn và lẻ riêng biệt. Trong mô hình client/server thông dụng, client khởi tạo stream ID lẻ và server khởi tạo stream ID chẵn.
-- Stream ID không phải mã định danh nghiệp vụ, số thứ tự sự kiện hoặc ID có ý nghĩa toàn hệ thống. Khi kết nối mới được tạo, ứng dụng không thể dùng ID cũ để suy ra thứ tự giữa các tương tác ở kết nối mới.
+- A stream ID identifies an interaction within the scope of one RSocket connection.
+- Stream ID `0` is reserved for connection-level frames, such as certain connection control messages.
+- Streams initiated by the two ends of a connection use two separate even and odd ID ranges. In the common client/server model, the client initiates odd stream IDs and the server initiates even stream IDs.
+- A stream ID is not a business identifier, event sequence number, or system-wide ID. When a new connection is created, the application cannot use old IDs to infer ordering between interactions on the new connection.
 
-Ví dụ, client có thể mở một stream để nhận giá cổ phiếu và một stream khác để nhận cảnh báo. Cả hai tương tác đi qua cùng một socket, nhưng receiver vẫn phân biệt được frame của từng stream nhờ ID.
+For example, a client can open one stream to receive stock prices and another stream to receive alerts. Both interactions travel through the same socket, yet the receiver still distinguishes frames of each stream via IDs.
 
 ```mermaid
 flowchart LR
-    C[Client] -->|Một kết nối TCP hoặc WebSocket| M[RSocket connection]
-    M --> S1[Stream 1: giá thị trường]
-    M --> S3[Stream 3: cảnh báo]
-    M --> S5[Stream 5: trạng thái thiết bị]
+    C[Client] -->|One TCP or WebSocket connection| M[RSocket connection]
+    M --> S1[Stream 1: market prices]
+    M --> S3[Stream 3: alerts]
+    M --> S5[Stream 5: device status]
     S1 --> R[Server]
     S3 --> R
     S5 --> R
 ```
 
-Multiplexing giúp giảm số kết nối vật lý và cho phép nhiều tương tác có vòng đời độc lập. Một stream có thể kết thúc trong khi các stream khác vẫn tiếp tục. Hủy một stream cũng không có nghĩa là hủy toàn bộ kết nối.
+Multiplexing reduces physical connection count and allows multiple interactions to have independent lifecycles. One stream can finish while other streams keep running. Cancelling one stream also does not mean tearing down the entire connection.
 
-## 2. Thứ tự frame trong cùng một stream
+## 2. Frame Ordering Within the Same Stream
 
-RSocket bảo toàn thứ tự các frame thuộc cùng một stream. Khi một phía phát nhiều payload trên cùng stream, phía kia quan sát chúng theo đúng thứ tự stream đó. Điều này rất quan trọng với một dòng dữ liệu có quan hệ trước sau, ví dụ các phiên bản cập nhật trạng thái của cùng một thiết bị.
+RSocket preserves the order of frames belonging to the same stream. When one side emits multiple payloads on the same stream, the other side observes them in that exact stream order. This is essential for data streams with sequential dependencies, such as state updates for the same device.
 
-Một stream thường bắt đầu bằng frame yêu cầu tương ứng với mô hình tương tác. Với request-stream, requester gửi yêu cầu ban đầu, sau đó responder phát các frame payload. Mỗi payload có thể mang dữ liệu và cờ cho biết luồng còn tiếp tục hay đã hoàn tất. Các frame điều khiển như yêu cầu thêm phần tử hoặc hủy cũng được gắn với stream tương ứng.
+A stream usually starts with a request frame corresponding to the interaction model. With request-stream, the requester sends the initial request, and then the responder emits payload frames. Each payload can carry data and flags indicating whether the stream continues or has completed. Control frames such as requesting additional elements or cancelling are also attached to the corresponding stream.
 
 ```mermaid
 sequenceDiagram
@@ -47,154 +47,154 @@ sequenceDiagram
     S-->>C: PAYLOAD COMPLETE (stream 1)
 ```
 
-Requester nhận A trước B và B trước C trên stream này. Khi responder đánh dấu hoàn tất, stream kết thúc bình thường. Nếu stream kết thúc bằng lỗi, bên nhận quan sát tín hiệu lỗi theo giao thức thay vì một chuỗi payload tiếp tục.
+The requester receives A before B and B before C on this stream. When the responder marks completion, the stream terminates normally. If the stream terminates with an error, the receiver observes the protocol error signal instead of a continuing sequence of payloads.
 
-Thứ tự trong một stream có các ý nghĩa thực tế:
+Ordering within a single stream has practical implications:
 
-- Subscriber có thể diễn giải phần tử tiếp theo dựa trên trạng thái đã cập nhật từ phần tử trước.
-- Các payload không bị tráo vị trí chỉ vì nhiều stream khác đang hoạt động trên cùng kết nối.
-- Tín hiệu kết thúc hoặc hủy áp dụng cho stream đó; nó không tự động kết thúc các stream độc lập khác.
-- Với request-channel, mỗi chiều phát có thứ tự riêng. Requester giữ thứ tự các payload do requester gửi; responder giữ thứ tự các payload do responder gửi. Hai chiều có thể hoạt động đồng thời nên không tồn tại một thứ tự tổng duy nhất giữa một payload đi lên và một payload đi xuống.
+- The subscriber can interpret the next element based on state updated from the previous element.
+- Payloads are not reordered simply because other streams are active on the same connection.
+- Completion or cancellation signals apply to that stream; they do not automatically terminate other independent streams.
+- With request-channel, each emission direction has its own ordering. The requester preserves the order of payloads sent by the requester; the responder preserves the order of payloads sent by the responder. Both directions can progress concurrently, so there is no single total order between an upstream payload and a downstream payload.
 
-Thứ tự frame ở tầng giao thức là cơ sở quan trọng, nhưng chưa đủ để đảm bảo thứ tự mọi tác vụ nghiệp vụ. Pipeline của ứng dụng vẫn có thể xử lý bất đồng bộ theo cách làm thay đổi thứ tự đầu ra hoặc thứ tự hoàn tất. Phần sau sẽ phân biệt hai lớp này.
+Protocol-level frame ordering is an important foundation, but it is not enough to guarantee the order of all business tasks. An application pipeline can still process asynchronously in a way that alters output order or completion order. The next sections separate these two layers.
 
-## 3. Thứ tự trên TCP và WebSocket
+## 3. Ordering on TCP and WebSocket
 
-Transport quyết định cách các frame RSocket được chuyển qua mạng. Với TCP, ứng dụng nhận một luồng byte có thứ tự. TCP có thể chia dữ liệu gửi thành nhiều đoạn hoặc gộp nhiều lần ghi vào cùng một lần đọc; ranh giới một lần `write` không tương ứng chắc chắn với ranh giới một lần `read`. Vì vậy, transport RSocket phải đọc phần đóng khung và khôi phục frame hoàn chỉnh trước khi xử lý.
+The transport determines how RSocket frames are transferred across the network. With TCP, the application receives an ordered byte stream. TCP can split sent data into multiple segments or coalesce multiple writes into a single read; the boundary of one `write` does not reliably correspond to the boundary of one `read`. Therefore, the RSocket transport must read framing metadata and reconstruct complete frames before processing.
 
-Với WebSocket, RSocket truyền frame trong các thông điệp nhị phân của kết nối WebSocket. Các thông điệp trên cùng một kết nối WebSocket cũng được giao theo thứ tự. Khi WebSocket chạy trên TCP, dữ liệu vẫn chịu đặc tính truyền byte có thứ tự của TCP.
+With WebSocket, RSocket transmits frames inside binary messages of the WebSocket connection. Messages on the same WebSocket connection are also delivered in order. When WebSocket runs over TCP, data still inherits TCP's ordered byte delivery characteristics.
 
-Trên cùng một kết nối TCP hoặc WebSocket, receiver có thể quan sát một chuỗi frame được truyền theo thứ tự trên dây. Ví dụ, sender có thể gửi frame stream 1, sau đó frame stream 3, rồi lại frame stream 1. Receiver quan sát cùng chuỗi frame đó và dùng stream ID để phân phối chúng cho đúng tương tác.
+Over the same TCP or WebSocket connection, the receiver can observe a sequence of frames transmitted in order on the wire. For instance, the sender might send a stream 1 frame, then a stream 3 frame, then another stream 1 frame. The receiver observes that same frame sequence and uses stream IDs to dispatch them to the right interactions.
 
-Điều này không tạo ra thứ tự hoàn tất công việc giữa các stream. Sau khi frame được phân phối, server có thể đưa stream 1 và stream 3 vào hai handler hoặc scheduler khác nhau. Handler stream 3 có thể xử lý xong trước handler stream 1 dù frame của stream 1 đã đến trước. Vì vậy, thứ tự byte trên transport không nên được dùng như một cam kết rằng các thay đổi trạng thái nghiệp vụ giữa các stream sẽ hoàn tất theo cùng thứ tự.
+This does not establish work completion order across streams. Once frames are dispatched, the server may hand stream 1 and stream 3 to different handlers or schedulers. Stream 3's handler can finish before stream 1's handler even though stream 1's frame arrived first. Therefore, byte order on the transport must not be relied upon as a guarantee that business state changes across streams will complete in the same order.
 
-| Phạm vi | Điều có thể dựa vào | Điều không nên suy ra |
+| Scope | What You Can Rely On | What You Should Not Infer |
 | --- | --- | --- |
-| Byte trên một kết nối TCP | Receiver nhận byte theo thứ tự mà TCP cung cấp. | Một lần đọc tương ứng với đúng một frame hoặc một lần ghi. |
-| Thông điệp trên một kết nối WebSocket | Thông điệp được giao theo thứ tự trên kết nối đó. | Handler nghiệp vụ hoàn tất theo thứ tự giao thông điệp. |
-| Frame trong cùng một RSocket stream | Thứ tự frame của stream được bảo toàn. | Mọi tác vụ bất đồng bộ phát sinh từ frame đều hoàn tất tuần tự nếu ứng dụng tự chạy song song. |
-| Nhiều RSocket stream | Mỗi stream có ID và vòng đời độc lập; frame có thể xen kẽ. | Có một thứ tự nghiệp vụ toàn cục giữa các stream. |
-| Nhiều kết nối hoặc phiên kết nối | Mỗi kết nối có transport và stream ID riêng. | Có thứ tự chung giữa các sự kiện đi qua các kết nối khác nhau. |
+| Bytes on a TCP connection | Receiver gets bytes in the order provided by TCP. | One read corresponds to exactly one frame or one write. |
+| Messages on a WebSocket connection | Messages are delivered in order on that connection. | Business handlers complete in message delivery order. |
+| Frames within the same RSocket stream | Frame ordering of that stream is preserved. | All async tasks spawned from frames finish sequentially if the app runs them in parallel. |
+| Multiple RSocket streams | Each stream has an independent ID and lifecycle; frames can interleave. | There is a global business order across streams. |
+| Multiple connections or sessions | Each connection has its own transport and stream IDs. | There is a shared order across events traveling over different connections. |
 
-## 4. Frame có thể xen kẽ giữa các stream
+## 4. Frames Can Interleave Across Streams
 
-Giả sử client theo dõi hai nguồn dữ liệu. Stream 1 mang các cập nhật giá `P1`, `P2`; stream 3 mang các cảnh báo `A1`, `A2`. Trên kết nối, các frame có thể được xen kẽ như sau:
+Suppose a client monitors two data sources. Stream 1 carries price updates `P1`, `P2`; stream 3 carries alerts `A1`, `A2`. On the connection, frames can interleave as follows:
 
 ```text
-Thứ tự frame trên kết nối:
+Frame order on the connection:
   1. stream 1: P1
   2. stream 3: A1
   3. stream 1: P2
   4. stream 3: A2
 
-Thứ tự trong stream 1: P1 -> P2
-Thứ tự trong stream 3: A1 -> A2
+Order within stream 1: P1 -> P2
+Order within stream 3: A1 -> A2
 ```
 
-Đây là hành vi bình thường của multiplexing. Stream 1 không cần chờ stream 3 kết thúc mới tiếp tục phát, và ngược lại. Mỗi stream được điều khiển theo nhu cầu và vòng đời của nó.
+This is normal multiplexing behavior. Stream 1 does not need to wait for stream 3 to finish before continuing to emit, and vice versa. Each stream is governed by its own demand and lifecycle.
 
-Một ví dụ xử lý ở server cho thấy sự khác biệt giữa thứ tự frame và thứ tự hoàn tất:
+A server-side processing example shows the difference between frame order and completion order:
 
 ```mermaid
 sequenceDiagram
     participant T as RSocket transport
     participant H1 as Handler stream 1
     participant H3 as Handler stream 3
-    participant DB as Kho dữ liệu
+    participant DB as Data Store
     T->>H1: P1
     T->>H3: A1
-    H1->>DB: Lưu cập nhật giá P1
-    H3->>DB: Lưu cảnh báo A1
-    DB-->>H3: Lưu A1 xong
-    DB-->>H1: Lưu P1 xong
+    H1->>DB: Save price update P1
+    H3->>DB: Save alert A1
+    DB-->>H3: Saving A1 completed
+    DB-->>H1: Saving P1 completed
 ```
 
-Trong ví dụ, frame P1 đến trước A1 nhưng thao tác lưu A1 hoàn tất trước. Nếu hai thao tác độc lập thì đây có thể là kết quả hoàn toàn hợp lệ. Nếu A1 chỉ có ý nghĩa sau khi P1 đã được áp dụng, ứng dụng phải mô tả quan hệ phụ thuộc đó bằng cơ chế nghiệp vụ.
+In this example, frame P1 arrives before A1, yet saving A1 finishes first. If the two operations are independent, this can be a completely valid result. If A1 is only meaningful after P1 has been applied, the application must model that dependency explicitly using business mechanisms.
 
-## 5. Pipeline Reactor có thể làm thay đổi thứ tự đầu ra
+## 5. Reactor Pipelines Can Change Output Order
 
-RSocket thường dùng `Flux` để biểu diễn stream nhiều phần tử. Các tín hiệu `onNext` từ một publisher tuân theo thứ tự mà publisher phát ra. Tuy nhiên, một toán tử xử lý bất đồng bộ có thể chạy nhiều phần tử đồng thời. Khi các tác vụ hoàn tất với thời gian khác nhau, kết quả đầu ra có thể xuất hiện theo thứ tự hoàn tất thay vì thứ tự đầu vào.
+RSocket commonly uses `Flux` to represent a multi-element stream. `onNext` signals from a publisher follow the order emitted by that publisher. However, an asynchronous processing operator can execute multiple elements concurrently. When tasks finish in varying times, output results can appear in completion order rather than input order.
 
-### `flatMap`: ưu tiên xử lý đồng thời
+### `flatMap`: Prioritizing Concurrent Processing
 
-`flatMap` cho phép các publisher con được đăng ký và xử lý đồng thời. Kết quả của publisher con nào hoàn tất trước có thể được phát trước. Đây là lựa chọn phù hợp khi các phần tử độc lập và thông lượng quan trọng hơn thứ tự ban đầu.
+`flatMap` allows inner publishers to be subscribed to and processed concurrently. Whichever inner publisher completes first can emit its result first. This is appropriate when elements are independent and throughput matters more than original order.
 
 ```java
 Flux<Integer> results = Flux.just(1, 2, 3)
     .flatMap(number -> asyncService.process(number));
 ```
 
-Nếu xử lý số 2 hoàn tất trước số 1, kết quả 2 có thể được phát trước kết quả 1. Không nên dùng `flatMap` khi thứ tự đầu vào phải được giữ nguyên mà không có thêm cơ chế sắp xếp.
+If processing 2 finishes before 1, result 2 may be emitted before result 1. Do not use `flatMap` when input order must be preserved without an additional ordering mechanism.
 
-### `concatMap`: xử lý tuần tự
+### `concatMap`: Sequential Processing
 
-`concatMap` chờ publisher con của phần tử hiện tại hoàn tất trước khi chuyển sang phần tử tiếp theo. Nhờ vậy, thứ tự đầu ra giữ theo thứ tự đầu vào, đổi lại các công việc trong cùng pipeline không được thực hiện đồng thời theo cách của `flatMap`.
+`concatMap` waits for the current element's inner publisher to complete before moving to the next element. Thus, output order matches input order, at the cost of not running tasks in the same pipeline concurrently the way `flatMap` does.
 
 ```java
 Flux<Result> orderedResults = Flux.just(1, 2, 3)
     .concatMap(number -> asyncService.process(number));
 ```
 
-### `flatMapSequential`: chạy đồng thời, phát theo thứ tự đầu vào
+### `flatMapSequential`: Run Concurrently, Emit in Input Order
 
-`flatMapSequential` có thể đăng ký và chạy publisher con đồng thời nhưng giữ thứ tự phát kết quả theo thứ tự phần tử đầu vào. Nếu publisher con phía sau hoàn tất sớm, kết quả có thể phải chờ publisher con đứng trước. Điều này duy trì thứ tự đầu ra nhưng có thể tạo bộ đệm khi một phần tử đầu vào xử lý lâu bất thường.
+`flatMapSequential` can subscribe to and run inner publishers concurrently while emitting results in the input elements' order. If a later inner publisher completes early, its result may have to wait for an earlier inner publisher. This preserves output order but can create buffering when an earlier input takes unusually long to process.
 
-| Toán tử | Cách xử lý | Thứ tự đầu ra |
+| Operator | Processing Behavior | Output Order |
 | --- | --- | --- |
-| `flatMap` | Nhiều publisher con có thể chạy đồng thời. | Theo thời điểm các kết quả sẵn sàng; có thể khác thứ tự đầu vào. |
-| `concatMap` | Chờ publisher con hiện tại hoàn tất rồi mới xử lý phần tử tiếp theo. | Giữ thứ tự đầu vào. |
-| `flatMapSequential` | Cho phép chạy đồng thời nhưng xếp kết quả theo thứ tự đầu vào. | Giữ thứ tự đầu vào; kết quả sau có thể phải chờ. |
+| `flatMap` | Multiple inner publishers can run concurrently. | In the order results become ready; may differ from input order. |
+| `concatMap` | Waits for current inner publisher to complete before processing next element. | Preserves input order. |
+| `flatMapSequential` | Allows concurrent execution but queues results in input order. | Preserves input order; later results may have to wait. |
 
-Khi xử lý stream RSocket, cần kiểm tra toàn bộ pipeline sau khi nhận payload. Transport có thể giữ thứ tự hoàn hảo trong stream, nhưng `flatMap`, hàng đợi tùy chỉnh hoặc nhiều worker vẫn có thể làm thứ tự nghiệp vụ thay đổi.
+When processing an RSocket stream, inspect the entire pipeline after receiving payloads. The transport can preserve ordering perfectly within a stream, yet `flatMap`, custom queues, or multiple workers can still change business order.
 
-## 6. Request-channel và thứ tự hai chiều
+## 6. Request-Channel and Bidirectional Ordering
 
-Request-channel cho phép requester gửi một dòng payload và đồng thời nhận một dòng payload từ responder. Mỗi hướng là một luồng phát độc lập trong cùng tương tác.
+Request-channel allows the requester to send a stream of payloads while concurrently receiving a stream of payloads from the responder. Each direction is an independent emission stream within the same interaction.
 
-Ví dụ, một client gửi các thao tác điều khiển thiết bị trong khi server gửi trạng thái thiết bị:
+For example, a client sends device control operations while the server sends device statuses:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: Lệnh 1
-    S-->>C: Trạng thái ban đầu
-    C->>S: Lệnh 2
-    S-->>C: Trạng thái sau lệnh 1
-    C->>S: Lệnh 3
-    S-->>C: Trạng thái sau lệnh 2
+    C->>S: Command 1
+    S-->>C: Initial status
+    C->>S: Command 2
+    S-->>C: Status after command 1
+    C->>S: Command 3
+    S-->>C: Status after command 2
 ```
 
-Mỗi phía có thể bảo toàn thứ tự payload do chính phía đó gửi. Tuy nhiên, không nên đọc sơ đồ này như một bảo đảm rằng phản hồi thứ hai luôn được tạo ra sau khi lệnh thứ hai đã được xử lý xong, trừ khi giao thức ứng dụng thiết kế phản hồi theo quan hệ đó. Hai chiều có thể tiến triển đồng thời; thời điểm một payload được gửi ở chiều này không tự tạo ra quan hệ nhân quả với payload ở chiều kia.
+Each side can preserve the order of payloads it sends itself. However, do not read this diagram as a guarantee that the second response is always produced after the second command has finished processing, unless the application protocol designs responses with that relationship. Both directions can progress concurrently; the moment a payload is sent in one direction does not automatically create a causal relationship with a payload in the other direction.
 
-Nếu cần ghép phản hồi với lệnh cụ thể, hãy đưa mã tương quan vào payload, ví dụ `commandId` hoặc `correlationId`. Server trả lại mã tương ứng trong thông điệp trạng thái hoặc kết quả. Nếu lệnh phụ thuộc vào trạng thái đã xác nhận từ lệnh trước, client cần chờ xác nhận phù hợp trước khi gửi bước kế tiếp hoặc server phải tuần tự hóa việc áp dụng lệnh.
+If responses must be matched to specific commands, include a correlation identifier in the payload, such as `commandId` or `correlationId`. The server returns the corresponding identifier in the status or result message. If a command depends on confirmed state from a prior command, the client must wait for the appropriate acknowledgment before sending the next step, or the server must serialize command application.
 
-## 7. Backpressure là theo stream; transport vẫn được chia sẻ
+## 7. Backpressure Is Per-Stream; Transport Is Still Shared
 
-Trong Reactive Streams, `Subscription.request(n)` thể hiện nhu cầu của một subscriber đối với publisher cụ thể. Trong RSocket, cơ chế flow control của stream cho phép bên nhận thông báo số payload mà nó sẵn sàng tiếp nhận. Nhu cầu của một stream không phải là một bộ đếm nghiệp vụ dùng chung cho tất cả stream khác.
+In Reactive Streams, `Subscription.request(n)` expresses a subscriber's demand to a specific publisher. In RSocket, stream flow control lets the receiver signal how many payloads it is ready to accept. One stream's demand is not a shared business counter across all other streams.
 
-Ví dụ, client có thể yêu cầu nhiều phần tử từ stream giá thị trường nhưng chỉ yêu cầu một số ít phần tử từ stream cảnh báo. Hai stream có nhịp tiêu thụ khác nhau và có thể tiếp tục độc lập.
+For example, a client can request many elements from a market price stream while requesting only a few elements from an alert stream. The two streams have different consumption paces and can continue independently.
 
-Tuy nhiên, các stream vẫn chia sẻ tài nguyên của kết nối vật lý: băng thông, socket buffer, bộ nhớ, event loop và năng lực xử lý của máy chủ. Với TCP, mất một đoạn dữ liệu có thể khiến các byte phía sau trên cùng kết nối phải chờ được truyền lại; multiplexing ở tầng RSocket không loại bỏ hiện tượng head-of-line blocking của TCP. WebSocket chạy trên TCP cũng chịu ảnh hưởng này.
+However, streams still share physical connection resources: bandwidth, socket buffers, memory, event loops, and server processing capacity. With TCP, losing a segment of data can force subsequent bytes on the same connection to wait for retransmission; RSocket-layer multiplexing does not eliminate TCP head-of-line blocking. WebSocket running over TCP is also subject to this effect.
 
-Do đó cần tách hai lớp điều tiết:
+Therefore, separate two regulation layers:
 
-- **Flow control của stream:** điều tiết số payload mà subscriber sẵn sàng nhận trong một tương tác.
-- **Điều tiết ở transport và hệ thống:** quản lý bộ đệm socket, băng thông, giới hạn kết nối, hàng đợi xử lý, CPU và bộ nhớ dùng chung.
+- **Stream flow control:** regulates how many payloads a subscriber is ready to receive in one interaction.
+- **Transport and system regulation:** manages socket buffers, bandwidth, connection limits, processing queues, shared CPU, and memory.
 
-Một stream chậm không nhất thiết làm các stream khác dừng về mặt logic, nhưng nếu nó tạo hàng đợi lớn hoặc chiếm nhiều tài nguyên, nó vẫn có thể ảnh hưởng đến các stream cùng kết nối. Hãy đặt giới hạn buffer, theo dõi độ trễ và tránh đưa công việc blocking lên event loop.
+A slow stream does not necessarily stop other streams logically, yet if it builds up large queues or consumes excessive resources, it can still impact streams on the same connection. Set buffer limits, monitor latency, and avoid placing blocking work on the event loop.
 
-## 8. Khi nào cần thứ tự nghiệp vụ giữa nhiều stream?
+## 8. When Is Business Ordering Needed Across Multiple Streams?
 
-Nhiều stream độc lập là cách tốt để tách các loại dữ liệu hoặc các tương tác không phụ thuộc nhau. Nếu các sự kiện có quan hệ trước sau, ứng dụng cần biểu diễn quan hệ đó rõ ràng.
+Multiple independent streams are a good way to separate unrelated data types or interactions. If events have a before-after relationship, the application must express that relationship explicitly.
 
-### Dùng một stream cho các sự kiện cần thứ tự
+### Use One Stream for Events Requiring Order
 
-Nếu các sự kiện thuộc cùng một phiên hoặc cùng một thực thể và phải được quan sát tuần tự, hãy cân nhắc gửi chúng qua cùng một stream. Ví dụ, các bản cập nhật trạng thái của một thiết bị có thể được phát trong một request-stream duy nhất. Cách này tận dụng thứ tự payload trong stream và đơn giản hóa xử lý phía nhận.
+If events belong to the same session or the same entity and must be observed sequentially, consider sending them over the same stream. For instance, state updates for a single device can be emitted in a single request-stream. This leverages per-stream payload ordering and simplifies receiver-side processing.
 
-### Gắn số phiên bản hoặc sequence vào sự kiện
+### Attach a Version Number or Sequence to Events
 
-Khi cần dùng nhiều stream hoặc nhiều kết nối, mỗi sự kiện nên mang thông tin thứ tự ở cấp nghiệp vụ. Ví dụ:
+When multiple streams or multiple connections are needed, each event should carry business-level ordering metadata. For example:
 
 ```java
 public record DeviceEvent(
@@ -206,21 +206,21 @@ public record DeviceEvent(
 ) {}
 ```
 
-`sequence` tăng theo từng thiết bị hoặc từng aggregate. Consumer có thể so sánh sequence nhận được với phiên bản đã áp dụng để phát hiện sự kiện đến trễ, bị lặp hoặc bị thiếu. `eventId` hỗ trợ nhận diện sự kiện trùng khi gửi lại. Không nên dùng timestamp từ các máy khác nhau làm thứ tự tuyệt đối vì đồng hồ có thể lệch hoặc có độ phân giải không đủ.
+`sequence` increases per device or per aggregate. The consumer can compare the received sequence against the applied version to detect late, duplicate, or missing events. `eventId` helps identify duplicate events on retransmission. Do not use timestamps from different machines as absolute ordering because clocks can drift or lack sufficient resolution.
 
-### Tuần tự hóa theo khóa
+### Serialize by Key
 
-Nếu nhiều thiết bị hoặc khách hàng có thể xử lý độc lập, có thể phân vùng công việc theo khóa như `deviceId` hoặc `accountId`. Các sự kiện cùng khóa được đưa qua một hàng đợi hoặc actor xử lý tuần tự; các khóa khác nhau vẫn có thể xử lý song song. Cách này giữ thứ tự trong phạm vi cần thiết mà không buộc toàn hệ thống chạy một hàng đợi duy nhất.
+If multiple devices or customers can be processed independently, work can be partitioned by a key such as `deviceId` or `accountId`. Events with the same key are routed through a sequential queue or actor; different keys can still be processed in parallel. This preserves ordering within the required scope without forcing the entire system into a single global queue.
 
-### Xác nhận và xử lý idempotent
+### Acknowledgment and Idempotent Processing
 
-Khi thứ tự hoặc độ tin cậy quan trọng, hãy xác định thời điểm sự kiện được xem là đã xử lý. Một lần gửi thành công ở tầng transport không nhất thiết đồng nghĩa nghiệp vụ đã commit. Dùng response hoặc acknowledgement ở tầng ứng dụng khi bên gửi cần xác nhận kết quả; thiết kế thao tác idempotent và cơ chế chống trùng khi có retry.
+When ordering or reliability matters, define when an event is considered processed. A successful send at the transport layer does not necessarily mean the business operation committed. Use application-layer responses or acknowledgments when the sender needs confirmation of the result; design idempotent operations and deduplication mechanisms for retries.
 
-Fire-and-forget phù hợp khi requester không cần response nghiệp vụ. Vì không có response cho từng thông điệp, không dùng riêng việc hoàn tất gửi fire-and-forget làm bằng chứng rằng phía nhận đã áp dụng thay đổi. Nếu cần xác nhận, hãy chọn mô hình tương tác hoặc giao thức ứng dụng có acknowledgement.
+Fire-and-forget is appropriate when the requester needs no business response. Because there is no per-message response, do not use the mere completion of sending fire-and-forget as proof that the receiver applied the change. If confirmation is needed, choose an interaction model or application protocol with acknowledgments.
 
-## 9. Ví dụ: hai stream độc lập trong Spring Boot
+## 9. Example: Two Independent Streams in Spring Boot
 
-Giả sử client cần theo dõi giá và cảnh báo. Hai route có thể trả về hai `Flux` riêng:
+Suppose a client needs to monitor prices and alerts. Two routes can return two separate `Flux` instances:
 
 ```java
 Flux<PriceUpdate> prices = requester
@@ -234,7 +234,7 @@ Flux<Alert> alerts = requester
     .retrieveFlux(Alert.class);
 ```
 
-Có thể xử lý tuần tự bên trong từng stream:
+Each stream can be processed sequentially internally:
 
 ```java
 Disposable priceSubscription = prices
@@ -246,20 +246,20 @@ Disposable alertSubscription = alerts
     .subscribe(this::publishAlert);
 ```
 
-`concatMap` giữ thứ tự xử lý của các phần tử giá trong pipeline giá và các phần tử cảnh báo trong pipeline cảnh báo. Hai subscription vẫn độc lập: một cảnh báo có thể được lưu trước một cập nhật giá đến sớm hơn. Nếu cảnh báo phụ thuộc vào một cập nhật giá cụ thể, hãy đưa khóa hoặc sequence vào dữ liệu và kiểm tra quan hệ đó ở tầng nghiệp vụ.
+`concatMap` preserves processing order for price items within the price pipeline and alert items within the alert pipeline. The two subscriptions remain independent: an alert may be saved before an earlier-arriving price update. If an alert depends on a specific price update, include a key or sequence in the data and validate that relationship at the business layer.
 
-Khi giao diện kết thúc, cần hủy các subscription để ngừng nhận dữ liệu và giải phóng tài nguyên:
+When the UI closes, cancel the subscriptions to stop receiving data and free resources:
 
 ```java
 priceSubscription.dispose();
 alertSubscription.dispose();
 ```
 
-Trong ứng dụng thực tế, vòng đời subscription nên gắn với phiên người dùng hoặc thành phần đang hiển thị dữ liệu. Khi hủy, các công việc đã được đưa vào scheduler hoặc hệ thống lưu trữ có thể đã bắt đầu; cancellation không tự động hoàn tác side effect đã thực hiện. Những thao tác cần nhất quán vẫn phải có transaction, kiểm tra phiên bản hoặc cơ chế bù trừ phù hợp.
+In a real application, subscription lifecycles should be tied to the user session or the component displaying the data. Upon cancellation, tasks already dispatched to a scheduler or storage system may have already begun; cancellation does not automatically roll back executed side effects. Operations requiring consistency must still have transactions, version checks, or appropriate compensation mechanisms.
 
-## 10. Kiểm thử thứ tự và tính độc lập
+## 10. Testing Ordering and Independence
 
-Kiểm thử stream nên xác minh thứ tự payload trong từng tương tác và kiểm tra ứng dụng xử lý đúng khi nhiều stream hoạt động đồng thời. Với Reactor, `StepVerifier` có thể kiểm tra thứ tự phát của một `Flux`:
+Stream tests should verify payload order within each interaction and check that the application behaves properly when multiple streams run concurrently. With Reactor, `StepVerifier` can verify the emission order of a `Flux`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -279,39 +279,39 @@ class StreamOrderingTest {
 }
 ```
 
-Ngoài kiểm tra đơn stream, nên có kiểm thử tích hợp cho các tình huống sau:
+Beyond single-stream tests, add integration tests for the following scenarios:
 
-- Hai hoặc nhiều stream dùng chung một kết nối và frame được phân phối đúng theo stream ID.
-- Payload trong từng stream được xử lý đúng thứ tự ngay cả khi frame của các stream xen kẽ.
-- Một handler hoàn tất chậm hơn handler khác; ứng dụng không dựa nhầm vào thứ tự hoàn tất giữa các stream.
-- `flatMap` có thể phát kết quả khác thứ tự đầu vào; `concatMap` hoặc `flatMapSequential` được dùng ở nơi cần giữ thứ tự.
-- Request-channel gửi và nhận đồng thời; mã tương quan ghép đúng phản hồi với lệnh.
-- Hủy một stream không vô tình đóng các stream độc lập; khi đóng kết nối, tất cả tương tác liên quan được giải phóng.
-- Tải cao không làm buffer tăng vô hạn hoặc làm event loop bị chặn.
-- Retry hoặc kết nối lại không làm áp dụng trùng sự kiện; sequence và event ID được kiểm tra đúng.
+- Two or more streams share a connection and frames are routed accurately by stream ID.
+- Payloads within each stream are processed in order even when frames from different streams interleave.
+- One handler finishes slower than another; the application does not mistakenly depend on cross-stream completion order.
+- `flatMap` may emit results out of input order; `concatMap` or `flatMapSequential` is used where input order must be preserved.
+- Request-channel sends and receives concurrently; correlation IDs match responses to commands accurately.
+- Cancelling one stream does not accidentally close independent streams; closing the connection releases all associated interactions.
+- High load does not cause unbounded buffer growth or block the event loop.
+- Retries or reconnects do not apply duplicate events; sequence and event IDs are validated properly.
 
-Khi kiểm thử đồng thời, không nên khẳng định thứ tự giữa hai stream bằng cách dựa vào thời gian chạy của máy kiểm thử. Hãy kiểm tra các bất biến được yêu cầu, chẳng hạn sequence tăng trong từng aggregate, mỗi event ID chỉ được áp dụng một lần hoặc phản hồi có đúng correlation ID.
+When testing concurrency, do not assert ordering between two streams by relying on test machine timing. Check the required invariants, such as increasing sequence per aggregate, each event ID being applied only once, or responses carrying the right correlation ID.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**Cho rằng một kết nối chỉ có một dòng thông điệp duy nhất.** Kết nối có một chuỗi frame ở tầng transport, nhưng các frame mang stream ID khác nhau và được phân phối cho các tương tác độc lập.
+**Assuming one connection carries only a single message stream.** A connection has a single sequence of frames at the transport layer, but frames carry different stream IDs and are dispatched to independent interactions.
 
-**Cho rằng frame đến trước thì nghiệp vụ chắc chắn hoàn tất trước.** Frame có thể đến theo thứ tự trên transport nhưng handler chạy đồng thời. Thời gian xử lý, I/O và scheduler có thể làm thứ tự hoàn tất thay đổi.
+**Assuming a frame arriving first means its business logic finishes first.** Frames may arrive in order on the transport while handlers execute concurrently. Processing time, I/O, and schedulers can change completion order.
 
-**Cho rằng thứ tự của một `Flux` luôn được giữ dù dùng toán tử nào.** `flatMap` cho phép xử lý đồng thời và có thể phát kết quả theo thứ tự hoàn tất. Chọn `concatMap` hoặc `flatMapSequential` khi cần giữ thứ tự đầu vào.
+**Assuming a `Flux` always keeps its order regardless of operators.** `flatMap` permits concurrent processing and can emit results in completion order. Choose `concatMap` or `flatMapSequential` when input order must be preserved.
 
-**Cho rằng request-channel có một thứ tự tổng cho hai chiều.** Mỗi chiều có thứ tự phát riêng; để ghép lệnh với phản hồi cần correlation ID hoặc sequence nghiệp vụ.
+**Assuming request-channel has a single total order across both directions.** Each direction has its own emission order; matching commands to responses requires correlation IDs or business sequence numbers.
 
-**Cho rằng backpressure của một stream bảo vệ toàn bộ kết nối.** Nhu cầu được quản lý theo stream, trong khi socket buffer, băng thông, event loop và bộ nhớ có thể được chia sẻ.
+**Assuming backpressure on one stream protects the entire connection.** Demand is managed per stream, while socket buffers, bandwidth, event loops, and memory can be shared.
 
-**Cho rằng stream ID là sequence nghiệp vụ.** Stream ID chỉ định danh tương tác trong một kết nối. Hãy dùng event ID, aggregate ID và sequence riêng cho dữ liệu nghiệp vụ.
+**Assuming stream ID is a business sequence.** Stream ID only identifies an interaction within one connection. Use separate event IDs, aggregate IDs, and sequences for business data.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- RSocket multiplex nhiều stream logic trên một kết nối TCP hoặc WebSocket; stream ID giúp phân biệt tương tác.
-- Frame thuộc cùng stream được bảo toàn thứ tự. Các stream khác nhau có thể xen kẽ frame và có vòng đời độc lập.
-- TCP và WebSocket bảo toàn thứ tự dữ liệu trên cùng kết nối, nhưng điều đó không bảo đảm thứ tự hoàn tất của handler nghiệp vụ.
-- Request-channel có hai chiều phát đồng thời; mỗi chiều có thứ tự riêng và cần correlation ID nếu phải ghép thông điệp với nhau.
-- Pipeline Reactor có thể làm thay đổi thứ tự đầu ra: `flatMap` ưu tiên đồng thời, `concatMap` xử lý tuần tự, `flatMapSequential` chạy đồng thời nhưng phát theo thứ tự nguồn.
-- Backpressure điều tiết nhu cầu theo stream, còn transport và tài nguyên máy chủ vẫn được chia sẻ giữa các stream.
-- Khi cần thứ tự giữa nhiều stream hoặc nhiều kết nối, hãy dùng sequence nghiệp vụ, xử lý tuần tự theo khóa, xác nhận, idempotency và kiểm thử các bất biến cần bảo vệ.
+- RSocket multiplexes multiple logical streams over a single TCP or WebSocket connection; stream IDs distinguish interactions.
+- Frames belonging to the same stream preserve their order. Different streams can interleave frames and have independent lifecycles.
+- TCP and WebSocket preserve data order on the same connection, but that does not guarantee completion order of business handlers.
+- Request-channel has two concurrent emission directions; each direction has its own order and needs correlation IDs if messages must be paired.
+- Reactor pipelines can alter output order: `flatMap` prioritizes concurrency, `concatMap` processes sequentially, and `flatMapSequential` executes concurrently while emitting in source order.
+- Backpressure regulates demand per stream, while transport and server resources remain shared across streams.
+- When ordering across multiple streams or connections is required, use business sequences, per-key serialization, acknowledgments, idempotency, and test the invariants that must be upheld.

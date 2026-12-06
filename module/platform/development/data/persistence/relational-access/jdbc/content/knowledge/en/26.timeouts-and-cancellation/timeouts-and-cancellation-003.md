@@ -1,22 +1,22 @@
-# Thiết lập query timeout trên Statement trong JDBC
+# Setting query timeout on a Statement in JDBC
 
-Khi ứng dụng Java truy cập cơ sở dữ liệu qua **JDBC**, một câu SQL có thể chạy lâu hơn dự kiến vì kế hoạch truy vấn kém, thiếu chỉ mục, dữ liệu lớn, cạnh tranh khóa hoặc DBMS đang quá tải. Nếu không có giới hạn phù hợp, request có thể giữ luồng xử lý và kết nối trong thời gian dài, làm tăng độ trễ và khiến connection pool cạn tài nguyên.
+When a Java application accesses a database via **JDBC**, an SQL statement can run longer than expected due to a poor query plan, missing indexes, large data volumes, lock contention, or DBMS overload. Without an appropriate limit, a request can hold processing threads and connections for a long time, increasing latency and exhausting the connection pool.
 
-API **`Statement.setQueryTimeout(int seconds)`** cho phép đặt **giới hạn thời gian thực thi câu lệnh theo đơn vị giây** cho một đối tượng `Statement`. API này cũng áp dụng với `PreparedStatement` và `CallableStatement` vì chúng kế thừa `Statement`. Tuy nhiên, đây **không phải đồng hồ đếm ngược cho toàn bộ request** và không bảo đảm mọi driver/DBMS sẽ hủy chính xác ngay khi đủ số giây.
+The **`Statement.setQueryTimeout(int seconds)`** API lets you set a **statement execution time limit in seconds** on a `Statement` object. This API also applies to `PreparedStatement` and `CallableStatement` because they extend `Statement`. However, this is **not a countdown timer for the entire request**, and it does not guarantee that every driver/DBMS will cancel at the exact second.
 
-Bài học thuộc chương **Timeout và hủy** của module **JDBC**, tập trung vào cách gọi `setQueryTimeout(...)`, kiểm tra cấu hình bằng `getQueryTimeout()`, bắt lỗi `SQLTimeoutException`, quản lý tài nguyên `Connection`, `PreparedStatement`, `ResultSet` và kết thúc transaction đúng cách khi câu lệnh bị timeout.
+This lesson belongs to the **Timeouts and Cancellation** chapter of the **JDBC** module and focuses on calling `setQueryTimeout(...)`, checking configuration with `getQueryTimeout()`, catching `SQLTimeoutException`, managing `Connection`, `PreparedStatement`, and `ResultSet` resources, and ending transactions properly when a statement times out.
 
-## 1. Query timeout là gì?
+## 1. What is query timeout?
 
-**Query timeout** đặt giới hạn thời gian mà JDBC driver chờ một `Statement` thực thi. Nếu giới hạn bị vượt qua và driver phát hiện điều đó, nó cố gắng hủy câu lệnh đang chạy và báo lỗi cho ứng dụng, thông thường bằng **`SQLTimeoutException`**.
+**Query timeout** sets a limit on how long the JDBC driver waits for a `Statement` to execute. If the limit is exceeded and the driver detects it, the driver attempts to cancel the running statement and reports an error to the application, typically via **`SQLTimeoutException`**.
 
-Ví dụ:
+Example:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      Statement statement = connection.createStatement()) {
 
-    statement.setQueryTimeout(5); // Đơn vị: giây.
+    statement.setQueryTimeout(5); // Unit: seconds.
 
     try (ResultSet rs =
                  statement.executeQuery("SELECT id, name FROM product")) {
@@ -28,38 +28,38 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `getConnection()` mượn hoặc mở một kết nối JDBC.
-2. `createStatement()` tạo một `Statement` gắn với kết nối đó.
-3. `setQueryTimeout(5)` yêu cầu giới hạn chờ thực thi khoảng **5 giây** cho các lệnh chạy trên statement này.
-4. `executeQuery(...)` thực thi SQL. Nếu driver xác định vượt timeout, lệnh có thể bị hủy và ném `SQLTimeoutException`.
-5. `try-with-resources` đóng `ResultSet`, `Statement` và `Connection` kể cả khi có lỗi.
+1. `getConnection()` borrows or opens a JDBC connection.
+2. `createStatement()` creates a `Statement` bound to that connection.
+3. `setQueryTimeout(5)` requests an execution wait limit of about **5 seconds** for commands run on this statement.
+4. `executeQuery(...)` executes the SQL. If the driver determines the timeout has been exceeded, the command may be canceled and throw `SQLTimeoutException`.
+5. `try-with-resources` closes `ResultSet`, `Statement`, and `Connection` even when an error occurs.
 
-Đây là ví dụ với `Statement` thuần và SQL do ứng dụng kiểm soát. Khi SQL có tham số động, nên dùng `PreparedStatement` và placeholder `?` thay vì nối dữ liệu người dùng vào chuỗi truy vấn.
+This example uses a plain `Statement` with application-controlled SQL. When SQL has dynamic parameters, use `PreparedStatement` and `?` placeholders instead of concatenating user input into the query string.
 
-### Timeout không phải lời hứa hoàn thành trong đúng N giây
+### A timeout is not a promise to finish in exactly N seconds
 
-Tùy driver và DBMS, cơ chế timeout có thể dựa vào timer phía client, timeout phía server, yêu cầu hủy qua mạng hoặc một cách kết hợp. Hệ quả:
+Depending on the driver and DBMS, the timeout mechanism may rely on a client-side timer, server-side timeout, a cancel request over the network, or a combination. Consequences:
 
-- Thời gian thực tế trước khi nhận lỗi có thể lớn hơn giá trị cấu hình vì độ trễ mạng, thời gian xử lý lệnh hủy hoặc hạn chế của driver.
-- Một số driver không hỗ trợ đầy đủ query timeout hoặc không thể hủy một lệnh trong mọi trạng thái.
-- Giới hạn cho một lời gọi thực thi SQL không đồng nghĩa giới hạn cho toàn bộ các bước `getConnection()`, đọc hết `ResultSet`, xử lý dữ liệu ở Java hay `commit()`.
-- Khi đã gửi lệnh ghi, **timeout không chứng minh thao tác chưa có tác động**. Phải xử lý transaction và trường hợp kết quả chưa xác định.
+- Actual elapsed time before receiving an error can be longer than the configured value due to network latency, cancel-request processing time, or driver limitations.
+- Some drivers do not fully support query timeout or cannot cancel a statement in every state.
+- A limit on a single SQL execution call does not equate to a limit on the entire sequence of `getConnection()`, reading the full `ResultSet`, processing data in Java, or `commit()`.
+- Once a write command has been sent, **a timeout does not prove the operation had no effect**. You must handle the transaction and uncertain-outcome cases.
 
-Vì vậy, đặt query timeout là **biện pháp kiểm soát tài nguyên**, không thay thế thiết kế SQL, giới hạn thời gian ở tầng request, kiểm soát giao dịch hay xử lý lỗi mạng.
+Therefore, setting a query timeout is a **resource-control measure**, not a substitute for SQL design, request-level time limits, transaction control, or network error handling.
 
-## 2. Ba giá trị quan trọng của `setQueryTimeout(int seconds)`
+## 2. Three important values of `setQueryTimeout(int seconds)`
 
-| Lời gọi | Ý nghĩa | Cần lưu ý |
+| Call | Meaning | Notes |
 |---|---|---|
-| `statement.setQueryTimeout(5)` | Đặt giới hạn 5 giây cho việc thực thi câu lệnh trên statement đó. | Không bảo đảm ngắt tức thời tại giây thứ 5. |
-| `statement.setQueryTimeout(0)` | Không áp đặt giới hạn query timeout **qua thuộc tính này**. | Không tắt các timeout của DBMS, mạng, pool hoặc ứng dụng. |
-| `statement.setQueryTimeout(-1)` | Giá trị âm không hợp lệ. | JDBC có thể ném `SQLException`; không dùng số âm để biểu diễn “vô hạn”. |
+| `statement.setQueryTimeout(5)` | Sets a 5-second limit for statement execution on that statement. | Does not guarantee immediate interruption at the 5th second. |
+| `statement.setQueryTimeout(0)` | Imposes no query timeout limit **via this property**. | Does not disable DBMS, network, pool, or application timeouts. |
+| `statement.setQueryTimeout(-1)` | Invalid negative value. | JDBC may throw `SQLException`; do not use negative numbers to represent "infinite". |
 
-Theo hợp đồng JDBC, giá trị mặc định của query timeout thông thường là **0**, nghĩa là không có giới hạn do `Statement` đặt ra. Một `DataSource` hoặc driver có thể có cấu hình riêng và DBMS vẫn có chính sách timeout của nó; vì vậy **`0` không đồng nghĩa câu SQL chắc chắn được chạy mãi**.
+Under the JDBC contract, the typical default query timeout is **0**, meaning no limit imposed by `Statement`. A `DataSource` or driver may have its own configuration and the DBMS still enforces its own timeout policies; thus **`0` does not mean the SQL statement is guaranteed to run forever**.
 
-Có thể đọc lại giá trị mà statement công bố:
+You can read back the value the statement reports:
 
 ```java
 statement.setQueryTimeout(5);
@@ -68,18 +68,18 @@ int seconds = statement.getQueryTimeout();
 System.out.println("Query timeout (seconds): " + seconds);
 ```
 
-`getQueryTimeout()` giúp kiểm tra trạng thái cấu hình trên `Statement`. Nó **không phải phép kiểm thử** rằng driver thực sự có thể hủy mọi loại SQL trong thời hạn này. Hãy kiểm tra bằng integration test trên DBMS/driver đang dùng.
+`getQueryTimeout()` helps inspect the configuration state on the `Statement`. It is **not a test** proving that the driver can actually cancel every kind of SQL within that time. Verify with integration tests on the DBMS/driver in use.
 
-### Đơn vị là giây, không phải mili giây
+### The unit is seconds, not milliseconds
 
-`setQueryTimeout(3)` nghĩa là **3 giây**, không phải 3 mili giây. Không truyền trực tiếp một giá trị lấy từ cấu hình milliseconds mà không chuyển đổi.
+`setQueryTimeout(3)` means **3 seconds**, not 3 milliseconds. Do not pass a value taken from a milliseconds configuration directly without converting.
 
 ```java
 int configuredSeconds = 3;
 statement.setQueryTimeout(configuredSeconds);
 ```
 
-Nếu cấu hình thời gian ở ứng dụng là `Duration`:
+If the application's time configuration uses `Duration`:
 
 ```java
 import java.time.Duration;
@@ -88,16 +88,16 @@ Duration timeout = Duration.ofSeconds(3);
 long wholeSeconds = timeout.getSeconds();
 
 if (wholeSeconds < 1 || wholeSeconds > Integer.MAX_VALUE) {
-    throw new IllegalArgumentException("Timeout không nằm trong phạm vi hỗ trợ");
+    throw new IllegalArgumentException("Timeout is outside supported range");
 }
 statement.setQueryTimeout((int) wholeSeconds);
 ```
 
-Đoạn chuyển đổi trên **chỉ chấp nhận giây nguyên dương**. Nếu SLA cần chính xác vài trăm mili giây, không nên âm thầm làm tròn thành 0 vì `0` có nghĩa **không giới hạn** tại API này. Hãy chọn chính sách làm tròn có chủ đích và cân nhắc khả năng timeout ở server/driver cùng deadline của toàn request.
+The conversion above **only accepts positive whole seconds**. If an SLA requires precision of a few hundred milliseconds, do not silently round down to 0 because `0` means **no limit** in this API. Choose an intentional rounding policy and consider server/driver timeout options along with the overall request deadline.
 
-## 3. Query timeout thuộc về `Statement`, không phải toàn Connection
+## 3. Query timeout belongs to `Statement`, not the entire Connection
 
-Khi một `Connection` tạo nhiều statement:
+When one `Connection` creates multiple statements:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -107,13 +107,13 @@ try (Connection connection = dataSource.getConnection();
     fast.setQueryTimeout(2);
     slow.setQueryTimeout(15);
 
-    // Hai statement có cấu hình query timeout riêng.
+    // The two statements have separate query timeout configurations.
 }
 ```
 
-Không có một thao tác `Statement.setQueryTimeout` nào tự động áp dụng sang **mọi statement của cùng connection**, các connection khác, hoặc tất cả phiên của pool.
+No `Statement.setQueryTimeout` call automatically applies to **all statements on the same connection**, other connections, or all sessions in the pool.
 
-Đối với `PreparedStatement`:
+For `PreparedStatement`:
 
 ```java
 String sql = "SELECT id, name, stock FROM product WHERE id = ?";
@@ -121,7 +121,7 @@ String sql = "SELECT id, name, stock FROM product WHERE id = ?";
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(sql)) {
 
-    ps.setQueryTimeout(4); // Có được vì PreparedStatement extends Statement.
+    ps.setQueryTimeout(4); // Works because PreparedStatement extends Statement.
     ps.setLong(1, 42L);
 
     try (ResultSet rs = ps.executeQuery()) {
@@ -132,37 +132,37 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đối với `CallableStatement` gọi stored procedure, cũng có thể đặt `setQueryTimeout(...)` trên đối tượng đó, **nếu driver hỗ trợ**. Bản chất stored procedure có thể thực hiện nhiều câu lệnh phía server; thời điểm và mức áp dụng timeout có thể phụ thuộc DBMS, vì vậy phải thử với routine thực tế.
+For a `CallableStatement` invoking a stored procedure, you can also call `setQueryTimeout(...)` on it, **if the driver supports it**. A stored procedure may execute multiple internal server-side statements; when and how the timeout applies can depend on the DBMS, so test with actual routines.
 
-### Đặt timeout trước lệnh thực thi
+### Set the timeout before executing
 
-Thứ tự cần nhớ:
+Order to remember:
 
 ```text
 DataSource.getConnection()
       │
       ▼
-Connection.prepareStatement(sql) hoặc createStatement()
+Connection.prepareStatement(sql) or createStatement()
       │
       ▼
 Statement.setQueryTimeout(seconds)
       │
       ▼
-Bind tham số nếu là PreparedStatement
+Bind parameters if PreparedStatement
       │
       ▼
 executeQuery() / executeUpdate() / execute() / executeBatch()
       │
-      ├── Thành công → xử lý kết quả → commit khi cần
+      ├── Success → process results → commit if needed
       │
-      └── Timeout/lỗi → xử lý exception → rollback khi cần
+      └── Timeout/error → handle exception → rollback if needed
 ```
 
-Đặt timeout **sau** `executeQuery()` không có tác dụng lên lời gọi thực thi đã kết thúc. Không nên thay đổi timeout của cùng một `Statement` đồng thời từ nhiều thread; một statement đang được sử dụng không phải đối tượng dùng chung tự do giữa các request.
+Setting the timeout **after** `executeQuery()` has no effect on an execution call that has already finished. Do not mutate the timeout on the same `Statement` concurrently from multiple threads; an in-use statement is not an object to be shared freely across requests.
 
-## 4. Ví dụ đọc dữ liệu: `PreparedStatement`, timeout và `ResultSet`
+## 4. Read example: `PreparedStatement`, timeout, and `ResultSet`
 
-Giả sử cơ sở dữ liệu có bảng:
+Suppose the database has the table:
 
 ```sql
 CREATE TABLE product (
@@ -172,7 +172,7 @@ CREATE TABLE product (
 );
 ```
 
-Mẫu repository dùng `DataSource`, SQL tham số hóa, giới hạn số bản ghi trả về và query timeout:
+Repository pattern using `DataSource`, parameterized SQL, row-count limit, and query timeout:
 
 ```java
 import java.sql.Connection;
@@ -201,7 +201,7 @@ public final class ProductReader {
              PreparedStatement ps = connection.prepareStatement(sql)) {
 
             ps.setQueryTimeout(5);
-            ps.setMaxRows(100); // Giới hạn số dòng trong ResultSet.
+            ps.setMaxRows(100); // Limits the number of rows in the ResultSet.
             ps.setInt(1, minimumStock);
 
             try (ResultSet rs = ps.executeQuery()) {
@@ -212,36 +212,36 @@ public final class ProductReader {
                 return names;
             }
         } catch (SQLTimeoutException timeout) {
-            // Phân loại được lỗi timeout. Tầng gọi quyết định thông báo/retry.
+            // Timeout error can be classified. Caller decides message/retry.
             throw timeout;
         }
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `ps.setQueryTimeout(5)` đặt giới hạn thực thi SQL ở statement.
-- `ps.setMaxRows(100)` giới hạn số hàng tối đa trong `ResultSet`, **không phải giới hạn thời gian** và không bảo đảm database sẽ xử lý tối đa 100 hàng trong kế hoạch truy vấn.
-- `ps.setInt(1, minimumStock)` bind dữ liệu đầu vào an toàn thay vì ghép vào SQL.
-- `ResultSet` được xử lý và đóng trong phạm vi statement/connection còn mở.
-- `SQLTimeoutException` là ngoại lệ có thể phân loại ở tầng service hoặc API. Việc bắt rồi ném lại trong ví dụ nhằm minh họa loại lỗi; không nên viết một nhánh `catch` chỉ ném lại nếu không cần xử lý thực tế.
+- `ps.setQueryTimeout(5)` sets the SQL execution limit on the statement.
+- `ps.setMaxRows(100)` limits the maximum number of rows in `ResultSet`; it is **not a time limit** and does not guarantee that the database processes at most 100 rows in its query plan.
+- `ps.setInt(1, minimumStock)` binds input data safely instead of concatenating into SQL.
+- `ResultSet` is processed and closed while the statement/connection are still open.
+- `SQLTimeoutException` is an exception that can be classified in the service or API layer. Catching and rethrowing in the example illustrates the error type; do not write a `catch` block that only rethrows if no actual handling is needed.
 
-Ví dụ này là luồng **chỉ đọc**, nên không tự đặt transaction nhiều bước. Trong ứng dụng thực tế, một request HTTP có thể có deadline tổng thể và pool có acquisition timeout riêng; các giới hạn đó **cần phối hợp**, không phải chỉ tăng `setQueryTimeout`.
+This example is a **read-only** flow, so it does not manually start a multi-step transaction. In a real application, an HTTP request may have an overall deadline and the pool has its own acquisition timeout; those limits **must be coordinated**, rather than merely increasing `setQueryTimeout`.
 
-### Timeout trên `executeQuery()` có bao gồm thời gian duyệt hết ResultSet không?
+### Does the timeout on `executeQuery()` include iterating through the entire ResultSet?
 
-**Không nên giả định.** API `setQueryTimeout` áp dụng cho thời gian thực thi `Statement` mà driver chờ. Việc `ResultSet.next()` có tiếp tục truy cập mạng, tải các trang dữ liệu hoặc chịu chung bộ đếm thời gian không phụ thuộc hoàn toàn vào API JDBC chuẩn mà còn vào driver, chế độ fetch và cách DBMS truyền kết quả.
+**Do not assume so.** The `setQueryTimeout` API applies to the `Statement` execution time waited on by the driver. Whether `ResultSet.next()` continues accessing the network, fetches additional pages, or shares the same timer depends not only on standard JDBC APIs but also on the driver, fetch mode, and how the DBMS streams results.
 
-Ví dụ một câu SQL hoàn tất nhanh nhưng ứng dụng đọc một triệu dòng rồi xử lý CPU nhiều phút: **query timeout 5 giây không được coi là giới hạn 5 giây cho toàn bộ quá trình xử lý kết quả**.
+For example, an SQL statement finishes quickly, but the application reads one million rows and runs CPU processing for several minutes: **a 5-second query timeout must not be treated as a 5-second limit for the entire result-processing phase**.
 
-Nếu cần giới hạn tổng request, thêm deadline của tầng ứng dụng và thiết kế đọc dữ liệu có kiểm soát: phân trang, chỉ lấy các cột cần thiết, giới hạn số hàng, fetch size phù hợp, và khả năng hủy tác vụ theo driver.
+If you need to bound total request time, add an application-layer deadline and design controlled data reading: pagination, selecting only needed columns, limiting row counts, choosing an appropriate fetch size, and driver-supported task cancellation.
 
-## 5. Timeout khi ghi dữ liệu: không bỏ qua rollback
+## 5. Timeout on writes: do not skip rollback
 
-Nếu câu SQL là `INSERT`, `UPDATE` hoặc `DELETE`, timeout có thể xảy ra khi driver/DBMS đã bắt đầu thực hiện thao tác. **Không được suy ra rằng dữ liệu chắc chắn chưa thay đổi** chỉ vì `executeUpdate()` ném `SQLTimeoutException`.
+If the SQL is `INSERT`, `UPDATE`, or `DELETE`, a timeout may occur after the driver/DBMS has already begun executing the operation. **Do not deduce that data certainly did not change** simply because `executeUpdate()` threw `SQLTimeoutException`.
 
-Với nghiệp vụ cần atomicity, dùng một transaction JDBC cục bộ:
+For business operations requiring atomicity, use a local JDBC transaction:
 
 ```sql
 UPDATE product
@@ -249,7 +249,7 @@ SET stock = stock - ?
 WHERE id = ? AND stock >= ?;
 ```
 
-Mẫu service:
+Service pattern:
 
 ```java
 import java.sql.Connection;
@@ -268,7 +268,7 @@ public final class StockReservation {
     public boolean reserve(long productId, int quantity)
             throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         String sql = "UPDATE product SET stock = stock - ? "
@@ -295,14 +295,14 @@ public final class StockReservation {
                     return false;
                 }
                 if (affected != 1) {
-                    throw new SQLException("Số hàng cập nhật không hợp lệ");
+                    throw new SQLException("Invalid updated row count");
                 }
 
                 connection.commit();
                 return true;
 
             } catch (SQLTimeoutException timeout) {
-                // Không commit khi câu lệnh đã vượt timeout.
+                // Do not commit when the statement has timed out.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackError) {
@@ -323,99 +323,99 @@ public final class StockReservation {
 }
 ```
 
-Trong trường hợp bình thường, `UPDATE` có điều kiện bảo đảm không giảm `stock` xuống âm đối với một hàng được tìm thấy, tùy semantics transaction của DBMS; `executeUpdate()` bằng `0` nghĩa là hàng không tồn tại hoặc không đủ tồn kho, nên ví dụ rollback và trả `false`.
+Under normal circumstances, the conditional `UPDATE` ensures `stock` is not reduced below zero for a found row, depending on DBMS transaction semantics; `executeUpdate()` returning `0` means the row does not exist or stock is insufficient, so the example rolls back and returns `false`.
 
-Khi xảy ra `SQLTimeoutException`:
+When `SQLTimeoutException` occurs:
 
-1. Ứng dụng **không gọi commit**.
-2. Ứng dụng cố gắng `rollback()` để yêu cầu DBMS hủy các thay đổi **chưa commit** trên kết nối.
-3. Nếu rollback cũng thất bại, lỗi rollback được gắn vào ngoại lệ gốc bằng `addSuppressed(...)`.
-4. Tầng gọi vẫn nhận lỗi; không được hiểu timeout là một kết quả nghiệp vụ “hết hàng”.
+1. The application **does not call commit**.
+2. The application attempts `rollback()` to ask the DBMS to undo **uncommitted** changes on the connection.
+3. If rollback also fails, the rollback error is attached to the original exception via `addSuppressed(...)`.
+4. The caller still receives the error; a timeout must not be interpreted as an "out of stock" business result.
 
-**Giới hạn quan trọng:** `rollback()` có thể thất bại do kết nối hỏng hoặc transaction không còn ở trạng thái bình thường. Nếu `commit()` đã được gửi rồi lỗi do mất phản hồi, kết quả commit có thể **không xác định**; rollback tiếp theo không thể đảo ngược một commit đã hoàn tất. Nghiệp vụ có thể được gửi lại cần **idempotency**, mã yêu cầu duy nhất hoặc đối soát dữ liệu trước khi retry.
+**Important limitation:** `rollback()` can fail due to a broken connection or a transaction no longer in a normal state. If `commit()` was sent and then failed due to a lost response, the commit outcome may be **uncertain**; a subsequent rollback cannot undo an already-completed commit. Operations that may be resent require **idempotency**, a unique request identifier, or data reconciliation before retrying.
 
-### Tránh tự động retry mọi timeout
+### Avoid automatically retrying every timeout
 
-`SQLTimeoutException` thường được xếp vào nhóm lỗi transient trong phân cấp ngoại lệ JDBC, nhưng điều đó **không đồng nghĩa mọi thao tác đều an toàn để thử lại**:
+`SQLTimeoutException` is categorized under transient errors in the JDBC exception hierarchy, but that **does not mean every operation is safe to retry**:
 
-- Với `SELECT` chỉ đọc, thử lại có giới hạn có thể phù hợp nếu hệ thống còn ngân sách thời gian và độ trễ chấp nhận được.
-- Với `UPDATE` trong transaction đã rollback thành công, có thể cân nhắc thử lại **toàn bộ nghiệp vụ** theo chính sách lỗi/DBMS.
-- Với một `INSERT` auto-commit hoặc thao tác đã gửi tới hệ thống ngoài DB, trạng thái tác động có thể không rõ. Không retry mù.
-- Nếu timeout do tải cao hoặc thiếu chỉ mục, retry liên tiếp có thể làm DBMS càng quá tải.
+- For a read-only `SELECT`, bounded retries may be appropriate if the system still has time budget and acceptable latency.
+- For an `UPDATE` inside a transaction that was successfully rolled back, retrying **the entire business operation** may be considered depending on error/DBMS policy.
+- For an auto-commit `INSERT` or an operation that also sent calls outside the DB, the effect's state may be unknown. Do not retry blindly.
+- If timeouts are caused by high load or missing indexes, consecutive retries can overload the DBMS further.
 
-Luôn giới hạn số lần retry, áp dụng backoff có kiểm soát và tôn trọng deadline còn lại của request.
+Always cap retry attempts, apply controlled backoff, and respect the request's remaining deadline.
 
-## 6. Phân biệt query timeout với những timeout khác
+## 6. Distinguishing query timeout from other timeouts
 
-Một hệ thống thường có nhiều đồng hồ thời gian hoạt động ở các lớp khác nhau:
+A system often has multiple timers operating at different layers:
 
-| Loại timeout | Phạm vi | API / cơ chế thường gặp | Không bảo đảm điều gì? |
+| Timeout type | Scope | Common API / mechanism | What does it NOT guarantee? |
 |---|---|---|---|
-| **Query timeout** | Thời gian thực thi câu lệnh qua `Statement` | `Statement.setQueryTimeout(int seconds)` | Không giới hạn toàn bộ request hay thời gian mượn connection. |
-| **Login timeout** | Thiết lập kết nối/đăng nhập DB | `DataSource.setLoginTimeout(int seconds)` hoặc cấu hình driver | Không giới hạn thời gian chạy SQL. |
-| **Pool acquisition timeout** | Chờ pool cấp một `Connection` | Cấu hình pool, tên tham số tùy thư viện | Không điều khiển thời gian DBMS thực thi SQL. |
-| **Network timeout** | Thời gian chờ thao tác mạng JDBC theo khả năng driver | `Connection.setNetworkTimeout(Executor, milliseconds)` | Không phải thời gian thực thi câu SQL thuần túy hoặc cơ chế hủy nghiệp vụ an toàn. |
-| **Lock timeout** | Thời gian một transaction chờ khóa ở DBMS | Cấu hình session/SQL/DBMS | Không thay thế query timeout cho mọi nguyên nhân chậm. |
-| **Transaction timeout** | Giới hạn toàn bộ transaction do môi trường/framework điều phối | Transaction manager hoặc DBMS, tùy nền tảng | Không phải một cấu hình có trên mọi `java.sql.Connection`. |
-| **Request deadline** | Thời gian tối đa của một tác vụ ở tầng API/service | Cơ chế timeout của ứng dụng | Không tự bảo đảm JDBC statement đang chạy đã dừng nếu không tích hợp hủy. |
+| **Query timeout** | Statement execution time via `Statement` | `Statement.setQueryTimeout(int seconds)` | Does not bound the whole request or connection borrow time. |
+| **Login timeout** | DB connection/login setup | `DataSource.setLoginTimeout(int seconds)` or driver config | Does not bound SQL execution time. |
+| **Pool acquisition timeout** | Waiting for the pool to give a `Connection` | Pool config, parameter name varies by library | Does not control how long the DBMS executes SQL. |
+| **Network timeout** | Wait time for JDBC network operations per driver support | `Connection.setNetworkTimeout(Executor, milliseconds)` | Not pure SQL execution time or a safe business cancellation mechanism. |
+| **Lock timeout** | Time a transaction waits for a lock in the DBMS | Session/SQL/DBMS configuration | Does not replace query timeout for all causes of slowness. |
+| **Transaction timeout** | Total transaction limit managed by environment/framework | Transaction manager or DBMS, platform-dependent | Not a single setting present on every `java.sql.Connection`. |
+| **Request deadline** | Maximum duration of a task at the API/service layer | Application timeout mechanism | Does not automatically ensure running JDBC statements stopped unless cancellation is integrated. |
 
-### Câu SQL có thể bị giới hạn bởi nhiều lớp
+### An SQL statement can be constrained by multiple layers
 
-Giả sử:
+Suppose:
 
-- Request HTTP có deadline 10 giây.
-- Mượn connection từ pool mất 3 giây.
-- Query timeout đặt 8 giây.
+- An HTTP request has a 10-second deadline.
+- Borrowing a connection from the pool takes 3 seconds.
+- Query timeout is set to 8 seconds.
 
-Nếu sau khi mượn kết nối mới bắt đầu gọi `executeQuery()`, ngân sách thời gian tổng thể của request còn khoảng 7 giây, **không phải 8 giây**. Đặt query timeout lớn hơn thời gian còn lại có thể khiến JDBC tiếp tục chạy sau khi tầng HTTP đã hết deadline nếu không có phối hợp.
+If `executeQuery()` only starts after borrowing the connection, the request's overall remaining time budget is about 7 seconds, **not 8 seconds**. Setting a query timeout larger than the remaining time can allow JDBC to keep running after the HTTP layer has passed its deadline if there is no coordination.
 
-Cách thiết kế tốt là truyền hoặc tính **deadline** ở tầng service rồi cấu hình giới hạn cho các bước con theo ngân sách còn lại, với quy tắc làm tròn giây và các timeout có độ phân giải khác nhau. Tránh dùng `setQueryTimeout(0)` như kết quả của phép làm tròn một ngân sách dưới 1 giây.
+Good design passes or computes a **deadline** in the service layer and configures sub-step limits from the remaining budget, accounting for second-level rounding and timeouts with different resolutions. Avoid using `setQueryTimeout(0)` as the result of rounding down a sub-second budget.
 
-### Query timeout khác network timeout
+### Query timeout differs from network timeout
 
-`Connection.setNetworkTimeout(...)` nhận timeout theo **mili giây**, còn `Statement.setQueryTimeout(...)` nhận **giây**. Khi network timeout xảy ra, driver có thể đánh dấu connection không còn dùng được; mức ảnh hưởng tới transaction và khả năng tái sử dụng connection còn tùy driver/DBMS.
+`Connection.setNetworkTimeout(...)` takes a timeout in **milliseconds**, whereas `Statement.setQueryTimeout(...)` takes **seconds**. When a network timeout occurs, the driver may mark the connection unusable; the impact on transactions and connection reuse depends on the driver/DBMS.
 
-Không nên tăng network timeout để “sửa” query timeout, hoặc ngược lại. Nếu câu SQL chờ khóa lâu, server-side lock timeout có thể cung cấp thông tin rõ hơn về nguyên nhân. Nếu mạng hỏng, query timeout riêng có thể không đủ để cứu thao tác bị treo ở tầng socket trong mọi driver.
+Do not increase network timeout to "fix" query timeout, or vice versa. If SQL is waiting on locks for a long time, a server-side lock timeout can give clearer diagnostic information. If the network fails, query timeout alone may not be enough to rescue an operation stuck at the socket layer in every driver.
 
-## 7. Hủy thủ công bằng `Statement.cancel()`
+## 7. Manual cancellation with `Statement.cancel()`
 
-`setQueryTimeout(...)` là cơ chế giới hạn dựa trên thời gian; `Statement.cancel()` cho phép ứng dụng **yêu cầu hủy câu lệnh hiện đang thực thi** khi driver và DBMS hỗ trợ.
+`setQueryTimeout(...)` is a time-based limit; `Statement.cancel()` lets the application **request cancellation of a currently executing statement** when supported by the driver and DBMS.
 
-Ví dụ một người dùng bấm “Hủy báo cáo” trong UI. Tầng điều phối có thể gọi `cancel()` trên đúng statement đang chạy:
+For example, a user clicks "Cancel report" in the UI. The coordinator layer can call `cancel()` on the specific running statement:
 
 ```java
-// Minh họa cơ chế, không phải ví dụ chạy độc lập:
+// Illustrates the mechanism, not a standalone runnable example:
 Statement runningStatement = ...;
 
-// Trong luồng điều phối hủy, chỉ khi statement còn hợp lệ:
+// On the cancellation-coordinating thread, only while the statement is valid:
 runningStatement.cancel();
 ```
 
-JDBC cho phép dùng `cancel()` từ một thread để hủy statement đang thực thi ở thread khác nếu DBMS/driver hỗ trợ. Tuy nhiên, việc **chia sẻ statement giữa các thread cho các thao tác SQL khác** không an toàn và không nên làm. Cần quản lý vòng đời, tránh race giữa `cancel()` và `close()`, và xử lý ngoại lệ từ thread thực thi.
+JDBC allows calling `cancel()` from one thread to cancel a statement executing on another thread if supported by the DBMS/driver. However, **sharing a statement across threads for other SQL operations** is unsafe and must not be done. You must manage lifecycle, avoid races between `cancel()` and `close()`, and handle exceptions from the executing thread.
 
-Những giới hạn cần nhớ:
+Limitations to remember:
 
-1. `cancel()` là **yêu cầu hủy**, không phải cam kết DBMS đã dừng ngay tức thì.
-2. Lỗi được trả có thể là `SQLException` hoặc lớp con/SQLState riêng theo driver; không nhất thiết giống lỗi query timeout tự động.
-3. Với câu lệnh ghi dữ liệu, hủy không tương đương `rollback()` hay `commit()`.
-4. Khi hủy một transaction đang hoạt động, tầng sở hữu transaction vẫn phải quyết định rollback/đóng connection theo trạng thái thực tế.
-5. Một số driver không hỗ trợ cancel hoặc không thể can thiệp vào mọi giai đoạn thực thi; hãy kiểm chứng trên hệ thống triển khai.
+1. `cancel()` is a **cancellation request**, not a promise that the DBMS stopped immediately.
+2. The returned error may be an `SQLException` or a driver-specific subclass/SQLState; it does not have to match an automatic query-timeout error.
+3. For write statements, cancellation is not equivalent to `rollback()` or `commit()`.
+4. When canceling inside an active transaction, the transaction owner must still decide on rollback/closing the connection according to actual state.
+5. Some drivers do not support cancel or cannot intervene at every execution phase; verify on the target deployment system.
 
-Không cố “hủy” bằng cách đơn giản gọi `Thread.interrupt()` rồi mặc định SQL đã dừng. Thread interrupt ở Java không phải cơ chế đảm bảo hủy câu SQL phía DBMS. Tương tự, đóng connection từ thread khác trong lúc câu SQL đang chạy có thể gây rủi ro trạng thái và cần tuân thủ hợp đồng driver/pool.
+Do not try to "cancel" by simply calling `Thread.interrupt()` and assuming the SQL stopped. Java thread interruption is not a guaranteed mechanism to cancel SQL statements on the DBMS. Similarly, closing a connection from another thread while SQL is running can cause state hazards and must follow driver/pool contracts.
 
-### Khi nào nên dùng timeout, khi nào nên dùng cancel?
+### When to use timeout vs cancel?
 
-| Tình huống | Cơ chế hợp lý |
+| Scenario | Appropriate mechanism |
 |---|---|
-| Mọi truy vấn báo cáo phải có giới hạn thực thi mặc định | Đặt `setQueryTimeout(...)` trên statement dùng cho báo cáo. |
-| Người dùng tự bấm “Hủy” tác vụ đang chạy | Yêu cầu `Statement.cancel()` qua bộ điều phối có kiểm soát, nếu driver hỗ trợ. |
-| Hạn mức toàn bộ API/service phải kết thúc trước deadline | Deadline tầng ứng dụng + timeout phù hợp từng bước + cơ chế cancellation. |
-| Truy vấn chờ khóa quá lâu | Chẩn đoán lock wait, điều chỉnh SQL/transaction và lock timeout DBMS khi phù hợp. |
-| Lỗi mất mạng giữa `commit()` | Cơ chế đối soát/idempotency; query timeout hoặc cancel không xác định được kết quả commit. |
+| All report queries must have a default execution limit | Set `setQueryTimeout(...)` on the statement used for reports. |
+| User explicitly clicks "Cancel" on a running task | Request `Statement.cancel()` through a controlled coordinator, if supported by driver. |
+| Total API/service quota must finish before a deadline | Application-layer deadline + per-step timeouts + cancellation mechanism. |
+| Query waiting too long for locks | Diagnose lock waits, tune SQL/transactions, and use DBMS lock timeout when appropriate. |
+| Network loss during `commit()` | Reconciliation/idempotency mechanisms; neither query timeout nor cancel determines commit outcome. |
 
-## 8. Batch, stored procedure và nhiều kết quả: phải thử theo driver
+## 8. Batches, stored procedures, and multiple results: test per driver
 
-Cả `PreparedStatement`, `CallableStatement` và `Statement` đều dùng giao diện `Statement` cho query timeout. Nhưng không nên suy rằng tất cả cách thực thi đều có cách đếm thời gian giống hệt.
+`PreparedStatement`, `CallableStatement`, and `Statement` all share the `Statement` interface for query timeout. However, do not assume all execution modes count time in the exact same way.
 
 ### `executeBatch()`
 
@@ -435,13 +435,13 @@ try (Connection connection = dataSource.getConnection();
     ps.addBatch();
 
     int[] results = ps.executeBatch();
-    // Kiểm tra update counts và transaction theo yêu cầu nghiệp vụ.
+    // Inspect update counts and transaction per business requirements.
 }
 ```
 
-Đoạn này minh họa API, dùng auto-commit theo cấu hình kết nối. Khi yêu cầu “toàn batch thành công hoặc toàn batch thất bại”, phải dùng transaction với `setAutoCommit(false)`, `commit()` và `rollback()` tường minh.
+This snippet illustrates the API, using auto-commit per the connection's configuration. When "either the entire batch succeeds or the entire batch fails" is required, you must use a transaction with explicit `setAutoCommit(false)`, `commit()`, and `rollback()`.
 
-**Với batch**, driver có thể xử lý từng lệnh hoặc một cơ chế batch riêng; query timeout có thể áp dụng cho toàn lời gọi hoặc từng thao tác bên trong theo triển khai. Nếu một lệnh thất bại, `BatchUpdateException.getUpdateCounts()` có thể cho thông tin phần đã chạy. Đừng mặc định timeout là “không có hàng nào đã thay đổi”, đặc biệt nếu auto-commit bật.
+**With batches**, the driver may process individual commands or use a dedicated batch protocol; query timeout may apply to the whole call or to individual operations internally depending on implementation. If a command fails, `BatchUpdateException.getUpdateCounts()` can provide information about what ran. Do not assume a timeout means "no rows were modified", especially if auto-commit is enabled.
 
 ### `CallableStatement`
 
@@ -456,152 +456,152 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Stored procedure có thể thực hiện nhiều lệnh SQL nội bộ hoặc trả nhiều `ResultSet`. Driver và DBMS khác nhau có cách thực thi/cancel khác nhau; phải thử với routine thực tế, quyền gọi và dữ liệu tương ứng. Query timeout không phải bảo đảm “mỗi câu SQL bên trong procedure được giới hạn 15 giây”.
+A stored procedure can execute many internal SQL commands or return multiple `ResultSet`s. Different drivers and DBMSs execute and cancel them differently; test with actual routines, call permissions, and representative data. Query timeout is not a guarantee that "each SQL statement inside the procedure is limited to 15 seconds".
 
-## 9. Kích thước thời gian và hiệu năng: chọn timeout dựa trên dữ liệu
+## 9. Time sizing and performance: choose timeouts based on data
 
-Một giá trị cố định như 3 hoặc 5 giây chỉ là **ví dụ học tập**, không phải khuyến nghị chung cho mọi workload.
+A fixed number like 3 or 5 seconds is only an **educational example**, not a universal recommendation for every workload.
 
-Khi xác định query timeout, cần xem:
+When determining query timeouts, consider:
 
-- **Phân loại workload:** truy vấn tra cứu theo khóa chính, báo cáo nhiều bảng, batch ghi dữ liệu, stored procedure dài có yêu cầu khác nhau.
-- **Phân bố độ trễ:** p50/p95/p99 của thời gian truy vấn trong điều kiện tải thực tế, không chỉ trung bình.
-- **Độ trễ mạng và tải DBMS:** timeout quá ngắn có thể gây lỗi giả khi hệ thống bị tải cao nhưng vẫn có thể phục hồi.
-- **Chờ khóa:** một truy vấn bị chậm do transaction khác giữ khóa cần điều tra transaction/locking, không chỉ tăng timeout.
-- **SLA tổng thể:** thời gian còn lại của request sau các bước xác thực, mượn connection, xử lý kết quả và gọi hệ thống khác.
-- **Chi phí retry:** query timeout quá ngắn kết hợp retry dồn dập có thể làm hệ thống càng chậm.
-- **Tài nguyên pool:** câu SQL chạy lâu giữ connection và làm tăng thời gian chờ của request khác.
+- **Workload classification:** primary-key lookups, multi-table reports, write batches, and long stored procedures have different requirements.
+- **Latency distribution:** p50/p95/p99 query latencies under realistic load, not just averages.
+- **Network latency and DBMS load:** overly short timeouts can trigger false failures when the system is under load yet still able to recover.
+- **Lock waiting:** a query slowed because another transaction holds a lock requires investigating transactions/locking, not simply raising the timeout.
+- **Overall SLA:** remaining request time after authentication, connection borrowing, result processing, and external calls.
+- **Retry cost:** overly short query timeouts combined with aggressive retries can slow the system down even further.
+- **Pool resources:** long-running SQL holds connections and increases wait times for other requests.
 
-Ví dụ nhóm nghiệp vụ có thể chọn chính sách **khác nhau**:
+For example, business categories may choose **different** policies:
 
-| Workload | Cách suy nghĩ về thời hạn |
+| Workload | How to think about time limits |
 |---|---|
-| Tra cứu sản phẩm để trả HTTP nhanh | Đặt giới hạn phù hợp với SLA request, sau khi đo độ trễ thực tế. |
-| Báo cáo tương tác nhiều bảng | Có thể cho thời gian dài hơn, kèm giới hạn số hàng và quyền hủy từ UI. |
-| Job batch chạy nền | Xem transaction, khả năng chia batch và phục hồi để quyết định timeout cho từng lệnh/đợt. |
-| Cập nhật tiền/tồn kho | Timeout cần đi cùng rollback, idempotency và xử lý xung đột, không chỉ “hết giờ thì gửi lại”. |
+| Product lookup for fast HTTP response | Set a limit aligned with the request SLA, after measuring actual latency. |
+| Interactive multi-table report | May allow longer duration, combined with row limits and UI cancel capability. |
+| Background batch job | Consider transactions, batch chunking, and recovery to decide per-command/chunk timeout. |
+| Balance/inventory updates | Timeouts must go alongside rollback, idempotency, and conflict handling, not just "retry when expired". |
 
-### Quan sát SQL timeout
+### Observing SQL timeouts
 
-Khi ghi log, nên thu thập:
+When logging, collect:
 
-- Loại statement hoặc tên truy vấn có kiểm soát, **không** log dữ liệu nhạy cảm.
-- Timeout đã cấu hình và khoảng thời gian thực tế.
-- `SQLState`, mã lỗi DBMS (`SQLException.getErrorCode()`), tên driver/DBMS khi cần điều tra.
-- Transaction đã rollback được hay kết quả còn không rõ.
-- Thời gian mượn connection, thời gian thực thi SQL, thời gian chờ khóa (nếu DBMS cung cấp).
-- Tỷ lệ lỗi timeout, p95/p99 latency và mức sử dụng connection pool.
+- Statement type or controlled query name; do **not** log sensitive data.
+- Configured timeout and actual elapsed time.
+- `SQLState`, DBMS error code (`SQLException.getErrorCode()`), driver/DBMS name when needed for investigation.
+- Whether the transaction was rolled back or the outcome remains unknown.
+- Connection borrow time, SQL execution time, lock wait time (if provided by the DBMS).
+- Timeout error rate, p95/p99 latency, and connection pool utilization.
 
-Với hệ thống dùng JDBC qua framework, kiểm tra framework có đặt query timeout riêng, transaction timeout hoặc ghi đè giá trị trước khi thực thi không. Không nên giả định rằng chỉ cấu hình một giá trị ở service sẽ áp dụng cho mọi `Statement` mới được tạo.
+In systems using JDBC via a framework, check whether the framework sets its own query timeout, transaction timeout, or overrides values before execution. Do not assume that configuring a value in one service applies to every newly created `Statement`.
 
-## 10. Các lỗi phổ biến khi thiết lập query timeout
+## 10. Common mistakes when setting query timeout
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct practice |
 |---|---|---|
-| Dùng `setQueryTimeout(5000)` vì tưởng đơn vị mili giây | Đặt tới 5.000 giây thay vì 5 giây. | Truyền `5` cho 5 giây; ghi rõ đơn vị cấu hình. |
-| Dùng `setQueryTimeout(0)` để yêu cầu hủy ngay | `0` nghĩa là không giới hạn qua thuộc tính query timeout. | Dùng thời hạn dương phù hợp, hoặc cơ chế cancel/deadline khi cần dừng. |
-| Không đặt timeout trên chính statement chạy SQL | Một statement khác không kế thừa cấu hình của statement trước. | Cấu hình từng `Statement/PreparedStatement/CallableStatement` đúng lúc tạo. |
-| Chỉ cấu hình login timeout rồi nghĩ SQL sẽ bị giới hạn | Kết nối có thể được tạo nhanh nhưng query vẫn chạy lâu. | Dùng `setQueryTimeout(...)` cho thời gian thực thi SQL. |
-| Nghĩ query timeout bao phủ chờ pool hoặc toàn request | Request có thể hết deadline trước hoặc sau lời gọi SQL. | Phối hợp pool acquisition timeout, request deadline và query timeout. |
-| Cho rằng timeout chính xác từng mili giây | JDBC API nhận giây và hành vi hủy phụ thuộc driver/DBMS. | Đo thời gian thực tế, có ngân sách dự phòng. |
-| Bắt `SQLTimeoutException` rồi coi là “không có bản ghi” | Timeout là lỗi thực thi, không có nghĩa truy vấn trả 0 hàng. | Trả trạng thái lỗi phù hợp và chỉ đọc kết quả khi truy vấn thành công. |
-| Timeout `UPDATE` nhưng vẫn `commit()` | Có nguy cơ xác nhận trạng thái chưa kiểm soát. | Dừng luồng thành công, cố gắng rollback transaction chưa commit. |
-| Gọi `rollback()` rồi tin chắc đã hoàn tác dù kết nối hỏng | Rollback có thể không thực hiện được. | Kiểm tra lỗi rollback, đánh dấu trạng thái chưa rõ và đối soát. |
-| Retry mọi timeout ngay lập tức | Tăng tải DB và có thể tạo tác động lặp. | Retry có giới hạn, backoff, idempotency và chính sách theo nghiệp vụ. |
-| Dùng `Thread.interrupt()` làm bảo đảm hủy SQL | Driver có thể vẫn đang thực thi trên DBMS. | Dùng `Statement.cancel()` khi hỗ trợ và xử lý vòng đời cẩn thận. |
-| Chỉ tối ưu timeout thay vì SQL | Query vẫn chậm vì thiếu index, lock hoặc kế hoạch xấu. | Phân tích execution plan, chỉ mục, truy vấn và transaction. |
-| Bỏ qua `SQLException` không phải `SQLTimeoutException` | Một số driver có thể báo lỗi timeout theo SQLState/mã vendor. | Ghi nhận ngoại lệ SQL đầy đủ và kiểm chứng driver cụ thể. |
+| Using `setQueryTimeout(5000)` thinking the unit is milliseconds | Sets 5,000 seconds instead of 5 seconds. | Pass `5` for 5 seconds; state configuration units clearly. |
+| Using `setQueryTimeout(0)` to request immediate cancellation | `0` means unlimited for the query timeout property. | Use an appropriate positive limit, or cancel/deadline mechanisms to stop. |
+| Not setting timeout on the specific statement running SQL | Another statement does not inherit the previous statement's configuration. | Configure each `Statement/PreparedStatement/CallableStatement` upon creation. |
+| Configuring only login timeout and assuming SQL is bounded | Connection may be created quickly while queries still run long. | Use `setQueryTimeout(...)` for SQL execution time. |
+| Assuming query timeout covers pool wait or the entire request | Request may expire before or after the SQL call. | Coordinate pool acquisition timeout, request deadline, and query timeout. |
+| Assuming millisecond-exact timeout enforcement | JDBC API takes seconds and cancel behavior depends on driver/DBMS. | Measure actual timings and keep buffer budget. |
+| Catching `SQLTimeoutException` and treating it as "no records found" | Timeout is an execution failure, not a 0-row query result. | Return an appropriate error status and read results only when the query succeeds. |
+| `UPDATE` times out yet code still calls `commit()` | Risks committing an unverified state. | Stop the success path and attempt to roll back the uncommitted transaction. |
+| Calling `rollback()` and assuming undo succeeded even on a broken connection | Rollback may fail to execute. | Check rollback errors, mark outcome uncertain, and reconcile. |
+| Retrying every timeout immediately | Increases DB load and can cause duplicate side effects. | Bound retries, use backoff, idempotency, and business-specific policy. |
+| Using `Thread.interrupt()` as a guarantee of canceling SQL | Driver may still be executing on the DBMS. | Use `Statement.cancel()` when supported and manage lifecycle carefully. |
+| Tuning only timeouts instead of SQL | Queries remain slow due to missing indexes, locks, or bad plans. | Analyze execution plans, indexes, queries, and transactions. |
+| Ignoring `SQLException` that is not `SQLTimeoutException` | Some drivers report timeouts via SQLState/vendor codes. | Record full SQL exception details and verify on the specific driver. |
 
-## 11. Kiểm chứng trên DBMS và driver thực tế
+## 11. Verifying on a real DBMS and driver
 
-Chỉ tạo các thử nghiệm gây chậm hoặc chờ khóa trong **cơ sở dữ liệu kiểm thử**, không làm trên môi trường sản xuất hoặc DB dùng chung.
+Only create slow-query or lock-wait experiments in a **test database**, never in production or on a shared DB.
 
-### Bài 1 — Kiểm tra cấu hình của Statement
+### Exercise 1 — Inspect Statement configuration
 
-1. Tạo `Statement` từ `Connection`.
-2. In `getQueryTimeout()` trước khi cấu hình.
-3. Gọi `setQueryTimeout(2)`, đọc lại bằng `getQueryTimeout()`.
-4. Gọi `setQueryTimeout(0)`, đọc lại một lần nữa.
-5. Thử số âm trong môi trường kiểm thử và quan sát `SQLException`.
+1. Create a `Statement` from a `Connection`.
+2. Print `getQueryTimeout()` before configuring it.
+3. Call `setQueryTimeout(2)`, then read it back via `getQueryTimeout()`.
+4. Call `setQueryTimeout(0)`, then read it back again.
+5. Try a negative number in a test environment and observe `SQLException`.
 
-Mục tiêu là hiểu API và đơn vị **giây**, không phải dùng `0` như thời hạn tức thì.
+The goal is to understand the API and the **seconds** unit, not to use `0` as an immediate timeout.
 
-### Bài 2 — Phân biệt query nhanh và query chậm
+### Exercise 2 — Distinguish fast vs slow queries
 
-Chạy một câu `SELECT` nhanh với `setQueryTimeout(1)`, rồi chạy một câu SQL được thiết kế có kiểm soát để chậm hơn giới hạn theo cú pháp của DBMS đang dùng. Ghi nhận thời điểm bắt đầu, thời điểm nhận exception, kiểu exception, `SQLState` và mức độ khớp giữa số giây cấu hình và thời gian thực tế.
+Run a fast `SELECT` with `setQueryTimeout(1)`, then run an SQL statement deliberately designed to be slower than the limit using the syntax of the DBMS in use. Record start time, exception time, exception class, `SQLState`, and how closely the configured seconds match actual elapsed time.
 
-Không có một câu “ngủ N giây” chuẩn dùng cho mọi DBMS; chức năng `SLEEP`, `pg_sleep`, `WAITFOR` hoặc cơ chế tương đương là **đặc thù hệ quản trị**. Hãy dùng cú pháp chính thức và giới hạn tài nguyên của môi trường thử nghiệm.
+There is no single standard "sleep N seconds" function across all DBMSs; `SLEEP`, `pg_sleep`, `WAITFOR`, or equivalents are **DBMS-specific**. Use official syntax and respect the test environment's resource limits.
 
-### Bài 3 — Timeout do chờ khóa
+### Exercise 3 — Timeout caused by lock waiting
 
-1. Mở kết nối A, bắt đầu một transaction và cập nhật một hàng thử nghiệm nhưng chưa commit.
-2. Trên kết nối B, đặt query timeout ngắn rồi thử cập nhật cùng hàng.
-3. Quan sát B có chờ và ném `SQLTimeoutException` hoặc lỗi timeout/lock cụ thể của DBMS không.
-4. Kết thúc A bằng `rollback()` hoặc `commit()`, xác minh trạng thái của cả hai transaction.
+1. Open connection A, start a transaction, and update a test row without committing.
+2. On connection B, set a short query timeout and try updating the same row.
+3. Observe whether B waits and throws `SQLTimeoutException` or a DBMS-specific timeout/lock error.
+4. End A with `rollback()` or `commit()`, and verify the state of both transactions.
 
-Nếu DBMS có lock timeout riêng, hãy so sánh hiệu ứng với query timeout; không coi chúng là một API duy nhất.
+If the DBMS has a separate lock timeout, compare its effect with query timeout; do not treat them as a single API.
 
-### Bài 4 — Thời gian đọc ResultSet
+### Exercise 4 — ResultSet reading time
 
-Chạy `SELECT` trả nhiều hàng ở môi trường test, đặt query timeout ngắn, cố tình làm chậm xử lý Java giữa các lần `rs.next()`. Ghi nhận tổng thời gian tiêu thụ `ResultSet` và xem driver có tiếp tục tính query timeout trong giai đoạn fetch hay không. Không suy từ kết quả ở một driver sang mọi driver khác.
+Run a `SELECT` returning many rows in a test environment, set a short query timeout, and intentionally slow down Java processing between `rs.next()` calls. Record total `ResultSet` consumption time and observe whether the driver continues counting query timeout during the fetch phase. Do not generalize results from one driver to all others.
 
-### Bài 5 — Timeout của transaction ghi
+### Exercise 5 — Write transaction timeout
 
-Dùng `StockReservation.reserve(...)`, tạo tình huống statement bị timeout do chờ khóa. Kiểm tra nhánh `catch` cố rollback, không commit; sau đó mở transaction đọc mới để đối soát số lượng tồn. Làm lại với lỗi rollback giả lập ở tầng test để thấy vì sao phải giữ thông tin lỗi phụ.
+Use `StockReservation.reserve(...)` and create a situation where the statement times out due to lock waiting. Verify that the `catch` block attempts rollback and does not commit; then open a new read transaction to reconcile stock quantity. Repeat with a simulated rollback failure at the test layer to see why suppressed errors must be preserved.
 
-### Bài 6 — Query timeout và pool acquisition timeout
+### Exercise 6 — Query timeout vs pool acquisition timeout
 
-Giữ toàn bộ connection của một pool kiểm thử nhỏ trong một thời gian ngắn có kiểm soát, rồi cho một request khác gọi `getConnection()`. Quan sát request có thể timeout khi **chưa tạo Statement**. So sánh với trường hợp mượn thành công nhưng SQL bị query timeout. Ghi log hai loại thời gian riêng.
+Hold all connections in a small test pool for a short, controlled duration, then have another request call `getConnection()`. Observe how a request can time out **before creating a Statement**. Contrast this with borrowing successfully and then hitting SQL query timeout. Log the two durations separately.
 
-### Bài 7 — Tính năng cancel
+### Exercise 7 — Cancel feature
 
-Trong môi trường kiểm thử, cho một thread thực thi câu SQL chạy đủ lâu. Một thread điều phối được quyền yêu cầu `statement.cancel()` trên **đúng statement** đã chạy, kiểm tra kết quả, vòng đời statement và connection. Không dùng chung statement cho các thao tác SQL khác và không coi cancel là cam kết rollback tự động.
+In a test environment, have one thread execute a sufficiently long-running SQL statement. A coordinator thread calls `statement.cancel()` on **that exact running statement**; inspect the outcome, statement lifecycle, and connection lifecycle. Do not share the statement for other SQL operations and do not treat cancel as an automatic rollback guarantee.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1. `Statement.setQueryTimeout(5)` nhận giây hay mili giây?**
+**1. Does `Statement.setQueryTimeout(5)` take seconds or milliseconds?**
 
-Nhận **giây**. Giá trị `5` biểu thị giới hạn thực thi khoảng 5 giây theo cơ chế driver hỗ trợ.
+It takes **seconds**. The value `5` indicates an execution limit of roughly 5 seconds according to driver support.
 
-**2. `setQueryTimeout(0)` có nghĩa là SQL phải hoàn thành ngay không?**
+**2. Does `setQueryTimeout(0)` mean the SQL must finish immediately?**
 
-Không. `0` nghĩa là không đặt giới hạn qua thuộc tính query timeout; những timeout ở lớp khác vẫn có thể áp dụng.
+No. `0` means no limit is imposed via the query timeout property; timeouts at other layers may still apply.
 
-**3. `setQueryTimeout` trên Statement A có áp dụng cho PreparedStatement B không?**
+**3. Does `setQueryTimeout` on Statement A apply to PreparedStatement B?**
 
-Không tự động. Cấu hình gắn với từng đối tượng `Statement` (bao gồm các lớp con); phải đặt trên chính statement sẽ chạy SQL.
+Not automatically. The setting belongs to each `Statement` instance (including subclasses); it must be set on the specific statement executing the SQL.
 
-**4. Nếu `executeQuery()` ném `SQLTimeoutException`, có thể trả danh sách rỗng như một kết quả bình thường không?**
+**4. If `executeQuery()` throws `SQLTimeoutException`, can you return an empty list as a normal result?**
 
-Không. Danh sách rỗng thể hiện truy vấn đã chạy thành công và trả 0 hàng; timeout là lỗi thực thi chưa hoàn tất bình thường.
+No. An empty list means the query completed successfully and returned 0 rows; a timeout is an execution error indicating the query did not finish normally.
 
-**5. Query timeout có giới hạn luôn thời gian `ResultSet.next()`, chờ connection pool và `commit()` không?**
+**5. Does query timeout always bound `ResultSet.next()`, connection pool waiting, and `commit()`?**
 
-Không có bảo đảm chung. Query timeout chủ yếu dành cho `Statement` thực thi; các giai đoạn khác cần cơ chế riêng và phải xác minh với driver.
+There is no universal guarantee. Query timeout primarily targets `Statement` execution; other stages require their own mechanisms and must be verified with the driver.
 
-**6. Nếu `executeUpdate()` bị timeout khi auto-commit tắt, ứng dụng nên làm gì?**
+**6. If `executeUpdate()` times out while auto-commit is off, what should the application do?**
 
-Không commit theo đường thành công; cố gắng rollback transaction chưa xác nhận, giữ đầy đủ thông tin lỗi và kiểm tra kết quả khi có nghi ngờ.
+Do not follow the success commit path; attempt to roll back the unconfirmed transaction, preserve full error details, and verify outcomes when in doubt.
 
-**7. Có thể thay `Statement.cancel()` bằng `Thread.interrupt()` để chắc chắn ngắt SQL không?**
+**7. Can `Statement.cancel()` be replaced with `Thread.interrupt()` to reliably interrupt SQL?**
 
-Không. Việc ngắt Java thread không đồng nghĩa DBMS đã hủy statement; dùng cơ chế cancel do JDBC/driver hỗ trợ và kiểm tra vòng đời.
+No. Interrupting a Java thread does not mean the DBMS canceled the statement; use JDBC/driver-supported cancellation and manage lifecycle carefully.
 
-**8. Có thể dùng cùng một query timeout cho lookup nhanh, báo cáo phức tạp và batch ghi không?**
+**8. Can the same query timeout be used for fast lookups, complex reports, and write batches?**
 
-Có thể, nhưng thường không tối ưu. Nên dựa trên workload, latency thực tế, deadline tổng và độ an toàn khi retry để chọn chính sách.
+Possible, but usually suboptimal. Policies should be chosen based on workload, real latency, overall deadline, and retry safety.
 
-## 13. Checklist áp dụng trong ứng dụng
+## 13. Application checklist
 
-- Có xác định **đúng đơn vị giây** và coi `0` là không giới hạn tại `Statement`, không phải timeout tức thì?
-- `setQueryTimeout(...)` được gọi **trước execute** trên chính `Statement/PreparedStatement/CallableStatement` đang dùng?
-- Có kiểm tra `getQueryTimeout()`, hỗ trợ của driver và thời gian timeout thực tế trên DBMS triển khai?
-- Có phân biệt query timeout với login timeout, thời gian mượn pool, network timeout, lock timeout, transaction timeout và request deadline?
-- Có đóng `ResultSet`, `Statement` và `Connection` dù câu SQL bị timeout, bằng `try-with-resources`?
-- Với DML, transaction có kết thúc rõ ràng bằng `commit/rollback`, không coi timeout là bằng chứng thay đổi chưa được áp dụng?
-- Có giữ `SQLState`, vendor error code và lỗi rollback dưới dạng suppressed khi cần chẩn đoán?
-- Nếu hỗ trợ retry, có backoff, giới hạn số lần, deadline còn lại và **idempotency** cho thao tác có tác dụng phụ?
-- Có kế hoạch dùng `Statement.cancel()` từ cơ chế điều phối được kiểm soát khi người dùng chủ động hủy?
-- Query timeout có được phối hợp với tối ưu SQL, chỉ mục, fetch size/số hàng và giới hạn thời gian tổng thể, thay vì được dùng như giải pháp duy nhất?
+- Did you confirm the **unit is seconds** and treat `0` as unlimited on `Statement`, not immediate timeout?
+- Is `setQueryTimeout(...)` called **before execute** on the exact `Statement/PreparedStatement/CallableStatement` being used?
+- Did you check `getQueryTimeout()`, driver support, and actual timeout behavior on the target DBMS?
+- Did you distinguish query timeout from login timeout, pool borrow time, network timeout, lock timeout, transaction timeout, and request deadline?
+- Are `ResultSet`, `Statement`, and `Connection` closed even when SQL times out, using `try-with-resources`?
+- For DML, does the transaction end explicitly via `commit/rollback`, without treating a timeout as proof that no changes were applied?
+- Are `SQLState`, vendor error code, and rollback errors preserved as suppressed exceptions when needed for diagnosis?
+- If retries are supported, do they include backoff, an attempt cap, remaining deadline checks, and **idempotency** for operations with side effects?
+- Is there a plan to invoke `Statement.cancel()` from a controlled coordinator when a user actively cancels?
+- Is query timeout paired with SQL optimization, indexes, fetch size/row limits, and overall time limits, rather than used as the sole solution?
 
-**Ghi nhớ:** `Statement.setQueryTimeout(int seconds)` đặt một **giới hạn thời gian thực thi cho statement tính bằng giây**; `getQueryTimeout()` cho biết cấu hình mà statement báo về. Khi driver phát hiện quá hạn, nó có thể hủy câu SQL và ném `SQLTimeoutException`, nhưng thời điểm/hành vi hủy còn tùy driver và DBMS. Ứng dụng vẫn phải quản lý `Connection`, `ResultSet`, transaction, retry và những timeout khác một cách độc lập. Đặt đúng query timeout giúp kiểm soát rủi ro truy vấn chạy lâu, nhưng không thay thế SQL hiệu quả hoặc thiết kế giao dịch an toàn.
+**Key takeaway:** `Statement.setQueryTimeout(int seconds)` sets an **execution time limit on a statement in seconds**; `getQueryTimeout()` reports the statement's configured value. When the driver detects expiration, it may cancel the SQL and throw `SQLTimeoutException`, though timing and cancellation behavior depend on the driver and DBMS. The application must still manage `Connection`, `ResultSet`, transactions, retries, and other timeouts independently. Setting query timeout properly helps control the risk of long-running queries, but does not replace efficient SQL or safe transaction design.

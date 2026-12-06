@@ -1,98 +1,98 @@
-# Phân biệt quyền quản trị cluster với phạm vi namespace được giao
+# Distinguishing Cluster-Admin Permissions from Assigned Namespace Scope
 
-Một đội được giao namespace `team-a` không đồng nghĩa đội đó, hoặc credential Argo CD dùng cho đội đó, cần quyền quản trị toàn cluster. Quyền cần cấp phải mô tả được những thao tác cụ thể trên những resource cụ thể, trong những namespace cụ thể. Câu nói “Argo CD cần quyền để deploy” chưa đủ để quyết định một ClusterRoleBinding tới `cluster-admin`.
+Assigning a team the `team-a` namespace does not mean that team, or the Argo CD credential used for that team, needs cluster-wide administrative permissions. Granted permissions must specify exact operations on exact resources within exact namespaces. Saying "Argo CD needs permissions to deploy" is not sufficient justification for a ClusterRoleBinding to `cluster-admin`.
 
-Trong module **DEVOPS_ARGO_CD**, phân phối Kubernetes theo GitOps vẫn phải đi qua các lớp quyền: người dùng yêu cầu Argo CD; Application thuộc AppProject; Argo CD dùng credential kết nối cluster đích; Kubernetes phân quyền và áp chính sách admission. Git là nguồn trạng thái mong muốn, nhưng nội dung trong Git không tự có quyền ghi mọi thứ xuống cluster.
+In the **DEVOPS_ARGO_CD** module, GitOps-based Kubernetes delivery still passes through permission layers: the user instructs Argo CD; the Application belongs to an AppProject; Argo CD uses a credential to connect to the target cluster; Kubernetes authorizes the request and applies admission policies. Git is the source of desired state, but contents in Git do not inherently hold permission to write everything onto the cluster.
 
-Bài học thiết kế một phép thử nhỏ: Argo CD chỉ được đọc/ghi ConfigMap trong `team-a`, không được ghi sang `team-b`, tạo Namespace hoặc quản lý CRD. Ví dụ dùng hai cluster: `management` cài Argo CD và `workload-dev` là cluster đích. Các tên, URL và dữ liệu credential cần được thay bằng thông tin lab thực tế.
+This lesson designs a small probe: Argo CD can only read/write ConfigMaps in `team-a`, and cannot write to `team-b`, create Namespaces, or manage CRDs. The examples use two clusters: `management` running Argo CD and `workload-dev` as the target cluster. Names, URLs, and credential data must be replaced with real lab information.
 
-## 1. Xác định ai cần quyền, trên cluster nào
+## 1. Identifying who needs permissions, on which cluster
 
-Một hệ thống GitOps thường có nhiều danh tính. Gộp chúng thành một “tài khoản Argo CD” dễ làm quyền bootstrap lan sang vận hành thường xuyên.
+A GitOps system typically has multiple identities. Lumping them into one "Argo CD account" easily leaks bootstrap permissions into steady-state operations.
 
-| Chủ thể | Nhiệm vụ điển hình | Phạm vi quyền nên được xác định |
+| Subject | Typical responsibility | Permission scope to define |
 |---|---|---|
-| Quản trị nền tảng | Tạo namespace, cài CRD/operator, cấp RBAC | Những thao tác cấp cluster đã được giao |
-| Người bootstrap đăng ký cluster | Tạo danh tính và cấu hình kết nối | Quyền tạm thời cần cho bước chuẩn bị |
-| Credential Argo CD tại cluster đích | Đọc trạng thái và quản lý resource ứng dụng | Namespace, API group, resource, verb cụ thể |
-| Người dùng Argo CD của team | Xem diff, yêu cầu sync ứng dụng được giao | Argo CD RBAC và project tương ứng |
-| ServiceAccount của Pod ứng dụng | Gọi API khi ứng dụng cần | Nhu cầu runtime của ứng dụng, khác với danh tính triển khai |
+| Platform administrator | Create namespaces, install CRDs/operators, grant RBAC | Assigned cluster-scoped operations |
+| Cluster registration bootstrapper | Create identities and connection configuration | Temporary permissions needed for preparation |
+| Argo CD credential on target cluster | Read state and manage application resources | Specific namespaces, API groups, resources, and verbs |
+| Team Argo CD user | View diffs, request sync on assigned applications | Corresponding Argo CD RBAC and project |
+| Application Pod ServiceAccount | Call APIs when the application needs them | Application runtime needs, distinct from deployment identity |
 
-Một người quản trị có thể tạo RoleBinding ban đầu mà ServiceAccount triển khai không được phép tự tạo. Tương tự, ServiceAccount dùng để deploy Deployment không cần tự động trở thành ServiceAccount mà Pod ứng dụng sử dụng.
+An administrator may create initial RoleBindings that the deployment ServiceAccount itself is not permitted to create. Similarly, the ServiceAccount used to deploy a Deployment does not automatically become the ServiceAccount that application Pods run under.
 
-Phải xác định cluster đích khi xem RBAC. RoleBinding ở `management` không cấp quyền ghi resource trên `workload-dev`. Token trong Cluster Secret phải được API server đích chấp nhận và được RBAC của chính cluster đích cấp quyền.
+Identify the target cluster when inspecting RBAC. A RoleBinding in `management` does not grant resource write permissions on `workload-dev`. The token in the Cluster Secret must be accepted by the target API server and authorized by the target cluster's own RBAC.
 
-## 2. Resource trong namespace và resource cấp cluster
+## 2. Namespaced resources and cluster-scoped resources
 
-Kubernetes có resource namespaced và resource cluster-scoped. Namespace là một resource cấp cluster, dù nó chứa các resource namespaced bên trong.
+Kubernetes has namespaced resources and cluster-scoped resources. `Namespace` is a cluster-scoped resource, even though it contains namespaced resources inside it.
 
-| Resource | Phạm vi | Quyết định thường gặp |
+| Resource | Scope | Common decision |
 |---|---|---|
-| Deployment, Service, ConfigMap | Namespace | Team ứng dụng có thể được giao quyền phù hợp |
-| Secret, ServiceAccount | Namespace | Cần xem tác động credential, không cấp theo thói quen |
-| Role, RoleBinding | Namespace | Vẫn có tác động phân quyền trong namespace |
-| Namespace | Cluster | Nền tảng tạo và quản lý vòng đời theo quy trình |
-| CustomResourceDefinition | Cluster | Thay đổi schema/API cho cluster, không thuộc mỗi namespace ứng dụng |
-| ClusterRole, ClusterRoleBinding | Cluster | Định nghĩa và cấp quyền theo phạm vi được thiết kế |
-| Node, StorageClass, PersistentVolume | Cluster | Thường thuộc quản trị hạ tầng |
-| Custom resource của một operator | Tùy CRD | Phải kiểm tra scope và hành vi operator |
+| Deployment, Service, ConfigMap | Namespace | Application team can be granted appropriate permissions |
+| Secret, ServiceAccount | Namespace | Assess credential impact; do not grant by habit |
+| Role, RoleBinding | Namespace | Still carries authorization impact within the namespace |
+| Namespace | Cluster | Platform provisions and manages lifecycle by procedure |
+| CustomResourceDefinition | Cluster | Alters API schema cluster-wide; does not belong to each app namespace |
+| ClusterRole, ClusterRoleBinding | Cluster | Defines and grants permissions per designed scope |
+| Node, StorageClass, PersistentVolume | Cluster | Typically belongs to infrastructure administration |
+| Custom resource of an operator | Depends on CRD | Must check scope and operator behavior |
 
-Có thể kiểm tra scope API bằng:
+You can check API scope with:
 
 ```bash
 kubectl --context workload-dev api-resources --namespaced=true
 kubectl --context workload-dev api-resources --namespaced=false
 ```
 
-Không suy scope chỉ từ một field `metadata.namespace` trong YAML. Gắn namespace lên một resource cluster-scoped không biến resource đó thành đối tượng chỉ tác động trong namespace.
+Do not infer scope solely from a `metadata.namespace` field in YAML. Putting a namespace on a cluster-scoped resource does not turn that resource into an object confined to that namespace.
 
-Helm chart có thể chứa đồng thời Deployment namespaced và CRD/ClusterRole cấp cluster. `destination.namespace: team-a` không tự biến tất cả nội dung chart thành resource của `team-a`. Cần xem manifest render ra và tách phần bootstrap cấp cluster khi cần.
+A Helm chart can simultaneously contain namespaced Deployments and cluster-scoped CRDs/ClusterRoles. `destination.namespace: team-a` does not automatically turn everything in the chart into `team-a` resources. Inspect rendered manifests and split out cluster-scoped bootstrap parts when needed.
 
-## 3. Role, ClusterRole và loại Binding quyết định gì?
+## 3. What do Role, ClusterRole, and Binding type determine?
 
-`Role` định nghĩa quyền trong một namespace. `ClusterRole` là object không thuộc namespace, nhưng nội dung của nó có thể dùng để mô tả quyền trên resource namespaced hoặc resource cấp cluster. Binding quyết định quyền đó được trao cho ai và ở phạm vi nào.
+`Role` defines permissions inside a single namespace. `ClusterRole` is a non-namespaced object, though its contents can describe permissions on either namespaced or cluster-scoped resources. The binding determines to whom those permissions are granted and at what scope.
 
-| Cấu hình | Phạm vi quyền được trao |
+| Configuration | Effective permission scope granted |
 |---|---|
-| Role trong `team-a` + RoleBinding trong `team-a` | Quyền tương ứng trong `team-a` |
-| ClusterRole chứa quyền Deployment + RoleBinding trong `team-a` | Các quyền namespaced tương ứng chỉ trong `team-a` |
-| ClusterRole chứa quyền Deployment + ClusterRoleBinding | Các quyền tương ứng trên toàn phạm vi cluster |
-| ClusterRole chỉ cho tạo SelfSubjectAccessReview + ClusterRoleBinding | Chỉ quyền tự đánh giá được mô tả, không tự thành quản trị cluster |
+| Role in `team-a` + RoleBinding in `team-a` | Corresponding permissions inside `team-a` |
+| ClusterRole with Deployment rules + RoleBinding in `team-a` | Corresponding namespaced permissions only inside `team-a` |
+| ClusterRole with Deployment rules + ClusterRoleBinding | Corresponding permissions across the entire cluster |
+| ClusterRole allowing only SelfSubjectAccessReview create + ClusterRoleBinding | Only the described self-assessment permission; does not become cluster-admin |
 
-Do đó, **có ClusterRole không đồng nghĩa có cluster-admin**. Ngược lại, một Role tên `viewer` vẫn có thể quá rộng nếu các rule bên trong cấp `*`. Đọc API group, resource, subresource và verb, rồi xem mọi binding liên quan.
+Therefore, **having a ClusterRole does not mean having `cluster-admin`**. Conversely, a Role named `viewer` can still be overly broad if its rules grant `*`. Inspect API groups, resources, subresources, and verbs, and inspect every relevant binding.
 
-Kubernetes RBAC cộng dồn các quyền được cấp; không có rule deny để một Role hẹp thu hồi một ClusterRoleBinding rộng đã tồn tại. Nếu ServiceAccount vừa có Role chỉ ghi ConfigMap vừa nằm trong binding tới cluster-admin, quyền thực tế vẫn rộng. Tham khảo [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes RBAC is additive across granted permissions; there are no deny rules for a narrow Role to revoke an existing broad ClusterRoleBinding. If a ServiceAccount both has a ConfigMap-only Role and appears in a binding to `cluster-admin`, its effective permissions remain broad. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Trong ví dụ, danh tính triển khai là `system:serviceaccount:argocd-access:argocd-team-a`. RoleBinding có thể nằm trong `team-a` và tham chiếu ServiceAccount ở `argocd-access`; namespace của ServiceAccount không phải namespace duy nhất mà nó có thể được cấp quyền.
+In the example, the deployment identity is `system:serviceaccount:argocd-access:argocd-team-a`. A RoleBinding can reside in `team-a` and reference the ServiceAccount in `argocd-access`; the ServiceAccount's own namespace is not the only namespace where it can be granted permissions.
 
-## 4. Ba lớp kiểm soát trong luồng Argo CD
+## 4. Three control layers in the Argo CD flow
 
 ```mermaid
 flowchart LR
-    U[Người hoặc token yêu cầu sync] --> R{Argo CD RBAC}
-    R --> P{AppProject cho repo, đích và loại resource}
-    P --> C[Credential của cluster đích]
+    U[User or token requesting sync] --> R{Argo CD RBAC}
+    R --> P{AppProject for repo, target, and resource kinds}
+    P --> C[Target cluster credential]
     C --> K{Kubernetes RBAC}
-    K --> A{Admission và chính sách workload}
-    A --> W[Resource được ghi vào cluster]
+    K --> A{Admission and workload policies}
+    A --> W[Resource written to cluster]
 ```
 
-Argo CD RBAC quyết định ai được xem, sửa hoặc sync Application. AppProject quyết định Application được dùng repo nào, tới destination nào và quản lý loại resource nào. Kubernetes RBAC quyết định danh tính kết nối có thực hiện được verb trên resource ở đích hay không.
+Argo CD RBAC decides who can view, edit, or sync Applications. AppProject decides which repos, destinations, and resource kinds an Application can use. Kubernetes RBAC decides whether the connecting identity can perform a verb on a resource at the target.
 
-| Tình huống | Kết quả cần hiểu |
+| Scenario | Outcome to understand |
 |---|---|
-| Người không có quyền sync nhưng credential đích rất mạnh | Argo CD phải từ chối yêu cầu từ người đó; credential vẫn cần được thu hẹp riêng |
-| AppProject chỉ cho `team-a`, credential có cluster-admin | Luồng Argo CD bị giới hạn theo project, nhưng credential vẫn có quyền rộng nếu dùng ngoài luồng đó |
-| AppProject cho phép đích, credential không có quyền create ConfigMap | Kubernetes từ chối thao tác |
-| RBAC cho create Pod, admission cấm cấu hình Pod đó | Resource vẫn có thể bị từ chối |
+| User lacks sync permission, target credential is very strong | Argo CD must reject that user's request; target credential still needs separate narrowing |
+| AppProject allows only `team-a`, credential has `cluster-admin` | Argo CD flow is bounded by project, yet credential still holds broad power if used outside that flow |
+| AppProject permits destination, credential lacks create ConfigMap permission | Kubernetes rejects the operation |
+| RBAC allows create Pod, admission forbids that Pod configuration | Resource can still be rejected |
 
-Nên làm các lớp nhất quán: project chỉ cho namespace được giao, đăng ký chỉ quản lý namespace dự kiến, credential cũng chỉ có quyền cần thiết. Không dùng một lớp rộng làm lý do bỏ kiểm tra lớp còn lại.
+Keep the layers consistent: the project allows only the assigned namespace, the registration manages only the intended namespace, and the credential holds only required permissions. Do not use a broad scope in one layer as an excuse to skip checking the remaining layers.
 
-Những người sửa AppProject, Cluster Secret hoặc cấu hình Argo CD có ảnh hưởng khác người chỉ được sync. Cho team sửa namespace đang chứa Argo CD có thể cho phép sửa credential hoặc thành phần điều khiển triển khai; cần xem đó là quyền quản trị hệ thống GitOps, không phải namespace ứng dụng thông thường.
+People who can edit AppProjects, Cluster Secrets, or Argo CD configs have different impact than people who can only sync. Letting a team modify the namespace hosting Argo CD can let them alter credentials or deployment controllers; treat that as GitOps system administration, not a regular application namespace.
 
-## 5. Giới hạn namespace trong đăng ký chưa phải Kubernetes RBAC
+## 5. Namespace restriction in registration is not Kubernetes RBAC
 
-Cluster Secret có thể khai báo:
+A Cluster Secret can declare:
 
 ```yaml
 stringData:
@@ -100,56 +100,56 @@ stringData:
   server: https://api.workload-dev.example.com:6443
   namespaces: team-a
   clusterResources: "false"
-  config: '<JSON_KET_NOI_VOI_CREDENTIAL_DA_CAP>'
+  config: '<CONNECTION_JSON_WITH_ISSUED_CREDENTIAL>'
 ```
 
-Đây là fragment của cấu hình đăng ký, không phải Secret đầy đủ để apply. `namespaces` giới hạn phạm vi Argo CD quản lý; khi danh sách này được đặt, `clusterResources` điều khiển việc quản lý thêm tài nguyên cấp cluster. Không dùng `clusterResources: "false"` độc lập khi bỏ trống `namespaces` rồi kết luận đã giới hạn ghi vào namespace.
+This is a registration configuration fragment, not a complete Secret to apply. `namespaces` limits Argo CD's management scope; when that list is set, `clusterResources` controls whether cluster-scoped resources are also managed. Do not use `clusterResources: "false"` on its own while leaving `namespaces` blank and conclude writes are restricted to a namespace.
 
-Các trường này không thay RoleBinding trên cluster đích. Nếu token trong config có cluster-admin và bị dùng trực tiếp qua Kubernetes API, API server không lấy `namespaces: team-a` trong Secret Argo CD làm rule phân quyền cho token đó.
+These fields do not replace RoleBindings on the target cluster. If the token inside `config` has `cluster-admin` and is used directly against the Kubernetes API, the API server does not enforce `namespaces: team-a` from the Argo CD Secret as an authorization rule for that token.
 
-Tương tự, `argocd cluster add --namespace team-a` là lựa chọn phạm vi đăng ký/đường bootstrap của CLI, không phải bằng chứng duy nhất về quyền thực tế. Cần đọc ServiceAccount, Role/ClusterRole và mọi binding đã được tạo hoặc tồn tại từ trước.
+Similarly, `argocd cluster add --namespace team-a` selects the CLI's registration/bootstrap scope, not sole proof of actual permissions. Inspect the ServiceAccount, Roles/ClusterRoles, and every binding created or already existing.
 
-Trong môi trường nhiều team, tránh tự ý tạo nhiều đăng ký trùng endpoint với credential rộng rồi xem tên project là hàng rào Kubernetes. Phải thiết kế quan hệ giữa project, đăng ký, namespace và danh tính đích theo tính năng thực tế của phiên bản. Cấu trúc các field được mô tả ở [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
+In multi-team environments, avoid arbitrarily creating multiple registrations for the same endpoint with broad credentials and treating project names as a Kubernetes fence. Design the relationship among projects, registrations, namespaces, and target identities according to your version's actual features. Field structures are documented in [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
 
-## 6. Phân biệt quyền đọc trạng thái với quyền ghi ứng dụng
+## 6. Distinguishing state-reading permissions from application-writing permissions
 
-Argo CD cần đọc trạng thái live để xây cache, tính diff và theo dõi health. Nhu cầu đọc có thể khác nhu cầu ghi. Một cấu hình đọc rộng để quan sát không tự đòi quyền ghi rộng; ngược lại, một cấu hình chỉ ghi mà thiếu quyền đọc cần thiết có thể không đối soát được.
+Argo CD needs to read live state to build cache, compute diffs, and track health. Read requirements can differ from write requirements. A broad read setup for observation does not inherently require broad writes; conversely, a write-only setup lacking needed reads may fail to reconcile.
 
-Tài liệu [Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac) mô tả việc tinh chỉnh quyền để giới hạn write vào namespace/resource cần quản lý. Với các bản hỗ trợ cơ chế tôn trọng RBAC khi khám phá resource, có thể thiết kế cả phạm vi đọc hẹp hơn, nhưng phải kiểm tra cache và cấu hình tương ứng.
+[Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac) describes tuning permissions to restrict writes to managed namespaces/resources. On versions supporting RBAC-respecting resource discovery, read scope can also be narrowed, though cache and corresponding config must be verified.
 
-Đừng dùng wildcard đọc như một chi tiết vô hại: `get/list/watch` Secret có thể cho phép đọc giá trị credential trong phạm vi được cấp. Nếu yêu cầu cô lập tenant bao gồm không được đọc Secret của tenant khác, quyền đọc cũng là phần của ranh giới cần kiểm chứng.
+Do not treat wildcard reads as a harmless detail: `get/list/watch` on Secrets can expose credential values within the granted scope. If tenant isolation requires not reading another tenant's Secrets, read permissions are part of the boundary that must be verified.
 
-Có ba hướng thiết kế cần phân biệt:
+Three design directions to distinguish:
 
-| Hướng | Đánh đổi cần đánh giá |
+| Approach | Trade-off to evaluate |
 |---|---|
-| Đọc rộng, ghi hẹp | Dễ quan sát nhiều trạng thái nhưng có thể đọc dữ liệu nhạy cảm ngoài phần ứng dụng |
-| Đọc và ghi theo namespace/resource | Cần thiết kế cache/discovery, quyền đọc phụ trợ và health đúng nhu cầu |
-| Tách Argo CD instance theo miền tin cậy | Giảm credential dùng chung nhưng tăng công việc vận hành |
+| Broad read, narrow write | Easy to observe diverse state, yet may read sensitive data outside app scope |
+| Per-namespace/resource read and write | Requires designing cache/discovery, auxiliary reads, and health matching actual needs |
+| Separate Argo CD instances by trust domain | Reduces shared credentials, increases operational overhead |
 
-Không có một Role tối thiểu dùng nguyên cho mọi chart, mọi custom resource và mọi phiên bản. Cần xuất phát từ danh sách resource render ra, cơ chế quan sát của bản cài và yêu cầu cô lập thực tế.
+There is no single least-privilege Role usable unchanged across every chart, custom resource, and version. Start from the rendered resource list, your installation's observation mechanism, and actual isolation requirements.
 
-## 7. Phân chia phần nền tảng và phần ứng dụng
+## 7. Dividing platform responsibilities and application responsibilities
 
-Một phân chia thường dùng là nền tảng quản lý Namespace, quota, policy, CRD và operator dùng chung; team ứng dụng quản lý Deployment, Service, ConfigMap và resource ứng dụng đã được cho phép trong namespace.
+A common split has the platform manage Namespaces, quotas, policies, CRDs, and shared operators, while application teams manage Deployments, Services, ConfigMaps, and permitted app resources within their namespaces.
 
-| Thay đổi | Chủ sở hữu nên được xác định |
+| Change | Owner to designate |
 |---|---|
-| Tạo `team-a`, đặt quota và chính sách namespace | Nền tảng hoặc luồng cấp namespace |
-| Cài CRD và operator cần thiết | Nền tảng, có đánh giá phạm vi toàn cluster |
-| Deploy workload của team | Team qua project và credential đã giới hạn |
-| Sửa RBAC để mở quyền sang team khác | Quy trình quản trị quyền riêng |
-| Thu hồi namespace hoặc xóa dữ liệu | Quy trình vòng đời có người chịu trách nhiệm |
+| Create `team-a`, set quotas and namespace policies | Platform or namespace provisioning pipeline |
+| Install required CRDs and operators | Platform, with cluster-wide scope review |
+| Deploy team workloads | Team via restricted project and credential |
+| Modify RBAC to open permissions to another team | Dedicated access governance workflow |
+| Reclaim namespace or delete data | Lifecycle workflow with an accountable owner |
 
-`CreateNamespace=true` yêu cầu Argo CD tạo Namespace nếu chưa có; đây vẫn là thao tác cấp cluster, không tự sinh quyền để làm việc đó. Nếu team chỉ được dùng namespace đã cấp, tạo namespace trước và không bật tùy chọn này. `managedNamespaceMetadata` cũng có thể cần quyền sửa metadata của Namespace; không coi đó chỉ là sửa Deployment. Xem [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
+`CreateNamespace=true` asks Argo CD to create the Namespace if missing; this remains a cluster-scoped operation and does not automatically grant permission to do so. If teams may only use pre-provisioned namespaces, create the namespace ahead of time and leave this option off. `managedNamespaceMetadata` can also require permission to modify Namespace metadata; do not treat it like editing a Deployment. See [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
 
-Nếu một Helm chart đóng gói CRD/ClusterRole chung với workload, cân nhắc tách phần cài đặt nền tảng thành Application do nền tảng quản lý, sau đó để Application team chỉ chứa phần được giao. Bỏ resource khỏi chart mà không hiểu phụ thuộc cũng có thể làm ứng dụng hỏng; phải xác định rõ thành phần nào cung cấp phụ thuộc đó.
+If a Helm chart bundles CRDs/ClusterRoles alongside workloads, consider splitting platform installation into a platform-managed Application and keeping the team Application focused on its assigned pieces. Stripping resources from a chart without understanding dependencies can also break the application; clarify which component provides those dependencies.
 
-Scope namespaced của một custom resource không bảo đảm tác động chỉ trong namespace. Operator có quyền rộng có thể tạo tài nguyên cloud hoặc resource toàn cluster từ yêu cầu namespaced. Đánh giá cả hành vi controller và chính sách đối với CR, không chỉ cột NAMESPACED trong API discovery.
+A custom resource being namespaced does not guarantee its side effects stay inside the namespace. An operator with broad permissions can provision cloud resources or cluster-wide resources from a namespaced request. Evaluate controller behavior and CR policies, not just the `NAMESPACED` column in API discovery.
 
-## 8. Lab: cấp quyền ConfigMap trong một namespace
+## 8. Lab: granting ConfigMap permissions in a single namespace
 
-Chuẩn bị Argo CD lab riêng hoặc một instance được quản trị viên cho phép thay cấu hình quan sát. Cluster `workload-dev` phải là môi trường dùng thử, có hai namespace `team-a`, `team-b` và namespace `argocd-access` chứa danh tính triển khai. Người bootstrap tạo các namespace này nếu chưa có:
+Prepare a dedicated lab Argo CD or an instance where administrators allow adjusting observation settings. Cluster `workload-dev` must be a test environment containing two namespaces `team-a`, `team-b`, and namespace `argocd-access` holding the deployment identity. The bootstrapper creates these namespaces if absent:
 
 ```bash
 kubectl --context workload-dev create namespace team-a
@@ -157,7 +157,7 @@ kubectl --context workload-dev create namespace team-b
 kubectl --context workload-dev create namespace argocd-access
 ```
 
-Nếu namespace đã tồn tại, kiểm tra đúng phạm vi lab rồi bỏ qua lệnh tạo. Không cấp quyền tạo Namespace cho ServiceAccount chỉ để chạy bước bootstrap này.
+If a namespace already exists, verify it matches lab scope and skip creating it. Do not grant Namespace creation permission to the ServiceAccount merely to run this bootstrap step.
 
 Manifest `team-a-access.yaml`:
 
@@ -194,15 +194,15 @@ roleRef:
   name: team-a-configmap-manager
 ```
 
-Apply bằng danh tính bootstrap trên cluster đích:
+Apply with the bootstrap identity on the target cluster:
 
 ```bash
 kubectl --context workload-dev apply -f team-a-access.yaml
 ```
 
-Không có rule cho Secret, Pod, Deployment, Namespace hay CRD. Đây là cố ý để phép thử chỉ quản lý ConfigMap. Khi mở rộng sang workload thật, bổ sung từng nhu cầu đọc/ghi và quan sát tương ứng, không thay toàn bộ thành wildcard.
+There are no rules for Secret, Pod, Deployment, Namespace, or CRD. This intentionally keeps the probe limited to managing ConfigMaps. When extending to real workloads, add each read/write and observation requirement explicitly rather than replacing everything with wildcards.
 
-Lab dùng chế độ respect RBAC strict ở phần sau. Nếu danh tính đích chưa được quyền tạo SelfSubjectAccessReview qua các binding sẵn có, nền tảng có thể cấp quyền hẹp sau:
+The lab uses strict RBAC-respect mode in the next section. If the target identity does not already have SelfSubjectAccessReview creation permission via existing bindings, the platform can grant this narrow permission:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -228,30 +228,30 @@ roleRef:
   name: team-a-self-access-review
 ```
 
-Binding này chỉ cấp API tự hỏi về quyền của chính danh tính. Nó không cấp quyền tạo Namespace hoặc đọc Secret toàn cluster. Đây là ví dụ cụ thể cho việc object cấp cluster có thể chứa quyền hẹp mà không trao quyền quản trị cluster. Chỉ người bootstrap được giao quyền mới apply phần RBAC này.
+This binding only grants the API for the identity to query its own permissions. It grants no permission to create Namespaces or read cluster-wide Secrets. It is a concrete example of a cluster-scoped object holding narrow permissions without granting cluster administration. Only an authorized bootstrapper should apply this RBAC.
 
-## 9. Chuẩn bị cache và credential đúng danh tính lab
+## 9. Preparing cache behavior and credentials for the lab identity
 
-Để controller không tiếp tục cố quan sát các loại resource mà danh tính lab không được list, bản cài hỗ trợ có thể đặt fragment sau trong `argocd-cm`:
+So the controller stops trying to watch resource kinds that the lab identity cannot list, supported installations can set this fragment in `argocd-cm`:
 
 ```yaml
 data:
   resource.respectRBAC: strict
 ```
 
-Đây là thay đổi cấu hình Argo CD có ảnh hưởng tới hoạt động quan sát, không chỉ một Application. Hợp nhất vào nguồn đang quản lý ConfigMap, triển khai theo quy trình bản cài và kiểm tra hiệu lực trong lab. Không thay toàn bộ `argocd-cm` bằng fragment này.
+This is an Argo CD configuration change affecting observation behavior, not just one Application. Merge it into the source managing the ConfigMap, deploy per installation procedures, and verify it takes effect in the lab. Do not replace the entire `argocd-cm` with this fragment.
 
-Tài liệu mô tả `strict` kiểm tra lỗi list rồi đối chiếu bằng SelfSubjectAccessReview; `normal` không thực hiện đối chiếu bổ sung; bỏ trống mặc định là tắt tính năng. Strict cần quyền tạo SelfSubjectAccessReview, và phép đánh giá được mô tả cho verb list, không phải tự xác minh mọi quyền create/patch/delete. Nó giúp xử lý khám phá/cache theo quyền, không cấp thêm quyền ghi. Xem [Auto respect RBAC for controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#auto-respect-rbac-for-controller).
+Documentation describes `strict` as checking list errors and cross-checking with SelfSubjectAccessReview; `normal` skips that extra cross-check; leaving it unset disables the feature by default. Strict requires SelfSubjectAccessReview create permission, and the evaluation covers the `list` verb rather than verifying `create/patch/delete`. It handles permission-aware discovery/caching and grants no extra write permissions. See [Auto respect RBAC for controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#auto-respect-rbac-for-controller).
 
-Nếu bản cài không hỗ trợ hoặc chưa cấu hình cơ chế tương ứng, đừng kết luận Role ConfigMap lab chắc chắn đủ cho mọi đường cache. Cần thiết kế resource inclusion/exclusion hoặc cấu hình quan sát thích hợp theo bản cài; không tự chuyển sang cluster-admin để bỏ qua vấn đề.
+If your installation does not support or has not configured this mechanism, do not assume the lab ConfigMap Role guarantees every cache path works. Design appropriate resource inclusions/exclusions or observation configuration for your installation; never switch to `cluster-admin` to bypass the issue.
 
-Đăng ký cluster lab phải dùng **chính ServiceAccount `argocd-team-a`**. Không dùng một đăng ký cũ đang giữ token quản trị rồi kiểm tra Role của ServiceAccount khác. Một cách minh họa là lấy token ngắn hạn và tạo Cluster Secret. Ví dụ PowerShell sau dành cho một đăng ký lab mới, chưa trùng với đăng ký được quản lý bởi nguồn khác:
+Lab cluster registration must use **the `argocd-team-a` ServiceAccount itself**. Do not reuse an old registration holding an admin token and test another ServiceAccount's Role. One illustrative method is issuing a short-lived token and creating a Cluster Secret. The PowerShell example below is for a fresh lab registration that does not collide with registrations managed by another source:
 
 ```powershell
 $teamAToken = (kubectl --context workload-dev -n argocd-access `
   create token argocd-team-a --duration=1h).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $teamAToken) {
-  throw 'Không lấy được credential lab'
+  throw 'Failed to retrieve lab credential'
 }
 
 $targetServer = (kubectl --context workload-dev config view --minify `
@@ -259,7 +259,7 @@ $targetServer = (kubectl --context workload-dev config view --minify `
 $targetCa = (kubectl --context workload-dev config view --minify --flatten --raw `
   -o jsonpath='{.clusters[0].cluster.certificate-authority-data}').Trim()
 if ($LASTEXITCODE -ne 0 -or -not $targetServer -or -not $targetCa) {
-  throw 'Cần endpoint và CA hợp lệ cho lab'
+  throw 'Valid endpoint and CA required for lab'
 }
 
 $targetConfig = @{
@@ -286,17 +286,17 @@ $targetSecret = @{
 } | ConvertTo-Json -Depth 8
 
 $targetSecret | kubectl --context management -n argocd apply -f -
-if ($LASTEXITCODE -ne 0) { throw 'Không lưu được Cluster Secret lab' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to store lab Cluster Secret' }
 Remove-Variable teamAToken, targetConfig, targetSecret
 ```
 
-Endpoint phải truy cập được từ Argo CD, không chỉ từ laptop. Ví dụ yêu cầu CA riêng được xác định trong kubeconfig; nếu dùng trust store công khai, thiết kế TLS phù hợp thay vì thêm CA giả. `--raw` chỉ đi cùng JSONPath chọn CA, không xuất toàn bộ kubeconfig.
+The endpoint must be reachable from Argo CD, not only from a laptop. The example expects a private CA defined in kubeconfig; if using a public trust store, design TLS accordingly rather than adding a dummy CA. `--raw` accompanies only the JSONPath selecting the CA; do not dump the full kubeconfig.
 
-Token được yêu cầu một giờ nhưng thời hạn thật do API server quyết định. Token tĩnh trong Secret không tự gia hạn; cần hoàn thành lab trong hạn hoặc cập nhật credential đúng quy trình. Không ghi token vào Git, log hoặc transcript. `automountServiceAccountToken: false` không ngăn người có quyền gọi TokenRequest để phát hành token cho lab.
+A one-hour token is requested, though actual lifetime is decided by the API server. Static tokens in Secrets do not auto-renew; complete the lab within the window or update the credential properly. Never record tokens in Git, logs, or transcripts. `automountServiceAccountToken: false` does not stop someone authorized for TokenRequest from issuing a token for the lab.
 
-## 10. AppProject giới hạn repo, namespace và loại resource
+## 10. AppProject restricting repo, namespace, and resource kinds
 
-Tạo AppProject do nền tảng sở hữu trong namespace Argo CD. Thay repo và URL server bằng giá trị thật của lab:
+Create a platform-owned AppProject in the Argo CD namespace. Replace repo and server URLs with real lab values:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -323,11 +323,11 @@ spec:
         - p, proj:team-a-lab:deployer, applications, sync, team-a-lab/team-a-probe, allow
 ```
 
-Project lab không cho phép resource cấp cluster và chỉ cho ConfigMap ở cấp namespace. Các policy role minh họa quyền get/sync một Application cụ thể; nhóm SSO phải được cấu hình đúng và cần kiểm tra những quyền khác mà người dùng đã có từ cấu hình chung. Không gán sẵn quyền quản trị AppProject hoặc cluster registration cho nhóm chỉ cần deploy ứng dụng.
+The lab project forbids cluster-scoped resources and allows only ConfigMaps at namespace scope. The role policies illustrate get/sync permissions on one specific Application; SSO groups must be configured properly, and check any broader permissions users already inherit from global config. Do not pre-grant AppProject or cluster registration management rights to a group that only needs to deploy apps.
 
-Việc project cho phép namespace không có nghĩa credential đã được cấp Role. Ngược lại, Role cho phép ghi không tự mở destination trong project. Hai cấu hình cùng cần đúng. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+The project permitting a namespace does not mean the credential already has a Role. Conversely, a Role permitting writes does not open the destination in the project. Both configurations must align. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Repo lab chứa `probe/configmap.yaml`:
+The lab repo contains `probe/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -339,7 +339,7 @@ data:
   marker: v1
 ```
 
-Application tạo trong namespace quản lý:
+Application created in the management namespace:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -351,20 +351,20 @@ spec:
   project: team-a-lab
   source:
     repoURL: https://git.example.com/team-a/access-lab.git
-    targetRevision: '<COMMIT_SHA_THUC_CUA_LAB>'
+    targetRevision: '<ACTUAL_LAB_COMMIT_SHA>'
     path: probe
   destination:
     name: workload-dev-team-a
     namespace: team-a
 ```
 
-Thay commit placeholder trước khi apply. Không có `automated`, `CreateNamespace=true` hay Namespace trong repo. `team-a` đã được nền tảng tạo trước. Application dùng tên đăng ký mà Secret lab đã khai báo; AppProject dùng server thực tương ứng.
+Replace the commit placeholder before applying. No `automated`, `CreateNamespace=true`, or Namespace in the repo. `team-a` was pre-created by the platform. The Application uses the registration name declared by the lab Secret; AppProject uses the corresponding actual server.
 
-Trước khi sync, người được giao quyền cần đọc destination và diff. Nếu đang dùng Argo CD admin để chuẩn bị, vẫn phải kiểm tra lại luồng bằng tài khoản team để chứng minh Argo CD RBAC đúng như thiết kế.
+Before syncing, the designated user should inspect destination and diff. Even if an Argo CD admin sets things up, still verify the flow with a team account to prove Argo CD RBAC matches the design.
 
-## 11. Kiểm chứng quyền được cấp và thao tác thành công
+## 11. Verifying granted permissions and successful operations
 
-Trước tiên, kiểm tra quyền của đúng ServiceAccount trên cluster đích. Các lệnh sau dùng danh tính bootstrap có quyền impersonation:
+First, verify permissions of the target ServiceAccount. These commands use a bootstrap identity with impersonation rights:
 
 ```bash
 kubectl --context workload-dev auth can-i create configmaps -n team-a \
@@ -381,11 +381,11 @@ kubectl --context workload-dev auth can-i create customresourcedefinitions.apiex
   --as=system:serviceaccount:argocd-access:argocd-team-a
 ```
 
-Với đúng các binding lab và không có quyền bổ sung, kỳ vọng lần lượt là `yes`, `yes`, `no`, `no`, `no`, `no`. Nếu thấy `yes` ngoài phạm vi, kiểm tra binding khác, quyền theo nhóm và chính sách authorizer đang dùng. Một Role mới hẹp không thu hồi binding rộng có sẵn.
+With exact lab bindings and no extra permissions, expected results are `yes`, `yes`, `no`, `no`, `no`, `no` respectively. If you see an out-of-scope `yes`, inspect other bindings, group memberships, and the active authorizer policy. A new narrow Role does not revoke an existing broad binding.
 
-`--as` cần quyền impersonation của người gọi. Nó kiểm tra phân quyền cho danh tính mô phỏng, không kiểm tra token trong Secret còn hạn hay kết nối từ Argo CD. Nếu hệ thống có quyền theo group đặc thù, phải tái hiện đúng user/group hoặc kiểm tra bằng credential thực trong một phiên được bảo vệ.
+`--as` requires impersonation permission on the caller. It tests authorization for the simulated identity, not whether the Secret's token is valid or whether Argo CD can connect. If the system grants permissions by specific groups, reproduce exact users/groups or test with the real credential in a protected session.
 
-Sau đó dùng Argo CD sync phép thử:
+Next, use Argo CD to sync the probe:
 
 ```bash
 argocd cluster list
@@ -397,15 +397,15 @@ kubectl --context workload-dev -n team-a get configmap team-a-probe \
   -o jsonpath='{.data.marker}'
 ```
 
-Kết quả cuối phải là `v1` tại cluster đích. Sửa marker thành `v2` trong Git, cập nhật desired revision theo nguồn quản lý Application, xem diff và sync lại. Đọc ConfigMap live để chứng minh thao tác cập nhật cũng hoạt động, không chỉ create lần đầu.
+The final result must be `v1` on the target cluster. Change `marker` to `v2` in Git, update the desired revision via the Application's managing source, inspect diff, and sync again. Read the live ConfigMap to prove update operations work too, not just initial creation.
 
-Không dùng kubeconfig quản trị để apply ConfigMap rồi xem đó là bằng chứng credential Argo CD đủ quyền. Bằng chứng cần đi qua chính luồng sync đang thiết kế.
+Do not use an admin kubeconfig to apply the ConfigMap and treat that as proof that the Argo CD credential has sufficient permissions. Evidence must pass through the designed sync flow itself.
 
-## 12. Thử các thao tác phải bị từ chối
+## 12. Testing operations that must be denied
 
-Một mô hình phân quyền chưa được kiểm chứng đầy đủ nếu chỉ có thao tác thành công. Cần xác nhận cả namespace khác và resource cấp cluster không nhận được quyền ngoài dự định.
+An authorization model is not fully verified with positive tests alone. Confirm that other namespaces and cluster-scoped resources receive no unintended permissions.
 
-Để kiểm tra Kubernetes từ chối ghi sang `team-b` mà không lưu resource, người bootstrap có thể dùng server-side dry-run với impersonation:
+To test that Kubernetes rejects writes to `team-b` without persisting a resource, the bootstrapper can run server-side dry-run with impersonation:
 
 ```bash
 kubectl --context workload-dev -n team-b \
@@ -414,53 +414,53 @@ kubectl --context workload-dev -n team-b \
   --dry-run=server -o name
 ```
 
-Kỳ vọng là lỗi Forbidden cho create ConfigMap trong `team-b`. Dry-run vẫn đi qua API server và kiểm tra quyền; không dùng `--dry-run=client` vì chỉ render local sẽ không kiểm tra authorizer của cluster đích. Đây vẫn là phép thử danh tính mô phỏng, cần đọc cùng phép sync bằng credential thật ở phần trước.
+Expect a `Forbidden` error for creating a ConfigMap in `team-b`. Server-side dry-run still traverses the API server and checks authorization; do not use `--dry-run=client` because client-only rendering will not query the target cluster's authorizer. This remains a simulated-identity check, to be read alongside the real-credential sync test from the previous section.
 
-Ở tầng AppProject, tạo một bản thử riêng của Application với destination `team-b`, giữ project `team-a-lab`, rồi đọc conditions; project phải từ chối destination. Không thay Application baseline đang dùng để “thử nhanh”, vì có thể thay đích của một ứng dụng đã được quản lý.
+At the AppProject layer, create a separate test copy of the Application targeting `team-b` while keeping project `team-a-lab`, then inspect conditions; the project must reject the destination. Do not modify the baseline Application in use for a "quick test", as that can alter an already managed app's target.
 
-Nếu repo thử chứa Namespace hoặc CRD, project lab không được cho phép loại resource đó. Trước khi làm phép thử này, bảo đảm repo và Application chỉ dành cho lab; không mở rộng whitelist chỉ để thấy Kubernetes RBAC tiếp tục chặn. Phép can-i và dry-run đã giúp kiểm chứng lớp Kubernetes riêng mà không cần nới project.
+If a test repo contains a Namespace or CRD, the lab project must not allow those resource kinds. Before running this test, ensure the repo and Application are dedicated to the lab; do not widen the whitelist just to watch Kubernetes RBAC block it next. The `can-i` and dry-run checks already verify the Kubernetes layer separately without loosening the project.
 
-| Phép thử | Lớp cần chặn | Bằng chứng |
+| Test | Layer expected to block | Evidence |
 |---|---|---|
-| Người không được giao quyền yêu cầu sync | Argo CD RBAC | Permission denied tại Argo CD |
-| Application chọn `team-b` với project hiện tại | AppProject | Destination không được cho phép |
-| Danh tính triển khai create ConfigMap tại `team-b` | Kubernetes RBAC | Forbidden hoặc can-i trả no |
-| Danh tính triển khai create Namespace/CRD | Kubernetes RBAC | Can-i trả no |
-| Role cho phép ConfigMap, manifest hợp lệ trong `team-a` | Luồng hợp lệ | Sync thành công, resource đúng đích |
+| Unauthorized user requests sync | Argo CD RBAC | Permission denied at Argo CD |
+| Application picks `team-b` under current project | AppProject | Destination not permitted |
+| Deployment identity creates ConfigMap in `team-b` | Kubernetes RBAC | Forbidden or `can-i` returns `no` |
+| Deployment identity creates Namespace/CRD | Kubernetes RBAC | `can-i` returns `no` |
+| Role permits ConfigMap, valid manifest in `team-a` | Permitted flow | Sync succeeds, resource on right target |
 
-Thử nghiệm đạt khi các thao tác bị chặn đúng lớp và thao tác hợp lệ vẫn chạy. Một lỗi render Helm, token hết hạn hoặc API timeout không phải bằng chứng RBAC đã chặn đúng phạm vi.
+Testing passes when unauthorized operations are blocked at the right layer and valid operations still succeed. A Helm render error, expired token, or API timeout is not evidence that RBAC enforced the intended scope.
 
-## 13. Những quyền namespaced vẫn có tác động lớn
+## 13. Namespaced permissions still carry major impact
 
-Phạm vi namespace là một ranh giới quan trọng, nhưng quyền rộng bên trong namespace cũng cần được hiểu đúng. Đọc Secret có thể tiếp cận credential; tạo workload có thể cho phép workload sử dụng ServiceAccount hoặc mount dữ liệu có sẵn trong namespace; quyền exec vào Pod có thể cho phép truy cập dữ liệu của tiến trình.
+Namespace scope is an important boundary, yet broad permissions inside a namespace must also be understood accurately. Reading Secrets can expose credentials; creating workloads can allow workloads to use a ServiceAccount or mount existing data in the namespace; Pod exec permission can expose process data.
 
-Vì vậy một namespace chứa ServiceAccount đặc quyền, secret dùng chung hoặc Pod có quyền mạnh không phải vùng an toàn để cấp quyền ghi tùy ý. Cần phối hợp RBAC với admission, chính sách Pod, quản lý ServiceAccount và cách chia namespace. Tham khảo [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Therefore, a namespace holding privileged ServiceAccounts, shared secrets, or powerful Pods is not a safe zone for arbitrary write access. Pair RBAC with admission, Pod policies, ServiceAccount management, and namespace segmentation. See [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Cũng cần xem những quyền như `bind`, `escalate`, `impersonate`, sửa RoleBinding hoặc phát hành token cho ServiceAccount khác. Đừng thêm chúng vào vai trò deploy chung chỉ vì một chart có resource RBAC. Kubernetes có cơ chế hạn chế tạo/bind role vượt quyền, nhưng thiết kế vẫn phải xác định ai được thay đổi phân quyền và tại sao.
+Also scrutinize permissions such as `bind`, `escalate`, `impersonate`, editing RoleBindings, or issuing tokens for other ServiceAccounts. Do not add them to a generic deploy role merely because a chart includes RBAC resources. Kubernetes enforces anti-escalation checks when creating/binding roles, yet designs must still define who may change authorization and why.
 
-Trong quản lý GitOps nhiều team, cần phân biệt quyền sửa repo ứng dụng với quyền sửa repo nền tảng. Người có thể đưa manifest vào một Application đặc quyền có thể tác động theo quyền triển khai của Application đó. Review Git, ownership path và project/credential hẹp phải cùng nhất quán với ranh giới được giao.
+In multi-team GitOps management, distinguish write access to application repos from write access to platform repos. Anyone able to introduce manifests into a privileged Application can act with that Application's deployment permissions. Git reviews, path ownership, and narrow projects/credentials must all align with assigned boundaries.
 
-Không đặt namespace chứa Argo CD, credential quản lý cluster hoặc controller nền tảng vào cùng phạm vi ghi của team chỉ cần quản lý ứng dụng. Namespace-scoped installation của Argo CD, nếu được dùng, cũng là lựa chọn về cài đặt/thẩm quyền của instance; nó không tự chứng minh credential của mọi cluster từ xa đều đã được giới hạn như nhau.
+Do not place the namespace hosting Argo CD, cluster management credentials, or platform controllers inside the write scope of a team that only needs to manage applications. A namespace-scoped installation of Argo CD, if used, is also a choice about instance installation/authority; it does not automatically prove every remote cluster's credentials are equally constrained.
 
-## 14. Chẩn đoán và duy trì quyền sau thay đổi
+## 14. Diagnosing and maintaining permissions after changes
 
-Khi sync lỗi, xác định lỗi nằm ở tầng nào trước khi thay RBAC:
+When sync fails, identify which layer failed before modifying RBAC:
 
-| Dấu hiệu | Kiểm tra trước | Không nên suy ra |
+| Symptom | Check first | Do not infer |
 |---|---|---|
-| Người dùng không được sync | Argo CD RBAC, group và project role | Credential Kubernetes thiếu quyền |
-| Repo/destination/resource không được phép | AppProject và manifest render ra | Cần cấp cluster-admin |
-| HTTP 401 | Token, audience, thời hạn và cơ chế xác thực | RoleBinding chắc chắn sai |
-| HTTP 403 có user/resource/verb cụ thể | RBAC của đúng danh tính đích | Mở wildcard cho mọi API group |
-| Cache list resource bị từ chối | Phạm vi đọc, respect RBAC, discovery/cache của phiên bản | Mọi quyền ghi cũng phải mở toàn cluster |
-| Namespace không tồn tại | Quy trình cấp namespace và sync options | Team phải được tạo Namespace |
-| CRD chưa có | Nguồn bootstrap và chủ sở hữu operator | Workload Application cần tự quản lý CRD |
-| Resource bị admission từ chối | Policy và nội dung manifest | RBAC rộng hơn sẽ giải quyết |
+| User cannot sync | Argo CD RBAC, groups, and project roles | Kubernetes credential lacks permissions |
+| Repo/destination/resource not permitted | AppProject and rendered manifests | Need to grant `cluster-admin` |
+| HTTP 401 | Token, audience, expiration, and auth mechanism | RoleBinding must be wrong |
+| HTTP 403 citing specific user/resource/verb | RBAC of the exact target identity | Open wildcard across all API groups |
+| Cache list resource denied | Read scope, `respectRBAC`, version discovery/cache | All write permissions must also open cluster-wide |
+| Namespace does not exist | Namespace provisioning workflow and sync options | Team must be allowed to create Namespaces |
+| CRD missing | Bootstrap source and operator owner | Workload Application should manage CRDs itself |
+| Resource rejected by admission | Policy and manifest contents | Broader RBAC will solve it |
 
-Đọc message của operation, Application conditions, log controller và audit Kubernetes khi có. Ghi lại tên ServiceAccount, server, API group, resource/subresource, verb và namespace liên quan; không xuất token hoặc toàn bộ Cluster Secret vào báo cáo.
+Read operation messages, Application conditions, controller logs, and Kubernetes audit logs when available. Record the ServiceAccount name, server, API group, resource/subresource, verb, and namespace involved; never paste tokens or full Cluster Secrets into reports.
 
-Khi chart được nâng cấp, xem lại manifest render: bản mới có thể thêm resource, đổi API group, thêm hook Job hoặc bắt đầu quản lý RBAC. Cấp quyền theo nhu cầu mới đã được đánh giá, rồi lặp lại cả phép thử hợp lệ và phép thử bị chặn. Rollback ứng dụng không tự hoàn tác các quyền đã mở thêm hoặc thay đổi cluster-scoped resource do nền tảng triển khai.
+When a chart is upgraded, review rendered manifests: the new version may add resources, change API groups, add hook Jobs, or start managing RBAC. Grant permissions per assessed new requirements, then repeat both positive and negative tests. Rolling back an application does not automatically revert newly opened permissions or platform-deployed cluster-scoped resources.
 
-Khi thu hồi quyền team, cần xét người/token Argo CD, nguồn Git, Application/ApplicationSet, credential cluster và binding Kubernetes. Xóa một RoleBinding đích có thể làm lần reconcile hoặc prune sau thất bại; xóa Application có finalizer có thể kích hoạt xóa workload. Quyết định giữ/xóa workload và chuyển ownership trước khi thu hồi từng lớp.
+When revoking team permissions, consider Argo CD users/tokens, Git sources, Applications/ApplicationSets, cluster credentials, and Kubernetes bindings. Deleting a target RoleBinding can cause future reconciliations or prunes to fail; deleting an Application with finalizers can trigger workload deletion. Decide workload retention/deletion and ownership handover before revoking each layer.
 
-Một phạm vi namespace được giao rõ ràng cần trả lời được: ai được yêu cầu sync, Application nào được dùng repo/đích nào, credential đích là ai, được đọc/ghi resource gì, có được quản lý Namespace/CRD không, và bằng chứng nào cho thấy thao tác ngoài phạm vi bị chặn. Khi trả lời được bằng cấu hình cùng kết quả thực hành, đội ứng dụng có thể vận hành phần được giao mà không cần mang theo quyền quản trị toàn cluster.
+A clearly assigned namespace scope must answer: who can request sync, which Applications can use which repos/targets, who the target credential is, what resources it can read/write, whether it can manage Namespaces/CRDs, and what evidence shows out-of-scope actions are blocked. When answered with both configuration and hands-on results, application teams can operate their assigned scope without carrying cluster-wide administrative privileges.

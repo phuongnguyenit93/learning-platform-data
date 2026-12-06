@@ -1,56 +1,56 @@
-# Thông điệp sai thứ tự khi tăng concurrency, gửi lại hoặc failover
+# Out-of-Order Messages Under Increased Concurrency, Redelivery, or Failover
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Điều tra và khắc phục tình trạng message được xử lý sai thứ tự trong Apache ActiveMQ Classic và Artemis khi tăng số consumer, xảy ra rollback/redelivery, chuyển DLQ/replay hoặc broker/client failover. Trọng tâm là xác định **thứ tự bị thay đổi ở producer, broker dispatch, consumer xử lý hay commit nghiệp vụ**, sau đó chọn mức bảo đảm phù hợp: toàn queue, từng nhóm nghiệp vụ hoặc từng aggregate.
+> **Chapter:** Troubleshooting  
+> **Scope:** Investigating and resolving out-of-order message processing in Apache ActiveMQ Classic and Artemis when scaling consumers, handling rollbacks/redeliveries, DLQ moves/replays, or broker/client failovers. The focus is pinpointing whether **ordering changed at the producer, broker dispatch, consumer processing, or business commit**, then choosing the right guarantee level: queue-wide, business group, or per-aggregate.
 
-Một queue có thể nhận message theo thứ tự `A-1, A-2, A-3`, nhưng log ứng dụng lại ghi `A-2 completed` trước `A-1`. Điều đó chưa đủ để kết luận broker đã đảo message. Có thể broker dispatch theo thứ tự nhưng hai consumer xử lý song song; `A-1` bị rollback rồi redeliver sau `A-2`; hoặc client mất kết nối sau khi gửi khiến producer retry và tạo duplicate. Khi tăng concurrency, các trường hợp này xuất hiện thường xuyên hơn nếu hệ thống đang dựa vào một giả định ngầm rằng “FIFO của queue đồng nghĩa với thứ tự hoàn tất nghiệp vụ”.
+A queue can receive messages in order `A-1, A-2, A-3`, yet application logs record `A-2 completed` before `A-1`. That alone does not prove the broker reordered messages. The broker may have dispatched in order while two consumers executed in parallel; `A-1` may have rolled back and redelivered after `A-2`; or a lost connection after sending caused the producer to retry and create a duplicate. When concurrency increases, these scenarios appear more often if the system relies on an implicit assumption that "queue FIFO equals business completion order."
 
-**FIFO ở broker, thứ tự dispatch, thứ tự handler bắt đầu và thứ tự commit database là bốn điều khác nhau.** Runbook phải đo riêng từng mốc và chỉ ra hợp đồng thứ tự mà nghiệp vụ thực sự cần.
+**Broker FIFO, dispatch order, handler start order, and database commit order are four different things.** Your runbook must measure each milestone separately and state the exact ordering contract the business actually needs.
 
-## 1. Xác định chính xác “sai thứ tự” ở tầng nào
+## 1. Identify Which Layer Broke Ordering
 
-Trước khi chỉnh prefetch hoặc giảm concurrency, cần thống nhất thứ tự nào bị vi phạm:
+Before tuning prefetch or cutting concurrency, agree on which ordering invariant was violated:
 
-| Tầng | Ví dụ quan sát | Ý nghĩa |
+| Layer | Observed example | Meaning |
 |---|---|---|
-| **Publish order** | Producer phát sequence 101, 102, 103 nhưng broker nhận 102, 101, 103. | Producer nhiều thread/session, retry hoặc upstream đã gửi khác thứ tự. |
-| **Broker enqueue order** | Broker nhận 101 trước 102 nhưng queue browse/dispatch cho thấy 102 trước 101. | Kiểm tra priority, scheduled delivery, expiration, redelivery, routing và provider semantics. |
-| **Dispatch order** | Broker giao 101 cho consumer A, 102 cho consumer B. | Dispatch có thể đúng thứ tự; chưa nói được consumer nào hoàn tất trước. |
-| **Handler start order** | B bắt đầu xử lý 102 trước khi A bắt đầu 101. | Prefetch/buffer, callback scheduling hoặc nhiều consumer làm thay đổi thứ tự bắt đầu. |
-| **Business commit order** | Database commit 102 trước 101. | Xử lý song song, transaction duration hoặc downstream concurrency làm đảo thứ tự nghiệp vụ. |
-| **Observed/log order** | Log collector hiển thị 102 trước 101. | Clock skew, log buffering hoặc thứ tự ingest có thể khác thứ tự thực tế. |
+| **Publish order** | Producer emits sequences 101, 102, 103, yet broker receives 102, 101, 103. | Multi-threaded/multi-session producer, retries, or upstream sent out of order. |
+| **Broker enqueue order** | Broker receives 101 before 102, yet queue browse/dispatch shows 102 before 101. | Check priorities, scheduled delivery, expiration, redelivery, routing, and provider semantics. |
+| **Dispatch order** | Broker dispatches 101 to consumer A, 102 to consumer B. | Dispatch may be in order; does not dictate which consumer finishes first. |
+| **Handler start order** | B begins processing 102 before A begins 101. | Prefetch/buffering, callback scheduling, or multiple consumers alter start order. |
+| **Business commit order** | Database commits 102 before 101. | Parallel execution, transaction duration, or downstream concurrency reordered business state. |
+| **Observed/log order** | Log collector displays 102 before 101. | Clock skew, log buffering, or ingest order can differ from actual execution order. |
 
-Một sự cố chỉ được gọi là **broker ordering defect** sau khi có bằng chứng message đã được enqueue theo đúng thứ tự, không có priority/scheduled/expiry/selector/retry làm thay đổi tập message, và broker thực sự dispatch sai theo hợp đồng đã cấu hình.
+An incident qualifies as a **broker ordering defect** only after proving messages were enqueued in order, no priorities/schedules/expiry/selectors/retries altered the set, and the broker genuinely dispatched out of order relative to its configured contract.
 
-### 1.1. Dùng sequence theo business key
+### 1.1. Use per-business-key sequences
 
-Mỗi sự kiện cần có tối thiểu:
+Each event needs at minimum:
 
-- `aggregateId` hoặc business key: ví dụ `order-4821`.
-- `aggregateSequence`: số tăng đơn điệu trong phạm vi aggregate đó.
-- `eventId`: định danh bất biến để deduplicate.
-- `producerId`/source và thời điểm tạo event.
-- `JMSMessageID`, `JMSCorrelationID`, `JMSRedelivered` và consumer instance ở phía nhận.
+- `aggregateId` or business key: e.g., `order-4821`.
+- `aggregateSequence`: monotonically increasing number scoped to that aggregate.
+- `eventId`: immutable identifier for deduplication.
+- `producerId`/source and event creation timestamp.
+- `JMSMessageID`, `JMSCorrelationID`, `JMSRedelivered`, and consumer instance on the receiving side.
 
-Sequence phải được cấp tại source of truth (ví dụ transaction database/outbox), không lấy timestamp của nhiều máy làm thứ tự tuyệt đối. Hai event có timestamp gần nhau có thể bị clock skew; sequence theo aggregate mới thể hiện quan hệ trước/sau do nghiệp vụ xác định.
+Sequences must be assigned at the source of truth (e.g., database transaction/outbox), never relying on multi-host timestamps for strict ordering. Two events with close timestamps can suffer clock skew; per-aggregate sequences capture true business precedence.
 
-### 1.2. Ghi log đủ mốc để dựng lại timeline
+### 1.2. Log sufficient milestones to reconstruct the timeline
 
-| Trường | Ghi ở đâu | Dùng để |
+| Field | Where to log | Purpose |
 |---|---|---|
-| `eventId`, `aggregateId`, `aggregateSequence` | Producer, consumer và database | Ghép một business event qua toàn luồng. |
-| `JMSMessageID`, `JMSCorrelationID` | Sau send và khi receive | Theo dõi một lần gửi/delivery của broker. |
-| `producerSessionId`, `producerInstance` | Producer | Phát hiện nhiều session/instance cùng phát một key. |
-| `consumerInstance`, `consumerThread` | Consumer | Xác định concurrency và nơi thực thi. |
-| `deliveryAttempt`, `JMSRedelivered` | Consumer | Phân biệt lần giao đầu với redelivery. |
-| `publishedAt`, `handlerStartedAt`, `handlerCompletedAt`, `dbCommittedAt` | Ứng dụng | So sánh các mốc xử lý. |
-| `brokerName`, `connectionId`, `failoverEpoch` | Client/broker logs nếu có | Nhận biết reconnect hoặc chuyển broker. |
+| `eventId`, `aggregateId`, `aggregateSequence` | Producer, consumer, and database | Link one business event end-to-end. |
+| `JMSMessageID`, `JMSCorrelationID` | After send and upon receive | Track a single broker send/delivery. |
+| `producerSessionId`, `producerInstance` | Producer | Detect multiple sessions/instances publishing the same key. |
+| `consumerInstance`, `consumerThread` | Consumer | Identify concurrency and execution host/thread. |
+| `deliveryAttempt`, `JMSRedelivered` | Consumer | Distinguish initial delivery from redelivery. |
+| `publishedAt`, `handlerStartedAt`, `handlerCompletedAt`, `dbCommittedAt` | Application | Compare processing milestones. |
+| `brokerName`, `connectionId`, `failoverEpoch` | Client/broker logs where available | Detect reconnects or broker failovers. |
 
-Không ghi payload nhạy cảm vào log. Dùng event ID, aggregate key đã được bảo vệ, sequence và hash để điều tra.
+Never log sensitive payloads. Event IDs, protected aggregate keys, sequences, and hashes suffice for investigations.
 
-## 2. Vì sao tăng concurrency làm lộ lỗi thứ tự?
+## 2. Why Increasing Concurrency Exposes Ordering Bugs
 
-Với một consumer xử lý tuần tự, handler thường hoàn tất message trước khi bắt đầu message tiếp theo. Khi có nhiều consumers, broker có thể dispatch message kế tiếp trong lúc consumer trước vẫn đang xử lý. Vì vậy:
+With a single sequential consumer, the handler normally completes one message before starting the next. With multiple consumers, the broker can dispatch the next message while an earlier consumer is still working. Therefore:
 
 ```mermaid
 sequenceDiagram
@@ -64,60 +64,60 @@ sequenceDiagram
     DB-->>C2: committed
     C1->>DB: commit seq=41
     DB-->>C1: committed
-    Note over DB: Commit order 42 rồi 41
+    Note over DB: Commit order 42 then 41
 ```
 
-Broker có thể đã dispatch đúng `41` rồi `42`, nhưng business state bị cập nhật sai thứ tự. Ví dụ `seq=41` đặt trạng thái đơn hàng thành `PAID`, còn `seq=42` đặt thành `SHIPPED`; nếu 42 commit trước rồi 41 commit sau, trạng thái cuối có thể quay lùi về `PAID`.
+The broker may have dispatched `41` then `42` in order, yet business state updated out of order. For example, `seq=41` sets order status to `PAID` and `seq=42` sets it to `SHIPPED`; if 42 commits first and 41 commits second, final state can regress to `PAID`.
 
-### 2.1. Các nguồn đảo thứ tự thường gặp
+### 2.1. Common sources of reordering
 
-1. **Nhiều producer sessions:** các thread/instances phát cùng aggregate qua nhiều session, không có một sequencer chung.
-2. **Competing consumers:** message kế tiếp được giao cho consumer khác trong khi message trước còn xử lý.
-3. **Prefetch/client buffer:** broker đã dispatch trước nhiều message; client có thể xử lý callback hoặc công việc downstream theo lịch khác.
-4. **Handler bất đồng bộ:** listener đưa công việc vào executor rồi return; JMS callback order không còn là business completion order.
-5. **Transaction duration:** message trước gọi downstream chậm, message sau commit nhanh hơn.
-6. **Rollback/redelivery:** message chưa ACK được giao lại sau các message đã được xử lý.
-7. **Retry queue hoặc scheduled redelivery:** message lỗi quay lại muộn hơn các message tiếp theo.
-8. **Priority/expiration/selectors:** broker có thể dispatch message ưu tiên cao trước hoặc loại message hết hạn; đây là policy chứ không nhất thiết là lỗi FIFO.
-9. **Failover/reconnect:** delivery in-flight có thể được giao lại; producer có thể không biết send/commit trước reconnect đã thành công hay chưa.
-10. **DLQ replay:** message cũ được gửi lại sau khi các message mới hơn đã hoàn tất.
+1. **Multiple producer sessions:** threads/instances emit the same aggregate across separate sessions without a shared sequencer.
+2. **Competing consumers:** the next message goes to another consumer while the earlier message is still running.
+3. **Prefetch/client buffers:** the broker pre-dispatches many messages; the client schedules callbacks or downstream work in a different order.
+4. **Async handlers:** listeners offload work to an executor and return; JMS callback order no longer matches business completion order.
+5. **Transaction duration variance:** an earlier message hits slow downstream calls while a later message commits faster.
+6. **Rollback/redelivery:** an unACKed message redelivers after later messages already processed.
+7. **Retry queues or scheduled redelivery:** a failed message returns later than subsequent messages.
+8. **Priority/expiration/selectors:** the broker may prioritize high-priority messages or drop expired ones; that is policy, not necessarily a FIFO bug.
+9. **Failover/reconnect:** in-flight deliveries may redeliver; producers may not know whether prior sends/commits succeeded.
+10. **DLQ replay:** older messages are resent after newer messages already completed.
 
-### 2.2. Thứ tự toàn cục hay thứ tự theo aggregate?
+### 2.2. Global ordering vs. per-aggregate ordering
 
-Nhiều hệ thống không cần mọi message trong queue có thứ tự toàn cục. Ví dụ đơn hàng `A` cần tuần tự, đơn hàng `B` cũng cần tuần tự, nhưng A và B có thể xử lý song song:
+Many systems do not require every message in a queue to be globally ordered. Order `A` needs sequential processing, and order `B` needs sequential processing, yet A and B can run concurrently:
 
 ```text
 order-A: 1 -> 2 -> 3 -> 4
 order-B: 1 -> 2 -> 3
 
-Có thể xử lý đồng thời:
+Can process concurrently:
   Consumer-1: order-A
   Consumer-2: order-B
 ```
 
-Nếu ép một consumer cho toàn queue, throughput của mọi aggregate bị giới hạn bởi một luồng. Nếu dùng **message grouping theo business key**, mỗi group được gán cho một consumer tại một thời điểm; nhiều group khác nhau vẫn có thể chạy song song. Đây thường là điểm cân bằng phù hợp hơn giữa throughput và thứ tự.
+Forcing one consumer for the entire queue caps throughput across all aggregates to one thread. Using **message grouping by business key** assigns each group to one consumer at a time while different groups run concurrently. This is usually the right balance between throughput and order.
 
-## 3. Kiểm tra producer trước khi chỉnh broker
+## 3. Check the Producer Before Tuning the Broker
 
-JMS ordering guarantee gắn với session/producer semantics; nó không tự sắp xếp các event được phát đồng thời từ nhiều session theo business sequence. Nếu hai thread dùng hai session độc lập, message của aggregate `order-4821` có thể đến broker theo thứ tự khác với thứ tự event được tạo ở database.
+JMS ordering guarantees bind to session/producer semantics; they do not automatically sort events published concurrently from multiple sessions by business sequence. If two threads use independent sessions, messages for aggregate `order-4821` can arrive at the broker in a different order than created in the database.
 
-### 3.1. Các lỗi producer thường gặp
+### 3.1. Common producer mistakes
 
-- Dùng một shared JMS session/context từ nhiều threads dù session không thread-safe.
-- Mỗi thread tự tạo producer/session rồi gửi event cùng aggregate mà không serialize theo sequence.
-- Gửi event sau khi commit database nhưng outbox poller chạy nhiều worker không partition theo aggregate.
-- Retry send sau timeout mà không giữ `eventId`, tạo bản sao với message ID mới.
-- Gửi event từ hai application instances mà không có cơ chế phân vùng key hoặc sequence authoritative.
+- Sharing a single JMS session/context across threads even though sessions are not thread-safe.
+- Creating a producer/session per thread and publishing events for the same aggregate without serializing by sequence.
+- Publishing after DB commit via a multi-worker outbox poller not partitioned by aggregate.
+- Retrying sends after timeout without preserving `eventId`, creating duplicates with new message IDs.
+- Publishing from two application instances without key partitioning or an authoritative sequence.
 
-### 3.2. Giải pháp ở producer
+### 3.2. Producer-side solutions
 
-1. Cấp `aggregateSequence` trong cùng transaction cập nhật aggregate/outbox.
-2. Dùng `eventId` ổn định qua mọi lần retry.
-3. Partition outbox publisher theo aggregate key, hoặc serialize send cho từng key.
-4. Không chia sẻ `Session`/`JMSContext` giữa threads; dùng session/context riêng cho từng worker.
-5. Khi publish đồng thời, chỉ yêu cầu thứ tự theo key nếu hệ thống có thể giữ mọi event của key đó đi qua cùng logical lane.
+1. Assign `aggregateSequence` in the same transaction that updates the aggregate/outbox.
+2. Keep `eventId` stable across all retries.
+3. Partition outbox publishers by aggregate key, or serialize sends per key.
+4. Never share `Session`/`JMSContext` across threads; give each worker its own session/context.
+5. When publishing concurrently, require per-key order only if all events for a key route through the same logical lane.
 
-Ví dụ schema outbox tối thiểu:
+Minimal outbox schema example:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -131,11 +131,11 @@ CREATE TABLE outbox_event (
 );
 ```
 
-Unique constraint ngăn hai event của cùng aggregate dùng chung sequence. Publisher phải lấy event theo `aggregate_id, aggregate_sequence` và không phát sequence kế tiếp khi sequence trước chưa được gửi theo policy đã chọn. Nếu publisher chạy nhiều instances, cần khóa/partition lease để tránh hai worker cùng phát một aggregate.
+The unique constraint prevents two events of the same aggregate from sharing a sequence. Publishers must fetch events ordered by `aggregate_id, aggregate_sequence` and avoid publishing later sequences while an earlier sequence remains unsent per policy. Across multiple publisher instances, use locks/partition leases so two workers do not publish the same aggregate concurrently.
 
-### 3.3. Java: gửi message có group ID và sequence
+### 3.3. Java: sending messages with group ID and sequence
 
-Với Jakarta JMS, có thể gắn `JMSXGroupID` cùng sequence nghiệp vụ:
+With Jakarta JMS, attach `JMSXGroupID` alongside business sequence:
 
 ```java
 import jakarta.jms.JMSContext;
@@ -163,30 +163,30 @@ public final class GroupedOrderPublisher {
 }
 ```
 
-`JMSXGroupID` yêu cầu broker hỗ trợ message grouping. `aggregateSequence` và `eventId` là application properties; broker không tự kiểm tra sequence hoặc loại event trùng. Producer phải giữ sequence đúng và consumer vẫn phải kiểm tra thứ tự ở business layer.
+`JMSXGroupID` requires broker support for message grouping. `aggregateSequence` and `eventId` are application properties; the broker does not automatically validate sequences or reject duplicate event IDs. Producers must assign sequences correctly and consumers must still validate order at the business layer.
 
-## 4. Chọn đúng cơ chế giữ thứ tự
+## 4. Choose the Right Ordering Mechanism
 
-| Cơ chế | Mức bảo đảm | Throughput | Dùng khi |
+| Mechanism | Guarantee level | Throughput | Use when |
 |---|---|---|---|
-| Một consumer cho queue | Tuần tự ở consumer đó nếu handler đồng bộ và không offload công việc. | Thấp hơn khi handler chậm. | Queue nhỏ, cần thứ tự toàn cục hoặc dễ vận hành. |
-| Exclusive/single-active consumer | Một consumer active nhận queue; consumer khác standby/không cạnh tranh tùy broker. | Một lane xử lý. | Không thể thay đổi producer/message grouping và cần thứ tự queue-wide. |
-| Message groups (`JMSXGroupID`) | Tuần tự theo group/key, các group có thể song song. | Cao hơn một consumer khi có nhiều key. | Order theo orderId/customerId/accountId. |
-| Partitioned queues | Mỗi partition có consumer tuần tự riêng; key luôn vào cùng partition. | Scale theo số partition. | Lưu lượng lớn và có thể thiết kế routing theo key. |
-| Application sequence guard | Từ chối/stage event đến sai sequence; kiểm soát state tại database. | Phụ thuộc transaction/database. | Cần bảo vệ business state kể cả khi broker redelivery/failover. |
+| Single consumer on queue | Sequential on that consumer if handler is synchronous and does not offload | Lower when handlers are slow | Small queues needing global order or simple operations |
+| Exclusive/single-active consumer | One active consumer receives queue; others stay standby/non-competing per broker | Single processing lane | Cannot change producers/message grouping and need queue-wide order |
+| Message groups (`JMSXGroupID`) | Sequential per group/key; groups run concurrently | Higher than single consumer when many keys exist | Ordering per orderId/customerId/accountId |
+| Partitioned queues | Dedicated sequential consumer per partition; key always maps to same partition | Scales with partition count | High traffic where key-based routing is feasible |
+| Application sequence guard | Rejects/stages out-of-sequence events; enforces state in DB | Depends on transactions/DB | Business state protection required even across redelivery/failover |
 
-Không có một cài đặt broker nào bảo đảm **thứ tự business commit end-to-end** khi handler tạo side effect bất đồng bộ hoặc database transaction độc lập. Với nghiệp vụ quan trọng, kết hợp grouping/partitioning với sequence validation và idempotency.
+No single broker setting guarantees **end-to-end business commit order** if handlers trigger async side effects or independent DB transactions. For critical workflows, combine grouping/partitioning with sequence validation and idempotency.
 
-## 5. ActiveMQ Classic: exclusive consumer và message groups
+## 5. ActiveMQ Classic: Exclusive Consumers and Message Groups
 
-Classic hỗ trợ hai cách phổ biến để kiểm soát dispatch:
+Classic supports two common dispatch-ordering controls:
 
-- **Exclusive consumer:** broker chọn một consumer active cho queue; consumer khác không cùng nhận message bình thường trong thời gian exclusive consumer hoạt động. Khi consumer active mất kết nối, broker có thể chọn consumer khác.
-- **Message groups:** các message có cùng `JMSXGroupID` được gán cho cùng consumer để xử lý tuần tự trong group; group khác có thể đi tới consumer khác.
+- **Exclusive consumer:** the broker selects one active consumer for the queue; other consumers do not receive regular messages while it remains active. When the active consumer disconnects, the broker may select another.
+- **Message groups:** messages sharing a `JMSXGroupID` are pinned to one consumer for sequential handling within that group; other groups can route to other consumers.
 
-### 5.1. Exclusive consumer khi cần một lane queue-wide
+### 5.1. Exclusive consumer when a queue-wide single lane is needed
 
-Có thể khai báo policy cho một queue trong `activemq.xml`:
+Configure a queue policy in `activemq.xml`:
 
 ```xml
 <destinationPolicy>
@@ -199,13 +199,13 @@ Có thể khai báo policy cho một queue trong `activemq.xml`:
 </destinationPolicy>
 ```
 
-Hoặc dùng destination option `consumer.exclusive=true` khi tạo destination theo cú pháp Classic tương ứng. Chọn một cách cấu hình nhất quán và kiểm tra log broker để xác nhận consumer thực sự được chọn làm exclusive. Policy này làm giảm concurrency của **toàn queue**; nếu cần scale theo order ID, message groups phù hợp hơn.
+Or use destination option `consumer.exclusive=true` when creating the destination per Classic syntax. Choose one consistent configuration style and inspect broker logs to verify a consumer was selected as exclusive. This policy reduces concurrency for the **entire queue**; if scaling per order ID is needed, message groups fit better.
 
-Exclusive consumer không ngăn producer gửi cùng một event hai lần, không ngăn handler offload việc xử lý sang executor và không tạo atomic transaction với database. Nó chỉ giới hạn consumer dispatch lane của queue.
+Exclusive consumer does not prevent producers from sending the same event twice, does not prevent handlers from offloading work to an executor, and does not create atomic DB transactions. It only serializes queue consumer dispatch to one lane.
 
-### 5.2. Gửi message group trong Classic
+### 5.2. Sending message groups in Classic
 
-Classic JMS client dùng `javax.jms` trong nhiều bản 5.x. Message producer gắn group ID và sequence:
+Classic JMS clients use `javax.jms` in many 5.x releases. Message producers attach group ID and sequence:
 
 ```java
 import javax.jms.JMSException;
@@ -231,19 +231,19 @@ public final class ClassicGroupedMessage {
 }
 ```
 
-Gửi các message cùng `orderId` qua cùng một queue có hỗ trợ message grouping. Không tạo group ID ngẫu nhiên cho từng message; khi group ID thay đổi, broker không còn lý do giữ các message đó trên cùng consumer.
+Send messages sharing `orderId` through the same queue supporting message grouping. Never generate a random group ID per message; changing group IDs removes any reason for the broker to keep those messages on the same consumer.
 
-### 5.3. Khi nào dùng `JMSXGroupSeq`?
+### 5.3. When to use `JMSXGroupSeq`?
 
-Một số provider hỗ trợ `JMSXGroupSeq` để biểu thị sequence trong group và tín hiệu đóng group (ví dụ giá trị âm đặc biệt theo provider). Đây là hành vi cần xác minh theo **đúng broker/version**. Không dùng `JMSXGroupSeq` thay cho business sequence authoritative; ứng dụng vẫn nên mang `aggregateSequence` riêng để kiểm tra nghiệp vụ và replay.
+Some providers support `JMSXGroupSeq` to indicate sequence within a group and a group-close signal (e.g., special negative values depending on provider). This behavior must be verified against the **exact broker/version**. Do not use `JMSXGroupSeq` as a substitute for an authoritative business sequence; applications should still carry `aggregateSequence` for business validation and replays.
 
-## 6. Artemis: exclusive queue và message grouping
+## 6. Artemis: Exclusive Queues and Message Grouping
 
-Artemis hỗ trợ queue exclusive và message grouping. Exclusive queue chỉ có một consumer active tại một thời điểm theo cấu hình; message grouping phân phối các group tới consumers để xử lý song song giữa các group.
+Artemis supports exclusive queues and message grouping. An exclusive queue permits only one active consumer at a time per configuration; message grouping distributes groups across consumers for inter-group parallelism.
 
 ### 6.1. Exclusive queue
 
-Ví dụ cấu hình queue durable cho address `orders.ordered`:
+Example durable queue configuration on address `orders.ordered`:
 
 ```xml
 <addresses>
@@ -257,31 +257,31 @@ Ví dụ cấu hình queue durable cho address `orders.ordered`:
 </addresses>
 ```
 
-Đây là một phần tử trong `broker.xml`, không phải toàn bộ file cấu hình. Queue phải được provision đúng trên broker; kiểm tra schema của release đang chạy nếu cú pháp queue/address khác. Exclusive queue ưu tiên thứ tự dispatch đơn giản, đổi lại chỉ một consumer xử lý queue tại một thời điểm.
+This is a fragment inside `broker.xml`, not a standalone config file. The queue must be properly provisioned on the broker; verify schema syntax for your running release if queue/address syntax differs. Exclusive queues favor simple dispatch order at the cost of allowing only one active consumer at a time.
 
-### 6.2. Group ID trên Artemis
+### 6.2. Group ID on Artemis
 
-JMS client đặt property `JMSXGroupID` như ví dụ Jakarta ở mục 3.3. Artemis dùng group ID để gắn các message cùng group vào một consumer trong thời gian group ownership còn hiệu lực. Nhiều group có thể phân phối cho nhiều consumers; một group không nên bị xử lý song song bởi nhiều consumers nếu broker đang duy trì ownership đúng.
+JMS clients set `JMSXGroupID` as shown in the Jakarta example in Section 3.3. Artemis uses the group ID to pin messages of that group to one consumer while group ownership remains active. Multiple groups distribute across consumers; one group should not run concurrently across multiple consumers while the broker maintains ownership.
 
-Điều này không đảm bảo completion order nếu listener tự đẩy message vào executor hoặc gọi downstream bất đồng bộ rồi return. Giữ việc xử lý từng group tuần tự trong cùng consumer lane, hoặc dùng application sequencer/sequence guard.
+This does not guarantee completion order if listeners push messages into an executor or make async downstream calls and return immediately. Keep per-group processing sequential on the same consumer lane, or use an application sequencer/sequence guard.
 
-### 6.3. So sánh cấu hình
+### 6.3. Configuration comparison
 
-| Mục tiêu | ActiveMQ Classic | Artemis |
+| Goal | ActiveMQ Classic | Artemis |
 |---|---|---|
-| Một consumer active cho queue | `exclusiveConsumer="true"` trong destination policy hoặc destination option phù hợp. | `<exclusive>true</exclusive>` trên queue. |
-| Tuần tự theo key | `JMSXGroupID` message groups. | `JMSXGroupID` message grouping. |
-| Nhiều key xử lý song song | Nhiều groups được phân cho consumers. | Nhiều groups được phân cho consumers. |
-| Giới hạn prefetch/buffer | `ActiveMQPrefetchPolicy`, `queuePrefetch`. | `consumerWindowSize` của client. |
-| Bảo vệ thứ tự business | Sequence/version check ở ứng dụng. | Sequence/version check ở ứng dụng. |
+| One active consumer for queue | `exclusiveConsumer="true"` in destination policy or matching destination option | `<exclusive>true</exclusive>` on queue |
+| Sequential per key | `JMSXGroupID` message groups | `JMSXGroupID` message grouping |
+| Parallel across keys | Multiple groups distributed to consumers | Multiple groups distributed to consumers |
+| Bound prefetch/buffer | `ActiveMQPrefetchPolicy`, `queuePrefetch` | Client `consumerWindowSize` |
+| Protect business order | Application sequence/version checks | Application sequence/version checks |
 
-## 7. Prefetch và client buffer: giảm lượng message đang bay
+## 7. Prefetch and Client Buffers: Reducing In-Flight Messages
 
-Prefetch giúp broker tận dụng network và consumer throughput, nhưng giá trị lớn làm một consumer giữ nhiều message chưa hoàn tất. Nếu nhiều consumers cùng chạy, message đã dispatch cho consumer A có thể được xử lý chậm trong khi consumer B hoàn tất message đến sau. Khi rollback, message của A có thể được redeliver sau.
+Prefetch helps brokers maximize network and consumer throughput, yet high values let one consumer hold many incomplete messages. When multiple consumers run, messages dispatched to consumer A may process slowly while consumer B completes later messages. On rollback, A's messages may redeliver afterward.
 
-### 7.1. Classic: điều chỉnh queue prefetch
+### 7.1. Classic: tuning queue prefetch
 
-Ví dụ đặt prefetch thấp cho consumer queue:
+Example setting low prefetch for queue consumers:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -295,11 +295,11 @@ prefetch.setQueuePrefetch(1);
 factory.setPrefetchPolicy(prefetch);
 ```
 
-`queuePrefetch=1` làm mỗi consumer chỉ giữ một message chưa ACK theo cơ chế prefetch của Classic; nó giảm lượng in-flight nhưng có thể làm giảm throughput khi network/handler latency cao. Không coi prefetch 1 là cách bảo đảm toàn queue order nếu vẫn có nhiều consumers.
+`queuePrefetch=1` limits each consumer to holding one unACKed prefetched message per Classic mechanics; it reduces in-flight counts yet may hurt throughput under high network/handler latency. Do not treat prefetch 1 as a queue-wide ordering guarantee if multiple consumers still run.
 
-### 7.2. Artemis: điều chỉnh consumer window
+### 7.2. Artemis: tuning consumer window
 
-Artemis client dùng `consumerWindowSize` để giới hạn lượng message được buffer phía client. Có thể đặt thấp hoặc 0 trong một số workload cần giảm client-side buffering:
+Artemis clients use `consumerWindowSize` to bound client-side buffered messages. It can be lowered or set to 0 for workloads needing minimal client buffering:
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -309,84 +309,84 @@ ActiveMQConnectionFactory factory =
 factory.setConsumerWindowSize(0);
 ```
 
-Giá trị 0 tắt consumer-side buffering theo cơ chế Artemis; mỗi lần nhận có thể cần trao đổi với broker nhiều hơn và throughput có thể giảm. Kiểm tra API/client version cụ thể, đo ACK rate và latency trước/sau, không áp dụng đại trà cho mọi queue.
+A value of 0 disables client-side buffering per Artemis mechanics; each receive may require more broker round-trips and throughput can drop. Check API/client versions and measure ACK rate and latency before/after rather than applying broadly to every queue.
 
-### 7.3. Khi nào giảm prefetch/window size?
+### 7.3. When to reduce prefetch/window size?
 
-- In-flight cao bất thường so với số consumer.
-- Một consumer giữ message lâu trong khi consumer khác rảnh.
-- Redelivery sau consumer crash làm một lượng lớn message bị giao lại.
-- Cần giảm số message đã dispatch nhưng chưa được xử lý khi failover.
+- In-flight count abnormally high relative to consumer count.
+- One consumer holds messages long while others sit idle.
+- Redelivery after a consumer crash forces a huge batch of messages to be re-dispatched.
+- Need to minimize dispatched-but-unprocessed messages during failover.
 
-Giảm prefetch không thay thế message grouping hoặc sequence guard. Nó giới hạn số message đang được buffer, không tạo transaction end-to-end và không làm nhiều consumer trở thành một consumer tuần tự.
+Lowering prefetch does not replace message grouping or sequence guards. It limits buffered message counts; it does not create end-to-end transactions or turn multiple consumers into one sequential consumer.
 
-## 8. Redelivery và retry có thể làm thứ tự quan sát thay đổi
+## 8. Redelivery and Retries Can Alter Observed Order
 
-Khi consumer nhận message rồi rollback hoặc mất kết nối trước ACK, broker có thể giao message đó lại. Trong thời gian message chờ redelivery, các message khác có thể đã được xử lý. Vì vậy:
+When a consumer receives a message and rolls back or loses connection before ACK, the broker can redeliver it. While that message awaits redelivery, later messages may already be processed. Thus:
 
 ```text
-Queue ban đầu:       E-41 -> E-42 -> E-43
-Consumer nhận:       E-41 (rollback)
-Consumer khác xử lý: E-42, E-43
+Initial queue:       E-41 -> E-42 -> E-43
+Consumer receives:   E-41 (rollback)
+Other consumer runs: E-42, E-43
 Redelivery:          E-41
 
 Completion:          E-42 -> E-43 -> E-41
 ```
 
-Đây là một lý do phổ biến khiến log business completion không còn FIFO dù broker đã nhận đúng thứ tự. Chính sách redelivery có thể delay/requeue message theo provider; không giả định vị trí redelivery giống nhau ở Classic và Artemis hoặc mọi version.
+This is a common reason business completion logs lose FIFO order even when the broker received messages in order. Redelivery policies may delay/requeue messages depending on provider; never assume redelivery queue position behaves identically across Classic, Artemis, and all versions.
 
-### 8.1. Nhận diện redelivery
+### 8.1. Identifying redelivery
 
-Ở consumer, ghi:
+On the consumer, log:
 
 - `JMSRedelivered`.
-- `JMSMessageID` và business `eventId`.
+- `JMSMessageID` and business `eventId`.
 - `aggregateId`/`aggregateSequence`.
-- Delivery count nếu provider expose.
-- Exception/rollback reason và timestamp lần nhận.
+- Delivery count if exposed by the provider.
+- Exception/rollback reason and receive timestamp.
 
-`JMSRedelivered=true` là bằng chứng message đã được giao trước đó theo provider flag, không cho biết toàn bộ lịch sử xử lý nghiệp vụ. Một message có thể đã tạo side effect trước khi transaction rollback hoặc ACK response bị mất.
+`JMSRedelivered=true` proves prior delivery per provider flag, not the full business processing history. A message may already have produced side effects before a transaction rolled back or an ACK response was lost.
 
-### 8.2. Retry queue làm phá vỡ thứ tự nếu không phân vùng theo key
+### 8.2. Retry queues break order if not partitioned by key
 
-Giả sử `order-42` có event 10 lỗi và được gửi sang retry queue với delay 30 giây. Trong lúc đó event 11, 12 ở source queue vẫn được xử lý. Khi event 10 quay lại, business sequence bị đảo.
+Suppose `order-42` event 10 fails and moves to a retry queue with a 30-second delay. Meanwhile, events 11 and 12 on the source queue keep processing. When event 10 returns, business sequence is inverted.
 
-Các lựa chọn:
+Options:
 
-1. **Block group khi có lỗi:** không xử lý sequence kế tiếp của cùng key cho tới khi sequence lỗi được giải quyết.
-2. **Retry theo partition:** chuyển toàn bộ key/partition sang retry lane, giữ thứ tự bên trong lane.
-3. **Stage gap:** lưu event đến sau vào inbox/buffer, chờ sequence còn thiếu rồi áp dụng lần lượt.
-4. **Cho phép out-of-order có kiểm soát:** chỉ khi nghiệp vụ dùng version/conditional update và xác định event cũ có thể bỏ qua.
+1. **Block group on error:** halt subsequent sequences of the same key until the failed sequence resolves.
+2. **Partitioned retry:** route the entire key/partition into a retry lane, preserving order within that lane.
+3. **Stage gaps:** persist out-of-order arrivals in an inbox/buffer, wait for the missing sequence, then apply in order.
+4. **Controlled out-of-order tolerance:** only if the domain uses version/conditional updates and safely ignores stale events.
 
-Không gửi riêng một message lỗi sang retry queue chung nếu các event tiếp theo cùng aggregate vẫn được xử lý bình thường, trừ khi business contract cho phép.
+Never send a single failed message to a shared retry queue while later events for the same aggregate continue processing normally, unless the business contract permits it.
 
-### 8.3. Phân biệt retry application với broker redelivery
+### 8.3. Distinguish application retries from broker redelivery
 
-| Cơ chế | Message ID | Queue/route | Tác động thứ tự |
+| Mechanism | Message ID | Queue/route | Ordering impact |
 |---|---|---|---|
-| JMS rollback/redelivery | Thường là cùng logical broker message; provider giữ identity khi giao lại. | Message trở lại khả dụng theo redelivery semantics. | Có thể hoàn tất sau message đến sau. |
-| Application gửi retry message mới | Thường có JMSMessageID mới; giữ `eventId`/correlation gốc ở property. | Retry queue hoặc source queue. | Có thể đến muộn và chen sau event mới. |
-| DLQ replay | Có thể tạo message mới khi republish; metadata nguồn cần được giữ. | DLQ → source/recovery queue. | Message cũ có thể xuất hiện sau event mới. |
+| JMS rollback/redelivery | Typically same logical broker message; provider preserves identity on redelivery | Message becomes available per redelivery semantics | May complete after later messages |
+| Application publishes new retry message | Typically new `JMSMessageID`; carries original `eventId`/correlation in properties | Retry queue or source queue | May arrive late behind newer events |
+| DLQ replay | May create new message on republish; preserve source metadata | DLQ → source/recovery queue | Old messages may appear after newer events |
 
-Giữ nguyên business `eventId` qua mọi kiểu retry/replay. JMSMessageID là identity của message broker, không thay thế idempotency key của nghiệp vụ.
+Preserve business `eventId` across every retry/replay type. `JMSMessageID` is a broker message identity, not a substitute for a business idempotency key.
 
-## 9. Failover: phân biệt redelivery, duplicate và đảo thứ tự
+## 9. Failover: Distinguish Redelivery, Duplicates, and Reordering
 
-Failover khôi phục khả năng kết nối hoặc quyền phục vụ của broker; nó không biến một workflow JMS + database thành exactly-once. Khi connection đứt đúng lúc send/commit/ACK, client có thể không biết thao tác đã được broker ghi nhận hay chưa.
+Failover restores broker connectivity or service ownership; it does not turn a JMS + database workflow into exactly-once. When a connection drops during send/commit/ACK, the client may not know whether the broker recorded the operation.
 
-### 9.1. Các cửa sổ kết quả không xác định
+### 9.1. Unknown-outcome windows
 
-| Điểm lỗi | Điều client có thể quan sát | Hệ quả |
+| Failure point | What client observes | Consequence |
 |---|---|---|
-| Producer send trước khi broker xác nhận | Timeout/connection exception. | Message có thể chưa được nhận hoặc đã được nhận nhưng response mất; retry có thể tạo duplicate. |
-| Producer transaction commit | Commit exception hoặc connection lost. | Transaction có thể đã commit hoặc rollback; cần giữ event ID và đối soát. |
-| Consumer đã xử lý DB nhưng chưa JMS ACK/commit | Connection lost. | Message có thể redeliver dù business side effect đã commit. |
-| Consumer đang giữ nhiều prefetched messages | Consumer connection bị đóng. | In-flight messages có thể quay lại delivery pool và được consumer khác nhận. |
-| Primary broker chết, backup takeover | Client reconnect, session/consumer recovery tùy provider và transaction. | Message chưa ACK có thể redeliver; thứ tự completion có thể thay đổi. |
+| Producer send before broker confirms | Timeout/connection exception | Message may not be received, or received with lost response; retry can create duplicates |
+| Producer transaction commit | Commit exception or connection lost | Transaction may have committed or rolled back; keep event ID and reconcile |
+| Consumer committed DB before JMS ACK/commit | Connection lost | Message may redeliver even though business side effect already committed |
+| Consumer holding prefetched messages | Consumer connection closes | In-flight messages return to delivery pool and may go to another consumer |
+| Primary broker dies, backup takes over | Client reconnects; session/consumer recovery per provider and transaction | UnACKed messages may redeliver; completion order may shift |
 
 ### 9.2. Classic failover transport
 
-Classic client có thể dùng failover transport để thử lại các broker URI:
+Classic clients can use failover transport to retry broker URIs:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -399,59 +399,59 @@ ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory(brokerUrl);
 ```
 
-URI này giúp client reconnect theo cấu hình; nó không chứng minh hai brokers có cùng queue store hoặc broker B sở hữu message state của A. Nếu A/B là hai broker độc lập hoặc network-of-brokers với store riêng, failover URI chỉ thay endpoint client. HA shared-store/replication phải được cấu hình ở broker layer.
+This URI lets the client reconnect per configuration; it does not prove both brokers share a queue store or that broker B holds A's message state. If A and B are independent brokers or a network-of-brokers with separate stores, failover URI only switches the client endpoint. HA shared-store/replication must be configured at the broker layer.
 
-Trong lúc failover, không tự tạo event ID mới cho lần send lại. Giữ cùng `eventId`/aggregate sequence và để consumer deduplicate. Đối với transaction đang in-flight, kiểm tra kết quả commit thay vì giả định exception đồng nghĩa rollback.
+During failover, never generate a new event ID for resends. Keep the same `eventId`/aggregate sequence and let consumers deduplicate. For in-flight transactions, verify commit outcomes rather than assuming exceptions guarantee rollback.
 
-### 9.3. Artemis reconnect và HA pair
+### 9.3. Artemis reconnect and HA pairs
 
-Artemis client có cơ chế reconnect/topology discovery và HA-aware connection factory tùy cấu hình. Client reconnect tới node khác không tự chứng minh message state của queue đã được replicate. Cần xác định:
+Artemis clients support reconnect/topology discovery and HA-aware connection factories depending on configuration. A client reconnecting to another node does not automatically prove queue state was replicated. Verify:
 
-- Broker đang dùng primary/backup replication hay shared store.
-- Backup đã synchronized và đủ điều kiện activation chưa.
-- Client đang reconnect tới backup của cùng logical broker hay một active broker khác trong cluster.
-- Message đã được ACK/commit trước failure hay còn in-flight.
-- Consumer group ownership có được khôi phục/rebalance và có khoảng thời gian message redelivery không.
+- Whether the broker uses primary/backup replication or shared store.
+- Whether the backup was synchronized and eligible for activation.
+- Whether the client reconnected to the backup of the same logical broker or a different active broker in a cluster.
+- Whether messages were ACKed/committed before failure or remained in-flight.
+- Whether consumer group ownership recovered/rebalanced and whether a redelivery window occurred.
 
-Cluster routing/load balancing và broker HA là hai chức năng khác nhau. Nếu failover sang một active node độc lập, queue cùng tên không đồng nghĩa queue state được sao chép.
+Cluster routing/load balancing and broker HA are separate features. Failing over to an independent active node with the same queue name does not mean queue state was copied.
 
-### 9.4. Duplicate sau failover không phải lúc nào cũng là đảo thứ tự
+### 9.4. Duplicates after failover are not always reordering
 
-Ví dụ:
+Example:
 
 ```text
-Producer gửi eventId=evt-501, sequence=51
-Broker nhận message, nhưng ACK của send bị mất khi connection đứt
-Producer retry cùng eventId=evt-501
-Broker có thể nhận thêm một bản nếu không có duplicate detection phù hợp
+Producer sends eventId=evt-501, sequence=51
+Broker accepts message, yet send ACK is lost when connection drops
+Producer retries same eventId=evt-501
+Broker may accept a second copy without duplicate detection
 
-Consumer xử lý một bản, commit DB
-Consumer mất connection trước JMS ACK
-Message được redeliver và consumer chạy lại
+Consumer processes one copy, commits DB
+Consumer loses connection before JMS ACK
+Message redelivers and consumer runs again
 ```
 
-Nếu hai bản có cùng sequence 51, consumer phải nhận ra duplicate và không áp dụng business side effect lần thứ hai. Nếu event sequence 52 đã được áp dụng trước một bản 51 được redeliver, sequence guard phải phân loại bản 51 là duplicate/stale chứ không ghi đè state mới hơn.
+If two copies share sequence 51, the consumer must recognize the duplicate and skip a second business side effect. If sequence 52 was already applied before a redelivered sequence 51 arrives, the sequence guard must classify 51 as duplicate/stale instead of overwriting newer state.
 
-## 10. Bảo vệ thứ tự ở consumer bằng idempotency và sequence guard
+## 10. Protect Ordering at the Consumer with Idempotency and Sequence Guards
 
-Message grouping giữ các message cùng key trên một consumer lane, nhưng redelivery/failover/replay vẫn có thể làm cùng event xuất hiện lại hoặc đến muộn. Consumer cần kiểm tra sequence ở nơi cập nhật business state.
+Message grouping keeps keys on one consumer lane, yet redelivery/failover/replay can still cause an event to reappear or arrive late. Consumers must check sequence where business state updates.
 
-### 10.1. Ba trường hợp khi nhận một event
+### 10.1. Three cases when receiving an event
 
-Giả sử database đang có `last_sequence=41`, consumer nhận event:
+Suppose the database currently has `last_sequence=41`, and the consumer receives an event:
 
-| Sequence nhận | Diễn giải | Hành động |
+| Received sequence | Interpretation | Action |
 |---:|---|---|
-| 41 | Bằng sequence đã áp dụng. | Duplicate; xác minh `eventId` rồi ACK mà không lặp side effect. |
-| 42 | Đúng sequence kế tiếp. | Áp dụng transaction, cập nhật state và `last_sequence=42`. |
-| 44 | Thiếu sequence 42 hoặc 43. | Không áp dụng ngay; stage/retry/quarantine theo policy gap. |
-| 40 | Event cũ đến muộn. | Stale/duplicate; không ghi đè state mới hơn. |
+| 41 | Matches already-applied sequence | Duplicate; verify `eventId`, then ACK without repeating side effects |
+| 42 | Exact next sequence | Apply transaction, update state and `last_sequence=42` |
+| 44 | Missing sequence 42 or 43 | Do not apply immediately; stage/retry/quarantine per gap policy |
+| 40 | Old event arriving late | Stale/duplicate; do not overwrite newer state |
 
-Sequence không thay thế event ID: hai event khác nhau không được dùng cùng sequence. Unique constraint trên `(aggregate_id, aggregate_sequence)` giúp phát hiện producer bug.
+Sequences do not replace event IDs: two distinct events must never share a sequence. A unique constraint on `(aggregate_id, aggregate_sequence)` catches producer bugs.
 
-### 10.2. Pseudocode transaction với inbox
+### 10.2. Transaction pseudocode with inbox
 
-Một cách phổ biến là ghi event ID vào inbox và cập nhật aggregate trong **cùng transaction database**:
+A common approach records the event ID in an inbox and updates the aggregate in **the same database transaction**:
 
 ```sql
 BEGIN;
@@ -461,10 +461,10 @@ FROM orders
 WHERE order_id = :aggregate_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra inbox theo event_id trong cùng transaction.
--- Nếu event_id đã tồn tại: COMMIT read-only và trả DUPLICATE.
--- Nếu sequence không bằng last_sequence + 1: ROLLBACK và trả GAP.
--- Chỉ insert inbox sau khi sequence đã được xác nhận là kế tiếp.
+-- Application checks inbox by event_id within the same transaction.
+-- If event_id exists: COMMIT read-only and return DUPLICATE.
+-- If sequence != last_sequence + 1: ROLLBACK and return GAP.
+-- Insert into inbox only after confirming sequence is next.
 INSERT INTO inbox_event(event_id, aggregate_id, aggregate_sequence)
 VALUES (:event_id, :aggregate_id, :sequence);
 
@@ -477,84 +477,84 @@ WHERE order_id = :aggregate_id
 COMMIT;
 ```
 
-Đây là SQL/pseudocode minh họa theo PostgreSQL. Ứng dụng phải kiểm tra duplicate và sequence trước khi insert inbox; nếu phát hiện gap thì **rollback transaction để không lưu inbox record như thể event đã được xử lý**. `SELECT ... FOR UPDATE` khóa aggregate row để hai consumers không cùng áp dụng sequence kế tiếp; có thể dùng optimistic compare-and-set thay thế nếu xử lý conflict/retry đúng cách. Unique constraints trên event ID và aggregate sequence vẫn là lớp bảo vệ cuối cùng.
+This is PostgreSQL-style SQL/pseudocode. The application must check duplicates and sequence before inserting into the inbox; if a gap is detected, **roll back the transaction so no inbox record marks the event processed**. `SELECT ... FOR UPDATE` locks the aggregate row so two consumers cannot apply the next sequence concurrently; optimistic compare-and-set can substitute if conflicts/retries are handled properly. Unique constraints on event ID and aggregate sequence remain the final safeguard.
 
-Nếu update ảnh hưởng 0 dòng:
+If the update affects 0 rows:
 
-- Đọc `last_sequence` hiện tại trong transaction.
-- Nếu `last_sequence >= incoming sequence`, xác minh event đã được áp dụng hoặc stale; không chạy side effect lần nữa.
-- Nếu `last_sequence < incoming sequence - 1`, đang thiếu sequence; không đánh dấu event như đã xử lý thành công nếu cần giữ thứ tự.
-- Rollback hoặc ghi event vào một **inbox staging table** rồi ACK chỉ khi staging đã bền vững, tùy thiết kế.
+- Read current `last_sequence` inside the transaction.
+- If `last_sequence >= incoming sequence`, verify whether the event was already applied or is stale; do not re-run side effects.
+- If `last_sequence < incoming sequence - 1`, a sequence is missing; do not mark the event successfully processed if ordering must be preserved.
+- Roll back or persist the event into an **inbox staging table** and ACK only once staging is durable, depending on design.
 
-Khi database commit thành công nhưng JMS ACK thất bại, message redeliver; inbox unique key giúp consumer nhận diện và ACK duplicate mà không lặp side effect. Đây là idempotency ở business boundary, không phải exactly-once do broker cung cấp.
+When DB commit succeeds yet JMS ACK fails, the message redelivers; the inbox unique key lets the consumer detect and ACK the duplicate without repeating side effects. This is business-boundary idempotency, not broker-provided exactly-once.
 
-### 10.3. Gap handling: rollback hay stage?
+### 10.3. Gap handling: roll back or stage?
 
-**Rollback ngay khi thiếu sequence** có thể làm một group bị redeliver liên tục và chặn các event khác. Với workload cần thứ tự chặt, có thể:
+**Rolling back immediately on a missing sequence** can cause a group to redeliver continuously and block other events. For strict-order workloads, you can:
 
-1. Lưu event đến sau vào inbox staging với trạng thái `WAITING_FOR_PREDECESSOR`.
-2. ACK JMS sau khi event đã được ghi bền vững vào staging database.
-3. Worker theo aggregate lấy event theo sequence và chỉ áp dụng event kế tiếp.
-4. Khi sequence còn thiếu đến hoặc được xử lý thủ công, tiếp tục drain staging theo thứ tự.
+1. Persist later arrivals in inbox staging with status `WAITING_FOR_PREDECESSOR`.
+2. ACK JMS after the event is durably saved in the staging database.
+3. A per-aggregate worker reads staged events by sequence and applies only the next expected sequence.
+4. Once the missing sequence arrives or is resolved manually, drain staging in order.
 
-Cách này cần một workflow phục hồi gap và alert cho event chờ quá lâu. Nếu staging không bền vững hoặc worker có thể chạy song song cùng aggregate, vẫn có thể đảo thứ tự ở tầng business.
+This requires a gap recovery workflow and alerts for events waiting too long. If staging is not durable or workers can run concurrently on the same aggregate, business-layer reordering can still occur.
 
-### 10.4. Không ACK event gap rồi bỏ quên
+### 10.4. Never ACK a gap event and forget it
 
-Nếu consumer ACK sequence 44 trong khi 42/43 chưa đến và không ghi event 44 vào một nơi bền vững, broker sẽ không giao lại event đó. Sau này sequence 42/43 đến, state có thể không bao giờ áp dụng 44. Vì vậy chỉ ACK event đến sau khi:
+If a consumer ACKs sequence 44 while 42/43 have not arrived and does not save event 44 durably, the broker will never redeliver it. Once 42/43 later arrive, state may never apply 44. Therefore, ACK an out-of-order event only after:
 
-- Event được áp dụng thành công; hoặc
-- Event được lưu durable trong inbox/staging và có worker phục hồi; hoặc
-- Business owner quyết định bỏ qua event đó theo quy tắc versioning rõ ràng.
+- The event is successfully applied; or
+- The event is durably saved in inbox/staging with a recovery worker; or
+- The business owner explicitly decides to skip it under defined versioning rules.
 
-## 11. Runbook điều tra message sai thứ tự
+## 11. Runbook for Investigating Out-of-Order Messages
 
-### 11.1. Thu thập evidence
+### 11.1. Collect evidence
 
-1. Chọn một aggregate/business key cụ thể; không bắt đầu bằng việc so tất cả message toàn queue.
-2. Lấy 10–50 event IDs/sequence liên tiếp trước và sau thời điểm lỗi.
-3. Ghép producer log, broker enqueue/dispatch log, consumer log và DB commit record.
-4. Đánh dấu message bị redeliver, retry queue, DLQ hoặc replay.
-5. Ghi consumer count, prefetch/window size, message group ID, transaction mode và failover timeline.
-6. Xác định lỗi xảy ra ở publish order, dispatch order, handler start hay business commit.
+1. Pick one specific aggregate/business key; do not start by comparing all messages across the entire queue.
+2. Fetch 10–50 consecutive event IDs/sequences before and after the error timestamp.
+3. Correlate producer logs, broker enqueue/dispatch logs, consumer logs, and DB commit records.
+4. Flag messages that experienced redelivery, retry queues, DLQ, or replay.
+5. Record consumer count, prefetch/window size, message group IDs, transaction mode, and failover timeline.
+6. Pinpoint whether the inversion occurred at publish order, dispatch order, handler start, or business commit.
 
-### 11.2. Ma trận triệu chứng và nguyên nhân
+### 11.2. Symptom and cause matrix
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra tiếp |
+| Symptom | Possible cause | Next check |
 |---|---|---|
-| Sequence đã đảo trước khi broker nhận | Nhiều producer sessions/instances, outbox publisher không partition. | So sequence với send timestamp/session/producer instance. |
-| Broker nhận đúng thứ tự, consumer completion đảo | Competing consumers, prefetch hoặc handler chạy song song. | Consumer ID, dispatch/start/complete timestamps, prefetch. |
-| Chỉ đảo sau rollback | Redelivery xảy ra sau khi message mới hơn đã được ACK. | `JMSRedelivered`, delivery count, rollback reason, retry delay. |
-| Chỉ đảo sau khi bật retry queue | Message lỗi quay lại muộn, message mới tiếp tục được xử lý. | Original destination, retry timestamp, aggregate sequence. |
-| Chỉ đảo sau failover | In-flight delivery redeliver, send/commit outcome không xác định hoặc consumer group rebalance. | HA logs, connection recovery, transaction outcome và duplicate event IDs. |
-| Chỉ một số key bị đảo | Group ID không ổn định, key partition sai hoặc hai producer phát cùng aggregate. | `JMSXGroupID`, aggregate ID, producer ownership/lease. |
-| Log cho thấy đảo nhưng DB đúng | Log collector ingest order/clock skew. | DB sequence, monotonic clock trong process, event timestamps. |
-| DB state bị lùi version | Consumer áp dụng stale event sau event mới. | Optimistic locking/sequence guard, transaction commit timeline. |
-| DLQ replay tạo event cũ sau event mới | Replay không partition theo key hoặc không kiểm tra sequence. | Replay batch, event source metadata, last applied sequence. |
+| Sequences inverted before broker received them | Multiple producer sessions/instances, unpartitioned outbox publisher | Compare sequence vs. send timestamp/session/producer instance |
+| Broker received in order, consumer completions inverted | Competing consumers, prefetch, or parallel handlers | Consumer IDs, dispatch/start/complete timestamps, prefetch |
+| Reordered only after rollback | Redelivery occurred after newer messages were ACKed | `JMSRedelivered`, delivery count, rollback reason, retry delay |
+| Reordered only after enabling retry queue | Failed message returned late while newer messages kept processing | Original destination, retry timestamp, aggregate sequence |
+| Reordered only after failover | In-flight redelivery, unknown send/commit outcome, or group rebalance | HA logs, connection recovery, transaction outcomes, duplicate event IDs |
+| Only specific keys reordered | Unstable group ID, wrong key partition, or two producers emitting same aggregate | `JMSXGroupID`, aggregate ID, producer ownership/leases |
+| Logs show inversion yet DB is correct | Log collector ingest order or clock skew | DB sequences, monotonic per-process clocks, event timestamps |
+| DB state rolled back to older version | Consumer applied stale event after newer event | Optimistic locking/sequence guard, transaction commit timeline |
+| DLQ replay inserts old event after newer event | Unpartitioned replay or missing sequence check | Replay batch, event source metadata, last applied sequence |
 
-### 11.3. Các bước khôi phục
+### 11.3. Recovery steps
 
-1. Nếu business state đang bị ghi sai, tạm dừng **partition/key bị ảnh hưởng** nếu có thể; tránh dừng toàn hệ thống khi chỉ một key lỗi.
-2. Ngăn producer phát sequence không nhất quán; sửa outbox partition/serialization hoặc producer ownership.
-3. Giảm concurrency/prefetch tạm thời cho queue liên quan để ổn định in-flight.
-4. Bật grouping/exclusive lane phù hợp với yêu cầu thứ tự.
-5. Sửa retry/DLQ flow để event lỗi không bị vượt qua bởi event sau cùng key, hoặc stage gap.
-6. Triển khai idempotency và sequence guard trước khi replay.
-7. Replay từng batch theo aggregate sequence, kiểm tra business state sau mỗi batch.
-8. Tăng concurrency dần và theo dõi sequence violation, duplicate, redelivery và throughput.
+1. If business state is being overwritten incorrectly, pause the **affected partition/key** if possible; avoid halting the entire system for one broken key.
+2. Stop producers from emitting inconsistent sequences; fix outbox partitioning/serialization or producer ownership.
+3. Temporarily reduce concurrency/prefetch on the affected queue to stabilize in-flight messages.
+4. Enable grouping/exclusive lanes matching ordering requirements.
+5. Fix retry/DLQ flows so failed events are not overtaken by later events of the same key, or stage gaps.
+6. Deploy idempotency and sequence guards before replaying.
+7. Replay batch-by-batch in aggregate sequence order, verifying business state after each batch.
+8. Scale concurrency up gradually while watching sequence violations, duplicates, redeliveries, and throughput.
 
-Không xóa queue hoặc reset journal để “sắp lại thứ tự”. Broker không thể suy ra thứ tự nghiệp vụ đúng nếu producer không cung cấp sequence authoritative.
+Never delete queues or reset journals to "restore order." The broker cannot infer business order if producers do not provide an authoritative sequence.
 
-## 12. Ví dụ consumer kiểm tra sequence trước khi cập nhật state
+## 12. Consumer Example Checking Sequence Before Updating State
 
-Một consumer xử lý đúng thứ tự theo aggregate cần kết hợp:
+A consumer enforcing per-aggregate order combines:
 
-1. `eventId` duy nhất để nhận diện duplicate.
-2. `aggregateSequence` để phát hiện gap/stale event.
-3. Inbox và aggregate update trong cùng transaction database.
-4. ACK JMS sau khi transaction database đã commit, hoặc ghi durable staging trước khi ACK.
+1. Unique `eventId` to detect duplicates.
+2. `aggregateSequence` to detect gaps/stale events.
+3. Inbox and aggregate updates inside one database transaction.
+4. JMS ACK after DB transaction commit, or durable staging commit before ACK.
 
-### 12.1. Mô hình kết quả xử lý
+### 12.1. Processing outcome model
 
 ```java
 public enum ApplyResult {
@@ -565,9 +565,9 @@ public enum ApplyResult {
 }
 ```
 
-`APPLIED` nghĩa là event kế tiếp đã được áp dụng. `DUPLICATE` nghĩa event ID đã được xử lý trước đó. `STALE` nghĩa sequence không mới hơn state hiện tại và business rule cho phép bỏ qua. `GAP` nghĩa còn thiếu sequence đứng trước; không được áp dụng event này như thể đã thành công.
+`APPLIED` means the expected next event was applied. `DUPLICATE` means the event ID was already processed earlier. `STALE` means the sequence is no newer than current state and business rules allow skipping it. `GAP` means a preceding sequence is missing; do not apply this event as successful.
 
-### 12.2. Pseudocode service trong transaction database
+### 12.2. Service pseudocode inside a database transaction
 
 ```java
 public ApplyResult apply(OrderEvent event) {
@@ -579,14 +579,14 @@ public ApplyResult apply(OrderEvent event) {
         }
 
         if (event.sequence() <= last) {
-            // Event cũ chưa có inbox record, nhưng state đã vượt qua nó.
+            // Old event with no inbox record, yet state has already moved past it.
             inboxRepository.insert(event.eventId(),
                     event.orderId(), event.sequence(), "STALE");
             return ApplyResult.STALE;
         }
 
         if (event.sequence() != last + 1) {
-            // Không đánh dấu đã xử lý nếu chưa lưu event vào staging.
+            // Do not mark processed unless saved into staging.
             return ApplyResult.GAP;
         }
 
@@ -599,11 +599,11 @@ public ApplyResult apply(OrderEvent event) {
 }
 ```
 
-Đây là pseudocode dựa trên `transactionTemplate` và repository của ứng dụng; `lastSequenceForUpdate` phải khóa aggregate row (ví dụ `SELECT ... FOR UPDATE`) trong cùng transaction trước khi kiểm tra inbox và cập nhật state. Các thao tác `exists`, `insert`, đọc sequence và cập nhật aggregate phải dùng **cùng transaction/connection**. Unique constraint trên `inbox_event.event_id` và `(aggregate_id, aggregate_sequence)` vẫn cần thiết để chống duplicate/producer conflict giữa các consumers.
+This is pseudocode based on application `transactionTemplate` and repositories; `lastSequenceForUpdate` must lock the aggregate row (e.g., `SELECT ... FOR UPDATE`) within the same transaction before checking the inbox and updating state. `exists`, `insert`, sequence read, and aggregate update must all share **the same transaction/connection**. Unique constraints on `inbox_event.event_id` and `(aggregate_id, aggregate_sequence)` remain necessary to block duplicates/producer conflicts across consumers.
 
-### 12.3. ACK sau khi business transaction commit
+### 12.3. ACK after business transaction commit
 
-Ví dụ synchronous receive với `CLIENT_ACKNOWLEDGE`:
+Synchronous receive example with `CLIENT_ACKNOWLEDGE`:
 
 ```java
 import jakarta.jms.JMSContext;
@@ -625,12 +625,12 @@ try (JMSContext context =
                 case APPLIED:
                 case DUPLICATE:
                 case STALE:
-                    // Database transaction đã hoàn tất trước khi ACK.
+                    // Database transaction already completed before ACK.
                     message.acknowledge();
                     break;
                 case GAP:
-                    // Không ACK. Đưa vào gap workflow hoặc để provider
-                    // redeliver theo retry policy đã được thiết kế.
+                    // Do not ACK. Route to gap workflow or let provider
+                    // redeliver per configured retry policy.
                     context.recover();
                     break;
             }
@@ -639,196 +639,196 @@ try (JMSContext context =
 }
 ```
 
-Ví dụ chỉ minh họa một lần nhận; `connectionFactory`, `decoder` và `orderService` do ứng dụng cung cấp. `CLIENT_ACKNOWLEDGE` có phạm vi acknowledge theo session, vì vậy nếu một session có nhiều consumers hoặc nhiều messages outstanding, cần thiết kế batch/ACK boundary cẩn thận. Với workload strict order, dùng một consumer/session riêng cho ordered lane hoặc transaction mode phù hợp.
+This illustrates a single receive; `connectionFactory`, `decoder`, and `orderService` are supplied by the application. `CLIENT_ACKNOWLEDGE` acknowledges at the session scope, so if a session has multiple consumers or multiple outstanding messages, design batch/ACK boundaries carefully. For strict-order workloads, use a dedicated consumer/session per ordered lane or an appropriate transaction mode.
 
-Nếu `GAP` lặp lại, `recover()` có thể tạo redelivery loop. Khi đó nên ghi event vào inbox staging trong transaction database, ACK sau khi staging commit và để worker xử lý gap; không giữ một message lỗi chiếm lane vô thời hạn nếu hệ thống cần tiếp tục nhận event khác.
+If `GAP` repeats, `recover()` can cause a redelivery loop. In that case, save the event into inbox staging inside the DB transaction, ACK after staging commits, and let a worker resolve the gap; do not let one blocked message stall the lane indefinitely if other events must keep moving.
 
-### 12.4. Xử lý duplicate sau khi DB commit nhưng ACK thất bại
+### 12.4. Handling duplicates after DB commit when ACK fails
 
-Giả sử DB đã commit event 42, nhưng consumer mất kết nối trước `message.acknowledge()`. Broker có thể giao lại event 42:
+Suppose DB committed event 42, yet the consumer lost connection before `message.acknowledge()`. The broker may redeliver event 42:
 
-1. Consumer tra inbox theo `eventId`.
-2. Record đã tồn tại nên kết quả là `DUPLICATE`.
-3. Không chạy lại side effect.
-4. ACK message redelivery.
+1. Consumer checks inbox by `eventId`.
+2. Record already exists, returning `DUPLICATE`.
+3. Side effect is skipped.
+4. Redelivered message is ACKed.
 
-Đây là lý do `eventId` phải ổn định qua retry/failover và inbox phải bền vững. Chỉ kiểm tra `JMSRedelivered` không đủ để chống duplicate business effect.
+This is why `eventId` must remain stable across retries/failovers and the inbox must be durable. Checking `JMSRedelivered` alone is insufficient to prevent duplicate business effects.
 
-## 13. Kiểm thử tái hiện và xác minh thứ tự
+## 13. Testing to Reproduce and Verify Ordering
 
-Không dùng test chỉ gửi 3 message rồi assert chúng được nhận theo thứ tự một lần. Test cần tái hiện concurrency, rollback, failover và replay với sequence quan sát được.
+Do not write tests that merely send 3 messages and assert they arrive in order once. Tests must reproduce concurrency, rollbacks, failovers, and replays with observable sequences.
 
-### 13.1. Test cơ sở: một consumer, handler đồng bộ
+### 13.1. Baseline test: single consumer, synchronous handler
 
-- Gửi sequence 1..N qua cùng producer/session.
-- Một consumer nhận và xử lý đồng bộ.
-- Ghi `aggregateSequence` lúc receive và lúc commit.
-- Assert sequence commit đúng 1..N.
+- Send sequences 1..N through the same producer/session.
+- Single consumer receives and processes synchronously.
+- Log `aggregateSequence` on receive and commit.
+- Assert commit sequences match 1..N.
 
-Test này xác lập baseline; nó không chứng minh hệ thống vẫn đúng khi tăng concurrency.
+This establishes a baseline; it does not prove correctness under concurrency.
 
-### 13.2. Test competing consumers
+### 13.2. Competing consumers test
 
-- Tạo 2–4 consumers trên cùng queue.
-- Gửi nhiều aggregate IDs, mỗi aggregate có sequence 1..N và group ID bằng aggregate ID.
-- Cố ý làm chậm một số event để tăng khả năng completion order thay đổi.
-- Assert từng aggregate có sequence commit liên tục; không assert thứ tự giữa các aggregate.
-- Ghi consumer instance để xác nhận các group có thể phân phối song song.
+- Start 2–4 consumers on the same queue.
+- Send multiple aggregate IDs, each with sequences 1..N and group ID set to the aggregate ID.
+- Intentionally slow down selected events to increase completion-order divergence risk.
+- Assert each aggregate commits sequences monotonically; do not assert global order across aggregates.
+- Log consumer instances to verify different groups distribute across consumers.
 
-Nếu không dùng message grouping, test có thể tái hiện event cùng aggregate được xử lý bởi nhiều consumers. Đó là bằng chứng concurrency đang vượt quá hợp đồng thứ tự hiện có.
+Without message grouping, this test can reproduce events of the same aggregate running across multiple consumers—proving concurrency exceeds the current ordering contract.
 
-### 13.3. Test rollback và redelivery
+### 13.3. Rollback and redelivery test
 
-1. Consumer nhận sequence 10 rồi cố ý rollback.
-2. Consumer tiếp tục nhận sequence 11 nếu policy cho phép dispatch.
-3. Quan sát sequence 10 được redeliver.
-4. Xác minh sequence guard không cho event 10 ghi đè state đã áp dụng từ 11.
-5. Nếu yêu cầu strict order, kiểm tra group/partition có chặn sequence 11 cho tới khi 10 được giải quyết hay không.
+1. Consumer receives sequence 10 and intentionally rolls back.
+2. Consumer continues receiving sequence 11 if policy permits dispatch.
+3. Observe sequence 10 redelivering.
+4. Confirm sequence guard prevents event 10 from overwriting state applied by 11.
+5. If strict order is required, verify whether grouping/partitioning blocks sequence 11 until 10 resolves.
 
-Không khẳng định vị trí redelivery trong queue giống nhau giữa broker/version. Test phải xác minh **business state cuối cùng** và message delivery attempts, không dựa vào một thứ tự retry nội bộ chưa được cam kết.
+Do not assert identical queue redelivery positions across brokers/versions. Tests must validate **final business state** and message delivery attempts, not undocumented internal retry positions.
 
-### 13.4. Test failover khi message đang in-flight
+### 13.4. Failover test with in-flight messages
 
-- Dùng broker HA pair đúng cấu hình và một queue test persistent.
-- Gửi sequence 20, 21, 22; để consumer nhận 20 nhưng chưa ACK.
-- Gây failover có kiểm soát trong lab.
-- Reconnect consumer và ghi nhận message nào được redeliver.
-- Xác minh inbox/event ID ngăn duplicate side effect.
-- Xác minh sequence guard không cho stale event ghi lùi aggregate.
-- Chạy lại với producer send/commit xảy ra đúng thời điểm failover để kiểm tra duplicate/unknown outcome.
+- Use a properly configured HA broker pair and a persistent test queue.
+- Send sequences 20, 21, 22; let consumer receive 20 without ACKing.
+- Trigger controlled failover in the lab.
+- Reconnect consumer and log which messages redeliver.
+- Verify inbox/event ID prevents duplicate side effects.
+- Verify sequence guard stops stale events from regressing the aggregate.
+- Repeat with producer send/commit coinciding with failover to test duplicate/unknown outcomes.
 
-Test này phải chạy trên topology HA thực tế; chỉ đổi client URI sang broker thứ hai không mô phỏng state takeover nếu hai broker có store độc lập.
+Run this against a real HA topology; merely pointing a client URI to a second broker with an independent store does not simulate state takeover.
 
-### 13.5. Test DLQ replay
+### 13.5. DLQ replay test
 
-- Tạo event sequence 30 bị lỗi và chuyển DLQ.
-- Cho sequence 31 được xử lý theo policy hiện tại.
-- Sửa nguyên nhân, replay event 30.
-- Xác minh consumer phân loại 30 là stale hoặc gap theo business state; không ghi đè sequence 31.
-- Nếu cần strict order, chạy replay trong recovery lane theo key trước khi cho phép sequence tiếp theo.
+- Force event sequence 30 to fail and route to DLQ.
+- Allow sequence 31 to process per current policy.
+- Fix the underlying cause and replay event 30.
+- Verify the consumer classifies 30 as stale or gap per business state without overwriting 31.
+- If strict order is required, run replay in a keyed recovery lane before allowing subsequent sequences.
 
-### 13.6. Bảng kết quả test
+### 13.6. Test matrix
 
-| Kịch bản | Concurrency | Grouping | Failure | Assertion chính |
+| Scenario | Concurrency | Grouping | Failure | Key assertion |
 |---|---:|---|---|---|
-| Baseline | 1 | Không cần | Không | Commit order 1..N. |
-| Competing consumers | 4 | Không | Không | Phát hiện completion đảo nếu cùng key bị phân tán. |
-| Message groups | 4 | Theo aggregate | Không | Mỗi aggregate giữ sequence; các aggregate khác chạy song song. |
-| Redelivery | 2 | Theo aggregate hoặc không | Rollback | Duplicate/stale không làm lùi state. |
-| Failover | 2 | Theo aggregate | Primary takeover | In-flight có thể redeliver; inbox ngăn side effect lặp. |
-| DLQ replay | 2 | Theo aggregate | Replay event cũ | Replay không ghi đè version mới hơn. |
+| Baseline | 1 | Not needed | None | Commit order 1..N |
+| Competing consumers | 4 | None | None | Exposes completion inversion when same key spreads out |
+| Message groups | 4 | By aggregate | None | Each aggregate keeps sequence; different aggregates run concurrently |
+| Redelivery | 2 | With or without | Rollback | Duplicate/stale never regresses state |
+| Failover | 2 | By aggregate | Primary takeover | In-flight may redeliver; inbox blocks duplicate side effects |
+| DLQ replay | 2 | By aggregate | Replay old event | Replay never overwrites newer version |
 
-## 14. Chỉ số và cảnh báo cho lỗi ordering
+## 14. Metrics and Alerts for Ordering Violations
 
-Broker metrics cho biết queue depth/dispatch/redelivery; application metrics mới chứng minh sequence violation và business completion order. Nên theo dõi:
+Broker metrics report queue depth/dispatch/redelivery; application metrics prove sequence violations and business completion order. Monitor:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| `consumer_redelivered_total` | Counter | Số lần nhận lại message. |
-| `consumer_sequence_gap_total` | Counter | Event đến sau khi còn thiếu predecessor. |
-| `consumer_stale_event_total` | Counter | Event cũ/đã áp dụng được bỏ qua. |
-| `consumer_duplicate_event_total` | Counter | Event ID đã tồn tại trong inbox. |
-| `consumer_order_violation_total` | Counter | Sequence không đúng kỳ vọng theo aggregate. |
-| `consumer_inflight_messages` | Gauge | Số message đang được xử lý/chờ ACK. |
-| `consumer_handler_duration_seconds` | Histogram | Độ trễ handler, giúp phát hiện consumer chậm làm completion đảo. |
-| `consumer_group_reassignment_total` | Counter nếu provider expose | Số lần ownership group thay đổi. |
-| `dlq_replay_total` | Counter ứng dụng | Số event được replay và kết quả. |
+| `consumer_redelivered_total` | Counter | Count of redelivered receives |
+| `consumer_sequence_gap_total` | Counter | Events arriving while predecessor is missing |
+| `consumer_stale_event_total` | Counter | Older/already-applied events skipped |
+| `consumer_duplicate_event_total` | Counter | Event IDs already present in inbox |
+| `consumer_order_violation_total` | Counter | Sequences violating expected aggregate order |
+| `consumer_inflight_messages` | Gauge | Messages currently processing/awaiting ACK |
+| `consumer_handler_duration_seconds` | Histogram | Handler latency, revealing slow consumers inverting completions |
+| `consumer_group_reassignment_total` | Counter if exposed | Group ownership reassignments |
+| `dlq_replay_total` | App counter | Replayed events and outcomes |
 
-Không đưa `aggregateId`, `eventId` hoặc `JMSMessageID` làm label metric vì cardinality có thể tăng không giới hạn. Đưa các ID này vào structured logs/traces; metric chỉ gắn queue, service, broker, event type hoặc partition có tập giá trị hữu hạn.
+Never put `aggregateId`, `eventId`, or `JMSMessageID` into metric labels due to unbounded cardinality. Keep those IDs in structured logs/traces; label metrics only with bounded values like queue, service, broker, event type, or partition.
 
-### 14.1. Alert gợi ý
+### 14.1. Suggested alerts
 
-- `consumer_sequence_gap_total` tăng liên tục trên một queue/business flow.
-- `consumer_order_violation_total` lớn hơn 0 cho aggregate cần strict ordering.
-- Redelivery rate tăng cùng lúc ACK rate giảm.
-- DLQ replay xuất hiện nhưng stale/duplicate rate tăng đột biến.
-- Group reassignment tăng sau failover cùng với in-flight backlog.
-- Handler p99 tăng và in-flight age vượt ngưỡng, đặc biệt khi concurrency vừa được nâng.
+- `consumer_sequence_gap_total` rising continuously on a queue/business flow.
+- `consumer_order_violation_total` greater than 0 for aggregates requiring strict ordering.
+- Redelivery rate rising simultaneously as ACK rate falls.
+- DLQ replay triggers sudden spike in stale/duplicate rates.
+- Group reassignments rising after failover alongside growing in-flight backlog.
+- Handler p99 and in-flight age crossing thresholds, especially after scaling concurrency up.
 
-Một sequence violation trong nghiệp vụ tài chính có thể nghiêm trọng dù chỉ có một event; không chỉ alert theo tỷ lệ phần trăm. Ngược lại, stale event được bỏ qua có chủ đích không nhất thiết là incident nếu policy đã định nghĩa rõ.
+A single sequence violation in financial workflows can be critical even with count 1; do not alert purely on percentages. Conversely, intentionally skipped stale events may not be an incident if policy defines them cleanly.
 
-## 15. Những sai lầm thường gặp khi xử lý ordering
+## 15. Common Mistakes When Handling Ordering
 
-| Cách xử lý sai | Vì sao không giải quyết gốc rễ | Cách làm phù hợp |
+| Wrong approach | Why it fails to fix root cause | Proper approach |
 |---|---|---|
-| Chỉ giảm concurrency về 1 rồi đóng incident. | Có thể che lỗi producer multi-session, retry duplicate hoặc replay sai thứ tự. | Giữ sequence validation và test lại khi tăng concurrency. |
-| Chỉ đặt prefetch = 1. | Nhiều consumers vẫn có thể hoàn tất khác thứ tự; prefetch không phải per-key serialization. | Dùng grouping/exclusive lane theo yêu cầu và sequence guard. |
-| Dùng timestamp để sắp xếp event. | Clock skew, timestamp trùng và producer khác máy làm thứ tự không đáng tin cậy. | Cấp aggregate sequence từ source of truth. |
-| Dùng JMSMessageID làm idempotency key. | Retry publish có thể tạo JMSMessageID mới cho cùng business event. | Giữ eventId bất biến qua retry/failover/replay. |
-| ACK event có sequence gap rồi bỏ qua. | Broker không giao lại; event có thể mất khỏi workflow. | Rollback hoặc ghi durable inbox staging trước ACK. |
-| Replay toàn bộ DLQ vào source queue. | Event cũ có thể chen sau event mới, gây stale update hoặc duplicate side effect. | Replay theo aggregate/partition, kiểm tra sequence và idempotency. |
-| Tin rằng failover URI tự bảo đảm order. | URI chỉ hỗ trợ reconnect; không tạo shared/replicated queue state. | Kiểm tra HA state, in-flight redelivery và application sequence. |
-| Dùng một exclusive consumer cho mọi queue. | Giảm throughput và có thể tạo bottleneck toàn hệ thống. | Chỉ serial hóa key/partition cần thứ tự. |
-| Xem log hoàn tất như thứ tự broker dispatch. | Handler và log pipeline có thể chạy bất đồng bộ. | Ghi timestamp/sequence tại enqueue, receive, start và DB commit. |
-| Retry lỗi deterministic vô hạn. | Retry storm làm event cũ quay lại liên tục và phá SLA. | Giới hạn attempts, backoff, DLQ và gap recovery. |
+| Simply drop concurrency to 1 and close the incident | Masks multi-session producer bugs, retry duplicates, or out-of-order replays | Keep sequence validation and re-test when scaling concurrency |
+| Simply set prefetch = 1 | Multiple consumers can still complete out of order; prefetch is not per-key serialization | Use grouping/exclusive lanes as needed plus sequence guards |
+| Sort events by timestamp | Clock skew, ties, and multi-host producers make timestamps unreliable | Assign aggregate sequences at source of truth |
+| Use `JMSMessageID` as idempotency key | Publish retries can assign a new `JMSMessageID` for the same business event | Keep `eventId` immutable across retry/failover/replay |
+| ACK gap event and skip it | Broker will not redeliver; event can vanish from workflow | Roll back or write durable inbox staging before ACK |
+| Bulk replay entire DLQ to source queue | Old events can overtake newer events, causing stale updates or duplicate side effects | Replay per aggregate/partition with sequence and idempotency checks |
+| Trust failover URI to guarantee order | URI only handles reconnect; does not create shared/replicated queue state | Verify HA state, in-flight redelivery, and application sequences |
+| Force exclusive consumers on every queue | Hurts throughput and creates system-wide bottlenecks | Serialize only keys/partitions needing order |
+| Treat completion logs as broker dispatch order | Handlers and log pipelines can execute asynchronously | Log timestamps/sequences at enqueue, receive, start, and DB commit |
+| Retry deterministic errors infinitely | Retry storms keep returning old events and breach SLAs | Cap attempts, apply backoff, use DLQ and gap recovery |
 
-## 16. Checklist vận hành khi phát hiện message sai thứ tự
+## 16. Operations Checklist When Out-of-Order Messages Occur
 
-### Chẩn đoán
+### Diagnosis
 
-- [ ] Xác định business key/aggregate và sequence cụ thể bị đảo.
-- [ ] Phân biệt publish, enqueue, dispatch, handler start và DB commit order.
-- [ ] Ghép event ID, JMSMessageID, group ID, consumer ID và failover timeline.
-- [ ] Kiểm tra producer có nhiều session/instance phát cùng key không.
-- [ ] Kiểm tra số consumers, prefetch/window size, priority, selector, scheduled delivery và retry.
-- [ ] Kiểm tra rollback, redelivery, DLQ replay và duplicate send.
+- [ ] Identify the exact business key/aggregate and out-of-order sequences.
+- [ ] Distinguish publish, enqueue, dispatch, handler start, and DB commit order.
+- [ ] Correlate event ID, `JMSMessageID`, group ID, consumer ID, and failover timeline.
+- [ ] Check whether multiple producer sessions/instances emit the same key.
+- [ ] Check consumer count, prefetch/window size, priorities, selectors, scheduled delivery, and retries.
+- [ ] Check rollbacks, redeliveries, DLQ replays, and duplicate sends.
 
-### Khôi phục
+### Recovery
 
-- [ ] Chọn phạm vi pause theo queue/partition/key bị ảnh hưởng.
-- [ ] Giảm concurrency/prefetch tạm thời nếu in-flight làm tăng sai thứ tự.
-- [ ] Bật exclusive consumer hoặc message grouping phù hợp.
-- [ ] Bảo đảm producer giữ sequence và event ID ổn định.
-- [ ] Triển khai inbox/idempotency và sequence guard ở business transaction.
-- [ ] Replay event cũ theo aggregate sequence; không replay mù.
+- [ ] Scope pauses to affected queues/partitions/keys.
+- [ ] Temporarily reduce concurrency/prefetch if in-flight messages worsen reordering.
+- [ ] Enable exclusive consumers or message grouping as appropriate.
+- [ ] Ensure producers maintain stable sequences and event IDs.
+- [ ] Deploy inbox/idempotency and sequence guards in business transactions.
+- [ ] Replay older events in aggregate sequence order; never replay blindly.
 
-### Xác minh
+### Verification
 
-- [ ] Test một consumer baseline và competing consumers.
-- [ ] Test group ordering với nhiều aggregate.
-- [ ] Test rollback/redelivery và failover khi có in-flight messages.
-- [ ] Test DLQ replay sau khi sequence mới hơn đã được áp dụng.
-- [ ] Xác nhận business state không lùi sequence và duplicate không tạo side effect lặp.
-- [ ] Tăng concurrency từng bước; đo throughput, sequence gap, stale, duplicate và redelivery.
+- [ ] Run single-consumer baseline and competing-consumer tests.
+- [ ] Test group ordering across multiple aggregates.
+- [ ] Test rollback/redelivery and failover with in-flight messages.
+- [ ] Test DLQ replay after a newer sequence was already applied.
+- [ ] Verify business state never regresses in sequence and duplicates produce no repeated side effects.
+- [ ] Scale concurrency incrementally; monitor throughput, sequence gaps, stale events, duplicates, and redeliveries.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** Broker enqueue 101 trước 102, dispatch 101 cho consumer A và 102 cho consumer B. B commit trước A. Đây có phải broker đảo thứ tự?
+**1.** Broker enqueues 101 before 102, dispatches 101 to consumer A and 102 to consumer B. B commits before A. Did the broker reorder messages?
 
-**Đáp án:** Chưa. Broker có thể dispatch đúng; business completion bị đảo do xử lý song song.
+**Answer:** No. The broker may have dispatched in order; business completion inverted due to parallel execution.
 
-**2.** Queue chỉ có một consumer nhưng event 10 bị rollback, event 11 đã hoàn tất rồi event 10 redeliver. Có thể xảy ra không?
+**2.** A queue has only one consumer, yet event 10 rolls back, event 11 completes, and then event 10 redelivers. Can this happen?
 
-**Đáp án:** Có, tùy redelivery/requeue semantics. Phải kiểm tra broker/version và bảo vệ state bằng sequence guard.
+**Answer:** Yes, depending on redelivery/requeue semantics. Check broker/version behavior and protect state with a sequence guard.
 
-**3.** Muốn xử lý song song nhiều đơn hàng nhưng giữ thứ tự event của từng đơn. Cơ chế nào phù hợp?
+**3.** You want to process multiple orders in parallel while preserving event order per order. Which mechanism fits?
 
-**Đáp án:** Message grouping theo `JMSXGroupID=orderId` hoặc partition theo key, kết hợp sequence validation.
+**Answer:** Message grouping by `JMSXGroupID=orderId` or key partitioning, combined with sequence validation.
 
-**4.** Đặt prefetch bằng 1 có bảo đảm mọi message trong queue được commit theo FIFO khi có bốn consumers?
+**4.** Does setting prefetch to 1 guarantee every queue message commits in FIFO order across four consumers?
 
-**Đáp án:** Không. Mỗi consumer có ít message in-flight hơn, nhưng bốn handler vẫn có thể hoàn tất khác thứ tự.
+**Answer:** No. Each consumer holds fewer in-flight messages, yet the four handlers can still finish in a different order.
 
-**5.** Consumer đã commit database nhưng mất kết nối trước JMS ACK. Khi message redeliver, làm sao tránh áp dụng lại?
+**5.** Consumer committed to the database but lost connection before JMS ACK. On redelivery, how do you prevent re-applying it?
 
-**Đáp án:** Tra inbox theo eventId bất biến; nếu đã xử lý thì ACK duplicate mà không lặp side effect.
+**Answer:** Check the inbox by immutable `eventId`; if already processed, ACK the duplicate without repeating side effects.
 
-**6.** DLQ chứa sequence 20, source queue đã xử lý sequence 21. Có nên replay sequence 20 trực tiếp?
+**6.** DLQ holds sequence 20 while the source queue already processed sequence 21. Should you replay sequence 20 directly?
 
-**Đáp án:** Không trước khi đối soát. Sequence guard phải phân loại 20 là stale hoặc cần recovery theo business rule; replay mù có thể ghi lùi state.
+**Answer:** Not before reconciling. A sequence guard must classify 20 as stale or invoke recovery per business rules; blind replay can overwrite state backward.
 
-**7.** Client reconnect thành công sang broker B. Điều đó có chứng minh B sở hữu đúng backlog của A?
+**7.** Client successfully reconnects to broker B. Does that prove B holds A's exact backlog?
 
-**Đáp án:** Không. Phải xác minh shared-store/replication HA và trạng thái activation; failover transport chỉ xử lý kết nối client.
+**Answer:** No. Verify shared-store/replication HA and activation state; failover transport only handles client connectivity.
 
-**8.** Vì sao không dùng timestamp làm sequence?
+**8.** Why not use timestamps as sequence numbers?
 
-**Đáp án:** Clock skew, timestamp trùng và nhiều producer khiến timestamp không thể hiện thứ tự authoritative. Dùng sequence cấp tại source of truth theo aggregate.
+**Answer:** Clock skew, identical timestamps, and multiple producers prevent timestamps from expressing authoritative order. Assign per-aggregate sequences at the source of truth.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Khi tăng concurrency, broker có thể dispatch nhiều message cùng lúc và consumer có thể hoàn tất chúng khác thứ tự. Rollback/redelivery, retry queue, DLQ replay và failover tiếp tục làm message cũ xuất hiện muộn. Vì vậy phải xác định **thứ tự publish/enqueue/dispatch/commit** thay vì nhìn một dòng log rồi kết luận broker lỗi.
+When concurrency increases, brokers can dispatch multiple messages concurrently and consumers can complete them out of order. Rollbacks/redeliveries, retry queues, DLQ replays, and failovers further introduce older messages late. Always measure **publish/enqueue/dispatch/commit order** rather than blaming the broker from a single log line.
 
-Với **ActiveMQ Classic**, có thể dùng exclusive consumer, `JMSXGroupID` message groups và điều chỉnh `ActiveMQPrefetchPolicy`. Với **Artemis**, dùng exclusive queue, message grouping và `consumerWindowSize` phù hợp. Nếu yêu cầu thứ tự theo order/account/customer key, ưu tiên grouping hoặc partition để giữ song song giữa các key; nếu yêu cầu queue-wide order, cân nhắc single-active consumer và chấp nhận throughput thấp hơn.
+On **ActiveMQ Classic**, use exclusive consumers, `JMSXGroupID` message groups, and tune `ActiveMQPrefetchPolicy`. On **Artemis**, use exclusive queues, message grouping, and appropriate `consumerWindowSize`. When ordering is scoped per order/account/customer key, prefer grouping or partitioning to retain cross-key parallelism; when queue-wide order is required, consider a single-active consumer and accept lower throughput.
 
-Ở tầng ứng dụng, giữ `aggregateSequence` và `eventId` ổn định, dùng inbox/idempotency, kiểm tra sequence trong transaction database và ACK sau khi business state đã được bảo vệ. Sau failover hoặc DLQ replay, xác minh duplicate/stale/gap trước khi áp dụng event. Đây là cách giữ state nghiệp vụ đúng ngay cả khi broker phải redeliver hoặc client reconnect.
+At the application layer, keep `aggregateSequence` and `eventId` stable, use inbox/idempotency, validate sequence inside the database transaction, and ACK only after business state is protected. After failovers or DLQ replays, check for duplicate/stale/gap cases before applying events. That keeps business state accurate even when brokers redeliver or clients reconnect.

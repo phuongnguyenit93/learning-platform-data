@@ -1,59 +1,59 @@
-# Outbox, quy trình bù trừ và điều phối khi cần cập nhật nhiều nơi
+# Outbox, Compensation Workflows, and Coordination When Updating Multiple Stores
 
-## 1. Bài toán: một hành động nghiệp vụ nhưng nhiều nơi phải thay đổi
+## 1. The Problem: One Business Action, Multiple Places Must Change
 
-Giả sử một ứng dụng Java xử lý yêu cầu thanh toán đơn hàng. Hệ thống sử dụng:
+Suppose a Java application handles an order payment request. The system uses:
 
-- **MongoDB:** lưu đơn hàng và trạng thái có thẩm quyền.
-- **Redis:** cache trạng thái đơn để màn hình tra cứu nhanh.
-- **Cassandra:** lưu dòng thời gian sự kiện cho nghiệp vụ phân tích.
-- **Neo4j:** lưu quan hệ khách hàng–sản phẩm phục vụ gợi ý.
-- **Dịch vụ thanh toán và tồn kho:** các hệ độc lập có quyền quyết định riêng.
+- **MongoDB:** stores orders and authoritative state.
+- **Redis:** caches order status for fast lookup screens.
+- **Cassandra:** stores an event timeline for analytical workflows.
+- **Neo4j:** stores customer–product relationships for recommendations.
+- **Payment and inventory services:** independent systems with their own decision authority.
 
-Khi một đơn được xác nhận, nhiều nơi cần biết sự thay đổi. Nhưng gọi liên tiếp năm API hoặc lệnh database từ một phương thức Java **không biến chúng thành một transaction duy nhất**.
+When an order is confirmed, multiple places need to know about the change. Yet sequentially calling five APIs or database commands from one Java method **does not turn them into a single transaction**.
 
 ~~~java
-// Phản ví dụ: KHÔNG nguyên tử xuyên nhiều hệ thống.
-orderStore.markPaid(orderId);      // MongoDB: thành công
-cache.putPaid(orderId);            // Redis: có thể thất bại
-timeline.appendPaid(orderId);      // Cassandra: có thể thất bại
-graph.recordPurchase(orderId);     // Neo4j: có thể thất bại
+// Anti-pattern: NOT atomic across multiple systems.
+orderStore.markPaid(orderId);      // MongoDB: succeeds
+cache.putPaid(orderId);            // Redis: may fail
+timeline.appendPaid(orderId);      // Cassandra: may fail
+graph.recordPurchase(orderId);     // Neo4j: may fail
 ~~~
 
-Nếu MongoDB đã commit nhưng Redis timeout, trả lỗi HTTP không làm MongoDB tự rollback. Nếu retry toàn bộ từ đầu, lệnh thanh toán hoặc ghi sự kiện có thể xảy ra hai lần.
+If MongoDB already committed while Redis timed out, returning an HTTP error does not make MongoDB roll back automatically. If you retry everything from the beginning, the payment charge or event write may happen twice.
 
-Trong chương **Giao dịch và đồng thời** thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, bài này tập trung vào hai giải pháp khác nhau nhưng thường phối hợp:
+In the **Transactions and Concurrency** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, this lesson focuses on two distinct yet frequently combined solutions:
 
-1. **Transactional outbox:** giữ **ý định phát sự kiện** cùng một transaction với thay đổi nguồn có thẩm quyền, để relay có thể gửi sự kiện sau commit một cách phục hồi được.
-2. **Saga và quy trình bù trừ:** điều phối **nhiều giao dịch cục bộ** thuộc các dịch vụ có quyền sở hữu riêng, xác định bước tiếp theo và việc phải làm khi một bước thất bại.
+1. **Transactional outbox:** keeps **the intent to emit an event** inside the same transaction as the authoritative source change, so a relay can recoverably send the event after commit.
+2. **Sagas and compensation workflows:** coordinate **multiple local transactions** across services with separate ownership, defining the next step and what to do when a step fails.
 
-Bạn sẽ học các ranh giới chính xác, ví dụ Java với MongoDB/Spring, cách cập nhật projection vào Redis/Cassandra/Neo4j, kiểm soát cạnh tranh, retry, idempotency, thời gian chờ và quan sát vận hành. **Mục tiêu không phải hứa “exactly once” một cách chung chung**, mà là thiết kế hành vi có thể kiểm chứng khi lệnh hoặc thông điệp bị lặp, chậm, mất phản hồi hoặc đảo thứ tự.
+You will learn exact boundaries, Java examples with MongoDB/Spring, how to update projections into Redis/Cassandra/Neo4j, concurrency control, retries, idempotency, timeouts, and operational observability. **The goal is not to make vague "exactly once" promises**, but to design verifiable behavior when commands or messages are duplicated, delayed, drop responses, or arrive out of order.
 
-## 2. Điều gì không được bảo đảm bởi transaction cục bộ?
+## 2. What Is Not Guaranteed by a Local Transaction?
 
-### 2.1. Phân biệt bốn khái niệm
+### 2.1. Distinguishing Four Concepts
 
-| Khái niệm | Bảo đảm hoặc mục tiêu | Không có nghĩa |
+| Concept | Guarantee or goal | What it does not mean |
 |---|---|---|
-| **Local transaction** | Một tập thao tác được commit/rollback trong phạm vi một hệ lưu trữ hỗ trợ | Mọi lời gọi khác kho tự được commit cùng nhau |
-| **Transactional outbox** | Thay đổi nguồn và bản ghi mô tả sự kiện được lưu cùng transaction | Broker đã nhận sự kiện ngay tại thời điểm commit nguồn |
-| **Idempotent consumer** | Nhận lại cùng event không tạo tác dụng không mong muốn | Broker không bao giờ gửi sự kiện trùng |
-| **Saga/compensation** | Phối hợp bước nghiệp vụ cục bộ và hành động bù có điều kiện | Khôi phục vật lý hệ thống về trạng thái chưa từng có giao dịch |
+| **Local transaction** | A set of operations commits/rolls back within a single supporting storage engine | All calls to other stores automatically commit together |
+| **Transactional outbox** | Source change and event description record are persisted in the same transaction | The broker has already received the event at source commit time |
+| **Idempotent consumer** | Receiving the same event again produces no unintended side effects | The broker never delivers duplicate events |
+| **Saga/compensation** | Coordinates local business steps and conditional compensating actions | Physically reverting the entire system as if no transaction ever happened |
 
-**Atomicity**, **isolation**, **durability** và **read consistency** cũng là những thuộc tính riêng. Ví dụ: ghi MongoDB với một transaction hợp lệ không bảo đảm Redis đã cập nhật; đọc từ MongoDB secondary vẫn chịu chính sách read concern/read preference. Trong Cassandra, `BATCH` hoặc LWT có phạm vi khác transaction MongoDB; trong Neo4j, graph transaction không ôm luôn thao tác gửi email hay thanh toán ngoài database.
+**Atomicity**, **isolation**, **durability**, and **read consistency** are also distinct properties. For example, a valid MongoDB transaction does not guarantee Redis is updated; reading from MongoDB secondaries still follows read concern/read preference rules. In Cassandra, `BATCH` or LWT has a different scope from MongoDB transactions; in Neo4j, graph transactions do not cover sending emails or external payments.
 
-### 2.2. Tình huống lỗi của dual write
+### 2.2. Failure Scenarios of Dual Writes
 
-Giả sử Java vừa sửa `orders` vừa publish message lên broker:
+Suppose Java both modifies `orders` and publishes a message to a broker:
 
-| Thứ tự thực hiện | Điểm lỗi | Hậu quả |
+| Execution order | Failure point | Consequence |
 |---|---|---|
-| Ghi DB rồi publish | DB commit, process chết trước publish | Có trạng thái mới nhưng **không có sự kiện** để cập nhật projection |
-| Publish rồi ghi DB | Message tới consumer, ghi DB thất bại | Bên đọc thấy sự kiện cho thay đổi **chưa commit** |
-| Ghi DB, publish, trả HTTP | Broker nhận sự kiện nhưng ACK bị mất | Producer không biết đã gửi; retry có thể tạo **sự kiện trùng** |
-| Ghi nhiều database tuần tự | Kho đầu commit, kho sau timeout | Trạng thái **không đồng bộ**; rollback Java exception không có tác dụng xuyên kho |
+| Write DB then publish | DB commits, process crashes before publish | New state exists, yet **no event** exists to update projections |
+| Publish then write DB | Message reaches consumer, DB write fails | Readers see an event for an **uncommitted** change |
+| Write DB, publish, return HTTP | Broker receives event, ACK is lost | Producer does not know it sent; retry may emit a **duplicate event** |
+| Write multiple DBs sequentially | First store commits, later store times out | State is **out of sync**; Java exception rollback has no cross-store effect |
 
-Không thể khắc phục mọi khoảng hở này bằng cách đổi API từ synchronous sang `CompletableFuture` hay Reactor `Mono`. Chuyển mô hình I/O chỉ thay cách chờ/kết hợp thao tác, không thay ranh giới commit.
+None of these gaps can be fixed by switching APIs from synchronous to `CompletableFuture` or Reactor `Mono`. Changing the I/O model alters how you wait for or compose calls, not commit boundaries.
 
 ~~~mermaid
 sequenceDiagram
@@ -62,18 +62,18 @@ sequenceDiagram
     participant B as Broker
     API->>DB: Commit order = PAID
     DB-->>API: Success
-    Note over API: Process crash ở đây
-    API--xB: Không thể publish OrderPaid
-    Note over DB,B: DB đã đổi, broker chưa biết
+    Note over API: Process crashes here
+    API--xB: Cannot publish OrderPaid
+    Note over DB,B: DB changed, broker unaware
 ~~~
 
-## 3. Transactional outbox: lưu thay đổi và ý định phát sự kiện cùng nhau
+## 3. Transactional Outbox: Persisting the Change and Event Intent Together
 
-**Transactional outbox** bổ sung một bảng/collection `outbox` trong **chính nguồn có khả năng giao dịch cùng dữ liệu nghiệp vụ**. Một command cập nhật đơn và thêm bản ghi outbox **trong một local transaction**.
+**Transactional outbox** adds an `outbox` table/collection inside **the same transaction-capable source as the business data**. One command updates the order and inserts an outbox record **in a single local transaction**.
 
 ~~~mermaid
 flowchart LR
-    CMD["Java command handler"] --> TX["Transaction nguồn"]
+    CMD["Java command handler"] --> TX["Source transaction"]
     TX --> O[("MongoDB orders")]
     TX --> X[("MongoDB outbox")]
     X --> RELAY["Outbox relay / CDC"]
@@ -83,16 +83,16 @@ flowchart LR
     BROKER --> G[("Neo4j projection")]
 ~~~
 
-Khi transaction **commit**, đồng thời tồn tại:
+When the transaction **commits**, both exist simultaneously:
 
-- Trạng thái mới tại nguồn, ví dụ `Order.status=PAID`, `version=8`.
-- Bản ghi `OrderStatusChanged` trong outbox, đủ thông tin để một tiến trình khác xuất bản sau này.
+- The new state at the source, e.g., `Order.status=PAID`, `version=8`.
+- The `OrderStatusChanged` record in the outbox, holding enough information for another process to publish later.
 
-Khi transaction **rollback**, cả hai không được xuất hiện như thay đổi đã commit. Đây là bảo đảm quan trọng nhất của outbox.
+When the transaction **rolls back**, neither appears as a committed change. That is the outbox's primary guarantee.
 
-**Outbox không tạo giao dịch phân tán giữa nguồn và broker.** Relay vẫn có thể publish trùng sau khi broker đã nhận nhưng trước lúc outbox được đánh dấu gửi thành công. Vì vậy phía nhận phải xử lý **at-least-once và idempotency**.
+**Outbox does not create a distributed transaction between the source and broker.** The relay can still publish duplicates after the broker receives the message but before the outbox record is marked sent. Therefore, receivers must handle **at-least-once delivery and idempotency**.
 
-### 3.1. Dữ liệu một bản ghi outbox
+### 3.1. Fields of an Outbox Record
 
 ~~~json
 {
@@ -114,38 +114,38 @@ Khi transaction **rollback**, cả hai không được xuất hiện như thay �
 }
 ~~~
 
-Các trường cần suy nghĩ:
+Fields to consider:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `_id` / `eventId` | Danh tính ổn định của một sự kiện, phục vụ dedup | Không tạo ID mới mỗi lần relay retry |
-| `commandId` | Tương quan lệnh nghiệp vụ với event | Nên có chính sách duy nhất cho command có tác dụng nhạy cảm |
-| `aggregateId` | Phân vùng, xử lý theo từng đơn | Không dùng ID này làm secret |
-| `aggregateVersion` | Sắp thứ tự trong **một aggregate** | Không phải global timestamp hay total order toàn hệ |
-| `eventType`, `eventSchemaVersion` | Consumer biết cách diễn giải payload | Có chiến lược tương thích schema trước khi thay đổi |
-| `payload` | Dữ liệu tối thiểu cần cho projection | Tránh đưa toàn bộ thông tin nhạy cảm/PII không cần thiết |
-| `deliveryStatus`, `attempts` | Điều phối relay, retry, theo dõi | Khóa/lease để nhiều relay không tranh chấp vô hạn |
+| `_id` / `eventId` | Stable event identity for deduplication | Never generate a new ID on relay retries |
+| `commandId` | Correlates business command with event | Should have uniqueness policy for sensitive commands |
+| `aggregateId` | Partitioning and per-order processing | Do not use this ID as a secret |
+| `aggregateVersion` | Ordering within **one aggregate** | Not a global timestamp or system-wide total order |
+| `eventType`, `eventSchemaVersion` | Tells consumers how to parse payload | Establish schema compatibility rules before changing |
+| `payload` | Minimal data needed by projections | Avoid embedding unnecessary sensitive info/PII |
+| `deliveryStatus`, `attempts` | Relay coordination, retries, tracking | Leases/locks prevent multiple relays from racing indefinitely |
 
-Đây là schema **minh họa**; broker và database có thể yêu cầu thêm metadata như `traceId`, `tenantId`, `partitionKey`, `leaseOwner`, `leaseUntil`, `publishedAt`. Không đưa token, mật khẩu, private key hoặc toàn bộ dữ liệu cá nhân vào event.
+This is an **illustrative schema**; your broker and database may need extra metadata like `traceId`, `tenantId`, `partitionKey`, `leaseOwner`, `leaseUntil`, `publishedAt`. Never put tokens, passwords, private keys, or full personal dossiers into events.
 
-### 3.2. Sự kiện nên là điều đã xảy ra
+### 3.2. Events Should Describe What Actually Happened
 
-Một event sau commit như `OrderPaid` có nghĩa **trạng thái đơn đã được nguồn có thẩm quyền xác nhận theo policy của nó**. Nó không nên ngầm chứa lời hứa `RedisSynced`, `TimelineStored` hoặc `GraphUpdated` nếu các bước đó chưa xảy ra.
+A post-commit event like `OrderPaid` means **the order status was confirmed by the authoritative source under its policies**. It must not implicitly promise `RedisSynced`, `TimelineStored`, or `GraphUpdated` if those steps have not happened yet.
 
-Phân biệt:
+Distinguish:
 
-- **Command:** `PayOrder` – yêu cầu hành động, có thể bị từ chối.
-- **Domain event:** `OrderPaid` – sự kiện nguồn đã chấp nhận.
-- **Integration event:** thông điệp công bố ra ngoài, có contract/schema/version.
-- **Projection:** bản sao phục vụ đọc, có thể đang trễ.
+- **Command:** `PayOrder` – request for action; may be rejected.
+- **Domain event:** `OrderPaid` – fact accepted by the source.
+- **Integration event:** externally published message with a versioned contract/schema.
+- **Projection:** read-optimized copy, which may be lagging.
 
-Một command có thể tạo nhiều event, hoặc một domain event được chuyển thành integration event. Đừng dùng tên event để thay thế ràng buộc về thời điểm commit và mức nhất quán.
+A command may produce multiple events, or a domain event may map to an integration event. Never use event names as a substitute for explicit guarantees about commit timing and consistency levels.
 
-## 4. Ví dụ Java: MongoDB transaction ghi trạng thái và outbox
+## 4. Java Example: MongoDB Transaction Writing State and Outbox
 
-Giả sử `orders` là collection có `_id`, `status` và `version`. Spring Data MongoDB cấu hình **`MongoTransactionManager`** cùng `MongoTemplate`; môi trường MongoDB phải hỗ trợ transactions và đã bật cấu hình topology phù hợp.
+Assume `orders` is a collection with `_id`, `status`, and `version`. Spring Data MongoDB configures a **`MongoTransactionManager`** alongside `MongoTemplate`; the MongoDB environment must support transactions with an appropriate topology.
 
-Đoạn ví dụ dưới dùng `TransactionTemplate` để thể hiện ranh giới transaction một cách rõ ràng:
+The snippet below uses `TransactionTemplate` to make the transaction boundary explicit:
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -176,7 +176,7 @@ final class MongoOrderCommandService {
     OrderReceipt markPaid(
         String orderId, long expectedVersion, String commandId
     ) {
-        // commandId phải có danh tính ổn định qua các lần retry.
+        // commandId must keep a stable identity across retries.
         return Objects.requireNonNull(transactions.execute(status -> {
             Query predicate = Query.query(
                 Criteria.where("_id").is(orderId)
@@ -191,14 +191,14 @@ final class MongoOrderCommandService {
                 predicate, change, "orders"
             );
             if (updated.getMatchedCount() != 1L) {
-                // Throw để transaction rollback.
+                // Throw to trigger transaction rollback.
                 throw new IllegalStateException(
                     "Order absent, status invalid or version conflict"
                 );
             }
 
             long newVersion = expectedVersion + 1;
-            // Minh họa dùng commandId làm eventId để hỗ trợ dedup.
+            // Illustratively uses commandId as eventId to support deduplication.
             Document event = new Document("_id", commandId)
                 .append("eventType", "OrderStatusChanged")
                 .append("eventSchemaVersion", 1)
@@ -221,29 +221,29 @@ final class MongoOrderCommandService {
 }
 ~~~
 
-**Giới hạn cần hiểu trước khi dùng vào production:**
+**Limits to understand before using in production:**
 
-1. `MongoTemplate` và `TransactionTemplate` phải tham gia **cùng MongoDB transaction manager/session**. Nếu cấu hình sai, hai lệnh có thể commit độc lập; chỉ thấy annotation hoặc tên biến không chứng minh transaction có hiệu lực.
-2. Transaction ở đây bao phủ **hai collection trong MongoDB**: `orders` và `outbox`. Không có Redis/Cassandra/Neo4j hay broker trong transaction.
-3. `commandId` phải được tạo từ đầu ở client/service và **giữ nguyên** qua retry. `_id` duy nhất của outbox giúp không commit hai event cùng ID; nếu command bị gửi lại, application phải có logic **tra cứu trạng thái command đã xử lý** để trả lại kết quả trước đó thay vì báo conflict mơ hồ.
-4. Ví dụ ném `IllegalStateException` cho 404/409 để minh họa rollback; ứng dụng thực nên phân biệt **NOT_FOUND, INVALID_TRANSITION, VERSION_CONFLICT và UNKNOWN_OUTCOME**.
-5. Nếu commit bị timeout hoặc driver trả lỗi kiểu **unknown commit result**, không được tự kết luận “chưa ghi”. Cần retry theo semantics của transaction driver và/hoặc tra cứu `commandId`.
-6. Việc một lệnh cập nhật và insert outbox commit cùng nhau **không chứng minh** một callback bên ngoài đã chạy thành công. Đừng gửi email/thu tiền trực tiếp bên trong transaction có thể retry.
+1. `MongoTemplate` and `TransactionTemplate` must share **the same MongoDB transaction manager/session**. Misconfiguration can make the two commands commit independently; seeing an annotation or variable name does not prove the transaction is active.
+2. Here the transaction covers **two collections inside MongoDB**: `orders` and `outbox`. Redis/Cassandra/Neo4j and the broker are not in this transaction.
+3. `commandId` must be generated upfront by the client/service and **preserved** across retries. Unique `outbox._id` prevents committing two events with the same ID; on a resent command, the application must **look up the processed command state** to return the prior outcome instead of throwing an ambiguous conflict.
+4. The example throws `IllegalStateException` for 404/409 to demonstrate rollback; real applications should distinguish **NOT_FOUND, INVALID_TRANSITION, VERSION_CONFLICT, and UNKNOWN_OUTCOME**.
+5. If commit times out or the driver throws an **unknown commit result** error, never conclude "not written." Retry per transaction driver semantics and/or look up `commandId`.
+6. An update and outbox insert committing together **does not prove** any external callback succeeded. Never send emails or charge cards inside a retryable transaction.
 
-Khi dùng `@Transactional` thay `TransactionTemplate`, cùng các điều kiện vẫn áp dụng: proxy/method boundary, transaction manager được chọn, không tạo một subscription async tách khỏi ngữ cảnh transaction.
+When using `@Transactional` instead of `TransactionTemplate`, the same conditions apply: proxy/method boundaries, selected transaction manager, and avoiding async subscriptions that detach from the transaction context.
 
-### 4.1. Các chỉ mục cần thiết
+### 4.1. Required Indexes
 
-- `orders._id` là khóa định danh duy nhất; `version` và `status` nằm trong điều kiện CAS để bảo vệ transition.
-- `outbox._id` duy nhất, bảo vệ event/command ID ở phạm vi đã định.
-- Một index phục vụ relay có thể theo `deliveryStatus, nextAttemptAt, occurredAt`; **chọn thứ tự index sau khi đã biết chính xác predicate và sort của relay**.
-- Nếu cần tìm lại command, có thể đặt unique constraint/index theo `commandId` và phạm vi `tenantId` phù hợp. Không giả định uniqueness toàn hệ khi command ID thực tế chỉ duy nhất theo tenant.
+- `orders._id` is the unique identifier; `version` and `status` sit in the CAS predicate protecting transitions.
+- `outbox._id` is unique, protecting event/command IDs within the defined scope.
+- A relay query index might cover `deliveryStatus, nextAttemptAt, occurredAt`; **choose exact index field order only after finalizing the relay's exact predicate and sort**.
+- If command lookup is needed, add a unique constraint/index on `commandId` scoped appropriately with `tenantId`. Do not assume global uniqueness if command IDs are only unique per tenant.
 
-**Không dùng TTL index xóa outbox ngay khi vừa đánh dấu đã gửi** nếu chưa biết chính sách retention, khả năng replay, audit và tốc độ consumer. Outbox có thể tăng nhanh: cần lưu trữ, dọn dẹp và phân quyền phù hợp.
+**Do not attach a TTL index to delete outbox items immediately after marking sent** without checking retention policies, replay needs, auditing, and consumer speed. Outboxes can grow fast: plan storage, cleanup, and access controls accordingly.
 
-## 5. Outbox relay: từ bản ghi bền vững đến broker
+## 5. Outbox Relay: From Durable Record to Broker
 
-Relay chịu trách nhiệm đọc các event chưa gửi từ outbox, publish tới broker hoặc dịch vụ nhận, rồi đánh dấu tiến độ.
+The relay is responsible for reading unsent events from the outbox, publishing them to the broker or target service, and marking progress.
 
 ~~~mermaid
 sequenceDiagram
@@ -260,30 +260,30 @@ sequenceDiagram
     C->>C: Idempotent apply / ack
 ~~~
 
-**Thứ tự và điểm xác nhận rất quan trọng:** relay chỉ nên coi event đã publish sau **ACK có ý nghĩa rõ ràng** từ broker. Nhưng nếu broker đã lưu event và ACK không đến được relay, relay phải gửi lại; do đó consumer phải chịu được duplicate.
+**Order and acknowledgment points matter:** the relay should treat an event as published only after a **clear, meaningful ACK** from the broker. Yet if the broker persisted the event and the ACK was lost before reaching the relay, the relay must resend; hence consumers must tolerate duplicates.
 
-### 5.1. Polling, CDC và log tailing
+### 5.1. Polling, CDC, and Log Tailing
 
-| Phương án | Cơ chế | Ưu điểm | Điều cần quản lý |
+| Approach | Mechanism | Pros | What must be managed |
 |---|---|---|---|
-| **Polling publisher** | Định kỳ query outbox pending, claim/lease, publish, cập nhật trạng thái | Dễ hiểu; chủ động batching và retry | Tần suất poll, chỉ mục, lease, contention, backlog, thứ tự |
-| **CDC/log-based relay** | Theo dõi thay đổi outbox từ change stream/oplog/log khi được hỗ trợ | Có thể giảm polling và bám sát commit log | Resume token/offset, hạn chế lưu trữ log, restart, event lặp, bảo mật connector |
-| **Kết hợp** | CDC phục vụ realtime, polling/reconciliation phát hiện lỗ hổng | Tăng khả năng phục hồi | Không cho hai đường tạo sai thứ tự hoặc phát trùng ngoài hợp đồng |
+| **Polling publisher** | Periodically queries pending outbox items, claims/leases, publishes, updates status | Easy to understand; proactive batching and retries | Poll interval, indexes, leases, contention, backlog, ordering |
+| **CDC/log-based relay** | Tails outbox changes from change stream/oplog/WAL where supported | Reduces polling and follows commit log closely | Resume tokens/offsets, log retention limits, restarts, duplicate events, connector security |
+| **Hybrid** | CDC for low latency; polling/reconciliation to catch gaps | Increases resilience | Preventing both paths from scrambling order or duplicating outside contract |
 
-Với MongoDB, **change streams** có thể cung cấp thay đổi sau commit ở topology được hỗ trợ. Tuy nhiên, change stream **không phải** một message queue bền vô hạn: cần quản lý resume token, độ dài retention log, sự cố consumer chậm và replay/backfill. Khi mất cửa sổ resume, phải có cơ chế rà soát outbox ở nguồn nếu kiến trúc yêu cầu.
+With MongoDB, **change streams** can deliver post-commit changes on supported topologies. However, a change stream is **not** an infinitely durable message queue: manage resume tokens, oplog retention windows, slow-consumer incidents, and replay/backfills. When a resume window expires, you need a source outbox scan fallback if the architecture requires it.
 
-### 5.2. Claim/lease khi nhiều relay cùng chạy
+### 5.2. Claim/Lease When Multiple Relays Run Concurrently
 
-Một relay production thường cần trạng thái:
+A production relay typically tracks state:
 
 ~~~text
 PENDING -> IN_FLIGHT (leaseOwner, leaseUntil)
-IN_FLIGHT -> PUBLISHED (sau broker ACK)
-IN_FLIGHT -> PENDING/RETRY (thất bại có backoff)
-IN_FLIGHT (lease hết hạn) -> được claim lại
+IN_FLIGHT -> PUBLISHED (after broker ACK)
+IN_FLIGHT -> PENDING/RETRY (failure with backoff)
+IN_FLIGHT (lease expired) -> reclaimable
 ~~~
 
-Việc **claim** phải là thao tác có điều kiện/nguyên tử ở nguồn (ví dụ `findOneAndUpdate`/find-and-modify phù hợp), không phải “SELECT pending → xử lý → UPDATE” một cách không khóa khi nhiều relay đọc cùng bản ghi. Cần token sở hữu lease để một worker đã hết hạn **không ghi đè trạng thái** của worker mới.
+**Claiming** must be an atomic conditional operation at the source (e.g., `findOneAndUpdate`/find-and-modify), not an unlocked "SELECT pending → process → UPDATE" where multiple relays grab the same rows. Include a lease ownership token so an expired worker **cannot overwrite the status** of a new worker.
 
 ~~~text
 for each claimed event with lease token:
@@ -297,30 +297,30 @@ for each claimed event with lease token:
         quarantine / alert / resolve explicitly
 ~~~
 
-Đây là **pseudocode thiết kế**, không phải API thư viện. Một lease có thể hết hạn trong lúc publish đang diễn ra, khiến hai relay cùng gửi một event; idempotency ở consumer vẫn bắt buộc.
+This is **design pseudocode**, not a library API. A lease can expire mid-publish, causing two relays to emit the same event; consumer-side idempotency remains mandatory.
 
-### 5.3. Bảo đảm thứ tự theo aggregate
+### 5.3. Preserving Per-Aggregate Ordering
 
-Ví dụ cùng một đơn phát `OrderCreated(v1)`, `OrderPaid(v2)`, `OrderShipped(v3)`. Nếu relay publish `v3` trước `v2`, read model “latest state” có thể dùng version để **không lùi về dữ liệu cũ**, nhưng timeline cần giữ cả ba sự kiện đúng ngữ nghĩa.
+Suppose one order emits `OrderCreated(v1)`, `OrderPaid(v2)`, `OrderShipped(v3)`. If the relay publishes `v3` before `v2`, a "latest state" read model can use the version to **avoid regressing to stale data**, while the timeline needs all three events semantically intact.
 
-Để bảo vệ thứ tự khi cần:
+To protect order where needed:
 
-- Ghi `aggregateVersion` trong nguồn cùng transaction.
-- Sử dụng partition key theo `aggregateId` cho broker có tính thứ tự **trong cùng partition**.
-- Tổ chức relay tránh publish đồng thời các version của cùng aggregate theo thứ tự tùy ý.
-- Consumer có cơ chế phát hiện **gap** (`v1` rồi `v3` khi cần `v2`) và chính sách chờ, nạp lại snapshot hoặc reconciliation.
+- Write `aggregateVersion` at the source in the same transaction.
+- Use `aggregateId` as the partition key for brokers guaranteeing ordering **within a single partition**.
+- Structure the relay to avoid concurrently publishing multiple versions of the same aggregate in arbitrary order.
+- Have consumers detect **gaps** (`v1` then `v3` when `v2` is expected) with policies for waiting, reloading snapshots, or reconciliation.
 
-**Không có total order toàn hệ** chỉ vì mỗi aggregate có version. Nếu invariant liên quan hai đơn, hai khách hoặc hai kho, cần một cơ chế điều phối mạnh hơn thay vì so version khác aggregate.
+**There is no global total order** merely because each aggregate has a version. If an invariant spans two orders, two customers, or two warehouses, you need a stronger coordination mechanism rather than comparing versions across different aggregates.
 
-## 6. Consumer: nhận ít nhất một lần nhưng chỉ áp dụng hiệu ứng phù hợp
+## 6. Consumers: Delivered At-Least-Once, Yet Applying Effects Properly
 
-Sau relay là các consumer độc lập:
+Downstream of the relay sit independent consumers:
 
-- **Redis:** cập nhật `order:O-42:summary` hoặc xóa/invalidate key cache.
-- **Cassandra:** lưu event vào timeline theo khóa phân vùng và thời gian, với `eventId` tránh bản ghi lặp.
-- **Neo4j:** cập nhật quan hệ mua hàng theo event, có constraint/transaction thích hợp.
+- **Redis:** updates `order:O-42:summary` or evicts/invalidates the cache key.
+- **Cassandra:** writes events into a timeline keyed by partition and time, using `eventId` to avoid duplicate rows.
+- **Neo4j:** updates purchase relationships from the event, with proper constraints/transactions.
 
-Nếu consumer xử lý xong rồi chết **trước khi ACK** broker, cùng event có thể được gửi lại. Vì vậy:
+If a consumer finishes processing and dies **before ACKing** the broker, the same event may be redelivered. Thus:
 
 ~~~mermaid
 sequenceDiagram
@@ -330,31 +330,31 @@ sequenceDiagram
     B->>C: Deliver e8
     C->>P: Apply e8 atomically or deduplicate
     P-->>C: Success
-    Note over C: Consumer crash before ACK
+    Note over C: Consumer crashes before ACK
     B->>C: Redeliver e8
     C->>P: Detect already applied / ignore safely
     P-->>C: No additional business effect
     C->>B: ACK
 ~~~
 
-### 6.1. Trạng thái hiện tại và timeline không có cùng chính sách
+### 6.1. Current State and Timelines Have Different Policies
 
-**Latest-state projection** giữ `sourceVersion`: chỉ ghi event mới hơn theo cùng aggregate. Event v7 tới sau v8 không được hạ trạng thái về v7.
+A **latest-state projection** tracks `sourceVersion`: apply only newer events for the same aggregate. Event v7 arriving after v8 must not downgrade state back to v7.
 
-**Event timeline** giữ mọi sự kiện hợp lệ theo `eventId` và thứ tự logic; không thể bỏ toàn bộ event v7 chỉ vì đã nhìn thấy v8, nếu audit cần đầy đủ các bước. Có thể deduplicate theo event ID, xử lý thiếu khoảng version và dùng reconciliation.
+An **event timeline** retains every valid event by `eventId` and logical order; you cannot drop event v7 merely because v8 was already seen if audits require all steps. Deduplicate by event ID, handle version gaps, and reconcile.
 
-| Đích | Danh tính chống lặp | Đối phó event sai thứ tự | Thao tác phù hợp |
+| Target | Deduplication identity | Handling out-of-order events | Suitable operation |
 |---|---|---|---|
-| Redis latest state | Aggregate key + `sourceVersion` | Chỉ nhận version mới hơn bằng thao tác nguyên tử | Lua script hoặc CAS trong một phạm vi Redis |
-| Cassandra timeline | `eventId` hoặc event key có uniqueness rõ | Lưu lịch sử và kiểm tra gap/version theo thiết kế | Primary key event; LWT khi thật sự cần conditional insert |
-| Neo4j graph projection | Event marker độc nhất + constraint | Tính toán trạng thái quan hệ theo version/semantics | Transaction graph và constraint chống lặp |
-| Hệ gửi email | Notification ID / event ID | Tránh gửi email trùng nếu có thể; xác nhận ngoài DB có thể không rõ | Idempotency tại provider hoặc lưu ý định và trạng thái gửi |
+| Redis latest state | Aggregate key + `sourceVersion` | Accept only newer versions atomically | Lua script or CAS within Redis scope |
+| Cassandra timeline | `eventId` or uniquely defined event key | Store history and check gaps/versions per design | Event primary key; LWT when conditional insert is truly required |
+| Neo4j graph projection | Unique event marker + constraint | Compute relationship state per version/semantics | Graph transaction and anti-duplication constraints |
+| Email sender | Notification ID / event ID | Avoid duplicate emails where possible; external confirmations may be uncertain | Provider-side idempotency or record intent and send status |
 
-**Chỉ ghi marker `processed(eventId)` rồi thực hiện effect ở ngoài transaction** không đủ bảo đảm: crash sau marker trước effect khiến event bị coi là xử lý xong. Nếu marker và effect ở **cùng kho có transaction**, hãy ghi trong cùng transaction. Nếu effect ở hệ ngoài, cần giao thức xử lý unknown outcome và đối soát.
+**Merely writing a `processed(eventId)` marker and then executing the effect outside a transaction** is insufficient: crashing between marker and effect marks the event done without applying it. When marker and effect live in **the same transaction-capable store**, write both in the same transaction. If the effect lives in an external system, use a protocol handling unknown outcomes and reconciliation.
 
-### 6.2. Redis latest-state bằng Lua
+### 6.2. Redis Latest-State With Lua
 
-Ví dụ một Redis Hash chứa `status` và `sourceVersion`. Script sau kiểm tra và cập nhật **trong cùng lệnh server**:
+Suppose a Redis Hash holds `status` and `sourceVersion`. The script below checks and updates **within the same server command**:
 
 ~~~lua
 -- KEYS[1] = "order:O-42:summary"
@@ -373,13 +373,13 @@ redis.call('HSET', KEYS[1],
 return 1
 ~~~
 
-Với dữ liệu version hợp lệ, duplicate hoặc event cũ không sửa projection. Đây là ví dụ cho **latest state**, không phải lịch sử. Nếu cache có TTL, việc đặt lại TTL cần cùng chính sách với thao tác này (có thể thêm lệnh `EXPIRE` trong script); nếu key bị eviction, consumer phải có đường nạp lại từ nguồn/replay.
+For valid version numbers, duplicates or stale events do not overwrite the projection. This example fits **latest state**, not history. If the cache has a TTL, align TTL updates with this operation (e.g., add `EXPIRE` inside the script); if keys can be evicted, consumers must have a path to reload from source/replay.
 
-Redis script có tính nguyên tử **trong phạm vi thực thi Redis phù hợp**, không có transaction với MongoDB, Cassandra hay Neo4j. Redis Cluster có quy tắc key slot nếu script truy cập nhiều key.
+Redis scripts are atomic **within eligible Redis execution scope** and do not participate in transactions with MongoDB, Cassandra, or Neo4j. Redis Cluster enforces key-slot rules if a script accesses multiple keys.
 
-### 6.3. Cassandra: idempotency theo event ID
+### 6.3. Cassandra: Idempotency by Event ID
 
-Để lưu timeline, có thể thiết kế khóa:
+To store a timeline, you might design the key as:
 
 ~~~sql
 CREATE TABLE order_events_by_order (
@@ -392,93 +392,93 @@ CREATE TABLE order_events_by_order (
 );
 ~~~
 
-Với schema này, một `event_id` cố định trên **cùng `order_id`** xác định row; ghi lại cùng ID có thể trở thành upsert vào cùng row khi dữ liệu đồng nhất. Tuy nhiên, nếu yêu cầu **phân biệt “đã có sự kiện” trước khi thực thi một tác dụng phụ khác**, hoặc bảo vệ chính xác bất biến, cần cân nhắc `INSERT ... IF NOT EXISTS` (LWT) theo chi phí và scope.
+With this schema, a fixed `event_id` under **the same `order_id`** identifies a single row; re-writing the same ID acts as an upsert onto the same row when data is identical. However, if you must **distinguish "event already existed" before triggering another side effect**, or strictly guard an invariant, consider `INSERT ... IF NOT EXISTS` (LWT) per its cost and scope.
 
-Thiết kế timeline theo thứ tự thời gian cần xem lại **clustering key**: bảng ví dụ chỉ ưu tiên dedup/lookup theo event ID, **không tối ưu truy vấn trang theo thời gian**. Một bảng `order_events_by_time` hoặc materialized projection riêng có thể cần thiết. Nếu ghi sang hai bảng Cassandra, đừng suy chúng luôn là một transaction ACID tổng quát; kiểm soát event replay và đối soát.
+Designing a chronological timeline requires revisiting the **clustering key**: the table above prioritizes deduplication/lookup by event ID, **not time-ordered pagination**. A separate `order_events_by_time` table or materialized projection may be needed. When writing to two Cassandra tables, do not assume they form a general ACID transaction; control event replay and reconciliation.
 
-**Không dùng Cassandra counter làm hiệu ứng “đếm đúng một lần”** chỉ vì message có event ID: retry phép cộng counter có thể tăng hai lần. Cần mô hình idempotency ở nguồn hoặc phép tổng hợp từ các event duy nhất.
+**Never use Cassandra counters for "count once" effects** just because a message carries an event ID: retrying a counter increment can double-count. You need source-side idempotency or aggregation from unique events.
 
-### 6.4. Neo4j: marker và graph change cùng transaction
+### 6.4. Neo4j: Marker and Graph Change in One Transaction
 
-Nếu consumer tạo quan hệ `(:Customer)-[:BOUGHT]->(:Product)`, cần biết event `OrderPaid` đã được xử lý chưa và có thể chạy đồng thời không. Phương án thường gặp:
+If a consumer creates `(:Customer)-[:BOUGHT]->(:Product)` relationships, it must track whether `OrderPaid` was already processed and guard against concurrent execution. Common pattern:
 
-1. Tạo uniqueness constraint cho danh tính `ProcessedEvent.id`, `Customer.id`, `Product.id`.
-2. Trong **một Neo4j transaction**, xác định/claim event ID; nếu đã có marker thành công thì bỏ qua.
-3. Cập nhật/tạo quan hệ theo khóa nghiệp vụ và phiên bản; ghi marker sau khi hiệu ứng đã được thực hiện **trong cùng transaction**.
-4. Commit rồi mới ACK broker.
+1. Create uniqueness constraints for `ProcessedEvent.id`, `Customer.id`, `Product.id`.
+2. Within **one Neo4j transaction**, check/claim the event ID; if a completed marker exists, skip.
+3. Update/create relationships by business keys and version; write the marker alongside the effects **in the same transaction**.
+4. Commit before ACKing the broker.
 
-Nếu hai consumer cùng tranh xử lý event, uniqueness constraint và transaction/locking phải làm một bên xử lý thành công, bên kia quan sát kết quả đã xử lý hoặc conflict/retry an toàn. `MERGE` đơn lẻ **không chứng minh** toàn bộ cơ chế exactly-once, nhất là khi quan hệ và marker có nhiều điều kiện.
+If two consumers race on the same event, uniqueness constraints and transaction/locking force one to succeed while the other sees the processed state or retries/conflicts cleanly. `MERGE` alone **does not prove** end-to-end exactly-once, especially when relationships and markers involve multiple conditions.
 
-## 7. Outbox không giải quyết mọi cập nhật nhiều nơi: khi nào cần saga?
+## 7. Outbox Does Not Solve Every Multi-Place Update: When Do You Need a Saga?
 
-**Outbox** bảo đảm không thất lạc ý định công bố một thay đổi nguồn đã commit. Nó rất phù hợp khi Redis/Cassandra/Neo4j là **projection** có thể cập nhật sau.
+**Outbox** ensures you do not lose the intent to publish a committed source change. It fits cleanly when Redis/Cassandra/Neo4j are **projections** that can update asynchronously.
 
-Nhưng nếu nhiều thành phần **đều có quyền quyết định nghiệp vụ độc lập**, ví dụ:
+Yet when multiple components **each hold independent business decision authority**, such as:
 
-- Inventory Service phải giữ chỗ hàng.
-- Payment Service phải xác nhận hoặc từ chối ủy quyền thanh toán.
-- Shipping Service phải nhận yêu cầu tạo vận đơn.
-- Order Service chỉ được xác nhận đơn nếu các điều kiện cần thiết đã đạt.
+- Inventory Service must reserve stock.
+- Payment Service must approve or decline payment authorization.
+- Shipping Service must accept a shipment request.
+- Order Service may confirm the order only if required conditions succeed.
 
-Khi đó, một transaction cục bộ tại Order Service không thể ép Payment Service và Inventory Service commit cùng lúc. **Saga** là một chuỗi **giao dịch cục bộ** được điều phối, có trạng thái tiến trình và chiến lược bù trừ/tiếp tục khi có lỗi.
+Then a local transaction in Order Service cannot force Payment Service and Inventory Service to commit together. A **Saga** is a coordinated sequence of **local transactions** with persisted progress and compensation/forward-recovery strategies on failure.
 
-### 7.1. Ví dụ saga đặt đơn
+### 7.1. Order Placement Saga Example
 
 ~~~mermaid
 flowchart TD
     A["Create order PENDING"] --> B["Reserve inventory"]
-    B --> C{"Đã giữ hàng?"}
-    C -- "Không" --> X["Reject order"]
-    C -- "Có" --> D["Authorize payment"]
+    B --> C{"Stock reserved?"}
+    C -- "No" --> X["Reject order"]
+    C -- "Yes" --> D["Authorize payment"]
     D --> E{"Payment authorized?"}
-    E -- "Không" --> F["Release reservation"]
+    E -- "No" --> F["Release reservation"]
     F --> G["Cancel order"]
-    E -- "Có" --> H["Confirm order"]
+    E -- "Yes" --> H["Confirm order"]
     H --> I["Outbox: OrderConfirmed"]
     I --> J["Update cache/timeline/graph eventually"]
 ~~~
 
-Các bước là ví dụ, không phải thứ tự bắt buộc cho mọi hệ thống thanh toán. Có thể cần quy trình **authorize → capture** hoặc giữ hàng trước/sau tùy mô hình rủi ro. Mỗi bước phải có ID duy nhất, timeout, trạng thái, cách xác nhận đã thực hiện và hành vi bù khi thất bại.
+These steps are illustrative, not a mandatory sequence for all payment systems. You may need **authorize → capture** or reserve before/after depending on risk models. Every step needs a unique ID, timeout, state tracking, confirmation check, and failure compensation behavior.
 
-**Một saga không giữ transaction database mở xuyên nhiều lời gọi mạng**. Thay vào đó nó commit từng bước, lưu tiến độ và chịu được việc toàn bộ process Java restart giữa chừng.
+**A saga does not hold database transactions open across network calls.** Instead, it commits each step locally, persists progress, and survives a full Java process restart partway through.
 
-### 7.2. Bù trừ không phải rollback ACID
+### 7.2. Compensation Is Not ACID Rollback
 
-| Hành động đã hoàn tất | Bù trừ khả dĩ | Vì sao không phải rollback tức thời |
+| Completed action | Possible compensation | Why it is not instant rollback |
 |---|---|---|
-| Giữ chỗ 2 sản phẩm | Giải phóng đúng reservation ID còn hiệu lực | Có thể đã hết hạn hoặc chuyển thành giao hàng |
-| Ủy quyền thanh toán | Void/release authorization | Provider có thời gian xử lý, trạng thái pending |
-| Đã capture tiền | Refund theo chính sách | Refund có thời gian, phí và audit; khách vẫn có thể thấy giao dịch trước đó |
-| Tạo vận đơn | Hủy vận đơn nếu chưa bàn giao | Nếu hàng đã giao cho đơn vị vận chuyển có thể cần quy trình trả hàng |
-| Gửi email | Gửi thông báo đính chính | Không thể “thu hồi” email người nhận đã đọc |
-| Ghi sự kiện vào timeline audit | Thêm sự kiện điều chỉnh | Không nên xóa mất dấu vết nghiệp vụ đã xảy ra |
+| Reserved 2 items | Release the exact active reservation ID | Reservation may have expired or moved to shipping |
+| Payment authorization | Void/release authorization | Provider has processing latency and pending states |
+| Captured payment | Refund per policy | Refunds take time, incur fees, and leave audit trails; customer may still see original charge |
+| Created shipment | Cancel shipment if not handed over | Once handed to carrier, may require a return workflow |
+| Sent email | Send correction notice | Cannot "unsend" an email the recipient already read |
+| Wrote event to audit timeline | Append an adjustment event | Must not erase history of real past business actions |
 
-Bù trừ cần được định nghĩa theo **nghĩa nghiệp vụ**, không phải một lệnh `DELETE` đối xứng với `INSERT`. Một bước có thể **không thể đảo ngược hoàn toàn**, nên saga đôi khi phải dùng **forward recovery**: tiếp tục hoặc xử lý thủ công thay vì cố quay lại trạng thái ban đầu.
+Compensation must be defined in **business terms**, not as a symmetric `DELETE` undoing an `INSERT`. A step may be **irreversible**, requiring **forward recovery**: continuing forward or resolving manually instead of trying to rewind to the initial state.
 
-## 8. Orchestration hay choreography?
+## 8. Orchestration or Choreography?
 
-Hai cách điều phối phổ biến:
+Two common coordination styles:
 
-**Orchestration:** một **orchestrator** giữ state của quy trình, gửi command tới từng service và nhận phản hồi/event để quyết định bước tiếp theo.
+**Orchestration:** an **orchestrator** holds workflow state, sends commands to services, and processes replies/events to decide the next step.
 
-**Choreography:** các service phản ứng với event; không có một bộ điều phối tập trung giữ toàn bộ luồng dưới dạng một state machine duy nhất.
+**Choreography:** services react to events; no single central coordinator holds the entire flow in one state machine.
 
-### 8.1. So sánh
+### 8.1. Comparison
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 |---|---|---|
-| Biết bước kế tiếp | Orchestrator | Quy ước event/consumer của các service |
-| Quan sát trạng thái saga | Tập trung hơn, có workflow ID và step status | Cần tracing/correlation xuyên nhiều service |
-| Quy trình phức tạp, bù nhiều bước | Dễ thể hiện thứ tự, timeout và chính sách bù | Dễ trở thành chuỗi event khó theo dõi |
-| Mức phụ thuộc | Service phụ thuộc contract command; orchestrator biết workflow | Service phụ thuộc contract event và ý nghĩa thời điểm publish |
-| Khả năng thay đổi | Sửa workflow tập trung nhưng dễ thành điểm quản lý lớn | Các service tương đối tự trị, thay đổi event contract có thể lan rộng |
-| Sự cố điều phối | Cần lưu state bền, retry và khả năng HA của orchestrator | Cần mọi consumer bền, không bỏ event, ngăn vòng lặp và kiểm soát thứ tự |
+| Knows the next step | Orchestrator | Event/consumer conventions across services |
+| Workflow observability | More centralized, with workflow ID and step status | Requires tracing/correlation across multiple services |
+| Complex flows, multi-step compensation | Easier to express ordering, timeouts, and compensation policies | Easily degrades into hard-to-follow event chains |
+| Coupling | Services depend on command contracts; orchestrator knows workflow | Services depend on event contracts and emission timing |
+| Evolvability | Central workflow edits, though orchestrator can grow large | Services remain relatively autonomous; event contract changes ripple |
+| Coordination failure | Needs durable state, retries, and orchestrator HA | Needs all consumers durable, zero dropped events, loop prevention, and ordering controls |
 
-Không có lựa chọn luôn tối ưu. Với một quy trình thanh toán–tồn kho nhiều nhánh bù, **orchestration thường dễ kiểm toán và khôi phục**. Với một sự kiện `OrderPaid` chỉ kích hoạt các projection độc lập, **choreography qua integration events** thường tự nhiên hơn.
+Neither is universally superior. For payment–inventory flows with multi-branch compensation, **orchestration is usually easier to audit and recover**. For an `OrderPaid` event simply fanning out to independent projections, **choreography via integration events** is often more natural.
 
-### 8.2. Khi choreography biến thành “điều phối ngầm”
+### 8.2. When Choreography Turns Into "Implicit Orchestration"
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderCreated
@@ -488,15 +488,15 @@ OrderCreated
            -> OrderConfirmed
 ~~~
 
-Nếu mỗi service phải biết phản ứng với mọi sự kiện và tự đoán bước tiếp, việc thêm một bước kiểm tra gian lận có thể ảnh hưởng nhiều consumer. Các vòng phản ứng và retry có thể tạo **event storm** nếu không có correlation ID/state transition guard.
+If every service must react to everything and infer the next step, adding a fraud-check step impacts many consumers. Reaction loops and retries can trigger **event storms** without correlation IDs and state-transition guards.
 
-Một orchestrator bền có thể được tự xây dựng với một bảng/workflow store hoặc sử dụng workflow engine phù hợp. Dù chọn cách nào, **nguồn có thẩm quyền của từng bước** vẫn ở service sở hữu nghiệp vụ; orchestrator không nên cập nhật trực tiếp database nội bộ của mọi service để bỏ qua API/contract.
+A durable orchestrator can be built with a workflow store table or an appropriate workflow engine. Either way, **authoritative ownership of each step** remains in the domain service; the orchestrator must never reach directly into every service's internal database to bypass APIs/contracts.
 
-## 9. Thiết kế một saga state machine an toàn trước concurrency
+## 9. Designing a Concurrency-Safe Saga State Machine
 
-### 9.1. Trạng thái phải được lưu bền
+### 9.1. State Must Be Persisted Durably
 
-Một saga đặt đơn có thể lưu:
+An order saga record might store:
 
 ~~~json
 {
@@ -512,36 +512,36 @@ Một saga đặt đơn có thể lưu:
 }
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- **Workflow ID / saga ID:** một instance quy trình.
-- **Command ID:** danh tính ổn định cho một lời gọi có tác dụng phụ, giữ nguyên qua retry.
-- **Event ID:** danh tính message phát ra từ một bước đã commit.
-- **Aggregate version:** bảo vệ trạng thái đơn và thứ tự cập nhật.
-- **Step attempt:** số lần thử để giám sát/backoff, **không phải một payment mới**.
+- **Workflow ID / saga ID:** one workflow instance.
+- **Command ID:** stable identity for a side-effecting call, preserved across retries.
+- **Event ID:** identity of a message emitted from a committed step.
+- **Aggregate version:** protects order state and update order.
+- **Step attempt:** retry counter for monitoring/backoff, **not a new payment**.
 
-### 9.2. Quy tắc chuyển trạng thái
+### 9.2. State Transition Rules
 
-| Trạng thái hiện tại | Tín hiệu | Trạng thái tiếp theo | Hành động |
+| Current state | Signal | Next state | Action |
 |---|---|---|---|
-| `PENDING` | `InventoryReserved` | `PAYMENT_PENDING` | Gửi `AuthorizePayment` với command ID cố định |
-| `PENDING` | `InventoryRejected` | `CANCELLING` | Hủy đơn theo điều kiện |
-| `PAYMENT_PENDING` | `PaymentAuthorized` | `CONFIRMING` | Xác nhận đơn |
-| `PAYMENT_PENDING` | `PaymentRejected` | `RELEASING` | Giải phóng reservation đúng ID |
-| `CONFIRMING` | `OrderConfirmed` | `COMPLETED` | Kết thúc workflow, phát integration event |
-| `RELEASING` | `InventoryReleased` | `CANCELLED` | Kết thúc bù trừ |
+| `PENDING` | `InventoryReserved` | `PAYMENT_PENDING` | Send `AuthorizePayment` with fixed command ID |
+| `PENDING` | `InventoryRejected` | `CANCELLING` | Conditionally cancel order |
+| `PAYMENT_PENDING` | `PaymentAuthorized` | `CONFIRMING` | Confirm order |
+| `PAYMENT_PENDING` | `PaymentRejected` | `RELEASING` | Release exact reservation ID |
+| `CONFIRMING` | `OrderConfirmed` | `COMPLETED` | Finish workflow, emit integration event |
+| `RELEASING` | `InventoryReleased` | `CANCELLED` | Finish compensation |
 
-Mọi transition phải có **guard**: event đến lặp, quá hạn hoặc từ một workflow khác không được làm state nhảy lùi. Dùng CAS/optimistic locking trên `saga.version` hoặc một cơ chế serialize theo `sagaId` để tránh hai worker cùng xử lý bước kế tiếp. Sự kiện tới sai thứ tự có thể được lưu/chờ/đối soát, thay vì tự động áp dụng.
+Every transition needs a **guard**: duplicate, expired, or foreign-workflow events must never regress state. Use CAS/optimistic locking on `saga.version` or per-`sagaId` serialization so two workers cannot advance the workflow concurrently. Out-of-order events can be parked/awaited/reconciled instead of blindly applied.
 
-### 9.3. Bù trừ cũng cần idempotency
+### 9.3. Compensation Must Also Be Idempotent
 
-Giả sử `ReleaseInventory(res-42)` đã giải phóng chỗ, nhưng ACK tới orchestrator bị mất. Retry phải **không giải phóng thêm số hàng khác**. Inventory Service cần nhận `reservationId`, kiểm tra trạng thái và trả kết quả nhất quán cho những lần gọi trùng.
+Suppose `ReleaseInventory(res-42)` freed the stock, yet the ACK back to the orchestrator was lost. Retrying must **not release extra inventory**. Inventory Service must accept `reservationId`, check state, and return a consistent result on duplicate calls.
 
-Tương tự, payment provider có thể trả `PENDING` sau timeout; orchestrator cần **query trạng thái theo provider idempotency key/reference** trước khi quyết định void/refund hoặc tạo thanh toán mới.
+Similarly, a payment provider may return `PENDING` after a timeout; the orchestrator must **query status by provider idempotency key/reference** before deciding to void/refund or start a new charge.
 
-## 10. Ví dụ Java: port và orchestrator mô tả saga
+## 10. Java Example: Ports and Orchestrator Describing a Saga
 
-Nên tách quyết định nghiệp vụ khỏi cách gửi HTTP/event:
+Separate business decisions from HTTP/event transport:
 
 ~~~java
 import java.util.Optional;
@@ -568,7 +568,7 @@ record OrderSaga(
 interface SagaStore {
     Optional<OrderSaga> load(SagaId id);
 
-    // Chỉ thay đổi state nếu expectedVersion còn đúng.
+    // Modify state only if expectedVersion still holds.
     boolean compareAndSet(OrderSaga next, long expectedVersion);
 }
 
@@ -591,75 +591,75 @@ interface PaymentPort {
 }
 ~~~
 
-Đây là **hợp đồng minh họa**, không phải một orchestrator hoàn chỉnh. Dù `CompletionStage` biểu diễn I/O bất đồng bộ, code vẫn cần một **workflow store bền** và cơ chế phục hồi sau restart. Nếu dùng event-driven commands, các lệnh gửi ra từ orchestrator cũng có thể dùng **outbox của workflow store** để tránh lỗi “state đã chuyển nhưng command chưa gửi”.
+These are **illustrative contracts**, not a complete orchestrator. Even though `CompletionStage` models async I/O, the code still requires a **durable workflow store** and post-restart recovery. When using event-driven commands, outbound orchestrator commands can also use a **workflow-store outbox** to avoid the bug where "state transitioned yet the command was never sent."
 
-### 10.1. Cách tổ chức một bước bền vững
+### 10.1. Organizing a Durable Step
 
-Một bước như “đã giữ hàng, cần authorize payment” nên được điều phối theo nguyên tắc:
+A step like "inventory reserved, now authorize payment" should be coordinated by:
 
 ~~~text
-1. Load saga, kiểm tra đang ở INVENTORY_RESERVED.
-2. Trong local transaction của saga store:
+1. Load saga, verify state is INVENTORY_RESERVED.
+2. Within local transaction of saga store:
      - CAS state -> PAYMENT_PENDING, version + 1.
-     - Ghi outbox command AuthorizePayment với paymentCommandId cố định.
+     - Insert outbox command AuthorizePayment with fixed paymentCommandId.
 3. Commit.
-4. Relay publish command từ outbox.
-5. Payment Service idempotently xử lý command, lưu kết quả và event.
-6. Orchestrator nhận event có sagaId + commandId, kiểm tra guard và
-   đưa state sang CONFIRMING hoặc RELEASING.
+4. Relay publishes command from outbox.
+5. Payment Service idempotently processes command, saves outcome and event.
+6. Orchestrator receives event with sagaId + commandId, checks guard, and
+   moves state to CONFIRMING or RELEASING.
 ~~~
 
-Nếu process chết sau bước 3, outbox vẫn còn để phát command. Nếu command bị publish hai lần, Payment Service phải deduplicate. Nếu hai orchestrator worker cạnh tranh, CAS ngăn state bị cập nhật trái thứ tự; worker thua có thể reload saga rồi quyết định lại.
+If the process dies after step 3, the outbox still ensures the command gets emitted. If the command publishes twice, Payment Service deduplicates. If two orchestrator workers race, CAS prevents out-of-order transitions; the losing worker reloads the saga and re-evaluates.
 
-### 10.2. Không block event loop bằng lời gọi đồng bộ
+### 10.2. Do Not Block the Event Loop With Synchronous Calls
 
-Trong Java, có thể thực hiện command handler bằng Spring MVC và MongoDB transaction **đồng bộ**, còn relay dùng async client. Hoặc hệ thống có thể dùng Reactor/WebFlux và reactive driver nếu hỗ trợ transaction tương thích.
+In Java, a command handler can use Spring MVC with **synchronous** MongoDB transactions while the relay uses an async client. Alternatively, the system can use Reactor/WebFlux and reactive drivers where compatible transaction support exists.
 
-**Async/reactive không thay đổi khả năng atomic của hai kho khác nhau.** Nếu dùng WebFlux mà adapter vẫn blocking, hãy chọn ranh giới scheduling/driver phù hợp và giới hạn concurrency; không gọi `.block()` trên event loop để “đợi cho chắc đã commit”. Tính bền của workflow đến từ **giao dịch và dữ liệu lưu trữ**, không đến từ một callback còn nằm trong RAM.
+**Async/reactive does not change cross-store atomicity.** If using WebFlux while an adapter remains blocking, isolate blocking work on proper schedulers/drivers and bound concurrency; never call `.block()` on an event loop to "wait until committed." Workflow durability comes from **transactions and persisted state**, not an in-RAM callback.
 
-## 11. Lỗi nào cần retry, bù trừ hay can thiệp thủ công?
+## 11. Which Errors Need Retry, Compensation, or Manual Intervention?
 
-Không phải mọi lỗi nên được xử lý giống nhau:
+Not every error should be treated alike:
 
-| Loại sự cố | Ví dụ | Hướng xử lý |
+| Failure category | Examples | Handling |
 |---|---|---|
-| **Transient infrastructure** | Timeout ngắn, mất kết nối, leader đổi | Retry bounded + backoff/jitter nếu thao tác idempotent hoặc có command ID |
-| **Business rejection** | Hết tồn kho, thẻ bị từ chối | Chuyển trạng thái hợp lệ, kích hoạt bù trừ phù hợp |
-| **Unknown outcome** | Provider đã nhận payment nhưng ACK mất | Query theo idempotency/reference, reconciliation; không tạo payment mới ngay |
-| **Permanent configuration** | Sai credential, schema event không tương thích | Dừng retry vô hạn, cảnh báo, sửa cấu hình/schema |
-| **Poison event** | Payload hỏng, không deserializable | Quarantine/DLQ có quyền truy cập giới hạn, sửa và replay có kiểm soát |
-| **Compensation failed** | Payment void API không khả dụng | Giữ saga ở trạng thái chờ/bù, retry hoặc manual review |
-| **Irreversible step** | Hàng đã giao, tiền đã settlement | Forward recovery, hoàn tiền/trả hàng theo quy trình, audit |
+| **Transient infrastructure** | Brief timeout, dropped connection, leader switch | Bounded retry + backoff/jitter if idempotent or keyed by command ID |
+| **Business rejection** | Out of stock, card declined | Transition to valid rejection state, trigger appropriate compensation |
+| **Unknown outcome** | Provider received payment yet ACK lost | Query by idempotency/reference, reconcile; never immediately charge anew |
+| **Permanent configuration** | Wrong credentials, incompatible event schema | Stop infinite retries, alert, fix config/schema |
+| **Poison event** | Corrupt payload, undeserializable | Quarantine/DLQ with restricted access, fix and replay under control |
+| **Compensation failed** | Payment void API down | Keep saga in waiting/compensating state, retry or manual review |
+| **Irreversible step** | Goods delivered, funds settled | Forward recovery, refund/return workflow, audit trail |
 
-**Không đánh đồng lỗi HTTP với thất bại thực tế của command**. HTTP 504 có thể xuất hiện sau khi downstream đã commit. Một saga cần `UNKNOWN` hoặc `PENDING_RECONCILIATION` thay vì suy diễn “chưa làm”.
+**Do not equate HTTP errors with actual command failure.** HTTP 504 can happen after downstream already committed. A saga needs `UNKNOWN` or `PENDING_RECONCILIATION` instead of assuming "not executed."
 
-### 11.1. Retry có giới hạn và thời gian chờ tổng
+### 11.1. Bounded Retries and Overall Deadlines
 
-Ba lần retry mỗi lần timeout 5 giây có thể khiến workflow chờ ít nhất 15 giây, chưa kể backoff, trong khi đơn hết hạn giữ hàng sau 10 giây. Phải lập **deadline theo nghiệp vụ**, timeout từng bước và giới hạn retry phù hợp.
+Three retries with a 5-second timeout each can stall a workflow for at least 15 seconds excluding backoff, while an inventory reservation might expire in 10 seconds. Establish **domain-aligned deadlines**, per-step timeouts, and bounded retries.
 
-Đối với retry:
+For retries:
 
-- Phân loại lỗi retryable; lỗi quyền, schema và business rejection không nên retry như lỗi mạng.
-- Dùng **exponential backoff có jitter**, giới hạn số lần và thời gian tối đa.
-- Đưa quá tải vào chính sách **circuit breaker, rate limiting, bounded concurrency**.
-- Giữ nguyên command ID; nếu tạo ID mới mỗi lần, mất đi khả năng chống tác dụng lặp.
-- Sau khi hết ngưỡng, chuyển sang pending/manual review hoặc DLQ theo chính sách.
+- Classify retryable errors; permission, schema, and business rejections must not be retried like network errors.
+- Use **exponential backoff with jitter**, capping attempt count and total duration.
+- Include overload controls: **circuit breakers, rate limiting, bounded concurrency**.
+- Preserve the command ID; minting a new ID each attempt destroys duplicate protection.
+- Once thresholds exhaust, move to pending/manual review or DLQ per policy.
 
-### 11.2. Bù trừ phải kiểm tra trạng thái hiện tại
+### 11.2. Compensation Must Inspect Current State
 
-Trước khi bù trừ, hỏi:
+Before compensating, ask:
 
-1. Bước gốc đã thành công chắc chắn chưa hay còn **unknown**?
-2. Tác dụng đã được bù trước đó chưa?
-3. Có nghiệp vụ mới sử dụng kết quả của bước gốc chưa (đã giao hàng, đã capture)?
-4. Hành động bù có điều kiện và idempotency key riêng không?
-5. Nếu bù cũng lỗi, ai chịu trách nhiệm retry/đối soát và khi nào chuyển manual?
+1. Did the original step definitely succeed, or is it still **unknown**?
+2. Was the effect already compensated earlier?
+3. Did a newer business action already consume the original step's output (shipped, captured)?
+4. Does the compensating action carry its own conditions and idempotency key?
+5. If compensation fails too, who owns retry/reconciliation and when does it escalate to manual?
 
-**Không tự động xóa dữ liệu audit** để “rollback” một saga. Hãy ghi trạng thái/corrective event và giữ dấu vết có kiểm soát.
+**Never automatically delete audit data** to "roll back" a saga. Record corrective states/events and preserve controlled audit trails.
 
-## 12. Cạnh tranh và thứ tự: nhiều command tới cùng một aggregate
+## 12. Contention and Ordering: Multiple Commands Reaching One Aggregate
 
-### 12.1. Ví dụ: thanh toán và hủy đơn đến gần nhau
+### 12.1. Example: Payment and Cancellation Arriving Together
 
 ~~~mermaid
 sequenceDiagram
@@ -670,206 +670,206 @@ sequenceDiagram
     C->>O: Update WHERE status=PENDING AND version=7
     O-->>P: APPLIED -> version=8
     O-->>C: CONFLICT (matchedCount=0)
-    Note over C,O: Reload và xử lý theo luật sau thanh toán
+    Note over C,O: Reload and handle per post-payment rules
 ~~~
 
-Khi mọi writer dùng **CAS/version và transition guard**, chỉ một lệnh trên cùng phiên bản thắng. Writer còn lại phải reload và quyết định lại theo nghiệp vụ. Một lock ứng dụng hoặc Redis key không thay cho ràng buộc nguồn khi có failover, clock skew hoặc lock hết hạn.
+When all writers enforce **CAS/version and transition guards**, only one command wins a given version. The losing writer must reload and decide again per business rules. An application lock or Redis key cannot substitute for source constraints during failovers, clock skew, or lock expiration.
 
-### 12.2. Orchestrator xử lý event đến lặp và đảo thứ tự
+### 12.2. Orchestrator Handling Duplicate and Out-of-Order Events
 
-Ví dụ `InventoryReserved` tới sau `OrderCancelled`:
+For example, `InventoryReserved` arrives after `OrderCancelled`:
 
-- Không được tự chuyển `CANCELLED → PAYMENT_PENDING`.
-- Kiểm tra `sagaId`, `commandId`, nguồn phát, expected step và phiên bản.
-- Nếu reservation thực sự đã được tạo nhưng saga hủy, cần **release reservation** như bước bù phù hợp, thay vì bỏ event rồi để hàng bị giữ.
-- Khi hai saga cùng cạnh tranh lượng tồn, Inventory Service phải giữ invariant ở **kho có thẩm quyền của tồn kho**, không dựa vào thứ tự event ở Order Service.
+- Never automatically transition `CANCELLED → PAYMENT_PENDING`.
+- Check `sagaId`, `commandId`, emitter, expected step, and version.
+- If the reservation actually succeeded while the saga canceled, **release the reservation** as proper compensation instead of dropping the event and leaving inventory stranded.
+- When two sagas compete for stock, Inventory Service must enforce the invariant at **inventory's authoritative store**, never relying on event ordering inside Order Service.
 
-### 12.3. Bounded concurrency
+### 12.3. Bounded Concurrency
 
-Broker có thể đưa về hàng nghìn event trong lúc Cassandra chậm. Relay và consumer cần:
+A broker can deliver thousands of events while Cassandra is slow. Relays and consumers must enforce:
 
-- Giới hạn **in-flight**, connection pool và batch size.
-- Backpressure hoặc durable backlog thay vì buffer RAM không giới hạn.
-- Partition theo `aggregateId` nếu cần bảo vệ thứ tự theo aggregate.
-- Đo lag, oldest pending age, redelivery và queue growth.
+- **In-flight caps**, connection pools, and batch sizes.
+- Backpressure or durable backlogs rather than unbounded RAM buffers.
+- Partitioning by `aggregateId` when per-aggregate order matters.
+- Monitoring lag, oldest pending age, redeliveries, and queue growth.
 
-Một `Flux.flatMap(..., concurrency=16)` chỉ giới hạn **các inner publisher của pipeline**, không bảo đảm nguồn/broker hoặc database có cùng giới hạn. Với event-driven system, ACK/offset phải tiến triển **sau khi side effect được xác nhận** theo hợp đồng.
+`Flux.flatMap(..., concurrency=16)` bounds only **inner publishers of that pipeline**, without constraining upstream brokers or downstream databases. In event-driven systems, ACKs/offsets must advance **only after side effects are confirmed** per contract.
 
-## 13. Khi nào dùng transaction, outbox, saga hay two-phase commit?
+## 13. When to Use Transactions, Outbox, Sagas, or Two-Phase Commit?
 
 ~~~mermaid
 flowchart TD
-    A["Một thay đổi nghiệp vụ"] --> B{"Mọi bất biến nằm trong một nguồn có transaction phù hợp?"}
-    B -- "Có" --> C["Local transaction hoặc atomic conditional write"]
-    B -- "Không" --> D{"Các đích còn lại chỉ là cache / read projection?"}
-    D -- "Có" --> E["Source transaction + outbox + idempotent consumers"]
-    D -- "Không" --> F{"Nhiều service có quyền quyết định độc lập?"}
-    F -- "Có" --> G["Saga: orchestration hoặc choreography"]
-    F -- "Không" --> H["Xem lại ownership và kiến trúc"]
+    A["A business change"] --> B{"All invariants in one store with suitable transactions?"}
+    B -- "Yes" --> C["Local transaction or atomic conditional write"]
+    B -- "No" --> D{"Remaining targets are only caches / read projections?"}
+    D -- "Yes" --> E["Source transaction + outbox + idempotent consumers"]
+    D -- "No" --> F{"Multiple services with independent decision authority?"}
+    F -- "Yes" --> G["Saga: orchestration or choreography"]
+    F -- "No" --> H["Revisit ownership and architecture"]
     G --> I["Local transactions + outboxes + compensation"]
-    E --> J["SLO lag, replay, reconciliation"]
+    E --> J["Lag SLOs, replay, reconciliation"]
     C --> K["Test concurrency, failure, durability"]
     H --> K
     I --> K
     J --> K
 ~~~
 
-**Two-phase commit (2PC)** là cơ chế giao dịch phân tán có coordinator và các participant hỗ trợ protocol phù hợp. Về lý thuyết có thể đạt commit phối hợp, nhưng làm tăng độ phức tạp, blocking/availability tradeoffs và yêu cầu hạ tầng cùng hỗ trợ. **Không giả định MongoDB + Redis + Cassandra + Neo4j + payment provider có một 2PC chung được triển khai chỉ vì tất cả đều có driver Java.**
+**Two-phase commit (2PC)** is a distributed transaction protocol with a coordinator and protocol-capable participants. In theory it achieves coordinated commits, yet increases complexity, introduces blocking/availability trade-offs, and requires shared infrastructure support. **Never assume MongoDB + Redis + Cassandra + Neo4j + a payment provider share a working 2PC protocol merely because all have Java drivers.**
 
-Trong nhiều hệ microservices và polyglot persistence:
+In most microservices and polyglot persistence architectures:
 
-- Dùng **local transaction** khi dữ liệu có thể thuộc cùng nguồn.
-- Dùng **outbox** khi cần phát thông tin đáng tin cậy về thay đổi đã commit.
-- Dùng **saga** khi các dịch vụ có trạng thái và quyết định cục bộ độc lập.
-- Dùng **reconciliation** khi có sự cố kéo dài, unknown outcome hoặc trường hợp không thể đảm bảo việc xử lý hoàn chỉnh chỉ bằng retry.
+- Use **local transactions** when data can live in the same source.
+- Use **outbox** when you must reliably emit information about committed changes.
+- Use **sagas** when services maintain independent local state and decisions.
+- Use **reconciliation** for prolonged failures, unknown outcomes, or cases where retries alone cannot ensure completeness.
 
-Saga thường **sử dụng outbox bên trong từng participant**, chứ không phải lựa chọn thay thế độc lập hoàn toàn. Outbox giải quyết “sự kiện/lệnh có thể mất giữa DB và broker”; saga giải quyết “quy trình gồm nhiều quyết định cục bộ phải tiến hoặc bù thế nào”.
+Sagas typically **use an outbox inside each participant**, rather than competing with outbox. Outbox solves "events/commands can be lost between DB and broker"; sagas solve "how a workflow spanning multiple local decisions advances or compensates."
 
-## 14. Nhất quán dữ liệu và trải nghiệm người dùng
+## 14. Data Consistency and User Experience
 
-### 14.1. Đừng gọi eventual consistency là transaction
+### 14.1. Never Call Eventual Consistency a Transaction
 
-Người dùng có thể trả tiền thành công, nhưng màn hình đọc Redis còn thấy `PENDING` trong thời gian ngắn. API phải công bố trạng thái:
+A user can pay successfully while a screen reading Redis briefly shows `PENDING`. APIs must communicate state honestly:
 
-- Response của command trả **trạng thái/version vừa được nguồn commit** theo write concern phù hợp.
-- Read model lưu **sourceVersion** và có thể hỗ trợ `minVersion`.
-- GET yêu cầu `minVersion=8` chỉ trả projection nếu đã tới 8; nếu chưa, có thể đợi có giới hạn hoặc fallback về nguồn.
-- Với sự kiện dài, có thể dùng trạng thái `PROCESSING`, `CONFIRMED`, `COMPENSATING`, `FAILED_MANUAL_REVIEW` thay cho một boolean “thành công/thất bại”.
+- Command responses return **the state/version just committed by the source** per write concern.
+- Read models store **`sourceVersion`** and can support `minVersion`.
+- A GET requesting `minVersion=8` returns the projection only once it reaches 8; otherwise it waits briefly or falls back to the source.
+- For long-running flows, use explicit statuses like `PROCESSING`, `CONFIRMED`, `COMPENSATING`, `FAILED_MANUAL_REVIEW` rather than a bare "success/failure" boolean.
 
-**Sự thành công của `OrderPaid` không đồng nghĩa `ShipmentCreated`.** Nếu toàn workflow chưa xong, cần phân biệt kết quả **đã chấp nhận yêu cầu**, **đã thực hiện bước cục bộ** và **đã hoàn tất saga**.
+**`OrderPaid` succeeding does not mean `ShipmentCreated`.** When an entire workflow is not yet finished, distinguish **request accepted**, **local step completed**, and **saga finished**.
 
-### 14.2. Khi đích không được phép trễ
+### 14.2. When Targets Cannot Tolerate Lag
 
-Một số quyết định không thể dựa trên bản sao eventual:
+Some decisions cannot rely on eventually consistent replicas:
 
-- Giảm tồn kho bán được hoặc xác nhận giữ chỗ.
-- Thu hồi quyền truy cập nhạy cảm.
-- Xác nhận giao dịch tài chính hoặc giới hạn rủi ro.
-- Chuyển trạng thái không được phép lặp.
+- Deducting sellable stock or confirming reservations.
+- Revoking sensitive access permissions.
+- Confirming financial transactions or risk limits.
+- Non-repeatable state transitions.
 
-Với các trường hợp này, đưa invariant về **nguồn có thẩm quyền với primitive/transaction đủ mạnh**; projection chỉ hiển thị/tra cứu. Nếu nhiều nguồn cùng sở hữu các điều kiện, saga phải xác định rõ trạng thái trung gian và hành vi bù, chứ không dùng bản sao trễ để ra quyết định cuối.
+For these, keep the invariant at **an authoritative source with strong primitives/transactions**; projections remain display/lookup only. If multiple sources own separate conditions, the saga must define intermediate states and compensation instead of deciding from lagging replicas.
 
-## 15. Bảo mật, version schema và vòng đời dữ liệu
+## 15. Security, Schema Versioning, and Data Lifecycle
 
-Outbox và event có thể lưu dữ liệu nhạy cảm **lâu hơn** dự định nếu chỉ chăm chú vào retry. Cần:
+Outboxes and events can retain sensitive data **longer** than intended if you focus solely on retries. Ensure:
 
-1. **Giảm payload:** gửi ID và những trường thực sự cần, không copy toàn bộ hồ sơ.
-2. **Phân quyền:** giới hạn quyền đọc collection outbox, broker topic, DLQ và dashboard vận hành.
-3. **Bảo vệ đường truyền và dữ liệu lưu:** TLS, encryption-at-rest khi yêu cầu, secret management.
-4. **Schema evolution:** `eventSchemaVersion`, quy tắc tương thích giữa producer/consumer và cách nâng cấp.
-5. **Retention và deletion:** thời gian giữ outbox, lịch sử, DLQ, event archive; chính sách xóa dữ liệu cá nhân áp dụng cho bản sao.
-6. **Replaying an toàn:** replay phải tôn trọng idempotency và phân biệt event domain với command có side effect.
-7. **Audit:** giữ correlation ID, saga ID, trạng thái và kết quả bù mà không ghi password/token hay payload nhạy cảm vào log.
+1. **Minimize payloads:** emit IDs and essential fields rather than copying entire user dossiers.
+2. **Access control:** restrict read permissions on outbox collections, broker topics, DLQs, and ops dashboards.
+3. **Protect data in transit and at rest:** TLS, encryption-at-rest where required, secrets management.
+4. **Schema evolution:** `eventSchemaVersion`, producer/consumer compatibility rules, and upgrade paths.
+5. **Retention and deletion:** TTL/retention for outboxes, timelines, DLQs, and archives; apply personal-data deletion policies across replicas too.
+6. **Safe replay:** replays must honor idempotency and separate domain events from side-effecting commands.
+7. **Auditing:** retain correlation IDs, saga IDs, states, and compensation outcomes without logging passwords/tokens or sensitive payloads.
 
-**Xóa outbox PUBLISHED** không nhất thiết xóa mọi bản sao event trong broker, Cassandra timeline hoặc Neo4j. Phải thiết kế vòng đời dữ liệu xuyên các đích và có khả năng đối soát việc xóa/ẩn khi nghiệp vụ hoặc pháp lý yêu cầu.
+**Purging `PUBLISHED` outbox rows** does not automatically delete copies inside brokers, Cassandra timelines, or Neo4j. Design data lifecycles across all targets and verify deletion/redaction paths when business or legal rules require it.
 
-## 16. Quan sát và vận hành
+## 16. Observability and Operations
 
-### 16.1. Bộ chỉ số cho outbox
+### 16.1. Outbox Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `outbox_pending_count` | Số event chưa publish theo chính sách |
-| `outbox_oldest_pending_age` | Event chờ lâu nhất; phát hiện relay bị kẹt |
-| `outbox_publish_latency_p95/p99` | Thời gian từ commit nguồn tới broker ACK |
-| `outbox_publish_retry_total` | Lỗi broker, timeout, retry storm |
-| `outbox_lease_expired_total` | Relay crash/hết lease hoặc quá chậm |
-| `outbox_quarantine_count` | Event cần xử lý khác retry thông thường |
+| `outbox_pending_count` | Number of unpublished events per policy |
+| `outbox_oldest_pending_age` | Longest-waiting event; catches stuck relays |
+| `outbox_publish_latency_p95/p99` | Time from source commit to broker ACK |
+| `outbox_publish_retry_total` | Broker errors, timeouts, retry storms |
+| `outbox_lease_expired_total` | Relay crashes/expired leases or slow processing |
+| `outbox_quarantine_count` | Events needing handling beyond normal retries |
 
-### 16.2. Bộ chỉ số cho consumer và saga
+### 16.2. Consumer and Saga Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `projection_lag_p95/p99` | Độ trễ từ event nguồn tới bản sao |
-| `consumer_duplicate_detected_total` | Tín hiệu redelivery hoặc duplicate |
-| `consumer_backlog_oldest_age` | Consumer đang theo kịp hay tụt hậu |
-| `saga_active_count` | Số workflow chưa kết thúc |
-| `saga_stuck_age` | Workflow không tiến trong ngưỡng thiết kế |
-| `saga_compensation_total` | Bước bù đang diễn ra/thất bại |
-| `saga_manual_review_count` | Các trường hợp không tự phục hồi được |
-| `unknown_outcome_total` | Timeout sau khi gửi command nhưng chưa biết kết quả |
+| `projection_lag_p95/p99` | Delay from source event to replica update |
+| `consumer_duplicate_detected_total` | Redelivery or duplicate signals |
+| `consumer_backlog_oldest_age` | Whether consumers keep pace or fall behind |
+| `saga_active_count` | Workflows not yet terminated |
+| `saga_stuck_age` | Workflows stalled past design thresholds |
+| `saga_compensation_total` | Compensations running or failing |
+| `saga_manual_review_count` | Cases unable to self-recover |
+| `unknown_outcome_total` | Timeouts after sending commands with unknown results |
 
-Tập metric nên có nhãn giá trị hữu hạn: `service`, `eventType`, `operation`, `outcome`, `step`. **Không gắn `orderId`, `eventId` hoặc `sagaId` vào label metrics** vì cardinality lớn; dùng chúng trong trace/log có kiểm soát truy cập và retention.
+Keep metric label sets bounded: `service`, `eventType`, `operation`, `outcome`, `step`. **Never put `orderId`, `eventId`, or `sagaId` into metric labels** due to high cardinality; keep them in access-controlled traces/logs with retention limits.
 
-### 16.3. SLO và hành động khi vi phạm
+### 16.3. SLOs and Breach Actions
 
-Một SLO ví dụ: “99% event cập nhật Redis summary trong vòng 3 giây sau khi Order transaction commit”. Khi vi phạm:
+Example SLO: "99% of events update the Redis summary within 3 seconds of Order transaction commit." On breach:
 
-- Xác định điểm nghẽn: nguồn ghi outbox, relay claim, broker ACK, consumer, connection pool hay Redis.
-- Nếu lag tăng, có thể giảm tốc độ nhận event hoặc mở rộng consumer có kiểm soát, **không cứ tăng retry vô hạn**.
-- Nếu nguồn cung cấp `minVersion` read, API có thể fallback cho request cần dữ liệu mới.
-- Nếu event bị poison, đưa vào quarantine/DLQ và có quy trình sửa/replay đúng chuẩn.
-- Khi phát hiện lệch dữ liệu, chạy reconciliation từ nguồn có thẩm quyền để phục hồi read models.
+- Pinpoint the bottleneck: source outbox write, relay claim, broker ACK, consumer, connection pool, or Redis.
+- If lag rises, throttle ingestion or scale consumers carefully—**never increase retries blindly**.
+- If the source supports `minVersion` reads, the API can fall back for requests needing fresh data.
+- If an event is poison, move it to quarantine/DLQ with a controlled fix/replay procedure.
+- When data drift is detected, run reconciliation from the authoritative source to restore read models.
 
-## 17. Kiểm thử lỗi có chủ đích
+## 17. Deliberate Fault Testing
 
-Một test “happy path đặt đơn thành công” chưa chứng minh outbox/saga an toàn. Cần kiểm tra trạng thái cuối, event ID, số lần side effect và khả năng phục hồi sau restart.
+A single "happy-path order placed" test does not prove outbox/saga safety. Verify final states, event IDs, side-effect counts, and post-restart recovery.
 
-| Điểm gây lỗi | Bảo đảm mong đợi |
+| Fault injection point | Expected guarantee |
 |---|---|
-| Throw trước commit order + outbox | Cả hai cùng rollback |
-| Process chết ngay sau commit MongoDB | Outbox còn để relay publish sau restart |
-| Broker nhận event nhưng ACK relay bị mất | Relay có thể gửi lại; consumer không áp dụng side effect trùng |
-| Consumer commit projection rồi chết trước ACK | Redelivery không làm lùi version/tăng counter lần hai |
-| Relay lease hết hạn khi đang publish | Worker mới có thể gửi trùng; không vi phạm business effect |
-| Event v3 tới trước v2 | Latest state không bị hạ về v2; timeline xử lý gap theo hợp đồng |
-| Payment timeout sau khi provider authorize | Orchestrator tra cứu theo idempotency key; không authorize mới vô điều kiện |
-| Reserve inventory thành công rồi payment từ chối | Release đúng reservation ID, cập nhật saga state |
-| Release reservation timeout | Bù trừ còn pending, có retry/đối soát, không xóa dấu vết |
-| Hai orchestrator cùng xử lý một saga | CAS/transition guard ngăn phát hai command mới khác ID |
-| Consumer bị ngừng nhiều giờ | Backlog được quản lý bền, có replay/reconciliation |
-| MongoDB/Redis/Cassandra/Neo4j chuyển node | Timeout/failover không làm nhầm UNKNOWN thành NOT_APPLIED |
+| Throw before committing order + outbox | Both roll back together |
+| Process dies right after MongoDB commits | Outbox remains for relay to publish after restart |
+| Broker receives event, relay ACK lost | Relay may resend; consumer does not double-apply side effects |
+| Consumer commits projection then dies before ACK | Redelivery does not regress version or double-increment counters |
+| Relay lease expires mid-publish | New worker may send duplicate; business effect remains intact |
+| Event v3 arrives before v2 | Latest state does not downgrade to v2; timeline handles gap per contract |
+| Payment times out after provider authorizes | Orchestrator queries by idempotency key; does not authorize anew blindly |
+| Reserve inventory succeeds, payment declines | Releases exact reservation ID, updates saga state |
+| Release reservation times out | Compensation remains pending with retry/reconciliation; trail preserved |
+| Two orchestrators process same saga | CAS/transition guard prevents issuing two commands with different IDs |
+| Consumer stopped for hours | Backlog managed durably with replay/reconciliation |
+| MongoDB/Redis/Cassandra/Neo4j node switch | Timeouts/failovers do not misclassify UNKNOWN as NOT_APPLIED |
 
-**Cách thử:** với môi trường kiểm thử cô lập, kiểm soát lỗi bằng fault injection/network delay, dừng container/worker tại các điểm cụ thể, thay đổi thứ tự event và tạo concurrency trên cùng order. Đo cả **tính đúng theo lịch sử thao tác** lẫn p95/p99, backlog và thời gian hội tụ; không chỉ nhìn giá trị cuối của một request.
+**How to test:** in an isolated environment, inject faults/network delays, kill containers/workers at targeted points, reorder events, and create concurrency on the same order. Measure both **historical correctness** and p95/p99, backlogs, and convergence time—not merely the final value of one request.
 
-## 18. Bài tập: xây quy trình đặt đơn đa hệ
+## 18. Exercise: Building a Multi-System Order Workflow
 
-**Bối cảnh:** một website Java có Order Service dùng MongoDB, Inventory Service giữ tồn kho, Payment Service xử lý ủy quyền, Redis cache tóm tắt, Cassandra timeline và Neo4j phục vụ gợi ý. Người dùng có thể bấm thanh toán hai lần; broker và network có thể mất ACK; các consumer có thể xử lý sự kiện lặp hoặc chậm.
+**Context:** a Java site has Order Service on MongoDB, Inventory Service managing stock, Payment Service handling authorizations, Redis summary cache, Cassandra timeline, and Neo4j recommendations. Users may double-click pay; brokers and networks drop ACKs; consumers can process duplicates or lag.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Vẽ luồng `PayOrder` từ HTTP đến MongoDB transaction **đơn + outbox**, relay, broker và ba projection.
-2. Thiết kế JSON event có `eventId`, `commandId`, `aggregateId`, `aggregateVersion`, `eventSchemaVersion` và payload tối thiểu.
-3. Viết hàm Java cập nhật `status=PENDING→PAID` bằng CAS và thêm outbox trong cùng transaction MongoDB. Giải thích khi `matchedCount=0`.
-4. Mô tả hai tình huống: process chết **trước** commit và **sau** commit nhưng trước publish. Event xuất hiện ở đâu?
-5. Thiết kế cơ chế claim lease và publish ACK cho hai relay đang chạy cùng lúc.
-6. Viết logic Redis chỉ chấp nhận update `sourceVersion` mới hơn; nêu cách làm nếu cache key bị eviction.
-7. Phân biệt consumer Cassandra **timeline** với Redis **latest state** khi sự kiện đến v3 trước v2.
-8. Vẽ saga có `ReserveInventory → AuthorizePayment → ConfirmOrder`, kèm hai nhánh bù cho hết hàng và từ chối thanh toán.
-9. Thử trường hợp `AuthorizePayment` đã thành công nhưng timeout; chọn query trạng thái, retry cùng idempotency key hay refund.
-10. Thiết kế bộ metric/alert để phát hiện outbox backlog, projection lag và saga stuck.
+1. Diagram the `PayOrder` flow from HTTP to MongoDB transaction (**order + outbox**), relay, broker, and all three projections.
+2. Design event JSON containing `eventId`, `commandId`, `aggregateId`, `aggregateVersion`, `eventSchemaVersion`, and minimal payload.
+3. Write a Java method updating `status=PENDING→PAID` via CAS and inserting an outbox record in the same MongoDB transaction. Explain `matchedCount=0`.
+4. Describe two scenarios: process dies **before** commit vs. **after** commit but before publish. Where does the event exist?
+5. Design claim leases and publish ACKs for two concurrent relays.
+6. Write Redis logic accepting only newer `sourceVersion` updates; explain what to do if the cache key is evicted.
+7. Contrast Cassandra **timeline** consumers with Redis **latest state** when event v3 arrives before v2.
+8. Diagram a saga with `ReserveInventory → AuthorizePayment → ConfirmOrder`, plus two compensation branches for out-of-stock and payment declined.
+9. Handle `AuthorizePayment` succeeding yet timing out; choose among status query, retry with the same idempotency key, or refund.
+10. Design metrics/alerts to catch outbox backlogs, projection lag, and stuck sagas.
 
-### Hướng giải gợi ý
+### Suggested Solution Outline
 
-- **Order + outbox** là một local MongoDB transaction. Bản ghi outbox tồn tại nếu transaction commit, kể cả Java process chết ngay sau đó. Relay có thể publish lại sau restart.
-- **Broker ACK mất:** không có cách an toàn nào vừa luôn tránh resend vừa luôn bảo đảm đã gửi trong mô hình này; consumer phải idempotent.
-- **Redis:** dùng CAS/script cập nhật `sourceVersion` và `status` trong một key. Khi key mất, nạp lại nguồn hoặc replay có kiểm soát; cache không là nơi quyết định đơn đã thanh toán.
-- **Cassandra:** timeline phải giữ những event hợp lệ; dedup theo event ID và có cách phát hiện thiếu event; không dùng quy tắc “chỉ nhận version lớn nhất” rồi bỏ lịch sử.
-- **Neo4j:** ghi processed-event marker cùng graph effect trong transaction và dùng constraint ID; có cơ chế retry nếu contention.
-- **Saga:** mỗi service giữ dữ liệu có thẩm quyền của mình; orchestrator lưu state và dùng outbox để gửi command. Bù `ReleaseInventory` theo reservation ID và `VoidAuthorization`/refund tùy trạng thái payment.
-- **Timeout payment:** không đồng nghĩa chưa ủy quyền. Tra cứu theo idempotency key/reference và đối soát trước khi tạo bước mới.
+- **Order + outbox** is one local MongoDB transaction. The outbox record persists if the transaction commits, even if the Java process dies right after. The relay can republish after restart.
+- **Lost broker ACK:** no mechanism in this model can both guarantee never resending and guarantee delivery; consumers must be idempotent.
+- **Redis:** use CAS/scripts updating `sourceVersion` and `status` in one key. On cache miss, reload from source or controlled replay; cache is never the authority on whether an order was paid.
+- **Cassandra:** timelines must keep all valid events; deduplicate by event ID and detect missing events rather than applying a "keep highest version only" rule that discards history.
+- **Neo4j:** write the processed-event marker alongside graph effects inside one transaction with ID constraints; add retries for contention.
+- **Saga:** each service owns its authoritative data; the orchestrator persists state and uses an outbox to send commands. Compensate with `ReleaseInventory` by reservation ID and `VoidAuthorization`/refund depending on payment state.
+- **Payment timeout:** does not mean unauthorized. Query by idempotency key/reference and reconcile before issuing a new step.
 
-**Thử mở rộng:** giả sử nghiệp vụ đã tạo vận đơn và hàng đã giao trước khi phát hiện lỗi thanh toán. Lúc này `CancelShipment` có thể không còn hợp lệ. Hãy thiết kế **forward recovery** (thu hồi công nợ, quy trình trả hàng, can thiệp thủ công) và trạng thái saga/audit phù hợp.
+**Extension challenge:** suppose shipping already created a label and handed over the parcel before a payment error was discovered. `CancelShipment` may no longer be valid. Design **forward recovery** (invoice recovery, return workflow, manual intervention) and matching saga/audit states.
 
-## 19. Checklist ra quyết định trước production
+## 19. Pre-Production Decision Checklist
 
-1. **Nguồn có thẩm quyền:** mỗi bất biến nghiệp vụ thuộc service/database nào? Có đang ghi trực tiếp vào DB của service khác không?
-2. **Phạm vi transaction:** những lệnh nào commit cùng nhau; có session/transaction manager đúng không?
-3. **Outbox:** ghi nguồn và event trong một transaction; event ID/command ID có ổn định và duy nhất trong phạm vi quy định không?
-4. **Relay:** có claim nguyên tử, lease, ACK, bounded retry, replay, log/quarantine và retention không?
-5. **Order:** cần thứ tự theo aggregate hay total order? Partition key/version có được duy trì không?
-6. **Consumer:** marker/dedup và side effect có cùng phạm vi nguyên tử khi có thể không? Có chịu được redelivery không?
-7. **Saga:** có state machine bền, transition guard, deadline, correlation ID, idempotent commands và bù trừ không?
-8. **Unknown outcome:** khi timeout sau gửi/commit, có thể tra cứu hoặc đối soát mà không nhân đôi tác dụng không?
-9. **Read consistency:** projection được phép trễ bao lâu; có version/minVersion và fallback khi cần không?
-10. **Operations:** theo dõi outbox age, projection lag, saga stuck, DLQ, timeout, manual review và lỗi recovery?
-11. **Security/data lifecycle:** event chỉ chứa dữ liệu cần thiết; có chính sách TLS, quyền, retention, xóa và schema version?
-12. **Testing:** đã thử crash giữa các bước, ACK mất, xử lý lặp, đảo thứ tự và failover dưới concurrency chưa?
+1. **Authoritative sources:** which service/database owns each business invariant? Is anything writing directly into another service's DB?
+2. **Transaction scope:** which statements commit together; are sessions/transaction managers wired properly?
+3. **Outbox:** source and event written in one transaction; are event/command IDs stable and unique within scope?
+4. **Relay:** atomic claims, leases, ACKs, bounded retries, replays, quarantine/logs, and retention?
+5. **Ordering:** per-aggregate order or total order? Are partition keys/versions maintained?
+6. **Consumers:** do markers/dedup and side effects share an atomic boundary where possible? Do they tolerate redelivery?
+7. **Sagas:** durable state machine, transition guards, deadlines, correlation IDs, idempotent commands, and compensation?
+8. **Unknown outcomes:** on post-send/post-commit timeouts, can you query or reconcile without duplicating effects?
+9. **Read consistency:** how stale may projections get; are version/`minVersion` and fallbacks in place?
+10. **Operations:** monitoring outbox age, projection lag, stuck sagas, DLQs, timeouts, manual reviews, and recovery failures?
+11. **Security/data lifecycle:** minimal event data; TLS, permissions, retention, deletion, and schema versioning?
+12. **Testing:** tested mid-step crashes, lost ACKs, duplicate processing, out-of-order events, and failovers under concurrency?
 
-## 20. Ghi nhớ
+## 20. Takeaway
 
-Khi cần cập nhật nhiều nơi, **không có phép màu từ một phương thức Java, một annotation transaction hay một API reactive** để biến mọi database và dịch vụ ngoài thành một giao dịch chung. Hãy đặt **bất biến** tại nguồn có thẩm quyền với local transaction/conditional update phù hợp.
+When multiple places must be updated, **there is no magic in a Java method, a transaction annotation, or a reactive API** that merges separate databases and external services into one shared transaction. Anchor **invariants** at authoritative sources using appropriate local transactions or conditional updates.
 
-**Transactional outbox** giúp thay đổi nguồn và ý định phát sự kiện **được lưu cùng nhau**, nhưng delivery vẫn có thể lặp; cần relay có phục hồi, consumer idempotent và quan sát lag. **Saga** điều phối nhiều giao dịch cục bộ, ghi bền tiến độ và dùng **bù trừ hoặc forward recovery** khi có bước không thể hoàn tất. Outbox thường là một thành phần của saga, chứ không phải đối thủ của saga.
+**Transactional outbox** ensures source changes and event emission intents **are saved together**, yet delivery can still duplicate—requiring resilient relays, idempotent consumers, and lag observability. **Sagas** coordinate multiple local transactions, durably persist progress, and apply **compensation or forward recovery** when steps fail. Outbox is typically a building block inside a saga, not an adversary to it.
 
-Trong hệ thống Java dùng **MongoDB, Redis, Cassandra và Neo4j**, lựa chọn đúng là lựa chọn ghi rõ **phạm vi commit, danh tính command/event, quy tắc thứ tự, timeout không rõ kết quả, ranh giới dữ liệu và cách đối soát**. Nhờ vậy hệ thống có thể tiếp tục đúng sau mất kết nối, retry, crash và failover, thay vì chỉ thành công trong kịch bản thuận lợi.
+In Java systems using **MongoDB, Redis, Cassandra, and Neo4j**, the right design explicitly documents **commit scope, command/event identities, ordering rules, indeterminate timeouts, data boundaries, and reconciliation**. That allows the system to keep operating cleanly across disconnects, retries, crashes, and failovers instead of working only on the happy path.

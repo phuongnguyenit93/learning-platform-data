@@ -1,54 +1,54 @@
-# Chọn hình dạng kết quả theo nhu cầu thay vì luôn tải thực thể đầy đủ
+# Choosing Result Shapes Based on Need Instead of Always Loading Full Entities
 
-Một màn hình chỉ cần mã đơn hàng, trạng thái và tổng tiền nhưng repository lại tải toàn bộ `Order`, `Customer`, `OrderLine`, địa chỉ giao hàng và các collection liên quan. Sau đó service chỉ đọc ba thuộc tính rồi trả JSON. Cách làm này vẫn có thể đúng về chức năng, nhưng nó khiến Hibernate phải xử lý nhiều dữ liệu và trạng thái ORM hơn nhu cầu thực tế.
+A screen only needs the order number, status, and total amount, yet the repository loads the entire `Order`, `Customer`, `OrderLine`, shipping address, and related collections. The service then reads only three properties and returns JSON. This approach may still be functionally correct, but it forces Hibernate to process far more data and ORM state than actually needed.
 
-Khi một entity được load, Hibernate thường tạo hoặc quản lý một object trong Persistence Context, theo dõi identity, trạng thái và các thay đổi có thể cần dirty checking. Nếu query trả hàng nghìn entities, ứng dụng phải trả chi phí cho quá trình hydrate, quản lý object graph, giữ references và có thể kích hoạt thêm các lazy loads. Trong khi đó, nếu use case chỉ cần vài cột hoặc một phép tổng hợp, **scalar projection hoặc DTO projection** thường biểu đạt đúng nhu cầu hơn.
+When an entity is loaded, Hibernate typically creates or manages an object in the Persistence Context, tracking identity, state, and changes that may require dirty checking. If a query returns thousands of entities, the application pays the cost of hydration, managing the object graph, holding references, and potentially triggering additional lazy loads. Meanwhile, if the use case only needs a few columns or an aggregation, a **scalar projection or DTO projection** usually expresses the requirement more accurately.
 
-Bài này giúp chọn hình dạng kết quả dựa trên mục đích sử dụng: **managed entity khi cần làm việc với domain state; DTO/projection khi cần đọc dữ liệu cụ thể; scalar/aggregate khi chỉ cần giá trị; entity graph/fetch join khi cần một object graph có kiểm soát**.
+This lesson helps select the result shape based on intended usage: **managed entity when working with domain state; DTO/projection when reading specific data; scalar/aggregate when only a value is needed; entity graph/fetch join when a controlled object graph is needed**.
 
 ~~~text
 Use case
    |
-   +-- Cần thay đổi domain entity?
+   +-- Need to mutate domain entity?
    |       |
-   |       +-- Có -> Managed entity / aggregate
-   |       |           +-- Fetch đúng associations cần dùng
+   |       +-- Yes -> Managed entity / aggregate
+   |       |           +-- Fetch exact associations needed
    |       |
-   |       +-- Không
+   |       +-- No
    |            |
-   |            +-- Cần vài fields -> DTO / projection
+   |            +-- Need a few fields -> DTO / projection
    |            |
-   |            +-- Cần một giá trị -> Scalar
+   |            +-- Need a single value -> Scalar
    |            |
-   |            +-- Cần thống kê -> Aggregate / GROUP BY
+   |            +-- Need statistics -> Aggregate / GROUP BY
    |
-   +-- Dữ liệu rất lớn -> Pagination / keyset / streaming
+   +-- Very large dataset -> Pagination / keyset / streaming
 ~~~
 
-**Nguyên tắc cốt lõi:** Hãy chọn kết quả nhỏ nhất vẫn đáp ứng đúng hợp đồng của use case. Không phải mọi query đều cần entity; cũng không phải mọi entity query đều cần chuyển thành DTO. Lựa chọn đúng phụ thuộc vào việc code cần đọc, cập nhật, serialize, thống kê hay duyệt một tập dữ liệu lớn.
+**Core principle:** Choose the smallest result shape that still satisfies the use case contract. Not every query needs an entity; nor does every entity query need to be converted into a DTO. The right choice depends on whether the code needs to read, update, serialize, aggregate, or traverse a large dataset.
 
-> **Phạm vi:** Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA và SQL quan hệ là bối cảnh minh họa. Constructor projections, record DTOs, interface projections, fetch plans và query APIs có khác biệt nhỏ theo phiên bản. Ví dụ JPQL/JPA được phân biệt với API riêng của Hibernate khi cần.
+> **Scope:** Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, and relational SQL form the illustrative context. Constructor projections, record DTOs, interface projections, fetch plans, and query APIs vary slightly across versions. JPQL/JPA examples are distinguished from Hibernate-specific APIs where necessary.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt entity result, scalar result, DTO projection, interface projection và aggregate result.
-2. Giải thích vì sao entity query có thể tiêu tốn bộ nhớ và CPU nhiều hơn một projection.
-3. Chọn query result shape theo nhu cầu đọc hay cập nhật dữ liệu.
-4. Viết JPQL constructor projection và projection dùng Java record.
-5. Dùng Spring Data JPA interface/class projections đúng mục đích.
-6. Biết khi nào nên dùng `Tuple`, `Object[]`, native SQL hoặc `@SqlResultSetMapping`.
-7. Thiết kế fetch plan để tránh N+1 và over-fetching.
-8. Hiểu ảnh hưởng của to-many joins, duplicate rows và pagination.
-9. Dùng scalar/aggregate queries cho count, sum, min, max và reporting.
-10. Chọn offset/keyset pagination hoặc streaming cho tập dữ liệu lớn.
-11. Kiểm tra managed state, dirty checking, L1/L2 cache và read-only behavior.
-12. Đo SQL, số statements, số rows, heap và latency để xác nhận lựa chọn.
+1. Distinguish between entity results, scalar results, DTO projections, interface projections, and aggregate results.
+2. Explain why an entity query can consume more memory and CPU than a projection.
+3. Choose a query result shape based on whether data is being read or updated.
+4. Write JPQL constructor projections and projections using Java records.
+5. Use Spring Data JPA interface/class projections for the right purpose.
+6. Know when to use `Tuple`, `Object[]`, native SQL, or `@SqlResultSetMapping`.
+7. Design fetch plans to avoid N+1 and over-fetching.
+8. Understand the impact of to-many joins, duplicate rows, and pagination.
+9. Use scalar/aggregate queries for count, sum, min, max, and reporting.
+10. Choose offset/keyset pagination or streaming for large datasets.
+11. Verify managed state, dirty checking, L1/L2 cache, and read-only behavior.
+12. Measure SQL, statement count, row count, heap, and latency to validate your choice.
 
-## 2. Entity query làm những việc gì?
+## 2. What Does an Entity Query Do?
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> orders = entityManager.createQuery(
@@ -59,32 +59,32 @@ List<Order> orders = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Hibernate không chỉ lấy vài cột để tạo một object đơn giản. Nó phải thực hiện các công việc phù hợp với entity mapping:
+Hibernate does not merely fetch a few columns to construct a simple object. It must perform work dictated by the entity mapping:
 
-- Đọc các cột cần để hydrate entity.
-- Xác định entity identity.
-- Kiểm tra Persistence Context đã có instance tương ứng chưa.
-- Tạo hoặc tái sử dụng managed instance.
-- Thiết lập loaded state/snapshot theo cơ chế dirty checking.
-- Resolve associations/proxies theo mapping.
-- Quản lý collection state nếu query fetch các quan hệ.
-- Áp dụng cache/provider behavior liên quan.
+- Read the columns required to hydrate the entity.
+- Determine entity identity.
+- Check whether the Persistence Context already contains a corresponding instance.
+- Create or reuse a managed instance.
+- Set up loaded state/snapshots for the dirty-checking mechanism.
+- Resolve associations/proxies according to the mapping.
+- Manage collection state if the query fetches relationships.
+- Apply relevant cache/provider behavior.
 
-Entity result rất hữu ích khi use case cần domain behavior hoặc thay đổi state. Nhưng nếu chỉ hiển thị 3 cột, nhiều công việc trong số đó không đem lại giá trị.
+Entity results are very useful when the use case needs domain behavior or state mutation. But if only 3 columns are displayed, much of that work adds no value.
 
-## 3. Managed entity có giá trị khi nào?
+## 3. When Is a Managed Entity Valuable?
 
-Dùng entity khi use case thực sự cần:
+Use entities when the use case genuinely needs to:
 
-- Gọi domain methods để thay đổi trạng thái.
-- Duy trì invariants trong aggregate.
-- Thay đổi nhiều thuộc tính và để dirty checking phát hiện.
-- Dùng cascade/orphan removal theo mapping.
-- Làm việc với associations trong cùng unit of work.
-- Thực hiện lifecycle callbacks/auditing theo semantics ORM.
-- Dùng optimistic locking qua `@Version`.
+- Call domain methods to mutate state.
+- Enforce invariants within an aggregate.
+- Modify multiple properties and let dirty checking detect changes.
+- Use cascade/orphan removal per the mapping.
+- Work with associations within the same unit of work.
+- Execute lifecycle callbacks/auditing according to ORM semantics.
+- Use optimistic locking via `@Version`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -96,15 +96,15 @@ public void confirmOrder(Long orderId) {
     }
 
     order.confirm();
-    // Dirty checking sẽ ghi thay đổi khi flush/commit.
+    // Dirty checking will write changes upon flush/commit.
 }
 ~~~
 
-Ở đây `Order` là domain object cần được quản lý. DTO chỉ chứa trạng thái không thể thay thế tự nhiên mọi hành vi của aggregate.
+Here `Order` is a domain object that needs to be managed. A DTO holding only state cannot naturally replace all aggregate behaviors.
 
-## 4. Entity không phải định dạng trả API mặc định
+## 4. Entities Are Not the Default API Return Format
 
-Một controller trả entity trực tiếp:
+A controller returning an entity directly:
 
 ~~~java
 @GetMapping("/{id}")
@@ -113,17 +113,17 @@ public Order get(@PathVariable Long id) {
 }
 ~~~
 
-có thể gặp:
+can run into:
 
-- Serializer truy cập lazy associations.
-- N+1 queries trong quá trình serialize.
-- Infinite recursion giữa quan hệ hai chiều.
-- Lộ các fields nội bộ.
-- JSON shape thay đổi khi mapping thay đổi.
-- Session đóng trước khi lazy association được truy cập.
-- API contract phụ thuộc entity graph và Hibernate proxies.
+- The serializer accessing lazy associations.
+- N+1 queries during serialization.
+- Infinite recursion across bidirectional relationships.
+- Exposing internal fields.
+- API JSON shape changing whenever the mapping changes.
+- The session closing before a lazy association is accessed.
+- The API contract coupling to the entity graph and Hibernate proxies.
 
-DTO response tạo ranh giới rõ:
+A DTO response establishes a clear boundary:
 
 ~~~java
 public record OrderResponse(
@@ -134,13 +134,13 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Controller trả DTO thay vì managed entity. DTO chỉ chứa dữ liệu API được phép công bố; fetch query được thiết kế để lấy đúng fields cần thiết.
+The controller returns a DTO instead of a managed entity. The DTO contains only the data the API is permitted to expose; the fetch query is designed to retrieve the exact fields required.
 
-## 5. Projection là gì?
+## 5. What Is a Projection?
 
-Projection là cách yêu cầu database trả về **một tập thuộc tính hoặc giá trị cụ thể** thay vì hydrate toàn bộ entity graph.
+A projection is a way of asking the database to return **a specific set of properties or values** instead of hydrating an entire entity graph.
 
-Ví dụ:
+Example:
 
 ~~~java
 select o.id, o.orderNumber, o.status
@@ -148,20 +148,20 @@ from Order o
 where o.status = :status
 ~~~
 
-Projection có thể là:
+Projections can be:
 
-- Scalar: một giá trị như `Long`, `BigDecimal`, `String`.
-- Multi-select: nhiều giá trị như `Object[]` hoặc `Tuple`.
-- DTO constructor projection: tạo class/record kết quả.
-- Spring Data interface projection: tạo projection view từ selected properties.
+- Scalar: a single value such as `Long`, `BigDecimal`, `String`.
+- Multi-select: multiple values such as `Object[]` or `Tuple`.
+- DTO constructor projection: instantiates a result class/record.
+- Spring Data interface projection: creates a projection view from selected properties.
 - Aggregate projection: `COUNT`, `SUM`, `AVG`, `GROUP BY`.
-- Native result mapping: mapping SQL custom vào DTO/entity/scalar.
+- Native result mapping: maps custom SQL into DTO/entity/scalar results.
 
-Projection giúp giảm columns, object hydration và managed state khi phù hợp. Nó không tự đảm bảo query nhanh nếu WHERE/JOIN/index vẫn kém; SQL và query plan vẫn cần được đo.
+Projections help reduce columns, object hydration, and managed state when appropriate. They do not automatically guarantee a fast query if WHERE/JOIN/indexes are still poor; SQL and query plans still need to be measured.
 
-## 6. Scalar projection cho một giá trị
+## 6. Scalar Projection for a Single Value
 
-Nếu chỉ cần tổng số đơn pending:
+If only the total count of pending orders is needed:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -176,9 +176,9 @@ Long count = entityManager.createQuery(
 .getSingleResult();
 ~~~
 
-Không cần load `List<Order>` rồi gọi `.size()`.
+There is no need to load `List<Order>` and call `.size()`.
 
-Ví dụ khác:
+Another example:
 
 ~~~java
 BigDecimal total = entityManager.createQuery(
@@ -193,32 +193,32 @@ BigDecimal total = entityManager.createQuery(
 .getSingleResult();
 ~~~
 
-Lưu ý: `SUM` có thể trả `null` nếu không có giá trị đầu vào (tùy aggregate/query semantics); quyết định service contract có chuyển null thành zero hay không. `COUNT` trả một giá trị số và thường trả 0 khi không có rows.
+Note: `SUM` can return `null` if there are no input values (depending on aggregate/query semantics); decide whether the service contract converts null to zero. `COUNT` returns a numeric value and usually returns 0 when there are no rows.
 
-## 7. COUNT khác với tải entities
+## 7. COUNT Differs from Loading Entities
 
-Không nên:
+Avoid:
 
 ~~~java
 List<Order> orders = repository.findByStatus(PENDING);
 long count = orders.size();
 ~~~
 
-nếu chỉ cần count.
+if only the count is needed.
 
-Nên:
+Prefer:
 
 ~~~java
 long count = repository.countByStatus(PENDING);
 ~~~
 
-hoặc JPQL `select count(o)`.
+or JPQL `select count(o)`.
 
-Database có thể thực hiện count mà không chuyển từng row thành Java entity. Execution plan cụ thể phụ thuộc index, predicate, MVCC và DBMS; không giả định `COUNT(*)` luôn constant-time.
+The database can perform the count without turning every row into a Java entity. The specific execution plan depends on indexes, predicates, MVCC, and the DBMS; do not assume `COUNT(*)` is always constant-time.
 
-## 8. DTO projection bằng JPQL constructor expression
+## 8. DTO Projection via JPQL Constructor Expression
 
-Định nghĩa DTO:
+Define the DTO:
 
 ~~~java
 public record OrderSummary(
@@ -250,21 +250,21 @@ List<OrderSummary> summaries = entityManager.createQuery(
 .getResultList();
 ~~~
 
-`select new fully.qualified.ClassName(...)` là constructor expression của JPQL. Hibernate gọi constructor tương ứng để tạo result object.
+`select new fully.qualified.ClassName(...)` is a JPQL constructor expression. Hibernate invokes the matching constructor to create the result objects.
 
-Ưu điểm:
+Advantages:
 
-- Chọn rõ các cột cần thiết.
-- Result không phải managed entity.
-- API/query contract dễ đọc.
-- Dễ serialize.
-- Không giữ entity graph chỉ để hiển thị.
+- Explicitly selects only the necessary columns.
+- Results are not managed entities.
+- Readable API/query contract.
+- Easy to serialize.
+- Does not retain an entity graph just for display.
 
-Constructor và argument types/order phải khớp select list. Record canonical constructor có thể dùng được với các Hibernate/JPA versions phù hợp; xác nhận trên version dự án.
+The constructor and argument types/order must match the select list. A record's canonical constructor can be used with compatible Hibernate/JPA versions; verify on your project's version.
 
-## 9. DTO class truyền thống
+## 9. Traditional DTO Classes
 
-Nếu không dùng record:
+If not using records:
 
 ~~~java
 public class OrderSummaryDto {
@@ -292,7 +292,7 @@ public class OrderSummaryDto {
 }
 ~~~
 
-JPQL constructor expression vẫn dùng fully qualified class name:
+JPQL constructor expressions still use the fully qualified class name:
 
 ~~~java
 select new com.example.orders.OrderSummaryDto(
@@ -301,24 +301,24 @@ select new com.example.orders.OrderSummaryDto(
 from Order o
 ~~~
 
-DTO bất biến giúp tránh vô tình sửa dữ liệu hiển thị và thể hiện rõ query output. Với class có nhiều constructors, đảm bảo Hibernate chọn được constructor phù hợp; có thể cần mapping rõ hơn.
+Immutable DTOs prevent accidental modification of display data and clearly express the query output. For classes with multiple constructors, ensure Hibernate selects the right constructor; more explicit mapping may be needed.
 
-## 10. DTO projection không nằm trong Persistence Context như entity
+## 10. DTO Projections Do Not Live in the Persistence Context Like Entities
 
-Khi query trả `OrderSummary`, object này không phải entity `Order` được quản lý. Vì vậy:
+When a query returns `OrderSummary`, this object is not a managed `Order` entity. Therefore:
 
-- Thay `summary.status` không tự tạo UPDATE cho bảng orders.
-- Không có dirty checking entity cho DTO.
-- DTO không có lazy associations của Hibernate entity.
-- Không dùng `entityManager.remove(summary)`.
-- Không thể merge DTO như một entity thông thường.
-- Query chỉ hydrate các values đã select.
+- Changing `summary.status` does not automatically generate an `UPDATE` for the orders table.
+- There is no entity dirty checking for the DTO.
+- The DTO has no Hibernate entity lazy associations.
+- You cannot call `entityManager.remove(summary)`.
+- You cannot merge a DTO like a regular entity.
+- The query hydrates only the selected values.
 
-Đây thường là điều mong muốn cho read model. Nếu cần cập nhật order, load entity trong command/use case hoặc dùng explicit update query có semantics phù hợp.
+This is usually desirable for a read model. If you need to update the order, load the entity in a command/use case or use an explicit update query with appropriate semantics.
 
-## 11. Constructor projection với phép tính
+## 11. Constructor Projections with Computations
 
-DTO có thể chứa biểu thức:
+DTOs can include expressions:
 
 ~~~java
 public record CustomerSpend(
@@ -347,13 +347,13 @@ List<CustomerSpend> result = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Query trả một dòng summary cho mỗi customer. Không cần load toàn bộ orders vào Java chỉ để cộng tổng.
+The query returns one summary row per customer. There is no need to load all orders into Java just to sum them.
 
-Cần xử lý `sum(o.total)` có thể null khi customer chưa có orders. DTO field phải chấp nhận null hoặc query dùng `coalesce(sum(o.total), 0)` với kiểu literal phù hợp dialect/JPA.
+Handle `sum(o.total)` potentially being null when a customer has no orders. The DTO field must accept null or the query must use `coalesce(sum(o.total), 0)` with a literal type compatible with your dialect/JPA.
 
-## 12. Interface projection trong Spring Data JPA
+## 12. Interface Projections in Spring Data JPA
 
-Spring Data có thể tạo projection dựa trên interface:
+Spring Data can create interface-based projections:
 
 ~~~java
 public interface OrderListView {
@@ -370,13 +370,13 @@ Repository:
 List<OrderListView> findByCustomerId(Long customerId);
 ~~~
 
-Spring Data có thể tạo proxy projection và chọn các properties tương ứng khi có thể xác định projection là closed. Đây là cách ngắn gọn cho read views đơn giản.
+Spring Data can generate a proxy projection and select only the corresponding properties when it can determine that the projection is closed. This is a concise approach for simple read views.
 
-Tuy nhiên, cần inspect SQL generated để xác nhận provider chỉ lấy columns cần thiết; nested projections, open projections hoặc computed expressions có thể làm query rộng hơn dự kiến.
+However, inspect the generated SQL to confirm the provider selects only the required columns; nested projections, open projections, or computed expressions may cause the query to select more than expected.
 
-## 13. Closed và open projections
+## 13. Closed and Open Projections
 
-**Closed projection** khai báo getters tương ứng properties của entity:
+A **closed projection** declares getters matching properties of the entity:
 
 ~~~java
 public interface CustomerNameView {
@@ -385,9 +385,9 @@ public interface CustomerNameView {
 }
 ~~~
 
-Spring Data biết các properties cần thiết và có thể tối ưu selection.
+Spring Data knows the required properties and can optimize the selection.
 
-**Open projection** có thể dùng SpEL:
+An **open projection** can use SpEL:
 
 ~~~java
 public interface CustomerLabel {
@@ -396,13 +396,13 @@ public interface CustomerLabel {
 }
 ~~~
 
-Với open projection, framework có thể phải lấy entity/target state rộng hơn vì expression có thể truy cập bất kỳ thuộc tính nào. Không giả định open projection luôn giảm SQL columns.
+With open projections, the framework may have to fetch broader entity/target state because the expression could access any property. Do not assume an open projection always reduces SQL columns.
 
-Nếu chỉ cần ghép firstName/lastName, cân nhắc JPQL constructor projection hoặc database expression có select list rõ.
+If you only need to concatenate `firstName`/`lastName`, consider a JPQL constructor projection or a database expression with an explicit select list.
 
-## 14. Nested interface projections và associations
+## 14. Nested Interface Projections and Associations
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface OrderView {
@@ -416,15 +416,15 @@ public interface OrderView {
 }
 ~~~
 
-Nested projection tiện cho API/read model, nhưng việc traverse association có thể khiến Spring Data/Hibernate tạo joins hoặc lấy nhiều dữ liệu hơn mong muốn. Cấu trúc proxy và nested property resolution phụ thuộc query/mapping.
+Nested projections are convenient for API/read models, but traversing associations can cause Spring Data/Hibernate to create joins or fetch more data than intended. Proxy structure and nested property resolution depend on the query/mapping.
 
-Đừng chỉ nhìn interface rồi kết luận một SQL join tối ưu được sinh ra. Bật SQL logging, đếm statements và kiểm tra số rows/cột thực tế.
+Do not look at an interface alone and conclude an optimal SQL join is generated. Enable SQL logging, count statements, and inspect the actual rows/columns.
 
-Nếu query cần một shape phức tạp có nhiều aggregate/joins, constructor DTO thường cho bạn quyền kiểm soát rõ hơn.
+If a query needs a complex shape with multiple aggregates/joins, a constructor DTO usually gives you clearer control.
 
-## 15. Spring Data class-based projection
+## 15. Spring Data Class-Based Projections
 
-Có thể dùng record:
+Records can be used:
 
 ~~~java
 public record OrderListItem(
@@ -438,9 +438,9 @@ public record OrderListItem(
 List<OrderListItem> findByCustomerId(Long customerId);
 ~~~
 
-Spring Data có thể dùng constructor parameter names để xác định properties cho class-based projection. Với class có nhiều constructors, cần constructor được đánh dấu/được framework nhận diện theo contract phiên bản Spring Data.
+Spring Data can use constructor parameter names to identify properties for class-based projections. For classes with multiple constructors, a constructor must be marked/recognized according to the Spring Data version's contract.
 
-Khi cần query cụ thể, dùng `@Query` với JPQL constructor expression:
+When a specific query is needed, use `@Query` with a JPQL constructor expression:
 
 ~~~java
 @Query("""
@@ -453,11 +453,11 @@ Khi cần query cụ thể, dùng `@Query` với JPQL constructor expression:
 List<OrderListItem> findItems(Long customerId);
 ~~~
 
-Đây là cách tường minh và dễ review SQL intent.
+This is explicit and makes SQL intent easy to review.
 
-## 16. Dynamic projections
+## 16. Dynamic Projections
 
-Spring Data có thể nhận projection type làm tham số:
+Spring Data can accept a projection type as a parameter:
 
 ~~~java
 <T> Collection<T> findByCustomerId(
@@ -466,7 +466,7 @@ Spring Data có thể nhận projection type làm tham số:
 );
 ~~~
 
-Caller chọn projection type:
+The caller selects the projection type:
 
 ~~~java
 Collection<OrderListView> views =
@@ -476,11 +476,11 @@ Collection<Order> entities =
     repository.findByCustomerId(customerId, Order.class);
 ~~~
 
-Dynamic projections hữu ích khi nhiều use cases cần các read shapes khác nhau. Nhưng không nên biến repository thành API mơ hồ, để caller tùy ý chọn entity graph không giới hạn. Giữ các projection types có mục đích và kiểm tra SQL từng trường hợp.
+Dynamic projections are useful when multiple use cases need different read shapes. However, do not turn a repository into an ambiguous API letting callers arbitrarily select unrestricted entity graphs. Keep projection types purposeful and check the SQL for each case.
 
-## 17. Tuple projection
+## 17. Tuple Projection
 
-JPA `Tuple` cho phép truy cập kết quả theo alias:
+JPA `Tuple` allows accessing results by alias:
 
 ~~~java
 List<Tuple> rows = entityManager.createQuery(
@@ -498,7 +498,7 @@ List<Tuple> rows = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Đọc:
+Reading values:
 
 ~~~java
 for (Tuple row : rows) {
@@ -508,9 +508,9 @@ for (Tuple row : rows) {
 }
 ~~~
 
-Tuple tiện cho query động hoặc kết quả có cấu trúc thay đổi. Nhược điểm là lỗi alias/type thường chỉ phát hiện runtime; DTO constructor/record thường có contract compile-time dễ hiểu hơn.
+`Tuple` is convenient for dynamic queries or results with varying structures. The drawback is that alias/type mismatches are usually caught only at runtime; DTO constructors/records provide a clearer compile-time contract.
 
-## 18. Object[] projection và vì sao nên hạn chế
+## 18. Object[] Projection and Why to Limit Its Use
 
 ~~~java
 List<Object[]> rows = entityManager.createQuery(
@@ -518,7 +518,7 @@ List<Object[]> rows = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Truy cập:
+Accessing elements:
 
 ~~~java
 Long id = (Long) rows.get(0)[0];
@@ -526,21 +526,21 @@ String number = (String) rows.get(0)[1];
 BigDecimal total = (BigDecimal) rows.get(0)[2];
 ~~~
 
-Vấn đề:
+Problems:
 
-- Index phụ thuộc thứ tự select.
-- Cast dễ sai.
-- Code không tự mô tả field names.
-- Refactor query có thể làm lỗi runtime.
-- Khó chia sẻ contract với API/service.
+- Indexes depend on select order.
+- Casts are error-prone.
+- Code does not self-document field names.
+- Refactoring the query can cause runtime failures.
+- Difficult to share the contract with APIs/services.
 
-`Object[]` vẫn có thể hữu ích cho script nhỏ hoặc query tạm, nhưng với production code dài hạn, ưu tiên DTO, record hoặc Tuple có aliases.
+`Object[]` can still be useful for small scripts or ad-hoc queries, but for long-lived production code, prefer DTOs, records, or aliased `Tuple`s.
 
-## 19. Native SQL projection
+## 19. Native SQL Projections
 
-Khi cần SQL-specific features, window functions, CTE, vendor functions hoặc query plan tối ưu đặc biệt, native SQL có thể phù hợp.
+When SQL-specific features, window functions, CTEs, vendor functions, or specially tuned query plans are needed, native SQL can be appropriate.
 
-Ví dụ Spring Data:
+Spring Data example:
 
 ~~~java
 @Query(
@@ -558,13 +558,13 @@ Ví dụ Spring Data:
 List<Map<String, Object>> findNativeSummary(Long customerId);
 ~~~
 
-Map result types và alias handling phụ thuộc Spring Data/provider/driver. Với DTO native result phức tạp, cân nhắc `@SqlResultSetMapping`, `ConstructorResult`, `ColumnResult` hoặc custom repository JDBC mapping.
+Map result types and alias handling depend on Spring Data/provider/driver. For complex native DTO results, consider `@SqlResultSetMapping`, `ConstructorResult`, `ColumnResult`, or custom repository JDBC mapping.
 
-Native SQL có trách nhiệm rõ hơn với tên bảng/cột, dialect và tenant/security predicates; đừng cho rằng mọi ORM filters/soft-delete restrictions tự động được thêm vào raw SQL.
+Native SQL carries clearer responsibility for table/column names, dialect, and tenant/security predicates; do not assume ORM filters/soft-delete restrictions are automatically appended to raw SQL.
 
-## 20. @SqlResultSetMapping cho native DTO
+## 20. @SqlResultSetMapping for Native DTOs
 
-JPA có thể khai báo:
+JPA allows declaring:
 
 ~~~java
 @SqlResultSetMapping(
@@ -580,15 +580,15 @@ JPA có thể khai báo:
 )
 ~~~
 
-Sau đó native query có thể dùng mapping name qua API phù hợp.
+The native query can then reference the mapping name via the appropriate API.
 
-Lợi ích là định nghĩa conversion vào constructor DTO rõ ràng. Nhưng phải test alias, numeric types và driver output trên DB thực tế; một số database trả kiểu số khác với kỳ vọng Java nếu không cast rõ.
+The benefit is clearly defining conversion into the DTO constructor. However, you must test aliases, numeric types, and driver output on the actual DB; some databases return numeric types different from Java expectations unless explicitly cast.
 
-Với query đơn giản, JPQL DTO projection thường portable hơn và ít mapping metadata hơn.
+For simple queries, JPQL DTO projections are generally more portable and require less mapping metadata.
 
-## 21. Chọn fields thay vì SELECT *
+## 21. Selecting Specific Fields Instead of SELECT *
 
-Projection query:
+A projection query:
 
 ~~~java
 select new com.example.OrderListItem(
@@ -597,23 +597,23 @@ select new com.example.OrderListItem(
 from Order o
 ~~~
 
-có thể chọn ba columns. Entity query có thể cần nhiều mapped columns để hydrate đầy đủ entity state, tùy mapping và bytecode enhancement/provider optimization.
+can select three columns. An entity query may need many mapped columns to hydrate the full entity state, depending on mapping and bytecode enhancement/provider optimization.
 
-Giảm columns giúp:
+Reducing columns helps achieve:
 
-- Ít bytes truyền từ DB.
-- Ít conversion/hydration.
-- Ít Java allocations.
-- Ít nguy cơ vô tình load sensitive columns.
-- Read model/API contract rõ hơn.
+- Fewer bytes transferred from the DB.
+- Less conversion/hydration work.
+- Fewer Java allocations.
+- Lower risk of accidentally loading sensitive columns.
+- A clearer read model/API contract.
 
-Tuy nhiên, nếu query filter/order/join trên index khác, DB vẫn có thể đọc nhiều pages. Projection không thay index/query plan design.
+However, if the query filters/orders/joins on another index, the DB may still read many pages. Projection does not replace index/query plan design.
 
-## 22. Fetch plan: projection hay entity graph?
+## 22. Fetch Plan: Projection or Entity Graph?
 
-Có hai nhu cầu khác nhau:
+There are two distinct needs:
 
-**A. Cần một read shape cố định:** dùng DTO/projection.
+**A. Need a fixed read shape:** use a DTO/projection.
 
 ~~~java
 select new com.example.OrderDetail(
@@ -624,20 +624,20 @@ join o.customer c
 where o.id = :id
 ~~~
 
-**B. Cần domain entity và một phần associations để tiếp tục xử lý:** dùng entity query với fetch plan.
+**B. Need the domain entity and part of its associations for further processing:** use an entity query with a fetch plan.
 
 ~~~java
 @EntityGraph(attributePaths = {"customer", "lines"})
 Optional<Order> findWithCustomerAndLinesById(Long id);
 ~~~
 
-EntityGraph điều khiển fetch plan; nó không biến entity result thành DTO. Associations được fetch vẫn là managed objects trong Persistence Context.
+EntityGraph controls the fetch plan; it does not turn an entity result into a DTO. Fetched associations remain managed objects in the Persistence Context.
 
-Không dùng EntityGraph chỉ để trả JSON khi DTO là contract phù hợp hơn.
+Do not use EntityGraph merely to return JSON when a DTO is the more appropriate contract.
 
-## 23. N+1 queries do lazy associations
+## 23. N+1 Queries Caused by Lazy Associations
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> orders = repository.findAll();
@@ -647,28 +647,28 @@ for (Order order : orders) {
 }
 ~~~
 
-Nếu customer là LAZY, có thể phát:
+If `customer` is LAZY, this can emit:
 
 ~~~text
 SELECT orders ...                     1 query
 SELECT customer WHERE id = ?         N queries
 ~~~
 
-Mỗi query riêng có thể nhanh nhưng tổng latency và connection usage tăng.
+Each individual query may be fast, but total latency and connection usage increase.
 
-Các lựa chọn:
+Options:
 
-- DTO projection join customer name.
-- Fetch join cho entity graph cần dùng.
-- EntityGraph theo repository use case.
-- Batch fetching cho nhiều proxies/collections.
-- Thay đổi use case để chỉ lấy dữ liệu cần.
+- DTO projection joining customer name.
+- Fetch join for the needed entity graph.
+- Repository use-case-specific EntityGraph.
+- Batch fetching for multiple proxies/collections.
+- Adjust the use case to fetch only needed data.
 
-Chọn giải pháp theo expected cardinality và SQL shape; không chuyển mọi association thành EAGER để che N+1.
+Choose a solution based on expected cardinality and SQL shape; do not switch every association to EAGER just to hide N+1.
 
-## 24. DTO join tránh hydrate association entity
+## 24. DTO Joins Avoid Hydrating Associated Entities
 
-Nếu list view chỉ cần tên khách hàng:
+If a list view only needs the customer's name:
 
 ~~~java
 public record OrderRow(
@@ -691,11 +691,11 @@ join o.customer c
 where o.status = :status
 ~~~
 
-Hibernate join customer table để lấy `c.name`, nhưng không nhất thiết hydrate một managed Customer entity cho mỗi row.
+Hibernate joins the customer table to fetch `c.name`, without necessarily hydrating a managed `Customer` entity for every row.
 
-Đây là read model phù hợp cho bảng danh sách. Nếu customer optional, dùng `left join` và DTO field nullable để giữ orders không có customer.
+This is a suitable read model for list tables. If customer is optional, use `left join` and a nullable DTO field to preserve orders without a customer.
 
-## 25. To-many joins tạo duplicate parent rows
+## 25. To-Many Joins Create Duplicate Parent Rows
 
 Query:
 
@@ -706,11 +706,11 @@ join o.lines l
 where l.sku = :sku
 ~~~
 
-Một Order có nhiều matching lines có thể xuất hiện nhiều lần trong SQL result. `select distinct o` có thể giúp loại duplicate entity results theo query semantics/provider.
+An Order with multiple matching lines can appear multiple times in the SQL result. `select distinct o` can help eliminate duplicate entity results depending on query semantics/provider.
 
-Nhưng `DISTINCT` trên SQL rows với nhiều selected columns không phải lúc nào cũng giảm database work; Hibernate có thể xử lý entity identity/deduplication theo query type.
+However, SQL `DISTINCT` across many selected columns does not always reduce database work; Hibernate handles entity identity/deduplication depending on the query type.
 
-Nếu chỉ muốn kiểm tra order có line matching, `exists` có thể phù hợp:
+If you only want to check whether an order has a matching line, `exists` can be suitable:
 
 ~~~java
 select o
@@ -723,9 +723,9 @@ where exists (
 )
 ~~~
 
-Chọn shape phản ánh điều kiện thay vì join to-many không cần thiết.
+Choose a query shape that expresses the condition rather than joining to-many unnecessarily.
 
-## 26. Fetch join một collection
+## 26. Fetch-Joining One Collection
 
 ~~~java
 select distinct o
@@ -734,48 +734,48 @@ left join fetch o.lines
 where o.id = :id
 ~~~
 
-Hữu ích khi cần Order và lines trong cùng unit of work. Tuy nhiên SQL rows được nhân lên theo số lines. Nếu fetch nhiều to-many collections cùng lúc, row multiplication có thể rất lớn.
+Useful when both `Order` and `lines` are needed in the same unit of work. However, SQL rows are multiplied by the number of lines. If multiple to-many collections are fetched simultaneously, row multiplication can become very large.
 
-Ví dụ 100 Orders × 10 Lines × 5 Discounts có thể tạo khoảng 5.000 joined rows, dù số root entities chỉ 100.
+For example, 100 Orders × 10 Lines × 5 Discounts can produce around 5,000 joined rows, even though there are only 100 root entities.
 
-Không fetch mọi collection chỉ vì “muốn tránh N+1”. Cần đo cardinality, bytes và hydration cost.
+Do not fetch every collection just because you “want to avoid N+1”. Measure cardinality, bytes, and hydration cost.
 
-## 27. Multiple bag fetch và collection explosion
+## 27. Multiple Bag Fetch and Collection Explosion
 
-Một số mapping nhiều `List` collections (bag semantics) khi fetch join đồng thời có thể gây `MultipleBagFetchException` trong Hibernate, hoặc tạo Cartesian multiplication nếu mapping/collection types cho phép.
+Mapping multiple `List` collections (bag semantics) and fetch-joining them simultaneously can trigger `MultipleBagFetchException` in Hibernate, or cause Cartesian multiplication if the mapping/collection types allow it.
 
-Thay vì fetch đồng thời mọi collection:
+Instead of fetching all collections simultaneously:
 
-- Fetch một collection rồi batch fetch collection khác.
-- Dùng nhiều query có kiểm soát trong cùng persistence context.
-- Dùng DTO projections với aggregation/subqueries.
-- Chia read model thành các endpoints/queries.
-- Xem xét Set/list semantics chỉ khi domain ordering/duplicates cho phép.
+- Fetch one collection and batch-fetch the other.
+- Use multiple controlled queries within the same persistence context.
+- Use DTO projections with aggregations/subqueries.
+- Split the read model into separate endpoints/queries.
+- Consider Set/list semantics only when domain ordering/duplicates allow.
 
-Đổi `List` thành `Set` chỉ để né exception có thể thay đổi semantics của domain và equality requirements; không làm vậy một cách máy móc.
+Changing `List` to `Set` solely to dodge an exception can alter domain semantics and equality requirements; do not do this mechanically.
 
-## 28. EntityGraph không phải đảm bảo một SQL duy nhất
+## 28. EntityGraph Does Not Guarantee a Single SQL Statement
 
 ~~~java
 @EntityGraph(attributePaths = {"customer", "lines"})
 Optional<Order> findById(Long id);
 ~~~
 
-EntityGraph mô tả associations cần fetch. Provider có thể thực hiện joins hoặc secondary selects tùy mapping, query và version.
+EntityGraph describes the associations to fetch. The provider may execute joins or secondary selects depending on mapping, query, and version.
 
-Do đó:
+Therefore:
 
-- Kiểm tra SQL statements.
-- Kiểm tra collection cardinality.
-- Xác nhận không có lazy SQL sau khi service return.
-- Kiểm tra pagination nếu graph có to-many.
-- Kiểm tra cache interaction.
+- Inspect SQL statements.
+- Check collection cardinality.
+- Confirm no lazy SQL occurs after the service returns.
+- Check pagination if the graph contains to-many associations.
+- Check cache interactions.
 
-EntityGraph là công cụ kiểm soát fetch requirements, không phải contract “luôn đúng một SELECT”.
+EntityGraph is a tool to specify fetch requirements, not a contract guaranteeing “always exactly one SELECT”.
 
-## 29. Aggregate query cho dashboard
+## 29. Aggregate Queries for Dashboards
 
-Không load toàn bộ payments để tính doanh thu:
+Do not load all payments to calculate revenue:
 
 ~~~java
 List<Payment> payments = paymentRepository.findByDateBetween(from, to);
@@ -784,7 +784,7 @@ BigDecimal total = payments.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Nên cân nhắc aggregate trong DB:
+Consider aggregating in the DB instead:
 
 ~~~java
 BigDecimal total = entityManager.createQuery(
@@ -803,9 +803,9 @@ BigDecimal total = entityManager.createQuery(
 .getSingleResult();
 ~~~
 
-Database có thể dùng indexes và aggregate execution mà không chuyển mọi Payment thành Java objects. Kết quả null khi không có rows cần được xử lý rõ.
+The database can use indexes and aggregate execution without turning every `Payment` into Java objects. Null results when no rows match must be handled explicitly.
 
-## 30. GROUP BY trả summary rows
+## 30. GROUP BY Returning Summary Rows
 
 ~~~java
 public record DailySales(
@@ -836,13 +836,13 @@ List<DailySales> daily = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Một row mỗi ngày thay vì một entity mỗi order. Đây là lựa chọn phù hợp cho dashboard/reporting.
+One row per day instead of one entity per order. This is a suitable choice for dashboards/reporting.
 
-Cần cân nhắc DB grouping semantics, timezone/business date definition, null amounts và index trên filter/group columns.
+Consider DB grouping semantics, timezone/business date definitions, null amounts, and indexes on filter/group columns.
 
-## 31. EXISTS và scalar subquery
+## 31. EXISTS and Scalar Subqueries
 
-Nếu chỉ cần biết customer có order overdue:
+If you only need to know whether a customer has an overdue order:
 
 ~~~java
 select c.id
@@ -856,13 +856,13 @@ where exists (
 )
 ~~~
 
-Không cần load Customer và collection Orders. `EXISTS` biểu đạt điều kiện tồn tại; optimizer có thể dùng semi-join/index strategies.
+There is no need to load `Customer` and the `Orders` collection. `EXISTS` expresses an existence condition; the optimizer can use semi-join/index strategies.
 
-Nếu cần số lượng orders, dùng `count` subquery/aggregate thay vì load collection rồi `.size()`. Với lazy collection, `.size()` có thể phát SQL count hoặc load collection tùy mapping/provider; không nên dựa vào một behavior không được đo.
+If an order count is needed, use a `count` subquery/aggregate instead of loading the collection and calling `.size()`. With lazy collections, `.size()` may emit a count SQL or load the collection depending on mapping/provider; do not rely on unmeasured behavior.
 
-## 32. Pagination với DTO projection
+## 32. Pagination with DTO Projections
 
-Ví dụ Spring Data:
+Spring Data example:
 
 ~~~java
 @Query("""
@@ -879,29 +879,29 @@ Page<OrderListItem> findItems(
 );
 ~~~
 
-Projection giảm dữ liệu hydrate cho từng row. `Page` thường cần thêm count query để tính tổng số trang; với query phức tạp, count query có thể tốn kém.
+The projection reduces hydrated data per row. `Page` typically requires an additional count query to compute total pages; with complex queries, the count query can be expensive.
 
-Nếu UI chỉ cần “có trang tiếp theo không”, `Slice` hoặc `Window` (tùy Spring Data version) có thể tránh count toàn bộ. Kiểm tra generated count query và SQL thật.
+If the UI only needs “is there a next page”, `Slice` or `Window` (depending on Spring Data version) can avoid a full count. Inspect the generated count query and actual SQL.
 
-## 33. Offset pagination và chi phí offset lớn
+## 33. Offset Pagination and the Cost of Large Offsets
 
 ~~~java
 query.setFirstResult(100000);
 query.setMaxResults(50);
 ~~~
 
-Offset lớn có thể yêu cầu database scan/skip nhiều rows trước khi trả 50 rows. Khi bảng thay đổi trong lúc người dùng duyệt, rows có thể lặp hoặc bị bỏ qua tùy sort order.
+Large offsets can require the database to scan/skip many rows before returning 50 rows. When the table changes while users browse, rows can repeat or be skipped depending on sort order.
 
-Dùng offset pagination khi:
+Use offset pagination when:
 
-- Tập dữ liệu vừa phải.
-- User cần nhảy tới trang số N.
-- Sort ổn định.
-- Query plan đủ tốt.
+- The dataset is moderate.
+- Users need to jump to page number N.
+- Sorting is stable.
+- The query plan is adequate.
 
-Với batch processing hoặc infinite scrolling lớn, cân nhắc keyset pagination.
+For batch processing or large infinite scrolling, consider keyset pagination.
 
-## 34. Keyset pagination cho list lớn
+## 34. Keyset Pagination for Large Lists
 
 ~~~java
 List<OrderListItem> page = entityManager.createQuery(
@@ -929,13 +929,13 @@ List<OrderListItem> page = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Cursor gồm tất cả sort keys cần để thứ tự là deterministic. Thêm unique tie-breaker như ID để không bỏ/nhân rows có cùng timestamp.
+The cursor contains all sort keys needed for deterministic ordering. Add a unique tie-breaker like ID to avoid skipping/duplicating rows with identical timestamps.
 
-Keyset pagination phù hợp next/previous scrolling; không tự hỗ trợ nhảy tới trang 500 nếu không lưu cursor history.
+Keyset pagination suits next/previous scrolling; it does not inherently support jumping to page 500 without storing cursor history.
 
-## 35. Projection không tự giải quyết pagination trên to-many fetch joins
+## 35. Projections Do Not Automatically Solve Pagination over To-Many Fetch Joins
 
-Một query entity:
+An entity query:
 
 ~~~java
 select distinct o
@@ -944,20 +944,20 @@ left join fetch o.lines
 order by o.createdAt desc
 ~~~
 
-kết hợp pagination có thể gặp giới hạn do database pagination trên joined rows khác với pagination trên root entities. Hibernate có thể cảnh báo, thực hiện pagination trong memory hoặc behavior khác tùy config/version.
+combined with pagination can hit limitations because database pagination operates on joined rows rather than root entities. Hibernate may warn, execute pagination in memory, or behave differently depending on config/version.
 
-Giải pháp thường dùng:
+Common solutions:
 
-1. Query page root IDs/DTOs trước.
-2. Query entity graph/children cho page IDs nếu thực sự cần.
-3. Giữ thứ tự page rõ ràng khi ghép kết quả.
-4. Hoặc dùng DTO projection/grouping trực tiếp.
+1. Query page root IDs/DTOs first.
+2. Query the entity graph/children for those page IDs if genuinely needed.
+3. Preserve explicit page order when assembling results.
+4. Or use direct DTO projection/grouping.
 
-Không tắt cảnh báo pagination collection fetch mà không hiểu memory impact; có thể biến query 50 rows thành load toàn bộ result rồi cắt trong JVM.
+Do not suppress collection-fetch pagination warnings without understanding the memory impact; it can turn a 50-row query into loading the entire result set and slicing in the JVM.
 
-## 36. Two-step loading: page IDs rồi load graph
+## 36. Two-Step Loading: Page IDs Then Load Graph
 
-Bước 1:
+Step 1:
 
 ~~~java
 List<Long> ids = entityManager.createQuery(
@@ -974,7 +974,7 @@ List<Long> ids = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Bước 2:
+Step 2:
 
 ~~~java
 List<Order> orders = entityManager.createQuery(
@@ -991,41 +991,41 @@ List<Order> orders = entityManager.createQuery(
 .getResultList();
 ~~~
 
-`IN` query không đảm bảo trả kết quả theo thứ tự IDs đầu vào. Nếu thứ tự quan trọng, sắp xếp lại theo ID list hoặc dùng order expression thích hợp.
+An `IN` query does not guarantee returning results in the order of the input IDs. If order matters, re-sort according to the ID list or use an appropriate order expression.
 
-Với hai queries trong cùng transaction, dữ liệu có thể thay đổi giữa bước 1 và bước 2 tùy isolation. Xác định semantics snapshot/consistency cần thiết.
+With two queries in the same transaction, data may change between step 1 and step 2 depending on isolation. Determine the required snapshot/consistency semantics.
 
-## 37. Streaming và cursor khi đọc nhiều rows
+## 37. Streaming and Cursors When Reading Many Rows
 
-Không nên:
+Avoid:
 
 ~~~java
 List<Order> all = repository.findAll();
 ~~~
 
-nếu có hàng triệu rows.
+when there are millions of rows.
 
-Các lựa chọn:
+Options:
 
 - Page/chunk.
 - Keyset pagination.
 - Hibernate scroll/cursor.
-- Spring Data `Stream<T>` khi query/driver/transaction hỗ trợ.
+- Spring Data `Stream<T>` when supported by query/driver/transaction.
 - DTO/scalar projection.
 - Database export/bulk tools.
 
-Stream không có nghĩa dữ liệu tự động không chiếm bộ nhớ. Driver fetch size, persistence context, transaction và code consumer đều ảnh hưởng buffering.
+Streaming does not mean data automatically consumes zero memory. Driver fetch size, persistence context, transaction, and consumer code all affect buffering.
 
-## 38. Spring Data Stream<T> cần đóng resource
+## 38. Spring Data Stream<T> Requires Closing the Resource
 
-Ví dụ:
+Example:
 
 ~~~java
 @Query("select o from Order o where o.status = :status")
 Stream<Order> streamByStatus(OrderStatus status);
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1037,13 +1037,13 @@ public void processPending() {
 }
 ~~~
 
-Stream phải được đóng để giải phóng JDBC ResultSet/statement/connection. Transaction phải còn hiệu lực trong lúc tiêu thụ nếu provider yêu cầu.
+The stream must be closed to release the JDBC ResultSet/statement/connection. The transaction must remain active during consumption if required by the provider.
 
-Nếu stream trả entities, Persistence Context vẫn có thể tích lũy managed entities. Kết hợp clear/detach theo cách tương thích cursor, hoặc dùng DTO/scalar stream. Không clear giữa cursor rows mà chưa test driver/provider behavior và entity references.
+If the stream returns entities, the Persistence Context can still accumulate managed entities. Combine clear/detach in a cursor-compatible way, or use a DTO/scalar stream. Do not clear mid-cursor without testing driver/provider behavior and entity references.
 
-## 39. Read-only query và projection là hai lựa chọn khác nhau
+## 39. Read-Only Queries and Projections Are Two Different Choices
 
-Hibernate/Spring có thể tối ưu read-only behavior:
+Hibernate/Spring can optimize read-only behavior:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1052,29 +1052,29 @@ public List<Order> listOrders() {
 }
 ~~~
 
-Read-only transaction/hints có thể giảm một số dirty-checking work tùy integration, nhưng kết quả vẫn là entity objects và có thể vẫn chiếm Persistence Context.
+Read-only transactions/hints can reduce some dirty-checking work depending on integration, but the results are still entity objects and can still occupy the Persistence Context.
 
-DTO projection thay đổi **result shape** và không hydrate entity graph. Hai kỹ thuật có thể kết hợp khi phù hợp, nhưng không thay thế nhau.
+DTO projections change the **result shape** and do not hydrate an entity graph. The two techniques can be combined where appropriate, but they do not replace each other.
 
-Nếu chỉ cần dữ liệu để hiển thị, projection thường biểu đạt nhu cầu rõ hơn là load entities rồi đánh dấu read-only.
+If data is only needed for display, a projection usually expresses the intent more clearly than loading entities and marking them read-only.
 
-## 40. Entity query có thể tận dụng L1/L2 cache
+## 40. Entity Queries Can Leverage L1/L2 Cache
 
-Entity load có thể hưởng lợi từ first-level identity map và L2 entity cache. Nếu use case cần entity đã được cache, load entity có thể nhanh và tiết kiệm hơn DTO query phải truy vấn lại columns.
+Entity loads can benefit from the first-level identity map and L2 entity cache. If a use case needs entities that are already cached, loading entities can be faster and cheaper than a DTO query that must re-query columns.
 
-Vì vậy không phải projection luôn nhanh hơn:
+Therefore, projections are not always faster:
 
-- L2 hit có thể tránh DB round trip cho entity.
-- Projection thường cần SQL để lấy selected fields.
-- DTO query có thể không dùng entity cache theo cách entity load dùng.
-- Query cache là cơ chế riêng.
-- Cache invalidation/consistency cũng có cost.
+- An L2 hit can avoid a DB round trip for an entity.
+- Projections usually need SQL to fetch selected fields.
+- DTO queries may not use entity caches the way entity loads do.
+- Query cache is a separate mechanism.
+- Cache invalidation/consistency also has a cost.
 
-Đo workload thực tế; chọn projection để giảm data/managed state, không phải theo khẩu hiệu “DTO luôn nhanh”.
+Measure the actual workload; choose projections to reduce data/managed state, not based on a slogan that “DTOs are always fast”.
 
-## 41. Entity projection và update semantics
+## 41. Entity Projections vs. Update Semantics
 
-Một query trả entity:
+A query returning an entity:
 
 ~~~java
 Order order = entityManager.createQuery(
@@ -1087,7 +1087,7 @@ Order order = entityManager.createQuery(
 order.changeShippingAddress(address);
 ~~~
 
-Entity managed; thay đổi có thể được dirty checking ghi khi flush.
+The entity is managed; changes can be written by dirty checking on flush.
 
 DTO projection:
 
@@ -1095,41 +1095,41 @@ DTO projection:
 OrderEditView view = ...;
 ~~~
 
-Thay đổi DTO không cập nhật entity. Nếu cần ghi, service phải:
+Modifying a DTO does not update the entity. To write changes, the service must:
 
-- Load entity và áp dụng command/domain method; hoặc
-- Thực hiện explicit update query với optimistic locking/audit semantics thích hợp.
+- Load the entity and apply a command/domain method; or
+- Execute an explicit update query with appropriate optimistic locking/audit semantics.
 
-Đừng dùng DTO read model làm entity giả rồi `merge()` toàn bộ dữ liệu từ client; điều đó dễ ghi đè fields không được tải hoặc không được phép sửa.
+Do not treat a read-model DTO as a pseudo-entity and `merge()` all client fields; doing so easily overwrites unloaded or non-editable fields.
 
-## 42. Partial entity selection không phải DTO
+## 42. Partial Entity Selection Is Not a DTO
 
-Một query chỉ select vài properties nhưng khai báo result type là entity:
+A query selecting only a few properties while declaring the result type as an entity:
 
 ~~~java
 select new Order(o.id, o.orderNumber)
 from Order o
 ~~~
 
-không phải cách portable để tạo một managed partial entity. JPA entities có identity/state contract đầy đủ; partial constructor object có thể không phải managed entity theo semantics bạn mong muốn.
+is not a portable way to create a managed partial entity. JPA entities have a full identity/state contract; a partial constructor object may not be a managed entity with the semantics you expect.
 
-Tránh tạo entity object không đầy đủ để dùng như read DTO. Dùng DTO class/record riêng để tránh nhầm lẫn và dirty checking không mong muốn.
+Avoid constructing incomplete entity objects to serve as read DTOs. Use a dedicated DTO class/record to prevent confusion and unintended dirty checking.
 
-## 43. Entity field lazy basic attributes
+## 43. Lazy Basic Entity Fields
 
-Hibernate có thể hỗ trợ lazy basic attributes với bytecode enhancement trong một số cấu hình. Điều này không biến entity query thành projection query tự động:
+Hibernate can support lazy basic attributes with bytecode enhancement in certain configurations. This does not automatically turn an entity query into a projection query:
 
-- Entity vẫn là managed object.
-- Lazy basic field có thể được load khi truy cập.
-- Enhancement/build configuration cần đúng.
-- Serialization có thể kích hoạt field load.
-- SQL count/columns phụ thuộc mapping/provider.
+- The entity is still a managed object.
+- Lazy basic fields may be loaded upon access.
+- Enhancement/build configuration must be correct.
+- Serialization can trigger field loads.
+- SQL count/columns depend on mapping/provider.
 
-Nếu use case chỉ cần vài cột ổn định, DTO projection thường đơn giản và dễ kiểm soát hơn việc dựa vào lazy basic field enhancement.
+If a use case only needs a few stable columns, a DTO projection is usually simpler and easier to control than relying on lazy basic field enhancement.
 
-## 44. Một query, nhiều use cases hay nhiều projection?
+## 44. One Query for Many Use Cases or Multiple Projections?
 
-Repository có thể cung cấp:
+A repository can provide:
 
 ~~~java
 Optional<Order> findById(Long id);
@@ -1144,18 +1144,18 @@ Page<OrderListItem> findListItems(
 Long countByStatus(OrderStatus status);
 ~~~
 
-Mỗi method có contract rõ:
+Each method has a clear contract:
 
-- Command/update path lấy entity.
-- Detail API lấy DTO có đúng fields.
-- List page lấy projection nhẹ.
-- Dashboard lấy aggregate.
+- Command/update paths fetch entities.
+- Detail APIs fetch DTOs with exact fields.
+- List pages fetch lightweight projections.
+- Dashboards fetch aggregates.
 
-Tránh một repository method “load everything” rồi mọi caller tự chọn vài properties. Cũng tránh tạo hàng trăm projection types trùng lặp; nhóm theo API/use-case boundary và reuse khi contract thực sự giống nhau.
+Avoid a single “load everything” repository method where every caller picks a few properties. Also avoid creating hundreds of duplicate projection types; group by API/use-case boundary and reuse when contracts genuinely match.
 
-## 45. Query projection và authorization
+## 45. Query Projections and Authorization
 
-Projection chỉ chọn fields, không tự bảo đảm caller được phép xem row.
+A projection only selects fields; it does not automatically verify whether the caller is allowed to view a row.
 
 ~~~java
 select new com.example.CustomerSummary(c.id, c.name)
@@ -1164,44 +1164,44 @@ where c.tenantId = :tenantId
   and c.id = :id
 ~~~
 
-Tenant/ownership/ACL predicates vẫn phải được áp dụng theo security model. Native SQL và bulk queries cần cùng policy.
+Tenant/ownership/ACL predicates must still be applied according to the security model. Native SQL and bulk queries require the same policy.
 
-Không loại bỏ security predicate chỉ vì DTO chứa ít fields. Một `CustomerSummary` nhỏ trả nhầm tenant vẫn là data leak.
+Do not omit security predicates just because the DTO contains few fields. A small `CustomerSummary` returned for the wrong tenant is still a data leak.
 
-## 46. Projection và soft delete/filter
+## 46. Projections and Soft Delete/Filters
 
-Entity-level filters hoặc SQL restrictions có thể áp dụng cho ORM query paths theo mapping/version, nhưng native SQL projection không tự nhận mọi ORM restriction.
+Entity-level filters or SQL restrictions can apply to ORM query paths depending on mapping/version, whereas native SQL projections do not automatically inherit every ORM restriction.
 
-Với DTO JPQL, xác nhận Hibernate sinh predicate phù hợp. Với native DTO query, viết tenant/soft-delete/visibility predicates tường minh hoặc dựa vào DB RLS/view có contract rõ.
+For JPQL DTOs, verify Hibernate generates the appropriate predicates. For native DTO queries, write explicit tenant/soft-delete/visibility predicates or rely on DB RLS/views with clear contracts.
 
-Đừng cho rằng “không hydrate entity” nghĩa là query không cần security/visibility rules.
+Do not assume “not hydrating entities” means the query needs no security/visibility rules.
 
-## 47. Grouping và SQL aggregate types
+## 47. Grouping and SQL Aggregate Types
 
-Aggregate queries có kiểu trả về phụ thuộc JPQL/database semantics:
+Aggregate queries have return types governed by JPQL/database semantics:
 
-- `COUNT` thường trả `Long`.
-- `SUM` trả kiểu số tương ứng với expression theo JPA rules.
-- `AVG` có kiểu trả về theo expression/JPA.
-- `MIN`/`MAX` trả kiểu của expression.
-- Empty input có thể tạo null cho nhiều aggregates ngoại trừ count.
+- `COUNT` usually returns `Long`.
+- `SUM` returns a numeric type matching the expression per JPA rules.
+- `AVG` has a return type per the expression/JPA.
+- `MIN`/`MAX` return the type of the expression.
+- Empty inputs can produce null for many aggregates except count.
 
-DTO constructor parameter types phải khớp kết quả query. Với `SUM(BigDecimal)`, dùng BigDecimal; không ép sang Double cho tiền.
+DTO constructor parameter types must match query results. For `SUM(BigDecimal)`, use `BigDecimal`; do not coerce monetary values to `Double`.
 
-Nếu DB trả numeric precision khác mong đợi, test integration trên DB thật.
+If the DB returns unexpected numeric precision, run integration tests against the real DB.
 
-## 48. DISTINCT và duplicate elimination
+## 48. DISTINCT and Duplicate Elimination
 
-Projection query:
+A projection query:
 
 ~~~java
 select distinct o.customer.id
 from Order o
 ~~~
 
-có thể trả distinct customer IDs ở DB.
+can return distinct customer IDs in the DB.
 
-Entity query với join fetch:
+An entity query with a fetch join:
 
 ~~~java
 select distinct o
@@ -1209,13 +1209,13 @@ from Order o
 left join fetch o.lines
 ~~~
 
-có thể cần deduplicate root entity results. Cách Hibernate xử lý SQL DISTINCT và entity identity có thể khác theo query shape/version.
+may need to deduplicate root entity results. How Hibernate handles SQL `DISTINCT` and entity identity can vary by query shape/version.
 
-Nếu chỉ cần unique scalar values, hãy để DB `DISTINCT` trên scalar projection thay vì load entities rồi tạo `Set` trong Java.
+If you only need unique scalar values, let the DB run `DISTINCT` on a scalar projection rather than loading entities and building a `Set` in Java.
 
-## 49. Sorting và computed columns
+## 49. Sorting and Computed Columns
 
-Nếu sort DTO theo expression:
+When sorting a DTO by an expression:
 
 ~~~java
 select new com.example.OrderListItem(
@@ -1225,21 +1225,21 @@ from Order o
 order by o.createdAt desc, o.id desc
 ~~~
 
-`createdAt` không nhất thiết phải nằm trong DTO để dùng ORDER BY, tùy JPQL/provider semantics. Tuy nhiên khi dùng Spring Data pageable/sort dynamic, property phải tương thích query/projection mapping.
+`createdAt` does not necessarily have to be inside the DTO to be used in `ORDER BY`, depending on JPQL/provider semantics. However, when using Spring Data dynamic `Pageable`/sort, the property must be compatible with the query/projection mapping.
 
-Nếu sort theo computed aggregate, kiểm tra database execution plan và stable ordering. Luôn thêm unique tie-breaker khi pagination cần deterministic order.
+If sorting by a computed aggregate, check the database execution plan and stable ordering. Always add a unique tie-breaker when pagination needs deterministic order.
 
-## 50. DTO projection cho command validation có thể stale
+## 50. DTO Projections for Command Validation Can Be Stale
 
-Một DTO summary được load ở thời điểm T1 không đảm bảo dữ liệu còn đúng lúc update T2.
+A summary DTO loaded at time T1 does not guarantee data is still valid at update time T2.
 
-Ví dụ client nhận `OrderEditView(status=PENDING)`, nhưng một process khác đã confirm order. Khi client gửi command, service nên load current managed entity và kiểm tra state/version, hoặc update có optimistic version predicate.
+For example, a client receives `OrderEditView(status=PENDING)`, while another process confirms the order. When the client submits a command, the service should load the current managed entity and check state/version, or execute an update with an optimistic version predicate.
 
-Không dùng projection cũ làm nguồn sự thật để quyết định transition nếu concurrency có thể thay đổi row.
+Do not use a stale projection as the source of truth to decide transitions when concurrency can modify the row.
 
-## 51. Optimistic locking với projection
+## 51. Optimistic Locking with Projections
 
-Nếu API cần gửi version về client:
+If the API needs to send the version to the client:
 
 ~~~java
 public record OrderEditView(
@@ -1259,7 +1259,7 @@ from Order o
 where o.id = :id
 ~~~
 
-Command có thể gửi version kỳ vọng. Khi update, load entity và so sánh version hoặc dùng update query:
+Commands can send back the expected version. When updating, load the entity and compare versions or use an update query:
 
 ~~~sql
 UPDATE orders
@@ -1267,30 +1267,30 @@ SET status = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ~~~
 
-Kiểm tra affected row count. Dùng `@Version` trên entity thường thuận tiện hơn khi dùng managed entity path. Projection chỉ cung cấp version value; nó không tự bật optimistic locking.
+Check the affected row count. Using `@Version` on the entity is usually more convenient when using the managed entity path. The projection only supplies the version value; it does not automatically enable optimistic locking.
 
-## 52. Native SQL projection và type conversion
+## 52. Native SQL Projections and Type Conversion
 
-Native query có thể trả JDBC types như:
+Native queries can return JDBC types such as:
 
-- `BigInteger` hoặc `BigDecimal` cho numeric expressions tùy driver.
-- `Timestamp` cho temporal columns.
-- `String` cho enum codes.
-- `Object[]`/Tuple-like rows tùy API.
+- `BigInteger` or `BigDecimal` for numeric expressions depending on the driver.
+- `Timestamp` for temporal columns.
+- `String` for enum codes.
+- `Object[]`/Tuple-like rows depending on the API.
 
-Nếu cast trực tiếp:
+Casting directly:
 
 ~~~java
 Long count = (Long) query.getSingleResult();
 ~~~
 
-có thể lỗi trên driver trả `BigInteger`. Dùng mapping/explicit SQL cast phù hợp và integration tests theo DB driver.
+can fail on drivers that return `BigInteger`. Use appropriate mapping/explicit SQL casts and integration tests against the DB driver.
 
-Với native DTO, `@SqlResultSetMapping` hoặc custom row mapper cho phép conversion có kiểm soát hơn.
+For native DTOs, `@SqlResultSetMapping` or a custom row mapper provides more controlled conversion.
 
-## 53. Query count và test performance
+## 53. Query Count and Performance Testing
 
-Một query projection vẫn có thể phát N+1 nếu code truy cập association sau đó qua proxy. Vì DTO thường không có proxy associations, điều này dễ kiểm soát hơn, nhưng query chính vẫn có thể có nhiều joins/rows.
+A projection query can still trigger N+1 if subsequent code accesses associations through proxies. Since DTOs usually lack proxy associations, this is easier to control, though the main query can still have many joins/rows.
 
 Test:
 
@@ -1302,11 +1302,11 @@ Test:
 - Connection pool usage.
 - DB execution plan.
 
-Không chỉ assert “query chạy một lần”; một câu SQL join có thể trả hàng triệu rows do Cartesian multiplication.
+Do not only assert “query runs once”; a single join query can return millions of rows due to Cartesian multiplication.
 
-## 54. Integration test so sánh entity và DTO
+## 54. Integration Tests Comparing Entities and DTOs
 
-Test có thể thực hiện cùng một use case hai cách:
+Tests can exercise the same use case in both ways:
 
 ~~~java
 @Test
@@ -1321,7 +1321,7 @@ void listProjectionReturnsRequiredData() {
 }
 ~~~
 
-Đối với entity query:
+For an entity query:
 
 ~~~java
 @Test
@@ -1332,60 +1332,60 @@ void entityQueryReturnsManagedInstances() {
 }
 ~~~
 
-Đối với DTO:
+For a DTO:
 
 ~~~java
 OrderListItem item = repository.findListItem(orderId);
-assertFalse(entityManager.contains(item)); // DTO không phải entity.
+assertFalse(entityManager.contains(item)); // DTO is not an entity.
 ~~~
 
-Assertions cần phù hợp method thực tế; `EntityManager.contains()` nhận entity object, nên test DTO có thể kiểm tra class/managed status theo cách API cho phép. Mục tiêu là chứng minh result shape và state semantics khác nhau.
+Assertions must match actual methods; `EntityManager.contains()` expects an entity object, so DTO tests can check class/managed status as permitted by the API. The goal is to demonstrate that result shapes and state semantics differ.
 
-## 55. Test tránh lazy SQL sau service boundary
+## 55. Testing to Prevent Lazy SQL Beyond the Service Boundary
 
-Một regression test có thể:
+A regression test can:
 
-1. Gọi service trả DTO.
-2. Đóng transaction/EntityManager.
-3. Serialize DTO thành JSON.
-4. Xác nhận không có SQL phát sinh thêm.
-5. Kiểm tra response chỉ chứa fields được phép.
+1. Call the service returning the DTO.
+2. Close the transaction/EntityManager.
+3. Serialize the DTO to JSON.
+4. Confirm no additional SQL is emitted.
+5. Verify the response contains only permitted fields.
 
-Đối chứng với entity trả trực tiếp có thể serialize và phát lazy queries nếu OSIV bật. Đừng để test dựa vào OSIV configuration vô tình che lazy-loading bug.
+Contrast this with returning an entity directly, which might serialize and trigger lazy queries if OSIV is enabled. Do not let tests rely on an OSIV configuration that accidentally masks lazy-loading bugs.
 
-## 56. Test N+1 bằng query counter
+## 56. Testing N+1 with a Query Counter
 
-Dùng datasource proxy, Hibernate statistics hoặc test instrumentation để đếm SQL statements.
+Use a datasource proxy, Hibernate statistics, or test instrumentation to count SQL statements.
 
-Kịch bản:
+Scenario:
 
-- Tạo N orders và N customers.
-- Load list.
-- Truy cập customer name.
-- Đo số statements.
-- Thay bằng DTO projection join.
-- Đo lại.
+- Create N orders and N customers.
+- Load the list.
+- Access the customer name.
+- Measure statement count.
+- Switch to a DTO projection join.
+- Measure again.
 
-Nếu N tăng từ 10 lên 100 mà statement count cũng tăng tuyến tính, có thể có N+1. Tuy nhiên một số batch-fetch strategies tạo số queries theo batches; kiểm tra SQL shape và correctness, không chỉ một con số.
+If increasing N from 10 to 100 causes statement count to rise linearly, N+1 is likely present. However, some batch-fetch strategies generate queries in batches; inspect the SQL shape and correctness, not just a single number.
 
-Hibernate Statistics là SessionFactory-wide; test chạy song song có thể làm nhiễu. Cô lập test workload.
+Hibernate Statistics are SessionFactory-wide; parallel tests can cause interference. Isolate the test workload.
 
-## 57. Test pagination không bị collection fetch in-memory
+## 57. Testing Pagination Against In-Memory Collection Fetching
 
-Cấu hình test dữ liệu có nhiều child rows và page size nhỏ. Quan sát:
+Set up test data with many child rows and a small page size. Observe:
 
-- Hibernate warnings/logs về pagination collection fetch.
-- SQL có LIMIT/OFFSET hay không.
-- Số root entities và joined rows.
-- Heap peak.
+- Hibernate warnings/logs regarding collection-fetch pagination.
+- Whether SQL contains `LIMIT`/`OFFSET`.
+- Number of root entities and joined rows.
+- Peak heap.
 - Query count.
-- Kết quả page boundaries không duplicate/missing.
+- Page boundaries without duplicates/missing rows.
 
-Nếu Hibernate xử lý pagination trong memory, test có thể pass nhưng production dataset lớn sẽ tốn bộ nhớ. Ưu tiên page IDs/DTOs rồi fetch associations có giới hạn.
+If Hibernate handles pagination in memory, the test may pass, but a large production dataset will consume excessive memory. Prefer paging IDs/DTOs first and then fetching bounded associations.
 
-## 58. Test projection types và null values
+## 58. Testing Projection Types and Null Values
 
-DTO constructor phải chấp nhận null khi LEFT JOIN:
+DTO constructors must accept nulls when using LEFT JOIN:
 
 ~~~java
 public record OrderCustomerView(
@@ -1403,143 +1403,143 @@ from Order o
 left join o.customer c
 ~~~
 
-Nếu customer null, `customerName` null. Constructor primitive `long`/`int` không biểu diễn null; dùng wrapper `Long`/`Integer` hoặc xử lý bằng `coalesce` có chủ đích.
+If customer is null, `customerName` is null. Primitive constructors `long`/`int` cannot represent null; use wrappers `Long`/`Integer` or handle intentionally with `coalesce`.
 
-Test empty aggregates, nullable fields và numeric conversions trên database thật.
+Test empty aggregates, nullable fields, and numeric conversions on a real database.
 
-## 59. Read model và write model
+## 59. Read Models and Write Models
 
-Một ứng dụng có thể dùng:
+An application can use:
 
-- **Write model:** Domain entities/aggregates được load và thay đổi trong transaction.
-- **Read model:** DTO/projections tối ưu theo màn hình/report/API.
-- **Reporting model:** Aggregate/materialized view hoặc query native.
-- **Export model:** Streaming DTO/scalar rows theo keyset.
+- **Write model:** Domain entities/aggregates loaded and mutated within transactions.
+- **Read model:** DTO/projections tuned per screen/report/API.
+- **Reporting model:** Aggregates/materialized views or native queries.
+- **Export model:** Streaming DTO/scalar rows via keyset pagination.
 
-Đây là cách phân chia theo nhu cầu, không bắt buộc triển khai CQRS framework. Cùng một database vẫn có thể có nhiều query shapes.
+This is a separation by concern, not a requirement to adopt a CQRS framework. A single database can still support multiple query shapes.
 
-Không nhân bản business rules tùy tiện giữa read/write models; read projection là cách trình bày dữ liệu, còn command path vẫn enforce domain invariants.
+Do not arbitrarily duplicate business rules across read/write models; read projections present data, while command paths still enforce domain invariants.
 
-## 60. Quy trình chọn hình dạng kết quả
+## 60. Result-Shape Selection Flow
 
 ~~~mermaid
 flowchart TD
-    A["Use case cần dữ liệu"] --> B{"Có thay đổi domain state?"}
-    B -- "Có" --> C["Load managed entity/aggregate"]
-    C --> D["Fetch đúng associations"]
-    B -- "Không" --> E{"Cần toàn entity behavior?"}
-    E -- "Có" --> C
-    E -- "Không" --> F{"Một giá trị hay phép tính?"}
-    F -- "Một giá trị / aggregate" --> G["Scalar / COUNT / SUM / GROUP BY"]
-    F -- "Nhiều fields" --> H["DTO / record / interface projection"]
-    G --> I{"Dataset lớn?"}
+    A["Use case needs data"] --> B{"Mutate domain state?"}
+    B -- "Yes" --> C["Load managed entity/aggregate"]
+    C --> D["Fetch exact associations"]
+    B -- "No" --> E{"Need full entity behavior?"}
+    E -- "Yes" --> C
+    E -- "No" --> F{"Single value or computation?"}
+    F -- "Single value / aggregate" --> G["Scalar / COUNT / SUM / GROUP BY"]
+    F -- "Multiple fields" --> H["DTO / record / interface projection"]
+    G --> I{"Large dataset?"}
     H --> I
-    I -- "Có" --> J["Keyset / page / stream / cursor"]
-    I -- "Không" --> K["Giới hạn rows và kiểm tra SQL"]
+    I -- "Yes" --> J["Keyset / page / stream / cursor"]
+    I -- "No" --> K["Limit rows and inspect SQL"]
     D --> K
-    J --> L["Đo query, rows, heap, latency"]
+    J --> L["Measure queries, rows, heap, latency"]
     K --> L
 ~~~
 
-## 61. Checklist trước khi viết repository query
+## 61. Checklist Before Writing a Repository Query
 
-**Nhu cầu use case**
+**Use Case Needs**
 
-- [ ] Có cần gọi domain methods hoặc cập nhật entity không?
-- [ ] Cần tất cả mapped fields hay chỉ vài properties?
-- [ ] Cần associations nào thật sự?
-- [ ] Có thể dùng scalar/aggregate thay vì load collection?
-- [ ] DTO có phải API/read contract rõ ràng hơn entity?
+- [ ] Is it necessary to call domain methods or update the entity?
+- [ ] Are all mapped fields needed, or only a few properties?
+- [ ] Which associations are truly required?
+- [ ] Can a scalar/aggregate be used instead of loading a collection?
+- [ ] Is a DTO a clearer API/read contract than an entity?
 
-**SQL và fetch plan**
+**SQL and Fetch Plan**
 
-- [ ] Select list chỉ gồm fields cần?
-- [ ] Có N+1 hoặc to-many Cartesian multiplication?
-- [ ] LEFT JOIN hay INNER JOIN đúng semantics?
-- [ ] Pagination có tương thích fetch plan?
-- [ ] Sort có stable tie-breaker?
-- [ ] Count query có thực sự cần thiết?
-- [ ] Native query có tenant/soft-delete/security predicates?
+- [ ] Does the select list contain only needed fields?
+- [ ] Is there any N+1 or to-many Cartesian multiplication?
+- [ ] Does `LEFT JOIN` vs `INNER JOIN` match semantics?
+- [ ] Is pagination compatible with the fetch plan?
+- [ ] Does sorting have a stable tie-breaker?
+- [ ] Is a count query actually needed?
+- [ ] Do native queries include tenant/soft-delete/security predicates?
 
 **Lifecycle**
 
-- [ ] Entity result có cần managed state không?
-- [ ] DTO có bị nhầm là entity không?
-- [ ] Lazy loads có thể xảy ra sau transaction?
-- [ ] Read-only hints có bị nhầm với projection?
-- [ ] Cache behavior đã được tính đến?
-- [ ] Projection cũ có thể stale trước command update?
+- [ ] Does the entity result need managed state?
+- [ ] Is a DTO being mistaken for an entity?
+- [ ] Could lazy loads happen outside the transaction?
+- [ ] Are read-only hints being confused with projections?
+- [ ] Has cache behavior been accounted for?
+- [ ] Could a stale projection precede a command update?
 
-**Kiểm thử và đo lường**
+**Testing and Measurement**
 
-- [ ] SQL generated đã được kiểm tra?
-- [ ] Statement count và row count có hợp lý?
-- [ ] Heap/allocation được đo với dataset lớn?
-- [ ] Null/type conversions được test?
-- [ ] Pagination boundaries không duplicate/miss?
-- [ ] DB query plan có index phù hợp?
+- [ ] Has the generated SQL been inspected?
+- [ ] Are statement counts and row counts reasonable?
+- [ ] Have heap/allocations been measured with a large dataset?
+- [ ] Have null/type conversions been tested?
+- [ ] Are pagination boundaries free of duplicates/misses?
+- [ ] Does the DB query plan have suitable indexes?
 
-## 62. Những lỗi thường gặp
+## 62. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Luôn trả entity cho list API | Hydrate fields/state không cần | DTO/interface projection |
-| Load list rồi `.size()` | Tải toàn bộ rows để đếm | `COUNT` |
-| Load collection để tính tổng | Nhiều entities/heap | `SUM`/aggregate |
-| DTO projection nhưng vẫn truy cập entity proxy khác | N+1 vẫn xảy ra ở nơi khác | Select join fields cần thiết |
-| Open projection dùng SpEL tùy tiện | Framework có thể phải load rộng | Closed projection/DTO query |
-| Dùng Object[] lâu dài | Cast/index lỗi runtime | Record/DTO/Tuple |
-| Fetch join nhiều collections | Row multiplication/MultipleBagFetch | Nhiều query hoặc projection |
-| Page với collection fetch join | In-memory pagination/heap lớn | Page IDs rồi load graph |
-| Serialize entity trực tiếp | Lazy SQL/N+1/API coupling | DTO response |
-| Cho DTO merge như entity | Update state không an toàn | Load entity + command |
-| Nghĩ projection luôn nhanh hơn cache | Bỏ qua L2 hit và workload | Benchmark thực tế |
-| Native query quên tenant predicate | Data leak | Explicit policy/DB RLS |
-| Stream không đóng | Giữ connection/resultset | try-with-resources + transaction |
-| Keyset thiếu tie-breaker | Duplicate/missing page rows | Composite stable cursor |
-| Projection nullable vào primitive | Null conversion failure | Wrapper/coalesce |
+| Always returning entities for list APIs | Hydrates unnecessary fields/state | DTO/interface projection |
+| Loading a list then calling `.size()` | Fetches all rows just to count | `COUNT` |
+| Loading a collection to sum values | Too many entities/heap | `SUM`/aggregate |
+| DTO projection still accessing another entity proxy | N+1 still occurs elsewhere | Select required joined fields |
+| Arbitrary SpEL in open projections | Framework may have to load broadly | Closed projection/DTO query |
+| Long-term use of `Object[]` | Runtime cast/index errors | Record/DTO/Tuple |
+| Fetch-joining multiple collections | Row multiplication/`MultipleBagFetch` | Multiple queries or projection |
+| Paging with collection fetch join | In-memory pagination/large heap | Page IDs then load graph |
+| Serializing entities directly | Lazy SQL/N+1/API coupling | DTO response |
+| Merging DTOs as if entities | Unsafe state updates | Load entity + command |
+| Assuming projections always beat caches | Ignores L2 hits and workload | Benchmark in practice |
+| Native query omitting tenant predicate | Data leak | Explicit policy/DB RLS |
+| Unclosed stream | Holds connection/resultset | try-with-resources + transaction |
+| Keyset missing tie-breaker | Duplicate/missing page rows | Composite stable cursor |
+| Nullable projection into primitive | Null conversion failure | Wrapper/coalesce |
 
-## 63. Bài tập thực hành
+## 63. Practice Exercises
 
-1. Viết list endpoint trả entity đầy đủ; đo SQL columns, statement count và heap.
-2. Chuyển sang Java record DTO với 4 fields; so sánh SQL và allocations.
-3. Viết interface closed projection và open projection; quan sát select list.
-4. Tạo query `COUNT` thay cho `findAll().size()`.
-5. Tạo dashboard `SUM`/`GROUP BY` thay cho aggregate trong Java.
-6. So sánh Tuple, Object[] và DTO constructor projection về readability/type safety.
-7. Tạo N+1 khi truy cập `Order.customer`; sửa bằng DTO join và EntityGraph, đo lại.
-8. Fetch hai to-many collections và quan sát row multiplication/MultipleBagFetch.
-9. Thử pagination với collection fetch join; kiểm tra warning và SQL limit.
-10. Viết two-step loading: page IDs rồi fetch graph, bảo toàn thứ tự.
-11. Dùng keyset pagination với `(createdAt, id)` và test timestamps trùng nhau.
-12. Stream DTO rows, đóng Stream và kiểm tra connection release.
-13. Trả DTO qua controller sau khi transaction đóng; serialize không phát SQL.
-14. Test DTO null values từ LEFT JOIN và aggregate empty result.
-15. So sánh entity L2 cache hit với DTO query trên cùng workload.
-16. Thêm `@Version` vào DTO read model, gửi command update với expected version và test conflict.
-17. Viết native DTO mapping và test numeric/temporal types trên PostgreSQL Testcontainers.
-18. Dùng query counter để đặt regression limit cho số SQL statements trong một use case.
+1. Write a list endpoint returning full entities; measure SQL columns, statement count, and heap.
+2. Switch to a 4-field Java record DTO; compare SQL and allocations.
+3. Write a closed interface projection and an open projection; observe the select lists.
+4. Create a `COUNT` query instead of `findAll().size()`.
+5. Create a dashboard `SUM`/`GROUP BY` query instead of aggregating in Java.
+6. Compare `Tuple`, `Object[]`, and DTO constructor projection for readability/type safety.
+7. Trigger N+1 when accessing `Order.customer`; fix using a DTO join and EntityGraph, and re-measure.
+8. Fetch two to-many collections and observe row multiplication/`MultipleBagFetch`.
+9. Test pagination with a collection fetch join; inspect warnings and SQL limits.
+10. Implement two-step loading: page IDs then fetch graph, preserving order.
+11. Use keyset pagination with `(createdAt, id)` and test colliding timestamps.
+12. Stream DTO rows, close the `Stream`, and verify connection release.
+13. Return DTOs from a controller after transaction close; serialize without emitting SQL.
+14. Test DTO null values from `LEFT JOIN` and empty aggregate results.
+15. Compare entity L2 cache hits against DTO queries on the same workload.
+16. Add `@Version` to a DTO read model, send an update command with expected version, and test conflict handling.
+17. Write a native DTO mapping and test numeric/temporal types on PostgreSQL Testcontainers.
+18. Use a query counter to enforce a regression limit on SQL statement count in a use case.
 
-## 64. Tài liệu tham khảo
+## 64. References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — JPQL, constructor expressions, Tuple, EntityManager, entity lifecycle và query semantics.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — fetching, projections, HQL, pagination, batching và Session behavior.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — interface/class projections, repository query methods, pagination và streaming.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — JPQL, constructor expressions, Tuple, EntityManager, entity lifecycle, and query semantics.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — fetching, projections, HQL, pagination, batching, and Session behavior.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — interface/class projections, repository query methods, pagination, and streaming.
 - [Spring Data Commons Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html) — closed/open/nested/dynamic projections.
-- [Hibernate ORM Query Language](https://docs.hibernate.org/orm/current/querylanguage/html_single/Hibernate_Query_Language.html) — select lists, constructor expressions, aggregates, joins và subqueries.
+- [Hibernate ORM Query Language](https://docs.hibernate.org/orm/current/querylanguage/html_single/Hibernate_Query_Language.html) — select lists, constructor expressions, aggregates, joins, and subqueries.
 
-Các trang `current` có thể mô tả phiên bản mới hơn project. Hãy đối chiếu API record projections, `Window`/keyset pagination, native result mapping và Hibernate query behavior với đúng Spring Data/Hibernate minor version đang chạy.
+`current` documentation pages may describe versions newer than your project. Cross-check record projection APIs, `Window`/keyset pagination, native result mapping, and Hibernate query behavior against the exact Spring Data/Hibernate minor version you are running.
 
-## 65. Tổng kết
+## 65. Summary
 
-**Hình dạng kết quả là một quyết định thiết kế query và lifecycle, không chỉ là kiểu Java trả về.**
+**Result shape is a query and lifecycle design decision, not just a Java return type.**
 
-- Dùng **managed entity** khi cần domain behavior, thay đổi state, cascade, dirty checking hoặc optimistic locking.
-- Dùng **DTO/record/interface projection** khi cần một read shape cụ thể cho list/detail/API.
-- Dùng **scalar và aggregate** khi chỉ cần một giá trị, count hoặc summary; đừng tải hàng nghìn entities để tính trong Java.
-- Dùng **EntityGraph/fetch join** khi cần entity graph có kiểm soát; theo dõi N+1, to-many cardinality và pagination.
-- Dùng **keyset/page/streaming** để giới hạn rows và resource lifetime cho tập dữ liệu lớn.
-- Dùng **native SQL/result mapping** khi query cần khả năng riêng của DB, đồng thời chịu trách nhiệm rõ với types, tenant/security predicates và dialect.
-- Kiểm tra **SQL, row count, statement count, heap, cache và transaction lifecycle**; không kết luận hiệu năng chỉ từ số columns hoặc tên annotation.
+- Use **managed entities** when domain behavior, state mutation, cascade, dirty checking, or optimistic locking is needed.
+- Use **DTO/record/interface projections** when a specific read shape is needed for lists/details/APIs.
+- Use **scalars and aggregates** when only a single value, count, or summary is needed; do not load thousands of entities to compute in Java.
+- Use **EntityGraph/fetch joins** when a controlled entity graph is required; monitor N+1, to-many cardinality, and pagination.
+- Use **keyset/paging/streaming** to bound rows and resource lifetimes for large datasets.
+- Use **native SQL/result mapping** when queries require DB-specific capabilities, while taking explicit responsibility for types, tenant/security predicates, and dialect.
+- Inspect **SQL, row count, statement count, heap, cache, and transaction lifecycle**; do not infer performance solely from column counts or annotation names.
 
-Trước mỗi repository method, hãy hỏi: **use case cần đọc fields nào, có thay đổi domain state không, cần bao nhiêu rows và associations nào?** Chọn entity, DTO, scalar hoặc aggregate theo câu trả lời đó. Khi result shape phản ánh đúng nhu cầu, Hibernate có ít công việc không cần thiết hơn và code cũng thể hiện rõ hơn hợp đồng dữ liệu của use case.
+Before writing each repository method, ask: **which fields does the use case need to read, does it mutate domain state, how many rows does it need, and which associations?** Choose entities, DTOs, scalars, or aggregates based on those answers. When the result shape reflects the real requirement, Hibernate does less unnecessary work and the code expresses the use case's data contract more clearly.

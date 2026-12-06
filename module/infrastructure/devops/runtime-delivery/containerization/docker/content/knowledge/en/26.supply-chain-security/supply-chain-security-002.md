@@ -1,109 +1,109 @@
-# Phân biệt tag tin cậy, digest cố định và bằng chứng nguồn gốc
+# Distinguishing Trusted Tags, Pinned Digests, and Provenance Evidence
 
-## 1. Ba câu hỏi khác nhau khi chọn một Docker image
+## 1. Three different questions when choosing a Docker image
 
-Khi triển khai ứng dụng bằng Docker, câu lệnh trông quen thuộc:
+When deploying an application with Docker, these commands look familiar:
 
 ```bash
 docker pull alpine:3.20
 docker run --rm alpine:3.20 echo hello
 ```
 
-nhưng bản thân chuỗi `alpine:3.20` chưa trả lời đầy đủ ba câu hỏi quan trọng về **an toàn chuỗi cung ứng phần mềm**:
+yet the string `alpine:3.20` by itself does not fully answer three critical questions about **software supply chain security**:
 
-1. **Đang chọn image nào?** Tag là tên/nhãn dễ đọc để tra cứu image, nhưng tag có thể được trỏ sang nội dung khác.
-2. **Có cố định đúng nội dung đã chọn không?** Digest `sha256:...` định danh một đối tượng nội dung trong registry theo content hash, giúp tham chiếu ổn định tới manifest hoặc image index.
-3. **Ai đã tạo và tạo bằng cách nào?** Chữ ký số, provenance attestation, build metadata và chính sách xác minh cung cấp **bằng chứng về người phát hành, nguồn mã và quá trình build**, nếu được phát hành và kiểm chứng đúng.
+1. **Which image is being selected?** A tag is a human-readable name/label used to look up an image, but a tag can be repointed to different content.
+2. **Is the exact selected content pinned?** A digest `sha256:...` identifies a content object in a registry by content hash, providing a stable reference to a manifest or image index.
+3. **Who created it and how was it built?** Digital signatures, provenance attestations, build metadata, and verification policies provide **evidence of the publisher, source code, and build process**, when properly issued and verified.
 
-Ba câu hỏi không thể thay thế cho nhau. Một image có tag rất phổ biến vẫn có thể bị thay nội dung. Một digest cố định vẫn có thể định danh **đúng một image độc hại**. Một attestation được tạo nhưng không kiểm chứng chữ ký, subject và danh tính nguồn phát hành cũng không đủ làm bằng chứng đáng tin.
+These three questions cannot replace one another. An image with a very popular tag can still have its content swapped. A pinned digest can still identify **an exact malicious image**. An attestation that is generated without verifying its signature, subject, and publisher identity is also insufficient as trustworthy evidence.
 
 ```mermaid
 flowchart LR
-    T["Tag: app:1.4"] -->|"Tra cứu trong registry"| M["Manifest / OCI image index"]
-    M -->|"Nội dung được hash"| D["Digest: sha256:..."]
-    D --> I["Image được triển khai"]
+    T["Tag: app:1.4"] -->|"Look up in registry"| M["Manifest / OCI image index"]
+    M -->|"Hashed content"| D["Digest: sha256:..."]
+    D --> I["Deployed image"]
     B["CI builder + source commit"] --> P["Provenance attestation"]
-    S["Identity / signing key"] --> V["Signature hoặc signed attestation"]
+    S["Identity / signing key"] --> V["Signature or signed attestation"]
     P --> V
     V --> C["Verifier + policy"]
     D --> C
-    C -->|"Xác minh subject, nguồn và builder"| A["Chấp nhận hoặc từ chối release"]
+    C -->|"Verify subject, source, and builder"| A["Accept or reject release"]
 ```
 
-**Mục tiêu bài:** phân biệt tag, digest và bằng chứng nguồn gốc; hiểu manifest/image index và multi-platform; pin image trong Dockerfile/Compose; đọc `RepoDigests`; thực hành tag thay đổi mục tiêu; biết vai trò chữ ký, SBOM, SLSA/in-toto provenance và BuildKit/Buildx; thiết kế bước xác minh trong CI/CD trước khi deploy.
+**Lesson objectives:** distinguish tags, digests, and provenance evidence; understand manifests/image indices and multi-platform images; pin images in Dockerfiles/Compose; read `RepoDigests`; practice observing tags changing targets; understand the roles of signatures, SBOMs, SLSA/in-toto provenance, and BuildKit/Buildx; and design verification steps in CI/CD before deployment.
 
-## 2. Image reference: repository, tag và digest
+## 2. Image references: repository, tag, and digest
 
-Một image reference thường có dạng:
+An image reference typically has the form:
 
 ```text
 registry.example.com/team/payment-api:1.4.2
 └────── registry ─────┘└─ repository ─┘ └tag┘
 ```
 
-Nếu chỉ viết `alpine:3.20`, Docker áp dụng quy tắc registry và namespace mặc định theo CLI/Engine. Nếu không nêu tag, nhiều lệnh dùng tag mặc định `latest`; **`latest` chỉ là tên tag, không có nghĩa image mới nhất, được vá lỗi hoặc an toàn nhất**.
+If you write only `alpine:3.20`, Docker applies default registry and namespace rules per the CLI/Engine. If no tag is specified, many commands default to `latest`; **`latest` is just a tag name—it does not mean the newest, patched, or safest image**.
 
-### 2.1. Tag là tên tham chiếu có thể thay đổi
+### 2.1. A tag is a mutable reference name
 
-Tag như `1.4.2`, `stable`, `production`, `latest`, `main` hoặc `release-2026-11` là một **mapping từ tên đến manifest/index** trong registry tại thời điểm tra cứu.
+A tag such as `1.4.2`, `stable`, `production`, `latest`, `main`, or `release-2026-11` is a **mapping from a name to a manifest/index** in the registry at lookup time.
 
 ```text
-Thời điểm A:
+Time A:
   registry/team/app:stable ─────► manifest A
 
-Thời điểm B:
+Time B:
   registry/team/app:stable ─────► manifest B
 ```
 
-Tag `stable` vẫn viết y hệt, nhưng nội dung được tải xuống có thể khác. Thậm chí tag giống phiên bản ngữ nghĩa `1.4.2` vẫn có thể bị cập nhật nếu registry/nhóm phát hành cho phép overwrite. Không nên suy luận “trông như version release” nghĩa là bất biến.
+The tag `stable` is written identically, yet the downloaded content can differ. Even a semantic-version-looking tag like `1.4.2` can be updated if the registry/release team allows overwrites. Do not infer that “looks like a release version” means immutable.
 
-**Một số registry hỗ trợ chính sách tag immutability**, ngăn ghi đè tag trong phạm vi cấu hình. Đây là lớp quản trị hữu ích nhưng không thay đổi bản chất: tag là một tên tra cứu, không phải chữ ký số hay chứng minh nguồn mã. Policy immutability còn có thể khác theo repository, quyền và nhà cung cấp registry.
+**Some registries support tag immutability policies**, preventing tag overwrites within a configured scope. This is a useful governance layer, but it does not change the underlying nature: a tag is a lookup name, not a digital signature or proof of source code. Immutability policies can also vary by repository, permissions, and registry provider.
 
-### 2.2. Tag “tin cậy” có nghĩa gì trong quản trị?
+### 2.2. What does a “trusted” tag mean in governance?
 
-Một team có thể coi tag đáng tin khi:
+A team may consider a tag trustworthy when:
 
-- Image nằm trong **registry/repository đã được phê duyệt**, không phải tên gần giống từ nguồn lạ.
-- Publisher có **quy trình phát hành được kiểm soát** và quyền push hạn chế.
-- CI tạo tag từ release/commit được review, có audit log.
-- Registry áp dụng tag immutability/retention phù hợp.
-- Bản phát hành đã qua test, scan và kiểm chứng nguồn gốc.
+- The image resides in an **approved registry/repository**, not a lookalike name from an unfamiliar source.
+- The publisher has a **controlled release process** and restricted push permissions.
+- CI creates tags from reviewed releases/commits, with audit logs.
+- The registry enforces appropriate tag immutability/retention.
+- The release has passed tests, scans, and provenance verification.
 
-Nhưng các điều kiện đó là **chính sách vận hành bên ngoài chuỗi tag**. Chúng làm tăng mức độ tin cậy, không biến tag thành định danh nội dung hoặc bằng chứng cryptographic.
+However, those conditions are **operational policies external to the tag string**. They increase confidence; they do not turn a tag into a content identifier or cryptographic proof.
 
-### 2.3. Digest định danh đối tượng nội dung
+### 2.3. Digests identify content objects
 
-Một reference có thể dùng digest:
-
-```text
-registry.example.com/team/payment-api@sha256:012345...(64 chữ số hex)
-```
-
-Digest `sha256:<hex>` là kết quả hash của đối tượng được định danh trong registry, thường là **image manifest** hoặc **multi-platform image index**. Tham chiếu digest giúp truy xuất đối tượng theo nội dung thay vì tra cứu một tag có thể thay đổi.
-
-Trong triển khai:
+A reference can use a digest:
 
 ```text
-app:1.4.2                 → tham chiếu qua tag (có thể thay đổi)
-app@sha256:<digest>       → tham chiếu theo nội dung đã hash
-app:1.4.2@sha256:<digest> → gắn thêm tag dễ đọc; digest quyết định nội dung
+registry.example.com/team/payment-api@sha256:012345...(64 hex digits)
 ```
 
-Trong cú pháp kết hợp `tag@digest`, digest là ràng buộc nhận dạng nội dung khi pull theo reference. Tag giúp con người nhận biết release nhưng **không làm digest trở thành “dấu xác nhận tag đúng”**; cần kiểm tra riêng metadata release nếu muốn bảo đảm tag/commit đã được phê duyệt.
+The `sha256:<hex>` digest is the hash result of the object identified in the registry, typically an **image manifest** or **multi-platform image index**. Referencing by digest retrieves the object by content rather than looking up a mutable tag.
 
-### 2.4. Digest không phải chữ ký
+In deployment:
 
-Digest là **content address**. SHA-256 giúp phát hiện một đối tượng có nội dung khác với hash đã ghi và liên kết các đối tượng qua content hash. Tuy nhiên digest **không nói ai là tác giả**:
+```text
+app:1.4.2                 → referenced by tag (mutable)
+app@sha256:<digest>       → referenced by hashed content
+app:1.4.2@sha256:<digest> → adds a human-readable tag; digest determines content
+```
 
-- Người phát hành hợp lệ có thể tạo một image vô tình chứa lỗ hổng.
-- Kẻ tấn công có thể tạo image độc hại, tính digest chính xác của chính image đó và đưa digest cho bạn.
-- Một reference theo digest có thể tới đúng bytes mong muốn, nhưng chính những bytes đó chưa chắc được phê duyệt.
+In the combined `tag@digest` syntax, the digest is the content identification constraint when pulling by that reference. The tag helps humans recognize the release, but **does not turn the digest into “confirmation that the tag is right”**; release metadata must be checked separately to verify the tag/commit was approved.
 
-Vì vậy không được nói **“pin SHA-256 là đã xác thực nguồn phát hành”**. Nội dung cố định và nguồn gốc đáng tin là hai thuộc tính riêng.
+### 2.4. A digest is not a signature
 
-## 3. OCI manifest, image index và những digest dễ nhầm
+A digest is a **content address**. SHA-256 detects if an object differs from the recorded hash and links objects via content hashes. However, a digest **does not state who the author is**:
 
-Docker/OCI image thường được biểu diễn bởi nhiều đối tượng có content hash.
+- A legitimate publisher can build an image that inadvertently contains vulnerabilities.
+- An attacker can create a malicious image, compute the exact digest of that image, and give that digest to you.
+- A digest reference can fetch the exact desired bytes, yet those bytes themselves might not be approved.
+
+Therefore, never say **“pinning SHA-256 authenticates the publisher”**. Fixed content and trusted origin are two distinct properties.
+
+## 3. OCI manifests, image indices, and easily confused digests
+
+A Docker/OCI image is typically represented by multiple content-hashed objects.
 
 ```mermaid
 flowchart TB
@@ -118,31 +118,31 @@ flowchart TB
 
 ### 3.1. Image manifest digest
 
-Manifest cho một image/platform thường tham chiếu:
+A manifest for an image/platform typically references:
 
-- **Image config blob**: metadata cấu hình, environment, command, labels và thông tin rootfs.
-- **Layer blobs**: các lớp filesystem được đóng gói/nén và định danh bằng digest.
+- **Image config blob**: configuration metadata, environment, command, labels, and rootfs information.
+- **Layer blobs**: packaged/compressed filesystem layers identified by digest.
 
-Digest của manifest được tính từ **nội dung manifest**. Hai manifest có layers tương tự nhưng metadata/media type hoặc cách serialize khác nhau có thể có digest khác. Vì vậy **copy image qua registry rồi chuyển đổi manifest** có thể tạo digest mới, dù nội dung ứng dụng có vẻ giống.
+The manifest digest is computed from the **manifest content**. Two manifests with similar layers but different metadata/media types or serialization can have different digests. Thus, **copying an image across registries and converting manifests** can produce a new digest, even if the application content appears the same.
 
-### 3.2. Image index hoặc manifest list digest
+### 3.2. Image index or manifest list digest
 
-Một tag multi-platform có thể trỏ tới một **OCI image index** (hoặc Docker manifest list), chứa nhiều manifest cho các nền tảng như `linux/amd64` và `linux/arm64`.
+A multi-platform tag can point to an **OCI image index** (or Docker manifest list) containing multiple manifests for platforms such as `linux/amd64` and `linux/arm64`.
 
-Khi pin **index digest**, bạn cố định **tập descriptor được index tham chiếu**. Docker Engine/runtime sau đó chọn manifest phù hợp theo nền tảng. Cùng một reference index có thể dẫn tới **bytes của binary và layers khác nhau trên amd64 và arm64**, nhưng cả hai manifest được ràng buộc qua index cố định.
+When pinning an **index digest**, you lock the **set of descriptors referenced by the index**. Docker Engine/runtime then selects the matching manifest per platform. The same index reference can resolve to **different binary bytes and layers on amd64 vs. arm64**, while both manifests are bound through the fixed index.
 
-Nếu cần bảo đảm kiểm thử chính xác binary một nền tảng, phải xác định:
+If you need assurance that a specific platform's binary was tested, determine:
 
-1. Reference có pin index digest hay platform-specific manifest digest?
-2. Nền tảng triển khai là `linux/amd64`, `linux/arm64` hay loại khác?
-3. Policy nguồn gốc/chữ ký có bao phủ index và các manifests liên quan theo kiểu nào?
-4. CI có chạy test cho từng nền tảng cần hỗ trợ không?
+1. Does the reference pin the index digest or a platform-specific manifest digest?
+2. Is the deployment platform `linux/amd64`, `linux/arm64`, or another?
+3. How do provenance/signature policies cover the index and its associated manifests?
+4. Does CI run tests for each platform that must be supported?
 
-**Không đánh đồng “cùng một index digest” với “mọi kiến trúc chạy byte-identical binary”**.
+**Do not equate “same index digest” with “every architecture runs byte-identical binaries”.**
 
-### 3.3. Image ID không luôn là `RepoDigest`
+### 3.3. Image ID is not always `RepoDigest`
 
-Khi kiểm tra local image:
+When inspecting a local image:
 
 ```bash
 docker image inspect alpine:3.20 \
@@ -152,21 +152,21 @@ docker image inspect alpine:3.20 \
   --format 'RepoDigests={{json .RepoDigests}}'
 ```
 
-`ID`/`.Id` trong Docker image store thường thể hiện **digest của image config** đối với một image đã resolve, còn `RepoDigests` là các tham chiếu `repository@sha256:...` mà local metadata đã biết. Chúng **không phải cùng một khái niệm**; đừng copy image ID rồi giả định nó luôn là manifest/index digest có thể dùng để pin registry reference.
+`ID`/`.Id` in the Docker image store typically represents the **digest of the image config** for a resolved image, whereas `RepoDigests` are the `repository@sha256:...` references known to local metadata. They are **not the same concept**; do not copy an image ID and assume it is always a manifest/index digest suitable for pinning a registry reference.
 
-`RepoDigests` có thể rỗng hoặc khác điều bạn kỳ vọng khi image được build local, load từ tar, retag hoặc tùy image store/Engine. Muốn tìm digest do **remote registry** cung cấp, có thể kiểm tra qua `docker buildx imagetools inspect` nếu Buildx có sẵn.
+`RepoDigests` may be empty or differ from expectations when an image is built locally, loaded from a tar archive, retagged, or depending on the image store/Engine. To find the digest provided by a **remote registry**, inspect via `docker buildx imagetools inspect` if Buildx is available.
 
-## 4. Thực hành A: một tag cục bộ có thể trỏ tới image khác
+## 4. Practice A: a local tag can point to a different image
 
-Lab nhỏ này minh họa **tính mutable của tag** mà không push hay sửa bất cứ tag nào trong registry. Chỉ sử dụng hai image public để tạo một alias **local** mang tên riêng.
+This mini-lab demonstrates **tag mutability** without pushing or modifying any tag in a registry. It only uses two public images to create a **local** alias with a dedicated name.
 
-Điều kiện:
+Prerequisites:
 
-- Docker Engine hoạt động, có thể pull image `alpine:3.20` và `busybox:1.36` nếu chưa có.
-- Chọn tên local `supplychain-lab:current` và xác nhận nó chưa thuộc công việc khác.
-- Thực hành trên máy học tập/Engine thử nghiệm; không dùng tên/tag của workload production.
+- Working Docker Engine able to pull `alpine:3.20` and `busybox:1.36` if not already present.
+- Choose the local name `supplychain-lab:current` and confirm it is not used by other work.
+- Practice on a learning machine/test Engine; do not use names/tags of production workloads.
 
-### 4.1. Đọc hai image nguồn
+### 4.1. Read the two source images
 
 ```bash
 docker context show
@@ -177,20 +177,20 @@ docker image inspect alpine:3.20 --format 'Alpine={{.Id}}'
 docker image inspect busybox:1.36 --format 'BusyBox={{.Id}}'
 ```
 
-Hai image có nội dung và image IDs khác nhau. Các tag nguồn từ registry có thể được cập nhật về sau; ở đây ta chỉ cần hai image đang tồn tại ở thời điểm lab.
+The two images have different contents and image IDs. Upstream registry tags may be updated later; here we only need two images existing at lab time.
 
-### 4.2. Trỏ alias tới Alpine
+### 4.2. Point the alias to Alpine
 
 ```bash
-# Chỉ chạy sau khi biết tên supplychain-lab:current không được dùng.
+# Run only after confirming supplychain-lab:current is unused.
 docker tag alpine:3.20 supplychain-lab:current
 docker image inspect supplychain-lab:current \
   --format 'AliasID={{.Id}}'
 ```
 
-Kỳ vọng: `AliasID` bằng image ID của `alpine:3.20` trong image store hiện tại. Lệnh `docker tag` **không build lại image**; nó đặt một tham chiếu tag khác cho image đã có.
+Expected: `AliasID` equals the image ID of `alpine:3.20` in the current image store. `docker tag` **does not rebuild the image**; it assigns another tag reference to an existing image.
 
-### 4.3. Giữ nguyên tên tag, đổi image đích
+### 4.3. Keep the same tag name, change the target image
 
 ```bash
 docker tag busybox:1.36 supplychain-lab:current
@@ -198,26 +198,26 @@ docker image inspect supplychain-lab:current \
   --format 'AliasID={{.Id}}'
 ```
 
-Lúc này `supplychain-lab:current` trỏ tới BusyBox thay vì Alpine, dù câu chữ của reference không đổi. Đây chính là ý tưởng quan trọng nhất về **tag**: chỉ có tên không đảm bảo bytes được chọn ở các thời điểm khác nhau.
+Now `supplychain-lab:current` points to BusyBox instead of Alpine, even though the reference string has not changed. This is the core idea about **tags**: a name alone does not guarantee the same bytes are selected at different times.
 
-Thí nghiệm thực hiện trên **local image tag store**, không sửa registry và không chứng minh một registry cụ thể cho phép overwrite. Nó mô phỏng đúng rủi ro đổi mapping tag mà người triển khai cần phòng tránh trong pipeline.
+This experiment runs in the **local image tag store**; it does not modify a registry and does not prove whether a specific registry allows overwrites. It accurately simulates the tag-remapping risk that deployers must prevent in pipelines.
 
-### 4.4. Dọn alias, không xóa image nguồn tùy tiện
+### 4.4. Clean up the alias without arbitrarily deleting source images
 
 ```bash
 docker image inspect supplychain-lab:current --format '{{.Id}}'
 
-# Chỉ xóa tag alias của chính lab.
+# Remove only the lab's alias tag.
 docker image rm supplychain-lab:current
 ```
 
-Việc xóa tag có thể khiến image có thêm tên khác vẫn tồn tại; không chạy `docker image prune -a` hoặc `docker system prune` vì các lệnh đó có phạm vi lớn hơn bài tập.
+Removing a tag may leave the underlying image intact if it has other names; do not run `docker image prune -a` or `docker system prune` because those commands have a much broader scope than this exercise.
 
-## 5. Thực hành B: đọc và dùng digest thực của image
+## 5. Practice B: reading and using a real image digest
 
-Khác với phần A, phần này cần **đọc digest từ remote registry/image metadata**, không tự bịa 64 chữ số hex.
+Unlike Part A, this part requires **reading the digest from remote registry/image metadata**, not inventing 64 hex digits.
 
-### 5.1. Kiểm tra local `RepoDigests`
+### 5.1. Check local `RepoDigests`
 
 ```bash
 docker pull alpine:3.20
@@ -225,141 +225,141 @@ docker image inspect alpine:3.20 \
   --format '{{json .RepoDigests}}'
 ```
 
-Kết quả có thể có tham chiếu dạng:
+The result may include a reference formatted like:
 
 ```text
 ["alpine@sha256:<64-hex-characters>"]
 ```
 
-Chuỗi trên **chỉ minh họa định dạng**, không phải digest thật để sao chép. Giá trị cụ thể phải lấy từ metadata của image bạn vừa pull trên Engine đang dùng.
+The string above **illustrates format only**, not a real digest to copy. The actual value must come from the metadata of the image you just pulled on the active Engine.
 
-Nếu cần đọc digest từ remote registry, không phụ thuộc vào bản image local, có thể dùng:
+If you need to read the digest from the remote registry without depending on a local image, you can use:
 
 ```bash
 docker buildx imagetools inspect alpine:3.20
 ```
 
-Lệnh này yêu cầu plugin Buildx và quyền truy cập registry. Với image multi-platform, output thường có thông tin index digest và các manifests theo nền tảng. Tùy version, định dạng và các dòng hiển thị có thể khác nhau.
+This command requires the Buildx plugin and registry access. For multi-platform images, output typically includes the index digest and platform manifests. Depending on the version, formatting and displayed lines may vary.
 
-### 5.2. Pull lại bằng digest đã thu thập
+### 5.2. Re-pull using the collected digest
 
-Sau khi **sao chép đúng tham chiếu thực tế**, ví dụ từ `RepoDigests` hoặc registry descriptor:
+After **copying the exact real reference**, e.g., from `RepoDigests` or a registry descriptor:
 
 ```bash
-# Thay CHUOI_DIGEST_BAN_DA_XAC_MINH bằng đúng 64 ký tự hex.
-# Ví dụ là TEMPLATE, không chạy nguyên văn:
-docker pull alpine@sha256:CHUOI_DIGEST_BAN_DA_XAC_MINH
+# Replace VERIFIED_DIGEST_STRING with the exact 64 hex characters.
+# Example is a TEMPLATE, do not run verbatim:
+docker pull alpine@sha256:VERIFIED_DIGEST_STRING
 docker image inspect \
-  alpine@sha256:CHUOI_DIGEST_BAN_DA_XAC_MINH \
+  alpine@sha256:VERIFIED_DIGEST_STRING \
   --format 'ImageID={{.Id}}'
 ```
 
-Trên máy có nhiều kiến trúc CPU hoặc nhiều image stores, phải hiểu digest lấy được thuộc **index hay manifest theo một platform**. Nếu image không chứa manifest tương ứng, runtime có thể báo không hỗ trợ platform hoặc không tìm được descriptor mong muốn.
+On machines with multiple CPU architectures or multiple image stores, you must understand whether the retrieved digest belongs to the **index or a single-platform manifest**. If an image lacks the corresponding manifest, the runtime may report an unsupported platform or fail to find the desired descriptor.
 
-**Giới hạn lab:** chỉ chứng minh cách tham chiếu một content digest. Nó **chưa chứng minh** ai phát hành Alpine, nguồn commit nào được dùng, build có được review không hoặc image không chứa mã độc.
+**Lab limitation:** this only demonstrates how to reference a content digest. It **does not prove** who published Alpine, which source commit was used, whether the build was reviewed, or that the image contains no malware.
 
-## 6. Pin digest trong Dockerfile, Compose và lệnh chạy
+## 6. Pinning digests in Dockerfiles, Compose, and run commands
 
 ### 6.1. Dockerfile `FROM`
 
-Không pin:
+Unpinned:
 
 ```dockerfile
 FROM python:3.13-alpine
 ```
 
-Pin theo digest:
+Pinned by digest:
 
 ```dockerfile
-# TEMPLATE: phải thay bằng digest thực của manifest/index đã được xác minh.
-FROM python:3.13-alpine@sha256:<DIGEST_THUC_TE_64_HEX>
+# TEMPLATE: must replace with the real digest of a verified manifest/index.
+FROM python:3.13-alpine@sha256:<ACTUAL_64_HEX_DIGEST>
 
 WORKDIR /app
 COPY app.py /app/app.py
 CMD ["python", "/app/app.py"]
 ```
 
-Khi `FROM` chỉ theo tag, lần build khác có thể chọn base image đã được cập nhật. Khi pin digest, builder yêu cầu content reference cố định. Tag trong cú pháp `tag@digest` giúp người đọc hiểu phiên bản dự kiến nhưng **digest mới là định danh nội dung**.
+When `FROM` uses only a tag, another build may pick up an updated base image. When pinned by digest, the builder requests a fixed content reference. The tag in `tag@digest` helps readers understand the intended version, while **the digest is the content identifier**.
 
-Để nâng cấp base image, cần **chủ động cập nhật digest, chạy lại kiểm thử, vulnerability scan và verification**; không thể chỉ dựa vào việc registry thay tag rồi mong image pin digest tự nhận bản vá.
+To upgrade a base image, you must **proactively update the digest, re-run tests, vulnerability scans, and verification**; you cannot rely on the registry updating a tag and expect a digest-pinned image to receive patches automatically.
 
 ### 6.2. Docker Compose `image`
 
 ```yaml
 services:
   api:
-    image: registry.example.com/team/api@sha256:<DIGEST_THUC_TE_64_HEX>
+    image: registry.example.com/team/api@sha256:<ACTUAL_64_HEX_DIGEST>
     restart: unless-stopped
 ```
 
-Đây là template; phải thay registry/repository/digest bằng giá trị thực và được phê duyệt. Trong production, có thể lưu image digest sau pipeline build trong deployment manifest, GitOps hoặc artifact release metadata.
+This is a template; replace registry/repository/digest with real, approved values. In production, the image digest produced by the build pipeline can be stored in deployment manifests, GitOps repositories, or artifact release metadata.
 
-**`docker compose config` chỉ kiểm tra cấu trúc và nội suy Compose**, không tự xác nhận signature/provenance hay nội dung digest đã được người phát hành hợp lệ phê duyệt. CI/CD phải có bước kiểm chứng độc lập.
+**`docker compose config` only checks Compose structure and interpolation**; it does not verify signatures/provenance or whether the digest's contents were approved by an authorized publisher. CI/CD must have an independent verification step.
 
-### 6.3. Lệnh runtime
+### 6.3. Runtime commands
 
 ```bash
-# TEMPLATE: thay reference bằng digest thật đã verify.
+# TEMPLATE: replace reference with a real verified digest.
 docker run --rm \
-  registry.example.com/team/api@sha256:<DIGEST_THUC_TE_64_HEX>
+  registry.example.com/team/api@sha256:<ACTUAL_64_HEX_DIGEST>
 ```
 
-Reference dạng digest giúp loại bỏ việc một tag bị đổi mục tiêu giữa các lần chạy, nhưng container vẫn có thể gặp lỗ hổng khi runtime hoặc chạy sai cấu hình, secret, capability và quyền mount.
+A digest reference eliminates a tag changing targets between runs, yet the container can still suffer from runtime vulnerabilities or misconfigured secrets, capabilities, and mount permissions.
 
-### 6.4. Pin digest khác pin một platform
+### 6.4. Pinning a digest differs from pinning a platform
 
-Dockerfile hoặc CLI có thể chỉ định platform:
+A Dockerfile or CLI can specify a platform:
 
 ```dockerfile
-# Ví dụ định hướng, không phải Dockerfile áp dụng chung cho mọi build.
-FROM --platform=linux/amd64 registry.example.com/team/api@sha256:<DIGEST_INDEX_THUC>
+# Illustrative example, not a universal Dockerfile for all builds.
+FROM --platform=linux/amd64 registry.example.com/team/api@sha256:<ACTUAL_INDEX_DIGEST>
 ```
 
-Tuy nhiên, hardcode `FROM --platform=linux/amd64` trong Dockerfile reusable thường **làm mất khả năng build multi-platform** và có thể bị các công cụ lint cảnh báo. Trong pipeline phát hành đa kiến trúc, thường nên chọn platform ở **lệnh build/deploy**, đồng thời ghi nhận digest index và các platform manifests tương ứng.
+However, hardcoding `FROM --platform=linux/amd64` in a reusable Dockerfile often **breaks multi-platform build capability** and may trigger linter warnings. In multi-architecture release pipelines, it is usually better to select the platform in the **build/deploy command** while recording the index digest and corresponding platform manifests.
 
-Khi đưa một image digest lên node khác kiến trúc, cần kiểm tra platform availability và compatibility. Digest index không khiến một binary amd64 chạy natively trên arm64.
+When deploying an image digest to a node of a different architecture, check platform availability and compatibility. An index digest does not make an amd64 binary run natively on arm64.
 
-## 7. Tag immutability và digest retention là hai vấn đề vận hành
+## 7. Tag immutability and digest retention are two separate operational concerns
 
-Một registry có thể cấu hình:
+A registry can configure:
 
-- **Immutable tags:** giới hạn việc di chuyển tag sau khi tạo.
-- **Retention/garbage collection:** quyết định giữ bao lâu những manifest, blobs và artifacts không còn tham chiếu.
-- **Access control:** ai có quyền push, tag, delete hoặc thay đổi registry policy.
+- **Immutable tags:** restricts moving a tag after creation.
+- **Retention/garbage collection:** determines how long unreferenced manifests, blobs, and artifacts are kept.
+- **Access control:** who has permission to push, tag, delete, or alter registry policy.
 
-Giữ tag immutable giúp ngăn ghi đè tag theo policy, nhưng **không đồng nghĩa manifest và signatures/attestations chắc chắn được lưu giữ vô hạn**.
+Keeping tags immutable helps prevent tag overwrites per policy, yet **it does not mean manifests and signatures/attestations are guaranteed to be retained indefinitely**.
 
-Một digest cố định cũng không bảo đảm registry sẽ **luôn phục vụ** nội dung đó. Khi manifest bị xóa hoặc garbage-collect, pull theo digest có thể thất bại, dù digest vẫn định danh đúng nội dung cũ. Vì vậy release production còn cần:
+A pinned digest also does not guarantee that the registry will **always serve** that content. If a manifest is deleted or garbage-collected, pulling by digest can fail, even though the digest still identifies the old content. Therefore, production releases also require:
 
-1. **Quy tắc retention** cho image manifests, index và referenced blobs.
-2. Backup/mirror hoặc registry availability theo RTO/RPO của tổ chức.
-3. Lưu metadata release và bằng chứng xác minh đi kèm.
-4. Quy trình thu hồi và phản ứng khi một digest bị phát hiện không đáng tin.
+1. **Retention rules** for image manifests, indices, and referenced blobs.
+2. Backups/mirrors or registry availability aligned with organizational RTO/RPO.
+3. Retaining release metadata and accompanying verification evidence.
+4. Revocation and response procedures when a digest is found untrustworthy.
 
-Tóm lại, digest mang lại **content identity**, không tự giải quyết **availability**.
+In short, digests provide **content identity**, not **availability**.
 
-## 8. Bằng chứng nguồn gốc: cần biết “ai, từ đâu, build bằng gì”
+## 8. Provenance evidence: knowing “who, from where, built with what”
 
-Giả sử team nhận được reference:
+Suppose a team receives the reference:
 
 ```text
-registry.example.com/payments/api@sha256:<DIGEST_DA_GHI_NHAN>
+registry.example.com/payments/api@sha256:<RECORDED_DIGEST>
 ```
 
-Digest giúp cố định một đối tượng trong registry. Nhưng làm sao biết đối tượng đó thực sự được tạo từ repository ứng dụng thanh toán, tại commit đã review, bằng workflow phát hành của tổ chức, chứ không phải một image được người lạ push vào repository?
+The digest pins an object in the registry. But how do you know that object was actually produced from the payments application repository, at a reviewed commit, by the organization's release workflow, rather than an image pushed to the repository by an unauthorized actor?
 
-Đó là bài toán **software provenance** — bằng chứng về **nguồn gốc và quá trình hình thành artifact**.
+That is the **software provenance** problem—evidence of the **origin and creation process of an artifact**.
 
-### 8.1. Provenance attestation là gì?
+### 8.1. What is a provenance attestation?
 
-Một *attestation* là một phát biểu có cấu trúc về artifact, thường gồm:
+An *attestation* is a structured statement about an artifact, typically containing:
 
-- **Subject**: artifact nào đang được mô tả, thường gắn với digest của image/manifest.
-- **Predicate type**: loại thông tin phát biểu, chẳng hạn build provenance theo định dạng liên quan SLSA.
-- **Predicate**: nội dung khai báo về nguồn mã, builder, build workflow, đầu vào và môi trường thực hiện.
-- **Danh tính người phát hành/builder và bằng chứng toàn vẹn**, nếu attestation được ký hoặc được liên kết với một cơ chế attested trust chain phù hợp.
+- **Subject**: which artifact is being described, usually bound to the image/manifest digest.
+- **Predicate type**: the kind of statement, such as build provenance in a SLSA-related format.
+- **Predicate**: claims about source code, builder, build workflow, inputs, and execution environment.
+- **Publisher/builder identity and integrity proof**, if the attestation is signed or linked to an appropriate attested trust chain mechanism.
 
-Ví dụ **mang tính cấu trúc**, không phải file attestation thật:
+**Structural** example, not a real attestation file:
 
 ```json
 {
@@ -368,7 +368,7 @@ Ví dụ **mang tính cấu trúc**, không phải file attestation thật:
     {
       "name": "registry.example.com/payments/api",
       "digest": {
-        "sha256": "DIGEST_DUOC_XAC_MINH"
+        "sha256": "VERIFIED_DIGEST"
       }
     }
   ],
@@ -378,7 +378,7 @@ Ví dụ **mang tính cấu trúc**, không phải file attestation thật:
       "buildType": "https://example.com/build-workflow",
       "externalParameters": {
         "repository": "https://example.com/org/payments-api",
-        "revision": "COMMIT_DUOC_REVIEW"
+        "revision": "REVIEWED_COMMIT"
       }
     },
     "runDetails": {
@@ -390,71 +390,71 @@ Ví dụ **mang tính cấu trúc**, không phải file attestation thật:
 }
 ```
 
-Trên đây chỉ là **mô hình học tập rút gọn** để nhìn thấy `subject`, `predicateType` và thông tin nguồn/builder; không phải một attestation tuân thủ đầy đủ mọi yêu cầu của SLSA provenance v1, cũng không chứa chữ ký để verify. Trong attestation thực tế, field names, metadata, external parameters và resolved dependencies phải được diễn giải theo **đúng schema và build type**.
+The above is only a **simplified educational model** to show `subject`, `predicateType`, and source/builder information; it is not an attestation compliant with all SLSA provenance v1 requirements, nor does it contain a signature for verification. In real attestations, field names, metadata, external parameters, and resolved dependencies must be interpreted according to the **exact schema and build type**.
 
-**Bài học:** attestation là một **claim có cấu trúc**. Nó trở thành bằng chứng đáng tin chỉ khi verifier kiểm tra được tính toàn vẹn, nguồn phát hành và các claim phù hợp với policy.
+**Lesson:** an attestation is a **structured claim**. It becomes trustworthy evidence only when the verifier validates integrity, publisher origin, and that the claims satisfy policy.
 
-### 8.2. `in-toto`, SLSA và OCI artifact liên quan thế nào?
+### 8.2. How `in-toto`, SLSA, and OCI artifacts relate
 
-- **in-toto Statement** cung cấp khuôn dạng phổ biến để gắn một phát biểu có kiểu `predicateType` với `subject`.
-- **SLSA build provenance** mô tả quá trình build, các đầu vào và builder theo schema/quy tắc tương ứng; mức assurance phụ thuộc cách build và bằng chứng được tạo, không chỉ sự hiện diện của JSON.
-- **OCI artifact/attestation distribution** là cách lưu/phân phối metadata bên cạnh hoặc liên kết tới image qua registry và công cụ hỗ trợ.
-- **Chữ ký số** hoặc cơ chế xác thực tương đương giúp gắn artifact/attestation với một danh tính hoặc khóa đáng tin theo trust policy.
+- **in-toto Statement** provides a common format to attach a statement of type `predicateType` to a `subject`.
+- **SLSA build provenance** describes the build process, inputs, and builder according to its schema/rules; the assurance level depends on how the build and evidence were produced, not just the presence of JSON.
+- **OCI artifact/attestation distribution** is how metadata is stored/distributed alongside or linked to an image via supported registries and tools.
+- **Digital signatures** or equivalent authentication mechanisms bind an artifact/attestation to a trusted identity or key per trust policy.
 
-Các khái niệm này có quan hệ nhưng **không phải đồng nghĩa**. Một file provenance JSON chưa ký có thể bị thay thế. Một chữ ký của kẻ tấn công trên provenance sai vẫn có thể verify toán học, nhưng **không đạt trust policy** của doanh nghiệp.
+These concepts are related, yet **not synonymous**. An unsigned provenance JSON file can be swapped out. An attacker's signature on forged provenance can still verify mathematically, yet **fail enterprise trust policy**.
 
-### 8.3. Cần kiểm chứng những thuộc tính nào?
+### 8.3. What properties must be verified?
 
-| Câu hỏi của verifier | Thông tin/bằng chứng cần so sánh | Rủi ro nếu bỏ qua |
+| Verifier question | Evidence to compare | Risk if skipped |
 |---|---|---|
-| Attestation thực sự gắn với image sẽ chạy? | Subject name và digest so với image digest/index/platform manifest được phép | Chấp nhận chứng cứ của image khác |
-| Ai tạo và ký? | Public key hoặc certificate identity, issuer, trust root | Chấp nhận chữ ký của một người không được ủy quyền |
-| Nguồn mã có đúng? | Repository URI, commit SHA, tag/ref theo policy | Build từ fork/branch lạ |
-| Build workflow có đúng? | Workflow identity, builder ID, build type, parameters | Chấp nhận artifact tự build trên máy cá nhân |
-| Input dependency có được kiểm soát? | Materials/resolved dependencies, lockfiles, base image digests | Build dùng nguồn phụ thuộc không được duyệt |
-| Attestation có nhất quán về thời gian/chính sách? | Timestamp/release event, certificate validity/log evidence khi áp dụng | Dùng bằng chứng đã hết hiệu lực hoặc bị thu hồi theo policy |
-| Image có được phê duyệt để deploy? | Scan, kiểm thử, policy admission, release approval | Artifact hợp lệ về nguồn gốc nhưng không đạt chất lượng/an toàn |
+| Does the attestation truly bind to the image to run? | Subject name and digest vs. allowed image digest/index/platform manifest | Accepting evidence from a different image |
+| Who created and signed it? | Public key or certificate identity, issuer, trust root | Accepting a signature from an unauthorized party |
+| Is the source code right? | Repository URI, commit SHA, tag/ref per policy | Building from an unknown fork/branch |
+| Is the build workflow right? | Workflow identity, builder ID, build type, parameters | Accepting an artifact built on a personal laptop |
+| Are input dependencies controlled? | Materials/resolved dependencies, lockfiles, base image digests | Building with unapproved dependency sources |
+| Is the attestation consistent in time/policy? | Timestamp/release event, certificate validity/log evidence when applicable | Using expired or policy-revoked evidence |
+| Is the image approved for deployment? | Scans, tests, admission policy, release approval | Artifact has valid origin yet fails quality/security checks |
 
-**Không chỉ kiểm tra chữ ký “valid=true”**. Danh tính ký phải nằm trong allowlist của tổ chức, subject phải bằng digest dự kiến, và những claim về repository/commit/builder phải tương thích với release được yêu cầu.
+**Do not check only “signature valid=true”.** The signing identity must be in the organization's allowlist, the subject must equal the expected digest, and claims about repository/commit/builder must match the requested release.
 
-## 9. Chữ ký, provenance, SBOM và vulnerability scan khác nhau ở đâu?
+## 9. Where signatures, provenance, SBOM, and vulnerability scans differ
 
-| Cơ chế | Câu hỏi chính | Có chứng minh trực tiếp điều gì? | Không bảo đảm |
+| Mechanism | Primary question | What it directly proves | What it does not guarantee |
 |---|---|---|---|
-| **Tag** | Release được gọi bằng tên nào? | Alias/reference tại lúc tra cứu | Nội dung bất biến, nguồn phát hành |
-| **Digest** | Chính xác manifest/index nào? | Content identity và kiểm tra thay đổi nội dung | Chủ sở hữu, chất lượng và tính an toàn |
-| **Digital signature** | Ai/khóa nào đã ký claim hoặc artifact? | Tính toàn vẹn và xác thực theo khóa/danh tính được verify | Nguồn commit/build đúng nếu chữ ký không chứng minh điều đó |
-| **Provenance attestation** | Artifact được build từ nguồn nào và bằng quy trình gì? | Các claim về nguồn, builder, workflow, materials được xác thực theo trust chain | Code không có bug hay dependency sạch |
-| **SBOM** | Artifact chứa những thành phần/phụ thuộc nào? | Danh mục component theo phạm vi scanner và thời điểm tạo | Tất cả component đã được liệt kê, không có vulnerability |
-| **Vulnerability scan** | Có CVE/malware/policy issue đã biết nào không? | Phát hiện dựa trên cơ sở dữ liệu và phương pháp scan tại thời điểm kiểm tra | Không có zero-day, không có hành vi độc hại |
-| **Runtime controls** | Container được phép làm gì khi chạy? | Hạn chế quyền tác động lúc runtime | Image vốn có nguồn gốc hợp lệ |
+| **Tag** | What name is the release called by? | Alias/reference at lookup time | Immutable content, publishing origin |
+| **Digest** | Which exact manifest/index? | Content identity and content-tampering detection | Owner, quality, and safety |
+| **Digital signature** | Who/which key signed the claim or artifact? | Integrity and authentication per verified key/identity | Right commit/build origin if signature doesn't prove it |
+| **Provenance attestation** | From what source and process was the artifact built? | Claims about source, builder, workflow, materials verified via trust chain | Bug-free code or clean dependencies |
+| **SBOM** | What components/dependencies are in the artifact? | Component inventory per scanner scope and generation time | All components listed, zero vulnerabilities |
+| **Vulnerability scan** | Are there known CVEs/malware/policy issues? | Findings based on database and scan method at check time | Zero zero-days, no malicious behavior |
+| **Runtime controls** | What can the container do while running? | Restricts runtime impact privileges | That the image has a legitimate origin |
 
-### 9.1. Signature không phải provenance
+### 9.1. A signature is not provenance
 
-Nếu một image được ký bằng khóa hợp lệ, verifier có thể kết luận image digest phù hợp với chữ ký dưới khóa được tin cậy. Nhưng nếu không có claim về source commit và builder, vẫn **không chứng minh image được build từ mã đã review theo quy trình mong muốn**.
+If an image is signed with a valid key, the verifier can conclude that the image digest matches the signature under the trusted key. Yet without claims about source commit and builder, it still **does not prove the image was built from reviewed code through the intended process**.
 
-### 9.2. Provenance không phải SBOM
+### 9.2. Provenance is not an SBOM
 
-Provenance có thể nói “builder X build từ commit Y và base image digest Z”. SBOM có thể liệt kê “image có package A, B, C”. Hai loại metadata bổ sung cho nhau:
+Provenance might state “builder X built from commit Y and base image digest Z.” An SBOM might list “the image contains packages A, B, C.” The two metadata types complement each other:
 
-- Provenance giúp trace quá trình hình thành artifact.
-- SBOM giúp inventory phần mềm và hỗ trợ theo dõi lỗ hổng/license.
+- Provenance helps trace how the artifact came to be.
+- An SBOM helps inventory software and track vulnerabilities/licenses.
 
-Một SBOM đẹp nhưng không liên kết đúng image digest có thể thuộc build khác. Một provenance đã verify nhưng chứa component có CVE nghiêm trọng vẫn có thể cần bị chặn deploy.
+A well-formed SBOM not bound to the right image digest could belong to a different build. Verified provenance whose image contains a component with a critical CVE may still need to be blocked from deployment.
 
-### 9.3. Verification và policy khác nhau
+### 9.3. Verification vs. policy
 
-**Verification** trả lời câu hỏi “chữ ký, claim và ràng buộc mật mã có hợp lệ không?”. **Policy evaluation** trả lời “artifact này có được phép chạy trong môi trường này không?”.
+**Verification** answers “are the signature, claims, and cryptographic bindings valid?” **Policy evaluation** answers “is this artifact permitted to run in this environment?”
 
-Ví dụ một attestation được ký đúng bởi CI thử nghiệm nhưng policy production chỉ tin release workflow được phê duyệt. Verification kỹ thuật có thể thành công, **policy production vẫn phải từ chối**.
+For example, an attestation may be validly signed by experimental CI while production policy only trusts the approved release workflow. Technical verification may succeed, yet **production policy must still reject it**.
 
-## 10. BuildKit/Buildx có thể phát hành provenance và SBOM như thế nào?
+## 10. How BuildKit/Buildx can emit provenance and SBOMs
 
-Docker Buildx hỗ trợ tạo build attestations với các tùy chọn phù hợp theo phiên bản Buildx, builder và exporter. Trong một pipeline build hướng registry, có thể cấu hình:
+Docker Buildx supports generating build attestations with options appropriate to the Buildx version, builder, and exporter. In a registry-targeted build pipeline, you can configure:
 
 ```bash
-# TEMPLATE: chỉ thực hiện trong pipeline có registry, credentials
-# và quyền publish được tổ chức cho phép.
+# TEMPLATE: execute only in a pipeline with registry, credentials,
+# and publish permissions authorized by the organization.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=max \
@@ -464,442 +464,442 @@ docker buildx build \
   .
 ```
 
-Giải thích:
+Explanation:
 
-1. `--platform` yêu cầu build cho các nền tảng được chỉ định; không tự bảo đảm test đã chạy trên cả hai kiến trúc.
-2. `--provenance=mode=max` yêu cầu phát hành provenance chi tiết hơn mức tối thiểu theo khả năng BuildKit hiện tại.
-3. `--sbom=true` yêu cầu tạo SBOM attestation nếu builder/scanner hỗ trợ.
-4. `--tag` đặt tag cho kết quả publish.
-5. `--push` xuất image và metadata phù hợp lên registry, thay vì chỉ nạp image vào image store local.
+1. `--platform` requests building for the specified platforms; it does not by itself ensure tests ran on both architectures.
+2. `--provenance=mode=max` requests emitting more detailed provenance than minimal per current BuildKit capabilities.
+3. `--sbom=true` requests generating an SBOM attestation if supported by the builder/scanner.
+4. `--tag` sets the tag for the published output.
+5. `--push` exports the image and relevant metadata to the registry rather than loading only into the local image store.
 
-Đây là **ví dụ lệnh định hướng**, không chạy nguyên văn vì registry và repository chỉ là placeholder. Lệnh cần builder, registry hỗ trợ metadata/attestations và quyền push phù hợp.
+This is a **conceptual command example**—do not run verbatim because the registry and repository are placeholders. The command requires a builder, a registry supporting metadata/attestations, and appropriate push permissions.
 
-### 10.1. Không đồng nghĩa `--provenance` tự ký bằng danh tính đáng tin
+### 10.1. `--provenance` does not mean auto-signed by a trusted identity
 
-**Tạo provenance khác với ký và kiểm chứng provenance.** Việc BuildKit có thể tạo attestation không tự chứng minh rằng:
+**Generating provenance differs from signing and verifying provenance.** The fact that BuildKit can emit an attestation does not automatically prove that:
 
-- CI builder là builder được tổ chức phê duyệt.
-- Source repository/commit đã được review.
-- Attestation đã được ký bởi identity nằm trong trust policy.
-- Registry đã lưu và cho phép truy xuất attestation bằng cơ chế mà verifier hỗ trợ.
+- The CI builder is an organizationally approved builder.
+- The source repository/commit was reviewed.
+- The attestation was signed by an identity within the trust policy.
+- The registry stored and serves the attestation via a mechanism the verifier supports.
 
-Muốn dùng provenance làm release gate, phải thiết kế **end-to-end trust chain**, gồm identity của builder, quyền truy cập workflow, cơ chế ký/phát hành, cách discovery và verifier policy.
+To use provenance as a release gate, you must design an **end-to-end trust chain**, covering builder identity, workflow access controls, signing/publishing mechanisms, discovery, and verifier policy.
 
-### 10.2. `mode=max` có thể chứa metadata nhạy cảm
+### 10.2. `mode=max` can contain sensitive metadata
 
-Provenance chi tiết có thể bộc lộ build arguments, source/build metadata hoặc thông tin khác tùy builder/phiên bản. **Không truyền secret qua `ARG` hoặc hardcode token vào Dockerfile**; dùng cơ chế BuildKit secrets/SSH mounts khi phù hợp và rà soát metadata trước khi publish.
+Detailed provenance can expose build arguments, source/build metadata, or other information depending on the builder/version. **Do not pass secrets via `ARG` or hardcode tokens in a Dockerfile**; use BuildKit secrets/SSH mounts when appropriate and review metadata before publishing.
 
-`mode=min` và `mode=max` có mục tiêu cân bằng mức chi tiết khác nhau; chọn theo chính sách tổ chức thay vì mặc định mode max luôn phù hợp cho image public.
+`mode=min` and `mode=max` balance different detail levels; choose according to organizational policy rather than assuming max mode is always suitable for public images.
 
-### 10.3. Exporter và registry có ảnh hưởng đến attestation
+### 10.3. Exporters and registries affect attestations
 
-Attestations thường liên kết với output image khi dùng **registry-compatible exporter** và registry có khả năng lưu/phân phối artifacts tương ứng. Một đường dẫn như **build local rồi `docker save`/`load`** hoặc dùng image store không hỗ trợ metadata liên quan có thể **không bảo toàn đầy đủ attestations**.
+Attestations are typically linked to the output image when using a **registry-compatible exporter** and a registry capable of storing/distributing the corresponding artifacts. A path such as **building locally then `docker save`/`load`** or using an image store without supporting metadata may **fail to preserve attestations fully**.
 
-Sau khi build/push, pipeline nên xác minh thật:
+After building/pushing, the pipeline should actually verify:
 
-- Image digest từ registry là gì?
-- Attestation/SBOM có được publish và truy xuất không?
-- Subject trong attestation trỏ tới manifest/index nào?
-- Chữ ký hoặc certificate identity có được verify đúng không?
-- Tool mà production sử dụng có tìm/hiểu metadata đó không?
+- What is the image digest from the registry?
+- Were the attestation/SBOM published and retrievable?
+- Which manifest/index does the attestation's subject point to?
+- Were the signature or certificate identity properly verified?
+- Does the tool production uses locate/understand that metadata?
 
-Không dùng output “Build successful” như bằng chứng các bước supply-chain verification đã hoàn tất.
+Do not use “Build successful” output as proof that supply-chain verification steps completed.
 
-### 10.4. Đọc descriptor từ registry
+### 10.4. Reading descriptors from the registry
 
 ```bash
-# TEMPLATE: dùng repository/tag thật sau khi publish.
+# TEMPLATE: use a real repository/tag after publishing.
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ```
 
-Output có thể liệt kê index, platform manifests và metadata phụ thuộc builder/registry. Khi cần xem JSON của manifest/index, công cụ hỗ trợ tham số `--raw`; nhưng **không phải mọi attestation được biểu diễn theo cùng một hình thức trong mọi registry**. Cần dùng verifier/OCI artifact discovery phù hợp để liên kết metadata với subject.
+Output may list the index, platform manifests, and metadata depending on the builder/registry. To inspect the manifest/index JSON, the tool supports `--raw`; however, **not all attestations are represented in the exact same way across all registries**. Use an appropriate verifier/OCI artifact discovery mechanism to link metadata to the subject.
 
-Đặc biệt, một số hình thức build attestation multi-platform có thể được biểu diễn qua descriptor với platform không chỉ định (`unknown/unknown`) để mang metadata; chúng **không phải một binary container mới cần deploy**. Phải hiểu loại descriptor trước khi kết luận index bị sai.
+In particular, some multi-platform build attestations may be represented via descriptors with an unspecified platform (`unknown/unknown`) to carry metadata; they are **not a new container binary to deploy**. Understand descriptor types before concluding an index is malformed.
 
-## 11. Ví dụ một quy trình release có thể audit
+## 11. Example of an auditable release workflow
 
-Giả sử tổ chức chuẩn bị phát hành `payment-api` phiên bản `1.4.2`. Một quy trình có thể:
+Suppose an organization is preparing to release `payment-api` version `1.4.2`. A workflow might look like:
 
 ```mermaid
 flowchart TD
-    A["Commit/release được review"] --> B["CI workflow được phê duyệt"]
-    B --> C["Build image trên builder đáng tin"]
-    C --> D["Push image, SBOM và provenance"]
-    D --> E["Ghi nhận registry digest"]
+    A["Reviewed commit/release"] --> B["Approved CI workflow"]
+    B --> C["Build image on trusted builder"]
+    C --> D["Push image, SBOM, and provenance"]
+    D --> E["Record registry digest"]
     E --> F["Verify signature/attestation identity"]
-    F --> G{"Subject, source, builder, policy đúng?"}
-    G -->|"Không"| H["Reject / quarantine release"]
-    G -->|"Có"| I["Scan, tests, approval"]
-    I --> J{"Đạt quality/security gate?"}
-    J -->|"Không"| H
-    J -->|"Có"| K["Deploy repo@sha256:digest"]
-    K --> L["Ghi audit: digest + provenance + policy"]
+    F --> G{"Subject, source, builder, policy valid?"}
+    G -->|"No"| H["Reject / quarantine release"]
+    G -->|"Yes"| I["Scan, tests, approval"]
+    I --> J{"Passes quality/security gate?"}
+    J -->|"No"| H
+    J -->|"Yes"| K["Deploy repo@sha256:digest"]
+    K --> L["Log audit: digest + provenance + policy"]
 ```
 
-### 11.1. Bước 1 — Chốt nguồn mã
+### 11.1. Step 1 — Lock source code
 
-Release metadata nên ghi:
+Release metadata should record:
 
-- URL repository/organization chính thức.
-- Commit SHA đầy đủ của mã được build.
-- Release tag/ref hoặc pull request đã được phê duyệt.
-- Lockfiles, base image policy và nguồn dependency.
-- CI workflow và builder identity được cho phép.
+- Official repository/organization URL.
+- Full commit SHA of the built code.
+- Release tag/ref or approved pull request.
+- Lockfiles, base image policy, and dependency sources.
+- Permitted CI workflow and builder identity.
 
-Không cho một người không được ủy quyền đổi pipeline build, source repository hoặc signing identity mà vẫn được release gate tin cậy.
+Do not allow an unauthorized party to alter the build pipeline, source repository, or signing identity while still being trusted by the release gate.
 
-### 11.2. Bước 2 — Build/push và chốt digest
+### 11.2. Step 2 — Build/push and lock the digest
 
-CI build một lần cho các platform đã định, xuất image và attestations lên registry được quản lý. Sau publish, CI đọc digest **từ registry**, xác định đó là index hay per-platform manifest rồi lưu vào release metadata.
+CI builds once for the designated platforms and exports the image and attestations to a managed registry. After publishing, CI reads the digest **from the registry**, determines whether it is an index or per-platform manifest, and stores it in release metadata.
 
-Không chốt digest bằng cách tự lấy `.Id` của image local rồi giả định nó là OCI manifest digest. Không dựa vào tag để deploy sau khi tag đã có thể di chuyển.
+Do not lock the digest by taking `.Id` of a local image and assuming it is the OCI manifest digest. Do not rely on a tag for deployment once the tag could potentially move.
 
-### 11.3. Bước 3 — Xác minh danh tính và subject
+### 11.3. Step 3 — Verify identity and subject
 
-Verifier kiểm tra:
+The verifier checks:
 
-- Chữ ký cryptographic/certificate chain theo trust root.
-- Identity người phát hành hoặc workflow có đúng allowlist.
-- Digest subject bằng digest mà deploy sẽ dùng.
-- Source repo và commit trong provenance khớp release.
-- Builder/workflow/mode đạt policy của tổ chức.
-- Bằng chứng còn hợp lệ và không bị từ chối bởi revocation/incident response policy khi áp dụng.
+- Cryptographic signature/certificate chain against the trust root.
+- Publisher or workflow identity matches the allowlist.
+- Subject digest equals the digest to be deployed.
+- Source repo and commit in provenance match the release.
+- Builder/workflow/mode meets organizational policy.
+- Evidence remains valid and is not rejected by revocation/incident response policies when applicable.
 
-**Chỉ cần một bước bị bỏ qua có thể làm mối liên kết bị đứt.** Ví dụ signature gắn digest A mà Compose lại deploy digest B do tag được tra cứu lần nữa.
+**Skipping even one step can break the link.** For example, a signature binds digest A while Compose deploys digest B because the tag was looked up again.
 
-### 11.4. Bước 4 — Triển khai reference immutable
+### 11.4. Step 4 — Deploy an immutable reference
 
-Manifest triển khai nên dùng dạng:
+Deployment manifests should take the form:
 
 ```yaml
 services:
   payment-api:
-    image: registry.example.com/payments/api@sha256:<DIGEST_INDEX_DA_VERIFY>
+    image: registry.example.com/payments/api@sha256:<VERIFIED_INDEX_DIGEST>
     restart: unless-stopped
 ```
 
-Template không thể chạy nguyên văn; thay bằng digest thật. Nếu dùng multi-platform, ghi nhận platform test/policy và những manifest được index tham chiếu. Khi pull/run, runtime cần được cấu hình để **không âm thầm quay về tag không pin** nếu digest không tồn tại.
+The template cannot run verbatim; replace with a real digest. If multi-platform, record platform tests/policies and the manifests referenced by the index. When pulling/running, the runtime should be configured **not to silently fall back to an unpinned tag** if the digest does not exist.
 
-### 11.5. Bước 5 — Lưu evidence và phản ứng khi có sự cố
+### 11.5. Step 5 — Store evidence and respond to incidents
 
-Release record nên chứa:
+The release record should contain:
 
-| Trường | Ví dụ/mục đích |
+| Field | Example/purpose |
 |---|---|
-| Source commit | Khoanh vùng mã nguồn chính xác |
-| OCI digest và platform | Khoanh vùng image thực tế |
-| Signature verification result | Biết identity và key/cert policy đã dùng |
-| Provenance verification result | Biết builder, source và subject |
-| SBOM digest/location | Điều tra component khi có CVE mới |
-| Scan/test results và thời điểm | Phân biệt image đã duyệt tại thời điểm nào |
-| Release approval | Biết ai hoặc gate nào đã chấp nhận |
-| Deployed digest tại mỗi environment | So sánh staging với production |
+| Source commit | Pinpoints exact source code |
+| OCI digest and platform | Pinpoints actual image |
+| Signature verification result | Tracks identity and key/cert policy used |
+| Provenance verification result | Tracks builder, source, and subject |
+| SBOM digest/location | Investigates components when new CVEs arise |
+| Scan/test results and timestamp | Identifies when the image was approved |
+| Release approval | Tracks who or which gate accepted it |
+| Deployed digest per environment | Compares staging against production |
 
-Nếu phát hiện compromise hoặc CVE mới, có thể tìm những môi trường đang chạy **đúng digest** và xác định artifacts cùng nguồn build. Khả năng trace này quan trọng hơn việc chỉ nhớ “đã deploy tag stable”.
+If a compromise or new CVE is discovered, you can locate which environments are running **that exact digest** and identify artifacts sharing the same build origin. This traceability is far more valuable than merely remembering “we deployed the stable tag.”
 
-## 12. Xác minh chữ ký và provenance: đừng tin output khi chưa có policy
+## 12. Verifying signatures and provenance: do not trust output without policy
 
-Các hệ thống có thể dùng công cụ ký/kiểm chứng image và attestation như **Sigstore Cosign**, chính sách admission và hệ thống CI/CD riêng. Cú pháp chính xác phụ thuộc tool/version, kiểu khóa hay keyless OIDC và cách registry lưu artifacts.
+Systems may use image and attestation signing/verification tools such as **Sigstore Cosign**, admission policies, and dedicated CI/CD systems. Exact syntax depends on tool/version, key-based vs. keyless OIDC, and how the registry stores artifacts.
 
-### 12.1. Minh họa việc verify signature theo public key
+### 12.1. Illustrating public-key signature verification
 
 ```bash
-# TEMPLATE MINH HỌA: yêu cầu cài cosign và file public key đã
-# được cấp phát, kiểm tra fingerprint qua kênh tin cậy.
+# ILLUSTRATIVE TEMPLATE: requires cosign installed and a public key file
+# issued and fingerprint-verified over a trusted channel.
 cosign verify \
   --key /trusted/keys/publisher.pub \
-  registry.example.com/payments/api@sha256:<DIGEST_DA_VERIFY>
+  registry.example.com/payments/api@sha256:<VERIFIED_DIGEST>
 ```
 
-Đây không phải lệnh chạy được khi chưa có real key/digest. Ý nghĩa:
+This command cannot run without a real key/digest. Meaning:
 
-- Public key phải được **pin và phân phối theo kênh đáng tin**.
-- Registry reference phải gắn với digest đã duyệt.
-- Một chữ ký hợp lệ chỉ cho thấy artifact được ký bằng private key tương ứng, **không tự kiểm tra source repository/commit** nếu thiếu provenance/policy.
+- The public key must be **pinned and distributed over a trusted channel**.
+- The registry reference must bind to the approved digest.
+- A valid signature only shows the artifact was signed with the corresponding private key; it **does not automatically verify source repository/commit** without provenance/policy.
 
-Nếu private key bị đánh cắp, signature vẫn có thể verify về mặt toán học; tổ chức cần quản lý khóa, rotation, thu hồi và phản ứng sự cố.
+If the private key is stolen, signatures can still verify mathematically; organizations need key management, rotation, revocation, and incident response.
 
-### 12.2. Minh họa policy keyless/certificate identity
+### 12.2. Illustrating keyless/certificate identity policy
 
-Ở mô hình keyless, verifier có thể kiểm tra danh tính workflow và certificate OIDC issuer đã được policy cho phép. Với các phiên bản Cosign có hỗ trợ, ý tưởng lệnh có thể là:
+In the keyless model, the verifier can check workflow identity and certificate OIDC issuer permitted by policy. On supported Cosign versions, the command idea is:
 
 ```bash
-# TEMPLATE; identity/issuer phải đúng với release workflow của bạn.
+# TEMPLATE; identity/issuer must match your exact release workflow.
 cosign verify \
   --certificate-identity \
   "https://github.com/ORG/REPO/.github/workflows/release.yml@refs/tags/v1.4.2" \
   --certificate-oidc-issuer \
   "https://token.actions.githubusercontent.com" \
-  registry.example.com/payments/api@sha256:<DIGEST_DA_VERIFY>
+  registry.example.com/payments/api@sha256:<VERIFIED_DIGEST>
 ```
 
-**Không dùng wildcard rộng cho certificate identity** kiểu “bất kỳ GitHub workflow nào” nếu production chỉ cho một repository/release workflow. Phải kiểm tra chính sách CA, OIDC issuer, identity syntax và transparency/log evidence theo mô hình ký được triển khai thực tế.
+**Do not use a broad wildcard for certificate identity** like “any GitHub workflow” if production only allows a single repository/release workflow. Check the CA policy, OIDC issuer, identity syntax, and transparency/log evidence per the actual signing model deployed.
 
-### 12.3. Verify attestation cần thêm bước kiểm tra predicate
+### 12.3. Verifying attestations requires additional predicate checks
 
-Đối với provenance, không đủ chỉ chạy một lệnh thấy “signature valid”. Cần:
+For provenance, running a command that prints “signature valid” is not enough. You need to:
 
-1. Phát hiện các attestation gắn với **subject digest** dự kiến.
-2. Verify chữ ký/identity của attestation theo trust root.
-3. Parse in-toto Statement và `predicateType` đúng schema SLSA/loại phát biểu mong muốn.
-4. So sánh `subject.digest`, source commit, repository, builder/workflow và dependency claims với release policy.
-5. Reject nếu field thiếu, không khớp, không chứng minh được hoặc không đạt security gate.
+1. Discover attestations attached to the expected **subject digest**.
+2. Verify the signature/identity of the attestation against the trust root.
+3. Parse the in-toto Statement and `predicateType` matching the expected SLSA schema/statement type.
+4. Compare `subject.digest`, source commit, repository, builder/workflow, and dependency claims against release policy.
+5. Reject if fields are missing, mismatched, unverifiable, or fail security gates.
 
-Các lệnh `cosign verify-attestation`/mức predicate type và cách xuất JSON có thể khác theo phiên bản/cơ chế lưu OCI metadata, nên không thay thế bằng cách copy một snippet CLI chưa được thử trong môi trường thật. Thiết lập verifier có kiểm thử, output có cấu trúc và fail-closed cho production.
+`cosign verify-attestation` flags, predicate types, and JSON output formats can vary across versions/OCI metadata storage mechanisms, so do not replace testing with copying an untested CLI snippet into production. Configure a tested verifier with structured output and fail-closed behavior for production.
 
-### 12.4. Docker CLI không mặc nhiên thực thi trust policy
+### 12.4. Docker CLI does not automatically enforce trust policy
 
-`docker pull registry/image@sha256:...` kiểm tra và tải theo cơ chế registry/content addressing, nhưng **Docker Engine không mặc nhiên thực hiện toàn bộ policy về nguồn commit, chữ ký, SLSA provenance và SBOM**. Các bước ấy phải được kết nối vào CI/CD, admission controller hoặc hệ thống triển khai phù hợp.
+`docker pull registry/image@sha256:...` verifies and downloads via registry/content-addressing mechanisms, yet **Docker Engine does not by default enforce full policies on source commits, signatures, SLSA provenance, and SBOMs**. Those steps must be integrated into CI/CD, admission controllers, or an appropriate deployment system.
 
-Một pipeline làm:
+A pipeline doing:
 
 ```text
 docker pull ...@sha256:...
 docker compose up -d
 ```
 
-chỉ pin và chạy image. **Không nên mô tả đó là “đã verify nguồn gốc”** nếu thực tế chưa có verifier kiểm tra danh tính và attestation.
+only pins and runs an image. **Do not describe this as “provenance verified”** if there is actually no verifier checking identities and attestations.
 
-## 13. Những tình huống rủi ro cần phân biệt
+## 13. Risk scenarios to distinguish
 
-### 13.1. Tag được phép overwrite sau khi team đã kiểm thử
+### 13.1. Tag overwritten after the team finished testing
 
-Giả sử CI kiểm thử `registry/team/api:stable` tại thời điểm A. Sau đó một user có quyền push trỏ `stable` sang image khác tại thời điểm B. Production chạy:
+Suppose CI tests `registry/team/api:stable` at time A. Afterward, a user with push access repoints `stable` to a different image at time B. Production runs:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-Nếu Compose file chỉ dùng tag `stable`, môi trường có thể lấy **nội dung khác với bản CI đã kiểm thử**. Biện pháp: chốt image digest đã được kiểm thử, kiểm chứng bằng chứng nguồn gốc, rồi deploy đúng digest đó.
+If the Compose file uses only the `stable` tag, the environment may pull **different content from what CI tested**. Remedy: lock the tested image digest, verify provenance evidence, and deploy that exact digest.
 
-### 13.2. Digest cố định nhưng chứa lỗ hổng mới được công bố
+### 13.2. Fixed digest contains newly disclosed vulnerabilities
 
-Một bản release pin `@sha256:...` có thể có dependency chứa CVE được phát hiện vài tuần sau khi triển khai. Digest không thay đổi vì **image cũ vẫn là image cũ**.
+A release pinned to `@sha256:...` may have a dependency with a CVE discovered weeks after deployment. The digest does not change because **the old image is still the old image**.
 
-Do đó cần:
+Therefore, you must:
 
-- Theo dõi CVE theo **SBOM/digest** của image đã deploy.
-- Đánh giá mức độ khai thác, bề mặt tấn công và biện pháp giảm thiểu.
-- Tạo **image mới**, xác minh và phát hành **digest mới** khi cần cập nhật.
-- Rollout và rollback theo release metadata; không cho một tag trôi nổi âm thầm đổi production.
+- Track CVEs by **SBOM/digest** of deployed images.
+- Assess exploitability, attack surface, and mitigations.
+- Build a **new image**, verify it, and release a **new digest** when an update is needed.
+- Roll out and roll back using release metadata; never let a floating tag silently alter production.
 
-Pin digest tăng khả năng tái hiện nhưng cần đi kèm **chu kỳ cập nhật bảo mật chủ động**.
+Digest pinning increases reproducibility, but it must be paired with an **active security update cycle**.
 
-### 13.3. Image có chữ ký hợp lệ nhưng từ builder không được duyệt
+### 13.3. Image has a valid signature from an unapproved builder
 
-Giả sử một image được ký bằng khóa của môi trường dev. Chữ ký verify thành công, nhưng production policy chỉ cho builder/workflow của CI release và source repository chính thức.
+Suppose an image is signed using a dev environment key. The signature verifies successfully, yet production policy only allows the official release CI builder/workflow and source repository.
 
-Kết quả đúng: **từ chối deploy**, dù chữ ký hợp lệ. Chữ ký xác nhận điều mà khóa/danh tính thực sự ký; nó không tự cấp quyền phát hành production.
+Correct outcome: **reject deployment**, even though the signature is valid. A signature confirms what a key/identity actually signed; it does not grant production release authorization.
 
-### 13.4. Provenance có subject A nhưng runtime deploy B
+### 13.4. Provenance has subject A while runtime deploys B
 
-Attestation ghi `subject.digest=A`, còn manifest Compose dùng `B`. Chỉ vì hai image cùng tag `1.4.2` không có nghĩa A và B tương đương.
+An attestation records `subject.digest=A`, while the Compose manifest uses `B`. Just because two images share tag `1.4.2` does not mean A and B are equivalent.
 
-Kết quả đúng: **từ chối**, điều tra vì sao digest được đổi. Không “sửa” bằng cách bỏ kiểm tra subject hoặc cho phép một prefix digest ngắn.
+Correct outcome: **reject** and investigate why the digest changed. Do not “fix” it by skipping the subject check or allowing a short digest prefix.
 
-### 13.5. Hai kiến trúc khác nhau dưới một index
+### 13.5. Two different architectures under one index
 
-Một OCI image index pin theo digest có thể chứa nhiều manifests. CI đã chạy test mạnh trên amd64 nhưng chưa thử arm64; production có node arm64.
+An OCI image index pinned by digest can contain multiple manifests. CI ran thorough tests on amd64 but has not tested arm64; production has arm64 nodes.
 
-Index digest vẫn cố định, nhưng **test coverage chưa bao trùm nền tảng được triển khai**. Policy nên xác định platforms được phép, các manifests được verify và bằng chứng test tương ứng.
+The index digest remains fixed, yet **test coverage does not cover the deployed platform**. Policy should define allowed platforms, verified manifests, and corresponding test evidence.
 
-### 13.6. Builder bị compromise hoặc workflow bị thay đổi
+### 13.6. Compromised builder or altered workflow
 
-Provenance do một builder bị xâm nhập sinh ra có thể chứa các claim giả hoặc build từ dependency bị cấy mã. Một signer/attestor chỉ có ích nếu nguồn claim đáng tin.
+Provenance produced by a compromised builder can contain false claims or be built from injected dependencies. A signer/attestor is only useful if the source of claims is trustworthy.
 
-Các lớp kiểm soát quan trọng:
+Important control layers:
 
-- Bảo vệ repository và branch/tag, review thay đổi workflow.
-- Giới hạn quyền CI runner và registry credentials.
-- Dùng isolated/ephemeral build environments khi kiến trúc cho phép.
-- Khóa dependencies, base image theo digest, kiểm soát network egress/caches.
-- Dùng builder identity/trust root được policy phê duyệt.
-- Giám sát sự kiện phát hành bất thường và quản lý revocation/incident response.
+- Protect repositories and branches/tags; review workflow changes.
+- Restrict CI runner permissions and registry credentials.
+- Use isolated/ephemeral build environments when architecture allows.
+- Lock dependencies, pin base images by digest, and control network egress/caches.
+- Use policy-approved builder identities/trust roots.
+- Monitor abnormal release events and manage revocation/incident response.
 
-**Provenance có giá trị khi quá trình tạo bằng chứng được bảo vệ**, không phải chỉ vì có một file JSON đẹp.
+**Provenance has value when the evidence-generation process is protected**, not merely because a clean-looking JSON file exists.
 
-### 13.7. Registry không còn giữ digest hoặc metadata đính kèm
+### 13.7. Registry no longer retains digest or attached metadata
 
-Một artifact có digest đúng nhưng không pull được vì registry xóa manifest, thu hồi quyền, đổi policy hoặc gặp sự cố. Cũng có thể image còn nhưng attestations đã mất hoặc không được copy sang registry mirror.
+An artifact with the right digest fails to pull because the registry deleted the manifest, revoked permissions, changed policy, or suffered an outage. Or the image remains, yet attestations were lost or omitted during mirroring to another registry.
 
-Biện pháp: retention/mirroring cho **cả image lẫn metadata cần verify**, kiểm thử restore, quản lý artifact dependencies, và quyết định fail-closed/fallback có kiểm soát. **Không tự rơi về một tag chưa verify** chỉ để hệ thống khởi động.
+Measures: retention/mirroring for **both images and required verification metadata**, restore testing, managing artifact dependencies, and controlled fail-closed/fallback decisions. **Do not automatically fall back to an unverified tag** just to get the system to start.
 
-## 14. Quy trình chẩn đoán khi image hoặc bằng chứng không khớp
+## 14. Diagnostic workflow when images or evidence mismatch
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Hai máy chạy cùng tag nhưng image IDs khác nhau | Tag di chuyển, nền tảng khác, pull/cached state khác | Xem manifest/index digest, platform và registry tại mỗi thời điểm |
-| CI test pass nhưng production dùng code khác | Deploy theo mutable tag sau test | Gắn build/test/release với digest duy nhất |
-| `docker image inspect .Id` không bằng digest registry | Image ID/config digest khác manifest/index digest | Kiểm tra `RepoDigests` và `imagetools inspect` |
-| `RepoDigests` rỗng | Image build/load/retag local hoặc store chưa có registry metadata | Kiểm tra digest ở remote registry sau push |
-| Pull theo digest báo `manifest unknown` | Digest không có trong repository/registry được tra cứu, retention/xóa hoặc typo | Kiểm tra repository, digest, quyền và registry |
-| Pull digest trên arm64 thất bại | Pin per-platform manifest amd64, hoặc index thiếu arm64 | Kiểm tra index/platform manifests |
-| Tag immutable nhưng image vẫn không đáng tin | Immutability chỉ chặn ghi đè tag, không kiểm chứng publisher/build | Kiểm tra signature, provenance và release policy |
-| Signature verify thất bại | Sai subject, signing key/cert, registry ref, format hoặc policy | Kiểm tra exact digest, key fingerprint, signer identity |
-| Signature hợp lệ nhưng policy vẫn reject | Signer không được production tin cậy | So sánh allowlist danh tính và release workflow |
-| Provenance tìm được nhưng source commit khác | Attestation thuộc build khác hoặc source không được duyệt | Kiểm tra subject/repository/commit và CI job |
-| Provenance có nhưng chưa ký | Chỉ có claim, chưa chứng minh danh tính bên tạo | Thiết lập signed attestation và trust chain |
-| `buildx imagetools inspect` có `unknown/unknown` | Metadata/attestation descriptors đi kèm index | Phân loại descriptor, không coi đó là platform ứng dụng |
-| SBOM không có sau `docker load` | Đường export/store không giữ attestation metadata | Kiểm tra exporter/registry artifact support |
-| Scan không phát hiện CVE nhưng app vẫn lỗi | Scanner có phạm vi và thời điểm nhận diện giới hạn | Test/runtime hardening, liên tục cập nhật vuln database |
-| Buildx provenance quá chi tiết lộ metadata | `mode=max` chứa thông tin không phù hợp để public | Rà soát build args, secrets, policy và mode phù hợp |
-| Digest giữ nguyên nhưng rollout lỗi | Cấu hình runtime, secret, platform, dependency hoặc storage khác | Kiểm tra Compose config, env, mounts, host và logs |
-| Registry dùng mirror đổi digest sau copy | Manifest/media type/serialization bị chuyển đổi | Đối chiếu artifact sau copy, verify lại digest và attestations |
-| Image được push nhưng attestation không tìm thấy | Builder/exporter/registry không hỗ trợ hoặc metadata chưa được publish | Xem build output, registry capabilities và discovery tool |
-| Rollback bằng tag cũ cho ra bytes mới | Tag cũ có thể đã bị trỏ sang build khác | Rollback theo digest đã lưu và verify |
+| Two machines run the same tag with different image IDs | Tag moved, different platform, different pull/cached state | Check manifest/index digest, platform, and registry at each point in time |
+| CI tests pass yet production runs different code | Deployed via mutable tag after testing | Bind build/test/release to a single digest |
+| `docker image inspect .Id` differs from registry digest | Image ID/config digest differs from manifest/index digest | Check `RepoDigests` and `imagetools inspect` |
+| `RepoDigests` is empty | Image built/loaded/retagged locally or store lacks registry metadata | Check digest on the remote registry after pushing |
+| Pulling by digest reports `manifest unknown` | Digest absent in queried repository/registry, retention/deleted, or typo | Check repository, digest, permissions, and registry |
+| Pulling digest on arm64 fails | Pinned amd64 per-platform manifest, or index lacks arm64 | Check index/platform manifests |
+| Tag immutable yet image still untrustworthy | Immutability only blocks tag overwrites, doesn't verify publisher/build | Check signature, provenance, and release policy |
+| Signature verification fails | Wrong subject, signing key/cert, registry ref, format, or policy | Check exact digest, key fingerprint, signer identity |
+| Signature valid yet policy still rejects | Signer not trusted by production | Compare identity allowlist and release workflow |
+| Provenance found yet source commit differs | Attestation belongs to another build or unapproved source | Check subject/repository/commit and CI job |
+| Provenance exists yet unsigned | Only a claim; creator identity unproven | Implement signed attestations and trust chain |
+| `buildx imagetools inspect` shows `unknown/unknown` | Metadata/attestation descriptors attached to the index | Classify descriptors; do not treat them as an application platform |
+| SBOM missing after `docker load` | Export path/store does not preserve attestation metadata | Check exporter/registry artifact support |
+| Scan finds no CVEs yet app still vulnerable | Scanner has detection scope and timing limits | Test/runtime hardening, continuously update vuln database |
+| Buildx provenance too detailed, leaks metadata | `mode=max` contains info unsuitable for public exposure | Review build args, secrets, policy, and appropriate mode |
+| Digest unchanged yet rollout fails | Runtime config, secrets, platform, dependencies, or storage differ | Check Compose config, env, mounts, host, and logs |
+| Registry mirror changes digest after copy | Manifest/media type/serialization converted | Compare artifact after copy; re-verify digest and attestations |
+| Image pushed yet attestation not found | Builder/exporter/registry unsupported or metadata unpublished | Check build output, registry capabilities, and discovery tools |
+| Rollback using old tag produces new bytes | Old tag may have been repointed to a different build | Roll back using recorded and verified digest |
 
-### 14.1. Bộ lệnh kiểm tra ở đúng phạm vi
+### 14.1. Inspection commands in the right scope
 
 ```bash
-# Xác định Docker Engine hiện tại.
+# Identify the active Docker Engine.
 docker context show
 docker info --format 'Engine={{.Name}} OS={{.OSType}}'
 
-# Nếu đã pull image cụ thể:
+# If a specific image has been pulled:
 docker image inspect alpine:3.20 \
   --format 'Id={{.Id}} RepoDigests={{json .RepoDigests}}'
 
-# Nếu có Buildx và có kết nối registry:
+# If Buildx and registry connectivity are available:
 docker buildx imagetools inspect alpine:3.20
 
-# Khi dùng Compose file thực có khai báo image:
+# When using a real Compose file declaring images:
 docker compose config
 docker compose images
 docker compose ps -a
 ```
 
-Không so sánh `docker compose config` của một thư mục với image của project khác. Nếu chạy Compose với `-f`/`-p` hoặc Docker context khác, hãy dùng cùng tham số để tránh chẩn đoán nhầm.
+Do not compare `docker compose config` from one directory with images from another project. When running Compose with `-f`/`-p` or a different Docker context, use the same parameters to avoid misdiagnosis.
 
-### 14.2. Chẩn đoán theo lớp thay vì đoán từ tag
+### 14.2. Diagnose by layer instead of guessing from tags
 
 ```mermaid
 flowchart TD
-    A["Image release bị nghi không đúng"] --> B{"Đúng registry/repository và context?"}
-    B -->|"Không"| C["Sửa endpoint / access / project"]
-    B -->|"Có"| D{"Digest thật được xác định?"}
-    D -->|"Không"| E["Inspect manifest/index và RepoDigests"]
-    D -->|"Có"| F{"Signature + attestation subject khớp?"}
-    F -->|"Không"| G["Reject, điều tra provenance"]
-    F -->|"Có"| H{"Signer, source, builder đúng policy?"}
-    H -->|"Không"| G
-    H -->|"Có"| I{"Scan/test/platform/policy đạt?"}
-    I -->|"Không"| J["Block release và sửa nguồn"]
-    I -->|"Có"| K["Deploy digest, ghi evidence"]
+    A["Release image suspected wrong"] --> B{"Right registry/repository and context?"}
+    B -->|"No"| C["Fix endpoint / access / project"]
+    B -->|"Yes"| D{"Actual digest identified?"}
+    D -->|"No"| E["Inspect manifest/index and RepoDigests"]
+    D -->|"Yes"| F{"Signature + attestation subject match?"}
+    F -->|"No"| G["Reject, investigate provenance"]
+    F -->|"Yes"| H{"Signer, source, builder meet policy?"}
+    H -->|"No"| G
+    H -->|"Yes"| I{"Scan/test/platform/policy pass?"}
+    I -->|"No"| J["Block release and fix source"]
+    I -->|"Yes"| K["Deploy digest, record evidence"]
 ```
 
-## 15. Một chính sách phát hành tối thiểu có thể kiểm tra
+## 15. A minimal testable release policy
 
-Một tổ chức có thể định nghĩa **policy cho production** theo các tiêu chí:
+An organization can define a **production policy** by criteria:
 
-| Điều kiện | Quy tắc ví dụ | Hành động khi không đạt |
+| Condition | Example rule | Action on failure |
 |---|---|---|
-| Registry/repository | Chỉ image từ registry nội bộ và namespace được duyệt | Reject |
-| Reference triển khai | Bắt buộc `repository@sha256:digest` | Reject tag-only |
-| Platform | Chỉ platforms đã test | Reject unsupported platform |
-| Signature identity | Khóa/certificate identity nằm trong allowlist | Reject |
-| Provenance subject | Digest đúng image sẽ deploy | Reject |
-| Source repository | URL chính thức và commit được review | Reject |
-| Trusted builder | Builder/workflow được CI policy công nhận | Reject |
-| Dependency controls | Base image/dependency policy đạt | Reject hoặc review có kiểm soát |
-| SBOM/vuln scan | Có inventory và scan theo policy, ngưỡng rủi ro rõ ràng | Reject hoặc exception có thời hạn |
-| Evidence retention | Lưu đủ digest, result và provenance để audit | Chưa deploy khi thiếu evidence cần thiết |
+| Registry/repository | Only images from internal registry and approved namespaces | Reject |
+| Deployment reference | Require `repository@sha256:digest` | Reject tag-only |
+| Platform | Only tested platforms | Reject unsupported platform |
+| Signature identity | Key/certificate identity on allowlist | Reject |
+| Provenance subject | Digest matches image to deploy | Reject |
+| Source repository | Official URL and reviewed commit | Reject |
+| Trusted builder | Builder/workflow recognized by CI policy | Reject |
+| Dependency controls | Base image/dependency policy satisfied | Reject or controlled review |
+| SBOM/vuln scan | Inventory and scan per policy, clear risk thresholds | Reject or time-bound exception |
+| Evidence retention | Retain digest, results, and provenance for audit | Hold deployment until required evidence exists |
 
-**Không phải mọi team đều cần cùng một policy**, nhưng phải chỉ ra rõ tiêu chí nào là bắt buộc, tiêu chí nào cho phép ngoại lệ và ai có quyền duyệt ngoại lệ.
+**Not every team needs the exact same policy**, yet you must clearly specify which criteria are mandatory, which permit exceptions, and who has authority to approve exceptions.
 
-### 15.1. Đừng thay thế fail-closed bằng fallback không kiểm chứng
+### 15.1. Do not replace fail-closed with unverified fallback
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
-Verify provenance lỗi
+Provenance verification fails
     ↓
-“Thử pull :latest cho dễ”
+“Try pulling :latest to make it easy”
     ↓
-Deploy image chưa được kiểm chứng
+Deploy unverified image
 ```
 
-Nếu registry/provenance verifier tạm lỗi, giải pháp hợp lý có thể là **tạm dừng rollout**, dùng digest đã được verify trước đó nếu chính sách cho phép và lưu bản ghi sự cố. Không mặc định nới policy chỉ để pipeline chuyển màu xanh.
+If a registry/provenance verifier temporarily fails, a sensible option may be to **pause the rollout**, use a previously verified digest if policy allows, and log an incident record. Never relax policy by default just to turn a pipeline green.
 
-### 15.2. Rollback cũng phải pin và verify
+### 15.2. Rollbacks must also be pinned and verified
 
-Một rollback an toàn dựa trên:
+A safe rollback relies on:
 
-- Digest đã từng được deploy/verify và vẫn có thể pull.
-- Manifest/attestations gắn đúng digest đó.
-- Tính tương thích schema/database và runtime config hiện tại.
-- Kết quả kiểm tra bảo mật hiện tại: một bản cũ có thể đã bị phát hiện CVE hoặc bị thu hồi.
+- A digest previously deployed/verified and still pullable.
+- Manifest/attestations bound to that exact digest.
+- Compatibility with current database schema and runtime config.
+- Current security check results: an older version may have newly discovered CVEs or have been revoked.
 
-**“Version cũ” không đồng nghĩa “vẫn an toàn”.** Rollback phải là một release có kiểm soát, không phải đổi tag `stable` bằng tay rồi bỏ qua gate.
+**“Older version” does not mean “still safe”.** Rollback must be a controlled release, not manually changing the `stable` tag and bypassing gates.
 
-### 15.3. Tách quyền để giảm supply-chain tampering
+### 15.3. Separation of duties to reduce supply-chain tampering
 
-Không nên cấp cùng một tài khoản quyền:
+Never grant a single account permission to:
 
-1. Sửa mã và thay CI release workflow không qua review.
-2. Push vào repository production và ghi đè tags.
-3. Ký mọi image bằng identity production.
-4. Duyệt policy exception và deploy thẳng vào môi trường production.
+1. Modify code and alter CI release workflows without review.
+2. Push to production repositories and overwrite tags.
+3. Sign every image with the production identity.
+4. Approve policy exceptions and deploy directly to production.
 
-Phân tách quyền, bảo vệ signing identity và giới hạn credential của CI runner giúp giảm rủi ro khi một tài khoản bị chiếm. Quyền quản trị registry và quyền đọc/ghi attestations cũng phải nằm trong mô hình đe dọa.
+Separating duties, protecting signing identities, and restricting CI runner credentials reduce risk when an account is compromised. Registry administrative permissions and attestation read/write permissions must also be included in the threat model.
 
-## 16. Checklist trước khi chấp nhận một image vào production
+## 16. Checklist before admitting an image to production
 
-1. Ghi rõ **registry/repository đầy đủ**, không tin tên image gần giống.
-2. Xác định tag chỉ là **alias mutable** trừ khi policy registry chứng minh giới hạn khác.
-3. Lấy **digest từ registry** sau build/push, không nhầm image ID local với manifest/index digest.
-4. Xác định digest thuộc OCI image index hay manifest một platform.
-5. Nếu multi-platform, kiểm tra danh sách platforms, test coverage và manifests được tham chiếu.
-6. Ghi release metadata: commit SHA, workflow, builder, output digest và timestamp.
-7. Xác minh **signature identity** theo trust root/allowlist phù hợp.
-8. Tìm và verify provenance attestation, không tin một file JSON chưa xác thực.
-9. So sánh **subject digest** trong provenance với image digest sẽ deploy.
-10. So sánh source repository/commit và builder với release policy.
-11. Đánh giá SBOM, dependencies, vulnerability scan, license/policy theo thời điểm.
-12. Bảo vệ CI/CD credentials, signing key hoặc keyless identity, build cache và registry permissions.
-13. Đảm bảo attestations và image có **retention/discovery** phù hợp cho vận hành và audit.
-14. Dùng `FROM ...@sha256:...` để pin base image trong build khi policy yêu cầu.
-15. Dùng `image: repo@sha256:digest` trong Compose/deployment manifest thay vì tag-only.
-16. Sau deploy, ghi lại **digest thực được chạy** và platform của môi trường.
-17. Có quy trình cập nhật digest khi base image/CVE thay đổi, không “đóng băng” bỏ quên.
-18. Chuẩn bị rollback theo digest được phê duyệt, kiểm tra tương thích dữ liệu.
-19. Xác định hành vi khi verification thất bại: reject, alert, exception được duyệt, không fallback `latest`.
-20. Duy trì runtime hardening: non-root, capabilities, secret isolation, network, resources và monitoring.
+1. Record the **full registry/repository**, never trusting lookalike image names.
+2. Treat tags as **mutable aliases** unless registry policy proves otherwise.
+3. Obtain the **digest from the registry** after build/push; do not confuse local image ID with manifest/index digest.
+4. Determine whether the digest belongs to an OCI image index or a single-platform manifest.
+5. If multi-platform, verify the platform list, test coverage, and referenced manifests.
+6. Record release metadata: commit SHA, workflow, builder, output digest, and timestamp.
+7. Verify **signature identity** against the appropriate trust root/allowlist.
+8. Locate and verify the provenance attestation; do not trust an unverified JSON file.
+9. Compare the **subject digest** in provenance against the image digest to be deployed.
+10. Compare source repository/commit and builder against release policy.
+11. Evaluate SBOM, dependencies, vulnerability scan, and license/policy at the current time.
+12. Protect CI/CD credentials, signing keys or keyless identities, build caches, and registry permissions.
+13. Ensure attestations and images have appropriate **retention/discovery** for operations and auditing.
+14. Use `FROM ...@sha256:...` to pin base images in builds when required by policy.
+15. Use `image: repo@sha256:digest` in Compose/deployment manifests instead of tag-only references.
+16. After deployment, record the **actually running digest** and platform per environment.
+17. Have a process to update digests when base images/CVEs change; do not “freeze” and forget.
+18. Prepare rollbacks by approved digest, checking data compatibility.
+19. Define behavior on verification failure: reject, alert, approved exception—no fallback to `latest`.
+20. Maintain runtime hardening: non-root, capabilities, secret isolation, network, resources, and monitoring.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Tag `stable` khác digest ở đặc điểm quan trọng nào?
-2. Vì sao tag dạng phiên bản `1.4.2` vẫn có thể không bất biến?
-3. Registry tag immutability có thay thế chữ ký số và provenance không?
-4. Pin `@sha256:...` có chứng minh image do đúng CI build không?
-5. Một digest của image độc hại có hợp lệ theo SHA-256 không?
-6. `docker image inspect .Id` khác `RepoDigests` như thế nào?
-7. Vì sao `RepoDigests` có thể rỗng đối với image build local?
-8. Khi pin multi-platform image index digest, mọi kiến trúc có cùng binary bytes không?
-9. Vì sao CI nên test từng platform dù đã pin cùng index digest?
-10. Tag `app:1.4.2@sha256:DIGEST` khác `app:1.4.2` về cơ chế chọn nội dung ra sao?
-11. Vì sao một digest cũ có thể không pull được dù hash vẫn “đúng”?
-12. `subject` trong in-toto attestation dùng để làm gì?
-13. Provenance cần được kiểm tra những claim nào trước khi dùng trong release gate?
-14. Vì sao signature hợp lệ của signer không được tin cậy vẫn phải bị từ chối?
-15. Signature, provenance, SBOM và vulnerability scan giải quyết những câu hỏi khác nhau thế nào?
-16. `docker buildx build --provenance=mode=max` có tự ký attestation bằng danh tính được production tin không?
-17. Vì sao `mode=max` cần rà soát thông tin trước khi public?
-18. Vì sao metadata provenance có thể không còn sau một luồng `docker save`/`load`?
-19. `docker compose config` có tự xác minh image signature không?
-20. Nếu attestation subject là digest A nhưng Compose deploy digest B, phải xử lý thế nào?
-21. Một image đã pin digest có tự nhận bản vá CVE khi tag ở registry đổi không?
-22. Vì sao rollback nên dùng digest đã ghi và đánh giá lại risk, không chỉ một tag `old-stable`?
-23. Nếu registry có image nhưng thiếu attestation cần cho policy, có nên bỏ verify để deploy không?
-24. Vì sao external OCI image digest không thay thế kiểm thử chức năng, cấu hình runtime và secret handling?
-25. Những bằng chứng gì cần lưu để điều tra nhiều tháng sau khi một image bị phát hiện compromise?
+1. In what key way does the `stable` tag differ from a digest?
+2. Why might a version-like tag such as `1.4.2` still not be immutable?
+3. Does registry tag immutability replace digital signatures and provenance?
+4. Does pinning `@sha256:...` prove the image was built by the right CI?
+5. Is the digest of a malicious image valid under SHA-256?
+6. How does `docker image inspect .Id` differ from `RepoDigests`?
+7. Why might `RepoDigests` be empty for a locally built image?
+8. When pinning a multi-platform image index digest, do all architectures share the exact same binary bytes?
+9. Why should CI test each platform even when pinning the same index digest?
+10. How does `app:1.4.2@sha256:DIGEST` differ from `app:1.4.2` in content selection mechanics?
+11. Why might an old digest fail to pull even though its hash is still “correct”?
+12. What is `subject` in an in-toto attestation used for?
+13. Which claims in provenance must be checked before using it in a release gate?
+14. Why must a valid signature from an untrusted signer still be rejected?
+15. How do signatures, provenance, SBOMs, and vulnerability scans answer different questions?
+16. Does `docker buildx build --provenance=mode=max` automatically sign the attestation with a production-trusted identity?
+17. Why should `mode=max` output be reviewed for disclosed information before making it public?
+18. Why might provenance metadata be missing after a `docker save`/`load` flow?
+19. Does `docker compose config` automatically verify image signatures?
+20. If an attestation subject is digest A while Compose deploys digest B, how must it be handled?
+21. Does a digest-pinned image automatically receive CVE patches when the registry tag updates?
+22. Why should rollbacks use a recorded digest and re-evaluate risk rather than an `old-stable` tag?
+23. If the registry has the image yet lacks a policy-required attestation, should verification be skipped to deploy?
+24. Why does an external OCI image digest not replace functional testing, runtime configuration, and secret handling?
+25. What evidence must be retained to investigate months later if an image is found compromised?
 
-### Gợi ý đối chiếu
+### Answer hints
 
-- **Câu 1–5:** Tag là tên có thể đổi mapping; digest cố định nội dung nhưng không chứng minh tác giả. Một digest của mã độc vẫn là digest hợp lệ.
-- **Câu 6–11:** Image ID/config digest khác manifest/index digest; multi-platform dùng manifests riêng; registry retention và availability khác content identity.
-- **Câu 12–15:** Attestation gắn claim với subject; phải verify đúng identity, source, builder và predicate. Signature/SBOM/scan là các bằng chứng bổ sung, không thay thế nhau.
-- **Câu 16–19:** Buildx có thể tạo metadata, không tự hoàn tất signing/trust policy; provenance chi tiết có thể lộ metadata; Compose config không phải verifier.
-- **Câu 20–25:** Subject lệch thì reject; pin digest cần quy trình cập nhật bảo mật. Rollback, missing attestations và audit evidence đều phải theo policy, không tự bỏ gate.
+- **Questions 1–5:** Tags are names whose mappings can change; digests fix content yet do not prove authorship. A malware image's digest is still a valid digest.
+- **Questions 6–11:** Image ID/config digest differs from manifest/index digest; multi-platform uses separate manifests; registry retention and availability differ from content identity.
+- **Questions 12–15:** Attestations attach claims to a subject; you must verify identity, source, builder, and predicate. Signatures/SBOMs/scans are complementary evidence, not interchangeable.
+- **Questions 16–19:** Buildx can generate metadata without completing signing/trust policy; detailed provenance can expose metadata; Compose config is not a verifier.
+- **Questions 20–25:** Reject on subject mismatch; digest pinning requires a security update workflow. Rollbacks, missing attestations, and audit evidence must follow policy rather than bypassing gates.
 
-**Kết luận:** **Tag** giúp con người và công cụ gọi một release bằng tên nhưng có thể đổi mục tiêu; **digest** ràng buộc nội dung manifest/index theo hash nhưng không chứng minh nguồn phát hành; **bằng chứng nguồn gốc** chỉ có ý nghĩa bảo mật khi được liên kết đúng subject digest và xác minh danh tính, source commit, builder cùng chính sách tin cậy. Khi kết hợp pin digest với signature/provenance verification, SBOM, scan, build controls và runtime hardening, pipeline Docker có thể tiến từ “pull image có vẻ đúng tên” sang **phát hành đúng artifact đã kiểm chứng và có khả năng truy vết khi xảy ra sự cố**.
+**Conclusion:** **Tags** help humans and tools refer to a release by name yet can change targets; **digests** bind manifest/index content by hash yet do not prove origin; **provenance evidence** carries security meaning only when bound to the right subject digest and verified for identity, source commit, builder, and trust policy. By combining digest pinning with signature/provenance verification, SBOMs, scanning, build controls, and runtime hardening, a Docker pipeline progresses from “pulling an image that looks properly named” to **releasing the exact verified artifact with incident traceability**.

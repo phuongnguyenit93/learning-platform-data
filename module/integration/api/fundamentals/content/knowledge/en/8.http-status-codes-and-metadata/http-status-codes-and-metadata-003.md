@@ -1,52 +1,52 @@
-# Mã 304 khi xác thực cache và 206 khi trả một phần nội dung
+# Using 304 for Cache Validation and 206 for Partial Content
 
-## 1. Hai mã HTTP cùng thuộc nhóm 2xx–3xx nhưng giải quyết hai nhu cầu khác nhau
+## 1. Two HTTP codes in 2xx–3xx solving two different needs
 
-Một ứng dụng tích hợp thường phải đọc lại dữ liệu nhiều lần và tải những nội dung lớn qua mạng có thể gián đoạn. Có hai câu hỏi khác nhau:
+An integration application frequently needs to re-read data repeatedly and download large payloads over potentially unreliable networks. These raise two distinct questions:
 
-1. **“Dữ liệu tôi đã lưu còn mới không?”** — Có thể dùng **304 Not Modified** trong một request có điều kiện để xác thực bản biểu diễn đã lưu mà không cần truyền lại body.
-2. **“Tôi chỉ cần một đoạn nội dung, có thể tải phần đó không?”** — Có thể dùng **206 Partial Content** cho một yêu cầu lấy *range* của biểu diễn, thường là một khoảng byte.
+1. **“Is the data I already saved still fresh?”** — **304 Not Modified** can be used in a conditional request to validate a stored representation without re-transmitting the body.
+2. **“I only need a slice of the content—can I download just that part?”** — **206 Partial Content** can be used for a request asking for a *range* of a representation, typically a byte range.
 
-Ví dụ, client của hệ thống bán hàng đã có bản danh mục sản phẩm 2 MB. Thay vì tải lại mọi lần mở ứng dụng, nó gửi điều kiện kiểm tra phiên bản: nếu chưa đổi, server trả 304. Trái lại, client đang tải tệp báo cáo lớn và đường truyền bị ngắt sau 8 MB; nếu server hỗ trợ byte range, client có thể yêu cầu các byte còn thiếu và nhận 206.
+For example, a sales system client already holds a 2 MB product catalog. Instead of re-downloading it every time the app opens, it sends a version-check condition: if unchanged, the server returns 304. Conversely, the client is downloading a large report file and the connection drops after 8 MB; if the server supports byte ranges, the client can request the remaining bytes and receive 206.
 
-**304 và 206 không phải hai cách gọi cùng một thứ.** Mã 304 nói về **xác thực một biểu diễn đã có**; mã 206 nói về **nội dung được chuyển giao một phần**. Cả hai cần được hiểu cùng request headers, response headers, cache, quyền truy cập và chính sách API.
+**304 and 206 are not two ways of calling the same thing.** Code 304 concerns **validating an already-held representation**; code 206 concerns **partially transferred content**. Both must be understood alongside request headers, response headers, caching, access control, and API policy.
 
-Bài học thuộc chương **“Mã trạng thái HTTP và metadata của phản hồi”** trong module **INTEGRATION_API_FUNDAMENTALS**, nơi API được xem như **hợp đồng giao tiếp giữa các hệ thống**. Để tích hợp đúng, không thể chỉ đọc status: còn phải phân tích `ETag`, `If-None-Match`, `Range`, `Content-Range`, `Cache-Control`, `Vary`, lỗi và khả năng phục hồi.
+This lesson belongs to the **“HTTP Status Codes and Response Metadata”** chapter in the **INTEGRATION_API_FUNDAMENTALS** module, where an API is treated as a **communication contract between systems**. To integrate properly, you cannot read only the status: you must also analyze `ETag`, `If-None-Match`, `Range`, `Content-Range`, `Cache-Control`, `Vary`, errors, and recoverability.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khi nào server trả 304, vì sao **304 không có response body**, và client lấy dữ liệu từ đâu.
-- Phân biệt `ETag`/`If-None-Match` với `Last-Modified`/`If-Modified-Since`.
-- Đọc và tạo ví dụ byte range bằng `Range`, `Content-Range`, `Accept-Ranges` và 206.
-- Hiểu 200, 206, 304 và 416 trong các luồng cache, tải tệp và tải tiếp.
-- Thiết kế client an toàn với thay đổi phiên bản tài nguyên, quyền truy cập và phản hồi không đúng kỳ vọng.
-- Đặt các cam kết về cache/range vào tài liệu API và kiểm thử hợp đồng.
+- Explain when a server returns 304, why **304 has no response body**, and where the client gets the data from.
+- Distinguish `ETag`/`If-None-Match` from `Last-Modified`/`If-Modified-Since`.
+- Read and construct byte-range examples using `Range`, `Content-Range`, `Accept-Ranges`, and 206.
+- Understand 200, 206, 304, and 416 across caching, file download, and resumable download flows.
+- Design clients safely with respect to resource version changes, access permissions, and unexpected responses.
+- Document cache/range commitments in API specs and contract tests.
 
-## 2. Bản đồ nhanh: 200, 206, 304 và 416
+## 2. Quick map: 200, 206, 304, and 416
 
-| Status | Thường xuất hiện khi | Có body biểu diễn? | Điều client nên làm |
+| Status | Typically appears when | Representation body present? | What the client should do |
 | --- | --- | --- | --- |
-| **200 OK** | GET thành công, server trả toàn bộ biểu diễn đã chọn | Có, đối với GET thông thường | Đọc và lưu/thay thế nội dung theo metadata |
-| **206 Partial Content** | GET có `Range` hợp lệ được server đáp ứng toàn bộ hoặc một phần | Có, nhưng chỉ là những khoảng được công bố | Xác minh `Content-Range`, ghép/lưu đúng vị trí |
-| **304 Not Modified** | GET/HEAD có điều kiện cho thấy bản biểu diễn đã lưu vẫn phù hợp | **Không** | Dùng bản đã lưu, cập nhật metadata cache |
-| **416 Range Not Satisfiable** | Range không thể đáp ứng theo quy tắc xử lý range | Có thể có body lỗi | Xác minh kích thước, phiên bản và yêu cầu lại cho phù hợp |
+| **200 OK** | GET succeeds and server returns the full selected representation | Yes, for normal GET | Read and store/replace content per metadata |
+| **206 Partial Content** | GET with valid `Range` is satisfied in full or in part by the server | Yes, but only the declared ranges | Verify `Content-Range`, assemble/write at the right offsets |
+| **304 Not Modified** | Conditional GET/HEAD shows the stored representation is still suitable | **No** | Use stored copy, update cache metadata |
+| **416 Range Not Satisfiable** | Range cannot be satisfied under range processing rules | May include error body | Verify size and version, and re-request appropriately |
 
-Những khẳng định quan trọng:
+Key statements:
 
-- **206 thuộc nhóm 2xx**, nghĩa là request lấy một phần nội dung đã được thực hiện thành công theo chính sách range.
-- **304 thuộc nhóm 3xx**, nhưng **không phải redirect đến một URL mới**. Nó báo rằng biểu diễn đã lưu có thể được tái sử dụng theo ngữ nghĩa xác thực cache.
-- **416 thuộc nhóm 4xx**, thường xuất hiện khi client yêu cầu một khoảng nằm ngoài nội dung hiện tại.
-- **206 không phải “JSON có ít item hơn”**. Đó là cơ chế *range requests* ở tầng HTTP; phân trang của API là một hợp đồng khác, thường vẫn trả 200.
+- **206 belongs to 2xx**, meaning a partial content request succeeded under range policy.
+- **304 belongs to 3xx**, yet it is **not a redirect to a new URL**. It indicates that a stored representation can be reused under cache validation semantics.
+- **416 belongs to 4xx**, typically appearing when the client requests a range outside the current content.
+- **206 is not “JSON with fewer items”**. It is an HTTP-layer *range requests* mechanism; API pagination is a different contract and normally still returns 200.
 
-## 3. Kiến thức nền: representation, validator và cache
+## 3. Background: representation, validator, and cache
 
-### 3.1. Tài nguyên và biểu diễn được chọn
+### 3.1. Resource and selected representation
 
-Một URL như `/v1/catalog` nhận diện tài nguyên danh mục. Tài nguyên có thể được biểu diễn bằng JSON, XML hoặc định dạng khác. HTTP gọi nội dung phù hợp với request và metadata liên quan là **selected representation**.
+A URL such as `/v1/catalog` identifies the catalog resource. That resource may be represented in JSON, XML, or another format. HTTP calls the content matching the request and its associated metadata the **selected representation**.
 
-Khi client nhận:
+When a client receives:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
@@ -69,51 +69,51 @@ Date: Fri, 27 Nov 2026 09:00:00 GMT
 }
 ~~~
 
-nó nhận **body** và một số **metadata**. `Cache-Control: public, max-age=60` là chính sách cache minh họa: một cache được phép lưu phù hợp có thể xem response là *fresh* trong khoảng thời gian quy định, xét theo các quy tắc tính tuổi cache của HTTP. `ETag` là validator cho biểu diễn đã chọn.
+it receives a **body** and **metadata**. `Cache-Control: public, max-age=60` is an illustrative caching policy: a conforming cache permitted to store it may consider the response *fresh* for the specified period, subject to HTTP cache age calculation rules. `ETag` is the validator for the selected representation.
 
-Sau khi response không còn fresh, client/cache có thể **xác thực lại** thay vì tự động tải toàn bộ body.
+Once the response is no longer fresh, the client/cache can **revalidate** instead of automatically downloading the entire body.
 
-### 3.2. Validator dùng để làm gì?
+### 3.2. What is a validator for?
 
-**Validator** giúp bên gọi kiểm tra một representation đã biết còn tương ứng với bản hiện tại hay không.
+A **validator** lets the caller check whether a known representation still corresponds to the current one.
 
-| Validator | Response header | Request header thường dùng | Cách hiểu |
+| Validator | Response header | Common request header | How to interpret |
 | --- | --- | --- | --- |
-| **Entity tag** | `ETag: "catalog-v42"` | `If-None-Match: "catalog-v42"` | Kiểm tra so khớp entity tag |
-| **Thời điểm sửa đổi** | `Last-Modified: Fri, 27 Nov 2026 08:58:00 GMT` | `If-Modified-Since: Fri, 27 Nov 2026 08:58:00 GMT` | Kiểm tra biểu diễn có được sửa đổi sau mốc thời gian không |
+| **Entity tag** | `ETag: "catalog-v42"` | `If-None-Match: "catalog-v42"` | Check entity tag match |
+| **Modification time** | `Last-Modified: Fri, 27 Nov 2026 08:58:00 GMT` | `If-Modified-Since: Fri, 27 Nov 2026 08:58:00 GMT` | Check whether representation was modified after timestamp |
 
-`ETag` là một opaque validator: client không nên giả định chuỗi `"catalog-v42"` là phiên bản số có thể cộng/trừ. Server có thể tạo ETag từ hash, version hoặc cơ chế nội bộ; client chỉ cần bảo toàn và dùng đúng theo hợp đồng HTTP.
+`ETag` is an opaque validator: the client must not assume `"catalog-v42"` is a numeric version it can increment or decrement. The server may generate an ETag from a hash, version, or internal mechanism; the client simply preserves and uses it per the HTTP contract.
 
-Entity tag có thể là:
+An entity tag can be:
 
-- **Strong ETag** như `"catalog-v42"`: dùng trong so sánh mạnh về tính tương đương biểu diễn.
-- **Weak ETag** như `W/"catalog-v42"`: phục vụ xác thực ngữ nghĩa trong những trường hợp cho phép khác biệt nhỏ ở byte-level.
+- **Strong ETag**, e.g. `"catalog-v42"`: used in strong comparison for representation equivalence.
+- **Weak ETag**, e.g. `W/"catalog-v42"`: used for semantic validation in cases allowing minor byte-level differences.
 
-`If-None-Match` khi dùng với GET/HEAD áp dụng **weak comparison** theo HTTP semantics. Ngược lại, `If-Match` cho các điều kiện ghi thường dựa trên **strong comparison**; `If-Range` với entity tag cũng đòi hỏi validator mạnh thích hợp. Không coi strong/weak là hai cách viết tùy ý có thể hoán đổi.
+`If-None-Match` used with GET/HEAD applies **weak comparison** per HTTP semantics. Conversely, `If-Match` for write conditions typically relies on **strong comparison**; `If-Range` with an entity tag also requires an appropriate strong validator. Do not treat strong and weak as interchangeable notations.
 
-### 3.3. Cache tươi, cache cũ và xác thực lại
+### 3.3. Fresh cache, stale cache, and revalidation
 
 ~~~text
 Client/Cache                        Origin API
      |                                  |
      |--- GET /catalog ---------------->|
-     |<-- 200 + body + ETag ------------| lưu biểu diễn
+     |<-- 200 + body + ETag ------------| store representation
      |                                  |
-     |   Trong thời gian còn fresh      |
-     |--- đọc bản cache --------------->| (không cần liên hệ origin)
+     |   While still fresh              |
+     |--- read cached copy ------------>| (no need to contact origin)
      |                                  |
-     |   Khi cần xác thực lại           |
+     |   When revalidation is needed    |
      |--- GET + If-None-Match --------->|
-     |<-- 304 + metadata, không body ---| dùng lại body đã lưu
+     |<-- 304 + metadata, no body ------| reuse stored body
 ~~~
 
-**Cache có dữ liệu** là điều kiện rất quan trọng của cách dùng 304: nếu client nhận 304 mà **không còn body tương ứng**, nó không thể dùng status 304 như một tài liệu JSON rỗng để hiển thị kết quả. Cần bỏ điều kiện thích hợp và yêu cầu lại biểu diễn đầy đủ, theo chính sách cache.
+**Having cached data** is a critical prerequisite for using 304: if a client receives 304 and **no longer holds the corresponding body**, it cannot treat status 304 as an empty JSON document for display. It must drop the relevant condition and re-request the full representation, per cache policy.
 
-## 4. Mã 304 Not Modified: không truyền lại body đã có
+## 4. Code 304 Not Modified: avoiding re-transmission of existing body
 
-### 4.1. Luồng ETag và If-None-Match
+### 4.1. ETag and If-None-Match flow
 
-Bước 1: client lấy dữ liệu, lưu body và ETag:
+Step 1: the client fetches the data, storing the body and ETag:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
@@ -134,7 +134,7 @@ ETag: "catalog-v42"
 }
 ~~~
 
-Bước 2: sau khi bản lưu cần xác thực, client hỏi liệu entity tag còn khớp:
+Step 2: once the stored copy needs validation, the client asks whether the entity tag still matches:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
@@ -142,7 +142,7 @@ Accept: application/json
 If-None-Match: "catalog-v42"
 ~~~
 
-Bước 3: nếu điều kiện khớp và yêu cầu không cần body mới, server trả:
+Step 3: if the condition matches and no new body is needed, the server returns:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -151,7 +151,7 @@ ETag: "catalog-v42"
 Cache-Control: public, max-age=60
 ~~~
 
-**Không có body trong phản hồi 304**. Client dùng bản JSON của response 200 đã lưu và cập nhật metadata cache theo các quy tắc phù hợp. Nếu tài nguyên đã thay đổi, server trả **200 OK với body mới** và validator thích hợp:
+**There is no body in a 304 response.** The client uses the JSON body stored from the 200 response and updates cache metadata according to applicable rules. If the resource changed, the server returns **200 OK with the new body** and appropriate validator:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -168,19 +168,19 @@ Cache-Control: public, max-age=60
 }
 ~~~
 
-Đừng viết client theo kiểu `if (status == 304) JSON.parse(body)`. Response 304 không phải nơi chứa dữ liệu JSON, và parser nên được gọi trên **body đã lưu** hoặc body mới của 200.
+Do not write client code like `if (status == 304) JSON.parse(body)`. A 304 response does not carry JSON data, and the parser must run on the **stored body** or the new 200 body.
 
-### 4.2. Khi nào 304 có thể xảy ra?
+### 4.2. When can 304 occur?
 
-304 là phản hồi cho **GET hoặc HEAD có điều kiện**, thường khi `If-None-Match` hoặc `If-Modified-Since` cho thấy biểu diễn hiện hành không cần truyền lại. HTTP không cho phép lấy 304 như một câu trả lời tùy ý cho mọi phương thức.
+304 is a response to a **conditional GET or HEAD**, typically when `If-None-Match` or `If-Modified-Since` shows the current representation does not need to be re-transmitted. HTTP does not allow returning 304 arbitrarily for every method.
 
-Ví dụ, với **GET/HEAD** có `If-None-Match` khớp, 304 là kết quả phù hợp. Với **phương thức khác** có `If-None-Match` khớp (chẳng hạn PUT create-only dùng `If-None-Match: *` khi tài nguyên đã tồn tại), điều kiện không đạt thường dẫn đến **412 Precondition Failed**, không phải 304.
+For instance, with **GET/HEAD** having a matching `If-None-Match`, 304 is the appropriate outcome. With **other methods** having a matching `If-None-Match` (such as create-only PUT using `If-None-Match: *` when the resource already exists), failing the condition typically yields **412 Precondition Failed**, not 304.
 
-Cũng không nên hiểu “Not Modified” là tài nguyên không bao giờ thay đổi. Nó chỉ có nghĩa: **trong ngữ cảnh request và validator đang được đánh giá, không cần truyền biểu diễn mới**.
+Also do not interpret “Not Modified” as meaning the resource never changes. It only means: **in the context of the request and validator being evaluated, no new representation needs to be transferred**.
 
-### 4.3. Xác thực bằng Last-Modified và If-Modified-Since
+### 4.3. Validating with Last-Modified and If-Modified-Since
 
-Khi server cung cấp thời gian sửa đổi:
+When the server supplies a modification time:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -191,52 +191,52 @@ Cache-Control: public, max-age=60
 { "version": 42 }
 ~~~
 
-client có thể gửi:
+the client can send:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
 If-Modified-Since: Fri, 27 Nov 2026 08:58:00 GMT
 ~~~
 
-Nếu trạng thái thời gian phù hợp, server có thể trả 304. Nếu không, trả 200 với biểu diễn hiện hành.
+If the time condition matches, the server can return 304. Otherwise, it returns 200 with the current representation.
 
-Thời gian sửa đổi có **độ phân giải và giới hạn**: nhiều thay đổi nhanh có thể xảy ra trong cùng giây; đồng hồ các thành phần có thể không hoàn hảo. Khi API hỗ trợ ETag thích hợp, ETag thường là lựa chọn đáng tin cậy hơn cho xác thực biểu diễn.
+Modification timestamps have **resolution and limitations**: multiple rapid updates may occur within the same second, and clocks across components may drift. When an API supports appropriate ETags, ETag is generally the more reliable choice for representation validation.
 
-Nếu request có **cả** `If-None-Match` và `If-Modified-Since`, server có hỗ trợ đúng phải đánh giá **`If-None-Match`** và bỏ qua `If-Modified-Since` theo thứ tự ưu tiên trong HTTP semantics. Client không nên tạo logic mâu thuẫn bằng cách tự coi hai điều kiện luôn có trọng số ngang nhau.
+If a request includes **both** `If-None-Match` and `If-Modified-Since`, a conforming server must evaluate **`If-None-Match`** and ignore `If-Modified-Since` per HTTP semantics precedence. Clients should not invent conflicting logic by treating both conditions as always having equal weight.
 
-### 4.4. Metadata đi kèm 304
+### 4.4. Metadata accompanying 304
 
-304 không có body nhưng vẫn có **response headers quan trọng**. Theo HTTP semantics, server tạo 304 phải gửi các header thích hợp trong nhóm `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires`, `Vary` nếu những header đó sẽ được gửi trong response 200 tương ứng. Metadata giúp cache cập nhật bản đã lưu.
+304 has no body, yet still carries **important response headers**. Under HTTP semantics, a server generating 304 must send any applicable headers among `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires`, and `Vary` that would have been sent in the corresponding 200 response. Metadata allows caches to update stored entries.
 
-| Header | Mục đích |
+| Header | Purpose |
 | --- | --- |
-| `ETag` | Validator của representation hiện tại |
-| `Cache-Control` | Quy tắc cache/tái sử dụng response |
-| `Date` | Thời điểm tạo response, hỗ trợ tính tuổi cache |
-| `Expires` | Thời điểm hết freshness khi dùng cơ chế này |
-| `Vary` | Chỉ rõ request headers ảnh hưởng lựa chọn representation |
-| `Content-Location` | Thông tin về vị trí representation khi có |
+| `ETag` | Validator of the current representation |
+| `Cache-Control` | Rules for caching/reusing the response |
+| `Date` | Response generation time, assisting cache age calculation |
+| `Expires` | Freshness expiration time when using this mechanism |
+| `Vary` | Specifies request headers affecting representation selection |
+| `Content-Location` | Location info of the representation when present |
 
-**Không gửi representation body với 304.** `Content-Length` trong 304, nếu được gửi, chịu ràng buộc đặc biệt của HTTP về độ dài của nội dung giả định trong response 200 tương ứng; nó **không có nghĩa có một body dài như vậy kèm 304**. Để tránh nhầm lẫn trong ví dụ cơ bản, có thể bỏ `Content-Length` khỏi 304.
+**Do not send a representation body with 304.** `Content-Length` in 304, if sent, is subject to specific HTTP constraints regarding the length of the hypothetical content in the corresponding 200 response; it **does not mean such a body accompanies 304**. To avoid confusion in basic examples, `Content-Length` may be omitted from 304.
 
-### 4.5. `Cache-Control: no-cache` không phải `no-store`
+### 4.5. `Cache-Control: no-cache` is not `no-store`
 
-Hai chỉ thị dễ bị hiểu sai:
+Two directives often misunderstood:
 
-- **`no-cache`** không có nghĩa cấm lưu. Nó yêu cầu cache **không được dùng bản đã lưu để đáp ứng request tiếp theo nếu chưa xác thực thành công** với origin.
-- **`no-store`** yêu cầu cache **không lưu response** theo quy tắc của chỉ thị. Một client không có body được phép lưu sẽ không có lợi ích thông thường của luồng nhận 304 rồi lấy body trong cache.
+- **`no-cache`** does not forbid storage. It requires caches **not to use a stored copy to satisfy a subsequent request without successful revalidation** with the origin.
+- **`no-store`** instructs caches **not to store the response** per the directive's rules. A client without a permitted stored body will not gain the usual benefit of receiving 304 and reading the body from cache.
 
-Với dữ liệu cá nhân, cần xem `private`, `no-store` và chính sách xác thực phù hợp. `public` trong ví dụ catalog chỉ hợp lý nếu dữ liệu thực sự có thể chia sẻ và cache công khai.
+For personal data, evaluate `private`, `no-store`, and applicable authorization policies. `public` in the catalog example is only appropriate if the data can genuinely be shared and cached publicly.
 
-## 5. Mã 206 Partial Content: server trả đúng đoạn được yêu cầu
+## 5. Code 206 Partial Content: server returns the exact requested slice
 
-**206 Partial Content** xuất hiện khi server thực hiện thành công một **range request** của GET. Ví dụ một tệp dài 26 byte, nội dung ASCII là:
+**206 Partial Content** occurs when the server successfully fulfills a GET **range request**. Consider a 26-byte file whose ASCII content is:
 
 ~~~text
 ABCDEFGHIJKLMNOPQRSTUVWXYZ
 ~~~
 
-Client muốn byte từ vị trí 10 đến vị trí 19 (đếm từ 0) thay vì tải cả 26 byte:
+The client wants bytes from position 10 to position 19 (0-indexed) instead of downloading all 26 bytes:
 
 ~~~http
 GET /v1/files/file-01/content HTTP/1.1
@@ -246,7 +246,7 @@ Range: bytes=10-19
 Accept-Encoding: identity
 ~~~
 
-Nếu server hỗ trợ byte range và điều kiện phù hợp, phản hồi:
+If the server supports byte ranges and conditions are met, it responds:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -259,50 +259,50 @@ ETag: "file-01-v7"
 KLMNOPQRST
 ~~~
 
-Giải nghĩa:
+Explanation:
 
-- `Range: bytes=10-19` yêu cầu **từ byte 10 tới byte 19, tính cả hai đầu**.
-- `Content-Range: bytes 10-19/26` thông báo khoảng thực tế của representation: bắt đầu 10, kết thúc 19, tổng độ dài 26 byte.
-- `Content-Length: 10` là số byte của **body đang gửi trong response này**, không phải tổng kích thước tệp.
-- Body `KLMNOPQRST` đúng 10 ký tự ASCII, tương ứng 10 byte.
-- `Accept-Ranges: bytes` công bố server có thể hỗ trợ đơn vị range `bytes`; header này không bắt buộc phải có ở mọi response hỗ trợ range.
-- `ETag` giúp nhận diện phiên bản representation; quan trọng khi tải nhiều đoạn để ghép lại.
+- `Range: bytes=10-19` requests **bytes 10 through 19, inclusive**.
+- `Content-Range: bytes 10-19/26` declares the actual span within the representation: start 10, end 19, total length 26 bytes.
+- `Content-Length: 10` is the byte count of the **body transmitted in this response**, not the total file size.
+- Body `KLMNOPQRST` is exactly 10 ASCII characters, corresponding to 10 bytes.
+- `Accept-Ranges: bytes` advertises that the server can support the `bytes` range unit; this header is not strictly mandatory on every range-supporting response.
+- `ETag` identifies the representation version; critical when downloading multiple chunks for reassembly.
 
-**206 không có nghĩa server chỉ trả “một số field” trong JSON.** HTTP byte range là các vị trí byte của representation, không biết gì về cấu trúc câu lệnh SQL, các trường JSON hay nghiệp vụ đơn hàng.
+**206 does not mean the server returns only “some fields” in JSON.** HTTP byte ranges refer to byte offsets of the representation, unaware of SQL query structure, JSON fields, or order business logic.
 
-### 5.1. Cú pháp Range thường gặp
+### 5.1. Common Range syntax
 
-Với representation dài 26 byte:
+For a 26-byte representation:
 
-| Request header | Ý nghĩa | Phần được yêu cầu |
+| Request header | Meaning | Requested slice |
 | --- | --- | --- |
-| `Range: bytes=0-9` | 10 byte đầu tiên | `ABCDEFGHIJ` |
-| `Range: bytes=10-19` | Byte 10 tới 19 | `KLMNOPQRST` |
-| `Range: bytes=20-` | Từ byte 20 tới hết | `UVWXYZ` |
-| `Range: bytes=-5` | 5 byte cuối | `VWXYZ` |
-| `Range: bytes=0-3,10-13` | Hai khoảng riêng | `ABCD` và `KLMN` |
+| `Range: bytes=0-9` | First 10 bytes | `ABCDEFGHIJ` |
+| `Range: bytes=10-19` | Bytes 10 through 19 | `KLMNOPQRST` |
+| `Range: bytes=20-` | From byte 20 to the end | `UVWXYZ` |
+| `Range: bytes=-5` | Last 5 bytes | `VWXYZ` |
+| `Range: bytes=0-3,10-13` | Two separate ranges | `ABCD` and `KLMN` |
 
-Đây là cú pháp **byte ranges** của HTTP. `bytes=0-9` có 10 byte vì điểm kết thúc **được tính vào khoảng**. Với request `bytes=-5`, dấu trừ biểu thị **suffix range**, không phải vị trí âm trong tệp.
+This is HTTP **byte ranges** syntax. `bytes=0-9` contains 10 bytes because the end offset **is inclusive**. In `bytes=-5`, the minus sign denotes a **suffix range**, not a negative file offset.
 
-### 5.2. Một request Range không bảo đảm luôn nhận 206
+### 5.2. A Range request does not guarantee receiving 206
 
-Server có thể **bỏ qua Range** và trả **200 OK với toàn bộ representation**, chẳng hạn khi không hỗ trợ range hoặc quyết định không thực hiện yêu cầu range. Vì vậy client không được gửi `Range` rồi mặc định mọi response body là một đoạn cần nối thêm.
+A server may **ignore Range** and return **200 OK with the full representation**, for example if it does not support ranges or decides not to honor the range request. Therefore, a client must never send `Range` and blindly assume every response body is a chunk to append.
 
-Các lựa chọn cần phân biệt:
+Cases to distinguish:
 
 ~~~text
-GET không Range                    -> thường 200 + toàn bộ body
-GET Range hợp lệ được thực hiện    -> 206 + Content-Range + body phần
-GET Range bị bỏ qua               -> 200 + toàn bộ body
-GET Range không thể đáp ứng       -> có thể 416 theo HTTP semantics
-GET có điều kiện cache trùng      -> có thể 304 trước khi xét Range
+GET without Range                  -> typically 200 + full body
+GET valid Range honored            -> 206 + Content-Range + partial body
+GET Range ignored                  -> 200 + full body
+GET Range unsatisfiable            -> potentially 416 per HTTP semantics
+GET conditional cache match        -> potentially 304 before evaluating Range
 ~~~
 
-Trong thiết kế client, status **quyết định cách ghi dữ liệu**. Nối body của 200 vào đoạn đã lưu có thể tạo tệp bị trùng nội dung. Chỉ nối hoặc ghi vào vị trí được xác minh khi nhận 206 hợp lệ.
+In client design, the status **determines how data is written**. Appending a 200 body onto an already-saved chunk corrupts the file with duplicated content. Append or write to verified offsets only when receiving a valid 206.
 
-### 5.3. Accept-Ranges là tín hiệu khả năng, không phải bắt buộc
+### 5.3. Accept-Ranges is a capability hint, not a requirement
 
-Response toàn bộ tệp có thể kèm:
+A full-file response may include:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -314,33 +314,33 @@ ETag: "file-01-v7"
 ABCDEFGHIJKLMNOPQRSTUVWXYZ
 ~~~
 
-`Accept-Ranges: bytes` cho biết server hỗ trợ byte range cho tài nguyên. `Accept-Ranges: none` có thể thể hiện server không hỗ trợ range; server **không cần gửi `Accept-Ranges`** mới có thể xử lý `Range`. Client vẫn phải kiểm tra **kết quả thực tế** của request.
+`Accept-Ranges: bytes` indicates the server supports byte ranges for the resource. `Accept-Ranges: none` may indicate the server does not support ranges; a server **does not have to send `Accept-Ranges`** in order to process `Range`. The client must still check the **actual outcome** of the request.
 
-## 6. Content-Range: đọc đúng đoạn và kích thước
+## 6. Content-Range: reading the right slice and size
 
-Cấu trúc thông dụng:
+Common structure:
 
 ~~~text
 Content-Range: bytes <first>-<last>/<complete-length>
 ~~~
 
-Với `Content-Range: bytes 1000-1999/5000`:
+With `Content-Range: bytes 1000-1999/5000`:
 
-- Đoạn body đại diện cho byte từ **1000 đến 1999**, tức **1000 byte**.
-- Representation đầy đủ dài **5000 byte**.
-- Nếu mọi đoạn khác được ghép **đúng phiên bản** và **đúng vị trí**, client có thể tái tạo representation đầy đủ.
-- `Content-Length` (nếu có) mô tả **độ dài body truyền của response**, còn `complete-length` mô tả chiều dài representation đầy đủ.
+- The body segment represents bytes **1000 through 1999**, i.e. **1000 bytes**.
+- The full representation is **5000 bytes** long.
+- If all other segments are assembled from the **same version** at the **right offsets**, the client can reconstruct the full representation.
+- `Content-Length` (if present) describes the **length of the response body transferred**, whereas `complete-length` describes the total representation length.
 
 ### 6.1. 416 Range Not Satisfiable
 
-Nếu tệp chỉ có 26 byte mà client yêu cầu bắt đầu ở byte 100, không có byte nào để gửi:
+If a file is only 26 bytes long and the client requests starting at byte 100, there are no bytes to send:
 
 ~~~http
 GET /v1/files/file-01/content HTTP/1.1
 Range: bytes=100-
 ~~~
 
-Một phản hồi phù hợp là:
+An appropriate response is:
 
 ~~~http
 HTTP/1.1 416 Range Not Satisfiable
@@ -351,24 +351,24 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/range-not-satisfiable",
   "title": "Requested range not satisfiable",
   "status": 416,
-  "detail": "Khoảng byte yêu cầu không nằm trong representation hiện tại."
+  "detail": "The requested byte range is outside the current representation."
 }
 ~~~
 
-`Content-Range: bytes */26` thông báo **độ dài hiện tại** là 26, không phải một đoạn `start-end` được truyền. 416 có thể xảy ra khi client lưu nhầm offset, nội dung đã thay đổi hoặc yêu cầu không thể được đáp ứng. Client nên xác minh metadata và trạng thái tệp, không lặp vô hạn chính `Range` sai.
+`Content-Range: bytes */26` reports the **current length** of 26, rather than a transferred `start-end` span. 416 can happen when a client saved a stale offset, the content changed, or the request cannot be satisfied. The client should verify metadata and file state rather than infinitely retrying the same invalid `Range`.
 
-Lưu ý rằng response 416 có thể chứa body mô tả lỗi hoặc không; client không nên bắt buộc mọi server trả cùng cấu trúc JSON lỗi.
+Note that a 416 response may or may not contain an error body; clients should not assume every server returns the same JSON error structure.
 
-### 6.2. Nhiều range và multipart/byteranges
+### 6.2. Multiple ranges and multipart/byteranges
 
-HTTP cho phép một request yêu cầu nhiều khoảng:
+HTTP allows a single request to ask for multiple ranges:
 
 ~~~http
 GET /v1/files/file-01/content HTTP/1.1
 Range: bytes=0-3,10-13
 ~~~
 
-Server có thể trả **206 với body dạng multipart/byteranges**:
+The server may return **206 with a multipart/byteranges body**:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -387,15 +387,15 @@ KLMN
 --RANGE_DEMO--
 ~~~
 
-Mỗi phần có `Content-Range` riêng và cần được xử lý theo quy tắc multipart. Ví dụ chỉ minh họa cấu trúc dễ đọc; trên đường truyền thật, dấu phân cách và các phần dùng định dạng dòng phù hợp MIME/HTTP.
+Each part has its own `Content-Range` and must be parsed according to multipart rules. The example only illustrates a readable structure; on the wire, boundaries and parts use MIME/HTTP line formatting.
 
-Server **không buộc phải trả mỗi khoảng đúng như client liệt kê**. Nó có thể gộp khoảng, từ chối yêu cầu nhiều range bất hợp lý hoặc chọn trả full 200 khi thích hợp. Client tải tệp đơn giản thường chỉ cần **một khoảng mỗi lần**, giúp giảm độ phức tạp của xử lý multipart.
+The server **is not required to return each range exactly as listed by the client**. It may coalesce ranges, reject abusive multi-range requests, or choose to return a full 200 when appropriate. Simple download clients usually request **one range at a time**, reducing multipart parsing complexity.
 
-## 7. 206 và tải tiếp: If-Range ngăn ghép hai phiên bản khác nhau
+## 7. 206 and resumable downloads: If-Range prevents mixing two versions
 
-Đây là tình huống có rủi ro lớn. Giả sử client tải được 10 byte đầu `ABCDEFGHIJ` từ representation có ETag `"file-01-v7"`. Trong lúc ngắt kết nối, server thay nội dung tệp sang phiên bản khác. Nếu client tiếp tục lấy từ byte 10 của **phiên bản mới** rồi nối vào 10 byte cũ, tệp có thể bị hỏng mà khó phát hiện.
+This is a high-risk scenario. Suppose a client downloads the first 10 bytes `ABCDEFGHIJ` from a representation with ETag `"file-01-v7"`. During a disconnect, the server updates the file to a new version. If the client resumes from byte 10 of the **new version** and appends it to the old 10 bytes, the file can become silently corrupted.
 
-HTTP cung cấp **`If-Range`** để nói: “Chỉ trả range nếu representation còn khớp validator tôi có; nếu không, trả toàn bộ representation”.
+HTTP provides **`If-Range`** to express: “Return the range only if the representation still matches the validator I have; otherwise, return the entire representation.”
 
 ~~~http
 GET /v1/files/file-01/content HTTP/1.1
@@ -404,7 +404,7 @@ If-Range: "file-01-v7"
 Accept-Encoding: identity
 ~~~
 
-**Khi validator khớp và range được hỗ trợ:**
+**When the validator matches and ranges are supported:**
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -416,9 +416,9 @@ ETag: "file-01-v7"
 KLMNOPQRSTUVWXYZ
 ~~~
 
-Client nối hoặc ghi đoạn 16 byte vào sau 10 byte đầu của **đúng phiên bản**; tệp hoàn chỉnh là `ABCDEFGHIJKLMNOPQRSTUVWXYZ`.
+The client appends or writes the 16-byte segment after the first 10 bytes of the **exact same version**; the complete file is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`.
 
-**Khi validator không khớp:** server bỏ qua `Range` và trả **200 OK với representation đầy đủ hiện tại**, thay vì trả đoạn thuộc phiên bản mới để client ghép nhầm.
+**When the validator does not match:** the server ignores `Range` and returns **200 OK with the current full representation**, instead of returning a slice from the new version for the client to mis-assemble.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -429,57 +429,57 @@ Content-Length: 26
 ABCDEFGHIJKLMNOPQRSTUVWXYZ
 ~~~
 
-Body minh họa ở 200 có cùng chữ để đơn giản, nhưng ETag đã đổi; trong thực tế nội dung mới có thể khác. **Client phải thay bản cũ bằng body đầy đủ**, không nối vào dữ liệu còn dang dở.
+The illustrative 200 body uses the same letters for simplicity, but the ETag changed; in practice the new content may differ. **The client must replace the old copy with the full body**, never appending to partial stale data.
 
-### 7.1. Vì sao cần strong ETag cho If-Range?
+### 7.1. Why does If-Range need a strong ETag?
 
-`If-Range` có thể dùng entity tag hoặc HTTP-date theo các điều kiện của HTTP semantics. Khi dùng entity tag, client **không được gửi weak entity tag** như `W/"file-01-v7"` trong `If-Range`, vì việc ghép byte đòi hỏi kiểm tra chính xác biểu diễn. Nên dùng strong ETag do server cung cấp; chỉ dùng HTTP-date khi đó là validator phù hợp theo quy tắc HTTP.
+`If-Range` may use an entity tag or an HTTP-date per HTTP semantics. When using an entity tag, the client **must not send a weak entity tag** like `W/"file-01-v7"` in `If-Range`, because byte reassembly requires exact representation matching. Use the strong ETag provided by the server; use HTTP-date only when it is a valid validator under HTTP rules.
 
-So sánh:
+Comparison:
 
-| Header | Mục đích | Hành vi khi không khớp |
+| Header | Purpose | Behavior on mismatch |
 | --- | --- | --- |
-| `If-None-Match` trên GET | “Tôi có representation này; nếu còn trùng thì không cần body” | Thường trả 200 với body mới |
-| `If-Match` trên thao tác ghi | “Chỉ ghi nếu phiên bản tôi biết còn đúng” | Thường trả 412 |
-| `If-Range` cùng `Range` | “Chỉ lấy đoạn nếu nội dung chưa đổi; nếu đổi, lấy toàn bộ” | Thường trả 200 với toàn bộ nội dung |
+| `If-None-Match` on GET | “I have this representation; if it still matches, skip sending the body” | Typically returns 200 with the new body |
+| `If-Match` on write operations | “Write only if the version I know is still current” | Typically returns 412 |
+| `If-Range` with `Range` | “Return the slice only if content hasn't changed; if changed, return all” | Typically returns 200 with full content |
 
-Không thể thay `If-Range` bằng `If-None-Match` rồi kỳ vọng tải tiếp giống hệt. Chúng giải quyết **những điều kiện khác nhau**.
+You cannot substitute `If-None-Match` for `If-Range` and expect identical resume behavior. They evaluate **different conditions**.
 
-### 7.2. Thuật toán client tải tiếp an toàn
+### 7.2. Safe resumable download client algorithm
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ~~~text
-1. Tải lần đầu:
-   - Nhận 200 và lưu từng byte thành công.
-   - Lưu URI, độ dài đã nhận, strong ETag nếu có.
+1. Initial download:
+   - Receive 200 and save bytes successfully.
+   - Persist URI, bytes received, strong ETag if present.
 
-2. Khi bị ngắt:
-   - Nếu có strong ETag phù hợp, gửi Range: bytes=<offset>-
-     cùng If-Range: "<etag>".
-   - Nếu không có validator đáng tin, cân nhắc tải lại toàn bộ
-     thay vì ghép mù hai phiên bản.
+2. Upon interruption:
+   - If a suitable strong ETag exists, send Range: bytes=<offset>-
+     with If-Range: "<etag>".
+   - If no reliable validator is available, consider restarting full download
+     instead of blindly splicing two versions.
 
-3. Nhận response:
-   - 206: xác minh Content-Range bắt đầu đúng offset và
-          tổng chiều dài/validator phù hợp trước khi ghép.
-   - 200: bỏ đoạn tạm hoặc khởi tạo lại tệp; ghi body đầy đủ.
-   - 416: kiểm tra offset/kích thước và trạng thái phiên bản.
-   - 401/403: giải quyết quyền; không coi đây là dữ liệu tệp.
-   - 429/503: theo chính sách retry/backoff, có giới hạn.
+3. Handle response:
+   - 206: verify Content-Range starts at exact offset and
+          total length/validator match before appending.
+   - 200: discard temp chunk or reset file; write full body.
+   - 416: inspect offset/size and version state.
+   - 401/403: resolve authorization; do not treat as file data.
+   - 429/503: follow bounded retry/backoff policy.
 
-4. Sau khi hoàn tất:
-   - Xác nhận tổng số byte và kiểm tra checksum/digest nếu
-     hợp đồng có cung cấp cơ chế kiểm tra toàn vẹn.
+4. Upon completion:
+   - Verify total byte count and check checksum/digest if
+     the contract provides an integrity check mechanism.
 ~~~
 
-Client không nên chỉ kiểm tra `Content-Length` rồi tin dữ liệu đúng vị trí. Với 206, **`Content-Range` là metadata thiết yếu** để diễn giải đoạn nhận được.
+The client should not check only `Content-Length` and assume the bytes are at the right position. With 206, **`Content-Range` is essential metadata** for interpreting the received segment.
 
-## 8. 304 và 206 khi cùng có điều kiện trong một request
+## 8. 304 and 206 when combined with conditions in one request
 
-HTTP có quy tắc thứ tự xử lý **conditional requests** và **range requests**. Về ý tưởng: server đánh giá các điều kiện áp dụng cho request trước; chỉ xét Range khi các điều kiện cho phép tiếp tục xử lý như GET bình thường.
+HTTP defines evaluation precedence between **conditional requests** and **range requests**. Conceptually: the server evaluates the request's preconditions first; it considers Range only if conditions allow proceeding as a normal GET.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/files/file-01/content HTTP/1.1
@@ -487,50 +487,50 @@ If-None-Match: "file-01-v7"
 Range: bytes=10-19
 ~~~
 
-Nếu `If-None-Match` khớp biểu diễn hiện tại và điều kiện GET dẫn tới **304**, server không thực hiện gửi khoảng byte 206 chỉ vì client cũng đính kèm `Range`. Client phải dùng body đã lưu tương ứng, không tìm `Content-Range` trong 304.
+If `If-None-Match` matches the current representation and the GET condition yields **304**, the server does not send a 206 byte range merely because the client also attached `Range`. The client must use its corresponding stored body and not look for `Content-Range` in 304.
 
-Nếu tài nguyên đã thay đổi nên `If-None-Match` không khớp, request có thể tiếp tục được xử lý; lúc đó `Range` có thể được xét, tùy server. Nhưng nếu client định **tải tiếp theo phiên bản cũ**, đây thường **không phải cách an toàn nhất**, vì có nguy cơ lấy một đoạn của biểu diễn mới. Hợp đồng tải tiếp nên dùng `If-Range` với validator mạnh khi có thể.
+If the resource changed so `If-None-Match` does not match, processing continues; `Range` may then be evaluated depending on the server. However, if the client intended to **resume the old version**, this is usually **not the safest approach**, as it risks receiving a slice of the new representation. A resume contract should use `If-Range` with a strong validator whenever possible.
 
-### 8.1. Lược đồ quyết định ở client
+### 8.1. Client decision diagram
 
 ~~~mermaid
 flowchart TD
-    A["GET request"] --> B{"Có cache validator?"}
-    B -->|"Có, cần xác thực"| C["If-None-Match hoặc If-Modified-Since"]
+    A["GET request"] --> B{"Have cache validator?"}
+    B -->|"Yes, need validation"| C["If-None-Match or If-Modified-Since"]
     C --> D{"Response?"}
-    D -->|"304"| E["Dùng body cache đã lưu, cập nhật metadata"]
-    D -->|"200"| F["Lưu body và validator mới"]
-    B -->|"Không, cần byte range"| G["Range; If-Range nếu tải tiếp"]
+    D -->|"304"| E["Use stored cache body, update metadata"]
+    D -->|"200"| F["Store new body and validator"]
+    B -->|"No, need byte range"| G["Range; If-Range if resuming"]
     G --> H{"Response?"}
-    H -->|"206"| I["Kiểm Content-Range, ghép đúng byte"]
-    H -->|"200"| J["Dùng toàn bộ body, không nối"]
-    H -->|"416"| K["Đọc lại kích thước/phiên bản"]
+    H -->|"206"| I["Check Content-Range, assemble exact bytes"]
+    H -->|"200"| J["Use full body, do not append"]
+    H -->|"416"| K["Re-read size/version"]
 ~~~
 
-Sơ đồ nhấn mạnh hai mục đích khác nhau: **xác thực bản cache** hoặc **lấy một phần representation**. Trong hệ thống thực tế, request có thể có nhiều điều kiện; cần tuân thủ chính xác HTTP semantics và thư viện HTTP mà client đang sử dụng.
+The diagram highlights two different goals: **validating a cached copy** versus **fetching a partial representation**. In real systems, a request can carry multiple conditions; strictly follow HTTP semantics and the behavior of the client's HTTP library.
 
-## 9. Metadata phải được hiểu đúng với biểu diễn và content coding
+## 9. Metadata must match the representation and content coding
 
-Một số metadata liên quan trực tiếp:
+Directly relevant metadata:
 
-| Header | Dùng với | Ý nghĩa cần hiểu |
+| Header | Used with | Meaning to understand |
 | --- | --- | --- |
-| `ETag` | 200, 206, 304 khi thích hợp | Validator cho selected representation |
-| `Last-Modified` | 200; điều kiện dùng để xác thực | Mốc sửa đổi được server công bố |
-| `Cache-Control` | 200/304 và response có thể cache | Quy tắc lưu và tái sử dụng |
-| `Vary` | Response có nhiều biến thể | Những request headers ảnh hưởng việc chọn representation |
-| `Range` | Request GET | Đơn vị và khoảng dữ liệu client yêu cầu |
-| `Content-Range` | Thường 206 hoặc 416 thích hợp | Vị trí đoạn/tổng độ dài hoặc kích thước hiện hành |
-| `Accept-Ranges` | Response | Tín hiệu server hỗ trợ đơn vị range |
-| `Content-Length` | Response khi phù hợp | Độ dài nội dung được truyền, không đồng nghĩa độ dài toàn resource |
-| `Content-Encoding` | Response | Content coding của representation |
-| `Content-Type` | Response có body | Media type của nội dung |
+| `ETag` | 200, 206, 304 when applicable | Validator for the selected representation |
+| `Last-Modified` | 200; validation conditions | Modification timestamp advertised by server |
+| `Cache-Control` | 200/304 and cacheable responses | Rules for storing and reusing |
+| `Vary` | Responses with multiple variants | Request headers affecting representation selection |
+| `Range` | GET requests | Unit and span of data requested by client |
+| `Content-Range` | Usually 206 or appropriate 416 | Segment offset/total length or current size |
+| `Accept-Ranges` | Responses | Signal that server supports range units |
+| `Content-Length` | Responses when appropriate | Transferred content length, not necessarily full resource length |
+| `Content-Encoding` | Responses | Content coding of the representation |
+| `Content-Type` | Responses with body | Media type of the content |
 
-### 9.1. Vary: cache phải chọn đúng biến thể
+### 9.1. Vary: cache must select the right variant
 
-Nếu API trả nội dung khác nhau theo `Accept-Language`, `Accept-Encoding` hoặc những request headers khác có ảnh hưởng representation, response có thể dùng `Vary` để cache không ghép nhầm các biến thể.
+If an API returns different content based on `Accept-Language`, `Accept-Encoding`, or other request headers influencing representation selection, the response can use `Vary` so caches do not mix up variants.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -539,136 +539,136 @@ Vary: Accept-Encoding
 ETag: "file-plain-v7"
 ~~~
 
-Một cache phải xét `Vary` theo quy tắc của HTTP, không tự ý dùng cùng bản lưu cho request chọn biểu diễn khác. Với dữ liệu theo người dùng hoặc tenant, còn phải áp dụng chính sách `Cache-Control` và phân quyền; `Vary` không phải phép thay thế cho chính sách bảo mật.
+A cache must inspect `Vary` per HTTP rules and not blindly serve the same stored entry to a request selecting a different representation. For per-user or per-tenant data, `Cache-Control` and access-control policies must also apply; `Vary` is no substitute for a security policy.
 
-### 9.2. Range và nén: byte thuộc representation nào?
+### 9.2. Range and compression: which representation do bytes belong to?
 
-Một lỗi triển khai thường gặp là lấy offset theo **tệp gốc không nén**, nhưng server lại trả biểu diễn có `Content-Encoding: gzip`. Trong HTTP, **byte ranges áp dụng cho các byte của selected representation**, bao gồm content coding áp dụng, không tự động là các byte của tài liệu gốc sau giải nén.
+A common implementation bug is computing offsets against the **uncompressed original file**, while the server returns a representation with `Content-Encoding: gzip`. In HTTP, **byte ranges apply to the bytes of the selected representation**, including any applied content coding, not automatically to the decoded source document bytes.
 
-Vì vậy:
+Therefore:
 
-- Nếu client tính offset trên nội dung không nén, cần có **hợp đồng và cách chọn biểu diễn phù hợp**, ví dụ yêu cầu `Accept-Encoding: identity` và kiểm tra response thực tế.
-- Server và client phải thống nhất cách diễn giải `ETag` đối với từng biểu diễn.
-- Không ghép byte của representation được nén theo cách khác với các byte đã tải từ representation không nén.
-- CDN/proxy có thể chuyển đổi hoặc chọn content coding; hãy kiểm tra `Content-Encoding`, `Vary`, validator và `Content-Range`, thay vì mặc định tất cả byte offset giống nhau.
+- If the client computes offsets on uncompressed content, it needs an **explicit contract and representation selection**, e.g. requesting `Accept-Encoding: identity` and verifying the actual response.
+- Server and client must agree on how `ETag` is interpreted per representation.
+- Never splice bytes from a differently compressed representation with bytes downloaded from an uncompressed representation.
+- CDNs/proxies may transform or choose content codings; inspect `Content-Encoding`, `Vary`, validator, and `Content-Range` rather than assuming all byte offsets are identical.
 
-`Accept-Encoding: identity` là một yêu cầu lựa chọn biểu diễn, **không bảo đảm vô điều kiện** server sẽ trả kiểu không nén mà client muốn. Client phải xác minh response thật.
+`Accept-Encoding: identity` is a representation preference request, **not an unconditional guarantee** that the server will return the uncompressed form the client wants. The client must verify the actual response.
 
-## 10. Cache và 206: có thể lưu một phần nhưng không được giả là toàn bộ
+## 10. Caching and 206: partial responses may be cached, never mistaken for full
 
-Một cache có thể lưu partial responses theo các quy tắc HTTP thích hợp. Nhưng **body của 206 không phải biểu diễn đầy đủ**, và client không được coi nó là 200 chỉ vì có thể parse một số byte.
+A cache may store partial responses per applicable HTTP rules. However, **a 206 body is not a full representation**, and a client must not treat it as a 200 simply because it can parse a few bytes.
 
-Khi lưu nhiều đoạn để ghép:
+When storing multiple segments to combine:
 
-1. Kiểm tra **cùng target URI, selected representation và phiên bản phù hợp**.
-2. Dùng validator mạnh hoặc cơ chế kiểm tra tương đương được thiết kế đúng.
-3. Xác minh **range không thiếu, không chồng sai và nằm đúng offset**.
-4. Chỉ coi bộ dữ liệu hoàn chỉnh khi đã nhận đủ các byte và kiểm tra toàn vẹn phù hợp.
-5. Không dùng nội dung từ cache của tenant khác, token khác hoặc biến thể khác theo `Vary` nếu không được phép.
+1. Verify **the same target URI, selected representation, and matching version**.
+2. Use a strong validator or properly designed equivalence check.
+3. Verify **ranges have no gaps, no mismatched overlaps, and sit at exact offsets**.
+4. Treat the dataset as complete only after all bytes are received and an appropriate integrity check passes.
+5. Never reuse cache entries from another tenant, another token, or another `Vary` variant unless authorized.
 
-Trong HTTP cache, quy tắc kết hợp các incomplete/partial responses bị ràng buộc bởi validator và điều kiện lưu trữ; một thư viện HTTP/cache đúng chuẩn nên xử lý những chi tiết này. Client ứng dụng chỉ nên tự ghép byte khi thực sự cần và đã hiểu toàn bộ điều kiện.
+In HTTP caching, rules for combining incomplete/partial responses are governed by validators and storage conditions; a conforming HTTP/cache library should handle those details. Application clients should assemble bytes manually only when truly necessary and all conditions are understood.
 
-## 11. Chọn 304, 206 hay phân trang API cho tình huống nào?
+## 11. When to choose 304, 206, or API pagination
 
-| Bài toán | Giải pháp thường phù hợp | Vì sao |
+| Problem | Usually appropriate solution | Why |
 | --- | --- | --- |
-| Danh mục sản phẩm ít đổi, nhiều lượt đọc | 200 lần đầu + ETag, sau đó 304 khi xác thực | Tránh truyền lại body giống nhau |
-| Hồ sơ cá nhân chỉ được cache phía người dùng | Cache private có kiểm soát hoặc không lưu, tùy yêu cầu bảo mật | Bảo vệ dữ liệu nhạy cảm |
-| Tải tệp PDF 300 MB bị ngắt | Range + 206 + If-Range | Có thể tiếp tục từ đoạn đã nhận nếu tệp chưa đổi |
-| Phát nội dung media dạng byte | Range/206 nếu server và client hỗ trợ | Lấy đoạn phục vụ seek hoặc streaming |
-| Lấy 20 đơn tiếp theo trong danh sách | Pagination bằng cursor/page theo hợp đồng | Đang chọn **phần tử nghiệp vụ**, không phải khoảng byte |
-| Cần chỉ lấy vài field của JSON | Query/filter/field selection nếu API hỗ trợ | Byte range không biết ranh giới field JSON |
-| Chặn ghi đè cập nhật bằng phiên bản cũ | `If-Match` + 412 khi không khớp | Đây là điều kiện ghi, không phải 304 |
-| Kiểm tra tệp khách hàng đã tải còn đúng | ETag/Last-Modified, checksum/digest nếu cần | Xác thực dữ liệu và toàn vẹn, không chỉ status |
+| Product catalog rarely changes, read often | Initial 200 + ETag, then 304 on revalidation | Avoids re-transmitting identical bodies |
+| Personal profile cacheable only on user side | Controlled private cache or no storage, per security needs | Protects sensitive data |
+| Interrupted 300 MB PDF download | Range + 206 + If-Range | Can resume from received bytes if file unchanged |
+| Byte-stream media playback | Range/206 if server and client support it | Fetches segments for seeking or streaming |
+| Fetch next 20 orders in a list | Cursor/page pagination per contract | Selecting **business items**, not byte spans |
+| Need only a few JSON fields | Query/filter/field selection if supported by API | Byte ranges know nothing of JSON field boundaries |
+| Prevent overwriting updates from stale version | `If-Match` + 412 on mismatch | This is a write precondition, not 304 |
+| Verify downloaded customer file is still valid | ETag/Last-Modified, checksum/digest if needed | Validates data and integrity, not just status |
 
-### 11.1. Vì sao 206 không thay thế phân trang JSON?
+### 11.1. Why 206 does not replace JSON pagination
 
-Giả sử API trả danh sách 10.000 đơn hàng theo JSON. Tách `Range: bytes=0-999` có thể trả **1000 byte đầu của chuỗi JSON**, thường kết thúc giữa một object hoặc chuỗi và **không tạo thành JSON hợp lệ**. Client không thể xem đó là “trang 1 có 20 đơn”.
+Suppose an API returns a list of 10,000 orders in JSON. Slicing `Range: bytes=0-999` returns **the first 1000 bytes of the JSON string**, usually cutting mid-object or mid-string and **producing invalid JSON**. A client cannot treat that as “page 1 with 20 orders”.
 
-Phân trang cần quy tắc riêng: `limit`, `cursor`, thứ tự ổn định, bộ lọc, quyền và cách tránh bỏ sót khi dữ liệu thay đổi. Mã phản hồi thông thường của các trang JSON vẫn là 200. Một số API có quy ước range theo đơn vị tùy biến, nhưng đó là hợp đồng riêng và không được tự suy ra từ `bytes`.
+Pagination requires dedicated rules: `limit`, `cursor`, stable ordering, filters, permissions, and handling changes during iteration. The normal response status for JSON pages remains 200. Some APIs define custom-unit range conventions, but those are separate contracts and must not be inferred from `bytes`.
 
-### 11.2. Khi nào không nên tối ưu bằng 304 hoặc 206?
+### 11.2. When not to optimize with 304 or 206
 
-- Biểu diễn rất nhỏ và thay đổi quá thường xuyên khiến kiểm tra điều kiện không có lợi ích đáng kể.
-- Dữ liệu nhạy cảm yêu cầu không lưu trữ, khiến luồng cache thông thường không phù hợp.
-- Backend không hỗ trợ truy cập ngẫu nhiên có hiệu quả hoặc phải giải nén/tính toán toàn bộ trước khi trả range.
-- Các byte thay đổi thường xuyên và không có validator đủ đáng tin để ghép nhiều lần tải.
-- Chi phí quản lý nhiều đoạn, kiểm chứng và xử lý sai lệch lớn hơn lợi ích tiết kiệm băng thông.
+- The representation is tiny and changes so frequently that conditional checks yield negligible savings.
+- Sensitive data prohibits storage, making standard caching flows unsuitable.
+- The backend cannot efficiently perform random access or must decompress/compute the entire payload before serving a range.
+- Bytes change frequently without a validator reliable enough to splice multiple downloads.
+- The complexity of managing chunks, verification, and mismatch handling outweighs bandwidth savings.
 
-**Một status code không tự tạo hiệu năng tốt**; lợi ích chỉ có khi hợp đồng, dữ liệu và triển khai phù hợp.
+**A status code alone does not create performance**; benefits materialize only when the contract, data, and implementation align.
 
-## 12. An toàn thông tin, độ tin cậy và giới hạn vận hành
+## 12. Security, reliability, and operational limits
 
-### 12.1. Bảo mật với nội dung riêng tư
+### 12.1. Security with private content
 
-Một URL tệp tải xuống có thể chỉ dành cho một tenant. Dù trả 206, server vẫn phải kiểm tra **authentication và authorization** như khi trả 200. Phải bảo đảm:
+A downloadable file URL may belong to a single tenant. Even when returning 206, the server must enforce **authentication and authorization** just as for 200. Ensure:
 
-- Không trả đoạn dữ liệu nhạy cảm cho người không có quyền.
-- Không dùng cache chia sẻ chứa nội dung cá nhân khi chính sách cấm.
-- ETag, `Last-Modified` và metadata không tiết lộ nội dung hoặc lịch sử không được phép.
-- Một thay đổi quyền không bị bỏ qua chỉ vì client có bản cache cũ hoặc dùng request điều kiện.
-- URL chứa mã truy cập tạm thời không bị ghi log hoặc chia sẻ ngoài ý muốn.
+- Sensitive byte slices are never returned to unauthorized callers.
+- Shared caches do not store personal content when prohibited by policy.
+- ETag, `Last-Modified`, and metadata do not leak unauthorized content or history.
+- Permission revocations are not bypassed simply because a client holds a cached copy or sends a conditional request.
+- URLs containing temporary access tokens are not logged or inadvertently shared.
 
-### 12.2. Ngăn lạm dụng Range
+### 12.2. Preventing Range abuse
 
-Client có thể gửi nhiều đoạn rất nhỏ, nhiều khoảng trùng hoặc range rất lớn gây CPU/memory/network overhead. Server nên cân nhắc:
+Clients could request many tiny slices, overlapping ranges, or huge ranges causing CPU/memory/network overhead. Servers should consider:
 
-- Giới hạn số range trong một request hoặc từ chối/gộp trường hợp bất hợp lý.
-- Giới hạn kích thước/độ dài request và thời gian xử lý.
-- Rate limit theo client/tenant khi cần.
-- Theo dõi lỗi 416, tần suất 206 và các mẫu truy cập không bình thường.
-- Không để multipart/byteranges gây khuếch đại bộ nhớ hoặc tiêu thụ quá nhiều tài nguyên.
+- Limiting the number of ranges per request or rejecting/coalescing abusive cases.
+- Bounding request size/length and processing time.
+- Rate limiting per client/tenant when needed.
+- Monitoring 416 errors, 206 frequency, and anomalous access patterns.
+- Preventing `multipart/byteranges` from causing memory amplification or excessive resource consumption.
 
-### 12.3. Retry và tải tiếp
+### 12.3. Retries and resuming
 
-Sau timeout, client không thể kết luận server không gửi byte nào hoặc tệp không thay đổi. Cần lưu **số byte thực sự đã ghi thành công**, validator và cách kiểm chứng phiên bản; không chỉ lưu offset dự kiến gửi.
+After a timeout, a client cannot conclude the server sent zero bytes or that the file did not change. Persist the **actual number of bytes successfully written**, validator, and version verification method—not merely the expected offset.
 
-Khi nhận 429 hoặc 503, nên tuân theo chính sách retry được công bố, có giới hạn thời gian, exponential backoff và jitter. Những status này **không có body dữ liệu tệp**, nên không được append vào tệp đang tải.
+When receiving 429 or 503, follow the published retry policy with time limits, exponential backoff, and jitter. These statuses **do not contain file data bodies**, so never append them to a file being downloaded.
 
-### 12.4. Observability và khả năng tương thích
+### 12.4. Observability and compatibility
 
-Metrics hữu ích có thể gồm tỷ lệ cache hit, tỷ lệ xác thực 304, băng thông tiết kiệm, số lượng 206/416, lỗi validator và lần resume thành công. `requestId` hoặc trace context giúp điều tra lỗi giữa client, CDN, gateway và origin.
+Useful metrics include cache hit rate, 304 validation ratio, bandwidth saved, 206/416 counts, validator mismatches, and successful resumes. `requestId` or trace context helps investigate failures across client, CDN, gateway, and origin.
 
-Khi thay đổi API từ **không hỗ trợ Range** sang hỗ trợ Range, hoặc khi đổi thuật toán ETag, nội dung nén, cache policy hay quyền truy cập, cần kiểm tra client đang lưu bản cũ, xử lý 200/206/304 và ghép file. Đây là một phần của **hợp đồng tương thích và vận hành**, không chỉ là tối ưu nội bộ.
+When migrating an API from **no Range support** to Range support, or changing ETag algorithms, compression, cache policy, or access control, verify how existing clients holding older copies handle 200/206/304 and file assembly. This is part of the **compatibility and operations contract**, not merely an internal optimization.
 
-## 13. Tình huống xuyên suốt: đồng bộ danh mục và tải báo cáo
+## 13. End-to-end scenario: syncing catalog and downloading reports
 
-Giả sử hệ thống A gọi API của hệ thống B theo hai mục đích: lấy danh mục hàng hóa nhiều lần trong ngày và tải tệp báo cáo cuối ngày.
+Suppose system A calls system B's API for two purposes: fetching a product catalog multiple times a day and downloading an end-of-day report file.
 
-### 13.1. Đồng bộ danh mục bằng 304
+### 13.1. Syncing the catalog with 304
 
-**Hợp đồng đề xuất:**
+**Proposed contract:**
 
-- `GET /v1/catalog` trả JSON và `ETag`.
-- Response có `Cache-Control` phù hợp; có `Vary` nếu biểu diễn thay đổi theo request header.
-- Khi client có body cache và validator, dùng `If-None-Match` để xác thực.
-- **304**: dùng body cũ, cập nhật metadata.
-- **200**: thay bằng body mới và ETag mới.
-- **401/403**: giải quyết xác thực và quyền, không dùng 304 thay thế kiểm tra quyền.
+- `GET /v1/catalog` returns JSON and `ETag`.
+- Response carries appropriate `Cache-Control`; includes `Vary` if the representation varies by request headers.
+- When the client holds a cached body and validator, it sends `If-None-Match` to revalidate.
+- **304**: reuse old body, update metadata.
+- **200**: replace with new body and new ETag.
+- **401/403**: resolve authentication and authorization; never use 304 in place of permission checks.
 
 ~~~text
 GET /catalog
     |
-    +-- 200 + ETag "catalog-v42" -> lưu body
+    +-- 200 + ETag "catalog-v42" -> save body
     |
 GET /catalog + If-None-Match "catalog-v42"
     |
-    +-- 304 -> dùng lại body v42
+    +-- 304 -> reuse v42 body
     |
-    +-- 200 + ETag "catalog-v43" -> thay body bằng v43
+    +-- 200 + ETag "catalog-v43" -> replace body with v43
 ~~~
 
-### 13.2. Tải báo cáo bị gián đoạn bằng 206
+### 13.2. Resuming an interrupted report download with 206
 
-**Hợp đồng đề xuất:**
+**Proposed contract:**
 
-- `GET /v1/reports/report-2026-11/content` trả tệp nhị phân, strong ETag và có thể hỗ trợ byte range.
-- Client tải thành công 8.000.000 byte rồi mất mạng.
-- Client gửi `Range: bytes=8000000-` và `If-Range` với ETag của lần tải trước.
-- **206**: xác minh `Content-Range` bắt đầu ở 8.000.000 và validator còn phù hợp rồi ghi tiếp.
-- **200**: server trả full body (ví dụ tệp đã đổi), client thay tệp tạm và tải lại từ đầu.
-- **416**: kiểm tra offset, độ dài hiện hành và tính nhất quán dữ liệu.
-- **401/403/429/503**: xử lý theo chính sách xác thực hoặc phục hồi, không nối response lỗi vào tệp.
+- `GET /v1/reports/report-2026-11/content` returns a binary file, a strong ETag, and may support byte ranges.
+- The client successfully downloads 8,000,000 bytes before losing connectivity.
+- The client sends `Range: bytes=8000000-` and `If-Range` with the previous download's ETag.
+- **206**: verify `Content-Range` starts at 8,000,000 and validator matches, then resume writing.
+- **200**: server returns full body (e.g., file changed); client replaces temporary file and restarts from scratch.
+- **416**: inspect offset, current length, and data consistency.
+- **401/403/429/503**: handle per auth or recovery policy; never append error responses to the file.
 
 ~~~http
 GET /v1/reports/report-2026-11/content HTTP/1.1
@@ -678,97 +678,97 @@ If-Range: "report-2026-11-v5"
 Accept-Encoding: identity
 ~~~
 
-**Điều chưa thể tự suy ra:** liệu hệ thống B có hỗ trợ Range không, ETag có mạnh không, tệp được lưu bao lâu, có đổi trong khi tải không, và quyền truy cập tệp có thay đổi theo phiên người dùng hay tenant. Các điều đó phải được xác nhận trước khi cam kết cơ chế resume.
+**What cannot be assumed automatically:** whether system B supports Range, whether its ETag is strong, how long the file is retained, whether it mutates mid-download, and whether file permissions change across user sessions or tenants. All of these must be confirmed before committing to a resume mechanism.
 
-### 13.3. Tiêu chí nghiệm thu tích hợp
+### 13.3. Integration acceptance criteria
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected outcome |
 | --- | --- |
-| GET danh mục lần đầu | 200, body hợp lệ, validator/cache metadata đúng hợp đồng |
-| GET kèm `If-None-Match` khớp | 304, **không có body**, metadata đúng |
-| GET kèm validator cũ | 200, body mới và validator mới |
-| GET có `Range: bytes=10-19` | 206 với `Content-Range` và 10 byte tương ứng, nếu hỗ trợ |
-| Request Range được bỏ qua | 200 toàn bộ; client không append |
-| Range vượt quá độ dài | 416 và metadata kích thước phù hợp khi hỗ trợ |
-| `If-Range` khớp | 206 với đoạn thuộc cùng representation |
-| `If-Range` không khớp | 200 với representation đầy đủ |
-| Request `If-None-Match` khớp kèm Range | 304 theo xử lý điều kiện, không trả body partial |
-| Tệp có content coding khác hoặc quyền thay đổi | Không ghép sai byte, không rò rỉ dữ liệu |
-| Mất kết nối giữa chừng | Resume đúng đoạn hoặc tải lại an toàn, kiểm tra tính toàn vẹn |
+| Initial catalog GET | 200, valid body, validator/cache metadata per contract |
+| GET with matching `If-None-Match` | 304, **no body**, valid metadata |
+| GET with stale validator | 200, new body and new validator |
+| GET with `Range: bytes=10-19` | 206 with `Content-Range` and corresponding 10 bytes, if supported |
+| Range request ignored | Full 200; client does not append |
+| Range beyond length | 416 and appropriate size metadata when supported |
+| `If-Range` matches | 206 with slice from the same representation |
+| `If-Range` mismatches | 200 with full representation |
+| Request with matching `If-None-Match` and Range | 304 per conditional handling, no partial 206 body |
+| File with different content coding or changed permissions | No corrupted byte splicing, no data leakage |
+| Mid-download disconnect | Accurate resume or safe re-download, integrity verified |
 
-Đây là tình huống minh họa. Những số liệu, ETag, URI và chính sách chỉ có hiệu lực khi được hai bên tích hợp chấp thuận.
+This is an illustrative scenario. Specific numbers, ETags, URIs, and policies take effect only when agreed upon by both integrating parties.
 
-## 14. Những lỗi thiết kế và ngộ nhận thường gặp
+## 14. Common design mistakes and misconceptions
 
-| Ngộ nhận/lỗi | Vì sao sai | Hướng xử lý |
+| Misconception/mistake | Why it is wrong | How to handle it |
 | --- | --- | --- |
-| “304 là thành công với JSON rỗng.” | 304 không có body và phụ thuộc bản biểu diễn đã lưu | Dùng cache body, cập nhật metadata |
-| “304 là redirect.” | Nó không cung cấp URL đích mới để điều hướng | Hiểu đây là cache validation |
-| “Có `If-None-Match` thì chắc chắn nhận 304.” | Server có thể trả 200 khi validator không khớp hoặc điều kiện không phù hợp | Xử lý cả 200 lẫn 304 |
-| “`no-cache` cấm lưu cache.” | Chỉ thị yêu cầu xác thực trước khi tái sử dụng | Phân biệt `no-cache` và `no-store` |
-| “ETag là số version có thể tính toán.” | ETag là opaque validator | Giữ nguyên giá trị để so sánh |
-| “`Content-Length` của 206 là kích thước toàn bộ tệp.” | Nó mô tả body response partial | Dùng `Content-Range` để biết tổng |
-| “Range đếm byte từ 1.” | Byte range bắt đầu từ 0 | `bytes=0-9` là 10 byte |
-| “Gửi Range lúc nào cũng nhận 206.” | Server có thể bỏ qua và trả full 200 | Kiểm tra status trước khi append |
-| “206 là phân trang danh sách JSON.” | Byte range không theo ranh giới object nghiệp vụ | Dùng cursor/page/filter |
-| “Tải tiếp không cần kiểm tra tệp có đổi.” | Có thể ghép hai phiên bản khác nhau | Dùng strong ETag và `If-Range` |
-| “Weak ETag dùng được trong If-Range.” | Không đáp ứng yêu cầu so khớp mạnh để ghép byte | Dùng validator mạnh phù hợp |
-| “304 và 206 có thể xử lý bằng chung một nhánh body.” | 304 không có body; 206 có body một phần | Phân nhánh rõ theo status |
-| “Range qua CDN luôn là byte của file gốc.” | Content coding và representation được chọn có thể khác | Kiểm tra `Content-Encoding`, `Vary`, validator |
-| “Cache và range không liên quan bảo mật.” | Có rủi ro lộ nội dung qua cache hoặc đoạn dữ liệu | Kiểm tra quyền và policy ở mọi lần đọc |
+| “304 is success with empty JSON.” | 304 has no body and relies on a stored representation | Use cached body, update metadata |
+| “304 is a redirect.” | It provides no new target URL to navigate to | Understand it as cache validation |
+| “Sending `If-None-Match` guarantees 304.” | Server may return 200 if validator mismatches or conditions dictate | Handle both 200 and 304 |
+| “`no-cache` forbids caching.” | The directive requires revalidation before reuse | Distinguish `no-cache` from `no-store` |
+| “ETag is a computable version number.” | ETag is an opaque validator | Keep exact value for comparison |
+| “`Content-Length` in 206 is total file size.” | It describes the partial response body | Use `Content-Range` for total size |
+| “Range byte indexing starts at 1.” | Byte ranges are 0-based | `bytes=0-9` is 10 bytes |
+| “Sending Range always returns 206.” | Server may ignore it and return full 200 | Check status before appending |
+| “206 is JSON list pagination.” | Byte ranges ignore business object boundaries | Use cursor/page/filter |
+| “Resuming doesn't need to check if file changed.” | Risks splicing two different versions | Use strong ETag and `If-Range` |
+| “Weak ETag works in If-Range.” | Does not meet strong matching needed for byte splicing | Use an appropriate strong validator |
+| “304 and 206 can share one body-parsing branch.” | 304 has no body; 206 has a partial body | Branch explicitly by status |
+| “Range over CDN is always original file bytes.” | Content coding and selected representation may differ | Check `Content-Encoding`, `Vary`, validator |
+| “Caching and ranges are unrelated to security.” | Risks leaking content via cache or data slices | Enforce permissions and policy on every read |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Client đã lưu response 200 của `GET /catalog` với ETag `"cat-v1"`. Lần sau client gửi `If-None-Match: "cat-v1"` và server trả 304. Client lấy danh mục ở đâu?
+**Question 1.** A client cached a 200 response for `GET /catalog` with ETag `"cat-v1"`. Next time, the client sends `If-None-Match: "cat-v1"` and the server returns 304. Where does the client get the catalog?
 
-**Trả lời:** Từ **body của bản lưu 200** tương ứng. Response 304 chỉ mang metadata thích hợp, không có body JSON mới.
+**Answer:** From the **body of the corresponding cached 200 copy**. The 304 response carries only appropriate metadata, no new JSON body.
 
-**Câu 2.** Tệp dài 1000 byte. `Range: bytes=100-199` yêu cầu bao nhiêu byte và một response 206 cho khoảng này cần công bố gì?
+**Question 2.** A file is 1000 bytes long. How many bytes does `Range: bytes=100-199` request, and what must a 206 response for this single range declare?
 
-**Trả lời:** **100 byte**, vì tính cả vị trí 100 và 199. Response 206 một khoảng cần `Content-Range: bytes 100-199/1000`, body đúng đoạn và metadata thích hợp.
+**Answer:** **100 bytes**, because both positions 100 and 199 are inclusive. A single-range 206 response needs `Content-Range: bytes 100-199/1000`, the matching slice body, and appropriate metadata.
 
-**Câu 3.** Client gửi `Range: bytes=500-` nhưng nhận 200 cùng toàn bộ file. Có nên nối body vào 500 byte đã lưu?
+**Question 3.** A client sends `Range: bytes=500-` but receives 200 with the entire file. Should it append the body to the already-saved 500 bytes?
 
-**Trả lời:** **Không.** Đây là body toàn bộ representation, phải xử lý như bản đầy đủ, không append; nếu nối sẽ làm hỏng file.
+**Answer:** **No.** This is the full representation body; it must be handled as a complete copy, never appended—appending would corrupt the file.
 
-**Câu 4.** Client đang tải tiếp tệp có ETag `"f-v1"`, gửi `Range` kèm `If-Range`. Server đã có ETag `"f-v2"`. Hành vi kỳ vọng là gì?
+**Question 4.** A client resuming a file with ETag `"f-v1"` sends `Range` with `If-Range`. The server now has ETag `"f-v2"`. What is the expected behavior?
 
-**Trả lời:** Server bỏ qua range và trả **200 với toàn bộ representation hiện tại** theo điều kiện If-Range không khớp. Client tải lại bản mới.
+**Answer:** The server ignores the range and returns **200 with the entire current representation** because the `If-Range` condition did not match. The client downloads the new copy.
 
-**Câu 5.** Một API dùng `Range: bytes=0-999` để cố lấy 20 đơn hàng đầu từ danh sách JSON. Vì sao chưa đúng?
+**Question 5.** An API uses `Range: bytes=0-999` to try to fetch the first 20 orders from a JSON list. Why is this wrong?
 
-**Trả lời:** Đây là **khoảng byte**, không phải trang dữ liệu. Body có thể cắt ngang object JSON; phải dùng cơ chế phân trang được API thiết kế.
+**Answer:** That is a **byte range**, not a data page. The body may split right through a JSON object; an API-designed pagination mechanism must be used.
 
-**Câu 6.** Một request GET có cả `If-None-Match` khớp và `Range`. Server nên ưu tiên cơ chế nào?
+**Question 6.** A GET request has both a matching `If-None-Match` and `Range`. Which mechanism should the server evaluate first?
 
-**Trả lời:** Đánh giá **conditional request** trước. Nếu GET dẫn đến 304, không trả body một phần 206.
+**Answer:** Evaluate the **conditional request** first. If GET leads to 304, do not return a 206 partial body.
 
-**Câu 7.** `Cache-Control: private, no-cache` có nghĩa response không được lưu ở client?
+**Question 7.** Does `Cache-Control: private, no-cache` mean the response cannot be stored on the client?
 
-**Trả lời:** Không. `private` giới hạn cho cache riêng tư; `no-cache` yêu cầu xác thực trước khi tái sử dụng. Muốn cấm lưu, cần xem `no-store` và chính sách phù hợp.
+**Answer:** No. `private` restricts it to private caches; `no-cache` requires revalidation before reuse. To forbid storage, consider `no-store` and applicable policy.
 
-## 16. Checklist thiết kế hợp đồng và client 304/206
+## 16. 304/206 contract and client design checklist
 
-- [ ] Client biết **khi nào có thể lưu body**, theo chính sách `Cache-Control` và quyền dữ liệu.
-- [ ] API trả validator như `ETag` hoặc `Last-Modified` phù hợp với representation đã chọn.
-- [ ] Client dùng `If-None-Match`/`If-Modified-Since` đúng phương thức và hiểu ưu tiên.
-- [ ] **304 không được parse như body JSON**; metadata được dùng để cập nhật bản cache đã lưu.
-- [ ] Khi không còn body cache, client có cách lấy lại **200 đầy đủ**.
-- [ ] API chỉ công bố hỗ trợ **byte range** khi thực sự xử lý được; client không dựa duy nhất vào `Accept-Ranges`.
-- [ ] Client kiểm tra **206, `Content-Range`, offset, độ dài và validator** trước khi ghi đoạn.
-- [ ] Client phân biệt **200 full** và **206 partial** ngay cả khi request có Range.
-- [ ] Với tải tiếp, dùng **`If-Range` với strong validator** nếu có; khi không khớp, không ghép hai phiên bản.
-- [ ] Client xử lý **416** bằng cách đọc lại kích thước và trạng thái tài nguyên.
-- [ ] Cần xét **`Content-Encoding`, `Vary`** và những biến thể representation khi dùng range/cache.
-- [ ] Các nội dung riêng tư đều có kiểm tra xác thực/phân quyền phù hợp, không rò rỉ qua shared cache.
-- [ ] Có giới hạn số lượng range, kích thước request, retry và backoff nhằm tránh lạm dụng.
-- [ ] Kiểm thử các trường hợp 200/206/304/416, timeout, validator đổi, quyền đổi, cache miss và nội dung nén.
-- [ ] Thay đổi quy tắc ETag, cache, range hoặc media type được xem xét như **thay đổi hợp đồng tích hợp**.
+- [ ] Client knows **when a body may be stored**, per `Cache-Control` policy and data permissions.
+- [ ] API returns a validator such as `ETag` or `Last-Modified` matching the selected representation.
+- [ ] Client uses `If-None-Match`/`If-Modified-Since` on appropriate methods and understands precedence.
+- [ ] **304 is never parsed as a JSON body**; metadata updates the stored cache entry.
+- [ ] When no cached body remains, the client can fetch a **full 200**.
+- [ ] API advertises **byte range** support only when genuinely handled; client does not rely solely on `Accept-Ranges`.
+- [ ] Client verifies **206, `Content-Range`, offset, length, and validator** before writing a slice.
+- [ ] Client distinguishes **full 200** from **partial 206** even when the request carried `Range`.
+- [ ] For resuming, **`If-Range` with a strong validator** is used when available; on mismatch, two versions are never mixed.
+- [ ] Client handles **416** by re-reading resource size and state.
+- [ ] **`Content-Encoding`, `Vary`**, and representation variants are accounted for when using ranges/caching.
+- [ ] All private content enforces proper authentication/authorization and never leaks across shared caches.
+- [ ] Range counts, request sizes, retries, and backoff are bounded to prevent abuse.
+- [ ] Tests cover 200/206/304/416, timeouts, validator changes, permission changes, cache misses, and compressed content.
+- [ ] Changes to ETag rules, caching, ranges, or media types are treated as **integration contract changes**.
 
-## 17. Ghi nhớ
+## 17. Takeaway
 
-**304 Not Modified** là phản hồi **không có body** cho request GET/HEAD có điều kiện khi biểu diễn đã lưu còn phù hợp; client dùng lại body cũ và cập nhật metadata cache. **206 Partial Content** là phản hồi cho GET có Range được đáp ứng, mang **một hoặc nhiều đoạn nội dung**, kèm thông tin vị trí như `Content-Range`.
+**304 Not Modified** is a **bodyless** response to a conditional GET/HEAD request when the stored representation remains valid; the client reuses the old body and updates cache metadata. **206 Partial Content** is a response to a satisfied Range GET request, carrying **one or more content slices** along with positional metadata such as `Content-Range`.
 
-Hai cơ chế cùng giúp tiết kiệm băng thông nhưng giải quyết **hai bài toán khác nhau**. Muốn dùng đúng trong tích hợp, phải xét **validator, cache policy, range offsets, phiên bản tài nguyên, content coding, quyền truy cập, timeout, retry và khả năng tương thích**. Đó là lý do mã HTTP và metadata luôn phải được thiết kế như **một phần của hợp đồng API**, không chỉ như các số trả về từ server.
+Both mechanisms save bandwidth, yet solve **two distinct problems**. Using them correctly in integration requires considering **validators, cache policy, range offsets, resource versions, content coding, access control, timeouts, retries, and compatibility**. That is why HTTP codes and metadata must always be designed as **part of the API contract**, not merely numbers returned by the server.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*: conditional requests, range requests, mã 206/304/416); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*). Các endpoint, ETag, dữ liệu và chính sách trong bài là ví dụ học tập, không phải cam kết mặc định của mọi API.
+**Reference standards:** RFC 9110 (*HTTP Semantics*: conditional requests, range requests, codes 206/304/416); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*). Endpoints, ETags, data, and policies in this lesson are study examples, not default guarantees of every API.

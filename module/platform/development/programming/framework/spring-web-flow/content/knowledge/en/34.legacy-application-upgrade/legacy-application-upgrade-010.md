@@ -1,41 +1,41 @@
-# Kiểm tra bộ test kế thừa JUnit và cấu hình test engine
+# Verifying Legacy JUnit Test Suites and Test Engine Configuration
 
-Sau khi nâng cấp ứng dụng Spring Web Flow, build vẫn xanh nhưng số ca kiểm thử giảm từ hàng chục xuống vài ca. Không có lỗi transition nào được báo, vì những lớp test cũ chưa hề được engine mới chạy. Đây là một dạng mất bảo vệ hồi quy dễ bị nhầm với nâng cấp thành công.
+After upgrading a Spring Web Flow application, the build still passes green, yet the executed test count drops from dozens to just a few. No transition failures are reported because the legacy test classes were never run by the new engine at all. This is a form of lost regression protection easily mistaken for a successful upgrade.
 
-Bài học thuộc chương **Nâng cấp ứng dụng cũ** của module **SPRING_WEB_FLOW**. Trọng tâm là nhận diện mô hình JUnit của bộ test kế thừa, cấu hình engine và build tool phù hợp, rồi chứng minh các ca kiểm tra state, event, binding, validation, scope và phục hồi vẫn được thực thi sau nâng cấp.
+This lesson belongs to the **Legacy Application Upgrade** chapter of the **SPRING_WEB_FLOW** module. Its focus is identifying the JUnit model of the legacy test suite, configuring the right engine and build tool, and proving that checks for states, events, binding, validation, scopes, and recovery still execute after the upgrade.
 
-## 1. Phân biệt mã test, engine và công cụ chạy
+## 1. Distinguish Test Code, Engine, and Runner Tooling
 
-Một test chạy được cần nhiều thành phần cùng khớp:
+For a test to run, several layers must align:
 
 ```text
-Lớp/phương thức test
+Test class / method
         ↓
-Quy tắc phát hiện và bộ lọc của task/plugin
+Discovery rules and filters of the task/plugin
         ↓
-JUnit Platform và engine tương ứng, nếu dùng Platform
+JUnit Platform and corresponding engine, if using Platform
         ↓
-Lifecycle, fixture, assertion và báo cáo kết quả
+Lifecycle, fixtures, assertions, and result reporting
 ```
 
-Có dependency chứa annotation `@Test` chỉ giúp code biên dịch. Nó chưa chứng minh runtime có engine phù hợp hoặc build task chọn đúng lớp.
+Having a dependency containing `@Test` only lets the code compile. It does not prove the runtime includes a matching engine or that the build task selects the right classes.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| JUnit 3 | Mô hình `TestCase`, phương thức `public void test...()` và `setUp()`/`tearDown()` |
-| JUnit 4 | Mô hình annotation `org.junit.Test`, runner, rule và lifecycle tương ứng |
-| JUnit Jupiter | Mô hình `org.junit.jupiter.api.*`, extension và Jupiter engine |
-| JUnit Platform | Hạ tầng khám phá và chạy các engine |
-| JUnit Vintage | Engine chạy test theo mô hình JUnit 3/4 trên Platform |
-| Maven Surefire/Failsafe, Gradle `Test`, IDE | Chọn task, classpath, bộ lọc và tích hợp cơ chế chạy |
+| JUnit 3 | `TestCase` model, `public void test...()` methods, and `setUp()`/`tearDown()` |
+| JUnit 4 | `org.junit.Test` annotation model, runners, rules, and matching lifecycle |
+| JUnit Jupiter | `org.junit.jupiter.api.*` model, extensions, and the Jupiter engine |
+| JUnit Platform | Infrastructure for discovering and executing test engines |
+| JUnit Vintage | Engine executing JUnit 3/4 tests on JUnit Platform |
+| Maven Surefire/Failsafe, Gradle `Test`, IDE | Selects tasks, classpaths, filters, and execution integration |
 
-JUnit Vintage yêu cầu JUnit 4.12 trở lên trong classpath/module path; thư viện JUnit 4 chứa cả API tương thích `junit.framework` cho test kiểu JUnit 3. Tài liệu JUnit 6 còn đánh dấu Vintage là deprecated và định hướng dùng tạm thời khi chuyển đổi, không phải một lời hứa duy trì vô thời hạn. Xem [JUnit User Guide: Overview](https://docs.junit.org/6.0.2/overview).
+JUnit Vintage requires JUnit 4.12 or higher on the classpath/module path; the JUnit 4 library includes the `junit.framework` compatibility API for JUnit 3–style tests. JUnit 6 documentation also marks Vintage as deprecated and positions it for temporary migration use rather than an indefinite support commitment. See [JUnit User Guide: Overview](https://docs.junit.org/6.0.2/overview).
 
-Cần chọn dòng JUnit theo JVM và công cụ của dự án. Chẳng hạn JUnit 6 yêu cầu Java 17 trở lên; không nâng BOM lên một dòng mới chỉ để khắc phục thiếu engine mà bỏ qua nền Java hiện tại.
+Select the JUnit line based on the project's JVM and tooling. For example, JUnit 6 requires Java 17 or higher; do not bump the BOM to a new line just to fix a missing engine while ignoring the current Java baseline.
 
-## 2. Vì sao test Web Flow có thể vẫn là JUnit 3?
+## 2. Why Can Web Flow Tests Still Be JUnit 3?
 
-Các lớp hỗ trợ kiểm thử flow XML quen thuộc có chuỗi kế thừa dạng:
+Familiar XML flow test support classes follow an inheritance chain like:
 
 ```text
 junit.framework.TestCase
@@ -45,9 +45,9 @@ junit.framework.TestCase
                       └── CheckoutFlowExecutionTests
 ```
 
-`AbstractFlowExecutionTests` kế thừa `junit.framework.TestCase`; xem [API AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html). Vì vậy việc ứng dụng đã nâng Spring hoặc đã thêm Jupiter không tự đổi mô hình của những subclass này.
+`AbstractFlowExecutionTests` extends `junit.framework.TestCase`; see the [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html). Therefore, upgrading Spring or adding Jupiter does not automatically change the execution model of these subclasses.
 
-Ví dụ test cũ hợp lệ theo quy ước của lớp cơ sở:
+Example legacy test valid under the base class convention:
 
 ```java
 public void testStartFlow() {
@@ -56,25 +56,25 @@ public void testStartFlow() {
 }
 ```
 
-Phương thức không cần `@Test` của Jupiter để được test kiểu JUnit 3 nhận diện. Đổi tên thành `startsAtEdit()` rồi chỉ thêm annotation Jupiter là một thay đổi về mô hình thực thi, không đơn thuần là đổi phong cách đặt tên.
+The method does not need Jupiter's `@Test` to be discovered as a JUnit 3–style test. Renaming it to `startsAtEdit()` and merely adding the Jupiter annotation changes the execution model, not just the naming style.
 
-Chuỗi kế thừa và cách khai báo test được thể hiện tại [API AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+The inheritance hierarchy and test declaration conventions appear in the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-## 3. Kiểm kê bộ test trước khi đổi cấu hình
+## 3. Inventory the Test Suite Before Changing Configuration
 
-Trước nâng cấp, ghi nhận tên các lớp quan trọng, số ca, task chạy chúng và kết quả. Sau nâng cấp, đối chiếu cùng phạm vi thay vì chỉ nhìn dòng `BUILD SUCCESS`.
+Before upgrading, record key class names, test counts, the tasks running them, and outcomes. After upgrading, compare the exact same scope instead of staring only at `BUILD SUCCESS`.
 
-| Dấu hiệu trong mã | Phân loại ban đầu | Điểm cần kiểm tra |
+| Code Signal | Initial Classification | What to Check |
 | --- | --- | --- |
-| `extends TestCase` trực tiếp hoặc gián tiếp | Test kiểu JUnit 3 | Phương thức `test...`, lifecycle và engine/runner |
-| `extends AbstractXmlFlowExecutionTests` | Harness Web Flow mang mô hình TestCase | Test cũ có còn được Vintage hoặc cơ chế tương ứng chạy không? |
-| `import org.junit.Test` | Test annotation JUnit 4 | Runner, rule, JUnit 4 runtime và Vintage khi dùng Platform |
-| `import org.junit.jupiter.api.Test` | Test Jupiter | Jupiter engine và extension |
-| `@RunWith(SpringRunner.class)` | Tích hợp Spring theo JUnit 4 | Không thay máy móc bằng annotation Jupiter |
-| `@ExtendWith(SpringExtension.class)` | Tích hợp Spring theo Jupiter | Có đúng context và lifecycle cần thiết không? |
-| `suite()` hoặc lớp suite riêng | Cơ chế tập hợp test | Suite có bỏ sót lớp hoặc làm chạy trùng không? |
+| Directly or indirectly `extends TestCase` | JUnit 3–style test | `test...` methods, lifecycle, and engine/runner |
+| `extends AbstractXmlFlowExecutionTests` | Web Flow harness using `TestCase` model | Do legacy tests still run under Vintage or equivalent? |
+| `import org.junit.Test` | JUnit 4 annotated test | Runners, rules, JUnit 4 runtime, and Vintage on Platform |
+| `import org.junit.jupiter.api.Test` | Jupiter test | Jupiter engine and extensions |
+| `@RunWith(SpringRunner.class)` | JUnit 4 Spring integration | Do not swap mechanically for Jupiter annotations |
+| `@ExtendWith(SpringExtension.class)` | Jupiter Spring integration | Does it provide the required context and lifecycle? |
+| `suite()` or dedicated suite classes | Test aggregation mechanism | Does the suite omit classes or cause duplicate runs? |
 
-Trong dự án cần nâng cấp, có thể dùng tìm kiếm nguồn để lập danh sách, chẳng hạn:
+In the project being upgraded, source searches can help build the inventory, for example:
 
 ```powershell
 rg -n 'AbstractXmlFlowExecutionTests|junit\.framework\.TestCase|org\.junit\.Test|org\.junit\.jupiter\.api\.Test' src/test
@@ -82,31 +82,31 @@ rg -n 'AbstractXmlFlowExecutionTests|junit\.framework\.TestCase|org\.junit\.Test
 rg -n 'setUp\(|tearDown\(|@RunWith|@ExtendWith|@BeforeEach|@Before|suite\(' src/test
 ```
 
-Đây là lệnh minh họa cho người triển khai tại dự án của họ. Tìm kiếm chuỗi không thay thế việc đọc superclass, vì nhiều test kế thừa qua lớp cơ sở nội bộ mà không chứa các tên trên ngay trong file.
+These commands illustrate how practitioners inspect their own project. String searches do not replace reading superclasses, as many tests inherit through internal base classes without mentioning these names directly in the file.
 
-### Lập bảng sở hữu task và engine
+### Build a Task and Engine Ownership Map
 
 ```text
-CheckoutFlowExecutionTests → task test → mô hình TestCase → Vintage trên Platform
-DraftPolicyTests          → task test → Jupiter
-CheckoutMvcIT             → task integrationTest/Failsafe → Jupiter + Spring
+CheckoutFlowExecutionTests → test task → TestCase model → Vintage on Platform
+DraftPolicyTests          → test task → Jupiter
+CheckoutMvcIT             → integrationTest/Failsafe task → Jupiter + Spring
 ```
 
-Tên task chỉ là quy ước dự án. Điểm quan trọng là mỗi lớp có nơi chạy rõ ràng, không bị bỏ giữa hai task và không bị thực thi hai lần ngoài chủ đích.
+Task names are merely project conventions. What matters is that every class has an explicit execution home, is neither dropped between two tasks nor accidentally executed twice.
 
-## 4. Nhận diện lỗi lifecycle khi trộn mô hình
+## 4. Recognizing Lifecycle Bugs When Mixing Models
 
-Ba cách chuẩn bị fixture có hình thức gần nhau nhưng không tự thay thế nhau:
+Three fixture setup approaches look similar yet do not substitute for one another:
 
-| Mô hình | Trước mỗi test | Sau mỗi test |
+| Model | Before Each Test | After Each Test |
 | --- | --- | --- |
-| TestCase kiểu JUnit 3 | Override `setUp()` | Override `tearDown()` |
-| JUnit 4 annotation | `@Before` | `@After` |
+| JUnit 3 `TestCase` | Override `setUp()` | Override `tearDown()` |
+| JUnit 4 annotations | `@Before` | `@After` |
 | Jupiter | `@BeforeEach` | `@AfterEach` |
 
-Trong đường chạy TestCase thông thường, `setUp()` và `tearDown()` là hợp đồng lifecycle. Mã [JUnit TestCase](https://github.com/junit-team/junit4/blob/main/src/main/java/junit/framework/TestCase.java) thể hiện quá trình gọi setup, test và teardown. JUnit 4 cũng có [JUnit3Builder](https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/internal/builders/JUnit3Builder.java) nhận diện subclass TestCase để chọn runner phù hợp.
+In a standard `TestCase` run, `setUp()` and `tearDown()` form the lifecycle contract. The [JUnit TestCase source](https://github.com/junit-team/junit4/blob/main/src/main/java/junit/framework/TestCase.java) shows the sequence calling setup, test, and teardown. JUnit 4 also uses [JUnit3Builder](https://github.com/junit-team/junit4/blob/main/src/main/java/org/junit/internal/builders/JUnit3Builder.java) to recognize `TestCase` subclasses and pick the right runner.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 public class CheckoutFlowExecutionTests extends AbstractXmlFlowExecutionTests {
@@ -118,15 +118,15 @@ public class CheckoutFlowExecutionTests extends AbstractXmlFlowExecutionTests {
     }
 
     public void testConfirm() {
-        // Khi ca này chạy theo mô hình TestCase/Vintage,
-        // annotation BeforeEach của Jupiter không cung cấp setup cho nó.
+        // When this case runs under the TestCase/Vintage model,
+        // Jupiter's BeforeEach annotation does not supply setup for it.
     }
 }
 ```
 
-Kết quả có thể là dependency chưa được tạo hoặc test dùng trạng thái không đúng. Đổi `@BeforeEach` thành `@Before` cũng không phải cách sửa mặc định cho một subclass vẫn đang theo mô hình TestCase.
+The result can be uninitialized dependencies or tests running against stale state. Changing `@BeforeEach` to `@Before` is also not the right default fix for a subclass still using the `TestCase` model.
 
-Nếu chọn giữ mô hình cũ, chuẩn bị fixture bằng override đúng hợp đồng:
+If keeping the legacy model, prepare fixtures by overriding the proper contract:
 
 ```java
 @Override
@@ -136,27 +136,27 @@ protected void setUp() throws Exception {
 }
 ```
 
-Nếu override `tearDown()`, bảo đảm gọi lifecycle lớp cha khi cần, thường qua `finally`. Cũng phải biết rằng nếu `setUp()` thất bại trước khi chạy test, không thể mặc định mọi tài nguyên đã tạo dở đều được `tearDown()` giải phóng; setup tài nguyên cần có xử lý thất bại phù hợp.
+If overriding `tearDown()`, make sure to invoke the parent lifecycle when needed, typically inside `finally`. Also remember that if `setUp()` fails before the test runs, partially created resources cannot be assumed cleaned up by `tearDown()`; resource setup needs proper failure handling.
 
-### Không gắn hai mô hình vào cùng một phương thức
+### Do Not Attach Two Models to the Same Method
 
-Một phương thức vừa có tên `testConfirm()` vừa mang `org.junit.jupiter.api.Test` trong subclass TestCase có thể được nhiều engine nhận diện, tùy cấu hình discovery. Khi đó fixture, lifecycle hoặc tác dụng phụ có nguy cơ chạy hai lần.
+A method both named `testConfirm()` and annotated with `org.junit.jupiter.api.Test` inside a `TestCase` subclass can be discovered by multiple engines depending on discovery rules. Fixtures, lifecycles, or side effects may then execute twice.
 
-Chọn một mô hình cho mỗi lớp trong giai đoạn chuyển tiếp. Việc gọi assertion Jupiter trong một test cũ không tự chuyển engine; assertion là lời gọi Java, còn discovery và lifecycle do mô hình thực thi quyết định.
+Choose one model per class during the transition phase. Calling a Jupiter assertion inside a legacy test does not switch engines; assertions are plain Java calls, whereas discovery and lifecycle are governed by the execution model.
 
-## 5. Giữ test cũ chạy trên Platform bằng cấu hình có chủ đích
+## 5. Keeping Legacy Tests Running on Platform Intentionally
 
-Một cấu hình chuyển tiếp có thể giữ cả Jupiter và Vintage:
+A transitional setup can keep both Jupiter and Vintage active:
 
 ```text
-Test kiểu TestCase/JUnit 4 → Vintage
-Test Jupiter              → Jupiter engine
-Cùng chạy qua             → JUnit Platform
+TestCase / JUnit 4 tests → Vintage
+Jupiter tests            → Jupiter engine
+Both run via             → JUnit Platform
 ```
 
-Mục đích là giữ bảo vệ hồi quy trong lúc nâng ứng dụng, rồi chuyển dần những nhóm test có thể chuyển. Không cần viết lại toàn bộ test flow trước khi xác minh bộ cũ vẫn chạy.
+The goal is maintaining regression protection while upgrading the application, then gradually migrating eligible test groups. You do not need to rewrite every flow test before proving the existing suite still runs.
 
-### Ví dụ Gradle Kotlin DSL
+### Gradle Kotlin DSL Example
 
 ```kotlin
 val junitVersion: String by project
@@ -178,21 +178,21 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-`junitVersion` phải được khai báo theo bộ phiên bản dự án đã chọn, chẳng hạn trong quản lý version của build. BOM đồng bộ các artifact Platform/Jupiter/Vintage thuộc dòng đó; không tự giả định số phiên bản của Platform luôn bằng Jupiter trong mọi dòng JUnit.
+`junitVersion` must be declared according to your project's selected version set, such as in build version management. The BOM aligns Platform/Jupiter/Vintage artifacts of that line; never assume Platform version numbers always equal Jupiter's across every JUnit generation.
 
-Nếu Spring Boot hoặc platform của tổ chức đã quản lý JUnit, hãy chọn một nguồn quyết định phiên bản thay vì nhập thêm BOM khác gây override ngoài ý muốn.
+If Spring Boot or an organizational platform already manages JUnit, pick one authoritative version source rather than importing a second BOM that causes unintended overrides.
 
-`testRuntimeOnly` phù hợp với engine/launcher không được mã test gọi trực tiếp. Nếu test dùng API launcher, cần đưa dependency đó vào compile classpath tương ứng. JUnit 4 được khai báo rõ vì test hoặc superclass sử dụng `junit.framework`/`org.junit`.
+`testRuntimeOnly` fits engines and launchers not directly invoked by test code. If tests use launcher APIs, place that dependency on the compile classpath accordingly. JUnit 4 is declared explicitly because tests or superclasses reference `junit.framework`/`org.junit`.
 
-`useJUnitPlatform()` và các dependency engine/launcher được mô tả trong [Gradle: Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html).
+`useJUnitPlatform()` and engine/launcher dependencies are documented in [Gradle: Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html).
 
-Bộ lọc `includeEngines(...)` ở ví dụ chủ động giữ hai engine. Nếu dự án dùng thêm engine khác, cần điều chỉnh hoặc bỏ giới hạn; chỉ giữ `junit-jupiter` sẽ loại nhóm test Vintage dù JAR Vintage đã có mặt.
+The `includeEngines(...)` filter in the example intentionally preserves both engines. If the project uses another engine, adjust or drop that restriction; including only `junit-jupiter` silently excludes Vintage tests even when the Vintage JAR is present.
 
-Nếu có task tích hợp với source set/classpath riêng, kiểm tra nó nhận được dependency cần thiết. Áp dụng `useJUnitPlatform()` cho task không tự bổ sung engine vào classpath của task đó.
+If integration tasks use separate source sets or classpaths, verify they receive the required dependencies. Calling `useJUnitPlatform()` on a task does not automatically add engines to that task's classpath.
 
-### Ví dụ Maven
+### Maven Example
 
-Đoạn cấu hình sau dùng các property phiên bản do dự án khai báo. Nó minh họa cách quản lý đồng bộ; chưa phải một POM hoàn chỉnh có thể chạy độc lập.
+The snippet below uses version properties declared by the project. It illustrates aligned management, not a standalone runnable POM.
 
 ```xml
 <dependencyManagement>
@@ -240,15 +240,15 @@ Nếu có task tích hợp với source set/classpath riêng, kiểm tra nó nh�
 </build>
 ```
 
-Chọn Surefire hỗ trợ JUnit Platform và tương thích với JUnit/JDK đã chọn. Cơ chế provider thay đổi theo phiên bản plugin: tài liệu Surefire 3.6.0 trở lên mô tả việc chạy JUnit qua Platform và hỗ trợ Vintage cho JUnit 4.12 trở lên. Không áp dụng máy móc bảng chọn provider của plugin cũ cho plugin mới. Xem [Maven Surefire: Using JUnit](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit.html).
+Choose a Surefire version supporting JUnit Platform and compatible with your JUnit/JDK choices. Provider selection mechanisms vary by plugin version: Surefire 3.6.0+ docs describe running JUnit via Platform and supporting Vintage for JUnit 4.12+. Do not apply an old plugin's provider matrix mechanically to a newer plugin. See [Maven Surefire: Using JUnit](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit.html).
 
-Một số plugin có thể tự hỗ trợ đưa engine thích hợp vào đường chạy; vì vậy phải kiểm tra provider/runtime thực tế, không suy từ mỗi dependency được khai báo. Cấu hình tường minh vẫn cần tránh ghi đè các engine bằng phiên bản lệch nhau.
+Some plugins auto-wire an appropriate engine; always inspect the actual resolved provider/runtime rather than inferring from declared dependencies alone. Explicit configuration is still needed to avoid overriding engines with mismatched versions.
 
-`failIfNoTests` giúp phát hiện task không chạy ca nào trong phạm vi đã cấu hình. Nó không phát hiện trường hợp Jupiter chạy 10 ca nhưng toàn bộ 40 ca cũ bị bỏ sót. Với multi-module, chỉ áp chính sách phù hợp cho module/task thực sự phải có test.
+`failIfNoTests` catches tasks executing zero tests within their configured scope. It does not catch cases where Jupiter runs 10 tests while all 40 legacy tests are skipped. In multi-module builds, apply this policy only to modules/tasks expected to have tests.
 
-## 6. Một lớp test Web Flow kế thừa với lifecycle rõ ràng
+## 6. A Legacy Web Flow Test Class With an Explicit Lifecycle
 
-Giả sử ứng dụng có flow minh họa bắt đầu tại `edit` và cho hủy:
+Suppose the app has an illustrative flow starting at `edit` and allowing cancellation:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -262,7 +262,7 @@ Giả sử ứng dụng có flow minh họa bắt đầu tại `edit` và cho h�
 </flow>
 ```
 
-Đường dẫn trong lớp test dưới là vị trí minh họa của XML thuộc ứng dụng cần kiểm thử. Khi áp dụng vào dự án, dùng định nghĩa sản phẩm thật và các phụ thuộc phù hợp.
+The path in the test below illustrates where the XML lives inside the app under test. In a real project, point to actual production definitions and matching dependencies.
 
 ```java
 package com.example.webflow;
@@ -319,17 +319,17 @@ public class CheckoutFlowExecutionTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-Ví dụ không thêm annotation Jupiter. Hai phương thức `public void test...()` cùng fixture `setUp()` diễn đạt nhất quán mô hình TestCase. Assertion về `fixtureReady` chỉ minh họa việc nhận biết setup đã chạy; fixture thật thường tạo stub, dữ liệu và tài nguyên cần thiết thay cho cờ này.
+The example adds no Jupiter annotations. Two `public void test...()` methods paired with `setUp()` consistently express the `TestCase` model. The `fixtureReady` assertion merely demonstrates checking that setup ran; real fixtures construct stubs, test data, and resources instead of a flag.
 
-Đây là test thực thi định nghĩa flow với môi trường mock. Nó chưa chứng minh JSP render, HTTP binding, CSRF hoặc session store thật hoạt động. Các ca tích hợp MVC dùng mô hình JUnit khác có thể nằm ở lớp riêng và cần engine/lifecycle riêng.
+This tests flow definition execution in a mock environment. It does not prove real JSP rendering, HTTP binding, CSRF, or real session stores work. MVC integration tests using a different JUnit model may reside in separate classes with their own engine and lifecycle.
 
-## 7. Kiểm tra tên lớp, bộ lọc và task trước khi kết luận thiếu engine
+## 7. Check Class Names, Filters, and Tasks Before Blaming a Missing Engine
 
-Không thấy test không đồng nghĩa luôn thiếu Vintage. Lớp có thể đã bị task loại trước khi tới engine.
+Missing test execution does not always mean Vintage is missing. A task filter may have excluded the class before it ever reached the engine.
 
-### Maven Surefire và Failsafe
+### Maven Surefire and Failsafe
 
-Surefire mặc định chọn các mẫu như:
+Surefire includes these patterns by default:
 
 ```text
 Test*.java
@@ -338,55 +338,55 @@ Test*.java
 *TestCase.java
 ```
 
-Vì vậy tên `CheckoutFlowExecutionTests` phù hợp với mẫu `*Tests`. Các mẫu và cách tùy biến được nêu tại [Surefire: Inclusions and Exclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html).
+Thus `CheckoutFlowExecutionTests` matches `*Tests`. Default patterns and customization are covered in [Surefire: Inclusions and Exclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html).
 
-Failsafe mặc định dùng các mẫu khác, bao gồm `IT*.java`, `*IT.java`, `*ITCase.java`; xem [Failsafe: Inclusions and Exclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html). Lớp `CheckoutMvcIT` có thể không chạy ở `mvn test` nếu dự án giao nó cho Failsafe trong lifecycle tích hợp.
+Failsafe uses different defaults, including `IT*.java`, `*IT.java`, and `*ITCase.java`; see [Failsafe: Inclusions and Exclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html). A class named `CheckoutMvcIT` will not run under `mvn test` if the project delegates it to Failsafe during the integration lifecycle.
 
-Để kiểm tra task tích hợp, dự án cần cấu hình execution/goals Failsafe phù hợp và chạy tới `verify`; chỉ thêm dependency JUnit không tự cấu hình lifecycle đó. Cũng không nên đổi toàn bộ tên lớp để “chạy được” nếu việc đổi tên vô tình chuyển trách nhiệm từ task tích hợp sang task unit.
+To execute integration tasks, the project needs appropriate Failsafe executions/goals and must run through `verify`; merely adding JUnit dependencies does not configure that lifecycle. Nor should you rename classes en masse just to "make them run" if renaming shifts responsibility from integration tasks to unit tasks.
 
-### Các bộ lọc khác
+### Other Filters
 
-- `include`/`exclude` ở plugin hoặc Gradle task.
-- `includeEngines`/`excludeEngines` trên Platform.
-- Tag Jupiter hoặc Category JUnit 4 và cách ánh xạ tương ứng.
-- Profile build, source set hoặc module chưa được chạy.
-- Test được skip/disable hoặc bị assumption loại khỏi phần thực thi.
-- Suite cũ tự liệt kê lớp, có thể thiếu lớp mới hoặc tạo đường chạy trùng.
-- Cấu hình IDE khác với task của CI.
+- `include`/`exclude` rules on plugins or Gradle tasks.
+- `includeEngines`/`excludeEngines` on Platform.
+- Jupiter Tags or JUnit 4 Categories and their mappings.
+- Unexecuted build profiles, source sets, or modules.
+- Tests skipped/disabled or aborted by assumptions.
+- Legacy manually listed suites that omit newer classes or duplicate runs.
+- IDE runner configurations diverging from CI tasks.
 
-Không dùng `--tests` hoặc `-Dtest` mãi như cách chữa cấu hình toàn bộ suite. Chạy chọn một lớp giúp chẩn đoán; bộ đầy đủ vẫn phải có quy tắc discovery đúng.
+Do not rely permanently on `--tests` or `-Dtest` to patch broken suite discovery. Targeting one class aids diagnostics; the full suite still requires accurate discovery rules.
 
-## 8. Chứng minh test đã chạy bằng báo cáo và phạm vi đối chiếu
+## 8. Prove Tests Executed via Reports and Scope Comparison
 
-Trong dự án ứng dụng, có thể chạy chọn một lớp đại diện trước:
+In an application project, you can run one representative class first:
 
 ```powershell
 .\mvnw.cmd "-Dtest=CheckoutFlowExecutionTests" test
 ```
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ```powershell
 .\gradlew.bat test --tests "com.example.webflow.CheckoutFlowExecutionTests" --rerun-tasks
 ```
 
-Sau đó chạy task đầy đủ theo cấu hình dự án:
+Then execute the full task configured by the project:
 
 ```powershell
 .\mvnw.cmd verify
 ```
 
-Hoặc:
+Or:
 
 ```powershell
 .\gradlew.bat test
 ```
 
-Nếu có task tích hợp riêng trong Gradle, chạy thêm task đó; `test` không mặc định bao gồm mọi source set tự tạo. Với multi-module, chọn đúng module hoặc phạm vi reactor/build đã xác định.
+If Gradle defines dedicated integration tasks, run those too; `test` does not automatically include custom source sets. In multi-module builds, target the right module or reactor/build scope.
 
-### Đọc báo cáo thay vì chỉ nhìn mã thoát
+### Read Reports Instead of Only Exit Codes
 
-Các vị trí thường gặp, có thể đã được tùy biến:
+Common default locations, which may be customized:
 
 ```text
 Maven Surefire: target/surefire-reports
@@ -395,41 +395,41 @@ Gradle:        build/test-results/<task-name>
 Gradle HTML:   build/reports/tests/<task-name>
 ```
 
-Đối chiếu ít nhất tên lớp và tên các ca quan trọng, số executed/skipped/failure cùng task chạy. Nếu công cụ báo unique ID hoặc engine, dùng thêm thông tin đó; không giả định mọi định dạng XML đều ghi trực tiếp engine.
+Cross-check at least class names, critical test method names, executed/skipped/failure counts, and the executing task. If the tool reports unique IDs or engines, verify those too; do not assume every XML format prints engine names directly.
 
-Ví dụ bằng chứng mong muốn:
+Example desired evidence:
 
-| Nhóm | Trước nâng cấp | Sau nâng cấp | Kết luận |
+| Group | Before Upgrade | After Upgrade | Conclusion |
 | --- | --- | --- | --- |
-| TestCase của flow | Có startup, confirm, cancel, recovery | Cùng các ca xuất hiện trong báo cáo | Chưa mất nhóm bảo vệ cũ |
-| Jupiter của action | Có các quy tắc nghiệp vụ | Các ca tương ứng vẫn thực thi | Engine mới hoạt động |
-| Tích hợp MVC | Có binding, validation, session | Task tích hợp báo đúng phạm vi | Không bỏ quên lớp nằm ngoài unit test task |
+| Flow `TestCase` suite | Startup, confirm, cancel, recovery present | Same cases appear in reports | Legacy protection intact |
+| Action Jupiter suite | Business rules present | Matching cases still execute | New engine active |
+| MVC integration | Binding, validation, session present | Integration task reports full scope | Classes outside unit task not dropped |
 
-Số ca có thể thay đổi hợp lệ khi tách/ghép hoặc tham số hóa test. Không cố giữ tổng số bằng mọi giá; cần giải thích được khác biệt và chứng minh các hành vi cũ vẫn được bao phủ.
+Test counts can legitimately shift when splitting, merging, or parameterizing tests. Do not chase identical raw counts at all costs; explain any delta and prove old behaviors remain covered.
 
-Trong quá trình xác minh cấu hình ở một nhánh làm việc kiểm soát được, có thể tạm làm sai kỳ vọng của một ca quan trọng để chứng minh task thật sự báo thất bại vì assertion đó, rồi khôi phục ngay. Không để kiểm tra âm tính này trong mã được bàn giao và không nhầm lỗi “không tìm thấy test” với việc đã chạy test và phát hiện sai hành vi.
+During configuration verification on a controlled working branch, you can temporarily invert an assertion in a critical test to prove the task actually fails on that assertion, then revert it immediately. Never leave such negative checks in committed code, and never confuse "no tests found" with running tests and catching wrong behavior.
 
-## 9. Chẩn đoán theo triệu chứng
+## 9. Symptom-Based Diagnostics
 
-| Triệu chứng | Điều tra trước |
+| Symptom | Investigate First |
 | --- | --- |
-| Build xanh, không có test | Task discovery, skip flag, classpath và engine |
-| Jupiter chạy, test Web Flow cũ mất | Vintage/cơ chế chạy JUnit cũ và bộ lọc engine |
-| `NoClassDefFoundError: junit/framework/TestCase` | Thiếu thư viện chứa API JUnit cũ ở test runtime |
-| Test được tìm thấy nhưng stub null | Lifecycle bị trộn hoặc setup không được gọi |
-| Một thao tác gửi đơn được gọi hai lần | Discovery trùng engine, suite trùng hoặc task chạy lặp |
-| IDE chạy được, CI bỏ test | Runner của IDE, profile/module/task và classpath CI |
-| `NoSuchMethodError` thuộc JUnit Platform | Artifact Platform/Jupiter/Vintage/launcher hoặc provider bị lệch |
-| Lỗi `javax.servlet`/`jakarta.servlet` sau khi test đã chạy | Tương thích Spring/Servlet/mock web stack; không phải mặc định do engine |
-| Ca tích hợp không xuất hiện | Failsafe hoặc task tích hợp chưa được chạy/cấu hình |
+| Green build, zero tests run | Task discovery, skip flags, classpath, and engines |
+| Jupiter runs, legacy Web Flow tests vanish | Vintage/legacy JUnit runner and engine filters |
+| `NoClassDefFoundError: junit/framework/TestCase` | Missing legacy JUnit API on test runtime classpath |
+| Tests discovered, yet stubs are null | Mixed lifecycle models or `setUp` never invoked |
+| Order submission action invoked twice | Duplicate engine discovery, duplicate suites, or repeated tasks |
+| Runs in IDE, skipped in CI | IDE runner vs. CI profiles/modules/tasks and CI classpath |
+| `NoSuchMethodError` in JUnit Platform | Mismatched Platform/Jupiter/Vintage/launcher or provider artifacts |
+| `javax.servlet`/`jakarta.servlet` error after tests run | Spring/Servlet/mock web stack compatibility; not necessarily the engine |
+| Integration cases never appear | Failsafe or integration task never configured/invoked |
 
-Phân tích dependency test runtime khi có dấu hiệu lệch phiên bản:
+Inspect test runtime dependencies whenever version skew is suspected:
 
 ```powershell
 .\mvnw.cmd dependency:tree "-Dincludes=junit:*,org.junit:*,org.junit.platform:*,org.junit.jupiter:*,org.junit.vintage:*"
 ```
 
-Hoặc:
+Or:
 
 ```powershell
 .\gradlew.bat dependencies --configuration testRuntimeClasspath
@@ -437,23 +437,23 @@ Hoặc:
 .\gradlew.bat dependencyInsight --dependency junit-platform --configuration testRuntimeClasspath
 ```
 
-Dependency `junit-jupiter-api` không tự là bằng chứng có engine chạy Jupiter. Ngược lại, thêm Vintage không sửa được plugin quá cũ, bộ lọc loại hết lớp hoặc task chưa được gọi.
+A `junit-jupiter-api` dependency alone is not proof that the Jupiter engine runs. Conversely, adding Vintage will not fix an overly old plugin, overly restrictive filters, or an uninvoked task.
 
-Nếu test class dùng Spring TestContext, kiểm tra cả runner/extension và context configuration. `@RunWith(SpringRunner.class)` trong lớp JUnit 4 và `@ExtendWith(SpringExtension.class)` trong Jupiter là hai hợp đồng thực thi; không đổi riêng annotation mà bỏ qua lifecycle, transaction hoặc rule còn lại.
+If test classes use Spring TestContext, check both the runner/extension and context configuration. `@RunWith(SpringRunner.class)` on JUnit 4 classes and `@ExtendWith(SpringExtension.class)` on Jupiter are distinct execution contracts; never swap the annotation alone while ignoring lifecycle, transactions, or remaining rules.
 
-## 10. Chuyển dần sang Jupiter mà không mất hợp đồng kiểm thử
+## 10. Gradually Migrating to Jupiter Without Losing Test Contracts
 
-Một trình tự chuyển đổi thực tế có thể là:
+A practical migration sequence:
 
-1. Giữ suite cũ chạy bằng cơ chế tương thích và lập bằng chứng phạm vi.
-2. Chọn một nhóm test đơn giản, chẳng hạn test POJO action hoặc validator không phụ thuộc harness TestCase.
-3. Chuyển cả annotation, lifecycle, rule/runner và assertion liên quan.
-4. Chạy riêng lớp mới rồi đối chiếu hành vi với lớp cũ.
-5. Loại đường thực thi cũ của nhóm đã chuyển để tránh chạy trùng.
-6. Giữ test flow kế thừa cho đến khi có harness hoặc cách tổ chức thay thế đã được kiểm chứng.
-7. Chỉ bỏ Vintage khi không còn nhóm test hay superclass phụ thuộc mô hình cũ.
+1. Keep the legacy suite running via compatibility support and document scope evidence.
+2. Pick a simple group, such as POJO action or validator tests free of the `TestCase` harness.
+3. Migrate all related annotations, lifecycles, rules/runners, and assertions together.
+4. Run the new class standalone and verify parity with the old class.
+5. Remove the old execution path for the migrated group to prevent double runs.
+6. Retain legacy flow tests until a verified replacement harness or structure exists.
+7. Remove Vintage only when no remaining test groups or superclasses depend on the old model.
 
-Ví dụ lớp Jupiter mới có cấu trúc độc lập:
+Example standalone Jupiter class:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -488,37 +488,37 @@ class QuantityPolicyTests {
 }
 ```
 
-`QuantityPolicy` là ví dụ về đối tượng nghiệp vụ của ứng dụng, không phải API Web Flow. Lớp này không kế thừa TestCase, nên annotation và lifecycle Jupiter diễn đạt thống nhất mô hình mới.
+`QuantityPolicy` is an example business object from the application, not a Web Flow API. This class does not extend `TestCase`, so Jupiter annotations and lifecycles express the new model cleanly.
 
-### Những thay đổi dễ bỏ sót khi chuyển
+### Commonly Missed Changes During Migration
 
-| Hợp đồng cũ | Khi chuyển cần xem lại |
+| Legacy Contract | What to Review When Migrating |
 | --- | --- |
-| `@Test(expected = ...)` của JUnit 4 | Dùng `assertThrows` bao quanh đúng thao tác cần kiểm tra |
-| `@Rule`/`@ClassRule` | Extension hoặc cơ chế Jupiter tương đương theo mục đích |
-| `@Before`/`@After` hoặc `setUp`/`tearDown` | Lifecycle mới và lời gọi lớp cha |
-| Runner Spring hoặc Mockito | Extension/cấu hình mới và thời điểm tạo mock |
-| Assertion có message đầu tiên | Jupiter thường đặt message sau các giá trị so sánh |
-| Timeout | Kiểm tra tác động của thread/transaction, không thay máy móc |
-| Category và suite cũ | Tag/discovery/task mới phải giữ đúng phạm vi |
+| JUnit 4 `@Test(expected = ...)` | Wrap only the target call in `assertThrows` |
+| `@Rule`/`@ClassRule` | Equivalent Jupiter Extension or purposeful mechanism |
+| `@Before`/`@After` or `setUp`/`tearDown` | New lifecycle annotations and superclass calls |
+| Spring or Mockito Runner | New extension/config and mock initialization timing |
+| Assertions with message first | Jupiter normally places failure messages after compared values |
+| Timeout | Check thread/transaction effects rather than converting mechanically |
+| Legacy Categories and Suites | New tags/discovery/tasks must preserve the same scope |
 
-Hướng dẫn annotation, assertion và migration được trình bày trong [JUnit 5 User Guide](https://docs.junit.org/5.12.1/user-guide/index.html). Cần dùng tài liệu đúng dòng JUnit của dự án, đặc biệt khi thay cả major version của platform và build plugin.
+Annotations, assertions, and migration guidance are covered in the [JUnit 5 User Guide](https://docs.junit.org/5.12.1/user-guide/index.html). Always consult documentation matching your project's JUnit line, especially when upgrading both platform and build plugin majors.
 
-Không chuyển một subclass `AbstractXmlFlowExecutionTests` sang Jupiter chỉ bằng cách bỏ tiền tố `test` và thêm annotation. Nếu thay harness, cần bảo vệ lại việc nạp XML, tạo execution, đăng ký stub, reset trạng thái và kiểm tra outcome. Một wrapper tự tạo cũng phải có lifecycle rõ ràng; gọi trực tiếp phương thức test cũ không tự gọi setup/teardown như runner.
+Never migrate an `AbstractXmlFlowExecutionTests` subclass to Jupiter merely by stripping `test` prefixes and slapping on `@Test`. If replacing the harness, explicitly re-establish XML loading, execution creation, stub registration, state resets, and outcome checks. Any custom wrapper also needs a clear lifecycle; calling legacy test methods directly will not invoke setup/teardown like a runner does.
 
-## 11. Tiêu chí hoàn tất việc rà soát bộ test kế thừa
+## 11. Completion Criteria for Auditing a Legacy Test Suite
 
-Việc rà soát có thể coi là đạt khi có bằng chứng cho các điểm sau:
+The audit is complete when you have evidence for:
 
-- Mỗi nhóm test đã được phân loại theo mô hình và task chịu trách nhiệm.
-- Engine/provider và dependency runtime phù hợp với mô hình đó.
-- Các ca quan trọng xuất hiện trong báo cáo sau nâng cấp.
-- Setup/teardown, mock, dữ liệu và transaction hoạt động đúng lifecycle.
-- Không có lớp bị chạy trùng ngoài chủ đích.
-- Chênh lệch số ca được giải thích bằng thay đổi có chủ đích.
-- CI và cách chạy được tài liệu hóa dùng cùng phạm vi cần bảo vệ.
-- Việc giữ Vintage hoặc kế hoạch loại bỏ nó phù hợp với nền JUnit đã chọn.
+- Every test group is classified by execution model and owning build task.
+- Engines/providers and runtime dependencies align with those models.
+- Critical test cases appear in post-upgrade test reports.
+- Setup/teardown, mocks, test data, and transactions follow the proper lifecycle.
+- No classes run twice unintentionally.
+- Any count deltas are explained by intentional changes.
+- CI and documented local commands cover the exact protected scope.
+- Keeping Vintage or scheduling its removal matches the selected JUnit baseline.
 
-Các hành vi Web Flow đáng giữ trong danh sách đối chiếu gồm: startup, event hợp lệ, nhánh lỗi, quay lại, hủy, output subflow và phục hồi. Test binding, validation và session ở tầng tích hợp cũng phải tiếp tục có nơi chạy rõ ràng.
+Web Flow behaviors worth keeping on your comparison checklist include: startup, valid events, error branches, back navigation, cancellation, subflow outputs, and recovery. Integration-layer binding, validation, and session tests must also retain clear execution homes.
 
-Build xanh chỉ có ý nghĩa khi đúng các ca cần thiết đã được thực thi. Với ứng dụng Spring Web Flow cũ, đọc chuỗi kế thừa JUnit, kiểm tra engine và đối chiếu báo cáo là cách giữ lại bảo vệ hồi quy trước khi tiếp tục hiện đại hóa bộ test.
+A green build matters only when the necessary tests actually executed. For legacy Spring Web Flow apps, tracing the JUnit inheritance chain, verifying engines, and cross-checking reports preserve regression safety before further modernizing the test suite.

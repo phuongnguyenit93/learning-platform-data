@@ -1,118 +1,118 @@
-# Các thuật ngữ cốt lõi và trình tự học JPA
+# Core Terminology and Recommended Learning Sequence for JPA
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Nền tảng ORM
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** ORM Fundamentals
 
-Khi mới học JPA, khó khăn thường không nằm ở cú pháp `@Entity` hay `@Id` mà ở việc phân biệt **đối tượng Java**, **bản ghi trong cơ sở dữ liệu**, **trạng thái được quản lý** và **thời điểm SQL thực sự chạy**. Bài này xây dựng hệ thuật ngữ chung, giải thích cách chúng kết nối với nhau, rồi đề xuất trình tự thực hành từ SQL/JDBC đến JPA thuần và Spring Data JPA.
+When first learning JPA, the difficulty usually does not lie in `@Entity` or `@Id` syntax, but in distinguishing **Java objects**, **database rows**, **managed state**, and **when SQL actually runs**. This lesson builds a shared vocabulary, explains how the pieces connect, and then proposes a hands-on learning sequence from SQL/JDBC to plain JPA and Spring Data JPA.
 
-## 1. Sau bài học, bạn cần hiểu gì?
+## 1. What Should You Understand After This Lesson?
 
-Bạn nên có thể:
+You should be able to:
 
-- Phân biệt ORM, JPA/Jakarta Persistence, Hibernate, JDBC và Spring Data JPA; xác định vai trò của từng lớp.
-- Giải thích `Entity`, `EntityManager`, `persistence context`, `transaction`, `flush` và `dirty checking` trong một thao tác ghi dữ liệu.
-- Nhận diện bốn trạng thái chính của entity: transient/new, managed, detached và removed.
-- Đọc được mapping đơn giản giữa class–table, field–column và quan hệ đối tượng–khóa ngoại.
-- Giải thích JPQL truy vấn đối tượng ra sao, vì sao xuất hiện lazy loading và vấn đề N+1.
-- Biết nên học và thực hành khái niệm nào trước khi chuyển sang repository của Spring Data JPA.
+- Distinguish ORM, JPA/Jakarta Persistence, Hibernate, JDBC, and Spring Data JPA; identify the role of each layer.
+- Explain `Entity`, `EntityManager`, `persistence context`, `transaction`, `flush`, and `dirty checking` in a write operation.
+- Recognize the four primary entity states: transient/new, managed, detached, and removed.
+- Read simple mappings between class–table, field–column, and object association–foreign key.
+- Explain how JPQL queries objects, why lazy loading exists, and how the N+1 problem arises.
+- Know which concepts to learn and practice before moving to Spring Data JPA repositories.
 
-**Điểm xuất phát:** cần biết Java cơ bản (class, constructor, object, collection, exception), SQL cơ bản (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `JOIN`) và khái niệm khóa chính/khóa ngoại. Nếu thiếu phần này, nên bổ sung trước vì JPA vẫn vận hành trên một cơ sở dữ liệu quan hệ.
+**Starting point:** basic Java (classes, constructors, objects, collections, exceptions), basic SQL (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `JOIN`), and primary/foreign key concepts are required. If any of these are missing, review them first because JPA still runs on top of a relational database.
 
-## 2. Bức tranh tổng thể: từ Java object đến hàng dữ liệu
+## 2. The Big Picture: From Java Object to Data Row
 
-Một ứng dụng Java cần lưu đối tượng `Customer` vào bảng `customers`. Nếu dùng JDBC trực tiếp, lập trình viên thường phải tự mở kết nối, viết SQL, gán tham số và chuyển `ResultSet` thành object. ORM (Object–Relational Mapping) cung cấp cơ chế mô tả cách đối tượng ánh xạ sang dữ liệu quan hệ và hỗ trợ thực hiện phần công việc lặp lại ấy.
+A Java application needs to save a `Customer` object into the `customers` table. With direct JDBC, the developer usually opens a connection, writes SQL, binds parameters, and maps `ResultSet` rows to objects manually. ORM (Object–Relational Mapping) provides a mechanism to describe how objects map to relational data and automates much of that repetitive work.
 
 ```text
-Ứng dụng Java (business logic)
+Java Application (business logic)
              |
              v
-JPA API: EntityManager, annotation, JPQL...
+JPA API: EntityManager, annotations, JPQL...
              |
              v
 JPA provider: Hibernate / EclipseLink / ...
-             |  ánh xạ object <-> table,
-             |  theo dõi thay đổi, xây SQL
+             |  maps object <-> table,
+             |  tracks changes, builds SQL
              v
-JDBC driver và kết nối cơ sở dữ liệu
+JDBC driver and database connection
              |
              v
 RDBMS: PostgreSQL / MySQL / Oracle / ...
-     bảng, cột, khóa, index, transaction
+     tables, columns, keys, indexes, transactions
 ```
 
-Đường đi trên mang tính khái niệm: nhà cung cấp JPA có thể tích hợp thêm cache, connection pool hoặc công cụ khác, nhưng **cơ sở dữ liệu quan hệ vẫn chịu trách nhiệm lưu trữ và thực thi SQL**. ORM không thay thế kiến thức về SQL, transaction, index hay thiết kế bảng.
+The flow above is conceptual: a JPA provider may also integrate caches, connection pools, or other tools, yet **the relational database remains responsible for storage and SQL execution**. ORM does not replace knowledge of SQL, transactions, indexes, or table design.
 
-### 2.1. Phân biệt những tên gọi dễ nhầm
+### 2.1. Distinguishing Easily Confused Names
 
-| Thuật ngữ | Bản chất | Khi nào cần quan tâm? |
+| Term | Nature | When Should You Care? |
 |---|---|---|
-| **JDBC** (Java Database Connectivity) | API Java cấp thấp để gửi SQL và xử lý kết quả qua driver | Khi cần hiểu SQL, connection, transaction và chi phí truy vấn |
-| **ORM** | Kỹ thuật ánh xạ đối tượng và dữ liệu quan hệ | Khi mô hình Java không trùng một-một với bảng |
-| **JPA** (Java Persistence API) | Tên quen thuộc của chuẩn/API persistence trong hệ Java | Khi học annotation, EntityManager, JPQL và vòng đời entity |
-| **Jakarta Persistence** | Tên hiện hành của đặc tả tiếp nối JPA; namespace hiện đại là `jakarta.persistence` | Khi sử dụng Jakarta EE và Spring Boot 3+ |
-| **Hibernate ORM** | Một implementation/provider phổ biến của Jakarta Persistence, đồng thời có API riêng | Khi xem SQL thực tế, cấu hình provider hoặc khả năng mở rộng Hibernate |
-| **EclipseLink** | Một provider khác của đặc tả Persistence | Khi cần hiểu ứng dụng theo chuẩn không phụ thuộc một provider |
-| **Spring Data JPA** | Lớp hỗ trợ repository, truy vấn, phân trang dựa trên JPA | Sau khi đã hiểu persistence context và transaction |
-| **Flyway/Liquibase** | Công cụ quản lý phiên bản thay đổi schema (migration) | Khi schema phải phát triển ổn định qua nhiều môi trường |
+| **JDBC** (Java Database Connectivity) | Low-level Java API for sending SQL and handling results via a driver | When you need to understand SQL, connections, transactions, and query costs |
+| **ORM** | Technique for mapping objects and relational data | When the Java model does not match tables one-to-one |
+| **JPA** (Java Persistence API) | Familiar name for the standard persistence API in Java | When learning annotations, EntityManager, JPQL, and entity lifecycles |
+| **Jakarta Persistence** | Current name of the successor specification to JPA; modern namespace is `jakarta.persistence` | When using Jakarta EE and Spring Boot 3+ |
+| **Hibernate ORM** | A popular Jakarta Persistence implementation/provider, which also has its own API | When inspecting actual SQL, configuring the provider, or using Hibernate extensions |
+| **EclipseLink** | Another provider implementing the Persistence specification | When ensuring a standard-compliant application is not tied to one provider |
+| **Spring Data JPA** | Support layer for repositories, querying, and pagination built on JPA | After understanding persistence contexts and transactions |
+| **Flyway/Liquibase** | Tools for version-controlled schema changes (migrations) | When schemas must evolve reliably across environments |
 
-Về phiên bản, tài liệu cũ thường dùng `javax.persistence.*`, còn hệ Jakarta hiện đại dùng `jakarta.persistence.*`. Đừng trộn hai namespace trong cùng một cấu hình nếu các dependency không tương thích. Trong bài này, mã minh họa dùng `jakarta.persistence`.
+Regarding versions, older material typically uses `javax.persistence.*`, while modern Jakarta uses `jakarta.persistence.*`. Do not mix the two namespaces in the same setup if dependencies are incompatible. In this lesson, code examples use `jakarta.persistence`.
 
-**Mô hình dễ nhớ:** *JPA là hợp đồng; Hibernate là một bên thực hiện hợp đồng; Spring Data JPA là lớp giúp gọi hợp đồng thuận tiện hơn*. Viết method trong `JpaRepository` không có nghĩa repository tự loại bỏ quy tắc lifecycle, lazy loading hay transaction của JPA.
+**An easy mental model:** *JPA is the contract; Hibernate is one party implementing the contract; Spring Data JPA is a convenience layer for calling that contract*. Writing a method in `JpaRepository` does not mean the repository removes JPA lifecycle, lazy loading, or transaction rules.
 
-## 3. Bảng thuật ngữ cốt lõi
+## 3. Core Glossary
 
-### 3.1. Mô hình và ánh xạ dữ liệu
+### 3.1. Data Modeling and Mapping
 
-| Thuật ngữ | Ý nghĩa thực hành |
+| Term | Practical Meaning |
 |---|---|
-| **Entity** | Đối tượng Java thuộc kiểu được đánh dấu `@Entity`, có định danh và được JPA quản lý vòng đời |
-| **Entity class** | Lớp mô tả kiểu entity; không phải mọi instance của lớp đều đang được quản lý |
-| **Table / Row / Column** | Bảng / bản ghi / cột trong cơ sở dữ liệu, nơi dữ liệu được lưu |
-| **Mapping** | Quy tắc nối class với table, thuộc tính với column, quan hệ với khóa ngoại hoặc bảng liên kết |
-| **Primary key (PK)** | Giá trị định danh duy nhất của một hàng trong bảng |
-| **Foreign key (FK)** | Cột/ràng buộc trỏ đến khóa của bảng khác, duy trì toàn vẹn tham chiếu |
-| **Identifier** | Giá trị định danh entity (`@Id`), dùng để tìm một entity trong persistence context và database |
-| **Basic attribute** | Thuộc tính có thể lưu bằng kiểu cột cơ bản như chuỗi, số, ngày/giờ |
-| **Embeddable / Value object** | Kiểu giá trị được nhúng vào entity qua `@Embeddable` và `@Embedded`, thường không có định danh riêng |
-| **Association** | Quan hệ giữa các entity, như many-to-one hoặc one-to-many |
-| **Owning side** | Phía mapping kiểm soát cách ghi liên kết xuống database, thường là phía giữ khóa ngoại |
-| **Schema** | Cấu trúc bảng, cột, kiểu dữ liệu, constraint và index của cơ sở dữ liệu |
+| **Entity** | A Java object of a class annotated with `@Entity`, having an identifier and a JPA-managed lifecycle |
+| **Entity class** | Class describing an entity type; not every instance of the class is currently managed |
+| **Table / Row / Column** | Table / record / column in the database where data is stored |
+| **Mapping** | Rules linking classes to tables, attributes to columns, and associations to foreign keys or join tables |
+| **Primary key (PK)** | Value uniquely identifying a row in a table |
+| **Foreign key (FK)** | Column/constraint referencing a key in another table to maintain referential integrity |
+| **Identifier** | Entity identity value (`@Id`), used to locate an entity in the persistence context and database |
+| **Basic attribute** | Attribute storable in basic column types such as strings, numbers, dates/times |
+| **Embeddable / Value object** | Value type embedded into an entity via `@Embeddable` and `@Embedded`, typically without its own identifier |
+| **Association** | Relationship between entities, such as many-to-one or one-to-many |
+| **Owning side** | Mapping side controlling how the link is written to the database, usually the side holding the foreign key |
+| **Schema** | Structure of tables, columns, data types, constraints, and indexes in the database |
 
-### 3.2. Quản lý đối tượng và giao dịch
+### 3.2. Object Management and Transactions
 
-| Thuật ngữ | Ý nghĩa thực hành |
+| Term | Practical Meaning |
 |---|---|
-| **Persistence unit** | Tập hợp cấu hình và entity class thuộc một đơn vị làm việc JPA |
-| **EntityManagerFactory** | Đối tượng tạo `EntityManager`; thường tạo dùng chung vì chi phí khởi tạo lớn và được thiết kế để dùng đồng thời |
-| **EntityManager** | API thao tác với entity và persistence context; không dùng chung một instance tùy tiện giữa các thread |
-| **Persistence context** | Vùng quản lý entity, giữ identity map và theo dõi thay đổi của các entity managed |
-| **First-level cache** | Bộ nhớ theo persistence context, giúp cùng một định danh trong cùng context ánh xạ đến cùng managed instance |
-| **Transaction** | Ranh giới commit/rollback bảo đảm một nhóm thao tác nhất quán theo khả năng database |
-| **Dirty checking** | Provider phát hiện thuộc tính của managed entity đã đổi để sinh SQL cập nhật khi đồng bộ |
-| **Flush** | Đồng bộ các thay đổi đang chờ từ persistence context sang database qua SQL; chưa đồng nghĩa commit |
-| **Commit / Rollback** | Xác nhận / hủy các thay đổi của một transaction |
-| **Cascade** | Truyền một số thao tác persistence từ entity nguồn sang entity liên quan |
-| **Orphan removal** | Xóa entity con khi nó bị tách khỏi quan hệ cha–con được cấu hình `orphanRemoval=true` |
-| **Optimistic locking** | Kiểm soát xung đột cập nhật bằng phiên bản, thường dùng `@Version` |
+| **Persistence unit** | Collection of configuration and entity classes belonging to a JPA unit of configuration |
+| **EntityManagerFactory** | Object that creates `EntityManager` instances; usually shared because initialization is expensive and it is designed for concurrent use |
+| **EntityManager** | API for working with entities and the persistence context; never share one instance arbitrarily across threads |
+| **Persistence context** | Area managing entities, holding the identity map and tracking changes on managed entities |
+| **First-level cache** | Context-scoped cache ensuring the same identifier in the same context maps to the same managed instance |
+| **Transaction** | Commit/rollback boundary guaranteeing a group of operations remains consistent per database capabilities |
+| **Dirty checking** | Provider detecting modified attributes on managed entities to emit update SQL at sync time |
+| **Flush** | Synchronizing pending changes from the persistence context to the database via SQL; not synonymous with commit |
+| **Commit / Rollback** | Confirming / discarding a transaction's changes |
+| **Cascade** | Propagating certain persistence operations from a source entity to related entities |
+| **Orphan removal** | Deleting a child entity when detached from a parent–child association configured with `orphanRemoval=true` |
+| **Optimistic locking** | Concurrency conflict control using a version field, typically `@Version` |
 
-### 3.3. Truy vấn và tối ưu
+### 3.3. Querying and Optimization
 
-| Thuật ngữ | Ý nghĩa thực hành |
+| Term | Practical Meaning |
 |---|---|
-| **JPQL** | Ngôn ngữ truy vấn theo entity và tên thuộc tính Java, được provider chuyển thành SQL |
-| **Criteria API** | API Java xây truy vấn theo cấu trúc biểu thức; hữu ích khi điều kiện ghép động |
-| **Native SQL** | SQL viết trực tiếp theo bảng, cột và cú pháp database |
-| **Fetch strategy** | Cách dữ liệu liên quan được tải: eager hay lazy |
-| **Lazy loading** | Trì hoãn tải dữ liệu liên quan đến khi cần truy cập, tùy khả năng provider và context |
-| **Fetch join** | Cách khai báo tải association trong cùng truy vấn JPQL để chủ động lấy dữ liệu |
-| **N+1 query** | Một truy vấn lấy N entity rồi phát sinh thêm nhiều truy vấn lấy dữ liệu liên quan |
-| **DTO projection** | Truy vấn ra đối tượng mang đúng trường cần trả về, tránh phải tải cả entity graph |
+| **JPQL** | Query language phrased in terms of Java entity and attribute names, translated to SQL by the provider |
+| **Criteria API** | Java API for constructing queries via expression trees; useful when predicates are built dynamically |
+| **Native SQL** | SQL written directly against table names, columns, and database syntax |
+| **Fetch strategy** | How related data is loaded: eager or lazy |
+| **Lazy loading** | Deferring loading of related data until accessed, subject to provider capabilities and context |
+| **Fetch join** | Declaring that an association be loaded within the same JPQL query to load data proactively |
+| **N+1 query** | One query loading N entities followed by many additional queries loading related data |
+| **DTO projection** | Querying directly into an object carrying only the needed fields, avoiding loading a whole entity graph |
 
-Không cần học thuộc bảng một lượt. Nên quay lại những định nghĩa này khi gặp mã chạy thực tế.
+You do not need to memorize these tables all at once. Refer back to these definitions when encountering real running code.
 
-## 4. Ví dụ mapping nhỏ để đặt thuật ngữ vào ngữ cảnh
+## 4. A Small Mapping Example to Put Terms in Context
 
-Giả sử hệ thống quản lý khách hàng và đơn hàng có hai bảng:
+Suppose a customer and order management system has two tables:
 
 ```sql
 CREATE TABLE customers (
@@ -129,9 +129,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-*Cú pháp tạo identity ở trên chỉ để minh họa; DDL cụ thể tùy hệ quản trị cơ sở dữ liệu.*
+*The identity syntax above is illustrative; exact DDL depends on the database management system.*
 
-Class entity tương ứng:
+Corresponding entity class:
 
 ```java
 import jakarta.persistence.*;
@@ -148,7 +148,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Customer(String name) {
@@ -169,19 +169,19 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `@Entity` cho biết lớp tham gia ánh xạ JPA; `@Table` chọn bảng cụ thể.
-2. `@Id` khai báo định danh; `@GeneratedValue` yêu cầu cơ chế sinh giá trị theo chiến lược đã chọn. `IDENTITY` thường dựa trên cột sinh giá trị của database.
-3. `@Column` mô tả cột và một số ràng buộc mapping; constraint thực tế vẫn cần được kiểm tra/quản lý ở database.
-4. `protected Customer()` cho provider khả năng tạo instance; constructor nghiệp vụ nhận `name` giúp tạo một khách hàng hợp lệ.
-5. Vì annotation định danh đặt trên **field**, JPA dùng *field access* cho các thuộc tính persistent trong lớp này.
+1. `@Entity` indicates the class participates in JPA mapping; `@Table` picks the specific table.
+2. `@Id` declares the identifier; `@GeneratedValue` requests value generation per the chosen strategy. `IDENTITY` typically relies on a database-generated identity column.
+3. `@Column` describes the column and some mapping constraints; actual database constraints must still be enforced/managed in the database.
+4. `protected Customer()` lets the provider instantiate objects; the business constructor taking `name` creates a valid customer.
+5. Because the identifier annotation is placed on the **field**, JPA uses *field access* for persistent attributes in this class.
 
-Lưu ý: một object `new Customer("An")` **chưa tự động có hàng dữ liệu trong database**. Object đó chỉ mới là instance Java. Cần một persistence context và thao tác persistence trong transaction phù hợp mới có thể ghi dữ liệu.
+Note: a `new Customer("An")` object **does not automatically have a row in the database**. It is merely a Java instance. A persistence context and a persistence operation within an appropriate transaction are needed to write the data.
 
-### 4.1. Tạo và cập nhật entity bằng EntityManager
+### 4.1. Creating and Updating an Entity via EntityManager
 
-Đoạn mã dưới đây minh họa **JPA với resource-local transaction** (không phải mẫu gọi `getTransaction()` trong container JTA hay phương thức Spring được quản lý bởi `@Transactional`):
+The snippet below illustrates **JPA with resource-local transactions** (not the pattern of calling `getTransaction()` inside a JTA container or a Spring method managed by `@Transactional`):
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -191,11 +191,11 @@ try {
     tx.begin();
 
     Customer customer = new Customer("An");
-    em.persist(customer);           // customer trở thành managed
+    em.persist(customer);           // customer becomes managed
 
-    customer.rename("An Nguyen");  // JPA theo dõi thay đổi trên managed entity
+    customer.rename("An Nguyen");  // JPA tracks changes on managed entity
 
-    tx.commit();                    // flush và commit theo transaction
+    tx.commit();                    // flush and commit per transaction
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -206,20 +206,20 @@ try {
 }
 ```
 
-Bạn không cần gọi `em.update(customer)`. JPA không có một thao tác "update managed entity" bắt buộc theo cách đó: khi entity đang managed, *dirty checking* giúp provider xác định thay đổi. SQL cụ thể và lúc phát ra SQL phụ thuộc provider, chiến lược sinh ID, flush và transaction; ví dụ trên không bảo đảm chỉ có một câu SQL hay đúng một thứ tự phát SQL ở mọi database.
+You do not need to call `em.update(customer)`. JPA has no mandatory "update managed entity" operation of that sort: when an entity is managed, *dirty checking* allows the provider to identify changes. Exact SQL and when SQL is issued depend on the provider, ID generation strategy, flush, and transaction; this example does not guarantee a single SQL statement or a fixed execution order on every database.
 
-Trong ứng dụng Spring thông thường, transaction do Spring quản lý bằng `@Transactional`; không nên vừa tự gọi `em.getTransaction()` vừa dựa vào cùng transaction do Spring quản lý.
+In typical Spring applications, transactions are managed by Spring via `@Transactional`; do not manually call `em.getTransaction()` while relying on the same Spring-managed transaction.
 
-## 5. Entity lifecycle: thuật ngữ quyết định cách JPA hoạt động
+## 5. Entity Lifecycle: The Terms That Govern How JPA Works
 
-Một entity có thể thay đổi trạng thái khi ứng dụng gọi JPA API hoặc khi persistence context kết thúc.
+An entity can change state when the application invokes JPA APIs or when the persistence context ends.
 
 ```text
 new Customer(...)                  (transient / new)
        |
        | persist(entity)
        v
-managed  <--------------------- merge(detached) trả về object managed
+managed  <--------------------- merge(detached) returns managed object
    |                                      ^
    | remove(entity)                       |
    v                                      |
@@ -229,53 +229,53 @@ removed                                detached
    +-- managed -- detach / clear / close -+
 ```
 
-Sơ đồ thể hiện các chuyển đổi thường gặp; `merge` trả về **managed instance**, không biến chính object detached ban đầu thành managed.
+The diagram shows common transitions; `merge` returns a **managed instance**, without turning the original detached object itself into a managed instance.
 
-| Trạng thái | Đang nằm trong persistence context? | Có ý nghĩa gì khi sửa field? |
+| State | Inside Persistence Context? | What Happens When Mutating Fields? |
 |---|---|---|
-| **New / transient** | Chưa | Chỉ thay đổi object Java; `persist` mới đăng ký lưu |
-| **Managed** | Có | Có thể được phát hiện bởi dirty checking và đồng bộ khi flush |
-| **Detached** | Không | Sửa field không được context cũ tự động theo dõi; `merge` có thể sao chép trạng thái vào managed instance |
-| **Removed** | Đã đánh dấu xóa trong context | Xóa được lên lịch; SQL có thể được thực thi khi flush |
+| **New / transient** | No | Only mutates Java object; `persist` registers it for saving |
+| **Managed** | Yes | Can be detected by dirty checking and synchronized at flush |
+| **Detached** | No | Field edits are not auto-tracked by the old context; `merge` can copy state into a managed instance |
+| **Removed** | Marked for deletion in context | Deletion is scheduled; SQL may execute at flush |
 
-Ví dụ quan sát identity map:
+Example observing the identity map:
 
 ```java
 Customer first = em.find(Customer.class, 7L);
 Customer again = em.find(Customer.class, 7L);
 
-boolean sameInstance = (first == again); // true nếu cùng managed entity/context
+boolean sameInstance = (first == again); // true if same managed entity/context
 ```
 
-Trong cùng persistence context, cùng một loại entity và cùng định danh sẽ được biểu diễn bởi một managed instance. Tuy nhiên, **first-level cache không có nghĩa mọi query đều tránh chạm database**; riêng việc tạo JPQL query có thể vẫn khiến database thực thi SQL.
+Within the same persistence context, the same entity type and identifier are represented by one managed instance. However, **first-level cache does not mean every query avoids hitting the database**; running a JPQL query in particular can still cause the database to execute SQL.
 
-### 5.1. Các thao tác dễ nhầm
+### 5.1. Operations Easily Confused
 
-- `persist(entity)`: đăng ký một entity mới để lưu. Provider có thể thực hiện SQL sớm nếu cần lấy ID, nên không giả định mọi `INSERT` đều chờ đến commit.
-- `find(Entity.class, id)`: tìm entity theo khóa chính; kết quả thông thường là managed trong context đang mở.
-- `remove(entity)`: đánh dấu entity managed cần xóa. Với object detached, cần xử lý đưa về managed đúng cách trước khi xóa.
-- `detach(entity)` và `clear()`: ngừng quản lý một entity hoặc toàn bộ entity trong context.
-- `merge(detached)`: hợp nhất trạng thái object detached vào managed instance và **trả về instance đó**; tránh tiếp tục giả định tham chiếu cũ đã managed.
-- `flush()`: gửi các thay đổi đang chờ xuống database, nhưng **chưa xác nhận transaction**.
-- `refresh(entity)`: đọc lại trạng thái từ database, có thể ghi đè thay đổi chưa flush trên entity.
+- `persist(entity)`: registers a new entity to be saved. The provider may execute SQL early if an ID needs to be fetched, so do not assume all `INSERT`s wait until commit.
+- `find(Entity.class, id)`: locates an entity by primary key; the result is normally managed in the open context.
+- `remove(entity)`: marks a managed entity for deletion. For detached objects, bring them back under management properly before removing.
+- `detach(entity)` and `clear()`: stops managing a single entity or all entities in the context.
+- `merge(detached)`: merges detached object state into a managed instance and **returns that instance**; avoid assuming the old detached reference became managed.
+- `flush()`: sends pending changes to the database, **without confirming the transaction yet**.
+- `refresh(entity)`: reloads state from the database, potentially overwriting unflushed changes on the entity.
 
-Ví dụ cho điểm khác nhau giữa flush và commit:
+Example showing the difference between flush and commit:
 
 ```java
 tx.begin();
 
 Customer c = new Customer("Binh");
 em.persist(c);
-em.flush();       // SQL có thể đã thực thi trong transaction hiện tại
+em.flush();       // SQL may have executed within current transaction
 
-tx.rollback();    // các thay đổi của transaction bị hủy
+tx.rollback();    // transaction changes are discarded
 ```
 
-Nếu database và transaction hỗ trợ rollback bình thường, hàng vừa chèn sẽ không trở thành dữ liệu đã commit. Không nên dùng `flush()` như cách "lưu chắc chắn". Cũng cần phân biệt entity đã có ID với bản ghi đã commit: hai mốc này không đồng nghĩa.
+If the database and transaction support rollback normally, the inserted row will not become committed data. Do not use `flush()` as a way to "save for sure". Also distinguish an entity having an ID from a committed record: these two milestones are not synonymous.
 
-## 6. Association: ánh xạ quan hệ và hiểu khóa ngoại
+## 6. Associations: Mapping Relationships and Understanding Foreign Keys
 
-Trong quan hệ nhiều đơn hàng thuộc một khách hàng, mỗi hàng `purchase_orders` giữ khóa ngoại `customer_id` trỏ tới `customers.id`:
+In a many-orders-to-one-customer relationship, each `purchase_orders` row holds a `customer_id` foreign key pointing to `customers.id`:
 
 ```java
 @Entity
@@ -308,34 +308,34 @@ public class PurchaseOrder {
 }
 ```
 
-`@ManyToOne` nói về **bội số của quan hệ đối tượng**; `@JoinColumn` chỉ rõ cột khóa ngoại. Phía `PurchaseOrder.customer` là *owning side* của quan hệ này vì nó ghi nhận khóa ngoại.
+`@ManyToOne` describes the **cardinality of the object relationship**; `@JoinColumn` specifies the foreign key column. The `PurchaseOrder.customer` side is the *owning side* of this relationship because it controls the foreign key.
 
-Nếu muốn điều hướng ngược từ `Customer` đến các đơn hàng, có thể thêm:
+If you want to navigate backward from `Customer` to its orders, you can add:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders = new ArrayList<>();
 ```
 
-Trong mapping hai chiều này, `mappedBy = "customer"` chỉ đúng **tên field Java** của phía owning side. Tự thêm một đơn hàng vào `customer.getOrders()` mà không gán `order.customer` sẽ không thiết lập khóa ngoại theo ý định; cần giữ hai phía nhất quán bằng phương thức nghiệp vụ thích hợp. Để ví dụ chạy, nhớ import `java.util.List` và `java.util.ArrayList`, đồng thời bổ sung field vào class `Customer` ở trên.
+In this bidirectional mapping, `mappedBy = "customer"` names the exact **Java field** on the owning side. Simply adding an order to `customer.getOrders()` without setting `order.customer` will not establish the foreign key as intended; keep both sides consistent using appropriate domain methods. To compile the example, remember to import `java.util.List` and `java.util.ArrayList`, and add the field to the `Customer` class above.
 
-### 6.1. Bốn loại quan hệ thường gặp
+### 6.1. Four Common Relationship Types
 
-| Annotation | Ví dụ | Ý nghĩa và điểm cần nhớ |
+| Annotation | Example | Meaning and Key Points |
 |---|---|---|
-| `@ManyToOne` | Nhiều Order thuộc một Customer | Thường ánh xạ bằng FK trên bảng phía "many" |
-| `@OneToMany` | Customer có nhiều Order | Khi hai chiều, `mappedBy` chỉ phía inverse; collection mặc định lazy |
-| `@OneToOne` | User có một Profile | Cần quyết định phía giữ FK, tính unique và tùy chọn |
-| `@ManyToMany` | Student học nhiều Course và ngược lại | Thường dùng bảng nối; nếu bảng nối có thuộc tính riêng, nên mô hình thành entity trung gian |
+| `@ManyToOne` | Many Orders belong to one Customer | Usually mapped via FK on the "many"-side table |
+| `@OneToMany` | Customer has many Orders | When bidirectional, `mappedBy` names the inverse; collections are lazy by default |
+| `@OneToOne` | User has one Profile | Must decide which side holds the FK, uniqueness, and optionality |
+| `@ManyToMany` | Student takes many Courses and vice versa | Typically uses a join table; if the join table has its own attributes, model it as an intermediate entity |
 
-Hai khái niệm dễ nhầm:
+Two concepts easily confused:
 
-- **Cascade** điều khiển thao tác JPA lan sang entity liên quan, chẳng hạn `PERSIST`, `MERGE` hoặc `REMOVE`. Chỉ cascade khi thực sự có quan hệ vòng đời phù hợp; cascade xóa bừa bãi qua many-to-many có thể xóa dữ liệu dùng chung.
-- **Orphan removal** dành cho mô hình cha–con có sở hữu vòng đời: khi con bị gỡ khỏi association được quản lý, provider có thể xóa bản ghi con. Nó không đồng nghĩa với xóa mọi đối tượng được một entity tham chiếu.
+- **Cascade** controls propagating JPA operations to related entities, such as `PERSIST`, `MERGE`, or `REMOVE`. Cascade only when a genuine lifecycle ownership exists; reckless cascading deletes across many-to-many can wipe shared data.
+- **Orphan removal** fits parent–child lifecycle ownership: when a child is removed from a managed association, the provider can delete the child record. It does not mean deleting every object referenced by an entity.
 
-## 7. JPQL, truy vấn dữ liệu và vấn đề tải quan hệ
+## 7. JPQL, Querying Data, and Relationship Loading Issues
 
-SQL thao tác trên bảng/cột. JPQL thao tác trên **tên entity, field/property và association**.
+SQL operates on tables/columns. JPQL operates on **entity names, fields/properties, and associations**.
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -347,20 +347,20 @@ List<Customer> customers = em.createQuery(
     .getResultList();
 ```
 
-Truy vấn trên dùng `Customer` và `name` thay vì `customers` và tên cột vật lý. Provider chuyển JPQL thành SQL phù hợp với mapping và dialect database. Một số hướng truy vấn quan trọng:
+The query above uses `Customer` and `name` instead of `customers` and physical column names. The provider translates JPQL into SQL tailored to the mapping and database dialect. Key querying options:
 
-- **JPQL:** phù hợp truy vấn có cấu trúc tương đối ổn định theo mô hình entity.
-- **Criteria API:** hỗ trợ ghép điều kiện động bằng API Java; cú pháp dài hơn nhưng có thể xây dựng có kiểm soát.
-- **Native SQL:** hữu ích khi cần tính năng đặc thù database, query phức tạp hoặc tối ưu cụ thể; phải tự quan tâm bảng/cột và tính tương thích.
-- **DTO projection:** chọn đúng dữ liệu cần hiển thị, ví dụ tên khách hàng và tổng đơn, thay vì tự động kéo toàn bộ object graph.
+- **JPQL:** suits queries with relatively stable structure modeled over entities.
+- **Criteria API:** supports composing dynamic conditions via a Java API; more verbose, yet programmatically controllable.
+- **Native SQL:** useful when DB-specific features, complex queries, or specific optimizations are needed; you must manage table/column names and compatibility yourself.
+- **DTO projection:** selects exact fields needed for display, such as customer name and order total, rather than pulling an entire object graph automatically.
 
-### 7.1. Eager, lazy và N+1
+### 7.1. Eager, Lazy, and N+1
 
-`FetchType.EAGER` thể hiện yêu cầu tải association cùng quá trình tải entity; **không có nghĩa provider luôn dùng một SQL JOIN**. `FetchType.LAZY` hướng tới trì hoãn tải association cho đến khi cần. Theo mặc định của JPA, `@ManyToOne` và `@OneToOne` là eager; `@OneToMany` và `@ManyToMany` là lazy. Khi thiết kế ứng dụng, cần chủ động đặt fetch strategy theo từng use case thay vì tin rằng mặc định luôn tối ưu.
+`FetchType.EAGER` expresses a requirement to load the association together with the entity; **it does not mean the provider always uses a single SQL JOIN**. `FetchType.LAZY` aims to defer loading the association until needed. By JPA defaults, `@ManyToOne` and `@OneToOne` are eager; `@OneToMany` and `@ManyToMany` are lazy. When designing applications, set fetch strategies deliberately per use case rather than assuming defaults are optimal.
 
-Giả sử truy vấn lấy 100 `PurchaseOrder`. Khi lặp qua từng `order.getCustomer().getName()`, provider có thể phải tải thêm từng customer chưa có trong context. Một truy vấn lấy danh sách cộng nhiều truy vấn riêng để lấy quan hệ là mô hình **N+1** (số SQL cụ thể phụ thuộc cache, quan hệ trùng lặp và provider).
+Suppose a query loads 100 `PurchaseOrder` entities. When looping through `order.getCustomer().getName()`, the provider may have to fetch each customer not yet in the context. One list query plus many individual queries to fetch relationships is the **N+1** pattern (exact SQL count depends on cache, duplicate references, and provider).
 
-Một cách chủ động là **fetch join** khi màn hình cần customer của từng order:
+One deliberate solution is a **fetch join** when the screen needs each order's customer:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -372,96 +372,96 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-`JOIN FETCH` minh họa một phương án, không phải giải pháp mặc định cho mọi màn hình. Với collection lớn, nhiều collection hoặc phân trang, fetch join có thể gây nhân bản hàng và giới hạn khả năng phân trang hiệu quả. Lúc đó cân nhắc projection, entity graph, batch fetching hoặc tách truy vấn theo nhu cầu.
+`JOIN FETCH` illustrates one option, not a default cure-all for every screen. With large collections, multiple collections, or pagination, fetch joins can cause row multiplication and limit efficient pagination. In those cases, consider projections, entity graphs, batch fetching, or splitting queries as needed.
 
-Truy cập association lazy sau khi `EntityManager`/persistence context cần thiết đã đóng có thể thất bại do dữ liệu chưa được tải. Cách xử lý tốt là xác định trước dữ liệu cần cho use case và tải dữ liệu trong transaction hợp lý, thay vì giữ context mở vô thời hạn.
+Accessing a lazy association after the required `EntityManager`/persistence context has closed can fail because the data was never loaded. Good practice is to identify needed data for the use case upfront and load it inside a valid transaction, rather than keeping the context open indefinitely.
 
-## 8. Transaction, đồng thời và nhất quán
+## 8. Transactions, Concurrency, and Consistency
 
-Persistence context quản lý object; **transaction quyết định phạm vi thao tác được commit/rollback**. Hai khái niệm có liên hệ nhưng không đồng nhất. Một transaction thường gắn với một persistence context trong cách tổ chức thông dụng, nhưng đặc tả còn có các chế độ quản lý context khác.
+The persistence context manages objects; **the transaction defines the scope of operations committed/rolled back**. These two concepts are related, not identical. A transaction typically pairs with a persistence context in common setups, though the specification supports other context management modes.
 
-Khi hai người cùng cập nhật một hàng, ghi đè ngoài ý muốn có thể xảy ra. JPA hỗ trợ **optimistic locking** qua một trường version:
+When two users update the same row simultaneously, unintended overwrites can happen. JPA supports **optimistic locking** via a version field:
 
 ```java
 @Version
 private Long version;
 ```
 
-Provider dùng version để nhận biết dữ liệu đã bị người khác cập nhật trong lúc thao tác; khi có xung đột, có thể phát sinh ngoại lệ optimistic locking và transaction cần được xử lý phù hợp. Với quy trình kinh doanh, ứng dụng phải quyết định cách thông báo, thử lại hoặc yêu cầu người dùng đối chiếu thay đổi; JPA không tự chọn cách giải quyết xung đột nghiệp vụ.
+The provider uses the version to detect whether data was updated by someone else in the meantime; on conflict, an optimistic locking exception can occur and the transaction must be handled properly. At the business level, the application must decide how to notify, retry, or ask the user to reconcile changes; JPA does not choose conflict resolution semantics for you.
 
-Cần giữ ranh giới rõ ràng:
+Keep boundaries clear:
 
-- Database quản lý isolation, khóa, constraint và durability của transaction.
-- JPA quản lý identity, trạng thái entity, mapping và việc đồng bộ SQL.
-- Service layer quyết định một đơn vị nghiệp vụ gồm những thao tác nào cần thành công hoặc thất bại cùng nhau.
-- Spring `@Transactional` (nếu sử dụng) quản lý phạm vi transaction; repository chỉ là một cách truy cập persistence.
+- The database manages isolation, locks, constraints, and transaction durability.
+- JPA manages identity, entity state, mappings, and SQL synchronization.
+- The service layer decides which operations form a business unit that must succeed or fail together.
+- Spring `@Transactional` (if used) manages transaction scope; repositories are merely one way to access persistence.
 
-## 9. Trình tự học JPA đề xuất
+## 9. Recommended Learning Sequence for JPA
 
-Hãy học theo thứ tự **mỗi bước giải quyết một câu hỏi của bước trước**. Dùng cùng một mini project khách hàng–đơn hàng để dễ quan sát thay vì liên tục đổi bài toán.
+Learn in an order where **each step answers a question raised by the previous step**. Use the same customer–order mini project so behavior is easy to observe rather than constantly switching domains.
 
-| Giai đoạn | Trọng tâm | Bài thực hành | Dấu hiệu đã hiểu |
+| Stage | Focus | Practice Exercise | Sign of Understanding |
 |---|---|---|---|
-| **0. Củng cố SQL/JDBC** | PK, FK, JOIN, transaction, parameterized SQL | Tạo hai bảng, thêm/xóa/sửa bằng SQL rồi đọc qua JDBC | Giải thích được SQL nào thay đổi hàng nào và vì sao phải dùng transaction |
-| **1. Hiểu lớp công nghệ** | ORM, JPA spec, provider, Spring Data JPA | Vẽ đường đi từ method Java tới SQL | Nói được thành phần nào định nghĩa API và thành phần nào thực thi |
-| **2. Entity và mapping cơ bản** | `@Entity`, `@Table`, `@Id`, `@Column`, sinh ID | Mapping `Customer` và đọc/ghi một hàng | Phân biệt object, entity instance, định danh và row |
-| **3. EntityManager và lifecycle** | `persist`, `find`, `remove`, managed/detached, dirty checking | Đọc cùng ID hai lần, đổi field, `flush` rồi rollback | Giải thích được SQL có thể xuất hiện ở thời điểm nào |
-| **4. JPQL và đọc dữ liệu** | Truy vấn tham số, sắp xếp, giới hạn kết quả, projection | Tìm khách hàng theo tiền tố tên, lọc order theo tiền | Không nhầm tên entity/field với tên table/column |
-| **5. Ánh xạ quan hệ** | Many-to-one, one-to-many, owning side, FK, cascade | Tạo `PurchaseOrder` và nối đúng `Customer` | Biết thay đổi phía nào quyết định FK; biết khi nào không dùng cascade |
-| **6. Transaction và lỗi** | Commit/rollback, constraint, optimistic locking | Cố ý vi phạm FK/unique; thử hai cập nhật cạnh tranh | Phân biệt flush với commit và xử lý được rollback |
-| **7. Fetching và hiệu năng** | Lazy/eager, N+1, fetch join, pagination | Bật SQL log, tải danh sách đơn và tên khách | Nhìn số SQL để phát hiện tải dữ liệu ngoài ý muốn |
-| **8. Tích hợp Spring Data JPA** | Repository, derived query, `@Query`, `@Transactional` | Chuyển use case từ EntityManager sang repository/service | Thấy được lớp thuận tiện mới vẫn dùng các quy tắc JPA |
-| **9. Vận hành thực tế** | Migration, index, batch, integration test, lỗi concurrency | Dùng schema migration và DB kiểm thử phù hợp | Có thể giải thích hành vi dữ liệu qua SQL, log và transaction |
+| **0. Solidify SQL/JDBC** | PK, FK, JOIN, transactions, parameterized SQL | Create two tables, insert/delete/update in SQL then read via JDBC | Can explain which SQL mutates which row and why transactions are needed |
+| **1. Understand technology layers** | ORM, JPA spec, provider, Spring Data JPA | Draw the path from a Java method to SQL | Can state which component defines the API and which executes it |
+| **2. Entities and basic mapping** | `@Entity`, `@Table`, `@Id`, `@Column`, ID generation | Map `Customer` and read/write one row | Distinguishes object, entity instance, identifier, and row |
+| **3. EntityManager and lifecycle** | `persist`, `find`, `remove`, managed/detached, dirty checking | Read the same ID twice, mutate field, `flush` then roll back | Can explain when SQL can appear |
+| **4. JPQL and reading data** | Parameterized queries, sorting, limiting results, projections | Find customers by name prefix, filter orders by amount | Does not confuse entity/field names with table/column names |
+| **5. Mapping associations** | Many-to-one, one-to-many, owning side, FK, cascade | Create `PurchaseOrder` and link `Customer` properly | Knows which side governs the FK; knows when not to cascade |
+| **6. Transactions and errors** | Commit/rollback, constraints, optimistic locking | Intentionally violate FK/unique; test two concurrent updates | Distinguishes flush from commit and handles rollbacks |
+| **7. Fetching and performance** | Lazy/eager, N+1, fetch join, pagination | Enable SQL logging, load order list with customer names | Spots unintended data loading from SQL counts |
+| **8. Spring Data JPA integration** | Repositories, derived queries, `@Query`, `@Transactional` | Migrate use cases from EntityManager to repositories/services | Sees that convenience layers still follow JPA rules |
+| **9. Production operations** | Migrations, indexes, batching, integration tests, concurrency errors | Use schema migrations and an appropriate test DB | Can explain data behavior via SQL, logs, and transactions |
 
-### Giai đoạn 0–2: Dựng nền trước khi dùng tiện ích
+### Stages 0–2: Build Foundations Before Using Conveniences
 
-Bắt đầu bằng SQL và JDBC tối thiểu để hiểu một thao tác như `INSERT INTO customers ...` làm gì. Sau đó thử JPA thuần: cấu hình một provider, tạo `EntityManagerFactory`/`EntityManager`, mapping một entity và thực hiện `persist` rồi `find`. Khi đọc mã, luôn có khả năng chỉ ra bảng, cột, khóa và thao tác SQL tương ứng.
+Start with minimal SQL and JDBC to understand what an operation like `INSERT INTO customers ...` does. Next, try plain JPA: configure a provider, create `EntityManagerFactory`/`EntityManager`, map an entity, and perform `persist` followed by `find`. When reading code, always be able to point out the corresponding table, columns, keys, and SQL operations.
 
-Nếu bắt đầu ngay bằng `repository.save(entity)`, bạn có thể tạo CRUD nhanh nhưng sẽ khó giải thích tại sao một object chưa được cập nhật hoặc một truy vấn tự phát sinh SQL phụ.
+If you jump straight to `repository.save(entity)`, you can scaffold CRUD quickly yet struggle to explain why an object did not update or why a query spawned extra SQL.
 
-### Giai đoạn 3–4: Học trạng thái trước khi học truy vấn phức tạp
+### Stages 3–4: Learn State Before Complex Queries
 
-Thử cùng một entity trong ba tình huống:
+Test the same entity in three scenarios:
 
-1. Khởi tạo bằng `new` rồi chưa gọi `persist`.
-2. Lấy bằng `find` và đổi tên trong transaction.
-3. Gọi `detach` rồi đổi tên tiếp.
+1. Instantiated with `new` without calling `persist`.
+2. Loaded with `find` and renamed inside a transaction.
+3. Calling `detach` and renaming again.
 
-Dự đoán trạng thái nào được JPA theo dõi. Kế tiếp, dùng JPQL với tham số bind thay vì ghép chuỗi người dùng vào câu truy vấn. Thử cả truy vấn trả entity và projection chỉ gồm trường cần thiết.
+Predict which states JPA tracks. Next, use JPQL with bound parameters instead of concatenating user strings into queries. Try both entity-returning queries and field-minimal projections.
 
-### Giai đoạn 5–6: Đi từ database relationship đến object association
+### Stages 5–6: Go from Database Relationships to Object Associations
 
-Vẽ FK trên giấy rồi mới thêm `@ManyToOne`. Khi dùng mapping hai chiều, xác định owning side trước khi chỉnh collection. Thử thao tác sai FK, gọi `flush` và xem lỗi xảy ra vào lúc nào. Cuối cùng, đặt `@Version` cho entity có thể cập nhật cạnh tranh để hiểu vì sao "đọc rồi ghi" chưa đủ trong môi trường nhiều request.
+Sketch the FKs on paper before adding `@ManyToOne`. When using bidirectional mappings, identify the owning side before mutating collections. Intentionally trigger an FK violation, call `flush`, and observe when the error surfaces. Finally, place `@Version` on an entity subject to concurrent updates to see why "read-then-write" is insufficient under concurrent requests.
 
-### Giai đoạn 7–8: Quan sát SQL, rồi mới đưa Spring Data JPA vào
+### Stages 7–8: Observe SQL First, Then Introduce Spring Data JPA
 
-Bật log câu SQL và, nếu có, công cụ đo số truy vấn. Viết một endpoint/list view trả về danh sách order kèm customer. So sánh cách truy cập association bình thường với fetch join hoặc DTO projection. Sau khi đã hiểu đường đi đó, chuyển phần CRUD/truy vấn sang `JpaRepository` và `@Query`, giữ transaction tại service phù hợp.
+Enable SQL statement logging and, if available, a query-counting tool. Build an endpoint/list view returning orders with customer names. Compare normal association traversal against fetch joins or DTO projections. Once you understand that path, move CRUD/querying to `JpaRepository` and `@Query`, keeping transactions at the right service layer.
 
-Khi một repository method trả về dữ liệu sai hoặc chậm, hãy đặt câu hỏi theo thứ tự: **mapping đúng không → transaction đang ở đâu → entity đang managed không → SQL được phát ra là gì → số hàng/số truy vấn bao nhiêu?**
+When a repository method returns wrong data or runs slowly, ask in order: **is the mapping right → where is the transaction → is the entity managed → what SQL was generated → how many queries/rows were produced?**
 
-### Giai đoạn 9: Đặt JPA trong hệ thống có dữ liệu thật
+### Stage 9: Place JPA in a System with Realistic Data
 
-Thực hành migration cho schema, thêm index cho FK và cột lọc phù hợp, thử transaction với database cùng loại môi trường triển khai nếu có thể. Viết integration test cho truy vấn/constraint quan trọng. Chọn kích thước transaction và cách phân trang theo khối lượng dữ liệu thật; không xem annotation như thay thế cho quan sát SQL execution plan.
+Practice schema migrations, add indexes on FKs and appropriate filter columns, and test transactions against a database matching your deployment engine if possible. Write integration tests for critical queries/constraints. Choose transaction sizes and pagination strategies for real data volumes; do not treat annotations as a substitute for inspecting SQL execution plans.
 
-## 10. Mini project xuyên suốt bài học
+## 10. Mini Project Running Through the Lessons
 
-Xây một ứng dụng quản lý **khách hàng và đơn hàng** có các chức năng:
+Build a **customer and order** management application supporting:
 
-1. Tạo customer (tên bắt buộc).
-2. Tạo purchase order gắn với một customer đang tồn tại; tổng tiền không âm.
-3. Liệt kê đơn hàng theo khoảng tiền, trả thêm tên khách hàng.
-4. Đổi tên customer trong transaction; kiểm tra dữ liệu sau commit.
-5. Tìm danh sách đơn hàng phân trang, quan sát SQL.
-6. Thử hai thao tác cập nhật cùng một customer có version; mô tả kết quả xung đột.
+1. Creating a customer (name required).
+2. Creating a purchase order linked to an existing customer; non-negative total amount.
+3. Listing orders by amount range, returning customer names as well.
+4. Renaming a customer inside a transaction; verifying data after commit.
+5. Fetching a paginated list of orders and inspecting SQL.
+6. Testing two concurrent updates on the same versioned customer; describing the conflict result.
 
-Đề xuất cấu trúc mã theo trách nhiệm:
+Suggested code structure by responsibility:
 
 ```text
 domain/
     Customer.java
     PurchaseOrder.java
 persistence/
-    CustomerRepository (hoặc DAO JPA thuần)
+    CustomerRepository (or plain JPA DAO)
     PurchaseOrderRepository
 service/
     CustomerService
@@ -473,60 +473,60 @@ db/migration/
     V1__create_customer_and_order_tables.sql
 ```
 
-**Câu hỏi tự giải thích sau mỗi chức năng:** Dữ liệu nằm ở bảng nào? Entity nào đang managed? Transaction bắt đầu/kết thúc ở đâu? Lệnh SQL nào phải chạy? Association nào cần được tải? Ràng buộc nào do database kiểm tra?
+**Self-explanation questions after each feature:** Which table holds the data? Which entities are managed? Where does the transaction begin/end? Which SQL commands must run? Which associations need loading? Which constraints are checked by the database?
 
-Nếu trả lời được các câu hỏi này mà không phụ thuộc việc dùng JPA thuần hay Spring Data JPA, bạn đã nắm được nền tảng cho phần học nâng cao.
+If you can answer these questions regardless of whether plain JPA or Spring Data JPA is used, you have built a solid foundation for advanced topics.
 
-## 11. Những hiểu lầm thường gây lỗi
+## 11. Misconceptions That Commonly Cause Bugs
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Thêm `@Entity` là dữ liệu tự được lưu.” | Annotation chỉ cấu hình mapping; vẫn cần thao tác persistence và transaction thích hợp. |
-| “Có `id` tức là bản ghi đã commit.” | ID có thể được cấp trước commit; transaction vẫn có thể rollback. |
-| “`flush()` giống `commit()`.” | Flush đồng bộ SQL trong transaction; commit mới xác nhận transaction. |
-| “Sửa bất kỳ object entity nào JPA cũng lưu.” | Dirty checking hoạt động trên entity **managed** trong context thích hợp. |
-| “`merge` gắn lại chính object detached cũ.” | `merge` trả về managed instance; tham chiếu detached ban đầu vẫn cần được xử lý cẩn thận. |
-| “`FetchType.EAGER` luôn chạy đúng một query.” | Eager nói về yêu cầu tải, không cam kết số câu SQL. |
-| “Lazy luôn nhanh hơn.” | Lazy không phù hợp cách dùng có thể tạo N+1 hoặc truy cập ngoài context. |
-| “Cứ đặt `CascadeType.ALL` cho mọi quan hệ.” | Cascade phải theo quyền sở hữu vòng đời; xóa dây chuyền sai có thể làm mất dữ liệu. |
-| “Quan hệ hai chiều tự đồng bộ hai object trong bộ nhớ.” | Mã ứng dụng thường phải giữ cả hai phía nhất quán; owning side quyết định thay đổi FK. |
-| “`@Column(nullable=false)` đủ thay constraint/migration.” | Database constraint và quản lý schema vẫn là tuyến bảo vệ và triển khai quan trọng. |
-| “EntityManager dùng chung nhiều thread cho tiết kiệm.” | EntityManager không được thiết kế dùng chung đồng thời giữa các thread; dùng scope phù hợp. |
-| “Spring Data JPA loại bỏ nhu cầu hiểu JPA.” | Repository là lớp abstraction; lifecycle, transaction, fetching và SQL vẫn còn nguyên. |
+| "Adding `@Entity` automatically saves data." | Annotations only configure mapping; persistence calls and proper transactions are still required. |
+| "Having an `id` means the record is committed." | IDs can be assigned before commit; the transaction can still roll back. |
+| "`flush()` is the same as `commit()`." | Flush synchronizes SQL within the transaction; commit is what confirms the transaction. |
+| "Modifying any entity object makes JPA save it." | Dirty checking works on **managed** entities inside an appropriate context. |
+| "`merge` reattaches the old detached object itself." | `merge` returns a managed instance; the original detached reference still needs careful handling. |
+| "`FetchType.EAGER` always runs exactly one query." | Eager specifies loading intent, not a guarantee on SQL statement count. |
+| "Lazy is always faster." | Misused lazy loading can trigger N+1 queries or out-of-context access failures. |
+| "Just put `CascadeType.ALL` on every relationship." | Cascades must follow lifecycle ownership; wrong cascading deletes can destroy data. |
+| "Bidirectional relationships auto-sync both objects in memory." | Application code usually must keep both sides consistent; the owning side controls FK changes. |
+| "`@Column(nullable=false)` replaces constraints/migrations." | Database constraints and schema management remain vital safeguards and deployment steps. |
+| "Sharing one EntityManager across threads saves resources." | EntityManager is not designed for concurrent cross-thread sharing; scope it properly. |
+| "Spring Data JPA eliminates the need to understand JPA." | Repositories are an abstraction layer; lifecycles, transactions, fetching, and SQL still remain. |
 
-Cẩn thận khi tạo `equals()`, `hashCode()` và `toString()` cho entity, đặc biệt với ID sinh sau khi persist hoặc quan hệ hai chiều. Tạo chúng tự động cho toàn bộ field (ví dụ qua `@Data` của Lombok) dễ dẫn đến tải lazy ngoài ý muốn, đệ quy vô hạn hoặc thay đổi hash trong collection. Với API, cân nhắc trả DTO thay vì đưa toàn bộ entity graph trực tiếp ra JSON.
+Be careful when implementing `equals()`, `hashCode()`, and `toString()` on entities, especially with post-persist generated IDs or bidirectional relationships. Auto-generating them across all fields (e.g., via Lombok `@Data`) easily leads to unintended lazy loading, infinite recursion, or hash changes inside collections. For APIs, consider returning DTOs rather than serializing full entity graphs directly to JSON.
 
-## 12. Bảng kiểm năng lực trước khi học JPA nâng cao
+## 12. Readiness Checklist Before Advancing to Advanced JPA
 
-Hãy tự trả lời, không cần học thuộc định nghĩa:
+Answer in your own words without memorizing definitions:
 
-- Tại sao `new Customer("An")` và `em.find(Customer.class, id)` có thể khác nhau về cách JPA theo dõi thay đổi?
-- Vì sao `em.flush()` có thể phát SQL nhưng `rollback()` vẫn hủy thay đổi?
-- Khi `PurchaseOrder.customer` giữ khóa ngoại, phía nào là owning side và `mappedBy` dùng tên nào?
-- Một query lấy 100 orders có thể tạo nhiều câu SQL bổ sung trong trường hợp nào?
-- Tại sao `merge(detached)` phải được dùng với giá trị trả về?
-- Khi hai request cùng sửa một customer, `@Version` giúp phát hiện điều gì?
-- Nếu dùng Spring Data JPA, transaction nên được xác định quanh đơn vị nghiệp vụ nào?
-- Khi danh sách trả về chậm, làm sao nhìn SQL, mapping, index, số query và số hàng để tìm nguyên nhân?
+- Why can `new Customer("An")` and `em.find(Customer.class, id)` differ in how JPA tracks changes?
+- Why can `em.flush()` emit SQL yet `rollback()` still discard the changes?
+- When `PurchaseOrder.customer` holds the foreign key, which side is the owning side and what name goes in `mappedBy`?
+- Under what circumstances can one query fetching 100 orders produce many extra SQL statements?
+- Why must the return value of `merge(detached)` be used?
+- When two requests edit the same customer concurrently, what does `@Version` help detect?
+- When using Spring Data JPA, around which business unit should transactions be scoped?
+- When a listing returns slowly, how do you inspect SQL, mappings, indexes, query counts, and row counts to pinpoint the cause?
 
-Nếu còn phân vân, quay về đúng giai đoạn tương ứng trong phần 9 và chạy lại một ví dụ nhỏ. Năng lực quan trọng nhất ở mức nền tảng là **dự đoán được trạng thái entity và hành vi SQL/transaction từ đoạn mã Java**, rồi kiểm chứng bằng database và log.
+If unsure, revisit the corresponding stage in section 9 and run a small experiment. The most valuable foundational skill is **predicting entity state and SQL/transaction behavior from Java code**, then verifying it against the database and logs.
 
-## 13. Từ điển rút gọn để ghi nhớ
+## 13. Compact Reference Glossary
 
 ```text
-ORM               = Object-Relational Mapping
-JPA               = Java Persistence API (tên gọi lịch sử, quen dùng)
-Jakarta Persistence = đặc tả persistence Jakarta hiện đại
-JDBC              = Java Database Connectivity
-Entity            = đối tượng có định danh được JPA ánh xạ
-EM                = EntityManager
-EMF               = EntityManagerFactory
-PC                = Persistence Context
-PK / FK           = Primary Key / Foreign Key
-JPQL              = Jakarta Persistence Query Language
-DTO               = Data Transfer Object
-DDL / DML         = Data Definition / Data Manipulation Language
-N+1               = một lần tải danh sách + nhiều lần tải liên quan
+ORM                 = Object-Relational Mapping
+JPA                 = Java Persistence API (historical, widely used name)
+Jakarta Persistence = modern Jakarta persistence specification
+JDBC                = Java Database Connectivity
+Entity              = object with identity mapped by JPA
+EM                  = EntityManager
+EMF                 = EntityManagerFactory
+PC                  = Persistence Context
+PK / FK             = Primary Key / Foreign Key
+JPQL                = Jakarta Persistence Query Language
+DTO                 = Data Transfer Object
+DDL / DML           = Data Definition / Data Manipulation Language
+N+1                 = one list load + many related loads
 ```
 
-**Hướng học tiếp:** sau khi làm được mini project và giải thích được bảng thuật ngữ trên, hãy đi sâu từng nhánh: entity lifecycle/dirty checking, khóa và concurrency, mapping quan hệ, thiết kế truy vấn hiệu năng, rồi đến Spring Data JPA và vận hành với database thực tế.
+**Next steps:** after completing the mini project and being able to explain the glossary above, dive deeper into each branch: entity lifecycle/dirty checking, locking and concurrency, association mapping, high-performance query design, and then Spring Data JPA and production database operations.

@@ -1,70 +1,70 @@
-# Đo độ trễ đăng nhập, đọc dữ liệu và thao tác mã hóa
+# Measuring Login, Read, and Encryption Latency
 
-Khi một ứng dụng Java dùng **Spring Vault** để truy cập HashiCorp Vault, một lần gọi secret có thể ảnh hưởng trực tiếp đến thời gian phản hồi API, quá trình khởi động, tốc độ xử lý hàng đợi và độ ổn định khi lượng truy cập tăng. Một hệ thống vẫn có thể trả về kết quả đúng nhưng p95/p99 tăng đột biến do đăng nhập lại quá nhiều, TLS handshake lặp lại, đọc KV trên từng request hoặc gọi Transit encryption nối tiếp không cần thiết.
+When a Java application uses **Spring Vault** to access HashiCorp Vault, a single secret call can directly impact API response times, startup duration, queue processing throughput, and stability under load. A system can still return correct results while experiencing p95/p99 spikes caused by excessive re-logins, repeated TLS handshakes, reading KV on every request, or unnecessary sequential Transit encryption calls.
 
-Trong chương **Quan sát và hiệu năng** của module `SPRING_VAULT`, bài này hướng dẫn **đo, diễn giải và cải thiện độ trễ của ba thao tác cụ thể**:
+In the **Observability and Performance** chapter of the `SPRING_VAULT` module, this lesson guides you through **measuring, interpreting, and improving the latency of three specific operations**:
 
-1. **Đăng nhập (`login`)**: workload dùng Kubernetes/JWT/AppRole hoặc phương thức xác thực phù hợp để nhận Vault token.
-2. **Đọc dữ liệu (`read`)**: ứng dụng dùng `VaultTemplate`/`VaultOperations` đọc một secret, ví dụ KV v2.
-3. **Mã hóa (`encrypt`)**: ứng dụng gọi Transit secrets engine để mã hóa dữ liệu nhưng không tự sở hữu khóa mã hóa.
+1. **Login (`login`)**: the workload uses Kubernetes/JWT/AppRole or an appropriate authentication method to obtain a Vault token.
+2. **Read (`read`)**: the application uses `VaultTemplate`/`VaultOperations` to read a secret, such as KV v2.
+3. **Encrypt (`encrypt`)**: the application calls the Transit secrets engine to encrypt data without owning the encryption key itself.
 
-Đích đến là bộ đo an toàn bằng **Micrometer**, có đủ số lượt gọi, độ trễ, phân vị, lỗi và ngữ cảnh vận hành, đồng thời **không làm lộ Vault token, plaintext, ciphertext, database password hoặc private key** qua logs/metrics/traces. Ví dụ sử dụng Spring Boot và Spring Vault; các mount, role, key và threshold đều là **giả định trong môi trường thử nghiệm**, không phải số đo hay SLA được công bố của Vault.
+The goal is a safe measurement setup using **Micrometer** that captures call counts, latency, percentiles, errors, and operational context, while **never leaking Vault tokens, plaintext, ciphertext, database passwords, or private keys** through logs/metrics/traces. The examples use Spring Boot and Spring Vault; all mounts, roles, keys, and thresholds are **hypothetical test-environment values**, not published Vault benchmarks or SLAs.
 
-## 1. Định nghĩa đúng ba đại lượng cần đo
+## 1. Properly Defining the Three Metrics to Measure
 
-### 1.1. Đăng nhập: `T_login`
+### 1.1. Login: `T_login`
 
-`T_login` là thời gian từ **lúc client bắt đầu thực hiện yêu cầu xác thực với Vault** đến khi nó nhận được một token có thể sử dụng, hoặc nhận kết quả lỗi cuối cùng của lần thử đó.
+`T_login` is the duration from **when the client initiates an authentication request to Vault** until it receives a usable token or receives the final error result for that attempt.
 
-Ví dụ một workload trên Kubernetes dùng Vault Kubernetes auth: đọc JWT có sẵn của service account, gửi yêu cầu đến `auth/kubernetes/login`, Vault kiểm tra role/identity và trả `auth.client_token`. Luồng AppRole sẽ sử dụng `auth/approle/login` với `role_id`/`secret_id`. Không nhầm:
+For example, a workload on Kubernetes using Vault Kubernetes auth reads the service account's existing JWT, sends a request to `auth/kubernetes/login`, Vault validates the role/identity, and returns `auth.client_token`. An AppRole flow uses `auth/approle/login` with `role_id`/`secret_id`. Do not confuse:
 
-- **Tạo bean `VaultTemplate`** với **login thành công**: tùy cấu hình/session manager, client có thể chưa truy cập Vault ngay khi bean được khởi tạo.
-- **Gia hạn token** với **đăng nhập mới**: renewal thường dùng endpoint khác và có chi phí/khả năng lỗi khác.
-- **Một lần login thử nghiệm** với **toàn bộ thời gian startup**: startup còn có nạp cấu hình, tạo context, DNS, đọc KV và kết nối phụ thuộc khác.
+- **Creating the `VaultTemplate` bean** with **successful login**: depending on the configuration/session manager, the client might not contact Vault immediately when the bean is instantiated.
+- **Token renewal** with **new login**: renewal typically uses a different endpoint and has different cost and failure characteristics.
+- **A test login call** with **total startup time**: startup also includes loading configuration, creating the context, DNS resolution, reading KV, and connecting to other dependencies.
 
-Nếu ứng dụng dùng `LifecycleAwareSessionManager`, login có thể diễn ra ở bootstrap hoặc khi session cần xác thực lại, **không phải bắt buộc ở mọi request**. Đo liên tiếp `ClientAuthentication.login()` chỉ để thu thập số liệu có thể tạo token không cần thiết, gây tải cho Vault và làm sai bức tranh hiệu năng. Nên đo **ngay tại lời gọi login thật trong lifecycle**.
+If the application uses `LifecycleAwareSessionManager`, login may occur at bootstrap or when the session needs re-authentication, **not necessarily on every request**. Calling `ClientAuthentication.login()` repeatedly just to collect metrics can generate unnecessary tokens, add load to Vault, and distort the performance picture. You should measure **directly at the actual login call in the lifecycle**.
 
-### 1.2. Đọc dữ liệu: `T_read`
+### 1.2. Data Read: `T_read`
 
-`T_read` là thời gian của một lần đọc KV/secret mà ứng dụng thực hiện, ví dụ:
+`T_read` is the duration of a single KV/secret read performed by the application, for example:
 
 ```text
 VaultVersionedKeyValueOperations.get("apps/payments")
     -> HTTP GET /v1/secret/data/apps/payments
     -> Vault ACL + storage read + network response
-    -> deserialize thành Versioned<T>
+    -> deserialize into Versioned<T>
 ```
 
-Trước khi đo, cần quyết định **đường nào thực sự thuộc phép đo**:
+Before measuring, you must decide **which path actually belongs in the measurement**:
 
-- **Remote read**: thời gian gọi API Vault, gồm network + HTTP client + xử lý server + parse.
-- **Cache hit**: thời gian lấy snapshot đã cache trong JVM, **không phải** thời gian Vault read.
-- **Cold start read**: có thể bao gồm khởi tạo connection, DNS hoặc lần authenticate đầu tiên.
+- **Remote read**: time to call the Vault API, including network + HTTP client + server processing + parsing.
+- **Cache hit**: time to retrieve a cached snapshot from the JVM, **not** Vault read time.
+- **Cold start read**: may include connection initialization, DNS resolution, or the first authentication.
 
-Trộn remote read và cache hit vào cùng một histogram mà không phân biệt sẽ làm p95 nhìn có vẻ tốt dù số lần gọi Vault thật tăng hoặc một nhóm request đang bị chậm. Đọc KV v2 phải dùng đúng mount/version và xử lý `data.data`/`Versioned<T>`; không đọc nhầm KV v2 thành KV v1 rồi tính thời gian cho một thao tác không thành công.
+Mixing remote reads and cache hits into the same histogram without distinguishing them will make p95 look artificially good even if actual Vault call counts are rising or a subset of requests is slow. Reading KV v2 must use the right mount/version and handle `data.data`/`Versioned<T>`; do not mistakenly read KV v2 as KV v1 and measure the timing of a failed operation.
 
-### 1.3. Mã hóa: `T_encrypt`
+### 1.3. Encryption: `T_encrypt`
 
-`T_encrypt` là thời gian gửi plaintext đến `transit/encrypt/<key>` và nhận ciphertext hợp lệ, ví dụ với `VaultTransitOperations.encrypt(...)`.
+`T_encrypt` is the duration to send plaintext to `transit/encrypt/<key>` and receive valid ciphertext, for example using `VaultTransitOperations.encrypt(...)`.
 
-Ở Transit mặc định, payload đi qua TLS đến Vault, Vault dùng khóa đang quản lý để thực hiện thao tác mã hóa, rồi trả ciphertext dạng `vault:vN:...`. Vault Transit **không lưu mỗi bản ghi plaintext/ciphertext cho ứng dụng**; nếu hệ thống cần lưu ciphertext, đó là một thao tác database **khác**, phải đo riêng.
+In standard Transit, the payload travels over TLS to Vault, Vault uses the managed key to perform the encryption operation, and returns ciphertext in the form `vault:vN:...`. Vault Transit **does not store each plaintext/ciphertext record for the application**; if the system needs to store ciphertext, that is a **separate** database operation and must be measured separately.
 
-Phân biệt:
+Distinguish between:
 
-- **Encrypt latency**: kết thúc khi ứng dụng nhận ciphertext.
-- **Complete write latency**: có thể bao gồm validate input + encrypt + DB INSERT + commit.
-- **Decrypt latency**: là thao tác và quyền khác với encrypt; không gộp vào chỉ số encrypt.
+- **Encrypt latency**: ends when the application receives the ciphertext.
+- **Complete write latency**: may include input validation + encrypt + DB INSERT + commit.
+- **Decrypt latency**: is a different operation with different permissions from encrypt; do not merge it into the encrypt metric.
 
-Không cần có quyền decrypt để đo encrypt. Một workload encrypt-only vẫn có thể đo thời gian encrypt và kiểm tra ciphertext không rỗng mà không cấp quyền Transit quá rộng.
+Decrypt permission is not needed to measure encrypt. An encrypt-only workload can still measure encrypt latency and verify non-empty ciphertext without being granted overly broad Transit permissions.
 
-## 2. Chọn ranh giới đo: client, network và Vault server
+## 2. Choosing Measurement Boundaries: Client, Network, and Vault Server
 
-Một lời gọi Spring Vault thường trải qua nhiều bước:
+A Spring Vault call typically goes through multiple steps:
 
 ```mermaid
 flowchart LR
     H["Business handler"] --> A["Spring Vault<br/>VaultOperations"]
-    A --> B["SessionManager<br/>token hiện tại"]
+    A --> B["SessionManager<br/>current token"]
     B --> C["HTTP client<br/>DNS / pool / TLS"]
     C --> D["Vault server<br/>auth + ACL + engine"]
     D --> C
@@ -72,20 +72,20 @@ flowchart LR
     A --> H
 ```
 
-**Độ trễ đo quanh `VaultOperations` là độ trễ end-to-end ở phía client**, có thể chứa thời gian lấy token từ session manager, serialization/deserialization, chờ connection pool, network/TLS và xử lý tại Vault. Nó **không** phải metric server-only của Vault.
+**Latency measured around `VaultOperations` is client-side end-to-end latency**, which can include time to obtain a token from the session manager, serialization/deserialization, waiting on the connection pool, network/TLS, and processing on Vault. It is **not** a Vault server-only metric.
 
-| Lớp đo | Thời gian bao gồm | Tín hiệu đi kèm hữu ích |
+| Measurement Layer | Included Time | Useful Accompanying Signals |
 |---|---|---|
-| **Business operation** | Validate + Vault + DB/API khác + mapping | Request latency, deadline, mã lỗi nghiệp vụ |
-| **Spring Vault call** | Từ trước `read/encrypt` đến khi trả về hoặc ném exception | `operation`, `engine`, `outcome`, duration |
-| **Authentication** | Login thực tế để lấy token theo workload | Auth method, số lần login/reauthenticate, renewal failure |
-| **HTTP transport** | Request/response đến Vault, có thể gồm connection wait | HTTP method, route template, status, timeout |
-| **Vault telemetry** | Hoạt động xử lý bên server | Các metric do Vault cung cấp, health, audit event, resource pressure |
-| **Network/TLS** | Kết nối và truyền gói | DNS, reconnect, handshake, proxy, latency theo vùng mạng |
+| **Business operation** | Validation + Vault + other DB/API + mapping | Request latency, deadline, business error codes |
+| **Spring Vault call** | From before `read/encrypt` until return or exception thrown | `operation`, `engine`, `outcome`, duration |
+| **Authentication** | Actual login to obtain a token per workload | Auth method, login/reauthentication count, renewal failure |
+| **HTTP transport** | Request/response to Vault, potentially including connection wait | HTTP method, route template, status, timeout |
+| **Vault telemetry** | Server-side processing activity | Vault-provided metrics, health, audit events, resource pressure |
+| **Network/TLS** | Connection setup and packet transmission | DNS, reconnects, handshake, proxy, network zone latency |
 
-Nếu đo một request handler gồm **đọc KV rồi encrypt rồi ghi DB**, thời gian ở mức handler sẽ chịu ảnh hưởng của cả ba. Khi thao tác tuần tự, tổng thời gian gần bằng tổng chi phí từng bước và phần xử lý khác; khi có concurrency/cache hoặc retry, không thể chỉ cộng ba p95 lại để suy ra p95 request.
+If you measure a request handler that performs **KV read, then encrypt, then DB write**, handler-level latency will be affected by all three. When operations are sequential, total time is roughly the sum of each step's cost plus other processing; when concurrency, caching, or retries are involved, you cannot simply add the three p95 values together to deduce request p95.
 
-Một công thức hữu ích để lập giả thuyết, **không dùng để cộng các percentile**:
+A useful formula for forming hypotheses, **not for summing percentiles**:
 
 ```text
 T_request_observed
@@ -95,36 +95,36 @@ T_request_observed
   + T_queue_or_contention
 ```
 
-Khi nghi ngờ bottleneck, dùng trace để kiểm tra chuỗi phụ thuộc thực sự, sau đó đối chiếu với Vault telemetry và trạng thái connection pool.
+When suspecting a bottleneck, use tracing to inspect the actual dependency chain, then cross-reference with Vault telemetry and connection pool state.
 
-## 3. Chọn metric và label có thể vận hành được
+## 3. Choosing Operational Metrics and Labels
 
-Micrometer `Timer` ghi số lần, tổng thời gian và có thể xuất các bucket histogram. Một schema nhỏ nhưng rõ ý nghĩa:
+A Micrometer `Timer` records call count, total time, and can export histogram buckets. A small but meaningful schema:
 
-| Metric | Loại | Unit | Labels **được phép** |
+| Metric | Type | Unit | **Allowed** Labels |
 |---|---|---|---|
-| `vault.client.operation.duration` | Timer | seconds khi xuất sang Prometheus | `operation=login/read/encrypt`, `engine=auth/kv-v2/transit`, `outcome=success/failure` |
-| `vault.client.operation.attempts` | Counter (nếu cần phân biệt retry) | count | `operation`, `engine`, `outcome` |
-| `vault.session.renewal.failures` | Counter | count | `auth_method`, `reason` dạng enum |
-| `vault.client.cache.hit` | Counter | count | `cache_name` cố định, `result=hit/miss` |
-| `vault.client.inflight` | Gauge | requests | `operation` với số giá trị giới hạn |
+| `vault.client.operation.duration` | Timer | seconds when exported to Prometheus | `operation=login/read/encrypt`, `engine=auth/kv-v2/transit`, `outcome=success/failure` |
+| `vault.client.operation.attempts` | Counter (if retries must be distinguished) | count | `operation`, `engine`, `outcome` |
+| `vault.session.renewal.failures` | Counter | count | `auth_method`, enum-like `reason` |
+| `vault.client.cache.hit` | Counter | count | fixed `cache_name`, `result=hit/miss` |
+| `vault.client.inflight` | Gauge | requests | `operation` with bounded values |
 
-**Không tạo label từ dữ liệu bí mật hoặc giá trị tự do**: token value, token accessor, username, tenant ID, customer ID, request ID, plaintext, ciphertext, tên key/path chứa khách hàng, dynamic lease ID hoặc exception message nguyên bản. Những giá trị đó gây **cardinality explosion**, tốn bộ nhớ trên monitoring backend và có thể tiết lộ dữ liệu.
+**Do not create labels from secret data or unbounded values**: token values, token accessors, usernames, tenant IDs, customer IDs, request IDs, plaintext, ciphertext, key/path names containing customer data, dynamic lease IDs, or raw exception messages. Those values cause **cardinality explosion**, consume memory on the monitoring backend, and can leak sensitive data.
 
-Ví dụ hai series chấp nhận được:
+Example of two acceptable series:
 
 ```text
 vault.client.operation.duration{operation="read",engine="kv-v2",outcome="success"}
 vault.client.operation.duration{operation="encrypt",engine="transit",outcome="failure"}
 ```
 
-Không dùng tên method Java hoặc path ngẫu nhiên làm `operation` label; hãy định nghĩa **bộ enum/giá trị tĩnh** ngay ở adapter.
+Do not use arbitrary Java method names or dynamic paths as the `operation` label; define a **fixed set of enum/static values** right in the adapter.
 
-## 4. Cài đặt Timer cho các lệnh Spring Vault
+## 4. Implementing Timers for Spring Vault Calls
 
-### 4.1. Helper đo duration dùng monotonic clock
+### 4.1. Duration Measurement Helper Using a Monotonic Clock
 
-Java có `System.nanoTime()` để đo elapsed time; không dùng `System.currentTimeMillis()` để tính latency vì đồng hồ hệ thống có thể thay đổi theo NTP. Micrometer `Timer` lưu elapsed time với đơn vị rõ ràng.
+Java provides `System.nanoTime()` for measuring elapsed time; do not use `System.currentTimeMillis()` to calculate latency because the system clock can shift due to NTP. Micrometer `Timer` stores elapsed time with explicit units.
 
 ```java
 import java.util.Objects;
@@ -141,7 +141,7 @@ public final class VaultCallMetrics {
         this.meters = Objects.requireNonNull(meters);
     }
 
-    // operation/engine chỉ truyền các giá trị cố định được ứng dụng định nghĩa.
+    // Only pass fixed, application-defined values for operation/engine.
     public <T> T measure(
             String operation, String engine, Supplier<T> action) {
 
@@ -169,13 +169,13 @@ public final class VaultCallMetrics {
 }
 ```
 
-Helper này đếm cả lời gọi **thất bại** vì `finally` vẫn thực thi khi `action.get()` ném exception. Timer phân biệt outcome, không ghi exception message. Nếu wrapper nhận kết quả `null` mà ứng dụng coi là lỗi (chẳng hạn KV secret bắt buộc không có), phải **validate bên trong lambda** trước khi trả về để outcome không bị tính nhầm thành success.
+This helper counts **failed** calls as well because `finally` still executes when `action.get()` throws an exception. The Timer distinguishes outcomes without recording exception messages. If the wrapper receives a `null` result that the application treats as an error (for example, a required KV secret is missing), you must **validate inside the lambda** before returning so the outcome is not mistakenly counted as success.
 
-Đối với tác vụ reactive `Mono`/`Flux`, wrapper đồng bộ như trên **chỉ đo thời gian xây publisher**, không đo request thực. Phải đặt `Observation`/Timer ở điểm subscribe đến terminal signal thích hợp, theo API Reactor/Micrometer tương ứng; tránh dùng `nanoTime` bên ngoài `Mono.defer(...)` và coi đó là duration của I/O.
+For reactive `Mono`/`Flux` operations, a synchronous wrapper like the one above **only measures publisher assembly time**, not the actual request. You must attach `Observation`/Timer at the subscription point down to the appropriate terminal signal using the corresponding Reactor/Micrometer APIs; avoid calling `nanoTime` outside `Mono.defer(...)` and treating it as I/O duration.
 
-### 4.2. Đo đọc KV v2 thực sự
+### 4.2. Measuring Actual KV v2 Reads
 
-Ví dụ ứng dụng đã có `VaultOperations` bean xác thực bằng workload identity. KV v2 được mount tại `secret/`, key `apps/payments`:
+Suppose the application already has a `VaultOperations` bean authenticated via workload identity. KV v2 is mounted at `secret/`, key `apps/payments`:
 
 ```java
 import java.util.Map;
@@ -211,11 +211,11 @@ public final class MeasuredKvReader {
 }
 ```
 
-Ở đây `kv.get(...)` là **remote read**. Nó có thể dẫn tới `403` nếu Vault policy thiếu `read` tại `secret/data/apps/payments`, hoặc không có dữ liệu nếu key/version không đọc được. Nếu ứng dụng dùng cache, đo riêng lần đọc cache ở tầng khác; không gọi phương thức này chỉ để làm đầy sample histogram.
+Here `kv.get(...)` is a **remote read**. It can result in `403` if the Vault policy lacks `read` on `secret/data/apps/payments`, or missing data if the key/version cannot be read. If the application uses caching, measure cache reads separately at a different layer; do not call this method just to populate histogram samples.
 
-**Không ghi `versioned.getData()` vào log hoặc metric.** `data` có thể chứa secret. Nếu cần kiểm tra chất lượng response, dùng validation phía ứng dụng và ghi mã lỗi có số lượng nhãn giới hạn như `missing/invalid/permission/timeout`.
+**Do not write `versioned.getData()` to logs or metrics.** `data` may contain secrets. If you need to check response quality, perform validation on the application side and record bounded error codes such as `missing/invalid/permission/timeout`.
 
-### 4.3. Đo thao tác mã hóa Transit
+### 4.3. Measuring Transit Encryption Operations
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -256,11 +256,11 @@ public final class MeasuredTransitEncryptor {
 }
 ```
 
-Đây là duration của **encrypt**, không bao gồm thao tác INSERT ciphertext vào database thực hiện sau đó. Nếu payload đa dạng, có thể kiểm tra kích thước của dữ liệu theo các **nhóm kích thước cố định** (`small/medium/large`) trong môi trường lab. Không gắn raw payload size chi tiết hoặc ciphertext làm label; và không ghi plaintext vào log, HTTP body trace hoặc sample.
+This is the duration of **encrypt**, excluding the subsequent database INSERT of the ciphertext. If payloads vary in size, you can examine payload size by **fixed size buckets** (`small/medium/large`) in a lab environment. Do not attach raw exact payload sizes or ciphertext as labels; and do not log plaintext, HTTP body traces, or samples.
 
-### 4.4. Đo đăng nhập đúng luồng xác thực
+### 4.4. Measuring Login in the Actual Authentication Flow
 
-Với Spring Vault, `ClientAuthentication.login()` trả `VaultToken`. Để quan sát một lần login **thực tế**, có thể bao quanh lời gọi mà `SessionManager`/bootstrap thực sự sử dụng:
+In Spring Vault, `ClientAuthentication.login()` returns a `VaultToken`. To observe an **actual** login, you can wrap the call that `SessionManager`/bootstrap actually invokes:
 
 ```java
 import java.util.Objects;
@@ -287,15 +287,15 @@ public final class MeasuredClientAuthentication
 }
 ```
 
-Ở bước cấu hình authentication, **dùng wrapper thay cho `delegate`** tại điểm session manager lấy client authentication; không tạo một lần `delegate.login()` chỉ để đo rồi bỏ token vừa nhận. Nếu một authentication flow còn dùng interface đặc biệt như `AuthenticationStepsFactory`, phải tích hợp measurement vào **chuỗi đang được runtime dùng**, thay vì wrapper làm mất cơ chế authentication steps của thư viện.
+During authentication configuration, **use the wrapper instead of `delegate`** where the session manager obtains client authentication; do not invoke `delegate.login()` solely to measure it and discard the returned token. If an authentication flow also uses a special interface like `AuthenticationStepsFactory`, you must integrate measurement into the **chain actually used at runtime**, rather than a wrapper that bypasses the library's authentication steps mechanism.
 
-Đo bằng cách bao quanh `login()` cho thấy thời gian mà phương thức này thực hiện, nhưng tùy loại authentication nó **không bao gồm** toàn bộ các công đoạn diễn ra bên ngoài (đọc JWT từ filesystem, khởi tạo TLS, unwrap token trước login hoặc lookup TTL sau login). Ghi rõ boundary trong mô tả metric.
+Measuring around `login()` shows the time that method takes, though depending on the authentication type it **does not include** all steps happening outside it (reading JWT from the filesystem, TLS initialization, unwrapping a token before login, or looking up TTL after login). Document the boundary clearly in the metric description.
 
-**Không** đưa `VaultToken.getToken()` vào `Timer` label, log hoặc exception. Nếu muốn biết login thành công, đo outcome và thống kê session renewal, không lưu raw credential trong hệ thống quan sát.
+**Do not** put `VaultToken.getToken()` into `Timer` labels, logs, or exceptions. To know whether login succeeded, measure outcome and session renewal statistics rather than storing raw credentials in the observability system.
 
-### 4.5. Đăng ký và xuất metrics
+### 4.5. Registering and Exporting Metrics
 
-Với Spring Boot, bổ sung `spring-boot-starter-actuator` cùng Micrometer registry tương ứng (ví dụ `micrometer-registry-prometheus`). Bean `MeterRegistry` được Boot cung cấp, có thể inject vào `VaultCallMetrics`:
+With Spring Boot, add `spring-boot-starter-actuator` and the appropriate Micrometer registry (for example `micrometer-registry-prometheus`). Boot provides the `MeterRegistry` bean, which can be injected into `VaultCallMetrics`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -312,7 +312,7 @@ class VaultMetricsConfiguration {
 }
 ```
 
-Ví dụ cấu hình Boot cho Prometheus và histogram:
+Example Boot configuration for Prometheus and histograms:
 
 ```yaml
 management:
@@ -328,38 +328,38 @@ management:
         vault.client.operation.duration: 50ms,100ms,250ms,500ms,1s,2s
 ```
 
-Histogram bucket giúp Prometheus tính phân vị trên nhiều instance. Việc bật histogram cho **tất cả timer** với cardinality cao sẽ làm tăng số series; ở đây chỉ bật cho metric đã kiểm soát label. `slo` trong ví dụ là **bucket ranh giới quan sát**, không tự trở thành SLO cam kết kinh doanh.
+Histogram buckets allow Prometheus to compute percentiles across multiple instances. Enabling histograms for **all timers** with high cardinality will explode series count; here they are enabled only for a metric with controlled labels. `slo` in the example defines **observation bucket boundaries**, not a business SLO commitment by itself.
 
-`/actuator/prometheus` là endpoint nhạy cảm về vận hành: chỉ cho monitoring system truy cập trong mạng/identity phù hợp. Đừng mở công khai endpoint metrics, health details hoặc Actuator configuration.
+`/actuator/prometheus` is an operationally sensitive endpoint: restrict access to the monitoring system over an appropriate network/identity boundary. Do not publicly expose metrics endpoints, health details, or Actuator configuration.
 
-## 5. Tính p50, p95, p99 và error rate đúng cách
+## 5. Computing p50, p95, p99, and Error Rate Correctly
 
-### 5.1. Phân vị không phải giá trị trung bình
+### 5.1. Percentiles Are Not Averages
 
-| Chỉ số | Diễn giải | Dùng để |
+| Metric | Interpretation | Used For |
 |---|---|---|
-| `count` | Số lời gọi trong khoảng quan sát | Xác định đủ sample hay không |
-| `mean` | Tổng thời gian chia số lần gọi | Theo dõi xu hướng tổng quát; dễ bị che mất đuôi chậm |
-| `p50` | 50% mẫu có latency không lớn hơn ngưỡng | Trải nghiệm điển hình |
-| `p95` | 95% mẫu không lớn hơn ngưỡng | Cảnh báo tail latency |
-| `p99` | 99% mẫu không lớn hơn ngưỡng | Nút thắt nghiêm trọng ở đuôi |
-| Error rate | Tỷ lệ kết quả thất bại | Phân biệt chậm nhưng đúng với nhanh nhưng lỗi |
+| `count` | Number of calls in the observation window | Determining whether sample size is sufficient |
+| `mean` | Total time divided by call count | Tracking overall trend; easily hides slow tails |
+| `p50` | 50% of samples have latency at or below this threshold | Typical experience |
+| `p95` | 95% of samples are at or below this threshold | Alerting on tail latency |
+| `p99` | 99% of samples are at or below this threshold | Severe bottlenecks in the tail |
+| Error rate | Proportion of failed outcomes | Distinguishing slow-but-working from fast-but-failing |
 
-**p95 không phải mức latency cao nhất.** Nếu một chu kỳ có rất ít lần login, tính p99 sẽ thiếu ý nghĩa thống kê; nên quan sát tỷ lệ startup/login thất bại, total time to ready và duration từng attempt thay vì dựng dashboard p99 từ vài mẫu.
+**p95 is not the maximum latency.** If an interval has very few login calls, computing p99 lacks statistical meaning; instead, observe startup/login failure rate, total time to ready, and per-attempt duration rather than building a p99 dashboard from a handful of samples.
 
-Một bộ số liệu **giả định để minh họa cách đọc**, không phải benchmark Spring Vault hoặc HashiCorp:
+A **hypothetical dataset to illustrate how to read numbers**, not a Spring Vault or HashiCorp benchmark:
 
-| Operation | Số mẫu | p50 | p95 | p99 | Diễn giải ban đầu |
+| Operation | Sample Count | p50 | p95 | p99 | Initial Interpretation |
 |---|---:|---:|---:|---:|---|
-| `read` remote KV v2 | 10.000 | 18 ms | 55 ms | 120 ms | Tail latency cần đối chiếu transport và server |
-| `encrypt` Transit, payload nhỏ | 10.000 | 24 ms | 80 ms | 180 ms | So sánh theo kích thước payload và concurrency |
-| `login` ở bootstrap | 10 | 95 ms | — | — | Ít mẫu: không nên kết luận p95/p99 đáng tin |
+| `read` remote KV v2 | 10,000 | 18 ms | 55 ms | 120 ms | Tail latency needs cross-checking against transport and server |
+| `encrypt` Transit, small payload | 10,000 | 24 ms | 80 ms | 180 ms | Compare by payload size and concurrency |
+| `login` at bootstrap | 10 | 95 ms | — | — | Too few samples: do not draw reliable p95/p99 conclusions |
 
-Không tự đề xuất SLO từ các số giả định. SLO phải được chốt dựa trên nhu cầu API của ứng dụng, dữ liệu đo ở tải thực tế, error budget và khả năng vận hành.
+Do not invent SLOs from hypothetical numbers. SLOs must be finalized based on your application's API needs, measurements under realistic load, error budgets, and operational capacity.
 
-### 5.2. Prometheus histogram query
+### 5.2. Prometheus Histogram Queries
 
-Khi `vault.client.operation.duration` được xuất sang Prometheus, Timer thường tạo các metric kiểu `_seconds_count`, `_seconds_sum` và `_seconds_bucket`. Tính p95 theo operation, engine từ histogram:
+When `vault.client.operation.duration` is exported to Prometheus, the Timer typically produces metrics such as `_seconds_count`, `_seconds_sum`, and `_seconds_bucket`. Compute p95 by operation and engine from the histogram:
 
 ```promql
 histogram_quantile(
@@ -374,9 +374,9 @@ histogram_quantile(
 )
 ```
 
-Đo riêng **failure latency** vì request `403` thường có thể nhanh hơn một request thành công, còn timeout thì chậm hơn đáng kể. Nếu gộp cả hai trong p95 thành công, một sự cố xác thực hàng loạt có thể làm latency trung bình giảm trong khi service đang hỏng.
+Measure **failure latency** separately because a `403` request can often be faster than a successful request, whereas timeouts are significantly slower. If both are mixed into success p95, a widespread authentication outage could make average latency drop while the service is broken.
 
-Để biết mức gọi thành công mỗi giây:
+To observe successful calls per second:
 
 ```promql
 sum by (operation, engine) (
@@ -388,121 +388,121 @@ sum by (operation, engine) (
 )
 ```
 
-Tỷ lệ lỗi trong khoảng thời gian có đủ request:
+Error rate during an interval with sufficient requests:
 
 ```text
 Error rate = count(outcome="failure")
-           / count(outcome="success" hoặc "failure")
+           / count(outcome="success" or "failure")
 ```
 
-Ở hệ thống không có request trong khoảng thời gian đó, mẫu số bằng 0; không hiển thị như `0% lỗi` rồi kết luận hệ thống khỏe. Cần hiển thị `no data` và số sample. Ở các cửa sổ 1 phút/5 phút, phân vị có độ nhạy khác nhau; một sự cố ngắn có thể bị làm mờ trong cửa sổ dài.
+In a system with no requests during that period, the denominator is 0; do not display `0% errors` and conclude the system is healthy. Display `no data` alongside the sample count. Over 1-minute vs. 5-minute windows, percentiles have different sensitivity; a brief incident can be smoothed out in a longer window.
 
-## 6. Phân biệt login, token renewal và đọc secret
+## 6. Distinguishing Login, Token Renewal, and Secret Reads
 
-Một cách phổ biến làm tăng độ trễ là **đăng nhập lại trước mọi request**. Ví dụ handler:
+A common cause of increased latency is **re-logging in before every request**. Example handler:
 
 ```java
-// ANTI-PATTERN: mỗi request tự login lại.
+// ANTI-PATTERN: re-logging in on every request.
 public String handleRequest(ClientAuthentication authentication) {
     VaultToken token = authentication.login();
-    // Rồi tạo client mới và đọc secret bằng token mỗi lần.
-    // Có thể tăng QPS ở auth mount, token store và network/TLS.
+    // Then creates a new client and reads a secret using the token each time.
+    // Can spike QPS on the auth mount, token store, and network/TLS.
     return "not-a-production-example";
 }
 ```
 
-Thay vào đó, cấu hình `ClientAuthentication` phù hợp, giao token/session management cho `VaultTemplate`/`SessionManager` và chỉ thực hiện đăng nhập mới khi thực sự cần. `LifecycleAwareSessionManager` có thể tự gia hạn token khi token renewable và điều kiện Vault cho phép.
+Instead, configure `ClientAuthentication` properly, delegate token/session management to `VaultTemplate`/`SessionManager`, and only perform a new login when genuinely needed. `LifecycleAwareSessionManager` can automatically renew tokens when the token is renewable and Vault conditions permit.
 
-Điều cần phân biệt trong dashboard:
+What to distinguish on a dashboard:
 
-- `login` tăng đột biến: có thể do rollout, pod restart, token không renewable, cấu hình auth failure hoặc session bị tạo mới quá nhiều.
-- `renew` tăng đột biến: kiểm tra vòng đời token, ngưỡng refresh, TTL bị rút ngắn, xung đột lịch renewal.
-- `read` tăng đột biến: ứng dụng đọc KV trên mỗi request, cache miss hàng loạt, retry không kiểm soát hoặc request volume tăng thật.
-- `encrypt` tăng đột biến: traffic nghiệp vụ, kích thước payload, batching không phù hợp, client pool hoặc Transit server pressure.
+- `login` spike: may be due to rollouts, pod restarts, non-renewable tokens, auth configuration failures, or excessive session recreation.
+- `renew` spike: inspect token lifecycle, refresh thresholds, shortened TTLs, or renewal schedule contention.
+- `read` spike: the application reads KV on every request, bulk cache misses, uncontrolled retries, or genuine request volume growth.
+- `encrypt` spike: business traffic, payload sizes, improper batching, client pool pressure, or Transit server pressure.
 
-Nếu chỉ có metric `vault.client.operation.duration` ba loại, vẫn cần giám sát **số lần** theo loại để phân biệt một lần thao tác bị chậm với lượng thao tác tăng đột biến.
+Even with just the three-type `vault.client.operation.duration` metric, you still need to monitor **call counts** per type to distinguish a slow operation from a surge in operation volume.
 
-### Token expires không phải lúc nào cũng làm tăng latency
+### Token Expiry Does Not Always Increase Latency
 
-Một token hết hạn có thể khiến `read/encrypt` trả lỗi `403` nhanh, không nhất thiết tạo p95 tăng. Vì vậy **error rate và trạng thái session** là chỉ số bắt buộc song hành với latency. Đừng tối ưu số ms bằng cách bỏ qua lỗi, cấp thêm quyền cho token hoặc fallback sang root token.
+An expired token can cause `read/encrypt` to fail fast with `403`, without necessarily raising p95. Therefore **error rate and session state** are mandatory companions to latency. Never optimize milliseconds by ignoring errors, granting extra permissions to tokens, or falling back to a root token.
 
-### Cold start cần chỉ số riêng
+### Cold Start Needs Its Own Metrics
 
-Nếu mỗi pod khởi động chỉ login một lần, khối lượng mẫu login nhỏ. Nên đo:
+If each pod logs in only once at startup, the login sample volume is small. You should measure:
 
-1. Thời gian từ lúc process bắt đầu đến khi workload token đầu tiên hợp lệ.
-2. Thời gian đọc/validate secret bắt buộc ở startup.
-3. Thời gian đến `ApplicationReadyEvent` và readiness UP.
-4. Tỷ lệ bootstrap failure và số lần retry theo lý do.
+1. Time from process start until the first workload token is valid.
+2. Time to read and validate required secrets at startup.
+3. Time until `ApplicationReadyEvent` and readiness UP.
+4. Bootstrap failure rate and retry counts by reason.
 
-Không trộn "read lần đầu có TLS handshake" với "read ở trạng thái steady state" rồi suy ra cache/transport hoạt động ổn định. Có thể so sánh cold/warm theo **hai dashboard hoặc hai kịch bản benchmark** thay vì đưa request ID/pod UID vào label metrics.
+Do not mix "first read with TLS handshake" and "steady-state read" and conclude caching/transport is stable. You can compare cold vs. warm using **two dashboards or two benchmark scenarios** instead of putting request ID/pod UID into metric labels.
 
-## 7. Caching và performance: đo đúng trade-off
+## 7. Caching and Performance: Measuring the Right Trade-offs
 
-KV v2 chứa bí mật tĩnh thường không cần đọc từ Vault trên mọi HTTP request. Một cache/snapshot đã xác minh có thể giảm `T_read` tổng cộng, nhưng có rủi ro sử dụng secret cũ sau khi operator rotate key.
+KV v2 holding static secrets usually does not need to be read from Vault on every HTTP request. A verified cache/snapshot can reduce overall `T_read`, at the risk of using stale secrets after an operator rotates keys.
 
 ```mermaid
 flowchart TD
-    A["Request cần KV secret"] --> B{"Snapshot hợp lệ<br/>theo freshness policy?"}
-    B -->|"Có"| C["Đọc cache trong bộ nhớ"]
-    B -->|"Không"| D["Đọc KV từ Vault<br/>+ validate"]
-    D --> E{"Đọc thành công?"}
-    E -->|"Có"| F["Atomic publish snapshot mới"]
+    A["Request needs KV secret"] --> B{"Snapshot valid<br/>per freshness policy?"}
+    B -->|"Yes"| C["Read in-memory cache"]
+    B -->|"No"| D["Read KV from Vault<br/>+ validate"]
+    D --> E{"Read succeeded?"}
+    E -->|"Yes"| F["Atomically publish new snapshot"]
     F --> C
-    E -->|"Không"| G["Fail closed / readiness DOWN<br/>tùy điều kiện nghiệp vụ"]
+    E -->|"No"| G["Fail closed / readiness DOWN<br/>per business policy"]
 ```
 
-Khi đo performance có cache:
+When measuring performance with caching:
 
-| Metric | Cần đo ở đâu | Ý nghĩa |
+| Metric | Where to Measure | Meaning |
 |---|---|---|
-| `vault.client.operation.duration{operation=read}` | Chỉ quanh remote KV call | Hiệu năng tương tác Vault thật |
-| `vault.client.cache.hit{result=hit}` | Tại lookup cache | Mức giảm request lên Vault |
-| `vault.client.cache.hit{result=miss}` | Tại lookup cache | Nguy cơ stampede sau expiry |
-| `secret.snapshot.age` | State nội bộ, theo nhóm secret cố định | Phát hiện stale và nguy cơ rotation |
-| Business request duration | Handler hoặc HTTP server observation | Hiệu năng thực người dùng cảm nhận |
+| `vault.client.operation.duration{operation=read}` | Only around remote KV calls | Real Vault interaction performance |
+| `vault.client.cache.hit{result=hit}` | At cache lookup | Reduction in requests sent to Vault |
+| `vault.client.cache.hit{result=miss}` | At cache lookup | Risk of stampede after expiry |
+| `secret.snapshot.age` | Internal state, per fixed secret group | Detecting staleness and rotation risk |
+| Business request duration | Handler or HTTP server observation | Actual user-perceived performance |
 
-Nếu dùng `AtomicReference` để thay snapshot, có thể tránh hiện tượng đọc nửa bộ credentials mới, nửa cũ. Nếu nhiều request cùng cache miss, cần single-flight hoặc cơ chế đồng bộ refresh để không cho hàng trăm thread đồng thời gọi Vault. Nhưng không được cache plaintext Transit/decrypt vô thời hạn chỉ để giảm độ trễ: cần đánh giá threat model, chính sách dữ liệu và vòng đời bí mật.
+Using `AtomicReference` to swap snapshots prevents reading half new credentials and half old credentials. If multiple requests experience a cache miss simultaneously, single-flight or synchronized refresh is needed so hundreds of threads do not call Vault concurrently. However, do not cache Transit/decrypt plaintext indefinitely just to cut latency: evaluate the threat model, data policy, and secret lifecycle.
 
-**Transit encryption thường không thay được bằng cache ciphertext** vì Vault mặc định tạo ciphertext khác nhau cho cùng plaintext và nhu cầu nghiệp vụ cần mã hóa từng bản ghi theo khóa/phiên bản hiện hành. Không gộp kết quả encrypt theo plaintext hoặc dùng ciphertext đã cache cho dữ liệu khác nếu chưa có thiết kế bảo mật được phê duyệt.
+**Transit encryption generally cannot be replaced by caching ciphertext** because Vault produces different ciphertext for the same plaintext by default and business requirements call for encrypting each record under the current key/version. Do not deduplicate encrypt results by plaintext or reuse cached ciphertext for other data without an approved security design.
 
-## 8. Các nguyên nhân thường gặp của tail latency
+## 8. Common Causes of Tail Latency
 
-| Hiện tượng quan sát | Giả thuyết cần kiểm chứng | Phép đo / biện pháp |
+| Observed Symptom | Hypothesis to Verify | Measurement / Action |
 |---|---|---|
-| p95 `read` cao sau mỗi rollout | DNS, tạo connection mới, TLS handshake, login đầu kỳ | So cold/warm, connection reuse, startup metrics |
-| p99 `encrypt` tăng khi concurrent requests cao | Chờ connection pool, Vault CPU, proxy/bandwidth | Thread/HTTP pool metrics, Vault telemetry, load profile |
-| Thời gian login tăng cùng số pod | Auth method pressure, external identity validation, burst khi rollout | Login QPS, Vault auth status, rollout staggering |
-| Lỗi timeout xuất hiện trước khi p95 tăng | Network jitter hoặc pool exhaustion, timeout quá ngắn | Failure count + duration failure, client pool, transport |
-| p95 tốt nhưng throughput rất thấp | Ít mẫu, request bị reject nhanh, circuit breaker open | Count/QPS, error rate, saturation, rejection count |
-| `read` nhiều hơn traffic API nhiều lần | Đọc lặp lại tại mỗi service layer, cache miss, retry | Ratio read QPS / business request QPS |
-| `encrypt` chậm theo kích thước payload | Serialization/Base64/network nhiều hơn mật mã | Benchmark theo các nhóm kích thước cố định |
-| Auth latency tốt nhưng request Vault lỗi | Token được cấp nhưng ACL không cho engine endpoint | Phân tích `403` và effective policies |
-| Latency tăng khi Vault failover/leadership change | Redirect/retry/network route, storage backend | Tracing theo thời điểm và Vault server telemetry |
+| High `read` p95 after each rollout | DNS, new connection creation, TLS handshake, initial login | Compare cold/warm, connection reuse, startup metrics |
+| `encrypt` p99 spikes under high concurrent requests | Connection pool waiting, Vault CPU, proxy/bandwidth | Thread/HTTP pool metrics, Vault telemetry, load profile |
+| Login time grows with pod count | Auth method pressure, external identity validation, rollout burst | Login QPS, Vault auth status, rollout staggering |
+| Timeouts appear before p95 increases | Network jitter or pool exhaustion, timeout too short | Failure count + failure duration, client pool, transport |
+| Good p95 but very low throughput | Few samples, requests rejected fast, circuit breaker open | Count/QPS, error rate, saturation, rejection count |
+| `read` count far exceeds API traffic | Repeated reads at every service layer, cache misses, retries | Ratio of read QPS / business request QPS |
+| `encrypt` slows down with payload size | Serialization/Base64/network outweighs cryptography | Benchmark across fixed size groups |
+| Good auth latency but Vault requests fail | Token issued but ACL forbids engine endpoint | Analyze `403` responses and effective policies |
+| Latency spikes during Vault failover/leadership change | Redirects/retries/network routing, storage backend | Timestamped tracing and Vault server telemetry |
 
-Phương pháp điều tra nên đi từ **metric tổng quan → trace của request chậm → dấu hiệu phía Vault/transport → thử nghiệm một biến tại một thời điểm**. Tránh đổi đồng thời TTL, connection pool, cache và retry rồi không còn biết điều gì làm metric tốt lên.
+Investigation should move from **high-level metrics -> traces of slow requests -> Vault/transport signals -> testing one variable at a time**. Avoid changing TTL, connection pool, cache, and retries simultaneously, leaving you unable to tell what improved the metrics.
 
-### HTTP connection và TLS
+### HTTP Connections and TLS
 
-Trong môi trường production, dùng TLS với xác minh certificate đầy đủ. Kết nối tái sử dụng qua HTTP pool/keep-alive có thể giảm handshake; nhưng cấu hình pool phải phù hợp concurrency, timeout và giới hạn Vault/proxy. Không giải quyết p99 bằng cách tắt TLS, bỏ certificate validation hoặc đưa Vault lên public internet không bảo vệ.
+In production, use TLS with full certificate verification. Reusing connections via HTTP pooling/keep-alive can reduce handshakes; however, pool settings must match concurrency, timeouts, and Vault/proxy limits. Never solve p99 by disabling TLS, skipping certificate validation, or exposing Vault on the unprotected public internet.
 
-### Timeout, retry và rate limit
+### Timeouts, Retries, and Rate Limits
 
-- Đặt connect/read timeout tương ứng với ngân sách latency của request và SLO.
-- Retry có giới hạn, exponential backoff và jitter cho lỗi tạm thời. Đo **attempt duration** riêng với **logical operation duration** nếu retry xảy ra trong adapter.
-- Với `429` hoặc `5xx`, không tự tạo retry storm khi Vault đang quá tải; cần giới hạn concurrency và circuit breaker thích hợp.
-- Với `403` do ACL hoặc `400` do dữ liệu sai, retry liên tục không sửa được nguyên nhân.
-- Tránh thay đổi semantics khi retry: mã hóa lại có thể tạo ciphertext khác, login lại có thể tạo token khác. Bảo đảm idempotency ở tầng nghiệp vụ nếu kết quả được ghi vào DB.
+- Set connect/read timeouts aligned with the request latency budget and SLO.
+- Use bounded retries with exponential backoff and jitter for transient errors. Measure **attempt duration** separately from **logical operation duration** if retries occur inside the adapter.
+- For `429` or `5xx`, avoid creating a retry storm when Vault is overloaded; apply appropriate concurrency limits and circuit breakers.
+- For `403` due to ACLs or `400` due to invalid input, retrying repeatedly will not fix the root cause.
+- Avoid changing semantics on retry: re-encrypting can yield different ciphertext, and re-logging in can yield a different token. Ensure idempotency at the business layer if results are persisted to a DB.
 
-Không được tăng timeout vô hạn để che vấn đề; nó khiến thread chờ lâu, lấp đầy pool và tăng tail latency của các request còn lại.
+Do not set arbitrarily huge timeouts to mask problems; doing so holds threads, exhausts pools, and worsens tail latency for remaining requests.
 
-## 9. Kết hợp tracing, logging và Vault telemetry
+## 9. Combining Tracing, Logging, and Vault Telemetry
 
-### 9.1. Instrumentation phải tránh double count
+### 9.1. Instrumentation Must Avoid Double Counting
 
-Spring Boot Actuator, Micrometer Observation và một số HTTP client có thể đã cung cấp HTTP/client instrumentation. Nếu thêm `VaultCallMetrics` ở tầng Spring Vault **và** instrumentation HTTP transport, đây là **hai lớp đo khác nhau**, không phải hai event trùng bắt buộc phải cộng lại.
+Spring Boot Actuator, Micrometer Observation, and some HTTP clients may already provide HTTP/client instrumentation. Adding `VaultCallMetrics` at the Spring Vault layer **and** HTTP transport instrumentation represents **two distinct measurement layers**, not duplicate events that should be summed together.
 
-Ví dụ:
+For example:
 
 ```text
 Trace: POST /payments
@@ -512,86 +512,86 @@ Trace: POST /payments
   └─ span database: INSERT ciphertext
 ```
 
-Nếu cả interceptor của HTTP client và method aspect đều tạo span có tên `vault.encrypt` cho **chính một request** với cùng start/end, dashboard có thể gây hiểu nhầm về số lượt gọi. Hãy quy định rõ: method-level metric chỉ tính lời gọi logic, HTTP-level metric tính attempt, trace mô tả quan hệ cha-con.
+If both an HTTP client interceptor and a method aspect emit a span named `vault.encrypt` for the **exact same request** with identical start/end times, dashboards can mislead readers about call counts. Define clearly: method-level metrics count logical calls, HTTP-level metrics count attempts, and traces represent parent-child relationships.
 
-### 9.2. Trace attributes an toàn
+### 9.2. Safe Trace Attributes
 
-Có thể dùng:
+Allowed attributes:
 
-- `vault.engine=transit`, `vault.operation=encrypt` theo danh sách cố định.
-- `http.request.method=POST`, `http.response.status_code`, loại lỗi an toàn.
-- `server.address`/target environment đã chuẩn hóa nếu không làm lộ hệ thống nhạy cảm.
-- Correlation/trace ID trong trace backend có kiểm soát.
+- `vault.engine=transit`, `vault.operation=encrypt` from a fixed list.
+- `http.request.method=POST`, `http.response.status_code`, safe error category.
+- Normalized `server.address`/target environment if it does not expose sensitive systems.
+- Correlation/trace ID in a controlled trace backend.
 
-**Không ghi** `X-Vault-Token`, AppRole secret ID, JWT, plaintext dạng Base64, ciphertext đầy đủ, DB password, PKI private key hay response body. Ngoài bí mật trực tiếp, path có thể chứa tenant/customer ID; dùng route template (ví dụ `/transit/encrypt/{key}`) hoặc nhóm endpoint cố định thay vì raw URL động.
+**Do not record** `X-Vault-Token`, AppRole secret ID, JWT, Base64-encoded plaintext, full ciphertext, DB passwords, PKI private keys, or response bodies. Beyond direct secrets, paths may contain tenant/customer IDs; use route templates (such as `/transit/encrypt/{key}`) or fixed endpoint groups instead of dynamic raw URLs.
 
-Nếu gửi request body Transit tới một tracing HTTP library tự động capture payload, cần **tắt body capture/redact ngay tại HTTP instrumentation**, không chỉ xóa field sau khi trace đã rời process.
+If sending Transit request bodies through an HTTP tracing library that auto-captures payloads, **disable body capture/redact directly in the HTTP instrumentation**, not merely by stripping fields after the trace has left the process.
 
-### 9.3. Phân vai client telemetry và Vault server telemetry
+### 9.3. Splitting Roles Between Client Telemetry and Vault Server Telemetry
 
-| Phía | Có thể cho biết | Không thể tự chứng minh |
+| Side | What It Can Tell You | What It Cannot Prove Alone |
 |---|---|---|
-| Micrometer phía Java | Thời gian lời gọi từ ứng dụng, outcome, retry, cache hit | Chính xác phần nào của thời gian ở Vault server |
-| Tracing của Java | Chuỗi thao tác nghiệp vụ, HTTP calls, thời gian chờ | Mọi chi tiết server/storage nếu Vault không instrument |
-| Vault telemetry | Tình trạng request, storage/backend, auth engine, resource và lỗi theo phiên bản | User-facing latency của toàn bộ ứng dụng |
-| Vault audit device | Ai gọi endpoint nào và kết quả liên quan theo chính sách audit | Bộ đo latency hoàn chỉnh hoặc thay thế tracing |
-| Network/infra metrics | TCP connect, DNS, TLS, proxy, CPU/memory | Cấu trúc secret và quyền Vault đúng hay sai |
+| Java-side Micrometer | Call duration from the app, outcome, retries, cache hits | Exactly how much time was spent on the Vault server |
+| Java Tracing | Business operation chain, HTTP calls, wait time | Server/storage internals if Vault is not instrumented |
+| Vault Telemetry | Request health, storage/backend, auth engine, resources, and version-specific errors | End-to-end user-facing latency of the whole application |
+| Vault Audit Device | Who called which endpoint and related outcome per audit policy | Complete latency measurements or a substitute for tracing |
+| Network/Infra Metrics | TCP connect, DNS, TLS, proxy, CPU/memory | Whether secret structure and Vault permissions are correct |
 
-Vault audit log có giá trị để điều tra `403` và hành vi bất thường; tuy nhiên cần bảo vệ audit device, không tự ghi raw body hoặc token qua hệ thống log của ứng dụng. Đối chiếu Vault request ID nếu có, cùng timestamp có đồng bộ đồng hồ để xác định các lớp bị chậm.
+Vault audit logs are valuable for investigating `403` errors and anomalous behavior; however, protect audit devices and do not echo raw bodies or tokens through application logs. Correlate using Vault request IDs where available alongside synchronized timestamps to pinpoint slow layers.
 
-## 10. Quy trình benchmark lặp lại được
+## 10. Reproducible Benchmarking Process
 
-Benchmark đáng tin phải trả lời **đang đo phép gì, ở tải nào, trong điều kiện nào và bao nhiêu mẫu**. Một kết quả "Vault read mất 10 ms" không có ý nghĩa nếu thiếu kích thước payload, network topology, số pod, cache state và cách đo.
+A trustworthy benchmark must answer **what operation is measured, under what load, under what conditions, and with how many samples**. A claim like "Vault read takes 10 ms" is meaningless without payload size, network topology, pod count, cache state, and measurement method.
 
-### 10.1. Chuẩn bị môi trường thử nghiệm
+### 10.1. Preparing the Test Environment
 
-1. Dùng Vault thử nghiệm cô lập và không chứa production secrets; ghi rõ Vault version, storage backend, TLS, node topology và latency giữa ứng dụng-Vault.
-2. Provision policy hẹp cho từng workload: `read` tại `secret/data/apps/payments`, `update` tại `transit/encrypt/customer-pii`, login theo auth role thử nghiệm.
-3. Dùng plaintext giả, không dùng token/credential có thật trong fixture.
-4. Chốt phiên bản Spring Boot, Spring Vault, HTTP client, cấu hình connection pool, timeout và JVM flags.
-5. Chọn tải đồng thời, QPS, kích thước payload và tỷ lệ cache hit trước khi đo.
-6. Đảm bảo metric có histogram bucket, error rate, request count và trace sampling không ghi bí mật.
+1. Use an isolated test Vault containing no production secrets; record the Vault version, storage backend, TLS setup, node topology, and latency between application and Vault.
+2. Provision narrow policies per workload: `read` on `secret/data/apps/payments`, `update` on `transit/encrypt/customer-pii`, and login under a test auth role.
+3. Use dummy plaintext; never use real tokens or credentials in fixtures.
+4. Pin the versions of Spring Boot, Spring Vault, HTTP client, connection pool settings, timeouts, and JVM flags.
+5. Choose concurrency, QPS, payload sizes, and cache hit ratios before measuring.
+6. Ensure metrics include histogram buckets, error rates, request counts, and trace sampling without logging secrets.
 
-### 10.2. Chạy ba nhóm thí nghiệm riêng
+### 10.2. Running Three Separate Experiment Groups
 
-| Thí nghiệm | Cách đo | Bẫy cần tránh |
+| Experiment | How to Measure | Pitfalls to Avoid |
 |---|---|---|
-| **Login** | Chạy chu kỳ bootstrap thực tế trên các instance/job thử nghiệm, đếm request auth và thời gian đến token usable | Không tạo login liên tục trong hot loop như benchmark encrypt |
-| **Read** | Đo remote KV v2 read với cache tắt, sau đó đo read-through cache riêng | Không gộp cache hit vài microsecond với HTTP read |
-| **Encrypt** | Gửi payload giả theo các bucket kích thước cố định (nhỏ, trung bình, lớn) với concurrency kiểm soát | Không dùng ciphertext hay plaintext làm metric labels |
+| **Login** | Run realistic bootstrap cycles across test instances/jobs, counting auth requests and time to usable token | Do not call login in a tight hot loop like an encrypt benchmark |
+| **Read** | Measure remote KV v2 reads with cache disabled, then measure read-through cache separately | Do not mix microsecond cache hits with HTTP reads |
+| **Encrypt** | Send dummy payloads across fixed size buckets (small, medium, large) with controlled concurrency | Do not use ciphertext or plaintext as metric labels |
 
-Mỗi thí nghiệm có ít nhất một giai đoạn **warm-up** để ổn định JVM/connection pool, và một giai đoạn đo chính thức. Với các phép đo quá ít sample, không công bố p99; với latency cao bất thường, so sánh cả sample count và lỗi.
+Each experiment needs at least a **warm-up** phase to stabilize the JVM/connection pool, followed by a formal measurement phase. For measurements with too few samples, do not publish p99; when latency is unusually high, compare both sample counts and errors.
 
-Một khung ghi kết quả (điền số thực sau khi chạy):
+A result-recording template (fill in actual numbers after running):
 
-| Run | Operation | Payload group | Concurrent clients | Count | Error % | p50 | p95 | p99 |
+| Run | Operation | Payload Group | Concurrent Clients | Count | Error % | p50 | p95 | p99 |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| A | login | n/a | Theo số instance khởi động | … | … | … | … | n/a nếu ít mẫu |
+| A | login | n/a | Per starting instance count | … | … | … | … | n/a if few samples |
 | B | read | 1 KB KV data | 1 | … | … | … | … | … |
 | C | read | 1 KB KV data | 32 | … | … | … | … | … |
 | D | encrypt | 128 B | 1 | … | … | … | … | … |
 | E | encrypt | 128 B | 32 | … | … | … | … | … |
 | F | encrypt | 16 KB | 32 | … | … | … | … | … |
 
-Không so sánh run B và E rồi khẳng định Transit intrinsically chậm hơn KV: payload, endpoint, quyền, network, backend và concurrency khác nhau. Chỉ thay **một nhóm biến** giữa các run nếu mục tiêu là đánh giá tác động của biến đó.
+Do not compare Run B and Run E and conclude Transit is intrinsically slower than KV: payload, endpoint, permissions, network, backend, and concurrency all differ. Change only **one group of variables** between runs when the goal is to evaluate that variable's impact.
 
-### 10.3. Load-test kết hợp failure injection
+### 10.3. Load Testing Combined with Failure Injection
 
-Thử thêm:
+Test additionally:
 
-- Cho Vault chậm hoặc ngắt kết nối có kiểm soát; xác minh timer ghi failure duration và client timeout đúng deadline.
-- Thử token hết TTL; quan sát login/renew failure, `read/encrypt` `403` và recovery.
-- Giảm kích thước connection pool; quan sát p99, pending connections và saturation.
-- Tạo spike đồng thời của 50 instance khi rollout; xem login burst và time to ready.
-- Mô phỏng `429`/`5xx`; xác minh backoff/jitter và giới hạn retry, không tạo thêm QPS ngoài ý muốn.
-- Bật cache KV rồi invalidation đồng thời; xác minh single-flight chống stampede.
-- Rotate Transit key trong Vault thử nghiệm; xác minh encryption vẫn thành công và label metrics không phát nổ theo key version.
+- Slow down or disconnect Vault in a controlled way; verify that the timer records failure duration and the client times out within its deadline.
+- Let a token's TTL expire; observe login/renew failures, `read/encrypt` `403`s, and recovery.
+- Shrink the connection pool; observe p99, pending connections, and saturation.
+- Trigger a simultaneous spike of 50 instances during rollout; observe login burst and time to ready.
+- Simulate `429`/`5xx`; verify backoff/jitter and retry caps do not generate unintended extra QPS.
+- Enable KV caching and trigger simultaneous invalidation; verify single-flight prevents a stampede.
+- Rotate the Transit key in the test Vault; verify encryption still succeeds and metric labels do not explode by key version.
 
-Thử nghiệm mất kết nối/ACL nên làm trên **Vault lab**, không gây gián đoạn cụm dùng chung hoặc production. Nếu dùng synthetic monitoring lâu dài, hãy dùng dữ liệu giả và endpoint/role giới hạn, không gọi decrypt hoặc cấp cert không cần thiết.
+Disconnection/ACL tests should run on a **lab Vault**, without disrupting shared clusters or production. For long-running synthetic monitoring, use dummy data and restricted endpoints/roles, avoiding unnecessary decrypt calls or certificate issuance.
 
-## 11. Kiểm thử code đo bằng Micrometer
+## 11. Testing Measurement Code with Micrometer
 
-Một phép kiểm tra đơn vị quan trọng là **thành công và lỗi đều được ghi**, nhưng không phát sinh label từ nội dung bí mật.
+An important unit test checks that **both successes and failures are recorded**, without generating labels from secret content.
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -639,85 +639,85 @@ class VaultCallMetricsTest {
 }
 ```
 
-Test đo thời gian có thể dùng `Clock` hoặc fake delay để kiểm tra đo được duration dương, nhưng **không assertion cứng như "mã hóa thật phải dưới 20 ms"** trong CI vì rất dễ flaky theo scheduler/network. Với integration test, dùng Vault thử nghiệm, verify response đúng và xác minh `Timer` tăng đúng số lần; không chỉ assert metric được đăng ký.
+Timing tests can use a `Clock` or fake delay to verify positive duration measurement, but **never hardcode assertions like "real encryption must take under 20 ms"** in CI since they easily flake with scheduler/network jitter. For integration tests, use a test Vault, verify the response is correct, and assert the `Timer` count increments appropriately rather than merely asserting the metric is registered.
 
-### Các kịch bản tích hợp nên có
+### Recommended Integration Scenarios
 
-| Kịch bản | Bằng chứng cần thu | Kết quả đúng |
+| Scenario | Evidence to Collect | Expected Result |
 |---|---|---|
-| Login theo workload | Timer login, count auth, token policy hiệu lực | Login thành công, metric một lần cho một lần login thật |
-| Login thất bại | Không hợp lệ role/JWT trong lab | outcome failure tăng, không ghi token/JWT |
-| KV v2 read thành công | Timer read, version/key đúng | data đúng, latency được ghi |
-| KV secret bị xóa | Timer read failure, Vault status | Không coi `null` là success, handler fail closed |
-| Token thiếu quyền KV | `403` và timer failure | Không thay thành default secret |
-| Transit encrypt | Ciphertext `vault:vN:...`, timer encrypt | Không log plaintext/ciphertext |
-| Token encrypt-only gọi decrypt | `403` và audit thử nghiệm | Không cấp thêm quyền chỉ để đo latency |
-| Vault timeout | Timeout + timer failure + business error | Không treo vô hạn hoặc retry storm |
-| Nhiều request đồng thời | Histogram p95/p99, pool saturation | Nhìn thấy bottleneck mà không tăng tag cardinality |
-| Secret rotation/cold start | Thời gian đến readiness, login/read counts | Metric phản ánh thời gian thực, không gộp cache hit |
+| Workload login | Login timer, auth count, effective token policy | Login succeeds, metric recorded once per actual login |
+| Failed login | Invalid role/JWT in lab | Failure outcome increments, no token/JWT logged |
+| Successful KV v2 read | Read timer, correct key/version | Data accurate, latency recorded |
+| Deleted KV secret | Read failure timer, Vault status | `null` not treated as success, handler fails closed |
+| Token lacking KV permissions | `403` and failure timer | No fallback to a default secret |
+| Transit encrypt | Ciphertext `vault:vN:...`, encrypt timer | Plaintext/ciphertext not logged |
+| Encrypt-only token calling decrypt | `403` and test audit entry | Extra permissions not granted just to measure latency |
+| Vault timeout | Timeout + failure timer + business error | No infinite hang or retry storm |
+| High concurrency | Histogram p95/p99, pool saturation | Bottleneck visible without tag cardinality growth |
+| Secret rotation/cold start | Time to readiness, login/read counts | Metrics reflect actual time, not merged with cache hits |
 
-## 12. Những sai lầm khiến kết quả đo gây hiểu nhầm
+## 12. Mistakes That Make Measurements Misleading
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `currentTimeMillis` và lấy hiệu trên đồng hồ wall-clock | Time có thể âm/nhảy theo đồng bộ giờ | Dùng `nanoTime`/Micrometer `Timer` |
-| Đo `VaultTemplate` bean creation rồi gọi là login latency | Có thể chưa gửi auth request | Instrument lời gọi auth thật và session lifecycle |
-| Gọi login liên tục để có nhiều mẫu p99 | Tạo token không cần thiết, ảnh hưởng Vault | Đo bootstrap/reauthentication thật; p99 chỉ dùng khi đủ sample |
-| Gộp cache hit và remote KV read | p95 thấp giả | Đo riêng cache và remote read |
-| Chỉ báo p95 latency của request thành công | Lỗi permission/timeout bị che | Theo dõi count/error rate + failure duration |
-| Thêm `token`/`userId`/`secretPath` vào label | Rò rỉ metadata và cardinality cao | Dùng enum operation/engine/outcome |
-| Log body request Transit để điều tra lỗi | Có thể lộ plaintext dạng Base64 | Tắt body capture, ghi category lỗi |
-| Đo mỗi HTTP attempt nhưng kết luận một business call | Retry tạo nhiều attempt | Đo cả logical operation và transport attempt |
-| Đặt timeout rất lớn để p99 ít bị fail | Thread bị giữ, throughput giảm | Timeout theo deadline, retry/backoff có giới hạn |
-| Chỉ tăng cache TTL để giảm read latency | Dùng secret stale sau rotation/revoke | Thiết kế freshness/rotation và quyền hợp lý |
-| Thấy `403` rồi cấp `root` để benchmark | Xóa ranh giới least privilege | Sửa policy đúng Vault endpoint |
-| Tính p99 trên vài mẫu login | Phân vị không đáng tin | Báo count/time-to-ready; không suy luận tail từ quá ít mẫu |
+| Using `currentTimeMillis` and subtracting wall-clock times | Time can go negative or jump on clock sync | Use `nanoTime`/Micrometer `Timer` |
+| Measuring `VaultTemplate` bean creation as login latency | May not have sent an auth request yet | Instrument actual auth calls and session lifecycle |
+| Calling login repeatedly to gather many p99 samples | Creates unnecessary tokens, impacts Vault | Measure actual bootstrap/reauthentication; use p99 only with enough samples |
+| Mixing cache hits and remote KV reads | Artificially low p95 | Measure cache and remote reads separately |
+| Reporting only p95 latency for successful requests | Hides permission/timeout errors | Track count/error rate + failure duration |
+| Adding `token`/`userId`/`secretPath` to labels | Metadata leakage and high cardinality | Use operation/engine/outcome enums |
+| Logging Transit request bodies to debug errors | Can expose Base64-encoded plaintext | Disable body capture, log error category |
+| Measuring per-HTTP-attempt and treating it as one business call | Retries create multiple attempts | Measure logical operation and transport attempts separately |
+| Setting huge timeouts so p99 fails less often | Threads stay blocked, throughput drops | Align timeouts to deadlines, bound retries/backoff |
+| Only increasing cache TTL to reduce read latency | Uses stale secrets after rotation/revocation | Design proper freshness/rotation and permissions |
+| Seeing `403` and granting `root` to benchmark | Destroys least-privilege boundaries | Fix policies for the exact Vault endpoints |
+| Computing p99 across a handful of login samples | Percentiles are unreliable | Report count/time-to-ready; do not infer tails from too few samples |
 
-## 13. Checklist thực hành và câu hỏi tự kiểm tra
+## 13. Practical Checklist and Self-Check Questions
 
-### Checklist trước khi đưa metrics lên dashboard
+### Pre-Dashboard Checklist
 
-- [ ] Có định nghĩa rõ `login`, remote `read` và `encrypt` bắt đầu/kết thúc ở đâu.
-- [ ] Login được instrument đúng lifecycle, không gọi extra login chỉ để đo.
-- [ ] Micrometer `Timer` đo thời gian bằng monotonic clock và ghi cả outcome failure.
-- [ ] Labels chỉ gồm operation/engine/outcome thuộc danh sách cố định.
-- [ ] Đã bật histogram bucket phù hợp khi cần tổng hợp p95/p99 qua nhiều instance.
-- [ ] Có QPS/count và error rate đi kèm latency; nhận diện `no data`.
-- [ ] Cache hit/miss được đo riêng với Vault remote read.
-- [ ] Có auth renewal, token expiry, timeout/retry và transport telemetry để giải thích tail latency.
-- [ ] Tracing và HTTP instrumentation không ghi request/response body chứa secret.
-- [ ] Dashboard phân biệt cold start với steady-state; login ít sample không báo p99 thiếu ý nghĩa.
-- [ ] Benchmark đã ghi tải, payload group, concurrency, Vault version/topology, JVM và timeout.
-- [ ] ACL theo workload không bị nới rộng để phục vụ debug hoặc đo đạc.
+- [ ] Clearly defined where `login`, remote `read`, and `encrypt` start and end.
+- [ ] Login is instrumented in the real lifecycle, without extra login calls just for measurement.
+- [ ] Micrometer `Timer` measures duration with a monotonic clock and records failure outcomes.
+- [ ] Labels contain only fixed-list operation/engine/outcome values.
+- [ ] Appropriate histogram buckets are enabled when aggregating p95/p99 across instances.
+- [ ] QPS/count and error rate accompany latency; `no data` is distinguished.
+- [ ] Cache hits/misses are measured separately from Vault remote reads.
+- [ ] Auth renewal, token expiry, timeout/retry, and transport telemetry are present to explain tail latency.
+- [ ] Tracing and HTTP instrumentation do not record request/response bodies containing secrets.
+- [ ] Dashboards separate cold start from steady state; low-sample logins do not report meaningless p99.
+- [ ] Benchmarks record load, payload group, concurrency, Vault version/topology, JVM, and timeouts.
+- [ ] Per-workload ACLs are never widened for debugging or measurement.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao đo `new VaultTemplate(...)` không nhất thiết là đo login latency?
-2. Nếu mỗi request đều gọi `ClientAuthentication.login()`, những metric nào giúp bạn nhận ra lỗi thiết kế này?
-3. Một lần `opsForVersionedKeyValue("secret").get("apps/payments")` bao gồm những lớp thời gian nào ở phía client?
-4. Vì sao p95 `read` có thể giảm khi cache hit nhiều, dù remote Vault read chưa nhanh hơn?
-5. Timer `finally` cần làm gì khi Transit trả exception để tỷ lệ lỗi không bị che?
-6. Vì sao `vault:v3:...` không phải một giá trị nhãn metric tốt và cũng không phải dữ liệu nên log?
-7. Trong Prometheus, tại sao phải tổng hợp theo `le` trước khi gọi `histogram_quantile(...)`?
-8. Tại sao p99 login ở giai đoạn startup chỉ có 10 lần đăng nhập không đủ cơ sở để kết luận?
-9. Nếu token bị revoke và request bắt đầu thất bại rất nhanh, chỉ nhìn p95 latency có thể dẫn đến kết luận sai nào?
-10. Làm thế nào phân biệt việc Vault server chậm với chờ connection pool hoặc TLS handshake ở HTTP client?
-11. Vì sao cần theo dõi logical operation latency và retry attempt latency riêng?
-12. Có được tắt TLS hoặc dùng Vault root token để giảm latency trong bài benchmark production không? Vì sao?
+1. Why does measuring `new VaultTemplate(...)` not necessarily measure login latency?
+2. If every request calls `ClientAuthentication.login()`, which metrics help you spot this design flaw?
+3. What client-side timing layers are included in a single `opsForVersionedKeyValue("secret").get("apps/payments")` call?
+4. Why can `read` p95 drop when cache hits are frequent even if remote Vault reads have not gotten faster?
+5. What must the Timer `finally` block do when Transit throws an exception so the error rate is not hidden?
+6. Why is `vault:v3:...` neither a good metric label value nor something that should be logged?
+7. In Prometheus, why must you aggregate by `le` before calling `histogram_quantile(...)`?
+8. Why is startup login p99 across just 10 logins insufficient for drawing conclusions?
+9. If a token is revoked and requests start failing very quickly, what wrong conclusion could looking only at p95 latency lead to?
+10. How do you distinguish a slow Vault server from waiting on the HTTP client's connection pool or TLS handshake?
+11. Why should logical operation latency and retry attempt latency be tracked separately?
+12. Is it acceptable to disable TLS or use a Vault root token to lower latency in a production benchmark? Why or why not?
 
-**Điểm cần nhớ:** Một hệ thống quan sát Spring Vault tốt đo **thời gian thực tế của đăng nhập, đọc dữ liệu và mã hóa**, nhưng luôn đặt chúng cạnh **lượng request, tỷ lệ lỗi, thời hạn token, cache, network và Vault telemetry**. Số liệu chỉ đáng tin khi boundary rõ ràng, có đủ sample và không đánh đổi bảo mật secret để lấy khả năng debug.
+**Key takeaway:** A solid Spring Vault observability setup measures the **actual duration of login, data reads, and encryption**, always alongside **request volume, error rates, token lifetimes, caching, network behavior, and Vault telemetry**. Numbers are only trustworthy when boundaries are clear, sample counts are sufficient, and secret security is never traded for debugging convenience.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Vault — Authentication và session management](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault — Authentication and Session Management](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — VaultTemplate/VaultOperations](https://docs.spring.io/spring-vault/reference/vault/core.html)
-- [Spring Vault — KV và Transit secrets engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
-- [Spring Boot — Metrics và observability với Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
-- [Spring Boot — Actuator và Prometheus](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+- [Spring Vault — KV and Transit Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Boot — Metrics and Observability with Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+- [Spring Boot — Actuator and Prometheus](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
-- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/)
 - [HashiCorp Vault — Telemetry](https://developer.hashicorp.com/vault/docs/internals/telemetry)
-- [HashiCorp Vault — Audit devices](https://developer.hashicorp.com/vault/docs/audit)
+- [HashiCorp Vault — Audit Devices](https://developer.hashicorp.com/vault/docs/audit)
 - [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit)
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)

@@ -1,38 +1,38 @@
-# Quản lý thay đổi schema của sự kiện và thông điệp
+# Managing Event and Message Schema Changes
 
-## 1. Vì sao thay đổi schema cần được quản lý?
+## 1. Why Must Schema Changes Be Managed?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro, đồng thời thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Khi các service giao tiếp qua event broker, queue hoặc message bus, thay đổi phiên bản còn tác động tới những thông điệp đã được ghi trước đó và những consumer chưa được cập nhật.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level, while practicing traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or cloud platforms. When services communicate via an event broker, queue, or message bus, version changes also affect messages already written earlier and consumers that have not yet been updated.
 
-Một event có thể được producer phát ra hôm nay, nằm trong broker vài giờ, được consumer xử lý sau đó, được đưa vào dead-letter queue rồi replay nhiều ngày sau, hoặc được dùng để backfill dữ liệu trong một đợt migration. Vì vậy, schema của event và message là một hợp đồng tồn tại lâu hơn một lần deploy.
+An event emitted by a producer today can sit in a broker for hours, be processed by a consumer later, land in a dead-letter queue and be replayed days later, or be used to backfill data during a migration. Therefore, an event or message schema is a contract that outlives a single deployment.
 
-**Schema evolution** là quá trình thay đổi cấu trúc hoặc ý nghĩa dữ liệu theo thời gian mà vẫn duy trì khả năng giao tiếp giữa các producer, consumer và phiên bản đang hoạt động. Một thay đổi chỉ an toàn khi các bên liên quan hiểu được dữ liệu mới, dữ liệu cũ và cách xử lý những trường hợp chưa biết.
+**Schema evolution** is the process of changing data structure or meaning over time while preserving communication across active producers, consumers, and running versions. A change is safe only when all involved parties understand the new data, old data, and how to handle unknown elements.
 
-Bài học này tập trung vào cách quản lý schema của:
+This lesson focuses on managing schemas for:
 
-- Domain event được phát sau khi một nghiệp vụ xảy ra.
-- Message trong queue dùng cho xử lý bất đồng bộ.
-- Command message yêu cầu một service thực hiện hành động.
-- Event được lưu lâu dài để replay, audit hoặc dựng lại read model.
-- Message đi qua nhiều service, topic, partition hoặc vùng triển khai.
+- Domain events emitted after a business action occurs.
+- Queue messages used for asynchronous processing.
+- Command messages instructing a service to perform an action.
+- Long-lived events stored for replay, audit, or rebuilding read models.
+- Messages traversing multiple services, topics, partitions, or deployment regions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích producer/consumer compatibility và schema evolution.
-2. Phân biệt backward, forward và full compatibility.
-3. Đánh giá tác động của thêm, xóa, đổi tên, đổi kiểu và đổi ý nghĩa field.
-4. Thiết kế schema cho JSON, Avro và Protocol Buffers.
-5. Dùng schema registry, data contract và contract test để kiểm soát thay đổi.
-6. Lập thứ tự triển khai producer/consumer phù hợp với từng thay đổi.
-7. Xử lý event cũ, replay, backfill, retry và dead-letter queue.
-8. Xác định khi nào cần event version mới hoặc migration nhiều giai đoạn.
-9. Kết hợp schema evolution với progressive delivery và rollback.
+1. Explain producer/consumer compatibility and schema evolution.
+2. Distinguish backward, forward, and full compatibility.
+3. Assess the impact of adding, deleting, renaming, retyping, and changing the meaning of fields.
+4. Design schemas for JSON, Avro, and Protocol Buffers.
+5. Use a schema registry, data contracts, and contract tests to govern changes.
+6. Sequence producer/consumer deployments appropriately for each type of change.
+7. Handle old events, replays, backfills, retries, and dead-letter queues.
+8. Determine when a new event version or multi-stage migration is needed.
+9. Combine schema evolution with progressive delivery and rollback.
 
-## 2. Schema là hợp đồng giữa producer và consumer
+## 2. Schemas Are Contracts Between Producers and Consumers
 
-Producer tạo và gửi message. Consumer đọc message và diễn giải dữ liệu để thực hiện một hành động hoặc cập nhật trạng thái. Hai thành phần có thể được triển khai ở thời điểm khác nhau, bởi các nhóm khác nhau và trên các cluster khác nhau.
+The producer creates and sends messages. The consumer reads messages and interprets the data to perform an action or update state. The two components may be deployed at different times, by different teams, and across different clusters.
 
-Ví dụ một service Order phát event OrderPlaced:
+For example, an Order service emits an `OrderPlaced` event:
 
 ~~~json
 {
@@ -47,31 +47,31 @@ Ví dụ một service Order phát event OrderPlaced:
 }
 ~~~
 
-Consumer có thể dùng event này để:
+Consumers can use this event to:
 
-- Trừ tồn kho.
-- Gửi thông báo cho khách hàng.
-- Tạo hóa đơn.
-- Cập nhật báo cáo.
-- Đồng bộ sang hệ thống phân tích.
+- Deduct inventory.
+- Send notifications to customers.
+- Generate invoices.
+- Update reports.
+- Sync to an analytics system.
 
-Một thay đổi ở schema có thể ảnh hưởng nhiều consumer dù producer chỉ sửa một service. Nếu producer bắt đầu gửi totalAmount dưới dạng chuỗi, consumer đang parse số nguyên có thể lỗi. Nếu producer bỏ customerId, consumer gửi email có thể không còn đủ dữ liệu. Nếu totalAmount đổi đơn vị từ đồng sang nghìn đồng nhưng tên field giữ nguyên, message vẫn parse được nhưng kết quả nghiệp vụ sai.
+A schema change can affect multiple consumers even if the producer modifies only one service. If the producer starts sending `totalAmount` as a string, a consumer parsing an integer may fail. If the producer drops `customerId`, an email consumer may lack required data. If `totalAmount` changes units from VND (đồng) to thousands of VND while keeping the same field name, the message still parses, yet business outcomes are wrong.
 
-Do đó, cần phân biệt:
+Thus, distinguish between:
 
-- **Structural compatibility:** consumer có thể parse và đọc cấu trúc message hay không.
-- **Semantic compatibility:** ý nghĩa của field, đơn vị đo, quy tắc nghiệp vụ và thời điểm phát event có còn giống nhau hay không.
-- **Operational compatibility:** consumer có thể xử lý message trong điều kiện retry, replay, tải cao và phiên bản hỗn hợp hay không.
+- **Structural compatibility:** whether consumers can parse and read the message structure.
+- **Semantic compatibility:** whether field meanings, units, business rules, and emission timing remain identical.
+- **Operational compatibility:** whether consumers can process messages under retries, replays, high load, and mixed versions.
 
-Schema registry thường kiểm tra được một phần tương thích cấu trúc. Nó không thể tự chứng minh ý nghĩa nghiệp vụ vẫn đúng.
+A schema registry can usually verify part of structural compatibility. It cannot automatically prove that business semantics remain valid.
 
-## 3. Các loại thay đổi schema
+## 3. Types of Schema Changes
 
-### 3.1. Thêm field
+### 3.1. Adding Fields
 
-Thêm field tùy chọn thường là thay đổi ít rủi ro nhất nếu consumer cũ bỏ qua field không biết và consumer mới có thể đọc message cũ khi field chưa tồn tại.
+Adding an optional field is typically the lowest-risk change if old consumers ignore unknown fields and new consumers can read old messages where the field does not yet exist.
 
-Ví dụ thêm currency:
+Example adding `currency`:
 
 ~~~json
 {
@@ -81,140 +81,140 @@ Ví dụ thêm currency:
 }
 ~~~
 
-Cần quyết định:
+Decisions to make:
 
-- Field có bắt buộc ngay khi phát hành không?
-- Giá trị mặc định có thực sự đúng về nghiệp vụ không?
-- Consumer cũ có từ chối field lạ không?
-- Consumer mới có xử lý được message không có field này không?
-- Producer có thể phát message với field null, thiếu field hoặc giá trị rỗng không?
+- Is the field required immediately upon release?
+- Is the default value genuinely valid in business terms?
+- Will old consumers reject unknown fields?
+- Can new consumers handle messages lacking this field?
+- Might the producer emit messages with the field null, missing, or empty?
 
-Nếu consumer mới cần currency, không nên ngay lập tức phát field bắt buộc và giả định mọi event cũ đều có. Có thể triển khai theo nhiều bước: thêm field tùy chọn, cập nhật consumer để đọc cả message cũ, sau đó producer mới ghi field; cuối cùng mới cân nhắc yêu cầu field trong hợp đồng.
+If the new consumer needs `currency`, do not immediately emit a required field and assume all old events already contain it. You can roll out in multiple steps: add an optional field, update consumers to read old messages too, then have the producer write the field; only later consider requiring the field in the contract.
 
-### 3.2. Xóa field
+### 3.2. Removing Fields
 
-Xóa field có thể phá vỡ consumer cũ đang đọc field đó. Trước khi xóa, cần tìm tất cả consumer, dashboard, pipeline, replay job và data lake sử dụng field.
+Removing a field can break old consumers reading that field. Before deleting, locate every consumer, dashboard, pipeline, replay job, and data lake using the field.
 
-Một trình tự an toàn:
+A safe sequence:
 
-1. Đánh dấu field sắp ngừng sử dụng trong tài liệu và schema.
-2. Cập nhật consumer để không còn phụ thuộc field.
-3. Theo dõi telemetry xác nhận không còn consumer đang đọc.
-4. Ngừng producer ghi field nếu cần.
-5. Chờ hết thời gian retention, replay và backfill có thể dùng schema cũ.
-6. Chỉ sau đó mới xóa field trong một thay đổi schema được kiểm tra.
+1. Mark the field as deprecated in documentation and schema.
+2. Update consumers so they no longer depend on the field.
+3. Monitor telemetry confirming no consumers are reading it.
+4. Stop the producer from writing the field if needed.
+5. Wait through retention, replay, and backfill windows that may still use the old schema.
+6. Only then delete the field in a verified schema change.
 
-Không nên xóa field chỉ vì service consumer chính đã được cập nhật. Một job phân tích chạy hàng tuần hoặc một consumer cũ ở cluster khác có thể vẫn cần field đó.
+Do not delete a field just because the primary consumer service has been updated. A weekly analytics job or an old consumer in another cluster may still need it.
 
-### 3.3. Đổi tên field
+### 3.3. Renaming Fields
 
-Đổi tên thường tương đương với xóa field cũ và thêm field mới. Một số format hỗ trợ alias hoặc cơ chế mapping, nhưng không nên giả định mọi serializer và consumer đều hiểu giống nhau.
+Renaming is typically equivalent to deleting the old field and adding a new field. Some formats support aliases or mapping mechanisms, but do not assume every serializer and consumer interprets them identically.
 
-Có thể dùng giai đoạn chuyển tiếp:
+You can use a transition phase:
 
-- Producer phát cả field cũ và mới.
-- Consumer đọc field mới, fallback sang field cũ.
-- Telemetry theo dõi tỷ lệ message còn thiếu field mới.
-- Khi mọi consumer đã chuyển, producer ngừng phát field cũ.
-- Sau cửa sổ tương thích, schema mới loại field cũ.
+- Producer emits both old and new fields.
+- Consumer reads the new field and falls back to the old field.
+- Telemetry tracks the rate of messages still missing the new field.
+- Once all consumers have migrated, the producer stops emitting the old field.
+- After the compatibility window, the new schema drops the old field.
 
-Nếu cả hai field cùng xuất hiện, phải định nghĩa rõ field nào là nguồn sự thật và cách xử lý khi giá trị khác nhau.
+If both fields appear together, explicitly define which field is the source of truth and how to handle differing values.
 
-### 3.4. Đổi kiểu dữ liệu
+### 3.4. Changing Data Types
 
-Đổi kiểu có thể gây lỗi parse, mất độ chính xác hoặc thay đổi cách diễn giải.
+Changing types can cause parse failures, loss of precision, or misinterpretation.
 
-Ví dụ:
+Examples:
 
-- amount: integer → string.
-- customerId: integer → UUID string.
-- createdAt: epoch milliseconds → ISO-8601 timestamp.
-- items: object → array.
-- price: số tiền theo đồng → số tiền theo đơn vị nhỏ nhất.
+- `amount`: integer → string.
+- `customerId`: integer → UUID string.
+- `createdAt`: epoch milliseconds → ISO-8601 timestamp.
+- `items`: object → array.
+- `price`: currency in VND (đồng) → currency in minor units.
 
-Không nên coi một kiểu mới “rộng hơn” là luôn tương thích. Một consumer cũ có thể không hiểu kiểu mới; một consumer mới có thể không parse được message cũ. Với tiền tệ, timestamp và số lượng, phải định nghĩa rõ đơn vị, timezone, precision và quy tắc làm tròn.
+Do not treat a "wider" new type as always compatible. An old consumer may not understand the new type; a new consumer may fail to parse old messages. For money, timestamps, and quantities, explicitly define units, timezones, precision, and rounding rules.
 
-Nếu thay đổi kiểu không thể tương thích, tạo field mới hoặc event version mới, chuyển consumer theo lộ trình và ngừng field cũ sau khi hết thời gian hỗ trợ.
+If a type change cannot be made compatible, create a new field or new event version, migrate consumers along a roadmap, and retire the old field after the support period ends.
 
-### 3.5. Thay đổi enum hoặc tập giá trị
+### 3.5. Changing Enums or Value Sets
 
-Thêm một giá trị enum có thể phá consumer dùng switch exhaustive hoặc từ chối giá trị không biết. Ví dụ trạng thái đơn hàng thêm ON_HOLD; consumer cũ chỉ biết CREATED, PAID, CANCELLED có thể lỗi.
+Adding an enum value can break consumers that use exhaustive `switch` statements or reject unknown values. For example, adding `ON_HOLD` to order status can break an old consumer that knows only `CREATED`, `PAID`, and `CANCELLED`.
 
-Consumer nên có nhánh xử lý unknown value phù hợp, chẳng hạn lưu trạng thái chưa nhận diện, log cảnh báo và không thực hiện side effect sai. Tuy nhiên, không nên âm thầm chuyển unknown value thành một trạng thái nghiệp vụ khác.
+Consumers should have an appropriate unknown-value branch, such as storing an unrecognized status, logging a warning, and avoiding erroneous side effects. However, do not silently coerce an unknown value into another business status.
 
-Trước khi producer phát giá trị mới, xác nhận consumer liên quan đã được cập nhật để hiểu hoặc xử lý an toàn giá trị đó.
+Before a producer emits new values, confirm relevant consumers have been updated to understand or safely handle them.
 
-### 3.6. Đổi ý nghĩa mà không đổi cấu trúc
+### 3.6. Changing Meaning Without Changing Structure
 
-Đây là loại thay đổi nguy hiểm vì schema validation có thể vẫn thành công.
+This is a dangerous kind of change because schema validation may still succeed.
 
-Ví dụ totalAmount trước đây là tổng tiền gồm thuế, sau đó đổi thành chưa gồm thuế. Hoặc occurredAt trước đây là thời điểm nghiệp vụ xảy ra, sau đó đổi thành thời điểm message được publish.
+For example, `totalAmount` previously meant tax-inclusive total and later changes to tax-exclusive. Or `occurredAt` previously meant when the business event occurred and later changes to when the message was published.
 
-Tên field, kiểu dữ liệu và tính bắt buộc không thay đổi, nhưng consumer nhận kết quả khác. Cần coi thay đổi semantics là thay đổi hợp đồng. Hãy dùng field mới hoặc event type/version mới, ghi rõ định nghĩa và chuyển consumer có kiểm soát.
+Field name, type, and requiredness do not change, yet consumers get different results. Treat semantic changes as contract-breaking changes. Use a new field or a new event type/version, document the definition clearly, and migrate consumers in a controlled way.
 
-## 4. Backward, forward và full compatibility
+## 4. Backward, Forward, and Full Compatibility
 
-Các thuật ngữ mô tả khả năng đọc message giữa schema của producer (writer) và consumer (reader). Cần luôn nêu rõ chiều đọc để tránh nhầm lẫn.
+These terms describe message readability between a producer's schema (writer) and a consumer's schema (reader). Always state the reading direction to avoid confusion.
 
-### 4.1. Backward compatibility
+### 4.1. Backward Compatibility
 
-Schema mới có thể đọc dữ liệu được ghi bằng schema cũ.
+The new schema can read data written with the old schema.
 
-Nói cách khác, consumer mới có thể đọc message cũ. Điều này quan trọng khi consumer được deploy trước producer: consumer mới cần xử lý được dữ liệu đang tồn tại trong broker hoặc dữ liệu cũ được replay.
+In other words, new consumers can read old messages. This matters when consumers are deployed before producers: new consumers must handle existing data in the broker or old replayed data.
 
-Ví dụ, consumer mới thêm field currency nhưng cung cấp mặc định hợp lệ khi đọc message cũ chưa có field đó. Trong một số format như Avro, default trong reader schema tham gia vào quá trình resolve field.
+For example, a new consumer adds a `currency` field while providing a valid default when reading old messages lacking that field. In formats such as Avro, defaults in the reader schema participate in field resolution.
 
-### 4.2. Forward compatibility
+### 4.2. Forward Compatibility
 
-Schema cũ có thể đọc dữ liệu được ghi bằng schema mới.
+The old schema can read data written with the new schema.
 
-Nói cách khác, consumer cũ có thể tiếp tục đọc message mới. Điều này quan trọng khi producer được cập nhật trước consumer hoặc khi message mới được gửi trong lúc một số consumer vẫn đang chạy phiên bản cũ.
+In other words, old consumers can continue reading new messages. This matters when producers are updated before consumers, or when new messages arrive while some consumers still run old versions.
 
-Ví dụ, producer thêm một field tùy chọn và consumer cũ bỏ qua field không biết. Điều này chỉ an toàn nếu format, serializer, parser và logic consumer thực sự cho phép unknown field.
+For example, the producer adds an optional field and old consumers ignore unknown fields. This is safe only if the format, serializer, parser, and consumer logic genuinely allow unknown fields.
 
-### 4.3. Full compatibility
+### 4.3. Full Compatibility
 
-Full compatibility yêu cầu cả hai chiều:
+Full compatibility requires both directions:
 
-- Consumer mới đọc được message cũ.
-- Consumer cũ đọc được message mới.
+- New consumers can read old messages.
+- Old consumers can read new messages.
 
-Đây là mục tiêu hữu ích khi producer và consumer được phát hành độc lập, có thời gian chạy phiên bản hỗn hợp hoặc có nhiều nhóm cùng quản lý.
+This is a valuable target when producers and consumers release independently, run in mixed-version overlap, or are owned by multiple teams.
 
-Tuy nhiên, full compatibility về cấu trúc không bảo đảm semantics, thứ tự xử lý hay side effect vẫn đúng. Vẫn cần contract test và kiểm tra nghiệp vụ.
+However, structural full compatibility does not guarantee that semantics, ordering, or side effects remain correct. Contract tests and business verification are still required.
 
-### 4.4. Bảng tổng hợp
+### 4.4. Summary Table
 
-| Chế độ | Câu hỏi | Kịch bản hỗ trợ |
+| Mode | Question | Supported Scenario |
 |---|---|---|
-| Backward | Schema mới đọc dữ liệu cũ được không? | Consumer mới được triển khai trước producer; replay event cũ |
-| Forward | Schema cũ đọc dữ liệu mới được không? | Producer mới phát trước khi mọi consumer được cập nhật |
-| Full | Cả consumer mới và cũ đều đọc được dữ liệu của phía còn lại không? | Producer/consumer triển khai độc lập, mixed-version |
-| None | Không kiểm tra compatibility | Chỉ dùng khi có kiểm soát khác và chấp nhận rủi ro rõ ràng |
+| Backward | Can the new schema read old data? | New consumers deployed before producers; replaying old events |
+| Forward | Can the old schema read new data? | New producers emit before all consumers are updated |
+| Full | Can both new and old consumers read each other's data? | Independent producer/consumer releases, mixed-version |
+| None | No compatibility check | Use only with external controls and explicit risk acceptance |
 
-Một số schema registry cung cấp chế độ BACKWARD_TRANSITIVE, FORWARD_TRANSITIVE hoặc FULL_TRANSITIVE. Khác biệt quan trọng là kiểm tra với schema gần nhất hay với toàn bộ lịch sử đã đăng ký. Hãy đọc định nghĩa của registry đang dùng; tên chế độ và mặc định có thể khác giữa sản phẩm.
+Some schema registries offer `BACKWARD_TRANSITIVE`, `FORWARD_TRANSITIVE`, or `FULL_TRANSITIVE` modes. The key distinction is checking against only the latest schema versus the entire registered history. Read your registry's exact definitions; mode names and defaults vary by product.
 
-### 4.5. Compatibility theo thời gian
+### 4.5. Compatibility Over Time
 
-Giả sử có ba phiên bản schema:
+Suppose there are three schema versions:
 
-- V1: chỉ có orderId và amount.
-- V2: thêm currency tùy chọn.
-- V3: thêm taxAmount tùy chọn.
+- V1: only `orderId` and `amount`.
+- V2: adds optional `currency`.
+- V3: adds optional `taxAmount`.
 
-Một consumer V3 có thể đọc V1 nếu có cách xử lý field mới bị thiếu. Nhưng nếu V3 xóa amount hoặc đổi semantics của nó, replay V1 và rollback consumer có thể thất bại.
+A V3 consumer can read V1 if it handles missing new fields. However, if V3 removes `amount` or changes its semantics, V1 replays and consumer rollbacks can fail.
 
-Nếu registry chỉ so V3 với V2, nó có thể không phát hiện một thay đổi làm hỏng V1. Với topic có retention dài hoặc consumer replay lịch sử, cần cân nhắc compatibility transitive và kiểm thử với các schema thực sự còn tồn tại trong dữ liệu.
+If a registry compares V3 only against V2, it might miss a change that breaks V1. For topics with long retention or historical consumer replays, consider transitive compatibility and test against all schemas actually present in stored data.
 
-## 5. Quy tắc thiết kế cho JSON, Avro và Protocol Buffers
+## 5. Design Rules for JSON, Avro, and Protocol Buffers
 
-Không có một quy tắc chung áp dụng y hệt cho mọi định dạng. Cơ chế resolve schema, xử lý field lạ, default và enum khác nhau.
+No single rule applies identically to every format. Schema resolution, unknown field handling, defaults, and enums differ.
 
-### 5.1. JSON và JSON Schema
+### 5.1. JSON and JSON Schema
 
-JSON linh hoạt, dễ đọc và thường được dùng cho REST event hoặc message. Tuy nhiên, consumer có thể parse JSON thành object rồi áp dụng validation nghiêm ngặt.
+JSON is flexible, readable, and often used for REST events or messages. However, consumers may parse JSON into objects and apply strict validation.
 
-Ví dụ schema JSON đơn giản:
+Example simple JSON Schema:
 
 ~~~json
 {
@@ -238,22 +238,22 @@ Ví dụ schema JSON đơn giản:
 }
 ~~~
 
-Các điểm cần chú ý:
+Points to watch:
 
-- Field tùy chọn nên không nằm trong required cho tới khi dữ liệu được bảo đảm.
-- default trong JSON Schema chủ yếu là metadata cho validator/tool; không phải mọi validator tự động chèn giá trị mặc định vào payload.
-- additionalProperties: false có thể khiến consumer hoặc validator từ chối field mới. Điều này làm thay đổi additive trở thành breaking đối với thành phần kiểm tra nghiêm ngặt.
-- null khác với field bị thiếu. Nếu muốn chấp nhận null, schema phải cho phép rõ ràng.
-- Thay đổi type, enum, required hoặc constraint có thể làm message cũ/mới không hợp lệ.
-- Consumer nên xử lý unknown field có chủ đích và không dựa vào thứ tự property trong JSON.
+- Optional fields should not be placed in `required` until data presence is guaranteed.
+- `default` in JSON Schema is primarily metadata for validators/tools; not every validator automatically injects defaults into payloads.
+- `additionalProperties: false` can cause consumers or validators to reject new fields, turning an additive change into a breaking change for strict validators.
+- `null` differs from a missing field. If `null` is allowed, the schema must allow it explicitly.
+- Changing `type`, `enum`, `required`, or constraints can invalidate old or new messages.
+- Consumers should handle unknown fields intentionally and never rely on JSON property order.
 
-Nếu dùng JSON Schema để kiểm tra compatibility, cần biết công cụ so sánh schema áp dụng quy tắc nào. Không tự suy ra rằng mọi thay đổi optional field đều được mọi registry chấp nhận.
+If using JSON Schema for compatibility checks, know which rules your schema diff tool enforces. Do not assume every optional-field change is accepted by every registry.
 
 ### 5.2. Avro
 
-Avro lưu schema riêng và dùng writer schema cùng reader schema để resolve dữ liệu. Cơ chế resolution cho phép một số thay đổi như thêm field có default trong reader schema hoặc bỏ qua field writer không còn được reader dùng.
+Avro stores schemas separately and uses both a writer schema and a reader schema to resolve data. Resolution allows changes such as adding fields with defaults in the reader schema or skipping writer fields no longer needed by the reader.
 
-Ví dụ schema Avro:
+Example Avro schema:
 
 ~~~json
 {
@@ -278,22 +278,22 @@ Ví dụ schema Avro:
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Thêm field vào reader schema cần default nếu muốn đọc record cũ không có field đó.
-- Reader có thể bỏ qua field trong writer schema mà reader không cần.
-- Đổi tên field cần alias hoặc kế hoạch chuyển tiếp; không nên chỉ đổi tên trực tiếp.
-- Thay đổi kiểu chỉ tương thích trong một số trường hợp promotion được Avro hỗ trợ; cần kiểm tra chính xác cặp kiểu.
-- Default phải có kiểu và giá trị hợp lệ theo schema.
-- Đổi namespace hoặc record name có thể ảnh hưởng resolution.
+- Adding a field to the reader schema requires a default to read old records lacking that field.
+- A reader can ignore fields in the writer schema that the reader does not need.
+- Renaming a field requires aliases or a transition plan; do not rename directly.
+- Type changes are compatible only for specific Avro-supported promotions; verify exact type pairs.
+- Defaults must have valid types and values per the schema.
+- Changing `namespace` or record `name` can affect resolution.
 
-Cần kiểm thử cả chiều writer V1 → reader V2 và writer V2 → reader V1 nếu hệ thống yêu cầu full compatibility.
+Test both writer V1 → reader V2 and writer V2 → reader V1 if the system requires full compatibility.
 
 ### 5.3. Protocol Buffers
 
-Protocol Buffers (Protobuf) dùng field number trong wire format. Field number là định danh quan trọng của field; tên field chủ yếu phục vụ source code và JSON mapping.
+Protocol Buffers (Protobuf) use field numbers in the wire format. Field numbers are the primary field identifier; field names primarily serve source code and JSON mapping.
 
-Ví dụ:
+Example:
 
 ~~~protobuf
 syntax = "proto3";
@@ -308,91 +308,91 @@ message OrderPlaced {
 }
 ~~~
 
-Quy tắc quan trọng:
+Important rules:
 
-- Không đổi field number của field đã phát hành.
-- Không tái sử dụng field number đã xóa; dùng reserved.
-- Nên reserve cả tên field đã xóa để tránh vô tình tái sử dụng trong JSON/text mapping.
-- Thêm field mới với number mới thường là additive ở wire format, nhưng consumer cũ và logic nghiệp vụ vẫn phải xử lý phù hợp.
-- Thay đổi field type hoặc wire type có thể gây lỗi hoặc diễn giải sai; không tự ý đổi kiểu.
-- Thay đổi repeated, optional, oneof hoặc map cần kiểm tra semantics và generated code.
-- Khi thêm enum value, consumer cũ phải xử lý unknown numeric value an toàn.
-- Không dựa vào việc unknown fields được giữ nguyên qua mọi bước parse/serialize, đặc biệt khi message bị chuyển qua JSON hoặc runtime khác.
+- Never change the field number of a released field.
+- Never reuse deleted field numbers; use `reserved`.
+- Also reserve deleted field names to avoid accidental reuse in JSON/text mappings.
+- Adding a new field with a new number is generally additive on the wire, but old consumers and business logic must still handle it appropriately.
+- Changing field types or wire types can cause errors or misinterpretation; do not change types arbitrarily.
+- Changing `repeated`, `optional`, `oneof`, or `map` requires checking semantics and generated code.
+- When adding enum values, old consumers must handle unknown numeric values safely.
+- Do not rely on unknown fields being preserved across every parse/serialize step, especially when messages pass through JSON or different runtimes.
 
-Trong proto3, scalar field có thể có semantics presence khác nhau tùy cách khai báo và phiên bản language feature. Nếu cần phân biệt “không gửi field” với “gửi giá trị mặc định”, hãy dùng presence rõ ràng như optional hoặc một cấu trúc phù hợp, rồi kiểm thử generated code của ngôn ngữ sử dụng.
+In `proto3`, scalar fields can have different presence semantics depending on declarations and language edition/features. When you need to distinguish "field omitted" from "default value sent," use explicit presence such as `optional` or an appropriate structure, and test generated code for your target languages.
 
-### 5.4. So sánh nhanh
+### 5.4. Quick Comparison
 
-| Đặc điểm | JSON / JSON Schema | Avro | Protobuf |
+| Aspect | JSON / JSON Schema | Avro | Protobuf |
 |---|---|---|---|
-| Định danh field | Tên property | Tên field và schema resolution | Field number |
-| Field mới | Tùy validator và consumer | Reader default quan trọng | Number mới; kiểm tra consumer |
-| Xóa field | Consumer có thể cần field cũ | Reader/writer resolution có quy tắc riêng | Reserve number và tên |
-| Đổi tên | Thường là remove + add | Alias có thể hỗ trợ | Wire number giữ nguyên; source/JSON name có tác động |
-| Unknown field | Parser thường có thể giữ/loại tùy implementation | Theo schema resolution | Binary runtime thường có thể giữ, nhưng không dựa vào điều đó qua mọi chuyển đổi |
-| Kiểm soát schema | JSON Schema validator/registry | Avro schema + registry | .proto, compiler và registry |
+| Field identifier | Property name | Field name and schema resolution | Field number |
+| New field | Depends on validator and consumer | Reader default is critical | New number; check consumers |
+| Removing field | Consumers may still need old field | Reader/writer resolution has specific rules | Reserve number and name |
+| Renaming | Usually remove + add | Aliases can help | Wire number stays the same; source/JSON names have impact |
+| Unknown fields | Parsers may keep or drop depending on implementation | Handled by schema resolution | Binary runtime often preserves, but do not rely on it across all conversions |
+| Schema governance | JSON Schema validator/registry | Avro schema + registry | `.proto`, compiler, and registry |
 
-Chọn format theo nhu cầu hệ thống, nhưng mọi format đều cần quy trình versioning, compatibility check, test producer/consumer và quản lý replay.
+Choose a format based on system requirements, but every format requires a versioning process, compatibility checks, producer/consumer tests, and replay management.
 
-## 6. Schema Registry và data contract
+## 6. Schema Registry and Data Contracts
 
-### 6.1. Schema Registry làm gì?
+### 6.1. What Does a Schema Registry Do?
 
-Schema Registry là nơi lưu và quản lý các schema đã đăng ký, phiên bản schema, subject hoặc phạm vi áp dụng, cùng quy tắc compatibility. Producer hoặc consumer có thể dùng schema ID để encode/decode message theo định dạng được hỗ trợ.
+A Schema Registry stores and manages registered schemas, schema versions, subjects or scopes, and compatibility rules. Producers or consumers can use schema IDs to encode/decode messages in supported formats.
 
-Một registry có thể giúp:
+A registry can help:
 
-- Ngăn producer đăng ký schema phá vỡ compatibility đã chọn.
-- Cấp ID cho schema và quản lý lịch sử.
-- Cho consumer lấy schema phù hợp để giải mã message.
-- Theo dõi schema đang được dùng bởi topic hoặc subject.
-- Áp dụng quy trình review và quyền đăng ký schema.
+- Prevent producers from registering schemas that violate the chosen compatibility mode.
+- Issue schema IDs and manage version history.
+- Let consumers fetch the appropriate schema to decode messages.
+- Track schemas in use by topic or subject.
+- Enforce review workflows and registration permissions.
 
-Registry không tự bảo đảm:
+A registry does not automatically guarantee:
 
-- Producer phát event đúng thời điểm nghiệp vụ.
-- Consumer xử lý semantics đúng.
-- Không có duplicate event.
-- Dữ liệu cũ đã được backfill.
-- Mọi consumer đã nâng cấp.
-- Không có message được ghi bởi một producer bỏ qua registry.
-- Rollback an toàn với dữ liệu đã phát.
+- Producers emit events at the right business moment.
+- Consumers process semantics correctly.
+- No duplicate events exist.
+- Old data has been backfilled.
+- All consumers have upgraded.
+- No messages are written by a producer bypassing the registry.
+- Safe rollback against already-emitted data.
 
-Do đó, registry là một lớp kiểm soát trong data contract, không phải toàn bộ giải pháp.
+Therefore, a registry is one control layer within a data contract, not the entire solution.
 
-### 6.2. Subject và phạm vi compatibility
+### 6.2. Subjects and Compatibility Scope
 
-Một schema registry có thể gắn schema với subject theo topic, record name hoặc chiến lược đặt tên. Phạm vi subject ảnh hưởng tới việc những schema nào được so sánh với nhau.
+A schema registry can bind schemas to subjects by topic, record name, or a custom naming strategy. Subject scope determines which schemas are compared against one another.
 
-Ví dụ, nếu hai event type khác nhau dùng chung một topic, dùng một subject chung có thể làm compatibility check quá chặt hoặc không phản ánh đúng hợp đồng từng event. Ngược lại, tạo subject quá nhỏ có thể bỏ sót tương tác giữa các event trong cùng domain.
+For example, if two different event types share one topic, using a single shared subject can make compatibility checks overly strict or fail to reflect each event's true contract. Conversely, making subjects too granular can miss interactions across events within the same domain.
 
-Hãy xác định:
+Define:
 
-- Event type nào có schema riêng.
-- Topic nào chứa nhiều event type.
-- Producer nào có quyền đăng ký schema.
-- Consumer nào được phép dùng schema version nào.
-- Retention/replay window cần giữ schema trong bao lâu.
-- Compatibility mode nào áp dụng cho subject.
+- Which event types have separate schemas.
+- Which topics carry multiple event types.
+- Which producers have permission to register schemas.
+- Which consumers are allowed to use which schema versions.
+- How long retention/replay windows require preserving schemas.
+- Which compatibility mode applies to each subject.
 
-### 6.3. Kiểm tra schema trong CI/CD
+### 6.3. Schema Checks in CI/CD
 
-Pipeline nên kiểm tra schema trước khi artifact được phát hành:
+Pipelines should verify schemas before artifacts are released:
 
-1. Lint schema và kiểm tra quy ước naming.
-2. So sánh với schema đang đăng ký theo compatibility mode.
-3. Chạy test serialize/deserialize.
-4. Chạy compatibility matrix giữa producer/consumer versions được hỗ trợ.
-5. Chạy contract test cho các event quan trọng.
-6. Kiểm tra migration, replay và default values.
-7. Đóng gói schema version/ID cùng release metadata.
-8. Chỉ cho phép publish sau khi các bước bắt buộc đạt.
+1. Lint schemas and check naming conventions.
+2. Compare against registered schemas according to the compatibility mode.
+3. Run serialization/deserialization tests.
+4. Run the compatibility matrix across supported producer/consumer versions.
+5. Run contract tests for critical events.
+6. Verify migration, replay, and default values.
+7. Package schema version/ID with release metadata.
+8. Allow publishing only after required checks pass.
 
-Một thay đổi schema phá compatibility có thể được chấp nhận nếu tạo event type/version mới và có migration plan rõ ràng. Không nên tắt compatibility check để làm pipeline xanh mà không ghi nhận ngoại lệ và người phê duyệt.
+A compatibility-breaking schema change may be acceptable if a new event type/version is created with a clear migration plan. Never disable compatibility checks just to make a pipeline green without documented exceptions and approvers.
 
-### 6.4. Ví dụ policy khai báo
+### 6.4. Example Declarative Policy
 
-Đoạn YAML dưới đây là policy minh họa, không phải cấu hình chuẩn của một registry cụ thể:
+The YAML below is an illustrative policy, not the exact configuration syntax of a specific registry:
 
 ~~~yaml
 eventContract:
@@ -414,15 +414,15 @@ eventContract:
     - replayFixtureTest
 ~~~
 
-Tên compatibility mode, subject và cấu hình retention phải được ánh xạ sang công cụ thật. Giữ danh sách consumer được biết và owner cập nhật để review không chỉ dựa vào registry.
+Compatibility mode names, subjects, and retention settings must map to actual tooling. Keep the list of known consumers and owners up to date so reviews do not rely solely on the registry.
 
-## 7. Envelope, event type và schema version
+## 7. Envelopes, Event Types, and Schema Versions
 
-### 7.1. Tách envelope khỏi payload
+### 7.1. Separating Envelope from Payload
 
-Envelope chứa metadata chung để định tuyến, truy vết và quản lý vòng đời event. Payload chứa dữ liệu nghiệp vụ riêng của event.
+An envelope contains common metadata for routing, tracing, and event lifecycle management. The payload contains event-specific business data.
 
-Một envelope có thể gồm:
+An envelope may look like:
 
 ~~~json
 {
@@ -441,56 +441,56 @@ Một envelope có thể gồm:
 }
 ~~~
 
-Các trường metadata cần có semantics rõ ràng:
+Metadata fields must have clear semantics:
 
-- eventId: định danh duy nhất của một event để deduplicate.
-- eventType: loại sự kiện nghiệp vụ, không nên dùng tên class nội bộ dễ thay đổi.
-- schemaVersion: phiên bản hợp đồng payload hoặc event theo quy ước đã thống nhất.
-- occurredAt: thời điểm nghiệp vụ xảy ra, khác với thời điểm broker nhận message.
-- producer: service phát event.
-- aggregateId: định danh đối tượng nghiệp vụ nếu phù hợp.
-- traceId: nối event với trace của luồng xử lý.
-- data: payload theo schema của event type.
+- `eventId`: unique identifier for an event used for deduplication.
+- `eventType`: business event type; avoid using volatile internal class names.
+- `schemaVersion`: version of the payload or event contract per agreed convention.
+- `occurredAt`: business timestamp when the event happened, distinct from broker ingestion time.
+- `producer`: service emitting the event.
+- `aggregateId`: business entity identifier where applicable.
+- `traceId`: links the event to the processing flow's trace.
+- `data`: payload matching the event type's schema.
 
-Không phải hệ thống nào cũng cần mọi field. Hãy giữ envelope ổn định và không đưa dữ liệu cá nhân hoặc bí mật vào metadata nếu không cần thiết.
+Not every system needs every field. Keep the envelope stable and avoid putting personal data or secrets into metadata unnecessarily.
 
-### 7.2. Schema ID khác event version
+### 7.2. Schema ID Differs from Event Version
 
-Một schema registry có thể cấp schema ID cho từng schema được đăng ký. Schema ID phục vụ việc tìm schema để giải mã; nó không nhất thiết là version nghiệp vụ của event.
+A schema registry may assign a schema ID to each registered schema. The schema ID is used to look up the schema for decoding; it is not necessarily the business version of the event.
 
-Ví dụ, cùng một event type có thể có schema ID mới khi thêm field tùy chọn. Nhưng điều đó không bắt buộc event semantics đã chuyển sang một major version. Ngược lại, một thay đổi semantics phá hợp đồng có thể cần event type hoặc version mới dù cấu trúc JSON trông tương tự.
+For instance, the same event type can get a new schema ID when an optional field is added, which does not mean event semantics shifted to a new major version. Conversely, a contract-breaking semantic change may require a new event type or version even if the JSON structure looks similar.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Schema ID:** định danh schema trong registry.
-- **Schema revision/version:** thứ tự thay đổi schema theo registry.
-- **Event type:** loại sự kiện nghiệp vụ.
-- **Event contract version:** phiên bản semantics/hợp đồng mà consumer hiểu.
+- **Schema ID:** identifier of the schema inside the registry.
+- **Schema revision/version:** registry-tracked order of schema changes.
+- **Event type:** business event category.
+- **Event contract version:** semantic/contract version understood by consumers.
 
-Quy ước phải được tài liệu hóa để producer và consumer không nhầm schema ID với version của event.
+Document these conventions so producers and consumers do not confuse schema IDs with event versions.
 
-### 7.3. Khi nào cần event version mới?
+### 7.3. When Is a New Event Version Needed?
 
-Có thể giữ cùng event type và schema evolution khi thay đổi additive, semantics không đổi và consumer được thiết kế tương thích.
+You can keep the same event type and use schema evolution when changes are additive, semantics are unchanged, and consumers are built for compatibility.
 
-Cân nhắc event version mới khi:
+Consider a new event version when:
 
-- Thay đổi ý nghĩa field.
-- Đổi đơn vị hoặc quy tắc tính toán.
-- Thay đổi aggregate boundary hoặc ý nghĩa event.
-- Xóa hoặc đổi tên field mà không thể có giai đoạn tương thích.
-- Thay đổi cấu trúc khiến consumer cũ không thể xử lý an toàn.
-- Cần một lộ trình chuyển đổi rõ ràng giữa hai hợp đồng.
+- Field meaning changes.
+- Units or calculation rules change.
+- Aggregate boundaries or event meaning change.
+- Removing or renaming fields cannot go through a compatibility phase.
+- Structural changes prevent old consumers from processing safely.
+- A clear transition path between two contracts is needed.
 
-Tránh tăng version cho mọi field bổ sung nhỏ nếu schema registry và compatibility policy đã quản lý được. Ngược lại, không giữ version cũ chỉ để tránh thay đổi topic khi semantics đã khác.
+Avoid bumping versions for every minor field addition if the schema registry and compatibility policy already handle it. Conversely, do not stay on an old version just to avoid changing topics when semantics have diverged.
 
-## 8. Trình tự triển khai producer và consumer
+## 8. Producer and Consumer Deployment Sequencing
 
-Trình tự triển khai phải dựa trên chiều compatibility và cách hệ thống xử lý dữ liệu cũ/mới. Không có quy tắc “consumer luôn trước” hoặc “producer luôn trước” cho mọi thay đổi.
+Deployment order must be driven by compatibility direction and how the system handles old/new data. There is no universal "consumer always first" or "producer always first" rule for every change.
 
-### 8.1. Thêm field tùy chọn: consumer-first
+### 8.1. Adding an Optional Field: Consumer-First
 
-Giả sử producer V1 gửi:
+Suppose producer V1 sends:
 
 ~~~json
 {
@@ -499,213 +499,213 @@ Giả sử producer V1 gửi:
 }
 ~~~
 
-Producer V2 sẽ thêm currency. Consumer mới cần hỗ trợ cả message cũ thiếu field và message mới có field.
+Producer V2 will add `currency`. New consumers must support both old messages missing the field and new messages containing it.
 
-Trình tự:
+Sequence:
 
-1. Đăng ký schema mới và xác nhận backward compatibility theo policy.
-2. Deploy consumer V2 có thể đọc cả message cũ và message mới.
-3. Xác nhận consumer V2 chạy ổn với dữ liệu hiện tại.
-4. Deploy producer V2 bắt đầu ghi currency.
-5. Theo dõi tỷ lệ message có field mới và lỗi consumer.
-6. Sau khi hết thời gian hỗ trợ, cân nhắc yêu cầu field hoặc dọn logic fallback.
+1. Register the new schema and verify backward compatibility per policy.
+2. Deploy consumer V2 capable of reading both old and new messages.
+3. Confirm consumer V2 runs cleanly on current data.
+4. Deploy producer V2 to start writing `currency`.
+5. Monitor the ratio of messages with the new field and consumer errors.
+6. After the support window ends, consider requiring the field or cleaning up fallback logic.
 
-Đây là consumer-first vì consumer mới cần sẵn sàng trước khi producer bắt đầu phát field mới. Nếu producer phát trước, consumer cũ có thể từ chối hoặc xử lý sai message.
+This is consumer-first because new consumers must be ready before the producer begins emitting the new field. If the producer emits first, old consumers may reject or misprocess messages.
 
-### 8.2. Ngừng sử dụng field: consumer và producer theo nhiều giai đoạn
+### 8.2. Retiring a Field: Multi-Stage Consumer and Producer
 
-Giả sử muốn loại bỏ customerName vì consumer sẽ tra cứu thông tin từ một service khác.
+Suppose you want to remove `customerName` because consumers will look up that information from another service.
 
-Trình tự:
+Sequence:
 
-1. Consumer được cập nhật để không còn phụ thuộc customerName.
-2. Theo dõi logs/telemetry và xác nhận mọi consumer đã chuyển.
-3. Producer ngừng ghi customerName, nhưng schema có thể vẫn cho phép field.
-4. Chờ hết retention/replay/backfill window và kiểm tra các consumer cũ.
-5. Xóa field khỏi schema trong thay đổi riêng nếu policy cho phép.
+1. Update consumers so they no longer depend on `customerName`.
+2. Monitor logs/telemetry and confirm all consumers have switched.
+3. Stop the producer from writing `customerName`, though the schema may still allow the field.
+4. Wait out retention/replay/backfill windows and check for legacy consumers.
+5. Remove the field from the schema in a separate change if policy permits.
 
-Không xóa field trước khi mọi consumer, kể cả batch job và data pipeline, đã ngừng phụ thuộc.
+Never delete a field before all consumers—including batch jobs and data pipelines—have stopped depending on it.
 
-### 8.3. Producer-first khi forward compatibility đã được chứng minh
+### 8.3. Producer-First When Forward Compatibility Is Proven
 
-Có trường hợp producer cần phát một field mới trước khi consumer được deploy. Điều này chỉ an toàn nếu consumer cũ có thể đọc message mới và bỏ qua field đó, hoặc có một routing/compatibility layer phù hợp.
+Sometimes a producer needs to emit a new field before consumers deploy. This is safe only if old consumers can read new messages and ignore that field, or an appropriate routing/compatibility layer exists.
 
-Ví dụ, producer thêm một field optional mà tất cả consumer cũ đều bỏ qua unknown field. Khi đó có thể phát producer trước, rồi cập nhật consumer để sử dụng field mới.
+For example, the producer adds an optional field and all old consumers ignore unknown fields. In that case, you can deploy the producer first, then update consumers to use the new field.
 
-Phải chứng minh bằng test với binary/schema consumer cũ. Không giả định mọi parser đều tolerant.
+Prove this with tests against old consumer binaries/schemas. Never assume every parser is tolerant.
 
-### 8.4. Thay đổi phá compatibility
+### 8.4. Compatibility-Breaking Changes
 
-Nếu thay đổi không thể tương thích hai chiều, không phát trực tiếp schema mới lên cùng contract mà consumer cũ đang dùng.
+If a change cannot remain bidirectionally compatible, do not emit the new schema directly on the same contract old consumers are using.
 
-Các lựa chọn:
+Options:
 
-- Tạo event type/version mới.
-- Tạo topic mới cho contract mới.
-- Dùng adapter hoặc translator giữa schema cũ và mới.
-- Dual-read trong consumer để hiểu hai dạng.
-- Dual-publish có kiểm soát nếu cần, kèm event ID và deduplication.
-- Chạy migration/replay để chuyển dữ liệu lịch sử nếu nghiệp vụ yêu cầu.
+- Create a new event type/version.
+- Create a new topic for the new contract.
+- Use an adapter or translator between old and new schemas.
+- Dual-read in consumers to understand both forms.
+- Controlled dual-publish if necessary, with event IDs and deduplication.
+- Run migration/replay to convert historical data if business rules require it.
 
-Dual-publish có thể tạo duplicate hoặc sai thứ tự nếu hai topic không đồng bộ. Cần xác định nguồn sự thật, idempotency, partition key và quy trình dừng publish bản cũ.
+Dual-publishing can cause duplicates or out-of-order delivery if two topics fall out of sync. Define the source of truth, idempotency, partition keys, and the procedure to stop publishing the old version.
 
-## 9. Replay, retention, backfill và dead-letter queue
+## 9. Replay, Retention, Backfill, and Dead-Letter Queues
 
-### 9.1. Message cũ có thể quay lại sau khi schema đã thay đổi
+### 9.1. Old Messages Can Reappear After Schema Changes
 
-Event broker thường giữ message theo retention policy. Consumer có thể reset offset để replay; batch job có thể đọc lại object storage; dead-letter queue có thể được redrive sau khi sửa lỗi. Vì vậy, schema cũ cần được hỗ trợ lâu hơn thời điểm producer ngừng phát nó.
+Event brokers retain messages according to retention policies. Consumers may reset offsets to replay; batch jobs may re-read object storage; dead-letter queues may be redriven after bug fixes. Therefore, old schemas must remain supported longer than the moment producers stop emitting them.
 
-Cần quản lý:
+Manage:
 
-- Thời gian retention của topic.
-- Thời gian lưu DLQ.
-- Kho lưu event/archive.
-- Thời gian có thể backfill hoặc replay.
-- Các consumer group còn dùng dữ liệu cũ.
-- Schema registry retention và khả năng lấy lại schema ID.
+- Topic retention duration.
+- DLQ retention duration.
+- Event archive/storage retention.
+- Window during which backfills or replays can occur.
+- Consumer groups still reading old data.
+- Schema registry retention and ability to retrieve old schema IDs.
 
-Không xóa schema cũ khỏi registry chỉ vì producer hiện tại đã dùng schema mới. Nếu message cũ vẫn tồn tại, consumer cần schema để giải mã.
+Do not delete old schemas from the registry merely because the current producer uses a new schema. While old messages exist, consumers need the schema to decode them.
 
-### 9.2. Replay cần idempotency
+### 9.2. Replay Requires Idempotency
 
-Replay có thể gửi cùng event tới consumer nhiều lần. Consumer cần có cơ chế xử lý lặp an toàn:
+Replays can deliver the same event to a consumer multiple times. Consumers must handle repeated delivery safely:
 
-- Lưu eventId đã xử lý hoặc khóa idempotency tương đương.
-- Dùng transaction hoặc inbox pattern để tránh ghi dữ liệu nhiều lần.
-- Với side effect ngoài database, dùng idempotency key ở API đích hoặc outbox/inbox.
-- Giữ nguyên event ID khi replay cùng một event; nếu tạo event mới từ quá trình backfill, định nghĩa ID và nguồn gốc riêng.
+- Store processed `eventId`s or equivalent idempotency keys.
+- Use transactions or the inbox pattern to prevent writing data multiple times.
+- For external side effects outside the database, use idempotency keys on target APIs or outbox/inbox patterns.
+- Preserve the original event ID when replaying an existing event; if generating new events from a backfill, assign distinct IDs and provenance.
 
-Không nên tạo ID mới mỗi lần replay một event cũ nếu consumer dùng ID để deduplicate.
+Do not mint a new ID every time an old event is replayed if consumers rely on IDs for deduplication.
 
-### 9.3. Upcaster và adapter
+### 9.3. Upcasters and Adapters
 
-Khi consumer cần xử lý nhiều schema cũ, có thể dùng upcaster để chuyển payload cũ sang model nội bộ mới trước khi xử lý nghiệp vụ.
+When consumers must process multiple old schemas, an upcaster can transform old payloads into the new internal model before business logic runs.
 
-Ví dụ:
+Example:
 
-- V1 có amount.
-- V2 có amountMinor và currency.
-- Upcaster V1 có thể ánh xạ amount sang amountMinor và gán currency theo quy tắc đã xác nhận.
+- V1 has `amount`.
+- V2 has `amountMinor` and `currency`.
+- A V1 upcaster can map `amount` to `amountMinor` and assign `currency` per verified rules.
 
-Không được tự đặt default nếu không biết semantics lịch sử. Nếu dữ liệu V1 không ghi currency, chỉ có thể gán VND khi hợp đồng cũ thực sự bảo đảm amount luôn là VND.
+Do not invent defaults when historical semantics are unknown. If V1 data omitted `currency`, assign `VND` only when the old contract strictly guaranteed `amount` was always in VND.
 
-Upcaster nên có version, test fixture cho từng schema cũ và metric về số event được chuyển đổi. Với thay đổi semantics không thể suy ra, cần xử lý riêng hoặc yêu cầu backfill có nguồn dữ liệu xác thực.
+Upcasters should be versioned, tested with fixtures for every old schema, and instrumented with metrics counting converted events. For semantic changes that cannot be inferred, handle them separately or backfill from an authoritative data source.
 
-### 9.4. Dead-letter queue
+### 9.4. Dead-Letter Queues
 
-DLQ lưu message không thể xử lý sau số lần retry hoặc theo chính sách lỗi. Khi redrive:
+DLQs store messages that failed processing after retries or under error policies. When redriving:
 
-1. Xác định lỗi do schema, dữ liệu, dependency hay business validation.
-2. Ghi nhận schema ID/version của message.
-3. Xác nhận consumer mới hỗ trợ schema đó.
-4. Sửa dữ liệu hoặc adapter nếu cần và có kiểm soát.
-5. Replay với giới hạn tốc độ.
-6. Theo dõi duplicate, ordering và side effect.
-7. Ghi lại số message thành công/thất bại sau redrive.
+1. Determine whether the failure came from schema, data, dependency, or business validation.
+2. Record the message's schema ID/version.
+3. Confirm the new consumer supports that schema.
+4. Repair data or apply an adapter if necessary and controlled.
+5. Replay with rate limiting.
+6. Monitor duplicates, ordering, and side effects.
+7. Record succeeded/failed message counts after redrive.
 
-Không redrive toàn bộ DLQ ngay sau deploy nếu chưa biết nguyên nhân lỗi và sức chịu tải của consumer.
+Do not redrive an entire DLQ immediately after deploy without knowing the root cause and consumer capacity.
 
-## 10. Partition key, ordering và semantics của message
+## 10. Partition Keys, Ordering, and Message Semantics
 
-Schema thay đổi có thể làm thay đổi partitioning hoặc thứ tự xử lý nếu key hoặc serialization của key thay đổi.
+Schema changes can alter partitioning or processing order if the key or key serialization changes.
 
-Ví dụ, trước đây partition key là orderId, sau đó đổi sang customerId. Các event của cùng một order có thể đi tới partition khác nhau so với trước, làm thay đổi bảo đảm ordering. Với hệ thống cần thứ tự theo aggregate, điều này có thể gây trạng thái sai.
+For example, if the partition key used to be `orderId` and changes to `customerId`, events for the same order may land in different partitions than before, altering ordering guarantees. In systems requiring per-aggregate ordering, this can corrupt state.
 
-Cần kiểm tra:
+Check:
 
-- Key có thay đổi kiểu hoặc cách serialize không?
-- Các event cùng aggregate có còn vào cùng partition không?
-- Consumer có giả định thứ tự theo key không?
-- Repartition hoặc tăng partition count có ảnh hưởng ordering không?
-- Retry/replay có giữ partition key và sequence không?
-- Có event đến trễ hoặc trùng không?
+- Did the key change type or serialization?
+- Do events for the same aggregate still land in the same partition?
+- Do consumers assume per-key ordering?
+- Does repartitioning or increasing partition count affect ordering?
+- Do retries/replays preserve partition keys and sequences?
+- Can events arrive late or duplicated?
 
-Schema payload và message key là hai hợp đồng liên quan nhưng khác nhau. Đừng chỉ validate payload rồi bỏ qua key.
+Payload schemas and message keys are two related but distinct contracts. Do not validate payloads while neglecting keys.
 
-## 11. Event schema không thay thế data contract
+## 11. Event Schemas Do Not Replace Data Contracts
 
-Một data contract mô tả nhiều hơn cấu trúc field. Nó có thể bao gồm:
+A data contract describes more than field structure. It may include:
 
-- Owner producer và consumer.
-- Mục đích và semantics của event.
-- Tần suất và độ trễ phát hành.
-- Schema format và compatibility mode.
-- Quy tắc nullability, đơn vị, timezone và enum.
-- Partition key, ordering và delivery semantics.
-- Retention, replay và DLQ.
-- Quyền truy cập, dữ liệu nhạy cảm và chính sách lưu trữ.
-- SLA/SLO cho publish và consume.
-- Quy trình deprecation và thông báo breaking change.
+- Producer and consumer owners.
+- Event purpose and semantics.
+- Emission frequency and latency.
+- Schema format and compatibility mode.
+- Nullability, unit, timezone, and enum rules.
+- Partition key, ordering, and delivery semantics.
+- Retention, replay, and DLQ policies.
+- Access permissions, sensitive data, and storage policies.
+- Publish and consume SLAs/SLOs.
+- Deprecation process and breaking-change notice rules.
 
-Ví dụ, occurredAt cần nói rõ đây là thời điểm nghiệp vụ xảy ra hay thời điểm service publish event. amountMinor cần ghi đơn vị là đơn vị tiền nhỏ nhất của currency. customerId cần mô tả phạm vi duy nhất và cách xử lý dữ liệu đã xóa.
+For example, `occurredAt` must clarify whether it is business occurrence time or service publish time. `amountMinor` must state that units are the smallest currency unit. `customerId` must document uniqueness scope and how deleted users are handled.
 
-Một schema hợp lệ về cú pháp nhưng không có semantics rõ ràng vẫn là một contract yếu.
+A syntactically valid schema without clear semantics is still a weak contract.
 
-### 11.1. Quy tắc quản lý dữ liệu nhạy cảm
+### 11.1. Rules for Managing Sensitive Data
 
-Không thêm email, số điện thoại, token hoặc thông tin cá nhân vào event chỉ vì consumer thấy tiện. Event có thể được lưu trong broker, archive, DLQ và data lake lâu hơn dữ liệu nguồn.
+Do not add emails, phone numbers, tokens, or personal data to events merely for consumer convenience. Events may persist in brokers, archives, DLQs, and data lakes longer than source records.
 
-Trước khi thêm field nhạy cảm:
+Before adding sensitive fields:
 
-- Xác định mục đích và consumer thực sự cần.
-- Kiểm tra quyền truy cập topic và archive.
-- Định nghĩa retention, masking hoặc encryption.
-- Xác định cách xử lý khi người dùng yêu cầu xóa dữ liệu.
-- Tránh đưa secret hoặc credential vào event.
-- Ghi data classification vào contract.
+- Confirm purpose and which consumers truly require them.
+- Review topic and archive access controls.
+- Define retention, masking, or encryption.
+- Define how user deletion requests are handled.
+- Keep secrets and credentials out of events.
+- Record data classification in the contract.
 
-Schema compatibility không thể thay thế privacy review hoặc access control.
+Schema compatibility cannot substitute for privacy reviews or access controls.
 
-## 12. Quy trình thay đổi schema trong CI/CD
+## 12. Schema Change Workflow in CI/CD
 
-Một quy trình phát hành schema có thể gồm:
+A schema release workflow may look like:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi schema"] --> B["Review semantics và data contract"]
-    B --> C["Lint và validate schema"]
-    C --> D["Compatibility check với lịch sử"]
-    D --> E["Contract test producer/consumer"]
-    E --> F["Test replay với fixture cũ"]
-    F --> G{"Có breaking change?"}
-    G -->|Không| H["Deploy consumer tương thích"]
-    H --> I["Deploy producer theo thứ tự phù hợp"]
-    I --> J["Quan sát metric và DLQ"]
-    G -->|Có| K["Tạo version/topic hoặc adapter"]
-    K --> L["Migration và dual-read/publish có kiểm soát"]
+    A["Propose schema change"] --> B["Review semantics and data contract"]
+    B --> C["Lint and validate schema"]
+    C --> D["Compatibility check against history"]
+    D --> E["Producer/consumer contract tests"]
+    E --> F["Test replay with old fixtures"]
+    F --> G{"Breaking change?"}
+    G -->|No| H["Deploy compatible consumer"]
+    H --> I["Deploy producer in proper order"]
+    I --> J["Observe metrics and DLQ"]
+    G -->|Yes| K["Create new version/topic or adapter"]
+    K --> L["Controlled migration and dual-read/publish"]
     L --> J
-    J --> M["Deprecate schema cũ sau retention window"]
+    J --> M["Deprecate old schema after retention window"]
 ~~~
 
-### 12.1. Các bước review
+### 12.1. Review Steps
 
-1. Ghi mục đích thay đổi và consumer bị ảnh hưởng.
-2. Phân loại thay đổi: additive, removal, rename, type, enum hay semantic.
-3. Xác định backward/forward/full compatibility cần thiết.
-4. Kiểm tra với schema mới nhất và lịch sử còn được replay.
-5. Viết fixture cho message cũ và mới.
-6. Chạy producer/consumer contract test.
-7. Kiểm tra key, ordering, retention, DLQ và replay.
-8. Xác định thứ tự deploy và rollback/roll-forward.
-9. Gắn schema version/ID vào release record.
-10. Theo dõi metric sau phát hành và ghi nhận deprecation date.
+1. Document the change purpose and impacted consumers.
+2. Classify the change: additive, removal, rename, type, enum, or semantic.
+3. Determine required backward/forward/full compatibility.
+4. Check against the latest schema and historical schemas still subject to replay.
+5. Write fixtures for old and new messages.
+6. Run producer/consumer contract tests.
+7. Verify keys, ordering, retention, DLQ, and replay.
+8. Define deployment order and rollback/roll-forward plan.
+9. Attach schema version/ID to the release record.
+10. Monitor post-release metrics and record the deprecation date.
 
-### 12.2. Chỉ số sau phát hành
+### 12.2. Post-Release Metrics
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metric | Meaning |
 |---|---|---|
-| Producer | Publish success, serialization error | Producer có tạo message hợp lệ không? |
-| Consumer | Deserialization error, schema resolution error | Consumer có đọc được schema mới/cũ không? |
-| Broker | Lag, throughput, retention usage | Message có được xử lý kịp không? |
-| Retry/DLQ | Retry count, DLQ rate, redrive success | Có message bị lỗi lặp không? |
-| Business | Event-to-state consistency, duplicate side effect | Consumer có tạo trạng thái đúng không? |
-| Contract | Schema version distribution | Producer nào còn phát schema cũ? |
+| Producer | Publish success, serialization error | Is the producer creating valid messages? |
+| Consumer | Deserialization error, schema resolution error | Can consumers read new/old schemas? |
+| Broker | Lag, throughput, retention usage | Are messages processed in time? |
+| Retry/DLQ | Retry count, DLQ rate, redrive success | Are messages repeatedly failing? |
+| Business | Event-to-state consistency, duplicate side effects | Are consumers producing correct state? |
+| Contract | Schema version distribution | Which producers still emit old schemas? |
 
-Metric cần được phân đoạn theo topic, event type, schema ID/version, producer release và consumer group. Tránh dùng label có cardinality quá cao như event ID.
+Segment metrics by topic, event type, schema ID/version, producer release, and consumer group. Avoid high-cardinality labels such as event ID.
 
-## 13. Ví dụ migration: thêm currency vào OrderPlaced
+## 13. Migration Example: Adding `currency` to `OrderPlaced`
 
-### 13.1. Trạng thái ban đầu
+### 13.1. Initial State
 
 V1:
 
@@ -720,45 +720,45 @@ V1:
 }
 ~~~
 
-Trong contract V1, amount luôn tính bằng VND. Consumer billing và analytics đang dựa vào quy tắc này.
+In the V1 contract, `amount` is always in VND. Billing and analytics consumers rely on this rule.
 
-### 13.2. Mục tiêu
+### 13.2. Goal
 
-V2 hỗ trợ nhiều currency. Thêm currency và chuẩn hóa field amount thành amountMinor, với semantics là số nguyên theo đơn vị tiền nhỏ nhất của currency.
+V2 supports multiple currencies. Add `currency` and standardize `amount` into `amountMinor`, defined semantically as an integer in the smallest unit of `currency`.
 
-Vì amount và amountMinor không có cùng semantics trên mọi currency, không đổi tên hoặc đổi nghĩa trực tiếp mà không có migration.
+Because `amount` and `amountMinor` do not share identical semantics across all currencies, do not rename or redefine directly without a migration.
 
-### 13.3. Lộ trình an toàn
+### 13.3. Safe Roadmap
 
-**Giai đoạn 1 — Chuẩn bị consumer**
+**Phase 1 — Prepare Consumers**
 
-- Cập nhật consumer để đọc V1 và V2.
-- Nếu V2 chưa có currency trong một số event chuyển tiếp, fallback chỉ được dùng khi nguồn dữ liệu bảo đảm VND.
-- Thêm contract test với fixture V1 và V2.
-- Deploy consumer trước.
+- Update consumers to read both V1 and V2.
+- If `currency` is absent in transitional events, apply fallback only when the source guarantees VND.
+- Add contract tests with V1 and V2 fixtures.
+- Deploy consumers first.
 
-**Giai đoạn 2 — Producer phát schema chuyển tiếp**
+**Phase 2 — Producer Emits Transitional Schema**
 
-- Producer tiếp tục phát V1 hoặc phát payload chuyển tiếp có cả field cũ và field mới.
-- Ghi currency: "VND" và amountMinor với giá trị đã xác minh.
-- Không phát dữ liệu đa tiền tệ cho tới khi consumer và downstream hỗ trợ.
-- Theo dõi consumer xử lý được event mới.
+- Producer continues emitting V1 or a transitional payload containing both old and new fields.
+- Write `currency: "VND"` and verified `amountMinor`.
+- Do not emit multi-currency data until consumers and downstream systems support it.
+- Observe consumers processing new events.
 
-**Giai đoạn 3 — Mở rộng producer**
+**Phase 3 — Expand Producer**
 
-- Bật phát V2 cho một ring producer hoặc một tập tenant phù hợp.
-- Xác minh currency và amount theo nghiệp vụ.
-- Kiểm tra downstream report, invoice và reconciliation.
-- Mở rộng khi guardrail đạt.
+- Enable V2 emission for a producer ring or selected tenant cohort.
+- Verify currency and amount in business terms.
+- Check downstream reports, invoices, and reconciliation.
+- Expand once guardrails hold.
 
-**Giai đoạn 4 — Deprecate V1**
+**Phase 4 — Deprecate V1**
 
-- Xác nhận không còn consumer phụ thuộc amount.
-- Chờ hết retention/replay window hoặc bảo đảm upcaster V1.
-- Ngừng phát field cũ hoặc chuyển sang event contract V2 riêng.
-- Chỉ xóa logic tương thích cũ khi đã kiểm chứng.
+- Confirm no consumers still depend on `amount`.
+- Wait through retention/replay windows or ensure V1 upcasters remain active.
+- Stop emitting the old field or move to a dedicated V2 event contract.
+- Remove legacy compatibility logic only after verification.
 
-### 13.4. Ví dụ V2
+### 13.4. V2 Example
 
 ~~~json
 {
@@ -772,124 +772,123 @@ Vì amount và amountMinor không có cùng semantics trên mọi currency, khô
 }
 ~~~
 
-Ví dụ này dùng cùng con số khi currency là VND và đơn vị nhỏ nhất là đồng. Với currency có đơn vị nhỏ nhất khác, consumer phải dùng currency metadata để diễn giải đúng. Không được hardcode giả định mọi currency có cùng số chữ số thập phân.
+This example uses the same numeric value because for VND the smallest unit is 1 đồng. For currencies with different minor units, consumers must use `currency` metadata to interpret the value correctly. Never hardcode an assumption that every currency has the same decimal scale.
 
-## 14. Rollback khi schema mới đã được phát ra
+## 14. Rolling Back After a New Schema Has Been Emitted
 
-Rollback application không tự xóa message mới khỏi broker. Nếu producer V2 đã phát event V2, consumer rollback về V1 có thể không đọc được event đó.
+Rolling back an application does not delete new messages from the broker. If producer V2 has already emitted V2 events, a consumer rolled back to V1 may fail to read them.
 
-Trước khi rollback, cần trả lời:
+Before rolling back, answer:
 
-- Producer có thể ngừng phát schema mới ngay không?
-- Consumer cũ có đọc được message mới không?
-- Message mới có còn trong topic, DLQ hoặc archive không?
-- Database/read model đã cập nhật theo semantics mới chưa?
-- Có thể roll forward consumer để hỗ trợ cả hai schema không?
-- Có cần adapter/upcaster để chuyển message mới về model cũ không?
-- Có side effect nào đã xảy ra và không thể hoàn tác không?
+- Can the producer stop emitting the new schema immediately?
+- Can old consumers read the new messages?
+- Are new messages still sitting in topics, DLQs, or archives?
+- Have databases/read models already updated under new semantics?
+- Can we roll forward consumers to support both schemas instead?
+- Is an adapter/upcaster needed to translate new messages back to the old model?
+- Have irreversible side effects already occurred?
 
-### 14.1. Quy tắc rollback
+### 14.1. Rollback Rules
 
-- Nếu schema mới backward compatible và consumer cũ có thể đọc message mới theo forward compatibility đã kiểm chứng, có thể rollback producer hoặc consumer theo runbook.
-- Nếu consumer cũ không đọc được message mới, không đưa consumer cũ trở lại trước khi xử lý message mới; ưu tiên roll forward consumer tương thích hoặc dùng adapter.
-- Nếu semantics đã thay đổi hoặc dữ liệu mới không thể diễn giải theo V1, rollback binary có thể không an toàn; cần roll forward hoặc phục hồi dữ liệu theo nghiệp vụ.
-- Giữ schema cũ trong registry cho tới khi không còn message cần giải mã.
-- Không xóa topic hoặc reset offset để che lỗi schema.
+- If the new schema is backward compatible and old consumers can read new messages via verified forward compatibility, you can roll back the producer or consumer per runbook.
+- If old consumers cannot read new messages, do not revert consumers before handling new messages; prefer rolling forward a compatible consumer or using an adapter.
+- If semantics changed or new data cannot be interpreted under V1, binary rollback may be unsafe; roll forward or perform business-level data recovery.
+- Keep old schemas in the registry until no messages remain that need decoding.
+- Do not delete topics or reset offsets to hide schema errors.
 
-Một rollback an toàn cần bao gồm code, schema, message tồn đọng, consumer offsets, DLQ và dữ liệu đã ghi.
+A safe rollback plan must cover code, schemas, in-flight messages, consumer offsets, DLQs, and written data.
 
-## 15. Bài thực hành: thêm field và thay đổi semantics của event
+## 15. Practice Exercise: Adding a Field and Changing Event Semantics
 
-### Mục tiêu
+### Goal
 
-Mô phỏng thay đổi schema của OrderPlaced từ V1 sang V2. Người học phải xác định compatibility, triển khai producer/consumer theo thứ tự, kiểm thử message cũ/mới và diễn tập rollback.
+Simulate changing the `OrderPlaced` schema from V1 to V2. Learners must determine compatibility, deploy producer/consumer in order, test old/new messages, and rehearse rollback.
 
-### Chuẩn bị
+### Preparation
 
-- Một producer Order V1.
-- Một consumer Billing V1.
-- Một broker hoặc queue thử nghiệm.
-- Một schema registry hoặc bộ validator trong CI.
-- Fixture message V1 và V2.
-- Một DLQ hoặc cơ chế lưu message lỗi.
-- Dashboard/log ghi schema version, producer release và consumer group.
-- Một môi trường có thể replay message cũ.
+- An Order V1 producer.
+- A Billing V1 consumer.
+- A test broker or queue.
+- A schema registry or CI validator.
+- V1 and V2 message fixtures.
+- A DLQ or failed-message storage mechanism.
+- Dashboards/logs recording schema version, producer release, and consumer group.
+- An environment capable of replaying old messages.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi lại schema V1 và liệt kê consumer đang sử dụng từng field.
-2. Đề xuất thêm field tùy chọn currency; xác định default có hợp lệ hay không.
-3. Chọn compatibility mode và giải thích chiều đọc cần bảo vệ.
-4. Chạy compatibility check với schema V1.
-5. Cập nhật consumer để đọc message thiếu hoặc có currency; chạy fixture test.
-6. Deploy consumer mới và xác minh xử lý event V1.
-7. Cập nhật producer để phát currency; bắt đầu với một nhóm thử nghiệm.
-8. Xác minh consumer xử lý event V2, theo dõi deserialize error, lag và DLQ.
-9. Thử một consumer cũ với message V2 để kiểm tra forward compatibility.
-10. Thử thêm một enum value mới và quan sát cách consumer xử lý unknown value.
-11. Replay fixture V1 qua consumer mới; xác nhận kết quả nghiệp vụ.
-12. Diễn tập rollback producer trong khi message V2 vẫn còn trong broker.
-13. Viết kế hoạch deprecation field cũ và thời điểm có thể xóa schema V1.
+1. Document the V1 schema and list consumers using each field.
+2. Propose adding an optional `currency` field; verify whether a default is valid.
+3. Choose a compatibility mode and explain which reading directions must be protected.
+4. Run a compatibility check against schema V1.
+5. Update the consumer to read messages missing or containing `currency`; run fixture tests.
+6. Deploy the new consumer and verify V1 event handling.
+7. Update the producer to emit `currency`; start with a test cohort.
+8. Verify the consumer handles V2 events; monitor deserialization errors, lag, and DLQ.
+9. Test an old consumer against a V2 message to verify forward compatibility.
+10. Try adding a new enum value and observe how the consumer handles unknown values.
+11. Replay V1 fixtures through the new consumer; verify business outcomes.
+12. Rehearse rolling back the producer while V2 messages remain in the broker.
+13. Write a deprecation plan for the old field and when schema V1 can be removed.
 
-### Bảng ghi kết quả
+### Results Recording Table
 
-| Kiểm thử | Schema writer | Schema reader | Kết quả | Ghi chú |
+| Test | Writer Schema | Reader Schema | Result | Notes |
 |---|---|---|---|---|
-| Consumer mới đọc event cũ | V1 | V2 |  |  |
-| Consumer cũ đọc event mới | V2 | V1 |  |  |
-| Consumer mới đọc event mới | V2 | V2 |  |  |
-| Replay fixture lịch sử | V1 | Consumer hiện tại |  |  |
-| Unknown enum value | V2 | Consumer cũ |  |  |
-| Rollback producer, message V2 còn tồn tại | V2 | Consumer rollback |  |  |
+| New consumer reads old event | V1 | V2 |  |  |
+| Old consumer reads new event | V2 | V1 |  |  |
+| New consumer reads new event | V2 | V2 |  |  |
+| Replay historical fixture | V1 | Current consumer |  |  |
+| Unknown enum value | V2 | Old consumer |  |  |
+| Producer rollback with V2 messages still present | V2 | Rolled-back consumer |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Thêm field tùy chọn có luôn backward và forward compatible không? Điều gì phụ thuộc parser hoặc registry?
-- Vì sao default trong JSON Schema không nhất thiết tự chèn giá trị vào payload?
-- Avro reader cần default trong tình huống nào?
-- Vì sao Protobuf không được tái sử dụng field number đã xóa?
-- Nếu một consumer cũ từ chối unknown enum value, thứ tự deploy cần thay đổi ra sao?
-- Vì sao replay yêu cầu giữ schema cũ lâu hơn thời điểm producer ngừng phát?
-- Nếu đổi semantics amount mà giữ kiểu integer, registry có phát hiện được không?
-- Rollback producer có đủ khi message V2 vẫn còn trong broker không?
-- Khi nào cần event version mới hoặc topic mới?
+- Is adding an optional field always backward and forward compatible? What depends on the parser or registry?
+- Why does `default` in JSON Schema not necessarily inject values into payloads automatically?
+- In what situation does an Avro reader require a default?
+- Why must Protobuf never reuse deleted field numbers?
+- If an old consumer rejects unknown enum values, how must deployment order change?
+- Why does replay require retaining old schemas longer than when producers stop emitting them?
+- If `amount` semantics change while staying an integer, can a schema registry detect it?
+- Is rolling back the producer enough when V2 messages remain in the broker?
+- When is a new event version or new topic required?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có danh sách producer/consumer và field dependency.
-- Phân loại được thay đổi schema và compatibility mode.
-- Có test writer/reader cho dữ liệu cũ và mới.
-- Có thứ tự deploy consumer/producer dựa trên compatibility.
-- Replay và DLQ được kiểm tra với schema lịch sử.
-- Có event ID/idempotency để bảo vệ xử lý lặp.
-- Rollback được diễn tập khi message mới còn tồn tại.
-- Có kế hoạch deprecation và thời điểm xóa schema cũ dựa trên retention.
+- Producer/consumer list and field dependencies documented.
+- Schema changes and compatibility modes classified.
+- Writer/reader tests run for old and new data.
+- Consumer/producer deployment order justified by compatibility.
+- Replay and DLQ verified with historical schemas.
+- Event IDs/idempotency protect against duplicate processing.
+- Rollback rehearsed while new messages still exist.
+- Deprecation plan and schema removal timing grounded in retention.
 
-## 16. Checklist trước khi phát hành schema mới
+## 16. Checklist Before Releasing a New Schema
 
-- [ ] Xác định owner producer và toàn bộ consumer đã biết.
-- [ ] Ghi semantics, đơn vị, timezone, nullability và enum values.
-- [ ] Phân loại thay đổi: add, remove, rename, type, enum hoặc semantic.
-- [ ] Chọn backward/forward/full compatibility phù hợp.
-- [ ] Kiểm tra schema mới với schema gần nhất và lịch sử cần replay.
-- [ ] JSON Schema không vô tình từ chối unknown fields hoặc null.
-- [ ] Avro reader defaults/aliases đã được kiểm tra.
-- [ ] Protobuf field number cũ không bị đổi hoặc tái sử dụng.
-- [ ] Producer và consumer contract tests chạy với fixture cũ/mới.
-- [ ] Message key, partitioning và ordering không bị thay đổi ngoài dự kiến.
-- [ ] Consumer đã sẵn sàng trước khi producer phát dạng mới nếu cần.
-- [ ] Retention, DLQ, archive và replay còn lấy được schema cũ.
-- [ ] Event ID và idempotency bảo vệ replay/retry.
-- [ ] Có telemetry theo event type, schema version, producer và consumer group.
-- [ ] Có kế hoạch pause, rollback hoặc roll forward.
-- [ ] Có thời hạn deprecation và điều kiện xóa schema cũ.
-- [ ] Data privacy, access control và retention đã được xem xét.
+- [ ] Identified producer owner and all known consumers.
+- [ ] Documented semantics, units, timezones, nullability, and enum values.
+- [ ] Classified change: add, remove, rename, type, enum, or semantic.
+- [ ] Selected appropriate backward/forward/full compatibility.
+- [ ] Checked new schema against latest schema and historical schemas needed for replay.
+- [ ] JSON Schema does not inadvertently reject unknown fields or nulls.
+- [ ] Avro reader defaults/aliases verified.
+- [ ] Old Protobuf field numbers are neither modified nor reused.
+- [ ] Producer and consumer contract tests run with old/new fixtures.
+- [ ] Message keys, partitioning, and ordering are not altered unexpectedly.
+- [ ] Consumers are ready before producers emit the new form where required.
+- [ ] Retention, DLQ, archive, and replay can still fetch old schemas.
+- [ ] Event IDs and idempotency protect replays/retries.
+- [ ] Telemetry exists by event type, schema version, producer, and consumer group.
+- [ ] Pause, rollback, or roll-forward plan exists.
+- [ ] Deprecation deadline and criteria for deleting old schemas are defined.
+- [ ] Data privacy, access control, and retention reviewed.
 
-## 17. Tự đánh giá
+## 17. Self-Assessment
 
-Người học hoàn thành bài khi có thể đánh giá một thay đổi schema theo góc nhìn của cả writer và reader, xác định dữ liệu cũ/mới có thể được đọc theo chiều nào và chọn thứ tự triển khai phù hợp. Người học phải hiểu rằng schema validation không phát hiện mọi thay đổi semantics, registry không thay thế contract test và rollback application không xóa message đã phát ra.
+Learners complete the lesson when they can evaluate a schema change from both writer and reader perspectives, determine which directions old and new data can be read, and choose an appropriate rollout order. Learners must understand that schema validation does not catch every semantic change, a registry does not replace contract tests, and application rollback does not delete already-emitted messages.
 
-**Sai lầm cần tránh:** xóa field trước khi mọi consumer ngừng dùng; đổi kiểu hoặc đơn vị mà giữ tên field; giả định unknown field luôn được chấp nhận; tái sử dụng Protobuf field number; xóa schema cũ khi message còn retention; replay mà không có idempotency; hoặc rollback consumer cũ trong khi broker còn message mới không tương thích.
+**Pitfalls to avoid:** deleting fields before every consumer stops using them; changing types or units while keeping field names; assuming unknown fields are always accepted; reusing Protobuf field numbers; deleting old schemas while messages remain within retention; replaying without idempotency; or rolling back to old consumers while incompatible new messages sit in the broker.
 
-Kết quả cuối cùng là một quy trình schema evolution có data contract, compatibility mode, test writer/reader, thứ tự triển khai, replay plan và runbook rollback. Nhờ đó, producer và consumer có thể được phát hành độc lập mà vẫn xử lý đúng các message tồn tại qua nhiều phiên bản.
-
+The end result is a schema evolution workflow with data contracts, compatibility modes, writer/reader tests, deployment ordering, a replay plan, and a rollback runbook. As a result, producers and consumers can release independently while accurately processing messages that span multiple versions.

@@ -1,733 +1,733 @@
-# Quản lý phiên bản, chủ sở hữu và lịch rà soát tài liệu
+# Managing Versions, Ownership, and Review Schedules for Documentation
 
-Một runbook có thể mô tả đúng quy trình khi được viết nhưng trở nên nguy hiểm sau vài lần đổi kiến trúc, quyền truy cập, dashboard hoặc công cụ triển khai. Người trực mở tài liệu cũ, chạy lệnh đã đổi tham số hoặc gọi nhầm đội chịu trách nhiệm. Một playbook có thể vẫn tồn tại trong kho tài liệu nhưng không ai biết ai được quyền phê duyệt, lần diễn tập gần nhất là khi nào hoặc nội dung nào đã bị thay thế. Trong incident, những khoảng trống này làm chậm quyết định và tăng nguy cơ thao tác sai.
+A runbook may accurately describe a procedure when written yet become dangerous after a few changes to architecture, access permissions, dashboards, or deployment tooling. An on-call responder opens an old document, runs a command whose parameters have changed, or pages the wrong accountable team. A playbook may still sit in the document repository, yet no one knows who holds approval authority, when it was last drilled, or which content has been superseded. During an incident, these gaps slow decisions and increase the risk of misoperation.
 
-**Quản lý phiên bản, chủ sở hữu và lịch rà soát tài liệu** là năng lực duy trì runbook/playbook chính xác, dễ tìm, có người chịu trách nhiệm và được kiểm tra trong suốt vòng đời. Mỗi tài liệu cần một nguồn chuẩn, phiên bản có thể truy vết, owner chịu trách nhiệm về nội dung và một lịch review phù hợp với rủi ro. Thay đổi quan trọng phải được review và phê duyệt; tài liệu phải được kiểm tra bằng cách mở link, xác minh quyền, chạy qua các bước an toàn hoặc diễn tập khi phù hợp. Khi tài liệu không còn đúng, phải sửa, thay thế hoặc retire có kiểm soát.
+**Managing versions, ownership, and review schedules for documentation** is the capability to keep runbooks/playbooks accurate, easy to locate, owned by accountable parties, and verified throughout their lifecycle. Every document needs a canonical source, traceable versions, an owner accountable for content, and a risk-appropriate review schedule. Significant changes must be reviewed and approved; documents must be verified by opening links, checking permissions, walking through safe steps, or drilling when appropriate. When a document is no longer accurate, it must be fixed, replaced, or retired in a controlled manner.
 
-Quản lý tài liệu không dừng ở việc ghi ngày “last reviewed”. Một trang được mở và đọc lại nhưng không kiểm tra lệnh, owner, dependency hoặc khả năng thực hiện thì chưa chứng minh được tính sẵn sàng. Một tài liệu có phiên bản mới nhưng không thông báo tới người trực vẫn có thể gây nhầm lẫn. Mục tiêu là để responder tìm đúng hướng dẫn, biết tài liệu áp dụng cho hệ thống nào, tin được trạng thái của nó và thực hiện đúng trong giới hạn authority.
+Managing documentation does not stop at stamping a “last reviewed” date. Opening a page and skimming it without checking commands, owners, dependencies, or executability does not prove readiness. A document with a new version that is never communicated to on-call responders can still cause confusion. The goal is for responders to find the right guidance, know which system it applies to, trust its status, and execute safely within authority boundaries.
 
-Bài học thuộc chương **Runbook và playbook** của module DEVOPS_INCIDENT_MANAGEMENT. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung này tập trung vào governance và vòng đời của tài liệu ứng cứu.
+This lesson belongs to the **Runbooks and playbooks** chapter of the DEVOPS_INCIDENT_MANAGEMENT module. The module builds service incident management capabilities from detection, impact tiering, and organizing Incident Command to investigation, mitigation, and recovery verification; while practicing emergency communications, blameless postmortems, runbook improvement, and response drills. This content focuses on governance and the lifecycle of response documentation.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt runbook, playbook, policy, procedure và reference documentation.
-2. Chọn một canonical source và quản lý phiên bản có lịch sử thay đổi.
-3. Xác định document owner, technical reviewer, approver, maintainer và người sử dụng.
-4. Thiết lập trạng thái vòng đời từ draft tới active, review, deprecated và retired.
-5. Xây dựng lịch rà soát theo mức độ rủi ro, tần suất thay đổi và hậu quả khi hướng dẫn sai.
-6. Xác định các trigger yêu cầu review ngoài lịch định kỳ.
-7. Kiểm tra tính chính xác, quyền truy cập, link, lệnh, dependency và khả năng thực hiện.
-8. Liên kết version, change record, incident và kết quả diễn tập.
-9. Thông báo thay đổi và ngăn responder dùng nhầm tài liệu lỗi thời.
-10. Đo freshness, coverage, review compliance và khả năng sử dụng của tài liệu.
+1. Distinguish runbooks, playbooks, policies, procedures, and reference documentation.
+2. Select a canonical source and manage versions with change history.
+3. Identify document owner, technical reviewer, approver, maintainer, and users.
+4. Establish lifecycle states from draft through active, review, deprecated, and retired.
+5. Build review schedules based on risk level, rate of change, and consequences of inaccurate guidance.
+6. Identify triggers requiring out-of-cycle reviews.
+7. Verify accuracy, access permissions, links, commands, dependencies, and executability.
+8. Link versions, change records, incidents, and drill results.
+9. Announce changes and prevent responders from mistakenly using outdated documents.
+10. Measure freshness, coverage, review compliance, and documentation usability.
 
-## 1. Runbook và playbook cần được quản lý như một operational control
+## 1. Runbooks and playbooks must be managed as operational controls
 
-Runbook/playbook là một phần của hệ thống ứng cứu. Khi responder làm theo hướng dẫn, tài liệu có thể ảnh hưởng trực tiếp tới traffic, dữ liệu, quyền truy cập, hạ tầng và khách hàng. Vì vậy, tài liệu cần owner, quy trình thay đổi, bằng chứng kiểm tra và cơ chế retire.
+Runbooks/playbooks are part of the incident response system. When responders follow instructions, documentation can directly impact traffic, data, access permissions, infrastructure, and customers. Therefore, documents require owners, change processes, verification evidence, and retirement mechanisms.
 
-### 1.1. Phân biệt các loại tài liệu
+### 1.1. Distinguishing document types
 
-| Loại | Mục đích | Nội dung thường có |
+| Type | Purpose | Typical contents |
 |---|---|---|
-| Runbook | Hướng dẫn xử lý một tình trạng vận hành cụ thể | Điều kiện, chẩn đoán, bước hành động, xác minh, rollback/escalation |
-| Playbook | Điều phối một tình huống hoặc nhóm sự cố có nhiều workstream | Trigger, vai trò, decision points, communications, handoff |
-| Procedure/SOP | Quy trình chuẩn lặp lại | Trình tự, role, approval và record bắt buộc |
-| Policy | Quy định và nguyên tắc có thẩm quyền | Phạm vi, nghĩa vụ, quyền, exception |
-| Reference | Thông tin tra cứu | Architecture, dependency, service map, schema, contact |
+| Runbook | Guides handling a specific operational condition | Conditions, diagnostics, action steps, verification, rollback/escalation |
+| Playbook | Coordinates a multi-workstream situation or incident category | Triggers, roles, decision points, communications, handoffs |
+| Procedure/SOP | Repeatable standard workflow | Sequence, roles, approvals, and mandatory records |
+| Policy | Authoritative rules and principles | Scope, obligations, authorities, exceptions |
+| Reference | Lookup information | Architecture, dependencies, service maps, schemas, contacts |
 
-Một playbook có thể liên kết nhiều runbook. Ví dụ playbook “Regional service outage” điều phối IC, communications và decision points; các runbook riêng hướng dẫn kiểm tra DNS, traffic shift, database failover hoặc queue recovery.
+A playbook can link multiple runbooks. For example, a “Regional service outage” playbook coordinates the IC, communications, and decision points; separate runbooks guide checking DNS, traffic shifting, database failover, or queue recovery.
 
-### 1.2. Tài liệu là một phần của control chain
+### 1.2. Documentation is part of the control chain
 
-Một alert chỉ có thể chuyển thành phản ứng tốt nếu người nhận có hướng dẫn phù hợp, truy cập được và có quyền thực hiện. Runbook lỗi thời có thể biến một alert tốt thành hành động nguy hiểm. Do đó, chất lượng tài liệu ảnh hưởng đến:
+An alert only translates into a good response if the recipient has appropriate, accessible guidance and authority to execute it. An outdated runbook can turn a good alert into a dangerous action. Consequently, documentation quality affects:
 
-- Thời gian từ alert tới hành động đầu tiên.
-- Tính nhất quán giữa các ca trực.
-- Khả năng chuyển giao giữa đội/service.
-- Rủi ro thao tác phá hoại hoặc vượt authority.
-- Khả năng phục hồi và xác minh.
-- Khả năng đào tạo người mới và diễn tập.
+- Time from alert to first action.
+- Consistency across on-call shifts.
+- Handoff capability across teams/services.
+- Risk of destructive or unauthorized actions.
+- Recovery and verification capability.
+- Onboarding and drill effectiveness.
 
-### 1.3. Không dùng tài liệu để thay thế quyền hạn
+### 1.3. Do not use documentation to substitute for authority
 
-Một runbook có thể mô tả bước failover, revoke credential hoặc restore backup nhưng điều đó không tự cấp quyền thực hiện. Mỗi hành động có tác động phải nêu rõ prerequisite, approval/authority, blast radius, stop condition và verification. Nếu quyền hạn phụ thuộc policy khác, liên kết đến nguồn chuẩn thay vì tự diễn giải khác đi.
+A runbook may describe steps to fail over, revoke credentials, or restore backups, yet that does not grant execution authority. Every impactful action must clearly state prerequisites, approval/authority, blast radius, stop conditions, and verification. If authority depends on another policy, link to the canonical source rather than reinterpreting it differently.
 
-## 2. Chọn canonical source và quản lý bản sao
+## 2. Selecting a canonical source and managing copies
 
-Mỗi tài liệu cần một nguồn chuẩn được xác định. Có thể là repository được version control, knowledge base nội bộ hoặc hệ thống tài liệu có audit/version history. Công cụ cụ thể phụ thuộc tổ chức; nguyên tắc là người dùng biết bản nào có hiệu lực.
+Every document needs a defined canonical source. This may be a version-controlled repository, an internal knowledge base, or a documentation system with audit/version history. The exact tool depends on the organization; the principle is that users know which copy is authoritative.
 
-### 2.1. Canonical source cần bảo đảm
+### 2.1. A canonical source must guarantee
 
-- Một định danh ổn định cho tài liệu.
-- Version/revision và lịch sử thay đổi.
-- Owner và trạng thái lifecycle.
-- Quyền sửa, review và approve.
-- Link có thể truy cập từ incident channel/on-call account.
-- Khả năng xem version trước và khôi phục nội dung khi cần.
-- Cách thông báo bản mới hoặc trạng thái deprecated.
+- A stable document identifier.
+- Version/revision and change history.
+- Owner and lifecycle status.
+- Edit, review, and approval permissions.
+- Links accessible from incident channels/on-call accounts.
+- Ability to view prior versions and restore content when needed.
+- Mechanisms to announce new versions or deprecated status.
 
-### 2.2. Tránh nhiều bản sao cạnh tranh
+### 2.2. Avoid competing copies
 
-Không duy trì một bản trong wiki, một bản trong repository, một bản PDF gửi qua chat và một bản copy trong ticket mà không có quy tắc đồng bộ. Nếu cần export hoặc mirror:
+Do not maintain one copy in the wiki, one in a repository, one PDF sent over chat, and one copy inside a ticket without synchronization rules. If exports or mirrors are needed:
 
-- Ghi rõ canonical source.
-- Đánh dấu bản sao là generated/read-only.
-- Hiển thị version và thời điểm export.
-- Không sửa nội dung tại bản mirror.
-- Có cách nhận biết khi bản mirror đã cũ.
+- Explicitly state the canonical source.
+- Mark copies as generated/read-only.
+- Display version and export timestamp.
+- Do not edit content in mirrors.
+- Provide a way to recognize when a mirror is outdated.
 
-### 2.3. Link bền vững
+### 2.3. Durable links
 
-Alert và incident template nên trỏ tới URL/ID ổn định của tài liệu. Tránh link tới bản preview, file tạm hoặc một commit không còn phù hợp với production. Nếu cần pin version cho một release hoặc migration, ghi rõ điều kiện áp dụng và cách chuyển sang version mới.
+Alerts and incident templates should point to stable URLs/IDs of documents. Avoid linking to preview builds, temporary files, or a commit that no longer fits production. If pinning a version for a release or migration is needed, explicitly document applicability conditions and how to transition to the new version.
 
 ### 2.4. Discoverability
 
-Người trực phải tìm được tài liệu bằng:
+On-call responders must be able to find documentation by:
 
-- Tên service và thành phần.
-- Alert name hoặc failure mode.
-- Tên user journey.
-- Từ khóa symptom phổ biến.
-- Incident type hoặc dependency.
-- Link từ service catalog/incident tooling.
+- Service and component name.
+- Alert name or failure mode.
+- User journey name.
+- Common symptom keywords.
+- Incident type or dependency.
+- Links from service catalogs/incident tooling.
 
-Tên tài liệu chỉ có mã nội bộ hoặc tên tác giả sẽ khó tìm trong lúc khẩn cấp.
+Documents titled only with internal codes or author names are hard to find during emergencies.
 
-## 3. Định danh và metadata tối thiểu
+## 3. Identifiers and minimum metadata
 
-Một tài liệu cần metadata đủ để người dùng xác định nó có áp dụng cho tình huống hiện tại hay không.
+A document needs enough metadata for users to determine whether it applies to the current situation.
 
-### 3.1. Các trường nên có
+### 3.1. Fields to include
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Document ID | Định danh ổn định, không đổi theo tiêu đề |
-| Title | Tên mô tả symptom/service/task |
-| Document type | Runbook, playbook, procedure hoặc reference |
-| Service/component | Phạm vi kỹ thuật/nghiệp vụ |
-| Environment/region | Production, staging, region hoặc scope áp dụng |
-| Owner | Người/role chịu trách nhiệm nội dung |
-| Reviewer/approver | Vai trò review và phê duyệt |
-| Version/revision | Bản hiện tại |
+| Document ID | Stable identifier that does not change with title |
+| Title | Name describing symptom/service/task |
+| Document type | Runbook, playbook, procedure, or reference |
+| Service/component | Technical/business scope |
+| Environment/region | Production, staging, region, or applicability scope |
+| Owner | Person/role accountable for content |
+| Reviewer/approver | Review and approval roles |
+| Version/revision | Current edition |
 | Status | Draft, active, review due, deprecated, retired |
-| Created/updated | Thời điểm tạo và thay đổi |
-| Last reviewed | Lần review nội dung gần nhất |
-| Next review due | Hạn review tiếp theo |
-| Criticality | Mức rủi ro nếu nội dung sai hoặc lỗi thời |
-| Dependencies | Policy, dashboard, scripts, runbooks liên quan |
-| Change history | Nội dung và lý do thay đổi |
+| Created/updated | Creation and modification timestamps |
+| Last reviewed | Most recent content review |
+| Next review due | Next scheduled review deadline |
+| Criticality | Risk level if content is inaccurate or stale |
+| Dependencies | Related policies, dashboards, scripts, runbooks |
+| Change history | Summary and rationale of changes |
 
-### 3.2. Phân biệt updated và reviewed
+### 3.2. Distinguishing updated and reviewed
 
-updated_at là thời điểm nội dung thay đổi. last_reviewed_at là thời điểm owner/reviewer xác minh tài liệu vẫn đúng trong phạm vi đã định. Hai trường này không nhất thiết giống nhau.
+`updated_at` is when content changed. `last_reviewed_at` is when the owner/reviewer verified the document remains accurate within its defined scope. These two fields are not necessarily identical.
 
-Một tài liệu có thể không cần chỉnh sửa sau review. Khi đó, ghi review result và người thực hiện; không giả vờ rằng tài liệu có thay đổi chỉ để cập nhật timestamp.
+A document may require no edits after a review. In that case, record the review result and reviewer; do not pretend the document changed just to bump a timestamp.
 
-### 3.3. Phạm vi áp dụng phải rõ
+### 3.3. Applicability scope must be clear
 
-Ví dụ, một runbook failover chỉ áp dụng cho cluster có synchronous replication và đã bật fencing. Nếu tài liệu không nêu prerequisite này, responder có thể dùng nhầm cho một cluster khác. Ghi rõ:
+For example, a failover runbook may apply only to clusters with synchronous replication and fencing enabled. Without stating this prerequisite, responders may misuse it on another cluster. Explicitly state:
 
-- Version/architecture được hỗ trợ.
-- Region/environment.
-- Dependency và replication mode.
-- Quyền cần có.
-- Các trường hợp không áp dụng.
+- Supported versions/architecture.
+- Regions/environments.
+- Dependencies and replication modes.
+- Required permissions.
+- Non-applicable cases.
 
-## 4. Quản lý phiên bản
+## 4. Version management
 
-Versioning giúp người đọc biết nội dung nào đang có hiệu lực, thay đổi gì và có thể quay lại bản trước nếu phát hiện lỗi.
+Versioning helps readers know which content is in effect, what changed, and allows reverting to prior versions if bugs are found.
 
-### 4.1. Chọn chiến lược version
+### 4.1. Choosing a versioning strategy
 
-Có thể dùng một trong các cách:
+You may use one of the following:
 
-- **Revision number:** v1, v2, v3; đơn giản cho tài liệu nội bộ.
-- **Semantic-style version:** MAJOR.MINOR.PATCH khi cần phân biệt thay đổi không tương thích, nội dung bổ sung và sửa lỗi nhỏ.
-- **Repository commit/tag:** commit hash hoặc release tag là nguồn truy vết; cần hiển thị version dễ đọc cho responder.
+- **Revision number:** v1, v2, v3; simple for internal documents.
+- **Semantic-style version:** MAJOR.MINOR.PATCH when distinguishing incompatible changes, additions, and minor fixes.
+- **Repository commit/tag:** commit hash or release tag as traceability source; display a human-readable version for responders.
 
-Không bắt buộc mọi tổ chức dùng SemVer cho tài liệu. Điều quan trọng là quy tắc rõ, có thể áp dụng nhất quán và biết bản nào đang active.
+Organizations are not forced to use SemVer for docs. What matters is a clear rule applied consistently so everyone knows which version is active.
 
-### 4.2. Ví dụ quy ước Semantic-style
+### 4.2. Illustrative Semantic-style convention
 
-| Thay đổi | Version minh họa | Ví dụ |
+| Change | Illustrative version | Example |
 |---|---|---|
-| MAJOR | 1.x → 2.0 | Đổi trình tự failover hoặc authority; bước cũ không còn an toàn |
-| MINOR | 1.2 → 1.3 | Thêm nhánh xử lý một failure mode mới |
-| PATCH | 1.2.1 → 1.2.2 | Sửa typo, link, label hoặc làm rõ câu chữ không đổi hành vi |
+| MAJOR | 1.x → 2.0 | Changed failover sequence or authority; old steps no longer safe |
+| MINOR | 1.2 → 1.3 | Added branch for a new failure mode |
+| PATCH | 1.2.1 → 1.2.2 | Fixed typo, link, label, or clarified wording without altering behavior |
 
-Đây là quy ước minh họa. Nếu một “sửa câu chữ” làm thay đổi ý nghĩa lệnh hoặc quyết định, phải phân loại theo rủi ro thực tế, không gọi là patch nhỏ.
+This is an illustrative convention. If a “wording fix” alters command behavior or decisions, classify it by actual risk rather than calling it a minor patch.
 
-### 4.3. Version của nội dung và version của hệ thống
+### 4.3. Document version vs. system version
 
-Một runbook có thể áp dụng cho service version 4.x nhưng bản thân tài liệu đang ở revision 7. Ghi hai thông tin riêng:
+A runbook may apply to service version 4.x while the document itself is at revision 7. Record these two pieces of information separately:
 
-- Document revision: phiên bản tài liệu.
-- Applicability: service/cluster/config version mà tài liệu hỗ trợ.
+- Document revision: version of the document.
+- Applicability: service/cluster/config versions supported by the document.
 
-Không dùng một trường version cho cả hai.
+Do not use a single version field for both.
 
 ### 4.4. Change log
 
-Mỗi thay đổi đáng kể nên ghi:
+Each significant change should record:
 
 - Revision.
-- Ngày.
-- Người thay đổi.
+- Date.
+- Author.
 - Reviewer/approver.
-- Lý do.
-- Tóm tắt thay đổi.
-- Failure mode hoặc incident liên quan.
-- Migration/deprecation note.
+- Reason.
+- Change summary.
+- Related failure mode or incident.
+- Migration/deprecation notes.
 
-Change log nên mô tả ảnh hưởng đối với responder, ví dụ “Bổ sung xác minh replication fencing trước promote”, thay vì chỉ ghi “updated content”.
+Change logs should describe operational impact on responders, e.g., “Added replication fencing verification before promote”, rather than just “updated content”.
 
-## 5. Quy trình thay đổi tài liệu
+## 5. Documentation change workflow
 
-Thay đổi runbook/playbook nên đi qua một quy trình nhẹ nhưng có thể truy vết.
+Runbook/playbook changes should follow a lightweight yet traceable process.
 
-### 5.1. Các bước cơ bản
+### 5.1. Basic steps
 
-1. Tạo change request từ incident, postmortem, diễn tập, service change hoặc review định kỳ.
-2. Xác định tài liệu, owner và phạm vi ảnh hưởng.
-3. Sửa nội dung trong canonical source.
-4. Peer review bởi người hiểu service và người hiểu quy trình vận hành.
-5. Kiểm tra lệnh, link, permission, dependency và prerequisite.
-6. Phê duyệt theo criticality/authority.
-7. Publish version mới và ghi change log.
-8. Thông báo tới người dùng tài liệu và cập nhật link phụ thuộc.
-9. Kiểm tra lại trong môi trường phù hợp hoặc diễn tập.
+1. Create a change request from an incident, postmortem, drill, service change, or scheduled review.
+2. Identify affected documents, owners, and impact scope.
+3. Edit content in the canonical source.
+4. Peer review by someone who understands the service and someone who understands operational workflows.
+5. Verify commands, links, permissions, dependencies, and prerequisites.
+6. Approve per criticality/authority.
+7. Publish new version and record change log.
+8. Notify document users and update dependent links.
+9. Re-verify in an appropriate environment or drill.
 
-### 5.2. Thay đổi khẩn cấp
+### 5.2. Emergency changes
 
-Trong incident, có thể cần sửa nhanh một bước sai hoặc thêm cảnh báo nguy hiểm. Khi quy trình emergency documentation được phép:
+During an incident, fixing an inaccurate step or adding a hazard warning quickly may be necessary. When an emergency documentation process is permitted:
 
-- Ghi rõ đây là emergency change.
-- Chỉ định người có authority phê duyệt.
-- Gắn thời điểm và phạm vi áp dụng.
-- Nêu bước cũ nào không còn được dùng.
-- Thông báo trực tiếp tới incident responders.
-- Đặt hạn post-review để hoàn thiện kiểm tra và change log.
+- Clearly mark it as an emergency change.
+- Designate an authorized approver.
+- Attach timestamp and applicability scope.
+- Specify which old steps must no longer be used.
+- Notify active incident responders directly.
+- Set a post-review deadline to complete checks and change logs.
 
-Không để một chỉnh sửa tạm thời trở thành hướng dẫn vĩnh viễn mà không được review.
+Do not let temporary edits become permanent guidance without review.
 
-### 5.3. Review nội dung thay đổi
+### 5.3. Reviewing changed content
 
-Reviewer cần kiểm tra:
+Reviewers must inspect:
 
-- Tính đúng kỹ thuật.
-- Tính an toàn và authority.
-- Tính rõ ràng với người trực không phải tác giả.
-- Các điều kiện tiên quyết và stop condition.
-- Tác động lên các runbook/playbook phụ thuộc.
-- Khả năng rollback/restore và verification.
-- Tính nhất quán với policy hiện hành.
+- Technical accuracy.
+- Safety and authority.
+- Clarity for an on-call responder who is not the author.
+- Preconditions and stop conditions.
+- Impact on dependent runbooks/playbooks.
+- Rollback/restore capability and verification.
+- Consistency with current policies.
 
-Một reviewer chỉ kiểm tra ngữ pháp không đủ cho một runbook có lệnh production.
+A reviewer checking only grammar is insufficient for a runbook containing production commands.
 
-## 6. Xác định chủ sở hữu và vai trò
+## 6. Defining ownership and roles
 
-Không có owner rõ ràng, tài liệu dễ stale khi team đổi tên, người viết chuyển việc hoặc service ownership thay đổi.
+Without clear ownership, documents easily go stale when teams rename, writers move on, or service ownership shifts.
 
-### 6.1. Các vai trò chính
+### 6.1. Key roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Document Owner | Chịu trách nhiệm cuối cùng về độ chính xác, phạm vi, lịch review và trạng thái |
-| Technical Maintainer/Author | Cập nhật các bước kỹ thuật, lệnh, telemetry và dependency |
-| Operational Reviewer | Kiểm tra khả năng sử dụng trong điều kiện trực/incident |
-| Approver | Phê duyệt thay đổi theo policy và criticality |
-| Service Owner | Xác nhận architecture, service boundary và ownership |
-| Security/Data/DB Owner | Review các bước ảnh hưởng access, dữ liệu, database hoặc evidence |
-| On-call User | Dùng tài liệu, báo lỗi, đề xuất cập nhật |
-| Documentation Steward | Hỗ trợ taxonomy, metadata, discoverability và lifecycle |
+| Document Owner | Ultimately accountable for accuracy, scope, review schedule, and status |
+| Technical Maintainer/Author | Updates technical steps, commands, telemetry, and dependencies |
+| Operational Reviewer | Verifies usability under on-call/incident conditions |
+| Approver | Approves changes per policy and criticality |
+| Service Owner | Confirms architecture, service boundaries, and ownership |
+| Security/Data/DB Owner | Reviews steps affecting access, data, databases, or evidence |
+| On-call User | Uses documentation, reports bugs, proposes updates |
+| Documentation Steward | Supports taxonomy, metadata, discoverability, and lifecycle |
 
-Một người có thể kiêm nhiều vai trò ở đội nhỏ. Nhưng trách nhiệm owner và authority vẫn phải được nêu rõ.
+One person may hold multiple roles on small teams. Even then, owner accountability and authority must remain explicit.
 
-### 6.2. RACI minh họa
+### 6.2. Illustrative RACI
 
-| Hoạt động | Owner | Technical maintainer | Reviewer | Approver | On-call user |
+| Activity | Owner | Technical maintainer | Reviewer | Approver | On-call user |
 |---|---|---|---|---|---|
-| Tạo/sửa nội dung | A | R | C | I | C |
-| Kiểm tra kỹ thuật | A | R | R/C | I | C |
-| Phê duyệt critical runbook | R | C | C | A | I |
-| Đặt lịch review | A/R | C | I | I | I |
-| Báo lỗi tài liệu | A | R | C | I | R |
-| Retire tài liệu | R | C | C | A | I |
+| Create/edit content | A | R | C | I | C |
+| Technical check | A | R | R/C | I | C |
+| Approve critical runbook | R | C | C | A | I |
+| Schedule reviews | A/R | C | I | I | I |
+| Report doc defects | A | R | C | I | R |
+| Retire document | R | C | C | A | I |
 
-RACI chỉ là ví dụ; tổ chức cần xác định một accountable owner cho mỗi hoạt động, tránh nhiều người cùng nghĩ người khác sẽ chịu trách nhiệm.
+RACI is illustrative only; organizations must assign a single accountable owner per activity so people do not assume someone else is responsible.
 
-### 6.3. Owner là role, không chỉ là tên cá nhân
+### 6.3. Ownership belongs to a role, not just an individual name
 
-Metadata nên ghi:
+Metadata should record:
 
-- Team/role chịu trách nhiệm.
-- Primary contact hoặc group.
+- Accountable team/role.
+- Primary contact or group.
 - Backup owner.
-- Cách chuyển giao khi owner rời team.
+- Handoff process when an owner leaves the team.
 
-Tên cá nhân có thể hữu ích để liên hệ, nhưng ownership phải tồn tại qua thay đổi nhân sự.
+Individual names can help as contacts, but ownership must survive personnel changes.
 
-### 6.4. Ownership theo domain
+### 6.4. Domain-based ownership
 
-Một playbook có thể liên quan nhiều service. Chọn một coordinating owner cho toàn playbook và ghi technical owner của từng nhánh. Không giả định owner của service A có quyền phê duyệt thao tác trên service B.
+A playbook may span multiple services. Pick a coordinating owner for the overall playbook and record technical owners for each branch. Do not assume the owner of service A holds authority to approve operations on service B.
 
-## 7. Phân loại criticality để đặt yêu cầu governance
+## 7. Classifying criticality to set governance requirements
 
-Không phải tài liệu nào cũng cần cùng cadence hoặc approval. Mức kiểm soát phải tương xứng với hậu quả nếu hướng dẫn sai.
+Not every document needs the same cadence or approval rigor. Controls should match the consequences if guidance is wrong.
 
-### 7.1. Ví dụ phân loại
+### 7.1. Example classification
 
-| Criticality | Ví dụ | Yêu cầu quản lý gợi ý |
+| Criticality | Example | Suggested governance requirements |
 |---|---|---|
-| Critical | Data restore, payment integrity, security containment, regional failover | Owner rõ, peer review chuyên môn, approval, test/diễn tập và review thường xuyên |
-| High | Service degradation, queue recovery, deployment rollback | Owner và reviewer, kiểm tra sau change/incident, review theo lịch ngắn hơn |
-| Medium | Capacity investigation, routine dependency troubleshooting | Owner, version history, review định kỳ và sau thay đổi |
-| Low | Reference/FAQ ít ảnh hưởng trực tiếp tới thao tác | Owner, link check và review theo mức thay đổi |
+| Critical | Data restore, payment integrity, security containment, regional failover | Clear owner, domain peer review, approval, tests/drills, and frequent reviews |
+| High | Service degradation, queue recovery, deployment rollback | Owner and reviewer, post-change/incident checks, shorter review cycle |
+| Medium | Capacity investigation, routine dependency troubleshooting | Owner, version history, periodic and post-change reviews |
+| Low | Reference/FAQ with minimal direct impact on operations | Owner, link checks, and change-driven reviews |
 
-Đây là mô hình tham khảo; dùng classification và policy nội bộ nếu đã có.
+This is a reference model; use internal classifications and policies where established.
 
-### 7.2. Rủi ro khi xác định criticality
+### 7.2. Risk factors when determining criticality
 
-Đánh giá theo:
+Evaluate based on:
 
-- Mức độ ảnh hưởng nếu hướng dẫn sai.
-- Khả năng gây mất dữ liệu hoặc side effect không thể đảo ngược.
+- Impact severity if guidance is wrong.
+- Potential for data loss or irreversible side effects.
 - Security/privacy/safety/regulatory implications.
-- Phạm vi blast radius.
-- Mức độ khẩn cấp và tần suất sử dụng.
-- Khả năng tự phát hiện lỗi trong tài liệu.
-- Mức độ phụ thuộc vào con người hoặc thao tác thủ công.
+- Blast radius scope.
+- Urgency and frequency of use.
+- Ability to self-detect errors in the document.
+- Reliance on humans or manual operations.
 
-Một tài liệu hiếm khi dùng nhưng hướng dẫn restore financial ledger vẫn có criticality cao.
+A rarely used document guiding financial ledger restoration still carries high criticality.
 
-## 8. Thiết lập lịch rà soát theo rủi ro
+## 8. Establishing risk-based review schedules
 
-Lịch review phải phù hợp với criticality, tốc độ thay đổi và hậu quả khi nội dung stale. Không nên chọn một chu kỳ duy nhất cho mọi tài liệu.
+Review schedules must match criticality, rate of change, and consequences of stale content. Never enforce a single cycle across all documentation.
 
-### 8.1. Ví dụ cadence tham khảo
+### 8.1. Reference cadence examples
 
-| Criticality | Cadence tham khảo | Điều kiện bổ sung |
+| Criticality | Reference cadence | Additional conditions |
 |---|---|---|
-| Critical | Mỗi 3 tháng | Review ngay sau incident, drill, architecture/permission change |
-| High | Mỗi 6 tháng | Review sau change ảnh hưởng bước xử lý hoặc dependency |
-| Medium | Mỗi 12 tháng | Review khi service/API/tooling thay đổi |
-| Low | Mỗi 12–24 tháng | Kiểm tra link/owner và review khi có thay đổi |
+| Critical | Every 3 months | Immediate review after incident, drill, architecture/permission change |
+| High | Every 6 months | Review after changes affecting steps or dependencies |
+| Medium | Every 12 months | Review when services/APIs/tooling change |
+| Low | Every 12–24 months | Check links/owners and review upon changes |
 
-Các khoảng thời gian trên chỉ là ví dụ để thiết kế policy. Owner và governance lead cần điều chỉnh theo risk, compliance requirement và khả năng vận hành. Một tài liệu critical có thể cần review thường xuyên hơn; một reference ổn định có thể cần ít hơn.
+These intervals are design examples for policies. Owners and governance leads must calibrate to risk, compliance requirements, and operational capacity. A critical document may need more frequent reviews; a stable reference may need fewer.
 
-### 8.2. Review theo sự kiện
+### 8.2. Event-triggered reviews
 
-Không chờ tới ngày đến hạn nếu có:
+Do not wait for the scheduled due date when:
 
-- Incident/postmortem phát hiện hướng dẫn sai, thiếu hoặc khó dùng.
-- Diễn tập thất bại hoặc responder không hoàn thành được bước.
-- Service architecture, dependency hoặc data flow thay đổi.
-- API, CLI, dashboard, alert hoặc script được thay đổi.
-- Permission model, IAM role hoặc on-call ownership thay đổi.
-- Backup, replication, failover hoặc recovery strategy thay đổi.
-- Policy Security/Privacy/Compliance thay đổi.
-- Service chuyển region, tenant model hoặc deployment platform.
-- Vendor/provider thay đổi hành vi hoặc contract.
-- Link bị lỗi, script bị xóa hoặc tool không còn được hỗ trợ.
+- An incident/postmortem reveals inaccurate, missing, or hard-to-use guidance.
+- A drill fails or responders cannot complete steps.
+- Service architecture, dependencies, or data flows change.
+- APIs, CLIs, dashboards, alerts, or scripts change.
+- Permission models, IAM roles, or on-call ownership change.
+- Backup, replication, failover, or recovery strategies change.
+- Security/Privacy/Compliance policies change.
+- Service moves regions, tenant models, or deployment platforms.
+- Vendors/providers change behavior or contracts.
+- Links break, scripts are deleted, or tools become unsupported.
 
-### 8.3. Review theo lịch và review sau change
+### 8.3. Scheduled reviews vs. post-change reviews
 
-Review định kỳ kiểm tra tài liệu có còn đúng không. Review sau change kiểm tra nội dung có bị ảnh hưởng bởi một thay đổi cụ thể không. Hai cơ chế bổ sung cho nhau.
+Periodic reviews check whether documentation remains accurate. Post-change reviews check whether content was impacted by a specific change. The two mechanisms complement each other.
 
-Ví dụ: lịch review sáu tháng không có nghĩa được phép chờ sáu tháng sau khi database đổi replication mode làm runbook failover không còn an toàn.
+For example, a six-month review cycle does not permit waiting six months after a database changes replication modes and renders the failover runbook unsafe.
 
-## 9. Quy trình review có bằng chứng
+## 9. Evidence-backed review process
 
-Review phải kiểm tra nội dung và khả năng thực hiện, không chỉ mở trang và xác nhận “đã đọc”.
+Reviews must verify both content and executability, not merely opening a page and confirming “read”.
 
-### 9.1. Checklist review nội dung
+### 9.1. Content review checklist
 
-- Tên, mục tiêu và phạm vi có còn đúng?
-- Service/component và version applicability có đúng?
-- Trigger/entry criteria có rõ?
-- Preconditions, permissions và approvals có đúng?
-- Lệnh, API, parameter và script có còn tồn tại?
-- Dashboard, alert và log query có hoạt động?
-- Dependency/contact/owner có còn chính xác?
-- Các bước có thứ tự và expected output rõ?
-- Stop condition, rollback và escalation có phù hợp?
-- Recovery verification có đo business outcome?
-- Có cảnh báo rủi ro dữ liệu, security và privacy?
-- Các link và tài liệu liên quan có còn hiệu lực?
+- Are title, objective, and scope still accurate?
+- Are service/component and version applicability accurate?
+- Are triggers/entry criteria clear?
+- Are preconditions, permissions, and approvals accurate?
+- Do commands, APIs, parameters, and scripts still exist?
+- Do dashboards, alerts, and log queries work?
+- Are dependencies/contacts/owners still accurate?
+- Are steps properly ordered with clear expected outputs?
+- Are stop conditions, rollbacks, and escalations appropriate?
+- Does recovery verification measure business outcomes?
+- Are data, security, and privacy risks warned against?
+- Are links and related documents still valid?
 
-### 9.2. Kiểm tra thực thi
+### 9.2. Execution checks
 
-Tùy criticality:
+Depending on criticality:
 
-- Đọc walkthrough cùng một responder không phải tác giả.
-- Chạy các lệnh read-only trong môi trường phù hợp.
-- Kiểm tra link và permission bằng account on-call.
-- Chạy script trong staging/test environment.
-- Tabletop exercise với decision points.
-- Game day/failure injection có kiểm soát.
-- Restore/failover drill theo quy trình được phê duyệt.
+- Read-through walkthrough with a non-author responder.
+- Run read-only commands in an appropriate environment.
+- Test links and permissions using an on-call account.
+- Run scripts in staging/test environments.
+- Tabletop exercises covering decision points.
+- Controlled game day/failure injection.
+- Restore/failover drills per approved procedures.
 
-Không chạy destructive production action chỉ để “test runbook”. Test phải có environment, authority, scope, stop condition và recovery plan.
+Never run destructive production actions just to “test a runbook”. Tests require defined environments, authority, scope, stop conditions, and recovery plans.
 
-### 9.3. Ghi review result
+### 9.3. Recording review results
 
-Review record nên có:
+A review record should include:
 
-- Document ID và version đã review.
-- Reviewer và ngày.
-- Scope/sections đã kiểm tra.
-- Cách kiểm chứng (desk review, command test, drill).
-- Kết quả: pass, pass with actions, fail, blocked.
-- Findings và action owner.
-- Hạn xử lý và ngày review lại.
+- Reviewed Document ID and version.
+- Reviewer and date.
+- Checked scope/sections.
+- Verification method (desk review, command test, drill).
+- Result: pass, pass with actions, fail, blocked.
+- Findings and action owners.
+- Due dates and next review date.
 
-Nếu review không thể kiểm tra một dependency, ghi blocked/unknown và tạo action. Không đánh dấu pass chỉ vì không có thời gian.
+If a review cannot verify a dependency, record `blocked`/`unknown` and create an action item. Do not mark pass merely due to lack of time.
 
-## 10. Trạng thái vòng đời của tài liệu
+## 10. Document lifecycle states
 
-Dùng lifecycle state rõ để người dùng biết có thể tin và sử dụng tài liệu hay không.
+Use explicit lifecycle states so users know whether they can trust and use a document.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| State | Meaning | Usage |
 |---|---|---|
-| Draft | Đang soạn, chưa phê duyệt | Không dùng làm hướng dẫn production |
-| In review | Đang được review | Chỉ reviewer/author làm việc |
-| Approved | Đã được phê duyệt, chờ publish hoặc rollout | Chưa coi là active nếu chưa phát hành |
-| Active | Bản chuẩn hiện hành | Có thể sử dụng trong phạm vi ghi rõ |
-| Review due | Đến hạn rà soát | Owner phải review; có thể tiếp tục dùng theo policy và risk |
-| Overdue | Quá hạn review | Hiển thị cảnh báo và xử lý theo criticality |
-| Deprecated | Có bản thay thế hoặc không khuyến nghị dùng | Hiển thị replacement link và hạn retire |
-| Retired | Không còn hiệu lực | Không dùng để ứng cứu; giữ history theo policy |
-| Archived | Lưu trữ phục vụ truy vết | Read-only, không xuất hiện như hướng dẫn hiện hành |
+| Draft | Being authored, unapproved | Do not use as production guidance |
+| In review | Under review | Reviewer/author workspace only |
+| Approved | Approved, awaiting publish or rollout | Not yet active until published |
+| Active | Current canonical edition | Usable within stated scope |
+| Review due | Reached review deadline | Owner must review; usable per policy and risk |
+| Overdue | Past review deadline | Display warning and handle per criticality |
+| Deprecated | Superseded or discouraged | Display replacement link and retirement date |
+| Retired | No longer in effect | Do not use for response; retain history per policy |
+| Archived | Stored for traceability | Read-only, excluded from active guidance |
 
-Không dùng “review due” như đồng nghĩa “invalid”. Policy phải quy định tài liệu critical quá hạn sẽ bị xử lý thế nào, ví dụ yêu cầu owner xác nhận trước khi dùng.
+Do not treat “review due” as synonymous with “invalid”. Policies must specify how overdue critical documents are handled, e.g., requiring owner confirmation before use.
 
-### 10.1. Chuyển trạng thái
+### 10.1. State transitions
 
-Mỗi transition nên có điều kiện:
+Each transition should have criteria:
 
-- Draft → In review: có author, owner và phạm vi.
-- In review → Approved: review đạt và findings critical được xử lý.
-- Approved → Active: version publish, link và audience được thông báo.
-- Active → Review due/Overdue: tới hạn theo policy.
-- Active → Deprecated: có replacement hoặc quyết định ngừng sử dụng.
-- Deprecated → Retired: người dùng đã được chuyển đổi, link cũ có redirect/notice.
-- Retired → Archived: lịch sử được lưu theo retention.
+- Draft → In review: has author, owner, and scope.
+- In review → Approved: review passes and critical findings resolved.
+- Approved → Active: version published, links and audiences notified.
+- Active → Review due/Overdue: deadline reached per policy.
+- Active → Deprecated: replacement exists or decision made to discontinue.
+- Deprecated → Retired: users transitioned, old links have redirects/notices.
+- Retired → Archived: history saved per retention.
 
-### 10.2. Hiển thị trạng thái nổi bật
+### 10.2. Prominently display status
 
-Tài liệu deprecated/retired cần có banner hoặc metadata rõ ở đầu trang. Không chỉ đổi trạng thái trong một bảng registry mà để người trực mở trang cũ không nhận ra.
+Deprecated/retired documents need a clear banner or metadata at the top of the page. Do not just change status in a registry table while leaving responders opening the old page unaware.
 
-## 11. Quản lý tài liệu phụ thuộc lẫn nhau
+## 11. Managing interdependent documents
 
-Runbook thường tham chiếu:
+Runbooks frequently reference:
 
-- Alert rule và dashboard.
-- Script/CLI/API.
-- Service catalog và architecture diagram.
-- Access policy/IAM role.
-- Change procedure.
-- Backup/restore policy.
-- Incident communications template.
-- Runbook của dependency hoặc downstream team.
+- Alert rules and dashboards.
+- Scripts/CLIs/APIs.
+- Service catalogs and architecture diagrams.
+- Access policies/IAM roles.
+- Change procedures.
+- Backup/restore policies.
+- Incident communications templates.
+- Dependency or downstream team runbooks.
 
 ### 11.1. Dependency map
 
-Ghi những tài liệu hoặc thành phần phụ thuộc vào mỗi runbook. Khi API/CLI/alert thay đổi, có thể xác định tài liệu nào cần review.
+Record which documents or components depend on each runbook. When an API/CLI/alert changes, you can identify which documents need review.
 
-Ví dụ:
+Examples:
 
-| Thành phần thay đổi | Tài liệu cần rà soát |
+| Changed component | Documents needing review |
 |---|---|
-| Alert name/label | Alert runbook, dashboard index, incident template |
+| Alert name/label | Alert runbook, dashboard index, incident templates |
 | Database topology | Failover, backup, connection troubleshooting |
 | IAM role | Access recovery, break-glass, security response |
 | Queue consumer group | Backlog, replay, DLQ handling |
 | Deployment pipeline | Rollback, canary, release incident playbook |
 | Payment provider API | Payment reconciliation, timeout/unknown outcome |
 
-### 11.2. Broken-link và reference check
+### 11.2. Broken-link and reference checks
 
-Có thể tự động kiểm tra:
+Automatable checks include:
 
-- Link nội bộ.
-- File/script tồn tại.
-- Alert name tồn tại.
-- Dashboard UID còn hợp lệ.
-- Service owner/contact còn tồn tại.
-- Metadata bắt buộc không rỗng.
+- Internal links.
+- File/script existence.
+- Alert name existence.
+- Dashboard UID validity.
+- Service owner/contact existence.
+- Non-empty mandatory metadata.
 
-Automated link check không chứng minh nội dung đích đúng hoặc người trực có quyền truy cập. Cần kiểm tra bằng account/role thực tế.
+Automated link checks do not prove target content is right or that responders have access. Check with real accounts/roles.
 
-## 12. Quản lý lệnh và script trong runbook
+## 12. Managing commands and scripts in runbooks
 
-Các hướng dẫn có thể thực thi cần mức kiểm soát cao hơn nội dung giải thích thông thường.
+Executable instructions require stricter control than general explanatory text.
 
-### 12.1. Mỗi command cần có ngữ cảnh
+### 12.1. Every command needs context
 
-- Mục đích.
+- Purpose.
 - Environment/region.
 - Preconditions.
-- Role/permission cần thiết.
-- Read-only hay mutation.
+- Required role/permissions.
+- Read-only vs. mutation.
 - Expected output.
-- Cách xác minh.
-- Rủi ro/side effect.
-- Stop condition.
+- Verification method.
+- Risks/side effects.
+- Stop conditions.
 - Rollback/recovery path.
 
-### 12.2. Tách lệnh kiểm tra và lệnh thay đổi
+### 12.2. Separating inspection and mutation commands
 
-Đánh dấu rõ:
+Label clearly:
 
 - Read-only inspection.
 - Reversible change.
 - Potentially disruptive action.
 - Destructive/irreversible action.
 
-Không để một block command trộn truy vấn read-only với thao tác xóa, promote, revoke hoặc restore mà không có phân cách và approval.
+Never mix read-only queries with delete, promote, revoke, or restore commands in the same block without separation and approvals.
 
-### 12.3. Không lưu secret trong tài liệu
+### 12.3. Do not store secrets in documents
 
-Runbook nên tham chiếu secret manager hoặc access workflow, không chứa:
+Runbooks should reference secret managers or access workflows, never contain:
 
-- Password/token.
-- Private key.
-- API secret.
-- Recovery code.
+- Passwords/tokens.
+- Private keys.
+- API secrets.
+- Recovery codes.
 - Raw payment credentials.
 
-Định nghĩa cách truy cập có audit và break-glass theo policy.
+Define audited access and break-glass per policy.
 
 ### 12.4. Version compatibility
 
-Ghi phiên bản CLI/API/schema cần thiết. Nếu script phụ thuộc service version hoặc flag, nêu cách kiểm tra compatibility trước khi chạy. Không giữ lệnh cũ chỉ vì nó vẫn xuất hiện trong một trang archived.
+Record required CLI/API/schema versions. If a script depends on a service version or flag, explain how to verify compatibility before running. Do not keep old commands simply because they still appear on an archived page.
 
-## 13. Phối hợp với change management và release
+## 13. Coordinating with change management and releases
 
-Một thay đổi production có thể làm runbook lỗi thời ngay khi release hoàn tất.
+A production change can make a runbook obsolete the moment a release completes.
 
-### 13.1. Documentation impact trong change request
+### 13.1. Documentation impact in change requests
 
-Change request nên hỏi:
+Change requests should ask:
 
-- Runbook/playbook nào bị ảnh hưởng?
-- Alert/dashboard/metric name có đổi?
-- CLI/API/parameter có đổi?
-- IAM/permission có đổi?
-- Rollback/restore procedure có đổi?
-- Service owner/on-call có đổi?
-- Tài liệu nào cần cập nhật trước release?
+- Which runbooks/playbooks are impacted?
+- Did alert/dashboard/metric names change?
+- Did CLI/API/parameters change?
+- Did IAM/permissions change?
+- Did rollback/restore procedures change?
+- Did service owners/on-call change?
+- Which documents must be updated before release?
 
 ### 13.2. Documentation as part of Definition of Done
 
-Với thay đổi ảnh hưởng vận hành, tiêu chí hoàn tất có thể yêu cầu:
+For operationally impactful changes, completion criteria may require:
 
-- Runbook cập nhật và được review.
-- Alert metadata/link đã kiểm tra.
-- Dashboard và service catalog đã cập nhật.
-- On-call được thông báo.
-- Recovery/rollback path đã được thử khi phù hợp.
+- Runbooks updated and reviewed.
+- Alert metadata/links checked.
+- Dashboards and service catalogs updated.
+- On-call notified.
+- Recovery/rollback paths tested where appropriate.
 
-Không phải mọi code change đều cần sửa runbook. Nhưng change owner phải đánh giá impact và ghi kết quả.
+Not every code change requires editing a runbook. However, the change owner must evaluate impact and record the outcome.
 
-### 13.3. Đồng bộ version và rollout
+### 13.3. Synchronizing versions and rollouts
 
-Nếu tài liệu mới chỉ áp dụng sau khi service version mới được triển khai, nêu rõ compatibility window. Trong rollout hỗn hợp, runbook cần chỉ dẫn cách nhận biết runtime version và chọn bước phù hợp.
+If new documentation only applies after a new service version deploys, explicitly state the compatibility window. During mixed rollouts, the runbook must guide how to identify runtime versions and pick matching steps.
 
-## 14. Thông báo và đào tạo người dùng tài liệu
+## 14. Notifying and training document users
 
-Một version mới không có ích nếu responder vẫn dùng bản cũ.
+A new version helps little if responders keep using the old copy.
 
-### 14.1. Thông báo thay đổi
+### 14.1. Change notifications
 
-Thông báo cần nêu:
+Notifications should state:
 
 - Document ID/title.
-- Version cũ và mới.
-- Thời điểm có hiệu lực.
-- Thay đổi ảnh hưởng tới responder.
-- Bước cũ cần ngừng sử dụng.
-- Link canonical.
-- Owner/contact cho câu hỏi.
+- Old and new versions.
+- Effective date.
+- Changes affecting responders.
+- Old steps to discontinue.
+- Canonical link.
+- Owner/contact for questions.
 
-Với thay đổi critical, yêu cầu acknowledgement hoặc briefing theo policy.
+For critical changes, require acknowledgement or a briefing per policy.
 
-### 14.2. Discoverability trong incident workflow
+### 14.2. Discoverability in the incident workflow
 
-Liên kết tài liệu từ:
+Link documents from:
 
 - Alert annotations.
-- Service catalog.
-- Incident type/template.
-- On-call handoff.
-- Deployment/change record.
+- Service catalogs.
+- Incident types/templates.
+- On-call handoffs.
+- Deployment/change records.
 - Internal search taxonomy.
 
-Không yêu cầu responder nhớ tên file hoặc folder.
+Do not require responders to memorize filenames or folder paths.
 
-### 14.3. Đào tạo theo thay đổi có rủi ro
+### 14.3. Training proportional to risk
 
-Khi playbook thay đổi vai trò, decision authority hoặc thứ tự thao tác, gửi briefing/tabletop. Một email “đã cập nhật tài liệu” có thể không đủ để người trực hiểu một quy trình mới.
+When a playbook alters roles, decision authority, or operation order, hold a briefing/tabletop. A “documentation updated” email may not suffice for responders to grasp a new workflow.
 
-## 15. Deprecation, replacement và retirement
+## 15. Deprecation, replacement, and retirement
 
-Tài liệu cũ cần được xử lý để không xuất hiện như lựa chọn hợp lệ.
+Old documents must be handled so they no longer appear as valid choices.
 
-### 15.1. Khi nào deprecate?
+### 15.1. When to deprecate
 
-- Service/component đã ngừng.
-- Quy trình được thay bằng workflow mới.
-- Command/API không còn hỗ trợ.
-- Architecture hoặc dependency thay đổi lớn.
-- Có một runbook mới hợp nhất nhiều tài liệu cũ.
-- Tài liệu không còn an toàn hoặc không thể xác minh.
+- Service/component decommissioned.
+- Procedure replaced by a new workflow.
+- Command/API no longer supported.
+- Major architecture or dependency change.
+- A new runbook consolidates multiple old ones.
+- Document is no longer safe or verifiable.
 
-### 15.2. Quy trình retire
+### 15.2. Retirement workflow
 
-1. Xác định replacement hoặc lý do không còn cần.
-2. Xác định người dùng và link phụ thuộc.
-3. Thông báo owner/on-call/stakeholder.
-4. Thêm banner deprecated và ngày retire.
-5. Redirect link nếu có thể.
-6. Gỡ khỏi alert/service catalog/search kết quả active.
-7. Lưu bản cũ read-only theo retention.
-8. Ghi decision và approver.
+1. Identify replacement or reason no longer needed.
+2. Identify users and dependent links.
+3. Notify owners/on-call/stakeholders.
+4. Add deprecated banner and retirement date.
+5. Redirect links where possible.
+6. Remove from alerts/service catalogs/active search results.
+7. Retain old version read-only per retention.
+8. Record decision and approver.
 
-### 15.3. Không xóa lịch sử tùy tiện
+### 15.3. Do not arbitrarily delete history
 
-Tài liệu cũ có thể cần để hiểu một incident, change hoặc quyết định trước đây. Retire khỏi operational use nhưng giữ history theo retention/access policy. Nếu có nội dung nguy hiểm, đặt warning và ngăn người dùng thực thi.
+Old documents may be needed to understand past incidents, changes, or decisions. Retire from operational use while preserving history per retention/access policy. If content is dangerous, place warnings and block execution.
 
-## 16. Review backlog và xử lý tài liệu quá hạn
+## 16. Review backlogs and handling overdue documents
 
-Review due/overdue cần được quản lý như một backlog có ưu tiên, không chỉ là báo cáo thống kê.
+Review due/overdue documents must be managed as a prioritized backlog, not just a statistical report.
 
-### 16.1. Ưu tiên backlog
+### 16.1. Backlog prioritization
 
-Ưu tiên cao khi:
+High priority when:
 
-- Criticality cao.
-- Tài liệu có lệnh mutation/destructive.
-- Service vừa thay đổi architecture/ownership.
-- Incident gần đây cho thấy tài liệu sai.
-- Tài liệu được gọi bởi page alert.
-- Owner không còn tồn tại.
-- Có policy/compliance deadline.
+- Criticality is high.
+- Document has mutating/destructive commands.
+- Service recently changed architecture/ownership.
+- Recent incident showed the document was inaccurate.
+- Document is referenced by paging alerts.
+- Owner no longer exists.
+- Policy/compliance deadline applies.
 
-### 16.2. Xử lý khi owner không phản hồi
+### 16.2. Handling unresponsive owners
 
-- Escalate tới service owner/manager theo policy.
-- Chỉ định interim owner có năng lực.
-- Đánh dấu tài liệu review overdue.
-- Thêm warning hoặc giới hạn sử dụng nếu rủi ro cao.
-- Tạo replacement/update plan có thời hạn.
+- Escalate to service owner/manager per policy.
+- Assign a qualified interim owner.
+- Flag document as review overdue.
+- Add warnings or restrict usage if risk is high.
+- Create a time-bound replacement/update plan.
 
-Không tự gia hạn review date chỉ để dashboard compliance đạt 100%.
+Never auto-extend review dates merely to hit 100% dashboard compliance.
 
-### 16.3. Tài liệu không còn được dùng
+### 16.3. Unused documents
 
-Usage thấp có thể do tài liệu không cần thiết hoặc do người dùng không tìm thấy. Trước khi retire, kiểm tra alert references, rare but critical failure modes, compliance requirements và drill schedule.
+Low usage may mean a document is unnecessary or that users cannot find it. Before retiring, check alert references, rare but critical failure modes, compliance requirements, and drill schedules.
 
-## 17. Đo sức khỏe của hệ thống tài liệu
+## 17. Measuring documentation system health
 
-Metrics giúp owner nhận biết tài liệu nào cần chú ý và governance có hoạt động không.
+Metrics help owners spot documents needing attention and verify whether governance works.
 
 ### 17.1. Coverage
 
-- Tỷ lệ critical service có runbook cho các alert/page chính.
-- Tỷ lệ incident type có playbook.
-- Tỷ lệ critical runbook có owner và backup owner.
-- Tỷ lệ tài liệu có link canonical từ alert/service catalog.
-- Tỷ lệ command/action có prerequisite và verification.
+- Ratio of critical services with runbooks for primary paging alerts.
+- Ratio of incident types with playbooks.
+- Ratio of critical runbooks with owner and backup owner.
+- Ratio of documents linked canonically from alerts/service catalogs.
+- Ratio of commands/actions with prerequisites and verification.
 
-### 17.2. Freshness và review compliance
+### 17.2. Freshness and review compliance
 
-- Tỷ lệ review đúng hạn theo criticality.
-- Số tài liệu overdue theo risk.
-- Tuổi trung vị của last review.
-- Tỷ lệ review có evidence/test.
-- Số broken links và stale references.
-- Số owner/contact không còn hợp lệ.
+- On-time review rate by criticality.
+- Count of overdue documents by risk.
+- Median age of last review.
+- Ratio of reviews with evidence/tests.
+- Count of broken links and stale references.
+- Count of invalid owners/contacts.
 
 ### 17.3. Usability
 
-- Thời gian tìm đúng runbook trong diễn tập.
-- Tỷ lệ responder hoàn thành task theo tài liệu.
-- Số bước phải hỏi tác giả để làm rõ.
-- Số lần dùng sai version.
-- Findings từ tabletop/game day.
-- Feedback của on-call sau incident.
+- Time to locate the right runbook in drills.
+- Ratio of responders completing tasks per documentation.
+- Steps requiring author clarification.
+- Instances of wrong version usage.
+- Tabletop/game-day findings.
+- Post-incident on-call feedback.
 
-### 17.4. Không tối ưu số liệu hình thức
+### 17.4. Do not optimize vanity numbers
 
-Một tài liệu được review đúng hạn nhưng không test không đồng nghĩa usable. Một tài liệu ít được mở có thể vẫn rất quan trọng cho sự cố hiếm. Đánh giá cùng criticality, evidence và outcome, không chỉ page views hoặc tỷ lệ review.
+A document reviewed on time without testing does not equal usable. A rarely opened document may still be vital for rare incidents. Evaluate alongside criticality, evidence, and outcomes—not just page views or review percentages.
 
-## 18. Ví dụ: quản lý runbook database failover
+## 18. Example: managing a database failover runbook
 
-**Bối cảnh giả định:** Runbook database failover được dùng trong incident production. Database chuyển từ asynchronous sang semi-synchronous replication; IAM role và dashboard cũng thay đổi.
+**Hypothetical context:** A database failover runbook is used during production incidents. The database migrates from asynchronous to semi-synchronous replication; IAM roles and dashboards also change.
 
-### 18.1. Rủi ro
+### 18.1. Risks
 
-- Lệnh promote cũ có thể chọn replica chưa đủ dữ liệu.
-- Người trực thiếu quyền xem replication status mới.
-- Dashboard link trỏ tới cluster cũ.
-- Owner trong trang tài liệu đã chuyển team.
-- Chưa có test cho fencing và split-brain prevention.
+- Old promote commands might pick a replica lacking sufficient data.
+- Responders lack permissions to view new replication status.
+- Dashboard links point to the old cluster.
+- Document owner has moved teams.
+- No tests exist for fencing and split-brain prevention.
 
-### 18.2. Quản lý thay đổi
+### 18.2. Change management
 
-1. Database Service Owner tạo documentation impact trong change request.
-2. Document Owner xác định runbook và playbook liên quan.
-3. Database maintainer cập nhật preconditions, replication checks, fencing và promote sequence.
-4. Security/IAM reviewer xác minh role mới và break-glass.
-5. On-call reviewer thực hiện walkthrough bằng account trực.
-6. DBA/Platform tổ chức failover drill trong môi trường kiểm soát.
-7. Approver xác nhận evidence và publish version mới.
-8. Alert annotations/service catalog cập nhật canonical link.
-9. Version cũ chuyển deprecated, ghi replacement link và ngày retire.
+1. Database Service Owner logs documentation impact in the change request.
+2. Document Owner identifies affected runbooks and playbooks.
+3. Database maintainer updates preconditions, replication checks, fencing, and promote sequence.
+4. Security/IAM reviewer verifies new roles and break-glass.
+5. On-call reviewer conducts a walkthrough with an on-call account.
+6. DBA/Platform runs a failover drill in a controlled environment.
+7. Approver verifies evidence and publishes the new version.
+8. Alert annotations/service catalog update canonical links.
+9. Old version transitions to deprecated with replacement link and retirement date.
 
 ### 18.3. Acceptance criteria
 
-- Người trực xác định được cluster/replication mode trước khi hành động.
-- Runbook chặn bước promote nếu prerequisite/fencing chưa đạt.
-- Dashboard và query mở được với quyền on-call.
-- Drill chứng minh không promote replica thiếu dữ liệu theo policy.
-- Có owner, backup owner, review date và change history.
+- Responders identify cluster/replication mode before acting.
+- Runbook blocks promote steps if prerequisites/fencing fail.
+- Dashboards and queries open under on-call permissions.
+- Drill proves no replica missing data per policy is promoted.
+- Owner, backup owner, review date, and change history exist.
 
-## 19. Ví dụ: playbook payment reconciliation
+## 19. Example: payment reconciliation playbook
 
-**Bối cảnh giả định:** Playbook xử lý payment timeout được cập nhật sau incident phát hiện unknown commit outcome và duplicate retry.
+**Hypothetical context:** A payment timeout playbook is updated after an incident revealed unknown commit outcomes and duplicate retries.
 
-### 19.1. Thay đổi cần quản lý
+### 19.1. Changes to manage
 
-- Thêm trạng thái pending/unknown.
-- Yêu cầu tra cứu theo logical operation ID và idempotency reference.
-- Thay đổi escalation tới Payment Owner.
-- Bổ sung cảnh báo không retry mù.
-- Liên kết reconciliation dashboard mới.
-- Thêm approval trước compensation/refund.
+- Add pending/unknown states.
+- Require lookups by logical operation ID and idempotency reference.
+- Change escalation to Payment Owner.
+- Add warnings against blind retries.
+- Link new reconciliation dashboards.
+- Add approval before compensation/refund.
 
-### 19.2. Review và publish
+### 19.2. Review and publish
 
-- Payment Owner xác nhận semantics provider/ledger.
-- Service Owner kiểm tra caller retry behavior.
-- Security/Data reviewer kiểm tra evidence handling và privacy.
-- Support Lead kiểm tra wording hướng dẫn khách hàng.
-- Incident Commander/approver xác nhận decision authority.
-- Tabletop mô phỏng timeout sau khi provider đã capture.
+- Payment Owner confirms provider/ledger semantics.
+- Service Owner checks caller retry behavior.
+- Security/Data reviewer checks evidence handling and privacy.
+- Support Lead checks customer guidance wording.
+- Incident Commander/approver confirms decision authority.
+- Tabletop simulates timeout after provider capture.
 
-### 19.3. Điều kiện review sớm
+### 19.3. Early review triggers
 
-- Provider đổi API/idempotency behavior.
-- Retention của provider references thay đổi.
-- Ledger schema hoặc state machine đổi.
-- Support workflow thay đổi.
-- Incident mới phát hiện duplicate side effect.
+- Provider changes API/idempotency behavior.
+- Retention of provider references changes.
+- Ledger schema or state machine changes.
+- Support workflow changes.
+- A new incident reveals duplicate side effects.
 
-## 20. Mẫu metadata cho runbook/playbook
+## 20. Metadata template for runbooks/playbooks
 
-YAML dưới đây là ví dụ metadata. Thay schema và các giá trị theo document registry của tổ chức.
+The YAML below is an example of metadata. Adapt schema and values to your organization's document registry.
 
 ```yaml
 document:
@@ -782,9 +782,9 @@ document:
       approved_by: "Database Operations Lead"
 ```
 
-Metadata không nên chứa secret hoặc thông tin nhạy cảm. Owner role, status và review date phải được cập nhật từ nguồn governance chuẩn.
+Metadata must not contain secrets or sensitive data. Owner role, status, and review dates must come from the canonical governance source.
 
-## 21. Mẫu change log và review record
+## 21. Change log and review record templates
 
 ### 21.1. Change log
 
@@ -830,174 +830,174 @@ review:
   next_review_due: "2027-02-20"
 ```
 
-Review result phải phản ánh đúng phần đã kiểm tra. Nếu finding critical chưa được xử lý, không publish/giữ active theo cách khiến responder nghĩ tài liệu đã an toàn.
+Review results must accurately reflect what was checked. If critical findings remain unresolved, do not publish/keep active in a way that misleads responders into thinking the document is safe.
 
-## 22. Quy trình review và publish
+## 22. Review and publish workflow
 
 ```mermaid
 flowchart TD
-    A["Incident, change hoặc lịch review tạo yêu cầu"] --> B["Document Owner xác định scope và criticality"]
-    B --> C["Author/Maintainer cập nhật canonical source"]
+    A["Incident, change or scheduled review triggers request"] --> B["Document Owner defines scope and criticality"]
+    B --> C["Author/Maintainer updates canonical source"]
     C --> D["Technical + Operational review"]
-    D --> E{"Findings critical đã xử lý?"}
-    E -->|Chưa| F["Giữ draft/in review; giao action owner"]
+    D --> E{"Critical findings resolved?"}
+    E -->|Not yet| F["Keep draft/in review; assign action owner"]
     F --> C
-    E -->|Rồi| G["Approval theo policy"]
-    G --> H["Publish version và change log"]
-    H --> I["Thông báo người dùng và cập nhật dependency links"]
-    I --> J["Walkthrough/drill hoặc post-publish verification"]
-    J --> K["Đặt next review date và theo dõi lifecycle"]
+    E -->|Yes| G["Approval per policy"]
+    G --> H["Publish version and change log"]
+    H --> I["Notify users and update dependency links"]
+    I --> J["Walkthrough/drill or post-publish verification"]
+    J --> K["Set next review date and track lifecycle"]
 ```
 
-Với thay đổi khẩn cấp, có thể có đường emergency approval riêng nhưng phải có audit trail và post-review.
+For emergency changes, a separate emergency approval path may exist, but must maintain an audit trail and post-review.
 
-## 23. Xử lý khi runbook sai trong lúc incident
+## 23. Handling an inaccurate runbook during an incident
 
-Nếu responder phát hiện hướng dẫn không đúng trong incident:
+If a responder discovers inaccurate guidance during an incident:
 
-1. Dừng tại bước có rủi ro; không tiếp tục dựa trên lệnh chưa xác minh.
-2. Thông báo IC và owner của tài liệu/service.
-3. Ghi version, bước, output và điều kiện thực tế.
-4. Tìm canonical source hoặc hướng dẫn đã được xác nhận thay thế.
-5. Chỉ thực hiện workaround khi authority và domain owner chấp thuận.
-6. Sau incident, tạo urgent documentation change và review evidence.
-7. Đánh dấu version lỗi/deprecated để ngăn người khác dùng tiếp.
+1. Stop at the risky step; do not continue on unverified commands.
+2. Notify the IC and document/service owner.
+3. Record version, step, output, and actual conditions.
+4. Find the canonical source or confirmed replacement guidance.
+5. Execute workarounds only with authority and domain owner approval.
+6. After the incident, open an urgent documentation change and review evidence.
+7. Mark the broken version as defective/deprecated to prevent others from using it.
 
-Không âm thầm sửa tài liệu đang được dùng trong incident mà không thông báo người tham gia. Thay đổi có thể làm các responder đang theo version cũ hiểu sai trạng thái.
+Do not silently edit a document actively being used in an incident without notifying participants. Changes can cause responders following the prior version to misread system state.
 
-## 24. Những lỗi thường gặp trong document governance
+## 24. Common mistakes in document governance
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better practice |
 |---|---|---|
-| Không có canonical source | Nhiều bản khác nhau | Chỉ định nguồn chuẩn và mirror read-only |
-| Owner là cá nhân đã rời team | Không ai duy trì | Owner theo role/team và backup |
-| Chỉ cập nhật modified date | Không biết nội dung đã được review chưa | Tách updated và reviewed |
-| Review chỉ đọc lướt | Lệnh/link/permission vẫn sai | Review evidence và walkthrough |
-| Một cadence cho mọi tài liệu | Critical runbook có thể stale lâu | Cadence theo risk và event trigger |
-| Review date được gia hạn tự động | Tạo cảm giác an toàn giả | Ghi kết quả và bằng chứng thực |
-| Version không có change log | Không biết điều gì đổi | Ghi impact và migration note |
-| Bản cũ không được retire | Responder mở nhầm | Banner, redirect và loại khỏi active search |
-| Alert link trỏ tới trang tạm | Không tìm được trong incident | Canonical stable URL |
-| Lệnh thiếu prerequisite/authority | Gây thao tác sai hoặc vượt quyền | Nêu scope, role, approval, stop condition |
-| Không test bằng account on-call | Link/permission có thể 403 | Kiểm tra bằng role thực tế |
-| Change không rà soát tài liệu | Architecture đổi nhưng runbook không đổi | Documentation impact trong change process |
-| Không có dependency map | Bỏ sót tài liệu liên quan | Theo dõi links và components phụ thuộc |
-| Chỉ số page views được dùng làm chất lượng | Tài liệu quan trọng ít dùng bị retire nhầm | Đo usability, criticality và drill outcomes |
-| Không thông báo version mới | Người trực tiếp tục dùng bản cũ | Change summary và acknowledgement khi cần |
-| Không có post-review cho emergency edit | Tài liệu tạm thành chuẩn không kiểm chứng | Đặt deadline và owner cho post-review |
+| No canonical source | Multiple diverging copies | Designate canonical source and read-only mirrors |
+| Owner is an individual who left the team | No one maintains it | Role/team owner and backup |
+| Updating only modified date | Unclear if content was reviewed | Separate updated and reviewed |
+| Skimming reviews | Commands/links/permissions stay broken | Evidence-backed reviews and walkthroughs |
+| One cadence for all documents | Critical runbooks go stale for long periods | Risk-based cadence and event triggers |
+| Auto-extending review dates | Creates false sense of safety | Record real test results and evidence |
+| Versions lacking change logs | Unclear what changed | Record impact and migration notes |
+| Old copies never retired | Responders open the wrong one | Banners, redirects, and remove from active search |
+| Alert links point to temporary pages | Unfindable during incidents | Canonical stable URLs |
+| Commands missing prerequisites/authority | Causes misoperation or exceeding authority | State scope, role, approval, stop conditions |
+| Not testing with on-call accounts | Links/permissions return 403 | Verify using real on-call roles |
+| Changes skip doc review | Architecture shifts while runbook lags | Documentation impact in change process |
+| No dependency map | Related docs missed | Track dependent links and components |
+| Using page views as quality metric | Critical rare docs mistakenly retired | Measure usability, criticality, and drill outcomes |
+| New versions unannounced | Responders keep using old copies | Change summary and acknowledgement when needed |
+| No post-review for emergency edits | Temporary text becomes unverified standard | Set deadline and owner for post-review |
 
-## 25. Tình huống thực hành
+## 25. Practice scenarios
 
-**Tình huống A — Owner đã chuyển team.** Runbook production vẫn ghi tên người cũ.
+**Scenario A — Owner moved teams.** Production runbook still lists the former owner's name.
 
-*Gợi ý:* Chỉ định owner role/team, backup owner và escalation; rà soát service ownership và cập nhật contact.
+*Hint:* Assign role/team owner, backup owner, and escalation; review service ownership and update contacts.
 
-**Tình huống B — CLI đổi parameter.** Runbook có lệnh cũ nhưng command vẫn chạy với behavior khác.
+**Scenario B — CLI parameter changed.** Runbook contains the old command, which still runs with different behavior.
 
-*Gợi ý:* Tạo urgent change, xác định version applicability, review command output và thông báo người trực; retire hướng dẫn cũ.
+*Hint:* Open an urgent change, define version applicability, review command output, and notify responders; retire old instructions.
 
-**Tình huống C — Có hai bản wiki và repository.**
+**Scenario C — Both wiki and repository copies exist.**
 
-*Gợi ý:* Chọn canonical source, đánh dấu mirror read-only, thêm version và redirect.
+*Hint:* Pick canonical source, mark mirror read-only, add version and redirect.
 
-**Tình huống D — Runbook critical quá hạn review.**
+**Scenario D — Critical runbook overdue for review.**
 
-*Gợi ý:* Đánh giá risk, owner xác nhận applicability, ưu tiên walkthrough; xử lý theo policy nếu chưa thể xác minh.
+*Hint:* Assess risk, have owner confirm applicability, prioritize walkthrough; handle per policy if unverifiable.
 
-**Tình huống E — Playbook được dùng trong incident nhưng không có approval authority.**
+**Scenario E — Playbook used in incident lacked approval authority.**
 
-*Gợi ý:* Bổ sung role/decision matrix, không tự cấp quyền trong tài liệu; review với IC và service owners.
+*Hint:* Add role/decision matrix without self-granting rights in the doc; review with IC and service owners.
 
-**Tình huống F — Một link dashboard bị 403 với on-call.**
+**Scenario F — Dashboard link returns 403 for on-call.**
 
-*Gợi ý:* Kiểm tra permission bằng account trực, cập nhật link/role và test sau publish.
+*Hint:* Check permissions with an on-call account, update link/role, and test post-publish.
 
-**Tình huống G — Architecture thay đổi nhưng lịch review còn bốn tháng.**
+**Scenario G — Architecture changed while review is four months away.**
 
-*Gợi ý:* Event-triggered review ngay; cadence định kỳ không thay thế change-trigger.
+*Hint:* Immediate event-triggered review; periodic cadence does not replace change triggers.
 
-**Tình huống H — Review pass nhưng không có bằng chứng.**
+**Scenario H — Review marked pass without evidence.**
 
-*Gợi ý:* Đổi review result thành blocked/needs evidence, thực hiện walkthrough hoặc test phù hợp.
+*Hint:* Switch review result to blocked/needs evidence, run appropriate walkthrough or test.
 
-**Tình huống I — Runbook cũ vẫn xuất hiện trong alert.**
+**Scenario I — Old runbook still surfaces in alerts.**
 
-*Gợi ý:* Cập nhật alert annotation/canonical link, deprecate bản cũ và test từ alert thực tế.
+*Hint:* Update alert annotation/canonical link, deprecate old version, and test from real alerts.
 
-**Tình huống J — Emergency edit trong incident.**
+**Scenario J — Emergency edit during incident.**
 
-*Gợi ý:* Ghi emergency change, authority, phạm vi, thông báo ngay và đặt post-review deadline.
+*Hint:* Log emergency change, authority, scope, notify immediately, and set post-review deadline.
 
-**Tình huống K — Tài liệu ít được dùng nhưng hướng dẫn restore dữ liệu.**
+**Scenario K — Rarely used doc guiding data restoration.**
 
-*Gợi ý:* Giữ criticality cao theo hậu quả, review và diễn tập theo risk; không retire chỉ dựa trên page views.
+*Hint:* Keep high criticality based on consequences, review and drill per risk; never retire based on page views alone.
 
-**Tình huống L — Một playbook có nhiều service owner.**
+**Scenario L — Playbook spans multiple service owners.**
 
-*Gợi ý:* Chọn coordinating owner, chỉ định owner từng nhánh và làm rõ authority của từng thao tác.
+*Hint:* Pick coordinating owner, assign branch owners, and clarify authority per operation.
 
-**Tình huống M — Một runbook có secret trong ví dụ lệnh.**
+**Scenario M — Runbook contains a secret in a command example.**
 
-*Gợi ý:* Xử lý như exposure theo policy, loại bỏ secret khỏi tài liệu, rotate nếu cần và chuyển sang secret manager reference.
+*Hint:* Handle as exposure per policy, remove secret from document, rotate if needed, and switch to secret manager references.
 
-**Tình huống N — Review phát hiện command destructive không có stop condition.**
+**Scenario N — Review finds destructive command lacking stop conditions.**
 
-*Gợi ý:* Giữ tài liệu ở trạng thái chưa được duyệt/đánh dấu warning, thiết kế prerequisite, approval, scope và recovery verification trước publish.
+*Hint:* Keep document unapproved/flagged with warning, design prerequisites, approval, scope, and recovery verification before publishing.
 
-**Tình huống O — Service version mới chạy song song version cũ.**
+**Scenario O — New service version running alongside old version.**
 
-*Gợi ý:* Ghi applicability, compatibility matrix và cách xác định runtime version; không phát hành một hướng dẫn mơ hồ cho cả hai.
+*Hint:* Document applicability, compatibility matrix, and how to identify runtime version; do not publish one vague guide for both.
 
-**Tình huống P — Owner không phản hồi review overdue.**
+**Scenario P — Owner unresponsive to overdue review.**
 
-*Gợi ý:* Escalate, chỉ định interim owner, đánh giá hạn chế sử dụng và ghi action có thời hạn; không tự gia hạn.
+*Hint:* Escalate, assign interim owner, evaluate restricting usage, and log time-bound action; never auto-extend.
 
-## 26. Checklist quản lý phiên bản, chủ sở hữu và lịch rà soát
+## 26. Checklist for managing versions, ownership, and review schedules
 
-**Định danh và nguồn chuẩn**
+**Identification and canonical source**
 
-- [ ] Có document ID ổn định, title và type rõ.
-- [ ] Canonical source được chỉ định.
-- [ ] Mirror/export được đánh dấu read-only và có version.
-- [ ] Scope service/environment/region/applicability rõ.
-- [ ] Link từ alert/service catalog/incident template hoạt động.
+- [ ] Stable document ID, clear title and type.
+- [ ] Canonical source designated.
+- [ ] Mirrors/exports marked read-only and versioned.
+- [ ] Service/environment/region/applicability scope clear.
+- [ ] Links from alerts/service catalogs/incident templates work.
 
-**Version và change**
+**Versioning and changes**
 
-- [ ] Có revision/version và change history.
-- [ ] Thay đổi có author, reviewer và approver phù hợp.
-- [ ] Breaking/behavioral changes có migration/deprecation note.
-- [ ] Version tài liệu tách khỏi version service/tool.
-- [ ] Emergency changes có audit trail và post-review.
+- [ ] Revision/version and change history present.
+- [ ] Changes have appropriate author, reviewer, and approver.
+- [ ] Breaking/behavioral changes have migration/deprecation notes.
+- [ ] Document version separated from service/tool version.
+- [ ] Emergency changes have audit trails and post-reviews.
 
-**Ownership và lifecycle**
+**Ownership and lifecycle**
 
-- [ ] Có document owner theo role/team và backup owner.
-- [ ] Technical maintainer, operational reviewer và approver được xác định.
-- [ ] Lifecycle status hiển thị rõ.
-- [ ] Deprecated/retired có replacement link hoặc lý do.
-- [ ] Bản cũ không xuất hiện như hướng dẫn active.
+- [ ] Document owner by role/team and backup owner present.
+- [ ] Technical maintainer, operational reviewer, and approver defined.
+- [ ] Lifecycle status prominently displayed.
+- [ ] Deprecated/retired docs have replacement links or rationale.
+- [ ] Old copies do not surface as active guidance.
 
-**Review**
+**Reviews**
 
-- [ ] Criticality/risk được phân loại.
-- [ ] Cadence có rationale và phù hợp policy.
-- [ ] Event-triggered review được kích hoạt sau incident/change/drill.
-- [ ] Review kiểm tra nội dung, lệnh, links, permission và dependency.
-- [ ] Có evidence, result, findings, owner và next review date.
-- [ ] Overdue được xử lý theo risk, không tự gia hạn.
+- [ ] Criticality/risk classified.
+- [ ] Cadence has rationale and aligns with policy.
+- [ ] Event-triggered reviews activate after incidents/changes/drills.
+- [ ] Reviews inspect content, commands, links, permissions, and dependencies.
+- [ ] Evidence, results, findings, owners, and next review dates recorded.
+- [ ] Overdue items handled per risk, never auto-extended.
 
-**Usability và safety**
+**Usability and safety**
 
-- [ ] Responder tìm được tài liệu trong incident workflow.
-- [ ] Command có prerequisite, authority, expected output và stop condition.
-- [ ] Secret/PII không nằm trong tài liệu.
-- [ ] Runbook được walkthrough/test bằng role thực tế.
-- [ ] Critical playbook được tabletop/game day khi phù hợp.
-- [ ] Feedback từ incident và diễn tập quay lại backlog cải tiến.
+- [ ] Responders can locate documents within the incident workflow.
+- [ ] Commands include prerequisites, authority, expected output, and stop conditions.
+- [ ] No secrets/PII in documents.
+- [ ] Runbooks walked through/tested using real roles.
+- [ ] Critical playbooks tabletopped/game-dayed where appropriate.
+- [ ] Feedback from incidents and drills feeds back into improvement backlog.
 
-## Ghi nhớ
+## Takeaway
 
-**Runbook/playbook chỉ đáng tin khi có nguồn chuẩn, version truy vết được, owner chịu trách nhiệm và review có bằng chứng.** Phân loại criticality để chọn cadence; review ngay khi incident, drill, architecture, permission, tooling hoặc ownership thay đổi; kiểm tra cả nội dung lẫn khả năng thực thi; thông báo version mới; retire bản cũ để responder không dùng nhầm.
+**A runbook/playbook is only trustworthy when it has a canonical source, traceable versions, an accountable owner, and evidence-backed reviews.** Classify criticality to choose cadence; review immediately whenever incidents, drills, architecture, permissions, tooling, or ownership change; verify both content and executability; announce new versions; retire old copies so responders do not misuse them.
 
-Đừng coi một timestamp mới là bằng chứng tài liệu đã được kiểm tra. Hãy ghi rõ ai review, review phần nào, test bằng cách nào, kết quả và findings còn mở. Khi tài liệu được quản lý như một operational control có vòng đời, đội ứng cứu có thể tìm đúng hướng dẫn, hiểu giới hạn và hành động nhất quán ngay cả khi người viết ban đầu không còn trực.
+Do not treat a fresh timestamp as proof a document was verified. Record who reviewed it, which parts were reviewed, how it was tested, the results, and any open findings. When documentation is managed as an operational control with a lifecycle, response teams can locate the right guidance, understand bounds, and act consistently even when the original author is no longer on-call.

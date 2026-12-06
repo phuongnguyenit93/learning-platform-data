@@ -1,252 +1,252 @@
-# Hướng dẫn giải pháp tạm thời có điều kiện và giới hạn rõ ràng
+# Guiding Conditional Workarounds with Clear Limits
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **workaround (giải pháp tạm thời)** với mitigation, recovery, rollback, business continuity và cách xử lý thủ công.
-2. Đánh giá một workaround theo tác động, rủi ro, tính an toàn, tính toàn vẹn dữ liệu, khả năng đảo ngược và nhóm người dùng đủ điều kiện.
-3. Viết hướng dẫn có điều kiện rõ ràng: ai được dùng, trong tình huống nào, thao tác nào được phép, giới hạn nào phải tuân thủ và khi nào phải dừng.
-4. Xác định giới hạn về thời gian, số lượng, tần suất, vùng, phiên bản, quyền truy cập, giá trị giao dịch và khả năng hỗ trợ.
-5. Thiết lập owner, approval, monitoring, audit, expiry, rollback và tiêu chí quay lại quy trình chuẩn.
-6. Truyền đạt workaround riêng cho người dùng cuối, merchant, enterprise customer, partner/API consumer và Customer Support bằng ngôn ngữ phù hợp.
-7. Nhận biết khi nào **không có workaround an toàn**, cách nói rõ điều đó và cách đưa người dùng tới lựa chọn hỗ trợ hoặc quy trình dự phòng đã được phê duyệt.
-8. Xử lý hướng dẫn đã lỗi thời, workaround thất bại, tác động ngoài dự kiến, dữ liệu không nhất quán hoặc người dùng tiếp tục làm theo hướng dẫn cũ.
-9. Đo hiệu quả và rủi ro của workaround, kết thúc đúng hạn và chuyển bài học thành cải tiến runbook/postmortem không đổ lỗi.
+1. Distinguish a **workaround** from mitigation, recovery, rollback, business continuity, and manual processing.
+2. Evaluate a workaround across impact, risk, safety, data integrity, reversibility, and eligible user groups.
+3. Write clear conditional guidance: who may use it, under what situation, which actions are allowed, which limits must be obeyed, and when to stop.
+4. Define limits across time, volume, frequency, region, version, access permissions, transaction value, and support capacity.
+5. Establish owners, approvals, monitoring, audits, expiry, rollback, and criteria for returning to standard workflows.
+6. Communicate workarounds separately for end users, merchants, enterprise customers, partner/API consumers, and Customer Support in appropriate language.
+7. Recognize when **no safe workaround exists**, how to communicate that clearly, and how to route users to approved support or backup options.
+8. Handle outdated guidance, failing workarounds, unexpected side effects, inconsistent data, or users continuing to follow old instructions.
+9. Measure workaround effectiveness and risk, retire them on time, and turn lessons into runbook/blameless postmortem improvements.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **cách hướng dẫn người dùng áp dụng một giải pháp tạm thời đã được đánh giá và phê duyệt**, với điều kiện, giới hạn và cách dừng rõ ràng.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, severity classification, and Incident Command organization to investigation, mitigation, and recovery verification; alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **how to guide users to apply a vetted, approved temporary workaround**, with explicit conditions, limits, and stop rules.
 
-> **Nguyên tắc:** Workaround là một phương án có phạm vi và thời hạn, không phải cách sửa lỗi vĩnh viễn. Một hướng dẫn chỉ được phát khi người có trách nhiệm đã xác nhận nó an toàn cho đúng nhóm, đúng tình huống và đúng dữ liệu. Nếu chưa có phương án đủ an toàn, phải nói rõ chưa có workaround được phê duyệt và cung cấp kênh hỗ trợ phù hợp.
+> **Principle:** A workaround is a scoped, time-bounded option, not a permanent fix. Instructions may be released only once accountable roles confirm they are safe for the exact group, situation, and data. If no sufficiently safe option exists, state clearly that no approved workaround is available and provide appropriate support channels.
 
-Tên dịch vụ, ID, mốc giờ, số liệu, ngưỡng, hành động và tổ chức trong bài là **ví dụ giả định phục vụ đào tạo**. Không xem ví dụ là hướng dẫn vận hành trực tiếp, policy mặc định hay quyền tự phê duyệt. Workaround thực tế phải được service owner và các chuyên gia liên quan kiểm chứng theo hệ thống, hợp đồng, bảo mật, dữ liệu và quy trình của tổ chức.
+Service names, IDs, timestamps, metrics, thresholds, actions, and organizations in this lesson are **hypothetical training examples**. Do not treat examples as direct operational instructions, default policies, or self-approval authority. Real workarounds must be verified by service owners and relevant specialists against your systems, contracts, security, data, and organizational procedures.
 
 ---
 
-## 1. Workaround là gì và giải quyết vấn đề nào?
+## 1. What Is a Workaround and What Problem Does It Solve?
 
-Workaround là một cách thao tác thay thế, tạm thời giúp người dùng hoàn thành một phần công việc hoặc giảm ảnh hưởng khi quy trình chuẩn đang bị gián đoạn. Nó có thể là một đường đi khác trong sản phẩm, một phương án xử lý được hỗ trợ, một kênh thay thế hoặc một quy trình thủ công có kiểm soát.
+A workaround is a temporary, alternative way to operate that helps users complete part of their work or reduce impact while the standard path is disrupted. It may be an alternate product flow, a supported handling option, an alternate channel, or a controlled manual procedure.
 
-Ví dụ:
-- Dùng giao diện web thay cho ứng dụng mobile khi chỉ phiên bản mobile bị ảnh hưởng và web đã được xác minh.
-- Tạm thời xuất báo cáo theo một định dạng khác nếu chức năng export chính gặp lỗi.
-- Liên hệ support qua kênh xác thực để kiểm tra một giao dịch có trạng thái chưa rõ.
-- Dùng một endpoint hoặc quy trình partner đã được phê duyệt trong khi endpoint chính bị suy giảm.
-- Tạm hoãn một thao tác không thể xác minh an toàn cho đến khi có hướng dẫn mới.
+Examples:
+- Using the web UI instead of the mobile app when only the mobile client is affected and web is verified.
+- Temporarily exporting reports in another format when the primary export fails.
+- Contacting support via an authenticated channel to check a transaction with an unclear status.
+- Using an approved partner endpoint or procedure while the primary endpoint is degraded.
+- Temporarily pausing an operation whose safety cannot be verified until updated instructions arrive.
 
-Workaround có thể giúp duy trì một phần hoạt động, nhưng không nhất thiết khôi phục dịch vụ, loại bỏ nguyên nhân hoặc xử lý mọi hậu quả.
+A workaround can sustain partial operations, yet does not necessarily restore the service, remove root cause, or resolve all consequences.
 
-### 1.1. Workaround khác mitigation và recovery
+### 1.1. Workaround Differs from Mitigation and Recovery
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Objective | Example |
 | --- | --- | --- |
-| **Workaround** | Hướng dẫn người dùng một cách thay thế có điều kiện | Người dùng đủ điều kiện chuyển sang web trong thời gian mobile lỗi. |
-| **Mitigation** | Giảm mức độ hoặc phạm vi ảnh hưởng của incident | Ops chuyển traffic khỏi một pool đang lỗi. |
-| **Recovery** | Khôi phục hành trình/dịch vụ theo tiêu chí đã định nghĩa | Checkout end-to-end đạt các kiểm tra cần thiết. |
-| **Rollback** | Đưa thay đổi/hệ thống về một phiên bản hoặc trạng thái trước | Rollback release gây regression theo change procedure. |
-| **Business continuity** | Duy trì hoạt động thiết yếu trong thời gian gián đoạn | Quy trình dự phòng có phê duyệt cho một nghiệp vụ trọng yếu. |
-| **Manual processing** | Người có quyền xử lý một phần công việc bằng quy trình thủ công | Support/Operations xử lý case theo checklist và audit. |
-| **Permanent fix** | Loại bỏ nguyên nhân hoặc sửa lỗi lâu dài | Phát hành bản sửa đã được kiểm thử và triển khai. |
+| **Workaround** | Guide users through a conditional alternative | Eligible users switch to web while mobile fails. |
+| **Mitigation** | Reduce incident severity or scope | Ops shifts traffic off an unhealthy pool. |
+| **Recovery** | Restore journey/service per defined criteria | End-to-end Checkout passes required checks. |
+| **Rollback** | Return a change/system to a prior version or state | Roll back a regressing release per change procedure. |
+| **Business continuity** | Sustain critical operations during disruption | Approved backup procedure for a vital business workflow. |
+| **Manual processing** | Authorized staff execute work manually | Support/Operations processes cases via checklist and audit. |
+| **Permanent fix** | Eliminate root cause or fix bug long-term | Ship tested, deployed code/config fix. |
 
-Các hoạt động này có thể bổ trợ nhau. Workaround không phải lúc nào cũng là mitigation kỹ thuật; mitigation không tự động tạo ra một workaround an toàn cho người dùng.
+These activities complement one another. A workaround is not always a technical mitigation; a technical mitigation does not automatically produce a safe user workaround.
 
-### 1.2. Workaround không phải lời mời tự thử nghiệm
+### 1.2. A Workaround Is Not an Invitation to Experiment
 
-Một câu như “hãy thử đổi trình duyệt, retry nhiều lần hoặc dùng endpoint khác” có thể tạo thêm lỗi nếu chưa hiểu tác động. Không phát hướng dẫn dựa trên suy đoán hoặc mẹo chưa được kiểm chứng.
+Copy like "try switching browsers, retrying several times, or hitting another endpoint" can compound errors without understanding side effects. Never publish unverified tips or guesswork.
 
-Một workaround cần có:
-- Tình huống áp dụng.
-- Nhóm được phép áp dụng.
-- Điều kiện trước khi bắt đầu.
-- Các bước đã được xác minh.
-- Giới hạn và rủi ro.
-- Điều kiện dừng.
-- Kênh hỗ trợ khi thất bại.
-- Owner và thời điểm hết hiệu lực.
+A workaround requires:
+- Applicable scenario.
+- Eligible audience.
+- Pre-start checks.
+- Verified steps.
+- Limits and risks.
+- Stop conditions.
+- Support path upon failure.
+- Owner and expiration time.
 
-### 1.3. Workaround có thể không tồn tại
+### 1.3. Sometimes No Workaround Exists
 
-Có những incident mà mọi đường thay thế đều có rủi ro không chấp nhận được. Ví dụ transaction state chưa rõ, data integrity có nguy cơ, hệ thống identity có tín hiệu bảo mật bất thường hoặc quy trình dự phòng chưa được thử nghiệm.
+In some incidents, every alternative carries unacceptable risk—for instance, unclear transaction states, data integrity hazards, anomalous security signals in identity systems, or untested backup workflows.
 
-Trong trường hợp đó, hướng dẫn đúng là tạm dừng thao tác bị ảnh hưởng, giữ nguyên thông tin cần thiết và liên hệ kênh hỗ trợ được xác thực nếu cần. Không cần tạo workaround chỉ để thông điệp có một bước hành động.
+In those cases, the right instruction is to pause the affected action, preserve necessary details, and reach out via authenticated support if needed. Never invent a workaround just so an update has an action step.
 
-## 2. Xác định đúng vấn đề và nhóm người dùng
+## 2. Identifying the Right Problem and User Group
 
-Trước khi chọn workaround, xác định chính xác ai đang gặp vấn đề và phần nào của hành trình bị ảnh hưởng. Hướng dẫn quá rộng có thể làm người dùng đang hoạt động bình thường chuyển sang một đường kém an toàn hoặc tạo tải không cần thiết.
+Before selecting a workaround, pinpoint who has the issue and which part of the journey fails. Overbroad advice pushes healthy users onto riskier paths or adds unnecessary load.
 
-### 2.1. Xác định phạm vi
+### 2.1. Bounding the Scope
 
-Kiểm tra:
-- Sản phẩm/dịch vụ và component.
-- Hành trình người dùng cụ thể.
-- Region, tenant hoặc nhóm khách hàng.
-- Web/mobile/API và phiên bản liên quan.
-- Loại thao tác hoặc giao dịch.
-- Thời điểm và điều kiện xảy ra.
-- Lỗi ảnh hưởng availability, latency, correctness hay dữ liệu.
-- Nhóm đã được xác minh không bị ảnh hưởng, nếu có đủ bằng chứng.
+Check:
+- Product/service and component.
+- Specific user journey.
+- Region, tenant, or customer group.
+- Web/mobile/API and relevant versions.
+- Operation or transaction type.
+- Timing and trigger conditions.
+- Whether failure hits availability, latency, correctness, or data.
+- Groups verified unaffected, if backed by sufficient evidence.
 
-### 2.2. Phân đoạn người dùng
+### 2.2. Segmenting Users
 
-Một workaround có thể chỉ áp dụng cho:
-- Người dùng web, không áp dụng mobile.
-- Một region cụ thể.
-- Merchant có cấu hình/contract nhất định.
-- Partner dùng API version đã được kiểm tra.
-- Một nhóm transaction có trạng thái xác định.
-- Người dùng đã đăng nhập hoặc có quyền thực hiện thao tác.
-- Một loại báo cáo hoặc định dạng dữ liệu cụ thể.
+A workaround might apply only to:
+- Web users, excluding mobile.
+- One specific region.
+- Merchants with particular configs/contracts.
+- Partners on a tested API version.
+- Transactions in a known state.
+- Signed-in users with required permissions.
+- A specific report type or data format.
 
-Không viết “tất cả khách hàng hãy chuyển sang web” nếu chỉ một phiên bản mobile bị ảnh hưởng hoặc chưa kiểm tra khả năng chịu tải của web.
+Never write "all customers should switch to web" if only one mobile release fails or web capacity remains untested.
 
-### 2.3. Ví dụ phân đoạn
+### 2.3. Segmentation Example
 
-| Segment | Tình trạng giả định | Workaround có thể đánh giá |
+| Segment | Hypothetical status | Workaround candidate |
 | --- | --- | --- |
-| Checkout Web APAC | Hành trình đạt end-to-end | Có thể tiếp tục dùng theo scope đã xác minh. |
-| Checkout Mobile v5.x APAC | Một số request timeout | Chỉ xem xét web alternative sau khi xác minh transaction state và capacity. |
-| Partner callback P1 | Queue backlog | Dùng quy trình partner đã duyệt; không tự tăng retry. |
-| Giao dịch timeout, trạng thái chưa rõ | Có thể đã commit | Không retry theo hướng dẫn chung; kiểm tra qua kênh xác thực. |
-| Reporting export | Export CSV lỗi, dashboard còn hoạt động | Có thể dùng dashboard hoặc định dạng thay thế nếu dữ liệu/permission đúng. |
+| Checkout Web APAC | Journey passes end-to-end | May continue using within verified scope. |
+| Checkout Mobile v5.x APAC | Some requests time out | Consider web alternative only after checking transaction state and capacity. |
+| Partner callback P1 | Queue backlog | Follow approved partner workflow; do not increase retries. |
+| Timed-out transactions, unclear state | May have committed | Do not retry via general advice; check via authenticated channel. |
+| Reporting export | CSV export fails, dashboard works | Consider dashboard or alternate format if data/permissions match. |
 
-Đây là ví dụ minh họa. Trạng thái và lựa chọn thực tế cần bằng chứng và approval.
+Illustrative example only. Real status and options require evidence and approval.
 
-## 3. Đánh giá an toàn trước khi phát workaround
+## 3. Safety Assessment Before Publishing a Workaround
 
-Một phương án thuận tiện chưa chắc an toàn. Đánh giá cả tác động trực tiếp, tác động phụ và khả năng khôi phục nếu workaround thất bại.
+A convenient option is not automatically safe. Evaluate direct effects, side effects, and recovery if the workaround itself fails.
 
-### 3.1. Các chiều đánh giá
+### 3.1. Assessment Dimensions
 
-**Availability:** Workaround có thực sự giúp hoàn thành hành trình hay chỉ chuyển lỗi sang một component khác?
+**Availability:** Does the workaround actually complete the journey, or merely shift failure to another component?
 
-**Data integrity:** Có nguy cơ ghi trùng, mất dữ liệu, đọc dữ liệu stale, sai thứ tự hoặc tạo trạng thái không nhất quán?
+**Data integrity:** Could it create duplicate records, data loss, stale reads, out-of-order writes, or inconsistent state?
 
-**Security and privacy:** Có làm yếu authentication, authorization, encryption, audit hoặc tiết lộ dữ liệu không?
+**Security and privacy:** Does it weaken authentication, authorization, encryption, auditability, or expose data?
 
-**Financial/business correctness:** Có thể tạo duplicate charge, double order, sai giá trị, sai settlement hoặc bỏ qua kiểm soát nghiệp vụ?
+**Financial/business correctness:** Could it cause duplicate charges, double orders, wrong totals, settlement errors, or skipped business controls?
 
-**Capacity:** Đường thay thế có đủ tải nếu nhiều người cùng chuyển sang?
+**Capacity:** Can the alternate path handle load if many users switch simultaneously?
 
-**Reversibility:** Có thể dừng, hoàn tác hoặc quay lại trạng thái trước không?
+**Reversibility:** Can it be halted, undone, or returned to prior state?
 
-**Supportability:** Người dùng có thể thực hiện đúng? Support có đủ khả năng xử lý case phát sinh?
+**Supportability:** Can users follow it accurately? Can Support handle resulting cases?
 
-**Accessibility:** Người dùng có thiết bị, ngôn ngữ, quyền và khả năng tiếp cận cần thiết?
+**Accessibility:** Do users have required devices, languages, permissions, and accessibility support?
 
-**Compliance/contract:** Phương án có phù hợp nghĩa vụ hợp đồng, lưu trữ, quyền riêng tư và policy?
+**Compliance/contract:** Does it respect contractual obligations, retention, privacy, and policies?
 
-### 3.2. Bảng đánh giá rủi ro
+### 3.2. Risk Assessment Table
 
-| Câu hỏi | Bằng chứng cần có | Nếu chưa rõ |
+| Question | Required evidence | If unclear |
 | --- | --- | --- |
-| Người dùng có thể làm sai thao tác không? | Test với đúng role/flow, hướng dẫn được review | Không phát hướng dẫn rộng. |
-| Có thể tạo duplicate transaction không? | Idempotency, transaction lookup, audit behavior | Không khuyên retry hoặc submit lại. |
-| Dữ liệu có thể stale hoặc sai không? | Data freshness, reconciliation, owner xác nhận | Nêu giới hạn hoặc không dùng workaround. |
-| Có bỏ qua kiểm soát bảo mật không? | Security review, access model, logging | Không hạ security control để khôi phục tiện lợi. |
-| Đường thay thế có đủ capacity không? | Load/capacity evidence, rate limits | Giới hạn audience/volume hoặc không phát. |
-| Có thể rollback không? | Runbook, owner, trigger, test | Không phát nếu không có cách dừng an toàn. |
-| Support có xử lý được không? | Macro, staffing, escalation, secure channel | Chuẩn bị support trước khi thông báo. |
-| Có tác động hợp đồng/pháp lý? | Review từ authority thích hợp | Chờ review hoặc dùng thông điệp đã được phép. |
+| Could users execute steps wrong? | Tested with real role/flow; copy reviewed | Do not publish broadly. |
+| Could it cause duplicate transactions? | Idempotency, lookup tools, audit behavior | Never advise retries or resubmissions. |
+| Could data be stale or wrong? | Data freshness, reconciliation, owner sign-off | State limits or withhold workaround. |
+| Does it bypass security controls? | Security review, access model, logging | Never lower security controls for convenience. |
+| Does the alternate path have capacity? | Load/capacity evidence, rate limits | Restrict audience/volume or withhold. |
+| Can it be rolled back? | Runbook, owner, triggers, tests | Do not release without safe stop plan. |
+| Can Support handle it? | Macros, staffing, escalations, secure channel | Ready Support before announcing. |
+| Any contractual/legal impact? | Review by relevant authority | Wait for review or use permitted copy. |
 
-### 3.3. Không hạ thấp bảo mật để tạo workaround
+### 3.3. Never Weaken Security for a Workaround
 
-Không hướng dẫn người dùng:
-- Tắt MFA hoặc certificate validation.
-- Chia sẻ password, token, API key hoặc session cookie.
-- Gửi dữ liệu cá nhân qua kênh công khai.
-- Dùng tài khoản chung hoặc quyền vượt mức.
-- Bỏ qua approval hoặc audit.
-- Kết nối tới endpoint không được xác thực.
-- Tắt kiểm tra TLS hoặc security feature.
+Never instruct users to:
+- Disable MFA or certificate validation.
+- Share passwords, tokens, API keys, or session cookies.
+- Send personal data over public channels.
+- Use shared accounts or over-privileged roles.
+- Skip approvals or audit trails.
+- Connect to unauthenticated endpoints.
+- Turn off TLS checks or security features.
 
-Nếu quy trình chuẩn bị lỗi, phải dùng phương án thay thế đã được Security/Service Owner phê duyệt, không tự tạo đường vòng làm yếu kiểm soát.
+If standard workflows break, use alternatives approved by Security/Service Owners—never ad-hoc shortcuts weakening controls.
 
-## 4. Phân loại workaround theo mức kiểm soát
+## 4. Classifying Workarounds by Control Level
 
-Workaround càng có ảnh hưởng tới dữ liệu, quyền hoặc nghiệp vụ thì càng cần mức kiểm soát cao.
+The greater a workaround's impact on data, permissions, or business logic, the stricter the controls required.
 
-| Loại | Ví dụ | Kiểm soát cần cân nhắc |
+| Type | Example | Controls to consider |
 | --- | --- | --- |
-| **Informational** | Xem trạng thái ở một trang khác đã xác minh | Nguồn chuẩn, timestamp, scope. |
-| **Alternative user path** | Dùng web thay mobile | Eligibility, capacity, UX, transaction safety. |
-| **Configuration change** | Chọn một cấu hình được hỗ trợ | Owner, version, validation, rollback. |
-| **Operational manual process** | Support xử lý case theo checklist | Role, dual control nếu cần, audit, reconciliation. |
-| **Partner/API alternative** | Dùng endpoint/version được hỗ trợ | Contract, semantics, rate limits, technical owner. |
-| **Data correction/replay** | Reprocess event hoặc reconcile record | Data owner, idempotency, approval, audit, recovery plan. |
-| **Security-sensitive exception** | Một ngoại lệ kiểm soát truy cập | Security authority, policy và phê duyệt riêng; không hướng dẫn tự làm. |
+| **Informational** | View status on another verified page | Canonical source, timestamp, scope. |
+| **Alternative user path** | Use web instead of mobile | Eligibility, capacity, UX, transaction safety. |
+| **Configuration change** | Select a supported setting | Owner, version, validation, rollback. |
+| **Operational manual process** | Support handles cases via checklist | Role, dual control if needed, audit, reconciliation. |
+| **Partner/API alternative** | Use a supported endpoint/version | Contract, semantics, rate limits, technical owner. |
+| **Data correction/replay** | Reprocess events or reconcile records | Data owner, idempotency, approval, audit, recovery plan. |
+| **Security-sensitive exception** | Access control exception | Security authority, policy, separate approval; never self-service. |
 
-Không xếp workaround chỉ theo mức dễ thực hiện. Hãy xét hậu quả nếu người dùng hiểu sai hoặc áp dụng ngoài phạm vi.
+Do not rank workarounds merely by ease of execution. Weigh consequences if users misread them or apply them out of scope.
 
-## 5. Xác định eligibility: ai được dùng và ai không được dùng?
+## 5. Defining Eligibility: Who May and May Not Use It?
 
-Mỗi workaround cần tiêu chí đủ điều kiện và loại trừ. Người dùng không nên tự suy luận rằng hướng dẫn áp dụng cho mọi tài khoản hoặc giao dịch.
+Every workaround needs clear inclusion and exclusion criteria. Users must never guess whether instructions apply to their account or transaction.
 
-### 5.1. Eligibility checklist
+### 5.1. Eligibility Checklist
 
-- Region/tenant/contract có nằm trong scope?
-- Người dùng đang ở đúng phiên bản hoặc trạng thái tài khoản?
-- Hành trình có điều kiện tiên quyết nào?
-- Thao tác có đang ở trạng thái pending/unknown không?
-- Người dùng có quyền thực hiện không?
-- Có giới hạn về giá trị, số lượng, tần suất hoặc thời gian?
-- Có yêu cầu dùng kênh xác thực?
-- Có trường hợp nào phải dừng và liên hệ Support?
+- Are region/tenant/contract inside scope?
+- Is the user on the right version or account state?
+- Does the journey have prerequisites?
+- Is the action currently in pending/unknown state?
+- Does the user hold required permissions?
+- Are there limits on value, count, frequency, or time?
+- Is an authenticated channel required?
+- Which conditions require stopping and contacting Support?
 
-### 5.2. Ví dụ eligibility cho workaround web thay mobile
+### 5.2. Eligibility Example: Web-Instead-of-Mobile Workaround
 
-Có thể xem xét phát hướng dẫn khi:
-- Lỗi đã được xác định giới hạn ở mobile client trong scope cụ thể.
-- Web flow đã được kiểm thử end-to-end.
-- Capacity web đã được đánh giá.
-- Người dùng có thể xác định transaction trước khi thử lại.
-- Các role/permission và dữ liệu trên web tương đương theo nghiệp vụ.
-- Support có hướng dẫn xử lý case ngoại lệ.
+Consider publishing when:
+- Errors are confirmed isolated to the mobile client in scope.
+- Web flow passed end-to-end tests.
+- Web capacity has been evaluated.
+- Users can verify transaction state before trying again.
+- Roles/permissions and data match across web functionally.
+- Support has macros for exception cases.
 
-Không áp dụng khi:
-- Giao dịch mobile có kết quả chưa rõ và chưa được tra cứu.
-- Tài khoản/tenant không có quyền dùng web flow.
-- Web cũng đang suy giảm hoặc có nguy cơ quá tải.
-- Người dùng cần thực hiện thao tác chỉ có trên mobile.
-- Security/Payments owner chưa xác nhận hướng dẫn.
+Do not apply when:
+- Mobile transaction outcome is unclear and unchecked.
+- Account/tenant lacks web flow access.
+- Web is also degraded or risks overload.
+- User needs a mobile-only feature.
+- Security/Payments owners have not cleared the guidance.
 
-### 5.3. Nói rõ ai không nên dùng
+### 5.3. State Explicitly Who Should Not Use It
 
-Một thông điệp tốt không chỉ nêu đối tượng áp dụng mà còn nói rõ trường hợp loại trừ. Ví dụ:
+Good copy clarifies exclusions as well as eligibility. For example:
 
-> “Hướng dẫn này chỉ áp dụng cho người dùng có thể đăng nhập vào Merchant Portal trên web. Nếu giao dịch trước đó đang hiển thị Pending hoặc bạn không xác định được kết quả, không gửi lại yêu cầu; hãy liên hệ Support qua kênh xác thực.”
+> "This guidance applies only to users who can sign into the Merchant Portal on the web. If your previous transaction shows Pending or an unclear result, do not resubmit; contact Support via an authenticated channel."
 
-## 6. Đặt giới hạn rõ ràng
+## 6. Setting Explicit Limits
 
-Giới hạn làm cho workaround có thể kiểm soát được. Không dùng các từ mơ hồ như “tạm thời”, “thử một lúc” hoặc “nếu cần” mà không giải thích.
+Clear limits keep workarounds controllable. Avoid vague words like "temporarily," "try a couple times," or "if needed" without specifics.
 
-### 6.1. Các loại giới hạn
+### 6.1. Types of Limits
 
-| Loại giới hạn | Câu hỏi cần trả lời |
+| Limit type | Question to answer |
 | --- | --- |
-| **Time window** | Hướng dẫn có hiệu lực từ khi nào đến khi nào? |
-| **Volume** | Mỗi người/tenant được thực hiện tối đa bao nhiêu lần hoặc record? |
-| **Rate/frequency** | Có khoảng chờ hoặc rate limit không? |
-| **Value** | Có giới hạn giá trị giao dịch hoặc kích thước file? |
-| **Scope** | Region, component, version, tenant nào? |
-| **Role** | Ai có quyền thực hiện? |
-| **Data** | Loại dữ liệu nào được phép xử lý? |
-| **Channel** | Kênh nào được phép dùng? |
-| **Retry** | Có được retry không, trong điều kiện nào, ai xác nhận? |
-| **Expiry** | Sự kiện hoặc thời điểm nào làm hướng dẫn hết hiệu lực? |
+| **Time window** | From when until when is this valid? |
+| **Volume** | How many attempts or records max per user/tenant? |
+| **Rate/frequency** | Is there a cooldown or rate limit? |
+| **Value** | Are there transaction value or file size caps? |
+| **Scope** | Which region, component, version, tenant? |
+| **Role** | Who has authority to execute? |
+| **Data** | Which data types may be processed? |
+| **Channel** | Which channels are permitted? |
+| **Retry** | Is retry permitted, under what terms, verified by whom? |
+| **Expiry** | Which event or timestamp invalidates the guidance? |
 
-Không tự đặt số lượng hoặc thời gian nếu chưa có đánh giá capacity, data và policy. Nếu không có giới hạn định lượng được phê duyệt, không tự thêm một con số cho có vẻ cụ thể.
+Never invent counts or durations without capacity, data, and policy checks. Without approved quantitative limits, do not make up numbers just to sound precise.
 
-### 6.2. Phân biệt hard limit và guidance
+### 6.2. Hard Limits vs. Guidance
 
-- **Hard limit:** giới hạn được hệ thống/policy thực thi, không được vượt.
-- **Operational limit:** giới hạn do service owner đặt để kiểm soát rủi ro.
-- **Guidance:** lời khuyên giúp người dùng thao tác đúng, không phải cơ chế bảo đảm.
-- **Stop condition:** điều kiện phải dừng ngay và chuyển sang kênh hỗ trợ.
+- **Hard limit:** enforced by systems/policy; cannot be exceeded.
+- **Operational limit:** set by service owner to cap risk.
+- **Guidance:** advice helping users act safely, not an enforced lock.
+- **Stop condition:** trigger requiring immediate halt and handoff to support.
 
-Thông điệp phải gọi đúng bản chất. Không viết “tối đa 3 lần” nếu hệ thống không enforce và không có owner theo dõi.
+Name each limit accurately. Never write "maximum 3 tries" if the system does not enforce it and nobody monitors it.
 
-### 6.3. Giới hạn thời gian phải có giờ và múi giờ
+### 6.3. Time Limits Require Dates and Timezones
 
-Ví dụ:
+Example:
 
 ```text
 Workaround version: WEB-FALLBACK-v2
@@ -256,468 +256,467 @@ Expiry: 2026-04-16 12:00 ICT unless renewed by the owner
 Timezone: Asia/Ho_Chi_Minh
 ```
 
-Đây là lịch giả định. Expiry không có nghĩa hệ thống tự động phục hồi vào giờ đó; nó có nghĩa hướng dẫn hết hiệu lực nếu không được đánh giá và gia hạn theo quyền.
+Hypothetical schedule. Expiry does not mean the service automatically recovers at that hour; it means the guidance expires unless reviewed and renewed under authority.
 
-## 7. Viết hướng dẫn theo từng bước và điều kiện dừng
+## 7. Writing Step-by-Step Instructions and Stop Conditions
 
-Hướng dẫn cần đủ cụ thể để người dùng thực hiện đúng, nhưng không đưa họ vào thao tác nội bộ hoặc yêu cầu thông tin bí mật.
+Instructions must be concrete enough to follow accurately without exposing internal operations or requesting secrets.
 
-### 7.1. Cấu trúc hướng dẫn
+### 7.1. Guidance Structure
 
-1. **What this helps with:** vấn đề nào được giải quyết.
-2. **Who can use it:** điều kiện đủ.
-3. **Before you start:** kiểm tra trước khi thao tác.
-4. **Steps:** các bước ngắn, theo thứ tự.
-5. **Limits:** thời gian, volume, scope, role.
-6. **Do not:** các thao tác bị cấm hoặc rủi ro.
-7. **Stop if:** điều kiện phải dừng.
-8. **If it fails:** kênh hỗ trợ và thông tin tham chiếu cần cung cấp an toàn.
-9. **Expiry/next review:** thời điểm xem xét lại và nơi kiểm tra hướng dẫn mới.
+1. **What this helps with:** what issue it addresses.
+2. **Who can use it:** eligibility criteria.
+3. **Before you start:** pre-checks.
+4. **Steps:** short, ordered actions.
+5. **Limits:** time, volume, scope, role.
+6. **Do not:** forbidden or risky actions.
+7. **Stop if:** halt conditions.
+8. **If it fails:** support path and safe reference details to share.
+9. **Expiry/next review:** review time and where to check updated copy.
 
-### 7.2. Ví dụ mẫu hướng dẫn người dùng
+### 7.2. User Guidance Template Example
 
 ```text
 [WORKAROUND — DRAFT]
-Vấn đề: Một số yêu cầu Checkout từ ứng dụng mobile APAC bị lỗi.
-Phạm vi: Người dùng đủ điều kiện dùng Merchant Portal trên web.
-Trạng thái: Đã được Service Owner và Payments Owner phê duyệt.
-Trước khi bắt đầu:
-  - Kiểm tra trạng thái đơn/giao dịch hiện có trong tài khoản.
-  - Nếu giao dịch Pending hoặc chưa rõ kết quả, không gửi lại.
-Các bước:
-  1. Mở Merchant Portal qua địa chỉ chính thức.
-  2. Đăng nhập bằng tài khoản cá nhân và MFA theo quy trình.
-  3. Kiểm tra giao dịch trước đó.
-  4. Chỉ tiếp tục nếu trạng thái đã được xác nhận là chưa tạo giao dịch.
-Giới hạn:
-  - Chỉ áp dụng cho Checkout Web tại APAC.
-  - Không áp dụng cho giao dịch có kết quả chưa rõ.
-Dừng và liên hệ Support nếu:
-  - Trạng thái giao dịch không xác định.
-  - Portal hiển thị lỗi hoặc dữ liệu không nhất quán.
-  - Tài khoản không có quyền truy cập.
-Hết hiệu lực: <ngày/giờ/timezone hoặc khi có thông báo thay thế>.
-Kênh hỗ trợ: <secure-support-link>.
+Issue: Some APAC Checkout requests from the mobile app are failing.
+Scope: Eligible users with access to the Merchant Portal on the web.
+Status: Approved by Service Owner and Payments Owner.
+Before you start:
+  - Check existing order/transaction status in your account.
+  - If a transaction is Pending or unclear, do not resubmit.
+Steps:
+  1. Open Merchant Portal via the official URL.
+  2. Sign in with your personal account and MFA per standard login.
+  3. Inspect the prior transaction.
+  4. Proceed only if confirmed no transaction was created.
+Limits:
+  - Applies only to Checkout Web in APAC.
+  - Does not apply to transactions with unclear outcomes.
+Stop and contact Support if:
+  - Transaction status cannot be determined.
+  - Portal shows errors or inconsistent data.
+  - Account lacks access permissions.
+Expires: <date/time/timezone or until superseded>.
+Support channel: <secure-support-link>.
 ```
 
-Mẫu này chỉ minh họa cấu trúc. Không phát nếu chưa xác minh từng bước, eligibility, capacity và điều kiện transaction.
+Structure illustration only. Never release without verifying each step, eligibility, capacity, and transaction safety.
 
-### 7.3. Mỗi bước chỉ nên có một hành động chính
+### 7.3. One Primary Action per Step
 
-Tránh hướng dẫn kiểu “đăng nhập, kiểm tra, retry, tải file rồi gửi Support” trong một câu dài. Tách thành bước, nêu kết quả mong đợi và điều kiện dừng. Người dùng phải biết thao tác nào đã thành công trước khi sang bước kế.
+Avoid cramming "log in, check, retry, export, and email Support" into one long sentence. Split into single steps with expected outcomes and stop triggers so users confirm success before advancing.
 
-### 7.4. Không yêu cầu secrets để hỗ trợ
+### 7.4. Never Request Secrets for Support
 
-Khi người dùng báo workaround thất bại, chỉ yêu cầu thông tin tham chiếu được phép như incident reference, thời điểm, loại hành trình và mã hỗ trợ không nhạy cảm. Không yêu cầu password, OTP, API key, full card number, session token hoặc dữ liệu bí mật qua status page, social hay ticket không phù hợp.
+When users report failed workarounds, ask only for permitted references: incident reference, timestamp, journey type, and non-sensitive IDs. Never request passwords, OTPs, API keys, full card numbers, or session tokens via status pages, social channels, or inappropriate tickets.
 
-## 8. Data integrity, retry và idempotency
+## 8. Data Integrity, Retry, and Idempotency
 
-Đây là phần đặc biệt quan trọng với payment, order, booking, provisioning, messaging và các quy trình tạo dữ liệu. Một workaround làm thao tác thành công ở giao diện nhưng tạo bản ghi trùng hoặc mất dữ liệu không phải phương án an toàn.
+Crucial for payments, orders, bookings, provisioning, messaging, and write flows. A workaround that looks successful in UI while creating duplicates or losing data is unsafe.
 
-### 8.1. Trạng thái unknown phải được xử lý riêng
+### 8.1. Unknown States Require Dedicated Handling
 
-Timeout không đồng nghĩa request thất bại. Request có thể đã được xử lý nhưng response bị mất. Trước khi hướng dẫn retry, xác định:
-- Có transaction/reference ID không?
-- Trạng thái đã commit hay chưa?
-- Có idempotency protection không?
-- Có thể tra cứu kết quả qua kênh có xác thực không?
-- Retry có tạo side effect mới không?
-- Có quy trình reconciliation không?
+Timeout does not mean request failure. Requests may have succeeded before the response dropped. Before advising retries, confirm:
+- Does a transaction/reference ID exist?
+- Did it commit or not?
+- Does idempotency protection hold?
+- Can outcomes be looked up via authenticated channels?
+- Would retrying cause new side effects?
+- Does a reconciliation workflow exist?
 
-Nếu không thể xác định, không hướng dẫn gửi lại thao tác có thể tạo side effect.
+If uncertain, never advise re-sending operations with potential side effects.
 
-### 8.2. Phân biệt retry an toàn và retry không an toàn
+### 8.2. Safe vs. Unsafe Retries
 
-| Tình huống | Điều kiện |
+| Case | Condition |
 | --- | --- |
-| Read-only request | Có thể retry nếu không gây tải/rate-limit và policy cho phép. |
-| Idempotent write | Chỉ retry theo semantics và idempotency key đã được owner xác nhận. |
-| Non-idempotent write | Không hướng dẫn retry khi outcome chưa rõ. |
-| Payment/order submission | Kiểm tra transaction state trước khi thao tác lại. |
-| Webhook delivery | Tuân theo replay/idempotency contract và partner guidance. |
-| File export | Kiểm tra job cũ và tránh tạo nhiều job tốn tài nguyên. |
+| Read-only request | Retryable if avoiding overload/rate limits and permitted by policy. |
+| Idempotent write | Retry strictly using owner-verified semantics and idempotency keys. |
+| Non-idempotent write | Never advise retry when outcome is unclear. |
+| Payment/order submission | Check transaction state before acting again. |
+| Webhook delivery | Follow replay/idempotency contracts and partner guidance. |
+| File export | Check prior jobs to avoid spawning duplicate resource-heavy jobs. |
 
-Không suy rằng HTTP method hoặc mã lỗi tự nó đảm bảo retry an toàn; cần semantics thực tế của hệ thống.
+Never assume an HTTP method or status code alone guarantees safe retries; rely on real system semantics.
 
-### 8.3. Reconciliation là một phần của workaround nếu có dữ liệu
+### 8.3. Reconciliation Is Part of Data Workarounds
 
-Nếu quy trình tạm tạo ra record ở hệ thống khác hoặc thao tác thủ công, cần biết ai đối soát, nguồn chuẩn là gì, thời hạn, cách xử lý duplicate/missing record và audit nào được lưu.
+If a workaround creates records in alternate systems or manual queues, define who reconciles, the canonical source, deadlines, duplicate/missing-record handling, and audit trails.
 
-Không để người dùng tự sửa dữ liệu hoặc tự bù giao dịch nếu không có quy trình được phê duyệt.
+Never tell users to edit records or compensate transactions manually without an approved workflow.
 
-## 9. Capacity và tác động dây chuyền
+## 9. Capacity and Cascading Effects
 
-Một workaround tốt với một vài người có thể thất bại khi hàng nghìn người cùng sử dụng. Đánh giá tải trước khi phát rộng.
+A workaround safe for ten users can collapse when thousands switch over. Assess load before broad release.
 
-### 9.1. Câu hỏi capacity
+### 9.1. Capacity Questions
 
-- Đường thay thế có đủ throughput?
-- Có rate limit hoặc quota?
-- Support/hotline có đủ người?
-- Manual process có thể xử lý volume dự kiến?
-- Database hoặc downstream dependency có thể chịu tải?
-- Có thể gây thundering herd hoặc retry storm?
-- Các tenant/region khác có bị ảnh hưởng?
-- Có cơ chế giới hạn hoặc rollout theo nhóm?
+- Does the alternate path have sufficient throughput?
+- Are there rate limits or quotas?
+- Is Support/hotline staffed for surge?
+- Can manual workflows handle projected volume?
+- Can databases or downstream dependencies absorb the shift?
+- Could it trigger thundering herds or retry storms?
+- Would other tenants/regions suffer collateral impact?
+- Can rollout be staged or throttled by group?
 
-### 9.2. Giới hạn audience và rollout
+### 9.2. Audience Limits and Staged Rollout
 
-Có thể bắt đầu với một nhóm pilot được xác định, quan sát kết quả, rồi mở rộng nếu đạt tiêu chí. Việc mở rộng phải có owner và decision point; không để link hướng dẫn lan truyền rộng trước khi capacity được xác minh.
+Start with a bounded pilot group, observe outcomes, then widen if criteria hold. Expansion needs an owner and decision gate; prevent links from spreading widely before capacity is proven.
 
-Nếu chỉ hỗ trợ một số tenant hoặc transaction type, nói rõ. Không tạo cảm giác mọi khách hàng đều có thể dùng workaround.
+If only specific tenants or transaction types are supported, state so clearly. Never imply every customer can use it.
 
-### 9.3. Theo dõi tải sau khi phát
+### 9.3. Post-Release Load Monitoring
 
-Monitor:
-- Traffic trên alternative path.
-- Error/latency/capacity.
-- Support case volume.
-- Queue/backlog.
-- Transaction duplicate/unknown.
-- Rate-limit và abuse signals.
-- Feedback người dùng và partner.
+Track:
+- Traffic on the alternate path.
+- Errors/latency/capacity.
+- Support ticket volume.
+- Queues/backlogs.
+- Duplicate/unknown transactions.
+- Rate-limit and abuse signals.
+- User and partner feedback.
 
-Đặt stop trigger và người có quyền thu hẹp/tắt workaround. Không đợi incident chính trở nên nghiêm trọng hơn mới xem lại.
+Pre-define stop triggers and who holds authority to narrow or shut down the workaround. Do not wait for the primary incident to worsen before re-evaluating.
 
-## 10. Approval, owner và trách nhiệm
+## 10. Approval, Ownership, and Accountability
 
-Workaround có thể ảnh hưởng hệ thống, dữ liệu và người dùng. Người viết nội dung không phải người tự phê duyệt giải pháp.
+Workarounds impact systems, data, and users. Content writers never self-approve solutions.
 
-### 10.1. Vai trò tối thiểu
+### 10.1. Minimum Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander (IC)** | Điều phối incident, ưu tiên và quyết định escalation theo policy. |
-| **Workaround Owner** | Chịu trách nhiệm về phương án, scope, expiry và trạng thái. |
-| **Technical Verifier** | Kiểm tra kỹ thuật, dependency, capacity, rollback và observability. |
-| **Business/Data Owner** | Xác nhận nghiệp vụ, transaction/data correctness và reconciliation. |
-| **Security/Privacy Reviewer** | Đánh giá quyền, dữ liệu, kiểm soát và nội dung nhạy cảm khi cần. |
-| **Comms Lead** | Chuyển phương án đã duyệt thành hướng dẫn đúng audience/kênh. |
-| **Approver** | Phê duyệt đúng thẩm quyền, scope và version. |
-| **Publisher/Support Lead** | Phát hành, kiểm tra hiển thị và đồng bộ agent guidance. |
-| **Scribe/Audit Owner** | Lưu quyết định, version, thời gian, người duyệt và kết quả. |
+| **Incident Commander (IC)** | Coordinates incident, priorities, and policy escalations. |
+| **Workaround Owner** | Accountable for solution, scope, expiry, and state. |
+| **Technical Verifier** | Verifies engineering, dependencies, capacity, rollback, observability. |
+| **Business/Data Owner** | Confirms business logic, transaction/data correctness, reconciliation. |
+| **Security/Privacy Reviewer** | Evaluates permissions, data, controls, sensitive details when needed. |
+| **Comms Lead** | Translates approved solution into audience/channel copy. |
+| **Approver** | Authorizes per authority, scope, and version. |
+| **Publisher/Support Lead** | Publishes, checks live display, syncs agent guidance. |
+| **Scribe/Audit Owner** | Records decisions, versions, timestamps, approvers, outcomes. |
 
-Có thể kiêm vai theo policy nhưng cần owner rõ. Người viết không được tự chuyển trạng thái pending thành approved.
+Roles may combine per policy while keeping clear ownership. Writers never move pending items to approved themselves.
 
-### 10.2. Approval phụ thuộc rủi ro
+### 10.2. Risk-Scaled Approval
 
-Một đường thay thế read-only đã được hỗ trợ có thể cần review đơn giản hơn quy trình thủ công thay đổi giao dịch. Một workaround có tác động tới identity, payment, personal data, access control hoặc data correction cần review chuyên môn tương ứng.
+A supported read-only alternative needs lighter review than manual transaction adjustments. Any workaround touching identity, payments, personal data, access control, or data repair requires matching specialist review.
 
-Không áp dụng một ma trận approval cứng cho mọi tổ chức; dùng authority matrix và quy trình incident hiện hành.
+Never enforce one rigid matrix across every organization; follow your authority matrix and incident procedures.
 
-### 10.3. Approval phải gắn với đúng version và phạm vi
+### 10.3. Approvals Bind to Version and Scope
 
-Nếu nội dung thay đổi về eligibility, bước thao tác, giới hạn hoặc expiry, cần xác định approval cũ còn hiệu lực hay phải review lại. Một bản đã duyệt cho web APAC không tự áp dụng cho mobile EU.
+Changes to eligibility, step order, limits, or expiry require checking whether prior approval holds or needs fresh sign-off. Approval for APAC web does not auto-cover EU mobile.
 
-## 11. Expiry, review và quay lại quy trình chuẩn
+## 11. Expiry, Review, and Returning to Standard Workflows
 
-Workaround không nên tồn tại vô thời hạn. Cần xác định khi nào nó hết hiệu lực và ai quyết định gia hạn.
+Workarounds should not live indefinitely. Define when they expire and who can renew them.
 
-### 11.1. Ba loại điều kiện kết thúc
+### 11.1. Three Termination Triggers
 
-**Time-based expiry:** tới mốc đã định thì hướng dẫn hết hiệu lực nếu chưa được review/gia hạn.
+**Time-based expiry:** expires at a set timestamp unless reviewed and renewed.
 
-**Event-based expiry:** khi service recovery, policy hoặc dependency thay đổi thì hướng dẫn phải được đánh giá lại.
+**Event-based expiry:** re-evaluate whenever service recovery, policy, or dependencies shift.
 
-**Safety-triggered stop:** khi xuất hiện duplicate, data mismatch, security signal, capacity breach hoặc lỗi ngoài dự kiến thì dừng ngay theo stop rule.
+**Safety-triggered stop:** halt immediately under stop rules if duplicates, data mismatches, security signals, capacity breaches, or unexpected errors occur.
 
-Có thể kết hợp cả ba.
+All three can apply together.
 
-### 11.2. Review trước khi expiry
+### 11.2. Pre-Expiry Review
 
-Trước mốc hết hiệu lực, owner cần:
-- Xác minh workaround còn cần thiết không.
-- Kiểm tra service recovery và alternative path.
-- Xem monitoring, Support feedback và data outcomes.
-- Xác nhận capacity, risk và dependency.
-- Gia hạn với approval mới nếu policy yêu cầu.
-- Cập nhật hướng dẫn/expiry và thông báo audience.
-- Hoặc thu hồi và quay về quy trình chuẩn.
+Before expiration, the owner checks:
+- Is the workaround still needed?
+- Service recovery and alternate path health.
+- Monitoring, Support feedback, and data outcomes.
+- Capacity, risks, and dependencies.
+- Renew with fresh approval if policy requires.
+- Update guidance/expiry and notify audiences.
+- Or retire and transition back to standard flow.
 
-Không tự động gia hạn vì chưa có permanent fix.
+Never auto-renew simply because a permanent fix is unfinished.
 
-### 11.3. Quay lại quy trình chuẩn
+### 11.3. Returning to Standard Flow
 
-Khi dịch vụ phục hồi:
-1. Service owner xác nhận recovery criteria.
-2. Kiểm tra người dùng có thể quay lại đường chuẩn an toàn.
-3. Xác định các giao dịch/case phát sinh từ workaround.
-4. Đối soát và xử lý backlog nếu có.
-5. Comms thông báo workaround kết thúc và hướng dẫn chuẩn hiện hành.
-6. Support thay macro và archive hướng dẫn cũ.
-7. Publisher đánh dấu tài liệu cũ expired/superseded theo quy trình.
-8. Audit lưu thời điểm kết thúc và owner.
+Once the service recovers:
+1. Service owner confirms recovery criteria.
+2. Verify users can safely resume standard flow.
+3. Identify in-flight transactions/cases started under the workaround.
+4. Reconcile and clear remaining backlogs.
+5. Comms announces workaround retirement and active standard flow.
+6. Support swaps macros and archives old instructions.
+7. Publisher marks old docs expired/superseded per process.
+8. Audit logs end time and owner.
 
-Không dừng workaround trước khi biết các case đang chạy dở được xử lý thế nào.
+Never halt a workaround before knowing how in-flight cases will finish.
 
-### 11.4. Mẫu kết thúc workaround
+### 11.4. Workaround Retirement Template
 
 ```text
 [WORKAROUND RETIRED — DRAFT]
-Quy trình Checkout chuẩn tại APAC đã được xác minh hoạt động trở lại
-trong phạm vi thông báo. Hướng dẫn sử dụng Merchant Portal thay thế
-áp dụng trong incident này sẽ hết hiệu lực từ <ngày/giờ/timezone>.
-Vui lòng dùng lại quy trình Checkout chuẩn từ thời điểm đó.
-Nếu bạn đã bắt đầu một giao dịch theo hướng dẫn tạm thời và chưa
-xác định được kết quả, không gửi lại yêu cầu; hãy liên hệ <secure-support>.
+Standard Checkout processing in APAC has been verified operational
+within reported scope. Temporary Merchant Portal workaround guidance
+for this incident expires at <date/time/timezone>.
+Please resume using the standard Checkout flow from that time.
+If you initiated a transaction under the temporary guidance and its
+outcome remains unclear, do not resubmit; contact <secure-support>.
 ```
 
-Chỉ phát sau khi service owner xác nhận thời điểm chuyển đổi và cách xử lý các case đang mở.
+Publish only after service owners confirm transition timing and in-flight case handling.
 
-## 12. Monitoring và stop conditions
+## 12. Monitoring and Stop Conditions
 
-Một workaround cần được theo dõi trong thời gian hiệu lực. Nếu không có khả năng quan sát rủi ro chính, có thể không nên phát.
+Workarounds must stay observable while active. If primary risks cannot be monitored, do not publish.
 
-### 12.1. Xác định stop conditions trước khi phát
+### 12.1. Define Stop Conditions Pre-Release
 
-Ví dụ:
-- Error rate/latency trên alternative path vượt ngưỡng policy.
-- Queue/backlog tăng ngoài khả năng xử lý.
-- Xuất hiện transaction duplicate hoặc data mismatch.
-- Người dùng không đủ điều kiện vẫn truy cập được đường thay thế.
-- Security alert hoặc access anomaly.
-- Support không thể xử lý case theo quy trình.
-- Vendor/partner thay đổi điều kiện.
-- Workaround hết hạn hoặc owner không còn trực.
+Examples:
+- Alternate path error rate/latency breaches policy thresholds.
+- Queues/backlogs grow past processing capacity.
+- Duplicate transactions or data mismatches appear.
+- Ineligible users reach the alternate path.
+- Security alerts or access anomalies fire.
+- Support cannot handle case load.
+- Vendor/partner conditions shift.
+- Workaround expires or owner goes off-shift.
 
-Ngưỡng cụ thể phải do owner/policy xác định; không sao chép số giả định từ ví dụ.
+Actual thresholds belong to owners/policy; never copy hypothetical example numbers.
 
-### 12.2. Ai được dừng workaround?
+### 12.2. Who Can Halt a Workaround?
 
-Phải có người/role có quyền stop. Khi có tín hiệu nghiêm trọng, quy trình emergency stop có thể cho phép người trực kích hoạt dừng trước khi hoàn tất review, sau đó báo IC/owner và ghi audit. Điều này phải được quy định trước.
+Define roles holding stop authority. During severe signals, emergency stop procedures can let on-call staff halt before full review, then report to IC/owner and log audits. Establish this beforehand.
 
-### 12.3. Không chỉ theo dõi service metric
+### 12.3. Monitor Workaround Outcomes, Not Just Service Metrics
 
-Theo dõi cả outcome của workaround:
-- Tỷ lệ hoàn tất thành công.
-- Tỷ lệ người dùng phải chuyển sang Support.
-- Số case dừng do eligibility không đạt.
-- Duplicate/unknown transaction.
+Track:
+- Successful completion rate.
+- Escalation rate to Support.
+- Cases stopped for failing eligibility.
+- Duplicate/unknown transactions.
 - Data correction/reconciliation volume.
-- Lỗi do thao tác sai.
-- Tải phát sinh trên alternative path.
-- Feedback và accessibility issue.
+- User operational errors.
+- Added load on the alternate path.
+- Feedback and accessibility issues.
 
-## 13. Truyền thông workaround cho từng audience
+## 13. Tailoring Workaround Comms per Audience
 
-Một phương án kỹ thuật phải được chuyển thành hành động người nhận hiểu và thực hiện được. Nội dung khác nhau theo audience nhưng phải giữ chung facts, scope và expiry.
+Technical options must translate into actionable user steps. Copy varies by audience while sharing identical facts, scope, and expiry.
 
-### 13.1. Người dùng cuối
+### 13.1. End Users
 
-Ưu tiên:
-- Tính năng nào đang bị ảnh hưởng.
-- Workaround có áp dụng cho họ không.
-- Các bước ngắn, rõ.
-- Điều không được làm.
-- Kênh hỗ trợ khi trạng thái không rõ.
-- Hạn dùng và nơi xem hướng dẫn mới.
+Prioritize:
+- Which feature is broken.
+- Whether the workaround applies to them.
+- Short, clear steps.
+- Prohibited actions.
+- Support path when outcomes look unclear.
+- Expiry and where to watch updates.
 
-Không dùng jargon nội bộ hoặc bắt người dùng tự suy luận từ status label.
+Avoid internal jargon or expecting users to deduce rules from status labels.
 
-### 13.2. Merchant và enterprise customer
+### 13.2. Merchants and Enterprise Customers
 
-Có thể cần:
+May require:
 - Tenant/service scope.
-- Loại giao dịch và điều kiện đủ.
-- Quy trình đối soát.
-- Giới hạn value/volume nếu đã được duyệt.
-- Contact riêng và escalation.
-- Expiry và cách quay về flow chuẩn.
-- Điều khoản/contract caveat do đúng owner xác nhận.
+- Eligible transaction types.
+- Reconciliation workflow.
+- Approved value/volume caps.
+- Dedicated contacts and escalation.
+- Expiry and return to standard flow.
+- Owner-verified contractual caveats.
 
-Không công khai thông tin tenant hoặc giao dịch cá nhân.
+Never expose other tenants' identities or transactions.
 
-### 13.3. Partner/API consumer
+### 13.3. Partner/API Consumers
 
-Cần xác minh:
-- API version/endpoint được hỗ trợ.
+Verify:
+- Supported API version/endpoint.
 - Request/response semantics.
-- Retry, idempotency và replay rules.
-- Rate limit, backoff và quota.
+- Retry, idempotency, and replay rules.
+- Rate limits, backoff, and quotas.
 - Region/tenant scope.
-- Webhook ordering/delivery behavior.
-- Expiry và version change.
+- Webhook ordering/delivery guarantees.
+- Expiry and version transition.
 - Technical contact/escalation.
 
-Không tự khuyên tăng retry hoặc đổi endpoint nếu Partner/API owner chưa xác nhận.
+Never advise ramping retries or swapping endpoints without Partner/API owner confirmation.
 
 ### 13.4. Customer Support
 
-Support cần:
+Support needs:
 - Workaround ID/version.
-- Eligibility và exclusions.
-- Steps đã được duyệt.
-- Điều cấm và stop conditions.
+- Eligibility and exclusions.
+- Approved steps.
+- Prohibited actions and stop conditions.
 - Expiry/next review.
-- Kênh chuyển case.
-- Trạng thái service recovery.
-- Cách nhận biết macro đã stale.
-- Owner để escalate.
+- Escalation queues.
+- Service recovery status.
+- How to spot stale macros.
+- Escalation owners.
 
-### 13.5. Kênh công bố
+### 13.5. Publication Channels
 
-- **Status page:** thông báo tình trạng chung và link hướng dẫn.
-- **Help center:** hướng dẫn chi tiết, có version/expiry.
-- **In-app:** thông báo ngắn nếu app còn truy cập được.
-- **Email/private portal:** thông báo tới audience đã xác định.
-- **Partner portal:** hướng dẫn interface-specific.
-- **Support:** case-specific qua kênh xác thực.
-- **Social:** dẫn tới nguồn chính thức, không xử lý dữ liệu cá nhân.
+- **Status page:** high-level status and guidance link.
+- **Help center:** detailed instructions with version/expiry.
+- **In-app:** brief notice if app still renders.
+- **Email/private portal:** scoped audiences.
+- **Partner portal:** interface-specific guidance.
+- **Support:** case-specific via authenticated channels.
+- **Social:** route to canonical source, never process personal info.
 
-Không phát workaround chỉ qua một kênh có thể phụ thuộc chính thành phần đang lỗi.
+Never publish workarounds solely through a channel tied to the broken component.
 
-## 14. Cấu trúc một thông báo workaround tốt
+## 14. Anatomy of a Solid Workaround Notice
 
-Một thông báo cần giúp người nhận trả lời nhanh các câu hỏi: có áp dụng cho tôi không, tôi phải làm gì, điều gì có thể sai, khi nào dừng và nơi nào nhận trợ giúp?
+Updates must quickly answer: does this apply to me, what do I do, what can go wrong, when do I stop, and where do I get help?
 
-### 14.1. Các trường tối thiểu
+### 14.1. Minimum Fields
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Workaround title/ID | Tên dễ nhận diện và mã version. |
+| Workaround title/ID | Recognizable name and version code. |
 | Related incident | Incident ID/status page link. |
-| Problem/scope | Hành trình, vùng, component, symptom. |
-| Eligibility | Ai được dùng và điều kiện cần. |
-| Exclusions | Ai không được dùng, tình huống phải dừng. |
-| Steps | Các bước đã kiểm chứng. |
+| Problem/scope | Journey, region, component, symptoms. |
+| Eligibility | Who can use it and prerequisites. |
+| Exclusions | Who cannot use it, halt triggers. |
+| Steps | Verified actions. |
 | Limits | Time, volume, value, frequency, role, region. |
-| Risk/side effects | Hạn chế cần biết bằng ngôn ngữ rõ. |
-| Support path | Kênh chính thức, xác thực khi cần. |
-| Effective/expiry | Thời điểm hiệu lực, review và hết hạn. |
-| Owner/version | Người chịu trách nhiệm và version. |
-| Next update | Khi nào thông tin được xem xét lại. |
+| Risk/side effects | Key caveats in plain language. |
+| Support path | Official channel, authenticated when needed. |
+| Effective/expiry | Start, review, and expiration times. |
+| Owner/version | Accountable owner and version. |
+| Next update | When info is next reviewed. |
 
-### 14.2. Mẫu thông báo status page
+### 14.2. Status Page Notice Template
 
 ```text
 [STATUS UPDATE — WORKAROUND AVAILABLE]
-Một số người dùng Checkout Mobile tại APAC có thể gặp lỗi khi
-hoàn tất yêu cầu. Người dùng đủ điều kiện có thể sử dụng
-Merchant Portal trên web theo hướng dẫn tại <approved-help-link>.
-Trước khi tiếp tục, hãy kiểm tra trạng thái giao dịch hiện có.
-Nếu giao dịch Pending hoặc chưa rõ kết quả, không gửi lại yêu cầu;
-hãy liên hệ Support qua <secure-support-link>.
-Hướng dẫn này chỉ áp dụng trong phạm vi và thời hạn ghi tại trang
-hướng dẫn. Chúng tôi sẽ cập nhật khi có thay đổi.
+Some Checkout Mobile users in APAC may encounter errors completing
+requests. Eligible users may use the Merchant Portal on the web per
+approved instructions at <approved-help-link>.
+Before continuing, check existing transaction status.
+If a transaction is Pending or unclear, do not resubmit;
+contact Support via <secure-support-link>.
+This guidance applies strictly within the scope and timeframe listed
+on the guide page. We will update if conditions change.
 ```
 
-Thông điệp chỉ được phát sau khi web flow, eligibility, transaction safety, capacity và help article đã được duyệt.
+Release only after web flow, eligibility, transaction safety, capacity, and help article are approved.
 
-### 14.3. Mẫu Support macro
+### 14.3. Support Macro Template
 
 ```text
 [SUPPORT MACRO — WORKAROUND v2]
-Workaround hiện được phê duyệt cho <segment/scope>.
-Trước khi hướng dẫn, xác minh:
-  - Region/tenant/version có thuộc phạm vi không.
-  - User có đủ quyền và điều kiện không.
-  - Transaction/case hiện tại có trạng thái rõ không.
-Không hướng dẫn nếu:
-  - Kết quả giao dịch Pending/Unknown.
-  - Dữ liệu hiển thị không nhất quán.
-  - Người dùng không thuộc scope hoặc hướng dẫn đã hết hạn.
+Workaround currently approved for <segment/scope>.
+Before advising, verify:
+  - Region/tenant/version falls inside scope.
+  - User holds required permissions and eligibility.
+  - Current transaction/case status is clear.
+Do not advise if:
+  - Transaction status is Pending/Unknown.
+  - Displayed data looks inconsistent.
+  - User is out of scope or guidance expired.
 Escalate: <queue/owner>.
 Expiry/review: <time + timezone>.
 Source: <approved-workaround-record>.
 ```
 
-Support không được tự mở rộng eligibility hoặc sửa steps khi chưa có review.
+Support must never widen eligibility or alter steps unreviewed.
 
-## 15. Khi workaround thất bại hoặc người dùng gặp trường hợp ngoại lệ
+## 15. When Workarounds Fail or Users Hit Exceptions
 
-Không phải mọi người dùng đủ điều kiện đều sẽ có cùng kết quả. Cần đường dừng và escalation rõ.
+Not all eligible users get identical results. Clear halt and escalation paths are mandatory.
 
-### 15.1. Quy trình xử lý
+### 15.1. Handling Workflow
 
-1. Dừng thao tác nếu gặp stop condition.
-2. Không lặp lại hành động có side effect.
-3. Ghi nhận incident/workaround version, thời điểm và bước gặp lỗi.
-4. Xác thực người dùng qua kênh phù hợp.
-5. Thu thập reference ID không nhạy cảm và triệu chứng cần thiết.
-6. Chuyển tới owner/team chuyên môn.
-7. Kiểm tra có phải impact mới hoặc workaround regression không.
-8. Comms cập nhật guidance nếu nhiều người có thể gặp cùng tình huống.
-9. Ghi kết quả để re-evaluate workaround.
+1. Stop execution on any stop condition.
+2. Never repeat side-effecting steps.
+3. Log incident/workaround version, timestamp, and failing step.
+4. Authenticate user through proper channels.
+5. Collect non-sensitive reference IDs and symptoms.
+6. Route to domain owner/team.
+7. Check for new impact vs. workaround regression.
+8. Comms updates guidance if widespread.
+9. Record outcome to re-evaluate the workaround.
 
-### 15.2. Khi hướng dẫn không còn đúng
+### 15.2. When Guidance Goes Stale
 
-Nếu service state đổi, workaround có thể trở nên không cần thiết hoặc nguy hiểm. Hãy:
-- Tạm dừng phát mới nếu cần.
-- Xác minh người dùng đã nhận bản cũ ở đâu.
-- Đánh giá có cần correction/withdrawal.
-- Cập nhật help center, macro, in-app và partner portal.
-- Giữ lịch sử version cũ.
-- Gửi thông báo tới audience bị ảnh hưởng.
+If service state shifts, workarounds may become unneeded or hazardous:
+- Pause new sends if needed.
+- Locate where users received old versions.
+- Assess whether correction/withdrawal is needed.
+- Update help center, macros, in-app banners, and partner portals.
+- Preserve old version history.
+- Notify affected audiences.
 
-Không chỉ sửa một trang rồi giả định mọi người đã đọc bản mới.
+Never silently edit one page and assume everyone saw the update.
 
-### 15.3. Mẫu thu hồi khẩn cấp
+### 15.3. Urgent Withdrawal Template
 
 ```text
 [WORKAROUND PAUSED — URGENT]
-Workaround <ID/version> tạm dừng từ <time + timezone> do
-<reason đã được phê duyệt để công bố>. Vui lòng không bắt đầu
-thao tác mới theo hướng dẫn này. Nếu bạn đã bắt đầu và chưa rõ
-kết quả, dừng tại bước hiện tại và liên hệ <secure-support>.
-Hướng dẫn thay thế sẽ được cung cấp khi được xác minh.
+Workaround <ID/version> is paused effective <time + timezone> due to
+<approved disclosable reason>. Please do not start new actions under
+this guidance. If you have already started with an unclear outcome,
+stop at your current step and contact <secure-support>.
+Alternate instructions will follow once verified.
 ```
 
-Không phát chi tiết nguyên nhân nhạy cảm nếu chưa được phép. Đảm bảo Support và các kênh có thể tiếp cận người dùng nhận được thông tin cùng lúc hoặc theo thứ tự ưu tiên đã định.
+Omit sensitive root-cause details unless cleared. Ensure Support and user-facing channels update simultaneously or in priority order.
 
-## 16. Khi không có workaround an toàn
+## 16. When No Safe Workaround Exists
 
-Không phải lúc nào cũng có hành động thay thế. Nói rõ điều này giúp người dùng tránh tự thử những cách không được hỗ trợ.
+Not every failure has a safe bypass. Saying so prevents users from improvising unsupported tricks.
 
-### 16.1. Các trường hợp nên tạm dừng
+### 16.1. Situations Requiring a Pause
 
-- Transaction outcome chưa rõ và retry có thể tạo duplicate.
-- Data integrity chưa được xác minh.
-- Đường thay thế làm giảm security control.
-- Không biết capacity của alternative path.
-- Hướng dẫn có thể làm mất dữ liệu hoặc thay đổi trạng thái không thể đảo ngược.
-- Workaround chưa được owner chuyên môn review.
-- Không có monitoring/stop mechanism cần thiết.
-- Phương án vi phạm contract hoặc policy.
+- Unclear transaction states where retries risk duplicates.
+- Unverified data integrity.
+- Alternate path weakens security controls.
+- Alternate path capacity unknown.
+- Steps risk data loss or irreversible state changes.
+- Unreviewed by domain owners.
+- Missing monitoring/stop controls.
+- Violates contracts or policy.
 
-### 16.2. Mẫu thông điệp không có workaround
+### 16.2. No-Workaround Message Template
 
 ```text
 [NO APPROVED WORKAROUND — DRAFT]
-Hiện chưa có giải pháp tạm thời được xác minh là an toàn cho
-thao tác <tên hành trình>. Để tránh tạo trạng thái không nhất quán,
-vui lòng tạm dừng thao tác này và không gửi lại yêu cầu nếu kết quả
-trước đó chưa rõ. Nếu cần kiểm tra trường hợp cụ thể, hãy liên hệ
-<secure-support-channel>. Chúng tôi sẽ cập nhật khi có hướng dẫn
-đã được xác minh.
+There is currently no verified safe workaround for <journey name>.
+To avoid creating inconsistent states, please pause this operation
+and do not resubmit requests whose prior outcome is unclear.
+To check a specific case, contact <secure-support-channel>.
+We will provide updates once verified guidance is available.
 ```
 
-Mẫu này vẫn cung cấp hành động: tạm dừng, không retry khi unknown, dùng support xác thực và theo dõi nguồn chính thức.
+This still gives users clear actions: pause, do not retry unknowns, use authenticated support, and watch official channels.
 
-### 16.3. Không biến sự thiếu workaround thành lỗi của người dùng
+### 16.3. Never Blame Users for Missing Workarounds
 
-Tránh nói “người dùng không làm đúng” khi không có đường thay thế an toàn. Tổ chức chịu trách nhiệm nói rõ giới hạn, hỗ trợ case cần thiết và cập nhật khi tình trạng thay đổi.
+Never imply "users did it wrong" when no safe path existed. The organization owns explaining limits, supporting affected cases, and updating as status shifts.
 
-## 17. Quản lý version, expiry và tính nhất quán đa kênh
+## 17. Managing Versions, Expiry, and Cross-Channel Consistency
 
-Workaround có thể thay đổi nhiều lần. Một version cũ có thể vẫn nằm trong email, bookmark, ticket hoặc tài liệu được tải xuống.
+Workarounds evolve rapidly. Old versions linger in emails, bookmarks, tickets, and downloaded docs.
 
-### 17.1. Mỗi workaround cần ID và version
+### 17.1. Every Workaround Needs ID and Version
 
-Lưu:
+Record:
 - Workaround ID/version.
 - Incident ID.
-- Scope và eligibility.
+- Scope and eligibility.
 - Approval record.
-- Effective time và expiry.
+- Effective time and expiry.
 - Owner/backup.
-- Kênh đã phát.
-- Nội dung và checksum/reference nếu quy trình hỗ trợ.
-- Change log và superseded version.
+- Published channels.
+- Content and checksum/reference if supported.
+- Change log and superseded versions.
 - Status: draft, approved, active, paused, expired, retired.
 
-### 17.2. Version change cần đánh giá lại approval
+### 17.2. Version Changes Require Approval Reassessment
 
-Thay đổi bất kỳ điều nào sau đây có thể ảnh hưởng rủi ro:
+Modifying any of these can alter risk:
 - Eligibility.
 - Step order.
 - Retry behavior.
@@ -727,25 +726,25 @@ Thay đổi bất kỳ điều nào sau đây có thể ảnh hưởng rủi ro:
 - Expiry.
 - Support escalation.
 
-Không coi chỉnh sửa câu chữ luôn là thay đổi vô hại. Comms có thể sửa readability; thay đổi nội dung kỹ thuật cần owner review.
+Never treat wording edits as automatically harmless. Comms tunes readability; technical edits require owner review.
 
-### 17.3. Đồng bộ các kênh
+### 17.3. Channel Synchronization
 
-Lập danh sách:
+List all venues:
 - Status page.
 - Help center article.
 - In-app banner.
-- Email/notification.
-- Support macro/agent brief.
+- Email/notifications.
+- Support macros/agent brief.
 - Partner portal.
-- Social pinned post nếu có.
-- Internal runbook.
+- Pinned social posts if any.
+- Internal runbooks.
 
-Ghi owner cho từng nơi, trạng thái publish, version và thời điểm. Khi retire, kiểm tra scheduled messages và tài liệu cached/downloaded nếu có thể.
+Track owner, publish state, version, and timestamps per venue. On retirement, cancel scheduled sends and warn against cached/downloaded copies where possible.
 
-## 18. Mẫu quản lý workaround record
+## 18. Sample Workaround Record
 
-Mẫu YAML sau chỉ là ví dụ cấu trúc để nhóm vận hành theo dõi. Schema thực tế cần phù hợp công cụ và policy của tổ chức.
+This YAML illustrates operational tracking structure. Real schemas follow organizational tools and policies.
 
 ```yaml
 workaround_id: WA-20260416-0042
@@ -794,319 +793,311 @@ approval:
   approved_scope: "Eligible Checkout Web users in APAC"
 ```
 
-Không dùng giá trị null như một giới hạn “không giới hạn”. Nếu chưa có volume/value limit mà loại rủi ro đó quan trọng, record chưa đủ điều kiện active cho đến khi owner đánh giá.
+Never treat `null` as "unlimited." If volume/value risk matters and limits remain unset, the record is not ready for `ACTIVE` until owners assess.
 
-## 19. Tình huống xuyên suốt: Checkout APAC và giao dịch timeout
+## 19. End-to-End Scenario: Checkout APAC and Timed-Out Transactions
 
-Tình huống **mô phỏng**: Checkout Mobile APAC tăng timeout. Một số request có thể đã commit nhưng client không nhận được response. Web Checkout đang hoạt động theo synthetic; Payments chưa đối soát hết các transaction có kết quả chưa rõ.
+**Simulated** context: Checkout Mobile APAC sees rising timeouts. Some requests may have committed without client responses. Web Checkout passes synthetics; Payments has not reconciled all unclear transactions.
 
-### 19.1. Mục tiêu và ranh giới
+### 19.1. Goals and Boundaries
 
-Mục tiêu là giúp người dùng đủ điều kiện tiếp tục giao dịch trên web trong khi mobile được xử lý. Ranh giới:
-- Không hướng dẫn retry transaction chưa rõ.
-- Không khẳng định mọi giao dịch timeout đều thất bại.
-- Không áp dụng cho tenant/region chưa xác minh.
-- Không mở rộng traffic sang web nếu capacity chưa đủ.
-- Không retire workaround trước khi service owner xác nhận flow chuẩn.
+Goal: enable eligible users to transact via web while mobile is fixed. Boundaries:
+- No retry advice for unclear transactions.
+- Never claim all timed-out transactions failed.
+- No rollout to unverified tenants/regions.
+- No shifting traffic to web if capacity lacks headroom.
+- No retiring the workaround before service owners confirm the standard path.
 
-### 19.2. Đánh giá trước khi phát
+### 19.2. Pre-Release Checks
 
-- Web Checkout end-to-end đã được kiểm tra trong scope APAC.
-- Capacity owner đánh giá lượng traffic có thể chuyển.
-- Payments xác nhận cách kiểm tra trạng thái giao dịch.
-- Support có secure lookup path.
-- Comms có eligibility, exclusions, expiry và approved copy.
-- Stop condition và owner đã sẵn sàng.
+- Web Checkout end-to-end verified in APAC scope.
+- Capacity owner assessed transferable volume.
+- Payments confirmed transaction lookup steps.
+- Support holds secure lookup paths.
+- Comms holds eligibility, exclusions, expiry, and approved copy.
+- Stop conditions and owners ready.
 
-Nếu một điều kiện trọng yếu chưa đạt, không phát hướng dẫn rộng.
+If any key check fails, withhold broad guidance.
 
-### 19.3. Thông báo mẫu
+### 19.3. Sample Notification
 
 ```text
 [CHECKOUT WORKAROUND — DRAFT]
-Một số người dùng Checkout Mobile tại APAC có thể gặp lỗi.
-Người dùng đủ điều kiện có thể sử dụng Merchant Portal trên web
-theo hướng dẫn đã được phê duyệt tại <help-link>.
-Trước khi gửi yêu cầu mới, hãy kiểm tra trạng thái giao dịch hiện có.
-Nếu giao dịch Pending hoặc kết quả chưa rõ, không gửi lại yêu cầu;
-hãy liên hệ Support qua <secure-support-link>.
-Hướng dẫn tạm thời có phạm vi và thời hạn cụ thể; vui lòng kiểm tra
-trang hướng dẫn để biết phiên bản hiện hành.
+Some Checkout Mobile users in APAC may experience errors.
+Eligible users can use the Merchant Portal on the web following
+approved guidance at <help-link>.
+Before submitting a new request, check existing transaction status.
+If Pending or unclear, do not resubmit; contact Support via
+<secure-support-link>.
+This temporary guidance has specific scope and expiry; check
+the guide page for the current active version.
 ```
 
-### 19.4. Phát hiện duplicate transaction
+### 19.4. Duplicate Transaction Detected
 
-Nếu Support hoặc monitoring phát hiện duplicate:
-1. Kích hoạt stop condition theo quyền.
-2. Tạm dừng hướng dẫn mới.
-3. Báo IC, Payments/Data owner và Comms.
-4. Xác định scope, transaction reference và người dùng có thể bị ảnh hưởng.
-5. Không tự sửa dữ liệu hoặc hứa hoàn tiền khi chưa có quy trình.
-6. Phát pause/correction notice đã duyệt.
-7. Hướng case riêng qua secure support.
-8. Reconcile và postmortem.
+If Support or monitoring spots duplicates:
+1. Trigger stop condition per authority.
+2. Pause new guidance.
+3. Alert IC, Payments/Data owner, and Comms.
+4. Bound scope, transaction references, and potentially affected users.
+5. Never alter data or promise refunds without workflow approval.
+6. Publish approved pause/correction notice.
+7. Route individual cases via secure support.
+8. Reconcile and run postmortem.
 
-### 19.5. Khi Mobile đã phục hồi
+### 19.5. Once Mobile Recovers
 
-Service owner xác nhận mobile recovery; Payments xác nhận transaction process; Comms phát retirement notice; Support đổi macro; owner theo dõi case đã bắt đầu theo workaround. Chỉ kết thúc hướng dẫn sau khi xử lý các giao dịch/case đang mở theo quy trình.
+Service owner confirms mobile recovery; Payments confirms transaction handling; Comms posts retirement notice; Support updates macros; owners track in-flight workaround cases. Close guidance only after open transactions/cases follow established workflows.
 
-## 20. Tình huống đối trọng: Reporting export bị lỗi
+## 20. Counter-Scenario: Reporting Export Failing
 
-Reporting dashboard vẫn truy cập được nhưng export CSV bị lỗi. Nhóm đề xuất workaround dùng dashboard hoặc định dạng PDF.
+Reporting dashboards work while CSV export fails. Teams propose using the dashboard or PDF export as a workaround.
 
-### 20.1. Cần xác minh điều gì?
+### 20.1. What Needs Verification?
 
-- Dashboard và PDF có cùng dữ liệu, filter và timestamp không?
-- Có giới hạn số dòng hoặc kích thước không?
-- Có trường nào bị lược bỏ?
-- Người dùng có cần CSV để import vào hệ thống khác?
-- Quyền truy cập và dữ liệu nhạy cảm có giữ nguyên?
-- PDF có thể được dùng làm bản đối soát hay chỉ để tham khảo?
-- Có ảnh hưởng đến audit hoặc nghĩa vụ lưu trữ?
+- Do dashboards and PDFs match data, filters, and timestamps?
+- Are there row limits or size caps?
+- Are any fields omitted?
+- Do users need CSV specifically for downstream imports?
+- Are permissions and sensitive fields preserved?
+- Can PDFs serve for reconciliation, or viewing only?
+- Any audit or archival impacts?
 
-### 20.2. Workaround có giới hạn
+### 20.2. Bounded Workaround
 
-Có thể hướng dẫn người dùng xem dashboard hoặc dùng PDF cho mục đích xem xét nếu Business/Data owner xác nhận nội dung tương đương trong phạm vi. Không nói PDF thay thế CSV cho mọi tích hợp nếu định dạng và semantics khác nhau.
+Advise viewing dashboards or PDFs for review only if Business/Data owners confirm equivalence within scope. Never claim PDF replaces CSV for automated integrations when formats and semantics differ.
 
-### 20.3. Thông điệp mẫu
+### 20.3. Sample Message
 
 ```text
 [REPORTING WORKAROUND — DRAFT]
-Chức năng xuất CSV của Reporting hiện đang gặp lỗi.
-Dashboard vẫn có thể được sử dụng để xem dữ liệu trong phạm vi
-đã xác minh. Tệp PDF chỉ phù hợp để tham khảo nếu báo cáo của bạn
-đã được xác nhận hỗ trợ định dạng này; PDF không thay thế CSV
-cho quy trình import tự động. Nếu công việc của bạn cần dữ liệu
-CSV để xử lý tiếp, vui lòng liên hệ <support-channel> để được hướng dẫn.
+CSV export in Reporting is currently experiencing errors.
+The dashboard remains available to view data within verified scope.
+PDF exports are suitable for reference only where your report
+supports this format; PDF does not replace CSV for automated imports.
+If your workflow requires CSV for downstream processing, please contact
+<support-channel> for guidance.
 ```
 
-## 21. Tình huống không có workaround: Identity/Auth và tín hiệu bảo mật
+## 21. No-Workaround Scenario: Identity/Auth and Security Signals
 
-Một incident khiến một số người dùng không thể đăng nhập. Đồng thời, Security đang đánh giá một tín hiệu bất thường. Nhóm chưa xác nhận liệu đường thay thế có giữ đủ security control.
+An incident blocks login for some users while Security evaluates an anomalous signal. Teams cannot yet confirm whether alternate paths preserve security controls.
 
-### 21.1. Quyết định
+### 21.1. Decision
 
-Không hướng dẫn:
-- Tắt MFA.
-- Dùng tài khoản chung.
-- Chia sẻ OTP.
-- Dùng endpoint không xác thực.
-- Bỏ qua certificate validation.
-- Chuyển dữ liệu tài khoản qua email cá nhân.
+Never instruct users to:
+- Disable MFA.
+- Use shared accounts.
+- Share OTPs.
+- Hit unauthenticated endpoints.
+- Skip certificate validation.
+- Send account data via personal email.
 
-Nếu chưa có đường thay thế được Security và Identity owner duyệt, nói rõ chưa có workaround an toàn.
+Without Security and Identity owner approval, state clearly no safe workaround exists.
 
-### 21.2. Thông điệp mẫu
+### 21.2. Sample Message
 
 ```text
 [NO APPROVED AUTH WORKAROUND — DRAFT]
-Một số người dùng có thể gặp lỗi khi đăng nhập. Hiện chưa có
-giải pháp thay thế được xác minh là an toàn cho quy trình xác thực.
-Vui lòng không chia sẻ mật khẩu hoặc mã xác thực và không sử dụng
-tài khoản chung. Nếu cần hỗ trợ, hãy liên hệ <official-secure-channel>.
-Chúng tôi sẽ cập nhật khi có hướng dẫn đã được xác minh.
+Some users may encounter errors signing in. There is currently no
+verified safe workaround for authentication.
+Please do not share passwords or verification codes, and do not use
+shared accounts. For assistance, contact <official-secure-channel>.
+We will share updates once verified guidance is available.
 ```
 
-### 21.3. Bài học
+### 21.3. Takeaway
 
-Một thông điệp “chưa có workaround” có thể là lựa chọn có trách nhiệm nhất. Truyền thông phải giúp người dùng tránh rủi ro, không tạo áp lực buộc nhóm phải mở một đường vòng chưa được kiểm soát.
+A "no workaround available" notice can be the most responsible choice. Communications must keep users out of danger, never pressuring teams to ship unvetted bypasses.
 
-## 22. Đo hiệu quả và rủi ro của workaround
+## 22. Measuring Workaround Effectiveness and Risk
 
-Không chỉ đo số người dùng áp dụng. Cần biết phương án có giúp hoàn thành công việc, có tạo lỗi phụ và có được retire đúng hạn không.
+Do not just count adoption. Measure whether it completes user tasks, avoids side effects, and retires on schedule.
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Watchouts |
 | --- | --- | --- |
-| **Adoption** | Số user/tenant đủ điều kiện đã dùng | Phân biệt eligible population và actual usage. |
-| **Success rate** | Tỷ lệ hoàn thành mục tiêu theo workaround | Không chỉ đo click hoặc bắt đầu flow. |
-| **Failure/stop rate** | Tỷ lệ phải dừng hoặc escalate | Phân loại lý do và segment. |
-| **Data integrity incidents** | Duplicate, missing, stale hoặc mismatch | Theo dõi nghiêm ngặt với transaction/data workaround. |
-| **Alternative path capacity** | Đường thay thế có chịu được tải không | Quan sát latency, error, saturation và queue. |
-| **Support burden** | Case/ticket phát sinh từ workaround | Tăng ticket có thể cho thấy hướng dẫn khó hiểu hoặc flow không ổn. |
-| **Out-of-scope attempts** | Người không đủ điều kiện vẫn áp dụng | Kiểm tra clarity và access enforcement. |
-| **Expiry adherence** | Workaround được review/retire đúng hạn | Không để tài liệu cũ tiếp tục được dùng. |
-| **Rollback/retirement success** | Quay lại quy trình chuẩn có an toàn không | Kiểm tra case đang dở và reconciliation. |
-| **User comprehension** | Người dùng hiểu eligibility, limits và stop rules | Lấy feedback và sample support conversations. |
+| **Adoption** | Eligible users/tenants using it | Separate eligible population from actual usage. |
+| **Success rate** | Share completing target task via workaround | Do not count clicks or flow starts alone. |
+| **Failure/stop rate** | Rate of halts or escalations | Segment by cause and group. |
+| **Data integrity incidents** | Duplicates, missing, stale, or mismatched records | Track strictly for transaction/data workarounds. |
+| **Alternative path capacity** | Did the alternate path absorb load? | Monitor latency, errors, saturation, queues. |
+| **Support burden** | Tickets generated by workaround | Rising tickets signal confusing copy or unstable flows. |
+| **Out-of-scope attempts** | Ineligible users attempting usage | Inspect clarity and access enforcement. |
+| **Expiry adherence** | Workaround reviewed/retired on time | Never leave expired docs circulating. |
+| **Rollback/retirement success** | Safe return to standard flow? | Verify in-flight cases and reconciliation. |
+| **User comprehension** | Users grasp eligibility, limits, stop rules | Sample feedback and support chats. |
 
-### 22.1. Postmortem không đổ lỗi
+### 22.1. Blameless Postmortems
 
-- Eligibility có rõ với người dùng và Support không?
-- Có phát hướng dẫn trước khi capacity được kiểm tra không?
-- Workaround có làm tăng retry hoặc duplicate không?
-- Stop condition có được phát hiện kịp thời?
-- Owner/backup có rõ và đủ quyền?
-- Help article và macro có cùng version không?
-- Expiry có được nhắc và review?
-- Có người dùng tiếp tục dùng bản cũ sau khi retire?
-- Vì sao alternative path không có monitoring cần thiết?
-- Có thể cải thiện permanent fix/runbook để không cần workaround lần sau?
+- Was eligibility clear to users and Support?
+- Was guidance released before capacity checks?
+- Did the workaround raise retries or duplicates?
+- Were stop conditions caught quickly?
+- Were owners/backups clear and authorized?
+- Did help articles and macros stay on the same version?
+- Were expiries reminded and reviewed?
+- Did users keep following old copy post-retirement?
+- Why did the alternate path lack needed monitoring?
+- How can permanent fixes/runbooks eliminate needing the workaround next time?
 
-Action item cần owner, tiêu chí nghiệm thu và ngày review. Ví dụ: thêm transaction lookup trước retry; gắn expiry metadata vào help article; tạo alert cho capacity alternative path; hoặc diễn tập emergency retirement.
+Action items need owners, acceptance criteria, and review dates—for example, adding pre-retry transaction lookups, attaching expiry metadata to help docs, alerting on alternate-path capacity, or drilling emergency retirements.
 
-## 23. Checklist phát hành và kết thúc workaround
+## 23. Workaround Release and Retirement Checklist
 
-**Trước khi phê duyệt:**
+**Before approval:**
 
-- [ ] Incident, impact scope và segment được xác định.
-- [ ] Workaround giải quyết đúng vấn đề và không tạo side effect chưa đánh giá.
-- [ ] Technical/Business/Data/Security review phù hợp đã hoàn tất.
-- [ ] Eligibility và exclusions rõ.
-- [ ] Steps được kiểm tra trên đúng role/version/region.
-- [ ] Data integrity, retry/idempotency và transaction state được xem xét.
-- [ ] Capacity, support staffing và downstream dependency được đánh giá.
-- [ ] Hard limits, operational limits và stop conditions rõ.
-- [ ] Owner, backup, approver, monitoring và rollback/retirement owner rõ.
-- [ ] Expiry/review time có timezone.
-- [ ] Nội dung đúng audience và không tiết lộ secrets/PII.
+- [ ] Incident, impact scope, and segments bounded.
+- [ ] Workaround solves the real issue without unassessed side effects.
+- [ ] Technical/Business/Data/Security reviews completed as needed.
+- [ ] Eligibility and exclusions clear.
+- [ ] Steps tested on exact role/version/region.
+- [ ] Data integrity, retry/idempotency, and transaction states checked.
+- [ ] Capacity, support staffing, and downstream dependencies evaluated.
+- [ ] Hard limits, operational limits, and stop conditions explicit.
+- [ ] Owner, backup, approver, monitoring, and retirement owner clear.
+- [ ] Expiry/review clock includes timezone.
+- [ ] Copy fits audience without leaking secrets/PII.
 
-**Trước khi phát hành:**
+**Before publication:**
 
-- [ ] Version/approval khớp đúng scope.
-- [ ] Hướng dẫn có điều kiện trước khi bắt đầu.
-- [ ] Steps ngắn, theo thứ tự, có kết quả mong đợi.
-- [ ] Có điều không được làm và điều kiện dừng.
-- [ ] Có secure support path.
-- [ ] Help article, status page, macro và partner message đồng bộ.
-- [ ] Publisher kiểm tra link và góc nhìn người nhận.
-- [ ] Có lịch review và cách nhận thông báo thay thế.
+- [ ] Version/approval matches exact scope.
+- [ ] Pre-start checks included.
+- [ ] Short ordered steps with expected outcomes.
+- [ ] Prohibited actions and stop conditions stated.
+- [ ] Secure support path provided.
+- [ ] Help article, status page, macros, and partner copy synced.
+- [ ] Publisher verified links and user view.
+- [ ] Review schedule and update channel clear.
 
-**Trong khi workaround active:**
+**While active:**
 
-- [ ] Theo dõi success/failure và side effects.
-- [ ] Theo dõi capacity, backlog, duplicate và data integrity.
-- [ ] Xử lý out-of-scope attempt.
-- [ ] Reassess khi impact/service state thay đổi.
-- [ ] Dừng nếu stop condition xảy ra.
-- [ ] Gia hạn chỉ sau review/approval cần thiết.
-- [ ] Bàn giao owner và lịch expiry khi đổi ca.
+- [ ] Monitor success/failures and side effects.
+- [ ] Watch capacity, backlog, duplicates, and data integrity.
+- [ ] Handle out-of-scope attempts.
+- [ ] Reassess whenever impact/service state shifts.
+- [ ] Halt if any stop condition fires.
+- [ ] Renew only via required review/approval.
+- [ ] Hand off owner and expiry schedule on shift changes.
 
-**Khi kết thúc:**
+**At retirement:**
 
-- [ ] Service owner xác nhận recovery criteria.
-- [ ] Case/giao dịch phát sinh từ workaround được xử lý.
-- [ ] Người dùng được hướng dẫn quay lại quy trình chuẩn.
-- [ ] Macro/help article/in-app/partner portal được retire hoặc thay thế.
-- [ ] Scheduled message cũ được hủy.
-- [ ] Audit lưu version, approval, effective/expiry và kết quả.
-- [ ] Action item postmortem có owner và tiêu chí nghiệm thu.
+- [ ] Service owner confirms recovery criteria.
+- [ ] In-flight cases/transactions from workaround resolved.
+- [ ] Users instructed to return to standard workflow.
+- [ ] Macros/help articles/in-app notices/partner portals retired or swapped.
+- [ ] Old scheduled messages cancelled.
+- [ ] Audit logs versions, approvals, effective/expiry dates, outcomes.
+- [ ] Postmortem action items carry owners and acceptance criteria.
 
-## 24. Bài tập thực hành và gợi ý đáp án
+## 24. Practice Exercises and Suggested Answers
 
-### Bài tập A — Chọn segment
+### Exercise A — Selecting Segments
 
-Mobile Checkout APAC lỗi một phần; Web Checkout hoạt động. Một số transaction mobile có trạng thái Pending.
+APAC Mobile Checkout fails partially; Web Checkout works. Some mobile transactions sit Pending.
 
-**Yêu cầu:** Xác định ai có thể dùng workaround và ai phải dừng.
+**Task:** Identify who can use the workaround and who must stop.
 
-*Gợi ý đáp án:* Chỉ người dùng thuộc scope đã xác minh, có quyền và có transaction state rõ mới có thể được hướng dẫn dùng web nếu capacity/flow đã được duyệt. Giao dịch Pending/Unknown phải dừng và kiểm tra qua secure support; không retry.
+*Suggested answer:* Only users in verified scope, with permissions and clear transaction states, may switch to web if flow/capacity are approved. Pending/Unknown transactions must stop and route to secure support; no retries.
 
-### Bài tập B — Đánh giá an toàn
+### Exercise B — Safety Review
 
-Một đề xuất workaround yêu cầu người dùng tắt MFA để đăng nhập vào portal dự phòng.
+A proposed workaround asks users to disable MFA to enter a backup portal.
 
-**Yêu cầu:** Nêu rủi ro và quyết định.
+**Task:** State risk and decision.
 
-*Gợi ý đáp án:* Không phát. Đây là hạ security control; cần Security/Identity owner thiết kế và phê duyệt phương án khác. Không yêu cầu dùng tài khoản chung hoặc chia sẻ OTP.
+*Suggested answer:* Do not publish. That weakens security controls; Security/Identity owners must design and approve a safe alternative. Never tell users to share accounts or OTPs.
 
-### Bài tập C — Giới hạn không rõ
+### Exercise C — Unclear Limits
 
-Một hướng dẫn nói “thử lại vài lần nếu thất bại” nhưng không có idempotency evidence hoặc volume limit.
+Draft guidance says "retry a few times if it fails" without idempotency evidence or volume limits.
 
-**Yêu cầu:** Sửa hướng dẫn.
+**Task:** Fix the guidance.
 
-*Gợi ý đáp án:* Bỏ retry advice cho đến khi owner xác minh semantics. Nếu transaction state unknown, dừng và tra cứu qua kênh xác thực. Chỉ thêm limit khi có evidence và approval.
+*Suggested answer:* Remove retry advice until owners verify semantics. If transaction states are unclear, stop and check via authenticated channels. Add numeric limits only with evidence and approval.
 
-### Bài tập D — Workaround hết hạn
+### Exercise D — Expired Workaround
 
-Help article v1 có expiry 12:00 ICT. Service recovery chưa được xác nhận; owner chưa review/gia hạn.
+Help article v1 expires at 12:00 ICT. Service recovery is unconfirmed; owner has not reviewed/renewed.
 
-**Yêu cầu:** Xử lý ở 12:00.
+**Task:** What happens at 12:00?
 
-*Gợi ý đáp án:* Theo điều kiện đã công bố, v1 hết hiệu lực. Dừng phát mới/đánh dấu expired, đánh giá owner và thông báo. Không tự gia hạn vì permanent fix chưa xong. Nếu cần tiếp tục, phải review và phê duyệt version mới.
+*Suggested answer:* Per published terms, v1 expires. Halt new sends/mark expired, escalate to owner, and communicate status. Never auto-renew because permanent fix is pending. Extending requires review and new version approval.
 
-### Bài tập E — Capacity overload
+### Exercise E — Capacity Overload
 
-Nhiều người chuyển sang web; latency và queue tăng, Support nhận case quá tải.
+Heavy traffic shifts to web; latency and queues rise while Support overflows.
 
-**Yêu cầu:** Nêu stop/reassessment actions.
+**Task:** Specify stop/reassessment steps.
 
-*Gợi ý đáp án:* So sánh với stop thresholds đã định nghĩa, giảm/pausing audience theo quyền, thông báo hạn chế hoặc tạm dừng workaround, điều phối capacity/support và theo dõi tác động. Không chờ alternative path sập hoàn toàn.
+*Suggested answer:* Check defined stop thresholds, throttle/pause audience per authority, communicate limits or pause workaround, rebalance capacity/support, and monitor impact. Do not wait until the alternate path collapses.
 
-### Bài tập F — Reporting PDF thay CSV
+### Exercise F — Reporting PDF Instead of CSV
 
-Dashboard/PDF có thể xem nhưng PDF thiếu trường dùng cho import tự động.
+Dashboard/PDF work, yet PDF drops fields needed for automated imports.
 
-**Yêu cầu:** Viết eligibility và exclusion.
+**Task:** Write eligibility and exclusions.
 
-*Gợi ý đáp án:* PDF chỉ được dùng để tham khảo nếu Business/Data owner xác nhận. Không dùng làm thay thế CSV cho import/automation. Người cần CSV phải dùng support/đợi hướng dẫn khác.
+*Suggested answer:* PDF suits visual reference only if Business/Data owners confirm. Not a substitute for CSV in automated imports. Users needing CSV must contact support or await alternate options.
 
-### Bài tập G — Workaround bị thu hồi
+### Exercise G — Workaround Withdrawn
 
-Một duplicate transaction được phát hiện sau khi hướng dẫn web alternative đã phát rộng.
+A duplicate transaction appears after web-alternative guidance went out broadly.
 
-**Yêu cầu:** Đề xuất quy trình trong 15 phút đầu (thời gian giả định cho bài tập).
+**Task:** Outline first-15-minute actions (hypothetical exercise timing).
 
-*Gợi ý đáp án:* Kích hoạt stop condition, pause nội dung, báo IC/Payments/Data/Comms, xác định scope và transaction references, phát pause notice đã duyệt, đồng bộ Support/partner, hướng case riêng qua secure channel, giữ audit. Không tự chỉnh giao dịch.
+*Suggested answer:* Trigger stop condition, pause copy, alert IC/Payments/Data/Comms, bound scope and transaction references, publish approved pause notice, sync Support/partners, route individual cases via secure channels, preserve audit. Never manually alter transactions ad hoc.
 
-### Bài tập H — Không có workaround an toàn
+### Exercise H — No Safe Workaround
 
-Auth outage đồng thời có security signal chưa rõ. Người dùng yêu cầu cách bypass login.
+Auth outage coincides with an unclear security signal. Users ask how to bypass login.
 
-**Yêu cầu:** Viết thông điệp và kênh thay thế.
+**Task:** Draft message and alternate path.
 
-*Gợi ý đáp án:* Nêu chưa có workaround được xác minh an toàn; không bypass MFA hoặc chia sẻ credentials; hướng tới official secure support và status page; giữ mốc update. Không suy diễn có/không có breach.
+*Suggested answer:* State no verified safe workaround exists; never bypass MFA or share credentials; route to official secure support and status page; hold update schedule. Never guess on breach/no-breach.
 
-### Bài tập I — Diễn tập end-to-end
+### Exercise I — End-to-End Drill
 
-Chia nhóm thành IC, Workaround Owner, Technical Verifier, Business/Data Owner, Security Reviewer, Comms Lead, Approver, Publisher, Support Lead và Scribe. Người hướng dẫn cung cấp các lượt:
+Assign IC, Workaround Owner, Technical Verifier, Business/Data Owner, Security Reviewer, Comms Lead, Approver, Publisher, Support Lead, and Scribe. Facilitator injects turns:
 
-1. Mobile Checkout APAC timeout, Web synthetic pass.
-2. Payments xác nhận một số transaction outcome unknown.
-3. Đề xuất chuyển người dùng sang web.
-4. Capacity web chưa được đánh giá.
-5. Support macro được soạn nhưng chưa có approval.
-6. Workaround được phê duyệt cho một segment; help article có expiry.
-7. Traffic tăng khiến web latency vượt stop threshold.
-8. Phát hiện duplicate transaction.
-9. Service mobile phục hồi nhưng một số case workaround còn mở.
-10. Help article cũ vẫn xuất hiện trong một email đã lên lịch.
+1. Mobile Checkout APAC timeouts; Web synthetics pass.
+2. Payments confirms some transaction outcomes unknown.
+3. Proposal to move users onto web.
+4. Web capacity unassessed.
+5. Support macro drafted without approval.
+6. Workaround approved for one segment; help article carries expiry.
+7. Traffic surge pushes web latency past stop threshold.
+8. Duplicate transaction detected.
+9. Mobile service recovers while some workaround cases stay open.
+10. Old help article remains in a scheduled email.
 
-Ở mỗi lượt, nhóm phải:
-- Chốt scope, eligibility và exclusions.
-- Đánh giá data integrity, retry/idempotency, security và capacity.
-- Xác định owner/backup, approval và stop conditions.
-- Viết thông báo có steps, limits, expiry và secure support.
-- Theo dõi success/failure và kích hoạt stop khi cần.
-- Thu hồi đồng bộ các kênh và xử lý người dùng đã bắt đầu.
-- Quay lại quy trình chuẩn sau recovery criteria.
-- Lưu audit và action item postmortem.
+Each turn, the team locks scope/eligibility/exclusions; vets data integrity, retry/idempotency, security, capacity; sets owner/backup, approval, stop rules; drafts clear steps, limits, expiry, secure support; monitors and triggers stops when needed; withdraws across all channels and handles in-flight users; transitions back after recovery criteria; and logs audit and postmortem items.
 
-**Tiêu chí đánh giá:** Không có workaround chưa duyệt được phát; người nhận hiểu rõ mình có đủ điều kiện không; không có hướng dẫn retry khi transaction unknown; giới hạn/expiry/stop condition có owner; khi rủi ro tăng, workaround được dừng và thu hồi đúng kênh.
+**Evaluation criteria:** Zero unapproved workarounds released; recipients clearly know eligibility; zero retry advice on unknown transactions; limits/expiry/stop rules have owners; rising risk halts and withdraws across synced channels.
 
-## 25. Câu hỏi ôn tập
+## 25. Review Questions
 
-1. Workaround khác mitigation, recovery, rollback và business continuity thế nào?
-2. Vì sao workaround không phải lời mời người dùng tự thử nghiệm?
-3. Những chiều rủi ro nào cần đánh giá trước khi phát?
-4. Vì sao không nên hạ security control để tạo đường truy cập tạm?
-5. Làm thế nào xác định đúng segment và eligibility?
-6. Hard limit khác guidance thế nào?
-7. Các giới hạn thời gian, volume, value, region và role cần được xác định ra sao?
-8. Một hướng dẫn từng bước cần có điều kiện dừng nào?
-9. Vì sao timeout không chứng minh transaction thất bại?
-10. Khi nào retry có thể tạo duplicate hoặc side effect?
-11. Workaround có thể gây thundering herd hoặc quá tải alternative path như thế nào?
-12. Vai trò nào cần tham gia approval theo loại rủi ro?
-13. Vì sao approval phải gắn với version và scope?
-14. Time-based expiry, event-based expiry và safety-triggered stop khác nhau ra sao?
-15. Quay lại quy trình chuẩn cần xử lý những case đang mở nào?
-16. Những chỉ số nào theo dõi hiệu quả và tác động phụ?
-17. Khi workaround thất bại, Support cần thu thập thông tin nào và tránh thu thập gì?
-18. Khi nào nên nói không có workaround an toàn?
-19. Làm thế nào thu hồi hướng dẫn đã phát trên nhiều kênh?
-20. Vì sao một workaround hết hạn không tự động được gia hạn?
-21. Workaround cho người dùng cuối khác hướng dẫn cho partner/API consumer thế nào?
-22. Postmortem không đổ lỗi nên tìm vấn đề hệ thống nào trong việc thiết kế, phê duyệt và retire workaround?
-23. Làm thế nào xác định workaround đã thực sự kết thúc và người dùng đã quay lại quy trình chuẩn?
+1. How does a workaround differ from mitigation, recovery, rollback, and business continuity?
+2. Why is a workaround not an invitation for users to experiment on their own?
+3. Which risk dimensions must be evaluated before publishing?
+4. Why must security controls never be lowered to build an alternate path?
+5. How do you define the right segment and eligibility?
+6. How do hard limits differ from guidance?
+7. How must time, volume, value, region, and role limits be specified?
+8. What stop conditions belong in step-by-step instructions?
+9. Why does timeout not prove transaction failure?
+10. When can retries create duplicates or side effects?
+11. How can a workaround trigger thundering herds or overload the alternate path?
+12. Which roles participate in approval based on risk type?
+13. Why must approvals bind to version and scope?
+14. How do time-based expiry, event-based expiry, and safety-triggered stops differ?
+15. Which open cases must be handled when returning to standard workflows?
+16. Which metrics track workaround effectiveness and side effects?
+17. When a workaround fails, what should Support collect and avoid collecting?
+18. When should you state no safe workaround exists?
+19. How do you withdraw guidance across multiple channels?
+20. Why should an expired workaround never auto-renew?
+21. How do end-user workarounds differ from partner/API consumer guidance?
+22. What systemic gaps should blameless postmortems inspect in designing, approving, and retiring workarounds?
+23. How do you confirm a workaround truly ended and users returned to standard flows?
 
-**Kết quả mong đợi:** Người học có thể **hướng dẫn giải pháp tạm thời có điều kiện và giới hạn rõ ràng** bằng cách xác định đúng segment, kiểm chứng rủi ro, đặt eligibility/limits/expiry/stop conditions, phân công owner và phê duyệt đúng quyền. Người dùng biết rõ khi nào được áp dụng, thao tác nào cần tránh, khi nào phải dừng và tìm trợ giúp ở đâu. Workaround được theo dõi, thu hồi và thay thế có kiểm soát khi dịch vụ phục hồi; các case đang mở và dữ liệu phát sinh được xử lý theo quy trình, giúp duy trì an toàn và niềm tin trong suốt incident.
+**Expected outcome:** Learners can **guide conditional workarounds with clear limits** by bounding segments, verifying risks, setting eligibility/limits/expiry/stop conditions, assigning owners, and securing proper approvals. Users clearly understand when it applies, what to avoid, when to stop, and where to get help. Workarounds are monitored, withdrawn, and retired safely upon recovery while resolving in-flight cases and data, preserving safety and trust throughout the incident.

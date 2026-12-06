@@ -1,17 +1,17 @@
-# Tạo vai trò chỉ đọc và vai trò xuất bản có phạm vi hẹp
+# Creating Read-Only and Narrowly Scoped Publisher Roles
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Trong bài lab này, bạn cấu hình hai vai trò trên Sonatype Nexus Repository 3 cho một kho Maven hosted:
+In this lab, you configure two roles on Sonatype Nexus Repository 3 for a Maven hosted repository:
 
-- **Reader** có thể xem và tải artifact trong repository được chỉ định nhưng không thể xuất bản, sửa hoặc xóa nội dung.
-- **Publisher** có thể xuất bản artifact trong namespace Maven của nhóm `com.acme.payments`, nhưng không thể ghi vào namespace khác hoặc xóa artifact.
+- **Reader** can view and download artifacts in the specified repository but cannot publish, modify, or delete content.
+- **Publisher** can publish artifacts within the `com.acme.payments` team's Maven namespace, but cannot write to other namespaces or delete artifacts.
 
-Bạn sẽ tạo content selector, privilege và role, gán role cho tài khoản thử nghiệm, sau đó kiểm tra quyền bằng cả thao tác được phép và bị từ chối. Bài lab áp dụng mô hình RBAC của Nexus: privilege xác định hành động trên tài nguyên, role tập hợp privilege và user nhận quyền thông qua role.
+You will create a content selector, privilege, and roles, assign roles to test accounts, and then verify permissions through both allowed and denied operations. This lab applies Nexus's RBAC model: privileges define actions on resources, roles group privileges, and users receive permissions through roles.
 
-## Kịch bản và mô hình quyền
+## Scenario and Permission Model
 
-Giả sử nhóm phát triển Payments cần tải artifact từ `maven-releases-lab`; pipeline của nhóm chỉ được publish các tọa độ thuộc groupId `com.acme.payments`. Nhóm HR có namespace riêng và không được phép ghi vào namespace Payments.
+Assume the Payments development team needs to download artifacts from `maven-releases-lab`; the team's pipeline is only allowed to publish coordinates under the `com.acme.payments` groupId. The HR team has its own namespace and must not be allowed to write to the Payments namespace.
 
 ```mermaid
 flowchart TD
@@ -25,27 +25,27 @@ flowchart TD
     PR --> U2[User: lab-publisher]
 ```
 
-Các quyền repository có ý nghĩa riêng:
+Repository actions have distinct meanings:
 
-| Action | Tác dụng | Dùng trong bài lab |
+| Action | Effect | Used in lab |
 |---|---|---|
-| `read` | Cho phép client như Maven, curl hoặc REST tải nội dung | Reader |
-| `browse` | Cho phép xem cây nội dung trong giao diện Browse và tìm kiếm theo quyền được cấp | Reader |
-| `add` | Cho phép gửi POST để thêm nội dung | Publisher |
-| `edit` | Cho phép gửi PUT để tải lên hoặc sửa nội dung | Publisher |
-| `delete` | Cho phép xóa nội dung | Không cấp cho hai role |
+| `read` | Allows clients such as Maven, curl, or REST to download content | Reader |
+| `browse` | Allows viewing the content tree in the Browse UI and searching within granted permissions | Reader |
+| `add` | Allows sending POST requests to add content | Publisher |
+| `edit` | Allows sending PUT requests to upload or modify content | Publisher |
+| `delete` | Allows deleting content | Not granted to either role |
 
-`read` và `browse` không thay thế nhau. Tài khoản chỉ có `read` có thể tải artifact bằng Maven hoặc curl nhưng không nhất thiết thấy mục Browse trên giao diện. Tài khoản chỉ có `browse` có thể xem nội dung trong UI nhưng không có quyền tải artifact bằng client. Vì vậy, role Reader trong bài này nhận cả hai quyền. Nếu chỉ cần tải dependency bằng CI mà không cần Browse UI, có thể bỏ `browse`.
+`read` and `browse` are not interchangeable. An account with only `read` can download artifacts via Maven or curl but will not necessarily see the Browse view in the UI. An account with only `browse` can view content in the UI but lacks permission to download artifacts with a client. Therefore, the Reader role in this lab receives both actions. If CI only needs to download dependencies without using the Browse UI, `browse` can be omitted.
 
-Publisher dùng content selector để giới hạn quyền ghi theo đường dẫn. Content selector chỉ cấp quyền cho nội dung khớp biểu thức; nó không tạo ra quyền từ chối và không thu hồi quyền rộng được cấp qua role khác. Nexus cộng dồn privilege từ các role mà user nhận được. Do đó, một user có thêm quyền wildcard hoặc role quản trị vẫn có thể ghi ngoài namespace được chọn.
+Publisher uses a content selector to restrict write access by path. A content selector only grants permission for content matching the expression; it does not create deny rules and does not revoke broader permissions granted through other roles. Nexus aggregates privileges across all roles assigned to a user. Consequently, a user who also holds a wildcard privilege or an administrative role can still write outside the selected namespace.
 
-## Chuẩn bị
+## Prerequisites
 
-Thực hiện trên Nexus Repository 3 trong môi trường lab hoặc một repository thử nghiệm. Bạn cần tài khoản quản trị có quyền tạo repository, selector, privilege, role và user. Giao diện có thể hiển thị dưới Nexus One UI hoặc Classic UI tùy phiên bản; tên mục và luồng thao tác có thể khác đôi chút.
+Perform this lab on Nexus Repository 3 in a lab environment or a test repository. You need an administrative account with permissions to create repositories, selectors, privileges, roles, and users. The interface may appear as Nexus One UI or Classic UI depending on the version; menu names and flows may vary slightly.
 
-Chuẩn bị một Maven hosted repository với cấu hình sau:
+Prepare a Maven hosted repository with the following configuration:
 
-| Thuộc tính | Giá trị mẫu |
+| Property | Sample value |
 |---|---|
 | Repository name | `maven-releases-lab` |
 | Format | Maven2 |
@@ -54,95 +54,95 @@ Chuẩn bị một Maven hosted repository với cấu hình sau:
 | Layout policy | Strict |
 | Deployment policy | Disable redeploy |
 
-`Disable redeploy` giúp ngăn publish lại một tọa độ release đã tồn tại. Khi chạy thử nhiều lần, hãy tăng version hoặc dùng tọa độ thử nghiệm mới. Không dùng repository production để thử các lệnh upload và từ chối quyền.
+`Disable redeploy` prevents republishing existing release coordinates. When running repeated tests, increment the version or use new test coordinates. Do not use a production repository to test upload commands or permission denials.
 
-Tạo hai tài khoản riêng, ví dụ `lab-reader` và `lab-publisher`. Không gán tài khoản thử nghiệm vào role quản trị, role có wildcard `*` hoặc role khác có quyền ghi repository. Kiểm tra cả quyền Anonymous: nếu Anonymous đã được cấp quyền đọc hoặc ghi trên repository này thì phép thử bằng tài khoản riêng không thể chứng minh repository đang được bảo vệ đúng.
+Create two separate accounts, such as `lab-reader` and `lab-publisher`. Do not assign test accounts to administrative roles, roles containing wildcard `*`, or other roles with repository write access. Also check Anonymous permissions: if Anonymous already has read or write access on this repository, testing with separate accounts cannot prove the repository is properly protected.
 
-## Phần 1: Tạo role chỉ đọc
+## Part 1: Create the Read-Only Role
 
-### Tạo role
+### Create the role
 
-1. Mở **Settings → Security → Roles**.
-2. Chọn **Create Role** và chọn loại **Nexus role**.
-3. Đặt Role ID là `lab-maven-readonly`, Role Name là `Lab Maven Read Only`.
-4. Trong **Privileges**, chọn **Edit Privileges**.
-5. Tìm và thêm hai privilege được Nexus tạo cho repository `maven-releases-lab`:
+1. Open **Settings → Security → Roles**.
+2. Click **Create Role** and choose **Nexus role**.
+3. Set Role ID to `lab-maven-readonly` and Role Name to `Lab Maven Read Only`.
+4. Under **Privileges**, select **Edit Privileges**.
+5. Search for and add the two privileges generated by Nexus for `maven-releases-lab`:
 
    - `nx-repository-view-maven2-maven-releases-lab-read`
    - `nx-repository-view-maven2-maven-releases-lab-browse`
 
-6. Xác nhận lựa chọn và lưu role.
+6. Confirm the selection and save the role.
 
-Các privilege trên giới hạn theo đúng format `maven2` và repository `maven-releases-lab`. Không chọn `nx-repository-view-*-*`, `nx-all` hoặc privilege có phạm vi toàn bộ repository.
+These privileges are scoped strictly to the `maven2` format and the `maven-releases-lab` repository. Do not select `nx-repository-view-*-*`, `nx-all`, or privileges spanning all repositories.
 
-Nếu người dùng cần sử dụng trang Search của Nexus, kiểm tra quyền ứng dụng `nx-search-read` theo phiên bản đang chạy. Từ Nexus Repository 3.76.0, Sonatype tách quyền tìm kiếm khỏi quyền tải nội dung: có thể kết hợp `nx-search-read` với `browse` để tìm và xem nội dung mà không cấp `read` cho client. Các phiên bản trước 3.76.0 có khác biệt về yêu cầu quyền khi tìm kiếm; kiểm tra tài liệu đúng phiên bản trước khi áp dụng mô hình chỉ cho phép xem.
+If users need to use Nexus's Search page, check the `nx-search-read` application privilege for your running version. Starting with Nexus Repository 3.76.0, Sonatype separated search permissions from content download permissions: `nx-search-read` can be combined with `browse` to search and view content without granting `read` to clients. Versions prior to 3.76.0 differ in search permission requirements; check the documentation for your exact version before applying a view-only model.
 
-### Gán role cho tài khoản Reader
+### Assign the role to the Reader account
 
-1. Mở **Settings → Security → Users**.
-2. Tạo user `lab-reader` (hoặc mở user thử nghiệm đã chuẩn bị).
-3. Gán role `lab-maven-readonly` cho user.
-4. Lưu thay đổi và đăng nhập bằng tài khoản này trong một cửa sổ riêng tư hoặc terminal riêng.
+1. Open **Settings → Security → Users**.
+2. Create user `lab-reader` (or open the prepared test user).
+3. Assign the `lab-maven-readonly` role to the user.
+4. Save changes and sign in with this account in a private window or separate terminal.
 
-Role này cho phép đọc nội dung của toàn bộ repository `maven-releases-lab`. Nếu chỉ muốn user đọc một nhóm artifact cụ thể, cân nhắc đặt artifact trong một hosted repository riêng cho nhóm đó. Sonatype khuyến nghị dùng content selector chủ yếu để cấp quyền ghi theo namespace; để giới hạn quyền đọc, cách rõ ràng hơn là tách nội dung vào repository riêng và cấp quyền repository-level.
+This role allows reading all content in `maven-releases-lab`. If you only want users to read a specific group of artifacts, consider placing those artifacts in a dedicated hosted repository for that group. Sonatype recommends using content selectors primarily to grant namespace-scoped write access; to restrict read access, separating content into dedicated repositories and granting repository-level permissions is clearer.
 
-## Phần 2: Tạo content selector cho Publisher
+## Part 2: Create the Content Selector for Publisher
 
-Maven ánh xạ groupId thành các thư mục trong đường dẫn repository. Ví dụ:
+Maven maps groupIds to directory paths in the repository. For example:
 
-| Maven groupId | Prefix trong repository |
+| Maven groupId | Repository path prefix |
 |---|---|
 | `com.acme.payments` | `/com/acme/payments/` |
 | `com.acme.hr` | `/com/acme/hr/` |
 
-Ta chỉ cho phép publisher ghi vào prefix Payments.
+We want to allow the publisher to write only under the Payments prefix.
 
-1. Mở **Settings → Content Selectors**. Trong Classic UI, mục này thường nằm tại **Settings → Repository → Content Selectors**.
-2. Chọn **Create selector**.
-3. Đặt tên `maven-payments-only` và mô tả `Chỉ cho phép ghi namespace com.acme.payments`.
-4. Nhập Search Expression:
+1. Open **Settings → Content Selectors**. In Classic UI, this is typically under **Settings → Repository → Content Selectors**.
+2. Click **Create selector**.
+3. Set Name to `maven-payments-only` and Description to `Allow writing only to the com.acme.payments namespace`.
+4. Enter the Search Expression:
 
    ```text
    format == "maven2" and path =^ "/com/acme/payments/"
    ```
 
-   `path` phải bắt đầu bằng dấu `/`. Toán tử `=^` kiểm tra tiền tố, phù hợp cho namespace cố định và thường hiệu quả hơn biểu thức chính quy khi chỉ cần so khớp prefix.
+   `path` must begin with `/`. The `=^` operator performs a prefix match, which is suitable for fixed namespaces and usually more efficient than regular expressions when only prefix matching is needed.
 
-5. Trong **Preview Repository**, chọn `maven-releases-lab` rồi chọn **Preview**.
-6. Kiểm tra các kết quả khớp thuộc `/com/acme/payments/`. Nếu có artifact mẫu, xác nhận đường dẫn thuộc `/com/acme/hr/` không xuất hiện.
-7. Lưu selector.
+5. In **Preview Repository**, select `maven-releases-lab` and click **Preview**.
+6. Verify that matching results belong to `/com/acme/payments/`. If sample artifacts exist, confirm paths under `/com/acme/hr/` do not appear.
+7. Save the selector.
 
-Preview giúp kiểm tra biểu thức trên dữ liệu đang có. Nếu repository còn trống, hãy kiểm tra biểu thức bằng một repository lab đã có artifact mẫu hoặc tiếp tục xác minh bằng các ca upload ở phần kiểm thử. Không mở rộng selector thành `/com/acme/` chỉ để làm cho phép thử thành công.
+Preview tests the expression against existing data. If the repository is empty, test the expression against a lab repository that has sample artifacts, or proceed to verify using the upload test cases later in the lab. Do not broaden the selector to `/com/acme/` just to make a test pass.
 
-## Phần 3: Tạo privilege ghi theo selector
+## Part 3: Create the Selector-Scoped Write Privilege
 
-1. Mở **Settings → Security → Privileges**.
-2. Chọn **Create Privilege** rồi chọn loại **Repository Content Selector**.
-3. Đặt tên dễ nhận biết, ví dụ `maven-payments-publish`.
-4. Chọn Content Selector `maven-payments-only`.
-5. Chọn repository `maven-releases-lab`.
-6. Trong Actions, chỉ chọn `add` và `edit`.
-7. Lưu privilege.
+1. Open **Settings → Security → Privileges**.
+2. Click **Create Privilege** and choose **Repository Content Selector**.
+3. Give it a recognizable name, such as `maven-payments-publish`.
+4. Select Content Selector `maven-payments-only`.
+5. Select repository `maven-releases-lab`.
+6. Under Actions, select only `add` and `edit`.
+7. Save the privilege.
 
-Hai action này hỗ trợ các kiểu upload phổ biến qua HTTP: `add` cho POST và `edit` cho PUT. Không chọn `delete`. Không thêm quyền repository-admin vì publisher không cần tạo, sửa cấu hình hoặc xóa repository. Nếu công cụ CI cần tải artifact để xác minh sau publish, đánh giá riêng nhu cầu `read`; chỉ cấp quyền đó trong phạm vi thích hợp và theo mô hình repository của tổ chức.
+These two actions support common HTTP upload methods: `add` for POST and `edit` for PUT. Do not select `delete`. Do not add repository-admin permissions because a publisher does not need to create, edit configuration, or delete repositories. If a CI tool needs to download artifacts to verify after publishing, evaluate the `read` need separately; grant it only within an appropriate scope matching your organization's repository model.
 
-## Phần 4: Tạo role Publisher và gán user
+## Part 4: Create the Publisher Role and Assign the User
 
-1. Mở **Settings → Security → Roles** và chọn **Create Role**.
-2. Chọn **Nexus role**.
-3. Đặt Role ID là `lab-maven-payments-publisher`, Role Name là `Lab Maven Payments Publisher`.
-4. Trong **Privileges**, thêm privilege `maven-payments-publish` vừa tạo.
-5. Lưu role.
-6. Mở **Settings → Security → Users**, tạo hoặc chọn user `lab-publisher`.
-7. Chỉ gán role `lab-maven-payments-publisher` cùng các role đăng nhập tối thiểu mà hệ thống yêu cầu. Không gán role Reader nếu publisher không cần tải artifact.
+1. Open **Settings → Security → Roles** and click **Create Role**.
+2. Choose **Nexus role**.
+3. Set Role ID to `lab-maven-payments-publisher` and Role Name to `Lab Maven Payments Publisher`.
+4. Under **Privileges**, add the newly created `maven-payments-publish` privilege.
+5. Save the role.
+6. Open **Settings → Security → Users** and create or select user `lab-publisher`.
+7. Assign only `lab-maven-payments-publisher` along with any minimal login roles required by the system. Do not assign the Reader role if the publisher does not need to download artifacts.
 
-Content selector chỉ giới hạn privilege được tạo từ selector đó. Nếu user nhận thêm một privilege repository-level như `nx-repository-view-maven2-maven-releases-lab-edit`, quyền ghi sẽ mở rộng ra toàn repository. Hãy rà soát toàn bộ role trực tiếp, role được lồng (contained roles), nhóm từ LDAP/IdP và quyền Anonymous khi đánh giá hiệu lực.
+A content selector only constrains privileges created from that selector. If the user receives an additional repository-level privilege such as `nx-repository-view-maven2-maven-releases-lab-edit`, write access expands to the entire repository. Review all direct roles, contained roles, LDAP/IdP groups, and Anonymous permissions when evaluating effective access.
 
-## Phần 5: Cấu hình Maven client để thử publish
+## Part 5: Configure the Maven Client to Test Publishing
 
-Ví dụ sau dùng project Maven có groupId nằm trong namespace được cấp. URL phải trỏ trực tiếp tới hosted repository `maven-releases-lab`.
+The following example uses a Maven project whose groupId is within the allowed namespace. The URL must point directly to the hosted repository `maven-releases-lab`.
 
-Trong `pom.xml`, cấu hình tọa độ thử nghiệm và `distributionManagement`:
+In `pom.xml`, configure test coordinates and `distributionManagement`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -163,7 +163,7 @@ Trong `pom.xml`, cấu hình tọa độ thử nghiệm và `distributionManagem
 </project>
 ```
 
-Trong `settings-lab.xml`, khai báo credential với cùng `id` của repository. Truyền username và password qua biến môi trường hoặc secret store của CI:
+In `settings-lab.xml`, declare credentials matching the repository `id`. Pass username and password through environment variables or the CI secret store:
 
 ```xml
 <settings>
@@ -177,19 +177,19 @@ Trong `settings-lab.xml`, khai báo credential với cùng `id` của repository
 </settings>
 ```
 
-Không commit `settings-lab.xml` chứa credential thật vào Git. Trong pipeline, lấy credential từ secret store và cấp cho job ở thời gian chạy.
+Do not commit `settings-lab.xml` containing real credentials to Git. In pipelines, fetch credentials from the secret store and supply them to the job at runtime.
 
-Chạy lệnh bằng tài khoản `lab-publisher`:
+Run the command using the `lab-publisher` account:
 
 ```bash
 mvn -s settings-lab.xml deploy
 ```
 
-**Kết quả mong đợi:** Maven deploy thành công. Artifact được lưu dưới đường dẫn bắt đầu bằng `/com/acme/payments/`. Nếu repository từ chối do version đã tồn tại, tăng version thử nghiệm; không bật redeploy chỉ để lặp lại phép thử.
+**Expected result:** Maven deploy succeeds. The artifact is stored under a path beginning with `/com/acme/payments/`. If the repository rejects the upload because the version already exists, increment the test version; do not enable redeploy just to repeat the test.
 
-## Phần 6: Kiểm tra quyền bằng các ca dương và âm
+## Part 6: Verify Permissions with Positive and Negative Test Cases
 
-Dùng một artifact đã publish thành công để kiểm tra tải xuống. Các lệnh dưới đây minh họa Bash; đặt `NEXUS_USER` và `NEXUS_PASSWORD` bằng credential của từng tài khoản. Không ghi credential trực tiếp vào command dùng chung hoặc log pipeline.
+Use a successfully published artifact to test downloading. The commands below illustrate Bash; set `NEXUS_USER` and `NEXUS_PASSWORD` to each account's credentials. Do not put credentials directly into shared commands or pipeline logs.
 
 ```bash
 REPO_URL="https://nexus.example.com/repository/maven-releases-lab"
@@ -200,18 +200,18 @@ curl -sS -o downloaded.pom -w 'HTTP %{http_code}\n' \
   "${REPO_URL}/${ARTIFACT_PATH}"
 ```
 
-Chạy lần lượt với từng tài khoản:
+Run through each account sequentially:
 
-| Tài khoản | Thao tác | Kết quả mong đợi |
+| Account | Operation | Expected result |
 |---|---|---|
-| `lab-reader` | GET artifact đã publish trong repository | Thành công, thường HTTP 200 |
-| `lab-reader` | Upload một file thử nghiệm bằng PUT vào repository lab | Bị từ chối, thường HTTP 403 khi xác thực hợp lệ nhưng thiếu quyền |
-| `lab-reader` | Xóa artifact thử nghiệm | Bị từ chối |
-| `lab-publisher` | Publish project groupId `com.acme.payments` | Thành công |
-| `lab-publisher` | Publish project có groupId `com.acme.hr` vào cùng repository | Bị từ chối |
-| `lab-publisher` | Xóa artifact đã publish | Bị từ chối |
+| `lab-reader` | GET the published artifact in the repository | Succeeds, typically HTTP 200 |
+| `lab-reader` | Upload a test file with PUT into the lab repository | Denied, typically HTTP 403 when authenticated with insufficient permissions |
+| `lab-reader` | Delete the test artifact | Denied |
+| `lab-publisher` | Publish project with groupId `com.acme.payments` | Succeeds |
+| `lab-publisher` | Publish project with groupId `com.acme.hr` to the same repository | Denied |
+| `lab-publisher` | Delete the published artifact | Denied |
 
-Để thử quyền upload của Reader, dùng một đường dẫn kiểm thử riêng trong repository lab và một file vô hại:
+To test Reader's upload restriction, use a dedicated test path in the lab repository and a harmless file:
 
 ```bash
 curl -i -u "${NEXUS_USER}:${NEXUS_PASSWORD}" \
@@ -219,62 +219,62 @@ curl -i -u "${NEXUS_USER}:${NEXUS_PASSWORD}" \
   "${REPO_URL}/com/acme/payments/authorization-probe/1.0.0/authorization-probe-1.0.0.pom"
 ```
 
-Đăng nhập bằng `lab-reader` khi chạy lệnh. Kết quả mong đợi là request bị từ chối. Nếu request thành công, dừng bài lab, kiểm tra lại mọi role/privilege của user và xóa artifact probe bằng tài khoản quản trị sau khi đã ghi nhận bằng chứng.
+Authenticate as `lab-reader` when running the command. The expected result is that the request is denied. If the request succeeds, stop the lab, inspect all roles/privileges on the user, and delete the probe artifact using an admin account after recording evidence.
 
-Để thử phạm vi của Publisher, tạo một project Maven thứ hai với groupId `com.acme.hr`, artifactId `hr-api-lab` và version mới, giữ nguyên URL `distributionManagement`. Chạy `mvn -s settings-lab.xml deploy` bằng `lab-publisher`. Request phải bị từ chối vì đường dẫn không khớp selector. Khi kiểm tra, phân biệt lỗi xác thực với lỗi phân quyền: HTTP 401 thường chỉ ra credential hoặc realm; HTTP 403 thường cho thấy user đã xác thực nhưng không có privilege phù hợp. Một số luồng client có thể hiển thị lỗi Maven tổng quát, vì vậy cần xem response và log Nexus để xác định nguyên nhân.
+To test Publisher's scope restriction, create a second Maven project with groupId `com.acme.hr`, artifactId `hr-api-lab`, and a new version, keeping the same `distributionManagement` URL. Run `mvn -s settings-lab.xml deploy` as `lab-publisher`. The request must be denied because the path does not match the selector. When verifying, distinguish authentication errors from authorization errors: HTTP 401 typically indicates credentials or realm issues; HTTP 403 typically indicates the user authenticated successfully but lacks the required privilege. Some client flows may display generic Maven errors, so check the HTTP response and Nexus logs to pinpoint the cause.
 
-Nếu Publisher cần xác minh artifact vừa publish bằng GET, hãy cấp thêm một quyền `read` có phạm vi phù hợp sau khi đánh giá nhu cầu. Không cấp `read` hoặc `browse` toàn repository chỉ để làm cho lệnh kiểm tra tiện hơn.
+If Publisher needs to verify a newly published artifact via GET, grant an appropriately scoped `read` privilege only after evaluating the requirement. Do not grant repository-wide `read` or `browse` just for testing convenience.
 
-## Ma trận quyền kỳ vọng
+## Expected Permission Matrix
 
-| Hành động | Reader | Publisher |
+| Action | Reader | Publisher |
 |---|---:|---:|
-| Tải artifact từ `maven-releases-lab` | Cho phép | Không cấp trong cấu hình tối thiểu |
-| Xem nội dung qua Browse UI | Cho phép | Không cấp trong cấu hình tối thiểu |
-| Publish dưới `com.acme.payments` | Từ chối | Cho phép |
-| Publish dưới `com.acme.hr` | Từ chối | Từ chối |
-| Sửa hoặc ghi đè artifact | Từ chối | Chỉ trong namespace được selector cho phép và còn phụ thuộc deployment policy |
-| Xóa artifact | Từ chối | Từ chối |
-| Quản lý cấu hình repository | Từ chối | Từ chối |
+| Download artifacts from `maven-releases-lab` | Allowed | Not granted in minimal config |
+| View contents in Browse UI | Allowed | Not granted in minimal config |
+| Publish under `com.acme.payments` | Denied | Allowed |
+| Publish under `com.acme.hr` | Denied | Denied |
+| Modify or overwrite artifacts | Denied | Only within selector-allowed namespace and subject to deployment policy |
+| Delete artifacts | Denied | Denied |
+| Manage repository configuration | Denied | Denied |
 
-## Xử lý lỗi thường gặp
+## Common Troubleshooting
 
-| Hiện tượng | Cách kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Reader tải được bằng curl nhưng không thấy Browse | Kiểm tra privilege `browse` trên đúng repository; `read` không tự cấp quyền Browse UI |
-| Reader thấy Browse nhưng Maven tải artifact bị 401/403 | Kiểm tra privilege `read`, credential và realm; `browse` không thay thế `read` cho client |
-| Publisher bị từ chối khi deploy trong namespace được phép | Kiểm tra repository format/name trong privilege, selector preview, dấu `/` đầu path, groupId và actions `add,edit` |
-| Publisher ghi được namespace khác | Rà soát các role khác, contained roles, LDAP/IdP mapping, quyền wildcard và Anonymous; content selector không thu hồi quyền từ privilege khác |
-| Publisher không thể publish lại cùng version | Kiểm tra deployment policy `Disable redeploy`; dùng version thử nghiệm mới |
-| UI không hiển thị đúng các mục Settings | Kiểm tra phiên bản, loại UI và quyền quản trị của tài khoản đang thao tác |
+| Reader can download via curl but cannot see Browse | Check the `browse` privilege on that exact repository; `read` does not automatically grant Browse UI access |
+| Reader sees Browse but Maven download fails with 401/403 | Check the `read` privilege, credentials, and realm; `browse` does not substitute for `read` for clients |
+| Publisher is denied when deploying to the allowed namespace | Check repository format/name in the privilege, selector preview, leading `/` on path, groupId, and `add,edit` actions |
+| Publisher can write to another namespace | Audit other roles, contained roles, LDAP/IdP mappings, wildcard privileges, and Anonymous; content selectors do not revoke privileges from other roles |
+| Publisher cannot republish the same version | Check the `Disable redeploy` deployment policy; use a new test version |
+| UI does not display expected Settings sections | Check Nexus version, UI type, and administrative permissions of the active account |
 
-## Thu hồi và dọn dẹp
+## Revocation and Cleanup
 
-Sau khi hoàn thành:
+After completion:
 
-1. Ghi lại kết quả từng ca, user, role, selector, privilege, repository và thời điểm kiểm tra.
-2. Dùng tài khoản quản trị xóa artifact probe và project thử nghiệm nếu không cần giữ lại.
-3. Thu hồi role khỏi user thử nghiệm hoặc xóa user lab theo quy trình của môi trường.
-4. Xóa role, privilege và content selector chỉ khi chúng không được dùng ở nơi khác.
-5. Xác nhận Anonymous và các role dùng chung vẫn có đúng phạm vi quyền ban đầu.
+1. Record the results of each test case, users, roles, selector, privileges, repository, and test timestamps.
+2. Use an admin account to delete probe artifacts and test projects if no longer needed.
+3. Revoke roles from test users or delete lab users per your environment's procedures.
+4. Delete roles, privileges, and content selectors only if they are not used elsewhere.
+5. Verify that Anonymous and shared roles retain their original permission scope.
 
-Không xóa role hoặc selector đang được user, nhóm IdP hay quy trình khác sử dụng. Với môi trường dùng LDAP/SAML/OIDC, kiểm tra cả role mapping bên ngoài vì quyền có thể được cấp lại khi user đăng nhập lần sau.
+Do not delete roles or selectors used by other users, IdP groups, or workflows. In environments using LDAP/SAML/OIDC, also check external role mappings because permissions may be re-granted on the user's next login.
 
-## Tiêu chí nghiệm thu
+## Acceptance Criteria
 
-Bài lab đạt khi có bằng chứng cho tất cả điểm sau:
+The lab passes when evidence covers all of the following points:
 
-- `lab-reader` tải được artifact từ `maven-releases-lab` và không thể upload hoặc xóa nội dung.
-- `lab-publisher` publish thành công trong namespace `com.acme.payments`.
-- Cùng `lab-publisher` bị từ chối khi publish vào namespace `com.acme.hr`.
-- Publisher không có quyền delete hoặc quản trị repository.
-- Selector preview và các ca kiểm thử xác nhận đường dẫn được phép/không được phép đúng như thiết kế.
-- Không có quyền rộng từ role khác, role lồng, nhóm IdP hoặc Anonymous làm thay đổi kết quả.
-- Credential thử nghiệm được giữ trong secret store hoặc file cục bộ không commit; artifact và tài khoản lab được dọn dẹp theo kế hoạch.
+- `lab-reader` can download artifacts from `maven-releases-lab` and cannot upload or delete content.
+- `lab-publisher` successfully publishes within the `com.acme.payments` namespace.
+- The same `lab-publisher` is denied when publishing to the `com.acme.hr` namespace.
+- Publisher lacks delete or repository administration permissions.
+- Selector preview and test cases confirm allowed and disallowed paths match the design.
+- No broad permissions from other roles, contained roles, IdP groups, or Anonymous alter the outcome.
+- Test credentials are kept in a secret store or uncommitted local file; lab artifacts and accounts are cleaned up as planned.
 
-Lưu bằng chứng gồm ảnh cấu hình selector/privilege/role đã che thông tin nhạy cảm, ma trận kết quả HTTP, log deploy và danh sách role hiệu lực của từng user. Không lưu password, token hoặc secret vào báo cáo.
+Save evidence including redacted screenshots of selector/privilege/role configurations, the HTTP results matrix, deploy logs, and the effective role list for each user. Never store passwords, tokens, or secrets in reports.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype: Roles](https://help.sonatype.com/en/roles.html)
 - [Sonatype: Privileges](https://help.sonatype.com/en/privileges.html)

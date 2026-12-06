@@ -1,28 +1,28 @@
-# Sử dụng TypeReference để giữ thông tin kiểu tổng quát
+# Using TypeReference to Preserve Generic Type Information
 
-Java sử dụng **type erasure** để triển khai generic. Khi chương trình chạy, thông tin tham số kiểu như `User` trong `List<User>` thường không còn được giữ trong đối tượng `List` theo cách một overload nhận `Class` có thể đọc trực tiếp. Vì vậy, nếu yêu cầu Jackson đọc JSON thành `List<User>` nhưng chỉ truyền `List.class`, mapper chỉ biết kiểu container là `List`; kiểu phần tử có thể bị xử lý như `Object`.
+Java uses **type erasure** to implement generics. At runtime, type parameter information such as `User` in `List<User>` is usually no longer retained in the `List` object in a way that an overload accepting `Class` can read directly. Therefore, if you ask Jackson to read JSON into `List<User>` by passing only `List.class`, the mapper only knows the container type is `List`; the element type may be treated as `Object`.
 
-Jackson cung cấp `TypeReference<T>` để giữ lại thông tin kiểu tổng quát ở thời điểm khai báo. Bằng cách tạo một anonymous subclass với kiểu cụ thể, ứng dụng có thể truyền cả cấu trúc generic như `List<User>`, `Map<String, List<Order>>` hoặc `ApiResponse<List<User>>` cho API data binding.
+Jackson provides `TypeReference<T>` to retain generic type information at declaration time. By creating an anonymous subclass with a concrete type, an application can pass an entire generic structure such as `List<User>`, `Map<String, List<Order>>`, or `ApiResponse<List<User>>` to the data-binding API.
 
-Bài này tập trung vào cách khai báo, sử dụng và truyền `TypeReference`, đồng thời chỉ ra giới hạn của nó trong generic method và khi kiểu chỉ được biết ở runtime.
+This lesson focuses on how to declare, use, and pass `TypeReference`, while also pointing out its limitations inside generic methods and when types are only known at runtime.
 
-## 1. Vì sao Class<T> chưa đủ cho kiểu tổng quát?
+## 1. Why Is Class<T> Not Enough for Generic Types?
 
-Với kiểu không có generic parameter, `Class<T>` là đủ:
+For types without generic parameters, `Class<T>` is sufficient:
 
 ```java
 User user = mapper.readValue(json, User.class);
 ```
 
-Nhưng với collection:
+But for a collection:
 
 ```java
 List<User> users = mapper.readValue(json, List.class);
 ```
 
-Compiler cho phép gán kết quả vì overload nhận `Class<T>` không thể biết kiểu phần tử của `List`. Jackson nhìn thấy raw type `List` và thường tạo các phần tử dạng `LinkedHashMap` nếu JSON object được đọc thành `Object`.
+The compiler allows assigning the result because the overload accepting `Class<T>` cannot know the element type of `List`. Jackson sees the raw type `List` and typically creates elements as `LinkedHashMap` when JSON objects are read as `Object`.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 [
@@ -37,7 +37,7 @@ Ví dụ JSON:
 ]
 ```
 
-Nếu đọc bằng `List.class`, kết quả có thể là một `List` chứa các map:
+If read with `List.class`, the result may be a `List` containing maps:
 
 ```java
 List<?> values = mapper.readValue(json, List.class);
@@ -46,97 +46,97 @@ Object first = values.get(0);
 System.out.println(first.getClass()); // class java.util.LinkedHashMap
 ```
 
-Khi ép phần tử thành `User`, ứng dụng có thể gặp `ClassCastException`:
+When casting an element to `User`, the application may encounter a `ClassCastException`:
 
 ```java
-User user = (User) values.get(0); // Không phải User
+User user = (User) values.get(0); // Not a User
 ```
 
-Nguyên nhân không nằm ở JSON thiếu dữ liệu. Kiểu đích đã bị cung cấp không đầy đủ: `List.class` không mang thông tin `User`.
+The cause is not missing data in the JSON. The target type was provided incompletely: `List.class` does not carry the `User` information.
 
-### 1.1. Type erasure trong Java
+### 1.1. Type Erasure in Java
 
-Xét khai báo:
+Consider the declarations:
 
 ```java
 List<User> users = new ArrayList<>();
 List<Order> orders = new ArrayList<>();
 ```
 
-Ở cấp bytecode và runtime, hai biến đều có raw class là `java.util.List`. Generic parameter hỗ trợ compiler kiểm tra kiểu lúc biên dịch, nhưng không tạo ra hai class runtime riêng là `List<User>` và `List<Order>`.
+At the bytecode and runtime levels, both variables have the raw class `java.util.List`. Generic parameters help the compiler perform type checking at compile time, but they do not produce two separate runtime classes `List<User>` and `List<Order>`.
 
-Do đó:
+Therefore:
 
 ```java
 users.getClass() == orders.getClass(); // true
 ```
 
-Từ một object list bất kỳ, Jackson không thể luôn suy ra các phần tử bên trong phải là `User` hay `Order`. Nếu API chỉ nhận `List.class`, thông tin này chưa được truyền đến mapper.
+From an arbitrary list object, Jackson cannot always infer whether its elements should be `User` or `Order`. If an API only receives `List.class`, this information has not been passed to the mapper.
 
-### 1.2. Khi nào cần TypeReference?
+### 1.2. When Do You Need TypeReference?
 
-`TypeReference` hữu ích nhất ở những API cần truyền kiểu đích qua một đối số kiểu:
+`TypeReference` is most useful in APIs that require passing the target type via a type argument:
 
-- Đọc root collection như `List<User>` hoặc `Set<Order>`.
-- Đọc map có kiểu key/value như `Map<String, User>`.
-- Đọc generic lồng nhau như `Map<String, List<Order>>`.
-- Đọc wrapper generic như `ApiResponse<User>` hoặc `Page<List<Product>>`.
-- Viết helper method nhận kiểu đích tổng quát mà không làm mất metadata.
+- Reading root collections such as `List<User>` or `Set<Order>`.
+- Reading maps with key/value types such as `Map<String, User>`.
+- Reading nested generics such as `Map<String, List<Order>>`.
+- Reading generic wrappers such as `ApiResponse<User>` or `Page<List<Product>>`.
+- Writing helper methods that accept a generic target type without losing metadata.
 
-Nếu Jackson đang đọc một field đã khai báo `List<User>` bên trong DTO, databind thường có thể lấy generic signature của field/property qua reflection. Trường hợp đó không nhất thiết phải dùng `TypeReference`. Nhu cầu nổi bật của `TypeReference` là khi ứng dụng gọi API ở root và cần cung cấp đầy đủ kiểu đích.
+If Jackson is reading a field already declared as `List<User>` inside a DTO, databind can usually obtain the generic signature of the field/property via reflection. That case does not necessarily require `TypeReference`. The primary need for `TypeReference` arises when the application calls an API at the root and needs to provide the full target type.
 
-## 2. TypeReference giữ thông tin generic như thế nào?
+## 2. How Does TypeReference Preserve Generic Information?
 
-Trong Jackson 2.x, lớp `TypeReference<T>` nằm trong package:
+In Jackson 2.x, the `TypeReference<T>` class resides in the package:
 
 ```java
 com.fasterxml.jackson.core.type.TypeReference
 ```
 
-Đây là một abstract class. Cách sử dụng thông dụng là tạo anonymous subclass:
+It is an abstract class. The common usage is creating an anonymous subclass:
 
 ```java
 TypeReference<List<User>> userListType =
         new TypeReference<List<User>>() {};
 ```
 
-Cặp dấu ngoặc nhọn cuối cùng rất quan trọng. Nó tạo một lớp con ẩn danh có khai báo generic superclass là `TypeReference<List<User>>`. Thông tin tham số kiểu được ghi trong generic signature của lớp con và có thể được Jackson đọc qua reflection.
+The trailing curly braces are critical. They create an anonymous subclass whose generic superclass is declared as `TypeReference<List<User>>`. The type parameter information is recorded in the subclass's generic signature and can be read by Jackson via reflection.
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
 TypeReference<List<User>>
           |
           | anonymous subclass
           v
-class ẩn danh extends TypeReference<List<User>>
+anonymous class extends TypeReference<List<User>>
           |
           | generic superclass signature
           v
-Jackson lấy được List<User>
+Jackson extracts List<User>
           |
           v
-TypeFactory xây dựng JavaType tương ứng
+TypeFactory builds the corresponding JavaType
           |
           v
-Deserializer đọc List và tạo từng phần tử User
+Deserializer reads List and creates each User element
 ```
 
-Vì vậy, cú pháp đúng là:
+Therefore, the correct syntax is:
 
 ```java
 new TypeReference<List<User>>() {}
 ```
 
-Không phải:
+Not:
 
 ```java
-new TypeReference<List<User>>(); // TypeReference là abstract
+new TypeReference<List<User>>(); // TypeReference is abstract
 ```
 
-### 2.1. Đọc List<User>
+### 2.1. Reading List<User>
 
-Ví dụ đầy đủ:
+Full example:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -150,13 +150,13 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Jackson nhận được kiểu đích bao gồm cả container và phần tử. Mỗi JSON object trong mảng được deserialize thành một instance `User`, không phải `LinkedHashMap`.
+Jackson receives the target type including both the container and the element. Each JSON object in the array is deserialized into a `User` instance, not a `LinkedHashMap`.
 
-Nếu `User` có constructor/setter hoặc creator hợp lệ, mapper sẽ dùng cơ chế tương ứng để tạo từng phần tử.
+If `User` has a valid constructor/setter or creator, the mapper uses the corresponding mechanism to create each element.
 
-### 2.2. Đọc Map<String, User>
+### 2.2. Reading Map<String, User>
 
-`TypeReference` không chỉ dành cho collection. Nó giữ cả kiểu key và kiểu value:
+`TypeReference` is not only for collections. It retains both key and value types:
 
 ```java
 Map<String, User> usersById = mapper.readValue(
@@ -165,7 +165,7 @@ Map<String, User> usersById = mapper.readValue(
 );
 ```
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -180,9 +180,9 @@ Ví dụ JSON:
 }
 ```
 
-Kết quả là map có key kiểu `String` và value kiểu `User`.
+The result is a map with keys of type `String` and values of type `User`.
 
-JSON object quy định tên field là chuỗi. Nếu kiểu key Java là kiểu khác, chẳng hạn `Long`, Jackson cần key deserializer tương ứng để chuyển tên field JSON thành key Java:
+JSON objects specify field names as strings. If the Java key type is something else, such as `Long`, Jackson needs a corresponding key deserializer to convert the JSON field name into the Java key:
 
 ```java
 Map<Long, User> usersById = mapper.readValue(
@@ -191,11 +191,11 @@ Map<Long, User> usersById = mapper.readValue(
 );
 ```
 
-Giá trị key phải có dạng chuyển đổi hợp lệ. `TypeReference` truyền kiểu key mong muốn, còn khả năng chuyển đổi thực tế phụ thuộc key deserializer.
+Key values must be in a valid convertible format. `TypeReference` passes the desired key type, while the actual conversion capability depends on the key deserializer.
 
-### 2.3. Kiểu generic lồng nhau
+### 2.3. Nested Generic Types
 
-Có thể lồng nhiều cấp generic trong cùng một khai báo:
+You can nest multiple levels of generics within a single declaration:
 
 ```java
 Map<String, List<Order>> ordersByCustomer = mapper.readValue(
@@ -204,14 +204,14 @@ Map<String, List<Order>> ordersByCustomer = mapper.readValue(
 );
 ```
 
-Jackson có đủ thông tin để xây dựng:
+Jackson has enough information to construct:
 
-- Một `Map` ở ngoài.
-- Key là `String`.
-- Value là `List<Order>`.
-- Mỗi phần tử trong list được deserialize thành `Order`.
+- An outer `Map`.
+- Keys of type `String`.
+- Values of type `List<Order>`.
+- Each element inside the list deserialized as `Order`.
 
-Ví dụ khác:
+Another example:
 
 ```java
 List<Map<String, User>> groupedUsers = mapper.readValue(
@@ -220,11 +220,11 @@ List<Map<String, User>> groupedUsers = mapper.readValue(
 );
 ```
 
-Cấu trúc generic trong `TypeReference` nên khớp với hợp đồng JSON. Nếu JSON có mảng chứa object, dùng `List<...>`; nếu JSON có object chứa các key động, dùng `Map<String, ...>`.
+The generic structure in `TypeReference` should match the JSON contract. If the JSON has an array containing objects, use `List<...>`; if the JSON has an object containing dynamic keys, use `Map<String, ...>`.
 
-## 3. Dùng TypeReference với generic DTO
+## 3. Using TypeReference with Generic DTOs
 
-Một trường hợp thường gặp là API trả về wrapper có tham số kiểu:
+A common scenario is an API returning a parameterized wrapper:
 
 ```java
 public class ApiResponse<T> {
@@ -261,7 +261,7 @@ public class ApiResponse<T> {
 }
 ```
 
-Nếu JSON có dạng:
+If the JSON looks like:
 
 ```json
 {
@@ -274,7 +274,7 @@ Nếu JSON có dạng:
 }
 ```
 
-Có thể đọc thành `ApiResponse<User>`:
+You can read it into `ApiResponse<User>`:
 
 ```java
 ApiResponse<User> response = mapper.readValue(
@@ -285,7 +285,7 @@ ApiResponse<User> response = mapper.readValue(
 User user = response.getData();
 ```
 
-Nếu `data` là danh sách:
+If `data` is a list:
 
 ```java
 ApiResponse<List<User>> response = mapper.readValue(
@@ -294,9 +294,9 @@ ApiResponse<List<User>> response = mapper.readValue(
 );
 ```
 
-Điểm quan trọng là phải khai báo đầy đủ toàn bộ cấu trúc generic. Nếu chỉ dùng `ApiResponse.class`, kiểu của `data` bị mất; Jackson thường deserialize object bên trong thành map hoặc collection không có element type cụ thể.
+The key point is to declare the entire generic structure completely. If only `ApiResponse.class` is used, the type of `data` is lost; Jackson usually deserializes the inner object into a map or collection without a concrete element type.
 
-Generic wrapper có thể lồng nhiều tầng:
+Generic wrappers can be nested across multiple levels:
 
 ```java
 Page<ApiResponse<List<User>>> page = mapper.readValue(
@@ -305,11 +305,11 @@ Page<ApiResponse<List<User>>> page = mapper.readValue(
 );
 ```
 
-Mỗi tầng generic đều được giữ lại trong type signature, miễn là kiểu được khai báo cụ thể tại vị trí tạo `TypeReference`.
+Every generic level is preserved in the type signature, as long as the concrete types are declared at the point where `TypeReference` is created.
 
-## 4. Dùng TypeReference với ObjectReader
+## 4. Using TypeReference with ObjectReader
 
-Nếu cùng một kiểu đích được đọc nhiều lần, có thể tạo `ObjectReader` một lần:
+If the same target type is read repeatedly, you can create an `ObjectReader` once:
 
 ```java
 ObjectReader userListReader = mapper.readerFor(
@@ -320,9 +320,9 @@ List<User> firstBatch = userListReader.readValue(firstJson);
 List<User> secondBatch = userListReader.readValue(secondJson);
 ```
 
-`ObjectReader` lưu kiểu đích và cấu hình đọc tương ứng. Nó bất biến và có thể được tái sử dụng. Cách này hữu ích khi ứng dụng đọc nhiều payload cùng một schema, ví dụ message từ một topic hoặc response từ một API.
+`ObjectReader` holds the target type and corresponding reading configuration. It is immutable and reusable. This approach is useful when an application reads many payloads sharing the same schema, such as messages from a topic or responses from an API.
 
-Có thể kết hợp với feature riêng cho reader:
+You can combine it with reader-specific features:
 
 ```java
 ObjectReader tolerantReader = mapper.readerFor(
@@ -330,13 +330,13 @@ ObjectReader tolerantReader = mapper.readerFor(
 ).without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Cấu hình này chỉ áp dụng cho reader được tạo; mapper gốc không bị thay đổi.
+This configuration applies only to the created reader; the original mapper remains unchanged.
 
-## 5. TypeReference và JavaType
+## 5. TypeReference and JavaType
 
-`TypeReference` là API tiện dụng để biểu diễn generic type bằng cú pháp Java. Bên dưới, Jackson sử dụng `JavaType` để mô hình hóa kiểu đích.
+`TypeReference` is a convenient API for expressing generic types using Java syntax. Under the hood, Jackson uses `JavaType` to model target types.
 
-Với kiểu biết trước lúc viết code, `TypeReference` thường dễ đọc nhất:
+For types known when writing code, `TypeReference` is usually the most readable:
 
 ```java
 List<User> users = mapper.readValue(
@@ -345,7 +345,7 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Với kiểu chỉ biết ở runtime, có thể dùng `TypeFactory` để tạo `JavaType`:
+For types only known at runtime, you can use `TypeFactory` to create a `JavaType`:
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -358,7 +358,7 @@ JavaType userListType = typeFactory.constructCollectionType(
 List<User> users = mapper.readValue(json, userListType);
 ```
 
-### 5.1. Tạo kiểu Map lồng nhau bằng JavaType
+### 5.1. Creating a Nested Map Type with JavaType
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -377,9 +377,9 @@ JavaType mapType = typeFactory.constructMapType(
 Map<String, List<User>> result = mapper.readValue(json, mapType);
 ```
 
-### 5.2. Tạo generic wrapper bằng JavaType
+### 5.2. Creating a Generic Wrapper with JavaType
 
-Với `ApiResponse<List<User>>`:
+For `ApiResponse<List<User>>`:
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -397,11 +397,11 @@ JavaType responseType = typeFactory.constructParametricType(
 ApiResponse<List<User>> response = mapper.readValue(json, responseType);
 ```
 
-Dùng `JavaType` khi kiểu được lắp ghép từ tham số runtime, ví dụ client nhận class phần tử từ cấu hình hoặc một generic framework. `TypeReference` không thể tự đoán class mà chương trình chỉ biết khi chạy.
+Use `JavaType` when the type is assembled from runtime parameters, such as a client receiving an element class from configuration or a generic framework. `TypeReference` cannot guess a class that the program only learns at runtime.
 
-## 6. Giới hạn quan trọng trong generic method
+## 6. An Important Limitation in Generic Methods
 
-Một lỗi dễ gặp là tạo `TypeReference<List<T>>` bên trong generic method rồi kỳ vọng Jackson tự biết `T` thực tế:
+A common mistake is creating `TypeReference<List<T>>` inside a generic method and expecting Jackson to automatically know the actual `T`:
 
 ```java
 public static <T> List<T> readList(
@@ -415,13 +415,13 @@ public static <T> List<T> readList(
 }
 ```
 
-Cách viết này **không bảo đảm giữ được kiểu runtime cụ thể của T**. Anonymous subclass chỉ giữ được kiểu generic mà compiler ghi nhận tại vị trí khai báo. Bên trong generic method, `T` vẫn là type variable chưa được thay bằng `User` hay `Order` trong generic signature. Do type erasure, Jackson không thể tự suy ra kiểu cụ thể từ kết quả mà caller mong muốn.
+This approach **is not guaranteed to preserve the concrete runtime type of T**. The anonymous subclass only retains the generic type that the compiler records at the declaration site. Inside a generic method, `T` is still a type variable that has not been substituted with `User` or `Order` in the generic signature. Because of type erasure, Jackson cannot infer the concrete type from the result expected by the caller.
 
-Hệ quả thường thấy là phần tử được đọc như `Object`, chẳng hạn JSON object trở thành `LinkedHashMap`.
+A common consequence is that elements are read as `Object`, such as JSON objects becoming `LinkedHashMap`.
 
-### 6.1. Truyền TypeReference từ caller
+### 6.1. Passing TypeReference from the Caller
 
-Một cách tốt là để caller cung cấp type token cụ thể:
+A good approach is to have the caller provide a concrete type token:
 
 ```java
 public static <T> T read(
@@ -433,7 +433,7 @@ public static <T> T read(
 }
 ```
 
-Caller tạo type cụ thể:
+The caller creates the concrete type:
 
 ```java
 List<User> users = read(
@@ -449,11 +449,11 @@ ApiResponse<List<User>> response = read(
 );
 ```
 
-Generic helper không cần tự đoán kiểu; nó nhận metadata đã được caller tạo ở vị trí còn biết kiểu cụ thể.
+The generic helper does not need to guess the type; it receives metadata created by the caller at a site where the concrete type is still known.
 
-### 6.2. Truyền Class khi kiểu phần tử không generic
+### 6.2. Passing Class When the Element Type Is Non-Generic
 
-Nếu helper chỉ cần đọc một object đơn lẻ, có thể nhận `Class<T>`:
+If the helper only needs to read a single object, it can accept `Class<T>`:
 
 ```java
 public static <T> T read(
@@ -465,11 +465,11 @@ public static <T> T read(
 }
 ```
 
-Cách này phù hợp với `User.class`, `Order.class`, `Integer.class` và các class không cần generic parameter. Nó không đủ cho `List<User>` hoặc `ApiResponse<User>`.
+This suits `User.class`, `Order.class`, `Integer.class`, and classes that do not need generic parameters. It is not enough for `List<User>` or `ApiResponse<User>`.
 
-### 6.3. Truyền Class phần tử và dựng JavaType
+### 6.3. Passing the Element Class and Building a JavaType
 
-Nếu helper cần đọc collection và caller có class phần tử:
+If the helper needs to read a collection and the caller has the element class:
 
 ```java
 public static <T> List<T> readList(
@@ -484,13 +484,13 @@ public static <T> List<T> readList(
 }
 ```
 
-Cách này hoạt động vì caller truyền `User.class` hoặc `Order.class` trực tiếp. Với generic lồng nhau phức tạp, hãy truyền `JavaType` đã dựng hoặc `TypeReference<T>` từ caller.
+This works because the caller passes `User.class` or `Order.class` directly. For complex nested generics, pass a constructed `JavaType` or `TypeReference<T>` from the caller.
 
-## 7. TypeReference không thay thế type metadata trong JSON
+## 7. TypeReference Does Not Replace Type Metadata in JSON
 
-`TypeReference` cho Jackson biết **kiểu đích mà ứng dụng muốn tạo**. Nó không tự ghi thêm thông tin class vào JSON, cũng không giải quyết mọi trường hợp polymorphism.
+`TypeReference` tells Jackson **the target type the application wants to create**. It does not automatically write class information into JSON, nor does it solve every polymorphism case.
 
-Ví dụ:
+For example:
 
 ```java
 List<Animal> animals = mapper.readValue(
@@ -499,9 +499,9 @@ List<Animal> animals = mapper.readValue(
 );
 ```
 
-Jackson biết các phần tử có kiểu khai báo `Animal`, nhưng nếu `Animal` là abstract class hoặc interface, nó vẫn cần biết implementation nào cần tạo. Khi đó, cần một cơ chế polymorphic như `@JsonTypeInfo` và subtype registration, hoặc custom deserializer.
+Jackson knows the elements have the declared type `Animal`, but if `Animal` is an abstract class or interface, it still needs to know which implementation to instantiate. In that case, a polymorphic mechanism such as `@JsonTypeInfo` and subtype registration, or a custom deserializer, is required.
 
-Ví dụ:
+For example:
 
 ```java
 @JsonTypeInfo(
@@ -517,7 +517,7 @@ public abstract class Animal {
 }
 ```
 
-JSON có thể mang type discriminator:
+The JSON can carry a type discriminator:
 
 ```json
 [
@@ -532,17 +532,17 @@ JSON có thể mang type discriminator:
 ]
 ```
 
-`TypeReference<List<Animal>>` giữ kiểu collection và kiểu khai báo phần tử; `@JsonTypeInfo` cung cấp thông tin để chọn subtype cụ thể. Hai cơ chế bổ sung cho nhau.
+`TypeReference<List<Animal>>` preserves the collection type and the declared element type; `@JsonTypeInfo` provides the information to choose the concrete subtype. The two mechanisms complement each other.
 
-## 8. TypeReference trong serialization
+## 8. TypeReference in Serialization
 
-Nhu cầu phổ biến nhất của `TypeReference` là deserialize generic root type. Khi serialize, Jackson thường có thể suy luận kiểu từ object runtime:
+The most common need for `TypeReference` is deserializing a generic root type. During serialization, Jackson can usually infer the type from the runtime object:
 
 ```java
 String json = mapper.writeValueAsString(users);
 ```
 
-Tuy nhiên, nếu muốn chỉ rõ declared root type để writer dùng trong quá trình serialization, có thể tạo `ObjectWriter` với `TypeReference`:
+However, if you want to explicitly specify a declared root type for the writer to use during serialization, you can create an `ObjectWriter` with `TypeReference`:
 
 ```java
 ObjectWriter writer = mapper.writerFor(
@@ -552,47 +552,46 @@ ObjectWriter writer = mapper.writerFor(
 String json = writer.writeValueAsString(users);
 ```
 
-Điều này có ý nghĩa trong những trường hợp declared type ảnh hưởng đến serializer được chọn, generic content type hoặc polymorphic handling. Không cần tạo writer với `TypeReference` cho mọi list đơn giản nếu runtime type đã đủ và không có yêu cầu declared-type cụ thể.
+This is meaningful in cases where the declared type affects the chosen serializer, generic content type, or polymorphic handling. You do not need to create a writer with `TypeReference` for every simple list if the runtime type is sufficient and there is no specific declared-type requirement.
 
-## 9. Những lỗi sử dụng thường gặp
+## 9. Common Usage Mistakes
 
-**Dùng raw class cho collection.** `List.class` không chứa `User`; phần tử JSON object thường trở thành map. Dùng `new TypeReference<List<User>>() {}` hoặc JavaType.
+**Using a raw class for a collection.** `List.class` does not contain `User`; JSON object elements usually become maps. Use `new TypeReference<List<User>>() {}` or `JavaType`.
 
-**Quên cặp ngoặc nhọn tạo anonymous subclass.** `new TypeReference<List<User>>()` không hợp lệ vì `TypeReference` là abstract. Cặp `{}` cho phép Jackson đọc generic superclass signature.
+**Forgetting the curly braces to create an anonymous subclass.** `new TypeReference<List<User>>()` is invalid because `TypeReference` is abstract. The `{}` pair allows Jackson to read the generic superclass signature.
 
-**Tạo TypeReference với T chưa được giải quyết.** `new TypeReference<List<T>>() {}` bên trong generic method không thể tự biết kiểu thực tế của T. Truyền type token từ caller hoặc dựng JavaType bằng class runtime.
+**Creating a TypeReference with an unresolved T.** `new TypeReference<List<T>>() {}` inside a generic method cannot know the actual type of T on its own. Pass the type token from the caller or build a `JavaType` with the runtime class.
 
-**Nghĩ TypeReference xác định subtype.** `TypeReference<List<Animal>>` chỉ cho biết kiểu khai báo; abstract/interface element vẫn cần polymorphic type information hoặc custom deserializer.
+**Assuming TypeReference determines subtypes.** `TypeReference<List<Animal>>` only specifies the declared type; abstract/interface elements still require polymorphic type information or a custom deserializer.
 
-**Nhầm kiểu generic với tên property.** `TypeReference` giữ cấu trúc kiểu Java, không đổi tên key JSON. Naming strategy và `@JsonProperty` mới điều khiển tên property.
+**Confusing generic types with property names.** `TypeReference` preserves Java type structure; it does not change JSON key names. Naming strategies and `@JsonProperty` control property names.
 
-**Cho rằng TypeReference xác thực payload.** Nó chỉ cung cấp kiểu đích. Dữ liệu vẫn có thể sai format, thiếu field bắt buộc theo nghiệp vụ hoặc vi phạm validation. Cần xử lý mapping exception và validate object sau deserialize.
+**Assuming TypeReference validates the payload.** It only provides the target type. Data can still have formatting errors, miss business-required fields, or violate validation rules. You need to handle mapping exceptions and validate objects after deserialization.
 
-**Dùng một TypeReference mutable hoặc chia sẻ không rõ ràng.** `TypeReference` chỉ là type token; nên khai báo bằng anonymous subclass cụ thể, không cố sửa hay tái sử dụng nó như một vùng chứa trạng thái runtime.
+**Using a mutable or ambiguously shared TypeReference.** `TypeReference` is solely a type token; declare it as a concrete anonymous subclass and do not attempt to mutate or reuse it as a runtime state holder.
 
-## 10. Lựa chọn giữa Class, TypeReference và JavaType
+## 10. Choosing Between Class, TypeReference, and JavaType
 
-| Tình huống | Nên dùng |
+| Scenario | Recommended Option |
 |---|---|
-| Đọc object đơn giản như `User` | `User.class` |
-| Đọc `List<User>`, `Map<String, User>` đã biết lúc compile | `TypeReference<T>` |
-| Đọc generic wrapper lồng nhau đã biết lúc compile | `TypeReference<T>` |
-| Xây dựng collection/map từ class phần tử biết ở runtime | `JavaType` qua `TypeFactory` |
-| Generic helper nhận kiểu cụ thể do caller quyết định | Nhận `TypeReference<T>` hoặc `JavaType` làm tham số |
-| Đọc interface/abstract class có nhiều subtype | Kết hợp kiểu đích với polymorphic metadata hoặc custom deserializer |
+| Reading a simple object like `User` | `User.class` |
+| Reading `List<User>`, `Map<String, User>` known at compile time | `TypeReference<T>` |
+| Reading nested generic wrappers known at compile time | `TypeReference<T>` |
+| Building a collection/map from an element class known at runtime | `JavaType` via `TypeFactory` |
+| Generic helper receiving a concrete type decided by the caller | Accept `TypeReference<T>` or `JavaType` as a parameter |
+| Reading an interface/abstract class with multiple subtypes | Combine target type with polymorphic metadata or a custom deserializer |
 
-Quy tắc thực tế: dùng `Class` cho kiểu cụ thể không generic; dùng `TypeReference` cho generic type đã biết ở compile time; dùng `JavaType` khi phải lắp ghép type từ thông tin runtime.
+Practical rule of thumb: use `Class` for concrete non-generic types; use `TypeReference` for generic types known at compile time; use `JavaType` when types must be assembled from runtime information.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`TypeReference` giải quyết giới hạn của overload nhận `Class` khi kiểu đích có generic parameter. Anonymous subclass giữ lại generic signature như `List<User>`, giúp Jackson dựng đúng kiểu collection, map hoặc wrapper lồng nhau và deserialize phần tử thành đúng kiểu Java.
+`TypeReference` solves the limitation of overloads accepting `Class` when the target type has generic parameters. The anonymous subclass retains the generic signature such as `List<User>`, helping Jackson construct the right collection, map, or nested wrapper type and deserialize elements into the proper Java types.
 
-Nó không khôi phục một type variable đã bị erasure trong generic method và không tự quyết định subtype cho interface/abstract class. Khi kiểu chỉ biết ở runtime, hãy dùng `TypeFactory` để dựng `JavaType`; khi viết helper generic, nhận type token từ caller. Chọn đúng biểu diễn kiểu đích giúp Jackson binding chính xác và tránh các lỗi ép kiểu xuất hiện muộn ở phía ứng dụng.
+It does not recover an erased type variable inside a generic method and does not determine subtypes for interfaces/abstract classes on its own. When types are only known at runtime, use `TypeFactory` to build a `JavaType`; when writing generic helpers, accept a type token from the caller. Choosing the right target type representation helps Jackson bind accurately and prevents delayed cast errors on the application side.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Core — TypeReference API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/type/TypeReference.html)
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson Databind — TypeFactory API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/type/TypeFactory.html)
 - [Jackson Databind — JavaType API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JavaType.html)
-

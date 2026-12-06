@@ -1,65 +1,65 @@
-# Tổ chức dữ liệu mẫu, đồng hồ và tài nguyên dọn sau kiểm thử
+# Organizing Fixtures, Clocks, and Post-Test Resource Cleanup
 
-## Mục tiêu và tình huống thực tế
+## Objectives and Real-World Context
 
-Trong module **Spring Vault**, ứng dụng Java dùng `VaultTemplate`/`VaultOperations` để làm việc với HashiCorp Vault: đọc KV secrets, xác thực bằng danh tính workload và Vault ACL policy, quản lý vòng đời token và lease, gọi Transit encryption hoặc cấp chứng thư PKI. Kiểm thử tích hợp các chức năng này khó hơn kiểm thử một service Java thuần vì **Vault lưu trạng thái và một số API cấp tài nguyên có thời hạn**.
+In the **Spring Vault** module, Java applications use `VaultTemplate`/`VaultOperations` to work with HashiCorp Vault: reading KV secrets, authenticating via workload identities and Vault ACL policies, managing token and lease lifecycles, calling Transit encryption, or issuing PKI certificates. Integration testing these features is harder than testing pure Java services because **Vault holds state and several APIs issue time-bound resources**.
 
-Một bộ test có thể chạy tốt riêng lẻ nhưng thất bại khi chạy song song: test A ghi đè secret của test B; thời điểm token hết hạn lệch vài giây trên máy CI; test trước để lại một role hoặc database user; hoặc test dùng root token nên không phát hiện thiếu quyền. Những lỗi này làm kết quả kiểm thử khó tin cậy.
+A test suite can pass in isolation yet fail when run concurrently: test A overwrites test B's secret; token expiration shifts by a few seconds on a CI machine; a prior test leaves behind a role or database user; or tests use the root token and miss missing permissions. Such bugs make test results untrustworthy.
 
-Bài thuộc chương **Kiểm thử**, tập trung vào ba việc phối hợp với nhau: **dữ liệu mẫu (fixtures), đồng hồ (clock) và tài nguyên dọn sau kiểm thử (cleanup)**. Ví dụ xuyên suốt dùng dịch vụ `orders-api`, KV v2 mount `itest`, một `Clock` được inject cho logic nghiệp vụ và Vault chạy trong container thử nghiệm.
+This lesson belongs to the **Testing** chapter and focuses on three coordinated practices: **fixtures, clocks, and post-test cleanup**. The running example uses the `orders-api` service, KV v2 mount `itest`, an injected `Clock` for business logic, and Vault running in a test container.
 
-Sau khi học, bạn sẽ:
+After studying this lesson, you will:
 
-1. Phân tầng unit test và integration test để chỉ khởi chạy Vault khi cần xác minh Vault API thật.
-2. Thiết kế fixture giả, có thể lặp lại, tách biệt bằng `runId`/`testId` và không chứa bí mật sản xuất.
-3. Inject `java.time.Clock` và dùng `Clock.fixed(...)` để kiểm tra chính xác nhánh “sắp hết hạn” mà không phải `Thread.sleep(...)`.
-4. Phân biệt thời gian **do ứng dụng quyết định** với TTL/lease, thời gian token và `NotAfter` do Vault/PKI quyết định.
-5. Theo dõi ownership và dọn đúng phạm vi KV v2, token, lease, Transit key, certificate và tài nguyên ngoài Vault.
-6. Xử lý trường hợp cleanup thất bại hoặc request cấp phát đã thành công nhưng response bị mất, không vô tình xóa tài nguyên của test khác.
+1. Layer unit tests and integration tests so Vault starts only when verifying real Vault APIs.
+2. Design synthetic, repeatable fixtures isolated by `runId`/`testId` with zero production secrets.
+3. Inject `java.time.Clock` and use `Clock.fixed(...)` to test "expiring soon" branches deterministically without `Thread.sleep(...)`.
+4. Distinguish **application-evaluated** time from TTLs/leases, token lifetimes, and `NotAfter` governed by Vault/PKI.
+5. Track ownership and scope cleanup accurately for KV v2, tokens, leases, Transit keys, certificates, and external resources.
+6. Handle failed cleanup or lost responses after resource issuance without accidentally deleting another test's resources.
 
-## 1. Ba vòng kiểm thử cần tách biệt
+## 1. Three Test Loops to Keep Separate
 
-| Tầng | Mục tiêu | Phụ thuộc | Đồng hồ | Cleanup |
+| Layer | Goal | Dependencies | Clock | Cleanup |
 |---|---|---|---|---|
-| **Unit test** | Quyết định nghiệp vụ: nên rotate, đã hết hạn, retry/đổi trạng thái | Mock/fake cho `VaultOperations` hoặc port nghiệp vụ | `Clock.fixed`/`Clock.offset` | Không tạo tài nguyên Vault |
-| **Integration test** | Đúng endpoint KV v2, policy, auth, Transit, lease API, mapping response | Vault thật trong Testcontainers/dev test riêng | Clock thật của Vault; app có thể inject Clock riêng | Xóa fixture, thu hồi lease/token, đóng container |
-| **End-to-end** | Hành vi toàn hệ thống: database credentials, TLS/mTLS, broker, scheduler, Vault | Vault và backend ngoài cô lập | Nhiều clock thực và độ trễ mạng | Dọn cả tài nguyên Vault **và** backend ngoài |
+| **Unit tests** | Business decisions: whether to rotate, expired check, retry/state transitions | Mock/fake for `VaultOperations` or business port | `Clock.fixed`/`Clock.offset` | Creates no Vault resources |
+| **Integration tests** | Exact KV v2 endpoints, policies, auth, Transit, lease APIs, response mapping | Real Vault in isolated Testcontainers/dev test | Real Vault clock; app may inject its own Clock | Delete fixtures, revoke leases/tokens, stop container |
+| **End-to-end** | Whole-system behavior: database credentials, TLS/mTLS, broker, scheduler, Vault | Isolated Vault and external backends | Multiple real clocks and network latency | Clean up both Vault **and** external backend resources |
 
-Không đánh đồng một mock `VaultOperations` trả về dữ liệu đúng với việc Vault KV v2 đã cấu hình đúng hoặc policy cho workload truy cập được. Ngược lại, không cần khởi động Vault chỉ để kiểm tra `expiresAt.minus(safetyWindow)`.
+Do not equate a mock `VaultOperations` returning data with Vault KV v2 being properly configured or a policy permitting workload access. Conversely, there is no need to start Vault just to test `expiresAt.minus(safetyWindow)`.
 
-Các quyết định cần đưa ra **trước khi tạo fixture**:
+Decisions to make **before creating fixtures**:
 
-- Test đang xác minh API Vault, luật thời gian của Java hay phối hợp giữa Vault và một backend thật?
-- Mỗi test sở hữu độc lập một path/token/role hay chỉ **đọc** cấu hình chia sẻ do suite quản lý?
-- Thành phần nào sẽ dọn tài nguyên: `@AfterEach`, `@AfterAll`, JUnit extension, container lifecycle hay operator riêng?
-- Nếu test bị crash hoặc CI mất kết nối trước cleanup, TTL/quota/namespace/container teardown nào còn bảo vệ?
-- Những trường hợp lỗi/timeout có thể đã tạo tài nguyên chưa xác nhận? Có đủ ID để thu hồi đúng đối tượng không?
+- Is the test verifying Vault APIs, Java time logic, or coordination between Vault and a real backend?
+- Does each test independently own a path/token/role, or merely **read** shared suite-managed configuration?
+- Which component cleans up resources: `@AfterEach`, `@AfterAll`, JUnit extensions, container lifecycle, or a dedicated operator?
+- If the test crashes or CI disconnects before cleanup, what TTLs/quotas/namespaces/container teardowns protect the environment?
+- Could error/timeout cases have allocated unconfirmed resources? Are enough IDs tracked to revoke the right objects?
 
-## 2. Hợp đồng fixture: giả, ổn định và có chủ sở hữu
+## 2. Fixture Contract: Synthetic, Deterministic, and Owned
 
-**Fixture** gồm dữ liệu đầu vào, các điều kiện Vault phải được chuẩn bị và trạng thái ứng dụng mong đợi. Một fixture tốt không chỉ “có secret để đọc”: nó phải nêu loại engine, version, role, policy, dữ liệu trả về, TTL/clock và quyền sở hữu để cleanup.
+A **fixture** includes input data, required Vault preconditions, and expected application state. A solid fixture does more than "provide a secret to read": it specifies engine type, version, role, policy, returned data, TTL/clock, and cleanup ownership.
 
-| Thuộc tính fixture | Ví dụ | Vì sao cần ghi rõ |
+| Fixture Attribute | Example | Why Specify Explicitly |
 |---|---|---|
-| `suiteRunId` | `ci-24872` hoặc UUID | Phân biệt hai lượt chạy CI cùng thời điểm |
-| `testId` | `read-kv-v2-success` | Gắn tài nguyên với một test cụ thể |
-| Mount | `itest` (KV v2) | Tránh nhầm KV v1 với API có `data/metadata` |
-| Path logic | `runs/<runId>/<testId>/webhook` | Không ghi đè vào `secret/orders` của ứng dụng hoặc test khác |
-| Dữ liệu | `signing-key=fixture-not-a-real-secret` | Giá trị hoàn toàn giả, không lấy từ production |
-| Expected | `get()` trả đúng trường, phiên bản hoặc bị 403 | Test chỉ assert những thứ thuộc contract |
-| Clock | `2032-04-05T10:00:00Z` | Test logic thời gian có mốc cố định |
-| Cleanup owner | Test hiện tại hoặc fixture manager | Chỉ xóa đúng tài nguyên được tạo |
+| `suiteRunId` | `ci-24872` or UUID | Distinguishes two concurrent CI runs |
+| `testId` | `read-kv-v2-success` | Binds resources to one specific test |
+| Mount | `itest` (KV v2) | Avoids confusing KV v1 with `data/metadata` APIs |
+| Logical path | `runs/<runId>/<testId>/webhook` | Avoids overwriting application `secret/orders` or other tests |
+| Data | `signing-key=fixture-not-a-real-secret` | Purely synthetic values, never taken from production |
+| Expected | `get()` returns exact fields, version, or 403 | Tests assert only contract-level outcomes |
+| Clock | `2032-04-05T10:00:00Z` | Tests time logic with fixed anchors |
+| Cleanup owner | Current test or fixture manager | Deletes only the exact resources created |
 
-### Quy tắc thiết kế dữ liệu
+### Data design rules
 
-1. **Dùng giá trị giả có thể nhận biết:** `fixture-not-a-real-secret`, host `db.example.test`, số thẻ thử nghiệm được chỉ định rõ; không nhập dữ liệu khách hàng hoặc copy token thật.
-2. **Để test kiểm soát path:** ví dụ `runs/<uuid>/webhook`; `UUID` giúp cô lập tài nguyên, nhưng **giá trị kỳ vọng** phải cố định. Không dùng UUID làm kết quả cần so sánh cố định.
-3. **Có happy path và lỗi:** path tồn tại, field thiếu, dữ liệu sai kiểu, bản ghi bị xóa, thiếu policy, version KV v2 sai, timeout.
-4. **Đóng băng schema:** ghi tên field, cách serialize và phiên bản API; nếu thay schema, cập nhật fixture/test cùng thay đổi nghiệp vụ.
-5. **Bảo đảm thứ tự setup:** bật/mount engine trước, tạo role/policy trước khi dùng token giới hạn, seed secret trước khi chạy service; cleanup theo thứ tự ngược khi cần.
-6. **Không cố dùng chung mutable fixture:** dữ liệu chỉ đọc có thể chia sẻ trong suite nếu bất biến; những test ghi/xóa hoặc cấp động phải có namespace/path/owner riêng.
+1. **Use recognizable dummy values:** `fixture-not-a-real-secret`, host `db.example.test`, explicitly designated test card numbers; never enter customer data or copy real tokens.
+2. **Let tests control paths:** e.g., `runs/<uuid>/webhook`; `UUID` isolates resources, while **expected values** stay fixed. Never use a UUID as an expected constant comparison value.
+3. **Cover happy paths and failures:** existing path, missing field, wrong data type, deleted entry, missing policy, wrong KV v2 version, timeout.
+4. **Freeze schemas:** document field names, serialization, and API versions; when schemas change, update fixtures/tests alongside business changes.
+5. **Enforce setup ordering:** enable/mount engine first, create roles/policies before using restricted tokens, seed secrets before starting services; clean up in reverse order when needed.
+6. **Never share mutable fixtures:** read-only data can be shared within a suite if immutable; tests that write, delete, or allocate dynamically must have distinct namespaces/paths/owners.
 
-Ví dụ payload KV v2 hợp lệ tại đường dẫn logic `runs/<runId>/<testId>/webhook`:
+Example valid KV v2 payload at logical path `runs/<runId>/<testId>/webhook`:
 
 ```json
 {
@@ -70,30 +70,30 @@ Ví dụ payload KV v2 hợp lệ tại đường dẫn logic `runs/<runId>/<tes
 }
 ```
 
-Test kiểm tra trường vắng mặt nên tạo **một bản ghi khác không có field** `signing-key`. Không sửa fixture dùng chung của happy path rồi quên phục hồi, vì test song song sẽ quan sát trạng thái trung gian.
+A test checking a missing field should create **a separate entry lacking** `signing-key`. Never mutate a shared happy-path fixture and forget to restore it, as parallel tests will observe intermediate state.
 
-### Một sơ đồ ownership dễ kiểm tra
+### An auditable ownership diagram
 
 ```mermaid
 flowchart TD
-    S["JUnit suite / container"] --> M["Mount itest và cấu hình dùng chung"]
+    S["JUnit suite / container"] --> M["Mount itest and shared config"]
     S --> A["Test A: runs/run-id/test-a"]
     S --> B["Test B: runs/run-id/test-b"]
-    A --> A1["KV fixture A + kết quả riêng A"]
-    B --> B1["KV fixture B + kết quả riêng B"]
-    A1 --> X["Cleanup đúng path của A"]
-    B1 --> Y["Cleanup đúng path của B"]
-    X --> Z["Suite đóng container test"]
+    A --> A1["KV fixture A + isolated assertions A"]
+    B --> B1["KV fixture B + isolated assertions B"]
+    A1 --> X["Clean up A's exact path"]
+    B1 --> Y["Clean up B's exact path"]
+    X --> Z["Suite stops test container"]
     Y --> Z
 ```
 
-Mount `itest` có thể được tạo **một lần khi khởi động suite**; mỗi test chỉ tạo và dọn path riêng. Không để một test xóa mount `itest` trong lúc test khác vẫn chạy.
+The `itest` mount can be created **once at suite startup**; each test creates and cleans up only its own path. Never let one test delete the `itest` mount while other tests are still running.
 
-## 3. Dựng Vault cô lập với Testcontainers
+## 3. Running an Isolated Vault with Testcontainers
 
-Testcontainers có `VaultContainer` để chạy Vault dev mode trong Docker phục vụ integration test. Nó cung cấp Vault endpoint và token thử nghiệm; cũng hỗ trợ `withInitCommand(...)` để bootstrap engine/config. Docker phải sẵn sàng trên máy phát triển hoặc CI.
+Testcontainers provides `VaultContainer` to run Vault dev mode in Docker for integration tests. It supplies a Vault endpoint and test token, and supports `withInitCommand(...)` to bootstrap engines/configs. Docker must be ready locally or in CI.
 
-Ví dụ dependency Gradle (áp dụng BOM Testcontainers tương thích với version các thư viện đang dùng; **không cần hardcode phiên bản vào từng dependency** nếu BOM quản lý):
+Example Gradle dependencies (apply a Testcontainers BOM compatible with your library versions; **no need to hardcode versions on individual dependencies** when BOM-managed):
 
 ```groovy
 dependencies {
@@ -110,9 +110,9 @@ test {
 }
 ```
 
-Lưu ý tên artifact/module Testcontainers thay đổi qua các major release: module Vault của Testcontainers 2.x được công bố dưới `org.testcontainers:testcontainers-vault`; khi dùng BOM/version khác, đối chiếu tài liệu đúng phiên bản. Cách import package Java vẫn là `org.testcontainers.vault.VaultContainer`.
+Note that Testcontainers artifact/module coordinates changed across major releases: Testcontainers 2.x publishes the Vault module under `org.testcontainers:testcontainers-vault`; when using another BOM/version, consult documentation for that version. The Java package import remains `org.testcontainers.vault.VaultContainer`.
 
-Ví dụ suite Java dùng **một container tạm** và một KV v2 mount riêng `itest`:
+Java suite example using **one ephemeral container** and a dedicated KV v2 mount `itest`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -138,7 +138,7 @@ import org.springframework.vault.support.VaultResponse;
 @Testcontainers
 class VaultKvFixtureIT {
 
-    // Token chỉ tồn tại trong container dev của test; KHÔNG dùng production.
+    // Token exists solely inside the test dev container; NEVER use in production.
     private static final String TEST_TOKEN = "vault-dev-test-only-token";
 
     @Container
@@ -177,7 +177,7 @@ class VaultKvFixtureIT {
         if (path == null) {
             return;
         }
-        // KV v2 metadata delete xóa mọi version tại ĐÚNG path sở hữu.
+        // KV v2 metadata delete removes all versions at the EXACT owned path.
         var result = VAULT.execInContainer(
             "vault", "kv", "metadata", "delete", "-mount=itest", path);
         assertEquals(0, result.getExitCode(), result.getStderr());
@@ -185,19 +185,19 @@ class VaultKvFixtureIT {
 }
 ```
 
-**Phạm vi ví dụ:** Java 17+, Spring Vault có `opsForKeyValue(..., KV_2)`, Docker/Testcontainers chạy được và image Vault được pin phiên bản theo chính sách CI. `@Container` tĩnh được Testcontainers khởi động trước test và dừng sau suite. Mount `itest` được tạo qua `withInitCommand`; mỗi `@BeforeEach` có path riêng và `@AfterEach` xóa chính path ấy.
+**Example scope:** Java 17+, Spring Vault supporting `opsForKeyValue(..., KV_2)`, working Docker/Testcontainers, and a Vault image version pinned per CI policy. Static `@Container` is started by Testcontainers before tests and stopped after the suite. Mount `itest` is created via `withInitCommand`; each `@BeforeEach` gets a unique path and `@AfterEach` deletes that exact path.
 
-Trong ví dụ này, `TokenAuthentication` dùng **root token chỉ dành cho container dev** để tập trung chứng minh KV v2. Để kiểm thử **policy/auth**, phải tạo token có quyền giới hạn (hoặc mô phỏng workload auth thật) và dùng token đó cho `VaultTemplate`; root token có thể che lỗi thiếu ACL. `VaultEndpoint.from(URI)` sử dụng endpoint HTTP của container; **không** dùng HTTP/disable TLS verification cho cluster production.
+In this example, `TokenAuthentication` uses the **dev-container-only root token** to focus on verifying KV v2. To test **policies/auth**, issue a restricted token (or simulate real workload auth) and pass that token to `VaultTemplate`; root tokens can mask missing ACL bugs. `VaultEndpoint.from(URI)` uses the container's HTTP endpoint; **never** use plain HTTP or disable TLS verification on production clusters.
 
-**Lưu ý chạy song song:** JUnit Jupiter extension của Testcontainers được tài liệu công bố hỗ trợ chính cho các test thực thi tuần tự; parallel execution của extension chưa được bảo đảm. Việc đặt path riêng ngăn trùng dữ liệu nhưng **không tự chứng minh** extension/container dùng chung an toàn khi test song song. Để parallel, nên phân tách container theo worker hoặc kiểm chứng hạ tầng riêng, đồng thời giới hạn mức song song của CI.
+**Parallel execution note:** Testcontainers' JUnit Jupiter extension is documented primarily for sequential test execution; parallel execution of the extension is not guaranteed. Giving each test a distinct path prevents data collisions, yet **does not automatically prove** sharing the extension/container is safe under parallel tests. For parallelism, isolate containers per worker or validate infrastructure separately while bounding CI concurrency.
 
-Nếu fixture được seed thất bại giữa chừng, `@AfterEach` vẫn phải thử cleanup path đã tạo. Bản ghi KV v2 có nhiều version; vì vậy lệnh `vault kv delete` chỉ **soft-delete** version, còn `vault kv metadata delete` xóa **toàn bộ versions và metadata** của path được chỉ định. Hành động xóa metadata là phá hủy dữ liệu: chỉ dùng với path test có ownership rõ ràng trong môi trường cô lập.
+If fixture seeding fails halfway through, `@AfterEach` should still attempt to clean up any created path. KV v2 keys hold multiple versions; therefore `vault kv delete` only **soft-deletes** versions, whereas `vault kv metadata delete` erases **all versions and metadata** of the specified path. Deleting metadata destroys data: use it strictly on owned test paths inside isolated environments.
 
-## 4. Inject Clock để kiểm thử thời gian có thể lặp lại
+## 4. Injecting Clock for Repeatable Time-Based Tests
 
-Nhiều nhánh của Spring Vault phụ thuộc thời gian: ứng dụng chuẩn bị rotate credential trước khi lease hết TTL, hiển thị thông báo “chứng thư sắp hết hạn”, giới hạn retry hoặc từ chối sử dụng secret cache quá cũ. Nếu service gọi trực tiếp `Instant.now()`, `System.currentTimeMillis()` rồi test dùng `Thread.sleep(...)`, bài kiểm thử sẽ chậm và có thể lỗi ngẫu nhiên khi máy CI quá tải.
+Many Spring Vault branches depend on time: preparing credential rotation before a lease's TTL runs out, warning "certificate expiring soon", bounding retries, or rejecting stale cached secrets. If services call `Instant.now()` or `System.currentTimeMillis()` directly and tests use `Thread.sleep(...)`, suites become slow and flaky under CI load.
 
-**Tách nguồn thời gian ra khỏi logic nghiệp vụ**:
+**Decouple the time source from business logic**:
 
 ```java
 import java.time.Clock;
@@ -213,7 +213,7 @@ class TimeConfiguration {
 }
 ```
 
-Service không tự đọc thời gian hệ thống; nó nhận `Clock` qua constructor:
+Services do not read system time directly; they accept `Clock` via constructor:
 
 ```java
 import java.time.Clock;
@@ -234,16 +234,16 @@ public final class RenewalWindow {
     }
 
     public boolean shouldRenew(Instant expiresAt) {
-        // Đúng ngay tại ranh giới "expiresAt - safetyWindow".
+        // True right at the "expiresAt - safetyWindow" boundary.
         Instant renewFrom = expiresAt.minus(safetyWindow);
         return !clock.instant().isBefore(renewFrom);
     }
 }
 ```
 
-Trong ứng dụng thật, có thể tạo bean `RenewalWindow` hoặc để service nghiệp vụ tự nhận `Clock` và tham số `safetyWindow`. Việc quyết định `shouldRenew` không thay thế API renewal: Vault có thể từ chối vì lease không renewable, token hết quyền hoặc đã đạt max TTL.
+In real applications, you can declare a `RenewalWindow` bean or inject `Clock` and `safetyWindow` into business services directly. Deciding `shouldRenew` does not replace the renewal API: Vault can still reject renewal if the lease is non-renewable, the token lost permissions, or max TTL was reached.
 
-### Test ranh giới mà không ngủ
+### Boundary testing without sleeping
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -283,7 +283,7 @@ class RenewalWindowTest {
 }
 ```
 
-Ba test trên chạy tức thì và đưa ra kết quả giống nhau không phụ thuộc múi giờ máy. `Clock.offset(...)` cũng hữu ích để giả lập thời điểm sau một mốc đã biết:
+The three tests run instantaneously and produce identical results regardless of machine timezone. `Clock.offset(...)` is also handy to simulate instants after a known anchor:
 
 ```java
 Clock base = Clock.fixed(
@@ -294,32 +294,32 @@ assertEquals(Instant.parse("2032-04-05T10:10:00Z"),
              tenMinutesLater.instant());
 ```
 
-Không sửa đồng hồ hệ điều hành hoặc đặt lại một biến `static` toàn cục để test. Những cách đó có thể làm các test chạy song song ảnh hưởng nhau và gây sai hành vi của TLS, thread scheduler hoặc chính runtime Java.
+Never alter the OS clock or mutate a global `static` variable for tests. Such hacks break parallel tests and corrupt TLS, thread schedulers, or the Java runtime itself.
 
-### Điều gì được phép giả lập, điều gì không?
+### What may be mocked, and what may not?
 
-| Nguồn thời gian | `Clock.fixed` có ảnh hưởng? | Cách kiểm thử đúng |
+| Time Source | Affected by `Clock.fixed`? | Proper Way to Test |
 |---|---|---|
-| Business logic dùng `clock.instant()` | **Có** | Unit test ranh giới bằng Clock |
-| Cache của ứng dụng **được thiết kế** dùng cùng Clock | Có | Test hit/miss/expiry không ngủ |
-| Lịch retry của scheduler dùng đồng hồ và executor riêng | Không mặc định | Inject scheduler/fake executor hoặc test qua event |
-| TTL token/lease do Vault server tính | **Không** | Integration test với Vault thật, TTL ngắn và polling có timeout |
-| `NotAfter` ghi trong chứng thư PKI | **Không** | Đọc `X509Certificate.getNotAfter()` và test logic app với instant đó |
-| Thời gian mạng, TLS handshake, Docker, database | **Không** | Timeout/retry có giới hạn, quan sát event thực |
+| Business logic using `clock.instant()` | **Yes** | Boundary unit tests with `Clock` |
+| Application cache **designed** with the same `Clock` | Yes | Test hits/misses/expiry without sleeping |
+| Scheduler retry timings using own clock/executor | Not by default | Inject scheduler/fake executor or test via events |
+| Token/lease TTL computed by Vault server | **No** | Integration tests with real Vault, short TTLs, and bounded polling |
+| `NotAfter` embedded in PKI certificate | **No** | Read `X509Certificate.getNotAfter()` and test app logic against that instant |
+| Network, TLS handshake, Docker, database timings | **No** | Bounded timeouts/retries, observe real events |
 
-**Cảnh báo quan trọng:** Đặt `Clock.fixed` trong Java **không làm Vault server hết hạn lease hoặc token sớm hơn**. Ngay cả khi `RenewalWindow` trong unit test báo “đến lúc renew”, Vault vẫn quyết định có chấp nhận `renew` hay không theo đồng hồ và lease thật của nó.
+**Critical warning:** Setting `Clock.fixed` in Java **does not make the Vault server expire leases or tokens any faster**. Even when `RenewalWindow` in a unit test says "time to renew", Vault still decides whether to accept `renew` using its own real clock and lease state.
 
-### Biên giờ, múi giờ và độ lệch đồng hồ
+### Boundaries, time zones, and clock skew
 
-Dùng `Instant` và `Duration` cho TTL/expiry nội bộ; chỉ đổi sang `ZoneId` khi hiển thị cho người dùng. Ví dụ “ngày hết hạn tại Asia/Ho_Chi_Minh” là cách hiển thị, còn quyết định so sánh vẫn nên dựa vào UTC instant. Test thêm trường hợp `expiresAt == now`, `expiresAt - safetyWindow == now`, time zone khác, clock lệch vài giây và âm TTL nếu dữ liệu metadata có lỗi.
+Use `Instant` and `Duration` for internal TTL/expiry tracking; convert to `ZoneId` only for user display. For example, "expiration date in Asia/Ho_Chi_Minh" is a display concern, while comparisons should rely on UTC instants. Also test `expiresAt == now`, `expiresAt - safetyWindow == now`, different time zones, a few seconds of clock skew, and negative TTLs if metadata is malformed.
 
-Với secret nhận từ Vault, nếu client tính `Instant.now(clock).plusSeconds(leaseDuration)` tại **thời điểm nhận response**, đó là ước lượng sử dụng ở client; không bảo đảm bằng thời điểm hết hạn tuyệt đối tại server do latency/clock skew. Nên dùng safety window, không ra quyết định sống còn dựa trên sai số mili giây. Khi Vault cung cấp metadata expire time cụ thể, đọc và diễn giải theo hợp đồng của API tương ứng.
+For Vault-issued secrets, computing `Instant.now(clock).plusSeconds(leaseDuration)` when **receiving the response** is a client-side estimate; it is not guaranteed to match exact server expiration due to latency/clock skew. Use safety windows rather than making critical decisions on millisecond margins. When Vault provides explicit expiration timestamps, parse and interpret them per that API's contract.
 
-## 5. Test TTL/lease trên Vault thật: chờ điều kiện, đừng chờ cố định
+## 5. Testing TTLs/Leases on Real Vault: Await Conditions, Never Fixed Sleeps
 
-Những integration test về `SecretLeaseContainer`, `SessionManager`, dynamic database credential và revocation cần **thời gian thật của Vault**. Một test dùng `Thread.sleep(2000)` và khẳng định lease chắc chắn đã bị thu hồi sau 2 giây thường không ổn định: server có tải, renewal chạy theo scheduler, backend database có độ trễ, và khi hết TTL Vault có thể cần thời gian để thực hiện revoke.
+Integration tests for `SecretLeaseContainer`, `SessionManager`, dynamic database credentials, and revocation require **real Vault time**. A test using `Thread.sleep(2000)` and asserting the lease is definitely revoked after 2 seconds is flaky: server load, scheduler ticks, database backend latency, and TTL revocation processing all vary.
 
-Một cách viết test tốt hơn là **poll có thời hạn** theo trạng thái quan sát được, chẳng hạn:
+A better approach is **bounded polling** on observable state, for example:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -327,8 +327,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.time.Duration;
 
-// isKnownLeaseActive(leaseId) là helper kiểm tra lease đã có,
-// KHÔNG gọi lại database/creds/<role> để lấy secret động mới.
+// isKnownLeaseActive(leaseId) checks an existing lease;
+// NEVER re-call database/creds/<role> to issue a new dynamic secret.
 await()
     .atMost(Duration.ofSeconds(20))
     .pollInterval(Duration.ofMillis(250))
@@ -336,57 +336,57 @@ await()
         assertFalse(isKnownLeaseActive(leaseId)));
 ```
 
-Đây là **mảnh mã minh họa** dùng thư viện Awaitility: `leaseId` và helper `isKnownLeaseActive` phải được test suite chuẩn bị; helper cần có quyền tra cứu lease hoặc kiểm tra trạng thái backend test. Kết quả lookup/revoke có thể khác nhau giữa plugin/phiên bản; tránh viết helper hiểu một exception chung là bằng chứng đã revoke nếu exception đó có thể là HTTP 403 hoặc mạng lỗi.
+This is an **illustrative snippet** using Awaitility: `leaseId` and `isKnownLeaseActive` must be provided by the test suite, with permissions to look up the lease or query the test backend state. Lookup/revoke responses vary across plugins/versions; avoid helpers that treat any generic exception as proof of revocation when it could be HTTP 403 or a network error.
 
-Nếu không dùng Awaitility, có thể tự poll bằng deadline dựa trên `System.nanoTime()` và sleep ngắn trong **integration test**, nhưng phải tách nó khỏi unit test nghiệp vụ. Đặt giới hạn tối đa, giữ khoảng poll phù hợp và chỉ retry những lỗi có thể tạm thời.
+Without Awaitility, you can poll using a `System.nanoTime()` deadline and short sleeps inside **integration tests**, keeping it separate from business unit tests. Set an upper bound, pick sensible poll intervals, and retry only transient errors.
 
-**Đặc biệt với database dynamic secrets:** `GET /database/creds/<role>` là lời gọi **phát hành credentials mới**. Không poll endpoint đó để “kiểm tra user cũ còn sống không”; việc polling sẽ tạo nhiều user/lease. Hãy tra cứu **lease ID đã biết** hoặc hỏi chính database test về user/permission tương ứng.
+**Specifically for dynamic database secrets:** `GET /database/creds/<role>` **issues new credentials**. Never poll that endpoint to "check if the old user is still alive"; polling it creates extra users/leases. Look up the **known lease ID** or query the test database directly for that user/permissions.
 
-## 6. Registry tài nguyên: tạo ở đâu, ghi nhận ở đó
+## 6. Resource Registry: Record Resources Where Created
 
-Fixture chỉ an toàn nếu từng tài nguyên tạo ra có **owner, ID và thao tác cleanup được xác định trước**. Đối với KV v2, owner là path; đối với database dynamic secret là `lease_id`; đối với service token là token/accessor; với PKI certificate là serial; với tài nguyên bên ngoài Vault cần thêm ID từ backend.
+Fixtures are safe only if every created resource has a **pre-defined owner, ID, and cleanup action**. For KV v2, the owner is the path; for dynamic database secrets, `lease_id`; for service tokens, token/accessor; for PKI certificates, serial; for external resources, backend-assigned IDs.
 
-| Tài nguyên tạo trong test | Định danh cần giữ | Cách cleanup phù hợp | Cảnh báo |
+| Resource Created in Tests | Identifier to Retain | Appropriate Cleanup | Warning |
 |---|---|---|---|
-| KV v2 fixture | Mount và path riêng | `vault kv metadata delete -mount=itest <owned-path>` hoặc metadata API | Xóa mọi version; chỉ với path do test tạo |
-| KV v1 fixture | Mount và path riêng | `vault kv delete` theo path | Không có version history kiểu KV v2 |
-| Transit test key | Mount và tên key riêng | Xóa key chỉ khi được phép và chắc chắn không dùng chung | Transit key có thể không cho delete mặc định; không xóa key chia sẻ |
-| Child **service token** | Token ID bí mật hoặc accessor có kiểm soát | Revoke **đúng token/accessor** | Revoke parent có thể kéo theo child token và lease |
-| Dynamic database credential | `lease_id` và owner/job | Revoke đúng lease sau khi đóng consumer | Backend có thể không revoke tức thì khi lỗi |
-| PKI leaf certificate | Serial/issuer | Revoke theo chính sách hoặc để hết hạn trong môi trường cô lập | Không thể “lấy lại” private key đã mất |
-| Test DB user ngoài Vault | DB username/role hoặc ID | Xác minh tài nguyên đã bị Vault/backend revoke | Dừng Vault container không chứng minh user đã biến mất ở DB ngoài |
-| Container/port/network | Testcontainers resource ID | Testcontainers `@Container`/try-with-resources | Xem xét khi CI crash hoặc tái sử dụng container |
+| KV v2 fixture | Mount and isolated path | `vault kv metadata delete -mount=itest <owned-path>` or metadata API | Deletes all versions; only on test-created paths |
+| KV v1 fixture | Mount and isolated path | `vault kv delete` by path | No KV v2-style version history |
+| Transit test key | Mount and isolated key name | Delete key only if permitted and guaranteed unshared | Transit keys may disallow deletion by default; never delete shared keys |
+| Child **service token** | Secret token ID or controlled accessor | Revoke **exact token/accessor** | Revoking parent may cascade to child tokens and leases |
+| Dynamic database credential | `lease_id` and owner/job | Revoke exact lease after closing consumer | Backend may delay/fail revocation on error |
+| PKI leaf certificate | Serial/issuer | Revoke per policy or let expire in isolated environment | Lost private keys cannot be "retrieved" |
+| External test DB user | DB username/role or ID | Verify resource was revoked by Vault/backend | Stopping Vault container does not prove user vanished from external DB |
+| Container/port/network | Testcontainers resource ID | Testcontainers `@Container`/try-with-resources | Account for CI crashes or container reuse |
 
-### Nguyên tắc cleanup theo thứ tự ngược
+### Reverse-order cleanup principle
 
-Khi test tạo nhiều tài nguyên phụ thuộc nhau, hãy dọn **consumer trước provider**:
+When tests create multiple dependent resources, clean up **consumers before providers**:
 
-1. Ngừng request/job mới trong test; chờ những thao tác đang dùng credential hoàn tất.
-2. Đóng datasource, connection pool, listener hoặc HTTP client đang dùng credential.
-3. Revoke **lease của instance/test** và token con do test tạo, dùng token có quyền phù hợp.
-4. Xóa KV paths/roles/Transit keys **do test sở hữu**, nếu thực sự cần dọn trong môi trường cô lập.
-5. Đóng Vault/Testcontainers cuối cùng để các lệnh cleanup vẫn còn endpoint xác thực.
+1. Stop submitting new test requests/jobs; wait for in-flight credential operations to finish.
+2. Close DataSources, connection pools, listeners, or HTTP clients using the credentials.
+3. Revoke **instance/test leases** and test-created child tokens using an appropriately authorized token.
+4. Delete **test-owned** KV paths/roles/Transit keys when cleanup is genuinely required in an isolated environment.
+5. Stop Vault/Testcontainers last so cleanup commands still have an authenticated endpoint.
 
-Không revoke login/root token dùng để cleanup trước khi hoàn thành cleanup. Không dọn mount chung nếu nhiều test vẫn dùng nó.
+Never revoke the login/root token needed for cleanup before cleanup completes. Never delete a shared mount while other tests still use it.
 
 ```mermaid
 flowchart TD
-    A["Test tạo fixture"] --> B["Ghi owner + resource ID"]
-    B --> C["Thực thi use case và assertions"]
-    C --> D["Dừng consumer / đóng connection pool"]
-    D --> E{"Có ID thu hồi xác định?"}
-    E -->|Có| F["Revoke đúng lease/token/serial"]
-    E -->|Không| G["Ghi trạng thái UNKNOWN để đối soát"]
-    F --> H["Xóa KV path thuộc riêng test"]
+    A["Test creates fixture"] --> B["Record owner + resource ID"]
+    B --> C["Execute use case and assertions"]
+    C --> D["Stop consumer / close connection pool"]
+    D --> E{"Known revocation ID available?"}
+    E -->|Yes| F["Revoke exact lease/token/serial"]
+    E -->|No| G["Record UNKNOWN state for reconciliation"]
+    F --> H["Delete test-owned KV path"]
     G --> H
-    H --> I["Đóng container test"]
+    H --> I["Stop test container"]
 ```
 
-**Tại sao phải theo dõi resource ngay sau khi tạo?** Vì lỗi có thể xảy ra ở bước kế tiếp. Nếu method phát hành credential trả về `lease_id` nhưng assertion sau đó thất bại, `@AfterEach`/`finally` vẫn cần biết lease nào phải revoke. Nếu response bị mất sau khi Vault đã tạo resource, không thể đoán `lease_id`; phải đánh dấu chưa rõ và đối soát. Không gọi lại endpoint cấp phát chỉ để lấy “ID thay thế”.
+**Why track resources immediately upon creation?** Because failures can occur on the very next line. If credential issuance returns a `lease_id` and a subsequent assertion fails, `@AfterEach`/`finally` still needs to know which lease to revoke. If the response is lost after Vault allocated the resource, you cannot guess `lease_id`; mark state unknown and reconcile rather than calling the issuance endpoint again for a "replacement ID".
 
-### Registry cleanup theo kiểu LIFO
+### LIFO-style cleanup registry
 
-Khi một test tạo **nhiều** tài nguyên, có thể ghi lại hành động cleanup ngay sau mỗi bước thành công. Registry theo nguyên tắc **last-in-first-out (LIFO)** giúp dọn tài nguyên phụ thuộc nhau theo thứ tự ngược với lúc tạo.
+When a test creates **multiple** resources, record each cleanup action right after its setup step succeeds. A **last-in-first-out (LIFO)** registry tears down dependent resources in reverse creation order.
 
 ```java
 import java.util.ArrayDeque;
@@ -413,7 +413,7 @@ public final class TestResourceRegistry implements AutoCloseable {
             try {
                 actions.pop().run();
             } catch (Exception ex) {
-                // Dù một cleanup lỗi, vẫn thử dọn tài nguyên khác.
+                // Even if one cleanup fails, keep cleaning other resources.
                 if (first == null) {
                     first = ex;
                 } else {
@@ -423,23 +423,23 @@ public final class TestResourceRegistry implements AutoCloseable {
         }
 
         if (first != null) {
-            throw first; // Test thất bại rõ ràng nếu còn cleanup lỗi.
+            throw first; // Fail test loudly if any cleanup failed.
         }
     }
 }
 ```
 
-Ví dụ sử dụng trong test (đoạn trích, `vault` là `VaultOperations` với quyền phù hợp và `path` thuộc phạm vi test):
+Usage example in a test (excerpt; `vault` is `VaultOperations` with appropriate permissions and `path` is within test scope):
 
 ```java
 try (TestResourceRegistry resources = new TestResourceRegistry()) {
-    // Fixture KV đã được seed vào path do test sở hữu.
-    // Đăng ký cleanup NGAY sau khi setup thành công.
+    // KV fixture seeded at test-owned path.
+    // Register cleanup IMMEDIATELY after setup succeeds.
     resources.onCleanup(() -> {
         vault.delete("itest/metadata/" + path);
     });
 
-    // Nếu test còn tạo một dynamic lease:
+    // If the test also acquires a dynamic lease:
     // VaultResponse issued = vault.read("database/creds/orders-test");
     // String leaseId = issued.getLeaseId();
     // if (leaseId != null) {
@@ -448,22 +448,22 @@ try (TestResourceRegistry resources = new TestResourceRegistry()) {
     //             Map.of("lease_id", leaseId)));
     // }
 
-    // Thực hiện assertion. Khi rời try (dù test lỗi),
-    // registry gọi cleanup theo thứ tự ngược.
+    // Run assertions. Upon exiting try (even on test failure),
+    // registry invokes cleanups in reverse order.
 }
 ```
 
-Ở ví dụ này, `vault.delete("itest/metadata/" + path)` gọi **HTTP DELETE trực tiếp trên endpoint KV v2 metadata**; khác với `opsForKeyValue(...).delete(path)`, vốn không bảo đảm xóa vĩnh viễn mọi version. Chỉ dùng khi test token có quyền `delete` trên `itest/metadata/...` hoặc một fixture-admin chuyên dụng được tổ chức cho phép. Không cấp quyền xóa metadata cho workload sản xuất chỉ để unit/integration test thuận tiện.
+In this snippet, `vault.delete("itest/metadata/" + path)` makes a **direct HTTP DELETE to the KV v2 metadata endpoint**, unlike `opsForKeyValue(...).delete(path)`, which does not guarantee permanently erasing all versions. Use only when the test token has `delete` permission on `itest/metadata/...` or via an organization-approved fixture-admin. Never grant metadata deletion permissions to production workloads merely for test convenience.
 
-Trong ứng dụng thật, nếu tạo connection pool từ credential vừa phát hành, hãy **đăng ký cleanup lease trước, đăng ký đóng connection pool sau**; nhờ LIFO, pool sẽ đóng trước khi lease bị revoke. Registry chỉ giải quyết trường hợp **ứng dụng đã nhận được ID**. Nếu phát hành token/credential bị timeout và response mất, registry không có ID để thu hồi; phải ghi trạng thái `UNKNOWN` và chuyển cho quy trình đối soát thay vì tạo lease thứ hai.
+In real applications, when creating a connection pool from issued credentials, **register lease cleanup first, and register closing the connection pool second**; thanks to LIFO, the pool closes before the lease is revoked. The registry only solves cases where **the application received the ID**. If token/credential issuance timed out and lost the response, the registry has no ID to revoke; record `UNKNOWN` status and hand off to reconciliation instead of minting a second lease.
 
-Một số test có thể cần **hủy toàn bộ container** làm phương án cuối. Đó là lớp cleanup bổ sung, không thay thế registry khi container dùng database/cloud credentials bên ngoài hoặc chạy trên cluster Vault có trạng thái tồn tại lâu dài.
+Some tests may **destroy the entire container** as a final backstop. That is an additional cleanup layer, not a substitute for a registry when containers interact with external databases/cloud credentials or run against persistent test Vault clusters.
 
-## 7. Test quyền truy cập và xác thực bằng fixture riêng
+## 7. Testing Authorization and Authentication with Dedicated Fixtures
 
-Đừng chạy mọi assertion với **root token** của Vault dev. Root token bỏ qua nhiều giới hạn ACL, nên test `GET KV` có thể PASS ngay cả khi workload thực không có quyền đọc.
+Never run all assertions with the dev Vault **root token**. Root tokens bypass ACL restrictions, letting `GET KV` tests pass even when the real workload lacks read permissions.
 
-Để test policy `orders-api`, fixture-admin tạo policy hẹp, ví dụ cho **một** path cụ thể:
+To test `orders-api` policies, the fixture-admin creates a narrow policy, such as for **one** specific path:
 
 ```hcl
 path "itest/data/runs/run-42/read-webhook" {
@@ -471,144 +471,144 @@ path "itest/data/runs/run-42/read-webhook" {
 }
 ```
 
-Sau đó tạo service token có policy trên, TTL ngắn và **không** gắn policy root. Test dùng token hạn chế đó để:
+Then create a short-TTL service token with that policy and **without** the root policy. Tests use that restricted token to:
 
-1. Đọc `itest/data/runs/run-42/read-webhook` và nhận response thành công.
-2. Gọi `vault.write`/`kv.put` vào cùng path và xác minh bị từ chối vì thiếu `create`/`update`.
-3. Đọc `itest/data/runs/run-42/another-webhook` và xác minh bị từ chối vì nằm ngoài ACL.
-4. Thử token hết hạn hoặc bị revoke trong test để xác minh ứng dụng phân loại lỗi xác thực thay vì retry vô hạn.
+1. Read `itest/data/runs/run-42/read-webhook` and receive a successful response.
+2. Call `vault.write`/`kv.put` on the same path and assert rejection due to missing `create`/`update`.
+3. Read `itest/data/runs/run-42/another-webhook` and assert rejection because it lies outside the ACL.
+4. Test an expired or revoked token to confirm the app classifies auth errors instead of retrying forever.
 
-Ở đây `run-42` là tên ví dụ; khi chạy CI phải tạo path/policy theo `runId` hoặc dùng mount/namespace cô lập cho cả suite. Dùng fixture-admin để tạo policy/role và token, rồi inject **token đã hạn chế** vào `VaultTemplate` của test. Không để controller hay application service tự nhận root token để vượt quyền.
+Here `run-42` is an illustrative name; in CI, parameterize paths/policies by `runId` or isolate mounts/namespaces for the suite. Use the fixture-admin to create policies/roles and tokens, then inject the **restricted token** into the test's `VaultTemplate`. Never let controllers or application services fall back to a root token to bypass permissions.
 
-Để cleanup, ghi nhận token ID hoặc **accessor của service token** nếu có, rồi revoke đúng token bằng fixture-admin. Token accessor không phải credential đăng nhập trực tiếp nhưng có thể dùng để lookup/revoke nếu caller có quyền; cần giữ khỏi log công khai. Với batch token, khả năng quản lý khác service token: không xây mọi test dựa vào token accessor.
+For cleanup, record the token ID or **service token accessor** when available, then revoke that exact token via fixture-admin. Token accessors are not direct login credentials, yet can look up/revoke tokens if the caller has permission; keep them out of public logs. For batch tokens, management capabilities differ from service tokens: do not build every test assuming token accessors exist.
 
-### Test đúng cơ chế auth của workload
+### Testing the workload's real auth mechanism
 
-Nếu production dùng Kubernetes Auth hoặc AppRole, test dùng `TokenAuthentication` chỉ chứng minh các endpoint và policy **sau khi đã có token**. Nó **không** xác minh Vault auth role gắn ServiceAccount/namespace đúng, hoặc AppRole `role_id/secret_id` được phân phối và login đúng. Thêm một nhóm integration/end-to-end test riêng cho auth method đang dùng.
+If production uses Kubernetes Auth or AppRole, tests using `TokenAuthentication` prove endpoints and policies only **after a token has been obtained**. They **do not** verify that the Vault auth role binds the right ServiceAccount/namespace or that AppRole `role_id/secret_id` distribution and login work. Add a dedicated integration/end-to-end test group for your active auth method.
 
-Khi dùng Spring Cloud Vault, các property như `spring.cloud.vault.uri`, `authentication` và `token` có thể được cấp cho profile test; nếu ứng dụng dùng `spring.config.import=vault://`, **thời điểm bootstrap Config Data** quan trọng. Đừng giả định `@DynamicPropertySource` luôn kịp cấu hình Vault trước mọi pha import; phải chọn cách khởi tạo phù hợp phiên bản Spring Boot/Spring Cloud Vault, hoặc dùng bean `VaultOperations` test được tạo trực tiếp như ví dụ trước.
+With Spring Cloud Vault, properties like `spring.cloud.vault.uri`, `authentication`, and `token` can be supplied to the test profile; if the app uses `spring.config.import=vault://`, **Config Data bootstrap timing** matters. Do not assume `@DynamicPropertySource` always configures Vault ahead of every import phase; choose an initialization strategy matching your Spring Boot/Spring Cloud Vault version, or instantiate a test `VaultOperations` bean directly as shown earlier.
 
-## 8. Fixture riêng cho từng engine và bài toán kiểm thử
+## 8. Engine-Specific Fixtures and Test Cases
 
-Không phải mọi engine có cùng vòng đời dữ liệu. Một bộ test tốt tổ chức theo bản chất resource và quyền cần cấp:
+Not every engine shares the same data lifecycle. A well-structured suite organizes fixtures around resource semantics and required permissions:
 
-### KV v2: phiên bản và quyền xóa
+### KV v2: versioning and delete permissions
 
-- Test phiên bản mới nhất và phiên bản cụ thể bằng `VaultVersionedKeyValueOperations` khi cần xác minh version/CAS.
-- Kiểm tra `get(path) == null` sau khi xóa/soft-delete trong các trường hợp tương ứng, nhưng không nhầm với **dữ liệu bị destroy vĩnh viễn**.
-- Với test metadata, phân biệt `data/<path>` và `metadata/<path>`. Policy `read` ở data path không tự cấp quyền `delete` metadata.
-- Nếu test kỳ vọng version tăng theo số lần `put`, mỗi test phải có **path riêng**; nếu dùng path chung, số version sẽ phụ thuộc thứ tự chạy test trước.
+- Test latest and explicit versions via `VaultVersionedKeyValueOperations` when verifying versions/CAS.
+- Assert `get(path) == null` after delete/soft-delete where applicable, without confusing it with **permanently destroyed data**.
+- For metadata tests, distinguish `data/<path>` from `metadata/<path>`. `read` on data paths does not grant `delete` on metadata.
+- If a test expects versions to increment with each `put`, give it a **unique path**; sharing paths makes version numbers depend on prior test order.
 
-### Transit: assert tính chất, không đoán ciphertext
+### Transit: assert properties, never guess ciphertext
 
-- Tạo Transit key riêng cho suite (ví dụ `itest-orders-key`), chỉ tạo một lần khi bootstrap.
-- Kiểm thử `encrypt → decrypt` trả đúng byte gốc, `rewrap` giữ khả năng giải mã, và role/policy từ chối thao tác không được phép.
-- **Không hardcode ciphertext** hoặc khẳng định encrypt cùng plaintext luôn trả cùng chuỗi; mã hóa chuẩn của Vault có thể tạo kết quả khác nhau qua các lần gọi.
-- Không xóa Transit key đang được test khác sử dụng; với môi trường container tạm, có thể để container teardown là ranh giới cleanup của key suite.
+- Create a suite-dedicated Transit key (e.g., `itest-orders-key`) once at bootstrap.
+- Verify `encrypt → decrypt` recovers exact original bytes, `rewrap` preserves decryptability, and roles/policies reject disallowed operations.
+- **Never hardcode ciphertext** or assert encrypting identical plaintext always yields the same string; standard Vault encryption produces distinct outputs across calls.
+- Never delete a Transit key used by other tests; in ephemeral containers, container teardown can act as the suite's key cleanup boundary.
 
-### Dynamic database credentials: lease và backend thật
+### Dynamic database credentials: leases and real backends
 
-- Chỉ test thật khi có database test riêng và Vault Database engine đã cấu hình role/connection hợp lệ.
-- Ghi `lease_id` cùng username được cấp ngay khi nhận response; **không ghi password** vào log/test report.
-- Thực hiện thao tác database mong đợi, đóng pool/connection, rồi revoke đúng lease. Sau đó kiểm chứng trạng thái ở database test bằng cơ chế đáng tin cậy.
-- Không gọi lại `GET database/creds/<role>` chỉ để kiểm tra credential cũ, vì mỗi lần có thể tạo **một credential mới**.
-- Khi backend revoke lỗi, phản ánh test failure/pending cleanup; TTL hết không luôn bảo đảm user đã biến mất tức thì.
+- Test end-to-end only when a dedicated test database and valid Vault Database engine role/connection exist.
+- Record `lease_id` and issued username immediately upon receiving the response; **never log passwords** to logs/test reports.
+- Execute expected DB operations, close the pool/connections, then revoke the exact lease. Verify state at the test database through a reliable mechanism.
+- Never re-call `GET database/creds/<role>` just to inspect an old credential, because each call can create **a brand-new credential**.
+- If backend revocation fails, surface test failure/pending cleanup; TTL expiration does not always guarantee instant user removal from the DB.
 
-### Token và lease: quyền sở hữu, TTL, trường hợp không chắc chắn
+### Tokens and leases: ownership, TTLs, and uncertain outcomes
 
-- Với token tạo bởi test, dùng token role và TTL nhỏ; lưu ID/accessor trong registry có kiểm soát.
-- Test `lookup`/`renew` trên **đúng token/lease** đã biết, tránh gọi `token/create` mới để “lấy token giống lần trước”.
-- Đối với lỗi timeout sau khi request phát hành, đánh dấu outcome chưa xác nhận; test có fault injection phải chứng minh không có retry tự động gây cấp trùng.
-- Không revoke **parent token** dùng chung để dọn một child token; có thể ảnh hưởng nhiều child và lease phụ thuộc.
+- For test-minted tokens, use test roles and short TTLs; track IDs/accessors in a controlled registry.
+- Test `lookup`/`renew` on the **exact known token/lease**, avoiding `token/create` calls to "get another one like last time".
+- For timeouts after an issuance request, mark outcomes unconfirmed; fault-injection tests must prove no automatic retry causes duplicate issuance.
+- Never revoke a shared **parent token** to clean up one child token; doing so cascades to other children and dependent leases.
 
-### PKI: chứng thư và private key
+### PKI: certificates and private keys
 
-- Dùng root/intermediate CA dành riêng cho suite; role test giới hạn DNS giả như `svc.example.test` và TTL ngắn.
-- Test nội dung CN/SAN, chain, EKU, `NotBefore`/`NotAfter` và handshake nếu mục tiêu là TLS, thay vì chỉ assert “có PEM”.
-- Private key nhận từ `issue` là bí mật: không đính kèm response/PEM vào assertion message, snapshot test hoặc CI artifact.
-- Nếu bài test tạo chứng thư rồi cần revoke, phải có serial chính xác và policy đủ quyền; không thể trông chờ `@AfterEach` “thu hồi” X.509 bằng cách xóa file local.
-- Dùng `Clock.fixed` cho nhánh ứng dụng “sắp hết hạn”, nhưng **không** làm thay đổi `NotAfter` đã được CA ký.
+- Use a suite-dedicated root/intermediate CA; test roles restrict dummy DNS domains like `svc.example.test` and short TTLs.
+- Inspect CN/SAN, chain, EKU, `NotBefore`/`NotAfter`, and real handshakes when testing TLS, rather than merely asserting "PEM exists".
+- Private keys returned from `issue` are secrets: never attach responses/PEMs to assertion messages, snapshot tests, or CI artifacts.
+- If a test issues a certificate and needs revocation, track the exact serial with sufficient policy permissions; `@AfterEach` cannot "revoke" an X.509 certificate simply by deleting a local file.
+- Use `Clock.fixed` for application "expiring soon" branches, while knowing it **does not** alter the CA-signed `NotAfter`.
 
-### Transform/engine Enterprise
+### Enterprise Transform/engines
 
-Nếu muốn kiểm thử `VaultTransformOperations`, chỉ chạy integration test trên Vault **Enterprise/HCP có entitlement Transform**. Vault OSS trong Testcontainers không thể thay thế FPE/tokenization bằng mock rồi coi là kiểm thử engine. Với unit test, fake port hoặc mock chỉ kiểm tra logic ứng dụng; nhóm test có điều kiện cần môi trường được cấp phép.
+To test `VaultTransformOperations`, run integration tests strictly against **Vault Enterprise/HCP with Transform entitlement**. OSS Vault in Testcontainers cannot be mocked as FPE/tokenization and claimed as an engine test. In unit tests, fake ports or mocks test application logic only; conditional test groups require licensed environments.
 
-## 9. Chạy suite song song, CI và tái lập lỗi
+## 9. Parallel Suites, CI, and Reproducing Failures
 
-Khả năng chạy song song có **hai tầng độc lập**: isolation của dữ liệu và lifecycle của công cụ test. `runId` giúp chống ghi đè dữ liệu, nhưng nếu dùng một Vault container và một stateful extension không hỗ trợ parallel, test vẫn có thể lỗi về startup/teardown hoặc chia sẻ Spring application context.
+Parallelizability has **two independent layers**: data isolation and test-tooling lifecycles. `runId` prevents data overwrites, yet using one Vault container with a stateful extension lacking parallel support can still fail on startup/teardown or shared Spring application contexts.
 
-Quy tắc vận hành:
+Operational rules:
 
-1. **CI run độc lập:** mỗi job có container riêng hoặc Vault namespace/mount riêng theo quyền của job. Không kết nối nhầm cluster production bằng một biến môi trường cấu hình thiếu.
-2. **Test ID độc lập:** mỗi test ghi KV path theo UUID; dynamic lease, token và cert có owner rõ ràng; nếu test cần config role riêng, dùng tên riêng hoặc tách container.
-3. **Testcontainers JUnit extension:** nếu chưa kiểm tra khả năng parallel của version đang dùng, chạy các test `@Testcontainers` tuần tự; có thể chạy **nhiều worker CI** với container độc lập thay vì share container trong một JVM.
-4. **Mốc thời gian:** unit test dùng `Clock.fixed` và UTC; integration test dùng deadline và polling, tránh exact-second assertion.
-5. **Tái hiện:** lưu test class, scenario, `runId`, phiên bản Vault image/Spring Vault/Testcontainers và exception đã chuẩn hóa; không lưu secret thật.
-6. **Retry CI:** nếu pipeline cho phép chạy lại test fail, mỗi lượt chạy lại cần scope fixture mới và kế hoạch dọn resource của lượt cũ. Retry test không tự sửa rò rỉ tài nguyên.
+1. **Isolated CI runs:** each job gets its own container or job-scoped Vault namespace/mount. Never accidentally point to production clusters through a missing environment variable.
+2. **Isolated test IDs:** each test writes UUID-scoped KV paths; dynamic leases, tokens, and certs have clear owners; tests needing custom role configs use distinct names or separate containers.
+3. **Testcontainers JUnit extension:** if parallel safety for your version is unverified, run `@Testcontainers` tests sequentially; scale out across **multiple CI workers** with independent containers rather than sharing one container inside one JVM.
+4. **Time anchors:** unit tests use `Clock.fixed` and UTC; integration tests use deadlines and polling, avoiding exact-second assertions.
+5. **Reproducibility:** record test class, scenario, `runId`, Vault image/Spring Vault/Testcontainers versions, and normalized exceptions; never record real secrets.
+6. **CI retries:** if pipelines allow re-running failed tests, each retry needs a fresh fixture scope and cleanup for leftover resources from the failed attempt. Retrying tests does not fix resource leaks by itself.
 
-### Khi một test chạy thành công riêng lẻ nhưng thất bại trong suite
+### When a test passes alone but fails in the suite
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| KV version không như kỳ vọng | Nhiều test dùng cùng path | Tách path bằng runId/testId, tạo state mới |
-| 403 ngẫu nhiên | Token bị test khác revoke hoặc hết TTL | Token riêng, TTL phù hợp và không revoke parent |
-| Test timeout khác nhau giữa local và CI | `Thread.sleep` cố định, Vault/backend chậm | Clock giả cho unit; polling có deadline cho integration |
-| User database còn tồn tại sau test | Cleanup không chạy hoặc revoke backend lỗi | Registry + assert trạng thái backend + reconciler |
-| Suite báo secret đã có từ trước | Container được tái sử dụng hoặc path bị trùng | Tắt reuse ngoài ý muốn, pin scope và cleanup |
-| Test mock pass nhưng production đọc Vault lỗi | Sai mount, KV version hoặc policy thực | Integration test với workload token và mount thật của test |
-| Đã xóa KV nhưng vẫn thấy metadata/version | KV v2 soft-delete | Dọn metadata đúng scope test khi thực sự cần |
-| Test tạo hai dynamic credentials | Retry một endpoint có hiệu ứng cấp phát | Tắt auto retry và lưu trạng thái khi outcome chưa rõ |
+| Unexpected KV version | Multiple tests share one path | Separate paths via `runId`/`testId`, initialize fresh state |
+| Random 403s | Token revoked by another test or TTL expired | Dedicated tokens, adequate TTLs, never revoke shared parent |
+| Timeouts differ between local and CI | Fixed `Thread.sleep`, slow Vault/backend | Fake `Clock` in unit tests; deadline polling in integration tests |
+| DB users survive after tests | Cleanup skipped or backend revoke failed | Registry + backend state assertions + reconciler |
+| Suite reports secret pre-exists | Reused container or colliding paths | Disable unintended reuse; scope paths and clean up |
+| Mock tests pass, production fails reading Vault | Wrong mount, KV version, or real policy | Integration tests with workload token and real test mount |
+| Deleted KV still shows metadata/versions | KV v2 soft-delete | Clean up test-scoped metadata when truly needed |
+| Test creates two dynamic credentials | Retried an allocating endpoint | Disable auto-retry and record indeterminate state |
 
-## 10. Ma trận kiểm thử và điều kiện hoàn thành
+## 10. Test Matrix and Completion Criteria
 
-| Trục | Test tối thiểu | Điều cần kiểm chứng |
+| Axis | Minimum Test | What to Verify |
 |---|---|---|
-| Fixture KV hợp lệ | Seed một path riêng, gọi `get` | Trả đúng field/kiểu dữ liệu |
-| Fixture thiếu dữ liệu | Thiếu `signing-key`, sai kiểu hoặc path vắng | Service báo lỗi có kiểm soát, không dùng secret mặc định |
-| KV versioning | Ghi hai version vào **một path riêng** | Đọc version mong đợi; cleanup metadata đúng |
-| Quyền truy cập | Token chỉ `read`, thử write/đọc path khác | HTTP 403 ở các thao tác vượt quyền |
-| Clock trước ranh giới | `now < expiry - safetyWindow` | Chưa yêu cầu rotate |
-| Clock đúng ranh giới | `now == expiry - safetyWindow` | Kích hoạt quy tắc rotate |
-| Clock sau expiry | `now > expiry` | Không sử dụng credential đã hết hạn theo policy |
-| Lease thật | Cấp credential bằng Vault test, có `lease_id` | Renew/revoke theo policy và backend được kiểm tra |
-| Fault khi phát hành | Vault xử lý nhưng response bị mất | Không retry cấp trùng; ghi `UNKNOWN`/đối soát |
-| Cleanup khi assertion fail | Cố ý làm assertion thất bại sau setup | `@AfterEach`/`finally` vẫn dọn path/lease xác định |
-| Cleanup khi Vault lỗi | Revoke timeout hoặc 403 | Test báo lỗi cleanup; không tuyên bố dọn thành công |
-| Test song song/CI | Hai lượt chạy có runId khác nhau | Không đụng dữ liệu nhau và không dùng chung lifecycle không hỗ trợ |
-| PKI/Transit | Round-trip/chain và permission | Assert contract mật mã, không chụp secret/key vào snapshot |
+| Valid KV fixture | Seed an isolated path, call `get` | Returns exact fields and types |
+| Missing/invalid KV data | Missing `signing-key`, wrong type, or absent path | Service fails cleanly; never falls back to default secrets |
+| KV versioning | Write two versions to **one isolated path** | Reads expected version; metadata cleanup works |
+| Authorization | Read-only token attempts writes/other paths | HTTP 403 on unauthorized operations |
+| Clock before boundary | `now < expiry - safetyWindow` | Rotation not requested yet |
+| Clock at boundary | `now == expiry - safetyWindow` | Triggers rotation rule |
+| Clock past expiry | `now > expiry` | Expired credentials rejected per policy |
+| Real lease | Issue credential via test Vault with `lease_id` | Renew/revoke verified against policy and backend |
+| Fault during issuance | Vault processes request but response lost | No duplicate-issuance retry; records `UNKNOWN`/reconciles |
+| Cleanup on assertion failure | Deliberately fail an assertion post-setup | `@AfterEach`/`finally` still cleans up tracked path/lease |
+| Cleanup when Vault fails | Revoke times out or returns 403 | Test reports cleanup error; never claims cleanup succeeded |
+| Parallel/CI runs | Two runs with distinct `runId` | Zero data collisions and no unsupported shared lifecycle |
+| PKI/Transit | Round-trip/chain and permissions | Assert crypto contracts; never snapshot secrets/keys |
 
-**Tiêu chí hoàn thành:** Test có thể chạy lại trên môi trường sạch và cho cùng kết quả nghiệp vụ; dữ liệu giả được seed đúng và dọn đúng scope; các nhánh thời gian kiểm thử không ngủ cố định; một lần lỗi không làm mất quyền truy vết tài nguyên, và báo cáo không rò rỉ credential.
+**Completion criterion:** Tests can be re-run in a clean environment producing identical business outcomes; dummy data is seeded accurately and cleaned up within scope; time branches never rely on fixed sleeps; single failures never lose resource tracking; and reports leak zero credentials.
 
-### Thử nghiệm fault injection: cleanup vẫn chạy khi test hỏng
+### Fault-injection exercise: cleanup still runs when tests fail
 
-Trong lab, có thể viết test tạo KV path và cố ý ném `AssertionError` sau bước seed. `@AfterEach` của JUnit vẫn chạy trên đường thực thi test thông thường, nên path sẽ được xóa. Sau đó thử làm Vault unavailable **trước cleanup**: test phải ghi nhận cleanup không xác nhận thành công thay vì im lặng. Khi process bị `SIGKILL` hoặc máy CI mất điện, callback JUnit có thể **không** chạy; container teardown/TTL và nhiệm vụ reconciliation ở môi trường dùng chung phải giải quyết trường hợp này.
+In a lab, write a test that creates a KV path and deliberately throws `AssertionError` after seeding. JUnit `@AfterEach` still runs on normal test failures, deleting the path. Next, make Vault unavailable **before cleanup**: the test must report that cleanup could not be verified rather than failing silently. When a process receives `SIGKILL` or a CI node loses power, JUnit callbacks may **not** run; container teardown/TTLs and reconciliation jobs in shared environments must cover those cases.
 
-Không dùng việc “đợi container tắt” làm bảo đảm đã thu hồi database user ở **database bên ngoài container**. Một Vault container ephemeral có thể biến mất, nhưng credential đã phát hành ở nơi khác vẫn có thể cần revoke/cleanup độc lập.
+Never treat "waiting for the container to stop" as proof that a database user in an **external database outside the container** was revoked. An ephemeral Vault container can vanish while credentials issued externally still require independent revocation/cleanup.
 
-## 11. Checklist cho người viết test
+## 11. Checklist for Test Authors
 
-1. **Fixture:** giá trị hoàn toàn giả, có expected contract và owner; mỗi test có path/ID riêng khi ghi.
-2. **Version/config:** ghi rõ KV v2, mount, policy, TTL, phiên bản Vault image và cấu hình engine.
-3. **Auth:** setup với fixture-admin; kiểm thử nghiệp vụ bằng token giới hạn theo workload.
-4. **Đồng hồ:** inject `Clock`, dùng UTC/`Instant`, kiểm tra ranh giới chính xác; không chỉnh system clock.
-5. **TTL thật:** test bằng Vault thật, polling có deadline, không giả định `Clock.fixed` làm server hết hạn lease.
-6. **Tài nguyên:** ghi lease ID/token accessor/cert serial/path ngay khi nhận; cleanup theo thứ tự đóng consumer rồi revoke.
-7. **Lỗi cleanup:** không nuốt exception, không ghi trạng thái SUCCESS khi không xác nhận; giữ thông tin phục vụ đối soát.
-8. **An toàn:** không log token, password, private key, payload KV, ciphertext nhạy cảm hoặc HTTP body phát hành.
-9. **Chạy lại/CI:** mỗi run cô lập, tránh chia sẻ mutable fixture; quan sát artifact/log an toàn và làm sạch tài nguyên từ job bị kill.
-10. **Đúng tầng:** unit test kiểm logic, integration test kiểm contract Vault, end-to-end test kiểm backend ngoài và vòng đời thật.
+1. **Fixtures:** purely synthetic values, explicit expected contract and owner; isolated paths/IDs per write test.
+2. **Versions/config:** document KV v2, mounts, policies, TTLs, Vault image version, and engine settings.
+3. **Auth:** set up with fixture-admin; test business flows using workload-scoped tokens.
+4. **Clock:** inject `Clock`, use UTC/`Instant`, test exact boundaries; never alter the system clock.
+5. **Real TTLs:** test with real Vault and deadline polling; never expect `Clock.fixed` to expire server leases.
+6. **Resources:** record lease IDs/token accessors/cert serials/paths immediately on receipt; clean up consumers first, then revoke.
+7. **Cleanup errors:** never swallow exceptions or report SUCCESS when unconfirmed; retain info for reconciliation.
+8. **Safety:** never log tokens, passwords, private keys, KV payloads, sensitive ciphertext, or issuance HTTP bodies.
+9. **Repeatability/CI:** isolate every run, avoid shared mutable fixtures; inspect artifacts/logs safely and clean up resources from killed jobs.
+10. **Right layer:** unit tests verify logic, integration tests verify Vault contracts, end-to-end tests verify external backends and real lifecycles.
 
-**Nguyên tắc chính:** Một test Spring Vault đáng tin cậy cần có **fixture biết ai sở hữu, thời gian có thể kiểm soát ở đúng tầng và cleanup xác minh được**. Tạo ra một secret để test chỉ là nửa đầu công việc; nửa sau là đảm bảo test kế tiếp có một trạng thái độc lập và tài nguyên có thời hạn được quản lý an toàn.
+**Core principle:** A reliable Spring Vault test suite requires **fixtures with clear ownership, controllable time at the right layer, and verifiable cleanup**. Creating a secret to test against is only half the job; the other half is ensuring the next test starts from an independent state with time-bound resources managed safely.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-1. [Testcontainers for Java — HashiCorp Vault module](https://java.testcontainers.org/modules/vault/): `VaultContainer`, `withVaultToken`, `withInitCommand` và `execInContainer`.
-2. [Testcontainers — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container` và giới hạn thực thi song song.
-3. [Spring Vault — VaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): `put`, `get`, `delete` và khác biệt KV versions.
-4. [Spring Vault — VaultVersionedKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): version/CAS, delete và destroy KV v2.
-5. [Spring Vault — Vault client and secrets engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): `VaultOperations.opsForKeyValue` và cách dùng KV v2.
-6. [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `metadata`, soft delete, destroy và xóa toàn bộ metadata.
-7. [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease ID/TTL, renewal/revoke và giới hạn backend.
-8. [HashiCorp Vault — System lease HTTP API](https://developer.hashicorp.com/vault/api-docs/system/leases): tra cứu/renew/revoke lease và quyền liên quan.
-9. [HashiCorp Vault — Token concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): token accessor, service/batch token và tác động revoke.
-10. [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): `systemUTC`, `fixed`, `offset` và các chiến lược unit test thời gian.
+1. [Testcontainers for Java — HashiCorp Vault module](https://java.testcontainers.org/modules/vault/): `VaultContainer`, `withVaultToken`, `withInitCommand`, and `execInContainer`.
+2. [Testcontainers — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container`, and parallel execution limitations.
+3. [Spring Vault — VaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): `put`, `get`, `delete`, and KV version differences.
+4. [Spring Vault — VaultVersionedKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): versioning/CAS, delete, and destroy in KV v2.
+5. [Spring Vault — Vault client and secrets engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): `VaultOperations.opsForKeyValue` and KV v2 usage.
+6. [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `metadata`, soft delete, destroy, and full metadata deletion.
+7. [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease IDs/TTLs, renewal/revocation, and backend boundaries.
+8. [HashiCorp Vault — System lease HTTP API](https://developer.hashicorp.com/vault/api-docs/system/leases): lease lookup/renew/revoke and required permissions.
+9. [HashiCorp Vault — Token concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): token accessors, service/batch tokens, and revocation effects.
+10. [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): `systemUTC`, `fixed`, `offset`, and time-based unit testing strategies.

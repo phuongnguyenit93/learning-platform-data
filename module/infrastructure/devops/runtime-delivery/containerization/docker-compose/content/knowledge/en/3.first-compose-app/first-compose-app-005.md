@@ -1,73 +1,73 @@
-# Thay đổi cấu hình rồi chạy `up` để đối chiếu hành vi cập nhật
+# Modifying Configuration and Re-running `up` to Compare Update Behavior
 
-## 1. Mục tiêu bài thực hành
+## 1. Lab Objectives
 
-Ở bài đầu tiên về Docker Compose, việc chạy `docker compose up` một lần mới cho thấy cách **tạo** ứng dụng nhiều container. Bước tiếp theo quan trọng hơn: **điều gì xảy ra khi chỉnh sửa `compose.yaml` rồi chạy lại `up`?**
+In the first Docker Compose lesson, running `docker compose up` once only showed how to **create** a multi-container application. The more important next step is: **what happens when you edit `compose.yaml` and run `up` again?**
 
-Sau bài học thuộc chương **Ứng dụng Compose đầu tiên** của module **DEVOPS_DOCKER_COMPOSE**, bạn có thể:
+After this lesson in the **First Compose App** chapter of the **DEVOPS_DOCKER_COMPOSE** module, you can:
 
-1. Tạo một stack Compose nhỏ để quan sát service, network, volume, biến môi trường và healthcheck.
-2. Ghi nhận trạng thái ban đầu: nội dung HTTP, cổng host, ID container và dữ liệu Redis.
-3. Thay đổi cấu hình một service, chạy lại `docker compose up -d`, xác định service nào được **tạo lại** và service nào được **giữ nguyên**.
-4. Phân biệt `up`, `restart`, `stop/start`, `down`, `--no-recreate` và `--force-recreate`.
-5. Hiểu ảnh hưởng của cập nhật đến dữ liệu bền vững, phụ thuộc, secrets và cách chẩn đoán khi kết quả khác dự kiến.
+1. Create a small Compose stack to observe services, networks, volumes, environment variables, and healthchecks.
+2. Record the baseline state: HTTP response content, host port, container IDs, and Redis data.
+3. Change one service's configuration, re-run `docker compose up -d`, and identify which service is **recreated** and which service is **kept**.
+4. Distinguish `up`, `restart`, `stop/start`, `down`, `--no-recreate`, and `--force-recreate`.
+5. Understand the impact of updates on persistent data, dependencies, secrets, and how to diagnose when results differ from expectations.
 
-Bài thực hành sử dụng hai container: **`web`** chạy Nginx và **`store`** chạy Redis. `web` hiển thị phiên bản được cấu hình qua biến môi trường; `store` giữ một giá trị trong named volume. Hai service cùng nằm trên network riêng của Compose. Đây là **mô hình thử nghiệm vòng đời**, không phải ứng dụng nghiệp vụ hoàn chỉnh: Nginx trong ví dụ không truy vấn Redis, nên không khai báo phụ thuộc giả giữa hai service.
+This lab uses two containers: **`web`** running Nginx and **`store`** running Redis. `web` displays a revision configured via an environment variable; `store` persists a value in a named volume. Both services sit on a dedicated Compose network. This is a **lifecycle experiment model**, not a full business application: Nginx in this example does not query Redis, so no artificial dependency is declared between the two services.
 
-> **Phạm vi:** Bạn thao tác trong một thư mục lab riêng bằng Docker Compose V2 (cú pháp `docker compose`). Chọn tên project riêng cho lab, tránh tác động vào stack phát triển, kiểm thử tích hợp hoặc triển khai thật đang chạy. Các ví dụ chạy trên một Docker Engine; Compose không tự cung cấp điều phối chịu lỗi giữa nhiều máy chủ.
+> **Scope:** You work in a separate lab directory using Docker Compose V2 (`docker compose` syntax). Choose a distinct project name for the lab to avoid affecting any running development, integration test, or real deployment stacks. The examples run on a single Docker Engine; Compose does not provide multi-host fault-tolerant orchestration on its own.
 
-## 2. Hiểu đúng `up` khi cấu hình đã thay đổi
+## 2. Understanding `up` When Configuration Has Changed
 
-`docker compose up` đối chiếu mô tả mong muốn trong các file Compose với trạng thái container thuộc cùng project, sau đó tạo hoặc khởi động các service cần thiết. Với cấu hình hoặc image của một service đã khác so với container đang tồn tại, Compose thông thường **dừng và tạo lại container của service đó** để áp dụng thay đổi; network và named volume được tái sử dụng theo cấu hình thích hợp. Nếu không có gì thay đổi, chạy lại `up` thường không phải tạo lại container.
+`docker compose up` compares the desired description in Compose files against the state of existing containers belonging to the same project, then creates or starts the necessary services. When a service's configuration or image differs from its existing container, Compose normally **stops and recreates that service's container** to apply the changes; networks and named volumes are reused according to the applicable configuration. If nothing has changed, re-running `up` normally does not recreate containers.
 
-Đừng nhầm ba đối tượng:
+Do not confuse three distinct objects:
 
-| Đối tượng | Ví dụ | Điều gì thay đổi khi chạy lại `up`? |
+| Object | Examples | What Happens When Re-running `up`? |
 | --- | --- | --- |
-| **Cấu hình service** | `environment`, `command`, `ports`, `healthcheck` | Khi cấu hình hiệu lực khác trước, container tương ứng thường được tạo lại |
-| **Image** | `image: nginx:stable-alpine`, kết quả `build` | Khi image được dùng đã thay đổi, container có thể được tạo lại; muốn build mã mới, dùng quy trình build rõ ràng |
-| **Dữ liệu** | Named volume `store_data` | Thường được gắn lại cho container mới, **không tự mất chỉ vì container được tạo lại** |
+| **Service configuration** | `environment`, `command`, `ports`, `healthcheck` | When effective configuration differs from before, the corresponding container is usually recreated |
+| **Image** | `image: nginx:stable-alpine`, `build` output | When the image in use has changed, the container can be recreated; to build new code, use an explicit build workflow |
+| **Data** | Named volume `store_data` | Usually reattached to the new container, **not automatically lost just because the container was recreated** |
 
-Một vài quy tắc vận hành:
+A few operational rules:
 
-- `up` không đồng nghĩa «cập nhật toàn bộ»: Compose chỉ cần thay những service có thay đổi hoặc bị ảnh hưởng bởi thao tác bạn yêu cầu.
-- `up -d` chạy ở chế độ nền; `up` không có `-d` gắn phiên terminal với log các container.
-- `docker compose restart` chỉ khởi động lại **container hiện có**; nó không tạo lại container để nhận cấu hình `environment`, `ports` hoặc `command` vừa sửa trong YAML.
-- `docker compose down` gỡ container và network của project; named volume được giữ theo mặc định. `down --volumes` còn gỡ volume được khai báo trong project và các anonymous volume liên quan, nên chỉ dùng khi chắc chắn dữ liệu được phép xóa.
+- `up` does not mean "update everything": Compose only replaces services whose configuration changed or that are affected by the operation you requested.
+- `up -d` runs in background mode; `up` without `-d` attaches the terminal session to the containers' logs.
+- `docker compose restart` only restarts the **existing container**; it does not recreate the container to pick up newly edited `environment`, `ports`, or `command` values from YAML.
+- `docker compose down` removes the project's containers and networks; named volumes are preserved by default. `down --volumes` also removes volumes declared in the project and associated anonymous volumes, so use it only when you are sure the data is allowed to be deleted.
 
-Sơ đồ luồng cập nhật:
+Update flow diagram:
 
 ```mermaid
 flowchart TD
-    Edit["Chỉnh compose.yaml"] --> Validate["docker compose config"]
+    Edit["Edit compose.yaml"] --> Validate["docker compose config"]
     Validate --> Up["docker compose up -d"]
-    Up --> Compare{"Cấu hình / image service khác trước?"}
-    Compare -->|Không| Keep["Giữ container hiện có (nếu đang chạy)"]
-    Compare -->|Có| Recreate["Tạo lại container cần cập nhật"]
-    Keep --> Observe["So sánh ps, ID, HTTP, dữ liệu"]
-    Recreate --> Volume["Gắn lại volume phù hợp"]
+    Up --> Compare{"Service config / image changed?"}
+    Compare -->|No| Keep["Keep existing container (if running)"]
+    Compare -->|Yes| Recreate["Recreate container needing update"]
+    Keep --> Observe["Compare ps, IDs, HTTP, data"]
+    Recreate --> Volume["Reattach matching volume"]
     Volume --> Observe
 ```
 
-Đây là hành vi thông thường khi không truyền các cờ ép hoặc ngăn tạo lại. Trường hợp đặc biệt như đổi tên service, sửa project name, thay mount, đổi image/tag hoặc dùng `--no-recreate` cần được xem xét riêng ở các phần sau.
+This is the normal behavior when no flags forcing or preventing recreation are passed. Special cases—such as renaming a service, changing the project name, altering mounts, changing image/tag, or using `--no-recreate`—are examined separately in later sections.
 
-## 3. Chuẩn bị lab: một file Compose chạy được
+## 3. Lab Setup: A Working Compose File
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine hoạt động và plugin Docker Compose V2 đã cài.
-- Có thể tải hai image Nginx và Redis từ registry.
-- Cổng host `127.0.0.1:8080` và `127.0.0.1:8081` còn trống; nếu máy đã dùng một trong hai cổng, chọn hai cổng khác và thay **nhất quán** trong ví dụ.
-- Tạo thư mục riêng, ví dụ `compose-update-lab/`, và lưu nội dung bên dưới thành `compose.yaml`. Chạy toàn bộ lệnh tại thư mục này.
+- Docker Engine running and Docker Compose V2 plugin installed.
+- Ability to pull the Nginx and Redis images from the registry.
+- Host ports `127.0.0.1:8080` and `127.0.0.1:8081` are available; if either is already in use on your machine, choose two other ports and substitute them **consistently** throughout the example.
+- Create a dedicated directory, e.g., `compose-update-lab/`, and save the contents below as `compose.yaml`. Run all commands from this directory.
 
-Kiểm tra phiên bản:
+Check versions:
 
 ```bash
 docker version
 docker compose version
 ```
 
-Nội dung `compose.yaml` ban đầu:
+Initial `compose.yaml` contents:
 
 ```yaml
 services:
@@ -112,82 +112,82 @@ volumes:
   store_data:
 ```
 
-**Ý nghĩa từng thành phần:**
+**Role of each component:**
 
-| Thành phần | Vai trò trong lab |
+| Component | Role in Lab |
 | --- | --- |
-| `web` | Chạy Nginx; lệnh shell tạo trang `index.html` theo `DEMO_REVISION` mỗi lần container khởi động |
-| `environment.DEMO_REVISION` | Giá trị mà tiến trình bên trong container đọc để tạo nội dung trang |
-| `ports` | Ánh xạ **cổng host** `8080` đến **cổng container** `80`; bind loopback để không phát tán lab ra mạng ngoài |
-| `store` | Chạy Redis; `redis-cli ping` phản ánh trạng thái sẵn sàng của Redis |
-| `command` của `store` | Bật append-only persistence để Redis ghi dữ liệu vào thư mục `/data` |
-| `store_data:/data` | Named volume giữ dữ liệu Redis sau khi container được tạo lại |
-| `app_net` | Network nội bộ; service trong cùng network có thể dùng tên DNS `web` hoặc `store` |
-| `healthcheck` | Cung cấp tín hiệu trạng thái `healthy/unhealthy`; không tự bảo đảm toàn bộ chức năng nghiệp vụ |
+| `web` | Runs Nginx; the shell command generates `index.html` from `DEMO_REVISION` each time the container starts |
+| `environment.DEMO_REVISION` | Value read by the process inside the container to generate the page content |
+| `ports` | Maps **host port** `8080` to **container port** `80`; bound to loopback so the lab is not exposed externally |
+| `store` | Runs Redis; `redis-cli ping` reflects Redis readiness |
+| `store` `command` | Enables append-only persistence so Redis writes data into `/data` |
+| `store_data:/data` | Named volume preserving Redis data across container recreations |
+| `app_net` | Internal network; services on the same network can use DNS names `web` or `store` |
+| `healthcheck` | Provides `healthy/unhealthy` status signals; does not by itself guarantee full business functionality |
 
-Ở dòng `"$$DEMO_REVISION"` có **hai ký tự `$`** vì Compose dùng `$$` để giữ lại ký tự `$` cho shell bên trong container. Nếu viết `${DEMO_REVISION}` hoặc `$DEMO_REVISION` không escape, Compose có thể cố nội suy biến từ môi trường máy chạy `docker compose` thay vì để script trong container đọc `DEMO_REVISION`.
+On the `"$$DEMO_REVISION"` line there are **two `$` characters** because Compose uses `$$` to keep a literal `$` for the shell inside the container. Writing `${DEMO_REVISION}` or an unescaped `$DEMO_REVISION` would cause Compose to try interpolating the variable from the environment running `docker compose` instead of letting the in-container script read `DEMO_REVISION`.
 
-`command` ở `web` gọi tường minh `/bin/sh -c`; Docker Compose **không tự chèn shell** khi bạn khai báo `command` dạng mảng. Script ghi trang rồi `exec` Nginx ở foreground, để tiến trình Nginx nhận tín hiệu dừng đúng cách.
+`web`'s `command` explicitly invokes `/bin/sh -c`; Docker Compose **does not automatically wrap a shell** when you declare `command` as an array. The script writes the page and then `exec`s Nginx in the foreground so the Nginx process receives stop signals properly.
 
-> Image sử dụng tag minh họa cho lab. Với CI hoặc production cần khả năng tái tạo chặt chẽ, nên cố định tag phiên bản phù hợp hoặc digest, quản lý quy trình kéo image và kiểm thử phiên bản trước khi áp dụng. Không dùng lab này làm mẫu triển khai production nguyên trạng.
+> The images use tags chosen for lab demonstration. For CI or production requiring strict reproducibility, pin an appropriate version tag or digest, manage image pulling workflows, and test versions before applying. Do not use this lab verbatim as a production deployment template.
 
-## 4. Chạy lần đầu và lưu bằng chứng trước khi chỉnh sửa
+## 4. First Run and Recording Baseline Evidence Before Editing
 
-Trong tất cả lệnh, `-p compose-update-lab` cố định tên **Compose project**. Nhờ vậy, bạn luôn quan sát đúng các container, network và volume của lab, kể cả nếu đổi tên thư mục. Không chạy lệnh `down --volumes` trên project khác.
+In all commands, `-p compose-update-lab` pins the **Compose project** name. This ensures you always inspect the exact containers, networks, and volumes of this lab, even if you rename the directory. Do not run `down --volumes` on any other project.
 
-### 4.1. Kiểm tra và khởi tạo
+### 4.1. Validate and Initialize
 
 ```bash
-# Kiểm tra cấu hình hợp lệ trước khi áp dụng
+# Validate configuration before applying
 docker compose -p compose-update-lab config --quiet
 
-# Tạo và chạy service ở chế độ nền, chờ running/healthy
+# Create and run services in the background, waiting for running/healthy
 docker compose -p compose-update-lab up -d --wait
 
-# Trạng thái và các cổng host đã publish
+# Status and published host ports
 docker compose -p compose-update-lab ps
 ```
 
-Ở bước này, Docker Compose cần tạo một container `web`, một container `store`, network `app_net` và named volume `store_data` (tên tài nguyên thực tế thường có tiền tố project). Healthcheck thành công thì các container có thể hiển thị `healthy`. Nếu phiên bản Compose không hỗ trợ `--wait`, chạy `up -d` rồi kiểm tra `ps` và `logs` cho đến khi service sẵn sàng.
+At this step, Docker Compose should create one `web` container, one `store` container, the `app_net` network, and the `store_data` named volume (actual resource names usually carry the project prefix). Once healthchecks pass, the containers should display `healthy`. If your Compose version does not support `--wait`, run `up -d` and check `ps` and `logs` until the services are ready.
 
-### 4.2. Ghi nhận ba loại bằng chứng
+### 4.2. Record Three Types of Evidence
 
 ```bash
-# HTTP: trang đang ở revision v1
+# HTTP: page is currently at revision v1
 curl -sS http://127.0.0.1:8080/
 
-# ID của container: ghi ra bảng hoặc lưu lại để so sánh
+# Container IDs: write down or save for comparison
 docker compose -p compose-update-lab ps -q web
 docker compose -p compose-update-lab ps -q store
 
-# Đặt một giá trị trong Redis, rồi đọc lại
+# Set a value in Redis, then read it back
 docker compose -p compose-update-lab exec -T store redis-cli SET lesson:key persisted
 docker compose -p compose-update-lab exec -T store redis-cli GET lesson:key
 ```
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; nếu kết quả khác lệnh curl thông thường, hãy dùng `curl.exe`. Với các lệnh `docker compose` còn lại, cú pháp trên dùng được trong terminal Docker tương ứng.
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; if the output differs from standard curl, use `curl.exe`. The remaining `docker compose` commands work with the syntax above in an appropriate Docker terminal.
 
-Giá trị mong đợi:
+Expected values:
 
-- HTTP trả về `Revision: v1`.
-- Hai lệnh `ps -q` trả về hai ID container; gọi tạm là **W1** cho `web` và **S1** cho `store`. ID thực tế trên mỗi máy khác nhau.
-- Redis trả về `OK` khi `SET` và `persisted` khi `GET`.
+- HTTP returns `Revision: v1`.
+- The two `ps -q` commands return two container IDs; let's label them **W1** for `web` and **S1** for `store`. Actual IDs differ on each machine.
+- Redis returns `OK` on `SET` and `persisted` on `GET`.
 
-Ghi bảng quan sát ban đầu:
+Record the baseline observation table:
 
-| Chỉ báo | Trước khi sửa |
+| Indicator | Before Editing |
 | --- | --- |
-| `web` container ID | W1 (chép ID thực tế) |
-| `store` container ID | S1 (chép ID thực tế) |
-| URL truy cập | `http://127.0.0.1:8080/` |
-| Nội dung HTTP | `Revision: v1` |
-| Giá trị `lesson:key` | `persisted` |
+| `web` container ID | W1 (record actual ID) |
+| `store` container ID | S1 (record actual ID) |
+| Access URL | `http://127.0.0.1:8080/` |
+| HTTP content | `Revision: v1` |
+| Value of `lesson:key` | `persisted` |
 
-**Vì sao phải lưu ID?** Tên container và service có thể giữ nguyên sau khi cập nhật, trong khi **container ID đổi** mới là bằng chứng rõ ràng rằng container cũ đã được thay thế.
+**Why record IDs?** Container and service names can stay identical after an update, whereas a **changed container ID** is clear proof that the old container was replaced.
 
-## 5. Thí nghiệm chính: sửa cấu hình rồi chạy lại `up`
+## 5. Main Experiment: Edit Configuration and Re-run `up`
 
-Mở **chính file `compose.yaml` vừa dùng**, sửa **hai dòng của `web`**, giữ nguyên service `store`:
+Open the **exact same `compose.yaml` file you just used**, edit **two lines in `web`**, and leave the `store` service untouched:
 
 ```diff
  services:
@@ -200,18 +200,18 @@ Mở **chính file `compose.yaml` vừa dùng**, sửa **hai dòng của `web`**
 +      - "127.0.0.1:8081:80"
 ```
 
-Đây là đoạn diff minh họa các dòng cần sửa, không phải toàn bộ cấu hình YAML. File sau khi sửa vẫn phải giữ đầy đủ phần `image`, `command`, `healthcheck`, `store`, `networks` và `volumes`.
+This diff snippet illustrates only the lines to change, not the entire YAML configuration. After editing, the file must still retain the full `image`, `command`, `healthcheck`, `store`, `networks`, and `volumes` sections.
 
-### 5.1. Dự đoán trước khi chạy
+### 5.1. Predict Before Running
 
-Hãy thử trả lời:
+Try answering:
 
-1. Container `web` sẽ giữ ID W1 hay có ID mới?
-2. Redis `store` có cần tạo lại khi chỉ `web` đổi `environment` và `ports` không?
-3. URL `:8080` hay `:8081` sẽ phục vụ nội dung mới?
-4. Khóa Redis `lesson:key` có còn giá trị `persisted` không?
+1. Will the `web` container keep ID W1 or get a new ID?
+2. Does Redis `store` need to be recreated when only `web`'s `environment` and `ports` changed?
+3. Will `:8080` or `:8081` serve the new content?
+4. Will the Redis key `lesson:key` still hold `persisted`?
 
-### 5.2. Kiểm tra cấu hình mới và áp dụng
+### 5.2. Validate the New Configuration and Apply It
 
 ```bash
 docker compose -p compose-update-lab config --quiet
@@ -222,48 +222,48 @@ docker compose -p compose-update-lab ps -q web
 docker compose -p compose-update-lab ps -q store
 ```
 
-Compose nhận thấy cấu hình hiệu lực của `web` đã đổi, nên **thông thường tạo lại `web`**. `store` không đổi, nên vẫn giữ container cũ đang chạy. Cụ thể, bạn sẽ thấy:
+Compose detects that `web`'s effective configuration changed, so it **normally recreates `web`**. `store` did not change, so its existing running container is kept. Specifically, you will see:
 
-- ID `web` **W2 khác W1**.
-- ID `store` thường **vẫn là S1**.
-- Cổng publish của `web` đổi từ `127.0.0.1:8080` sang `127.0.0.1:8081`.
-- Volume Redis giữ nguyên và dữ liệu trong đó không bị xóa.
+- `web` ID **W2 differs from W1**.
+- `store` ID usually **remains S1**.
+- `web`'s published port changed from `127.0.0.1:8080` to `127.0.0.1:8081`.
+- The Redis volume remains intact and data inside it is not deleted.
 
-Không yêu cầu output của Compose phải giống hệt một chuỗi log cố định, vì thông báo tiến trình và cách hiển thị khác nhau giữa phiên bản. **Quan sát trạng thái thật** bằng `ps`, ID, HTTP và Redis đáng tin cậy hơn việc chép một mẫu log.
+Do not expect Compose output to match a fixed log format verbatim, as progress messages and rendering vary across versions. **Observing actual state** via `ps`, IDs, HTTP, and Redis is more reliable than matching a sample log string.
 
-### 5.3. Đối chiếu hành vi sau cập nhật
+### 5.3. Verify Behavior After the Update
 
 ```bash
-# Cổng mới trả về phiên bản v2
+# New port returns revision v2
 curl -sS http://127.0.0.1:8081/
 
-# Cổng cũ không còn thuộc service web của lab
+# Old port no longer belongs to the lab's web service
 curl -sS http://127.0.0.1:8080/
 
-# Redis vẫn giữ giá trị đã ghi ở lần up đầu
+# Redis still retains the value written during the first up
 docker compose -p compose-update-lab exec -T store redis-cli GET lesson:key
 
-# Xem log nếu hành vi không khớp
+# Check logs if behavior does not match
 docker compose -p compose-update-lab logs --tail=50 web
 ```
 
-Kết quả mong đợi: cổng `8081` trả về `Revision: v2`; cổng `8080` không còn được **`web` của lab** lắng nghe. Nếu cổng `8080` có một tiến trình khác trên host đang sử dụng, nó vẫn có thể trả lời HTTP, nên không dùng riêng việc «cổng cũ còn trả lời» để kết luận Compose đã lỗi.
+Expected result: port `8081` returns `Revision: v2`; port `8080` is no longer being listened on by the **lab's `web` service**. If another process on the host happens to use port `8080`, it might still answer HTTP, so do not rely solely on "the old port still responds" to conclude Compose failed.
 
-Khóa `lesson:key` tiếp tục có giá trị `persisted`. Trong lượt này Redis không bị tạo lại, nhưng việc dùng named volume còn giúp giữ dữ liệu **ngay cả khi container Redis cần tạo lại** (xem thí nghiệm bổ sung ở phần 8).
+The `lesson:key` key continues to hold `persisted`. In this round Redis was not recreated, and using a named volume also preserves data **even when the Redis container itself must be recreated** (see the additional experiment in section 8).
 
-| Chỉ báo | Trước `up` lần 2 | Sau `up` lần 2 | Kết luận |
+| Indicator | Before 2nd `up` | After 2nd `up` | Conclusion |
 | --- | --- | --- | --- |
-| `web` container ID | W1 | W2 | `web` được tạo lại |
-| `store` container ID | S1 | S1 | Service không đổi được giữ |
-| Host port của `web` | 8080 | 8081 | `ports` mới đã có hiệu lực |
-| Nội dung HTTP | `Revision: v1` | `Revision: v2` | `environment` mới đã vào container và được script sử dụng |
-| Redis `lesson:key` | `persisted` | `persisted` | Dữ liệu không bị ảnh hưởng |
+| `web` container ID | W1 | W2 | `web` was recreated |
+| `store` container ID | S1 | S1 | Unchanged service was kept |
+| Host port of `web` | 8080 | 8081 | New `ports` took effect |
+| HTTP content | `Revision: v1` | `Revision: v2` | New `environment` entered the container and was used by the script |
+| Redis `lesson:key` | `persisted` | `persisted` | Data was unaffected |
 
-**Điểm cốt lõi:** Compose không sửa trực tiếp `environment` hoặc mapping cổng bên trong một container đang chạy. Nó tạo container mới với cấu hình tương ứng, sau đó đưa service về trạng thái mong muốn.
+**Core insight:** Compose does not mutate `environment` or port mappings in-place inside a running container. It creates a new container with the updated configuration and brings the service to the desired state.
 
-## 6. Thí nghiệm đối chứng: `restart` có đọc cấu hình mới không?
+## 6. Control Experiment: Does `restart` Pick Up New Configuration?
 
-Giữ nguyên cổng `8081`, sửa tiếp trong `compose.yaml`:
+Keep port `8081` and make another edit in `compose.yaml`:
 
 ```diff
      environment:
@@ -271,7 +271,7 @@ Giữ nguyên cổng `8081`, sửa tiếp trong `compose.yaml`:
 +      DEMO_REVISION: v3
 ```
 
-**Chưa chạy `up`.** Thử khởi động lại container `web` hiện có:
+**Do not run `up` yet.** Try restarting the existing `web` container:
 
 ```bash
 docker compose -p compose-update-lab restart web
@@ -280,9 +280,9 @@ docker compose -p compose-update-lab exec -T web sh -c 'printf "%s\n" "$DEMO_REV
 docker compose -p compose-update-lab ps -q web
 ```
 
-Kết quả mong đợi **vẫn là `Revision: v2`** và biến bên trong container vẫn là `v2`. Lý do: `restart` chỉ dừng rồi chạy lại **container được tạo với cấu hình v2**, nên script tạo lại HTML từ biến môi trường cũ. Container ID vẫn là W2.
+Expected result is **still `Revision: v2`**, and the variable inside the container is still `v2`. Reason: `restart` only stops and starts the **container created with configuration v2**, so the script regenerates HTML from the old environment variable. The container ID remains W2.
 
-Áp dụng cấu hình v3 bằng `up`:
+Apply configuration v3 with `up`:
 
 ```bash
 docker compose -p compose-update-lab up -d --wait
@@ -291,16 +291,16 @@ docker compose -p compose-update-lab exec -T web sh -c 'printf "%s\n" "$DEMO_REV
 docker compose -p compose-update-lab ps -q web
 ```
 
-Lần này kết quả HTTP và biến môi trường đều thành `v3`; ID `web` đổi sang **W3**. Nhờ vậy có thể phân biệt rõ:
+This time both the HTTP output and environment variable become `v3`; `web`'s ID changes to **W3**. This makes the distinction clear:
 
-- **`restart`:** tác động đến vòng đời tiến trình của container đã tồn tại.
-- **`up`:** đối chiếu cấu hình mô tả và cập nhật container khi cần.
+- **`restart`:** acts on the process lifecycle of an already existing container.
+- **`up`:** evaluates the declarative configuration and updates containers when necessary.
 
-Thay đổi `ports`, `environment`, `command` hoặc mount trong YAML rồi chỉ chạy `restart` là nguyên nhân phổ biến của tình huống «tôi đã sửa file nhưng ứng dụng vẫn chạy cấu hình cũ».
+Changing `ports`, `environment`, `command`, or mounts in YAML and running only `restart` is a common cause of "I edited the file, yet the app still runs the old config."
 
-## 7. Chạy `up` lần nữa khi không thay đổi gì
+## 7. Running `up` Again When Nothing Changed
 
-Giữ nguyên file v3, ghi lại ID W3 rồi chạy:
+Keep the v3 file as-is, record ID W3, and run:
 
 ```bash
 docker compose -p compose-update-lab ps -q web
@@ -308,81 +308,81 @@ docker compose -p compose-update-lab up -d --wait
 docker compose -p compose-update-lab ps -q web
 ```
 
-Với cùng cấu hình, cùng image và container đang ở trạng thái mong muốn, ID `web` **thường không đổi**. Compose có tính chất gần với **idempotent** trong tình huống này: lặp lại thao tác không nhất thiết làm tăng số container hay reset dữ liệu.
+With the same configuration, the same image, and containers already in the desired state, the `web` ID **normally does not change**. Compose exhibits nearly **idempotent** behavior here: repeating the operation does not needlessly multiply containers or reset data.
 
-Lưu ý không diễn giải điều này thành cam kết rằng mọi lệnh `up` ở mọi hoàn cảnh đều giữ ID: nếu image được cập nhật, container bị mất, project/config đổi, service cần khôi phục hoặc bạn truyền cờ `--force-recreate` thì kết quả có thể khác.
+Be careful not to interpret this as a guarantee that every `up` under every circumstance keeps IDs unchanged: if an image is updated, a container is missing, project/config changes, a service needs recovery, or you pass `--force-recreate`, the outcome can differ.
 
-## 8. Thí nghiệm bổ sung: tạo lại container có volume
+## 8. Additional Experiment: Recreating a Container with a Volume
 
-Để **kiểm tra trực tiếp** dữ liệu bền vững sau khi container `store` bị tạo lại, chỉ thực hiện trên project lab:
+To **directly test** data persistence when the `store` container is recreated, perform this only on the lab project:
 
 ```bash
-# Đọc dữ liệu và ID trước
+# Read data and ID beforehand
 docker compose -p compose-update-lab exec -T store redis-cli GET lesson:key
 docker compose -p compose-update-lab ps -q store
 
-# Buộc tạo lại đúng service store (trên project thử nghiệm)
+# Force recreation of just the store service (on the test project)
 docker compose -p compose-update-lab up -d --wait --force-recreate store
 
-# Đối chiếu ID và đọc lại dữ liệu
+# Compare ID and read data again
 docker compose -p compose-update-lab ps -q store
 docker compose -p compose-update-lab exec -T store redis-cli GET lesson:key
 ```
 
-ID `store` sau thao tác phải khác S1 nếu lệnh thành công, nhưng Redis vẫn đọc ra `persisted` vì AOF nằm trong `store_data` được gắn lại tại `/data`. Thí nghiệm này chỉ xác nhận hành vi lưu trữ trong trường hợp đang xét; volume còn có thể mất dữ liệu do thao tác xóa, hỏng ổ đĩa hoặc sự cố host, nên **không thay thế backup**.
+The `store` ID afterward must differ from S1 if the command succeeded, yet Redis still reads `persisted` because the AOF file in `store_data` was reattached at `/data`. This experiment only confirms storage behavior in the tested case; volumes can still lose data due to deletion commands, disk failure, or host incidents, so **volumes do not replace backups**.
 
-Đối chiếu các cách xử lý dữ liệu:
+Compare data handling across actions:
 
-| Thao tác với lab | Container | Named volume `store_data` |
+| Action on Lab | Containers | Named Volume `store_data` |
 | --- | --- | --- |
-| `up` khi chỉ `web` đổi | `web` tạo lại, `store` thường giữ nguyên | Giữ nguyên |
-| `up --force-recreate store` | `store` được tạo lại | Được gắn lại, dữ liệu còn |
-| `restart store` | Khởi động lại cùng container | Không bị xóa |
-| `down` | Gỡ container và network project | **Giữ** named volume theo mặc định |
-| `down --volumes` | Gỡ container/network | **Xóa** named volume khai báo trong project và anonymous volumes liên quan, trừ volume external |
+| `up` when only `web` changed | `web` recreated, `store` normally kept | Kept |
+| `up --force-recreate store` | `store` is recreated | Reattached, data remains |
+| `restart store` | Restarts the same container | Not removed |
+| `down` | Removes project containers and networks | Named volumes **kept** by default |
+| `down --volumes` | Removes containers/networks | **Removes** named volumes declared in the project and associated anonymous volumes, except external volumes |
 
-Với môi trường phát triển, có thể muốn giữ dữ liệu mẫu qua nhiều phiên. Với kiểm thử tích hợp, thường muốn xóa volume **của từng job riêng biệt** sau khi lưu kết quả test để đảm bảo sạch trạng thái. Với triển khai trên một máy chủ, dữ liệu thật cần backup, restore và kế hoạch cập nhật độc lập với việc Compose tạo lại container.
+In a development environment, you may want to keep sample data across sessions. In integration testing, you typically want to remove volumes **of each isolated job** after saving test results to ensure a clean state. In a single-host deployment, real data requires backups, restores, and an update plan independent of Compose recreating containers.
 
-## 9. Những thay đổi nào cần cách cập nhật khác?
+## 9. Which Changes Require a Different Update Approach?
 
-### 9.1. Sửa `image` hoặc build mã mới
+### 9.1. Changing `image` or Building New Code
 
-Khi thay tag trong `image:`, ví dụ từ một phiên bản đã được kiểm thử sang phiên bản khác, `up` sẽ áp dụng cấu hình image mới và tạo lại service khi cần. Nếu tag không tồn tại trong cache, Compose có thể kéo image theo chính sách pull. Nếu đang dùng `build:` cho mã nguồn tự phát triển, sửa code **không có nghĩa** rằng image cũ tự đổi. Hãy build lại một cách có chủ đích:
+When changing a tag in `image:`, for instance from one tested version to another, `up` applies the new image configuration and recreates the service when needed. If the tag is not cached locally, Compose may pull the image according to the pull policy. If you use `build:` for your own source code, editing the code **does not mean** the old image updates on its own. Rebuild intentionally:
 
 ```bash
-# Cho service có thuộc tính build:, thực hiện build rồi up
+# For services with a build: attribute, build then up
 docker compose -p compose-update-lab up -d --build
 ```
 
-**Lưu ý với lab này:** file Compose đang dùng `image:` cho `web` và `store`, không khai báo `build:`, nên `--build` không giúp biên dịch mã ứng dụng nào. Với image đã phát hành từ registry, quy trình phổ biến là cập nhật phiên bản/digest, `pull` khi phù hợp, rồi `up -d`. Không giả định rằng sửa mã trên host hoặc đẩy lại cùng một tag sẽ tự làm container đang chạy đổi mã.
+**Note for this lab:** the Compose file uses `image:` for `web` and `store` without declaring `build:`, so `--build` compiles no application code here. For images published to a registry, the standard workflow is updating the version/digest, running `pull` as appropriate, and then `up -d`. Do not assume editing code on the host or re-pushing the same tag will automatically update running containers.
 
-### 9.2. Đổi biến môi trường có nội suy
+### 9.2. Changing Interpolated Environment Variables
 
-Ngoài giá trị trực tiếp như `DEMO_REVISION: v3`, Compose hỗ trợ nội suy biến từ shell và file môi trường. Ví dụ nếu chuyển cấu hình cổng thành:
+Besides literal values like `DEMO_REVISION: v3`, Compose supports variable interpolation from the shell and environment files. For example, if you change the port config to:
 
 ```yaml
 ports:
   - "127.0.0.1:${HOST_PORT:-8081}:80"
 ```
 
-Khi thay `HOST_PORT` trong nguồn nội suy rồi chạy lại `up`, Compose xét **cấu hình đã được nội suy**. Bạn cần chạy `docker compose config` với **cùng bộ `-f`, `--env-file`, project và biến shell** như khi `up` để nhìn đúng cấu hình hiệu lực.
+When you change `HOST_PORT` in the interpolation source and re-run `up`, Compose evaluates the **interpolated configuration**. Run `docker compose config` with the **same `-f`, `--env-file`, project, and shell variables** as `up` to inspect the exact effective configuration.
 
-Phân biệt:
+Distinguish:
 
-- `.env` hoặc `--env-file` có thể cấp giá trị để **Compose nội suy**.
-- `environment` hoặc `env_file` ở cấp service quyết định biến nào được đưa vào **môi trường container**.
-- `secrets` cho phép ứng dụng nhận bí mật dạng file nếu image hỗ trợ, nhưng bảo vệ nguồn file và quyền đọc vẫn là việc phải thiết kế; thay đổi nguồn secret không mặc nhiên làm tiến trình đang chạy nạp lại giá trị.
+- `.env` or `--env-file` can supply values for **Compose interpolation**.
+- Service-level `environment` or `env_file` decides which variables are injected into the **container environment**.
+- `secrets` allows applications to receive file-based secrets if supported by the image, but protecting the source file and read permissions still requires careful design; modifying a secret source does not automatically make running processes reload the value.
 
-Không in nội dung secret thật trong ví dụ, không commit file chứa credentials và không đăng output `config` đã nội suy lên nơi công khai.
+Do not print real secret contents in examples, do not commit files with credentials, and do not post interpolated `config` output in public places.
 
-### 9.3. Thêm service phụ thuộc
+### 9.3. Adding a Dependent Service
 
-Trong lab, `web` không cần Redis để render trang nên không có `depends_on`. Nếu đây là một API thực sự phải kết nối Redis, có thể khai báo:
+In this lab, `web` does not need Redis to render the page, so there is no `depends_on`. If this were a real API that must connect to Redis, you could declare:
 
 ```yaml
 services:
   api:
-    image: example-api:1.0   # image minh họa, không có sẵn trong lab
+    image: example-api:1.0   # illustrative image, not present in this lab
     depends_on:
       store:
         condition: service_healthy
@@ -390,123 +390,123 @@ services:
       - app_net
 ```
 
-Với `store` có `healthcheck`, điều kiện `service_healthy` giúp Compose chờ Redis sẵn sàng trước khi khởi tạo service phụ thuộc khi dựng stack. Tuy nhiên, nó không thay thế retry khi kết nối mất trong lúc chạy, không tự chạy migration và không chứng minh mọi chức năng của Redis hay API đều hoạt động.
+With `store` having a `healthcheck`, `condition: service_healthy` helps Compose wait for Redis to be ready before creating the dependent service during stack startup. However, it does not replace retries if connections drop at runtime, does not run migrations automatically, and does not prove every Redis or API feature works.
 
-## 10. Bảng đối chiếu những lệnh thường bị nhầm
+## 10. Comparison Table of Commonly Confused Commands
 
-| Lệnh | Tác động chính | Khi nào sử dụng? |
+| Command | Primary Effect | When to Use? |
 | --- | --- | --- |
-| `docker compose up -d` | Tạo/chạy stack; áp dụng cấu hình và image thay đổi bằng cách tạo lại khi cần | Sau khi sửa `compose.yaml` hoặc muốn khôi phục các service |
-| `docker compose up -d --wait` | Giống `up -d`, thêm chờ trạng thái chạy/healthy được hỗ trợ | Khi bước tiếp theo cần service sẵn sàng |
-| `docker compose restart web` | Restart container `web` hiện có; **không** áp dụng environment/ports mới | Khi chỉ cần khởi động lại tiến trình với cấu hình container hiện hành |
-| `docker compose stop` / `start` | Dừng/chạy container hiện có | Tạm ngừng stack mà không gỡ container |
-| `docker compose up -d --no-recreate` | Không tạo lại container đang có dù cấu hình cần cập nhật | Chỉ khi chủ động muốn bỏ qua cập nhật container hiện có |
-| `docker compose up -d --force-recreate` | Buộc tạo lại container mục tiêu, kể cả khi cấu hình không đổi | Kiểm thử vòng đời, xử lý tình trạng cần tạo lại có kiểm soát |
-| `docker compose pull` | Kéo image theo khai báo | Chuẩn bị image mới trước khi `up`; chỉ `pull` chưa thay container |
-| `docker compose up -d --build` | Build các service có `build:` rồi áp dụng stack | Khi mã/Dockerfile dùng để build image đã đổi |
-| `docker compose down` | Gỡ container và network của project | Dừng và gỡ stack; named volume vẫn giữ mặc định |
-| `docker compose down --volumes` | Gỡ cả các volume thuộc phạm vi lệnh | Dọn **project thử nghiệm** khi thật sự chấp nhận xóa dữ liệu |
+| `docker compose up -d` | Creates/runs the stack; applies changed config and images by recreating when needed | After editing `compose.yaml` or when recovering services |
+| `docker compose up -d --wait` | Like `up -d`, plus waits for supported running/healthy states | When subsequent steps require services to be ready |
+| `docker compose restart web` | Restarts the existing `web` container; **does not** apply new environment/ports | When you only need to restart the process with the current container config |
+| `docker compose stop` / `start` | Stops/starts existing containers | Pausing the stack without removing containers |
+| `docker compose up -d --no-recreate` | Does not recreate existing containers even if configuration needs updating | Only when you intentionally want to skip updating existing containers |
+| `docker compose up -d --force-recreate` | Forces recreation of target containers, even if config has not changed | Lifecycle testing or controlled recovery requiring recreation |
+| `docker compose pull` | Pulls images per declarations | Preparing newer images before `up`; `pull` alone does not replace containers |
+| `docker compose up -d --build` | Builds services with `build:` and applies the stack | When source code/Dockerfile used to build an image has changed |
+| `docker compose down` | Removes the project's containers and networks | Stopping and tearing down the stack; named volumes are kept by default |
+| `docker compose down --volumes` | Also removes volumes within the command's scope | Cleaning a **test project** when you truly accept deleting data |
 
-Trong bảng, các lệnh được viết ngắn gọn; khi thực hành với lab này, **thêm `-p compose-update-lab`** vào sau `docker compose` để luôn thao tác cùng project.
+In the table, commands are written concisely; when practicing with this lab, **append `-p compose-update-lab`** after `docker compose` so you always target the same project.
 
-## 11. Chẩn đoán khi chạy `up` nhưng hành vi không như mong đợi
+## 11. Diagnosing When `up` Behaves Unexpectedly
 
-Trước tiên kiểm tra **bạn có đang làm việc với đúng project, file và Docker context hay không**. Cùng một service name `web` có thể tồn tại ở nhiều project khác nhau; nếu quên `-p`, bạn có thể tạo stack mới thay vì cập nhật stack vừa chạy.
+First check **whether you are targeting the right project, file, and Docker context**. The same service name `web` can exist in multiple projects; if you omit `-p`, you might create a new stack instead of updating the running one.
 
-Sử dụng các lệnh quan sát dưới đây:
+Use these inspection commands:
 
 ```bash
-# Cấu hình thực tế sau khi Compose xử lý YAML và biến môi trường
+# Effective configuration after Compose parses YAML and environment variables
 docker compose -p compose-update-lab config
 
-# Container, trạng thái và cổng
+# Containers, status, and ports
 docker compose -p compose-update-lab ps
 
-# Log mới nhất của service
+# Latest service logs
 docker compose -p compose-update-lab logs --tail=100 web
 docker compose -p compose-update-lab logs --tail=100 store
 
-# Biến environment mà container web thật sự có
+# Environment variable the web container actually holds
 docker compose -p compose-update-lab exec -T web sh -c 'printf "%s\n" "$DEMO_REVISION"'
 
-# Kiểm tra giá trị dữ liệu trong Redis
+# Check data value in Redis
 docker compose -p compose-update-lab exec -T store redis-cli GET lesson:key
 ```
 
-Nếu dùng `config` với dữ liệu thực tế, cần thận trọng vì giá trị nhạy cảm có thể xuất hiện trong output.
+If running `config` with real data, be cautious because sensitive values can appear in the output.
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Resolution Steps |
 | --- | --- | --- |
-| `up` xong nhưng HTTP vẫn là v2 | Chỉ chạy `restart`; chạy nhầm project; sửa file không phải file dùng khi `up` | So sánh `config`, `ps -q`, biến thực trong container; dùng đúng project và `up -d` |
-| Không truy cập được `:8081` | Web chưa healthy, port bị chiếm, publish/bind sai, lệnh Nginx lỗi | `ps`, `logs web`, `config`, thử request đến đúng `127.0.0.1` |
-| ID `web` không thay đổi dù tưởng đã sửa YAML | Giá trị hiệu lực thực tế không đổi, hoặc dùng `--no-recreate` | Xem `config` và cờ lệnh; xác nhận file đã lưu |
-| ID `store` đổi dù không sửa `store` | Dùng `--force-recreate`, thay image, project/context khác, container cũ bị mất | Xem lệnh đã dùng, `ps`, cấu hình và trạng thái image |
-| Dữ liệu Redis trống sau cập nhật | Đã xóa volume, đổi volume/mount, dùng project khác hoặc ghi sai database/key | Xem tên project, mount, `volumes`, lịch sử cleanup và backup |
-| `up` báo `port is already allocated` | Host port đang bị tiến trình/container khác sử dụng | Đổi host port trong Compose hoặc giải phóng đúng tiến trình đang giữ cổng |
-| Service báo `unhealthy` | Lệnh healthcheck lỗi hoặc ứng dụng chưa sẵn sàng | Xem `logs`, thử healthcheck trong container, chỉnh timing và cách kiểm tra |
-| Hai job CI ảnh hưởng nhau | Trùng project name, host port hoặc volume external | Dùng project riêng cho mỗi job, ưu tiên network nội bộ, dọn đúng project sau test |
+| `up` finishes but HTTP still shows v2 | Only ran `restart`; wrong project; edited a different file than the one used for `up` | Compare `config`, `ps -q`, actual vars in container; use the right project and `up -d` |
+| Cannot access `:8081` | Web not healthy yet, port occupied, wrong publish/bind, or Nginx command error | `ps`, `logs web`, `config`, test request to the exact `127.0.0.1` address |
+| `web` ID did not change despite thinking YAML changed | Effective values did not change, or `--no-recreate` was used | Check `config` and command flags; verify the file was saved |
+| `store` ID changed despite not editing `store` | Used `--force-recreate`, image changed, different project/context, or old container was missing | Check the command used, `ps`, config, and image status |
+| Redis data empty after update | Volume deleted, volume/mount changed, different project used, or wrong DB/key queried | Check project name, mounts, `volumes`, cleanup history, and backups |
+| `up` reports `port is already allocated` | Host port is already used by another process/container | Change the host port in Compose or free the process holding the port |
+| Service reports `unhealthy` | Healthcheck command failed or app is not ready | Check `logs`, run healthcheck inside container, adjust timing and check method |
+| Two CI jobs interfere with each other | Colliding project name, host port, or external volume | Use a unique project per job, prefer internal networks, clean up the right project after tests |
 
-**Một bài học quan trọng về healthcheck:** «running» chỉ cho biết tiến trình container đang chạy; «healthy» phụ thuộc vào lệnh check đã khai báo. `up --wait` không thay thế kiểm thử API end-to-end. Với ứng dụng nhiều container, thêm kiểm thử luồng nghiệp vụ sau khi các service báo healthy.
+**An important lesson about healthchecks:** "running" only indicates the container process is alive; "healthy" depends on the declared check command. `up --wait` does not replace end-to-end API testing. For multi-container apps, add business-flow tests after services report healthy.
 
-## 12. Dọn lab an toàn
+## 12. Safe Lab Cleanup
 
-Khi kết thúc, nếu muốn giữ dữ liệu Redis để dùng lại lần sau:
+When finished, if you want to keep Redis data for next time:
 
 ```bash
 docker compose -p compose-update-lab down
 ```
 
-Nếu cần xóa sạch **dữ liệu thử nghiệm** của riêng lab để bắt đầu lại từ trạng thái trắng:
+If you need to wipe the **test data** of just this lab to start again from a blank slate:
 
 ```bash
-# CHỈ dùng nếu project này đúng là lab và dữ liệu được phép xóa
+# ONLY use if this project is indeed the lab and data is allowed to be deleted
 docker compose -p compose-update-lab down --volumes
 ```
 
-Trước khi dùng lệnh thứ hai, xác nhận project name và dữ liệu trong volume. Không áp dụng thói quen `down --volumes` vào ứng dụng production: xóa volume có thể xóa dữ liệu cần giữ và không thể khôi phục nếu không có backup.
+Before running the second command, verify the project name and the data in the volumes. Never carry a `down --volumes` habit into production applications: deleting volumes can destroy data you need to keep, with no recovery if there is no backup.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1. Giải thích kết quả
+### Exercise 1. Explain the Result
 
-Một bạn chạy stack v1, sửa `DEMO_REVISION` từ `v1` sang `v2` rồi dùng `docker compose restart web`. Nội dung HTTP vẫn hiện `v1`. Kết quả này có phải lỗi Docker không? Hãy nêu lệnh cần chạy và bằng chứng để kiểm tra.
+Someone runs the v1 stack, edits `DEMO_REVISION` from `v1` to `v2`, and then runs `docker compose restart web`. HTTP output still shows `v1`. Is this a Docker bug? List the command to run and the evidence to check.
 
-**Đáp án gợi ý:** Không phải lỗi Compose. Container được tạo từ cấu hình v1 vẫn giữ environment v1 khi restart. Dùng `docker compose up -d` đúng project để tạo lại container cần thiết; kiểm tra `ps -q web`, biến environment bên trong và kết quả HTTP.
+**Suggested Answer:** Not a Compose bug. The container created from the v1 config keeps the v1 environment on restart. Run `docker compose up -d` for the right project to recreate the necessary container; inspect `ps -q web`, the environment variable inside, and the HTTP response.
 
-### Bài 2. Bằng chứng recreate
+### Exercise 2. Proof of Recreation
 
-Bạn thấy tên container `compose-update-lab-web-1` vẫn như cũ trước và sau khi `up` nhưng ID thay đổi từ W1 sang W2. Điều đó chứng minh gì? Volume Redis có bị xóa không?
+You observe that the container name `compose-update-lab-web-1` stays the same before and after `up`, yet its ID changed from W1 to W2. What does that prove? Was the Redis volume deleted?
 
-**Đáp án gợi ý:** Container `web` đã được thay mới nhưng tên ổn định theo project/service. Việc thay `web` không xóa volume Redis. Khi volume được gắn lại theo cấu hình và không bị thao tác phá hủy, dữ liệu của nó vẫn còn.
+**Suggested Answer:** The `web` container was replaced with a new one while its name stayed stable by project/service. Replacing `web` does not delete the Redis volume. When the volume is reattached per configuration without destructive operations, its data remains intact.
 
-### Bài 3. Chọn cách cập nhật
+### Exercise 3. Choose the Update Method
 
-Hãy chọn thao tác phù hợp với từng mục tiêu:
+Pick the appropriate operation for each goal:
 
-1. Thay `environment` và `ports` của service chạy.
-2. Chỉ muốn restart tiến trình, giữ nguyên cấu hình container hiện tại.
-3. Đã sửa Dockerfile và mã nguồn cho service khai báo `build:`.
-4. Muốn kiểm tra named volume có bền vững sau khi container bị tạo lại.
-5. Muốn dọn toàn bộ dữ liệu database tạm của một job CI đã kết thúc.
+1. Change `environment` and `ports` of a running service.
+2. Only restart the process while keeping the existing container configuration.
+3. Edited the Dockerfile and source code for a service declaring `build:`.
+4. Verify whether a named volume persists after its container is recreated.
+5. Clean up all temporary database data of a finished CI job.
 
-**Đáp án gợi ý:** (1) `up -d`; (2) `restart`; (3) `up -d --build`; (4) `up -d --force-recreate <service>` rồi đọc lại dữ liệu; (5) `down --volumes` **chỉ với project CI riêng** sau khi lưu artifact/test result.
+**Suggested Answer:** (1) `up -d`; (2) `restart`; (3) `up -d --build`; (4) `up -d --force-recreate <service>` then read data back; (5) `down --volumes` **only on an isolated CI project** after archiving artifacts/test results.
 
-### Bài 4. Nâng độ khó
+### Exercise 4. Level Up
 
-Đổi cổng host của `web` sang `8082`, chạy `config`, dự đoán ID, thực hiện `up` và so sánh. Sau đó trả lời: nếu đổi một service phụ thuộc từ «healthy» sang «unhealthy», `depends_on: condition: service_healthy` giúp điều gì ở lần dựng stack, và ứng dụng vẫn phải tự xử lý điều gì khi service phụ thuộc mất kết nối về sau?
+Change `web`'s host port to `8082`, run `config`, predict the ID, run `up`, and compare. Then answer: if a dependent service changes from "healthy" to "unhealthy", what does `depends_on: condition: service_healthy` help with at stack startup, and what must the application still handle itself when the dependency loses connectivity later?
 
-**Đáp án gợi ý:** `web` có thể được tạo lại do mapping cổng đổi; nội dung ở `:8082` phản ánh giá trị môi trường đang có. `depends_on` phối hợp điều kiện sẵn sàng tại thời điểm khởi tạo; ứng dụng vẫn cần timeout, retry có giới hạn và xử lý lỗi kết nối trong lúc chạy.
+**Suggested Answer:** `web` will be recreated because its port mapping changed; content at `:8082` reflects the current environment value. `depends_on` coordinates readiness conditions at initialization time; the application still needs timeouts, bounded retries, and runtime connection-error handling.
 
-## 14. Checklist kết quả đạt yêu cầu
+## 14. Completion Checklist
 
-- [ ] Tôi đã tạo được stack `web + store` bằng `docker compose up`.
-- [ ] Tôi biết cách kiểm tra cấu hình đã ghép bằng `docker compose config` trước khi cập nhật.
-- [ ] Tôi đã lưu ID, URL, nội dung HTTP và dữ liệu Redis trước khi chỉnh YAML.
-- [ ] Tôi đổi `DEMO_REVISION` và `ports`, chạy lại `up` rồi đối chiếu bằng chứng sau cập nhật.
-- [ ] Tôi giải thích được vì sao `restart` không áp dụng environment mới từ YAML.
-- [ ] Tôi xác minh được container thay đổi có thể được tạo lại mà named volume vẫn giữ dữ liệu.
-- [ ] Tôi phân biệt được thay cấu hình, thay image, build lại mã và thay dữ liệu.
-- [ ] Tôi biết giới hạn của healthcheck/`depends_on` và biết dùng `ps`, `logs` khi lỗi.
-- [ ] Tôi dọn đúng project lab và hiểu khi nào `down --volumes` gây mất dữ liệu.
+- [ ] I created the `web + store` stack using `docker compose up`.
+- [ ] I know how to check the merged configuration with `docker compose config` before updating.
+- [ ] I recorded container IDs, URL, HTTP content, and Redis data before editing YAML.
+- [ ] I changed `DEMO_REVISION` and `ports`, re-ran `up`, and verified evidence after the update.
+- [ ] I can explain why `restart` does not apply new environment values from YAML.
+- [ ] I verified a container can be recreated while its named volume preserves data.
+- [ ] I can distinguish changing configuration, changing images, rebuilding code, and changing data.
+- [ ] I understand the limits of healthcheck/`depends_on` and know how to use `ps` and `logs` on errors.
+- [ ] I cleaned up the right lab project and understand when `down --volumes` causes data loss.
 
-**Ghi nhớ:** Khi chạy lại `docker compose up` sau khi sửa file, hãy đối chiếu **cấu hình hiệu lực → ID container → cổng và hành vi ứng dụng → dữ liệu volume**. Đó là cách chứng minh Compose đã áp dụng thay đổi, tránh suy đoán chỉ từ một dòng log hoặc tên container. Kỹ năng này áp dụng trực tiếp cho stack phát triển, kiểm thử tích hợp có thể tái tạo và triển khai một máy chủ; ở mỗi phạm vi, việc quản lý secrets, dữ liệu bền vững và rủi ro downtime cần chính sách riêng.
+**Key takeaway:** When re-running `docker compose up` after editing files, trace **effective config → container ID → ports and app behavior → volume data**. That is how you prove Compose applied the change, avoiding guesswork from a single log line or container name. This skill applies directly to development stacks, reproducible integration tests, and single-host deployments; at each scope, managing secrets, persistent data, and downtime risk requires dedicated policies.

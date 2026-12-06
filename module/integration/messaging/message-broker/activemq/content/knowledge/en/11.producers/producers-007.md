@@ -1,11 +1,11 @@
-# Tái sử dụng connection, session và producer thay vì tạo theo từng bản tin
+# Reusing Connections, Sessions, and Producers Instead of Creating Them per Message
 
-> **Chương:** Producer  
-> **Phạm vi:** ActiveMQ Classic và ActiveMQ Artemis với ứng dụng Java/JMS. Bài này tập trung vào vòng đời tài nguyên phía producer, an toàn đa luồng, cache/pool có giới hạn và ảnh hưởng đến throughput/latency.
+> **Chapter:** Producer  
+> **Scope:** ActiveMQ Classic and ActiveMQ Artemis with Java/JMS applications. This lesson focuses on producer-side resource lifecycles, thread safety, bounded caches/pools, and effects on throughput/latency.
 
-## 1. Vấn đề: mỗi `send()` lại thiết lập một bộ tài nguyên JMS
+## 1. The problem: creating a full JMS resource stack on every `send()`
 
-Giả sử dịch vụ đơn hàng gửi 5.000 sự kiện mỗi giây. Một cách viết tưởng đơn giản là thực hiện toàn bộ chu kỳ sau **cho từng sự kiện**:
+Suppose an order service sends 5,000 events per second. A deceptively simple approach executes the entire cycle below **for every event**:
 
 ```text
 createConnection()
@@ -16,45 +16,45 @@ createConnection()
   -> close producer / session / connection
 ```
 
-Cách này trộn **vòng đời kết nối** (lâu dài) với **vòng đời message** (ngắn). Kết quả thường là tốn tài nguyên, tạo nhiều kết nối TCP và phiên xác thực, tăng áp lực broker và độ trễ từng lần gửi. Khi tải tăng, tình huống này có thể tạo ra một vòng lặp bất lợi: gửi chậm → nhiều request cùng chờ → tạo thêm connection → broker quá tải hơn.
+This mixes the **connection lifecycle** (long-lived) with the **message lifecycle** (short-lived). The typical result is wasted resources, excessive TCP connections and auth handshakes, elevated broker pressure, and higher per-send latency. Under rising load, this creates a vicious cycle: slower sends → more concurrent waiting requests → more connections opened → even more broker overload.
 
-Cần tổ chức lại:
+Reorganize as follows:
 
 ```mermaid
 flowchart TB
-  F["ConnectionFactory<br/>cấu hình chung"] --> C["1 Connection sống lâu<br/>trong ứng dụng"]
+  F["ConnectionFactory<br/>shared configuration"] --> C["1 Long-lived Connection<br/>in the application"]
   C --> S1["Session worker 1"]
   C --> S2["Session worker 2"]
   C --> S3["Session worker 3"]
   S1 --> P1["MessageProducer 1"]
   S2 --> P2["MessageProducer 2"]
   S3 --> P3["MessageProducer 3"]
-  P1 --> M1["Nhiều Message gửi tuần tự"]
-  P2 --> M2["Nhiều Message gửi tuần tự"]
-  P3 --> M3["Nhiều Message gửi tuần tự"]
+  P1 --> M1["Many Messages sent sequentially"]
+  P2 --> M2["Many Messages sent sequentially"]
+  P3 --> M3["Many Messages sent sequentially"]
 ```
 
-**Nguyên tắc:** Tái sử dụng `ConnectionFactory`, `Connection` và cặp `Session`–`MessageProducer` trong phạm vi phù hợp; **tạo Message mới cho từng sự kiện**. Đặc biệt, một `Session` là ngữ cảnh đơn luồng theo JMS, nên không lấy một session toàn cục để nhiều request đồng thời gọi `send()`.
+**Principle:** Reuse `ConnectionFactory`, `Connection`, and `Session`–`MessageProducer` pairs within an appropriate scope; **create a new `Message` for each event**. In particular, a `Session` is a single-threaded context under JMS, so never share one global session across concurrent requests calling `send()`.
 
-## 2. Chi phí của mỗi tài nguyên khác nhau
+## 2. Cost of each resource
 
-| Tài nguyên | Chi phí/vai trò | Vòng đời phù hợp | Có nên chia sẻ cho nhiều thread? |
+| Resource | Cost/role | Appropriate lifecycle | Should it be shared across threads? |
 |---|---|---|---|
-| `ConnectionFactory` | Giữ cấu hình client, endpoint, authentication, TLS, reconnect | Bean/singleton theo cấu hình broker | Thường dùng làm factory chung; xem bảo đảm của implementation |
-| `Connection` | Quản lý kết nối logic tới broker, transport TCP/TLS, authentication, session liên quan | Tái sử dụng lâu dài theo instance ứng dụng, hoặc do pool quản lý | **Có thể** phục vụ nhiều session hoạt động trên các thread khác nhau |
-| `Session` | Ngữ cảnh thứ tự JMS và transaction/acknowledgment, tạo Message/Producer | Một luồng xử lý tuần tự, hoặc thuê/hoàn trả có kiểm soát từ pool | **Không sử dụng đồng thời** từ nhiều thread |
-| `MessageProducer` | Đối tượng gửi message, gắn với `Session` và destination mặc định | Tái sử dụng cùng session, thường cho cùng destination | Không dùng đồng thời qua nhiều thread khi session sở hữu không thread-safe |
-| `Message` | Dữ liệu và metadata của một sự kiện | Tạo cho mỗi lần gửi | Không chia sẻ message mutable giữa các lần gửi đồng thời |
+| `ConnectionFactory` | Holds client config, endpoints, authentication, TLS, reconnect | Bean/singleton per broker config | Commonly shared as a factory; check implementation guarantees |
+| `Connection` | Manages logical connection to broker, TCP/TLS transport, authentication, associated sessions | Long-lived per app instance, or pool-managed | **Can** serve multiple sessions running on different threads |
+| `Session` | JMS ordering and transaction/acknowledgment context; creates Messages/Producers | One sequential worker thread, or controlled borrow/return from a pool | **Must NOT be used concurrently** from multiple threads |
+| `MessageProducer` | Message sender bound to a `Session` and default destination | Reused alongside its session, usually for the same destination | Do not use concurrently across threads when owning session is non-thread-safe |
+| `Message` | Data and metadata for a single event | Created per send | Never share mutable messages across concurrent sends |
 
-### 2.1. Vì sao connection nên sống lâu?
+### 2.1. Why should a connection be long-lived?
 
-Tạo connection mới có thể phải thiết lập TCP, thương lượng protocol, xác thực và TLS, đăng ký tài nguyên với broker. Số connection lớn kéo theo socket, thread/event-loop, bộ nhớ, heartbeat và các giới hạn quản trị.
+Opening a new connection can involve TCP setup, protocol negotiation, authentication, TLS, and broker resource registration. Large connection counts consume sockets, threads/event loops, memory, heartbeats, and administrative quotas.
 
-Một connection JMS có thể chứa **nhiều session**. Đây là đơn vị chia sẻ tự nhiên cho một ứng dụng producer có nhiều worker gửi song song. Không nên hiểu “một connection” là quy định bắt buộc cho mọi ứng dụng: một số kiến trúc hoặc pool cần nhiều connection để cách ly lỗi, tenant, transaction và giới hạn server. Mấu chốt là **số lượng có chủ đích và bị giới hạn**, không tỷ lệ tuyến tính với số message.
+One JMS connection can host **multiple sessions**. This is the natural unit of sharing for a producer application with multiple parallel sender workers. Do not interpret "one connection" as a rigid rule for every app: some architectures or pools use multiple connections to isolate faults, tenants, transactions, or server limits. The key is keeping the count **intentional and bounded**, not scaling linearly with message volume.
 
-### 2.2. Vì sao session cần được tái sử dụng nhưng không chia sẻ đồng thời?
+### 2.2. Why should sessions be reused yet not shared concurrently?
 
-JMS `Session` là một **single-threaded context**. Thứ tự `send`, transaction và `commit/rollback` thuộc session đó. Nếu hai thread cùng dùng một session, các thao tác có thể xen kẽ trái với giả định của ứng dụng, ví dụ:
+A JMS `Session` is a **single-threaded context**. Send ordering, transactions, and `commit/rollback` belong to that session. If two threads share one session, operations can interleave contrary to application assumptions, for example:
 
 ```text
 Thread A: send(OrderA)
@@ -62,60 +62,60 @@ Thread B: send(OrderB)
 Thread A: commit()
 ```
 
-Trong một transacted session, commit của A có thể bao gồm cả thao tác từ B nếu dùng chung sai cách. Đây còn là **vi phạm quy tắc truy cập session JMS**, không phải một chiến lược batching hợp lệ.
+In a transacted session, A's commit can unintentionally include B's operation when misused across threads. This also **violates JMS session access rules**, rather than being a valid batching strategy.
 
-Hai lựa chọn an toàn:
+Two safe options:
 
-- **Thread confinement:** mỗi worker có `Session` và `MessageProducer` riêng; worker dùng lại chúng trong vòng đời của mình.
-- **Pool có giới hạn:** một request mượn session/producer, dùng **độc quyền**, hoàn tất transaction rồi trả lại; pool bảo đảm không có hai borrower cùng sử dụng session.
+- **Thread confinement:** each worker owns its own `Session` and `MessageProducer` and reuses them across its lifetime.
+- **Bounded pool:** a request borrows a session/producer **exclusively**, completes its transaction, and returns it; the pool guarantees no two borrowers use the same session simultaneously.
 
-Không nên coi `synchronized(session)` là thiết kế mặc định để “sửa” toàn bộ vấn đề: nó khiến đường gửi bị tuần tự hóa, vẫn khó quản lý transaction/lifecycle và dễ khóa không đúng chỗ.
+Do not treat `synchronized(session)` as a default fix for everything: it serializes the send path, still complicates transaction/lifecycle management, and invites lock contention.
 
-### 2.3. Producer và Message có vòng đời khác nhau
+### 2.3. Producers and Messages have different lifecycles
 
-`MessageProducer` có thể gửi nhiều `TextMessage`, `BytesMessage`… liên tiếp. Bạn không cần đóng producer sau từng `send`. Ngược lại, nên tạo **Message mới** theo event để tránh giữ sót body/property/header đã bị provider cập nhật qua một lần gửi trước, nhất là trong đường gửi bất đồng bộ.
+A `MessageProducer` can send many `TextMessage`, `BytesMessage`, etc. in sequence. You do not need to close the producer after each `send`. Conversely, create a **new `Message`** per event to avoid leftover body/properties/headers mutated by the provider during an earlier send, especially on async send paths.
 
-Đối với destination cố định, `session.createProducer(queue)` là lựa chọn đơn giản. Nếu phải gửi nhiều destination động, JMS hỗ trợ **anonymous producer** được tạo bằng `session.createProducer(null)` rồi gọi `producer.send(destination, message)`; cần kiểm chứng khả năng hỗ trợ của client và cân nhắc cơ chế quản lý destination. Không xây một producer mới theo từng tên destination nếu có thể dùng an toàn cơ chế producer động.
+For a fixed destination, `session.createProducer(queue)` is straightforward. When sending to multiple dynamic destinations, JMS supports an **anonymous producer** created via `session.createProducer(null)` followed by `producer.send(destination, message)`; verify client support and destination governance. Avoid building a brand-new producer per destination name when an anonymous producer can safely serve them.
 
-## 3. Mô hình vòng đời cho dịch vụ có nhiều request
+## 3. Lifecycle model for high-request services
 
-Một service producer nhận HTTP request liên tục không nên để mỗi request tạo connection/session/producer. Thay vào đó:
+A producer service handling continuous HTTP traffic must not create connections/sessions/producers per request. Instead:
 
-1. **Khởi động ứng dụng:** tạo cấu hình `ConnectionFactory`, thiết lập pool/cache hoặc khởi tạo connection lâu dài.
-2. **Khởi tạo sender workers:** mỗi worker giữ một session và một producer; số worker bị giới hạn.
-3. **Xử lý request:** chuyển event đến worker hoặc mượn một session độc quyền; tạo một `Message` mới, gọi `send`, commit theo chính sách.
-4. **Xử lý lỗi:** phân loại lỗi rõ ràng trước khi retry; transaction commit không rõ kết quả cần đối soát thay vì gửi lại mù.
-5. **Shutdown:** ngừng nhận công việc mới, xử lý nốt hàng đợi nội bộ theo thời hạn, đóng producer → session → connection, giải phóng pool.
+1. **Application startup:** configure `ConnectionFactory`, set up a pool/cache, or initialize long-lived connections.
+2. **Initialize sender workers:** each worker holds one session and one producer; worker count is bounded.
+3. **Request handling:** hand off the event to a worker or borrow a session exclusively; create a fresh `Message`, call `send`, and commit per policy.
+4. **Error handling:** classify failures cleanly before retrying; uncertain transaction commits need reconciliation rather than blind retries.
+5. **Shutdown:** stop admitting new work, drain internal queues with a timeout, close producer → session → connection, and release pools.
 
 ```mermaid
 sequenceDiagram
-  participant A as Ứng dụng
-  participant C as Connection chung
+  participant A as Application
+  participant C as Shared Connection
   participant W as Sender worker
   participant B as Broker
-  A->>C: createConnection() lúc startup
-  A->>W: khởi tạo worker
+  A->>C: createConnection() at startup
+  A->>W: initialize worker
   W->>C: createSession()
   W->>C: session.createProducer(queue)
-  loop N sự kiện
-    A->>W: event có eventId riêng
+  loop N events
+    A->>W: event with unique eventId
     W->>W: session.createTextMessage(...)
     W->>B: producer.send(message)
   end
-  W->>B: session.commit() theo batch
-  Note over W: Tái dùng Session và Producer
+  W->>B: session.commit() per batch
+  Note over W: Reuse Session and Producer
   A->>W: shutdown
   W->>W: close producer, session
   A->>C: close connection
 ```
 
-Trong **ứng dụng chỉ publish**, không cần gọi `connection.start()` để bật cơ chế gửi; thao tác này chủ yếu điều khiển bắt đầu phân phối message đến consumer. Việc không gọi `start()` ở ví dụ producer-only là có chủ đích.
+In a **publish-only application**, you do not need to call `connection.start()` to enable sending; `start()` primarily controls initiating message delivery to consumers. Omitting `start()` in producer-only examples is intentional.
 
-## 4. Ví dụ Java JMS: một connection, bốn sender worker
+## 4. Java JMS example: one connection, four sender workers
 
-Ví dụ dùng **ActiveMQ Classic JMS client 5.x** (`javax.jms`/OpenWire) và có thể thử với ActiveMQ Classic hoặc Artemis bật **OpenWire acceptor**. Quy tắc tái sử dụng tài nguyên cũng áp dụng với Artemis Core JMS client, nhưng class connection factory và cơ chế reconnect được cấu hình riêng.
+The example uses the **ActiveMQ Classic JMS client 5.x** (`javax.jms`/OpenWire) and can be tested against ActiveMQ Classic or Artemis with an **OpenWire acceptor** enabled. Resource reuse rules also apply to the Artemis Core JMS client, though its connection factory class and reconnect settings are configured separately.
 
-### 4.1. Dependency Maven
+### 4.1. Maven dependency
 
 ```xml
 <dependency>
@@ -125,11 +125,11 @@ Ví dụ dùng **ActiveMQ Classic JMS client 5.x** (`javax.jms`/OpenWire) và c�
 </dependency>
 ```
 
-Phiên bản cố định chỉ dùng để minh họa; chọn phiên bản được dự án hỗ trợ và tương thích với Java runtime/broker. Ví dụ giả định queue `orders.commands` tồn tại hoặc broker cho phép tạo; không có consumer đang lấy message trong lúc kiểm tra.
+The pinned version is illustrative; pick a version supported by your project and compatible with your Java runtime and broker. The example assumes queue `orders.commands` exists or can be auto-created by the broker, with no consumer draining messages during verification.
 
-### 4.2. Mã Java hoàn chỉnh
+### 4.2. Complete Java source
 
-Tạo `ReusedProducerDemo.java`:
+Create `ReusedProducerDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -165,7 +165,7 @@ public final class ReusedProducerDemo {
         String user = System.getenv("BROKER_USER");
         String password = System.getenv("BROKER_PASSWORD");
 
-        // Một connection dùng chung cho các session riêng biệt.
+        // One shared connection serving separate sessions.
         Connection connection =
                 user != null && !user.isEmpty()
                         ? factory.createConnection(user, password)
@@ -180,7 +180,7 @@ public final class ReusedProducerDemo {
                         connection, id)));
             }
 
-            // Kiểm tra mọi worker, không báo thành công sớm.
+            // Check every worker; do not report success early.
             for (Future<?> task : tasks) {
                 task.get();
             }
@@ -200,12 +200,12 @@ public final class ReusedProducerDemo {
         Session session = null;
         MessageProducer producer = null;
         try {
-            // Mỗi worker SỞ HỮU một session riêng.
+            // Each worker OWNS a dedicated session.
             session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             Queue queue = session.createQueue("orders.commands");
 
-            // Producer chỉ tạo MỘT LẦN cho worker này.
+            // Producer is created ONCE for this worker.
             producer = session.createProducer(queue);
             producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 
@@ -213,7 +213,7 @@ public final class ReusedProducerDemo {
             for (int i = workerId; i < TOTAL_MESSAGES; i += WORKERS) {
                 String eventId = "order-" + i;
 
-                // Chỉ Message là đối tượng mới cho từng sự kiện.
+                // Only Message is instantiated per event.
                 TextMessage message = session.createTextMessage(
                         "{\"eventId\":\"" + eventId + "\"}");
                 message.setStringProperty("eventId", eventId);
@@ -230,8 +230,8 @@ public final class ReusedProducerDemo {
                 session.commit();
             }
         } catch (JMSException failure) {
-            // Rollback chỉ tác động transaction hiện tại.
-            // Nếu commit bị lỗi mạng, outcome có thể không rõ.
+            // Rollback only affects the current transaction.
+            // If commit hit a network error, outcome may be unknown.
             if (session != null) {
                 try {
                     session.rollback();
@@ -267,54 +267,54 @@ public final class ReusedProducerDemo {
 }
 ```
 
-### 4.3. Vì sao ví dụ này an toàn hơn?
+### 4.3. Why is this example safer?
 
-| Tài nguyên | Số lượng cho 100 message | Ai sở hữu? |
+| Resource | Count for 100 messages | Who owns it? |
 |---|---:|---|
-| `ConnectionFactory` | 1 | Main thread/cấu hình |
-| `Connection` | 1 | Toàn ứng dụng demo |
-| `Session` | 4 | Một session duy nhất trên mỗi worker |
-| `MessageProducer` | 4 | Một producer tương ứng với session của worker |
-| `TextMessage` | 100 | Mỗi lần gửi tạo một object mới |
-| `commit()` | 20 lần (5 mỗi worker) | Commit theo batch 5 message |
+| `ConnectionFactory` | 1 | Main thread/configuration |
+| `Connection` | 1 | Entire demo application |
+| `Session` | 4 | One dedicated session per worker |
+| `MessageProducer` | 4 | One producer matching each worker's session |
+| `TextMessage` | 100 | One new object created per send |
+| `commit()` | 20 calls (5 per worker) | Committed in batches of 5 messages |
 
-Mỗi worker xử lý 25 message (`i=workerId, workerId+4, ...`), có năm batch, tổng 100 message. Các session và producer **không bị dùng đồng thời từ hai thread**.
+Each worker processes 25 messages (`i=workerId, workerId+4, ...`), forming five batches, totaling 100 messages. Sessions and producers **are never accessed concurrently by two threads**.
 
-Cấu hình này cũng cho thấy **connection reuse** và **batch commit** là hai tối ưu khác nhau. Nếu chỉ muốn đo riêng lợi ích tái sử dụng resource, giữ cùng chính sách commit giữa phương án đối chứng và phương án tối ưu; đừng so “commit từng message” với “commit mỗi 5 message” rồi quy toàn bộ chênh lệch cho việc cache producer.
+This setup also highlights that **connection reuse** and **batch commits** are two distinct optimizations. To measure the benefit of resource reuse alone, hold commit policy constant between baseline and optimized runs; never compare "commit per message" against "commit every 5 messages" and attribute the entire gain to producer caching.
 
-### 4.4. Kết quả thực hành cần quan sát
+### 4.4. Practical outputs to observe
 
-Chạy với broker thử nghiệm:
+Run against a test broker:
 
 ```bash
 java -cp "target/classes:target/dependency/*" \
     ReusedProducerDemo "tcp://localhost:61616"
 ```
 
-Cú pháp classpath trên dành cho môi trường Unix có dependency đã được copy vào `target/dependency`; trên Windows dùng dấu `;` phân cách classpath, hoặc dùng plugin chạy Java đã cấu hình trong dự án.
+The classpath syntax above targets Unix environments with dependencies copied into `target/dependency`; on Windows use `;` as the classpath separator, or use the project's configured Java execution plugin.
 
-Kết quả mong đợi khi đủ quyền và broker hoạt động:
+Expected output when permissions and broker are working:
 
 ```text
 All 100 messages committed
 ```
 
-Đối chiếu queue `orders.commands` trên broker: nếu không có consumer, không expiry/purge và môi trường trống, queue có thể tồn 100 message sau khi các transaction commit. Theo dõi thêm số connection/session/producer trên broker hoặc JMX/console theo phiên bản; **không dùng số queue message làm cách chứng minh số session được tạo**.
+Inspect queue `orders.commands` on the broker: with no consumers, no expiry/purge, and an empty starting state, the queue should hold 100 messages once the transactions commit. Also monitor active connection/session/producer counts on the broker or via JMX/console per version; **never use queue message count to prove how many sessions were created**.
 
-### 4.5. Giới hạn của ví dụ
+### 4.5. Limitations of the example
 
-- Đây là chương trình **producer-only**; không cần `connection.start()`.
-- Nếu một worker lỗi sau khi các worker khác đã commit, **có thể đã publish thành công một phần**. Không báo toàn bộ batch là atomic.
-- Nếu broker mất kết nối ngay lúc `session.commit()`, kết quả commit có thể **không chắc chắn** dù client nhận exception. Retry cả batch mà không có idempotency có thể tạo duplicate.
-- Việc chia work theo `i % WORKERS` không tạo thứ tự toàn cục giữa các worker; nếu cần thứ tự theo `orderId`, phải chọn partitioning và số worker/session phù hợp.
-- Các tài nguyên được tạo trong worker rồi đóng sau khi worker hoàn thành. Đối với service chạy liên tục, worker sẽ giữ lại session/producer **qua nhiều request** và chỉ đóng lúc shutdown/rebuild.
+- This is a **producer-only** program; `connection.start()` is unnecessary.
+- If one worker fails after other workers have already committed, **partial publication may have occurred**. Do not claim the entire 100-message run is atomic.
+- If the broker disconnects right at `session.commit()`, commit outcome can be **uncertain** even though the client gets an exception. Retrying the whole batch without idempotency can create duplicates.
+- Sharding work via `i % WORKERS` does not preserve global ordering across workers; if ordering per `orderId` is required, choose partitioning and worker/session counts accordingly.
+- Resources are created inside each worker and closed when the worker finishes. In a long-running service, workers keep their session/producer **across requests** and close them only on shutdown or rebuild.
 
-## 5. Ứng dụng web: không cấp một session toàn cục cho mọi HTTP thread
+## 5. Web applications: never expose one global session to all HTTP threads
 
-Vấn đề dễ gặp ở web service:
+A frequent web-service anti-pattern:
 
 ```java
-// KHÔNG LÀM: nhiều HTTP thread dùng chung một JMS Session.
+// DO NOT DO THIS: multiple HTTP threads sharing one JMS Session.
 private final Session sharedSession;
 private final MessageProducer sharedProducer;
 
@@ -323,40 +323,40 @@ public void publish(Request request) throws JMSException {
 }
 ```
 
-`Session` và producer liên kết session không được dùng đồng thời theo mô hình đó. Hai kiến trúc phù hợp hơn:
+A `Session` and its associated producer must not be used concurrently that way. Two sounder architectures:
 
-**A. Dedicated sender workers.** HTTP thread enqueue event vào một `BlockingQueue` có dung lượng giới hạn. Các sender workers lần lượt đọc và gửi, mỗi worker có session/producer riêng. Cách này giúp kiểm soát concurrency và backpressure, nhưng nếu HTTP response trả về **trước** khi broker nhận message thì ứng dụng cần xác định rõ cam kết với caller. Một queue trong RAM chưa phải durable outbox.
+**A. Dedicated sender workers.** HTTP threads enqueue events into a bounded `BlockingQueue`. Sender workers read and publish sequentially, each owning its session/producer. This controls concurrency and applies backpressure, though if the HTTP response returns **before** the broker accepts the message, the application must clarify its guarantee to callers. An in-memory queue is not a durable outbox.
 
-**B. Session/producer pool.** HTTP thread mượn một cặp session/producer **độc quyền**; gửi, hoàn tất transaction rồi trả về. Pool đặt giới hạn số tài nguyên đang dùng cùng lúc; khi hết pool, request đợi theo timeout hoặc bị từ chối có kiểm soát.
+**B. Session/producer pool.** HTTP threads borrow a session/producer pair **exclusively**, send, finalize the transaction, and return it. The pool caps concurrent resources in use; when exhausted, requests wait up to a timeout or are rejected gracefully.
 
 ```mermaid
 flowchart LR
-  H1["HTTP request A"] --> POOL["Pool tài nguyên JMS<br/>size = 8"]
+  H1["HTTP request A"] --> POOL["JMS resource pool<br/>size = 8"]
   H2["HTTP request B"] --> POOL
   H3["HTTP request C"] --> POOL
   POOL --> S1["Lease Session 1<br/>Producer 1"]
   POOL --> S2["Lease Session 2<br/>Producer 2"]
-  POOL --> S3["... tối đa 8 lease"]
+  POOL --> S3["... max 8 leases"]
   S1 --> B["Broker"]
   S2 --> B
   S3 --> B
 ```
 
-### 5.1. Quy tắc quan trọng với pool
+### 5.1. Critical rules for pools
 
-1. Một session chỉ có **một borrower hoạt động** tại một thời điểm; trả session trong `finally`/try-with-resource của framework sau khi hoàn tất thao tác.
-2. Trước khi trả session transacted, phải **commit hoặc rollback rõ ràng**. Không để transaction còn dở cho request sau.
-3. Nếu session/producer lỗi nghiêm trọng, **loại khỏi pool và tạo lại**; không trả một session hỏng cho request khác.
-4. Giới hạn pool cùng với số HTTP worker/producer task. Pool hết tài nguyên là một tín hiệu backpressure, không nên tạo tài nguyên vượt giới hạn vô thời hạn.
-5. Pool chứa connection dùng chung vẫn có rủi ro lỗi chung khi connection mất; cần reconnect và khôi phục có kiểm thử.
+1. A session has **at most one active borrower** at any moment; return it inside `finally`/framework try-with-resources once finished.
+2. Before returning a transacted session, **explicitly commit or roll back**. Never leave an open transaction dangling for the next request.
+3. If a session/producer suffers a fatal error, **evict it from the pool and recreate it**; never return a broken session for another request.
+4. Size the pool together with HTTP workers/producer tasks. Pool exhaustion is a backpressure signal—do not allocate unbounded resources past limits.
+5. A pool sharing a single underlying connection still shares blast radius if that connection drops; implement tested reconnection and recovery.
 
-Đừng dùng `ThreadLocal<Session>` vô hạn trong container có thread được tạo/hủy động mà không có quy trình dọn dẹp. Nó dễ làm session tồn tại lâu hơn dự kiến, khó giám sát số lượng và rò rỉ tài nguyên khi thay đổi thread pool.
+Avoid unbounded `ThreadLocal<Session>` in containers where threads are dynamically spawned/destroyed without cleanup hooks. It easily leaves sessions alive longer than intended, hides resource counts, and leaks resources across thread-pool churn.
 
-## 6. Spring JMS: dùng cache đúng cách
+## 6. Spring JMS: using caching properly
 
-Nếu ứng dụng dùng Spring, `JmsTemplate` giúp quản lý chu kỳ gửi và đóng tài nguyên theo một đơn vị thao tác; kết hợp `CachingConnectionFactory` có thể giảm tạo mới connection/session/producer.
+In Spring applications, `JmsTemplate` handles borrowing, sending, and closing resources per operation; pairing it with `CachingConnectionFactory` avoids recreating connections, sessions, and producers.
 
-**Ví dụ cho Spring Framework 5 + `javax.jms` và ActiveMQ Classic client 5.x** (không trộn trực tiếp với Spring 6 / `jakarta.jms`):
+**Example for Spring Framework 5 + `javax.jms` and ActiveMQ Classic client 5.x** (do not mix directly with Spring 6 / `jakarta.jms`):
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -381,7 +381,7 @@ public class JmsConfig {
                 new CachingConnectionFactory(nativeFactory);
         cache.setSessionCacheSize(8);
         cache.setCacheProducers(true);
-        cache.setCacheConsumers(false); // Demo chỉ publish
+        cache.setCacheConsumers(false); // Publish-only demo
         return cache;
     }
 
@@ -393,7 +393,7 @@ public class JmsConfig {
 }
 ```
 
-Producer sử dụng bean `JmsTemplate`:
+Producer using the `JmsTemplate` bean:
 
 ```java
 public void publishOrder(JmsTemplate jmsTemplate, String eventId) {
@@ -406,120 +406,120 @@ public void publishOrder(JmsTemplate jmsTemplate, String eventId) {
 }
 ```
 
-**Cơ chế quan trọng:** `JmsTemplate` mượn connection/session/producer từ factory, gọi gửi và đóng những handle nó sử dụng; `CachingConnectionFactory` giữ lại tài nguyên phù hợp để tái sử dụng. Một lần `jmsTemplate.send` trong ví dụ không tự có nghĩa gửi trong transaction; nếu yêu cầu transaction, phải cấu hình `JmsTemplate` và transaction manager phù hợp.
+**Important mechanism:** `JmsTemplate` acquires a connection/session/producer from the factory, sends, and closes the handles it borrowed; `CachingConnectionFactory` retains eligible resources for reuse. A single `jmsTemplate.send` call in this snippet does not imply a transaction; if transactions are required, configure `JmsTemplate` and a matching transaction manager.
 
-**Đừng hiểu `sessionCacheSize=8` là hard cap 8 session trên toàn ứng dụng.** Đây là kích thước **cache session theo acknowledgment mode**; khi nhiều thao tác đồng thời hơn lượng cache sẵn có, factory có thể tạo thêm session và không giữ hết chúng sau khi trả về. Nếu cần giới hạn concurrency cứng, sử dụng worker pool/semaphore hoặc JMS resource pool được quản trị với max size, bên cạnh cache.
+**Do not mistake `sessionCacheSize=8` for a hard cap of 8 sessions across the entire app.** It is the **cache size per acknowledgment mode**; when concurrent operations exceed available cached sessions, the factory can create additional sessions and simply discard excess ones upon return. To enforce a strict concurrency ceiling, use a worker pool/semaphore or a bounded JMS resource pool alongside caching.
 
-Lưu ý khác:
+Additional notes:
 
-- Producer caching có thể tăng số entry nếu ứng dụng gửi tới **vô số destination động**; cần xem lại chiến lược địa chỉ hoặc cơ chế cache.
-- Spring Boot có thể đã cấu hình caching/pooling cho `ConnectionFactory`; kiểm tra bean thực tế trước khi bọc thêm một lớp cache.
-- Spring 6 dùng `jakarta.jms`, cần client và dependencies phù hợp; không chỉ thay import.
-- Khi sử dụng transaction hoặc consumer listener container, quy tắc session caching có thêm ràng buộc. Bài này chỉ xét producer.
+- Producer caching can accumulate entries if the app sends to **unbounded dynamic destinations**; revisit your addressing or caching strategy.
+- Spring Boot may already wrap `ConnectionFactory` with caching/pooling; inspect active beans before adding another caching layer.
+- Spring 6 uses `jakarta.jms`, requiring matching client artifacts and dependencies rather than just swapping imports.
+- When using transactions or consumer listener containers, session caching rules have extra constraints. This lesson considers producers only.
 
-## 7. Batching và reuse là hai quyết định độc lập
+## 7. Batching and reuse are independent decisions
 
-Giữ session/producer sống lâu không bắt buộc phải batch transaction. Ta có hai chiến lược:
+Keeping sessions/producers long-lived does not force you to batch transactions. There are two distinct choices:
 
-| Chiến lược | Tác động | Rủi ro/giới hạn |
+| Strategy | Effect | Risks/limits |
 |---|---|---|
-| **Reuse + commit từng message** | Giảm overhead tạo resource; ranh giới transaction nhỏ | Số commit nhiều, có thể tăng latency và I/O |
-| **Reuse + commit theo batch** | Giảm số transaction/round-trip tùy provider; có thể tăng throughput | Batch lớn tăng độ trễ xác nhận, khả năng rollback nhiều message và phạm vi commit không rõ kết quả |
-| **Tạo resource mỗi message** | Dễ nhìn mã nếu viết naive | Chi phí TCP/session/producer cao, áp lực connection; hiếm khi phù hợp luồng high-volume |
-| **Cache/pool có giới hạn** | Dùng lại resource qua nhiều request, kiểm soát tải | Phải thiết kế reset transaction, invalidation, health/reconnect |
+| **Reuse + per-message commit** | Eliminates resource creation overhead; small transaction scope | Many commits can increase latency and I/O |
+| **Reuse + batched commit** | Fewer transactions/round trips depending on provider; can raise throughput | Larger batches increase confirmation delay, rollback blast radius, and uncertain commit scope |
+| **Create resources per message** | Looks simple when written naively | Heavy TCP/session/producer overhead and connection churn; rarely fits high-volume flows |
+| **Bounded cache/pool** | Reuses resources across requests while bounding load | Must design transaction reset, invalidation, and health/reconnect handling |
 
-Với batch 5 message trong ví dụ, một `commit()` xác nhận cả năm lần gửi thuộc session transaction đó. Nếu transaction thất bại trước commit, cả năm có thể bị rollback; nếu client mất liên lạc đúng lúc commit, kết quả có thể **không rõ**. Kích thước batch phải được cân bằng với yêu cầu độ trễ và mức chấp nhận gửi trùng, không mặc định “batch càng lớn càng tốt”.
+With the 5-message batch in the example, one `commit()` confirms all five sends in that session transaction. If the transaction fails before commit, all five roll back; if connectivity drops right at commit, the outcome for all five can be **unknown**. Balance batch size against latency requirements and duplicate tolerance rather than assuming "bigger batch is always better."
 
-Các yếu tố khác cũng chi phối throughput: `DeliveryMode.PERSISTENT`, fsync/persistence, `send` đồng bộ/bất đồng bộ theo client, broker producer flow control, network RTT, số producer cùng lúc và kích thước payload. Không tự thay đổi delivery mode từ persistent sang non-persistent để thắng benchmark nếu yêu cầu nghiệp vụ cần độ bền.
+Other factors also govern throughput: `DeliveryMode.PERSISTENT`, fsync/persistence, client sync/async sends, broker producer flow control, network RTT, concurrent producer count, and payload size. Never switch from persistent to non-persistent just to win benchmarks if business rules require durability.
 
-## 8. Reconnect, recovery và tính đúng đắn khi mất broker
+## 8. Reconnect, recovery, and correctness on broker loss
 
-Tái sử dụng connection kéo dài tuổi thọ tài nguyên; vì thế **phải có chiến lược phát hiện và phục hồi connection lỗi**.
+Reusing connections extends resource lifetimes; therefore, **you must have a strategy to detect and recover broken connections**.
 
-### 8.1. Hai trạng thái lỗi cần phân biệt
+### 8.1. Two failure states to distinguish
 
-- **Lỗi chắc chắn trước khi broker chấp nhận message**: ví dụ không tạo được connection/session hoặc client chưa thể gửi. Có thể retry sau khi khôi phục kết nối theo policy của ứng dụng.
-- **Lỗi khi send/commit đã khởi chạy nhưng outcome không rõ**: broker có thể đã nhận/commit trong khi client mất phản hồi. Retry mù có thể làm xuất hiện bản sao nghiệp vụ.
+- **Failures definitely before the broker accepted the message**: such as failing to create a connection/session or failing before client send initiation. Safe to retry after reconnecting per application policy.
+- **Failures after send/commit started with unknown outcome**: the broker may have received/committed while the client lost the reply. Blind retries can introduce duplicate business events.
 
-Ví dụ failover URI của **ActiveMQ Classic OpenWire client**:
+Example failover URI for the **ActiveMQ Classic OpenWire client**:
 
 ```text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false
 ```
 
-URI trên minh họa lựa chọn endpoint cho Classic client, **không phải syntax cấu hình chung cho mọi Artemis Core/AMQP client**. Cơ chế reconnect, transaction replay và retry có khác biệt theo provider và version. Hãy kiểm thử bằng cách tắt broker ngay trước/đúng thời điểm commit rồi đối soát theo `eventId`, không chỉ kiểm tra ứng dụng tự nối lại được.
+This URI illustrates endpoint selection for Classic clients, **not a universal syntax for Artemis Core/AMQP clients**. Reconnect, transaction replay, and retry mechanics vary by provider and version. Test by stopping the broker right before/during commit and reconciling via `eventId`, rather than checking only that the app reconnects.
 
-### 8.2. Khôi phục tài nguyên đúng phạm vi
+### 8.2. Recovering resources at the right scope
 
-Nếu connection bị đóng hoặc session bị invalid, ứng dụng/pool cần hủy producer và session cũ, tạo tài nguyên mới qua connection hợp lệ. Không giữ một producer cũ và chỉ thay biến connection bên ngoài: producer được tạo từ session đã gắn với connection cụ thể.
+If a connection closes or a session becomes invalid, the application/pool must discard the old producer and session and recreate them from a valid connection. Never keep an old producer while swapping only an outer connection reference: a producer belongs to the session bound to that specific connection.
 
-Để tránh gửi trùng tác dụng phụ, kết hợp:
+To avoid duplicate side effects, combine:
 
-- `eventId` ổn định qua retry;
-- consumer idempotent với unique constraint/inbox;
-- outbox khi producer phải đồng bộ với database transaction;
-- metrics cho reconnect, send failures, commit unknown outcomes và số message được chấp nhận.
+- Stable `eventId` across retries;
+- Idempotent consumers backed by unique constraints/inboxes;
+- An outbox when producer publishing must align with database transactions;
+- Metrics for reconnects, send failures, uncertain commit outcomes, and accepted message counts.
 
-Việc tái sử dụng tài nguyên **chỉ là tối ưu vòng đời**; nó không tự cung cấp exactly-once delivery.
+Resource reuse **is purely a lifecycle optimization**; it does not provide exactly-once delivery.
 
-## 9. Đo hiệu quả tái sử dụng đúng cách
+## 9. Benchmarking reuse properly
 
-Một benchmark hữu ích cần **giữ cố định semantics**. Chẳng hạn, để đo chi phí tạo resource:
+A valid benchmark **holds semantics constant**. For example, to isolate resource creation cost:
 
-| Biến | Baseline | Phương án reuse |
+| Variable | Baseline | Reuse variant |
 |---|---|---|
-| Message count | 50.000 | 50.000 |
-| Payload, property | Giống nhau | Giống nhau |
-| Delivery mode | Cùng persistent/non-persistent | Như baseline |
-| Transaction commit | **Mỗi message một lần** | **Mỗi message một lần** |
-| Connection/session/producer | Tạo/đóng từng lượt gửi | Dùng lại theo worker |
-| Worker concurrency | Cùng số worker | Cùng số worker |
-| Broker/persistence/HA | Giống nhau | Giống nhau |
+| Message count | 50,000 | 50,000 |
+| Payload, properties | Identical | Identical |
+| Delivery mode | Same persistent/non-persistent | Same as baseline |
+| Transaction commit | **Once per message** | **Once per message** |
+| Connection/session/producer | Created/closed per send | Reused per worker |
+| Worker concurrency | Same worker count | Same worker count |
+| Broker/persistence/HA | Identical | Identical |
 
-Sau khi đo riêng resource reuse, mới chạy vòng thứ hai để đo tác động của batch size `1/5/20`. Nếu đồng thời thay batch, delivery mode và concurrency, sẽ khó biết đâu là nguyên nhân cải thiện.
+After isolating resource reuse, run a second experiment varying batch sizes `1/5/20`. Changing batch size, delivery mode, and concurrency simultaneously obscures which factor drove the gain.
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-- Throughput **messages/s** và latency gửi p50/p95/p99 tính từ trước send đến lúc ứng dụng nhận kết quả cam kết mong muốn.
-- Số active **connections, sessions, producers** trên broker và số lần tạo/đóng chúng.
-- CPU, heap/GC, socket count, threads và authentication/TLS handshakes của client/broker.
-- Tần suất lỗi send/commit, reconnect, transaction rollback, duplicate event ID.
-- Thời gian chờ mượn session từ pool, saturation và backlog request.
-- Broker producer flow control, paging/đĩa, persistence I/O; khi broker đang backpressure thì reuse không làm tải vượt qua giới hạn an toàn.
+- Throughput (**messages/s**) and p50/p95/p99 send latency measured from before send until the application achieves the required confirmation level.
+- Active **connections, sessions, and producers** on the broker and their creation/close rates.
+- Client/broker CPU, heap/GC, socket counts, threads, and authentication/TLS handshakes.
+- Rates of send/commit errors, reconnects, transaction rollbacks, and duplicate event IDs.
+- Session borrow wait times, pool saturation, and request backlogs.
+- Broker producer flow control, paging/disk, and persistence I/O; when the broker is applying backpressure, reuse will not push load past safe limits.
 
-**Không chạy benchmark bằng cách tạo hàng chục nghìn connection trên broker production.** Dùng môi trường kiểm thử, đặt giới hạn số request và quan sát broker resource quota.
+**Never benchmark by opening tens of thousands of connections against a production broker.** Use a test environment, bound request rates, and watch broker resource quotas.
 
-## 10. Những lỗi triển khai thường gặp
+## 10. Common implementation mistakes
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical cause | Fix |
 |---|---|---|
-| Active connections tăng theo số message | Tạo connection mỗi `send`, không reuse hoặc leak | Tạo connection lâu dài/pool, đóng lúc shutdown |
-| Session count tăng không kiểm soát | ThreadLocal không dọn, cache nhiều mode/destination hoặc quên close | Giới hạn worker/pool, quản lý lease và lifecycle |
-| Gửi đồng thời thỉnh thoảng lỗi hoặc transaction sai | Dùng chung một `Session`/`MessageProducer` từ nhiều thread | Mỗi thread một session hoặc mượn độc quyền từ pool |
-| Throughput không tăng dù reuse | Broker đang nghẽn disk, flow control, network hoặc downstream | Đo bottleneck thực tế, không chỉ tối ưu tạo object |
-| Dùng Spring cache mà session vẫn sinh thêm | Cache chỉ giữ số lượng nhàn rỗi, không phải hard cap | Giới hạn concurrency bằng pool/semaphore |
-| Sau failover producer không gửi được | Giữ producer/session tạo từ connection cũ bị hỏng | Hủy và tái tạo tài nguyên theo policy provider |
-| Gửi trùng sau retry | Commit outcome không rõ, retry cùng event bằng ID mới | Event ID ổn định, idempotency/inbox/outbox |
-| Request HTTP trả thành công nhưng message mất | Chỉ enqueue vào RAM hoặc chưa broker commit | Chốt rõ cam kết API; nếu cần dùng durable outbox/commit |
-| Shutdown để lại transaction dở | Đóng connection khi worker còn gửi | Stop admission, drain có timeout, commit/rollback, rồi close |
-| Tăng số producer làm broker nghẽn hơn | Pool quá lớn so với broker storage/network | Bounded concurrency, quan sát p99 và backpressure |
+| Active connections grow with message count | Creating connections per `send`, no reuse or leaks | Use long-lived/pooled connections and close on shutdown |
+| Unbounded session growth | Uncleaned `ThreadLocal`, caching many modes/destinations, or missing close | Bound workers/pools and manage lease lifecycles |
+| Intermittent concurrent send errors or mixed transactions | Sharing one `Session`/`MessageProducer` across threads | One session per thread or exclusive pool lease |
+| Throughput stays flat despite reuse | Broker bottlenecked on disk, flow control, network, or downstream | Measure real bottlenecks instead of only optimizing object creation |
+| Spring cache still spawns extra sessions | Cache only holds idle instances, not a hard cap | Enforce concurrency limits via pool/semaphore |
+| Producer fails to send after failover | Holding stale producer/session from a dead connection | Invalidate and recreate resources per provider policy |
+| Duplicates after retry | Uncertain commit outcome retried with a new ID | Stable `eventId`, idempotency/inbox/outbox |
+| HTTP returns success yet messages vanish | Buffered only in RAM without broker commit | Clarify API contract; use durable outbox/commit when required |
+| Shutdown leaves partial transactions | Closing connection while workers are still sending | Stop admission, drain with timeout, commit/rollback, then close |
+| Adding producers slows the broker down further | Pool too large for broker storage/network | Bound concurrency, watch p99 and backpressure |
 
-## 11. Bài thực hành và câu hỏi kiểm chứng
+## 11. Practice exercises and verification questions
 
-1. **Tính số tài nguyên:** Với 20 instance, mỗi instance bốn sender worker, mỗi worker có session/producer riêng và chia sẻ một connection. Tối đa có bao nhiêu connection, session và producer theo thiết kế này? Nếu mỗi message lại tạo connection, con số thay đổi thế nào khi tải tăng?
-2. **Độc lập transaction:** Một worker A đang commit batch của mình, worker B đang gửi batch khác. Giải thích vì sao hai session riêng giúp tránh commit hộ message của nhau.
-3. **So sánh hiệu năng:** Giữ 1.000 message, persistent và commit từng message. Đo ba lần warm-up + nhiều lần đo thực tế khi tái sử dụng session/prod so với tạo mới; báo cáo median/p95 và số connection phát sinh.
-4. **Failure injection:** Dừng broker đúng lúc worker đang commit batch 5 message. Có thể kết luận batch chắc chắn chưa được gửi không? Thiết kế bước đối soát theo `eventId`.
-5. **Spring cache:** `sessionCacheSize=8` có giới hạn tuyệt đối tám session đang hoạt động hay không? Nếu có 100 HTTP request gửi đồng thời, cần thêm cơ chế gì?
-6. **Thiết kế API:** Nếu HTTP API trả `201 Created` ngay sau khi đưa sự kiện vào `BlockingQueue` trong RAM, đó là cam kết gì và rủi ro khi pod crash? Đề xuất một phương án bền vững hơn.
+1. **Resource math:** With 20 instances, four sender workers each, each worker owning its session/producer and sharing one connection, what are the maximum connections, sessions, and producers in this design? How do those numbers change as load grows if every message opens a new connection?
+2. **Transaction isolation:** Worker A is committing its batch while Worker B is sending a different batch. Explain why separate sessions prevent one worker from committing the other's messages.
+3. **Fair performance comparison:** Fix 1,000 persistent messages with per-message commit. Run three warm-ups plus measured runs comparing session/producer reuse against per-message creation; report median/p95 and connection churn.
+4. **Failure injection:** Stop the broker right as a worker commits a 5-message batch. Can you conclude the batch was definitely not sent? Design a reconciliation step using `eventId`.
+5. **Spring cache:** Does `sessionCacheSize=8` strictly cap active sessions at eight? If 100 HTTP requests arrive concurrently, what else is needed?
+6. **API design:** If an HTTP API returns `201 Created` right after placing an event into an in-memory `BlockingQueue`, what does that actually promise and what happens on a pod crash? Propose a more durable alternative.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — semantics `Connection`, `Session`, `MessageProducer` và transaction.
-- [JMS Session Javadoc (javax.jms)](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — session là ngữ cảnh JMS đơn luồng và quy tắc sử dụng.
-- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms/using.html) — `JmsTemplate`, `CachingConnectionFactory` và transaction resources.
-- [ActiveMQ Artemis — Using JMS/Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — client và kết nối.
-- [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html) — đánh giá bottleneck throughput/persistence.
-- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference) — reconnect/failover của client OpenWire.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — semantics of `Connection`, `Session`, `MessageProducer`, and transactions.
+- [JMS Session Javadoc (javax.jms)](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — sessions as single-threaded JMS contexts and usage rules.
+- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms/using.html) — `JmsTemplate`, `CachingConnectionFactory`, and transactional resources.
+- [ActiveMQ Artemis — Using JMS/Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — clients and connections.
+- [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html) — diagnosing throughput/persistence bottlenecks.
+- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference) — OpenWire client reconnect/failover.
 
-**Kết quả cần nhớ:** **Connection sống lâu, session và producer được tái sử dụng theo worker hoặc pool có giới hạn, Message tạo mới theo từng event.** Không chia sẻ `Session` đồng thời giữa các thread; đo riêng lợi ích reuse và batching; xử lý reconnect, commit không rõ kết quả và shutdown để tối ưu hiệu năng mà vẫn giữ đúng semantics nghiệp vụ.
+**Key takeaway:** **Keep connections long-lived, reuse sessions and producers per worker or bounded pool, and create fresh Messages per event.** Never share a `Session` concurrently across threads; measure reuse and batching separately; and handle reconnects, uncertain commit outcomes, and shutdown cleanly to optimize performance while preserving business semantics.

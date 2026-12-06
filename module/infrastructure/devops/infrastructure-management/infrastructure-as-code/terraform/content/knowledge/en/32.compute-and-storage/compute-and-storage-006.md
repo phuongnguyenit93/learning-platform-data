@@ -1,20 +1,20 @@
-# Nhận diện tài nguyên có tên duy nhất hoặc giới hạn dung lượng khi tạo trước hủy sau
+# Identifying Resources with Unique Names or Capacity Limits During Create-Before-Destroy
 
-Khi Terraform thay thế một tài nguyên, thứ tự mặc định thường là hủy tài nguyên cũ rồi mới tạo tài nguyên mới nếu provider yêu cầu replacement. Với một số loại tài nguyên, khoảng gián đoạn đó có thể ảnh hưởng tới ứng dụng hoặc người dùng. Lifecycle rule `create_before_destroy` cho phép Terraform tạo đối tượng thay thế trước, sau đó mới hủy đối tượng cũ. Cách làm này hữu ích khi hai phiên bản có thể cùng tồn tại trong một khoảng thời gian ngắn.
+When Terraform replaces a resource, the default order is typically to destroy the old resource first and then create the new resource if the provider requires replacement. For some resource types, that gap can disrupt applications or users. The lifecycle rule `create_before_destroy` lets Terraform create the replacement object first and destroy the old object afterward. This approach is helpful when two versions can coexist for a brief period.
 
-Tuy nhiên, tạo trước hủy sau chỉ hoạt động khi hệ thống cho phép hai đối tượng cùng tồn tại. Nếu tên tài nguyên phải duy nhất trong phạm vi account hoặc toàn dịch vụ, đối tượng mới không thể dùng lại tên của đối tượng cũ khi cả hai còn sống. Nếu quota hoặc dung lượng đã gần chạm giới hạn, việc giữ đồng thời hai phiên bản có thể làm thao tác tạo mới thất bại. Vì vậy, cần kết hợp chiến lược tên duy nhất, giới hạn dung lượng, quota và kiểm tra dependency trước khi bật lifecycle rule.
+However, create-before-destroy only works when the system allows two objects to coexist. If the resource name must be unique across an account or the entire service, the new object cannot reuse the old object's name while both are alive. If quotas or capacity are already near their limits, keeping two versions simultaneously may cause creation of the new resource to fail. Therefore, you must combine a unique naming strategy, capacity limits, quotas, and dependency checks before enabling the lifecycle rule.
 
-Bài học này trình bày cách phân biệt Terraform address với tên tài nguyên từ provider, tạo tên duy nhất có thể truy vết, dùng `create_before_destroy` đúng chỗ, giới hạn capacity bằng validation và policy, tính headroom cho giai đoạn overlap, bảo vệ dữ liệu và review kế hoạch replacement trước khi apply.
+This lesson explains how to distinguish Terraform addresses from provider resource names, generate traceable unique names, use `create_before_destroy` appropriately, constrain capacity via validation and policies, calculate headroom for the overlap period, protect data, and review replacement plans before applying.
 
-## 1. Nhận diện tài nguyên và phạm vi tên duy nhất
+## 1. Resource Identification and Uniqueness Scope
 
-Một tài nguyên Terraform có nhiều loại định danh. Nhầm lẫn các định danh này dễ dẫn đến collision, replacement ngoài dự kiến hoặc xóa nhầm tài nguyên.
+A Terraform resource has multiple kinds of identifiers. Confusing these identifiers easily leads to collisions, unexpected replacements, or deleting the wrong resource.
 
-### 1.1. Terraform resource address
+### 1.1. Terraform Resource Address
 
-Resource address là định danh Terraform dùng để tham chiếu một đối tượng trong cấu hình và state.
+A resource address is the identifier Terraform uses to reference an object in configuration and state.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -22,70 +22,70 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ~~~
 
-Địa chỉ Terraform là `aws_s3_bucket.artifacts`. Địa chỉ này xác định resource block trong module hiện tại. Nếu resource nằm trong module hoặc dùng `for_each`, địa chỉ sẽ có thêm module path hoặc instance key.
+The Terraform address is `aws_s3_bucket.artifacts`. This address identifies the resource block within the current module. If the resource is inside a module or uses `for_each`, the address also includes the module path or instance key.
 
-Resource address không phải tên bucket trên cloud. Có thể đổi label Terraform mà không đổi tên remote object, hoặc đổi tên remote object trong khi giữ nguyên label. Hai thao tác có tác động khác nhau tới state và kế hoạch thay đổi.
+The resource address is not the bucket name in the cloud. You can rename a Terraform label without renaming the remote object, or change the remote object's name while keeping the label unchanged. The two actions have different effects on state and change plans.
 
-### 1.2. Remote name hoặc provider ID
+### 1.2. Remote Name or Provider ID
 
-Provider thường trả về một ID hoặc tên nhận diện từ API cloud:
+Providers typically return an ID or identifying name from the cloud API:
 
-- S3 bucket có tên bucket.
-- Database có identifier hoặc endpoint.
-- Disk có volume ID.
-- VM có instance ID và có thể có name tag.
-- DNS zone có zone ID và domain name.
+- An S3 bucket has a bucket name.
+- A database has an identifier or endpoint.
+- A disk has a volume ID.
+- A VM has an instance ID and possibly a name tag.
+- A DNS zone has a zone ID and domain name.
 
-Phạm vi duy nhất phụ thuộc dịch vụ. Tên bucket có thể duy nhất toàn cầu trong partition của dịch vụ; tên database có thể duy nhất trong một account/region hoặc trong một network; tên VM có thể chỉ là tag không cần duy nhất. Cần đọc giới hạn của resource type cụ thể.
+Uniqueness scope depends on the service. A bucket name may be globally unique within the service partition; a database name may be unique within an account/region or within a network; a VM name may simply be a non-unique tag. Always check the constraints of the specific resource type.
 
-### 1.3. Các phạm vi uniqueness thường gặp
+### 1.3. Common Uniqueness Scopes
 
-| Phạm vi | Ví dụ | Hệ quả khi tạo trước hủy sau |
+| Scope | Example | Consequence During Create-Before-Destroy |
 |---|---|---|
-| Toàn dịch vụ/toàn cầu | Tên bucket trong namespace toàn cầu | Phải tạo tên mới khác tên cũ |
-| Account/project | Tên resource duy nhất trong một account | Có thể dùng cùng tên ở account khác nhưng không cùng account |
-| Region | Identifier duy nhất trong region | Tạo phiên bản mới ở region khác có thể không xung đột |
-| Parent resource | Tên child phải duy nhất trong một cluster/database | Cần chọn tên child mới hoặc đổi parent |
-| Không yêu cầu duy nhất | Tag Name của VM | Có thể cùng tên hiển thị, nhưng cần ID để phân biệt |
+| Service-wide/global | Bucket name in a global namespace | Must generate a new name distinct from the old one |
+| Account/project | Resource name unique within an account | Same name allowed in another account, not in the same account |
+| Region | Identifier unique within a region | Creating a new version in another region may not conflict |
+| Parent resource | Child name must be unique within a cluster/database | Need a new child name or a different parent |
+| Uniqueness not required | VM `Name` tag | Can share display name, though IDs distinguish instances |
 
-Không suy ra phạm vi duy nhất từ tên thuộc tính. Kiểm tra tài liệu provider và API service trước khi thiết kế naming strategy.
+Do not infer uniqueness scope from an attribute name. Consult provider documentation and service API limits before designing a naming strategy.
 
-### 1.4. Tên duy nhất khác với Terraform address ổn định
+### 1.4. Unique Names Differ from Stable Terraform Addresses
 
-Với `for_each`, key xác định Terraform address của từng instance. Key nên ổn định theo danh tính nghiệp vụ, ví dụ `blue`, `green` hoặc mã lab. Nếu key thay đổi, Terraform có thể coi instance cũ bị xóa và instance mới được tạo.
+With `for_each`, the key defines each instance's Terraform address. Keys should remain stable according to business identity, such as `blue`, `green`, or a lab ID. If a key changes, Terraform may treat the old instance as deleted and create a new instance.
 
-Tên remote object có thể được sinh từ key, prefix, environment hoặc suffix. Giữ hai khái niệm riêng giúp thay đổi tên cloud mà không vô tình làm thay đổi identity trong Terraform.
+The remote object name can be generated from the key, prefix, environment, or a suffix. Keeping these two concepts separate lets you change cloud names without inadvertently altering Terraform identity.
 
-## 2. Thiết kế naming strategy
+## 2. Designing a Naming Strategy
 
-Tên tài nguyên nên vừa đáp ứng quy tắc provider vừa hỗ trợ truy vết owner, môi trường và vòng đời.
+Resource names should both satisfy provider rules and support tracing owner, environment, and lifecycle.
 
-### 2.1. Thành phần của một tên
+### 2.1. Components of a Name
 
-Một quy ước phổ biến:
+A common convention:
 
 ~~~text
 <organization>-<service>-<environment>-<purpose>-<unique-suffix>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 acme-payments-prod-artifacts-a1b2c3d4
 acme-training-lab-network-7f31a9c2
 ~~~
 
-Không phải dịch vụ nào cũng cho phép dấu gạch ngang, chữ hoa hoặc tên dài. Chuẩn hóa tên trước khi truyền vào resource và kiểm tra độ dài theo giới hạn của provider.
+Not every service allows hyphens, uppercase letters, or long names. Normalize names before passing them to resources and validate lengths against provider limits.
 
-### 2.2. Dùng prefix theo môi trường và dịch vụ
+### 2.2. Using Prefixes for Environment and Service
 
-Tên nên cho biết resource thuộc ứng dụng nào và môi trường nào. Điều này giúp người vận hành nhận diện nhanh khi xem console, billing hoặc audit log.
+Names should indicate which application and environment a resource belongs to. This helps operators identify resources quickly in the console, billing reports, or audit logs.
 
-Không đưa dữ liệu cá nhân, secret, account credential hoặc thông tin nội bộ nhạy cảm vào tên resource. Tên có thể xuất hiện trong URL, log, metric và thông báo lỗi.
+Never put personal data, secrets, account credentials, or sensitive internal information into resource names. Names can appear in URLs, logs, metrics, and error messages.
 
-### 2.3. Tạo suffix duy nhất
+### 2.3. Generating a Unique Suffix
 
-Khi dịch vụ yêu cầu tên duy nhất, có thể dùng một suffix được tạo một lần và lưu trong Terraform state. Ví dụ dùng provider Random:
+When a service requires unique names, you can generate a suffix once and store it in Terraform state. Example using the Random provider:
 
 ~~~hcl
 terraform {
@@ -102,12 +102,12 @@ variable "name_prefix" {
 
   validation {
     condition     = can(regex("^[a-z0-9-]{3,40}$", var.name_prefix))
-    error_message = "name_prefix phải dài 3-40 ký tự và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "name_prefix must be 3-40 characters and contain only lowercase letters, digits, or hyphens."
   }
 }
 
 variable "release_id" {
-  description = "Mã release dùng để yêu cầu tên mới khi cần replacement"
+  description = "Release identifier used to request a new name when replacement is needed"
   type        = string
 }
 
@@ -124,25 +124,25 @@ locals {
 }
 ~~~
 
-`random_id` tạo suffix và giữ giá trị trong state. Khi `release_id` không đổi, suffix được giữ ổn định qua các lần plan/apply. Khi `release_id` đổi, `random_id` được thay thế và sinh suffix mới.
+`random_id` generates a suffix and retains its value in state. While `release_id` remains unchanged, the suffix stays stable across plan/apply runs. When `release_id` changes, `random_id` is replaced and generates a new suffix.
 
-Bốn byte tạo ra suffix hex tám ký tự. Với namespace toàn cầu hoặc quy mô lớn, cần cân nhắc độ dài suffix và xác suất collision; có thể kết hợp account/project ID rút gọn hoặc tăng byte length theo giới hạn tên dịch vụ.
+Four bytes produce an eight-character hex suffix. For global namespaces or large scales, consider suffix length and collision probability; you can include a shortened account/project ID or increase byte length within service naming limits.
 
-### 2.4. Không dùng timestamp làm suffix mặc định
+### 2.4. Do Not Use Timestamps as a Default Suffix
 
-Gắn timestamp hiện tại vào tên trong mỗi lần plan có thể khiến Terraform nhìn thấy giá trị mới liên tục, dẫn đến replacement không cần thiết. Suffix nên thay đổi theo một sự kiện có chủ đích như release ID, generation hoặc migration ID.
+Attaching the current timestamp to a name on every plan causes Terraform to see a continuously changing value, triggering unnecessary replacements. A suffix should change only on intentional events such as a release ID, generation, or migration ID.
 
-### 2.5. Không coi random suffix là bảo đảm uniqueness tuyệt đối
+### 2.5. Do Not Treat a Random Suffix as an Absolute Guarantee of Uniqueness
 
-Random suffix giảm xác suất trùng nhưng không thay thế kiểm tra API. Với dịch vụ có namespace toàn cầu, vẫn có thể xảy ra collision. Provider/API sẽ trả lỗi nếu tên đã được sử dụng.
+A random suffix lowers collision probability but does not replace API checks. In globally scoped namespaces, collisions can still happen. The provider/API will return an error if the name is already taken.
 
-Nếu collision xảy ra, cần tạo suffix mới theo quy trình có kiểm soát, xem xét state và plan rồi chạy lại. Không sửa state thủ công để ép tên đã bị chiếm.
+If a collision occurs, generate a new suffix via a controlled process, review state and plan, and re-run. Never edit state manually to force an already-claimed name.
 
-## 3. Khi nào cần create before destroy?
+## 3. When Is Create-Before-Destroy Needed?
 
-Terraform có thể thay thế resource khi một thuộc tính không thể cập nhật tại chỗ, provider đánh dấu thuộc tính ForceNew, hoặc dependency khiến resource cần được tạo lại.
+Terraform may replace a resource when an attribute cannot be updated in place, when the provider marks an attribute ForceNew, or when a dependency forces recreation.
 
-Lifecycle rule:
+The lifecycle rule:
 
 ~~~hcl
 lifecycle {
@@ -150,31 +150,31 @@ lifecycle {
 }
 ~~~
 
-yêu cầu Terraform ưu tiên tạo resource thay thế trước khi hủy resource cũ.
+instructs Terraform to prioritize creating the replacement resource before destroying the old resource.
 
-### 3.1. Thứ tự mặc định và thứ tự tạo trước hủy sau
+### 3.1. Default Order vs. Create-Before-Destroy Order
 
-Giả sử thay đổi một thuộc tính khiến resource phải replacement.
+Suppose an attribute change forces resource replacement.
 
-**Thứ tự mặc định:**
-
-~~~mermaid
-flowchart LR
-    A["Destroy resource cũ"] --> B["Create resource mới"]
-~~~
-
-**Khi bật create_before_destroy:**
+**Default order:**
 
 ~~~mermaid
 flowchart LR
-    A["Create resource mới"] --> B["Kiểm tra dependency / chuyển traffic"] --> C["Destroy resource cũ"]
+    A["Destroy old resource"] --> B["Create new resource"]
 ~~~
 
-Terraform điều khiển thứ tự thao tác trong dependency graph. Bước chuyển traffic hoặc kiểm tra health thường cần được thiết kế bằng resource/service riêng hoặc quy trình triển khai của ứng dụng; lifecycle rule tự nó không tạo ra bước chuyển traffic.
+**When `create_before_destroy` is enabled:**
 
-### 3.2. Gắn lifecycle vào resource cần thay thế
+~~~mermaid
+flowchart LR
+    A["Create new resource"] --> B["Verify dependencies / shift traffic"] --> C["Destroy old resource"]
+~~~
 
-Ví dụ EC2 instance có thể cần replacement khi AMI thay đổi:
+Terraform controls operation ordering within the dependency graph. Shifting traffic or checking health typically must be designed using separate resources/services or application deployment procedures; the lifecycle rule alone does not create a traffic-shifting step.
+
+### 3.2. Attaching the Lifecycle Rule to a Resource Requiring Replacement
+
+Example of an EC2 instance that may need replacement when the AMI changes:
 
 ~~~hcl
 resource "aws_instance" "application" {
@@ -192,31 +192,31 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Trong lúc replacement, hai instance có thể cùng tồn tại. Điều này hữu ích nếu hệ thống có đủ quota và ứng dụng có thể phục vụ từ cả hai instance. Nhưng nếu instance name chỉ là tag, việc trùng tag không nhất thiết gây lỗi; hãy dùng instance ID hoặc suffix để quan sát rõ hai phiên bản.
+During replacement, two instances can coexist. This works well if the system has sufficient quota and the application can serve from both instances. Note that if the instance name is just a tag, duplicate tags do not necessarily cause an error; use instance IDs or suffixes to distinguish the two versions clearly.
 
-### 3.3. Lifecycle rule áp dụng cho replacement
+### 3.3. The Lifecycle Rule Applies Only to Replacements
 
-`create_before_destroy` không tạo một bản sao mới ở mọi lần apply. Nó ảnh hưởng tới thứ tự khi Terraform cần thay thế resource. Nếu thuộc tính thay đổi được cập nhật tại chỗ theo provider, có thể không có replacement.
+`create_before_destroy` does not create a duplicate on every apply. It affects ordering only when Terraform must replace the resource. If the modified attribute updates in place according to the provider, no replacement occurs.
 
-Luôn đọc plan để biết provider đang đề xuất update in-place hay destroy/create.
+Always read the plan to see whether the provider proposes an in-place update or destroy/create.
 
-### 3.4. Không bảo đảm zero downtime
+### 3.4. Does Not Guarantee Zero Downtime
 
-Tạo resource mới trước giúp giảm khoảng trống giữa hai phiên bản, nhưng không tự bảo đảm dịch vụ không gián đoạn. Còn cần:
+Creating the new resource first reduces the gap between two versions, but does not by itself guarantee uninterrupted service. You still need:
 
-- Resource mới đã sẵn sàng và health check đạt.
-- Load balancer hoặc service discovery chuyển traffic đúng lúc.
-- Session, connection và dữ liệu được xử lý phù hợp.
-- Dependency downstream có thể dùng đồng thời hai phiên bản.
-- Có bước xác nhận trước khi xóa resource cũ.
+- The new resource to be ready and passing health checks.
+- The load balancer or service discovery to shift traffic at the right time.
+- Sessions, connections, and data handled appropriately.
+- Downstream dependencies able to operate with both versions concurrently.
+- A verification step before deleting the old resource.
 
-Với database, volume hoặc resource giữ dữ liệu, cần kế hoạch migration riêng.
+For databases, volumes, or stateful resources, a separate migration plan is required.
 
-## 4. Tên duy nhất để hai phiên bản cùng tồn tại
+## 4. Unique Names So Two Versions Can Coexist
 
-Nếu provider yêu cầu tên duy nhất, dùng cùng một tên cho resource cũ và mới sẽ khiến create-before-destroy thất bại. Phải tạo tên mới cho phiên bản mới.
+If the provider requires unique names, using the same name for old and new resources causes create-before-destroy to fail. A new name must be generated for the new version.
 
-### 4.1. Ví dụ bucket có tên mới khi release thay đổi
+### 4.1. Example: Bucket Receiving a New Name When Release Changes
 
 ~~~hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -233,44 +233,44 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ~~~
 
-Khi `release_id` thay đổi, suffix của `random_id.name_suffix` thay đổi, làm `local.remote_name` có tên mới. Terraform có thể tạo bucket mới trước khi xóa bucket cũ.
+When `release_id` changes, `random_id.name_suffix`'s suffix changes, giving `local.remote_name` a new name. Terraform can create the new bucket before deleting the old bucket.
 
-Ví dụ này chỉ minh họa vòng đời tên. Bucket cũ có thể chứa object; việc tạo bucket mới không tự sao chép dữ liệu, policy, notification hoặc lifecycle configuration từ bucket cũ. Cần migration/copy và chuyển consumer trước khi xóa bucket cũ. Với S3, bucket còn object thường không thể xóa nếu chưa làm rỗng; chỉ xóa object sau khi đã xác nhận retention, backup và migration. Không bật force_destroy một cách tùy tiện để làm replacement thành công.
+This example illustrates only the naming lifecycle. The old bucket may contain objects; creating a new bucket does not automatically copy data, policies, notifications, or lifecycle configurations from the old bucket. Migration/copying and switching consumers are required before deleting the old bucket. With S3, non-empty buckets usually cannot be deleted until emptied; delete objects only after confirming retention, backups, and migration. Do not blindly enable `force_destroy` just to make replacement succeed.
 
-### 4.2. Tên versioned hoặc blue/green
+### 4.2. Versioned or Blue/Green Names
 
-Một số hệ thống dùng hai slot tên cố định:
+Some systems use two fixed name slots:
 
 ~~~text
 service-blue
 service-green
 ~~~
 
-Tại mỗi lần phát hành, slot không hoạt động được cập nhật trước, sau đó traffic chuyển sang slot mới. Cách này cần quản lý trạng thái active slot rõ ràng và có đủ capacity cho cả hai slot.
+On each release, the inactive slot is updated first, then traffic shifts to the new slot. This pattern requires explicitly tracking the active slot state and maintaining enough capacity for both slots.
 
-Nếu dùng slot cố định, phải tránh việc Terraform cố tạo slot đang tồn tại khi old resource chưa được giải phóng. Có thể dùng resource identity và state phù hợp cho từng slot.
+When using fixed slots, avoid having Terraform attempt to create an already-existing slot before the old resource has been released. Assign distinct resource identities and state appropriate for each slot.
 
-### 4.3. Tách tên resource và endpoint ổn định
+### 4.3. Decoupling Resource Names from Stable Endpoints
 
-Consumer không nên phụ thuộc trực tiếp vào tên versioned của backend nếu có thể. Dùng load balancer, DNS alias, service discovery hoặc một endpoint ổn định để chuyển từ resource cũ sang mới.
+Consumers should avoid depending directly on versioned backend names when possible. Use load balancers, DNS aliases, service discovery, or a stable endpoint to transition from old to new resources.
 
-Quy trình thường gồm:
+A typical workflow includes:
 
-1. Tạo resource mới với tên/version mới.
-2. Cấu hình và kiểm tra health.
-3. Chuyển endpoint/traffic.
-4. Quan sát hoạt động.
-5. Thu hồi resource cũ.
+1. Create the new resource with a new name/version.
+2. Configure and verify health.
+3. Switch the endpoint/traffic.
+4. Observe operation.
+5. Retire the old resource.
 
-Terraform có thể quản lý các thành phần của luồng này, nhưng cần biểu diễn dependency và điều kiện readiness phù hợp.
+Terraform can manage components of this flow, provided dependencies and readiness conditions are properly modeled.
 
-## 5. Hiểu dependency graph khi tạo trước hủy sau
+## 5. Understanding the Dependency Graph During Create-Before-Destroy
 
-Terraform xây dựng dependency graph từ tham chiếu trong cấu hình và các quan hệ explicit dependency. Graph quyết định thứ tự create, update và destroy.
+Terraform builds a dependency graph from configuration references and explicit dependency declarations. The graph determines create, update, and destroy order.
 
-### 5.1. Dependency giữa resource
+### 5.1. Dependencies Between Resources
 
-Ví dụ instance tham chiếu subnet:
+Example of an instance referencing a subnet:
 
 ~~~hcl
 resource "aws_instance" "application" {
@@ -279,33 +279,33 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Terraform biết instance phụ thuộc subnet qua reference. Khi tạo, subnet phải tồn tại trước instance. Khi destroy, thứ tự thường đảo lại để xóa instance trước subnet.
+Terraform knows the instance depends on the subnet via the reference. On creation, the subnet must exist before the instance. On destruction, the order normally reverses so the instance is deleted before the subnet.
 
-### 5.2. Propagation của create_before_destroy
+### 5.2. Propagation of `create_before_destroy`
 
-Khi một resource bật `create_before_destroy`, Terraform có thể lan truyền hành vi này tới dependency của nó để giữ đúng thứ tự graph. Điều này giúp tránh việc dependency bị xóa trước khi resource mới phụ thuộc vào nó được tạo.
+When a resource enables `create_before_destroy`, Terraform can propagate that behavior to its dependencies to preserve valid graph ordering. This prevents a dependency from being deleted before a new resource depending on it is created.
 
-Sự lan truyền có thể ảnh hưởng tới thứ tự replacement của các resource liên quan. Không nên bật lifecycle một cách máy móc ở mọi resource; đọc plan graph và đánh giá cả dependency.
+This propagation can affect the replacement order of related resources. Do not enable lifecycle rules mechanically on every resource; inspect the plan graph and evaluate dependencies as a whole.
 
-### 5.3. Dependency cycle
+### 5.3. Dependency Cycles
 
-Nếu hai resource phụ thuộc vòng tròn, Terraform không thể xác định thứ tự an toàn. Lifecycle rule không giải quyết được dependency cycle. Cần thiết kế lại graph, tách resource, dùng output/data source hoặc tạo bước triển khai riêng.
+If two resources depend on each other circularly, Terraform cannot determine a safe ordering. Lifecycle rules cannot resolve dependency cycles. You must redesign the graph, split resources, use outputs/data sources, or introduce separate deployment steps.
 
-### 5.4. depends_on không thay thế readiness check
+### 5.4. `depends_on` Does Not Replace Readiness Checks
 
-`depends_on` yêu cầu thứ tự giữa các resource/module nhưng không chứng minh dịch vụ đã sẵn sàng về mặt ứng dụng. Một VM có thể đã được tạo nhưng service bên trong chưa khởi động hoặc chưa qua health check.
+`depends_on` enforces ordering between resources/modules, but does not prove a service is application-ready. A VM may be created while the service inside has not yet started or passed health checks.
 
-Dùng health check, deployment controller hoặc pipeline validation để xác nhận readiness trước khi chuyển traffic và destroy phiên bản cũ.
+Use health checks, deployment controllers, or pipeline validations to verify readiness before shifting traffic and destroying the old version.
 
-## 6. Giới hạn dung lượng bằng input validation
+## 6. Constraining Capacity with Input Validation
 
-Dung lượng storage và compute capacity cần có giới hạn hợp lý. Module nên khai báo min/max, đơn vị và quy tắc số nguyên nếu provider yêu cầu.
+Storage capacity and compute capacity need sensible bounds. Modules should declare min/max limits, units, and integer rules if required by the provider.
 
-### 6.1. Giới hạn dung lượng volume
+### 6.1. Limiting Volume Size
 
 ~~~hcl
 variable "volume_size_gib" {
-  description = "Dung lượng EBS volume tính theo GiB"
+  description = "EBS volume size in GiB"
   type        = number
   default     = 20
 
@@ -314,14 +314,14 @@ variable "volume_size_gib" {
       var.volume_size_gib <= 100 &&
       var.volume_size_gib == floor(var.volume_size_gib)
 
-    error_message = "volume_size_gib phải là số nguyên từ 8 đến 100 GiB."
+    error_message = "volume_size_gib must be an integer between 8 and 100 GiB."
   }
 }
 ~~~
 
-Giới hạn ví dụ phải được điều chỉnh theo loại volume, account quota và yêu cầu lab. Phân biệt GB với GiB vì dịch vụ và giao diện có thể dùng đơn vị khác nhau.
+Example limits should be tuned to volume type, account quotas, and lab requirements. Distinguish GB from GiB because services and UIs may use different units.
 
-### 6.2. Giới hạn số lượng resource
+### 6.2. Limiting Resource Count
 
 ~~~hcl
 variable "node_count" {
@@ -333,16 +333,16 @@ variable "node_count" {
       var.node_count <= 3 &&
       var.node_count == floor(var.node_count)
 
-    error_message = "node_count phải là số nguyên từ 1 đến 3."
+    error_message = "node_count must be an integer between 1 and 3."
   }
 }
 ~~~
 
-Số lượng node không chỉ ảnh hưởng chi phí mà còn ảnh hưởng quota instance, IP, disk và network interface.
+Node count impacts not only cost, but also instance, IP, disk, and network interface quotas.
 
-### 6.3. Kiểm tra capacity giữa nhiều input
+### 6.3. Validating Capacity Across Multiple Inputs
 
-Có thể kiểm tra tổng dung lượng dự kiến dựa trên số lượng volume và kích thước mỗi volume:
+You can check total projected capacity based on volume count and per-volume size:
 
 ~~~hcl
 variable "volume_count" {
@@ -350,7 +350,7 @@ variable "volume_count" {
 
   validation {
     condition     = var.volume_count >= 1 && var.volume_count <= 5 && var.volume_count == floor(var.volume_count)
-    error_message = "volume_count phải là số nguyên từ 1 đến 5."
+    error_message = "volume_count must be an integer between 1 and 5."
   }
 }
 
@@ -359,7 +359,7 @@ variable "volume_size_gib" {
 
   validation {
     condition     = var.volume_size_gib >= 8 && var.volume_size_gib <= 100
-    error_message = "volume_size_gib phải từ 8 đến 100 GiB."
+    error_message = "volume_size_gib must be between 8 and 100 GiB."
   }
 }
 
@@ -373,9 +373,9 @@ locals {
 }
 ~~~
 
-Nếu cần kiểm tra tổng dung lượng so với budget input, có thể đặt điều kiện ở một variable validation hỗ trợ tham chiếu biến khác (Terraform 1.9.0 trở lên) hoặc precondition tại resource/module phù hợp.
+If you need to validate total capacity against a budget input, place the check in a variable validation that supports cross-variable references (Terraform 1.9.0 and later) or in an appropriate resource/module `precondition`.
 
-Ví dụ precondition ở resource:
+Example resource precondition:
 
 ~~~hcl
 resource "aws_ebs_volume" "data" {
@@ -387,123 +387,123 @@ resource "aws_ebs_volume" "data" {
   lifecycle {
     precondition {
       condition     = local.requested_storage_gib <= var.max_lab_storage_gib
-      error_message = "Tổng dung lượng volume vượt giới hạn lab."
+      error_message = "Total volume size exceeds lab limit."
     }
   }
 }
 ~~~
 
-Trong thực tế, cần xác minh precondition phù hợp với cấu trúc resource và phiên bản Terraform của module. Mục tiêu là chặn tổng capacity trước khi tạo các volume.
+In practice, verify the precondition suits the resource structure and Terraform version of the module. The goal is to block excessive total capacity before creating volumes.
 
-### 6.4. Validation không thay thế quota của cloud
+### 6.4. Validation Does Not Replace Cloud Quotas
 
-Input validation chỉ kiểm tra các giá trị trong module. Nó không biết account đã dùng bao nhiêu quota, có bao nhiêu volume đang chạy hoặc service limit hiện tại là bao nhiêu.
+Input validation checks only values passed into the module. It does not know how much quota the account has already consumed, how many volumes are currently running, or current service limits.
 
-Kết hợp:
+Combine:
 
-- Validation ở module.
-- Policy trên plan.
-- Quota/service limit ở provider.
-- Kiểm tra inventory và capacity hiện tại.
-- Approval khi vượt ngưỡng.
+- Module-level validation.
+- Policy checks on plans.
+- Provider quotas/service limits.
+- Current inventory and capacity checks.
+- Approvals when thresholds are exceeded.
 
-## 7. Tính headroom cho giai đoạn overlap
+## 7. Calculating Headroom for the Overlap Period
 
-Khi tạo trước hủy sau, old và new resource có thể cùng tồn tại. Capacity phải đủ cho tổng hai phiên bản trong thời gian chuyển đổi.
+During create-before-destroy, old and new resources may coexist. Capacity must accommodate the sum of both versions during the transition.
 
-### 7.1. Công thức capacity cơ bản
+### 7.1. Basic Capacity Formula
 
 \[
 C_{\text{peak}} = C_{\text{old}} + C_{\text{new}} + C_{\text{other}}
 \]
 
-Trong đó:
+Where:
 
-- `C_old` là dung lượng resource cũ đang chiếm.
-- `C_new` là dung lượng resource mới cần tạo.
-- `C_other` là capacity đang được các workload khác sử dụng.
+- `C_old` is the capacity occupied by old resources.
+- `C_new` is the capacity of new resources to be created.
+- `C_other` is capacity already used by other workloads.
 
-Điều kiện cơ bản:
+Basic condition:
 
 \[
 C_{\text{peak}} \leq Q_{\text{limit}}
 \]
 
-`Q_limit` là quota tổng được cấp trong phạm vi account/region/zone. `C_other` đã tính phần capacity mà workload khác đang sử dụng, vì vậy so sánh peak demand với giới hạn tổng.
+`Q_limit` is the total granted quota within the account/region/zone scope. `C_other` already includes capacity used by other workloads, so compare peak demand against the total limit.
 
-### 7.2. Ví dụ volume
+### 7.2. Volume Example
 
-Một lab đang dùng hai volume 40 GiB. Khi thay thế cả hai volume theo cách tạo trước hủy sau, peak demand có thể là bốn volume và 160 GiB, chưa tính snapshot hoặc volume khác trong account.
+A lab currently uses two 40 GiB volumes. When replacing both volumes using create-before-destroy, peak demand may reach four volumes and 160 GiB, not counting snapshots or other volumes in the account.
 
-Nếu quota còn lại chỉ cho phép thêm một volume, replacement có thể thất bại dù cấu hình mới hợp lệ về mặt HCL.
+If remaining quota only allows one more volume, replacement may fail even though the new configuration is valid HCL.
 
-### 7.3. Capacity không chỉ là dung lượng
+### 7.3. Capacity Is Not Only Storage Size
 
-Một resource có thể tiêu thụ nhiều quota:
+A single resource can consume multiple quotas:
 
-- Số lượng instance.
+- Instance count.
 - vCPU quota.
-- RAM hoặc accelerator.
-- Số lượng disk và tổng GiB.
-- IOPS và throughput.
-- IP address và network interface.
-- Load balancer, target và listener.
-- Database instance count và storage.
-- Snapshot count và snapshot storage.
+- RAM or accelerators.
+- Disk count and total GiB.
+- IOPS and throughput.
+- IP addresses and network interfaces.
+- Load balancers, targets, and listeners.
+- Database instance count and storage.
+- Snapshot count and snapshot storage.
 
-Cần tính đúng dimension bị giới hạn. Có đủ GiB không có nghĩa còn đủ IOPS hoặc số lượng volume.
+Account for the constrained dimension accurately. Having enough GiB does not mean you have enough IOPS or volume count.
 
-### 7.4. Chừa headroom cho hoạt động bình thường
+### 7.4. Reserve Headroom for Normal Operations
 
-Không sử dụng 100% quota làm mục tiêu vận hành. Chừa capacity cho scaling, recovery, replacement và những workload khác. Headroom cần được định nghĩa theo môi trường và mức biến động dự kiến.
+Do not operate at 100% quota utilization as a target. Leave capacity headroom for scaling, recovery, replacement, and other workloads. Headroom should be defined per environment and expected variability.
 
-## 8. Quản lý dung lượng storage theo đặc tính dịch vụ
+## 8. Managing Storage Capacity by Service Characteristics
 
-Các loại storage có quy tắc thay đổi capacity khác nhau. Không áp dụng cùng một giả định cho block storage, object storage và database storage.
+Different storage types have different capacity scaling rules. Do not apply the same assumptions to block storage, object storage, and database storage.
 
-### 8.1. Block storage
+### 8.1. Block Storage
 
-Block volume thường có kích thước và performance configuration riêng. Một số dịch vụ hỗ trợ tăng dung lượng tại chỗ nhưng không hỗ trợ giảm; một số thay đổi loại volume hoặc zone có thể yêu cầu replacement.
+Block volumes typically have dedicated size and performance configurations. Some services support increasing size in place without supporting decreases; changing volume type or zone may require replacement.
 
-Trước khi thay đổi:
+Before changing:
 
-- Kiểm tra size range và increment.
-- Kiểm tra khả năng online modification.
-- Xác định có cần filesystem resize bên trong VM không.
-- Kiểm tra IOPS/throughput quota.
-- Xác định snapshot/backup trước migration.
-- Xem plan để biết update hay replacement.
+- Check size ranges and increments.
+- Check online modification support.
+- Determine if an OS-level filesystem resize is needed inside the VM.
+- Check IOPS/throughput quotas.
+- Define pre-migration snapshots/backups.
+- Read the plan to see whether it is an update or replacement.
 
-### 8.2. Object storage
+### 8.2. Object Storage
 
-Object storage thường không khai báo capacity cố định như block volume. Chi phí phụ thuộc số object, tổng byte, request, replication, lifecycle và data transfer.
+Object storage usually does not declare fixed capacity like block volumes. Costs depend on object count, total bytes, requests, replication, lifecycle transitions, and data transfer.
 
-Giới hạn cần đặt ở tầng ứng dụng, policy, quota hoặc budget. Terraform có thể quản lý bucket, lifecycle và policy, nhưng không phải lúc nào cũng giới hạn được tổng dung lượng object theo cách đơn giản.
+Limits must be set at the application layer, policies, quotas, or budgets. Terraform can manage buckets, lifecycles, and policies, though it cannot always cap total object size in a simple declarative way.
 
-### 8.3. Database storage
+### 8.3. Database Storage
 
-Database managed có thể tách storage, IOPS, backup retention và instance class. Tăng storage có thể được hỗ trợ tại chỗ; giảm storage có thể yêu cầu migration sang instance mới.
+Managed databases may separate storage, IOPS, backup retention, and instance class. Increasing storage may be supported in place; shrinking storage may require migrating to a new instance.
 
-Khi replacement database:
+When replacing a database:
 
-- Xác định downtime chấp nhận được.
-- Backup và restore test.
-- Replication hoặc migration dữ liệu.
-- Endpoint cutover.
-- Connection drain và rollback.
-- Retention của database cũ.
+- Define acceptable downtime.
+- Back up and test restores.
+- Replicate or migrate data.
+- Cut over endpoints.
+- Drain connections and plan rollback.
+- Define retention of the old database.
 
-Không bật create-before-destroy cho database chỉ vì muốn tránh downtime. Hai database cùng chạy không đồng nghĩa dữ liệu được đồng bộ.
+Never enable create-before-destroy on a database just to avoid downtime. Two databases running side-by-side do not mean data is synchronized.
 
-### 8.4. Snapshot và backup cũng tiêu thụ capacity
+### 8.4. Snapshots and Backups Also Consume Capacity
 
-Snapshot có thể tiếp tục tính phí sau khi volume bị xóa. Đặt retention và cleanup policy riêng; không xóa backup chỉ để giảm cost nếu chưa xác nhận yêu cầu khôi phục và retention.
+Snapshots may continue incurring charges after the source volume is deleted. Define separate retention and cleanup policies; do not delete backups just to cut costs without confirming recovery and retention requirements.
 
-## 9. Ví dụ tạo volume mới trước khi thu hồi volume cũ
+## 9. Example: Creating a New Volume Before Retiring the Old Volume
 
-Giả sử một ứng dụng cần thay volume vì thuộc tính bất biến như availability zone thay đổi. Hai volume có thể cùng tồn tại tạm thời, nhưng dữ liệu cần được sao chép hoặc phục hồi sang volume mới.
+Suppose an application needs to replace a volume because an immutable attribute such as availability zone changed. Two volumes can temporarily coexist, while data must be copied or restored to the new volume.
 
-Ví dụ resource:
+Example resource:
 
 ~~~hcl
 resource "aws_ebs_volume" "data" {
@@ -522,43 +522,43 @@ resource "aws_ebs_volume" "data" {
 }
 ~~~
 
-Lifecycle rule chỉ điều khiển thứ tự tạo và hủy volume. Nó không tự detach volume cũ, copy filesystem, mount volume mới hoặc bảo đảm dữ liệu nhất quán. Các bước migration cần được thiết kế riêng, có backup và kiểm tra dữ liệu.
+The lifecycle rule controls only the order of volume creation and destruction. It does not automatically detach the old volume, copy the filesystem, mount the new volume, or guarantee data consistency. Migration steps must be designed separately with backups and data verification.
 
-Nếu tên tag cần phân biệt hai volume trong thời gian overlap, có thể thêm generation/release suffix vào tag Name. Volume ID vẫn là định danh remote duy nhất.
+If tag names need to distinguish the two volumes during overlap, add a generation/release suffix to the `Name` tag. The volume ID remains the unique remote identifier.
 
-## 10. Giới hạn replacement trong các tình huống không thể cùng tồn tại
+## 10. Limiting Replacement When Coexistence Is Impossible
 
-Có resource không thể tạo hai phiên bản đồng thời vì tên cố định, singleton constraint hoặc quota. Trong trường hợp đó, create-before-destroy có thể không khả thi.
+Some resources cannot have two versions created simultaneously due to fixed names, singleton constraints, or quotas. In such cases, create-before-destroy may not be viable.
 
-### 10.1. Tên cố định không thể đổi
+### 10.1. Fixed Names That Cannot Change
 
-Ví dụ một DNS record hoặc resource có identifier cố định trong parent scope. Nếu API từ chối hai resource cùng tên, Terraform không thể tạo bản mới trước khi bản cũ bị xóa.
+For example, a DNS record or a resource with a fixed identifier in its parent scope. If the API rejects two resources with the same name, Terraform cannot create the new version before deleting the old one.
 
-Lựa chọn:
+Options:
 
-- Thiết kế tên versioned nếu dịch vụ hỗ trợ.
-- Tách endpoint ổn định khỏi resource versioned.
-- Dùng blue/green slot.
-- Chấp nhận destroy-before-create với downtime có kế hoạch.
-- Thực hiện migration qua một bước trung gian.
+- Design versioned names if the service supports them.
+- Decouple a stable endpoint from versioned resources.
+- Use blue/green slots.
+- Accept destroy-before-create with planned downtime.
+- Migrate through an intermediate step.
 
-### 10.2. Singleton resource
+### 10.2. Singleton Resources
 
-Một số resource chỉ cho phép một đối tượng trong account hoặc parent. Không thể có old/new đồng thời. Lifecycle rule không thể thay đổi giới hạn của API.
+Some resources allow only a single object within an account or parent. Old and new cannot coexist simultaneously. Lifecycle rules cannot override API limits.
 
-Cần xác định trước khi triển khai và ghi rõ chiến lược thay thế trong runbook.
+Identify these beforehand and document the replacement strategy in the runbook.
 
-### 10.3. Quota không đủ
+### 10.3. Insufficient Quota
 
-Nếu quota không đủ cho overlap, có thể xin tăng quota, giảm kích thước, thay đổi batch hoặc chọn migration có downtime. Không tự động tắt create-before-destroy chỉ để plan thành công nếu điều đó làm thay đổi yêu cầu availability mà chưa được phê duyệt.
+If quota is insufficient for overlap, request a quota increase, reduce sizes, batch changes, or choose a migration with downtime. Never automatically turn off `create_before_destroy` just to make a plan pass if doing so alters availability requirements without approval.
 
-## 11. Kết hợp create_before_destroy với các lifecycle rule khác
+## 11. Combining `create_before_destroy` with Other Lifecycle Rules
 
-Terraform có các lifecycle meta-argument khác như `prevent_destroy`, `ignore_changes`, `replace_triggered_by` và precondition/postcondition.
+Terraform provides other lifecycle meta-arguments such as `prevent_destroy`, `ignore_changes`, `replace_triggered_by`, and `precondition`/`postcondition`.
 
-### 11.1. prevent_destroy
+### 11.1. `prevent_destroy`
 
-`prevent_destroy` chặn kế hoạch destroy resource khi rule còn được khai báo trong cấu hình.
+`prevent_destroy` blocks plans from destroying a resource while the rule remains declared in configuration.
 
 ~~~hcl
 resource "aws_s3_bucket" "important_data" {
@@ -570,192 +570,192 @@ resource "aws_s3_bucket" "important_data" {
 }
 ~~~
 
-Nếu replacement cần destroy object cũ, prevent_destroy có thể làm plan thất bại. Chỉ dùng cho resource cần bảo vệ khỏi thao tác xóa và hiểu rõ quy trình migration. Bỏ resource block khỏi cấu hình cũng có thể làm mất cơ chế bảo vệ này, nên cần thêm IAM/policy và backup.
+If a replacement must destroy the old object, `prevent_destroy` causes the plan to fail. Use it only for resources needing protection against deletion and with a clear migration procedure. Removing the resource block from configuration can also remove this protection, so combine it with IAM/policies and backups.
 
-### 11.2. ignore_changes
+### 11.2. `ignore_changes`
 
-`ignore_changes` bỏ qua một số thay đổi thuộc tính trong diff. Nó không phải cách giải quyết quota hoặc collision tên và có thể che drift quan trọng.
+`ignore_changes` ignores specified attribute changes in diffs. It is not a solution for quotas or name collisions and can hide critical drift.
 
-Dùng khi có thuộc tính được một hệ thống khác quản lý theo thiết kế rõ ràng. Ghi lý do và review định kỳ.
+Use it only when an attribute is intentionally managed by another system by design. Document the rationale and review periodically.
 
-### 11.3. replace_triggered_by
+### 11.3. `replace_triggered_by`
 
-`replace_triggered_by` có thể yêu cầu resource replacement khi một resource hoặc attribute liên quan thay đổi. Khi dùng với create-before-destroy, cần tính capacity cho replacement và xác định resource nào sẽ được tạo lại.
+`replace_triggered_by` forces resource replacement when a related resource or attribute changes. When combined with `create_before_destroy`, calculate capacity for the replacement and identify which resources will be recreated.
 
-Không dùng trigger thay thế nếu thay đổi chỉ cần update in-place.
+Do not trigger replacement if the change only requires an in-place update.
 
-### 11.4. Preconditions và postconditions
+### 11.4. Preconditions and Postconditions
 
-Precondition có thể chặn thao tác nếu điều kiện đầu vào hoặc capacity chưa đáp ứng. Postcondition có thể kiểm tra thuộc tính sau khi resource được tạo/đọc.
+Preconditions can block operations if input or capacity requirements are unmet. Postconditions can verify attributes after a resource is created/read.
 
-Các điều kiện này bổ sung cho quota và policy; chúng không tự truy vấn mọi service quota nếu cấu hình không có data source hoặc cơ chế kiểm tra tương ứng.
+These conditions complement quotas and policies; they do not automatically query all service quotas unless configuration includes corresponding data sources or checks.
 
-## 12. Review Terraform plan khi có replacement
+## 12. Reviewing a Terraform Plan with Replacements
 
-Trước khi apply, đọc kỹ plan để xác định resource nào bị thay thế và lý do.
+Before applying, inspect the plan carefully to identify which resources are being replaced and why.
 
-### 12.1. Nhận biết replacement
+### 12.1. Identifying Replacements
 
-Terraform plan thường đánh dấu resource sẽ bị destroy/create hoặc replacement. Kiểm tra:
+Terraform plans typically mark resources slated for destroy/create or replacement. Check:
 
 - Resource address.
-- Thuộc tính gây replacement.
-- Remote name/identifier cũ và mới.
-- Thứ tự create/destroy.
-- Dependency bị ảnh hưởng.
-- Dữ liệu có cần migration không.
-- Capacity peak và quota.
-- Chi phí trong thời gian overlap.
+- Attribute forcing replacement.
+- Old and new remote names/identifiers.
+- Create/destroy ordering.
+- Affected dependencies.
+- Whether data needs migration.
+- Peak capacity and quotas.
+- Costs during the overlap window.
 
-Không chỉ nhìn ký hiệu replacement; cần hiểu provider và API đang yêu cầu điều gì.
+Do not look solely at replacement symbols; understand what the provider and API are requiring.
 
-### 12.2. Kiểm tra uniqueness
+### 12.2. Checking Uniqueness
 
-Với resource có tên duy nhất:
+For resources requiring unique names:
 
-- Tên mới có khác tên cũ không?
-- Tên có đúng quy tắc ký tự và độ dài không?
-- Có thể collision với resource ngoài state không?
-- Suffix có ổn định giữa plan và apply không?
-- Resource consumer có thể chuyển sang tên mới không?
+- Is the new name different from the old name?
+- Does the name meet character and length rules?
+- Could it collide with resources outside state?
+- Does the suffix remain stable between plan and apply?
+- Can consumers switch to the new name?
 
-### 12.3. Kiểm tra capacity và quota
+### 12.3. Checking Capacity and Quotas
 
-Tính peak demand trong lúc hai phiên bản cùng tồn tại. Kiểm tra quota ở đúng account, region, zone và service. Nếu quota cần tăng, phải có kết quả xác nhận trước khi apply.
+Calculate peak demand while both versions coexist. Check quotas in the exact account, region, zone, and service. If a quota increase is required, obtain confirmation before applying.
 
-### 12.4. Kiểm tra dữ liệu và rollback
+### 12.4. Checking Data and Rollback
 
-Với resource giữ dữ liệu, xác định:
+For data-holding resources, verify:
 
-- Backup/snapshot có tồn tại và restore được không?
-- Data migration thực hiện ở bước nào?
-- Có dual-write hoặc replication không?
-- Endpoint cutover ra sao?
-- Khi phiên bản mới lỗi, có thể quay về bản cũ không?
-- Khi nào được phép xóa bản cũ?
+- Do backups/snapshots exist and are they restorable?
+- At which step does data migration occur?
+- Is dual-write or replication active?
+- How does endpoint cutover work?
+- If the new version fails, can you revert to the old version?
+- When is deleting the old version permitted?
 
-Terraform replacement không tự tạo rollback cho dữ liệu ứng dụng.
+Terraform replacement does not automatically provide rollback for application data.
 
-## 13. Đưa guardrail vào CI/CD
+## 13. Embedding Guardrails in CI/CD
 
-Pipeline có thể kiểm tra naming, capacity và replacement trước khi cho phép apply.
+Pipelines can validate naming, capacity, and replacements before allowing apply.
 
-### 13.1. Các kiểm tra trước plan
+### 13.1. Pre-Plan Checks
 
-- Format và validate cấu hình.
-- Validate input name, size và count.
-- Kiểm tra required provider và lock file.
-- Chọn đúng backend/state và environment.
-- Xác minh account/region identity.
+- Format and validate configuration.
+- Validate input names, sizes, and counts.
+- Verify required providers and lock file.
+- Select the proper backend/state and environment.
+- Verify account/region identity.
 
-### 13.2. Các kiểm tra sau plan
+### 13.2. Post-Plan Checks
 
-- Phát hiện replacement.
-- Tính peak capacity.
-- Kiểm tra resource type và region allowlist.
-- Xác minh tên duy nhất hoặc suffix versioned.
-- Cảnh báo chi phí overlap.
-- Kiểm tra resource có dữ liệu cần migration.
-- Yêu cầu approval cho destructive change.
+- Detect replacements.
+- Compute peak capacity.
+- Check resource type and region allowlists.
+- Verify unique names or versioned suffixes.
+- Warn on overlap costs.
+- Flag resources with data needing migration.
+- Require approval for destructive changes.
 
-### 13.3. Tách plan và apply
+### 13.3. Separating Plan and Apply
 
-Saved plan cần được review và apply đúng artifact đã duyệt. Không tạo lại plan khác sau approval nếu muốn giữ nguyên nội dung đã review.
+Saved plans must be reviewed and the exact approved artifact applied. Do not generate a new plan after approval if you want to preserve the reviewed contents.
 
-Nếu state thay đổi và plan stale, tạo plan mới và review lại. Không dùng force unlock hoặc sửa state để ép một replacement cũ chạy tiếp.
+If state changes and the plan goes stale, generate a new plan and re-review it. Never use force unlock or edit state to push an outdated replacement forward.
 
-### 13.4. Ghi metadata cho replacement
+### 13.4. Recording Metadata for Replacements
 
-Metadata có thể lưu:
+Metadata can record:
 
 - Commit SHA.
 - Resource address.
-- Old/new remote identifier.
-- Thuộc tính gây replacement.
-- Capacity trước, trong và sau replacement.
-- Quota check result.
-- Migration/backup reference.
-- Approval và người thực hiện.
+- Old/new remote identifiers.
+- Attribute triggering replacement.
+- Capacity before, during, and after replacement.
+- Quota check results.
+- Migration/backup references.
+- Approval and executor.
 
-Không đưa secret vào metadata hoặc log.
+Never include secrets in metadata or logs.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Dùng lại tên cũ khi hai resource phải cùng tồn tại
+### Reusing the Old Name When Two Resources Must Coexist
 
-API có thể từ chối tạo resource mới vì collision. Dùng tên versioned hoặc suffix duy nhất.
+The API may reject creating the new resource due to collision. Use versioned names or unique suffixes.
 
-### Suffix thay đổi mỗi lần plan
+### Suffix Changing on Every Plan
 
-Tên remote liên tục thay đổi khiến resource bị replacement không cần thiết. Dùng suffix ổn định được lưu trong state và chỉ đổi theo release/generation có chủ đích.
+Remote names continuously change, causing unnecessary resource replacements. Use a stable suffix stored in state and change it only on intentional release/generation changes.
 
-### Cho rằng create_before_destroy bảo đảm zero downtime
+### Assuming `create_before_destroy` Guarantees Zero Downtime
 
-Resource mới có thể chưa sẵn sàng hoặc traffic chưa được chuyển. Thêm health check, cutover và readiness workflow.
+The new resource might not be ready yet or traffic might not have shifted. Add health checks, cutover, and readiness workflows.
 
-### Không tính quota cho hai phiên bản
+### Failing to Account for Quota for Two Versions
 
-Resource mới có thể thất bại vì old resource vẫn chiếm capacity. Tính peak usage trước khi apply.
+Creating the new resource can fail because the old resource still occupies capacity. Calculate peak usage before applying.
 
-### Dùng lifecycle rule cho resource singleton
+### Using Lifecycle Rules on Singleton Resources
 
-API không cho phép hai resource cùng tồn tại. Chọn migration có bước trung gian hoặc downtime có kế hoạch.
+The API does not permit two resources to coexist. Choose an intermediate migration step or planned downtime.
 
-### Giảm dung lượng storage trực tiếp
+### Shrinking Storage Directly
 
-Một số dịch vụ không hỗ trợ shrink tại chỗ. Kiểm tra khả năng resize; nếu cần replacement, lên kế hoạch copy/restore dữ liệu.
+Some services do not support in-place shrinking. Verify resize capabilities; if replacement is needed, plan data copy/restore.
 
-### Xóa resource cũ ngay sau khi tạo mới
+### Deleting the Old Resource Immediately After Creating the New One
 
-Resource mới có thể chưa health hoặc dữ liệu chưa đồng bộ. Chỉ cleanup sau khi cutover và xác nhận thành công.
+The new resource might be unhealthy or data unsynchronized. Clean up only after cutover and successful verification.
 
-### Bỏ qua resource phụ trợ
+### Ignoring Auxiliary Resources
 
-Snapshot, IP, volume attachment hoặc backup có thể còn tồn tại và tiếp tục tính phí. Kiểm tra inventory sau replacement.
+Snapshots, IPs, volume attachments, or backups may linger and continue incurring charges. Audit inventory after replacement.
 
-### Dùng prevent_destroy như backup
+### Using `prevent_destroy` as a Backup
 
-Lifecycle guard chỉ chặn một số kế hoạch Terraform. Nó không thay thế backup, IAM hoặc recovery test.
+The lifecycle guard only blocks certain Terraform plans. It does not replace backups, IAM, or recovery tests.
 
-## 15. Checklist trước khi dùng create_before_destroy
+## 15. Pre-`create_before_destroy` Checklist
 
-Trước khi bật lifecycle rule, kiểm tra:
+Before enabling the lifecycle rule, check:
 
-- [ ] Resource type có hỗ trợ hai phiên bản cùng tồn tại không?
-- [ ] Phạm vi uniqueness của tên đã được xác định.
-- [ ] Tên mới khác tên cũ nếu dịch vụ yêu cầu.
-- [ ] Naming suffix ổn định và có thể truy vết.
-- [ ] Resource address/for_each key không thay đổi ngoài chủ đích.
-- [ ] Provider có yêu cầu replacement cho thuộc tính đang đổi không?
-- [ ] Dependency graph không có cycle.
-- [ ] Dependency cần được tạo trước có đủ capacity.
-- [ ] Quota đủ cho old + new + workload khác.
-- [ ] Chi phí overlap đã được tính.
-- [ ] Có health check và traffic cutover nếu cần.
-- [ ] Dữ liệu được backup/migrate nếu resource có stateful data.
-- [ ] Resource cũ chỉ bị xóa sau khi phiên bản mới được xác nhận.
-- [ ] Plan artifact và approval gắn với đúng commit/state.
-- [ ] Có phương án xử lý khi create hoặc migration thất bại.
+- [ ] Does the resource type support two versions coexisting?
+- [ ] Is the name uniqueness scope identified?
+- [ ] Is the new name different from the old name if required by the service?
+- [ ] Is the naming suffix stable and traceable?
+- [ ] Do resource addresses/`for_each` keys stay unchanged unless intended?
+- [ ] Does the provider require replacement for the changed attribute?
+- [ ] Is the dependency graph free of cycles?
+- [ ] Do dependencies created beforehand have sufficient capacity?
+- [ ] Is quota sufficient for old + new + other workloads?
+- [ ] Are overlap costs calculated?
+- [ ] Are health checks and traffic cutover in place if needed?
+- [ ] Is data backed up/migrated if the resource holds stateful data?
+- [ ] Is the old resource deleted only after the new version is verified?
+- [ ] Are plan artifacts and approvals bound to the exact commit/state?
+- [ ] Is there a recovery plan if creation or migration fails?
 
-## 16. Checklist giới hạn dung lượng và quota
+## 16. Capacity and Quota Limit Checklist
 
-Trước khi mở rộng capacity:
+Before scaling capacity:
 
-- [ ] Đơn vị GB/GiB được ghi rõ.
-- [ ] Min/max và integer constraint được khai báo.
-- [ ] Tổng dung lượng được tính theo số lượng resource.
-- [ ] IOPS/throughput được xem xét riêng.
-- [ ] Quota được kiểm tra theo account, region và zone.
-- [ ] Headroom đủ cho replacement hoặc recovery.
-- [ ] Storage shrink có được hỗ trợ không đã xác minh.
-- [ ] Snapshot, backup và replica có giới hạn retention.
-- [ ] Cost estimate phản ánh dung lượng và thời gian overlap.
-- [ ] Policy/approval được áp dụng khi vượt ngưỡng.
+- [ ] Units (GB/GiB) are explicitly specified.
+- [ ] Min/max and integer constraints are declared.
+- [ ] Total capacity is calculated across resource counts.
+- [ ] IOPS/throughput are evaluated separately.
+- [ ] Quotas are verified per account, region, and zone.
+- [ ] Headroom covers replacement or recovery.
+- [ ] Storage shrink support is verified.
+- [ ] Snapshots, backups, and replicas have retention limits.
+- [ ] Cost estimates reflect capacity and overlap duration.
+- [ ] Policies/approvals are enforced when thresholds are exceeded.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Terraform address xác định resource trong cấu hình/state; remote name và provider ID xác định đối tượng trên dịch vụ. Khi cần hai phiên bản cùng tồn tại, tên remote phải đáp ứng phạm vi uniqueness của provider. Suffix ổn định theo release/generation giúp tránh collision và hạn chế replacement không chủ đích.
+Terraform addresses identify resources in configuration/state; remote names and provider IDs identify objects in the cloud service. When two versions must coexist, remote names must satisfy provider uniqueness scopes. Stable suffixes tied to releases/generations prevent collisions and avoid unintended replacements.
 
-`create_before_destroy` điều khiển thứ tự replacement trong dependency graph, nhưng không tự tạo zero downtime, health check, data migration hoặc traffic cutover. Cần xác minh resource có thể cùng tồn tại và quota đủ cho old + new trong giai đoạn overlap.
+`create_before_destroy` controls replacement ordering in the dependency graph, but does not automatically provide zero downtime, health checks, data migration, or traffic cutover. Verify that resources can coexist and that quotas suffice for old + new during the overlap period.
 
-Giới hạn dung lượng bằng input validation, policy và quota; phân biệt đơn vị, size, IOPS và throughput. Với storage không hỗ trợ shrink hoặc resource giữ dữ liệu, cần backup và migration riêng. Review plan để xác định replacement, tên mới, capacity peak và thứ tự dependency trước khi apply; chỉ xóa resource cũ sau khi phiên bản mới đã được kiểm chứng.
+Constrain capacity using input validation, policies, and quotas; distinguish units, sizes, IOPS, and throughput. For storage that does not support shrinking or resources holding data, plan separate backups and migrations. Review plans to confirm replacements, new names, peak capacity, and dependency ordering before applying; delete old resources only after the new version has been verified.

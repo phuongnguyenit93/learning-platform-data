@@ -1,12 +1,12 @@
-# Ràng buộc kiểu bằng enumeration, pattern, độ dài và miền giá trị
+# Constraining Types with Enumeration, Pattern, Length, and Value Ranges
 
-Khi thiết kế dịch vụ SOAP theo hướng **contract-first** với **Spring Web Services (Spring-WS)**, XSD (XML Schema Definition) là phần mô tả cấu trúc và quy tắc dữ liệu mà client và server cùng phải tuân thủ. Nếu chỉ dùng `xs:string` cho mọi mã, trạng thái và số tiền, XML có thể hợp lệ về mặt cú pháp nhưng lại mang giá trị nghiệp vụ vô nghĩa. XSD cho phép **hạn chế một kiểu đơn giản** bằng `xs:restriction` và các *facet* như `xs:enumeration`, `xs:pattern`, `xs:length`, `xs:minLength`, `xs:maxLength`, `xs:minInclusive`, `xs:maxExclusive`, `xs:totalDigits`, `xs:fractionDigits`.
+When designing SOAP services **contract-first** with **Spring Web Services (Spring-WS)**, the XSD (XML Schema Definition) describes the structure and data rules that both client and server must follow. If you use bare `xs:string` for every code, status, and amount, XML can be syntactically valid yet carry meaningless business values. XSD lets you **restrict a simple type** using `xs:restriction` and *facets* such as `xs:enumeration`, `xs:pattern`, `xs:length`, `xs:minLength`, `xs:maxLength`, `xs:minInclusive`, `xs:maxExclusive`, `xs:totalDigits`, and `xs:fractionDigits`.
 
-Bài học thuộc chương **Thiết kế XSD**, tập trung vào cách chọn facet phù hợp, kết hợp chúng thành hợp đồng XML rõ ràng, kiểm thử giá trị hợp lệ/không hợp lệ và nhận biết tác động khi hợp đồng được ánh xạ sang JAXB, endpoint, SOAP client, SOAP Fault và interceptor. Các ví dụ chủ yếu dùng **XSD 1.0** để phù hợp với những hệ thống Java/SOAP doanh nghiệp thường gặp.
+This lesson belongs to the **XSD Design** chapter and focuses on picking suitable facets, combining them into a clean XML contract, testing valid and invalid values, and understanding the impact when the contract maps to JAXB, endpoints, SOAP clients, SOAP Faults, and interceptors. Examples primarily use **XSD 1.0** to match common enterprise Java/SOAP stacks.
 
-## 1. Tại sao phải ràng buộc dữ liệu ngay trong XSD?
+## 1. Why Constrain Data Directly in the XSD?
 
-Giả sử dịch vụ tạo đơn hàng nhận request:
+Suppose an order-creation service receives a request:
 
 ```xml
 <ord:CreateOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -17,21 +17,21 @@ Giả sử dịch vụ tạo đơn hàng nhận request:
 </ord:CreateOrderRequest>
 ```
 
-Nếu tất cả trường đều là `xs:string`, một request với `quantity=abc`, `currency=XYZ` hoặc `unitPrice=-100` vẫn có thể thỏa cấu trúc XSD quá lỏng. Lập trình viên phải kiểm tra lại nhiều quy tắc ở endpoint, các client khó biết trước dữ liệu nào được chấp nhận, và lỗi tích hợp thường chỉ xuất hiện khi chạy thật.
+If all fields were `xs:string`, a request with `quantity=abc`, `currency=XYZ`, or `unitPrice=-100` would pass an overly loose XSD structure. Developers would have to re-validate every rule in the endpoint, clients would struggle to know which values are accepted, and integration bugs would surface only at runtime.
 
-Thiết kế ràng buộc hợp lý đem lại các lợi ích sau:
+Thoughtful constraint design brings these benefits:
 
-- **Hợp đồng có thể kiểm tra tự động:** đối tác có thể validate thông điệp trước khi gửi; server có thể chặn payload sai tại tầng XSD.
-- **Giảm mơ hồ giữa các ngôn ngữ:** Java, .NET và các SOAP client khác đều nhìn thấy cùng một miền giá trị và định dạng.
-- **Giúp sinh mã JAXB:** tên kiểu, kiểu dữ liệu và một số miền enumeration có thể được phản ánh vào class hoặc enum khi generate code.
-- **Thông báo lỗi sớm:** các lỗi như mã đơn sai định dạng, số lượng ngoài giới hạn hoặc trạng thái không hỗ trợ được phát hiện trước khi cập nhật dữ liệu.
-- **Tạo nền tảng cho kiểm thử tương thích:** thay đổi facet có thể làm request cũ trở nên không hợp lệ, vì vậy phải có kế hoạch versioning.
+- **Machine-checkable contract:** partners can validate messages before sending; the server can block bad payloads at the XSD layer.
+- **Less ambiguity across languages:** Java, .NET, and other SOAP clients see the exact same value domains and formats.
+- **Cleaner JAXB codegen:** type names, datatypes, and some enumerations can map into dedicated classes or enums during code generation.
+- **Early failure reporting:** malformed order IDs, out-of-range quantities, or unsupported statuses are caught before touching data stores.
+- **Foundation for compatibility testing:** modifying facets can invalidate old requests, requiring explicit versioning plans.
 
-Tuy nhiên, **XSD không thay thế tất cả kiểm tra nghiệp vụ**. Ví dụ một số tiền phù hợp `xs:decimal` và nằm trong giới hạn XSD vẫn có thể vượt hạn mức riêng của khách hàng, hoặc một đơn hàng hợp lệ về cấu trúc vẫn có thể trùng mã theo cơ sở dữ liệu.
+However, **XSD does not replace all business validation**. An amount matching `xs:decimal` within XSD bounds can still exceed a customer's credit limit, or a structurally valid order can duplicate an ID already in the database.
 
-## 2. Cơ chế `xs:simpleType` và `xs:restriction`
+## 2. Mechanism of `xs:simpleType` and `xs:restriction`
 
-*Simple type* mô tả một giá trị đơn giản như chuỗi, số, ngày tháng hoặc kiểu danh sách/union. Một **kiểu hạn chế** (*restriction type*) được xây từ kiểu cơ sở và các facet để thu hẹp tập giá trị được chấp nhận:
+A *simple type* describes a single atomic value such as a string, number, date, or list/union type. A **restricted type** builds on a base type with facets that narrow the accepted value set:
 
 ```xml
 <xs:simpleType name="QuantityType">
@@ -42,18 +42,18 @@ Tuy nhiên, **XSD không thay thế tất cả kiểm tra nghiệp vụ**. Ví d
 </xs:simpleType>
 ```
 
-Ở đây:
+Here:
 
-- `QuantityType` là tên kiểu định nghĩa trong schema hiện tại.
-- `base="xs:integer"` nói rằng giá trị phải là số nguyên theo quy tắc XSD trước khi xét miền giá trị.
-- `minInclusive=1` chấp nhận **1**; `maxInclusive=500` chấp nhận **500**.
-- Giá trị `0`, `501` và `2.5` không hợp lệ với `QuantityType`.
+- `QuantityType` is the type name defined in the current schema.
+- `base="xs:integer"` states that the value must be an integer per XSD rules before checking range bounds.
+- `minInclusive=1` accepts **1**; `maxInclusive=500` accepts **500**.
+- `0`, `501`, and `2.5` are invalid for `QuantityType`.
 
-Để sử dụng kiểu, khai báo phần tử `<xs:element name="quantity" type="ord:QuantityType"/>` trong schema có `xmlns:ord` trỏ tới `targetNamespace`. Một kiểu có tên ở cấp schema có thể được dùng cho nhiều element; một kiểu khai báo *anonymous* bên trong element chỉ dành cho vị trí đó.
+To use the type, declare `<xs:element name="quantity" type="ord:QuantityType"/>` in a schema where `xmlns:ord` points to `targetNamespace`. A named top-level type can be reused across multiple elements; an *anonymous* inline type inside an element applies only to that site.
 
 ```mermaid
 flowchart TD
-    A["Kiểu cơ sở: xs:integer"] --> B["xs:restriction"]
+    A["Base type: xs:integer"] --> B["xs:restriction"]
     B --> C["minInclusive = 1"]
     B --> D["maxInclusive = 500"]
     C --> E["QuantityType"]
@@ -62,22 +62,22 @@ flowchart TD
     E --> G["Invalid: 0, 501, 2.5"]
 ```
 
-**Phân biệt hai khái niệm:** một tài liệu XML có thể *well-formed* vì thẻ đóng mở đúng, nhưng *invalid theo XSD* vì giá trị `quantity` nằm ngoài miền cho phép. XSD validation là bước riêng sau khi parse XML.
+**Distinguish two concepts:** an XML document can be *well-formed* because its tags open and close cleanly, yet *XSD-invalid* because `quantity` falls outside the allowed range. XSD validation is a separate step after XML parsing.
 
-### 2.1. Kiểu cơ sở quyết định facet nào có ý nghĩa
+### 2.1. The Base Type Determines Which Facets Make Sense
 
-| Kiểu cơ sở | Các facet thường dùng | Mục đích |
+| Base Type | Commonly Used Facets | Purpose |
 | --- | --- | --- |
-| `xs:string`, `xs:normalizedString`, `xs:token` | `length`, `minLength`, `maxLength`, `pattern`, `enumeration` | Mã, tên, chuỗi có định dạng, nhóm giá trị hữu hạn. |
-| `xs:integer`, `xs:decimal` | `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive`, `enumeration`; riêng số thập phân còn có `totalDigits`, `fractionDigits` | Số lượng, hạn mức, giá tiền, tỷ lệ. |
-| `xs:date`, `xs:dateTime` | Các giới hạn `min*`, `max*`, `enumeration`, `pattern` nếu phù hợp | Khoảng ngày/giờ hợp lệ theo hợp đồng. |
-| `xs:token` | `enumeration`, `pattern`, độ dài | Trạng thái hoặc mã định danh không cần giữ khoảng trắng thừa. |
+| `xs:string`, `xs:normalizedString`, `xs:token` | `length`, `minLength`, `maxLength`, `pattern`, `enumeration` | Codes, names, formatted strings, finite value sets. |
+| `xs:integer`, `xs:decimal` | `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive`, `enumeration`; decimals also support `totalDigits`, `fractionDigits` | Quantities, limits, prices, rates. |
+| `xs:date`, `xs:dateTime` | `min*`, `max*` bounds, `enumeration`, `pattern` where appropriate | Valid contract date/time windows. |
+| `xs:token` | `enumeration`, `pattern`, length facets | Statuses or codes that do not need extra whitespace preserved. |
 
-Không phải facet nào cũng dùng được cho mọi kiểu. Ví dụ `maxLength` không phải cách đúng để giới hạn trị số của `xs:integer`; cần `maxInclusive`/`maxExclusive`. Ngược lại, `minInclusive` không dùng để nói tên khách phải có ít nhất hai ký tự; cần `minLength`.
+Not every facet works with every type. For instance, `maxLength` is not the right way to bound `xs:integer` values; use `maxInclusive`/`maxExclusive`. Conversely, `minInclusive` is not used to require a customer name to be at least two characters; use `minLength`.
 
-## 3. `xs:enumeration` — danh sách giá trị được phép
+## 3. `xs:enumeration` — Permitted Value Lists
 
-**Enumeration** xác định tập giá trị hữu hạn, rõ ràng. Đây là lựa chọn tự nhiên cho trạng thái đơn hàng, loại giao dịch, đơn vị tiền tệ hoặc mã hành động được hợp đồng hỗ trợ.
+An **enumeration** defines a finite, explicit list of values. It is the natural choice for order statuses, transaction types, currency codes, or supported action codes.
 
 ```xml
 <xs:simpleType name="CurrencyCodeType">
@@ -88,17 +88,17 @@ Không phải facet nào cũng dùng được cho mọi kiểu. Ví dụ `maxLen
 </xs:simpleType>
 ```
 
-| Giá trị nhận | Kết quả | Lý do |
+| Received Value | Result | Reason |
 | --- | --- | --- |
-| `VND` | Hợp lệ | Có trong danh sách. |
-| `USD` | Hợp lệ | Có trong danh sách. |
-| `EUR` | Không hợp lệ | Không nằm trong enumeration này, dù là mã tiền tệ có thật. |
-| `vnd` | Không hợp lệ | Khác chữ hoa/chữ thường với `VND`. |
-| ` VND ` | Có thể hợp lệ với kiểu cơ sở `xs:token` | `xs:token` chuẩn hóa khoảng trắng theo quy tắc `whiteSpace=collapse` trước khi đánh giá giá trị. |
+| `VND` | Valid | Present in the list. |
+| `USD` | Valid | Present in the list. |
+| `EUR` | Invalid | Not listed in this enumeration, even though it is a real currency code. |
+| `vnd` | Invalid | Case mismatch against `VND`. |
+| ` VND ` | Can be valid with base `xs:token` | `xs:token` normalizes whitespace via `whiteSpace=collapse` before value evaluation. |
 
-Vì sao nên dùng `xs:token` cho mã? Nó loại bỏ khoảng trắng đầu/cuối và gộp các chuỗi khoảng trắng theo quy tắc XSD. Nếu hợp đồng yêu cầu **từ chối cả khoảng trắng thừa trong raw XML**, `xs:token` có thể quá dễ dãi; khi đó cần chọn kiểu cơ sở/chính sách validation có tính đến `whiteSpace`.
+Why choose `xs:token` for codes? It trims leading/trailing whitespace and collapses internal whitespace runs per XSD rules. If a contract requires **rejecting extra whitespace even in raw XML**, `xs:token` may be too permissive; select a base type and validation policy aligned with `whiteSpace`.
 
-Thêm một kiểu trạng thái:
+Another status type:
 
 ```xml
 <xs:simpleType name="OrderStatusType">
@@ -110,13 +110,13 @@ Thêm một kiểu trạng thái:
 </xs:simpleType>
 ```
 
-Nếu hệ thống sau này bổ sung trạng thái `PENDING_REVIEW`, đây là **thay đổi hợp đồng**: một client cũ được generate enum JAXB hoặc code .NET từ XSD cũ có thể không xử lý được giá trị mới trong response. Đừng mặc định rằng bổ sung một mục enumeration là thay đổi hoàn toàn tương thích.
+If the system later adds `PENDING_REVIEW`, that is a **contract change**: an older client generated with a static JAXB enum or .NET code from the previous XSD may fail to handle the new value in a response. Never assume adding an enumeration entry is completely backward-compatible.
 
-**Chú ý với kiểu số:** enumeration dựa trên miền giá trị của kiểu cơ sở, không chỉ so chuỗi nguyên văn. Ví dụ hai biểu diễn thập phân `1.0` và `1.00` có cùng giá trị theo `xs:decimal`; muốn buộc số chữ số thể hiện trong văn bản XML theo một mẫu, phải phân biệt bài toán lexical format với numeric value.
+**Note on numeric types:** enumerations operate on the base type's value space, not purely raw text. For example, decimal forms `1.0` and `1.00` represent the same `xs:decimal` value; if you need to mandate exact decimal digits in XML text, distinguish lexical formatting from numeric value.
 
-## 4. `xs:pattern` — quy tắc định dạng chuỗi
+## 4. `xs:pattern` — String Formatting Rules
 
-Pattern thường được dùng cho mã đơn hàng, mã khách hàng, số hiệu nghiệp vụ hoặc các chuỗi có cấu trúc. Ví dụ ID ở dạng `WEB-20261127-0042`: ba chữ cái ASCII viết hoa, dấu nối, tám chữ số, dấu nối, bốn chữ số.
+Patterns are commonly used for order IDs, customer codes, business reference numbers, or structured strings. For example, an ID formatted like `WEB-20261127-0042`: three uppercase ASCII letters, hyphen, eight digits, hyphen, four digits.
 
 ```xml
 <xs:simpleType name="ClientOrderIdType">
@@ -127,30 +127,30 @@ Pattern thường được dùng cho mã đơn hàng, mã khách hàng, số hi�
 </xs:simpleType>
 ```
 
-Độ dài được tính như sau: `3 + 1 + 8 + 1 + 4 = 17` ký tự. Ví dụ hợp lệ: `WEB-20261127-0042`, `APP-20261015-0001`. Ví dụ không hợp lệ: `web-20261127-0042`, `WEB-20261127-042`, `WEB_20261127_0042`.
+Length is calculated as: `3 + 1 + 8 + 1 + 4 = 17` characters. Valid examples: `WEB-20261127-0042`, `APP-20261015-0001`. Invalid examples: `web-20261127-0042`, `WEB-20261127-042`, `WEB_20261127_0042`.
 
-### 4.1. Pattern của XSD khác regex Java/JavaScript
+### 4.1. XSD Patterns Differ from Java/JavaScript Regex
 
-| Chủ đề | XML Schema regex | Lưu ý cho người viết hợp đồng |
+| Topic | XML Schema Regex | Notes for Contract Authors |
 | --- | --- | --- |
-| Ghép toàn bộ giá trị | Pattern XSD ràng buộc **toàn bộ chuỗi** cần khớp. | Không cần thêm ký hiệu neo `^` và `$` như trong một số regex engine; các dấu này không có cùng ngữ nghĩa neo trong XSD regex. |
-| Lượng từ | `?`, `*`, `+`, `{n}`, `{m,n}` | Hữu ích cho đoạn tùy chọn, số lần lặp. |
-| Lớp ký tự | `[A-Z]`, `[0-9]`, các lớp Unicode được XSD hỗ trợ | Dùng `[0-9]` nếu thật sự muốn chữ số ASCII; không mặc định mọi shorthand như `\d` đều chỉ là ASCII. |
-| Tính năng regex nâng cao | Cú pháp không giống hoàn toàn Java `Pattern`/PCRE. | Tránh dùng lookahead, lookbehind hay non-capturing group kiểu Java khi XSD không hỗ trợ. |
-| Escaping của XML | Pattern nằm trong giá trị thuộc tính XML. | Dấu `&` phải viết `&amp;`, dấu `<` phải viết `&lt;` nếu xuất hiện trong thuộc tính. |
-| Khoảng trắng | Kiểu cơ sở có facet `whiteSpace` riêng. | Pattern kiểm tra giá trị sau các bước chuẩn hóa tương ứng. |
+| Full-value match | XSD patterns constrain the **entire string** to match. | Do not add anchors `^` and `$` as in other regex engines; those symbols do not carry anchor semantics in XSD regex. |
+| Quantifiers | `?`, `*`, `+`, `{n}`, `{m,n}` | Useful for optional segments and repetition counts. |
+| Character classes | `[A-Z]`, `[0-9]`, supported Unicode classes | Use `[0-9]` if you strictly want ASCII digits; do not assume shorthands like `\d` match only ASCII. |
+| Advanced regex features | Syntax is not identical to Java `Pattern`/PCRE. | Avoid lookahead, lookbehind, or Java-style non-capturing groups unsupported in XSD. |
+| XML escaping | Patterns sit inside XML attribute values. | `&` must be written `&amp;`, and `<` must be written `&lt;` if present in the attribute. |
+| Whitespace | The base type defines its `whiteSpace` facet. | Pattern checks the value after corresponding normalization steps. |
 
-Ví dụ pattern để nhận mã ưu tiên `PRIO-001` đến `PRIO-999` về **hình thức**:
+Example pattern matching priority codes `PRIO-001` through `PRIO-999` **syntactically**:
 
 ```xml
 <xs:pattern value="PRIO-[0-9]{3}"/>
 ```
 
-Pattern này cũng chấp nhận `PRIO-000`, nên nếu nghiệp vụ cấm giá trị 0 cần thêm quy tắc biểu diễn phù hợp hoặc kiểm tra ở tầng khác. Một pattern nhìn phức tạp chưa chắc biểu diễn chính xác mọi quy tắc nghiệp vụ.
+This pattern also matches `PRIO-000`, so if business rules forbid zero, adjust the regex expression or validate at another layer. A complex-looking pattern does not guarantee every business rule is captured.
 
-### 4.2. Kết hợp nhiều pattern cần chú ý
+### 4.2. Be Careful When Combining Multiple Patterns
 
-Trong **cùng một bước `xs:restriction`**, nhiều `xs:pattern` được kết hợp theo phép **OR** (khớp một trong các biểu thức), không phải lúc nào cũng là AND:
+Within **a single `xs:restriction` step**, multiple `xs:pattern` elements combine with **OR** (matching any one of the expressions), not always AND:
 
 ```xml
 <xs:simpleType name="ExternalCodeType">
@@ -161,21 +161,21 @@ Trong **cùng một bước `xs:restriction`**, nhiều `xs:pattern` được k�
 </xs:simpleType>
 ```
 
-Kiểu này chấp nhận `WEB-1234` **hoặc** `POS-1234`. Nếu tạo một kiểu dẫn xuất tiếp từ `ExternalCodeType` và bổ sung một pattern mới, các điều kiện pattern từ **những bước restriction khác nhau** cần đồng thời được thỏa mãn. Hãy dùng tên kiểu và tập ví dụ kiểm thử để tránh hiểu nhầm khi mở rộng schema.
+This type accepts `WEB-1234` **or** `POS-1234`. If you derive another type from `ExternalCodeType` and add a new pattern, pattern constraints from **different restriction steps** must all be satisfied simultaneously. Use clear type names and sample test fixtures to avoid confusion when extending schemas.
 
-**Giới hạn của pattern:** Có thể mô tả hình dạng của `20261127` là 8 chữ số, nhưng không bảo đảm đó là ngày hợp lệ trong lịch (ví dụ ngày 31 tháng 2). Nếu cần ý nghĩa ngày, cân nhắc kiểu `xs:date` hoặc kiểm tra nghiệp vụ bổ sung.
+**Limitation of patterns:** A pattern can enforce the shape of `20261127` as eight digits, yet cannot ensure it is a real calendar date (such as rejecting February 31). When calendar semantics are needed, consider `xs:date` or additional business validation.
 
-## 5. `xs:length`, `minLength`, `maxLength` — kiểm soát độ dài
+## 5. `xs:length`, `minLength`, `maxLength` — Controlling Length
 
-Ba facet có ý nghĩa khác nhau:
+The three facets have distinct meanings:
 
-| Facet | Điều kiện | Ví dụ |
+| Facet | Condition | Example |
 | --- | --- | --- |
-| `xs:length value="17"` | Độ dài **đúng bằng** 17 | Client order ID có định dạng cố định. |
-| `xs:minLength value="2"` | Ít nhất 2 ký tự | Tên người nhận. |
-| `xs:maxLength value="80"` | Nhiều nhất 80 ký tự | Giới hạn trường tên theo hợp đồng. |
+| `xs:length value="17"` | Length **equals** 17 | Fixed-format client order ID. |
+| `xs:minLength value="2"` | At least 2 characters | Recipient name. |
+| `xs:maxLength value="80"` | At most 80 characters | Contract cap on name field. |
 
-Ví dụ với tên người nhận:
+Example for recipient name:
 
 ```xml
 <xs:simpleType name="CustomerNameType">
@@ -186,17 +186,17 @@ Ví dụ với tên người nhận:
 </xs:simpleType>
 ```
 
-`xs:normalizedString` thay TAB, CR, LF bằng khoảng trắng theo quy tắc `whiteSpace=replace`; khác với `xs:token` là **không tự gộp** mọi khoảng trắng liên tiếp và không tự bỏ khoảng trắng đầu/cuối. Vì vậy `minLength=2` chỉ bảo đảm độ dài sau chuẩn hóa, **không tự bảo đảm tên có chữ cái thật**. Dữ liệu hai dấu cách có thể qua điều kiện độ dài nhưng không phải tên hợp lý; cần quy tắc bổ sung thích hợp.
+`xs:normalizedString` replaces TAB, CR, and LF with spaces per `whiteSpace=replace`; unlike `xs:token`, it **does not collapse** consecutive spaces or trim leading/trailing spaces. Thus `minLength=2` only guarantees post-normalization length, **not that real letters exist**. Two spaces pass the length check yet are not a valid name; add appropriate supplementary rules.
 
-### 5.1. Không đo độ dài bằng byte UTF-8 hoặc `String.length()`
+### 5.1. Do Not Measure Length in UTF-8 Bytes or `String.length()`
 
-Trong kiểu chuỗi XSD, `length` kiểm soát độ dài chuỗi theo đơn vị ký tự XML, không đếm số byte khi lưu UTF-8. Ví dụ `Hà` có hai ký tự Unicode nhưng thường nhiều hơn hai byte UTF-8. Một emoji ngoài mặt phẳng BMP có thể chiếm bốn byte UTF-8 và hai `char` trong Java (`String.length() == 2` cho chính emoji đó), trong khi schema không vì thế đếm như hai ký tự XML.
+In XSD string types, `length` counts XML characters, not UTF-8 byte count. For instance, `Hà` has two Unicode characters yet typically takes more than two UTF-8 bytes. A non-BMP emoji takes four UTF-8 bytes and two Java `char`s (`String.length() == 2` for that single emoji), whereas the schema does not count it as two XML characters.
 
-Cũng cần phân biệt *ký tự Unicode* với *ký tự người dùng nhìn thấy*: một chữ có thể được biểu diễn bằng mã điểm tổ hợp. Nếu nghiệp vụ tính độ dài theo grapheme cluster (cụm ký tự hiển thị), XSD facet có thể không trùng với quy tắc UI; hãy quy định thêm tại tầng ứng dụng khi cần.
+Also distinguish *Unicode characters* from *user-perceived characters*: a single letter can be represented using combining code points. If business rules count grapheme clusters (visible characters), XSD facets may diverge from UI rules; specify additional application checks where needed.
 
-### 5.2. Độ dài và pattern kiểm soát hai chiều khác nhau
+### 5.2. Length and Pattern Control Orthogonal Dimensions
 
-`xs:length` không xác định những ký tự nào được phép; `xs:pattern` không thay thế giới hạn chiều dài trong mọi trường hợp. Kết hợp chúng khi có lý do:
+`xs:length` does not restrict which characters appear; `xs:pattern` does not always replace length limits. Combine them when warranted:
 
 ```xml
 <xs:restriction base="xs:token">
@@ -205,11 +205,11 @@ Cũng cần phân biệt *ký tự Unicode* với *ký tự người dùng nhìn
 </xs:restriction>
 ```
 
-Với pattern này, độ dài đúng 17 vốn đã được suy ra từ lượng từ cố định. Facet `length` được nêu riêng làm rõ hợp đồng và minh họa cách kết hợp; nếu thay đổi pattern sau này cần kiểm tra hai điều kiện có còn đồng nhất không.
+With this pattern, exact length 17 is already implied by the fixed quantifiers. The `length` facet makes the contract explicit and illustrates combining facets; if the pattern changes later, verify both constraints remain consistent.
 
-## 6. `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive` — miền giá trị
+## 6. `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive` — Value Ranges
 
-Các facet miền giá trị hoạt động theo **thứ tự so sánh giá trị** của kiểu cơ sở, không theo độ dài chuỗi.
+Range facets operate on the **value ordering** of the base type, not string length.
 
 ```xml
 <xs:simpleType name="QuantityType">
@@ -229,33 +229,33 @@ Các facet miền giá trị hoạt động theo **thứ tự so sánh giá tr�
 </xs:simpleType>
 ```
 
-| Facet | Diễn giải | Kiểm tra ranh giới |
+| Facet | Interpretation | Boundary Check |
 | --- | --- | --- |
-| `minInclusive=1` | Giá trị ≥ 1 | `1` hợp lệ, `0` sai. |
-| `maxInclusive=500` | Giá trị ≤ 500 | `500` hợp lệ, `501` sai. |
-| `minExclusive=0.00` | Giá trị > 0 | `0` sai, `0.01` hợp lệ nếu thỏa các facet khác. |
-| `maxExclusive=100` | Giá trị < 100 | `99` hợp lệ, `100` sai. |
+| `minInclusive=1` | Value ≥ 1 | `1` valid, `0` invalid. |
+| `maxInclusive=500` | Value ≤ 500 | `500` valid, `501` invalid. |
+| `minExclusive=0.00` | Value > 0 | `0` invalid, `0.01` valid if other facets pass. |
+| `maxExclusive=100` | Value < 100 | `99` valid, `100` invalid. |
 
-Khi thiết kế miền giá trị, xác định rõ biên có được chấp nhận không. Ví dụ số tiền phải **lớn hơn 0** nên dùng `minExclusive=0`; số lượng từ **1 đến 500** dùng cặp `minInclusive=1` và `maxInclusive=500`.
+When designing value ranges, decide explicitly whether endpoints are included. For instance, an amount that must be **strictly greater than 0** should use `minExclusive=0`; quantities from **1 to 500** use `minInclusive=1` and `maxInclusive=500`.
 
-Không được đồng thời đặt các ranh giới mâu thuẫn khiến không còn giá trị hợp lệ. Khi restriction dẫn xuất từ một simpleType đã có giới hạn, các facet mới phải **thu hẹp** hợp đồng theo quy tắc XSD; không thể tùy ý mở rộng ngưỡng của kiểu cha bằng cách restriction.
+Never specify contradictory bounds leaving no valid values. When deriving by restriction from an already-constrained simpleType, new facets must **narrow** the contract per XSD rules; you cannot widen a base type's bounds via restriction.
 
-### 6.1. Số thập phân: `totalDigits` và `fractionDigits`
+### 6.1. Decimals: `totalDigits` and `fractionDigits`
 
-Hai facet khác với min/max:
+Two facets distinct from min/max:
 
-- `xs:totalDigits` giới hạn tổng số chữ số có nghĩa của giá trị `xs:decimal`.
-- `xs:fractionDigits` giới hạn số chữ số phần thập phân có nghĩa, theo quy tắc của giá trị thập phân.
+- `xs:totalDigits` caps the total number of significant digits in an `xs:decimal` value.
+- `xs:fractionDigits` caps the maximum number of significant fractional digits per decimal value rules.
 
-Với `UnitPriceType` trên, `1250000.00` hợp lệ (miễn đồng thời đúng min/max); `12.345` không hợp lệ vì có ba chữ số thập phân có nghĩa; `0` không hợp lệ vì vi phạm `minExclusive`; `1000000000` không hợp lệ vì vượt `maxInclusive`.
+With `UnitPriceType` above, `1250000.00` is valid (provided it also satisfies min/max); `12.345` is invalid for having three significant fractional digits; `0` is invalid for violating `minExclusive`; `1000000000` is invalid for exceeding `maxInclusive`.
 
-**Cảnh báo quan trọng:** `fractionDigits=2` có nghĩa là **tối đa hai chữ số thập phân**, không phải “trên wire luôn phải có đúng hai chữ số sau dấu chấm”. `1`, `1.5` và `1.50` có thể biểu diễn cùng tập giá trị hợp lệ theo góc nhìn số học. Nếu hệ thống cần định dạng hiển thị `1.50`, quy tắc format là vấn đề khác với tính hợp lệ của giá trị thập phân.
+**Important warning:** `fractionDigits=2` means **at most two decimal places**, not "always print exactly two digits after the decimal point on the wire." `1`, `1.5`, and `1.50` represent valid numeric values in the value space. If a system requires display formatting like `1.50`, presentation formatting is separate from decimal value validity.
 
-Đối với tiền, nên dùng `xs:decimal` thay vì `xs:float`/`xs:double` khi yêu cầu tính toán thập phân chính xác. Client Java thường ánh xạ sang `BigDecimal` khi lớp được sinh hoặc cấu hình phù hợp. Khi so sánh các giá trị tiền, vẫn phải biết đơn vị `currency` và quy tắc làm tròn nghiệp vụ.
+For money, prefer `xs:decimal` over `xs:float`/`xs:double` whenever exact decimal arithmetic is needed. Java clients usually map this to `BigDecimal` when generated or configured appropriately. When comparing monetary values, always factor in `currency` and business rounding rules.
 
-## 7. Một XSD contract-first hoàn chỉnh kết hợp các ràng buộc
+## 7. Complete Contract-First XSD Combining Constraints
 
-Dưới đây là **một tài liệu XSD 1.0 tự chứa** cho request/response tạo đơn hàng. Giữ schema này thành file `orders.xsd` khi thực hành:
+Below is a **self-contained XSD 1.0 document** for order-creation request/response. Save this schema as `orders.xsd` while practicing:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,7 +264,7 @@ Dưới đây là **một tài liệu XSD 1.0 tự chứa** cho request/response
            targetNamespace="urn:example:orders:v1"
            elementFormDefault="qualified">
 
-  <!-- Ma don client: vi du WEB-20261127-0042 -->
+  <!-- Client order ID: e.g. WEB-20261127-0042 -->
   <xs:simpleType name="ClientOrderIdType">
     <xs:restriction base="xs:token">
       <xs:length value="17"/>
@@ -272,7 +272,7 @@ Dưới đây là **một tài liệu XSD 1.0 tự chứa** cho request/response
     </xs:restriction>
   </xs:simpleType>
 
-  <!-- Ma don do server cap: vi du ORD-000184 -->
+  <!-- Server-assigned order ID: e.g. ORD-000184 -->
   <xs:simpleType name="OrderIdType">
     <xs:restriction base="xs:token">
       <xs:pattern value="ORD-[0-9]{6}"/>
@@ -359,9 +359,9 @@ Dưới đây là **một tài liệu XSD 1.0 tự chứa** cho request/response
 </xs:schema>
 ```
 
-**Cách đọc:** Mọi phần tử con trong `CreateOrderRequest` và `CreateOrderResponse` đều thuộc namespace `urn:example:orders:v1` vì `elementFormDefault="qualified"`. Mỗi `xs:element` tham chiếu một kiểu được đặt tên, để có thể tái sử dụng và generate model từ cùng hợp đồng.
+**How to read this:** Every child element in `CreateOrderRequest` and `CreateOrderResponse` belongs to namespace `urn:example:orders:v1` because of `elementFormDefault="qualified"`. Each `xs:element` references a named type so types can be reused and models generated from the same contract.
 
-### 7.1. Request XML hợp lệ theo schema ví dụ
+### 7.1. Valid XML Request Against the Example Schema
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -375,9 +375,9 @@ Dưới đây là **một tài liệu XSD 1.0 tự chứa** cho request/response
 </ord:CreateOrderRequest>
 ```
 
-Kiểm tra lần lượt: mã đơn đúng 17 ký tự và pattern, tên đủ độ dài, số lượng trong đoạn [1, 500], đơn giá dương và không vượt giới hạn số học, tiền tệ có trong enum, ưu tiên là `STANDARD` và các phần tử xuất hiện đúng thứ tự `xs:sequence`.
+Checking item by item: the order ID is 17 characters matching the pattern, the name satisfies length bounds, quantity lies in [1, 500], unit price is positive within numeric bounds, currency is in the enum, priority is `STANDARD`, and all elements follow `xs:sequence` order.
 
-Ví dụ response hợp lệ:
+Valid response example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -388,50 +388,50 @@ Ví dụ response hợp lệ:
 </ord:CreateOrderResponse>
 ```
 
-Ở thực tế, các phần tử request/response này là **payload nằm trong `soap:Body`** của SOAP Envelope; WSDL dùng binding `document/literal` để mô tả giao tiếp. Khi chạy validator với file `orders.xsd` trực tiếp như ví dụ Java ở mục 9, hãy validate **payload XML độc lập**, không đưa nguyên một `soap:Envelope` vào validator chỉ biết namespace nghiệp vụ.
+In practice, these request/response elements are **payloads inside `soap:Body`** of a SOAP Envelope; WSDL uses `document/literal` binding to describe the exchange. When running a validator directly against `orders.xsd` as in Section 9's Java snippet, validate the **standalone payload XML**, rather than passing an entire `soap:Envelope` into a validator that knows only the business namespace.
 
-### 7.2. Các request bị từ chối
+### 7.2. Rejected Requests
 
-Bảng sau mô tả cách sửa **một trường tại một thời điểm** trong request hợp lệ ở trên, giữ nguyên các phần khác:
+The table below modifies **one field at a time** in the valid request above while leaving everything else unchanged:
 
-| Thay đổi thử nghiệm | Facet hoặc quy tắc vi phạm | Kết quả mong đợi |
+| Test Modification | Violated Facet or Rule | Expected Outcome |
 | --- | --- | --- |
-| `clientOrderId=web-20261127-0042` | `pattern` dùng `[A-Z]` | Không hợp lệ do chữ thường. |
-| `clientOrderId=WEB-20261127-042` | `length=17` và `pattern` | Không hợp lệ vì thiếu một chữ số. |
-| `customerName=A` | `minLength=2` | Không hợp lệ vì quá ngắn. |
-| `quantity=0` | `minInclusive=1` | Không hợp lệ tại biên dưới. |
-| `quantity=501` | `maxInclusive=500` | Không hợp lệ tại biên trên. |
-| `quantity=2.5` | Kiểu cơ sở `xs:integer` | Không hợp lệ dù trị số nằm giữa 1 và 500. |
-| `unitPrice=0` | `minExclusive=0` | Không hợp lệ vì cấm giá trị 0. |
-| `unitPrice=12.345` | `fractionDigits=2` | Không hợp lệ do phần thập phân vượt giới hạn. |
-| `unitPrice=1000000000` | `maxInclusive=999999999.99` | Không hợp lệ do vượt trần. |
-| `currency=EUR` | `enumeration` chỉ có VND/USD | Không hợp lệ theo hợp đồng ví dụ. |
-| `priority=OVERNIGHT` | `enumeration` chỉ có STANDARD/EXPRESS | Không hợp lệ. |
-| Đảo thứ tự `currency` và `unitPrice` | `xs:sequence` | Không hợp lệ dù các giá trị riêng lẻ đúng. |
-| Đổi `xmlns:ord` sang URI khác | Namespace của global element | Không tìm thấy phần tử đúng theo schema. |
+| `clientOrderId=web-20261127-0042` | `pattern` requires `[A-Z]` | Invalid due to lowercase letters. |
+| `clientOrderId=WEB-20261127-042` | `length=17` and `pattern` | Invalid due to missing a digit. |
+| `customerName=A` | `minLength=2` | Invalid because too short. |
+| `quantity=0` | `minInclusive=1` | Invalid at lower boundary. |
+| `quantity=501` | `maxInclusive=500` | Invalid at upper boundary. |
+| `quantity=2.5` | Base type `xs:integer` | Invalid even though numerically between 1 and 500. |
+| `unitPrice=0` | `minExclusive=0` | Invalid because 0 is excluded. |
+| `unitPrice=12.345` | `fractionDigits=2` | Invalid because fractional digits exceed limit. |
+| `unitPrice=1000000000` | `maxInclusive=999999999.99` | Invalid for exceeding ceiling. |
+| `currency=EUR` | `enumeration` allows only VND/USD | Invalid against example contract. |
+| `priority=OVERNIGHT` | `enumeration` allows only STANDARD/EXPRESS | Invalid. |
+| Swap `currency` and `unitPrice` order | `xs:sequence` | Invalid even though individual values are valid. |
+| Change `xmlns:ord` to another URI | Global element namespace | Matching element not found in schema. |
 
-Các trường hợp này kiểm tra ràng buộc của hợp đồng, **không dự đoán một SOAP Fault duy nhất**. HTTP status, Fault code và thông điệp lỗi cụ thể phụ thuộc SOAP stack, interceptor, handler và exception resolver.
+These cases verify contract constraints—they **do not predict one single SOAP Fault shape**. Exact HTTP status, Fault code, and error text depend on the SOAP stack, interceptors, handlers, and exception resolvers.
 
-## 8. Kết hợp facet: thứ tự đánh giá và những hiểu nhầm thường gặp
+## 8. Combining Facets: Evaluation Order and Common Misconceptions
 
-Một restriction có thể kết hợp nhiều facet. Giá trị phải hợp lệ với **kiểu cơ sở** và đồng thời thỏa **các nhóm ràng buộc áp dụng**. Ví dụ `UnitPriceType` phải là `xs:decimal`, lớn hơn 0, không quá 999999999.99 và phù hợp các ràng buộc chữ số.
+A restriction can combine multiple facets. Values must be valid against the **base type** and simultaneously satisfy **all applicable constraint facets**. For example, `UnitPriceType` must be an `xs:decimal`, strictly greater than 0, at most 999999999.99, and meet digit constraints.
 
-Tuy nhiên, các điểm dưới đây dễ bị bỏ qua:
+However, several subtleties are easily overlooked:
 
-1. **Whitespace là một phần của cơ chế kiểu:** `xs:string` giữ khoảng trắng, `xs:normalizedString` thay TAB/LF/CR bằng space, `xs:token` collapse. Vì vậy giá trị từ raw XML có thể được chuẩn hóa trước khi so với enumeration, pattern hoặc length.
-2. **Pattern sử dụng ngữ nghĩa regex XSD:** không sao chép vô điều kiện regex Java `^...$` hoặc lookahead vào `xs:pattern`.
-3. **Nhiều pattern trong một bước restriction là OR:** muốn có những ràng buộc đồng thời, phải hiểu logic facet/derivation thay vì thêm các pattern và mặc định chúng đều là AND.
-4. **Miền giá trị khác dạng chữ viết:** với `xs:decimal`, giá trị số và biểu diễn lexical không nhất thiết trùng; `fractionDigits` không buộc serializer luôn in hai số thập phân.
-5. **Ràng buộc một trường khác ràng buộc liên trường:** XSD 1.0 facets không trực tiếp bảo đảm `quantity * unitPrice <= creditLimit`, sự tồn tại `clientOrderId` trong database hay quy tắc thay đổi trạng thái.
-6. **Có thể vô tình tạo kiểu vô nghiệm:** đặt pattern loại trừ mọi giá trị enumeration hoặc thiết lập min lớn hơn max sẽ làm không có instance thỏa mãn, dù cấu trúc schema có thể bị tool phát hiện ở những mức khác nhau.
+1. **Whitespace is part of the type system:** `xs:string` preserves whitespace, `xs:normalizedString` replaces TAB/LF/CR with spaces, and `xs:token` collapses whitespace. Raw XML text may therefore be normalized before checking enumeration, pattern, or length.
+2. **Patterns use XSD regex semantics:** never blindly copy Java regex `^...$` anchors or lookaheads into `xs:pattern`.
+3. **Multiple patterns in one restriction step are ORed:** to impose simultaneous conditions, understand facet/derivation rules rather than listing multiple patterns assuming AND.
+4. **Value space differs from lexical form:** for `xs:decimal`, numeric value and lexical string need not match one-to-one; `fractionDigits` does not force serializers to always print two decimal places.
+5. **Single-field constraints vs. cross-field constraints:** XSD 1.0 facets cannot directly enforce `quantity * unitPrice <= creditLimit`, database existence of `clientOrderId`, or state-transition rules.
+6. **You can accidentally define an unsatisfiable type:** writing a pattern that excludes all enumeration values or setting min above max leaves no valid instance, even if tools flag it at different stages.
 
-Trong XSD 1.1 có các tính năng như `xs:assert` và `xs:alternative` hỗ trợ điều kiện phong phú hơn, nhưng **không phải mọi XML Schema validator trong hệ Java/Spring-WS mặc định hỗ trợ XSD 1.1**. Với tích hợp doanh nghiệp, chọn rõ phiên bản XSD trong hợp đồng; nhiều ứng dụng chọn XSD 1.0 cho tính tương thích và kiểm tra liên trường tại tầng nghiệp vụ.
+XSD 1.1 adds features like `xs:assert` and `xs:alternative` for richer conditions, yet **not every XML Schema validator in Java/Spring-WS stacks supports XSD 1.1 by default**. For enterprise integrations, agree explicitly on the XSD version in the contract; many teams pick XSD 1.0 for interoperability and enforce cross-field checks in the business layer.
 
-## 9. Kiểm tra XSD độc lập bằng Java và tích hợp Spring-WS
+## 9. Standalone Java XSD Validation and Spring-WS Integration
 
-### 9.1. Validate một payload XML bằng JAXP
+### 9.1. Validating an XML Payload with JAXP
 
-Đặt hai file `orders.xsd` và `request.xml` (lần lượt từ mục 7 và 7.1) trong thư mục thử nghiệm. Ví dụ JAXP sau đọc một **file payload XML độc lập**, không phải toàn bộ SOAP Envelope:
+Place `orders.xsd` and `request.xml` (from Sections 7 and 7.1) in a test directory. The JAXP snippet below reads a **standalone payload XML file**, not an entire SOAP Envelope:
 
 ```java
 import java.io.File;
@@ -455,25 +455,25 @@ public class ValidateOrderXml {
         Validator validator = schema.newValidator();
 
         validator.validate(new StreamSource(new File("request.xml")));
-        System.out.println("XML payload valid theo orders.xsd");
+        System.out.println("XML payload is valid against orders.xsd");
     }
 }
 ```
 
-Nếu request không phù hợp facet hoặc cấu trúc, `validate` ném ngoại lệ validation, thường là `SAXParseException` với vị trí/dòng và mô tả lỗi. Chương trình này cần được chạy ở môi trường có Java/JAXP tương thích. Khi hợp đồng có `xs:include`/`xs:import` từ các tài liệu tin cậy, chính sách external schema và resolver phải được thiết kế rõ thay vì mở truy cập mạng tùy ý.
+If the request violates a facet or structure, `validate` throws a validation exception—typically `SAXParseException` with line/column info and description. Run this in a compatible Java/JAXP environment. When contracts use `xs:include`/`xs:import` referencing trusted schemas, define external schema policy and resolvers explicitly rather than opening arbitrary network access.
 
-Với đầu vào không tin cậy, hạn chế DTD/external entity và tài nguyên ngoài, đặt giới hạn kích thước/độ sâu, đồng thời kiểm tra cấu hình parser cụ thể. XSD validation không tự thay thế toàn bộ biện pháp **XML security**.
+For untrusted inputs, restrict DTD/external entities and external resources, enforce size/depth limits, and verify specific parser settings. XSD validation alone does not replace full **XML security** hardening.
 
-### 9.2. Đặt XSD validation ở Spring-WS đúng vị trí
+### 9.2. Placing XSD Validation Properly in Spring-WS
 
-Trong Spring Web Services, có thể dùng **`PayloadValidatingInterceptor`** để kiểm tra payload theo XSD trước hoặc sau xử lý, tùy cấu hình. Ví dụ phần thiết lập interceptor:
+In Spring Web Services, you can use **`PayloadValidatingInterceptor`** to validate payloads against an XSD before or after endpoint handling, depending on configuration. Example interceptor setup:
 
 ```java
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.ws.soap.server.endpoint.interceptor.PayloadValidatingInterceptor;
 
-// Doan cau hinh minh hoa; can dang ky interceptor
-// voi Spring-WS theo WsConfigurer#addInterceptors.
+// Illustrative config snippet; register the interceptor
+// with Spring-WS via WsConfigurer#addInterceptors.
 PayloadValidatingInterceptor interceptor =
         new PayloadValidatingInterceptor();
 
@@ -482,81 +482,80 @@ interceptor.setValidateRequest(true);
 interceptor.setValidateResponse(true);
 ```
 
-Đăng ký vào chuỗi interceptor của Spring-WS theo phiên bản/cấu hình ứng dụng. `setValidateRequest(true)` phù hợp để chặn dữ liệu đầu vào sai hợp đồng; `setValidateResponse(true)` có ích để phát hiện server trả sai XSD trong thử nghiệm. Trong production, phải cân nhắc chi phí và ảnh hưởng đến việc xử lý response lỗi. Trình tự chính xác với security interceptors, payload mapping và exception resolver phụ thuộc cấu hình hệ thống.
+Register it in Spring-WS's interceptor chain according to your application version/configuration. `setValidateRequest(true)` blocks non-conforming incoming payloads; `setValidateResponse(true)` helps catch schema-invalid server responses during testing. In production, weigh performance overhead and error-response handling. Exact ordering relative to security interceptors, payload mapping, and exception resolvers depends on your configuration.
 
-Khi interceptor từ chối một payload, hệ thống có thể tạo SOAP Fault theo quy tắc của stack; hãy kiểm tra SOAP version, HTTP status, cấu trúc Fault và log để phân biệt **lỗi schema** với lỗi business. Đừng giả định mọi `SAXParseException` hoặc lỗi validation sẽ tự động có cùng `faultcode`/`faultstring` trên mọi phiên bản Spring-WS.
+When the interceptor rejects a payload, the stack produces a SOAP Fault per its rules; inspect SOAP version, HTTP status, Fault structure, and logs to distinguish **schema errors** from business errors. Never assume every `SAXParseException` or validation failure yields the identical `faultcode`/`faultstring` across all Spring-WS versions.
 
-### 9.3. JAXB và validation là hai việc khác nhau
+### 9.3. JAXB and Validation Are Two Separate Concerns
 
-Sau khi sinh mã từ XSD, một số enumeration có thể trở thành Java enum, `xs:integer` có thể ánh xạ sang `BigInteger` hoặc kiểu nguyên phù hợp, `xs:decimal` thường ánh xạ sang `BigDecimal`. Kiểu Java chính xác phụ thuộc loại khai báo và binding JAXB.
+When generating code from XSD, enumerations may map to Java enums, `xs:integer` to `BigInteger` or an appropriate integer type, and `xs:decimal` typically to `BigDecimal`. Exact Java types depend on declarations and JAXB bindings.
 
-Điểm quan trọng là **việc marshal/unmarshal JAXB không đồng nghĩa luôn validate toàn bộ facet XSD**. Không nên dựa vào việc JAXB deserialize thành công để kết luận đã tuân thủ `minLength`, `pattern` hoặc ngưỡng giá trị. Muốn bảo đảm contract, phải cấu hình validation rõ ràng ở pipeline Spring-WS, `Unmarshaller`/`Marshaller` với `Schema` khi phù hợp, hoặc bước validation riêng.
+Crucially, **JAXB marshaling/unmarshaling does not automatically validate all XSD facets**. Never rely on successful JAXB deserialization as proof that `minLength`, `pattern`, or range bounds were honored. To enforce the contract, configure validation explicitly in the Spring-WS pipeline, on the `Unmarshaller`/`Marshaller` with a `Schema` where appropriate, or via a dedicated validation step.
 
-Các annotation như Bean Validation `@NotBlank`, `@Size`, `@Pattern` trong Java hữu ích cho tầng ứng dụng, nhưng không tự bảo đảm trùng ngữ nghĩa với facet XSD. Ví dụ `@Pattern` của Java dùng dialect regex khác XSD và `String.length()`/định nghĩa length ở các thư viện có thể khác. Nên có **một tập ca kiểm thử chung** để phát hiện sai lệch giữa XSD và Java.
+Bean Validation annotations like `@NotBlank`, `@Size`, and `@Pattern` in Java are helpful in the application layer, yet do not guarantee semantic equivalence with XSD facets. For instance, Java `@Pattern` uses a different regex dialect than XSD, and `String.length()` vs. schema length definitions can diverge. Maintain **a shared test suite** to catch discrepancies between XSD and Java.
 
-## 10. Thay đổi ràng buộc ảnh hưởng tương thích hợp đồng thế nào?
+## 10. How Do Constraint Changes Affect Contract Compatibility?
 
-Một contract-first SOAP service thường có nhiều đối tác được generate client từ WSDL/XSD. Thay đổi facet có thể phá vỡ khả năng tương thích dù namespace và tên element không đổi.
+A contract-first SOAP service typically serves multiple partners generating clients from the WSDL/XSD. Changing facets can break compatibility even when namespaces and element names stay unchanged.
 
-| Thay đổi XSD | Tác động thường gặp | Hành động nên cân nhắc |
+| XSD Change | Common Impact | Recommended Action |
 | --- | --- | --- |
-| Thêm `xs:enumeration` hoặc bỏ một giá trị enum cũ | Request cũ có thể bị từ chối. | Xem đây là thay đổi siết chặt, đánh giá client hiện tại. |
-| Thêm giá trị enum vào response | Client cũ có thể không xử lý enum mới do code sinh cố định. | Lập kế hoạch phiên bản, thỏa thuận khả năng mở rộng. |
-| Tăng `minLength` từ 2 lên 5 | Chuỗi ngắn từng hợp lệ nay bị từ chối. | Kiểm tra dữ liệu lịch sử và hợp đồng đối tác. |
-| Giảm `maxLength` từ 80 xuống 40 | Payload dài đã triển khai bị từ chối. | Đánh giá thực tế và phiên bản XSD. |
-| Giảm `maxInclusive` từ 500 xuống 200 | Giá trị 201–500 không còn hợp lệ. | Kiểm tra ranh giới đã cam kết trong WSDL/XSD. |
-| Đổi pattern mã từ `[A-Z]` sang `[A-Z0-9]` | Mở rộng tập input được phép; có thể tác động code/validation của client. | Kiểm tra yêu cầu nghiệp vụ và khả năng xử lý của mọi thành phần. |
-| Đổi kiểu `xs:string` thành `xs:integer` | Thay đổi kiểu và mapping JAXB, có thể phá tương thích mạnh. | Xem xét schema version mới và kế hoạch migration. |
-| Thêm element bắt buộc `minOccurs=1` | Request cũ thiếu element trở nên sai. | Xem xét element tùy chọn hoặc version mới. |
+| Remove an old `xs:enumeration` value (or restrict further) | Previously valid requests may be rejected. | Treat as a tightening breaking change; assess active clients. |
+| Add a new enum value to a response | Older clients with statically generated enums may fail to parse responses. | Plan versioning and agree on extensibility rules. |
+| Increase `minLength` from 2 to 5 | Short strings that used to pass now fail. | Audit historical data and partner agreements. |
+| Decrease `maxLength` from 80 to 40 | Longer payloads already in production get rejected. | Assess real traffic and XSD versioning. |
+| Decrease `maxInclusive` from 500 to 200 | Values 201–500 become invalid. | Check boundaries committed in WSDL/XSD. |
+| Change code pattern from `[A-Z]` to `[A-Z0-9]` | Widens permitted input; may affect client code/validation. | Verify business rules and handling across all components. |
+| Change type from `xs:string` to `xs:integer` | Changes type and JAXB mapping, heavily breaking compatibility. | Plan a new schema version and migration path. |
+| Add a required element `minOccurs=1` | Old requests omitting it become invalid. | Consider making it optional or releasing a new version. |
 
-Sự tương thích có thể **bất đối xứng**: server mới chấp nhận thêm một giá trị chưa chắc giúp client cũ hiểu được response mới; client phát hành từ schema mới cũng có thể gửi dữ liệu ngoài phạm vi server cũ.
+Compatibility can be **asymmetric**: a newer server accepting an extra value does not ensure older clients understand a new response; a client built from a newer schema may also send inputs outside an older server's bounds.
 
-Khi thay hợp đồng, nên tạo bộ **contract tests** từ dữ liệu thực tế đã loại bỏ thông tin nhạy cảm, kiểm tra cả client/server cũ và mới. Nếu thay đổi không tương thích, cân nhắc namespace/version WSDL và chiến lược triển khai song song; đừng âm thầm siết restriction trong production mà không thông báo đối tác.
+When updating a contract, build **contract tests** from sanitized production-like samples covering both old and new client/server pairs. For incompatible changes, consider versioning the WSDL/namespace and running parallel deployments rather than silently tightening restrictions in production without notifying partners.
 
-## 11. Ràng buộc XSD trong chuỗi xử lý SOAP bảo mật
+## 11. XSD Constraints in a Secure SOAP Pipeline
 
-Một luồng xử lý thường trải qua: giải mã HTTP → parse SOAP XML → xử lý SOAP header/security → validate XSD payload → JAXB → endpoint/business logic → response. **Thứ tự thực tế tùy message factory, interceptors và cấu hình bảo mật**; đừng giả định pipeline cố định ở mọi ứng dụng.
+A typical processing pipeline runs: HTTP decoding → SOAP XML parsing → SOAP header/security processing → XSD payload validation → JAXB → endpoint/business logic → response. **Actual ordering depends on message factories, interceptors, and security setup**; do not assume one fixed pipeline across all applications.
 
-- **XML security:** parser cần chống XXE/external entity, entity expansion, quá tải dung lượng hoặc độ sâu. Một pattern hay maxLength chưa giới hạn toàn bộ kích thước SOAP envelope.
-- **WS-Security:** SOAP Header có thể mang timestamp, token, chữ ký số hoặc thông tin chứng chỉ. Kiểm tra chữ ký và XSD là hai việc riêng; một request có chữ ký hợp lệ vẫn có thể vi phạm `xs:enumeration`.
-- **XML Signature:** canonicalization ảnh hưởng tới dữ liệu được ký; sửa text, namespace hay serialized XML sau khi ký có thể làm xác minh thất bại.
-- **Thông điệp lỗi:** đừng trả `faultstring` chứa dữ liệu nhạy cảm, nội dung chứng chỉ hoặc stack trace; nên có mã lỗi nghiệp vụ ổn định và thông điệp đủ để client sửa payload.
+- **XML security:** parsers must defend against XXE/external entities, entity expansion, and payload size or depth abuse. A pattern or `maxLength` alone does not cap total SOAP envelope size.
+- **WS-Security:** SOAP Headers may carry timestamps, tokens, digital signatures, or certificates. Signature verification and XSD validation are distinct steps; a validly signed request can still violate `xs:enumeration`.
+- **XML Signature:** canonicalization affects signed bytes; modifying text, namespaces, or serialized XML after signing breaks verification.
+- **Error messages:** never emit `faultstring`s containing sensitive data, certificate internals, or stack traces; provide stable business error codes and actionable messages so clients can fix bad payloads.
 
-Trong giai đoạn tích hợp, nên log **schema/phiên bản hợp đồng, QName payload, tên facet vi phạm và correlation ID** (đã lọc dữ liệu nhạy cảm) để phân biệt sai kiểu với lỗi SOAP Fault, HTTP gateway hay lỗi chữ ký.
+During integration, log the **schema/contract version, payload QName, violated facet name, and correlation ID** (scrubbed of sensitive data) to separate type errors from SOAP Faults, HTTP gateways, or signature failures.
 
-## 12. Bài tập thực hành và checklist thiết kế
+## 12. Practice Exercises and Design Checklist
 
-Dùng schema `orders.xsd` ở mục 7 và tạo từng bản `request.xml` từ request hợp lệ. Với mỗi thử nghiệm, giữ nguyên các trường còn lại, đổi một giá trị, chạy JAXP validator rồi thử gửi SOAP đến endpoint có validation interceptor.
+Use `orders.xsd` from Section 7 and create copies of `request.xml` starting from the valid request. In each test, keep all other fields unchanged, alter one value, run the JAXP validator, and send the SOAP request to an endpoint with the validation interceptor enabled.
 
-| Ca thử | Thao tác | Kết quả dự kiến của XSD |
+| Test Case | Action | Expected XSD Outcome |
 | --- | --- | --- |
-| 1 | `quantity=1` rồi `quantity=500` | Cả hai hợp lệ tại biên inclusive. |
-| 2 | `quantity=0` và `quantity=501` | Không hợp lệ. |
-| 3 | `unitPrice=0.01` và `unitPrice=999999999.99` | Hợp lệ nếu không vi phạm facet khác. |
-| 4 | `unitPrice=0` và `unitPrice=-1` | Không hợp lệ do `minExclusive`. |
-| 5 | `unitPrice=12.345` | Không hợp lệ do `fractionDigits`. |
-| 6 | `currency=VND`, `USD` rồi `EUR` | Hai giá trị đầu hợp lệ, `EUR` không hợp lệ. |
-| 7 | `clientOrderId=APP-20261231-9999` | Hợp lệ về format, dù tính tồn tại/duy nhất cần nghiệp vụ. |
-| 8 | `clientOrderId=app-20261231-9999` | Không hợp lệ vì `pattern`. |
-| 9 | `customerName=Hà`, rồi chỉ `A` | `Hà` hợp lệ về độ dài, `A` quá ngắn. |
-| 10 | Bỏ `priority` hoàn toàn | Hợp lệ nhờ `minOccurs=0`. |
-| 11 | Đặt `priority=OVERNIGHT` | Không hợp lệ do enumeration. |
-| 12 | Đặt `status=UNKNOWN` trong response | Không hợp lệ với `OrderStatusType`. |
+| 1 | `quantity=1` then `quantity=500` | Both valid at inclusive bounds. |
+| 2 | `quantity=0` and `quantity=501` | Invalid. |
+| 3 | `unitPrice=0.01` and `unitPrice=999999999.99` | Valid if no other facets fail. |
+| 4 | `unitPrice=0` and `unitPrice=-1` | Invalid due to `minExclusive`. |
+| 5 | `unitPrice=12.345` | Invalid due to `fractionDigits`. |
+| 6 | `currency=VND`, `USD`, then `EUR` | First two valid, `EUR` invalid. |
+| 7 | `clientOrderId=APP-20261231-9999` | Format-valid, though existence/uniqueness requires business checks. |
+| 8 | `clientOrderId=app-20261231-9999` | Invalid due to `pattern`. |
+| 9 | `customerName=Hà`, then just `A` | `Hà` passes length check, `A` is too short. |
+| 10 | Omit `priority` completely | Valid thanks to `minOccurs=0`. |
+| 11 | Set `priority=OVERNIGHT` | Invalid due to enumeration. |
+| 12 | Set `status=UNKNOWN` in response | Invalid against `OrderStatusType`. |
 
-Sau khi có kết quả validation, trả lời thêm:
+After observing validation results, answer:
 
-1. Nếu client gửi `<ord:currency> VND </ord:currency>`, kết quả của `xs:token` khác gì với `xs:string`?
-2. Tại sao `xs:fractionDigits=2` không bảo đảm XML hiển thị đúng hai số sau dấu thập phân?
-3. Vì sao việc mở thêm enum trạng thái response có thể ảnh hưởng một client đã sinh enum JAXB?
-4. Nếu một message có `quantity=2` và `unitPrice=1250000.00` nhưng khách hàng không đủ hạn mức, lỗi thuộc XSD hay quy tắc nghiệp vụ?
-5. Nếu server nhận SOAP Envelope sai phiên bản nhưng payload bên trong đúng ràng buộc XSD, vì sao vẫn có thể phát sinh SOAP Fault trước validation?
-6. XSD `maxLength` đã đủ để chống XML parser DoS hoặc XXE chưa? Cần thêm biện pháp nào?
+1. If a client sends `<ord:currency> VND </ord:currency>`, how does `xs:token` behave differently from `xs:string`?
+2. Why does `xs:fractionDigits=2` not guarantee XML always displays exactly two digits after the decimal point?
+3. Why can adding a new response status enum break a client with a generated JAXB enum?
+4. If a message has `quantity=2` and `unitPrice=1250000.00` yet the customer lacks sufficient credit limit, is that an XSD error or a business rule error?
+5. If the server receives a wrong SOAP Envelope version whose inner payload conforms to the XSD, why can a SOAP Fault still occur before payload validation?
+6. Is XSD `maxLength` sufficient to prevent XML parser DoS or XXE attacks? What else is required?
 
-### Ghi nhớ khi thiết kế hợp đồng
+### Contract Design Reminders
 
-- **`enumeration`** biểu diễn tập giá trị hữu hạn; **`pattern`** kiểm soát định dạng; **`length/minLength/maxLength`** kiểm soát chiều dài; **`min/max Inclusive/Exclusive`** giới hạn miền giá trị.
-- Luôn chọn **kiểu cơ sở phù hợp** (`xs:token` cho mã, `xs:integer` cho số lượng, `xs:decimal` cho giá trị tiền) trước khi đặt facet.
-- Khi kết hợp facet, chú ý **chuẩn hóa khoảng trắng, ngữ nghĩa regex XSD, giá trị số so với cách viết, và tác động đến compatibility**.
-- Thiết kế XSD, validate payload, ánh xạ JAXB và kiểm tra nghiệp vụ là các bước liên quan nhưng **không thay thế lẫn nhau**.
-- Trong hệ SOAP contract-first với Spring-WS, kiểm thử **schema + WSDL binding + SOAP request/response + interceptor/WS-Security** để bảo đảm hợp đồng và xử lý tích hợp nhất quán.
-
+- **`enumeration`** defines finite allowed sets; **`pattern`** enforces string formatting; **`length/minLength/maxLength`** control length; **`min/max Inclusive/Exclusive`** bound value ranges.
+- Always choose the **right base type** (`xs:token` for codes, `xs:integer` for counts, `xs:decimal` for money) before adding facets.
+- When combining facets, account for **whitespace normalization, XSD regex semantics, value vs. lexical form, and compatibility impact**.
+- XSD design, payload validation, JAXB mapping, and business validation are related steps that **do not replace one another**.
+- In contract-first Spring-WS services, test **schema + WSDL binding + SOAP request/response + interceptors/WS-Security** together to ensure consistent integration.

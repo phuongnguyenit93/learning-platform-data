@@ -1,25 +1,25 @@
-# Vòng đời một luồng từ lúc khởi tạo đến khi kết thúc
+# Lifecycle of a Stream from Creation to Termination
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một tương tác RSocket bắt đầu bằng một request frame, có thể trao đổi nhiều payload và kết thúc bằng complete, error hoặc cancel. Hiểu rõ vòng đời này giúp bạn biết khi nào nên giải phóng tài nguyên, vì sao một stream dừng sớm và tại sao việc một luồng kết thúc không đồng nghĩa kết nối RSocket đã đóng.
+An RSocket interaction begins with a request frame, may exchange multiple payloads, and ends with a complete, error, or cancel signal. Understanding this lifecycle helps you know when to release resources, why a stream stops early, and why the termination of a single stream does not mean the RSocket connection has closed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vòng đời transport, phiên RSocket và từng stream.
-- Mô tả các bước từ thiết lập kết nối đến khởi tạo tương tác.
-- Nhận biết vai trò của stream ID, PAYLOAD, REQUEST_N, COMPLETE, ERROR và CANCEL.
-- Phân biệt kết thúc bình thường, hủy từ requester và lỗi.
-- Theo dõi vòng đời stream trong Java, Reactor và Spring Boot.
-- Viết kiểm thử cho các trường hợp complete, error, cancel và mất kết nối.
+- Distinguish the lifecycles of the transport, the RSocket session, and individual streams.
+- Describe the steps from connection establishment to interaction initialization.
+- Identify the roles of stream ID, PAYLOAD, REQUEST_N, COMPLETE, ERROR, and CANCEL.
+- Distinguish normal completion, requester cancellation, and error termination.
+- Observe stream lifecycles in Java, Reactor, and Spring Boot.
+- Write tests for complete, error, cancel, and connection loss scenarios.
 
-## Ba lớp vòng đời cần phân biệt
+## Three Lifecycle Layers to Distinguish
 
-Khi làm việc với RSocket, cần phân biệt ba phạm vi:
+When working with RSocket, it is necessary to distinguish three scopes:
 
-1. **Transport connection:** kết nối vật lý hoặc logic bên dưới, chẳng hạn TCP hoặc WebSocket. Một kết nối có thể mang nhiều stream RSocket.
-2. **RSocket session:** trạng thái giao thức được thiết lập trên transport sau quá trình SETUP. Session quản lý trao đổi frame và các stream trên kết nối.
-3. **Interaction/stream:** một tương tác cụ thể như request-response, fire-and-forget, request-stream hoặc request-channel.
+1. **Transport connection:** the underlying physical or logical connection, such as TCP or WebSocket. A single connection can carry multiple RSocket streams.
+2. **RSocket session:** the protocol state established over the transport after the SETUP process. The session manages frame exchange and streams on the connection.
+3. **Interaction/stream:** a specific interaction such as request-response, fire-and-forget, request-stream, or request-channel.
 
 ```mermaid
 flowchart TB
@@ -32,47 +32,47 @@ flowchart TB
     S --> D[Stream 7: fire-and-forget]
 ```
 
-Các stream có thể hoàn tất ở những thời điểm khác nhau. Khi một request-response kết thúc, request-stream khác trên cùng session vẫn có thể tiếp tục. Chỉ khi transport/session bị đóng hoặc gặp lỗi ở cấp kết nối, nhiều stream đang hoạt động mới đồng thời bị ảnh hưởng.
+Streams can finish at different times. When one request-response ends, another request-stream on the same session can still continue. Only when the transport/session is closed or encounters a connection-level error are multiple active streams affected simultaneously.
 
-**Stream ID** định danh một tương tác trong session. Nó được dùng để ghép các frame thuộc cùng stream. Stream ID không phải route nghiệp vụ, user ID hay command ID; ứng dụng vẫn cần correlation ID riêng nếu muốn liên kết log và dữ liệu nghiệp vụ qua nhiều tương tác.
+The **Stream ID** identifies an interaction within a session. It is used to correlate frames belonging to the same stream. A Stream ID is not a business route, user ID, or command ID; the application still needs its own correlation ID if it wants to link logs and business data across multiple interactions.
 
-## Bước 1: thiết lập transport và phiên RSocket
+## Step 1: Establishing the Transport and RSocket Session
 
-Trước khi gửi request, hai peer phải có transport hoạt động. Ví dụ client mở kết nối TCP đến server hoặc thiết lập WebSocket handshake đến endpoint RSocket.
+Before sending requests, the two peers must have an active transport. For example, a client opens a TCP connection to the server or establishes a WebSocket handshake to an RSocket endpoint.
 
-Sau đó, peer khởi tạo gửi frame **SETUP** để bắt đầu session. SETUP chứa thông tin cần thiết cho việc thiết lập giao thức, bao gồm các MIME type cho metadata và data, payload khởi tạo tùy chọn, cùng các tham số liên quan theo phiên bản giao thức.
+Then, the initiating peer sends a **SETUP** frame to start the session. SETUP contains the information needed for protocol establishment, including the MIME types for metadata and data, an optional setup payload, and relevant parameters according to the protocol version.
 
-Ở giai đoạn này, hai bên cũng cần có cấu hình tương thích về transport, serialization, bảo mật và khả năng giao thức được sử dụng. Nếu setup thất bại, chưa có tương tác nghiệp vụ nào được mở.
+At this stage, both sides also need compatible configurations for transport, serialization, security, and the protocol capabilities used. If setup fails, no business interactions are opened.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant T as TCP / WebSocket
     participant S as RSocket Server
-    C->>T: Mở transport
-    T-->>C: Kết nối sẵn sàng
+    C->>T: Open transport
+    T-->>C: Connection ready
     C->>S: SETUP
-    Note over C,S: SETUP được chấp nhận; session sẵn sàng mở stream
+    Note over C,S: SETUP accepted; session ready to open streams
 ```
 
-SETUP là hoạt động ở cấp session. Nó không phải một request-response nghiệp vụ và không tiêu thụ stream ID như các tương tác thông thường. Nếu transport bị đóng, session trên transport đó không còn khả dụng. Các cơ chế resume, nếu được cấu hình và implementation hỗ trợ, là chủ đề riêng; không nên giả định session luôn tự phục hồi sau mọi lần mất kết nối.
+SETUP is a session-level operation. It is not a business request-response and does not consume a stream ID like regular interactions. If the transport is closed, the session on that transport is no longer available. Resume mechanisms, if configured and supported by the implementation, are a separate topic; you should not assume a session always recovers automatically after every disconnect.
 
-## Bước 2: requester mở một tương tác
+## Step 2: Requester Opens an Interaction
 
-Sau khi session sẵn sàng, requester chọn kiểu tương tác và gửi frame mở đầu tương ứng:
+Once the session is ready, the requester chooses the interaction model and sends the corresponding opening frame:
 
-| Request frame | Mục đích | Hành vi response |
+| Request frame | Purpose | Response behavior |
 |---|---|---|
-| `REQUEST_RESPONSE` | Gửi một request | Nhận tối đa một payload response |
-| `REQUEST_FNF` | Gửi một thông điệp một chiều | Không có response nghiệp vụ |
-| `REQUEST_STREAM` | Gửi một request ban đầu | Nhận một luồng payload |
-| `REQUEST_CHANNEL` | Mở trao đổi hai chiều | Hai phía có thể gửi luồng payload |
+| `REQUEST_RESPONSE` | Send one request | Receive at most one response payload |
+| `REQUEST_FNF` | Send a one-way message | No business response |
+| `REQUEST_STREAM` | Send an initial request | Receive a stream of payloads |
+| `REQUEST_CHANNEL` | Open a bidirectional exchange | Both sides can send streams of payloads |
 
-Requester cấp một stream ID cho tương tác mới. Các frame tiếp theo của tương tác sử dụng stream ID đó để peer ghép đúng dữ liệu, demand và tín hiệu kết thúc.
+The requester assigns a stream ID to the new interaction. Subsequent frames of the interaction use that stream ID so the peer can correlate the data, demand, and termination signals correctly.
 
-Với request-stream và request-channel, thông tin demand ban đầu có thể được gửi cùng frame mở đầu. Demand cho biết số phần tử mà bên nhận sẵn sàng nhận ở hướng tương ứng. Khi cần thêm dữ liệu, peer gửi frame **REQUEST_N** để yêu cầu thêm phần tử.
+For request-stream and request-channel, initial demand information can be sent with the opening frame. Demand indicates the number of items the receiver is ready to receive in the corresponding direction. When more data is needed, the peer sends a **REQUEST_N** frame to request additional items.
 
-Ví dụ, một client mở request-stream để theo dõi giá:
+For example, a client opens a request-stream to watch quotes:
 
 ```java
 Flux<Quote> quotes = requester
@@ -81,85 +81,85 @@ Flux<Quote> quotes = requester
     .retrieveFlux(Quote.class);
 ```
 
-Khi subscription được tạo, requester mới thực sự bắt đầu trao đổi dữ liệu. Chỉ tạo một publisher Reactor mà không subscribe hoặc không kết nối nó vào một pipeline được subscribe thì chưa khởi chạy tương tác.
+Only when a subscription is created does the requester actually begin exchanging data. Simply creating a Reactor publisher without subscribing to it or connecting it to a subscribed pipeline does not start the interaction.
 
-## Bước 3: trao đổi payload và điều tiết luồng
+## Step 3: Payload Exchange and Flow Control
 
-Sau khi stream được mở, các payload được trao đổi theo kiểu tương tác đã chọn. Với những tương tác có nhiều phần tử, bên phát cần tuân thủ demand từ bên nhận.
+After a stream is opened, payloads are exchanged according to the chosen interaction model. For interactions with multiple items, the sender must respect demand from the receiver.
 
-Các frame thường gặp trong giai đoạn này:
+Common frames in this phase:
 
-- **PAYLOAD với NEXT:** mang một payload tiếp theo.
-- **PAYLOAD với COMPLETE:** báo rằng phía gửi đã hoàn tất việc phát dữ liệu ở hướng đó; frame có thể chỉ mang COMPLETE hoặc kết hợp NEXT và COMPLETE để đánh dấu payload cuối.
-- **REQUEST_N:** yêu cầu peer phát thêm một số phần tử.
-- **ERROR:** báo lỗi kết thúc tương tác hoặc phạm vi được chỉ định bởi stream ID.
+- **PAYLOAD with NEXT:** carries a subsequent payload.
+- **PAYLOAD with COMPLETE:** indicates that the sender has finished emitting data in that direction; the frame can carry only COMPLETE or combine NEXT and COMPLETE to mark the final payload.
+- **REQUEST_N:** requests the peer to emit a specified number of additional items.
+- **ERROR:** reports an error that terminates the interaction or the scope indicated by the stream ID.
 
-Với request-stream, responder phát các PAYLOAD về requester theo demand. Requester có thể yêu cầu thêm phần tử trong quá trình tiêu thụ.
+With request-stream, the responder emits PAYLOAD frames to the requester according to demand. The requester can request additional items while consuming.
 
-Với request-channel, cả hai phía đều có thể phát payload. Mỗi hướng có vòng đời riêng: requester có thể hoàn tất việc gửi request trong khi vẫn nhận response; responder cũng có thể hoàn tất chiều response trong khi requester tiếp tục gửi dữ liệu. Điều này không giống việc hủy toàn bộ channel.
+With request-channel, both sides can emit payloads. Each direction has its own lifecycle: the requester can complete sending requests while still receiving responses; the responder can also complete the response direction while the requester continues sending data. This is not the same as cancelling the entire channel.
 
-Backpressure giúp bên nhận điều tiết lượng phần tử muốn nhận. Nó không tự giới hạn thời gian sống của stream, số stream đồng thời hoặc kích thước payload. Những giới hạn này cần chính sách riêng.
+Backpressure helps the receiver regulate the number of items it wants to receive. It does not automatically limit stream lifetime, the number of concurrent streams, or payload size. Those limits require separate policies.
 
-## Bước 4: stream kết thúc như thế nào?
+## Step 4: How Does a Stream End?
 
-Một tương tác có thể kết thúc theo nhiều cách. Cần phân biệt tín hiệu kết thúc một chiều với tín hiệu chấm dứt toàn bộ tương tác.
+An interaction can end in several ways. You must distinguish a one-way completion signal from a signal that terminates the entire interaction.
 
-### Complete: kết thúc bình thường
+### Complete: Normal Termination
 
-Complete có nghĩa bên phát không còn payload nào cần gửi ở hướng đó.
+Complete means the sender has no more payloads to send in that direction.
 
-- Trong request-response, responder thường gửi payload kết quả cuối cùng với NEXT và COMPLETE cùng lúc.
-- Trong request-stream, responder gửi COMPLETE sau phần tử cuối hoặc khi không còn dữ liệu.
-- Trong request-channel, requester có thể complete chiều request trong khi responder tiếp tục gửi response. Responder cũng có thể complete chiều response trong khi requester vẫn tiếp tục gửi request.
-- Fire-and-forget không có response stream để requester chờ complete. Việc gửi FNF hoàn tất ở phía requester không xác nhận nghiệp vụ phía server đã thành công.
+- In request-response, the responder usually sends the single result payload with NEXT and COMPLETE together.
+- In request-stream, the responder sends COMPLETE after the final item or when no more data remains.
+- In request-channel, the requester can complete the request direction while the responder continues sending responses. The responder can also complete the response direction while the requester continues sending requests.
+- Fire-and-forget has no response stream for the requester to wait on for complete. The completion of sending FNF on the requester side does not confirm that business processing succeeded on the server.
 
-Complete không có nghĩa transport connection đã đóng. Những stream khác trên cùng session vẫn có thể tiếp tục.
+Complete does not mean the transport connection has closed. Other streams on the same session can still continue.
 
-### Cancel: requester không muốn tiếp tục
+### Cancel: Requester Does Not Want to Continue
 
-Requester có thể gửi **CANCEL** khi không còn muốn nhận hoặc duy trì tương tác, ví dụ người dùng rời màn hình theo dõi hoặc một tác vụ không còn cần kết quả.
+The requester can send **CANCEL** when it no longer wants to receive or maintain the interaction, for example when a user leaves a monitoring screen or a task no longer needs results.
 
-Cancel là tín hiệu hủy tương tác, khác với việc hoàn tất bình thường một chiều của request-channel. Responder nên dừng công việc liên quan, hủy subscription nội bộ và giải phóng tài nguyên càng sớm càng tốt.
+Cancel is an interaction cancellation signal, different from normally completing one direction of a request-channel. The responder should stop related work, cancel internal subscriptions, and release resources as soon as possible.
 
-Trong Reactor, việc dispose subscription ở phía client thường dẫn đến hủy publisher và có thể tạo CANCEL cho stream đang hoạt động. Không dùng dispose nếu mục tiêu chỉ là ngừng phát request nhưng vẫn tiếp tục nhận response; trong trường hợp đó, hãy complete publisher request theo đúng mô hình request-channel.
+In Reactor, disposing a subscription on the client side usually leads to cancelling the publisher and can trigger CANCEL for the active stream. Do not use dispose if the goal is only to stop emitting requests while continuing to receive responses; in that case, complete the request publisher according to the request-channel model.
 
-### Error: kết thúc do lỗi
+### Error: Termination Due to Failure
 
-Frame **ERROR** kết thúc stream do lỗi. Lỗi có thể đến từ validation, nghiệp vụ, serialization hoặc xử lý nội bộ. Ứng dụng cần phân loại lỗi để quyết định thông báo cho client, ghi log và có nên retry hay không.
+An **ERROR** frame terminates a stream due to an error. Errors can come from validation, business logic, serialization, or internal processing. The application needs to classify errors to decide what to report to the client, what to log, and whether to retry.
 
-Cần phân biệt ERROR ở cấp stream với lỗi ở cấp kết nối. ERROR gắn với một stream ảnh hưởng đến tương tác đó. Lỗi cấp connection (stream ID bằng 0 theo giao thức) có thể ảnh hưởng toàn session và các stream trên kết nối.
+Distinguish stream-level ERROR from connection-level errors. An ERROR associated with a stream affects only that interaction. A connection-level error (stream ID equal to 0 according to the protocol) can affect the entire session and all streams on the connection.
 
-### Transport đóng hoặc mất kết nối
+### Transport Close or Connection Loss
 
-Nếu TCP/WebSocket đóng bất ngờ, tất cả stream đang phụ thuộc vào session đó có thể bị gián đoạn. Client cần xử lý lỗi kết nối và trạng thái kết quả chưa xác định. Ví dụ server có thể đã thực hiện nghiệp vụ nhưng response chưa đến client.
+If TCP/WebSocket closes unexpectedly, all streams depending on that session can be interrupted. The client needs to handle the connection error and the indeterminate outcome state. For example, the server may have executed the business operation, but the response never reached the client.
 
-Không nên mặc định rằng mọi lỗi kết nối đều có nghĩa nghiệp vụ chưa chạy. Với thao tác có tác dụng phụ, hãy dùng command ID, idempotency key, truy vấn trạng thái và chính sách retry phù hợp.
+Do not assume that every connection error means the business operation did not run. For operations with side effects, use a command ID, idempotency key, status query, and appropriate retry policy.
 
-## Bảng tổng hợp tín hiệu vòng đời
+## Lifecycle Signal Summary Table
 
-| Tín hiệu | Ai thường gửi? | Phạm vi | Ý nghĩa |
+| Signal | Who typically sends it? | Scope | Meaning |
 |---|---|---|---|
-| SETUP | Peer khởi tạo session | Session | Bắt đầu phiên RSocket |
-| REQUEST_* | Requester | Stream mới | Mở tương tác theo một kiểu cụ thể |
-| PAYLOAD NEXT | Bên đang phát dữ liệu | Một hướng của stream | Gửi phần tử tiếp theo |
-| PAYLOAD COMPLETE | Bên đang phát dữ liệu | Một hướng của stream | Hoàn tất việc phát ở hướng đó |
-| REQUEST_N | Bên nhận dữ liệu | Một hướng của stream | Yêu cầu thêm phần tử |
-| CANCEL | Requester | Stream | Hủy tương tác đang hoạt động |
-| ERROR | Peer phát hiện lỗi | Stream hoặc connection | Kết thúc do lỗi |
-| KEEPALIVE | Peer gửi keepalive; peer kia phản hồi khi được yêu cầu | Connection/session | Duy trì và kiểm tra hoạt động kết nối |
-| Đóng transport | Transport hoặc hệ thống mạng | Session/connection | Kết nối bị đóng và ảnh hưởng các stream liên quan |
+| SETUP | Session-initiating peer | Session | Start the RSocket session |
+| REQUEST_* | Requester | New stream | Open an interaction of a specific type |
+| PAYLOAD NEXT | Data-emitting side | One direction of the stream | Send the next item |
+| PAYLOAD COMPLETE | Data-emitting side | One direction of the stream | Finish emitting in that direction |
+| REQUEST_N | Data-receiving side | One direction of the stream | Request additional items |
+| CANCEL | Requester | Stream | Cancel an active interaction |
+| ERROR | Peer detecting the error | Stream or connection | Terminate due to error |
+| KEEPALIVE | Peer sending keepalive; other peer responds when requested | Connection/session | Maintain and check connection liveness |
+| Transport close | Transport or network layer | Session/connection | Connection closes and affects associated streams |
 
-KEEPALIVE là cơ chế ở cấp kết nối, không phải heartbeat riêng cho từng stream. Một stream có thể im lặng trong khi session vẫn hoạt động. Ngược lại, kết nối bị mất có thể làm gián đoạn cả những stream đang có dữ liệu.
+KEEPALIVE is a connection-level mechanism, not a per-stream heartbeat. A stream can remain silent while the session is still active. Conversely, losing the connection can disrupt even streams that are actively exchanging data.
 
-## Vòng đời trong Spring Boot và Reactor
+## Lifecycle in Spring Boot and Reactor
 
-Spring Messaging ánh xạ route RSocket vào handler. Các kiểu trả về Reactor thể hiện số lượng dữ liệu và vòng đời bất đồng bộ:
+Spring Messaging maps RSocket routes to handlers. Reactor return types represent data cardinality and asynchronous lifecycles:
 
-- `Mono<T>`: không có hoặc có tối đa một kết quả.
-- `Flux<T>`: có thể không phát phần tử nào, phát nhiều phần tử, hoàn tất hoặc lỗi.
-- Một `Flux` có thể bị cancel khi consumer không còn subscribe.
+- `Mono<T>`: zero or at most one result.
+- `Flux<T>`: may emit zero items, emit multiple items, complete, or error.
+- A `Flux` can be cancelled when the consumer is no longer subscribed.
 
-Ví dụ handler request-stream:
+Example request-stream handler:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -187,9 +187,9 @@ class QuoteController {
 }
 ```
 
-`doFinally` được gọi khi publisher complete, error hoặc cancel. Đây là vị trí hữu ích để ghi nhận kết thúc stream và dọn tài nguyên gắn với subscription. Phần cleanup cần an toàn khi được gọi trong mọi kiểu kết thúc.
+`doFinally` is invoked when the publisher completes, errors, or is cancelled. This is a useful place to record stream termination and clean up resources tied to the subscription. The cleanup logic must be safe when called under any termination type.
 
-Ở client, có thể gắn các hook tương tự:
+On the client, similar hooks can be attached:
 
 ```java
 Flux<Quote> quotes = requester
@@ -205,38 +205,38 @@ Flux<Quote> quotes = requester
     );
 ```
 
-Nếu người dùng dừng theo dõi, ứng dụng có thể dispose subscription đang giữ. Cần lưu subscription ở một thành phần quản lý vòng đời rõ ràng để tránh rò rỉ stream khi màn hình hoặc phiên làm việc đã kết thúc.
+If the user stops watching, the application can dispose the held subscription. Store the subscription in a component with clear lifecycle management to avoid leaking streams after the screen or session has ended.
 
-## Timeout, retry và trạng thái kết quả chưa xác định
+## Timeouts, Retries, and Indeterminate Outcomes
 
-Timeout là chính sách của ứng dụng hoặc client để giới hạn thời gian chờ. Nó không phải cùng một khái niệm với COMPLETE, CANCEL hay TTL của lease.
+A timeout is an application or client policy to bound waiting time. It is not the same concept as COMPLETE, CANCEL, or a lease TTL.
 
-Ví dụ, client chờ request-response trong 3 giây. Nếu hết thời gian, pipeline có thể phát timeout error và hủy subscription. Nhưng server có thể đã commit thay đổi trước khi client timeout. Vì vậy:
+For example, a client waits 3 seconds for a request-response. If time expires, the pipeline may emit a timeout error and cancel the subscription. However, the server may have already committed the change before the client timed out. Therefore:
 
-- Chỉ retry tự động khi thao tác an toàn để thực hiện lặp hoặc có idempotency key.
-- Với thao tác chạy lâu, cân nhắc trả mã công việc và cung cấp route truy vấn trạng thái.
-- Khi kết nối bị ngắt, phân biệt lỗi tạm thời với lỗi nghiệp vụ không thể khắc phục.
-- Đặt timeout phù hợp với từng loại tương tác; stream dài hạn có thể cần idle timeout hoặc chính sách heartbeat riêng thay vì một timeout ngắn cho toàn stream.
+- Only retry automatically when the operation is safe to repeat or has an idempotency key.
+- For long-running operations, consider returning a job ID and providing a status query route.
+- When a connection drops, distinguish transient errors from non-recoverable business errors.
+- Set timeouts appropriate for each interaction type; long-lived streams may need an idle timeout or a separate heartbeat policy rather than a short timeout for the entire stream.
 
-Một request-stream có thể im lặng trong một khoảng thời gian mà vẫn hợp lệ. Nếu cần phát hiện stream không còn hữu ích, hãy thiết kế idle timeout ở tầng ứng dụng hoặc chính sách giám sát phù hợp.
+A request-stream can be silent for a period of time and still be valid. If you need to detect streams that are no longer useful, design an application-level idle timeout or an appropriate monitoring policy.
 
-## Dọn dẹp tài nguyên khi stream kết thúc
+## Cleaning Up Resources When a Stream Ends
 
-Mỗi stream có thể giữ tài nguyên riêng như subscription tới database, timer, queue, buffer hoặc listener. Khi stream kết thúc, các tài nguyên này phải được giải phóng.
+Each stream can hold its own resources such as a database subscription, timer, queue, buffer, or listener. When the stream ends, these resources must be released.
 
-Một quy trình cleanup nên:
+A cleanup routine should:
 
-1. Hủy subscription hoặc listener nội bộ khi nhận cancel.
-2. Đóng tài nguyên tạm khi complete hoặc error.
-3. Giải phóng buffer và tham chiếu không còn cần thiết.
-4. Ghi lại nguyên nhân kết thúc để hỗ trợ điều tra.
-5. Bảo đảm cleanup có thể chạy an toàn ngay cả khi nhiều tín hiệu dừng xảy ra gần nhau.
+1. Cancel internal subscriptions or listeners when receiving cancel.
+2. Close temporary resources on complete or error.
+3. Release buffers and references that are no longer needed.
+4. Record the termination reason to assist investigation.
+5. Ensure cleanup can run safely even when multiple stop signals occur close together.
 
-Không nên dùng một biến trạng thái toàn cục để biểu diễn vòng đời của mọi stream trên connection. Mỗi stream cần trạng thái và tài nguyên riêng; connection/session quản lý tài nguyên cấp kết nối.
+Do not use a single global state variable to represent the lifecycle of every stream on a connection. Each stream needs its own state and resources; the connection/session manages connection-level resources.
 
-## Kiểm thử vòng đời stream
+## Testing Stream Lifecycles
 
-Một bài kiểm thử tốt nên xác nhận cả dữ liệu và tín hiệu kết thúc. Với Reactor, `StepVerifier` hỗ trợ kiểm tra các trường hợp complete và error:
+A good test should verify both the data and the termination signal. With Reactor, `StepVerifier` helps test complete and error cases:
 
 ```java
 StepVerifier.create(quoteService.watch("ACME"))
@@ -246,49 +246,48 @@ StepVerifier.create(quoteService.watch("ACME"))
     .verify();
 ```
 
-Ví dụ trên kiểm tra client hủy subscription trước khi publisher tự hoàn tất. Để kiểm tra cleanup, hãy dùng một spy hoặc bộ đếm và xác nhận hook cleanup được gọi với tín hiệu CANCEL.
+The example above tests the client cancelling the subscription before the publisher finishes on its own. To verify cleanup, use a spy or counter and assert that the cleanup hook is invoked with the CANCEL signal.
 
-Các kịch bản quan trọng:
+Key scenarios:
 
-- Request-response trả về một payload rồi complete.
-- Request-stream phát nhiều payload rồi complete bình thường.
-- Handler phát error và client nhận lỗi tương ứng.
-- Client cancel stream; server ngừng nguồn phát và giải phóng tài nguyên.
-- Request-channel hoàn tất một chiều nhưng chiều kia tiếp tục.
-- Transport bị đóng khi nhiều stream đang hoạt động.
-- Timeout xảy ra sau khi server có thể đã xử lý nghiệp vụ.
-- Một stream chậm không làm buffer tăng vô hạn hoặc ảnh hưởng ngoài dự kiến đến stream khác.
+- Request-response returns one payload and completes.
+- Request-stream emits multiple payloads and completes normally.
+- Handler emits an error and the client receives the corresponding error.
+- Client cancels the stream; server stops the source and releases resources.
+- Request-channel completes one direction while the other direction continues.
+- Transport closes while multiple streams are active.
+- Timeout occurs after the server may have processed the business logic.
+- A slow stream does not cause unbounded buffer growth or unexpected impact on other streams.
 
-Nên có cả unit test cho publisher và integration test qua transport thật. Unit test xác minh logic Reactor; integration test xác minh frame, serialization, setup và hành vi của implementation RSocket được sử dụng.
+You should have both unit tests for publishers and integration tests over a real transport. Unit tests verify Reactor logic; integration tests verify frames, serialization, setup, and the behavior of the RSocket implementation in use.
 
-## Quan sát khi vận hành
+## Observability in Production
 
-Để tìm nguyên nhân một stream kết thúc bất thường, hãy ghi lại:
+To find why a stream ended abnormally, record:
 
-- Connection/session ID và stream ID.
-- Route nghiệp vụ và correlation ID.
-- Kiểu tương tác đã mở.
-- Thời điểm subscribe, payload đầu/cuối và thời điểm terminal signal.
-- Số payload đã phát/nhận và demand liên quan.
-- Nguyên nhân kết thúc: complete, cancel, stream error, connection error hay transport close.
-- Thời gian sống của stream và tài nguyên được giải phóng.
+- Connection/session ID and stream ID.
+- Business route and correlation ID.
+- Interaction model opened.
+- Subscribe timestamp, first/last payload timestamps, and terminal signal timestamp.
+- Number of payloads emitted/received and relevant demand.
+- Termination cause: complete, cancel, stream error, connection error, or transport close.
+- Stream lifetime and resources released.
 
-Các metric hữu ích gồm số stream đang hoạt động, số stream mở mới, thời gian sống trung bình, tỷ lệ complete/error/cancel, số kết nối bị đóng và số lần timeout. Tránh đưa payload nhạy cảm vào log.
+Useful metrics include active stream count, newly opened stream count, average lifetime, complete/error/cancel ratios, closed connection count, and timeout count. Avoid putting sensitive payloads in logs.
 
-Khi một stream dừng, hãy kiểm tra phạm vi lỗi trước: chỉ stream đó hay cả connection/session. Điều này giúp xác định nên điều tra handler, publisher, serialization hay transport.
+When a stream stops, check the error scope first: only that stream or the entire connection/session. This helps determine whether to investigate the handler, publisher, serialization, or transport.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi triển khai một tương tác RSocket, hãy trả lời:
+Before implementing an RSocket interaction, answer:
 
-1. Tương tác cần request-response, fire-and-forget, request-stream hay request-channel?
-2. Điều kiện nào làm từng hướng complete?
-3. Ai có quyền cancel và khi nào cần dừng publisher?
-4. Lỗi nào kết thúc riêng stream, lỗi nào làm mất connection?
-5. Timeout và retry có an toàn với tác dụng phụ nghiệp vụ không?
-6. Tài nguyên nào được tạo cho mỗi stream và được dọn dẹp ở tín hiệu nào?
-7. Có cần correlation ID để truy vết stream qua các service không?
-8. Làm thế nào để kiểm thử complete, error, cancel và mất kết nối?
+1. Does the interaction need request-response, fire-and-forget, request-stream, or request-channel?
+2. What condition causes each direction to complete?
+3. Who is allowed to cancel, and when should the publisher stop?
+4. Which errors terminate only the stream, and which errors drop the connection?
+5. Are timeouts and retries safe with business side effects?
+6. What resources are created per stream, and on which signal are they cleaned up?
+7. Is a correlation ID needed to trace the stream across services?
+8. How will you test complete, error, cancel, and connection loss?
 
-Nắm được vòng đời từ SETUP, mở stream, trao đổi payload đến complete/error/cancel giúp bạn thiết kế ứng dụng RSocket dễ dự đoán hơn. Hãy quản lý vòng đời từng stream riêng với session và transport, đồng thời gắn cleanup, timeout, quan sát và retry vào đúng phạm vi.
-
+Understanding the lifecycle from SETUP, opening a stream, and exchanging payloads to complete/error/cancel helps you design more predictable RSocket applications. Manage each stream's lifecycle separately from the session and transport, and attach cleanup, timeouts, observability, and retries to the right scope.

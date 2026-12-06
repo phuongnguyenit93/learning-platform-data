@@ -1,26 +1,26 @@
-# Giữ đúng ý nghĩa đường dẫn, namespace và phiên bản engine khi nâng cấp Spring Vault
+# Preserving Path Semantics, Namespaces, and Engine Versions When Upgrading Spring Vault
 
-> **Chương:** Nâng cấp và tương thích  
-> **Bài học:** Giữ đúng ý nghĩa đường dẫn, namespace và phiên bản engine  
-> **Phạm vi:** Module **SPRING_VAULT** giúp ứng dụng Java truy cập HashiCorp Vault bằng `VaultTemplate`, xác thực theo workload và ACL; thực hành KV, token/lease, Transit encryption, PKI, xử lý lỗi và integration tests. Trong bài này, trọng tâm không phải chỉ là nâng phiên bản thư viện: **một chuỗi đường dẫn có thể đổi ý nghĩa khi thay mount, namespace, loại engine hoặc cách Spring Vault định tuyến request**.
+> **Chapter:** Upgrade and Compatibility  
+> **Lesson:** Preserving Path Semantics, Namespaces, and Engine Versions  
+> **Scope:** The **SPRING_VAULT** module enables Java applications to access HashiCorp Vault via `VaultTemplate`, authenticating by workload and ACLs while practicing KV, tokens/leases, Transit encryption, PKI, error handling, and integration tests. Here, the focus goes beyond bumping library versions: **a single path string can change meaning when the mount, namespace, engine type, or Spring Vault routing behavior changes**.
 
-**Nguyên tắc an toàn:** trước mọi nâng cấp, cố định rõ *Vault endpoint*, *namespace*, *mount path*, *engine type/version*, *đường dẫn tương đối trong engine*, *HTTP operation*, *ACL policy* và *định dạng response*. Chạy test bằng **workload identity thật của môi trường kiểm thử**, không chỉ kiểm tra bằng root token.
+**Safety principle:** before any upgrade, pin down *Vault endpoint*, *namespace*, *mount path*, *engine type/version*, *relative path inside the engine*, *HTTP operation*, *ACL policy*, and *response format*. Run tests using a **real test-environment workload identity**, never solely with a root token.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tách một thao tác Vault thành **địa chỉ server → API prefix → namespace → mount → đường dẫn của engine → phiên bản/đối số**, tránh tự nối các khái niệm không cùng tầng.
-2. Giải thích khác nhau giữa `/v1/` của Vault HTTP API, **KV v1/KV v2** ở mount `options.version` và **secret version N** trong KV v2.
-3. Biết vì sao `vault kv get -mount=...`, `VaultTemplate.read(...)`, `opsForKeyValue(...)` và Spring Cloud Vault config có cách biểu diễn path khác nhau.
-4. Xác định chính xác `X-Vault-Namespace` (Vault Enterprise), giới hạn namespace của token/policy và cách tránh nhân đôi namespace trong URI.
-5. Lập kế hoạch chuyển KV v1 → v2 hoặc di chuyển mount mà không đổi nhầm ACL, response schema hoặc thứ tự xuất bản ứng dụng.
-6. Kiểm thử tương thích giữa Java Spring Vault client, cấu hình Spring Cloud Vault, Vault server, secret engines và các plugin/version phụ thuộc.
-7. Thiết kế smoke tests, negative tests, canary rollout và rollback có bằng chứng, đồng thời không làm lộ credential khi điều tra sự cố.
+1. Decompose a Vault operation into **server address → API prefix → namespace → mount → engine route → relative path / version / arguments**, avoiding mixing concepts across layers.
+2. Explain the differences between Vault HTTP API `/v1/`, **KV v1/KV v2** in mount `options.version`, and **secret version N** inside KV v2.
+3. Understand why `vault kv get -mount=...`, `VaultTemplate.read(...)`, `opsForKeyValue(...)`, and Spring Cloud Vault config represent paths differently.
+4. Identify `X-Vault-Namespace` (Vault Enterprise), namespace boundaries on tokens/policies, and how to avoid duplicating namespaces in URIs.
+5. Plan a KV v1 → v2 upgrade or mount migration without accidentally breaking ACLs, response schemas, or app deployment ordering.
+6. Test compatibility across the Java Spring Vault client, Spring Cloud Vault config, Vault server, secrets engines, and dependent plugins/versions.
+7. Design smoke tests, negative tests, canary rollouts, and evidence-backed rollbacks without exposing credentials during troubleshooting.
 
-## 2. Mô hình sáu lớp để đọc một request Vault
+## 2. Six-Layer Model for Reading a Vault Request
 
-Giả sử ứng dụng `order-api` thuộc namespace Enterprise `org/payments/`, có mount KV v2 tên `payments-kv/`, và secret tương đối `order-api/db`. API đọc là:
+Suppose `order-api` belongs to Enterprise namespace `org/payments/`, has a KV v2 mount named `payments-kv/`, and a relative secret `order-api/db`. The read API call is:
 
 ```http
 GET /v1/payments-kv/data/order-api/db HTTP/1.1
@@ -29,52 +29,52 @@ X-Vault-Namespace: org/payments/
 X-Vault-Token: <workload-token>
 ```
 
-Chỉ là **request minh họa**; khi triển khai thật, dùng HTTPS, cấu hình CA/TLS và truyền token qua client auth an toàn thay vì gõ thủ công hoặc ghi log.
+This is an **illustrative request only**; in real deployments, use HTTPS, proper CA/TLS, and secure client authentication rather than typing or logging tokens.
 
 ```mermaid
 flowchart LR
     A["Endpoint<br/>https://vault.example.internal:8200"] --> B["HTTP API prefix<br/>/v1/"]
     B --> C["Namespace context<br/>org/payments/"]
-    C --> D["Mount trong namespace<br/>payments-kv/"]
-    D --> E["Engine route KV v2<br/>data/"]
+    C --> D["Mount inside namespace<br/>payments-kv/"]
+    D --> E["KV v2 engine route<br/>data/"]
     E --> F["Relative secret path<br/>order-api/db"]
-    F --> G["Phép đọc: GET<br/>có thể thêm ?version=N"]
+    F --> G["Read op: GET<br/>optionally ?version=N"]
 ```
 
-Cấu trúc logic:
+Logical structure:
 
 ```text
 VAULT_ADDR
   + "/v1/"
-  + [Vault namespace context: HTTP header hoặc cách định tuyến được Vault hỗ trợ]
+  + [Vault namespace context: HTTP header or Vault-supported routing]
   + MOUNT_PATH
   + ENGINE_SPECIFIC_ROUTE
   + RELATIVE_SECRET_PATH
   + [query parameters / request body / HTTP method]
 ```
 
-**Đừng coi đây là công thức ghép string bằng tay.** Namespace thường được truyền bằng header và được Vault xử lý ở tầng định tuyến. Thư viện Spring Vault có abstraction để xử lý `/v1`, encoding, session token và đường dẫn của từng engine.
+**Do not treat this as a manual string-concatenation recipe.** Namespaces are normally passed via headers and handled by Vault at the routing layer. Spring Vault abstractions handle `/v1`, encoding, session tokens, and per-engine paths.
 
-### 2.1. Ma trận các khái niệm có tên gần giống nhau
+### 2.1. Matrix of Similarly Named Concepts
 
-| Thành phần | Ví dụ | Ý nghĩa | Lỗi thường gặp |
+| Component | Example | Meaning | Common Mistake |
 | --- | --- | --- | --- |
-| Vault URL | `https://vault.example.internal:8200` | Địa chỉ cluster/listener | Nối `/v1` vào `VaultEndpoint` rồi thư viện thêm `/v1` lần nữa |
-| Vault API prefix | `/v1/` | Phiên bản tuyến HTTP API | Nhầm `/v1/` nghĩa là KV v1 |
-| Namespace | `org/payments/` | Không gian cô lập mount, auth, policy (Enterprise) | Cùng đặt trong URI và `X-Vault-Namespace`, khiến request vào namespace sai |
-| Mount path | `payments-kv/` | Tên địa chỉ secrets engine **trong namespace** | Hardcode mặc định `secret/` khi mount thực là `payments-kv/` |
-| Engine route | `data/`, `metadata/` ở KV v2 | Phân biệt dữ liệu với metadata/list | Dùng raw path KV v1 sau khi mount đã nâng lên KV v2 |
-| Relative secret path | `order-api/db` | Tên key bên trong mount | Truyền `payments-kv/data/order-api/db` vào `opsForKeyValue` làm trùng prefix |
-| KV engine version | `options.version="2"` | Semantics HTTP/storage của **mount KV** | Nhầm với version của secret |
-| KV secret version | `metadata.version=7` | Phiên bản nội dung của **một key** | Gắn `version=7` vào cấu hình mount |
-| Spring Vault version | Ví dụ release 3.x/4.x của thư viện | API Java, baseline JDK/Spring, dependency compatibility | Nâng thư viện mà không kiểm tra breaking changes |
-| Vault server version | Phiên bản sản phẩm HashiCorp Vault | Khả năng API và giới hạn server/enterprise | Cho rằng thư viện mới có nghĩa server tự hỗ trợ mọi endpoint |
+| Vault URL | `https://vault.example.internal:8200` | Cluster/listener address | Appending `/v1` to `VaultEndpoint` and letting the library append `/v1` again |
+| Vault API prefix | `/v1/` | HTTP API route version | Confusing `/v1/` with KV v1 |
+| Namespace | `org/payments/` | Isolation scope for mounts, auth, policies (Enterprise) | Putting it in both URI and `X-Vault-Namespace`, routing into the wrong namespace |
+| Mount path | `payments-kv/` | Secrets engine address **within the namespace** | Hardcoding default `secret/` when actual mount is `payments-kv/` |
+| Engine route | `data/`, `metadata/` in KV v2 | Distinguishes secret data from metadata/listing | Using KV v1 raw paths after the mount is upgraded to KV v2 |
+| Relative secret path | `order-api/db` | Key name inside the mount | Passing `payments-kv/data/order-api/db` to `opsForKeyValue`, duplicating prefixes |
+| KV engine version | `options.version="2"` | HTTP/storage semantics of the **KV mount** | Confusing with individual secret version |
+| KV secret version | `metadata.version=7` | Content revision of **one key** | Putting `version=7` into mount configuration |
+| Spring Vault version | e.g., library release 3.x/4.x | Java APIs, JDK/Spring baseline, dependency compatibility | Upgrading library without checking breaking changes |
+| Vault server version | HashiCorp Vault product release | Server capabilities and enterprise/API limits | Assuming a newer client library makes an older server support every endpoint |
 
-Một request có thể sai **chỉ một lớp** mà vẫn trả `403`, `404` hoặc dữ liệu ở một nơi khác có cùng tên key. Đừng mặc định `404 = secret chưa được tạo`.
+A request can be wrong in **just one layer** and still return `403`, `404`, or data from a different location with the same key name. Never assume `404 = secret has not been created yet`.
 
-## 3. Mount path không phải đường dẫn secret và không phải namespace
+## 3. A Mount Path Is Neither a Secret Path Nor a Namespace
 
-Vault có thể mount nhiều instance cùng loại engine ở các path khác nhau:
+Vault can mount multiple instances of the same engine type at different paths:
 
 ```text
 root namespace:
@@ -91,24 +91,24 @@ Enterprise namespace org/payments/:
   database/         -> Database
 ```
 
-Hai mount tên `database/` ở hai namespace khác nhau là **hai cấu hình và phạm vi tài nguyên khác nhau**. Nếu namespace không đúng, cùng chuỗi `database/creds/read-only` có thể chỉ tới **một dynamic role khác**, hoặc không tồn tại.
+Two mounts both named `database/` in different namespaces are **completely separate configurations and resource scopes**. With the wrong namespace, the same string `database/creds/read-only` can point to a **different dynamic role** or fail to exist.
 
-**Không suy ra engine từ tên mount.** `secret/` có thể là KV v1/v2, `apps/` có thể là mount KV v2, `crypto/` có thể là Transit. `data/` có thể là một **tên folder trong KV v1** nhưng lại là **API route đặc biệt của KV v2**. Điều quyết định là cấu hình mount thực tế.
+**Never infer the engine from the mount name.** `secret/` can be KV v1 or v2, `apps/` can be KV v2, and `crypto/` can be Transit. `data/` can be a **folder name inside KV v1** while serving as a **special KV v2 API route**. Only the actual mount configuration decides.
 
-Người vận hành (không phải workload) xem mount bằng CLI:
+Operators (not application workloads) inspect mounts via CLI:
 
 ```bash
-# Cần token có quyền operator tương ứng trong namespace mục tiêu.
+# Requires an operator token with permissions in the target namespace.
 vault secrets list -detailed
 
-# Trong Vault Enterprise, chọn đúng namespace trước:
+# In Vault Enterprise, target the right namespace first:
 VAULT_NAMESPACE=org/payments vault secrets list -detailed
 
-# Kiểm tra thông tin một mount, nếu token cho phép:
+# Inspect a specific mount's tuning, if permitted by token:
 VAULT_NAMESPACE=org/payments vault read sys/mounts/payments-kv/tune
 ```
 
-Ví dụ dữ liệu mount quan trọng:
+Example key mount details:
 
 ```json
 {
@@ -120,28 +120,28 @@ Ví dụ dữ liệu mount quan trọng:
 }
 ```
 
-Đây là **minh họa các trường** từ thông tin mount, không phải JSON nguyên vẹn của từng endpoint. Dùng `vault secrets list -detailed -format=json` hoặc API `/v1/sys/mounts` để lấy dữ liệu thực; Vault thường hiển thị KV mount `type=kv` với `options.version=2`. Đừng đoán version từ tên key hoặc từ việc `vault kv get` trả dữ liệu.
+This **illustrates key fields** from mount info rather than the full JSON of every endpoint. Use `vault secrets list -detailed -format=json` or `/v1/sys/mounts` to inspect real data; Vault typically reports a KV mount with `type=kv` and `options.version=2`. Never guess the version from key names or because `vault kv get` returns data.
 
-### 3.1. Mount có thể được đặt ở đường dẫn nhiều cấp
+### 3.1. Mounts Can Live at Multi-Segment Paths
 
-Ví dụ mount tại `platform/apps/` và relative secret path là `order-api/db`. Với KV v2, API path là:
+Suppose a mount is at `platform/apps/` and the relative secret path is `order-api/db`. For KV v2, the API path is:
 
 ```text
 /v1/platform/apps/data/order-api/db
     |-----------| |--| |----------|
-        mount    API     key path
+        mount     API    key path
                  route
 ```
 
-Ở API chuyên biệt, gọi `opsForKeyValue("platform/apps", KV_2).get("order-api/db")`. Không đặt `"platform/apps/data"` làm mount trừ khi **chính Vault thực sự mount engine tại path ấy**.
+With the specialized API, call `opsForKeyValue("platform/apps", KV_2).get("order-api/db")`. Never pass `"platform/apps/data"` as the mount unless **Vault actually mounted the engine at that literal path**.
 
-Việc mount path có ký tự `/` trong tên hiển thị không làm nó trở thành namespace: namespace là một cấu trúc riêng. Khi di chuyển mount, cần xem lại policy, template, app config, lease, secrets và đường routing; **không tự coi đổi mount tương đương rename folder**.
+Having `/` characters inside a mount path does not turn it into a namespace: namespaces are a distinct construct. When moving mounts, re-evaluate policies, templates, app configs, leases, secrets, and routing; **never treat moving a mount as simply renaming a folder**.
 
-## 4. Ba chữ “version” quan trọng nhất
+## 4. The Three Most Important Uses of “Version”
 
 ### 4.1. Vault HTTP API `/v1/`
 
-Vault HTTP API dùng prefix `/v1/` cho các endpoint. Prefix này **không đổi** khi mount `kv` được cấu hình version 2, và không có nghĩa là phiên bản Vault server 1.x.
+The Vault HTTP API uses the `/v1/` prefix across endpoints. This prefix **does not change** when a `kv` mount runs version 2, nor does it mean Vault server 1.x.
 
 ```http
 GET /v1/kv1-legacy/order-api/db
@@ -149,55 +149,55 @@ GET /v1/payments-kv/data/order-api/db
 GET /v1/transit/keys/customer-pii
 ```
 
-Cả ba đều nằm dưới `/v1/`, dù engine và cách diễn giải path khác nhau.
+All three sit under `/v1/`, even though their engines and path semantics differ.
 
-### 4.2. KV engine version tại mount
+### 4.2. KV Engine Version on the Mount
 
-`KV v1` và `KV v2` chỉ hai chế độ của KV secrets engine:
+`KV v1` and `KV v2` denote the two modes of the KV secrets engine:
 
-| Operation | KV v1 tại `kv1-legacy/` | KV v2 tại `payments-kv/` |
+| Operation | KV v1 at `kv1-legacy/` | KV v2 at `payments-kv/` |
 | --- | --- | --- |
 | GET value | `GET kv1-legacy/order-api/db` | `GET payments-kv/data/order-api/db` |
 | POST value | `POST kv1-legacy/order-api/db` | `POST payments-kv/data/order-api/db` |
 | LIST folder | `LIST kv1-legacy/order-api` | `LIST payments-kv/metadata/order-api` |
-| Read metadata | Không có metadata versioned tương đương | `GET payments-kv/metadata/order-api/db` |
-| Soft-delete latest | Không có kiểu versioning v2 | `DELETE payments-kv/data/order-api/db` |
-| Undelete/destroy | Không có API v2 tương đương | `POST payments-kv/undelete/...`, `POST payments-kv/destroy/...` |
-| Ghi CAS | Không có CAS native | `options.cas` trong payload tới `data/...` |
+| Read metadata | No equivalent versioned metadata | `GET payments-kv/metadata/order-api/db` |
+| Soft-delete latest | No v2 versioning model | `DELETE payments-kv/data/order-api/db` |
+| Undelete/destroy | No equivalent v2 API | `POST payments-kv/undelete/...`, `POST payments-kv/destroy/...` |
+| CAS write | No native CAS | `options.cas` in payload to `data/...` |
 
-Các path trong bảng **không** bao gồm `/v1/` để dễ nhìn phần routing. Khi gọi HTTP, thêm `/v1/`; khi dùng `VaultTemplate` hoặc KV abstractions của Spring Vault, **không** tự thêm `/v1/`.
+Paths in the table omit `/v1/` to highlight routing. When making raw HTTP calls, prepend `/v1/`; when using `VaultTemplate` or Spring Vault KV abstractions, **do not** prepend `/v1/`.
 
-### 4.3. Version của **một bản ghi** trong KV v2
+### 4.3. Version of a **Single Secret Entry** in KV v2
 
-KV v2 có `metadata.version` cho key hiện hành, ví dụ `7`; `GET /v1/payments-kv/data/order-api/db?version=5` đọc một phiên bản cũ nếu vẫn còn và được phép. `options.cas=7` của PUT chỉ cho phép cập nhật nếu **current secret version là 7**, và nếu thành công tạo version 8.
+KV v2 tracks `metadata.version` for the current key, such as `7`; `GET /v1/payments-kv/data/order-api/db?version=5` reads an older version if still retained and permitted. `options.cas=7` on PUT permits the update only if **the current secret version is 7**, creating version 8 on success.
 
-**Không nhầm:**
-- `options.version="2"` trong mount metadata → KV engine **chế độ v2**.
-- `metadata.version=7` trong response → key `order-api/db` đã ở **secret version 7**.
-- `?version=5` của `GET data/...` → đọc **một nội dung lịch sử**.
-- `options.cas=7` của POST → ghi **có điều kiện trên version hiện hành**.
+**Do not confuse:**
+- `options.version="2"` in mount metadata → KV engine **v2 mode**.
+- `metadata.version=7` in a response → key `order-api/db` is at **secret version 7**.
+- `?version=5` on `GET data/...` → reads **a historical revision**.
+- `options.cas=7` on POST → conditional write against **the current version**.
 
 ```mermaid
 flowchart TD
     A["GET /v1/payments-kv/data/order-api/db"] --> B["engine=KV v2"]
     B --> C["metadata.version=7"]
-    C --> D["GET ...?version=5<br/>đọc bản cũ nếu còn"]
-    C --> E["POST ... options.cas=7<br/>cập nhật khi current=7"]
-    E --> F["Thành công => current=8"]
+    C --> D["GET ...?version=5<br/>read older revision if retained"]
+    C --> E["POST ... options.cas=7<br/>update only if current=7"]
+    E --> F["Success => current=8"]
 ```
 
-Điểm cần nhớ khi nâng cấp: `?version=5` **không** làm engine chạy KV v5 và việc nâng Spring Vault library **không** thay đổi version dữ liệu của secret.
+Key takeaway when upgrading: `?version=5` **does not** put the engine into “KV v5”, and upgrading the Spring Vault library **does not** alter the version numbers of stored secrets.
 
-## 5. HTTP request và phản hồi: KV v1/v2 khác cả đường dẫn lẫn schema
+## 5. HTTP Requests and Responses: KV v1 and v2 Differ in Both Path and Schema
 
-### 5.1. KV v1: dữ liệu nằm trực tiếp dưới `data`
+### 5.1. KV v1: Data Lives Directly Under `data`
 
 ```http
 GET /v1/kv1-legacy/order-api/db HTTP/1.1
 X-Vault-Token: <workload-token>
 ```
 
-Một phần response minh họa:
+Illustrative partial response:
 
 ```json
 {
@@ -208,7 +208,7 @@ Một phần response minh họa:
 }
 ```
 
-Ở KV v1, thao tác `POST` ghi map trực tiếp vào body:
+In KV v1, `POST` writes the map directly as the body:
 
 ```json
 {
@@ -217,9 +217,9 @@ Một phần response minh họa:
 }
 ```
 
-Ghi lại cùng path là **replace**, không có lịch sử version native của KV v2. Một ứng dụng từng gọi raw `VaultTemplate.read("kv1-legacy/order-api/db")` và lấy `response.getData().get("username")` sẽ cần chỉnh cả path và bóc response khi chuyển mount đó sang KV v2.
+Writing to the same path **overwrites** it without KV v2's native version history. An app calling raw `VaultTemplate.read("kv1-legacy/order-api/db")` and `response.getData().get("username")` must update both its path and response unwrapping when that mount upgrades to KV v2.
 
-### 5.2. KV v2: tách `data` và `metadata`
+### 5.2. KV v2: Separating `data` and `metadata`
 
 ```http
 GET /v1/payments-kv/data/order-api/db HTTP/1.1
@@ -227,7 +227,7 @@ X-Vault-Namespace: org/payments/
 X-Vault-Token: <workload-token>
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -246,7 +246,7 @@ Response minh họa:
 }
 ```
 
-Request ghi KV v2 có **payload bọc `data`**, tùy chọn CAS nằm trong `options`:
+A KV v2 write request wraps the **payload inside `data`**, with optional CAS under `options`:
 
 ```http
 POST /v1/payments-kv/data/order-api/db HTTP/1.1
@@ -263,11 +263,11 @@ X-Vault-Token: <workload-token>
 }
 ```
 
-Đừng gửi body kiểu KV v1 vào KV v2 và đừng ghép `data` hai lần. Đường dẫn logic `payments-kv/data/...` chỉ là API của KV v2; **relative secret path** vẫn là `order-api/db`.
+Never send a KV v1 body to KV v2, and never wrap `data` twice. `payments-kv/data/...` is simply KV v2's API route; the **relative secret path** remains `order-api/db`.
 
-### 5.3. ACL phải theo API route thực tế
+### 5.3. ACLs Must Match the Actual API Route
 
-Policy tạo trong **namespace đích** `org/payments/`, giới hạn ứng dụng đọc KV v2:
+Policy created in the **target namespace** `org/payments/` restricting an app to reading KV v2:
 
 ```hcl
 path "payments-kv/data/order-api/*" {
@@ -275,7 +275,7 @@ path "payments-kv/data/order-api/*" {
 }
 ```
 
-Muốn liệt kê, cần quyền `list` trên **metadata path** tương ứng (lưu ý pattern cần bao phủ folder được list):
+Listing keys requires `list` on the corresponding **metadata path** (note patterns must cover the listed folder):
 
 ```hcl
 path "payments-kv/metadata/order-api" {
@@ -287,38 +287,39 @@ path "payments-kv/metadata/order-api/*" {
 }
 ```
 
-Muốn quản lý metadata key hoặc thay CAS requirement cần quyền riêng; workload đọc value không nên có `delete`, `destroy`, `update` trên metadata. Policy KV v1 cũ như `path "kv1-legacy/order-api/*"` **không tự áp dụng** cho mount KV v2 `payments-kv/data/order-api/*`.
+Managing key metadata or altering CAS rules requires separate permissions; value-reading workloads should not receive `delete`, `destroy`, or `update` on metadata. Legacy KV v1 policies like `path "kv1-legacy/order-api/*"` **do not automatically apply** to a KV v2 mount `payments-kv/data/order-api/*`.
 
-Nếu policy nằm trong **namespace hiện hành**, path thường bắt đầu từ **mount bên trong namespace**. Không vô cớ chèn `org/payments/` vào policy path trong namespace đó. Quyền cross-namespace/admin có các quy tắc khác, cần thiết kế bởi Vault operator; không lấy một token thuộc namespace bất kỳ rồi kỳ vọng truy cập mọi namespace.
-## 6. Namespace: không gian định tuyến, không phải prefix tùy tiện
+When a policy resides inside the **current namespace**, paths start from the **mount inside that namespace**. Never prepend `org/payments/` arbitrarily into policy paths inside that same namespace. Cross-namespace/admin permissions follow separate rules designed by Vault operators; never take a token from one namespace and expect access to every other namespace.
 
-**Vault Enterprise namespace** cô lập cấu hình, auth methods, secrets engines, policy và nhiều thành phần quản trị trong cùng một Vault cluster. Trong Vault Community/Open Source thông thường, không có Enterprise namespace theo cách này. Khi test trên Vault dev Community, **bỏ header namespace** thay vì kỳ vọng tính năng hoạt động.
+## 6. Namespaces: Routing Scope, Not an Arbitrary Prefix
 
-### 6.1. Ba yêu cầu định tuyến namespace tương đương về đích
+**Vault Enterprise namespaces** isolate configurations, auth methods, secrets engines, policies, and administrative scopes within a single Vault cluster. Standard Vault Community/Open Source does not provide Enterprise namespaces in this form. When testing on Community dev Vault, **omit namespace headers** instead of expecting them to work.
 
-Giả sử Vault Enterprise đã tạo `org/payments/`, mount `payments-kv/` trong namespace đó. Theo tài liệu Vault, có nhiều cách để định tuyến cùng đích, ví dụ:
+### 6.1. Three Namespace Routing Forms Resolving to the Same Target
+
+Suppose Vault Enterprise defines `org/payments/` with mount `payments-kv/` inside it. Per Vault docs, multiple forms route to the same target, for example:
 
 ```http
 GET /v1/org/payments/payments-kv/data/order-api/db
-X-Vault-Token: <token-co-quyen>
+X-Vault-Token: <authorized-token>
 ```
 
 ```http
 GET /v1/payments-kv/data/order-api/db
 X-Vault-Namespace: org/payments/
-X-Vault-Token: <token-co-quyen>
+X-Vault-Token: <authorized-token>
 ```
 
 ```http
 GET /v1/payments/payments-kv/data/order-api/db
 X-Vault-Namespace: org/
-X-Vault-Token: <token-co-quyen>
+X-Vault-Token: <authorized-token>
 ```
 
-**Trong ứng dụng, chọn một quy ước nhất quán:** dùng URI đến Vault server và **header `X-Vault-Namespace` chỉ định namespace mục tiêu**, còn path giữ tương đối theo mount. Không đồng thời thêm `org/payments/` vào raw path và header `org/payments/` để tránh trỏ sai namespace. Đường dẫn namespace tương đối/đích tuyệt đối còn phụ thuộc namespace của caller; người vận hành nên kiểm thử trên đúng tree/credential và ưu tiên định tuyến tuyệt đối rõ ràng.
+**In applications, pick one consistent convention:** point the URI at the Vault server, use the **`X-Vault-Namespace` header for the target namespace**, and keep paths relative to the mount. Never put `org/payments/` into both the raw path and the `org/payments/` header, which routes into a nonexistent nested namespace. Relative vs. absolute namespace routing can also depend on the caller's token namespace; operators should verify against the exact namespace tree and prefer unambiguous routing.
 
 ```bash
-# CLI trên Vault Enterprise. Chỉ dữ liệu giả trong lab.
+# CLI against Vault Enterprise. Lab-only synthetic data.
 export VAULT_ADDR="https://vault.example.internal:8200"
 export VAULT_NAMESPACE="org/payments"
 
@@ -326,50 +327,50 @@ vault secrets list -detailed
 vault kv get -mount=payments-kv order-api/db
 ```
 
-Ở Windows PowerShell, có thể thiết lập `$env:VAULT_NAMESPACE = "org/payments"` trong terminal test. Ở Spring Cloud Vault, dùng property `spring.cloud.vault.namespace`, không trông chờ ứng dụng Java tự hiểu `VAULT_NAMESPACE` như CLI.
+In Windows PowerShell, set `$env:VAULT_NAMESPACE = "org/payments"` in the test terminal. In Spring Cloud Vault, configure `spring.cloud.vault.namespace`; do not expect a Java app to pick up `VAULT_NAMESPACE` automatically like the CLI.
 
-### 6.2. Quyền token và namespace là hai kiểm soát khác nhau
+### 6.2. Token Permissions and Namespaces Are Separate Controls
 
-- `X-Vault-Namespace` chỉ **chọn ngữ cảnh định tuyến**; header không phải secret, không phải cơ chế nâng quyền.
-- Token vẫn phải **hợp lệ** và được cấp quyền đến endpoint đích; một workload token của namespace A không tự nhận quyền của namespace B.
-- Policy `path "payments-kv/data/*"` trong namespace đích khác với policy cùng tên ở namespace khác.
-- `auth/kubernetes/login` hoặc `auth/approle/login` cũng phải được định tuyến đúng namespace/auth mount đã cấu hình; login thành công sai namespace có thể đưa về token không thấy mount ứng dụng.
-- Audit cần ghi nhận namespace và mount mà không làm lộ token hoặc payload. Có thể kiểm tra `request.namespace`/metadata audit theo khả năng phiên bản; không lấy đường dẫn raw ở log rồi suy luận namespace từ tên prefix.
-- Một số endpoint quản trị hệ thống có **giới hạn root namespace hoặc administrative namespace**; không mặc định mọi `/sys/` API đều dùng được từ namespace con.
+- `X-Vault-Namespace` only **selects routing context**; the header is neither a secret nor a privilege-escalation mechanism.
+- The token must still be **valid** and authorized for the target endpoint; a workload token from namespace A gains no rights in namespace B.
+- A policy `path "payments-kv/data/*"` in the target namespace differs from a same-named policy in another namespace.
+- `auth/kubernetes/login` or `auth/approle/login` must also route to the configured namespace and auth mount; logging in against the wrong namespace can return a token that cannot see the application's mounts.
+- Audit records should capture namespace and mount without leaking tokens or payloads. Check `request.namespace`/audit metadata as supported by your version rather than guessing namespaces from raw path prefixes in logs.
+- Certain system-administration endpoints are **restricted to the root or administrative namespace**; do not assume every `/sys/` API works from a child namespace.
 
-### 6.3. Nhầm namespace dễ tạo lỗi giả
+### 6.3. Namespace Mistakes Create Misleading Errors
 
-| Dấu hiệu | Có thể do | Phép thử khắc phục |
+| Symptom | Likely Cause | Diagnostic Check |
 | --- | --- | --- |
-| CLI có key nhưng Spring Vault trả 404 | CLI dùng `VAULT_NAMESPACE`, Spring thiếu `spring.cloud.vault.namespace` | In ra **namespace config không nhạy cảm**, so route và token được dùng |
-| Cùng tên `payments-kv/` nhưng dữ liệu khác | Mount ở các namespace khác nhau | Kiểm tra namespace và mount accessor/ID qua operator |
-| 403 chỉ ở một môi trường | Token gắn policy trong namespace khác, sai auth path | Test login và capability đúng namespace |
-| Request bị nhân đôi namespace | Cấu hình header và URI cùng chứa namespace | Chọn một cách định tuyến, dùng capture URL đã che credential |
-| Vault Community không nhận `X-Vault-Namespace` đúng như Enterprise | Chạy lab không có namespace feature | Bỏ namespace header; tách test Enterprise có giấy phép |
-| KV path đúng mà health probe thành công vẫn không đọc được | Health endpoint không chứng minh quyền đọc một mount | Dùng workload token thử đúng API/path |
+| CLI sees the key, Spring Vault gets 404 | CLI sets `VAULT_NAMESPACE`, Spring misses `spring.cloud.vault.namespace` | Print **non-sensitive namespace config**; compare routes and tokens |
+| Same `payments-kv/` name yet different data | Mounts exist in different namespaces | Verify namespace and mount accessor/ID with an operator |
+| 403 in only one environment | Token bound to policy in a different namespace or wrong auth path | Test login and token capabilities in the exact target namespace |
+| Request doubles the namespace | Both header and URI include namespace | Pick a single routing style and inspect credential-redacted request URLs |
+| Community Vault ignores `X-Vault-Namespace` unlike Enterprise | Lab lacks Enterprise namespaces | Remove namespace header; run Enterprise tests separately with a license |
+| KV path looks right and health passes, read still fails | Health endpoint does not prove read permission on a mount | Test exact API/path using the workload token |
 
-Đừng sửa bằng cách cho root token vào Java ứng dụng: thao tác đó có thể che lỗi cấu hình namespace và tạo lỗ hổng nghiêm trọng.
+Never “fix” this by handing a root token to the Java app: that masks namespace misconfiguration and creates a severe security hole.
 
-## 7. `vault kv` CLI, raw `VaultTemplate` và KV operations không dùng cùng chuỗi path
+## 7. `vault kv` CLI, Raw `VaultTemplate`, and KV Operations Use Different Paths
 
-### 7.1. CLI chủ động phân biệt mount và key
+### 7.1. CLI Actively Separates Mount and Key
 
 ```bash
-# KV v2 mount tại payments-kv/ trong namespace hiện hành:
+# KV v2 mounted at payments-kv/ in the current namespace:
 vault kv get -mount=payments-kv order-api/db
 
-# Chỉ thao tác trong lab:
+# Lab-only write example:
 vault kv put -mount=payments-kv order-api/db \
   username=order_reader password=example-only
 ```
 
-CLI `vault kv` tự xác định kiểu KV để gọi đúng endpoint; ở KV v2, request thực tới `payments-kv/data/order-api/db`. Nếu cùng key tương đối ở KV v1 mount `kv1-legacy/`, request thực là `kv1-legacy/order-api/db`.
+The `vault kv` CLI inspects the KV version and hits the right endpoint; for KV v2, the actual request goes to `payments-kv/data/order-api/db`. For the same relative key in KV v1 mount `kv1-legacy/`, the actual request goes to `kv1-legacy/order-api/db`.
 
-Chú ý **không truyền** `payments-kv/data/order-api/db` làm key khi đã dùng `-mount=payments-kv`: như vậy phần `data/` của API có thể bị coi là **một phần tên key**.
+Be careful **not to pass** `payments-kv/data/order-api/db` as the key when `-mount=payments-kv` is set: `data/` would be treated as **part of the key name**.
 
-### 7.2. Raw `VaultTemplate.read` cần engine API route
+### 7.2. Raw `VaultTemplate.read` Needs the Engine API Route
 
-`VaultTemplate.read("...")` gửi yêu cầu **theo path HTTP API tương đối**; nó không tự suy ra rằng một mount KV nào đó là v1 hay v2 trong mỗi lệnh read.
+`VaultTemplate.read("...")` sends requests **by relative HTTP API path**; it does not infer whether a KV mount is v1 or v2 on each read call.
 
 ```java
 import org.springframework.vault.core.VaultTemplate;
@@ -392,9 +393,9 @@ class RawVaultReadExample {
 }
 ```
 
-Với raw `readKv2()`, `response.getData()` là map chứa **`data` và `metadata`**, còn dữ liệu nghiệp vụ nằm trong map con `response.getData().get("data")`. Với raw KV v1, `response.getData()` là map dữ liệu trực tiếp.
+With raw `readKv2()`, `response.getData()` holds a map containing **`data` and `metadata`**, while business values live in the nested map `response.getData().get("data")`. With raw KV v1, `response.getData()` holds the business map directly.
 
-### 7.3. `opsForKeyValue` cho ứng dụng không cần tự điền `data/`
+### 7.3. `opsForKeyValue` Avoids Manual `data/` Prefixing
 
 ```java
 import java.util.Map;
@@ -440,11 +441,11 @@ public final class OrderDbSecretReader {
 }
 ```
 
-Điểm mấu chốt: với **KV abstraction** `opsForKeyValue("payments-kv", KV_2)`, `get("order-api/db")` được chuẩn hóa thành map dữ liệu KV, không cần code tự tháo JSON envelope hai lớp. Đối với **raw `VaultTemplate.read`**, vẫn phải xử lý lớp `data.data`.
+Key point: with the **KV abstraction** `opsForKeyValue("payments-kv", KV_2)`, `get("order-api/db")` normalizes the result into the KV data map without manually unwrapping two JSON `data` layers. With **raw `VaultTemplate.read`**, you still have to unwrap `data.data`.
 
-Chỉ làm ví dụ dùng hai mount để **so sánh**, không dùng một workload production đọc đồng thời cả legacy và mount mới mà không có kế hoạch phân quyền/cutover rõ ràng.
+Using two mounts above is strictly for **comparison**; never have a production workload read both legacy and new mounts concurrently without an explicit authorization and cutover plan.
 
-### 7.4. API versioned dành cho CAS
+### 7.4. Versioned API for CAS
 
 ```java
 import java.util.Map;
@@ -472,13 +473,13 @@ class VersionedSnapshotReader {
 }
 ```
 
-`Versioned<Map<...>>` mang **secret data** và version đã đọc. Nếu cần optimistic concurrency, gửi **version thực sự quan sát** khi ghi CAS bằng API `Versioned`. Đừng dùng version của KV engine `2` làm CAS cho một key đang ở version `7`.
+`Versioned<Map<...>>` carries both **secret data** and the observed version. For optimistic concurrency, supply the **actual observed version** during CAS writes via the `Versioned` API. Never pass KV engine version `2` as the CAS value for a key currently at version `7`.
 
-Một số phiên bản Spring Vault cung cấp overload `opsForKeyValue("mount")` tự phát hiện backend version qua Vault mount introspection; quá trình này có thể phụ thuộc API hỗ trợ và quyền truy cập mount. Với yêu cầu ổn định khi nâng cấp, có thể **khai báo `KeyValueBackend.KV_1` hoặc `KV_2` tường minh**, rồi xác minh nó khớp cấu hình Vault.
+Some Spring Vault versions provide `opsForKeyValue("mount")` that auto-detects the backend version via mount introspection; that depends on API support and mount-read permissions. For predictability during upgrades, **explicitly declare `KeyValueBackend.KV_1` or `KV_2`** and verify it matches Vault configuration.
 
-## 8. Spring Cloud Vault property source: đường dẫn logic khác đường dẫn HTTP
+## 8. Spring Cloud Vault Property Sources: Logical Paths vs. HTTP Paths
 
-Nếu ứng dụng Spring Boot dùng Spring Cloud Vault Config, ví dụ cấu hình cho **Vault Enterprise**:
+For Spring Boot apps using Spring Cloud Vault Config, an illustrative **Vault Enterprise** configuration looks like:
 
 ```yaml
 spring:
@@ -502,27 +503,27 @@ spring:
         default-context: application
 ```
 
-Các điều kiện:
-- **Namespace:** `spring.cloud.vault.namespace=org/payments` đặt `X-Vault-Namespace` cho các request do Spring Cloud Vault quản lý. **Bỏ property này** khi test trên Vault Community không hỗ trợ Enterprise namespaces.
-- **Mount:** `spring.cloud.vault.kv.backend=payments-kv` là mount name trong namespace, **không phải `payments-kv/data`**.
-- **Engine version:** `backend-version: 2` là **KV engine version**, **không phải version của bản ghi secret**.
-- **App context:** `application-name=order-api` cùng các profile và `default-context` làm Spring Cloud Vault xác định path của property source, khác với raw `VaultTemplate.read`.
-- **Auth mount:** `kubernetes-path: kubernetes` là path của **auth backend** (API login là `auth/kubernetes/login`), không phải secrets engine.
-- **Bảo mật:** không đưa Vault token, Kubernetes service account JWT, password hay nội dung certificate vào file YAML hoặc log. Với Kubernetes Auth, Spring Vault phải chạy trong môi trường có workload identity và policy hợp lệ.
+Key constraints:
+- **Namespace:** `spring.cloud.vault.namespace=org/payments` attaches `X-Vault-Namespace` to requests managed by Spring Cloud Vault. **Remove this property** when testing against Community Vault without Enterprise namespaces.
+- **Mount:** `spring.cloud.vault.kv.backend=payments-kv` is the mount name inside the namespace, **not `payments-kv/data`**.
+- **Engine version:** `backend-version: 2` is the **KV engine version**, **not the secret entry's version**.
+- **App context:** `application-name=order-api` together with active profiles and `default-context` determines property-source paths, unlike raw `VaultTemplate.read`.
+- **Auth mount:** `kubernetes-path: kubernetes` is the **auth backend** path (`auth/kubernetes/login`), not a secrets engine.
+- **Security:** never store Vault tokens, Kubernetes service account JWTs, passwords, or certificate material in YAML files or logs. For Kubernetes Auth, run Spring Vault in an environment with a valid workload identity and policy.
 
-Khi đã cấu hình `vault://`, Spring Cloud Vault sẽ truy cập các context theo cấu hình, ví dụ `payments-kv/data/order-api` hoặc profile context tương ứng. **Không** nhập `payments-kv/data/` làm backend rồi tưởng Spring sẽ tự bỏ `data` đi. Cơ chế load property source và các quy tắc profile/precedence còn tùy phiên bản Spring Cloud Vault; kiểm chứng trong integration test.
+With `vault://` configured, Spring Cloud Vault accesses paths such as `payments-kv/data/order-api` or matching profile contexts. **Never** enter `payments-kv/data/` as `backend` assuming Spring will strip `data`. Property-source loading and profile precedence depend on your Spring Cloud Vault version; verify in integration tests.
 
-Nếu ứng dụng **không dùng Spring Cloud Vault** mà tự tạo `VaultTemplate`, property `spring.cloud.vault.namespace` **không tự động** đi vào một client tự dựng khác config. Phải cấu hình namespace qua hạ tầng Spring Vault client (ví dụ `VaultClient`/headers hoặc client customizer được hỗ trợ) và kiểm thử request thật. Tránh chèn header trên từng lời gọi rời rạc khiến request login nằm ở namespace khác với request đọc secret.
+If your app **does not use Spring Cloud Vault** and builds `VaultTemplate` manually, `spring.cloud.vault.namespace` **does not automatically apply** to a hand-built client. Configure namespaces through Spring Vault client infrastructure (such as `VaultClient`/headers or supported customizers) and test real requests. Avoid injecting headers inconsistently on isolated calls where login hits one namespace and secret reads hit another.
 
-## 9. Tương thích giữa các loại secrets engine khác KV
+## 9. Compatibility Across Non-KV Secrets Engines
 
-Một ứng dụng Spring Vault có thể dùng nhiều engine và nhiều mount tùy đặt tên. Bên dưới là các route minh họa **trong cùng một namespace**, không chứa `/v1/`:
+A Spring Vault application can use multiple engines and custom-named mounts. Below are illustrative routes **within the same namespace**, excluding `/v1/`:
 
-| Engine | Mount minh họa | Operation | API path |
+| Engine | Illustrative Mount | Operation | API Path |
 | --- | --- | --- | --- |
-| KV v1 | `kv1-legacy/` | Đọc value | `kv1-legacy/order-api/db` |
-| KV v2 | `payments-kv/` | Đọc value | `payments-kv/data/order-api/db` |
-| KV v2 | `payments-kv/` | Đọc metadata | `payments-kv/metadata/order-api/db` |
+| KV v1 | `kv1-legacy/` | Read value | `kv1-legacy/order-api/db` |
+| KV v2 | `payments-kv/` | Read value | `payments-kv/data/order-api/db` |
+| KV v2 | `payments-kv/` | Read metadata | `payments-kv/metadata/order-api/db` |
 | Transit | `crypto/` | Encrypt | `crypto/encrypt/customer-pii` |
 | Transit | `crypto/` | Decrypt | `crypto/decrypt/customer-pii` |
 | PKI | `certs/` | Issue certificate | `certs/issue/order-api` |
@@ -531,156 +532,157 @@ Một ứng dụng Spring Vault có thể dùng nhiều engine và nhiều mount
 | Token auth | `auth/token/` | Lookup self | `auth/token/lookup-self` |
 | Kubernetes auth | `auth/kubernetes/` | Login role | `auth/kubernetes/login` |
 
-**Bẫy khi di chuyển mount:** nếu Transit được mount tại `crypto/` chứ không phải `transit/`, gọi `vaultTemplate.opsForTransit()` mặc định có thể đi sai. Spring Vault có API `opsForTransit("crypto")` cho mount tùy chỉnh (tùy phiên bản). Tương tự `opsForPki("certs")` cho PKI mount khác `pki/`. **Không** sửa đường dẫn bằng cách thay luôn tên role/key: Transit key `customer-pii` và PKI role `order-api` là tên resource **bên trong** engine.
+**Mount-move pitfall:** if Transit is mounted at `crypto/` rather than `transit/`, calling `vaultTemplate.opsForTransit()` with no mount argument targets the wrong path. Spring Vault provides `opsForTransit("crypto")` for custom mounts (version-dependent), and likewise `opsForPki("certs")` for non-default PKI mounts. **Never** fix path issues by renaming keys or roles: Transit key `customer-pii` and PKI role `order-api` are resource names **inside** the engine.
 
-Tương thích còn phụ thuộc semantics:
-- `database/creds/order-readonly` **sinh credential mới có lease** mỗi lần đọc; không gọi lệnh này làm health check.
-- `database/static-creds/order-service` đọc password account cố định và rotation metadata; không coi rotation TTL là dynamic lease.
-- PKI certificates, Transit key versions và response wrapping có vòng đời riêng; chúng không chia sẻ semantics `data/metadata` của KV v2.
-- Không xem `auth/kubernetes/login` là đường dẫn secret KV; auth path có thể được operator mount tại tên khác, ví dụ `auth/k8s-prod/`.
+Compatibility also depends on semantics:
+- `database/creds/order-readonly` **mints a new leased credential** on every read; never call it as a health check.
+- `database/static-creds/order-service` reads a fixed account password plus rotation metadata; do not treat its rotation TTL as a dynamic lease.
+- PKI certificates, Transit key versions, and response wrapping have distinct lifecycles; they do not share KV v2 `data/metadata` semantics.
+- Do not treat `auth/kubernetes/login` as a KV secret path; auth backends can also be mounted at custom paths such as `auth/k8s-prod/`.
 
-Một migration Vault server hoặc plugin có thể thay đổi **schema và khả năng endpoint**, dù tên mount giữ nguyên. Vì vậy contract tests phải được viết cho từng engine mà ứng dụng thực sự gọi.
-## 10. Quy trình nâng KV v1 lên KV v2 mà không làm sai đường dẫn
+A Vault server or plugin upgrade can alter **endpoint schemas and capabilities** even when the mount name stays identical. Write contract tests for every engine your application calls.
 
-**Tình huống:** production đang có KV v1 mount `kv1-legacy/` và ứng dụng Java đọc `kv1-legacy/order-api/db`. Nhóm vận hành muốn dùng versioning/CAS, nên nâng **chính mount này** lên KV v2.
+## 10. Upgrading KV v1 to KV v2 Without Breaking Paths
 
-**Thay đổi thực tế:**
+**Scenario:** production currently runs KV v1 mount `kv1-legacy/` serving Java `order-api` at `kv1-legacy/order-api/db`. Operations wants versioning and CAS, so they upgrade **this same mount** to KV v2.
+
+**Actual changes:**
 
 ```text
-Trước migration (KV v1):
+Before migration (KV v1):
   GET /v1/kv1-legacy/order-api/db
   ACL: path "kv1-legacy/order-api/*"
   JSON: response.data.username
 
-Sau migration (KV v2, CÙNG mount):
+After migration (KV v2, SAME mount):
   GET /v1/kv1-legacy/data/order-api/db
   ACL: path "kv1-legacy/data/order-api/*"
   JSON: response.data.data.username
   Metadata: response.data.metadata.version
 ```
 
-Mount name **vẫn là `kv1-legacy`**, nhưng API bên trong đã thay đổi. Vì thế không đủ nếu chỉ giữ nguyên `VAULT_ADDR`, policy và tên key; phải đổi backend version mà client sử dụng, mọi raw API path, ACL và response parsing.
+The mount name **remains `kv1-legacy`**, yet its internal API changed. Keeping `VAULT_ADDR`, policies, and key names alone is insufficient; you must update the client's backend version, all raw API paths, ACLs, and response parsing.
 
-### 10.1. Kế hoạch theo giai đoạn
+### 10.1. Phased Plan
 
-| Giai đoạn | Việc làm | Bằng chứng / điều kiện chuyển bước |
+| Phase | Actions | Exit Evidence / Gate |
 | --- | --- | --- |
-| **Khảo sát** | Ghi inventory các namespace, mount KV v1, các path được đọc/ghi, client, policy, config Spring | Biết đầy đủ consumer và biến thể môi trường, không còn path ngầm |
-| **Kiểm thử staging** | Clone dữ liệu **giả hoặc đã làm sạch**, nâng mount lab v1 → v2 | Có bằng chứng tính toàn vẹn dữ liệu và thay đổi path/ACL |
-| **Chuẩn bị policy** | Cấp ACL KV v2 `.../data/...` và `.../metadata/...` nếu cần, theo nguyên tắc tối thiểu | Token test có quyền mong muốn, bị từ chối ở path ngoài phạm vi |
-| **Chuẩn bị ứng dụng** | Client hỗ trợ cấu hình KV_1/KV_2, test schema và startup readiness, có feature flag/canary plan | Binary/Config mới chạy thành công với đúng backend trong staging |
-| **Bảo trì có kiểm soát** | Dừng/đóng băng writes tới mount, lên lịch downtime/rolling cutover vì mount **tạm thời không sẵn sàng** trong quá trình upgrade | Không có writer ngoài kế hoạch và có backup/DR đã kiểm chứng |
-| **Upgrade** | Operator chạy `vault kv enable-versioning kv1-legacy/` **một lần** đúng namespace | `options.version=2` thực tế, conversion hoàn tất |
-| **Chuyển consumer** | Deploy config/code KV v2 và policy tương ứng; chuyển theo plan | Mọi consumer đọc đúng path `data/`, không còn raw read kiểu v1 |
-| **Xác minh sau** | Đọc dữ liệu bằng workload token; kiểm tra version/CAS, auth, audit và số lỗi | Payload, quyền, version và nghiệp vụ đạt baseline |
-| **Ổn định** | Theo dõi lỗi, secret freshness, hiệu năng và sự cố downstream | Không còn instance cũ dùng route v1; toàn bộ service đạt SLO |
+| **Discovery** | Inventory namespaces, KV v1 mounts, read/written paths, clients, policies, Spring config | Complete view of consumers and env variants; no hidden paths |
+| **Staging test** | Clone **synthetic or sanitized** data; upgrade lab mount v1 → v2 | Evidence of data integrity plus path/ACL changes |
+| **Policy prep** | Add KV v2 ACLs `.../data/...` and `.../metadata/...` as needed under least privilege | Test token has expected access and is denied out of scope |
+| **App prep** | Client supports KV_1/KV_2 config, schema tests, readiness, feature flag/canary plan | New binary/config runs cleanly against target backend in staging |
+| **Controlled maintenance** | Freeze writes to mount; schedule maintenance/cutover as mount is **temporarily unavailable** during upgrade | No unscheduled writers and verified backup/DR ready |
+| **Upgrade** | Operator runs `vault kv enable-versioning kv1-legacy/` **once** in right namespace | `options.version=2` confirmed, conversion complete |
+| **Cut over consumers** | Deploy KV v2 config/code and matching policies per plan | All consumers read `data/` cleanly; no legacy v1 raw reads remain |
+| **Post-verification** | Read data with workload token; verify version/CAS, auth, audit, and error rates | Payloads, permissions, versions, and business behavior match baseline |
+| **Stabilize** | Monitor errors, secret freshness, performance, and downstream behavior | Zero old instances using v1 routes; all services meet SLO |
 
-**Không chạy upgrade** chỉ vì CLI đang báo secret đọc được bằng `vault kv get`: CLI tự xử lý version, trong khi raw Java client và policy vẫn có thể đang dùng cấu trúc v1.
+**Do not launch the upgrade** just because the CLI reads secrets with `vault kv get`: the CLI auto-adapts to version, while raw Java clients and policies may still assume v1 paths.
 
-### 10.2. Lệnh nâng tại mount test
+### 10.2. Upgrade Commands on a Test Mount
 
 ```bash
-# Trong lab, chạy với operator token và đúng namespace.
-# Trước:
+# In lab, run with an operator token in the right namespace.
+# Before:
 vault secrets list -detailed
 vault kv get -mount=kv1-legacy order-api/db
 
-# Thực hiện conversion KV v1 -> KV v2 (một lần; gây gián đoạn mount):
+# Perform KV v1 -> KV v2 conversion (one-time; disrupts mount availability):
 vault kv enable-versioning kv1-legacy/
 
-# Sau:
+# After:
 vault secrets list -detailed
 vault kv get -mount=kv1-legacy order-api/db
 vault kv metadata get -mount=kv1-legacy order-api/db
 ```
 
-Lệnh `vault kv enable-versioning` là thao tác **nâng engine tại mount**, khác với `vault kv metadata put` (điều chỉnh metadata một key). Nó có thể cần thời gian đáng kể tùy số lượng/bối cảnh dữ liệu và làm mount không phục vụ các request trong lúc conversion. **Không thử lại mù, không kill conversion, không xóa mount/storage để “sửa” lỗi**. Theo dõi log/trạng thái và làm theo runbook của phiên bản Vault đang chạy.
+`vault kv enable-versioning` **upgrades the engine on the mount**, unlike `vault kv metadata put` (which edits metadata for one key). Depending on data volume, conversion can take noticeable time and makes the mount unavailable while running. **Never blindly retry, kill the conversion, or delete the mount/storage to “fix” errors.** Monitor logs/status and follow your Vault version's official runbook.
 
-Ở bước chuẩn bị, xem xét quyền ACL và các client đang chạy. Lệnh migrate KV v1 → v2 không phải thao tác đổi phiên bản có thể rollback đơn giản bằng `options.version=1`; cần thiết kế backup/khôi phục và lối rẽ cutover riêng trước khi thực hiện.
+In preparation, audit ACLs and active clients. Migrating KV v1 → v2 is not trivially reversible via `options.version=1`; prepare backup/restore and cutover fallbacks before running it.
 
-### 10.3. Những gì cần thay ở ứng dụng Spring Vault
+### 10.3. What Must Change in the Spring Vault App
 
-| Thành phần | Trước | Sau khi nâng mount |
+| Component | Before | After Mount Upgrade |
 | --- | --- | --- |
 | Raw read | `vault.read("kv1-legacy/order-api/db")` | `vault.read("kv1-legacy/data/order-api/db")` |
 | KV ops | `opsForKeyValue("kv1-legacy", KV_1)` | `opsForKeyValue("kv1-legacy", KV_2)` |
-| KV versioned ops | Không dùng CAS native | `opsForVersionedKeyValue("kv1-legacy")` nếu cần CAS |
-| Spring Cloud Vault backend | `kv.backend=kv1-legacy` | **Giữ nguyên mount name** |
-| Spring Cloud Vault backend-version | `1` | `2` |
+| KV versioned ops | No native CAS | `opsForVersionedKeyValue("kv1-legacy")` if CAS needed |
+| Spring Cloud Vault backend | `kv.backend=kv1-legacy` | **Keep same mount name** |
+| Spring Cloud Vault `backend-version` | `1` | `2` |
 | Read ACL | `kv1-legacy/order-api/*` | `kv1-legacy/data/order-api/*` |
 | List ACL | `kv1-legacy/order-api/*` | `kv1-legacy/metadata/order-api/*` |
-| JSON parser raw response | `data.username` | `data.data.username` |
-| Secret data version | Không có | Bắt đầu có metadata version của từng key |
+| Raw response JSON parser | `data.username` | `data.data.username` |
+| Secret data version | None | Per-key version metadata now exists |
 
-**Cẩn trọng với đường dẫn `data/`:** sau nâng cấp, `opsForKeyValue(..., KV_2).get("order-api/db")` sẽ tự thêm đúng một lần. Không đổi **relative path** thành `data/order-api/db`.
+**Watch out for `data/`:** after upgrading, `opsForKeyValue(..., KV_2).get("order-api/db")` inserts `data/` automatically once. Do not change the **relative path** to `data/order-api/db`.
 
-### 10.4. Khi yêu cầu gần như không gián đoạn: chuyển song song sang mount mới
+### 10.4. When Near-Zero Downtime Is Required: Parallel Migration to a New Mount
 
-Một chiến lược khác là **giữ mount KV v1 cũ**, tạo mount KV v2 mới (ví dụ `payments-kv/`) rồi di chuyển theo từng consumer:
+An alternative strategy is to **keep the old KV v1 mount**, create a new KV v2 mount (e.g., `payments-kv/`), and migrate consumers incrementally:
 
-1. Operator tạo mount KV v2 mới trong namespace đích.
-2. Chọn tập key cần chuyển, sử dụng công cụ migration được kiểm soát để đọc từ nguồn và ghi vào đích; không in payload secret ra console/CI log.
-3. Đối chiếu số lượng key, schema, các giá trị **qua phép xác minh được bảo vệ**; metadata/version history giữa hai mount không tự tương đương.
-4. Tạo policy đọc KV v2 cho token workload đích; không gộp quyền legacy rộng hơn cần thiết.
-5. Canary một nhóm workload dùng mount mới, kiểm tra dữ liệu và chức năng thật.
-6. Quản lý *writes trong giai đoạn chuyển đổi*: đóng băng, dual-write có đối soát hoặc dùng một nguồn sự thật duy nhất. Nếu không, dữ liệu nguồn/đích sẽ lệch.
-7. Chuyển hết consumer, gỡ quyền đọc nguồn cũ và dọn legacy mount theo thủ tục quản trị sau khi hết cửa sổ rollback.
+1. Operator creates the new KV v2 mount in the target namespace.
+2. Select keys to migrate and use a controlled migration tool to read from source and write to target; never print secret payloads to consoles or CI logs.
+3. Reconcile key counts, schemas, and values **via protected verification**; version history/metadata does not carry over automatically between mounts.
+4. Create KV v2 read policies for target workload tokens without carrying over overly broad legacy permissions.
+5. Canary one workload group on the new mount and verify data and functionality.
+6. Manage *writes during transition*: freeze writes, perform reconciled dual-writes, or enforce a single source of truth so source and target never drift.
+7. Move all consumers, revoke legacy read permissions, and retire the old mount per governance after the rollback window closes.
 
-**Lợi ích:** có thể cắt chuyển theo từng ứng dụng mà không buộc tất cả client đổi API cùng thời điểm. **Chi phí:** phải xử lý tính nhất quán, quyền và bí mật xuất hiện tạm ở hai nơi; không mặc định copy secret từ v1 sang v2 cũng copy được lịch sử phiên bản.
+**Benefit:** consumers can cut over independently without forcing all clients to change simultaneously. **Cost:** you must manage consistency, permissions, and temporary secret duplication; copying v1 secrets to v2 does not migrate historical versions automatically.
 
-### 10.5. Rollback thực tế là gì?
+### 10.5. What Rollback Actually Means
 
-- **Rollback binary/config:** có thể quay lại phiên bản ứng dụng cũ **chỉ khi mount/API và dữ liệu cũ vẫn tương thích**. Nếu đã nâng in-place sang KV v2, binary chỉ biết raw KV v1 sẽ **không thể hoạt động chỉ nhờ deploy lại**.
-- **Rollback dữ liệu KV v2:** đọc một version cũ còn tồn tại rồi ghi payload đó thành một **version mới** (ưu tiên CAS) là thao tác phục hồi có chủ ý, không thay đổi engine version.
-- **Rollback mount/cluster:** cần backup/snapshot, quy trình DR và kế hoạch rủi ro riêng; không đơn giản là `enable-versioning` ngược.
-- **Rollback khi chạy song song:** có thể chuyển app trở lại mount cũ nếu nguồn dữ liệu vẫn đầy đủ, được đồng bộ và quyền được kiểm soát; xác minh trước khi bật traffic.
+- **Binary/config rollback:** you can revert to the previous app version **only if the mount/API and old data remain compatible**. After an in-place KV v2 upgrade, a binary expecting raw KV v1 **will not work by redeploying alone**.
+- **KV v2 data rollback:** reading an older retained version and writing its payload as a **new version** (preferably with CAS) is an intentional data recovery action that does not change engine version.
+- **Mount/cluster rollback:** requires backups/snapshots, DR procedures, and dedicated risk planning—not simply flipping `enable-versioning` backwards.
+- **Parallel-mount rollback:** apps can switch back to the old mount only if data remained complete, synced, and properly permissioned; verify before shifting traffic.
 
-**Quy tắc:** phải ghi rõ “rollback cái gì” — binary, config, secret content, mount hay Vault server — vì mỗi đối tượng có vòng đời và rủi ro khác nhau.
+**Rule:** always specify “rolling back what”—binary, config, secret content, mount, or Vault server—because each has a different lifecycle and risk profile.
 
-## 11. Nâng cấp Spring Vault/Vault server: kiểm chứng hợp đồng tương thích
+## 11. Spring Vault / Vault Server Upgrades: Verifying Compatibility Contracts
 
-Nâng **Spring Vault**, **Spring Cloud Vault**, **Spring Framework/Boot**, **JDK**, **HashiCorp Vault server** hoặc **plugin secrets engine** là các đợt thay đổi khác nhau. Một số khác biệt có thể là breaking changes dù URI `/v1/` không đổi.
+Upgrading **Spring Vault**, **Spring Cloud Vault**, **Spring Framework/Boot**, **JDK**, **HashiCorp Vault server**, or **secrets engine plugins** are distinct changes. Some differences introduce breaking changes even when the `/v1/` URI prefix stays unchanged.
 
-### 11.1. Ma trận phụ thuộc cần ghi trong runbook
+### 11.1. Dependency Matrix to Record in the Runbook
 
-| Thành phần | Cần pin/kiểm tra | Vì sao |
+| Component | Pin / Verify | Why |
 | --- | --- | --- |
-| Vault server | Phiên bản đã triển khai, edition, seal/HA/replication settings | API có thể thêm hành vi, giới hạn endpoint, namespace và auth |
-| Secrets engine mount | Type, path, `options.version`, plugin/running version | Thay đổi routing/response, TTL, capabilities |
-| Spring Vault | Artifact/release, JDK baseline, Spring Framework compatibility | Thay Java API và HTTP client, behavior của KV ops/session manager |
-| Spring Cloud Vault | Release train/BOM tương thích Spring Boot | Property names, ConfigData, profile path, auth/session lifecycle |
-| Auth plugin | Mount `auth/...`, role, token policies, namespace | Login endpoint khác secret path, token scope ảnh hưởng mọi request |
-| PKI/Transit/Database | Mount/role/key paths, lease/rotation/algorithms | Response semantics ngoài KV có thể thay đổi |
-| TLS và HTTP client | CA chain, hostname verification, proxy/sidecar behavior | Đường dẫn đúng nhưng client không kết nối/handshake được |
+| Vault server | Deployed version, edition, seal/HA/replication settings | APIs may add behaviors or restrict endpoints, namespaces, and auth |
+| Secrets engine mount | Type, path, `options.version`, plugin/running version | Alters routing/responses, TTLs, and capabilities |
+| Spring Vault | Artifact/release, JDK baseline, Spring Framework compatibility | Alters Java APIs, HTTP clients, and KV ops/session manager behavior |
+| Spring Cloud Vault | Release train/BOM compatible with Spring Boot | Property names, ConfigData, profile paths, auth/session lifecycle |
+| Auth plugin | `auth/...` mount, role, token policies, namespace | Login path differs from secret path; token scope affects every call |
+| PKI/Transit/Database | Mount/role/key paths, lease/rotation/algorithms | Non-KV response semantics may change |
+| TLS and HTTP client | CA chain, hostname verification, proxy/sidecar behavior | Even right paths fail if clients cannot connect/handshake |
 
-**Đọc release notes trên đúng cặp phiên bản nguồn và đích**; không áp dụng máy móc tài liệu “current” vào một hệ thống cũ. Dùng dependency BOM đã kiểm chứng thay vì tự trộn ngẫu nhiên các version Spring Vault/Spring Cloud Vault/Boot.
+**Read release notes for the exact source-to-target version pair**; never apply “current” documentation blindly to an older system. Use a verified dependency BOM rather than mixing arbitrary versions of Spring Vault, Spring Cloud Vault, and Boot.
 
-### 11.2. Contract test cần gắn với *behavior*, không chỉ với class compile
+### 11.2. Contract Tests Must Verify *Behavior*, Not Just Compilation
 
-Một test compile được với thư viện mới không đảm bảo **runtime**:
+A test that compiles against a new library does not guarantee **runtime behavior**:
 
-- KV v1/v2 có đúng route theo mount thực, response parse chính xác.
-- Token login dùng đúng namespace/auth role; renewal/re-auth không làm mất quyền.
-- KV v2 CAS conflict từ chối stale writer, không tự retry làm lost update.
-- Dynamic credentials vẫn có lease TTL/renew/revoke; thay DB user phải cập nhật connection pool.
-- Static DB credential vẫn trả password hiện hành; rotation TTL không bị hiểu là lease.
-- Transit encryption/decryption có đúng mount/key/version; PKI certificate có chain/SAN/expiry hợp lệ.
-- URL path encoding, TLS, service mesh/proxy và HA redirects/standby đáp ứng cấu hình client.
-- ConfigData/profiles có thứ tự ưu tiên phù hợp, không vô tình đọc default context khác.
+- KV v1/v2 routes match real mounts and responses parse accurately.
+- Token logins use the right namespace and auth role; renewal/re-auth preserves permissions.
+- KV v2 CAS conflicts reject stale writers without silent retries causing lost updates.
+- Dynamic credentials retain lease TTL/renew/revoke; DB user rotation updates connection pools.
+- Static DB credentials return current passwords without mistaking rotation TTL for leases.
+- Transit encrypt/decrypt targets the right mount/key/version; PKI certificates have valid chains/SANs/expiry.
+- URL path encoding, TLS, service mesh/proxies, and HA/standby redirects match client settings.
+- ConfigData/profiles resolve in the right precedence order without accidentally reading a different default context.
 
-Một số API thư viện có thể được thêm, đổi tên, deprecated hoặc thay default qua các release. Ví dụ Spring Vault mới có overload tự xác định KV version, nhưng ứng dụng cũ không nên phụ thuộc vào overload chưa tồn tại hoặc kết quả phát hiện mount khi token thiếu quyền. **Hãy test phiên bản thư viện hiện tại của dự án**, không chỉ sao chép ví dụ theo bản mới nhất.
+Newer library releases may add, rename, deprecate, or alter defaults on APIs. For example, newer Spring Vault provides an overload that auto-detects KV versions, yet older apps cannot rely on nonexistent overloads or mount-detection calls when tokens lack introspection rights. **Test against your project's actual library version**, rather than copying examples written for the latest release.
 
-## 12. Kịch bản kiểm thử tích hợp theo namespace và engine
+## 12. Integration Test Scenarios by Namespace and Engine
 
-### 12.1. Hai môi trường lab riêng
+### 12.1. Two Separate Lab Environments
 
-**Vault Community lab:** tạo `kv1-legacy/` v1 và `payments-kv/` v2 trong root namespace; dùng Testcontainers Vault dev để test engine routing, CAS và ACL. **Không thử Enterprise namespace** trên Community rồi kết luận namespace feature đã được kiểm chứng.
+**Vault Community lab:** create `kv1-legacy/` (v1) and `payments-kv/` (v2) in the root namespace; use a Testcontainers Vault dev instance to test engine routing, CAS, and ACLs. **Do not test Enterprise namespaces** on Community and assume namespace features are verified.
 
-**Vault Enterprise staging:** tạo hai namespace cô lập (chẳng hạn `org/payments/` và `org/billing/`), mỗi nơi mount KV v2 có cùng tên `payments-kv/` nhưng dữ liệu giả khác nhau; auth role/policy riêng. Dùng workload identity đúng namespace và xác minh không đọc được key từ nơi kia.
+**Vault Enterprise staging:** create two isolated namespaces (such as `org/payments/` and `org/billing/`), each mounting KV v2 under the same name `payments-kv/` with distinct synthetic data and separate auth roles/policies. Authenticate with each namespace's workload identity and verify neither can read the other's keys.
 
-### 12.2. Java integration test kiểm chứng đường dẫn
+### 12.2. Java Integration Test Verifying Paths
 
-Ví dụ JUnit 5 giả định test harness đã dựng sẵn `VaultTemplate` **với auth và namespace đúng**, đồng thời provision hai mount bằng admin **test**. Đây là code assertion cốt lõi, có thể gắn vào Testcontainers/staging setup phù hợp:
+JUnit 5 example assuming the test harness already builds `VaultTemplate` **with the right auth and namespace** and provisions both mounts via a **test** admin setup. This core assertion block plugs into a suitable Testcontainers/staging setup:
 
 ```java
 import java.util.Map;
@@ -730,147 +732,144 @@ final class VaultPathCompatibilityIT {
 }
 ```
 
-**Giới hạn ví dụ:** JUnit không tự động inject `VaultTemplate` vào class trên. Trong dự án có thể dùng `@SpringBootTest` với Spring dependency injection, hoặc tự tạo client trong setup và truyền vào fixture. Hai giá trị `legacy-reader` và `new-reader` phải được operator lab provision trước. Không dùng root token của Vault dev để kết luận ACL hoặc Enterprise namespace đã đúng.
+**Example limitations:** JUnit does not inject `VaultTemplate` automatically here. Real projects use `@SpringBootTest` with Spring injection, or construct the client in setup and pass it into the fixture. Values `legacy-reader` and `new-reader` must be provisioned by the lab operator beforehand. Never use a Vault dev root token to claim ACLs or Enterprise namespaces are verified.
 
-Ngoài positive test, cần một negative test dùng token reader chỉ được phép `payments-kv/data/order-api/*` và xác minh **không thể đọc** `payments-kv/data/billing-api/...`, các metadata/config nhạy cảm hay namespace khác.
+Alongside the positive test, include a negative test using a reader token scoped only to `payments-kv/data/order-api/*` and assert it **cannot read** `payments-kv/data/billing-api/...`, sensitive metadata/configs, or other namespaces.
 
-### 12.3. Bảng test hồi quy
+### 12.3. Regression Test Table
 
-| ID | Thay đổi hoặc sai lệch được kiểm | Assertion bắt buộc |
+| ID | Change or Mismatch Tested | Required Assertion |
 | --- | --- | --- |
-| **T01** | KV v1 đúng mount/path | `GET kv1-legacy/order-api/db` trả payload v1 chính xác |
-| **T02** | KV v2 đúng mount/path | `GET payments-kv/data/order-api/db` trả `data.data` và metadata |
-| **T03** | KV v2 sai raw path thiếu `data/` | Không có dữ liệu giả từ route khác; test bắt lỗi |
-| **T04** | Truyền `data/order-api/db` vào KV abstraction | Không được lặng lẽ coi đó là key đúng |
-| **T05** | So sánh `opsForKeyValue(KV_1/KV_2)` | Kết quả giống secret fixture tương ứng, không trộn namespace |
-| **T06** | KV v2 read version N | Giá trị/metadata đúng N; current version không đổi |
-| **T07** | KV v2 CAS với observed version cũ | Conflict, không mất dữ liệu của writer mới |
-| **T08** | Read capability v1/v2 khác nhau | Policy cũ không tự đọc được KV v2 `data/...` nếu thiếu ACL |
-| **T09** | LIST trên `metadata/...` | Token list được tên key nhưng không có quyền đọc nội dung nếu chưa cấp |
-| **T10** | Namespace `org/payments/` | Token đúng namespace đọc payload payments |
-| **T11** | Namespace `org/billing/` có cùng mount/key | Đọc payload billing khác; không rò dữ liệu payments |
-| **T12** | Sai header hoặc nhân đôi namespace | Bị chặn/không định tuyến sai mà vẫn pass giả |
-| **T13** | Spring Cloud Vault `backend-version: 1 → 2` | ConfigData lấy đúng key, thứ tự context/profile, không nhân đôi `data` |
-| **T14** | Đổi Transit mount `transit/ → crypto/` | `opsForTransit("crypto")` hoạt động, không trỏ nhầm key |
-| **T15** | PKI, Database mounts tùy chỉnh | `issue`, `creds`, `static-creds` đúng role và policy |
-| **T16** | KV v1 → v2 in-place staging migration | Dữ liệu đối chiếu PASS, client v2 PASS, client v1 cũ FAIL có kiểm soát |
-| **T17** | Phiên bản Spring Vault/Cloud Vault mới | Compile + auth + request schema + startup/lease lifecycle PASS |
-| **T18** | 403 do policy và 404 do sai path | Phân loại được, không fallback sang root token |
-| **T19** | Vault mạng gián đoạn sau upgrade | Retry/readiness theo SLO, không làm lộ secret hay ghi lặp |
-| **T20** | Rollback canary/parallel mount | Dữ liệu và ACL hợp lệ, không đổi nhầm namespace |
+| **T01** | KV v1 right mount/path | `GET kv1-legacy/order-api/db` returns exact v1 payload |
+| **T02** | KV v2 right mount/path | `GET payments-kv/data/order-api/db` returns `data.data` and metadata |
+| **T03** | KV v2 raw path missing `data/` | No accidental data from other routes; test catches error |
+| **T04** | Passing `data/order-api/db` to KV abstraction | Must not silently succeed as a valid key |
+| **T05** | Comparing `opsForKeyValue(KV_1/KV_2)` | Matches respective fixture secrets without mixing namespaces |
+| **T06** | KV v2 read version N | Returns version N data/metadata; current version unchanged |
+| **T07** | KV v2 CAS with stale observed version | Conflict error; newer writer's data preserved |
+| **T08** | Different v1/v2 read capabilities | Old policy cannot read KV v2 `data/...` without proper ACL |
+| **T09** | `LIST` on `metadata/...` | Token lists key names yet cannot read secret contents unless granted |
+| **T10** | Namespace `org/payments/` | Namespace-scoped token reads payments payload |
+| **T11** | Namespace `org/billing/` with identical mount/key | Reads billing payload only; zero payments data leakage |
+| **T12** | Wrong header or doubled namespace | Blocked/fails rather than misrouting and passing falsely |
+| **T13** | Spring Cloud Vault `backend-version: 1 → 2` | ConfigData fetches right keys and profile order without doubling `data` |
+| **T14** | Moving Transit mount `transit/ → crypto/` | `opsForTransit("crypto")` works without targeting wrong keys |
+| **T15** | Custom PKI and Database mounts | `issue`, `creds`, `static-creds` match expected roles and policies |
+| **T16** | In-place KV v1 → v2 staging migration | Data reconciliation PASSES; v2 clients PASS; old v1 clients FAIL cleanly |
+| **T17** | New Spring Vault / Cloud Vault version | Compile + auth + request schema + startup/lease lifecycle PASS |
+| **T18** | 403 policy denial vs. 404 wrong path | Properly classified without falling back to a root token |
+| **T19** | Vault network interruption post-upgrade | Retries/readiness obey SLO without secret leaks or duplicate writes |
+| **T20** | Canary/parallel-mount rollback | Data and ACLs stay valid without namespace drift |
 
-**Chú ý:** không lấy chỉ `GET /sys/health=200` làm PASS: health không xác nhận token workload có quyền hay đang vào đúng namespace/engine.
-## 13. Điều tra lỗi sau nâng cấp: xác định lớp sai trước khi sửa
+**Note:** never treat `GET /sys/health=200` alone as PASS: health checks do not prove a workload token has permissions or hits the right namespace/engine.
 
-| Triệu chứng | Lớp cần kiểm tra trước | Cách xác minh an toàn |
+## 13. Post-Upgrade Troubleshooting: Find the Broken Layer Before Fixing
+
+| Symptom | First Layer to Check | Safe Verification |
 | --- | --- | --- |
-| Java nhận 404, CLI `vault kv get` đọc được | CLI tự xử lý KV v2, raw Java vẫn dùng path v1 | So raw API route (`.../data/...`) và `KeyValueBackend` |
-| Code báo field `username` bị thiếu | Parse JSON kiểu KV v1 trên response KV v2 | So `response.data.username` với `response.data.data.username`; dùng KV abstraction |
-| Có dữ liệu nhưng sai môi trường/team | Namespace hoặc mount cùng tên ở hai nơi | Kiểm tra `X-Vault-Namespace`, token/auth role, mount accessor ở operator |
-| 403 sau migration | ACL vẫn theo path v1 hoặc policy ở namespace sai | Kiểm tra ACL `.../data/...`, `.../metadata/...` bằng token workload |
-| Secret không có dù path logic đúng | Mount bị move, disable, hoặc context/profile khác | Đối chiếu mount table, `spring.cloud.vault.kv.backend` và application context |
-| Một client chạy, client khác lỗi | Chạy hai phiên bản app/spring config khác nhau trong rollout | Kiểm tra effective config từng instance và route/request được che dữ liệu |
-| `vault kv get` thành công, `vault list` lỗi | `list` KV v2 cần route `metadata/` | Cấp capability đúng metadata folder, không cấp rộng `read` |
-| CAS mismatch sau upgrade | Đã dùng secret version cũ hoặc coi KV engine version `2` là CAS | Đọc lại `metadata.version`, đánh giá conflict trước retry |
-| Vault health tốt nhưng auth thất bại | Auth backend/namespace/token role sai | Kiểm tra đúng `auth/<mount>/login`, workload claims và policy |
-| Spring Cloud Vault không thấy property | `spring.config.import`, app name, profile, default context hoặc namespace sai | Kiểm tra property source/precedence và path logic, **không** in giá trị |
-| Transit/PKI/Database lỗi sau move | Đổi mount nhưng chưa đổi operation backend | Kiểm tra `crypto/encrypt/...`, `certs/issue/...`, `database/creds/...` |
-| HTTP client TLS lỗi sau nâng cấp | CA chain, truststore, HTTP library hoặc proxy thay | Xác minh hostname, cert chain, mTLS; không tắt TLS verify |
-| Retry liên tục tạo DB users | Dùng `GET database/creds` như health/polling | Dùng lease lifecycle và read-only smoke path an toàn |
+| Java gets 404 while `vault kv get` works | CLI handles KV v2 automatically; raw Java still uses v1 path | Compare raw API route (`.../data/...`) and `KeyValueBackend` |
+| Code reports missing `username` field | Parsing KV v2 response with KV v1 JSON logic | Compare `response.data.username` vs. `response.data.data.username`; use KV abstraction |
+| Data returns, yet from wrong env/team | Identical mount/key names across namespaces | Operator checks `X-Vault-Namespace`, token/auth role, mount accessor |
+| 403 after migration | ACL still uses v1 path or policy lives in wrong namespace | Check ACLs on `.../data/...` and `.../metadata/...` using workload token |
+| Secret missing despite right logical path | Mount moved, disabled, or different context/profile | Compare mount table, `spring.cloud.vault.kv.backend`, and app context |
+| One client works while another fails | Two app/Spring config versions active during rollout | Inspect effective config per instance and credential-redacted routes |
+| `vault kv get` works, `vault list` fails | KV v2 `list` requires the `metadata/` route | Grant `list` on the metadata folder without over-granting `read` |
+| CAS mismatch after upgrade | Used stale secret version or passed KV engine version `2` as CAS | Re-read `metadata.version` and handle conflicts before retrying |
+| Vault healthy yet auth fails | Wrong auth backend, namespace, or token role | Verify exact `auth/<mount>/login`, workload claims, and policies |
+| Spring Cloud Vault misses properties | Wrong `spring.config.import`, app name, profile, default context, or namespace | Check property sources/precedence and logical paths **without** printing values |
+| Transit/PKI/Database fails after move | Mount changed without updating operation backend | Check `crypto/encrypt/...`, `certs/issue/...`, `database/creds/...` |
+| HTTP client TLS fails after upgrade | Changed CA chain, truststore, HTTP library, or proxy | Verify hostname, cert chain, mTLS; never disable TLS verification |
+| Retries flood DB with new users | Using `GET database/creds` as health/polling | Use proper lease lifecycle and safe read-only smoke paths |
 
-**Thứ tự điều tra đề xuất:**
+**Recommended investigation order:**
 
 ```text
-1. Đúng Vault server/cluster/TLS?
-2. Đúng namespace (nếu Enterprise)?
-3. Đúng workload token, auth mount và policy?
-4. Đúng secrets engine mount, type, engine version?
-5. Đúng HTTP route và method?
-6. Đúng relative path, query, payload và response schema?
-7. Đúng secret version / lease / rotation lifecycle?
-8. Consumer Java có thật sự dùng dữ liệu mới?
+1. Right Vault server / cluster / TLS?
+2. Right namespace (if Enterprise)?
+3. Right workload token, auth mount, and policies?
+4. Right secrets engine mount, type, and engine version?
+5. Right HTTP route and method?
+6. Right relative path, query params, payload, and response schema?
+7. Right secret version / lease / rotation lifecycle?
+8. Does the Java consumer actually apply the new data?
 ```
 
-Đừng vội thêm `*` vào ACL hoặc đổi sang root token khi bước 4–6 mới là nguyên nhân. Nếu cần thu thập bằng chứng, chỉ log **namespace và mount/path mẫu đã làm sạch**, HTTP class, `request_id`, version metadata không nhạy cảm và kết quả test; không log token hoặc secret payload. Path cũng có thể chứa định danh nhạy cảm, nên cần redaction theo chính sách tổ chức.
+Never rush to add `*` to ACLs or swap in a root token when steps 4–6 are the real culprit. When collecting evidence, log only **sanitized namespace and mount/path templates**, HTTP status class, `request_id`, non-sensitive version metadata, and test outcomes; never log tokens or secret payloads. Paths themselves can contain sensitive identifiers, so redact them per organizational policy.
 
-## 14. Bài thực hành nâng cấp có kiểm chứng
+## 14. Verifiable Upgrade Lab Exercise
 
-**Đề bài:** Hệ thống đang có Vault KV v1 `kv1-legacy/` phục vụ Java `order-api`, muốn chuyển sang KV v2 và chuẩn bị chạy trong namespace Enterprise `org/payments/`. Yêu cầu không đổi ý nghĩa của `order-api/db`; không để người dùng `billing` đọc dữ liệu `payments`.
+**Assignment:** A system has Vault KV v1 `kv1-legacy/` serving Java `order-api`, and plans to move to KV v2 and prepare to run inside Enterprise namespace `org/payments/`. The semantic meaning of `order-api/db` must not change; `billing` users must never read `payments` data.
 
-### Phần A — Xác định hợp đồng trước khi nâng
+### Part A — Lock the Contract Before Upgrading
 
-1. Dựng Vault **Community test** với hai mount `kv1-legacy/` v1 và `payments-kv/` v2, dữ liệu giả khác nhau cho cùng key `order-api/db`.
-2. Ghi lại `type` và `options.version` từng mount từ nguồn quản trị; xác minh URI `/v1/` không cho biết engine version.
-3. Dùng CLI `vault kv get -mount=...` đọc từng mount.
-4. Dùng raw HTTP API và `VaultTemplate.read` đúng route v1/v2, so sánh schema response.
-5. Dùng `opsForKeyValue(KV_1/KV_2)` đọc bằng **cùng relative key**, xác minh đúng dữ liệu và không thêm nhầm `data/`.
-6. Dùng token chỉ `read` để thử `list`/`write` trái quyền; xác nhận policy tối thiểu.
+1. Start a **Community test** Vault with two mounts, `kv1-legacy/` (v1) and `payments-kv/` (v2), with distinct synthetic values at key `order-api/db`.
+2. Record `type` and `options.version` per mount from admin output; verify `/v1/` in the URI does not identify the engine version.
+3. Read each mount via CLI `vault kv get -mount=...`.
+4. Read via raw HTTP API and `VaultTemplate.read` using v1/v2 routes and compare response schemas.
+5. Read via `opsForKeyValue(KV_1/KV_2)` using the **same relative key**, confirming accurate data without inserting `data/`.
+6. Use a `read`-only token to attempt unauthorized `list`/`write` calls; confirm least privilege.
 
-### Phần B — Thử in-place migration trên mount riêng
+### Part B — Test In-Place Migration on a Dedicated Mount
 
-1. Tạo mount KV v1 **chuyên cho test migration** (ví dụ `migration-lab/`), ghi nhiều secret giả và ghi nhận expected payload.
-2. Viết và kiểm tra chính sách **trước/sau** với root operator; workload token có quyền đúng path tương ứng.
-3. Đảm bảo không có writer đang cập nhật path test.
-4. Thực hiện `vault kv enable-versioning migration-lab/` trong cửa sổ test.
-5. Xác minh mount đã có `options.version=2`; raw read `migration-lab/data/...` hoạt động và phiên bản metadata xuất hiện.
-6. Xác minh client cũ dùng raw `migration-lab/<key>` không còn tương thích; client đã chuyển sang KV_2 đọc thành công.
-7. Ghi version mới với `options.cas` đúng phiên bản đọc được; thử stale CAS và kiểm tra không mất dữ liệu.
-8. Thử lỗi không đủ quyền `metadata/` mà vẫn có `data/`, để thấy việc list và read tách ACL.
+1. Create a **migration-test-only** KV v1 mount (e.g., `migration-lab/`), write synthetic secrets, and record expected payloads.
+2. Author and verify **before/after** policies using an operator; grant a workload token access only to the matching paths.
+3. Ensure no writers are updating test paths concurrently.
+4. Run `vault kv enable-versioning migration-lab/` during a test window.
+5. Verify the mount now reports `options.version=2`; raw `migration-lab/data/...` reads work and version metadata appears.
+6. Confirm old clients reading raw `migration-lab/<key>` fail, while updated KV_2 clients succeed.
+7. Write a new version with `options.cas` matching the observed version; test a stale CAS write and verify zero data loss.
+8. Test missing `metadata/` permissions while keeping `data/` permissions to observe how `list` and `read` ACLs differ.
 
-### Phần C — Kiểm thử namespace Enterprise độc lập
+### Part C — Independent Enterprise Namespace Testing
 
-1. Trên **Vault Enterprise staging**, tạo `org/payments/` và `org/billing/`, cùng mount name `payments-kv/` nhưng giá trị giả khác nhau.
-2. Tạo hai workload auth role, token/policy riêng và xác minh với header `X-Vault-Namespace` tương ứng.
-3. Dùng Spring Cloud Vault `spring.cloud.vault.namespace=org/payments` và KV backend `payments-kv`, chạy smoke test.
-4. Đổi sang token/namespace billing; xác minh đọc được **chỉ** fixture billing, không thể suy đoán/copy quyền để đọc payments.
-5. Thử một cấu hình cố tình trùng namespace prefix để chứng minh test bắt lỗi định tuyến.
-6. Ghi rõ giới hạn: các bước này **không áp dụng cho Community Vault**.
+1. On **Vault Enterprise staging**, create `org/payments/` and `org/billing/`, both with mount `payments-kv/` holding distinct synthetic values.
+2. Create two separate workload auth roles, tokens, and policies, and verify with matching `X-Vault-Namespace` headers.
+3. Configure Spring Cloud Vault `spring.cloud.vault.namespace=org/payments` with KV backend `payments-kv`, and run smoke tests.
+4. Switch to the billing token/namespace; verify it reads **only** billing fixtures and cannot read payments by guessing paths.
+5. Intentionally configure a duplicated namespace prefix to verify tests catch routing mistakes.
+6. Document the boundary: these steps **do not apply to Community Vault**.
 
-### Phần D — Kiểm thử thành phần phụ thuộc sau cutover
+### Part D — Verify Dependent Components After Cutover
 
-1. Java workload đọc đúng version/field cấu hình KV v2; readiness chỉ UP khi contract test pass.
-2. Transit ở mount tùy chỉnh vẫn encrypt/decrypt test data với đúng policy.
-3. PKI ở mount tùy chỉnh cấp certificate giả, kiểm tra SAN/chain/expiry.
-4. Database dynamic/static credentials được đọc bằng đúng endpoint; kiểm tra lease/rotation và JDBC connection thực.
-5. Mô phỏng Vault timeout trong cutover; ứng dụng không ghi plaintext hoặc dùng root token để bypass.
-6. Canary và rollback **binary/config hoặc mount song song** theo kế hoạch; kiểm tra không quay lại dữ liệu stale.
+1. Java workload reads the right KV v2 version/fields; readiness turns UP only after contract tests pass.
+2. Transit on a custom mount encrypts/decrypts test data under proper policies.
+3. PKI on a custom mount issues a synthetic certificate; verify SAN/chain/expiry.
+4. Database dynamic/static credentials resolve from exact endpoints; verify lease/rotation and live JDBC connections.
+5. Simulate a Vault timeout during cutover; app neither writes plaintext nor falls back to a root token.
+6. Execute planned canary and rollback of **binary/config or parallel mount**; confirm no regression to stale data.
 
-**Tiêu chí nghiệm thu:** mọi request đúng namespace, đúng mount, đúng engine version và đúng dữ liệu; việc đổi path/ACL được chứng minh bằng negative tests; không còn Java client cũ dựa vào API v1 khi mount đã là v2; các thành phần downstream hoạt động với credential hợp lệ.
+**Acceptance criteria:** every request hits the right namespace, mount, engine version, and data; path/ACL shifts are proven by negative tests; no legacy Java client still relies on v1 APIs once a mount is v2; downstream components run on valid credentials.
 
-## 15. Checklist trước khi nâng cấp thực tế
+## 15. Pre-Upgrade Production Checklist
 
-- [ ] Có inventory **server URL, namespace, mount, engine type/version, secret relative path, HTTP method, schema** của mọi workload.
-- [ ] Đã đối chiếu Vault mount thực với `options.version` và đánh giá mọi raw path hardcoded.
-- [ ] Hiểu `/v1/` không phải KV v1, `options.version=2` không phải secret version, `metadata.version=N` không phải Java library version.
-- [ ] CLI `vault kv`/Spring Vault KV ops/raw VaultTemplate dùng đúng representation của path, không nhân đôi `data/`.
-- [ ] Khi dùng Enterprise namespace, cấu hình `X-Vault-Namespace` nhất quán; workload token/auth/policy cùng phạm vi mục tiêu.
-- [ ] Không chèn namespace vào cả header và request path khi không có thiết kế định tuyến cụ thể.
-- [ ] Mount path tùy chỉnh được cấu hình tường minh cho KV/Transit/PKI/Database; auth mount không bị nhầm với secret mount.
-- [ ] KV v1 → v2 có thời gian bảo trì/quy trình nâng hoặc parallel-mount strategy, backup/DR và rollback rõ ràng.
-- [ ] ACL được điều chỉnh từ KV v1 path sang KV v2 `data/` và `metadata/`; không cấp thêm quyền tùy tiện.
-- [ ] Spring Vault/Spring Cloud Vault/Boot/JDK/Vault server versions đã được pin và so release notes của phiên bản nguồn–đích.
-- [ ] Test bằng **workload identity**, bao gồm read/write/CAS khi cần, 403, 404, wrong namespace và wrong path.
-- [ ] ConfigData `vault://`, application/profiles/default context có test; không đoán property source từ tên secret.
-- [ ] Lease, token, PKI, Transit và database role lifecycle đã được kiểm tra riêng, không dùng generic “KV semantics” cho mọi engine.
-- [ ] Canary/rolling rollout có readiness thực, error budget và quy trình quay lại binary/config phù hợp trạng thái mount.
-- [ ] Logs, traces, metrics không chứa token, plaintext, private keys, password hoặc path nhạy cảm.
-- [ ] Hệ thống đã có bằng chứng dữ liệu sau nâng cấp đúng schema và đúng **địa chỉ logic**, không chỉ health 200.
+- [ ] Inventoried **server URL, namespace, mount, engine type/version, relative secret path, HTTP method, and schema** for every workload.
+- [ ] Cross-checked actual Vault mounts and `options.version`, auditing all hardcoded raw paths.
+- [ ] Confirmed everyone distinguishes `/v1/` (API prefix), `options.version=2` (KV engine mode), `metadata.version=N` (secret revision), and Java library version.
+- [ ] `vault kv` CLI, Spring Vault KV ops, and raw `VaultTemplate` use proper path representations without doubling `data/`.
+- [ ] For Enterprise namespaces, `X-Vault-Namespace` is configured consistently with workload tokens/auth/policies scoped to the target namespace.
+- [ ] Namespace is never placed in both header and request path without an explicit routing design.
+- [ ] Custom mount paths are explicitly configured for KV/Transit/PKI/Database; auth mounts are never confused with secret mounts.
+- [ ] KV v1 → v2 upgrades have a scheduled maintenance window or parallel-mount strategy, plus verified backup/DR and rollback steps.
+- [ ] ACLs are updated from KV v1 paths to KV v2 `data/` and `metadata/` without granting arbitrary extra privileges.
+- [ ] Spring Vault, Spring Cloud Vault, Boot, JDK, and Vault server versions are pinned and cross-checked against source-to-target release notes.
+- [ ] Tested with **workload identities**, covering read/write/CAS as needed, plus 403, 404, wrong namespace, and wrong path.
+- [ ] ConfigData `vault://`, application/profile/default-context resolution is tested rather than guessed from secret names.
+- [ ] Lease, token, PKI, Transit, and database role lifecycles are tested individually rather than assuming generic “KV semantics” everywhere.
+- [ ] Canary/rolling rollout defines real readiness checks, error budgets, and binary/config rollback aligned with mount state.
+- [ ] Logs, traces, and metrics contain zero tokens, plaintext, private keys, passwords, or sensitive paths.
+- [ ] Post-upgrade evidence proves both schema correctness and exact **logical addressing**, not merely health 200.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [HashiCorp Vault — HTTP API và prefix `/v1/`](https://developer.hashicorp.com/vault/api-docs)
-2. [HashiCorp Vault — KV v1/v2, các route `data` và `metadata`](https://developer.hashicorp.com/vault/docs/secrets/kv)
+1. [HashiCorp Vault — HTTP API and `/v1/` Prefix](https://developer.hashicorp.com/vault/api-docs)
+2. [HashiCorp Vault — KV v1/v2, `data` and `metadata` Routes](https://developer.hashicorp.com/vault/docs/secrets/kv)
 3. [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
-4. [HashiCorp Vault — Upgrade KV v1 lên KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2/upgrade)
-5. [HashiCorp Vault — Namespace (Enterprise)](https://developer.hashicorp.com/vault/docs/enterprise/namespaces)
-6. [HashiCorp Vault — Namespace structure và mount paths](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure)
-7. [HashiCorp Vault — System mounts API](https://developer.hashicorp.com/vault/api-docs/system/mounts)
+4. [HashiCorp Vault — Upgrading KV v1 to KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2/upgrade)
+5. [HashiCorp Vault — Namespaces (Enterprise)](https://developer.hashicorp.com/vault/docs/enterprise/namespaces)
+6. [HashiCorp Vault — Namespace Structure and Mount Paths](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure)
+7. [HashiCorp Vault — System Mounts API](https://developer.hashicorp.com/vault/api-docs/system/mounts)
 8. [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
 9. [Spring Vault — `VaultKeyValueOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html)
 10. [Spring Vault — `VaultVersionedKeyValueOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html)
 11. [Spring Cloud Vault — Vault Enterprise Namespace Support](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html)
-12. [Spring Cloud Vault — Secret Backends và KV properties](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)
-
-
-
-
+12. [Spring Cloud Vault — Secret Backends and KV Properties](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)

@@ -1,25 +1,25 @@
-# Dùng init tối giản khi ứng dụng không thu hồi tiến trình con
+# Using a Minimal Init When Applications Do Not Reap Child Processes
 
-Trong container, tiến trình chính thường chạy với PID 1 bên trong PID namespace của container. PID 1 có trách nhiệm quan trọng đối với vòng đời tiến trình: nhận tín hiệu dừng, chuyển tín hiệu đến ứng dụng và thu hồi tiến trình con đã kết thúc. Một ứng dụng được viết cho môi trường máy chủ thông thường có thể không thực hiện đầy đủ các trách nhiệm này. Khi đó, một init tối giản như Tini hoặc dumb-init có thể đứng làm PID 1, chuyển tín hiệu đến ứng dụng và thu hồi các tiến trình mồ côi đã được chuyển giao cho nó.
+Inside a container, the main process typically runs as PID 1 within the container's PID namespace. PID 1 holds vital responsibilities for the process lifecycle: receiving stop signals, forwarding signals to the application, and reaping terminated child processes. An application built for traditional server environments may not fulfill all these responsibilities. In such cases, a minimal init like `Tini` or `dumb-init` can act as PID 1, forward signals to the application, and reap orphaned processes reparented to it.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quản lý PID 1 và tiến trình con là một phần thiết yếu của vận hành container ổn định, đặc biệt khi cần dừng ứng dụng có trật tự và tránh tích tụ zombie process.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. Managing PID 1 and child processes is essential for stable container operations—especially for orderly shutdowns and preventing zombie process accumulation.
 
-## 1. Vì sao container cần quan tâm đến PID 1?
+## 1. Why Do Containers Need to Care About PID 1?
 
-Container không phải một máy chủ Linux đầy đủ với hệ thống init thông thường. Runtime tạo ra các namespace và cấu hình cần thiết rồi khởi chạy tiến trình được khai báo làm tiến trình chính. Trong PID namespace của container, tiến trình đầu tiên được tạo có PID 1.
+A container is not a full Linux host with a traditional init system. The runtime creates the required namespaces and configuration, then launches the declared main process. Within the container's PID namespace, the first created process gets PID 1.
 
-Tiến trình PID 1 có vai trò đặc biệt trong kernel:
+PID 1 holds special roles in the kernel:
 
-- Là điểm nhận tín hiệu dừng chính mà runtime hoặc công cụ điều khiển container gửi đến.
-- Nhận trách nhiệm nhận nuôi các tiến trình mồ côi trong PID namespace khi chúng không còn parent phù hợp.
-- Phải thu hồi các tiến trình con đã kết thúc bằng cơ chế wait để giải phóng entry tương ứng trong bảng tiến trình.
-- Khi PID 1 của một PID namespace kết thúc, kernel sẽ kết thúc các tiến trình còn lại trong namespace đó.
+- It is the primary receiver of stop signals sent by the runtime or container management tools.
+- It assumes responsibility for adopting orphaned processes inside the PID namespace when they lose an appropriate parent.
+- It must reap exited child processes via `wait` mechanisms to free corresponding process table entries.
+- When PID 1 of a PID namespace exits, the kernel terminates all remaining processes in that namespace.
 
-Trên máy chủ thông thường, vai trò này thường do init system như systemd đảm nhiệm. Trong container một tiến trình, ứng dụng thường được chạy trực tiếp làm PID 1. Nếu ứng dụng chỉ được thiết kế để xử lý request mà không quản lý tín hiệu và tiến trình con, nó có thể không thực hiện tốt các trách nhiệm của PID 1.
+On a traditional server, an init system like `systemd` fulfills this role. In a single-process container, the application often runs directly as PID 1. If the application was designed solely to handle requests without managing signals and child processes, it may fail to perform PID 1's duties properly.
 
-### 1.1. Cây tiến trình trong container
+### 1.1. Process Tree Inside a Container
 
-Ví dụ một ứng dụng web tạo tiến trình phụ để chạy tác vụ nền:
+Example of a web application spawning helper processes for background tasks:
 
 ~~~text
 PID 1  app-server
@@ -27,122 +27,122 @@ PID 1  app-server
  └─ PID 9  helper
 ~~~
 
-Khi một tiến trình cha kết thúc trong khi tiến trình con vẫn còn chạy, tiến trình con trở thành orphan process. Kernel chuyển tiến trình mồ côi cho một tiến trình nhận nuôi phù hợp: trước hết là tiến trình được đăng ký làm child subreaper gần nhất trong cùng PID namespace, nếu có; nếu không, tiến trình init của PID namespace sẽ nhận nuôi.
+When a parent process exits while its child processes are still running, those children become orphan processes. The kernel transfers orphans to an appropriate adopter: first to the nearest registered child subreaper within the same PID namespace, if present; otherwise, the PID namespace's init process adopts them.
 
-Tiến trình nhận nuôi cần gọi wait hoặc waitpid để thu hồi tiến trình con sau khi nó kết thúc. Nếu không, tiến trình đã kết thúc có thể vẫn tồn tại dưới trạng thái zombie.
+The adopting process must call `wait` or `waitpid` to reap a child after it exits. Otherwise, the exited process can remain in a zombie state.
 
-### 1.2. Zombie process là gì?
+### 1.2. What Is a Zombie Process?
 
-Khi một tiến trình con kết thúc, kernel giữ lại một phần thông tin của nó, bao gồm PID và trạng thái kết thúc, để tiến trình cha có thể đọc kết quả thông qua wait. Trong thời gian chờ cha thu hồi, tiến trình ở trạng thái zombie, thường được hiển thị bằng ký tự Z trong cột trạng thái của ps.
+When a child process terminates, the kernel retains part of its metadata—including PID and exit status—so the parent process can retrieve the outcome via `wait`. While awaiting reaping by its parent, the process is in a zombie state, typically displayed as `Z` in `ps` status columns.
 
-Zombie process:
+A zombie process:
 
-- Đã kết thúc và không còn thực thi mã hoặc tiêu thụ CPU như một tiến trình đang chạy.
-- Vẫn giữ một entry trong bảng tiến trình để cha có thể lấy exit status.
-- Được loại bỏ khỏi bảng tiến trình khi parent gọi wait hoặc khi tiến trình được chuyển giao cho một tiến trình nhận nuôi và tiến trình đó thu hồi.
-- Có thể tích tụ nếu parent liên tục tạo child process nhưng không thu hồi chúng.
+- Has terminated and no longer executes code or consumes CPU like a running process.
+- Still holds a process table entry so the parent can retrieve its exit status.
+- Is removed from the process table once the parent calls `wait`, or once reparented to an adopter that reaps it.
+- Can accumulate if a parent continually spawns child processes without reaping them.
 
-Zombie không giống tiến trình đang chạy nền. Gửi SIGKILL đến một zombie không giải quyết được vấn đề vì tiến trình đó đã kết thúc; cần xử lý parent có trách nhiệm gọi wait hoặc để tiến trình được nhận nuôi và thu hồi đúng cách.
+Zombies differ from background running processes. Sending `SIGKILL` to a zombie achieves nothing because the process has already exited; you must address the parent responsible for calling `wait`, or ensure proper adoption and reaping.
 
-## 2. Ứng dụng không thu hồi tiến trình con gây ra vấn đề gì?
+## 2. What Problems Occur When Applications Fail to Reap Child Processes?
 
-Một ứng dụng có thể tạo tiến trình con bằng fork, spawn hoặc một thư viện thực thi lệnh ngoài. Khi child kết thúc, parent phải thu hồi trạng thái của nó. Trên hệ thống dài hạn, việc bỏ sót wait có thể khiến số lượng zombie tăng dần.
+An application may spawn child processes via `fork`, `spawn`, or external command execution libraries. Once a child exits, the parent must reap its status. On long-running systems, omitting `wait` causes zombie counts to grow steadily.
 
-Ví dụ, một service gọi chương trình xử lý file cho mỗi request. Nếu chương trình con kết thúc nhưng service không gọi wait, mỗi lần xử lý có thể để lại một zombie. Sau nhiều request, bảng tiến trình có thể chứa rất nhiều zombie và hệ thống có thể gặp giới hạn PID hoặc khó tạo tiến trình mới.
+For example, suppose a service invokes a file-processing CLI for every request. If the subprocess exits and the service never calls `wait`, each request can leave behind a zombie. After many requests, the process table fills with zombies, risking PID limits or failure to spawn new processes.
 
-Các dấu hiệu thường thấy:
+Common symptoms include:
 
-- Lệnh ps hiển thị nhiều tiến trình có trạng thái Z hoặc Z+.
-- Số lượng process tăng dần dù tải ứng dụng không tăng tương ứng.
-- Ứng dụng gặp lỗi tạo tiến trình mới hoặc log xuất hiện lỗi tài nguyên.
-- Container khó dừng sạch vì tiến trình chính không xử lý tín hiệu đúng cách.
+- `ps` displays numerous processes with state `Z` or `Z+`.
+- Process count rises steadily even though application load has not increased proportionally.
+- The application fails to spawn new processes or logs resource errors.
+- The container struggles to stop cleanly because the main process mishandles stop signals.
 
-### 2.1. Phân biệt zombie với orphan
+### 2.1. Distinguishing Zombie from Orphan
 
-Hai trạng thái thường bị nhầm:
+Two commonly confused states:
 
-| Khái niệm | Ý nghĩa | Ai cần xử lý? |
+| Concept | Meaning | Who Must Handle It? |
 |---|---|---|
-| Orphan process | Tiến trình còn chạy nhưng parent đã kết thúc | Kernel chuyển cho child subreaper gần nhất hoặc PID 1 của namespace |
-| Zombie process | Tiến trình con đã kết thúc nhưng chưa được parent thu hồi | Parent hiện tại phải gọi wait; nếu được nhận nuôi thì tiến trình nhận nuôi thu hồi |
+| Orphan process | Process still running whose parent exited | Kernel reassigns it to the nearest child subreaper or namespace PID 1 |
+| Zombie process | Child process that exited but has not been reaped by its parent | Current parent must call `wait`; if reparented, the adopter must reap it |
 
-Một orphan process không nhất thiết là zombie. Nó có thể tiếp tục chạy bình thường dưới parent mới. Sau khi nó kết thúc, parent nhận nuôi phải gọi wait để tránh zombie.
+An orphan process is not necessarily a zombie. It can continue running normally under its new parent. Once it finishes, the adopting parent must call `wait` to avoid leaving a zombie.
 
-### 2.2. Giới hạn quan trọng: init không thay parent thu hồi mọi child trực tiếp
+### 2.2. Crucial Limitation: Init Cannot Reap Direct Children of a Living Parent
 
-Init tối giản giúp thu hồi các tiến trình mồ côi được chuyển giao cho nó. Nó không thể tự ý thu hồi zombie vẫn còn là child của một ứng dụng parent đang sống. Nếu ứng dụng tạo một child, child kết thúc và ứng dụng vẫn giữ quan hệ parent nhưng không gọi wait, zombie đó tiếp tục thuộc ứng dụng. Init ở phía trên không thể gọi wait thay ứng dụng cho child trực tiếp này.
+A minimal init helps reap orphan processes reparented to it. It cannot arbitrarily reap zombies that remain direct children of a living application parent. If an application spawns a child, the child exits, and the application stays alive keeping the parent relationship without calling `wait`, that zombie stays owned by the application. An init above it cannot call `wait` on behalf of the application for its direct child.
 
-Vì vậy, init tối giản không thay thế việc sửa lỗi quản lý tiến trình trong ứng dụng. Nếu chính ứng dụng liên tục tạo child process trực tiếp và bỏ qua wait trong khi vẫn chạy, cần sửa ứng dụng hoặc thay đổi thiết kế để parent thu hồi child đúng cách.
+Therefore, a minimal init is no substitute for fixing process-management bugs in application code. If the application itself continually spawns direct child processes and neglects `wait` while remaining alive, fix the application or redesign it so the parent reaps its children properly.
 
-## 3. Init tối giản thực hiện những nhiệm vụ nào?
+## 3. What Tasks Does a Minimal Init Perform?
 
-Một init tối giản được đặt làm PID 1 và thường chạy ứng dụng như child process của nó. Công cụ init nhỏ gọn tập trung vào một số trách nhiệm cốt lõi:
+A minimal init runs as PID 1 and normally launches the application as its child process. Lightweight init tools focus on core duties:
 
-1. Khởi chạy chương trình ứng dụng được truyền làm đối số.
-2. Nhận tín hiệu gửi đến PID 1 và chuyển tiếp tín hiệu đến ứng dụng hoặc nhóm tiến trình theo cấu hình.
-3. Theo dõi child process và gọi wait để thu hồi các tiến trình mồ côi đã được chuyển giao.
-4. Chờ tiến trình ứng dụng chính kết thúc, sau đó trả exit status phù hợp để runtime ghi nhận kết quả container.
+1. Launch the application program passed as arguments.
+2. Receive signals sent to PID 1 and forward them to the application or process group per configuration.
+3. Monitor child processes and call `wait` to reap orphaned processes reparented to it.
+4. Wait for the main application process to exit, then return an appropriate exit status so the runtime records the container result.
 
-Luồng tiến trình điển hình:
+Typical process flow:
 
 ~~~mermaid
 flowchart TD
-    A[Docker Engine hoặc runtime] -->|SIGTERM| B[Init tối giản, PID 1]
-    B -->|Chuyển tín hiệu| C[Ứng dụng]
-    C --> D[Ứng dụng dừng nhận việc mới]
-    D --> E[Hoàn tất hoặc hủy công việc đang chạy]
-    E --> F[Ứng dụng kết thúc]
+    A[Docker Engine or runtime] -->|SIGTERM| B[Minimal init, PID 1]
+    B -->|Forward signal| C[Application]
+    C --> D[App stops accepting new work]
+    D --> E[Finish or cancel in-flight work]
+    E --> F[Application exits]
     F --> B
-    B -->|wait và thu hồi child đã kết thúc| G[Exit status của container]
+    B -->|wait and reap exited children| G[Container exit status]
 ~~~
 
-Sơ đồ mô tả luồng khái quát. Tín hiệu thực tế được chuyển tiếp theo hành vi và tùy chọn của init; một số công cụ có chế độ gửi đến process group để xử lý cả cây tiến trình.
+This diagram shows the high-level flow. Exact signal forwarding follows the init's behavior and options; some tools offer process-group forwarding modes to signal the entire process tree.
 
-### 3.1. Chuyển tiếp tín hiệu
+### 3.1. Signal Forwarding
 
-Khi chạy lệnh dừng container, Docker thường gửi stop signal được cấu hình, mặc định là SIGTERM, đến tiến trình chính của container. Nếu init tối giản là PID 1, nó nhận tín hiệu rồi chuyển tiếp đến ứng dụng. Ứng dụng có thể xử lý tín hiệu để:
+When stopping a container, Docker typically sends the configured stop signal—defaulting to `SIGTERM`—to the container's main process. If a minimal init is PID 1, it receives the signal and forwards it to the application. The application can then handle the signal to:
 
-- Ngừng nhận request hoặc công việc mới.
-- Hoàn tất request đang xử lý trong giới hạn thời gian.
-- Đóng kết nối database, message broker và socket.
-- Ghi dữ liệu cần thiết và giải phóng tài nguyên.
-- Kết thúc với exit status phù hợp.
+- Stop accepting new requests or work items.
+- Complete in-flight requests within a time budget.
+- Close database, message broker, and socket connections.
+- Flush needed data and release resources.
+- Exit with an appropriate exit status.
 
-Nếu container không dừng trong thời gian grace period, runtime có thể gửi SIGKILL để kết thúc các tiến trình còn lại. SIGKILL không thể bị bắt hoặc bỏ qua, vì vậy ứng dụng không còn cơ hội thực hiện cleanup sau khi tín hiệu này được gửi.
+If the container fails to stop within the grace period, the runtime can send `SIGKILL` to terminate remaining processes. `SIGKILL` cannot be caught or ignored, so the application gets no chance to run cleanup once it arrives.
 
-PID 1 có quy tắc xử lý tín hiệu đặc biệt trong Linux. Một số tín hiệu có hành động mặc định là kết thúc tiến trình có thể không làm PID 1 kết thúc nếu PID 1 chưa cài handler phù hợp. Vì vậy, ứng dụng chạy trực tiếp làm PID 1 cần chủ động cài signal handler. Init tối giản thường giải quyết phần nhận và chuyển tiếp tín hiệu, nhưng ứng dụng vẫn phải xử lý tín hiệu được chuyển đến.
+PID 1 has special signal semantics in Linux. Signals whose default action is termination may not terminate PID 1 if PID 1 has not installed an explicit handler. Thus, an application running directly as PID 1 must register signal handlers proactively. A minimal init handles receiving and forwarding signals, yet the application still needs to process the forwarded signal.
 
-### 3.2. Chuyển tín hiệu đến tiến trình hay process group?
+### 3.2. Forwarding Signals to a Single Process vs. Process Group
 
-Một ứng dụng có thể tạo thêm nhiều tiến trình con. Nếu init chỉ chuyển tín hiệu đến child trực tiếp, tiến trình con đó cần tiếp tục chuyển tín hiệu đến các tiến trình con của nó. Nếu ứng dụng không làm việc này, một số tiến trình trong cây có thể không nhận tín hiệu dừng.
+An application may spawn additional child processes. If the init forwards signals only to its direct child, that child must propagate signals down to its own children. If the application fails to do so, some processes in the tree may miss the stop signal.
 
-Một số init hỗ trợ chuyển tiếp tín hiệu đến process group thay vì chỉ child trực tiếp. Ví dụ Tini có tùy chọn process-group forwarding. Việc chọn chế độ nào phụ thuộc cách ứng dụng tạo tiến trình và cách chúng quản lý nhóm tiến trình. Cần đọc tài liệu của công cụ đang dùng và thử nghiệm với cây tiến trình thực tế.
+Some init tools support forwarding signals to an entire process group rather than just the direct child. For example, `Tini` provides a process-group forwarding flag. Which mode to choose depends on how the application creates processes and manages process groups. Read the chosen tool's documentation and test against your actual process tree.
 
-Không nên mặc định rằng mọi init tối giản đều chuyển tín hiệu theo cùng một cách. Hãy kiểm tra hành vi khi ứng dụng tạo subprocess, shell hoặc worker riêng.
+Do not assume every minimal init forwards signals identically. Verify behavior when an application launches subprocesses, shells, or separate workers.
 
-### 3.3. Thu hồi tiến trình mồ côi
+### 3.3. Reaping Orphan Processes
 
-Init tối giản ở vị trí PID 1 có thể nhận nuôi orphan process trong PID namespace khi parent của chúng kết thúc. Sau khi các tiến trình đó kết thúc, init gọi wait hoặc waitpid để lấy exit status và giải phóng entry zombie.
+Sitting at PID 1, a minimal init adopts orphan processes inside the PID namespace whenever their parents exit. After those processes terminate, the init calls `wait` or `waitpid` to collect exit statuses and free zombie entries.
 
-Một số init cũng có chế độ child subreaper khi chạy không phải PID 1. Khi đó, tiến trình có thể nhận nuôi các orphan descendant trong phạm vi tiến trình của nó theo quy tắc của kernel. Đây là cơ chế riêng với việc đơn thuần làm PID 1; hãy kiểm tra tùy chọn và tài liệu công cụ trước khi dựa vào hành vi này.
+Some init tools also support a child subreaper mode when not running as PID 1. In that mode, the process can adopt orphaned descendants beneath it according to kernel rules. That is a distinct mechanism from acting as PID 1; consult tool flags and documentation before relying on it.
 
-## 4. Chọn init tối giản nào?
+## 4. Which Minimal Init Should You Choose?
 
-Hai công cụ thường gặp là Tini và dumb-init. Chúng được thiết kế nhỏ gọn để làm PID 1 cho container và giải quyết các vấn đề về tín hiệu, tiến trình mồ côi.
+Two common tools are `Tini` and `dumb-init`. Both are lightweight binaries built to act as PID 1 in containers and solve signal-forwarding and orphan-reaping problems.
 
-| Công cụ | Vai trò chính | Điểm cần lưu ý |
+| Tool | Primary Role | Key Considerations |
 |---|---|---|
-| Tini | Init tối giản, chuyển tín hiệu và thu hồi child process | Có thể dùng trực tiếp trong image hoặc thông qua tùy chọn init của Docker |
-| dumb-init | Init tối giản, quản lý tín hiệu và tiến trình con | Có hành vi chuyển tín hiệu theo process group; kiểm tra tùy chọn khi cần thay đổi |
-| Init system đầy đủ | Quản lý nhiều service, dependency và vòng đời hệ thống | Thường nặng hơn nhu cầu của container chỉ chạy một ứng dụng |
+| Tini | Minimal init for forwarding signals and reaping child processes | Can be embedded directly in an image or enabled via Docker's `--init` flag |
+| dumb-init | Minimal init managing signals and child processes | Forwards signals to process groups by default; inspect flags if different behavior is needed |
+| Full init system | Manages multiple services, dependencies, and system lifecycle | Usually heavier than needed for single-application containers |
 
-Chọn công cụ dựa trên nhu cầu thực tế. Với container chỉ chạy một ứng dụng và cần chuyển tín hiệu cùng thu hồi orphan, init nhỏ thường đủ. Nếu container thực sự phải chạy nhiều service độc lập, cần dependency, restart policy nội bộ và quản lý log riêng, hãy cân nhắc supervisor hoặc thiết kế tách thành nhiều container.
+Choose based on actual requirements. For a single-application container needing signal forwarding and orphan reaping, a minimal init usually suffices. If a container genuinely must run multiple independent services with dependency ordering, internal restart policies, and per-service logging, consider a process supervisor or splitting into separate containers.
 
-## 5. Dùng init tối giản với Docker
+## 5. Using a Minimal Init with Docker
 
-### 5.1. Dùng tùy chọn --init
+### 5.1. Using the `--init` Flag
 
-Docker CLI hỗ trợ tùy chọn **--init** khi tạo container. Docker sẽ chèn một init process nhỏ làm PID 1 và chạy lệnh container bên dưới nó.
+The Docker CLI supports the `--init` flag when creating containers. Docker injects a lightweight init process as PID 1 and runs the container command beneath it.
 
 ~~~bash
 docker run -d \
@@ -151,9 +151,9 @@ docker run -d \
   example/worker-api:1.0
 ~~~
 
-Với cách này, image không nhất thiết phải tự đóng gói Tini nếu Docker Engine được cài đặt và cấu hình hỗ trợ init binary. Init process do engine cung cấp sẽ làm PID 1, chuyển tiếp tín hiệu và thu hồi tiến trình con theo hành vi của init đó.
+With this approach, the image does not necessarily need to package `Tini` itself if Docker Engine is configured with init binary support. The engine-provided init serves as PID 1, forwarding signals and reaping child processes per that init's behavior.
 
-Trong Docker Compose, có thể bật init cho service:
+In Docker Compose, enable `init` on a service:
 
 ~~~yaml
 services:
@@ -163,11 +163,11 @@ services:
     stop_grace_period: 30s
 ~~~
 
-Thuộc tính stop_grace_period đặt thời gian chờ trước khi Compose buộc dừng container theo chính sách runtime. Giá trị cần dựa trên thời gian cleanup thực tế của ứng dụng.
+`stop_grace_period` sets how long Compose waits before forcefully stopping the container per runtime policy. Base this value on the application's measured cleanup duration.
 
-### 5.2. Đóng gói Tini trong image
+### 5.2. Packaging Tini Inside the Image
 
-Nếu muốn image tự mang theo init binary và không phụ thuộc tùy chọn của người chạy container, có thể cài hoặc copy Tini vào image rồi đặt làm ENTRYPOINT:
+If you want the image itself to carry the init binary without relying on runtime flags passed by operators, install or copy `Tini` into the image and set it as `ENTRYPOINT`:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -178,146 +178,146 @@ ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["/app/server"]
 ~~~
 
-Đường dẫn Tini phụ thuộc package và image nền. Hãy kiểm tra đường dẫn binary trong image thực tế. Dấu phân cách -- báo cho Tini biết các đối số sau đó là chương trình cần khởi chạy.
+The path to `Tini` depends on the package and base image. Verify the binary path in the actual image. The `--` separator tells `Tini` that subsequent arguments represent the program to launch.
 
-Với image distroless hoặc image tối giản không có package manager, có thể copy binary init đã được xác minh từ một build stage phù hợp. Cần kiểm tra kiến trúc CPU, thư viện runtime, nguồn tải, digest và chữ ký của binary trước khi đưa vào image phát hành.
+For distroless or minimal images lacking a package manager, copy a verified init binary from an appropriate build stage. Verify CPU architecture, runtime libraries, download source, digest, and signature before bundling the binary into a release image.
 
-### 5.3. Dùng wrapper script đúng cách
+### 5.3. Using Wrapper Scripts Properly
 
-Một số image cần script để chuẩn bị cấu hình hoặc quyền trước khi chạy ứng dụng. Script nên thay thế chính nó bằng ứng dụng bằng lệnh exec:
+Some images require a script to prepare configuration or permissions before launching the application. The script should replace itself with the application using `exec`:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Chuẩn bị cấu hình hoặc thư mục cần thiết
+# Prepare required configuration or directories
 exec "$@"
 ~~~
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ~~~dockerfile
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["/app/server"]
 ~~~
 
-Lệnh exec thay tiến trình shell bằng chương trình đích, giúp ứng dụng trở thành child trực tiếp của init hoặc trở thành PID 1 nếu không có init trung gian. Nếu script chạy ứng dụng như một child mà không exec, shell vẫn là parent và có thể không chuyển tín hiệu hoặc thu hồi tiến trình con đúng cách.
+`exec` replaces the shell process with the target program, making the application a direct child of the init—or PID 1 itself if no intermediate init is used. If the script launches the application as a child without `exec`, the shell stays as the parent and may fail to forward signals or reap child processes properly.
 
-## 6. Vòng đời dừng container khi có init
+## 6. Container Shutdown Lifecycle with an Init
 
-Khi dừng một container, quy trình thường diễn ra như sau:
+When stopping a container, the sequence typically proceeds as follows:
 
-1. Người vận hành hoặc nền tảng yêu cầu dừng container.
-2. Runtime gửi stop signal đến PID 1 của container; mặc định Docker thường dùng SIGTERM.
-3. Init tối giản nhận tín hiệu và chuyển tiếp theo chính sách của nó.
-4. Ứng dụng ngừng nhận công việc mới, hoàn tất hoặc hủy công việc đang chạy và đóng tài nguyên.
-5. Ứng dụng kết thúc; init thu hồi child process đã kết thúc và trả exit status.
-6. Nếu hết grace period mà container vẫn chưa dừng, runtime gửi SIGKILL để buộc kết thúc.
+1. An operator or platform requests the container to stop.
+2. The runtime sends the stop signal to the container's PID 1; Docker defaults to `SIGTERM`.
+3. The minimal init receives the signal and forwards it according to its policy.
+4. The application stops accepting new work, finishes or cancels in-flight work, and closes resources.
+5. The application exits; the init reaps terminated child processes and returns the exit status.
+6. If the grace period expires before the container stops, the runtime sends `SIGKILL` to force termination.
 
-Có thể chỉ định thời gian chờ khi dừng container:
+You can specify the wait timeout when stopping a container:
 
 ~~~bash
 docker stop --time 30 worker-api
 ~~~
 
-Giá trị 30 là ví dụ tính bằng giây. Thời gian phù hợp phụ thuộc thời gian xử lý request, đóng kết nối và hoàn tất công việc nền. Nếu thời gian quá ngắn, runtime có thể buộc dừng trước khi ứng dụng hoàn tất cleanup. Nếu quá dài, quá trình rollout hoặc thay thế container có thể chậm.
+`30` is an example in seconds. Choose an appropriate timeout based on request processing, connection draining, and background job completion times. Too short a timeout risks forceful termination before cleanup finishes; too long a timeout slows down rollouts and container replacements.
 
-### 6.1. Exit status
+### 6.1. Exit Status
 
-Init tối giản thường trả exit status của tiến trình ứng dụng chính sau khi tiến trình đó kết thúc. Nhờ vậy, Docker và hệ thống điều phối có thể nhận biết container kết thúc thành công hay thất bại.
+A minimal init typically propagates the main application process's exit status upon exit. This allows Docker and orchestrators to recognize whether the container succeeded or failed.
 
-Không nên để wrapper script luôn trả về mã 0 bất kể kết quả ứng dụng. Nếu script hoặc supervisor che mất exit status, hệ thống giám sát và chính sách restart có thể đánh giá sai trạng thái workload.
+Avoid wrapper scripts that unconditionally return `0` regardless of application outcome. If a script or supervisor masks the exit status, monitoring systems and restart policies may misclassify workload health.
 
-### 6.2. Init không thay thế health check
+### 6.2. Init Does Not Replace Health Checks
 
-Init quản lý tín hiệu và tiến trình con. Nó không chứng minh ứng dụng đã sẵn sàng nhận traffic, không kiểm tra database, không tự phục hồi lỗi nghiệp vụ và không thay thế health check. Cần cấu hình health check hoặc readiness probe phù hợp với nền tảng triển khai.
+An init manages signals and child processes. It does not prove an application is ready for traffic, verify database connectivity, auto-recover from business logic faults, or replace health checks. Configure health checks or readiness probes appropriate for your deployment platform.
 
-## 7. Kiểm tra ứng dụng có cần init tối giản hay không
+## 7. Checking Whether an Application Needs a Minimal Init
 
-Không phải container nào cũng cần thêm init. Nếu ứng dụng đã xử lý tín hiệu, gọi wait đúng cách, quản lý cây tiến trình và chạy trực tiếp làm PID 1, có thể không cần init trung gian. Tuy nhiên, với ứng dụng legacy, ứng dụng gọi subprocess qua thư viện hoặc workload có nhiều child process, init tối giản có thể tăng độ tin cậy khi vận hành.
+Not every container needs an extra init. If an application handles signals, calls `wait` properly, manages its process tree, and runs directly as PID 1, an intermediate init may be unnecessary. However, for legacy applications, applications spawning subprocesses via libraries, or workloads managing multiple child processes, a minimal init improves operational reliability.
 
-### 7.1. Quan sát tiến trình trong container
+### 7.1. Observing Processes Inside the Container
 
-Nếu image có công cụ ps, có thể xem cây tiến trình và trạng thái:
+If the image includes `ps`, inspect the process tree and states:
 
 ~~~bash
 docker exec worker-api ps -o pid,ppid,stat,cmd
 ~~~
 
-Trạng thái có ký tự Z cho biết zombie. Có thể kiểm tra thêm từ host bằng:
+A `Z` in the status column indicates a zombie. You can also inspect from the host via:
 
 ~~~bash
 docker top worker-api
 ~~~
 
-Lệnh hiển thị tiến trình của container từ góc nhìn host; PID host có thể khác PID trong PID namespace container. Khi đối chiếu, cần phân biệt PID hiển thị trong namespace và PID của host.
+This displays container processes from the host's viewpoint; host PIDs differ from PIDs inside the container's PID namespace. When cross-referencing, distinguish namespace PIDs from host PIDs.
 
-### 7.2. Thử nghiệm hành vi dừng
+### 7.2. Testing Shutdown Behavior
 
-Trong môi trường kiểm thử, chạy container với và không có init, sau đó:
+In a test environment, run containers both with and without init, then:
 
-- Quan sát PID 1 và cây tiến trình.
-- Tạo workload thử nghiệm sinh child process rồi để child kết thúc.
-- Kiểm tra tiến trình mồ côi được nhận nuôi và thu hồi hay không.
-- Gửi SIGTERM bằng cách dừng container và quan sát ứng dụng có cleanup đúng không.
-- Đo thời gian dừng và kiểm tra exit status.
-- Xác nhận không còn tiến trình ngoài dự kiến sau khi container kết thúc.
+- Observe PID 1 and the process tree.
+- Run a test workload that spawns child processes and lets them exit.
+- Verify whether orphaned processes are adopted and reaped.
+- Send `SIGTERM` by stopping the container and observe whether the application cleans up properly.
+- Measure shutdown time and inspect the exit status.
+- Confirm no unexpected processes linger after the container terminates.
 
-Không dùng một thử nghiệm chỉ tạo child process trực tiếp rồi bỏ qua wait để kết luận rằng init đã xử lý được lỗi. Nếu parent ứng dụng vẫn sống và giữ child zombie, init không thể thu hồi thay parent. Bài thử nên mô phỏng đúng kiểu quan hệ parent-child của workload thực tế.
+Do not rely on a test that merely spawns a direct child without calling `wait` to conclude whether an init fixed the leak. If a living parent retains direct child zombies, init cannot reap them for that parent. Your test should mirror the actual parent-child topology of the workload.
 
-### 7.3. Chẩn đoán các dấu hiệu thường gặp
+### 7.3. Diagnosing Common Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Container bỏ qua SIGTERM rồi bị SIGKILL | PID 1 không cài handler phù hợp hoặc ứng dụng không nhận tín hiệu | Dùng init chuyển tiếp tín hiệu và sửa ứng dụng xử lý graceful shutdown |
-| Có nhiều zombie process | Parent không gọi wait hoặc tiến trình mồ côi không được init thu hồi | Xác định PPID; sửa parent hoặc thêm init để thu hồi orphan |
-| Tiến trình con không dừng cùng ứng dụng | Tín hiệu chỉ đến child trực tiếp hoặc wrapper không chuyển tiếp | Kiểm tra process group và cấu hình forwarding |
-| Container thoát nhưng mã lỗi không đúng | Wrapper hoặc init không giữ exit status mong muốn | Kiểm tra ENTRYPOINT, exec và hành vi trả mã thoát |
-| Ứng dụng vẫn mất dữ liệu khi dừng | Grace period quá ngắn hoặc ứng dụng không hoàn tất cleanup | Điều chỉnh thời gian dừng và xử lý tín hiệu trong ứng dụng |
+| Container ignores `SIGTERM` and gets `SIGKILL` | PID 1 lacks a handler or application never receives signal | Use an init to forward signals and add graceful shutdown handling to the app |
+| Numerous zombie processes | Parent omits `wait` or orphans are not reaped by init | Check PPID; fix parent or add an init to reap orphans |
+| Child processes do not stop with app | Signal reached only direct child or wrapper failed to forward | Inspect process group settings and signal forwarding configuration |
+| Container exits with wrong error code | Wrapper or init masked intended exit status | Check `ENTRYPOINT`, `exec`, and exit code propagation |
+| Application still loses data on stop | Grace period too short or cleanup incomplete | Adjust stop timeout and fix signal handling in the application |
 
-## 8. Những trường hợp init tối giản không giải quyết được
+## 8. Cases a Minimal Init Cannot Solve
 
-Init tối giản không phải process supervisor đầy đủ. Nó không tự động:
+A minimal init is not a full process supervisor. It does not automatically:
 
-- Khởi động lại ứng dụng con khi ứng dụng bị lỗi.
-- Quản lý dependency giữa nhiều dịch vụ.
-- Khởi chạy cron, logging agent hoặc nhiều daemon độc lập theo thứ tự.
-- Sửa lỗi ứng dụng giữ zombie child trực tiếp trong khi parent vẫn còn sống.
-- Bảo đảm ứng dụng xử lý SIGTERM, flush dữ liệu hoặc hoàn tất request.
-- Thay thế health check, readiness, liveness hoặc giám sát tài nguyên.
+- Restart a crashed child application.
+- Manage startup dependencies across multiple services.
+- Run cron, logging agents, or multiple independent daemons in ordered stages.
+- Fix an application retaining direct zombie children while its parent process stays alive.
+- Guarantee the application handles `SIGTERM`, flushes data, or drains requests.
+- Replace health checks, readiness/liveness probes, or resource monitoring.
 
-Nếu container cần nhiều tiến trình độc lập, hãy đánh giá xem chúng có thể tách thành các container riêng hay không. Mỗi container có vòng đời, health check và chính sách restart riêng sẽ dễ quan sát và mở rộng hơn. Nếu nhiều tiến trình bắt buộc phải cùng một đơn vị triển khai, dùng supervisor phù hợp và xác định rõ trách nhiệm restart, log, tín hiệu và exit status.
+If a container needs multiple independent processes, evaluate whether they can be split into separate containers. Isolated containers with individual lifecycles, health checks, and restart policies are easier to observe and scale. When multiple processes truly must share a deployment unit, select an appropriate supervisor and clearly define restart, logging, signal, and exit status responsibilities.
 
-## 9. Lưu ý khi triển khai trên nền tảng điều phối
+## 9. Considerations for Orchestration Platforms
 
-Các nền tảng điều phối thường gửi tín hiệu kết thúc đến tiến trình chính của container rồi chờ trong một khoảng thời gian trước khi buộc dừng. Vì vậy, ứng dụng cần xử lý tín hiệu đúng cách và container cần có PID 1 phù hợp.
+Orchestrators typically send termination signals to a container's main process and wait for a grace period before forceful termination. Consequently, applications must handle signals properly and containers need an appropriate PID 1.
 
-Trong Kubernetes, thời gian chờ kết thúc Pod được kiểm soát bằng termination grace period. Container nhận tín hiệu kết thúc theo cấu hình runtime và sau đó có thể bị kết thúc cưỡng bức khi hết thời gian. Kubernetes không tự động bảo đảm ứng dụng trong mọi image có một init tối giản chuyển tiếp tín hiệu; nếu cần, hãy đóng gói init trong image hoặc dùng cơ chế phù hợp của runtime và nền tảng.
+In Kubernetes, Pod termination duration is governed by the termination grace period. Containers receive termination signals per runtime/image configuration and may be forcefully terminated if the deadline expires. Kubernetes does not automatically inject a minimal signal-forwarding init into every image; if needed, bundle an init inside the image or use appropriate runtime/platform mechanisms.
 
-Khi dùng init, cần kiểm tra:
+When using an init, verify:
 
-- Init có thực sự là PID 1 trong PID namespace của container không.
-- Tín hiệu kết thúc được chuyển đến đúng tiến trình hoặc process group không.
-- Grace period đủ cho ứng dụng hoàn tất cleanup không.
-- Ứng dụng trả exit status đúng và không để tiến trình nền ngoài dự kiến.
-- Các probe và cơ chế restart phản ánh trạng thái ứng dụng thay vì chỉ trạng thái init.
+- The init actually runs as PID 1 inside the container's PID namespace.
+- Stop signals reach the intended process or process group.
+- The grace period allows sufficient time for application cleanup.
+- The application returns an accurate exit status without leaving stray background processes.
+- Probes and restart rules reflect application health rather than merely init liveness.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-**“PID 1 chỉ là một PID như mọi PID khác.”** PID 1 trong PID namespace có trách nhiệm đặc biệt đối với tín hiệu, nhận nuôi orphan và vòng đời namespace.
+**"PID 1 is just a PID like any other."** PID 1 inside a PID namespace holds special responsibilities for signals, orphan adoption, and namespace lifetime.
 
-**“Chỉ cần thêm init là mọi zombie sẽ biến mất.”** Init thu hồi tiến trình mồ côi đã được chuyển giao. Zombie vẫn là child của ứng dụng parent đang sống phải được chính parent đó thu hồi.
+**"Simply adding an init makes all zombies disappear."** Init reaps orphaned processes reparented to it. Zombies whose living application parent failed to call `wait` must be fixed in that parent.
 
-**“Zombie đang dùng CPU nên cần kill.”** Zombie đã kết thúc và không chạy mã. Cần xử lý parent gọi wait; gửi SIGKILL cho zombie không giải phóng entry của nó.
+**"Zombies burn CPU so they need to be killed."** Zombies have already exited and execute no code. Fix the parent to call `wait`; sending `SIGKILL` to a zombie does not clear its entry.
 
-**“Init tối giản sẽ tự khởi động lại ứng dụng khi ứng dụng lỗi.”** Nhiệm vụ chính của init nhỏ là chuyển tín hiệu và thu hồi tiến trình. Restart policy thuộc runtime hoặc supervisor phù hợp.
+**"A minimal init automatically restarts the application when it crashes."** A minimal init's main job is signal forwarding and process reaping. Restart policies belong to the runtime or an appropriate supervisor.
 
-**“Có init thì ứng dụng không cần signal handler.”** Init chuyển tín hiệu đến ứng dụng; ứng dụng vẫn cần xử lý graceful shutdown nếu muốn hoàn tất công việc và giải phóng tài nguyên.
+**"With an init, the application does not need a signal handler."** The init forwards signals to the application; the application still must implement graceful shutdown to finish work and release resources.
 
-**“Shell form và exec form của ENTRYPOINT tương đương.”** Shell form có thể đặt shell làm tiến trình trung gian và làm phức tạp việc chuyển tín hiệu. Exec form hoặc wrapper dùng exec giúp tiến trình đích nhận tín hiệu trực tiếp hơn.
+**"Shell form and exec form of `ENTRYPOINT` are equivalent."** Shell form introduces an intermediate shell that complicates signal forwarding. Exec form or a wrapper using `exec` delivers signals more directly to the target process.
 
-## 11. Nguyên tắc vận hành
+## 11. Operational Principles
 
-Hãy xác định tiến trình nào là PID 1 trong container và kiểm tra cách ứng dụng quản lý child process. Nếu ứng dụng không thu hồi orphan process hoặc không phù hợp với vai trò PID 1, dùng init tối giản để làm PID 1, chuyển tiếp tín hiệu và thu hồi tiến trình mồ côi. Đồng thời, sửa ứng dụng nếu nó bỏ qua wait đối với child trực tiếp vẫn còn thuộc quyền quản lý của nó.
+Identify which process serves as PID 1 inside each container and inspect how the application manages child processes. If an application fails to reap orphan processes or is unsuitable as PID 1, use a minimal init as PID 1 to forward signals and reap orphans. Likewise, fix the application if it omits `wait` for direct children remaining under its own supervision.
 
-Kết hợp init với exec form, signal handling trong ứng dụng, grace period phù hợp, health check và giám sát số lượng zombie. Khi container có nhiều tiến trình độc lập, chọn supervisor hoặc tách workload theo trách nhiệm rõ ràng. Cách tổ chức này giúp container dừng có trật tự, tránh tích tụ tiến trình mồ côi và cung cấp exit status đáng tin cậy cho hệ thống triển khai.
+Combine minimal init with exec form, in-app signal handling, appropriate grace periods, health checks, and zombie-count monitoring. When a container must host multiple independent processes, use a proper supervisor or split workloads along clear boundaries. This structure ensures orderly shutdowns, prevents orphan/zombie buildup, and provides reliable exit statuses to deployment systems.

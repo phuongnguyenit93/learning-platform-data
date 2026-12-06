@@ -1,79 +1,79 @@
-# Thao tác browse, move, retry, purge và điều kiện bảo vệ dữ liệu
+# Browse, Move, Retry, Purge Operations and Data Protection Safeguards
 
-> **Chương:** Vận hành  
-> **Phạm vi:** Quy trình vận hành message đang nằm trong queue của **ActiveMQ Artemis** và **ActiveMQ Classic**. Bài phân biệt quan sát không tiêu thụ, di chuyển, sao chép, retry từ DLQ và xóa hàng loạt; tập trung vào điều kiện an toàn, quyền quản trị, kiểm soát phạm vi và xác minh sau thao tác.
+> **Chapter:** Operations  
+> **Scope:** Operational procedures for messages sitting in queues of **ActiveMQ Artemis** and **ActiveMQ Classic**. This guide distinguishes non-destructive inspection, moving, copying, retrying from DLQ, and bulk deletion; focusing on safety preconditions, administrative permissions, scope control, and post-operation verification.
 
-## 1. Chọn đúng thao tác theo mục tiêu vận hành
+## 1. Choosing the Right Operation for the Operational Goal
 
-Một queue **orders.incoming** có message lỗi schema. Operator cần xem payload, cô lập nhóm message lỗi, chạy lại những message đã sửa được và dọn dữ liệu thử nghiệm hết hạn. Bốn mục tiêu này cần bốn thao tác khác nhau; dùng nhầm **Purge** để “làm sạch queue” có thể xóa cả đơn hàng hợp lệ.
+A queue **orders.incoming** contains messages with schema errors. An operator needs to inspect payloads, isolate the bad messages, reprocess fixable ones, and clean up expired test data. These four goals require four different operations; misusing **Purge** to "clean the queue" can wipe out valid orders too.
 
-| Thao tác | Ý nghĩa | Queue nguồn sau thao tác | Trường hợp dùng |
+| Operation | Meaning | Source Queue After Operation | Use Case |
 | --- | --- | --- | --- |
-| **Browse** | Xem message và metadata mà không nhận/ACK message | Giữ nguyên | Điều tra, xác minh selector, xem DLQ |
-| **Move** | Chuyển message từ queue nguồn sang queue đích | Message đã chọn bị loại khỏi nguồn | Cô lập sang quarantine, chuyển backlog |
-| **Copy** | Tạo bản sao ở queue đích nhưng giữ message nguồn | Giữ nguyên | Lưu bản sao điều tra hoặc thử xử lý |
-| **Retry** | Đưa message trong DLQ trở lại destination ban đầu theo metadata broker | Message được lấy khỏi DLQ và gửi lại | Chạy lại sau khi sửa nguyên nhân lỗi |
-| **Purge** | Xóa toàn bộ message đang chờ trong queue | Queue rỗng; queue resource vẫn còn | Dọn dữ liệu lab hoặc queue đã được duyệt |
+| **Browse** | View messages and metadata without receiving/ACKing them | Unchanged | Investigation, verifying selectors, inspecting DLQ |
+| **Move** | Transfer messages from source queue to target queue | Selected messages removed from source | Isolating to quarantine, shifting backlog |
+| **Copy** | Create a copy in target queue while keeping source message | Unchanged | Keeping a copy for investigation or test processing |
+| **Retry** | Return messages in DLQ to their original destination per broker metadata | Message removed from DLQ and re-sent | Reprocessing after fixing the root cause |
+| **Purge** | Delete all waiting messages in a queue | Queue empty; queue resource remains | Cleaning up lab data or an approved queue |
 
-Các thao tác này **không tương đương**:
+These operations are **not equivalent**:
 
-- Browse không phải receive: browser không ACK và không lấy message ra khỏi queue. Tuy nhiên dữ liệu hiển thị vẫn có thể nhạy cảm.
-- Move khác Copy: move chuyển message sang queue đích; copy giữ message nguồn và tạo thêm một bản để xử lý ở đích.
-- Retry là redrive có hiểu biết về **queue gốc**; move từ DLQ sang một queue tùy chọn không tự khôi phục routing gốc.
-- Purge chỉ xóa message trong queue được chọn; **Delete Queue** xóa cả tài nguyên queue. Nếu address có nhiều queue, purge một queue không đồng nghĩa purge các queue khác cùng address.
+- Browse is not receive: a browser does not ACK or remove messages from the queue. However, displayed data may still be sensitive.
+- Move differs from Copy: move transfers messages to the target queue; copy retains source messages and creates another copy to be processed at the target.
+- Retry is redrive aware of the **original queue**; moving from DLQ to an arbitrary queue does not automatically restore original routing.
+- Purge only deletes messages in the selected queue; **Delete Queue** deletes the queue resource itself. If an address has multiple queues, purging one queue does not purge other queues on the same address.
 
 ```mermaid
 flowchart TD
-    Q["Queue đang có message"] --> B["Browse: đọc metadata/body"]
-    B --> D{"Kết quả điều tra"}
-    D -->|"Cần cô lập"| M["Move → quarantine"]
-    D -->|"Cần giữ bản gốc"| C["Copy → archive/test"]
-    D -->|"Message nằm trong DLQ,\nnguyên nhân đã sửa"| R["Retry → original queue"]
-    D -->|"Dữ liệu được duyệt xóa"| P["Purge"]
-    M --> V["Xác minh source/target"]
+    Q["Queue holding messages"] --> B["Browse: read metadata/body"]
+    B --> D{"Investigation result"}
+    D -->|"Need isolation"| M["Move → quarantine"]
+    D -->|"Need to keep original"| C["Copy → archive/test"]
+    D -->|"Message in DLQ,\nroot cause fixed"| R["Retry → original queue"]
+    D -->|"Data approved for deletion"| P["Purge"]
+    M --> V["Verify source/target"]
     C --> V
     R --> V
     P --> V
 ```
 
-**Quy tắc quyết định:** browse trước, xác định đúng message và nguyên nhân, chọn thao tác hẹp nhất đáp ứng mục tiêu, sau đó đối chiếu số lượng và trạng thái hai queue. Không bắt đầu bằng thao tác xóa để “thử xem có hết lỗi không”.
+**Decision rule:** browse first, identify exact messages and root cause, choose the narrowest operation meeting the goal, then reconcile counts and states across both queues. Never start with deletion just to "see if the errors stop."
 
-## 2. Điều kiện an toàn trước mọi thao tác thay đổi dữ liệu
+## 2. Safety Preconditions Before Any Data-Mutating Operation
 
-Một thao tác move/retry/purge có thể thay đổi dữ liệu producer đã gửi và broker đã lưu bền vững. Trước khi thực hiện, cần xác định phạm vi, owner nghiệp vụ, trạng thái consumers và khả năng phục hồi.
+A move/retry/purge operation can alter data sent by producers and durably stored by the broker. Before executing, determine scope, business owner, consumer status, and recoverability.
 
-### 2.1. Preflight bắt buộc
+### 2.1. Mandatory Preflight
 
-| Kiểm tra | Câu hỏi phải trả lời | Bằng chứng cần lưu |
+| Check | Question to Answer | Evidence to Record |
 | --- | --- | --- |
-| Broker/cluster | Đang thao tác đúng broker, node active và environment nào? | Broker name, node ID, URL, environment |
-| Queue/address | Đúng queue hay chỉ đúng address? Routing type là anycast hay multicast? | Queue name, address, routing type |
-| Owner | Ứng dụng/team nào sở hữu message? Ai phê duyệt? | Service owner, incident/change ticket |
-| Scope | Selector khớp bao nhiêu message? Có message hợp lệ lẫn trong tập chọn không? | Selector nguyên văn, count preview, message IDs mẫu |
-| In-flight | Có message đang giao cho consumer hoặc transaction chưa commit không? | Consumer count, delivering/in-flight count |
-| Producers | Producer còn tiếp tục gửi vào queue không? | Tình trạng upstream, ingress pause/maintenance window |
-| Target | Queue đích tồn tại, đúng loại, đủ dung lượng và có consumer phù hợp? | Queue config, storage headroom, ACL |
-| Recovery | Có bản lưu/đường quay lui đã thử nghiệm? | Backup/export reference, restore evidence |
-| Security | Người thao tác có đúng quyền cho hành động này? | Principal, role, audit trail |
+| Broker/cluster | Which exact broker, active node, and environment are being modified? | Broker name, node ID, URL, environment |
+| Queue/address | Exact queue or just address? Is routing type anycast or multicast? | Queue name, address, routing type |
+| Owner | Which application/team owns these messages? Who approved? | Service owner, incident/change ticket |
+| Scope | How many messages match the selector? Are valid messages mixed into the selection? | Exact selector, count preview, sample message IDs |
+| In-flight | Are messages currently dispatched to consumers or in uncommitted transactions? | Consumer count, delivering/in-flight count |
+| Producers | Are producers still sending into the queue? | Upstream status, ingress pause/maintenance window |
+| Target | Does the target queue exist with the right type, sufficient capacity, and suitable consumers? | Queue config, storage headroom, ACL |
+| Recovery | Is there a tested save/rollback path? | Backup/export reference, restore evidence |
+| Security | Does the operator have the right permissions for this action? | Principal, role, audit trail |
 
-**Đếm trước không khóa queue.** countMessages(selector) hoặc số liệu trên Console chỉ là snapshot. Nếu producer/consumer vẫn chạy, số lượng có thể đổi ngay sau preview. Với thao tác có phạm vi lớn, phải phối hợp freeze producer/consumer hoặc dùng maintenance window để ổn định tập message.
+**Pre-counting does not lock the queue.** `countMessages(selector)` or Console counts are only a snapshot. If producers/consumers are still running, counts can change right after preview. For broad-scope operations, coordinate freezing producers/consumers or use a maintenance window to stabilize the message set.
 
-### 2.2. Xử lý in-flight messages
+### 2.2. Handling In-Flight Messages
 
-Queue có thể có message đang được dispatch nhưng chưa ACK. Thao tác quản trị trên message đang giao có thể không tìm thấy message, không xóa được hoặc kết quả thay đổi theo provider/version.
+A queue may have messages dispatched but not yet ACKed. Administrative operations on in-flight messages may miss them, fail to delete them, or behave differently across providers/versions.
 
-- Xem DeliveringCount (Artemis) hoặc InFlightCount (Classic) cùng ConsumerCount.
-- Với xử lý nhạy cảm, tạm dừng luồng consumer theo runbook, chờ transaction đang mở kết thúc và xác nhận in-flight về mức dự kiến.
-- Nếu chỉ pause queue, message mới vẫn có thể được route vào queue nhưng chưa dispatch. **Pause không phải chặn producer ingress**.
-- Nếu cần ngừng tiếp nhận hoàn toàn, điều phối upstream hoặc dùng cơ chế disable/block/maintenance phù hợp topology; phải hiểu tác động với các queue khác cùng address.
+- Check `DeliveringCount` (Artemis) or `InFlightCount` (Classic) alongside `ConsumerCount`.
+- For sensitive work, pause consumer flows per runbook, wait for open transactions to finish, and confirm in-flight drops to the expected level.
+- If you only pause a queue, new messages can still route into the queue even though dispatch stops. **Pause does not block producer ingress.**
+- If intake must stop completely, coordinate upstream or use disable/block/maintenance mechanisms suited to the topology; understand effects on other queues sharing the address.
 
-Không đóng connection của worker hàng loạt khi chưa biết listener có transaction đang mở. Việc cưỡng bức đóng connection có thể làm message được redeliver và tạo duplicate business effects.
+Do not mass-close worker connections without knowing whether listeners have open transactions. Forcibly closing connections can cause redelivery and duplicate business effects.
 
-### 2.3. Selector là ranh giới dữ liệu
+### 2.3. Selectors Are Data Boundaries
 
-JMS selector lọc theo header và message properties có kiểu hỗ trợ; nó **không đọc trường JSON trong body**.
+JMS selectors filter on headers and supported message properties; they **do not read JSON fields inside the body**.
 
-Ví dụ selector:
+Selector example:
 
 ```sql
 eventType = 'OrderCreated'
@@ -81,34 +81,34 @@ AND schemaVersion = 2
 AND region = 'vn'
 ```
 
-Trước khi dùng selector trên tập lớn:
+Before running a selector on a large set:
 
-1. Browse một vài message để xác nhận property có tồn tại và đúng kiểu.
-2. Chạy count theo đúng selector.
-3. Đối chiếu với tổng queue count và phân bố theo event type.
-4. Kiểm tra selector có bỏ sót message do khác chữ hoa/thường hoặc kiểu số/chuỗi không.
-5. Nếu có thể, dùng danh sách eventId/JMSMessageID đã được duyệt cho thao tác rất nhạy cảm.
+1. Browse a few messages to confirm the property exists and has the expected type.
+2. Run a count using the exact selector.
+3. Cross-check against total queue count and distribution by event type.
+4. Check whether the selector misses messages due to case differences or numeric/string type mismatches.
+5. Where possible, use an approved list of `eventId`/`JMSMessageID` values for highly sensitive operations.
 
-**Cẩn thận dấu nháy:** không nối chuỗi do người dùng nhập trực tiếp vào selector. Giá trị có dấu nháy đơn phải được escape đúng cú pháp selector; ưu tiên ID do hệ thống sinh và đã xác thực. Một selector rỗng hoặc null có thể mang nghĩa **tất cả message**, tùy management operation.
+**Watch out for quotes:** never concatenate raw user input directly into a selector. Values containing single quotes must be escaped per selector syntax; prefer system-generated, validated IDs. An empty or null selector may mean **all messages**, depending on the management operation.
 
-## 3. Browse: xem message mà không tiêu thụ
+## 3. Browse: Viewing Messages Without Consuming
 
-### 3.1. Browse qua Console
+### 3.1. Browse via Console
 
-Artemis Console hiển thị queue theo trang; có thể lọc bằng JMS selector, xem headers/properties và body khi định dạng hỗ trợ. Quy trình:
+Artemis Console displays queues paginated; it supports filtering with JMS selectors, viewing headers/properties, and viewing bodies when formats are supported. Procedure:
 
-1. Chọn đúng broker và tab **Queues**.
-2. Tìm đúng queue; đối chiếu address và routing type.
-3. Mở **Browse** từ queue/message count.
-4. Dùng selector hẹp, ví dụ **eventType = 'OrderCreated' AND schemaVersion = 2**.
-5. Xem Message ID, Correlation ID, Timestamp, delivery metadata và properties trước khi mở body.
-6. Chỉ mở body của số ít message cần điều tra; tránh tải toàn bộ payload lớn hoặc dữ liệu nhạy cảm về máy cá nhân.
+1. Select the right broker and the **Queues** tab.
+2. Locate the exact queue; cross-check address and routing type.
+3. Open **Browse** from the queue/message count.
+4. Use a narrow selector, e.g., **eventType = 'OrderCreated' AND schemaVersion = 2**.
+5. Inspect Message ID, Correlation ID, Timestamp, delivery metadata, and properties before opening the body.
+6. Only open bodies for the small set of messages needed for investigation; avoid downloading full large payloads or sensitive data to personal machines.
 
-Trong Artemis Console, browse được phân trang; thao tác browse lại có thể lấy trang mới từ broker khi thay đổi thứ tự hoặc bộ lọc. Vì queue vẫn có thể đang hoạt động, **message xuất hiện trong trang browse chưa chắc còn ở đó khi operator bấm Move/Delete**. Hãy xác minh lại message ID/count ngay trước mutation.
+In Artemis Console, browsing is paginated; re-browsing may fetch fresh pages from the broker when order or filters change. Because the queue may still be active, **a message shown on a browse page is not guaranteed to still be there when the operator clicks Move/Delete**. Re-verify message ID/count right before mutation.
 
-### 3.2. Browse bằng JMS QueueBrowser
+### 3.2. Browse via JMS QueueBrowser
 
-Đây là cách quan sát portable trong Jakarta Messaging. Ví dụ Java 17+:
+This is the portable observation approach in Jakarta Messaging. Java 17+ example:
 
 ```java
 import java.util.Enumeration;
@@ -166,20 +166,20 @@ public final class QueueBrowseSample {
 }
 ```
 
-Ví dụ chỉ in tối đa 20 messages để giới hạn lộ dữ liệu. Trong production, không log body nguyên bản; thay bằng độ dài, hash, event ID và một vài property đã được cho phép.
+The example prints at most 20 messages to limit data exposure. In production, never log raw bodies; substitute body length, hash, event ID, and a few permitted properties.
 
-QueueBrowser:
+`QueueBrowser`:
 
-- Không ACK message và không xóa message khỏi queue.
-- Không tạo khóa độc quyền bảo vệ message khỏi consumer khác.
-- Không đảm bảo kết quả browse là một snapshot bất biến trong suốt quá trình điều tra.
-- Có thể tạo tải broker/client nếu browse queue rất lớn; giới hạn số dòng, dùng selector và đóng browser sau khi hoàn tất.
+- Does not ACK messages and does not delete messages from the queue.
+- Does not create an exclusive lock protecting messages from other consumers.
+- Does not guarantee browse results are an immutable snapshot throughout investigation.
+- Can load broker/client resources if browsing huge queues; cap row count, use selectors, and close the browser when done.
 
-**Đừng thay QueueBrowser bằng MessageConsumer.receive() chỉ để xem thử.** receive() là thao tác tiêu thụ và acknowledgment mode có thể xác nhận message.
+**Never replace `QueueBrowser` with `MessageConsumer.receive()` just to peek.** `receive()` is a consuming operation and acknowledgment modes can confirm messages.
 
-### 3.3. Giới hạn dữ liệu browse trong Artemis
+### 3.3. Limiting Browse Data in Artemis
 
-Artemis có address settings để giới hạn số message trên một trang management và kích thước attributes lấy ra khi browse:
+Artemis provides address settings to cap messages per management page and attribute sizes extracted during browse:
 
 ```xml
 <address-settings>
@@ -190,17 +190,17 @@ Artemis có address settings để giới hạn số message trên một trang m
 </address-settings>
 ```
 
-- management-browse-page-size giới hạn số message mà management resource browse trên một trang; tài liệu Artemis 2.57.0 ghi mặc định 200.
-- management-message-attribute-size-limit giới hạn byte của message attributes được thu thập khi browse; mặc định 256 byte. Giá trị quá cao có thể làm tăng memory cần thiết cho những message đang hiển thị.
-- Đây là giới hạn dữ liệu management browse, không thay thế giới hạn payload producer hoặc quyền truy cập body.
+- `management-browse-page-size` limits how many messages management resources browse per page; Artemis 2.57.0 docs list default 200.
+- `management-message-attribute-size-limit` limits bytes of message attributes collected during browse; default 256 bytes. Too high a value can increase memory needed for displayed messages.
+- These are management browse data limits; they do not replace producer payload limits or body access permissions.
 
-Pattern orders.# phải khớp address thực tế theo wildcard syntax của Artemis. Nếu queue dùng address khác tên queue, hãy cấu hình theo **address**, không mặc định queue name và address luôn giống nhau.
+Pattern `orders.#` must match the actual address using Artemis wildcard syntax. If a queue uses an address name different from its queue name, configure by **address**, not assuming queue name and address are always identical.
 
-## 4. Move và Copy: chuyển hay nhân bản message?
+## 4. Move and Copy: Transferring or Duplicating Messages?
 
 ### 4.1. Move
 
-Move chuyển message khớp selector từ queue nguồn sang queue đích:
+Move transfers messages matching a selector from a source queue to a target queue:
 
 ```text
 orders.incoming
@@ -213,54 +213,54 @@ Move selector:
 Target:
   orders.replay
 
-Sau thao tác:
-  orders.incoming: message không khớp selector còn lại
+After operation:
+  orders.incoming: non-matching messages remain
   orders.replay:   evt-101, evt-102
 ```
 
-Dùng move khi muốn:
+Use move when you want to:
 
-- Cô lập message sai schema sang queue quarantine.
-- Chuyển một nhóm message sang queue chuyên xử lý sau khi thay đổi consumer.
-- Dời backlog khỏi queue đang gặp sự cố để khôi phục luồng ưu tiên.
+- Isolate malformed-schema messages to a quarantine queue.
+- Transfer a group of messages to a specialized processing queue after consumer changes.
+- Offload backlog from a troubled queue to restore priority flow.
 
-Điều kiện:
+Requirements:
 
-- Queue đích phải tồn tại hoặc broker được phép tạo theo policy; production nên provision rõ ràng.
-- Principal quản trị cần quyền phù hợp ở nguồn và quyền send/route vào đích.
-- Queue đích phải có consumer, retention và schema contract phù hợp.
-- Xác định rõ provider operation giữ những metadata nào; không giả định mọi header, priority, expiration và delivery metadata sẽ là bản sao byte-for-byte.
-- Sau move, đối chiếu số message nguồn/đích và kiểm tra một số event ID.
+- Target queue must exist or the broker must be allowed to create it per policy; production should provision explicitly.
+- The administrative principal needs appropriate permissions on source and send/route permissions on target.
+- Target queue must have compatible consumers, retention, and schema contract.
+- Verify which metadata the provider operation preserves; do not assume all headers, priorities, expirations, and delivery metadata remain a byte-for-byte copy.
+- After move, reconcile source/target counts and verify sample event IDs.
 
 ### 4.2. Copy
 
-Copy thêm bản sao vào queue đích nhưng giữ message gốc trong nguồn. Dùng cho:
+Copy adds a duplicate to the target queue while keeping the original message in source. Use for:
 
-- Tạo một bản sao phục vụ điều tra hoặc test parser.
-- Giữ message nguồn trong queue gốc trong khi một nhóm khác chạy thử consumer.
-- Chuyển một số message sang archive queue để xử lý theo retention riêng.
+- Creating a copy for investigation or parser testing.
+- Keeping source messages in the original queue while another team tests a consumer.
+- Sending select messages to an archive queue with separate retention.
 
-Copy có rủi ro **xử lý nghiệp vụ hai lần**. Nếu hai queue đều có consumer production, cả hai có thể tạo side effect từ cùng event. Queue archive không tự trở thành backup bất biến; nó vẫn là một queue có thể bị consumer hoặc operator thay đổi.
+Copy carries the risk of **double business processing**. If both queues have production consumers, both may execute side effects for the same event. An archive queue does not automatically become an immutable backup; it remains a queue that consumers or operators can modify.
 
-Nếu cần bằng chứng lâu dài, xuất/backup vào kho lưu trữ được kiểm soát, có retention, checksum, encryption và quy trình restore. Copy vào queue chỉ là bản sao vận hành.
+If long-term evidence is needed, export/back up to a controlled store with retention, checksums, encryption, and a restore procedure. Copying into a queue is only an operational copy.
 
-### 4.3. Artemis Console: Move và Copy
+### 4.3. Artemis Console: Move and Copy
 
-Trong queue Browse view:
+In the queue Browse view:
 
-1. Chọn các message đã được đối chiếu.
-2. Nhấn **Move** để chọn queue đích; Console sẽ xóa message khỏi nguồn và thêm vào đích.
-3. Nhấn **Copy** nếu muốn giữ message nguồn và tạo thêm bản ở đích.
-4. Xác nhận số lượng và target queue trước khi xác nhận thao tác.
-5. Sau thao tác, refresh cả queue nguồn lẫn queue đích và kiểm tra message ID/event ID.
+1. Select verified messages.
+2. Click **Move** and pick the target queue; Console deletes messages from source and adds them to target.
+3. Click **Copy** to retain source messages and add copies to target.
+4. Confirm the count and target queue before confirming the action.
+5. Afterward, refresh both source and target queues and verify message IDs/event IDs.
 
-Console có thể xử lý nhiều message đã chọn, nhưng vẫn cần chia lô theo incident và capacity. Không chọn tất cả trang rồi lặp nhiều lần mà không tính số message thực tế.
+Console can act on multiple selected messages, yet work should still be batched by incident and capacity. Do not select entire pages repeatedly without calculating actual message counts.
 
-### 4.4. Artemis Management API: move theo selector
+### 4.4. Artemis Management API: Move by Selector
 
-Artemis QueueControl cung cấp countMessages(filter) và moveMessages(filter, otherQueueName, rejectDuplicates). Ví dụ sau minh họa management message API qua Core client. Chỉ dùng trên broker lab hoặc trong quy trình đã được phê duyệt.
+Artemis `QueueControl` provides `countMessages(filter)` and `moveMessages(filter, otherQueueName, rejectDuplicates)`. The following example demonstrates the management message API via the Core client. Use only on lab brokers or inside approved workflows.
 
-Maven dependency cho Artemis Core client (chọn version tương thích broker):
+Maven dependency for Artemis Core client (choose version matching the broker):
 
 ```xml
 <dependency>
@@ -270,7 +270,7 @@ Maven dependency cho Artemis Core client (chọn version tương thích broker):
 </dependency>
 ```
 
-Hàm nhận ClientSession và ClientRequestor đã được tạo; requestor được khởi tạo với management address activemq.management:
+The method takes an already-created `ClientSession` and `ClientRequestor`; the requestor is initialized with management address `activemq.management`:
 
 ```java
 import org.apache.activemq.artemis.api.core.client.ClientMessage;
@@ -314,7 +314,7 @@ static int moveMatchingMessages(
 }
 ```
 
-Cách tạo requestor:
+How to create the requestor:
 
 ```java
 ClientSession session = sessionFactory.createSession(
@@ -338,18 +338,18 @@ try (ClientRequestor requestor =
 
     System.out.println("Moved messages: " + moved);
 }
-// ClientRequestor.close() đóng request/reply resources và session của nó.
+// ClientRequestor.close() closes its request/reply resources and session.
 ```
 
-ResourceNames.QUEUE + sourceQueue tạo resource name dạng queue.orders.incoming. Operation moveMessages nhận selector, tên queue đích và cờ rejectDuplicates. Đoạn code trên dùng false; nếu bật duplicate rejection, phải hiểu cơ chế duplicate detection của broker và cấu hình duplicate ID tương ứng.
+`ResourceNames.QUEUE + sourceQueue` builds a resource name like `queue.orders.incoming`. The `moveMessages` operation takes selector, target queue name, and `rejectDuplicates` flag. The snippet passes `false`; if enabling duplicate rejection, understand the broker's duplicate detection mechanism and matching duplicate ID configuration.
 
-**Quyền:** user cần quyền manage trên management address. Nếu bật fine-grained management message RBAC, operation thay đổi dữ liệu cần quyền edit; chỉ quyền view không đủ. Không cấp quyền quản trị này cho business producer/consumer thông thường.
+**Permissions:** the user needs `manage` permission on the management address. If fine-grained management message RBAC is enabled, data-mutating operations require `edit` permission; `view` alone is insufficient. Never grant these admin permissions to ordinary business producers/consumers.
 
-**Race condition:** preview count và move là hai lần gọi riêng, không phải một transaction khóa queue. Nếu producer/consumer vẫn chạy, số thực tế có thể khác preview. Với thao tác lớn, ổn định ingress/consumer trước và xác minh kết quả sau.
+**Race condition:** preview count and move are two separate calls, not a single queue-locking transaction. If producers/consumers are active, actual counts can differ from preview. For large operations, stabilize ingress/consumers first and verify results afterward.
 
-### 4.5. ActiveMQ Classic: move/copy qua QueueViewMBean
+### 4.5. ActiveMQ Classic: Move/Copy via QueueViewMBean
 
-ActiveMQ Classic cung cấp QueueViewMBean qua JMX. Ví dụ sau giả định đã có MBeanServerConnection từ một JMX connection được bảo vệ và broker name đúng là broker-a.
+ActiveMQ Classic exposes `QueueViewMBean` via JMX. The example assumes an authenticated `MBeanServerConnection` and exact broker name `broker-a`.
 
 ```java
 import javax.management.JMX;
@@ -392,56 +392,56 @@ public final class ClassicQueueOperations {
 }
 ```
 
-Classic cũng có:
+Classic also provides:
 
-- copyMatchingMessagesTo(selector, targetQueue, maxMessages) để copy có giới hạn.
-- moveMessageTo(messageId, targetQueue) và copyMessageTo(messageId, targetQueue) cho một message.
-- removeMatchingMessages(selector, maxMessages) để xóa có lọc; đây là thao tác destructive.
+- `copyMatchingMessagesTo(selector, targetQueue, maxMessages)` for bounded copy.
+- `moveMessageTo(messageId, targetQueue)` and `copyMessageTo(messageId, targetQueue)` for a single message.
+- `removeMatchingMessages(selector, maxMessages)` for filtered deletion; this is destructive.
 
-MBean ObjectName phải khớp broker name và destination name thực tế. Nếu tên có ký tự đặc biệt, phải escape/quote đúng cú pháp ObjectName; không ghép tên người dùng tùy ý vào chuỗi JMX.
+The MBean `ObjectName` must match the real broker name and destination name. If names contain special characters, escape/quote properly per `ObjectName` syntax; never interpolate arbitrary user input into JMX strings.
 
-## 5. Retry: chỉ redrive message đã được phân loại phù hợp
+## 5. Retry: Only Redrive Properly Classified Messages
 
-### 5.1. Retry khác move từ DLQ
+### 5.1. Retry vs. Moving From DLQ
 
-Dead Letter Queue (DLQ) chứa message đã vượt policy giao lại hoặc bị đưa vào dead-letter address theo cấu hình. Trước khi retry, cần hiểu **vì sao message tới DLQ**.
+A Dead Letter Queue (DLQ) holds messages that exceeded redelivery policies or were routed to a dead-letter address per configuration. Before retrying, understand **why messages reached the DLQ**.
 
-Retry của broker có ngữ nghĩa đặc biệt: đưa message về **queue ban đầu** theo metadata nguồn broker giữ. Move chỉ đưa message tới queue do operator chỉ định.
+Broker retry has special semantics: returning messages to the **original queue** using source metadata retained by the broker. Move simply puts messages onto whatever queue the operator specifies.
 
-| Tình huống | Thao tác phù hợp | Vì sao |
+| Situation | Appropriate Action | Why |
 | --- | --- | --- |
-| Consumer lỗi do DB tạm thời, DB đã phục hồi | Retry có giới hạn | Có thể xử lý lại trên queue gốc |
-| Consumer lỗi vì schema version không hỗ trợ | Cô lập/migrate payload trước | Retry ngay sẽ lặp lại lỗi |
-| Message gửi nhầm destination | Move sang queue đúng sau khi xác minh | Original destination có thể không phải nơi mong muốn |
-| Cần kiểm tra consumer mới mà vẫn giữ DLQ gốc | Copy một số message sang test queue | Không làm mất evidence ở DLQ |
-| Message độc hại hoặc không hợp lệ vĩnh viễn | Giữ quarantine hoặc xóa theo retention/approval | Retry sẽ gây poison loop |
+| Consumer failed due to transient DB outage, DB recovered | Bounded retry | Can reprocess on original queue |
+| Consumer failed due to unsupported schema version | Isolate/migrate payload first | Immediate retry will repeat the failure |
+| Message sent to wrong destination | Move to right queue after verification | Original destination may not be the desired one |
+| Need to test new consumer while preserving original DLQ | Copy select messages to a test queue | Preserves evidence in DLQ |
+| Poison or permanently invalid message | Keep in quarantine or delete per retention/approval | Retry will cause a poison loop |
 
-**Không retry cả DLQ chỉ vì đã deploy bản mới.** Trước tiên xác minh bản mới sửa đúng lỗi, destination gốc tồn tại, dependency phía sau hoạt động và consumer có idempotency.
+**Never retry an entire DLQ simply because a new release was deployed.** First verify the new release fixes the exact bug, the original destination exists, downstream dependencies are healthy, and consumers are idempotent.
 
-### 5.2. Artemis: retry một message hoặc nhóm có filter
+### 5.2. Artemis: Retry One Message or a Filtered Group
 
-Artemis QueueControl có:
+Artemis `QueueControl` provides:
 
-- retryMessage(messageID): retry một message DLQ về queue gốc.
-- retryMessages(): retry tất cả messages trên DLQ về các queue gốc tương ứng.
-- retryMessages(filter): retry các message khớp filter trên DLQ về queue gốc.
+- `retryMessage(messageID)`: retries one DLQ message back to its original queue.
+- `retryMessages()`: retries all messages on the DLQ back to their respective original queues.
+- `retryMessages(filter)`: retries messages matching filter on the DLQ back to original queues.
 
-Các operation retry này **chỉ phù hợp với message trong DLQ**. Không gọi retryMessages trên queue nghiệp vụ bình thường với kỳ vọng nó hoạt động như một generic redelivery.
+These retry operations are **only appropriate for messages in a DLQ**. Do not call `retryMessages` on an ordinary business queue expecting generic redelivery.
 
-Filter nên dựa trên properties đã được xác minh khi browse. Ví dụ nếu ứng dụng đã ghi eventType và schemaVersion:
+Filters should rely on properties verified during browse. For example, if the application populated `eventType` and `schemaVersion`:
 
 ```sql
 eventType = 'OrderCreated'
 AND schemaVersion = 2
 ```
 
-Trước khi retry, kiểm tra message có metadata destination gốc, event ID và delivery count. Nếu original queue đã bị xóa/đổi tên hoặc không còn phù hợp schema, không chạy bulk retry.
+Before retrying, verify messages carry original destination metadata, event ID, and delivery count. If the original queue was deleted/renamed or no longer accepts the schema, do not run bulk retry.
 
-### 5.3. ActiveMQ Classic: retry qua QueueViewMBean
+### 5.3. ActiveMQ Classic: Retry via QueueViewMBean
 
-Classic QueueViewMBean có retryMessage(messageId) để chuyển một message DLQ về original destination và retryMessages() để retry các messages đã gửi vào DLQ.
+Classic `QueueViewMBean` provides `retryMessage(messageId)` to move one DLQ message back to its original destination and `retryMessages()` to retry messages sent to the DLQ.
 
-Ví dụ một message:
+Single-message example:
 
 ```java
 ObjectName dlqName = new ObjectName(
@@ -463,84 +463,84 @@ if (!retried) {
 }
 ```
 
-retryMessages() trên Classic là thao tác bulk trên DLQ. Không gọi nó trong runbook thông thường nếu chưa có danh sách message, nguyên nhân lỗi và approval cho toàn bộ DLQ.
+`retryMessages()` in Classic is a bulk operation across the DLQ. Do not invoke it in standard runbooks without a message list, root cause, and approval covering the entire DLQ.
 
-### 5.4. Kiểm soát retry để không tạo poison loop
+### 5.4. Controlling Retries to Avoid Poison Loops
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. Browse DLQ và phân loại theo error type, event type, schema version, thời điểm và original destination.
-2. Xác nhận lỗi đã được sửa; ví dụ DB đã phục hồi, consumer mới hỗ trợ schema hoặc quyền destination đã được cập nhật.
-3. Chọn **một message canary** có event ID rõ ràng.
-4. Retry một message, theo dõi consumer logs, business result và queue gốc.
-5. Nếu canary thành công, retry nhóm nhỏ theo filter đã được review.
-6. Theo dõi số lần redelivery, DLQ ingress rate, queue age và duplicate business effects.
-7. Dừng retry ngay khi message quay lại DLQ hoặc error rate tăng.
+1. Browse the DLQ and categorize by error type, event type, schema version, timestamp, and original destination.
+2. Confirm the root cause is fixed; e.g., DB recovered, new consumer supports the schema, or destination permissions were updated.
+3. Pick **one canary message** with a clear event ID.
+4. Retry that one message, then watch consumer logs, business results, and the original queue.
+5. If the canary succeeds, retry a small batch using a reviewed filter.
+6. Monitor redelivery count, DLQ ingress rate, queue age, and duplicate business effects.
+7. Stop retrying immediately if messages return to DLQ or error rates rise.
 
-Retry không hoàn tác side effect đã xảy ra trước khi consumer crash. Nếu payment đã commit ở database nhưng ACK bị mất, message retry có thể chạy lại payment. Consumer phải idempotent theo business event ID.
+Retry does not undo side effects that happened before a consumer crash. If a payment committed in the database while the ACK was lost, retrying the message can re-execute the payment. Consumers must be idempotent by business event ID.
 
-### 5.5. Retry không tự sửa payload
+### 5.5. Retry Does Not Automatically Fix Payloads
 
-Một message DLQ có body sai schema sẽ vẫn sai schema sau khi retry. Nếu cần sửa payload, thực hiện một workflow có kiểm soát:
+A DLQ message with a malformed body still has a malformed body after retry. If the payload must be repaired, execute a controlled workflow:
 
-- Copy sang queue lab/quarantine để thử transform.
-- Chạy validator/schema migration trên bản sao và ghi lại mapping cũ–mới.
-- Tạo message mới với event ID/lineage rõ ràng hoặc dùng cơ chế replay đã được ứng dụng hỗ trợ.
-- Chỉ sau khi xác minh output mới quyết định retry/replay vào queue nghiệp vụ.
+- Copy to a lab/quarantine queue to test transformation.
+- Run a validator/schema migration on the copy and record old-to-new mappings.
+- Produce a new message with explicit event ID/lineage or use an application-supported replay mechanism.
+- Only after verifying output decide to retry/replay into the business queue.
 
-Không sửa trực tiếp payload trong Console rồi coi đó là một migration có thể tái lập. Console resend có thể tạo message mới từ dữ liệu đã chọn; nó không nhất thiết là bản sao nguyên vẹn của message cũ.
+Do not hand-edit payloads in Console and treat it as a reproducible migration. Console resend may create a new message from selected fields; it is not guaranteed to be an exact replica of the old message.
 
-## 6. Purge: xóa message, không xóa queue
+## 6. Purge: Deleting Messages, Not the Queue
 
-### 6.1. Phạm vi chính xác của purge
+### 6.1. Exact Scope of Purge
 
-Purge xóa các message đang chờ trong **queue được chọn**. Queue resource vẫn tồn tại, cùng address binding và configuration.
+Purge deletes waiting messages inside **the selected queue**. The queue resource remains, along with its address binding and configuration.
 
-| Thao tác | Message | Queue resource | Address |
+| Operation | Messages | Queue Resource | Address |
 | --- | --- | --- | --- |
-| Artemis QueueControl.removeAllMessages() | Xóa tất cả message queue | Giữ | Giữ |
-| Artemis removeMessages(filter) | Xóa message khớp filter | Giữ | Giữ |
-| Artemis Console Purge | Xóa toàn bộ message queue | Giữ | Giữ |
-| Classic QueueViewMBean.purge() | Xóa toàn bộ message queue | Giữ | Giữ |
-| Delete Queue | Message thuộc queue bị loại cùng resource | Xóa | Có thể vẫn còn nếu còn queue binding khác |
-| Delete Address | Ảnh hưởng các queue gắn address theo operation/policy | Có thể xóa nhiều queue | Xóa address |
+| Artemis `QueueControl.removeAllMessages()` | Deletes all queue messages | Kept | Kept |
+| Artemis `removeMessages(filter)` | Deletes messages matching filter | Kept | Kept |
+| Artemis Console Purge | Deletes entire queue messages | Kept | Kept |
+| Classic `QueueViewMBean.purge()` | Deletes entire queue messages | Kept | Kept |
+| Delete Queue | Queue's messages removed with resource | Deleted | May remain if other queue bindings exist |
+| Delete Address | Affects queues bound to address per operation/policy | May delete multiple queues | Deleted |
 
-Artemis management API định nghĩa null hoặc filter rỗng cho nhiều operation lọc là **áp dụng trên tất cả messages**. Ví dụ removeMessages("") có thể xóa toàn queue. Không truyền biến selector chưa được khởi tạo vào API destructive.
+Artemis management APIs define null or empty filters on many filtered operations as **applying to all messages**. For example, `removeMessages("")` can wipe the entire queue. Never pass an uninitialized selector variable into a destructive API.
 
-### 6.2. Điều kiện bắt buộc trước purge
+### 6.2. Mandatory Conditions Before Purge
 
-Chỉ purge khi tất cả điều kiện sau đã được đáp ứng:
+Purge only when all of the following conditions are met:
 
-- Queue được xác định rõ là test/temporary hoặc owner nghiệp vụ đã xác nhận dữ liệu không còn giá trị.
-- Producer ingress đã được dừng/điều phối để không phát sinh message mới trong lúc purge.
-- Consumer và transaction in-flight đã được xử lý; số message đang giao được kiểm tra.
-- Đã lưu bằng chứng cần thiết: message IDs, counts, event IDs, incident/ticket và lý do xóa.
-- Nếu có yêu cầu retention, đã export/backup theo quy trình được kiểm chứng và có thể restore.
-- Có approval riêng cho purge; người thực hiện có quyền đúng phạm vi.
-- Sau thao tác, queue count được xác minh và producer/consumer được bật lại theo thứ tự.
+- The queue is confirmed to be test/temporary or the business owner confirmed the data has no remaining value.
+- Producer ingress is stopped/throttled so no new messages arrive during purge.
+- Consumers and in-flight transactions are handled; delivering count is checked.
+- Required evidence is saved: message IDs, counts, event IDs, incident/ticket, and deletion reason.
+- If retention applies, data is exported/backed up per a verified, restorable procedure.
+- Explicit approval exists for purge; the executor holds scoped permissions.
+- Afterward, queue count is verified and producers/consumers re-enabled in order.
 
-**Purge không có undo.** Một snapshot tùy tiện của thư mục journal khi broker đang chạy không mặc nhiên là backup nhất quán. Dùng quy trình backup được hỗ trợ cho phiên bản broker và kiểm tra restore trong môi trường cô lập.
+**Purge has no undo.** An ad-hoc copy of the journal directory while the broker is running is not automatically a consistent backup. Use a supported backup process for your broker version and test restores in an isolated environment.
 
-### 6.3. Artemis: API xóa có lọc và purge toàn queue
+### 6.3. Artemis: Filtered Delete API and Full-Queue Purge
 
-Với Artemis, ưu tiên operation theo selector cụ thể nếu chỉ cần dọn một nhóm message:
+With Artemis, prefer selector-based operations if only a subset of messages needs cleanup:
 
 ```java
-// QueueControl.removeMessages(String filter) -> số message đã xóa.
+// QueueControl.removeMessages(String filter) -> count of removed messages.
 
 String selector =
         "eventType = 'TestEvent' AND testRunId = 'run-2026-11-17'";
 
-// Không gọi với null hoặc chuỗi rỗng.
+// Never invoke with null or blank string.
 if (selector == null || selector.isBlank()) {
     throw new IllegalArgumentException(
             "Refusing an unbounded delete");
 }
 ```
 
-QueueControl.removeMessages(selector) trả về số message bị xóa. Nếu muốn purge toàn bộ queue, Console có nút **Purge** hoặc API removeAllMessages(); thao tác đó phải nằm trong change có approval riêng.
+`QueueControl.removeMessages(selector)` returns the count of removed messages. To purge the entire queue, Console has a **Purge** button or the `removeAllMessages()` API; that action must sit under separate change approval.
 
-### 6.4. Classic: purge qua JMX
+### 6.4. Classic: Purge via JMX
 
 ```java
 ObjectName queueName = new ObjectName(
@@ -555,84 +555,84 @@ QueueViewMBean queue = JMX.newMBeanProxy(
         QueueViewMBean.class,
         true);
 
-// Chỉ chạy sau approval và preflight.
-// queue.purge(); // Xóa tất cả messages đang chờ trong queue.
+// Run only after approval and preflight.
+// queue.purge(); // Deletes all waiting messages in the queue.
 ```
 
-Để xóa có lọc, Classic cung cấp removeMatchingMessages(selector) và overload có maximumMessages. Dùng selector cụ thể, giới hạn số lượng và xác minh số message trả về; không dùng purge() để thay cho cleanup theo event type.
+For filtered removal, Classic provides `removeMatchingMessages(selector)` and an overload accepting `maximumMessages`. Use a specific selector, cap the maximum count, and verify the returned count; never use `purge()` as a substitute for cleanup by event type.
 
-## 7. Quy trình vận hành an toàn theo từng loại thao tác
+## 7. Safe Operational Procedures by Action Type
 
-### 7.1. Browse/điều tra
+### 7.1. Browse/Investigation
 
-1. Chọn đúng broker, queue/address và environment.
-2. Đọc queue depth, consumer count, delivering/in-flight, oldest message age.
-3. Browse bằng selector hẹp; chỉ mở body cần thiết.
-4. Lưu message ID/event ID và metadata cần thiết vào incident record an toàn.
-5. Xác định message là hợp lệ, lỗi schema, lỗi tạm thời hay dữ liệu không được xử lý.
-6. Không ACK message trong lúc điều tra.
+1. Select the right broker, queue/address, and environment.
+2. Read queue depth, consumer count, delivering/in-flight, and oldest message age.
+3. Browse using a narrow selector; open bodies only as necessary.
+4. Record message ID/event ID and required metadata in a secure incident record.
+5. Classify whether messages are valid, schema-invalid, transient errors, or unhandled data.
+6. Do not ACK messages during investigation.
 
-**Hoàn tất khi:** có bằng chứng message thuộc nhóm nào và quyết định tiếp theo được owner xác nhận.
+**Done when:** evidence identifies which group messages belong to and the owner confirms the next action.
 
-### 7.2. Move sang quarantine
+### 7.2. Move to Quarantine
 
-1. Tạo/kiểm tra queue quarantine có retention, quyền và consumer phù hợp.
-2. Preview count bằng selector; browse một vài message để xác nhận tập chọn.
-3. Dừng ingress hoặc ổn định queue nếu cần tính chính xác.
-4. Move theo selector và batch nhỏ.
-5. Ghi số message API báo đã chuyển.
-6. Kiểm tra source giảm, quarantine tăng tương ứng; đối chiếu event ID mẫu.
-7. Chỉ bật consumer quarantine sau khi policy xử lý dữ liệu được xác định.
+1. Create/verify the quarantine queue has suitable retention, permissions, and consumer state.
+2. Preview count with selector; browse a few messages to confirm the selection set.
+3. Stop ingress or stabilize the queue if exact accounting is required.
+4. Move by selector in small batches.
+5. Record the count reported moved by the API.
+6. Verify source decreased and quarantine increased accordingly; reconcile sample event IDs.
+7. Enable quarantine consumers only after a data-handling policy is decided.
 
-**Hoàn tất khi:** message lỗi đã được cô lập và không còn bị business consumer xử lý ngoài ý muốn.
+**Done when:** bad messages are isolated and can no longer be picked up unexpectedly by business consumers.
 
-### 7.3. Retry từ DLQ
+### 7.3. Retry From DLQ
 
-1. Browse DLQ và nhóm message theo original destination, error reason, schema version.
-2. Xác minh original queue còn tồn tại, có consumer khỏe và hỗ trợ payload.
-3. Sửa nguyên nhân lỗi và triển khai/canary consumer mới trước.
-4. Retry một message; quan sát kết quả business, không chỉ queue count.
-5. Retry nhóm nhỏ có filter; dừng khi DLQ ingress tăng hoặc duplicate xuất hiện.
-6. Xác minh DLQ giảm, queue gốc nhận message, consumer ACK và business state đúng.
+1. Browse DLQ and group messages by original destination, error reason, and schema version.
+2. Verify the original queue still exists, has healthy consumers, and supports the payload.
+3. Fix the root cause and deploy/canary the updated consumer first.
+4. Retry one message; observe business outcomes, not just queue count.
+5. Retry a small filtered batch; stop if DLQ ingress climbs or duplicates appear.
+6. Verify DLQ drops, original queue receives messages, consumers ACK, and business state is right.
 
-**Hoàn tất khi:** message được xử lý thành công ở nghiệp vụ, không chỉ được chuyển ra khỏi DLQ.
+**Done when:** messages are processed successfully by the business logic, not merely moved out of the DLQ.
 
-### 7.4. Purge queue test
+### 7.4. Purge a Test Queue
 
-1. Owner xác nhận queue thuộc test run và dữ liệu được phép xóa.
-2. Dừng producer/consumer test; chờ in-flight bằng 0.
-3. Lưu count và metadata cần thiết; kiểm tra queue name chính xác.
-4. Thực hiện purge bằng Console hoặc JMX/management API trong broker lab.
-5. Đọc lại queue count, xác nhận bằng 0.
-6. Kiểm tra các queue khác cùng address không bị ảnh hưởng.
-7. Lưu actor, thời điểm, ticket, broker, queue và kết quả vào audit log.
+1. Owner confirms the queue belongs to a test run and data may be deleted.
+2. Stop test producers/consumers; confirm delivering/in-flight is 0.
+3. Record queue count and event ID lists needed as evidence.
+4. Execute purge via Console or JMX/management API in the lab broker.
+5. Re-read queue count and confirm it equals 0.
+6. Confirm other queues on the same address are unaffected.
+7. Record actor, timestamp, ticket, broker, queue, and outcome in the audit log.
 
-**Hoàn tất khi:** queue vẫn tồn tại đúng cấu hình, không còn message thuộc phạm vi purge và các queue khác không đổi ngoài dự kiến.
+**Done when:** the queue still exists with intact config, holds no messages within purge scope, and other queues remain unchanged.
 
-## 8. Bảo vệ dữ liệu và phân quyền quản trị
+## 8. Data Protection and Administrative Access Control
 
-### 8.1. Tách quyền browse, move/retry và purge
+### 8.1. Separating Browse, Move/Retry, and Purge Permissions
 
-Không cấp cùng một tài khoản admin rộng cho dashboard, người điều tra và người xóa dữ liệu.
+Do not assign the same broad admin account to dashboards, investigators, and data deleters.
 
-| Vai trò | Quyền phù hợp | Không nên có |
+| Role | Appropriate Permissions | Should Not Have |
 | --- | --- | --- |
-| **Observer** | Xem metrics, browse metadata theo phạm vi | Purge, delete queue, sửa cấu hình |
-| **Incident analyst** | Browse body có kiểm soát, copy sang quarantine/test | Purge hàng loạt, quản trị broker |
-| **Operator** | Move/retry trong queue được chỉ định, pause/resume theo runbook | Xóa mọi queue/address |
-| **Data custodian** | Approve/export/retention, xác minh backup | Tự ý chạy business replay |
-| **Broker admin** | Quản lý resource và quyền, destructive operations theo approval | Dùng credential admin trong ứng dụng business |
+| **Observer** | View metrics, browse metadata within scope | Purge, delete queue, modify config |
+| **Incident analyst** | Controlled body browse, copy to quarantine/test | Bulk purge, broker administration |
+| **Operator** | Move/retry on designated queues, pause/resume per runbook | Delete arbitrary queues/addresses |
+| **Data custodian** | Approve/export/retention, verify backups | Unilateral business replay |
+| **Broker admin** | Manage resources and permissions, destructive actions with approval | Using admin credentials inside business apps |
 
-### 8.2. Artemis security
+### 8.2. Artemis Security
 
-Artemis có permission riêng:
+Artemis defines distinct permissions:
 
-- browse: xem message trên queue gắn với address phù hợp.
-- consume: nhận message từ queue.
-- manage: gọi management operations qua management address.
-- view và edit: phân tách management operation chỉ đọc và operation thay đổi dữ liệu khi fine-grained management RBAC được bật.
+- `browse`: inspect messages on queues bound to matching addresses.
+- `consume`: receive messages from queues.
+- `manage`: invoke management operations via the management address.
+- `view` and `edit`: separate read-only management operations from data-mutating operations when fine-grained management RBAC is enabled.
 
-Ví dụ khung security setting (ghép vào security-settings hiện có của broker.xml):
+Example security-setting snippet (merge into existing `security-settings` in `broker.xml`):
 
 ```xml
 <security-settings>
@@ -645,142 +645,142 @@ Ví dụ khung security setting (ghép vào security-settings hiện có của b
 </security-settings>
 ```
 
-Ví dụ trên chỉ minh họa quyền trên address quarantine. Nó không tự cấp quyền JMX/Console cho mọi MBean, và không phải toàn bộ cấu hình user/role. Nếu bật fine-grained management message RBAC, thao tác browse/list cần view, còn move/remove/retry cần edit cùng quyền manage trên management address theo cấu hình broker.
+This example only illustrates permissions on the quarantine address. It does not automatically grant JMX/Console access to every MBean, nor is it a complete user/role configuration. When fine-grained management message RBAC is enabled, browse/list operations require `view`, while move/remove/retry require `edit` alongside `manage` on the management address per broker config.
 
-### 8.3. Classic authorization và JMX
+### 8.3. Classic Authorization and JMX
 
-Trong Classic, authorization cho destination thường dùng read, write, admin theo queue/topic. Đây là quyền truy cập destination; quyền gọi JMX QueueViewMBean.purge()/moveMessageTo() cần được bảo vệ riêng ở JMX management plane.
+In Classic, destination authorization typically uses `read`, `write`, and `admin` per queue/topic. Those govern destination access; calling JMX `QueueViewMBean.purge()`/`moveMessageTo()` must be protected separately at the JMX management plane.
 
-- Không mặc định user có read trên queue là được phép gọi JMX purge.
-- Không expose remote JMX/RMI công khai.
-- Dùng role JMX riêng cho operator, authentication/TLS/firewall và audit.
-- Với Classic Web Console, hạn chế account và network path; không chia sẻ tài khoản quản trị trong script.
+- Do not assume a user with queue `read` is allowed to invoke JMX purge.
+- Never expose remote JMX/RMI publicly.
+- Use dedicated operator JMX roles, authentication/TLS/firewall, and auditing.
+- For Classic Web Console, restrict accounts and network paths; never share admin accounts inside scripts.
 
-### 8.4. Bảo vệ nội dung message
+### 8.4. Protecting Message Content
 
-Browse có thể lộ PII, access token, thông tin thanh toán hoặc dữ liệu định danh. Áp dụng các điều kiện:
+Browsing can expose PII, access tokens, payment details, or identifying data. Apply these safeguards:
 
-- Không gửi screenshot/export message body vào ticket công khai hoặc chat không được phép.
-- Chỉ truy cập body khi metadata không đủ để điều tra.
-- Redact secret trước khi lưu evidence; giữ nguyên hash/event ID để đối chiếu.
-- Hạn chế số message được browse và thời gian giữ bản sao.
-- Archive/quarantine cần encryption, ACL, retention và owner rõ ràng.
-- Audit ai đã xem/copy/move/retry/purge; không log credential hoặc body đầy đủ.
+- Do not paste message body screenshots/exports into public tickets or unauthorized chats.
+- Access message bodies only when metadata is insufficient for investigation.
+- Redact secrets before saving evidence; keep hashes/event IDs for reconciliation.
+- Limit the number of browsed messages and retention of copies.
+- Archive/quarantine queues require explicit encryption, ACLs, retention, and ownership.
+- Audit who viewed/copied/moved/retried/purged; never log credentials or full bodies.
 
-## 9. Kiểm tra kết quả và đối soát sau thao tác
+## 9. Verifying Results and Post-Operation Reconciliation
 
-Không chỉ nhìn thông báo “operation succeeded”. So sánh **trước–sau** ở cả nguồn, đích và business consumer.
+Do not rely solely on an "operation succeeded" response. Compare **before and after** across source, target, and business consumers.
 
-| Chỉ số | Trước thao tác | Sau thao tác cần kiểm tra |
+| Metric | Before Operation | After Operation Check |
 | --- | --- | --- |
-| Source queue count | Snapshot trước mutation | Giảm đúng phạm vi đã chọn |
-| Target queue count | Snapshot ban đầu | Tăng gần bằng số move/copy; tính cả consumer đang nhận |
-| Delivering/in-flight | Có thể đang khác 0 | Không có message bị bỏ quên do consumer đang giữ |
-| DLQ count | Baseline | Giảm khi retry thành công; có thể tăng lại nếu lỗi còn tồn tại |
-| Messages acknowledged | Baseline counter | Tăng sau khi consumer xử lý, không chỉ sau move |
-| Business event IDs | Danh sách đã chọn | Đã hoàn thành, bị từ chối hoặc còn pending rõ ràng |
-| Duplicate effects | Baseline theo event ID | Không tăng ngoài mức được chấp nhận |
-| Audit log | Ticket/actor/scope | Ghi số lượng thực tế và kết quả |
+| Source queue count | Pre-mutation snapshot | Decreases by exact selected scope |
+| Target queue count | Initial snapshot | Increases roughly by moved/copied count; factor in active consumers |
+| Delivering/in-flight | May be non-zero | No messages left stranded by active consumers |
+| DLQ count | Baseline | Drops on successful retry; may climb again if bug persists |
+| Messages acknowledged | Baseline counter | Increases after consumer processing, not merely after move |
+| Business event IDs | Selected list | Clearly completed, rejected, or pending |
+| Duplicate effects | Baseline by event ID | No unexpected increase |
+| Audit log | Ticket/actor/scope | Records actual counts and outcome |
 
-Move thành công chỉ chứng minh broker đã chuyển message; nó **không** chứng minh business consumer đã xử lý. Retry thành công chỉ chứng minh broker đã redrive message; nó **không** chứng minh nghiệp vụ đã commit.
+A successful move only proves the broker transferred messages; it **does not** prove business consumers processed them. A successful retry only proves the broker redrove messages; it **does not** prove business transactions committed.
 
-Nếu source giảm 100 nhưng target chỉ tăng 90, đừng mặc định 10 message đã mất: có thể target consumer đã nhận ngay, duplicate rejection xảy ra hoặc các queue thay đổi đồng thời. Đối chiếu message IDs/event IDs, delivering count và application logs.
+If source drops by 100 while target rises by only 90, do not jump to "10 messages were lost": target consumers may have consumed them immediately, duplicate rejection may have triggered, or concurrent queue activity occurred. Reconcile message IDs/event IDs, delivering count, and application logs.
 
-## 10. Bài thực hành trên broker lab
+## 10. Hands-On Lab on a Test Broker
 
-**Chuẩn bị:** một broker Classic hoặc Artemis test; queue lab.orders, queue lab.quarantine, DLQ test; producer gửi message có properties eventId, eventType, schemaVersion. Không dùng dữ liệu thật.
+**Setup:** one Classic or Artemis test broker; queues `lab.orders`, `lab.quarantine`, test DLQ; a producer sending messages with `eventId`, `eventType`, and `schemaVersion` properties. Never use real production data.
 
-### Lab A — Browse không tiêu thụ
+### Lab A — Non-Consuming Browse
 
-1. Gửi 5 message vào lab.orders.
-2. Dùng Console Browse hoặc Java QueueBrowser với selector eventType = 'OrderCreated'.
-3. Đọc message ID và event ID của 2 message.
-4. Chạy browse lần nữa; queue count vẫn phải còn 5 nếu không có consumer khác.
-5. Dùng receive() trong một test riêng để so sánh; xác minh receive là tiêu thụ.
+1. Send 5 messages to `lab.orders`.
+2. Use Console Browse or Java `QueueBrowser` with selector `eventType = 'OrderCreated'`.
+3. Read message ID and event ID of 2 messages.
+4. Browse again; queue count must still be 5 if no other consumers are running.
+5. Run `receive()` in a separate test to compare; verify `receive` consumes messages.
 
-**PASS:** hiểu browse không ACK, selector chỉ lọc header/property và kết quả browse có thể thay đổi nếu consumer chạy song song.
+**PASS:** understand browse does not ACK, selectors filter only headers/properties, and browse results can shift if consumers run concurrently.
 
-### Lab B — Move theo selector
+### Lab B — Move by Selector
 
-1. Tạo 2 message schemaVersion=1 và 3 message schemaVersion=2.
-2. Preview count eventType = 'OrderCreated' AND schemaVersion = 1.
-3. Move đúng nhóm schema 1 sang lab.quarantine.
-4. Kiểm tra source còn 3 message và target có 2 message (nếu chưa có consumer target).
-5. Browse target và đối chiếu event IDs.
+1. Produce 2 messages with `schemaVersion=1` and 3 messages with `schemaVersion=2`.
+2. Preview count for `eventType = 'OrderCreated' AND schemaVersion = 1`.
+3. Move only the schema 1 group to `lab.quarantine`.
+4. Verify source still has 3 messages and target has 2 messages (with no target consumer running).
+5. Browse target and reconcile event IDs.
 
-**PASS:** source giảm đúng tập chọn; target nhận đúng messages; không chuyển schema 2.
+**PASS:** source decreases by the exact selected set; target receives exact messages; schema 2 is untouched.
 
-### Lab C — Copy và nguy cơ duplicate
+### Lab C — Copy and Duplicate Risk
 
-1. Copy một message từ lab.orders sang queue test lab.copy.
-2. Browse cả hai queue; xác nhận message gốc còn ở source.
-3. Chạy consumer test trên cả hai queue để quan sát cùng event ID có thể được xử lý hai lần.
-4. Dùng idempotency key/event ID để ngăn business side effect lặp.
+1. Copy one message from `lab.orders` to test queue `lab.copy`.
+2. Browse both queues; verify the original message stays in source.
+3. Run test consumers on both queues to observe the same event ID processed twice.
+4. Use an idempotency key/event ID to prevent duplicate business side effects.
 
-**PASS:** phân biệt copy với move và hiểu vì sao hai queue cùng có consumer có thể tạo duplicate nghiệp vụ.
+**PASS:** distinguish copy from move and understand why two queues with active consumers can cause duplicate business processing.
 
-### Lab D — Retry một message DLQ
+### Lab D — Retry One DLQ Message
 
-1. Tạo consumer test cố tình reject/rollback message để message tới DLQ theo policy lab.
-2. Browse DLQ; ghi original destination, event ID, delivery metadata và nguyên nhân lỗi.
-3. Sửa lỗi consumer rồi retry một message.
-4. Xác minh message về queue gốc, consumer xử lý và business event hoàn tất.
-5. Thử retry khi lỗi chưa sửa; quan sát message có thể quay lại DLQ.
+1. Have a test consumer intentionally reject/roll back a message until it lands in DLQ per lab policy.
+2. Browse DLQ; record original destination, event ID, delivery metadata, and failure reason.
+3. Fix the consumer bug, then retry one message.
+4. Verify the message returns to the original queue, the consumer processes it, and the business event finishes.
+5. Test retrying before fixing the bug; observe the message returning to DLQ.
 
-**PASS:** retry chỉ sau khi đã sửa nguyên nhân; biết retry không đảm bảo side effect exactly-once.
+**PASS:** retry only after fixing root cause; understand retry does not guarantee exactly-once side effects.
 
-### Lab E — Purge có phê duyệt
+### Lab E — Approved Purge
 
-1. Tạo queue lab.purge chỉ chứa message test.
-2. Dừng producer/consumer, xác nhận delivering/in-flight bằng 0.
-3. Lưu queue count và danh sách event ID cần giữ evidence.
-4. Chạy purge qua Console hoặc JMX/management API trong broker lab.
-5. Xác nhận queue vẫn tồn tại nhưng message count bằng 0.
-6. Kiểm tra queue khác cùng broker không bị ảnh hưởng.
+1. Create queue `lab.purge` containing only test messages.
+2. Stop producers/consumers, confirm delivering/in-flight equals 0.
+3. Record queue count and event ID list needed for evidence.
+4. Run purge via Console or JMX/management API on the lab broker.
+5. Confirm the queue still exists while message count equals 0.
+6. Confirm other queues on the same broker are unaffected.
 
-**PASS:** phân biệt purge queue với delete queue/address; lưu audit evidence và thực hiện đúng scope.
+**PASS:** distinguish purging a queue from deleting a queue/address; save audit evidence and enforce strict scope.
 
-## 11. Chẩn đoán lỗi thao tác
+## 11. Troubleshooting Operational Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Browse không thấy message dự kiến | Selector sai kiểu property, queue khác address hoặc consumer vừa lấy message | Xác minh queue, selector, consumer/in-flight và thời điểm browse |
-| Move trả 0 message | Selector không khớp, message đã dispatch hoặc queue nguồn sai | Browse message ID/property, kiểm tra in-flight |
-| Move báo target queue không tồn tại | Queue chưa provision hoặc sai tên | Tạo/kiểm tra target theo policy và ACL |
-| Move thành công nhưng consumer không nhận | Target queue không có consumer, queue paused/disabled hoặc routing khác | Kiểm tra queue state, consumer và routing type |
-| Copy khiến nghiệp vụ chạy hai lần | Cả source và target có consumer xử lý cùng event | Dừng một consumer, idempotency theo event ID |
-| Retry không trả message về queue gốc | Không có original destination metadata, queue gốc đã đổi hoặc thao tác không chạy trên DLQ | Browse DLQ metadata, kiểm tra DLQ configuration và API/provider version |
-| Retry xong message lại vào DLQ | Root cause chưa được sửa hoặc consumer mới vẫn lỗi | Dừng bulk retry, kiểm tra stack trace/schema/dependency |
-| Purge không xóa hết message | Producer vẫn gửi, consumer/in-flight hoặc selector operation không bao phủ | Freeze ingress, kiểm tra delivering count và phạm vi API |
-| Purge làm mất dữ liệu hợp lệ | Nhầm queue, filter rỗng/null hoặc không có approval | Dừng thao tác, đánh giá restore/backup và incident response |
-| JMX operation bị từ chối | Thiếu JMX role hoặc sai ObjectName | Xác minh broker name, destination name, RBAC |
-| Artemis management message bị denied | Thiếu manage, view/edit hoặc resource name sai | Kiểm tra security settings và ResourceNames |
-| Count preview khác số đã move | Queue thay đổi trong lúc thao tác hoặc consumer xử lý đồng thời | Đối chiếu event IDs, freeze workload và chia batch |
-| Console không browse được body | Message type không hỗ trợ render hoặc attribute limit thấp | Đọc metadata, dùng client phù hợp, không tắt giới hạn bừa bãi |
+| Browse misses expected messages | Wrong property type in selector, queue differs from address, or consumer already took messages | Verify queue, selector, consumer/in-flight, and browse timing |
+| Move returns 0 messages | Selector mismatch, messages already dispatched, or wrong source queue | Browse message IDs/properties, check in-flight |
+| Move reports target queue does not exist | Queue not provisioned or misspelled | Create/verify target per policy and ACL |
+| Move succeeded but consumers do not receive | Target queue lacks consumers, queue paused/disabled, or routing mismatch | Check queue state, consumers, and routing type |
+| Copy causes double business execution | Both source and target have consumers processing the same event | Stop one consumer, enforce idempotency by event ID |
+| Retry does not return message to original queue | Missing original destination metadata, original queue changed, or operation not run on DLQ | Browse DLQ metadata, check DLQ configuration and API/provider version |
+| Retried message goes right back to DLQ | Root cause unfixed or new consumer still failing | Stop bulk retry, check stack trace/schema/dependencies |
+| Purge did not clear all messages | Producers still sending, consumers/in-flight active, or narrow selector scope | Freeze ingress, check delivering count and API scope |
+| Purge deleted valid data | Wrong queue, null/empty selector, or missing approval | Halt action, evaluate restore/backup and incident response |
+| JMX operation denied | Missing JMX role or wrong `ObjectName` | Verify broker name, destination name, and RBAC |
+| Artemis management message denied | Missing `manage`, `view`/`edit`, or wrong `ResourceNames` | Check security settings and `ResourceNames` |
+| Count preview differs from moved count | Queue changed during operation or concurrent consumers | Reconcile event IDs, freeze workload, and batch |
+| Console cannot browse body | Unsupported message type or low attribute limit | Read metadata, use an appropriate client, do not blindly remove limits |
 
-## 12. Checklist trước khi kết thúc incident/change
+## 12. Checklist Before Closing an Incident/Change
 
-- [ ] Đúng broker, node, environment, address và queue.
-- [ ] Đã xác nhận owner và mục tiêu: browse, move, copy, retry hay purge.
-- [ ] Selector cụ thể, được preview và kiểm tra kiểu property.
-- [ ] Đã xem consumer/in-flight, producer ingress và transaction đang mở.
-- [ ] Queue đích đã provision, có quyền, capacity và consumer policy phù hợp.
-- [ ] Move/copy/retry được giới hạn theo một nhóm nhỏ trước khi mở rộng.
-- [ ] Retry chỉ áp dụng cho DLQ; original destination và nguyên nhân lỗi đã được xác minh.
-- [ ] Purge có approval, backup/evidence, freeze ingress và xác nhận không còn in-flight.
-- [ ] Không dùng filter null/rỗng ngoài kế hoạch purge toàn queue đã phê duyệt.
-- [ ] Quyền browse tách khỏi quyền destructive; audit actor, selector, IDs và số lượng.
-- [ ] Đã kiểm tra source/target/DLQ counts và event IDs sau thao tác.
-- [ ] Consumer business đã xử lý thành công; không chỉ dựa vào operation return count.
-- [ ] Duplicate/idempotency, PII và retention đã được xem xét.
-- [ ] Có runbook rollback/restore nếu kết quả không như mong đợi.
+- [ ] Right broker, node, environment, address, and queue verified.
+- [ ] Owner and goal confirmed: browse, move, copy, retry, or purge.
+- [ ] Explicit selector previewed and property types checked.
+- [ ] Consumer/in-flight counts, producer ingress, and open transactions inspected.
+- [ ] Target queue provisioned with right permissions, capacity, and consumer policy.
+- [ ] Move/copy/retry scoped to a small canary batch before scaling up.
+- [ ] Retry restricted to DLQ; original destination and root cause verified.
+- [ ] Purge has approval, backup/evidence, frozen ingress, and zero in-flight confirmed.
+- [ ] No null/empty filters passed outside approved full-queue purge plans.
+- [ ] Browse permissions separated from destructive permissions; actor, selector, IDs, and counts audited.
+- [ ] Source/target/DLQ counts and event IDs checked post-operation.
+- [ ] Business consumers verified successful processing; not relying solely on operation return count.
+- [ ] Duplicates/idempotency, PII, and retention reviewed.
+- [ ] Rollback/restore runbook ready if outcomes diverge from expectations.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache Artemis — Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html): QueueControl, browse, move, retry, remove và management messages.
-2. [Apache Artemis — QueueControl Javadoc 2.57.0](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html): chữ ký moveMessages, retryMessage, retryMessages, removeMessages và browse.
-3. [Apache Artemis Console — Browsing Messages](https://artemis.apache.org/components/artemis-console/documentation/latest/): Browse, filter, move, copy, resend, delete và purge.
-4. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): management-browse-page-size và management-message-attribute-size-limit.
-5. [Apache Artemis — Authentication & Authorization](https://artemis.apache.org/components/artemis/documentation/latest/security.html): browse, consume, manage, view và edit.
-6. [ActiveMQ Classic 5.17 — QueueViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/QueueViewMBean.html): moveMessageTo, moveMatchingMessagesTo, retryMessage, retryMessages và purge.
-7. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): MBean ObjectNames và quyền quản trị.
+1. [Apache Artemis — Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html): `QueueControl`, browse, move, retry, remove, and management messages.
+2. [Apache Artemis — QueueControl Javadoc 2.57.0](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html): signatures for `moveMessages`, `retryMessage`, `retryMessages`, `removeMessages`, and `browse`.
+3. [Apache Artemis Console — Browsing Messages](https://artemis.apache.org/components/artemis-console/documentation/latest/): Browse, filter, move, copy, resend, delete, and purge.
+4. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `management-browse-page-size` and `management-message-attribute-size-limit`.
+5. [Apache Artemis — Authentication & Authorization](https://artemis.apache.org/components/artemis/documentation/latest/security.html): `browse`, `consume`, `manage`, `view`, and `edit`.
+6. [ActiveMQ Classic 5.17 — QueueViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/QueueViewMBean.html): `moveMessageTo`, `moveMatchingMessagesTo`, `retryMessage`, `retryMessages`, and `purge`.
+7. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): MBean `ObjectNames` and administrative permissions.

@@ -1,19 +1,19 @@
-# Ảnh hưởng của kích thước body, headers và số binding
+# Impact of Body Size, Headers, and Binding Count
 
-> **Chương:** Hiệu năng và dung lượng  
-> **Phạm vi:** RabbitMQ với AMQP 0-9-1, exchange/queue/binding, Java client và Spring AMQP. Bài học phân tích ba biến thường bị bỏ qua khi dự báo throughput và capacity: **kích thước message body**, **kích thước/độ phức tạp của message headers**, và **số lượng cũng như hình dạng binding**. Các nguyên tắc áp dụng cho classic queue, quorum queue và những hệ thống tích hợp bất đồng bộ; số liệu cụ thể phải được kiểm chứng trên phiên bản và hạ tầng thực tế.
+> **Chapter:** Performance and Capacity  
+> **Scope:** RabbitMQ with AMQP 0-9-1, exchanges/queues/bindings, Java Client, and Spring AMQP. This lesson analyzes three variables often overlooked when forecasting throughput and capacity: **message body size**, **message header size/complexity**, and **binding count and shape**. Principles apply to classic queues, quorum queues, and asynchronous integration systems; exact figures must be verified on your actual version and infrastructure.
 
-## 1. Tình huống: vẫn 1.000 message/giây nhưng broker bắt đầu nghẽn
+## 1. Scenario: Still 1,000 Messages/Second, Yet the Broker Starts Bottlenecking
 
-Một hệ thống quản lý đơn hàng trước đây gửi sự kiện `orders.created` với JSON body khoảng 1 KiB, ba headers và một binding đến một queue. Sau khi mở thêm tích hợp:
+An order management system previously emitted `orders.created` events with a ~1 KiB JSON body, three headers, and one binding to one queue. After adding more integrations:
 
-- Body chứa toàn bộ đối tượng đơn hàng và lịch sử thay đổi, tăng lên 64 KiB.
-- Mỗi message gắn thêm hàng chục headers phục vụ tracing, thông tin tenant và các thuộc tính do framework bổ sung.
-- Exchange có thêm hàng trăm bindings cho nhiều hệ thống và một phần messages được chuyển tới nhiều queues.
-- Một số queue chuyển từ classic sang quorum, có ba replica.
-- Producer giữ nguyên tốc độ 1.000 events/s.
+- The body now embeds the full order object and change history, growing to 64 KiB.
+- Every message carries dozens of headers for tracing, tenant info, and framework-injected attributes.
+- The exchange gained hundreds of bindings across systems, and some messages route to multiple queues.
+- Several queues moved from classic to three-replica quorum queues.
+- Producers remain at 1,000 events/s.
 
-Số **message/giây** gần như không đổi, nhưng mạng, CPU, đĩa, bộ nhớ, độ trễ publisher confirm và backlog đều có thể tăng mạnh. Nguyên nhân không chỉ là “RabbitMQ yếu”: **khối lượng công việc thực tế đã thay đổi**.
+The **messages/second** rate barely changed, yet network, CPU, disk, memory, publisher confirm latency, and backlogs can all surge. The root cause is not simply "RabbitMQ is weak": **the actual workload changed**.
 
 ```mermaid
 flowchart LR
@@ -31,39 +31,39 @@ flowchart LR
     Q3 -.-> IO
 ```
 
-Để phân tích đúng cần tách ba câu hỏi:
+To analyze properly, separate three questions:
 
-1. **Một bản message nặng bao nhiêu byte và cần bao nhiêu công để mã hóa, truyền, lưu, giải mã?**
-2. **Mỗi message có bao nhiêu properties/headers và chúng ảnh hưởng metadata, routing, memory và CPU như thế nào?**
-3. **Exchange cần xét bao nhiêu quy tắc và cuối cùng route tới bao nhiêu queues khác nhau?**
+1. **How many bytes does one message weigh, and how much work does it take to encode, transmit, store, and decode?**
+2. **How many properties/headers does each message carry, and how do they affect metadata, routing, memory, and CPU?**
+3. **How many rules must the exchange evaluate, and into how many distinct queues does it ultimately route?**
 
-Số bindings và số **queue đích khớp** là hai đại lượng **khác nhau**. Một nghìn bindings nhưng chỉ một queue nhận có profile tài nguyên khác xa mười bindings khiến mười queue độc lập nhận message.
+Binding count and **matched destination queue count** are **different quantities**. One thousand bindings matching only one queue have a vastly different resource profile from ten bindings delivering to ten independent queues.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **message body**, **content header/properties**, **AMQP field table**, **binding arguments** và **routing key**.
-2. Giải thích `frame_max` khác `max_message_size`, cách AMQP phân mảnh body thành frames.
-3. Tính sơ bộ bandwidth, disk/backlog và replicated data pressure dựa trên **bytes/s**, không chỉ msg/s.
-4. Phân tích chi phí của nhiều/headers lớn, JSON tracing metadata, headers exchange `x-match` và dead-letter headers.
-5. Phân biệt **binding cardinality**, **matching fanout** và **number of queues**; hiểu các loại exchange không có chi phí giống nhau.
-6. Thiết kế benchmark cô lập body size, headers và binding count; đo throughput, p95/p99, CPU, memory, disk và publisher confirms.
-7. Viết producer/consumer Java hoặc Spring AMQP có giới hạn payload, properties rõ ràng, metric và idempotency.
-8. Đề xuất phương án giảm chi phí: event envelope gọn, object-storage reference, compression có điều kiện, topic/routing model hợp lý và hạn chế binding churn.
-9. Nhận biết các rủi ro bảo mật và độ tin cậy khi tối ưu hóa: không tắt confirms, không ACK sớm và không phá contract nghiệp vụ.
+1. Distinguish **message body**, **content header/properties**, **AMQP field table**, **binding arguments**, and **routing key**.
+2. Explain how `frame_max` differs from `max_message_size`, and how AMQP fragments bodies into frames.
+3. Estimate bandwidth, disk/backlog, and replicated data pressure from **bytes/s**, not msg/s alone.
+4. Analyze the cost of many/large headers, JSON tracing metadata, `x-match` headers exchanges, and dead-letter headers.
+5. Distinguish **binding cardinality**, **matching fanout**, and **queue count**; understand why exchange types do not share identical costs.
+6. Design benchmarks isolating body size, headers, and binding count; measure throughput, p95/p99, CPU, memory, disk, and publisher confirms.
+7. Write Java or Spring AMQP producers/consumers with payload limits, explicit properties, metrics, and idempotency.
+8. Propose cost-reduction approaches: lean event envelopes, object-storage references, conditional compression, clean topic/routing models, and avoiding binding churn.
+9. Recognize security and reliability risks when optimizing: never drop confirms, never ACK early, and never break business contracts.
 
-## 2. Một message AMQP 0-9-1 gồm những gì?
+## 2. What Makes Up an AMQP 0-9-1 Message?
 
-Khi một producer thực hiện `basic.publish`, RabbitMQ nhận thông tin publish và content qua nhiều **AMQP frames**, không phải một JSON document duy nhất:
+When a producer executes `basic.publish`, RabbitMQ receives publish metadata and content via multiple **AMQP frames**, not a single JSON document:
 
-| Thành phần | Nội dung | Ví dụ |
+| Component | Contents | Example |
 | --- | --- | --- |
-| **Method frame** | Exchange, routing key, flags như `mandatory` | `orders.events`, `orders.created` |
-| **Content header frame** | Body size và message properties | `content_type`, `delivery_mode`, `message_id`, `headers` |
-| **Body frame(s)** | Bytes của nội dung message | JSON, Protobuf, Avro, văn bản, binary |
-| **Protocol overhead** | Frame headers/end marker, transport/TLS/TCP overhead | Không nằm trong JSON body |
-| **RabbitMQ internal metadata** | Exchange, routing references, queue index/state, replication metadata | Phụ thuộc queue type/version |
+| **Method frame** | Exchange, routing key, flags like `mandatory` | `orders.events`, `orders.created` |
+| **Content header frame** | Body size and message properties | `content_type`, `delivery_mode`, `message_id`, `headers` |
+| **Body frame(s)** | Message payload bytes | JSON, Protobuf, Avro, text, binary |
+| **Protocol overhead** | Frame headers/end markers, transport/TLS/TCP overhead | Not part of JSON body |
+| **RabbitMQ internal metadata** | Exchange, routing references, queue index/state, replication metadata | Depends on queue type/version |
 
 ```mermaid
 flowchart TD
@@ -76,65 +76,65 @@ flowchart TD
     N --> BR[Broker: routing + message storage]
 ```
 
-Vì vậy kích thước **`body.length`** đo trong Java **không bằng chính xác số bytes trên dây**. Khi message nhỏ, protocol properties và metadata có thể là tỷ trọng đáng kể; khi message lớn, body chiếm phần lớn bytes vận chuyển.
+Therefore **`body.length`** measured in Java **does not equal exact bytes on the wire**. For small messages, protocol properties and metadata can be a sizable share; for large messages, the body dominates transport bytes.
 
-### Thuật ngữ dễ nhầm
+### Commonly Confused Terms
 
-- **Body size**: số bytes payload sau serializer/compressor, không phải số ký tự của chuỗi trước UTF-8.
-- **Headers**: map key/value trong AMQP `BasicProperties.headers`, được mã hóa dưới dạng field table.
-- **Basic properties**: các thuộc tính chuẩn như `messageId`, `timestamp`, `contentType`, `deliveryMode`. Chúng không nhất thiết là entry trong `headers`.
-- **Routing key**: tham số của `basic.publish`; topic/direct exchange sử dụng để route, **không phải một header bắt buộc**.
-- **Binding**: quy tắc nối exchange tới queue/stream/exchange; **không nằm trong mỗi message**.
-- **Binding arguments**: field table thuộc topology/rule, không phải message headers; headers exchange so sánh chúng với headers của từng message.
+- **Body size**: payload bytes after serializer/compressor, not pre-UTF-8 character count of a string.
+- **Headers**: key/value map in AMQP `BasicProperties.headers`, encoded as a field table.
+- **Basic properties**: standard attributes like `messageId`, `timestamp`, `contentType`, `deliveryMode`. They are not necessarily entries inside `headers`.
+- **Routing key**: parameter of `basic.publish`; used by topic/direct exchanges for routing, **not a mandatory header**.
+- **Binding**: topology rule linking an exchange to a queue/stream/exchange; **not carried inside each message**.
+- **Binding arguments**: field table belonging to topology/rule; headers exchanges compare them against each message's headers.
 
-## 3. Body size, `frame_max` và `max_message_size`
+## 3. Body Size, `frame_max`, and `max_message_size`
 
-Hai cấu hình rất khác nhau:
+These configurations limit very different things:
 
-| Cấu hình | Giới hạn cái gì? | Khi vượt giới hạn |
+| Setting | What It Caps | When Exceeded |
 | --- | --- | --- |
-| `frame_max` | Kích thước **một AMQP protocol frame** được hai phía thương lượng | Client phải chia payload ra nhiều body frames; frame vượt giới hạn là lỗi giao thức |
-| `max_message_size` | Kích thước message/payload mà RabbitMQ cho phép publish | Message quá lớn bị từ chối theo cơ chế protocol/version |
-| HTTP `management.http.max_body_size` | Kích thước HTTP request body của Management API | Không phải giới hạn AMQP `basic.publish` |
-| `max-length-bytes` trên queue | Giới hạn tổng bytes messages trong queue theo chính sách | Drop-head/reject-publish tùy overflow, queue type và policy |
+| `frame_max` | Size of **one AMQP protocol frame** negotiated by both sides | Client must split payload across multiple body frames; an oversized frame is a protocol error |
+| `max_message_size` | Message/payload size RabbitMQ permits to be published | Oversized messages are rejected per protocol/version mechanism |
+| HTTP `management.http.max_body_size` | Management API HTTP request body size | Not an AMQP `basic.publish` limit |
+| Queue `max-length-bytes` | Total message bytes in a queue per policy | Drop-head/reject-publish depending on overflow, queue type, and policy |
 
-Theo tài liệu **RabbitMQ 4.4** hiện hành:
+Per current **RabbitMQ 4.4** documentation:
 
-- `frame_max` mặc định: **131.072 bytes = 128 KiB**.
-- `max_message_size` mặc định: **16.777.216 bytes = 16 MiB**.
-- Giá trị cấu hình `max_message_size` lớn nhất được cho phép: **512 MiB**.
+- Default `frame_max`: **131,072 bytes = 128 KiB**.
+- Default `max_message_size`: **16,777,216 bytes = 16 MiB**.
+- Maximum configurable `max_message_size`: **512 MiB**.
 
-Các giá trị có thể thay đổi theo phiên bản/cấu hình. **Không dùng 16 MiB làm “kích thước lý tưởng”**: đó là giới hạn chấp nhận mặc định, không phải khuyến nghị thiết kế event.
+Values can vary by version/configuration. **Do not treat 16 MiB as an "ideal size"**: it is a default acceptance cap, not an event design recommendation.
 
 ```ini
-# rabbitmq.conf — ví dụ giới hạn chặt hơn cho cluster chuyên event nhỏ
-# Thay đổi phải được phê duyệt, thử nghiệm với clients và protocol/version.
+# rabbitmq.conf — tighter cap example for a small-event cluster
+# Changes require approval and testing with clients and protocol/version.
 max_message_size = 4194304
 
-# Tránh tăng frame_max để “chữa” lỗi publish body 1 MiB:
-# frame_max thông thường nên để broker/client dùng mặc định.
+# Avoid raising frame_max to "fix" a 1 MiB body publish error:
+# frame_max should normally stay at broker/client defaults.
 ```
 
-### Ví dụ body 256 KiB với frame 128 KiB
+### Example: 256 KiB Body with 128 KiB Frames
 
-Một body 256 KiB cần **nhiều body frames** với giới hạn frame 128 KiB, cộng method/content-header frames và một phần overhead. Nó **không** tự bị từ chối chỉ vì vượt `frame_max`. Số body frames chính xác chịu ảnh hưởng framing overhead và giá trị `frame_max` thương lượng.
+A 256 KiB body needs **multiple body frames** under a 128 KiB frame limit, plus method/content-header frames and framing overhead. It is **not** automatically rejected just for exceeding `frame_max`. Exact body frame count depends on framing overhead and the negotiated `frame_max`.
 
-Nếu body lớn hơn `max_message_size` đã cấu hình, RabbitMQ có thể reject publish và đóng channel theo cách báo lỗi phù hợp. Client phải xử lý lỗi; không được coi mọi timeout hoặc channel close là broker đã nhận bền vững.
+If a body exceeds configured `max_message_size`, RabbitMQ can reject the publish and close the channel with the appropriate error. Clients must handle errors; never assume a timeout or channel close means the broker safely persisted the message.
 
-**Quy tắc:** để hệ thống ổn định, thiết kế message nhỏ hơn giới hạn tối đa rất nhiều, với **ứng dụng chủ động validate** từ trước khi publish.
+**Rule:** for stability, keep messages well below maximum limits, with **proactive application validation** prior to publishing.
 
-## 4. Kích thước body thay đổi chi phí ở đâu?
+## 4. Where Does Larger Body Size Increase Cost?
 
-Khi body lớn hơn, một message có thể gây thêm việc ở nhiều tầng:
+As bodies grow, a single message adds work across many layers:
 
-1. **Producer serialization:** object → JSON/Avro/Protobuf, byte[] allocations và garbage collection.
-2. **Publisher networking:** nhiều bytes, nhiều TCP packets/AMQP frames, có thể tăng TLS encryption cost.
-3. **Broker ingest:** parse protocol, giữ dữ liệu trong bộ đệm/đường ghi và routing metadata.
-4. **Queue persistence:** ghi bytes và index; queue type quyết định storage path.
-5. **Replication:** quorum queue cần replicate logs/data tới members theo cơ chế đồng thuận.
-6. **Consumer delivery:** truyền bytes từ broker đến từng consumer của các queues được route.
-7. **Consumer deserialization:** parse body, allocate objects, tạo side effects; p99 có thể bị kéo dài.
-8. **Retry/redelivery:** cùng bytes có thể đi qua mạng và consumer nhiều lần.
+1. **Producer serialization:** object → JSON/Avro/Protobuf, `byte[]` allocations, and garbage collection.
+2. **Publisher networking:** more bytes, more TCP packets/AMQP frames, potentially higher TLS encryption cost.
+3. **Broker ingest:** protocol parsing, buffering/write path, and routing metadata.
+4. **Queue persistence:** writing bytes and indexes; queue type dictates the storage path.
+5. **Replication:** quorum queues replicate logs/data to members under consensus.
+6. **Consumer delivery:** transferring bytes from broker to every consumer of matched queues.
+7. **Consumer deserialization:** parsing bodies, allocating objects, creating side effects; p99 can stretch.
+8. **Retry/redelivery:** the same bytes may traverse the network and consumers multiple times.
 
 ```mermaid
 flowchart LR
@@ -150,17 +150,17 @@ flowchart LR
     H -.-> K
 ```
 
-Không có hệ số cố định “body tăng 4 lần → CPU tăng 4 lần”. JSON parsing, memory allocator, queue implementation, network link, disk cache, confirms và số queue nhận đều tác động. Tài liệu performance RabbitMQ khuyến nghị **đo tại workload thật**.
+There is no fixed multiplier like "4× body → 4× CPU". JSON parsing, memory allocators, queue implementations, network links, disk caches, confirms, and matched queue count all contribute. RabbitMQ performance docs recommend **measuring on your real workload**.
 
-### Không nhầm bytes mỗi message với messages mỗi giây
+### Do Not Confuse Bytes per Message with Messages per Second
 
-Một broker đạt 10.000 msg/s với body 200 bytes không có nghĩa cũng đạt 10.000 msg/s khi body 200 KiB. Tổng byte-rate đã tăng gần ba bậc độ lớn.
+A broker achieving 10,000 msg/s with 200-byte bodies will not necessarily achieve 10,000 msg/s with 200 KiB bodies. Total byte rate jumped by nearly three orders of magnitude.
 
-Ngược lại, body giảm 50% cũng không tự làm throughput tăng gấp đôi nếu nút thắt nằm ở số message/second, binding matching, per-queue process hoặc DB downstream.
+Conversely, cutting body size by 50% will not double throughput if the bottleneck is messages/second, binding matching, per-queue process limits, or downstream DBs.
 
-## 5. Capacity planning: quy đổi msg/s sang MiB/s
+## 5. Capacity Planning: Converting msg/s to MiB/s
 
-Một ước lượng **ingress payload**:
+Estimating **payload ingress**:
 
 ```text
 payload_ingress_bytes_per_second = publish_rate × avg_body_bytes
@@ -168,16 +168,16 @@ payload_ingress_bytes_per_second = publish_rate × avg_body_bytes
 payload_ingress_MiB_per_second =
     payload_ingress_bytes_per_second / 1,048,576
 
-Ví dụ:
+Example:
 rate = 1,000 messages/s
 avg_body = 65,536 bytes (64 KiB)
 
 ingress payload = 65,536,000 bytes/s = 62.5 MiB/s
 ```
 
-Đây chỉ là **payload ingress**, **chưa cộng** protocol headers, TLS/TCP, persistence, replication và queue deliveries.
+This is **payload ingress only**, **excluding** protocol headers, TLS/TCP, persistence, replication, and queue deliveries.
 
-Nếu một message đó được route tới **8 queues khác nhau**, lượng body được giao tới consumers, khi mỗi queue có một delivery thành công, có thể đạt tới:
+If that message routes to **8 distinct queues**, body bytes delivered to consumers—assuming one successful delivery per queue—can reach:
 
 ```text
 body_delivery_bytes_per_second
@@ -185,15 +185,15 @@ body_delivery_bytes_per_second
   = 524,288,000 bytes/s = 500 MiB/s
 ```
 
-Đây là **tổng bytes ở các đường gửi tới consumer**, không đồng nghĩa máy chủ có một NIC phải đẩy đúng 500 MiB/s: consumers có thể đặt trên nodes khác nhau, traffic không đồng thời, cache/shared storage có thể tối ưu nội bộ, backpressure làm giảm throughput thực.
+This is **aggregate bytes across consumer delivery paths**, not necessarily a single host NIC pushing 500 MiB/s: consumers can sit on different nodes, traffic may not overlap identically, caches/shared storage may optimize internally, or backpressure may reduce actual rate.
 
-### Vì sao nhân với số đích khớp, không phải số binding?
+### Why Multiply by Matched Destinations, Not Binding Count?
 
-Một exchange có 1.000 bindings không nhất thiết gửi 1.000 bản message. Ví dụ 1.000 bindings nhưng chỉ một queue khớp → tối đa một message copy logic tới queue đó trong một lần routing. Ngược lại, một fanout exchange chỉ có 20 bindings nhưng trỏ tới 20 queues → có 20 logical queue deliveries.
+An exchange with 1,000 bindings does not automatically emit 1,000 message copies. If 1,000 bindings match only one queue, routing yields at most one logical message copy to that queue. Conversely, a fanout exchange with just 20 bindings pointing to 20 queues yields 20 logical queue deliveries.
 
-Đây là điểm khác biệt quan trọng nhất để ước lượng **routing CPU** so với **storage/fanout load**.
+This distinction is fundamental when separating **routing CPU** from **storage/fanout load**.
 
-### Công thức budget nhiều lớp
+### Multi-Layer Budget Formulas
 
 ```text
 λ = logical publishes/s
@@ -209,44 +209,44 @@ Replication work:         depends on queue types, R_i, topology, versions
 Routing CPU:              depends on exchange type, bindings and match shape
 ```
 
-Không dùng `λ×B×Q×R` như **ước lượng chính xác về disk/network**. Classic queue message store có thể chia sẻ payload; quorum queues tạo logs/replicas và tối ưu lưu trữ theo implementation. Nhân này chỉ là **độ lớn rủi ro**, cần đo I/O trên nodes thật.
+Never treat `λ×B×Q×R` as an **exact disk or network forecast**. Classic queue message stores can share payloads; quorum queues write logs/replicas and optimize storage per implementation. Use this multiplication only as a **risk-magnitude bound**, and measure real I/O on nodes.
 
-## 6. Cùng 1.000 message/s, ba kiểu tải rất khác nhau
+## 6. Same 1,000 Messages/Second, Three Very Different Workloads
 
-| Kịch bản | Body | Headers (ước lượng) | Distinct destination queues | Chỉ riêng body ingress | Body delivery nếu mọi queue tiêu thụ |
+| Scenario | Body | Headers (Est.) | Distinct Destination Queues | Body Ingress Alone | Body Delivery If All Queues Consume |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| A: event gọn | 1 KiB | 100 B | 1 | ~0,98 MiB/s | ~0,98 MiB/s |
-| B: event giàu dữ liệu | 64 KiB | 2 KiB | 1 | 62,5 MiB/s | 62,5 MiB/s |
-| C: event lớn + fanout | 64 KiB | 2 KiB | 8 | 62,5 MiB/s | 500 MiB/s |
+| A: Lean event | 1 KiB | 100 B | 1 | ~0.98 MiB/s | ~0.98 MiB/s |
+| B: Rich event | 64 KiB | 2 KiB | 1 | 62.5 MiB/s | 62.5 MiB/s |
+| C: Large event + fanout | 64 KiB | 2 KiB | 8 | 62.5 MiB/s | 500 MiB/s |
 
-**Bảng là tính toán lý thuyết**, không phải kết quả benchmark. Còn thiếu protocol overhead, RabbitMQ persistence, confirms, transport encryption và retries. Nhưng nó cho thấy tại sao một thay đổi tưởng “chỉ bổ sung JSON fields và thêm integrations” có thể khiến hạ tầng quá tải.
+**Table values are theoretical calculations**, not benchmark results. Protocol overhead, RabbitMQ persistence, confirms, transport encryption, and retries are omitted. Yet it shows why a seemingly minor change—"just add JSON fields and more integrations"—can overwhelm infrastructure.
 
-Nếu SLA xử lý đòi đúng một giây nhưng **một queue** nhận nhiều bytes hơn consumer có thể đọc/parse, queue sẽ tích lũy. Tăng consumer count không giải quyết nếu broker/đĩa/mạng là nút thắt; phải đánh giá cả producer, broker và consumer.
+If processing SLAs demand one second while **one queue** receives more bytes than consumers can read/parse, that queue builds backlog. Adding consumers will not help if broker/disk/network is the bottleneck; evaluate producer, broker, and consumer together.
 
-## 7. Storage và memory: body lớn không có nghĩa mọi payload luôn nằm RAM
+## 7. Storage and Memory: Larger Bodies Do Not Mean Every Payload Sits in RAM
 
-RabbitMQ hiện đại có nhiều đường lưu trữ khác nhau:
+Modern RabbitMQ uses distinct storage paths:
 
-| Queue type | Điểm cần hiểu | Liên hệ với body size |
+| Queue Type | Key Point | Relationship to Body Size |
 | --- | --- | --- |
-| **Classic queue v2** | Có queue index và message store; messages được đưa xuống disk chủ động | Message nhỏ/lớn có thể chọn storage path khác; headers cũng tham gia xác định kích thước |
-| **Quorum queue** | Replicated log theo Raft, majority confirm | Body lớn làm tăng replication/disk I/O và thường giảm throughput |
-| **Stream** | Append-only log, retention theo segment, người đọc theo offset | Data size ảnh hưởng disk/network; retention/replay khác queue thông thường |
+| **Classic queue v2** | Uses queue index and message stores; writes messages proactively to disk | Small/large messages can take different storage paths; headers also contribute to total size |
+| **Quorum queue** | Raft replicated log, majority confirms | Larger bodies raise replication/disk I/O and typically lower throughput |
+| **Stream** | Append-only log, segment retention, offset readers | Data size drives disk/network; retention/replay semantics differ from work queues |
 
-Tài liệu RabbitMQ classic queues nêu ngưỡng nhúng message vào queue index mặc định khoảng **4 KiB**, xét theo **kích thước message bao gồm headers** và các điều kiện storage liên quan. Điều này khiến một message có body 3,8 KiB nhưng headers lớn có thể được lưu theo đường khác với message nhỏ hơn chỉ một chút. **Không** tự giả định bước nhảy throughput chính xác ở 4096 bytes trong mọi version/workload.
+RabbitMQ classic queue documentation cites a default embedded-in-index threshold around **4 KiB**, evaluated on **message size including headers** and related storage conditions. Consequently, a 3.8 KiB body with large headers may follow a different path than a slightly smaller message. **Do not** assume an exact throughput cliff at 4096 bytes across every version/workload.
 
-RabbitMQ cũng phân biệt:
+RabbitMQ also separates:
 
 - **Message payload memory**.
-- **Metadata trong queue process**.
+- **Metadata in queue processes**.
 - **TCP/client buffers**.
 - **Erlang process/allocator memory**.
 - **OS page cache**.
 - **On-disk queue/index/log bytes**.
 
-Một message nhỏ vẫn có metadata overhead đáng kể; vì vậy 10 triệu messages 100 bytes không nhất thiết dùng RAM ít chỉ vì tổng body khoảng 1 GiB. Một message lớn có thể nhanh chóng chiếm disk và network dù chỉ có vài nghìn messages.
+Even tiny messages carry notable metadata overhead; 10 million 100-byte messages do not necessarily use negligible RAM just because total body size is ~1 GiB. Conversely, large messages rapidly exhaust disk and network even at just a few thousand messages.
 
-### Điều cần đo
+### What to Measure
 
 ```text
 message_bytes / message_bytes_ready / message_bytes_unacknowledged
@@ -258,11 +258,11 @@ GC pause and JVM heap on producer/consumer
 quorum queue replica online count and confirm latency
 ```
 
-Tên metric chính xác khác theo RabbitMQ version/exporter endpoint; xác minh đầu ra thực thay vì suy từ bảng.
+Exact metric names vary by RabbitMQ version and exporter endpoint; verify real output rather than assuming table labels.
 
-## 8. Backlog theo bytes quan trọng hơn chỉ theo số messages
+## 8. Byte-Based Backlog Matters More Than Message Count Alone
 
-Hai queues đều có 20.000 messages:
+Two queues both contain 20,000 messages:
 
 ```text
 Queue A:
@@ -274,26 +274,26 @@ Queue B:
   payload backlog ≈ 10,485,760,000 B ≈ 9.77 GiB
 ```
 
-Chúng có cùng `messages_ready`, nhưng khác xa về disk pressure, network drain time và thời gian parse trên consumers. Dung lượng thực lưu có thể khác ví dụ vì headers, metadata, message store, queue type, replication và message age.
+They have identical `messages_ready`, yet vastly different disk pressure, network drain times, and consumer parse times. Actual stored footprints also vary due to headers, metadata, message stores, queue types, replication, and message age.
 
-### Ước lượng thời gian drain
+### Estimating Drain Time
 
-Giả sử hàng đợi B backlog 10 GiB payload và tốc độ xử lý hữu ích bị giới hạn bởi network **40 MiB/s**, không có messages mới:
+Suppose Queue B holds a 10 GiB payload backlog and useful drain speed is network-limited to **40 MiB/s**, with zero new arrivals:
 
 ```text
 minimum payload drain time ≈ 10 × 1024 MiB / 40 MiB/s
                            ≈ 256 seconds
 ```
 
-Thực tế còn ACK/confirm, DB, retry, TLS, scheduler và biến động traffic. Nếu arrivals vẫn vượt completions, backlog không giảm bền vững dù server có nhiều consumers.
+In practice, ACKs/confirms, DB work, retries, TLS, scheduling, and traffic fluctuations add more time. If arrivals continue exceeding completions, backlog will not drain sustainably regardless of consumer count.
 
-**Đặt alert theo bytes, backlog age và SLO**, không chỉ queue length. Queue 1.000 message với body 5 MiB thường đáng lo hơn queue 10.000 message 200 bytes khi broker sắp hết disk.
+**Alert on bytes, backlog age, and SLOs**, not queue length alone. A queue with 1,000 5-MiB messages is usually far more urgent than 10,000 200-byte messages when a broker nears disk limits.
 
-## 9. Giới hạn body ở producer để tránh lỗi tại broker
+## 9. Capping Body Size at the Producer to Prevent Broker Errors
 
-`max_message_size` là **guardrail ở RabbitMQ**. Ứng dụng nên có **business limit thấp hơn**, phù hợp contract và SLA.
+`max_message_size` is a **RabbitMQ-side guardrail**. Applications should enforce a **lower business limit** matching contracts and SLAs.
 
-Ví dụ Java:
+Java example:
 
 ```java
 package com.example.messaging;
@@ -321,19 +321,19 @@ public final class PayloadGuard {
 }
 ```
 
-**Tính theo UTF-8 bytes**, không dùng `json.length()` làm kích thước mạng. Một chuỗi tiếng Việt hoặc emoji có số bytes khác số Java `char`.
+**Measure UTF-8 bytes**, never `json.length()`, as network size. Vietnamese text or emojis have different byte counts from Java `char` counts.
 
-Nếu source data không tin cậy, kiểm tra payload **trước** khi serialize thành object quá lớn khi khả thi, đồng thời giữ giới hạn ở HTTP request/DB layer. Không log toàn bộ body của message vi phạm ngưỡng vì có thể chứa PII/credentials.
+With untrusted source data, check payload size **before** serializing giant objects where feasible, and enforce limits at HTTP request/DB layers as well. Never log the full body of an oversized message, as it may contain PII or credentials.
 
-### Tối ưu code không được làm mất tính đúng đắn
+### Code Optimization Must Preserve Correctness
 
-Không cắt JSON ở byte thứ 262.144 để broker chấp nhận: JSON có thể không hợp lệ hoặc bị mất business fields. Hãy **reject có mã lỗi rõ**, chia aggregate thành events hợp lý hoặc dùng pointer tới blob object storage.
+Never truncate JSON at byte 262,144 just to make the broker accept it: truncated JSON becomes invalid or loses business fields. **Reject with a clear error code**, split aggregates into well-scoped events, or use a pointer to object storage.
 
-## 10. Khi nào gửi reference thay vì nhúng body lớn?
+## 10. When to Send a Reference Instead of Embedding a Large Body
 
-Một anti-pattern là đẩy ảnh, file PDF, báo cáo nhiều MB hoặc bản snapshot database vào RabbitMQ như một message event.
+An anti-pattern is pushing images, PDFs, multi-MB reports, or database snapshots directly into RabbitMQ as event messages.
 
-Mô hình **Claim Check / Payload Reference**:
+The **Claim Check / Payload Reference** pattern:
 
 ```mermaid
 sequenceDiagram
@@ -351,36 +351,36 @@ sequenceDiagram
     C-->>R: ACK only after successful processing
 ```
 
-Ưu điểm:
+Pros:
 
-- RabbitMQ truyền event metadata gọn, giảm body bytes và fanout amplification.
-- Blob có storage/retention tối ưu, có thể tải trực tiếp về consumer.
-- Message chỉ tham chiếu object key/checksum/size/content type.
+- RabbitMQ carries lean event metadata, cutting body bytes and fanout amplification.
+- Blobs use storage/retention optimized for large objects, fetched directly by consumers.
+- Messages carry only object key/checksum/size/content type.
 
-Nhược điểm phải giải quyết:
+Cons that must be engineered:
 
-- **Lifecycle nhất quán**: object phải tồn tại trước khi event được publish; nếu publish thất bại, cần cleanup orphan blobs.
-- **Quyền đọc**: consumer cần least-privilege IAM; không đưa signed URL dài hạn, token hoặc secret trong event.
-- **Retention**: object phải sống đủ lâu cho retry/DLQ/replay và incident recovery.
-- **Checksum/content integrity**: không tin dữ liệu thay đổi ngoài ý muốn.
-- **Idempotency**: cùng event ID/object key bị redeliver phải không tạo side effect trùng.
-- **Availability**: nếu object storage outage, message có thể được retry theo bounded policy.
+- **Consistent lifecycle:** the object must exist before publishing the event; if publishing fails, clean up orphan blobs.
+- **Read authorization:** consumers need least-privilege IAM; avoid embedding long-lived signed URLs, tokens, or secrets in events.
+- **Retention:** objects must outlive retries, DLQs, replays, and incident recovery.
+- **Checksum/content integrity:** never trust data against unexpected modification.
+- **Idempotency:** redelivering the same event ID/object key must not duplicate side effects.
+- **Availability:** if object storage is unavailable, retry messages under a bounded policy.
 
-Không coi cách tham chiếu blob là lựa chọn mặc định cho mọi event 10 KiB; HTTP fetch per message cũng có overhead. Benchmark cả hai phương án theo traffic thật.
+Do not default to blob references for every 10 KiB event; per-message HTTP fetches also add overhead. Benchmark both approaches under real traffic.
 
-## 11. Compression giúp giảm network nhưng tăng CPU và latency
+## 11. Compression Cuts Network Bytes at the Cost of CPU and Latency
 
-Compression `gzip`, `zstd` hoặc định dạng nhị phân có thể giảm kích thước body với JSON/XML lặp nhiều. Nhưng:
+Compression (`gzip`, `zstd`, or binary formats) can shrink repetitive JSON/XML bodies. However:
 
-- Producer phải nén, consumer phải giải nén.
-- Tốn CPU, allocations, latency; small messages có thể **to hơn** sau khi nén.
-- Dữ liệu đã nén/encrypted (JPEG, ZIP, protobuf nén, ciphertext) có thể ít lợi ích.
-- RabbitMQ thường **không tự động giải nén body** khi route; message vẫn là bytes.
-- Consumer nào không biết `content_encoding` có thể không deserialize được.
-- Cần giới hạn **decompressed size** để tránh zip bomb khi dữ liệu đầu vào không tin cậy.
-- Ghi metric **raw bytes, compressed bytes và compression ratio** thay vì chỉ throughput msg/s.
+- Producers spend CPU compressing, consumers spend CPU decompressing.
+- Allocates memory and adds latency; tiny messages can actually grow **larger** when compressed.
+- Already compressed/encrypted payloads (JPEG, ZIP, compressed protobuf, ciphertext) gain little.
+- RabbitMQ normally **does not decompress bodies** during routing; messages remain opaque bytes.
+- Consumers unaware of `content_encoding` will fail deserialization.
+- Enforce a **decompressed size cap** to guard against zip bombs from untrusted inputs.
+- Track **raw bytes, compressed bytes, and compression ratio** alongside msg/s throughput.
 
-### Java producer nén body khi có lợi
+### Java Producer Compressing Bodies When Beneficial
 
 ```java
 package com.example.messaging;
@@ -423,8 +423,8 @@ public final class CompressedPublisher {
                 .headers(Map.of("schema-version", 1))
                 .build();
 
-        // Exchange và binding đã được platform provision.
-        // Channel phải có confirmSelect() và caller xử lý confirms.
+        // Exchange and bindings are platform-provisioned.
+        // Channel must have confirmSelect() and caller must handle confirms.
         channel.basicPublish(exchange, routingKey, true, props, wireBody);
     }
 
@@ -432,17 +432,17 @@ public final class CompressedPublisher {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Snippet chỉ minh họa **encoding contract**, không cung cấp confirm/return listener, authentication/TLS hay retry. Production phải xử lý confirm, mandatory return và outbox.
-- `contentEncoding="gzip"` ở đây là quy ước mà **consumer phải hỗ trợ**; nếu consumer Java JSON converter nhận compressed bytes mà không giải nén, có thể lỗi deserialize.
-- Với compressed payload, phải có giới hạn compressed **và** uncompressed size; ví dụ mã nén bên trên không tự đặt giới hạn ở consumer.
-- Có thể thiết kế `content_encoding="gzip"` cùng `content_type="application/json"` nhưng cần thống nhất ý nghĩa charset với consumer (sau giải nén là UTF-8).
-- Với throughput cao, nên dùng benchmark để chọn threshold/cấp độ nén; không copy ngưỡng 4 KiB/85% như chuẩn chung.
+- This snippet illustrates only the **encoding contract**; it omits confirm/return listeners, auth/TLS, and retries. Production must handle confirms, mandatory returns, and outbox.
+- `contentEncoding="gzip"` is a convention **consumers must support**; a Java JSON converter receiving gzipped bytes without decompressing will fail deserialization.
+- Compressed payloads require limits on both compressed **and** uncompressed sizes; the snippet above does not enforce consumer-side limits.
+- Using `content_encoding="gzip"` with `content_type="application/json"` works, provided both sides agree on post-decompression charset (UTF-8).
+- At high throughput, benchmark to pick thresholds and compression levels; do not copy 4 KiB / 85% as a universal rule.
 
-## 12. Header không miễn phí: chúng là bytes và metadata
+## 12. Headers Are Not Free: They Are Bytes and Metadata
 
-Một message có thể mang AMQP properties chuẩn và `headers`:
+A message can carry standard AMQP properties and `headers`:
 
 ```json
 {
@@ -458,77 +458,77 @@ Một message có thể mang AMQP properties chuẩn và `headers`:
 }
 ```
 
-JSON trên chỉ là **hình minh họa** cho properties; trên dây các trường được mã hóa theo giao thức AMQP, không phải nguyên JSON object như vậy.
+This JSON is an **illustration** of properties; on the wire, fields use AMQP binary encoding, not a literal JSON object.
 
-Mỗi header entry có:
+Every header entry incurs:
 
-- Tên key và thông tin type.
-- Giá trị encoded theo AMQP field table.
-- Với chuỗi, độ dài bytes theo encoding/field representation.
-- Có thể có nested table/array, làm parse/copy/traversal tốn thêm.
-- Overhead nội bộ khi RabbitMQ chuyển đổi và lưu metadata.
+- Key name and type tag.
+- Value encoded per AMQP field table rules.
+- For strings, byte length per field representation.
+- Possible nested tables/arrays, adding parse/copy/traversal cost.
+- Internal broker overhead when converting and storing metadata.
 
-Vì vậy “50 headers, mỗi header 100 ký tự” **không chỉ thêm 5.000 bytes**: còn có key lengths, type/length overhead và copies. Số bytes chính xác phải **đo encoded AMQP frame size**, không cộng chiều dài string một cách đơn giản.
+Thus "50 headers of 100 chars each" adds **more than 5,000 bytes**: key lengths, type/length tags, and copies add up. Exact size must be **measured via encoded AMQP frame bytes**, not by summing string lengths.
 
-### Header count và header bytes cần đo riêng
+### Measure Header Count and Header Bytes Separately
 
-| Kịch bản | Số header entries | Kích thước giá trị | Vấn đề nổi bật |
+| Scenario | Header Entries | Value Size | Primary Issue |
 | --- | ---: | ---: | --- |
-| A | 3 | 16–40 B | Chi phí ít, thường hợp lý |
-| B | 30 | 32–128 B | Metadata bytes tăng, dễ phải parse nhiều |
-| C | 100 | 500 B | Header table lớn, memory/network overhead |
-| D | 10 | Mỗi value 20 KiB | Số entries ít nhưng metadata bytes rất lớn |
-| E | 20 | Có nested maps/arrays | Chi phí decode/traversal và compatibility cao |
+| A | 3 | 16–40 B | Low cost, generally reasonable |
+| B | 30 | 32–128 B | Metadata bytes grow, more parsing work |
+| C | 100 | 500 B | Large header table, memory/network overhead |
+| D | 10 | 20 KiB per value | Few entries, yet huge metadata bytes |
+| E | 20 | Nested maps/arrays | High decode/traversal cost and compatibility issues |
 
-Giá trị trên chỉ để tạo workload benchmark. Không khuyến nghị các trường hợp C–E trong production. **Body nhỏ không bảo đảm message nhỏ** khi field table và properties lớn.
+These scenarios are solely for building benchmark cases; C–E are not recommended for production. **A small body does not guarantee a small message** when field tables and properties bloat.
 
-## 13. Basic properties khác custom headers
+## 13. Basic Properties vs. Custom Headers
 
-RabbitMQ/AMQP 0-9-1 có các standard properties như:
+RabbitMQ/AMQP 0-9-1 defines standard properties:
 
-| Standard property | Mục đích |
+| Standard Property | Purpose |
 | --- | --- |
-| `contentType` | Phân biệt JSON, Protobuf, Avro... |
-| `contentEncoding` | Ghi encoding/compression contract |
-| `deliveryMode` | Message persistence semantics trong queue type tương ứng |
-| `priority` | Ưu tiên khi queue có hỗ trợ |
-| `correlationId` | Tương quan request/reply hoặc tracing theo contract |
+| `contentType` | Distinguish JSON, Protobuf, Avro, etc. |
+| `contentEncoding` | Document encoding/compression contract |
+| `deliveryMode` | Persistence semantics for the target queue type |
+| `priority` | Message priority when supported by the queue |
+| `correlationId` | Correlate request/reply or tracing per contract |
 | `replyTo` | RPC reply destination |
-| `expiration` | TTL per message |
-| `messageId` | Stable ID khi ứng dụng định nghĩa |
-| `timestamp` | Thời điểm tạo theo contract |
-| `type` | Loại event |
+| `expiration` | Per-message TTL |
+| `messageId` | Stable ID when defined by application |
+| `timestamp` | Creation timestamp per contract |
+| `type` | Event type |
 | `headers` | Custom key/value table |
 
-**Không lặp không cần thiết** cùng một thông tin trong body, `messageId`, routing key, `type` và custom header `event_type`. Sự lặp làm message lớn hơn và mở đường cho metadata bất nhất.
+**Avoid needlessly duplicating** the same field in the body, `messageId`, routing key, `type`, and a custom `event_type` header. Duplication inflates messages and invites inconsistent metadata.
 
-Ví dụ cùng một `eventId` có thể xuất hiện trong envelope JSON để consumer portable, và trong AMQP `messageId` phục vụ tracing/dedup. Điều đó có thể hợp lý; nhưng cần một **nguồn chuẩn** và validation để không có hai ID khác nhau.
+Putting `eventId` in both a JSON envelope (for portable consumers) and AMQP `messageId` (for tracing/dedup) can be sensible, provided there is a **single source of truth** and validation so they never diverge.
 
-### Tính tương thích type
+### Type Compatibility
 
-AMQP headers hỗ trợ nhiều kiểu field table, không chỉ JSON strings. Khi producer Java dùng `Long`, `Integer`, `Boolean`, `byte[]` hoặc nested table, consumer khác ngôn ngữ/plugin có thể diễn giải type khác. Ví dụ routing trên headers exchange kiểm tra **cả tên và giá trị phù hợp**, nên kiểu dữ liệu ảnh hưởng matching.
+AMQP headers support rich field-table types, not just JSON strings. When a Java producer sends `Long`, `Integer`, `Boolean`, `byte[]`, or nested tables, consumers in other languages or plugins may decode types differently. Headers exchange matching checks **both name and value**, so types affect routing.
 
-Để tương thích rộng, ưu tiên metadata đơn giản, rõ schema; không gửi object Java tùy ý như một header rồi hy vọng serialization tương thích giữa mọi client.
+For broad interoperability, favor simple, schema-defined metadata; never stuff arbitrary Java objects into headers hoping all clients deserialize them compatibly.
 
-## 14. Headers exchange và routing bằng header values
+## 14. Headers Exchange and Routing on Header Values
 
-Các loại exchange trong RabbitMQ:
+Exchange types in RabbitMQ:
 
-| Exchange | Dùng gì để route? | Hệ quả hiệu năng thường gặp |
+| Exchange | Routing Input | Common Performance Profile |
 | --- | --- | --- |
-| `direct` | Routing key khớp chính xác | Lookup tương đối đơn giản với keys ổn định |
-| `topic` | Routing key theo pattern `*` và `#` | Chi phí phụ thuộc cấu trúc pattern/index |
-| `fanout` | Route đến mọi bound destinations | Chi phí chủ yếu theo số đích thực tế |
-| `headers` | So sánh message headers với binding arguments | Parse/match nhiều thuộc tính có thể tốn CPU |
-| Exchange-to-exchange | Chuyển routing qua graph bindings | Cần tính graph routes và đích cuối |
+| `direct` | Exact routing key match | Relatively simple lookup for stable keys |
+| `topic` | Pattern routing key with `*` and `#` | Cost depends on pattern/index structure |
+| `fanout` | Routes to all bound destinations | Cost driven mainly by destination count |
+| `headers` | Matches message headers against binding arguments | Parsing/matching many attributes can consume CPU |
+| Exchange-to-exchange | Routes across a binding graph | Must evaluate graph paths and final destinations |
 
-Headers exchange dùng binding arguments có `x-match`:
+Headers exchanges use binding arguments with `x-match`:
 
-- `x-match=all`: các điều kiện header được khai báo đều phải khớp (AND).
-- `x-match=any`: ít nhất một điều kiện phải khớp (OR).
-- Routing key của `basic.publish` **không được dùng** trong matching của headers exchange.
+- `x-match=all`: all declared header conditions must match (AND).
+- `x-match=any`: at least one condition must match (OR).
+- The `routingKey` in `basic.publish` is **ignored** by headers exchanges.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -539,9 +539,9 @@ flowchart LR
     X --> Q2[(Q2)]
 ```
 
-Trong ví dụ, **cả Q1 và Q2 khớp**: Q1 khớp cả hai điều kiện; Q2 khớp một điều kiện `tier=gold`.
+Here **both Q1 and Q2 match**: Q1 satisfies both conditions; Q2 satisfies `tier=gold`.
 
-### Cấu hình Java cho headers exchange
+### Java Configuration for a Headers Exchange
 
 ```java
 package com.example.messaging;
@@ -568,55 +568,55 @@ public final class HeaderRoutingTopology {
 }
 ```
 
-**Đây là ví dụ topology lab**: không nên để ứng dụng có quyền `configure` tự tạo hàng nghìn queue/binding động trong production nếu platform chịu trách nhiệm topology. Cần thống nhất `Map` key/value types giữa binding và message headers.
+**This is a lab topology example:** do not give runtime applications broad `configure` permissions to dynamically spawn thousands of queues/bindings in production if a platform team owns topology. Ensure `Map` key/value types align between bindings and message headers.
 
-### Vì sao headers exchange có thể đắt?
+### Why Can a Headers Exchange Be Expensive?
 
-Khi có nhiều bindings với nhiều điều kiện, broker phải quyết định binding nào match trên cơ sở key/value. **Không được khẳng định thuật toán luôn O(N×H)**: RabbitMQ và các plugins có thể dùng index/optimization tùy exchange type/version. Nhưng về mặt workload, càng nhiều điều kiện/giá trị phức tạp càng có nhiều công việc để decode/match và giữ routing metadata.
+With many bindings and conditions, the broker must evaluate key/value matches across bindings. **Do not assert that the algorithm is always O(N×H):** RabbitMQ and plugins can use indexes/optimizations depending on exchange type and version. Work-wise, however, more conditions and complex values add decoding, matching, and routing metadata overhead.
 
-Nếu bài toán chỉ cần routing `order.created` hoặc `region.asia.orders.created`, `direct`/`topic` thường dễ tối ưu, dễ quan sát và phù hợp hơn headers exchange với nhiều điều kiện không cần thiết.
+If routing only needs `order.created` or `region.asia.orders.created`, `direct`/`topic` exchanges are usually simpler to optimize, observe, and reason about than headers exchanges packed with unnecessary rules.
 
-## 15. Headers phình to do tracing, retry và dead-letter
+## 15. Header Bloat from Tracing, Retries, and Dead-Lettering
 
-Không phải mọi header đều do ứng dụng thêm một lần rồi giữ nguyên.
+Not every header is added once by the application and left unchanged.
 
-### Distributed tracing baggage
+### Distributed Tracing Baggage
 
-`traceparent` thường nhỏ và có cấu trúc cố định; nhưng **baggage** hoặc custom propagation có thể kéo theo nhiều thuộc tính không giới hạn nếu không có policy.
+`traceparent` is small and fixed-format; however, **baggage** or custom propagation can carry unbounded attributes without strict policies.
 
-Không truyền:
+Never pass:
 
-- Authorization bearer tokens, API keys, cookies hoặc password.
-- Nội dung PII trong baggage không được phê duyệt.
-- Stack trace nguyên văn, HTTP request headers không lọc.
-- Cả một object JSON lớn trong một header tên `context`.
+- Authorization bearer tokens, API keys, cookies, or passwords.
+- Unapproved PII inside baggage.
+- Raw stack traces or unfiltered HTTP request headers.
+- An entire large JSON object stuffed into a header named `context`.
 
-Thay vào đó, gửi **trace ID/span context chuẩn**, business event ID và một tập headers đã allowlist. Logs/traces có thể chứa thông tin chi tiết theo hệ thống quan sát có retention/ACL thích hợp.
+Instead, send **standard trace ID/span context**, a business event ID, and an allowlisted header set. Detailed diagnostic context belongs in logs/traces governed by proper retention and ACLs.
 
-### Retry và dead-letter headers
+### Retry and Dead-Letter Headers
 
-RabbitMQ có thể thêm metadata như `x-death` khi dead-letter. Một message đi qua nhiều queues/reasons có thể có nhiều entries. Cần hiểu các entries có cơ chế gộp theo queue/reason và version, **không** tự giả định mỗi lần retry thêm một chuỗi vô hạn.
+RabbitMQ may attach metadata such as `x-death` when dead-lettering. Messages passing through multiple queues/reasons can accumulate entries. Note that entries are aggregated by queue/reason depending on version—do **not** assume every retry appends an unbounded string.
 
-Nếu ứng dụng tự thêm `x-retry-count` hoặc `retry-history` dưới dạng mảng lớn, metadata có thể tăng đáng kể qua nhiều lần chuyển. Tốt hơn:
+If an app adds custom `x-retry-count` or `retry-history` arrays, metadata can balloon across hops. Better practices:
 
-- Dùng retry strategy có giới hạn attempts.
-- Giữ retry count ở định dạng nhỏ và ổn định, khi thích hợp.
-- Không lưu full stack trace hay full lịch sử attempts trong headers.
-- Đặt chi tiết lỗi vào log/tracing và DLQ error store riêng.
-- Định nghĩa chính sách ai được sửa/đọc header nguồn, vì message producer có thể không đáng tin cậy.
+- Use a retry strategy with bounded attempts.
+- Store retry count in a compact, stable format when needed.
+- Never place full stack traces or full attempt histories inside headers.
+- Write error details to logs/traces or a separate DLQ error store.
+- Define who may read/write source headers, since message producers may be untrusted.
 
-**Không dựa vào một custom retry header dễ sửa làm cơ chế bảo mật.** Consumer phải validate và xử lý poison messages bằng policy đáng tin cậy.
+**Never rely on an easily spoofed custom retry header as a security control.** Consumers must validate inputs and handle poison messages via trusted policies.
 
-## 16. Binding là dữ liệu topology, không phải field của message
+## 16. Bindings Are Topology Data, Not Message Fields
 
-Một binding có:
+A binding defines:
 
 1. Source exchange.
 2. Destination queue/stream/exchange.
-3. Routing/binding key khi exchange type sử dụng.
+3. Routing/binding key (when used by the exchange type).
 4. Optional binding arguments.
 
-Ví dụ:
+Example:
 
 ```text
 Exchange orders.topic, type=topic
@@ -626,41 +626,41 @@ Exchange orders.topic, type=topic
   orders.created        -> queue analytics.q
 ```
 
-Đối với publish có routing key `orders.created`, cả bốn queues có thể được chọn, vì các patterns trên đều khớp.
+For a publish with routing key `orders.created`, all four queues can match because every pattern matches.
 
-**Lưu ý:** Binding key của topic exchange có wildcard:
+**Note:** Topic exchange binding keys use wildcards:
 
-- `*` khớp **đúng một** segment phân tách bằng dấu chấm.
-- `#` khớp **0 hoặc nhiều** segments.
-- `orders.*` không khớp `orders.created.v2`, còn `orders.#` có thể khớp.
+- `*` matches **exactly one** dot-delimited word.
+- `#` matches **zero or more** words.
+- `orders.*` does not match `orders.created.v2`, whereas `orders.#` matches it.
 
-Đừng nhầm RabbitMQ topic wildcard với regular expression; `^orders[.].*$` không phải pattern topic exchange chuẩn.
+Do not confuse RabbitMQ topic wildcards with regular expressions; `^orders[.].*$` is not a valid topic exchange pattern.
 
-### Binding count ảnh hưởng hiệu năng theo ít nhất ba cách
+### Binding Count Affects Performance in at Least Three Ways
 
-- **Routing decision cost:** phải tìm ra những bindings match.
-- **Metadata/config cost:** lưu và phân phối topology state, xử lý khai báo/xóa bindings.
-- **Fanout destinations:** có bao nhiêu queues thực sự nhận message, dẫn tới persistence và delivery.
+- **Routing decision cost:** finding which bindings match.
+- **Metadata/config cost:** storing and replicating topology state, handling bind/unbind operations.
+- **Fanout destinations:** how many queues actually receive the message, driving persistence and deliveries.
 
-Một benchmark chỉ thay số binding nhưng đồng thời thay số queue đích là **không thể xác định rõ** phần chậm do routing CPU hay do 100 queue phải lưu dữ liệu.
+A benchmark that raises binding count while simultaneously increasing destination queues **cannot distinguish** routing CPU cost from 100 queues writing messages to disk.
 
-## 17. Số bindings lớn khác số queue nhận lớn
+## 17. Many Bindings Differs from Many Matched Queues
 
-So sánh ba topology:
+Compare five topologies:
 
-| Case | Binding rules | Distinct queues matched per publish | Chi phí dễ nổi bật |
+| Case | Binding Rules | Distinct Queues Matched per Publish | Dominant Cost Likely Exposed |
 | --- | ---: | ---: | --- |
-| A | 1 | 1 | Baseline đơn giản |
-| B | 1.000 | 1 | Topology/routing matching, metadata và binding churn |
-| C | 10 | 10 | Fanout, queue ingress và consumer delivery |
-| D | 1.000 | 100 | Cả routing + fanout/storage |
-| E | 1.000 | 0 | Matching/unroutable handling; không có queue ingress |
+| A | 1 | 1 | Simple baseline |
+| B | 1,000 | 1 | Topology/routing matching, metadata, and binding churn |
+| C | 10 | 10 | Fanout, queue ingress, and consumer delivery |
+| D | 1,000 | 100 | Both routing + fanout/storage |
+| E | 1,000 | 0 | Matching/unroutable handling; zero queue ingress |
 
-**Không giả định Case B luôn chậm hơn C**: tùy exchange implementation, patterns, cache, message sizes, queue types và hardware. Mục tiêu của bảng là tách các biến độc lập trước khi benchmark.
+**Do not assume Case B is always slower than C:** it depends on exchange implementation, patterns, caching, message sizes, queue types, and hardware. The table separates independent variables before benchmarking.
 
-Một message có thể match **nhiều bindings cùng dẫn tới một queue**; RabbitMQ routing không bắt một queue nhận một bản copy cho mỗi binding đó trong cùng một publish. Đối với exchange-to-exchange topology, RabbitMQ cũng tránh gửi nhiều bản tới cùng queue trong một lần routing graph theo semantics chính thức.
+One message can match **multiple bindings leading to the same queue**; RabbitMQ routing deduplicates so the queue does not receive one copy per matching binding on a single publish. Across exchange-to-exchange topologies, RabbitMQ similarly avoids delivering duplicates to the same queue within one routing graph evaluation per official semantics.
 
-### Đồ thị routing
+### Routing Graph
 
 ```mermaid
 flowchart TD
@@ -672,19 +672,19 @@ flowchart TD
     NOTE[Distinct destinations: A, B, C] -.-> X
 ```
 
-Kết luận: **4 binding paths không có nghĩa queue A nhận 2 messages**. Message có thể có 3 logical queue destinations. Việc publisher tự publish event hai lần là câu chuyện khác: broker có thể nhận hai logical publishes và queue nhận hai copies.
+Conclusion: **4 matching binding paths does not mean queue A receives 2 messages**. The publish yields 3 logical queue destinations. By contrast, a publisher publishing the event twice results in two logical publishes and two copies in the queue.
 
-## 18. Exchange types và hiệu quả routing
+## 18. Exchange Types and Routing Efficiency
 
 ### Direct
 
-Direct exchange dùng so khớp chính xác routing key, phù hợp việc định tuyến tới một hoặc vài queues được định danh rõ. Ví dụ `orders.created` → `billing.q` và `analytics.q`.
+Direct exchanges match routing keys exactly, suited for routing to one or a few named queues—for example, `orders.created` → `billing.q` and `analytics.q`.
 
-Không nên có hàng triệu routing keys động nếu tạo binding mới cho từng request/user. Thay vì per-request queue, thường nên dùng một routing hierarchy ổn định và consumer lọc/partition theo key trong business layer khi phù hợp.
+Avoid millions of dynamic routing keys that create a fresh binding per request or user. Rather than per-request queues, use a stable routing hierarchy and filter/partition by key in the business layer when appropriate.
 
 ### Topic
 
-Topic exchange linh hoạt, dùng pattern:
+Topic exchanges use pattern matching:
 
 ```text
 orders.*          -> audit.q
@@ -693,29 +693,29 @@ regions.asia.#    -> reporting-asia.q
 regions.*.orders  -> reporting-orders.q
 ```
 
-**Pattern shape** quan trọng: wildcard rộng có thể match nhiều hơn dự kiến và tăng fanout. Ví dụ một binding `#` match mọi routing key, tương tự fanout cho destination đó. Khi có hàng nghìn distinct binding patterns, benchmark cần kiểm soát cả độ sâu segment và wildcard distribution.
+**Pattern shape** matters: broad wildcards can match more than intended and expand fanout. A `#` binding matches every routing key, acting like fanout for that destination. With thousands of distinct patterns, benchmarks must control both segment depth and wildcard distribution.
 
 ### Fanout
 
-Fanout exchange bỏ qua routing key, đưa message tới mọi bound queue/stream/exchange. Nó không cần so khớp routing key phức tạp, nhưng số destinations lớn có thể làm persistence/replication và delivery lớn.
+Fanout exchanges ignore routing keys and route to every bound queue/stream/exchange. They skip key matching yet still incur persistence, replication, and delivery across all destinations.
 
-Với 100 độc lập consumer groups cần mỗi nhóm một bản event, fanout có thể đúng nghiệp vụ; **chi phí băng thông không biến mất** chỉ nhờ chọn fanout.
+If 100 independent consumer groups each need a copy, fanout may match requirements; **bandwidth cost does not vanish** just by picking fanout.
 
 ### Headers
 
-Headers exchange so sánh application properties theo header keys/values. Để chứng minh lựa chọn headers đáng giá, hãy benchmark:
+Headers exchanges match application properties by header keys/values. To verify whether headers routing justifies its cost, benchmark:
 
-1. Cùng body/header bytes.
-2. Cùng số distinct destination queues.
-3. Cùng publish rate.
-4. Một topology dùng headers matching, một topology dùng topic/direct.
-5. Đo CPU routing, confirm latency và throughput.
+1. Identical body/header bytes.
+2. Identical distinct destination queue count.
+3. Identical publish rate.
+4. One topology using headers matching vs. one using topic/direct.
+5. Measure routing CPU, confirm latency, and throughput.
 
-Không tuyên bố một exchange type luôn nhanh nhất trong mọi RabbitMQ version.
+Never claim one exchange type is universally fastest across every RabbitMQ version.
 
-## 19. Exchange-to-exchange bindings, duplicate paths và topology churn
+## 19. Exchange-to-Exchange Bindings, Duplicate Paths, and Topology Churn
 
-RabbitMQ cho phép binding từ exchange sang exchange. Một publish có thể đi qua đồ thị routing:
+RabbitMQ supports binding exchanges to exchanges. One publish can traverse a routing graph:
 
 ```mermaid
 flowchart LR
@@ -727,27 +727,27 @@ flowchart LR
     B -.-> Q2
 ```
 
-RabbitMQ xử lý exchange-to-exchange routing như **một lần routing qua tổng graph**, không nhất thiết tạo ra một AMQP publish mới ở từng exchange. Nếu nhiều đường dẫn đi tới cùng queue, implementation phát delivery logic đúng semantics; không tự đếm mỗi cạnh là một message mới.
+RabbitMQ evaluates exchange-to-exchange routing as **one routing pass over the graph**, rather than spawning a fresh AMQP publish at every intermediate hop. If multiple paths reach the same queue, the implementation delivers according to deduplication semantics—do not count each edge as a separate message.
 
-Tuy vậy một graph lớn có chi phí:
+However, large graphs still carry costs:
 
-- Lưu metadata cho nhiều exchange/bindings.
-- Tính reachable/matched destination sets.
-- Kiểm soát cycles, policies và topology drift.
-- Khi thay đổi bindings liên tục, phải cập nhật routing state.
-- Bất kỳ fanout thật nào vẫn làm queue workloads tăng.
+- Storing metadata for many exchanges/bindings.
+- Computing reachable/matched destination sets.
+- Managing cycles, policies, and topology drift.
+- Updating routing state whenever bindings change frequently.
+- Any real fanout still multiplies queue workloads.
 
-**Không tạo/xóa binding theo từng message hoặc HTTP request** nếu có thể encode tenant/event type vào routing key và dùng topology ổn định.
+**Never create/delete bindings per message or HTTP request** if tenant/event type can be encoded in the routing key over a stable topology.
 
-### Vấn đề quá nhiều temporary queues
+### Too Many Temporary Queues
 
-Một số ứng dụng tạo queue tạm cho từng session/device rồi bind vào cùng fanout exchange. Khi số sessions lên hàng chục nghìn, broker phải quản lý nhiều queue processes, bindings, consumers và cleanup. Đây là bài toán topology/resource **khác** việc body lớn, nhưng có thể cùng lúc làm throughput giảm.
+Some apps create a temporary queue per session or device and bind it to a fanout exchange. At tens of thousands of sessions, the broker manages massive numbers of queue processes, bindings, consumers, and cleanups. That is a topology/resource problem **distinct** from large bodies, yet can simultaneously tank throughput.
 
-Xem xét web push/service relay, partitioned groups hoặc architectural split thay vì tạo queue cho mỗi request.
+Consider web-push/service relays, partitioned groups, or architectural splits instead of per-request queues.
 
-## 20. Fanout có thể làm chi phí quorum tăng mạnh
+## 20. Fanout Can Multiply Quorum Costs Sharply
 
-Khi một message match 10 **quorum queues**, mỗi queue có cơ chế replicated log, leader và quorum riêng. Broker phải tạo các logical queue entries và đảm bảo data safety cho từng queue theo kiểu hàng đợi.
+When a message matches 10 **quorum queues**, each queue maintains its own replicated log, leader, and quorum. The broker creates logical queue entries and enforces durability per queue.
 
 ```text
 Publisher: 1 event
@@ -758,80 +758,80 @@ Each queue: 3 replica members
   each replicated under its own quorum queue protocol.
 ```
 
-Không nên diễn giải “1 × 10 × 3 = chính xác 30 bản body vật lý độc lập trên disk”: cấu trúc log, page cache và network implementation có tối ưu riêng. Nhưng việc route tới nhiều quorum queues **thực sự tăng** tổng ghi/replication và có thể làm confirm latency dài hơn.
+Do not interpret this rigidly as "1 × 10 × 3 = exactly 30 independent physical disk writes": log structures, page cache, and networking have internal optimizations. Still, routing to many quorum queues **genuinely increases** total writes/replication and can lengthen confirm latency.
 
-RabbitMQ docs lưu ý **quorum queues không phải lựa chọn tối ưu cho large fanouts**, và stream/partitioned streams đôi khi phù hợp hơn nếu cần nhiều nhóm độc lập đọc lại cùng một luồng dữ liệu.
+RabbitMQ docs note **quorum queues are not ideal for large fanouts**, and streams or partitioned streams can fit better when many independent groups must read the same event stream.
 
-### Quyết định theo nhu cầu nghiệp vụ
+### Choosing by Business Need
 
-| Nhu cầu | Gợi ý kiến trúc |
+| Need | Architectural Suggestion |
 | --- | --- |
-| Một work queue, nhiều competing consumers | Một durable/quorum queue, không cần fanout |
-| Một event cho vài hệ thống độc lập | Topic/direct với vài queues |
-| Một event cho hàng trăm subscribers có replay | Đánh giá RabbitMQ Streams/superstreams hoặc event log |
-| Mỗi consumer cần backlog độc lập và DLQ riêng | Queues riêng có chủ đích, dự toán fanout thật |
-| Hàng nghìn recipients nhưng không cần broker queue từng người | Application fanout/notification service, partitioning hoặc stream model |
+| One work queue, multiple competing consumers | One durable/quorum queue, no fanout needed |
+| One event for a few independent systems | Topic/direct to a few queues |
+| One event for hundreds of replayable subscribers | Evaluate RabbitMQ Streams/superstreams or event logs |
+| Each consumer needs independent backlog and DLQ | Intentional separate queues with real fanout sizing |
+| Thousands of recipients not needing per-user broker queues | Application fanout/notification service, partitioning, or stream model |
 
-Tối ưu hiệu năng **không nên bỏ quyền nhận sự kiện của một downstream** khi business contract đòi nó; trước tiên làm rõ số consumer groups cần thiết.
+Performance optimization **must not strip an event from a required downstream**; first clarify how many distinct consumer groups are genuinely needed.
 
-## 21. Binding metadata và overhead khi thay đổi topology
+## 21. Binding Metadata and Topology-Churn Overhead
 
-Không chỉ routing một publish; **khai báo/binding churn** cũng tốn CPU và làm metadata thay đổi trên broker:
+Beyond per-publish routing, **declaration/binding churn** burns CPU and mutates broker metadata:
 
-- `exchangeDeclare`/`queueDeclare`/`queueBind` tạo hoặc xác minh topology.
-- Cluster phải quản lý metadata changes; cách lưu/replicate phụ thuộc metadata store/version.
-- Quá nhiều auto-delete/exclusive queues có thể gây churn ở peak traffic.
-- Management UI/API listing bindings hoặc export definitions có thể trở nên chậm và nặng.
-- Operator/CI import definitions liên tục có thể tăng khối lượng control-plane.
-- Một user được cấp `configure` quá rộng có thể vô tình tạo ra rất nhiều bindings.
+- `exchangeDeclare`/`queueDeclare`/`queueBind` create or verify topology.
+- The cluster must manage metadata updates; storage/replication cost depends on metadata store/version.
+- Heavy churn of auto-delete/exclusive queues hurts peak traffic.
+- Management UI/API binding listings and definition exports grow slow and heavy.
+- Continuous operator/CI definition imports add control-plane load.
+- An app granted overly broad `configure` permissions can accidentally spawn huge binding counts.
 
-**Đừng viết code tự tạo một binding mới cho mỗi message**. Nếu routing key có cấu trúc ổn định như `orders.region.event`, có thể dùng vài pattern bindings thay vì hàng nghìn binding keys cụ thể.
+**Never write code that creates a new binding per message.** If routing keys follow a stable structure like `orders.region.event`, a handful of pattern bindings replaces thousands of explicit keys.
 
-### Đừng nhầm binding arguments với message headers
+### Do Not Confuse Binding Arguments with Message Headers
 
-Binding của headers exchange có field table arguments riêng. Thay binding arguments nghĩa là **thay topology**, không phải thêm metadata cho một message. Điều này ảnh hưởng quyền `configure`, quá trình audit/drift, reload và chi phí matching cho những publishes tiếp theo.
+Headers exchange bindings hold their own field-table arguments. Changing binding arguments **changes topology**, not single-message metadata. That touches `configure` permissions, drift audits, reloads, and matching cost for subsequent publishes.
 
-## 22. Benchmark đúng phải cô lập ba biến
+## 22. Valid Benchmarks Must Isolate the Three Variables
 
-Nếu thay body size từ 1 KiB lên 1 MiB, đồng thời tăng headers từ 3 lên 100 và số queue nhận từ 1 lên 50, throughput giảm không cho biết **biến nào là nguyên nhân chính**.
+If you simultaneously raise body size from 1 KiB to 1 MiB, headers from 3 to 100, and matched queues from 1 to 50, a throughput drop cannot identify **which variable caused it**.
 
-Thiết kế benchmark theo từng chiều:
+Design isolated sweeps along each dimension:
 
-| Nhóm | Biến thay đổi | Các biến giữ cố định | Mục tiêu |
+| Group | Variable Changed | Variables Held Constant | Objective |
 | --- | --- | --- | --- |
-| **A: Body** | 256 B, 4 KiB, 64 KiB, 1 MiB | Headers ít, 1 binding, 1 destination | Đo byte-driven bottleneck |
-| **B: Header** | 0, 5, 30, 100 entries | Body 4 KiB, 1 queue đích, cùng exchange | Đo metadata size/encoding |
-| **C: Header bytes** | 10×16 B, 10×1 KiB, 10×8 KiB | Body 4 KiB, 10 headers | Tách size khỏi count |
-| **D: Bindings** | 1, 10, 100, 1.000 bindings | Body 4 KiB, headers cố định, **1 matched queue** | Đo routing/index/metadata |
-| **E: Fanout** | 1, 5, 20, 100 matched queues | 4 KiB, 5 headers, exchange cố định | Đo destination amplification |
-| **F: Exchange type** | direct, topic, fanout, headers | Cùng payload, destinations, publish rate | So sánh routing mechanism |
-| **G: Queue type** | classic vs quorum 3 replicas | Cùng payload/topology, confirms/ACK | Đo persistence/replication |
-| **H: Combined** | 64 KiB + 30 headers + 20 destinations | Mô phỏng production | Kiểm chứng interaction |
+| **A: Body** | 256 B, 4 KiB, 64 KiB, 1 MiB | Few headers, 1 binding, 1 destination | Measure byte-driven bottlenecks |
+| **B: Header** | 0, 5, 30, 100 entries | 4 KiB body, 1 target queue, same exchange | Measure metadata size/encoding |
+| **C: Header bytes** | 10×16 B, 10×1 KiB, 10×8 KiB | 4 KiB body, 10 headers | Separate size from entry count |
+| **D: Bindings** | 1, 10, 100, 1,000 bindings | 4 KiB body, fixed headers, **1 matched queue** | Measure routing/index/metadata |
+| **E: Fanout** | 1, 5, 20, 100 matched queues | 4 KiB, 5 headers, fixed exchange | Measure destination amplification |
+| **F: Exchange type** | direct, topic, fanout, headers | Same payload, destinations, publish rate | Compare routing mechanisms |
+| **G: Queue type** | classic vs. 3-replica quorum | Same payload/topology, confirms/ACK | Measure persistence/replication |
+| **H: Combined** | 64 KiB + 30 headers + 20 destinations | Production-like simulation | Verify combined interactions |
 
-Dùng **lab/performance cluster riêng**, không tạo 100 queues hay 1.000 bindings trên production để “thử nhanh”.
+Use a **dedicated lab/performance cluster**—never declare 100 queues or 1,000 bindings in production for a "quick check".
 
-### Những biến môi trường cần khóa
+### Environment Variables to Lock Down
 
-- RabbitMQ version/Erlang version và plugin list.
+- RabbitMQ version/Erlang version and enabled plugins.
 - Queue type, durability, replicas, TTL, max-length/overflow.
-- Disk/volume type, IOPS, filesystem, CPU/memory limits, network RTT và TLS.
-- Publisher count, confirm strategy, in-flight limit.
-- Consumer count, prefetch và ACK mode; consumer processing delay.
-- Message content distribution và compressibility.
-- Warm-up time, sample duration, load-shaping, iteration count.
-- Existing backlog, leader placements và node health.
+- Disk/volume type, IOPS, filesystem, CPU/memory limits, network RTT, and TLS.
+- Publisher count, confirm strategy, in-flight limits.
+- Consumer count, prefetch, ACK mode, and consumer processing delay.
+- Message content distribution and compressibility.
+- Warm-up duration, sample duration, load-shaping, and iteration count.
+- Initial backlog, leader placements, and node health.
 
-Nếu không khóa các biến này, benchmark có thể đo **cache hit, GC, disk flush hoặc failover** chứ không đo body/headers/bindings.
+Failing to lock these down means a benchmark may measure **cache hits, GC, disk flushes, or failover** rather than body/header/binding impact.
 
-## 23. RabbitMQ PerfTest: đo baseline body size
+## 23. RabbitMQ PerfTest: Measuring Body-Size Baselines
 
-RabbitMQ có công cụ **PerfTest**; tài liệu chính thức dùng `--size/-s`, `--rate/-r`, `--producers/-x`, `--consumers/-y` và options cho confirms, message properties.
+RabbitMQ provides **PerfTest**; official docs support `--size/-s`, `--rate/-r`, `--producers/-x`, `--consumers/-y`, and options for confirms and message properties.
 
-Ví dụ **lệnh tham khảo** dùng jar PerfTest đã cài trong môi trường lab:
+Example **reference commands** using PerfTest JAR in a lab environment:
 
 ```bash
-# 1 publisher, 1 consumer; 4 KiB payload, 120 giây.
-# -p bật publisher confirms theo PerfTest phiên bản hỗ trợ.
+# 1 publisher, 1 consumer; 4 KiB payload, 120 seconds.
+# -p enables publisher confirms in supported PerfTest versions.
 java -jar perf-test.jar \
   -x 1 -y 1 \
   -u "perf.body.4k" \
@@ -841,7 +841,7 @@ java -jar perf-test.jar \
   -f persistent \
   --id "body-4k"
 
-# Body 64 KiB, các yếu tố còn lại tương tự.
+# 64 KiB body, all other factors identical.
 java -jar perf-test.jar \
   -x 1 -y 1 \
   -u "perf.body.64k" \
@@ -852,13 +852,13 @@ java -jar perf-test.jar \
   --id "body-64k"
 ```
 
-Tùy PerfTest version, xác minh các flags qua `java -jar perf-test.jar --help`. **Dùng queue riêng hoặc dọn/đưa queue về cùng baseline** trước mỗi phép thử; chạy trên cùng queue chứa backlog cũ làm sai latency/throughput.
+Verify exact flags via `java -jar perf-test.jar --help` for your PerfTest version. **Use a fresh queue or reset queues to identical baseline** before each run; running on a queue with leftover backlog distorts latency and throughput.
 
-**PerfTest mặc định không giống mọi workload production**. Nhiều bài test dùng một queue, payload tổng hợp và consumer không thực hiện DB transaction, nên cho kết quả cao hơn thực tế. Để đo pipeline nghiệp vụ cần thêm Spring consumer benchmark và persistence/ACK semantics đúng.
+**Default PerfTest does not match every production workload.** Many runs use one queue, synthetic payloads, and no DB transactions on consumers, yielding higher numbers than real pipelines. Add a Spring consumer benchmark with realistic persistence and ACK semantics when evaluating business pipelines.
 
-### Test headers bằng message properties
+### Testing Headers with Message Properties
 
-PerfTest hỗ trợ `--message-properties`:
+PerfTest supports `--message-properties`:
 
 ```bash
 java -jar perf-test.jar \
@@ -868,9 +868,9 @@ java -jar perf-test.jar \
   --id "headers-small"
 ```
 
-Nếu cần 100 headers/nested tables hoặc muốn đo **encoded header sizes chính xác**, nên dùng custom Java producer với cùng pattern và log **chỉ số kích thước**, không log payload/secrets. Đừng so PerfTest minimal headers với Spring Boot JSON message converter có hàng chục headers mà coi là cùng workload.
+To test 100 headers, nested tables, or measure **exact encoded header sizes**, use a custom Java producer with matching patterns and log **size metrics** (never log payloads or secrets). Never compare minimal-header PerfTest against a Spring Boot JSON message converter adding dozens of headers and treat them as equal workloads.
 
-### Test tốc độ giới hạn
+### Rate-Limited Runs
 
 ```bash
 # Rate-limited to reduce risk and compare latency at fixed offered load.
@@ -880,13 +880,13 @@ java -jar perf-test.jar \
   --id "rate-500"
 ```
 
-Nếu producer không đạt offered rate do CPU, cần ghi **actual publish rate**, không chỉ target rate.
+If producers fail to hit offered rate due to CPU, record **actual publish rate**, not merely target rate.
 
-## 24. Java benchmark producer điều khiển body/header size
+## 24. Java Benchmark Producer Controlling Body/Header Sizes
 
-Để đo ảnh hưởng của headers khi cố định body, có thể dùng RabbitMQ Java client.
+To measure header impact while holding body size constant, use the RabbitMQ Java Client.
 
-**Điều kiện:** exchange `perf.direct` (type direct) và queue `perf.q` được tạo và bind `perf.q` với routing key `bench` từ trước; URI AMQPS được inject qua secret. Dùng queue test, không phải queue nghiệp vụ.
+**Prerequisites:** exchange `perf.direct` (type direct) and queue `perf.q` exist with `perf.q` bound via routing key `bench`; AMQPS URI is injected from a secret store. Use a dedicated test queue, never a business queue.
 
 ```java
 package com.example.perf;
@@ -970,22 +970,22 @@ public final class SizeHeaderBenchmark {
 }
 ```
 
-**Giới hạn của code:**
+**Code limitations:**
 
-- Đây là **demo lab một publisher**; nó chỉ đo tốc độ publish/confirm theo batch, không đo p95/p99 per-message, total CPU, network hoặc business completion.
-- Một byte body lặp `x` là **payload dễ nén**; nếu so với JSON/random bytes cần thêm các body types thực tế.
-- `mandatory=false` chỉ đơn giản hóa ví dụ benchmark; production phải dùng `mandatory=true` và xử lý returned messages để xác minh routing.
-- Không nên dùng cùng `AMQP.BasicProperties` cho mọi message nghiệp vụ nếu cần `messageId` riêng; benchmark size này cố định properties để cô lập variables.
-- Không log AMQP URI vì có thể chứa credential; certificate chain/hostname phải được xác minh đúng.
-- Các queues/exchanges tồn tại trước test; publisher không tạo topology trong timing loop.
-- Nếu broker bị memory/disk alarm hoặc consumer drain chậm, kết quả đo có thể phản ánh backpressure, không chỉ header processing.
-- Producer confirms đảm bảo một khía cạnh data safety; không tắt chỉ để khoe throughput khi so với pipeline cần confirms.
+- This is a **single-publisher lab demo**; it measures batched publish/confirm rate only, not per-message p95/p99, total CPU, network, or business completion.
+- Repeated `'x'` bytes are **highly compressible**; compare with realistic JSON and incompressible/random payloads.
+- `mandatory=false` simplifies this benchmark; production should use `mandatory=true` and handle returned messages to verify routing.
+- Production business messages should not share identical `AMQP.BasicProperties` when distinct `messageId`s are needed; this size test keeps properties fixed to isolate variables.
+- Never log AMQP URIs as they may hold credentials; verify certificate chains and hostnames properly.
+- Queues and exchanges exist before the test; the publisher does not declare topology inside the timing loop.
+- If the broker hits memory/disk alarms or consumers drain slowly, results may reflect backpressure rather than header processing.
+- Publisher confirms enforce data safety; never disable them just to boast higher throughput when comparing against confirm-requiring pipelines.
 
-## 25. Spring AMQP: đo serialized bytes trước khi publish
+## 25. Spring AMQP: Measuring Serialized Bytes Before Publishing
 
-Trong Spring Boot, `RabbitTemplate.convertAndSend` phụ thuộc `MessageConverter`. Một object Java có thể nhỏ trong heap nhưng JSON serialization làm body lớn; cũng có thể có extra headers do converter, tracing hoặc custom `MessagePostProcessor`.
+In Spring Boot, `RabbitTemplate.convertAndSend` depends on a `MessageConverter`. A Java object that looks tiny on the heap may serialize to huge JSON, and converters, tracing, or custom `MessagePostProcessor`s can add extra headers.
 
-Cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ```yaml
 spring:
@@ -1003,9 +1003,9 @@ spring:
       mandatory: true
 ```
 
-Đừng lưu mật khẩu trong Git; cấp từ secret manager. Nếu sử dụng JSON converter, kiểm thử version/schema compatibility và mọi custom headers mà Spring/framework thêm.
+Never commit passwords to Git; inject them from a secret manager. When using a JSON converter, verify version/schema compatibility and inspect all custom headers injected by Spring or frameworks.
 
-### Producer gửi body đã được serialize
+### Producer Sending Pre-Serialized Bodies
 
 ```java
 package com.example.perf;
@@ -1053,9 +1053,9 @@ public class SizedEventPublisher {
 }
 ```
 
-**Lưu ý:** trace ID ở ví dụ là một ID kỹ thuật cho lần publish; production nên propagate trace context chuẩn thay vì phát UUID tùy ý ở mỗi bước. **Không** dùng trace ID làm event ID dedup. `RabbitTemplate.send` trả về không chứng minh message đã được broker confirm hoặc route; phải theo dõi correlated confirms/returns nếu yêu cầu reliability.
+**Note:** the trace ID here is a technical per-publish identifier; production should propagate standard trace context rather than generating arbitrary UUIDs per hop. **Never** use a trace ID as the deduplication event ID. `RabbitTemplate.send` returning does not prove broker confirmation or routing; track correlated confirms/returns whenever reliability is required.
 
-### Consumer đo xử lý thực
+### Consumer Measuring Real Processing
 
 ```java
 package com.example.perf;
@@ -1102,13 +1102,13 @@ public class SizedEventListener {
 }
 ```
 
-`EventProcessor` là interface nghiệp vụ do dự án tự định nghĩa. Với `@Transactional`, đảm bảo transaction hoàn tất trước khi listener return. Khi lỗi phải propagate để Spring NACK/retry/DLQ theo chính sách đã thiết kế; đừng nuốt exception rồi ACK.
+`EventProcessor` is a project-defined business interface. With `@Transactional`, ensure the transaction commits before the listener returns. On failure, propagate exceptions so Spring NACKs/retries/DLQs per policy; never swallow exceptions and ACK.
 
-**Metric labels:** không dùng eventId/customerId/routing key động làm tag Prometheus; chỉ dùng các nhãn low-cardinality như queue/service/outcome. Body size là **giá trị histogram/summary**, không phải label `body_size=65536` gây thêm series theo từng payload.
+**Metric labels:** never use `eventId`, `customerId`, or dynamic routing keys as Prometheus tags; restrict labels to low-cardinality dimensions such as queue/service/outcome. Record body size as a **histogram/summary value**, never as a label like `body_size=65536` that explodes series cardinality.
 
-## 26. Message size và consumer prefetch/ACK
+## 26. Message Size and Consumer Prefetch/ACK
 
-Với AMQP manual acknowledgements, consumer có thể giữ `prefetch` messages chưa ACK. Khi body lớn:
+With AMQP manual acknowledgements, a consumer can hold up to `prefetch` unacked messages. With large bodies:
 
 ```text
 Unacked in-flight payload upper-order estimate:
@@ -1119,52 +1119,52 @@ Example:
     = 125 MiB of logical in-flight body data.
 ```
 
-Đây là **khối lượng logical data in-flight**, không phải bộ nhớ heap chính xác: client library dispatch, copying, protocol buffers, streaming, message concurrency và network buffers sẽ làm RAM thực khác. Tuy nhiên nó giúp thấy vì sao **prefetch=1.000 có thể nguy hiểm** với body 1 MiB.
+This is **logical in-flight data volume**, not exact heap usage: client dispatch buffers, copies, protocol buffers, streaming, concurrent processing, and network buffers make actual RAM differ. Still, it illustrates why **`prefetch=1,000` is risky** with 1 MiB bodies.
 
-Một consumer chỉ xử lý đồng bộ một event tại một thời điểm nhưng prefetch=500 có thể **giữ hàng trăm bodies trong client/broker in-flight state**, làm GC và redelivery burst tăng khi consumer chết.
+A consumer processing one event synchronously at a time with `prefetch=500` can **hold hundreds of bodies in client/broker in-flight state**, increasing GC and causing huge redelivery bursts if the consumer dies.
 
-### Tuning có chủ đích
+### Intentional Tuning
 
-| Loại payload | Prefetch khởi điểm gợi ý để đo | Cần quan sát |
+| Payload Class | Suggested Starting Prefetch to Test | What to Watch |
 | --- | --- | --- |
-| Vài trăm bytes | 20–100 | Throughput, ACK latency, CPU |
+| A few hundred bytes | 20–100 | Throughput, ACK latency, CPU |
 | 4–32 KiB | 10–50 | Heap, unacked bytes, p95 latency |
-| 256 KiB–1 MiB | 1–10 | GC, network, memory, large redelivery |
-| Workload I/O-bound lâu | Phụ thuộc concurrency và DB pool | In-flight, deadline, downstream saturation |
+| 256 KiB–1 MiB | 1–10 | GC, network, memory, large redeliveries |
+| Long I/O-bound workloads | Depends on concurrency and DB pool | In-flight count, deadlines, downstream saturation |
 
-Các con số chỉ là **kịch bản benchmark**, không phải RabbitMQ defaults hay khuyến nghị áp dụng chung. Trong Spring AMQP, `prefetch` khác `concurrency`: tăng prefetch không tự tạo nhiều threads thực thi.
+These numbers are **benchmark starting points**, not RabbitMQ defaults or blanket rules. In Spring AMQP, `prefetch` differs from `concurrency`: raising prefetch does not spawn more execution threads.
 
-### Đừng ACK sớm để giải phóng bộ nhớ
+### Never ACK Early to Free Memory
 
-Nếu consumer ACK trước khi ghi DB, message có thể mất khỏi queue khi app crash sau ACK. Hãy ACK **sau business commit**, dùng streaming/limited buffering, kiểm soát concurrency và thiết kế payload hợp lý. Publisher confirms, consumer ACK, idempotency không được hy sinh chỉ để đạt số msg/s đẹp.
+If a consumer ACKs before writing to the DB, the message is lost from the queue if the app crashes post-ACK. Always ACK **after business commit**, use streaming/bounded buffering, control concurrency, and size payloads sensibly. Never trade away publisher confirms, post-commit ACKs, or idempotency just for prettier msg/s numbers.
 
-## 27. Binding cardinality và quản trị tài nguyên
+## 27. Binding Cardinality and Resource Governance
 
-Một dấu hiệu xấu là số bindings tăng theo request/tenant/session mà không được dọn. Điều này ảnh hưởng:
+A warning sign is binding counts growing per request/tenant/session without cleanup. This impacts:
 
 - **Topology metadata size**.
-- Thời gian khai báo/xóa resources và export definitions.
-- Match lookup khi routing, tùy exchange type/shape.
-- Management HTTP API trả về danh sách bindings rất lớn.
-- Số queues/consumers liên quan và chi phí đăng ký.
-- Quyền `configure`, quota và nguy cơ lộ thông tin giữa tenants.
+- Resource creation/deletion duration and definition export time.
+- Routing match lookups, depending on exchange type/shape.
+- Management HTTP API returning giant binding lists.
+- Associated queue/consumer counts and registration overhead.
+- `configure` permissions, quotas, and cross-tenant exposure risks.
 
-### Policy thiết kế để tránh binding explosion
+### Design Policies to Prevent Binding Explosion
 
-- Định nghĩa routing key theo **loại event/region/service** ổn định.
-- Không bind queue riêng cho mỗi event ID.
-- Dùng một nhóm queues hoặc sharding theo aggregate ID khi workload cho phép.
-- Thiết lập lifecycle owner/TTL cho temporary queues phù hợp; tránh auto-delete churn ở peak.
-- Giới hạn quyền cấu hình topology cho provisioner, runtime service chỉ có write/read.
-- Theo dõi bindings/queues count và tốc độ thay đổi, không chỉ message throughput.
-- Dùng IaC/definitions versioned để phát hiện drift; review changes tăng fanout.
-- Giữ hợp đồng consumer rõ: mỗi queue đích có mục tiêu và SLA cụ thể.
+- Define routing keys using stable **event type/region/service** hierarchies.
+- Never bind a dedicated queue per event ID.
+- Use a fixed pool of queues or sharding by aggregate ID when workload permits.
+- Define clear lifecycle owners/TTL for temporary queues; avoid auto-delete churn at peak.
+- Restrict topology configuration rights to a provisioner; runtime services need only write/read.
+- Monitor binding/queue counts and change rates, not just message throughput.
+- Manage topology with versioned IaC/definitions to spot drift; review changes that expand fanout.
+- Keep consumer contracts explicit: each target queue has a defined purpose and SLA.
 
-**Hạn chế binding không đồng nghĩa giảm tất cả queues một cách máy móc**. Nếu nhiều subscriber phải giữ backlog độc lập, số queue là yêu cầu nghiệp vụ; cần capacity planning/kiến trúc thay vì xoá queue.
+**Constraining bindings does not mean blindly deleting needed queues.** If subscribers require independent backlogs, queue count is a business requirement; address it via capacity planning/architecture rather than dropping queues.
 
-## 28. Đo tác động của headers đối với routing đúng cách
+## 28. Measuring Header Impact on Routing Properly
 
-Một test có **headers exchange** phải giữ cùng kết quả routing khi thay headers:
+A **headers exchange** test must hold the routing outcome constant when varying headers:
 
 ```text
 Test H1:
@@ -1176,9 +1176,9 @@ Test H2:
   matching destination queues = 1
 ```
 
-Nếu H2 vô tình làm 50 queues khác match, thông lượng giảm có thể do **fanout**, không phải chỉ header parsing.
+If H2 accidentally matches 50 extra queues, any throughput drop could come from **fanout**, not header parsing alone.
 
-Tương tự khi tăng số binding:
+Similarly when scaling binding count:
 
 ```text
 Test B1:
@@ -1188,67 +1188,67 @@ Test B2:
   1,000 bindings; still 1 queue matched
 ```
 
-Cần tạo binding patterns sao cho phần lớn **không match**, nhưng vẫn có cùng một routing key match queue chính. Sau đó thêm test riêng tăng distinct matched queues để đo fanout.
+Craft binding patterns so most **do not match** while the same routing key continues matching the primary queue. Then run a separate test increasing distinct matched queues to measure fanout.
 
-### Với header exchange, dùng type ổn định
+### Use Consistent Types for Headers Exchanges
 
-Trong AMQP field table, string `"42"` có thể khác integer `42`; việc match cần hiểu type/value. Hãy ghi lại encoded header types/values và giữ hằng số giữa benchmark runs. Tránh thêm header test `x-match` vào message nếu đó thực ra là **binding argument**; nội dung `x-match` thường được khai báo ở binding.
+In AMQP field tables, string `"42"` differs from integer `42`; matching checks type/value. Record encoded header types/values and hold them constant across benchmark runs. Avoid putting `x-match` inside message headers when it belongs in **binding arguments**; `x-match` is declared on bindings.
 
-## 29. Phân phối tải và độ trễ publisher confirm
+## 29. Load Distribution and Publisher Confirm Latency
 
-Publisher confirm là một phần của reliability khi message vào queue durable/quorum. Thời gian confirm chịu tác động bởi:
+Publisher confirms are part of reliability when messages enter durable/quorum queues. Confirm time depends on:
 
-- Queue type, replicated quorum và disk flush/log.
-- Body/header bytes phải được truyền/ghi.
-- Số queue đích nhận message và độ tải từng queue.
-- Broker CPU, network latency, disk IOPS và alarms.
+- Queue type, replicated quorum, and disk flush/log behavior.
+- Body/header bytes transmitted and persisted.
+- Number of destination queues matched and load on each queue.
+- Broker CPU, network latency, disk IOPS, and alarms.
 - Publisher in-flight count, confirm batching/asynchronous callbacks.
-- Resource flow control, connection/channel churn.
+- Resource flow control and connection/channel churn.
 
-Ví dụ:
+Example:
 
 ```text
-Scenario A: body 1 KiB, 1 quorum queue -> confirm p99 = t_A
-Scenario B: body 64 KiB, 1 quorum queue -> confirm p99 = t_B
-Scenario C: body 64 KiB, 10 quorum queues -> confirm p99 = t_C
+Scenario A: 1 KiB body, 1 quorum queue -> confirm p99 = t_A
+Scenario B: 64 KiB body, 1 quorum queue -> confirm p99 = t_B
+Scenario C: 64 KiB body, 10 quorum queues -> confirm p99 = t_C
 
-Không có kết quả định trước rằng t_C = 10 × t_B.
-Phải đo histogram và xác nhận cùng broker load/conditions.
+There is no predetermined rule that t_C = 10 × t_B.
+You must measure histograms under identical broker load and conditions.
 ```
 
-Khi một quorum queue trong số các queue đích mất majority, broker có thể không xác nhận publish bình thường theo semantics của publish/queue. Đừng phân tích message size khi cluster đang có partition hoặc resource alarm mà chưa phân biệt các vấn đề này.
+If one of the target quorum queues loses majority, the broker may not confirm publishes normally per publish/queue semantics. Never diagnose message-size effects while a cluster is partitioned or alarming without separating those issues.
 
-### Không tắt confirms để “tối ưu”
+### Never Disable Confirms to "Optimize"
 
-Tài liệu RabbitMQ nêu cách **publisher confirms bất đồng bộ/streaming** thường đạt throughput tốt hơn nhiều so với chờ confirm đồng bộ **sau từng message** mà vẫn giữ cơ chế xác nhận. Việc chờ xác nhận per message là hình thức dễ gây throughput thấp vì bị giới hạn RTT.
+RabbitMQ docs note **asynchronous/streaming publisher confirms** normally achieve vastly better throughput than waiting synchronously **after every message** while retaining confirmation guarantees. Per-message synchronous waiting bottlenecks easily on RTT.
 
-Đối với ứng dụng Spring, dùng correlated publisher confirms và bounded in-flight, outbox để retry khi confirm `IN_DOUBT`. Không coi mất confirm là chắc chắn chưa publish; consumer phải idempotent.
+In Spring apps, use correlated publisher confirms with bounded in-flight counts and an outbox to retry `IN_DOUBT` outcomes. Never treat a lost confirm as proof of non-delivery; consumers must be idempotent.
 
-## 30. Các metric giúp tách ba nguyên nhân
+## 30. Metrics That Isolate the Three Causes
 
-| Metric/quan sát | Nguồn | Cho biết |
+| Metric / Observation | Source | What It Tells You |
 | --- | --- | --- |
-| Publish/confirm rate và latency p50/p95/p99 | Java/Spring publisher | Producer bị chậm ở serialization, network hay broker confirm? |
-| Body bytes histogram, header count/bytes | App instrumentation | Payload thật thay đổi như thế nào? |
-| Ingress/egress bytes per node/connection | RabbitMQ/OS | Có bị network bandwidth giới hạn? |
-| Queue `messages_ready`/`unacked` | RabbitMQ | Queue chờ xử lý hay consumers giữ in-flight? |
-| Queue bytes ready/unacked | Management/API nếu supported | Backlog theo bytes |
-| Queue consumers và ACK rate | RabbitMQ | Consumer có theo kịp không? |
-| Queue leader/replica count và quorum state | RabbitMQ | Replication overhead/availability |
+| Publish/confirm rate and p50/p95/p99 latency | Java/Spring publisher | Is the producer bottlenecked in serialization, network, or broker confirm? |
+| Body bytes histogram, header count/bytes | App instrumentation | How is the real payload changing? |
+| Ingress/egress bytes per node/connection | RabbitMQ/OS | Is network bandwidth saturated? |
+| Queue `messages_ready`/`unacked` | RabbitMQ | Are messages waiting or held in-flight by consumers? |
+| Queue bytes ready/unacked | Management/API if supported | Byte-level backlog |
+| Queue consumers and ACK rate | RabbitMQ | Are consumers keeping up? |
+| Queue leader/replica count and quorum state | RabbitMQ | Replication overhead/availability |
 | Disk write bytes/IOPS/latency | OS/volume metrics | Storage bottleneck |
-| Node memory breakdown / GC | RabbitMQ/Erlang | Metadata/buffers pressure |
-| JVM heap/GC/CPU của producer/consumer | Micrometer/JVM | Serialize/deserialize/headers overhead |
-| Routing fanout (matched queues) | App topology inventory/test | Có bao nhiêu đích nhận mỗi publish? |
-| Exchange/binding counts và churn | Definitions/Management API | Control-plane growth |
-| `basic.return`, publisher NACK, `IN_DOUBT` | Java/Spring publisher | Routing hoặc data-safety failures |
-| Retry/DLQ arrivals, redelivery rate | Broker + app | Byte amplification do xử lý lại |
+| Node memory breakdown / GC | RabbitMQ/Erlang | Metadata/buffer pressure |
+| Producer/consumer JVM heap/GC/CPU | Micrometer/JVM | Serialize/deserialize/header overhead |
+| Routing fanout (matched queues) | App topology inventory/test | How many destinations receive each publish? |
+| Exchange/binding counts and churn | Definitions/Management API | Control-plane growth |
+| `basic.return`, publisher NACK, `IN_DOUBT` | Java/Spring publisher | Routing or data-safety failures |
+| Retry/DLQ arrivals, redelivery rate | Broker + app | Byte amplification from reprocessing |
 
-**Không giả định exporter RabbitMQ có sẵn metric tên “header_bytes” hoặc “matched_destinations_per_publish”**. Những chỉ số này thường phải instrument ở producer, test harness hoặc lấy từ topology inventory. Nếu gắn routing key hoặc event ID vào Prometheus label, cardinality có thể tăng không kiểm soát.
+**Do not assume RabbitMQ's exporter provides built-in metrics named `header_bytes` or `matched_destinations_per_publish`.** Those typically require producer/test-harness instrumentation or topology inventories. Placing routing keys or event IDs into Prometheus labels risks unbounded cardinality.
 
 ### RabbitMQ CLI/HTTP API
 
 ```bash
-# Lệnh read-only, chạy trên node lab với quyền phù hợp.
+# Read-only commands, run on lab nodes with appropriate permissions.
 rabbitmqctl list_exchanges -p perf name type durable
 
 rabbitmqctl list_bindings -p perf \
@@ -1261,9 +1261,9 @@ rabbitmq-diagnostics -q alarms
 rabbitmq-diagnostics -q status
 ```
 
-Số field CLI có thể khác theo version; xem `rabbitmqctl help list_bindings`/`help list_queues` nếu field không được hỗ trợ. Đừng xuất toàn bộ binding list 1 triệu dòng vào hệ thống log production; dùng Management API có lọc/pagination hoặc tool inventory phù hợp.
+Supported CLI fields vary by version; run `rabbitmqctl help list_bindings` / `help list_queues` if a field fails. Never dump a 1-million-line binding list into production logs; use Management API pagination/filtering or an inventory tool.
 
-HTTP API hữu ích:
+Useful HTTP API endpoints:
 
 ```text
 GET /api/queues/{vhost}/{name}
@@ -1272,27 +1272,27 @@ GET /api/bindings/{vhost}
 GET /api/overview
 ```
 
-API có authentication/authorization riêng, tránh đưa credentials vào URL hoặc curl arguments. Management HTTP API thống kê có thể tốn tài nguyên ở cluster lớn; không poll sâu mỗi giây.
+The API requires authentication/authorization; avoid passing credentials in URLs or curl arguments. Management HTTP statistics can be expensive on large clusters; avoid deep polling every second.
 
-## 31. Prometheus/Grafana: bytes rate, backlog và p99
+## 31. Prometheus/Grafana: Byte Rates, Backlogs, and p99
 
-RabbitMQ Prometheus plugin thường dùng `15692`; các detailed metric families phải được chọn nếu cần per-queue values:
+The RabbitMQ Prometheus plugin typically listens on `15692`; select detailed families when per-queue metrics are required:
 
 ```text
 GET /metrics/detailed?vhost=perf&family=queue_coarse_metrics&family=queue_consumer_count
 ```
 
-Một dashboard tối thiểu:
+Minimal dashboard panels:
 
-1. **Msg/s:** publish, confirmed, ACK, redelivery, per queue.
-2. **MiB/s:** ingress/egress bytes từ OS/network và app histograms.
+1. **Msg/s:** published, confirmed, ACKed, redelivered, per queue.
+2. **MiB/s:** ingress/egress bytes from OS/network and app histograms.
 3. **Latency:** publisher confirm p95/p99, consumer processing p95/p99.
-4. **Backlog:** queue ready/unacked, bytes và oldest message age.
+4. **Backlog:** queue ready/unacked, bytes, and oldest message age.
 5. **Memory/disk:** RabbitMQ memory breakdown, disk I/O, alarms, JVM heap.
-6. **Topology:** bindings count, distinct matched queues, exchange type changes.
-7. **Failure:** returns, NACKs, in-doubt, retry/DLQ, queue quorum state.
+6. **Topology:** binding count, distinct matched queues, exchange type changes.
+7. **Failures:** returns, NACKs, in-doubt, retries/DLQ, queue quorum state.
 
-### Ví dụ PromQL cho ready count
+### PromQL Example for Ready Count
 
 ```promql
 max by (cluster, vhost, queue) (
@@ -1303,11 +1303,11 @@ max by (cluster, vhost, queue) (
 )
 ```
 
-Nếu scrape nhiều nodes, **không cộng các gauges theo queue một cách mù quáng**; phải biết metric ownership/leader semantics. `max by` trong ví dụ giúp tránh cộng trùng khi một queue xuất hiện ở nhiều nodes, nhưng vẫn cần xử lý stale series/leader movement theo version.
+When scraping multiple nodes, **do not blindly sum queue gauges**; verify metric ownership/leader semantics. `max by` prevents double-counting if a queue appears on multiple nodes, though stale series/leader transitions still depend on version.
 
-### Ví dụ app metric body size
+### Example App Metric for Body Size
 
-Ứng dụng có thể xuất histogram `app_rabbitmq_body_bytes` (custom). Để đo average body size từ cumulative sum/count:
+An app can export a custom `app_rabbitmq_body_bytes` histogram. Compute mean body size from cumulative sum and count:
 
 ```promql
 sum(rate(app_rabbitmq_body_bytes_sum{service="order-producer"}[5m]))
@@ -1318,207 +1318,207 @@ clamp_min(
 )
 ```
 
-Đây là metric **tự triển khai**, không có sẵn trong RabbitMQ. Đo **bytes thực trước publish**; nếu có compression, xuất raw và wire body size riêng.
+This is a **custom-instrumented** metric, not built into RabbitMQ. Measure **actual bytes before publishing**; if compressing, export raw and wire body sizes separately.
 
-### Không alert chỉ vì body tăng một lần
+### Do Not Alert Simply Because Body Size Rose Once
 
-Một batch xuất báo cáo có thể hợp lệ khi body lớn hơn nhiều. Cảnh báo hữu ích hơn nếu:
+A scheduled report batch may legitimately carry larger bodies. Alert more meaningfully when:
 
-- p99 confirm latency vượt SLO và ingress bytes tăng.
-- `queue_message_bytes` tăng cùng disk free giảm.
-- Consumer p99 deserialize tăng, ACK rate giảm.
-- New binding rollout làm fanout destinations tăng đột ngột.
-- Một service publish message vượt business payload limit.
+- p99 confirm latency breaches SLO while ingress bytes spike.
+- `queue_message_bytes` climbs while free disk drops.
+- Consumer deserialization p99 rises and ACK rate drops.
+- A new binding rollout suddenly multiplies fanout destinations.
+- A service publishes messages exceeding the business payload cap.
 
-Threshold phải dựa theo workload và tier; không dựa vào “RabbitMQ luôn nên gửi body 1 KiB” — không có giới hạn kiến trúc phổ quát như vậy.
+Base thresholds on workload and service tier; never claim "RabbitMQ should always send 1 KiB bodies"—no such universal architectural rule exists.
 
-## 32. Kết quả benchmark cần trình bày thế nào?
+## 32. How Should Benchmark Results Be Presented?
 
-Một bảng kết quả **mẫu để điền**, không phải số đo thực:
+A **blank results table template**, not measured data:
 
-| Run | Body bytes | Header entries/bytes | Bindings | Queues matched | Publish rate | Confirm p99 | Disk write | CPU |
+| Run | Body Bytes | Header Entries / Bytes | Bindings | Queues Matched | Publish Rate | Confirm p99 | Disk Write | CPU |
 | --- | ---: | --- | ---: | ---: | --- | --- | --- | --- |
-| A1 | 1.024 | 3 / đo thực | 1 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| A2 | 65.536 | 3 / đo thực | 1 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| B1 | 4.096 | 5 / đo thực | 1 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| B2 | 4.096 | 100 / đo thực | 1 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| C1 | 4.096 | 5 / đo thực | 10 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| C2 | 4.096 | 5 / đo thực | 1.000 | 1 | _đo_ | _đo_ | _đo_ | _đo_ |
-| D1 | 4.096 | 5 / đo thực | 10 | 10 | _đo_ | _đo_ | _đo_ | _đo_ |
-| D2 | 4.096 | 5 / đo thực | 100 | 100 | _đo_ | _đo_ | _đo_ | _đo_ |
+| A1 | 1,024 | 3 / *measured* | 1 | 1 | *measured* | *measured* | *measured* | *measured* |
+| A2 | 65,536 | 3 / *measured* | 1 | 1 | *measured* | *measured* | *measured* | *measured* |
+| B1 | 4,096 | 5 / *measured* | 1 | 1 | *measured* | *measured* | *measured* | *measured* |
+| B2 | 4,096 | 100 / *measured* | 1 | 1 | *measured* | *measured* | *measured* | *measured* |
+| C1 | 4,096 | 5 / *measured* | 10 | 1 | *measured* | *measured* | *measured* | *measured* |
+| C2 | 4,096 | 5 / *measured* | 1,000 | 1 | *measured* | *measured* | *measured* | *measured* |
+| D1 | 4,096 | 5 / *measured* | 10 | 10 | *measured* | *measured* | *measured* | *measured* |
+| D2 | 4,096 | 5 / *measured* | 100 | 100 | *measured* | *measured* | *measured* | *measured* |
 
-Bổ sung:
+Also record:
 
-- Version RabbitMQ/Erlang và client.
-- Queue type/replicas và confirms/ACK mode.
+- RabbitMQ/Erlang and client versions.
+- Queue type/replicas and confirm/ACK modes.
 - Offered rate/actual rate, payload encoding/compressibility.
-- Warm-up, test duration, iterations và độ biến động.
-- p95/p99, not just average; error/return/timeout counts.
+- Warm-up, test duration, iterations, and variance.
+- p95/p99, not only averages; error/return/timeout counts.
 - Network RTT/bandwidth, disk latency, CPU/heap/GC.
-- Queue backlog delta và age, số unacked, drain throughput.
-- Cấu hình TLS và khác biệt giữa producer/consumer placement.
+- Queue backlog delta and age, unacked count, drain throughput.
+- TLS configuration and differences in producer/consumer placement.
 
-### Cách kết luận có trách nhiệm
+### Responsible Conclusions
 
-Không ghi “RabbitMQ xử lý 1.000 bindings chậm gấp 5 lần” nếu một run có 1 destination, run kia có 50 destinations. Phải chỉ ra **biến nào giữ nguyên**, sự khác nhau có ý nghĩa thống kê/độ lặp và liệu nguyên nhân là routing matching, fanout hay consumer bottleneck.
+Never write "RabbitMQ processes 1,000 bindings 5× slower" if one run had 1 destination and the other had 50 destinations. Always state **which variables stayed fixed**, whether differences are statistically repeatable, and whether the bottleneck was routing matching, fanout, or consumers.
 
-## 33. Anti-pattern và cách cải thiện
+## 33. Anti-Patterns and Fixes
 
-| Anti-pattern | Hệ quả | Cách xử lý |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Gửi file 20 MiB vào event queue | Chạm message limit, đĩa/mạng/GC tăng | Object reference + checksum + retention |
-| Nghĩ `frame_max=128KiB` là trần body | Chẩn đoán sai | Phân biệt message limit và frame fragmentation |
-| Tăng `max_message_size` lên 512 MiB để tránh thiết kế lại | Tăng rủi ro DoS/OOM/latency | Đặt business cap, kiểm thử tải |
-| Dùng `json.length()` thay byte length | Sai với UTF-8 | Đo `byte[].length` |
-| Serialize toàn aggregate thay event nhỏ | Thừa bytes, privacy leakage | Event contract tối thiểu, versioned schema |
-| Đưa token/password vào headers | Lộ credential qua DLQ/tracing | Allowlist, secret handling |
-| Đưa stack trace và retry history lớn vào headers | Header table phình | Ghi vào log/store riêng, giữ ID |
-| Dùng header exchange cho routing chỉ cần eventType | Chi phí routing phức tạp | Direct/topic nếu semantics phù hợp |
-| Dùng pattern `#` vô tình ở nhiều queues | Fanout lớn không chủ đích | Review match cardinality |
-| Nghĩ 1.000 bindings nghĩa 1.000 message copies | Dự toán sai | Đếm distinct matched destinations |
-| Nghĩ hai bindings tới cùng queue tạo hai deliveries | Hiểu sai routing | Một publish route tới queue theo semantics dedup |
-| Tạo/delete binding cho từng request | Metadata churn | Stable binding keys/partitioning |
-| Không tính quorum replicas khi fanout | Dự toán disk/replication thiếu | Plan per-queue members và I/O |
-| Tăng prefetch rất cao với body lớn | Unacked bytes/heap/GC tăng | Prefetch hữu hạn theo payload |
-| Dùng AMQP autoAck để đạt benchmark đẹp | Có thể mất message khi consumer chết | ACK sau business commit |
-| Tắt publisher confirms khi đo rồi đem số liệu làm SLO | Benchmark không tương đương production | Confirms strategy giống production |
-| So benchmark classic với quorum mà không ghi type | Kết luận sai | Ghi topology/replicas/persistence |
-| Không xử lý mandatory return | Publish confirm có thể không route | Validate topology/returns |
-| Nén mọi body nhỏ | CPU/latency tăng, ratio kém | Chỉ nén khi đo có lợi |
-| Nén nhưng consumer không hỗ trợ `content_encoding` | Deserialize fail, DLQ tăng | Schema/encoding contract |
-| Dùng số messages, bỏ qua queue bytes | Không thấy disk budget | Theo dõi ready/unacked bytes và disk |
-| Chỉ đo msg/s, không đo MiB/s/p99 | Bỏ qua nút thắt network/storage | Multi-dimensional dashboard |
-| Benchmark cùng queue có backlog cũ | Kết quả không tái lập | Isolated workloads/baseline |
-| Dùng user app có `configure=.*` tạo mọi binding | Topology drift và security risk | Provisioning identity riêng |
-| Không đo body/header distributions | Trung bình che message cực lớn | p50/p95/p99 size histograms |
-| Queue size giảm nhưng DLQ tăng | Đánh giá sai hiệu năng nghiệp vụ | Business completion/retry metrics |
+| Sending 20 MiB files into an event queue | Hits message limits; spikes disk/network/GC | Object reference + checksum + retention |
+| Thinking `frame_max=128KiB` is the body cap | Misdiagnosis | Distinguish message limit from frame fragmentation |
+| Raising `max_message_size` to 512 MiB to dodge redesign | Raises DoS/OOM/latency risk | Enforce business cap, load test |
+| Using `json.length()` instead of byte length | Wrong for UTF-8 | Measure `byte[].length` |
+| Serializing full aggregates instead of lean events | Wasted bytes, privacy leaks | Minimal event contract, versioned schema |
+| Putting tokens/passwords in headers | Leaks credentials via DLQ/tracing | Allowlist headers, secret hygiene |
+| Putting stack traces and huge retry histories in headers | Header table bloat | Store in logs/external store, pass ID only |
+| Using headers exchange for simple `eventType` routing | Complex routing cost | Direct/topic when semantics fit |
+| Accidental `#` wildcard across many queues | Unintended massive fanout | Audit match cardinality |
+| Thinking 1,000 bindings equals 1,000 message copies | Wrong sizing | Count distinct matched destinations |
+| Thinking two bindings to one queue create two deliveries | Misunderstands routing | One publish deduplicates per queue per routing semantics |
+| Creating/deleting bindings per request | Metadata churn | Stable binding keys/partitioning |
+| Ignoring quorum replicas during fanout | Under-sizes disk/replication | Plan per-queue members and I/O |
+| Huge prefetch with large bodies | Unacked bytes/heap/GC spike | Bound prefetch by payload size |
+| Using AMQP autoAck for prettier benchmarks | Loses messages on consumer crash | ACK after business commit |
+| Disabling publisher confirms to benchmark SLOs | Benchmark diverges from production | Match production confirm strategy |
+| Comparing classic vs. quorum without recording types | Invalid conclusions | Document topology/replicas/persistence |
+| Ignoring mandatory returns | Confirmed publishes can go unrouted | Validate topology/returns |
+| Compressing every tiny body | Raises CPU/latency, poor ratio | Compress only when proven beneficial |
+| Compressing without consumer `content_encoding` support | Deserialization fails, DLQ grows | Enforce schema/encoding contract |
+| Tracking message counts while ignoring queue bytes | Misses disk budget exhaustion | Track ready/unacked bytes and disk |
+| Measuring msg/s without MiB/s and p99 | Misses network/storage bottlenecks | Multi-dimensional dashboard |
+| Benchmarking on queues with old backlog | Non-reproducible results | Isolate workloads/baselines |
+| Giving runtime apps `configure=.*` to create all bindings | Topology drift and security risk | Separate provisioning identity |
+| Skipping body/header size distributions | Averages hide giant outliers | p50/p95/p99 size histograms |
+| Queue size drops while DLQ rises | Misreads business throughput | Track business completion/retry metrics |
 
-## 34. Bài thực hành tổng hợp: đo body, headers và bindings độc lập
+## 34. Comprehensive Lab: Measuring Body, Headers, and Bindings Independently
 
-**Bối cảnh:** dựng môi trường RabbitMQ test gồm exchange `perf.direct`, `perf.topic`, `perf.headers` và các queues tách biệt. Dùng producer Java/PerfTest và Spring AMQP consumers. Các phép thử **không được tạo tải trên production**.
+**Context:** build a test RabbitMQ environment with `perf.direct`, `perf.topic`, and `perf.headers` exchanges and isolated queues. Use Java/PerfTest producers and Spring AMQP consumers. **Never generate load on production.**
 
-### Phần A — Chuẩn bị
+### Part A — Setup
 
-1. Ghi version RabbitMQ, Java client, Spring Boot và loại queue được dùng.
-2. Cấu hình AMQPS, tài khoản riêng, giới hạn test throughput để không ảnh hưởng hệ thống khác.
-3. Tạo vhost `perf` và topology bằng provisioner; producer không cần `configure`.
-4. Khai báo 1 queue classic/quorum test phù hợp và 1 binding baseline.
-5. Bật publisher confirms/mandatory returns và manual ACK hoặc Spring AUTO đúng contract.
-6. Chuẩn bị Prometheus/Grafana/OS metrics và Micrometer application histograms.
-7. Lưu test run ID, payload encoding và source code version.
+1. Record RabbitMQ, Java client, Spring Boot versions, and queue types.
+2. Configure AMQPS, dedicated accounts, and test rate limits so other systems are unaffected.
+3. Provision vhost `perf` and topology via a provisioner; producers do not need `configure`.
+4. Declare 1 test classic/quorum queue and 1 baseline binding.
+5. Enable publisher confirms/mandatory returns and manual ACK or Spring AUTO per contract.
+6. Set up Prometheus/Grafana/OS metrics and Micrometer application histograms.
+7. Save test run IDs, payload encodings, and source code version.
 
-### Phần B — Thay body size
+### Part B — Varying Body Size
 
-1. Giữ 1 queue, cùng headers và binding.
-2. Gửi 256 B, 4 KiB, 64 KiB, 1 MiB; mỗi run có warm-up và thời gian đo giống nhau.
-3. Đo actual publish msg/s, MiB/s, confirm p99, CPU, disk và backlog age.
-4. Lặp lại với body giống JSON thật, random/incompressible và highly compressible.
-5. Kiểm tra `max_message_size` rejection trong lab bằng một message quá giới hạn ứng dụng, không làm thay đổi broker global limit bừa bãi.
-6. Kết luận giới hạn do network/serialization/storage hay queue process.
+1. Keep 1 queue, identical headers, and 1 binding.
+2. Send 256 B, 4 KiB, 64 KiB, and 1 MiB; keep warm-up and run duration identical.
+3. Measure actual publish msg/s, MiB/s, confirm p99, CPU, disk, and backlog age.
+4. Repeat with realistic JSON, random/incompressible bytes, and highly compressible payloads.
+5. Verify `max_message_size` rejection in the lab using one payload exceeding the app limit without arbitrarily changing global broker caps.
+6. Identify whether limits stem from network, serialization, storage, or queue processes.
 
-### Phần C — Thay headers
+### Part C — Varying Headers
 
-1. Cố định body 4 KiB, 1 queue nhận.
-2. Thử 0, 5, 30, 100 headers với value 32–128 B; quan sát encoded size.
-3. Giữ số entry = 10 nhưng thay mỗi value 16 B, 1 KiB, 8 KiB.
-4. Đo heap allocations, producer encode CPU, broker memory/confirm latency.
-5. Kiểm chứng consumer vẫn deserialize đúng khi thêm custom headers.
-6. Test security: có thể phát hiện/chặn headers chứa token hoặc dữ liệu nhạy cảm trước khi publish.
+1. Fix body at 4 KiB and 1 destination queue.
+2. Test 0, 5, 30, and 100 headers with 32–128 B values; observe encoded sizes.
+3. Hold entry count at 10 while varying values across 16 B, 1 KiB, and 8 KiB.
+4. Measure heap allocations, producer encoding CPU, broker memory, and confirm latency.
+5. Verify consumers still deserialize properly with added custom headers.
+6. Security check: verify detection/blocking of headers carrying tokens or sensitive data prior to publishing.
 
-### Phần D — Thay số binding nhưng không thay số queue nhận
+### Part D — Varying Binding Count Without Changing Matched Queues
 
-1. Tạo topic exchange và 1 destination queue `perf.route.q`.
-2. Tạo 1, 10, 100, 1.000 binding rules theo patterns đã định.
-3. Bảo đảm cùng một routing key chỉ match **một distinct queue** trong mọi run.
-4. Đo throughput và routing CPU; ghi thời gian startup/topology provisioning riêng.
-5. So sánh pattern wildcard hẹp/rộng với cùng matched queues để hiểu shape.
-6. Không đồng thời thêm 1.000 queues ở bước này.
+1. Create a topic exchange and 1 destination queue `perf.route.q`.
+2. Create 1, 10, 100, and 1,000 binding rules using defined patterns.
+3. Ensure the test routing key matches **exactly one distinct queue** in every run.
+4. Measure throughput and routing CPU; record startup/topology provisioning time separately.
+5. Compare narrow vs. broad wildcard patterns at the same matched queue count to understand pattern shape.
+6. Do not add 1,000 queues at the same time in this step.
 
-### Phần E — Thay fanout destination count
+### Part E — Varying Fanout Destination Count
 
-1. Giữ body và headers không đổi.
-2. Tạo fanout exchange có 1, 5, 20, 100 **distinct queues**.
-3. Với một số runs, dùng classic queues; runs khác dùng quorum 3 replicas, nếu hạ tầng cho phép.
-4. Đo publish confirm latency, disk writes, queue ingress bytes, consumer aggregate egress.
-5. So sánh chi phí per-message và tổng replica pressure.
-6. Ghi rõ bottleneck: exchange routing, queue persistence, consumers hay network.
+1. Keep body and headers fixed.
+2. Create a fanout exchange with 1, 5, 20, and 100 **distinct queues**.
+3. Run some passes with classic queues and others with 3-replica quorum queues if infrastructure permits.
+4. Measure publish confirm latency, disk writes, queue ingress bytes, and aggregate consumer egress.
+5. Compare per-message cost vs. total replica pressure.
+6. Identify the bottleneck: exchange routing, queue persistence, consumers, or network.
 
-### Phần F — Compression và object reference
+### Part F — Compression and Object Reference
 
-1. Dùng body JSON ~256 KiB compressible và JPEG 256 KiB ít compressible.
-2. So compressed/uncompressed wire bytes, CPU, p99 processing, consumer success.
-3. Thử object-storage reference khi body vài MiB, đo tổng end-to-end latency (RabbitMQ + fetch blob).
-4. Test object expired/permission denied/checksum mismatch, bounded retry và DLQ.
-5. Đề xuất threshold dựa trên số đo, không chỉ body bytes.
+1. Test ~256 KiB compressible JSON vs. ~256 KiB poorly compressible JPEG.
+2. Compare compressed/uncompressed wire bytes, CPU, processing p99, and consumer success.
+3. Test object-storage references for multi-MiB payloads, measuring total end-to-end latency (RabbitMQ + blob fetch).
+4. Test expired objects, permission denied, checksum mismatch, bounded retries, and DLQ.
+5. Propose thresholds based on measurements rather than body bytes alone.
 
-### Phần G — Tổng hợp và báo cáo
+### Part G — Synthesis and Report
 
-Báo cáo cần có:
+The report should include:
 
-- Biểu đồ publish rate vs body size và wire bandwidth.
-- Header count **cùng encoded header bytes** vs p99.
-- Binding count vs routing CPU **khi giữ matched queue count cố định**.
-- Matched queue count vs disk I/O/confirm p99.
-- Classic/quorum queue differences và actual replica placement.
-- Producer/consumer JVM memory/GC, network, disk alarms.
-- Consumer business commit rate và retry/DLQ; xác minh không mất confirmed event ngoài fault model.
-- Những thay đổi đề xuất, trade-off, rollback plan và SLO.
+- Charts of publish rate vs. body size and wire bandwidth.
+- Header count **plus encoded header bytes** vs. p99.
+- Binding count vs. routing CPU **with matched queue count held fixed**.
+- Matched queue count vs. disk I/O and confirm p99.
+- Classic/quorum differences and actual replica placement.
+- Producer/consumer JVM memory/GC, network, and disk alarms.
+- Consumer business commit rate and retries/DLQ; verify zero loss of confirmed events outside the fault model.
+- Recommended changes, trade-offs, rollback plan, and SLOs.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-Người học phải chứng minh rằng **byte-rate, metadata overhead và fanout routing là ba chiều tải khác nhau**, không dùng số msg/s hoặc binding count làm toàn bộ capacity plan. Mọi kết luận phải có run IDs, số liệu, biến được giữ cố định, hệ thống đo và phạm vi ứng dụng.
+Demonstrate that **byte rate, metadata overhead, and fanout routing are three distinct load dimensions**, avoiding single-metric capacity plans based only on msg/s or binding count. Every conclusion must cite run IDs, measurements, held variables, measurement systems, and applicability scope.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. `frame_max` và `max_message_size` khác nhau thế nào?
-2. Vì sao body 256 KiB có thể publish dù frame_max là 128 KiB?
-3. RabbitMQ 4.4 mặc định có max message size bao nhiêu theo tài liệu?
-4. Vì sao `json.length()` không phải byte length của UTF-8 payload?
-5. Những bước nào trong producer→broker→consumer tăng chi phí khi body lớn?
-6. Khi 1.000 msg/s có body 64 KiB, ingress body MiB/s là bao nhiêu?
-7. Một message match 20 queues có làm egress body lớn hơn không?
-8. Vì sao không nhân đơn giản `body × matched queues × replicas` rồi coi là bytes disk chính xác?
-9. Classic queue v2 có các storage paths khác nhau theo message size không?
-10. Header size có thể ảnh hưởng path lưu trữ của classic queue không?
-11. Body nhỏ và 100 headers lớn có thể vẫn tạo message rất nặng vì sao?
-12. Phân biệt `BasicProperties.messageId` và custom header `eventId`.
-13. Headers exchange dùng `x-match=all` và `x-match=any` như thế nào?
-14. Direct/topic exchange dùng routing key khác headers exchange ra sao?
-15. Vì sao `*` và `#` của topic exchange không phải regex?
-16. Một message khớp hai bindings đến cùng một queue có tạo hai copies trong queue không?
-17. Tại sao số bindings và số distinct matched destination queues cần đo riêng?
-18. Binding churn ảnh hưởng gì ngoài per-message routing?
-19. Quorum queue replication ảnh hưởng thế nào tới payload lớn và fanout?
-20. Khi nào nên cân nhắc RabbitMQ Streams thay nhiều quorum queues trong large fanout?
-21. Gzip có luôn làm total latency thấp hơn không?
-22. Consumer cần làm gì nếu `contentEncoding=gzip`?
-23. Nguy cơ nào khi truyền JWT/token/PII vào message headers?
-24. Tại sao tracing baggage không được tăng vô hạn?
-25. Prefetch=500 khi body 1 MiB có thể gây vấn đề gì?
-26. Vì sao ACK trước DB COMMIT không phải tối ưu an toàn?
-27. Có thể kết luận throughput từ PerfTest một queue bằng production fanout không?
-28. Để đo tác động của 1.000 bindings, cần giữ yếu tố nào cố định?
-29. Để đo tác động của fanout, cần tăng yếu tố nào và giữ những gì cố định?
-30. Những metric nào phân biệt producer serialization CPU với broker disk bottleneck?
-31. Vì sao publisher confirm timeout không tự đồng nghĩa message bị mất?
-32. `mandatory=true` và `basic.return` giúp phát hiện tình huống nào?
-33. Capacity planning nên dùng msg/s, bytes/s hay cả hai?
-34. Vì sao queue `messages_ready` thấp không chứng minh pipeline đã xử lý xong?
-35. Một báo cáo benchmark đủ tin cậy phải ghi rõ những cấu hình nào?
+1. How do `frame_max` and `max_message_size` differ?
+2. Why can a 256 KiB body still be published when `frame_max` is 128 KiB?
+3. What is RabbitMQ 4.4's documented default `max_message_size`?
+4. Why is `json.length()` not the byte length of a UTF-8 payload?
+5. Which steps in producer→broker→consumer grow costlier as body size grows?
+6. At 1,000 msg/s with 64 KiB bodies, what is body ingress in MiB/s?
+7. Does a message matching 20 queues increase egress body traffic?
+8. Why can't you simply multiply `body × matched queues × replicas` and treat it as exact disk bytes?
+9. Does classic queue v2 use different storage paths based on message size?
+10. Can header size influence which storage path a classic queue uses?
+11. Why can a tiny body with 100 large headers still create a very heavy message?
+12. Distinguish `BasicProperties.messageId` from a custom `eventId` header.
+13. How does a headers exchange evaluate `x-match=all` vs. `x-match=any`?
+14. How does direct/topic routing on routing keys differ from headers exchange routing?
+15. Why are topic exchange `*` and `#` not regular expressions?
+16. If a message matches two bindings to the same queue, does that create two copies in the queue?
+17. Why must binding count and distinct matched destination queues be measured separately?
+18. What costs does binding churn incur beyond per-message routing?
+19. How does quorum queue replication affect large payloads and fanout?
+20. When should RabbitMQ Streams be considered over many quorum queues for large fanouts?
+21. Does gzip always reduce total latency?
+22. What must a consumer do when `contentEncoding=gzip` is set?
+23. What risks arise from putting JWTs, tokens, or PII into message headers?
+24. Why must tracing baggage never grow unbounded?
+25. What issues can `prefetch=500` cause with 1 MiB bodies?
+26. Why is ACKing before DB `COMMIT` an unsafe optimization?
+27. Can throughput from a single-queue PerfTest represent production fanout?
+28. To measure the impact of 1,000 bindings, which factor must stay fixed?
+29. To measure the impact of fanout, which factor increases and which stay fixed?
+30. Which metrics distinguish producer serialization CPU from a broker disk bottleneck?
+31. Why does a publisher confirm timeout not automatically mean the message was lost?
+32. What situation do `mandatory=true` and `basic.return` detect?
+33. Should capacity planning use msg/s, bytes/s, or both?
+34. Why does low `messages_ready` not prove a pipeline has finished processing?
+35. Which configurations must a credible benchmark report specify?
 
-## 36. Ghi nhớ
+## 36. Takeaway
 
-**Body size**, **header count/encoded bytes** và **binding/routing topology** tác động tới RabbitMQ theo các chiều khác nhau:
+**Body size**, **header count/encoded bytes**, and **binding/routing topology** stress RabbitMQ along distinct dimensions:
 
-- **Body lớn:** tăng bytes serialize/parse, mạng, persistence, replication, consumer delivery và latency; cần quản lý max message size, payload contract và bytes backlog.
-- **Headers nhiều/lớn:** tăng protocol field table, metadata, memory/encode/decode CPU và có thể ảnh hưởng routing khi dùng headers exchange; phải kiểm soát schema, tracing baggage và thông tin nhạy cảm.
-- **Bindings nhiều:** tăng topology/routing work theo exchange type và pattern shape; **số queues thực sự được chọn** mới quyết định phần lớn fanout storage/consumer delivery. Một nghìn bindings không mặc nhiên tạo một nghìn message copies.
+- **Large bodies:** raise serialization/parsing bytes, network, persistence, replication, consumer delivery, and latency; govern with max message sizes, payload contracts, and byte-based backlogs.
+- **Many/large headers:** grow protocol field tables, metadata, memory/encode/decode CPU, and headers-exchange routing work; enforce header schemas, tracing baggage caps, and secret allowlists.
+- **Many bindings:** increase topology/routing work per exchange type and pattern shape; **actually matched queues** drive most fanout storage and consumer delivery cost. A thousand bindings do not automatically produce a thousand message copies.
 
-Đừng lấy `frame_max` làm trần message, lấy **message/s** làm thước đo capacity duy nhất, hoặc lấy `consumer ACK` làm bằng chứng xử lý đúng nghiệp vụ. Đo **bytes/s, p95/p99, broker/node disk/memory/network, actual matched queues, publisher confirms, consumer ACK/DB COMMIT**, kiểm thử các biến một cách độc lập và giữ idempotency.
+Never treat `frame_max` as a message ceiling, **messages/s** as the sole capacity metric, or `consumer ACK` as proof of valid business completion. Measure **bytes/s, p95/p99, broker/node disk/memory/network, actual matched queues, publisher confirms, and consumer ACK/DB COMMIT**, test variables independently, and preserve idempotency.
 
-Muốn tối ưu an toàn, thường bắt đầu từ **event payload gọn**, headers allowlist, topology ổn định, fanout có chủ đích, đúng queue type/replication, limits theo nghiệp vụ và benchmark có kiểm soát. Khi message quá lớn, cân nhắc **Claim Check/object reference** hoặc compression sau khi đo trade-off. Không hy sinh publisher confirms, ACK sau business commit hay an toàn dữ liệu để đạt một con số throughput đẹp.
+Safe optimization typically starts with **lean event payloads**, header allowlists, stable topologies, intentional fanout, appropriate queue types/replication, business-driven limits, and controlled benchmarks. For oversized messages, evaluate **Claim Check/object references** or compression after measuring trade-offs. Never sacrifice publisher confirms, post-commit ACKs, or data safety for an attractive throughput figure.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RabbitMQ — Limits and Timeouts (max_message_size, frame_max)](https://www.rabbitmq.com/docs/limits)
 - [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure)

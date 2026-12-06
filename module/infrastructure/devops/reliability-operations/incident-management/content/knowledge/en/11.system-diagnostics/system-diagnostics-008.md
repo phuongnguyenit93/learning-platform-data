@@ -1,241 +1,241 @@
-# Nhận diện retry, timeout và lỗi dây chuyền trong hệ phân tán
+# Recognize Retries, Timeouts, and Cascading Failures in Distributed Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **timeout ở client/gateway**, **deadline tổng**, **timeout của từng lần gọi**, **retry** và **lỗi dây chuyền**; xác định vì sao cùng một request có thể tạo ra nhiều lần gọi downstream.
-- Truy vết đường lan truyền từ một phụ thuộc chậm hoặc lỗi đến **queueing, cạn connection/thread pool, retry amplification, circuit breaker, load shedding** và thất bại ở hành trình người dùng.
-- Thu thập bằng chứng từ **SLI nghiệp vụ, metrics, structured logs, distributed traces** và lịch sử thay đổi để tách triệu chứng, sự kiện kích hoạt và yếu tố khuếch đại.
-- Đánh giá an toàn của retry với **idempotency, request deadline, retry budget, exponential backoff có jitter, giới hạn concurrency** và khả năng kết quả không xác định sau timeout.
-- Đề xuất lựa chọn giảm thiểu trong **Incident Command**, nhận biết điều kiện dừng, truyền thông mức chắc chắn và xác nhận khôi phục cả đường đồng bộ lẫn trạng thái nghiệp vụ bất đồng bộ.
-- Biến phân tích thành cải tiến **runbook, kiểm thử resilience, game day và postmortem không đổ lỗi**.
+- Distinguish **client/gateway timeouts**, **overall deadlines**, **per-attempt timeouts**, **retries**, and **cascading failures**; explain why one user request can generate many downstream calls.
+- Trace propagation paths from a slow or failing dependency to **queueing, connection/thread pool exhaustion, retry amplification, circuit breakers, load shedding**, and user-journey failures.
+- Gather evidence from **business SLIs, metrics, structured logs, distributed traces**, and change history to separate symptoms, triggers, and amplifying factors.
+- Evaluate retry safety using **idempotency, request deadlines, retry budgets, exponential backoff with jitter, concurrency limits**, and indeterminate outcomes after timeouts.
+- Propose mitigation options within **Incident Command**, identify stop conditions, communicate certainty accurately, and verify recovery across both synchronous paths and asynchronous business states.
+- Turn analysis into improvements in **runbooks, resilience testing, game days, and blameless postmortems**.
 
-## 1. Vấn đề: một lỗi cục bộ có thể trở thành sự cố hệ thống
+## 1. The Problem: One Local Fault Can Become a System-Wide Incident
 
-Giả sử người dùng bấm **Đặt hàng**. Dịch vụ checkout gọi inventory để giữ hàng. Inventory chậm đột ngột vì chờ khóa cơ sở dữ liệu, nên checkout timeout và thử gọi lại. Các lần thử thêm không tạo ra người dùng mới, nhưng vẫn chiếm kết nối, CPU và hàng đợi của inventory. Khi inventory càng chậm, càng nhiều checkout timeout và retry. Những yêu cầu không bị lỗi ban đầu cũng bắt đầu chờ lâu hơn.
+Suppose a user clicks **Place Order**. Checkout calls inventory to reserve stock. Inventory suddenly slows down due to database lock waits, so checkout times out and retries. Additional attempts create no new users, yet still consume inventory connections, CPU, and queue slots. As inventory slows further, more checkouts time out and retry. Even requests that were initially healthy begin waiting longer.
 
-Đó là một ví dụ của **retry amplification** dẫn tới **cascading failure**: sự cố ở một thành phần làm quá tải những tài nguyên hoặc thành phần khác, khiến phạm vi và thời gian ảnh hưởng vượt quá lỗi khởi phát.
+That is an example of **retry amplification** leading to **cascading failure**: distress in one component overloads other resources or components, expanding impact scope and duration far beyond the initial fault.
 
-Trong module `DEVOPS_INCIDENT_MANAGEMENT`, mục tiêu không chỉ là tìm một dòng log `timeout`. Đội ứng cứu cần biết:
+In the `DEVOPS_INCIDENT_MANAGEMENT` module, the goal is not merely finding a `timeout` log line. Responders need to know:
 
-1. **Người dùng đang chịu điều gì?** Checkout timeout, đơn không xác nhận, thanh toán chưa rõ kết quả hay chỉ một request phụ bị chậm?
-2. **Timeout xảy ra tại ranh giới nào?** Client, reverse proxy, checkout, inventory, database hay provider?
-3. **Có bao nhiêu attempt cho một logical operation?** Nhiều request downstream có thể cùng xuất phát từ một thao tác người dùng.
-4. **Retry có giúp phục hồi hay đang khuếch đại sự cố?** Đo kết quả thành công bổ sung, tổng attempts và tải thực tế.
-5. **Biện pháp nào giảm tác động an toàn nhất?** Điều chỉnh traffic, tạm ngừng retry bất lợi, cô lập phụ thuộc hoặc rollback thay đổi theo runbook và quyền hạn.
-6. **Đã khôi phục thật chưa?** Ngoài tỷ lệ HTTP xanh, phải kiểm tra những giao dịch còn pending, trạng thái cuối và khả năng xử lý trùng.
+1. **What are users experiencing?** Checkout timeouts, unconfirmed orders, uncertain payments, or only a secondary request lagging?
+2. **At which boundary do timeouts occur?** Client, reverse proxy, checkout, inventory, database, or provider?
+3. **How many attempts occur per logical operation?** Multiple downstream requests may stem from one user action.
+4. **Are retries aiding recovery or amplifying the incident?** Measure additional successful outcomes vs. total attempts and actual load.
+5. **Which mitigation reduces impact most safely?** Throttle traffic, pause harmful retries, isolate dependencies, or roll back changes per runbook and authority.
+6. **Has the system truly recovered?** Beyond green HTTP rates, check pending transactions, final states, and duplicate-processing risks.
 
-> **Nguyên tắc:** Timeout là giới hạn thời gian chờ tại một ranh giới, **không tự chứng minh thao tác downstream đã thất bại hay được hoàn tác**. Retry là một hành động chủ động có chi phí và side effect, không phải thao tác “miễn phí” để tăng độ tin cậy.
+> **Principle:** A timeout is a wait limit at a boundary—it **does not prove the downstream operation failed or was rolled back**. A retry is an active operation with cost and potential side effects, not a "free" reliability booster.
 
-## 2. Từ vựng cần phân biệt khi đọc log và trace
+## 2. Vocabulary to Distinguish When Reading Logs and Traces
 
-| Khái niệm | Diễn giải vận hành | Dấu hiệu thường thấy | Điểm dễ hiểu sai |
+| Concept | Operational Meaning | Common Signals | Easy Misinterpretation |
 | --- | --- | --- | --- |
-| **Connection timeout** | Không thiết lập kết nối được trong giới hạn | Kết nối TCP/TLS hoặc pool acquire chờ quá hạn | Không chứng minh server đã thực thi request |
-| **Per-attempt timeout** | Một lần gọi đến phụ thuộc vượt giới hạn riêng | `inventory attempt=2 timed_out` | Chưa biết phụ thuộc có hoàn thành sau khi client bỏ chờ không |
-| **Overall deadline** | Ngân sách thời gian tối đa cho toàn bộ thao tác | `deadline_exceeded` dù từng attempt có timeout dài hơn | Retry sau khi gần hết deadline thường vô ích |
-| **Gateway timeout** | Proxy/gateway đợi upstream quá thời hạn của nó | Thường HTTP `504` | Không đồng nghĩa upstream trả 504; gateway có thể tự phát sinh |
-| **Upstream 5xx** | Server phía sau trả phản hồi lỗi | HTTP `500`/`502`/`503` theo ngữ cảnh | Không phải mọi 5xx đều nên retry hoặc có cùng cơ chế |
-| **Rate limit / overload** | Dịch vụ từ chối nhằm bảo vệ năng lực | `429`, `503`, retry hint hoặc limit metric | Phải xem hợp đồng; retry tức thì có thể gây quá tải nặng hơn |
-| **Retry attempt** | Một lần thử mới cho cùng thao tác logic | `attempt_no`, `retry_reason`, `backoff_ms` | 3 attempts = 1 lần ban đầu + 2 lần thử lại |
-| **Retry storm** | Nhiều client đồng loạt thử lại, gây tải tăng đột biến | Downstream RPS tăng trong khi user RPS ít đổi | RPS downstream không còn đại diện lượng người dùng |
-| **Cascading failure** | Lỗi/tải lan từ một phụ thuộc sang nhiều thành phần | Pool chờ, queue tăng, timeout lan qua các service | Circuit breaker mở có thể là cơ chế tự vệ, không phải nguyên nhân gốc |
-| **Unknown outcome** | Caller timeout nhưng không rõ side effect đã commit chưa | Client báo lỗi, payment/order cuối chưa rõ | Retry có thể tạo tác dụng phụ lặp nếu không có idempotency |
+| **Connection timeout** | Failed to establish connection within limit | TCP/TLS connect or pool acquire timed out | Does not prove server executed the request |
+| **Per-attempt timeout** | Single call to a dependency exceeded its limit | `inventory attempt=2 timed_out` | Unclear whether dependency finished after caller gave up |
+| **Overall deadline** | Maximum time budget for the entire operation | `deadline_exceeded` even when per-attempt timeout is larger | Retrying near deadline expiration is usually futile |
+| **Gateway timeout** | Proxy/gateway waited on upstream past its limit | Commonly HTTP `504` | Does not mean upstream returned 504; gateway may generate it |
+| **Upstream 5xx** | Backend server returned an error response | HTTP `500`/`502`/`503` depending on context | Not every 5xx should be retried or shares one cause |
+| **Rate limit / overload** | Service rejects calls to protect capacity | `429`, `503`, retry hints, or limit metrics | Check contract; immediate retries worsen overload |
+| **Retry attempt** | New try for the same logical operation | `attempt_no`, `retry_reason`, `backoff_ms` | 3 attempts = 1 initial try + 2 retries |
+| **Retry storm** | Many clients retry together, spiking load | Downstream RPS climbs while user RPS barely changes | Downstream RPS no longer reflects user volume |
+| **Cascading failure** | Faults/load spread from one dependency to many | Pool waits, growing queues, timeouts across services | Open circuit breaker may be a defense, not root cause |
+| **Unknown outcome** | Caller timed out; unclear whether side effects committed | Client sees error, payment/order final state unclear | Retrying may double side effects without idempotency |
 
-**Lưu ý về mã HTTP:** `504 Gateway Timeout` là mã có định nghĩa HTTP; `499` thường là mã ghi log riêng của một số proxy cho client đóng kết nối, **không phải mã HTTP chuẩn dùng phổ quát**. Cần xem thực tế server/proxy đã phát mã hay chỉ dùng nó để phân loại log.
+**Note on HTTP codes:** `504 Gateway Timeout` is a standard HTTP status code; `499` is a logging status used by certain proxies when clients close connections, **not a universally standardized HTTP code**. Check whether the server/proxy emitted a code on the wire or only logged it internally.
 
-### 2.1. Một deadline không giống một timeout của mỗi hop
+### 2.1. An Overall Deadline Is Not Per-Hop Timeout
 
-Một thao tác có thể có giới hạn do người dùng chờ, giới hạn của gateway, giới hạn handler, timeout khi kết nối và thời gian chờ cho mỗi lời gọi downstream. Những giới hạn này tạo thành **cây ngân sách thời gian**, không phải các giá trị độc lập muốn đặt bao nhiêu cũng được.
+An operation may have a user patience bound, gateway budget, handler deadline, connect timeout, and per-call wait limit. Together these form a **time-budget tree**, not independent knobs to tune arbitrarily.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Client chờ tối đa:       3.000 ms
-  Gateway budget:       2.500 ms
-    Checkout deadline:  1.900 ms
+Client max wait:            3,000 ms
+  Gateway budget:           2,500 ms
+    Checkout deadline:      1,900 ms
       Inventory attempt timeout: 900 ms
-      Config: 1 lần đầu + tối đa 2 retry
-      Backoff theo cấu hình: 150 ms, rồi 350 ms
+      Config: 1 initial + max 2 retries
+      Configured backoff: 150 ms, then 350 ms
 ```
 
-Nếu cả ba attempts đều dùng hết 900 ms, tổng thời gian chỉ tính gọi và chờ đã là:
+If all three attempts consume the full 900 ms, total call and wait time alone reaches:
 
 ```text
-3 × 900 + 150 + 350 = 3.200 ms
+3 × 900 + 150 + 350 = 3,200 ms
 ```
 
-**3.200 ms lớn hơn deadline 1.900 ms của checkout.** Kế hoạch thử lại không thể hoàn thành đúng hạn trong trường hợp xấu nhất. Runtime có thể hủy attempt khi deadline của caller hết; nhưng việc **caller ngừng chờ không bảo đảm downstream đã dừng xử lý**.
+**3,200 ms exceeds checkout's 1,900 ms deadline.** This retry plan cannot finish on time in the worst case. The runtime may cancel attempts once the caller's deadline expires, yet **caller cancellation does not guarantee downstream stopped processing**.
 
-Quy tắc thiết kế: trước mỗi attempt, xét thời gian còn lại của **deadline cha**, dự phòng chi phí xử lý kết quả và chỉ thử khi còn đủ thời gian. Không cấp timeout 900 ms mới tinh sau khi đã tiêu gần hết ngân sách 1.900 ms.
+Design rule: before each attempt, check remaining **parent deadline**, reserve overhead for result handling, and retry only when enough time remains. Never grant a fresh 900 ms timeout when most of the 1,900 ms budget is already spent.
 
-### 2.2. Timeout xảy ra không đồng nghĩa có lỗi hoàn tất
+### 2.2. Timeout Does Not Mean Execution Failed
 
-Một payment provider có thể **đã ghi nhận giao dịch** nhưng response đến quá muộn. Client thấy timeout và không biết giao dịch có thành công không. Nếu lập tức gửi một thanh toán mới với định danh nghiệp vụ mới, rủi ro thu tiền trùng xuất hiện.
+A payment provider might **already have recorded the transaction** while its response arrived too late. The client sees a timeout and does not know whether payment succeeded. Immediately submitting a new payment with a new business identifier creates double-charge risk.
 
-Phải phân biệt:
+Separate clearly:
 
-- **Transport/result đã biết thất bại:** ví dụ kết nối chưa được thiết lập, request không gửi đi được theo bằng chứng đáng tin.
-- **Result chưa biết:** request có thể đã được gửi, xử lý hoặc commit nhưng response không đến.
-- **Kết quả nghiệp vụ cuối:** trạng thái được đối soát qua hợp đồng idempotency, query trạng thái hoặc webhook xác thực.
+- **Known transport/result failure:** e.g., connection never established and reliable evidence shows request never left.
+- **Unknown result:** request may have been sent, processed, or committed while the response was lost.
+- **Final business outcome:** state reconciled via idempotency contract, status query, or verified webhook.
 
-Khi kết quả chưa biết, hành động an toàn thường là **tra cứu/đối soát theo operation hoặc idempotency key** chứ không tự động tạo thao tác kinh doanh mới.
+When the outcome is unknown, the safe action is usually **querying/reconciling by operation or idempotency key**, rather than automatically initiating a new business transaction.
 
-## 3. Retry có ích khi nào, có hại khi nào?
+## 3. When Do Retries Help vs. Hurt?
 
-### 3.1. Phân biệt lỗi tạm thời với lỗi bền vững
+### 3.1. Separate Transient Errors from Persistent Failures
 
-| Dấu hiệu | Có thể cân nhắc retry? | Điều kiện bắt buộc |
+| Signal | Consider Retrying? | Mandatory Conditions |
 | --- | --- | --- |
-| Lỗi kết nối tạm thời, reset, upstream gián đoạn ngắn | **Có thể** | Deadline còn, giới hạn attempts, idempotency phù hợp, không dồn tải |
-| `429` hoặc `503` kèm `Retry-After` | **Theo hợp đồng** | Tôn trọng tín hiệu overload/rate limit và deadline; có thể không retry ngay |
-| Một số `502`/`504` do gateway | **Tùy nguyên nhân** | Kiểm tra khả năng đã có side effect và tình trạng overload |
-| Request sai schema, `400` hoặc dữ liệu không hợp lệ | **Thông thường không** | Sửa request/contract; lặp lại vô ích |
-| `401`/`403` | **Không retry mù quáng** | Xử lý xác thực/phân quyền theo luồng được thiết kế |
-| Business rejection có chủ đích | **Không** | Thông báo kết quả đúng; không biến thành retry storm |
-| Timeout sau khi gọi thao tác có side effect | **Chỉ khi có cơ chế an toàn** | Idempotency, trạng thái giao dịch và quy trình đối soát |
-| Dịch vụ đang bão hòa, pool wait/queue tăng | **Thường cần giảm retry** | Đánh giá lợi ích thực của retry so với tải bổ sung |
+| Transient connection reset, brief upstream blip | **Possibly** | Remaining deadline, attempt cap, proper idempotency, no load piling |
+| `429` or `503` with `Retry-After` | **Per contract** | Respect overload/rate-limit hints and deadline; may skip immediate retry |
+| Certain gateway `502`/`504` | **Cause-dependent** | Check potential side effects and overload state |
+| Bad schema, `400`, or invalid input | **Normally no** | Fix request/contract; repeating is futile |
+| `401`/`403` | **Never blindly retry** | Handle auth/authz via designed refresh/reauth flow |
+| Intentional business rejection | **No** | Surface proper outcome; avoid turning into a retry storm |
+| Timeout on side-effecting call | **Only with safety mechanisms** | Idempotency, transaction states, reconciliation process |
+| Saturated service, rising pool wait/queues | **Often reduce retries** | Weigh true recovery benefit against added load |
 
-Không có một ma trận “mọi 5xx nên retry” dùng chung. Đặc tính tạm thời, an toàn thực hiện lặp, số lần và thời gian còn lại phụ thuộc hợp đồng của từng API và **tác động đang xảy ra**.
+There is no universal "retry every 5xx" rule. Transience, safe repeatability, retry counts, and remaining time depend on each API's contract and **live incident impact**.
 
-### 3.2. Retry amplification và fan-out qua nhiều tầng
+### 3.2. Retry Amplification and Multi-Layer Fan-Out
 
-Giả sử user gửi một logical checkout. Checkout gọi service A, A gọi B, B gọi DB; **mỗi trong ba tầng lời gọi** tự cho phép tối đa 3 attempts (lần đầu + 2 retry). Trong trường hợp cực đoan, các vòng retry lồng nhau có thể tạo tới:
+Suppose a user initiates one logical checkout. Checkout calls service A, A calls B, and B calls DB; **each of the three call layers** allows up to 3 attempts (initial + 2 retries). In extreme cases, nested retries can generate up to:
 
 ```text
-3 × 3 × 3 = 27 lời gọi ở tầng sâu nhất cho một thao tác đầu vào
+3 × 3 × 3 = 27 calls at the deepest layer for one inbound operation
 ```
 
-Đây là **giới hạn minh họa trong cấu trúc lồng nhau**, không phải dự báo mọi hệ thống sẽ tạo đúng 27 lần; deadline, các bước fail-fast, việc lỗi phát sinh ở đâu và số nhánh fan-out có thể làm kết quả khác. Nhưng phép nhân cho thấy vì sao việc mỗi team tự thêm “2 retries để an toàn” có thể khiến toàn hệ thống nguy hiểm hơn.
+This is an **illustrative bound for nested structures**, not a claim every system hits 27×; deadlines, fail-fast steps, where failures occur, and fan-out branches alter real multipliers. Still, the math shows why every team adding "2 retries to be safe" makes the whole system fragile.
 
-Ở một hệ thống thực tế, cần biết **ai sở hữu chính sách retry** và có tầng nào nên để lỗi truyền lên thay vì tự thử lại. Những lời gọi đa nhánh hoặc batch có thể nhân số RPC thêm nữa; phải đo cả **attempts/logical operation**, không chỉ số request đi vào.
+In real systems, clarify **who owns the retry policy** and which layers should propagate errors instead of retrying. Multi-branch or batch calls multiply RPCs further; measure **attempts per logical operation**, not just inbound request volume.
 
-### 3.3. Backoff, jitter và retry budget
+### 3.3. Backoff, Jitter, and Retry Budgets
 
-**Exponential backoff** giãn thời gian chờ theo số lần thử; **jitter** thêm ngẫu nhiên để nhiều client không cùng dồn vào một thời điểm. **Retry budget** giới hạn chi phí retry theo mức lưu lượng/nguồn lực đang có; nó bổ sung cho giới hạn số lần thử.
+**Exponential backoff** spaces out wait intervals across attempts; **jitter** adds randomness so clients do not synchronize spikes. A **retry budget** caps retry overhead relative to current traffic/capacity, complementing fixed attempt limits.
 
-Một mô hình minh họa, **không phải chính sách khuyến nghị áp dụng nguyên xi**:
+Illustrative model, **not a one-size-fits-all policy**:
 
 ```text
 wait_cap = min(max_backoff, base_backoff × 2^(retry_index - 1))
 wait     = random_uniform(0, wait_cap)  # full jitter
 ```
 
-Các điều kiện cần có:
+Required safeguards:
 
-- **Giới hạn tối đa attempts** và giới hạn tổng thời gian theo parent deadline.
-- **Ngân sách retry ở caller/đội dịch vụ**, tránh nhiều tầng tự thử vô hạn.
-- **Jitter** để giảm đồng bộ; không coi backoff thay thế giới hạn concurrency.
-- **Tôn trọng hướng dẫn server**, ví dụ `Retry-After` khi phù hợp; nếu thời gian cần chờ vượt deadline người dùng thì trả kết quả có kiểm soát thay vì giữ request vô hạn.
-- **Metric theo nguyên nhân retry** và kết quả attempts để đánh giá retry thực sự giúp tăng success đến đâu.
+- **Maximum attempt caps** and total-time caps tied to the parent deadline.
+- **Caller/service retry budgets** to avoid unbounded multi-layer retries.
+- **Jitter** to break synchronization; never treat backoff as a substitute for concurrency limits.
+- **Respect server hints**, such as `Retry-After` when appropriate; if required wait exceeds user deadline, return a controlled response instead of hanging indefinitely.
+- **Metrics by retry reason** and attempt outcome to evaluate whether retries actually improve success.
 
-Dưới áp lực quá tải, retry có thể không tăng tỷ lệ thành công mà chỉ làm giảm throughput hữu ích. **Giảm hoặc vô hiệu hóa retry trên một đường cụ thể** đôi khi là biện pháp giảm thiểu, nhưng phải theo runbook, quyền hạn và đánh giá tác động nghiệp vụ.
+Under overload, retries often fail to lift success rates and only shrink useful throughput. **Reducing or disabling retries on a specific path** can be a valid mitigation, subject to runbooks, authority, and business-impact review.
 
-### 3.4. Idempotency không đồng nghĩa “lặp gì cũng an toàn”
+### 3.4. Idempotency Does Not Mean "Everything Is Safe to Repeat"
 
-Một thao tác đọc trạng thái không tạo side effect thường dễ thử lại hơn thao tác **thu tiền, tạo đơn, giữ hàng, gửi thông báo**. Nhưng ngay cả thao tác đọc vẫn tiêu tốn tài nguyên, và một endpoint `GET` có thể bị triển khai không đúng tính chất an toàn.
+A read-only status check is typically safer to retry than **charging money, creating orders, reserving inventory, or sending notifications**. Even reads consume resources, however, and `GET` endpoints are sometimes implemented with non-safe side effects.
 
-Đối với thao tác có side effect:
+For side-effecting operations:
 
-1. Gắn **logical operation ID** và **idempotency key** với phạm vi được xác định rõ, ví dụ một payment intent.
-2. Lưu và kiểm tra kết quả theo key, kể cả khi caller đã timeout.
-3. Giữ **cùng key cho các attempts của cùng thao tác**; không sinh key mới mỗi lần retry.
-4. Xử lý đồng thời hai attempts trùng key bằng cơ chế atomic/transaction phù hợp.
-5. Có quy tắc hết hạn key và đối soát những kết quả không rõ, nhất là khi webhook hoặc broker giao sự kiện nhiều lần.
+1. Attach a **logical operation ID** and **idempotency key** with an explicit scope, e.g., one payment intent.
+2. Store and look up outcomes by key, even after caller timeouts.
+3. Reuse the **exact same key across retry attempts** of the same operation; never generate a fresh key per retry.
+4. Handle concurrent attempts sharing a key via atomic/transactional locks.
+5. Define key expiration and reconciliation for indeterminate outcomes, especially with duplicate webhooks or broker redeliveries.
 
-**Correlation ID dùng để liên kết telemetry, không thay thế idempotency key.** Hai attempts cùng correlation ID chưa đảm bảo downstream không thực hiện side effect lặp.
+**Correlation IDs stitch telemetry; they do not replace idempotency keys.** Two attempts sharing a correlation ID do not prevent downstream from executing side effects twice.
 
-### 3.5. Circuit breaker, bulkhead, queue và load shedding
+### 3.5. Circuit Breakers, Bulkheads, Queues, and Load Shedding
 
-| Cơ chế | Mục tiêu | Quan sát khi nó hoạt động | Điều cần thận trọng |
+| Mechanism | Goal | Observed Behavior When Active | Cautions |
 | --- | --- | --- | --- |
-| **Circuit breaker** | Hạn chế lời gọi vào phụ thuộc đang lỗi để fail-fast, cho phép thử phục hồi có kiểm soát | Tỷ lệ circuit open/rejected tăng, latency phía caller có thể giảm | Lỗi trả về sớm vẫn là lỗi người dùng; circuit mở có thể là **hệ quả tự vệ**, không phải trigger |
-| **Bulkhead/concurrency limit** | Giữ một phụ thuộc không chiếm hết tài nguyên của các luồng khác | In-flight đạt ngưỡng, request chờ/bị từ chối | Giới hạn quá thấp có thể gây fail-fast cả khi downstream khỏe |
-| **Load shedding/admission control** | Từ chối hoặc trì hoãn một phần tải để bảo vệ throughput hữu ích | 429/503, hàng đợi đầu vào hoặc tỉ lệ từ chối | Cần chính sách ưu tiên nghiệp vụ và thông báo phù hợp |
-| **Bounded queue/backpressure** | Ngăn tích lũy yêu cầu không giới hạn | Queue depth/age, thời gian chờ, tỷ lệ nhận/từ chối | Queue tràn có thể dời lỗi sang người dùng; phải có DLQ/đối soát phù hợp |
-| **Timeout/deadline propagation** | Tránh làm việc vượt thời gian hữu ích của caller | Deadline exceeded, cancelled, remaining budget | Cancellation best-effort, không bảo đảm đảo ngược transaction |
+| **Circuit breaker** | Curb calls to a failing dependency to fail fast and probe recovery safely | Circuit-open/rejected rate rises; caller latency may drop | Fast errors are still user errors; open circuit can be a **protective effect**, not the trigger |
+| **Bulkhead / concurrency limit** | Stop one dependency from exhausting resources of other flows | In-flight hits cap; requests wait or get rejected | Caps set too low cause fail-fast even when downstream is healthy |
+| **Load shedding / admission control** | Reject or defer excess load to protect useful throughput | 429/503, ingress queues, or rejection ratios | Needs business priority rules and clear user messaging |
+| **Bounded queue / backpressure** | Prevent unbounded task accumulation | Queue depth/age, wait time, accept/reject ratio | Full queues push errors back to users; need DLQ/reconciliation |
+| **Timeout / deadline propagation** | Avoid doing work past caller's useful lifetime | Deadline exceeded, cancelled, remaining budget | Cancellation is best-effort; does not guarantee transaction rollback |
 
-Các cơ chế này **không chữa mọi nguyên nhân gốc**. Chúng giúp **giới hạn blast radius** và có thể đổi cách biểu hiện lỗi: thay vì đợi 5 giây rồi timeout, người dùng có thể nhận 503 nhanh. Khi đánh giá giảm thiểu, phải xem **SLI tổng và kết quả người dùng**, không chỉ latency của request bị từ chối.
+These mechanisms **do not cure every root cause**. They **limit blast radius** and may shift how errors manifest: instead of waiting 5 seconds and timing out, users get a fast 503. Evaluate mitigations by **overall SLIs and user outcomes**, not merely the latency of rejected calls.
 
-## 4. Lỗi dây chuyền diễn ra như thế nào?
+## 4. How Do Cascading Failures Unfold?
 
-### 4.1. Mô hình lan truyền
+### 4.1. Propagation Model
 
 ```mermaid
 flowchart TD
-    A[DB lock wait hoặc downstream chậm] --> B[Inventory RPC latency tăng]
+    A[DB lock wait or slow downstream] --> B[Inventory RPC latency rises]
     B --> C[Checkout per-attempt timeout]
-    C --> D[Caller retry nhiều lần]
-    D --> E[Inventory RPS và in-flight tăng]
-    E --> F[Connection pool/threads/queue bão hòa]
+    C --> D[Caller retries multiple times]
+    D --> E[Inventory RPS and in-flight grow]
+    E --> F[Connection pools/threads/queues saturate]
     F --> B
-    F --> G[Request không lỗi ban đầu cũng chờ]
+    F --> G[Healthy requests also wait]
     G --> H[Gateway deadline exceeded / 504]
-    H --> I[User checkout thất bại hoặc trạng thái chưa rõ]
-    J[Circuit breaker / load shedding] -. giới hạn tải .-> E
-    J --> K[Fail-fast và giảm blast radius]
+    H --> I[User checkout fails or state unclear]
+    J[Circuit breaker / load shedding] -. limits load .-> E
+    J --> K[Fail fast and contain blast radius]
 ```
 
-Sơ đồ là một **cơ chế có thể xảy ra**, không phải chứng minh mọi incident timeout đều có vòng lặp này. Có thể một dịch vụ chậm do mạng thay vì DB, hoặc upstream timeout vì DNS mà chưa gửi request. Cần đo theo đúng cạnh phụ thuộc.
+This diagram illustrates **one plausible mechanism**, not proof every timeout incident follows this exact loop. A service might slow due to network loss rather than DB locks, or upstream might time out on DNS before sending requests. Measure each dependency edge directly.
 
-Một đặc tính nguy hiểm là **positive feedback**: tải cao khiến latency tăng; latency tăng làm timeout; timeout gây retry; retry tạo thêm tải. Nếu không có giới hạn, hệ thống khó tự phục hồi ngay cả khi lỗi ban đầu đã giảm.
+A dangerous property here is **positive feedback**: high load raises latency → latency triggers timeouts → timeouts trigger retries → retries add load. Without limits, systems struggle to self-recover even after the initial fault subsides.
 
-### 4.2. Phân biệt tải người dùng với tải do hệ thống tự tạo
+### 4.2. Separate User Load from System-Generated Load
 
-Giả sử 300 checkout logic/phút ổn định:
+Assume 300 logical checkouts/minute steady:
 
-| Giai đoạn minh họa | Checkout logic/phút | Inventory attempts/checkout | Inventory calls/phút (ước lượng) |
+| Illustrative Phase | Logical Checkouts / min | Inventory Attempts / Checkout | Inventory Calls / min (Est.) |
 | --- | ---: | ---: | ---: |
-| Bình thường | 300 | 1,0 | 300 |
-| Trong retry storm | 300 | 2,4 | 720 |
+| Normal | 300 | 1.0 | 300 |
+| During retry storm | 300 | 2.4 | 720 |
 
-**Lưu lượng người dùng không đổi**, nhưng inventory phải xử lý nhiều hơn **420 lời gọi/phút**. Nếu số attempts được phát bởi job bất đồng bộ khác thời điểm với checkout mới, phép nhân là ước lượng trực quan; để đo chính xác cần ghép attempts với logical operations và cửa sổ thời gian đúng.
+**User traffic is unchanged**, yet inventory must handle **420 extra calls/minute**. If retries run from async jobs at different times than new checkouts, multiplication is only an intuitive estimate; accurate measurement links attempts to logical operations within aligned windows.
 
-Khi so đồ thị, đừng kết luận “traffic bùng nổ” chỉ từ RPS của inventory. Hãy tách:
+When reading graphs, never conclude "traffic exploded" solely from inventory RPS. Separate:
 
-- **New logical operations** tại biên người dùng.
-- **Total attempts** đến downstream, gồm retry/hedge.
-- **Unique operations completed** và thất bại cuối.
-- **Concurrency/in-flight** và thời gian xếp hàng.
-- **Offered load, rejected load** và throughput thực sự hoàn thành.
+- **New logical operations** at the user edge.
+- **Total attempts** downstream, including retries/hedges.
+- **Unique operations completed** and final failures.
+- **Concurrency/in-flight** and queue wait time.
+- **Offered load, rejected load**, and genuinely completed throughput.
 
-### 4.3. Queueing và saturation
+### 4.3. Queueing and Saturation
 
-Khi request đến nhanh hơn tốc độ xử lý bền vững, hàng đợi tăng. Một hàng đợi dài lại làm thời gian phản hồi tăng ngay cả khi bản thân thao tác phục vụ không chậm nhiều. Số CPU thấp **không loại trừ bão hòa**: service có thể đợi lock, pool acquire, I/O hoặc downstream.
+When arrivals exceed sustainable processing speed, queues grow. Long queues inflate response times even when service execution itself hasn't slowed much. Low CPU **does not rule out saturation**: services can stall on locks, pool acquires, I/O, or downstream calls.
 
-Quan sát kết hợp:
+Inspect together:
 
-| Chỉ số | Điều nó trả lời | Không được suy luận vội |
+| Metric | Question Answered | What Not to Infer Hastily |
 | --- | --- | --- |
-| In-flight/concurrent requests | Bao nhiêu thao tác đang được giữ tài nguyên? | Không đồng nghĩa request đang thực thi CPU |
-| Connection pool wait | Caller mất bao lâu chờ được quyền gọi? | Không đồng nghĩa downstream xử lý chậm |
-| Queue depth/oldest age | Tác vụ đang tích lại và chờ lâu tới đâu? | Không nói rõ do producer tăng hay consumer giảm |
-| p50/p95/p99 duration | Phân bố thời gian thay đổi ra sao? | p95 cao không tự chỉ ra nơi bị nghẽn |
-| Attempt count / retry reason | Tải nội bộ phát sinh từ retry là bao nhiêu? | Không mặc nhiên là số user requests |
-| Rejected / circuit-open count | Hệ thống đang tự bảo vệ ở đâu? | Không nhất thiết là nguồn gây incident đầu tiên |
-| Business completion SLI | Hành trình thực sự thành công đúng hạn không? | Không thay thế nhu cầu xem tính nhất quán giao dịch |
+| In-flight / concurrent requests | How many operations hold resources? | Does not mean all are running CPU |
+| Connection pool wait | How long callers wait for a slot? | Does not mean downstream itself is slow |
+| Queue depth / oldest age | Are tasks piling up and how long waiting? | Does not specify producer surge vs. consumer drop |
+| p50/p95/p99 duration | How has latency distribution shifted? | High p95 alone doesn't pinpoint the bottleneck |
+| Attempt count / retry reason | How much internal load comes from retries? | Do not mistake for user requests |
+| Rejected / circuit-open count | Where is the system defending itself? | Not necessarily the incident trigger |
+| Business completion SLI | Did journeys actually succeed on time? | Does not replace transaction consistency checks |
 
-Có thể dùng ý tưởng **Little's Law** (trong điều kiện hệ thống ổn định): số thao tác trung bình đang ở hệ thống xấp xỉ tốc độ đến nhân với thời gian nằm trong hệ thống, **L ≈ λ × W**. Nhưng khi backlog đang tăng mạnh thì hệ thống **chưa ở trạng thái ổn định**; đừng sử dụng công thức như công cụ tính chính xác queue length ngay trong giai đoạn quá tải.
+**Little's Law** applies under steady-state conditions: average items in the system roughly equal arrival rate times average time in the system, **L ≈ λ × W**. During rapidly growing backlogs, the system is **not in steady state**; do not use the formula as an exact queue-length predictor mid-overload.
 
-### 4.4. Timeout lan truyền không có nghĩa lỗi xảy ra cùng lúc
+### 4.4. Cascading Timeouts Do Not Mean All Failures Happen Simultaneously
 
-Một request có thể:
+A single request might:
 
-1. Chờ 400 ms trong checkout pool.
-2. Gửi inventory attempt, hết timeout ở 900 ms.
-3. Bắt đầu retry sau backoff nhưng **deadline tổng đã gần hết**.
-4. Gateway hết 2.500 ms và gửi 504.
-5. Inventory tiếp tục xử lý attempt cũ thêm một lúc, hoặc đã commit reservation.
-6. Hệ thống bất đồng bộ cập nhật order sau khi user nhận lỗi.
+1. Wait 400 ms in a checkout pool.
+2. Send an inventory attempt, timing out at 900 ms.
+3. Start a retry after backoff with **almost no overall deadline left**.
+4. Hit gateway's 2,500 ms limit, returning 504.
+5. Have inventory keep processing the old attempt or commit a reservation anyway.
+6. Trigger async updates to the order after the user already saw an error.
 
-Lịch sử trên cho thấy vì sao cần **timestamp theo hop và attempt**, không chỉ xem một mã 504 ở gateway. Việc proxy ghi 504 là **triệu chứng ở ranh giới proxy**, chưa nói inventory “trả lỗi 504”. Tương tự, client đóng kết nối không có nghĩa worker đã dừng.
+This timeline shows why **per-hop and per-attempt timestamps** matter rather than staring at one gateway 504. A proxy logging 504 is a **symptom at the proxy boundary**, not proof inventory "returned 504." Likewise, client disconnect does not mean workers stopped.
 
-## 5. Quan sát bằng metrics, logs và distributed traces
+## 5. Observing with Metrics, Logs, and Distributed Traces
 
-### 5.1. Các trường telemetry nên thống nhất
+### 5.1. Telemetry Fields to Standardize
 
-Một structured log tại mỗi attempt có thể chứa:
+A structured log per attempt might contain:
 
 ```json
 {
@@ -257,17 +257,17 @@ Một structured log tại mỗi attempt có thể chứa:
 }
 ```
 
-Dữ liệu này chỉ là **ví dụ minh họa**, các ID rút gọn không phản ánh cơ chế sinh ID production. Cần ghi đủ để:
+This is an **illustrative example**; shortened IDs do not reflect production ID generation. Log enough to:
 
-- Nối nhiều attempts của **cùng một operation**, phân biệt retry với người dùng khác.
-- Biết timeout xảy ra trong **connect, pool acquire, transport/read hay tổng deadline**.
-- Nhìn được **remaining budget tại thời điểm quyết định retry** và vì sao một attempt được hoặc không được thực hiện.
-- So version, region, route, dependency và mốc thời gian.
-- Che/redact thông tin cá nhân, payment credential, token và payload nhạy cảm.
+- Join multiple attempts of **the same operation**, separating retries from distinct users.
+- Know whether timeouts hit **connect, pool acquire, transport/read, or overall deadline**.
+- See **remaining budget when deciding to retry** and why an attempt ran or didn't.
+- Compare version, region, route, dependency, and timestamps.
+- Mask/redact PII, payment credentials, tokens, and sensitive payloads.
 
-Nếu log chỉ có `exception=TimeoutException` mà không ghi dependency, stage, attempt, deadline và thời gian, người điều tra dễ kết luận sai dịch vụ nào lỗi đầu tiên.
+Logs showing only `exception=TimeoutException` without dependency, stage, attempt, deadline, and timestamps invite blaming the wrong service.
 
-### 5.2. Trace phải thể hiện từng attempt, không gộp tất cả vào một span mơ hồ
+### 5.2. Traces Must Show Individual Attempts Instead of One Vague Span
 
 ```mermaid
 sequenceDiagram
@@ -289,15 +289,15 @@ sequenceDiagram
     Note over I,D: Attempt may continue or stop; verify outcome
 ```
 
-Trong tracing, nên phân biệt **logical operation span** và **client spans cho mỗi attempt**; annotate retry reason, attempt number, error category và timeout budget. Tùy thư viện, span của retry có thể là con của một span logic chung hoặc nằm trong cấu trúc tương đương. Không yêu cầu mọi SDK phải có layout giống hệt ví dụ.
+In tracing, distinguish **logical operation spans** from **per-attempt client spans**; annotate retry reason, attempt number, error category, and timeout budget. Depending on SDKs, retry spans may sit as children of a logical span or an equivalent structure; identical layout is not mandatory across all libraries.
 
-So trace của request lỗi với request thành công **cùng route, region và phiên bản**. Chọn nhiều mẫu đại diện vì tracing thường sampling; một trace đơn lẻ không cho biết tỷ lệ lỗi toàn hệ thống. Span bị mất cũng không chứng minh RPC không được gửi.
+Compare error traces with healthy traces on **the same route, region, and version**. Sample multiple requests because tracing uses sampling; a single trace cannot tell system-wide failure rates. Missing spans also never prove no RPC was sent.
 
-### 5.3. Một số truy vấn PromQL minh họa
+### 5.3. Illustrative PromQL Queries
 
-**Giả định** hệ thống có metrics như dưới đây. Tên/nhãn và đơn vị phải chỉnh theo instrumentation thật; queries chỉ hỗ trợ quan sát, **không tự động chứng minh quan hệ nhân quả**.
+**Assuming** the system exports the metrics below. Adjust names, labels, and units to actual instrumentation; queries support observation and **do not prove causation**.
 
-Tỷ lệ HTTP 5xx của checkout theo region và version:
+Checkout HTTP 5xx rate by region and version:
 
 ```promql
 sum by (region, version) (
@@ -319,9 +319,9 @@ clamp_min(
 )
 ```
 
-Nếu không có series lỗi cho một nhóm, kết quả phép chia có thể **thiếu chuỗi** thay vì hiển thị 0. Đối chiếu số requests và 4xx/timeout do client báo; HTTP 5xx không bao phủ toàn bộ thất bại nghiệp vụ.
+If an error series does not exist for a cohort, division may **omit the series** rather than show 0. Cross-check request counts and client-reported 4xx/timeouts; HTTP 5xx misses some business failures.
 
-p95 độ trễ inventory với **classic histogram**, thời gian tính bằng giây:
+Inventory p95 latency with **classic histogram**, in seconds:
 
 ```promql
 histogram_quantile(
@@ -335,9 +335,9 @@ histogram_quantile(
 )
 ```
 
-Không lấy trung bình của p95 nhiều vùng để tính p95 chung; cần gộp histogram buckets phù hợp. Nếu metric đo mỗi RPC attempt, p95 này không phải p95 thời gian hoàn tất logical checkout.
+Do not average regional p95s to obtain an overall p95; merge histogram buckets properly. If the metric measures per-RPC attempts, this p95 is not logical checkout completion p95.
 
-Số lần gọi inventory trên mỗi checkout logic, **chỉ dùng như ước lượng theo cùng cửa sổ**:
+Inventory calls per logical checkout, **used only as a same-window estimate**:
 
 ```promql
 sum by (region) (
@@ -356,9 +356,9 @@ clamp_min(
 )
 ```
 
-Tỷ số có thể lệch khi retry của checkout cũ nằm trong cửa sổ mới, hoặc có một checkout tạo nhiều lời gọi inventory hợp lệ. Muốn biết **attempts thực sự trên mỗi operation**, hãy đo theo logical operation ID, đồng thời cân nhắc sampling, fan-out và retry khác loại.
+This ratio skews when retries from older checkouts fall into the new window, or when one checkout legitimately makes multiple inventory calls. For **true attempts per operation**, measure by logical operation ID while considering sampling, fan-out, and varied retry flows.
 
-Số request bị circuit breaker từ chối hoặc bị hết deadline theo service:
+Requests rejected by circuit breakers or expired deadlines by service:
 
 ```promql
 sum by (service, dependency, reason) (
@@ -368,91 +368,91 @@ sum by (service, dependency, reason) (
 )
 ```
 
-Metric trên giả định các nguyên nhân được đặt trong label `reason`; nếu hệ thống không có metric đó, phải quan sát qua logs/traces hoặc bổ sung instrumentation sau incident. Không gắn correlation ID hoặc request ID làm label Prometheus vì cardinality quá cao.
+This assumes rejection reasons live in a `reason` label; otherwise inspect logs/traces or add instrumentation post-incident. Never use correlation ID or request ID as Prometheus labels due to high cardinality.
 
-### 5.4. Bộ câu hỏi khi thấy nhiều timeout
+### 5.4. Questions to Ask When Seeing Many Timeouts
 
-| Câu hỏi chẩn đoán | Bằng chứng ưu tiên | Kết quả có thể đổi quyết định |
+| Diagnostic Question | Priority Evidence | Result That Changes Decisions |
 | --- | --- | --- |
-| Timeout đầu tiên ở đâu? | Timeline spans, kết quả pool/connect/read, proxy logs | Chọn đúng phụ thuộc để kiểm tra |
-| Input traffic tăng hay retry tự nhân tải? | Logical checkout rate vs inventory attempts | Giảm retry/giới hạn fan-out nếu amplification |
-| Downstream có đang phục vụ được request nào không? | Successful throughput, queue depth, pool wait | Phân biệt mất hoàn toàn với quá tải từng phần |
-| Timeout có xảy ra trước khi gửi request? | Connect/TLS metrics, client instrumentation | Đánh giá nguy cơ side effect và đường đối soát |
-| Có lưu lượng bị từ chối chủ động? | 429/503, circuit-open, load-shed counters | Đánh giá guardrails và tác động người dùng |
-| Cancellation có tới downstream không? | Canceled spans/logs, server completion, DB state | Kiểm tra thao tác vẫn chạy sau caller timeout |
-| Biện pháp có cải thiện business SLI không? | Checkout completion, pending, giao dịch cuối | Chỉ tuyên bố khôi phục khi đủ tiêu chí |
+| Where did timeouts start? | Span timelines, pool/connect/read outcomes, proxy logs | Selects right dependency to inspect |
+| Did user load surge or did retries amplify load? | Logical checkout rate vs. inventory attempts | Cut retries / cap fan-out if amplification |
+| Is downstream serving any requests? | Successful throughput, queue depth, pool wait | Separates total outage from partial overload |
+| Did timeout occur before sending request? | Connect/TLS metrics, client instrumentation | Gauges side-effect risk and reconciliation scope |
+| Is traffic being actively shed? | 429/503, circuit-open, load-shed counters | Evaluates guardrails and user impact |
+| Does cancellation reach downstream? | Cancelled spans/logs, server completion, DB state | Checks for orphaned work post-timeout |
+| Did actions improve business SLIs? | Checkout completion, pending, final transactions | Gate recovery confirmation on full criteria |
 
-## 6. Quy trình chẩn đoán an toàn theo thời gian thực
+## 6. Safe Real-Time Diagnostic Procedure
 
-### Bước 1. Đo ảnh hưởng người dùng và phân cấp sự cố
+### Step 1. Measure User Impact and Classify Severity
 
-Chốt hành trình bị lỗi, tỷ lệ thành công đầu-cuối, trạng thái thanh toán/đơn, vùng/phiên bản, thời điểm triệu chứng bắt đầu (**T0**) và độ bất định của telemetry. Severity theo chính sách tổ chức, không tự lấy một tỷ lệ 504 cố định làm ngưỡng phổ quát.
+Record the broken journey, end-to-end success rate, payment/order states, regions/versions, symptom onset (**T0**), and telemetry uncertainty. Follow organizational severity policy rather than picking a universal 504 percentage threshold.
 
-**Phân biệt:** HTTP `504` là một tín hiệu ở proxy, nhưng có thể còn timeout client, abandonment hoặc giao dịch pending không được ghi thành 5xx.
+**Distinction:** HTTP `504` is a proxy signal, yet client timeouts, abandonments, or pending orders may not show up as 5xx.
 
-### Bước 2. Dựng đường đi và xác định timeout boundary
+### Step 2. Map the Path and Locate Timeout Boundaries
 
-Từ một vài operations lỗi cùng operations khỏe tương đương, ghép correlation/trace IDs qua gateway, checkout, inventory và database. Ghi connect/pool acquire/attempt timeout/deadline cùng timestamp và version. Chú ý clock skew, ingest lag và sampling.
+From several failing operations and comparable healthy ones, stitch correlation/trace IDs across gateway, checkout, inventory, and database. Record connect, pool acquire, attempt timeout, and deadline alongside timestamps and versions. Watch for clock skew, ingest lag, and sampling.
 
-Nếu request đã đến server và timeout ở caller, **outcome có thể chưa biết**. Không test lại bằng giao dịch thật thiếu idempotency.
+If a request reached the server and timed out at the caller, **the outcome may be unknown**. Never re-test with real non-idempotent transactions.
 
-### Bước 3. So tải logic với tải attempts và saturation
+### Step 3. Compare Logical Load Against Attempt Load and Saturation
 
-Đặt lên cùng biểu đồ inbound checkout RPS, inventory RPC attempts, attempts/operation, error/timeout by stage, active requests, pending queue, pool wait, p95/p99 và successful throughput. Xem **điểm phân kỳ sớm nhất**: upstream traffic tăng trước hay downstream chậm trước khi attempts bùng lên?
+Plot together inbound checkout RPS, inventory RPC attempts, attempts/operation, errors/timeouts by stage, active requests, pending queues, pool wait, p95/p99, and successful throughput. Look for the **earliest divergence point**: did upstream traffic climb first, or did downstream slow before attempts exploded?
 
-### Bước 4. Phân loại ba lớp hiện tượng
+### Step 4. Classify Three Phenomenon Layers
 
-- **Triệu chứng:** người dùng timeout, gateway 504, order pending, inventory p95 tăng.
-- **Trigger/điều kiện khởi phát (ứng viên):** lock wait DB tăng, provider latency tăng, rollout đổi timeout, campaign tăng traffic.
-- **Yếu tố góp phần/khuếch đại:** retries nhiều tầng, budget không hợp lý, thiếu jitter, pool không được giới hạn, không có backpressure, circuit breaker chưa hoạt động đúng.
+- **Symptoms:** user timeouts, gateway 504s, pending orders, elevated inventory p95.
+- **Candidate triggers / initial conditions:** rising DB lock waits, higher provider latency, timeout rollout, campaign surge.
+- **Contributing / amplifying factors:** multi-tier retries, misaligned budgets, missing jitter, unbounded pools, absent backpressure, misconfigured circuit breakers.
 
-Những dữ kiện này phải được kiểm chứng; **trùng thời điểm với deploy không đủ để gọi deploy là root cause**.
+Verify all of these; **coinciding with a deploy does not make the deploy root cause**.
 
-### Bước 5. Kiểm tra giả thuyết có dự đoán và phản chứng
+### Step 5. Test Hypotheses with Predictions and Counter-Evidence
 
-Ví dụ:
+Example:
 
-> **H1:** Inventory chậm do lock contention trước khi retry storm. Nếu đúng, lock wait và inventory p95 phải tăng trước số attempts/checkout; những request không retry cũng có thể bị chậm. **Bằng chứng làm yếu:** lock wait bình thường và độ trễ chỉ tăng sau khi lượng RPC từ retry tăng.
+> **H1:** Inventory slowed due to lock contention before the retry storm. If true, lock waits and inventory p95 must climb before attempts/checkout; non-retried requests should also slow down. **Weakening evidence:** lock waits are normal and latency rises only after retry RPC volume increases.
 >
-> **H2:** Retry ở checkout khuếch đại incident. Nếu đúng, attempts/checkout tăng trong khi inbound checkout không tăng tương ứng; pool wait và lỗi dây chuyền tăng theo. Sau khi hạn chế retry an toàn, tải downstream và số request chờ có thể giảm. **Bằng chứng làm yếu:** attempts không đổi, hoặc retry tạo thêm success đủ bù chi phí mà không làm saturation xấu đi.
+> **H2:** Checkout retries amplified the incident. If true, attempts/checkout rise while inbound checkouts do not increase proportionally; pool waits and cascading errors climb alongside. Safely capping retries should drop downstream load and waiting requests. **Weakening evidence:** attempts stay flat, or retries generate enough extra successes to offset cost without worsening saturation.
 
-Hai giả thuyết **có thể cùng đúng**: một trigger làm chậm ban đầu, một thiết kế retry làm tác động lớn hơn. Dùng ngôn ngữ “được ủng hộ”, “bị làm yếu”, “chưa đủ bằng chứng” thay vì gán một nguyên nhân duy nhất quá sớm.
+Both hypotheses **can hold together**: a trigger creates initial slowness, and retry design magnifies impact. Use language like "supported," "weakened," and "insufficient evidence" instead of prematurely locking onto one cause.
 
-### Bước 6. Chọn giảm thiểu theo tác động và rủi ro
+### Step 6. Select Mitigation by Impact and Risk
 
-Trong incident nghiêm trọng, IC có thể điều phối giảm thiểu **trước khi** phân tích xong mọi chi tiết. Các lựa chọn tùy hệ thống và runbook:
+In severe incidents, the IC can coordinate mitigation **before** every detail is analyzed. Options depending on system and runbooks:
 
-- Tắt/giảm một tầng retry có hại, tạm dừng rollout retry policy hoặc rollback thay đổi có cơ sở.
-- Điều tiết **new load** hoặc load shedding theo ưu tiên nghiệp vụ; tôn trọng Retry-After thay vì đẩy thêm requests vào phụ thuộc quá tải.
-- Giới hạn concurrency, cô lập pool và dùng circuit breaker hợp lý để hạn chế lan truyền.
-- Phục hồi nguyên nhân gây chậm ban đầu, ví dụ xử lý contention theo thủ tục được phép; không chạy truy vấn hay thao tác production rủi ro chỉ để thử đoán.
-- Ưu tiên bảo toàn tính đúng đắn với thao tác có side effect; kiểm tra idempotency trước mọi replay/retry thủ công.
+- Disable or reduce a harmful retry layer, pause a retry-policy rollout, or roll back an evidenced change.
+- Throttle **new load** or apply business-prioritized load shedding; honor `Retry-After` instead of hammering overloaded dependencies.
+- Bound concurrency, isolate pools, and configure sensible circuit breakers to contain propagation.
+- Remediate initial slowness, e.g., clear lock contention via approved procedures; never run risky production queries or edits on a hunch.
+- Prioritize data correctness on side-effecting paths; verify idempotency before any manual replay/retry.
 
-**Không** tăng timeout, tăng replica, bật circuit breaker hoặc tắt retry một cách mù quáng: mỗi thao tác có thể làm thời gian chờ, sức chứa hàng đợi, tải downstream hoặc tỷ lệ lỗi nhìn thấy thay đổi. Cần owner, guardrails, quyền hạn, điều kiện dừng và khả năng hoàn tác.
+**Never** raise timeouts, scale replicas, trip circuit breakers, or turn off retries blindly: each alters wait times, queue capacity, downstream load, or visible error rates. Require an owner, guardrails, authority, stop conditions, and reversibility.
 
-### Bước 7. Xác nhận phục hồi rồi điều tra sâu
+### Step 7. Verify Recovery, Then Investigate Deeply
 
-Sau biện pháp, quan sát cùng route/cohort qua cửa sổ đủ dài:
+Post-action, observe matching routes/cohorts over a sufficient window:
 
-- Tỷ lệ checkout hoàn tất, p95/p99 và lỗi có trở về ngưỡng nghiệp vụ?
-- Attempts/operation, pool wait, in-flight, queue depth và circuit-open có giảm?
-- Có giao dịch đã timeout phía client nhưng **thành công muộn** phía server không?
-- Có đơn pending, thanh toán chưa chắc chắn, duplicate reservation hoặc DLQ cần đối soát?
-- Khi traffic tăng trở lại theo cách được kiểm soát, hệ thống có còn ổn định không?
+- Did checkout completion rate, p95/p99, and errors return to business thresholds?
+- Did attempts/operation, pool wait, in-flight, queue depth, and circuit-open counts drop?
+- Were any client-timed-out transactions **late successes** server-side?
+- Do pending orders, uncertain payments, duplicate reservations, or DLQ entries need reconciliation?
+- Does the system remain stable as controlled traffic returns?
 
-Khi kết quả người dùng đã ổn định và các trường hợp tồn có phương án xử lý, IC mới xác nhận mức độ khôi phục. Phân tích kỹ nguyên nhân, sửa retry policy và thử tải phù hợp có thể chuyển sang postmortem và diễn tập sau đó.
+Only when user outcomes stabilize and backlogged items have remediation plans does the IC confirm recovery status. Detailed root-cause work, retry-policy fixes, and load tests belong in postmortems and subsequent drills.
 
-## 7. Case study giả định: retry khuếch đại một đợt lock wait ở inventory
+## 7. Hypothetical Case Study: Retries Amplify an Inventory Lock-Wait Incident
 
-> **Tất cả số liệu, thời điểm, tên phiên bản và chỉ số dưới đây là giả định.** Chúng được thiết kế để luyện suy luận, không phải cấu hình hoặc SLO chuẩn của một hệ thống thật.
+> **All metrics, timestamps, version names, and numbers below are hypothetical.** They are designed to practice reasoning, not represent real configs or standard SLOs.
 
-### 7.1. Kiến trúc và các thay đổi liên quan
+### 7.1. Architecture and Related Changes
 
-Một dịch vụ checkout gọi inventory để giữ hàng; inventory đọc và cập nhật một phần dữ liệu trong database. Sau đó checkout chờ kết quả trước khi ghi order và tiếp tục xử lý thanh toán.
+A checkout service calls inventory to reserve stock; inventory reads and updates part of its database. Checkout then waits for the result before recording the order and proceeding to payment.
 
 ```mermaid
 flowchart LR
-    U[Khách hàng] --> G[Gateway]
+    U[Customer] --> G[Gateway]
     G --> C[Checkout API]
     C --> I[Inventory Service]
     I --> D[(Inventory DB)]
@@ -460,60 +460,60 @@ flowchart LR
     C --> P[Payment workflow]
 ```
 
-Ở trạng thái bình thường, inbound checkout là khoảng **300 logical operations/phút**. Inventory có p95 khoảng **0,18 giây**, đa số mỗi checkout chỉ gọi inventory một lần và checkout completion đạt khoảng **99,2%** trong thời hạn nghiệp vụ.
+Normally, inbound checkouts run around **300 logical operations/minute**. Inventory p95 is about **0.18 seconds**, most checkouts call inventory once, and checkout completion hits roughly **99.2%** within the business deadline.
 
-- **14:02:** Inventory DB bắt đầu có lock wait tăng do một luồng ghi batch; đây là **ứng viên trigger**. Cần kiểm tra nguyên nhân sâu hơn của contention, không tự gán lỗi cho người chạy batch.
-- **14:03:** Một retry policy mới trong checkout được bật ở region A, cho tối đa **3 attempts** thay vì một. Đó là thay đổi có thể làm **khuếch đại** sự cố khi downstream đã chậm.
-- **14:05:** Inventory p95, pool wait và attempts/checkout tăng, gateway bắt đầu có 504.
-- **14:09:** Alert báo completion SLI giảm; IC điều phối ứng cứu.
-- **14:16:** Theo runbook và sau đánh giá idempotency/capacity, đội giảm retry policy ở region A.
-- **14:21:** Nhóm phụ trách DB xử lý contention bằng biện pháp đã được phê duyệt.
-- **14:35:** Sau quan sát và đối soát giao dịch tồn, đội xác nhận khôi phục theo tiêu chí nghiệp vụ.
+- **14:02:** Inventory DB experiences rising lock waits due to a batch write job; **candidate trigger**. Deep contention causes must be checked without blaming the batch operator.
+- **14:03:** A new retry policy in checkout enables in region A, allowing up to **3 attempts** instead of one—an **amplifying** factor once downstream slows.
+- **14:05:** Inventory p95, pool wait, and attempts/checkout climb; gateway starts emitting 504s.
+- **14:09:** Alert flags falling completion SLI; IC coordinates response.
+- **14:16:** Per runbook and after checking idempotency/capacity, the team reduces the retry policy in region A.
+- **14:21:** DB team resolves contention using an approved procedure.
+- **14:35:** After monitoring and reconciling stuck transactions, recovery is confirmed per business criteria.
 
-Phân biệt **T0 của suy giảm** và **T_detect**: nếu metrics cho thấy inventory chậm lúc 14:02 nhưng completion SLI bắt đầu giảm lúc 14:05, T0 của ảnh hưởng người dùng có thể khoảng 14:05; alert 14:09 đến sau, còn thay đổi retry 14:03 không được tự động xem là nguyên nhân ban đầu.
+Distinguish **T0 of degradation** from **T_detect**: if metrics show inventory slowed at 14:02 while completion SLI started dropping at 14:05, user-impact T0 is around 14:05; the 14:09 alert arrived later, and the 14:03 retry change must not be automatically called the root trigger.
 
-### 7.2. Bảng đo trước, trong và sau hai biện pháp giảm thiểu
+### 7.2. Measurements Before, During, and After Two Mitigations
 
-| Chỉ số giả định | Baseline 13:50–14:00 | Incident 14:06–14:16 | Sau giảm retry 14:17–14:21 | Phục hồi 14:25–14:35 |
+| Hypothetical Metric | Baseline 13:50–14:00 | Incident 14:06–14:16 | Post-Retry Reduction 14:17–14:21 | Recovery 14:25–14:35 |
 | --- | ---: | ---: | ---: | ---: |
-| Checkout logic/phút | 300 | 305 | 301 | 297 |
-| Inventory attempts/checkout (ước lượng) | 1,0 | 2,4 | 1,1 | 1,0 |
-| Inventory RPC/phút (xấp xỉ) | 300 | 732 | 331 | 297 |
-| Inventory p95 | 0,18 giây | 1,9 giây | 1,1 giây | 0,21 giây |
-| Gateway 504 rate | 0,2% | 8,0% | 3,0% | 0,3% |
-| Checkout hoàn tất đúng hạn | 99,2% | 84,5% | 92,0% | 99,0% |
-| Pool wait queue | Thấp | Cao | Giảm dần | Gần baseline |
+| Logical checkouts/min | 300 | 305 | 301 | 297 |
+| Inventory attempts/checkout (est.) | 1.0 | 2.4 | 1.1 | 1.0 |
+| Inventory RPCs/min (approx.) | 300 | 732 | 331 | 297 |
+| Inventory p95 | 0.18 s | 1.9 s | 1.1 s | 0.21 s |
+| Gateway 504 rate | 0.2% | 8.0% | 3.0% | 0.3% |
+| On-time checkout completion | 99.2% | 84.5% | 92.0% | 99.0% |
+| Pool wait queue | Low | High | Shrinking | Near baseline |
 
-Bảng cho thấy:
+The table shows:
 
-1. Inbound checkout gần như không đổi; sự gia tăng inventory RPC chủ yếu đi cùng **attempts/operation**.
-2. Sau khi giảm retry, attempts và pool wait giảm rõ nhưng completion **chưa về baseline**: dấu hiệu upstream retry là yếu tố khuếch đại, không đủ giải thích toàn bộ độ trễ inventory.
-3. Sau khi DB contention được giải quyết, inventory p95 và completion tiếp tục cải thiện. Điều này phù hợp với **nhiều mắt xích cùng góp phần**.
-4. Bảng chưa chứng minh được phần đóng góp chính xác của từng biện pháp vì chúng diễn ra gần nhau, telemetry có độ trễ và có thể có yếu tố khác (autoscaling, tải batch kết thúc).
+1. Inbound checkouts barely changed; inventory RPC growth tracked **attempts/operation**.
+2. Reducing retries sharply lowered attempts and pool wait, yet completion **did not return to baseline**: evidence that upstream retries amplified the fault rather than explaining all inventory latency.
+3. Once DB contention cleared, inventory p95 and completion improved further, consistent with **multiple contributing links**.
+4. The table cannot prove exact percentage contributions of each mitigation because they occurred close together, telemetry lags, and other shifts (autoscaling, batch completion) may overlap.
 
-Các tỷ lệ là ví dụ; metric “attempts/checkout” ở đây phải được đo theo cùng logical operations hoặc xem là xấp xỉ theo thời gian. Không coi `305 × 2,4` là tổng RPC đã đối soát chính xác nếu attempts từ operation cũ còn chạy trong cửa sổ mới.
+These rates are illustrative; "attempts/checkout" must measure matching logical operations or be treated as a time-window approximation. Do not treat `305 × 2.4` as an exact reconciled RPC total if attempts from earlier operations execute in the next window.
 
-### 7.3. Phân biệt triệu chứng, trigger và yếu tố khuếch đại
+### 7.3. Distinguishing Symptoms, Triggers, and Amplifiers
 
-| Vai trò | Bằng chứng tương ứng | Mức kết luận trong ví dụ |
+| Role | Corresponding Evidence | Conclusion Level in Example |
 | --- | --- | --- |
-| **Tác động người dùng** | Completion giảm còn 84,5%; gateway 504 tăng | Được quan sát trong số liệu giả định |
-| **Triệu chứng kỹ thuật** | Inventory p95/pool wait tăng | Được quan sát; chưa tự chứng minh nguyên nhân |
-| **Ứng viên trigger** | DB lock wait tăng trước khi retry policy bật | Được ủng hộ về thứ tự và cơ chế, cần xác minh transaction gây lock |
-| **Yếu tố khuếch đại** | Attempts/checkout từ 1,0 lên 2,4; RPC tăng khi user traffic gần như phẳng | Có cơ chế và bằng chứng phù hợp |
-| **Lỗi dây chuyền** | Inventory pool chờ; checkout/gateway bắt đầu timeout | Phù hợp với đường phụ thuộc |
-| **Nguy cơ dữ liệu** | Client timeout khi reservation có thể đã commit | Cần tra business operation/idempotency, không suy từ 504 |
-| **Phòng vệ** | Giảm retry và xử lý contention đều cải thiện metrics | Phù hợp với giảm thiểu; không kết luận một thay đổi duy nhất |
+| **User impact** | Completion down to 84.5%; gateway 504s up | Observed in hypothetical data |
+| **Technical symptom** | Inventory p95/pool wait rising | Observed; does not prove cause alone |
+| **Candidate trigger** | DB lock wait rose before retry policy enabled | Supported by timing and mechanism; verify locking transaction |
+| **Amplifying factor** | Attempts/checkout 1.0 → 2.4; RPCs up on flat user traffic | Consistent mechanism and evidence |
+| **Cascading failure** | Inventory pool waits; checkout/gateway time out | Matches dependency path |
+| **Data risk** | Client timed out while reservation may have committed | Inspect business operation/idempotency; do not infer from 504 |
+| **Defense** | Lowering retries and clearing contention both improved metrics | Consistent with mitigation; do not claim a single change |
 
-Có thể có trường hợp **retry khiến những lock waits tăng thêm**, tạo vòng lặp phản hồi. Để khẳng định điều đó, cần so timeline lock metrics, transaction attempts và các request không retry, thay vì chỉ thấy lock wait cao sau sự cố.
+Retries themselves can **worsen lock waits**, creating a feedback loop. Claiming that requires comparing lock timelines, transaction attempts, and non-retried requests rather than merely observing high locks post-incident.
 
-### 7.4. Truy vết một checkout mẫu
+### 7.4. Tracing a Sample Checkout
 
-Một trace lỗi, được rút gọn, có thể cho thấy:
+A simplified error trace might show:
 
 ```text
 operation_id = op_2084, correlation_id = c_a913de
-14:07:10.000  gateway receive, deadline ≈ 2.500 ms
+14:07:10.000  gateway receive, deadline ≈ 2,500 ms
 14:07:10.120  checkout handler starts
 14:07:10.200  inventory attempt #1 begins
 14:07:11.100  checkout sees attempt #1 timeout (900 ms)
@@ -523,138 +523,137 @@ operation_id = op_2084, correlation_id = c_a913de
 later           inventory attempt outcome needs DB/trace verification
 ```
 
-Đây là trace **giả định về diễn tiến**, không phải bằng chứng rằng attempt #2 đã bị hủy hoặc reservation đã được rollback. Đến gateway deadline, checkout có thể đang giữ công việc và cần cancellation propagation. Nếu downstream đã commit, người dùng có thể nhận 504 dù reservation đã tồn tại.
+This is a **hypothetical progression trace**, not proof that attempt #2 was aborted or the reservation rolled back. When gateway deadline expires, checkout may still hold active work unless cancellation propagates. If downstream committed, users see 504 even though a reservation exists.
 
-Điều tra viên so với một checkout khỏe tại cùng region/version: mỗi request khỏe có một inventory span ngắn, không đợi pool, còn request lỗi có nhiều spans timeout và queue wait. Nhiều mẫu và metrics tổng vẫn cần thiết để tránh suy từ một trace cá biệt.
+Investigators compare this against a healthy checkout in the same region/version: healthy requests show one short inventory span with zero pool wait, while failing requests show multiple timed-out spans and queue waits. Aggregate metrics and multiple samples are still required to avoid generalizing from one trace.
 
-### 7.5. Truyền thông và điều phối IC
+### 7.5. Communications and IC Coordination
 
-**Bản cập nhật giả định lúc 14:11:**
+**Hypothetical update at 14:11:**
 
-> Checkout tại region A đang bị tăng thời gian chờ và một phần yêu cầu không hoàn tất đúng hạn từ khoảng 14:05. Lưu lượng người dùng gần như không đổi, nhưng số lần gọi inventory cho mỗi checkout tăng cùng độ trễ phụ thuộc. Đội đã ghi nhận lock wait tại inventory database và đang kiểm tra mức độ liên quan của chính sách retry mới; chưa xác nhận một nguyên nhân duy nhất. Incident Commander đang phối hợp giảm tải an toàn và kiểm tra các giao dịch có kết quả chưa rõ.
+> Checkouts in region A are experiencing elevated wait times and some requests are not completing on time since around 14:05. User traffic is nearly unchanged, while inventory calls per checkout rose alongside dependency latency. The team observed lock waits in the inventory database and is checking involvement of the recent retry policy; no single root cause is confirmed. The Incident Commander is coordinating safe load reduction and reviewing transactions with uncertain outcomes.
 
-**Bản cập nhật giả định lúc 14:23:**
+**Hypothetical update at 14:23:**
 
-> Sau khi giới hạn retry và xử lý tình trạng chờ tại inventory, số lời gọi lặp và độ trễ đã giảm, tỷ lệ hoàn tất checkout đang phục hồi. Một số request từng timeout có thể cần đối soát trạng thái cuối; đội tiếp tục theo dõi ảnh hưởng và đảm bảo không tạo reservation/thanh toán trùng trước khi công bố khôi phục hoàn toàn.
+> After capping retries and resolving inventory wait conditions, repeated calls and latency decreased and checkout completion rate is recovering. Some timed-out requests may require final-state reconciliation; the team continues monitoring impact and preventing duplicate reservations/payments before declaring full recovery.
 
-Không công bố “đã xử lý xong” chỉ vì circuit breaker không còn mở hoặc 504 giảm; cần hoàn thành **nghĩa vụ nghiệp vụ với những thao tác đang tồn**.
+Never announce "resolved" simply because circuit breakers closed or 504s dropped; fulfill **business obligations for pending operations**.
 
-### 7.6. Điều còn phải đưa vào postmortem
+### 7.6. Items Required in the Postmortem
 
-Postmortem không đổ lỗi cần trả lời:
+A blameless postmortem should answer:
 
-- Điều gì khiến DB lock wait bắt đầu? Có cạnh tranh transaction, chỉ mục, transaction scope hay tải batch bất thường không?
-- Vì sao retry policy mới cho phép 3 attempts trong khi deadline của checkout không đủ?
-- Vì sao rollout guardrail không chặn khi attempts/operation, p95 hoặc completion SLI xấu đi?
-- Khi timeout, ai chịu trách nhiệm đối soát reservation/payment unknown outcome?
-- Có cảnh báo theo **business completion**, số attempts trên operation, queue wait và deadline exhausted hay không?
-- Runbook đã có phương án giới hạn retry và khôi phục giao dịch tồn an toàn chưa?
-- Cần diễn tập gì: downstream chậm, overload, retry storm, circuit breaker mở và cancellation không truyền hết?
+- What started DB lock waits? Transaction contention, missing indexes, transaction scope, or abnormal batch load?
+- Why did the new retry policy allow 3 attempts when checkout's deadline could not fit them?
+- Why didn't rollout guardrails block when attempts/operation, p95, or completion SLI degraded?
+- On timeouts, who owns reconciling reservations/payments with unknown outcomes?
+- Do alerts cover **business completion**, attempts per operation, queue waits, and exhausted deadlines?
+- Do runbooks cover capping retries and safely recovering stuck transactions?
+- What drills are needed: slow downstream, overload, retry storms, open circuit breakers, and incomplete cancellation propagation?
 
-Không kết luận “người deploy retry gây incident” hay “DBA tạo lock sai” chỉ bằng việc ai thao tác gần sự cố; tập trung vào khả năng kiểm soát thay đổi, capacity, quan sát và phòng vệ.
+Never conclude "person who deployed retry caused the incident" or "DBA created bad locks" based solely on who touched things near T0; focus on change controls, capacity, observability, and safeguards.
 
-## 8. Runbook ứng cứu: từ phát hiện đến khôi phục
+## 8. Response Runbook: From Detection to Recovery
 
-### 8.1. Mẫu triage trên incident bridge
+### 8.1. Triage Template for the Incident Bridge
 
 ```text
-INCIDENT / CORRELATION: [mã nội bộ]
-User impact & business SLI: [đường đi, nhóm, tỷ lệ, mốc T0]
+INCIDENT / CORRELATION: [internal ID]
+User impact & business SLI: [path, cohort, rate, T0]
 Timeline: [T0 / T_detect / deploy / mitigation / recovery]
 Timeout boundary: [client/gateway/handler/dependency/DB]
 Deadline hierarchy: [parent budget, per-attempt, backoff, max attempts]
 Retries: [attempts/operation, rate, reason, success-after-retry]
-Saturation: [pool wait, in-flight, queue, CPU/I/O/lock]
-Unknown outcomes: [operation refs, trạng thái cuối, đối soát]
-Hypotheses & confidence: [trigger? amplifier? dấu hiệu bác bỏ]
-Decision: [giảm thiểu nào, owner, điều kiện dừng]
+Saturation: [pool wait, in-flight, queue, CPU/I/O/locks]
+Unknown outcomes: [operation refs, final states, reconciliation]
+Hypotheses & confidence: [trigger? amplifier? refutation signals]
+Decision: [chosen mitigation, owner, stop conditions]
 Guardrails: [business success, extra load, duplicate side effects]
-Communications: [đã biết, chưa biết, cập nhật tiếp]
+Communications: [knowns, unknowns, next update]
 ```
 
-Trong cuộc họp khẩn, người điều phối cần duy trì **một nguồn sự thật về quyết định**, không cho nhiều người cùng chỉnh timeout/retry/concurrency mà không biết những thay đổi khác. Những phép quan sát độc lập có thể làm song song, còn thay đổi production phải có phối hợp.
+During urgent calls, coordinators must maintain **one source of truth for decisions**, never letting multiple responders tweak timeouts/retries/concurrency blindly. Independent observations can run in parallel; production mutations must be coordinated.
 
-### 8.2. Checklist giảm thiểu an toàn
+### 8.2. Safe Mitigation Checklist
 
-- [ ] Đã đo **tác động người dùng**, không chỉ CPU hoặc mã 504.
-- [ ] Đã xác định timeout **ở tầng nào** và deadline tổng còn bao nhiêu.
-- [ ] Đã kiểm tra **attempts/operation**, new logical traffic và chi phí retry ở các tầng.
-- [ ] Đã biết liệu thao tác có side effect, idempotency và unknown outcome không.
-- [ ] Đã xét overload signal, `Retry-After`, pool/queue saturation và circuit breaker.
-- [ ] Đã chuẩn bị owner, quyền hạn, thao tác hoàn tác, metrics guardrails và điều kiện dừng.
-- [ ] Không thực hiện load test, gửi lại payment hoặc replay message hàng loạt khi production đang suy giảm.
-- [ ] Đã cập nhật giả thuyết về trigger và amplifier, không gộp mọi lỗi thành “timeout”.
-- [ ] Sau thay đổi đã theo dõi cả lỗi **fail-fast** và lỗi **chờ quá lâu**, không che lỗi bằng cách đổi status code.
-- [ ] Đã đối soát những operation có outcome chưa rõ trước khi xác nhận phục hồi.
+- [ ] Measured **user impact**, not only CPU or 504 counts.
+- [ ] Identified **which layer** timed out and how much overall deadline remained.
+- [ ] Checked **attempts/operation**, new logical traffic, and retry cost across layers.
+- [ ] Verified whether operations carry side effects, idempotency, and unknown outcomes.
+- [ ] Reviewed overload signals, `Retry-After`, pool/queue saturation, and circuit breakers.
+- [ ] Prepared owner, authority, reversion steps, guardrail metrics, and stop conditions.
+- [ ] Refrained from running load tests, resubmitting payments, or bulk-replaying messages on degraded production.
+- [ ] Updated hypotheses distinguishing triggers and amplifiers rather than lumping everything as "timeouts."
+- [ ] Monitored both **fail-fast** errors and **long-wait** failures post-change instead of hiding failures by swapping status codes.
+- [ ] Reconciled operations with unknown outcomes before confirming recovery.
 
-## 9. Những bẫy chẩn đoán phổ biến
+## 9. Common Diagnostic Traps
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thấy 504 rồi khẳng định inventory trả 504 | Nhầm tầng phát sinh lỗi, điều tra sai service | Xem gateway logs, upstream status và per-hop traces |
-| Coi caller timeout là giao dịch đã rollback | Retry có thể gây double side effect | Kiểm tra trạng thái cuối, idempotency và đối soát |
-| Đếm RPS downstream như lượng người dùng | Retry amplification bị hiểu nhầm là traffic campaign | Đo logical operations và total attempts riêng |
-| Đặt per-attempt timeout độc lập với parent deadline | Các retry không còn cơ hội hoàn thành kịp | Propagate deadline và kiểm tra ngân sách trước retry |
-| Bật retry ở mọi tầng | Số attempts lồng nhau có thể tăng theo cấp số nhân | Chọn retry owner, budget và giới hạn theo hợp đồng |
-| Không có jitter hoặc retry đúng một lúc | Gây herd effect, spike lặp lại sau timeout | Backoff có jitter và giới hạn concurrency |
-| Tăng timeout vô điều kiện | Giữ tài nguyên lâu hơn, tăng queueing | Tìm nơi nghẽn, deadline hợp lý và guardrails |
-| Xem circuit breaker mở là nguyên nhân đầu tiên | Bỏ qua lỗi downstream trước đó | Xem timeline dependency errors và circuit state |
-| Tắt retry rồi tuyên bố hoàn toàn phục hồi | Còn trigger chậm ban đầu, lỗi fail-fast và pending | Đo business SLI, queue và unknown outcomes |
-| Tự replay payment/order sau timeout | Giao dịch trùng, sai trạng thái | Idempotency, reconciliation và runbook có giới hạn |
-| Đánh giá từ một trace lỗi | Không đại diện cho toàn bộ incident | Traces mẫu nhiều cohort, metric tổng và logs |
-| Gán lỗi cho người triển khai gần T0 | Thiếu học hỏi về phòng vệ và capacity | Dùng chuỗi bằng chứng, postmortem không đổ lỗi |
+| Seeing 504 and assuming inventory returned 504 | Misidentifies failing layer, investigates wrong service | Check gateway logs, upstream status, per-hop traces |
+| Assuming caller timeout rolled back transaction | Retries cause double side effects | Check final state, idempotency, reconciliation |
+| Treating downstream RPS as user volume | Retry amplification mistaken for campaign surge | Measure logical operations and total attempts separately |
+| Setting per-attempt timeouts independent of parent deadline | Retries have no chance to finish in time | Propagate deadlines and check remaining budget before retrying |
+| Enabling retries at every layer | Nested attempts grow exponentially | Designate retry owner, budget, and contract limits |
+| Omitting jitter or retrying simultaneously | Herd effects, repeated post-timeout spikes | Add jittered backoff and concurrency limits |
+| Blindly raising timeouts | Holds resources longer, deepens queueing | Find bottlenecks, set sensible deadlines and guardrails |
+| Treating open circuit breaker as initial cause | Misses prior downstream errors | Inspect dependency error timeline and breaker state |
+| Disabling retries then declaring full recovery | Initial slow trigger, fail-fast errors, and pending items remain | Measure business SLI, queues, and unknown outcomes |
+| Manually replaying payments/orders after timeout | Duplicate transactions, corrupted state | Use idempotency, reconciliation, and bounded runbooks |
+| Judging from one error trace | Unrepresentative of whole incident | Sample traces across cohorts, aggregate metrics, logs |
+| Blaming deployer near T0 | Misses lessons on defenses and capacity | Use evidenced chains and blameless postmortems |
 
-## 10. Từ sự cố tới phòng ngừa và diễn tập
+## 10. From Incident to Prevention and Drills
 
-Các cải tiến cần liên kết với **mắt xích được xác minh**:
+Improvements should tie directly to **verified links**:
 
-| Mắt xích | Hướng cải tiến | Cách kiểm định |
+| Link | Improvement Direction | Verification Method |
 | --- | --- | --- |
-| Deadline chồng chéo, retry vượt tổng thời gian | Truyền deadline xuyên service, bảo lưu ngân sách cho hoàn tất | Unit/integration tests có clock giả lập và latency injection |
-| Attempts tăng khi phụ thuộc chậm | Retry owner, retry budget, exponential backoff + jitter, bounded concurrency | Diễn tập downstream timeout và đo attempts/operation |
-| Một phụ thuộc chậm kéo cạn toàn bộ pool | Bulkhead, pool isolation, circuit breaker và fail-fast thích hợp | Game day giới hạn một dependency và kiểm tra luồng khác còn khỏe |
-| Chịu tải cao dẫn tới backlog vô hạn | Bounded queue, backpressure, admission control, load shedding | Load test trên staging, theo dõi queue age và user SLI |
-| Timeout có unknown outcomes | Idempotency, tra trạng thái, transactional safeguards, reconciliation | Test retry sau timeout, gửi trùng webhook/message trên dữ liệu kiểm thử |
-| Không phát hiện retry storm sớm | Alert attempts/operation, pool wait, p95/p99, rejection, completion SLI | Diễn tập cho alert kích hoạt trước khi ảnh hưởng lan rộng |
-| Khó khôi phục sau khi lỗi hạ tầng hết | Runbook backlog drain, đối soát order/payment, giám sát DLQ | Game day xử lý giao dịch tồn, xác nhận không trùng hoặc mất dữ liệu |
+| Overlapping deadlines, retries exceed budget | Propagate deadlines across services; reserve completion budget | Unit/integration tests with mocked clocks and latency injection |
+| Attempts spike when dependencies slow | Retry owner, retry budgets, exponential backoff + jitter, bounded concurrency | Downstream timeout drills measuring attempts/operation |
+| One slow dependency drains entire pool | Bulkheads, pool isolation, circuit breakers, proper fail-fast | Game day throttling one dependency while checking unrelated flows stay healthy |
+| High load creates unbounded queues | Bounded queues, backpressure, admission control, load shedding | Staging load tests monitoring queue age and user SLIs |
+| Timeouts yield unknown outcomes | Idempotency, status lookup, transactional safeguards, reconciliation | Test retry-after-timeout and duplicate webhooks/messages on test data |
+| Retry storms detected late | Alerts on attempts/operation, pool wait, p95/p99, rejections, completion SLI | Drills ensuring alerts fire before broad impact |
+| Hard recovery after infrastructure recovers | Backlog-draining runbooks, order/payment reconciliation, DLQ monitoring | Game day clearing stuck items without duplicates or data loss |
 
-Định kỳ diễn tập các tình huống **phụ thuộc chậm chứ không chết**, timeout xảy ra sau khi ghi dữ liệu, client đồng loạt retry sau 503 và circuit breaker fail-fast. Dùng sandbox/staging hoặc khuôn khổ game day production đã được phê duyệt với guardrails. **Không gây lỗi hoặc tạo thanh toán thật ngoài phạm vi được phép** để thử giả thuyết.
+Regularly drill **slow-but-alive dependencies**, timeouts occurring after writes, synchronized client retries after 503s, and fail-fast circuit breakers. Use sandboxes/staging or approved production game-day frameworks with guardrails. **Never induce faults or real payments outside authorized scope** just to test hypotheses.
 
-## 11. Bài tập thực hành và đáp án gợi ý
+## 11. Practice Exercises and Suggested Answers
 
-**Bài 1 — Ai timeout?** Gateway ghi 504 sau 2,5 giây, trong khi inventory trace có HTTP 200 trả sau 3,1 giây. Có thể nói inventory đã trả 504 không?
+**Exercise 1 — Who timed out?** The gateway logs 504 after 2.5 s, while inventory's trace shows HTTP 200 returned after 3.1 s. Can we say inventory returned 504?
 
-**Gợi ý:** Không. Gateway có thể đã hết deadline và tự trả 504; inventory xử lý xong muộn hơn. Cần xác minh thời gian, proxy logs, cancellation propagation và liệu side effect đã commit. 200 muộn cũng chưa chứng minh người dùng đã nhận thành công.
+**Hint:** No. The gateway likely hit its deadline and generated 504 itself; inventory finished later. Verify timestamps, proxy logs, cancellation propagation, and whether side effects committed. A late 200 does not prove the user saw success.
 
-**Bài 2 — Có bao nhiêu lần gọi?** Ba tầng lồng nhau, mỗi tầng tối đa 1 attempt + 2 retries. Giới hạn lý thuyết ở tầng sâu nhất cho một operation là bao nhiêu khi mọi lần đều chạy?
+**Exercise 2 — How many calls?** Three nested layers each allow at most 1 attempt + 2 retries. What is the theoretical deepest-layer limit for one operation if all attempts execute?
 
-**Gợi ý:** `3 × 3 × 3 = 27` attempts; đây là cực trị minh họa, không phải số đo thật. Deadline, lỗi ở những tầng khác nhau và circuit breaking có thể giảm attempts.
+**Hint:** `3 × 3 × 3 = 27` attempts; this is an illustrative upper bound, not a real-world constant. Deadlines, errors at different layers, and circuit breakers can reduce attempts.
 
-**Bài 3 — Budget sai.** Checkout deadline 1.900 ms nhưng cấu hình ba attempts 900 ms và backoff 150 ms + 350 ms. Vấn đề là gì?
+**Exercise 3 — Broken budget.** Checkout deadline is 1,900 ms, configured with three 900 ms attempts and backoffs of 150 ms + 350 ms. What is the flaw?
 
-**Gợi ý:** Worst-case chờ 3.200 ms, vượt 1.900 ms trước cả overhead xử lý. Retry phải kiểm tra thời gian còn lại, rút ngắn hoặc bỏ attempts không kịp deadline, và không coi cancellation là rollback dữ liệu.
+**Hint:** Worst-case wait is 3,200 ms, exceeding 1,900 ms before counting processing overhead. Retries must check remaining time, shorten or skip attempts that won't make the deadline, and never assume cancellation rolls back data.
 
-**Bài 4 — Người dùng hay retry tạo tải?** Checkout logic vẫn 300/phút, inventory RPC tăng từ 300 lên 720/phút. Điều gì cần đo tiếp?
+**Exercise 4 — Users or retries creating load?** Logical checkouts remain 300/min while inventory RPCs climb from 300 to 720/min. What should be measured next?
 
-**Gợi ý:** Attempts trên logical checkout, retry reasons, downstream pool wait, kết quả thành công bổ sung do retry, user SLI. 720/300 = 2,4 attempts/checkout là tỷ số xấp xỉ khi cùng cửa sổ/cohort; có thể bị lệch bởi bất đồng bộ và fan-out.
+**Hint:** Attempts per logical checkout, retry reasons, downstream pool waits, incremental successes from retries, and user SLIs. `720 / 300 = 2.4` attempts/checkout is an approximate window/cohort ratio and can be skewed by async timing and fan-out.
 
-**Bài 5 — Timeout sau khi trừ tiền.** Client timeout, không biết payment provider đã thu tiền chưa. Có nên thử lại với idempotency key mới?
+**Exercise 5 — Timeout after charging.** A client times out, unsure if the payment provider charged the customer. Should we retry with a new idempotency key?
 
-**Gợi ý:** Không. Trước hết tra cứu/đối soát trạng thái theo operation và provider contract; nếu được retry, giữ cùng key trong scope thích hợp và tuân thủ cơ chế idempotency. Tạo key mới có thể biến một logical payment thành giao dịch thứ hai.
+**Hint:** No. First query/reconcile state by operation and provider contract; if retrying is allowed, reuse the same key within appropriate scope and follow idempotency rules. Generating a new key can turn one logical payment into a second charge.
 
-**Bài 6 — Circuit breaker mở nhiều.** Sau khi bật breaker, p95 của checkout giảm nhưng tỷ lệ fail-fast 503 tăng. Có thể kết luận đã phục hồi không?
+**Exercise 6 — Circuit breaker trips frequently.** After enabling a breaker, checkout p95 drops while fail-fast 503 rate rises. Can we declare recovery?
 
-**Gợi ý:** Chưa. Breaker có thể bảo vệ tài nguyên nhưng user requests vẫn thất bại. Đo completion SLI, rejected rate, trạng thái downstream và đối soát. Đây có thể là giảm blast radius, không phải phục hồi đầy đủ.
+**Hint:** Not yet. Breakers protect resources, yet user requests are still failing. Measure completion SLI, rejection rate, downstream state, and reconciliation. This may be blast-radius containment rather than full recovery.
 
-**Bài 7 — Trigger và amplifier.** Lock wait DB tăng từ 14:02; retry bật lúc 14:03 và attempts/operation tăng mạnh từ 14:05. Phân loại hai yếu tố.
+**Exercise 7 — Trigger and amplifier.** DB lock wait rises at 14:02; retries turn on at 14:03 and attempts/operation spike at 14:05. Classify the two factors.
 
-**Gợi ý:** Lock contention là ứng viên khởi phát độ trễ, policy retry mới là ứng viên khuếch đại tải; cả hai cần kiểm chứng bằng timeline, trace, lock metrics và nhóm không retry. Cùng thời điểm chưa tự chứng minh quan hệ nhân quả duy nhất.
+**Hint:** Lock contention is the candidate latency trigger, and the new retry policy is the candidate load amplifier; both must be verified via timelines, traces, lock metrics, and non-retried groups. Temporal proximity alone never proves sole causation.
 
-**Bài 8 — Hành động on-call.** Có 5.000 order pending; một người đề xuất replay toàn bộ queue để “đẩy nhanh phục hồi”. Nên làm gì?
+**Exercise 8 — On-call action.** There are 5,000 pending orders; someone proposes replaying the entire queue to "speed up recovery." What should you do?
 
-**Gợi ý:** Không replay hàng loạt khi chưa hiểu backlog và idempotency. Đo consumer throughput, downstream capacity, lỗi retry/DLQ và trạng thái nghiệp vụ; nếu cần phục hồi dùng runbook giới hạn tốc độ, dry-run/nhóm mẫu, guardrails, quyền hạn và đối soát kết quả.
+**Hint:** Never bulk-replay before understanding the backlog and idempotency. Check consumer throughput, downstream headroom, retry/DLQ errors, and business states; if recovery replays are needed, follow a rate-limited runbook with dry runs/samples, guardrails, authority, and result reconciliation.
 
 ---
 
-**Ghi nhớ:** **Timeout** cho biết một ranh giới đã ngừng chờ; **retry** có thể giúp vượt lỗi tạm thời nhưng cũng nhân tải và side effect; **lỗi dây chuyền** xảy ra khi sự chậm trễ hoặc quá tải lan qua tài nguyên dùng chung và các tầng gọi lồng nhau. Hãy đọc **deadline, attempts trên logical operation, saturation và kết quả nghiệp vụ** cùng nhau, phân biệt nguyên nhân khởi phát với yếu tố khuếch đại, giảm thiểu an toàn qua Incident Command và xác nhận khôi phục tới trạng thái cuối. Những cải tiến lâu dài đến từ retry policy có ngân sách, idempotency, cơ chế cô lập, observability, runbook và postmortem không đổ lỗi.
-
+**Remember:** **Timeouts** signal a boundary stopped waiting; **retries** can overcome transient errors yet also multiply load and side effects; **cascading failures** occur when slowdowns or overload spread across shared resources and nested call layers. Inspect **deadlines, attempts per logical operation, saturation, and business outcomes** together, distinguish triggers from amplifiers, mitigate safely via Incident Command, and verify recovery through final states. Lasting improvements come from budgeted retry policies, idempotency, isolation mechanisms, observability, runbooks, and blameless postmortems.

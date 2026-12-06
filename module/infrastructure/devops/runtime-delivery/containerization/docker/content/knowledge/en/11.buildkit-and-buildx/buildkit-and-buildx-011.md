@@ -1,79 +1,79 @@
-# Phân biệt dữ liệu cache với đầu ra thực sự của bản dựng
+# Distinguishing Cache Data from Actual Build Outputs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **BuildKit** dùng cache để tăng tốc build nhưng chỉ **exporter** mới đưa kết quả đến nơi tiêu thụ như Docker Engine, registry hoặc thư mục artifact.
-- Phân biệt cache kết quả bước build, **cache mount**, cache ngoài được import/export và **OCI/Docker image** đã được xuất bản.
-- Giải thích sự khác biệt thường gặp giữa Buildx builder dùng driver `docker` và driver `docker-container`: build xong nhưng `docker image ls` có thể vẫn không thấy image.
-- Chọn đúng `--load`, `--push` hoặc `--output` để đưa kết quả tới Docker Engine local, registry, OCI archive hoặc thư mục trên host.
-- Sử dụng `--cache-from`, `--cache-to`, `docker buildx du` và lệnh kiểm tra image để quan sát đúng từng kho dữ liệu.
-- Tự làm một lab chứng minh build không xuất image, build có `--load` và export một artifact, đồng thời không nhầm dữ liệu cache với sản phẩm triển khai.
-- Chẩn đoán lỗi cache, builder, quyền registry, platform và vòng đời image trong CI/CD.
+- Explain that **BuildKit** uses cache to accelerate builds, while only an **exporter** delivers results to consumers such as Docker Engine, a registry, or an artifact directory.
+- Distinguish step build cache, **cache mounts**, imported/exported external cache, and published **OCI/Docker images**.
+- Explain the common difference between Buildx builders using the `docker` driver vs. `docker-container` driver: a build completes yet `docker image ls` still shows no image.
+- Choose `--load`, `--push`, or `--output` to deliver results to local Docker Engine, a registry, an OCI archive, or a host directory.
+- Use `--cache-from`, `--cache-to`, `docker buildx du`, and image inspection commands to observe each storage area accurately.
+- Run a hands-on lab demonstrating cache-only builds, `--load` builds, and artifact exports without mistaking cache data for deployable releases.
+- Diagnose cache, builder, registry permission, platform, and image lifecycle issues in CI/CD.
 
-## 1. Vấn đề: build báo thành công nhưng không thấy image
+## 1. The Problem: Build Reports Success, Yet No Image Appears
 
-Hãy xét một tình huống:
+Consider this situation:
 
 ~~~bash
 docker buildx build --builder my-builder -t web:1.0 .
 docker image ls web
 ~~~
 
-Builder trả kết quả build thành công nhưng lệnh thứ hai không có image `web:1.0`. Người học thường nghĩ build thất bại hoặc cache đang bị lỗi. Tuy nhiên, nếu `my-builder` dùng **driver `docker-container`** và không chọn đầu ra, kết quả build có thể **chỉ nằm ở cache của builder**. Docker Engine mà `docker image ls` truy vấn không tự nhận image.
+The builder reports a successful build, yet the second command shows no `web:1.0` image. Learners often assume the build failed or the cache is corrupted. However, if `my-builder` uses the **`docker-container` driver** without a selected output, the build result can **remain solely in the builder's cache**. The Docker Engine queried by `docker image ls` does not automatically receive the image.
 
-Ngược lại, với builder mặc định dùng driver `docker`, `docker build` hoặc `docker buildx build` thông thường có thể tự đưa kết quả vào image store của Docker Engine. Khác biệt nằm ở **builder driver và lựa chọn exporter**, chứ không phải image tag có đúng hay không.
+Conversely, with the default builder using the `docker` driver, standard `docker build` or `docker buildx build` usually places the result into the Docker Engine image store automatically. The difference lies in the **builder driver and exporter selection**, not whether the image tag was formatted correctly.
 
-Ba câu hỏi phải hỏi riêng:
+Three separate questions must be asked:
 
-1. **Có build thành công không?** Builder có tính xong đồ thị thao tác, tạo snapshot/cache record cần thiết không?
-2. **Artifact đã được xuất ra đâu?** Image store local, registry, tar/OCI archive, thư mục host hay không có output?
-3. **Có dùng được artifact tại nơi triển khai không?** `docker run` local, node production, registry consumer hoặc pipeline release đã nhìn thấy đúng image/digest chưa?
+1. **Did the build succeed?** Did the builder resolve the operation graph and produce the required snapshots/cache records?
+2. **Where was the artifact exported?** Local image store, registry, tar/OCI archive, host directory, or no output?
+3. **Is the artifact usable at the deployment target?** Can local `docker run`, production nodes, registry consumers, or release pipelines see the right image/digest?
 
-Trong bài này, **“cache” là dữ liệu builder có thể tái sử dụng**; **“đầu ra bản dựng” là sản phẩm đã được xuất qua exporter đến nơi yêu cầu**. Hai loại dữ liệu có thể chia sẻ layer blob bên dưới, nhưng không đồng nhất về mục đích, metadata, vị trí hay vòng đời.
+In this lesson, **"cache"** means data the builder can reuse across steps; **"build output"** means the product exported via an exporter to a requested destination. Both may share underlying layer blobs, yet they differ in purpose, metadata, location, and lifecycle.
 
-## 2. BuildKit, Buildx, builder driver và exporter: mỗi thành phần làm gì?
+## 2. BuildKit, Buildx, Builder Drivers, and Exporters: What Each Does
 
-**BuildKit** là bộ máy thực thi build. Với Dockerfile, frontend chuyển mô tả thành đồ thị thao tác mà BuildKit có thể giải quyết. Builder tìm kết quả có thể tái sử dụng từ cache, thực hiện những bước cần thiết và tạo kết quả filesystem/config tương ứng.
+**BuildKit** is the build execution engine. With Dockerfiles, the frontend translates instructions into an operation graph for BuildKit to solve. The builder locates reusable cached results, runs necessary steps, and produces the corresponding filesystem/config result.
 
-**Buildx** là giao diện Docker CLI để tạo/chọn builder, chạy BuildKit, cấu hình platform, cache import/export và nơi xuất kết quả. Một bản dựng có thể có nhiều stage; đầu ra được quyết định bởi stage mục tiêu và exporter, không chỉ bởi tag.
+**Buildx** is the Docker CLI interface for creating/selecting builders, invoking BuildKit, and configuring platforms, cache import/export, and export destinations. A build may span multiple stages; what gets produced depends on the target stage and exporter, not merely a tag.
 
 ~~~mermaid
 flowchart LR
     A["Dockerfile + build context"] --> B["Buildx CLI / Dockerfile frontend"]
     B --> C["BuildKit builder / solver"]
-    K1["Cache nội bộ<br/>snapshots, records, content"] <--> C
-    K2["Cache ngoài<br/>registry/local/gha..."] <--> C
-    C --> E{"Exporter được chọn?"}
-    E -->|"--load / docker exporter"| D["Image store Docker Engine"]
+    K1["Internal cache<br/>snapshots, records, content"] <--> C
+    K2["External cache<br/>registry/local/gha..."] <--> C
+    C --> E{"Selected exporter?"}
+    E -->|"--load / docker exporter"| D["Docker Engine image store"]
     E -->|"--push / registry exporter"| R["OCI Registry"]
-    E -->|"--output type=local / tar"| F["Thư mục hoặc file artifact"]
-    E -->|"Không xuất image với driver phù hợp"| K1
+    E -->|"--output type=local / tar"| F["Artifact directory or file"]
+    E -->|"No image export on matching driver"| K1
 ~~~
 
-**Lưu ý sơ đồ:** BuildKit có thể thực hiện các thao tác cache và export trong những bước liên quan, không phải tất cả đối tượng phải được copy vật lý từ một kho duy nhất. Sơ đồ mô tả **đích logic**, giúp tránh nhầm “cache đã có layer” với “image đã hiện diện trong daemon/registry”.
+**Diagram note:** BuildKit can execute cache and export operations across relevant steps without physically copying every object from a single store. The diagram illustrates **logical destinations** to prevent confusing "the cache already has layers" with "the image is present in the daemon/registry."
 
-### Các khái niệm thường bị lẫn
+### Frequently Confused Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Builder instance** | Môi trường Buildx dùng để giải quyết bản dựng. | Builder tên `bk-output-lab`, driver `docker-container`. |
-| **BuildKit cache record** | Kết quả có thể tái sử dụng cho một thao tác khi đầu vào tương đương. | Cache hit cho `RUN npm ci`. |
-| **Cache mount** | Thư mục mutable dùng trong một bước `RUN` để tái sử dụng dữ liệu công cụ. | `RUN --mount=type=cache,target=/root/.npm`. |
-| **External cache** | Dữ liệu cache được lưu ở backend để builder khác import. | `--cache-to type=registry,...`. |
-| **Image result** | Filesystem layers và config có thể xuất thành image/manifest theo cách phù hợp. | Kết quả stage cuối của Dockerfile. |
-| **Docker Engine image store** | Kho image mà `docker image ls` và `docker run` trên daemon đó sử dụng. | Image local `web:1.0` sau `--load`. |
-| **Registry image** | Manifest/index, image config và các blobs được registry phục vụ qua tag/digest. | `registry.example.org/team/web:1.0` sau `--push`. |
-| **Artifact exporter** | Cách lấy filesystem/tar/OCI archive ra đích khác. | `--output type=local,dest=./out`. |
+| **Builder instance** | Buildx environment executing the build. | Builder `bk-output-lab`, `docker-container` driver. |
+| **BuildKit cache record** | Reusable result for an operation given equivalent inputs. | Cache hit on `RUN npm ci`. |
+| **Cache mount** | Mutable directory used inside a `RUN` step to reuse tool data. | `RUN --mount=type=cache,target=/root/.npm`. |
+| **External cache** | Cache data persisted in a backend for other builders to import. | `--cache-to type=registry,...`. |
+| **Image result** | Filesystem layers and config ready to be exported as an image/manifest. | Output of the Dockerfile's final stage. |
+| **Docker Engine image store** | Image repository read by `docker image ls` and `docker run` on that daemon. | Local image `web:1.0` after `--load`. |
+| **Registry image** | Manifest/index, image config, and blobs served by a registry by tag/digest. | `registry.example.org/team/web:1.0` after `--push`. |
+| **Artifact exporter** | Mechanism writing filesystem/tar/OCI archives to another destination. | `--output type=local,dest=./out`. |
 
-**Một tag** như `web:1.0` là tên dự kiến cho image result. **Chỉ gắn `-t` không luôn đồng nghĩa image đã được nạp hoặc push**.
+**A tag** such as `web:1.0` is an intended name for an image result. **Passing `-t` alone does not guarantee the image was loaded or pushed.**
 
-## 3. Cache của BuildKit chứa gì và không chứa gì?
+## 3. What Does BuildKit Cache Hold, and What Does It Not?
 
-Builder có thể lưu snapshot hệ thống tệp, metadata và thông tin cần thiết để nhận diện kết quả những thao tác đã thực hiện. Dữ liệu nội bộ có thể giúp build lại nhanh mà không lặp việc tải package hoặc biên dịch.
+A builder stores filesystem snapshots, metadata, and records identifying results of past operations. Internal cache enables fast rebuilds without repeating package downloads or compilation.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -86,34 +86,34 @@ RUN cat deps-result.txt app.txt > result.txt
 CMD ["cat", "/work/result.txt"]
 ~~~
 
-Nếu chỉ sửa `app.txt`, builder thường vẫn có thể dùng cache cho phần xử lý `deps.txt`; các bước phụ thuộc vào source mới sẽ cần cập nhật. **Đó là hiệu quả cache**, không quyết định image có được xuất hay không.
+If only `app.txt` changes, the builder can still reuse cache for processing `deps.txt`; downstream steps dependent on the changed file update. **That is cache efficiency**, which does not decide whether an image gets exported.
 
-Một phép phân biệt dễ nhớ:
+An easy distinction to remember:
 
-- **Cache hit**: “Tôi đã tính bước này với các đầu vào tương đương và có thể tái sử dụng kết quả.”
-- **Export image**: “Tôi đã đóng gói kết quả cần triển khai rồi ghi tới image store/registry theo lựa chọn đầu ra.”
-- **Push image**: “Registry nhận và lưu manifest/config/layers cần thiết cho tham chiếu được đẩy.”
-- **Load image**: “Docker Engine đích đã nhận kết quả vào local image store để `docker image ls/run` truy cập.”
+- **Cache hit**: "I computed this step with equivalent inputs and can reuse the result."
+- **Export image**: "I packaged the deployable result and wrote it to the requested image store/registry."
+- **Push image**: "The registry received and stored the manifests/config/layers for the pushed reference."
+- **Load image**: "The target Docker Engine imported the result into its local image store for `docker image ls/run`."
 
-### Cache không phải bản lưu image có thể gọi tên và chạy ngay
+### Cache Is Not a Named Runnable Image
 
-Dù các snapshot của BuildKit có đủ dữ liệu cho một số bước, **không nên giả định** rằng một tag image local hay một manifest registry tự tồn tại. Người dùng chỉ nên kiểm tra tính sẵn có của kết quả ở **đích xuất thực sự**. Cache có thể bị garbage collection, xóa riêng hoặc không nằm trên builder mà lệnh Docker khác đang dùng.
+Even if BuildKit snapshots hold all data from prior steps, **never assume** a local image tag or registry manifest automatically exists. Verify availability solely at the **actual export destination**. Cache can be garbage-collected, pruned independently, or reside on a different builder than the one another Docker command queries.
 
-Ngược lại, một image đã nạp vào Docker Engine có thể tiếp tục tồn tại khi BuildKit cache record bị dọn. Image store và build cache có các cơ chế tham chiếu/lifecycle riêng.
+Conversely, an image already loaded into Docker Engine can persist even after BuildKit cache records are pruned. Image stores and build caches have separate references and lifecycles.
 
-## 4. Ba loại cache khác nhau: cache bước, cache mount, external cache
+## 4. Three Distinct Cache Types: Step Cache, Cache Mounts, External Cache
 
-### 4.1. Cache kết quả các bước
+### 4.1. Step Result Cache
 
-Khi build lặp lại cùng Dockerfile/context:
+When rebuilding the same Dockerfile/context:
 
 ~~~bash
 docker buildx build --progress=plain -t demo:1.0 .
 ~~~
 
-Nếu builder và các đầu vào cache phù hợp, log BuildKit có thể hiện `CACHED` cho các bước đã có kết quả. Đây là cache nội bộ theo đồ thị build. Nó không đồng nghĩa cache sẽ tồn tại mãi hoặc được dùng trên một CI runner khác.
+If the builder and cache inputs match, BuildKit logs can report `CACHED` for already-computed steps. This is internal build-graph cache. It does not guarantee the cache lasts forever or exists on another CI runner.
 
-### 4.2. Cache mount được dùng trong RUN
+### 4.2. Cache Mounts Used During RUN
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -126,16 +126,16 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Cache mount cho phép npm dùng lại các gói đã tải ngay cả khi lệnh install cần thực thi lại. Đây là **dữ liệu mutable của builder**, không phải thư mục mặc nhiên được ghi vào filesystem của image runtime.
+Cache mounts let npm reuse previously fetched packages even when the install step must re-run. This is **builder-managed mutable data**, not a directory automatically committed into the runtime image filesystem.
 
-Đặc biệt, cache mount không phải volume Docker gắn vào container sau khi chạy, cũng không phải thư mục `/root/.npm` chắc chắn có sẵn trong image cuối. Muốn kiểm tra, phải biết mount tồn tại ở **bước RUN khi build**, không phải ở tiến trình container.
+Specifically, a cache mount is neither a Docker volume attached to runtime containers nor a guaranteed `/root/.npm` directory inside the final image. Know that the mount exists during the **build-time `RUN` step**, not inside running containers.
 
-### 4.3. External cache để dùng giữa các builder
+### 4.3. External Cache Shared Across Builders
 
-Buildx có thể import/export cache qua backend phù hợp:
+Buildx can import/export cache via supported backends:
 
 ~~~bash
-# MẪU MINH HỌA: thay registry, quyền và tên image thật trước khi sử dụng
+# ILLUSTRATIVE TEMPLATE: substitute real registry, credentials, and image name
 docker buildx build \
   --cache-from type=registry,ref=registry.example.org/team/demo:buildcache \
   --cache-to type=registry,ref=registry.example.org/team/demo:buildcache,mode=max \
@@ -144,48 +144,48 @@ docker buildx build \
   .
 ~~~
 
-Ở đây:
+Here:
 
-- `--cache-from` **nhập dữ liệu để tăng khả năng tái sử dụng bước build**.
-- `--cache-to` **xuất cache** ra registry reference riêng.
-- `--tag ...:1.0 --push` **xuất image sản phẩm** ra registry.
-- Hai repository/tag cache và image **có mục đích khác nhau**, dù chúng có thể chia sẻ layer blobs và cùng dùng registry làm hệ thống lưu trữ.
+- `--cache-from` **imports data to improve build step reuse**.
+- `--cache-to` **exports cache** to a separate registry reference.
+- `--tag ...:1.0 --push` **exports the production image** to the registry.
+- The cache reference and image reference **serve different purposes**, even though both can share layer blobs inside the same registry storage.
 
-**Quan trọng:** Một cache reference không mặc nhiên là một image phát hành hợp lệ để chạy hoặc triển khai. Không cấu hình Kubernetes/Compose dùng `:buildcache` như image ứng dụng chỉ vì registry hiển thị một manifest ở tham chiếu đó.
+**Important:** A cache reference is not automatically a valid runnable release image. Never configure Kubernetes or Compose to deploy `:buildcache` as an application image simply because the registry displays a manifest at that tag.
 
-## 5. Builder driver quyết định output mặc định như thế nào?
+## 5. How Does the Builder Driver Determine Default Output?
 
-Buildx hỗ trợ nhiều driver, trong đó hai driver phổ biến:
+Buildx supports multiple drivers, with two common ones:
 
-| Driver | Nơi BuildKit chạy | Hành vi output thường gặp |
+| Driver | Where BuildKit runs | Common default output behavior |
 | --- | --- | --- |
-| `docker` | BuildKit gắn với Docker Engine được lựa chọn. | Kết quả build theo luồng Docker thông thường **được nạp vào image store local**. |
-| `docker-container` | BuildKit chạy trong một container do Docker quản lý. | Nếu không cấu hình output, **build có thể chỉ giữ kết quả trong cache**; dùng `--load`/`--push`/`--output` hoặc cấu hình mặc định thích hợp. |
-| `remote` | BuildKit daemon ở endpoint từ xa. | Phụ thuộc exporter và cấu hình builder; không mặc định local Docker Engine đã có image. |
-| `kubernetes` | Builder chạy qua hạ tầng Kubernetes hỗ trợ. | Cần chỉ rõ output và điều kiện truy cập registry/daemon phù hợp. |
+| `docker` | BuildKit attached to the selected Docker Engine. | Normal Docker build flows **load results into the local image store**. |
+| `docker-container` | BuildKit running in a Docker-managed container. | Without configured output, **builds may retain results solely in cache**; specify `--load`/`--push`/`--output` or appropriate driver defaults. |
+| `remote` | BuildKit daemon at a remote endpoint. | Depends on exporter and builder configuration; local Docker Engine does not automatically have the image. |
+| `kubernetes` | Builder running on supported Kubernetes infrastructure. | Requires explicit output and appropriate registry/daemon connectivity. |
 
-Trong các phiên bản Buildx hỗ trợ, builder `docker-container` có thể được tạo với option `default-load=true` để thay đổi cách nạp mặc định. Vì vậy câu “docker-container **luôn luôn** chỉ có cache” là sai khi bỏ qua cấu hình và phiên bản.
+In supporting Buildx versions, a `docker-container` builder can be created with `default-load=true` to alter default loading behavior. Thus claiming "`docker-container` **always** keeps cache only" is inaccurate when ignoring options and versions.
 
-Quan sát thực tế:
+Inspect directly:
 
 ~~~bash
 docker buildx ls
 docker buildx inspect
 ~~~
 
-`docker buildx ls` cho biết danh sách builder, driver, trạng thái và platform được hỗ trợ ở mức tương ứng. `docker buildx inspect` cho thông tin builder hiện tại; với tên cụ thể có thể chạy `docker buildx inspect TEN_BUILDER --bootstrap` để bootstrap và kiểm tra daemon. Builder được chọn không nhất thiết là builder mặc định mà `docker build` trên một Engine khác đang sử dụng.
+`docker buildx ls` lists builders, drivers, statuses, and supported platforms. `docker buildx inspect` shows details of the current builder; for a named builder, run `docker buildx inspect BUILDER_NAME --bootstrap` to start and inspect the daemon. The selected builder is not necessarily the default builder used by `docker build` on another Engine.
 
-### Cần phân biệt chọn Docker context với chọn Buildx builder
+### Distinguishing Docker Context vs. Buildx Builder
 
-- **Docker context** quyết định Docker Engine/API mà nhiều lệnh CLI thao tác.
-- **Buildx builder** quyết định **BuildKit instance** nào xử lý bản dựng.
-- **Exporter** quyết định **đầu ra xuất tới đâu**.
+- **Docker context** determines which Docker Engine/API general CLI commands target.
+- **Buildx builder** determines which **BuildKit instance** runs the build.
+- **Exporter** determines **where output goes**.
 
-Nếu bạn đang chạy Buildx với builder remote/container, đừng suy luận rằng `docker image ls` trên context đang chọn đã có image. Hãy xác định cả **builder** lẫn **đích output** rồi mới kiểm tra.
+If you run Buildx with a remote/container builder, do not assume `docker image ls` on the current context already holds the image. Identify both the **builder** and the **output target** before inspecting.
 
-## 6. `--load`: nạp image vào Docker Engine
+## 6. `--load`: Loading an Image into Docker Engine
 
-Với `docker buildx build`, `--load` là shorthand cho **Docker image exporter**, thường dùng để nạp kết quả single-platform vào image store Docker Engine mà Docker CLI/Buildx đang làm việc.
+With `docker buildx build`, `--load` is shorthand for the **Docker image exporter**, typically used to load a single-platform result into the Docker Engine image store connected to Docker CLI/Buildx.
 
 ~~~bash
 docker buildx build \
@@ -196,7 +196,7 @@ docker buildx build \
   .
 ~~~
 
-Sau build, trên **đúng Docker Engine nhận output**:
+After building, on the **exact Docker Engine receiving the output**:
 
 ~~~bash
 docker image ls web
@@ -204,18 +204,18 @@ docker image inspect web:1.0
 docker run --rm web:1.0
 ~~~
 
-`web:1.0` và `my-builder` là placeholder. Lệnh `docker run` chỉ thành công nếu image có command/entrypoint chạy được cho platform/runtime đó.
+`web:1.0` and `my-builder` are placeholders. `docker run` only succeeds if the image has a runnable command/entrypoint for that platform/runtime.
 
-**Giới hạn đa nền tảng:** Docker exporter và khả năng nạp nhiều platform phụ thuộc image store/Engine và phiên bản. Với classic image store, một lần `--load` thường chỉ hỗ trợ **một platform**; để phát hành multi-platform image index, `--push` tới registry hỗ trợ là phương án phổ biến. Docker Engine có containerd image store có thể hỗ trợ nhiều platform ở mức khác, nhưng không nên khẳng định mọi môi trường đều làm giống nhau.
+**Multi-platform limitation:** Docker exporter behavior and multi-platform loading depend on the Engine's image store and version. On classic image stores, a single `--load` usually supports only **one platform**; to publish a multi-platform image index, `--push` to a supporting registry is standard. Docker Engines with the containerd image store support multi-platform images differently, though you should never claim every environment behaves identically.
 
-### Tại sao `--load` không tự làm image “đã deploy”?
+### Why `--load` Does Not Mean "Deployed"
 
-Nạp vào local image store chỉ giúp **daemon đó** nhìn thấy image. Nó không tự tạo container, không cập nhật container đang chạy và không đưa image tới các node khác. Cần một bước `docker run`, Compose recreate hoặc cơ chế triển khai tương ứng.
+Loading into a local image store makes the image visible only to **that daemon**. It does not create containers, restart running services, or distribute the image to other nodes. Deployment still requires `docker run`, Compose recreation, or an orchestration rollout.
 
-## 7. `--push`: xuất image đến registry, không nạp local
+## 7. `--push`: Exporting Images to a Registry Without Local Load
 
 ~~~bash
-# MẪU: yêu cầu tên registry thật, quyền push và image phù hợp
+# TEMPLATE: requires real registry, push credentials, and compatible image
 docker buildx build \
   --builder my-builder \
   --platform linux/amd64,linux/arm64 \
@@ -224,43 +224,43 @@ docker buildx build \
   .
 ~~~
 
-Với builder có đủ platform/worker/giả lập phù hợp, Buildx có thể xuất các biến thể image và **image index/manifest list** đến registry. Khi thành công, người dùng trên hệ thống khác có thể pull qua repository/tag hoặc digest được cấp quyền.
+With a builder having the necessary platforms/workers/emulation, Buildx exports image variants and an **image index/manifest list** to the registry. Once successful, authorized systems elsewhere can pull by repository/tag or digest.
 
-**`--push` không mặc định nạp image đã push vào `docker image ls` trên laptop.** Muốn kiểm tra kết quả đã push, dùng công cụ dành cho registry:
+**`--push` does not automatically load pushed images into `docker image ls` on your laptop.** To inspect pushed results, use registry-aware tooling:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.org/team/web:1.0
 ~~~
 
-Đây là mẫu với registry giả định; nếu chưa push, không có gì để inspect ở địa chỉ đó. Để xác nhận payload, cần kiểm tra digest, platform manifests và chính sách ký/quét phù hợp. Không dùng duy nhất `docker image ls` để chứng minh một image đã được publish thành công.
+This is a template against a fictional registry; if nothing was pushed, nothing exists to inspect there. To verify payloads, check digests, platform manifests, and signing/scanning policies. Never rely on `docker image ls` alone as proof an image published cleanly.
 
-### Hai kiểm tra tương ứng hai địa điểm
+### Two Checks for Two Locations
 
-| Bạn muốn xác minh | Nơi kiểm tra | Lệnh điển hình |
+| What you want to verify | Where to check | Typical command |
 | --- | --- | --- |
-| Image đã nạp local? | Docker Engine image store. | `docker image ls`, `docker image inspect IMAGE`. |
-| Image đã push lên registry? | Registry. | `docker buildx imagetools inspect REPO:TAG`, API/registry UI đáng tin cậy. |
-| Image đã được container sử dụng? | Docker daemon triển khai. | `docker container inspect CONTAINER` và kiểm tra runtime. |
-| Build có cache không? | Builder cache store. | `docker buildx du`, log `--progress=plain`. |
+| Loaded locally? | Docker Engine image store. | `docker image ls`, `docker image inspect IMAGE`. |
+| Pushed to registry? | Registry. | `docker buildx imagetools inspect REPO:TAG`, trusted registry API/UI. |
+| Used by a container? | Target Docker daemon. | `docker container inspect CONTAINER` and runtime checks. |
+| Build cached? | Builder cache store. | `docker buildx du`, `--progress=plain` logs. |
 
-## 8. `--output`: đầu ra còn có thể là filesystem, tar hoặc OCI archive
+## 8. `--output`: Outputs Can Also Be Filesystems, Tarballs, or OCI Archives
 
-Buildx có các exporter khác ngoài nạp image và push registry.
+Buildx supports exporters beyond image loading and registry pushing.
 
-| Chọn output | Nội dung/đích | Tình huống |
+| Output choice | Contents / destination | Scenario |
 | --- | --- | --- |
-| `--output type=local,dest=./out` | Xuất **filesystem của stage cuối/target** ra thư mục trên client. | Lấy file HTML, binary, tài liệu build từ stage artifact. |
-| `--output type=tar,dest=./out.tar` | Xuất filesystem dưới dạng tar. | Giao artifact filesystem cho công cụ khác. |
-| `--output type=oci,dest=./image.oci.tar` | Xuất **OCI image layout** dưới dạng archive theo backend hỗ trợ. | Bàn giao image dạng chuẩn OCI cho quy trình offline/phân tích. |
-| `--output type=docker,dest=./image.docker.tar` | Xuất Docker image archive khi hỗ trợ. | Lưu image theo định dạng Docker để nạp vào môi trường thích hợp. |
-| `--load` | Nạp Docker image vào image store. | Chạy local ngay sau build. |
-| `--push` | Đẩy image/manifest tới registry. | CI phát hành, multi-platform deployment. |
+| `--output type=local,dest=./out` | Exports **final/target stage filesystem** to a client directory. | Extracting HTML, binaries, or docs from an artifact stage. |
+| `--output type=tar,dest=./out.tar` | Exports filesystem as a tarball. | Passing filesystem artifacts to another tool. |
+| `--output type=oci,dest=./image.oci.tar` | Exports an **OCI image layout** archive where supported. | Offline OCI-standard image handoff or analysis. |
+| `--output type=docker,dest=./image.docker.tar` | Exports a Docker image archive where supported. | Saving a Docker-format image to load into another Engine. |
+| `--load` | Loads Docker image into image store. | Immediate local run after building. |
+| `--push` | Pushes image/manifest to registry. | Release CI, multi-platform deployment. |
 
-**Filesystem tar không giống image tar/OCI archive.** Một archive từ `type=tar` là filesystem được export; nó **không mặc nhiên có image config, history và manifest để `docker load`**. Nếu muốn bàn giao image, chọn đúng image exporter.
+**A filesystem tar is not an image tar/OCI archive.** A `type=tar` archive is an exported filesystem; it **does not contain image config, history, and manifests for `docker load`**. Choose the proper image exporter when handing off runnable images.
 
-### Ví dụ xuất artifact bằng Buildx
+### Example Exporting an Artifact with Buildx
 
-Dockerfile có thể có một target chỉ chứa file cần lấy:
+A Dockerfile can define a target containing only the files to extract:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -273,7 +273,7 @@ FROM scratch AS artifact
 COPY --from=build /work/message.upper.txt /message.upper.txt
 ~~~
 
-Chỉ xuất stage `artifact`:
+Export only stage `artifact`:
 
 ~~~bash
 docker buildx build \
@@ -283,15 +283,15 @@ docker buildx build \
   .
 ~~~
 
-Kết quả dự kiến là `./artifacts/message.upper.txt` trên máy chạy CLI/build client. Bạn **không có thêm một image local mang tên ứng dụng** chỉ vì đã xuất file này. Với builder remote, việc exporter local ghi file ở phía client là một điểm khác với bind mount khi chạy container trên daemon từ xa.
+Expected result is `./artifacts/message.upper.txt` on the machine running the CLI/build client. You **do not gain a local runnable image** merely from exporting this file. With remote builders, local exporters write files on the client side, unlike container runtime bind mounts on a remote daemon.
 
-### Tránh xuất thừa toàn bộ filesystem
+### Avoid Exporting the Whole Filesystem Unintentionally
 
-Nếu dùng `--output type=local` ngay trên stage dựa vào `alpine` hoặc `node`, exporter có thể ghi cả filesystem của stage ra thư mục đầu ra. Hãy tạo stage `FROM scratch AS artifact` chứa đúng những file cần chuyển ra, như ví dụ trên.
+If you run `--output type=local` directly on a stage based on `alpine` or `node`, the exporter writes that entire stage's OS filesystem into the output directory. Create a `FROM scratch AS artifact` stage holding strictly the files you want to extract, as shown above.
 
-## 9. Cache ngoài không phải image phát hành
+## 9. External Cache Is Not a Release Image
 
-Trong pipeline Buildx:
+In a Buildx pipeline:
 
 ~~~bash
 docker buildx build \
@@ -302,31 +302,31 @@ docker buildx build \
   .
 ~~~
 
-Lệnh này (khi đã thay placeholder và cấp quyền) thực hiện **hai nhóm hành động khác nhau**:
+Once placeholders and credentials are replaced, this performs **two distinct groups of actions**:
 
-1. Export cache theo ref `web:cache` để những bản dựng sau dùng lại kết quả trung gian.
-2. Export image phát hành theo ref `web:1.0` để runtime hoặc người dùng có thể pull.
+1. Exports cache to `web:cache` so future builds can reuse intermediate steps.
+2. Exports the release image to `web:1.0` so runtimes or users can pull it.
 
-Đừng đổi cấu hình triển khai từ `web:1.0` sang `web:cache`. Cache có thể chứa records và metadata có ích cho builder nhưng **không phải hợp đồng image runtime của ứng dụng**.
+Never switch deployment manifests from `web:1.0` to `web:cache`. Cache holds builder records and metadata, **not the application's runtime image contract**.
 
-### Các chế độ cache cần biết
+### Cache Modes to Know
 
-- `mode=min`: xuất cache giới hạn vào các layer/kết quả cần thiết của image kết quả.
-- `mode=max`: có thể xuất dữ liệu cache của nhiều bước/trung gian hơn, thường hữu ích cho build nhiều stage hoặc pipeline chạy lại, nhưng tăng dung lượng và phạm vi dữ liệu lưu.
-- Backend `inline` có thể gắn metadata cache vào image được xuất; việc chọn backend và phạm vi dữ liệu phụ thuộc driver, frontend, phiên bản và cách xuất image.
-- Backend `local`/`registry`/`gha` và các backend khác có điều kiện và giới hạn riêng; không mặc định cái nào cũng hoạt động với mọi builder.
+- `mode=min`: exports cache limited to layers/results required for the final output image.
+- `mode=max`: exports cache for more intermediate steps/stages, often helpful for multi-stage builds or repeated pipelines, at the cost of larger storage size and broader data exposure.
+- `inline` backend attaches cache metadata to the exported image; backend choice and scope depend on driver, frontend, version, and image export method.
+- `local`/`registry`/`gha` and other backends have specific prerequisites and limits; do not assume every backend works identically on every builder.
 
-**Lưu ý bảo mật:** Cache trung gian có thể chứa dữ liệu mà image runtime cuối không chứa. Không copy credential vào stage trước rồi xem multi-stage là đủ an toàn; dữ liệu cache có thể tồn tại trên builder hoặc được xuất tới registry nếu chính sách cho phép.
+**Security note:** Intermediate caches can hold data absent from the final runtime image. Never copy credentials into an earlier stage assuming multi-stage separation alone keeps them safe; cached data can remain on the builder or get exported to a registry if configured.
 
-## 10. Thí nghiệm: build xong chỉ có cache, chưa có image local
+## 10. Experiment: Build Finishes with Cache Only, No Local Image Yet
 
-Bài thực hành sử dụng một builder riêng mang tên `bk-output-lab` để so sánh ba trạng thái: **chỉ cache**, **image đã load** và **file artifact đã export**.
+This lab uses a dedicated builder named `bk-output-lab` to compare three states: **cache-only**, **loaded image**, and **exported file artifact**.
 
-**Điều kiện:** Docker Engine chạy Linux containers, Docker CLI có plugin Buildx, có quyền tạo builder `docker-container`, tải image `alpine:3.21` và còn đủ dung lượng cho build. Chỉ chạy trên Docker Engine lab được phép, không dùng production. Lệnh nhiều dòng sử dụng Bash/Zsh; trên PowerShell có thể viết một dòng hoặc đổi ký hiệu nối dòng.
+**Prerequisites:** Docker Engine running Linux containers, Docker CLI with Buildx plugin, permission to create a `docker-container` builder, ability to pull `alpine:3.21`, and sufficient disk space. Run only on an authorized lab Docker Engine, never production. Multi-line commands use Bash/Zsh syntax; on PowerShell, write on one line or adjust line continuations.
 
-### Bước 1 — Chuẩn bị build context
+### Step 1 — Prepare the Build Context
 
-Trong một thư mục mới `cache-output-lab/`, tạo:
+In a new directory `cache-output-lab/`, create:
 
 ~~~text
 cache-output-lab/
@@ -335,13 +335,13 @@ cache-output-lab/
 └── .dockerignore
 ~~~
 
-Nội dung `message.txt`:
+Contents of `message.txt`:
 
 ~~~text
 hello from BuildKit cache vs output
 ~~~
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -349,9 +349,9 @@ exported/
 *.log
 ~~~
 
-Thư mục `exported/` sẽ được tạo ở bước xuất file sau này; đưa nó vào ignore giúp tránh kéo output vừa tạo trở lại context của bản dựng kế tiếp.
+The `exported/` directory will be created during the file-export step later; ignoring it prevents subsequent builds from pulling exported outputs back into the context.
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -368,12 +368,12 @@ COPY --from=artifact /message.upper.txt /message.upper.txt
 CMD ["cat", "/message.upper.txt"]
 ~~~
 
-Thiết kế này có hai mục tiêu:
+This design serves two purposes:
 
-- Stage cuối `runtime` có lệnh `CMD` để chạy trong Docker container.
-- Stage `artifact` dựa trên `scratch` chỉ chứa một file, phù hợp xuất filesystem bằng `type=local`.
+- Final stage `runtime` defines `CMD` to run in a Docker container.
+- Stage `artifact` builds on `scratch` with a single file, suited for `type=local` export.
 
-### Bước 2 — Kiểm tra builder và image trùng tên trước khi tạo
+### Step 2 — Check for Colliding Builders and Images First
 
 ~~~bash
 docker context show
@@ -381,18 +381,18 @@ docker buildx ls
 docker image ls cache-vs-output-lab
 ~~~
 
-Nếu đã có builder tên `bk-output-lab` hoặc image `cache-vs-output-lab:1.0` từ công việc khác, hãy **chọn tên khác cho toàn bộ lab**. Không xóa builder/image hiện có khi chưa biết chủ sở hữu. Khi thực hành, chạy các bước tiếp theo từ thư mục `cache-output-lab/` để dấu `.` là context chính xác.
+If builder `bk-output-lab` or image `cache-vs-output-lab:1.0` already exists from other work, **pick different names for the entire lab**. Never delete existing builders/images without knowing their owner. Run the following steps inside `cache-output-lab/` so `.` resolves to the right context.
 
-### Bước 3 — Tạo builder độc lập dùng driver docker-container
+### Step 3 — Create an Independent `docker-container` Builder
 
 ~~~bash
 docker buildx create --name bk-output-lab --driver docker-container --bootstrap
 docker buildx inspect bk-output-lab --bootstrap
 ~~~
 
-Lệnh tạo builder có thể khởi chạy container BuildKit riêng trong Docker Engine đích. **Không dùng `--use` trong lab**, nên các lệnh sẽ chọn builder bằng `--builder bk-output-lab` rõ ràng và không cần thay builder mặc định của các công việc khác.
+Creating the builder may start a separate BuildKit container on the target Docker Engine. **This lab omits `--use`**, so commands specify `--builder bk-output-lab` explicitly without altering the default builder for other work.
 
-### Bước 4 — Build nhưng không yêu cầu exporter
+### Step 4 — Build Without Requesting an Exporter
 
 ~~~bash
 docker buildx build \
@@ -402,33 +402,33 @@ docker buildx build \
   .
 ~~~
 
-Trên cấu hình `docker-container` thông thường **không bật default-load**, Buildx có thể cảnh báo tương tự:
+In a standard `docker-container` setup **without `default-load` enabled**, Buildx typically prints a warning similar to:
 
 ~~~text
 No output specified with docker-container driver.
 Build result will only remain in the build cache.
 ~~~
 
-Đây là **thông báo minh họa**, không phải chuỗi cố định giữa các phiên bản. Build vẫn có thể thành công; nhưng **chưa có image được export tới local image store**.
+This is an **illustrative message**, not an exact string guaranteed across versions. The build still succeeds; however, **no image has been exported to the local image store**.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker image ls cache-vs-output-lab
 docker image inspect cache-vs-output-lab:1.0
 ~~~
 
-Nếu trước lab image chưa tồn tại và builder không cấu hình default-load, `docker image ls` thường không hiển thị image, còn `docker image inspect` báo không tìm thấy. **Đây là kết quả dự kiến của thí nghiệm**, không cần “sửa” bằng cách xóa cache.
+If the image did not exist beforehand and the builder lacks `default-load`, `docker image ls` shows nothing and `docker image inspect` reports not found. **This is the expected experimental result**—do not "fix" it by clearing caches.
 
-Đồng thời thử:
+Also check:
 
 ~~~bash
 docker buildx du --builder bk-output-lab
 ~~~
 
-`docker buildx du` liệt kê cache usage của builder được chỉ định khi backend hỗ trợ. Nó có thể ghi nhận dữ liệu dùng để tái sử dụng bước build, nhưng **không chứng minh image đã load**.
+`docker buildx du` reports cache usage on the specified builder where supported. It records reusable step data, **not proof that an image was loaded**.
 
-### Bước 5 — Build lại cùng source và nạp image với --load
+### Step 5 — Rebuild the Same Source and Load the Image with `--load`
 
 ~~~bash
 docker buildx build \
@@ -439,9 +439,9 @@ docker buildx build \
   .
 ~~~
 
-Vì các bước trước đã được tính và cache còn hợp lệ, output BuildKit có thể hiển thị nhiều `CACHED`. **Dù cache hit**, builder vẫn cần thực hiện thao tác **export/load** kết quả tới image store.
+Because earlier steps were already computed and cache remains valid, BuildKit output should show multiple `CACHED` lines. **Despite cache hits**, the builder still executes the **export/load** step to the image store.
 
-Kiểm tra image và chạy container:
+Inspect the image and run a container:
 
 ~~~bash
 docker image ls cache-vs-output-lab
@@ -449,15 +449,15 @@ docker image inspect --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}' cac
 docker run --rm cache-vs-output-lab:1.0
 ~~~
 
-Output chạy container kỳ vọng:
+Expected container output:
 
 ~~~text
 HELLO FROM BUILDKIT CACHE VS OUTPUT
 ~~~
 
-**Kết luận thực nghiệm:** Image xuất hiện sau `--load`, không phải vì lần build này “ít dùng cache hơn”. Cache là quá trình tính/toàn vẹn nội bộ; exporter mới đưa kết quả đến Docker Engine.
+**Experimental takeaway:** The image appeared because of `--load`, not because this build "used less cache." Cache is internal computation/storage; the exporter delivers results to Docker Engine.
 
-### Bước 6 — Xuất riêng file artifact
+### Step 6 — Export Only the File Artifact
 
 ~~~bash
 docker buildx build \
@@ -468,57 +468,57 @@ docker buildx build \
   .
 ~~~
 
-Sau build, mở file `exported/message.upper.txt` bằng trình soạn thảo hoặc đọc bằng công cụ ở máy local. File này chứa chuỗi uppercase như trên. **Không cần thêm image tag** cho thao tác xuất file.
+After building, open `exported/message.upper.txt` in an editor or read it locally. It contains the uppercase string shown above. **No image tag is needed** for exporting files.
 
-Thí nghiệm này chứng minh exporter `type=local` tạo **artifact filesystem**, khác `--load` tạo **Docker image trong image store**. Vì `exported/` được ignore, nó cũng không làm context thay đổi ngoài ý muốn ở các lần build sau.
+This proves the `type=local` exporter creates **filesystem artifacts**, unlike `--load` which creates a **Docker image in the image store**. Because `exported/` is ignored, it does not accidentally alter the build context on later builds.
 
-### Bước 7 — Dọn đúng tài nguyên bài lab
+### Step 7 — Clean Up Only Lab Resources
 
 ~~~bash
-# Chỉ gỡ image do lab tạo, khi không còn container tham chiếu
+# Remove only the lab image when no containers reference it
 docker image rm cache-vs-output-lab:1.0
 
-# Xem builder trước khi xóa; chỉ xóa builder do bạn đã tạo trong bước 3
+# List builders first; remove only the builder you created in step 3
 docker buildx ls
 docker buildx rm bk-output-lab
 ~~~
 
-Thư mục `cache-output-lab/`, gồm `exported/`, nằm trên máy học và **không tự bị xóa** khi xóa image/builder; giữ hoặc xóa thủ công theo nhu cầu. Build cache có thể được giải phóng khi xóa builder tùy driver/state/options; **đừng dựa vào một tác động dọn dẹp không được kiểm chứng**.
+`cache-output-lab/`, including `exported/`, resides on the host and **is not automatically removed** when deleting the image/builder; retain or delete it manually as needed. Build cache may be freed when removing the builder depending on driver/state/options; **do not rely on unverified cleanup side effects**.
 
-Không chạy `docker system prune -a` hoặc `docker buildx prune -a` trên builder dùng chung chỉ để xóa dữ liệu của bài này. Nếu bước `docker image rm` báo image được container sử dụng, hãy dừng lại và xác minh container nào đang tham chiếu; không thêm `-f` theo phản xạ.
+Never run `docker system prune -a` or `docker buildx prune -a` on a shared builder just to clear data from this lesson. If `docker image rm` reports the image is in use by a container, stop and inspect which container references it rather than reflexively adding `-f`.
 
-## 11. Nếu muốn xuất cả image archive thay vì load hoặc push
+## 11. Exporting an Image Archive Instead of Loading or Pushing
 
-Một pipeline đôi khi không cho builder push trực tiếp, nhưng cần bàn giao image offline tới một bước khác. Với Buildx exporter và backend hỗ trợ:
+Sometimes a pipeline does not allow the builder to push directly, yet must hand off an image offline to another stage. With supporting Buildx exporters and backends:
 
 ~~~bash
-# Mẫu xuất Docker image archive, cần Dockerfile/context thật
+# Sample Docker image archive export; requires a real Dockerfile/context
 docker buildx build \
   --output type=docker,dest=./web-image.tar \
   --tag web:1.0 \
   .
 ~~~
 
-Một môi trường tiếp nhận có thể dùng cơ chế `docker image load` với định dạng Docker archive tương thích:
+A receiving environment can use `docker image load` with a compatible Docker archive format:
 
 ~~~bash
 docker image load -i ./web-image.tar
 docker image ls web
 ~~~
 
-Nếu mục tiêu là chuẩn **OCI image layout**:
+If the goal is a standard **OCI image layout**:
 
 ~~~bash
 docker buildx build --output type=oci,dest=./web-image.oci.tar .
 ~~~
 
-**Đừng nhầm:** `type=oci` xuất archive OCI layout, còn `type=tar` xuất **root filesystem** dưới dạng tar. Việc mở archive OCI bằng công cụ nào phụ thuộc khả năng tương thích và chính sách của bên nhận. Không mặc định `docker image load` hỗ trợ mọi cách đóng gói OCI tar của mọi phiên bản mà không kiểm thử.
+**Do not confuse them:** `type=oci` exports an OCI layout archive, while `type=tar` exports a **root filesystem** tarball. Which tool opens an OCI archive depends on compatibility and the recipient's policies. Do not assume `docker image load` supports every OCI tarball variation across all versions without testing.
 
-Để tránh rò rỉ artifact vào build context, nên ghi file xuất ra một thư mục riêng ngoài context hoặc khai báo ignore rõ ràng trước khi build lại.
+To prevent exported artifacts from leaking back into the build context, write export files to a separate directory outside the context or configure ignore rules before rebuilding.
 
-## 12. Multi-platform: cache nhiều platform khác output image index
+## 12. Multi-Platform: Multi-Platform Cache vs. Image Index Output
 
-Một build đa kiến trúc:
+A multi-architecture build:
 
 ~~~bash
 docker buildx build \
@@ -528,64 +528,64 @@ docker buildx build \
   .
 ~~~
 
-Builder cần khả năng build từng platform: native workers tương ứng, cross-compile hoặc giả lập khi phù hợp. Nếu thành công, registry có thể chứa một **image index** trỏ tới các manifest theo platform.
+The builder must be able to build each platform: matching native workers, cross-compilation, or emulation where appropriate. On success, the registry stores an **image index** pointing to per-platform manifests.
 
-**Điều không nên suy diễn:**
+**What not to infer:**
 
-- Cache có dữ liệu `linux/arm64` không chứng minh registry đã có biến thể ARM64.
-- Kết quả build một platform với `--load` không chứng minh đã load cả image index đa nền tảng.
-- Tag cùng tên ở local image store và registry không bảo đảm cùng digest hoặc platform.
-- Lệnh `docker image inspect` local chỉ nói về image được daemon đó lưu/hiển thị; muốn xác minh registry index, dùng `docker buildx imagetools inspect`.
+- Having `linux/arm64` data in cache does not prove the registry holds an ARM64 variant.
+- A single-platform `--load` result does not prove a multi-platform image index was loaded.
+- Identical tag names in the local image store and registry do not guarantee matching digests or platforms.
+- Local `docker image inspect` reports only on the image stored/shown by that daemon; to inspect a registry index, use `docker buildx imagetools inspect`.
 
-Để kiểm tra sau push:
+Verify after pushing:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.org/team/web:1.0
 ~~~
 
-Kết quả cần xem là danh sách manifest/platform và digest được registry công bố. **Tính deploy được** còn cần kiểm thử thực thi trên các host đích, bởi manifest đúng kiến trúc không bảo đảm binary và thư viện chạy đúng.
+Inspect the list of manifests/platforms and digests published by the registry. **Deployability** still requires runtime testing on target hosts, because a matching architecture manifest does not guarantee binaries and libraries run properly.
 
-## 13. Tại sao cache hit không bảo đảm bản dựng tái lập?
+## 13. Why Cache Hits Do Not Guarantee Reproducible Builds
 
-Cache giúp reuse bước có input mà builder coi tương đương. Nó **không phải cam kết** cùng source luôn tạo cùng output ở mọi thời điểm hoặc mọi builder.
+Cache reuses steps whose inputs the builder treats as equivalent. It **is not a guarantee** that identical source always yields identical output across all times and builders.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 ~~~
 
-Nếu build lặp lại và bước `RUN` cache hit, builder có thể không hỏi lại package repository. Nhưng khi cache bị mất hoặc base image được cập nhật, phiên bản package được cài có thể thay đổi tùy chính sách repository và thời điểm. Vì vậy:
+On repeated builds where `RUN` hits cache, the builder never queries the package repository again. Yet once cache is evicted or the base image updates, installed package versions can change depending on repository state and timing. Therefore:
 
-- Tag base image có thể đổi nội dung; muốn pin chính xác dùng digest được xác minh.
-- Package manager nên dùng lockfile/pinning hoặc nguồn phù hợp với yêu cầu tái lập.
-- Build arguments, platform, toolchain, thời gian, mạng và dữ liệu bên ngoài có thể ảnh hưởng artifact.
-- “Build hot với cache” và “build cold không cache” đều cần được kiểm tra theo mục tiêu chất lượng.
+- Base image tags can change underlying contents; pin by verified digest when exact pinning is needed.
+- Package managers should use lockfiles/pinning or controlled mirrors suited to reproducibility requirements.
+- Build arguments, platforms, toolchains, timestamps, networks, and external data can all affect artifacts.
+- Both "hot cached builds" and "cold uncached builds" must be tested against quality standards.
 
-**Không dùng `--no-cache` như phép thử duy nhất để kết luận image an toàn hơn.** Nó vô hiệu cache bước, không tự xác thực nguồn, quét CVE, cập nhật base image hay sửa code.
+**Never use `--no-cache` as your sole test to claim an image is safer.** It bypasses step cache; it does not verify origins, scan CVEs, update base images, or fix code.
 
-## 14. Bảo mật và ranh giới tin cậy của external cache
+## 14. Security and Trust Boundaries of External Cache
 
-Cache của các stage trung gian có thể chứa:
+Intermediate stage caches can contain:
 
-- Source code nội bộ mà image runtime không chứa.
-- Dependency đã tải, compiler output và file tạm.
-- Dữ liệu không mong muốn nếu Dockerfile đã `COPY` thông tin nhạy cảm rồi xóa ở bước sau.
-- Metadata cache có liên quan cách build hoặc môi trường runner.
+- Internal source code absent from the final runtime image.
+- Downloaded dependencies, compiler outputs, and temporary files.
+- Unwanted sensitive data if a Dockerfile `COPY`ed secrets and deleted them in a later step.
+- Cache metadata describing build steps or runner environments.
 
-Ví dụ phản diện:
+Anti-pattern example:
 
 ~~~dockerfile
-# KHÔNG LÀM: dữ liệu bí mật có thể lưu trong layer/cache
+# DO NOT DO THIS: secret data can linger in layers/caches
 FROM alpine:3.21
 COPY token.txt /tmp/token.txt
 RUN echo "using token" && rm /tmp/token.txt
 ~~~
 
-Xóa ở `RUN` sau không làm dữ liệu biến mất khỏi layer đã được tạo bởi `COPY`. Nếu dùng `--cache-to mode=max`, phạm vi dữ liệu trung gian được export còn cần được đánh giá kỹ.
+Deleting in a later `RUN` does not erase bytes from the layer created by `COPY`. When using `--cache-to mode=max`, the scope of exported intermediate data must be carefully evaluated.
 
-### Dùng secret mount đúng cách
+### Using Secret Mounts Properly
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -594,95 +594,95 @@ RUN --mount=type=secret,id=registry_token \
     test -s /run/secrets/registry_token
 ~~~
 
-Secret được BuildKit cấp tạm thời cho bước `RUN` nếu đã khai báo lúc build. Cách này tránh việc copy file secret vào filesystem layer, nhưng vẫn cần bảo đảm script không cố ý ghi secret ra log, cache mount hoặc artifact.
+Secrets are supplied temporarily by BuildKit to that `RUN` step if passed at build time. This avoids copying secret files into filesystem layers, though you must still ensure scripts do not deliberately write secrets to logs, cache mounts, or artifacts.
 
-**Đừng nhầm secret mount với cache mount:** secret dành cho dữ liệu nhạy cảm cần giới hạn truy cập; cache mount dành cho dữ liệu có thể tái sử dụng. Không dùng đường dẫn cache công khai làm chỗ lưu credentials.
+**Do not confuse secret mounts with cache mounts:** secrets are for sensitive data needing restricted access; cache mounts are for reusable data. Never use shared cache paths to store credentials.
 
-### Cache từ nhánh không tin cậy
+### Cache from Untrusted Branches
 
-Trong CI/CD:
+In CI/CD:
 
-1. Tách quyền **push image phát hành** và quyền **ghi cache**.
-2. Không để pull request không tin cậy ghi đè cache được job phát hành đặc quyền sử dụng mà không có biện pháp xác minh.
-3. Đặt quy tắc chọn cache ref/namespace theo nhánh và môi trường.
-4. Kiểm soát credential của registry, runner và Docker/BuildKit daemon.
-5. Áp dụng quét image, SBOM, provenance/chữ ký theo yêu cầu chuỗi cung ứng; **cache hit không thay thế các bước này**.
+1. Separate **release image push** permissions from **cache write** permissions.
+2. Never allow untrusted pull requests to overwrite cache consumed by privileged release jobs without verification.
+3. Scope cache refs/namespaces by branch and environment.
+4. Lock down credentials for registries, runners, and Docker/BuildKit daemons.
+5. Apply image scanning, SBOMs, provenance/signing per supply-chain requirements; **cache hits never replace these checks**.
 
-## 15. Quan sát và quản trị cache đúng nơi
+## 15. Observing and Managing Cache in the Right Place
 
-Để xem builder:
+List builders:
 
 ~~~bash
 docker buildx ls
 docker buildx inspect
 ~~~
 
-Để xem cache của builder đã chọn:
+Check cache for the selected builder:
 
 ~~~bash
 docker buildx du
 
-# Với builder được đặt tên rõ ràng
+# For an explicitly named builder
 docker buildx du --builder bk-output-lab
 ~~~
 
-Để xem thống kê storage của Docker Engine:
+Check Docker Engine storage summary:
 
 ~~~bash
 docker system df
 docker system df --verbose
 ~~~
 
-Hai nhóm lệnh **không phải một thước đo giống nhau**. BuildKit cache có thể nằm trong container/volume/backend của một builder riêng; image local nằm trong image store của daemon. Cách hạch toán dung lượng và chia sẻ layer còn tùy driver, image store và cấu hình hệ thống.
+These two command groups **do not measure the exact same thing**. BuildKit cache can live inside a separate builder's container/volume/backend; local images live in the daemon's image store. Storage accounting and layer sharing also vary across drivers, image stores, and system configurations.
 
-### Dọn cache là một hành động khác với xóa image
+### Pruning Cache Is Different from Deleting Images
 
-| Thao tác | Đối tượng chính | Có nên dùng để “xóa một image” không? |
+| Action | Primary target | Should it be used to "delete an image"? |
 | --- | --- | --- |
-| `docker image rm IMAGE` | Tham chiếu image trong Docker Engine. | **Có**, nếu đúng image và không còn container phụ thuộc. |
-| `docker buildx prune` | Cache của builder đang chọn theo filter/options. | **Không**; nó nhắm cache chứ không nhắm riêng image tag. |
-| `docker buildx rm BUILDER` | Builder instance và có thể cả state liên quan theo driver/options. | **Không**; đây là thao tác quản lý builder. |
-| `docker system prune` | Nhiều loại tài nguyên Docker không còn dùng theo điều kiện. | **Không** nếu chỉ muốn gỡ một image cụ thể. |
-| `docker container rm CONTAINER` | Container đã tạo. | Chỉ khi chủ đích xóa container, không phải image/cache. |
+| `docker image rm IMAGE` | Image reference in Docker Engine. | **Yes**, for the right image with no dependent containers. |
+| `docker buildx prune` | Selected builder's cache per filters/options. | **No**; it targets cache, not image tags directly. |
+| `docker buildx rm BUILDER` | Builder instance and potentially associated state per driver/options. | **No**; that is builder lifecycle management. |
+| `docker system prune` | Multiple unused Docker resource types per conditions. | **No** if you only want to remove a specific image. |
+| `docker container rm CONTAINER` | Created container. | Only when intending to remove a container, not images/caches. |
 
-Khi dùng CI builder dùng chung, cần hạn mức/retention và theo dõi tác động của garbage collection. Đừng dùng prune diện rộng trong lúc pipeline khác đang build hoặc cần cache cho release.
+On shared CI builders, configure quotas/retention and monitor garbage-collection impacts. Avoid broad pruning while other pipelines are actively building or relying on warm caches for releases.
 
-## 16. Bảng xử lý sự cố thường gặp
+## 16. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng cần kiểm tra | Kiểm tra / xử lý |
+| Symptom | What to check | Inspection / resolution |
 | --- | --- | --- |
-| Buildx báo success nhưng `docker image ls` không thấy image. | Builder `docker-container`/remote không có output mặc định. | `docker buildx ls`, xem output, dùng `--load` hoặc `--push` theo đích cần. |
-| Đã dùng `-t web:1.0` vẫn không thấy local. | Tag không tự kích hoạt image exporter. | Xác định driver và exporter, kiểm tra có `--load`/`--push` không. |
-| Đã `--push` nhưng laptop không có image. | Image được đẩy tới registry chứ không mặc nhiên load local. | `docker buildx imagetools inspect` ở registry; pull/load local nếu cần. |
-| `--load` thất bại khi chọn nhiều platform. | Docker exporter/image store có giới hạn multi-platform. | Thử một platform hoặc dùng `--push`; xem tính năng Engine/image store. |
-| Cache hit nhưng runtime image vẫn không có trên registry. | Cache import/export thành công nhưng chưa xuất image. | Phân biệt `--cache-to` và `--push`, kiểm tra image ref/manifest riêng. |
-| `--cache-from` được dùng nhưng build vẫn chậm. | Cache sai ref, builder/driver khác, quyền registry, input thay đổi. | `--progress=plain`, xác minh cache ref, platform và log import. |
-| `docker buildx du` cho số liệu nhưng `docker system df` không tương ứng. | Cache thuộc backend/builder khác image store. | Kiểm tra driver, builder và thống kê theo từng hệ thống lưu trữ. |
-| `type=local` xuất quá nhiều file hệ thống. | Exporter xuất toàn bộ filesystem của stage đích. | Tạo stage `FROM scratch AS artifact` chỉ chứa file cần xuất. |
-| Có file `out.tar` nhưng `docker load` báo sai định dạng. | Dùng `type=tar` filesystem thay cho image archive. | Chọn `type=docker` hoặc OCI exporter phù hợp và kiểm tra công cụ nhận. |
-| Registry từ chối `--push` hoặc `--cache-to`. | Chưa login, token sai scope, registry không hỗ trợ dạng cache, thiếu quota. | Kiểm tra quyền push từng ref, backend cache, TLS, proxy, quota. |
-| Build thành công nhưng `docker run` báo `No such image`. | Image không nằm trong store của daemon đang dùng hoặc sai tên/tag. | Kiểm tra context, builder, `--load`, `docker image ls` và tên thực tế. |
-| Image đã nạp nhưng container cũ vẫn chạy bản trước. | Build không tự recreate container. | So sánh image ID với `docker container inspect`; recreate theo quy trình. |
-| Platform trong registry đúng mà chạy bị lỗi. | Binary/dependency/runtime không tương thích, thiếu test. | Kiểm tra manifest và chạy smoke/integration test trên host đích. |
-| Dọn cache xong vẫn còn image/tag. | Cache và image store khác vòng đời. | `docker image ls`; dùng `docker image rm` khi đúng yêu cầu. |
-| Xóa image rồi `buildx du` vẫn có dữ liệu. | Cache record của builder còn tồn tại. | Quản lý builder cache riêng theo chính sách; không cần xóa nếu vẫn hữu ích. |
+| Buildx reports success yet `docker image ls` lacks image. | `docker-container`/remote builder lacked Engine-loading output. | `docker buildx ls`, check output flags, pass `--load` or `--push` as needed. |
+| Passed `-t web:1.0` yet still missing locally. | Tagging does not trigger an image exporter by itself. | Identify driver and exporter; verify `--load`/`--push`. |
+| Passed `--push` yet laptop lacks image. | Image was pushed to registry, not auto-loaded locally. | `docker buildx imagetools inspect` at registry; pull/load locally if needed. |
+| `--load` fails with multiple platforms selected. | Docker exporter/image store has multi-platform limits. | Try single platform or `--push`; check Engine/image store features. |
+| Cache hit yet runtime image still absent on registry. | Cache import/export succeeded without exporting image. | Distinguish `--cache-to` from `--push`; inspect image ref/manifest separately. |
+| `--cache-from` passed yet build remains slow. | Wrong cache ref, different builder/driver, registry permissions, changed inputs. | `--progress=plain`, verify cache ref, platform, and import logs. |
+| `docker buildx du` shows data while `docker system df` differs. | Cache lives in a builder backend separate from the image store. | Inspect driver, builder, and per-storage-system metrics. |
+| `type=local` exports huge file tree. | Exporter dumped target stage's entire filesystem. | Create `FROM scratch AS artifact` stage containing only needed files. |
+| Have `out.tar` yet `docker load` reports invalid format. | Used `type=tar` filesystem instead of image archive. | Choose `type=docker` or compatible OCI exporter and verify consumer tool. |
+| Registry rejects `--push` or `--cache-to`. | Not logged in, wrong token scope, registry lacks cache media type support, out of quota. | Check push rights per ref, cache backend, TLS, proxy, quota. |
+| Build succeeds yet `docker run` says `No such image`. | Image absent in active daemon's store or wrong name/tag. | Check context, builder, `--load`, `docker image ls`, and exact name. |
+| Image loaded yet container runs old version. | Building does not recreate existing containers. | Compare image ID with `docker container inspect`; recreate per workflow. |
+| Registry platform looks right yet runtime fails. | Incompatible binary/dependency/runtime, missing tests. | Inspect manifests and run smoke/integration tests on target host. |
+| Image/tag persists after cache cleanup. | Cache and image store have separate lifecycles. | `docker image ls`; run `docker image rm` when appropriate. |
+| `buildx du` still shows data after `docker image rm`. | Builder cache records still exist. | Manage builder cache separately per policy; keep if still useful. |
 
-### Quy trình điều tra từ “build xong nhưng không chạy được”
+### Investigation Flow for "Built Successfully, Cannot Run Image"
 
-1. **Đúng Docker Engine và builder chưa?** Xem `docker context show`, `docker buildx ls`, `docker buildx inspect`.
-2. **Đã thực sự build thành công?** Xem log `--progress=plain` và mã thoát Buildx.
-3. **Đã chọn output nào?** Không output, `--load`, `--push`, `--output type=local` hay archive?
-4. **Kiểm tra đúng đích xuất.** Local image store dùng `docker image inspect`; registry dùng `imagetools inspect`; file artifact kiểm tra file trên client.
-5. **Kiểm tra platform và image identity.** Tag/digest, CPU architecture, image index, runtime dependency.
-6. **Kiểm tra container thật.** Chỉ khi image đã có ở daemon triển khai, dùng `docker run`/Compose và quan sát log/health để xác nhận ứng dụng chạy.
+1. **Right Docker Engine and builder?** Run `docker context show`, `docker buildx ls`, `docker buildx inspect`.
+2. **Did the build really succeed?** Check `--progress=plain` logs and Buildx exit code.
+3. **Which output was selected?** None, `--load`, `--push`, `--output type=local`, or archive?
+4. **Verify at the exact export destination.** Local image store uses `docker image inspect`; registry uses `imagetools inspect`; file artifacts check client files.
+5. **Verify platform and image identity.** Tag/digest, CPU architecture, image index, runtime dependencies.
+6. **Verify live container.** Only once the image sits on the target daemon, run `docker run`/Compose and inspect logs/health to confirm the app works.
 
-Không coi “bước BuildKit `CACHED`” là bằng chứng deployment thành công.
+Never treat "BuildKit step `CACHED`" as proof of a successful deployment.
 
-## 17. Trường hợp CI/CD: cache riêng, image release riêng
+## 17. CI/CD Case Study: Separate Cache, Separate Release Image
 
-Giả sử pipeline build một ứng dụng trên runner mới mỗi commit. Nhóm muốn tăng tốc bằng registry cache nhưng phải đảm bảo artifact release có thể được kéo về máy production.
+Suppose a pipeline builds an app on a fresh runner for every commit. The team wants faster builds using registry cache while ensuring production hosts pull verified release artifacts.
 
-Một mẫu lệnh khi **đã có registry thật, credentials, builder phù hợp**:
+Command template when **a real registry, credentials, and suitable builder exist**:
 
 ~~~bash
 docker buildx build \
@@ -694,25 +694,25 @@ docker buildx build \
   .
 ~~~
 
-Pipeline nên kiểm tra hai đầu ra **riêng biệt**:
+The pipeline should verify both outputs **independently**:
 
-| Nhóm kiểm tra | Dữ liệu cần ghi nhận | Mục đích |
+| Verification area | Evidence to record | Purpose |
 | --- | --- | --- |
-| **Cache** | Cache backend/ref, trạng thái import/export, tỷ lệ cache hit, thời gian build. | Tăng tốc những lần build tiếp theo. |
-| **Image phát hành** | Repository/tag, digest, platform manifests, SBOM/provenance/chữ ký theo chính sách. | Khả năng triển khai, kiểm toán và rollback. |
-| **Runtime** | Image digest thật mà container/node đã dùng, trạng thái và kiểm tra sức khỏe. | Xác nhận ứng dụng vận hành đúng. |
+| **Cache** | Cache backend/ref, import/export status, cache hit rate, build duration. | Accelerate subsequent builds. |
+| **Release image** | Repository/tag, digest, platform manifests, SBOM/provenance/signatures per policy. | Deployability, auditing, and rollback. |
+| **Runtime** | Exact image digest running on containers/nodes, status, and health checks. | Confirm the application operates properly. |
 
-Ví dụ sau push:
+Example after pushing:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.org/team/api:1.4.2
 ~~~
 
-Nếu bước cache export lỗi nhưng image push thành công theo cách pipeline xử lý, có thể **artifact phát hành vẫn hợp lệ**; hiệu năng build lần sau bị ảnh hưởng. Nếu cache export thành công nhưng image push thất bại, **không thể tuyên bố đã phát hành** chỉ vì `:buildcache` còn có dữ liệu. Trong CI nên kiểm soát trạng thái lỗi từng bước và yêu cầu release job xác minh image digest ở registry.
+If cache export fails while image push succeeds depending on pipeline error handling, the **release artifact may still be valid**, affecting only next-build speed. If cache export succeeds while image push fails, **you cannot declare a release** merely because `:buildcache` holds data. In CI, check per-step status and require the release job to verify the image digest in the registry.
 
-### Kết hợp Compose/triển khai
+### Combining with Compose / Deployment
 
-Một file Compose dùng:
+A Compose file uses:
 
 ~~~yaml
 services:
@@ -721,82 +721,82 @@ services:
     restart: unless-stopped
 ~~~
 
-Đây là ví dụ; registry phải tồn tại, image đã được push và host có quyền pull. `docker compose pull` đọc **image phát hành**, không đọc cache ref của BuildKit. Nếu cần tái lập chính xác, có thể pin image bằng digest đã được xác minh và quy trình kiểm tra nguồn của tổ chức.
+This is an example; the registry must exist, the image must be pushed, and hosts must have pull access. `docker compose pull` reads the **release image**, never BuildKit's cache ref. For exact reproducibility, pin images by verified digests under organizational source verification rules.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Lệnh `docker buildx build --builder bk-output-lab -t app:1.0 .` chạy thành công trên builder `docker-container` không bật `default-load`. Vì sao `docker image ls app` có thể rỗng?
+**Question 1.** `docker buildx build --builder bk-output-lab -t app:1.0 .` succeeds on a `docker-container` builder without `default-load`. Why can `docker image ls app` be empty?
 
-*Gợi ý:* Không chọn output exporter; kết quả còn nằm trong cache của builder. Dùng `--load` để nạp local hoặc `--push` để đẩy registry.
+*Hint:* No output exporter was selected; the result remained in builder cache. Use `--load` for local loading or `--push` for a registry.
 
-**Câu 2.** `--cache-to type=registry,ref=...:cache` có tương đương `--push` image `...:1.0` không?
+**Question 2.** Is `--cache-to type=registry,ref=...:cache` equivalent to `--push` of image `...:1.0`?
 
-*Gợi ý:* Không. Chúng xuất hai loại sản phẩm phục vụ hai mục đích khác nhau. Cache ref không tự trở thành image release.
+*Hint:* No. They export two different products for two different purposes. A cache ref does not automatically become a release image.
 
-**Câu 3.** Sau `--load`, image xuất hiện local. Có thể kết luận các node production đã có image đó không?
+**Question 3.** After `--load`, the image appears locally. Can you conclude production nodes already have that image?
 
-*Gợi ý:* Không. Image chỉ ở image store của Docker Engine được nạp; các node khác cần pull/import/triển khai theo quy trình.
+*Hint:* No. The image exists only in the loaded Docker Engine's image store; other nodes must pull/import/deploy per workflow.
 
-**Câu 4.** Cache của `RUN --mount=type=cache,target=/root/.npm` có tự nằm trong image runtime không?
+**Question 4.** Does the cache of `RUN --mount=type=cache,target=/root/.npm` automatically appear inside the runtime image?
 
-*Gợi ý:* Không. Nó là vùng dữ liệu mutable dùng ở bước build, không tự thành lớp filesystem của image.
+*Hint:* No. It is mutable build-step storage, not committed into image filesystem layers.
 
-**Câu 5.** Exporter `type=tar` và `type=docker` khác nhau thế nào?
+**Question 5.** How do exporters `type=tar` and `type=docker` differ?
 
-*Gợi ý:* `type=tar` xuất filesystem; `type=docker` xuất định dạng Docker image archive phù hợp cho công cụ image.
+*Hint:* `type=tar` exports a filesystem; `type=docker` exports a Docker image archive format suited for image tools.
 
-**Câu 6.** Bạn có image index trong registry cho AMD64/ARM64. `docker image inspect` trên laptop chỉ thể hiện một platform; có mâu thuẫn không?
+**Question 6.** You have an AMD64/ARM64 image index in a registry. `docker image inspect` on your laptop shows only one platform; is that a contradiction?
 
-*Gợi ý:* Không nhất thiết. Local image store và registry index có phạm vi dữ liệu khác nhau. Dùng `imagetools inspect` để kiểm tra registry.
+*Hint:* Not necessarily. The local image store and registry index have different scopes. Use `imagetools inspect` to inspect the registry.
 
-**Câu 7.** Cache hit toàn bộ nhưng image artifact không được ghi ra đâu. Build đã deploy chưa?
+**Question 7.** Every step hits cache, yet no image artifact was written anywhere. Has the build been deployed?
 
-*Gợi ý:* Chưa. Cache hit chỉ nói builder tái sử dụng kết quả; vẫn cần exporter và bước triển khai/kiểm tra runtime.
+*Hint:* Not yet. Cache hits only mean the builder reused results; you still need an exporter and deployment/runtime verification.
 
-**Câu 8.** Vì sao không nên để CI của pull request không tin cậy ghi cache ref mà release job tin dùng?
+**Question 8.** Why should untrusted pull request CI not write to a cache ref trusted by release jobs?
 
-*Gợi ý:* Ranh giới tin cậy, quyền ghi và nội dung cache trung gian có thể bị ảnh hưởng. Cần tách quyền và kiểm tra artifact phát hành.
+*Hint:* Trust boundaries, write privileges, and intermediate cache contents can be compromised. Separate permissions and verify release artifacts.
 
-**Câu 9.** Sau khi xóa image bằng `docker image rm`, `docker buildx du` vẫn thấy dung lượng. Điều đó có tự động là lỗi không?
+**Question 9.** After deleting an image via `docker image rm`, `docker buildx du` still shows disk usage. Is that automatically a bug?
 
-*Gợi ý:* Không. Cache của builder có vòng đời độc lập; số liệu có thể vẫn hiện khi cache record còn được giữ.
+*Hint:* No. Builder cache has an independent lifecycle; space remains reported while cache records are retained.
 
-**Câu 10.** Pipeline dùng cả `--cache-to` lẫn `--push`. Bước nào cần kiểm tra để xác nhận khách hàng có thể pull bản phát hành?
+**Question 10.** A pipeline uses both `--cache-to` and `--push`. Which step must be checked to confirm clients can pull the release?
 
-*Gợi ý:* Xác minh image tag/digest và manifest/platform trong registry sau push; cache export không đủ.
+*Hint:* Verify the image tag/digest and manifests/platforms in the registry after push; cache export is insufficient.
 
-## 19. Checklist kiểm tra một bản dựng Buildx
+## 19. Buildx Build Verification Checklist
 
-Trước khi báo cáo một bản dựng đã hoàn thành, hãy xác định:
+Before marking a build complete, confirm:
 
-- [ ] Builder và Docker context đích đã đúng; hiểu driver đang dùng.
-- [ ] Build log/mã thoát xác nhận các bước BuildKit giải quyết thành công.
-- [ ] Đã chọn **output exporter** đúng: `--load`, `--push`, `--output` hoặc cấu hình mặc định được chứng minh.
-- [ ] Image đã được kiểm tra **tại nơi nhận output**: local Engine, registry hoặc archive/artifact.
-- [ ] Tag/digest và kiến trúc đúng với hệ thống triển khai.
-- [ ] Cache import/export được theo dõi **riêng** với bước xuất image.
-- [ ] Nếu cần multi-platform, các manifest/platform đã được kiểm tra tại registry.
-- [ ] Không nhầm cache mount, build cache hoặc filesystem tar với image runtime.
-- [ ] Cache CI có quyền truy cập, chính sách bảo mật và dọn dẹp phù hợp.
-- [ ] Không đặt secret trong layer/cache hoặc log; dùng cơ chế BuildKit secret/SSH mount khi cần.
-- [ ] Đã smoke test container chạy thật và giữ bằng chứng runtime, không dừng ở `BUILD SUCCESS`.
+- [ ] Target builder and Docker context are correct; driver behavior is understood.
+- [ ] Build logs/exit code confirm BuildKit solved all steps successfully.
+- [ ] Proper **output exporter** was selected: `--load`, `--push`, `--output`, or verified default.
+- [ ] Image was verified **at the output destination**: local Engine, registry, or archive/artifact.
+- [ ] Tag/digest and architecture match the deployment target.
+- [ ] Cache import/export is tracked **separately** from image export.
+- [ ] For multi-platform builds, manifests/platforms were verified in the registry.
+- [ ] Cache mounts, build cache, and filesystem tarballs are not confused with runtime images.
+- [ ] CI cache has appropriate access controls, security policies, and cleanup.
+- [ ] No secrets appear in layers, caches, or logs; BuildKit secret/SSH mounts used where needed.
+- [ ] Smoke tests ran against a live container with runtime evidence captured, not stopping at `BUILD SUCCESS`.
 
-Checklist này giúp phân biệt **thành công của thuật toán build**, **sản phẩm đã được xuất**, và **dịch vụ thực tế đã triển khai**.
+This checklist distinguishes **build algorithm success**, **exported artifact delivery**, and **live deployed service**.
 
-## 20. Tổng kết
+## 20. Summary
 
-Trong BuildKit/Buildx, **cache là nguồn tái sử dụng công việc đã thực hiện**, còn **đầu ra bản dựng là artifact được exporter ghi đến đích cụ thể**. Build thành công không tự chứng minh image đã được nạp vào Docker Engine, push lên registry hoặc tạo thành file artifact. `--load`, `--push` và `--output` trả lời ba nhu cầu khác nhau; `--cache-from`/`--cache-to` trả lời nhu cầu tái sử dụng kết quả của những lần build sau.
+In BuildKit/Buildx, **cache is the source for reusing completed work**, whereas **build output is the artifact written by an exporter to a specific destination**. A successful build does not prove an image was loaded into Docker Engine, pushed to a registry, or written as a file artifact. `--load`, `--push`, and `--output` answer three export needs; `--cache-from`/`--cache-to` answer reusing results on future builds.
 
-Khi gặp tình huống “Buildx báo thành công mà không thể chạy image”, hãy kiểm tra **builder driver → output lựa chọn → đích lưu trữ → tag/digest/platform → lệnh triển khai** thay vì xóa cache theo phản xạ. Cách tiếp cận này hỗ trợ tối ưu bản dựng, quản trị cache CI và bảo mật chuỗi cung ứng một cách có bằng chứng, đồng thời tránh nhầm dữ liệu tăng tốc build với sản phẩm thực sự được phát hành.
+When facing "Buildx succeeded yet I cannot run the image," inspect **builder driver → chosen output → storage destination → tag/digest/platform → deployment command** rather than clearing cache reflexively. This approach supports build optimization, CI cache governance, and evidence-based supply-chain security while keeping acceleration data clearly separate from released products.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Buildx build reference](https://docs.docker.com/reference/cli/docker/buildx/build/): các tùy chọn `--load`, `--push`, `--output`, `--cache-from` và `--cache-to`.
-- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): các driver `docker`, `docker-container`, remote/Kubernetes và hành vi load.
-- [Docker Docs — Build exporters](https://docs.docker.com/build/exporters/): image, registry, local, tar và OCI/Docker archive.
-- [Docker Docs — Cache storage backends](https://docs.docker.com/build/cache/backends/): cache local, inline, registry và các backend phù hợp.
-- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): ranh giới cache và cache mount.
-- [Docker Docs — Buildx du](https://docs.docker.com/reference/cli/docker/buildx/du/): quan sát dung lượng build cache.
-- [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): kiểm tra image/index đã có trong registry.
-- [Docker Docs — Multi-platform images](https://docs.docker.com/build/building/multi-platform/): image index và điều kiện build nhiều kiến trúc.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret/SSH mount tránh đưa credentials vào image layers.
+- [Docker Docs — Buildx build reference](https://docs.docker.com/reference/cli/docker/buildx/build/): `--load`, `--push`, `--output`, `--cache-from`, and `--cache-to` options.
+- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): `docker`, `docker-container`, remote/Kubernetes drivers, and load behavior.
+- [Docker Docs — Build exporters](https://docs.docker.com/build/exporters/): image, registry, local, tar, and OCI/Docker archives.
+- [Docker Docs — Cache storage backends](https://docs.docker.com/build/cache/backends/): local, inline, registry, and suitable backends.
+- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): cache and cache mount boundaries.
+- [Docker Docs — Buildx du](https://docs.docker.com/reference/cli/docker/buildx/du/): inspecting build cache disk usage.
+- [Docker Docs — Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): checking images/indexes in a registry.
+- [Docker Docs — Multi-platform images](https://docs.docker.com/build/building/multi-platform/): image indexes and multi-architecture build requirements.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret/SSH mounts to keep credentials out of image layers.

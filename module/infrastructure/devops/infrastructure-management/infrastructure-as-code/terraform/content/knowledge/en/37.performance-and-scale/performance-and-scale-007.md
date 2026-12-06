@@ -1,50 +1,50 @@
-# Thiết kế hợp đồng dữ liệu giữa các state để giảm liên kết chặt
+# Designing data contracts between states to reduce tight coupling
 
-Khi một hệ thống Terraform được chia thành nhiều state, mỗi state có thể quản lý một phần hạ tầng và được triển khai độc lập. Cách chia này giúp giảm phạm vi locking, rút ngắn thời gian plan/apply và phân định quyền sở hữu giữa các nhóm. Tuy nhiên, các phần vẫn cần trao đổi thông tin: ứng dụng cần biết ID mạng, subnet hoặc endpoint do lớp nền tảng tạo ra; lớp giám sát có thể cần tên hoặc địa chỉ dịch vụ do nhóm ứng dụng cung cấp.
+When a Terraform system is split across multiple states, each state manages a slice of infrastructure and deploys independently. This reduces locking scope, shortens plan/apply cycles, and clarifies team ownership. Yet the parts still need to exchange information: applications need network, subnet, or endpoint IDs created by the foundation layer; observability may need service names or addresses published by application teams.
 
-Nếu các state phụ thuộc trực tiếp vào cấu trúc nội bộ của nhau, một thay đổi nhỏ trong module hoặc cách đặt tên resource có thể buộc nhiều nhóm cập nhật cùng lúc. Hợp đồng dữ liệu (data contract) giải quyết vấn đề này bằng cách công bố một tập thông tin nhỏ, ổn định và có ý nghĩa nghiệp vụ. State sở hữu tài nguyên quyết định cách triển khai bên trong; các state tiêu thụ chỉ dựa vào giao diện đã công bố.
+If states depend directly on each other's internal structure, a minor module refactor or resource rename can force multiple teams to update at once. Data contracts solve this by exposing a small, stable, business-meaningful set of outputs. The owning state decides internal implementation; consuming states rely strictly on the published interface.
 
-## 1. Vì sao cần hợp đồng giữa các state?
+## 1. Why do states need contracts?
 
-Trong Terraform, state là nơi lưu binding giữa địa chỉ resource và đối tượng thật, cùng các thuộc tính mà provider đọc được. Khi một phần hạ tầng được tách thành state riêng, các state khác không thể tham chiếu trực tiếp resource address của state đó như thể chúng nằm trong cùng một cấu hình. Chúng cần một cơ chế trao đổi dữ liệu, thường là output được đọc qua `terraform_remote_state` hoặc một hệ thống công bố thông tin khác.
+In Terraform, state stores bindings between resource addresses and live objects alongside provider-read attributes. When infrastructure moves to separate states, other states can no longer reference its resource addresses directly as if everything lived in one configuration. They need an exchange mechanism—typically outputs read via `terraform_remote_state` or an external configuration store.
 
-Ví dụ, nhóm nền tảng quản lý VPC, subnet và route table trong state `network`. Nhóm ứng dụng quản lý instance, load balancer và autoscaling trong state `application`. Ứng dụng cần `vpc_id` và danh sách subnet riêng tư để tạo resource. Nếu state ứng dụng phải biết tên resource nội bộ như `module.shared.aws_subnet.private[0].id`, thay đổi cấu trúc module của nhóm mạng sẽ làm hỏng consumer dù giao diện hạ tầng không đổi.
+For example, the platform team manages VPCs, subnets, and route tables in a `network` state. Application teams manage instances, load balancers, and autoscaling in an `application` state. Applications need `vpc_id` and private subnet IDs to provision resources. If the application state depended on internal addresses like `module.shared.aws_subnet.private[0].id`, refactoring the network module would break consumers even though the network interface stayed unchanged.
 
-Hợp đồng dữ liệu đặt ra ranh giới rõ ràng:
+Data contracts establish clear boundaries:
 
-- State producer sở hữu resource, lifecycle, cấu hình và quyền thay đổi tài nguyên đó.
-- State consumer đọc những giá trị đã công bố và dùng chúng làm đầu vào cho phần hạ tầng của mình.
-- Tên, kiểu dữ liệu và ý nghĩa của output là giao diện cần được duy trì có chủ đích.
-- Thay đổi nội bộ producer không ảnh hưởng consumer nếu hợp đồng vẫn giữ nguyên.
+- The producer state owns the resources, lifecycle, configuration, and mutation rights.
+- Consumer states read published values and pass them as inputs to their own infrastructure.
+- Output names, data types, and semantics form an interface maintained intentionally.
+- Producer internal changes do not affect consumers as long as the contract holds.
 
-Một hợp đồng tốt chỉ công bố dữ liệu mà consumer thực sự cần. Nó không phải bản sao toàn bộ state và cũng không nên trở thành danh sách mọi thuộc tính provider có thể trả về.
+A good contract exposes only what consumers actually need. It is neither a dump of the entire state nor a list of every attribute a provider returns.
 
-## 2. Xác định ranh giới state trước khi định nghĩa output
+## 2. Defining state boundaries before defining outputs
 
-Ranh giới state nên dựa trên quyền sở hữu và vòng đời vận hành. Các tài nguyên thường được đặt cùng state khi chúng thay đổi, triển khai và khôi phục như một đơn vị. Có thể cân nhắc tách state khi các nhóm sở hữu khác nhau, nhịp thay đổi khác nhau, phạm vi quyền truy cập khác nhau hoặc quy trình triển khai cần độc lập.
+State boundaries should follow ownership and operational lifecycles. Resources belong in the same state when they are changed, deployed, and recovered as a single unit. Consider splitting state when owning teams differ, change cadences diverge, permission scopes separate, or deployment pipelines need independence.
 
-Ví dụ một hệ thống có thể chia thành:
+For example, a system might split into:
 
-| State | Trách nhiệm | Dữ liệu có thể công bố |
+| State | Responsibility | Data to publish |
 | --- | --- | --- |
-| `network` | VPC, subnet, route, gateway và quy tắc mạng dùng chung | VPC ID, subnet IDs theo vai trò, network CIDR, security group dùng chung |
-| `platform` | Cluster, identity nền tảng, registry và dịch vụ dùng chung | Cluster endpoint, cluster name, registry URL, role ARN |
-| `application` | Workload, service, load balancer và cấu hình riêng ứng dụng | Service endpoint, tên tài nguyên, thông tin tích hợp cần thiết |
-| `observability` | Log, metric, alert và dashboard | Workspace ID, endpoint nhận telemetry hoặc ID policy |
+| `network` | VPC, subnets, routes, gateways, shared network rules | VPC ID, subnet IDs by role, network CIDR, shared security groups |
+| `platform` | Clusters, platform identities, registries, shared services | Cluster endpoint, cluster name, registry URL, role ARNs |
+| `application` | Workloads, services, load balancers, app-specific config | Service endpoints, resource names, required integration metadata |
+| `observability` | Logs, metrics, alerts, dashboards | Workspace ID, telemetry ingestion endpoint, or policy IDs |
 
-Không nên tách state chỉ vì một thư mục module đã lớn hoặc có nhiều resource. Tách state tạo thêm giao diện dữ liệu, quy trình orchestration, quyền đọc state và trách nhiệm xử lý lỗi giữa các phần. Nếu hai nhóm tài nguyên luôn thay đổi cùng nhau và không có ranh giới ownership rõ, giữ chúng trong cùng state có thể đơn giản hơn.
+Never split state merely because a module directory grew large or holds many resources. Splitting introduces data interfaces, pipeline orchestration, state read permissions, and cross-team failure handling. If two resource groups always change together without distinct ownership boundaries, keeping them in one state may be simpler.
 
-Khi phân chia, xác định rõ một tài nguyên chỉ có một state chịu trách nhiệm quản lý. Các consumer có thể tham chiếu ID của tài nguyên, nhưng không được đồng thời khai báo resource block để quản lý cùng đối tượng đó trong state riêng.
+When splitting, ensure every resource has exactly one owning state. Consumers may reference resource IDs, but must never declare a resource block managing the same underlying object in their own state.
 
-## 3. Thiết kế output như một giao diện công khai
+## 3. Designing outputs as public interfaces
 
-Terraform output ở root module là điểm công bố dữ liệu tự nhiên cho state consumer. Output nên dùng tên ổn định và mô tả vai trò của giá trị thay vì để lộ tên resource nội bộ. Ví dụ, `private_subnet_ids` có ý nghĩa rõ hơn `aws_subnet_private_ids` nếu cấu trúc module có thể thay đổi.
+Root module outputs are the natural publication point for cross-state consumers. Outputs should carry stable names reflecting the value's role rather than internal resource names. For example, `private_subnet_ids` communicates intent better than `aws_subnet_private_ids` if internal modules change.
 
-Ví dụ producer `network` công bố một object:
+Example `network` producer publishing a structured object:
 
 ```hcl
 output "network_contract" {
-  description = "Thông tin mạng dùng chung cho các state consumer"
+  description = "Shared network info for consumer states"
 
   value = {
     contract_version   = 1
@@ -56,9 +56,9 @@ output "network_contract" {
 }
 ```
 
-Object gom những trường thuộc cùng một giao diện vào một output. Producer có thể đổi tên resource hoặc chuyển sang module con mà vẫn giữ `network_contract.network_id` và các trường đã công bố. Các danh sách được sắp xếp để consumer nhận thứ tự ổn định giữa các lần plan; nếu thứ tự có ý nghĩa, cần định nghĩa rõ cách sắp xếp hoặc dùng map có key thay vì dựa vào vị trí phần tử.
+Grouping related fields into one object forms a cohesive interface. The producer can rename resources or reorganize child modules while preserving `network_contract.network_id` and published fields. Lists are sorted so consumers see consistent ordering across plans; where order matters, define sorting explicitly or use a keyed map instead of relying on positional indices.
 
-Output chỉ được đọc từ root module. Nếu giá trị nằm trong child module, root module phải khai báo output trung gian để công bố nó:
+Outputs can only be read from the root module. If a value originates in a child module, the root module must expose an intermediate output:
 
 ```hcl
 module "network" {
@@ -66,34 +66,34 @@ module "network" {
 }
 
 output "network_contract" {
-  description = "Giao diện mạng công bố cho state khác"
+  description = "Network interface published for other states"
   value       = module.network.network_contract
 }
 ```
 
-Hợp đồng nên có các thuộc tính sau:
+Contracts should exhibit these properties:
 
-- **Tên ổn định:** consumer tham chiếu tên output và tên trường có chủ đích.
-- **Kiểu rõ ràng:** ID là string, danh sách ID là list, tập thuộc tính liên quan là object, ánh xạ theo vai trò là map.
-- **Ý nghĩa rõ:** `private_subnet_ids` luôn là subnet riêng tư phù hợp cho workload, không thay đổi ý nghĩa theo môi trường.
-- **Phạm vi tối thiểu:** chỉ công bố giá trị consumer cần để tích hợp.
-- **Có phiên bản:** khi thay đổi không tương thích, có thể đưa ra giao diện mới trong thời gian chuyển đổi.
+- **Stable names:** consumers rely intentionally on output and field names.
+- **Explicit types:** strings for IDs, lists for ID sets, objects for grouped attributes, maps for role-based lookups.
+- **Clear semantics:** `private_subnet_ids` always means workload-ready private subnets, never shifting meaning per environment.
+- **Minimal surface:** expose only values consumers need for integration.
+- **Versioned:** incompatible changes can introduce a new interface version during migration windows.
 
-Không nên xuất toàn bộ object resource hoặc các thuộc tính provider không cần thiết. Điều đó làm consumer phụ thuộc vào chi tiết triển khai và tăng nguy cơ phá vỡ hợp đồng khi provider thay đổi schema hoặc module tái cấu trúc.
+Avoid exporting whole resource objects or unneeded provider attributes. Doing so couples consumers to implementation details and risks breaking contracts on provider schema updates or module refactors.
 
-## 4. Đọc hợp đồng từ state producer
+## 4. Reading contracts from producer states
 
-`terraform_remote_state` là data source tích hợp cho phép cấu hình consumer đọc root outputs của state khác. Ví dụ consumer `application` đọc state `network` lưu trong S3:
+`terraform_remote_state` is a built-in data source enabling consumer configurations to read root outputs from another state. Example `application` consumer reading an S3-backed `network` state:
 
 ```hcl
 variable "network_state_bucket" {
   type        = string
-  description = "Bucket lưu Terraform state của network"
+  description = "Bucket storing network Terraform state"
 }
 
 variable "network_state_key" {
   type        = string
-  description = "Key state của network environment"
+  description = "State key for the network environment"
 }
 
 variable "aws_region" {
@@ -121,26 +121,26 @@ resource "aws_instance" "app" {
 }
 ```
 
-Data source cần biết backend, bucket, key và vùng lưu state. Quyền truy cập nên được cấp qua identity của runner hoặc cơ chế xác thực chuẩn của backend; không ghi access key hay secret trực tiếp trong HCL. Các giá trị bucket/key thường được truyền qua biến theo môi trường để consumer trỏ đúng producer state.
+The data source requires the backend type, bucket, key, and region. Access should come through the runner's identity or standard backend auth; never hardcode access keys or secrets in HCL. Bucket/key values are usually supplied via environment variables so consumers point to the matching producer state.
 
-`terraform_remote_state` chỉ cung cấp các root outputs trong biểu thức Terraform, nhưng quyền đọc state object của backend thường cho phép đọc toàn bộ snapshot state. State có thể chứa thuộc tính nhạy cảm của resource ngay cả khi không xuất chúng thành output. Vì vậy, quyền đọc remote state là quyền truy cập dữ liệu nhạy cảm ở cấp state, không chỉ là quyền xem một vài output.
+While `terraform_remote_state` exposes only root outputs in HCL expressions, backend read permission for a state object generally grants access to the entire state snapshot. State can hold sensitive resource attributes even when not exported as outputs. Treat remote state read access as state-level sensitive data access, not merely read access to a handful of outputs.
 
-Nếu producer state chứa dữ liệu mà consumer không nên được phép đọc, hãy cân nhắc công bố hợp đồng qua một hệ thống riêng có quyền truy cập hẹp hơn, ví dụ Parameter Store, DNS, service registry hoặc một kho cấu hình được kiểm soát. Producer có thể ghi các giá trị được phép công bố vào hệ thống đó; consumer đọc đúng những trường cần thiết bằng quyền riêng. Cách này giảm việc phải cấp quyền đọc toàn bộ state cho consumer.
+If a producer state holds data consumers must not read, publish the contract through a narrower-scoped store such as Parameter Store, DNS, a service registry, or a governed config repository. The producer writes allowed fields there; consumers receive read access solely to those fields. This avoids granting broad state read privileges.
 
-## 5. Quy định tính tương thích và phiên bản hợp đồng
+## 5. Compatibility rules and contract versioning
 
-Hợp đồng là giao diện dùng chung, nên thay đổi phải được đánh giá giống thay đổi API. Thêm một trường mới thường ít rủi ro nếu consumer cũ không cần trường đó. Xóa hoặc đổi tên trường, đổi kiểu dữ liệu, thay đổi đơn vị hay thay đổi ý nghĩa là thay đổi có thể phá vỡ consumer.
+Contracts are shared interfaces, so treat edits like API changes. Adding a new optional field is usually low-risk if existing consumers ignore unknown fields. Removing or renaming fields, changing types, altering units, or changing semantics are breaking changes for consumers.
 
-| Thay đổi | Mức tương thích thường gặp | Cách xử lý |
+| Change | Typical compatibility | Handling |
 | --- | --- | --- |
-| Thêm trường tùy chọn mới | Tương thích nếu consumer cũ bỏ qua trường lạ | Công bố bổ sung và ghi rõ ý nghĩa |
-| Thêm trường bắt buộc cho consumer mới | Có thể tương thích với consumer cũ, nhưng cần kiểm tra logic consumer | Cập nhật consumer theo đợt |
-| Đổi tên hoặc xóa trường | Không tương thích | Tạo phiên bản output mới, duy trì trường cũ trong giai đoạn chuyển đổi |
-| Đổi string thành list hoặc object | Không tương thích | Tạo trường mới với kiểu dữ liệu mới |
-| Đổi ý nghĩa hoặc phạm vi của ID | Không tương thích dù kiểu dữ liệu không đổi | Tạo contract version mới và tài liệu hóa sự khác biệt |
-| Thay đổi thứ tự list | Có thể phá consumer dùng index cố định | Sắp xếp ổn định hoặc chuyển sang map theo key |
+| Adding a new optional field | Compatible if old consumers ignore extra fields | Publish addition and document meaning |
+| Adding a required field for new consumers | May remain compatible with old consumers; check consumer logic | Roll out consumer updates in stages |
+| Renaming or removing a field | Breaking | Introduce a new output version; keep old field during transition |
+| Changing string to list or object | Breaking | Add a new field with the new type |
+| Changing meaning or scope of an ID | Breaking despite identical data type | Bump contract version and document differences |
+| Changing list ordering | Can break consumers indexing by position | Sort deterministically or switch to a keyed map |
 
-Một cách đơn giản là đặt `contract_version` trong object output. Khi thay đổi không tương thích, producer công bố output mới hoặc object mới với version mới:
+A straightforward pattern is embedding `contract_version` in the output object. For breaking changes, the producer exposes a new output or versioned object:
 
 ```hcl
 output "network_contract_v1" {
@@ -162,64 +162,64 @@ output "network_contract_v2" {
 }
 ```
 
-Trong ví dụ, v2 cung cấp subnet theo map keyed bởi availability zone thay cho list. Consumer mới có thể chọn subnet theo vùng mà không phụ thuộc vào vị trí phần tử. Producer giữ v1 trong giai đoạn migration để consumer cũ tiếp tục hoạt động. Khi mọi consumer đã chuyển sang v2 và không còn phụ thuộc v1, nhóm sở hữu mới lên kế hoạch loại bỏ v1.
+Here, v2 delivers subnets as a map keyed by availability zone instead of a flat list. Updated consumers can pick subnets by zone without relying on list indices. The producer keeps v1 live during migration so legacy consumers keep working. Once all consumers migrate to v2 and v1 has zero dependents, the owning team schedules v1 removal.
 
-Không tăng version chỉ vì một resource nội bộ đổi tên nếu output công khai không đổi. Version phản ánh thay đổi hợp đồng, không phản ánh mọi lần sửa implementation. Đồng thời, không dùng cùng một version cho hai cấu trúc hoặc ý nghĩa khác nhau.
+Do not bump the version just because an internal resource was renamed if the public output remains identical. Versions track contract changes, not every internal implementation edit. Likewise, never reuse the same version number for two differing structures or semantics.
 
-## 6. Tránh phụ thuộc vào chi tiết nội bộ và vòng phụ thuộc
+## 6. Avoiding internal coupling and circular dependencies
 
-Một hợp đồng tốt công bố capability hoặc vai trò, không phơi bày cách producer tạo ra nó. Ví dụ consumer cần subnet riêng tư có thể dùng `private_subnet_ids`; consumer không cần biết producer dùng `aws_subnet.private`, module `network-core` hay một module bên thứ ba.
+A good contract advertises a capability or role, hiding how the producer builds it. A consumer needing private subnets uses `private_subnet_ids`; it does not need to know whether the producer uses `aws_subnet.private`, a `network-core` module, or a third-party module.
 
-Tránh các dạng liên kết sau:
+Avoid these coupling patterns:
 
-- Consumer dựa vào địa chỉ resource nội bộ của producer hoặc tên module con.
-- Consumer lấy toàn bộ state rồi tự tìm các trường không được công bố như giao diện.
-- Producer đọc output của consumer để hoàn thành cấu hình của chính nó, tạo vòng phụ thuộc hai chiều.
-- Consumer dựa vào index list không được đảm bảo ổn định.
-- Một state công bố giá trị được tạo từ resource mà state khác đang sở hữu.
+- Consumers relying on producer internal resource addresses or child module names.
+- Consumers parsing raw state directly for unpublished fields as an ad-hoc interface.
+- Producers reading consumer outputs to complete their own configuration, creating a bidirectional dependency loop.
+- Consumers relying on unstable list indices.
+- One state publishing values derived from resources owned by a different state.
 
-Đồ thị dependency của Terraform chỉ mô tả các quan hệ trong một lần chạy cấu hình. `terraform_remote_state` là data source đọc snapshot của state producer; nó không tạo một dependency graph xuyên qua hai state. Terraform không tự biết phải apply state `network` trước state `application`, cũng không tự chạy lại consumer khi output producer thay đổi.
+Terraform's dependency graph only models relationships inside a single configuration run. `terraform_remote_state` reads a point-in-time snapshot of the producer state; it does not span a unified dependency graph across two states. Terraform will not automatically apply `network` before `application`, nor re-run consumers when producer outputs change.
 
-Do đó, quy trình CI/CD hoặc hệ thống điều phối phải quản lý thứ tự: triển khai producer, chờ apply hoàn tất, sau đó mới plan/apply consumer. Nếu consumer có thể chạy độc lập, pipeline vẫn cần bảo đảm producer đã công bố contract cần thiết. Không thể dùng `depends_on` trong consumer để buộc một state khác được apply trước.
+Therefore, CI/CD or orchestration systems must enforce order: deploy producer, verify apply completion, then plan/apply consumers. Even when consumers run independently, pipelines must ensure the producer has published the needed contract. You cannot use `depends_on` in a consumer to force another state to apply first.
 
-Thiết kế ownership theo một chiều giúp tránh vòng phụ thuộc. Ví dụ, state network công bố subnet IDs; state application tiêu thụ subnet IDs và công bố endpoint ứng dụng; state observability tiêu thụ endpoint để cấu hình giám sát. Nếu network cần thông tin của ứng dụng để tạo route hoặc policy, xem xét đưa thông tin chung vào một input contract do pipeline hoặc hệ thống cấu hình quản lý, thay vì để hai state đọc lẫn nhau.
+Unidirectional ownership prevents cycles. For example, network publishes subnet IDs; application consumes subnet IDs and publishes app endpoints; observability consumes endpoints to configure monitoring. If networking needs application details to build routes or policies, consider feeding shared parameters from a pipeline/config layer rather than letting two states read each other.
 
-## 7. Quản lý thay đổi và thời điểm đọc dữ liệu
+## 7. Managing changes and data read timing
 
-Output producer được cập nhật khi state producer được ghi sau một lần apply thành công. Consumer đọc snapshot đang tồn tại tại thời điểm data source được đánh giá. Nếu producer vừa thay đổi nhưng chưa apply, consumer vẫn đọc giá trị cũ. Nếu producer đang apply, consumer có thể đọc snapshot trước lần cập nhật mới được ghi.
+Producer outputs update only when the producer state is written after a successful apply. Consumers read whatever snapshot exists when the data source evaluates. If a producer config changed but has not been applied, consumers still read old values. If a producer is mid-apply, consumers may read the pre-update snapshot.
 
-Vì vậy, khi một thay đổi producer làm thay đổi contract:
+When a producer edit alters a contract:
 
-1. Xác định output nào thay đổi và liệu thay đổi có tương thích ngược không.
-2. Triển khai producer và xác nhận apply đã hoàn tất, state đã ghi snapshot mới.
-3. Đọc lại các output công bố hoặc kiểm tra dữ liệu qua kênh công bố.
-4. Chạy plan consumer để xem thay đổi nào phát sinh từ giá trị mới.
-5. Đánh giá tác động đến resource đang chạy trước khi apply consumer.
+1. Identify which outputs changed and whether the change is backward-compatible.
+2. Deploy the producer and confirm apply succeeded and state wrote the new snapshot.
+3. Inspect published outputs or verify data in the publishing store.
+4. Run consumer plans to preview changes triggered by updated values.
+5. Assess impact on running resources before applying consumers.
 
-Nếu consumer plan trước khi producer apply, nó có thể tạo plan dựa trên output cũ. Với saved plan, giá trị remote state đã đọc tại thời điểm tạo plan được lưu trong plan; không giả định apply plan cũ sẽ tự đọc lại contract mới. Khi producer đã thay đổi, tạo plan consumer mới để đánh giá trạng thái hiện tại.
+If a consumer runs `plan` before the producer applies, its plan captures stale remote state values. With saved plans, remote state values read at plan time are embedded in the plan file; do not assume applying an old plan re-reads an updated contract. Once a producer changes, generate a fresh consumer plan to evaluate current state.
 
-Tránh để consumer apply đồng thời với thay đổi phá vỡ hợp đồng của producer. Một giai đoạn chuyển đổi có thể giữ cả v1 và v2 trong producer, chuyển consumer từng bước, xác nhận không còn consumer dùng v1 rồi mới xóa v1. Cách này cho phép các nhóm triển khai theo nhịp riêng mà vẫn duy trì giao diện tương thích.
+Avoid applying consumers concurrently with breaking producer changes. A transition period maintaining both v1 and v2 in the producer allows step-by-step consumer migration, retiring v1 only after confirming zero remaining users. Teams deploy on independent schedules while keeping interfaces intact.
 
-## 8. Bảo mật và phân quyền dữ liệu công bố
+## 8. Security and access control for published data
 
-Outputs được lưu trong state. Thuộc tính `sensitive = true` giúp Terraform che giá trị trong một số đầu ra CLI và giao diện, nhưng không mã hóa giá trị trong state và không biến output thành một kênh bí mật an toàn. Không công bố password, private key, token, database credential hoặc secret chỉ vì consumer cần sử dụng chúng.
+Outputs are stored in state. Setting `sensitive = true` masks values in certain CLI/UI displays, but does not encrypt them in state or turn outputs into a secure secret channel. Never publish passwords, private keys, tokens, database credentials, or secrets simply because consumers need them.
 
 ```hcl
 output "database_endpoint" {
-  description = "Endpoint kết nối database"
+  description = "Database connection endpoint"
   value       = aws_db_instance.main.address
 }
 ```
 
-Endpoint thường là thông tin định tuyến chứ không phải credential. Consumer cần lấy secret bằng cơ chế quản lý bí mật phù hợp và identity runtime có quyền tối thiểu. Ví dụ, producer có thể công bố ARN hoặc tên tham chiếu của secret; workload lấy giá trị secret trực tiếp từ secret manager khi chạy. Cách này tránh đưa bí mật vào output và state của nhiều workspace.
+Endpoints are routing metadata, not credentials. Consumers should retrieve secrets through a dedicated secrets manager using least-privilege runtime identities. For example, a producer can publish a secret's ARN or reference name, while the workload fetches the secret value directly at runtime. This keeps secrets out of multiple states and outputs.
 
-Phân quyền đọc state producer cần được đánh giá kỹ. Nếu dùng `terraform_remote_state`, người hoặc runner có thể cần quyền đọc object state đầy đủ. Hạn chế quyền theo bucket/key hoặc workspace khi backend hỗ trợ, bật mã hóa và audit truy cập, và không cấp quyền đọc state rộng cho mọi consumer nếu dữ liệu trong state không phù hợp để chia sẻ.
+Evaluate producer state read permissions carefully. Using `terraform_remote_state` often requires read access to the entire state object. Scope permissions by bucket/key or workspace where supported, enable encryption and access auditing, and avoid granting broad state read access to every consumer when state contains unshared sensitive data.
 
-Nếu dùng Parameter Store hoặc service registry làm kênh công bố, chỉ ghi những giá trị được phép chia sẻ, bảo vệ quyền ghi của producer và quyền đọc của consumer, đồng thời quản lý version/namespace để tránh ghi đè nhầm môi trường. Kênh công bố bên ngoài cũng cần một quy ước contract và quy trình thay đổi tương thích.
+When using Parameter Store or a service registry as the publication channel, write only approved shareable fields, protect producer write vs. consumer read permissions, and namespace/version keys to prevent cross-environment overwrites. External channels still need contract conventions and compatible rollout processes.
 
-## 9. Ví dụ hoàn chỉnh về producer và consumer
+## 9. Complete producer and consumer example
 
-Producer quản lý network và công bố contract ở root module:
+The producer manages networking and publishes a contract from its root module:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -235,7 +235,7 @@ resource "aws_subnet" "private" {
 }
 
 output "network_contract" {
-  description = "Contract v1 cho workload dùng mạng riêng"
+  description = "Contract v1 for workloads using private networking"
 
   value = {
     contract_version   = 1
@@ -245,7 +245,7 @@ output "network_contract" {
 }
 ```
 
-Consumer đọc contract và kiểm tra version trước khi dùng:
+The consumer reads the contract and validates the version before using it:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -270,42 +270,42 @@ resource "aws_instance" "app" {
   lifecycle {
     precondition {
       condition     = local.network_contract.contract_version == 1
-      error_message = "Network contract version không được consumer này hỗ trợ."
+      error_message = "Network contract version is not supported by this consumer."
     }
   }
 }
 ```
 
-Precondition giúp dừng plan/apply khi contract version không được hỗ trợ. Consumer cũng cần xử lý trường hợp zone không có trong map, kiểm tra key đầu vào và xác nhận subnet còn phù hợp với workload. Một version check không thay thế kiểm tra nội dung hoặc quyền truy cập.
+The precondition halts plan/apply if the contract version is unsupported. Consumers should also handle missing zones in the map, validate input keys, and verify the selected subnet fits the workload. A version check complements—never replaces—content and permission checks.
 
-Ví dụ này minh họa một giao diện nhỏ: consumer biết network ID và subnet theo availability zone, nhưng không cần biết resource name hay module layout của producer. Trong hệ thống thực tế, cần bổ sung backend config, biến, quyền truy cập và các thuộc tính resource còn thiếu theo môi trường cụ thể.
+This example shows a compact interface: the consumer receives the network ID and zone-keyed subnets without knowing producer resource names or module layout. Real deployments must add backend configs, variables, IAM permissions, and remaining required resource attributes.
 
-## 10. Checklist đánh giá hợp đồng dữ liệu
+## 10. Data contract review checklist
 
-Trước khi công bố một output cho state khác, hãy kiểm tra:
+Before publishing an output to other states, check:
 
-1. Có ranh giới ownership rõ ràng và chỉ một state quản lý mỗi tài nguyên không?
-2. Consumer thực sự cần trường nào? Có thể bỏ các thuộc tính không dùng không?
-3. Tên output và trường có diễn đạt ý nghĩa ổn định thay vì tên resource nội bộ không?
-4. Kiểu dữ liệu, đơn vị, thứ tự list, key map và giá trị rỗng đã được định nghĩa chưa?
-5. Thay đổi nào là tương thích, thay đổi nào cần version mới?
-6. Consumer có thể đọc state producer mà không được cấp quyền quá rộng không?
-7. Contract có chứa secret hoặc dữ liệu nhạy cảm không cần thiết không?
-8. Pipeline có bảo đảm producer apply xong trước khi consumer tạo plan mới không?
-9. Có quy trình deprecate output cũ và xác nhận tất cả consumer đã di chuyển không?
-10. Khi producer hoặc consumer thất bại giữa chừng, nhóm nào chịu trách nhiệm khôi phục và đối soát?
+1. Are ownership boundaries clear, with one owning state per resource?
+2. Which fields do consumers truly need? Can unused attributes be dropped?
+3. Do output and field names convey stable intent rather than internal resource names?
+4. Are types, units, list ordering, map keys, and empty values clearly defined?
+5. Which edits are backward-compatible and which require a new version?
+6. Can consumers read producer state without overly broad privileges?
+7. Does the contract exclude secrets and unnecessary sensitive data?
+8. Does the pipeline ensure the producer finishes applying before consumers generate new plans?
+9. Is there a deprecation workflow to verify all consumers migrate off old outputs?
+10. If producer or consumer fails mid-run, which team owns recovery and reconciliation?
 
-## 11. Bài tập tình huống
+## 11. Scenario exercise
 
-Một tổ chức có ba state: `network`, `application` và `monitoring`. State application hiện đọc trực tiếp nhiều trường từ remote state network, bao gồm ID của từng subnet, route table và security group nội bộ. Nhóm network muốn đổi cấu trúc module và chia subnet theo availability zone. Nhóm monitoring cũng cần biết endpoint ứng dụng nhưng chưa có output ổn định.
+An organization maintains three states: `network`, `application`, and `monitoring`. Currently, `application` reads numerous raw fields from `network` remote state, including IDs of individual subnets, route tables, and internal security groups. The network team plans to refactor its modules and organize subnets by availability zone. Meanwhile, `monitoring` needs application endpoints but lacks a stable output.
 
-Hãy đề xuất một thiết kế hợp đồng dữ liệu mới và giải thích:
+Propose a redesigned data contract and explain:
 
-1. Những trường nào network nên công bố cho application? Trường nào nên giữ nội bộ?
-2. Nên dùng list hay map cho subnet IDs nếu consumer cần chọn subnet theo availability zone?
-3. Làm thế nào giữ consumer cũ hoạt động trong khi chuyển sang contract version mới?
-4. Vì sao `depends_on` không thể đảm bảo state network được apply trước state application?
-5. Nếu monitoring chỉ cần endpoint công khai, nên đọc remote state hay một kênh công bố hẹp hơn? Xét cả quyền truy cập và dữ liệu state.
-6. Khi nào có thể xóa output cũ mà không làm hỏng pipeline của nhóm khác?
+1. Which fields `network` should publish to `application`, and which should stay internal?
+2. Should subnet IDs use a list or a map if consumers select subnets by availability zone?
+3. How can legacy consumers stay functional while transitioning to the new contract version?
+4. Why can `depends_on` not guarantee the `network` state applies before the `application` state?
+5. If `monitoring` only needs public endpoints, should it read remote state or a narrower publication channel? Consider access permissions and state contents.
+6. When is it safe to remove legacy outputs without breaking other teams' pipelines?
 
-Một thiết kế tốt cho phép producer thay đổi implementation độc lập, consumer phụ thuộc vào một giao diện nhỏ và có version, đồng thời pipeline điều phối thứ tự triển khai giữa các state. Hợp đồng cần đủ ổn định để giảm liên kết chặt nhưng đủ rõ để mọi nhóm hiểu chính xác giá trị họ đang sử dụng.
+A well-designed contract allows producers to evolve internal implementations independently, lets consumers rely on a small versioned interface, and relies on pipelines to sequence cross-state deployments. Contracts should be stable enough to cut tight coupling while clear enough that every team understands the exact values consumed.

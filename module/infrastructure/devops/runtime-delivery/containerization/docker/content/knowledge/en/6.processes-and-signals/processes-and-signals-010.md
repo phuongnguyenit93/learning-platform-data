@@ -1,80 +1,80 @@
-# Chẩn đoán tiến trình còn sót, tín hiệu không tới và mã thoát bất thường
+# Diagnosing Lingering Processes, Lost Signals, and Abnormal Exit Codes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa **tiến trình chính (PID 1)**, tiến trình con, tiến trình mồ côi (*orphan*) và tiến trình zombie trong Linux container.
-- Phân tích vì sao `docker stop` đôi khi chờ hết thời gian rồi buộc dừng, dù ứng dụng tưởng như đã nhận `SIGTERM`.
-- Sử dụng `docker ps`, `docker top`, `docker inspect`, `docker logs` và `docker events` để thu thập bằng chứng theo đúng thứ tự.
-- Phân biệt mã thoát của Docker CLI với mã thoát của tiến trình trong container; diễn giải hợp lý các mã 0, 1, 125, 126, 127, 137, 139 và 143.
-- Sửa lỗi chuyển tiếp tín hiệu, thu hồi tiến trình con và shutdown không sạch bằng `exec`, handler, `--init`, Dockerfile và Docker Compose khi phù hợp.
-- Thiết kế quy trình chẩn đoán và khôi phục có kiểm soát, giữ được bằng chứng trước khi restart hoặc xóa container.
+- Explain the relationship among the **main process (PID 1)**, child processes, *orphan* processes, and zombie processes inside a Linux container.
+- Analyze why `docker stop` sometimes waits for the full timeout and forces termination, even when the application seemingly handles `SIGTERM`.
+- Use `docker ps`, `docker top`, `docker inspect`, `docker logs`, and `docker events` to gather evidence in the proper order.
+- Distinguish Docker CLI exit codes from in-container process exit codes; reasonably interpret codes 0, 1, 125, 126, 127, 137, 139, and 143.
+- Fix broken signal forwarding, child reaping, and unclean shutdowns using `exec`, handlers, `--init`, Dockerfiles, and Docker Compose where appropriate.
+- Design a controlled diagnostic and recovery workflow that preserves evidence before restarting or deleting containers.
 
-## 1. Bối cảnh: container “đã dừng” hay tiến trình “vẫn còn”?
+## 1. Context: Is the Container "Stopped" or Are Processes "Still There"?
 
-Trong Docker, vòng đời container gắn với **tiến trình chính** mà runtime khởi chạy. Thông thường trên Linux, tiến trình đó có **PID 1 trong PID namespace** của container. Ứng dụng chính có thể tạo tiến trình con và thread; Docker không xem mỗi tiến trình con như một container độc lập.
+In Docker, a container's lifecycle is tied to the **main process** launched by the runtime. Normally on Linux, that process holds **PID 1 inside the container's PID namespace**. The main application can spawn child processes and threads; Docker does not treat each child process as an independent container.
 
-Một tình huống dễ gặp: triển khai API mới bằng Compose, chạy `docker compose down` hoặc `docker stop`, nhưng thao tác dừng rất lâu; sau đó container có mã thoát 137. Một tình huống khác: container đang chạy bình thường, nhưng `docker top` cho thấy nhiều tiến trình `<defunct>`; hoặc `docker logs` báo “terminated” nhưng container vẫn còn `running`.
+A common scenario: deploying a new API via Compose and running `docker compose down` or `docker stop`, yet the stop takes a very long time and the container ends with exit code 137. Another scenario: a container appears normal, yet `docker top` reveals many `<defunct>` processes; or `docker logs` prints "terminated" while the container remains `running`.
 
-Ba loại sự cố này cần phân biệt:
+Distinguish three categories of issues:
 
-1. **Tiến trình còn sót**: tiến trình con không được quản lý đúng, zombie không được thu hồi, hoặc một tiến trình chạy ngoài nơi bạn tưởng.
-2. **Tín hiệu không tới ứng dụng cần nhận**: Docker gửi đến PID 1 nhưng shell/wrapper không chuyển tiếp tới child; ứng dụng không có handler; hoặc tiến trình bị kẹt nên không phản ứng.
-3. **Mã thoát bất thường**: chương trình tự trả lỗi, bị signal, hết RAM, không chạy được command hoặc bị Docker CLI/daemon từ chối trước khi tạo container.
+1. **Lingering processes:** unmanaged child processes, unreaped zombies, or a process running somewhere outside where you expect.
+2. **Signals not reaching the intended app:** Docker delivers the signal to PID 1, yet a shell/wrapper fails to forward it to the child; the app lacks a handler; or the process is blocked and unresponsive.
+3. **Abnormal exit codes:** the program exited with an error, died from a signal, ran out of memory, failed to launch the command, or was rejected by Docker CLI/daemon before container creation.
 
-Mục tiêu chẩn đoán là xác định **tiến trình nào**, **đã xảy ra hành động gì**, **ở thời điểm nào** và **bằng chứng nào xác nhận nguyên nhân**, trước khi thay đổi chính sách restart hoặc giới hạn tài nguyên.
+The diagnostic goal is to identify **which process**, **what event occurred**, **when it happened**, and **what evidence confirms the root cause** before modifying restart policies or resource limits.
 
-## 2. PID 1, cây tiến trình và trách nhiệm của init
+## 2. PID 1, the Process Tree, and Init Responsibilities
 
-### 2.1. Tiến trình chính quyết định trạng thái container
+### 2.1. The Main Process Determines Container Status
 
-Ví dụ một container có shell làm tiến trình chính, shell khởi chạy ứng dụng:
+Consider a container whose main process is a shell that starts the application:
 
 ~~~text
-PID namespace của container
+Container PID namespace
 
-PID 1  /bin/sh -c "node server.js"  (tiến trình chính của container)
-└── PID 7  node server.js             (tiến trình con thực sự phục vụ HTTP)
-    └── PID 19  worker                 (tiến trình con khác)
+PID 1  /bin/sh -c "node server.js"  (container's main process)
+└── PID 7  node server.js             (child process actually serving HTTP)
+    └── PID 19  worker                 (another child process)
 ~~~
 
-Docker theo dõi PID 1 do runtime khởi chạy. Khi PID 1 kết thúc, container được xem là đã kết thúc; việc còn thấy ứng dụng trong log hoặc trên host trước đó không khiến Docker coi dịch vụ là đang chạy.
+Docker monitors PID 1 launched by the runtime. When PID 1 exits, the container is considered exited; seeing earlier application logs or host processes does not make Docker treat the service as still running.
 
-Trong một PID namespace Linux thông thường, khi **tiến trình init của namespace (PID 1) kết thúc**, kernel chấm dứt những tiến trình còn lại trong namespace. Vì vậy đừng dựa vào việc chạy một tiến trình nền bằng `&` rồi để PID 1 thoát để “giữ dịch vụ sống”. Nếu thực sự quan sát thấy tiến trình tồn tại ngoài container, hãy xác định PID namespace, host, Docker Engine và mức độ chia sẻ tài nguyên trước khi kết luận nó là “tiến trình của container đã dừng”.
+Inside a typical isolated Linux PID namespace, when **the namespace init process (PID 1) exits**, the kernel terminates all remaining processes in that namespace. Therefore, never rely on backgrounding a process with `&` and letting PID 1 exit to "keep the service alive." If you genuinely observe a process still existing outside the container, verify the PID namespace, host, Docker Engine, and resource-sharing settings before assuming it is a "process from a stopped container."
 
-### 2.2. PID 1 khác tiến trình Linux thông thường ở điểm nào?
+### 2.2. How Does PID 1 Differ from Ordinary Linux Processes?
 
-Trong Linux, tiến trình init của PID namespace có một số ngữ nghĩa tín hiệu đặc biệt. Nếu ứng dụng chạy làm PID 1 **không cài đặt handler phù hợp**, không nên mặc định rằng mọi tín hiệu có hành vi mặc định “kết thúc tiến trình” sẽ hoạt động giống tiến trình bình thường. Đây là một lý do thường khiến `docker stop` chờ lâu hơn mong đợi.
+On Linux, the PID namespace init process has special signal semantics. If an application running as PID 1 **does not install an appropriate handler**, do not assume signals whose default action is "terminate process" will behave like they do for ordinary processes. This is a frequent reason `docker stop` waits longer than expected.
 
-Ngoài ra, PID 1 (hoặc một tiến trình được đăng ký làm *child subreaper*) có trách nhiệm **thu hồi trạng thái của những tiến trình con đã kết thúc** bằng các thao tác `wait()` phù hợp. Nếu không làm việc này, bảng tiến trình có thể tích lũy zombie.
+In addition, PID 1 (or a process registered as a *child subreaper*) is responsible for **reaping the exit status of terminated child processes** via appropriate `wait()` calls. Failing to do so allows zombies to accumulate in the process table.
 
-### 2.3. Orphan và zombie là hai trạng thái khác nhau
+### 2.3. Orphans and Zombies Are Two Different States
 
-| Hiện tượng | Định nghĩa | Hậu quả và cách xử lý |
+| Phenomenon | Definition | Consequences and handling |
 | --- | --- | --- |
-| **Orphan process** | Tiến trình **còn sống**, nhưng tiến trình cha ban đầu đã kết thúc; nó được nhận nuôi bởi init hoặc một subreaper phù hợp. | Không mặc định là lỗi. Cần xem vì sao parent thoát, ai quản lý child và child có nên tiếp tục chạy không. |
-| **Zombie process** | Tiến trình **đã kết thúc**, nhưng parent chưa gọi `wait()` để nhận trạng thái thoát; trên Linux thường có trạng thái `Z` hoặc `<defunct>`. | Không tiếp tục tiêu thụ CPU như chương trình đang chạy nhưng vẫn giữ một mục trong bảng tiến trình; nhiều zombie có thể ảnh hưởng giới hạn PIDs. |
-| **Tiến trình treo** | Vẫn tồn tại và có thể đang bị chặn I/O, deadlock hoặc chờ tài nguyên. | Không đồng nghĩa zombie. Cần xem trạng thái `S`, `D`, `R` và stack/log phù hợp. |
-| **Container exited** | Tiến trình chính của container đã kết thúc; Docker ghi nhận exit code. | Cần kiểm tra lý do PID 1 kết thúc, chứ không chỉ đếm child. |
+| **Orphan process** | A process **still alive** whose original parent has exited; it is adopted by init or a suitable subreaper. | Not automatically an error. Investigate why the parent exited, who manages the child, and whether it should stay alive. |
+| **Zombie process** | A process that **has terminated**, yet its parent has not called `wait()` to collect its exit status; on Linux it shows state `Z` or `<defunct>`. | Does not keep consuming CPU like a running program, yet holds a process-table entry; many zombies can affect PID limits. |
+| **Hung process** | Still exists and may be blocked on I/O, deadlocked, or waiting on resources. | Not the same as a zombie. Check states `S`, `D`, `R`, plus relevant stacks/logs. |
+| **Container exited** | The container's main process terminated; Docker recorded its exit code. | Investigate why PID 1 exited, not just child counts. |
 
-Một zombie đã chết **không thể được “sửa” bằng cách gửi `SIGKILL` vào chính PID zombie**. Cần parent thu hồi bằng `wait()`, hoặc xử lý parent theo cách khiến tiến trình zombie được một init/subreaper hoạt động đúng nhận nuôi và reap. Không tùy tiện kill parent trên production vì có thể làm dừng cả dịch vụ.
+An already-dead zombie **cannot be "fixed" by sending `SIGKILL` to the zombie's own PID**. Its parent must reap it via `wait()`, or the parent must be handled so the zombie gets adopted and reaped by a functioning init/subreaper. Never arbitrarily kill parent processes in production, as that can take down the entire service.
 
-Ví dụ cây tiến trình:
+Process tree example:
 
 ~~~mermaid
 flowchart TD
-    A["PID 1 / init hoặc ứng dụng chính"] --> B["Worker manager"]
-    B --> C["Child A: đang chạy"]
-    B --> D["Child B: đã thoát, chưa wait()<br/>Z / defunct"]
-    B -. "Nếu manager kết thúc" .-> E["Child còn sống được reparent<br/>cho init/subreaper phù hợp"]
+    A["PID 1 / init or main app"] --> B["Worker manager"]
+    B --> C["Child A: running"]
+    B --> D["Child B: exited, not waited()<br/>Z / defunct"]
+    B -. "If manager exits" .-> E["Living child is reparented<br/>to suitable init/subreaper"]
 ~~~
 
-**Nguyên tắc vận hành:** Tách bạch “tiến trình vẫn chạy”, “tiến trình đã chết nhưng chưa reap” và “container đã kết thúc”. Chúng có nguyên nhân và biện pháp khắc phục khác nhau.
+**Operational rule:** Clearly separate "still running," "dead but unreaped," and "container exited." Each has different causes and fixes.
 
-## 3. Kiểm tra tiến trình bằng Docker CLI
+## 3. Inspecting Processes with Docker CLI
 
-Trước khi đi vào container, xác minh **đúng Docker Engine** và **đúng container**:
+Before inspecting inside a container, verify the **exact Docker Engine** and **exact container**:
 
 ~~~bash
 docker context show
@@ -82,90 +82,90 @@ docker info --format 'Engine={{.Name}} Version={{.ServerVersion}}'
 docker ps -a --no-trunc
 ~~~
 
-Với nhiều môi trường, nên chỉ rõ context cho lệnh chẩn đoán:
+Across multiple environments, specify the context explicitly for diagnostic commands:
 
 ~~~bash
 docker --context team-staging ps -a
-docker --context team-staging top ten-container
+docker --context team-staging top container-name
 ~~~
 
-`team-staging` và `ten-container` chỉ là tên minh họa, phải thay bằng context/container thật. Đối với production, ưu tiên các lệnh **chỉ đọc** trước.
+`team-staging` and `container-name` are placeholders; substitute real context/container names. In production, start with **read-only** commands.
 
-### 3.1. Trạng thái và thông tin tiến trình chính
+### 3.1. Main Process Status and Metadata
 
 ~~~bash
 docker inspect --format \
   'Name={{.Name}} Status={{.State.Status}} Running={{.State.Running}} PID={{.State.Pid}} Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} Error={{.State.Error}}' \
-  ten-container
+  container-name
 ~~~
 
-Các trường đáng chú ý:
+Key fields to inspect:
 
-- `State.Status`: thường là `created`, `running`, `paused`, `exited` hoặc `restarting`.
-- `State.Pid`: PID tiến trình chính nhìn từ Linux host/VM chạy daemon; không nhất thiết giống PID bên trong namespace.
-- `State.ExitCode`: mã thoát được daemon lưu khi container dừng; khi đang chạy, giá trị chưa phản ánh một lần kết thúc mới.
-- `State.OOMKilled`: daemon có ghi nhận việc container bị kill do thiếu bộ nhớ hay không; đây là **một bằng chứng**, không phải bộ phân loại mọi kiểu SIGKILL.
-- `State.Error`, `State.StartedAt`, `State.FinishedAt`: hỗ trợ nhận diện lỗi khởi chạy và trình tự sự kiện.
+- `State.Status`: typically `created`, `running`, `paused`, `exited`, or `restarting`.
+- `State.Pid`: PID of the main process as seen from the Linux host/VM running the daemon; not necessarily identical to the PID inside the namespace.
+- `State.ExitCode`: exit code stored by the daemon when the container stops; while running, it does not reflect a new termination.
+- `State.OOMKilled`: whether the daemon recorded an out-of-memory kill for the container; this is **one piece of evidence**, not a classifier for every SIGKILL.
+- `State.Error`, `State.StartedAt`, `State.FinishedAt`: help identify launch failures and event ordering.
 
-Lưu ý Docker Desktop chạy Linux daemon trong môi trường Linux ảo hóa. PID host/VM mà Docker trả về không nhất thiết là một PID có ý nghĩa trực tiếp trên Windows/macOS.
+Note that Docker Desktop runs the Linux daemon inside a virtualized Linux environment. The host/VM PID returned by Docker does not necessarily correspond directly to a PID on Windows/macOS.
 
-### 3.2. Xem cây tiến trình
+### 3.2. Viewing the Process Tree
 
 ~~~bash
-docker top ten-container
+docker top container-name
 ~~~
 
-Trên **Docker Engine Linux**, có thể yêu cầu các cột phù hợp với công cụ `ps` phía host:
+On **Linux Docker Engine**, you can pass columns supported by the host's `ps` utility:
 
 ~~~bash
-docker top ten-container -eo pid,ppid,stat,comm
+docker top container-name -eo pid,ppid,stat,comm
 ~~~
 
-Tùy cài đặt, cú pháp và các cột có thể khác. `PID`/`PPID` ở kết quả `docker top` thường được trình bày theo góc nhìn của Docker Engine/host, khác với PID namespace bên trong container. Cột `STAT` giúp nhận diện:
+Depending on the installation, syntax and available columns may vary. `PID`/`PPID` in `docker top` output are typically reported from the Docker Engine/host perspective, differing from the container's internal PID namespace. The `STAT` column helps identify states:
 
-| Trạng thái Linux thường gặp | Ý nghĩa khái quát |
+| Common Linux state | General meaning |
 | --- | --- |
-| `R` | Đang chạy hoặc sẵn sàng được lập lịch. |
-| `S` | Đang chờ sự kiện có thể bị ngắt. |
-| `D` | Chờ không ngắt được (thường liên quan I/O kernel). |
-| `T` hoặc `t` | Bị dừng/tracing theo ngữ nghĩa của công cụ quan sát. |
-| `Z` | Zombie: đã kết thúc nhưng chưa được parent reap. |
+| `R` | Running or runnable (ready to be scheduled). |
+| `S` | Interruptible sleep waiting for an event. |
+| `D` | Uninterruptible sleep (commonly kernel I/O). |
+| `T` or `t` | Stopped / traced per inspection tool semantics. |
+| `Z` | Zombie: terminated, awaiting parent reap. |
 
-Một tiến trình bị kẹt ở trạng thái `D` có thể không kết thúc ngay cả khi đã yêu cầu kill, vì kernel còn chờ một thao tác không ngắt được. Cần kiểm tra I/O, storage, network filesystem và tình trạng kernel; **không suy ra chỉ từ một ảnh chụp `ps` rằng Docker đang lỗi**.
+A process stuck in state `D` may not terminate immediately even after a kill request, because the kernel is waiting on an uninterruptible operation. Inspect I/O, storage, network filesystems, and kernel health; **do not conclude Docker itself is broken from a single `ps` snapshot**.
 
-Nếu container có shell và các công cụ cần thiết:
+If the container includes a shell and standard utilities:
 
 ~~~bash
-docker exec ten-container sh -c 'ps -o pid,ppid,stat,args'
-docker exec ten-container sh -c 'cat /proc/1/status'
+docker exec container-name sh -c 'ps -o pid,ppid,stat,args'
+docker exec container-name sh -c 'cat /proc/1/status'
 ~~~
 
-Hai lệnh `exec` chỉ dùng với container đang chạy và không paused. Image tối giản hoặc distroless có thể không chứa `sh`/`ps`; khi đó dùng `docker top`, `docker inspect` và công cụ quan sát trên host đã được phép, thay vì thay đổi image production chỉ để thêm tiện ích.
+These `exec` commands work only on running, unpaused containers. Minimal or distroless images may lack `sh`/`ps`; in that case use `docker top`, `docker inspect`, and authorized host observation tools instead of altering production images solely to add utilities.
 
-## 4. Tín hiệu Linux liên quan đến Docker
+## 4. Linux Signals Relevant to Docker
 
-Tín hiệu là một cơ chế Linux thông báo cho tiến trình về sự kiện hoặc yêu cầu xử lý. Một tín hiệu có thể được xử lý bằng handler, bị chặn theo cơ chế hỗ trợ hoặc dẫn đến hành động mặc định; một số tín hiệu không thể bắt hay bỏ qua.
+Signals are a Linux mechanism for notifying a process of an event or action request. A signal can be handled by a handler, blocked where supported, or trigger a default action; certain signals cannot be caught or ignored.
 
-| Tín hiệu | Số thường gặp trên Linux | Vai trò trong vận hành container |
+| Signal | Common Linux number | Role in container operations |
 | --- | --- | --- |
-| `SIGTERM` | 15 | Yêu cầu dừng có kiểm soát; ứng dụng nên ngừng nhận công việc mới, xử lý phần đang làm và thoát. |
-| `SIGINT` | 2 | Ngắt từ terminal như Ctrl+C trong ngữ cảnh thích hợp; không phải lúc nào cũng giống stop signal của container. |
-| `SIGHUP` | 1 | Nhiều ứng dụng dùng để reload cấu hình; hành vi tùy chương trình, không phải cam kết từ Docker. |
-| `SIGQUIT` | 3 | Một số runtime dùng để in chẩn đoán hoặc thoát; cần biết ngữ nghĩa riêng của ứng dụng. |
-| `SIGKILL` | 9 | Kernel kết thúc tiến trình; không thể bị chương trình bắt, trì hoãn bằng handler hoặc bỏ qua. |
-| `SIGSTOP` / `SIGCONT` | 19 / 18 trên nhiều Linux architecture | Dừng và tiếp tục tiến trình ở mức tín hiệu; khác cơ chế freezer của `docker pause`. |
-| `SIGSEGV` | 11 | Lỗi truy cập bộ nhớ không hợp lệ, thường liên quan crash native code. |
-| `SIGABRT` | 6 | Chương trình chủ động abort hoặc runtime phát hiện lỗi nghiêm trọng. |
+| `SIGTERM` | 15 | Controlled stop request; app should stop taking new work, finish active work, and exit. |
+| `SIGINT` | 2 | Terminal interrupt such as Ctrl+C in appropriate contexts; not always identical to the container stop signal. |
+| `SIGHUP` | 1 | Many apps use it to reload config; program-specific behavior, not a Docker guarantee. |
+| `SIGQUIT` | 3 | Some runtimes use it to dump diagnostics or quit; verify application-specific semantics. |
+| `SIGKILL` | 9 | Kernel terminates process; cannot be caught, delayed by a handler, or ignored. |
+| `SIGSTOP` / `SIGCONT` | 19 / 18 on many Linux architectures | Pause and resume a process via signals; distinct from `docker pause`'s cgroup freezer. |
+| `SIGSEGV` | 11 | Invalid memory access fault, typically linked to native code crashes. |
+| `SIGABRT` | 6 | Program explicitly aborted or runtime detected a fatal error. |
 
-Số hiệu của một số signal có thể khác theo kiến trúc Unix/Linux; nên dùng **tên tín hiệu** trong lệnh Docker để dễ đọc.
+Signal numbers can differ across Unix/Linux architectures; prefer **signal names** in Docker commands for readability.
 
-### 4.1. `docker stop`: yêu cầu kết thúc, rồi mới ép buộc
+### 4.1. `docker stop`: Request Exit First, Force Only After Timeout
 
 ~~~bash
-docker stop --timeout 20 ten-container
+docker stop --timeout 20 container-name
 ~~~
 
-Theo mặc định, Docker gửi **stop signal** tới tiến trình chính của container. Nếu image/container không cấu hình tín hiệu khác, stop signal thường là `SIGTERM`. Docker chờ tiến trình thoát trong khoảng grace period; nếu quá hạn, daemon gửi `SIGKILL`.
+By default, Docker sends the **stop signal** to the container's main process. Unless the image or container specifies another signal, the stop signal is usually `SIGTERM`. Docker waits for the process to exit within the grace period; if it expires, the daemon sends `SIGKILL`.
 
 ~~~mermaid
 sequenceDiagram
@@ -173,61 +173,61 @@ sequenceDiagram
     participant D as Docker Engine
     participant P as PID 1 / app
     O->>D: docker stop --timeout 20
-    D->>P: stop signal (mặc định SIGTERM)
-    alt App shutdown đúng hạn
+    D->>P: stop signal (default SIGTERM)
+    alt App shuts down within deadline
         P-->>D: exit
         D-->>O: Container stopped
-    else Quá thời hạn
+    else Timeout expires
         D->>P: SIGKILL
         D-->>O: Container forcibly stopped
     end
 ~~~
 
-Thời gian chờ mặc định thường là **10 giây cho Linux container** và **30 giây cho Windows container**, nhưng có thể được đổi ở Docker daemon, cấu hình container hoặc tùy chọn của lệnh. Không dựa vào một giá trị mặc định khi thiết kế thời gian shutdown của hệ thống.
+Default timeouts are typically **10 seconds for Linux containers** and **30 seconds for Windows containers**, though they can be changed via Docker daemon, container config, or command options. Do not rely on a single default when designing system shutdown times.
 
-### 4.2. `docker kill`: gửi tín hiệu ngay, không tự thực hiện chu trình stop
+### 4.2. `docker kill`: Sends a Signal Immediately Without the Stop Sequence
 
 ~~~bash
-# Gửi SIGTERM rõ ràng
-docker kill --signal=SIGTERM ten-container
+# Explicitly send SIGTERM
+docker kill --signal=SIGTERM container-name
 
-# Khi không chỉ định tín hiệu, docker kill mặc định dùng SIGKILL
-docker kill ten-container
+# Without a signal specified, docker kill defaults to SIGKILL
+docker kill container-name
 ~~~
 
-Trong trường hợp SIGTERM, nếu tiến trình không xử lý và không thoát, `docker kill --signal=SIGTERM` **không tự chờ một khoảng rồi tiếp tục bằng SIGKILL** theo luồng `docker stop`. Khi dùng SIGKILL mặc định, ứng dụng không có cơ hội thực hiện shutdown handler.
+In the SIGTERM case, if the process ignores it and does not exit, `docker kill --signal=SIGTERM` **does not automatically wait and follow up with SIGKILL** like `docker stop`. When using default SIGKILL, the application gets no chance to run shutdown handlers.
 
-Không gửi `SIGKILL` ngay khi gặp lỗi chậm shutdown nếu hệ thống còn có thể thu thập log/metrics và cần flush state. Đánh giá deadline, dữ liệu đang xử lý và ý nghĩa của việc dừng cưỡng bức.
+Avoid sending `SIGKILL` immediately upon seeing a slow shutdown if the system can still collect logs/metrics and flush state. Evaluate deadlines, in-flight data, and the impact of forced termination.
 
-### 4.3. Stop signal có thể được tùy chỉnh
+### 4.3. Customizing the Stop Signal
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ~~~dockerfile
 STOPSIGNAL SIGTERM
 ~~~
 
-Khi tạo container:
+When creating a container:
 
 ~~~bash
-docker run -d --name ten-container --stop-signal SIGTERM ten-image:tag
+docker run -d --name container-name --stop-signal SIGTERM image-name:tag
 ~~~
 
-Kiểm tra cấu hình:
+Verify configuration:
 
 ~~~bash
-docker inspect --format 'StopSignal={{.Config.StopSignal}} StopTimeout={{.HostConfig.StopTimeout}}' ten-container
+docker inspect --format 'StopSignal={{.Config.StopSignal}} StopTimeout={{.HostConfig.StopTimeout}}' container-name
 ~~~
 
-`STOPSIGNAL` hoặc `--stop-signal` thay đổi tín hiệu Docker sử dụng khi **dừng container**; nó không tự bảo đảm ứng dụng nhận hoặc xử lý đúng tín hiệu, và không tự sửa lỗi shell wrapper không chuyển tiếp.
+`STOPSIGNAL` or `--stop-signal` changes the signal Docker uses when **stopping the container**; it does not ensure the application receives or handles the signal properly, nor does it fix a non-forwarding shell wrapper.
 
-## 5. Tại sao tín hiệu “không tới” ứng dụng?
+## 5. Why Do Signals "Fail to Reach" the Application?
 
-Hãy tách **Docker đã gửi tín hiệu đến PID 1** và **ứng dụng mong muốn đã xử lý tín hiệu**. Chúng không đồng nghĩa.
+Separate **Docker sent the signal to PID 1** from **the target application handled the signal**. They are not synonymous.
 
-### 5.1. Shell làm PID 1 nhưng không forward tín hiệu tới child
+### 5.1. Shell as PID 1 Fails to Forward Signals to Child
 
-Ví dụ Dockerfile có shell form:
+Consider a shell-form Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -235,16 +235,16 @@ COPY server /usr/local/bin/server
 ENTRYPOINT /usr/local/bin/server
 ~~~
 
-Theo shell form, Docker khởi động một shell để chạy câu lệnh; cấu trúc có thể là:
+With shell form, Docker launches a shell to run the command; the process tree can be:
 
 ~~~text
 PID 1  /bin/sh -c "/usr/local/bin/server"
 └── PID 7  /usr/local/bin/server
 ~~~
 
-Khi Docker gửi stop signal cho **PID 1**, shell không mặc nhiên chuyển tiếp mọi tín hiệu tới child. Nếu shell không xử lý/forward, ứng dụng server có thể không được thông báo để flush, đóng connection hoặc ghi trạng thái.
+When Docker sends the stop signal to **PID 1**, the shell does not automatically forward every signal to its child. If the shell neither handles nor forwards it, the server application may never be told to flush, close connections, or persist state.
 
-Sửa bằng **exec form**:
+Fix using **exec form**:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -252,203 +252,203 @@ COPY server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ~~~
 
-Lúc này tiến trình server trở thành tiến trình chính trong container và có thể xử lý tín hiệu trực tiếp.
+Now the server process becomes the container's main process and can handle signals directly.
 
-Nếu cần shell script để chuẩn bị môi trường, nên dùng `exec` ở cuối:
+If a shell script is needed to prepare the environment, end it with `exec`:
 
 ~~~sh
 #!/bin/sh
 set -e
 
-# Kiểm tra điều kiện và chuẩn bị các thành phần chỉ cần chạy một lần.
+# Perform precondition checks and one-time initialization.
 echo "Starting server"
 
-# Thay thế shell bằng ứng dụng, bảo toàn tín hiệu tới ứng dụng chính.
+# Replace the shell with the app, preserving signal delivery to the main app.
 exec /usr/local/bin/server "$@"
 ~~~
 
-Chỉ dùng `exec` cho ứng dụng chính **không tự động quản lý tất cả tiến trình con**. Ứng dụng vẫn cần xử lý shutdown và reap các child mà nó tạo ra.
+Using `exec` for the main application alone **does not automatically manage all child processes**. The application must still handle shutdown and reap children it spawns.
 
-### 5.2. PID 1 không có handler hoặc bỏ qua tín hiệu
+### 5.2. PID 1 Lacks a Handler or Ignores Signals
 
-Một chương trình vốn chỉ được thiết kế chạy dưới init system thông thường có thể không cài handler `SIGTERM`. Khi trở thành PID 1 của PID namespace, chương trình gặp ngữ nghĩa tín hiệu khác dự kiến.
+A program originally written to run under a conventional init system might not install a `SIGTERM` handler. When placed at PID 1 of a PID namespace, it encounters different signal semantics than expected.
 
-Khắc phục phù hợp là sửa ứng dụng để bắt tín hiệu dừng, kiểm thử trước khi đưa vào image và triển khai với grace period đủ cho shutdown.
+The right fix is updating the application to catch stop signals, testing before baking the image, and deploying with a grace period adequate for shutdown.
 
-### 5.3. Có handler nhưng ứng dụng không thoát đúng hạn
+### 5.3. Handler Exists, Yet the Application Fails to Exit on Time
 
-Ngay cả khi nhận `SIGTERM`, ứng dụng có thể đang:
+Even after receiving `SIGTERM`, an application may be:
 
-- Chờ một request/transaction không có timeout phù hợp.
-- Chờ worker con hoặc hàng đợi không kết thúc.
-- Giữ lock dẫn đến deadlock.
-- Chặn trong I/O hoặc hệ thống tệp gặp trục trặc.
-- Thực hiện flush dữ liệu lâu hơn thời gian chờ của Docker.
+- Waiting on a request/transaction lacking a proper timeout.
+- Waiting on child workers or queues that fail to finish.
+- Holding a lock causing deadlock.
+- Blocked in I/O or a malfunctioning filesystem.
+- Flushing data longer than Docker's wait timeout.
 
-Trong các trường hợp này, nên thu thập timeline, dump/metrics được phép và log ở mức ứng dụng để phân biệt **“chưa nhận tín hiệu”** với **“đã nhận nhưng không hoàn tất shutdown”**.
+In such cases, gather timelines, permitted dumps/metrics, and application-level logs to distinguish **"never received signal"** from **"received signal, failed to complete shutdown."**
 
-### 5.4. Gửi tín hiệu sai đích
+### 5.4. Signal Sent to the Wrong Target
 
-Với container đang `paused`, tiến trình có thể chưa chạy handler cho tới khi được `unpause`. Nếu CLI đang trỏ sai Docker context, tín hiệu có thể được gửi tới một daemon khác hoặc nhận lỗi không tìm thấy container.
+In a `paused` container, processes cannot execute handlers until `unpause`d. If the CLI points to the wrong Docker context, the signal may go to another daemon or fail with container-not-found.
 
-Ngoài ra, tiến trình child tạo từ `docker exec -d` **không thay thế PID 1**; gửi stop signal tới container không phải cơ chế tự động gửi tín hiệu độc lập cho mọi tiến trình exec đã tạo. Thiết kế quy trình dưới một process supervisor hợp lý và theo dõi ứng dụng chính thay vì dựa vào thao tác exec nền.
+Moreover, child processes spawned via `docker exec -d` **do not replace PID 1**; sending a stop signal to the container does not automatically signal every exec'd background process independently. Structure workflows under a proper process supervisor and monitor the main application instead of relying on backgrounded exec commands.
 
-## 6. Thu hồi zombie với `--init`, Tini và subreaper
+## 6. Reaping Zombies with `--init`, Tini, and Subreapers
 
-Khi ứng dụng spawn child nhưng không gọi `wait()` đúng cách, zombie có thể tích lũy. Một init nhỏ trong container giúp **forward signal** và **reap child đã được nhận nuôi**.
+When an application spawns children without calling `wait()` properly, zombies can accumulate. A tiny init inside the container helps **forward signals** and **reap adopted children**.
 
-Docker có tùy chọn `--init`:
+Docker provides `--init`:
 
 ~~~bash
 docker run --rm --init alpine:3.21 sh -c 'echo "main process"; sleep 2'
 ~~~
 
-Trên các Docker Engine Linux hỗ trợ, `--init` đặt một init nhỏ (thường `docker-init` dựa trên Tini) làm PID 1. Init sau đó chạy chương trình chính, chuyển tiếp các tín hiệu thích hợp và thu hồi những child mà nó có trách nhiệm reap.
+On supported Linux Docker Engines, `--init` places a tiny init (typically Tini-based `docker-init`) at PID 1. Init then launches the main program, forwards eligible signals, and reaps children it is responsible for reaping.
 
 ~~~text
 PID 1  docker-init / tini
-└── PID 7  ứng dụng hoặc script chính
-    ├── PID 11  child đang làm việc
-    └── PID 12  child khác
+└── PID 7  main application or script
+    ├── PID 11  active child
+    └── PID 12  another child
 ~~~
 
-**Giới hạn của `--init`:** Nó không sửa một ứng dụng đang deadlock; không biến tiến trình con đang chạy thành “không còn”; và không bảo đảm child mà ứng dụng còn là parent nhưng không gọi `wait()` sẽ luôn được init thu hồi ngay. Parent của một zombie vẫn cần thực hiện trách nhiệm reap của nó, hoặc child phải được reparent đúng cách.
+**Limitations of `--init`:** It does not fix a deadlocked application; it does not make living child processes disappear; and it does not guarantee that children still parented by an application that fails to call `wait()` will immediately be reaped by init. A zombie's parent must still fulfill its reaping duty, or the child must be properly reparented.
 
-Nếu ứng dụng cần giám sát nhiều dịch vụ phức tạp, nên cân nhắc **tách dịch vụ thành các container khác nhau** hoặc dùng một supervisor được thiết kế đúng cho ca đó. Đừng chạy nhiều daemon độc lập rồi chỉ dùng `tail -f /dev/null` để giữ PID 1 sống: cấu hình như vậy che giấu thất bại của tiến trình thực sự phục vụ công việc.
+If an application must supervise multiple complex services, consider **splitting services into separate containers** or using a supervisor built for that use case. Never run multiple independent daemons and keep PID 1 alive with `tail -f /dev/null`: that setup hides failures of the processes actually doing the work.
 
-## 7. Giải mã exit code: 0, 125, 126, 127, 137, 139, 143
+## 7. Decoding Exit Codes: 0, 125, 126, 127, 137, 139, 143
 
-Trên Unix/Linux, exit code do chương trình chủ động trả về thường nằm trong khoảng 0–255 khi được truyền tới shell. Theo **quy ước phổ biến**, shell biểu diễn tiến trình kết thúc bởi tín hiệu `N` bằng giá trị **128 + N**. Đây là quy ước chẩn đoán hữu ích nhưng **không phải một quy tắc chứng minh nguyên nhân chỉ từ một con số**.
+On Unix/Linux, exit codes explicitly returned by programs typically fall in the range 0–255 when reported to shells. By **common convention**, shells represent a process terminated by signal `N` as **128 + N**. This is a helpful diagnostic convention, yet **not a rule that proves root cause from a single number alone**.
 
-| Mã | Cách hiểu thường gặp | Bước xác minh |
+| Code | Common interpretation | Verification step |
 | --- | --- | --- |
-| **0** | Ứng dụng báo thành công / thoát bình thường theo quy ước. | Đối chiếu log và việc hoàn tất nhiệm vụ, nhất là service không nên tự thoát. |
-| **1** | Lỗi chung do chương trình hoặc shell báo. | Đọc log, cấu hình và thông báo lỗi ứng dụng. |
-| **2** | Thường được shell/công cụ dùng cho lỗi cú pháp, tham số hoặc cách sử dụng; ý nghĩa tùy ứng dụng. | Tìm ý nghĩa trong tài liệu/định nghĩa của lệnh. |
-| **125** | Với `docker run`, thường là lỗi từ Docker/CLI/daemon khi khởi chạy, trước khi lệnh container vận hành như dự định. | Xem stderr của lệnh Docker, xác minh container đã được tạo chưa. |
-| **126** | Với `docker run`, command được tìm thấy nhưng không thể thực thi (ví dụ không phải executable). | Xem permissions, kiến trúc/format binary và image. |
-| **127** | Với `docker run` hoặc shell, thường không tìm thấy executable/command. | Kiểm tra `ENTRYPOINT`, `CMD`, đường dẫn và nội dung image. |
-| **134** | Thường liên quan `SIGABRT` (128 + 6), hoặc chương trình chủ động trả mã đó. | Xem crash dump/runtime log và signal nếu có. |
-| **137** | Thường là `SIGKILL` (128 + 9). | Phân biệt OOM, hết grace period, lệnh kill và sự kiện hạ tầng. |
-| **139** | Thường là `SIGSEGV` (128 + 11). | Xem stack trace/core dump, native library, lỗi bộ nhớ. |
-| **143** | Thường là `SIGTERM` (128 + 15), có thể là kết quả dừng có chủ đích. | Đối chiếu với lệnh stop, lịch triển khai và log shutdown. |
+| **0** | App reported success / normal exit by convention. | Cross-check logs and task completion, especially if a service shouldn't exit on its own. |
+| **1** | General error reported by program or shell. | Read logs, configuration, and application error messages. |
+| **2** | Often used by shells/tools for syntax, flag, or usage errors; app-dependent. | Look up meaning in that command's documentation/definition. |
+| **125** | With `docker run`, usually a Docker/CLI/daemon startup error before the container command runs as intended. | Check Docker command stderr; verify whether container was created. |
+| **126** | With `docker run`, command was found but could not be executed (e.g., not executable). | Check permissions, binary architecture/format, and image contents. |
+| **127** | With `docker run` or shell, executable/command was not found. | Inspect `ENTRYPOINT`, `CMD`, paths, and image contents. |
+| **134** | Commonly `SIGABRT` (128 + 6), or program explicitly returned 134. | Check crash dumps/runtime logs and signals if available. |
+| **137** | Commonly `SIGKILL` (128 + 9). | Distinguish OOM, grace period expiration, kill commands, and infrastructure events. |
+| **139** | Commonly `SIGSEGV` (128 + 11). | Inspect stack traces/core dumps, native libraries, memory faults. |
+| **143** | Commonly `SIGTERM` (128 + 15); may be an intentional stop. | Correlate with stop commands, deploy schedule, and shutdown logs. |
 
-### 7.1. Phân biệt mã của CLI và mã của container
+### 7.1. Distinguishing CLI Exit Codes from Container Exit Codes
 
-Lệnh `docker run` có thể trả **125, 126, 127** do vấn đề khởi động. Một chương trình bên trong container cũng **có thể tự `exit 125`**; vì vậy khi điều tra cần biết con số đang lấy từ:
+`docker run` can return **125, 126, 127** due to launch issues. A program inside a container **can also explicitly call `exit 125`**; therefore, when investigating, track where the number came from:
 
-- **Exit status của câu lệnh CLI** trong terminal/CI, chẳng hạn `$?` sau `docker run`.
-- **`State.ExitCode` của container đã được tạo** mà Docker daemon ghi nhận.
-- **Mã thoát của một lệnh chạy bằng `docker exec`**, không nhất thiết là mã thoát của PID 1.
+- **Exit status of the CLI command** in the terminal/CI, such as `$?` after `docker run`.
+- **`State.ExitCode` of the created container** recorded by the Docker daemon.
+- **Exit code of a command run via `docker exec`**, which is not necessarily PID 1's exit code.
 
-Một lần `docker run` thất bại trước khi container được tạo có thể không để lại đối tượng để `docker inspect`. Đừng cố diễn giải nó như container đã chạy rồi crash.
+A `docker run` that fails before creating a container may leave no object for `docker inspect`. Do not interpret that as a container that ran and crashed.
 
-### 7.2. 137 không đồng nghĩa chắc chắn OOM
+### 7.2. 137 Does Not Definitely Mean OOM
 
-Ví dụ có thể dẫn đến 137:
+Causes that can produce 137 include:
 
-1. Container vượt giới hạn bộ nhớ và kernel chọn kill tiến trình.
-2. `docker stop` gửi SIGTERM nhưng ứng dụng không thoát đúng hạn; Docker dùng SIGKILL.
-3. Operator hoặc một thành phần khác gửi SIGKILL.
-4. Hạ tầng/runtime kết thúc tiến trình theo cách dẫn tới cùng kết quả.
+1. Container exceeded memory limits and the kernel killed the process.
+2. `docker stop` sent SIGTERM, the app failed to exit on time, and Docker sent SIGKILL.
+3. An operator or external component sent SIGKILL.
+4. Infrastructure/runtime terminated the process in a way producing the same result.
 
-Để xác minh, đọc đồng thời:
+To verify, read all three together:
 
 ~~~bash
 docker inspect --format \
   'Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} Started={{.State.StartedAt}} Finished={{.State.FinishedAt}}' \
-  ten-container
+  container-name
 
-docker logs --timestamps --tail 100 ten-container
-docker events --since 15m --filter type=container --filter container=ten-container
+docker logs --timestamps --tail 100 container-name
+docker events --since 15m --filter type=container --filter container=container-name
 ~~~
 
-`docker events` là luồng theo dõi; sau khi xem đủ, nhấn **Ctrl+C**. Nếu `OOMKilled=true` thì Docker đã ghi nhận OOM kill. Nếu `OOMKilled=false`, mã 137 vẫn có thể xuất phát từ timeout hoặc SIGKILL trực tiếp; cần đối chiếu log kernel, events của runtime và hệ thống giám sát. Không mặc định tăng RAM chỉ vì thấy 137.
+`docker events` streams continuously; press **Ctrl+C** once you have seen enough. If `OOMKilled=true`, Docker recorded an OOM kill. If `OOMKilled=false`, code 137 can still result from a stop timeout or direct SIGKILL; cross-check kernel logs, runtime events, and monitoring systems. Never blindly raise RAM merely upon seeing 137.
 
-### 7.3. 143 có thể là shutdown dự kiến
+### 7.3. 143 Can Be an Expected Shutdown
 
-Một ứng dụng chưa tự xử lý SIGTERM có thể kết thúc do tác động mặc định của tín hiệu và để lại mã 143 theo quy ước shell/runtime. Đây có thể xảy ra **trong một đợt triển khai có chủ đích**, không tự động là lỗi.
+An application that does not catch SIGTERM itself may terminate from the signal's default action and leave code 143 under shell/runtime conventions. This can happen **during an intentional rollout**, and is not automatically an error.
 
-Ngược lại, ứng dụng bắt SIGTERM, flush state thành công rồi `exit(0)` có thể báo mã 0. Vì thế **đừng đặt yêu cầu “mọi container đều phải exit 0 khi stop” mà không xét loại workload và hợp đồng shutdown của ứng dụng**.
+Conversely, an application that catches SIGTERM, flushes state cleanly, and calls `exit(0)` can report code 0. Thus, **never enforce a blanket rule that "every container must exit 0 on stop"** without considering workload type and the application's shutdown contract.
 
-## 8. Quy trình chẩn đoán có bằng chứng
+## 8. Evidence-Based Diagnostic Workflow
 
-Khi có hiện tượng “container không chịu dừng” hoặc “dịch vụ tự thoát”, dùng trình tự sau:
+When facing "container won't stop" or "service exited on its own," follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Xác minh context và container"] --> B["docker inspect: status, exit, OOM, PID"]
-    B --> C{"Container còn chạy?"}
-    C -->|Có| D["docker top + logs<br/>PID 1, child, zombie, handler"]
-    C -->|Không| E["logs + events + cấu hình start<br/>phân biệt exit code / CLI failure"]
-    D --> F{"Nhận SIGTERM?"}
-    F -->|Không rõ| G["Kiểm tra shell wrapper, PID 1,<br/>stop signal và trạng thái paused"]
-    F -->|Có nhưng không thoát| H["Kiểm tra worker, timer, I/O,<br/>deadline và grace period"]
-    E --> I["Phân loại OOM, signal, command<br/>hoặc lỗi ứng dụng"]
-    G --> J["Điều chỉnh một nguyên nhân<br/>và kiểm thử trên staging"]
+    A["Verify context and container"] --> B["docker inspect: status, exit, OOM, PID"]
+    B --> C{"Is container still running?"}
+    C -->|Yes| D["docker top + logs<br/>PID 1, children, zombies, handler"]
+    C -->|No| E["logs + events + start config<br/>distinguish exit code / CLI failure"]
+    D --> F{"Received SIGTERM?"}
+    F -->|Unclear| G["Check shell wrapper, PID 1,<br/>stop signal, and paused state"]
+    F -->|Yes but won't exit| H["Check workers, timers, I/O,<br/>deadlines, and grace period"]
+    E --> I["Classify OOM, signal, command,<br/>or app error"]
+    G --> J["Fix one cause<br/>and test on staging"]
     H --> J
     I --> J
 ~~~
 
-### Bước 1 — Xác định sự kiện và phạm vi
+### Step 1 — Identify the Event and Scope
 
-Ghi tên container/ID, Docker context, hostname của Docker Engine, thời điểm bắt đầu/kết thúc, tác vụ deploy/healthcheck gần nhất. Khi có nhiều instance, xác định instance nào bị lỗi và instance nào đang phục vụ traffic.
+Record the container name/ID, Docker context, Docker Engine hostname, start/finish timestamps, and most recent deploy/healthcheck activity. When running multiple instances, pinpoint which instance failed and which are still serving traffic.
 
-### Bước 2 — Thu thập trạng thái trước khi thay đổi
-
-~~~bash
-docker ps -a --no-trunc --filter name=ten-container
-docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} PID={{.State.Pid}}' ten-container
-docker inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}} StopSignal={{.Config.StopSignal}}' ten-container
-docker logs --timestamps --tail 200 ten-container
-~~~
-
-Nếu lệnh `docker logs` trả ít thông tin, kiểm tra logging driver và nơi ứng dụng thực sự ghi log. Nó chủ yếu hiển thị stdout/stderr được Docker thu thập theo driver hỗ trợ; log ghi riêng vào file bên trong container có thể không xuất hiện.
-
-### Bước 3 — Kiểm tra cây tiến trình khi còn chạy
+### Step 2 — Collect State Before Changing Anything
 
 ~~~bash
-docker top ten-container
+docker ps -a --no-trunc --filter name=container-name
+docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}} PID={{.State.Pid}}' container-name
+docker inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}} StopSignal={{.Config.StopSignal}}' container-name
+docker logs --timestamps --tail 200 container-name
 ~~~
 
-Tìm shell làm PID 1, tiến trình con không thuộc supervisor mong đợi, zombie, số lượng worker tăng liên tục, trạng thái `D` hoặc chuỗi parent/child bất thường.
+If `docker logs` returns little data, check the logging driver and where the application actually writes logs. It mainly displays stdout/stderr captured by Docker per supported logging drivers; logs written solely to files inside the container may not appear.
 
-### Bước 4 — Ghép timeline với sự kiện
+### Step 3 — Inspect the Process Tree While Still Running
 
 ~~~bash
-docker events --since 30m --filter type=container --filter container=ten-container
+docker top container-name
 ~~~
 
-Đọc sự kiện như `start`, `die`, `kill`, `oom`, `restart` khi có. Dòng sự kiện tồn tại hay không phụ thuộc khoảng thời gian và những gì daemon còn ghi nhận; thiếu event không đủ để phủ nhận một sự cố.
+Look for a shell as PID 1, unexpected child processes outside a supervisor, zombies, steadily growing worker counts, `D` state processes, or abnormal parent/child chains.
 
-### Bước 5 — Khoanh đúng nguyên nhân và thử sửa có kiểm soát
+### Step 4 — Correlate Timeline with Events
 
-- Nếu **PID 1 là shell wrapper**: xem cách khởi chạy, ưu tiên `exec` hoặc handler forward đúng.
-- Nếu **nhiều zombie**: xem parent nào chưa reap, dùng init/subreaper nếu phù hợp và sửa logic quản lý process.
-- Nếu **137 + OOM evidence**: kiểm tra memory limit, memory metrics, nguyên nhân tăng tiêu thụ.
-- Nếu **137 + stop timeout**: tối ưu shutdown handler, kiểm tra timeout các dependency, cân chỉnh grace period có cơ sở.
-- Nếu **127 hoặc 126**: xác minh binary, permissions, working directory và platform/architecture của image.
-- Nếu **139/134**: thu thập crash dump/stack trace theo chính sách, xem native code hoặc runtime.
+~~~bash
+docker events --since 30m --filter type=container --filter container=container-name
+~~~
 
-Chỉ restart/redeploy khi đã biết cần làm gì và đã lưu bằng chứng đủ để xử lý nguyên nhân về sau.
+Look for events such as `start`, `die`, `kill`, `oom`, and `restart` where present. Whether events appear depends on the time window and daemon retention; absence of an event does not disprove an incident.
 
-## 9. Thực hành A: tín hiệu được xử lý và container thoát sạch
+### Step 5 — Narrow Down Root Cause and Apply Controlled Fixes
 
-Bài thực hành dưới đây dùng image `alpine:3.21` trong **Docker Engine Linux**, không yêu cầu source code bên ngoài. Ví dụ là cú pháp Bash/Zsh; trên PowerShell có thể nhập mỗi lệnh trên một dòng như đã viết. Chỉ chạy trên môi trường thực hành do bạn quản lý.
+- If **PID 1 is a shell wrapper**: inspect launch syntax; prefer `exec` or proper forwarding handlers.
+- If **many zombies exist**: identify which parent failed to reap, use init/subreaper where suitable, and fix process-management logic.
+- If **137 + OOM evidence**: inspect memory limits, memory metrics, and causes of increased usage.
+- If **137 + stop timeout**: optimize shutdown handlers, inspect dependency timeouts, and calibrate the grace period with evidence.
+- If **127 or 126**: verify binary, permissions, working directory, and image platform/architecture.
+- If **139/134**: gather crash dumps/stack traces per policy and inspect native code or runtime.
 
-### Tạo container có trap SIGTERM
+Restart or redeploy only once you know what needs fixing and have preserved enough evidence to address the root cause later.
+
+## 9. Lab A: Signal Handled and Container Exits Cleanly
+
+The lab below uses `alpine:3.21` on **Linux Docker Engine** and requires no external source code. Examples use Bash/Zsh syntax; in PowerShell you can enter each command on a single line as written. Run only in a lab environment you manage.
+
+### Create a Container with a SIGTERM Trap
 
 ~~~bash
 docker run -d --name sig-grace-lab --restart=no alpine:3.21 sh -c 'trap "echo received-TERM; exit 0" TERM; while :; do sleep 1 & wait $!; done'
 ~~~
 
-Giải thích:
+Explanation:
 
-- Shell là PID 1, **có đăng ký trap** cho `SIGTERM`.
-- Vòng lặp tạo `sleep` ở background và dùng `wait` để quản lý child; cách viết này cho shell cơ hội xử lý trap khi tín hiệu làm gián đoạn wait.
-- Khi nhận SIGTERM, shell in `received-TERM` và tự thoát với mã 0.
+- The shell is PID 1 and **registers a trap** for `SIGTERM`.
+- The loop launches `sleep` in the background and calls `wait` to manage the child; this lets the shell process the trap immediately when the signal interrupts `wait`.
+- Upon receiving SIGTERM, the shell prints `received-TERM` and exits with code 0.
 
-Kiểm tra rồi dừng:
+Inspect and then stop:
 
 ~~~bash
 docker top sig-grace-lab
@@ -457,23 +457,23 @@ docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} OOM={
 docker logs --tail 20 sig-grace-lab
 ~~~
 
-Kết quả thường thấy: log có `received-TERM`, container `exited`, exit code 0, `OOMKilled=false`. Thời điểm stop và lập lịch process có thể làm log khác đôi chút. Nếu muốn chạy lại lab, xóa container cũ bằng `docker rm sig-grace-lab` trước khi tạo container cùng tên.
+Typical result: logs contain `received-TERM`, container is `exited`, exit code 0, `OOMKilled=false`. Stop timing and process scheduling can cause minor log differences. To re-run the lab, remove the old container with `docker rm sig-grace-lab` before reusing the same name.
 
 ~~~bash
 docker rm sig-grace-lab
 ~~~
 
-**Bài học:** Có handler và quản lý child đúng cho phép ứng dụng thoát có kiểm soát. Khi chương trình thực sự là ứng dụng server, hãy hiện thực handler ở ngôn ngữ của ứng dụng, không dựa vào shell trap để bọc mãi mọi service.
+**Lesson:** Having a handler and proper child management allows controlled exit. For real server programs, implement handlers in the application's language rather than wrapping every service permanently in shell traps.
 
-## 10. Thực hành B: SIGTERM bị bỏ qua, kết thúc do hết hạn
+## 10. Lab B: SIGTERM Ignored, Terminated on Timeout
 
-Để tái hiện trường hợp stop bị timeout mà không phải chờ quá lâu, tạo một container **cố tình bỏ qua TERM**:
+To reproduce a stop timeout without waiting long, create a container that **intentionally ignores TERM**:
 
 ~~~bash
 docker run -d --name sig-timeout-lab --restart=no alpine:3.21 sh -c 'trap "" TERM; while :; do sleep 1; done'
 ~~~
 
-Thử dừng với thời gian chờ ngắn:
+Try stopping with a short timeout:
 
 ~~~bash
 docker stop --timeout 2 sig-timeout-lab
@@ -481,17 +481,17 @@ docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} OOM={
 docker logs --tail 20 sig-timeout-lab
 ~~~
 
-Kết quả thường gặp trên Linux: `Status=exited`, `Exit=137` và `OOM=false` do Docker phải dùng SIGKILL sau khi chờ hai giây. Đây là **ví dụ có chủ đích**, không chứng minh tất cả container exit 137 đều do stop timeout. Lịch trình và môi trường host có thể ảnh hưởng quan sát.
+Typical Linux result: `Status=exited`, `Exit=137`, and `OOM=false` because Docker had to send SIGKILL after waiting two seconds. This is a **deliberate example**, not proof that every container exiting 137 hit a stop timeout. Scheduling and host environment can affect observations.
 
 ~~~bash
 docker rm sig-timeout-lab
 ~~~
 
-**Tự suy luận:** Nếu chỉ nhìn exit code 137, bạn có thể nhầm với OOM. Việc so sánh `State.OOMKilled`, thời điểm `docker stop` và bằng chứng từ Docker events giúp phân biệt.
+**Reason it out:** Looking only at exit code 137 could mislead you into assuming OOM. Comparing `State.OOMKilled`, the `docker stop` timing, and Docker events distinguishes the two.
 
-## 11. Thực hành C: mã thoát do chương trình tự quyết định
+## 11. Lab C: Exit Code Decided by the Program Itself
 
-Chạy một lệnh cố tình thoát với mã 23, **không dùng `--rm`** để giữ metadata cho việc quan sát:
+Run a command that intentionally exits with code 23, **omitting `--rm`** to keep metadata for inspection:
 
 ~~~bash
 docker run --name sig-exit-lab alpine:3.21 sh -c 'echo leaving-with-23; exit 23'
@@ -500,22 +500,22 @@ docker logs sig-exit-lab
 docker rm sig-exit-lab
 ~~~
 
-Ở Bash, exit status của `docker run` ngay sau lệnh có thể xem bằng `echo $?`; ở PowerShell có thể xem qua `$LASTEXITCODE`. Giá trị 23 được chương trình chủ động trả về nên không có lý do suy ra SIGKILL, OOM hoặc vấn đề daemon.
+In Bash, check `docker run`'s exit status right after the command with `echo $?`; in PowerShell, check `$LASTEXITCODE`. Value 23 was returned explicitly by the program, so there is no reason to suspect SIGKILL, OOM, or a daemon issue.
 
-Để kiểm tra trường hợp command không tồn tại mà không ảnh hưởng container đang chạy:
+To test a missing command without affecting running containers:
 
 ~~~bash
-# Ví dụ dự kiến thất bại vì image Alpine không có lệnh này
+# Example expected to fail because the Alpine image lacks this command
 docker run --rm alpine:3.21 khong-co-lenh-nay
 ~~~
 
-Với `docker run`, kết quả thường là mã 127 và thông báo không tìm thấy chương trình. Khi điều tra, ghi cả **stderr của Docker CLI** vì một số lỗi khởi chạy không để lại container có thể inspect.
+With `docker run`, the result is usually code 127 and a command-not-found error. When investigating, capture **Docker CLI stderr** too, because some startup errors leave no container to inspect.
 
-## 12. Dockerfile: thiết kế ENTRYPOINT để tín hiệu tới đúng nơi
+## 12. Dockerfile: Designing ENTRYPOINT So Signals Reach the Right Place
 
-Hãy so sánh hai cách khai báo:
+Compare the two declarations:
 
-**Vấn đề thường gặp — shell form:**
+**Common pitfall — shell form:**
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -523,9 +523,9 @@ COPY app /usr/local/bin/app
 ENTRYPOINT /usr/local/bin/app
 ~~~
 
-Shell trở thành lớp trung gian; nếu không có logic forward signal, ứng dụng có thể không được yêu cầu shutdown đúng cách.
+The shell becomes an intermediate layer; without signal-forwarding logic, the application may never be asked to shut down cleanly.
 
-**Khuyến nghị — exec form:**
+**Recommendation — exec form:**
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -534,9 +534,9 @@ ENTRYPOINT ["/usr/local/bin/app"]
 STOPSIGNAL SIGTERM
 ~~~
 
-Tiến trình `app` là tiến trình chính và cần cài handler SIGTERM/cleanup phù hợp. `STOPSIGNAL` chỉ ghi rõ tín hiệu dùng để stop, không tự viết logic xử lý tín hiệu cho ứng dụng.
+The `app` process is the main process and must install an appropriate SIGTERM/cleanup handler. `STOPSIGNAL` only specifies the stop signal; it does not write signal-handling logic for the app.
 
-Khi cần entrypoint script:
+When an entrypoint script is required:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -546,23 +546,23 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-Nội dung `entrypoint.sh` minh họa:
+Illustrative `entrypoint.sh`:
 
 ~~~sh
 #!/bin/sh
 set -e
 
 echo "Preparing runtime..."
-# Thêm bước chuẩn bị thực sự cần thiết tại đây.
+# Add genuinely necessary preparation steps here.
 
 exec /usr/local/bin/app "$@"
 ~~~
 
-`exec` thay thế shell bằng ứng dụng nên không để lại một shell wrapper không xử lý signal giữa Docker và app. **Các file app, script trong ví dụ là giả định**; cần có binary hợp lệ, permissions thực thi và kiến trúc phù hợp trước khi build.
+`exec` replaces the shell with the application so no non-forwarding shell wrapper sits between Docker and the app. **The app and script files here are hypothetical**; ensure a valid binary, executable permissions, and matching architecture before building.
 
-## 13. Docker Compose: cấu hình init, stop signal và grace period
+## 13. Docker Compose: Configuring Init, Stop Signal, and Grace Period
 
-Compose cho phép khai báo các tùy chọn liên quan vòng đời tiến trình:
+Compose lets you declare process-lifecycle options:
 
 ~~~yaml
 services:
@@ -583,16 +583,16 @@ services:
     restart: "no"
 ~~~
 
-Giải thích:
+Explanation:
 
-- `init: true` đặt init nhỏ làm tiến trình chính để forward signal và reap những child nó có trách nhiệm thu hồi.
-- `command` là một danh sách tham số rõ ràng; shell được gọi có chủ đích để chạy ví dụ.
-- `$$!` là cách **escape dấu `$` trong Compose**, để shell bên trong container nhận đúng `$!` (PID của background job gần nhất) sau khi Compose xử lý biến.
-- `stop_signal: SIGTERM` đặt tín hiệu dừng khi gọi Compose stop/down theo hành vi backend.
-- `stop_grace_period: 20s` yêu cầu Compose chờ tối đa khoảng 20 giây để container thoát trước khi ép dừng.
-- `restart: "no"` giữ lab không tự chạy lại, thuận tiện quan sát exit status.
+- `init: true` places a tiny init as the main process to forward signals and reap children it is responsible for reaping.
+- `command` is an explicit argument list; the shell is invoked deliberately to run this example.
+- `$$!` **escapes `$` in Compose**, so the in-container shell receives literal `$!` (PID of the most recent background job) after Compose variable interpolation.
+- `stop_signal: SIGTERM` sets the stop signal when calling Compose stop/down per backend behavior.
+- `stop_grace_period: 20s` tells Compose to wait up to about 20 seconds for the container to exit before forcing termination.
+- `restart: "no"` prevents the lab container from auto-restarting, making exit status easier to observe.
 
-Với file `compose.yaml` đã lưu trong một thư mục thực hành, các lệnh là:
+With `compose.yaml` saved in a practice directory, run:
 
 ~~~bash
 docker compose -f compose.yaml config
@@ -604,104 +604,104 @@ docker compose -f compose.yaml ps -a
 docker compose -f compose.yaml down
 ~~~
 
-**Chọn đúng project và context** trước khi gọi `stop` hoặc `down`. Nếu cần dùng staging, viết rõ `docker --context team-staging compose -f compose.yaml ...` cho từng lệnh và chỉ thực hiện khi đã xác minh daemon đích.
+**Select the right project and context** before calling `stop` or `down`. If targeting staging, explicitly write `docker --context team-staging compose -f compose.yaml ...` for each command and run it only after verifying the target daemon.
 
-### Restart policy có thể che dấu crash
+### Restart Policies Can Mask Crashes
 
-Nếu đặt `restart: always` hoặc `restart: on-failure`, một container thoát có thể được daemon khởi động lại theo policy. Khi chỉ xem `docker ps`, bạn có thể thấy container đang `running` mà bỏ lỡ các lần crash gần đây.
+If `restart: always` or `restart: on-failure` is set, an exited container can be restarted automatically by the daemon per policy. Looking only at `docker ps`, you might see `running` and miss recent crashes.
 
-Hãy kiểm tra thêm:
+Inspect further:
 
 ~~~bash
-docker inspect --format 'RestartCount={{.RestartCount}} Status={{.State.Status}} Exit={{.State.ExitCode}}' ten-container
-docker logs --timestamps --tail 100 ten-container
+docker inspect --format 'RestartCount={{.RestartCount}} Status={{.State.Status}} Exit={{.State.ExitCode}}' container-name
+docker logs --timestamps --tail 100 container-name
 ~~~
 
-Giá trị exit code trên một container đã chạy lại phản ánh **trạng thái hiện tại/lần dừng được lưu**, không phải lịch sử đầy đủ tất cả lần restart. Sử dụng metrics, logs và Docker events để dựng chuỗi sự kiện. Một service có `healthcheck` báo `unhealthy` cũng không tự được Docker Engine độc lập restart chỉ vì unhealthy, trừ khi có thành phần điều phối/chính sách khác thực hiện.
+The exit code on a restarted container reflects **the current/last stored stop state**, not the full history of every restart. Use metrics, logs, and Docker events to reconstruct the timeline. A service whose `healthcheck` reports `unhealthy` is also not automatically restarted by standalone Docker Engine solely for being unhealthy, unless another orchestrator or policy triggers it.
 
-## 14. Bảng quyết định theo triệu chứng
+## 14. Symptom-Based Decision Table
 
-| Hiện tượng | Giả thuyết đầu tiên cần kiểm tra | Bằng chứng | Cách khắc phục hướng tới nguyên nhân |
+| Symptom | First hypothesis to test | Evidence | Root-cause fix |
 | --- | --- | --- | --- |
-| `docker stop` luôn chờ hết timeout | PID 1 không xử lý/forward TERM hoặc app shutdown bị kẹt. | `docker top`, `Entrypoint`/`Cmd`, thời gian `stop`, log handler. | Dùng exec form, thêm handler và deadline cho shutdown, xem lại grace period. |
-| Container có hàng trăm `<defunct>` | Parent không gọi `wait()` để reap child. | `docker top ... stat` với nhiều `Z`, quan hệ PPID. | Sửa quản lý child, dùng init/subreaper khi phù hợp. |
-| Ứng dụng server còn child nhưng container exited | PID 1 kết thúc; container phụ thuộc tiến trình chính. | `State.Status`/`ExitCode`, process tree trước khi thoát, log. | Giữ server làm tiến trình chính; supervisor đúng hoặc tách service. |
-| Exit 137 cùng `OOMKilled=true` | Cgroup memory limit bị vượt và kernel xử lý OOM. | Memory events, memory usage/limit, logs kernel. | Sửa memory leak, giới hạn concurrency hoặc cân chỉnh memory budget. |
-| Exit 137 với `OOMKilled=false` sau `docker stop` | SIGTERM không hoàn tất; Docker gửi SIGKILL khi hết hạn. | Timeline stop/event, log, trạng thái PID 1. | Sửa handler, I/O, timeout; xác định grace period thích hợp. |
-| Exit 139 | Crash do SIGSEGV hoặc chương trình trả đúng mã 139. | Core dump, stack trace, native code/log runtime. | Debug crash, kiểm tra binary và thư viện. |
-| Exit 143 sau deploy | Tiến trình bị SIGTERM khi dừng hợp lệ. | Lịch deploy, event, log shutdown. | Xác định đây có phải kết thúc mong đợi; tránh cảnh báo sai. |
-| Exit 126 hoặc 127 khi khởi chạy | Không thực thi được hoặc không tìm thấy command. | Stderr Docker, Dockerfile `ENTRYPOINT`/`CMD`, file mode. | Sửa path, shebang, quyền execute, image/architecture. |
-| Container chạy nhưng API không phục vụ | PID 1 vẫn sống nhưng app phụ thuộc đã chết hoặc bị treo. | `docker top`, app metrics, healthcheck, port/log. | Thiết kế process supervision/healthcheck, fail fast hoặc restart đúng cơ chế. |
-| Không thể `docker exec` hoặc gửi tín hiệu | Container đã exited/paused, daemon sai, quyền thiếu. | Context, `docker ps -a`, `docker inspect`, lỗi từ CLI. | Chọn đúng daemon, xác minh trạng thái, quyền và thao tác phù hợp. |
+| `docker stop` always hits timeout | PID 1 fails to handle/forward TERM or shutdown hangs. | `docker top`, `Entrypoint`/`Cmd`, `stop` duration, handler logs. | Use exec form, add handler and shutdown deadlines, review grace period. |
+| Container has hundreds of `<defunct>` | Parent fails to call `wait()` to reap children. | `docker top ... stat` with many `Z`, PPID hierarchy. | Fix child management; use init/subreaper where suitable. |
+| Server app still had children yet container exited | PID 1 exited; container depends on main process. | `State.Status`/`ExitCode`, pre-exit process tree, logs. | Keep server as main process; proper supervisor or split services. |
+| Exit 137 with `OOMKilled=true` | Cgroup memory limit exceeded and kernel triggered OOM. | Memory events, memory usage/limit, kernel logs. | Fix memory leaks, cap concurrency, or right-size memory budget. |
+| Exit 137 with `OOMKilled=false` after `docker stop` | SIGTERM shutdown incomplete; Docker sent SIGKILL on timeout. | Stop/event timeline, logs, PID 1 state. | Fix handler, I/O, timeouts; size grace period properly. |
+| Exit 139 | Crash from SIGSEGV or program explicitly returned 139. | Core dump, stack trace, native code/runtime logs. | Debug crash, inspect binary and libraries. |
+| Exit 143 after deploy | Process terminated by SIGTERM during valid stop. | Deploy schedule, events, shutdown logs. | Confirm whether termination is expected; avoid false alerts. |
+| Exit 126 or 127 on startup | Cannot execute or command not found. | Docker stderr, Dockerfile `ENTRYPOINT`/`CMD`, file mode. | Fix path, shebang, execute permissions, image/architecture. |
+| Container running yet API not serving | PID 1 alive, yet dependent app died or hung. | `docker top`, app metrics, healthcheck, ports/logs. | Design process supervision/healthchecks; fail fast or restart properly. |
+| Cannot `docker exec` or send signals | Container exited/paused, wrong daemon, missing permissions. | Context, `docker ps -a`, `docker inspect`, CLI error. | Pick right daemon, verify state, permissions, and operation. |
 
-Không tự động áp dụng một “lệnh chữa mọi lỗi” như `docker kill -9` hoặc `docker restart` cho toàn bộ bảng. Chúng có thể làm dịch vụ tạm hoạt động lại nhưng khiến thông tin sự cố bị mất, gây gián đoạn mới hoặc làm tăng nguy cơ mất dữ liệu.
+Never blindly apply a "fix-all command" like `docker kill -9` or `docker restart` across the entire table. They may temporarily bring a service back while destroying incident evidence, causing fresh disruption, or increasing data-loss risk.
 
-## 15. Tình huống thực tế: một worker bị dừng cưỡng bức mỗi lần deploy
+## 15. Real-World Scenario: A Worker Forcibly Stopped on Every Deploy
 
-Giả sử một worker xử lý hàng đợi đặt trong container. Sau mỗi lần deploy, log dừng đột ngột, Docker ghi `Exit=137`, worker mới lên nhưng một số tác vụ bị xử lý lại.
+Suppose a containerized queue worker exhibits abrupt log cutoffs on every deployment, Docker records `Exit=137`, a new worker comes up, and some tasks get processed twice.
 
-**Quan sát đã có:**
+**Existing observations:**
 
-1. Pipeline gọi `docker compose stop worker` trước khi cập nhật image.
-2. `docker inspect` cho thấy `OOMKilled=false`, thời điểm exit trùng với đợt deploy.
-3. `docker top` trước khi dừng cho thấy PID 1 là shell, ứng dụng worker là PID con.
-4. Trong log của worker không có dòng “received SIGTERM” hay “finish current job”.
-5. Lệnh stop chờ đúng khoảng grace period rồi container kết thúc.
+1. Pipeline runs `docker compose stop worker` before updating the image.
+2. `docker inspect` shows `OOMKilled=false`, and exit timing matches the deployment.
+3. `docker top` before stopping shows PID 1 is a shell and the worker app is a child PID.
+4. Worker logs lack "received SIGTERM" or "finish current job."
+5. The stop command waits the exact grace period before the container terminates.
 
-Từ các bằng chứng này, giả thuyết ưu tiên là **PID 1 shell không forward tín hiệu tới worker**, hoặc worker đã nhận nhưng không kịp hoàn thành shutdown. Cần xem Dockerfile/entrypoint và thử trên staging bằng công việc có deadline đã biết.
+From this evidence, the primary hypothesis is **PID 1 shell is not forwarding the signal to the worker**, or the worker received it yet failed to complete shutdown in time. Inspect the Dockerfile/entrypoint and test in staging with a task of known duration.
 
-**Thiết kế sửa đổi có thể kiểm thử:**
+**Testable remediation design:**
 
-- Chạy ứng dụng worker trực tiếp bằng exec form hoặc `exec` ở cuối entrypoint script.
-- Worker nhận SIGTERM, ngừng nhận tác vụ mới, đánh dấu shutdown, chờ task đang xử lý trong giới hạn có kiểm soát.
-- Cấu hình `stop_grace_period` phù hợp với deadline tối đa của task và hệ thống điều phối.
-- Thiết kế task idempotent để khởi chạy lại không gây ghi trùng khi có crash hoặc buộc kill.
-- Quan sát log handler, latency dừng, exit code và event sau đợt deploy thử nghiệm.
+- Run the worker application directly via exec form or `exec` at the end of the entrypoint script.
+- On SIGTERM, worker stops accepting new tasks, sets shutdown state, and waits for active tasks within a controlled deadline.
+- Set `stop_grace_period` to match the maximum task deadline and orchestrator constraints.
+- Make tasks idempotent so restarts do not cause duplicate writes after a crash or forced kill.
+- Verify handler logs, stop latency, exit codes, and events after a test deployment.
 
-**Không thể kết luận** từ mã 137 riêng lẻ rằng máy thiếu RAM hoặc Docker Engine bị lỗi. Timeline và cây tiến trình đưa ra hướng kiểm chứng có giá trị hơn.
+**You cannot conclude** from code 137 alone that the host ran out of RAM or Docker Engine broke. Timelines and the process tree point toward a far more valuable verification path.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** `docker stop` đã gửi SIGTERM cho PID 1, nhưng ứng dụng Node.js là child của một shell. Vì sao Node.js có thể không nhận SIGTERM?
+**Question 1.** `docker stop` sent SIGTERM to PID 1, yet a Node.js app is a child of a shell. Why might Node.js miss SIGTERM?
 
-*Gợi ý đáp án:* Docker nhắm tới tiến trình chính/PID 1. Shell không mặc nhiên forward tín hiệu tới child. Dùng exec form, `exec` trong entrypoint hoặc viết forward logic phù hợp.
+*Suggested answer:* Docker targets the main process / PID 1. Shells do not automatically forward signals to children. Use exec form, `exec` in the entrypoint, or write proper forwarding logic.
 
-**Câu 2.** Trên Linux, thấy nhiều tiến trình `Z` nhưng CPU chúng gần 0. Đó có phải bằng chứng chương trình vẫn chạy ngầm không?
+**Question 2.** On Linux, many `Z` processes appear with near-zero CPU. Is that proof that programs are still running secretly in the background?
 
-*Gợi ý đáp án:* Không. `Z` nghĩa là tiến trình đã kết thúc nhưng parent chưa thu hồi trạng thái. Cần tìm parent và cơ chế `wait()`.
+*Suggested answer:* No. `Z` means the process already terminated, yet its parent has not reaped its status. Locate the parent and fix `wait()`.
 
-**Câu 3.** `ExitCode=137` và `OOMKilled=false`. Có thể kết luận chắc chắn daemon đã dùng SIGKILL sau stop timeout không?
+**Question 3.** `ExitCode=137` and `OOMKilled=false`. Can you conclude with certainty that the daemon sent SIGKILL after a stop timeout?
 
-*Gợi ý đáp án:* Chưa. Cần đối chiếu lệnh stop, Docker events và các tác nhân có thể gửi SIGKILL khác. `OOMKilled=false` chỉ làm giảm khả năng một số dạng OOM được Docker ghi nhận.
+*Suggested answer:* Not yet. Cross-check stop commands, Docker events, and other actors capable of sending SIGKILL. `OOMKilled=false` only reduces the likelihood of Docker-recorded OOM variants.
 
-**Câu 4.** Một container sử dụng `--init`, nhưng ứng dụng vẫn deadlock khi shutdown. `--init` có chữa được không?
+**Question 4.** A container uses `--init`, yet the app still deadlocks on shutdown. Can `--init` fix that?
 
-*Gợi ý đáp án:* Không. Init nhỏ giúp forward signal và reap các child phù hợp; nó không sửa deadlock hoặc logic shutdown của ứng dụng.
+*Suggested answer:* No. A tiny init forwards signals and reaps eligible children; it cannot resolve application deadlocks or shutdown logic bugs.
 
-**Câu 5.** Vì sao `docker run ... missing-command` thường trả 127 nhưng `docker run ... sh -c 'exit 127'` cũng có thể trả 127?
+**Question 5.** Why does `docker run ... missing-command` typically return 127, while `docker run ... sh -c 'exit 127'` can also return 127?
 
-*Gợi ý đáp án:* Cùng một mã có thể xuất phát từ lỗi khởi chạy hoặc chương trình chủ động thoát. Cần nhìn stderr, thông tin container tồn tại và `State.ExitCode`, không chỉ nhìn con số.
+*Suggested answer:* The same code can stem from a launch error or a program explicitly exiting with that code. Check stderr, whether a container exists, and `State.ExitCode` rather than just the number.
 
-**Câu 6.** Worker chạy lại liên tục nhưng `docker ps` luôn thấy trạng thái `running`. Bạn xem gì tiếp theo?
+**Question 6.** A worker restarts repeatedly, yet `docker ps` always shows `running`. What do you check next?
 
-*Gợi ý đáp án:* Kiểm tra restart policy, `RestartCount`, log theo timestamp, Docker events và các số đo sẵn có; trạng thái running là ảnh chụp tại thời điểm đọc.
+*Suggested answer:* Check restart policy, `RestartCount`, timestamped logs, Docker events, and available metrics; `running` is merely a snapshot at read time.
 
-**Câu 7.** Vì sao không nên dùng `docker pause` để kiểm tra một ứng dụng có xử lý SIGTERM đúng hay không?
+**Question 7.** Why is `docker pause` unsuitable for testing whether an app handles SIGTERM properly?
 
-*Gợi ý đáp án:* Pause dùng freezer cgroup để đình chỉ tiến trình; ứng dụng không được thực thi handler trong khoảng đóng băng. Muốn kiểm tra shutdown phải gửi stop signal trong điều kiện vận hành có thể kiểm soát.
+*Suggested answer:* Pause uses the cgroup freezer to suspend execution; the app cannot run handlers while frozen. To test shutdown, send the stop signal under controlled operational conditions.
 
-## 17. Tổng kết để áp dụng khi vận hành
+## 17. Operational Summary
 
-Mỗi lần chẩn đoán vấn đề tiến trình Docker, hãy tách ba tầng: **PID 1 và cây tiến trình**, **cơ chế gửi/nhận tín hiệu**, **mã thoát và trình tự sự kiện**. Orphan khác zombie; PID 1 không tự đảm bảo forward/reap; `docker stop` khác `docker kill`; và mã 137 không tự chứng minh OOM.
+Whenever diagnosing a Docker process issue, separate three layers: **PID 1 and the process tree**, **signal delivery and receipt**, and **exit codes and event timelines**. Orphans differ from zombies; PID 1 does not automatically guarantee forwarding/reaping; `docker stop` differs from `docker kill`; and code 137 does not automatically prove OOM.
 
-Thiết kế đúng cần ứng dụng xử lý SIGTERM, khởi chạy bằng exec form hoặc entrypoint có `exec`, dùng `--init` khi cần quản lý child, thiết lập grace period có cơ sở và theo dõi sự cố qua `inspect`, `top`, `logs`, `events`. Những nguyên tắc này giúp deploy bằng Dockerfile và Compose ổn định hơn, xử lý lỗi có bằng chứng và giảm dừng cưỡng bức trong hệ thống production.
+Proper design requires the application to handle SIGTERM, launch via exec form or an entrypoint with `exec`, use `--init` when child management calls for it, configure an evidence-backed grace period, and investigate issues via `inspect`, `top`, `logs`, and `events`. These principles make Dockerfile and Compose deployments more reliable, ground debugging in evidence, and reduce forced terminations in production.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, timeout và SIGKILL sau grace period.
-- [Docker Docs — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): gửi tín hiệu cho tiến trình chính của container.
-- [Docker Docs — Run multiple processes in a container](https://docs.docker.com/engine/containers/multi-service_container/): trách nhiệm của tiến trình chính, init và quản lý child.
-- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): exit status 125/126/127, `--init` và stop options.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): exec form, shell form, `ENTRYPOINT` và `STOPSIGNAL`.
-- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): `init`, `stop_signal` và `stop_grace_period`.
-- [Docker Docs — docker container top](https://docs.docker.com/reference/cli/docker/container/top/) và [docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): quan sát tiến trình và trạng thái container.
+- [Docker Docs — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, timeout, and SIGKILL after grace period.
+- [Docker Docs — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): sending signals to the container's main process.
+- [Docker Docs — Run multiple processes in a container](https://docs.docker.com/engine/containers/multi-service_container/): main process duties, init, and child management.
+- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): exit status 125/126/127, `--init`, and stop options.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): exec form, shell form, `ENTRYPOINT`, and `STOPSIGNAL`.
+- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): `init`, `stop_signal`, and `stop_grace_period`.
+- [Docker Docs — docker container top](https://docs.docker.com/reference/cli/docker/container/top/) and [docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): inspecting container processes and state.

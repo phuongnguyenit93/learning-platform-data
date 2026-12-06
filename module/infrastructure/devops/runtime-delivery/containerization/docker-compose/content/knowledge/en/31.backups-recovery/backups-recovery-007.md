@@ -1,77 +1,77 @@
-# Xử lý xóa nhầm volume, đổi tên project hoặc mount sai đường dẫn trong Docker Compose
+# Handling Accidental Volume Deletion, Project Renaming, or Wrong Mount Paths in Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng Docker Compose đang hoạt động có thể bỗng trả dữ liệu rỗng sau khi triển khai, trong khi container và healthcheck vẫn báo `running` hoặc `healthy`. Có ít nhất ba tình huống dễ bị nhầm với nhau: **volume thật sự bị xóa**, **project name đổi làm Compose dùng một volume khác**, hoặc **bind mount sai đường dẫn che khuất dữ liệu vẫn còn**. Hành động xử lý khác nhau đáng kể. Nếu chưa chẩn đoán mà chạy `docker compose down -v`, `docker volume prune` hoặc seed lại database, bạn có thể biến một sự cố cấu hình có thể sửa nhanh thành mất dữ liệu thật.
+A running Docker Compose application can suddenly return empty data after a deployment while containers and healthchecks still report `running` or `healthy`. At least three distinct scenarios are frequently confused: **the volume was genuinely deleted**, **changing the project name caused Compose to use a different volume**, or **a wrong bind mount path shadowed data that still exists**. The correct response differs dramatically. Running `docker compose down -v`, `docker volume prune`, or re-seeding the database before diagnosing can turn a quick configuration fix into real data loss.
 
-Bài thuộc chương **Sao lưu và phục hồi** của module `DEVOPS_DOCKER_COMPOSE`. Nội dung phục vụ mục tiêu dùng Compose khai báo và vận hành stack nhiều container có service, network, volume, biến môi trường và healthcheck, đồng thời thiết lập các thao tác backup, restore và xử lý sự cố trên host phát triển, kiểm thử hoặc vận hành.
+This lesson belongs to the **Backups and Recovery** chapter of the `DEVOPS_DOCKER_COMPOSE` module. It supports declaring and operating multi-container Compose stacks with services, networks, volumes, environment variables, and healthchecks, while establishing backup, restore, and incident-response practices on development, testing, or production hosts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt named volume, anonymous volume, bind mount và external volume; biết chính xác dữ liệu thuộc **Docker daemon host** nào.
-2. Phân loại “dữ liệu biến mất” thành **dữ liệu bị hủy**, **đang nhìn nhầm volume/project/daemon**, **mount sai đè lên thư mục**, hoặc **ứng dụng mở sai database/path**.
-3. Áp dụng quy trình phản ứng ban đầu **dừng ghi, giữ bằng chứng, không tạo/xóa thêm tài nguyên**, rồi kiểm tra Compose project, file cấu hình, mount thực tế và volume còn tồn tại.
-4. Hiểu ảnh hưởng của `-p`, `COMPOSE_PROJECT_NAME`, top-level `name`, working directory và các thuộc tính `volumes.<key>.name`/`external`.
-5. Dùng `docker compose config`, `ps -a`, `docker inspect` (phần `Mounts`), `docker volume ls` và `docker volume inspect` để truy vết volume đúng mà không dựa vào tên đoán.
-6. Dựng lab gồm **Nginx web**, **Alpine seed** và **Alpine verify** có named volume chứa dấu vết dữ liệu, mount read-only và healthcheck. Lab chỉ dùng dữ liệu giả lập.
-7. Mô phỏng đổi project name khiến một volume mới rỗng xuất hiện, rồi tìm lại volume cũ mà không ghi đè dữ liệu.
-8. Mô phỏng bind mount trỏ sang thư mục trống, quan sát việc mount che dữ liệu, kiểm tra path trên daemon host và sửa model Compose.
-9. Tạo backup tar có checksum từ một volume **đã ổn định**, kiểm tra archive, rồi restore sang **volume mới** và xác minh bằng hash/dấu vết ứng dụng.
-10. Nêu giới hạn của việc chép raw filesystem khi database đang ghi; phân biệt backup nhất quán, database dump/snapshot, RPO/RTO, PITR và thử restore định kỳ.
-11. Xây dựng runbook cho sự cố đã thực sự xóa volume, không hứa Docker có “thùng rác” để undelete, biết khi nào cần backup/snapshot hoặc hỗ trợ forensics.
-12. Bảo vệ credentials, dữ liệu riêng tư, quyền Docker daemon, backup encryption/retention và không để một bài diễn tập làm hỏng dữ liệu staging/production.
+1. Distinguish named volumes, anonymous volumes, bind mounts, and external volumes, and know exactly which **Docker daemon host** owns the data.
+2. Classify “missing data” into **data destroyed**, **looking at the wrong volume/project/daemon**, **wrong mount shadowing a directory**, or **application opening the wrong database/path**.
+3. Apply an initial response workflow—**stop writes, preserve evidence, avoid creating/deleting extra resources**—then inspect the Compose project, config files, actual mounts, and remaining volumes.
+4. Understand the effects of `-p`, `COMPOSE_PROJECT_NAME`, top-level `name`, working directory, and `volumes.<key>.name`/`external`.
+5. Use `docker compose config`, `ps -a`, `docker inspect` (`.Mounts`), `docker volume ls`, and `docker volume inspect` to trace the right volume without guessing by name.
+6. Build a lab with **Nginx web**, **Alpine seed**, and **Alpine verify** featuring a named volume with marker data, read-only mounts, and healthchecks using synthetic data only.
+7. Simulate renaming a project so a fresh empty volume appears, then locate the old volume without overwriting data.
+8. Simulate a bind mount pointing to an empty folder, observe the mount shadowing data, inspect the path on the daemon host, and fix the Compose model.
+9. Create a checksummed `tar` backup from a **stabilized** volume, verify the archive, restore into a **new volume**, and verify via hashes/app markers.
+10. State the limits of copying raw filesystems while a database is writing; distinguish consistent backups, DB dumps/snapshots, RPO/RTO, PITR, and periodic restore drills.
+11. Build a runbook for cases where a volume was genuinely deleted, without claiming Docker has a “trash bin” to undelete it, and know when backups/snapshots or forensics are needed.
+12. Protect credentials, private data, Docker daemon privileges, backup encryption/retention, and prevent drills from damaging staging/production data.
 
-> **Phạm vi và an toàn:** Lab mặc định **không xóa bất kỳ volume nào**. Ví dụ backup/restore sử dụng volume dữ liệu tĩnh trong một project demo và tạo đích mới để tránh ghi đè. Không thực hiện lệnh xóa, format, prune hoặc restore vào volume production mà chưa có quyền, bản backup được xác minh và kế hoạch ứng phó. Chưa có một lệnh `docker compose up` nào tự bảo đảm khả năng khôi phục dữ liệu.
+> **Scope and safety:** By default, the lab **does not delete any volume**. Backup/restore examples use static data in a demo project and create a new target to avoid overwriting. Never run delete, format, prune, or restore commands on production volumes without authorization, verified backups, and an incident response plan. No `docker compose up` command guarantees data recoverability on its own.
 
-## 1. “Mất dữ liệu” là triệu chứng, không phải kết luận
+## 1. “Data Loss” Is a Symptom, Not a Conclusion
 
-Khi người dùng báo “cơ sở dữ liệu trống sau deploy”, chưa đủ để kết luận volume đã bị xóa. Trước tiên hỏi:
+When users report “the database is empty after deploy,” that is not enough to conclude the volume was deleted. First ask:
 
-- Ứng dụng đang chạy trên **đúng Docker context/host** không?
-- Compose đang dùng **đúng project name** không?
-- Container có mount **đúng volume/source** tại **đúng target** không?
-- Ứng dụng có đọc đúng database/schema/path không?
-- Dữ liệu **vẫn ở volume cũ** nhưng container mới đang mount volume khác?
-- Dữ liệu bị một bind mount trống **che khuất**, không phải xóa?
-- Volume đã bị remove/prune thật, hay database tự reset vì init script/migration?
-- Có backup/snapshot/PITR được **kiểm tra restore** chưa?
+- Is the application running on the **right Docker context/host**?
+- Is Compose using the **right project name**?
+- Is the container mounting the **right volume/source** at the **right target**?
+- Is the application reading the right database/schema/path?
+- Is the data **still in the old volume** while the new container mounts a different volume?
+- Is the data **shadowed by an empty bind mount**, rather than deleted?
+- Was the volume genuinely removed/pruned, or did the database reset itself via an init script/migration?
+- Is there a **restore-tested** backup/snapshot/PITR?
 
-### Bốn tình huống nhìn giống nhau
+### Four Scenarios That Look Alike
 
-| Tình huống | Dấu hiệu người dùng thấy | Dữ liệu gốc có thể ở đâu? | Hành động đầu tiên |
+| Scenario | Symptom Users See | Where Could Original Data Be? | First Action |
 |---|---|---|---|
-| Named volume bị xóa thật | Container mới khởi tạo dữ liệu trống; inspect volume cũ không thấy | Backup, snapshot storage, external provider, dữ liệu còn trong bản sao khác | **Ngừng ghi**, giữ logs/audit, kiểm tra backup. |
-| Đổi `-p`/project name | Stack chạy bình thường nhưng dùng volume mới `projectB_data` | Volume cũ `projectA_data` còn trên cùng daemon | Kiểm tra project và liệt kê/inspect volume cũ. |
-| Sai bind mount path | File/DB không hiện, hoặc Docker tạo thư mục nguồn rỗng | Named volume ban đầu hoặc đúng host directory khác | Xem `docker inspect .Mounts` và path thực tế; **không seed lại**. |
-| Sai app config/schema | Mount và volume đúng nhưng query không thấy record | Database/schema/bảng/namespace khác; query/credential có thể đổi | Kiểm tra cấu hình ứng dụng, logs và read-only query có kiểm soát. |
+| Named volume actually deleted | New container initializes empty data; inspecting old volume shows not found | Backups, storage snapshots, external providers, or another copy | **Stop writes**, preserve logs/audits, check backups. |
+| Changed `-p`/project name | Stack runs normally using new volume `projectB_data` | Old volume `projectA_data` still exists on the same daemon | Check project name and list/inspect old volumes. |
+| Wrong bind mount path | Files/DB disappear, or Docker auto-created an empty source directory | Original named volume or a different host directory | Inspect `docker inspect .Mounts` and actual paths; **do not re-seed**. |
+| Wrong app config/schema | Mount and volume match, yet queries return no records | Different database/schema/table/namespace; query or credentials changed | Inspect app config, logs, and controlled read-only queries. |
 
-Một healthcheck `200 OK` có thể chỉ kiểm tra HTTP server còn sống; nó **không chứng minh** record nghiệp vụ vẫn có. Với dữ liệu quan trọng, cần phép kiểm chứng có ngữ nghĩa: marker, số bản ghi, checksum, migration version hoặc query nghiệp vụ read-only.
+A `200 OK` healthcheck may only test that the HTTP server is alive; it **does not prove** business records exist. For critical data, run semantic checks: markers, record counts, checksums, migration versions, or read-only business queries.
 
-## 2. Luồng phản ứng đầu tiên: ưu tiên không gây thêm hại
+## 2. Initial Response Flow: Prioritize Doing No Further Harm
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện dữ liệu trống/không thấy"] --> B["Dừng job ghi, migration, seed,<br/>cleanup tự động nếu được phép"]
-    B --> C["Ghi nhận host/context, project,<br/>image, thời gian, config revision"]
+    A["Empty/missing data detected"] --> B["Stop write jobs, migrations, seeds,<br/>auto-cleanup where authorized"]
+    B --> C["Record host/context, project,<br/>image, timestamp, config revision"]
     C --> D["docker compose config / ps / inspect<br/>volume ls / volume inspect"]
-    D --> E{"Volume gốc còn trên daemon?"}
-    E -->|Có| F{"Container mount đúng source/target?"}
-    F -->|Không| G["Sai project, bind path,<br/>anonymous hoặc external mapping"]
-    F -->|Có| H["Điều tra app DB/path/schema,<br/>entrypoint và dữ liệu"]
-    E -->|Không| I["Xác định thao tác xóa, backup,<br/>snapshot/provider/PITR"]
-    G --> J["Thử phục hồi read-only<br/>hoặc trên volume mới"]
+    D --> E{"Original volume still on daemon?"}
+    E -->|Yes| F{"Container mounts right source/target?"}
+    F -->|No| G["Wrong project, bind path,<br/>anonymous, or external mapping"]
+    F -->|Yes| H["Investigate app DB/path/schema,<br/>entrypoint, and data"]
+    E -->|No| I["Identify delete action, backups,<br/>snapshots/provider/PITR"]
+    G --> J["Attempt read-only recovery<br/>or restore into a new volume"]
     H --> J
     I --> J
-    J --> K["Xác nhận tính toàn vẹn và<br/>recovery plan trước chuyển traffic"]
+    J --> K["Verify integrity and<br/>recovery plan before cutover"]
 ~~~
 
-**Ưu tiên số một: tránh ghi thêm vào nơi có thể chứa dữ liệu quan trọng.** Chẳng hạn, một service database có init script tự tạo schema khi thư mục dữ liệu rỗng. Việc vội vàng `up -d`/seed lại trên volume sai vừa tạo có thể làm lẫn dữ liệu mới và cũ, khiến quá trình phục hồi khó hơn.
+**Priority number one: avoid writing more data where critical data might reside.** For example, a database service might run an init script when its data directory is empty. Hastily running `up -d` or re-seeding onto a newly created wrong volume can mix new and old data, making recovery harder.
 
-Trong sự cố production, quyết định tạm dừng writer hoặc chuyển hệ thống sang maintenance/read-only phải theo quyền và quy trình incident response của tổ chức. Không dừng/xóa toàn bộ production stack theo một câu lệnh sao chép từ bài học.
+In production incidents, halting writers or switching the system to maintenance/read-only mode must follow organizational authorization and incident response procedures. Never stop or delete an entire production stack using a command copied from a tutorial.
 
-### Phải lưu gì trước khi thay đổi thêm?
+### What to Capture Before Making Further Changes?
 
-Một gói chứng cứ tối thiểu:
+A minimal evidence bundle:
 
 ~~~text
 incident-evidence/
@@ -86,11 +86,11 @@ incident-evidence/
 └── backup-inventory.txt
 ~~~
 
-Tên file trên mô tả **artifact vận hành**, không phải lệnh bắt buộc phải tạo trong lab. Không dump toàn bộ environment, secrets, `docker inspect` hay raw `docker compose config` vào ticket/CI public; nhiều trường có thể chứa credential và đường dẫn nhạy cảm.
+These filenames describe **operational artifacts**, not files you must create in the lab. Never dump full environments, secrets, `docker inspect`, or raw `docker compose config` into public tickets/CI; many fields contain credentials and sensitive paths.
 
-## 3. Bốn kiểu mount và vòng đời khác nhau
+## 3. Four Mount Types and Their Different Lifecycles
 
-### 3.1. Named volume do Compose quản lý
+### 3.1. Compose-Managed Named Volumes
 
 ~~~yaml
 services:
@@ -103,17 +103,17 @@ volumes:
   db_data:
 ~~~
 
-Đây là **snippet khái niệm**; image/đường dẫn database thực tế tùy engine, không copy làm stack chạy. Với project name `shopdev`, named volume thông thường được tạo theo tên dạng:
+This is a **conceptual snippet**; actual database images and paths depend on the engine—do not copy it as a runnable stack. With project name `shopdev`, a named volume is typically created as:
 
 ~~~text
 shopdev_db_data
 ~~~
 
-Khi đổi project name thành `shoptest`, Compose có thể tạo **volume khác** `shoptest_db_data`. Dữ liệu cũ không nhất thiết bị xóa; container mới chỉ không còn mount volume cũ nữa.
+When switching project name to `shoptest`, Compose can create a **different volume** `shoptest_db_data`. The old data is not automatically deleted; the new container simply no longer mounts the old volume.
 
-`docker compose down` mặc định **giữ named volume**. Còn `docker compose down -v` có thể xóa named volumes do Compose quản lý và anonymous volumes gắn với container trong project, tùy nguồn và khả năng quản lý; đây là thao tác **phá dữ liệu**, không phải cleanup vô hại.
+`docker compose down` preserves named volumes by default. By contrast, `docker compose down -v` can delete Compose-managed named volumes and anonymous volumes attached to project containers, depending on origin and ownership; it is a **data-destructive** action, not harmless cleanup.
 
-### 3.2. Anonymous volume
+### 3.2. Anonymous Volumes
 
 ~~~yaml
 services:
@@ -123,11 +123,11 @@ services:
       - /var/cache/app
 ~~~
 
-Đây là một mount volume **không có tên được khai báo rõ**. Khi container bị thay hoặc xóa, việc tìm lại anonymous volume thường khó hơn vì không có tên logic `db_data` trong mô hình. `down -v` có thể xóa anonymous volume của container; không nên dùng anonymous volume cho dữ liệu database cần quy trình restore/ownership rõ ràng.
+This is a volume mount **with no explicit declared name**. When a container is replaced or removed, relocating the anonymous volume is harder because there is no logical `db_data` name in the model. `down -v` can delete container anonymous volumes; never rely on anonymous volumes for database data requiring clear restore and ownership processes.
 
-Một số image có `VOLUME` trong Dockerfile, nên cần xem cả mount **thực tế** của container. Không chỉ nhìn Compose YAML rồi kết luận không có volume nào.
+Some images declare `VOLUME` in their Dockerfile, so you must inspect **actual** container mounts. Never read Compose YAML alone and conclude no volumes exist.
 
-### 3.3. Bind mount
+### 3.3. Bind Mounts
 
 ~~~yaml
 services:
@@ -137,11 +137,11 @@ services:
       - ./data:/app/data
 ~~~
 
-`./data` là **đường dẫn thư mục trên Docker daemon host** được Compose giải quyết theo ngữ nghĩa đường dẫn của invocation. Nó **không** phải named volume và thường **không** xuất hiện trong `docker volume ls`. Nếu source sai, ứng dụng có thể đọc nhầm thư mục rỗng.
+`./data` is a **directory path on the Docker daemon host** resolved per Compose's invocation path rules. It is **not** a named volume and typically **does not** appear in `docker volume ls`. If the source is wrong, the app may read an empty directory by mistake.
 
-Với cú pháp ngắn (và cơ chế tương thích tương ứng), Compose có thể tạo thư mục host source chưa tồn tại. Vì thế một lỗi gõ đường dẫn có thể làm xuất hiện **thư mục trống mới** thay vì báo lỗi rõ ràng.
+With short syntax (and corresponding compatibility rules), Compose may auto-create a missing host source directory. Thus a typo in a path can silently create a **new empty directory** instead of failing loudly.
 
-Với long syntax, để chặn auto-create path trong Compose version hỗ trợ:
+With long syntax, to block auto-creating paths in supporting Compose versions:
 
 ~~~yaml
 services:
@@ -154,9 +154,9 @@ services:
           create_host_path: false
 ~~~
 
-`create_host_path: false` giúp bắt lỗi **path chưa tồn tại**. Nó **không** phát hiện trường hợp path có tồn tại nhưng lại là thư mục **sai và đang rỗng**; điều đó vẫn cần kiểm chứng source path và nội dung.
+`create_host_path: false` catches **non-existent paths**. It **does not** catch a path that exists yet is the **wrong, empty directory**; you still must verify source paths and contents.
 
-### 3.4. External volume
+### 3.4. External Volumes
 
 ~~~yaml
 services:
@@ -171,61 +171,61 @@ volumes:
     name: shared-db-data
 ~~~
 
-Compose sẽ tìm volume tên `shared-db-data` đã được quản lý/khởi tạo bên ngoài project thay vì tự tạo theo tên project. Cách này hữu ích khi cần ánh xạ tường minh một volume có sẵn, nhưng có rủi ro:
+Compose looks for an existing volume named `shared-db-data` managed/created outside the project instead of generating a project-prefixed one. This is helpful for explicitly mapping an existing volume, but carries risks:
 
-- Nhiều project có thể trỏ tới **cùng dữ liệu** mà không biết.
-- Không được cho hai database processes **cùng ghi** vào một data directory không hỗ trợ multi-writer.
-- External volume không tự được Compose quản lý vòng đời giống named volume nội bộ; trách nhiệm backup/cleanup thuộc người quản lý resource.
-- Đổi `name` hoặc `external` không được xem là thao tác migrate dữ liệu.
-- Nếu volume chưa tồn tại, `external: true` thường khiến Compose báo lỗi thay vì tự tạo im lặng; đây là một lớp bảo vệ hữu ích khi mục tiêu phải dùng volume cụ thể.
+- Multiple projects may unknowingly point to **the same data**.
+- Never let two database processes **concurrently write** to a single data directory that does not support multi-writer.
+- External volumes are not automatically lifecycle-managed like internal named volumes; backup/cleanup belongs to the resource owner.
+- Changing `name` or `external` is not a data migration operation.
+- If the volume does not exist, `external: true` typically causes Compose to error rather than silently create one; that acts as a useful guardrail when targeting a specific volume.
 
-## 4. Project name và tên volume: truy vết bằng mô hình, không đoán
+## 4. Project Name and Volume Name: Trace Using the Model, Never Guess
 
-Docker Compose xác định project name từ nguồn có mức ưu tiên khác nhau, gồm cờ `-p`/`--project-name`, `COMPOSE_PROJECT_NAME`, top-level `name` hoặc tên thư mục theo quy tắc CLI. Chỉ cần một lần deploy dùng project name khác, tập container/network/volume có thể chuyển sang một namespace mới.
+Docker Compose determines project name from sources of varying precedence, including `-p`/`--project-name`, `COMPOSE_PROJECT_NAME`, top-level `name`, or directory name per CLI rules. A single deploy passing a different project name moves containers, networks, and volumes into a new namespace.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose -p labalpha up -d
 docker compose -p labbeta up -d
 ~~~
 
-Nếu model có:
+If the model declares:
 
 ~~~yaml
 volumes:
   app_data:
 ~~~
 
-tên volume Docker thường là:
+Docker volume names are typically:
 
 ~~~text
 labalpha_app_data
 labbeta_app_data
 ~~~
 
-Đây là hai volume khác nhau. **Không có thao tác copy dữ liệu tự động** giữa chúng chỉ vì service name hoặc target mount trong container giống nhau.
+These are two separate volumes. **No automatic data copy happens** between them just because the service name or container mount target matches.
 
-### Có gì không đổi theo project?
+### What Does Not Change with Project Name?
 
-| Resource | Thường scope theo project? | Điều cần kiểm tra |
+| Resource | Normally Scoped by Project? | What to Check |
 |---|---|---|
-| Compose-created named volume không có `name` cứng | Có | Tên thực tế, labels, mount target. |
-| Compose-created network mặc định/user-defined | Có | Project name, external network, aliases. |
-| Container service | Có | Compose labels/project, image ID, mounts. |
-| Host port trên cùng daemon | **Không** | Cổng có thể xung đột giữa hai project. |
-| External volume hoặc volume có `name` cứng | **Không tự động** | Nhiều project có thể cùng mount một resource. |
-| Bind mount source directory | **Không tự động** | Path trên daemon host. |
-| Docker daemon/context | **Không** | Hai Docker contexts có thể dùng host/data khác nhau. |
-| Registry/local image tag | **Không tự động** | Tag và image cache có thể dùng chung daemon. |
+| Compose-created named volume without fixed `name` | Yes | Actual name, labels, mount target. |
+| Compose-created default/user-defined network | Yes | Project name, external networks, aliases. |
+| Service container | Yes | Compose labels/project, image ID, mounts. |
+| Host port on the same daemon | **No** | Ports can collide between two projects. |
+| External volume or volume with fixed `name` | **Not automatically** | Multiple projects can mount the same resource. |
+| Bind mount source directory | **Not automatically** | Path on the daemon host. |
+| Docker daemon/context | **No** | Two Docker contexts can target different hosts/data. |
+| Registry/local image tags | **Not automatically** | Tags and image cache may share the daemon. |
 
-**Chú ý:** `volumes: app_data: name: app_fixed` sẽ bỏ prefix project đối với volume đó. Vì thế chuỗi `labalpha_app_data` chỉ là dự đoán khi **không** dùng tên tuyệt đối/external; phải dùng `docker compose config` và `docker volume inspect` để xác nhận.
+**Note:** `volumes: app_data: name: app_fixed` removes the project prefix for that volume. Hence `labalpha_app_data` is only an assumption when **not** using absolute/external names; verify with `docker compose config` and `docker volume inspect`.
 
-## 5. Chẩn đoán an toàn trước khi chạy lab hoặc phục hồi
+## 5. Safe Diagnostics Before Running the Lab or Recovering
 
-Chỉ chạy những lệnh dưới đây trên Docker daemon mà bạn **được phép quản lý**.
+Run the commands below only against a Docker daemon you are **authorized to manage**.
 
-### 5.1. Xác nhận daemon và Compose project
+### 5.1. Confirm the Daemon and Compose Project
 
 ~~~bash
 docker context show
@@ -237,9 +237,9 @@ docker compose -p labalpha -f compose.yaml config --volumes
 docker compose -p labalpha -f compose.yaml ps -a
 ~~~
 
-`config --volumes` liệt kê tên volume **logic** trong mô hình theo phiên bản CLI; cần đối chiếu với field `name`/`external` của effective model và volume metadata để tìm tên vật lý. Các lệnh trên là ví dụ, trước khi tạo lab file `compose.yaml` sẽ chưa có để validate.
+`config --volumes` lists **logical** volume names in the model per CLI version; cross-check `name`/`external` fields in the effective model and volume metadata to find the physical name. These commands are examples—before creating the lab `compose.yaml`, there is nothing yet to validate.
 
-### 5.2. Liệt kê volume trên daemon
+### 5.2. List Volumes on the Daemon
 
 ~~~bash
 docker volume ls
@@ -247,13 +247,13 @@ docker volume ls --filter label=com.docker.compose.project=labalpha
 docker volume inspect labalpha_app_data
 ~~~
 
-Docker Compose thường gắn labels cho resource do Compose quản lý. Nhưng không nên chỉ dựa vào label để khẳng định volume là của project hiện tại: external volume, volume cũ được tạo cách khác hoặc resource bị đổi quản lý có thể không mang label bạn dự đoán.
+Docker Compose normally attaches labels to Compose-managed resources. Still, do not rely solely on labels to prove a volume belongs to the current project: external volumes, legacy volumes created differently, or reassigned resources may lack expected labels.
 
-**Đừng tạo một volume mới chỉ để làm `docker volume inspect` “pass”.** Nếu tên cũ chưa được xác minh, việc tạo volume trùng/nhầm tên có thể khiến app nhìn thấy dữ liệu rỗng và che mất dấu hiệu của sự cố.
+**Never create a new volume just to make `docker volume inspect` “pass.”** If the old name is unverified, creating a matching or wrong volume can make the app see empty data and mask evidence of the incident.
 
-### 5.3. Kiểm tra chính xác mount của container
+### 5.3. Inspect Exact Container Mounts
 
-Nếu container hiện hữu:
+If the container exists:
 
 ~~~bash
 cid="$(docker compose -p labalpha -f compose.yaml ps -q web)"
@@ -265,29 +265,29 @@ if [ -n "$cid" ]; then
 fi
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường `.Mounts` | Ý nghĩa |
+| `.Mounts` Field | Meaning |
 |---|---|
-| `Type` | `volume`, `bind` hoặc kiểu mount khác. |
-| `Name` | Tên named/anonymous volume nếu có; bind mount thường không có name tương ứng. |
-| `Source` | Mountpoint host hoặc đường dẫn host bind source. |
-| `Destination` | Path mà process bên trong container nhìn thấy. |
-| `RW` | Container được mount read-write hay read-only; **không** phải ACL đầy đủ của backend storage. |
+| `Type` | `volume`, `bind`, or another mount type. |
+| `Name` | Named/anonymous volume name if any; bind mounts usually have no corresponding name. |
+| `Source` | Host mountpoint or host bind source path. |
+| `Destination` | Path visible to processes inside the container. |
+| `RW` | Whether mounted read-write or read-only in the container; **not** full backend storage ACLs. |
 
-Có thể cần `docker inspect` từ principal có quyền Docker daemon. Đừng upload toàn bộ JSON inspect vào artifact công khai; nó có thể chứa environment, labels và host paths nhạy cảm. Mẫu ở đây chỉ in mount metadata, và ngay cả metadata này cũng cần phân quyền đọc phù hợp.
+`docker inspect` requires a principal with Docker daemon permissions. Never upload full inspect JSON to public artifacts; it may reveal sensitive environment variables, labels, and host paths. The sample above prints only mount metadata, and even that needs proper access control.
 
-### 5.4. So với đường dẫn dữ liệu mà ứng dụng thực sự dùng
+### 5.4. Compare Against the Path the Application Actually Uses
 
-Ví dụ database ghi tại `/var/lib/database` nhưng volume được mount vào `/data`. Container vẫn có volume, song database có thể ghi vào **container writable layer**, khiến dữ liệu mất khi container bị recreate.
+For instance, the database writes to `/var/lib/database` while the volume is mounted at `/data`. The container has a volume, yet the database writes into the **container writable layer**, losing data when the container is recreated.
 
-Vì vậy phải đối chiếu **ba nguồn**: (1) cấu hình path của ứng dụng/image, (2) `services.<service>.volumes.target`, (3) `docker inspect .Mounts.Destination`. Một mount “có tồn tại” chưa chắc đã bảo vệ đúng data directory.
+Therefore cross-check **three sources**: (1) app/image path config, (2) `services.<service>.volumes.target`, and (3) `docker inspect .Mounts.Destination`. A mount “existing” does not guarantee it protects the real data directory.
 
-## 6. Lab an toàn: Nginx đọc dữ liệu từ named volume
+## 6. Safe Lab: Nginx Reading Static Data from a Named Volume
 
-Lab dùng dữ liệu tĩnh để mọi thao tác backup tar có thể được thực hiện trong trạng thái **không còn writer**, tránh mô phỏng một DB đang ghi mà chụp filesystem không nhất quán.
+The lab uses static data so `tar` backup steps run with **no active writer**, avoiding simulating a live writing database with an inconsistent filesystem copy.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Layout
 
 ~~~text
 compose-volume-recovery-lab/
@@ -301,7 +301,7 @@ compose-volume-recovery-lab/
 └── backups/
 ~~~
 
-Chạy ở Bash/Linux/macOS/WSL trên Docker Engine/desktop đã được cấp quyền:
+Run in Bash/Linux/macOS/WSL on an authorized Docker Engine/Desktop:
 
 ~~~bash
 mkdir -p compose-volume-recovery-lab
@@ -309,9 +309,9 @@ cd compose-volume-recovery-lab
 mkdir -p site-empty backups
 ~~~
 
-Chỉ tạo lab ở nơi không chứa dữ liệu thật. Không dùng `docker volume prune`, `down -v`, `rm -rf` hay đồng bộ file từ production vào project này.
+Only create the lab where no real data resides. Never run `docker volume prune`, `down -v`, `rm -rf`, or sync files from production into this project.
 
-`.gitignore` cho lab:
+`.gitignore` for the lab:
 
 ~~~gitignore
 backups/
@@ -320,7 +320,7 @@ site-empty/
 secrets/
 ~~~
 
-Các file `.env.alpha` và `.env.beta` chỉ có port demo, không có secrets. Với dự án thực tế, dùng secret manager và chính sách Git ignore phù hợp; **`.gitignore` không ngăn lộ những file đã từng được commit**, và không thay encryption/access control cho backup.
+`.env.alpha` and `.env.beta` contain only demo ports, no secrets. In real projects, use a secret manager and proper Git ignore policies; **`.gitignore` does not prevent leaking previously committed files**, nor does it replace backup encryption and access controls.
 
 ### 6.2. `compose.yaml`
 
@@ -356,7 +356,7 @@ services:
       - sh
       - -ec
       - |
-        # Không ghi đè một record đã tồn tại.
+        # Do not overwrite an existing record.
         if [ -e /data/record.txt ]; then
           echo "STOP: existing record must not be overwritten" >&2
           exit 8
@@ -398,17 +398,17 @@ volumes:
   app_data:
 ~~~
 
-### Vì sao thiết kế vậy?
+### Why Is It Designed This Way?
 
-- `web` chỉ **đọc** từ volume tại `/usr/share/nginx/html`, không ghi dữ liệu nghiệp vụ.
-- `seed` chỉ được kích hoạt **thủ công** qua profile `tools`, không nằm trong luồng `up web`. Nó từ chối ghi nếu `record.txt` đã tồn tại, giảm rủi ro ghi đè dữ liệu demo.
-- `verify` gắn volume read-only và kiểm tra marker, checksum của `record.txt`. Nó không tạo/ghi record mới.
-- `volume.nocopy: true` trên web ngăn việc tự chép nội dung có sẵn từ `/usr/share/nginx/html` trong image Nginx vào **named volume mới rỗng**. Nếu không có cơ chế `nocopy`, Docker có thể copy-up file index mặc định của image khi mount volume mới lần đầu, gây hiểu nhầm “web vẫn có trang” dù dữ liệu thật chưa ở đó.
-- Không service nào được mount Docker socket hoặc secrets thật. Profile `tools` chỉ là cơ chế lựa chọn service; **không phải quyền bảo mật**.
-- `network_mode: none` cho seed/verify minh họa chúng không cần giao tiếp mạng để thao tác file trên volume.
-- Không đặt `depends_on` từ web sang seed: bài cố ý phân biệt khởi tạo dữ liệu có kiểm soát với auto-init có thể che dấu một volume bị mất.
+- `web` only **reads** from the volume at `/usr/share/nginx/html`, never writing business data.
+- `seed` runs **manually** via profile `tools`, outside `up web`. It refuses to write if `record.txt` already exists, reducing the risk of overwriting demo data.
+- `verify` mounts the volume read-only and checks the marker and `record.txt` checksum. It creates/writes no new records.
+- `volume.nocopy: true` on `web` prevents Docker from copying existing `/usr/share/nginx/html` files from the Nginx image into a **fresh empty named volume**. Without `nocopy`, Docker could copy-up the image's default index page on first mount, creating the false impression that “web still has a page” even though real data is missing.
+- No service mounts the Docker socket or real secrets. Profile `tools` is only a service selector; **it is not a security permission**.
+- `network_mode: none` on `seed`/`verify` shows they need no networking to manipulate volume files.
+- No `depends_on` from `web` to `seed`: the lesson intentionally separates controlled data initialization from auto-init that could mask a missing volume.
 
-### 6.3. Hai env file cho hai project
+### 6.3. Two Env Files for Two Projects
 
 `.env.alpha`:
 
@@ -422,11 +422,11 @@ WEB_PORT=8080
 WEB_PORT=8081
 ~~~
 
-Port host **không** được project name cô lập, nên beta dùng 8081 để có thể quan sát hai stack trên cùng daemon mà không xung đột cổng.
+Host ports are **not** isolated by project name, so beta uses 8081 to observe both stacks on the same daemon without port conflict.
 
-### 6.4. Hàm gọi Compose nhất quán
+### 6.4. Consistent Compose Wrapper Functions
 
-Trong Bash session từ thư mục lab:
+In a Bash session from the lab folder:
 
 ~~~bash
 dca() {
@@ -442,9 +442,9 @@ dcb() {
 }
 ~~~
 
-Các function chỉ là shortcut để giảm khả năng dùng nhầm `-p`, env file và Compose file. Sau khi mở terminal mới, cần định nghĩa lại các function. Nếu dùng Docker context remote, phải xác minh lại **daemon và đường dẫn host** trước khi thao tác.
+These functions are shortcuts to reduce the chance of passing the wrong `-p`, env file, or Compose file. Redefine them in any new terminal session. If using a remote Docker context, re-verify the **daemon and host paths** before operating.
 
-## 7. Tạo dữ liệu gốc và xác minh trên project alpha
+## 7. Create Original Data and Verify on Project Alpha
 
 ### 7.1. Preflight
 
@@ -456,28 +456,28 @@ dca config -q
 dca config --volumes
 ~~~
 
-Khi model hợp lệ, chạy job seed **một lần** trên volume demo:
+Once the model validates, run `seed` **once** on the demo volume:
 
 ~~~bash
 dca --profile tools run --rm -T seed
 ~~~
 
-Vì project name là `labalpha` và volume logic là `app_data` không có name/external cố định, Docker Compose thường tạo:
+Because the project name is `labalpha` and the logical volume `app_data` has no fixed `name`/`external`, Docker Compose normally creates:
 
 ~~~text
 labalpha_app_data
 ~~~
 
-Đối chiếu bằng lệnh thật:
+Verify with real commands:
 
 ~~~bash
 docker volume ls --filter label=com.docker.compose.project=labalpha
 docker volume inspect labalpha_app_data
 ~~~
 
-Nếu thao tác khác đã tạo `labalpha_app_data` trước đó và có `record.txt`, seed sẽ báo STOP thay vì ghi đè. **Không xóa volume để seed lại nếu chưa biết dữ liệu trong đó là gì.**
+If an earlier run created `labalpha_app_data` with `record.txt`, `seed` stops rather than overwriting. **Never delete a volume just to re-seed without knowing what data resides inside it.**
 
-### 7.2. Khởi động web và chạy verify
+### 7.2. Start `web` and Run `verify`
 
 ~~~bash
 dca up -d web
@@ -488,16 +488,16 @@ curl -i http://127.0.0.1:8080/index.html
 dca --profile tools run --rm -T verify
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `/index.html` trả HTML có `Record DEMO-0042 from original volume`.
-- `verify` in `record.txt: OK` từ `sha256sum -c` và marker `VERIFY: ORIGINAL_MARKER_OK`.
-- `web` có healthcheck healthy sau khi HTTP endpoint đúng.
-- `seed`/`verify` là one-shot container dùng `--rm`, nên không cần tồn tại trong `ps -a` sau khi chúng chạy xong.
+- `/index.html` returns HTML containing `Record DEMO-0042 from original volume`.
+- `verify` prints `record.txt: OK` from `sha256sum -c` and `VERIFY: ORIGINAL_MARKER_OK`.
+- `web` shows healthcheck `healthy` once the HTTP endpoint passes.
+- `seed`/`verify` are one-shot containers using `--rm`, so they need not stay in `ps -a` after finishing.
 
-Nếu verify fail, không tiến tới bước đổi project. Hãy xem `dca config`, `docker volume inspect`, mount, logs và quyền file; **đừng tự sửa marker cho khớp kỳ vọng**, vì mục đích là chứng minh dữ liệu cũ tồn tại.
+If `verify` fails, do not proceed to switching projects. Inspect `dca config`, `docker volume inspect`, mounts, logs, and file permissions; **never edit the marker to force a match**, since the goal is proving the original data exists.
 
-### 7.3. Chụp mount thật của web alpha
+### 7.3. Capture Actual Mounts of Alpha Web
 
 ~~~bash
 web_alpha="$(dca ps -q web)"
@@ -507,24 +507,24 @@ docker inspect --format \
   "$web_alpha"
 ~~~
 
-Kỳ vọng có dòng `volume labalpha_app_data ... /usr/share/nginx/html rw=false` (định dạng/đường dẫn nguồn khác nhau theo Docker Engine). Đây là bằng chứng rằng Nginx **đang mount volume alpha**, không chỉ “nó có một thư mục tên html”.
+Expect a line `volume labalpha_app_data ... /usr/share/nginx/html rw=false` (formatting/source path varies by Docker Engine). This proves Nginx **is mounting alpha's volume**, not just “some html folder.”
 
-## 8. Backup volume alpha khi writer đã kết thúc
+## 8. Back Up Alpha Volume After the Writer Has Exited
 
-Lab có writer `seed` chạy one-shot và đã thoát. Nginx chỉ đọc. Vì thế có thể tạo archive filesystem từ named volume trong trạng thái ổn định. **Không áp dụng cách tar nóng này làm mặc định cho PostgreSQL/MariaDB/Redis đang ghi.**
+The lab has a one-shot `seed` writer that has exited, and Nginx is read-only. Thus we can archive the named volume in a stable state. **Never apply this hot-`tar` pattern by default to an actively writing PostgreSQL, MariaDB, or Redis.**
 
-### 8.1. Kiểm tra nguồn và thư mục output
+### 8.1. Check the Source and Output Directory
 
 ~~~bash
 docker volume inspect labalpha_app_data
 mkdir -p backups
 ~~~
 
-**Quan trọng:** Lệnh mount một named volume qua Docker có thể **tạo volume mới nếu tên không tồn tại**. Vì vậy phải xác minh `docker volume inspect labalpha_app_data` thành công **trước** khi mount để backup; nếu inspect báo không tồn tại, **dừng**, không tự backup volume rỗng vừa được tạo.
+**Important:** Mounting a named volume via Docker can **create a brand-new volume if the name does not exist**. Therefore verify `docker volume inspect labalpha_app_data` succeeds **before** mounting to back up; if inspect reports not found, **stop** rather than backing up a newly created empty volume.
 
-### 8.2. Tạo tar và checksum từ container tạm
+### 8.2. Create `tar` and Checksum from a Temporary Container
 
-Trên Bash local/WSL dùng Docker daemon có thể truy cập thư mục host hiện tại:
+On local Bash/WSL where the Docker daemon can access the current host directory:
 
 ~~~bash
 docker run --rm --network none \
@@ -538,16 +538,16 @@ docker run --rm --network none \
   '
 ~~~
 
-Giải thích:
+Explanation:
 
-- Source named volume được mount **read-only** tại `/source`.
-- Thư mục backup host được bind mount read-write tại `/backup` để container có thể ghi archive/checksum.
-- Helper container không cần network (`--network none`), không được mount Docker socket và tự xóa sau khi hoàn tất.
-- `tar -cf` sao chép **các file hiện có** trong volume; nó không “chụp snapshot nhất quán” nếu có database đang ghi.
-- `sha256sum` của archive hỗ trợ kiểm tra file lưu/di chuyển có bị thay đổi, **không** xác minh đầy đủ logic hoặc tính nhất quán transactional của app.
-- Đường dẫn `$(pwd)/backups` phải tồn tại trên **host phía daemon** theo cơ chế bind mount đang dùng; với remote Docker context hoặc hệ điều hành khác, không mặc định thư mục trên laptop là nguồn bind của remote daemon.
+- The source named volume is mounted **read-only** at `/source`.
+- The host backup directory is bind-mounted read-write at `/backup` so the container can write the archive and checksum.
+- The helper container needs no network (`--network none`), never mounts the Docker socket, and removes itself upon completion.
+- `tar -cf` copies **currently present files** in the volume; it does not “take a consistent snapshot” if a database is writing.
+- `sha256sum` on the archive helps detect storage/transit tampering or corruption, **not** full application or transactional consistency.
+- `$(pwd)/backups` must exist on the **daemon host** per the bind mount mechanism; with a remote Docker context or different OS, never assume a laptop folder is the remote daemon's bind source.
 
-### 8.3. Kiểm tra archive trước khi coi là backup hợp lệ
+### 8.3. Verify the Archive Before Treating It as a Valid Backup
 
 ~~~bash
 (
@@ -557,7 +557,7 @@ Giải thích:
 )
 ~~~
 
-Output kỳ vọng chứa:
+Expected output includes:
 
 ~~~text
 ./
@@ -566,23 +566,23 @@ Output kỳ vọng chứa:
 ./index.html
 ~~~
 
-Nếu hash hoặc archive listing fail, **không** coi backup đã thành công. Trong môi trường nghi có dữ liệu nhạy cảm, chỉ liệt kê filename cần thiết và phân quyền file backup; không in nội dung dữ liệu tùy tiện.
+If the hash or archive listing fails, **do not** consider the backup successful. In environments with potentially sensitive data, list only needed filenames and restrict backup file permissions; never print data contents arbitrarily.
 
-### 8.4. Những điều tar backup chưa giải quyết
+### 8.4. What `tar` Backup Still Does Not Solve
 
-- Không tự đảm bảo consistency nếu database còn ghi.
-- Không tự lưu image digest, Compose config, encryption keys và dữ liệu dịch vụ ngoài volume.
-- Không bảo đảm file archive còn đọc được sau vài tháng, hoặc restore có thể phục vụ app.
-- Nếu file chỉ nằm **cùng disk/host** với volume gốc, hỏng disk/host có thể mất cả backup lẫn dữ liệu.
-- Không định nghĩa retention, access control, audit, RPO/RTO hoặc các thử nghiệm disaster recovery.
+- Does not guarantee consistency if a database is actively writing.
+- Does not save image digests, Compose configs, encryption keys, or data in external services.
+- Does not guarantee the archive remains readable months later or that a restore can serve the app.
+- If the file sits on the **same disk/host** as the original volume, losing the disk/host loses both backup and data.
+- Does not define retention, access controls, auditing, RPO/RTO, or disaster recovery drills.
 
-Sau lab, backup quan trọng cần được đưa tới storage độc lập được bảo vệ, có checksum, kiểm soát quyền, mã hóa và retention theo chính sách tổ chức.
+Beyond the lab, critical backups must move to protected independent storage with checksums, access controls, encryption, and retention per organizational policy.
 
-## 9. Sự cố thứ nhất: đổi project name và tưởng dữ liệu đã mất
+## 9. Incident One: Changing Project Name and Thinking Data Was Lost
 
-### 9.1. Chạy cùng mô hình với project beta
+### 9.1. Run the Same Model Under Project Beta
 
-Giả sử một người đổi lệnh triển khai từ `-p labalpha` sang `-p labbeta` nhưng giữ nguyên `compose.yaml`.
+Suppose someone changes the deployment command from `-p labalpha` to `-p labbeta` while keeping `compose.yaml` unchanged.
 
 ~~~bash
 dcb config -q
@@ -592,17 +592,17 @@ dcb ps -a
 curl -i http://127.0.0.1:8081/index.html
 ~~~
 
-**Điều có thể quan sát:**
+**What you can observe:**
 
-- Container `web` trong project beta vẫn có thể `running` vì Nginx process đã start.
-- Healthcheck `/index.html` có thể báo `unhealthy` do volume chưa có file.
-- `curl` có thể nhận HTTP 403/404 thay vì trang chứa `DEMO-0042`.
-- Project beta đã có named volume **mới** `labbeta_app_data`, không phải volume alpha chứa dữ liệu.
-- **Volume alpha không bị xóa bởi thao tác đổi `-p`.** Nginx beta chỉ đang đọc nơi khác.
+- Container `web` in project beta may still be `running` because the Nginx process started.
+- Healthcheck `/index.html` may report `unhealthy` because the volume has no files yet.
+- `curl` may receive HTTP 403/404 instead of the page with `DEMO-0042`.
+- Project beta got a **new** named volume `labbeta_app_data`, not alpha's volume holding the data.
+- **Alpha's volume was not deleted by changing `-p`.** Beta Nginx is simply reading elsewhere.
 
-Trong lab có `volume.nocopy: true`, Docker sẽ không copy file index mặc định của Nginx image vào một volume mới rỗng, giúp hiện tượng lộ rõ hơn. Với image/container khác, auto-init hoặc volume copy-up có thể khiến ứng dụng trả HTTP 200 dù dữ liệu thật vẫn đang ở nơi khác; vì thế status 200 không đủ làm bằng chứng dữ liệu đã được phục hồi.
+Because the lab sets `volume.nocopy: true`, Docker will not copy the Nginx image's default index page into a new empty volume, making the symptom obvious. With other images/containers, auto-init or volume copy-up could make the app return HTTP 200 even while real data lives elsewhere; thus HTTP 200 is insufficient proof of data recovery.
 
-### 9.2. So sánh volume alpha và beta
+### 9.2. Compare Alpha and Beta Volumes
 
 ~~~bash
 docker volume inspect labalpha_app_data
@@ -612,9 +612,9 @@ docker volume ls --filter label=com.docker.compose.project=labalpha
 docker volume ls --filter label=com.docker.compose.project=labbeta
 ~~~
 
-Quan sát tên, labels, creation time và mountpoint của hai volume. Không nhất thiết phải đọc trực tiếp `Mountpoint` trên host: với Docker Desktop/remote daemon, dữ liệu có thể ở trong VM hoặc storage backend khác; quyền Docker daemon và volume driver kiểm soát cách truy cập.
+Inspect names, labels, creation times, and mountpoints of both volumes. You do not need to read `Mountpoint` directly on the host: on Docker Desktop or remote daemons, data may sit inside a VM or another storage backend; Docker daemon permissions and volume drivers control access.
 
-Chụp mount của container web beta:
+Capture beta `web` container mounts:
 
 ~~~bash
 web_beta="$(dcb ps -q web)"
@@ -624,9 +624,9 @@ docker inspect --format \
   "$web_beta"
 ~~~
 
-Kỳ vọng nó trỏ `labbeta_app_data`, trong khi web alpha trước đó trỏ `labalpha_app_data`.
+Expect it to point to `labbeta_app_data`, whereas alpha web pointed to `labalpha_app_data`.
 
-### 9.3. Xác nhận dữ liệu gốc vẫn còn — chỉ đọc
+### 9.3. Confirm Original Data Is Intact — Read-Only
 
 ~~~bash
 docker volume inspect labalpha_app_data
@@ -642,13 +642,13 @@ docker run --rm --network none \
   '
 ~~~
 
-Lệnh đầu tiên **phải thành công** trước lệnh Docker run. Nếu tên volume không tồn tại, dừng lại và tìm backup/snapshot; đừng để thao tác mount nhầm làm tạo một volume rỗng dưới tên đang điều tra.
+The first command **must succeed** before the `docker run` command. If the volume name does not exist, stop and check backups/snapshots; never let a mistyped mount silently create an empty volume under the name being investigated.
 
-**Kết luận hợp lý:** Nếu record và checksum trong alpha còn nguyên mà beta không có, đây là lỗi **đổi project name/volume mapping**, không phải mất dữ liệu vật lý. Không restore đè lên alpha hoặc xóa beta một cách thiếu suy nghĩ.
+**Sound conclusion:** If records and checksums in alpha are intact while beta lacks them, this is a **project name / volume mapping mismatch**, not physical data loss. Do not overwrite alpha or blindly delete beta.
 
-### 9.4. Quyền ưu tiên: quay lại project name ban đầu
+### 9.4. Preferred Remedy: Return to the Original Project Name
 
-Với một sự cố triển khai, giải pháp đơn giản nhất có thể là sử dụng **đúng project name cũ** cho các lệnh điều hành, sau khi đã kiểm tra host/context và các thay đổi runtime:
+In a deployment mishap, the simplest fix may be running operations with the **exact old project name** after checking host/context and runtime changes:
 
 ~~~bash
 dca ps -a
@@ -656,11 +656,11 @@ dca --profile tools run --rm -T verify
 curl -i http://127.0.0.1:8080/index.html
 ~~~
 
-Nếu alpha service đã bị dừng bởi một thao tác riêng (không xảy ra trong lab mặc định), người quản trị có thể dùng lại `-p labalpha` với **mô hình Compose đã review** để khởi động stack trên volume alpha. Đó là một quyết định thay đổi hoạt động, cần xem xét schema/app version và quyền ghi; không tự chạy startup/migration trên dữ liệu production chỉ vì đã tìm thấy volume cũ.
+If alpha services were stopped by a separate action (which does not happen in the default lab), an administrator can reuse `-p labalpha` with a **reviewed Compose model** to start the stack on alpha's volume. That is an operational change requiring schema/app version and write-permission checks; never blindly start or migrate production data simply because the old volume was found.
 
-## 10. Ánh xạ volume cũ qua một project mới bằng `external: true`
+## 10. Mapping an Old Volume into a New Project via `external: true`
 
-Có lúc đội ngũ **muốn giữ project name mới** nhưng cần truy cập một volume từ project trước. Compose cho phép ánh xạ tên tường minh. Trong bài, ta chỉ cho **Nginx đọc**, không cho hai database writers cùng sử dụng một data directory.
+Sometimes a team **wants to keep the new project name** yet access a volume from an earlier project. Compose supports explicit name mapping. Here we only allow **Nginx read-only access**—never share a data directory between two database writers.
 
 ### 10.1. `compose.use-old-volume.yaml`
 
@@ -671,14 +671,14 @@ volumes:
     name: labalpha_app_data
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `app_data` vẫn là tên logic mà `web` mount.
-- `external: true` thông báo rằng resource đã tồn tại ngoài vòng đời project beta; Compose không tự tạo nó.
-- `name: labalpha_app_data` chỉ rõ **tên volume vật lý cũ**. Không phụ thuộc prefix `labbeta_`.
-- Trước khi dùng, phải inspect và xác minh đây đúng volume có dữ liệu cần phục hồi.
+- `app_data` remains the logical key mounted by `web`.
+- `external: true` tells Compose the resource already exists outside beta's lifecycle; Compose will not create it.
+- `name: labalpha_app_data` points explicitly to the **old physical volume name**, bypassing the `labbeta_` prefix.
+- Before using this, inspect and verify it is the exact volume holding the data to recover.
 
-### 10.2. Kiểm tra merge trước khi thay container
+### 10.2. Verify the Merged Model Before Replacing Containers
 
 ~~~bash
 docker volume inspect labalpha_app_data
@@ -687,9 +687,9 @@ dcb -f compose.use-old-volume.yaml config -q
 dcb -f compose.use-old-volume.yaml config
 ~~~
 
-Cần xác minh trong output cấu hình hiệu lực có volume `app_data` là external và `name: labalpha_app_data`. Trên hệ thống thật, output config có thể lộ environment đã nội suy; dùng kênh review nội bộ và tránh đẩy nguyên config vào public log.
+Confirm in the effective config output that `app_data` is `external` with `name: labalpha_app_data`. In real systems, `config` output can expose interpolated environment variables; review internally and avoid dumping raw config to public logs.
 
-### 10.3. Chạy Nginx beta đọc volume alpha
+### 10.3. Start Beta Nginx Reading Alpha's Volume
 
 ~~~bash
 dcb -f compose.use-old-volume.yaml up -d --no-deps web
@@ -705,44 +705,44 @@ docker inspect --format \
   "$web_beta_reconnected"
 ~~~
 
-Kỳ vọng trang beta có `DEMO-0042` và mount của nó là `labalpha_app_data` với `rw=false`. **Dữ liệu được nhìn thấy trở lại nhờ sửa mapping**, không phải do `restore` hay chạy seed.
+Expect beta's page to display `DEMO-0042` and its mount to show `labalpha_app_data` with `rw=false`. **The data reappeared by fixing the mapping**, not via `restore` or re-running `seed`.
 
-### Những cảnh báo bắt buộc
+### Mandatory Warnings
 
-1. **Không dùng cách này cho hai DB processes cùng ghi vào một volume.** Nhiều DB engine không hỗ trợ song song hai instances ghi cùng data directory; có thể gây hỏng dữ liệu ngay cả khi network/project khác nhau.
-2. Trong lab, Nginx alpha và beta chỉ có mount **read-only**. Đối với hệ thống thật, cần dừng/hạn chế writer trước khi chuyển sang volume cũ, kiểm tra schema, ownership, backup và dự kiến downtime.
-3. Nếu dùng `external: true`, trách nhiệm quản lý/xóa/backup volume không tự thuộc project beta. Không suy ra `down -v` của beta là thao tác quản lý volume alpha.
-4. File override này chỉ dành cho **điều tra lab**; nếu đưa vào deploy lâu dài, phải có thiết kế ownership rõ và một lần chuyển giao dữ liệu được duyệt. Không dùng nó như giải pháp “chia sẻ database volume giữa môi trường”.
-5. Nếu không chắc dữ liệu alpha nhất quán với bản ứng dụng beta, hãy **sao lưu rồi restore sang volume mới** thay vì bắt app mới ghi trực tiếp lên dữ liệu cũ.
+1. **Never use this pattern to let two DB processes write to one volume.** Most DB engines cannot safely have two instances writing concurrently to the same data directory; doing so risks severe corruption even across separate networks or projects.
+2. In the lab, alpha and beta Nginx only mount **read-only**. In real systems, stop/quiesce writers before switching to an old volume, and check schemas, ownership, backups, and planned downtime.
+3. With `external: true`, management/deletion/backup ownership of the volume does not automatically belong to beta. Do not assume `down -v` on beta manages alpha's volume.
+4. This override file is for **lab investigation only**; for long-term deployments, establish clear ownership and an approved data handover. Never use it as a “shared database volume across environments” hack.
+5. If unsure whether alpha's data matches the beta app version, **back up and restore into a new volume** instead of pointing the new app directly at old live data.
 
-### 10.4. Dọn project beta, giữ nguyên volume alpha
+### 10.4. Clean Up Project Beta While Keeping Alpha's Volume Intact
 
-Khi kết thúc diễn tập ánh xạ:
+When finished with the mapping drill:
 
 ~~~bash
 dcb -f compose.use-old-volume.yaml down
 ~~~
 
-**Không thêm `-v`.** Volume alpha không phải tài nguyên cần xóa, và bài lab muốn giữ backup cùng dữ liệu để tiếp tục thực hành. Khi chuyển qua bài bind mount, vẫn có thể tiếp tục dùng project alpha đã được seed từ trước.
+**Do not add `-v`.** Alpha's volume is not meant to be deleted, and the lab keeps both the backup and data for the remaining exercises. Moving on to the bind-mount scenario, you can keep using the already-seeded alpha project.
 
-## 11. Sự cố thứ hai: bind mount sai đường dẫn che khuất volume gốc
+## 11. Incident Two: Wrong Bind Mount Path Shadowing the Original Volume
 
-Một trường hợp thường gặp sau khi sửa Compose YAML:
+A common mishap after editing Compose YAML:
 
-- Ban đầu, ứng dụng mount named volume chứa dữ liệu tại `/usr/share/nginx/html`.
-- Developer thêm bind mount một folder host trống **cùng target**.
-- Process trong container nhìn thấy thư mục host trống thay vì nội dung volume.
-- Người vận hành tưởng named volume đã mất; thật ra dữ liệu cũ **không bị xóa**, nó chỉ **không được mount tại target đang đọc**.
+- Initially, the app mounts a named volume holding data at `/usr/share/nginx/html`.
+- A developer adds a bind mount of an empty host folder **at the same target**.
+- Processes inside the container see the empty host folder instead of the volume contents.
+- Operators assume the named volume was wiped; in reality, the old data **was not deleted**—it is simply **not mounted at the target being read**.
 
-### 11.1. Tạo thư mục host trống có chủ đích
+### 11.1. Intentionally Create an Empty Host Directory
 
 ~~~bash
 mkdir -p site-empty
 ~~~
 
-Trong lab, `site-empty` trống là chủ ý. Trên production, một đường dẫn sai được tạo tự động có thể trông tương tự, nhưng không được giả định rằng mọi thư mục trống đều do Docker tạo.
+In this lab, `site-empty` is empty by design. In production, an auto-created wrong path can look identical, though you must never assume every empty directory was created by Docker.
 
-### 11.2. `compose.bind.yaml` — override mount của web
+### 11.2. `compose.bind.yaml` — Override `web`'s Mount
 
 ~~~yaml
 services:
@@ -756,25 +756,25 @@ services:
           create_host_path: false
 ~~~
 
-Hai file dùng **cùng target** `/usr/share/nginx/html`. Theo quy tắc merge của Compose đối với service volumes, target path là một khóa quan trọng để xác định mount được thay/merge. **Luôn kiểm tra model hiệu lực**; không đoán đơn giản rằng mọi danh sách YAML luôn bị thay hoàn toàn.
+Both files specify **the same target** `/usr/share/nginx/html`. Under Compose merge rules for service volumes, target path is a key factor determining which mount replaces or merges. **Always inspect the effective model**; never simply assume every YAML list is replaced wholesale.
 
-Lưu ý `create_host_path: false`:
+Note `create_host_path: false`:
 
-- Bắt lỗi nếu `./site-empty` chưa tồn tại trên daemon host theo mô hình Compose hỗ trợ.
-- Nhưng **không** bắt lỗi nếu `site-empty` có tồn tại mà đang rỗng — đúng tình huống mô phỏng.
-- Không tạo snapshot/backup trước khi mount, cũng không kiểm tra ownership hoặc dữ liệu.
-- Trên remote Docker context, đường dẫn bind phải tồn tại tại nơi daemon thực sự quản lý filesystem; path resolution từ máy client không tự bảo đảm nó có thật ở host remote.
+- Catches an error if `./site-empty` does not exist on the daemon host per supported Compose semantics.
+- Yet **does not** error if `site-empty` exists and happens to be empty—exactly the scenario simulated here.
+- Does not create a snapshot/backup before mounting, nor check ownership or contents.
+- On a remote Docker context, the bind path must exist where the daemon actually manages the filesystem; client-side path resolution does not prove it exists on the remote host.
 
-### 11.3. Xem cấu hình trước khi chạy
+### 11.3. Inspect Configuration Before Running
 
 ~~~bash
 dca -f compose.bind.yaml config -q
 dca -f compose.bind.yaml config
 ~~~
 
-Trong output cần xác nhận `web.volumes` cuối cùng dùng **type bind**, source là thư mục `site-empty` và target là `/usr/share/nginx/html`. Nếu model chứa nhiều mount conflict cùng target hoặc kết quả không như dự kiến, **dừng tại `config`**, không chạy `up`.
+Confirm in the output that final `web.volumes` uses **type `bind`**, source `site-empty`, and target `/usr/share/nginx/html`. If the model contains conflicting mounts for the same target or differs from expectations, **stop at `config`** and do not run `up`.
 
-### 11.4. Áp dụng bind mount sai trong project alpha
+### 11.4. Apply the Wrong Bind Mount in Project Alpha
 
 ~~~bash
 dca -f compose.bind.yaml up -d --no-deps web
@@ -790,16 +790,16 @@ docker inspect --format \
   "$web_alpha_bind"
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- HTTP có thể là `404` hoặc `403` vì Nginx không còn thấy `index.html` trong target.
-- `Mounts` của web là `Type=bind` và `Source` trỏ tới thư mục `site-empty`, không còn tới named volume alpha tại target ấy.
-- `docker volume inspect labalpha_app_data` vẫn có volume alpha.
-- `web` có thể `running` nhưng `unhealthy` do healthcheck `/index.html` fail.
+- HTTP returns `404` or `403` because Nginx no longer sees `index.html` in the target.
+- `Mounts` for `web` shows `Type=bind` and `Source` pointing to `site-empty`, no longer to alpha's named volume at that target.
+- `docker volume inspect labalpha_app_data` still shows alpha's volume intact.
+- `web` may be `running` yet `unhealthy` because the `/index.html` healthcheck fails.
 
-**Không chạy `seed`** để tạo file mới trong thư mục sai hoặc vào một volume khác. Hành động đó làm sự cố khó đọc hơn mà không phục hồi nguồn dữ liệu gốc.
+**Never run `seed`** to write new files into the wrong folder or a different volume. Doing so muddies the incident without recovering the original data source.
 
-### 11.5. Xác minh dữ liệu gốc từ volume mà web không còn mount
+### 11.5. Verify Original Data in the Unmounted Volume
 
 ~~~bash
 docker volume inspect labalpha_app_data
@@ -814,11 +814,11 @@ docker run --rm --network none \
   '
 ~~~
 
-Nếu lệnh này đạt, dữ liệu **không biến mất**. Người vận hành đã thay đường dẫn được mount vào process.
+If this passes, the data **did not disappear**. Someone changed the path mounted into the process.
 
-### 11.6. Phục hồi đúng mount mà không xóa dữ liệu
+### 11.6. Restore the Correct Mount Without Deleting Data
 
-Bỏ override bind khỏi invocation, quay lại base:
+Drop the bind override from the invocation and return to base:
 
 ~~~bash
 dca config -q
@@ -829,19 +829,19 @@ curl -i http://127.0.0.1:8080/index.html
 dca --profile tools run --rm -T verify
 ~~~
 
-Compose có thể recreate `web` để thay mount config. Bởi `app_data` vẫn là volume cũ của project alpha, Nginx lại nhìn thấy `index.html` đúng và verify tiếp tục pass.
+Compose recreates `web` to apply the mount configuration. Because `app_data` is still alpha's original volume, Nginx once again sees `index.html` and `verify` passes.
 
-**Ghi nhận bài học:** Một thao tác recreate container để sửa mount **không đồng nghĩa xóa volume**. Ngược lại, một bind mount sai không tự động xóa nội dung volume cũ; nó khiến container đọc/ghi ở **nơi khác**. Nhưng nếu app đã ghi dữ liệu mới ở path sai, phải đánh giá sự khác biệt dữ liệu hai phía trước khi chuyển, tránh mất các thay đổi mới.
+**Lesson takeaway:** Recreating a container to fix a mount **does not delete the volume**. Conversely, a wrong bind mount does not automatically wipe the old volume; it makes the container read/write **somewhere else**. However, if the app already wrote new data to the wrong path, evaluate differences on both sides before switching so new changes are not lost.
 
-## 12. Những biến thể mount sai ngoài lab
+## 12. Variations of Wrong Mounts Beyond the Lab
 
-### 12.1. Sai target path của database
+### 12.1. Wrong Database Target Path
 
-Giả sử engine DB thật cần `/var/lib/postgresql/data` hoặc một path đặc thù của image, nhưng volume lại mount tại `/data`. Database có thể ghi vào container writable layer. Khi recreate, dữ liệu đó có thể mất dù named volume `db_data` vẫn tồn tại và hoàn toàn rỗng.
+Suppose a real DB engine expects `/var/lib/postgresql/data` or an image-specific path, yet the volume mounts at `/data`. The database writes into the container writable layer. On recreate, that data can vanish even though named volume `db_data` exists and is completely empty.
 
-**Cách điều tra:** đọc tài liệu image, kiểm tra effective `volumes.target`, `docker inspect .Mounts` và đường dẫn thực tế engine đang sử dụng. Không chỉ dựa vào tên volume là “db_data”.
+**How to investigate:** read the image documentation, check effective `volumes.target`, `docker inspect .Mounts`, and the actual directory the engine uses. Never rely solely on a volume being named “db_data.”
 
-### 12.2. Sai relative path vì dùng nhiều file `-f`
+### 12.2. Wrong Relative Path When Using Multiple `-f` Files
 
 ~~~bash
 docker compose \
@@ -850,92 +850,92 @@ docker compose \
   config
 ~~~
 
-Các relative paths của nhiều Compose files được giải quyết theo quy tắc base/project directory, không nhất thiết theo thư mục riêng từng override. Nếu override ghi `./data` mà người đọc tưởng relative với `deploy/overrides/`, source thật có thể trỏ sang nơi khác.
+Relative paths across multiple Compose files resolve according to base/project directory rules, not necessarily relative to each override file's own folder. If an override specifies `./data` and the author assumes it is relative to `deploy/overrides/`, the actual source may point elsewhere.
 
-**Cách phòng ngừa:** Kiểm tra `docker compose config` và `docker inspect .Mounts.Source`. Khi thiết kế repo, giữ path tường minh, chỉ rõ project directory và tránh dựa vào working directory ngẫu nhiên.
+**How to prevent:** check `docker compose config` and `docker inspect .Mounts.Source`. When structuring repos, keep paths explicit, set the project directory clearly, and avoid relying on arbitrary working directories.
 
-### 12.3. Remote Docker daemon và Docker Desktop
+### 12.3. Remote Docker Daemons and Docker Desktop
 
-Khi Docker CLI kết nối tới remote Engine, bind mount source thuộc filesystem **host của daemon**, không phải tự động là laptop. Với Docker Desktop, đường dẫn host có thể được chia sẻ qua VM layer, dẫn tới host path hiện ra khác giữa Docker inspect và Windows/macOS filesystem.
+When the Docker CLI talks to a remote Engine, bind mount sources belong to the **daemon host's filesystem**, not automatically the laptop. On Docker Desktop, host paths are shared across a VM layer, so paths shown in `docker inspect` may differ from Windows/macOS filesystem paths.
 
-Khi debug, hỏi “container chạy trên host nào?” trước khi hỏi “tại sao `./data` trên laptop có file mà container không thấy?”.
+When debugging, ask “which host is the container running on?” before asking “why does `./data` on my laptop have files the container cannot see?”
 
-### 12.4. SELinux, UID/GID và file permissions
+### 12.4. SELinux, UID/GID, and File Permissions
 
-Có những trường hợp path/mount đúng nhưng process không đọc/ghi được:
+Sometimes path and mount are right, yet processes cannot read/write:
 
-- Host file owner hoặc POSIX permissions không cho UID/GID trong container truy cập.
-- SELinux labels/contexts không phù hợp (trên host có SELinux).
-- Filesystem mount read-only trong khi application cần write.
-- Network filesystem/volume plugin có ACL hoặc locking semantics khác.
-- Docker Desktop file-sharing permission chưa phù hợp.
+- Host file ownership or POSIX permissions deny the container's UID/GID.
+- SELinux labels/contexts do not allow access (on SELinux-enabled hosts).
+- Filesystem mounted read-only while the application needs write access.
+- Network filesystems/volume plugins have different ACL or locking semantics.
+- Docker Desktop file-sharing permissions are not configured properly.
 
-Không vội dùng `chmod -R 777`, `--privileged` hoặc tắt SELinux để “thử”. Hãy xác định UID/GID của process, mount mode, file permissions, security labels, policy và cách thay đổi ít quyền nhất.
+Never rush to `chmod -R 777`, `--privileged`, or disabling SELinux just to “test.” Identify the process UID/GID, mount mode, file permissions, security labels, policies, and apply the least-privileged fix.
 
-### 12.5. Symlink và path được tạo tự động
+### 12.5. Symlinks and Auto-Created Paths
 
-Một bind source có thể là symlink, path được deploy tool tạo, hoặc một thư mục rỗng được auto-create do typo trong cú pháp ngắn. Trước khi sửa, xác minh **đường dẫn canonical/thực tế và quyền sở hữu** trên daemon host. Đừng xóa một thư mục “trông sai” nếu chưa xác định có dữ liệu do ứng dụng ghi vào đó.
+A bind source can be a symlink, a path created by a deployment tool, or an empty directory auto-created due to a typo in short syntax. Before fixing it, check the **canonical/actual path and ownership** on the daemon host. Never delete a directory that “looks wrong” before verifying whether the application wrote data into it.
 
-### 12.6. Anonymous volume che bind source hoặc image data
+### 12.6. Anonymous Volumes Shadowing Bind Sources or Image Data
 
-Một số image khai báo `VOLUME` tại data directory, và các Compose mounts có thể có target giao nhau. Thứ tự/độ ưu tiên thực tế cần xem từ `docker inspect .Mounts`. Khi data không xuất hiện, kiểm tra cả anonymous volume còn tồn tại thay vì chỉ `docker volume ls --filter name=<project>`.
+Some images declare `VOLUME` on their data directory, and Compose mounts can have overlapping targets. Actual precedence and ordering must be read from `docker inspect .Mounts`. When data is missing, check remaining anonymous volumes instead of only `docker volume ls --filter name=<project>`.
 
-## 13. Sự cố thứ ba: volume thật sự bị xóa
+## 13. Incident Three: The Volume Was Genuinely Deleted
 
-Khác hai tình huống trước, khi volume đã thực sự bị Docker xóa, Docker Engine **không có một lệnh phổ quát `docker volume undelete`**. Hành động khôi phục phụ thuộc backup, snapshot của storage backend, replica, database log/PITR, hoặc khả năng forensics của host/provider.
+Unlike the previous two scenarios, once Docker actually deletes a volume, Docker Engine **has no universal `docker volume undelete` command**. Recovery depends on backups, storage-backend snapshots, replicas, database logs/PITR, or host/provider forensics.
 
-### 13.1. Những đường có thể dẫn tới mất dữ liệu
+### 13.1. Common Paths to Real Data Loss
 
-- Chạy `docker compose down -v` trên project có named volume cần giữ.
-- Chạy `docker volume rm <volume>` nhầm đối tượng sau khi không còn container sử dụng.
-- Chạy quy trình `docker volume prune` với phạm vi/option quá rộng, xóa các volume được coi là không sử dụng; ngữ nghĩa mặc định/`-a` có thể khác theo Docker version.
-- Cleanup script CI dùng chung daemon, trùng project name/volume name với workload khác.
-- Xóa/reset filesystem hoặc storage pool phía host/provider ngoài Docker.
-- Đổi project, tạo volume rỗng rồi chạy seed/migration, sau đó xóa nhầm **volume gốc** vì tưởng nó “không còn dùng”.
-- Thay mount type/target và để dữ liệu nằm trong container writable layer; khi container bị xóa, dữ liệu trong layer cũng không còn theo cách truy cập bình thường.
+- Running `docker compose down -v` on a project with named volumes that needed preservation.
+- Running `docker volume rm <volume>` on the wrong target once no container uses it.
+- Running `docker volume prune` with overly broad scope/options, deleting volumes deemed unused; default/`-a` semantics can vary by Docker version.
+- Shared-daemon CI cleanup scripts colliding on project or volume names with other workloads.
+- Deleting/resetting filesystems or storage pools at the host/provider layer outside Docker.
+- Changing project names, creating an empty volume, running seed/migrations, then deleting the **original volume** thinking it was “unused.”
+- Changing mount types/targets so data landed in the container writable layer; removing the container makes that data inaccessible via normal volume workflows.
 
-### 13.2. Phản ứng ngay: không cố tạo lại volume tên cũ rồi gọi là phục hồi
+### 13.2. Immediate Response: Never Recreate a Volume with the Old Name and Call It Recovery
 
-Một volume mới được tạo với **cùng tên** vẫn là resource mới, rỗng, trừ khi storage backend có cơ chế khôi phục riêng đã được thực hiện. Ví dụ:
+Creating a new volume with **the same name** creates a brand-new, empty resource unless a storage backend recovery mechanism was explicitly executed. For example:
 
 ~~~bash
 docker volume create labalpha_app_data
 ~~~
 
-Đây là **cú pháp tạo volume mới**, không phải lệnh phục hồi record cũ. **Không chạy lệnh này trong điều tra một volume còn chưa được xác minh là mất**: nó có thể che dấu tình trạng cũ và khiến script backup/restore nhầm resource.
+This is a **create-volume command**, not a command to restore old records. **Never run this while investigating a volume whose deletion is not yet verified**: it masks the prior state and can cause backup/restore scripts to target the wrong resource.
 
-Nếu `docker volume inspect labalpha_app_data` báo not found, cần:
+If `docker volume inspect labalpha_app_data` returns not found:
 
-1. Xác minh Docker context/daemon và project name đúng.
-2. Tìm bằng `docker volume ls`, labels, tên custom/external và host/provider tương ứng.
-3. Lưu event/audit/log triển khai, script cleanup, timestamp khi data biến mất.
-4. Ngừng tạo/ghi volume mới lên cùng storage nếu có khả năng cần disk-level forensics.
-5. Kiểm kê **bản backup/snapshot/replica/PITR độc lập** và kiểm tra khả năng đọc.
-6. Chọn một **đích restore mới, tách biệt** để xác minh trước khi đưa traffic trở lại.
+1. Verify the right Docker context/daemon and project name.
+2. Search with `docker volume ls`, labels, custom/external names, and the underlying host/provider.
+3. Preserve deployment events/audits/logs, cleanup scripts, and the timestamp when data vanished.
+4. Stop creating or writing new volumes on the same storage if disk-level forensics might be needed.
+5. Inventory **independent backups, snapshots, replicas, or PITR** and verify readability.
+6. Choose a **new, isolated restore target** to verify before routing traffic back.
 
-### 13.3. Các nguồn khôi phục có thể có
+### 13.3. Potential Recovery Sources
 
-| Nguồn | Khả năng giúp khôi phục | Cần kiểm tra |
+| Source | Recovery Capability | What to Check |
 |---|---|---|
-| Backup file/tar trước sự cố | Restore nội dung được backup nếu archive hợp lệ. | Thời điểm, checksum, tính nhất quán và app compatibility. |
-| Snapshot filesystem/block storage | Khôi phục filesystem tại thời điểm snapshot. | Snapshot có application consistency không; restore thử ở volume/disk khác. |
-| Volume driver/provider backup | Có thể có chức năng snapshot/restore riêng. | Plugin, quyền provider, tài liệu và retention. |
-| DB dump | Khôi phục schema/data ở thời điểm dump. | Dump completeness, engine version, encoding, users/privileges. |
-| PITR qua WAL/binlog/AOF theo engine | Khôi phục gần thời điểm sự cố nếu đã lưu log và base backup thích hợp. | Gaps, timeline, recovery point, thời gian và tính toàn vẹn. |
-| Replica còn dữ liệu | Có thể là nguồn khôi phục sau khi kiểm tra replication và consistency. | Có nhận cùng lệnh xóa hay data corruption không; tránh failover mù. |
-| Forensics host/storage | Có thể cứu phần dữ liệu tùy filesystem/SSD/driver. | Cần chuyên gia; **không được hứa có thể khôi phục**. |
+| Pre-incident backup file/tar | Restores backed-up contents if archive is valid. | Timestamp, checksum, consistency, app compatibility. |
+| Filesystem/block storage snapshot | Restores filesystem at snapshot timestamp. | Application consistency of snapshot; test-restore onto a different volume/disk. |
+| Volume driver/provider backup | May provide driver-level snapshot/restore. | Plugin, provider permissions, docs, retention. |
+| DB dump | Restores schema/data at dump timestamp. | Dump completeness, engine version, encoding, users/privileges. |
+| PITR via WAL/binlog/AOF per engine | Recovers close to incident time if complete logs and base backup exist. | Gaps, timelines, recovery point, duration, integrity. |
+| Replica still holding data | Potential recovery source after checking replication and consistency. | Did it also replicate the delete or corruption? Avoid blind failover. |
+| Host/storage forensics | Might salvage partial data depending on filesystem/SSD/driver. | Requires specialists; **never promise data can be salvaged**. |
 
-**Không có backup, snapshot, replica hoặc log phù hợp thì có thể không khôi phục được dữ liệu.** Hành động an toàn là báo chính xác mức bất định và đánh giá mất mát theo RPO/RTO, không tạo “data giả” rồi coi đó là recovery.
+**Without an appropriate backup, snapshot, replica, or log, data may be unrecoverable.** The honest response is accurately reporting uncertainty and evaluating loss against RPO/RTO—never fabricating “dummy data” and calling it recovery.
 
-### 13.4. Vì sao không nên chạy recovery tool ngay trên host đang có sự cố?
+### 13.4. Why You Should Not Immediately Run Recovery Tools on the Affected Host
 
-Một số thao tác như tạo volume, build image, prune, pull lớn hoặc chép file có thể ghi lên storage đang cần phục hồi và ghi đè block còn sót, làm giảm khả năng phân tích forensic. Khi nghi xóa dữ liệu production thật và chưa có backup đầy đủ, hãy cô lập ghi theo hướng dẫn incident response và làm việc với người có trách nhiệm storage/forensics. Không tự cài/chạy các công cụ recovery phá vỡ evidence chain.
+Actions like creating volumes, building images, pruning, large pulls, or copying files write to the storage needing recovery and can overwrite remaining blocks, reducing forensic salvageability. When real production data deletion is suspected without complete backups, isolate writes per incident response guidelines and engage storage/forensics owners. Do not install or run recovery tools that break the evidence chain.
 
-## 14. Restore backup vào một **volume mới** thay vì đè dữ liệu gốc
+## 14. Restore a Backup into a **New Volume** Instead of Overwriting Original Data
 
-Mục tiêu bài lab là chứng minh bản archive đã tạo có thể được restore **vào đích khác**. Ta không xóa `labalpha_app_data`, không dừng web alpha và không ghi vào volume gốc.
+The lab goal is proving the created archive restores **into a separate target**. We do not delete `labalpha_app_data`, stop alpha web, or write to the original volume.
 
-### 14.1. Kiểm tra backup trước
+### 14.1. Verify the Backup First
 
 ~~~bash
 (
@@ -945,33 +945,33 @@ Mục tiêu bài lab là chứng minh bản archive đã tạo có thể đượ
 )
 ~~~
 
-Chỉ dùng archive do bạn tạo trong lab hoặc nguồn tin cậy. Với archive từ bên ngoài, phải kiểm tra path traversal, symlink/hardlink và metadata nguy hiểm trước khi extract; không extract một tar không tin cậy vào host/volume nhạy cảm.
+Use only archives created in the lab or from a trusted source. For external archives, check for path traversal, symlinks/hardlinks, and dangerous metadata before extracting; never extract an untrusted `tar` onto sensitive hosts or volumes.
 
-### 14.2. Tạo volume đích mới có tên được xác định rõ
+### 14.2. Create an Explicitly Named New Target Volume
 
-Trong lab, ta chọn `restore_lab_data`. **Preflight:** xác nhận volume tên này chưa tồn tại:
+In this lab, we pick `restore_lab_data`. **Preflight:** confirm this volume name does not already exist:
 
 ~~~bash
 docker volume inspect restore_lab_data
 ~~~
 
-Nếu lệnh báo `No such volume` và bạn đã xác nhận daemon đúng, mới tạo:
+Only if it returns `No such volume` and you verified the daemon, create it:
 
 ~~~bash
 docker volume create restore_lab_data
 docker volume inspect restore_lab_data
 ~~~
 
-**Nếu `restore_lab_data` đã tồn tại:** dừng và chọn một tên mới sau khi kiểm tra nó thuộc ai. `docker volume create` có thể idempotent khi trùng tên; không được dùng điều đó để giả định dữ liệu hiện có có thể bị ghi đè.
+**If `restore_lab_data` already exists:** stop and choose a new name after checking who owns it. `docker volume create` can be idempotent on existing names; never rely on that to assume existing data can be overwritten.
 
-### 14.3. Restore archive vào volume trống
+### 14.3. Restore the Archive into the Empty Volume
 
 ~~~bash
 docker run --rm --network none \
   --mount type=volume,source=restore_lab_data,target=/restore \
   --mount type=bind,source="$(pwd)/backups",target=/backup,readonly \
   alpine:3.20 sh -ec '
-    # Từ chối restore nếu target không còn trống.
+    # Refuse restore if target is not empty.
     test -z "$(ls -A /restore)" || {
       echo "STOP: target volume is not empty" >&2
       exit 9
@@ -984,11 +984,11 @@ docker run --rm --network none \
   '
 ~~~
 
-Lệnh này không mount `labalpha_app_data`; nó chỉ đọc archive từ host và ghi vào **restore_lab_data**.
+This command never mounts `labalpha_app_data`; it reads the archive from the host and writes into **`restore_lab_data`**.
 
-**Vì sao kiểm tra target rỗng?** Restore đè file lên một database/application directory đã có dữ liệu có thể tạo ra hỗn hợp hai phiên bản. Với database, điều đó còn nguy hiểm hơn vì file metadata/log có thể không tương thích. Bài chủ động từ chối trạng thái nonempty thay vì trộn dữ liệu.
+**Why check that target is empty?** Extracting over an existing database/application directory mixes two versions. For databases, that is even riskier because metadata/log files can become incompatible. The lesson intentionally aborts on non-empty targets instead of mixing data.
 
-### 14.4. Xác minh lần hai qua mount read-only
+### 14.4. Second Verification via Read-Only Mount
 
 ~~~bash
 docker volume inspect restore_lab_data
@@ -1004,11 +1004,11 @@ docker run --rm --network none \
   '
 ~~~
 
-Kết quả `RESTORE_VERIFY_OK` và `SECOND_VERIFY_OK` chứng minh **file giả lập và checksum** đúng trong volume mới. Đó là một restore drill ở mức file, **không phải** kiểm chứng backup nhất quán của một database có transaction.
+`RESTORE_VERIFY_OK` and `SECOND_VERIFY_OK` confirm the **synthetic files and checksum** match inside the new volume. That is a file-level restore drill, **not** proof of transactional database consistency.
 
-### 14.5. Chạy Nginx đọc volume phục hồi (tùy chọn)
+### 14.5. Run Nginx Reading the Restored Volume (Optional)
 
-Nếu muốn chứng minh ứng dụng mới có thể đọc volume restore, tạo một override **riêng cho việc kiểm thử**, `compose.restore.yaml`:
+To verify the application can serve the restored volume, create a **test-only** override `compose.restore.yaml`:
 
 ~~~yaml
 volumes:
@@ -1017,13 +1017,13 @@ volumes:
     name: restore_lab_data
 ~~~
 
-Sử dụng project `labrestore` với env file/port riêng, ví dụ:
+Use project `labrestore` with a separate env file/port, for example:
 
 ~~~dotenv
 WEB_PORT=8082
 ~~~
 
-Giả sử file này được lưu tên `.env.restore`, chạy:
+Assuming this file is saved as `.env.restore`, run:
 
 ~~~bash
 docker compose -p labrestore \
@@ -1041,7 +1041,7 @@ docker compose -p labrestore \
 curl -i http://127.0.0.1:8082/index.html
 ~~~
 
-**Cảnh báo:** `compose.restore.yaml` ánh xạ toàn bộ service dùng logical `app_data` tới volume restore. Trong kịch bản này **chỉ chạy web read-only**, không chạy `seed` hoặc bất kỳ writer nào trên restore target. Khi kết thúc diễn tập:
+**Warning:** `compose.restore.yaml` maps every service referencing logical `app_data` to the restore volume. In this scenario **run only read-only `web`**, never `seed` or any writer on the restore target. When done with the drill:
 
 ~~~bash
 docker compose -p labrestore \
@@ -1051,223 +1051,223 @@ docker compose -p labrestore \
   down
 ~~~
 
-Không dùng `down -v`; volume restore là bản chứng minh dữ liệu và cần được quản lý theo chính sách riêng.
+Do not pass `down -v`; the restore volume is evidence of the restored data and should be managed under its own policy.
 
-## 15. Những nguyên tắc khi phục hồi một volume **thật sự đã mất**
+## 15. Principles When Recovering a **Truly Lost** Volume
 
-Lab trên giúp chứng minh quy trình kỹ thuật, nhưng sự cố thật còn cần:
+The lab demonstrates technical mechanics, while real incidents also require:
 
-1. **Đích restore tách biệt:** Dùng volume hoặc host/storage mới để tránh ghi đè dữ liệu cần điều tra, và tránh đụng project đang chạy.
-2. **Nguồn backup rõ ràng:** Timestamp, backup ID, checksum, encryption key availability, engine version, retention.
-3. **Mô hình ứng dụng đúng:** Image digest, DB engine/data format, environment, secrets, network, mount target và project name đã được xác minh.
-4. **Tính nhất quán:** Nếu là database, dùng backup/dump/snapshot phù hợp, kiểm tra checkpoint/WAL/binlog và recovery logs theo engine.
-5. **Application verification:** Read-only business query, checksum/sample data, schema version và test kết nối độc lập với HTTP health.
-6. **Chuyển traffic có kiểm soát:** Dừng writer cũ, xác nhận chỉ một active writer hoặc topology replication hợp lệ, cập nhật mount/connection, kiểm tra health và smoke.
-7. **Kế hoạch fallback:** Nếu restore không đạt, giữ bản nguồn/bằng chứng và không đè tiếp; cân nhắc restore backup sớm hơn hoặc forward fix.
-8. **Audit:** Ghi ai thao tác, command, timestamp, lựa chọn RPO/RTO và dữ liệu có thể mất.
-9. **Bảo mật:** Không dùng quyền Docker daemon rộng/`privileged` chỉ để cứu file; không upload backup chứa dữ liệu thật lên ticket public.
-10. **Hậu kiểm:** Phân tích vì sao volume bị xóa và thêm guardrails: backup định kỳ, CI cleanup scope, policy hạn chế `down -v`/prune, xác minh project name/context.
+1. **Isolated restore target:** use a new volume or host/storage to avoid overwriting forensic evidence or touching the running project.
+2. **Clear backup provenance:** timestamp, backup ID, checksum, encryption key availability, engine version, retention.
+3. **Accurate application model:** verified image digest, DB engine/data format, environment, secrets, networks, mount targets, and project name.
+4. **Consistency:** for databases, use appropriate backups/dumps/snapshots, inspect checkpoints/WAL/binlogs and engine recovery logs.
+5. **Application verification:** read-only business queries, checksums/sample data, schema versions, and connectivity checks independent of HTTP health.
+6. **Controlled traffic cutover:** stop old writers, confirm single active writer or valid replication topology, update mounts/connections, verify health and smoke tests.
+7. **Fallback plan:** if restore fails checks, preserve source/evidence without overwriting; consider an earlier backup or forward fix.
+8. **Audit:** record operator, commands, timestamps, RPO/RTO choices, and potential data loss.
+9. **Security:** never use broad Docker daemon privileges/`privileged` just to salvage files; never upload backups containing real data to public tickets.
+10. **Postmortem:** trace why the volume was deleted and add guardrails: scheduled backups, scoped CI cleanup, policies restricting `down -v`/prune, project name/context verification.
 
-Một file tar có hash đúng là **điều kiện cần**, không đủ để chứng minh application recovery đã thành công.
+A `tar` file with a valid hash is a **necessary condition**, not sufficient to prove application recovery succeeded.
 
-## 16. Vì sao không thể áp dụng tar nóng của lab cho mọi database?
+## 16. Why the Lab's Hot `tar` Pattern Cannot Apply to Every Database
 
-Lab dùng Nginx đọc file tĩnh và một `seed` đã kết thúc. Đây là điều kiện khác hẳn một database đang xử lý transaction, cập nhật index, WAL/binlog, AOF hoặc nhiều file liên quan cùng lúc.
+The lab uses Nginx reading static files after a finished `seed`. That differs completely from a database actively processing transactions, updating indexes, WAL/binlogs, AOF, or multiple coordinated files simultaneously.
 
-### 16.1. Ảnh chụp filesystem có thể không đồng nhất về thời điểm
+### 16.1. Filesystem Captures May Not Be Point-in-Time Consistent
 
-Ví dụ một database cần ba file cập nhật đồng bộ:
+Suppose a database updates three files together:
 
 ~~~text
 data/
-├── table.dat        # dữ liệu
-├── index.dat        # chỉ mục
+├── table.dat        # data
+├── index.dat        # index
 └── log.dat          # journal/WAL
 ~~~
 
-Một lệnh `tar` bắt đầu đọc `table.dat` trước khi transaction T commit nhưng lại đọc `index.dat` sau khi T commit. Archive có thể chứa trạng thái trộn của hai thời điểm. Dù tất cả file đều đọc được và `sha256sum` của archive pass, database có thể không khởi động hoặc dữ liệu logic không khớp.
+A `tar` command might read `table.dat` before transaction T commits and read `index.dat` after T commits. The archive mixes states from two timestamps. Even if every file is readable and `sha256sum` passes on the archive, the database may refuse to start or have logical corruption.
 
-Vì vậy phải phân biệt:
+Therefore distinguish:
 
-| Phương pháp | Tính chất | Khi nào phù hợp? |
+| Method | Nature | When Appropriate? |
 |---|---|---|
-| `tar` trên dữ liệu **bất biến/quiesced** | Snapshot ở mức file theo thời gian copy, không nhất thiết atomic. | Dữ liệu tĩnh, service/writer đã dừng và đã xác nhận không còn ghi. |
-| Cold backup khi DB dừng đúng quy trình | Copy files lúc database đã flush/đóng theo cách engine hỗ trợ. | Khi có maintenance window và tài liệu engine cho phép. |
-| Logical dump | Xuất schema/data qua giao thức database; có thể nhất quán theo cơ chế transaction của engine. | Restore/migrate có kiểm soát, backup theo DB hoặc subset; thời gian/khả năng PITR phụ thuộc engine. |
-| Physical backup engine-aware | Sao chép file kèm log/checkpoint tương ứng do công cụ engine quản lý. | Database lớn cần backup/restore tốc độ cao, version compatibility được kiểm tra. |
-| Filesystem/storage snapshot | Chụp volume/disk theo cơ chế backend. | Cần ứng dụng phối hợp freeze/checkpoint hoặc quy trình crash-consistency được engine hỗ trợ. |
-| Base backup + WAL/binlog/PITR | Khôi phục tới một mốc thời gian/giao dịch cụ thể khi log liên tục đầy đủ. | Hệ thống yêu cầu RPO nhỏ, cần quy trình operator/engine rõ ràng. |
+| `tar` on **immutable/quiesced** data | File-level copy over copy duration, not inherently atomic. | Static data, or writers stopped and verified idle. |
+| Cold backup with DB properly stopped | Copies files once DB flushed/closed per engine procedure. | During maintenance windows when engine docs allow it. |
+| Logical dump | Exports schema/data over DB protocol; transactionally consistent per engine. | Controlled restores/migrations, DB or subset backups; duration/PITR vary by engine. |
+| Engine-aware physical backup | Copies files plus matching logs/checkpoints managed by engine tools. | Large DBs needing fast backup/restore with verified version compatibility. |
+| Filesystem/storage snapshot | Captures volume/disk via backend mechanism. | Needs app freeze/checkpoint coordination or engine-supported crash-consistency. |
+| Base backup + WAL/binlog/PITR | Recovers to a specific timestamp/transaction when logs are continuous. | Systems needing low RPO with explicit operator/engine procedures. |
 
-**Bản backup có thể giải nén được chưa chắc cơ sở dữ liệu phục hồi được.** Phải kiểm chứng bằng cách khởi động một instance restore độc lập và chạy kiểm tra dữ liệu/nghiệp vụ.
+**An extractable backup does not guarantee a recoverable database.** Verify by booting an isolated restore instance and running data/business checks.
 
-### 16.2. PostgreSQL: pattern `pg_dump` có kiểm soát
+### 16.2. PostgreSQL: Controlled `pg_dump` Pattern
 
-Một ví dụ **chỉ để hiểu pattern**, không phải lệnh chạy trong lab Nginx vì lab **không có service PostgreSQL**:
+An example **for pattern illustration only—do not run in the Nginx lab since it has no PostgreSQL service**:
 
 ~~~bash
-# Giả định Compose project có service "db" chạy PostgreSQL,
-# principal có quyền SELECT/dump và app/environment cung cấp PGUSER,
-# PGDATABASE cùng cơ chế xác thực hợp lệ.
+# Assumes Compose project has a "db" service running PostgreSQL,
+# a principal with SELECT/dump rights, and PGUSER/PGDATABASE
+# with valid authentication configured.
 docker compose exec -T db \
   sh -ec 'exec pg_dump -U "$PGUSER" -Fc "$PGDATABASE"' \
   > backups/postgres.dump
 ~~~
 
-Ghi chú:
+Notes:
 
-- `-T` tắt pseudo-TTY để stream dump binary/custom không bị thay đổi bởi TTY.
-- `-Fc` là PostgreSQL custom format, phù hợp với `pg_restore`; kiểm tra bằng `pg_restore -l` và **diễn tập restore thật** vào DB mới.
-- User, database và cơ chế authentication phải được cấp chính xác; snippet chỉ hoạt động khi service thật có các biến/công cụ phù hợp.
-- `pg_dump` xử lý một database theo tính chất consistency của PostgreSQL snapshot, nhưng không tự backup mọi global object/role, replication configuration hoặc hệ thống bên ngoài.
-- Không để password ngay trong command args hoặc upload stdout của lệnh có lỗi authentication chứa credential; dùng cơ chế secret/identity được duyệt.
-- Với PITR cần base backup + WAL archiving và quy trình recovery riêng; `pg_dump` không tự cung cấp PITR.
+- `-T` disables pseudo-TTY so the binary/custom dump stream is not altered by TTY processing.
+- `-Fc` is PostgreSQL custom format for `pg_restore`; inspect with `pg_restore -l` and **rehearse actual restores** into a fresh DB.
+- User, database, and authentication must be provisioned accurately; the snippet only works when a real service provides those variables and tools.
+- `pg_dump` follows PostgreSQL's single-database snapshot consistency, yet does not automatically back up global objects/roles, replication config, or external systems.
+- Never place passwords in command args or upload stdout from failed auth errors containing credentials; use approved secret/identity mechanisms.
+- For PITR, use base backups + WAL archiving and dedicated recovery procedures; `pg_dump` alone does not provide PITR.
 
-**Không** chạy `pg_dump` vào một file mà không kiểm tra exit code, file size, định dạng và khả năng restore. Dung lượng file lớn không đủ làm bằng chứng backup hợp lệ.
+**Never** run `pg_dump` to a file without checking exit code, file size, format, and restorability. A large file size is not proof of a valid backup.
 
-### 16.3. MariaDB/MySQL: logical dump và transactional consistency
+### 16.3. MariaDB/MySQL: Logical Dumps and Transactional Consistency
 
-Với MariaDB/MySQL, người vận hành thường dùng `mariadb-dump`/`mysqldump` theo phiên bản DB. `--single-transaction` hỗ trợ snapshot nhất quán cho **transactional tables như InnoDB** khi điều kiện engine cho phép; nó không tự bảo đảm tất cả table engine, DDL đồng thời hoặc external dependencies nhất quán.
+For MariaDB/MySQL, operators typically use `mariadb-dump`/`mysqldump` matching the DB version. `--single-transaction` supports consistent snapshots for **transactional engines such as InnoDB** under proper engine conditions; it does not automatically make non-transactional tables, concurrent DDL, or external dependencies consistent.
 
-Cần kiểm tra:
+Verify:
 
-- Service/engine version và lệnh dump tương thích.
-- Privileges cần thiết, views/triggers/routines/events có được xuất đầy đủ không.
-- Engine của từng bảng có transactional semantics không.
-- Binary logs/PITR/replication position cần được ghi như thế nào.
-- Cấu hình charset/collation, users/grants và thứ tự restore.
-- Có migration app nào chạy song song trong lúc dump không.
+- Compatible service/engine versions and dump flags.
+- Required privileges, and whether views/triggers/routines/events are exported completely.
+- Whether every table uses a transactional engine.
+- How binary logs/PITR/replication positions are recorded.
+- Charset/collation settings, users/grants, and restore ordering.
+- Whether app migrations run concurrently during the dump.
 
-Không thay một database backup procedure đã được kiểm chứng bằng `docker run alpine tar ... /var/lib/mysql` trên volume đang live chỉ vì command đó ngắn hơn.
+Never replace a verified database backup workflow with `docker run alpine tar ... /var/lib/mysql` on a live volume simply because it is shorter.
 
-### 16.4. Redis: RDB/AOF và named volume
+### 16.4. Redis: RDB/AOF and Named Volumes
 
-Lab của bài không dùng Redis, nhưng trong ứng dụng Compose thực tế Redis có thể dùng:
+This lab does not use Redis, yet real Compose applications may configure Redis with:
 
-- RDB snapshots theo cấu hình Redis.
-- AOF với chính sách fsync/rewrite.
-- Replication và backup/provider mechanisms.
+- RDB snapshots per Redis configuration.
+- AOF with fsync/rewrite policies.
+- Replication and provider backup mechanisms.
 
-Tùy durability mode, restore có thể mất một khoảng thay đổi gần nhất ngay cả khi image và named volume được khôi phục. Khi cần backup, sử dụng quy trình Redis phù hợp để có tập file nhất quán và kiểm tra khả năng start lại. Chép ngẫu nhiên các file AOF trong khi Redis đang rewrite/ghi có thể tạo bản sao không ổn định.
+Depending on durability mode, restore may lose a window of recent changes even when the image and named volume recover. Use proper Redis backup procedures to capture a consistent set of files and test restarting. Randomly copying AOF files while Redis rewrites/writes can produce unstable copies.
 
-### 16.5. SQLite và ứng dụng lưu file
+### 16.5. SQLite and File-Storing Applications
 
-SQLite có journal/WAL và API backup chuyên dụng. Copy file `database.sqlite` đang mở mà bỏ qua WAL/SHM hoặc không dùng backup API/transaction phù hợp có thể làm mất thay đổi gần nhất hoặc tạo bản không nhất quán.
+SQLite uses journals/WAL and a dedicated backup API. Copying an open `database.sqlite` file while omitting WAL/SHM or skipping the backup API/transaction boundaries can lose recent writes or corrupt the copy.
 
-Với ứng dụng lưu file upload, cần xem một “bản ghi” có nhiều file/DB metadata hay không. Backup thư mục upload mà không backup database mapping tương ứng cùng recovery point có thể gây dangling references.
+For applications storing upload files, determine whether a “record” spans both files and DB metadata. Backing up an uploads directory without backing up the matching DB state at the same recovery point causes dangling references.
 
-### 16.6. Quy trình restore DB luôn cần môi trường thử độc lập
+### 16.6. Database Restore Procedures Always Need an Isolated Test Environment
 
-Một restore drill hữu ích thường làm:
+A solid restore drill typically does:
 
-1. Chọn backup đúng timestamp/release, kiểm tra hash và encryption keys.
-2. Dựng database instance **mới và cô lập**, với volume mới/host riêng.
-3. Khôi phục bằng công cụ của engine.
-4. Chờ recovery replay/checkpoint/migration theo hướng dẫn engine.
-5. Chạy integrity checks và application-level read-only queries.
-6. Xác minh số bảng, số bản ghi, key relationships, schema version và các sample records được phép.
-7. Đo thời gian restore, record điểm dữ liệu cuối cùng, so RPO/RTO.
-8. Chỉ khi đạt acceptance criteria mới lập kế hoạch chuyển ứng dụng/traffic.
+1. Select the backup matching the timestamp/release; verify hashes and encryption keys.
+2. Stand up a **fresh, isolated** DB instance with a new volume / separate host.
+3. Restore using the engine's tooling.
+4. Wait for recovery replay/checkpoints/migrations per engine guidelines.
+5. Run integrity checks and read-only application queries.
+6. Verify table counts, row counts, key relationships, schema versions, and authorized sample records.
+7. Measure restore duration and latest recovered data timestamp against RPO/RTO.
+8. Plan application/traffic cutover only once acceptance criteria pass.
 
-Không test restore bằng cách **ghi trực tiếp lên volume production** đang cần bảo vệ.
+Never test restores by **writing directly onto the live production volume** you are trying to protect.
 
-## 17. RPO, RTO và “backup có thể restore” là ba câu hỏi khác nhau
+## 17. RPO, RTO, and “Is the Backup Restorable” Are Three Different Questions
 
-### 17.1. RPO — chấp nhận mất dữ liệu tối đa tới đâu?
+### 17.1. RPO — How Much Data Loss Is Acceptable?
 
-**Recovery Point Objective (RPO)** là khoảng cách tối đa về mặt thời điểm dữ liệu mà hệ thống có thể mất khi khôi phục sau sự cố.
+**Recovery Point Objective (RPO)** is the maximum time gap of data loss a system can tolerate when recovering from an incident.
 
-Ví dụ chính sách quy định RPO 15 phút. Nếu backup gần nhất hợp lệ đã cách sự cố vài giờ và không có WAL/binlog/PITR, hệ thống có thể **không** đáp ứng RPO dù restore kỹ thuật thành công.
+Suppose policy specifies a 15-minute RPO. If the latest valid backup is hours old with no WAL/binlog/PITR, the system **fails RPO** even if the technical restore succeeds.
 
-Không tính RPO bằng thời gian file archive được upload. Cần biết **dữ liệu trong backup được chụp nhất quán tại recovery point nào** và thay đổi nào sau đó còn có thể replay.
+Never calculate RPO from when an archive file finished uploading. Measure **which consistent recovery point the backed-up data reflects** and what subsequent changes can be replayed.
 
-### 17.2. RTO — dịch vụ phải phục hồi trong bao lâu?
+### 17.2. RTO — How Fast Must the Service Recover?
 
-**Recovery Time Objective (RTO)** là thời gian tối đa được mục tiêu đặt ra để khôi phục dịch vụ sau sự cố. Nó gồm:
+**Recovery Time Objective (RTO)** is the target maximum duration to restore the service after an incident. It includes:
 
-- Thời gian phát hiện và huy động người xử lý.
-- Thời gian xác nhận backup, tạo storage/instance mới.
-- Thời gian giải nén/restore/replay log/migration.
-- Thời gian kiểm tra health/đối chiếu nghiệp vụ.
-- Thời gian chuyển traffic, xác minh và truyền thông.
+- Detection and responder mobilization time.
+- Verifying backups and provisioning new storage/instances.
+- Decompressing, restoring, replaying logs, and running migrations.
+- Health checks and business reconciliation.
+- Traffic cutover, verification, and communications.
 
-Một archive nhỏ có thể restore nhanh; database lớn với WAL và nhiều dependent services có thể lâu hơn nhiều. **Không coi `docker compose up -d` trả 0 là thời điểm hoàn thành RTO** khi ứng dụng chưa được chấp nhận về nghiệp vụ.
+A tiny archive restores quickly; large databases with WAL and many dependent services take much longer. **Never treat `docker compose up -d` returning 0 as the end of RTO** before the application passes business acceptance.
 
-### 17.3. RPO/RTO quyết định chính sách backup
+### 17.3. RPO/RTO Drive Backup Policy
 
-| Mức yêu cầu | Kiến trúc thường phải xem xét |
+| Requirement Level | Architecture Typically Needed |
 |---|---|
-| Chấp nhận mất toàn bộ dữ liệu demo | Không cần backup dài hạn; phải ghi rõ disposable. |
-| Chấp nhận mất dữ liệu theo ngày | Backup định kỳ và restore drill phù hợp. |
-| Cần RPO ngắn | Backup thường xuyên, logs liên tục/replication/PITR theo engine. |
-| Cần RTO ngắn | Restore automation đã thử, standby/replica, đủ tài nguyên và runbook. |
-| Host/disk failure cũng phải sống sót | Backup ngoài host/storage zone, kiểm soát bản sao/retention. |
-| Phải kiểm chứng tuân thủ | Lịch kiểm tra restore, audit, encryption, access review và báo cáo fail. |
+| Acceptable to lose all demo data | No long-term backup needed; clearly mark disposable. |
+| Acceptable to lose up to a day | Periodic backups and matching restore drills. |
+| Needs low RPO | Frequent backups, continuous logs/replication/PITR per engine. |
+| Needs low RTO | Tested restore automation, standby/replicas, pre-sized capacity and runbooks. |
+| Must survive host/disk failure | Off-host / cross-zone backups, controlled copies and retention. |
+| Must prove compliance | Scheduled restore tests, audits, encryption, access reviews, failure reporting. |
 
-Không có một cấu hình `volumes:` trong Compose tự đáp ứng tất cả yêu cầu này. Named volume giải quyết **vòng đời storage attach**, không phải chiến lược khôi phục đầy đủ.
+No `volumes:` block in Compose satisfies all these requirements by itself. Named volumes solve **storage attachment lifecycles**, not a complete recovery strategy.
 
-## 18. Chính sách backup và restore drill
+## 18. Backup Policy and Restore Drills
 
-### 18.1. Backup theo vòng đời dữ liệu
+### 18.1. Backups by Data Lifecycle
 
-Với ứng dụng nhiều container có DB, object upload và configuration, kiểm kê rõ:
+For multi-container applications with DBs, upload objects, and configuration, inventory clearly:
 
-| Thành phần | Có cần backup? | Cách thường phù hợp |
+| Component | Needs Backup? | Typically Appropriate Approach |
 |---|---|---|
-| Database transactional | Có nếu dữ liệu nghiệp vụ cần giữ | Engine-aware backup/dump + log/PITR nếu cần. |
-| File upload/attachments | Có | Storage snapshot/copy với consistency và metadata được giữ. |
-| Named volume cache có thể tái tạo | Tùy yêu cầu | Có thể không backup nếu mất cache chấp nhận được. |
-| Logs/audit | Tùy retention/compliance | Centralized logging, archive được kiểm soát. |
-| Compose YAML, Dockerfile, schema migrations | Có qua VCS/release artifact | Git revision + approval/signature. |
-| Runtime secrets/encryption keys | Có chiến lược quản lý riêng | Secret manager/escrow/rotation; không đưa plaintext vào tar tùy tiện. |
-| Registry images | Cần bảo đảm có artifact rollback/pull | Registry retention, immutable digest, provenance. |
-| Docker daemon configuration | Tùy hạ tầng | Infrastructure-as-code, host configuration backup. |
+| Transactional database | Yes if business data must be kept | Engine-aware backup/dump + logs/PITR if required. |
+| Uploaded files/attachments | Yes | Coordinated storage snapshot/copy preserving metadata. |
+| Reconstructible cache named volume | Depends on requirements | Can skip if cache miss/rebuild is acceptable. |
+| Logs/audit | Depends on retention/compliance | Centralized logging, controlled archiving. |
+| Compose YAML, Dockerfiles, migrations | Yes via VCS/release artifacts | Git revision + approvals/signatures. |
+| Runtime secrets / encryption keys | Needs dedicated management strategy | Secret manager/escrow/rotation; never pack plaintext into arbitrary tars. |
+| Registry images | Must preserve rollback/pull artifacts | Registry retention, immutable digests, provenance. |
+| Docker daemon configuration | Depends on infrastructure | Infrastructure-as-code, host config backups. |
 
-Một backup container volume chỉ là **một mảnh** của recovery plan. Nếu thiếu khóa mã hóa hoặc runtime secrets phù hợp, database được restore đầy đủ vẫn có thể không phục vụ được ứng dụng.
+A container volume backup is just **one piece** of a recovery plan. Without decryption keys or matching runtime secrets, even a fully restored database cannot serve the application.
 
-### 18.2. Cần ít nhất một bản sao độc lập với host
+### 18.2. Keep at Least One Host-Independent Copy
 
-Đặt `backups/app-data-alpha.tar` trên cùng disk là tốt cho lab nhưng chưa bảo vệ khỏi mất host. Trong sản xuất, nên có bản sao được quản lý ở storage độc lập (theo 3-2-1 hoặc chính sách tương đương), có encryption, access control, retention và kiểm tra restore.
+Saving `backups/app-data-alpha.tar` on the same disk is fine for a lab, but gives zero protection against host loss. In production, store managed copies in independent storage (following 3-2-1 or an equivalent policy) with encryption, access controls, retention, and restore testing.
 
-Không upload database dump chứa dữ liệu cá nhân lên public CI artifact, chat channel hoặc issue tracker. Phạm vi truy cập phải được cấp theo vai trò và được audit.
+Never upload database dumps containing personal data to public CI artifacts, chat channels, or issue trackers. Scope access by role and audit it.
 
-### 18.3. Checksum khác application integrity
+### 18.3. Checksums Differ from Application Integrity
 
-- `sha256sum -c`: cho biết file archive/record khớp hash đã lưu, **không** bảo đảm file có nguồn gốc tin cậy hoặc DB transactional-consistent.
-- Archive listing: chứng minh archive có entries, **không** chứng minh ứng dụng đọc đúng schema.
-- Restore thành công: chứng minh công cụ đã giải nén/khôi phục đến một mức nào đó, **không** chứng minh user-facing behavior đã pass.
-- Application query: chứng minh một phần business invariants, **không** chứng minh mọi record trong DB đều đúng.
+- `sha256sum -c`: proves the archive/file matches a stored hash, **not** that its origin is trusted or DB transactions are consistent.
+- Archive listing: proves the archive contains entries, **not** that the app reads the schema correctly.
+- Successful restore: proves tooling extracted/loaded up to a point, **not** that user-facing behavior passes.
+- Application queries: prove partial business invariants, **not** that every single DB record is valid.
 
-Một recovery plan nên có **nhiều tầng kiểm tra**, với kết quả và thời điểm được ghi lại.
+A sound recovery plan layers **multiple verification levels**, recording outcomes and timestamps.
 
-### 18.4. Test restore định kỳ
+### 18.4. Periodic Restore Tests
 
-Để không rơi vào tình trạng “backup có mỗi đêm nhưng chưa ai từng thử restore”, cần thực hiện drill:
+To avoid ending up with “nightly backups nobody has ever tried restoring,” run drills:
 
-1. Chọn một bản backup theo lịch, không chỉ bản mới nhất.
-2. Phục hồi trên host/volume **tách biệt**, không dùng production active data directory.
-3. Kiểm tra engine startup, schema, sample records, constraints và service readiness.
-4. Đo thời gian đến khi người dùng có thể sử dụng chức năng mục tiêu.
-5. Ghi RPO/RTO đạt hay không và lỗi gặp phải.
-6. Dọn môi trường thử đúng ownership và retention; không xóa backup nguồn.
-7. Ghi action items, chỉnh pipeline và lặp lại.
+1. Pick a scheduled backup—not only the very latest one.
+2. Restore on a **separate** host/volume, never touching production's active data directory.
+3. Verify engine startup, schemas, sample records, constraints, and service readiness.
+4. Time how long it takes until users can execute target functions.
+5. Record whether RPO/RTO targets were met and any errors encountered.
+6. Clean up the test environment per ownership and retention; never delete source backups.
+7. Log action items, refine pipelines, and repeat.
 
-## 19. Tình huống “đổi project name” trong pipeline và cách phòng ngừa
+## 19. The “Changed Project Name” Pipeline Scenario and Prevention
 
-### 19.1. Những thay đổi ngoài ý muốn thường gặp
+### 19.1. Common Unintended Changes
 
-Giả sử tuần trước deploy từ thư mục `myapp` nên project mặc định là `myapp`. Tuần này CI đổi tên working directory thành `myapp-release`, hoặc người vận hành thêm `-p myapp-prod-new`. Nếu không pin project name, volume mặc định có thể đổi.
+Suppose last week you deployed from directory `myapp`, so the default project was `myapp`. This week CI renamed the working directory to `myapp-release`, or an operator passed `-p myapp-prod-new`. Without a pinned project name, the default volume name shifts.
 
-Các biến thể khác:
+Other variants:
 
-- Top-level `name:` mới được thêm vào file Compose.
-- Biến `COMPOSE_PROJECT_NAME` được export trong shell/CI.
-- Invocation dùng `-f` khác hoặc `--project-directory` khác.
-- Một CI job sử dụng project name theo build ID nhưng lại kỳ vọng state data giữ qua các job.
-- Docker context trỏ sang daemon mới không có volume của host cũ.
+- Top-level `name:` newly added to the Compose file.
+- `COMPOSE_PROJECT_NAME` exported in the shell or CI environment.
+- Invocation changed `-f` files or `--project-directory`.
+- A CI job uses a build-ID project name while mistakenly expecting stateful data to persist across runs.
+- Docker context pointed to a new daemon lacking the old host's volumes.
 
-Đừng nhìn một resource `myapp-release_db_data` rỗng rồi kết luận `myapp_db_data` đã mất. Tìm cả project và daemon cũ.
+Do not see an empty `myapp-release_db_data` resource and assume `myapp_db_data` vanished. Check both old projects and daemons.
 
-### 19.2. Cố định project name trong runbook
+### 19.2. Pin the Project Name in Runbooks
 
 ~~~bash
 docker compose \
@@ -1277,13 +1277,13 @@ docker compose \
   config -q
 ~~~
 
-Đây là ví dụ cú pháp; cần file env và project thật đã được duyệt. Dùng **cùng `-p`, `-f`, env source, Docker context** trong preflight, up, ps, logs, backup và rollback.
+This is a syntax example; real environments need approved env files and project names. Use **the exact same `-p`, `-f`, env source, and Docker context** across preflight, `up`, `ps`, `logs`, backups, and rollbacks.
 
-Không nên tự động chèn commit SHA hoặc timestamp vào project name của một database stateful đang cần giữ named volume cố định. Project-per-job phù hợp với **CI disposable**, nhưng có thể tạo volume mới mỗi run nếu áp dụng nhầm vào production.
+Do not embed commit SHAs or timestamps into the project name of a stateful database that relies on a fixed named volume. Project-per-job works great for **disposable CI**, yet creates a brand-new volume per deploy if misapplied to production.
 
-### 19.3. Dùng volume name cố định có phải giải pháp luôn đúng?
+### 19.3. Is Hardcoding Volume `name:` Always the Answer?
 
-Một cấu hình như:
+Configuration like:
 
 ~~~yaml
 volumes:
@@ -1291,41 +1291,41 @@ volumes:
     name: myapp-prod-db-data
 ~~~
 
-giảm phụ thuộc vào project prefix của volume. Nhưng nó cũng khiến **nhiều Compose projects** có thể cùng trỏ tới một storage nếu chạy trên cùng daemon.
+removes reliance on the project prefix. However, it also enables **multiple Compose projects** on the same daemon to point at the same storage.
 
-Với production, cần xác định ai sở hữu volume, có được chia sẻ không, container nào có quyền RW, backup/cleanup nào có quyền tác động và khi nào cần `external: true`. Đừng chỉ đổi tên để “trông nhất quán” mà bỏ qua quản trị dữ liệu.
+For production, define who owns the volume, whether sharing is allowed, which containers get RW access, which backup/cleanup jobs touch it, and when `external: true` is appropriate. Never hardcode names just to “look consistent” while neglecting data governance.
 
-### 19.4. Di chuyển sang một project mới: migrate, không chỉ đổi `-p`
+### 19.4. Moving to a New Project: Migrate, Do Not Just Rename `-p`
 
-Nếu chủ đích đổi project name, hãy có kế hoạch:
+When intentionally changing project name, plan carefully:
 
-1. Chụp danh sách volumes/data và schema version của project cũ.
-2. Backup/dump/snapshot nhất quán tại recovery point.
-3. Chuẩn bị project mới với network/secrets/image/permissions đúng.
-4. Restore hoặc gắn lại volume theo chính sách một-writer, không tự chia sẻ data directory của DB.
-5. Chuyển traffic khi smoke và data verification đạt.
-6. Giữ rollback window, không xóa volume cũ quá sớm.
-7. Cập nhật tên trong deployment automation, backup jobs, monitoring và runbook.
-8. Chỉ thu hồi resource cũ khi có approval và backup đã xác minh.
+1. Inventory volumes/data and schema versions of the old project.
+2. Take a consistent backup/dump/snapshot at a recovery point.
+3. Prepare the new project with proper networks, secrets, images, and permissions.
+4. Restore or reattach the volume under single-writer rules; never share a DB data directory concurrently.
+5. Cut over traffic once smoke and data verification pass.
+6. Keep a rollback window; do not delete the old volume too early.
+7. Update the new name in deploy automation, backup jobs, monitoring, and runbooks.
+8. Retire old resources only with approval and verified backups.
 
-Với một static site read-only như lab, reattach qua external volume là bài thử hợp lý. Với database thật, **copy/snapshot/restore có kiểm chứng** thường cho ranh giới vận hành rõ hơn so với để hai app cùng mount trực tiếp volume cũ.
+For a read-only static site like this lab, reattaching via an external volume is a reasonable test. For real databases, **verified copy/snapshot/restore** provides far cleaner operational boundaries than mounting the old live volume across two apps.
 
-## 20. Tự động kiểm tra trước khi ghi dữ liệu
+## 20. Automated Pre-Write Checks
 
-Có thể bổ sung một **preflight read-only** để phát hiện mount nhầm trước khi app bắt đầu ghi. Pattern dưới đây áp dụng cho **lab alpha**, vì đã có marker và volume thật.
+You can add a **read-only preflight** to catch wrong mounts before an app starts writing. The pattern below fits **lab alpha**, which already has markers and a real volume.
 
-### 20.1. Kiểm tra volume nguồn đã tồn tại
+### 20.1. Verify the Source Volume Exists
 
 ~~~bash
 docker context show
 docker volume inspect labalpha_app_data
 ~~~
 
-Nếu inspect fail, **không chạy seed hoặc create lại volume**. Tìm nguyên nhân sai context/project hoặc mất resource.
+If inspect fails, **do not run `seed` or recreate the volume**. Investigate wrong context/project or resource loss.
 
-### 20.2. Kiểm tra container đang mount đúng loại và đích
+### 20.2. Verify the Container Mounts the Right Type and Target
 
-Giả sử web alpha đang running:
+Assuming alpha `web` is running:
 
 ~~~bash
 web_id="$(dca ps -q web)"
@@ -1339,23 +1339,23 @@ else
 fi
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 volume:labalpha_app_data:false
 ~~~
 
-Nếu kết quả là `bind::false` hoặc một tên volume khác, đừng sửa dữ liệu trong container trước khi xác minh nguồn đúng.
+If output shows `bind::false` or a different volume name, do not write data inside the container before verifying the real source.
 
-### 20.3. Kiểm tra marker và checksum read-only
+### 20.3. Read-Only Marker and Checksum Check
 
 ~~~bash
 dca --profile tools run --rm -T verify
 ~~~
 
-**Điều kiện:** đã xác minh volume alpha thực sự tồn tại. Một lệnh `run verify` khi volume bị mất có thể khiến Docker tạo volume rỗng mới theo mô hình; vì vậy thứ tự `inspect → verify` là quan trọng.
+**Precondition:** you already confirmed alpha's volume exists. Running `verify` when the volume is missing can cause Docker to create a new empty volume per the model; therefore the `inspect → verify` order matters.
 
-### 20.4. Kiểm tra backup không chỉ vì file tồn tại
+### 20.4. Verify Backups Beyond File Existence
 
 ~~~bash
 (
@@ -1366,26 +1366,26 @@ dca --profile tools run --rm -T verify
 )
 ~~~
 
-Sau đó cần có **restore drill** định kỳ để xác nhận file có thể được phục hồi vào volume mới và app có thể đọc dữ liệu.
+Then schedule periodic **restore drills** confirming the file restores to a fresh volume and the app reads it cleanly.
 
-## 21. Runbook xử lý sự cố production: từ triệu chứng đến quyết định khôi phục
+## 21. Production Incident Runbook: From Symptom to Recovery Decision
 
-### Pha A — Đánh dấu thời điểm và bảo toàn chứng cứ
+### Phase A — Mark the Timestamp and Preserve Evidence
 
-Ghi nhận:
+Record:
 
-- Phát hiện đầu tiên lúc nào? Dữ liệu mất từ thời điểm nào theo ứng dụng?
-- Project/daemon/host/context đang sử dụng, ai vừa deploy hoặc cleanup?
-- Image release/config revision/schema migration vừa thay đổi?
-- Có jobs seed, init, prune, `down -v`, external volume changes hay automation nào chạy?
-- Lượng data mất dự kiến, ảnh hưởng người dùng và mức nghiêm trọng.
-- RPO/RTO đã được duyệt cho service này là bao nhiêu?
+- When was it first noticed? Since what timestamp is data missing per the application?
+- Which project/daemon/host/context is active, and who recently deployed or ran cleanup?
+- Did image releases, config revisions, or schema migrations change recently?
+- Did any seed, init, prune, `down -v`, external volume change, or automation job run?
+- Estimated data loss, user impact, and severity.
+- Approved RPO/RTO for this service.
 
-Nếu có thể làm an toàn, đưa writer vào maintenance/quiesce theo runbook. Không tự xóa container/volume để “dọn cho sạch”.
+If safe to do so, place writers into maintenance/quiesce mode per the runbook. Never delete containers/volumes just to “clean things up.”
 
-### Pha B — Chụp model và mount metadata
+### Phase B — Capture Model and Mount Metadata
 
-Chạy các lệnh read-only trong đúng context:
+Run read-only commands in the verified context:
 
 ~~~bash
 docker context show
@@ -1395,311 +1395,306 @@ docker volume ls
 docker volume inspect <volume-expected>
 ~~~
 
-Đoạn có `<project>`/`<volume-expected>` là **template**, cần thay bằng giá trị đã xác minh; không copy dấu ngoặc góc vào shell và không tạo volume bằng tên đoán. Trong hiện trường thật, nếu có `--env-file`/nhiều `-f`, dùng **đúng invocation** của deployment, không chỉ một `-f compose.yaml` giản lược.
+`<project>`/`<volume-expected>` are **templates**—substitute verified values; do not paste angle brackets into the shell and never create volumes from guessed names. In real environments using `--env-file` or multiple `-f` flags, pass the **exact deployment invocation**, not a simplified `-f compose.yaml`.
 
-Sau đó xem `.Mounts` của container mục tiêu, logs và các data-path config. Không đăng toàn bộ `docker inspect` hoặc file secrets lên kênh public.
+Next inspect `.Mounts` of the target container, logs, and data-path configs. Never post full `docker inspect` output or secret files to public channels.
 
-### Pha C — Phân loại chính xác
+### Phase C — Classify Accurately
 
-| Kết quả kiểm tra | Nhánh xử lý |
+| Inspection Finding | Action Branch |
 |---|---|
-| Volume cũ còn, container mới dùng project khác | Khôi phục đúng `-p` hoặc migrate/cập nhật external mapping có kiểm soát. |
-| Volume cũ còn, container gắn bind source sai | Sửa mount source/target và recreate service cần thiết; kiểm tra dữ liệu ở cả hai nơi. |
-| Volume/mount đúng nhưng DB query rỗng | Điều tra schema, DB name, init/migration, privileges và data corruption. |
-| Volume cũ không có trên daemon đang xem | Tìm daemon/context trước; nếu đúng là bị xóa, dùng backup/snapshot/PITR. |
-| Backup không đạt checksum/restore | Không áp dụng lên production; tìm bản backup/snapshot khác. |
-| Bản restore pass filesystem nhưng app lỗi | Xem engine compatibility, permissions, schema, secrets và app-level verification. |
+| Old volume intact; new container uses different project | Restore the exact `-p` or perform a controlled migration / external mapping. |
+| Old volume intact; container mounts wrong bind source | Fix mount source/target and recreate required services; check data on both sides. |
+| Volume/mount correct yet DB queries return empty | Investigate schemas, DB names, init/migrations, privileges, and data corruption. |
+| Old volume absent on inspected daemon | Check other daemons/contexts first; if truly deleted, use backup/snapshot/PITR. |
+| Backup fails checksum or restore | Never apply to production; locate another valid backup/snapshot. |
+| Restore passes filesystem checks yet app fails | Check engine compatibility, permissions, schemas, secrets, and app-level verification. |
 
-### Pha D — Khôi phục thử tách biệt
+### Phase D — Isolated Trial Recovery
 
-Chọn recovery point, restore trên volume/host riêng, chạy integrity check và application read-only smoke. Với DB, tuân thủ quy trình engine-aware. Đừng rút ngắn bằng cách chép raw file vào live database directory nếu không có hướng dẫn cụ thể từ engine.
+Choose a recovery point, restore onto a separate volume/host, run integrity checks and read-only app smoke checks. For DBs, follow engine-aware procedures. Never take shortcuts by copying raw files into a live database directory without explicit engine guidance.
 
-### Pha E — Quyết định chuyển traffic
+### Phase E — Traffic Cutover Decision
 
-Một người có trách nhiệm xác nhận:
+An accountable owner confirms:
 
-- Recovery point và lượng dữ liệu có thể mất được chấp nhận.
-- New instance có trạng thái dữ liệu và schema phù hợp.
-- Không có hai writer cùng mở một DB data directory sai topology.
-- Secret/identity/access control đúng môi trường.
-- Backup gốc và incident evidence còn nguyên.
-- Rollback/fallback và người theo dõi sau restore đã rõ.
+- Recovery point and potential data loss are acceptable.
+- New instance has proper data state and schemas.
+- Two writers are not opening the same DB data directory in an invalid topology.
+- Secrets, identities, and access controls match the environment.
+- Original backups and incident evidence remain preserved.
+- Rollback/fallback plans and post-restore observers are assigned.
 
-### Pha F — Hậu kiểm
+### Phase F — Postmortem
 
-Root cause không nên dừng ở câu “ai đó chạy down”. Cần chỉ rõ **vì sao quyền, guardrails hoặc script cho phép thao tác ảnh hưởng dữ liệu quan trọng**, rồi sửa:
+Root cause must not stop at “someone ran `down`.” Explain **why permissions, guardrails, or scripts allowed an action impacting critical data**, then fix:
 
-- Phân quyền Docker daemon/CI runner.
-- Tách named volume stateful khỏi cleanup disposable.
-- Pin project name và Docker context.
-- Kiểm tra mount source/target trước start.
-- Backup ngoài host và restore drill.
-- Cảnh báo khi volume identity/DB marker thay đổi đột ngột.
-- Review script xóa resource và xác nhận phạm vi ownership.
+- Docker daemon / CI runner permissions.
+- Separating stateful named volumes from disposable cleanup.
+- Pinning project names and Docker contexts.
+- Checking mount sources/targets before startup.
+- Off-host backups and restore drills.
+- Alerting when volume identities or DB markers change unexpectedly.
+- Auditing resource-deletion scripts and verifying ownership scope.
 
-## 22. Những sai lầm làm sự cố nặng hơn
+## 22. Mistakes That Worsen Incidents
 
-### Sai lầm A — Dùng `down -v` để “reset và thử lại”
+### Mistake A — Using `down -v` to “Reset and Retry”
 
-Nếu ứng dụng đang đọc nhầm một volume rỗng, người vận hành chạy `down -v` có thể xóa volume của chính project đang điều tra, làm mất cả dữ liệu vừa ghi hoặc gây nhầm lẫn thêm. Với một project khác, lệnh có thể phá volume thật nếu scope bị chọn sai.
+If the app is accidentally reading an empty volume, running `down -v` can wipe the active project's volume, destroying newly written data or adding confusion. Against another project, it can destroy real data if scope is misidentified.
 
-**Thay thế:** Xác minh context/project/mounts; chỉ dọn resource **disposable** với danh sách đã duyệt.
+**Instead:** verify context, project, and mounts; clean up only **disposable** resources against an approved list.
 
-### Sai lầm B — Tạo volume đúng tên rồi coi đó là restore
+### Mistake B — Creating a Volume with the Old Name and Calling It a Restore
 
-`docker volume create old_name` chỉ tạo một resource mới nếu tên chưa tồn tại. Không khôi phục bytes đã bị xóa, không phục hồi transaction log và không đổi RPO.
+`docker volume create old_name` merely creates a new empty volume if the name is absent. It recovers zero deleted bytes, restores zero transaction logs, and changes nothing about RPO.
 
-**Thay thế:** Restore một backup/snapshot đã kiểm tra, ưu tiên vào đích mới.
+**Instead:** restore a verified backup/snapshot, preferably into a new target.
 
-### Sai lầm C — Chạy auto-seed/migration ngay khi thấy dữ liệu rỗng
+### Mistake C — Running Auto-Seed/Migrations Immediately on Seeing Empty Data
 
-Nếu container đang đọc nhầm volume/project, seed mới có thể tạo một database “hợp lệ nhưng không có dữ liệu thật”, che triệu chứng. Những thay đổi mới có thể phải merge về dữ liệu gốc bằng quy trình riêng.
+If the container is reading the wrong volume/project, a fresh seed creates a “valid-looking database with no real data,” masking the symptom. New writes may then require manual merging back into the original data.
 
-**Thay thế:** Chặn writer/seed, tìm volume gốc, so data source trước khi tạo record.
+**Instead:** halt writers/seeds, locate the original volume, and compare data sources before inserting records.
 
-### Sai lầm D — Gắn hai database writers vào một external volume
+### Mistake D — Pointing Two Database Writers at One External Volume
 
-Hai server DB cùng ghi vào một data directory thông thường có nguy cơ corruption nghiêm trọng. Khác project name không làm việc này an toàn.
+Two DB servers writing concurrently to one standard data directory risk severe corruption. Differing project names do not make it safe.
 
-**Thay thế:** Migrate/backup/restore và cutover một writer, hoặc dùng replication/cluster được engine hỗ trợ.
+**Instead:** migrate/back up/restore and cut over to a single writer, or use engine-supported replication/clustering.
 
-### Sai lầm E — Tin HTTP 200/healthcheck là dữ liệu đã đủ
+### Mistake E — Trusting HTTP 200 / Healthchecks as Proof of Data Intactness
 
-Một ứng dụng có thể trả health 200 khi chỉ kiểm tra process. Thậm chí app có thể tự tạo schema/data trống và healthcheck tiếp tục pass.
+An app can return health 200 by checking only its process. It might even auto-create empty schemas/data and keep passing healthchecks.
 
-**Thay thế:** Dùng read-only business invariants, marker, schema version và số liệu kiểm tra hợp lệ.
+**Instead:** verify read-only business invariants, markers, schema versions, and valid counts.
 
-### Sai lầm F — Tar raw DB đang ghi và không test restore
+### Mistake F — Tarring a Live Writing DB Without Testing Restore
 
-Một archive có checksum đúng vẫn có thể chứa file DB không nhất quán vì copy qua nhiều thời điểm.
+An archive with a passing checksum can still hold inconsistent DB files copied across different timestamps.
 
-**Thay thế:** Backup engine-aware hoặc quiesce/cold backup được hướng dẫn; diễn tập restore.
+**Instead:** use engine-aware backups or documented quiesced/cold backups, and drill restores.
 
-### Sai lầm G — Chỉ lưu backup cùng một disk
+### Mistake G — Keeping Backups Only on the Same Disk
 
-Khi disk/host mất, cả primary và backup có thể mất đồng thời.
+When the disk/host fails, both primary data and backups are lost together.
 
-**Thay thế:** Storage độc lập, encryption, retention, access control và kiểm tra restore.
+**Instead:** independent storage, encryption, retention, access controls, and restore verification.
 
-### Sai lầm H — Coi file bind path là volume
+### Mistake H — Treating a Bind Path as a Named Volume
 
-`./data:/data` không xuất hiện như named volume trong `docker volume ls`; `docker volume inspect data` không phải cách kiểm tra nó.
+`./data:/data` does not appear as a named volume in `docker volume ls`; `docker volume inspect data` is not how you inspect it.
 
-**Thay thế:** Xem `docker inspect .Mounts.Source`, path và quyền trên daemon host.
+**Instead:** inspect `docker inspect .Mounts.Source`, daemon host path, and permissions.
 
-### Sai lầm I — Dùng project name của CI cho database production
+### Mistake I — Using CI Project Names for Production Databases
 
-Một CI run dùng project name theo build ID là phù hợp với data disposable. Nếu áp dụng lên production stateful, mỗi lần deploy có thể tạo named volume mới và tưởng dữ liệu biến mất.
+A CI run using a build-ID project name fits disposable data. Applied to stateful production, every deploy can spin up a fresh named volume and look like data vanished.
 
-**Thay thế:** Project name cố định/có quản lý và migration path được duyệt.
+**Instead:** pinned/managed project names and approved migration paths.
 
-### Sai lầm J — Xóa bản backup nguồn sau khi restore thử pass
+### Mistake J — Deleting the Source Backup After a Test Restore Passes
 
-Một lần kiểm tra restore không đủ bảo đảm không có lỗi logic ở các transaction khác hoặc không có rollback sau cutover.
+One passing restore check does not guarantee zero logic bugs in other transactions or eliminate post-cutover rollback needs.
 
-**Thay thế:** Giữ nhiều restore points theo retention và tuân thủ change/incident policy trước khi xóa.
+**Instead:** keep multiple recovery points per retention and follow change/incident policies before deletion.
 
-## 23. Bảng troubleshooting nhanh
+## 23. Quick Troubleshooting Table
 
-| Triệu chứng | Khả năng | Kiểm tra trước khi viết/xóa |
+| Symptom | Likely Cause | Check Before Writing/Deleting |
 |---|---|---|
-| `docker compose up` tạo DB “trống” ngay sau đổi `-p` | Named volume mới theo project mới. | `-p`, `COMPOSE_PROJECT_NAME`, `docker volume ls`, labels. |
-| Volume `old_project_db_data` còn nhưng app không thấy record | App mount volume khác hoặc query schema khác. | `docker inspect .Mounts`, DB config, read-only query. |
-| `docker volume inspect app_data` báo not found | Tên logic không phải tên vật lý. | Effective model và volume tên `<project>_app_data`. |
-| `docker volume inspect old_volume` báo not found | Sai context hoặc volume đã xóa thật. | `docker context show`, driver/provider inventory, backup. |
-| Web HTTP 403 sau khi đổi project | Volume beta rỗng, `nocopy` ngăn copy default index. | Volume beta/alpha, mount target và file marker. |
-| Web HTTP 200 nhưng dữ liệu nghiệp vụ vẫn thiếu | Image default content hoặc auto-init tạo trang/schema mới. | App-level marker, actual volume identity. |
-| Bind mount source là thư mục mới trống | Typo/relative path và auto-create. | Effective config, `.Mounts.Source`, host path. |
-| `create_host_path: false` vẫn không phát hiện sai source | Source đã tồn tại nhưng sai. | Xác minh canonical path và file expected. |
-| File tồn tại trên laptop nhưng không ở container | Remote daemon/Docker Desktop path khác. | Docker context, daemon host mounts/file-sharing. |
-| Mounted volume đúng nhưng DB không có dữ liệu | DB dùng target path khác hoặc schema khác. | Database config/path, inspect mounts, image docs. |
-| Permission denied khi đọc volume | UID/GID, ACL, SELinux hoặc read-only mount. | Process identity, file labels/permission, logs. |
-| `down` rồi volume vẫn tồn tại | Named volume được giữ theo mặc định. | `docker volume ls` và `inspect`. |
-| `down -v` rồi mất named volume | Lệnh xóa volumes theo project scope. | Backup/snapshot/PITR; không tạo giả dữ liệu. |
-| `docker volume prune` đã chạy | Có thể xóa unused volumes theo options/version. | Audit/log/volume inventory, backup; tránh chạy tiếp. |
-| Archive hash pass nhưng DB không start | Raw hot backup không nhất quán hoặc version mismatch. | Engine-aware restore logs, backup metadata, compatibility. |
-| Restore báo target không rỗng | Volume đích đã tồn tại hoặc tự chép file. | Chọn đích mới; **không** extract đè. |
-| Restore thành công nhưng web không thấy file | Nginx mount volume khác hoặc target sai. | Effective Compose model và container mounts. |
-| Không thể mở tar từ remote Docker daemon | Backup bind path không tồn tại trên daemon host. | Storage location, remote upload/download workflow có kiểm soát. |
-| CI tự seed lại sau mỗi deploy | Seed chạy trong startup path và volume mới. | Compose profiles, one-shot init, project identity. |
-| Hai DB dùng chung external volume và file corruption | Multi-writer không được hỗ trợ. | Dừng ghi có kiểm soát, engine recovery/backup; không chạy lại đồng thời. |
-| Không tìm thấy backup cũ | Retention/path/identity không được quản lý. | Backup catalog, off-host store, audit. |
-| RPO không đạt dù restore pass | Backup quá cũ hoặc thiếu WAL/binlog. | Recovery point metadata và PITR availability. |
-| RTO không đạt dù `up -d` trả 0 | Khôi phục dữ liệu/validation/traffic lâu hơn kế hoạch. | Thời điểm app được chấp nhận và người dùng truy cập lại. |
+| `docker compose up` creates an “empty” DB right after changing `-p` | New named volume under new project. | `-p`, `COMPOSE_PROJECT_NAME`, `docker volume ls`, labels. |
+| `old_project_db_data` exists yet app sees no records | App mounts another volume or queries another schema. | `docker inspect .Mounts`, DB config, read-only query. |
+| `docker volume inspect app_data` says not found | Logical name vs. physical name. | Effective model and `<project>_app_data`. |
+| `docker volume inspect old_volume` says not found | Wrong context or volume truly deleted. | `docker context show`, driver/provider inventory, backups. |
+| Web HTTP 403 after changing project | Beta volume empty; `nocopy` blocked default index copy. | Beta/alpha volumes, mount target, marker file. |
+| Web HTTP 200 yet business data missing | Default image content or auto-init created blank page/schema. | App-level marker, actual volume identity. |
+| Bind mount source is a new empty folder | Typo/relative path and auto-create. | Effective config, `.Mounts.Source`, host path. |
+| `create_host_path: false` still missed wrong source | Wrong directory already existed. | Verify canonical path and expected files. |
+| Files exist on laptop yet missing in container | Remote daemon / Docker Desktop path difference. | Docker context, daemon host mounts/file sharing. |
+| Mounted volume right yet DB has no data | DB uses a different target path or schema. | Database config/path, inspect mounts, image docs. |
+| Permission denied reading volume | UID/GID, ACL, SELinux, or read-only mount. | Process identity, file labels/permissions, logs. |
+| `down` ran yet volume remains | Named volumes preserved by default. | `docker volume ls` and `inspect`. |
+| `down -v` lost named volume | Command removes project-scoped volumes. | Backups/snapshots/PITR; never fabricate data. |
+| `docker volume prune` ran | Can delete unused volumes per options/version. | Audits/logs/volume inventory, backups; stop further pruning. |
+| Archive hash passes yet DB fails to start | Inconsistent hot raw backup or version mismatch. | Engine-aware restore logs, backup metadata, compatibility. |
+| Restore says target non-empty | Target volume already existed or had files copied in. | Choose a new target; **never** overwrite-extract. |
+| Restore succeeds yet web sees no files | Nginx mounts a different volume or wrong target. | Effective Compose model and container mounts. |
+| Cannot open tar from remote Docker daemon | Backup bind path absent on daemon host. | Storage location, controlled remote upload/download workflow. |
+| CI re-seeds after every deploy | Seed runs in startup path with new volume. | Compose profiles, one-shot init, project identity. |
+| Two DBs share external volume causing file corruption | Multi-writer unsupported. | Stop writes cleanly, engine recovery/backup; never run concurrently again. |
+| Cannot find old backups | Unmanaged retention/paths/identities. | Backup catalog, off-host store, audits. |
+| RPO missed despite passing restore | Backup too old or missing WAL/binlogs. | Recovery point metadata and PITR availability. |
+| RTO missed despite `up -d` exiting 0 | Data restore/validation/traffic cutover took longer than planned. | Timestamp when app is accepted and users regain access. |
 
-## 24. Bài tập thực hành
+## 24. Practical Exercises
 
-### Bài A — Phân biệt mất thật và nhìn nhầm volume
+### Exercise A — Distinguish Real Loss from Looking at the Wrong Volume
 
-Với lab alpha đã seed, chạy beta rồi so sánh kết quả `curl`/`volume inspect`. Chứng minh dữ liệu gốc vẫn nằm trong `labalpha_app_data`.
+With lab alpha seeded, start beta and compare `curl`/`volume inspect` outputs. Prove the original data still lives in `labalpha_app_data`.
 
-**Tiêu chí đạt:** Nêu được hai tên volume khác nhau và giải thích vì sao việc đổi `-p` không tự xóa record cũ.
+**Completion criteria:** state both distinct volume names and explain why changing `-p` never deletes old records.
 
-### Bài B — Khôi phục bằng đúng project name
+### Exercise B — Recover Using the Exact Project Name
 
-Giả sử một script triển khai đổi project name từ `labalpha` sang `labbeta`. Hãy đề xuất cách xác định context và chạy lại những thao tác **read-only** trên project cũ trước khi chạm database.
+Suppose a deploy script changed the project name from `labalpha` to `labbeta`. Propose how to verify context and run **read-only** checks on the old project before touching the database.
 
-**Tiêu chí đạt:** Không dùng `docker volume create` để tự tạo volume theo tên suy đoán.
+**Completion criteria:** never run `docker volume create` to fabricate a volume from a guessed name.
 
-### Bài C — External mapping đọc-only
+### Exercise C — Read-Only External Mapping
 
-Dùng `compose.use-old-volume.yaml` để web beta đọc `labalpha_app_data`, xác minh mount `rw=false`.
+Use `compose.use-old-volume.yaml` so beta web reads `labalpha_app_data`, confirming `rw=false` in mounts.
 
-**Tiêu chí đạt:** Hiểu đây là cách phục hồi mapping cho dữ liệu tĩnh, **không** phải mô hình hai DB writers chia sẻ volume.
+**Completion criteria:** understand this is mapping recovery for static data, **not** a pattern for two DB writers sharing a volume.
 
-### Bài D — Một bind mount che dữ liệu
+### Exercise D — A Bind Mount Shadowing Data
 
-Dùng `compose.bind.yaml`, xem `docker inspect .Mounts` rồi phục hồi bằng base. Đối chiếu marker trước/sau.
+Use `compose.bind.yaml`, inspect `docker inspect .Mounts`, then recover using base. Compare markers before and after.
 
-**Tiêu chí đạt:** Giải thích dữ liệu alpha còn nguyên dù web tạm trả 403/404.
+**Completion criteria:** explain why alpha's data stayed intact even while web returned 403/404.
 
-### Bài E — Lỗi path đã tồn tại
+### Exercise E — Error When Path Already Exists
 
-Thêm `create_host_path: false` nhưng source là một thư mục host trống có thật. Vì sao Compose vẫn có thể chạy nhưng ứng dụng không thấy file?
+Add `create_host_path: false`, yet the source is a real empty host directory. Why does Compose still start while the application sees no files?
 
-**Tiêu chí đạt:** Phân biệt bảo vệ chống auto-create với kiểm tra đúng nội dung/path.
+**Completion criteria:** distinguish auto-create protection from validating expected path contents.
 
-### Bài F — Đường dẫn tương đối khi dùng hai file `-f`
+### Exercise F — Relative Paths Across Two `-f` Files
 
-Một override ở thư mục khác khai báo `./uploads:/data`. Hãy xem `docker compose config` và container mounts để biết chính xác source thuộc thư mục nào.
+An override in another directory declares `./uploads:/data`. Inspect `docker compose config` and container mounts to determine which folder the source resolves to.
 
-**Tiêu chí đạt:** Không suy source path chỉ từ vị trí file override mà chưa đọc effective model.
+**Completion criteria:** never deduce source paths solely from the override file's location without reading the effective model.
 
-### Bài G — Tạo và xác minh backup
+### Exercise G — Create and Verify Backup
 
-Backup `labalpha_app_data` bằng mount read-only, tar, SHA-256; xem archive listing.
+Back up `labalpha_app_data` via read-only mount, `tar`, and SHA-256; inspect archive listing.
 
-**Tiêu chí đạt:** Có archive, hash pass và biết vì sao chỉ dùng cách này khi writer đã dừng.
+**Completion criteria:** valid archive, passing hash, and explain why this is only valid once writers stop.
 
-### Bài H — Restore sang volume mới
+### Exercise H — Restore to a New Volume
 
-Dùng `restore_lab_data` với guard target rỗng, verify SHA-256 và marker read-only. Không xóa volume alpha.
+Use `restore_lab_data` with the empty-target guard, verify SHA-256 and marker read-only. Never delete alpha's volume.
 
-**Tiêu chí đạt:** Kết quả `RESTORE_VERIFY_OK`/`SECOND_VERIFY_OK`, nguồn dữ liệu gốc còn.
+**Completion criteria:** `RESTORE_VERIFY_OK`/`SECOND_VERIFY_OK` outputs with original data intact.
 
-### Bài I — Bản sao từ archive không tin cậy
+### Exercise I — Untrusted Archive Copy
 
-Một file tar tải từ Internet có đường dẫn `../` hoặc symlink trỏ ra ngoài. Nêu vì sao không được extract trực tiếp vào host hoặc volume production.
+A `tar` file downloaded from the Internet contains `../` paths or symlinks pointing outside. Explain why it must never be extracted directly onto a host or production volume.
 
-**Tiêu chí đạt:** Có bước kiểm tra archive/provenance, sandbox và quyền tối thiểu.
+**Completion criteria:** include archive/provenance checks, sandboxing, and least privilege.
 
-### Bài J — Thật sự xóa volume nhưng chưa có backup
+### Exercise J — Volume Truly Deleted Without Backups
 
-Giả sử một production named volume bị xóa và không tìm thấy bản backup. Hãy xây dựng thông báo sự cố xác thực: không khẳng định “khôi phục được”, nêu dữ liệu cần tìm trong snapshot/replica/PITR và việc phải ngừng ghi.
+Suppose a production named volume was deleted and no backup is found. Draft an honest incident notice: never claim “recoverable,” list snapshots/replicas/PITR to investigate, and halt writes.
 
-**Tiêu chí đạt:** Không tạo “volume cùng tên” rồi tuyên bố dữ liệu đã phục hồi.
+**Completion criteria:** never create a “volume with the same name” and claim data was restored.
 
-### Bài K — Database nóng và raw tar
+### Exercise K — Hot Database and Raw Tar
 
-Một MariaDB service đang ghi liên tục; người vận hành dùng Alpine tar live volume và hash pass. Giải thích vì sao backup vẫn có thể không nhất quán; thiết kế giải pháp dump/snapshot/restore drill engine-aware.
+A MariaDB service is actively writing; an operator tars the live volume with Alpine and gets a passing hash. Explain why the backup may still be inconsistent; design an engine-aware dump/snapshot/restore drill solution.
 
-### Bài L — RPO và RTO
+### Exercise L — RPO and RTO
 
-Một hệ thống có mục tiêu RPO ngắn nhưng backup gần nhất hợp lệ rất cũ, còn không có PITR. Dù khôi phục thành công, hệ thống có đáp ứng RPO không? Trình bày điều cần đo để xác minh RTO.
+A system has a tight RPO target, yet the latest valid backup is very old and no PITR exists. Even if restore succeeds, does it meet RPO? Outline what must be timed to verify RTO.
 
-### Bài M — Quyền truy cập và secret trong backup
+### Exercise M — Access Permissions and Secrets in Backups
 
-Một database dump chứa thông tin khách hàng và encryption key/credential có thể xuất hiện ở file cấu hình. Thiết kế bảo vệ backup: encryption, secret management, access/audit, retention và kịch bản lộ artifact.
+A database dump contains customer info, and encryption keys/credentials may appear in config files. Design backup protection: encryption, secret management, access/auditing, retention, and exposed-artifact response.
 
-### Bài N — Backup ngoài host
+### Exercise N — Off-Host Backups
 
-Đặt archive lab trên cùng disk với volume. Một hỏng disk có thể ảnh hưởng những gì? Thiết kế lịch chuyển/kiểm chứng bản sao ngoài host và restore drill.
+Lab archives sit on the same disk as the volume. What can a single disk failure destroy? Design an off-host transfer/verification schedule and restore drills.
 
-### Bài O — Preflight chống wrong volume
+### Exercise O — Preflight Against Wrong Volumes
 
-Viết script read-only kiểm tra đúng Docker context, `-p`, tên volume, mount target và marker trước khi một database writer được phép start.
+Write a read-only script verifying the right Docker context, `-p`, volume name, mount target, and marker before allowing a database writer to start.
 
-**Tiêu chí đạt:** Script từ chối trường hợp volume không tồn tại hoặc mount sai; không tự tạo volume mới để vượt bước kiểm tra.
+**Completion criteria:** the script rejects missing volumes or wrong mounts; it never creates a new volume to pass the check.
 
-### Bài P — CI cleanup scope
+### Exercise P — CI Cleanup Scope
 
-Một CI job dùng `-p` trùng tên project staging và gọi `down -v` khi test kết thúc. Hãy phân tích rủi ro, đề xuất ephemeral runner/project unique, volume ownership và policy ngăn cleanup vượt phạm vi.
+A CI job uses a `-p` colliding with staging and calls `down -v` after tests finish. Analyze the risk and propose ephemeral runners, unique projects, volume ownership, and policies bounding cleanup scope.
 
-### Bài Q — Ứng dụng ghi dữ liệu vào container layer
+### Exercise Q — Application Writing to the Container Layer
 
-Một image DB thực tế ghi tại `/var/lib/database` nhưng Compose mount volume vào `/data`. Giải thích vì sao dữ liệu có thể biến mất sau recreate và những thứ cần xem trước khi sửa.
+A real DB image writes to `/var/lib/database`, while Compose mounts a volume at `/data`. Explain why data can disappear on recreate and what to check before fixing it.
 
-### Bài R — Dữ liệu cũ và mới tồn tại ở hai nơi
+### Exercise R — Old and New Data Exist in Two Places
 
-Sau một ngày chạy trên volume mới do đổi project, đội vận hành tìm lại volume cũ. Hai phía có giao dịch khác nhau. Hãy đề xuất kế hoạch reconciliation ở tầng nghiệp vụ/DB thay vì copy đè file volume.
+After running for a day on a new volume due to a project rename, the team finds the old volume. Both hold distinct transactions. Propose a DB/business-layer reconciliation plan rather than overwriting volume files.
 
-**Tiêu chí đạt:** Không cho hai DB cùng ghi một data directory; đánh giá conflict, transaction log và dữ liệu hợp lệ của cả hai nguồn.
+**Completion criteria:** never point two DBs at one data directory; evaluate conflicts, transaction logs, and valid data from both sides.
 
-## 25. Câu hỏi ôn tập
+## 25. Review Questions
 
-1. Vì sao “database trống” không đủ chứng minh named volume đã bị xóa?
-2. Sự khác nhau giữa named volume, anonymous volume và bind mount là gì?
-3. Vì sao `-p labalpha` và `-p labbeta` thường tạo hai named volumes khác nhau?
-4. Những trường nào xác định project name của Compose?
-5. `volumes.app_data.name` thay đổi quan hệ với project prefix như thế nào?
-6. `external: true` có tác dụng gì khi khôi phục mapping tới volume cũ?
-7. Vì sao không được cho hai database servers cùng ghi một external volume thông thường?
-8. `docker compose down` khác `down -v` ở vòng đời dữ liệu nào?
-9. Có nên dùng `docker volume create old_name` để “undelete” volume đã mất không?
-10. Vì sao phải `docker volume inspect` trước khi mount một volume có tên cần điều tra?
-11. Những field nào của `docker inspect .Mounts` giúp xác định mount sai?
-12. Vì sao `Mounts.Type=bind` không nên được tìm bằng `docker volume inspect`?
-13. `create_host_path: false` ngăn được loại lỗi nào và không ngăn được loại lỗi nào?
-14. Khi dùng nhiều `-f`, relative bind source có thể khác suy đoán ra sao?
-15. Vì sao Docker context remote ảnh hưởng tới path bind mount?
-16. `volume.nocopy: true` giúp gì trong lab Nginx?
-17. Vì sao Nginx có thể `running` nhưng trả 403 khi volume rỗng?
-18. Khi nào file index mặc định trong image có thể bị copy vào named volume mới?
-19. Vì sao static file backup của lab khác database hot backup?
-20. Archive SHA-256 pass có đủ chứng minh DB transactional-consistent không?
-21. Tại sao restore vào volume rỗng mới an toàn hơn extract đè data directory hiện có?
-22. Những rủi ro nào có thể có khi extract một tar không tin cậy?
-23. Nếu volume thật sự bị xóa, những nguồn phục hồi nào có thể còn?
-24. Khi nào nên dừng ghi thay vì lập tức `up -d`?
-25. Làm sao phân biệt lỗi volume với lỗi database name/schema?
-26. Vì sao một healthcheck xanh chưa đủ làm acceptance criteria sau recovery?
-27. RPO mô tả điều gì về điểm dữ liệu phục hồi?
-28. RTO đo điều gì ngoài thời gian container start?
-29. PITR cần những nguồn backup/log nào theo engine?
-30. Vì sao backup lưu cùng host có thể mất cùng dữ liệu gốc?
-31. Khi đổi project có chủ đích, cần migrate dữ liệu ra sao?
-32. Vì sao không nên tự động seed database khi phát hiện volume mới rỗng?
-33. Docker socket và registry token có nên xuất hiện trong backup artifact public không?
-34. Nếu container writer đã ghi data vào volume mới, có nên chỉ quay về volume cũ mà bỏ dữ liệu mới không?
-35. Những bằng chứng và guardrail nào giúp tránh lặp lại xóa nhầm volume?
+1. Why is an “empty database” not proof that the named volume was deleted?
+2. What are the differences between named volumes, anonymous volumes, and bind mounts?
+3. Why do `-p labalpha` and `-p labbeta` usually create two different named volumes?
+4. Which fields/settings determine Compose's project name?
+5. How does `volumes.app_data.name` change the relationship with the project prefix?
+6. What does `external: true` accomplish when restoring a mapping to an old volume?
+7. Why must two database servers never write concurrently to one standard external volume?
+8. How do `docker compose down` and `down -v` differ in data lifecycle impact?
+9. Should you run `docker volume create old_name` to “undelete” a lost volume?
+10. Why run `docker volume inspect` before mounting an investigated volume name?
+11. Which fields of `docker inspect .Mounts` help identify wrong mounts?
+12. Why shouldn't `Mounts.Type=bind` be checked using `docker volume inspect`?
+13. What error does `create_host_path: false` prevent, and what does it not prevent?
+14. When using multiple `-f` flags, how can a relative bind source differ from expectations?
+15. Why does a remote Docker context affect bind mount paths?
+16. What does `volume.nocopy: true` accomplish in the Nginx lab?
+17. Why can Nginx be `running` yet return 403 on an empty volume?
+18. When can default index files from an image get copied into a new named volume?
+19. Why does the lab's static file backup differ from a database hot backup?
+20. Is a passing SHA-256 on an archive enough to prove DB transactional consistency?
+21. Why is restoring into a brand-new empty volume safer than extracting over an existing data directory?
+22. What risks exist when extracting an untrusted `tar`?
+23. If a volume was genuinely deleted, what recovery sources might still exist?
+24. When should you halt writes instead of immediately running `up -d`?
+25. How do you distinguish a volume error from a database name/schema error?
+26. Why is a green healthcheck insufficient acceptance criteria after recovery?
+27. What does RPO describe regarding the recovered data point?
+28. What does RTO measure beyond container startup time?
+29. What backup/log sources does PITR require per engine?
+30. Why can backups stored on the same host be lost together with primary data?
+31. When intentionally changing projects, how should data be migrated?
+32. Why shouldn't a database auto-seed when detecting a new empty volume?
+33. Should a Docker socket or registry token ever appear in public backup artifacts?
+34. If a writer container already wrote data to a new volume, should you blindly revert to the old volume and discard new data?
+35. What evidence and guardrails help prevent repeated accidental volume deletion?
 
-## 26. Checklist ứng phó sự cố volume, project name và mount
+## 26. Incident Response Checklist for Volumes, Project Names, and Mounts
 
-| Câu hỏi | Bằng chứng/điều kiện để tiếp tục |
+| Question | Evidence / Condition to Proceed |
 |---|---|
-| Đang xem đúng Docker daemon/context? | `docker context show`, host/identity được phép. |
-| Project name có đổi không? | `-p`/`COMPOSE_PROJECT_NAME`/`name` và revision triển khai. |
-| Docker/Compose version đã ghi lại? | CLI/server version khi phân tích semantics. |
-| Effective Compose config đúng? | Các file `-f`, env source, `volumes` có tên/target chính xác. |
-| Container hiện hữu có mount gì? | `docker inspect .Mounts` theo type/name/source/destination/RW. |
-| Named volume cũ có tồn tại không? | `docker volume ls`/`inspect` đúng tên, labels/driver. |
-| Bind source có đúng path trên daemon host? | Resolved path, existence, owner, quyền, SELinux/ACL. |
-| Ứng dụng có dùng đúng data directory/DB/schema? | Engine docs, app config và read-only query. |
-| Đã dừng các writer/seed job gây biến đổi thêm? | Maintenance/quiesce approval và logs. |
-| Có khả năng dữ liệu mới nằm ở path sai? | Inventory/read-only copy trước khi thay mapping. |
-| Có nguy cơ hai writers dùng chung volume? | Ownership, topology/replication plan. |
-| Backup có timestamp, checksum, encryption key? | Backup catalog và test đọc. |
-| Backup có application consistency không? | Engine-aware backup/snapshot/dump procedure. |
-| Đích restore mới và còn trống? | Volume inspect, ownership và isolation. |
-| Đã kiểm tra archive an toàn trước extract? | Provenance, file list, traversal/symlinks. |
-| Restore thử thành công chưa? | Integrity/app-level verification, schema, sample records. |
-| RPO/RTO có đạt? | Recovery point/time và thời điểm service được chấp nhận. |
-| Có quyết định chuyển traffic/rollback? | Owner approval, maintenance và fallback plan. |
-| Không dùng `down -v`/prune để khắc phục? | Cleanup/runbook scope tường minh. |
-| Backup nguồn và logs điều tra còn giữ? | Retention/access/audit sau cutover. |
-| Đã xử lý nguyên nhân gốc? | Project pin, mount guard, backup/off-host, CI policy. |
+| Looking at the right Docker daemon/context? | `docker context show`, authorized host/identity. |
+| Did the project name change? | `-p`/`COMPOSE_PROJECT_NAME`/`name` and deployment revision. |
+| Are Docker/Compose versions recorded? | CLI/server versions when analyzing semantics. |
+| Is effective Compose config accurate? | `-f` files, env sources, exact `volumes` names/targets. |
+| What does the existing container actually mount? | `docker inspect .Mounts` by type/name/source/destination/RW. |
+| Does the old named volume exist? | `docker volume ls`/`inspect` exact name, labels/driver. |
+| Is the bind source the right path on the daemon host? | Resolved path, existence, owner, permissions, SELinux/ACL. |
+| Is the app using the right data directory/DB/schema? | Engine docs, app config, read-only queries. |
+| Have writers/seed jobs causing further drift been stopped? | Maintenance/quiesce approval and logs. |
+| Could new data sit at the wrong path? | Inventory/read-only copy before switching mappings. |
+| Is there any risk of two writers sharing a volume? | Ownership, topology/replication plan. |
+| Does the backup have timestamp, checksum, encryption key? | Backup catalog and test read. |
+| Does the backup have application consistency? | Engine-aware backup/snapshot/dump workflow. |
+| Is the restore target fresh and empty? | Volume inspect, ownership, isolation. |
+| Was the archive checked for safety before extraction? | Provenance, file list, traversal/symlinks. |
+| Did a test restore succeed? | Integrity/app verification, schema, sample records. |
+| Are RPO/RTO met? | Recovery point/time and timestamp when service is accepted. |
+| Is there a cutover/rollback decision? | Owner approval, maintenance window, fallback plan. |
+| Avoided `down -v`/prune as a fix? | Explicit cleanup/runbook scope. |
+| Are source backups and investigation logs preserved? | Post-cutover retention/access/audit. |
+| Was the root cause remediated? | Pinned project, mount guards, off-host backups, CI policy. |
 
-## 27. Tóm tắt ba nhánh điều tra cần nhớ
+## 27. Summary of Three Investigation Branches to Remember
 
-| Nhánh | Hỏi đầu tiên | Hướng xử lý điển hình |
+| Branch | Ask First | Typical Resolution |
 |---|---|---|
-| **Đổi project name** | `docker volume inspect <old-project>_<volume>` có thấy data không? | Khôi phục đúng `-p` hoặc migrate/ánh xạ external read-only có kiểm soát. |
-| **Mount sai đường dẫn** | `docker inspect .Mounts.Source/.Destination` có trỏ đúng không? | Sửa source/target, recreate service cần thiết, giữ nguyên data cũ và đánh giá data phát sinh ở nơi sai. |
-| **Volume bị xóa thật** | Có backup/snapshot/replica/PITR nào chứng minh recovery point không? | Dừng ghi, giữ bằng chứng, restore sang volume mới, xác minh ứng dụng rồi mới cutover. |
+| **Changed project name** | Does `docker volume inspect <old-project>_<volume>` find the data? | Restore exact `-p`, or run controlled migration / read-only external mapping. |
+| **Wrong mount path** | Do `docker inspect .Mounts.Source/.Destination` point right? | Fix source/target, recreate needed services, preserve old data, evaluate data written to wrong path. |
+| **Volume truly deleted** | Is there a backup/snapshot/replica/PITR proving a recovery point? | Stop writes, keep evidence, restore to a new volume, verify the app, then cut over. |
 
-**Ghi nhớ:** **Không phải mọi hiện tượng “mất dữ liệu” trong Docker Compose đều là mất bytes.** Đổi project name có thể tạo một named volume mới trong khi volume cũ còn nguyên; bind mount sai có thể che hoàn toàn dữ liệu ở target đang đọc; volume bị xóa thật thì **không có lệnh undelete phổ quát**, phải dựa vào backup/snapshot/PITR đã được kiểm chứng. Trước bất kỳ thao tác khôi phục nào, xác minh đúng Docker context, project name, effective Compose model, container mounts và danh tính volume. Đừng chạy seed, `down -v` hoặc prune theo phản xạ. Backup chỉ đáng tin khi có thể **restore vào đích tách biệt, kiểm tra toàn vẹn và chứng minh ứng dụng thực sự đọc được dữ liệu**.
-
-
-
-
-
+**Remember:** **Not every “data loss” symptom in Docker Compose means lost bytes.** Changing project names can create a fresh named volume while the old volume remains intact; wrong bind mounts can completely hide data at the read target; genuinely deleted volumes have **no universal undelete command** and rely on verified backups/snapshots/PITR. Before any recovery action, verify Docker context, project name, effective Compose model, container mounts, and volume identity. Never run seeds, `down -v`, or `prune` reflexively. A backup is trustworthy only when it can **restore into an isolated target, pass integrity checks, and prove the application actually reads the data**.

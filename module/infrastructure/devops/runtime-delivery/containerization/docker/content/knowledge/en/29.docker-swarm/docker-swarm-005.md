@@ -1,157 +1,157 @@
-# Phân phối lưu lượng qua routing mesh và cách công bố cổng
+# Traffic Distribution via the Routing Mesh and Port Publishing
 
-## 1. Bài toán: client kết nối vào node không có container ứng dụng vẫn nhận được phản hồi
+## 1. The problem: clients connecting to a node without an app container still get a response
 
-Giả sử một Docker Swarm có ba máy:
+Suppose a Docker Swarm has three machines:
 
-- `node-a`: manager, đang chạy một task của service `web`.
-- `node-b`: worker, đang chạy task thứ hai của `web`.
-- `node-c`: worker, **không có task nào** của `web`.
+- `node-a`: manager, currently running one task of service `web`.
+- `node-b`: worker, running a second task of `web`.
+- `node-c`: worker, running **no tasks** of `web`.
 
-Service `web` chạy ứng dụng HTTP trên **cổng 80 bên trong task container**, nhưng được **publish cổng 18085 của Swarm** để client ngoài cluster truy cập. Với chế độ **ingress routing mesh**, kết nối tới `node-c:18085` vẫn có thể được Swarm chuyển đến task trên `node-a` hoặc `node-b`, miễn là đường mạng, firewall và service thực sự hoạt động.
+Service `web` runs an HTTP application on **port 80 inside the task container**, while **publishing Swarm port 18085** for clients outside the cluster. With **ingress routing mesh** mode, a connection sent to `node-c:18085` can still be routed by Swarm to the task on `node-a` or `node-b`, provided networking, firewalls, and the service itself are healthy.
 
-Đây là sự khác biệt đáng kể so với suy nghĩ “container chạy trên host nào thì chỉ host đó mở cổng”. Swarm cung cấp một lớp điều phối dịch vụ: **published port gắn với service và có thể được nhận trên các node của swarm**, không phải chỉ là một `docker run -p` của một container đơn lẻ.
+This differs significantly from the mental model “only the host running the container opens the port.” Swarm provides a service orchestration layer: **a published port belongs to the service and can be accepted across swarm nodes**, rather than behaving like a single container's `docker run -p`.
 
-Ngược lại, nếu publish bằng **mode=host**, ingress routing mesh bị bỏ qua cho cổng đó; client phải kết nối **đúng node có task đang lắng nghe** hoặc dùng load balancer ngoài biết node nào có task.
+Conversely, if published with **mode=host**, the ingress routing mesh is bypassed for that port; clients must connect to **a node actually running a listening task** or sit behind an external load balancer that tracks which nodes hold tasks.
 
-Bài thuộc chương **Docker Swarm** trong module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, gắn với Docker Engine, image/container, overlay networking, Dockerfile, BuildKit, Compose, tài nguyên, bảo mật chuỗi cung ứng và quy trình triển khai vận hành.
+This lesson belongs to the **Docker Swarm** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, tying together Docker Engine, images/containers, overlay networking, Dockerfile, BuildKit, Compose, resources, supply-chain security, and operational deployment workflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **target port**, **published port**, **protocol** và **publish mode**.
-2. Mô tả đường đi của kết nối qua **routing mesh**, ingress overlay và cơ chế cân bằng ở tầng vận chuyển của Swarm.
-3. Hiểu tại sao node không chạy task vẫn có thể nhận request ở published port.
-4. So sánh `mode=ingress` và `mode=host`: phạm vi lắng nghe, lịch đặt task, cân bằng tải, khả năng failover và điểm nghẽn.
-5. Phân biệt **service VIP/DNS discovery** cho giao tiếp nội bộ với **routing mesh cho traffic bên ngoài**.
-6. Viết lệnh `docker service create --publish ...` và khai báo `ports` dài trong Docker Stack file.
-7. Biết những cổng quản trị/overlay cần cho phép giữa các node và published ports cần mở cho client.
-8. Kết hợp Swarm routing mesh với external load balancer khi cần kiểm soát health, TLS, hostnames hoặc đường vào production.
-9. Thực hành ingress và host publishing trên **Swarm lab riêng**, không đụng cluster sản xuất.
-10. Chẩn đoán lỗi timeout, cổng không mở, task không chạy, node không join được, ingress overlay hỏng hoặc publish sai protocol.
+1. Distinguish **target port**, **published port**, **protocol**, and **publish mode**.
+2. Trace connection paths through the **routing mesh**, ingress overlay, and Swarm's transport-layer load balancing.
+3. Explain why a node not running a task can still accept requests on a published port.
+4. Compare `mode=ingress` and `mode=host`: listening scope, task scheduling, load balancing, failover, and bottlenecks.
+5. Separate **internal service VIP/DNS discovery** from the **external routing mesh**.
+6. Write `docker service create --publish ...` commands and long-syntax `ports` declarations in Docker Stack files.
+7. Identify management/overlay ports required between nodes vs. published ports opened for clients.
+8. Combine the Swarm routing mesh with an external load balancer when production requires health control, TLS, hostnames, or managed ingress.
+9. Practice ingress and host publishing on a **dedicated lab Swarm**, leaving production clusters untouched.
+10. Diagnose timeouts, closed ports, non-running tasks, node join failures, broken ingress overlays, or protocol mismatches.
 
-**Thông điệp trung tâm:** `EXPOSE` trong Dockerfile **không** công bố cổng; `--publish`/`ports` trong Swarm **mới** thiết lập endpoint bên ngoài. Việc các task phân bố trên node nào ảnh hưởng mạnh tới **host mode**, nhưng với **ingress mode**, các node có thể cùng nhận traffic ở cổng đã publish.
+**Core message:** `EXPOSE` in a Dockerfile **does not** publish ports; `--publish`/`ports` in Swarm **creates** the external endpoint. Task distribution heavily constrains **host mode**, whereas in **ingress mode**, nodes across the swarm can accept traffic on the published port.
 
-## 2. Từ container port tới service published port
+## 2. From container port to service published port
 
-### 2.1 Bốn khái niệm thường bị trộn lẫn
+### 2.1 Four terms frequently mixed up
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Process listen port** | HTTP process `0.0.0.0:80` trong container | Ứng dụng thật sự lắng nghe cổng nào |
-| **Target port** | `target=80` | Cổng **bên trong service task** được Swarm chuyển traffic tới |
-| **Published port** | `published=18085` | Cổng được công bố ở phía node/cluster theo publish mode |
-| **Protocol** | `protocol=tcp` hay `udp` | Loại vận chuyển, phải tương thích với ứng dụng |
+| **Process listen port** | HTTP process `0.0.0.0:80` inside the container | Port the application actually listens on |
+| **Target port** | `target=80` | Port **inside the service task** Swarm forwards traffic to |
+| **Published port** | `published=18085` | Port exposed on the node/cluster side per publish mode |
+| **Protocol** | `protocol=tcp` or `udp` | Transport protocol; must match the application |
 
-Một service cũng có **publish mode**:
+A service also has a **publish mode**:
 
-- `mode=ingress`: sử dụng routing mesh, là chế độ mặc định khi publish service port theo cách thông thường.
-- `mode=host`: công bố trực tiếp trên node có task, không sử dụng routing mesh cho kết nối vào cổng đó.
+- `mode=ingress`: uses the routing mesh; this is the default when publishing service ports normally.
+- `mode=host`: binds directly on nodes hosting a task, bypassing the routing mesh for that port.
 
-Đừng gọi cả target và published là “port của container” như thể chúng là một thứ. Khi debug lỗi, cần biết **client nối tới cổng nào trên node** và **ứng dụng lắng nghe cổng nào bên trong task**.
+Never call both target and published ports “the container's port” as if they were one thing. When debugging, know **which node port the client hits** and **which port the app listens on inside the task**.
 
-### 2.2 Dockerfile `EXPOSE` không mở cổng host
+### 2.2 Dockerfile `EXPOSE` does not open a host port
 
 ```dockerfile
 FROM nginx:stable-alpine
 EXPOSE 80
 ```
 
-`EXPOSE 80` là **metadata** mô tả cổng dự kiến của image; nó không có tác dụng tạo endpoint trên host hoặc thay đổi firewall.
+`EXPOSE 80` is **metadata** documenting the image's intended port; it creates no host endpoint and changes no firewall rules.
 
-Một service Swarm dùng image có `EXPOSE 80` nhưng **không** cấu hình `--publish` vẫn có thể phục vụ các service khác qua network phù hợp, nhưng không tự trở thành HTTP endpoint công khai ngoài cluster.
+A Swarm service running an image with `EXPOSE 80` but **without** `--publish` can serve other services over a shared network, yet does not become an external HTTP endpoint outside the cluster.
 
-Ngược lại, một image **không ghi `EXPOSE`** vẫn có thể được Swarm publish đúng cổng nếu ứng dụng thật lắng nghe ở đó và service được cấu hình đúng.
+Conversely, an image **omitting `EXPOSE`** can still be published by Swarm on the proper port if the application actually listens there and the service is configured accordingly.
 
-### 2.3 Process lắng nghe trên `127.0.0.1` cũng là vấn đề
+### 2.3 Listening on `127.0.0.1` is also a problem
 
-Một server chỉ bind `127.0.0.1:80` **bên trong container** thường không nhận được kết nối tới IP mạng của container/task từ bên ngoài network namespace, dù service đã publish cổng.
+A server binding only `127.0.0.1:80` **inside the container** generally cannot accept connections arriving at the container/task IP from outside its network namespace, even when the service publishes the port.
 
-Khi cần nhận traffic qua overlay/ingress, ứng dụng thường phải bind một interface có thể truy cập từ mạng container, ví dụ `0.0.0.0:80` trong container, rồi giới hạn **quyền truy cập từ ngoài** bằng network policy, firewall, TLS/auth hoặc proxy đúng chỗ. Bind `0.0.0.0` trong container **không** có nghĩa tự động công bố cổng trên host.
+To accept traffic via overlay or ingress, the application normally binds an address reachable from the container network, such as `0.0.0.0:80` inside the container, while restricting **external access** via network policies, firewalls, TLS/auth, or proxies. Binding `0.0.0.0` inside a container **does not** automatically publish the port onto the host.
 
-### 2.4 Published port nằm ở đâu?
+### 2.4 Where does a published port live?
 
-Trong Swarm, khi một service publish `18085:80` theo ingress, logic công bố thuộc **service endpoint**. Tùy cơ chế của Docker Engine/kernel, các rules/mạng ingress được tạo để traffic tới node có thể đi vào routing mesh và đến các tasks.
+In Swarm, when a service publishes `18085:80` in ingress mode, publishing logic belongs to the **service endpoint**. Depending on Docker Engine and kernel mechanisms, ingress network rules route node-incoming traffic into the routing mesh and onto tasks.
 
-Đừng cố tìm một process nginx đang `LISTEN 0.0.0.0:18085` trực tiếp trong host namespace rồi kết luận Swarm không lắng nghe nếu không thấy: routing mesh có thể dùng **packet forwarding/NAT/IPVS**, không nhất thiết có user-space process socket giống ứng dụng host thông thường.
+Do not inspect the host namespace for a user-space nginx process showing `LISTEN 0.0.0.0:18085` and wrongly conclude Swarm isn't listening: the routing mesh uses **packet forwarding/NAT/IPVS**, rather than necessarily holding a conventional host user-space socket.
 
-Với host mode, published port gắn gần hơn với node đang đặt task; nhưng cách kernel/network stack triển khai vẫn cần quan sát ở đúng host và theo cơ chế Engine.
+With host mode, published ports tie more directly to nodes placing tasks; still inspect kernel/network stack state on the right host per Engine behavior.
 
-## 3. Routing mesh: đường đi của một kết nối
+## 3. Routing mesh: the path of a connection
 
-### 3.1 Sơ đồ Swarm ba node
+### 3.1 Three-node Swarm diagram
 
 ```mermaid
 flowchart LR
-    C["Client ngoài Swarm"] -->|"TCP node-c:18085"| N3["node-c: published 18085\nkhông có web task"]
+    C["External client"] -->|"TCP node-c:18085"| N3["node-c: published 18085\nno web task"]
     N3 --> MESH["Swarm ingress routing mesh\nIPVS + ingress overlay"]
     MESH --> T1["web task 1\nnode-a, target 80"]
     MESH --> T2["web task 2\nnode-b, target 80"]
-    T1 --> R["HTTP response về client"]
+    T1 --> R["HTTP response to client"]
     T2 --> R
 ```
 
-Ở ví dụ này:
+In this example:
 
-- Client không cần biết task nào đang chạy trên node nào.
-- `node-c` có thể là điểm vào dù node đó không có task `web`.
-- Swarm chuyển tiếp traffic tới một task của service đang có khả năng nhận kết nối.
-- Nếu task bị thay thế/được schedule lại, service endpoint tiếp tục đại diện cho tập tasks của service.
+- The client does not need to know which node runs which task.
+- `node-c` serves as an entry point even though it runs no `web` task.
+- Swarm forwards traffic to an eligible task capable of accepting connections.
+- If a task is replaced or rescheduled, the service endpoint continues representing the service's task set.
 
-Sơ đồ thể hiện **mô hình logic**; đường đi thực tế và địa chỉ IP/iptables/IPVS có thể khác theo Engine, OS, kernel, overlay implementation và network mode.
+This diagram shows the **logical model**; exact paths, IPs, and iptables/IPVS rules vary by Engine, OS, kernel, overlay implementation, and network mode.
 
-### 3.2 Các thành phần đóng vai trò khác nhau
+### 3.2 Distinct roles of each component
 
-**Ingress network:** Swarm tạo một overlay network đặc biệt tên thường là `ingress` để hỗ trợ routing mesh của published ports. Đây không phải cùng khái niệm với tất cả user-defined overlay networks của ứng dụng.
+**Ingress network:** Swarm creates a special overlay network normally named `ingress` to support routing mesh traffic for published ports. This is distinct from user-defined application overlay networks.
 
-**Routing mesh:** lớp đưa kết nối tới published port của một node vào một task của service, dù task đó ở node khác.
+**Routing mesh:** the layer steering connections hitting a published port on one node to a service task, even if the task runs on another node.
 
-**IPVS và networking rules:** Docker Swarm sử dụng các cơ chế forwarding/load balancing của Linux, thường gồm IPVS và các network rules cần thiết. Không cần tự sửa IPVS/iptables để publish service; Docker Engine điều phối chúng. Việc sửa rules thủ công khi daemon đang hoạt động có thể làm hỏng luồng traffic.
+**IPVS and networking rules:** Docker Swarm uses Linux forwarding and load-balancing mechanisms, typically including IPVS and supporting network rules. You never manually edit IPVS/iptables to publish a service; Docker Engine orchestrates them. Manual edits while the daemon runs can break traffic flows.
 
-**Task:** đơn vị công việc do Swarm scheduler tạo cho service. Một service 3 replicas có thể có 3 tasks chạy trên 1–3 nodes, tùy placement constraints, capacity, availability và tình trạng cluster.
+**Task:** unit of work created by the Swarm scheduler for a service. A 3-replica service may have 3 tasks running across 1–3 nodes depending on constraints, capacity, availability, and cluster health.
 
-**VIP (Virtual IP):** mặc định service có thể có VIP trên overlay network để các client nội bộ sử dụng tên service làm endpoint ổn định. VIP cho **service discovery nội bộ** và routing mesh cho **cổng được publish ra ngoài** liên quan đến cùng một service nhưng không được xem là một cơ chế duy nhất.
+**VIP (Virtual IP):** by default, a service receives a VIP on an overlay network so internal clients reach a stable endpoint by service name. VIPs for **internal service discovery** and the routing mesh for **externally published ports** serve the same service yet are not the exact same mechanism.
 
-### 3.3 Mô tả luồng dữ liệu từng bước
+### 3.3 Step-by-step data flow
 
-1. Người dùng gửi HTTP/TCP tới `node-c:18085`.
-2. Firewall/network của node-c cho phép kết nối tới published port, và Swarm ingress handling tiếp nhận gói.
-3. Routing mesh chọn đường đi tới một task `web` trên một node phù hợp.
-4. Nếu task nằm ở node khác, packet đi qua overlay data path giữa các nodes.
-5. Traffic đi tới `target=80` bên trong network namespace/container của task.
-6. Ứng dụng xử lý request, trả response qua đường kết nối/NAT liên quan về client.
+1. User sends HTTP/TCP traffic to `node-c:18085`.
+2. `node-c`'s firewall/network allows the published port, and Swarm ingress handling accepts the packets.
+3. The routing mesh selects a path to an eligible `web` task.
+4. If the task runs on another node, packets cross the overlay data path between nodes.
+5. Traffic reaches `target=80` inside the task container's network namespace.
+6. The application handles the request and returns the response back along the connection/NAT path to the client.
 
-Điều này làm phát sinh hai điều kiện độc lập: **cổng client → node** phải thông, và **network giữa các Swarm nodes** phải đủ cho ingress overlay. Một service có thể hiển thị replicas `2/2` nhưng client vẫn timeout nếu đường overlay hoặc firewall bị chặn.
+This creates two independent requirements: **client → node** must be open, and **inter-node Swarm networking** must pass ingress overlay traffic. A service can report `2/2` replicas yet still time out for clients if the overlay or firewall blocks traffic.
 
-### 3.4 “Cân bằng tải” ở đây có nghĩa gì?
+### 3.4 What does “load balancing” mean here?
 
-Routing mesh cung cấp **phân phối kết nối ở tầng transport/network** đến service tasks. Nó không tự trở thành HTTP reverse proxy đầy đủ:
+The routing mesh provides **transport/network-layer connection distribution** to service tasks. It is not a full HTTP reverse proxy:
 
-- Không tự hiểu `Host` header để chọn giữa các websites.
-- Không tự áp TLS certificate và terminate HTTPS.
-- Không tự thực hiện JWT authentication, cookie-based sticky session, path routing hoặc WAF.
-- Không bảo đảm mỗi request HTTP độc lập sẽ đi tới task khác; một TCP connection có thể chứa nhiều HTTP requests.
-- Không bảo đảm phân phối mỗi task đúng 50/50 theo số requests, đặc biệt với keep-alive, long-lived connections và các hành vi client khác.
+- Does not inspect `Host` headers to route between websites.
+- Does not manage TLS certificates or terminate HTTPS.
+- Does not perform JWT authentication, cookie-based sticky sessions, path routing, or WAF checks.
+- Does not guarantee each HTTP request goes to a different task; one TCP connection carries many HTTP requests.
+- Does not guarantee exact 50/50 HTTP request splits, especially with keep-alive, long-lived connections, and varied client behavior.
 
-Nếu cần phân phối **theo HTTP request, path, hostname, TLS hay session affinity**, đặt một reverse proxy/load balancer tầng 7 phù hợp phía trước hoặc bên trong cụm theo thiết kế.
+When you need distribution **by HTTP request, path, hostname, TLS, or session affinity**, place a Layer-7 reverse proxy or load balancer in front or inside the cluster per design.
 
-### 3.5 Điều gì xảy ra khi một task biến mất?
+### 3.5 What happens when a task disappears?
 
-Nếu service có replicas và một task lỗi, Swarm cố duy trì desired state bằng cách lập lịch task thay thế theo khả năng cluster. Routing mesh có thể tiếp tục chuyển kết nối mới tới các tasks khả dụng khi trạng thái service cập nhật.
+If a replicated service loses a task, Swarm tries to maintain desired state by scheduling a replacement task within cluster capacity. The routing mesh directs new connections to healthy tasks as service state updates.
 
-Nhưng:
+However:
 
-- **Kết nối đang mở tới task bị chết** có thể bị ngắt; Swarm không tự phát lại request nghiệp vụ theo cách an toàn.
-- Khi không còn task sẵn sàng, published port có thể vẫn tồn tại ở cấp service/node nhưng không có backend phục vụ thành công.
-- Việc kiểm tra `running` chưa chắc đủ chứng minh app đã ready theo nhu cầu nghiệp vụ.
-- Hành vi retry/backoff và idempotency của client/app cần thiết kế riêng.
+- **Already open connections to the dead task** can drop; Swarm cannot safely replay in-flight business requests.
+- When zero ready tasks remain, the published port may still exist at the service/node layer with no healthy backend to answer.
+- A task showing `running` does not prove the app is business-ready.
+- Client/app retry/backoff and idempotency must be designed separately.
 
-Không mô tả routing mesh là giải pháp “không bao giờ mất request”.
+Never describe the routing mesh as “zero lost requests guaranteed.”
 
-## 4. Cách công bố service port bằng CLI
+## 4. Publishing service ports via CLI
 
-### 4.1 Cú pháp dài, dễ đọc và ít nhầm
+### 4.1 Long syntax: readable and unambiguous
 
-Trên một Swarm manager đã được phép, ví dụ:
+On an authorized Swarm manager, for example:
 
 ```bash
 docker service create \
@@ -161,20 +161,20 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Đây là ví dụ giải thích; chỉ chạy sau khi xác nhận cluster, port và service name trống. Kết quả: Swarm cố tạo hai task từ image, và công bố TCP port `18085` qua ingress đến cổng `80` của tasks.
+This is an illustrative example; run only after verifying cluster, port, and service name are free. Result: Swarm attempts to run two tasks from the image and publishes TCP port `18085` via ingress to port `80` on tasks.
 
-Các thành phần `--publish`:
+`--publish` fields:
 
 ```text
-published=18085      cổng client kết nối ở node
-target=80             cổng app bên trong container task
-protocol=tcp          TCP; có thể dùng udp nếu dịch vụ hỗ trợ
-mode=ingress          sử dụng routing mesh
+published=18085      port clients connect to on the node
+target=80            app port inside the task container
+protocol=tcp         TCP; udp may be used if the service supports it
+mode=ingress         uses the routing mesh
 ```
 
-### 4.2 Cú pháp rút gọn và các giá trị mặc định
+### 4.2 Short syntax and defaults
 
-Docker Swarm hỗ trợ các dạng publish ngắn trong các trường hợp tương ứng, chẳng hạn:
+Docker Swarm supports short publish forms in common cases, such as:
 
 ```bash
 docker service create \
@@ -183,13 +183,13 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Ý tưởng chung là `published:target`. Nhưng với môi trường production, khuyến nghị dùng **cú pháp dài** để protocol/mode hiển thị rõ trong review và không nhầm với các cú pháp bind host IP của `docker run` hoặc standalone Compose.
+The basic form is `published:target`. For production, prefer the **long syntax** so protocol and mode are explicit in code reviews and never confused with `docker run` or standalone Compose host-IP bindings.
 
-Mặc định khi publish service port thường là **TCP và ingress mode** nếu không ghi khác. Đừng suy luận một service UDP sẽ hoạt động chỉ vì target port được khai báo.
+Defaults when publishing a service port are typically **TCP and ingress mode** if omitted. Never assume a UDP service works just because a target port is listed.
 
-### 4.3 Publish UDP
+### 4.3 Publishing UDP
 
-Một service nhận UDP cần khai báo protocol tương ứng:
+A service accepting UDP must declare the protocol explicitly:
 
 ```bash
 docker service create \
@@ -198,11 +198,11 @@ docker service create \
   <approved-udp-server-image>
 ```
 
-`<approved-udp-server-image>` là placeholder, không chạy nguyên lệnh này. Docker routing mesh hỗ trợ publish theo protocol được chọn; ứng dụng **phải thật sự lắng nghe UDP** tại target port. TCP và UDP có tính chất connection/state khác nhau, nên phải thử nghiệm theo protocol thật, timeout và workload.
+`<approved-udp-server-image>` is a placeholder; do not run verbatim. Docker's routing mesh supports the selected protocol; the app **must genuinely listen on UDP** at the target port. TCP and UDP differ in connection and state semantics, so test real protocol traffic, timeouts, and workloads.
 
-### 4.4 Publish nhiều cổng cho một service
+### 4.4 Publishing multiple ports on one service
 
-Ví dụ service vừa cung cấp API HTTP vừa có endpoint kiểm soát đã được bảo vệ:
+Example for a service exposing both an HTTP API and a protected control endpoint:
 
 ```bash
 docker service create \
@@ -212,34 +212,34 @@ docker service create \
   <approved-api-image>
 ```
 
-Mỗi `--publish` khai báo một mapping. Các published ports phải được quản lý để tránh xung đột với services khác và host workloads. **Không công bố cổng quản trị chưa có authentication/TLS**, dù lệnh cho phép.
+Each `--publish` defines one mapping. Manage published ports carefully to avoid colliding with other services or host workloads. **Never publish unauthenticated/unencrypted admin ports**, even though the CLI permits it.
 
-### 4.5 Không cần publish để giao tiếp service-to-service
+### 4.5 No need to publish ports for service-to-service traffic
 
-Hai Swarm services trên cùng một user-defined overlay network có thể giao tiếp qua tên service và **target port nội bộ** mà không phải đưa mọi cổng ra public network.
+Two Swarm services sharing a user-defined overlay network can talk using service names and **internal target ports** without exposing every port externally.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ```text
 Internet
-  -> published 443 của edge proxy
+  -> published 443 on edge proxy
      -> overlay network: orders-api:8080
      -> overlay network: database:5432
 ```
 
-Trong mô hình đó, API và database thường **không publish** cổng của mình ra mọi Swarm nodes. Chỉ edge proxy được đưa ra ingress theo thiết kế. Cần có network segmentation, quyền credentials và TLS phù hợp, không chỉ dựa vào việc không publish.
+In this design, the API and database **do not publish** their ports across Swarm nodes. Only the edge proxy is exposed via ingress per architecture. Proper network segmentation, credentials, and TLS are still needed—not merely omitting `--publish`.
 
-## 5. Docker Stack và trường `ports`
+## 5. Docker Stack and the `ports` field
 
-### 5.1 Compose local và Swarm stack không giống nhau
+### 5.1 Local Compose and Swarm stack are not identical
 
-Docker Compose ở chế độ standalone dùng `docker compose up` để tạo containers theo model Compose. Docker Swarm dùng `docker service create` hoặc `docker stack deploy` để khai báo services/tasks được scheduler quản lý.
+Standalone Docker Compose uses `docker compose up` to manage containers under the Compose model. Docker Swarm uses `docker service create` or `docker stack deploy` to declare scheduler-managed services/tasks.
 
-Một số cấu hình Compose phổ biến không được `docker stack deploy` hỗ trợ hoặc có semantics khác (ví dụ `build` không được stack deploy dùng để build image, một số Compose features hiện đại không được legacy stack parser hỗ trợ). **Đừng copy một file Compose local rồi mặc định mọi trường có hiệu lực hệt nhau trên Swarm.**
+Several common Compose options are unsupported or behave differently under `docker stack deploy` (for example, `build` is not built by stack deploy, and modern Compose features may be ignored by the legacy stack parser). **Never copy a local Compose file and assume every field works identically in Swarm.**
 
-### 5.2 Cấu hình ingress theo long syntax
+### 5.2 Long-syntax ingress configuration
 
-Ví dụ file `stack.yml`:
+Example `stack.yml`:
 
 ```yaml
 version: "3.8"
@@ -256,7 +256,7 @@ services:
         mode: ingress
 ```
 
-Lệnh trên manager:
+Commands on a manager:
 
 ```bash
 docker stack deploy -c stack.yml demo-stack
@@ -264,11 +264,11 @@ docker stack services demo-stack
 docker stack ps demo-stack
 ```
 
-Service thực thường mang tên có prefix stack, ví dụ `demo-stack_web`. Kết quả routing mesh tương tự publish ở service CLI nếu image/tasks/network đã sẵn sàng.
+The resulting service carries the stack prefix, e.g. `demo-stack_web`. Routing mesh behavior matches CLI service publishing once image, tasks, and network are ready.
 
-**Ở multi-node production**, các nodes phải có khả năng pull image từ registry được cho phép; không dựa vào một image chỉ có trong local store của manager. Dùng image digest đã phê duyệt và có bản build cho platform tương ứng.
+**In multi-node production**, every node must be able to pull the image from an authorized registry; never rely on an image cached locally on the manager. Use approved image digests built for target platforms.
 
-### 5.3 Short syntax và lý do nên dùng long syntax
+### 5.3 Short syntax and why to prefer long syntax
 
 ```yaml
 services:
@@ -278,48 +278,48 @@ services:
       - "18087:80"
 ```
 
-Dạng ngắn thường cho TCP ingress trong Swarm, nhưng không thể hiện trực tiếp `mode` và có thể khiến người đọc nhầm với standalone Compose. Với bài học về routing mesh, dùng long syntax vì:
+Short syntax generally maps to TCP ingress in Swarm, yet hides `mode` and looks identical to standalone Compose. For routing mesh clarity, use long syntax because it:
 
-- Tách bạch `target` và `published`.
-- Chỉ rõ `protocol`.
-- Chỉ rõ `mode: ingress` hoặc `mode: host`.
-- Dễ diff/review khi thay đổi network exposure.
+- Clearly separates `target` and `published`.
+- Explicitly states `protocol`.
+- Explicitly states `mode: ingress` or `mode: host`.
+- Simplifies diffs and reviews when network exposure changes.
 
-### 5.4 `deploy.replicas` và cổng publish độc lập
+### 5.4 `deploy.replicas` and published ports scale independently
 
-Một service có thể tăng `replicas: 2` thành `replicas: 5` mà published port **vẫn là 18087** nếu dùng ingress mode. Đây là một lợi ích chính của routing mesh: published port không cần thay cho mỗi task.
+A service can scale from `replicas: 2` to `replicas: 5` while its published port **remains 18087** in ingress mode. That is a major advantage of the routing mesh: published ports do not multiply per task.
 
-Không được hiểu rằng có năm replicas thì phải publish năm host ports khác nhau. Điều đó chỉ có thể trở thành vấn đề với **host mode + fixed published port** nếu scheduler cố đặt nhiều tasks trên cùng một node.
+Do not assume five replicas require five distinct host ports. That constraint only arises with **host mode + a fixed published port** when the scheduler attempts to place multiple tasks on one node.
 
-### 5.5 Cổng public không tự có HTTPS
+### 5.5 Publishing port 443 does not automatically provide HTTPS
 
-Nếu YAML publish `18443:443`, chỉ có nghĩa chuyển TCP từ node port 18443 tới task port 443. Swarm ingress **không phát hành certificate và không tự bật TLS**. Ứng dụng/proxy ở backend hoặc load balancer phải xử lý TLS và certificate theo thiết kế.
+If YAML publishes `18443:443`, it simply forwards TCP from node port 18443 to task port 443. Swarm ingress **does not issue certificates or terminate TLS**. Backend apps, reverse proxies, or load balancers must handle TLS and certificates per design.
 
-Cũng không thể dựa riêng vào `ports` của Stack để thực hiện host/path-based routing giữa nhiều services dùng chung cổng 443. Cần reverse proxy/ingress controller có cấu hình routing phù hợp.
+Nor can Stack `ports` perform host/path-based routing across multiple services sharing port 443. Use a properly configured reverse proxy or ingress controller.
 
-## 6. Ingress mode và host mode: hai mô hình rất khác
+## 6. Ingress mode vs. host mode: two very different models
 
-### 6.1 So sánh nhanh
+### 6.1 Quick comparison
 
-| Thuộc tính | `mode=ingress` | `mode=host` |
+| Property | `mode=ingress` | `mode=host` |
 | --- | --- | --- |
-| Routing mesh | **Có** | **Không** cho published port đó |
-| Node không có task có thể nhận traffic published port? | **Có**, nếu node/network hoạt động | **Không**, không có task lắng nghe thì không có backend port tương ứng |
-| Cổng public gắn với | Service endpoint toàn Swarm | Task được đặt trên node |
-| Phải biết node đang có task? | Không nhất thiết | Có, hoặc dùng LB/service discovery ngoài |
-| Fixed published port khi nhiều replicas cùng node | Có thể hoạt động qua routing mesh | Thường bị xung đột, vì mỗi node/port/protocol chỉ có thể được một listener sử dụng |
-| Đường đi có thể qua ingress overlay? | Có | Không qua routing mesh cho cổng đó |
-| Lý do dùng | Ingress đơn giản, port ổn định trên mọi node | Direct node entry, external LB biết backend, giảm một số bước forwarding |
-| Health/L7 routing tích hợp | Không đầy đủ | Không; cần LB/app riêng nếu muốn |
-| Khi node không có task | Vẫn có thể nhận và forward | Không phục vụ service qua cổng host đó |
+| Routing mesh | **Yes** | **No** for that published port |
+| Can a node without a task accept published-port traffic? | **Yes**, if node/network are healthy | **No**; without a task listening, no backend port binds there |
+| Public port attached to | Cluster-wide service endpoint | Task scheduled on that node |
+| Must callers know which nodes host tasks? | Not necessarily | Yes, or via external LB/service discovery |
+| Fixed published port with multiple tasks on one node | Works via routing mesh | Conflicts because only one listener can bind a node/port/protocol |
+| Can path cross the ingress overlay? | Yes | Bypasses routing mesh for that port |
+| Why choose it | Simple ingress, consistent port on every node | Direct node entry, LB tracks exact backends, avoids extra hop |
+| Built-in health/L7 routing | Incomplete | No; requires external LB/app logic |
+| Behavior on node without task | Accepts and forwards | Does not serve the service on that host port |
 
-### 6.2 Ingress mode ở quy mô nhiều replicas
+### 6.2 Ingress mode at multi-replica scale
 
 ```mermaid
 flowchart TD
     LB["Client / External LB"] --> N1["Node A :18085"]
     LB --> N2["Node B :18085"]
-    LB --> N3["Node C :18085 (không task)"]
+    LB --> N3["Node C :18085 (no task)"]
     N1 --> MESH["Routing mesh / ingress"]
     N2 --> MESH
     N3 --> MESH
@@ -327,31 +327,31 @@ flowchart TD
     MESH --> B["web task B"]
 ```
 
-Nhìn từ ngoài, LB có thể kết nối một node khỏe mà không cần biết cụ thể node đó đang đặt task web hay không, miễn cluster ingress hoạt động và vẫn có backend. Nhưng chọn backend node tốt hơn cần health check thật, vì node có published port mà **không còn task phục vụ tốt** vẫn có thể gây lỗi.
+Externally, an LB can target any healthy node without tracking exact task placement, provided cluster ingress works and backends exist. Still use real health checks on nodes, because a node accepting the published port when **zero healthy backends remain** will still fail requests.
 
-### 6.3 Host mode ở quy mô nhiều replicas
+### 6.3 Host mode at multi-replica scale
 
 ```mermaid
 flowchart TD
-    LB["Client / External LB"] -->|"node-a:18086"| N1["Node A có web task"]
-    LB -->|"node-b:18086"| N2["Node B có web task"]
-    LB -.->|"Không dùng node-c nếu không có task"| N3["Node C không có web task"]
+    LB["Client / External LB"] -->|"node-a:18086"| N1["Node A has web task"]
+    LB -->|"node-b:18086"| N2["Node B has web task"]
+    LB -.->|"Skip node-c if no task"| N3["Node C has no web task"]
     N1 --> T1["web task A, target 80"]
     N2 --> T2["web task B, target 80"]
 ```
 
-Host mode không tự đưa kết nối từ node C sang task ở A/B. Client hoặc LB bên ngoài phải chọn những node thực sự có task, hoặc service được chạy ở mọi node cần phục vụ.
+Host mode does not forward connections from node C to tasks on A/B. External clients or LBs must target only nodes currently hosting tasks, or the service must run on every served node.
 
-### 6.4 Host mode với service `global`
+### 6.4 Host mode with a `global` service
 
-Swarm có hai scheduling modes phổ biến:
+Swarm has two common scheduling modes:
 
-- **Replicated:** cố chạy N tasks tổng cộng trong cluster.
-- **Global:** cố chạy một task trên mỗi node đủ điều kiện theo placement policy.
+- **Replicated:** attempts to run N total tasks across the cluster.
+- **Global:** attempts to run one task per eligible node per placement policy.
 
-Khi muốn publish một **fixed host port** trên mỗi node phục vụ, global service thường là mô hình hợp lý (ví dụ edge proxy hoặc node-local collector).
+When publishing a **fixed host port** on every serving node, a global service is often the cleanest pattern (such as an edge proxy or node-local collector).
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 docker service create \
@@ -361,11 +361,11 @@ docker service create \
   nginx:stable-alpine
 ```
 
-**Cảnh báo:** service global ở đây có thể triển khai trên **nhiều nodes** và mở cổng trên từng node, không chỉ ở máy người vận hành. Chỉ chạy trong một Swarm lab hoặc cluster được phê duyệt, kiểm tra port collisions/firewall trước.
+**Warning:** this global service deploys across **multiple nodes** and opens the port on each one, not just your local terminal host. Run only in an approved lab Swarm or cluster after checking port conflicts and firewalls.
 
-### 6.5 Host mode với replicated service và fixed port
+### 6.5 Host mode with a replicated service and a fixed port
 
-Giả sử:
+Suppose:
 
 ```bash
 docker service create \
@@ -375,60 +375,60 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Nếu có ba nodes đủ điều kiện và chưa ai chiếm port, scheduler có thể đặt một task mỗi node. Nếu chỉ có một node và cổng cố định được dùng bởi task đầu, các tasks tiếp theo có thể **không được schedule** vì port collision.
+With three eligible nodes and the port free, the scheduler can place one task per node. On a single node, once the first task binds the fixed port, remaining tasks **cannot schedule** due to port collision.
 
-Không gọi đây là lỗi ngẫu nhiên của Swarm; đó là ràng buộc cần tính trong placement. Các lựa chọn:
+Do not call this a random Swarm bug; it is a placement constraint to design around. Options:
 
-- Dùng **ingress mode** nếu muốn nhiều tasks trên cùng node và một published port.
-- Dùng **global mode** nếu muốn một task/eligible node với cùng host port.
-- Chọn **dynamic published port** (không ấn định một fixed published port) nếu ứng dụng/LB có cách khám phá port động; khi đó không thể giả định mọi node cùng port cố định.
-- Thiết kế node labels/placement constraints và external LB biết tập nodes có task.
+- Use **ingress mode** to allow multiple tasks per node behind one published port.
+- Use **global mode** for one task per eligible node sharing the same host port.
+- Use **dynamic published ports** (omitting fixed `published`) if your LB/app supports dynamic port discovery, noting ports will vary across nodes.
+- Design node labels, placement constraints, and an external LB aware of task-hosting nodes.
 
-### 6.6 Khi nào chọn cái nào?
+### 6.6 When to pick which mode?
 
-**Chọn ingress mode** khi muốn một published port nhất quán trên các nodes, service là stateless hoặc đã quản lý state/session hợp lý, và sự tiện lợi của routing mesh phù hợp với yêu cầu vận hành.
+**Choose ingress mode** when you want one consistent published port across nodes, the service is stateless (or handles state externally), and routing-mesh convenience matches operational needs.
 
-**Chọn host mode** khi cần đường vào gắn với node có task, đã có external LB/service discovery quản lý endpoints, hoặc muốn kiểm soát traffic path và port scheduling theo topology. Host mode không tự an toàn hơn; nó **chuyển trách nhiệm chọn node và cập nhật backend sang lớp phía trước**.
+**Choose host mode** when external traffic must hit only nodes actually hosting tasks, an external LB/service discovery manages backends, or topology/latency requirements demand direct host paths. Host mode is not automatically more secure; it **shifts backend discovery and update tracking to the layer in front**.
 
-**Không quyết định chỉ dựa vào throughput giả định.** Đo thực tế với workload, connection pattern, encryption, network MTU, platform và số nodes.
+**Never decide solely on assumed throughput.** Benchmark with realistic workloads, connection patterns, encryption, network MTUs, platforms, and node counts.
 
-## 7. VIP, DNSRR và routing mesh: ba khái niệm cần tách
+## 7. VIP, DNSRR, and routing mesh: three concepts to keep separate
 
-### 7.1 Service discovery trong overlay network
+### 7.1 Service discovery inside overlay networks
 
-Swarm hỗ trợ service discovery nội bộ trên user-defined overlay networks. Hai endpoint modes thường được dùng:
+Swarm supports internal service discovery on user-defined overlay networks. Two endpoint modes are common:
 
-- **VIP (mặc định):** tên service được resolve tới một virtual IP; kết nối đến VIP được phân phối giữa các tasks theo cơ chế của Swarm.
-- **DNS round-robin (DNSRR):** tên service được resolve thành nhiều task IPs, để client/LB xử lý việc chọn endpoint theo DNS và chính sách của nó.
+- **VIP (default):** the service name resolves to a single virtual IP; Swarm distributes connections to that VIP across tasks.
+- **DNS round-robin (DNSRR):** the service name resolves to multiple task IPs, leaving clients/LBs to select endpoints per DNS and client policy.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ```text
 orders-api -> postgres-service:5432
 frontend -> orders-api:8080
 ```
 
-Trong nội bộ overlay, client dùng service name mà không cần công bố DB/API ports ra host. Điều kiện: các services phải chung network phù hợp và có chính sách kết nối đúng.
+Inside the overlay, clients call service names without publishing DB/API ports on hosts. Requirement: services share the proper network with valid connectivity policies.
 
-### 7.2 VIP và routing mesh không đồng nghĩa
+### 7.2 VIP and routing mesh are not synonymous
 
-| Tình huống | Endpoint mode / đường đi |
+| Scenario | Endpoint mode / path |
 | --- | --- |
-| Container A gọi `http://orders-api:8080` qua overlay | Internal service discovery, thường theo VIP |
-| Client Internet gọi `node-b:18085` đã publish ingress | Published port → routing mesh → task target port |
-| External LB kết nối `node-a:18086` với host mode | Direct node có task, **không qua routing mesh** |
-| Internal client dùng DNSRR | DNS trả task IPs; client/LB chịu trách nhiệm chọn/refresh |
+| Container A calls `http://orders-api:8080` over overlay | Internal service discovery, usually via VIP |
+| Internet client hits `node-b:18085` published ingress | Published port → routing mesh → task target port |
+| External LB hits `node-a:18086` in host mode | Directly to node hosting task, **bypassing routing mesh** |
+| Internal client uses DNSRR | DNS returns task IPs; client/LB selects and refreshes |
 
-Một service có thể có **VIP nội bộ** và đồng thời dùng **ingress published port**. Chúng phục vụ hai đường truy cập khác nhau.
+One service can have both an **internal VIP** and an **ingress published port**. They serve distinct access paths.
 
-### 7.3 Hạn chế quan trọng: DNSRR và ingress publishing
+### 7.3 Key limitation: DNSRR and ingress publishing
 
-Trong Docker Swarm, **`endpoint-mode dnsrr` không thể kết hợp trực tiếp với published port `mode=ingress`** theo mô hình service endpoint được hỗ trợ. Khi chọn DNSRR, bạn thường cần tự xây một lớp load balancer ở trước service, hoặc áp dụng host-mode publishing phù hợp.
+In Docker Swarm, **`endpoint-mode dnsrr` cannot be combined directly with published port `mode=ingress`** under supported endpoint semantics. When choosing DNSRR, typically place an external load balancer in front or use `mode=host` publishing as appropriate.
 
-Ví dụ **không nên kỳ vọng triển khai hợp lệ**:
+Example **never expected to deploy validly**:
 
 ```bash
-# Minh họa cấu hình không tương thích; KHÔNG chạy làm bài lab.
+# Illustrates an incompatible configuration; DO NOT run as a lab.
 docker service create \
   --name invalid-combination \
   --endpoint-mode dnsrr \
@@ -436,23 +436,23 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Đừng nhầm **DNSRR của Swarm internal discovery** với một external DNS record chỉ liệt kê IP các nodes. Chúng giải quyết những lớp khác nhau và có hành vi health/TTL/connection khác nhau.
+Do not confuse **Swarm's internal DNSRR discovery** with an external DNS record listing node IPs. They operate at different layers with different health, TTL, and connection behavior.
 
-### 7.4 DNSRR không tự thay thế health-aware load balancing
+### 7.4 DNSRR does not replace health-aware load balancing
 
-DNS có TTL và cache. Client có thể giữ task IP cũ khi task bị xóa/recreate; việc chọn backend và retry phụ thuộc client hoặc LB.
+DNS relies on TTLs and caching. Clients can hold stale task IPs after tasks stop/recreate; backend selection and retries remain the client's or LB's responsibility.
 
-Nếu cần DNSRR, thiết kế phải có:
+If using DNSRR, ensure:
 
-- Client/LB hỗ trợ cập nhật DNS records và TTL phù hợp.
-- Active health checks và xử lý endpoint chết.
-- Failover/connection retry có giới hạn, idempotency cho request ghi.
-- Bảo vệ tính sẵn sàng khi service scale/rolling update.
-- Không expose DNS nội bộ Swarm ra Internet như authoritative DNS công khai một cách máy móc.
+- Clients/LBs refresh DNS records with appropriate TTL handling.
+- Active health checks evict dead endpoints.
+- Connection retries are bounded, with idempotency for writes.
+- Availability holds during scaling and rolling updates.
+- Internal Swarm DNS is never exposed blindly to the Internet as public authoritative DNS.
 
-## 8. External load balancer đặt ở đâu?
+## 8. Where does an external load balancer sit?
 
-### 8.1 Mô hình A: LB phía trước ingress routing mesh
+### 8.1 Model A: LB in front of the ingress routing mesh
 
 ```mermaid
 flowchart LR
@@ -466,165 +466,165 @@ flowchart LR
     MESH --> TASKS["Service tasks"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- LB có thể trỏ tới nhiều Swarm nodes mà không cần luôn cập nhật vị trí tasks.
-- Service publish một cổng ổn định trên các nodes.
-- LB làm TLS termination, host/path routing, rate limiting, access logs hoặc WAF nếu thiết kế như vậy.
+- The LB can point at multiple Swarm nodes without constantly tracking task moves.
+- The service exposes one stable port across nodes.
+- The LB handles TLS termination, host/path routing, rate limiting, access logs, or WAF per design.
 
-Giới hạn:
+Limitations:
 
-- Traffic có thể qua **hai cấp cân bằng**: LB ngoài và ingress routing mesh.
-- Có thể có **thêm bước chuyển tiếp** khi node nhận request không đặt task.
-- Cần health check toàn đường; một node có thể còn sống nhưng ingress overlay/backend bị lỗi.
-- Cần xem vấn đề **client IP**, X-Forwarded-For/PROXY protocol, TLS và trust boundaries; routing/NAT có thể thay đổi source IP quan sát ở app tùy kiến trúc.
+- Traffic crosses **two balancing tiers**: external LB and ingress routing mesh.
+- Requests arriving on taskless nodes take an **extra forwarding hop**.
+- End-to-end health checks are needed; a node can be reachable while its ingress overlay or backend fails.
+- Watch **client IP** handling, `X-Forwarded-For`/PROXY protocol, TLS, and trust boundaries; routing/NAT can mask original client IPs depending on architecture.
 
-### 8.2 Mô hình B: LB tới các nodes có task host-published
+### 8.2 Model B: LB targeting nodes with host-published tasks
 
 ```mermaid
 flowchart LR
     USER["Internet"] --> LB["External LB\nbackend discovery + health"]
     LB --> A["node-a:18086 (task)"]
     LB --> B["node-b:18086 (task)"]
-    LB -.->|"Không đưa vào backend pool"| C["node-c:18086 (không task)"]
+    LB -.->|"Exclude from pool"| C["node-c:18086 (no task)"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không dùng Swarm ingress routing mesh cho cổng host-published.
-- Có thể kiểm soát đường truyền trực tiếp đến node có task, phù hợp với một số network/latency yêu cầu.
+- Bypasses the Swarm ingress routing mesh for host-published ports.
+- Allows direct traffic paths to task-hosting nodes, fitting specific latency or network designs.
 
-Giới hạn:
+Limitations:
 
-- LB phải biết **chính xác tập nodes đang có task** và port tương ứng.
-- Khi service scale, task reschedule, node drain/fail, backend pool cần cập nhật.
-- Fixed port và replicated tasks có ràng buộc placement.
-- Cần health checking và chiến lược connection draining ở LB.
+- The LB must know **exactly which nodes hold tasks** and their ports.
+- Backend pools must update whenever services scale, reschedule, or nodes drain/fail.
+- Fixed ports with replicated tasks constrain placement.
+- Requires health checking and connection draining at the LB.
 
-### 8.3 Điều gì quyết định chọn mô hình?
+### 8.3 What determines which model to choose?
 
-Tùy:
+Consider:
 
-- Số nodes và tốc độ thay đổi vị trí tasks.
-- Mức yêu cầu sẵn sàng, connection draining và HTTP keep-alive.
-- TLS termination, mutual TLS và identity của client.
-- HTTP L7 routing theo hostname/path/session.
-- Khả năng automation cập nhật backend nodes.
-- Network trust, firewall và giới hạn cross-node traffic.
-- Performance measurements thực tế.
-- Nhu cầu audit, trace ID, observability và compliance.
+- Node count and task rescheduling frequency.
+- Availability needs, connection draining, and HTTP keep-alive behavior.
+- TLS termination, mutual TLS, and client identity requirements.
+- L7 HTTP routing by hostname, path, or session.
+- Automation capability for updating LB backend pools.
+- Network trust, firewalls, and cross-node traffic limits.
+- Measured real-world performance.
+- Auditing, trace IDs, observability, and compliance needs.
 
-Không có “ingress luôn tốt hơn” hoặc “host luôn nhanh hơn” cho mọi workload; cần đo và vận hành theo yêu cầu thật.
+Neither “ingress is always better” nor “host is always faster” holds universally; measure and operate against real requirements.
 
-## 9. Firewall, overlay và các cổng hạ tầng cần hoạt động
+## 9. Firewalls, overlays, and infrastructure ports that must work
 
-### 9.1 Đường client và đường giữa các nodes khác nhau
+### 9.1 Client paths and inter-node paths differ
 
-Một service ingress published qua TCP `18085` cần hai nhóm kết nối:
+An ingress service published on TCP `18085` needs two connectivity groups:
 
-**Client → node:** cổng TCP `18085` phải được mở từ nguồn client/edge LB tới những nodes được chọn làm ingress endpoints.
+**Client → node:** TCP port `18085` must be open from allowed clients/edge LBs to designated ingress nodes.
 
-**Node ↔ node trong Swarm:** các cổng quản trị/gossip/overlay cần được cho phép **trong mạng Swarm tin cậy**, không mở rộng tùy tiện ra Internet.
+**Node ↔ node inside Swarm:** management/gossip/overlay ports must be allowed **within the trusted Swarm network**, never opened broadly to the Internet.
 
-Các cổng Swarm thường cần khi thiết lập cluster Linux:
+Typical ports for a Linux Swarm cluster:
 
-| Cổng | Protocol | Mục đích điển hình | Phạm vi |
+| Port | Protocol | Typical purpose | Scope |
 | --- | --- | --- | --- |
-| `2377` | TCP | Swarm manager control plane / join | Nodes ↔ managers theo topology được phép |
-| `7946` | TCP và UDP | Node discovery và gossip | Giữa các Swarm nodes |
-| `4789` | UDP | VXLAN overlay datapath, ingress cross-node | Giữa các Swarm nodes |
-| `18085` (ví dụ) | TCP | Published app endpoint | Client/LB → nodes được phép |
-| `18086` (ví dụ) | TCP | Host-published app port | Client/LB → nodes **có task** |
-| Port khác của ứng dụng | TCP/UDP | Theo service configuration | Chỉ trong phạm vi cần thiết |
+| `2377` | TCP | Swarm manager control plane / join | Nodes ↔ managers per allowed topology |
+| `7946` | TCP and UDP | Node discovery and gossip | Between Swarm nodes |
+| `4789` | UDP | VXLAN overlay data path, cross-node ingress | Between Swarm nodes |
+| `18085` (example) | TCP | Published app endpoint | Client/LB → permitted nodes |
+| `18086` (example) | TCP | Host-published app port | Client/LB → nodes **with tasks** |
+| Other app ports | TCP/UDP | Per service spec | Strictly minimal scope |
 
-Các giá trị hạ tầng trên là **quy ước triển khai Swarm phổ biến**, còn published ports là do service quyết định. Môi trường có VPN/underlay, overlay encryption hoặc custom configuration cần kiểm tra thêm các điều kiện tương ứng.
+Infrastructure ports above reflect **standard Swarm defaults**, while published ports are chosen per service. Environments with VPNs/underlays, overlay encryption, or custom flags require checking those exact settings.
 
-### 9.2 Vì sao cổng `4789/udp` không nên lộ public?
+### 9.2 Why must port `4789/udp` never be exposed publicly?
 
-VXLAN overlay mang traffic của container networking giữa các hosts. Đưa VXLAN datapath tới mạng công cộng không tin cậy có thể mở bề mặt tấn công, giả mạo/gửi traffic không mong muốn và vi phạm network isolation.
+VXLAN carries container overlay traffic across hosts. Exposing the VXLAN data path to untrusted public networks widens the attack surface, invites traffic spoofing/injection, and breaks network isolation.
 
-Hãy giữ các cổng liên node **trong network được kiểm soát**; cấu hình firewall/security groups, VPN/private network và các cơ chế encryption được hỗ trợ theo threat model.
+Keep inter-node ports **inside controlled networks** using firewalls/security groups, private networks/VPNs, and supported encryption aligned with your threat model.
 
-**Ingress overlay không tự đồng nghĩa mọi packet đã được mã hóa end-to-end.** TLS cho ứng dụng, VPN/IPsec/tunnel hoặc overlay encryption là những lớp cần đánh giá riêng. Không coi việc bật Swarm mode là đủ để bảo vệ dữ liệu nhạy cảm trên mọi underlay.
+**Ingress overlay does not mean all packets are end-to-end encrypted.** App TLS, VPN/IPsec/tunnels, or overlay encryption must be evaluated independently. Enabling Swarm mode alone does not protect sensitive payloads across arbitrary underlays.
 
-### 9.3 Ingress published port không phải loopback-only Compose port
+### 9.3 Ingress published ports are not Compose loopback-only ports
 
-Standalone Compose có thể dùng cú pháp kiểu:
+Standalone Compose allows syntax like:
 
 ```yaml
-# Ví dụ standalone Compose, không phải Swarm ingress publication:
+# Standalone Compose example, not Swarm ingress publishing:
 ports:
   - "127.0.0.1:18085:80"
 ```
 
-Với **Swarm ingress**, published port được công bố qua routing mesh trên nodes, không nên mặc định có thể giới hạn bằng host-IP binding tương tự `docker run -p 127.0.0.1:...` hoặc standalone Compose. Muốn hạn chế nguồn truy cập, thiết kế **firewall/security group/external LB/private network**, không dựa vào một địa chỉ loopback trong syntax Swarm.
+With **Swarm ingress**, ports publish across nodes via the routing mesh rather than defaulting to loopback-only host bindings like `docker run -p 127.0.0.1:...` or standalone Compose. Restrict client access via **firewalls, security groups, external LBs, or private networks**, not by assuming loopback strings in Compose syntax bind only localhost.
 
-### 9.4 Multi-homed node và địa chỉ advertise
+### 9.4 Multi-homed nodes and advertise addresses
 
-Node có nhiều NIC (private/public) có thể gặp lỗi nếu Swarm advertise/data path chọn địa chỉ không thể reach từ nodes khác. Khi dựng cluster lab, xác định địa chỉ:
+Multi-NIC hosts (private/public) fail if Swarm's advertise or data-path address picks an interface unreachable by peers. When setting up labs, verify:
 
-- **Control-plane advertise address** các nodes có thể tới.
-- **Data path address** overlay packets đi đúng underlay.
-- Firewall/VXLAN MTU và routing.
-- DNS hoặc IP của managers để join.
+- **Control-plane advertise address** reachable by all nodes.
+- **Data-path address** routing overlay packets across the intended underlay.
+- Firewall, VXLAN MTU, and routing rules.
+- Manager DNS/IP for joins.
 
-Không chạy lệnh thay địa chỉ cluster hoặc re-init/force-leave production khi chỉ muốn sửa một published port. Những thay đổi network của Swarm cần runbook riêng.
+Never re-init or force-leave a production cluster just to change a published port. Swarm cluster network changes require dedicated runbooks.
 
-### 9.5 MTU và encapsulation
+### 9.5 MTU and encapsulation
 
-Overlay VXLAN bổ sung overhead, có thể giảm MTU hiệu dụng. Nếu underlay/VPN/encapsulation không xử lý MTU đúng, có thể gặp triệu chứng:
+VXLAN overlays add header overhead, reducing effective MTU. If underlay/VPN/encapsulation paths mishandle MTU, symptoms include:
 
-- Kết nối TCP tới published port mở nhưng request/response lớn bị treo.
-- Một số HTTP endpoints chạy được, file uploads thất bại.
-- Cross-node traffic lỗi trong khi node-local task vẫn ổn.
-- Fragmentation/PMTU blackhole dưới một số firewall.
+- TCP connections to the published port open, yet large requests/responses hang.
+- Small HTTP endpoints succeed while file uploads fail.
+- Cross-node traffic fails while node-local tasks succeed.
+- Fragmentation or PMTU blackholes under strict firewalls.
 
-Điều tra theo host/underlay/overlay MTU, packet captures được phép và network monitoring; **không chỉnh ingress MTU trực tiếp trên production** khi chưa có phương án rollback.
+Diagnose across host/underlay/overlay MTUs with permitted packet captures and monitoring; **never alter ingress MTU directly in production** without a rollback plan.
 
-## 10. Scale, reschedule và rolling update ảnh hưởng thế nào?
+## 10. How scaling, rescheduling, and rolling updates affect ports
 
-### 10.1 Ingress mode khi tăng replicas
+### 10.1 Ingress mode when scaling replicas up
 
-Một ingress service có `published=18085`, `target=80`:
+An ingress service with `published=18085`, `target=80`:
 
 ```bash
 docker service scale example-web=3
 ```
 
-Cổng `18085` vẫn được publish cho service theo thiết kế; thêm replicas làm tăng số backend tasks có thể nhận traffic, **không thêm ba cổng ngoài**.
+Port `18085` remains the single published service port; extra replicas add backend capacity, **not three external ports**.
 
-Cần kiểm tra `docker service ps` và `docker service ls` để biết **desired replicas** và **running replicas** có khớp không. Nếu image pull fail, placement constraints quá hẹp hoặc tài nguyên node thiếu, scaling không đồng nghĩa backend đã tăng.
+Inspect `docker service ps` and `docker service ls` to confirm **desired replicas** match **running replicas**. Image pull errors, tight constraints, or missing node resources prevent scaling from adding real capacity.
 
-### 10.2 Host mode khi tăng replicas
+### 10.2 Host mode when scaling replicas up
 
-Với `mode=host,published=18086` và replicated service, mỗi task trên cùng node cần sử dụng một host port giống nhau. Điều đó tạo **port scheduling constraint**. Scheduler có thể để tasks pending nếu không có đủ nodes/ports phù hợp.
+With `mode=host,published=18086` on a replicated service, each task on the same node requires that same host port, creating a **port scheduling constraint**. The scheduler leaves tasks pending if too few free nodes/ports exist.
 
-Nếu muốn nhiều tasks trên một node:
+If multiple tasks per node are needed:
 
-- Dùng ingress mode, hoặc
-- Dùng dynamic host published ports và LB khám phá port tương ứng, hoặc
-- Đặt một node-local proxy chia sẻ một host port rồi route tới các backend containers nội bộ.
+- Switch to ingress mode, or
+- Use dynamic host published ports discovered by your LB, or
+- Run a node-local proxy owning the single host port and routing internally to backend containers.
 
-Không cố ép host mode publish cùng TCP port 18086 cho nhiều tasks trên cùng một node bằng cách bỏ qua cảnh báo.
+Never force host mode to share TCP port 18086 across multiple tasks on one node while ignoring scheduling warnings.
 
-### 10.3 Swarm manager quorum và published port
+### 10.3 Swarm manager quorum and published ports
 
-Swarm cần managers duy trì quorum để thực hiện nhiều thao tác quản trị, thay đổi service và scheduling. Khi manager quorum bị mất, control plane có thể không áp được các thay đổi desired state, dù data plane hiện có vẫn có thể tiếp tục xử lý traffic trong một số điều kiện.
+Swarm managers need quorum for administrative changes, service updates, and scheduling. When quorum is lost, the control plane cannot apply desired-state changes, though the existing data plane can keep serving traffic under intact conditions.
 
-**Đừng nhầm “không deploy được service mới vì manager quorum” với “routing mesh ngay lập tức không phục vụ mọi kết nối”.** Cần xem riêng control plane và data plane, task/node health, overlay connectivity và thời gian sự cố.
+**Do not confuse “cannot deploy updates due to quorum loss” with “routing mesh immediately drops every active connection.”** Check control plane and data plane separately, along with task/node health, overlay connectivity, and incident duration.
 
-### 10.4 Node không có task vẫn có thể là ingress endpoint
+### 10.4 Nodes without tasks can still act as ingress endpoints
 
-Điều kiện này gây hai lỗi vận hành:
+Overlooking this causes two operational mistakes:
 
-1. Chỉ mở firewall published port trên nodes có tasks hiện tại: khi client chọn node khác qua LB, request thất bại.
-2. Kết luận node không có task là “vô dụng”: nó vẫn có thể tham gia routing mesh và là một điểm vào.
+1. Opening firewall rules for the published port only on nodes currently hosting tasks: when an LB hits another Swarm node, requests fail.
+2. Assuming a taskless node is “idle”: it still participates in the routing mesh as an entry point.
 
-Ngược lại, **host mode** yêu cầu LB biết nodes có tasks, nên mở port trên mọi node không có tác dụng biến node trống thành backend.
+Conversely, **host mode** requires LBs to track nodes running tasks, so opening the port on taskless nodes does not turn them into backends.
 
-### 10.5 Rolling update và những kết nối đang mở
+### 10.5 Rolling updates and open connections
 
-Swarm hỗ trợ update policy trong service spec như:
+Swarm supports update policies in service specs:
 
 ```yaml
 deploy:
@@ -637,27 +637,27 @@ deploy:
     order: stop-first
 ```
 
-Đây là ví dụ chính sách rollout, không phải cam kết không downtime. Với host mode + fixed port, **start-first** có thể gặp port collision nếu old task và new task cùng cần publish cổng đó trên một node. Cần chọn scheduling/update strategy phù hợp, ví dụ stop-first hoặc proxy/port design khác.
+This illustrates rollout policy, not a zero-downtime guarantee. With host mode + fixed port, **`start-first`** can collide on the host port because old and new tasks overlap on the same node. Choose an appropriate strategy, such as `stop-first` or a proxy/port architecture.
 
-Với ingress mode, nhiều tasks có thể chia published port, nên chiến lược rollout linh hoạt hơn; nhưng vẫn cần readiness, capacity và connection-draining đúng ở ứng dụng/LB.
+In ingress mode, multiple tasks can share the published port, making rollouts more flexible; readiness, capacity, and app/LB connection draining still remain necessary.
 
-### 10.6 Healthchecks và task readiness
+### 10.6 Healthchecks and task readiness
 
-Dockerfile/Swarm service healthcheck giúp đánh giá tiến trình/container theo điều kiện kiểm tra. Tuy vậy:
+Dockerfile/Swarm service healthchecks evaluate process/container conditions. Still:
 
-- Task có process running nhưng app chưa load xong dependency.
-- HTTP `/health` có thể trả 200 trong khi DB dependency fail.
-- Container có thể bị đánh dấu unhealthy/restart; traffic đang mở có thể bị ngắt.
-- Routing mesh không thay thế L7 application health routing và graceful shutdown.
-- External LB nên kiểm tra endpoint thật và timeout hợp lý.
+- A task can be `running` before dependencies finish loading.
+- HTTP `/health` might return 200 while the DB dependency fails.
+- An unhealthy container restarts/replaces, dropping open connections.
+- Routing mesh does not replace L7 app health routing and graceful shutdown.
+- External LBs should probe meaningful endpoints with sensible timeouts.
 
-Để tránh “request đầu tiên vào task vừa start bị lỗi”, thiết kế startup readiness, liveness, rolling update và LB checks theo đặc tính ứng dụng.
+To avoid “first request to a starting task fails,” align startup readiness, liveness, rolling updates, and LB health checks with application behavior.
 
-## 11. Những lệnh quan sát Swarm trước khi động vào network
+## 11. Commands to inspect Swarm before touching networking
 
-### 11.1 Kiểm tra Swarm có active hay không
+### 11.1 Check whether Swarm is active
 
-Trên đúng Docker Engine:
+On the target Docker Engine:
 
 ```bash
 docker context show
@@ -665,11 +665,11 @@ docker info --format '{{.Swarm.LocalNodeState}}'
 docker info --format '{{.Name}}'
 ```
 
-Giá trị `active` cho biết Engine ở trạng thái tham gia Swarm; nó không tự chứng minh node có quyền manager. `docker node ls` hoặc `docker service ls` thường cần gọi từ manager với quyền được cấp.
+`active` means the Engine is in a Swarm, not that it has manager privileges. `docker node ls` and `docker service ls` normally require an authorized manager.
 
-### 11.2 Liệt kê services/tasks
+### 11.2 List services and tasks
 
-Trên manager:
+On a manager:
 
 ```bash
 docker node ls
@@ -678,16 +678,16 @@ docker service ps <verified-service-name>
 docker service inspect --pretty <verified-service-name>
 ```
 
-Trường hợp không có task running, đừng chỉ nhìn published port. Xem:
+If no tasks are running, don't stare solely at published ports. Check:
 
-- Replica count, desired vs actual.
-- Errors trong `docker service ps --no-trunc`.
-- Placement constraints, node availability và drain.
-- Image pull/auth hoặc architecture mismatch.
-- Resource reservations/limits, overlay network.
-- Task restarts và healthchecks.
+- Replica counts, desired vs. actual.
+- Errors in `docker service ps --no-trunc`.
+- Placement constraints, node availability, and drain state.
+- Image pull/auth or architecture mismatch.
+- Resource reservations/limits and overlay networks.
+- Task restarts and healthchecks.
 
-### 11.3 Xem thông tin published ports
+### 11.3 Inspect published port configuration
 
 ```bash
 docker service inspect \
@@ -695,48 +695,48 @@ docker service inspect \
   <verified-service-name>
 ```
 
-Output có thể hiển thị đối tượng chứa `Protocol`, `TargetPort`, `PublishedPort` và `PublishMode` theo API/Engine version.
+Output shows objects containing `Protocol`, `TargetPort`, `PublishedPort`, and `PublishMode` per API/Engine version.
 
-**Giá trị trên cho biết cấu hình endpoint mà Swarm nhận**, không chứng minh traffic thực tế từ client đi tới task thành công. Cần kiểm tra network, firewall, process và runtime.
+**This shows the endpoint configuration stored by Swarm**, not proof that live client traffic reaches tasks. Verify networking, firewalls, processes, and runtimes independently.
 
-### 11.4 Xem networks
+### 11.4 Inspect networks
 
 ```bash
 docker network ls
 docker network inspect ingress
 ```
 
-Swarm ingress overlay là cơ sở của ingress routing mesh. Một số thông tin mạng/containers trong `docker network inspect` phụ thuộc node bạn gọi và trạng thái local; không nên suy ra một node phải thấy mọi task trên tất cả nodes giống nhau.
+The Swarm `ingress` overlay underpins the ingress routing mesh. Network/container entries in `docker network inspect` reflect the queried node's local view; never assume every node displays identical remote task listings.
 
-### 11.5 Kiểm tra từ client, không chỉ từ trong container
+### 11.5 Test from a client, not only inside containers
 
-Với một service HTTP đã publish:
+For a published HTTP service:
 
 ```bash
 curl -i --connect-timeout 3 \
   http://<reachable-node-ip>:18085/
 ```
 
-Dùng IP thật của **node lab** mà client có thể reach. `curl` từ chính manager localhost chỉ kiểm tra một đường đi; có thể bỏ sót firewall bên ngoài hoặc cross-node overlay. Muốn kiểm tra routing mesh đa node, cần test từ client tới **nhiều node IP**, kể cả node không có task, trong môi trường lab được cấp quyền.
+Use a real reachable **lab node IP**. Running `curl` from manager localhost tests only one local path and can miss external firewalls or cross-node overlays. To verify a multi-node routing mesh, test from a client against **multiple node IPs**, including taskless nodes, within an authorized lab.
 
-### 11.6 Log cần đúng service/task/driver
+### 11.6 Logs depend on service, task, and driver
 
 ```bash
 docker service ps --no-trunc <verified-service-name>
 docker service logs --tail 50 <verified-service-name>
 ```
 
-`docker service logs` có yêu cầu/hạn chế theo logging driver được hỗ trợ (thường hỗ trợ `json-file` và `journald` trong các cấu hình tương ứng); không phải mọi logging driver hoặc plugin đều hỗ trợ đọc logs bằng lệnh này. Với driver không hỗ trợ, xem logging backend đúng của service.
+`docker service logs` depends on supported logging drivers (commonly `json-file` and `journald` in supported setups); not every logging driver or plugin supports retrieving logs via this command. For unsupported drivers, query the configured logging backend directly.
 
-Đừng gửi log raw chứa token, request headers hoặc dữ liệu cá nhân lên issue công khai. Không chạy `docker system prune` để “làm sạch logs” khi chưa biết nguyên nhân.
+Never post raw logs containing tokens, request headers, or personal data to public issues. Never run `docker system prune` to “clear logs” before identifying root cause.
 
-## 12. Lab A — Ingress routing mesh trên Swarm riêng một node
+## 12. Lab A — Ingress routing mesh on a dedicated single-node Swarm
 
-**Mục tiêu:** thấy một service có hai replicas nhưng **chỉ một published port** ở host, sau đó quan sát service endpoint/task và chạy HTTP request.
+**Goal:** observe a two-replica service sharing **one published port** on the host, inspect service endpoints/tasks, and execute an HTTP request.
 
-**Giới hạn:** Swarm **một node** chưa chứng minh tính năng node không có task vẫn forward traffic; phần đó cần lab đa node ở mục 14. Lab A giúp hiểu sự khác biệt giữa service published port và container port, tránh phải tạo nhiều VMs.
+**Limitation:** a **single-node** Swarm cannot demonstrate a taskless node forwarding traffic; that requires the multi-node lab in Section 14. Lab A clarifies the difference between service published ports and container ports without provisioning multiple VMs.
 
-**Điều kiện:** Linux Docker Engine với Swarm mode được hỗ trợ; CLI có quyền trên **Engine lab riêng**; có thể kéo `nginx:stable-alpine`; cổng TCP `18085` còn trống và **chỉ mở trong môi trường thử nghiệm**; curl trên máy client. Nếu Engine đang thuộc một Swarm production/shared, **không chạy init hoặc service create tự ý**.
+**Prerequisites:** Linux Docker Engine supporting Swarm mode; CLI authorized on a **dedicated lab Engine**; ability to pull `nginx:stable-alpine`; free TCP port `18085` **open only inside the test environment**; `curl` on the client. If the Engine belongs to a production/shared Swarm, **never run init or create services arbitrarily**.
 
 ### 12.1 Preflight
 
@@ -747,26 +747,26 @@ docker info --format '{{.Swarm.LocalNodeState}}'
 docker info --format '{{.Name}}'
 ```
 
-Nếu Engine lab chưa tham gia Swarm, trên **host lab được phép**, khởi tạo bằng địa chỉ IP có thể reach của interface cần quảng bá:
+If the lab Engine is not yet in a Swarm, on an **authorized lab host**, initialize with the reachable IP of the advertise interface:
 
 ```bash
 docker swarm init --advertise-addr <lab-manager-ip>
 ```
 
-`<lab-manager-ip>` là placeholder. Với máy chỉ có một interface thích hợp, Engine có thể tự chọn địa chỉ trong một số trường hợp, nhưng **không chạy `swarm init` trên host đang quản lý workload khác mà chưa có phương án**.
+`<lab-manager-ip>` is a placeholder. On single-interface hosts the Engine can auto-select an address, yet **never run `swarm init` on hosts running other workloads without a plan**.
 
-Nếu đã `active` trên một **Swarm lab riêng và bạn là manager**, có thể dùng lại; nếu là cluster không rõ owner, dừng lab. Không chạy `docker swarm leave --force` để reset cluster khi nó có thể chứa state/manager quorum quan trọng.
+If Swarm is already `active` on a **dedicated lab Swarm you manage**, you may reuse it; if ownership is unclear, stop the lab. Never run `docker swarm leave --force` to reset a cluster that may hold state or quorum.
 
-### 12.2 Xác nhận không trùng tên và cổng
+### 12.2 Confirm name and port availability
 
 ```bash
 docker node ls
 docker service ls
 ```
 
-Bảo đảm service `swarm-ingress-lab-005` chưa tồn tại và cổng TCP `18085` không thuộc ứng dụng khác. **Không xóa service có cùng tên nếu nó không phải của bạn**. Với mạng shared, nhờ quản trị viên cấp port/cluster riêng.
+Verify `swarm-ingress-lab-005` does not exist and TCP port `18085` is unused. **Never delete an existing service of the same name if you do not own it.** On shared environments, request a dedicated port/cluster from an admin.
 
-### 12.3 Tạo service với ingress mode
+### 12.3 Create a service in ingress mode
 
 ```bash
 docker service create \
@@ -776,17 +776,17 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Hai nginx tasks được scheduler tạo theo replicas.
-- Một published port `18085/tcp` được gắn với service.
-- Mỗi task nginx lắng nghe `80/tcp` bên trong container.
-- Ingress routing mesh xử lý đường vào published port.
-- Cùng một host có thể chạy **hai tasks** mà không cần mỗi task bind host port 18085 riêng.
+- Scheduler creates two nginx tasks per replicas.
+- One published port `18085/tcp` attaches to the service.
+- Each nginx task listens on `80/tcp` inside its container.
+- The ingress routing mesh handles incoming connections on the published port.
+- One host can run **two tasks** without each task binding a separate host port 18085.
 
-Dùng image tag chỉ để lab; production cần image digest được kiểm thử/vulnerability scan theo chính sách.
+Image tags here are for lab use only; production requires tested, vulnerability-scanned image digests per policy.
 
-### 12.4 Chờ tasks chạy và xem endpoint
+### 12.4 Wait for running tasks and inspect endpoints
 
 ```bash
 docker service ls
@@ -797,7 +797,7 @@ docker service inspect \
   swarm-ingress-lab-005
 ```
 
-Đợi cột replicas báo `2/2` (nếu đủ resources và image pull thành công). Output port mong đợi về ý nghĩa:
+Wait until replicas reach `2/2` (assuming sufficient resources and image pull). Conceptual port fields expected:
 
 ```text
 Protocol=tcp
@@ -806,17 +806,17 @@ PublishedPort=18085
 PublishMode=ingress
 ```
 
-Đây không phải output JSON literal của một phiên bản Engine; hãy đọc cấu trúc thực được trả về.
+This is not literal JSON output of a specific Engine version; read the actual structure returned.
 
-### 12.5 Thử request từ host lab
+### 12.5 Test a request from the lab host
 
 ```bash
 curl -i --connect-timeout 3 http://127.0.0.1:18085/
 ```
 
-Khi nginx ready và network hợp lệ, response dự kiến là HTTP 200 với trang mặc định nginx. **Một HTTP 200 không chứng minh hai tasks đã được phân phối request đều nhau**, vì nginx mặc định trả nội dung giống nhau. Dùng `docker service ps` để biết số task đang hoạt động; muốn đo phân phối, cần instrument backend với task identity và quan sát nhiều kết nối.
+Once nginx is ready and networking is intact, expect HTTP 200 with the default nginx page. **One HTTP 200 does not prove requests load-balance evenly across both tasks**, since default nginx serves identical content. Use `docker service ps` to confirm active task count; measuring distribution requires instrumenting backends with task identities across multiple connections.
 
-### 12.6 Scale rồi kiểm tra port không đổi
+### 12.6 Scale and verify the published port stays unchanged
 
 ```bash
 docker service scale swarm-ingress-lab-005=3
@@ -827,24 +827,24 @@ docker service inspect \
 curl -i http://127.0.0.1:18085/
 ```
 
-Trên one-node lab đủ khả năng, service có thể có ba tasks nginx. **PublishedPort vẫn là 18085**. Điều này minh họa routing mesh chia cổng ở cấp service, không buộc mỗi task có một cổng host riêng.
+On a capable one-node lab, the service scales to three nginx tasks while **`PublishedPort` stays `18085`**. This illustrates that the routing mesh shares a single service-level port instead of assigning a unique host port per task.
 
-Nếu replicas chưa đạt `3/3`, xem errors, image pull, placement/resource limits; không nâng mọi giới hạn tài nguyên bừa bãi.
+If replicas stay below `3/3`, inspect errors, image pulls, and placement/resource limits rather than raising limits recklessly.
 
-### 12.7 Cleanup riêng service lab
+### 12.7 Clean up only the lab service
 
 ```bash
 docker service rm swarm-ingress-lab-005
 docker service ls
 ```
 
-Lệnh xóa service đã chỉ định, Swarm dừng/xóa tasks theo vòng đời của service. Chờ quá trình hoàn tất trước khi kiểm tra port. **Không chạy `docker swarm leave --force` như một bước dọn tự động**: nó ảnh hưởng tư cách thành viên cluster và có thể phá workload khác. Chỉ decommission Swarm lab nếu chính bạn quản lý và đã theo quy trình cleanup riêng.
+Removing the named service tells Swarm to stop/remove its tasks per lifecycle. Wait for completion before reusing the port. **Never run `docker swarm leave --force` as automatic cleanup**: it alters cluster membership and can break other workloads. Decommission a lab Swarm only if you manage it personally under a separate cleanup workflow.
 
-## 13. Lab B — So sánh host publishing với ingress bằng service riêng
+## 13. Lab B — Comparing host publishing with ingress using a separate service
 
-**Mục tiêu:** tạo một service có `mode=host` để quan sát khác biệt về node/task và port. Chỉ dùng **Swarm lab**; chọn cổng mới `18086` để không đè service ingress.
+**Goal:** create a `mode=host` service to observe differences in node/task mapping and ports. Use **lab Swarm only**, choosing fresh port `18086` to avoid overlapping the ingress service.
 
-### 13.1 Tạo service host-mode một replica
+### 13.1 Create a single-replica host-mode service
 
 ```bash
 docker service create \
@@ -854,9 +854,9 @@ docker service create \
   nginx:stable-alpine
 ```
 
-Trên one-node Swarm lab, task được đặt ở node duy nhất và host port `18086` có thể nhận kết nối từ client được phép.
+On a single-node lab Swarm, the task runs on the sole node and host port `18086` accepts connections from permitted clients.
 
-### 13.2 Xem task và published endpoint
+### 13.2 Inspect task and published endpoint
 
 ```bash
 docker service ps --no-trunc swarm-host-lab-005
@@ -867,7 +867,7 @@ docker service inspect \
 curl -i --connect-timeout 3 http://127.0.0.1:18086/
 ```
 
-Đối chiếu thuộc tính:
+Verify attributes:
 
 ```text
 PublishMode=host
@@ -875,13 +875,13 @@ TargetPort=80
 PublishedPort=18086
 ```
 
-Ở đây kết nối vào cổng host không dùng ingress routing mesh của service.
+Here, connections to the host port bypass the service's ingress routing mesh.
 
-### 13.3 Nếu tăng replicas trên một node thì sao?
+### 13.3 What happens if you scale replicas up on one node?
 
-**Chỉ quan sát về nguyên lý**: với một node, không thể đặt hai tasks cùng chiếm fixed host port `18086/tcp` trên cùng node. Nếu thử scale thành hai trong **cluster lab**, task thứ hai có thể bị pending/rejected vì không có node đủ điều kiện/port còn trống.
+**Conceptual observation only:** on a single node, two tasks cannot both bind fixed host port `18086/tcp`. Scaling to two in a **single-node lab cluster** leaves the second task pending/rejected for lack of an eligible node with that port free.
 
-Không bắt buộc chạy một lệnh làm service mất ổn định để học ý này. Có thể kiểm tra qua sơ đồ placement, hoặc dùng Swarm đa node lab để chạy hai replicas trên hai nodes có cổng trống.
+You do not need to intentionally break a service to understand this; examine placement diagrams, or test on a multi-node lab Swarm running two replicas across two nodes with free ports.
 
 ### 13.4 Cleanup
 
@@ -889,40 +889,40 @@ Không bắt buộc chạy một lệnh làm service mất ổn định để h�
 docker service rm swarm-host-lab-005
 ```
 
-Chỉ xóa service **của lab**. Không chạy `docker service rm` với tên production hoặc cluster do người khác sở hữu. Nếu host port `18086` vẫn bận, kiểm tra process/service khác trước khi thao tác.
+Delete **only the lab service**. Never run `docker service rm` on production names or clusters owned by others. If port `18086` remains busy, inspect other processes/services before acting.
 
-### 13.5 So sánh kết quả hai labs
+### 13.5 Comparing both labs
 
-| Thuộc tính | Lab A ingress | Lab B host |
+| Attribute | Lab A ingress | Lab B host |
 | --- | --- | --- |
-| Service replicas ban đầu | 2 | 1 |
+| Initial service replicas | 2 | 1 |
 | Published port | `18085` | `18086` |
 | Target port | `80` | `80` |
 | Publish mode | `ingress` | `host` |
-| Có thể cho nhiều tasks cùng node chia cổng cố định? | Có qua routing mesh | Không theo cách publish trực tiếp cùng host port |
-| Node không có task vẫn có thể nhận service port? | Có trên Swarm nhiều node, nếu ingress thông | Không |
-| Có sẵn HTTP L7 routing/TLS? | Không | Không |
-| Cần xác minh từ client + node ngoài? | Có | Có |
+| Can multiple tasks on one node share the fixed port? | Yes via routing mesh | No via direct fixed host port binding |
+| Can a taskless node accept the service port? | Yes in multi-node Swarm if ingress works | No |
+| Built-in L7 HTTP routing/TLS? | No | No |
+| Requires external client + node verification? | Yes | Yes |
 
-## 14. Lab C — Docker Stack và kiểm tra routing mesh đa node (tùy chọn)
+## 14. Lab C — Docker Stack and multi-node routing mesh test (optional)
 
-**Mục tiêu:** trên Swarm **hai hoặc ba Linux nodes đã được quản lý riêng**, triển khai một Stack với ingress port, một service host port, kiểm tra một node không chạy ingress task vẫn có thể nhận request. **Không thực hành join/drain trên production**.
+**Goal:** on a **separately managed Swarm of two or three Linux nodes**, deploy a Stack containing an ingress-port service and a host-port service, and verify that a node without an ingress task still answers requests. **Never practice join/drain on production.**
 
-### 14.1 Điều kiện riêng của multi-node lab
+### 14.1 Multi-node lab prerequisites
 
-- Cluster lab có managers/workers, network private và quyền thực hiện service/stack operations.
-- Control traffic tới managers TCP 2377 và node-to-node TCP/UDP 7946, UDP 4789 được cấu hình an toàn theo tài liệu triển khai.
-- Các nodes reach được nhau qua advertise/data path IPs thích hợp.
-- Image `nginx:stable-alpine` có thể được pull trên **từng node**.
-- Các ports `18087/tcp`, `18088/tcp` không bị chiếm, security groups chỉ cho phép client lab.
-- Có ít nhất một node không đặt task của service ingress nếu muốn kiểm tra hành vi “non-task node”.
-- Các bước sẽ tạo services trên cluster lab; không tái sử dụng tên `mesh-stack-lab-005` đã có.
+- Lab cluster with managers/workers, private networking, and permission for service/stack operations.
+- Control traffic to managers (`TCP 2377`) and node-to-node `TCP/UDP 7946` and `UDP 4789` configured securely per deployment docs.
+- Nodes can reach each other over proper advertise/data-path IPs.
+- `nginx:stable-alpine` pullable on **every node**.
+- Ports `18087/tcp` and `18088/tcp` free, with security groups allowing only lab clients.
+- At least one node free of `ingress_web` tasks if verifying “taskless node” forwarding.
+- Steps create cluster services; confirm `mesh-stack-lab-005` is unused.
 
-Không chép/swarm join tokens vào Git/chat hoặc log công khai. Tokens là credentials tham gia cluster; cần lưu giữ/rotate theo chính sách. Bài học này **không yêu cầu dựng cluster mới từ máy production**.
+Never commit Swarm join tokens to Git, chat, or public logs. Tokens are cluster credentials; protect and rotate per policy. This lesson **never asks you to repurpose production machines for a lab cluster**.
 
-### 14.2 Stack file dành cho Swarm
+### 14.2 Swarm stack file
 
-Tạo `stack.yml` trong một thư mục lab riêng:
+Create `stack.yml` in a dedicated lab folder:
 
 ```yaml
 version: "3.8"
@@ -968,17 +968,17 @@ networks:
     driver: overlay
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `ingress_web` có **hai replicas** toàn cluster, nhưng `18087/tcp` có thể được các nodes nhận nhờ routing mesh.
-- `host_web` chạy **một task trên mỗi Linux node đủ điều kiện**, công bố `18088/tcp` **trực tiếp trên node có task**.
-- `app_net` là user-defined overlay để service-to-service networking; nó **không thay thế ingress network** được Swarm sử dụng cho ingress publishing.
-- Không có volumes, secrets hoặc database; lab không tạo dữ liệu bền vững.
-- `version: "3.8"` dùng cho cú pháp Stack/legacy Compose V3 mà `docker stack deploy` hỗ trợ trong môi trường thích hợp. Trên một số công cụ Compose mới, trường version có thể bị cảnh báo obsolete khi dùng `docker compose`; điều đó không đồng nghĩa Stack parser hỗ trợ mọi tính năng Compose mới.
+- `ingress_web` runs **two replicas** cluster-wide, yet `18087/tcp` can be accepted across nodes via the routing mesh.
+- `host_web` runs **one task per eligible Linux node**, binding `18088/tcp` **directly on nodes hosting tasks**.
+- `app_net` is a user-defined overlay for service-to-service traffic; it **does not replace the `ingress` network** Swarm uses for ingress publishing.
+- No volumes, secrets, or databases; the lab creates no persistent data.
+- `version: "3.8"` targets Stack/legacy Compose V3 syntax supported by `docker stack deploy`. Newer `docker compose` versions may warn that `version` is obsolete; that does not mean the Stack parser supports all modern Compose features.
 
-### 14.3 Deploy và xem tasks theo nodes
+### 14.3 Deploy and inspect tasks across nodes
 
-Trên Swarm manager của lab:
+On the lab Swarm manager:
 
 ```bash
 docker stack deploy -c stack.yml mesh-stack-lab-005
@@ -995,154 +995,154 @@ docker service inspect \
   mesh-stack-lab-005_host_web
 ```
 
-Đợi tasks chạy đúng mong đợi. Nếu host ports bị chiếm, tasks host-mode có thể không chạy. Nếu ingress overlay bị chặn, service có thể có running tasks nhưng client cross-node không kết nối ổn định.
+Wait for tasks to converge as expected. If host ports are occupied, host-mode tasks fail to start. If ingress overlay traffic is blocked, tasks may show running while cross-node clients fail intermittently.
 
-### 14.4 Test node không có task của `ingress_web`
+### 14.4 Test a node without an `ingress_web` task
 
-Trên manager:
+On the manager:
 
 ```bash
 docker service ps mesh-stack-lab-005_ingress_web
 docker node ls
 ```
 
-Xác định **một node online, đang tham gia cluster nhưng không có task `ingress_web`**. Với hai replicas trên ba nodes, node trống có thể tồn tại nhưng **không được bảo đảm**: scheduler có thể đặt hai tasks trên cùng hoặc nhiều nodes theo chính sách. Nếu chưa có node trống, đừng sửa placement/drain của cluster đang hoạt động chỉ để chứng minh bài học.
+Identify an **online cluster node not hosting an `ingress_web` task**. With two replicas across three nodes, an empty node is likely but **not guaranteed**: the scheduler could co-locate both tasks or pick nodes per policy. If none is taskless, never drain or alter live cluster placement solely to stage this test.
 
-Từ client trong mạng lab được phép:
+From a client inside the permitted lab network:
 
 ```bash
 curl -i --connect-timeout 3 \
   http://<node-without-ingress-task-ip>:18087/
 ```
 
-Nếu routing mesh và firewalls đúng, request **có thể nhận HTTP 200** từ nginx task trên node khác. Điều này là trọng tâm của bài: published ingress port có thể nhận traffic trên một node **không chứa backend task**.
+With a healthy routing mesh and firewalls, the request **returns HTTP 200** from an nginx task on another node. This is the core takeaway: a published ingress port accepts traffic on a node **not hosting a backend task**.
 
-Khi test host mode, chọn một node không có `host_web` task nếu cấu hình placement tạo ra node như vậy. Trong file này service host là **global trên các Linux nodes đủ điều kiện**, nên hầu hết nodes Linux healthy đều có task host. Nếu muốn test host-mode node trống, cần **một replicated service host mode 1 task** hoặc placement constraint lab riêng, **không thể** dùng chính global service để mặc định chứng minh node trống.
+To test host mode, pick a node lacking a `host_web` task if placement creates one. Here, `host_web` is **global across eligible Linux nodes**, so healthy Linux nodes run a task; testing a taskless node in host mode requires a **1-replica replicated host-mode service** or a dedicated placement constraint rather than a global service.
 
-### 14.5 Quan sát từ nhiều điểm thay vì suy đoán
+### 14.5 Measure from multiple points instead of guessing
 
-Thử `curl` tới node-a, node-b và node-c trên `18087`; ghi:
+Test `curl` against `node-a`, `node-b`, and `node-c` on `18087`; record:
 
-- Node nào client đã kết nối.
-- HTTP status/latency và timeout.
-- Task đang chạy ở node nào.
-- Kết quả `docker service inspect`.
-- Node và overlay network trạng thái.
-- Có tương quan lỗi với node nào hay không.
+- Which node the client connected to.
+- HTTP status, latency, and timeouts.
+- Which node hosts each task.
+- `docker service inspect` output.
+- Node and overlay network state.
+- Any correlation between failures and specific nodes.
 
-Nginx default page giống nhau trên mọi task, nên **không chứng minh thuật toán phân phối chính xác**. Để chứng minh traffic vào từng task, cần instrument app/task ID hoặc đo logs/metrics theo backend, không chỉ đếm HTTP 200.
+Because default nginx pages are identical across tasks, **HTTP 200 does not prove exact load-balancing distribution**. Measuring per-task hit distribution requires task-identifying responses or backend logs/metrics rather than counting 200s.
 
-### 14.6 Cleanup Stack lab
+### 14.6 Clean up the lab Stack
 
 ```bash
 docker stack rm mesh-stack-lab-005
 docker stack services mesh-stack-lab-005
 ```
 
-`docker stack rm` kích hoạt xóa services/networks theo vòng đời bất đồng bộ; lệnh kiểm tra ngay sau đó có thể thấy tài nguyên chưa biến mất hoàn toàn. Đợi cleanup hoàn tất và xác minh đúng project; **không chạy `docker swarm leave --force` trên nodes thuộc cluster không chỉ phục vụ lab**.
+`docker stack rm` triggers asynchronous service and network removal; immediate follow-up checks may still see lingering resources. Wait for cleanup to finish and verify project scope; **never run `docker swarm leave --force` on nodes belonging to non-disposable clusters**.
 
-## 15. An toàn: routing mesh có thể mở rộng bề mặt truy cập
+## 15. Security: the routing mesh can widen exposure surface
 
-### 15.1 Published port thường đáng được coi là endpoint công khai
+### 15.1 Treat published ports as public endpoints
 
-Khi publish service qua ingress, **nhiều nodes** có thể trở thành điểm vào. Nếu admin API thiếu authentication, việc tưởng chỉ một node chạy task và chỉ node đó có thể nhận traffic là sai.
+Publishing a service via ingress exposes entry points across **multiple nodes**. Assuming an unauthenticated admin API is safe because “only one node runs the task and only it accepts traffic” is dangerous and wrong.
 
-Trước khi publish:
+Before publishing:
 
-- Xác định audience: Internet, internal LB, VPN, private subnet hay host-local.
-- Giới hạn nguồn truy cập bằng firewall/security groups.
-- Áp TLS, authentication và authorization đúng endpoint.
-- Không publish database, Docker Engine API, metrics/admin dashboards không được bảo vệ.
-- Đặt policies cho ingress/edge proxy và application overlay networks.
-- Kiểm tra port scans/attack surface chỉ trong phạm vi được phép.
+- Define the audience: Internet, internal LB, VPN, private subnet, or host-local.
+- Restrict source access with firewalls/security groups.
+- Enforce TLS, authentication, and authorization on endpoints.
+- Never publish databases, Docker Engine APIs, or unprotected metrics/admin dashboards.
+- Apply policies to both ingress/edge proxies and application overlay networks.
+- Perform port scans/attack-surface checks only within authorized scope.
 
-### 15.2 Ingress overlay và ứng dụng có các ranh giới tin cậy riêng
+### 15.2 Ingress overlay and apps have separate trust boundaries
 
-Swarm routing mesh giúp **định tuyến**, không tự cung cấp:
+Swarm's routing mesh provides **transport routing**, not:
 
-- Mã hóa nội dung HTTP.
-- Identity xác thực của end-user.
-- Chống tấn công layer 7.
-- Dữ liệu session shared giữa các replicas.
-- Phân vùng quyền ứng dụng/dữ liệu theo tenant.
-- Network ACL chi tiết trên mọi backend.
+- HTTP payload encryption.
+- End-user identity authentication.
+- Layer-7 attack protection.
+- Shared session storage across replicas.
+- Multi-tenant application/data isolation.
+- Fine-grained network ACLs per backend.
 
-Dùng HTTPS/mTLS, auth, secrets, least privilege, rootless/non-root container theo khả năng và security monitoring riêng. Đồng thời **bảo vệ Swarm manager** và Docker Engine API; người có quyền điều khiển Engine có mức quyền rất mạnh đối với workload và secrets.
+Implement HTTPS/mTLS, auth, secrets, least privilege, rootless/non-root containers where supported, and dedicated security monitoring. Also **protect Swarm managers** and the Docker Engine API; anyone controlling the Engine holds immense power over workloads and secrets.
 
-### 15.3 Client IP và audit logs
+### 15.3 Client IPs and audit logs
 
-Khi request đi qua external LB, NAT hoặc routing mesh, ứng dụng có thể không thấy source IP gốc ở socket theo cách bạn tưởng. Các headers như `X-Forwarded-For` chỉ đáng tin khi:
+When traffic traverses external LBs, NAT, or the routing mesh, applications may not see the original client IP directly on the socket. Headers like `X-Forwarded-For` are trustworthy only when:
 
-- Reverse proxy được đặt đúng trust boundary.
-- Ứng dụng biết **chỉ chấp nhận forwarded headers từ proxy được tin cậy**.
-- LB/edge ghi đè hoặc chuẩn hóa headers thay vì tin dữ liệu do client tự gửi.
-- Có correlation/request IDs để trace từ edge tới backend.
+- Reverse proxies sit at an explicit trust boundary.
+- Applications **trust forwarded headers solely from trusted proxies**.
+- Edge/LBs overwrite or sanitize headers instead of trusting client-supplied headers.
+- Correlation/request IDs trace requests end-to-end from edge to backend.
 
-Không dùng trực tiếp `X-Forwarded-For` client tự cung cấp để quyết định auth hoặc rate limit mà không kiểm tra.
+Never base auth or rate limiting directly on unvalidated client-supplied `X-Forwarded-For` headers.
 
-### 15.4 Port của manager khác port của ứng dụng
+### 15.4 Manager ports vs. application ports
 
-Cổng `2377/tcp` dùng cho Swarm control plane **không** phải cổng web app. Cổng Docker daemon API như `2375/tcp` khi không có TLS/auth cũng là bề mặt đặc biệt nguy hiểm và **không nên mở công khai**. Đừng nhầm những cổng quản trị với published app ports.
+TCP `2377` serves the Swarm control plane—it is **not** a web app port. Unauthenticated Docker daemon API ports like `2375/tcp` are extremely dangerous and **must never be exposed publicly**. Never confuse management ports with published app ports.
 
-`7946` và `4789` cần kết nối giữa các nodes theo topology nhưng không nên mở cho Internet. Published app ports cần inbound rule riêng đúng audience.
+`7946` and `4789` belong solely between trusted cluster nodes, never on the public Internet. Published app ports need dedicated inbound rules scoped to their intended audience.
 
-### 15.5 Docker secrets không nên xuất qua environment/log để debug network
+### 15.5 Never dump Docker secrets via env/logs while debugging networks
 
-Khi service không kết nối được, đừng chạy `docker inspect` đầy đủ hoặc `printenv` rồi upload logs. Swarm secrets, service env vars, registry auth hoặc overlay network details có thể nhạy cảm. Chỉ lấy trường cần thiết như Endpoint.Ports, task state, network names, error code và timeout.
+When a service fails to connect, never dump full `docker inspect` or `printenv` outputs into public issues. Swarm secrets, service env vars, registry credentials, and internal overlay metadata can be sensitive. Extract only relevant fields such as `Endpoint.Ports`, task state, network names, error codes, and timeouts.
 
-## 16. Lỗi kết nối thường gặp: xác minh đúng tầng trước khi đổi cấu hình
+## 16. Common connectivity errors: verify the right layer before changing configs
 
-| Triệu chứng | Nguyên nhân có thể | Chứng cứ đầu tiên | Hướng xử lý |
+| Symptom | Possible cause | First evidence to check | Remediation |
 | --- | --- | --- | --- |
-| Client `connection refused` ở node published port | Service chưa publish đúng port/protocol, daemon không active, firewall REJECT | `service inspect .Endpoint.Ports`, `node ls`, firewall | Kiểm tra đúng publish spec và inbound rule |
-| Client timeout tới node không chạy task | Ingress overlay bị chặn, VXLAN/7946 lỗi, firewall client-to-node | Test từng node, overlay reachability | Sửa underlay/security groups, không xóa network bừa |
-| Local curl được nhưng remote curl timeout | Host inbound firewall, cloud security group, NAT/LB | Curl từ client ở mạng ngoài | Mở đúng published port cho nguồn được phép |
-| `docker service ls` có port nhưng `0/2` replicas | Task image pull/placement/resource/health fail | `docker service ps --no-trunc` | Sửa scheduling/runtime trước |
-| Ingress mode vẫn không thấy `ss -ltn` bind cổng | Forwarding/NAT không nhất thiết user-space listen socket | `service inspect` và curl | Không coi `ss` là chứng cứ duy nhất |
-| Host mode chỉ node có task kết nối được | Đây là hành vi mặc định | `service ps` và mode=host | LB trỏ đúng task nodes hoặc dùng ingress |
-| Host mode scale 3 trên 1 node pending | Fixed published port collision | `service ps --no-trunc` | Dùng ingress, global hoặc nhiều nodes/port động |
-| Task nghe `127.0.0.1:80` | Process chỉ bind loopback container | App config, test từ task network | Bind đúng container network address |
-| Publish `protocol=udp` nhưng app TCP | Protocol mismatch | `Endpoint.Ports`, app listen | Sửa protocol, test đúng client |
-| Published port sai | Target/published bị đảo | Service inspect, container process listen | Chỉnh spec theo release plan |
-| `EXPOSE 80` nhưng ngoài không kết nối được | Chưa `--publish` | Service ports empty | Công bố cổng nếu thật sự cần |
-| Firewall mở 18085 nhưng cross-node lỗi | UDP 4789 hoặc TCP/UDP 7946 bị chặn | Network diagnostics liên node | Sửa overlay firewall/private network |
-| Service có tasks nhưng L7 trả 502 | Upstream app chưa ready hoặc proxy target sai | LB logs, app health, service ps | Sửa readiness/proxy, không chỉ Swarm |
-| Một số request lớn treo | Overlay/VPN MTU hoặc PMTU blackhole | So request size, packet captures | Chỉnh MTU/network theo runbook |
-| Traffic lệch, không 50/50 | Keep-alive, long-lived connections, task capacity | LB/task metrics theo kết nối | Đo phân phối thật, không ép “mỗi request một task” |
-| Client IP không đúng | LB/NAT/routing mesh làm đổi source IP | Edge logs vs app logs | Tin forwarded headers từ proxy đúng chuẩn |
-| Hostname/path routing không hoạt động | Swarm ingress chỉ L4 | LB config, HTTP Host/path | Thêm L7 reverse proxy |
-| HTTPS lỗi certificate | Chưa có TLS termination hoặc cert sai | Edge/backend TLS handshake | Cấu hình cert/SNI/trust đúng nơi |
-| DNSRR service không publish ingress được | `endpoint-mode dnsrr` không tương thích `mode=ingress` | Service create error / spec | Chọn VIP+ingress hoặc DNSRR+LB/host mode |
-| Node mới không nhận published traffic | Node chưa join đúng, firewall hoặc routing | `node ls`, overlay diagnostics | Kiểm tra advertise/data path và node health |
-| Manager không apply service update | Quorum/control-plane issue | Manager status, raft/quorum | Khôi phục quản trị theo runbook, không force leave |
-| Rolling update host mode không start-first được | Cổng host đang do old task chiếm | Task scheduling error | Chọn stop-first/placement/port model |
-| Deploy stack service không có image | `stack deploy` không build image, worker pull fail | Task error “No such image”/auth | Push image digest đã duyệt tới registry |
-| `docker service logs` trống/báo unsupported | Logging driver không hỗ trợ service logs | LogConfig driver | Xem logging backend đúng |
-| Service kết nối DB qua published port không ổn | Lấy public ingress thay vì internal service network | Overlay service DNS, topology | Dùng private overlay và service name |
-| Swarm ingress đang hoạt động nhưng app trả 500 | Lỗi nghiệp vụ/downstream, không phải routing mesh | App logs, traces, DB metrics | Điều tra ứng dụng, không reset ingress network |
-| Port 18085 bị service khác chiếm | Published port conflict | `service ls`, endpoint inventory | Đổi port, review exposure |
-| Multiple nodes dùng Docker Desktop local | Thực tế khác Docker Engine Linux multi-node | Engine topology, VM networking | Test bằng lab Linux cluster phù hợp |
+| Client gets `connection refused` on node published port | Port/protocol not published, daemon down, firewall REJECT | `service inspect .Endpoint.Ports`, `node ls`, firewall | Fix publish spec and inbound rules |
+| Client times out on taskless node | Ingress overlay blocked, VXLAN/7946 broken, client-to-node firewall | Test per node, overlay reachability | Fix underlay/security groups; don't delete networks |
+| Local `curl` works, remote `curl` times out | Host inbound firewall, cloud security group, NAT/LB | `curl` from external client network | Open published port strictly to allowed sources |
+| `docker service ls` shows port yet `0/2` replicas | Image pull, placement, resource, or health failure | `docker service ps --no-trunc` | Fix scheduling/runtime first |
+| `ss -ltn` does not show ingress port bound | Forwarding/NAT doesn't always appear as user-space listen socket | `service inspect` and `curl` | Don't rely on `ss` alone for ingress |
+| Host mode works only on task-hosting nodes | Expected host-mode behavior | `service ps` and `mode=host` | Point LB at task nodes or use ingress |
+| Host mode scale 3 on 1 node stays pending | Fixed published port collision | `service ps --no-trunc` | Use ingress, global, or multi-node/dynamic ports |
+| Task listens on `127.0.0.1:80` | Process bound container loopback only | App config, test from task network | Bind container network address (`0.0.0.0`) |
+| Published `protocol=udp` while app speaks TCP | Protocol mismatch | `Endpoint.Ports`, app listener | Align protocol and test with matching client |
+| Wrong published port | Target and published swapped | Service inspect, container listen port | Fix spec per release plan |
+| `EXPOSE 80` yet unreachable externally | No `--publish` configured | Service ports empty | Publish port if external access is needed |
+| Firewall allows 18085 yet cross-node fails | UDP 4789 or TCP/UDP 7946 blocked | Inter-node network diagnostics | Fix overlay firewall/private network |
+| Tasks run yet L7 returns 502 | Upstream app unready or wrong proxy target | LB logs, app health, `service ps` | Fix app readiness/proxy, not just Swarm |
+| Large requests hang | Overlay/VPN MTU or PMTU blackhole | Compare payload sizes, packet captures | Tune MTU/network per runbook |
+| Skewed traffic, not 50/50 | Keep-alive, long-lived connections, task capacity | Per-connection LB/task metrics | Measure real distribution; don't expect per-request split |
+| Wrong client IP seen by app | LB/NAT/routing mesh altered source IP | Edge logs vs. app logs | Use trusted forwarded headers properly |
+| Hostname/path routing broken | Swarm ingress is L4 only | LB config, HTTP Host/path | Add an L7 reverse proxy |
+| HTTPS certificate errors | Missing TLS termination or wrong cert | Edge/backend TLS handshake | Configure certs/SNI/trust correctly |
+| DNSRR service won't publish ingress | `endpoint-mode dnsrr` incompatible with `mode=ingress` | Service create error / spec | Choose VIP+ingress or DNSRR+LB/host mode |
+| New node won't accept published traffic | Node join incomplete, firewall, or routing | `node ls`, overlay diagnostics | Check advertise/data-path IPs and node health |
+| Manager fails to apply service update | Quorum/control-plane issue | Manager status, Raft/quorum | Restore quorum per runbook; never force-leave |
+| Host-mode rolling update fails with `start-first` | Host port held by old task | Task scheduling error | Use `stop-first`, placement, or different port model |
+| Stack service has no image | `stack deploy` doesn't build; worker pull failed | Task error “No such image”/auth | Push approved image digest to registry |
+| `docker service logs` empty/unsupported | Logging driver doesn't support `service logs` | `LogConfig` driver | Inspect configured logging backend |
+| Service hits DB via published port unstably | Using public ingress instead of internal overlay | Overlay DNS, topology | Use private overlay and service name |
+| Swarm ingress healthy yet app returns 500 | App/downstream bug, not routing mesh | App logs, traces, DB metrics | Debug app; never reset ingress network |
+| Port 18085 taken by another service | Published port conflict | `service ls`, endpoint inventory | Pick free port, review exposure |
+| Multi-node tested on local Docker Desktop | Differs from Linux multi-node Docker Engine | Engine topology, VM networking | Test on proper Linux cluster lab |
 
-### 16.1 Phân tầng chẩn đoán
+### 16.1 Layer-by-layer diagnostics
 
-Một lỗi “không kết nối được” nên chia thành:
+Break “cannot connect” down into:
 
-1. **Control plane:** service có tồn tại/manager có quorum?
-2. **Scheduling:** tasks có running trên nodes phù hợp?
-3. **Service endpoint:** `TargetPort`, `PublishedPort`, `PublishMode`, `Protocol` đúng?
-4. **Process:** ứng dụng có listen đúng target port/interface?
-5. **Node ingress:** client có tới node:published-port qua firewall?
-6. **Overlay:** nodes có reach qua UDP 4789 và gossip ports?
-7. **Application:** health, TLS, Host header, auth, dependencies có ổn?
-8. **LB/proxy:** backend pool, health checks, timeout, headers, TLS trust đúng?
+1. **Control plane:** does the service exist and do managers have quorum?
+2. **Scheduling:** are tasks running on eligible nodes?
+3. **Service endpoint:** are `TargetPort`, `PublishedPort`, `PublishMode`, and `Protocol` right?
+4. **Process:** is the app listening on the right target port and interface?
+5. **Node ingress:** can clients reach `node:published-port` across firewalls?
+6. **Overlay:** can nodes communicate over UDP 4789 and gossip ports?
+7. **Application:** are health, TLS, Host headers, auth, and dependencies sound?
+8. **LB/proxy:** are backend pools, health checks, timeouts, headers, and TLS trust right?
 
-Không bắt đầu bằng việc xóa toàn Swarm/ingress network. Đó là thao tác tác động rộng, có thể làm mất dịch vụ và cần quy trình riêng.
+Never start by deleting the whole Swarm or `ingress` network. That is a wide-blast operation requiring formal change procedures.
 
-## 17. Runbook điều tra một published port không hoạt động
+## 17. Runbook for investigating a non-working published port
 
-### 17.1 Thu bằng chứng trước khi thay đổi
+### 17.1 Gather evidence before changing anything
 
-Trên **manager của cluster đã xác minh**:
+On a **verified cluster manager**:
 
 ```bash
 docker context show
@@ -1156,261 +1156,260 @@ docker service inspect \
   <verified-service-name>
 ```
 
-Ghi rõ service, stack, task IDs, node names, mode, target/published ports, timestamp và lỗi observed. Không copy credential, private node IPs hoặc raw inspect output lên kênh không kiểm soát.
+Record service, stack, task IDs, node names, mode, target/published ports, timestamps, and observed errors. Never paste credentials, private node IPs, or raw inspect dumps into uncontrolled channels.
 
-### 17.2 Khoanh vùng bằng ma trận client × node
+### 17.2 Isolate with a client × node matrix
 
-Tạo bảng thử nghiệm:
+Build a test matrix:
 
-| Node | Có task? | Ingress port từ client? | Host port từ client? |
+| Node | Hosts task? | Ingress port from client? | Host port from client? |
 | --- | --- | --- | --- |
-| A | Có | Kỳ vọng có nếu backend healthy | Có nếu task host-mode lắng nghe |
-| B | Có | Kỳ vọng có | Có nếu task host-mode lắng nghe |
-| C | Không | **Vẫn có thể nhận ingress** | **Không** do không có host task |
-| D | Node down | Không thể kết nối | Không thể kết nối |
+| A | Yes | Expected if backend healthy | Yes if host-mode task listens |
+| B | Yes | Expected | Yes if host-mode task listens |
+| C | No | **Still reachable via ingress** | **No** (no host task) |
+| D | Node down | Unreachable | Unreachable |
 
-Đây là **mẫu kỳ vọng logic**; kết quả thực còn phụ thuộc inbound/outbound firewall, Swarm node state, overlay và ứng dụng.
+This is the **logical expectation**; actual results depend on inbound/outbound firewalls, Swarm node state, overlays, and the app.
 
-Nếu A/B ingress OK nhưng C timeout, tập trung vào **node C inbound networking hoặc ingress overlay**, không kết luận task C “bị mất” vì ingress không cần task địa phương.
+If A/B ingress pass while C times out, focus on **node C inbound networking or ingress overlay**, rather than blaming a “missing task” on C since ingress needs no local task.
 
-### 17.3 Chẩn đoán host mode scheduling
+### 17.3 Diagnosing host-mode scheduling
 
-Khi mode=host và `docker service ps` báo pending:
+When `mode=host` and `docker service ps` reports pending:
 
-- Kiểm tra fixed published port đang bị chiếm trên node.
-- Có bao nhiêu nodes đủ điều kiện?
-- `deploy.placement.constraints` có loại quá nhiều nodes không?
-- Nodes có `availability=drain` không?
-- Service mode là replicated hay global?
-- Update policy `start-first` có gặp port collision không?
+- Check if the fixed published port is already taken on the node.
+- How many eligible nodes exist?
+- Do `deploy.placement.constraints` filter out too many nodes?
+- Are nodes set to `availability=drain`?
+- Is the service replicated or global?
+- Is `start-first` update policy hitting a port collision?
 
-Không đổi thành ingress mode chỉ để task chạy lên nếu external LB đang phụ thuộc vào **direct host path**. Thay mode là thay đổi kiến trúc traffic, cần review.
+Never flip to ingress mode just to make tasks start if an external LB depends on **direct host paths**. Changing modes alters traffic architecture and requires review.
 
-### 17.4 Sửa đổi có phạm vi và rollback
+### 17.4 Scoped changes and rollback
 
-Nếu cần đổi published port:
+If changing a published port:
 
-1. Kiểm tra client/LB đang dùng port cũ.
-2. Chuẩn bị firewall/security-group rules cho port mới.
-3. Xác định khả năng chạy song song port cũ và mới theo service spec.
-4. Cập nhật service/Stack bằng quy trình release; ghi cấu hình và owner.
-5. Test từ client qua các nodes liên quan, không chỉ localhost.
-6. Chuyển traffic/LB với health checks.
-7. Chỉ đóng port cũ sau khi qua cửa sổ chuyển đổi.
-8. Ghi thay đổi và có phương án rollback tới endpoint trước đó nếu hợp lệ.
+1. Identify clients/LBs currently using the old port.
+2. Prepare firewall/security-group rules for the new port.
+3. Determine whether old and new ports can run in parallel per service spec.
+4. Update the service/Stack via release process; record config and owner.
+5. Test from clients across all relevant nodes, not only localhost.
+6. Cut over LB traffic with health checks active.
+7. Close the old port only after the cutover window ends.
+8. Log the change and retain rollback steps to the previous endpoint if needed.
 
-Không dùng `docker service rm`/`docker swarm leave --force` để “đặt lại cổng” trong production.
+Never use `docker service rm` or `docker swarm leave --force` to “reset a port” in production.
 
-## 18. Thiết kế hiệu năng và observability cho routing mesh
+## 18. Performance and observability design for the routing mesh
 
-### 18.1 Ba cấp đo khác nhau
+### 18.1 Three measurement tiers
 
-**External LB:** số connections, HTTP requests, active backend nodes, TLS handshake, error rate và latency.
+**External LB:** connection counts, HTTP requests, active backend nodes, TLS handshakes, error rates, and latency.
 
-**Swarm networking:** published endpoint reachability, overlay traffic, packet loss/retransmissions, host kernel/network saturation.
+**Swarm networking:** published endpoint reachability, overlay traffic, packet loss/retransmissions, and host kernel/network saturation.
 
-**Service tasks:** throughput, processing latency, CPU/RAM, application errors và downstream dependencies.
+**Service tasks:** throughput, processing latency, CPU/RAM, app errors, and downstream dependencies.
 
-Nếu hệ thống chỉ có `docker service ls` báo replicas `3/3` mà không theo dõi L7 errors hoặc connection latency, bạn chưa biết routing mesh có hoạt động tốt với users thật không.
+If you only watch `docker service ls` reporting `3/3` replicas without tracking L7 errors or connection latency, you do not know whether the routing mesh serves real users well.
 
-### 18.2 Long-lived connections và session affinity
+### 18.2 Long-lived connections and session affinity
 
-WebSocket, gRPC streaming hoặc HTTP keep-alive có thể giữ một connection tới một task trong thời gian dài. Tăng replicas không nhất thiết phân phối lại các connections đang mở. Khi task restart, các connections ấy có thể bị ngắt.
+WebSockets, gRPC streams, and HTTP keep-alive can pin one connection to one task for long durations. Scaling replicas up does not rebalance already-open connections. When a task restarts, those connections drop.
 
-Để xử lý:
+Mitigations:
 
-- Thiết kế client reconnect/backoff và idempotency.
-- Nếu cần session state, lưu ngoài container hoặc dùng cơ chế affinity do L7 proxy cung cấp.
-- Giảm phụ thuộc vào local in-memory session của một replica.
-- Đặt graceful shutdown/connection draining và rollout hợp lý.
-- Đo active connections theo task, không chỉ số HTTP requests.
+- Build client reconnect/backoff and idempotency.
+- Externalize session state or use L7 proxy affinity when needed.
+- Eliminate reliance on per-replica in-memory sessions.
+- Configure graceful shutdown, connection draining, and controlled rollouts.
+- Monitor active connections per task, not just HTTP request rates.
 
-### 18.3 Khi xuất hiện latency tăng do cross-node hops
+### 18.3 Latency overhead from cross-node hops
 
-Routing mesh có thể chuyển traffic từ node nhận request tới node có task khác. Chi phí phụ thuộc topology, VXLAN overhead, underlay latency, CPU/network capacity và packet paths.
+The routing mesh can forward traffic from a receiving node to a task on another node. Latency overhead depends on topology, VXLAN framing, underlay latency, CPU/NIC capacity, and routing paths.
 
-Không tự khẳng định routing mesh luôn gây một con số latency cố định. So test cùng workload với:
+Never claim a fixed latency penalty for the routing mesh across all workloads. Benchmark realistically comparing:
 
 - Ingress mode + external LB.
-- Host mode + external LB hướng đúng task nodes.
-- Node-local vs cross-node traffic.
-- TLS termination ở edge/backend.
-- Request nhỏ/lớn, keep-alive và streaming.
+- Host mode + external LB targeting exact task nodes.
+- Node-local vs. cross-node traffic.
+- Edge vs. backend TLS termination.
+- Small/large payloads, keep-alive, and streaming.
 
-Đánh giá cả **khả năng vận hành/HA**, không chỉ throughput cao nhất trong một benchmark.
+Weigh **operability and HA** alongside peak benchmark throughput.
 
-### 18.4 Những chỉ số nên giám sát
+### 18.4 Key signals to monitor
 
-| Tín hiệu | Ý nghĩa | Hành động khi bất thường |
+| Signal | Meaning | Action when abnormal |
 | --- | --- | --- |
-| Desired/running tasks | Số backend thực | Xem service ps và scheduling |
-| Task failures/restarts | App/host/image lỗi | Logs, healthchecks, capacity |
+| Desired vs. running tasks | Real backend count | Check `service ps` and scheduling |
+| Task failures/restarts | App/host/image issues | Logs, healthchecks, capacity |
 | Published port connection success | Ingress/host reachability | Test node/client matrix |
-| LB backend health | Node path và app health | Chỉnh pools, health checks |
-| Request 4xx/5xx | Auth/routing/app downstream | Phân tích HTTP traces |
-| p95/p99 latency | Chậm ở edge, overlay hay backend | Phân tầng metrics |
-| TCP retransmissions/packet loss | Network path vấn đề | Underlay/MTU/firewall diagnostics |
+| LB backend health | Node path and app health | Adjust pools, health checks |
+| Request 4xx/5xx | Auth/routing/downstream app | Analyze HTTP traces |
+| p95/p99 latency | Slowness at edge, overlay, or backend | Break down per tier |
+| TCP retransmissions/packet loss | Network path issues | Underlay/MTU/firewall diagnostics |
 | Overlay throughput | Cross-node data path | Capacity/encapsulation tuning |
-| Node CPU/RAM/network | Congestion/host resource limits | Scale/rebalance theo policy |
-| DNS/service lookup failures | Service discovery | Kiểm tra overlay/DNSRR/VIP |
-| TLS errors | Certificate/terminator trust | Kiểm tra TLS config |
+| Node CPU/RAM/network | Congestion/host resource limits | Scale/rebalance per policy |
+| DNS/service lookup failures | Service discovery | Check overlay/DNSRR/VIP |
+| TLS errors | Certificate/terminator trust | Check TLS config |
 | Node availability/manager quorum | Control plane | Swarm runbook |
 
-### 18.5 Đừng biến một cổng publish thành lời giải cho mọi networking
+### 18.5 Never treat one published port as a complete networking solution
 
-Routing mesh giúp public service port, nhưng không thay:
+The routing mesh exposes service ports, yet does not replace:
 
 - Service-to-service network segmentation.
-- Quản lý secrets/TLS.
-- DNS công khai và certificate lifecycle.
-- API gateway/ingress proxy.
+- Secrets/TLS management.
+- Public DNS and certificate lifecycles.
+- API gateways/ingress proxies.
 - Persistent sessions/data consistency.
 - Backups/database HA.
-- Host patching và supply-chain security.
-- Capacity planning và multi-site disaster recovery.
+- Host patching and supply-chain security.
+- Capacity planning and multi-site disaster recovery.
 
-## 19. Những sai lầm thiết kế phổ biến
+## 19. Common design mistakes
 
-### 19.1 Dùng `docker run -p` rồi suy ra Swarm hoạt động giống hệt
+### 19.1 Using `docker run -p` and assuming Swarm works identically
 
-`docker run -p 18085:80` là publish của **một container trên một Engine**; Swarm `docker service create --publish ...` là publish ở **service endpoint** theo ingress/host mode. Trình quản lý service quyết định tasks/placement; routing mesh có thể nhận traffic trên node không chạy container đó.
+`docker run -p 18085:80` publishes **one container on one Engine**; Swarm `docker service create --publish ...` publishes a **service endpoint** in ingress or host mode. The service orchestrator controls task placement, and the routing mesh can accept traffic on nodes without local containers.
 
-### 19.2 Publish tất cả service ports “để dễ debug”
+### 19.2 Publishing every service port “for easier debugging”
 
-Việc publish trực tiếp cổng DB, Redis, admin console hoặc metrics có thể tăng attack surface. Debug qua private overlay, jump host/proxy được bảo vệ, logs/metrics và controls thích hợp. Không đưa mọi internal service ra ingress chỉ vì có nhu cầu kết nối từ laptop.
+Exposing DB, Redis, admin console, or metrics ports widens your attack surface. Debug over private overlays, secured jump hosts/proxies, centralized logs/metrics, and proper access controls—never publish internal services to ingress merely for laptop convenience.
 
-### 19.3 Trông chờ Swarm cân bằng theo HTTP path hoặc cookie
+### 19.3 Expecting Swarm to balance by HTTP path or cookie
 
-Swarm ingress là service-level transport routing, không phải HTTP gateway. Nếu cần `/api` và `/admin` vào hai services trên cùng public port, phải dùng một L7 proxy/gateway nhận cổng đó rồi route.
+Swarm ingress operates as service-level transport routing, not an HTTP gateway. Routing `/api` and `/admin` to separate services behind one public port requires an L7 proxy/gateway in front.
 
-### 19.4 Dùng `mode=host` nhưng LB gửi tới tất cả nodes
+### 19.4 Using `mode=host` while pointing the LB at all nodes
 
-Node không có task host-published sẽ không chuyển request tới node khác; LB phải cập nhật pool hoặc dùng global service/placement thích hợp. Lỗi thường chỉ xuất hiện khi scale/reschedule sau một thời gian hệ thống chạy ổn.
+Nodes without a host-published task do not forward to other nodes; LBs must maintain task-hosting pools or use global services/placement accordingly. This bug often stays hidden until scaling or rescheduling shifts tasks around.
 
-### 19.5 Dùng `mode=ingress` nhưng chỉ mở port trên nodes có task
+### 19.5 Using `mode=ingress` while opening firewalls only on task nodes
 
-Routing mesh cho phép client tới node không có task, **nếu inbound rules cho phép**. LB trỏ tất cả nodes nhưng firewall chỉ cho phép một số nodes sẽ làm lỗi không ổn định theo node được chọn.
+The routing mesh lets clients hit taskless nodes **if inbound firewalls allow it**. Pointing an LB at all nodes while opening firewalls on only a subset causes intermittent failures depending on which node the LB picks.
 
-### 19.6 Dùng DNSRR và ingress publishing trong cùng service
+### 19.6 Mixing DNSRR and ingress publishing in one service
 
-Đây là cấu hình không tương thích với cơ chế endpoint tương ứng; phải chọn kiến trúc phù hợp: VIP + ingress, hoặc DNSRR + load balancer/host publication được thiết kế rõ.
+This combination is unsupported under Swarm endpoint rules; choose either VIP + ingress or DNSRR + a dedicated LB/host-publishing design.
 
-### 19.7 Không tính tới fixed host port khi rolling update
+### 19.7 Ignoring fixed host ports during rolling updates
 
-Với host-published port và task cũ còn giữ port, `start-first` có thể không đặt được task mới cùng node. Cần chọn update strategy hoặc tách edge proxy port ra khỏi backend task lifecycle.
+With a host-published fixed port held by an old task, `start-first` cannot place the replacement task on the same node. Choose `stop-first`, spare nodes, or decouple edge proxy ports from backend task lifecycles.
 
-### 19.8 Chỉ đo HTTP 200 từ localhost
+### 19.8 Testing HTTP 200 only from localhost
 
-Localhost curl kiểm tra một node/đường đi. Trong Swarm multi-node, cần ma trận test từ **client ngoài cluster tới từng node phù hợp**, kết hợp kiểm tra service tasks và overlay. Một node nhận 200 không chứng minh node khác hay path cross-node khỏe.
+A localhost `curl` tests only one node and one path. In multi-node Swarm, run a test matrix from **external clients to every relevant node**, combined with task and overlay checks. One node returning 200 proves nothing about other nodes or cross-node paths.
 
-### 19.9 Bỏ qua user sessions khi tăng replicas
+### 19.9 Ignoring user sessions when scaling replicas
 
-Không thể kỳ vọng sessions lưu trong RAM của từng task vẫn nhất quán khi request được route sang task khác. Thiết kế stateless API hoặc external session store/idempotency/affinity có kiểm soát.
+Sessions stored in one task's RAM break once traffic routes across replicas. Build stateless APIs or externalize session stores with controlled idempotency/affinity.
 
-### 19.10 Đổi cấu hình production để thí nghiệm
+### 19.10 Mutating production config to experiment
 
-Các thao tác như `docker swarm init`, `docker swarm leave --force`, `docker node update --availability drain`, sửa ingress network hay firewall của managers có phạm vi ảnh hưởng lớn. Chỉ làm trong **lab được cô lập** hoặc change window có approval/rollback.
+`docker swarm init`, `docker swarm leave --force`, `docker node update --availability drain`, modifying the `ingress` network, or editing manager firewalls carry high blast radius. Experiment strictly in **isolated labs** or approved change windows with rollback plans.
 
-## 20. Checklist trước khi công bố cổng Swarm
+## 20. Checklist before publishing Swarm ports
 
-### Thiết kế
+### Design
 
-- [ ] Biết ứng dụng thực sự lắng nghe **target port** và interface nào.
-- [ ] Đã chọn rõ `published`, `target`, `protocol` và `mode`.
-- [ ] Biết service có cần public endpoint không hay chỉ internal overlay.
-- [ ] Đã chọn ingress vs host dựa trên node placement/LB/latency/availability.
-- [ ] Với host mode fixed port, đã xét số tasks tối đa trên mỗi node.
-- [ ] Với ingress mode, đã hiểu node không có task vẫn có thể nhận request.
-- [ ] Đã xác định L7 proxy/TLS/auth/headers/rate limit cần đặt ở đâu.
-- [ ] Đã đánh giá session/long-lived connection behavior và graceful shutdown.
-- [ ] Có port inventory tránh xung đột và phơi nhiễm admin/DB endpoints.
-- [ ] Có image digest/platform đã duyệt, không chỉ tag trôi.
+- [ ] Confirm which **target port** and interface the application listens on.
+- [ ] Explicitly pick `published`, `target`, `protocol`, and `mode`.
+- [ ] Verify whether the service truly needs a public endpoint or only internal overlay access.
+- [ ] Choose ingress vs. host mode based on node placement, LB, latency, and availability.
+- [ ] For host-mode fixed ports, factor in max tasks per node.
+- [ ] For ingress mode, account for taskless nodes accepting requests.
+- [ ] Decide where L7 proxying, TLS, auth, headers, and rate limiting live.
+- [ ] Evaluate session/long-lived connection handling and graceful shutdown.
+- [ ] Maintain a port inventory avoiding collisions and exposed admin/DB endpoints.
+- [ ] Pin approved image digests/platforms rather than floating tags.
 
-### Mạng và bảo mật
+### Networking and security
 
-- [ ] Nodes dùng advertise/data path IPs reach được.
-- [ ] Manager control-plane TCP 2377 được bảo vệ trong mạng phù hợp.
-- [ ] Node discovery TCP/UDP 7946 và overlay UDP 4789 chỉ mở trong underlay tin cậy.
-- [ ] Published app ports chỉ mở tới client/LB được phép.
-- [ ] Không dựa vào localhost-binding standalone Compose để giới hạn Swarm ingress.
-- [ ] TLS/certificates/secrets được quản lý ở edge/backend phù hợp.
-- [ ] Không coi ingress overlay mặc định tự mã hóa mọi app data.
-- [ ] Docker Engine API và join tokens được bảo vệ.
-- [ ] Monitoring/logs không làm lộ credentials hoặc private topology không cần thiết.
-- [ ] Không publish dịch vụ nội bộ chỉ để debug nhanh.
+- [ ] Nodes use reachable advertise and data-path IPs.
+- [ ] Manager control-plane TCP 2377 is restricted to proper management networks.
+- [ ] Node discovery TCP/UDP 7946 and overlay UDP 4789 are open only inside trusted underlays.
+- [ ] Published app ports open solely to authorized clients/LBs.
+- [ ] Never rely on standalone Compose localhost bindings to restrict Swarm ingress.
+- [ ] TLS/certificates/secrets are managed cleanly at edge/backends.
+- [ ] Never assume ingress overlays automatically encrypt all app data.
+- [ ] Protect Docker Engine APIs and join tokens.
+- [ ] Ensure monitoring/logs never expose credentials or unnecessary private topology.
+- [ ] Never publish internal services just for quick debugging.
 
-### Triển khai
+### Deployment
 
-- [ ] Thực thi từ **đúng Swarm manager/context**.
-- [ ] Stack file dùng syntax được `docker stack deploy` hỗ trợ; image đã push nếu multi-node.
-- [ ] `docker service ls`/`ps` đạt desired replicas, không chỉ service tồn tại.
-- [ ] `docker service inspect .Endpoint.Ports` cho đúng port/protocol/mode.
-- [ ] External LB backend pool có health checks và cập nhật theo placement strategy.
-- [ ] Thử từ client ngoài cluster trên các nodes cần nhận ingress.
-- [ ] Với host mode, chỉ đưa nodes có tasks vào LB.
-- [ ] Đã kiểm thử task/node failover và rolling update trong staging/lab.
-- [ ] Đã đo request errors, latency và long-lived connections.
-- [ ] Có rollback plan khi đổi published port hoặc publish mode.
+- [ ] Execute from the **right Swarm manager/context**.
+- [ ] Stack file uses `docker stack deploy`-compatible syntax; images pushed for multi-node pulls.
+- [ ] `docker service ls`/`ps` reach desired replicas, not merely service creation.
+- [ ] `docker service inspect .Endpoint.Ports` confirms exact port/protocol/mode.
+- [ ] External LB backend pools use health checks and track placement strategy.
+- [ ] Test from clients outside the cluster against all ingress nodes.
+- [ ] In host mode, include only task-hosting nodes in LB pools.
+- [ ] Rehearse task/node failover and rolling updates in staging/lab.
+- [ ] Measure request errors, latency, and long-lived connections.
+- [ ] Maintain a rollback plan when changing published ports or publish modes.
 
-### Xử lý sự cố
+### Troubleshooting
 
-- [ ] Phân biệt lỗi control plane, scheduling, node port, overlay và app.
-- [ ] Không dùng `ss`/`netstat` đơn lẻ để kết luận ingress published port không hoạt động.
-- [ ] Kiểm tra process listen ở container target port.
-- [ ] Kiểm tra firewall ingress từ client và overlay giữa nodes.
-- [ ] Xem `docker service ps --no-trunc` để tìm placement/image/health errors.
-- [ ] Không xóa/recreate toàn Swarm hoặc ingress network khi chưa rõ nguyên nhân.
-- [ ] Không đổi Docker host-mode sang ingress một cách bí mật nếu LB phụ thuộc direct path.
-- [ ] Xác minh ứng dụng và metrics sau mọi thay đổi.
-- [ ] Ghi lại endpoint, owner, source, tests và incident timeline.
+- [ ] Isolate control-plane, scheduling, node-port, overlay, and app failures.
+- [ ] Never rely on `ss`/`netstat` alone to claim ingress publishing failed.
+- [ ] Verify the app process listens on the container's target port.
+- [ ] Verify inbound client firewalls and inter-node overlay paths.
+- [ ] Read `docker service ps --no-trunc` for placement/image/health errors.
+- [ ] Never delete/recreate the Swarm or `ingress` network before finding root cause.
+- [ ] Never switch host mode to ingress quietly if LBs depend on direct paths.
+- [ ] Verify application behavior and metrics after every change.
+- [ ] Document endpoints, owners, sources, tests, and incident timelines.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. **Routing mesh trong Swarm để làm gì?** Đưa kết nối tới published port trên một Swarm node tới task của service, kể cả khi task nằm ở node khác.
-2. **Node không có task có thể nhận traffic ingress không?** Có, nếu node và network hoạt động, published port mở và vẫn có backend hợp lệ.
-3. **`target=80` chỉ gì?** Cổng mà ứng dụng trong service task lắng nghe.
-4. **`published=18085` chỉ gì?** Cổng mà client kết nối tới trên node theo publish mode.
-5. **`EXPOSE 80` có mở cổng host không?** Không; đó là metadata image.
-6. **Cách mặc định khi publish service port thường là ingress hay host?** Ingress nếu không cấu hình khác trong trường hợp tương ứng.
-7. **Muốn UDP phải làm gì?** Publish `protocol=udp` và có server thật nghe UDP ở target.
-8. **Swarm ingress có tự terminate TLS không?** Không; cần app/proxy/LB.
-9. **Routing mesh có HTTP path routing theo Host header không?** Không; đó là công việc của L7 proxy.
-10. **Ingress mode có cần một cổng host riêng cho mỗi replica không?** Không, service dùng published port chung qua routing mesh.
-11. **Host mode có routing mesh forwarding tới task node khác không?** Không cho published port đó.
-12. **Host mode với fixed published port có chạy hai tasks trên cùng node cùng port không?** Không theo cách bind thông thường; dễ collision.
-13. **Vì sao global service hợp với host-published fixed port?** Một task trên mỗi eligible node, giảm conflict giữa replicas trên cùng node.
-14. **Client có cần biết task đang ở đâu khi dùng ingress không?** Không nhất thiết; có thể vào một Swarm node reachable.
-15. **Client/LB cần biết gì với host mode?** Nodes thực sự đang có tasks và published port tương ứng.
-16. **VIP nội bộ khác routing mesh ra sao?** VIP phục vụ internal service discovery/load balancing trên overlay; routing mesh nhận published traffic ngoài vào service.
-17. **DNSRR trả về gì?** Nhiều task IPs cho internal service discovery, client/LB chọn backend.
-18. **DNSRR có kết hợp trực tiếp với `mode=ingress` published port không?** Không trong mô hình Swarm endpoint được hỗ trợ.
-19. **`docker service inspect .Endpoint.Ports` cho biết gì?** Published/target/protocol/mode được cấu hình; không tự chứng minh đường network thông.
-20. **Cần firewall port nào giữa Swarm nodes cho overlay?** Thường TCP/UDP 7946 và UDP 4789, cùng TCP 2377 cho manager control plane theo topology.
-21. **Tại sao không mở UDP 4789 công khai ra Internet?** Nó mang VXLAN overlay traffic và tạo bề mặt tấn công đáng kể.
-22. **Published port của ingress có phải luôn bind loopback-only được như standalone Compose không?** Không nên giả định; giới hạn truy cập bằng firewall/LB/network.
-23. **`docker service ps` giúp gì?** Cho biết tasks, nodes, trạng thái và lỗi scheduling.
-24. **Replicas `0/3` nhưng port đã publish có nghĩa HTTP phục vụ được không?** Không; không có backend tasks sẵn sàng.
-25. **Vì sao curl localhost thành công không đủ?** Chưa kiểm tra client external, node khác và overlay cross-node.
-26. **HTTP keep-alive có được cân bằng lại cho từng request không?** Không nhất thiết; nhiều requests có thể đi cùng một connection.
-27. **Routing mesh có bảo đảm sticky session không?** Không như một tính năng L7 session affinity hoàn chỉnh.
-28. **Một task mất thì các TCP connections đang mở có luôn được giữ nguyên không?** Không; thường có thể bị ngắt.
-29. **`docker stack deploy` có tự build image từ Dockerfile không?** Không như Compose local; phải cung cấp image từ registry phù hợp.
-30. **Tại sao image chỉ nằm trong manager có thể làm task ở worker fail?** Worker cần pull image có thể truy cập hoặc artifact tương ứng ở node đó.
-31. **`docker service logs` có đọc được mọi logging driver không?** Không; phụ thuộc driver được hỗ trợ.
-32. **Nếu host mode task pending khi scale, nên kiểm tra gì?** Host port collision, node availability, placement constraints, capacity.
-33. **Ingress port trên node không có task timeout, nhưng node có task OK: nghi ngờ gì?** Firewall/overlay/underlay của node trống hoặc routing mesh path.
-34. **Vì sao VIP/DNSRR không nên coi là external DNS?** Chúng phục vụ service discovery nội bộ, không tự công bố public records.
-35. **Chọn ingress hay host có thể chỉ dựa vào benchmark throughput không?** Không; còn availability, LB automation, security, MTU và vận hành.
-36. **Manager quorum mất có nghĩa mọi data plane request lập tức chết?** Không nhất thiết; control-plane thay đổi và data-plane đang hoạt động là hai trạng thái cần kiểm tra riêng.
-37. **Vì sao node scale-up không yêu cầu thêm published port ở ingress?** Service giữ cổng cấp endpoint, chỉ số backend tasks thay đổi.
-38. **Vì sao update `start-first` có thể khó ở host mode?** Old/new tasks cùng node có thể tranh fixed published port.
-39. **Cách xử lý client IP khi qua proxy/routing mesh?** Thiết kế log/forwarded headers có trust boundary rõ, không tin headers client tùy ý.
-40. **Điều kiện quan trọng để routing mesh hoạt động trên nhiều node?** Service có running tasks, đúng published/target/protocol, inbound firewall và các đường overlay giữa nodes khỏe.
-41. **Lab một node chứng minh điều gì và chưa chứng minh điều gì?** Chứng minh service publish/scale chia cổng; chưa chứng minh cross-node forwarding.
-42. **Tại sao không chạy `docker swarm leave --force` để dọn một service lab?** Nó thay đổi membership/quorum và ảnh hưởng workload khác.
-43. **Khi nào cần external L7 LB?** Khi cần TLS termination, host/path routing, WAF, sticky sessions, auth, health checks hoặc kiểm soát traffic chi tiết.
-44. **Một service nội bộ không cần client ngoài có nên publish port không?** Thông thường không; dùng user-defined overlay và service discovery.
-45. **Thông điệp quan trọng nhất?** **Ingress công bố cổng cho service trên các Swarm nodes và có routing mesh; host chỉ nhận traffic trên node có task, nên placement và LB cần biết rõ.**
+1. **What is Swarm's routing mesh for?** Forwarding connections hitting a published port on any Swarm node to a service task, even if the task runs on another node.
+2. **Can a taskless node accept ingress traffic?** Yes, if node and network are healthy, the port is open, and valid backends exist.
+3. **What does `target=80` specify?** The port the application inside the service task listens on.
+4. **What does `published=18085` specify?** The port clients connect to on the node per publish mode.
+5. **Does `EXPOSE 80` open a host port?** No; it is image metadata only.
+6. **Is the default service port publish mode ingress or host?** Ingress unless configured otherwise.
+7. **How do you publish UDP?** Specify `protocol=udp` and ensure the server actually listens on UDP at the target port.
+8. **Does Swarm ingress terminate TLS automatically?** No; apps, proxies, or LBs handle TLS.
+9. **Does the routing mesh do HTTP path routing by Host header?** No; that belongs to an L7 proxy.
+10. **Does ingress mode need a separate host port per replica?** No; the service shares one published port via the routing mesh.
+11. **Does host mode forward via routing mesh to tasks on other nodes?** No, not for that published port.
+12. **Can host mode with a fixed published port run two tasks on the same node and port?** Not via normal binding; port collision occurs.
+13. **Why do global services pair well with host-published fixed ports?** One task per eligible node avoids per-node replica port conflicts.
+14. **Must clients know where tasks run under ingress mode?** Not necessarily; any reachable Swarm node works.
+15. **What must clients/LBs know under host mode?** Which nodes actually host tasks and their published ports.
+16. **How does an internal VIP differ from the routing mesh?** VIP handles internal overlay discovery/load balancing; routing mesh accepts external published-port traffic.
+17. **What does DNSRR return?** Multiple task IPs for internal service discovery, leaving backend choice to client/LB.
+18. **Can DNSRR be combined directly with `mode=ingress` published ports?** No under supported Swarm endpoint semantics.
+19. **What does `docker service inspect .Endpoint.Ports` show?** Configured published/target/protocol/mode settings; not proof of working network paths.
+20. **Which firewall ports are needed between Swarm nodes for overlays?** Typically TCP/UDP 7946 and UDP 4789, plus TCP 2377 for manager control plane per topology.
+21. **Why never expose UDP 4789 publicly to the Internet?** It carries VXLAN overlay traffic and creates a severe attack surface.
+22. **Can Swarm ingress ports always be restricted to loopback like standalone Compose?** Do not assume so; restrict access via firewalls, LBs, and networks.
+23. **How does `docker service ps` help?** Shows tasks, nodes, states, and scheduling errors.
+24. **If replicas show `0/3` with a published port, can HTTP succeed?** No; zero healthy backend tasks exist.
+25. **Why is `curl localhost` insufficient?** It misses external clients, other nodes, and cross-node overlays.
+26. **Does HTTP keep-alive rebalance every individual request?** Not necessarily; multiple requests share one TCP connection.
+27. **Does the routing mesh guarantee sticky sessions?** No, not as a full L7 session affinity feature.
+28. **When a task dies, do open TCP connections survive?** No; existing connections usually drop.
+29. **Does `docker stack deploy` build images from Dockerfiles?** No, unlike local Compose; push images to a reachable registry first.
+30. **Why can an image existing only on a manager fail on workers?** Workers must pull reachable images or local node artifacts.
+31. **Does `docker service logs` work with every logging driver?** No; depends on driver support.
+32. **If a host-mode service goes pending when scaling, what should you check?** Host port collisions, node availability, placement constraints, capacity.
+33. **Ingress port on a taskless node times out while a task-hosting node works: what is suspect?** Firewalls or overlay/underlay paths for that taskless node, or the routing mesh path.
+34. **Why shouldn't VIP/DNSRR be treated as external DNS?** They serve internal discovery, not public DNS records.
+35. **Can ingress vs. host be picked solely from throughput benchmarks?** No; consider availability, LB automation, security, MTU, and operations.
+36. **Does losing manager quorum kill data-plane traffic immediately?** Not necessarily; control-plane changes and active data-plane traffic must be checked separately.
+37. **Why doesn't scaling up require adding published ports in ingress mode?** The service keeps one endpoint port while backend task count grows.
+38. **Why is `start-first` tricky with host mode?** Overlapping old/new tasks on the same node fight for the fixed published port.
+39. **How should client IPs be handled across proxies/routing mesh?** Configure logs and forwarded headers across explicit trust boundaries; never trust arbitrary client headers.
+40. **What are the core prerequisites for multi-node routing mesh operation?** Running service tasks, right published/target/protocol settings, open inbound firewalls, and healthy inter-node overlay paths.
+41. **What does a single-node lab prove, and what does it not?** Proves port sharing across service replicas/scaling; does not prove cross-node forwarding.
+42. **Why never run `docker swarm leave --force` just to clean up a lab service?** It mutates cluster membership/quorum and endangers other workloads.
+43. **When is an external L7 LB needed?** When TLS termination, host/path routing, WAF, sticky sessions, auth, health checks, or fine-grained traffic control are required.
+44. **Should an internal-only service publish a port?** Normally no; use a user-defined overlay and service discovery.
+45. **What is the most important takeaway?** **Ingress exposes service ports across Swarm nodes via the routing mesh; host mode serves traffic only on nodes running tasks, so placement and LBs must track them.**
 
-**Ghi nhớ:** **`target` là cổng ứng dụng bên trong task; `published` là cổng client nhìn thấy; `mode` quyết định đường đi.** Với **`mode=ingress`**, routing mesh trên các Swarm nodes có thể nhận request rồi chuyển qua ingress overlay đến task, kể cả node nhận request không chạy task. Với **`mode=host`**, cổng được phục vụ trên node có task và không có routing mesh forwarding, nên phải thiết kế placement/port collisions/external LB phù hợp. Tách bạch **VIP/DNSRR nội bộ** với **published ingress**, bảo vệ TCP 2377, TCP/UDP 7946, UDP 4789 trong network tin cậy, mở published ports chỉ cho đối tượng cần thiết và dùng L7 proxy khi cần TLS/hostname/path/session routing. Khi lỗi, **xác minh đúng Engine → service/task → endpoint spec → firewall → overlay → ứng dụng**, không xóa cluster hoặc tự sửa networking internals theo phỏng đoán.
-
+**Remember:** **`target` is the app port inside the task; `published` is the client-facing port; `mode` selects the traffic path.** With **`mode=ingress`**, the routing mesh lets Swarm nodes accept requests and forward them over the ingress overlay to tasks—even on taskless nodes. With **`mode=host`**, ports bind directly on task-hosting nodes without routing-mesh forwarding, requiring careful placement, port-collision, and external-LB design. Keep **internal VIP/DNSRR** distinct from **published ingress**, restrict TCP 2377, TCP/UDP 7946, and UDP 4789 to trusted networks, open published ports strictly to intended callers, and use an L7 proxy for TLS, host/path routing, or sessions. When troubleshooting, inspect **right Engine → service/task → endpoint spec → firewalls → overlay → app** instead of wiping clusters or guessing internals.

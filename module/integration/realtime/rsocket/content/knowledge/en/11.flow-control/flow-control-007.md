@@ -1,66 +1,66 @@
-# Xử lý nguồn không tuân theo nhu cầu: đệm, bỏ bớt hoặc giữ giá trị mới nhất
+# Handling Non-Demand-Compliant Sources: Buffering, Dropping, or Keeping Latest
 
-Reactive Streams dùng backpressure để subscriber báo cho publisher biết mình muốn nhận bao nhiêu phần tử. Khi nguồn dữ liệu tuân thủ nhu cầu, publisher chỉ phát trong giới hạn subscriber đã yêu cầu. Nhưng nhiều nguồn realtime là nguồn nóng hoặc được điều khiển bởi hệ thống bên ngoài: cảm biến, callback, event listener hay bộ thu thập metrics vẫn phát dữ liệu dù consumer đang bận.
+Reactive Streams uses backpressure so a subscriber tells a publisher how many items it wants to receive. When a data source respects demand, the publisher emits only within the limits requested by the subscriber. However, many realtime sources are hot sources or driven by external systems: sensors, callbacks, event listeners, or metrics collectors continue emitting data even while the consumer is busy.
 
-Khi không thể làm chậm nguồn, ứng dụng phải quyết định dữ liệu nào cần giữ. Reactor cung cấp các chính sách như **buffer**, **drop** và **latest** để xử lý phần tử đến nhanh hơn khả năng tiêu thụ. Lựa chọn chính sách ảnh hưởng trực tiếp tới độ trễ, bộ nhớ, thứ tự dữ liệu và tính đúng đắn nghiệp vụ của stream RSocket.
+When the source cannot be slowed down, the application must decide which data to keep. Reactor provides policies such as **buffer**, **drop**, and **latest** to handle items arriving faster than consumption capacity. Policy selection directly affects latency, memory, data ordering, and business correctness of an RSocket stream.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao một nguồn nóng hoặc không tuân theo demand có thể làm consumer bị quá tải.
-- Phân biệt backpressure thực sự với việc đệm hoặc loại bỏ dữ liệu tại một ranh giới.
-- Chọn giữa buffer, drop, drop-oldest, drop-latest và latest theo ý nghĩa của dữ liệu.
-- Cấu hình các toán tử Reactor tương ứng trong pipeline Java.
-- Đặt giới hạn bộ nhớ, xử lý overflow và đo lường dữ liệu bị loại bỏ.
-- Tích hợp chính sách phù hợp với `Flux` trả về từ RSocket server hoặc nguồn dữ liệu gửi qua request-channel.
+- Explain why a hot or non-demand-compliant source can overwhelm a consumer.
+- Distinguish true backpressure from buffering or discarding data at a boundary.
+- Choose among buffer, drop, drop-oldest, drop-latest, and latest based on data semantics.
+- Configure the corresponding Reactor operators in a Java pipeline.
+- Set memory limits, handle overflow, and measure dropped data.
+- Integrate the appropriate policy with a `Flux` returned from an RSocket server or data sent over request-channel.
 
-## 1. Khi nguồn phát nhanh hơn consumer
+## 1. When the Source Emits Faster Than the Consumer
 
-Trong một pipeline reactive, subscriber gửi yêu cầu `request(n)` để chỉ ra số phần tử nó sẵn sàng nhận. Publisher tuân thủ Reactive Streams sẽ không phát quá số lượng đã được yêu cầu. Demand có thể được truyền ngược qua các operator để điều tiết nguồn dữ liệu.
+In a reactive pipeline, the subscriber sends `request(n)` to indicate how many items it is ready to receive. A Reactive Streams-compliant publisher will not emit more than the requested count. Demand can propagate backward through operators to throttle the data source.
 
-Tuy nhiên, không phải nguồn nào cũng có thể tạm dừng. Một cảm biến có thể phát mẫu theo clock phần cứng; thư viện bên thứ ba có thể gọi callback theo tốc độ riêng; một event bus nóng có thể phát sự kiện ngay khi chúng xuất hiện. Những nguồn này có thể tiếp tục phát dù downstream đang xử lý chậm hoặc tạm thời không có demand.
+However, not every source can pause. A sensor may emit samples on a hardware clock; a third-party library may invoke callbacks at its own pace; a hot event bus may emit events as soon as they occur. These sources may keep emitting even when downstream is processing slowly or temporarily has no demand.
 
-Ví dụ, một thiết bị phát 1.000 số đo mỗi giây, trong khi dịch vụ phân tích chỉ xử lý được 300 số đo mỗi giây. Nếu giữ lại mọi số đo, hàng đợi sẽ tăng dần. Nếu không thể điều tiết thiết bị, ứng dụng phải quyết định có nên đệm, bỏ một phần mẫu hay chỉ giữ mẫu mới nhất.
+For example, a device emits 1,000 measurements per second while an analytics service can process only 300 measurements per second. If every measurement is retained, queues grow steadily. If the device cannot be throttled, the application must decide whether to buffer, drop some samples, or keep only the latest sample.
 
 ```mermaid
 flowchart LR
-    SRC[Nguồn realtime<br/>1.000 mẫu/giây] --> POLICY{Chính sách tại ranh giới}
-    POLICY --> BUF[Buffer<br/>giữ phần tử chờ]
-    POLICY --> DROP[Drop<br/>bỏ phần tử không có demand]
-    POLICY --> LATEST[Latest<br/>giữ giá trị mới nhất]
-    BUF --> CON[Consumer<br/>300 mẫu/giây]
+    SRC[Realtime source<br/>1,000 samples/sec] --> POLICY{Policy at boundary}
+    POLICY --> BUF[Buffer<br/>hold pending items]
+    POLICY --> DROP[Drop<br/>discard items without demand]
+    POLICY --> LATEST[Latest<br/>keep latest value]
+    BUF --> CON[Consumer<br/>300 samples/sec]
     DROP --> CON
     LATEST --> CON
 ```
 
-Không có chính sách nào làm nguồn vật lý chậm lại. Các toán tử backpressure của Reactor tạo một ranh giới giữa nguồn và downstream: chúng thường yêu cầu upstream phát tối đa, sau đó áp dụng chính sách lưu hoặc bỏ phần tử khi downstream chưa có đủ demand. Đây là cách bảo vệ phần còn lại của pipeline; nó không thay thế khả năng điều tiết thật sự ở nguồn.
+No policy slows down the physical source. Reactor backpressure operators establish a boundary between source and downstream: they typically request unbounded demand from upstream, then apply a retention or discard policy while downstream lacks sufficient demand. This protects the rest of the pipeline; it does not replace genuine throttling at the source.
 
-## 2. Backpressure thật và chính sách xử lý tại ranh giới
+## 2. True Backpressure vs. Boundary Handling Policies
 
-Hai tình huống cần được phân biệt:
+Two situations must be distinguished:
 
-**Nguồn tuân thủ demand:** khi subscriber chưa yêu cầu thêm phần tử, nguồn chờ. Không cần tích lũy vô hạn dữ liệu ở giữa vì tốc độ phát có thể được điều tiết từ consumer.
+**Demand-compliant source:** when the subscriber has not requested more items, the source waits. There is no need to accumulate data unboundedly in between because emission speed can be throttled by the consumer.
 
-**Nguồn không thể hoặc không tuân thủ demand:** dữ liệu vẫn tới. Ứng dụng cần một chính sách để xác định phần tử nào được chuyển tiếp và phần tử nào được lưu hoặc bỏ.
+**Source that cannot or does not comply with demand:** data keeps arriving. The application needs a policy deciding which items are forwarded and which are stored or discarded.
 
-| Chính sách | Khi downstream chưa có demand | Kết quả khi demand tiếp tục |
+| Policy | When downstream lacks demand | Result when demand resumes |
 |---|---|---|
-| Buffer | Lưu phần tử vào hàng đợi | Phát lại các phần tử đã giữ theo thứ tự |
-| Drop | Bỏ phần tử mới đến | Chỉ nhận các phần tử đến khi có demand |
-| Drop oldest | Khi buffer đầy, bỏ phần tử cũ nhất để nhận phần tử mới | Giữ xu hướng dữ liệu mới hơn, vẫn có hàng đợi giới hạn |
-| Drop latest | Khi buffer đầy, bỏ phần tử mới đến, giữ những phần tử đã chờ | Các phần tử đã nằm trong buffer được giữ lại |
-| Latest | Chỉ giữ một phần tử mới nhất đang chờ | Phát giá trị mới nhất; các giá trị chờ cũ bị thay thế |
+| Buffer | Stores items in a queue | Re-emits retained items in order |
+| Drop | Discards newly arriving items | Receives only items arriving when demand exists |
+| Drop oldest | When buffer is full, discards oldest item to accept new item | Retains fresher data trend while keeping a bounded queue |
+| Drop latest | When buffer is full, discards newly arriving item, keeping queued items | Items already in the buffer are preserved |
+| Latest | Keeps only the single latest pending item | Emits latest value; older pending values are replaced |
 
-Buffer, drop và latest là các quyết định về dữ liệu. Chúng không tương đương nhau và không nên được chọn chỉ dựa vào việc toán tử nào dễ viết nhất.
+Buffer, drop, and latest are data-semantics decisions. They are not interchangeable and should not be chosen merely based on which operator is easiest to write.
 
-## 3. Buffer: giữ dữ liệu để xử lý sau
+## 3. Buffer: Retaining Data for Later Processing
 
-Buffer phù hợp khi mỗi sự kiện đều có giá trị và consumer chỉ chậm trong những khoảng ngắn. Các phần tử được xếp hàng để downstream xử lý sau khi có demand. Buffer thường giữ thứ tự đến, giúp consumer tiếp tục xử lý chuỗi sự kiện theo trình tự ban đầu.
+Buffering is appropriate when every event is valuable and the consumer slows down only for short intervals. Items are queued for downstream to process later when demand returns. Buffers generally preserve arrival order, letting the consumer continue processing the event sequence in its original order.
 
-Reactor có `onBackpressureBuffer()` để đệm phần tử khi downstream thiếu demand. Dạng không giới hạn có thể giữ số lượng phần tử tăng không giới hạn nếu nguồn tiếp tục phát và consumer không theo kịp. Với nguồn nóng hoặc chạy lâu, đây là nguy cơ hết bộ nhớ.
+Reactor provides `onBackpressureBuffer()` to buffer items when downstream lacks demand. The unbounded variant can let queued items grow without limit if the source keeps emitting and the consumer cannot catch up. With hot or long-running sources, this risks running out of memory.
 
-Nên ưu tiên buffer có giới hạn:
+Prefer bounded buffers:
 
 ```java
 Flux<Reading> bufferedReadings = sensorSource
@@ -70,9 +70,9 @@ Flux<Reading> bufferedReadings = sensorSource
         );
 ```
 
-Ví dụ này giữ tối đa 512 phần tử đang chờ. Khi buffer đầy, Reactor phát lỗi overflow; callback được gọi cho phần tử không thể thêm vào buffer. Ứng dụng cần quan sát lỗi và quyết định có kết thúc stream, báo lỗi hay khởi động lại pipeline.
+This example retains up to 512 pending items. When the buffer fills up, Reactor emits an overflow error; the callback is invoked for the item that could not be added to the buffer. The application must observe the error and decide whether to terminate the stream, report an error, or restart the pipeline.
 
-Nếu cần chính sách khi buffer đầy, Reactor hỗ trợ `BufferOverflowStrategy`: 
+If a full-buffer policy is needed, Reactor supports `BufferOverflowStrategy`: 
 
 ```java
 import reactor.core.publisher.BufferOverflowStrategy;
@@ -85,57 +85,57 @@ Flux<Reading> keepRecentQueue = sensorSource
         );
 ```
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- `ERROR`: báo lỗi khi không thể thêm phần tử do buffer đã đầy.
-- `DROP_OLDEST`: bỏ phần tử cũ nhất đang nằm trong buffer để chừa chỗ cho phần tử mới.
-- `DROP_LATEST`: bỏ phần tử mới đến khi buffer đầy, giữ lại những phần tử đã được xếp hàng.
+- `ERROR`: signals an error when an item cannot be added because the buffer is full.
+- `DROP_OLDEST`: discards the oldest item in the buffer to make room for the new item.
+- `DROP_LATEST`: discards the newly arriving item when the buffer is full, keeping items already queued.
 
-Tên `DROP_LATEST` ở đây chỉ phần tử mới đến bị loại khi buffer đầy; nó không giống toán tử `onBackpressureLatest()`, vốn thay thế phần tử đang chờ bằng giá trị mới nhất.
+The name `DROP_LATEST` here refers to dropping the newly arriving item when the buffer is full; it differs from the `onBackpressureLatest()` operator, which replaces the single pending item with the newest value.
 
-### Chọn kích thước buffer
+### Choosing Buffer Capacity
 
-Kích thước buffer nên dựa trên tốc độ nguồn và khoảng thời gian consumer có thể bị chậm. Một ước lượng ban đầu:
+Buffer capacity should be based on source speed and how long the consumer may lag. An initial estimate:
 
 ```text
 capacity >= peak rate * maximum pause + burst margin
 ```
 
-Ví dụ, nguồn có thể phát đỉnh 200 phần tử/giây và consumer có thể tạm dừng 2 giây. Riêng phần thời gian tạm dừng cần khoảng 400 phần tử; cần cộng thêm biên cho burst và biến động tải. Đây chỉ là ước lượng, cần kiểm chứng bằng kích thước thực tế của từng phần tử và giới hạn bộ nhớ.
+For example, a source may peak at 200 items/second and a consumer may pause for 2 seconds. The pause alone needs roughly 400 items; add margin for bursts and load variance. This is only an estimate and must be validated against actual per-item sizes and memory bounds.
 
-Buffer không giới hạn chỉ phù hợp với luồng hữu hạn có giới hạn rõ ràng hoặc trường hợp đã có cơ chế kiểm soát dung lượng bên ngoài. Với nguồn vô hạn, luôn phải cân nhắc capacity và hành vi overflow.
+Unbounded buffers suit only finite streams with clear bounds or cases where external capacity controls already exist. For infinite sources, always consider capacity and overflow behavior.
 
-## 4. Drop: bỏ phần tử khi không có demand
+## 4. Drop: Discarding Items Without Demand
 
-Drop phù hợp khi từng mẫu riêng lẻ không bắt buộc phải được xử lý. Nếu consumer đang bận, phần tử mới tới sẽ bị bỏ thay vì đưa vào hàng đợi. Khi downstream có demand trở lại, nguồn tiếp tục chuyển các phần tử mới.
+Dropping is appropriate when individual samples do not strictly require processing. If the consumer is busy, newly arriving items are discarded rather than queued. When downstream has demand again, the source resumes forwarding new items.
 
 ```java
 Flux<Reading> sampledReadings = sensorSource
         .onBackpressureDrop(dropped -> droppedCounter.increment());
 ```
 
-Toán tử `onBackpressureDrop()` có thể nhận callback để ghi nhận phần tử bị bỏ. Việc đo số lượng bị bỏ rất quan trọng: nếu chỉ dùng drop mà không quan sát, hệ thống có thể âm thầm mất dữ liệu trong thời gian tải cao.
+The `onBackpressureDrop()` operator can take a callback to record dropped items. Measuring drop counts is vital: using drop without observability can silently lose data during high load.
 
-Drop phù hợp với:
+Drop suits:
 
-- Mẫu telemetry có tần suất cao, khi chỉ cần một phần mẫu để quan sát xu hướng.
-- Metrics cập nhật thường xuyên mà giá trị cũ nhanh chóng mất ý nghĩa.
-- Sự kiện UI hoặc trạng thái trung gian có thể bỏ qua khi consumer bận.
+- High-frequency telemetry samples where only a subset is needed to observe trends.
+- Frequently updated metrics where older values quickly lose relevance.
+- UI events or intermediate states that can be skipped while the consumer is busy.
 
-Không nên dùng drop cho lệnh cần thực thi, giao dịch, sự kiện kiểm toán hoặc thay đổi trạng thái mà mọi phần tử đều quan trọng. Với dữ liệu đó, cần queue bền vững, xử lý theo batch hoặc giao thức có xác nhận.
+Do not use drop for commands requiring execution, transactions, audit events, or state changes where every item matters. For such data, use durable queues, batch processing, or acknowledged protocols.
 
-## 5. Drop oldest và drop latest khi buffer đầy
+## 5. Drop Oldest and Drop Latest When Buffer Is Full
 
-Hai chiến lược này đều giữ buffer trong một giới hạn xác định, nhưng chọn phần tử bị loại khác nhau:
+Both strategies keep the buffer within a defined limit, but choose different items to discard:
 
-| Chiến lược | Buffer trước khi phần tử mới đến | Phần tử bị loại | Buffer sau khi nhận phần tử mới |
+| Strategy | Buffer before new item arrives | Discarded item | Buffer after receiving new item |
 |---|---|---|---|
 | `DROP_OLDEST` | `[1, 2, 3, 4]` | `1` | `[2, 3, 4, 5]` |
 | `DROP_LATEST` | `[1, 2, 3, 4]` | `5` | `[1, 2, 3, 4]` |
 
-`DROP_OLDEST` thường phù hợp với dữ liệu trạng thái hoặc telemetry mà giá trị gần hiện tại quan trọng hơn lịch sử xa. `DROP_LATEST` phù hợp khi các phần tử đã xếp hàng cần được xử lý trước, còn mẫu mới có thể bỏ nếu hệ thống tạm thời quá tải.
+`DROP_OLDEST` usually suits state or telemetry data where values closer to the present matter more than distant history. `DROP_LATEST` suits cases where already-queued items must be processed first while new samples can be skipped during temporary overload.
 
-Ví dụ cấu hình `DROP_OLDEST`: 
+Example configuring `DROP_OLDEST`: 
 
 ```java
 Flux<Reading> recentQueue = sensorSource
@@ -146,62 +146,62 @@ Flux<Reading> recentQueue = sensorSource
         );
 ```
 
-Không nên nhầm `DROP_LATEST` với `onBackpressureLatest()`. Chiến lược buffer vẫn có thể giữ nhiều phần tử cũ; `onBackpressureLatest()` chỉ giữ một phần tử đang chờ và thay thế nó khi có giá trị mới.
+Do not confuse `DROP_LATEST` with `onBackpressureLatest()`. The buffer strategy can still retain many older items; `onBackpressureLatest()` retains only a single pending item and replaces it whenever a new value arrives.
 
-## 6. Latest: chỉ giữ giá trị mới nhất đang chờ
+## 6. Latest: Retaining Only the Most Recent Pending Value
 
-`onBackpressureLatest()` phù hợp với dữ liệu biểu diễn trạng thái hiện tại. Khi downstream chưa có demand, mỗi giá trị mới thay thế giá trị trước đó đang chờ. Khi downstream sẵn sàng nhận, nó nhận giá trị mới nhất tại thời điểm đó.
+`onBackpressureLatest()` suits data representing current state. When downstream has no demand, each new value replaces the previous pending value. When downstream is ready to receive, it receives the most recent value at that moment.
 
 ```java
 Flux<DeviceState> currentState = stateUpdates
         .onBackpressureLatest();
 ```
 
-Ví dụ, dashboard hiển thị vị trí mới nhất của robot. Nếu giao diện đang bận render, việc phát lại 200 vị trí cũ thường không hữu ích; nó chỉ cần vị trí gần nhất để cập nhật màn hình. Latest giữ một giá trị đang chờ nên giới hạn bộ nhớ cho phần tử pending ở mức rất nhỏ.
+For example, a dashboard displaying a robot's latest position. If the UI is busy rendering, replaying 200 old positions is usually unhelpful; it only needs the latest position to refresh the screen. Latest retains one pending value, keeping pending-item memory very small.
 
-Latest phù hợp với:
+Latest suits:
 
-- Trạng thái thiết bị hiện tại.
-- Vị trí hiện tại, giá hiện tại hoặc giá trị đo gần nhất.
-- Snapshot cấu hình hoặc tiến độ mà giá trị mới thay thế giá trị cũ.
-- Dashboard ưu tiên độ mới của dữ liệu hơn việc xem lại toàn bộ lịch sử.
+- Current device state.
+- Current position, current price, or latest measurement.
+- Configuration or progress snapshots where new values supersede old ones.
+- Dashboards prioritizing data freshness over replaying full history.
 
-Latest không phù hợp khi mỗi phần tử là một sự kiện độc lập cần được xử lý, ví dụ lệnh mở van, giao dịch hoặc từng bước của một workflow. Việc giữ giá trị cuối cùng có thể làm mất các chuyển trạng thái trung gian quan trọng.
+Latest does not suit cases where every item is an independent event requiring processing, such as valve-open commands, transactions, or individual workflow steps. Keeping only the last value can lose critical intermediate state transitions.
 
-## 7. Chọn chính sách theo ý nghĩa dữ liệu
+## 7. Choosing a Policy by Data Semantics
 
 ```mermaid
 flowchart TD
-    A[Nguồn phát nhanh hơn consumer] --> B{Mọi phần tử có bắt buộc xử lý?}
-    B -->|Có| C{Có thể lưu bền vững / làm chậm nguồn?}
-    C -->|Có| D[Queue có giới hạn hoặc durable broker]
-    C -->|Không| E[Buffer giới hạn + overflow rõ ràng<br/>hoặc báo lỗi và điều chỉnh nguồn]
-    B -->|Không| F{Giá trị mới có thay thế giá trị cũ?}
-    F -->|Có| G[onBackpressureLatest]
-    F -->|Không| H{Ưu tiên mẫu mới hay mẫu đã chờ?}
-    H -->|Mẫu mới| I[Buffer + DROP_OLDEST]
-    H -->|Mẫu đã chờ| J[Buffer + DROP_LATEST]
-    H -->|Không cần giữ hàng đợi| K[onBackpressureDrop]
+    A[Source emits faster than consumer] --> B{Must every item be processed?}
+    B -->|Yes| C{Can persist durably / slow source?}
+    C -->|Yes| D[Bounded queue or durable broker]
+    C -->|No| E[Bounded buffer + explicit overflow<br/>or error and adjust source]
+    B -->|No| F{Does new value replace old value?}
+    F -->|Yes| G[onBackpressureLatest]
+    F -->|No| H{Prioritize new samples or queued samples?}
+    H -->|New samples| I[Buffer + DROP_OLDEST]
+    H -->|Queued samples| J[Buffer + DROP_LATEST]
+    H -->|No queue needed| K[onBackpressureDrop]
 ```
 
-| Loại dữ liệu | Chính sách gợi ý | Lý do |
+| Data Type | Suggested Policy | Reason |
 |---|---|---|
-| Lệnh điều khiển hoặc giao dịch | Durable queue / request có xác nhận | Mọi thao tác cần được xử lý và đối soát |
-| Event nghiệp vụ cần giữ thứ tự | Buffer giới hạn, overflow phải được xử lý | Giữ thứ tự trong phạm vi queue; không âm thầm loại bỏ |
-| Telemetry tần suất cao, lịch sử mẫu có ích | Buffer giới hạn hoặc drop có metric | Cân bằng độ đầy đủ và tài nguyên |
-| Trạng thái hiện tại | Latest | Giá trị mới thay thế giá trị cũ |
-| Snapshot UI khi quá tải | Drop-oldest hoặc latest | Ưu tiên dữ liệu gần hiện tại |
-| Batch đã xếp hàng cần hoàn tất trước | Drop-latest khi buffer đầy | Giữ phần tử đã chờ, bỏ mẫu đến sau |
+| Control commands or transactions | Durable queue / acknowledged requests | Every operation must be processed and reconciled |
+| Ordered business events | Bounded buffer; overflow must be handled | Preserves order within queue bounds; no silent discards |
+| High-frequency telemetry where sample history helps | Bounded buffer or metered drop | Balances completeness and resources |
+| Current state | Latest | Newer values supersede older values |
+| UI snapshots under overload | Drop-oldest or latest | Prioritizes near-real-time data |
+| Queued batch that must finish first | Drop-latest when buffer is full | Preserves queued items, discards later samples |
 
-Nếu mọi phần tử đều bắt buộc xử lý mà nguồn không thể chậm lại, buffer trong bộ nhớ không giải quyết được bài toán lâu dài. Cần một cơ chế lưu bền vững, giới hạn tốc độ ở producer hoặc phản hồi lỗi để upstream điều chỉnh.
+If every item must be processed yet the source cannot slow down, in-memory buffering does not solve the long-term problem. You need durable storage, producer rate limiting, or error feedback so upstream adjusts.
 
-## 8. Áp dụng với RSocket và Spring Boot
+## 8. Applying with RSocket and Spring Boot
 
-RSocket flow control truyền nhu cầu nhận payload giữa hai peer. Với `request-stream`, client gửi request ban đầu cùng nhu cầu nhận; khi cần thêm phần tử, nó gửi `REQUEST_N`. Với `request-channel`, hai phía có thể gửi chuỗi payload và mỗi hướng cần được tiêu thụ theo demand tương ứng.
+RSocket flow control propagates receiving demand between peers. With `request-stream`, the client sends the initial request along with receiving demand; when more items are needed, it sends `REQUEST_N`. With `request-channel`, both sides can send payload streams and each direction must be consumed according to its demand.
 
-Nếu handler trả về một `Flux` tuân thủ Reactive Streams, demand từ RSocket có thể truyền ngược tới publisher. Nhưng khi `Flux` được tạo từ một nguồn nóng không thể tạm dừng, server cần chọn chính sách tại ranh giới nguồn đó.
+If a handler returns a Reactive Streams-compliant `Flux`, demand from RSocket can propagate back to the publisher. Yet when the `Flux` is backed by a hot source that cannot pause, the server must choose a policy at that source boundary.
 
-Ví dụ handler cung cấp trạng thái cảm biến mới nhất:
+Example handler providing the latest sensor state:
 
 ```java
 @Controller
@@ -222,9 +222,9 @@ public class DeviceStreamController {
 }
 ```
 
-Client nhận chuỗi trạng thái bằng `retrieveFlux(DeviceState.class)`. Nếu client chậm, RSocket demand điều tiết publisher; tại ranh giới nguồn nóng, `onBackpressureLatest()` giữ giá trị mới nhất đang chờ. Các trạng thái trung gian có thể bị bỏ, nên chỉ dùng cách này khi semantics nghiệp vụ cho phép.
+The client receives the state stream via `retrieveFlux(DeviceState.class)`. If the client is slow, RSocket demand throttles the publisher; at the hot-source boundary, `onBackpressureLatest()` retains the latest pending value. Intermediate states may be skipped, so use this only when business semantics allow.
 
-Ví dụ khác, nếu cần giữ một lượng telemetry ngắn hạn trước khi xử lý:
+Another example, retaining short-term telemetry before processing:
 
 ```java
 @MessageMapping("devices.{deviceId}.readings")
@@ -238,11 +238,11 @@ public Flux<Reading> readings(
 }
 ```
 
-Khi buffer đầy, pipeline phát lỗi overflow. Hệ thống nên theo dõi lỗi này và quyết định có đóng stream, báo lỗi cho client hoặc chuyển sang nguồn lưu bền vững. Không nên để buffer không giới hạn chạy lâu dài trên connection realtime.
+When the buffer fills, the pipeline emits an overflow error. The system should monitor this error and decide whether to close the stream, signal an error to the client, or switch to durable storage. Do not leave an unbounded buffer running long-term on realtime connections.
 
-## 9. Vị trí đặt toán tử và các hàng đợi khác trong pipeline
+## 9. Operator Placement and Other Queues in the Pipeline
 
-Đặt chính sách càng gần nguồn không tuân theo demand càng dễ hiểu ranh giới nào đang chịu trách nhiệm giữ hoặc bỏ dữ liệu:
+Placing the policy closer to the non-demand-compliant source makes it clearer which boundary is responsible for holding or dropping data:
 
 ```java
 Flux<Reading> readings = externalSensorSource
@@ -251,53 +251,53 @@ Flux<Reading> readings = externalSensorSource
         .map(this::enrich);
 ```
 
-Trong ví dụ này, chính sách buffer nằm ngay sau nguồn. Các operator phía sau vẫn có thể có prefetch hoặc queue riêng, ví dụ `publishOn`. Do đó, tổng lượng phần tử đang chờ có thể lớn hơn capacity của buffer được khai báo. Khi thiết kế, cần xem xét tất cả queue, prefetch, số subscriber và kích thước phần tử, không chỉ một con số `512`.
+In this example, the buffer policy sits immediately after the source. Downstream operators can still have their own prefetch or queues, such as `publishOn`. Hence, total pending items can exceed the declared buffer capacity. When designing, account for all queues, prefetches, subscriber counts, and item sizes, not just the single number `512`.
 
-Tránh xếp nhiều lớp buffer lớn mà không có mục đích rõ ràng. Nếu downstream tiếp tục chậm, việc tăng buffer chỉ trì hoãn thời điểm quá tải và làm tăng độ trễ. Một queue có giới hạn cùng metric overflow thường dễ vận hành hơn một chuỗi hàng đợi không được quan sát.
+Avoid stacking multiple large buffers without a clear purpose. If downstream remains slow, enlarging buffers only postpones overload and increases latency. A single bounded queue with overflow metrics is easier to operate than a chain of unobserved queues.
 
-## 10. Kiểm thử và quan sát
+## 10. Testing and Observability
 
-Khi kiểm thử các chính sách, hãy tạo nguồn phát nhanh hơn demand của subscriber để kiểm tra đúng hành vi:
+When testing policies, create a source emitting faster than subscriber demand to verify proper behavior:
 
-| Kiểm thử | Điều cần xác minh |
+| Test | What to verify |
 |---|---|
-| Buffer còn chỗ | Phần tử được giữ và phát theo thứ tự khi demand quay lại |
-| Buffer đạt capacity | Overflow phát lỗi hoặc áp dụng đúng chiến lược drop đã chọn |
-| Drop khi không có demand | Phần tử mới đến bị bỏ và callback/metric được cập nhật |
-| Drop-oldest | Phần tử cũ nhất đang chờ bị thay thế khi buffer đầy |
-| Drop-latest | Phần tử mới đến bị bỏ khi buffer đầy |
-| Latest | Chỉ giá trị mới nhất đang chờ được phát khi demand quay lại |
-| Hủy subscription | Nguồn listener được tháo hoặc tài nguyên được giải phóng đúng cách |
-| Nhiều subscriber | Chính sách và tài nguyên được quản lý đúng phạm vi subscriber/connection |
+| Buffer has space | Items are retained and emitted in order when demand returns |
+| Buffer reaches capacity | Overflow emits an error or applies the chosen drop strategy |
+| Drop without demand | Newly arriving items are dropped and callback/metrics update |
+| Drop-oldest | Oldest pending item is replaced when buffer is full |
+| Drop-latest | Newly arriving item is dropped when buffer is full |
+| Latest | Only the latest pending value is emitted when demand returns |
+| Subscription cancellation | Source listener is unregistered or resources are released cleanly |
+| Multiple subscribers | Policy and resources are scoped properly per subscriber/connection |
 
-Nên theo dõi các chỉ số:
+Track the following metrics:
 
-- Số phần tử nguồn phát ra và số phần tử consumer nhận được.
-- Số phần tử bị drop, bị thay thế hoặc bị từ chối khi buffer đầy.
-- Số lần overflow và số stream kết thúc do overflow.
-- Độ trễ từ lúc tạo event đến lúc consumer xử lý.
-- Queue depth, dung lượng bộ nhớ, tốc độ phát và tốc độ tiêu thụ.
-- Số subscriber/connection đang hoạt động và thời gian xử lý trung bình.
+- Items emitted by the source and items received by the consumer.
+- Items dropped, replaced, or rejected when the buffer is full.
+- Overflow counts and streams terminated due to overflow.
+- Latency from event creation to consumer processing.
+- Queue depth, memory usage, emission rate, and consumption rate.
+- Active subscribers/connections and average processing duration.
 
-Đối với RSocket, kết hợp metric của pipeline với số lượng payload được yêu cầu qua flow control và trạng thái connection. Nếu consumer không nhận đủ dữ liệu, cần phân biệt nguồn không phát, subscriber không có demand, operator đang drop, buffer overflow hay connection đã đóng.
+For RSocket, combine pipeline metrics with payload demand counts via flow control and connection status. If the consumer receives insufficient data, distinguish among: source not emitting, subscriber lacking demand, operator dropping, buffer overflowing, or connection closed.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng buffer không giới hạn cho nguồn vô hạn | Bộ nhớ tăng liên tục, cuối cùng có thể hết heap | Dùng capacity hữu hạn và chính sách overflow |
-| Dùng drop cho lệnh quan trọng | Mất thao tác nghiệp vụ | Durable queue hoặc request có xác nhận |
-| Dùng latest cho event cần giữ thứ tự | Mất các chuyển trạng thái trung gian | Buffer hoặc lưu bền vững |
-| Chọn buffer quá lớn để che consumer chậm | Độ trễ tăng và áp lực bộ nhớ kéo dài | Điều chỉnh producer/consumer, giới hạn queue |
-| Không đo số phần tử bị drop | Mất dữ liệu âm thầm | Metric và cảnh báo theo tỷ lệ drop |
-| Đặt policy quá xa nguồn nóng | Các queue trung gian có thể tăng trước khi policy được áp dụng | Đặt backpressure boundary sát nguồn |
-| Retry sau overflow mà không có event ID | Có thể xử lý trùng | Idempotency và deduplication |
+| Using an unbounded buffer for an infinite source | Memory grows continuously, eventually risking heap exhaustion | Use finite capacity and an overflow policy |
+| Using drop for critical commands | Business operations lost | Durable queue or acknowledged requests |
+| Using latest for ordered events | Intermediate state transitions lost | Buffer or persist durably |
+| Picking overly large buffers to mask slow consumers | Latency rises and memory pressure persists | Tune producer/consumer, bound queues |
+| Not measuring dropped item counts | Silent data loss | Metrics and alerts on drop rate |
+| Placing policy too far from hot source | Intermediate queues can grow before policy applies | Place backpressure boundary close to source |
+| Retrying after overflow without event IDs | Duplicate processing risk | Idempotency and deduplication |
 
-## Kết luận
+## Conclusion
 
-Khi nguồn realtime không thể tuân theo demand, ứng dụng phải chọn dữ liệu nào được giữ ở ranh giới backpressure. Buffer giữ phần tử để xử lý sau nhưng cần giới hạn và chính sách overflow. Drop bỏ phần tử mới khi downstream chưa sẵn sàng. Drop-oldest ưu tiên mẫu mới hơn trong một hàng đợi hữu hạn; drop-latest giữ những phần tử đã chờ. `onBackpressureLatest()` chỉ giữ giá trị mới nhất đang chờ, phù hợp với snapshot trạng thái. Hãy chọn dựa trên ý nghĩa nghiệp vụ, giới hạn tài nguyên và metric quan sát; với dữ liệu bắt buộc phải xử lý, hãy dùng điều tiết nguồn hoặc lưu bền vững thay vì âm thầm bỏ mẫu.
+When a realtime source cannot obey demand, the application must decide which data is retained at the backpressure boundary. Buffering holds items for later processing but requires bounds and an overflow policy. Dropping discards new items while downstream is unready. Drop-oldest favors newer samples within a finite queue; drop-latest keeps queued items. `onBackpressureLatest()` retains only the most recent pending value, suiting state snapshots. Choose based on business semantics, resource bounds, and observable metrics; for data that must be processed, use source throttling or durable storage rather than silently discarding samples.
 
-## Tài liệu tham khảo
+## References
 
 - [Project Reactor Reference – Backpressure](https://projectreactor.io/docs/core/release/reference/)
 - [Reactive Streams Specification](https://www.reactive-streams.org/)

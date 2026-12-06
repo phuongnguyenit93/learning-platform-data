@@ -1,94 +1,94 @@
-# Vai trò và quan hệ giữa producer, broker, topic và consumer
+# Roles and Relationships Between Producer, Broker, Topic, and Consumer
 
-Apache Kafka tổ chức việc trao đổi sự kiện quanh một luồng dữ liệu được lưu trữ bền vững. Producer tạo và gửi record vào Kafka; broker tiếp nhận request, lưu record và phục vụ các thao tác đọc; topic đặt tên cho luồng sự kiện; consumer đọc record để thực hiện công việc của ứng dụng. Bốn thành phần phối hợp với nhau nhưng có trách nhiệm riêng.
+Apache Kafka organizes event exchange around a durably stored data stream. Producers create and send records into Kafka; brokers accept requests, store records, and serve read operations; topics name event streams; consumers read records to perform application work. The four components collaborate while maintaining distinct responsibilities.
 
-Trong một hệ thống event streaming, dịch vụ đơn hàng có thể phát sự kiện `OrderCreated`, dịch vụ thanh toán đọc sự kiện đó để xử lý thanh toán, còn dịch vụ phân tích đọc cùng luồng để cập nhật báo cáo. Các dịch vụ không cần gọi trực tiếp lẫn nhau. Kafka đóng vai trò trung gian lưu trữ và phân phối sự kiện, giúp producer và consumer hoạt động độc lập hơn về thời gian và năng lực xử lý.
+In an event streaming system, the order service may emit an `OrderCreated` event, the payment service reads that event to process payment, and the analytics service reads the same stream to update reports. Services do not need to call each other directly. Kafka acts as an intermediary that stores and distributes events, allowing producers and consumers to operate more independently in time and processing capacity.
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích trách nhiệm của producer, broker, topic và consumer.
-- Mô tả đường đi của một record từ ứng dụng gửi đến lúc ứng dụng khác đọc.
-- Phân biệt topic với broker và hiểu vì sao một topic có thể trải trên nhiều broker.
-- Giải thích cách partition, key và offset tham gia vào việc lưu trữ, định tuyến và đọc dữ liệu.
-- Nhận diện ranh giới giữa Kafka và logic nghiệp vụ của ứng dụng Java hoặc Spring Kafka.
+- Explain the responsibilities of producer, broker, topic, and consumer.
+- Describe the path of a record from the sending application to the reading application.
+- Distinguish a topic from a broker and understand why a topic can span multiple brokers.
+- Explain how partitions, keys, and offsets participate in storing, routing, and reading data.
+- Identify the boundary between Kafka and the business logic of a Java or Spring Kafka application.
 
-## 1. Bốn thành phần cốt lõi
+## 1. The Four Core Components
 
-### 1.1. Producer: ứng dụng phát sự kiện
+### 1.1. Producer: The Application That Emits Events
 
-Producer là ứng dụng hoặc thành phần ứng dụng tạo record và gửi record đến một topic. Producer thường phát ra sự kiện sau khi một thay đổi nghiệp vụ đã xảy ra, ví dụ đơn hàng được tạo, thanh toán hoàn tất hoặc hàng hóa được nhập kho.
+A producer is an application or application component that creates records and sends them to a topic. Producers typically emit events after a business change has occurred, such as an order being created, a payment completing, or inventory arriving.
 
-Producer chịu trách nhiệm quyết định nội dung sự kiện và cách biểu diễn nó. Một record có thể chứa:
+The producer is responsible for deciding the event content and how it is represented. A record can contain:
 
-- **Topic:** tên luồng mà ứng dụng muốn gửi dữ liệu vào, chẳng hạn `orders`.
-- **Key:** giá trị giúp nhóm các record liên quan, thường là mã thực thể như `orderId`.
-- **Value:** payload sự kiện, ví dụ JSON mô tả đơn hàng vừa được tạo.
-- **Headers:** metadata bổ trợ như correlation ID hoặc trace context.
-- **Timestamp:** thời điểm của record theo chính sách timestamp đang áp dụng.
+- **Topic:** the stream name to which the application wants to send data, such as `orders`.
+- **Key:** a value that helps group related records, typically an entity ID like `orderId`.
+- **Value:** the event payload, such as JSON describing the newly created order.
+- **Headers:** auxiliary metadata such as correlation ID or trace context.
+- **Timestamp:** the record's timestamp according to the active timestamp policy.
 
-Producer cũng cần cấu hình serializer, địa chỉ bootstrap server, mức xác nhận khi gửi và cách xử lý lỗi. Producer có thể chỉ định partition, nhưng thông thường để partitioner của Kafka client chọn dựa trên key và metadata topic.
+The producer must also configure serializers, bootstrap server addresses, send acknowledgement levels, and error handling. The producer can specify a partition explicitly, but typically lets the Kafka client's partitioner choose based on the key and topic metadata.
 
-Producer không cần biết consumer nào sẽ nhận record. Nó chỉ gửi record đến Kafka theo topic và cấu hình đã chọn. Một producer có thể phục vụ nhiều luồng hoặc nhiều consumer độc lập có thể đọc cùng một luồng.
+The producer does not need to know which consumers will receive the record. It simply sends records to Kafka according to the chosen topic and configuration. One producer can serve multiple streams, or multiple independent consumers can read the same stream.
 
-### 1.2. Broker: máy chủ lưu trữ và phục vụ request
+### 1.2. Broker: The Server That Stores Data and Serves Requests
 
-Broker là một tiến trình Kafka server tham gia vào cluster. Broker nhận request từ producer và consumer, lưu các record trong log của partition, trả metadata về topic và partition, phục vụ các request đọc, đồng thời tham gia cơ chế replication và vận hành cluster.
+A broker is a Kafka server process participating in a cluster. Brokers receive requests from producers and consumers, store records in partition logs, return topic and partition metadata, serve read requests, and participate in replication and cluster operations.
 
-Một cluster thường có nhiều broker. Mỗi broker quản lý một phần partition của các topic. Với từng partition, một broker giữ vai trò leader để xử lý request ghi và đọc thông thường; các broker khác có thể giữ replica để tăng khả năng chịu lỗi. Cách phân bố này cho phép Kafka mở rộng dung lượng và thông lượng bằng cách thêm broker và phân phối partition.
+A cluster typically consists of multiple brokers. Each broker manages a subset of topic partitions. For each partition, one broker serves as the leader to handle normal write and read requests; other brokers may hold replicas for fault tolerance. This distribution enables Kafka to scale capacity and throughput by adding brokers and distributing partitions.
 
-Broker không thực hiện nghiệp vụ như tính tổng tiền đơn hàng, xác nhận thanh toán hay gửi email. Broker quản lý việc lưu trữ và truyền record. Ý nghĩa nghiệp vụ của payload thuộc về producer, consumer và hợp đồng sự kiện mà các ứng dụng cùng thống nhất.
+Brokers do not execute business logic such as calculating order totals, authorizing payments, or sending emails. Brokers manage storage and record transport. The business meaning of the payload belongs to producers, consumers, and the event contract agreed upon by the applications.
 
-### 1.3. Topic: tên logic của một luồng sự kiện
+### 1.3. Topic: Logical Name of an Event Stream
 
-Topic là tên logic dùng để phân loại và tổ chức record. Ví dụ:
+A topic is a logical name used to categorize and organize records. For example:
 
-| Topic | Loại sự kiện có thể chứa |
+| Topic | Types of Events It May Contain |
 |---|---|
-| `orders` | Đơn hàng được tạo, cập nhật hoặc hủy |
-| `payments` | Thanh toán được yêu cầu, chấp nhận hoặc từ chối |
-| `inventory-events` | Tồn kho tăng, giảm hoặc được điều chỉnh |
+| `orders` | Orders created, updated, or cancelled |
+| `payments` | Payments requested, accepted, or declined |
+| `inventory-events` | Inventory increased, decreased, or adjusted |
 
-Topic không phải một file đơn lẻ và cũng không đồng nghĩa với một broker. Một topic được chia thành một hoặc nhiều partition; các partition có thể được phân bố trên nhiều broker trong cluster. Mỗi partition là một log có thứ tự riêng.
+A topic is not a single file, nor is it synonymous with a broker. A topic is divided into one or more partitions; partitions can be distributed across multiple brokers in the cluster. Each partition is an ordered log of its own.
 
-Topic có cấu hình ảnh hưởng đến cách dữ liệu được lưu và phục vụ, chẳng hạn số partition, replication factor, retention và cleanup policy. Những cấu hình này tác động đến khả năng mở rộng, độ bền, thứ tự và vòng đời dữ liệu.
+A topic has configurations that affect how data is stored and served, such as partition count, replication factor, retention, and cleanup policy. These settings impact scalability, durability, ordering, and data lifecycle.
 
-### 1.4. Consumer: ứng dụng đọc và xử lý sự kiện
+### 1.4. Consumer: The Application That Reads and Processes Events
 
-Consumer là ứng dụng hoặc thành phần ứng dụng đọc record từ một hay nhiều topic. Consumer thường dùng dữ liệu nhận được để cập nhật cơ sở dữ liệu, gọi dịch vụ khác, xây dựng read model, gửi thông báo hoặc tạo dữ liệu phân tích.
+A consumer is an application or application component that reads records from one or more topics. Consumers typically use received data to update databases, call other services, build read models, send notifications, or produce analytics data.
 
-Consumer chịu trách nhiệm cấu hình deserializer, chọn topic hoặc subscription, xử lý payload, quản lý lỗi và quyết định thời điểm commit offset. Consumer đọc dữ liệu từ Kafka theo vị trí của partition; Kafka không xóa record chỉ vì một consumer đã đọc nó. Vòng đời dữ liệu chủ yếu do retention hoặc cleanup policy quyết định.
+The consumer is responsible for configuring deserializers, choosing topics or subscriptions, processing payloads, managing errors, and deciding when to commit offsets. Consumers read data from Kafka by partition position; Kafka does not delete a record simply because a consumer has read it. Data lifecycle is primarily governed by retention or cleanup policies.
 
-Một consumer có thể đọc lại dữ liệu nếu offset được điều chỉnh về vị trí trước đó và record vẫn còn trong log. Khả năng phát lại này hữu ích khi xây dựng lại read model, khôi phục sau sự cố hoặc triển khai phiên bản xử lý mới.
+A consumer can re-read data if its offset is adjusted to an earlier position and the records are still present in the log. This replay capability is useful when rebuilding read models, recovering from incidents, or deploying a new processing version.
 
-## 2. Các thành phần kết nối với nhau như thế nào?
+## 2. How Do the Components Connect?
 
-Luồng cơ bản diễn ra theo trình tự sau:
+The basic flow proceeds in the following sequence:
 
-1. Một hành động nghiệp vụ xảy ra trong ứng dụng producer, chẳng hạn khách hàng tạo đơn hàng.
-2. Producer tạo record gồm topic, key, value và headers cần thiết.
-3. Kafka producer client lấy metadata của cluster, serialize key/value và xác định partition đích nếu ứng dụng chưa chỉ định partition.
-4. Producer gửi request đến broker leader của partition đó.
-5. Broker append record vào log của partition và xử lý replication theo cấu hình. Sau khi điều kiện xác nhận ghi được đáp ứng, broker trả kết quả cho producer.
-6. Consumer gửi request fetch đến broker để đọc record từ partition mà nó được phép đọc.
-7. Consumer deserialize dữ liệu, thực hiện logic ứng dụng và quản lý offset để có thể tiếp tục đọc sau đó.
+1. A business action occurs in the producer application, such as a customer creating an order.
+2. The producer creates a record containing the topic, key, value, and necessary headers.
+3. The Kafka producer client fetches cluster metadata, serializes the key/value, and determines the target partition if the application did not specify one.
+4. The producer sends the request to the leader broker for that partition.
+5. The broker appends the record to the partition log and handles replication according to configuration. Once write acknowledgement conditions are satisfied, the broker returns the result to the producer.
+6. The consumer sends fetch requests to the broker to read records from the partitions it is assigned to read.
+7. The consumer deserializes the data, executes application logic, and manages offsets so it can resume reading later.
 
 ```mermaid
 flowchart LR
-    P[Producer\nỨng dụng phát sự kiện] -->|Gửi record vào topic| B[Broker cluster\nNhận request và lưu log]
-    B --- T[Topic\nLuồng logic gồm các partition]
-    T -->|Fetch record| C[Consumer\nỨng dụng đọc và xử lý]
-    C --> D[(Cơ sở dữ liệu / dịch vụ đích)]
+    P[Producer\nEvent-emitting application] -->|Send record to topic| B[Broker cluster\nReceives requests & stores logs]
+    B --- T[Topic\nLogical stream of partitions]
+    T -->|Fetch record| C[Consumer\nReading & processing application]
+    C --> D[(Target database / service)]
 ```
 
-Sơ đồ thể hiện quan hệ logic. Trên thực tế, topic được triển khai bằng các partition nằm trên broker; producer và consumer dùng metadata của cluster để gửi request đến broker phù hợp. Producer không gửi record trực tiếp cho consumer và consumer cũng không cần duy trì kết nối đến producer.
+The diagram depicts logical relationships. In reality, a topic is implemented by partitions residing on brokers; producers and consumers use cluster metadata to send requests to the appropriate brokers. Producers do not send records directly to consumers, and consumers do not need to maintain connections to producers.
 
-## 3. Topic, partition và broker trong cluster
+## 3. Topics, Partitions, and Brokers in a Cluster
 
-Topic là lớp đặt tên cho luồng dữ liệu. Partition là đơn vị log có thứ tự bên trong topic. Broker là tiến trình server lưu trữ và phục vụ các partition đó.
+A topic is the naming layer for a data stream. A partition is the ordered log unit inside a topic. A broker is the server process that stores and serves those partitions.
 
-Ví dụ, topic `orders` có ba partition. Cluster có thể phân bố các partition như sau:
+For example, the topic `orders` has three partitions. The cluster may distribute the partitions as follows:
 
 ```text
 Kafka cluster
@@ -102,45 +102,45 @@ Broker 1                 Broker 2                 Broker 3
 Topic: orders = partition 0 + partition 1 + partition 2
 ```
 
-Đây là ví dụ minh họa một cách phân bố replica, không phải sơ đồ bắt buộc cho mọi cluster. Leader của mỗi partition có thể nằm trên broker khác nhau; replica được đặt theo replication factor và chính sách phân bố của cluster.
+This is an example illustrating one way replicas may be distributed, not a mandatory layout for every cluster. The leader of each partition can reside on a different broker; replicas are placed according to the replication factor and the cluster's placement policy.
 
-Khi producer gửi record, client sử dụng metadata để biết broker nào đang là leader của partition đích. Khi leader thay đổi, client có thể cập nhật metadata và gửi lại request theo cơ chế retry. Consumer cũng fetch từ broker đang phục vụ partition tương ứng.
+When a producer sends a record, the client uses metadata to know which broker is currently the leader of the target partition. When a leader changes, the client can refresh metadata and retry the request according to its retry mechanism. Consumers also fetch from the broker serving the corresponding partition.
 
-### 3.1. Vì sao topic cần partition?
+### 3.1. Why Do Topics Need Partitions?
 
-Partition giúp một topic được chia thành nhiều log để phân phối lưu trữ và xử lý. Nhờ đó, nhiều producer request có thể được xử lý trên các partition khác nhau và consumer group có thể đọc nhiều partition song song.
+Partitions allow a topic to be split into multiple logs to distribute storage and processing. As a result, multiple producer requests can be handled on different partitions and consumer groups can read multiple partitions in parallel.
 
-Kafka bảo đảm thứ tự trong phạm vi một partition. Nếu producer ghi record A rồi record B vào cùng partition, consumer đọc partition đó theo thứ tự log sẽ gặp A trước B. Kafka không cung cấp một thứ tự tổng thể giữa các partition khác nhau.
+Kafka guarantees ordering within a single partition. If a producer writes record A and then record B to the same partition, a consumer reading that partition in log order will see A before B. Kafka does not provide a global order across different partitions.
 
-Nếu các sự kiện của cùng một đơn hàng cần được xử lý theo thứ tự, producer thường dùng `orderId` làm key. Partitioner mặc định có thể dùng key để đưa các record cùng key về cùng partition, miễn là các điều kiện phân vùng không thay đổi. Đây là cơ sở quan trọng để thiết kế ordering trong luồng sự kiện.
+If events for the same order need to be processed in order, producers typically use `orderId` as the key. The default partitioner can use the key to route records with the same key to the same partition, provided partitioning conditions do not change. This is an important basis for designing ordering in event streams.
 
-### 3.2. Replication giúp broker chịu lỗi
+### 3.2. Replication Makes Brokers Fault-Tolerant
 
-Partition có thể có nhiều replica trên các broker khác nhau. Một replica được bầu làm leader; các replica theo kịp leader thuộc tập ISR (in-sync replicas). Replication giúp cluster tiếp tục phục vụ khi một broker gặp sự cố, nếu số replica còn hoạt động và điều kiện xác nhận ghi đáp ứng cấu hình.
+A partition can have multiple replicas across different brokers. One replica is elected leader; replicas keeping up with the leader belong to the ISR (in-sync replicas) set. Replication allows the cluster to continue serving when a broker fails, provided remaining live replicas and write acknowledgement conditions meet configuration requirements.
 
-Producer có thể cấu hình `acks` để lựa chọn mức xác nhận cần thiết. Với `acks=all`, broker leader chờ các replica thuộc ISR xác nhận theo quy tắc Kafka trước khi trả kết quả thành công. `min.insync.replicas` đặt ngưỡng ISR tối thiểu cho một số thao tác ghi. Hai cấu hình cần được thiết kế cùng replication factor để cân bằng độ bền, khả năng ghi khi có lỗi và độ trễ.
+Producers can configure `acks` to choose the required level of acknowledgement. With `acks=all`, the leader broker waits for replicas in the ISR to acknowledge according to Kafka's rules before returning success. `min.insync.replicas` sets the minimum ISR threshold for certain write operations. Both settings should be designed together with the replication factor to balance durability, write availability under failure, and latency.
 
-Replication không có nghĩa mọi consumer đều nhận một bản sao riêng. Consumer đọc luồng logic của topic; Kafka quản lý replica ở tầng lưu trữ để bảo vệ dữ liệu và duy trì khả năng phục vụ.
+Replication does not mean every consumer receives a separate copy. Consumers read the logical stream of a topic; Kafka manages replicas at the storage layer to protect data and maintain availability.
 
-## 4. Consumer group và cách nhiều consumer chia sẻ công việc
+## 4. Consumer Groups and How Multiple Consumers Share Work
 
-Một consumer có thể hoạt động độc lập, nhưng trong hệ thống thực tế thường có nhiều instance cùng đọc một topic. Consumer group cho phép các instance phối hợp xử lý. Trong một group truyền thống, mỗi partition tại một thời điểm được gán cho tối đa một consumer trong group đó. Một consumer có thể được gán nhiều partition nếu số consumer ít hơn số partition.
+A consumer can operate standalone, but in real systems there are usually multiple instances reading the same topic. Consumer groups allow instances to coordinate processing. In a traditional group, each partition at any given time is assigned to at most one consumer in that group. A consumer can be assigned multiple partitions if there are fewer consumers than partitions.
 
-Ví dụ topic `orders` có sáu partition và group `order-projection` có ba consumer. Kafka có thể gán hai partition cho mỗi consumer. Nếu group có tám consumer, một số consumer sẽ không được gán partition vì số partition chỉ là sáu.
+For example, if the topic `orders` has six partitions and the group `order-projection` has three consumers, Kafka can assign two partitions to each consumer. If the group has eight consumers, some consumers will not be assigned any partition because there are only six partitions.
 
-Các group khác nhau có thể đọc cùng một topic độc lập. Ví dụ `order-projection` cập nhật cơ sở dữ liệu đơn hàng, `fraud-detection` kiểm tra rủi ro và `analytics` tổng hợp dữ liệu. Việc một group đọc record không làm record biến mất đối với group khác.
+Different groups can read the same topic independently. For example, `order-projection` updates the order database, `fraud-detection` checks risks, and `analytics` aggregates data. One group reading a record does not make the record disappear for another group.
 
-Consumer group lưu tiến độ đọc theo từng partition thông qua committed offset. Offset cho biết vị trí mà group dự định tiếp tục đọc. Commit sau khi xử lý thành công giúp consumer tiếp tục từ tiến độ đã xác nhận khi khởi động lại. Nếu ứng dụng xử lý xong nhưng chưa commit, record có thể được đọc lại; nếu commit trước khi xử lý xong, ứng dụng có nguy cơ bỏ qua công việc sau sự cố. Vì vậy, offset phải được thiết kế cùng retry, idempotency và ngữ nghĩa xử lý.
+A consumer group stores reading progress per partition via committed offsets. An offset indicates the position from which the group intends to resume reading. Committing after successful processing helps the consumer resume from confirmed progress after a restart. If the application finishes processing without committing, records may be re-read; if it commits before processing finishes, the application risks skipping work after a crash. Therefore, offsets must be designed alongside retries, idempotency, and processing semantics.
 
-## 5. Ví dụ luồng sự kiện đơn hàng
+## 5. Order Event Flow Example
 
-Giả sử hệ thống thương mại điện tử có ba ứng dụng:
+Suppose an e-commerce system has three applications:
 
-- `order-service` tạo đơn hàng và phát `OrderCreated` vào topic `orders`.
-- `shipping-service` đọc `orders` để chuẩn bị giao hàng.
-- `analytics-service` đọc `orders` để cập nhật số liệu bán hàng.
+- `order-service` creates orders and emits `OrderCreated` to the `orders` topic.
+- `shipping-service` reads `orders` to prepare shipments.
+- `analytics-service` reads `orders` to update sales metrics.
 
-Khi khách hàng tạo đơn `ORD-2026-00421`, `order-service` tạo một record có key là mã đơn hàng và value mô tả sự kiện. Kafka lưu record vào partition tương ứng. Hai consumer group có thể đọc record đó độc lập: một group phục vụ giao hàng, group còn lại phục vụ phân tích.
+When a customer creates order `ORD-2026-00421`, `order-service` creates a record whose key is the order ID and whose value describes the event. Kafka stores the record in the corresponding partition. Two consumer groups can read that record independently: one group handles shipping, and the other handles analytics.
 
 ```text
 order-service (producer)
@@ -157,18 +157,18 @@ shipping-service                analytics-service
 group: shipping                 group: analytics
         |                              |
         v                              v
-Tạo yêu cầu giao hàng           Cập nhật báo cáo
+Create shipping request         Update reports
 ```
 
-Producer không cần gọi API của hai dịch vụ consumer để thông báo đơn hàng. Mỗi consumer có thể đọc theo tốc độ riêng, triển khai độc lập và phát lại dữ liệu khi cần, miễn là record vẫn còn trong Kafka và offset được quản lý phù hợp.
+The producer does not need to call the APIs of the two consumer services to notify them about the order. Each consumer can read at its own pace, deploy independently, and replay data when needed, provided the records remain in Kafka and offsets are managed appropriately.
 
-Ví dụ này cũng cho thấy topic là hợp đồng trao đổi giữa các ứng dụng. Producer và consumer cần thống nhất schema, ý nghĩa của sự kiện, key và chính sách tương thích. Kafka vận chuyển và lưu record; nó không tự đảm bảo rằng payload có ý nghĩa đúng với nghiệp vụ.
+This example also shows that a topic is an exchange contract between applications. Producers and consumers must agree on schemas, event meanings, keys, and compatibility policies. Kafka transports and stores records; it does not automatically ensure that payloads make valid business sense.
 
-## 6. Minh họa bằng Java Kafka client
+## 6. Illustration with the Java Kafka Client
 
-### 6.1. Producer gửi record
+### 6.1. Producer Sending a Record
 
-Ví dụ sau gửi sự kiện đơn hàng vào topic `orders`. Producer dùng `orderId` làm key và JSON string làm value. `bootstrap.servers` là địa chỉ ban đầu để client tìm metadata cluster; sau khi nhận metadata, client có thể gửi request đến broker leader phù hợp.
+The following example sends an order event to the `orders` topic. The producer uses `orderId` as the key and a JSON string as the value. `bootstrap.servers` is the initial address for the client to discover cluster metadata; after receiving metadata, the client can send requests to the appropriate leader broker.
 
 ```java
 import java.util.Properties;
@@ -207,11 +207,11 @@ public class OrderProducer {
 }
 ```
 
-`send()` là thao tác bất đồng bộ và trả về một future. Gọi `get()` trong ví dụ giúp chờ kết quả để minh họa metadata do Kafka xác nhận; ứng dụng throughput cao thường xử lý callback hoặc future bất đồng bộ thay vì chặn luồng cho từng record. Cần xử lý exception vì timeout hoặc lỗi mạng có thể khiến producer không nhận được xác nhận, kể cả khi trạng thái ghi ở broker cần được kiểm tra thêm.
+`send()` is asynchronous and returns a future. Calling `get()` in the example waits for the result to illustrate the metadata confirmed by Kafka; high-throughput applications typically handle callbacks or futures asynchronously rather than blocking the thread per record. Exceptions must be handled because timeouts or network errors can prevent the producer from receiving an acknowledgement, even when the write state on the broker needs further verification.
 
-### 6.2. Consumer đọc và xử lý record
+### 6.2. Consumer Reading and Processing Records
 
-Consumer đăng ký topic và gọi `poll()` để lấy các record sẵn sàng. Ví dụ dùng một consumer group và commit thủ công sau khi xử lý lô record thành công:
+The consumer subscribes to the topic and calls `poll()` to fetch available records. The example uses a consumer group and commits manually after successfully processing a batch of records:
 
 ```java
 import java.time.Duration;
@@ -249,7 +249,7 @@ public class OrderConsumer {
                         record.key(), record.partition(),
                         record.offset(), record.value()
                     );
-                    // Thực hiện xử lý nghiệp vụ và kiểm tra kết quả ở đây.
+                    // Perform business processing and verify results here.
                 }
 
                 if (!records.isEmpty()) {
@@ -261,15 +261,15 @@ public class OrderConsumer {
 }
 ```
 
-Đây là ví dụ minh họa luồng đọc. Trong ứng dụng thật, chỉ commit sau khi mọi thao tác cần thiết của lô đã thành công và có cơ chế xử lý exception phù hợp. Nếu xử lý tạo tác dụng phụ ở hệ thống khác, hãy thiết kế idempotency hoặc cơ chế phối hợp để xử lý trường hợp record được giao lại.
+This is an illustrative example of the reading flow. In a real application, commit only after all required operations in the batch succeed and ensure appropriate exception handling. If processing produces side effects in another system, design idempotency or coordination mechanisms to handle redelivered records.
 
-`auto.offset.reset=earliest` chỉ được dùng khi group chưa có committed offset hợp lệ hoặc offset cũ không còn nằm trong log. Nó không buộc consumer đọc lại từ đầu trong mỗi lần khởi động. `commitSync()` lưu tiến độ cho consumer group, không xóa record khỏi topic.
+`auto.offset.reset=earliest` is only used when the group has no valid committed offset or the old offset is no longer present in the log. It does not force the consumer to re-read from the beginning on every startup. `commitSync()` saves progress for the consumer group; it does not delete records from the topic.
 
-## 7. Spring Kafka thể hiện cùng mô hình
+## 7. Spring Kafka Expresses the Same Model
 
-Spring Kafka cung cấp API thuận tiện hơn nhưng các vai trò kiến trúc vẫn giữ nguyên. `KafkaTemplate` giúp producer gửi record; listener container quản lý vòng lặp consumer và gọi phương thức `@KafkaListener` khi có record.
+Spring Kafka provides a more convenient API, yet the architectural roles remain the same. `KafkaTemplate` helps producers send records; the listener container manages the consumer loop and invokes `@KafkaListener` methods when records arrive.
 
-Ví dụ producer:
+Producer example:
 
 ```java
 @Service
@@ -286,17 +286,17 @@ public class OrderEventPublisher {
 
         kafkaTemplate.send(record).whenComplete((result, error) -> {
             if (error != null) {
-                // Ghi nhận lỗi và chuyển sang chính sách retry phù hợp.
+                // Log the error and hand off to an appropriate retry policy.
                 return;
             }
             RecordMetadata metadata = result.getRecordMetadata();
-            // Có thể ghi nhận topic, partition và offset để theo dõi.
+            // Topic, partition, and offset can be logged for tracking.
         });
     }
 }
 ```
 
-Ví dụ consumer:
+Consumer example:
 
 ```java
 @Component
@@ -305,53 +305,53 @@ public class OrderEventListener {
     public void onOrderCreated(ConsumerRecord<String, String> record) {
         String orderId = record.key();
         String payload = record.value();
-        // Kiểm tra payload và thực hiện nghiệp vụ giao hàng.
+        // Validate payload and execute shipping business logic.
     }
 }
 ```
 
-Các đoạn mã Spring giả định ứng dụng đã cấu hình Kafka client, serializer/deserializer và dependency tương thích. Phiên bản Spring Kafka quyết định kiểu trả về và chi tiết API; cần đối chiếu phiên bản thư viện của dự án khi tích hợp. Dù dùng Java client trực tiếp hay Spring Kafka, producer vẫn gửi record vào topic và consumer vẫn đọc record từ broker.
+The Spring snippets assume the application has already configured the Kafka client, serializers/deserializers, and compatible dependencies. The Spring Kafka version determines return types and API details; verify against the project's library version when integrating. Whether using the Java client directly or Spring Kafka, producers still send records to topics and consumers still read records from brokers.
 
-## 8. Ranh giới trách nhiệm và những hiểu lầm thường gặp
+## 8. Responsibility Boundaries and Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Topic là một broker | Topic là luồng logic; partition của topic được lưu trên một hoặc nhiều broker. |
-| Producer gửi thẳng đến consumer | Producer gửi record đến broker; consumer đọc record từ broker. Hai ứng dụng không cần biết địa chỉ trực tiếp của nhau. |
-| Broker hiểu nội dung nghiệp vụ | Broker xử lý byte, metadata, log và replication; ứng dụng định nghĩa và diễn giải payload. |
-| Consumer đọc xong thì record bị xóa | Record vẫn tồn tại theo retention/cleanup policy; consumer group lưu tiến độ đọc bằng offset. |
-| Mọi consumer đều nhận cùng một bản ghi trong cùng group | Trong consumer group truyền thống, mỗi partition được gán cho tối đa một consumer tại một thời điểm; các group khác nhau có thể đọc cùng record độc lập. |
-| Kafka đảm bảo thứ tự toàn topic | Kafka bảo đảm thứ tự trong từng partition. Muốn giữ thứ tự theo thực thể, cần thiết kế key và partition phù hợp. |
-| Gửi thành công nghĩa là mọi consumer đã xử lý xong | Xác nhận producer phản ánh kết quả ghi theo cấu hình; consumer xử lý và commit tiến độ ở một giai đoạn riêng. |
+| A topic is a broker | A topic is a logical stream; a topic's partitions are stored across one or more brokers. |
+| Producers send directly to consumers | Producers send records to brokers; consumers read records from brokers. The two applications do not need each other's direct addresses. |
+| Brokers understand business content | Brokers handle bytes, metadata, logs, and replication; applications define and interpret payloads. |
+| Once a consumer reads a record, it is deleted | Records persist according to retention/cleanup policies; consumer groups store reading progress via offsets. |
+| Every consumer receives the same record in the same group | In a traditional consumer group, each partition is assigned to at most one consumer at a time; different groups can read the same record independently. |
+| Kafka guarantees topic-wide ordering | Kafka guarantees ordering within each partition. To keep entity order, design keys and partitions appropriately. |
+| A successful send means all consumers have finished processing | Producer acknowledgement reflects write completion per configuration; consumer processing and progress commits occur at a separate stage. |
 
-Một hệ thống Kafka tốt phân chia trách nhiệm rõ ràng: producer tạo sự kiện đúng hợp đồng; topic tổ chức luồng; broker lưu trữ, nhân bản và phục vụ request; consumer xử lý sự kiện và quản lý tiến độ. Các quyết định về schema, key, partition, retry, transaction và idempotency thuộc thiết kế ứng dụng và vận hành hệ thống.
+A well-designed Kafka system separates responsibilities clearly: producers create events matching the contract; topics organize streams; brokers store, replicate, and serve requests; consumers process events and manage progress. Decisions about schemas, keys, partitions, retries, transactions, and idempotency belong to application design and system operations.
 
-## 9. Khi nào cần xem xét thêm các thành phần Kafka khác?
+## 9. When to Consider Additional Kafka Components
 
-Producer, broker, topic và consumer là mô hình nền tảng. Khi hệ thống lớn hơn, các tính năng khác mở rộng cách phối hợp giữa chúng:
+Producers, brokers, topics, and consumers form the foundational model. As the system grows, other features expand how they coordinate:
 
-- **Consumer group và rebalance:** phân chia partition giữa các consumer instance và điều chỉnh khi thành viên thay đổi.
-- **Replication và KRaft:** duy trì bản sao partition và quản lý metadata cluster.
-- **Retry, dead-letter topic và transaction:** xử lý lỗi, kiểm soát tác dụng phụ và phối hợp ghi dữ liệu.
-- **Spring Kafka:** tích hợp producer, listener, acknowledgment và error handler vào ứng dụng Spring.
-- **Kafka Connect và Kafka Streams:** tích hợp Kafka với hệ thống ngoài hoặc xây dựng luồng xử lý sự kiện.
-- **Metrics và vận hành:** theo dõi throughput, latency, consumer lag, replica và tình trạng broker.
+- **Consumer groups and rebalances:** dividing partitions across consumer instances and adjusting when membership changes.
+- **Replication and KRaft:** maintaining partition replicas and managing cluster metadata.
+- **Retries, dead-letter topics, and transactions:** handling errors, controlling side effects, and coordinating data writes.
+- **Spring Kafka:** integrating producers, listeners, acknowledgements, and error handlers into Spring applications.
+- **Kafka Connect and Kafka Streams:** integrating Kafka with external systems or building event stream processing.
+- **Metrics and operations:** monitoring throughput, latency, consumer lag, replicas, and broker health.
 
-Các tính năng này không thay đổi mối quan hệ cơ bản: ứng dụng phát record vào topic, broker quản lý log của partition và ứng dụng consumer đọc record từ Kafka.
+These features do not alter the fundamental relationships: applications emit records to topics, brokers manage partition logs, and consumer applications read records from Kafka.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Một hệ thống có topic `payments`, ba broker và hai ứng dụng consumer: `accounting-service` và `notification-service`. Hãy trả lời:
+A system has a topic `payments`, three brokers, and two consumer applications: `accounting-service` and `notification-service`. Answer the following:
 
-1. Ứng dụng nào đóng vai trò producer khi phát sự kiện `PaymentCompleted`?
-2. Topic `payments` có bắt buộc phải nằm trên một broker duy nhất không? Giải thích vai trò của partition.
-3. Nếu hai consumer service cần xử lý cùng một sự kiện cho hai mục đích khác nhau, chúng nên dùng chung hay khác consumer group?
-4. Consumer đã đọc một record nhưng chưa commit offset rồi bị dừng. Khi chạy lại, điều gì có thể xảy ra?
-5. Nếu cần giữ thứ tự sự kiện theo một tài khoản, nên cân nhắc chọn key nào và vì sao?
-6. Producer nhận được xác nhận ghi thành công có chứng minh `notification-service` đã gửi thông báo chưa? Vì sao?
+1. Which application plays the producer role when emitting the `PaymentCompleted` event?
+2. Does the `payments` topic have to reside on a single broker? Explain the role of partitions.
+3. If the two consumer services need to process the same event for two different purposes, should they share the same consumer group or use different ones?
+4. A consumer read a record but stopped before committing its offset. When it restarts, what can happen?
+5. If events must be kept in order per account, which key should be considered and why?
+6. Does a producer receiving a successful write acknowledgement prove that `notification-service` has sent the notification? Why or why not?
 
-Gợi ý: producer và consumer là vai trò của ứng dụng; broker lưu và phục vụ partition; topic là tên luồng; consumer group quyết định cách chia việc và theo dõi offset. Ghi thành công và xử lý thành công là hai mốc khác nhau.
+Hint: producer and consumer are application roles; brokers store and serve partitions; a topic is a stream name; consumer groups govern work sharing and offset tracking. Write success and processing success are two separate milestones.
 
-## Kết luận
+## Conclusion
 
-Producer phát record, topic đặt tên cho luồng sự kiện, broker lưu trữ và phục vụ các partition, còn consumer đọc và xử lý record theo tiến độ của mình. Nhiều broker cùng tạo thành cluster để phân bố partition và replica; nhiều consumer group có thể đọc cùng một topic độc lập. Khi nắm rõ mối quan hệ này, bạn có thể thiết kế luồng sự kiện Java/Spring Kafka với ranh giới trách nhiệm, ordering, khả năng phát lại và xử lý lỗi rõ ràng hơn.
+Producers emit records, topics name event streams, brokers store and serve partitions, and consumers read and process records at their own pace. Multiple brokers form a cluster to distribute partitions and replicas; multiple consumer groups can read the same topic independently. Understanding these relationships enables you to design Java/Spring Kafka event streams with clearer responsibility boundaries, ordering, replayability, and error handling.

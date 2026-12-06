@@ -1,269 +1,269 @@
-# Phân tích thời gian chờ, bước bàn giao và điểm gây lỗi trong quy trình hiện tại
+# Analyzing Wait Times, Handoffs, and Failure Points in Current Workflows
 
-## 1. Nhìn quy trình từ kết quả mà nhà phát triển cần đạt
+## 1. Viewing Workflows from the Outcomes Developers Need to Achieve
 
-Một **Internal Developer Platform (IDP)** được thiết kế như sản phẩm nội bộ: lập trình viên có thể khám phá dịch vụ qua service catalog, khởi tạo bằng template, cấp tài nguyên qua self-service API và triển khai qua những lộ trình chuẩn (*golden paths*), trong khi các chính sách bảo vệ và trách nhiệm vận hành vẫn được thực thi. Trước khi thiết kế trải nghiệm mới, đội platform phải hiểu **quy trình hiện tại** đang tiêu tốn thời gian ở đâu, chuyển trách nhiệm qua những ai và vì sao người dùng phải làm lại công việc.
+An **Internal Developer Platform (IDP)** is designed as an internal product: developers can discover services via a service catalog, initialize them using templates, provision resources through self-service APIs, and deploy via *golden paths*, while guardrails and operational accountability remain enforced. Before designing a new experience, the platform team must understand where the **current workflow** spends time, across whom accountability is transferred, and why users end up doing rework.
 
-Ví dụ, một developer cần thêm cơ sở dữ liệu cho dịch vụ. Họ có thể điền form trong 10 phút nhưng chờ hai ngày để được xét quyền, chờ thêm một lượt cấp phát và sau đó phát hiện hướng dẫn kết nối đã lỗi thời. Nếu chỉ đo “thời gian tạo database” ở hệ thống hạ tầng, đội platform có thể kết luận sai rằng quy trình đã nhanh. Công việc của người dùng chỉ kết thúc khi **có thể sử dụng tài nguyên đúng quyền, đúng chính sách và kiểm chứng được kết nối**.
+For example, a developer needs to add a database for a service. They might fill out a form in 10 minutes, wait two days for permission review, wait for another provisioning round, and then discover that the connection guide is outdated. If the platform team only measures "database creation time" in the infrastructure system, they may mistakenly conclude the workflow is fast. The user's job ends only when they **can use the resource with the right permissions, compliant policies, and verified connectivity**.
 
-Bài này tập trung vào ba dạng ma sát thường gặp trong giai đoạn khám phá nhu cầu người dùng của IDP:
+This lesson focuses on three common forms of friction during IDP user-needs discovery:
 
-1. **Thời gian chờ:** thời gian công việc không tiến triển vì hàng đợi, quyền, phê duyệt, phụ thuộc hoặc thiếu thông tin.
-2. **Bước bàn giao:** thời điểm một người, nhóm hoặc hệ thống chuyển trách nhiệm cho bên khác, dễ phát sinh thiếu ngữ cảnh và chờ đợi.
-3. **Điểm gây lỗi:** bước tạo ra lỗi kỹ thuật, lỗi quy trình hoặc lỗi thông tin khiến tác vụ thất bại, phải thử lại hay đi đường vòng.
+1. **Wait time:** time when work makes no progress due to queues, permissions, approvals, dependencies, or missing information.
+2. **Handoffs:** moments when a person, team, or system transfers responsibility to another party, often introducing lost context and waiting.
+3. **Failure points:** steps that produce technical, process, or informational errors causing tasks to fail, retry, or take workarounds.
 
-Mục tiêu là xây được **bản đồ hiện trạng có bằng chứng**, có số liệu về thời gian và nguyên nhân, để sau này ưu tiên năng lực IDP theo kết quả thực tế. Đây là công việc phân tích sản phẩm và vận hành, không mặc định rằng mọi vấn đề đều phải giải bằng portal hoặc tự động hóa.
+The goal is to build an **evidence-backed current-state map**, complete with timing data and root causes, to prioritize IDP capabilities based on real outcomes later. This is a product and operational analysis exercise; do not assume every problem must be solved with a portal or automation.
 
-## 2. Xác định đúng công việc, điểm bắt đầu và điểm kết thúc
+## 2. Properly Defining the Job, Start Point, and End Point
 
-Đơn vị phân tích phải là **một trường hợp công việc đầu cuối** (*work item/case*), chẳng hạn “tạo API mới lên môi trường thử nghiệm”, “thêm database vào dịch vụ đã có” hoặc “triển khai bản sửa lỗi lên production”. Mỗi trường hợp cần một định danh tương quan xuyên qua ticket, repository, pipeline và API cấp phát.
+The unit of analysis must be an **end-to-end work item/case**, such as "create a new API in a test environment," "add a database to an existing service," or "deploy a bugfix to production." Each case needs a correlation identifier spanning tickets, repositories, pipelines, and provisioning APIs.
 
-### 2.1. Dùng Jobs-to-be-Done để khoanh phạm vi
+### 2.1. Using Jobs-to-be-Done to Bound Scope
 
-Một cách mô tả:
+One way to frame it:
 
-> Khi dịch vụ cần lưu trữ dữ liệu, tôi muốn có cơ sở dữ liệu được cấp quyền, kết nối và giám sát đúng chuẩn để triển khai chức năng mới mà không phải phối hợp thủ công qua nhiều nhóm.
+> When a service needs data storage, I want a database provisioned with standard permissions, connectivity, and monitoring so I can implement new functionality without manually coordinating across multiple teams.
 
-Từ đó xác định:
+From there, define:
 
-| Thành phần | Ví dụ phân tích công việc cấp database |
+| Component | Example: Database Provisioning Analysis |
 | --- | --- |
-| Người khởi tạo | Developer chịu trách nhiệm dịch vụ |
-| Sự kiện bắt đầu | Người dùng có nhu cầu và bắt đầu quy trình yêu cầu tài nguyên |
-| Kết thúc thành công | Kết nối thành công với tài nguyên đúng chính sách, có owner, hướng dẫn và tín hiệu vận hành cần thiết |
-| Kết thúc không thành công | Yêu cầu bị từ chối, hủy hoặc hết hạn, với lý do xác định được |
-| Phạm vi kênh | Ticket, chat hỗ trợ, portal, API, pipeline, kho cấu hình và thao tác thủ công |
-| Nhóm liên quan | Developer, tech lead, platform engineer, security và người vận hành tài nguyên |
-| Trường hợp loại trừ | Yêu cầu trùng, test load không hợp lệ, công việc bị hủy trước khi gửi, nếu đã thống nhất cách xử lý thống kê |
+| Initiator | Developer responsible for the service |
+| Start event | User has a need and initiates the resource request workflow |
+| Successful completion | Successful connection to a policy-compliant resource with owner, guidance, and required operational signals |
+| Unsuccessful completion | Request is rejected, canceled, or expired, with an identifiable reason |
+| Channel scope | Tickets, support chat, portal, API, pipeline, config stores, and manual actions |
+| Involved groups | Developers, tech leads, platform engineers, security, and resource operators |
+| Exclusions | Duplicate requests, invalid load tests, work canceled before submission, if statistical handling is agreed upon |
 
-**Không thay đổi điểm kết thúc để số liệu đẹp hơn.** Nếu developer phải tự kết nối tài nguyên hoặc tự sửa quyền sau khi API báo “provisioned”, đo đến lúc tài nguyên được cấp phát sẽ bỏ sót phần việc còn lại. Có thể tách thêm các mốc phụ như `resource_ready` và `connection_verified` để biết hệ thống hoàn tất trước người dùng bao lâu.
+**Do not move the endpoint just to make metrics look better.** If developers must manually wire the resource or fix permissions after the API reports "provisioned," measuring only up to provisioning misses the remaining work. You can add sub-milestones like `resource_ready` and `connection_verified` to see how long before the user finishes the system completes its part.
 
-### 2.2. Phân tách các loại thời gian
+### 2.2. Separating Types of Time
 
-Để tránh nhầm lẫn, dùng các khái niệm sau:
+To avoid confusion, use the following definitions:
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **Lead time của công việc** | Thời gian trôi qua từ lúc bắt đầu đến trạng thái kết thúc đã xác định | 08:00 đến 15:45 cùng ngày = 7 giờ 45 phút |
-| **Thời gian xử lý chủ động** (*touch/active time*) | Khoảng công việc được con người hoặc hệ thống thực sự xử lý | Điền yêu cầu, xét duyệt, provision, kiểm thử |
-| **Thời gian chờ** (*waiting/queue time*) | Khoảng không có bước xử lý hữu ích vì công việc đợi điều kiện hoặc nguồn lực | Đợi duyệt, đợi worker, đợi nhóm sở hữu trả lời |
-| **Thời gian bàn giao** (*handoff latency*) | Từ lúc bên giao chuyển yêu cầu có thể xử lý đến khi bên nhận bắt đầu thực hiện | Ticket được giao 09:00, người xử lý bắt đầu 11:00 |
-| **Thời gian làm lại** (*rework time*) | Phần thời gian hoạt động phát sinh để sửa hoặc thực hiện lại kết quả đáng lẽ hoàn thành lần đầu | Sửa lại manifest vì template dùng cấu hình cũ |
-| **Cycle time tại một bước** | Thời gian đi qua riêng bước đó theo ranh giới đã thống nhất, có thể gồm xử lý và chờ | Từ lúc yêu cầu vào hàng đợi cấp phát đến khi có kết quả |
+| **Job lead time** | Elapsed time from start to the defined end state | 08:00 to 15:45 same day = 7 hours 45 minutes |
+| **Active / touch time** | Duration when humans or systems are actively processing the work | Filling out request, reviewing, provisioning, testing |
+| **Waiting / queue time** | Duration with no useful processing because work is waiting on conditions or resources | Waiting for approval, waiting for worker, waiting for owning team reply |
+| **Handoff latency** | From when the sender transfers an actionable request to when the receiver begins execution | Ticket assigned at 09:00, handler starts at 11:00 |
+| **Rework time** | Additional active time spent fixing or redoing work that should have succeeded the first time | Fixing manifests because the template used stale configs |
+| **Step cycle time** | Time spent passing through a specific step per agreed boundaries, which may include both active and wait time | From when a request enters the provisioning queue to when a result is produced |
 
-Với một quy trình **tuần tự, các trạng thái không chồng lấn và đã phân loại đủ**, ta có:
+For a **sequential workflow with non-overlapping, completely categorized states**, we have:
 
 \[
 T_{\text{lead}} = T_{\text{active}} + T_{\text{wait}}
 \]
 
-Nếu nhiều bước chạy song song, một người đợi trong khi hệ thống khác đang xử lý hoặc dữ liệu chỉ ghi nhận một phần, **không được cộng đơn giản thời lượng tất cả công việc con**: tổng có thể lớn hơn thời gian lịch thực tế. Khi đó cần tính lead time theo mốc đầu/cuối và phân tích từng nhánh hoặc *critical path* riêng. Cũng phải phân biệt **giờ lịch** và **giờ làm việc**: chờ qua đêm có thể là thời gian thực người dùng bị chặn nhưng không phải thời gian tác nghiệp của nhân viên hỗ trợ.
+If multiple steps run in parallel, one person waits while another system processes, or data is only partially recorded, **do not simply sum all sub-task durations**: the sum can exceed actual wall-clock time. Instead, calculate lead time from start/end milestones and analyze branches or the *critical path* separately. Also distinguish **calendar hours** from **business hours**: waiting overnight is real time the user is blocked, even if it is not support staff working time.
 
-## 3. Vẽ bản đồ hiện trạng trước khi gắn nguyên nhân
+## 3. Mapping the Current State Before Assigning Causes
 
-Đừng bắt đầu bằng danh sách “chúng ta nên tự động hóa X”. Hãy quan sát hai đến ba trường hợp gần đây cho mỗi loại đường đi, bao gồm cả trường hợp thành công, lỗi và ngoại lệ; tiếp tục lấy mẫu cho tới khi thấy rõ biến thể chính. Chọn mẫu phù hợp với mức đa dạng của workload, đội và chính sách, không suy rộng từ một đội có kinh nghiệm đặc biệt.
+Do not start with a list of "we should automate X." Observe two to three recent cases for each path type, including successes, failures, and exceptions; continue sampling until the main variations are clear. Sample across diverse workloads, teams, and policies rather than generalizing from one particularly experienced team.
 
-### 3.1. Những thông tin tối thiểu cho mỗi bước
+### 3.1. Minimum Information for Each Step
 
-Ghi **ai làm, làm gì, tại đâu, đầu vào là gì, bắt đầu/kết thúc lúc nào, điều kiện bàn giao là gì và bằng chứng ra sao**. Nên phân biệt quy trình chính thức (*documented*) với quy trình thực sự (*observed*). Chẳng hạn sơ đồ kiến trúc bảo rằng người dùng xin cấp môi trường qua API, nhưng thực tế nhiều trường hợp vẫn nhắn trực tiếp cho người trực.
+Record **who does it, what they do, where, what inputs are required, when it starts/ends, what the handoff conditions are, and what evidence exists**. Distinguish the *documented* process from the *observed* process. For instance, an architecture diagram might state users request environments via API, whereas in reality many still message the on-call engineer directly.
 
-| Trường của bước | Ví dụ |
+| Step Field | Example |
 | --- | --- |
-| Hoạt động | Xét duyệt quyền sử dụng database thử nghiệm |
-| Owner lúc bước bắt đầu | Security hoặc nhóm sở hữu tài nguyên theo chính sách |
-| Kênh/hệ thống | Ticket, IAM, chat, hệ thống phê duyệt |
-| Đầu vào cần có | ID dịch vụ, môi trường, danh tính workload, nhóm owner, yêu cầu quyền |
-| Điều kiện đầu ra | Quyết định phê duyệt/từ chối có lý do và dấu vết |
-| Tác động khi lỗi | Ticket bị trả lại; developer không thể bắt đầu tích hợp |
+| Activity | Review permission to use test database |
+| Owner at step start | Security or resource-owning team per policy |
+| Channel / system | Ticket, IAM, chat, approval system |
+| Required inputs | Service ID, environment, workload identity, owner group, permission request |
+| Exit criteria | Approval/rejection decision with rationale and audit trail |
+| Impact on failure | Ticket bounced back; developer cannot begin integration |
 
-### 3.2. Sơ đồ swimlane của một luồng thường gặp
+### 3.2. Swimlane Diagram of a Common Flow
 
-Sơ đồ sau minh họa trạng thái **trước khi có self-service hoàn chỉnh**. Những chỗ `Chờ` và vòng lặp `Sửa yêu cầu` phải được đo bằng mốc thời gian thực tế.
+The following diagram illustrates the state **before full self-service**. Every `Wait` and `Fix request` loop must be measured with real timestamps.
 
 ```mermaid
 flowchart TD
     subgraph DEV[Developer]
-      A[Nảy sinh nhu cầu tài nguyên] --> B[Tìm hướng dẫn và gửi yêu cầu]
-      J[Nhận thông tin tài nguyên] --> K[Kiểm thử kết nối và cấu hình ứng dụng]
+      A[Resource need arises] --> B[Find guidance and submit request]
+      J[Receive resource details] --> K[Test connection and configure app]
     end
-    subgraph APPROVER[Nhóm xét quyền]
-      C[Hàng đợi xét duyệt] --> D{Yêu cầu đủ thông tin?}
-      D -->|Có| E[Xét quyền và điều kiện chính sách]
-      D -->|Thiếu| F[Yêu cầu bổ sung]
+    subgraph APPROVER[Permission Review Group]
+      C[Review queue] --> D{Request has complete info?}
+      D -->|Yes| E[Review permissions and policy conditions]
+      D -->|Missing| F[Request additional info]
     end
-    subgraph PLATFORM[Nhóm platform / Hệ thống hạ tầng]
-      G[Hàng đợi cấp phát] --> H[Provision tài nguyên]
-      H --> I[Kiểm tra và ghi metadata]
+    subgraph PLATFORM[Platform Team / Infrastructure System]
+      G[Provisioning queue] --> H[Provision resource]
+      H --> I[Verify and record metadata]
     end
     B --> C
     F --> B
-    E -->|Chấp thuận| G
-    E -->|Không chấp thuận| R[Kết thúc với lý do từ chối]
+    E -->|Approved| G
+    E -->|Denied| R[End with rejection reason]
     I --> J
-    K --> L{Dùng được đúng mục đích?}
-    L -->|Có| M[Hoàn tất công việc]
-    L -->|Chưa| N[Điều tra lỗi, cập nhật và thử lại]
+    K --> L{Usable for intended purpose?}
+    L -->|Yes| M[Complete job]
+    L -->|No| N[Investigate error, update, and retry]
     N --> K
 ```
 
-Sơ đồ giúp đặt câu hỏi: “Ai nhận yêu cầu sau B?”, “Tại sao C phải đợi?”, “F quay lại bao nhiêu lần?”, “K lỗi vì cấp phát, quyền kết nối hay tài liệu?”. Không kết luận nguyên nhân chỉ vì một mũi tên trông dài; phải đối chiếu dữ liệu.
+This diagram prompts questions: "Who receives the request after B?", "Why does C have to wait?", "How many times does F loop back?", "Did K fail due to provisioning, connection permissions, or documentation?". Do not conclude causality just because an arrow looks long; verify against data.
 
-### 3.3. Kết hợp nhiều nguồn quan sát
+### 3.3. Combining Multiple Observation Sources
 
-- **Phỏng vấn theo sự kiện:** yêu cầu người dùng thuật lại hoặc trình diễn *lần gần nhất* họ thực hiện công việc, bao gồm các bước phải hỏi người khác.
-- **Ticket/change record:** xem thời điểm tạo, gán, đổi trạng thái, trả lại, bắt đầu xử lý và đóng.
-- **CI/CD, Git, API và audit log:** xem thực tế lệnh chạy, bước thất bại, lần retry, người/nhóm phê duyệt.
-- **Telemetry và event trace:** thu thời điểm request vào hàng đợi, bắt đầu worker, cấp phát xong, xác minh thành công.
-- **Quan sát người mới:** làm rõ tri thức ngầm không hiện trên sơ đồ của người có kinh nghiệm.
+- **Event-based interviews:** ask users to recount or walk through the *most recent time* they did the job, including steps where they had to ask others.
+- **Tickets / change records:** examine creation, assignment, status transitions, bounce-backs, work start, and closure timestamps.
+- **CI/CD, Git, API, and audit logs:** inspect actual command runs, failed steps, retries, and approving users/groups.
+- **Telemetry and event traces:** capture timestamps when requests enter queues, workers start, provisioning completes, and verification succeeds.
+- **Observing newcomers:** surface tacit knowledge missing from an experienced engineer's diagram.
 
-Các công cụ có thể dùng timestamp, múi giờ, định danh và quy ước trạng thái khác nhau. Trước khi tính toán, chuẩn hóa mốc thời gian (ưu tiên UTC trong log), xác định thứ tự sự kiện và cách liên kết dữ liệu. Không giả định thời điểm đóng ticket luôn bằng thời điểm developer sử dụng thành công.
+Tools may use different timestamps, time zones, identifiers, and status conventions. Before computing metrics, normalize timestamps (prefer UTC in logs), establish event ordering, and define data joins. Do not assume ticket closure time always equals when the developer successfully uses the resource.
 
-## 4. Phân tích thời gian chờ bằng một timeline cụ thể
+## 4. Analyzing Wait Time with a Concrete Timeline
 
-Giả sử một trường hợp cấp database thử nghiệm đi qua các mốc **minh họa**, đều trong cùng một ngày và không có bước song song:
+Suppose an **illustrative** test database provisioning case goes through these milestones on the same day with no parallel steps:
 
-| Khoảng thời gian | Phân loại | Hoạt động/trạng thái | Phút |
+| Time Interval | Classification | Activity / State | Minutes |
 | --- | --- | --- | ---: |
-| 08:00–08:15 | Xử lý | Developer chuẩn bị và gửi yêu cầu đủ thông tin | 15 |
-| 08:15–10:15 | Chờ | Trong hàng đợi xét duyệt | 120 |
-| 10:15–10:35 | Xử lý | Người có quyền xét duyệt kiểm tra và chấp thuận | 20 |
-| 10:35–13:05 | Chờ | Yêu cầu được chấp thuận nhưng đợi khả năng cấp phát | 150 |
-| 13:05–13:50 | Xử lý | Hệ thống/nhóm platform cấp phát, kiểm tra kết quả | 45 |
-| 13:50–14:50 | Chờ | Đợi cấu hình danh tính workload được đồng bộ | 60 |
-| 14:50–15:30 | Xử lý | Developer tích hợp, thử kết nối và xác minh quyền | 40 |
-| 15:30–15:45 | Xử lý | Xác nhận tiêu chí hoàn tất, cập nhật trạng thái | 15 |
+| 08:00–08:15 | Active | Developer prepares and submits complete request | 15 |
+| 08:15–10:15 | Wait | In permission review queue | 120 |
+| 10:15–10:35 | Active | Authorized reviewer checks and approves | 20 |
+| 10:35–13:05 | Wait | Request approved, waiting for provisioning capacity | 150 |
+| 13:05–13:50 | Active | Platform system/team provisions and checks output | 45 |
+| 13:50–14:50 | Wait | Waiting for workload identity config to sync | 60 |
+| 14:50–15:30 | Active | Developer integrates, tests connection, and verifies permissions | 40 |
+| 15:30–15:45 | Active | Confirm completion criteria, update status | 15 |
 
-Kết quả tính trực tiếp từ các mốc trên:
+Direct calculations from the milestones above:
 
-- **Lead time:** 08:00 đến 15:45 = **465 phút (7 giờ 45 phút)**.
-- **Xử lý chủ động:** 15 + 20 + 45 + 40 + 15 = **135 phút (2 giờ 15 phút)**.
-- **Thời gian chờ:** 120 + 150 + 60 = **330 phút (5 giờ 30 phút)**.
-- **Tỷ trọng chờ:** 330 / 465 ≈ **71%** của lead time.
-- **Đoạn chờ lớn nhất:** hàng đợi cấp phát, **150 phút**; chưa đủ bằng chứng để nói nguồn gốc là thiếu máy chủ, quota hay lịch trực.
+- **Lead time:** 08:00 to 15:45 = **465 minutes (7 hours 45 minutes)**.
+- **Active processing:** 15 + 20 + 45 + 40 + 15 = **135 minutes (2 hours 15 minutes)**.
+- **Wait time:** 120 + 150 + 60 = **330 minutes (5 hours 30 minutes)**.
+- **Wait share:** 330 / 465 ≈ **71%** of lead time.
+- **Largest wait segment:** provisioning queue, **150 minutes**; not yet enough evidence to say whether the root cause is server shortage, quota, or on-call schedule.
 
-Điều đáng chú ý: nếu tự động hóa khâu developer điền yêu cầu từ 15 phút xuống còn 5 phút, trong ví dụ này lead time chỉ giảm tối đa 10 phút nếu mọi điều kiện khác giữ nguyên. Trong khi đó, điều tra nguyên nhân của 150 phút chờ cấp phát và 120 phút chờ duyệt có thể mở ra cơ hội lớn hơn. Đây chỉ là phép tính minh họa cho **một trường hợp**, không phải dự báo hiệu quả trên toàn bộ tổ chức.
+Notably, automating the developer's request form from 15 minutes down to 5 minutes would reduce lead time in this example by at most 10 minutes if everything else stayed the same. Meanwhile, investigating the 150-minute provisioning wait and 120-minute approval wait could unlock much larger gains. This is an illustrative calculation for **a single case**, not an organization-wide impact forecast.
 
-### 4.1. Cần phân biệt loại chờ
+### 4.1. Distinguishing Types of Waits
 
-| Loại chờ | Dấu hiệu | Câu hỏi cần điều tra |
+| Wait Type | Signs | Questions to Investigate |
 | --- | --- | --- |
-| Chờ người duyệt | Không có người nhận hoặc backlog phê duyệt lớn | Phê duyệt có cần thiết cho loại yêu cầu này? Người nhận có biết đang chờ không? |
-| Chờ năng lực xử lý | Worker, quota, môi trường hoặc lịch trực không sẵn sàng | Đó là thiếu capacity hay cách lập lịch thiếu hiệu quả? |
-| Chờ thông tin | Yêu cầu bị trả về vì thiếu metadata, quyền hoặc tiêu chí | Form/template có chỉ dẫn đầy đủ từ đầu không? |
-| Chờ hệ thống phụ thuộc | IAM, network, registry, CI/CD chưa hoàn tất | Có đo được trạng thái và timeout của phụ thuộc không? |
-| Chờ phối hợp | Đội A đã xong nhưng đội B chưa nhận việc | Có owner/điểm bàn giao rõ ràng không? |
-| Chờ có chủ ý | Cửa sổ thay đổi, điều kiện an toàn, giới hạn phát hành | Có thể lên lịch trước hoặc thông báo thời điểm dự kiến không? |
+| Waiting for approver | Unassigned or large approval backlog | Is approval required for this request type? Do reviewers know it's waiting? |
+| Waiting for capacity | Workers, quota, environments, or on-call unavailable | Is it a capacity shortage or inefficient scheduling? |
+| Waiting for information | Request bounced back for missing metadata, permissions, or criteria | Do forms/templates provide complete guidance upfront? |
+| Waiting for dependent systems | IAM, network, registry, CI/CD incomplete | Can dependency status and timeouts be measured? |
+| Waiting for coordination | Team A finished, Team B hasn't picked up the work | Is there a clear owner/handoff point? |
+| Intentional wait | Change windows, safety gates, release limits | Can it be scheduled ahead of time or give an expected completion time? |
 
-Không phải mọi thời gian chờ đều “lãng phí”. Chờ kiểm tra an toàn, xác minh chính sách hay cửa sổ phát hành có thể là kiểm soát cần thiết. Phân tích nhằm biết **chờ vì nguyên tắc hợp lệ hay vì cách thực thi kém**, rồi tìm phương án giảm ma sát mà không bỏ điều kiện bảo vệ.
+Not all wait time is "waste." Waiting for safety checks, policy verification, or release windows can be necessary controls. Analysis aims to distinguish **waiting due to valid principles from waiting due to poor execution**, then find ways to reduce friction without dropping safeguards.
 
-## 5. Định vị các bước bàn giao và đo mất mát thông tin
+## 5. Locating Handoffs and Measuring Information Loss
 
-Một **handoff** xảy ra khi trách nhiệm tiến hành công việc chuyển qua người, đội, công cụ hoặc hệ thống khác. Bàn giao không chỉ là “đã gửi ticket”: bên nhận phải biết mình đang sở hữu nhiệm vụ gì, có đủ thông tin để bắt đầu và có cách trả lời kết quả.
+A **handoff** occurs when responsibility for advancing work transfers to another person, team, tool, or system. A handoff is not just "ticket sent": the receiver must know what task they own, have enough information to start, and have a way to return results.
 
-### 5.1. Ghi ranh giới trước và sau mỗi bàn giao
+### 5.1. Recording Pre- and Post-Handoff Boundaries
 
-Ví dụ bàn giao từ developer sang nhóm platform khi cấp database:
+Example handoff from developer to platform team during database provisioning:
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Verification Question |
 | --- | --- |
-| Bên giao / bên nhận | Ai gửi yêu cầu? Ai nhận trách nhiệm tiếp theo? |
-| Dữ liệu đầu vào | Có service ID, owner, môi trường, loại workload, quota và quyền cần cấp không? |
-| Điều kiện chấp nhận | Yêu cầu nào đủ chuẩn để vào hàng đợi, yêu cầu nào phải trả lại? |
-| Trạng thái và mốc thời gian | Lúc gửi, nhận, xác nhận, bắt đầu xử lý và hoàn tất có được ghi riêng không? |
-| Phản hồi | Người yêu cầu có thấy lỗi, lý do từ chối và bước tiếp theo không? |
-| Kênh leo thang | Khi quá thời gian mục tiêu hoặc lỗi không rõ, ai được gọi hỗ trợ? |
+| Sender / receiver | Who sends the request? Who takes over next? |
+| Input data | Are service ID, owner, environment, workload type, quota, and required permissions included? |
+| Acceptance criteria | Which requests qualify for the queue, and which must be returned? |
+| Status and timestamps | Are sent, received, acknowledged, work-started, and completed times recorded separately? |
+| Feedback | Does the requester see errors, rejection reasons, and next steps? |
+| Escalation path | When exceeding target time or hitting unclear errors, who is paged for support? |
 
-**Từ lúc được giao đến lúc bắt đầu xử lý** là *handoff latency*; **từ lúc gửi đến lúc được xác nhận đã nhận** là *acknowledgment latency*. Hai khoảng không đồng nhất. Một bot trả lời “đã nhận yêu cầu” ngay không có nghĩa công việc đã bắt đầu.
+**From assignment to work start** is *handoff latency*; **from submission to confirmed receipt** is *acknowledgment latency*. The two are not the same. A bot replying "request received" immediately does not mean work has started.
 
-### 5.2. Các kiểu bàn giao rủi ro cao
+### 5.2. High-Risk Handoff Patterns
 
-- **Bàn giao thiếu hợp đồng:** người gửi không biết phải cung cấp thông tin nào, dẫn đến trả về nhiều vòng.
-- **Bàn giao qua kênh không thể truy vết:** yêu cầu đi qua tin nhắn riêng, người khác khó tiếp quản khi người xử lý vắng mặt.
-- **Bàn giao không rõ owner:** hai nhóm cùng nghĩ nhóm kia đang chịu trách nhiệm; tác vụ đứng yên.
-- **Bàn giao tách bối cảnh:** ticket có mã tài nguyên nhưng thiếu service ID hoặc log lỗi; bên nhận phải hỏi lại.
-- **Bàn giao với trạng thái sai lệch:** API báo hoàn tất khi kết nối ứng dụng hoặc quyền vẫn chưa dùng được.
-- **Bàn giao có thay đổi chính sách:** yêu cầu đã được duyệt theo phiên bản policy cũ và cần xác định có phải xét lại không.
+- **Contractless handoff:** the sender does not know what information to provide, causing multiple bounce-backs.
+- **Untraceable-channel handoff:** requests sent via direct messages are hard for others to take over when the handler is absent.
+- **Ownerless handoff:** both teams assume the other is responsible; work stalls.
+- **Context-stripped handoff:** ticket contains a resource ID but lacks service ID or error logs; the receiver has to ask again.
+- **Mismatched-status handoff:** API reports completed while application connectivity or permissions are still unusable.
+- **Policy-drift handoff:** a request was approved under an old policy version and needs clarity on whether re-review is required.
 
-Không cần đặt mục tiêu “không có handoff” bằng mọi giá. Một số bước buộc phải chuyển quyền sở hữu. Mục tiêu tốt hơn là **giảm bàn giao không cần thiết và làm các bàn giao còn lại có hợp đồng, trạng thái và người chịu trách nhiệm rõ ràng**.
+You do not need a goal of "zero handoffs" at all costs. Some steps require transferring ownership. A better goal is to **eliminate unnecessary handoffs and give remaining handoffs clear contracts, status, and accountable owners**.
 
-### 5.3. Đo handoff bằng dữ liệu
+### 5.3. Measuring Handoffs with Data
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Cách tính/góc nhìn |
+| Metric | Calculation / Perspective |
 | --- | --- |
-| Số lần bàn giao mỗi case | Số chuyển đổi chủ sở hữu hoặc nhóm chịu trách nhiệm trên mỗi tác vụ |
-| Thời gian chờ nhận việc | `started_at - assigned_at`, khi hai timestamp hợp lệ |
-| Tỷ lệ bàn giao bị trả về | Số lần gửi lại vì thiếu/sai thông tin chia cho tổng lần bàn giao tương ứng |
-| Số lần chuyển nhóm không xử lý | Đếm các lần đổi owner mà không có hành động giải quyết giữa hai lần |
-| Tỷ lệ không xác định owner | Phần yêu cầu bị treo không có người/nhóm phụ trách hợp lệ |
-| Thời gian xử lý ngoại lệ | Từ lúc nhận diện ngoại lệ đến khi có quyết định và hành động tiếp theo |
+| Handoffs per case | Number of owner or responsible-group transfers per task |
+| Pickup wait time | `started_at - assigned_at`, when both timestamps are valid |
+| Bounce-back rate | Resubmissions due to missing/incorrect info divided by total corresponding handoffs |
+| Unprocessed reassignments | Count of owner changes with no resolution action in between |
+| Unknown-owner rate | Share of stalled requests without a valid assigned person/group |
+| Exception handling time | From when an exception is identified to when a decision and next action occur |
 
-Khi diễn giải, phải so sánh trong **nhóm tác vụ tương đương**. Một yêu cầu production có bước duyệt chính sách bắt buộc không thể so trực tiếp với yêu cầu database thử nghiệm nhỏ.
+When interpreting, compare within **equivalent task cohorts**. A production request with mandatory policy review cannot be directly compared to a small test database request.
 
-## 6. Phân loại điểm gây lỗi, làm lại và đường vòng
+## 6. Classifying Failure Points, Rework, and Workarounds
 
-Điểm gây lỗi không chỉ là exception trong log. Với người dùng IDP, “không tìm được mẫu đúng”, “không biết service thuộc đội nào”, “đã provision nhưng không kết nối được” và “pipeline chạy lại ba lần” đều là dạng thất bại của công việc.
+Failure points are not just exceptions in logs. For IDP users, "could not find the right template," "don't know which team owns the service," "provisioned but cannot connect," and "pipeline retried three times" are all forms of job failure.
 
-### 6.1. Taxonomy lỗi theo nguyên nhân có thể kiểm chứng
+### 6.1. Error Taxonomy by Verifiable Cause
 
-| Nhóm lỗi | Ví dụ | Bằng chứng cần lấy |
+| Error Category | Examples | Evidence to Collect |
 | --- | --- | --- |
-| **Khám phá và tài liệu** | Không tìm thấy template, tài liệu mô tả quy trình cũ | Tìm kiếm trong catalog, đường dẫn tài liệu, quan sát thao tác |
-| **Đầu vào và hợp đồng** | Service thiếu owner, tên môi trường sai, không rõ quota | Lỗi validation, số lượt ticket trả lại, schema thực tế |
-| **Danh tính và quyền** | Workload không được phép đọc secret/ghi tài nguyên | Quyết định IAM/policy, audit sự kiện từ chối, thời điểm đồng bộ |
-| **Hạ tầng/phụ thuộc** | Worker kẹt hàng đợi, registry hoặc network lỗi, tài nguyên thiếu quota | Log lỗi với correlation ID, metrics hàng đợi, trạng thái phụ thuộc |
-| **Tự động hóa và template** | Script không idempotent, pipeline thay đổi không tương thích | Pipeline run, phiên bản template, khác biệt cấu hình |
-| **Bàn giao và hỗ trợ** | Chuyển nhầm nhóm, không biết ai xử lý, ticket đóng sớm | Lịch sử gán việc, trao đổi, mốc nhận và đóng |
-| **Quan sát và xác minh** | Resource báo sẵn sàng nhưng app chưa kết nối; không có log | Health check, log ứng dụng, truy vết hoàn tất tác vụ |
-| **Quy trình/ngoại lệ** | Yêu cầu hợp lệ nhưng nằm ngoài golden path, không có đường xử lý | Lý do ngoại lệ, thời gian quyết định, kết quả thực hiện |
+| **Discovery & docs** | Template not found, docs describe outdated workflow | Catalog search queries, doc links, task observation |
+| **Inputs & contracts** | Service missing owner, wrong environment name, unclear quota | Validation errors, ticket bounce counts, actual schemas |
+| **Identity & permissions** | Workload not allowed to read secret / write resource | IAM/policy decisions, denial audit events, sync timestamps |
+| **Infra / dependencies** | Worker stuck in queue, registry or network error, resource out of quota | Error logs with correlation ID, queue metrics, dependency status |
+| **Automation & templates** | Non-idempotent script, incompatible pipeline change | Pipeline runs, template versions, config diffs |
+| **Handoffs & support** | Routed to wrong team, unclear handler, ticket closed prematurely | Assignment history, discussions, pickup and closure timestamps |
+| **Observability & verification** | Resource says ready yet app cannot connect; missing logs | Health checks, app logs, task completion traces |
+| **Process / exceptions** | Valid request falls outside golden path with no handling path | Exception reasons, decision times, execution outcomes |
 
-Đặt mã lỗi nhất quán, ví dụ `INVALID_REQUEST`, `POLICY_DENIED`, `CAPACITY_UNAVAILABLE`, `DEPENDENCY_TIMEOUT`, `TEMPLATE_MISMATCH`, `OWNER_UNKNOWN`, `VERIFICATION_FAILED`. Một lỗi có thể có **triệu chứng** và **nguyên nhân gốc** khác nhau; không nên gán nguyên nhân gốc chỉ dựa trên mã lỗi ở bề mặt.
+Establish consistent error codes, e.g., `INVALID_REQUEST`, `POLICY_DENIED`, `CAPACITY_UNAVAILABLE`, `DEPENDENCY_TIMEOUT`, `TEMPLATE_MISMATCH`, `OWNER_UNKNOWN`, `VERIFICATION_FAILED`. An error can have different **symptoms** and **root causes**; do not assign root cause solely from a surface error code.
 
-### 6.2. Phân biệt fail, retry, rework và abandonment
+### 6.2. Distinguishing Failure, Retry, Rework, and Abandonment
 
-Một case có thể chạy lại bước cấp phát do timeout nhưng vẫn kết thúc thành công. Vì vậy cần định nghĩa:
+A case may retry the provisioning step due to a timeout and still finish successfully. Therefore, define:
 
-- **Failure event:** một lần thực thi không đạt kết quả yêu cầu.
-- **Retry:** thực hiện lại cùng bước sau một lỗi hoặc trạng thái chưa chắc chắn.
-- **Rework:** làm lại để sửa đầu ra lỗi hoặc thiếu; có thể phát sinh nhiều bước mới.
-- **Reopen:** yêu cầu đã đánh dấu hoàn tất nhưng phải mở lại vì chưa giải quyết thực sự.
-- **Abandonment:** người dùng bỏ dở trước khi đạt kết quả, có thể chuyển sang cách làm ngoài hệ thống.
-- **First-pass success:** case đạt kết quả đầu cuối trong lần đi qua quy trình chuẩn mà không cần sửa/retry theo định nghĩa đã thống nhất.
+- **Failure event:** a single execution attempt that does not achieve the required outcome.
+- **Retry:** re-executing the same step after an error or uncertain state.
+- **Rework:** redoing work to fix faulty or incomplete outputs; may spawn multiple new steps.
+- **Reopen:** a request marked complete that must be reopened because it was not truly resolved.
+- **Abandonment:** the user gives up before reaching the outcome, potentially switching to an out-of-band workaround.
+- **First-pass success:** a case reaching the end-to-end outcome on its first pass through the standard workflow without fixes/retries per agreed definition.
 
-Đừng tính mỗi lần retry thành một “yêu cầu mới”, vì như vậy cả mẫu số và kết luận tỷ lệ thành công đều sai. Cần lưu `case_id` cho công việc và `attempt_id` cho từng lần thực thi.
+Do not count each retry as a "new request," as doing so corrupts both the denominator and success rate conclusions. Record `case_id` for the job and `attempt_id` for each execution attempt.
 
-### 6.3. Điều tra nguyên nhân gốc mà không đổ lỗi cá nhân
+### 6.3. Blameless Root-Cause Investigation
 
-Ví dụ quan sát: “40% ticket cấp database bị trả lại vì thiếu thông tin owner”. Đây là **giả định minh họa**, cần thay bằng số liệu thực. Có thể hỏi liên tiếp:
+Example observation: "40% of database provisioning tickets are bounced back for missing owner info." This is an **illustrative assumption**, to be replaced by real data. You can ask sequentially:
 
-1. Vì sao ticket bị trả lại? Thiếu owner hợp lệ.
-2. Vì sao developer không ghi owner? Form không buộc chọn service đã đăng ký.
-3. Vì sao form không dùng service ID? Ticket và service catalog chưa có tích hợp.
-4. Vì sao tích hợp chưa có? Chưa có owner dữ liệu catalog và hợp đồng API ổn định.
-5. Hệ quả cần khắc phục ở đâu? Đồng bộ danh tính service và validation đầu vào, rồi kiểm chứng có giảm trả lại không.
+1. Why was the ticket bounced back? Missing a valid owner.
+2. Why didn't the developer enter the owner? The form didn't enforce picking a registered service.
+3. Why didn't the form use service IDs? Ticketing and the service catalog weren't integrated.
+4. Why weren't they integrated? Catalog data lacked an owner and a stable API contract.
+5. Where should the fix land? Sync service identities and input validation, then verify whether bounce-backs drop.
 
-Chuỗi *5 Whys* này chỉ là hướng điều tra; phải kiểm chứng bằng dữ liệu và trao đổi với người duy trì hệ thống. Có thể có nhiều nguyên nhân cùng góp phần: tài liệu khó tìm, dữ liệu catalog cũ, schema sai hoặc quyền hạn chưa rõ. Nên biểu diễn thành cây nguyên nhân nếu vấn đề phức tạp, và ưu tiên những nguyên nhân có thể tác động được.
+This *5 Whys* chain is only an investigation guide; verify with data and discussions with system maintainers. Multiple causes may contribute simultaneously: hard-to-find docs, stale catalog data, wrong schemas, or unclear permissions. Represent complex issues as a cause tree and prioritize actionable causes.
 
-## 7. Thiết kế dữ liệu sự kiện để dựng lại quy trình
+## 7. Designing Event Data to Reconstruct Workflows
 
-Đo đáng tin đòi hỏi **liên kết được sự kiện của cùng một công việc**, kể cả khi nó chạy qua nhiều công cụ. Một mô hình event tối thiểu gồm:
+Reliable measurement requires **correlating events belonging to the same job**, even as it spans multiple tools. A minimal event model includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `case_id` | Định danh ổn định của công việc đầu cuối |
-| `event_id` | Chống ghi trùng khi ingest sự kiện |
-| `occurred_at` | Thời điểm sự kiện thực sự xảy ra, kèm múi giờ |
-| `event_type` | Ví dụ `requested`, `assigned`, `started`, `waiting`, `rejected`, `retried`, `verified`, `completed` |
-| `stage` | Bước hiện tại: `approval`, `provision`, `connection_check`... |
-| `owner_group` | Nhóm chịu trách nhiệm tại thời điểm đó |
-| `state` | Trạng thái xử lý hiện hành, ví dụ `active`, `waiting`, `finished` |
-| `reason_code` | Lý do đợi/lỗi/từ chối được chuẩn hóa |
-| `attempt_id` | Phân biệt lần thực thi và lần thử lại |
-| `service_id`, `environment` | Phân nhóm theo workload và môi trường |
-| `correlation_id`, `source_system` | Liên kết ticket, pipeline, API và audit log |
+| `case_id` | Stable identifier of the end-to-end job |
+| `event_id` | Deduplicate events during ingestion |
+| `occurred_at` | Timestamp when the event actually happened, with time zone |
+| `event_type` | E.g., `requested`, `assigned`, `started`, `waiting`, `rejected`, `retried`, `verified`, `completed` |
+| `stage` | Current stage: `approval`, `provision`, `connection_check`, etc. |
+| `owner_group` | Group accountable at that point in time |
+| `state` | Current processing state, e.g., `active`, `waiting`, `finished` |
+| `reason_code` | Standardized reason for wait/error/rejection |
+| `attempt_id` | Distinguish execution attempts and retries |
+| `service_id`, `environment` | Segment by workload and environment |
+| `correlation_id`, `source_system` | Link tickets, pipelines, APIs, and audit logs |
 
-Ví dụ một sự kiện **minh họa**:
+**Illustrative** event example:
 
 ```json
 {
@@ -283,24 +283,24 @@ Ví dụ một sự kiện **minh họa**:
 }
 ```
 
-`case_id` và `correlation_id` phục vụ các mục đích khác nhau: một case có thể tạo nhiều API call/pipeline trace. Nếu chỉ dùng trace ID riêng cho từng request HTTP thì không thể tự dựng lại toàn bộ hành trình người dùng. Khi có nhiều sự kiện cùng thời điểm, cần thêm thứ tự đơn điệu hoặc quy tắc ưu tiên để tái lập timeline ổn định.
+`case_id` and `correlation_id` serve different purposes: one case can trigger multiple API calls/pipeline traces. Relying solely on per-HTTP-request trace IDs cannot reconstruct the full user journey. When multiple events share the same timestamp, add a monotonic sequence or tie-breaking rule to reliably reconstruct timelines.
 
-### 7.1. Trạng thái phải có ngữ nghĩa rõ
+### 7.1. States Must Have Clear Semantics
 
-Không gộp mọi trạng thái chưa xong thành `pending`. Nên tách:
+Do not collapse all unfinished states into `pending`. Separate them into:
 
-- `queued`: yêu cầu hợp lệ đã vào hàng đợi nhưng chưa có worker/người xử lý.
-- `blocked`: đang thiếu đầu vào hoặc phụ thuộc cần bên khác giải quyết.
-- `active`: đang có thao tác xử lý theo định nghĩa của từng hệ thống.
-- `awaiting_approval`: đang chờ quyết định kiểm soát.
-- `verifying`: kết quả sơ bộ có nhưng chưa xác minh đầu cuối.
-- `completed`, `rejected`, `cancelled`: trạng thái kết thúc, với tiêu chí khác nhau.
+- `queued`: valid request has entered the queue without an assigned worker/handler yet.
+- `blocked`: missing input or dependency needing resolution by another party.
+- `active`: actively being processed according to each system's definition.
+- `awaiting_approval`: waiting for a control decision.
+- `verifying`: preliminary output exists but end-to-end verification is incomplete.
+- `completed`, `rejected`, `cancelled`: terminal states, with distinct criteria.
 
-Mọi trạng thái có timestamp bắt đầu, và phải có sự kiện kết thúc hoặc quy tắc xử lý **khoảng đang mở** tại thời điểm báo cáo. Với công việc song song, có thể lưu trạng thái theo **nhánh** và tính thời gian theo đường găng, thay vì ép toàn bộ thành một chuỗi đơn giản.
+Every state has a start timestamp and must have an end event or a rule for handling **open intervals** at reporting time. For parallel work, store states per **branch** and compute duration along the critical path rather than forcing everything into one simple sequence.
 
-### 7.2. Ví dụ phân tích từ bản ghi chuyển trạng thái
+### 7.2. Example Analysis from State Transition Records
 
-Giả sử bảng `workflow_state_transitions` chứa **mỗi dòng là một lần bắt đầu trạng thái mới** với `case_id`, `stage`, `state`, `occurred_at`, `sequence_no`; trong mỗi case chỉ có một trạng thái hiệu lực tại một thời điểm. Truy vấn PostgreSQL sau cộng thời gian giữa hai lần chuyển:
+Suppose the table `workflow_state_transitions` stores **one row per start of a new state** with `case_id`, `stage`, `state`, `occurred_at`, `sequence_no`; within each case only one state is active at a time. The following PostgreSQL query sums durations between consecutive transitions:
 
 ```sql
 WITH intervals AS (
@@ -330,175 +330,175 @@ GROUP BY stage, state
 ORDER BY stage, state;
 ```
 
-Truy vấn này **không** tự giải quyết các case đang mở, event đến muộn, giao dịch song song, timestamp thiếu, lần retry không có trạng thái mới hoặc khoảng không có log. Các vấn đề đó phải xử lý trong pipeline dữ liệu hoặc quy tắc phân tích trước khi dùng kết quả cho quyết định. Tập trung kiểm tra tính đúng đắn của event log thay vì coi tổng phút là sự thật tuyệt đối.
+This query does **not** automatically handle open cases, late-arriving events, parallel branches, missing timestamps, retries without new states, or unlogged gaps. Those issues must be addressed in the data pipeline or analytical rules before using results for decisions. Focus on verifying event log accuracy rather than treating summed minutes as absolute truth.
 
-### 7.3. Quyền riêng tư và ranh giới quan sát
+### 7.3. Privacy and Observation Boundaries
 
-Ghi định danh nhóm và tài nguyên cần thiết cho đo lường; hạn chế dữ liệu cá nhân, nội dung mã nguồn, secrets và thông tin truy cập. Log không chứa token, mật khẩu, chuỗi kết nối có thông tin nhạy cảm hoặc payload người dùng. Chỉ nhóm có quyền mới xem được sự kiện theo case; báo cáo cho quản lý nên ưu tiên dữ liệu tổng hợp và tránh biến đo lường ma sát thành xếp hạng cá nhân.
+Record only the team and resource identifiers necessary for measurement; minimize personal data, source code contents, secrets, and access credentials. Logs must not contain tokens, passwords, sensitive connection strings, or user payloads. Only authorized groups should view case-level events; management reporting should prioritize aggregated data and avoid turning friction measurement into individual performance rankings.
 
-## 8. Chỉ số cốt lõi và cách đọc đúng
+## 8. Core Metrics and How to Read Them Correctly
 
-Để tìm nghẽn, cần nhìn một **tập chỉ số** theo từng loại công việc và nhóm người dùng:
+To locate bottlenecks, inspect a **set of metrics** segmented by job type and user group:
 
-| Chỉ số | Cách định nghĩa | Dùng để trả lời |
+| Metric | Definition | Answers |
 | --- | --- | --- |
-| Lead time đầu cuối | `completed_at - started_at` với case hoàn tất theo định nghĩa | Mất bao lâu để đạt kết quả người dùng? |
-| P50/P90 lead time | Trung vị và phân vị 90 của lead time trên cùng cohort | Người dùng điển hình và nhóm chịu chờ lâu trải nghiệm thế nào? |
-| Tổng waiting time / tỷ trọng chờ | Tổng các khoảng trạng thái chờ; `wait / lead` khi phân hoạch hợp lệ | Thời gian bị mất phần lớn ở bước nào? |
-| Handoff latency | Thời gian từ giao việc đến khi bên nhận bắt đầu | Bàn giao nào tạo hàng đợi? |
-| Số handoff/case | Đếm chuyển nhóm chịu trách nhiệm | Quy trình phụ thuộc bao nhiêu ranh giới? |
-| Tỷ lệ completion | Case thành công / tổng case bắt đầu hợp lệ theo cùng cửa sổ quan sát | Có bao nhiêu công việc thật sự xong? |
-| Tỷ lệ first-pass success | Case thành công không rework/retry theo định nghĩa / case đủ điều kiện | Bước nào thường phải làm lại? |
-| Retry/reopen rate | Case có retry/mở lại / case liên quan | Lỗi có bị che bởi trạng thái hoàn tất sớm? |
-| Thời gian từ lỗi đến phục hồi | Khi lỗi được phát hiện đến lúc công việc tiếp tục/kết thúc | Đội có khắc phục trở ngại hiệu quả không? |
-| Ticket hỗ trợ trên mỗi tác vụ | Ticket liên quan / case đầu cuối | Self-service thực sự có giảm nhu cầu trợ giúp không? |
+| End-to-end lead time | `completed_at - started_at` for cases completed per definition | How long does it take to reach the user outcome? |
+| P50/P90 lead time | Median and 90th percentile lead time for the same cohort | What do typical users and long-wait users experience? |
+| Total waiting time / wait share | Sum of wait state intervals; `wait / lead` when validly partitioned | At which step is most time lost? |
+| Handoff latency | Time from task assignment to when the receiver starts work | Which handoffs create queues? |
+| Handoffs per case | Count of responsible group transfers | How many boundaries does the workflow cross? |
+| Completion rate | Successful cases / total valid started cases in the same observation window | How many jobs actually finish? |
+| First-pass success rate | Cases succeeding without rework/retry per definition / eligible cases | Which steps routinely require rework? |
+| Retry / reopen rate | Cases with retries/reopens / relevant cases | Are failures hidden by premature completion statuses? |
+| Time from failure to recovery | From when failure is detected until work resumes or ends | Do teams resolve obstacles effectively? |
+| Support tickets per task | Related tickets / end-to-end cases | Does self-service genuinely reduce help requests? |
 
-### 8.1. Tránh các lỗi thống kê phổ biến
+### 8.1. Avoiding Common Statistical Pitfalls
 
-**Trung bình che giấu đuôi dài.** Nhiều yêu cầu hoàn tất trong 15 phút nhưng một số yêu cầu mất nhiều ngày. Báo cáo thêm P50, P90, tỷ lệ quá ngưỡng và biểu đồ phân phối. Tính phân vị trên **mỗi case** trước khi tổng hợp; không cộng P90 của từng bước để suy ra P90 của toàn hành trình.
+**Averages hide long tails.** Many requests finish in 15 minutes while a few take days. Also report P50, P90, threshold breach rates, and distribution charts. Compute percentiles **per case** before aggregating; do not sum step-level P90s to derive end-to-end P90.
 
-**Cohort phải tương đồng.** So sánh công việc staging với staging, loại workload tương tự và chính sách tương đương. Nếu tuần này có nhiều đợt di chuyển dữ liệu phức tạp hơn, lead time tổng thể có thể tăng dù từng loại quy trình đã cải thiện.
+**Cohorts must be comparable.** Compare staging work with staging work, similar workload types, and equivalent policies. If this week had more complex data migrations, overall lead time may rise even if every individual workflow improved.
 
-**Cẩn thận với công việc chưa xong.** Chỉ lấy case đã hoàn tất khiến mẫu có thiên lệch về các tác vụ nhanh. Cần báo cáo riêng tuổi của backlog, số case còn mở, thời gian bị chặn và phương pháp xử lý case bị kiểm duyệt (*censored*). Với tập so sánh trước/sau, định nghĩa cửa sổ quan sát và tiêu chí kết thúc nhất quán.
+**Be careful with unfinished work.** Sampling only completed cases biases results toward fast tasks. Separately report backlog age, open case counts, blocked time, and how *censored* cases are handled. For before/after comparisons, keep the observation window and completion criteria consistent.
 
-**Đừng khuyến khích đóng ticket sớm.** Nếu đội được thưởng theo thời gian đóng ticket, hệ thống có thể ghi “completed” trong khi developer chưa thử được kết nối. Đo thêm kết quả xác minh của người dùng và tỷ lệ reopen.
+**Do not incentivize premature ticket closure.** If teams are rewarded for ticket closure time, systems may mark "completed" before the developer has tested connectivity. Also measure user verification outcomes and reopen rates.
 
-### 8.2. Hàng đợi, throughput và giới hạn năng lực
+### 8.2. Queues, Throughput, and Capacity Limits
 
-Trong hệ thống tương đối ổn định, **Little’s Law** cho thấy quan hệ xấp xỉ:
+In a relatively stable system, **Little's Law** gives the approximate relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang nằm trong hệ thống, `λ` là tốc độ hoàn thành trung bình và `W` là thời gian trung bình một công việc ở trong hệ thống, với cùng ranh giới đo và các giả định ổn định tương ứng. Nếu lượng việc vào đều nhưng backlog tồn tăng, cần kiểm tra năng lực xử lý, cơ chế ưu tiên và các bước chờ; không thể chỉ tăng số đầu mối nhận ticket mà khẳng định throughput sẽ tốt hơn.
+Where `L` is the average number of work items in the system, `λ` is the average completion rate, and `W` is the average time an item spends in the system, under the same measurement boundaries and stability assumptions. If incoming work stays steady while backlog grows, examine processing capacity, prioritization mechanisms, and wait steps; simply adding more ticket intake channels does not guarantee higher throughput.
 
-Lưu ý quan hệ này không tìm được nguyên nhân gốc, không áp dụng trực tiếp cho mẫu quá ngắn hoặc hệ thống thay đổi mạnh, và không thay thế phân tích biến thiên cùng điều kiện an toàn của từng tác vụ.
+Note that this relationship does not identify root causes, does not apply directly to very short samples or rapidly changing systems, and does not replace variance analysis and per-task safety checks.
 
-## 9. Tìm nút thắt từ dữ liệu, không chỉ từ sơ đồ
+## 9. Finding Bottlenecks from Data, Not Just Diagrams
 
-Một **bottleneck** là bước hoặc tài nguyên giới hạn dòng công việc trong phạm vi đang xét. Nó có thể là năng lực xử lý, chính sách duyệt, chất lượng thông tin hoặc phụ thuộc kỹ thuật. Đừng mặc định bước mất nhiều thời gian nhất luôn là nút thắt gây ảnh hưởng tổng thể, vì có các nhánh chạy song song và công việc khác nhau có thể chịu các đường găng khác nhau.
+A **bottleneck** is a step or resource limiting workflow throughput within the scope under consideration. It can be processing capacity, approval policy, input quality, or technical dependencies. Do not assume the longest-duration step is always the overall bottleneck, because parallel branches exist and different jobs can hit different critical paths.
 
-### 9.1. Quy trình phân tích có thể lặp lại
+### 9.1. A Repeatable Analysis Workflow
 
-1. **Chọn cohort:** ví dụ “yêu cầu database staging qua cả portal và ticket trong bốn tuần gần đây”.
-2. **Dựng timeline từng case:** ghép sự kiện, xác định lỗi thiếu dữ liệu và loại bỏ bản ghi trùng.
-3. **Phân đoạn:** tách theo loại yêu cầu, nhóm người dùng, môi trường, độ phức tạp và trường hợp ngoại lệ.
-4. **Tổng hợp:** tính lead time P50/P90, thời gian chờ theo bước, số handoff, retry và tỷ lệ bỏ dở.
-5. **Đối chiếu bằng quan sát:** đọc các case đuôi dài, phỏng vấn người làm và người nhận bàn giao để tìm vì sao.
-6. **Xác định giả thuyết:** nêu cơ chế gây nghẽn có thể kiểm chứng; tránh phát biểu “do đội A chậm” khi chưa có dữ liệu.
-7. **Chọn một thay đổi nhỏ:** cải tiến hướng dẫn, hợp đồng dữ liệu, hàng đợi, tự động hóa hoặc hiển thị trạng thái; đo lại toàn bộ kết quả và các guardrail.
+1. **Select cohort:** e.g., "staging database requests across both portal and tickets in the last four weeks."
+2. **Reconstruct per-case timelines:** stitch events, flag missing data, and deduplicate records.
+3. **Segment:** split by request type, user group, environment, complexity, and exceptions.
+4. **Aggregate:** compute P50/P90 lead time, wait time per step, handoff counts, retries, and abandonment rates.
+5. **Cross-check with observation:** read long-tail cases, interview doers and handoff receivers to learn why.
+6. **Formulate hypotheses:** state a testable bottleneck mechanism; avoid claiming "Team A is slow" without data.
+7. **Pick one small change:** improve guidance, data contracts, queues, automation, or status visibility; re-measure full outcomes and guardrails.
 
-### 9.2. Mẫu ghi nhận cơ hội cải tiến
+### 9.2. Improvement Opportunity Template
 
-| Trường | Minh họa |
+| Field | Illustration |
 | --- | --- |
-| Công việc | Tạo database staging cho service đã đăng ký |
-| Quan sát | Ở nhiều case, chờ người duyệt lâu hơn thời gian cấp phát |
-| Bằng chứng cần có | Phân phối thời gian `assigned → decision`, tỷ lệ đủ điều kiện policy chuẩn, reason code |
-| Giả thuyết | Với yêu cầu quota thấp của đội đủ quyền, có thể quyết định tự động dựa trên policy |
-| Can thiệp thử nghiệm | Self-service API áp quyền và quota tiêu chuẩn, ghi audit; ngoại lệ tiếp tục duyệt |
-| Kết quả kỳ vọng | Giảm lead time và lượt bàn giao cho cohort đủ điều kiện |
-| Điều kiện an toàn | Không tăng lỗi cấp sai quyền, vượt quota hoặc tài nguyên không có owner |
-| Cách kiểm chứng | So sánh cùng cohort trước/sau hoặc triển khai thử có nhóm đối chứng thích hợp |
+| Job | Create staging database for a registered service |
+| Observation | In many cases, waiting for an approver takes longer than provisioning |
+| Evidence needed | Distribution of `assigned → decision` duration, share eligible under standard policy, reason codes |
+| Hypothesis | For low-quota requests from authorized teams, decisions can be automated via policy |
+| Pilot intervention | Self-service API enforcing standard permissions and quotas, recording audit; exceptions still reviewed |
+| Expected outcome | Reduced lead time and handoffs for the eligible cohort |
+| Guardrails | No increase in misgranted permissions, quota overruns, or ownerless resources |
+| Verification method | Compare same cohort before/after or pilot with an appropriate comparison group |
 
-Cơ hội cải tiến có thể chỉ là **hiển thị trạng thái** và gợi ý khắc phục ngay nơi người dùng đang làm. Ngay cả khi chưa thể rút ngắn thời gian chạy một job, việc loại bỏ trạng thái mơ hồ có thể giảm số lần nhắn hỏi, retry vô ích và tăng mức tin tưởng vào nền tảng.
+An improvement opportunity may simply be **surfacing status** and remediation hints right where users work. Even before a job's runtime can be shortened, removing status ambiguity can reduce status-check messages, futile retries, and increase trust in the platform.
 
-## 10. Đưa phát hiện vào thiết kế IDP
+## 10. Translating Findings into IDP Design
 
-Sau khi có bằng chứng, ánh xạ điểm nghẽn vào năng lực nền tảng, nhưng giữ nguyên **kết quả đầu cuối** làm tiêu chí nghiệm thu:
+Once evidence is gathered, map bottlenecks to platform capabilities while keeping the **end-to-end outcome** as the acceptance criterion:
 
-| Phát hiện từ quy trình hiện tại | Hướng sản phẩm có thể thử | Điều cần đo sau thay đổi |
+| Current-Workflow Finding | Product Direction to Test | What to Measure Post-Change |
 | --- | --- | --- |
-| Mất thời gian tìm owner và chuẩn tạo dịch vụ | Service catalog, metadata owner và hướng dẫn theo workload | Thời gian tìm thông tin, số lần hỏi sai nhóm, độ chính xác owner |
-| Khởi tạo bằng copy/paste gây lỗi cấu hình | Software template được version hóa, kiểm tra ngay từ đầu | Tỷ lệ first-pass success, lỗi cấu hình, thời gian đến deploy đầu tiên |
-| Yêu cầu cấp tài nguyên phụ thuộc ticket thủ công | Self-service API cho loại yêu cầu chuẩn, quota và quyền được kiểm tra tự động | Lead time, tỷ lệ thành công, ticket/100 tác vụ, vi phạm policy |
-| Pipeline khác nhau giữa các đội và khó debug | Golden path CI/CD, thông báo lỗi có ngữ cảnh, đường quay lui | Thời gian đến triển khai được xác minh, tỷ lệ retry và phục hồi lỗi |
-| Chờ duyệt không biết tiến độ | Workflow status, điều kiện duyệt minh bạch, owner và thông báo | Handoff latency, số lượt hỏi hỗ trợ, tuổi yêu cầu tồn |
-| Policy kiểm tra muộn khiến phải sửa lại nhiều | Policy as code, kiểm tra sớm trong template/pipeline | Lỗi phát hiện ở từng giai đoạn, thời gian rework, kết quả kiểm toán |
-| Resource báo sẵn sàng nhưng không dùng được | Kiểm tra hợp đồng đầu ra, secret reference và health verification | Tỷ lệ xác minh kết nối, reopen, lỗi vận hành sau cấp phát |
+| Time lost finding owners and service creation standards | Service catalog, owner metadata, and workload guidance | Time to find info, wrong-team inquiries, owner accuracy |
+| Copy/paste initialization causes config errors | Versioned software templates with upfront validation | First-pass success rate, config errors, time to first deploy |
+| Resource requests rely on manual tickets | Self-service API for standard requests with automated quota and permission checks | Lead time, success rate, tickets per 100 tasks, policy violations |
+| Divergent team pipelines hard to debug | CI/CD golden path, contextual errors, rollback path | Time to verified deploy, retry and error recovery rates |
+| Approval waits lack progress visibility | Workflow status, transparent criteria, owner, and notifications | Handoff latency, support inquiries, open request age |
+| Late policy checks cause heavy rework | Policy as code, early checks in templates/pipelines | Errors caught per stage, rework time, audit results |
+| Resource says ready but is unusable | Output contract checks, secret references, and health verification | Connection verification rate, reopens, post-provisioning operational errors |
 
-Golden path nên bao phủ **cả chuỗi hành động được dùng thường xuyên** từ lúc người dùng nảy sinh nhu cầu đến kết quả có thể xác minh. Người dùng nâng cao có thể gọi API/CLI; người mới có thể khám phá qua portal. Chọn kênh phù hợp với công việc, thay vì dùng số lượng màn hình như thước đo thành công.
+A golden path should cover **the full sequence of frequently executed actions** from when a user need arises to a verifiable outcome. Advanced users can invoke APIs/CLIs; newcomers can discover via the portal. Choose channels suited to the job rather than using screen count as a success measure.
 
-### 10.1. Self-service vẫn phải có guardrail
+### 10.1. Self-Service Still Requires Guardrails
 
-Một yêu cầu tự phục vụ tốt có thể được xử lý theo các nhánh:
+A well-designed self-service request can branch as follows:
 
 ```mermaid
 flowchart TD
-    A[Developer gửi yêu cầu qua portal / CLI / API] --> B[Kiểm tra dữ liệu và danh tính]
-    B --> C{Hợp lệ và trong policy chuẩn?}
-    C -->|Không hợp lệ| D[Trả lỗi có hướng sửa]
-    C -->|Cần ngoại lệ| E[Luồng phê duyệt có owner và trạng thái]
-    C -->|Có| F[Cấp phát có theo dõi trạng thái]
-    E -->|Được duyệt| F
-    E -->|Bị từ chối| G[Trả lý do và hướng xử lý]
-    F --> H[Kiểm tra tài nguyên, quyền và metadata]
-    H --> I{Kết quả đạt yêu cầu?}
-    I -->|Có| J[Hoàn tất, cung cấp hướng dẫn vận hành]
-    I -->|Chưa| K[Thông báo lỗi, retry an toàn hoặc rollback]
+    A[Developer submits request via portal / CLI / API] --> B[Validate data and identity]
+    B --> C{Valid and within standard policy?}
+    C -->|Invalid| D[Return error with remediation guidance]
+    C -->|Needs exception| E[Approval flow with owner and status]
+    C -->|Yes| F[Provision with status tracking]
+    E -->|Approved| F
+    E -->|Denied| G[Return reason and next steps]
+    F --> H[Verify resource, permissions, and metadata]
+    H --> I{Outcome meets requirements?}
+    I -->|Yes| J[Complete and provide operational guidance]
+    I -->|No| K[Notify error, safe retry, or rollback]
 ```
 
-Luồng tự động cần có giới hạn quyền, quota, idempotency, audit log, trạng thái lỗi, cơ chế khôi phục và xử lý trường hợp không rõ kết quả. Loại bỏ một bước duyệt chỉ hợp lý khi **các điều kiện được bảo đảm bằng kiểm soát phù hợp**; không được lấy tốc độ làm lý do bỏ rào chắn an toàn.
+Automated flows need permission boundaries, quotas, idempotency, audit logs, error states, recovery mechanisms, and handling for uncertain outcomes. Removing an approval step is justified only when **conditions are guaranteed by appropriate controls**; never use speed as an excuse to drop safety guardrails.
 
-## 11. Đo tác động sau can thiệp và tránh tối ưu cục bộ
+## 11. Measuring Post-Intervention Impact and Avoiding Local Optimization
 
-Một thử nghiệm cải tiến nên có **baseline**, nhóm đủ điều kiện, thay đổi dự kiến, tiêu chí thành công, chỉ số bảo vệ và thời gian quan sát. Ví dụ:
+An improvement experiment should specify a **baseline**, eligible cohort, planned change, success criteria, guardrail metrics, and observation window. Example:
 
-| Mục | Ví dụ thử nghiệm |
+| Item | Experiment Example |
 | --- | --- |
-| Nhóm mục tiêu | Developer cấp database staging trong quota chuẩn |
-| Phạm vi thay đổi | Tự động xử lý yêu cầu chuẩn, cho phép xem trạng thái và cách khắc phục lỗi |
-| Chỉ số chính | P50/P90 thời gian từ bắt đầu yêu cầu đến kiểm chứng kết nối thành công |
-| Chỉ số phụ | Số handoff, tỷ lệ yêu cầu phải bổ sung thông tin, số ticket hỗ trợ trên mỗi case |
-| Guardrail | Tỷ lệ cấp sai quyền, vượt quota, orphan resource, lỗi provisioning và reopen |
-| Cần phân tích riêng | Yêu cầu ngoại lệ, đội mới tham gia, thay đổi lớn về workload hoặc policy |
+| Target segment | Developers provisioning staging databases within standard quota |
+| Change scope | Automate standard requests, expose status and error remediation steps |
+| Primary metric | P50/P90 time from request start to verified connection |
+| Secondary metrics | Handoff count, rate of requests needing extra info, support tickets per case |
+| Guardrails | Misgranted permission rate, quota overruns, orphaned resources, provisioning failures, and reopens |
+| Separate analysis | Exception requests, newly onboarded teams, major workload or policy shifts |
 
-**Đo toàn hành trình**, không chỉ tốc độ phản hồi của self-service API. API có thể trả `202 Accepted` sau vài mili giây nhưng việc cấp phát vẫn chờ lâu và developer chưa có kết nối dùng được. Chỉ số thời gian phản hồi API là một metric kỹ thuật riêng; chỉ số trải nghiệm người dùng cần kéo dài đến kết quả đã xác minh.
+**Measure the entire journey**, not just self-service API response latency. An API can return `202 Accepted` in milliseconds while provisioning still waits a long time and the developer lacks usable connectivity. API response latency is a separate technical metric; the user experience metric must extend to the verified outcome.
 
-Khi một bước tự động được làm nhanh hơn, kiểm tra xem hàng đợi có chỉ **dịch chuyển** sang bước sau: nhiều yêu cầu cùng vào có thể khiến IAM, DB quota hoặc nhóm SRE trở thành nút thắt mới. Cũng phải xét cả những case thất bại và bỏ dở; chỉ đo các case hoàn tất thành công sẽ thổi phồng kết quả.
+When an automated step becomes faster, check whether the queue simply **shifted** downstream: higher request volume might turn IAM, DB quotas, or the SRE team into the new bottleneck. Also account for failed and abandoned cases; measuring only completed successes inflates results.
 
-### 11.1. Phân biệt hiệu quả và trách nhiệm vận hành
+### 11.1. Distinguishing Efficiency from Operational Accountability
 
-Một can thiệp tốt giúp developer tự chủ hơn **đồng thời** làm giảm hỗ trợ lặp lại và giữ mức độ tin cậy. Nếu số ticket chuyển từ platform team sang security team, tổng chi phí hỗ trợ có thể không giảm. Nếu provision nhanh nhưng resource không có owner hoặc không được thu hồi, chi phí và rủi ro có thể tăng. Vì thế đo thêm hỗ trợ giữa các đội, độ đầy đủ metadata, kết quả policy và vòng đời tài nguyên.
+A good intervention increases developer autonomy **while** reducing repetitive support and preserving reliability. If tickets shift from the platform team to the security team, total support cost may not drop. If provisioning is fast yet resources lack owners or revocation, cost and risk may climb. Therefore, also measure cross-team support load, metadata completeness, policy results, and resource lifecycles.
 
-Không dùng các phép đo này để xếp hạng cá nhân theo số ticket hay thời gian xử lý. Mục đích của IDP là tìm vấn đề của **hệ thống công việc**, điều kiện bàn giao và trải nghiệm sử dụng để cải thiện sản phẩm.
+Do not use these measurements to rank individuals by ticket count or handling time. The purpose of an IDP is to diagnose issues in the **work system**, handoff conditions, and user experience to improve the product.
 
-## 12. Bài tập thực hành: khảo sát một hành trình trước khi thiết kế golden path
+## 12. Practice Exercise: Investigating a Journey Before Designing a Golden Path
 
-**Tình huống:** một đội muốn giảm thời gian “tạo dịch vụ HTTP mới có pipeline triển khai staging và dashboard”. Hiện quy trình đi qua repository template, CI, yêu cầu quyền deploy, cấu hình môi trường và liên kết quan sát.
+**Scenario:** a team wants to reduce the time to "create a new HTTP service with a staging deployment pipeline and dashboard." Currently the process spans a repository template, CI, deploy permission requests, environment configuration, and observability linking.
 
-Thực hiện theo các bước sau:
+Follow these steps:
 
-1. **Định nghĩa case và kết quả:** từ khi developer bắt đầu khởi tạo đến khi service triển khai staging thành công, có owner và xem được log/metrics.
-2. **Lấy mẫu:** chọn một số hành trình gần đây từ các đội và mức kinh nghiệm khác nhau; có cả trường hợp lỗi hoặc chuyển sang cách làm thủ công.
-3. **Vẽ hiện trạng:** liệt kê các bước, hệ thống, owner, đầu vào, mốc thời gian, handoff và nhánh làm lại; ghi rõ chỗ thiếu dữ liệu.
-4. **Lập bảng timeline:** với từng case, tính lead time, các khoảng active/waiting, số lần chuyển nhóm, retry và thời điểm hoàn tất được xác minh.
-5. **Chọn hai điểm nghi ngờ:** ví dụ chờ quyền triển khai và tài liệu cấu hình sai; tìm bằng chứng xác nhận hoặc bác bỏ.
-6. **Đề xuất một phép thử:** có thể là template mới kiểm tra owner từ đầu hoặc tự động cấp quyền staging trong policy chuẩn; nêu tác động mong đợi và guardrail.
-7. **Định nghĩa cách đánh giá:** P50/P90 end-to-end lead time, tỷ lệ thành công lần đầu, số lượt hỗ trợ và tỷ lệ lỗi policy/quyền sau thay đổi.
+1. **Define case and outcome:** from when a developer starts initialization to when the service deploys to staging successfully, has an owner, and exposes logs/metrics.
+2. **Sample:** pick several recent journeys from different teams and experience levels; include failure cases or manual fallbacks.
+3. **Map current state:** list steps, systems, owners, inputs, timestamps, handoffs, and rework loops; note missing data.
+4. **Build timeline table:** for each case, compute lead time, active/waiting intervals, team transfer counts, retries, and verified completion time.
+5. **Pick two suspected points:** e.g., waiting on deploy permissions and wrong configuration docs; gather evidence to confirm or refute.
+6. **Propose an experiment:** e.g., a new template checking owner upfront or automated staging permissions within standard policy; state expected impact and guardrails.
+7. **Define evaluation:** P50/P90 end-to-end lead time, first-pass success rate, support requests, and policy/permission error rate post-change.
 
-### Mẫu bảng kết quả có thể dùng ngay
+### Ready-to-Use Results Table Template
 
-| Case | Cohort | Lead time | Chờ lớn nhất | Handoff | Lỗi/làm lại | Kết quả cuối | Độ tin cậy dữ liệu |
+| Case | Cohort | Lead Time | Largest Wait | Handoffs | Errors / Rework | Final Outcome | Data Confidence |
 | --- | --- | --- | --- | ---: | --- | --- | --- |
-| A | Developer mới, staging | 8 giờ | Đợi quyền deploy | 4 | Thiếu owner | Thành công có xác minh | Trung bình: thiếu timestamp bắt đầu duyệt |
-| B | Developer quen việc, staging | 2 giờ | Đợi runner | 2 | Không | Thành công có xác minh | Cao: có pipeline và ticket log |
-| C | Developer mới, staging | Chưa hoàn tất | Đợi phản hồi ticket | 3 | Cấu hình mẫu lỗi | Đang mở | Trung bình: chỉ có lời kể về bước đầu |
+| A | New developer, staging | 8 hours | Deploy permission wait | 4 | Missing owner | Verified success | Medium: missing review start timestamp |
+| B | Experienced developer, staging | 2 hours | Runner wait | 2 | None | Verified success | High: pipeline and ticket logs available |
+| C | New developer, staging | Unfinished | Ticket reply wait | 3 | Template config error | Open | Medium: only verbal account for initial steps |
 
-Các số trong bảng là **dữ liệu minh họa**, không phải baseline của một công ty. Không tính lead time trung bình của ba case như thể C đã hoàn tất; case C phải được biểu diễn là công việc đang mở và phân tích thời gian tồn riêng.
+Numbers in the table are **illustrative data**, not a real company baseline. Do not average lead time across the three cases as though C had finished; case C must be represented as open work with its age analyzed separately.
 
-## 13. Checklist kết quả của vòng phân tích hiện trạng
+## 13. Current-State Analysis Output Checklist
 
-Một vòng khảo sát đủ để ra quyết định nên có:
+A discovery round ready for decision-making should include:
 
-- [ ] Một hoặc vài **JTBD rõ ràng**; điểm bắt đầu/kết thúc gắn với kết quả developer cần đạt.
-- [ ] Bản đồ quy trình **quan sát được**, bao gồm kênh thủ công, ngoại lệ và các nhánh chạy song song.
-- [ ] Bảng sự kiện có `case_id`, timestamp, trạng thái, owner, lý do chờ/lỗi, có đánh dấu dữ liệu thiếu.
-- [ ] Thống kê **lead time, thời gian chờ, handoff, retry/rework và completion** theo những nhóm công việc tương đồng.
-- [ ] Những case chờ lâu hoặc thất bại đã được xem lại bằng log và trao đổi với người liên quan.
-- [ ] Mỗi nút thắt có **bằng chứng, giả thuyết nguyên nhân và mức độ tin cậy**.
-- [ ] Danh sách cơ hội cải tiến có **tác động dự kiến, độ phủ, phụ thuộc, chi phí và guardrail**.
-- [ ] Kế hoạch đo trước/sau thay đổi trên **toàn hành trình**, bao gồm cả case thất bại và còn mở.
+- [ ] One or more **clear JTBDs**; start/end points tied to the outcome developers need.
+- [ ] An **observed process map**, including manual channels, exceptions, and parallel branches.
+- [ ] An event table with `case_id`, timestamps, states, owners, wait/error reasons, and missing data flagged.
+- [ ] Statistics for **lead time, wait time, handoffs, retries/rework, and completion** across comparable job cohorts.
+- [ ] Long-wait or failed cases reviewed with logs and conversations with involved people.
+- [ ] Each bottleneck backed by **evidence, root-cause hypotheses, and confidence level**.
+- [ ] Prioritized improvement opportunities with **expected impact, reach, dependencies, costs, and guardrails**.
+- [ ] A before/after measurement plan across the **entire journey**, including failed and open cases.
 
-Đối với **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, phân tích thời gian chờ, bước bàn giao và điểm gây lỗi là cầu nối từ nhu cầu developer sang quyết định thiết kế **service catalog, template, self-service API, chính sách bảo vệ và golden path**. Khi đo từ nhu cầu thực đến kết quả đã xác minh, đội platform mới phân biệt được bước nào thực sự gây ma sát, cải tiến nào tạo giá trị và liệu năng suất có tăng mà vẫn giữ trách nhiệm vận hành hay không.
+For **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, analyzing wait times, handoffs, and failure points bridges developer needs to design decisions for the **service catalog, templates, self-service APIs, guardrails, and golden paths**. Only by measuring from genuine need to verified outcome can the platform team distinguish which steps truly cause friction, which improvements create value, and whether productivity rises while preserving operational accountability.

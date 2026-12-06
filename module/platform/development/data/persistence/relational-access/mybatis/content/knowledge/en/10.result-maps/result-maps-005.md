@@ -1,34 +1,34 @@
-# Tổ chức resultMap theo đối tượng và mục đích đọc
+# Organizing resultMap by Target Object and Read Purpose
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Một bảng có thể phục vụ nhiều nhu cầu đọc: danh sách ngắn, màn hình chi tiết, dữ liệu lựa chọn hoặc báo cáo tổng hợp. Nếu mọi truy vấn đều dùng chung một đối tượng lớn và một resultMap duy nhất, hợp đồng dữ liệu dễ trở nên khó hiểu: trường nào đã được đọc, trường nào tùy chọn và trường nào chỉ đang bị bỏ trống?
+In MYBATIS, the application writes SQL explicitly and declares how to map parameters and results back to Java. One table can serve multiple read needs: a short list, a detail screen, dropdown options, or an aggregate report. If every query shares a single large object and a single resultMap, the data contract becomes unclear: which fields were actually read, which are optional, and which were simply left blank?
 
-Bài học thuộc chương **resultMap**, tập trung vào cách tổ chức ánh xạ theo đối tượng đích và mục đích đọc. Cách tổ chức này hỗ trợ Mapper, SqlSession, truy vấn động, kiểm thử và tối ưu SQL, đồng thời giữ hợp đồng dữ liệu rõ ràng khi tích hợp vào ứng dụng Spring Boot.
+This lesson belongs to the **resultMap** chapter and focuses on organizing mappings by target object and read purpose. This organization supports Mapper, SqlSession, dynamic queries, testing, and SQL optimization while keeping data contracts clear when integrating into Java or Spring Boot applications.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn DTO và resultMap phù hợp với từng hình dạng kết quả.
-- Chia sẻ một resultMap khi nhiều truy vấn có cùng hợp đồng đọc.
-- Tách resultMap khi các truy vấn có nhu cầu hoặc cấu trúc khác nhau.
-- Tái sử dụng ánh xạ đối tượng con bằng `association`, `columnPrefix`.
-- Dùng `extends` có chủ đích và hiểu giới hạn của việc kế thừa cấu hình.
-- Đặt tên, namespace và phạm vi chia sẻ để Mapper dễ lần theo.
+- Choose a DTO and resultMap tailored to each result shape.
+- Share one resultMap when multiple queries have the same read contract.
+- Separate resultMaps when queries have different needs or structures.
+- Reuse child object mappings using `association` and `columnPrefix`.
+- Use `extends` intentionally and understand the limits of configuration inheritance.
+- Name and organize namespaces and sharing scopes so Mappers are easy to trace.
 
-## 2. Bắt đầu từ câu hỏi của phía đọc
+## 2. Starting from the read-side questions
 
-Giả sử hệ thống quản lý sản phẩm có những nhu cầu sau:
+Suppose a product management system has the following needs:
 
-| Mục đích đọc | Dữ liệu cần | Hình dạng Java phù hợp |
+| Read purpose | Data needed | Suitable Java shape |
 | --- | --- | --- |
-| Danh sách sản phẩm | id, SKU, tên, giá | `ProductCardView` |
-| Chi tiết sản phẩm | Các thông tin danh sách, mô tả, danh mục | `ProductDetailsView` |
-| Ô chọn sản phẩm | id, tên | `ProductOptionView` |
-| Thống kê theo danh mục | danh mục, số sản phẩm, giá trung bình | `CategoryProductStats` |
+| Product list | id, SKU, name, price | `ProductCardView` |
+| Product details | List fields, description, category | `ProductDetailsView` |
+| Product selector | id, name | `ProductOptionView` |
+| Category statistics | category, product count, average price | `CategoryProductStats` |
 
-Tất cả có thể liên quan đến cùng bảng `product`, nhưng không nhất thiết có cùng hợp đồng ánh xạ.
+All of these may involve the same `product` table, yet they do not necessarily share the same mapping contract.
 
-Một cách làm dễ gây nhầm lẫn là tạo:
+A confusing approach is creating:
 
 ```text
 Product
@@ -45,40 +45,40 @@ Product
     ...
 ```
 
-rồi để mỗi câu `SELECT` điền một phần khác nhau. Phía gọi nhìn một trường `null` sẽ khó biết đó là dữ liệu không có, quan hệ không tồn tại hay truy vấn chưa lấy trường đó.
+and letting each `SELECT` populate a different subset. Seeing a `null` field, the caller can hardly tell whether the data does not exist, the relationship is absent, or the query never fetched that field.
 
-Thay vào đó, hãy xác định đối tượng đọc có ý nghĩa cho từng hợp đồng dữ liệu. Không cần một DTO cho mọi câu SQL riêng lẻ; cần một kiểu đủ rõ cho mỗi hình dạng và mục đích đọc thực sự khác nhau.
+Instead, define a meaningful read object for each data contract. You do not need a separate DTO for every single SQL statement; you need a clear type for each genuinely distinct result shape and read purpose.
 
-## 3. Ba thứ nên thống nhất với nhau
+## 3. Three things that should align
 
-Một ánh xạ dễ bảo trì có ba phía khớp nhau:
+A maintainable mapping aligns three aspects:
 
 ```text
-Nhu cầu đọc
+Read requirement
      |
      v
-DTO đích và resultMap
+Target DTO and resultMap
      |
      v
-Danh sách cột, alias và số dòng của SQL
+SQL column list, aliases, and row cardinality
 ```
 
-Ví dụ với danh sách sản phẩm:
+For example, for a product list:
 
 ```text
-Màn hình cần id, SKU, tên, giá
+Screen needs id, SKU, name, price
     → ProductCardView
     → productCardMap
-    → SELECT đúng các cột tương ứng
+    → SELECT exact corresponding columns
 ```
 
-ResultMap không tự thu hẹp câu SQL. Nếu truy vấn vẫn dùng `SELECT *`, cơ sở dữ liệu vẫn trả dữ liệu theo phép chiếu đó dù resultMap chỉ gán bốn trường.
+A resultMap does not narrow the SQL statement by itself. If the query still uses `SELECT *`, the database still returns data according to that projection even if the resultMap assigns only four fields.
 
-Ngược lại, DTO có sáu trường không làm SQL tự trả đủ sáu cột. Người viết phải duy trì hợp đồng ở cả hai phía.
+Conversely, having six fields on a DTO does not make SQL automatically return all six columns. The author must maintain the contract on both sides.
 
-## 4. Ví dụ hoàn chỉnh: danh sách và chi tiết sản phẩm
+## 4. Complete example: product list and product details
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ```sql
 CREATE TABLE category (
@@ -98,9 +98,9 @@ CREATE TABLE product (
 );
 ```
 
-Danh sách không cần tải mô tả dài hoặc đối tượng danh mục. Chi tiết cần những dữ liệu này và thể hiện danh mục là một đối tượng có id, tên.
+The list view does not need to load long descriptions or category objects. The detail view needs that data and models the category as an object with id and name.
 
-### 4.2. DTO cho danh sách
+### 4.2. DTO for the list
 
 ```java
 package com.example.catalog.read;
@@ -147,7 +147,7 @@ public class ProductCardView {
 }
 ```
 
-### 4.3. DTO cho đối tượng danh mục
+### 4.3. DTO for the category object
 
 ```java
 package com.example.catalog.read;
@@ -174,7 +174,7 @@ public class CategoryView {
 }
 ```
 
-### 4.4. DTO cho chi tiết
+### 4.4. DTO for details
 
 ```java
 package com.example.catalog.read;
@@ -239,9 +239,9 @@ public class ProductDetailsView {
 }
 ```
 
-Hai DTO có một số thuộc tính trùng nhau nhưng đại diện cho hai hợp đồng đọc. Ví dụ dùng các lớp độc lập để người đọc không phải hiểu quan hệ kế thừa Java mới hiểu được hình dạng dữ liệu.
+The two DTOs share several properties but represent two distinct read contracts. The example uses independent classes so the reader does not have to trace Java inheritance hierarchies just to see the data shape.
 
-### 4.5. Mapper interface theo nhóm chức năng đọc
+### 4.5. Mapper interface grouped by read functionality
 
 ```java
 package com.example.catalog.read;
@@ -258,9 +258,9 @@ public interface ProductQueryMapper {
 }
 ```
 
-Tên phương thức thể hiện hình dạng và mục đích. `findCardsByStatus` không tạo kỳ vọng rằng mọi thông tin chi tiết đã được tải.
+Method names express shape and intent. `findCardsByStatus` creates no expectation that full product details have been loaded.
 
-### 4.6. XML với các resultMap tách rõ
+### 4.6. XML with clearly separated resultMaps
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -330,22 +330,22 @@ Tên phương thức thể hiện hình dạng và mục đích. `findCardsBySta
 </mapper>
 ```
 
-Các hợp đồng nhìn thấy được:
+Visible contracts:
 
-- `productCardMap` chỉ mô tả đối tượng danh sách.
-- `productDetailsMap` có các trường chi tiết và quan hệ danh mục.
-- `categoryViewMap` mô tả riêng một đối tượng danh mục.
-- `columnPrefix="category_"` nối các cột tương đối `id`, `name` thành `category_id`, `category_name` khi dùng trong truy vấn chi tiết.
-- `notNullColumn="id"` được dùng trong ngữ cảnh prefix để biểu diễn việc không có dòng danh mục tương ứng.
-- `autoMapping="false"` làm từng hợp đồng ánh xạ tường minh trong ví dụ.
+- `productCardMap` describes only the list object.
+- `productDetailsMap` contains the detail fields and the category relationship.
+- `categoryViewMap` independently describes a category object.
+- `columnPrefix="category_"` maps relative columns `id` and `name` to `category_id` and `category_name` in the detail query.
+- `notNullColumn="id"` is evaluated in the prefix context to represent the absence of a matching category row.
+- `autoMapping="false"` makes each mapping contract explicit in this example.
 
-Hai truy vấn không phải lấy cùng số cột chỉ vì cùng đọc bảng `product`.
+The two queries do not have to select the same number of columns simply because they both read the `product` table.
 
-## 5. Khi nào dùng chung một resultMap?
+## 5. When to share one resultMap?
 
-Dùng chung hợp lý khi các truy vấn trả cùng một hình dạng đối tượng với cùng ý nghĩa dữ liệu.
+Sharing makes sense when queries return the same object shape with the same data semantics.
 
-Ví dụ:
+For example:
 
 ```java
 List<ProductCardView> findCardsByStatus(String status);
@@ -353,9 +353,9 @@ List<ProductCardView> findCardsByCategory(Long categoryId);
 List<ProductCardView> findCardsByIds(List<Long> ids);
 ```
 
-Các truy vấn khác điều kiện lọc nhưng đều trả id, SKU, tên, giá theo cùng quy tắc. Chúng có thể cùng tham chiếu `productCardMap`, nếu SQL trả các nhãn tương ứng.
+These queries differ in filtering conditions, yet all return id, SKU, name, and price under the same rules. They can all reference `productCardMap` as long as their SQL returns the matching labels.
 
-Không cần nhân bản thành:
+There is no need to duplicate them into:
 
 ```text
 productCardByStatusMap
@@ -363,32 +363,32 @@ productCardByCategoryMap
 productCardByIdsMap
 ```
 
-chỉ vì tên phương thức khác nhau.
+simply because the method names differ.
 
-Những điểm cần giống nhau để chia sẻ:
+Aspects that should match in order to share:
 
-1. Kiểu đối tượng đích và các thuộc tính được cung cấp.
-2. Nhãn cột mà resultMap đọc.
-3. Ý nghĩa, kiểu dữ liệu và khả năng `NULL` của giá trị.
-4. Cách biểu diễn quan hệ và định danh đối tượng nếu có.
+1. Target object type and provided properties.
+2. Column labels read by the resultMap.
+3. Value semantics, data types, and `NULL` behavior.
+4. Relationship representation and object identity if applicable.
 
-Cùng tên thuộc tính chưa đủ. Một truy vấn trả giá niêm yết, truy vấn khác trả giá sau chiết khấu nhưng cả hai dùng nhãn `price` có thể đang che hai hợp đồng nghiệp vụ khác nhau.
+Matching property names alone are not enough. One query returning list price and another returning discounted price while both use the `price` label may be hiding two different business contracts.
 
-## 6. Khi nào nên tách resultMap?
+## 6. When should resultMaps be separated?
 
-### 6.1. Một hình dạng chỉ là tập con có mục đích riêng
+### 6.1. One shape is a purposeful subset
 
-Ô chọn sản phẩm chỉ cần `id`, `name`. Có thể dùng `ProductOptionView` và resultMap riêng thay vì trả `ProductDetailsView` với hàng loạt trường chưa đọc.
+A product dropdown only needs `id` and `name`. You can use `ProductOptionView` and a separate resultMap instead of returning `ProductDetailsView` with a host of unread fields.
 
-Điều này giúp phía gọi biết chính xác dữ liệu sẵn có và giảm nhu cầu tải các cột không dùng.
+This tells callers exactly what data is available and avoids loading unused columns.
 
-### 6.2. Một truy vấn có quan hệ, truy vấn khác không có
+### 6.2. One query includes relationships while another does not
 
-Danh sách ngắn không cần danh mục đầy đủ, tags hoặc ảnh. Màn hình chi tiết có thể cần các quan hệ đó. Tách map tránh làm người dùng của truy vấn danh sách phải đoán liệu các quan hệ đang chưa tải hay thật sự rỗng.
+A short list does not need full categories, tags, or images. A detail screen may need those relationships. Separating maps avoids forcing callers of the list query to guess whether relationships were omitted or genuinely empty.
 
-### 6.3. Dữ liệu tổng hợp khác dữ liệu một dòng bảng
+### 6.3. Aggregated data differs from single-table row data
 
-Một báo cáo có thể trả:
+A report might return:
 
 ```sql
 SELECT
@@ -404,19 +404,19 @@ GROUP BY
     c.category_name;
 ```
 
-Kết quả là thống kê theo danh mục. Nó phù hợp với `CategoryProductStats`, không phải một `ProductDetailsView` có thêm hai trường đếm và trung bình.
+The result represents per-category statistics. It fits `CategoryProductStats`, not a `ProductDetailsView` padded with count and average fields.
 
-Cần định nghĩa cả ý nghĩa `NULL` của `average_price` khi không có sản phẩm và kiểu Java phù hợp. ResultMap riêng giúp hợp đồng thống kê hiện rõ.
+Define the `NULL` semantics of `average_price` when a category has no products along with the proper Java type. A separate resultMap makes the statistics contract explicit.
 
-### 6.4. Cùng dữ liệu nguồn nhưng khác quy tắc nghiệp vụ
+### 6.4. Same source data but different business rules
 
-Một mô hình đọc nội bộ có thể được phép có những thông tin mà màn hình công khai không cần. Truy vấn và DTO nên thể hiện rõ phạm vi dữ liệu của use case. Chỉ bỏ qua vài trường khi serialize không thay thế cho việc chọn đúng dữ liệu ở lớp truy vấn khi có yêu cầu đó.
+An internal read model may include fields that a public screen does not need. Queries and DTOs should reflect the data scope of the use case. Simply omitting a few fields during serialization does not replace selecting the right data at the query layer when required.
 
-Không tách một resultMap chỉ để đổi tên nếu mọi ý nghĩa và cấu trúc vẫn giống nhau. Tách để công bố khác biệt thật, không để tăng số file.
+Do not split a resultMap just to rename it if all semantics and structures are identical. Split to announce real differences, not to multiply XML entries.
 
-## 7. Tái sử dụng bằng extends có chủ đích
+## 7. Intentional reuse with extends
 
-MyBatis hỗ trợ cho một resultMap kế thừa cấu hình ánh xạ của resultMap khác. Trong ví dụ, nếu bốn trường chung thực sự là một hợp đồng ổn định, có thể viết phương án thay thế:
+MyBatis allows one resultMap to inherit mapping definitions from another resultMap. In the example, if the four shared fields truly form a stable contract, an alternative can be written:
 
 ```xml
 <resultMap id="productDetailsMap"
@@ -432,36 +432,36 @@ MyBatis hỗ trợ cho một resultMap kế thừa cấu hình ánh xạ của r
 </resultMap>
 ```
 
-Đây là cách thay thế phần khai báo `productDetailsMap` trước đó, không khai báo trùng hai map có cùng id.
+This replaces the earlier `productDetailsMap` declaration; do not declare two maps with the same id.
 
-### 7.1. extends kế thừa cấu hình, không tạo kế thừa Java
+### 7.1. extends inherits configuration, not Java inheritance
 
-Các lớp `ProductCardView` và `ProductDetailsView` trong ví dụ vẫn có thể độc lập. `extends` của resultMap tái sử dụng các khai báo ánh xạ, không thay đổi định nghĩa lớp Java.
+`ProductCardView` and `ProductDetailsView` in the example can remain independent classes. ResultMap `extends` reuses mapping declarations; it does not modify Java class definitions.
 
-Kiểu đích của map con phải nhận được các thuộc tính kế thừa. Nếu map cha ánh xạ `sku`, `name`, `price`, lớp đích con cần có hợp đồng tương thích với những thuộc tính đó.
+The child map's target type must support the inherited properties. If the parent map maps `sku`, `name`, and `price`, the child target class must have a compatible contract for those properties.
 
-### 7.2. extends không kế thừa câu SQL
+### 7.2. extends does not inherit SQL statements
 
-Map con không tự thêm các cột của map cha vào `SELECT`. Truy vấn chi tiết vẫn phải trả đủ `product_id`, `product_sku`, `product_name`, `product_price` cùng các cột bổ sung.
+The child map does not automatically add the parent map's columns to `SELECT`. The detail query must still return `product_id`, `product_sku`, `product_name`, `product_price` along with its additional columns.
 
-Nó cũng không tạo join hoặc tự lấy đối tượng danh mục. SQL vẫn phải được viết đúng.
+Nor does it generate joins or fetch the category object automatically. SQL still has to be written properly.
 
-### 7.3. Cân nhắc phụ thuộc khi map cha thay đổi
+### 7.3. Accounting for dependencies when the parent map changes
 
-Nếu thêm một ánh xạ mới vào map cha, các map con có thể nhận thêm một kỳ vọng cấu hình. Một sửa đổi tưởng chỉ phục vụ danh sách có thể ảnh hưởng truy vấn chi tiết.
+If a new mapping is added to the parent map, child maps inherit that configuration expectation. A change seemingly meant only for the list screen can affect the detail query.
 
-Dùng `extends` khi:
+Use `extends` when:
 
-- Phần chung có ý nghĩa ổn định và được nhiều hợp đồng chủ động chia sẻ.
-- Những kiểu đích đều nhận được các thuộc tính đó.
-- Người đọc dễ lần theo map cha.
-- Các truy vấn con được kiểm tra khi phần chung thay đổi.
+- The shared part has stable semantics and is intentionally shared across contracts.
+- All target types support those properties.
+- Readers can easily trace back to the parent map.
+- Child queries are checked whenever the shared part changes.
 
-Với hai map ngắn, lặp vài khai báo rõ ràng có thể dễ bảo trì hơn tạo một chuỗi kế thừa dài. Mục tiêu là hợp đồng dễ hiểu, không phải loại bỏ mọi dòng XML giống nhau.
+For two short maps, repeating a few clear declarations can be easier to maintain than building a long inheritance chain. The goal is an understandable contract, not eliminating every repeated line of XML.
 
-## 8. Tái sử dụng đối tượng con khác với kế thừa toàn bộ hình dạng
+## 8. Reusing child objects vs. inheriting the entire shape
 
-`categoryViewMap` là một ví dụ tái sử dụng theo đối tượng. Nhiều mô hình đọc có thể chứa một danh mục với cùng hợp đồng id, tên:
+`categoryViewMap` is an example of object-level reuse. Multiple read models can include a category with the same id and name contract:
 
 ```text
 ProductDetailsView.category
@@ -469,24 +469,24 @@ PromotionDetailsView.category
 CategorySelectionView.category
 ```
 
-Nếu các vai trò thực sự cần cùng hình dạng, có thể tham chiếu cùng map con và dùng prefix phù hợp với từng SQL.
+If those roles genuinely need the same shape, they can reference the same child map and apply prefixes tailored to each SQL query.
 
-Một resultMap con dùng các tên tương đối:
+A child resultMap using relative names:
 
 ```xml
 <id property="id" column="id" />
 <result property="name" column="name" />
 ```
 
-được dùng với `columnPrefix="category_"` sẽ đọc các nhãn có prefix. Nếu một truy vấn khác dùng `featured_category_`, SQL phải trả đúng các nhãn tương ứng.
+used with `columnPrefix="category_"` reads prefixed labels. If another query uses `featured_category_`, its SQL must return the corresponding prefixed labels.
 
-Không dùng cùng map chỉ vì cùng bảng nguồn. Một danh mục đầy đủ có nhiều thuộc tính và một tùy chọn chỉ có id, tên là hai hình dạng có thể cần tách.
+Do not share the same map merely because they read from the same source table. A full category with many attributes and a selector option with only id and name are two shapes that may need to be separated.
 
-## 9. Đặt tên và tổ chức namespace
+## 9. Naming and namespace organization
 
-### 9.1. Tên map thể hiện đối tượng đọc
+### 9.1. Map names reflect the read object
 
-Những tên như:
+Names such as:
 
 ```text
 productCardMap
@@ -495,13 +495,13 @@ productOptionMap
 categoryProductStatsMap
 ```
 
-giúp người đọc biết map tạo ra kiểu dữ liệu nào.
+tell readers immediately which data type the map produces.
 
-Những tên như `baseMap`, `commonMap`, `resultMap1`, `allFieldsMap` thường cần mở thêm nhiều nơi mới hiểu mục đích. Một map nền tảng dùng để kế thừa vẫn nên có tên mô tả phần hợp đồng chung của nó.
+Names like `baseMap`, `commonMap`, `resultMap1`, or `allFieldsMap` often force readers to open multiple files to understand their purpose. Even a base map meant for inheritance should have a name describing its shared contract.
 
-### 9.2. Để gần nơi sở hữu hợp đồng
+### 9.2. Keep maps close to the contract owner
 
-Một cấu trúc minh họa:
+An illustrative layout:
 
 ```text
 catalog/read/
@@ -513,78 +513,78 @@ catalog/read/
     CategoryView.java
 ```
 
-Tên thư mục là lựa chọn tổ chức của dự án, không phải yêu cầu bắt buộc của MyBatis. Điều quan trọng là người đọc tìm được interface, XML và kiểu kết quả cùng một mạch.
+Directory names are a project organizational choice, not a MyBatis requirement. What matters is that readers can locate the interface, XML, and result types together seamlessly.
 
-Có thể tách Mapper đọc và Mapper ghi khi số lượng thao tác hoặc trách nhiệm đòi hỏi. Không cần áp dụng một kiến trúc lớn chỉ để có hai câu truy vấn nhỏ.
+Read Mappers and write Mappers can be separated when operation count or responsibilities warrant it. Do not impose a heavy architecture just for two small queries.
 
-### 9.3. Chia sẻ qua namespace khi có chủ sở hữu rõ
+### 9.3. Cross-namespace sharing when ownership is clear
 
-MyBatis cho phép tham chiếu một resultMap bằng tên đầy đủ gồm namespace và id, chẳng hạn:
+MyBatis allows referencing a resultMap by full name consisting of namespace and id, such as:
 
 ```xml
 resultMap="com.example.catalog.read.CategoryQueryMapper.categoryViewMap"
 ```
 
-Khi làm vậy, cấu hình chứa map phải được nạp và hợp đồng của nó trở thành một phụ thuộc giữa các Mapper.
+When doing so, the configuration containing that map must be loaded, and its contract becomes an inter-Mapper dependency.
 
-Chỉ đưa map sang nơi dùng chung khi có nhu cầu thực tế và phạm vi sở hữu rõ ràng. Một kho map chung cho mọi bảng của hệ thống dễ tạo phụ thuộc khó theo dõi: sửa cho một use case nhưng tác động nhiều nơi không liên quan.
+Only move a map into a shared location when there is a real need and clear ownership. A central dump of maps for every table in the system tends to create hard-to-track dependencies: changing one use case silently impacts unrelated callers.
 
-## 10. Giữ SQL và resultMap tiến hóa cùng nhau
+## 10. Keeping SQL and resultMap evolving together
 
-Một thay đổi hình dạng kết quả có thể cần cập nhật đồng thời:
+A result-shape change may require synchronized updates across:
 
-| Thay đổi | Những phần cần xem lại |
+| Change | Areas to review |
 | --- | --- |
-| Thêm trường vào mô hình đọc | DTO, SELECT, resultMap, kiểm thử giá trị |
-| Đổi alias | Mọi ánh xạ đọc nhãn đó, fragment SQL liên quan |
-| Thay nguồn dữ liệu nhưng giữ alias | Ý nghĩa, kiểu, NULL và kiểm thử nghiệp vụ |
-| Thêm association | DTO, SQL join hoặc chiến lược lấy dữ liệu, prefix, kiểm thử quan hệ |
-| Sửa map được kế thừa | Các map con và truy vấn dùng chúng |
-| Tách DTO lớn thành các kiểu nhỏ | Chữ ký Mapper, lớp gọi và hợp đồng dữ liệu từng truy vấn |
+| Adding a field to a read model | DTO, SELECT, resultMap, value assertions |
+| Renaming an alias | All mappings reading that label, related SQL fragments |
+| Changing data source while keeping alias | Semantics, types, NULL handling, business tests |
+| Adding an association | DTO, SQL join or fetch strategy, prefix, relationship tests |
+| Modifying an inherited map | All child maps and queries using them |
+| Splitting a large DTO into smaller types | Mapper signatures, callers, per-query data contracts |
 
-`autoMapping="false"` giúp cấu hình rõ ràng, nhưng không tự biến mọi thiếu cột thành lỗi. Một resultMap khai báo đầy đủ vẫn có thể đi cùng SQL quên chọn một cột. Cần kiểm tra dữ liệu cụ thể.
+`autoMapping="false"` keeps configuration explicit, but it does not automatically turn every missing column into an error. A fully declared resultMap can still pair with SQL that forgot to select a column. Always verify actual field values.
 
-Với truy vấn động, tránh để cùng một phương thức và cùng một DTO mang các tập trường “đã được đọc” khác nhau mà phía gọi không biết. Nếu lựa chọn làm thay đổi hình dạng đáng kể, hãy công bố những hợp đồng đọc riêng.
+With dynamic queries, avoid letting one method and one DTO return different subsets of "populated" fields unknown to the caller. If options substantially alter the result shape, publish separate read contracts.
 
-## 11. Liên hệ với hiệu năng mà không trộn trách nhiệm
+## 11. Relating to performance without mixing responsibilities
 
-Tổ chức theo mục đích đọc thường giúp chọn đúng cột, tránh tải mô tả dài hoặc quan hệ không dùng. Nhưng resultMap không tự tối ưu kế hoạch thực thi, index hoặc số lần truy vấn.
+Organizing by read purpose generally helps select only needed columns, avoiding loading long descriptions or unused relationships. However, a resultMap does not optimize execution plans, indexes, or query counts on its own.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- DTO/resultMap quyết định hình dạng đối tượng nhận.
-- SQL quyết định dữ liệu nào được truy vấn và điều kiện nào được áp dụng.
-- Chiến lược lấy quan hệ quyết định dùng join, nested select hoặc cách khác.
-- Cấu hình session, giao dịch và cache ảnh hưởng cách thực thi và quan sát dữ liệu.
+- DTO/resultMap determines the target object shape.
+- SQL determines what data is queried and what filters apply.
+- Relationship fetching strategy determines whether joins, nested selects, or another approach is used.
+- Session configuration, transactions, and caching affect execution and data visibility.
 
-Một map chi tiết có nested select có thể phát sinh nhiều truy vấn nếu tải quan hệ cho nhiều đối tượng. Một join nhiều collection có thể làm số dòng SQL tăng lớn. Tách map theo mục đích giúp chọn chiến lược thích hợp, nhưng vẫn cần đo và kiểm tra truy vấn thực tế.
+A detail map using nested selects can issue many queries when loading relationships for many objects. A join across multiple collections can multiply SQL row counts drastically. Separating maps by purpose helps pick the right strategy, but you still need to measure and inspect actual queries.
 
-Không dùng chung một map lớn chỉ để hy vọng cache sẽ làm phần dữ liệu thừa không còn đáng kể. Hợp đồng dữ liệu nên được thiết kế đúng trước, sau đó tối ưu trong phạm vi cần thiết.
+Do not share one giant map hoping caching will make the extra data negligible. Design the data contract properly first, then optimize where needed.
 
-## 12. Kiểm chứng từng hợp đồng đọc
+## 12. Verifying each read contract
 
-Các kiểm thử nên phản ánh mục đích của mỗi map, không chỉ xác nhận truy vấn trả một đối tượng khác `null`.
+Tests should reflect each map's purpose rather than merely asserting the query returns a non-`null` object.
 
-### 12.1. Danh sách
+### 12.1. List queries
 
-Với `findCardsByStatus`, kiểm tra:
+For `findCardsByStatus`, verify:
 
-- Đúng số sản phẩm theo điều kiện.
-- Đúng id, SKU, tên, giá của các phần tử.
-- Thứ tự nếu phương thức công bố thứ tự qua SQL.
-- Không có giả định rằng mô tả hoặc quan hệ chi tiết đã được tải.
+- Expected number of products matching the condition.
+- Correct id, SKU, name, and price on elements.
+- Ordering if the method guarantees order via SQL.
+- No assumption that descriptions or detail relationships were loaded.
 
-### 12.2. Chi tiết
+### 12.2. Detail queries
 
-Với `findDetailsById`, kiểm tra:
+For `findDetailsById`, verify:
 
-- Các thuộc tính chung có đúng giá trị.
-- Mô tả được ánh xạ đúng, bao gồm trường hợp có thể `NULL`.
-- Danh mục có đúng id, tên khi tồn tại.
-- Danh mục là `null` khi quan hệ tùy chọn không hiện diện.
-- Không có sản phẩm phù hợp thì trả kết quả theo hợp đồng chọn một đối tượng.
+- Shared properties have accurate values.
+- Description maps accurately, including possible `NULL` cases.
+- Category has expected id and name when present.
+- Category is `null` when the optional relationship is absent.
+- When no matching product exists, the return matches the single-object query contract.
 
-Ví dụ một phần kỳ vọng, giả định dữ liệu và framework kiểm thử đã được chuẩn bị:
+Example partial expectations, assuming test data and framework are set up:
 
 ```java
 ProductDetailsView details = mapper.findDetailsById(10L);
@@ -600,52 +600,52 @@ assertEquals(Long.valueOf(3L), details.getCategory().getId());
 assertEquals("Thiết bị nhập", details.getCategory().getName());
 ```
 
-### 12.3. Phần cấu hình được chia sẻ
+### 12.3. Shared configuration parts
 
-Nếu nhiều truy vấn dùng `productCardMap`, mỗi truy vấn vẫn cần được kiểm tra điều kiện và danh sách cột của nó. Kiểm tra một truy vấn không chứng minh các truy vấn còn lại trả đúng alias.
+If multiple queries share `productCardMap`, each query still needs its filters and column list tested. Testing one query does not prove the remaining queries return the right aliases.
 
-Nếu thay map cha hoặc map con dùng chung, hãy kiểm tra những hợp đồng phụ thuộc. Không chỉ chạy một ca ở nơi khai báo map rồi suy ra mọi nơi tham chiếu đều đúng.
+When changing a shared parent or child map, test all dependent contracts. Do not run a single test in the defining mapper and assume every referencing mapper still works.
 
-## 13. Những cách tổ chức thường gây khó bảo trì
+## 13. Organizational patterns that hurt maintainability
 
-| Cách tổ chức | Vấn đề dễ gặp |
+| Pattern | Common issue |
 | --- | --- |
-| Một resultMap lớn cho mọi truy vấn của một bảng | Không rõ trường nào đã được đọc, tải dữ liệu thừa |
-| Một resultMap mới cho mọi statement giống hình dạng | Nhân bản cấu hình và dễ sửa lệch |
-| Kế thừa nhiều tầng chỉ để giảm vài dòng | Khó tìm hợp đồng thực tế của map con |
-| Dùng chung map chỉ vì cùng bảng | Che khác biệt về ý nghĩa và hình dạng dữ liệu |
-| Một thư mục map chung không có chủ sở hữu | Sửa đổi lan rộng, phụ thuộc khó thấy |
-| Dùng entity ghi làm mọi DTO đọc | Trộn kỳ vọng dữ liệu ghi với các hình dạng đọc chưa đầy đủ |
-| Đặt tên chung chung như `baseMap`, `map1` | Tốn công lần theo để hiểu mục đích |
+| One huge resultMap for every query on a table | Unclear which fields were read; loads unnecessary data |
+| A brand new resultMap for every statement with the same shape | Duplicates configuration and invites drift |
+| Multi-level inheritance just to save a few lines | Hard to trace the effective contract of child maps |
+| Sharing a map solely because it touches the same table | Hides differences in data semantics and shape |
+| An unowned shared map directory | Broad blast radius; hidden dependencies |
+| Using write entities as every read DTO | Mixes write data expectations with partial read shapes |
+| Generic names like `baseMap`, `map1` | Extra effort needed to trace intent |
 
-Không có một số lượng map tối ưu cho mọi hệ thống. Tiêu chí là mỗi hợp đồng đọc có thể giải thích được, dùng chung có lý do và sửa đổi có phạm vi nhìn thấy được.
+There is no universal optimal number of maps for every system. The criterion is that every read contract is explainable, sharing is justified, and changes have a visible scope.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1: phân chia mô hình đọc
+### Exercise 1: splitting read models
 
-Một lớp `Product` hiện có 20 thuộc tính. Ba màn hình sử dụng nó:
+A `Product` class currently has 20 properties. Three screens use it:
 
-1. Danh sách cần id, tên, giá.
-2. Chi tiết cần thông tin đầy đủ và danh mục.
-3. Ô chọn chỉ cần id, tên.
+1. A list needing id, name, and price.
+2. Details needing full info and category.
+3. A selector needing only id and name.
 
-Hãy đề xuất DTO/resultMap cho từng nhu cầu. Giải thích trường hợp nào đáng tách và trường hợp nào có thể dùng chung nếu hợp đồng thực tế giống nhau.
+Propose DTOs/resultMaps for each need. Explain which cases warrant splitting and which could share if actual contracts match.
 
-### Bài tập 2: dùng chung theo hình dạng
+### Exercise 2: sharing by shape
 
-Hai truy vấn lọc sản phẩm theo trạng thái và theo danh mục đều cần cùng bốn thuộc tính của `ProductCardView`. Hãy viết hai statement cùng tham chiếu một resultMap, bảo đảm danh sách alias của cả hai tương thích.
+Two queries filtering products by status and by category both need the same four properties of `ProductCardView`. Write two statements referencing one resultMap, ensuring both alias lists are compatible.
 
-### Bài tập 3: đánh giá extends
+### Exercise 3: evaluating extends
 
-`productDetailsMap` kế thừa `productCardMap`. Một yêu cầu mới muốn thêm thuộc tính chỉ phục vụ màn hình danh sách vào map cha. Hãy phân tích những nơi bị ảnh hưởng và quyết định có nên giữ quan hệ kế thừa hay tách phần chung ổn định hơn.
+`productDetailsMap` extends `productCardMap`. A new requirement wants to add a list-screen-only property to the parent map. Analyze all affected places and decide whether to keep the inheritance or extract a more stable shared base.
 
-### Bài tập 4: thống kê không phải chi tiết
+### Exercise 4: statistics are not details
 
-Viết mô hình đọc cho kết quả theo danh mục gồm `categoryId`, `categoryName`, `productCount`, `averagePrice`. Chỉ ra vì sao đây là một resultMap khác với `productDetailsMap`, dù SQL đều đọc bảng `product`.
+Write a read model for per-category results containing `categoryId`, `categoryName`, `productCount`, and `averagePrice`. Explain why this is a different resultMap from `productDetailsMap`, even though both SQL queries read the `product` table.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Hãy tổ chức resultMap theo đối tượng nhận và mục đích đọc. Nhiều truy vấn có cùng hình dạng, cùng ý nghĩa có thể dùng chung một map; những hợp đồng khác nhau nên được công bố rõ bằng DTO và ánh xạ phù hợp.
+Organize resultMaps by target object and read purpose. Multiple queries with the same shape and semantics can share a single map; distinct contracts should be published clearly via appropriate DTOs and mappings.
 
-Tái sử dụng bằng map con hoặc `extends` có ích khi phần chung ổn định và dễ lần theo. Giữ SQL, alias, kiểu đích và kiểm thử nhất quán để mỗi phương thức Mapper trả đúng dữ liệu mà tên và chữ ký của nó đã hứa.
+Reusing child maps or `extends` helps when the shared portion is stable and easy to trace. Keep SQL, aliases, target types, and tests aligned so every Mapper method delivers the exact data promised by its name and signature.

@@ -1,69 +1,69 @@
-# Định tuyến Ingress theo hostname, đường dẫn và kiểu khớp path
+# Ingress Routing by Hostname, Path, and Path-Matching Type
 
-> **Chương:** Ingress và Gateway  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Trọng tâm:** Định tuyến HTTP(S) vào Service theo `Host`, đường dẫn URL và `pathType` của `networking.k8s.io/v1 Ingress`; kiểm tra cách Ingress controller áp dụng quy tắc, DNS/TLS và xử lý sự cố an toàn.
+> **Chapter:** Ingress and Gateway  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Focus:** Routing HTTP(S) to Services by `Host`, URL path, and `pathType` in `networking.k8s.io/v1 Ingress`; verifying how Ingress controllers apply rules, DNS/TLS, and safe troubleshooting.
 
-Kubernetes giúp điều phối Pod, Deployment và Service theo **trạng thái mong muốn**. Tuy nhiên, Service kiểu `ClusterIP` thường chỉ cung cấp địa chỉ truy cập logic trong mạng cluster. Khi có nhiều ứng dụng HTTP như website, API và trang báo cáo cần dùng chung điểm vào, **Ingress** cho phép khai báo những quy tắc như "tên miền này và đường dẫn này thì chuyển đến Service kia".
+Kubernetes orchestrates Pods, Deployments, and Services according to **desired state**. However, a `ClusterIP` Service normally provides only a logical access address inside the cluster network. When multiple HTTP applications such as websites, APIs, and reporting portals need to share a single entry point, **Ingress** allows declaring rules like "requests for this domain and this path go to that Service."
 
-Ba câu hỏi quyết định một request được chuyển tới đâu:
+Three questions determine where a request is routed:
 
-1. **Hostname nào?** Ví dụ `shop.example.test` hay `reports.example.test` từ HTTP `Host`/authority.
-2. **Đường dẫn nào?** Ví dụ `/`, `/api`, `/api/orders`, `/healthz`.
-3. **Khớp kiểu gì?** `Exact`, `Prefix` hoặc `ImplementationSpecific`.
+1. **Which hostname?** For example `shop.example.test` or `reports.example.test` from HTTP `Host`/authority.
+2. **Which path?** For example `/`, `/api`, `/api/orders`, `/healthz`.
+3. **Which match type?** `Exact`, `Prefix`, or `ImplementationSpecific`.
 
-Một request có thể trùng nhiều path. Trong Ingress API, **path khớp dài hơn được ưu tiên**, và khi độ dài bằng nhau, **`Exact` được ưu tiên trước `Prefix`**. Quy tắc hostname, TLS, cấu hình controller và các policy bổ sung vẫn cần được xét riêng.
+A single request may match multiple paths. In the Ingress API, **the longer matching path takes precedence**, and when lengths are equal, **`Exact` takes precedence over `Prefix`**. Hostname rules, TLS, controller configuration, and additional policies still need separate consideration.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Ingress resource**, **Ingress controller**, **IngressClass**, **Service** và **Pod backend**, không nghĩ rằng áp một YAML Ingress tự sinh ra reverse proxy.
-2. Viết `networking.k8s.io/v1 Ingress` có `rules[].host` và `rules[].http.paths[]` với backend Service name/port.
-3. Giải thích cách host chính xác, host không khai báo và wildcard `*.example.test` khớp hostname, kèm các giới hạn của wildcard.
-4. Phân biệt `Exact`, `Prefix` và `ImplementationSpecific` bằng request path cụ thể, hiểu `Prefix` khớp theo **thành phần đường dẫn phân cách bằng dấu `/`**, không phải mọi tiền tố chuỗi.
-5. Áp dụng quy tắc **longest matching path**, rồi **Exact trên Prefix nếu cùng độ dài**, với các route trùng nhau.
-6. Hiểu sự khác nhau giữa **định tuyến**, **rewrite/redirect**, TLS termination và định tuyến HTTPS theo hostname.
-7. Kiểm tra `IngressClass`, external DNS, TLS Secret, Service port, EndpointSlice và readiness khi request trả 404/502/503 hoặc timeout.
-8. Thực hiện lab an toàn với nhiều hostname/path trên một Ingress, dùng `curl -H 'Host: ...'` và `--resolve` mà không phải sửa DNS thật.
-9. Nhận diện khác biệt hành vi giữa controller, đặc biệt với `ImplementationSpecific`, annotations, regex và các rule Ingress chồng lấn.
-10. Chẩn đoán theo thứ tự DNS → listener/LB → TLS/Host → path → backend Service → Pod, tránh sửa sai lớp.
+1. Distinguish **Ingress resource**, **Ingress controller**, **IngressClass**, **Service**, and **backend Pod**, without thinking that applying Ingress YAML spawns a reverse proxy.
+2. Write a `networking.k8s.io/v1 Ingress` with `rules[].host` and `rules[].http.paths[]` targeting backend Service names/ports.
+3. Explain how exact hosts, omitted hosts, and single-label wildcards `*.example.test` match hostnames, along with wildcard limitations.
+4. Distinguish `Exact`, `Prefix`, and `ImplementationSpecific` using concrete request paths, understanding that `Prefix` matches by **`/`-delimited path segments**, not arbitrary string prefixes.
+5. Apply the **longest matching path** rule, then **Exact over Prefix on equal length**, for overlapping routes.
+6. Understand the difference between **routing**, **rewrite/redirect**, TLS termination, and HTTPS hostname routing.
+7. Inspect `IngressClass`, external DNS, TLS Secret, Service port, EndpointSlice, and readiness when requests return 404/502/503 or time out.
+8. Perform a safe lab with multiple hostnames/paths on a single Ingress, using `curl -H 'Host: ...'` and `--resolve` without modifying real DNS.
+9. Recognize behavioral differences across controllers, especially with `ImplementationSpecific`, annotations, regex, and overlapping Ingress rules.
+10. Diagnose in order—DNS → listener/LB → TLS/Host → path → backend Service → Pod—avoiding fixing the wrong layer.
 
-## 1. Ingress là quy tắc; controller mới xử lý lưu lượng
+## 1. Ingress is the rule; the controller handles traffic
 
-### 1.1. Bản đồ đường đi HTTP(S)
+### 1.1. HTTP(S) path map
 
 ~~~mermaid
 flowchart LR
-    U["Trình duyệt / API client"] --> DNS["DNS: app.example.test"]
+    U["Browser / API client"] --> DNS["DNS: app.example.test"]
     DNS --> LB["Load balancer / IP / listener"]
     LB --> C["Ingress controller\nreverse proxy / dataplane"]
     IR["Ingress resource:\nhost + path + backend"] --> C
-    C --> S["Service ClusterIP\nport → targetPort"]
-    S --> EP["EndpointSlice\nPod endpoints Ready"]
-    EP --> P["Pod/Container\nứng dụng HTTP"]
+    C --> S["ClusterIP Service\nport → targetPort"]
+    S --> EP["EndpointSlice\nReady Pod endpoints"]
+    EP --> P["Pod/Container\nHTTP application"]
 ~~~
 
-**Ingress resource** là đối tượng `networking.k8s.io/v1` mô tả cách nhận request HTTP(S), chọn backend Service, TLS và các quy tắc liên quan. Nó **không tự chứa tiến trình proxy**. Controller đang chạy trong/ngoài cluster phải theo dõi đối tượng và cấu hình dataplane để thực thi.
+An **Ingress resource** is a `networking.k8s.io/v1` object describing how to receive HTTP(S) requests, select backend Services, TLS, and related rules. It **does not contain a proxy process itself**. A running controller inside/outside the cluster must watch the object and configure the dataplane to enforce it.
 
-**Ingress controller** có thể dùng NGINX, HAProxy, Envoy, cloud load balancer hoặc công nghệ khác. Cách controller triển khai listener, SSL, rewrites, health check và annotations có thể khác nhau, dù các trường chuẩn của Ingress API có semantics chung.
+An **Ingress controller** may use NGINX, HAProxy, Envoy, a cloud load balancer, or another technology. How a controller implements listeners, SSL, rewrites, health checks, and annotations can differ, even though standard Ingress API fields share common semantics.
 
-**IngressClass** là đối tượng **cluster-scoped** xác định class/controller sẽ xử lý Ingress. Thuộc tính `spec.ingressClassName` của một Ingress thường tham chiếu tới tên IngressClass đang có.
+An **IngressClass** is a **cluster-scoped** object identifying the class/controller that will process the Ingress. An Ingress's `spec.ingressClassName` field typically references the name of an existing IngressClass.
 
-### 1.2. Vì sao `kubectl apply -f ingress.yaml` có thể chưa tạo đường truy cập?
+### 1.2. Why might `kubectl apply -f ingress.yaml` not create an access path yet?
 
-Tình huống:
+Scenario:
 
 ~~~text
 Deployment app Ready           YES
 Service app ClusterIP          YES
-Ingress được API chấp nhận     YES
-Ingress controller phù hợp     NO
+Ingress accepted by API        YES
+Matching Ingress controller    NO
 ~~~
 
-Kubernetes API có thể lưu rule, nhưng **không có controller nhận và áp rule để phục vụ traffic**. DNS cũng có thể chưa trỏ tới điểm vào, load balancer chưa được cấp địa chỉ, firewall chặn 80/443 hoặc TLS Secret chưa đúng.
+The Kubernetes API can store the rule, yet **there is no controller picking up and applying the rule to serve traffic**. DNS might also not point to the entry point, the load balancer may lack an allocated address, firewalls may block 80/443, or the TLS Secret may be invalid.
 
-Trước khi viết rule trong cluster thật, xác minh:
+Before writing rules in a real cluster, verify:
 
 ~~~bash
 kubectl config current-context
@@ -72,23 +72,23 @@ kubectl get ingresses -A
 kubectl get services -A
 ~~~
 
-Các lệnh này chỉ đọc; kết quả `get services -A` có thể dài hoặc chứa metadata nội bộ, nên không gửi output thô ra nơi công khai.
+These commands are read-only; output from `get services -A` can be long or contain internal metadata, so do not post raw output publicly.
 
-### 1.3. So sánh các tài nguyên gần nhau
+### 1.3. Comparing related resources
 
-| Thành phần | Trả lời câu hỏi nào? | Không tự làm gì? |
+| Component | Which question does it answer? | What does it not do by itself? |
 | --- | --- | --- |
-| **Pod** | Process nào lắng nghe HTTP ở port nào? | Không có IP ổn định khi bị thay |
-| **Service `ClusterIP`** | Backend Pod nào nhận traffic nội bộ? | Không tự cung cấp domain public |
-| **Service `NodePort`** | Traffic vào một cổng node được chuyển tới Service nào? | Không tự chọn backend theo hostname/path |
-| **Service `LoadBalancer`** | Có điểm vào L4 do provider/controller cấp không? | Không tự có nhiều route HTTP theo path |
-| **Ingress** | Host/path HTTP(S) nào đi vào Service nào? | Không tự chạy controller |
-| **IngressClass** | Controller class nào sở hữu loại Ingress này? | Không phải proxy hoặc Service backend |
-| **Gateway API** | Listener/Route/ràng buộc cross-namespace nâng cao ra sao? | Cũng cần Gateway controller phù hợp |
+| **Pod** | Which process listens for HTTP on which port? | Does not have a stable IP across replacements |
+| **Service `ClusterIP`** | Which backend Pods receive internal traffic? | Does not automatically provide a public domain |
+| **Service `NodePort`** | Traffic arriving on a node port goes to which Service? | Does not select backends by hostname/path |
+| **Service `LoadBalancer`** | Is there an L4 entry point provisioned by provider/controller? | Does not automatically provide multi-path HTTP routing |
+| **Ingress** | Which HTTP(S) host/path goes to which Service? | Does not run a controller on its own |
+| **IngressClass** | Which controller class owns this type of Ingress? | Not a proxy or backend Service |
+| **Gateway API** | How are advanced listeners/Routes/cross-namespace bounds structured? | Also requires a compatible Gateway controller |
 
-Ingress phục vụ **HTTP và HTTPS** trong phạm vi API chuẩn; không phải giải pháp chung cho mọi TCP/UDP protocol. Một số controller hỗ trợ TCP/UDP đặc thù qua cấu hình ngoài Ingress API; đó không phải thuộc tính chuẩn của `kind: Ingress`.
+Ingress serves **HTTP and HTTPS** within the standard API scope; it is not a universal solution for arbitrary TCP/UDP protocols. Some controllers support custom TCP/UDP via configuration outside the Ingress API; that is not a standard property of `kind: Ingress`.
 
-### 1.4. Cấu trúc Ingress cơ bản
+### 1.4. Basic Ingress structure
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -111,19 +111,19 @@ spec:
                   number: 80
 ~~~
 
-Đây là **trích đoạn minh họa**, chưa phải file lab dùng ngay:
+This is an **illustrative snippet**, not an immediately usable lab file:
 
-- `demo-controller` chỉ là tên class giả; phải thay bằng IngressClass được phê duyệt đang có.
-- `shop.example.test` là tên domain dành cho kiểm thử, không tự có bản ghi DNS công khai.
-- `storefront-svc` cần tồn tại **cùng namespace** với Ingress và có Service port `80`.
-- Pod backend phải có listener và readiness phù hợp.
-- Controller phải được phép nhận Ingress đó, và điểm vào phải truy cập được từ nơi thử.
+- `demo-controller` is only a dummy class name; replace it with an existing approved IngressClass.
+- `shop.example.test` is a testing domain name and has no public DNS record.
+- `storefront-svc` must exist in the **same namespace** as the Ingress and expose Service port `80`.
+- Backend Pods must have an appropriate listener and readiness.
+- The controller must be permitted to handle that Ingress, and the entry point must be reachable from the test source.
 
-**Không cài controller mới hay tạo load balancer public trên cluster chia sẻ chỉ để kiểm tra ví dụ.** Phần thực hành phía sau có điều kiện và cách thay thế chỉ đọc.
+**Do not install a new controller or create a public load balancer on a shared cluster just to test examples.** The lab section later includes prerequisites and a read-only alternative.
 
-## 2. Một HTTP request chứa những trường nào được dùng để định tuyến?
+## 2. Which fields of an HTTP request are used for routing?
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ~~~http
 GET /api/orders/42?view=summary HTTP/1.1
@@ -131,51 +131,51 @@ Host: shop.example.test
 Accept: application/json
 ~~~
 
-Ở mức route Ingress:
+At the Ingress routing level:
 
-| Thành phần request | Ví dụ | Vai trò |
+| Request component | Example | Role |
 | --- | --- | --- |
-| **Scheme** | `http` hoặc `https` | Chọn listener/protocol; TLS/redirect có thể áp dụng |
-| **Hostname** | `shop.example.test` | Khớp `rules[].host` |
-| **Path** | `/api/orders/42` | Khớp `rules[].http.paths[].path` cùng `pathType` |
-| **Query string** | `?view=summary` | **Không phải** một phần của quy tắc path chuẩn |
-| **HTTP method** | `GET` | Ingress API chuẩn không chọn Service dựa riêng vào method |
-| **Headers khác** | `Accept`, `Authorization` | Không thuộc host/path routing chuẩn; extension có thể xử lý thêm |
-| **Port đích** | 80/443 ở điểm vào | Thuộc listener/cấu hình controller, không phải Service backend port |
+| **Scheme** | `http` or `https` | Selects listener/protocol; TLS/redirect may apply |
+| **Hostname** | `shop.example.test` | Matches `rules[].host` |
+| **Path** | `/api/orders/42` | Matches `rules[].http.paths[].path` with `pathType` |
+| **Query string** | `?view=summary` | **Not** part of standard path rules |
+| **HTTP method** | `GET` | Standard Ingress API does not select Services based solely on method |
+| **Other headers** | `Accept`, `Authorization` | Not part of standard host/path routing; extensions may inspect them |
+| **Destination port** | 80/443 at entry point | Belongs to listener/controller config, not backend Service port |
 
-Với HTTP/2, thông tin đích tương ứng có thể nằm ở pseudo-header `:authority` và `:path`; controller HTTP xử lý theo ngữ nghĩa request. Với HTTPS, TLS handshake diễn ra trước khi đọc HTTP request, nên **SNI/certificate selection** và **HTTP Host routing** là hai bước liên quan nhưng không đồng nhất.
+With HTTP/2, equivalent target info may sit in pseudo-headers `:authority` and `:path`; HTTP controllers process request semantics accordingly. With HTTPS, the TLS handshake happens before reading the HTTP request, so **SNI/certificate selection** and **HTTP Host routing** are related but non-identical steps.
 
-### 2.1. DNS chỉ đưa client đến điểm vào, không chọn Service backend
+### 2.1. DNS only brings the client to the entry point, not the backend Service
 
-Giả sử:
+Suppose:
 
 ~~~text
 shop.example.test     ─┐
 reports.example.test  ─┴→ ingress-lb.example.net / 203.0.113.10
 ~~~
 
-Hai tên có thể cùng trỏ đến một load balancer/listener. **Ingress controller** mới đọc hostname/path của request để chọn Service.
+Both names can point to the same load balancer/listener. The **Ingress controller** reads the request hostname/path to pick a Service.
 
-Do đó:
+Therefore:
 
-- `nslookup shop.example.test` thành công chỉ chứng minh resolver trả địa chỉ.
-- Nếu gửi request tới địa chỉ IP nhưng **không đặt Host đúng**, controller có thể dùng default route hoặc trả 404.
-- Nếu DNS trỏ sang ingress controller khác, rule đúng cũng không được áp dụng tại điểm vào đó.
-- Nếu IP load balancer đổi nhưng DNS chưa cập nhật, client có thể kết nối nhầm endpoint.
+- `nslookup shop.example.test` succeeding proves only that the resolver returns an address.
+- If a request hits the IP **without setting the right Host**, the controller may use a default route or return 404.
+- If DNS points to a different ingress controller, the right rule won't apply at that entry point.
+- If the load balancer IP changes while DNS isn't updated yet, clients may connect to the wrong endpoint.
 
-### 2.2. Host trong HTTP và SNI trong HTTPS
+### 2.2. Host in HTTP and SNI in HTTPS
 
-Với request HTTPS:
+For an HTTPS request:
 
-1. Client kết nối tới listener theo transport mà client/controller hỗ trợ.
-2. TLS handshake sử dụng SNI nếu client gửi, giúp phía nhận chọn certificate/config phù hợp.
-3. Sau TLS, controller đọc HTTP authority/Host và path để chọn route.
+1. Client connects to the listener over the transport supported by client/controller.
+2. TLS handshake uses SNI if sent by the client, helping the receiver choose the right certificate/config.
+3. After TLS, the controller reads HTTP authority/Host and path to select the route.
 
-Thông thường URL `https://shop.example.test/...` dẫn tới SNI và HTTP Host cùng tên. **Nếu chỉ gửi `-H 'Host: shop.example.test'` khi kết nối tới HTTPS IP bằng URL là IP**, client có thể gửi SNI theo **IP hoặc không gửi SNI hostname**; certificate validation có thể thất bại dù HTTP Host đúng. `curl --resolve` thường là cách phù hợp hơn để kiểm thử HTTPS theo hostname mà không đổi DNS.
+Normally URL `https://shop.example.test/...` causes SNI and HTTP Host to match. **If you only pass `-H 'Host: shop.example.test'` when connecting to an HTTPS IP URL**, the client may send SNI as the **IP or omit SNI hostname**; certificate validation may fail even though HTTP Host is right. `curl --resolve` is usually the proper way to test HTTPS by hostname without editing DNS.
 
-### 2.3. Đừng trộn Ingress routing với application routing
+### 2.3. Do not confuse Ingress routing with application routing
 
-Ví dụ Ingress gửi mọi request `/api` đến Service `orders-api`. Ứng dụng phía sau vẫn phải hiểu:
+Suppose Ingress sends all `/api` requests to Service `orders-api`. The backend application must still understand:
 
 ~~~text
 GET /api
@@ -183,13 +183,13 @@ GET /api/orders
 GET /api/orders/42
 ~~~
 
-**Ingress không tự bỏ `/api` khỏi path khi proxy tới backend.** Nếu app chỉ hiểu `/orders`, bạn cần thiết kế route ứng dụng phù hợp hoặc dùng **rewrite** có chủ đích theo cơ chế controller, không nghĩ rằng `pathType: Prefix` là "xóa tiền tố".
+**Ingress does not automatically strip `/api` from the path when proxying to the backend.** If the app only understands `/orders`, you must design matching app routes or use intentional **rewrite** via controller mechanisms—do not treat `pathType: Prefix` as "strip prefix."
 
-## 3. Định tuyến theo hostname
+## 3. Hostname-based routing
 
-### 3.1. Host chính xác
+### 3.1. Exact host
 
-Trong:
+In:
 
 ~~~yaml
 spec:
@@ -206,21 +206,21 @@ spec:
                   number: 80
 ~~~
 
-rule nhắm request có hostname phù hợp `shop.example.test`, theo cơ chế so khớp host DNS của HTTP/Ingress. Request gửi `Host: reports.example.test` **không khớp** rule host này.
+the rule targets requests whose hostname matches `shop.example.test` under HTTP/Ingress DNS host matching rules. Requests sending `Host: reports.example.test` **do not match** this host rule.
 
-Host không chứa `http://`, `https://`, port hoặc đường dẫn:
+Host must not include `http://`, `https://`, a port, or a path:
 
 ~~~yaml
-# Sai ý nghĩa:
+# Wrong semantics:
 host: https://shop.example.test/api
 
-# Đúng:
+# Right:
 host: shop.example.test
 ~~~
 
-Đường dẫn khai báo trong `paths[].path`, không viết lẫn vào hostname.
+Paths belong in `paths[].path`, never mixed into the hostname.
 
-### 3.2. Nhiều host dùng chung một Ingress
+### 3.2. Multiple hosts sharing a single Ingress
 
 ~~~yaml
 spec:
@@ -247,27 +247,27 @@ spec:
                   number: 80
 ~~~
 
-DNS của hai host có thể chỉ tới cùng ingress endpoint, trong khi mỗi host định tuyến tới Service khác. **Host-based routing là thuộc tính HTTP**, không phải Service `ClusterIP` biết phân tích hostname.
+DNS for both hosts can point to the same ingress endpoint while each host routes to a different Service. **Host-based routing is an HTTP capability**, not a `ClusterIP` Service inspecting hostnames.
 
-### 3.3. Host wildcard một nhãn
+### 3.3. Single-label wildcard host
 
-Ingress có thể dùng wildcard ở nhãn ngoài cùng bên trái:
+Ingress can use a wildcard in the leftmost label:
 
 ~~~yaml
 host: "*.team.example.test"
 ~~~
 
-| HTTP hostname | Có khớp `*.team.example.test`? | Vì sao? |
+| HTTP hostname | Matches `*.team.example.test`? | Why? |
 | --- | --- | --- |
-| `alice.team.example.test` | **Có** | Có đúng một nhãn bên trái `team.example.test` |
-| `api.team.example.test` | **Có** | Một nhãn thay `*` |
-| `team.example.test` | **Không** | Thiếu nhãn được wildcard đại diện |
-| `a.b.team.example.test` | **Không** | Có **hai** nhãn thêm bên trái |
-| `other.example.test` | **Không** | Không có suffix `team.example.test` |
+| `alice.team.example.test` | **Yes** | Exactly one label to the left of `team.example.test` |
+| `api.team.example.test` | **Yes** | One label replaces `*` |
+| `team.example.test` | **No** | Missing the label represented by the wildcard |
+| `a.b.team.example.test` | **No** | Has **two** extra labels on the left |
+| `other.example.test` | **No** | Lacks suffix `team.example.test` |
 
-**Không viết wildcard tùy ý ở giữa hoặc cuối host**, ví dụ `api.*.example.test`, để kỳ vọng Kubernetes diễn dịch như glob/regex. Ingress wildcard host có phạm vi chuẩn riêng. TLS wildcard certificate cũng có quy tắc hostname riêng; Ingress host khớp không chứng minh certificate đang phủ đúng hostname.
+**Do not place wildcards arbitrarily in the middle or end of a host**, such as `api.*.example.test`, expecting Kubernetes to interpret them as globs/regex. Ingress wildcard hosts have specific standard scope. Wildcard TLS certificates also have their own hostname rules; an Ingress host match does not prove the certificate covers that hostname.
 
-### 3.4. Rule không khai báo host
+### 3.4. Rule without a declared host
 
 ~~~yaml
 rules:
@@ -282,28 +282,28 @@ rules:
                 number: 80
 ~~~
 
-Rule không có `host` là **host-independent rule** theo Ingress API: có thể khớp lưu lượng HTTP bất kể hostname nếu path và điều kiện khác thỏa. Nó hữu ích cho IP/lab, nhưng có thể **mở rộng phạm vi không mong muốn** nếu chia sẻ controller nhiều website.
+A rule omitting `host` is a **host-independent rule** in the Ingress API: it can match HTTP traffic regardless of hostname if path and other conditions match. It is handy for IPs/labs, but can **unintentionally broaden exposure** on a controller shared by many websites.
 
-Đừng nhầm hostless rule với `spec.defaultBackend`:
+Do not confuse a hostless rule with `spec.defaultBackend`:
 
-- **Hostless rule** vẫn có `http.paths` và điều kiện path.
-- **`defaultBackend`** được dùng khi không rule nào khớp, tùy bố trí spec và controller.
-- Nếu không khai báo defaultBackend, controller có thể trả response mặc định (thường gặp 404) hoặc dùng fallback riêng.
+- A **hostless rule** still has `http.paths` and path conditions.
+- **`defaultBackend`** is used when no rules match, depending on spec layout and controller.
+- If no `defaultBackend` is declared, the controller may return a default response (commonly 404) or use its own fallback.
 
-### 3.5. Không khai báo trùng host/path thiếu phối hợp
+### 3.5. Avoid overlapping host/path declarations without coordination
 
-Trong tổ chức lớn, nhiều team có thể tạo nhiều Ingress cùng host/path trên cùng controller. API Kubernetes **không cung cấp một thứ tự ưu tiên phổ quát cho mọi tình huống xung đột giữa các Ingress resource**.
+In large organizations, multiple teams might create multiple Ingresses with the same host/path on the same controller. The Kubernetes API **does not provide a universal precedence order for every conflict across separate Ingress resources**.
 
-Controller có thể hợp nhất, từ chối, ưu tiên theo chính sách hoặc ghi Events/logs khác nhau. Vì vậy:
+Controllers may merge, reject, prioritize by policy, or emit different Events/logs. Therefore:
 
-- Có owner rõ ràng theo host/domain và namespace.
-- Tránh tạo hai Ingress độc lập cùng `host=shop.example.test`, `path=/api` rồi dựa vào "file nào apply trước".
-- Dùng admission/policy và review để tránh conflict.
-- Nếu cần chia sẻ host/route đa team, xem Gateway API `HTTPRoute` với parent/reference policies phù hợp.
+- Establish clear owners per host/domain and namespace.
+- Avoid creating two independent Ingresses with the same `host=shop.example.test`, `path=/api` and relying on "whichever file is applied first."
+- Use admission/policy and reviews to prevent conflicts.
+- If multi-team host/route sharing is needed, examine Gateway API `HTTPRoute` with appropriate parent/reference policies.
 
-## 4. Ba kiểu khớp đường dẫn của Ingress v1
+## 4. Three path-matching types in Ingress v1
 
-### 4.1. `Exact` — đúng đường dẫn
+### 4.1. `Exact` — exact path match
 
 ~~~yaml
 - path: /api
@@ -315,20 +315,20 @@ Controller có thể hợp nhất, từ chối, ưu tiên theo chính sách ho�
         number: 80
 ~~~
 
-`Exact` khớp đường dẫn URL **chính xác** theo quy tắc case-sensitive của Ingress path, không tính query string.
+`Exact` matches the URL path **identically** under Ingress path case-sensitive rules, excluding query strings.
 
-| Request URL path | Khớp `Exact /api`? | Giải thích |
+| Request URL path | Matches `Exact /api`? | Explanation |
 | --- | --- | --- |
-| `/api` | **Có** | Đúng cùng path |
-| `/api?x=1` | **Có** | Query không thuộc path match |
-| `/api/` | Không | Thừa dấu `/` cuối |
-| `/api/orders` | Không | Có thêm thành phần |
-| `/apix` | Không | Chuỗi khác |
-| `/API` | Không | Khác hoa/thường |
+| `/api` | **Yes** | Identical path |
+| `/api?x=1` | **Yes** | Query string is not part of path match |
+| `/api/` | No | Extra trailing `/` |
+| `/api/orders` | No | Has additional segments |
+| `/apix` | No | Different string |
+| `/API` | No | Different case |
 
-**Khi dùng:** endpoint riêng `/healthz`, đường dẫn đặc biệt `/api`, trang `/login` hoặc route cần tách khỏi nhánh con.
+**When to use:** dedicated endpoints like `/healthz`, special `/api` endpoint, `/login` page, or routes that must stay separate from subtrees.
 
-### 4.2. `Prefix` — khớp theo thành phần đường dẫn
+### 4.2. `Prefix` — match by path segments
 
 ~~~yaml
 - path: /api
@@ -340,22 +340,22 @@ Controller có thể hợp nhất, từ chối, ưu tiên theo chính sách ho�
         number: 80
 ~~~
 
-`Prefix` **không phải** "mọi chuỗi bắt đầu bằng `/api`" theo phép `startsWith` đơn giản. Kubernetes định nghĩa prefix theo các thành phần URL path phân tách bằng dấu `/`; thành phần chỉ khớp khi **toàn bộ thành phần** tương ứng khớp.
+`Prefix` **is not** "any string starting with `/api`" like a simple `startsWith`. Kubernetes defines prefix matching by URL path elements separated by `/`; an element matches only when the **entire segment** matches.
 
-| Request path | Khớp `Prefix /api`? | Vì sao? |
+| Request path | Matches `Prefix /api`? | Why? |
 | --- | --- | --- |
-| `/api` | **Có** | Path bằng prefix |
-| `/api/` | **Có** | Bắt đầu nhánh `/api/` |
-| `/api/orders` | **Có** | Thành phần `api` khớp |
-| `/api/orders/42` | **Có** | Có thêm thành phần con |
-| `/apix` | Không | `apix` khác thành phần `api` |
-| `/apiary` | Không | `apiary` khác `api` |
-| `/API` | Không | Case-sensitive |
-| `/apis` | Không | Không khớp toàn thành phần |
+| `/api` | **Yes** | Path equals prefix |
+| `/api/` | **Yes** | Begins `/api/` subtree |
+| `/api/orders` | **Yes** | Segment `api` matches |
+| `/api/orders/42` | **Yes** | Has additional sub-segments |
+| `/apix` | No | `apix` differs from segment `api` |
+| `/apiary` | No | `apiary` differs from `api` |
+| `/API` | No | Case-sensitive |
+| `/apis` | No | Does not match full segment |
 
-**Ví dụ quan trọng:** `Prefix /foo/bar` khớp `/foo/bar/baz`, **không khớp** `/foo/barbaz`. Đây là khác biệt cốt lõi giữa `pathType: Prefix` và regex/character-prefix routing của một số reverse proxy.
+**Important example:** `Prefix /foo/bar` matches `/foo/bar/baz`, **does not match** `/foo/barbaz`. This is the core distinction between `pathType: Prefix` and regex/character-prefix routing in some reverse proxies.
 
-### 4.3. Prefix có hoặc không có dấu `/` cuối
+### 4.3. Prefix with or without trailing `/`
 
 ~~~yaml
 - path: /api
@@ -367,7 +367,7 @@ Controller có thể hợp nhất, từ chối, ưu tiên theo chính sách ho�
         number: 80
 ~~~
 
-và:
+and:
 
 ~~~yaml
 - path: /api/
@@ -379,9 +379,9 @@ và:
         number: 80
 ~~~
 
-đều liên quan nhánh `/api`; quy tắc `Prefix` chuẩn làm việc theo thành phần đường dẫn, và dấu gạch chéo cuối có ngữ nghĩa khớp tương ứng. Cách controller normalize URL có thể ảnh hưởng các trường hợp đặc biệt. **Không dùng trailing slash như thủ thuật duy nhất để bảo vệ route**. Nếu phải tách riêng `/api` khỏi `/api/...`, khai báo `Exact /api` và `Prefix /api` với backend khác nhau là cách rõ ràng.
+both relate to the `/api` branch; standard `Prefix` rules operate by path segments, and a trailing slash carries corresponding matching semantics. How a controller normalizes URLs can affect edge cases. **Do not rely on a trailing slash as the sole trick to protect a route.** If you must separate `/api` from `/api/...`, explicitly declaring `Exact /api` and `Prefix /api` with different backends is clearer.
 
-### 4.4. `ImplementationSpecific` — giao ngữ nghĩa cho controller
+### 4.4. `ImplementationSpecific` — delegating semantics to the controller
 
 ~~~yaml
 - path: /api
@@ -393,54 +393,54 @@ và:
         number: 80
 ~~~
 
-Ở loại này, cách diễn dịch path do **IngressClass/controller** quy định. Controller có thể xem như `Prefix`, `Exact` hoặc áp quy tắc riêng.
+Here, path interpretation is defined by the **IngressClass/controller**. The controller may treat it as `Prefix`, `Exact`, or apply custom rules.
 
-**Không có cam kết portable** rằng `ImplementationSpecific /api`:
+There is **no portable guarantee** that `ImplementationSpecific /api`:
 
-- Sẽ khớp hay không khớp `/apix`.
-- Hỗ trợ regex giống controller khác.
-- Tự strip `/api` khỏi path.
-- Hoạt động giống hệt giữa các phiên bản controller.
+- Will or will not match `/apix`.
+- Supports regex identically to another controller.
+- Automatically strips `/api` from the path.
+- Behaves identically across controller versions.
 
-**Khuyến nghị:** dùng `Exact` và `Prefix` khi đủ đáp ứng. Chỉ dùng `ImplementationSpecific` khi cần tính năng được tài liệu controller xác nhận và đã test với version/IngressClass cụ thể.
+**Recommendation:** use `Exact` and `Prefix` whenever they meet your needs. Use `ImplementationSpecific` only when a feature confirmed by controller docs is required and tested against the exact version/IngressClass.
 
-### 4.5. `path` bắt đầu bằng dấu `/` với Exact/Prefix
+### 4.5. `path` must start with `/` for Exact/Prefix
 
 ~~~yaml
-# Đúng:
+# Right:
 path: /api
 pathType: Prefix
 
-# Sai với Exact/Prefix:
+# Wrong for Exact/Prefix:
 path: api
 pathType: Prefix
 ~~~
 
-Đường dẫn **không chứa hostname, query string hoặc fragment**:
+Paths **must not contain hostnames, query strings, or fragments**:
 
 ~~~yaml
-# Không phải đường dẫn Ingress chuẩn:
+# Not a standard Ingress path:
 path: https://shop.example.test/api?x=1
 ~~~
 
-Nếu cần khớp query param, method hoặc header, Ingress API chuẩn không có đầy đủ rule đó; xem Gateway API `HTTPRoute` hoặc controller extension được quản trị.
+If matching query params, methods, or headers is needed, standard Ingress API lacks full rules for them; consider Gateway API `HTTPRoute` or governed controller extensions.
 
-### 4.6. URL encoding, dấu `//` và path normalization
+### 4.6. URL encoding, `//`, and path normalization
 
-Với request `/api/%2Fadmin`, `/api//orders`, `/api/../admin` hoặc Unicode URL-encoded, client, load balancer, proxy và backend có thể **decode/normalize ở những thời điểm khác nhau**.
+For requests like `/api/%2Fadmin`, `/api//orders`, `/api/../admin`, or URL-encoded Unicode, clients, load balancers, proxies, and backends may **decode/normalize at different stages**.
 
-**Không lấy bảng Exact/Prefix cơ bản để khẳng định mọi encoded path được chặn đúng ý định bảo mật.** Với route có yếu tố authorization:
+**Do not use basic Exact/Prefix tables to claim every encoded path is blocked as intended for security.** For authorization-sensitive routes:
 
-1. Test hành vi cụ thể của controller, cả HTTP/1.1 và HTTP/2 nếu hỗ trợ.
-2. Đảm bảo ứng dụng kiểm tra quyền sau canonicalization/normalization nhất quán.
-3. Không dùng riêng path của Ingress thay cho authorization backend.
-4. Kiểm thử trailing slash, case, encoded slash, double slash, dot segments theo test được phê duyệt.
+1. Test the exact controller's behavior, across both HTTP/1.1 and HTTP/2 if supported.
+2. Ensure the application checks permissions after consistent canonicalization/normalization.
+3. Never rely solely on Ingress paths in place of backend authorization.
+4. Test trailing slashes, casing, encoded slashes, double slashes, and dot segments under approved test suites.
 
-## 5. Ưu tiên route: longest path trước, Exact thắng Prefix khi bằng nhau
+## 5. Route precedence: longest path first, Exact beats Prefix on tie
 
-### 5.1. Ví dụ khai báo chồng lấn
+### 5.1. Overlapping declaration example
 
-Giả sử **trong một Ingress resource và cùng host** `shop.example.test` có:
+Suppose **within one Ingress resource and the same host** `shop.example.test` we have:
 
 ~~~yaml
 paths:
@@ -474,30 +474,30 @@ paths:
           number: 80
 ~~~
 
-Đừng dựa vào **thứ tự `paths[]` trong YAML** để kết luận "rule đầu tiên thắng". Quy tắc chuẩn:
+Do not rely on **`paths[]` order in YAML** to conclude "first rule wins." The standard rule:
 
-1. Xác định các path **khớp** request trong phạm vi host phù hợp.
-2. Chọn **path dài hơn** khi có nhiều path khớp.
-3. Khi hai path khớp cùng độ dài, **`Exact` ưu tiên hơn `Prefix`**.
+1. Identify all paths that **match** the request under the matching host.
+2. Select the **longer path** when multiple match.
+3. When two matching paths have the same length, **`Exact` takes precedence over `Prefix`**.
 
-### 5.2. Ma trận quyết định
+### 5.2. Decision matrix
 
-| Host = `shop.example.test`, request path | Backend chọn | Lý do |
+| Host = `shop.example.test`, request path | Selected backend | Reason |
 | --- | --- | --- |
-| `/` | `web-svc` | Chỉ `Prefix /` phù hợp |
-| `/about` | `web-svc` | Root Prefix khớp |
-| `/api` | **`exact-svc`** | `Exact /api` thắng `Prefix /api` cùng độ dài |
-| `/api/` | `api-svc` | `Exact /api` không khớp `/api/` |
-| `/api/orders` | `api-svc` | `Prefix /api` khớp |
-| `/api/admin` | **`admin-svc`** | Exact dài hơn Prefix `/api` |
-| `/api/admin/` | `api-svc` | Exact `/api/admin` không khớp trailing slash |
-| `/api/admin/users` | `api-svc` | Không khớp Exact `/api/admin` |
-| `/apix` | `web-svc` | `Prefix /api` không khớp thành phần `apix` |
-| `/API` | `web-svc` | Path case-sensitive |
+| `/` | `web-svc` | Only `Prefix /` matches |
+| `/about` | `web-svc` | Root Prefix matches |
+| `/api` | **`exact-svc`** | `Exact /api` beats `Prefix /api` of same length |
+| `/api/` | `api-svc` | `Exact /api` does not match `/api/` |
+| `/api/orders` | `api-svc` | `Prefix /api` matches |
+| `/api/admin` | **`admin-svc`** | Exact is longer than Prefix `/api` |
+| `/api/admin/` | `api-svc` | Exact `/api/admin` does not match trailing slash |
+| `/api/admin/users` | `api-svc` | Does not match Exact `/api/admin` |
+| `/apix` | `web-svc` | `Prefix /api` does not match segment `apix` |
+| `/API` | `web-svc` | Path is case-sensitive |
 
-**Bảo mật:** nếu `/api/admin` phải bảo vệ cả mọi đường dẫn con, **chỉ `Exact /api/admin` không đủ**. Thêm `Prefix /api/admin` phù hợp và áp dụng authorization ở backend; nếu không, `/api/admin/users` có thể đi qua route `/api` chung.
+**Security note:** if `/api/admin` must protect all subpaths too, **`Exact /api/admin` alone is insufficient**. Add `Prefix /api/admin` appropriately and enforce authorization in the backend; otherwise, `/api/admin/users` can fall through to the general `/api` route.
 
-### 5.3. Route chi tiết hơn cho nhánh admin
+### 5.3. More specific route for the admin subtree
 
 ~~~yaml
 paths:
@@ -524,17 +524,17 @@ paths:
           number: 80
 ~~~
 
-`/api/admin` và `/api/admin/users` đều khớp prefix dài hơn `/api`; `/api/administrator` **không khớp** prefix `/api/admin` theo thành phần. Backend `admin-svc` **vẫn phải kiểm tra danh tính và quyền**.
+`/api/admin` and `/api/admin/users` both match the longer prefix over `/api`; `/api/administrator` **does not match** prefix `/api/admin` by segment. Backend `admin-svc` **must still verify identity and permissions**.
 
-### 5.4. Route conflict giữa nhiều resource
+### 5.4. Route conflicts across multiple resources
 
-Quy tắc longest path/Exact-over-Prefix **không nên suy rộng** thành hợp đồng "Ingress apply trước thắng" khi nhiều Ingress tranh cùng host/path. Cách merge, conflict và xử lý tùy controller.
+The longest-path / Exact-over-Prefix rule **must not be generalized** into a contract that "first-applied Ingress wins" when multiple Ingresses compete on the same host/path. Merging, conflict handling, and behavior depend on the controller.
 
-Đối với môi trường đa team: có owner host, quy ước class/namespace, admission/CI validation và controller Events/logs. Gateway API có mô hình route attachment và quyền cross-namespace rõ ràng hơn cho một số nhu cầu.
+In multi-team environments: enforce host owners, class/namespace conventions, admission/CI validation, and inspect controller Events/logs. Gateway API offers a clearer route-attachment and cross-namespace permission model for certain requirements.
 
-## 6. Backend Ingress trỏ đến Service, không trỏ thẳng một Pod bất kỳ
+## 6. Ingress backends point to a Service, not directly to an arbitrary Pod
 
-### 6.1. Service backend theo số hoặc tên port
+### 6.1. Service backend by port number or name
 
 ~~~yaml
 backend:
@@ -544,7 +544,7 @@ backend:
       number: 80
 ~~~
 
-hoặc:
+or:
 
 ~~~yaml
 backend:
@@ -554,9 +554,9 @@ backend:
       name: http
 ~~~
 
-Trong cả hai trường hợp, `port` của Ingress tham chiếu **`Service.spec.ports[].port` hoặc `Service.spec.ports[].name`**, **không trực tiếp trỏ tới `containerPort` của Pod**.
+In both cases, Ingress `port` references **`Service.spec.ports[].port` or `Service.spec.ports[].name`**, **not directly the Pod's `containerPort`**.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -574,35 +574,35 @@ spec:
       protocol: TCP
 ~~~
 
-Đường đi:
+Path:
 
 ~~~text
 Ingress backend service.port.number = 80
           ↓
 Service orders-api-svc:80
           ↓
-targetPort 8080 trên Pod endpoint
+targetPort 8080 on Pod endpoint
           ↓
-Ứng dụng listen TCP :8080
+Application listens on TCP :8080
 ~~~
 
-Nếu Ingress backend port `8080` mà Service chỉ khai báo `port: 80`, controller có thể báo Service port không hợp lệ, **dù Pod đang listen 8080**.
+If Ingress backend specifies port `8080` while the Service declares only `port: 80`, the controller may report an invalid Service port, **even though the Pod is listening on 8080**.
 
-### 6.2. Ingress và Service thông thường phải cùng namespace
+### 6.2. Ingress and Service normally must share the same namespace
 
-Ở Ingress API chuẩn, backend `service.name` tham chiếu **Service trong cùng namespace với Ingress**. Không có trường `backend.service.namespace` tùy ý để trỏ qua namespace khác.
+In standard Ingress API, `backend.service.name` references a **Service in the same namespace as the Ingress**. There is no arbitrary `backend.service.namespace` field to point into another namespace.
 
 ~~~text
 Ingress namespace=frontend
 backend service.name=orders-api-svc
 
-→ Service phải ở namespace frontend
-  theo Ingress API chuẩn.
+→ Service must be in namespace frontend
+  under standard Ingress API.
 ~~~
 
-Nếu cần routing cross-namespace quản trị theo quyền, Gateway API với `HTTPRoute` và `ReferenceGrant` có thể phù hợp khi implementation hỗ trợ. Đừng thêm trường tự nghĩ vào schema `IngressServiceBackend`.
+If permission-governed cross-namespace routing is needed, Gateway API with `HTTPRoute` and `ReferenceGrant` may fit when supported by the implementation. Do not invent fields inside the `IngressServiceBackend` schema.
 
-### 6.3. Service selector, Pod readiness và EndpointSlice
+### 6.3. Service selector, Pod readiness, and EndpointSlice
 
 ~~~mermaid
 flowchart LR
@@ -610,24 +610,24 @@ flowchart LR
     SVC --> E["EndpointSlice\naddresses / conditions"]
     E --> PA["Pod A Ready"]
     E --> PB["Pod B Ready"]
-    E -. "Pod NotReady thường không nhận traffic" .-> PC["Pod C NotReady"]
+    E -. "NotReady Pod normally receives no traffic" .-> PC["Pod C NotReady"]
 ~~~
 
-Ingress rule có thể đúng nhưng request vẫn thất bại khi:
+An Ingress rule can be right and requests still fail when:
 
-- Service không tồn tại hoặc port không khớp.
-- Service selector không khớp labels của Pod backend.
-- Pod tồn tại nhưng readiness probe thất bại.
-- EndpointSlice không có backend phù hợp.
-- Backend listen `127.0.0.1` thay vì interface Pod.
-- NetworkPolicy chặn traffic từ controller đến Pod/Service, hoặc dataplane/CNI lỗi.
-- Controller không có quyền/watch các tài nguyên cần thiết.
+- The Service does not exist or port does not match.
+- The Service selector does not match backend Pod labels.
+- Pods exist, but readiness probes are failing.
+- EndpointSlice has no eligible backends.
+- Backend listens on `127.0.0.1` instead of the Pod interface.
+- NetworkPolicy blocks traffic from the controller to Pods/Services, or dataplane/CNI fails.
+- The controller lacks permission/watch access to required resources.
 
-**Ingress status có ADDRESS không chứng minh Service có backend khỏe.** Phải kiểm tra cả backend qua API và request thực tế.
+**Ingress status showing an ADDRESS does not prove the Service has healthy backends.** Verify both the backend via API and real requests.
 
-### 6.4. Default backend và tình huống không route nào khớp
+### 6.4. Default backend and when no route matches
 
-Ingress có thể khai báo:
+An Ingress may declare:
 
 ~~~yaml
 spec:
@@ -638,30 +638,30 @@ spec:
         number: 80
 ~~~
 
-`defaultBackend` được dùng khi không rule nào khớp. Nếu không khai báo, controller thường có default response như 404 hoặc backend mặc định cấp controller. **Không có nghĩa mọi request bất kỳ đều đi tới `fallback-svc` trước khi xét host/path**.
+`defaultBackend` is used when no rules match. If omitted, the controller usually provides a default response such as 404 or a controller-level default backend. **It does not mean every arbitrary request goes to `fallback-svc` before checking host/path.**
 
-Một số controller có default backend **cấp controller** khác với `spec.defaultBackend` của từng Ingress. Nếu thấy 404, hãy phân biệt **404 từ controller default** và **404 từ ứng dụng backend**.
+Some controllers have a **controller-wide** default backend separate from an individual Ingress's `spec.defaultBackend`. When seeing 404, distinguish **404 from the controller default** from **404 from the backend application**.
 
-### 6.5. Service có EndpointSlice nhưng app vẫn trả 404
+### 6.5. Service has EndpointSlice yet the app still returns 404
 
-Giả sử:
+Suppose:
 
 ~~~text
 Ingress: shop.example.test /api Prefix → api-svc:80
 Service api-svc:80 → Pod :8080
-Ứng dụng ở Pod chỉ có GET /orders
-Client gửi GET /api/orders
+App in Pod only defines GET /orders
+Client sends GET /api/orders
 ~~~
 
-Service/EndpointSlice có thể hoàn toàn khỏe, TCP kết nối được, nhưng ứng dụng trả **404** vì nó không có route `/api/orders`. Đây là lỗi **URL của application** hoặc thiết kế rewrite, không phải lỗi CNI.
+Service/EndpointSlice can be completely healthy and TCP reachable, yet the app returns **404** because it lacks a `/api/orders` route. This is an **application URL** or rewrite-design issue, not a CNI failure.
 
-Đọc application logs, response header, request path mà app thật sự nhận. Nếu quyết định thêm rewrite theo controller, phải kiểm thử cùng auth, cookies, redirects và paths khác.
+Inspect application logs, response headers, and the request path the app actually receives. If deciding to add controller-specific rewrites, test alongside auth, cookies, redirects, and other paths.
 
-## 7. Định tuyến khác rewrite và redirect
+## 7. Routing vs. rewrite and redirect
 
-### 7.1. Ingress không tự bỏ tiền tố
+### 7.1. Ingress does not strip prefixes automatically
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 - path: /api
@@ -673,20 +673,20 @@ Giả sử:
         number: 80
 ~~~
 
-Client gọi:
+Client calls:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
 Host: shop.example.test
 ~~~
 
-Việc route tới `orders-api-svc` **không mặc nhiên biến** path thành `/orders/42`. Ứng dụng nên xử lý `/api/orders/42`, hoặc dùng rewrite có chủ đích.
+Routing to `orders-api-svc` **does not implicitly rewrite** the path to `/orders/42`. The app should handle `/api/orders/42`, or use an intentional rewrite.
 
-### 7.2. Rewrite phụ thuộc controller
+### 7.2. Rewrites are controller-dependent
 
-Một số controller hỗ trợ annotations để rewrite URL, regex capture hoặc redirect. **Tên annotation, cú pháp regex, phạm vi áp dụng và rủi ro bảo mật không thuộc hợp đồng chung của Ingress API**.
+Some controllers support annotations for URL rewrites, regex captures, or redirects. **Annotation names, regex syntax, scope, and security risks are not part of a universal Ingress API contract.**
 
-Ý định minh họa, không phải manifest:
+Illustrative intent, not a manifest:
 
 ~~~text
 Request: /api/orders/42
@@ -696,38 +696,38 @@ Optional controller-specific rewrite:
 Backend sees: /orders/42
 ~~~
 
-Những lỗi thường gặp:
+Common pitfalls:
 
-- Controller không hỗ trợ annotation lấy từ tutorial controller khác.
-- Regex bị hiểu là literal path hoặc ngược lại.
-- Bật regex/rewrite tác động **các path khác cùng host** theo cách riêng của controller.
-- Backend trả redirect `Location: /login` và mất tiền tố `/api`.
-- Cookie `Path`, CORS, OAuth callback, CSRF token hoặc OpenAPI server URL bị sai.
-- URL decode/normalize khác nhau giữa ingress và backend có thể tạo bypass policy.
+- The controller ignores an annotation copied from another controller's tutorial.
+- Regex is interpreted as a literal path or vice versa.
+- Enabling regex/rewrite affects **other paths on the same host** in controller-specific ways.
+- Backend returns redirect `Location: /login` and loses the `/api` prefix.
+- Cookie `Path`, CORS, OAuth callbacks, CSRF tokens, or OpenAPI server URLs break.
+- Different URL decoding/normalization between ingress and backend creates policy bypasses.
 
-**Ưu tiên thiết kế app hiểu URL public** khi khả thi. Nếu phải rewrite, version hóa và integration test với controller/version thực.
+**Prefer designing apps to understand public URLs** whenever feasible. If rewrites are necessary, version them and integration-test against the actual controller/version.
 
-### 7.3. HTTP → HTTPS redirect khác reverse proxy
+### 7.3. HTTP → HTTPS redirect vs. reverse proxying
 
-Redirect 301/302/307/308 trả response để **client mở URL mới**. Reverse proxy tới backend chuyển request tới Service theo route:
+A 301/302/307/308 redirect returns a response telling **the client to open a new URL**. Reverse proxying to a backend forwards the request to a Service per route:
 
 ~~~text
 HTTP client → Ingress → 301 Location: https://...
-                  (client mở kết nối HTTPS mới)
+                  (client opens a new HTTPS connection)
 
 HTTPS client → Ingress → backend Service → Pod
-                  (controller proxy nội bộ)
+                  (controller proxies internally)
 ~~~
 
-Ingress API có `spec.tls` nhưng **không quy định HTTP→HTTPS redirect thống nhất cho mọi controller**. Hành vi phụ thuộc default, annotation/flag và chính sách controller.
+The Ingress API has `spec.tls`, yet **does not prescribe a uniform HTTP→HTTPS redirect across all controllers**. Behavior depends on controller defaults, annotations/flags, and policies.
 
-### 7.4. Match path không phải authorization
+### 7.4. Path matching is not authorization
 
-Nếu một URL `/admin` được route về `admin-svc`, đừng nghĩ người ngoài không thể truy cập vì nó "chỉ có một path". Controller chỉ chọn backend; **backend phải xác thực và phân quyền**. Các biến thể `/admin/`, `/admin/users`, encoded path hoặc route chồng lấn càng làm rõ rủi ro khi dùng routing như lớp bảo vệ duy nhất.
+If a URL `/admin` routes to `admin-svc`, do not assume outsiders cannot reach it because "it is just one path." The controller only selects a backend; **the backend must authenticate and authorize**. Variants like `/admin/`, `/admin/users`, encoded paths, or overlapping routes underscore the risk of using routing as the sole protective layer.
 
-## 8. TLS, certificate, DNS và IngressClass
+## 8. TLS, certificates, DNS, and IngressClass
 
-### 8.1. Ingress TLS khai báo hostname và Secret
+### 8.1. Ingress TLS declares hostnames and Secret
 
 ~~~yaml
 spec:
@@ -749,20 +749,20 @@ spec:
                   number: 80
 ~~~
 
-Với TLS termination ở Ingress:
+With TLS termination at Ingress:
 
-1. Client mở HTTPS tới listener và gửi SNI/hostname phù hợp.
-2. Controller chọn certificate/private key, thường từ Secret loại `kubernetes.io/tls`.
-3. Controller giải mã HTTPS và route HTTP tới Service.
-4. Kết nối **controller → backend** có thể là HTTP **không mã hóa**, trừ khi có cấu hình upstream HTTPS/mTLS hoặc giải pháp hạ tầng khác.
+1. Client opens HTTPS to the listener and sends matching SNI/hostname.
+2. Controller selects the certificate/private key, typically from a `kubernetes.io/tls` Secret.
+3. Controller decrypts HTTPS and routes HTTP to the Service.
+4. The **controller → backend** connection may be **unencrypted** HTTP, unless upstream HTTPS/mTLS or another infrastructure solution is configured.
 
-**TLS client → ingress không tự bảo vệ đoạn ingress → Pod.** Với dữ liệu nhạy cảm, xem xét TLS/mTLS nội bộ, NetworkPolicy và yêu cầu compliance.
+**Client → ingress TLS does not automatically protect the ingress → Pod hop.** For sensitive data, evaluate internal TLS/mTLS, NetworkPolicy, and compliance requirements.
 
-### 8.2. TLS Secret phải ở đúng namespace
+### 8.2. TLS Secret must be in the right namespace
 
-Secret `shop-ingress-tls` thông thường phải ở **namespace của Ingress**. Không commit private key hoặc paste output `kubectl get secret -o yaml` vào ticket.
+Secret `shop-ingress-tls` must normally be in the **Ingress's namespace**. Never commit private keys or paste `kubectl get secret -o yaml` output into tickets.
 
-Kiểm tra metadata mà không in dữ liệu:
+Inspect metadata without printing secret data:
 
 ~~~bash
 kubectl -n demo get ingress storefront
@@ -770,49 +770,49 @@ kubectl -n demo get secret shop-ingress-tls \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 ~~~
 
-Tên Secret/hostname vẫn có thể tiết lộ metadata nội bộ. Nếu certificate không hợp hostname hoặc hết hạn, HTTPS có thể lỗi **trước khi** HTTP path routing được đánh giá.
+Secret/hostname names can still reveal internal metadata. If a certificate mismatches the hostname or is expired, HTTPS can fail **before** HTTP path routing is evaluated.
 
-### 8.3. IngressClass và controller thực
+### 8.3. IngressClass and actual controller
 
 ~~~bash
 kubectl get ingressclasses
-kubectl describe ingressclass TEN_CLASS
+kubectl describe ingressclass CLASS_NAME
 kubectl -n demo get ingress storefront -o yaml
 kubectl -n demo describe ingress storefront
 ~~~
 
-Trong manifest:
+In manifest:
 
 ~~~yaml
 spec:
   ingressClassName: approved-public-or-internal-class
 ~~~
 
-`approved-public-or-internal-class` là **placeholder**, không phải class chuẩn. Thay bằng tên class thực đã được tổ chức phê duyệt. Class có thể dùng **public** hoặc **internal** listener; không tự dùng class public cho workload chỉ được phép nội bộ.
+`approved-public-or-internal-class` is a **placeholder**, not a standard class. Replace with the actual class approved by your organization. Classes may serve **public** or **internal** listeners; never use a public class for workloads permitted only internally.
 
-Nếu bỏ `ingressClassName`, hành vi phụ thuộc **default IngressClass**, controller và cấu hình cluster. Một số controller watch tài nguyên không chỉ class, một số không. **Khai báo class tường minh** khi có nhiều controller giúp audit.
+If `ingressClassName` is omitted, behavior depends on **default IngressClass**, controller, and cluster setup. Some controllers watch classless resources while others do not. **Explicitly declaring the class** when multiple controllers exist aids auditing.
 
-### 8.4. DNS và ADDRESS của Ingress
+### 8.4. DNS and Ingress ADDRESS
 
 ~~~bash
 kubectl -n demo get ingress storefront -o wide
 kubectl -n demo describe ingress storefront
 ~~~
 
-`ADDRESS` có thể chứa IP hoặc hostname do controller báo, hoặc trống khi chưa hội tụ. **ADDRESS trống không luôn đồng nghĩa controller không nhận rule**, và có ADDRESS không bảo đảm DNS đã trỏ đúng hay firewall đã mở listener.
+`ADDRESS` may hold an IP or hostname reported by the controller, or remain empty before convergence. **An empty ADDRESS does not always mean the controller ignored the rule**, and having an ADDRESS does not guarantee DNS points to it or firewalls allow the listener.
 
-Khi triển khai production:
+For production deployments:
 
-- DNS A/AAAA/CNAME phù hợp endpoint do controller/LB cung cấp.
-- TLS certificate có SAN cho host cần phục vụ.
-- Firewall/Security Group cho phép đúng nguồn/port 80/443.
-- Nếu có nhiều controller, DNS trỏ tới **đúng class/điểm vào**.
-- Phân biệt endpoint public/private, vùng mạng được phép và chiến lược khi LB IP đổi.
-- Không tạo public DNS cho hostname lab chỉ để thử một rule.
+- DNS A/AAAA/CNAME matches the endpoint provided by controller/LB.
+- TLS certificate has SANs for served hosts.
+- Firewall/Security Group permits proper sources/ports 80/443.
+- With multiple controllers, DNS points to the **right class/entry point**.
+- Distinguish public/private endpoints, allowed network zones, and strategy when LB IPs change.
+- Never create public DNS records for lab hostnames just to test a rule.
 
-### 8.5. SNI và Host có thể không khớp
+### 8.5. SNI and Host may not match
 
-Trong HTTPS thông thường:
+In standard HTTPS:
 
 ~~~text
 URL hostname = shop.example.test
@@ -820,30 +820,30 @@ TLS SNI      = shop.example.test
 HTTP Host    = shop.example.test
 ~~~
 
-Nếu thử:
+If you test:
 
 ~~~bash
-# Không dùng làm kiểm tra certificate hostname chuẩn:
+# Do not use as a standard certificate hostname check:
 # curl -H 'Host: shop.example.test' https://203.0.113.10/api
 ~~~
 
-thì set HTTP Host **không bảo đảm** TLS SNI dùng `shop.example.test`. Khi test bằng ingress IP mà vẫn muốn kiểm tra certificate/hostname thật, dùng `curl --resolve` theo Mục 10.
+setting HTTP Host **does not ensure** TLS SNI uses `shop.example.test`. When testing against an ingress IP while validating real certificate/hostname matching, use `curl --resolve` per Section 10.
 
-### 8.6. Gateway API trong bức tranh chung
+### 8.6. Gateway API in the bigger picture
 
-**Gateway API** sử dụng các tài nguyên như `GatewayClass`, `Gateway` và `HTTPRoute`, có khả năng diễn đạt listener và route phong phú hơn. Một ví dụ:
+**Gateway API** uses resources such as `GatewayClass`, `Gateway`, and `HTTPRoute`, offering richer expression for listeners and routes. Example:
 
 ~~~text
-GatewayClass → controller triển khai dataplane
+GatewayClass → controller deploys dataplane
 Gateway      → HTTP/HTTPS listener + hostname + policy
-HTTPRoute    → matches hostname/path + filters + backendRefs
+HTTPRoute    → hostname/path matches + filters + backendRefs
 ~~~
 
-Gateway API có các kiểu path như Exact/PathPrefix theo semantics riêng và route attachment/`ReferenceGrant` cho cross-namespace. **Không sao chép YAML `Ingress.spec.rules` sang `HTTPRoute.spec.rules` rồi kỳ vọng hợp lệ**. Bài này tập trung vào **Ingress v1**; Gateway API là lựa chọn khi mô hình tách quyền/cross-namespace hoặc route phức tạp vượt Ingress.
+Gateway API has path types like Exact/PathPrefix with its own semantics, plus route attachment/`ReferenceGrant` for cross-namespace access. **Do not copy `Ingress.spec.rules` YAML directly into `HTTPRoute.spec.rules` expecting it to be valid.** This lesson focuses on **Ingress v1**; Gateway API is an option when permission-splitting/cross-namespace models or complex routing exceed Ingress.
 
-## 9. Bảng đối chiếu mẫu cho host, path và controller
+## 9. Sample reference table for host, path, and controller
 
-Giả sử controller đang nhận duy nhất một Ingress với hai host:
+Suppose the controller handles a single Ingress with two hosts:
 
 ~~~text
 Host: portal.ingress-lab.test
@@ -855,59 +855,59 @@ Host: reports.ingress-lab.test
   Prefix /        → reports-svc
 ~~~
 
-### 9.1. Ma trận kỳ vọng trước khi tạo lab
+### 9.1. Expected matrix before creating the lab
 
-| Host header | Request path | Service kỳ vọng | Giải thích |
+| Host header | Request path | Expected Service | Explanation |
 | --- | --- | --- | --- |
 | `portal.ingress-lab.test` | `/` | `web-svc` | Root Prefix |
 | `portal.ingress-lab.test` | `/about` | `web-svc` | Prefix `/` |
-| `portal.ingress-lab.test` | `/api` | **`web-svc`** | Exact `/api` ưu tiên |
-| `portal.ingress-lab.test` | `/api/` | `api-svc` | Chỉ Prefix `/api` |
+| `portal.ingress-lab.test` | `/api` | **`web-svc`** | Exact `/api` takes precedence |
+| `portal.ingress-lab.test` | `/api/` | `api-svc` | Only Prefix `/api` matches |
 | `portal.ingress-lab.test` | `/api/items/` | `api-svc` | Prefix `/api` |
-| `portal.ingress-lab.test` | `/apiary` | `web-svc` | `/api` không khớp toàn thành phần |
+| `portal.ingress-lab.test` | `/apiary` | `web-svc` | `/api` does not match full segment |
 | `portal.ingress-lab.test` | `/API` | `web-svc` | Case-sensitive |
-| `reports.ingress-lab.test` | `/` | `reports-svc` | Host riêng |
-| `reports.ingress-lab.test` | `/api` | `reports-svc` | Không kế thừa rule host portal |
-| `unknown.ingress-lab.test` | `/api` | Không có rule lab khớp | Có thể nhận 404/default controller, không khẳng định status cố định |
+| `reports.ingress-lab.test` | `/` | `reports-svc` | Separate host |
+| `reports.ingress-lab.test` | `/api` | `reports-svc` | Does not inherit portal host rules |
+| `unknown.ingress-lab.test` | `/api` | No matching lab rule | May return 404/controller default; no fixed status assumed |
 
-**Vì sao `Exact /api` lại trả `web-svc` trong lab?** Đó là chủ đích đào tạo để người học thấy hai rule có **cùng path** nhưng khác `pathType` chọn **backend khác**. Trong sản phẩm thật bạn sẽ đặt tên route/Service phù hợp nghiệp vụ, có thể dùng Service riêng cho endpoint Exact.
+**Why does `Exact /api` return `web-svc` in the lab?** That is intentional for training so learners see two rules with the **same path** but different `pathType` select **different backends**. In real products you name routes/Services for business clarity, perhaps using a dedicated Service for the Exact endpoint.
 
-### 9.2. Route nào thuộc ứng dụng, route nào thuộc controller?
+### 9.2. Which routes belong to the app, and which to the controller?
 
-Ngay cả khi Ingress chọn đúng Service, ứng dụng còn phải trả response với path đã nhận. Do vậy lab sẽ chuẩn bị:
+Even when Ingress picks the right Service, the application must still respond to the received path. Thus the lab prepares:
 
-- `web-svc` có file `/index.html`, `/api`, `/apiary` và `/API` để thấy routing.
-- `api-svc` có file `/api/index.html` và `/api/items/index.html` để thấy nhánh Prefix.
-- `reports-svc` có `/index.html` và `/api` để kiểm tra host khác.
+- `web-svc` with `/index.html`, `/api`, `/apiary`, and `/API` to observe routing.
+- `api-svc` with `/api/index.html` and `/api/items/index.html` to observe the Prefix branch.
+- `reports-svc` with `/index.html` and `/api` to verify the second host.
 
-Mỗi backend dùng BusyBox HTTP server static files; **không dùng rewrite**. Mỗi response chỉ chứa **tên backend/pod** giả định, không có dữ liệu nhạy cảm.
+Each backend uses a BusyBox HTTP static file server; **no rewrites are used**. Each response contains only synthetic **backend/pod names**, with no sensitive data.
 
-## 10. Lab: hai hostname, Exact và Prefix trên cùng một Ingress
+## 10. Lab: two hostnames, Exact, and Prefix on one Ingress
 
-### 10.1. Điều kiện tiên quyết và giới hạn an toàn
+### 10.1. Prerequisites and safety limits
 
-Lab giả định bạn có:
+The lab assumes you have:
 
-- **Cluster thực hành** và namespace riêng `ingress-routing-lab`, không dùng namespace production/chia sẻ.
-- Một **Ingress controller đã được cài và được phép sử dụng**; bài này **không cài mới** controller.
-- Một **IngressClass dành cho lab hoặc listener nội bộ** được người quản trị cho phép. Khi dùng controller public, tạo Ingress có thể vô tình xuất hiện trên Internet và phát sinh chi phí LB; **không chạy** nếu chưa được phê duyệt.
-- Quyền tạo Deployment, Service, Ingress trong namespace lab và quyền quan sát IngressClass/Endpoints/Pod Events.
-- Registry cho phép image `busybox:1.36`, và cluster cho phép Pod không đặc quyền.
-- Không có tài nguyên trùng tên thuộc nhóm khác; không dùng host production.
-- Không có nhu cầu TLS trong **lab HTTP ban đầu**. Test HTTPS chỉ thực hiện tùy chọn nếu certificate hợp lệ và Secret đã được cấp theo quy trình.
+- A **lab cluster** and dedicated namespace `ingress-routing-lab`—never a production/shared namespace.
+- An **Ingress controller already installed and permitted for use**; this lesson **does not install** a controller.
+- A **lab IngressClass or internal listener** approved by an administrator. With a public controller, creating an Ingress might expose it on the Internet and incur LB costs; **do not run** unless approved.
+- Permissions to create Deployments, Services, Ingresses in the lab namespace and inspect IngressClass/Endpoints/Pod Events.
+- Registry permitting `busybox:1.36`, and cluster permitting non-privileged Pods.
+- No colliding resource names belonging to other groups; no production hosts.
+- No TLS needed in the **initial HTTP lab**. HTTPS testing is optional and run only if valid certificates and Secrets have been provisioned per procedure.
 
-**Nếu cluster không có Ingress controller phù hợp, hoặc IngressClass tạo listener public mà bạn không được phép dùng, hãy dừng phần `kubectl apply`.** Bạn vẫn có thể làm ma trận khớp route, đọc manifest và quan sát một Ingress có sẵn bằng các lệnh chỉ đọc ở Mục 11.
+**If the cluster lacks a suitable Ingress controller, or the IngressClass creates a public listener you are not allowed to use, stop before `kubectl apply`.** You can still work through the route-matching matrix, read manifests, and inspect existing Ingresses using the read-only commands in Section 11.
 
-Chúng ta dùng hai host trong miền `.test` dành cho thử nghiệm:
+We use two hosts in the `.test` domain reserved for testing:
 
 ~~~text
 portal.ingress-lab.test
 reports.ingress-lab.test
 ~~~
 
-Chúng **không tự có DNS public**. Lab dùng Host header/`--resolve` khi có controller endpoint truy cập được. **Không chỉnh bản ghi DNS thật, không chỉnh /etc/hosts toàn máy và không cấp certificate public cho domain lab này.**
+They **have no public DNS**. The lab uses Host headers/`--resolve` when a reachable controller endpoint exists. **Do not edit real DNS records, edit system-wide `/etc/hosts`, or issue public certificates for these lab domains.**
 
-### 10.2. Bước 0 — Kiểm tra class, context và namespace
+### 10.2. Step 0 — Verify class, context, and namespace
 
 ~~~bash
 kubectl config current-context
@@ -915,30 +915,30 @@ kubectl cluster-info
 kubectl get ingressclasses
 kubectl get namespaces
 
-# Xem thông tin class đã được platform team chỉ định:
-kubectl describe ingressclass TEN_CLASS_DUOC_PHE_DUYET
+# Inspect details of the class designated by the platform team:
+kubectl describe ingressclass APPROVED_CLASS_NAME
 
-# Thử quyền thao tác trong namespace lab (nếu namespace đã tồn tại).
+# Test permissions in the lab namespace (if namespace already exists).
 kubectl auth can-i create deployments -n ingress-routing-lab
 kubectl auth can-i create services -n ingress-routing-lab
 kubectl auth can-i create ingresses -n ingress-routing-lab
 ~~~
 
-Tên `TEN_CLASS_DUOC_PHE_DUYET` phải thay từ output thật. Trong file manifest bên dưới, `ingressClassName: demo-controller` **là tên mẫu hợp lệ về cú pháp nhưng không bảo đảm tồn tại**; hãy thay bằng **class lab đã được phê duyệt** trước khi apply.
+`APPROVED_CLASS_NAME` must be replaced from real output. In the manifests below, `ingressClassName: demo-controller` **is a syntactically valid example name not guaranteed to exist**; replace it with the **approved lab class** before applying.
 
-Nếu namespace chưa có và bạn được quyền tạo:
+If the namespace does not exist yet and you have permission to create it:
 
 ~~~bash
 kubectl create namespace ingress-routing-lab
 ~~~
 
-Nếu namespace đã tồn tại nhưng không thuộc sở hữu của bạn, **không xóa hoặc sửa các đối tượng của người khác**. Hãy xin namespace riêng hoặc dùng biến thể chỉ đọc.
+If the namespace already exists and does not belong to you, **do not delete or modify someone else's objects**. Request a dedicated namespace or use the read-only variant.
 
-### 10.3. Manifest backend web
+### 10.3. Web backend manifest
 
-Lưu toàn bộ tài nguyên từ mục này đến mục 10.7 thành **một file YAML nhiều tài liệu**, chẳng hạn `ingress-routing-lab.yaml`, phân cách bằng `---`. Để file dễ đọc trong bài, chúng được trình bày theo nhóm; khi ghép file, bảo đảm **đúng một tài liệu cho mỗi resource**, không lặp tài nguyên.
+Save all resources from this section through Section 10.7 into **one multi-document YAML file**, such as `ingress-routing-lab.yaml`, separated by `---`. For readability in the text, they are shown by group; when assembling the file, ensure **exactly one document per resource** without duplicates.
 
-Đầu tiên là Deployment `web`; nó tạo vài file chỉ chứa chữ nhận dạng backend và Pod:
+First is Deployment `web`; it creates a few files identifying the backend and Pod:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1012,9 +1012,9 @@ spec:
           emptyDir: {}
 ~~~
 
-File `/www/api` mô phỏng route **Exact /api**. `/www/apiary` và `/www/API` giúp thử **Prefix không khớp** theo phân đoạn hoặc chữ hoa/thường.
+File `/www/api` simulates the **Exact /api** route. `/www/apiary` and `/www/API` help test **non-matching Prefix** by segment or casing.
 
-### 10.4. Manifest backend API
+### 10.4. API backend manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1086,9 +1086,9 @@ spec:
           emptyDir: {}
 ~~~
 
-**Vì sao phải tạo thư mục `/www/api`?** Ingress chỉ chuyển request `/api/` hoặc `/api/items/` đến Service; nó không tự strip prefix. Backend BusyBox phải có file tương ứng **đúng path gốc** để trả nội dung phân biệt. Nếu chỉ tạo `/www/index.html`, ingress route đúng vẫn có thể nhận HTTP 404 từ server.
+**Why create directory `/www/api`?** Ingress simply forwards `/api/` or `/api/items/` requests to the Service; it does not strip prefixes automatically. The BusyBox backend must have files matching the **original path** to return distinct content. If only `/www/index.html` existed, a working ingress route would still return HTTP 404 from the server.
 
-### 10.5. Manifest backend báo cáo
+### 10.5. Reports backend manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1158,9 +1158,9 @@ spec:
           emptyDir: {}
 ~~~
 
-### 10.6. Ba Service ClusterIP
+### 10.6. Three ClusterIP Services
 
-Mỗi Deployment có Service riêng để Ingress tham chiếu **Service port 80**, còn container thực nghe **8080**:
+Each Deployment has its own Service so Ingress references **Service port 80**, while the containers actually listen on **8080**:
 
 ~~~yaml
 apiVersion: v1
@@ -1215,9 +1215,9 @@ spec:
       protocol: TCP
 ~~~
 
-**Lưu ý:** field `targetPort: http` trỏ tới tên `containerPort` `http`. Nếu đổi tên port ở Pod mà không đổi Service, backend có thể không được resolve đúng.
+**Note:** `targetPort: http` points to the `containerPort` named `http`. If you rename the port on the Pod without updating the Service, the backend may not resolve properly.
 
-### 10.7. Ingress dùng hai hostname và hai pathType
+### 10.7. Ingress using two hostnames and two pathTypes
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1266,27 +1266,27 @@ spec:
                   number: 80
 ~~~
 
-**Trước khi apply:** thay `ingressClassName: demo-controller` bằng tên IngressClass **thực và được phê duyệt**. Nếu không có class an toàn, dừng lab; **đừng xóa `ingressClassName` để cho controller public mặc định bắt rule**.
+**Before applying:** replace `ingressClassName: demo-controller` with a **real, approved** IngressClass name. If no safe class exists, stop the lab; **do not delete `ingressClassName` to let a default public controller pick up the rule**.
 
-Ingress này chỉ có HTTP rules, **không có TLS**. Nó không nên dùng cho dịch vụ mang thông tin nhạy cảm hoặc xác thực thật. Các host `.test` không phải public hostname; muốn thử phải gửi **Host header đúng** tới listener lab được cho phép.
+This Ingress defines HTTP rules only, **with no TLS**. It should not be used for services carrying sensitive data or real authentication. `.test` hosts are not public hostnames; testing requires sending the **right Host header** to a permitted lab listener.
 
-### 10.8. Áp dụng và xác minh ba lớp trạng thái
+### 10.8. Apply and verify three status layers
 
-Sau khi đã ghép file YAML và kiểm tra đúng class:
+After assembling the YAML file and verifying the right class:
 
 ~~~bash
 kubectl config current-context
 kubectl -n ingress-routing-lab get deployments,services,ingresses
 
-# Chỉ trên namespace lab đã được cấp phép:
+# Only in the authorized lab namespace:
 kubectl apply -f ingress-routing-lab.yaml
 
-# Ba backend sẵn sàng trước khi thử từ bên ngoài:
+# Wait for all three backends before testing externally:
 kubectl -n ingress-routing-lab rollout status deployment/web --timeout=180s
 kubectl -n ingress-routing-lab rollout status deployment/api --timeout=180s
 kubectl -n ingress-routing-lab rollout status deployment/reports --timeout=180s
 
-# Xem đủ ba lớp: workload, Service endpoint, Ingress/controller status.
+# Inspect all three layers: workload, Service endpoint, Ingress/controller status.
 kubectl -n ingress-routing-lab get pods -o wide
 kubectl -n ingress-routing-lab get services -o wide
 kubectl -n ingress-routing-lab get endpointslices
@@ -1294,21 +1294,21 @@ kubectl -n ingress-routing-lab get ingress route-lab -o wide
 kubectl -n ingress-routing-lab describe ingress route-lab
 ~~~
 
-**Kỳ vọng nội bộ:** ba Deployment có Pod Ready, mỗi Service có endpoint phù hợp. **Không bắt buộc Ingress ADDRESS xuất hiện ngay**; controller có thể dùng LoadBalancer khác hoặc cập nhật status chậm. Nếu không có controller nhận class, Ingress có thể vẫn nằm trong API mà không có đường HTTP để kiểm thử.
+**Internal expectation:** all three Deployments have Ready Pods, and each Service has matching endpoints. **Ingress ADDRESS does not have to appear immediately**; the controller may use another LoadBalancer or update status slowly. If no controller watches the class, the Ingress remains in the API without an HTTP path to test.
 
-Nếu namespace có RBAC hạn chế xem EndpointSlice, hãy nhờ owner kiểm tra; **không tự cấp cluster-admin** chỉ vì một câu lệnh trả Forbidden.
+If namespace RBAC restricts viewing EndpointSlices, ask the owner to check; **do not grant yourself `cluster-admin`** just because one command returned Forbidden.
 
-### 10.9. Thử từ máy có quyền truy cập ingress listener
+### 10.9. Test from a machine with access to the ingress listener
 
-Trước hết, xác định địa chỉ ingress endpoint do quản trị viên cấp: có thể là **IP private**, **IP public lab** hoặc **hostname của load balancer**. Không dùng `ClusterIP` của `web-svc` làm thay thế cho ingress controller endpoint, vì ClusterIP chỉ kiểm tra Service backend chứ không kiểm tra host/path Ingress.
+First, determine the ingress endpoint address given by an administrator: this may be a **private IP**, **lab public IP**, or **load balancer hostname**. Do not substitute `ClusterIP` of `web-svc` for the ingress controller endpoint, since ClusterIP tests only the backend Service rather than Ingress host/path routing.
 
-Nếu có **IP của listener HTTP** và bạn được phép truy cập:
+If an **HTTP listener IP** exists and you have access:
 
 ~~~bash
-# Dùng IP THỰC của ingress listener lab, không dùng địa chỉ minh họa.
+# Use the REAL IP of the lab ingress listener, not the illustrative address.
 INGRESS_IP="192.0.2.25"
 
-# Client kết nối bằng IP nhưng đặt Host tương ứng.
+# Client connects by IP while setting the appropriate Host.
 curl -i -H 'Host: portal.ingress-lab.test' "http://$INGRESS_IP/"
 curl -i -H 'Host: portal.ingress-lab.test' "http://$INGRESS_IP/api"
 curl -i -H 'Host: portal.ingress-lab.test' "http://$INGRESS_IP/api/"
@@ -1318,9 +1318,9 @@ curl -i -H 'Host: reports.ingress-lab.test' "http://$INGRESS_IP/"
 curl -i -H 'Host: reports.ingress-lab.test' "http://$INGRESS_IP/api"
 ~~~
 
-`192.0.2.25` là **địa chỉ tài liệu**, **không phải IP chạy được của lab**. Thay bằng endpoint thực được cấp phép. Với PowerShell, ví dụ trên giả định cách xử lý biến của shell phù hợp; nếu `curl` là alias của công cụ khác, dùng executable `curl.exe` hoặc cú pháp tương đương để đảm bảo header được gửi như mong muốn.
+`192.0.2.25` is a **documentation address**, **not a working lab IP**. Replace with your authorized real endpoint. On PowerShell, the above examples assume compatible shell variable syntax; if `curl` is an alias for another tool, invoke `curl.exe` or equivalent syntax to ensure headers are sent as intended.
 
-Kết quả ứng dụng mẫu khi controller **không tự rewrite hay redirect**:
+Sample app output when the controller **does not auto-rewrite or redirect**:
 
 ~~~text
 portal.ingress-lab.test /          → backend=web-root
@@ -1333,14 +1333,14 @@ reports.ingress-lab.test /        → backend=reports-root
 reports.ingress-lab.test /api      → backend=reports-api
 ~~~
 
-Nếu `curl` hiện HTTP 301/302 vì controller có policy redirect, hãy xem `Location`, listener và rule TLS. **Không tự bật `-L` ngay khi đang muốn kiểm tra chính xác response của một path**, vì follow redirect có thể thay URL/Host và che mất bước đang điều tra.
+If `curl` returns HTTP 301/302 because the controller enforces a redirect policy, inspect `Location`, the listener, and TLS rules. **Do not blindly add `-L` while inspecting the exact response of a path**, as following redirects can change URL/Host and mask the step under investigation.
 
-### 10.10. Dùng `--resolve` để không chỉnh DNS máy
+### 10.10. Using `--resolve` to avoid editing machine DNS
 
-Với một ingress IP thực và HTTP:
+With a real ingress IP and HTTP:
 
 ~~~bash
-# Chỉ dùng IP listener lab đã được phê duyệt.
+# Use only an approved lab listener IP.
 INGRESS_IP="192.0.2.25"
 curl --resolve "portal.ingress-lab.test:80:$INGRESS_IP" \
   -i http://portal.ingress-lab.test/api
@@ -1349,100 +1349,100 @@ curl --resolve "reports.ingress-lab.test:80:$INGRESS_IP" \
   -i http://reports.ingress-lab.test/
 ~~~
 
-`--resolve` buộc `curl` kết nối tới IP chỉ định **cho hostname/port đó**, trong khi URL giữ hostname để gửi HTTP Host và, nếu dùng HTTPS, TLS SNI/hostname validation đúng như test. Nó phù hợp hơn sửa DNS public chỉ để kiểm thử.
+`--resolve` forces `curl` to connect to the specified IP **for that hostname/port**, while the URL keeps the hostname so HTTP Host and, if using HTTPS, TLS SNI/hostname validation work properly. It is preferable to editing public DNS just for testing.
 
-**Cảnh báo proxy:** nếu máy client có `HTTP_PROXY`/`HTTPS_PROXY`, request có thể đi qua proxy thay vì kết nối trực tiếp như bạn tưởng. Xác minh network path, `NO_PROXY` và chính sách tổ chức. Không bỏ proxy bắt buộc hoặc chọc thủng firewall chỉ để làm lab.
+**Proxy warning:** if the client machine sets `HTTP_PROXY`/`HTTPS_PROXY`, requests may travel via the proxy instead of connecting directly as expected. Verify the network path, `NO_PROXY`, and organizational policy. Do not bypass mandatory proxies or punch holes in firewalls just to run a lab.
 
-Nếu ingress endpoint là **DNS hostname của LB** thay vì IP, `curl --connect-to` có thể giúp chỉ định điểm kết nối:
+If the ingress endpoint is an **LB DNS hostname** rather than an IP, `curl --connect-to` can direct the connection point:
 
 ~~~bash
-# Thay lb-lab.example.net bằng hostname thực của listener được phép.
+# Replace lb-lab.example.net with a real permitted listener hostname.
 curl --connect-to portal.ingress-lab.test:80:lb-lab.example.net:80 \
   -i http://portal.ingress-lab.test/api
 ~~~
 
-`--connect-to` đổi nơi kết nối, còn hostname trong URL vẫn là `portal.ingress-lab.test`. Chỉ chạy khi hostname LB từ tài liệu vận hành được tổ chức cho phép.
+`--connect-to` changes where it connects, while the hostname in the URL remains `portal.ingress-lab.test`. Run only when the LB hostname is permitted from operations docs.
 
-### 10.11. Kiểm thử hostname không khớp
+### 10.11. Testing a non-matching hostname
 
 ~~~bash
 INGRESS_IP="192.0.2.25"
 curl -i -H 'Host: unknown.ingress-lab.test' "http://$INGRESS_IP/api"
 ~~~
 
-Vì lab không có hostless rule hoặc `defaultBackend` của chính Ingress, request này **không khớp rule lab**. Controller có thể trả 404, trả default backend của controller hoặc phục vụ host khác cùng listener. Đừng khẳng định status code cố định; điều cần xác minh là request **không được route sai vào `api-svc` do rule `portal.ingress-lab.test`**.
+Because the lab defines no hostless rule or Ingress `defaultBackend`, this request **matches no lab rule**. The controller may return 404, serve its controller default backend, or serve another host on the same listener. Do not assert a fixed status code; what must be verified is that the request **is not misrouted to `api-svc` via the `portal.ingress-lab.test` rule**.
 
-### 10.12. TLS test chỉ khi có certificate hợp lệ
+### 10.12. TLS test only when a valid certificate exists
 
-Nếu platform team đã cấp **HTTPS listener** và certificate hợp lệ với hostname được phép, có thể thử:
+If the platform team provides an **HTTPS listener** and a valid certificate for a permitted hostname, you can test:
 
 ~~~bash
-# Dùng HTTPS với hostname mà certificate thật sự bảo vệ.
-# Thay HOST, IP, PATH theo môi trường lab có TLS đã được phê duyệt.
+# Use HTTPS with a hostname actually protected by the certificate.
+# Replace HOST, IP, PATH according to your approved TLS lab environment.
 curl --resolve "HOST:443:IP" -i "https://HOST/PATH"
 ~~~
 
-Đây là **cú pháp mẫu**, không phải command có thể chạy nguyên văn. Không dùng `-k`/`--insecure` như cách mặc định để làm test pass. Nếu certificate không hợp `.test`, hãy dùng hostname lab nội bộ do platform team cấp chứng chỉ phù hợp, hoặc **bỏ qua HTTPS lab** và chỉ học mô hình TLS ở Mục 8.
+This is **sample syntax**, not a command to run literally. Never use `-k`/`--insecure` as a default way to make a test pass. If the certificate does not cover `.test`, use an internal lab hostname issued a matching cert by the platform team, or **skip the HTTPS lab** and study the TLS model in Section 8 only.
 
-### 10.13. Nếu chưa có quyền tạo Ingress thì học thế nào?
+### 10.13. How to study without Ingress creation permission?
 
-Biến thể **chỉ đọc**:
+**Read-only** variant:
 
 ~~~bash
 kubectl config current-context
 kubectl get ingressclasses
 kubectl get ingress -A
 
-# Chỉ chọn một Ingress mà bạn được phép xem.
-kubectl -n TEN_NAMESPACE get ingress TEN_INGRESS -o yaml
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
-kubectl -n TEN_NAMESPACE get services
-kubectl -n TEN_NAMESPACE get endpointslices
+# Pick only an Ingress you are permitted to view.
+kubectl -n NAMESPACE get ingress INGRESS_NAME -o yaml
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
+kubectl -n NAMESPACE get services
+kubectl -n NAMESPACE get endpointslices
 ~~~
 
-Ghi lại **host, path, pathType, Service port, class, status ADDRESS**. Tự tính ma trận request theo spec; không gửi request đến endpoint nội bộ/production nếu chưa được cho phép. **Đọc Ingress YAML không cần đọc TLS Secret.data**.
+Record **host, path, pathType, Service port, class, status ADDRESS**. Compute the request matrix manually from the spec; do not send requests to internal/production endpoints unless permitted. **Reading Ingress YAML does not require reading TLS `Secret.data`.**
 
-### 10.14. Dọn lab đúng phạm vi
+### 10.14. Scoped lab cleanup
 
 ~~~bash
 kubectl config current-context
 kubectl -n ingress-routing-lab get ingress,services,deployments
 
-# Chỉ xóa những đối tượng đã tạo trong file lab.
+# Delete only the objects created in the lab file.
 kubectl delete -f ingress-routing-lab.yaml
 
-# Xác minh không còn tài nguyên lab.
+# Verify no lab resources remain.
 kubectl -n ingress-routing-lab get ingress,services,deployments,pods
 ~~~
 
-Nếu namespace thuộc riêng bạn và đã xác minh không còn tài nguyên khác, có thể cân nhắc xóa namespace theo runbook; **không xóa namespace chia sẻ**. Nếu controller tạo cloud load balancer theo Ingress/Service của bạn, hãy xác minh tài nguyên cloud được giải phóng theo quy trình, tránh chi phí tồn dư. Không xóa/restart controller dùng chung hoặc IngressClass để dọn lab.
+If the namespace belongs solely to you and you confirmed no other resources remain, you may consider deleting the namespace per runbook; **do not delete a shared namespace**. If the controller created a cloud load balancer for your Ingress/Service, confirm cloud resources are released per procedure to avoid lingering costs. Do not delete/restart shared controllers or IngressClasses to clean up a lab.
 
-## 11. Runbook chẩn đoán Ingress theo từng lớp
+## 11. Layer-by-layer Ingress diagnostic runbook
 
-Khi client báo "Ingress không chạy", **không sửa `pathType` ngay**. Trước hết phải xác định request bị lỗi ở DNS, listener, TLS, host/path match, Service endpoint hay ứng dụng.
+When a client reports "Ingress isn't working," **do not immediately change `pathType`**. First determine whether the failure lies in DNS, listener, TLS, host/path match, Service endpoint, or application.
 
-### 11.1. Sơ đồ quyết định
+### 11.1. Decision tree
 
 ~~~mermaid
 flowchart TD
-    A["Client không truy cập được URL"] --> B{"DNS hostname tới đúng ingress endpoint?"}
-    B -->|Không| C["DNS, CNAME/A/AAAA, LB address, TTL"]
-    B -->|Có| D{"TCP/HTTPS listener truy cập được?"}
-    D -->|Không| E["LB health, firewall, SG, route, ingress controller"]
-    D -->|Có| F{"TLS handshake/certificate đúng?"}
-    F -->|Không| G["SNI, SAN, TLS Secret, expiry, trust, clock"]
-    F -->|Có hoặc HTTP| H{"Host và path match Ingress?"}
-    H -->|Không| I["Host header, wildcard, Exact/Prefix, class/default"]
-    H -->|Có| J{"Service name/port hợp lệ?"}
-    J -->|Không| K["Ingress backend service namespace/port"]
-    J -->|Có| L{"EndpointSlice có backend Ready?"}
-    L -->|Không| M["Service selector, Pod labels, readiness, targetPort"]
-    L -->|Có| N{"Backend trả status mong đợi?"}
-    N -->|Không| O["App route, rewrite, policy, protocol, auth, logs"]
-    N -->|Có| P["Route hoạt động; giám sát latency và SLO"]
+    A["Client cannot access URL"] --> B{"Does DNS resolve hostname to right ingress endpoint?"}
+    B -->|No| C["DNS, CNAME/A/AAAA, LB address, TTL"]
+    B -->|Yes| D{"Is TCP/HTTPS listener reachable?"}
+    D -->|No| E["LB health, firewall, SG, route, ingress controller"]
+    D -->|Yes| F{"Are TLS handshake/certificate valid?"}
+    F -->|No| G["SNI, SAN, TLS Secret, expiry, trust, clock"]
+    F -->|Yes or HTTP| H{"Do Host and path match Ingress?"}
+    H -->|No| I["Host header, wildcard, Exact/Prefix, class/default"]
+    H -->|Yes| J{"Are Service name/port valid?"}
+    J -->|No| K["Ingress backend service namespace/port"]
+    J -->|Yes| L{"Does EndpointSlice have Ready backends?"}
+    L -->|No| M["Service selector, Pod labels, readiness, targetPort"]
+    L -->|Yes| N{"Does backend return expected status?"}
+    N -->|No| O["App route, rewrite, policy, protocol, auth, logs"]
+    N -->|Yes| P["Route works; monitor latency and SLO"]
 ~~~
 
-### 11.2. Bước 1 — Xác nhận context, namespace, class
+### 11.2. Step 1 — Confirm context, namespace, class
 
 ~~~bash
 kubectl config current-context
@@ -1451,24 +1451,24 @@ kubectl -n ingress-routing-lab get ingress route-lab -o wide
 kubectl -n ingress-routing-lab describe ingress route-lab
 ~~~
 
-Kiểm tra:
+Check:
 
-- `spec.ingressClassName` trỏ tới IngressClass có thật và đúng **controller public/internal** đã cấp phép chưa?
-- Controller có được phép quan sát namespace này không?
-- Ingress có Events/conditions/thông báo lỗi từ controller không?
-- `status.loadBalancer.ingress[]` báo địa chỉ nào, và DNS hiện đang trỏ về đâu?
-- Người dùng có đang thử nhầm cluster, môi trường hoặc host không?
+- Does `spec.ingressClassName` point to a real IngressClass matching the approved **public/internal controller**?
+- Is the controller allowed to watch this namespace?
+- Does the Ingress show Events/conditions/error messages from the controller?
+- Which address does `status.loadBalancer.ingress[]` report, and where does DNS currently point?
+- Is the user testing the wrong cluster, environment, or host?
 
-**Lệnh get Ingress thành công không chứng minh controller đã áp rule.** Nếu class không được phục vụ, phải xử lý quyền/controller theo platform team; không tự đổi sang class production có thể public để tìm đường vào.
+**`get ingress` succeeding does not prove the controller applied the rule.** If the class is unserved, resolve permissions/controller with the platform team; do not switch to a potentially public production class just to get access.
 
-### 11.3. Bước 2 — Xem rule host/path thực tế
+### 11.3. Step 2 — Inspect actual host/path rules
 
 ~~~bash
 kubectl -n ingress-routing-lab get ingress route-lab -o yaml
 kubectl -n ingress-routing-lab describe ingress route-lab
 ~~~
 
-Đối chiếu đúng:
+Verify accurately:
 
 ~~~text
 spec.rules[].host
@@ -1481,9 +1481,9 @@ spec.tls[].hosts
 spec.tls[].secretName
 ~~~
 
-Lấy **Host header** và **path thực mà client gửi**, không chỉ URL đã xuất hiện trong log frontend. Reverse proxy trước Ingress có thể thay Host hoặc prefix; một số HTTP client follow redirect khiến path cuối khác path ban đầu.
+Capture the actual **Host header** and **path sent by the client**, not just the URL logged by a frontend. A reverse proxy in front of Ingress may rewrite Host or prefixes; some HTTP clients follow redirects so the final path differs from the initial path.
 
-### 11.4. Bước 3 — Kiểm tra Service và EndpointSlice
+### 11.4. Step 3 — Inspect Service and EndpointSlice
 
 ~~~bash
 kubectl -n ingress-routing-lab get services -o wide
@@ -1493,89 +1493,89 @@ kubectl -n ingress-routing-lab get endpointslices \
   -l kubernetes.io/service-name=api-svc
 ~~~
 
-Nếu Ingress backend `service.port.number: 80`:
+If Ingress backend uses `service.port.number: 80`:
 
-- Service phải khai báo `port: 80`.
-- `targetPort` phải trỏ đúng ứng dụng, ví dụ `8080` hoặc tên port `http`.
-- Pod labels phải khớp `Service.spec.selector`.
-- Pod cần Ready theo policy/EndpointSlice semantics để nhận traffic bình thường.
-- NetworkPolicy, CNI và controller upstream connection vẫn phải cho phép.
+- Service must declare `port: 80`.
+- `targetPort` must point to the application port, such as `8080` or port name `http`.
+- Pod labels must match `Service.spec.selector`.
+- Pods must be Ready under policy/EndpointSlice semantics to receive normal traffic.
+- NetworkPolicy, CNI, and controller upstream connections must also allow traffic.
 
-### 11.5. Bước 4 — Chứng minh backend có tự phục vụ được không
+### 11.5. Step 4 — Prove whether the backend can serve on its own
 
-Một cách kiểm tra an toàn trong cluster lab là **port-forward Service**, vì nó không phụ thuộc Ingress host/path:
+A safe check in a lab cluster is **port-forwarding the Service**, because it does not depend on Ingress host/path:
 
 ~~~bash
-# Chạy ở terminal riêng, trong namespace lab, chỉ Service của bạn.
+# Run in a separate terminal, in the lab namespace, only for your Service.
 kubectl -n ingress-routing-lab port-forward service/api-svc 18080:80
 ~~~
 
-Từ terminal thứ hai:
+From a second terminal:
 
 ~~~bash
 curl -i http://127.0.0.1:18080/api/
 curl -i http://127.0.0.1:18080/api/items/
 ~~~
 
-Nếu port-forward hoạt động nhưng Ingress thất bại, backend/Service **có khả năng hoạt động ở đường thử port-forward**, nên tập trung vào Ingress listener, route, controller/NetworkPolicy. **Port-forward không chứng minh mạng controller → backend qua dataplane thật** vì cơ chế tunnel/port-forward có đường đi riêng; đây chỉ là một bước thu hẹp giả thuyết.
+If port-forward works while Ingress fails, the backend/Service **likely works along the port-forward path**, so focus on Ingress listener, route, controller/NetworkPolicy. **Port-forward does not prove controller → backend networking over the real dataplane** because the tunnel takes a different path; this is purely a hypothesis-narrowing step.
 
-Nếu port-forward cũng lỗi, đọc Pod logs/Events, listener, Service selectors, port mapping và ứng dụng.
+If port-forward also fails, inspect Pod logs/Events, listener, Service selectors, port mappings, and the application.
 
-**Không dùng port-forward như điểm truy cập production lâu dài.** Đây là công cụ chẩn đoán có quyền, phụ thuộc phiên làm việc của người dùng.
+**Never use port-forward as a long-term production access endpoint.** It is a privileged diagnostic tool tied to a user session.
 
-### 11.6. Bước 5 — Phân biệt controller 404 và backend 404
+### 11.6. Step 5 — Distinguish controller 404 from backend 404
 
-HTTP 404 có ít nhất hai nguyên nhân lớn:
+HTTP 404 has at least two major causes:
 
-1. **Controller không tìm được host/path route** và trả fallback/default 404.
-2. **Controller đã route tới backend**, nhưng ứng dụng không có URL đó và trả 404.
+1. **The controller found no matching host/path route** and returned fallback/default 404.
+2. **The controller routed to the backend**, yet the application lacks that URL and returned 404.
 
-Cách phân biệt:
+How to distinguish:
 
-- Gửi request với Host đúng và Host sai; xem status/headers/body có khác không.
-- Kiểm tra logs/metrics của ingress controller nếu được phép: upstream Service/endpoint, route name, status, request ID.
-- Kiểm tra logs của Pod backend: request có đến và path ứng dụng nhận là gì?
-- Thử trực tiếp Service qua `port-forward` với cùng path và so sánh.
-- Kiểm tra rewrite/redirect annotations và version controller.
+- Send requests with a valid Host and an invalid Host; check whether status/headers/body differ.
+- Check ingress controller logs/metrics if permitted: upstream Service/endpoint, route name, status, request ID.
+- Check backend Pod logs: did the request arrive and what path did the app receive?
+- Test the Service directly via `port-forward` with the same path and compare.
+- Inspect rewrite/redirect annotations and controller version.
 
-**Chỉ đổi `Prefix` thành `ImplementationSpecific` vì gặp 404 là sai phương pháp**: có thể là lỗi app route hoặc class/hostname.
+**Simply switching `Prefix` to `ImplementationSpecific` upon seeing 404 is wrong methodology**: the root cause may be an app route or class/hostname mismatch.
 
-### 11.7. Bước 6 — Phân biệt lỗi 502, 503 và 504
+### 11.7. Step 6 — Distinguish 502, 503, and 504 errors
 
-Không có mapping status cố định chung cho mọi controller, nhưng các nhóm dấu hiệu phổ biến:
+There is no single fixed status mapping across all controllers, though common patterns include:
 
-| Status | Khả năng thường gặp | Cần chứng minh |
+| Status | Common possibilities | What must be proven |
 | --- | --- | --- |
-| **502 Bad Gateway** | Controller không proxy được response hợp lệ từ upstream, lỗi connect/reset/protocol | Backend listener, targetPort, HTTP/HTTPS upstream, NetworkPolicy, logs |
-| **503 Service Unavailable** | Không có endpoint healthy, backend unavailable hoặc controller chưa cấu hình route hợp lệ | Service selector, EndpointSlice, readiness, controller errors |
-| **504 Gateway Timeout** | Upstream chậm hoặc timeout theo chính sách proxy | Request duration, backend load, network loss, app timeouts |
-| **404 Not Found** | Route không match hoặc app route không tồn tại | Host/path match, default backend vs app logs |
-| **301/302/307/308** | Controller hoặc app redirect | `Location`, redirect chain, HTTP→HTTPS, slash policy |
-| **401/403** | Authn/authz từ app, WAF hoặc ingress auth plugin | Access policy, identity, redacted logs, request ID |
-| **429** | Rate limiting/quota từ controller hoặc app | Rate rule, request pattern, backend quota |
+| **502 Bad Gateway** | Controller could not proxy a valid upstream response; connect error/reset/protocol | Backend listener, `targetPort`, HTTP/HTTPS upstream, NetworkPolicy, logs |
+| **503 Service Unavailable** | No healthy endpoints, backend unavailable, or controller has not configured a valid route | Service selector, EndpointSlice, readiness, controller errors |
+| **504 Gateway Timeout** | Slow upstream or proxy timeout per policy | Request duration, backend load, packet loss, app timeouts |
+| **404 Not Found** | Unmatched route or nonexistent app route | Host/path match, default backend vs. app logs |
+| **301/302/307/308** | Controller or app redirect | `Location`, redirect chain, HTTP→HTTPS, slash policy |
+| **401/403** | Authn/authz from app, WAF, or ingress auth plugin | Access policy, identity, redacted logs, request ID |
+| **429** | Rate limiting/quota from controller or app | Rate rule, request pattern, backend quota |
 
-**Không kết luận chỉ từ HTTP code**; xác định **thành phần nào sinh response** bằng access logs, correlation ID và headers không nhạy cảm.
+**Do not draw conclusions from HTTP codes alone**; determine **which component generated the response** via access logs, correlation IDs, and non-sensitive headers.
 
-### 11.8. Bước 7 — Chẩn đoán wildcard, TLS và HTTP Host
+### 11.8. Step 7 — Diagnose wildcards, TLS, and HTTP Host
 
-Với hostname có dấu sao:
+With a wildcard hostname:
 
 ~~~yaml
 host: "*.team.example.test"
 ~~~
 
-tránh nhầm:
+avoid confusing:
 
-- `a.team.example.test` có thể khớp.
-- `team.example.test` không khớp.
-- `a.b.team.example.test` không khớp.
-- DNS wildcard record và TLS wildcard certificate là **các cấu hình khác nhau** với Ingress wildcard rule.
+- `a.team.example.test` can match.
+- `team.example.test` does not match.
+- `a.b.team.example.test` does not match.
+- Wildcard DNS records and wildcard TLS certificates are **separate configurations** from an Ingress wildcard rule.
 
-Nếu HTTP hoạt động nhưng HTTPS fail, xem SNI/SAN/certificate trước khi đụng `pathType`. Nếu `curl -H Host https://IP/...` fail certificate, thử lại đúng hostname bằng `--resolve` khi có certificate hợp lệ.
+If HTTP works while HTTPS fails, inspect SNI/SAN/certificate before touching `pathType`. If `curl -H Host https://IP/...` fails certificate checks, retry with the real hostname via `--resolve` when a valid certificate exists.
 
-### 11.9. Bước 8 — Chẩn đoán path normalization và rewrite
+### 11.9. Step 8 — Diagnose path normalization and rewrites
 
-Một ứng dụng chỉ lỗi:
+An app fails only on certain paths:
 
 ~~~text
 /api        → 200
@@ -1584,95 +1584,95 @@ Một ứng dụng chỉ lỗi:
 /API        → 404
 ~~~
 
-Phân loại:
+Classify:
 
-- `Exact /api` không khớp `/api/`.
-- `Prefix /api` có thể route tới backend khác với Exact `/api`.
-- `/API` khác `/api` theo quy tắc chuẩn.
-- Sau route, backend vẫn có thể trả 404 cho path không hỗ trợ.
-- Controller rewrite/redirect hoặc normalize URLs có thể ảnh hưởng kết quả.
+- `Exact /api` does not match `/api/`.
+- `Prefix /api` may route to a different backend than Exact `/api`.
+- `/API` differs from `/api` under standard rules.
+- After routing, the backend may still return 404 for unsupported paths.
+- Controller rewrites/redirects or URL normalization can alter results.
 
-Ghi ma trận host/path/status/body/backend, đừng chỉ chụp một request rồi suy ra nguyên nhân cho tất cả.
+Record the host/path/status/body/backend matrix rather than capturing a single request and generalizing to all paths.
 
-### 11.10. Bước 9 — NetworkPolicy và chặn lưu lượng nội bộ
+### 11.10. Step 9 — NetworkPolicy and blocked internal traffic
 
-Ingress controller có thể chạy ở namespace riêng với Pod/backend khác namespace. Nếu namespace backend có **NetworkPolicy ingress isolation**, một policy chỉ cho traffic từ cùng namespace có thể **chặn kết nối controller → backend**.
+The ingress controller may run in a separate namespace from backend Pods. If the backend namespace enforces **NetworkPolicy ingress isolation**, a policy allowing traffic only from the same namespace can **block controller → backend connections**.
 
-Cần xét:
+Evaluate:
 
-- Pod selector/namespace selector của NetworkPolicy.
-- Ingress policy tại backend Pod, egress policy tại controller nếu áp dụng.
-- CNI có hỗ trợ enforcement không?
-- Traffic đang đi qua Pod IP hay Service VIP, thứ tự NAT/enforcement tùy CNI.
-- Global/CNI-specific policies, service mesh/WAF nếu có.
+- Pod selector/namespace selector of the NetworkPolicy.
+- Ingress policy on backend Pods, egress policy on the controller if applied.
+- Whether the CNI supports enforcement.
+- Whether traffic flows via Pod IP or Service VIP, and NAT/enforcement ordering per CNI.
+- Global/CNI-specific policies, service mesh/WAF if present.
 
-Không gỡ toàn bộ NetworkPolicy để "chữa 502". Hãy tạo rule tối thiểu theo danh tính/namespace/port thực sau khi có bằng chứng và được phê duyệt.
+Never remove all NetworkPolicies just to "fix 502." Craft minimal rules matching the actual identity/namespace/port once backed by evidence and approved.
 
-## 12. Những lỗi cấu hình rất thường gặp
+## 12. Very common configuration mistakes
 
-| Triệu chứng | Khả năng sai | Bằng chứng cần kiểm tra |
+| Symptom | Likely mistake | Evidence to inspect |
 | --- | --- | --- |
-| Ingress có YAML, không nhận request | Thiếu controller/class không được watch | `kubectl get ingressclasses`, describe Ingress, controller status |
-| `ADDRESS` trống | LB chưa provision, controller không cập nhật status | Events, controller, cloud LB status; không kết luận bằng ADDRESS một mình |
-| DNS đúng nhưng TCP timeout | LB/listener/firewall/route | DNS A/CNAME, IP, SG/NACL, listener health |
-| HTTP Host IP khác Host rule | Thiếu `Host` header hoặc sai DNS | `curl -H 'Host: ...'`, request logs |
-| HTTPS hostname fail | SNI/SAN/TLS Secret/cert hết hạn | Certificate chain, host, secret metadata |
-| `/api` vào backend khác `/api/` | `Exact /api` thắng `Prefix /api` | Ingress pathType và thứ tự ưu tiên |
-| `/apix` không vào Prefix `/api` | Prefix theo thành phần, không phải startsWith | Ma trận path matching |
-| `/api/orders` vào backend nhưng 404 | App không hiểu path gốc, cần rewrite rõ | Backend route/logs, controller config |
-| `ImplementationSpecific` khác giữa dev/prod | Hai controller/version khác nhau | IngressClass và tài liệu implementation |
-| Ingress backend port 8080 nhưng Service port 80 | Nhầm Service port với containerPort | Service `spec.ports`, Ingress backend port |
-| Service selector sai | Không EndpointSlice backend | Pod labels, Service selector, EndpointSlice |
-| Pod Running nhưng endpoint không Ready | Readiness probe fail | Pod conditions, logs/Events |
-| Một controller trả 503, controller khác 404 | Khác dataplane/default backend/health status | Controller logs, healthcheck, route config |
-| Hai Ingress trùng host/path | Conflict/merge implementation-specific | Events/controller logs, ownership policy |
-| Host wildcard không khớp apex | `*.team` không khớp `team` | Host matrix, DNS/TLS riêng |
-| URL encoded/double slash có hành vi khác | Decode/normalize/rewrite khác nhau | Integration/security tests với controller thực |
-| Redirect tới HTTP hoặc sai Host | Proxy headers/`X-Forwarded-*`, app base URL | Redirect Location, TLS terminate, trusted proxy config |
-| Client nhận 403 từ WAF/auth | Rule bảo mật hoặc app auth | Log có redaction, request ID, policy |
-| Controller không tới backend | NetworkPolicy/CNI, protocol upstream, port | Controller-to-Pod flow, EndpointSlice, upstream logs |
-| Xóa Ingress nhưng endpoint cloud còn | Controller/cloud cleanup chưa xong | LB inventory, resource owner, cloud billing |
+| Ingress YAML exists, receives no requests | Missing controller/unwatched class | `kubectl get ingressclasses`, describe Ingress, controller status |
+| Empty `ADDRESS` | LB unprovisioned, controller does not update status | Events, controller, cloud LB status; do not judge from ADDRESS alone |
+| DNS right, TCP times out | LB/listener/firewall/route | DNS A/CNAME, IP, SG/NACL, listener health |
+| HTTP IP Host differs from rule Host | Missing `Host` header or wrong DNS | `curl -H 'Host: ...'`, request logs |
+| HTTPS hostname fails | SNI/SAN/TLS Secret/expired cert | Certificate chain, host, secret metadata |
+| `/api` hits different backend than `/api/` | `Exact /api` beats `Prefix /api` | Ingress `pathType` and precedence |
+| `/apix` skips Prefix `/api` | Prefix matches by segment, not `startsWith` | Path-matching matrix |
+| `/api/orders` reaches backend, returns 404 | App does not understand original path; needs explicit rewrite | Backend routes/logs, controller config |
+| `ImplementationSpecific` differs between dev/prod | Two different controllers/versions | IngressClass and implementation docs |
+| Ingress backend port 8080 while Service port 80 | Confusing Service port with containerPort | Service `spec.ports`, Ingress backend port |
+| Wrong Service selector | No backend EndpointSlice | Pod labels, Service selector, EndpointSlice |
+| Pod Running, endpoint not Ready | Readiness probe failing | Pod conditions, logs/Events |
+| One controller returns 503, another 404 | Different dataplane/default backend/health state | Controller logs, health checks, route config |
+| Two Ingresses duplicate host/path | Implementation-specific conflict/merge | Events/controller logs, ownership policy |
+| Wildcard host misses apex | `*.team` does not match `team` | Host matrix, separate DNS/TLS |
+| Encoded/double-slash URL behaves differently | Different decoding/normalization/rewrites | Integration/security tests on real controller |
+| Redirects to HTTP or wrong Host | Proxy headers/`X-Forwarded-*`, app base URL | Redirect `Location`, TLS termination, trusted proxy config |
+| Client receives 403 from WAF/auth | Security rule or app auth | Redacted logs, request ID, policy |
+| Controller cannot reach backend | NetworkPolicy/CNI, upstream protocol, port | Controller-to-Pod flow, EndpointSlice, upstream logs |
+| Ingress deleted yet cloud endpoint persists | Controller/cloud cleanup incomplete | LB inventory, resource owner, cloud billing |
 
-### 12.1. Không hard-code path bằng quy tắc quá rộng
+### 12.1. Do not hardcode overly broad catch-all rules
 
 ~~~yaml
 - path: /
   pathType: Prefix
 ~~~
 
-là catch-all trong phạm vi host đã khớp. Nếu app có nhiều Service, route này thường là fallback cuối cùng theo matching, không phải nơi mọi request bắt buộc phải đến. **Một rule `/` có thể vô tình expose path mới** của backend nếu backend không kiểm soát auth.
+is a catch-all within the matched host. If an app has multiple Services, this route is typically the final fallback under matching rules—not where every request is meant to go. **A `/` rule can accidentally expose new paths** of a backend if that backend lacks auth controls.
 
-### 12.2. Không dùng regex dưới `Prefix` chỉ vì quen với NGINX
+### 12.2. Do not write regex under `Prefix` out of NGINX habit
 
 ~~~yaml
-# Không giả định chuỗi này là regex trong Ingress Prefix chuẩn:
+# Do not assume this string is a regex in standard Ingress Prefix:
 - path: /api/(.*)
   pathType: Prefix
 ~~~
 
-Với Ingress API `Prefix`, `(.*)` không có nghĩa regex wildcard portable. Nếu controller hỗ trợ regex qua `ImplementationSpecific`/annotation, cần tài liệu đúng controller, review security và test case tương ứng.
+With Ingress API `Prefix`, `(.*)` does not act as a portable regex wildcard. If a controller supports regex via `ImplementationSpecific`/annotations, consult exact controller docs, run security reviews, and add test cases.
 
-### 12.3. Không nhầm dấu / cuối với rewrite
+### 12.3. Do not confuse trailing `/` with rewrite
 
-`/api` và `/api/` là **request path khác nhau** trong Exact matching. Một server có thể redirect thư mục `/api` thành `/api/`, nhưng redirect đó do **backend/controller behavior**, không thể dùng làm định nghĩa pathType chung. Khi test, theo dõi `Location` thay vì tự động follow.
+`/api` and `/api/` are **distinct request paths** in Exact matching. A server may redirect directory `/api` to `/api/`, yet that redirect comes from **backend/controller behavior**, not a universal `pathType` rule. When testing, inspect `Location` instead of auto-following redirects.
 
-### 12.4. Không giả định Host wildcard certificate là quyền truy cập
+### 12.4. Do not assume a wildcard Host certificate grants access
 
-TLS wildcard certificate chỉ chứng minh server có key/certificate phù hợp hostname theo TLS. Nó **không phân quyền người gọi** và không ngăn client đã kết nối dùng hostname hợp lệ để vào route. Với admin/API nhạy cảm, dùng authentication/authorization, NetworkPolicy/WAF và identity controls riêng.
+A wildcard TLS certificate proves only that the server holds a key/cert matching the hostname for TLS. It **does not authorize callers** and does not stop connected clients from reaching routes via valid hostnames. For sensitive admin/APIs, enforce authentication/authorization, NetworkPolicy/WAF, and dedicated identity controls.
 
-## 13. Thiết kế production: hostname, route ownership, TLS và GitOps
+## 13. Production design: hostnames, route ownership, TLS, and GitOps
 
-### 13.1. Có kế hoạch đặt tên domain và owner
+### 13.1. Establish a domain-naming and ownership plan
 
-Ví dụ tổ chức có:
+Suppose an organization defines:
 
 ~~~text
 www.example.com           → web-svc
 api.example.com           → api-svc
-admin.internal.example    → admin-svc (chỉ internal ingress)
+admin.internal.example    → admin-svc (internal ingress only)
 ~~~
 
-và có thể thêm path dưới cùng host:
+and adds paths under the same host:
 
 ~~~text
 www.example.com/          → web-svc
@@ -1680,88 +1680,88 @@ www.example.com/api       → api-svc
 www.example.com/healthz   → health-svc (Exact)
 ~~~
 
-Cần xác định:
+Clarify:
 
-- Ai có quyền khai báo/đổi host này?
-- Host là public, private hay internal-only?
-- Controller/IngressClass nào được dùng?
-- TLS certificate và DNS do ai sở hữu?
-- Backend namespace nào hợp lệ? Có cần dùng Gateway API cross-namespace?
-- Ai kiểm tra route conflict và thay đổi authorization khi đổi Service?
+- Who is permitted to declare/change this host?
+- Is the host public, private, or internal-only?
+- Which controller/IngressClass should be used?
+- Who owns the TLS certificate and DNS?
+- Which backend namespaces are valid? Is cross-namespace Gateway API needed?
+- Who checks for route conflicts and authorization changes when swapping Services?
 
-**Ingress là một phần của bề mặt public attack surface** nếu listener public. Một route sai có thể expose API vốn chỉ dành cho internal dù Service backend vẫn là ClusterIP.
+**Ingress is part of the public attack surface** if its listener is public. A misconfigured route can expose an internal-only API even when the backend Service remains ClusterIP.
 
-### 13.2. Đặt `pathType` tường minh
+### 13.2. Specify `pathType` explicitly
 
-Trong `networking.k8s.io/v1`, pathType là một trường quan trọng cần định nghĩa rõ khi khai báo. Đừng dựa vào default của chart/controller hoặc schema cũ.
+In `networking.k8s.io/v1`, `pathType` is a critical field to define explicitly. Do not rely on chart/controller defaults or legacy schemas.
 
-Khuyến nghị:
+Recommendations:
 
-| Nhu cầu | Cách khai báo | Vì sao |
+| Requirement | Declaration | Why |
 | --- | --- | --- |
-| Chỉ đúng `/healthz` | `Exact /healthz` | Không nhận thêm subpath ngoài ý định |
-| Tất cả `/api/...` | `Prefix /api` | Khớp phân đoạn, không ăn `/apix` |
-| Root website cùng các path khác | `Prefix /` | Fallback catch-all theo host |
-| Chỉ dùng một controller regex đặc biệt | `ImplementationSpecific` + config được kiểm thử | Cần portability waiver và test |
-| Toàn bộ admin branch | `Prefix /admin` + backend auth | Không bỏ sót `/admin/users` |
+| Only exact `/healthz` | `Exact /healthz` | Prevents unintended subpaths |
+| Everything under `/api/...` | `Prefix /api` | Matches by segment, avoids `/apix` |
+| Website root plus other paths | `Prefix /` | Catch-all fallback per host |
+| Controller-specific regex only | `ImplementationSpecific` + tested config | Requires portability waiver and tests |
+| Entire admin subtree | `Prefix /admin` + backend auth | Avoids leaving `/admin/users` uncovered |
 
-Không nên đổi hết sang `ImplementationSpecific` để "khắc phục" sự khác biệt mà không hiểu.
+Do not switch everything to `ImplementationSpecific` to "work around" differences without understanding them.
 
-### 13.3. Quy trình rollout có kiểm soát
+### 13.3. Controlled rollout workflow
 
-1. Review thay đổi host/path/service, đặc biệt path chuyển từ internal sang public.
-2. Validate schema Ingress, IngressClass tồn tại, Service port/namespace và backend readiness.
-3. Kiểm tra route conflict với Ingress khác cùng controller.
-4. Kiểm tra DNS/TLS certificate và listener trước khi chuyển traffic.
-5. Dùng environment/canary được phép để test ma trận host/path.
-6. Triển khai qua Helm/Kustomize/GitOps **theo nguồn sự thật** và review.
-7. Quan sát controller config sync, 404/5xx theo host/path, TLS handshakes, upstream health.
-8. Chuẩn bị rollback route, DNS và certificate nếu có thay đổi cùng lúc.
+1. Review host/path/service changes, especially paths transitioning from internal to public.
+2. Validate Ingress schema, IngressClass existence, Service port/namespace, and backend readiness.
+3. Check for route conflicts against other Ingresses on the same controller.
+4. Verify DNS/TLS certificates and listeners before shifting traffic.
+5. Use an approved environment/canary to test the host/path matrix.
+6. Deploy via Helm/Kustomize/GitOps **from the source of truth** with peer review.
+7. Monitor controller config sync, 404/5xx by host/path, TLS handshakes, and upstream health.
+8. Prepare rollbacks for routes, DNS, and certificates if updated together.
 
-Sửa `kubectl edit ingress` trực tiếp trên resource do GitOps quản lý có thể bị reconcile về bản cũ. Đừng lặp sửa tay khi automation đang sở hữu trường.
+Running `kubectl edit ingress` directly on a GitOps-managed resource may get reverted during reconciliation. Avoid repeated manual edits when automation owns the fields.
 
-### 13.4. An toàn khi gỡ route
+### 13.4. Safely removing a route
 
-Xóa path từ Ingress có thể:
+Deleting a path from an Ingress can:
 
-- Khiến request rơi vào `Prefix /` của host và đi tới **backend khác**.
-- Khiến request đi vào controller default backend.
-- Làm ngừng một callback OAuth/payment còn phụ thuộc URL cũ.
-- Không tự xóa Service, Deployment hoặc data của backend.
-- Gặp độ trễ đồng bộ/controller/TTL DNS trong quá trình chuyển.
+- Cause requests to fall through to `Prefix /` on the host and hit a **different backend**.
+- Cause requests to hit the controller's default backend.
+- Break an OAuth/payment callback still relying on the old URL.
+- Leave the backend Service, Deployment, and data intact.
+- Experience controller sync delays or DNS TTL propagation lag during transitions.
 
-Trước khi gỡ, cần biết **route fallback** hiện tại, metric request còn sử dụng URL, consumer của API và kế hoạch thông báo deprecation.
+Before removing a route, verify the current **fallback route**, active traffic metrics for that URL, API consumers, and deprecation notices.
 
-### 13.5. Observability theo từng hop
+### 13.5. Observability at every hop
 
-| Lớp | Telemetry nên có | Giá trị |
+| Layer | Recommended telemetry | Value |
 | --- | --- | --- |
-| DNS | Response/TTL/lookup errors | Tên host có tới đúng LB? |
-| Listener/LB | TCP accepts, TLS errors, health | Client có vào controller? |
-| Controller | Host/path matched, route ID, status, upstream | Rule nào đang thực thi? |
-| Service | EndpointSlice/backend readiness | Có endpoint phục vụ không? |
-| Pod app | Request ID, route, latency, error code | App có xử lý đúng path? |
-| Security | WAF/auth rejections, policy/ratelimit | Có truy cập trái phép hoặc chặn nhầm? |
+| DNS | Responses/TTL/lookup errors | Does hostname resolve to the right LB? |
+| Listener/LB | TCP accepts, TLS errors, health | Are clients reaching the controller? |
+| Controller | Matched host/path, route ID, status, upstream | Which rule is actually executing? |
+| Service | EndpointSlice/backend readiness | Are serving endpoints present? |
+| App Pod | Request ID, route, latency, error codes | Does the app handle the path properly? |
+| Security | WAF/auth rejections, policy/ratelimit | Are there unauthorized hits or false blocks? |
 
-Không log toàn bộ `Authorization`, cookies, query chứa token hoặc request body nhạy cảm. Khi có HTTPS, TLS private key phải nằm trong Secret/secret manager, không xuất ra support bundle.
+Never log full `Authorization` headers, cookies, token query parameters, or sensitive request bodies. With HTTPS, TLS private keys must remain inside Secrets/secret managers, never exported in support bundles.
 
-### 13.6. Độ sẵn sàng và quy mô
+### 13.6. Availability and scale
 
-Ingress controller/gateway có thể thành bottleneck nếu:
+The ingress controller/gateway can become a bottleneck if:
 
-- Traffic tăng theo HPA nhưng controller replicas/CPU/connection capacity không tăng tương ứng.
-- Một LoadBalancer listener/zone bị lỗi.
-- Backend readiness chưa ổn sau RollingUpdate, làm endpoint churn.
-- Certificate renewal lỗi hoặc DNS trỏ sang LB cũ.
-- Rate limiting/WAF cấu hình sai gây 429/403 trên nhiều host.
+- Traffic grows via HPA while controller replicas/CPU/connection capacity stay flat.
+- A LoadBalancer listener/zone fails.
+- Backend readiness fluctuates after a RollingUpdate, causing endpoint churn.
+- Certificate renewal fails or DNS points to an old LB.
+- Misconfigured rate limiting/WAF triggers 429/403 across multiple hosts.
 
-Vì vậy autoscaling Deployment backend **không tự đồng nghĩa** khả năng ingress mở rộng. Cần theo dõi controller, LB, Service và ứng dụng như các lớp riêng.
+Thus backend Deployment autoscaling **does not automatically mean** ingress capacity scales too. Monitor controller, LB, Service, and application as distinct layers.
 
-## 14. Case study: `/api` đúng nhưng `/api/orders` đi sai backend
+## 14. Case study: `/api` works, yet `/api/orders` hits the wrong backend
 
-### 14.1. Tình huống
+### 14.1. Situation
 
-Nhóm vận hành một host `shop.example.com`:
+A team operates host `shop.example.com`:
 
 ~~~text
 /                  → web-svc
@@ -1769,24 +1769,24 @@ Nhóm vận hành một host `shop.example.com`:
 /api/admin         → admin-svc
 ~~~
 
-Một kỹ sư khai báo cả `/api` và `/api/admin` với `pathType: Exact` vì nghĩ "Exact thì chính xác và an toàn hơn".
+An engineer sets both `/api` and `/api/admin` to `pathType: Exact`, thinking "Exact is more precise and safer."
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
-GET /api          → 200 từ api-svc
-GET /api/orders   → 200 hoặc 404 từ web-svc (vì fallback /)
-GET /api/admin    → từ admin-svc
-GET /api/admin/users → từ web-svc hoặc API khác
+GET /api             → 200 from api-svc
+GET /api/orders      → 200 or 404 from web-svc (due to / fallback)
+GET /api/admin       → from admin-svc
+GET /api/admin/users → from web-svc or wrong API
 ~~~
 
-### 14.2. Nguyên nhân gốc
+### 14.2. Root cause
 
-`Exact /api` **không khớp** `/api/orders`. `Exact /api/admin` **không khớp** `/api/admin/users`. Nếu Ingress còn `Prefix /`, mọi path còn lại có thể bị đưa về `web-svc`. Trong ví dụ này không phải scheduler/Pod IP sai; lỗi ở semantics của path matching.
+`Exact /api` **does not match** `/api/orders`. `Exact /api/admin` **does not match** `/api/admin/users`. Because the Ingress also defines `Prefix /`, all remaining paths fall through to `web-svc`. Here the issue is not the scheduler or Pod IPs; it is path-matching semantics.
 
-### 14.3. Sửa có kiểm soát
+### 14.3. Controlled fix
 
-Nếu mục tiêu là **mọi đường dẫn dưới API** vào `api-svc` và nhánh admin vào `admin-svc`:
+If the intent is for **all paths under API** to go to `api-svc` and the admin subtree to `admin-svc`:
 
 ~~~yaml
 rules:
@@ -1816,109 +1816,109 @@ rules:
                 number: 80
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
 - `/api/orders` → `api-svc`.
-- `/api/admin/users` → `admin-svc` do prefix dài hơn.
-- `/apiary` → `web-svc`, không ăn nhầm prefix `/api`.
-- `/api/administrator` → `api-svc`, vì `administrator` không phải thành phần `admin`.
+- `/api/admin/users` → `admin-svc` due to the longer prefix.
+- `/apiary` → `web-svc`, not mistakenly caught by `/api`.
+- `/api/administrator` → `api-svc`, because `administrator` is not segment `admin`.
 
-**Vẫn phải kiểm soát quyền admin ở backend**. Bất kể định tuyến có bảo vệ nhánh admin đến Service riêng, client có thể thao tác URL ngoài ý định; không dùng routing thay authentication.
+**Admin permissions must still be enforced in the backend.** Even when routing isolates the admin subtree to a separate Service, clients can craft unexpected URLs; never use routing as authentication.
 
-### 14.4. Đừng bỏ qua rewrite và app route
+### 14.4. Do not overlook rewrites and app routes
 
-Sau khi sửa Ingress, nếu `api-svc` chỉ hiểu `/orders` thay vì `/api/orders`, backend vẫn có thể trả 404. Điều tra có hai lớp độc lập:
+After fixing the Ingress, if `api-svc` only understands `/orders` instead of `/api/orders`, the backend will still return 404. Investigation has two independent layers:
 
-1. **Ingress chọn đúng Service chưa?** Dùng access logs và ma trận host/path.
-2. **Backend hiểu path được gửi chưa?** Dùng app logs và direct Service test.
+1. **Did Ingress select the right Service?** Use access logs and the host/path matrix.
+2. **Does the backend understand the forwarded path?** Use app logs and direct Service tests.
 
-Nếu cần rewrite, thực hiện bằng tính năng controller được hỗ trợ, test URL encoding/redirect/cookie/OAuth và xem xét lựa chọn thay đổi route ứng dụng cho nhất quán.
+If rewriting is needed, use a supported controller feature, test URL encoding/redirects/cookies/OAuth, and consider updating app routes for consistency.
 
-### 14.5. Điều kiện hoàn thành
+### 14.5. Definition of done
 
-Một thay đổi route an toàn không dừng ở `kubectl apply` thành công:
+A safe route change does not stop at `kubectl apply` succeeding:
 
-- IngressClass/controller nhận cấu hình.
-- DNS/TLS đúng cho hostname.
-- Ma trận path trả về backend dự kiến, gồm slash/case/nhánh con.
-- Service có endpoint Ready và app route trả response đúng.
-- Auth/WAF/NetworkPolicy được giữ.
-- Tỷ lệ 4xx/5xx, latency và request volume không tăng bất thường sau rollout.
+- IngressClass/controller picked up the config.
+- DNS/TLS are valid for the hostname.
+- The path matrix hits expected backends, covering slashes/case/subtrees.
+- Services have Ready endpoints and app routes return right responses.
+- Auth/WAF/NetworkPolicies remain intact.
+- 4xx/5xx rates, latency, and request volume show no abnormal spikes after rollout.
 
-## 15. Những ngộ nhận cần sửa
+## 15. Misconceptions to correct
 
-**"Ingress YAML tự mở website public."** Sai. Cần controller, listener/LB/DNS, route và quyền/chính sách cụ thể.
+**"Ingress YAML automatically makes a website public."** False. You need a controller, LB/DNS listener, route, and specific permissions/policies.
 
-**"Kubernetes có một Ingress controller mặc định ở mọi cluster."** Sai. Không có cam kết mọi cluster đã cài controller.
+**"Kubernetes includes a default Ingress controller on every cluster."** False. There is no guarantee a controller is installed.
 
-**"`IngressClass` giống namespace."** Sai. IngressClass là cluster-scoped, Ingress là namespaced.
+**"`IngressClass` is like a namespace."** False. IngressClass is cluster-scoped; Ingress is namespaced.
 
-**"Ingress backend port là Pod containerPort."** Sai. Nó tham chiếu Service port name/number.
+**"Ingress backend port is the Pod containerPort."** False. It references the Service port name/number.
 
-**"Host nhập cả `https://` hoặc `/api`."** Sai. Host chỉ biểu diễn tên DNS; path nằm trường riêng.
+**"Host accepts `https://` or `/api`."** False. Host represents a DNS name only; path goes in a separate field.
 
-**"`Prefix /api` khớp `/apiary`."** Sai theo Ingress Prefix chuẩn: không khớp thành phần đường dẫn.
+**"`Prefix /api` matches `/apiary`."** False under standard Ingress Prefix: segments do not match.
 
-**"`Exact /api` cũng khớp `/api/`."** Sai. Dấu slash cuối làm path khác.
+**"`Exact /api` also matches `/api/`."** False. The trailing slash makes it a different path.
 
-**"`ImplementationSpecific` luôn hỗ trợ regex."** Sai. Do controller quyết định.
+**"`ImplementationSpecific` always supports regex."** False. It depends on the controller.
 
-**"Rule đầu YAML luôn thắng rule phía sau."** Sai. Ưu tiên chuẩn xét longest matching path và Exact trước Prefix khi cùng độ dài.
+**"The first rule in YAML always wins over later rules."** False. Standard precedence favors the longest matching path, then Exact over Prefix on ties.
 
-**"Wildcard `*.example.com` cũng khớp `example.com`."** Sai. Wildcard đại diện đúng một nhãn bên trái.
+**"Wildcard `*.example.com` also matches `example.com`."** False. The wildcard represents one label on the left.
 
-**"DNS có record là Ingress hoạt động."** Sai. Listener/TLS/Host/path/backend còn có thể lỗi.
+**"Having a DNS record means Ingress works."** False. Listener/TLS/Host/path/backend can still fail.
 
-**"Cần tạo Service LoadBalancer cho từng path Ingress."** Sai. Một Ingress controller có thể chọn nhiều Service ClusterIP qua host/path.
+**"You need a LoadBalancer Service for every Ingress path."** False. A single Ingress controller can fan out to many ClusterIP Services by host/path.
 
-**"Có `tls` là mọi controller đều redirect HTTP thành HTTPS."** Sai. Redirect phụ thuộc triển khai/config.
+**"Adding `tls` makes every controller redirect HTTP to HTTPS."** False. Redirects depend on implementation/config.
 
-**"HTTPS từ client nghĩa là đoạn controller→Pod tự có TLS."** Sai. Cần cấu hình upstream riêng khi muốn encryption end-to-end.
+**"Client HTTPS means the controller→Pod hop automatically uses TLS."** False. Upstream TLS requires separate configuration for end-to-end encryption.
 
-**"Ingress `/api` tự rewrite thành `/`."** Sai. Định tuyến không mặc nhiên sửa URL.
+**"Ingress `/api` automatically rewrites to `/`."** False. Routing does not rewrite URLs by default.
 
-**"Ingress route tới backend Ready tức là nghiệp vụ luôn khỏe."** Sai. App có thể trả 401/404/500 hoặc không có route đó.
+**"Ingress routing to a Ready backend means business logic is healthy."** False. The app can still return 401/404/500 or lack that route.
 
-**"Path routing đủ bảo vệ admin API."** Sai. Phải xác thực, phân quyền và kiểm tra path normalization.
+**"Path routing alone protects admin APIs."** False. You must enforce authentication, authorization, and test path normalization.
 
-**"Cứ đổi từ Exact sang ImplementationSpecific nếu có 404."** Sai. Có thể là lỗi DNS, controller, Service hoặc application route.
+**"Just switch from Exact to ImplementationSpecific if you get 404."** False. The issue could be DNS, controller, Service, or app routes.
 
-## 16. Bài tập tự kiểm tra và đáp án gợi ý
+## 16. Self-check exercises and answer hints
 
-### Bài tập 1 — Xác định lớp của Ingress
+### Exercise 1 — Identify the Ingress layer
 
-Bạn tạo `kind: Ingress` thành công, nhưng cluster không có Ingress controller. Có thể nói website đã được expose không?
+You create `kind: Ingress` successfully, but the cluster has no Ingress controller. Can you say the website is exposed?
 
-**Gợi ý đáp án:** Không. API lưu đối tượng nhưng cần controller/IngressClass, listener/LB, DNS và firewall hợp lệ để nhận request. Trước khi sửa path, kiểm tra `kubectl get ingressclasses` và trạng thái controller.
+**Answer hint:** No. The API stores the object, yet you still need a controller/IngressClass, valid listener/LB, DNS, and firewall to accept requests. Before editing paths, check `kubectl get ingressclasses` and controller status.
 
-### Bài tập 2 — Host khác đường dẫn
+### Exercise 2 — Host vs. path
 
-Client gửi:
+Client sends:
 
 ~~~http
 GET /api/orders?limit=5 HTTP/1.1
 Host: shop.example.test
 ~~~
 
-Trong Ingress, `host` nên khai báo giá trị nào và `path` nên chứa gì?
+In Ingress, what should `host` be set to and what should `path` contain?
 
-**Gợi ý đáp án:** Host là `shop.example.test`, path là `/api` hoặc `/api/orders` tùy ý định route. Không đưa `?limit=5` vào path match; query string không thuộc quy tắc chuẩn.
+**Answer hint:** `host` is `shop.example.test`; `path` is `/api` or `/api/orders` depending on routing intent. Do not put `?limit=5` into path matching; query strings are outside standard rules.
 
-### Bài tập 3 — Exact và dấu slash cuối
+### Exercise 3 — Exact and trailing slash
 
-Rule `Exact /api`. Request `/api/` và `/api?x=1` có khớp không?
+Rule `Exact /api`. Do `/api/` and `/api?x=1` match?
 
-**Gợi ý đáp án:** `/api/` **không** khớp, còn `/api?x=1` **có** khớp vì path vẫn là `/api`.
+**Answer hint:** `/api/` **does not** match, whereas `/api?x=1` **does** match because the path is still `/api`.
 
-### Bài tập 4 — Prefix theo segment
+### Exercise 4 — Segment-based Prefix
 
-Rule `Prefix /api`. Trong các path `/api`, `/api/`, `/api/items`, `/apiary`, `/apis` và `/API`, path nào khớp?
+Rule `Prefix /api`. Out of `/api`, `/api/`, `/api/items`, `/apiary`, `/apis`, and `/API`, which paths match?
 
-**Gợi ý đáp án:** `/api`, `/api/`, `/api/items` khớp; `/apiary`, `/apis` và `/API` không khớp.
+**Answer hint:** `/api`, `/api/`, `/api/items` match; `/apiary`, `/apis`, and `/API` do not match.
 
-### Bài tập 5 — Longest path
+### Exercise 5 — Longest path
 
-Ingress cùng host:
+Ingress under one host:
 
 ~~~yaml
 paths:
@@ -1936,193 +1936,189 @@ paths:
       service: {name: admin-svc, port: {number: 80}}
 ~~~
 
-Request `/api/admin/users` chọn Service nào?
+Which Service does `/api/admin/users` select?
 
-**Gợi ý đáp án:** `admin-svc` vì `Prefix /api/admin` là matching path dài nhất. `/api/administrator` không đi theo prefix `/api/admin` vì component khác, nên tới `api-svc`.
+**Answer hint:** `admin-svc`, because `Prefix /api/admin` is the longest matching path. `/api/administrator` does not follow prefix `/api/admin` due to segment mismatch, so it goes to `api-svc`.
 
-### Bài tập 6 — Exact thắng Prefix bằng độ dài
+### Exercise 6 — Exact beats Prefix on equal length
 
-Cùng host có `Exact /api` → `exact-svc` và `Prefix /api` → `api-svc`. Request `/api` và `/api/orders` chọn Service nào?
+The same host has `Exact /api` → `exact-svc` and `Prefix /api` → `api-svc`. Which Services do `/api` and `/api/orders` select?
 
-**Gợi ý đáp án:** `/api` → `exact-svc`; `/api/orders` → `api-svc`.
+**Answer hint:** `/api` → `exact-svc`; `/api/orders` → `api-svc`.
 
-### Bài tập 7 — Thứ tự YAML
+### Exercise 7 — YAML order
 
-Một kỹ sư đưa `Prefix /` lên đầu danh sách `paths[]` và cho rằng mọi request sẽ tới web vì "first match wins". Có đúng không?
+An engineer moves `Prefix /` to the top of `paths[]` and assumes all requests go to web because "first match wins." Is that right?
 
-**Gợi ý đáp án:** Không. Ingress API ưu tiên matching path dài hơn, rồi Exact trước Prefix nếu độ dài bằng nhau; không coi thứ tự YAML là luật ưu tiên tổng quát.
+**Answer hint:** No. Ingress API prioritizes the longest matching path, then Exact before Prefix on equal length; do not treat YAML order as a universal precedence rule.
 
-### Bài tập 8 — Wildcard hostname
+### Exercise 8 — Wildcard hostname
 
-Với `host: "*.team.example.test"`, ba hostname `a.team.example.test`, `team.example.test` và `a.b.team.example.test` khớp thế nào?
+With `host: "*.team.example.test"`, how do `a.team.example.test`, `team.example.test`, and `a.b.team.example.test` match?
 
-**Gợi ý đáp án:** Chỉ `a.team.example.test` khớp. Wildcard đại diện một nhãn bên trái, không khớp apex hoặc hai cấp nhãn.
+**Answer hint:** Only `a.team.example.test` matches. The wildcard represents one label on the left, not the apex or two label levels.
 
-### Bài tập 9 — Hostless rule
+### Exercise 9 — Hostless rule
 
-Ingress có HTTP rule `Prefix /` nhưng không có `host`. Có nên dùng nó trong cluster chia sẻ để "chỉ route app của tôi" không?
+An Ingress has HTTP rule `Prefix /` with no `host`. Should it be used in a shared cluster to "route only my app"?
 
-**Gợi ý đáp án:** Cẩn trọng: hostless rule không hạn chế theo Host. Nó có thể nhận request tới nhiều tên/địa chỉ tùy controller và các rule cùng listener. Dùng hostname cụ thể và ownership rõ khi cần tách website.
+**Answer hint:** Be careful: a hostless rule does not restrict by Host. It can match requests for multiple names/addresses depending on controller and rules on the same listener. Use explicit hostnames and clear ownership when isolating websites.
 
-### Bài tập 10 — Container port và Service port
+### Exercise 10 — Container port vs. Service port
 
-Pod listen `8080`, Service định nghĩa `port: 80, targetPort: 8080`. Ingress backend nên chọn `number: 80` hay `8080`?
+Pod listens on `8080`; Service defines `port: 80, targetPort: 8080`. Should the Ingress backend specify `number: 80` or `8080`?
 
-**Gợi ý đáp án:** `number: 80`, vì Ingress backend tham chiếu Service port; Service sau đó chuyển tới targetPort 8080.
+**Answer hint:** `number: 80`, because the Ingress backend references the Service port; the Service then forwards to `targetPort` 8080.
 
-### Bài tập 11 — Cross-namespace
+### Exercise 11 — Cross-namespace
 
-Ingress ở `namespace=frontend` muốn dùng Service `orders-api` ở `namespace=backend`. Có thể đặt `backend.service.namespace: backend` trong Ingress v1 không?
+An Ingress in `namespace=frontend` wants to use Service `orders-api` in `namespace=backend`. Can you set `backend.service.namespace: backend` in Ingress v1?
 
-**Gợi ý đáp án:** Không theo Ingress API chuẩn. Backend Service thường phải cùng namespace với Ingress. Nên xem Gateway API với cấu hình `HTTPRoute`/`ReferenceGrant` và chính sách cho phép, hoặc thiết kế lại phạm vi.
+**Answer hint:** Not under standard Ingress API. Backend Services normally must be in the same namespace as the Ingress. Evaluate Gateway API with `HTTPRoute`/`ReferenceGrant` and allowance policies, or redesign scope.
 
-### Bài tập 12 — Rewrite
+### Exercise 12 — Rewrite
 
-Ingress `Prefix /api` chuyển tới `api-svc`. Ứng dụng chỉ hiểu `GET /orders`, còn client gọi `GET /api/orders` và nhận HTTP 404. Có chắc là lỗi Service selector không?
+Ingress `Prefix /api` forwards to `api-svc`. The app only handles `GET /orders`, while clients call `GET /api/orders` and receive HTTP 404. Is this definitely a Service selector bug?
 
-**Gợi ý đáp án:** Không. Ingress không tự strip `/api`; request có thể tới đúng backend nhưng app không có route `/api/orders`. Cần cập nhật app route hoặc rewrite đúng controller, không đoán bằng pathType.
+**Answer hint:** No. Ingress does not strip `/api` automatically; requests may reach the right backend while the app lacks a `/api/orders` route. Update app routes or configure a controller-supported rewrite rather than guessing with `pathType`.
 
-### Bài tập 13 — Chẩn đoán 404
+### Exercise 13 — Diagnosing 404
 
-Bạn nhận 404 từ `https://shop.example.test/api/orders`. Hai nguồn 404 có thể là gì và phân biệt bằng cách nào?
+You receive 404 from `https://shop.example.test/api/orders`. What are the two possible sources of 404 and how do you tell them apart?
 
-**Gợi ý đáp án:** Controller default 404 do host/path không match, hoặc backend app trả 404. Xem controller upstream/access logs, application logs, Service test, headers/body không nhạy cảm và matrix host/path.
+**Answer hint:** Controller default 404 from host/path mismatch, or backend app returning 404. Check controller upstream/access logs, app logs, direct Service test, non-sensitive headers/body, and the host/path matrix.
 
-### Bài tập 14 — TLS SNI
+### Exercise 14 — TLS SNI
 
-`curl -H 'Host: shop.example.test' https://IP/api` báo certificate hostname mismatch. Có thể kết luận Ingress path sai không?
+`curl -H 'Host: shop.example.test' https://IP/api` reports certificate hostname mismatch. Can you conclude the Ingress path is wrong?
 
-**Gợi ý đáp án:** Không. URL hostname là IP nên SNI/certificate selection/verification có thể không khớp với Host header. Dùng `--resolve shop.example.test:443:IP` với cert hợp lệ, không mặc định tắt TLS validation.
+**Answer hint:** No. Because the URL hostname is an IP, SNI/certificate selection/verification may not match the Host header. Use `--resolve shop.example.test:443:IP` with a valid cert rather than disabling TLS validation by default.
 
-### Bài tập 15 — DNS và controller
+### Exercise 15 — DNS and controller
 
-DNS trỏ tới IP của **Ingress controller A**, nhưng Ingress có `ingressClassName` của **controller B**. Tại sao `kubectl apply` thành công vẫn không route như mong đợi?
+DNS points to the IP of **Ingress controller A**, yet the Ingress specifies the `ingressClassName` of **controller B**. Why does routing fail even though `kubectl apply` succeeded?
 
-**Gợi ý đáp án:** Client tới điểm vào của controller A, trong khi rule thuộc B. Kiểm tra class, listener, ADDRESS, DNS và cloud LB; sửa đúng nguồn sở hữu DNS/class theo change process.
+**Answer hint:** Clients hit controller A's entry point while the rule belongs to B. Check class, listener, ADDRESS, DNS, and cloud LB; fix the authoritative DNS/class owner via the change process.
 
-### Bài tập 16 — ImplementationSpecific
+### Exercise 16 — ImplementationSpecific
 
-Team staging dùng controller X, production dùng controller Y. Rule `ImplementationSpecific /api/(.*)` hoạt động khác nhau. Nên xử lý thế nào?
+Staging uses controller X and production uses controller Y. Rule `ImplementationSpecific /api/(.*)` behaves differently. How should this be handled?
 
-**Gợi ý đáp án:** Đây là controller-specific semantics. Nếu đủ, chuyển sang `Exact`/`Prefix` portable; nếu cần regex/rewrite, phải dùng controller feature đã được tài liệu xác nhận, pin version và integration tests riêng.
+**Answer hint:** This is controller-specific semantics. If sufficient, switch to portable `Exact`/`Prefix`; if regex/rewrite is needed, use documented controller features, pin versions, and maintain dedicated integration tests.
 
-### Bài tập 17 — Không có endpoint
+### Exercise 17 — No endpoints
 
-Ingress và Service đúng tên/port, nhưng `EndpointSlice` rỗng. Bạn ưu tiên xem điều gì?
+Ingress and Service have the right name/port, yet `EndpointSlice` is empty. What do you inspect first?
 
-**Gợi ý đáp án:** Service selector, Pod labels, Pod readiness/conditions, port mapping và controller endpoint sync. Không bắt đầu bằng sửa DNS nếu request đã tới controller.
+**Answer hint:** Service selector, Pod labels, Pod readiness/conditions, port mapping, and controller endpoint sync. Do not start by changing DNS if requests already reach the controller.
 
-### Bài tập 18 — Route admin thiếu bảo vệ
+### Exercise 18 — Unprotected admin route
 
-Team chỉ khai báo `Exact /admin` → `admin-svc`, còn `Prefix /` → `web-svc`. `/admin/users` sẽ ở đâu và có an toàn không?
+A team defines only `Exact /admin` → `admin-svc`, with `Prefix /` → `web-svc`. Where does `/admin/users` go and is it safe?
 
-**Gợi ý đáp án:** `/admin/users` không khớp Exact `/admin` nên có thể tới `web-svc` qua root Prefix. Nếu muốn nhánh admin vào admin backend, cần `Prefix /admin`; luôn bảo vệ bằng authorization tại backend.
+**Answer hint:** `/admin/users` does not match Exact `/admin` and can route to `web-svc` via root Prefix. To send the whole admin subtree to the admin backend, use `Prefix /admin`; always enforce authorization in the backend.
 
-### Bài tập 19 — Hai Ingress cùng host/path
+### Exercise 19 — Two Ingresses with identical host/path
 
-Hai namespace tạo hai Ingress trùng `host=shop.example.test`, `path=/api` trên cùng controller. Có thể mặc định Ingress nào tạo trước sẽ thắng không?
+Two namespaces create two Ingresses with the same `host=shop.example.test`, `path=/api` on the same controller. Can you assume whichever Ingress was created first wins?
 
-**Gợi ý đáp án:** Không. Cross-resource conflict/merge thuộc controller policy, không có quy tắc portable "first applied". Cần owner host, admission validation và đọc controller Events/logs.
+**Answer hint:** No. Cross-resource conflict/merging follows controller policy, with no portable "first applied" rule. Establish host owners, admission validation, and inspect controller Events/logs.
 
-### Bài tập 20 — HTTP→HTTPS redirect
+### Exercise 20 — HTTP→HTTPS redirect
 
-Manifest Ingress có `spec.tls`. Có thể chắc rằng gọi HTTP ở port 80 luôn nhận 301 sang HTTPS không?
+An Ingress manifest includes `spec.tls`. Can you be sure calling HTTP on port 80 will always return 301 to HTTPS?
 
-**Gợi ý đáp án:** Không. Redirect không được quy định đồng nhất cho mọi controller trong Ingress API. Phải kiểm tra cấu hình controller/annotation/policy và response thực tế.
+**Answer hint:** No. Redirects are not uniformly mandated across all controllers by the Ingress API. Check controller configuration/annotations/policies and actual responses.
 
-### Bài tập 21 — Rate limiting
+### Exercise 21 — Rate limiting
 
-Ingress trả HTTP 429 sau khi triển khai, còn backend Service vẫn Ready. Bạn nên xác minh điều gì?
+Ingress returns HTTP 429 after deployment while the backend Service remains Ready. What should you verify?
 
-**Gợi ý đáp án:** 429 do controller/WAF/rate limiter hay ứng dụng phát ra, ngưỡng theo host/path/IP, thay đổi gần đây và request volume. Không kết luận Service hỏng chỉ vì mã không phải 2xx.
+**Answer hint:** Whether 429 comes from controller/WAF/rate limiter or the application, thresholds by host/path/IP, recent changes, and request volume. Do not assume the Service is broken just because the code is not 2xx.
 
-### Bài tập 22 — Kiểm thử HTTP không có public DNS
+### Exercise 22 — Testing HTTP without public DNS
 
-Bạn có ingress listener IP được phê duyệt nhưng hostname `portal.ingress-lab.test` không có DNS. Có cần tạo public DNS record chỉ để lab không?
+You have an approved ingress listener IP, but `portal.ingress-lab.test` has no DNS. Do you need to create a public DNS record just for the lab?
 
-**Gợi ý đáp án:** Không. Có thể dùng `curl -H 'Host: portal.ingress-lab.test' http://IP/api` hoặc `curl --resolve portal.ingress-lab.test:80:IP http://portal.ingress-lab.test/api` nếu IP/listener được phép. Với HTTPS, ưu tiên `--resolve` và certificate hợp lệ.
+**Answer hint:** No. You can use `curl -H 'Host: portal.ingress-lab.test' http://IP/api` or `curl --resolve portal.ingress-lab.test:80:IP http://portal.ingress-lab.test/api` if the IP/listener is permitted. For HTTPS, prefer `--resolve` and a valid certificate.
 
-### Bài tập 23 — Tại sao Service 200 nhưng Ingress 503?
+### Exercise 23 — Why Service 200 but Ingress 503?
 
-Bạn `port-forward service/api-svc` và nhận 200, nhưng gọi ingress trả 503. Có thể kết luận Pod-to-Pod network chắc chắn khỏe không?
+`port-forward service/api-svc` returns 200, yet calling the ingress returns 503. Can you conclude Pod-to-Pod networking is definitely healthy?
 
-**Gợi ý đáp án:** Không. Port-forward có đường đi khác traffic controller→backend. Cần kiểm tra controller upstream endpoint, Service health, policy/CNI, route/TLS upstream, controller logs và listener.
+**Answer hint:** No. Port-forward takes a different path from controller→backend traffic. Inspect controller upstream endpoints, Service health, policy/CNI, upstream route/TLS, controller logs, and listener.
 
-### Bài tập 24 — Gateway API thay thế
+### Exercise 24 — Gateway API alternative
 
-Một platform team muốn một nhóm quản Gateway listener, nhóm khác quản các route HTTP ở namespace riêng với ràng buộc cross-namespace. Ingress v1 có phải luôn là mô hình rõ nhất không?
+A platform team wants one team managing Gateway listeners and other teams managing HTTP routes in separate namespaces with cross-namespace constraints. Is Ingress v1 always the clearest model?
 
-**Gợi ý đáp án:** Không nhất thiết. Gateway API với `Gateway`, `HTTPRoute`, `AllowedRoutes`/`ReferenceGrant` khi controller hỗ trợ có thể mô hình hóa phân quyền/attachment tốt hơn. Nhưng schema và precedence khác, cần học và kiểm thử riêng.
+**Answer hint:** Not necessarily. Gateway API with `Gateway`, `HTTPRoute`, `AllowedRoutes`/`ReferenceGrant` when supported by the controller can model authorization/attachment better. However, schemas and precedence differ and require dedicated learning and testing.
 
-## 17. Checklist vận hành Ingress và tổng kết
+## 17. Ingress operations checklist and summary
 
-### 17.1. Checklist trước khi viết route
+### 17.1. Pre-route checklist
 
-- [ ] Đã xác nhận cluster/context và namespace chứa Ingress, Service, Deployment.
-- [ ] Biết controller và `IngressClass` thực nào sẽ nhận route, public hay internal.
-- [ ] Có phê duyệt hostname và ownership; không khai báo chồng host/path với nhóm khác.
-- [ ] Host chỉ là tên DNS; path bắt đầu bằng `/`; query/method không bị nhầm thành path.
-- [ ] Chọn `pathType: Exact` hoặc `Prefix` theo ngữ nghĩa thực, không mặc định regex.
-- [ ] Đã lập bảng request path, gồm `/api`, `/api/`, `/api/x`, `/apix`, `/API` và route fallback.
-- [ ] Với nhánh nhạy cảm, có backend authentication/authorization và kiểm tra encoded path.
-- [ ] Backend Service cùng namespace và dùng đúng `Service.spec.ports`.
-- [ ] Service selector/EndpointSlice/Pod readiness được kiểm tra trước khi expose.
-- [ ] Không dùng class public nếu workload chỉ được phép trong mạng riêng.
+- [ ] Verified cluster/context and namespace containing Ingress, Service, Deployment.
+- [ ] Identified which controller and real `IngressClass` will receive the route, public or internal.
+- [ ] Obtained hostname approval and ownership; no overlapping host/path with other teams.
+- [ ] Host is DNS-only; path starts with `/`; query/method are not confused with path.
+- [ ] Chose `pathType: Exact` or `Prefix` per actual semantics, not assuming regex.
+- [ ] Built request path test table including `/api`, `/api/`, `/api/x`, `/apix`, `/API`, and fallback route.
+- [ ] Sensitive subtrees have backend authentication/authorization and encoded-path testing.
+- [ ] Backend Service is in the same namespace and uses the right `Service.spec.ports`.
+- [ ] Service selector/EndpointSlice/Pod readiness verified before exposing.
+- [ ] Not using a public class for workloads allowed only on private networks.
 
-### 17.2. Checklist DNS và TLS
+### 17.2. DNS and TLS checklist
 
-- [ ] DNS tới đúng endpoint/Ingress controller class được chỉ định.
-- [ ] Listener/LB, firewall/SG và route cho phép đúng nguồn và port 80/443.
-- [ ] Có certificate hợp lệ cho hostname và Secret đúng namespace, có quy trình renewal.
-- [ ] Phân biệt SNI với HTTP Host; kiểm thử HTTPS bằng hostname đúng.
-- [ ] Biết controller có redirect HTTP→HTTPS không và redirect chain về đâu.
-- [ ] Đã xem kết nối controller→Pod có cần TLS/mTLS nội bộ không.
-- [ ] Không đưa TLS private key/Secret.data vào Git, log hoặc support bundle.
+- [ ] DNS points to the designated endpoint/Ingress controller class.
+- [ ] Listener/LB, firewall/SG, and routes permit proper sources and ports 80/443.
+- [ ] Valid certificate for hostname and Secret in right namespace, with renewal workflow.
+- [ ] Distinguished SNI from HTTP Host; HTTPS tested with proper hostname.
+- [ ] Checked whether controller redirects HTTP→HTTPS and where the redirect chain leads.
+- [ ] Evaluated whether controller→Pod needs internal TLS/mTLS.
+- [ ] No TLS private keys/`Secret.data` placed in Git, logs, or support bundles.
 
-### 17.3. Checklist khi request lỗi
+### 17.3. Failure investigation checklist
 
-- [ ] Bắt đầu bằng URL thực, HTTP method, Host header, path, thời điểm, request ID.
-- [ ] Tách DNS, listener, TLS, Host/path, Service endpoint và application response.
-- [ ] Xem IngressClass/Ingress describe/Events trước khi sửa path.
-- [ ] Phân biệt 404 controller default với 404 backend application.
-- [ ] Phân biệt 502/503/504 với 401/403/429 theo nguồn response.
-- [ ] Kiểm tra `port` của Ingress so với Service, rồi Service `targetPort` và Pod listener.
-- [ ] Xem EndpointSlice và Pod readiness, không chỉ Service ClusterIP có tồn tại.
-- [ ] So sánh direct Service test với Ingress, biết giới hạn của `port-forward`.
-- [ ] Nếu path có rewrite/redirect, xem controller extension và app base path.
-- [ ] Không tắt TLS validation, xóa NetworkPolicy hoặc restart controller production tùy tiện.
+- [ ] Start with exact URL, HTTP method, Host header, path, timestamp, request ID.
+- [ ] Separate DNS, listener, TLS, Host/path, Service endpoint, and application response.
+- [ ] Inspect IngressClass/Ingress describe/Events before modifying paths.
+- [ ] Distinguish controller default 404 from backend application 404.
+- [ ] Distinguish 502/503/504 from 401/403/429 by response origin.
+- [ ] Compare Ingress `port` against Service `port`, then Service `targetPort` and Pod listener.
+- [ ] Inspect EndpointSlice and Pod readiness, not merely Service ClusterIP existence.
+- [ ] Compare direct Service tests with Ingress, knowing the limits of `port-forward`.
+- [ ] If paths involve rewrites/redirects, inspect controller extensions and app base path.
+- [ ] Never disable TLS validation, drop NetworkPolicies, or restart production controllers casually.
 
-### 17.4. Checklist sau rollout
+### 17.4. Post-rollout checklist
 
-- [ ] Route được controller đồng bộ và có listener đúng mạng public/private.
-- [ ] Ma trận hostname + Exact/Prefix + trailing slash + case đã pass.
-- [ ] Không có route conflict giữa các Ingress khác nhau.
-- [ ] 4xx/5xx, p95/p99, redirect rate và TLS errors nằm trong ngưỡng.
-- [ ] Backend Deployment/Service Ready/Available và chịu được autoscaling/rollout.
-- [ ] DNS, LB, certificate và Ingress resources đều có owner/rollback.
-- [ ] Dọn lab đúng tên tài nguyên, xác minh cloud LB không còn tồn dư không mong muốn.
+- [ ] Route synced by controller with listener on the right public/private network.
+- [ ] Hostname + Exact/Prefix + trailing slash + casing matrix passed.
+- [ ] No route conflicts across separate Ingresses.
+- [ ] 4xx/5xx, p95/p99, redirect rate, and TLS errors within thresholds.
+- [ ] Backend Deployment/Service Ready/Available and resilient to autoscaling/rollouts.
+- [ ] DNS, LB, certificates, and Ingress resources all have owners/rollbacks.
+- [ ] Lab cleaned up by exact resource names; verified no unwanted cloud LBs remain.
 
-### 17.5. Bảng ghi nhớ cuối
+### 17.5. Final quick-reference table
 
-| Khái niệm | Điều cần nhớ |
+| Concept | Key takeaway |
 | --- | --- |
-| **Ingress resource** | Khai báo route HTTP(S); không tự chạy proxy |
-| **Ingress controller** | Thực thi rule trên listener/dataplane, có khác biệt theo implementation |
-| **IngressClass** | Chọn controller class; không trộn public/internal |
-| **Host** | Phân biệt hostname chính xác, wildcard một nhãn, hostless rule |
-| **`Exact`** | Path chính xác; `/api` khác `/api/` |
-| **`Prefix`** | Khớp theo thành phần `/`, không ăn `/apiary` |
-| **`ImplementationSpecific`** | Phụ thuộc controller; không hứa portability |
-| **Route precedence** | Path dài hơn thắng; cùng độ dài Exact trước Prefix |
-| **Service backend port** | Là Service `port/name`, không tự là containerPort |
-| **TLS** | SNI/cert trước HTTP routing; downstream TLS cần cấu hình riêng |
-| **Rewrite** | Không tự xảy ra khi dùng Prefix; phụ thuộc controller |
+| **Ingress resource** | Declares HTTP(S) routes; does not run a proxy itself |
+| **Ingress controller** | Enforces rules on listener/dataplane; behavior varies by implementation |
+| **IngressClass** | Selects controller class; never mix public/internal |
+| **Host** | Distinguish exact hostname, single-label wildcard, hostless rule |
+| **`Exact`** | Exact path match; `/api` differs from `/api/` |
+| **`Prefix`** | Matches by `/` segment; does not match `/apiary` |
+| **`ImplementationSpecific`** | Controller-dependent; no portability guarantee |
+| **Route precedence** | Longer path wins; on equal length, Exact beats Prefix |
+| **Service backend port** | Service `port/name`, not containerPort |
+| **TLS** | SNI/cert happens before HTTP routing; downstream/upstream TLS configured separately |
+| **Rewrite** | Does not happen automatically with Prefix; controller-dependent |
 | **Troubleshooting** | DNS → LB/listener → TLS → Host/path → Service/EndpointSlice → Pod/app |
 
-**Kết luận:** định tuyến Ingress theo hostname và path là cách đưa nhiều dịch vụ HTTP(S) vào cùng điểm vào mà không hard-code Pod IP. Điều cốt lõi là hiểu **`Exact` chỉ khớp toàn đường dẫn**, **`Prefix` khớp theo thành phần path**, còn **`ImplementationSpecific` không thể suy đoán nếu chưa biết controller**. Với các path cùng khớp, chọn **path dài nhất**, sau đó **Exact trước Prefix** nếu độ dài bằng nhau. Định tuyến **không tự rewrite URL**, TLS termination **không tự mã hóa upstream** và một YAML Ingress **không tự tạo controller hoặc DNS**.
+**Conclusion:** Ingress routing by hostname and path lets multiple HTTP(S) services share one entry point without hardcoding Pod IPs. The core rule is understanding that **`Exact` matches only the exact path**, **`Prefix` matches by path segments**, and **`ImplementationSpecific` cannot be guessed without knowing the controller**. When multiple paths match, the **longest path** wins, followed by **Exact over Prefix** on ties. Routing **does not automatically rewrite URLs**, TLS termination **does not automatically encrypt upstream hops**, and an Ingress YAML **does not create a controller or DNS**.
 
-Khi triển khai Kubernetes theo trạng thái mong muốn, hãy kiểm chứng toàn bộ chuỗi **DNS/hostname → ingress listener/controller → TLS/Host/path → Service/EndpointSlice → Pod/ứng dụng**, kết hợp scheduling, networking, RBAC, Secret, readiness, autoscaling và quy trình rollout an toàn. Nhờ đó, cùng một cấu hình có thể được giải thích, thử nghiệm, quan sát và khắc phục sự cố theo bằng chứng, thay vì thay các route một cách cảm tính.
-
-
-
-
+When operating Kubernetes by desired state, verify the entire chain **DNS/hostname → ingress listener/controller → TLS/Host/path → Service/EndpointSlice → Pod/application**, together with scheduling, networking, RBAC, Secrets, readiness, autoscaling, and safe rollout workflows. That way, any configuration can be explained, tested, observed, and troubleshot based on evidence rather than guessing route edits.

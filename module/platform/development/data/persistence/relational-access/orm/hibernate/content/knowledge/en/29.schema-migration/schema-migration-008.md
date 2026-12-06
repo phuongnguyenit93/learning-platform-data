@@ -1,10 +1,10 @@
-# Thay đổi ánh xạ theo chiến lược mở rộng rồi thu hẹp trong Hibernate
+# Changing Mappings Using the Expand-Then-Contract Strategy in Hibernate
 
-## 1. Bối cảnh: thay đổi schema khi hệ thống vẫn đang hoạt động
+## 1. Context: Changing a Schema While the System Remains Running
 
-Trong ứng dụng dùng Hibernate/Jakarta Persistence, mã Java và lược đồ cơ sở dữ liệu ràng buộc với nhau qua mapping: `@Table`, `@Column`, `@JoinColumn`, `@Enumerated`, `@AttributeConverter`, khóa chính, khóa ngoại và các constraint. Một thay đổi trông rất nhỏ trong entity có thể khiến phiên bản ứng dụng cũ không còn chạy được.
+In applications using Hibernate/Jakarta Persistence, Java code and the database schema are coupled through mappings: `@Table`, `@Column`, `@JoinColumn`, `@Enumerated`, `@AttributeConverter`, primary keys, foreign keys, and constraints. A seemingly tiny change in an entity can break older running versions of the application.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```java
 @Entity
@@ -18,58 +18,58 @@ public class Customer {
 }
 ```
 
-Sau khi đổi yêu cầu, đội phát triển muốn thay tên cột `display_name` bằng `preferred_name`:
+After changing requirements, the team wants to replace column `display_name` with `preferred_name`:
 
 ```java
 @Column(name = "preferred_name", nullable = false)
 private String preferredName;
 ```
 
-Nếu triển khai entity mới **trước khi** database có cột `preferred_name`, Hibernate có thể phát SQL truy cập cột chưa tồn tại. Nếu đổi tên/xóa `display_name` trong database **trước khi** toàn bộ phiên bản ứng dụng cũ ngừng chạy, request xử lý bởi node cũ có thể thất bại. Điều này đặc biệt nguy hiểm khi hệ thống:
+If the new entity is deployed **before** the database has the `preferred_name` column, Hibernate may emit SQL accessing a nonexistent column. If `display_name` is renamed or dropped in the database **before** all older application instances stop running, requests handled by old nodes can fail. This is especially hazardous when the system:
 
-- Triển khai rolling update trên nhiều instances.
-- Vẫn nhận request trong khi deploy.
-- Có worker, scheduler, consumer hoặc batch job chạy version cũ.
-- Có tích hợp JDBC, báo cáo, ETL hay service khác cùng đọc/ghi database.
-- Cần khả năng rollback phiên bản ứng dụng sau triển khai.
+- Deploys via rolling updates across multiple instances.
+- Continues serving requests during deployment.
+- Has workers, schedulers, consumers, or batch jobs running the older version.
+- Has JDBC integrations, reports, ETL, or other services reading/writing the database.
+- Requires the ability to roll back the application version post-deploy.
 
-**Chiến lược mở rộng rồi thu hẹp** (*expand–contract*, còn gọi là *parallel change*) giải bài toán bằng cách **tránh thay mapping và schema theo kiểu phá vỡ tương thích trong một bước**.
+The **expand-then-contract strategy** (*expand–contract*, also known as *parallel change*) solves this by **avoiding compatibility-breaking mapping and schema changes in a single step**.
 
-Tư tưởng cốt lõi:
+Core idea:
 
-> Trước tiên **mở rộng** schema để cả mã cũ lẫn mã mới đều có thể làm việc. Sau đó **chuyển dữ liệu và chuyển đường đọc/ghi** sang cấu trúc mới. Cuối cùng, khi không còn thành phần nào dùng cấu trúc cũ, mới **thu hẹp** schema.
+> First **expand** the schema so both old and new code can operate. Then **migrate data and shift read/write paths** to the new structure. Finally, once nothing uses the old structure anymore, **contract** the schema.
 
-Trong thực tế thường có bước trung gian quan trọng là **migrate/backfill và kiểm chứng**. Vì vậy, quy trình đầy đủ là **expand → migrate → switch → contract**.
+In practice, an essential intermediate step is **migrate/backfill and verification**. Hence the full sequence is **expand → migrate → switch → contract**.
 
-### 1.1. Mục tiêu của bài
+### 1.1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *database schema migration* và *Hibernate mapping migration*.
-2. Thiết kế một chuỗi phát hành cho phép các phiên bản ứng dụng cùng hoạt động trong giai đoạn chuyển tiếp.
-3. Biết vì sao thêm cột nullable thường an toàn hơn rename/drop cột ngay.
-4. Viết entity tạm thời ánh xạ cả cột cũ và cột mới; dùng dual-write và read fallback.
-5. Backfill dữ liệu theo batch, chạy lại an toàn và kiểm chứng tính nhất quán.
-6. Biết thời điểm chuyển read path, áp constraint, xóa mapping cũ và cuối cùng xóa cột cũ.
-7. Nhận diện các bẫy với Hibernate dirty checking, JPQL/HQL, bulk updates, L2 cache, @Version, foreign keys và nhiều node.
-8. Lập kế hoạch rollout, rollback, giám sát và thu hồi kỹ thuật không còn dùng.
+1. Distinguish *database schema migration* from *Hibernate mapping migration*.
+2. Design a release sequence allowing multiple application versions to coexist during transition.
+3. Understand why adding a nullable column is usually safer than immediate rename/drop.
+4. Author transitional entities mapping both old and new columns using dual-write and read fallback.
+5. Backfill data in batches safely, idempotently, and with consistency verification.
+6. Know when to switch read paths, enforce constraints, remove old mappings, and finally drop old columns.
+7. Recognize pitfalls with Hibernate dirty checking, JPQL/HQL, bulk updates, L2 cache, `@Version`, foreign keys, and multi-node setups.
+8. Plan rollouts, rollbacks, monitoring, and decommissioning of obsolete technical scaffolding.
 
-### 1.2. Phân biệt schema và mapping
+### 1.2. Distinguishing Schema and Mapping
 
-| Thành phần | Ví dụ | Ai quản lý |
+| Component | Example | Who Manages It |
 |---|---|---|
-| Schema thực tế | `customers.display_name`, `customers.preferred_name` | Database và migration tool |
+| Actual schema | `customers.display_name`, `customers.preferred_name` | Database and migration tool |
 | Entity mapping | `@Column(name = "display_name")` | Java/Hibernate |
-| Repository queries | `c.displayName` trong HQL, tên cột SQL trong native query | Ứng dụng |
-| Read/write behavior | Ghi một hay hai cột, ưu tiên đọc cột nào | Business/application code |
-| Migration dữ liệu | Copy giá trị từ cột cũ sang cột mới | Migration/backfill job |
-| Release compatibility | Node phiên bản cũ và mới chạy với schema nào | Deployment/release process |
+| Repository queries | `c.displayName` in HQL, SQL column names in native queries | Application |
+| Read/write behavior | Writing one or two columns, which column takes read priority | Business/application code |
+| Data migration | Copying values from old column to new column | Migration/backfill job |
+| Release compatibility | Which old and new node versions run against which schema | Deployment/release process |
 
-**Chỉ thêm cột trong DB không tự làm Hibernate dùng cột mới.** Và **chỉ sửa annotation không tự làm DB được di trú an toàn**.
+**Adding a column in the DB alone does not make Hibernate use it.** And **editing an annotation alone does not safely migrate the DB.**
 
-## 2. Vì sao “đổi tên cột ngay” dễ gây downtime?
+## 2. Why "Renaming a Column Immediately" Easily Causes Downtime
 
-Giả sử ban đầu có schema:
+Suppose we initially have schema:
 
 ```sql
 CREATE TABLE customers (
@@ -78,33 +78,33 @@ CREATE TABLE customers (
 );
 ```
 
-Mã `CustomerV1` đọc/ghi `display_name`. Trong đợt phát hành, một trong hai thứ xảy ra:
+Code `CustomerV1` reads/writes `display_name`. During a release, one of two things happens:
 
-**Cách A — đổi schema trước:**
+**Approach A — change schema first:**
 
 ```sql
 ALTER TABLE customers
 RENAME COLUMN display_name TO preferred_name;
 ```
 
-Trong khoảng node V1 vẫn chạy, SQL mà Hibernate phát ra có thể chứa `display_name` và thất bại do cột không tồn tại. Rolling deployment không cho phép giả định toàn bộ node đổi cùng một thời điểm.
+While V1 nodes remain running, SQL generated by Hibernate still references `display_name` and fails with column not found. Rolling deployments cannot assume all nodes flip at the exact same instant.
 
-**Cách B — đổi Java mapping trước:**
+**Approach B — change Java mapping first:**
 
 ```java
 @Column(name = "preferred_name")
 private String preferredName;
 ```
 
-Nếu database chưa có `preferred_name`, node V2 có thể fail ngay trong bootstrap validation, hoặc khi SELECT/INSERT/UPDATE đầu tiên sử dụng mapping mới.
+If the database lacks `preferred_name`, V2 nodes may fail immediately during bootstrap validation or on the first `SELECT`/`INSERT`/`UPDATE` using the new mapping.
 
-**Cách C — ALTER COLUMN TYPE, NOT NULL hoặc DROP cột trong một bước:** tương tự có thể gây lock, lỗi đọc/ghi từ version cũ, hoặc lỗi với dữ liệu chưa được chuyển đổi.
+**Approach C — `ALTER COLUMN TYPE`, `NOT NULL`, or `DROP` column in one step:** similarly causes locks, read/write failures from older versions, or failures against unconverted data.
 
-Giải pháp không phải “deploy thật nhanh” mà là chia việc thay đổi thành những bước **có tính tương thích trong thời gian chuyển tiếp**.
+The solution is not "deploy really fast", but splitting the change into steps that **stay compatible across the transition period**.
 
-## 3. Nguyên tắc tương thích: mọi phiên bản đang sống phải hiểu schema hiện tại
+## 3. Compatibility Principle: Every Live Version Must Understand the Current Schema
 
-Hệ thống phân tán không chuyển version đồng loạt. Có thể trong vài phút hoặc vài giờ tồn tại:
+Distributed systems do not switch versions atomically. For minutes or hours, both may coexist:
 
 ```text
                       Database
@@ -112,68 +112,68 @@ Hệ thống phân tán không chuyển version đồng loạt. Có thể trong 
             +------------+------------+
             |                         |
       Node A (V1)                Node B (V2)
-      mapping cũ                mapping chuyển tiếp
+      old mapping                transitional mapping
             |                         |
-            +---------- dữ liệu ------+
+            +---------- data ---------+
 ```
 
-Schema ở một thời điểm phải hỗ trợ cả hai node. Nếu tồn tại background workers hoặc consumer cũ chưa dừng, khoảng “mixed versions” có thể còn dài hơn rolling deployment web server.
+The schema at any point must support both nodes. If background workers or older consumers have not yet drained, the "mixed versions" window can outlast the web server rolling deploy.
 
-### 3.1. Ba tính chất cần kiểm soát
+### 3.1. Three Properties to Control
 
-**Backward compatible schema:** schema mới cho phép mã cũ tiếp tục truy vấn các cột/constraint/API đã biết.
+**Backward-compatible schema:** the new schema allows old code to keep querying known columns/constraints/APIs.
 
-**Forward compatible app:** mã chuyển tiếp đọc/ghi dữ liệu khi schema có cả old/new và khi một phần rows chưa backfill.
+**Forward-compatible app:** transitional code reads/writes data when the schema has both old/new columns and some rows are not yet backfilled.
 
-**Reversibility:** có thể rollback **code** trong phạm vi hỗ trợ mà không làm mất dữ liệu vừa ghi. Rollback code an toàn không đồng nghĩa có thể rollback mọi DDL, nhất là sau khi đã drop old columns.
+**Reversibility:** you can roll back **code** within the supported window without losing newly written data. Safe code rollback does not mean every DDL can be rolled back, especially after dropping old columns.
 
-### 3.2. Không được giả định deploy có thứ tự toàn cục
+### 3.2. Never Assume Globally Ordered Deployment
 
-Ngoài API server còn có job chạy ban đêm, process retry từ queue, process đang drain request và client không được cập nhật đồng bộ. Cần inventory các **readers**, **writers** và phiên bản vẫn đang tồn tại.
+Beyond API servers, there are nightly jobs, queue retry workers, draining processes, and un-updated clients. You must inventory active **readers**, **writers**, and lingering versions.
 
-Một lược đồ được xem là an toàn trong mixed-version chỉ khi những thao tác thực tế của các thành phần cùng tồn tại đều tương thích — không chỉ vì ứng dụng mới start thành công.
+A schema is safe under mixed versions only when the actual operations of all coexisting components remain compatible—not merely because the new application booted successfully.
 
-## 4. Bốn pha triển khai
+## 4. Four Deployment Phases
 
 ```mermaid
 flowchart LR
-    A["S0: cột cũ đang dùng"] --> B["EXPAND: thêm cột mới, nullable"]
+    A["S0: old column in use"] --> B["EXPAND: add new nullable column"]
     B --> C["MIGRATE: dual-write + backfill"]
-    C --> D["SWITCH: đọc cột mới, quan sát"]
-    D --> E["CONTRACT: xóa code/cột cũ"]
+    C --> D["SWITCH: read new column, observe"]
+    D --> E["CONTRACT: remove old code/column"]
 ```
 
-| Pha | Thao tác DB | Thao tác Hibernate/application | Điều kiện để đi tiếp |
+| Phase | DB Action | Hibernate/Application Action | Exit Condition to Proceed |
 |---|---|---|---|
-| **S0 — hiện tại** | Chỉ có cột cũ | Mapping cũ | Đã hiểu readers/writers hiện tại |
-| **Expand** | Thêm cột/bảng/index mới không phá cũ | Mã cũ vẫn chạy; chuẩn bị mapping mới | Schema mới tương thích với old code |
-| **Migrate** | Backfill dữ liệu cũ sang cấu trúc mới | Version chuyển tiếp dual-write, đọc fallback | Không còn viết lệch không kiểm soát |
-| **Switch** | Giữ cả hai cấu trúc | Đọc ưu tiên cấu trúc mới; tiếp tục ghi cả hai khi cần rollback | Dữ liệu mới đúng, đo được drift |
-| **Contract** | Loại cột/constraint/bảng cũ | Code mới không còn tham chiếu cấu trúc cũ | Không còn old consumers và rollback cần old schema |
+| **S0 — current** | Only old column exists | Old mapping | Current readers/writers understood |
+| **Expand** | Add new non-breaking columns/tables/indexes | Old code still runs; prepare new mapping | New schema compatible with old code |
+| **Migrate** | Backfill old data into new structure | Transitional version dual-writes, reads with fallback | No uncontrolled divergent writes remain |
+| **Switch** | Keep both structures | Prefer reading new structure; continue dual-write if rollback needed | New data verified; drift measured |
+| **Contract** | Drop old columns/constraints/tables | New code no longer references old structure | No old consumers or rollback requiring old schema |
 
-Tên pha có thể khác giữa các đội. Điều quan trọng là **mỗi bước không phá những client còn tồn tại**.
+Phase names can differ across teams. What matters is that **no step breaks still-live clients**.
 
-### 4.1. Một schema có thể tồn tại qua nhiều release
+### 4.1. A Schema Transition Can Span Multiple Releases
 
-Không nhất thiết hoàn thành expand và contract trong cùng ngày. Thực tế có thể là:
+Expand and contract do not have to finish on the same day. In reality, it may span:
 
-- Release 1: chỉ thêm schema.
-- Release 2: thêm dual-write, read fallback.
-- Release 3: backfill và bật read từ cột mới.
-- Release 4: dừng dual-write và loại mapping cũ.
-- Release 5: xóa cột cũ sau khi hết rollback window.
+- Release 1: schema expansion only.
+- Release 2: add dual-write, read fallback.
+- Release 3: backfill and enable reading from the new column.
+- Release 4: stop dual-write and drop old mappings.
+- Release 5: drop the old column after the rollback window closes.
 
-Khoảng cách giữa các release phụ thuộc dữ liệu, quy mô traffic, số lượng service cùng truy cập và yêu cầu vận hành.
+Spacing between releases depends on data size, traffic, number of accessing services, and operational requirements.
 
-## 5. Ví dụ xuyên suốt: đổi customers.display_name sang preferred_name
+## 5. Running Example: Changing `customers.display_name` to `preferred_name`
 
-Để tập trung vào *cơ chế expand–contract*, ta giả định `display_name` và `preferred_name` có cùng ý nghĩa nghiệp vụ và cùng kiểu `VARCHAR(160)`. Đây là **đổi cấu trúc lưu trữ**, không phải đổi ngữ nghĩa.
+To focus on *the expand–contract mechanism*, assume `display_name` and `preferred_name` share the same business meaning and `VARCHAR(160)` type. This is a **storage structure change**, not a semantic change.
 
-Nếu chuyển từ một `fullName` sang `firstName` + `lastName`, hai schema không tương đương hoàn toàn; cần thêm quy tắc dữ liệu và fallback riêng. Ví dụ chính dùng trường hợp tương đương để làm rõ kỹ thuật migration.
+If moving from a single `fullName` to `firstName` + `lastName`, the two schemas are not strictly equivalent; extra data rules and fallback logic are needed. The main example uses the equivalent case to highlight the migration mechanics.
 
-### 5.1. Trạng thái ban đầu S0
+### 5.1. Initial State S0
 
-Entity đang chạy:
+Currently running entity:
 
 ```java
 package com.example.customer;
@@ -211,23 +211,23 @@ CREATE TABLE customers (
 );
 ```
 
-Ở thời điểm này, không có cột `preferred_name`. Nếu deploy một entity mapping chứa `@Column(name = "preferred_name")` khi chưa mở rộng schema, Hibernate có thể thất bại.
+At this point, `preferred_name` does not exist. Deploying an entity mapping `@Column(name = "preferred_name")` before expanding the schema can cause Hibernate to fail.
 
-### 5.2. Expand schema: thêm cột không phá cột cũ
+### 5.2. Expand Schema: Add Column Without Breaking the Old Column
 
-Migration SQL (minh họa trên PostgreSQL; cú pháp cụ thể tùy database):
+Migration SQL (PostgreSQL illustration; exact syntax depends on database):
 
 ```sql
 ALTER TABLE customers
 ADD COLUMN preferred_name VARCHAR(160) NULL;
 ```
 
-Tại sao là `NULL`?
+Why `NULL`?
 
-- Dữ liệu cũ chưa có `preferred_name`.
-- Node cũ chỉ INSERT `display_name`; không biết điền `preferred_name`.
-- Nếu thêm ngay `NOT NULL` không có default/compatibility plan, INSERT từ node cũ sẽ vi phạm constraint.
-- Backfill dữ liệu lớn cần thực hiện dần; chưa thể bảo đảm mọi row có giá trị mới.
+- Legacy rows have no `preferred_name` yet.
+- Old nodes only `INSERT` `display_name`; they do not know to populate `preferred_name`.
+- Adding `NOT NULL` immediately without a default/compatibility plan causes `INSERT`s from old nodes to violate the constraint.
+- Large data backfills must proceed gradually; all rows cannot instantaneously have the new value.
 
 Schema S1:
 
@@ -239,13 +239,13 @@ CREATE TABLE customers (
 );
 ```
 
-Tất cả SQL của ứng dụng cũ vẫn có thể dùng `display_name`. Đây là **một expand migration**, không phải rename.
+All SQL from the old app can still use `display_name`. This is **an expand migration**, not a rename.
 
-**Lưu ý:** thêm cột có thể vẫn cần DDL lock ngắn hoặc ảnh hưởng tùy database, bảng, version và default. Trong production, cần xem lock time, online DDL support, timeout và migration window; “add nullable” không phải cam kết tuyệt đối zero lock.
+**Note:** adding a column can still acquire a brief DDL lock or have impact depending on database, table, version, and defaults. In production, verify lock time, online DDL support, timeouts, and migration windows; "add nullable" is not an absolute guarantee of zero locks.
 
-### 5.3. Version chuyển tiếp V1: ánh xạ cả hai cột
+### 5.3. Transitional Version V1: Mapping Both Columns
 
-Khi database đã có cột mới, deploy entity:
+Once the database has the new column, deploy the entity:
 
 ```java
 package com.example.customer;
@@ -289,20 +289,20 @@ public class Customer {
 }
 ```
 
-Phần `@Version` ở ví dụ chuyển tiếp là tùy chọn **chỉ khi schema đã có column version và mọi writer dùng hợp lệ**. Nếu hệ thống ban đầu không có `version`, **không được copy nguyên entity này và deploy trực tiếp**. Khi đó hãy **bỏ trường `@Version` khỏi ví dụ thực thi**, hoặc mở rộng schema thêm version nullable/default và di trú/version-coordination riêng trước. Mục đích nhắc `@Version` là giải thích cơ chế optimistic locking; nó không phải điều kiện tiên quyết của expand–contract.
+The `@Version` part in this transitional example is optional—**only if the schema already has a `version` column and all writers use it properly**. If the initial system lacked `version`, **do not copy this entity verbatim and deploy directly**. Instead, **omit `@Version` from the runnable example**, or expand the schema with a nullable/default version and handle version coordination separately beforehand. `@Version` is mentioned to illustrate optimistic locking mechanics; it is not a prerequisite for expand–contract.
 
-Trong release chuyển tiếp:
+In the transitional release:
 
-- `legacyDisplayName` còn được map để tương thích đường ghi cũ.
-- `preferredName` được map như cột mới có thể null.
-- Getter nghiệp vụ đọc `preferredName` khi có dữ liệu, fallback về `legacyDisplayName` khi chưa backfill.
-- Setter nghiệp vụ ghi **cả hai** cột trong cùng managed entity, để Hibernate flush cùng transaction.
+- `legacyDisplayName` stays mapped for old-write compatibility.
+- `preferredName` is mapped as the new nullable column.
+- The business getter reads `preferredName` when present, falling back to `legacyDisplayName` if not yet backfilled.
+- The business setter writes **both** columns on the same managed entity so Hibernate flushes them in the same transaction.
 
-**Lưu ý đặt tên:** hai field khác nhau ánh xạ hai cột khác nhau, không phải hai field cùng mapping một cột. Không dùng `insertable=false, updatable=false` trên cột mới nếu mục tiêu là ghi thật vào cột đó.
+**Naming note:** two distinct fields map to two distinct columns, not two fields mapping the same column. Do not put `insertable=false, updatable=false` on the new column if the goal is writing into it.
 
-### 5.4. Dùng một điểm ghi nghiệp vụ
+### 5.4. Use a Single Business Write Entry Point
 
-Trong service transactional:
+In a transactional service:
 
 ```java
 @Transactional
@@ -317,46 +317,46 @@ public void renameCustomer(Long id, String nextName) {
 }
 ```
 
-Khi flush, Hibernate dirty checking phát một UPDATE chứa các cột cần ghi theo mapping/cấu hình. Cả hai giá trị được thay đổi trong cùng transaction, nên không có trạng thái “đã commit cột mới nhưng chưa commit cột cũ” do riêng setter này.
+On flush, Hibernate dirty checking emits an `UPDATE` containing the columns to write per mapping/config. Both values change within the same transaction, preventing any "committed new column without old column" state from this setter alone.
 
-Tuy nhiên, **code setter không tự bao phủ mọi đường ghi**: bulk HQL update, native SQL, JDBC jobs, trigger hoặc một service khác có thể vẫn chỉ viết một cột. Vì vậy phải kiểm kê cả hệ thống.
+However, **the setter code does not automatically cover every write path**: bulk HQL updates, native SQL, JDBC jobs, triggers, or another service may still write only one column. Inventory the whole system.
 
-### 5.5. Đường đọc trong giai đoạn chuyển tiếp
+### 5.5. Read Path During Transition
 
-Khi một row chưa được backfill:
+When a row is not yet backfilled:
 
 ```text
 id=11 | display_name="Nguyễn An" | preferred_name=NULL
 ```
 
-`displayNameForRead()` trả `"Nguyễn An"`.
+`displayNameForRead()` returns `"Nguyễn An"`.
 
-Khi đã có cả hai:
+When both are populated:
 
 ```text
 id=11 | display_name="Nguyễn An" | preferred_name="Nguyễn An"
 ```
 
-Đường đọc có thể chọn cột mới. Đây là **read fallback**, không phải “các cột đã được DB giữ đồng bộ”. Tính đồng bộ cần được bảo đảm bằng quy trình ghi và reconciliation.
+The read path can choose the new column. This is **read fallback**, not proof that "the DB keeps both columns in sync". Synchronization must be guaranteed by write workflows and reconciliation.
 
-### 5.6. Tránh getters phơi bày hai nguồn sự thật
+### 5.6. Avoid Getters Exposing Two Sources of Truth
 
-Đừng để nhiều service tự do gọi `getLegacyDisplayName()` hoặc `getPreferredName()` rồi quyết định theo các quy tắc khác nhau. Tạo API nghiệp vụ duy nhất như `displayNameForRead()` và `changeDisplayName()`; hạn chế setter công khai trên field raw. Khi đã cut over, loại bỏ fallback dần bằng release có kiểm soát.
+Do not let multiple services freely call `getLegacyDisplayName()` or `getPreferredName()` and apply inconsistent rules. Expose one unified business API like `displayNameForRead()` and `changeDisplayName()`; restrict raw field setters. Once cut over, remove fallback gradually in controlled releases.
 
-## 6. Vấn đề khó nhất: mixed-version writers
+## 6. The Hardest Problem: Mixed-Version Writers
 
-Khi đang rolling deploy, có thể cùng tồn tại:
+During a rolling deploy, both may coexist:
 
-- **V0**: chỉ biết `display_name`, ghi cột cũ.
-- **V1**: biết cả `display_name` và `preferred_name`, ghi đồng thời hai cột.
+- **V0**: knows only `display_name`, writes the old column.
+- **V1**: knows both `display_name` and `preferred_name`, writes both concurrently.
 
-Giả sử row đã backfill:
+Suppose a row is already backfilled:
 
 ```text
 id=11 | display_name="An" | preferred_name="An"
 ```
 
-Một request vào node V0 và đổi tên:
+A request hits a V0 node and updates the name:
 
 ```text
 V0 UPDATE display_name="An Nguyễn"
@@ -364,19 +364,19 @@ DB row:
 id=11 | display_name="An Nguyễn" | preferred_name="An"
 ```
 
-Nếu node V1 ngay sau đó đọc **ưu tiên cột mới**, nó thấy `"An"` — dữ liệu cũ. Đây là **lệch hai cột do writer version cũ**, dù bạn đã triển khai dual-write trên version mới.
+If a V1 node immediately reads **preferring the new column**, it sees `"An"`—stale data. This is **two-column drift caused by an old-version writer**, even though dual-write was deployed on the new version.
 
-### 6.1. Không cut over read quá sớm
+### 6.1. Do Not Cut Over Reads Too Early
 
-Lộ trình an toàn đơn giản:
+A simple, safe path:
 
-1. Mở rộng schema.
-2. Deploy V1 dual-write lên tất cả writers, vẫn **đọc ưu tiên cột cũ** trong giai đoạn có V0.
-3. Xác minh không còn V0 web nodes, workers, scheduled jobs, consumers hoặc writers ngoài ORM.
-4. Backfill/reconcile những rows bị V0 ghi trong giai đoạn mixed-version.
-5. Chuyển read preference sang cột mới sau khi dữ liệu đồng bộ.
+1. Expand the schema.
+2. Deploy V1 dual-write to all writers while still **preferring reading the old column** as long as V0 exists.
+3. Confirm no V0 web nodes, workers, scheduled jobs, consumers, or non-ORM writers remain.
+4. Backfill/reconcile rows written by V0 during the mixed-version phase.
+5. Switch read preference to the new column once data is synchronized.
 
-Trong giai đoạn V1, có thể viết getter tạm thời:
+During the V1 phase, you can keep a temporary getter:
 
 ```java
 public String displayNameForRead() {
@@ -384,7 +384,7 @@ public String displayNameForRead() {
 }
 ```
 
-Sau khi V0 rút hết và reconciliation hoàn thành mới bật:
+Only after V0 drains completely and reconciliation finishes do you enable:
 
 ```java
 public String displayNameForRead() {
@@ -394,40 +394,38 @@ public String displayNameForRead() {
 }
 ```
 
-**Không dùng getter “new-first” ngay từ đầu nếu V0 vẫn có thể ghi old-only**, trừ khi đã có cơ chế hai chiều ở DB đáng tin cậy và đã kiểm chứng.
+**Never deploy a "new-first" getter upfront while V0 can still perform old-only writes**, unless a reliable, tested DB-level synchronization mechanism is in place.
 
-### 6.2. Khi bắt buộc hỗ trợ V0 lâu dài
+### 6.2. When V0 Must Be Supported Long-Term
 
-Nếu không thể rút toàn bộ writer V0 kịp thời, có thể cần:
+If all V0 writers cannot be retired quickly, you may need:
 
-- Database trigger đồng bộ old → new trong cùng transaction.
-- Một cơ chế capture/CDC hoặc application middleware đồng bộ có idempotency và ordering.
-- Chặn chuyển read sang new cho đến khi old writers được ngừng.
-- Đọc old là nguồn sự thật cho tới cutover.
+- Database triggers syncing old → new within the same transaction.
+- A capture/CDC mechanism or syncing middleware with idempotency and ordering.
+- Blocking read cutover to new until old writers are shut down.
+- Reading old as the source of truth until cutover.
 
-Trigger có thể giúp nhưng cần thiết kế **hướng đồng bộ**, tránh vòng lặp trigger, xử lý updates đồng thời, thứ tự precedence và hiệu ứng cho mọi đường ghi. Trigger không phải giải pháp mặc định; hãy ưu tiên một đường ghi ứng dụng thống nhất nếu có thể.
+Triggers can help, but require designing **sync direction**, preventing trigger loops, handling concurrent updates, precedence order, and side effects across all write paths. Triggers are not a default solution; prefer a unified application write path whenever feasible.
 
-### 6.3. Quản lý traffic không đồng nghĩa kiểm soát writers
+### 6.3. Managing Web Traffic Does Not Mean Controlling All Writers
 
-Đã rollout 100% API nodes **chưa chắc** đã rút được V0:
+Rolling out 100% of API nodes **does not prove** V0 is completely gone:
 
-- Worker chạy image cũ chưa restart.
-- Retry message giữ old job code.
-- Batch ETL dùng SQL cột cũ.
-- BI dashboard và reporting đọc schema trực tiếp.
-- Module nội bộ khác dùng cùng database.
+- Workers running an old image not yet restarted.
+- Retry messages holding old job payloads/handlers.
+- Batch ETL using SQL targeting the old column.
+- BI dashboards and reporting reading the schema directly.
+- Another internal module sharing the same database.
 
-Một điều kiện contract cần **inventory writers/readers**, không chỉ thống kê deployment của một service.
+A contract precondition requires **inventorying all writers/readers**, not just deployment metrics for one service.
 
+## 7. Backfill: Populating New Data in a Controlled Manner
 
+Once the new column exists and writers are upgraded, historical data still needs migrating.
 
-## 7. Backfill: điền dữ liệu mới một cách có kiểm soát
+### 7.1. Basic Backfill
 
-Sau khi có cột mới và các writers đã được nâng cấp, dữ liệu lịch sử vẫn cần chuyển.
-
-### 7.1. Backfill cơ bản
-
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE customers
@@ -435,20 +433,20 @@ SET preferred_name = display_name
 WHERE preferred_name IS NULL;
 ```
 
-Về semantics, đây là bước copy giá trị cho những row chưa có cột mới. Nhưng trên bảng rất lớn, UPDATE toàn bảng có thể:
+Semantically, this copies values for rows missing the new column. On very large tables, however, a full-table `UPDATE` can:
 
-- Giữ nhiều row locks.
-- Tạo nhiều WAL/redo log.
-- Tăng replication lag.
-- Làm bloat hoặc gây pressure lên vacuum.
-- Tác động đến cache và transaction duration.
-- Gây contention với traffic ghi đang diễn ra.
+- Hold extensive row locks.
+- Generate massive WAL/redo logs.
+- Increase replication lag.
+- Cause table bloat or vacuum pressure.
+- Impact caches and transaction duration.
+- Contend with live write traffic.
 
-Không nhất thiết chạy một statement lớn trên production. Chọn kích thước batch/transaction theo DB và lưu lượng.
+Do not run one huge statement in production. Pick batch/transaction sizes suited to your DB and traffic.
 
-### 7.2. Backfill theo dải khóa
+### 7.2. Key-Range Backfill
 
-Một biến thể đơn giản cho bảng dùng numeric primary key:
+A simple variant for tables with numeric primary keys:
 
 ```sql
 UPDATE customers
@@ -458,13 +456,13 @@ WHERE id >= :start_id
   AND preferred_name IS NULL;
 ```
 
-Worker backfill lặp từng khoảng `[start_id, end_id)`, commit và lưu checkpoint sau mỗi batch. Mỗi batch có thể đi qua cùng một đoạn khóa mà không ghi đè row đã cập nhật, nhờ điều kiện `preferred_name IS NULL`.
+A backfill worker iterates over `[start_id, end_id)` ranges, commits, and saves a checkpoint after each batch. Re-scanning a range will not overwrite already-updated rows thanks to `preferred_name IS NULL`.
 
-**Không giả định ID liên tục.** Hệ thống vẫn có thể chia theo ranges hoặc cursor ổn định, nhưng phải xử lý khoảng trống ID và những rows mới được tạo. Không chỉ chạy đến `MAX(id)` một lần rồi mặc định mọi writer đồng bộ nếu vẫn còn code cũ.
+**Do not assume contiguous IDs.** Systems can still split by ranges or stable cursors, but must handle ID gaps and newly inserted rows. Never run once up to `MAX(id)` and assume all writers are synced if old code remains live.
 
-### 7.3. Batch bằng ứng dụng Java
+### 7.3. Batching in a Java Application
 
-Ví dụ ý tưởng backfill theo một khoảng ID do job điều phối:
+Conceptual example of a range backfill coordinated by a job:
 
 ```java
 @Transactional
@@ -484,13 +482,13 @@ public int backfillRange(long startId, long endId) {
 }
 ```
 
-Đây là HQL bulk mutation, không tải từng Customer rồi dirty-check. Nó bypass per-entity lifecycle callbacks và không đồng bộ từng managed instance trong cùng persistence context.
+This is an HQL bulk mutation; it does not load each `Customer` for dirty checking. It bypasses per-entity lifecycle callbacks and does not update managed instances already inside the same persistence context.
 
-Với update hàng loạt, cần tính tới `@Version`, second-level cache, query cache, concurrent writes và semantics transaction; không đem ví dụ này chạy trên production mà không thiết kế cơ chế đồng bộ.
+With bulk updates, account for `@Version`, second-level cache, query cache, concurrent writes, and transaction semantics; do not run this snippet in production without a concurrency design.
 
-### 7.4. Tính idempotent
+### 7.4. Idempotency
 
-Một backfill an toàn nên có thể chạy lại:
+A safe backfill should be re-runnable:
 
 ```sql
 UPDATE customers
@@ -498,13 +496,13 @@ SET preferred_name = display_name
 WHERE preferred_name IS NULL;
 ```
 
-Nếu job chết sau 30% dữ liệu, chạy lại sẽ bỏ qua rows đã có `preferred_name`.
+If the job crashes at 30% progress, re-running skips rows that already have `preferred_name`.
 
-Nhưng **idempotent không đồng nghĩa luôn đúng dưới concurrency**. Nếu row đã có preferred_name cũ nhưng display_name mới do V0 update, điều kiện `IS NULL` sẽ không sửa mismatch. Vì vậy phải ngừng old-only writers hoặc chạy reconciliation dựa trên truth source trước khi cutover.
+However, **idempotent does not mean always correct under concurrency**. If a row already got an old `preferred_name` yet `display_name` was later updated by V0, `IS NULL` will skip the mismatched row. Thus you must retire old-only writers or run truth-source reconciliation before cutover.
 
-### 7.5. Kiểm tra lệch giá trị
+### 7.5. Checking Value Drift
 
-Trên PostgreSQL, có thể dùng `IS DISTINCT FROM` để so sánh có tính đến NULL:
+In PostgreSQL, `IS DISTINCT FROM` compares values safely across `NULL`:
 
 ```sql
 SELECT COUNT(*) AS mismatched_rows
@@ -512,9 +510,9 @@ FROM customers
 WHERE preferred_name IS DISTINCT FROM display_name;
 ```
 
-Cú pháp này là PostgreSQL-specific; database khác cần expression tương đương.
+This syntax is PostgreSQL-specific; other databases need an equivalent expression.
 
-Nếu chưa có `IS DISTINCT FROM`, có thể xét các trường hợp:
+If `IS DISTINCT FROM` is unavailable, enumerate the cases:
 
 ```sql
 SELECT COUNT(*)
@@ -528,41 +526,41 @@ WHERE (preferred_name IS NULL AND display_name IS NOT NULL)
    );
 ```
 
-Chỉ dùng so sánh bằng khi hai field **được định nghĩa cùng ngữ nghĩa** trong migration. Với việc chuẩn hóa chuỗi, tách họ tên, thay precision hoặc đổi timezone, cần so sánh theo hàm chuyển đổi nghiệp vụ, không phải equality thô.
+Only use direct equality when both fields **are defined with identical semantics** in the migration. When normalizing strings, splitting full names, changing precision, or changing timezones, compare via the business transformation function rather than raw equality.
 
-### 7.6. Read fallback không thay thế backfill
+### 7.6. Read Fallback Does Not Replace Backfill
 
-Một getter như:
+A getter like:
 
 ```java
 return preferredName != null ? preferredName : legacyDisplayName;
 ```
 
-giúp tránh null cho dữ liệu lịch sử, nhưng không bảo đảm những consumer truy vấn trực tiếp `preferred_name` thấy đủ dữ liệu. Khi chuyển tất cả đường đọc sang new-only, dữ liệu phải đã hoàn chỉnh.
+avoids nulls for historical data, yet does not ensure consumers querying `preferred_name` directly see complete data. Before switching all reads to new-only, the data must be complete.
 
-### 7.7. Backfill không được phá concurrent updates
+### 7.7. Backfill Must Not Clobber Concurrent Updates
 
-Tình huống race:
+Race scenario:
 
-1. Backfill đọc old value `"A"`.
-2. Transaction ứng dụng cập nhật cả old/new thành `"B"` và commit.
-3. Backfill cố ghi new thành `"A"` theo dữ liệu cũ.
+1. Backfill reads old value `"A"`.
+2. App transaction updates both old/new to `"B"` and commits.
+3. Backfill tries to write `"A"` to new based on stale data.
 
-Nếu backfill là một UPDATE atomic `SET preferred_name = display_name` trong DB, nó có thể tránh một số dạng read-then-write stale, nhưng lock ordering, isolation và các statements khác vẫn quan trọng. Hãy dùng điều kiện kiểm soát, chia batch nhỏ, theo dõi mismatch và có chiến lược retry.
+If backfill is an atomic in-DB `UPDATE ... SET preferred_name = display_name`, it avoids certain Java-side read-then-write stale races, though lock ordering, isolation, and surrounding statements still matter. Use guarded predicates, small batches, drift monitoring, and retry strategies.
 
-Không chạy migration kiểu đọc mọi row vào Java rồi update theo danh sách detached entity mà không có optimistic checks nếu traffic ghi vẫn tiếp diễn.
+Never write migrations that load all rows into Java and update detached entities without optimistic checks while live write traffic continues.
 
-## 8. Bước chuyển quyền đọc: old-primary sang new-primary
+## 8. Switching Read Authority: Old-Primary to New-Primary
 
-Sau khi:
+Once:
 
-- Tất cả writers cũ đã ngừng hoặc có đồng bộ DB đáng tin.
-- Các writers còn sống ghi cả hai cột.
-- Backfill hoàn thành.
-- Drift check đạt mức yêu cầu.
-- Monitoring cho thấy dữ liệu mới có thể đọc độc lập.
+- All old writers have stopped or reliable DB sync exists.
+- Live writers write both columns.
+- Backfill is complete.
+- Drift checks pass required thresholds.
+- Monitoring confirms the new data is ready to read independently.
 
-có thể chuyển sang **new-primary reads**:
+you can switch to **new-primary reads**:
 
 ```java
 public String displayNameForRead() {
@@ -572,7 +570,7 @@ public String displayNameForRead() {
 }
 ```
 
-Tạm thời vẫn giữ dual-write:
+Temporarily keep dual-write:
 
 ```java
 public void changeDisplayName(String next) {
@@ -581,11 +579,11 @@ public void changeDisplayName(String next) {
 }
 ```
 
-Lý do: nếu phát hiện lỗi và rollback ứng dụng về version old-primary hoặc chuyển feature flag về old read, cột cũ vẫn có dữ liệu mới nhất.
+Reason: if a bug appears and you roll back the application to the old-primary version or toggle a feature flag back to old reads, the old column still holds up-to-date data.
 
-### 8.1. Dùng feature flag có giới hạn rõ
+### 8.1. Using Feature Flags with Clear Bounds
 
-Read flag như `readPreferredName` có thể giúp giảm rủi ro cutover:
+A read flag like `readPreferredName` can lower cutover risk:
 
 ```java
 public String displayNameForRead(boolean readPreferredName) {
@@ -599,27 +597,27 @@ public String displayNameForRead(boolean readPreferredName) {
 }
 ```
 
-Feature flag không đồng nghĩa có thể bật cho ngẫu nhiên vài node mà không tính writer semantics. Các node đọc khác nhau chỉ an toàn khi dữ liệu đủ đồng bộ và các phép biến đổi không tạo hai nguồn sự thật.
+A feature flag does not mean toggling it randomly on a few nodes while ignoring writer semantics. Nodes reading differently are only safe when data is synchronized and transformations do not split truth.
 
-Đặt tiêu chí rollback cụ thể, thời hạn xóa flag và trạng thái ưu tiên sau khi ổn định.
+Define explicit rollback criteria, a flag removal deadline, and the post-stabilization steady state.
 
-### 8.2. Không nên giữ hai nguồn sự thật vô thời hạn
+### 8.2. Do Not Keep Two Sources of Truth Indefinitely
 
-Dual-write tăng chi phí:
+Dual-write carries ongoing costs:
 
-- Mỗi thay đổi có thêm cột/SQL state phải duy trì.
-- Có nguy cơ lệch khi writer đi đường riêng.
-- HQL/DTO/analytics có thể chọn nhầm field.
-- Dữ liệu phải được giữ đồng bộ nhiều năm nếu không dọn.
-- Rollback càng ngày càng khó nếu new schema đã có semantics mới.
+- Every change must maintain extra columns/SQL state.
+- Risk of drift whenever a writer takes a separate path.
+- HQL/DTOs/analytics might select the wrong field.
+- Data must stay synchronized for years if left uncleaned.
+- Rollback grows harder once the new schema adopts new semantics.
 
-Expand–contract hướng tới **xóa bỏ cấu trúc cũ có kiểm chứng**, không phải duy trì dual-storage mãi.
+Expand–contract aims for **verified removal of the old structure**, not maintaining dual-storage forever.
 
-## 9. Contract: xóa mapping cũ trước khi xóa cột cũ
+## 9. Contract: Remove Old Mapping Before Dropping the Old Column
 
-Sau khi cutover đã ổn định và hết khoảng cần rollback về old code, nên tách contract thành ít nhất hai bước.
+Once cutover stabilizes and the old-code rollback window closes, split contraction into at least two steps.
 
-### 9.1. Release V3: ứng dụng new-only, database còn cả hai cột
+### 9.1. Release V3: New-Only Application, Database Still Holds Both Columns
 
 Entity:
 
@@ -646,63 +644,63 @@ public class Customer {
 }
 ```
 
-Đây là mapping mới **không tham chiếu cột cũ**. Nhưng database vẫn còn `display_name`; nếu nó còn `NOT NULL` và không có default/trigger, INSERT của V3 chỉ ghi preferred_name sẽ vi phạm constraint cũ.
+This is the new mapping **with no reference to the old column**. However, the database still has `display_name`; if it remains `NOT NULL` without a default/trigger, V3's `INSERT` writing only `preferred_name` will violate the old constraint.
 
-Vì thế cần xử lý cả **write compatibility với constraint cũ** trước khi dừng dual-write.
+Hence you must handle **write compatibility with the old constraint** before stopping dual-write.
 
-### 9.2. Xử lý constraint của cột cũ
+### 9.2. Handling the Old Column's Constraint
 
-Một phương án là thả ràng buộc `NOT NULL` trên cột cũ khi chuẩn bị V3:
+One option is dropping `NOT NULL` on the old column when preparing for V3:
 
 ```sql
 ALTER TABLE customers
 ALTER COLUMN display_name DROP NOT NULL;
 ```
 
-Cú pháp trên là PostgreSQL-specific. Sau thay đổi, V3 có thể INSERT cột mới mà không phải ghi cột cũ.
+This syntax is PostgreSQL-specific. After this change, V3 can `INSERT` the new column without populating the old column.
 
-Một phương án khác là tạm giữ dual-write thêm một release, hoặc thiết kế DB default/trigger phù hợp. Không chấp nhận mặc nhiên “entity không map cột cũ tức INSERT sẽ chạy” khi database vẫn áp constraint trên nó.
+Another option is keeping dual-write for one extra release, or designing an appropriate DB default/trigger. Never assume "the entity does not map the old column, so `INSERT` will work" while the database still enforces constraints on it.
 
-**Thứ tự cần cân nhắc:** trước V3, phải làm schema old column tương thích với writer new-only; sau đó mới deploy V3.
+**Ordering consideration:** before V3, make the old column schema-compatible with new-only writers; then deploy V3.
 
-### 9.3. Ràng buộc NOT NULL cho cột mới
+### 9.3. Enforcing `NOT NULL` on the New Column
 
-Khi chắc chắn mọi row có preferred_name hợp lệ **và mọi active writer có thể ghi preferred_name**, mới áp constraint:
+Only when certain every row has a valid `preferred_name` **and every active writer populates `preferred_name`**, apply the constraint:
 
 ```sql
 ALTER TABLE customers
 ALTER COLUMN preferred_name SET NOT NULL;
 ```
 
-Tại sao không đặt ngay lúc thêm cột?
+Why not enforce this when first adding the column?
 
-- Existing rows chưa backfill.
-- V0 có thể INSERT old-only.
-- Một số job chưa chuyển sang write-path mới.
-- Validation constraint trên bảng lớn có thể gây lock hoặc scan đáng kể.
+- Existing rows were un-backfilled.
+- V0 could `INSERT` old-only.
+- Some jobs had not yet switched to the new write path.
+- Constraint validation on large tables can cause noticeable locks or scans.
 
-Có thể triển khai constraint từng bước bằng kỹ thuật riêng của database (ví dụ CHECK NOT VALID + VALIDATE trên PostgreSQL trong một số tình huống), nhưng cần hiểu semantics và lock behavior của dialect cụ thể.
+Constraints can be rolled out incrementally using database-specific features (e.g., `CHECK NOT VALID` + `VALIDATE` in PostgreSQL in certain scenarios), though exact dialect semantics and lock behavior must be understood.
 
-### 9.4. Cuối cùng mới DROP old column
+### 9.4. Finally `DROP` the Old Column
 
-Sau khi:
+Once:
 
-- Không còn deployed instance chạy V0/V1/V2 mapping cũ.
-- Không còn SQL, BI, ETL, export hoặc trigger tham chiếu `display_name`.
-- Có đủ thời gian rollback không cần old column.
-- Mọi write đã new-only và constraint mới hợp lệ.
-- Backup, monitoring và kế hoạch recovery sẵn sàng.
+- No deployed instances run V0/V1/V2 old mappings.
+- No SQL, BI, ETL, exports, or triggers reference `display_name`.
+- Enough time has passed that rollback no longer needs the old column.
+- All writes are new-only and new constraints are valid.
+- Backups, monitoring, and recovery plans are ready.
 
-mới thực hiện:
+then execute:
 
 ```sql
 ALTER TABLE customers
 DROP COLUMN display_name;
 ```
 
-Đây là thao tác **phá tương thích (breaking change)**. Nó thường không thể rollback code cũ bằng một nút bấm. Vì vậy phải thực hiện sau giai đoạn chuyển tiếp và phải có xác nhận ownership của các consumer phụ thuộc.
+This is a **breaking change**. It usually cannot be undone with a single-click code rollback. Therefore it must happen after the transition window and with confirmation from all dependent consumers.
 
-### 9.5. Schema cuối S2
+### 9.5. Final Schema S2
 
 ```sql
 CREATE TABLE customers (
@@ -711,40 +709,38 @@ CREATE TABLE customers (
 );
 ```
 
-Trong trường hợp hệ thống thực tế có version column, audit columns, indexes hoặc FK, chúng vẫn tồn tại theo các migration riêng. DDL trong bài chỉ hiển thị phần liên quan tới đổi tên thuộc tính.
+In real systems with version columns, audit columns, indexes, or FKs, those remain per their own migrations. DDL in this lesson shows only the parts tied to the attribute rename.
 
+## 10. Version Compatibility Matrix
 
+This is the single most important table when preparing a rolling deployment.
 
-## 10. Ma trận tương thích phiên bản
+Conventions:
 
-Đây là bảng quan trọng nhất khi chuẩn bị rolling deployment.
-
-Quy ước:
-
-- **S0:** database chỉ có `display_name NOT NULL`.
-- **S1:** database có `display_name NOT NULL` và `preferred_name NULL`.
-- **S1b:** cả hai cột; `display_name` đã nới nullable, `preferred_name` có thể được ép NOT NULL sau khi đã rút hết old-only writers.
-- **S2:** chỉ còn `preferred_name NOT NULL`.
-- **V0:** code cũ chỉ đọc/ghi `display_name`.
-- **V1:** code dual-write, đọc old-primary.
-- **V2:** code dual-write, đọc new-primary (có fallback trong transition).
-- **V3:** code new-only.
+- **S0:** database has only `display_name NOT NULL`.
+- **S1:** database has `display_name NOT NULL` and `preferred_name NULL`.
+- **S1b:** both columns exist; `display_name` is relaxed to nullable, `preferred_name` can be enforced `NOT NULL` once old-only writers are gone.
+- **S2:** only `preferred_name NOT NULL` remains.
+- **V0:** old code reads/writes only `display_name`.
+- **V1:** dual-write code, reads old-primary.
+- **V2:** dual-write code, reads new-primary (with fallback during transition).
+- **V3:** new-only code.
 
 | Application | S0 | S1 | S1b | S2 |
 |---|---|---|---|---|
-| V0: old-only | Phù hợp | Phù hợp nếu old constraint vẫn giữ | Đọc/ghi cũ có thể chạy nhưng có rủi ro integrity của new column | **Không** |
-| V1: dual-write old-primary | **Không**, thiếu new column | Phù hợp | Phù hợp nếu dữ liệu/constraint new được duy trì | **Không**, thiếu old column |
-| V2: dual-write new-primary | **Không** | Phù hợp sau backfill/sync | Phù hợp | **Không**, vẫn ghi old |
-| V3: new-only | **Không** | Có thể **không INSERT được** do old NOT NULL | Phù hợp nếu new constraints áp dụng hợp lệ | Phù hợp |
+| V0: old-only | Compatible | Compatible while old constraint remains | Old reads/writes may run, yet risk breaking new column integrity | **No** |
+| V1: dual-write old-primary | **No**, missing new column | Compatible | Compatible if new data/constraint maintained | **No**, missing old column |
+| V2: dual-write new-primary | **No** | Compatible after backfill/sync | Compatible | **No**, still writes old |
+| V3: new-only | **No** | May **fail `INSERT`** due to old `NOT NULL` | Compatible if new constraints satisfied | Compatible |
 
-Bảng mô tả **compatibility kỹ thuật** theo mapping/constraint, không bảo đảm business correctness nếu dữ liệu old/new lệch.
+The table describes **technical compatibility** per mapping/constraints; it does not guarantee business correctness if old/new data diverges.
 
-### 10.1. Thứ tự phát hành có thể dùng
+### 10.1. Usable Release Sequence
 
 ```text
 S0 + V0
   |
-  | DB Expand: thêm preferred_name nullable
+  | DB Expand: add nullable preferred_name
   v
 S1 + V0
   |
@@ -760,12 +756,12 @@ S1 + V1
   v
 S1 + V2
   |
-  | Observation + rollback window, vẫn dual-write
+  | Observation + rollback window, still dual-writing
   v
-S1 + V2 (ổn định)
+S1 + V2 (stable)
   |
-  | Nới NOT NULL cột old nếu cần
-  | Đảm bảo dữ liệu new đầy đủ; thêm constraint new
+  | Relax old NOT NULL if needed
+  | Ensure new data complete; enforce new constraint
   v
 S1b + V2
   |
@@ -773,37 +769,37 @@ S1b + V2
   v
 S1b + V3
   |
-  | Xác minh không còn V2 và không còn rollback yêu cầu old
+  | Confirm no V2 remains and rollback no longer needs old
   | DB Contract: DROP old column
   v
 S2 + V3
 ```
 
-**Quan trọng:** nếu triển khai `NOT NULL` cho preferred_name trong S1b, bất kỳ node V0 nào còn INSERT old-only sẽ thất bại. Do đó bước này **chỉ sau khi V0 được rút hết** và đã có bảo đảm tất cả writers mới cung cấp giá trị new.
+**Important:** if `NOT NULL` is enforced on `preferred_name` in S1b, any lingering V0 node performing old-only `INSERT`s will fail. Hence this step occurs **only after V0 is completely drained** and all active writers supply the new value.
 
-### 10.2. Nếu cần rollback V3
+### 10.2. If V3 Needs Rollback
 
-Trong thời gian S1b còn old column, V3 new-only ghi giá trị new mà không ghi old; rollback sang V2 (dual-write nhưng old có thể thiếu/cũ) **không còn an toàn về dữ liệu đọc** nếu V2 sẽ ưu tiên old trong một số đường đi. Muốn rollback V3 về V2, có thể:
+While S1b still keeps the old column, V3 new-only writes the new value without writing the old one; rolling back to V2 (dual-write, yet old may be missing/stale) **is no longer data-safe for reads** if V2 prefers old on any path. To roll back V3 to V2, you can:
 
-- Tiếp tục giữ synchronized old value bằng DB trigger/job trong một thời gian.
-- Có quy trình reverse backfill `preferred_name → display_name` trước khi rollback, kèm kiểm soát race.
-- Giới hạn rollback chỉ sang một phiên bản new-primary tương thích và đã được test.
-- Tránh chuyển V3 cho đến khi hết nhu cầu rollback về old-primary.
+- Keep the old value synchronized via a DB trigger/job for a while.
+- Run a reverse backfill `preferred_name → display_name` before rollback, controlling races.
+- Restrict rollback only to a tested, new-primary-compatible version.
+- Avoid deploying V3 until there is no longer a need to roll back to old-primary.
 
-**Giữ cột cũ tồn tại không đủ để đảm bảo rollback dữ liệu.** Phải giữ cả semantics và freshness của cột đó.
+**Keeping the old column present is not enough to guarantee data rollback.** You must also preserve its semantics and freshness.
 
-### 10.3. Contract là điểm không quay lại dễ dàng
+### 10.3. Contract Is a Point of No Easy Return
 
-Sau `DROP display_name`, rollback binary V0/V1/V2 sẽ thất bại. Phương án khôi phục lúc đó có thể là *roll-forward* (fix version mới) hoặc reverse migration phức tạp có data reconstruction. Không gọi đó là “rollback nhanh” nếu phải tái tạo dữ liệu và schema.
+After `DROP display_name`, rolling back V0/V1/V2 binaries will fail. Recovery options at that point are *roll-forward* (a new fixed version) or a complex reverse migration reconstructing data. Never call it a "quick rollback" if data and schema must be reconstructed.
 
-## 11. Flyway/Liquibase: tách thay đổi schema khỏi binary deploy
+## 11. Flyway/Liquibase: Separating Schema Changes from Binary Deploys
 
-Thay đổi schema production nên được quản lý bằng migration scripts có version, review, audit, rollback plan và môi trường staging tương đương production. Các công cụ phổ biến:
+Production schema changes should be managed via versioned migration scripts with review, audit, rollback plans, and production-equivalent staging. Common tools:
 
-- **Flyway:** migrations tuần tự, ví dụ các file `V2026_11_01__expand_customer_name.sql`.
-- **Liquibase:** changelog/changeset với preconditions, migration tracking, rollback options tùy thao tác.
+- **Flyway:** sequential migrations, e.g., `V2026_11_01__expand_customer_name.sql`.
+- **Liquibase:** changelogs/changesets with preconditions, migration tracking, and operation-dependent rollback options.
 
-Ví dụ một chuỗi migration (tên chỉ là minh họa, không tạo file mới trong bài):
+Example migration sequence (names are illustrative; do not create new files in this lesson):
 
 ```text
 V120__expand_customer_preferred_name.sql
@@ -812,9 +808,9 @@ V122__enforce_preferred_name_not_null.sql
 V123__drop_legacy_display_name.sql
 ```
 
-**Không đặt toàn bộ bốn việc vào cùng một migration chạy liên tục trong một deploy.** Backfill và rollouts có thể mất nhiều ngày; các bước enforce/drop cần được phê duyệt riêng sau khi điều kiện dữ liệu và version hoàn thành.
+**Never put all four steps into a single deploy executing back-to-back.** Backfills and rollouts can take days; enforce/drop steps require separate approval once data and version prerequisites are met.
 
-### 11.1. Ví dụ Flyway migration expand
+### 11.1. Flyway Expand Migration Example
 
 ```sql
 -- V120__expand_customer_preferred_name.sql
@@ -822,9 +818,9 @@ ALTER TABLE customers
 ADD COLUMN preferred_name VARCHAR(160);
 ```
 
-Một số dialect dùng cú pháp `ADD COLUMN IF NOT EXISTS`, nhưng không coi điều đó là cách thay thế migration version control. Chạy migration theo contract của tooling và ghi nhận trạng thái.
+Some dialects support `ADD COLUMN IF NOT EXISTS`, yet do not treat that as a substitute for migration version control. Execute migrations per tool contract and track state.
 
-### 11.2. Ví dụ Liquibase changelog ý tưởng
+### 11.2. Conceptual Liquibase Changelog Example
 
 ```xml
 <databaseChangeLog
@@ -843,48 +839,48 @@ Một số dialect dùng cú pháp `ADD COLUMN IF NOT EXISTS`, nhưng không coi
 </databaseChangeLog>
 ```
 
-Đây là mẫu định hướng; schemaLocation, changeSet/version và cấu hình Liquibase thực tế phải tương thích bản tooling đang dùng.
+This is a directional example; exact `schemaLocation`, `changeSet`/version, and Liquibase settings must match the tooling version in use.
 
-### 11.3. Hạn chế dùng hbm2ddl auto-update cho migration production
+### 11.3. Limits of Using `hbm2ddl` Auto-Update for Production Migrations
 
-Cấu hình thường thấy:
+A common setting:
 
 ```properties
 hibernate.hbm2ddl.auto=update
 ```
 
-có thể giúp development nhưng **không thay thế quy trình expand–contract** trên production. Hibernate không biết:
+can assist development, but **does not replace the expand–contract process** in production. Hibernate does not know:
 
-- Dữ liệu cũ cần backfill theo quy tắc nào.
-- Version cũ còn chạy bao lâu.
-- Trigger/ETL/reporting nào dùng cột cũ.
-- Khi nào thích hợp enforce constraint và drop cột.
-- SQL migration nào có lock/replication impact.
+- Which business rules govern backfilling old data.
+- How long old versions remain running.
+- Which triggers/ETL/reports use the old column.
+- When it is appropriate to enforce constraints and drop columns.
+- Which SQL migrations carry lock/replication impact.
 
-Trong production thường dùng migration tool để thay đổi schema và cân nhắc:
+In production, typically use a migration tool for schema changes and consider:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-`validate` chỉ giúp phát hiện một số mismatch schema–mapping khi bootstrap; nó không thay thế kiểm chứng data-level invariants.
+`validate` only helps detect certain schema–mapping mismatches at bootstrap; it does not replace verifying data-level invariants.
 
-### 11.4. Migration phải chạy trước code cần schema mới
+### 11.4. Migrations Must Run Before Code Requiring the New Schema
 
-Một thứ tự phổ biến:
+A common order:
 
-1. Apply **additive schema migration**.
-2. Xác minh cột/bảng mới thực sự tồn tại.
-3. Deploy application version có mapping mới.
-4. Sau đó mới bắt đầu backfill, cutover và contract.
+1. Apply the **additive schema migration**.
+2. Verify the new column/table actually exists.
+3. Deploy the application version with the new mapping.
+4. Only then begin backfill, cutover, and contract.
 
-Trong CI/CD nhiều service, migration job phải có điều phối; không để một app instance tự ý drop old column chỉ vì pod mới khởi động.
+In multi-service CI/CD, migration jobs must be orchestrated; never let an individual app instance drop an old column simply because a new pod started.
 
-## 12. Tách thay đổi mapping khỏi thay đổi API
+## 12. Decoupling Mapping Changes from API Changes
 
-Đổi column `display_name` sang `preferred_name` **không buộc** phải đổi JSON field hoặc public API ngay.
+Renaming column `display_name` to `preferred_name` **does not force** changing JSON fields or public APIs immediately.
 
-Ví dụ REST DTO vẫn có:
+For example, the REST DTO can retain:
 
 ```java
 public record CustomerResponse(
@@ -893,7 +889,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-Mapper lấy giá trị từ phương thức nghiệp vụ:
+The mapper reads from the business method:
 
 ```java
 return new CustomerResponse(
@@ -902,40 +898,40 @@ return new CustomerResponse(
 );
 ```
 
-Client không cần biết database đang chứa old hay new columns. Cách này giảm số thành phần cùng phải cut over một lúc.
+Clients do not need to know whether the database holds old or new columns. This reduces how many components must cut over at once.
 
-Nếu muốn đổi public API field từ `displayName` sang `preferredName`, đó là một **API versioning migration** riêng: có thể tạm trả cả hai field, deprecate field cũ, theo dõi consumers và thu hẹp API sau.
+If you also want to change the public API field from `displayName` to `preferredName`, that is a separate **API versioning migration**: temporarily return both fields, deprecate the old one, monitor consumers, and contract the API later.
 
-### 12.1. Không để database column name rò vào client
+### 12.1. Do Not Leak Database Column Names to Clients
 
-Nếu serializer trả thẳng JPA entity, đổi field Java có thể vô tình đổi JSON contract. Một read DTO ổn định giúp tách thay đổi schema khỏi API và tránh truy cập lazy association trong serialization.
+If serializers return JPA entities directly, renaming Java fields can inadvertently break JSON contracts. A stable read DTO decouples schema changes from APIs and avoids touching lazy associations during serialization.
 
-### 12.2. HQL, Criteria và native SQL cần đổi ở thời điểm thích hợp
+### 12.2. HQL, Criteria, and Native SQL Must Change at the Right Time
 
-Trong code cũ:
+In old code:
 
 ```hql
 from Customer c
 where c.displayName = :name
 ```
 
-Sau mapping chuyển tiếp, field `displayName` không còn tồn tại nếu bạn đổi tên property thành `legacyDisplayName`; query phải cập nhật:
+After the transitional mapping, `displayName` no longer exists if you renamed the property to `legacyDisplayName`; queries must update:
 
 ```hql
 from Customer c
 where c.legacyDisplayName = :name
 ```
 
-hoặc trong new-primary:
+or in new-primary:
 
 ```hql
 from Customer c
 where c.preferredName = :name
 ```
 
-Điều quan trọng: **JPQL/HQL tham chiếu tên thuộc tính Java**, còn native SQL tham chiếu tên cột DB. Cần kiểm kê named queries, Criteria metamodel, Spring Data derived query methods, DTO projections, sorting/property paths và native queries.
+Key distinction: **JPQL/HQL references Java property names**, whereas native SQL references DB column names. Inventory named queries, Criteria metamodels, Spring Data derived query methods, DTO projections, sorting/property paths, and native queries.
 
-Ở giai đoạn mixed-version, một query lọc theo new column trước khi backfill hoàn chỉnh có thể bỏ sót rows null. Nếu phải dùng fallback trong HQL:
+During mixed-version transition, a query filtering on the new column before backfill finishes can miss null rows. If fallback is needed in HQL:
 
 ```hql
 select c
@@ -943,44 +939,42 @@ from Customer c
 where coalesce(c.preferredName, c.legacyDisplayName) = :name
 ```
 
-`coalesce` biểu diễn new-first fallback, nhưng có thể làm SQL khó tận dụng index thông thường, và không giải quyết vấn đề V0 old-only writes tạo mismatch giữa hai cột. Chỉ dùng khi compatibility/write model đã đúng.
+`coalesce` expresses new-first fallback, yet can prevent SQL from using regular indexes and does not solve V0 old-only writes creating two-column mismatches. Use only when compatibility/write models are aligned.
 
+## 13. When Changing Data Types Too: Shadow Column Migration
 
-
-## 13. Khi thay đổi cả kiểu dữ liệu: shadow column migration
-
-Không phải migration nào cũng chỉ là rename. Giả sử bảng đang có:
+Not every migration is a simple rename. Suppose a table has:
 
 ```sql
 orders.total_text VARCHAR(40)
 ```
 
-và muốn chuyển thành:
+and wants to become:
 
 ```sql
 orders.total_amount DECIMAL(18, 2)
 ```
 
-Một `ALTER COLUMN TYPE` trực tiếp có thể lock bảng lâu, thất bại với dữ liệu không hợp lệ hoặc khiến ứng dụng cũ không tương thích. Expand–contract gợi ý:
+A direct `ALTER COLUMN TYPE` can lock the table for a long time, fail on invalid data, or break older applications. Expand–contract suggests:
 
-1. Thêm `total_amount DECIMAL(18,2) NULL`.
-2. Định nghĩa logic parse/round/scale và xử lý dữ liệu không hợp lệ.
-3. Deploy dual-write: giá trị cũ và số tiền mới được ghi trong cùng transaction.
-4. Backfill dữ liệu lịch sử bằng batch, lưu danh sách rows parse lỗi.
-5. Chuyển read path sang decimal mới sau khi reconciliation xong.
-6. Enforce check/NOT NULL nếu business đòi.
-7. Dừng ghi trường text cũ khi rollback requirement cho phép.
-8. Drop `total_text` sau khi không còn consumer cũ.
+1. Add `total_amount DECIMAL(18,2) NULL`.
+2. Define parsing/rounding/scale rules and invalid-data handling.
+3. Deploy dual-write: old value and new amount written in the same transaction.
+4. Backfill historical data in batches, recording rows failing to parse.
+5. Switch read paths to the new decimal after reconciliation finishes.
+6. Enforce `CHECK`/`NOT NULL` when business rules require it.
+7. Stop writing the old text field once rollback requirements allow.
+8. Drop `total_text` after no old consumers remain.
 
-### 13.1. Chuyển kiểu có thể không đảo ngược hoàn toàn
+### 13.1. Type Conversions May Not Be Fully Reversible
 
-Một chuỗi `"1,200.00"`, `"1200.0"` và `"001200.00"` đều có thể chuyển thành một BigDecimal, nhưng formatting cũ không khôi phục được chính xác nếu không có quy tắc canonical. Nếu muốn rollback về text, cần xác định cách serialize decimal và liệu code cũ có chấp nhận định dạng mới.
+Strings `"1,200.00"`, `"1200.0"`, and `"001200.00"` may all parse into the same `BigDecimal`, yet the original formatting cannot be reconstructed exactly without a canonical rule. If you need rollback to text, define decimal serialization rules and verify whether old code accepts the normalized format.
 
-Tương tự, chuyển từ timestamp không timezone sang UTC `Instant` phải định nghĩa timezone nguồn; không thể áp một cast SQL rồi mặc định dữ liệu đúng.
+Similarly, converting a timezone-less timestamp to UTC `Instant` requires specifying the source timezone; you cannot run a SQL cast and assume data is accurate.
 
-### 13.2. AttributeConverter không tự giải quyết migration hai cột
+### 13.2. `AttributeConverter` Does Not Solve Two-Column Migrations Automatically
 
-`@AttributeConverter` thường ánh xạ **một Java attribute** sang **một database column representation**:
+`@AttributeConverter` typically maps **one Java attribute** to **one database column representation**:
 
 ```java
 @Convert(converter = MoneyStringConverter.class)
@@ -988,30 +982,30 @@ Tương tự, chuyển từ timestamp không timezone sang UTC `Instant` phải 
 private Money total;
 ```
 
-Converter không mặc định điều phối dual-write giữa hai cột song song. Khi chuyển representation cần hai mapped fields, custom mapping hoặc service conversion logic rõ ràng; không giả định converter sẽ tự đồng bộ cột mới với cột cũ.
+A converter does not by default coordinate dual-writing across two parallel columns. Switching representations across columns requires two mapped fields, custom mappings, or explicit service conversion logic; never assume a converter automatically syncs the new column with the old one.
 
-### 13.3. Tránh dùng Java double cho tiền tệ
+### 13.3. Avoid Java `double` for Money
 
-Khi chuyển text sang decimal, `BigDecimal` thường phù hợp hơn `double`. Xác định rounding mode, scale, nullable semantics, precision và các bản ghi không thể parse. Nếu không, migration có thể thành công kỹ thuật nhưng sai số tiền.
+When converting text to decimal, `BigDecimal` is generally far better than `double`. Specify rounding mode, scale, nullable semantics, precision, and unparseable record handling. Otherwise, a migration may succeed technically while corrupting monetary values.
 
-## 14. Thay đổi quan hệ: chuyển FK theo expand–contract
+## 14. Changing Relationships: Migrating FKs via Expand–Contract
 
-Một thay đổi phức tạp hơn là chuyển khóa ngoại từ old business key sang surrogate key hoặc chuyển association sang bảng khác.
+A more complex change is shifting a foreign key from an old business key to a surrogate key, or moving an association to another table.
 
-Giả sử bảng `order_lines` đang tham chiếu `orders.order_code` qua cột `order_code`, muốn đổi sang `order_id BIGINT`.
+Suppose `order_lines` references `orders.order_code` via column `order_code`, and wants to switch to `order_id BIGINT`.
 
-### 14.1. Expand schema
+### 14.1. Expand Schema
 
 ```sql
 ALTER TABLE order_lines
 ADD COLUMN order_id BIGINT NULL;
 ```
 
-Tạo index/FK thích hợp theo migration riêng. Với bảng lớn, việc tạo index có thể yêu cầu online/concurrent index build của database; ví dụ PostgreSQL có `CREATE INDEX CONCURRENTLY` nhưng không cho chạy trong một transaction block như các DDL bình thường. Migration tool có thể cần cấu hình non-transactional step riêng.
+Create appropriate indexes/FKs via separate migrations. On large tables, index creation may require database online/concurrent index builds; for example, PostgreSQL offers `CREATE INDEX CONCURRENTLY`, which cannot run inside a standard transaction block like normal DDL. The migration tool may need a separate non-transactional step configured.
 
-### 14.2. Dual-write quan hệ
+### 14.2. Dual-Write the Relationship
 
-Trong application transitional, khi tạo order line:
+In the transitional application, when creating an order line:
 
 ```java
 public void assignOrder(Order order) {
@@ -1020,9 +1014,9 @@ public void assignOrder(Order order) {
 }
 ```
 
-Đây là minh họa **hai scalar fields** `orderCode` và `orderId` tương ứng hai cột; trong mapping thực tế có thể dùng `@ManyToOne` cho một hoặc cả hai quan hệ theo trạng thái. Nếu dùng cả hai `@JoinColumn` trên hai associations, phải kiểm soát owning side, update behavior và không để hai relationships cùng được ghi lệch nhau.
+This illustrates **two scalar fields** `orderCode` and `orderId` matching two columns; real mappings may use `@ManyToOne` for one or both relationships depending on state. If placing `@JoinColumn` on two associations, manage owning sides, update behavior, and never let the two relationships diverge on write.
 
-### 14.3. Backfill theo join
+### 14.3. Backfill via Join
 
 ```sql
 UPDATE order_lines l
@@ -1032,75 +1026,75 @@ WHERE l.order_code = o.order_code
   AND l.order_id IS NULL;
 ```
 
-Đây là cú pháp PostgreSQL. Với các database khác, dùng `UPDATE ... JOIN` hoặc subquery tương đương.
+This is PostgreSQL syntax. For other databases, use `UPDATE ... JOIN` or an equivalent subquery.
 
-Trước khi enforce FK/NOT NULL:
+Before enforcing FK/`NOT NULL`:
 
-- Mọi `order_code` có xác định đúng một Order không?
-- Có dữ liệu orphan hoặc duplicate business key không?
-- Constraint unique trên `orders.order_code` có tồn tại không?
-- Đã xử lý order lines mới được ghi trong giai đoạn backfill chưa?
-- Có job nào vẫn chỉ ghi `order_code` không?
+- Does every `order_code` resolve to exactly one `Order`?
+- Is there orphan data or duplicate business keys?
+- Does a unique constraint exist on `orders.order_code`?
+- Have order lines written during backfill been processed?
+- Does any job still write only `order_code`?
 
-### 14.4. Cutover và contract
+### 14.4. Cutover and Contract
 
-Khi dữ liệu đạt điều kiện:
+Once data meets conditions:
 
-1. Truy vấn/association mới dùng `order_id`.
-2. Các writers còn có thể dual-write trong rollback window.
-3. Enforce FK và `NOT NULL` theo cách online/validated nếu DB hỗ trợ.
-4. Dừng dùng `order_code` cũ.
-5. Drop constraint/index và cột old theo thứ tự dependencies.
+1. New queries/associations use `order_id`.
+2. Writers may still dual-write during the rollback window.
+3. Enforce FK and `NOT NULL` via online/validated methods if supported by the DB.
+4. Stop using old `order_code`.
+5. Drop constraints/indexes and the old column in dependency order.
 
-Đổi FK không chỉ là đổi một `@JoinColumn`. Nó còn là migration dữ liệu quan hệ và ràng buộc tham chiếu.
+Changing an FK is not just editing `@JoinColumn`. It is a relational data and referential constraint migration.
 
-## 15. Index, unique và constraints cũng phải mở rộng rồi thu hẹp
+## 15. Indexes, Uniques, and Constraints Must Also Expand Then Contract
 
-Không chỉ columns mới cần staged migration. Ví dụ muốn thay unique key từ `display_name` sang `preferred_name`:
+Not only new columns need staged migrations. Suppose you want to move a unique key from `display_name` to `preferred_name`:
 
-- Trước tiên thêm cột mới và backfill.
-- Xác định dữ liệu có duplicate theo business rule mới không.
-- Tạo index mới, ưu tiên phương thức online của DB khi bảng lớn.
-- Xác thực mới enforce unique constraint.
-- Sau khi old clients không còn phụ thuộc uniqueness cũ mới cân nhắc drop old unique index/constraint.
+- First add the new column and backfill.
+- Check whether data has duplicates under the new business rule.
+- Create the new index, preferring the DB's online method on large tables.
+- Validate before enforcing the unique constraint.
+- Only after old clients no longer depend on the old uniqueness, consider dropping the old unique index/constraint.
 
-### 15.1. Đặt constraint quá sớm
+### 15.1. Adding Constraints Too Early
 
-Thêm:
+Adding:
 
 ```sql
 ALTER TABLE customers
 ALTER COLUMN preferred_name SET NOT NULL;
 ```
 
-trước khi dừng V0 old-only inserts sẽ gây lỗi writes. Tương tự, thêm unique constraint mới khi dữ liệu duplicate sẽ thất bại hoặc gây lock.
+before V0 old-only inserts stop will break writes. Similarly, adding a new unique constraint while duplicate data exists will fail or lock.
 
-Constraint là **cam kết dữ liệu**; đặt nó sau khi writer semantics và dữ liệu đã tương thích.
+Constraints are **data guarantees**; place them after writer semantics and data are compatible.
 
-### 15.2. Database-specific online DDL
+### 15.2. Database-Specific Online DDL
 
-Một số database hỗ trợ:
+Some databases support:
 
 - Online/concurrent index creation.
-- Check constraint dạng chưa validate rồi validate sau.
-- Metadata-only nullable column additions trong một số trường hợp.
-- Schema changes online/asynchronous.
+- Unvalidated check constraints validated later.
+- Metadata-only nullable column additions in certain cases.
+- Online/asynchronous schema changes.
 
-Nhưng tên lệnh, transaction support và mức lock khác nhau theo database/version. Không copy một câu SQL của PostgreSQL cho MySQL, SQL Server hoặc Oracle mà không kiểm tra.
+However, command names, transaction support, and locking levels differ across databases/versions. Never copy a PostgreSQL SQL command to MySQL, SQL Server, or Oracle without verifying.
 
-### 15.3. Phân biệt correctness và performance
+### 15.3. Distinguishing Correctness from Performance
 
-Chuyển read query từ cột cũ sang cột mới có thể làm query plan đổi dù dữ liệu đúng. Nếu `preferred_name` được dùng trong WHERE/ORDER BY, cần tạo index phù hợp và đo query latency trước khi cutover. Read fallback bằng `COALESCE(new, old)` có thể cần function index hoặc kế hoạch tối ưu khác.
+Switching read queries from the old column to the new column can change query plans even when data is accurate. If `preferred_name` appears in `WHERE`/`ORDER BY`, create appropriate indexes and measure query latency before cutover. Read fallbacks like `COALESCE(new, old)` may require functional indexes or an optimization plan.
 
-## 16. Những bẫy Hibernate-specific
+## 16. Hibernate-Specific Pitfalls
 
-### 16.1. Dirty checking và dual-write
+### 16.1. Dirty Checking and Dual-Write
 
-Hibernate ghi database theo state của entity managed tại flush. Nếu setter cập nhật cả old/new thì Hibernate có thể phát UPDATE cho cả hai cột, nhưng SQL thực tế phụ thuộc `@DynamicUpdate` và dirty fields.
+Hibernate writes to the database based on managed entity state at flush. If a setter updates both old and new fields, Hibernate can emit an `UPDATE` for both columns, though exact SQL depends on `@DynamicUpdate` and dirty fields.
 
-`@DynamicUpdate` có thể chỉ ghi các cột thay đổi. Nếu logic dual-write bỏ sót cột mới hoặc giá trị bằng snapshot, không được giả định nó luôn xuất hiện trong SQL. Điều quan trọng là state cuối cùng đúng và Hibernate nhận ra những thay đổi cần ghi.
+`@DynamicUpdate` may write only changed columns. If dual-write logic misses the new column or leaves a field equal to its snapshot, do not assume it always appears in SQL. What matters is that final state is accurate and Hibernate detects the changes needing persistence.
 
-### 16.2. insertable=false, updatable=false là read-only mapping
+### 16.2. `insertable=false, updatable=false` Is a Read-Only Mapping
 
 ```java
 @Column(
@@ -1111,13 +1105,13 @@ Hibernate ghi database theo state của entity managed tại flush. Nếu setter
 private String preferredName;
 ```
 
-Mapping này cho phép đọc giá trị nhưng không khiến Hibernate tự INSERT/UPDATE cột. Nó **không phải dual-write mapping**.
+This mapping allows reading values without letting Hibernate `INSERT`/`UPDATE` the column. It is **not a dual-write mapping**.
 
-Có thể dùng read-only mapping trong một giai đoạn dùng DB trigger để fill cột mới, nhưng khi chuyển sang application-owned dual-write phải cập nhật mapping phù hợp.
+Read-only mappings can be used during a phase where a DB trigger populates the new column, yet when switching to application-owned dual-write, the mapping must be updated accordingly.
 
-### 16.3. @PrePersist/@PreUpdate không bao phủ mọi write path
+### 16.3. `@PrePersist`/`@PreUpdate` Do Not Cover Every Write Path
 
-Callback lifecycle có thể đặt logic đồng bộ:
+Lifecycle callbacks can hold sync logic:
 
 ```java
 @PrePersist
@@ -1129,22 +1123,22 @@ private void normalizeName() {
 }
 ```
 
-Nhưng callback chỉ chạy với các thao tác lifecycle phù hợp. Nó **không chạy cho từng row trong HQL bulk UPDATE**, native SQL hoặc raw JDBC. Vì thế không thể dựa vào callback duy nhất nếu hệ thống còn nhiều đường ghi.
+However, callbacks run only for corresponding lifecycle operations. They **do not run per row in HQL bulk `UPDATE`s**, native SQL, or raw JDBC. Hence you cannot rely solely on callbacks when multiple write paths exist.
 
-Ngoài ra, callback điền new khi null **không sửa được** trạng thái new non-null nhưng stale sau V0 old-only write.
+Furthermore, a callback populating new when null **cannot fix** a non-null yet stale new value after a V0 old-only write.
 
-### 16.4. @Formula không phải dual-write
+### 16.4. `@Formula` Is Not Dual-Write
 
-Hibernate `@Formula` có thể tạo một thuộc tính chỉ đọc từ biểu thức SQL:
+Hibernate `@Formula` creates a read-only attribute from an SQL expression:
 
 ```java
 @Formula("coalesce(preferred_name, display_name)")
 private String resolvedName;
 ```
 
-Đây là extension Hibernate, phụ thuộc SQL dialect và không tự ghi cột mới. `@Formula` có thể hữu ích để đọc chuyển tiếp, nhưng không giải quyết backfill, dual-write, index và migration contract.
+This is a Hibernate extension, SQL-dialect-dependent, and does not write the new column. `@Formula` can help transitional reads, yet does not solve backfills, dual-writes, indexes, or migration contracts.
 
-### 16.5. HQL/JPQL bulk update bỏ qua entity setter
+### 16.5. HQL/JPQL Bulk Updates Bypass Entity Setters
 
 ```java
 entityManager.createQuery(
@@ -1159,7 +1153,7 @@ entityManager.createQuery(
     .executeUpdate();
 ```
 
-Lệnh này không gọi `changeDisplayName()` cho từng entity, nên dễ tạo lệch old/new. Phải sửa bulk query:
+This statement does not invoke `changeDisplayName()` on each entity, easily creating old/new drift. Fix the bulk query:
 
 ```hql
 update Customer c
@@ -1168,11 +1162,11 @@ set c.legacyDisplayName = :name,
 where c.id = :id
 ```
 
-Hoặc thay bulk update bằng path khác trong thời gian chuyển tiếp. Cần kiểm tra optimistic locking và persistence context sau bulk DML: state managed trong cùng Session có thể stale; Hibernate bulk update thường không tự tăng `@Version` như entity dirty checking thông thường.
+Or replace bulk updates with another path during transition. Account for optimistic locking and persistence context after bulk DML: managed state in the same `Session` can become stale; Hibernate bulk updates generally do not auto-increment `@Version` like normal entity dirty checking.
 
-### 16.6. Native SQL, triggers và cache
+### 16.6. Native SQL, Triggers, and Caches
 
-Native SQL dùng tên cột DB, không phải Java field. Một job:
+Native SQL uses DB column names, not Java fields. A job:
 
 ```sql
 UPDATE customers
@@ -1180,118 +1174,116 @@ SET display_name = :name
 WHERE id = :id;
 ```
 
-sẽ không được tự sửa chỉ vì entity Java đã có `preferredName`. Nếu UPDATE chạy ngoài Hibernate, ORM có thể không nhận biết thay đổi để invalidate L2/query cache.
+will not update itself just because the Java entity added `preferredName`. When `UPDATE` runs outside Hibernate, the ORM may not know to invalidate L2/query caches.
 
-Trong hệ thống bật second-level cache, backfill bằng raw JDBC có thể khiến cache tiếp tục giữ state cũ. Cân nhắc tắt/evict vùng liên quan hoặc dùng Hibernate bulk DML với synchronization phù hợp; điều phối eviction sau commit và kiểm tra cache cluster.
+With second-level caching enabled, raw JDBC backfills can leave caches serving stale state. Consider disabling/evicting affected regions or using Hibernate bulk DML with appropriate synchronization; coordinate post-commit eviction and check cache clusters.
 
-### 16.7. EntityManager đang giữ L1 cũ trong quá trình backfill
+### 16.7. `EntityManager` Holding Stale L1 State During Backfill
 
-`em.clear()` hoặc mở EntityManager mới có thể cần thiết khi cần đọc lại state sau bulk update trong cùng unit of work. Nhưng clear chỉ bỏ L1, không giải quyết shared cache stale do external SQL.
+`em.clear()` or opening a fresh `EntityManager` may be needed when re-reading state after bulk updates in the same unit of work. However, `clear()` only clears L1; it does not fix shared L2 caches staled by external SQL.
 
-Không giữ Session qua nhiều phút hoặc nhiều release rồi mong các entity managed tự nhận giá trị backfill mới.
+Do not hold a `Session` open across minutes or releases expecting managed entities to automatically pick up newly backfilled values.
 
-### 16.8. @Version và backfill ngoài ORM
+### 16.8. `@Version` and Out-of-Band Backfills
 
-Nếu entity có `@Version`, managed updates thường dùng optimistic concurrency. Raw SQL backfill không tăng version có thể khiến context cũ vẫn nghĩ entity chưa đổi; increment version bằng raw SQL lại có thể tạo conflict đồng loạt.
+If an entity has `@Version`, managed updates use optimistic concurrency. Raw SQL backfills that omit incrementing `version` can leave older contexts believing entities are unchanged; incrementing `version` in raw SQL can trigger widespread conflicts.
 
-Không áp một công thức `version = version + 1` cho mọi backfill một cách máy móc. Cần thiết kế theo loại thay đổi:
+Do not blindly apply `version = version + 1` to every backfill. Design according to the change type:
 
-- Backfill chỉ cột chưa được sử dụng và chưa ảnh hưởng business state.
-- Backfill sửa giá trị mà writer khác có thể thay đồng thời.
-- Trigger đồng bộ trong transaction có version hay không.
-- Cách quản lý cache và stale managed entities.
+- Backfilling only an unused column without altering business state.
+- Backfilling values that other writers may update concurrently.
+- Whether sync triggers in transactions touch `version`.
+- How caches and stale managed entities are handled.
 
-Thử với concurrent transactions thực tế để xác định chính sách version.
+Test with realistic concurrent transactions to settle the version policy.
 
-### 16.9. Null semantics, empty string và default values
+### 16.9. Null Semantics, Empty Strings, and Default Values
 
-Read fallback như `new != null ? new : old` dựa trên giả định null nghĩa là “chưa có dữ liệu mới”. Nếu new có thể là chuỗi rỗng hợp lệ, null check vẫn đúng; nếu ứng dụng dùng empty string để biểu diễn “chưa di trú”, phải chuẩn hóa semantics trước.
+Read fallback like `new != null ? new : old` assumes `null` means "no new data yet". If `new` can validly be an empty string, null checks still work; if the application uses empty strings to mean "unmigrated", normalize semantics beforehand.
 
-Không thêm default `''` cho cột mới rồi dùng `IS NULL` để tìm rows chưa backfill: điều kiện đó sẽ không còn nhận diện đúng.
+Do not add a `''` default on the new column and then use `IS NULL` to find un-backfilled rows: that predicate will no longer find them.
 
-### 16.10. JPA schema validation không kiểm chứng dữ liệu
+### 16.10. JPA Schema Validation Does Not Verify Data
 
-`hibernate.hbm2ddl.auto=validate` có thể phát hiện thiếu cột/loại mapping không khớp trong một số trường hợp; nó không thể chứng minh 100% rows đã backfill, hai cột luôn bằng nhau, không còn client cũ hay rollback khả thi.
+`hibernate.hbm2ddl.auto=validate` can catch missing columns/type mapping mismatches in certain cases; it cannot prove 100% of rows are backfilled, both columns match, no old clients remain, or rollback is feasible.
 
-Data checks và deployment inventory vẫn cần riêng.
+Data checks and deployment inventories are still needed separately.
 
+## 17. Step-by-Step Release Process
 
+A production rollout can be standardized into checkpoints:
 
-## 17. Quy trình release theo từng bước
+### Release A — DB Expansion Only
 
-Một rollout production có thể được chuẩn hóa thành các điểm kiểm soát:
+**Action:** add `preferred_name NULL`, no application changes yet.
 
-### Release A — chỉ mở rộng DB
+**Verify:** V0 continues reading/writing normally; migration lock/latency impact is acceptable; schema migration has applied across all target environments.
 
-**Thực hiện:** thêm `preferred_name NULL`, chưa đổi ứng dụng.
+**Rollback:** binary rollback only if needed, as additive schema does not break old code; usually no rush to `DROP` the newly added column.
 
-**Xác nhận:** V0 vẫn đọc/ghi bình thường; mức lock/latency của migration chấp nhận được; schema migration đã được áp dụng trên mọi môi trường đích.
+### Release B — Dual-Write, Old-Primary
 
-**Rollback:** có thể chỉ rollback binary vì schema additive không phá code cũ; thường không cần vội DROP cột vừa thêm.
+**Action:** deploy V1 mapping both fields, setter writing both, getter old-primary. Update all HQL/native SQL/jobs sharing write ownership.
 
-### Release B — dual-write, old-primary
+**Verify:** V1/V0 traffic split during rolling deploy, remaining live old-only writers, write errors, and row values. Do not switch to new-primary reads while V0 still performs old-only updates.
 
-**Thực hiện:** deploy V1 mapping cả hai field, setter ghi cả hai, getter old-primary. Cập nhật toàn bộ HQL/native SQL/jobs cùng sở hữu writes.
+**Rollback:** can revert to V0 on schema S1 if old stays properly maintained. Because V1 writes both, V0 continues understanding the old column.
 
-**Xác nhận:** lưu lượng V1/ V0 khi rolling deploy, số lượng old-only writer còn sống, write errors và kiểm tra row values. Không chuyển new-primary reads khi V0 còn cập nhật old-only.
+### Release C — Backfill and Reconcile
 
-**Rollback:** có thể trở về V0 trên schema S1 nếu old vẫn được duy trì đúng. Khi V1 ghi cả hai, V0 vẫn hiểu cột cũ.
+**Action:** run batched job with checkpoints, measure mismatches; repeat after all V0 writers have drained.
 
-### Release C — backfill và reconcile
+**Verify:** all in-scope rows hold the new value; zero drift remains or exceptions are accounted for; new data queries work cleanly against real data.
 
-**Thực hiện:** chạy job theo batches, ghi checkpoint, đo mismatch; lặp lại sau khi toàn bộ V0 writers đã rút.
+**Rollback:** keep old schema and dual-write; if backfill touched only the new column, old-primary code still works.
 
-**Xác nhận:** mọi row thuộc phạm vi cần thiết có new value; không còn drift hoặc đã có giải pháp cho ngoại lệ; data query mới hoạt động đúng trên dữ liệu thật.
+### Release D — New-Primary, Still Dual-Writing
 
-**Rollback:** giữ schema cũ và dual-write; nếu backfill chỉ ghi cột mới, code old-primary vẫn hoạt động.
+**Action:** flip feature flag or deploy V2 reading new-primary with fallback if needed; keep old/new holding identical values.
 
-### Release D — new-primary, vẫn dual-write
+**Verify:** read-fallback rate drops to 0, drift does not grow, query latency, error rates, and downstream data remain stable.
 
-**Thực hiện:** bật feature flag hoặc deploy V2 đọc new-primary, fallback old nếu cần; vẫn duy trì old/new cùng giá trị.
+**Rollback:** flip flag back to old-primary or redeploy V1 within the rollback window, since old is still written.
 
-**Xác nhận:** tỷ lệ đọc fallback giảm về 0, drift không tăng, query latency, error rate và dữ liệu ngoài luồng đều ổn định.
+### Release E — New-Only Code
 
-**Rollback:** chuyển flag về old-primary hoặc redeploy V1 trong phạm vi rollback window, vì old vẫn được ghi.
+**Action:** only once new data is complete, old writers are gone, and constraints are ready; relax old `NOT NULL` if needed, deploy V3 neither mapping nor writing the old column.
 
-### Release E — new-only code
+**Verify:** all active nodes are genuinely V3; no SQL references old; APIs/services remain accurate. Plan rollback handling since old is no longer auto-synced after V3 writes.
 
-**Thực hiện:** chỉ sau khi dữ liệu mới đã đầy đủ, writers cũ hết và các constraint phù hợp; nới old NOT NULL nếu cần, triển khai V3 không map/ghi cột old.
+### Release F — DB Contract
 
-**Xác nhận:** toàn bộ active nodes thực sự là V3; không còn SQL tham chiếu old; API/service vẫn đúng. Lập kế hoạch xử lý rollback vì old không còn tự động đồng bộ sau V3 writes.
+**Action:** drop old column/old index/old FK and migration scaffolding; remove obsolete feature flags/fallback code.
 
-### Release F — contract DB
+**Verify:** contract migration ran, new-only code is stable, external non-ORM clients confirmed, metrics and backups healthy.
 
-**Thực hiện:** xóa old column/old index/old FK và các migration scaffolding; xóa feature flags/code fallback không còn cần.
+**Rollback:** do not assume V0/V1/V2 can be redeployed. Prefer forward-fix or a conditional reverse migration with a clear runbook.
 
-**Xác nhận:** contract migration đã chạy, new-only code ổn định, các client ngoài ORM được xác nhận, metrics và backups đúng.
+### 17.1. Every Release Needs Clear Exit Criteria
 
-**Rollback:** không giả định có thể redeploy V0/V1/V2. Ưu tiên forward-fix hoặc reverse migration có điều kiện với runbook rõ.
+A release should not be declared "successful" merely because pod health checks return 200. Verify data compatibility, write paths, queries, metrics, and consumer status.
 
-### 17.1. Mỗi release có điều kiện thoát rõ
+## 18. Observability, Metrics, and Contract Conditions
 
-Một phát hành không nên “thành công” chỉ vì pod health-check trả 200. Cần kiểm chứng tương thích dữ liệu, đường ghi, queries, metrics và trạng thái các consumers.
+Before dropping the old column, define observable signals:
 
-## 18. Quan sát, đo và điều kiện contract
-
-Trước khi xóa cột cũ, có thể định nghĩa các tín hiệu quan sát:
-
-| Chỉ số | Ý nghĩa | Điều kiện minh họa |
+| Metric | Meaning | Illustrative Condition |
 |---|---|---|
-| Số writer V0 còn sống | Có thể tiếp tục ghi old-only | 0 |
-| Backfill progress | Rows đã được điền new | 100% rows cần thiết |
-| Count mismatched old/new | Drift trong rollback window | 0 hoặc ngoại lệ được giải thích |
-| Read fallback count | New còn thiếu ở đường đọc không | 0 trong khoảng quan sát đủ |
-| SQL errors do missing column | Mapping/schema compatibility | 0 |
-| Constraint violations | Writers có đáp ứng new constraints | 0 |
-| Read latency / slow queries | Ảnh hưởng index/new SQL | Trong SLO |
-| Queue lag / scheduled jobs | Old jobs có còn chạy | Không còn old code paths |
-| Cache stale incidents | External SQL/backfill có invalidation phù hợp | Không có sự cố chưa xử lý |
-| Rollback window | Còn yêu cầu đọc cột old không | Đã hết/được phê duyệt đóng |
-| Consumer inventory | BI/ETL/jobs còn tham chiếu old không | Hoàn tất di chuyển |
+| Live V0 writer count | Can still perform old-only writes | `0` |
+| Backfill progress | Rows populated with new | 100% of required rows |
+| Old/new mismatch count | Drift during rollback window | `0` or explained exceptions |
+| Read fallback count | Is new still missing on read paths | `0` over sufficient observation window |
+| SQL missing-column errors | Mapping/schema compatibility | `0` |
+| Constraint violations | Are writers satisfying new constraints | `0` |
+| Read latency / slow queries | Impact of indexes/new SQL | Within SLO |
+| Queue lag / scheduled jobs | Are old jobs still running | Zero old code paths remaining |
+| Cache stale incidents | Did external SQL/backfill invalidate properly | Zero unresolved incidents |
+| Rollback window | Still need to read old column | Closed/approved to close |
+| Consumer inventory | Do BI/ETL/jobs still reference old | Migration completed |
 
-Điều kiện mang tính minh họa; doanh nghiệp có thể chấp nhận exception cụ thể nếu có xử lý đúng. Đừng áp số "0" máy móc khi dữ liệu mới có chủ ý khác dữ liệu cũ.
+Conditions are illustrative; businesses may accept specific exceptions with proper handling. Do not enforce `"0"` mechanically when new data intentionally differs from old data.
 
-### 18.1. Không chỉ đếm nulls
+### 18.1. Do Not Count Nulls Alone
 
 ```sql
 SELECT COUNT(*)
@@ -1299,189 +1291,189 @@ FROM customers
 WHERE preferred_name IS NULL;
 ```
 
-Kết quả 0 **không chứng minh** rằng hai cột đã đồng bộ: old-only writer có thể cập nhật display_name mới trong khi preferred_name vẫn non-null nhưng cũ.
+A result of `0` **does not prove** the two columns are synchronized: an old-only writer could have updated `display_name` to a new value while `preferred_name` stays non-null yet stale.
 
-Cần thêm drift checks, kiểm soát writer versions, audit log hoặc change-data validation theo business semantics.
+You also need drift checks, writer version tracking, audit logs, or change-data validation per business semantics.
 
-### 18.2. Backfill checkpoint không phải điều kiện đủ
+### 18.2. Backfill Checkpoints Are Not Sufficient Conditions
 
-Job báo “đã xử lý tới ID 500000” không bảo đảm rows mới/rows thay đổi sau checkpoint đều đúng. Backfill có thể phải quét bổ sung, chạy reconciliation sau khi old writers ngừng và tiếp tục quan sát trong một khoảng ổn định.
+A job reporting `"processed up to ID 500000"` does not guarantee rows created or updated after the checkpoint are synced. Backfill may need follow-up sweeps, reconciliation after old writers stop, and continued observation over a stabilization window.
 
-### 18.3. Audit thay đổi có thể tạo thêm tải
+### 18.3. Change Auditing Can Add Load
 
-Ghi lại mọi dual-write và drift check giúp debugging nhưng tránh log dữ liệu nhạy cảm như tên người, địa chỉ hoặc nội dung PII ở mức không cần thiết. Ưu tiên counters, sample IDs an toàn, trace IDs và structured metrics.
+Logging every dual-write and drift check helps debugging, yet avoid unnecessarily logging sensitive PII such as person names, addresses, or personal data. Prefer counters, safe sample IDs, trace IDs, and structured metrics.
 
-## 19. Rollback và khôi phục
+## 19. Rollback and Recovery
 
-### 19.1. Phân biệt rollback code với rollback schema
+### 19.1. Distinguishing Code Rollback from Schema Rollback
 
-Trong giai đoạn S1 + V1/V2, rollback về V0/V1 tương đối thuận tiện nếu old column vẫn được cập nhật đúng. Sau khi deploy V3 new-only, old column có thể stale. Sau khi DROP old column, binary cũ không còn tương thích.
+During S1 + V1/V2, rolling back to V0/V1 is relatively straightforward while the old column remains accurately updated. Once V3 new-only deploys, the old column may go stale. Once the old column is dropped, old binaries are no longer compatible.
 
-**Rollback binary chỉ là một phần**. Kiểm tra cả:
+**Rolling back a binary is only one piece.** Also verify:
 
-- Mapping của binary mục tiêu.
-- Cột/index/constraint còn tồn tại.
-- Dữ liệu mà binary đó kỳ vọng có đầy đủ không.
-- Các background jobs tương ứng có thể ghi hay không.
-- Event/API/serialized contracts có tương thích không.
+- The target binary's mappings.
+- Whether required columns/indexes/constraints still exist.
+- Whether the data expected by that binary is complete.
+- Whether corresponding background jobs can still write.
+- Whether event/API/serialized contracts remain compatible.
 
-### 19.2. Nếu phát hiện mismatch sau cutover
+### 19.2. If Mismatches Are Found After Cutover
 
-Cần xác định **nguồn sự thật** theo từng giai đoạn:
+Identify the **source of truth** per stage:
 
-- Trước cutover, old là nguồn sự thật.
-- Sau cutover, new là nguồn sự thật.
-- Trong mixed-version, không được để cả hai cột tự do cập nhật theo hai hướng không có precedence.
+- Before cutover, old is the source of truth.
+- After cutover, new is the source of truth.
+- During mixed versions, never let both columns update freely in both directions without precedence.
 
-Một script “copy toàn bộ old → new” sau cutover có thể ghi đè những thay đổi hợp lệ chỉ có ở new. Ngược lại, “copy toàn bộ new → old” trước khi new được backfill đủ cũng có thể làm mất thông tin.
+A script doing "copy all old → new" after cutover can overwrite valid changes made only in new. Conversely, "copy all new → old" before new is fully backfilled can lose data.
 
-Vì vậy reconciliation phải có phase-aware rules, audit và concurrency control, không dùng một câu UPDATE vô điều kiện cho mọi tình huống.
+Therefore, reconciliation needs phase-aware rules, auditing, and concurrency control—never an unconditional `UPDATE` across all scenarios.
 
-### 19.3. Backup không đồng nghĩa rollback nhanh
+### 19.3. Backups Do Not Equal Fast Rollback
 
-Khôi phục toàn bộ database backup để lấy lại một cột có thể ảnh hưởng các giao dịch khác đã commit sau thời điểm backup. Nếu có yêu cầu rollback DDL, cần xem khả năng PITR, logical export, shadow column retention và phương án forward-fix. Đây là vấn đề của runbook vận hành, không chỉ migration annotation.
+Restoring an entire database backup to recover a single column can affect unrelated transactions committed after the backup. If DDL rollback is required, evaluate PITR capabilities, logical exports, shadow column retention, and forward-fix plans. This is an operational runbook problem, not just a migration annotation.
 
-## 20. Trường hợp không phù hợp với expand–contract đơn giản
+## 20. Cases Unsuited to Simple Expand–Contract
 
-Có những thay đổi khó áp dụng đúng công thức một-cột-cũ/hai-cột-new:
+Some changes are hard to fit into a simple one-old-column/one-new-column recipe:
 
-- Đổi primary key của bảng rất lớn có hàng chục FK.
-- Chia một bảng thành nhiều bảng/shards với backfill và dual routing.
-- Chuyển encoding hoặc timezone làm mất thông tin.
-- Đổi dữ liệu không có inverse transformation.
-- Đổi unique/business constraints có conflicting records.
-- Multi-database cutover với replication lag đáng kể.
-- Chuyển association một-nhiều thành nhiều-nhiều hoặc ngược lại.
-- Thay schema đồng thời với semantic API change không backward compatible.
+- Changing the primary key of a huge table with dozens of FKs.
+- Splitting one table into multiple tables/shards with backfills and dual routing.
+- Lossy encoding or timezone conversions.
+- Irreversible data transformations.
+- Unique/business constraint changes with conflicting records.
+- Multi-database cutovers with noticeable replication lag.
+- Converting one-to-many associations to many-to-many or vice versa.
+- Schema changes paired with backward-incompatible semantic API changes.
 
-Vẫn có thể áp nguyên tắc **additive first, dual-path, backfill, verify, remove old last**, nhưng cần thiết kế nhiều bước hơn: shadow table, change data capture, outbox, dual reads, feature gate, traffic shifting, data reconciliation và chiến lược rollback cụ thể.
+The core principle—**additive first, dual-path, backfill, verify, remove old last**—still applies, yet requires more elaborate machinery: shadow tables, change data capture, outboxes, dual reads, feature gates, traffic shifting, data reconciliation, and tailored rollback strategies.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Rename/drop column trước khi retire old app | Node cũ query lỗi | Expand bằng cột mới, contract sau |
-| Deploy new mapping trước DB expand | Node mới không tìm thấy cột | Chạy additive migration trước |
-| Thêm new column NOT NULL ngay | Old-only inserts fail, historical rows thiếu dữ liệu | Thêm nullable, backfill, enforce sau |
-| Tưởng dual-write V1 bao phủ V0 | V0 vẫn ghi old-only | Giữ old-primary tới khi retire V0 và reconcile |
-| Chỉ backfill một lần khi V0 còn sống | New cột có thể stale | Reconciliation sau khi writers cũ ngừng |
-| Getter new-first khi V0 ghi old-only | Mất cập nhật trong đường đọc | Delay new-primary hoặc đồng bộ DB hai chiều có kiểm soát |
-| Dừng dual-write trong khi còn rollback old-primary | Old column stale | Giữ dual-write hoặc chuẩn bị reverse sync |
-| Drop old NOT NULL quá muộn | V3 new-only INSERT fail | Nới constraint trước V3 |
-| Enforce new NOT NULL quá sớm | V0 INSERT fail | Chỉ sau khi tất cả writers đều ghi new |
-| Nghĩ clear EntityManager làm L2 hết stale | L2 vẫn chứa cache state cũ | Evict/sync L2 nếu external SQL |
-| Dựa vào @PreUpdate cho mọi write | HQL bulk/JDBC bypass callback | Kiểm kê và chuyển toàn bộ write paths |
-| Dùng @Column(updatable=false) mà mong dual-write | Hibernate không cập nhật field | Chọn writable mapping hoặc trigger |
-| @Version không tính backfill outside ORM | Cache/concurrency bất thường | Thiết kế version strategy và transaction |
-| Không kiểm tra old consumers trong BI/ETL | Contract phá báo cáo/job | Inventory all readers/writers |
-| Lạm dụng hbm2ddl.auto=update ở production | Không kiểm soát data migration/ordering | Flyway/Liquibase và staged releases |
-| Chỉ kiểm tra new IS NOT NULL | Non-null vẫn có thể stale | Drift check và writer control |
-| Chỉ thêm index sau khi switch reads | Query mới chậm | Chuẩn bị index và đo trước |
-| Rollback binary sau DROP column | Mã cũ fail | Contract là điểm đóng rollback window |
+| Rename/drop column before retiring old app | Old nodes fail queries | Expand with new column, contract later |
+| Deploy new mapping before DB expand | New nodes cannot find column | Run additive migration first |
+| Add new `NOT NULL` column immediately | Old-only inserts fail; historical rows lack values | Add nullable, backfill, enforce later |
+| Assume V1 dual-write covers V0 | V0 still writes old-only | Keep old-primary until V0 retired and reconciled |
+| Backfill once while V0 still alive | New column goes stale | Reconcile after old writers stop |
+| New-first getter while V0 writes old-only | Read path misses updates | Delay new-primary or add controlled DB sync |
+| Stop dual-write while old-primary rollback still possible | Old column goes stale | Keep dual-write or prepare reverse sync |
+| Drop old `NOT NULL` too late | V3 new-only `INSERT` fails | Relax constraint before V3 |
+| Enforce new `NOT NULL` too early | V0 `INSERT` fails | Only after all writers populate new |
+| Assume clearing `EntityManager` fixes stale L2 | L2 still holds stale cached state | Evict/sync L2 after external SQL |
+| Rely on `@PreUpdate` for all writes | HQL bulk/JDBC bypass callbacks | Inventory and update all write paths |
+| Use `@Column(updatable=false)` expecting dual-write | Hibernate does not update the field | Use writable mapping or triggers |
+| Ignore `@Version` during out-of-ORM backfills | Cache/concurrency anomalies | Design version strategy and transactions |
+| Ignore old consumers in BI/ETL | Contract breaks reports/jobs | Inventory all readers/writers |
+| Misuse `hbm2ddl.auto=update` in production | Uncontrolled data migration/ordering | Flyway/Liquibase and staged releases |
+| Check only `new IS NOT NULL` | Non-null can still be stale | Drift checks and writer control |
+| Add indexes only after switching reads | New queries run slow | Prepare indexes and measure beforehand |
+| Binary rollback after `DROP` column | Old code fails | Contract closes the rollback window |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Rename an toàn.** Tạo bảng Customer ban đầu có `display_name NOT NULL`, viết migration thêm `preferred_name NULL`. Giải thích vì sao rename trực tiếp không phù hợp rolling deployment.
+**Exercise 1 — Safe rename.** Create an initial `Customer` table with `display_name NOT NULL` and write a migration adding `preferred_name NULL`. Explain why direct rename is unsuitable for rolling deployments.
 
-**Bài 2 — Mapping chuyển tiếp.** Viết entity có hai field mapped vào hai cột, phương thức dual-write và getter old-primary.
+**Exercise 2 — Transitional mapping.** Write an entity with two fields mapped to two columns, a dual-write method, and an old-primary getter.
 
-**Bài 3 — Mixed versions.** Mô phỏng V0 update old-only sau khi V1 đã dual-write. Quan sát mismatch rồi đưa ra điều kiện cho phép bật new-primary.
+**Exercise 3 — Mixed versions.** Simulate V0 performing an old-only update after V1 dual-wrote. Observe the mismatch and state the preconditions for enabling new-primary.
 
-**Bài 4 — Backfill batch.** Viết SQL cập nhật theo dải ID với điều kiện chỉ cập nhật row chưa điền, thử chạy lại nhiều lần.
+**Exercise 4 — Batched backfill.** Write SQL updating by ID range conditioned on populating only unfilled rows, and test running it multiple times.
 
-**Bài 5 — Drift.** Trên PostgreSQL dùng `IS DISTINCT FROM` để đếm rows có old/new lệch, sau đó viết expression tương đương cho một database khác.
+**Exercise 5 — Drift.** In PostgreSQL, use `IS DISTINCT FROM` to count rows where old/new diverge, then write an equivalent expression for another database.
 
-**Bài 6 — Read fallback.** Tạo rows ở ba trạng thái: old-only, old/new bằng nhau, old/new lệch. Kiểm tra getter ở từng phase; giải thích vì sao read fallback không giải quyết mismatch non-null.
+**Exercise 6 — Read fallback.** Create rows in three states: old-only, equal old/new, divergent old/new. Test the getter across phases; explain why read fallback does not resolve non-null mismatches.
 
-**Bài 7 — Cột old NOT NULL.** Deploy V3 new-only vào schema vẫn giữ old NOT NULL. Quan sát lỗi INSERT và đề xuất migration nới constraint hợp lệ.
+**Exercise 7 — Old column `NOT NULL`.** Deploy V3 new-only against a schema keeping old `NOT NULL`. Observe the `INSERT` failure and propose a valid constraint-relaxation migration.
 
-**Bài 8 — New NOT NULL.** Thêm constraint sau khi tất cả writers mới đã được triển khai. Mô phỏng V0 còn sống để thấy nguy cơ.
+**Exercise 8 — New `NOT NULL`.** Add the constraint once all new writers are deployed. Simulate a lingering V0 node to see the hazard.
 
-**Bài 9 — HQL bulk.** Viết bulk update chỉ sửa old field, rồi sửa thành update cả old/new; kiểm tra dữ liệu và persistence context.
+**Exercise 9 — HQL bulk.** Write a bulk update modifying only the old field, then update it to set both old/new; inspect database state and persistence context.
 
-**Bài 10 — Native SQL.** Viết migration backfill bằng SQL trực tiếp, bật L2 cache cho Customer rồi xác minh vấn đề stale, lập kế hoạch eviction sau commit.
+**Exercise 10 — Native SQL.** Write a direct SQL backfill migration, enable L2 cache on `Customer`, reproduce stale reads, and plan post-commit eviction.
 
-**Bài 11 — API contract.** Giữ JSON field `displayName` trong khi DB đổi cột; chứng minh client API không phải thay ngay.
+**Exercise 11 — API contract.** Keep JSON field `displayName` while changing DB columns; demonstrate clients do not need immediate changes.
 
-**Bài 12 — Foreign key.** Chuyển `order_lines.order_code` sang `order_lines.order_id` qua add column, backfill join, foreign key, dual-write và contract.
+**Exercise 12 — Foreign key.** Migrate `order_lines.order_code` to `order_lines.order_id` via add column, join backfill, foreign key, dual-write, and contract.
 
-**Bài 13 — Type migration.** Chuyển `total_text` sang `total_amount DECIMAL(18,2)`, ghi rõ quy tắc parse và trường hợp không thể đổi lại đúng 100%.
+**Exercise 13 — Type migration.** Convert `total_text` to `total_amount DECIMAL(18,2)`, specifying parsing rules and cases that cannot reverse 100% faithfully.
 
-**Bài 14 — Rollback.** Lập bảng chỉ rõ rollback từ V2 về V1, V3 về V2 và từ S2 về S1 khác nhau thế nào.
+**Exercise 14 — Rollback.** Build a table showing how rolling back V2 → V1, V3 → V2, and S2 → S1 differ.
 
-**Bài 15 — Runbook.** Viết checklist phê duyệt trước DROP cột: writers, readers, drift, constraints, SQL logs, backups, rollback windows và on-call.
+**Exercise 15 — Runbook.** Write a pre-`DROP`-column approval checklist: writers, readers, drift, constraints, SQL logs, backups, rollback windows, and on-call readiness.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Expand–contract giải quyết vấn đề gì?**
+**1. What problem does expand–contract solve?**
 
-Cho phép đổi schema và mapping qua nhiều release trong khi old/new application versions có thể tồn tại đồng thời, tránh một bước phá vỡ tương thích.
+Allows evolving schemas and mappings across multiple releases while old and new application versions coexist, avoiding single-step compatibility breaks.
 
-**2. Vì sao bước expand thường thêm nullable column?**
+**2. Why does the expand step usually add a nullable column?**
 
-Để old rows và old writers không bị buộc cung cấp dữ liệu mới ngay lập tức.
+So existing rows and older writers are not forced to supply new data immediately.
 
-**3. Có nên đổi `@Column(name=...)` trong cùng deploy với RENAME COLUMN?**
+**3. Should `@Column(name=...)` be changed in the same deploy as `RENAME COLUMN`?**
 
-Không nên khi rolling deployment/mixed versions có thể xảy ra; cần thêm schema compatible trước rồi chuyển mapping theo giai đoạn.
+No when rolling deployments/mixed versions can occur; expand compatibly first, then transition mappings in stages.
 
-**4. Dual-write là gì?**
+**4. What is dual-write?**
 
-Cùng một thay đổi nghiệp vụ được ghi vào cả old và new storage trong cùng transaction hoặc theo cơ chế đồng bộ được thiết kế rõ.
+Writing the same business change to both old and new storage within the same transaction or a clearly designed synchronization mechanism.
 
-**5. Vì sao dual-write của V1 chưa đủ khi V0 vẫn chạy?**
+**5. Why is V1 dual-write insufficient while V0 still runs?**
 
-V0 vẫn có thể ghi old-only, làm new value stale sau lần ghi của V0.
+V0 can still perform old-only writes, making the new value stale after V0 writes.
 
-**6. Read fallback new-first có an toàn khi V0 còn ghi old-only không?**
+**6. Is new-first read fallback safe while V0 still writes old-only?**
 
-Không mặc định. Phải có đồng bộ đầy đủ hoặc delay cutover.
+Not by default. Full synchronization or delayed cutover is required.
 
-**7. Backfill dùng `WHERE new IS NULL` có đủ để bảo đảm không lệch không?**
+**7. Is backfilling with `WHERE new IS NULL` enough to guarantee zero drift?**
 
-Không, vì new có thể non-null nhưng stale sau old-only writes.
+No, because `new` can be non-null yet stale after old-only writes.
 
-**8. Khi nào áp `NOT NULL` trên cột mới?**
+**8. When should `NOT NULL` be applied to the new column?**
 
-Sau khi dữ liệu đã đủ và tất cả writers còn sống có thể cung cấp giá trị mới.
+After data is complete and all active writers populate the new value.
 
-**9. Vì sao V3 new-only có thể fail INSERT dù cột mới tồn tại?**
+**9. Why can V3 new-only fail `INSERT` even when the new column exists?**
 
-Vì cột cũ còn `NOT NULL` không default, trong khi V3 không ghi nó.
+Because the old column remains `NOT NULL` without a default while V3 omits writing it.
 
-**10. Hibernate `hbm2ddl.auto=validate` có thay thế data reconciliation không?**
+**10. Does Hibernate `hbm2ddl.auto=validate` replace data reconciliation?**
 
-Không. Nó kiểm tra một số khía cạnh schema mapping, không chứng minh dữ liệu old/new đồng bộ.
+No. It checks certain schema mapping aspects, not whether old/new data are synchronized.
 
-**11. Bulk HQL UPDATE có gọi entity setter dual-write không?**
+**11. Does a bulk HQL `UPDATE` invoke the entity's dual-write setter?**
 
-Không. Nó bypass per-entity lifecycle và setter; bulk query phải tự xử lý đúng fields.
+No. It bypasses per-entity lifecycle and setters; bulk queries must explicitly update the right fields.
 
-**12. Giữ cột cũ có luôn bảo đảm rollback không?**
+**12. Does keeping the old column always guarantee rollback?**
 
-Không. Cột cũ có thể stale nếu ứng dụng mới đã ngừng ghi nó.
+No. The old column can go stale once the new application stops writing it.
 
-**13. Vì sao migration tạo index cần xem database dialect?**
+**13. Why must index-creating migrations account for database dialects?**
 
-Online/concurrent index behavior, lock và transaction support khác nhau theo database/version.
+Online/concurrent index behavior, locking, and transaction support differ by database/version.
 
-**14. Khi nào mới nên DROP old column?**
+**14. When should the old column finally be `DROP`ped?**
 
-Khi không còn consumer cũ, đã hết rollback requirement, dữ liệu/schema mới đầy đủ và đã có kế hoạch recovery.
+When no old consumers remain, rollback windows have expired, new data/schema are complete, and a recovery plan is ready.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Expand–contract** không phải một câu lệnh ALTER TABLE mà là **chiến lược phối hợp schema, mappings, dữ liệu, ứng dụng và deployment qua nhiều phiên bản**.
-- **Expand first:** thêm cột/bảng/index mới tương thích với old code; không DROP/RENAME phá old clients trong giai đoạn mixed versions.
-- **Migrate:** dùng dual-write, read fallback theo phase, backfill theo batch và reconciliation; không chỉ chạy một script UPDATE rồi coi như xong.
-- **Switch safely:** chỉ đọc new-primary khi old-only writers đã được rút hoặc có đồng bộ chính xác; giữ old storage mới nhất nếu còn cần rollback.
-- **Contract last:** loại mapping cũ, nới old constraints và enforce new constraints đúng thứ tự, rồi cuối cùng mới DROP old column sau khi mọi consumer đã đổi.
-- Hibernate **dirty checking** có thể ghi hai mapped fields cùng transaction, nhưng HQL bulk, native SQL, JDBC, callbacks, L2 cache và nhiều node phải được xử lý riêng.
-- Flyway/Liquibase giúp quản lý migration nhưng không tự giải quyết zero-downtime data semantics; `hbm2ddl.auto=update` không thay thế release choreography.
-- Rollback code, rollback dữ liệu và rollback schema là ba việc khác nhau. Sau contract, rollback về binary cũ có thể không còn khả thi.
-- Kiểm chứng bằng **version inventory, drift metrics, read-fallback counts, query performance, constraints và integration tests**, không chỉ health-check của ứng dụng.
+- **Expand–contract** is not a single `ALTER TABLE` command; it is **a multi-release strategy coordinating schemas, mappings, data, applications, and deployments**.
+- **Expand first:** add new columns/tables/indexes compatible with old code; never `DROP`/`RENAME` in a way that breaks old clients during mixed-version phases.
+- **Migrate:** use dual-write, phase-appropriate read fallback, batched backfills, and reconciliation; never run one `UPDATE` script and call it done.
+- **Switch safely:** read new-primary only once old-only writers are retired or accurately synced; keep old storage fresh while rollback may still be needed.
+- **Contract last:** remove old mappings, relax old constraints, and enforce new constraints in order, finally dropping the old column only after all consumers have moved.
+- Hibernate **dirty checking** can write two mapped fields in one transaction, yet HQL bulk updates, native SQL, JDBC, callbacks, L2 caches, and multi-node setups require explicit handling.
+- Flyway/Liquibase help manage migrations, but do not automatically provide zero-downtime data semantics; `hbm2ddl.auto=update` cannot replace release choreography.
+- Code rollback, data rollback, and schema rollback are three separate things. Post-contract, rolling back to older binaries may no longer be possible.
+- Verify using **version inventories, drift metrics, read-fallback counts, query performance, constraints, and integration tests**, not just application health checks.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM User Guide — Schema generation and migration](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#schema-generation)
 - [Hibernate ORM User Guide — Entity mappings](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#entity)
@@ -1491,4 +1483,3 @@ Khi không còn consumer cũ, đã hết rollback requirement, dữ liệu/schem
 - [Liquibase documentation](https://docs.liquibase.com/)
 - [PostgreSQL documentation — ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html)
 - [PostgreSQL documentation — CREATE INDEX](https://www.postgresql.org/docs/current/sql-createindex.html)
-

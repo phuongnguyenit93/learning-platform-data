@@ -1,21 +1,21 @@
-# Ngăn truy cập chức năng quản trị qua endpoint thiếu kiểm soát
+# Preventing Administrative Function Access via Uncontrolled Endpoints
 
-Một API có thể xác thực người gọi đúng cách mà vẫn để người dùng thông thường thực hiện thao tác chỉ dành cho quản trị viên. Nguyên nhân phổ biến là một endpoint mới, endpoint cũ hoặc đường dẫn thay thế được thêm vào mà thiếu bước **phân quyền theo chức năng**. Đây là dạng *Broken Function Level Authorization* (BFLA): hệ thống biết ai đang gửi yêu cầu, nhưng không kiểm tra người đó có quyền thực hiện hành động được yêu cầu hay không.
+An API can properly authenticate callers and still let ordinary users perform operations intended only for administrators. A common cause is a new endpoint, legacy endpoint, or alternate path added without a **function-level authorization** step. This is *Broken Function Level Authorization* (BFLA): the system knows who is sending the request, but fails to check whether that caller has permission to execute the requested action.
 
-Trong mô-đun **INTEGRATION_API_REST**, ta thiết kế API quanh resource, URI, phương thức HTTP và hợp đồng dữ liệu. Với những thao tác có đặc quyền như khóa tài khoản, duyệt hoàn tiền, tái tạo báo cáo, thay đổi cấu hình hoặc xuất dữ liệu nhạy cảm, hợp đồng API phải bao gồm cả **ai được phép gọi**. Đặt đường dẫn dưới `/admin`, ẩn nút trên giao diện hoặc yêu cầu người gọi đăng nhập đều chưa phải là một chính sách phân quyền đầy đủ.
+In the **INTEGRATION_API_REST** module, we design APIs around resources, URIs, HTTP methods, and data contracts. For privileged operations such as suspending accounts, approving refunds, rebuilding reports, changing configurations, or exporting sensitive data, the API contract must also include **who is allowed to call them**. Placing paths under `/admin`, hiding buttons in the UI, or requiring the caller to be logged in does not constitute a complete authorization policy.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện BFLA và phân biệt nó với lỗi truy cập trái phép vào đối tượng dữ liệu (BOLA/IDOR).
-2. Lập bảng quyền cho các chức năng quản trị, bao gồm cả endpoint ít được chú ý như import, export, retry, bulk action và API nội bộ.
-3. Kết hợp kiểm soát ở HTTP filter với kiểm soát tại service bằng Spring Security, đồng thời giới hạn dữ liệu theo tenant khi cần.
-4. Thiết kế phản hồi HTTP, log và bài kiểm thử chứng minh một yêu cầu bị từ chối **trước khi** tạo ra tác dụng phụ.
+1. Identify BFLA and distinguish it from unauthorized data object access (BOLA/IDOR).
+2. Build a permission table for administrative functions, including easily overlooked endpoints such as import, export, retry, bulk actions, and internal APIs.
+3. Combine HTTP filter checks with service-level checks using Spring Security, while scoping data by tenant when required.
+4. Design HTTP responses, logs, and tests that prove a request is denied **before** producing side effects.
 
-## 2. Lỗ hổng phát sinh như thế nào?
+## 2. How Does the Vulnerability Arise?
 
-Giả sử một hệ thống có hai endpoint tái tạo báo cáo:
+Suppose a system has two endpoints for rebuilding reports:
 
 ~~~http
 POST /api/v1/admin/reports/6c84.../rebuild HTTP/1.1
@@ -25,9 +25,9 @@ POST /api/v1/reports/6c84.../rebuild HTTP/1.1
 Authorization: Bearer <ordinary-user-token>
 ~~~
 
-Endpoint thứ nhất được cấu hình chỉ cho nhóm vận hành. Endpoint thứ hai ra đời khi ứng dụng di động cần gọi tác vụ tương tự; lập trình viên thêm `@PostMapping` nhưng chỉ dựa vào quy tắc “mọi URL còn lại phải đăng nhập”. Người dùng thường có thể gọi endpoint thứ hai và kích hoạt cùng thao tác đặc quyền. Trường hợp này là BFLA dù hệ thống xác thực token thành công.
+The first endpoint is configured only for operations staff. The second endpoint was introduced when a mobile app needed to trigger a similar task; a developer added `@PostMapping` relying only on the rule "all remaining URLs require authentication." Ordinary users can call the second endpoint and trigger the same privileged operation. This is BFLA even though token authentication succeeds.
 
-Một biến thể khác là chức năng vốn nằm trên URL có vẻ vô hại:
+Another variant occurs when the function sits on a benign-looking URL:
 
 ~~~http
 POST /api/v1/reports/6c84.../rebuild
@@ -37,70 +37,70 @@ POST /api/v1/refunds/293/approve
 GET /api/v1/users/export
 ~~~
 
-Từ khóa “admin” không xuất hiện trong URL, nhưng chức năng lại có quyền cao. Vì vậy, **quyền gắn với hành động nghiệp vụ**, không chỉ với cấu trúc đường dẫn.
+The keyword "admin" does not appear in the URL, yet the function carries high privilege. Therefore, **permissions bind to business actions**, not merely path structure.
 
-| Tình huống | Câu hỏi phải kiểm tra | Loại rủi ro |
+| Scenario | Question to check | Risk type |
 | --- | --- | --- |
-| Người dùng thường gọi API khóa tài khoản | Người gọi có quyền `users.suspend` không? | BFLA (vượt quyền theo chức năng) |
-| Nhân viên vận hành đọc báo cáo của tenant khác | Người gọi có quyền với **đúng đối tượng/tenant** này không? | BOLA, có thể cùng tồn tại với BFLA |
-| Đã đăng nhập nhưng gọi API duyệt hoàn tiền | Quyền đọc hoàn tiền có bao gồm quyền duyệt không? | BFLA |
-| API `/internal/jobs/retry` công khai do cấu hình gateway | Ai được phép gọi chức năng nội bộ, bất kể nguồn mạng? | BFLA và sai cấu hình hạ tầng |
-| UI ẩn nút “Xóa toàn bộ”, request thủ công vẫn thực hiện được | Backend đã kiểm tra quyền độc lập với UI chưa? | BFLA |
+| Ordinary user calls account suspension API | Does the caller have `users.suspend` permission? | BFLA (function-level privilege escalation) |
+| Ops staff reads a report from another tenant | Does the caller have permission for **this specific object/tenant**? | BOLA, potentially coexisting with BFLA |
+| Logged-in user calls refund approval API | Does read permission for refunds imply approval permission? | BFLA |
+| `/internal/jobs/retry` exposed publicly due to gateway config | Who is allowed to invoke internal functions, regardless of network origin? | BFLA and infrastructure misconfiguration |
+| UI hides "Delete all" button, manual request still works | Does the backend enforce permissions independently of the UI? | BFLA |
 
-**Xác thực** trả lời “người gọi là ai?”. **Phân quyền theo chức năng** trả lời “người đó có được phép thực hiện thao tác này?”. **Phân quyền theo đối tượng** trả lời tiếp “người đó có được phép thao tác trên bản ghi/tenant này?”. Một API quản trị an toàn thường cần cả ba câu hỏi.
+**Authentication** answers "who is the caller?". **Function-level authorization** answers "is this caller allowed to perform this action?". **Object-level authorization** then answers "is this caller allowed to act on this record/tenant?". A secure administrative API usually needs all three questions.
 
-## 3. Xây chính sách trước khi viết controller
+## 3. Building the Policy Before Writing Controllers
 
-Hãy liệt kê các endpoint theo **hành động** và định nghĩa quyền tối thiểu cho từng hành động. Ví dụ:
+List endpoints by **action** and define the minimum permission for each action. For example:
 
-| Endpoint và phương thức | Ý nghĩa | Quyền bắt buộc | Ràng buộc bổ sung |
+| Endpoint and method | Meaning | Required permission | Additional constraints |
 | --- | --- | --- | --- |
-| `GET /api/v1/reports/{id}` | Đọc báo cáo | `reports.read` | Chỉ trong tenant được cấp |
-| `POST /api/v1/reports/{id}/rebuild` | Tạo yêu cầu tái tạo báo cáo | `reports.rebuild` | Chỉ báo cáo thuộc tenant hợp lệ |
-| `POST /api/v1/refunds/{id}/approve` | Duyệt hoàn tiền | `refunds.approve` | Giới hạn khoản tiền, tách người tạo và người duyệt nếu yêu cầu |
-| `GET /api/v1/users/export` | Xuất dữ liệu người dùng | `users.export` | Phạm vi dữ liệu và mục đích sử dụng |
-| `POST /api/v1/jobs/{id}/retry` | Chạy lại job nội bộ | `ops.jobs.retry` | Đúng môi trường, đúng loại job |
-| `GET /actuator/health` | Kiểm tra liveness/health | Theo chính sách health công khai | Không rò thông tin nhạy cảm |
+| `GET /api/v1/reports/{id}` | Read report | `reports.read` | Within granted tenant only |
+| `POST /api/v1/reports/{id}/rebuild` | Request report rebuild | `reports.rebuild` | Report belongs to valid tenant only |
+| `POST /api/v1/refunds/{id}/approve` | Approve refund | `refunds.approve` | Amount limit, separation between creator and approver if required |
+| `GET /api/v1/users/export` | Export user data | `users.export` | Data scope and intended purpose |
+| `POST /api/v1/jobs/{id}/retry` | Retry internal job | `ops.jobs.retry` | Right environment, right job type |
+| `GET /actuator/health` | Check liveness/health | Per public health policy | Do not leak sensitive info |
 
-Trong bảng, tên quyền là một **hợp đồng do hệ thống định nghĩa**. Nếu API dùng OAuth 2.0 access token với scope, chúng có thể được biểu diễn bằng authority `SCOPE_reports.rebuild` trong Spring Security. Tổ chức khác có thể dùng RBAC hoặc ABAC với tập quyền khác, nhưng quy tắc cốt lõi không đổi: quyền đọc, sửa, phê duyệt và quản trị phải được tách riêng khi mức rủi ro khác nhau.
+In this table, permission names represent a **system-defined contract**. If the API uses OAuth 2.0 access tokens with scopes, they can be represented as the `SCOPE_reports.rebuild` authority in Spring Security. Other organizations may use RBAC or ABAC with different permission sets, but the core rule stays the same: read, modify, approval, and administrative permissions must be separated when risk levels differ.
 
-Một số nguyên tắc thiết kế đáng áp dụng:
+Several design principles worth applying:
 
-- **Mặc định từ chối (deny by default):** route chưa có chính sách rõ ràng thì không tự động được phép truy cập.
-- **Quyền tối thiểu:** nhân viên được xem báo cáo không mặc nhiên có quyền tái tạo hoặc xuất báo cáo.
-- **Chính sách tập trung:** cùng một hành động nghiệp vụ có một điểm thực thi kiểm tra quyền, kể cả khi được gọi từ nhiều controller, phiên bản API hoặc cơ chế nội bộ.
-- **Phạm vi dữ liệu độc lập:** quyền `reports.rebuild` không cho phép tự động sửa báo cáo của mọi tenant.
-- **Đường đặc quyền được kiểm kê:** endpoint cũ, bulk action, import/export, callback, retry, admin console, actuator và công cụ vận hành phải nằm trong danh sách rà soát.
+- **Deny by default:** routes without an explicit policy are not automatically accessible.
+- **Least privilege:** staff who can view reports do not automatically get permission to rebuild or export them.
+- **Centralized policy:** the same business action has a single authorization enforcement point, even when invoked by multiple controllers, API versions, or internal mechanisms.
+- **Independent data scoping:** `reports.rebuild` permission does not automatically permit modifying reports across all tenants.
+- **Privileged surface inventory:** legacy endpoints, bulk actions, imports/exports, callbacks, retries, admin consoles, actuators, and operational tools must be included in reviews.
 
-Không nên dùng một nhãn `ADMIN` tổng quát cho mọi tác vụ khi đội hỗ trợ, đội tài chính và đội vận hành có quyền khác nhau. Nếu dùng role, hãy ánh xạ role sang permission và kiểm tra permission tại hành động. Chức danh trong tổ chức cũng không nhất thiết tương đương quyền trong một tenant.
+Avoid using a single blanket `ADMIN` label for all tasks when support, finance, and operations teams hold distinct privileges. If using roles, map roles to permissions and check permissions at the action level. Organizational job titles do not necessarily equate to permissions inside a tenant.
 
-## 4. Luồng thực thi cần chặn ở đâu?
+## 4. Where Should the Execution Flow Block?
 
-Một request quản trị thông thường đi qua các bước:
+A typical administrative request passes through these steps:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request: POST /reports/{id}/rebuild"] --> B["Xác thực token, issuer, audience, thời hạn"]
-    B --> C{"Route có quyền tương ứng?"}
-    C -- "Không" --> X["401 hoặc 403; không gọi nghiệp vụ"]
-    C -- "Có" --> D["Controller gọi application service"]
-    D --> E{"Service kiểm tra quyền chức năng?"}
-    E -- "Không" --> X
-    E -- "Có" --> F{"Bản ghi thuộc phạm vi tenant/đối tượng?"}
-    F -- "Không" --> Y["403 hoặc 404 theo chính sách"]
-    F -- "Có" --> G["Tạo job / thay đổi trạng thái"]
-    G --> H["202 Accepted và audit log"]
+    A["HTTP request: POST /reports/{id}/rebuild"] --> B["Verify token, issuer, audience, expiry"]
+    B --> C{"Does route have matching permission?"}
+    C -- "No" --> X["401 or 403; do not invoke business logic"]
+    C -- "Yes" --> D["Controller calls application service"]
+    D --> E{"Does service check function permission?"}
+    E -- "No" --> X
+    E -- "Yes" --> F{"Does record belong to tenant/object scope?"}
+    F -- "No" --> Y["403 or 404 per policy"]
+    F -- "Yes" --> G["Create job / mutate state"]
+    G --> H["202 Accepted and audit log"]
 ~~~
 
-Kiểm tra ở lớp HTTP giúp chặn sớm và giúp người vận hành nhìn thấy hợp đồng quyền của API. Kiểm tra ở service bảo vệ cùng chức năng khi có controller khác, endpoint legacy, phiên bản `v2` hoặc một caller nội bộ sử dụng lại service. Nếu quyền đối tượng phụ thuộc dữ liệu trong cơ sở dữ liệu, hãy kiểm tra trước thao tác ghi; truy vấn theo `id + tenantId` còn hạn chế rò rỉ bản ghi xuyên tenant.
+Checking at the HTTP layer blocks requests early and makes the API's permission contract visible to operators. Checking in the service protects the same function when another controller, legacy endpoint, `v2` version, or internal caller reuses the service. When object permissions depend on database state, check before writing; querying by `id + tenantId` also limits cross-tenant record leaks.
 
-Không dựa vào các điều kiện yếu như “đường dẫn có `/admin`”, “request đi từ VPN”, “header `X-Internal: true`”, “tham số `isAdmin=true`”, “người dùng không thấy nút” hoặc “đã đăng nhập”. Header và tham số do client gửi không phải bằng chứng cấp quyền. Chỉ những thuộc tính đã được xác thực và kiểm chứng từ cơ chế tin cậy mới được dùng làm căn cứ.
+Do not rely on weak conditions like "path contains `/admin`", "request comes from VPN", "header `X-Internal: true`", "parameter `isAdmin=true`", "user cannot see the button", or "already logged in". Client-sent headers and parameters are not proof of authorization. Only attributes verified and authenticated by a trusted mechanism may serve as evidence.
 
-## 5. Áp dụng với Java và Spring Security
+## 5. Applying with Java and Spring Security
 
-Ví dụ dưới đây dùng Spring Boot 3, Spring Security 6, REST API stateless nhận Bearer JWT do authorization server đáng tin cậy phát hành. Access token phải được kiểm tra chữ ký, issuer, thời hạn và **audience dành cho API này**. Cấu hình mặc định của một resource server không thay thế việc tự xác định hợp đồng audience/scope của ứng dụng.
+The example below uses Spring Boot 3, Spring Security 6, and a stateless REST API accepting Bearer JWTs issued by a trusted authorization server. Access tokens must be verified for signature, issuer, expiration, and **audience intended for this API**. Default resource server configuration does not replace explicitly defining the application's audience/scope contract.
 
-### 5.1. Chặn sớm ở tầng HTTP
+### 5.1. Blocking Early at the HTTP Layer
 
 ~~~java
 @Configuration
@@ -131,15 +131,15 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Đây là **bảng route tối giản cho ví dụ**, không phải cấu hình đầy đủ của một ứng dụng thực tế. Khi thêm API hợp lệ khác, đội phát triển phải thêm quy tắc tương ứng trước `anyRequest().denyAll()`. Quy tắc cụ thể nên đứng trước quy tắc bao quát và được kiểm thử khi thay đổi đường dẫn. `@EnableMethodSecurity` kích hoạt xử lý các annotation như `@PreAuthorize`.
+This is a **minimal route table for the example**, not a complete production configuration. When adding another valid API, developers must declare its rule before `anyRequest().denyAll()`. Specific rules should precede general rules and be tested whenever paths change. `@EnableMethodSecurity` activates processing of annotations like `@PreAuthorize`.
 
-Trong ví dụ, quyền được đọc từ **scope** đã xác thực, với ánh xạ mặc định từ scope sang authority có tiền tố `SCOPE_`. Nếu hệ thống dùng claim role/permission riêng, phải cấu hình `JwtAuthenticationConverter` phù hợp; không được giả định `ROLE_ADMIN`, `ADMIN` và `SCOPE_admin.access` là một. Kiểm soát issuer/audience có thể cấu hình ở `JwtDecoder` hoặc bộ validator tương ứng với authorization server.
+In the example, permissions are read from verified **scopes**, using the default mapping from scope to `SCOPE_`-prefixed authorities. If the system uses custom role/permission claims, configure an appropriate `JwtAuthenticationConverter`; never assume `ROLE_ADMIN`, `ADMIN`, and `SCOPE_admin.access` are identical. Issuer/audience checks can be configured on `JwtDecoder` or validators matching the authorization server.
 
-Lệnh vô hiệu hóa CSRF ở trên chỉ thích hợp cho API stateless dùng Bearer token trong header, **không dùng cookie trình duyệt để tự gửi thông tin xác thực**. Nếu phiên web dựa trên cookie/session, cần duy trì cơ chế chống CSRF cho những thao tác thay đổi trạng thái. Trường hợp triển khai nhiều `SecurityFilterChain`, phải kiểm tra thứ tự và `securityMatcher` để tránh một route rơi vào chain nới lỏng hơn dự kiến. Cổng Actuator cần cấu hình exposure và chính sách bảo vệ riêng; chỉ public health theo nhu cầu đã xác định.
+Disabling CSRF above is appropriate only for stateless APIs using Bearer tokens in headers, **not browser cookies sent automatically for authentication**. If web sessions rely on cookies/sessions, maintain CSRF protection for state-changing operations. When deploying multiple `SecurityFilterChain` beans, verify order and `securityMatcher` so no route falls into a looser chain unexpectedly. Actuator ports require dedicated exposure and security policies; only expose public health as explicitly needed.
 
-### 5.2. Đặt kiểm soát quyền ngay tại nghiệp vụ
+### 5.2. Placing Permission Controls Directly at Business Logic
 
-Controller chỉ nhận HTTP và chuyển yêu cầu. Service thực thi chức năng đặc quyền mới là nơi cần bảo vệ lâu dài:
+Controllers simply receive HTTP and forward requests. The service executing privileged operations is what needs long-term protection:
 
 ~~~java
 @RestController
@@ -175,28 +175,28 @@ public class RebuildService {
     @PreAuthorize("hasAuthority('SCOPE_reports.rebuild')")
     @Transactional
     public void requestRebuild(UUID reportId) {
-        // CurrentTenant lấy tenant từ danh tính/token đã được xác minh.
+        // CurrentTenant retrieves tenant from verified identity/token.
         String tenantId = currentTenant.requiredTenantId();
 
         Report report = reports.findByIdAndTenantId(reportId, tenantId)
             .orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND));
 
-        // Ghi job vào DB trong cùng transaction; worker xử lý sau.
+        // Save job in DB in the same transaction; worker processes later.
         jobs.save(new RebuildJob(report.getId(), tenantId));
     }
 }
 ~~~
 
-Các kiểu `ReportRepository`, `RebuildJobRepository`, `CurrentTenant` và entity trong đoạn mã là thành phần ứng dụng cần triển khai; ví dụ giả định `ReportRepository` cung cấp `findByIdAndTenantId(UUID, String)`. `CurrentTenant` phải lấy tenant từ principal hoặc claim đã được kiểm chứng, tuyệt đối không tin trực tiếp `tenantId` lấy từ request body/query string. Nếu token không có tenant hoặc tenant không hợp lệ, hãy từ chối yêu cầu.
+`ReportRepository`, `RebuildJobRepository`, `CurrentTenant`, and entities in the snippet are application components to be implemented; the example assumes `ReportRepository` provides `findByIdAndTenantId(UUID, String)`. `CurrentTenant` must obtain the tenant from a verified principal or claim, never trusting `tenantId` taken directly from request body/query string. If the token lacks a tenant or the tenant is invalid, reject the request.
 
-Ở đây, `202 Accepted` phản ánh việc **đã ghi nhận yêu cầu xử lý**, không có nghĩa báo cáo đã được tái tạo xong. Nếu phải gửi job sang broker ngoài cơ sở dữ liệu, dùng transactional outbox hoặc cơ chế bảo đảm bàn giao phù hợp, tránh tình trạng đã trả `202` nhưng job bị mất. Tác vụ chạy nền cũng cần được gắn với phạm vi tenant và quyền thao tác hợp lệ.
+Here, `202 Accepted` reflects **acknowledging the processing request**, not that the report has finished rebuilding. If jobs must be sent to a broker outside the database, use a transactional outbox or suitable delivery guarantee to avoid returning `202` while losing the job. Background tasks must also carry valid tenant scope and operational permissions.
 
-Điểm cần chú ý về Spring AOP: `@PreAuthorize` dựa trên proxy. Lời gọi từ phương thức này sang phương thức khác trên **cùng instance** (self-invocation), hoặc đối tượng tạo bằng `new` thay vì bean do Spring quản lý, có thể không đi qua lời kiểm tra của proxy. Vì vậy, gọi service bảo vệ qua bean Spring, kiểm thử đường gọi thật và tránh đặt kiểm tra duy nhất tại phương thức có thể bị gọi nội bộ mà không qua proxy. Đừng mặc định scheduler hay message consumer an toàn chỉ vì chúng không đi qua HTTP; hãy thiết kế service hoặc policy riêng cho principal của từng loại caller.
+A key note on Spring AOP: `@PreAuthorize` relies on proxies. Calls from one method to another on the **same instance** (self-invocation), or objects instantiated with `new` instead of Spring-managed beans, can bypass proxy checks. Therefore, invoke protected services via Spring beans, test real call paths, and avoid placing the sole check on a method susceptible to unproxied internal calls. Do not assume schedulers or message consumers are safe just because they bypass HTTP; design dedicated services or policies for each caller principal type.
 
-### 5.3. Endpoint thay thế phải dùng cùng kiểm soát
+### 5.3. Alternate Endpoints Must Use the Same Controls
 
-Giả sử có controller cũ:
+Suppose there is a legacy controller:
 
 ~~~java
 @RestController
@@ -216,21 +216,21 @@ class LegacyReportController {
 }
 ~~~
 
-Nếu `/api/v1/legacy/rebuild/{id}` chưa được cấp quyền tại lớp HTTP của ví dụ, `anyRequest().denyAll()` sẽ từ chối. Nếu dự án cho phép route legacy qua filter, `@PreAuthorize` ở `RebuildService` vẫn là lớp bảo vệ tiếp theo. Khi phát hiện một alias không còn cần dùng, nên ngừng công khai hoặc loại bỏ nó có kiểm soát; tránh duy trì hai chính sách quyền khác nhau cho cùng chức năng.
+If `/api/v1/legacy/rebuild/{id}` is not permitted at the HTTP layer in the example, `anyRequest().denyAll()` will reject it. If the project allows the legacy route through the filter, `@PreAuthorize` on `RebuildService` still acts as the next defense layer. When an alias is no longer needed, deprecate or remove it cleanly; avoid maintaining two diverging permission policies for the same function.
 
-## 6. Phản hồi HTTP và hợp đồng lỗi
+## 6. HTTP Responses and Error Contracts
 
-Client cần phân biệt thiếu xác thực, thiếu quyền và không tìm thấy tài nguyên. Việc trả cùng mã cho mọi trường hợp làm sai ngữ nghĩa và khiến kiểm thử khó chỉ ra điểm lỗi.
+Clients need to distinguish missing authentication, missing permissions, and missing resources. Returning the same code for every case breaks semantics and makes tests harder to diagnose.
 
-| Trường hợp | Phản hồi thường dùng | Giải thích |
+| Case | Common response | Explanation |
 | --- | --- | --- |
-| Không có token hoặc token không hợp lệ | `401 Unauthorized` | Resource server có thể gửi `WWW-Authenticate: Bearer` |
-| Token hợp lệ nhưng không có quyền `reports.rebuild` | `403 Forbidden` | Đăng nhập không đủ để thao tác |
-| Có quyền chức năng nhưng báo cáo không thuộc tenant cho phép | `404 Not Found` hoặc `403 Forbidden` | Chọn thống nhất theo chính sách che giấu sự tồn tại đối tượng |
-| Có quyền, đã ghi job thành công | `202 Accepted` | Xử lý bất đồng bộ; có thể trả `Location` tới job nếu hỗ trợ |
-| Gửi sai phương thức vào route tồn tại | `405 Method Not Allowed` nếu router cho phép bộc lộ | Không dùng lỗi này thay thế kiểm tra quyền |
+| Missing or invalid token | `401 Unauthorized` | Resource server may send `WWW-Authenticate: Bearer` |
+| Valid token but missing `reports.rebuild` permission | `403 Forbidden` | Authentication alone is insufficient to act |
+| Has function permission but report belongs to another tenant | `404 Not Found` or `403 Forbidden` | Choose consistently per object-existence hiding policy |
+| Authorized, job successfully recorded | `202 Accepted` | Asynchronous processing; may return `Location` to job if supported |
+| Wrong HTTP method on existing route | `405 Method Not Allowed` if router permits disclosing route | Do not use this error in place of authorization checks |
 
-Ví dụ yêu cầu từ người dùng không đủ quyền:
+Example request from an insufficiently privileged user:
 
 ~~~http
 POST /api/v1/reports/6c84f5b0-2dcc-49e1-9d6b-aa113b8c2d90/rebuild HTTP/1.1
@@ -244,53 +244,53 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/forbidden",
   "title": "Forbidden",
   "status": 403,
-  "detail": "Bạn không có quyền thực hiện thao tác này."
+  "detail": "You do not have permission to perform this operation."
 }
 ~~~
 
-Đây là ví dụ hai chiều request/response; `<token-with-reports.read-only>` chỉ là ký hiệu minh họa. Có thể dùng RFC 9457 Problem Details cho cấu trúc lỗi nhất quán. Không nên trả về stack trace, biểu thức policy nội bộ, thông tin về quyền của tài khoản khác hay bí mật hệ thống. Tùy cơ chế OAuth Bearer, response `403` cũng có thể mang `WWW-Authenticate` với `error="insufficient_scope"`; cân nhắc mức thông tin được phép công bố.
+This is a bidirectional request/response example; `<token-with-reports.read-only>` is illustrative notation. RFC 9457 Problem Details can provide a consistent error structure. Avoid returning stack traces, internal policy expressions, other accounts' permission details, or system secrets. Depending on the OAuth Bearer mechanism, `403` responses may also carry `WWW-Authenticate` with `error="insufficient_scope"`; weigh how much detail should be exposed.
 
-Khi backend từ chối, **không được thực hiện một phần tác dụng phụ rồi mới trả 403**. Kiểm tra quyền phải xảy ra trước việc ghi DB, gọi hệ thống ngoài, đưa message vào queue, thay đổi trạng thái tài khoản hoặc xuất file. Nếu thao tác có hiệu ứng nhiều bước, cần thêm quản lý transaction, idempotency, chính sách retry và kiểm soát quyền tương ứng.
+When the backend rejects a request, **it must not execute partial side effects before returning 403**. Permission checks must occur before DB writes, external service calls, queue publishing, account state transitions, or file exports. If an operation has multi-step effects, include transaction management, idempotency, retry policies, and corresponding authorization checks.
 
-## 7. Quy trình rà soát toàn bộ bề mặt quản trị
+## 7. Process for Reviewing the Entire Administrative Surface
 
-Lỗ hổng thường nằm ở tuyến truy cập ít được nhìn thấy. Một cuộc rà soát nên bắt đầu từ **chức năng có khả năng gây tác hại**, sau đó lần ngược tới tất cả cách gọi chức năng đó.
+Vulnerabilities often hide in less visible access paths. A review should start from **potentially harmful functions** and trace backward to every way those functions can be invoked.
 
-1. **Lập danh mục hành động nhạy cảm:** khóa/mở tài khoản, đổi quyền, thay cấu hình, phê duyệt, export, chạy lại job, xóa dữ liệu, reindex, deploy, debug, cache flush. Đừng chỉ tìm chuỗi `/admin`.
-2. **Tìm mọi điểm vào:** các `@RequestMapping`/`@PostMapping`/`@DeleteMapping`, API version cũ, alias, reverse proxy rewrite, callback, actuator, endpoint thử nghiệm, chức năng batch và entry point từ dịch vụ nội bộ.
-3. **Truy ngược tới service chung:** phương thức nào trực tiếp tạo tác dụng phụ? Các controller có cùng gọi một service đã được bảo vệ không? Có code path bypass qua self-invocation hoặc gọi repository thẳng không?
-4. **Gắn policy rõ ràng:** định nghĩa permission, đối tượng, tenant, điều kiện ngữ cảnh và người/nhóm được cấp. Với nghiệp vụ nhạy cảm, kiểm tra thêm nguyên tắc phân tách nhiệm vụ hoặc giới hạn mức tiền, thời gian, môi trường.
-5. **Đối chiếu cấu hình triển khai:** route qua gateway, load balancer, reverse proxy, management port và các filter chain. Không để lớp mạng trở thành kiểm soát quyền duy nhất.
-6. **Kiểm thử từ chối và tác dụng phụ:** người dùng chưa xác thực, người dùng thường, người được cấp đúng quyền, người dùng có quyền nhưng khác tenant; kiểm tra sau `403` không phát sinh job, dữ liệu hay sự kiện.
-7. **Theo dõi khi vận hành:** ghi audit event cho hành động đặc quyền và quyết định từ chối, giữ `requestId`, định danh actor, tenant, action, resource và kết quả. Không log raw JWT, mật khẩu hoặc dữ liệu nhạy cảm.
+1. **Inventory sensitive actions:** suspend/unsuspend accounts, change permissions, modify configs, approve actions, export data, retry jobs, delete data, reindex, deploy, debug, flush caches. Do not search only for `/admin`.
+2. **Locate all entry points:** `@RequestMapping`/`@PostMapping`/`@DeleteMapping`, older API versions, aliases, reverse proxy rewrites, callbacks, actuators, experimental endpoints, batch operations, and internal service entry points.
+3. **Trace back to shared services:** which methods directly cause side effects? Do all controllers invoke the same protected service? Are there bypasses via self-invocation or direct repository calls?
+4. **Attach explicit policies:** define permissions, objects, tenants, contextual conditions, and authorized users/groups. For high-risk operations, check separation of duties or limits on amounts, times, and environments.
+5. **Cross-check deployment configuration:** gateway routes, load balancers, reverse proxies, management ports, and filter chains. Never let the network layer be the sole authorization control.
+6. **Test denials and side effects:** unauthenticated user, ordinary user, properly authorized user, authorized user in wrong tenant; verify that after `403` no job, record, or event is created.
+7. **Monitor in operations:** emit audit events for privileged actions and denials, keeping `requestId`, actor identity, tenant, action, resource, and outcome. Do not log raw JWTs, passwords, or sensitive data.
 
-Với Spring MVC, có thể dùng `RequestMappingHandlerMapping` tại runtime để liệt kê các mapping thật, đối chiếu với bảng policy và cấu hình gateway. Tìm annotation tĩnh bằng công cụ tìm kiếm chỉ là bước khởi đầu: routing có thể sinh qua interface, cấu hình hoặc thư viện, nên kết quả runtime và kiểm thử HTTP mới chứng minh được route thực sự được bảo vệ.
+In Spring MVC, `RequestMappingHandlerMapping` can list actual runtime mappings to cross-check against the permission matrix and gateway config. Static annotation grep is only a starting point: routing can be generated via interfaces, config, or libraries, so runtime inspection and HTTP tests prove routes are truly protected.
 
-Một số ca dễ bỏ sót:
+Commonly missed cases:
 
-- `GET` có tác dụng phụ do thiết kế sai; crawler hoặc người dùng thường có thể kích hoạt thao tác đặc quyền. Hãy dùng phương thức HTTP phù hợp và phân quyền theo chức năng.
-- Các request `HEAD`, `OPTIONS`, CORS preflight, method override hoặc đường dẫn được chuẩn hóa/rewrite khác nhau giữa proxy và backend. Không xem việc preflight được phép là quyền gọi API thực tế.
-- Swagger/OpenAPI mô tả security scheme nhưng backend không enforce. Tài liệu giúp client hiểu hợp đồng, không thay thế policy chạy thật.
-- Endpoint có tên `internal`, chỉ gọi trong mạng công ty hoặc có mTLS: cần xét cả danh tính dịch vụ và quyền trên chức năng. mTLS chứng minh phía gọi ở tầng kết nối, chưa tự động chứng minh được mọi quyền nghiệp vụ.
-- Kiểm tra `hasRole('ADMIN')` tại controller nhưng có code path gọi thẳng vào service, hoặc role/authority mapping sai tiền tố khiến policy không tương đương trên các phiên bản.
-- Quyền bị thu hồi nhưng token còn hạn. Cần thời gian sống token hợp lý và cơ chế thu hồi/chặn khi yêu cầu nghiệp vụ cần hiệu lực tức thời.
+- `GET` with side effects due to poor design; crawlers or ordinary users can trigger privileged actions. Use proper HTTP methods and function-level authorization.
+- `HEAD`, `OPTIONS`, CORS preflight, method override, or path normalization/rewrites differing between proxy and backend. Never treat an allowed preflight as permission to call the actual API.
+- Swagger/OpenAPI declares security schemes that the backend fails to enforce. Documentation explains the contract to clients; it does not replace runtime policy enforcement.
+- Endpoints named `internal`, reachable only on corporate networks or with mTLS: evaluate both service identity and function permission. mTLS authenticates the peer at the transport layer, not all business permissions automatically.
+- Checking `hasRole('ADMIN')` in a controller while another code path calls the service directly, or prefix mismatches in role/authority mapping causing inconsistent policies across versions.
+- Revoked permissions while tokens remain valid. Use reasonable token lifetimes and revocation/blocking mechanisms when business rules require immediate effect.
 
-## 8. Kiểm thử bảo mật có thể lặp lại
+## 8. Repeatable Security Testing
 
-Kiểm thử phải xác nhận **trạng thái HTTP và việc không tạo ra tác dụng phụ**, đồng thời đi qua các endpoint thực tế. Với Spring, `spring-security-test` cung cấp `jwt()` và `@WithMockUser`; nên kết hợp kiểm thử HTTP với kiểm thử service để bắt cả lỗi filter và lỗi annotation.
+Tests must verify **both HTTP status and absence of side effects**, exercising real endpoints. In Spring, `spring-security-test` offers `jwt()` and `@WithMockUser`; combine HTTP tests with service tests to catch both filter and annotation bugs.
 
-Ma trận tối thiểu cho `POST /api/v1/reports/{id}/rebuild`:
+Minimum matrix for `POST /api/v1/reports/{id}/rebuild`:
 
-| Danh tính dùng để thử | Kỳ vọng | Bất biến sau request |
+| Test identity | Expected | Post-request invariant |
 | --- | --- | --- |
-| Không gửi token | `401` | Không có job mới |
-| Token có `reports.read` nhưng thiếu `reports.rebuild` | `403` | Không có job mới |
-| Token có `reports.rebuild`, báo cáo đúng tenant | `202` | Có đúng một job hợp lệ |
-| Token có `reports.rebuild`, báo cáo khác tenant | `404` theo policy ví dụ | Không có job mới |
-| Có quyền nhưng đi qua endpoint alias cũ chưa cho phép | `403` với rule `denyAll` | Không có job mới |
-| Token sai chữ ký, issuer, audience hoặc hết hạn | `401` | Không có job mới |
+| No token sent | `401` | No new job created |
+| Token with `reports.read` but lacking `reports.rebuild` | `403` | No new job created |
+| Token with `reports.rebuild`, report in matching tenant | `202` | Exactly one valid job created |
+| Token with `reports.rebuild`, report in another tenant | `404` per example policy | No new job created |
+| Authorized user calling unpermitted legacy alias endpoint | `403` via `denyAll` rule | No new job created |
+| Token with invalid signature, issuer, audience, or expired | `401` | No new job created |
 
-Ví dụ kiểm thử một người dùng chỉ có quyền đọc bị từ chối ngay tại HTTP filter:
+Example test verifying a read-only user is rejected at the HTTP filter:
 
 ~~~java
 @SpringBootTest
@@ -315,31 +315,31 @@ class ReportAuthorizationHttpIT {
 }
 ~~~
 
-Đoạn kiểm thử giả định có các static import tương ứng của MockMvc, Spring Security Test và AssertJ, cùng repository trong context. Đừng thay service bằng mock trong *mọi* bài kiểm thử quyền: khi đó có thể bỏ qua proxy `@PreAuthorize`, vô tình kiểm thử chỉ một lớp bảo vệ. Một bài kiểm thử bổ sung nên gọi bean `RebuildService` thật với principal thiếu `SCOPE_reports.rebuild` và xác nhận `AccessDeniedException`, kể cả nếu đường vào HTTP có thay đổi.
+The snippet assumes corresponding static imports for MockMvc, Spring Security Test, and AssertJ, plus repositories in context. Do not replace services with mocks in *every* authorization test: doing so can bypass the `@PreAuthorize` proxy and test only one defense layer. An additional test should call the real `RebuildService` bean with a principal lacking `SCOPE_reports.rebuild` and assert `AccessDeniedException`, protecting against future HTTP entry-point changes.
 
-Quan trọng: `jwt()` của Spring Security Test tạo authentication cho bài kiểm thử; nó **không xác minh chữ ký, issuer hoặc audience của token thật**. Để kiểm tra các điều kiện đó, phải có test riêng đi qua `JwtDecoder`/resource server bằng token hợp lệ và token bị sửa hoặc có claim không hợp lệ, hoặc integration test với authorization server thử nghiệm. Dữ liệu test cho trường hợp cross-tenant phải có ít nhất hai tenant và hai report để chứng minh rằng sự từ chối xuất phát từ chính sách đối tượng.
+Important: Spring Security Test's `jwt()` creates an authentication principal for testing; it **does not verify real token signatures, issuers, or audiences**. To test those checks, add dedicated tests going through `JwtDecoder`/resource server with valid, tampered, and invalid-claim tokens, or integration tests with a test authorization server. Cross-tenant test data must include at least two tenants and two reports to prove denial stems from object policy.
 
-Trong CI, nên bổ sung test để phát hiện **route quản trị mới chưa có policy** và test tất cả endpoint alias. Danh mục route từ `RequestMappingHandlerMapping`, mapping trên gateway và ma trận permission là ba nguồn cần đối chiếu khi review thay đổi.
+In CI, add tests that detect **new administrative routes missing a policy** and test every endpoint alias. Runtime route inventories from `RequestMappingHandlerMapping`, gateway mappings, and the permission matrix are three sources to reconcile when reviewing changes.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài tập 1 — Tìm lỗ hổng.** Một API dùng `.anyRequest().authenticated()`. Controller có `POST /api/v1/refunds/{id}/approve` gọi `refundService.approve(id)`; frontend chỉ hiển thị nút duyệt cho nhân viên tài chính. Hãy chỉ ra vì sao người dùng thường vẫn có thể duyệt hoàn tiền bằng cURL. Đề xuất quyền cụ thể, vị trí đặt kiểm tra ở filter và service, và hai trường hợp test âm tính.
+**Exercise 1 — Spot the vulnerability.** An API uses `.anyRequest().authenticated()`. A controller has `POST /api/v1/refunds/{id}/approve` calling `refundService.approve(id)`; the frontend shows the approve button only to finance staff. Explain why an ordinary user can still approve refunds using cURL. Propose a specific permission, where to place checks in filter and service, and two negative test cases.
 
-**Bài tập 2 — Bảo vệ đường vào thay thế.** Chức năng `rebuild` hiện có hai route `/api/v1/admin/reports/{id}/rebuild` và `/api/v1/reports/{id}/rebuild`, cùng một service. Thiết kế lại để người có `reports.read` không thể gọi cả hai; người có `reports.rebuild` chỉ thao tác trên báo cáo cùng tenant. Nêu rõ phản hồi cho ba trường hợp: thiếu token, thiếu permission và sai tenant. Kiểm chứng sau mỗi lần bị từ chối không sinh job.
+**Exercise 2 — Protecting alternate entry points.** The `rebuild` function currently has two routes, `/api/v1/admin/reports/{id}/rebuild` and `/api/v1/reports/{id}/rebuild`, backed by the same service. Redesign so a user with `reports.read` cannot invoke either route, and a user with `reports.rebuild` can only act on reports in the same tenant. Specify responses for three cases: missing token, missing permission, and wrong tenant. Verify no jobs are created after each denial.
 
-**Bài tập 3 — Rà soát một dự án Spring.** Dùng danh sách mapping tại runtime và cây call vào các service tạo tác dụng phụ để tìm ít nhất năm hành động đặc quyền. Lập bảng `HTTP method + path → action → permission → tenant/object condition → negative test`. Bổ sung test tự động cho route chưa được gán chính sách. Viết mô tả lỗ hổng ngắn, kèm request mẫu trước/sau sửa.
+**Exercise 3 — Auditing a Spring project.** Use runtime mapping lists and call trees into side-effecting services to find at least five privileged actions. Build a table `HTTP method + path → action → permission → tenant/object condition → negative test`. Add an automated test for routes without an assigned policy. Write a brief vulnerability description with before/after sample requests.
 
-### Tiêu chí hoàn thành
+### Acceptance Criteria
 
-Lời giải được xem là đạt khi (1) mọi endpoint thực hiện cùng hành động quản trị đều áp dụng một chính sách chức năng nhất quán; (2) dịch vụ nghiệp vụ không thể bị gọi bằng quyền người dùng thường qua một đường vào khác; (3) kiểm tra quyền đối tượng/tenant diễn ra trước tác dụng phụ; (4) `401`, `403`, `404`, `202` được dùng có chủ đích; và (5) kiểm thử chứng minh các thao tác bị từ chối không thay đổi dữ liệu hoặc tạo job.
+A solution passes when (1) every endpoint executing the same administrative action enforces a consistent functional policy; (2) the business service cannot be invoked by an ordinary user through an alternate path; (3) object/tenant authorization runs before side effects; (4) `401`, `403`, `404`, and `202` are used intentionally; and (5) tests prove denied operations neither mutate data nor enqueue jobs.
 
-## 10. Checklist khi review pull request
+## 10. Pull Request Review Checklist
 
-- Mọi route mới có phân loại quyền, được khai báo trong chính sách và được đưa vào tài liệu OpenAPI tương ứng.
-- Endpoint cũ, endpoint nội bộ và đường dẫn alias có kiểm soát tương đương với endpoint chính.
-- Phương thức nghiệp vụ nhạy cảm kiểm tra quyền trước khi ghi dữ liệu; self-invocation và các đường gọi không qua proxy đã được xem xét.
-- Quyền chức năng và phạm vi tenant/đối tượng được kiểm tra độc lập; tham số do client gửi không tự cấp quyền.
-- Có test cho `401`, `403`, cross-tenant, trường hợp thành công và sự bất biến khi từ chối.
-- Log/audit đủ truy vết nhưng không chứa token hoặc bí mật; cấu hình gateway, security chain và management endpoints phù hợp với policy.
+- Every new route has a permission classification, is declared in policy, and is reflected in OpenAPI documentation.
+- Legacy endpoints, internal endpoints, and alias paths have controls equivalent to primary endpoints.
+- Sensitive business methods check permissions before writing data; self-invocation and non-proxied call paths have been examined.
+- Function permissions and tenant/object scopes are verified independently; client-supplied parameters never grant permissions.
+- Tests cover `401`, `403`, cross-tenant access, happy paths, and side-effect invariants on denial.
+- Logs/audits provide traceability without containing tokens or secrets; gateway, security chain, and management endpoint configs match policy.
 
-**Điểm cốt lõi:** một chức năng quản trị phải được bảo vệ tại **mọi cách gọi đến nó**. Endpoint thiếu bước kiểm soát quyền có thể trở thành đường vượt quyền dù cơ chế đăng nhập, giao diện và những endpoint quản trị khác đã được cấu hình đúng.
+**Core takeaway:** an administrative function must be protected across **every path that invokes it**. A single endpoint missing authorization checks can become a privilege escalation path even when login, UI, and other admin endpoints are configured properly.

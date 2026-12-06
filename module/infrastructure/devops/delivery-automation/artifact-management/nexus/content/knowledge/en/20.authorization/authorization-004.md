@@ -1,68 +1,68 @@
-# Giới hạn quyền theo repository và định dạng
+# Restricting Permissions by Repository and Format
 
-> **Chương:** Phân quyền  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, retention, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Authorization  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build/release pipeline; including hosted/proxy/group repositories, Maven, npm, Docker registry, access control, retention, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích cách Nexus kết hợp danh tính, role và privilege để quyết định một request được phép thực hiện hay không.
-2. Giới hạn quyền theo repository, format và action thay vì cấp quyền rộng trên toàn instance.
-3. Thiết kế ma trận quyền khác nhau cho hosted, proxy và group.
-4. Phân biệt quyền đọc dependency với publish, sửa/xóa asset và quản trị repository.
-5. Xây dựng role cho developer, CI consumer, CI publisher, operator và administrator.
-6. Kiểm tra quyền hiệu lực bằng positive/negative tests và chẩn đoán 401/403/404.
+After this lesson, you will be able to:
+1. Explain how Nexus combines identities, roles, and privileges to decide whether a request is allowed.
+2. Restrict permissions by repository, format, and action instead of granting broad instance-wide permissions.
+3. Design distinct permission matrices for hosted, proxy, and group repositories.
+4. Distinguish dependency read permissions from publishing, editing/deleting assets, and repository administration.
+5. Build roles for developers, CI consumers, CI publishers, operators, and administrators.
+6. Verify effective permissions using positive/negative tests and diagnose 401/403/404 errors.
 
-## 1. Authorization diễn ra sau authentication
+## 1. Authorization Happens After Authentication
 
-Nexus xác thực request để xác định user, sau đó kiểm tra user đó có đủ quyền cho repository và action đang yêu cầu hay không.
+Nexus authenticates a request to identify the user, then checks whether that user has sufficient permissions for the requested repository and action.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| User / identity | Danh tính thực hiện request | `developer-a`, `ci-release-bot` |
-| Group | Tập hợp user để gán quyền chung | `platform-developers` |
-| Role | Tập hợp privilege hoặc role khác | `repo-reader`, `npm-publisher` |
-| Privilege | Quyền cụ thể trên tài nguyên/action | Read một repository, add artifact |
-| Repository | Phạm vi artifact được truy cập | `maven-releases`, `npm-group` |
-| Action | Việc client muốn làm | Browse, read, add, edit, delete |
+| User / identity | Identity performing the request | `developer-a`, `ci-release-bot` |
+| Group | Collection of users for shared role assignment | `platform-developers` |
+| Role | Collection of privileges or other roles | `repo-reader`, `npm-publisher` |
+| Privilege | Specific permission on a resource/action | Read one repository, add artifact |
+| Repository | Scope of accessible artifacts | `maven-releases`, `npm-group` |
+| Action | What the client wants to do | Browse, read, add, edit, delete |
 
-Token hợp lệ chỉ chứng minh request đã vượt qua authentication. Token không tự có quyền đọc hoặc ghi. Ngược lại, role có privilege phù hợp không giúp ích nếu request không xác thực được.
+A valid token only proves the request passed authentication. A token does not inherently carry read or write permissions. Conversely, a role with matching privileges does nothing if the request fails to authenticate.
 
 ~~~mermaid
 flowchart TD
     A["Request + credential"] --> B["Authentication"]
-    B --> C{"Danh tính hợp lệ?"}
-    C -->|Không| D["401 / auth challenge"]
-    C -->|Có| E["Resolve user, group, roles"]
-    E --> F["Match privilege với repository và action"]
-    F --> G{"Đủ quyền?"}
-    G -->|Không| H["403 / access denied"]
-    G -->|Có| I["Thực hiện request"]
+    B --> C{"Valid identity?"}
+    C -->|No| D["401 / auth challenge"]
+    C -->|Yes| E["Resolve user, group, roles"]
+    E --> F["Match privilege with repository and action"]
+    F --> G{"Sufficient permissions?"}
+    G -->|No| H["403 / access denied"]
+    G -->|Yes| I["Execute request"]
 ~~~
 
-Status code thực tế phụ thuộc endpoint, anonymous access, client, reverse proxy và cách server xử lý. Khi điều tra, xem identity được Nexus nhận diện, privilege được áp dụng và request path; không chỉ nhìn một status code.
+Actual status codes depend on the endpoint, anonymous access, client, reverse proxy, and server handling. When investigating, examine the identity Nexus resolved, the applied privileges, and the request path—do not rely on a single status code alone.
 
-## 2. Nguyên tắc giới hạn quyền
+## 2. Principles of Permission Scoping
 
-**Least privilege:** user chỉ có quyền cần cho nhiệm vụ. Consumer cài dependency không cần publish; publisher không cần quản trị blob store hoặc security realms.
+**Least privilege:** users only get the permissions needed for their task. Consumers installing dependencies do not need publish permissions; publishers do not need to administer blob stores or security realms.
 
-**Repository scope:** giới hạn privilege vào đúng repository hoặc nhóm repository cần dùng. Tránh gán quyền trên mọi repository nếu nhiệm vụ chỉ liên quan một hosted repository.
+**Repository scope:** restrict privileges to the exact repository or group of repositories needed. Avoid granting permissions across all repositories if a task only involves one hosted repository.
 
-**Format/action scope:** cùng một format có nhiều thao tác. Người dùng có thể cần browse/read nhưng không cần add/edit/delete; Docker pull và push cũng có tác động khác nhau.
+**Format/action scope:** a single format supports multiple operations. A user may need browse/read without add/edit/delete; Docker pull and push also have very different impacts.
 
-**Tách nhiệm vụ:** tách consumer, publisher, operator và administrator. Không dùng chung credential con người cho CI.
+**Separation of duties:** separate consumers, publishers, operators, and administrators. Do not reuse human credentials in CI.
 
-**Kiểm tra hiệu lực:** UI, REST API và client có thể đi qua endpoint khác nhau. Hãy thử thao tác thực tế thay vì chỉ xem tên role.
+**Effective verification:** the UI, REST API, and package clients may hit different endpoints. Test actual operations rather than looking only at role names.
 
-## 3. Hosted, proxy và group cần ma trận quyền khác nhau
+## 3. Hosted, Proxy, and Group Need Different Permission Matrices
 
-| Repository type | Vai trò | Consumer thông thường | Quyền ghi |
+| Repository type | Role | Typical Consumer | Write Permission |
 | --- | --- | --- | --- |
-| Hosted | Lưu artifact do tổ chức publish | Read/browse theo nhu cầu | Publisher được giao; admin theo nhiệm vụ |
-| Proxy | Cache từ upstream | Read/browse | Thường do Nexus quản lý cache |
-| Group | Endpoint tổng hợp để client đọc | Read/browse | Thường không dùng làm đích publish |
+| Hosted | Stores organization-published artifacts | Read/browse as needed | Assigned publishers; admins per task |
+| Proxy | Caches from remote upstreams | Read/browse | Cache usually managed by Nexus |
+| Group | Aggregated endpoint for client reads | Read/browse | Usually not used as publish target |
 
-Ví dụ topology:
+Example topology:
 
 ~~~text
 maven-public (group)
@@ -74,98 +74,98 @@ npm-all (group)
   └── npmjs-proxy (proxy)
 ~~~
 
-Developer có thể read qua group, còn release pipeline chỉ có quyền publish vào hosted được giao. Không giả định group luôn kế thừa quyền đơn giản từ mọi member. Kiểm tra group endpoint lẫn từng hosted/proxy member nếu consumer được truy cập trực tiếp.
+Developers can read through the group, while release pipelines only have publish permissions to their assigned hosted repository. Do not assume groups always inherit simple permissions across all members. Check both the group endpoint and individual hosted/proxy members if consumers have direct access.
 
-## 4. Phân biệt browse, read, add, edit và delete
+## 4. Distinguishing browse, read, add, edit, and delete
 
-Tên privilege và cách nhóm action phụ thuộc Nexus version, repository format và loại API.
+Privilege names and action groupings depend on Nexus version, repository format, and API type.
 
-| Action/privilege khái niệm | Khả năng | Mức tác động |
+| Conceptual Action/Privilege | Capability | Impact Level |
 | --- | --- | --- |
-| Browse | Xem/tìm asset hoặc component qua UI/API được hỗ trợ | Có thể làm lộ tên và cấu trúc artifact |
-| Read | Tải metadata hoặc nội dung | Cho phép lấy artifact |
-| Add / upload | Thêm component/asset hoặc publish package | Thay đổi nội dung repository |
-| Edit | Sửa metadata hoặc nội dung được hỗ trợ | Có thể ảnh hưởng artifact hiện có |
-| Delete | Xóa component/asset | Có thể phá build/rollback |
-| Repository administration | Tạo/sửa repository, connector, member | Ảnh hưởng nhiều consumer |
-| Security administration | Quản lý user, role, realm, privilege | Ảnh hưởng toàn bộ kiểm soát truy cập |
+| Browse | View/search assets or components via supported UI/API | Can expose artifact names and structure |
+| Read | Download metadata or content | Allows retrieving artifacts |
+| Add / upload | Add components/assets or publish packages | Modifies repository content |
+| Edit | Modify metadata or supported content | Can affect existing artifacts |
+| Delete | Delete components/assets | Can break builds/rollbacks |
+| Repository administration | Create/modify repositories, connectors, members | Impacts many consumers |
+| Security administration | Manage users, roles, realms, privileges | Impacts entire access control |
 
-Không phải format nào cũng map 1-1 sang các action trên. Docker push có thể cần nhiều request cho upload session, blob và manifest; publish Maven/NuGet/npm cũng có giao thức riêng. Đừng suy ra một quyền tên add chắc chắn đủ cho mọi client mà không chạy test.
+Not every format maps 1-to-1 to the actions above. Docker push may send multiple requests for upload sessions, blobs, and manifests; Maven/NuGet/npm publishing also have their own protocols. Do not assume a single privilege named `add` suffices for every client without testing.
 
-### 4.1. Browse và read không phải lúc nào cũng đồng nghĩa
+### 4.1. Browse and Read Are Not Always Equivalent
 
-Người dùng có thể cần tải package nhưng không cần quyền duyệt toàn repository trong UI/API; browse có thể để lộ tên package, version hoặc cấu trúc path. Cấp đúng privilege mà client cần và xác minh cả việc tìm kiếm lẫn tải.
+A user may need to download packages without needing permission to browse the entire repository in the UI/API; browse can expose package names, versions, or path structures. Grant only the privileges the client needs and verify both search and download.
 
-## 5. Thiết kế role theo công việc
+## 5. Designing Roles by Job Function
 
-Tránh tạo role lớn dùng chung cho mọi developer và pipeline.
+Avoid creating a large shared role for all developers and pipelines.
 
-| Role ví dụ | Mục đích | Quyền điển hình | Quyền không nên có |
+| Example Role | Purpose | Typical Permissions | Should Not Have |
 | --- | --- | --- | --- |
-| `repo-consumer` | Cài dependency | Browse/read group cần thiết | Add/edit/delete |
-| `team-release-reader` | Đọc release của team | Browse/read hosted releases | Publish/admin |
-| `maven-publisher` | Publish Maven package | Add/publish hosted Maven được giao | Delete, repository admin |
-| `npm-publisher` | Publish npm package | Add/publish npm hosted được giao | Security admin |
-| `docker-publisher` | Push container image | Quyền Docker push trên hosted được giao | Xóa toàn repository |
-| `raw-uploader` | Upload bundle vào Raw hosted | Add/upload repository/path được giao | Browse/read toàn kho nếu không cần |
-| `repository-operator` | Vận hành repository | Cấu hình repository theo nhiệm vụ | User/security administration nếu không cần |
-| `nexus-security-admin` | Quản trị security | User, role, realm, privilege administration | Dùng trong CI thường xuyên |
+| `repo-consumer` | Install dependencies | Browse/read required groups | Add/edit/delete |
+| `team-release-reader` | Read team releases | Browse/read hosted releases | Publish/admin |
+| `maven-publisher` | Publish Maven packages | Add/publish assigned Maven hosted | Delete, repository admin |
+| `npm-publisher` | Publish npm packages | Add/publish assigned npm hosted | Security admin |
+| `docker-publisher` | Push container images | Docker push permissions on assigned hosted | Delete whole repository |
+| `raw-uploader` | Upload bundles to Raw hosted | Add/upload assigned repository/path | Repo-wide browse/read if unneeded |
+| `repository-operator` | Operate repositories | Repository configuration per task | User/security administration if unneeded |
+| `nexus-security-admin` | Administer security | User, role, realm, privilege administration | Routine CI usage |
 
-Tên role do tổ chức tự đặt, không phải built-in role mặc định. Khi tạo role, chọn privilege thực tế của instance. Có thể chia role theo team/product nếu ownership khác nhau.
+Role names are chosen by the organization, not default built-in roles. When creating roles, pick actual privileges from the instance. Split roles by team/product when ownership differs.
 
-### 5.1. Nhóm người dùng và service account
+### 5.1. User Groups and Service Accounts
 
-Gán role qua group giúp quản trị nhiều user dễ hơn. Service account cần owner, mục đích, thời hạn review và vòng đời credential.
+Assigning roles via groups makes managing multiple users easier. Service accounts need an owner, purpose, review deadline, and credential lifecycle.
 
-- User cá nhân dùng danh tính cá nhân để audit.
-- CI consumer và CI publisher là các service identity riêng.
-- Mỗi pipeline/release scope có credential phù hợp; tránh một token publish mọi format.
-- Thu hồi service account khi pipeline không còn dùng.
-- Định kỳ rà user/group không còn thuộc team hoặc dự án.
+- Human users use personal identities for auditing.
+- CI consumers and CI publishers are separate service identities.
+- Each pipeline/release scope gets appropriate credentials; avoid one token publishing across every format.
+- Revoke service accounts when pipelines are retired.
+- Periodically review users/groups that no longer belong to a team or project.
 
-## 6. Ma trận quyền theo định dạng repository
+## 6. Permission Matrix by Repository Format
 
-Cùng khái niệm read/publish nhưng request cụ thể khác theo format. Bảng sau là mô hình thiết kế; privilege chính xác phải đối chiếu UI/tài liệu Nexus version đang chạy.
+While read/publish share the same concepts, concrete requests differ by format. The table below is a design model; exact privileges must be verified against the UI/documentation of your running Nexus version.
 
-| Format | Consumer thường cần | Publisher thường cần | Điểm cần bảo vệ |
+| Format | Consumer Typically Needs | Publisher Typically Needs | What to Protect |
 | --- | --- | --- | --- |
-| Maven | Read group/proxy/releases theo policy | Publish hosted releases/snapshots được giao | Không cho release pipeline xóa artifact đã phát hành |
-| npm | Read group và package private cần thiết | Publish vào npm hosted | Tách read token; tránh nhầm group endpoint |
-| Docker | Pull qua group/proxy hoặc hosted | Push vào Docker hosted | Giới hạn repository/image namespace |
-| NuGet | Restore từ group | Push vào NuGet hosted | Tách source đọc khỏi upload endpoint |
-| PyPI | Install từ group/proxy | Upload vào PyPI hosted | Read/write theo nhiệm vụ |
-| Go | Download qua Go group | Upload module ZIP vào Go hosted nếu hỗ trợ | Module path, checksum và read/publish |
-| Raw | Download path được cấp | Upload vào Raw hosted/path được giao | Ngăn ghi đè release, manifest và signature |
+| Maven | Read group/proxy/releases per policy | Publish to assigned hosted releases/snapshots | Prevent release pipelines from deleting released artifacts |
+| npm | Read group and required private packages | Publish to npm hosted | Separate read tokens; avoid confusing group endpoints |
+| Docker | Pull via group/proxy or hosted | Push to Docker hosted | Restrict repository/image namespace |
+| NuGet | Restore from group | Push to NuGet hosted | Separate read source from upload endpoint |
+| PyPI | Install from group/proxy | Upload to PyPI hosted | Read/write by responsibility |
+| Go | Download via Go group | Upload module ZIP to Go hosted if supported | Module paths, checksums, and read/publish |
+| Raw | Download granted paths | Upload to assigned Raw hosted/path | Prevent overwriting releases, manifests, and signatures |
 
 ### 6.1. Maven
 
-Developer/CI consumer read từ `maven-public` group. Snapshot publisher add vào `maven-snapshots` hosted. Release publisher add vào `maven-releases` hosted sau quality gates. Auditor read/browse release cần kiểm toán. Repository operator quản lý cấu hình theo nhiệm vụ.
+Developers/CI consumers read from the `maven-public` group. Snapshot publishers add to `maven-snapshots` hosted. Release publishers add to `maven-releases` hosted after quality gates. Auditors read/browse releases requiring audit. Repository operators manage configurations per assignment.
 
-Không cấp quyền delete release cho pipeline publish thông thường. Chính sách immutable release nên được hỗ trợ bằng repository policy và quy trình phát hành.
+Do not grant release delete permissions to routine publish pipelines. Immutable release policies should be backed by repository policies and release workflows.
 
 ### 6.2. npm
 
-Developer và build job dùng read token cho `npm-all`. Release job dùng publisher token cho `npm-internal`. Không dùng publisher credential trong pull request không tin cậy. Scope/package name nội bộ cần được quản trị để giảm rủi ro package confusion.
+Developers and build jobs use read tokens for `npm-all`. Release jobs use publisher tokens for `npm-internal`. Do not use publisher credentials in untrusted pull requests. Internal scopes/package names should be governed to reduce package confusion risks.
 
 ### 6.3. Docker
 
-Pull user cần đọc manifest/layer từ endpoint được phép. CI publisher cần upload blob/manifest lên Docker hosted. Không cấp push vào group/proxy hoặc delete image tag/repository cho mọi build job. Bearer realm xác thực token; privilege quyết định push/pull được phép.
+Pull users need to read manifests/layers from allowed endpoints. CI publishers need to upload blobs/manifests to Docker hosted. Do not grant push on groups/proxies or delete image tags/repositories to every build job. The Bearer realm authenticates tokens; privileges determine allowed push/pull operations.
 
-### 6.4. NuGet, PyPI, Go và Raw
+### 6.4. NuGet, PyPI, Go, and Raw
 
-Restore/install thường đi qua group hoặc proxy. Publish dùng hosted và credential chuyên dụng. Một user restore được nhưng push thất bại có thể là kết quả đúng khi role chỉ chứa read. Với Go hosted, chỉ cấp upload nếu Nexus version/deployment hỗ trợ. Với Raw, giới hạn upload vào repository/path được giao và hạn chế overwrite/delete release.
+Restore/install typically goes through groups or proxies. Publish uses hosted repositories and dedicated credentials. A user succeeding at restore while failing push may be working as intended when the role only contains read. For Go hosted, only grant upload if your Nexus version/deployment supports it. For Raw, restrict uploads to assigned repositories/paths and restrict release overwrite/deletion.
 
-## 7. Anonymous access và quyền mặc định
+## 7. Anonymous Access and Default Permissions
 
-Anonymous access là danh tính không yêu cầu user credential. Nếu bật, quyền của anonymous user vẫn cần được kiểm soát như một account riêng.
+Anonymous access is an identity requiring no user credentials. If enabled, the anonymous user's permissions still need to be controlled like a separate account.
 
-Trước khi bật anonymous read, xác định repository nào được công khai, metadata có làm lộ tên package nội bộ không, group có hosted private member không, và proxy/group có trả nội dung bị giới hạn license/policy không.
+Before enabling anonymous read, determine which repositories are public, whether metadata exposes internal package names, whether groups contain private hosted members, and whether proxies/groups return content restricted by license/policy.
 
-Không bật anonymous write/publish cho repository phát hành. Nếu cần public download, chỉ cấp browse/read cho repository hoặc group đã được đánh giá và không chứa nội dung riêng tư. Kiểm tra anonymous behavior qua search/API, không chỉ thử download trực tiếp.
+Do not enable anonymous write/publish on release repositories. If public downloads are needed, grant browse/read only on evaluated repositories or groups containing no private content. Test anonymous behavior via search/API, not just direct downloads.
 
-## 8. Privilege inheritance và quyền dư thừa
+## 8. Privilege Inheritance and Excess Permissions
 
-Role có thể tập hợp privilege hoặc role khác. Khi user thuộc nhiều group và role, quyền hiệu lực là kết quả tổng hợp các grant phù hợp; không nên kỳ vọng role read-only ghi đè quyền write từ role khác.
+Roles can group privileges or other roles. When a user belongs to multiple groups and roles, effective permissions are the combined result of matching grants; never expect a read-only role to override write permissions from another role.
 
 ~~~text
 User: developer-a
@@ -178,31 +178,31 @@ User: developer-a
       Privileges: add maven-releases
 ~~~
 
-User trên có cả read và publish do thuộc hai group. Nếu rời nhóm release nhưng membership cũ chưa được gỡ, quyền publish vẫn còn. Kiểm tra group membership, role mapping, direct user roles, nested roles nếu có và anonymous identity.
+The user above has both read and publish by belonging to two groups. If they leave the release team without having the old membership removed, publish permissions remain. Check group memberships, role mappings, direct user roles, nested roles if any, and the anonymous identity.
 
-### 8.1. Tránh wildcard và quyền toàn cục
+### 8.1. Avoiding Wildcards and Global Permissions
 
-Privilege rộng áp dụng cho nhiều repository/format làm tăng blast radius. Chỉ dùng khi nhiệm vụ thực sự cần phạm vi toàn instance, có owner, approval và audit. Hạn chế quyền create/delete repository, manage security và administer blob store cho operator phù hợp.
+Broad privileges spanning multiple repositories/formats increase blast radius. Use them only when the task genuinely requires instance-wide scope, with an owner, approval, and audit. Restrict repository creation/deletion, security management, and blob store administration to appropriate operators.
 
-## 9. Cấu hình role: quy trình thực hiện
+## 9. Configuring Roles: Implementation Workflow
 
-Tên menu có thể thay đổi theo version/edition. Quy trình tổng quát:
+Menu names may vary by version/edition. General workflow:
 
-1. Đăng nhập bằng administrator được phê duyệt.
-2. Mở Security → Roles hoặc khu vực role tương ứng.
-3. Tạo role với tên và mô tả phản ánh nhiệm vụ.
-4. Chọn privilege theo repository, format và action.
-5. Không thêm delete/admin nếu nhiệm vụ không yêu cầu.
-6. Gán role cho group/service account phù hợp.
-7. Kiểm thử bằng user thử nghiệm, không dùng admin để chứng minh quyền consumer.
-8. Ghi change record và thời hạn review.
-9. Kiểm tra lại sau khi repository/group membership thay đổi.
+1. Log in as an approved administrator.
+2. Open Security → Roles or the corresponding role section.
+3. Create a role with a name and description reflecting the responsibility.
+4. Select privileges by repository, format, and action.
+5. Do not add delete/admin if the task does not require them.
+6. Assign the role to the appropriate group/service account.
+7. Test with a test user—never use admin to prove consumer permissions.
+8. Record the change record and review deadline.
+9. Retest after repository/group membership changes.
 
-Khi chọn privilege, đọc mô tả và repository selector trong UI. Không suy đoán tên privilege từ phiên bản khác; một số format có permission đặc thù.
+When selecting privileges, read the descriptions and repository selectors in the UI. Do not guess privilege names from another version; some formats have format-specific permissions.
 
-### 9.1. Ví dụ thiết kế role
+### 9.1. Role Design Examples
 
-| Role | Privilege logic |
+| Role | Privilege Logic |
 | --- | --- |
 | `java-build-reader` | Browse/read `maven-public` |
 | `java-snapshot-publisher` | Add/publish `maven-snapshots` |
@@ -210,23 +210,23 @@ Khi chọn privilege, đọc mô tả và repository selector trong UI. Không s
 | `frontend-build-reader` | Browse/read `npm-all` |
 | `frontend-release-publisher` | Add/publish `npm-internal` |
 
-Nếu CI release cũng cần đọc dependency, role publisher có thể kết hợp với reader role. Không cấp quyền admin chỉ vì pipeline có cả restore và publish.
+If release CI also needs to read dependencies, the publisher role can be combined with the reader role. Do not grant admin just because a pipeline performs both restore and publish.
 
-## 10. Kiểm thử quyền hiệu lực
+## 10. Testing Effective Permissions
 
-Mỗi role cần positive và negative tests. Positive test chứng minh thao tác cần thiết hoạt động; negative test chứng minh thao tác không được cấp bị từ chối.
+Every role needs positive and negative tests. Positive tests prove required operations succeed; negative tests prove ungranted operations are denied.
 
-| Persona | Test được phép | Test phải bị từ chối |
+| Persona | Allowed Test | Must-Be-Denied Test |
 | --- | --- | --- |
-| Consumer | Browse/read group và tải artifact | Publish, edit, delete |
-| Publisher | Read dependency cần thiết; publish hosted được giao | Publish sang hosted khác; delete không được giao |
-| Operator | Thao tác repository trong phạm vi quản trị | Manage security nếu không có quyền |
-| Anonymous | Read public repository được duyệt | Đọc private hosted, publish |
-| Disabled/revoked user | Không có thao tác authenticated | Read/write yêu cầu đăng nhập |
+| Consumer | Browse/read group and download artifacts | Publish, edit, delete |
+| Publisher | Read needed dependencies; publish assigned hosted | Publish to other hosted; ungranted delete |
+| Operator | Perform repository operations within admin scope | Manage security if ungranted |
+| Anonymous | Read approved public repositories | Read private hosted, publish |
+| Disabled/revoked user | No authenticated operations | Authenticated read/write |
 
-Test cả API/client, không chỉ UI. Ví dụ Maven có thể dùng dependency:get; npm thử npm view và publish package lab; Docker thử pull/push image lab. Endpoint và credential phải theo repository cụ thể.
+Test APIs/clients as well, not just the UI. For example, Maven can run `dependency:get`; npm can test `npm view` and publishing a lab package; Docker can test pull/push of a lab image. Endpoints and credentials must match specific repositories.
 
-### 10.1. Ví dụ test Maven và npm
+### 10.1. Maven and npm Test Examples
 
 ~~~bash
 mvn dependency:get \
@@ -237,152 +237,152 @@ npm view @example/ui-kit version \
   --registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-Các ví dụ yêu cầu credential được cấu hình riêng trong Maven settings hoặc npmrc. Không đặt password trực tiếp trong lệnh hay commit file credential.
+These examples require credentials configured separately in Maven settings or `.npmrc`. Never place passwords directly in commands or commit credential files.
 
-### 10.2. Test âm tính
+### 10.2. Negative Tests
 
-Thử trong repository lab:
-- Consumer cố publish vào hosted.
-- Publisher cố publish vào repository của team khác.
-- Publisher cố xóa release đã công bố.
-- Anonymous cố đọc hosted private.
-- User đã bị gỡ khỏi group tiếp tục dùng credential.
-- CI read token được dùng để push Docker image hoặc npm package.
+Test in a lab repository:
+- Consumer attempts to publish to hosted.
+- Publisher attempts to publish to another team's repository.
+- Publisher attempts to delete a published release.
+- Anonymous attempts to read private hosted.
+- A user removed from a group keeps trying their credentials.
+- A CI read token is used to push a Docker image or npm package.
 
-Ghi identity, request, endpoint, status và log reference. Nếu test âm tính vẫn thành công, sửa role/group mapping trước khi production.
+Record identity, request, endpoint, status, and log reference. If a negative test succeeds, fix role/group mappings before production.
 
-## 11. Chẩn đoán lỗi phân quyền
+## 11. Diagnosing Authorization Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| `401 Unauthorized` | Chưa xác thực, credential sai/hết hạn, realm/client flow không phù hợp | Kiểm tra realm, token, username và challenge |
-| `403 Forbidden` | Xác thực thành công nhưng thiếu privilege hoặc action không được hỗ trợ | Xác minh identity, role và repository/action |
-| `404 Not Found` | Sai endpoint/path, package không tồn tại hoặc server che giấu resource | Kiểm tra URL, format và log |
-| Browse được nhưng tải lỗi | Có browse nhưng thiếu read hoặc endpoint tải khác | Kiểm tra content privilege và request path |
-| Cài được nhưng publish thất bại | Chỉ có read hoặc publish tới group/proxy | Kiểm tra hosted target và add/publish privilege |
-| Publish được nhưng xóa thất bại | Release policy hoặc privilege không cho phép | Kiểm tra immutable/version policy |
-| User có quyền ngoài dự kiến | Nhiều group/role hoặc grant trực tiếp | Kiểm tra toàn bộ membership và role inheritance |
-| CI hoạt động khác developer | Credential/config/source khác nhau | Xác minh identity thật của từng request |
-| Anonymous đọc được nội dung riêng | Anonymous privilege hoặc group quá rộng | Kiểm tra anonymous user, group và browse/read |
-| Chỉ một format lỗi | Privilege format-specific hoặc auth realm khác | Kiểm tra repository recipe và action |
+| `401 Unauthorized` | Unauthenticated, wrong/expired credentials, unsuitable realm/client flow | Check realm, token, username, and challenge |
+| `403 Forbidden` | Authentication succeeded but missing privilege or unsupported action | Verify identity, roles, and repository/action |
+| `404 Not Found` | Wrong endpoint/path, package missing, or server hiding resource | Check URL, format, and logs |
+| Browse works but download fails | Has browse without read or different download endpoint | Check content privileges and request path |
+| Install works but publish fails | Read-only or publishing to group/proxy | Check target hosted repo and add/publish privileges |
+| Publish works but delete fails | Release policy or ungranted privilege | Check immutable/version policy |
+| User has unexpected permissions | Multiple groups/roles or direct grants | Inspect all memberships and role inheritance |
+| CI behaves differently from developer | Different credentials/config/source | Verify actual resolved identity per request |
+| Anonymous reads private content | Overly broad anonymous privileges or group | Inspect anonymous user, groups, and browse/read |
+| Only one format fails | Format-specific privilege or different auth realm | Inspect repository recipe and action |
 
-### 11.1. Trình tự điều tra
+### 11.1. Investigation Order
 
-1. Ghi thời điểm, user/service account, client version, repository URL và action.
-2. Xác minh request đã xác thực thành user nào; không chia sẻ token thô.
-3. Kiểm tra toàn bộ group membership và role trực tiếp/gián tiếp.
-4. Tìm privilege phù hợp repository, format và action.
-5. Kiểm tra group members, repository type và endpoint client thực sự gọi.
-6. So sánh request thành công/thất bại qua log Nexus và reverse proxy.
-7. Tạo user lab với role tối thiểu để tái hiện.
-8. Sau khi sửa, chạy lại positive/negative tests.
+1. Record timestamp, user/service account, client version, repository URL, and action.
+2. Verify which user the request authenticated as; do not share raw tokens.
+3. Inspect all group memberships and direct/indirect roles.
+4. Find privileges matching the repository, format, and action.
+5. Check group members, repository type, and the actual endpoint called by the client.
+6. Compare successful and failing requests across Nexus and reverse proxy logs.
+7. Create a lab user with minimal roles to reproduce.
+8. After fixing, rerun positive/negative tests.
 
-Không xử lý mọi 403 bằng cách thêm nx-admin hoặc quyền wildcard. Cấp quyền rộng có thể làm mất dấu nguyên nhân và tạo rủi ro xóa/sửa/publish ngoài ý muốn.
+Do not handle every 403 by adding `nx-admin` or wildcard permissions. Broad permissions obscure the root cause and introduce unintended delete/edit/publish risks.
 
-## 12. CI/CD và vòng đời quyền
+## 12. CI/CD and Permission Lifecycle
 
 ~~~mermaid
 flowchart TD
     A["Pull request job"] --> R["Read-only token"]
-    R --> G["Read dependency qua group"]
+    R --> G["Read dependencies via group"]
     G --> T["Test / build / scan"]
-    T --> Q{"Được duyệt release?"}
-    Q -->|Không| X["Không có publisher secret"]
-    Q -->|Có| P["Release job + publisher token"]
-    P --> H["Publish vào hosted được giao"]
-    H --> V["Readback và verify"]
+    T --> Q{"Approved for release?"}
+    Q -->|No| X["No publisher secret"]
+    Q -->|Yes| P["Release job + publisher token"]
+    P --> H["Publish to assigned hosted"]
+    H --> V["Readback and verify"]
 ~~~
 
-Tách secret giữa job không tin cậy và release job được bảo vệ. Pipeline build thông thường không cần token có quyền delete repository hoặc quản trị Nexus.
+Separate secrets between untrusted jobs and protected release jobs. Routine build pipelines do not need tokens with repository delete or Nexus administrative permissions.
 
-Vòng đời role/credential:
-- **Provision:** owner, mục đích, repository và expiry/review date.
-- **Use:** cấp token vào đúng job/runtime, mask secret trong log.
-- **Review:** kiểm tra role, membership và hoạt động theo chu kỳ.
-- **Rotate:** thay token theo policy, xác nhận consumer mới hoạt động.
-- **Revoke:** gỡ user/service account khi không còn cần quyền.
-- **Audit:** lưu ai cấp/thay đổi quyền và pipeline nào sử dụng identity.
+Role/credential lifecycle:
+- **Provision:** owner, purpose, repository, and expiry/review date.
+- **Use:** inject token into the right job/runtime, mask secrets in logs.
+- **Review:** inspect roles, memberships, and activity periodically.
+- **Rotate:** replace tokens per policy, verify new consumers work.
+- **Revoke:** remove users/service accounts when permissions are no longer needed.
+- **Audit:** record who granted/modified permissions and which pipelines use the identity.
 
-Khi rotate token, chạy thử credential mới trước khi thu hồi credential cũ theo khoảng chuyển tiếp được phê duyệt. Khi nghi compromise, revoke theo quy trình incident và điều tra request bất thường.
+When rotating tokens, test new credentials before revoking old ones during an approved transition window. When compromise is suspected, revoke per incident procedures and investigate anomalous requests.
 
-## 13. Bài thực hành: phân quyền theo repository và format
+## 13. Hands-On Exercise: Scoping Permissions by Repository and Format
 
-**Bối cảnh:** Nexus có Maven hosted/proxy/group, npm hosted/proxy/group, Docker hosted/group và Raw hosted. Ba nhóm cần truy cập: developer, CI build và release publisher.
+**Context:** Nexus has Maven hosted/proxy/group, npm hosted/proxy/group, Docker hosted/group, and Raw hosted. Three groups need access: developers, CI builds, and release publishers.
 
-### Nhiệm vụ A — xây dựng role
-1. `dev-read`: read các group được phép.
-2. `ci-build-read`: chỉ read Maven/npm/Docker dependency cần cho build.
-3. `java-release-publish`: publish Maven release vào hosted được giao.
-4. `frontend-release-publish`: publish npm package vào hosted được giao.
-5. `container-release-publish`: push Docker image vào hosted được giao.
-6. `raw-release-upload`: upload bundle vào Raw hosted/path được giao.
+### Task A — Build Roles
+1. `dev-read`: read approved groups.
+2. `ci-build-read`: read only Maven/npm/Docker dependencies needed for builds.
+3. `java-release-publish`: publish Maven releases to assigned hosted.
+4. `frontend-release-publish`: publish npm packages to assigned hosted.
+5. `container-release-publish`: push Docker images to assigned hosted.
+6. `raw-release-upload`: upload bundles to assigned Raw hosted/path.
 
-Không thêm quyền delete hoặc security administration nếu đề bài không yêu cầu.
+Do not add delete or security administration unless required by the exercise.
 
-### Nhiệm vụ B — gán identity
-- Gán developer users vào group có role dev-read.
-- Gán CI consumer service account vào group ci-build-read.
-- Gán từng release pipeline vào publisher role tương ứng.
-- Ghi owner, mục đích và thời hạn review cho mỗi service account.
-- Xác nhận publisher không kế thừa quyền từ group rộng hơn ngoài dự kiến.
+### Task B — Assign Identities
+- Assign developer users to a group with `dev-read`.
+- Assign the CI consumer service account to group `ci-build-read`.
+- Assign each release pipeline to its corresponding publisher role.
+- Record owner, purpose, and review deadline for each service account.
+- Verify publishers do not inherit permissions from broader unexpected groups.
 
-### Nhiệm vụ C — kiểm thử
+### Task C — Test
 
-| Test | Persona | Kết quả mong đợi |
+| Test | Persona | Expected Result |
 | --- | --- | --- |
-| A | Developer | Đọc group được giao |
-| B | Developer | Publish hosted bị từ chối |
-| C | CI consumer | Restore dependency thành công |
-| D | CI consumer | Push/publish bị từ chối |
-| E | Maven publisher | Publish release vào Maven hosted được giao |
-| F | Maven publisher | Publish npm/Docker ngoài phạm vi bị từ chối |
-| G | Docker publisher | Push image vào Docker hosted được giao |
-| H | Raw uploader | Upload bundle path được giao |
-| I | Anonymous | Chỉ đọc public repo đã duyệt |
-| J | User revoked | Request mới không được tiếp tục quyền cũ |
+| A | Developer | Reads assigned groups |
+| B | Developer | Publish to hosted denied |
+| C | CI consumer | Restores dependencies successfully |
+| D | CI consumer | Push/publish denied |
+| E | Maven publisher | Publishes release to assigned Maven hosted |
+| F | Maven publisher | Out-of-scope npm/Docker publish denied |
+| G | Docker publisher | Pushes image to assigned Docker hosted |
+| H | Raw uploader | Uploads bundle to assigned path |
+| I | Anonymous | Reads only approved public repos |
+| J | Revoked user | New requests can no longer use old permissions |
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
+| Nexus version/edition | Actual version |
 | Repository topology | Format, hosted/proxy/group |
-| Role | Tên, mô tả, owner |
-| Privileges | Repository/action cụ thể |
-| Identities | User/group/service account |
-| Positive tests | Thao tác cần thiết thành công |
-| Negative tests | Thao tác ngoài phạm vi bị từ chối |
-| Anonymous | Repository và quyền public |
-| CI secrets | Phạm vi, owner, expiry/rotation |
-| Audit | Thời điểm thay đổi, người phê duyệt |
-| Review | Ngày rà soát tiếp theo |
+| Role | Name, description, owner |
+| Privileges | Specific repositories/actions |
+| Identities | Users/groups/service accounts |
+| Positive tests | Required operations succeed |
+| Negative tests | Out-of-scope operations denied |
+| Anonymous | Public repositories and permissions |
+| CI secrets | Scope, owner, expiry/rotation |
+| Audit | Change timestamp, approver |
+| Review | Next review date |
 
-### Câu hỏi tự đánh giá
-1. Authentication khác authorization như thế nào?
-2. Vì sao hosted, proxy và group cần ma trận quyền riêng?
-3. Browse và read có nhất thiết giống nhau không?
-4. Tại sao consumer không nên có quyền add/edit/delete?
-5. Publisher có cần quyền quản trị repository không?
-6. Vì sao token hợp lệ vẫn có thể nhận 403?
-7. Khi user có nhiều group, quyền hiệu lực được xác định thế nào?
-8. Anonymous access có thể làm lộ metadata nào ngoài file download?
-9. Vì sao mỗi format cần test publish bằng client thật?
-10. Làm thế nào chứng minh read-only token không thể publish?
-11. Vì sao không dùng wildcard hoặc nx-admin để sửa nhanh lỗi 403?
-12. CI publisher nên được cấp credential ở stage nào và thu hồi ra sao?
+### Self-Evaluation Questions
+1. How does authentication differ from authorization?
+2. Why do hosted, proxy, and group repositories need separate permission matrices?
+3. Are browse and read necessarily identical?
+4. Why should consumers not have add/edit/delete permissions?
+5. Do publishers need repository administration permissions?
+6. Why can a valid token still receive 403?
+7. When a user belongs to multiple groups, how are effective permissions determined?
+8. What metadata can anonymous access expose besides file downloads?
+9. Why must every format be tested for publishing with a real client?
+10. How can you prove a read-only token cannot publish?
+11. Why should wildcards or `nx-admin` not be used to quickly fix 403 errors?
+12. At which stage should CI publishers receive credentials and how should they be revoked?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Authentication xác định ai đang gọi; authorization quyết định họ được làm gì trên repository nào.**
-- Thiết kế privilege theo repository, format và action. Hosted thường nhận publish; proxy/group thường phục vụ read.
-- Tạo role theo công việc, tách developer, CI consumer, publisher, operator và administrator.
-- Browse/read/add/edit/delete có tác động khác nhau; quyền thật phải đối chiếu repository recipe và Nexus version.
-- Một user nhận quyền tổng hợp từ group/role/direct grants; role read-only không xóa quyền write từ membership khác.
-- Dùng positive và negative tests cho từng client/format. 401 thường hướng tới authentication; 403 thường hướng tới authorization, nhưng phải xác minh identity và request cụ thể.
-- Anonymous read chỉ bật trên repository đã duyệt; không mở anonymous publish.
-- Tách CI read token khỏi publisher token, review/rotate/revoke credential và lưu audit change record.
+- **Authentication determines who is calling; authorization decides what they can do on which repository.**
+- Design privileges by repository, format, and action. Hosted typically receives publishes; proxies/groups typically serve reads.
+- Create roles by job function, separating developers, CI consumers, publishers, operators, and administrators.
+- Browse/read/add/edit/delete have distinct impacts; real permissions must match the repository recipe and Nexus version.
+- A user receives combined permissions from groups/roles/direct grants; a read-only role does not erase write permissions from another membership.
+- Use positive and negative tests for each client/format. 401 typically points to authentication; 403 typically points to authorization, though specific identities and requests must always be verified.
+- Enable anonymous read only on approved repositories; never open anonymous publish.
+- Separate CI read tokens from publisher tokens, review/rotate/revoke credentials, and keep audit change records.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Security in Nexus Repository](https://help.sonatype.com/en/security.html)
 - [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html)

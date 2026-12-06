@@ -1,69 +1,69 @@
-# Ghi nhận phương thức, đường dẫn, trạng thái, dung lượng và thời gian xử lý
+# Recording HTTP Method, Path, Status, Size, and Processing Duration
 
-Một khách hàng báo rằng “API tải hóa đơn mất 12 giây và đôi khi trả lỗi”. Dashboard cho thấy HTTP status `200` và thời gian xử lý controller chỉ `80 ms`. Có phải khách hàng nhầm? Chưa chắc: proxy có thể chờ upstream, client có thể tải tệp lớn qua mạng chậm, phản hồi có thể bị ngắt sau khi status `200` đã gửi, hoặc số liệu controller đơn giản không đo hết hành trình HTTP.
+A customer reports: "The invoice download API takes 12 seconds and occasionally returns errors." The dashboard shows HTTP status `200` and controller processing time of only `80 ms`. Is the customer mistaken? Not necessarily: a proxy could be waiting on upstream, the client could be downloading a large file over a slow network, the response could be truncated after `200` headers were sent, or the controller metric simply does not measure the full HTTP journey.
 
-Để chẩn đoán đúng, mỗi request–response cần có **một bản ghi quan sát có ngữ nghĩa rõ ràng**: phương thức HTTP, đường dẫn hoặc route đã xử lý, status cuối quan sát được, dung lượng ở đúng điểm đo và khoảng thời gian được đo từ đâu đến đâu. Bản ghi này thường gọi là *HTTP access log* hoặc *request summary event*. Nó bổ sung cho metrics và distributed tracing, không thay thế chúng.
+To diagnose accurately, every request–response needs **an observation record with clear semantics**: HTTP method, handled path or route, final observed status, byte sizes at a well-defined measurement point, and the duration measured between explicit start and end boundaries. This record is commonly called an *HTTP access log* or *request summary event*. It complements metrics and distributed tracing rather than replacing them.
 
-Bài thuộc chương **Quan sát và chẩn đoán** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, với mục tiêu hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời phân tích cache, redirect, content negotiation và lỗi truyền tải. Trọng tâm bài này không chỉ là “ghi ra năm giá trị”, mà là **định nghĩa, thu thập, bảo vệ và diễn giải năm nhóm tín hiệu đó để giải thích hành vi thực tế của client–server**.
+This lesson belongs to the **Observability and Diagnostics** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, which aims to explain the HTTP request–response journey via URLs, methods, status codes, headers, bodies, protocol versions, and connections, while analyzing caching, redirects, content negotiation, and transport errors. The focus here is not just "logging five values," but **defining, collecting, protecting, and interpreting those five signal groups to explain real client–server behavior**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế bản ghi HTTP theo cấu trúc cho **method, route/path, status, byte counts và duration**.
-- Phân biệt **raw URL**, **path**, **query string**, **route template** và **upstream path**; tránh lộ dữ liệu nhạy cảm hoặc bùng nổ metric cardinality.
-- Phân biệt **status đã gửi**, **status ứng dụng định trả**, **informational `1xx`**, trạng thái tại proxy và lỗi truyền tải không có final status.
-- Hiểu vì sao `Content-Length` không luôn bằng số byte thực nhận/gửi, nhất là khi streaming, compression, `206` hoặc kết nối bị ngắt.
-- Đo latency theo từng đoạn, đọc p50/p95/p99, request rate và error rate mà không đánh đồng các phép đo.
-- Dùng access logs tại proxy, Spring MVC request logs, Micrometer và OpenTelemetry theo đúng vai trò từng tầng.
-- Áp dụng correlation IDs, trace/span IDs, sampling, redaction và giới hạn cardinality.
-- Xây dựng bảng điều tra và bài kiểm thử cho `200`/`206`/`304`/`404`/`500`, timeout, redirect, cache hit và client disconnect.
+- Design a structured HTTP record for **method, route/path, status, byte counts, and duration**.
+- Distinguish **raw URL**, **path**, **query string**, **route template**, and **upstream path**; avoid leaking sensitive data or exploding metric cardinality.
+- Distinguish **sent status**, **application-intended status**, **informational `1xx`**, proxy-level states, and transport errors without a final status.
+- Understand why `Content-Length` does not always equal actual bytes received/sent, especially with streaming, compression, `206`, or dropped connections.
+- Measure per-segment latency, and read p50/p95/p99, request rate, and error rate without conflating different measurements.
+- Use proxy access logs, Spring MVC request logs, Micrometer, and OpenTelemetry in their proper per-layer roles.
+- Apply correlation IDs, trace/span IDs, sampling, redaction, and cardinality limits.
+- Build an investigation matrix and test cases for `200`/`206`/`304`/`404`/`500`, timeouts, redirects, cache hits, and client disconnects.
 
-## 1. Vì sao phải thống nhất nghĩa của một bản ghi HTTP?
+## 1. Why Must the Meaning of an HTTP Record Be Standardized?
 
-Hãy xem dòng log sau:
+Consider the following log line:
 
 ```text
 GET /v1/files/f-42/download 200 1048576 12000
 ```
 
-Nó có vẻ cung cấp đủ năm giá trị, nhưng vẫn thiếu những câu hỏi thiết yếu:
+It appears to provide all five values, yet leaves essential questions unanswered:
 
-- `GET` là method client gửi tới gateway, hay method proxy sử dụng khi gọi origin?
-- `/v1/files/f-42/download` là path gốc hay path đã rewrite?
-- `200` là status client thật sự nhận được hay chỉ là status controller **dự kiến**?
-- `1048576` là byte request, response, file gốc, payload sau giải nén, hay tất cả byte trên mạng?
-- `12000` là **microsecond**, **millisecond** hay một đơn vị khác? Tính từ lúc nào đến lúc nào?
-- Đây là bản ghi của **một request** hay đã gộp nhiều retries/hops?
-- Client có nhận hết body không, hay ngắt giữa chừng sau khi server phát headers?
+- Is `GET` the method the client sent to the gateway, or the method the proxy used when calling the origin?
+- Is `/v1/files/f-42/download` the original path or a rewritten path?
+- Is `200` the status the client actually received, or merely the status the controller **intended** to return?
+- Is `1048576` request bytes, response bytes, original file size, decompressed payload, or total wire bytes?
+- Is `12000` **microseconds**, **milliseconds**, or another unit? Measured from when to when?
+- Is this the record of **one request**, or does it aggregate multiple retries/hops?
+- Did the client receive the entire body, or disconnect midway after the server flushed headers?
 
-Nếu không có schema và điểm đo, dashboard có thể trình bày những con số đúng cú pháp nhưng sai ý nghĩa.
+Without a defined schema and measurement point, dashboards can display syntactically valid numbers with wrong meanings.
 
-### 1.1. Định nghĩa tối thiểu của một request summary
+### 1.1. Minimal Definition of a Request Summary
 
-| Nhóm | Field ví dụ do hệ thống tự định nghĩa | Định nghĩa cần công bố |
+| Group | Example system-defined field | Definition that must be published |
 |---|---|---|
-| Method | `http.method` | Method của request **được chặng này nhận**. |
-| Route | `http.route` | **Route template** đã match, như `/v1/files/{id}`; có thể không xác định. |
-| Path | `url.path` | Path thực của request đã được xử lý/redact; có thể chứa ID nhạy cảm. |
-| Status | `http.response.status_code` | Final HTTP response status **quan sát được** tại chặng đo, nếu có. |
-| Request bytes | `http.request.body.bytes_received` | Số byte request content thực nhận ở **điểm đo đã nêu**. |
-| Response bytes | `http.response.body.bytes_sent` | Số byte response content thực gửi từ **điểm đo đã nêu**. |
-| Duration | `http.server.duration_ms` | Khoảng thời gian tính từ **mốc bắt đầu đến mốc kết thúc xác định**. |
-| Correlation | `trace_id`, `request_id` | Dùng nối các sự kiện có liên quan, không phải tín hiệu thay cho status. |
+| Method | `http.method` | Method of the request **received by this hop**. |
+| Route | `http.route` | Matched **route template**, e.g. `/v1/files/{id}`; may be undefined. |
+| Path | `url.path` | Actual handled/redacted request path; may contain sensitive IDs. |
+| Status | `http.response.status_code` | Final HTTP response status **observed** at the measurement hop, if any. |
+| Request bytes | `http.request.body.bytes_received` | Actual request content bytes received at the **stated measurement point**. |
+| Response bytes | `http.response.body.bytes_sent` | Actual response content bytes sent from the **stated measurement point**. |
+| Duration | `http.server.duration_ms` | Elapsed interval from a **defined start milestone to a defined end milestone**. |
+| Correlation | `trace_id`, `request_id` | Used to join related events; not a substitute signal for status. |
 
-Những tên như `http.request.body.bytes_received` ở bảng là **ví dụ schema nội bộ**, không phải lời khẳng định tất cả đều là thuộc tính OpenTelemetry chính thức. Khi dùng OpenTelemetry semantic conventions, phải theo **đúng phiên bản schema** và tên thuộc tính mà instrumentation đang hỗ trợ.
+Names like `http.request.body.bytes_received` in the table are **internal schema examples**, not a claim that all are official OpenTelemetry attributes. When using OpenTelemetry semantic conventions, follow the **exact schema version** and attribute names supported by your instrumentation.
 
-### 1.2. Log, metric và trace phục vụ những câu hỏi khác nhau
+### 1.2. Logs, Metrics, and Traces Answer Different Questions
 
-| Hình thức | Mạnh ở đâu? | Điểm cần lưu ý |
+| Form | Where is it strongest? | What to watch out for |
 |---|---|---|
-| **Structured access log** | Điều tra từng request, xem các field cùng lúc. | Khối lượng lớn, dữ liệu nhạy cảm, cần retention và search. |
-| **Metrics** | Tốc độ yêu cầu, phân phối latency, error rates, byte throughput qua thời gian. | Không nên gắn raw URL/user ID vào labels gây cardinality nổ. |
-| **Distributed tracing** | Liên kết gateway → service → database → object storage. | Traces có thể bị sampling, không thay thế số đếm metrics đầy đủ. |
-| **Application events** | Trạng thái nghiệp vụ như upload accepted/committed. | Không thể suy HTTP body đã được truyền chỉ từ một business event. |
+| **Structured access log** | Investigating individual requests, viewing multiple fields together. | High volume, sensitive data; requires retention and search controls. |
+| **Metrics** | Request rate, latency distributions, error rates, byte throughput over time. | Never attach raw URLs/user IDs as labels, which causes cardinality explosion. |
+| **Distributed tracing** | Linking gateway → service → database → object storage. | Traces may be sampled; does not replace complete metric counts. |
+| **Application events** | Business states like upload accepted/committed. | Cannot infer full HTTP body delivery from a business event alone. |
 
-Một hệ thống vận hành tốt thường kết hợp cả ba: **metrics phát hiện**, **traces định vị**, **logs giải thích**. Đừng cố nhét toàn bộ body/header vào log để “có đủ dữ liệu”.
+A well-operated system combines all three: **metrics detect**, **traces locate**, **logs explain**. Do not cram entire bodies and headers into logs just to "have all the data."
 
-### 1.3. Một request có thể tạo nhiều bản ghi ở nhiều hop
+### 1.3. One Request Can Produce Multiple Records Across Hops
 
 ```mermaid
 sequenceDiagram
@@ -77,19 +77,19 @@ sequenceDiagram
     D-->>A: Object data
     A-->>G: HTTP 200 + body
     G-->>C: HTTP 200 + body
-    Note over G: access log gateway
+    Note over G: gateway access log
     Note over A: HTTP server log + app spans
 ```
 
-Gateway và API có thể ghi **cùng một giao dịch logic** nhưng hai request khác nhau theo điểm nhìn; retry của proxy còn có thể tạo **nhiều request tới origin** cho một request client. Vì vậy số đếm tại gateway và origin **không bắt buộc bằng nhau**.
+The gateway and API can record **the same logical transaction** as two different requests from their respective vantage points; proxy retries can also generate **multiple requests to the origin** for a single client request. Thus gateway and origin counts **do not have to match**.
 
-## 2. Ghi nhận phương thức HTTP đúng nghĩa
+## 2. Recording the HTTP Method Accurately
 
-Method là một phần của request semantics, không chỉ một chuỗi trang trí. `GET` thường đọc representation; `HEAD` lấy metadata mà không gửi response content; `POST` có thể tạo hành động; `PUT`/`PATCH` thay đổi trạng thái theo API; `DELETE` yêu cầu xóa. Cùng một path nhưng method khác nhau có thể ánh xạ tới hai handlers, quota và SLO khác nhau.
+The method is part of request semantics, not just a decorative string. `GET` typically retrieves a representation; `HEAD` retrieves metadata without sending response content; `POST` may trigger an action; `PUT`/`PATCH` mutate state per the API; `DELETE` requests deletion. The same path with different methods can map to different handlers, quotas, and SLOs.
 
-### 2.1. Dùng method mà chặng quan sát thực nhận
+### 2.1. Record the Method Actually Received by the Observing Hop
 
-Ví dụ gateway nhận:
+For example, the gateway receives:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -99,15 +99,15 @@ Content-Type: application/json
 {"sku":"A-10","quantity":1}
 ```
 
-Gateway nên ghi `method=POST`. Nếu request bị redirect và client phát một request mới tới URL khác, **bản ghi tiếp theo** có thể mang method khác tùy redirect status và hành vi user agent. Không đổi method của request đầu tiên chỉ vì request sau đã được tạo.
+The gateway should record `method=POST`. If the request gets redirected and the client issues a new request to another URL, **the subsequent record** may carry a different method depending on the redirect status and user-agent behavior. Never mutate the first request's method just because a follow-up request was created.
 
-### 2.2. Method có phân biệt chữ hoa/chữ thường
+### 2.2. Methods Are Case-Sensitive
 
-HTTP methods là token **case-sensitive** theo RFC 9110; phương thức phổ biến dùng chữ in hoa. Không âm thầm chuẩn hóa mọi unknown method thành `GET` hoặc gán một request `get` như thể chắc chắn tương đương `GET`.
+HTTP methods are **case-sensitive** tokens under RFC 9110; standard methods are uppercase. Never silently normalize arbitrary unknown methods to `GET` or treat a `get` request as guaranteed equivalent to `GET`.
 
-### 2.3. Tránh nhầm method thực với method “đã override”
+### 2.3. Avoid Confusing the Wire Method with an "Overridden" Method
 
-Một số ứng dụng web dùng convention như `X-HTTP-Method-Override` hoặc field form để mô phỏng `PUT`/`DELETE`. Nếu hệ thống hỗ trợ điều đó, nên tách:
+Some web applications use conventions such as `X-HTTP-Method-Override` or form fields to simulate `PUT`/`DELETE`. If a system supports this, separate them:
 
 ```json
 {
@@ -117,19 +117,19 @@ Một số ứng dụng web dùng convention như `X-HTTP-Method-Override` hoặ
 }
 ```
 
-Không gộp hai nghĩa thành một field mơ hồ. Nếu không có cơ chế override trong hệ thống, đừng tự giả định nó tồn tại.
+Do not merge both meanings into a single ambiguous field. If the system has no override mechanism, do not assume one exists.
 
-### 2.4. `HEAD` và `GET` không có byte body giống nhau
+### 2.4. `HEAD` and `GET` Do Not Have Identical Body Bytes
 
-`HEAD /files/report.pdf` có thể trả `Content-Length: 1048576` mô tả lượng content của một GET tương ứng, nhưng **HEAD response không có message content**. Nếu access log ghi 1 MiB “bytes sent” cho HEAD chỉ vì đọc `Content-Length`, metric egress đã sai.
+`HEAD /files/report.pdf` can return `Content-Length: 1048576` describing the content size of a corresponding GET, yet a **HEAD response has no message content**. If the access log records 1 MiB of "bytes sent" for HEAD simply by reading `Content-Length`, egress metrics are wrong.
 
-### 2.5. Không gắn method không kiểm soát vào metrics
+### 2.5. Do Not Attach Unbounded Methods to Metrics
 
-Với methods chuẩn, label method có tập giá trị nhỏ. Với một request gửi chuỗi method lạ/hệ thống tự định nghĩa, instrumentation nên chọn chính sách giới hạn cardinality (ví dụ `_OTHER` hoặc một danh sách được phép) thay vì tạo vô hạn time series từ token do client điều khiển. Với logs, vẫn có thể lưu method đã được validate/escape ở phạm vi bảo mật phù hợp.
+For standard methods, the method label has a small value set. For requests sending unknown/custom method strings, instrumentation should enforce a cardinality-bounding policy (such as `_OTHER` or an allowlist) rather than creating unbounded time series from client-controlled tokens. In logs, validated/escaped methods can still be stored within appropriate security boundaries.
 
-## 3. Đường dẫn: raw URL, path, query và route template
+## 3. Paths: Raw URL, Path, Query, and Route Template
 
-HTTP target có nhiều dạng hiển thị và được proxy/server chuyển đổi. Với request thông thường:
+An HTTP target has multiple representations and may be transformed by proxies and servers. For a typical request:
 
 ```http
 GET /v1/users/573/orders?limit=20&token=SECRET HTTP/1.1
@@ -137,20 +137,20 @@ Host: api.example.test
 
 ```
 
-Ta cần phân biệt:
+We must distinguish:
 
-| Giá trị | Ví dụ | Nên dùng để làm gì? |
+| Value | Example | What should it be used for? |
 |---|---|---|
-| Scheme | `https` | Phân biệt transport/origin khi cần; phải xác định điểm tin cậy qua proxy. |
-| Host/authority | `api.example.test` | Xác định virtual host; kiểm tra trust nếu dùng forwarded headers. |
-| **Path** | `/v1/users/573/orders` | Truy vết request cụ thể; có thể chứa ID/PII. |
-| **Query string** | `limit=20&token=SECRET` | Có thể chứa bí mật; **không log nguyên văn theo mặc định**. |
-| **Route template** | `/v1/users/{userId}/orders` | Nhóm metrics, SLO, logs ít nhạy cảm và cardinality thấp. |
-| Rewritten upstream path | `/internal/orders/user/573` | Chỉ đúng tại chặng đã rewrite; không phải target gốc. |
+| Scheme | `https` | Distinguishing transport/origin when needed; requires trusted proxy boundaries. |
+| Host/authority | `api.example.test` | Identifying virtual host; check trust if using forwarded headers. |
+| **Path** | `/v1/users/573/orders` | Tracing a specific request; may contain IDs/PII. |
+| **Query string** | `limit=20&token=SECRET` | May contain secrets; **do not log verbatim by default**. |
+| **Route template** | `/v1/users/{userId}/orders` | Grouping metrics, SLOs, and logs with low sensitivity and low cardinality. |
+| Rewritten upstream path | `/internal/orders/user/573` | Valid only at the hop after rewriting; not the original target. |
 
-### 3.1. Ưu tiên route template cho metrics
+### 3.1. Prefer Route Templates for Metrics
 
-Nếu client yêu cầu:
+If clients request:
 
 ```text
 /v1/users/1/orders
@@ -158,23 +158,23 @@ Nếu client yêu cầu:
 /v1/users/99881/orders
 ```
 
-mà metric label dùng raw path, mỗi user ID tạo time series riêng. Hệ thống lớn sẽ mất kiểm soát cardinality. Thay vào đó:
+and the metric label uses the raw path, every user ID creates a separate time series. Large systems will lose control of cardinality. Instead:
 
 ```text
 http_route="/v1/users/{userId}/orders"
 ```
 
-Nhờ vậy một route có thể được tổng hợp request rate, p95 latency, 4xx/5xx và bytes mà không lộ từng user ID.
+This lets one route aggregate request rate, p95 latency, 4xx/5xx, and bytes without exposing individual user IDs.
 
-### 3.2. Không tìm được route template thì làm gì?
+### 3.2. What If No Route Template Matches?
 
-Request 404 có thể không match bất kỳ route nào; request bị WAF/ingress chặn thậm chí chưa tới Spring MVC. Đừng tự đoán route bằng cách thay số thành `{id}` hoặc đặt raw URL làm fallback trong metrics.
+A 404 request may match no route at all; a request blocked by WAF/ingress never even reaches Spring MVC. Do not guess a route by replacing digits with `{id}` or fall back to raw URLs in metrics.
 
-Tùy schema, có thể **bỏ trống route**, dùng nhãn bounded `unmatched` hoặc tên route được gateway áp dụng. Trong **access log bảo mật**, có thể giữ sanitized path nếu cần điều tra và đã đánh giá rủi ro.
+Depending on the schema, you can **leave route unset**, use a bounded label like `unmatched`, or use the gateway-applied route name. In **protected security access logs**, a sanitized path may be kept if needed for investigation and risk-assessed.
 
-### 3.3. Cần biết path đã decode/normalize ở đâu
+### 3.3. Know Where the Path Was Decoded/Normalized
 
-Các giá trị khác nhau:
+These values differ:
 
 ```text
 /files/a%2Fb
@@ -183,40 +183,40 @@ Các giá trị khác nhau:
 /files/../admin
 ```
 
-Proxy, servlet container và router có thể áp các quy tắc decoding, canonicalization và normalization khác nhau. **Không xem mọi chuỗi này chắc chắn đại diện cùng một route**, và không suy quyết định authorization từ path trong log thay vì route/access check thực.
+Proxies, servlet containers, and routers may apply different decoding, canonicalization, and normalization rules. **Do not assume all of these strings represent the same route**, and never make authorization decisions from a logged path instead of actual route/access checks.
 
-Nếu hệ thống cần ghi path để điều tra bảo mật, nên biết field đó là **raw request target**, **URI path đã normalize**, hay **route pattern**. Không ghi một field tên `path` rồi đổi nghĩa tùy đội triển khai.
+If the system logs paths for security investigation, clearly specify whether the field is the **raw request target**, **normalized URI path**, or **route pattern**. Never keep a field named `path` whose meaning varies across teams.
 
-### 3.4. Query string, signed URL và dữ liệu nhạy cảm
+### 3.4. Query Strings, Signed URLs, and Sensitive Data
 
-Query có thể chứa:
+Query parameters can contain:
 
-- OAuth code, token/session identifiers trong legacy flows;
-- Signed URL hoặc access signature;
-- Email, số điện thoại, tên tệp hoặc số tài khoản;
-- Search text, địa chỉ, thông tin sức khỏe;
-- Filter nghiệp vụ cho dữ liệu nội bộ.
+- OAuth codes, or token/session identifiers in legacy flows;
+- Signed URLs or access signatures;
+- Emails, phone numbers, filenames, or account numbers;
+- Search text, addresses, or health information;
+- Business filters revealing internal data.
 
-Vì vậy **log raw `?query` theo mặc định là rủi ro**. Ưu tiên route template, hoặc allowlist **tên** tham số không nhạy cảm nếu thật sự cần, không dump toàn bộ giá trị. Đừng log `Authorization`, `Cookie`, `Set-Cookie` hoặc request body để giải bài toán ghi phương thức–đường dẫn–status.
+Therefore **logging raw `?query` by default is risky**. Prefer route templates, or allowlist non-sensitive parameter **names** if truly required, without dumping all values. Never log `Authorization`, `Cookie`, `Set-Cookie`, or request bodies just to solve method–path–status logging.
 
-### 3.5. Redirect tạo nhiều đường dẫn và có thể thay method
+### 3.5. Redirects Create Multiple Paths and Can Change Methods
 
-Ví dụ một client GET:
+For example, a client sends GET:
 
 ```text
 GET /downloads/latest   → 302 Location: /downloads/v8
 GET /downloads/v8       → 200 full content
 ```
 
-Đây là **hai HTTP requests** với hai bản ghi status khác nhau. Nếu một metric tính cả 302 vào “download thành công”, phải ghi rõ định nghĩa; nếu muốn đo trải nghiệm người dùng *từ khi nhấn tải đến khi có đủ byte*, cần một đo lường end-to-end hoặc client-side, không chỉ latency của request redirect đầu.
+These are **two HTTP requests** with two distinct status records. If a metric counts 302 under "successful downloads," document that definition explicitly; to measure user experience *from clicking download to receiving all bytes*, use an end-to-end or client-side measurement, not just the first redirect request's latency.
 
-## 4. Trạng thái HTTP: log status nào và từ chặng nào?
+## 4. HTTP Status: Which Status to Log and From Which Hop?
 
-Status code là tín hiệu **HTTP response**, không phải kết luận nghiệp vụ toàn diện. `200` có nghĩa request thành công về HTTP semantics tại thời điểm trả response, nhưng chưa chắc client đã nhận đủ body hay file đã kiểm tra checksum. `404` có thể phát từ router, API hoặc CDN. Cùng một lỗi có thể thành status khác tại gateway.
+A status code is an **HTTP response** signal, not a comprehensive business verdict. `200` means the request succeeded in HTTP semantics when the response was generated, not necessarily that the client received the full body or that a file passed checksum validation. `404` could originate from a router, API, or CDN. The same error can become a different status at the gateway.
 
-### 4.1. Nên ghi final status, không lấy `100 Continue` làm kết quả
+### 4.1. Log the Final Status, Not `100 Continue` as the Outcome
 
-Một upload có thể nhận:
+An upload might receive:
 
 ```http
 HTTP/1.1 100 Continue
@@ -227,35 +227,35 @@ Content-Type: application/json
 {"id":"f-42"}
 ```
 
-`100 Continue` là **informational response**, còn `201 Created` là **final response status**. Với HTTP access summary, status chính cần thể hiện **`201`**, đồng thời có thể đo event informational `100` riêng nếu cần.
+`100 Continue` is an **informational response**, whereas `201 Created` is the **final response status**. In an HTTP access summary, the primary status should reflect **`201`**, while informational `100` events can be tracked separately if needed.
 
-### 4.2. Phân nhóm status nhưng giữ mã gốc
+### 4.2. Group Statuses While Keeping the Exact Code
 
-| Nhóm | Ví dụ | Ý nghĩa quan sát |
+| Group | Examples | Observational meaning |
 |---|---|---|
-| `1xx` | `100 Continue`, `103 Early Hints` | Informational, không phải final result thông thường. |
-| `2xx` | `200`, `201`, `204`, `206` | Thành công về HTTP; vẫn cần kiểm tra business outcome và transfer completeness. |
-| `3xx` | `301`, `302`, `304`, `307`, `308` | Redirect hoặc cache validation; `304` không có response content. |
-| `4xx` | `400`, `401`, `403`, `404`, `408`, `413`, `416`, `429` | Client request hoặc precondition/policy; không phải tất cả đều do user cố ý sai. |
-| `5xx` | `500`, `502`, `503`, `504` | Server/gateway không đáp ứng được; cần đối chiếu chặng phát và thời gian. |
+| `1xx` | `100 Continue`, `103 Early Hints` | Informational; not a normal final outcome. |
+| `2xx` | `200`, `201`, `204`, `206` | HTTP success; still verify business outcome and transfer completeness. |
+| `3xx` | `301`, `302`, `304`, `307`, `308` | Redirect or cache validation; `304` carries no response content. |
+| `4xx` | `400`, `401`, `403`, `404`, `408`, `413`, `416`, `429` | Client request or precondition/policy; not all are user errors. |
+| `5xx` | `500`, `502`, `503`, `504` | Server/gateway unable to fulfill; correlate emitting hop and timing. |
 
-Thực tế cần **phân tích theo từng status**: `404` do crawler quét URI khác với `429` do quota, `416` do Range nằm ngoài file, hoặc `401` vì token hết hạn.
+In practice you must **analyze by individual status**: `404` from crawler scans differs from `429` quota limits, `416` out-of-bounds Range, or `401` expired tokens.
 
-### 4.3. Status ứng dụng định trả và status thực quan sát có thể khác
+### 4.3. Application-Intended Status and Observed Status Can Differ
 
-Các tình huống:
+Scenarios:
 
-1. Controller trả `200`, nhưng gateway timeout và client nhận `504`.
-2. Origin trả `500`, gateway chuyển thành trang lỗi tùy policy.
-3. Application đã gửi headers `200`, rồi stream body ngắt vì lỗi I/O; status **không thể đổi thành `500`** trong cùng response đã commit.
-4. Client hủy trước response; access log có thể ghi một mã **riêng của proxy** (ví dụ nginx `499`), không phải status được chuẩn hóa trong HTTP.
-5. TLS handshake thất bại trước request HTTP: **không có final HTTP status** để ghi.
+1. Controller returns `200`, but gateway times out and the client receives `504`.
+2. Origin returns `500`, gateway replaces it with a custom error page per policy.
+3. Application sends `200` headers, then body streaming aborts due to an I/O error; status **cannot be changed to `500`** in the already-committed response.
+4. Client cancels before a response; access logs may record a **proxy-specific code** (such as nginx `499`), which is not a standardized HTTP status.
+5. TLS handshake fails before any HTTP request: **there is no final HTTP status** to log.
 
-Vì vậy nên có **`observer=ingress|origin|client`** hoặc thông tin tương đương. Không gộp status từ các chặng mà không giải thích nguồn.
+Hence you should include **`observer=ingress|origin|client`** or equivalent. Never combine statuses across hops without attributing their source.
 
-### 4.4. Khi không có final status: dùng outcome riêng
+### 4.4. When There Is No Final Status: Use a Separate Outcome Field
 
-Một log có thể ghi:
+A log might record:
 
 ```json
 {
@@ -267,69 +267,69 @@ Một log có thể ghi:
 }
 ```
 
-`null` và `transport_outcome` là **schema ứng dụng**, không phải mã HTTP mới. Đừng tạo `status=0` hoặc `500` rồi gộp vào error rate như thể đã có response `500`, trừ khi hệ thống định nghĩa rõ một nhãn ngoài giao thức và tách khỏi HTTP status.
+`null` and `transport_outcome` are **application schema**, not new HTTP status codes. Do not invent `status=0` or `500` and fold it into the HTTP `500` error rate unless your system defines an explicit non-protocol label separate from HTTP status.
 
-### 4.5. Cùng request nhưng khác trạng thái ở upstream
+### 4.5. Same Request, Different Status Upstream
 
 ```text
 Client → Gateway: GET /v1/reports
 Gateway → Origin: GET /internal/reports
-Origin → Gateway: 200 sau 3 giây
-Gateway → Client: 504 sau deadline 2 giây
+Origin → Gateway: 200 after 3 seconds
+Gateway → Client: 504 after 2-second deadline
 ```
 
-Trong tình huống phụ thuộc implementation và timeout config, gateway có thể đã chấm dứt chờ trước khi origin trả xong. **Gateway log 504 và origin log 200 không tự mâu thuẫn**: chúng đo hai response khác nhau ở hai hop với deadline khác nhau. Dùng correlation/trace ID và timestamps để ghép bối cảnh.
+Depending on implementation and timeout configuration, the gateway may stop waiting before the origin finishes. **A gateway `504` log and an origin `200` log do not contradict each other**: they measure two different responses at two hops with different deadlines. Use correlation/trace IDs and timestamps to connect the context.
 
-## 5. “Dung lượng” nào: header công bố hay số byte thực?
+## 5. Which "Size": Declared Header or Actual Bytes?
 
-Một request–response có thể liên quan nhiều kích thước: request line + headers, request body, decoded request body, response headers, response body, representation đầy đủ, network framing và bytes ứng dụng thực ghi. **Không thể dùng một field `size` để đại diện tất cả.**
+A single request–response can involve many sizes: request line + headers, request body, decoded request body, response headers, response body, full representation, network framing, and bytes actually written by the application. **A single `size` field cannot represent all of them.**
 
-### 5.1. Nên định nghĩa các số đo riêng biệt
+### 5.1. Define Distinct Size Measurements
 
-| Field minh họa | Phạm vi byte và điểm đo | Điều cần tránh |
+| Illustrative field | Byte scope and measurement point | What to avoid |
 |---|---|---|
-| `request_content_length_declared` | Giá trị `Content-Length` của request, nếu hợp lệ và hiện diện. | Không gọi đây là “bytes thực nhận”. |
-| `request_body_bytes_received` | Số byte request content chặng đo thực nhận/giải framing. | Không tự cộng request headers. |
-| `request_total_bytes_received` | Nếu instrumentation hỗ trợ: request line/headers/body ở ranh giới được định nghĩa. | Không đồng nhất với decoded body. |
-| `request_body_bytes_decoded` | Byte sau application content decoding, nếu có. | Không coi là wire bytes khi gzip. |
-| `response_content_length_declared` | `Content-Length` của response, nếu có và có ý nghĩa. | Không dùng nó làm egress thực tế. |
-| `response_body_bytes_sent` | Content bytes được đo là đã gửi tại proxy/server. | Không mặc định client đã lưu hết. |
-| `response_total_bytes_sent` | Bytes response bao gồm những thành phần mà implementation đo. | Không so trực tiếp với app body bytes. |
-| `representation_total_bytes` | Tổng bytes của selected representation khi biết. | Với `206`, không nhầm với độ dài body trả lần này. |
-| `client_file_bytes_written` | Byte ứng dụng client ghi thành công vào file. | Không đồng nhất với bytes server định gửi. |
+| `request_content_length_declared` | Request `Content-Length` value, if valid and present. | Do not call this "actual bytes received." |
+| `request_body_bytes_received` | Request content bytes actually received/de-framed at the measuring hop. | Do not add request headers implicitly. |
+| `request_total_bytes_received` | If supported by instrumentation: request line/headers/body at a defined boundary. | Do not equate with decoded body. |
+| `request_body_bytes_decoded` | Bytes after application content decoding, if applicable. | Do not treat as wire bytes when gzipped. |
+| `response_content_length_declared` | Response `Content-Length`, if present and meaningful. | Do not use as actual egress. |
+| `response_body_bytes_sent` | Content bytes measured as sent at proxy/server. | Do not assume the client saved them all. |
+| `response_total_bytes_sent` | Response bytes including whichever components the implementation measures. | Do not compare directly with app body bytes. |
+| `representation_total_bytes` | Total bytes of the selected representation when known. | For `206`, do not confuse with this response's partial body length. |
+| `client_file_bytes_written` | Bytes successfully written to file by the client application. | Do not equate with bytes the server intended to send. |
 
-Các tên ở bảng là **schema gợi ý**. Để báo cáo nhất quán, mỗi số đo phải có đơn vị **byte** và **điểm đo rõ ràng**: edge, origin hay client; trước/sau giải nén; trước/sau HTTP framing; thực nhận, thực gửi hay chỉ được công bố.
+The names in the table are a **suggested schema**. For consistent reporting, every size measurement must use **bytes** and state a **clear measurement point**: edge, origin, or client; pre- or post-decompression; pre- or post-HTTP framing; actually received, actually sent, or merely declared.
 
-### 5.2. `Content-Length` không phải bộ đếm thực truyền
+### 5.2. `Content-Length` Is Not a Transfer Completion Counter
 
-Ví dụ server gửi:
+For example, the server sends:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[server dự định gửi 1 MiB nhưng kết nối ngắt sau 262144 byte]
+[server intends to send 1 MiB, but the connection drops after 262144 bytes]
 ```
 
-`Content-Length: 1048576` là **độ dài content được khai báo** của response hoàn chỉnh. Nếu connection bị ngắt, byte client nhận có thể chỉ **262.144 byte**. Một access log ghi đơn thuần `response_content_length_declared=1048576` không chứng minh transfer đã hoàn thành.
+`Content-Length: 1048576` is the **declared content length** of the complete response. If the connection drops, the client may receive only **262,144 bytes**. An access log that merely records `response_content_length_declared=1048576` does not prove the transfer completed.
 
-Vì vậy, khi chẩn đoán truncated download, cần cả:
+Therefore, diagnosing a truncated download requires:
 
-- **Độ dài kỳ vọng** theo `Content-Length`/`Content-Range` nếu có.
-- **Số byte thực ghi/nhận** từ điểm quan sát có thể đo.
-- **Outcome** stream có hoàn thành, client cancel hay transport reset.
-- **Integrity** hoặc checksum của file khi contract yêu cầu.
+- **Expected length** from `Content-Length`/`Content-Range` if present.
+- **Actual bytes written/received** from an observer able to measure them.
+- **Outcome** indicating stream completion, client cancellation, or transport reset.
+- **Integrity** or file checksum when required by contract.
 
-### 5.3. `HEAD` và `304`: metadata không có nghĩa đã gửi body
+### 5.3. `HEAD` and `304`: Metadata Does Not Mean a Body Was Sent
 
-`HEAD` có thể trả `Content-Length` thể hiện kích thước nội dung GET tương ứng, nhưng response `HEAD` **không có content**. `304 Not Modified` cũng **không mang message content**, dù response có thể chứa metadata cho cached representation trong những điều kiện của HTTP.
+`HEAD` may return `Content-Length` indicating the size of the corresponding GET content, yet a `HEAD` response **has no content**. `304 Not Modified` likewise **carries no message content**, though it may include metadata for the cached representation under HTTP conditions.
 
-Nếu dashboard tính response egress từ `Content-Length` thay vì byte count thực, request HEAD/304 có thể bị tính thành hàng GiB “đã tải”.
+If a dashboard calculates response egress from `Content-Length` instead of actual byte counts, HEAD/304 requests can inflate reported downloads by GiB.
 
-### 5.4. `206 Partial Content`: độ dài đoạn khác total representation
+### 5.4. `206 Partial Content`: Slice Length Differs from Total Representation
 
-Ví dụ:
+Example:
 
 ```http
 GET /files/archive.zip HTTP/1.1
@@ -346,21 +346,21 @@ Content-Type: application/zip
 Content-Range: bytes 400-999/1000
 Content-Length: 600
 
-[đúng 600 byte của selected representation]
+[exactly 600 bytes of the selected representation]
 ```
 
-| Thông số | Giá trị | Ngữ nghĩa |
-|---|---:|---|
-| `Content-Range` total | 1.000 byte | Tổng độ dài **selected representation**. |
-| `Content-Range` interval | 400–999 | Vị trí byte thực được chọn. |
-| `Content-Length` | 600 byte | Độ dài **response content lần này**. |
-| `response_body_bytes_sent` | Có thể 600 nếu truyền đủ | Byte được chặng đo ghi nhận là đã gửi. |
+| Parameter | Value | Semantics |
+|---|---|---|
+| `Content-Range` total | 1,000 bytes | Total length of the **selected representation**. |
+| `Content-Range` interval | 400–999 | Exact selected byte range. |
+| `Content-Length` | 600 bytes | Length of **this response's content**. |
+| `response_body_bytes_sent` | May be 600 if fully sent | Bytes recorded as sent by the measuring hop. |
 
-Nếu response `206` chứa nhiều đoạn dưới dạng `multipart/byteranges`, **response body còn có MIME boundaries/part headers**; độ dài body không đơn giản bằng tổng các đoạn hữu ích.
+If a `206` response returns multiple ranges using `multipart/byteranges`, the **response body also includes MIME boundaries and part headers**; body length is not simply the sum of the payload slices.
 
-### 5.5. `416`: total resource khác error body
+### 5.5. `416`: Resource Total Differs from Error Body
 
-Một response có thể là:
+A response might be:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -369,43 +369,43 @@ Content-Length: 0
 
 ```
 
-`1000` mô tả chiều dài selected representation, còn `0` mô tả response content của lỗi này. Nếu metric egress hoặc request size lấy `Content-Range` total làm số byte đã gửi, dashboard sẽ sai.
+`1000` describes the length of the selected representation, while `0` describes the error response's content. If an egress or request-size metric takes `Content-Range` total as bytes sent, the dashboard is wrong.
 
-### 5.6. Compression tạo nhiều kích thước hợp lệ
+### 5.6. Compression Creates Multiple Valid Sizes
 
-Giả sử server có identity representation dài **100 KiB**, nén thành gzip representation **20 KiB**:
+Suppose the server has an identity representation of **100 KiB**, compressed to a gzip representation of **20 KiB**:
 
-| Tầng quan sát | Số byte giả định | Vì sao khác? |
+| Observation layer | Hypothetical bytes | Why does it differ? |
 |---|---:|---|
-| Byte identity trước content coding | 102.400 | Dữ liệu chưa nén. |
-| Byte gzip representation | 20.480 | Đã content-encode. |
-| Byte response headers/framing | Thêm overhead | Có trường HTTP và framing theo phiên bản. |
-| Byte ứng dụng client nhận sau tự giải nén | Có thể 102.400 | Client library decode trước khi trao dữ liệu cho code. |
+| Identity bytes before content coding | 102,400 | Uncompressed data. |
+| Gzip representation bytes | 20,480 | Content-encoded. |
+| Response headers/framing bytes | Additional overhead | HTTP fields and version-specific framing. |
+| Bytes received by client app after auto-decompression | Possibly 102,400 | Client library decodes before handing data to code. |
 
-Không so `Content-Length` của gzip response với số byte **sau giải nén** rồi kết luận “thiếu 80 KiB” khi hệ thống thực sự truyền đầy đủ gzip representation. Ngược lại, nếu bộ giải nén tạo 10 GiB từ 1 MiB nén, cần **giới hạn decoded bytes** để tránh compression bomb; access log encoded bytes không phản ánh đầy đủ chi phí.
+Do not compare `Content-Length` of a gzip response with **decompressed** bytes and conclude "80 KiB missing" when the system actually transferred the entire gzip representation. Conversely, if a decompressor expands 1 MiB compressed into 10 GiB, enforce **decoded byte limits** to prevent compression bombs; encoded bytes in access logs do not reflect that cost.
 
-### 5.7. HTTP/1.1 chunked và HTTP/2/3 DATA frames
+### 5.7. HTTP/1.1 Chunked and HTTP/2/3 DATA Frames
 
-HTTP/1.1 có thể gửi response với `Transfer-Encoding: chunked`; các chunk sizes, CRLF và trailer là **framing**, không phải byte của representation sau khi decoding transfer coding. HTTP/2/3 dùng DATA frames, **không dùng `Transfer-Encoding: chunked`**.
+HTTP/1.1 can send responses with `Transfer-Encoding: chunked`; chunk sizes, CRLFs, and trailers are **framing**, not bytes of the representation after decoding transfer coding. HTTP/2/3 use DATA frames and **do not use `Transfer-Encoding: chunked`**.
 
-Do đó:
+Consequently:
 
-- Byte count của body trong ứng dụng **không nhất thiết bằng** bytes network/proxy tính.
-- `Content-Length` có thể vắng mặt dù content đã truyền hoàn chỉnh.
-- Bộ đếm ở origin và CDN có thể khác khi proxy thay content coding, cache hoặc gửi thêm headers.
-- Không suy response đầy đủ chỉ từ status `200` hoặc số DATA frames.
+- Application body byte counts **do not necessarily equal** network/proxy byte counts.
+- `Content-Length` may be absent even when content is transmitted completely.
+- Origin and CDN counters can differ when a proxy changes content coding, caches, or adds headers.
+- Never infer response completeness solely from status `200` or DATA frame counts.
 
-### 5.8. `Content-Digest` và `Repr-Digest` giúp gì?
+### 5.8. How Do `Content-Digest` and `Repr-Digest` Help?
 
-RFC 9530 định nghĩa `Content-Digest` cho **message content** và `Repr-Digest` cho **selected representation**. Chúng có thể giúp kiểm tra integrity khi được hỗ trợ và sử dụng đúng tập byte. Với `206`, digest của message content có thể chỉ bao phủ phần được gửi, không phải file đầy đủ.
+RFC 9530 defines `Content-Digest` for **message content** and `Repr-Digest` for the **selected representation**. They help verify integrity when supported and applied to the right byte set. For `206`, the message content digest may cover only the delivered slice rather than the full file.
 
-**Digest không thay byte count trong access logs**: hash có thể xác thực nội dung trong hợp đồng thích hợp, còn metrics byte giúp hiểu lưu lượng, quota và lỗi truyền. Cũng không coi một digest từ nguồn không đáng tin là chữ ký xác thực publisher.
+**Digests do not replace byte counts in access logs**: hashes validate content under an appropriate contract, while byte metrics track traffic, quotas, and transfer failures. Nor should an unauthenticated digest from an untrusted source be treated as a publisher signature.
 
-## 6. Thời gian xử lý: xác định mốc bắt đầu và kết thúc
+## 6. Processing Time: Defining Start and End Milestones
 
-Từ `method`, `path`, `status` và `bytes` vẫn chưa đủ để trả lời “API chậm ở đâu?”. Cần định nghĩa **điểm bắt đầu và điểm kết thúc** của `duration` tại mỗi chặng.
+Knowing `method`, `path`, `status`, and `bytes` still does not answer "where is the API slow?" You must define the **start and end points** of `duration` at each hop.
 
-### 6.1. Hành trình thời gian có nhiều phần
+### 6.1. A Latency Journey Has Many Segments
 
 ```mermaid
 sequenceDiagram
@@ -419,31 +419,31 @@ sequenceDiagram
     S-->>A: Data
     A-->>E: Response headers + streaming body
     E-->>C: Response headers + body
-    Note over C,E: TTFB và transfer time phụ thuộc mạng
+    Note over C,E: TTFB and transfer time depend on network
     Note over A,S: Origin processing, downstream spans
 ```
 
-Một request có thể mất **12 giây end-to-end** nhưng controller chạy **80 ms** vì phần lớn thời gian nằm trong download lớn qua kết nối chậm, hàng đợi, gateway buffering hoặc DNS/TLS của client.
+A request can take **12 seconds end-to-end** while the controller runs in **80 ms** because most of the time went into a large download over a slow link, queueing, gateway buffering, or client DNS/TLS.
 
-### 6.2. Các khoảng thời gian cần phân biệt
+### 6.2. Intervals to Distinguish
 
-| Tên đo lường | Mốc thời gian | Trả lời câu hỏi |
+| Measurement name | Milestones | Question it answers |
 |---|---|---|
-| **Client total time** | Bắt đầu request client → hoàn tất/abort. | Người dùng phải đợi bao lâu? |
-| **DNS/connect/TLS** | Client lookup/connect/handshake. | Chi phí thiết lập kết nối? |
-| **Time to first byte (TTFB)** | Mốc client bắt đầu request → bắt đầu nhận response. | Chờ tới phản hồi đầu tiên bao lâu? |
-| **Gateway request duration** | Mốc proxy nhận → kết thúc gửi/đóng request theo implementation. | Proxy giữ request trong bao lâu? |
-| **Upstream response time** | Khoảng proxy trao đổi với origin theo cấu hình. | Chặng upstream chậm hay không? |
-| **Origin handler duration** | Vào/ra handler hoặc middleware. | Code HTTP handler mất bao lâu? |
-| **Database/storage span duration** | Bắt đầu → kết thúc downstream operation. | Gọi dependency mất bao lâu? |
-| **Response transfer duration** | Bắt đầu gửi content → xong hoặc abort. | Gửi body mất bao lâu? |
-| **Queue wait** | Đưa vào queue → bắt đầu được xử lý. | Có backlog/throttle không? |
+| **Client total time** | Client request start → completion/abort. | How long did the user wait? |
+| **DNS/connect/TLS** | Client lookup/connect/handshake. | What was the connection setup cost? |
+| **Time to first byte (TTFB)** | Client request start → first response byte received. | How long until the first response arrived? |
+| **Gateway request duration** | Proxy receive → request send/close completion per implementation. | How long did the proxy hold the request? |
+| **Upstream response time** | Time proxy interacted with origin per config. | Was the upstream hop slow? |
+| **Origin handler duration** | Entry/exit of handler or middleware. | How long did HTTP handler code take? |
+| **Database/storage span duration** | Start → end of downstream operation. | How long did the dependency call take? |
+| **Response transfer duration** | Start sending content → finished or aborted. | How long did sending the body take? |
+| **Queue wait** | Enqueued → processing started. | Was there backlog/throttling? |
 
-Các khoảng này **có thể chồng lấn** (stream request đồng thời với xử lý, stream response đồng thời với đọc storage), nên **không luôn cộng được từng số để ra tổng thời gian**.
+These intervals **can overlap** (streaming request while processing, streaming response while reading storage), so **you cannot always sum individual numbers to get total time**.
 
-### 6.3. Dùng đồng hồ đơn điệu cho duration
+### 6.3. Use a Monotonic Clock for Durations
 
-Khi đo thời gian trong một process Java:
+When measuring duration inside a Java process:
 
 ```java
 long begin = System.nanoTime();
@@ -452,15 +452,15 @@ try {
 } finally {
     long elapsedNanos = System.nanoTime() - begin;
     double durationMillis = elapsedNanos / 1_000_000.0;
-    // Ghi metric/log theo đơn vị đã định nghĩa.
+    // Record metric/log in the defined unit.
 }
 ```
 
-`System.nanoTime()` phù hợp đo **elapsed duration** trong cùng process, không dùng làm wall-clock timestamp giữa nhiều máy. Dùng thời điểm UTC `Instant.now()` hoặc timestamp từ instrumentation để sắp xếp sự kiện; không lấy hai wall-clock khác máy trừ nhau rồi mặc định chính xác khi đồng hồ lệch.
+`System.nanoTime()` is suited for measuring **elapsed duration** within the same process, not as a wall-clock timestamp across machines. Use UTC `Instant.now()` or instrumentation timestamps to order events; never subtract two wall-clock timestamps from different machines assuming accuracy under clock skew.
 
-### 6.4. Milisecond, second, microsecond phải tách rõ
+### 6.4. Milliseconds, Seconds, and Microseconds Must Be Explicit
 
-Một số `12000` có thể nghĩa **12.000 µs = 12 ms** hoặc **12.000 ms = 12 s**. Cần đặt field có đơn vị:
+A raw `12000` could mean **12,000 µs = 12 ms** or **12,000 ms = 12 s**. Include units in field names:
 
 ```json
 {
@@ -470,42 +470,42 @@ Một số `12000` có thể nghĩa **12.000 µs = 12 ms** hoặc **12.000 ms = 
 }
 ```
 
-Các số chỉ **minh họa** ba phép đo ở ba điểm khác nhau, không phải một trace đo được. Trong hệ thống metrics, hãy sử dụng **đơn vị nhất quán với thư viện**; ví dụ OpenTelemetry instrument duration thường biểu diễn theo đơn vị giây ở metrics, còn log ứng dụng có thể chọn `ms` và ghi rõ trong tên field.
+These numbers only **illustrate** three measurements at three points, not an actual measured trace. In metrics systems, use **units consistent with your library**; for example, OpenTelemetry duration instruments commonly report in seconds in metrics, whereas application logs may choose `ms` and state it explicitly in the field name.
 
-### 6.5. `200` sau 12 giây chưa chứng minh controller chậm
+### 6.5. `200` After 12 Seconds Does Not Prove a Slow Controller
 
-Một download 100 MiB qua mạng thực nhận **10 MiB/s** lý tưởng mất **khoảng 10 giây truyền content**, chưa tính overhead và xử lý. Nếu handler chuẩn bị xong trong 50 ms và gửi stream dần, origin handler timing có thể được framework đo **khác** gateway request completion timing.
+A 100 MiB download over a network sustaining **10 MiB/s** ideally takes **about 10 seconds to transfer content**, before overhead and processing. If the handler finishes setup in 50 ms and streams incrementally, origin handler timing measured by the framework can **differ** from gateway request completion timing.
 
-Với một route tải tệp, SLO nên làm rõ là **latency đến headers**, **latency đến byte cuối** hay **throughput/error rate**. So sánh p95 của download tệp 100 MiB với GET JSON 2 KiB mà không phân nhóm có thể gây hiểu sai.
+For a file-download route, the SLO should clarify whether it measures **latency to headers**, **latency to last byte**, or **throughput/error rate**. Comparing the p95 of a 100 MiB file download with a 2 KiB JSON GET without segmentation is misleading.
 
-### 6.6. Đừng coi duration application filter là thời điểm client nhận hết body
+### 6.6. Do Not Treat Application Filter Duration as When the Client Received the Full Body
 
-Trong Servlet/Spring MVC, filter có thể hoàn tất khi application đã giao dữ liệu cho container, trong khi client vẫn đang đọc qua network; với asynchronous responses, filter dispatch có thể kết thúc **trước khi response hoàn tất**. Vì vậy:
+In Servlet/Spring MVC, a filter may finish once the application hands data to the container while the client is still reading over the network; for asynchronous responses, filter dispatch may end **before the response completes**. Therefore:
 
-- Handler timer: giúp biết code chạy lâu không.
-- Container/proxy completion timer: thường tốt hơn để biết server/proxy giữ kết nối bao lâu.
-- Client RUM/synthetic timing: giúp biết người dùng thật đợi bao lâu.
-- Muốn byte cuối, cần đo ở chặng có thể quan sát sự kiện gửi/hoàn thành và tách client abort.
+- Handler timers: tell you whether your code ran slowly.
+- Container/proxy completion timers: better show how long the server/proxy held the request open.
+- Client RUM/synthetic timings: tell you how long real users actually waited.
+- For last-byte timing, measure at a hop that can observe send/completion events and separate client aborts.
 
-### 6.7. p50/p95/p99 là phân phối, không phải từng request
+### 6.7. p50/p95/p99 Are Distributions, Not Single Requests
 
-Giả sử 100 requests hoàn thành trong một cửa sổ thời gian:
+Suppose 100 requests complete in a window:
 
-- p50 xấp xỉ median: khoảng một nửa request không chậm hơn ngưỡng đó.
-- p95 xấp xỉ mức mà khoảng 95% request không vượt qua.
-- p99 xấp xỉ tail latency của phần chậm nhất.
+- p50 approximates the median: roughly half of requests are no slower than that threshold.
+- p95 approximates the level that roughly 95% of requests do not exceed.
+- p99 approximates tail latency of the slowest fraction.
 
-Percentiles phụ thuộc cách tính/interpolation và histogram buckets; không luôn bằng một quan sát chính xác. Một request chậm 12 giây có thể ảnh hưởng p99 mà hầu như không đổi p50.
+Percentiles depend on calculation/interpolation methods and histogram buckets; they do not always match a single exact observation. One slow 12-second request can shift p99 while barely changing p50.
 
-**Không lấy trung bình các giá trị p95 từng pod để tạo p95 của toàn cluster.** Để tổng hợp percentile đúng qua nhiều instances, cần phân phối/histogram tương thích hoặc công cụ aggregation hỗ trợ, không cộng trung bình các quantiles.
+**Never average per-pod p95 values to produce a cluster-wide p95.** To aggregate percentiles accurately across instances, use compatible distributions/histograms or tooling that supports quantile aggregation, rather than averaging quantiles.
 
-### 6.8. Duration của request bị hủy cần gắn outcome
+### 6.8. Attach an Outcome to Canceled Request Durations
 
-Client hủy download sau 2 giây, server lẽ ra phải stream 30 giây. Nếu log duration=2 s mà status ban đầu là `200`, không nên coi đó là “download thành công nhanh”. Ghi `outcome=client_cancelled`/`transfer_incomplete` ở điểm đo có thể biết, và phân tích riêng khỏi hoàn tất thành công.
+A client cancels a download after 2 seconds when the server would have streamed for 30 seconds. If the log records duration=2 s with an initial status of `200`, do not treat it as a "fast successful download." Record `outcome=client_cancelled`/`transfer_incomplete` wherever observable, and analyze separately from complete successes.
 
-## 7. Thiết kế một bản ghi JSON có cấu trúc
+## 7. Designing a Structured JSON Record
 
-Một event HTTP summary nên **đủ để nhóm, so sánh và chẩn đoán**, nhưng không chứa toàn bộ request/response. Ví dụ một GET JSON thành công tại **origin**:
+An HTTP summary event should provide **enough to group, compare, and diagnose** without storing full requests/responses. Example of a successful JSON GET at the **origin**:
 
 ```json
 {
@@ -531,40 +531,40 @@ Một event HTTP summary nên **đủ để nhóm, so sánh và chẩn đoán**,
 }
 ```
 
-**Đây là schema minh họa và số giả định**, không phải format mặc định của OpenTelemetry, Java hay Nginx. Một ứng dụng Spring Filter **không tự đo được** `request_body_bytes_received` hoặc `response_body_bytes_sent` đúng như ví dụ chỉ bằng cách đọc `Content-Length`. Những trường **thực nhận/thực gửi** phải lấy từ instrumentation tại điểm có khả năng đo, hoặc bỏ trống/`null` nếu chưa có.
+**This is an illustrative schema with hypothetical numbers**, not a default format of OpenTelemetry, Java, or Nginx. A Spring Filter **cannot by itself measure** `request_body_bytes_received` or `response_body_bytes_sent` as shown simply by reading `Content-Length`. **Actually received/sent** fields must come from instrumentation capable of measuring at that point, or be left omitted/`null` if unavailable.
 
-### 7.1. Một số field bổ trợ đáng cân nhắc
+### 7.1. Additional Fields Worth Considering
 
-| Field | Khi hữu ích | Giới hạn |
+| Field | When useful | Limitations |
 |---|---|---|
-| `http_version` | Debug khác biệt HTTP/1.1, HTTP/2, HTTP/3. | Không phải một giải thích đủ cho latency. |
-| `scheme` | Biết HTTP hay HTTPS tại điểm quan sát. | Sau TLS termination có thể khác end-user scheme. |
-| `host_group` | Phân biệt service/domain có kiểm soát. | Host header client-controlled; không làm metric label tùy ý. |
-| `content_type_group` | JSON, image, video, binary. | Hạn chế nhiều giá trị MIME tùy ý. |
-| `content_encoding` | Giải thích byte sau gzip/br. | Cần biết ở response cuối hay origin. |
-| `cache_outcome` | Hit, miss, revalidate, bypass. | Tùy cache có field đáng tin. |
-| `upstream_service` | Biết gateway chuyển tới đâu. | Không log private IP/hostname nếu policy cấm. |
-| `retry_attempt` | Tách một client request thành nhiều upstream attempts. | Cần biết cơ chế retry do ai thực hiện. |
-| `request_outcome` | Complete, abort, timeout, reset. | Không suy từ status đơn lẻ. |
-| `error_type` | Nhóm failure có kiểm soát. | Không dùng exception message chứa input làm label. |
+| `http_version` | Debugging HTTP/1.1, HTTP/2, HTTP/3 differences. | Not a complete explanation for latency. |
+| `scheme` | Knowing HTTP vs HTTPS at the observation point. | Behind TLS termination, may differ from end-user scheme. |
+| `host_group` | Distinguishing controlled services/domains. | Host header is client-controlled; do not make it an unbounded metric label. |
+| `content_type_group` | JSON, image, video, binary. | Avoid arbitrary unbounded MIME strings. |
+| `content_encoding` | Explaining bytes after gzip/br. | Clarify whether at final response or origin. |
+| `cache_outcome` | Hit, miss, revalidate, bypass. | Depends on cache providing reliable fields. |
+| `upstream_service` | Seeing where the gateway routed. | Do not log private IPs/hostnames if policy forbids. |
+| `retry_attempt` | Separating one client request into multiple upstream attempts. | Must know which layer performed retries. |
+| `request_outcome` | Complete, abort, timeout, reset. | Cannot be inferred from status alone. |
+| `error_type` | Controlled failure grouping. | Never use exception messages containing user input as labels. |
 
-### 7.2. Quy ước đơn vị và trường null
+### 7.2. Conventions for Units and Null Fields
 
-Nên chuẩn hóa:
+Standardize:
 
-- Timestamp là **UTC ISO 8601** hoặc epoch theo contract.
-- Duration có tên `_ms` nếu là millisecond, `_seconds` nếu là giây.
-- Kích thước là **byte nguyên không âm** nếu được đo.
-- Giá trị `null` nghĩa **chưa biết/không có phép đo hợp lệ**, khác số `0` nghĩa **đã biết là không có byte**.
-- Status HTTP là **số nguyên** khi chặng thật sự quan sát một final status.
-- Route là **template** hoặc nhãn bounded, không là raw dynamic path vô hạn.
-- Có trường `observer` để biết chặng phát log.
+- Timestamps in **UTC ISO 8601** or epoch per contract.
+- Durations named `_ms` if milliseconds, `_seconds` if seconds.
+- Sizes as **non-negative integer bytes** when measured.
+- `null` means **unknown/no valid measurement**, distinct from `0` meaning **known zero bytes**.
+- HTTP status is an **integer** when the hop truly observed a final status.
+- Route is a **template** or bounded label, never an unbounded raw dynamic path.
+- Include `observer` to identify the emitting hop.
 
-Ví dụ `response_body_bytes_sent=0` với response `204` có thể hợp lệ, còn `response_body_bytes_sent=null` tại một ứng dụng không đo được byte là **không biết**, không phải đã gửi 0 byte.
+For example, `response_body_bytes_sent=0` on a `204` response can be valid, whereas `response_body_bytes_sent=null` in an application unable to measure bytes means **unknown**, not zero bytes sent.
 
-### 7.3. Ghi một event khi nào?
+### 7.3. When Should an Event Be Emitted?
 
-Một thiết kế đơn giản phát **một request completion event** sau khi chặng đo biết kết quả cuối. Nếu có streaming/asynchronous operations, hãy chọn **completion callback thực sự**, không chỉ “method handler return”. Trong khi xử lý có thể có events phụ:
+A simple design emits **one request completion event** after the measuring hop knows the final outcome. With streaming or asynchronous operations, hook into the **actual completion callback**, not just "handler method return." Auxiliary events may exist during processing:
 
 ```text
 http_request_started
@@ -573,11 +573,11 @@ http_request_completed
 http_request_aborted
 ```
 
-Không nhất thiết phải lưu tất cả: có thể ghi **một event kết thúc** kèm outcome và các timestamps nếu đủ. Quan trọng là **tránh đếm hai lần một request** vì filter chạy nhiều async dispatch hoặc gateway retry.
+You do not have to store all of them: emitting **one completion event** with outcome and timestamps is often enough. Critically, **avoid double-counting a request** due to multiple async dispatches in a filter or gateway retries.
 
-### 7.4. Phân biệt raw logs và metric labels
+### 7.4. Distinguish Raw Logs from Metric Labels
 
-Trong log nội bộ được bảo vệ, có thể cần thêm một ID hoặc thông tin chi tiết sau redaction để debug một request cá biệt. Nhưng **metrics labels phải có cardinality được kiểm soát**. Không đặt:
+In protected internal logs, you may need an ID or redacted details to debug a specific request. However, **metric labels must have bounded cardinality**. Never use:
 
 ```text
 request_id=req-7ca2
@@ -586,22 +586,22 @@ file_name=private-report.pdf
 path=/v1/users/573/orders
 ```
 
-làm Prometheus labels cho request duration histogram; mỗi request có thể tạo các time series mới, làm tăng chi phí memory/storage và nguy cơ rò rỉ PII.
+as Prometheus labels on a request duration histogram; each request can spawn new time series, driving up memory/storage costs and risking PII exposure.
 
-## 8. Correlation ID và distributed tracing qua nhiều hop
+## 8. Correlation IDs and Distributed Tracing Across Hops
 
-Khi gateway log `504` còn Java API log `200`, muốn biết hai dòng có liên quan cần một định danh xuyên suốt, nhưng phải tránh tin vô điều kiện headers do client gửi.
+When the gateway logs `504` and the Java API logs `200`, knowing the two lines belong together requires a cross-cutting identifier, while avoiding unconditional trust in client-supplied headers.
 
-### 8.1. Request ID và trace ID khác nhau
+### 8.1. Request ID and Trace ID Are Different
 
-- **Request ID**: ID do gateway/app quy định để tìm log của một request hoặc một logical operation; format và forwarding policy do hệ thống thiết kế.
-- **Trace ID**: ID của distributed trace, dùng liên kết spans trên nhiều service, thường thông qua W3C Trace Context `traceparent`.
-- **Span ID**: ID của một công việc trong trace, ví dụ HTTP server span hoặc database query span.
-- **Business ID**: Order ID hoặc file ID; có thể nhạy cảm, không mặc nhiên là correlation ID cho logs công khai.
+- **Request ID:** ID assigned by gateway/app to look up logs of a request or logical operation; format and forwarding policy are system-defined.
+- **Trace ID:** ID of a distributed trace linking spans across services, typically via W3C Trace Context `traceparent`.
+- **Span ID:** ID of a unit of work within a trace, e.g., an HTTP server span or database query span.
+- **Business ID:** Order ID or file ID; may be sensitive, not automatically a correlation ID for public logs.
 
-Một logical action có thể gồm **nhiều HTTP requests**, mỗi request có request ID riêng nhưng cùng trace hoặc parent trace context theo propagation policy. Tracing là công cụ liên kết, không phải bảo đảm toàn bộ requests đã được thu thập do sampling.
+A logical action can involve **multiple HTTP requests**, each with its own request ID while sharing a trace or parent trace context per propagation policy. Tracing is a correlation tool, not a guarantee that all requests were captured under sampling.
 
-### 8.2. Ví dụ W3C `traceparent`
+### 8.2. Example of W3C `traceparent`
 
 ```http
 GET /v1/reports HTTP/1.1
@@ -610,19 +610,19 @@ traceparent: 00-9a45c0b62e66438fb036da41d83d8c07-e7bd3a8f841b3a91-01
 
 ```
 
-Theo cấu trúc version 00: version, trace ID 16 byte (32 hex), parent ID 8 byte (16 hex), trace flags. Trường này phục vụ **truyền ngữ cảnh trace**, không là authentication. Gateway phải validate format, áp sampling/trust policy và không tự nâng quyền vì header `traceparent` đến từ bên ngoài.
+In version `00` structure: version, 16-byte trace ID (32 hex), 8-byte parent ID (16 hex), trace flags. This field serves **trace context propagation**, not authentication. The gateway must validate format, apply sampling/trust policies, and never elevate privileges based on an external `traceparent` header.
 
-### 8.3. Chọn request ID đáng tin
+### 8.3. Choosing a Trustworthy Request ID
 
-Nếu client tự gửi:
+If a client sends:
 
 ```http
 X-Request-ID: admin-root-secret
 ```
 
-không nên coi nó là bằng chứng tin cậy hoặc dùng trực tiếp làm metric label. Một ingress có thể **tạo ID mới** hoặc validate/bọc ID bên ngoài trong một field riêng, rồi chuyển ID nội bộ tới các service. Đừng để header được điều khiển tự do làm log injection hoặc tạo các giá trị quá dài.
+do not treat it as trusted evidence or use it directly as a metric label. An ingress can **generate a fresh ID** or validate/wrap the external ID in a separate field, then forward the internal ID to services. Never let unconstrained headers cause log injection or create oversized values.
 
-### 8.4. Sơ đồ nối log
+### 8.4. Log Correlation Diagram
 
 ```mermaid
 sequenceDiagram
@@ -641,30 +641,30 @@ sequenceDiagram
     G-->>C: 200 / aborted or complete
 ```
 
-`trace_id=t-xyz` trong sơ đồ chỉ là **nhãn minh họa**, không phải trace ID hợp lệ để gửi qua `traceparent`. Trên wire phải tuân thủ định dạng W3C; trong logs có thể biểu diễn ngắn để giảng giải nhưng production cần ID có cú pháp hợp lệ.
+`trace_id=t-xyz` in the diagram is just an **illustrative label**, not a valid trace ID to send over `traceparent`. On the wire it must follow W3C format; logs may abbreviate for explanation, but production requires syntactically valid IDs.
 
-### 8.5. Clock skew và timeline
+### 8.5. Clock Skew and Timelines
 
-Timestamp của ba máy có thể lệch. Nếu gateway ghi `12:00:01.000Z` và origin ghi `11:59:59.800Z`, đừng lập tức kết luận request đi ngược thời gian. Cần:
+Clocks across three machines can drift. If the gateway logs `12:00:01.000Z` and the origin logs `11:59:59.800Z`, do not immediately conclude the request traveled backward in time. You need:
 
-- Đồng bộ đồng hồ hệ thống.
-- Dùng **monotonic duration** trong từng process.
-- Xem context parent-child của trace cùng mốc timestamp.
-- Cẩn trọng với span events đo ở host khác nhau.
+- Synchronized system clocks.
+- **Monotonic durations** within each process.
+- Trace parent–child context alongside timestamps.
+- Caution when comparing span events recorded on different hosts.
 
-Duration của mỗi span vẫn có thể hữu ích hơn phép trừ hai timestamp của hai máy khi đồng hồ chưa đồng bộ.
+Individual span durations are often more reliable than subtracting two timestamps from unsynchronized hosts.
 
-### 8.6. Sampling không được che giấu tình trạng request
+### 8.6. Sampling Must Not Hide Request Volume
 
-Nếu chỉ thu **10% traces**, bạn vẫn cần metrics đếm requests/errors ở phạm vi phù hợp để tính tỉ lệ ổn định. Đừng lấy “có 2 trace 500” làm “toàn hệ thống chỉ có 2 lỗi”. Với access logs, có thể sampling theo policy, nhưng cần ghi rõ tỷ lệ và tránh dùng số log được sampling như số requests thực nếu không có hiệu chỉnh.
+If you only collect **10% of traces**, you still need metrics counting requests/errors across the full scope to compute accurate rates. Do not read "2 traces with 500" as "the entire system only had 2 errors." Access logs may also be sampled by policy, in which case record the sampling rate explicitly and avoid treating sampled log counts as exact total requests without adjustment.
 
-### 8.7. Propagation qua ranh giới tin cậy
+### 8.7. Propagation Across Trust Boundaries
 
-Cross-organization, public internet, internal services và browser có các ranh giới khác nhau. Không gửi baggage chứa PII/tokens theo mặc định; không tin `tracestate` hoặc baggage như một nguồn phân quyền. Correlation phục vụ **chẩn đoán**, không thay hệ thống auth hoặc privacy review.
+Cross-organization calls, public internet, internal services, and browsers have different trust boundaries. Do not send baggage containing PII/tokens by default; never trust `tracestate` or baggage as an authorization source. Correlation serves **diagnostics**, not auth or privacy review.
 
-## 9. Ví dụ access log tại Nginx: hiểu từng biến
+## 9. Nginx Access Log Example: Understanding Every Variable
 
-Nginx có các biến hữu ích cho HTTP access logs. Ví dụ đặt trong ngữ cảnh `http` của cấu hình Nginx, với **đường dẫn log tùy môi trường**:
+Nginx provides useful variables for HTTP access logs. Example placed inside the `http` context of an Nginx config, with an **environment-appropriate log path**:
 
 ```nginx
 http {
@@ -681,52 +681,52 @@ http {
 
     access_log /var/log/nginx/http_access.json http_summary;
 
-    # server/location/proxy configuration được triển khai riêng.
+    # server/location/proxy configuration is deployed separately.
 }
 ```
 
-**Ví dụ cấu hình, không được tự áp lên production mà chưa review**. Cấu hình `http` trong snippet là ngữ cảnh minh họa; nếu hệ thống đã có `http { ... }` thì chỉ thêm `log_format` và `access_log` vào nơi thích hợp, không lồng hai `http` blocks.
+**Configuration example—never deploy directly to production without review.** The `http` block here provides context; if your config already has `http { ... }`, only add `log_format` and `access_log` in the appropriate place rather than nesting two `http` blocks.
 
-### 9.1. Mỗi biến đang đo gì?
+### 9.1. What Does Each Variable Measure?
 
-| Nginx variable | Ý nghĩa cần biết |
+| Nginx variable | Meaning to know |
 |---|---|
-| `$request_method` | HTTP method Nginx nhận. |
-| `$uri` | URI path hiện đã được normalized theo Nginx; **không phải route template**. |
-| `$request_uri` | URI gốc với arguments; có thể chứa **query secrets**, nên không log mặc định. |
-| `$status` | Response status theo điểm nhìn Nginx; có thể có mã riêng như `499` khi client đóng request. |
-| `$request_length` | Tổng độ dài request gồm **request line, headers và request body** theo Nginx, không chỉ file bytes. |
-| `$body_bytes_sent` | Số byte response body Nginx ghi nhận gửi cho client, **không tính response headers**. |
-| `$bytes_sent` | Tổng số byte Nginx ghi nhận gửi cho client, có tính headers. |
-| `$request_time` | Thời gian Nginx xử lý request từ điểm đo của nó đến khi ghi log ở cuối, **đơn vị giây**, độ phân giải theo implementation. |
-| `$upstream_response_time` | Thời gian upstream response; có thể là `-` hoặc danh sách giá trị khi retries/multiple upstreams. |
-| `$request_id` | ID Nginx tạo theo cơ chế có trong phiên bản/build đang dùng. |
+| `$request_method` | HTTP method Nginx received. |
+| `$uri` | Current URI path normalized by Nginx; **not a route template**. |
+| `$request_uri` | Original URI with arguments; may contain **query secrets**, so do not log by default. |
+| `$status` | Response status from Nginx's perspective; may include custom codes like `499` when the client closes the request. |
+| `$request_length` | Total request length including **request line, headers, and request body** per Nginx, not just file bytes. |
+| `$body_bytes_sent` | Response body bytes Nginx recorded as sent to the client, **excluding response headers**. |
+| `$bytes_sent` | Total bytes Nginx recorded as sent to the client, including headers. |
+| `$request_time` | Elapsed time Nginx handled the request from its start measurement to final log write, in **seconds**, at implementation resolution. |
+| `$upstream_response_time` | Upstream response time; may be `-` or a list of values on retries/multiple upstreams. |
+| `$request_id` | ID generated by Nginx using the mechanism in your active version/build. |
 
-Đây là **các biến Nginx**, không phải field tên chuẩn chung cho tất cả proxies. Nginx có thể xử lý client disconnect, rewrites, buffered upstream response và retries khác với Java origin; xem tài liệu phiên bản đang chạy để xác minh thêm.
+These are **Nginx variables**, not universal field names across all proxies. Nginx may handle client disconnects, rewrites, buffered upstream responses, and retries differently from a Java origin; consult documentation for your exact running version.
 
-### 9.2. `$request_length` không bằng `Content-Length`
+### 9.2. `$request_length` Does Not Equal `Content-Length`
 
-`$request_length` gồm request line + header fields + request body. Một GET không body vẫn có `request_length > 0`. Nếu dashboard đặt tên field đó là `upload_file_bytes`, bạn sẽ “đo” thấy nhiều GET đang upload dữ liệu, thực chất là header overhead.
+`$request_length` includes request line + header fields + request body. A bodyless GET still has `request_length > 0`. If a dashboard labels that field `upload_file_bytes`, you will "measure" many GET requests as uploading data when it is actually header overhead.
 
-### 9.3. `$body_bytes_sent` không nhất thiết bằng file gốc
+### 9.3. `$body_bytes_sent` Does Not Necessarily Equal the Original File
 
-`$body_bytes_sent` được đo tại Nginx, nên có thể phản ánh:
+`$body_bytes_sent` is measured at Nginx, so it can reflect:
 
-- Chỉ đoạn `206` được gửi;
-- Response body đã gzip/br theo cấu hình;
-- Body của trang lỗi do Nginx tạo;
-- Ít byte hơn kỳ vọng nếu client ngắt;
-- Không có body khi HEAD/`304`/`204`.
+- Only a `206` slice being sent;
+- A response body compressed with gzip/br per config;
+- An Nginx-generated error page body;
+- Fewer bytes than expected if the client disconnected;
+- Zero body on HEAD/`304`/`204`.
 
-Nó **không** tự chứng minh client ghi thành công từng byte vào ổ đĩa.
+It **does not** prove the client successfully wrote every byte to disk.
 
-### 9.4. `$request_time` không phải chỉ là controller duration
+### 9.4. `$request_time` Is Not Just Controller Duration
 
-Nginx có thể phải đọc request body của client, chờ upstream và gửi response tới client. Vì vậy `$request_time` có thể lớn hơn rất nhiều thời gian business logic ở Java controller. So sánh với `$upstream_response_time` và metrics origin để biết chặng nào đóng góp nhiều, lưu ý các khoảng có thể có overlap/buffering.
+Nginx may read the client's request body, wait on upstream, and send the response to the client. Thus `$request_time` can be far larger than Java controller business logic time. Compare with `$upstream_response_time` and origin metrics to see which stage dominates, keeping potential overlap and buffering in mind.
 
-### 9.5. `$uri` có thể chứa dữ liệu nhạy cảm
+### 9.5. `$uri` Can Contain Sensitive Data
 
-Đừng tưởng việc không ghi query là đã an toàn. Path có thể chứa:
+Do not assume omitting query strings makes paths safe. Paths can contain:
 
 ```text
 /v1/users/alice@example.test/orders
@@ -734,19 +734,19 @@ Nginx có thể phải đọc request body của client, chờ upstream và gử
 /files/private-customer-name.pdf
 ```
 
-Nếu API có PII/secret trong path, cần **redact**, route allowlist hoặc thiết kế lại endpoint; metrics tốt hơn dùng route template từ application/router. Nginx không tự biết route pattern của Spring `/v1/users/{id}/orders`.
+If an API embeds PII/secrets in paths, you need **redaction**, route allowlisting, or endpoint redesign; metrics should use route templates from the application/router. Nginx does not automatically know Spring's `/v1/users/{id}/orders` route pattern.
 
-### 9.6. Log sau khi request kết thúc không tự đồng nghĩa body hoàn tất
+### 9.6. Logging After Request End Does Not Imply Full Body Delivery
 
-Nếu client đóng kết nối, Nginx vẫn có thể tạo access log với outcome riêng. `499` là **mã quan sát của Nginx**, không phải một status code chuẩn mà mọi HTTP client được nhận. Khi tổng hợp tỷ lệ lỗi HTTP, cần tách client abort khỏi `5xx` backend; đồng thời theo dõi abort rate để không bỏ qua trải nghiệm download thất bại.
+If the client closes the connection, Nginx still writes an access log with its own outcome. `499` is an **Nginx observation code**, not a standard HTTP status code received by clients. When aggregating HTTP error rates, separate client aborts from backend `5xx`; simultaneously monitor abort rates so failed download experiences are not overlooked.
 
-## 10. Spring MVC: đo method, route, status và duration ở application
+## 10. Spring MVC: Measuring Method, Route, Status, and Duration in the Application
 
-Một ứng dụng Spring Boot có thể có sẵn HTTP server observations/metrics nếu đã cấu hình các thư viện quan sát phù hợp. Nhưng đôi khi đội dự án cần một log summary tối thiểu ở tầng ứng dụng. Cần hiểu rõ **giới hạn điểm đo**: Servlet Filter không tự biết bytes **thực gửi xuống network**, và với async/streaming thì mốc kết thúc dispatch không phải mốc gửi byte cuối.
+A Spring Boot app can get built-in HTTP server observations/metrics when configured with appropriate observability libraries. Still, teams sometimes want a minimal application-level summary log. Be clear on **measurement limitations**: a Servlet Filter does not natively know **wire bytes sent**, and for async/streaming responses, dispatch completion is not last-byte delivery.
 
-### 10.1. Filter minh họa cho synchronous request dispatch
+### 10.1. Illustrative Filter for Synchronous Request Dispatch
 
-Ví dụ Java 17+, Spring Boot 3 và Jakarta Servlet:
+Example in Java 17+, Spring Boot 3, and Jakarta Servlet:
 
 ```java
 import jakarta.servlet.Filter;
@@ -817,76 +817,76 @@ public final class HttpSummaryFilter implements Filter {
 }
 ```
 
-Đây là ví dụ **ghi sự kiện kết thúc một synchronous dispatch**, không phải implementation đầy đủ của một **HTTP completion logger** cho mọi request. Những điều kiện cần nhớ:
+This example **logs the end of one synchronous dispatch**, not a complete **HTTP completion logger** for all requests. Key caveats:
 
-- `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` có thể chưa tồn tại với 404, static resources, filter rejection hoặc một số servlet routes. Khi đó `unmatched` là nhãn bounded, **không dùng raw path làm fallback trong metrics**.
-- Status của response có thể còn `200` mặc định khi exception được chuyển cho **error dispatch** sau filter; ví dụ dùng `unresolved` khi exception chưa commit, nhưng vẫn cần integration test với cơ chế error handling thật.
-- Nếu `request.isAsyncStarted()`, filter ghi sự kiện **async dispatch bắt đầu** chứ **không ghi final completion**. Muốn đo hoàn tất streaming/async cần listener/callback phù hợp như Servlet `AsyncListener` và xử lý đúng những lần dispatch khác nhau.
-- Khi `response.isCommitted()` mà lỗi xảy ra giữa body, status có thể vẫn là `200` dù transfer không hoàn tất. Field `outcome=exception` giúp tránh kết luận sai.
-- **Không có field `response_body_bytes_sent` trong log này**, vì Servlet response status và `Content-Length` không phải bộ đếm network bytes.
-- Logger ở đây không ghi raw URI/query, token, headers, request body hoặc file name. Một số method/route vẫn cần validation/escaping theo định dạng sink thực tế.
+- `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` may be absent on 404s, static resources, filter rejections, or certain servlet routes. `unmatched` provides a bounded fallback; **never fall back to raw paths in metrics**.
+- Response status may still hold its default `200` when an exception triggers an **error dispatch** after the filter; the example uses `unresolved` if an exception occurs before commit, though you still need integration tests against real error handling.
+- If `request.isAsyncStarted()`, the filter records **async dispatch started**, **not final completion**. Measuring streaming/async completion requires an appropriate listener/callback like Servlet `AsyncListener` and proper handling of multiple dispatches.
+- When `response.isCommitted()` and an error occurs mid-body, the status may stay `200` despite an incomplete transfer. The `outcome=exception` field prevents misinterpretation.
+- **There is no `response_body_bytes_sent` field in this log**, because Servlet response status and `Content-Length` are not network byte counters.
+- This logger omits raw URI/query, tokens, headers, request bodies, and filenames. Methods and routes may still require validation/escaping depending on your actual log sink format.
 
-### 10.2. Vì sao không “đếm body” bằng cách cache toàn response?
+### 10.2. Why Not "Count Body Bytes" by Buffering the Whole Response?
 
-Một số wrapper như `ContentCachingResponseWrapper` có thể lưu response content để ứng dụng đọc lại, hữu ích cho mục đích hạn chế. Nhưng nếu dùng nó trên download file 5 GiB chỉ để đếm byte, bạn có thể **vô tình buffer lượng dữ liệu khổng lồ trong heap**, phá mục tiêu streaming.
+Wrappers like `ContentCachingResponseWrapper` buffer response content so the application can re-read it, which has limited uses. Using it on a 5 GiB file download just to count bytes will **buffer huge payloads on the heap**, defeating streaming.
 
-Nếu thực sự cần byte count tại ứng dụng, hãy dùng instrumentation streaming **đếm số byte thực đi qua** không tạo bản sao full body và phải tính đến:
+If application-level byte counting is truly needed, use streaming instrumentation that **counts bytes passing through** without copying the full body, accounting for:
 
-- `write(int)`/`write(byte[], off, len)`/nonblocking write paths;
-- `OutputStream` và `Writer` (encoding làm thay đổi bytes);
-- Compression do container/proxy thực hiện **sau wrapper**;
-- Response reset/error/async completion;
-- Byte được app viết vào container khác byte đã gửi đến client;
-- Backpressure, partial writes và client disconnect.
+- `write(int)`/`write(byte[], off, len)`/non-blocking write paths;
+- `OutputStream` vs `Writer` (character encoding changes byte counts);
+- Compression applied by container/proxy **after the wrapper**;
+- Response resets, errors, and async completions;
+- Bytes written by the app into the container vs bytes actually transmitted to the client;
+- Backpressure, partial writes, and client disconnects.
 
-Thường **container/proxy byte counters** đáng tin cậy hơn cho egress tại chặng đó. Đừng buộc một Spring Filter tự giải mọi tầng bằng response caching.
+Usually **container/proxy byte counters** are more reliable for egress at that hop. Do not force a Spring Filter to solve every layer via response caching.
 
-### 10.3. `Content-Length` trong servlet là metadata khai báo
+### 10.3. `Content-Length` in Servlets Is Declared Metadata
 
-Ví dụ:
+Example:
 
 ```java
 long declaredRequestBytes = request.getContentLengthLong();
 String declaredResponseBytes = response.getHeader("Content-Length");
 ```
 
-`declaredRequestBytes` có thể là **-1** khi không biết. `declaredResponseBytes` có thể `null`, hoặc mô tả full representation trong ngữ cảnh phù hợp. Không đặt tên hai giá trị này thành `bytes_received` và `bytes_sent` khi chưa đo thực tế.
+`declaredRequestBytes` can be **-1** when unknown. `declaredResponseBytes` can be `null`, or describe the full representation in context. Do not name these `bytes_received` and `bytes_sent` without actual byte measurement.
 
-### 10.4. Handler timing, transaction timing và transfer timing
+### 10.4. Handler Timing, Transaction Timing, and Transfer Timing
 
-Một API tải tệp có thể:
+A file download API might:
 
-1. Kiểm tra quyền trong 10 ms.
-2. Đọc metadata storage trong 20 ms.
-3. Trả `ResponseEntity<Resource>`.
-4. Container tiếp tục stream 500 MiB tới client trong 30 giây.
+1. Check permissions in 10 ms.
+2. Read storage metadata in 20 ms.
+3. Return `ResponseEntity<Resource>`.
+4. Have the container stream 500 MiB to the client over 30 seconds.
 
-Nếu chỉ log duration của handler method, bạn sẽ thấy **30 ms**, không phải 30 giây. Cả hai số có thể đúng trong phạm vi đo tương ứng. Để giải thích chậm ở client, đối chiếu Nginx/gateway completion duration và bytes gửi, hoặc đo trực tiếp phía client.
+Logging only the handler method duration shows **30 ms**, not 30 seconds. Both numbers can be accurate within their respective scopes. To explain client-perceived slowness, inspect Nginx/gateway completion duration and sent bytes, or measure directly on the client.
 
-### 10.5. Exception mapping và nhiều dispatch
+### 10.5. Exception Mapping and Multiple Dispatches
 
-Servlet containers và Spring có thể dùng filter, controller exception handler, asynchronous dispatch, error dispatch và reverse proxy ở các điểm khác nhau. Vì vậy:
+Servlet containers and Spring involve filters, controller exception handlers, asynchronous dispatches, error dispatches, and reverse proxies at different points. Hence:
 
-- Một exception trong controller có thể được `@ExceptionHandler` chuyển thành `400` hoặc `500` trước khi dispatch kết thúc.
-- Một exception nổi ra khỏi filter có thể khiến servlet container tạo error response **sau đó**.
-- Asynchronous request có thể chạy thêm `ASYNC` dispatch; log theo từng dispatch có thể đếm **một request nhiều lần**.
-- Streaming đã commit headers có thể lỗi sau khi filter kết thúc.
+- A controller exception may be translated by `@ExceptionHandler` into `400` or `500` before dispatch ends.
+- An exception escaping the filter can cause the servlet container to render an error response **afterward**.
+- Asynchronous requests can trigger extra `ASYNC` dispatches; per-dispatch logging can count **one request multiple times**.
+- A streaming response with committed headers can fail after the filter has already exited.
 
-Đối với **request count/latency SLO**, ưu tiên HTTP server instrumentation đã xử lý lifecycle đầy đủ, hoặc hiện thực đúng một sự kiện completion và kiểm thử riêng async/error paths.
+For **request count/latency SLOs**, prefer HTTP server instrumentation that handles the full lifecycle, or implement a single completion event and test async/error paths explicitly.
 
-## 11. Micrometer và OpenTelemetry: đo requests thay vì tự xử lý mọi thứ
+## 11. Micrometer and OpenTelemetry: Measure Requests Instead of Reinventing Everything
 
-Instrumentation phổ biến có thể cung cấp metric duration, request count và các thuộc tính method, route, status; tên chính xác phụ thuộc **framework, phiên bản, registry và semantic conventions**.
+Standard instrumentation provides duration metrics, request counts, and attributes for method, route, and status; exact names depend on **framework, version, registry, and semantic conventions**.
 
-### 11.1. Spring Boot / Micrometer thường có HTTP server observations
+### 11.1. Spring Boot / Micrometer Typically Provides HTTP Server Observations
 
-Trong ứng dụng Spring Boot có Actuator/Micrometer và cấu hình quan sát phù hợp, bạn có thể thấy metric HTTP server như `http.server.requests` ở tầng Micrometer (tên và tags có thể khác theo phiên bản/cấu hình), phản ánh request count và duration.
+In a Spring Boot app with Actuator/Micrometer and observability configured, you will see HTTP server metrics like `http.server.requests` at the Micrometer layer (exact names/tags vary by version/config), capturing request count and duration.
 
-Không mặc định **mọi ứng dụng Spring Boot đã bật endpoint công khai** hay metric có histogram: điều đó phụ thuộc dependencies, settings và exporter. Bảo vệ Actuator/metrics endpoints bằng authorization/network policy, vì chúng có thể tiết lộ route và hoạt động nội bộ.
+Do not assume **every Spring Boot app exposes public metric endpoints** or enables histograms: that depends on dependencies, settings, and exporters. Protect Actuator/metrics endpoints with authorization and network policies, as they can reveal internal routes and activity.
 
-### 11.2. OpenTelemetry semantic conventions
+### 11.2. OpenTelemetry Semantic Conventions
 
-Ở những phiên bản semantic conventions hỗ trợ các tên hiện đại, HTTP server metrics có thể có:
+In semantic convention versions supporting modern names, HTTP server metrics may include:
 
 ```text
 http.server.request.duration
@@ -895,11 +895,11 @@ http.route
 http.response.status_code
 ```
 
-Đây là **ví dụ các tên trong semantic conventions**, không bảo đảm exporter/agent của bạn đang phát tất cả chúng. Một instrumentation cũ có thể dùng tên khác; OpenTelemetry còn có cơ chế ổn định/migration semantic conventions. Phải kiểm tra **phiên bản instrumentation thực tế** trước khi viết dashboard.
+These are **example semantic convention names**, not a guarantee your exporter/agent emits all of them. Older instrumentation may use different names; OpenTelemetry also has stability/migration mechanisms for semantic conventions. Always verify your **actual instrumentation version** before building dashboards.
 
-### 11.3. Tránh tạo metric labels từ dữ liệu không giới hạn
+### 11.3. Avoid Unbounded Metric Labels
 
-Tốt:
+Good:
 
 ```text
 service="file-api"
@@ -908,7 +908,7 @@ route="/v1/files/{id}/download"
 status_code="206"
 ```
 
-Nguy hiểm:
+Dangerous:
 
 ```text
 user_id="573"
@@ -917,17 +917,17 @@ request_id="req-7ca2"
 filename="private-report.pdf"
 ```
 
-Các label ở ví dụ thứ hai có thể tạo vô hạn time series và lộ bí mật. Traces/logs có thể chứa ID sau redaction và theo retention thích hợp; metric labels cần được giới hạn.
+Labels in the second example can generate unbounded time series and leak secrets. Traces and logs can store redacted IDs under proper retention; metric labels must remain bounded.
 
-### 11.4. Histogram là lựa chọn hợp lý cho latency phân phối
+### 11.4. Histograms Are the Right Choice for Latency Distributions
 
-Để theo dõi p95/p99 trên nhiều instances, có thể dùng **histogram buckets** phù hợp với SLO. Nếu chỉ thu một con số `duration_ms` cuối cùng trong một gauge, không thể tính distribution latency đúng cho hàng nghìn requests.
+To track p95/p99 across instances, use **histogram buckets** aligned with your SLO. Recording only the latest `duration_ms` in a gauge cannot compute latency distributions across thousands of requests.
 
-Histogram buckets cũng có trade-off giữa độ phân giải và chi phí lưu trữ. Ví dụ một route JSON có SLO 300 ms cần buckets quanh 100–300 ms; một download video dài có thể cần phân phối khác. **Không chọn buckets chỉ vì mặc định** mà không quan sát traffic.
+Histogram buckets also trade off resolution against storage cost. A JSON route with a 300 ms SLO needs buckets around 100–300 ms; a long video download needs a different distribution. **Do not rely blindly on default buckets** without observing actual traffic.
 
-### 11.5. PromQL minh họa, phải đối chiếu tên exporter thực
+### 11.5. Illustrative PromQL—Verify Against Actual Exporter Names
 
-Ví dụ một môi trường có Prometheus metric HTTP server theo dạng `http_server_requests_seconds_*` và label `status`:
+Suppose an environment exposes Prometheus HTTP server metrics shaped as `http_server_requests_seconds_*` with a `status` label:
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -935,9 +935,9 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Ý nghĩa: **tỉ lệ requests `5xx` trong cửa sổ 5 phút**, với điều kiện denominator khác 0. Đây là **ví dụ**, không chạy nguyên xi nếu exporter đổi tên metric/label.
+Meaning: **`5xx` request ratio over a 5-minute window**, assuming a non-zero denominator. This is an **example**—it will not run verbatim if your exporter uses different metric or label names.
 
-Ví dụ p95 từ histogram:
+Example p95 from a histogram:
 
 ```promql
 histogram_quantile(
@@ -948,128 +948,128 @@ histogram_quantile(
 )
 ```
 
-Với Micrometer, `uri` thường là tag route/template khi HTTP instrumentation đúng. Nếu `uri` bị cấu hình thành raw path, **không nên dùng truy vấn đó để tạo hàng triệu series**. Tên label và việc bật histogram cần đối chiếu với Prometheus data thật.
+In Micrometer, `uri` is typically the route/template tag when HTTP instrumentation is active. If `uri` is misconfigured as the raw path, **do not run that query across millions of series**. Verify label names and histogram settings against real Prometheus data.
 
-### 11.6. Không suy byte egress từ latency metrics
+### 11.6. Do Not Infer Egress Bytes from Latency Metrics
 
-Metric duration/count thường **không tự đo bytes thực gửi**. Muốn tính throughput, dùng bộ đếm có định nghĩa rõ từ proxy/container (ví dụ bytes response body ở ingress) hoặc instrumentation chuyên biệt. Không lấy `Content-Length` và nhân với request count để tuyên bố đã truyền đúng số byte khi có HEAD, `206`, gzip, cache hoặc truncated streams.
+Duration/count metrics **do not automatically measure sent bytes**. To track throughput, use well-defined counters from the proxy/container (e.g., response body bytes at ingress) or dedicated instrumentation. Never multiply `Content-Length` by request count to claim exact byte transfer when HEAD, `206`, gzip, caching, or truncated streams exist.
 
-## 12. Từ năm tín hiệu cơ bản tới dashboard có ích
+## 12. From Five Core Signals to Useful Dashboards
 
-Một dashboard HTTP thông dụng thường nhóm theo **request rate, errors và duration** (thường gọi là các tín hiệu RED), bổ sung **bytes/throughput** và kết quả upload/download khi hệ thống có file lớn.
+A standard HTTP dashboard groups by **request rate, errors, and duration** (often called RED signals), plus **bytes/throughput** and upload/download completion outcomes when handling large files.
 
-### 12.1. Request rate
+### 12.1. Request Rate
 
-Số requests nhận/hoàn tất mỗi giây:
+Requests received/completed per second:
 
 \[
 \operatorname{RPS} =
-\frac{\text{số requests trong khoảng đo}}{\text{số giây của khoảng đo}}.
+\frac{\text{requests in measurement window}}{\text{seconds in measurement window}}.
 \]
 
-Ví dụ **3.000 requests trong 60 giây** tương ứng **50 req/s** theo phép chia đơn giản. Nhưng cần xác định:
+For instance, **3,000 requests in 60 seconds** gives **50 req/s** by simple division. Still, specify:
 
-- Đếm tại **gateway** hay **origin**?
-- Một retry origin có được đếm thêm một lần?
-- Có bao gồm health checks, bots và preflight `OPTIONS`?
-- Chỉ đếm request hoàn tất, hay cả request aborted/timed out?
-- Đơn vị thời gian và các nhãn route/method/status có nhất quán?
+- Measured at the **gateway** or **origin**?
+- Does an origin retry count as an extra request?
+- Are health checks, bots, and `OPTIONS` preflights included?
+- Are only completed requests counted, or aborted/timed-out requests as well?
+- Are time units and route/method/status labels consistent?
 
-Không so sánh origin RPS với gateway RPS mà quên cache hit và retry.
+Never compare origin RPS with gateway RPS while forgetting cache hits and retries.
 
-### 12.2. Error rate
+### 12.2. Error Rate
 
-Một định nghĩa thường dùng:
+A commonly used definition:
 
 \[
 \text{5xx rate} =
-\frac{\text{số HTTP final responses thuộc nhóm 5xx}}
-{\text{số HTTP final responses có status}}
+\frac{\text{HTTP final responses in 5xx}}
+{\text{HTTP final responses with a status}}
 \times100\%.
 \]
 
-Nếu có 1.000 final responses, 25 response `5xx`, tỉ lệ là **2,5%** trong tập đo ấy.
+With 1,000 final responses and 25 `5xx` responses, the rate is **2.5%** over that dataset.
 
-Tuy nhiên, cần có dashboard phụ cho:
+However, maintain auxiliary panels for:
 
-- **Client aborts** không nhận full response;
-- **Timeouts trước response** và network errors;
-- **4xx theo loại** (đặc biệt `401`, `403`, `404`, `413`, `416`, `429`);
-- **Business errors** bên trong response `200` nếu API dùng contract sai hoặc semantics riêng;
-- **Unavailable resource** và error do upstream/proxy;
-- **Retry attempts** có thể che lỗi ở lớp gọi.
+- **Client aborts** that did not receive the full response;
+- **Pre-response timeouts** and network errors;
+- **4xx broken down by code** (especially `401`, `403`, `404`, `413`, `416`, `429`);
+- **Business errors** inside `200` responses if an API uses improper contracts or custom semantics;
+- **Unavailable resources** and upstream/proxy errors;
+- **Retry attempts** that might mask errors at the calling layer.
 
-Không gộp mọi `4xx` thành server error. `429` còn có thể là biểu hiện rate limiting **đúng chính sách** nhưng gây trải nghiệm kém nếu xuất hiện quá nhiều.
+Do not lump all `4xx` responses into server errors. `429` may represent **working** rate limiting, though excessive occurrences hurt user experience.
 
-### 12.3. Duration percentiles
+### 12.3. Duration Percentiles
 
-Nên phân tách latency theo route/method, và nhiều khi theo kiểu response:
+Separate latency by route/method, and often by response type:
 
 ```text
-GET  /v1/users/{id}            → JSON nhỏ
-GET  /v1/files/{id}/download   → có thể stream nhiều GiB
-POST /v1/files                  → upload nhiều GiB
+GET  /v1/users/{id}            → small JSON
+GET  /v1/files/{id}/download   → may stream multiple GiB
+POST /v1/files                 → upload multiple GiB
 ```
 
-Nếu tính một p95 chung của cả ba, tỉ lệ download/upload trong traffic có thể làm thay đổi percentile dù API JSON không chậm đi.
+Computing one combined p95 across all three lets download/upload traffic shifts distort the percentile even when JSON APIs have not slowed down.
 
-### 12.4. Bytes và throughput
+### 12.4. Bytes and Throughput
 
-Giả sử ingress thực ghi nhận **150 MiB response body bytes** trong **30 giây**:
+Suppose ingress measures **150 MiB of response body bytes** over **30 seconds**:
 
 \[
 \text{body throughput} = 150\ \mathrm{MiB}/30\ \mathrm{s}
 =5\ \mathrm{MiB/s}.
 \]
 
-Nhưng đây là throughput **ở ingress** cho tập traffic đó, không phải tốc độ của một user hay số bytes origin đã đọc từ storage. Với CDN hit, origin có thể không xử lý request; với gzip, identity bytes có thể lớn hơn byte response gửi.
+This is throughput **at ingress** for that traffic set, not an individual user's bandwidth or the bytes origin read from storage. With CDN hits, the origin may not handle the request; with gzip, identity bytes may exceed wire response bytes.
 
-Nên phân biệt:
+Distinguish:
 
-- Request inbound body throughput;
-- Response outbound body throughput;
-- Decoded body throughput nếu service thực sự decode;
+- Inbound request body throughput;
+- Outbound response body throughput;
+- Decoded body throughput if the service actually decodes;
 - Storage read/write throughput;
-- Cache hit/miss theo route;
-- Per-tenant quotas nếu cần nhưng **không đưa tenant ID vô hạn vào metrics labels**.
+- Cache hit/miss by route;
+- Per-tenant quotas if needed, **without putting unbounded tenant IDs into metric labels**.
 
-### 12.5. Đặt SLO đúng chỗ đo
+### 12.5. Place SLOs at the Right Measurement Point
 
-Một SLO ví dụ có thể là:
+An example SLO might be:
 
-> 99% GET JSON ở route `/v1/profile` trả final status khác 5xx với origin duration không vượt 300 ms, trong một cửa sổ đo xác định.
+> 99% of JSON GETs on `/v1/profile` return a non-5xx final status with origin duration not exceeding 300 ms, over a defined measurement window.
 
-Đó **không phải** SLO đo “user nhận xong video”. Đối với download lớn, có thể cần **transfer completion rate**, TTFB, throughput percentile, checksum success hoặc client observed completion time.
+That is **not** an SLO measuring "the user finished receiving the video." Large downloads may need **transfer completion rate**, TTFB, throughput percentiles, checksum success, or client-observed completion time.
 
-SLO phải định nghĩa rõ **population**, **observer**, **unit**, **success condition**, **window** và cách xử lý aborts, cache hits, retries.
+An SLO must specify **population**, **observer**, **unit**, **success condition**, **window**, and how aborts, cache hits, and retries are handled.
 
-### 12.6. Histogram buckets và cardinality
+### 12.6. Histogram Buckets and Cardinality
 
-Lựa chọn tags:
+Tag selection:
 
 ```text
 service, environment, method, route_template, status_class
 ```
 
-thường có cardinality thấp hơn:
+has far lower cardinality than:
 
 ```text
 request_id, raw_url, user_id, exact_filename, arbitrary_error_message
 ```
 
-Số lượng time series gần bằng tích số khả năng của từng label, nhân với số buckets và loại metric. Một histogram với 20 buckets và hàng trăm nghìn raw paths có thể quá tốn kém. Dùng template route và nhóm status/exception theo danh sách bounded.
+The number of time series roughly equals the product of possible values across labels, multiplied by bucket count and metric types. A 20-bucket histogram across hundreds of thousands of raw paths is prohibitively expensive. Use route templates and bounded status/exception groups.
 
-### 12.7. Dashboard nên cho phép drill-down nhưng không log data nhạy cảm
+### 12.7. Dashboards Should Enable Drill-Down Without Logging Sensitive Data
 
-Một panel “5xx tăng ở `POST /v1/files`” có thể liên kết tới traces/logs theo **trace_id/request_id** hoặc khoảng thời gian/service. Logs/traces cần bảo vệ bằng RBAC/retention. Không cần log body, token hoặc raw query để điều tra một tăng đột biến 413/500.
+A panel showing "5xx spike on `POST /v1/files`" can link to traces/logs by **trace_id/request_id** or time window/service. Protect logs and traces with RBAC and retention limits. You do not need bodies, tokens, or raw queries in logs to investigate a 413/500 spike.
 
-## 13. Phía client: dùng `curl` để đối chiếu với access logs
+## 13. Client Side: Using `curl` to Cross-Check Access Logs
 
-Proxy metrics giúp hiểu phía server, nhưng chỉ client biết chính xác người dùng đã đợi bao lâu từ điểm bắt đầu request của mình. `curl` có thể đo thời gian ở những giai đoạn và kích thước mà chính nó quan sát.
+Proxy metrics explain the server side, but only the client knows how long the user actually waited from request initiation. `curl` can measure per-phase timings and sizes from its own vantage point.
 
-### 13.1. Đo status, byte và thời gian từ một lượt request
+### 13.1. Measuring Status, Bytes, and Timing from a Single Request
 
-Thực hành trên endpoint **giả định do bạn kiểm soát**:
+Test against a **hypothetical endpoint you control**:
 
 ```bash
 curl --silent --show-error \
@@ -1079,36 +1079,36 @@ curl --silent --show-error \
   'https://api.example.test/v1/files/example/download'
 ```
 
-`--dump-header` lưu response headers riêng; `--output` lưu response body riêng. Các thời gian `time_*` của curl có đơn vị **giây**, thường tính từ thời điểm bắt đầu transfer của libcurl tới mốc tương ứng, không phải durations độc lập luôn cộng được. `size_download` là số byte download được curl đo theo semantics của libcurl; **không đồng nghĩa số byte đã ghi bền vững xuống ổ đĩa** hoặc decoded bytes của ứng dụng trong mọi cấu hình.
+`--dump-header` saves response headers separately; `--output` saves the response body separately. `curl`'s `time_*` values are in **seconds**, usually measured from the start of the libcurl transfer to each milestone—not independent durations you can freely add. `size_download` is the downloaded byte count per libcurl semantics; **it is not synonymous with bytes durably flushed to disk** or application-decoded bytes across all configs.
 
-Nếu server trả `401` hoặc `500`, `probe.body` có thể chứa **body lỗi**. Luôn xem status, không coi mọi file output là file download thành công.
+If the server returns `401` or `500`, `probe.body` may contain an **error body**. Always inspect status rather than assuming every output file is a valid downloaded file.
 
-### 13.2. Giải thích các mốc curl
+### 13.2. Explaining `curl` Milestones
 
-| curl variable | Mô tả khái quát |
+| `curl` variable | General description |
 |---|---|
-| `time_namelookup` | Thời gian tới khi hoàn thành name lookup. |
-| `time_connect` | Thời gian tới khi kết nối tới remote được thiết lập. |
-| `time_appconnect` | Thời gian tới khi TLS/ứng dụng connect setup hoàn tất khi áp dụng. |
-| `time_starttransfer` | Thời gian tới khi bắt đầu nhận byte đầu response; gần với TTFB theo mốc curl. |
-| `time_total` | Tổng thời gian transfer mà curl quan sát. |
-| `size_download` | Số byte download theo bộ đếm của curl. |
-| `http_code` | HTTP final response code nếu curl nhận được. |
+| `time_namelookup` | Time until name lookup completes. |
+| `time_connect` | Time until the connection to the remote peer is established. |
+| `time_appconnect` | Time until TLS/application connect setup completes, when applicable. |
+| `time_starttransfer` | Time until the first response byte begins arriving; close to TTFB per `curl` milestones. |
+| `time_total` | Total transfer time observed by `curl`. |
+| `size_download` | Downloaded bytes per `curl`'s counter. |
+| `http_code` | Final HTTP response code if `curl` received one. |
 
-Các time variables thường là **các mốc tích lũy từ cùng điểm bắt đầu**, không phải các khoảng độc lập. Muốn ước tính riêng một pha, phải biết chính xác các mốc và xử lý connection reuse, redirect, proxy và DNS/TLS không diễn ra trong lần gọi đó.
+The time variables are typically **cumulative milestones from the same start point**, not independent intervals. Estimating a single phase requires knowing the exact milestones and accounting for connection reuse, redirects, proxies, and skipped DNS/TLS steps.
 
-### 13.3. Ví dụ hai lượt request khi có redirect
+### 13.3. Example of Two Requests During a Redirect
 
 ```text
 GET /downloads/latest  → 302 Found
 GET /downloads/v8      → 200 OK
 ```
 
-Nếu client tự động theo redirect, `time_total` có thể bao gồm nhiều bước; `http_code` thường phản ánh **final response**. Còn gateway access log sẽ có **mỗi HTTP request một dòng**. Không lấy một final status duy nhất rồi giả định hệ thống chỉ xử lý một HTTP request.
+If the client follows redirects automatically, `time_total` may cover multiple steps while `http_code` reflects the **final response**. Meanwhile, gateway access logs will show **one row per HTTP request**. Do not look at a single final status and assume the system processed only one HTTP request.
 
-### 13.4. Phân biệt TTFB với body transfer
+### 13.4. Distinguishing TTFB from Body Transfer
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 status=200
@@ -1117,38 +1117,38 @@ total_s=10.200
 bytes=104857600
 ```
 
-Khoảng chênh lệch lớn giữa TTFB và total có thể phản ánh **thời gian truyền body** hoặc các yếu tố khác sau first byte, không chứng minh controller xử lý thêm 10 giây. Kết hợp proxy bytes, origin span và client network conditions để kết luận.
+A large gap between TTFB and total time may reflect **body transfer duration** or post-first-byte factors, rather than proving the controller spent 10 more seconds running. Combine proxy bytes, origin spans, and client network conditions before concluding.
 
-### 13.5. So với Nginx và Spring ở cùng một request
+### 13.5. Comparing Client, Nginx, and Spring on the Same Request
 
-| Điểm đo | Ví dụ giả định | Cách đọc |
+| Measurement point | Hypothetical example | How to read it |
 |---|---|---|
-| Client curl `time_total` | 10,20 s | Thời gian curl quan sát toàn transfer. |
-| Nginx `$request_time` | 10,11 s | Thời gian request ở Nginx, phụ thuộc network/buffering. |
-| Nginx `$upstream_response_time` | 0,12 s | Upstream phase theo Nginx; có thể khác nếu response streaming/retries. |
-| Spring handler timer | 0,08 s | Thời gian handler chạy; không nhất thiết tới byte cuối. |
-| Nginx `$body_bytes_sent` | 100 MiB | Response body bytes gateway ghi nhận đã gửi. |
+| Client `curl` `time_total` | 10.20 s | Total transfer time observed by `curl`. |
+| Nginx `$request_time` | 10.11 s | Request time at Nginx, depending on network/buffering. |
+| Nginx `$upstream_response_time` | 0.12 s | Upstream phase per Nginx; may differ with streaming/retries. |
+| Spring handler timer | 0.08 s | Handler execution time; not necessarily through the last byte. |
+| Nginx `$body_bytes_sent` | 100 MiB | Response body bytes Nginx recorded as sent. |
 
-Những số này là **một tình huống giả định**, không phải kết quả thực nghiệm. Nếu các số không đồng nhất, hãy phân tích mốc thời gian, buffering, proxy cache hit và điểm đo trước khi kết luận có bug.
+These numbers depict a **hypothetical scenario**, not an empirical benchmark. If numbers diverge, analyze milestone boundaries, buffering, proxy cache hits, and measurement points before assuming a bug.
 
-### 13.6. Dùng `curl -I` để kiểm tra HEAD, không coi là tải file
+### 13.6. Using `curl -I` to Check HEAD, Not as a File Download
 
 ```bash
 curl --head --dump-header - \
   'https://api.example.test/v1/files/example/download'
 ```
 
-HEAD không có response content. `Content-Length` nếu có thể mô tả representation tương ứng, không phải số byte body curl vừa tải. Khi đối chiếu metrics phải biết client thật sự gửi **HEAD** chứ không phải GET.
+HEAD has no response content. `Content-Length`, if present, may describe the corresponding GET representation, not bytes downloaded by `curl`. When reconciling metrics, record that the client sent **HEAD**, not GET.
 
-### 13.7. Khi không có final HTTP response
+### 13.7. When There Is No Final HTTP Response
 
-DNS/TLS failure, reset trước response hoặc timeout có thể khiến curl hiển thị lỗi và không có HTTP final status. Đừng “điền” `500` vào dashboard phía client chỉ vì request thất bại ở transport. Theo dõi nhóm **network_error** riêng và giữ curl exit code/diagnostic trong phạm vi log an toàn.
+DNS/TLS failures, pre-response resets, or timeouts can cause `curl` to exit with an error and no final HTTP status. Do not "fill in" `500` on client-side dashboards just because transport failed. Track a separate **network_error** category and keep `curl` exit codes/diagnostics within safe logging bounds.
 
-## 14. Các tình huống chẩn đoán từ method, route, status, bytes và duration
+## 14. Diagnostic Scenarios Using Method, Route, Status, Bytes, and Duration
 
-### 14.1. API JSON chậm sau khi gọi database
+### 14.1. JSON API Slow After Database Calls
 
-Giả sử logs:
+Suppose logs show:
 
 ```json
 {
@@ -1162,19 +1162,19 @@ Giả sử logs:
 }
 ```
 
-Body chỉ **2.450 byte** nhưng origin duration **1,85 giây**. Vấn đề ít có khả năng chỉ vì file quá lớn; cần trace downstream spans:
+The body is only **2,450 bytes**, yet origin duration is **1.85 seconds**. A huge payload is unlikely to be the cause; trace downstream spans:
 
-- Query database có mất 1,5 giây?
-- Có connection pool wait?
-- Có lock hoặc rate limit?
-- Có gọi dịch vụ khác?
-- Có mất thời gian serialize JSON lớn bất thường không?
+- Did a database query take 1.5 seconds?
+- Was there connection pool wait?
+- Was there lock contention or rate limiting?
+- Were other services called?
+- Did serializing an unexpectedly complex JSON structure take long?
 
-**Không kết luận database là nguyên nhân chỉ từ năm field**: chúng xác định request và triệu chứng, còn trace/profile mới giúp xác định bottleneck.
+**Do not conclude the database is the cause from five fields alone**: they identify the request and symptom, while traces and profiles pinpoint the bottleneck.
 
-### 14.2. Tải file chậm nhưng app logic nhanh
+### 14.2. Slow File Download with Fast App Logic
 
-Ví dụ:
+Example:
 
 ```text
 gateway: GET /v1/files/42/download, 200, body=100 MiB, duration=12.0 s
@@ -1182,37 +1182,37 @@ origin:  GET /v1/files/{id}/download, 200, handler=35 ms
 client:  total=12.2 s, downloaded=100 MiB
 ```
 
-Hướng kiểm tra:
+Where to check:
 
-1. Client network throughput và băng thông ingress;
-2. Proxy buffering/throttling và egress limits;
-3. File streaming có bị chặn theo I/O không;
-4. CDN cache behavior và TLS overhead;
-5. Sự khác nhau giữa handler return và last byte.
+1. Client network throughput and ingress bandwidth;
+2. Proxy buffering/throttling and egress limits;
+3. Whether file streaming is I/O-bound;
+4. CDN caching behavior and TLS overhead;
+5. Difference between handler return and last byte.
 
-Không sửa SQL query chỉ vì người dùng báo “API chậm” khi chủ yếu là **truyền 100 MiB qua đường mạng**.
+Do not tune SQL queries just because users report "the API is slow" when the bulk of the time is **transferring 100 MiB over the network**.
 
-### 14.3. Origin `200` nhưng client nhận `504`
+### 14.3. Origin `200` Yet Client Receives `504`
 
 ```text
 gateway: GET /v1/reports, status=504, duration=2.00 s
 origin:  GET /internal/reports, status=200, duration=3.20 s
 ```
 
-Đây có thể là **gateway timeout 2 giây**, trong khi origin hoàn thành sau 3,2 giây. Cần trace/correlation cùng request để xác minh. Hướng xử lý có thể là giảm thời gian xử lý, áp async job API hoặc điều chỉnh deadline **có đánh giá SLO**, không chỉ tăng timeout vô hạn.
+This is likely a **2-second gateway timeout**, while the origin finished after 3.2 seconds. Use traces/correlation IDs for the same request to verify. Options include speeding up processing, adopting an async job API, or adjusting deadlines **with SLO review**—not blindly raising timeouts forever.
 
-### 14.4. `304` làm byte metrics trông “quá nhỏ”
+### 14.4. `304` Making Byte Metrics Look "Too Small"
 
 ```text
 GET /assets/logo.png → 304 Not Modified
-response Content-Length: có thể vắng mặt/metadata theo semantics
+response Content-Length: may be absent/metadata per semantics
 response_body_bytes_sent: 0
 duration: 4 ms
 ```
 
-Nếu client cache hợp lệ, không cần gửi lại image bytes. Việc egress giảm khi `304` tăng có thể là hiệu quả cache, **không phải server đột nhiên gửi thiếu file**. Nhưng `304` cũng không tự mang dữ liệu cho client chưa có cached representation đầy đủ.
+If the client's cache is valid, there is no need to resend image bytes. Lower egress as `304` rises indicates caching is working, **not that the server suddenly dropped file bytes**. However, `304` cannot supply data to a client lacking a complete cached representation.
 
-### 14.5. Request `206` dùng Range nhưng số byte nhỏ
+### 14.5. `206` Range Requests Have Small Byte Counts
 
 ```text
 GET /files/movie.mp4
@@ -1222,9 +1222,9 @@ Content-Range: bytes 0-999/2000000000
 body bytes sent: 1000
 ```
 
-`1.000` byte gửi là bình thường với một partial response; không lấy total representation **2.000.000.000** làm egress. Để đánh giá traffic video, xem lượng requests Range và byte sum, không đếm “mỗi request bằng kích thước full video”.
+`1,000` bytes sent is expected for a partial response; do not count the **2,000,000,000** representation total as egress. To evaluate video traffic, look at Range request counts and summed bytes sent, rather than multiplying every request by the full video size.
 
-### 14.6. `416` khi resume nhưng không có content
+### 14.6. `416` on Resume Has No Content
 
 ```text
 GET /files/object
@@ -1234,20 +1234,20 @@ Content-Range: bytes */1000
 response_body_bytes_sent: 0
 ```
 
-Server có thể trả lỗi vì không còn byte ở offset 1000 của representation dài 1.000. `416` không phải `413` (request body quá lớn), cũng không có nghĩa 1.000 byte đã được gửi trong response lỗi. Client cần kiểm tra local file version/integrity thay vì append response.
+The server returns an error because offset 1000 does not exist in a 1,000-byte representation. `416` is not `413` (request body too large), nor does it mean 1,000 error bytes were sent. The client should check its local file version/integrity rather than appending the error response.
 
-### 14.7. `413` của upload: request bytes ở ingress và app khác nhau
+### 14.7. Upload `413`: Ingress vs. App Request Bytes Differ
 
 ```text
 gateway: POST /v1/files, 413, request_length=12 MiB
-origin:  không có HTTP access log tương ứng
+origin:  no matching HTTP access log
 ```
 
-Có thể gateway đã áp giới hạn trước khi chuyển body tới origin. **Không có origin log không đồng nghĩa request chưa từng đến hệ thống**. Cần xem ingress access/error logs, config max-body-size, policy WAF và declared/received bytes.
+The gateway likely enforced a limit before forwarding the body to the origin. **Absence of an origin log does not mean the request never reached the system.** Check ingress access/error logs, max-body-size config, WAF policy, and declared/received bytes.
 
-Nếu API cho upload tối đa 100 MiB nhưng ingress từ chối ở 10 MiB, cần làm rõ hợp đồng và cấu hình ở các chặng. Đừng tự giải quyết bằng cách tăng Java heap.
+If the API advertises 100 MiB uploads while ingress rejects at 10 MiB, align the contract and configuration across hops. Do not try to fix it by increasing Java heap size.
 
-### 14.8. Controller ghi `200`, client hủy stream
+### 14.8. Controller Logs `200`, Client Cancels Stream
 
 ```text
 origin handler: returned 200 in 40 ms
@@ -1257,11 +1257,11 @@ expected representation size: 100 MiB
 outcome: client_disconnected / transfer_incomplete
 ```
 
-Một response đã commit headers `200` **không thể đổi thành `500` hợp lệ** ở giữa body. Vì vậy nếu dashboard chỉ dùng status code, transfer có thể bị tính là thành công. Thêm **outcome/bytes-completion** từ chặng có thể quan sát và kết hợp client-side checks.
+Once `200` headers are committed, the status **cannot validly change to `500`** mid-body. Thus dashboards relying solely on status codes will count this transfer as a success. Add **outcome/bytes-completion** from an observing hop and combine with client-side checks.
 
-### 14.9. Nhiều `404` từ đường dẫn khác nhau
+### 14.9. Many `404`s Across Varying Paths
 
-Nếu raw path labels tạo hàng trăm nghìn series như:
+If raw path labels create hundreds of thousands of series like:
 
 ```text
 /admin/guess-1
@@ -1270,137 +1270,137 @@ Nếu raw path labels tạo hàng trăm nghìn series như:
 ...
 ```
 
-có thể là crawler hoặc scanning. Với metrics, nhóm thành `route="unmatched"` và `status=404`; với security logs được bảo vệ, có thể giữ **sanitized path** hoặc hash/tập hợp mẫu cần điều tra. Không cho request path do người lạ gửi trở thành metric label vô hạn.
+this may be a crawler or scanner. In metrics, bucket them as `route="unmatched"` with `status=404`; in protected security logs, retain **sanitized paths** or hashes/samples for investigation. Never allow stranger-supplied request paths to become unbounded metric labels.
 
-### 14.10. `429` tăng khi tải từng phần
+### 14.10. `429` Spikes During Byte-Range Polling
 
-Một downloader gửi hàng nghìn requests `Range` một byte có thể bị rate limit, dù response body bytes nhỏ. Request rate, CPU/IO, bytes và status `429` cần được xem cùng nhau; chỉ nhìn response bytes sẽ bỏ qua chi phí mỗi request.
+A downloader firing thousands of 1-byte `Range` requests can hit rate limits even when response body bytes are tiny. Inspect request rate, CPU/IO, bytes, and `429` status together; looking only at response bytes hides per-request overhead.
 
-### 14.11. Cache hit ở gateway khiến origin RPS giảm
+### 14.11. Gateway Cache Hits Reduce Origin RPS
 
 ```text
 gateway: 1000 GET /assets/app.js, 200/304, cache hit
 origin:  30 GET /assets/app.js
 ```
 
-Nếu CDN serve từ cache, origin không nhất thiết nhận mọi request. So sánh RPS gateway với origin để tìm cache hit/miss, nhưng không gọi 970 request “bị mất” nếu chúng được phục vụ hợp lệ ở edge.
+When a CDN serves from cache, the origin does not receive every request. Compare gateway and origin RPS to measure cache hits/misses, but do not call the 970 requests "lost" if they were validly served at the edge.
 
-### 14.12. Một sự kiện client tạo nhiều origin attempts
+### 14.12. One Client Event Generates Multiple Origin Attempts
 
-Ngược lại, gateway có thể retry một request tới hai upstream servers; origin logs có nhiều attempt trong khi client chỉ thấy một response. Nên dùng `attempt_id`/retry metadata và correlation/trace ID. Không cộng logs của tất cả hops để tính số người dùng duy nhất.
+Conversely, a gateway may retry a request across two upstream servers; origin logs show multiple attempts while the client sees one response. Use `attempt_id`/retry metadata and correlation/trace IDs. Never sum log lines across all hops to count unique users.
 
-### 14.13. Nhiều `502` không giống `500`
+### 14.13. Many `502`s Differ from `500`s
 
-`500` thường là final error response do một server xử lý request không hoàn tất; `502 Bad Gateway` là gateway nhận phản hồi không hợp lệ từ upstream theo HTTP semantics. Từ access log, cần biết **chặng phát status**, upstream status, reset, TLS và connection health; không tự kết luận mọi `502` do exception trong business controller.
+`500` is typically a final error response emitted by a server that failed to finish processing; `502 Bad Gateway` means the gateway received an invalid response from upstream per HTTP semantics. From access logs, check **which hop emitted the status**, upstream status, resets, TLS, and connection health; do not assume every `502` stems from an exception inside a business controller.
 
-### 14.14. `204` có 0 byte body là hợp lệ
+### 14.14. `204` With 0 Body Bytes Is Valid
 
-Một DELETE có thể trả `204 No Content`. Body byte count bằng 0 **không phải lỗi**. Nếu server phát `Content-Length`/body không phù hợp, cần sửa implementation; nhưng monitoring không nên tạo alert “mọi response 0 byte là mất dữ liệu”.
+A DELETE can return `204 No Content`. A zero body byte count **is not an error**. If a server erroneously emits `Content-Length`/body on `204`, fix the server implementation; monitoring should not fire alerts claiming "every 0-byte response lost data."
 
-## 15. Bảo mật, quyền riêng tư và tính tin cậy của logs
+## 15. Security, Privacy, and Reliability of Logs
 
-HTTP access logs là dữ liệu vận hành có giá trị, nhưng cũng có thể trở thành nơi lưu tokens và dữ liệu khách hàng. Ghi “mọi thứ để debug” thường làm tăng rủi ro hơn lợi ích.
+HTTP access logs are valuable operational data, yet can easily become a store of tokens and customer records. Logging "everything for debugging" usually introduces more risk than benefit.
 
-### 15.1. Danh sách thông tin không nên log nguyên văn theo mặc định
+### 15.1. Data Not to Log Verbatim by Default
 
-| Nguồn | Ví dụ rủi ro | Phương án |
+| Source | Example risk | Approach |
 |---|---|---|
-| `Authorization` | Bearer token, API key. | Không log; chỉ ghi trạng thái auth, loại credentials được chuẩn hóa. |
-| `Cookie`/`Set-Cookie` | Session secrets. | Redact; không đưa vào metrics/traces. |
-| Query string | Signed URLs, OAuth code, email. | Không ghi raw query; allowlist keys không nhạy cảm khi cần. |
-| Path | User ID, invoice number, file name. | Ưu tiên route template; sanitized path chỉ trong security logs có kiểm soát. |
-| Request/response body | PII, binary files, passwords. | Không dump; chỉ log size/type/outcome khi phù hợp. |
-| User-Agent/Referer | Có thể chứa dữ liệu không kiểm soát. | Giới hạn độ dài, sanitize và review trước khi ghi. |
-| `X-Forwarded-*` | Có thể spoof từ Internet. | Chỉ tin sau trusted ingress và sanitization. |
-| Exception message | Có thể chứa SQL, URL, token hoặc raw input. | Nhóm theo exception type/error code; redact message. |
+| `Authorization` | Bearer tokens, API keys. | Do not log; record only auth state and normalized credential type. |
+| `Cookie`/`Set-Cookie` | Session secrets. | Redact; omit from metrics and traces. |
+| Query string | Signed URLs, OAuth codes, emails. | Do not log raw queries; allowlist non-sensitive keys if needed. |
+| Path | User IDs, invoice numbers, filenames. | Prefer route templates; sanitized paths only in controlled security logs. |
+| Request/response body | PII, binary files, passwords. | Never dump; log only size/type/outcome when appropriate. |
+| User-Agent/Referer | Can hold uncontrolled input. | Cap length, sanitize, and review before logging. |
+| `X-Forwarded-*` | Spoofable from the Internet. | Trust only after a trusted ingress and sanitization. |
+| Exception message | Can embed SQL, URLs, tokens, or raw input. | Group by exception type/error code; redact messages. |
 
-### 15.2. Access log phải chống log injection
+### 15.2. Access Logs Must Defend Against Log Injection
 
-Nếu path có newline hoặc ký tự control đã được decode, nối trực tiếp raw string vào log text có thể tạo **dòng log giả**. Dùng JSON structured logging có escaping đúng, độ dài tối đa cho fields, và tránh interpolate raw user-supplied values vào format không an toàn.
+If a decoded path contains newlines or control characters, concatenating the raw string into plain text logs can forge **fake log lines**. Use structured JSON logging with proper escaping, field length limits, and avoid interpolating raw user-supplied values into unsafe formats.
 
-Nginx `log_format ... escape=json` giúp escape giá trị khi xuất JSON, **không tự xóa PII hoặc tokens**. Khâu redaction vẫn cần thiết.
+Nginx `log_format ... escape=json` escapes JSON strings, **but does not automatically strip PII or tokens**. Redaction is still required.
 
-### 15.3. Correlation headers là untrusted input
+### 15.3. Correlation Headers Are Untrusted Input
 
-Một người dùng có thể gửi `X-Request-ID` rất dài hoặc chứa chuỗi có chủ ý. Không dùng nó làm key truy vấn vô hạn, quyền truy cập hoặc metric label. Nếu cần correlation qua ranh giới public, tạo ID nội bộ, giới hạn kích thước/trust policy và lưu external ID sau validation trong field riêng.
+A user can send an oversized `X-Request-ID` or crafted payload. Never use it as an unbounded query key, access control check, or metric label. For correlation across public boundaries, generate an internal ID, enforce size/trust rules, and store validated external IDs in a separate field.
 
-### 15.4. Trusted proxy và source IP
+### 15.4. Trusted Proxies and Source IPs
 
-`X-Forwarded-For` hoặc `Forwarded` có thể giúp xác định mạng client thật **chỉ khi** có chuỗi proxy được tin cậy và cấu hình sanitization đúng. Không lấy phần tử đầu tiên của header do caller tự gửi rồi coi như client IP đáng tin cho security/rate-limit logs.
+`X-Forwarded-For` or `Forwarded` can help identify the real client network **only when** backed by a trusted proxy chain and proper sanitization rules. Never take the first element of a caller-supplied header as a trusted client IP for security or rate-limit logs.
 
-Ngay cả IP địa chỉ thực cũng có thể là dữ liệu cá nhân cần retention và quyền truy cập phù hợp. Không đưa raw IP vào metric labels.
+Even real IP addresses may constitute personal data requiring proper retention and access controls. Never place raw IPs in metric labels.
 
-### 15.5. Logs có thể thiếu hoặc trùng
+### 15.5. Logs Can Be Dropped or Duplicated
 
-Async dispatch, application restarts, log pipeline retries, sidecar forwarding và network failures có thể làm mất hoặc nhân đôi một số log events. Nếu cần **billing chính xác tới từng byte**, nên có accounting source đáng tin với cơ chế idempotency, reconciliation và provenance; access logs tổng quát thường chỉ là một nguồn cần xác minh.
+Async dispatch, app restarts, log pipeline retries, sidecar forwarding, and network failures can drop or duplicate log events. If you need **byte-accurate billing**, build a reliable accounting source with idempotency, reconciliation, and provenance; general access logs are usually only one corroborating source.
 
-### 15.6. Phân quyền và retention cho observability
+### 15.6. Access Control and Retention for Observability
 
-Nên xác định:
+Define:
 
-- Ai được xem access logs, traces và metrics?
-- Logs được giữ bao lâu, có cơ chế xóa theo chính sách không?
-- PII/token đã bị loại bỏ trước khi gửi tới bên cung cấp observability chưa?
-- Có giới hạn kích thước/sampling khi logs bùng nổ không?
-- Có cảnh báo khi telemetry pipeline bị mất dữ liệu hoặc ngừng nhận events không?
-- Có dùng TLS và kiểm soát truy cập tới collectors/retention storage không?
+- Who can read access logs, traces, and metrics?
+- How long are logs retained, and is policy-driven deletion enforced?
+- Are PII and tokens stripped before reaching external observability vendors?
+- Are size caps and sampling enforced during log bursts?
+- Are alerts configured if telemetry pipelines drop data or stall?
+- Are TLS and access controls enforced on collectors and retention storage?
 
-Không đăng log chứa signed URLs, bearer tokens, nội dung file hoặc thông tin cá nhân vào ticket/chat chung để nhờ hỗ trợ.
+Never paste logs containing signed URLs, bearer tokens, file contents, or personal data into public tickets or chat channels for support.
 
-### 15.7. High cardinality và cost/DoS
+### 15.7. High Cardinality and Cost/DoS
 
-Một attacker có thể gửi hàng triệu paths ngẫu nhiên. Nếu mỗi path thành metric label hoặc log có chứa toàn bộ headers rất dài, hệ thống observability có thể bị tấn công **qua chính telemetry**. Giới hạn label values, record length, ingestion volume, sampling và cardinality budgets.
+An attacker can send millions of random paths. If every path becomes a metric label or logs capture massive headers, the observability pipeline itself can be overwhelmed **via telemetry**. Enforce label value caps, record size limits, ingestion quotas, sampling, and cardinality budgets.
 
-### 15.8. HTTP `Server-Timing` để hỗ trợ chẩn đoán phía client
+### 15.8. HTTP `Server-Timing` for Client-Side Diagnostics
 
-Khi phù hợp, một server có thể trả:
+When appropriate, a server can return:
 
 ```http
 Server-Timing: app;dur=37.5, db;dur=12.0
 ```
 
-Theo cơ chế Server Timing, các `dur` trong ví dụ là **millisecond** và giúp browser/developer tools hiểu server-reported stages. Nhưng đây là metadata được **server tự công bố**, không phải chứng cứ đo phía client, và có thể tiết lộ kiến trúc hoặc timing nhạy cảm. Chỉ công bố các metric đã review, không gửi tên database nội bộ hoặc thông tin bí mật nếu không cần.
+Per the Server Timing specification, `dur` values here are in **milliseconds**, helping browser/developer tools see server-reported stages. However, this is **server-declared metadata**, not client-verified proof, and can expose architecture or sensitive timing details. Only emit reviewed metrics; avoid exposing internal database names or secrets unnecessarily.
 
-## 16. Kiểm thử tính chính xác của bản ghi HTTP
+## 16. Testing the Accuracy of HTTP Records
 
-Đây là một chủ đề cần **integration tests** chứ không chỉ unit tests của logger. Ghi đúng một chuỗi JSON là chưa đủ nếu logger lấy sai status sau exception hoặc số byte sau compression.
+This topic requires **integration tests**, not just logger unit tests. Producing valid JSON is insufficient if the logger captures the wrong status after an exception or wrong byte count after compression.
 
-### 16.1. Bộ kiểm thử cơ bản
+### 16.1. Core Test Matrix
 
-| Request/test | Response hoặc tình huống | Điều cần xác minh ở observability |
+| Request/test | Response or scenario | What to verify in observability |
 |---|---|---|
-| `GET /v1/users/42` | `200` + JSON | Method GET, route template, status 200, duration có đơn vị. |
-| `POST /v1/users` | `201` | Phân biệt method và status với GET cùng service. |
-| `DELETE /v1/users/42` | `204 No Content` | Body bytes 0, không suy lỗi từ zero. |
-| `HEAD /files/report.pdf` | `200` + metadata | Không tính `Content-Length` như body bytes đã gửi. |
-| GET conditional | `304 Not Modified` | Final status 304, body bytes 0. |
-| GET Range | `206 Partial Content` | Body bytes của đoạn, total ở `Content-Range` tách riêng. |
-| GET Range không thỏa | `416` | Không lấy `bytes */N` làm egress. |
-| POST quá lớn | `413` | Có thể chặn ở ingress trước origin; xác định observer. |
-| Request headers quá lớn | `431` | Log đúng status ở chặng từ chối. |
-| Route không tồn tại | `404` | Route label bounded `unmatched`; không dùng random raw URL làm metric label. |
-| Controller exception được map | `500`/`400` theo handler | Access summary ghi final status sau exception mapping khi có thể quan sát. |
-| Exception trước response | Không có final status ở một điểm đo | Outcome riêng; không giả status 500. |
-| Status 200 rồi stream reset | Body chưa đầy đủ | Status 200 **và** outcome transfer incomplete ở điểm đo phù hợp. |
-| Client disconnect | Nginx có thể ghi 499 | Tách proxy-specific abort khỏi HTTP standard status. |
-| Proxy timeout | Gateway `504`, origin có thể `200` | Hai hop logs được correlate, không ép cùng status. |
-| Proxy retry | Một client request → nhiều origin requests | Request IDs/attempt IDs phân biệt; không đếm gộp sai. |
-| CDN cache hit | Origin không thấy request | Edge log status/bytes đúng; origin RPS khác được lý giải. |
-| Gzip response | Body wire nhỏ hơn identity content | Byte counter ở đúng điểm đo, coding được ghi. |
-| HTTP/1.1 chunked | Không có Content-Length | Vẫn đo byte thực, không mặc định length bằng 0. |
-| HTTP/2 stream | DATA frames nhiều đoạn | Không coi số frames là file ranges. |
-| Async `StreamingResponseBody` | Handler trả về trước khi stream xong | Application dispatch event không giả final completion. |
-| Multipart upload | Request line/headers/parts | Request total bytes khác file-part bytes. |
-| Signed URL trong query | GET `?signature=...` | Query bị redacted/không log, metric route bounded. |
-| PII trong path | `/users/alice@example.test` | Logs theo policy; metrics không dùng raw path. |
-| Malicious newlines | Encoded/decoded path có control chars | Log JSON escape, không có dòng log giả. |
-| W3C traceparent hợp lệ | Qua gateway/origin | Trace context được propagate theo policy; không coi là auth. |
-| X-Request-ID quá dài | Do client tự đặt | Validate/replace, không cardinality unbounded. |
-| Sampling | 10% traces, 100% metric count | Error rate dựa trên nguồn số đếm phù hợp, không dùng trace count. |
+| `GET /v1/users/42` | `200` + JSON | Method GET, route template, status 200, duration with explicit unit. |
+| `POST /v1/users` | `201` | Distinguishes method and status from GET on the same service. |
+| `DELETE /v1/users/42` | `204 No Content` | Body bytes 0; no false error from zero bytes. |
+| `HEAD /files/report.pdf` | `200` + metadata | Does not count `Content-Length` as sent body bytes. |
+| Conditional GET | `304 Not Modified` | Final status 304, body bytes 0. |
+| Range GET | `206 Partial Content` | Slice body bytes reported; `Content-Range` total kept separate. |
+| Unsatisfiable Range GET | `416` | Does not count `bytes */N` as egress. |
+| Oversized POST | `413` | May be blocked at ingress before origin; identify observer. |
+| Oversized request headers | `431` | Correct status logged at the rejecting hop. |
+| Unmatched route | `404` | Bounded `unmatched` route label; no random raw URL metric labels. |
+| Mapped controller exception | `500`/`400` per handler | Access summary records final status after exception mapping when observable. |
+| Pre-response exception | No final status at a hop | Separate outcome; no fabricated `500` status. |
+| `200` then stream reset | Incomplete body | Status 200 **and** transfer-incomplete outcome at measuring hop. |
+| Client disconnect | Nginx may log 499 | Separates proxy-specific abort from standard HTTP statuses. |
+| Proxy timeout | Gateway `504`, origin possibly `200` | Two hop logs correlated, not forced to match status. |
+| Proxy retry | One client request → multiple origin requests | Request/attempt IDs distinguished; not misaggregated. |
+| CDN cache hit | Origin sees no request | Edge logs accurate status/bytes; origin RPS gap explained. |
+| Gzip response | Wire body smaller than identity content | Byte counter at right boundary; coding recorded. |
+| HTTP/1.1 chunked | No `Content-Length` | Actual bytes still measured, not defaulted to 0. |
+| HTTP/2 stream | Multiple DATA frames | Frame count not confused with file ranges. |
+| Async `StreamingResponseBody` | Handler returns before stream ends | App dispatch event not misrepresented as final completion. |
+| Multipart upload | Request line/headers/parts | Total request bytes distinguished from file-part bytes. |
+| Signed URL in query | GET `?signature=...` | Query redacted/omitted; metric route remains bounded. |
+| PII in path | `/users/alice@example.test` | Logs follow policy; metrics omit raw path. |
+| Malicious newlines | Encoded/decoded path with control chars | JSON log escaped; no forged log lines. |
+| Valid W3C `traceparent` | Across gateway/origin | Trace context propagated per policy; not treated as auth. |
+| Oversized `X-Request-ID` | Client-supplied | Validated/replaced; bounded cardinality. |
+| Sampling | 10% traces, 100% metric counts | Error rates use complete counters, not trace counts. |
 
-### 16.2. Test route template thay vì raw path
+### 16.2. Testing Route Templates Instead of Raw Paths
 
-Gửi ba request:
+Send three requests:
 
 ```text
 GET /v1/users/1/orders
@@ -1408,327 +1408,327 @@ GET /v1/users/2/orders
 GET /v1/users/12345/orders
 ```
 
-Kỳ vọng metric route label (nếu router match được):
+Expected metric route label (when matched by the router):
 
 ```text
 /v1/users/{userId}/orders
 ```
 
-Chỉ một route template thay vì ba giá trị ID. Test thêm request **không match route** để xác nhận fallback không tạo metric label mới từ raw path.
+Only one route template series should appear instead of three ID values. Also test an **unmatched** request to confirm the fallback does not generate a new metric label from the raw path.
 
-### 16.3. Test số byte với `HEAD` và `304`
+### 16.3. Testing Byte Counts with `HEAD` and `304`
 
-Tạo resource có GET body đúng **1 MiB**. Thực hiện:
+Create a resource whose GET body is exactly **1 MiB**. Execute:
 
 ```text
 GET  → 200, body 1 MiB
 HEAD → 200, body 0
-GET với If-None-Match khớp → 304, body 0
+GET with matching If-None-Match → 304, body 0
 ```
 
-Không dùng `Content-Length` làm số byte đã gửi của HEAD/304. Cùng một tài nguyên nhưng egress **khác nhau**.
+Never use `Content-Length` as sent bytes for HEAD/304. The same resource yields **different** egress across these cases.
 
-### 16.4. Test streaming bị ngắt sau khi headers đã gửi
+### 16.4. Testing Stream Interruption After Headers Are Sent
 
-Trong môi trường test do bạn kiểm soát:
+In a controlled test environment:
 
-1. Server gửi `200`, khai báo body 1 MiB.
-2. Server hoặc client chủ động ngắt sau 256 KiB.
-3. Access log ở chặng đo được byte ghi nhận **ít hơn 1 MiB** hoặc outcome incomplete.
-4. Client xác định download chưa đủ; không chỉ thấy 200 rồi báo thành công.
-5. Log ứng dụng không tạo thêm một fake response `500` sau status đã commit.
+1. Server sends `200`, declaring a 1 MiB body.
+2. Server or client intentionally disconnects after 256 KiB.
+3. The access log at the byte-measuring hop records **less than 1 MiB** or an incomplete outcome.
+4. The client detects an incomplete download rather than reporting success just from `200`.
+5. Application logs do not emit a fake `500` response after status commit.
 
-Nếu chặng quan sát không đo được transfer completion, phải ghi rõ **giới hạn instrumentation** thay vì báo `complete=true` mặc định.
+If the observing hop cannot measure transfer completion, explicitly document this **instrumentation limitation** instead of reporting `complete=true` by default.
 
-### 16.5. Test timeout ở proxy với origin xử lý lâu
+### 16.5. Testing Proxy Timeout Against a Slow Origin
 
-Thiết lập trong môi trường riêng:
+Configure in an isolated environment:
 
 ```text
 Gateway deadline: 2 s
 Origin handler duration: 3 s
 ```
 
-Gateway có thể trả `504` hoặc đóng connection tùy cấu hình và thời điểm; origin có thể hoàn tất và ghi status khác. Test cần xác nhận **chặng nào phát kết quả gì**, trace IDs được propagate và hai durations có điểm đo rõ.
+The gateway may return `504` or close the connection depending on config and timing; the origin may complete and log another status. Verify **which hop emitted which result**, that trace IDs propagated, and that both durations have clear measurement scopes.
 
-### 16.6. Test `206` và `416` theo số học
+### 16.6. Testing `206` and `416` Byte Arithmetic
 
-Fixture: file đúng **1.000 byte**, không content coding.
+Fixture: a file of exactly **1,000 bytes**, no content coding.
 
-| Request | Nếu Range được phục vụ | Ý nghĩa byte |
+| Request | If Range is served | Byte semantics |
 |---|---|---|
-| `Range: bytes=0-99` | `206`, `bytes 0-99/1000` | 100 byte response body. |
-| `Range: bytes=900-1200` | `206`, `bytes 900-999/1000` | 100 byte, có kẹp last. |
-| `Range: bytes=1000-` | `416`, `bytes */1000` | Không có byte để phục vụ; error body có thể khác 0. |
-| Không Range | `200` | Có thể gửi full 1.000 byte. |
+| `Range: bytes=0-99` | `206`, `bytes 0-99/1000` | 100-byte response body. |
+| `Range: bytes=900-1200` | `206`, `bytes 900-999/1000` | 100 bytes, clamped to last byte. |
+| `Range: bytes=1000-` | `416`, `bytes */1000` | No bytes satisfiable; error body may be non-zero. |
+| No Range | `200` | May send full 1,000 bytes. |
 
-Vì server **có quyền bỏ qua Range**, phải quan sát status thực thay vì ép mọi request trong bảng nhất thiết có đúng status ghi trong cột minh họa.
+Because a server **may ignore Range**, inspect the actual returned status rather than asserting every request must return the illustrative column status.
 
-### 16.7. Test con số thời gian và phần trăm
+### 16.7. Testing Timing and Percentiles
 
-Giả lập 100 GET JSON với latency phân bố:
+Simulate 100 JSON GETs with latency distribution:
 
 ```text
-90 request: 20 ms
- 9 request: 200 ms
- 1 request: 5000 ms
+90 requests: 20 ms
+ 9 requests: 200 ms
+ 1 request:  5000 ms
 ```
 
-Mean latency bị request 5.000 ms kéo lên, trong khi median vẫn gần 20 ms. Tính p95/p99 cần chọn phương pháp percentile và histogram đúng, không lấy mean thay thế. Kiểm tra unit conversion từ `ms` sang `s` trong exporter/dashboard để tránh sai ×1.000.
+Mean latency is pulled up by the 5,000 ms request, while the median stays near 20 ms. Computing p95/p99 requires proper percentile and histogram configuration rather than substituting the mean. Verify `ms` to `s` unit conversions in exporters/dashboards to avoid ×1,000 mistakes.
 
-### 16.8. Kiểm thử log không làm hỏng download
+### 16.8. Verify Logging Does Not Break Streaming Downloads
 
-Khi bật request logging, tải file test lớn qua endpoint streaming rồi so:
+With request logging enabled, download a large test file through a streaming endpoint and compare:
 
-- RAM/RSS trước và sau khi bật instrumentation.
-- Throughput, duration và bytes.
-- File download SHA-256.
-- Số worker threads và temp disk.
+- RAM/RSS before and after enabling instrumentation.
+- Throughput, duration, and bytes.
+- Downloaded file SHA-256.
+- Worker thread counts and temp disk usage.
 - Log pipeline load.
 
-Nếu thêm một response-caching wrapper khiến RAM tăng gần bằng file size, instrumentation **đã làm thay đổi hành vi hệ thống** và cần sửa.
+If adding a response-caching wrapper makes RAM spike roughly equal to file size, instrumentation **has altered system behavior** and must be fixed.
 
-## 17. Bài tập tình huống có đáp án
+## 17. Practice Scenarios with Answers
 
-### Bài 1 — Năm tín hiệu là gì?
+### Exercise 1 — What Are the Five Signals?
 
-Một request summary tối thiểu cho HTTP performance cần ghi những gì?
+What must a minimal HTTP performance request summary record?
 
-**Đáp án:** Method, route/path có ngữ nghĩa rõ, final status nếu có, các byte counts có điểm đo rõ, duration có mốc và đơn vị rõ. Request/trace ID và outcome giúp điều tra nhưng không thay năm trường cơ bản.
+**Answer:** Method, semantically clear route/path, final status if observed, byte counts with explicit measurement points, and duration with explicit boundaries and units. Request/trace IDs and outcome aid investigation without replacing the five core fields.
 
-### Bài 2 — Route template hay raw path?
+### Exercise 2 — Route Template or Raw Path?
 
-GET `/v1/users/573/orders` được Spring match `/v1/users/{userId}/orders`. Field nào phù hợp làm label latency metrics?
+GET `/v1/users/573/orders` matches Spring pattern `/v1/users/{userId}/orders`. Which field is appropriate for latency metric labels?
 
-**Đáp án:** **Route template** `/v1/users/{userId}/orders`. Raw path chứa ID dễ gây high cardinality và rủi ro PII.
+**Answer:** **Route template** `/v1/users/{userId}/orders`. Raw paths with IDs cause high cardinality and PII risks.
 
-### Bài 3 — Query string chứa token
+### Exercise 3 — Query String Containing a Token
 
-GET `/download?sig=SECRET`. Có nên log raw query trong access log mặc định?
+GET `/download?sig=SECRET`. Should the raw query be logged in default access logs?
 
-**Đáp án:** Không. Query có thể chứa signed URL/token; nên bỏ hoặc redact có chính sách, sử dụng route template cho metrics.
+**Answer:** No. Queries may carry signed URLs/tokens; strip or redact per policy, and use route templates for metrics.
 
-### Bài 4 — `GET` khác `HEAD`
+### Exercise 4 — `GET` vs `HEAD`
 
-HEAD trả `Content-Length: 1048576`. Access log có được ghi `response_body_bytes_sent=1048576` chỉ dựa vào header đó không?
+HEAD returns `Content-Length: 1048576`. Should the access log record `response_body_bytes_sent=1048576` based solely on that header?
 
-**Đáp án:** Không. HEAD response không có body; `Content-Length` có thể mô tả GET tương ứng, không phải byte thực gửi của HEAD.
+**Answer:** No. HEAD responses have no body; `Content-Length` can describe the corresponding GET, not actual bytes sent for HEAD.
 
-### Bài 5 — `304` và egress
+### Exercise 5 — `304` and Egress
 
-Client có cache hợp lệ, origin trả `304 Not Modified`. Body bytes có phải kích thước resource được cache không?
+The client has a valid cache entry, and the origin returns `304 Not Modified`. Are body bytes equal to the cached resource size?
 
-**Đáp án:** Không. `304` không mang response content; bytes egress của response body là 0 tại chặng có thể đo, dù cache có representation lớn.
+**Answer:** No. `304` carries no response content; response body egress bytes are 0 at measurable hops regardless of the cached representation's size.
 
-### Bài 6 — Response `206` có hai kích thước
+### Exercise 6 — `206` Response with Two Sizes
 
-`Content-Range: bytes 400-999/1000` và `Content-Length: 600`. Total representation là bao nhiêu?
+`Content-Range: bytes 400-999/1000` and `Content-Length: 600`. What is the total representation size?
 
-**Đáp án:** **1.000 byte**; response partial body lần này có **600 byte** nếu gửi đầy đủ.
+**Answer:** **1,000 bytes**; this partial response body is **600 bytes** if sent completely.
 
-### Bài 7 — Status `416`
+### Exercise 7 — Status `416`
 
-`416` kèm `Content-Range: bytes */1000` và `Content-Length: 0`. Có phải server đã gửi 1.000 byte lỗi không?
+`416` with `Content-Range: bytes */1000` and `Content-Length: 0`. Did the server send a 1,000-byte error?
 
-**Đáp án:** Không. `1000` là total selected representation; response hiện có body 0 byte theo `Content-Length`.
+**Answer:** No. `1000` is the total selected representation; this response has a 0-byte body per `Content-Length`.
 
-### Bài 8 — Controller `200` rồi mất mạng
+### Exercise 8 — Controller `200` Then Network Drop
 
-Controller trả `200` trong 50 ms, nhưng client chỉ nhận 5 MiB của file 100 MiB rồi disconnect. Có thể coi download hoàn tất vì status 200 không?
+Controller returns `200` in 50 ms, yet the client receives only 5 MiB of a 100 MiB file before disconnecting. Can we treat the download as complete because status is 200?
 
-**Đáp án:** Không. Status đã commit không chứng minh client nhận đủ body. Cần transfer outcome, byte count và integrity ở điểm đo phù hợp.
+**Answer:** No. Committed headers do not prove the client received the full body. You need transfer outcome, actual byte counts, and integrity checks at appropriate measurement points.
 
-### Bài 9 — `$request_length` trong Nginx
+### Exercise 9 — `$request_length` in Nginx
 
-GET không body nhưng Nginx ghi `$request_length=600`. Có nghĩa client upload 600 byte file không?
+A bodyless GET logs Nginx `$request_length=600`. Did the client upload a 600-byte file?
 
-**Đáp án:** Không. `$request_length` gồm request line, headers và body, nên GET không body vẫn có request length dương.
+**Answer:** No. `$request_length` covers request line, headers, and body, so bodyless GETs still have positive request length.
 
-### Bài 10 — `$body_bytes_sent`
+### Exercise 10 — `$body_bytes_sent`
 
-Nginx `$body_bytes_sent` có bao gồm response headers không?
+Does Nginx `$body_bytes_sent` include response headers?
 
-**Đáp án:** **Không** theo ngữ nghĩa biến này; `$bytes_sent` là tổng byte sent của Nginx có bao gồm headers theo định nghĩa tương ứng.
+**Answer:** **No** under this variable's semantics; `$bytes_sent` is Nginx's total bytes sent including headers per its definition.
 
-### Bài 11 — `$request_time` đơn vị gì?
+### Exercise 11 — What Unit Is `$request_time`?
 
-Nginx ghi `$request_time=12.345`. Đây là số millisecond không?
+Nginx logs `$request_time=12.345`. Is this milliseconds?
 
-**Đáp án:** Không. Biến này đo **giây** theo ngữ nghĩa Nginx; 12.345 nghĩa khoảng 12,345 giây, không phải 12,345 ms.
+**Answer:** No. This variable measures **seconds** in Nginx semantics; `12.345` means roughly 12.345 seconds, not 12.345 ms.
 
-### Bài 12 — Nginx `$uri` có phải route không?
+### Exercise 12 — Is Nginx `$uri` a Route?
 
-`$uri=/v1/users/573/orders`. Có thể dùng nguyên giá trị này làm `http.route` để gộp p95 metrics không?
+`$uri=/v1/users/573/orders`. Can we use it directly as `http.route` to aggregate p95 metrics?
 
-**Đáp án:** Không nên. `$uri` là path đã normalized theo Nginx, không phải template `/v1/users/{userId}/orders`; cần mapping/router information phù hợp.
+**Answer:** No. `$uri` is an Nginx-normalized path, not the `/v1/users/{userId}/orders` template; you need proper routing/mapping information.
 
-### Bài 13 — `$upstream_response_time` vắng mặt
+### Exercise 13 — Missing `$upstream_response_time`
 
-Nginx log `$upstream_response_time=-` với cache hit hoặc request không dùng upstream. Có nên parse `-` thành 0 ms rồi so với latency origin không?
+Nginx logs `$upstream_response_time=-` on a cache hit or non-upstream request. Should `-` be parsed as 0 ms and compared with origin latency?
 
-**Đáp án:** Không. Đây là giá trị thiếu/không áp dụng theo ngữ cảnh, khác phép đo thật bằng 0; cần lưu null/nhóm thích hợp.
+**Answer:** No. It indicates a missing/not-applicable value in context, distinct from a real 0 measurement; store null or an appropriate category.
 
-### Bài 14 — Status `499`
+### Exercise 14 — Status `499`
 
-Nginx log `499` khi client đóng connection. Đây là status chuẩn HTTP mà client chắc chắn đã nhận?
+Nginx logs `499` when a client closes the connection. Is this a standard HTTP status code the client definitely received?
 
-**Đáp án:** Không. `499` là mã theo Nginx dùng quan sát client closed request, **không phải chuẩn HTTP final status**.
+**Answer:** No. `499` is an Nginx-specific code observing client-closed requests, **not a standard HTTP final status**.
 
-### Bài 15 — Origin `200`, gateway `504`
+### Exercise 15 — Origin `200`, Gateway `504`
 
-Gateway deadline 2 giây, origin xử lý xong sau 3 giây. Hai logs khác status có thể cùng đúng không?
+Gateway deadline is 2 seconds; origin finishes after 3 seconds. Can both logs with different statuses be accurate?
 
-**Đáp án:** Có. Hai chặng đo hai response/timeout khác nhau; cần correlation IDs và scopes để nối.
+**Answer:** Yes. The two hops measure two different responses/timeouts; use correlation IDs and scopes to join them.
 
-### Bài 16 — Cùng request có nhiều upstream attempts
+### Exercise 16 — Multiple Upstream Attempts for One Request
 
-Gateway retry một request tới hai origin instances. Có thể cộng hai origin log lines rồi nói có hai user requests không?
+The gateway retries a request across two origin instances. Can we add the two origin log lines and report two user requests?
 
-**Đáp án:** Không. Một client request có thể tạo nhiều upstream attempts; cần phân biệt correlation, attempt ID và observer.
+**Answer:** No. One client request can produce multiple upstream attempts; distinguish correlation, attempt IDs, and observers.
 
-### Bài 17 — Request ID và trace ID
+### Exercise 17 — Request ID vs. Trace ID
 
-Hai ID này có nhất thiết cùng format hoặc cùng ý nghĩa không?
+Must these two IDs share the same format or meaning?
 
-**Đáp án:** Không. Request ID do hệ thống thiết kế để tìm request events; trace ID theo trace context giúp nối spans; chúng có phạm vi và policy riêng.
+**Answer:** No. Request ID is system-designed to locate request events; trace ID follows trace context to connect spans; each has its own scope and policy.
 
-### Bài 18 — `traceparent` có phải token auth?
+### Exercise 18 — Is `traceparent` an Auth Token?
 
-Caller gửi traceparent hợp lệ. Server có thể dùng trace ID làm bằng chứng quyền truy cập tệp không?
+A caller sends a valid `traceparent`. Can the server use the trace ID as proof of permission to access a file?
 
-**Đáp án:** Không. Trace context dùng để quan sát, không xác thực hay phân quyền; phải validate format và trust boundaries.
+**Answer:** No. Trace context is for observability, not authentication or authorization; validate format and enforce trust boundaries.
 
-### Bài 19 — X-Request-ID tùy ý
+### Exercise 19 — Arbitrary `X-Request-ID`
 
-Client gửi `X-Request-ID` dài hàng chục KiB. Có nên đặt nguyên làm Prometheus label không?
+A client sends a tens-of-KiB `X-Request-ID`. Should it be placed directly as a Prometheus label?
 
-**Đáp án:** Không. Nó là input không đáng tin, tạo high cardinality/chi phí và có rủi ro log injection. Validate/replace và không dùng làm metric label.
+**Answer:** No. It is untrusted input causing high cardinality/cost and log-injection risk. Validate/replace it and never use it as a metric label.
 
-### Bài 20 — Đơn vị duration
+### Exercise 20 — Duration Units
 
-Một log ghi `duration=12000` nhưng không có unit. Vì sao không đủ để kết luận?
+A log records `duration=12000` with no unit. Why is that insufficient?
 
-**Đáp án:** 12.000 có thể là µs, ms hoặc đơn vị khác. Cần field và schema định nghĩa đơn vị, ví dụ `duration_ms`.
+**Answer:** `12000` could be µs, ms, or another unit. The field and schema must specify units, e.g., `duration_ms`.
 
-### Bài 21 — Duration dùng đồng hồ gì?
+### Exercise 21 — Which Clock for Duration?
 
-Trong một process Java, nên tính elapsed time bằng `System.nanoTime()` hay hiệu hai chuỗi wall-clock từ hai máy?
+Inside a Java process, should elapsed time use `System.nanoTime()` or the difference of two wall-clock strings from two machines?
 
-**Đáp án:** Nên dùng **đồng hồ đơn điệu** như `System.nanoTime()` cho elapsed duration trong cùng process; wall-clock giữa hai máy có thể bị clock skew.
+**Answer:** Use a **monotonic clock** like `System.nanoTime()` for intra-process elapsed duration; wall clocks across machines suffer from clock skew.
 
-### Bài 22 — TTFB khác total time
+### Exercise 22 — TTFB vs. Total Time
 
-Client đo TTFB 80 ms, total 12 giây cho download lớn. Có chứng minh handler mất 12 giây không?
+Client measures 80 ms TTFB and 12 s total for a large download. Does this prove the handler took 12 seconds?
 
-**Đáp án:** Không. Body transfer/network có thể chiếm phần lớn thời gian; cần quan sát gateway/origin spans và byte throughput.
+**Answer:** No. Body transfer/network likely dominates; inspect gateway/origin spans and byte throughput.
 
-### Bài 23 — Percentile trên nhiều instances
+### Exercise 23 — Percentiles Across Instances
 
-Pod A có p95 = 100 ms, pod B có p95 = 900 ms. Lấy trung bình ra 500 ms có chắc là p95 toàn service?
+Pod A has p95 = 100 ms; Pod B has p95 = 900 ms. Is averaging them to 500 ms guaranteed to be the service-wide p95?
 
-**Đáp án:** Không. Percentiles không cộng/trung bình trực tiếp thành percentile toàn tập; cần histogram/phân phối với trọng số phù hợp.
+**Answer:** No. Percentiles do not average directly into a global percentile; use properly weighted histograms/distributions.
 
-### Bài 24 — Mean che tail latency
+### Exercise 24 — Mean Hides Tail Latency
 
-99 requests rất nhanh, 1 request mất 20 giây. Chỉ theo dõi mean có đủ thấy người dùng chậm bất thường không?
+99 requests are very fast; 1 request takes 20 seconds. Is tracking only the mean enough to catch outliers?
 
-**Đáp án:** Không. Cần percentiles (p95/p99), phân phối hoặc slow-request logs và số lượng/loại errors.
+**Answer:** No. Track percentiles (p95/p99), distributions or slow-request logs, and error counts/types.
 
-### Bài 25 — RPS tính theo cửa sổ
+### Exercise 25 — Windowed RPS
 
-Trong 60 giây có 3.000 requests tại gateway. Request rate trung bình là bao nhiêu?
+In 60 seconds, the gateway sees 3,000 requests. What is the average request rate?
 
-**Đáp án:** **50 requests/giây**, theo `3000 / 60`. Cần nêu rõ gateway là observer, retries/cache có thể khiến origin count khác.
+**Answer:** **50 requests/second**, from `3000 / 60`. Specify the gateway as observer; retries/caching can make origin counts differ.
 
-### Bài 26 — 5xx rate
+### Exercise 26 — 5xx Rate
 
-Trong 1.000 final HTTP responses có 25 responses `5xx`. Tỉ lệ 5xx là bao nhiêu?
+Out of 1,000 final HTTP responses, 25 are `5xx`. What is the 5xx rate?
 
-**Đáp án:** **2,5%**, với denominator là 1.000 final responses trong cùng cửa sổ và phạm vi đo.
+**Answer:** **2.5%**, using 1,000 final responses in the same window and measurement scope as denominator.
 
-### Bài 27 — Có nên tính mọi `4xx` là server failure?
+### Exercise 27 — Count All `4xx` as Server Failures?
 
-Một API có nhiều `404` từ crawler và `429` do rate limit. Có nên gộp hết thành “server lỗi”?
+An API sees many `404`s from crawlers and `429`s from rate limits. Should all of them be lumped into "server errors"?
 
-**Đáp án:** Không. `4xx` có ý nghĩa khác nhau; phân nhóm theo status, route, caller pattern và policy. Theo dõi ảnh hưởng tới trải nghiệm nhưng đừng đồng nhất với `5xx`.
+**Answer:** No. `4xx` codes have distinct meanings; segment by status, route, caller pattern, and policy. Track UX impact without equating them with `5xx`.
 
-### Bài 28 — Byte throughput
+### Exercise 28 — Byte Throughput
 
-Ingress gửi tổng 150 MiB response body trong 30 giây. Trung bình là bao nhiêu?
+Ingress sends 150 MiB total response body over 30 seconds. What is the average?
 
-**Đáp án:** **5 MiB/s** tại ingress cho tập traffic được đo. Không suy đây là tốc độ mạng của từng user hoặc throughput storage origin.
+**Answer:** **5 MiB/s** at ingress for the measured traffic. Do not treat this as single-user bandwidth or origin storage throughput.
 
-### Bài 29 — Identity và gzip
+### Exercise 29 — Identity vs. Gzip
 
-Ứng dụng tạo JSON 100 KiB, gateway gzip còn 20 KiB. Hai bộ đếm khác nhau có phải luôn lỗi?
+The app generates 100 KiB JSON; the gateway gzips it to 20 KiB. Do differing byte counters always indicate a bug?
 
-**Đáp án:** Không. Chúng có thể đo **byte trước và sau content coding**. Cần tên field/observer/representation rõ ràng.
+**Answer:** No. They likely measure **bytes before and after content coding**. Specify field names, observer, and representation clearly.
 
-### Bài 30 — HTTP/1.1 chunked
+### Exercise 30 — HTTP/1.1 Chunked
 
-Server gửi response chunked không có `Content-Length`. Có thể kết luận body length bằng 0 không?
+Server sends a chunked response without `Content-Length`. Can we conclude body length is 0?
 
-**Đáp án:** Không. Body có thể được stream với framing chunked; instrumentation phải đếm byte thực nếu cần.
+**Answer:** No. The body may be streamed with chunked framing; instrumentation must count actual bytes if needed.
 
-### Bài 31 — HTTP/2 DATA frames
+### Exercise 31 — HTTP/2 DATA Frames
 
-Một response có 50 DATA frames. Có thể lấy số frame nhân với 16 KiB để ra số byte file chính xác không?
+A response contains 50 DATA frames. Can we multiply frame count by 16 KiB to get exact file size?
 
-**Đáp án:** Không. DATA frame sizes thay đổi và không nhất thiết bằng 16 KiB; framing không đồng nghĩa selected representation bytes hoặc số byte ghi trên đĩa.
+**Answer:** No. DATA frame sizes vary and are not necessarily 16 KiB; framing does not equal selected representation bytes or bytes written to disk.
 
-### Bài 32 — Content-Length khai báo và thực gửi
+### Exercise 32 — Declared vs. Sent `Content-Length`
 
-Response `200` khai `Content-Length: 1048576` nhưng client disconnect sau 262144 byte. Metric nào hữu ích để phát hiện?
+A `200` response declares `Content-Length: 1048576`, but the client disconnects after 262,144 bytes. Which metrics detect this?
 
-**Đáp án:** Byte count thực ở điểm đo, transfer outcome/client disconnect và client integrity/complete status. `Content-Length` đơn lẻ chỉ là expected content length.
+**Answer:** Actual byte count at the measurement point, transfer outcome/client disconnect, and client integrity/completion status. `Content-Length` alone is only the expected content length.
 
-### Bài 33 — Spring HandlerMapping route attribute
+### Exercise 33 — Spring `HandlerMapping` Route Attribute
 
-Filter tìm không thấy `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` trên request 404. Có nên log raw path thành metric route?
+A filter finds no `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` on a 404 request. Should it log the raw path as the metric route?
 
-**Đáp án:** Không. Dùng bounded fallback như `unmatched` hoặc để route absent theo semantic convention; raw path có thể tạo vô hạn series.
+**Answer:** No. Use a bounded fallback like `unmatched` or omit route per semantic conventions; raw paths can create unbounded series.
 
-### Bài 34 — Spring Filter và async stream
+### Exercise 34 — Spring Filter and Async Streams
 
-Filter kết thúc dispatch trong 25 ms nhưng `StreamingResponseBody` còn gửi file 30 giây. Có thể gắn `duration_ms=25` nhãn “transfer complete” không?
+The filter finishes dispatch in 25 ms, while `StreamingResponseBody` streams a file for 30 seconds. Can `duration_ms=25` be labeled "transfer complete"?
 
-**Đáp án:** Không. Đây chỉ là thời gian dispatch; cần async completion/transport instrumentation để đo thời gian tới byte cuối.
+**Answer:** No. That is only dispatch time; use async completion/transport instrumentation to measure time to last byte.
 
-### Bài 35 — Đếm bytes bằng response caching wrapper
+### Exercise 35 — Counting Bytes via a Response Caching Wrapper
 
-Đội dự án dùng wrapper cache toàn response 5 GiB để tính body length trong log. Rủi ro?
+A team wraps a 5 GiB response in a caching wrapper just to log body length. What is the risk?
 
-**Đáp án:** Có thể tạo buffer rất lớn trong RAM, gây OOM và phá streaming. Cần bộ đếm streaming hoặc proxy/container instrumentation.
+**Answer:** It can buffer massive payloads in RAM, causing OOMs and breaking streaming. Use a streaming byte counter or proxy/container instrumentation.
 
-### Bài 36 — Sampling và error rate
+### Exercise 36 — Sampling and Error Rates
 
-Hệ thống chỉ giữ 10% traces. Có 2 traces với status 500. Có thể kết luận cả ngày chỉ có 2 responses 500 không?
+The system keeps 10% of traces and finds 2 traces with status 500. Can we conclude there were only 2 `500` responses all day?
 
-**Đáp án:** Không. Traces đã sampling; dùng request metrics/counters trong phạm vi phù hợp để tính tổng/tỉ lệ lỗi.
+**Answer:** No. Traces are sampled; use full-scope request metrics/counters to compute error totals and rates.
 
-### Bài 37 — Cache hit
+### Exercise 37 — Cache Hits
 
-CDN ghi 1.000 GET, origin chỉ ghi 30 GET. Có chắc 970 requests bị mất không?
+CDN logs 1,000 GETs; origin logs only 30 GETs. Were 970 requests lost?
 
-**Đáp án:** Không. CDN có thể phục vụ cached responses ở edge; cần cache status, routing/retry behavior và correlation.
+**Answer:** No. The CDN may have served cached responses at the edge; inspect cache status, routing/retry behavior, and correlation.
 
-### Bài 38 — `Server-Timing`
+### Exercise 38 — `Server-Timing`
 
-Response chứa `Server-Timing: db;dur=12.0`. Giá trị 12.0 là giây hay millisecond? Có chứng minh client chỉ chờ 12 ms không?
+Response carries `Server-Timing: db;dur=12.0`. Is `12.0` seconds or milliseconds? Does it prove the client waited only 12 ms?
 
-**Đáp án:** `dur` dùng **millisecond** trong Server Timing; chỉ là phép đo server công bố cho stage `db`, không phải tổng client latency.
+**Answer:** `dur` uses **milliseconds** in Server Timing; it is only a server-reported stage metric for `db`, not total client latency.
 
-### Bài 39 — Log injection
+### Exercise 39 — Log Injection
 
-Đường dẫn chứa ký tự xuống dòng được decoder chuyển thành text rồi logger nối thẳng vào log. Nguy cơ?
+A path containing decoded newlines is concatenated directly into text logs. What is the hazard?
 
-**Đáp án:** Có thể giả mạo dòng log hoặc phá cấu trúc parser. Dùng structured JSON escaping, giới hạn độ dài và redaction.
+**Answer:** Forging log entries or breaking log parsers. Use structured JSON escaping, length limits, and redaction.
 
-### Bài 40 — Thiết kế một bản ghi hoàn chỉnh
+### Exercise 40 — Designing a Complete Record
 
-Hãy mô tả một event cho `POST /v1/files` nhận 5 MiB body, trả `201` với JSON 120 byte sau 80 ms ở origin, giả sử **đã đo thực sự** bytes in/out.
+Describe an event for `POST /v1/files` receiving a 5 MiB body and returning `201` with 120-byte JSON after 80 ms at origin, assuming bytes in/out are **actually measured**.
 
-**Đáp án minh họa:**
+**Illustrative answer:**
 
 ```json
 {
@@ -1744,66 +1744,59 @@ Hãy mô tả một event cho `POST /v1/files` nhận 5 MiB body, trả `201` v�
 }
 ```
 
-Ở production còn cần timestamp, correlation/trace ID khi có, chính sách sampling và định nghĩa trạng thái “complete” thật sự được đo. **Không tự ghi các byte counts đó bằng cách đọc `Content-Length` rồi gọi là đo thực**.
+Production also requires timestamp, correlation/trace IDs where present, sampling policy, and a genuinely measured "complete" state. **Never populate those byte counts from `Content-Length` and call them actual measurements.**
 
-## 18. Checklist thiết kế ghi nhận HTTP request–response
+## 18. Checklist for Designing HTTP Request–Response Logging
 
-| Câu hỏi | Kết quả mong muốn |
+| Question | Desired outcome |
 |---|---|
-| Đã xác định observer cho mỗi record? | Phân biệt client, CDN, ingress, origin và upstream attempts. |
-| Method ghi theo request thực nhận? | Có, không suy từ route hay method override. |
-| Method có được chuẩn hóa/cardinality-bounded cho metrics? | Không để unknown method tạo vô hạn label values. |
-| Path và route đã phân biệt? | Route là template, path có thể là input nhạy cảm. |
-| Raw query có được loại bỏ/redact? | Không log tokens, signed URLs, PII mặc định. |
-| Host/authority và forwarded headers có trust policy? | Không dùng headers do Internet tự khai làm nguồn tin cậy. |
-| Không match route thì xử lý sao? | `unmatched`/absent bounded, không raw path metrics. |
-| Log có final status tại chặng đo? | Có khi status đã được quan sát thực. |
-| Có tách informational `100` và final `201`? | Không gọi `100` là kết quả cuối của upload. |
-| Có tách transport error không final status? | Không tự bịa HTTP `500` hoặc `status=0` không giải thích. |
-| Có biết error/timeout được phát ở gateway hay origin? | Có source/observer và correlation. |
-| Có tách proxy-specific `499` khỏi HTTP statuses chuẩn? | Có, không coi client đã nhận 499 chuẩn. |
-| Request body bytes đo đúng? | Không nhầm `Content-Length` hoặc `$request_length` với body thực. |
-| Response body bytes đo đúng? | Không lấy `Content-Length` làm bytes sent thực. |
-| Có phân biệt response total bytes với body bytes? | Biết headers/framing/transport overhead. |
-| `HEAD`/`204`/`304` có được xử lý body 0 đúng? | Không xem metadata length là egress. |
-| `206` có phân biệt partial bytes và total representation? | Có `Content-Range` semantics đúng. |
-| `416` có phân biệt `bytes */N` với body lỗi? | Không tính total N là bytes của response lỗi. |
-| Compression/decompression có được gắn scope? | Không so encoded bytes với decoded bytes tùy tiện. |
-| Thời gian có đơn vị rõ? | `_ms`, `_seconds` hoặc unit theo instrument. |
-| Duration có mốc bắt đầu/kết thúc rõ? | Controller, origin, gateway, client và transfer completion không bị lẫn. |
-| Dùng monotonic clock cho elapsed time trong process? | Không lấy wall-clock khác máy trừ nhau tùy tiện. |
-| Có tách TTFB và total duration? | Đúng điểm đo, biết download có thể mất thời gian ở body. |
-| Histogram/percentiles có hợp SLO? | Có buckets phù hợp, không lấy trung bình p95 các pods. |
-| Có request rate và 4xx/5xx breakdown? | Có, chia theo route/method observer hợp lý. |
-| Có client abort/transfer incomplete metric? | Không coi mọi `200` có headers là full success. |
-| Có log/traces correlation? | Request ID và W3C trace context được áp chính sách. |
-| Async/error dispatch có đếm đúng một lần? | Lifecycle instrumentation được kiểm thử. |
-| Có tránh response caching wrapper cho file lớn? | Ghi count streaming hoặc dùng container/proxy. |
-| Có biết Nginx `$request_length` gồm headers? | Không đặt tên nhầm “upload bytes”. |
-| Có biết Nginx `$body_bytes_sent` không tính headers? | Dùng đúng scope tại Nginx. |
-| Có kiểm thử `$request_time` đơn vị giây? | Không nhầm với application milliseconds. |
-| Micrometer/OpenTelemetry schema đã xác minh phiên bản? | Không giả định mọi agent có cùng metric names/tags. |
-| Metric labels đã được cardinality review? | Không raw URL, user ID, request ID, file name. |
-| Logs có escaping/redaction/size limits? | Không log injection hoặc secrets. |
-| Retention và RBAC cho observability rõ ràng? | Logs/traces chỉ người được phép đọc. |
-| Có test failure trước/sau commit response? | Phân biệt HTTP status và lỗi transfer. |
-| Có test proxy timeout và CDN cache? | Origin/gateway logs có thể khác nhưng giải thích được. |
-| Có đối chiếu client timings và ingress durations? | Không coi handler timer là trải nghiệm end-to-end. |
-| Có theo dõi tình trạng pipeline log/metric? | Phát hiện mất log, sampling hoặc exporter gián đoạn. |
+| Is an observer identified per record? | Distinguishes client, CDN, ingress, origin, and upstream attempts. |
+| Is the method recorded as actually received? | Yes, not inferred from route or method override. |
+| Are methods normalized/cardinality-bounded for metrics? | Unknown methods cannot spawn unbounded label values. |
+| Are path and route distinguished? | Route is a template; path may be sensitive input. |
+| Is raw query stripped/redacted? | Tokens, signed URLs, and PII are not logged by default. |
+| Do host/authority and forwarded headers have a trust policy? | Internet-supplied headers are not trusted blindly. |
+| How are unmatched routes handled? | Bounded `unmatched`/absent, never raw path metrics. |
+| Do logs capture final status at the measuring hop? | Yes, when actually observed. |
+| Are informational `100` and final `201` separated? | `100` is not treated as the upload's final outcome. |
+| Are transport errors without final status separated? | No fabricated HTTP `500` or unexplained `status=0`. |
+| Can you tell whether error/timeout came from gateway or origin? | Explicit source/observer and correlation. |
+| Is proxy-specific `499` separated from standard HTTP statuses? | Yes; not treated as a standard status received by clients. |
+| Are request body bytes measured accurately? | Not confused with `Content-Length` or `$request_length`. |
+| Are response body bytes measured accurately? | Not substituted with `Content-Length`. |
+| Are total response bytes distinguished from body bytes? | Accounts for headers/framing/transport overhead. |
+| Are `HEAD`/`204`/`304` treated properly as 0 body bytes? | Metadata length is not counted as egress. |
+| Does `206` separate slice bytes from representation total? | Proper `Content-Range` semantics applied. |
+| Does `416` separate `bytes */N` from error body? | Total `N` is not counted as error response bytes. |
+| Are compression/decompression scoped clearly? | Encoded and decoded bytes are not carelessly compared. |
+| Do durations have explicit units? | `_ms`, `_seconds`, or instrument-defined unit. |
+| Do durations have explicit start/end boundaries? | Controller, origin, gateway, client, and transfer completion stay distinct. |
+| Is a monotonic clock used for intra-process elapsed time? | Cross-machine wall clocks are not subtracted carelessly. |
+| Are TTFB and total duration separated? | Accurate measurement points; recognizes download body time. |
+| Do histograms/percentiles fit SLOs? | Appropriate buckets; pod p95s are not averaged. |
+| Are request rate and 4xx/5xx breakdowns tracked? | Segmented by route/method/observer reasonably. |
+| Are client abort/transfer-incomplete metrics tracked? | Header-only `200` is not automatically treated as full success. |
+| Are logs and traces correlated? | Request IDs and W3C trace context follow policy. |
+| Are async/error dispatches counted once? | Lifecycle instrumentation is integration-tested. |
+| Are response-caching wrappers avoided for large files? | Streaming byte counters or container/proxy metrics used instead. |
+| Is Nginx `$request_length` known to include headers? | Not mislabeled as "upload bytes." |
+| Is Nginx `$body_bytes_sent` known to exclude headers? | Used with exact Nginx scope. |
+| Is `$request_time` verified to be in seconds? | Not confused with application milliseconds. |
+| Are Micrometer/OpenTelemetry schema versions verified? | Do not assume identical metric names/tags across agents. |
+| Have metric labels been cardinality-reviewed? | No raw URL, user ID, request ID, or filename labels. |
+| Do logs enforce escaping, redaction, and size limits? | No log injection or secret leaks. |
+| Are observability retention and RBAC defined? | Logs/traces accessible only to authorized roles. |
+| Are failures before/after response commit tested? | Distinguishes HTTP status from transfer failure. |
+| Are proxy timeouts and CDN caches tested? | Origin/gateway log differences are explainable. |
+| Are client timings reconciled with ingress durations? | Handler timers are not treated as end-to-end UX. |
+| Is the log/metric pipeline itself monitored? | Detects dropped logs, sampling, or stalled exporters. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một bản ghi HTTP hữu ích phải nói rõ method, route/path, final status, byte counts và duration thuộc chặng nào và có ngữ nghĩa gì.** Route template tốt cho metrics vì không chứa các ID thay đổi; raw path và query có thể tạo cardinality không giới hạn hoặc làm lộ dữ liệu nhạy cảm. Status cần phân biệt final response với informational `1xx`, proxy-specific outcomes và lỗi transport không hề có HTTP response.
+**A useful HTTP record must state which hop recorded method, route/path, final status, byte counts, and duration, and with what exact semantics.** Route templates belong in metrics because they omit dynamic IDs; raw paths and queries risk unbounded cardinality and sensitive data leaks. Status logging must separate final responses from informational `1xx`, proxy-specific outcomes, and transport failures that produced no HTTP response at all.
 
-**`Content-Length` là kích thước được khai báo, không phải bộ đếm byte đã hoàn tất.** Với HEAD/`304`, response không mang body; với `206`, response chỉ mang một phần representation; với gzip/chunking/HTTP/2 frames, byte counts thay đổi theo tầng. Cần đo byte thực ở chặng có khả năng đo, và không mặc định một response `200` đã được client nhận đầy đủ khi stream bị ngắt.
+**`Content-Length` is a declared size, not a counter of completed transfer bytes.** For HEAD/`304`, responses carry no body; for `206`, responses carry only a slice; with gzip, chunking, and HTTP/2 frames, byte counts shift per layer. Measure actual bytes at a capable hop, and never assume a `200` response was fully received when the stream drops mid-transfer.
 
-**Thời gian xử lý cũng phụ thuộc điểm đo:** controller duration, gateway request time, TTFB và client total time có thể rất khác nhưng đều đúng. Dùng logs để xem từng request, metrics để theo dõi rate/errors/latency và traces để nối các hops; đặt đơn vị, percentile và sampling policy rõ ràng. Các bộ đo phải **không làm hệ thống mất khả năng streaming**, không rò token/PII và không tạo metric labels vô hạn.
+**Duration also depends on the observation point:** controller duration, gateway request time, TTFB, and client total time can differ widely yet all be accurate. Use logs for individual requests, metrics for rate/error/latency distributions, and traces to connect hops; keep units, percentiles, and sampling policies explicit. Instrumentation must **preserve streaming behavior**, avoid leaking tokens/PII, and avoid unbounded metric labels.
 
-**Tài liệu tham khảo:** RFC 9110 (*HTTP Semantics*: methods, status codes, conditional requests, Range/Content-Range, content metadata); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 9530 (*Digest Fields*); W3C Trace Context; W3C Server Timing; tài liệu biến access log của Nginx; tài liệu Spring MVC/Spring Boot Actuator/Micrometer và OpenTelemetry Semantic Conventions. Luôn đối chiếu với **đúng phiên bản framework, proxy, instrumentation và điểm đo thực tế**.
-
-
-
-
-
-
-
+**References:** RFC 9110 (*HTTP Semantics*: methods, status codes, conditional requests, Range/Content-Range, content metadata); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 9530 (*Digest Fields*); W3C Trace Context; W3C Server Timing; Nginx access-log variable documentation; Spring MVC/Spring Boot Actuator/Micrometer documentation; and OpenTelemetry Semantic Conventions. Always verify against your **exact framework, proxy, instrumentation version, and measurement points**.

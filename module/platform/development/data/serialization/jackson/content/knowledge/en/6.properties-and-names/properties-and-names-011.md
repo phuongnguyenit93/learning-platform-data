@@ -1,17 +1,17 @@
-# Xác định ưu tiên khi annotation xuất hiện ở nhiều thành phần
+# Determining Precedence When Annotations Appear on Multiple Members
 
-Trong Jackson Databind, một thuộc tính JSON có thể được mô tả bởi nhiều thành phần của cùng một class Java: field, getter, setter hoặc tham số constructor/factory được dùng để tạo object. Những thành phần này có thể cùng đại diện cho một logical property. Nếu annotation của Jackson xuất hiện ở nhiều nơi, Jackson phải kết hợp metadata để quyết định cách đọc và ghi thuộc tính đó.
+In Jackson Databind, a single JSON property can be described by multiple members of the same Java class: a field, getter, setter, or constructor/factory parameter used to instantiate the object. Together, these members can represent one logical property. If Jackson annotations appear in multiple places, Jackson must combine metadata to decide how to read and write that property.
 
-Không có một câu trả lời duy nhất kiểu “field luôn thắng” hoặc “getter luôn thắng”. Thứ tự ưu tiên phụ thuộc vào hướng xử lý:
+There is no single rule such as "field always wins" or "getter always wins." Precedence depends on the processing direction:
 
-- Khi **serialize Java thành JSON**, getter thường được ưu tiên trước field.
-- Khi **deserialize JSON thành Java**, tham số creator (constructor/factory) được ưu tiên trước setter, sau đó đến field; getter có thể là phương án sau cùng trong những cấu hình và loại thuộc tính phù hợp.
+- When **serializing Java to JSON**, the getter usually takes precedence over the field.
+- When **deserializing JSON to Java**, creator parameters (constructor/factory) take precedence over the setter, followed by the field; the getter can be a last-resort fallback under suitable configurations and property types.
 
-Thứ tự này giúp Jackson chọn thành phần chính cho từng hướng xử lý. Annotation của các thành phần còn lại vẫn có thể được hợp nhất làm metadata bổ sung. Vì vậy, cần phân biệt việc chọn accessor chính với quy tắc riêng của từng annotation.
+This order helps Jackson pick the primary member for each processing direction. Annotations on the remaining members can still be merged as supplementary metadata. Therefore, you must distinguish primary accessor selection from individual annotation rules.
 
-## 1. Một thuộc tính Java có thể có nhiều thành phần
+## 1. A Java property can have multiple members
 
-Xét class sau:
+Consider the following class:
 
 ```java
 public class User {
@@ -27,17 +27,17 @@ public class User {
 }
 ```
 
-Jackson có thể nhận diện `name` từ ba thành phần:
+Jackson can recognize `name` from three members:
 
-| Thành phần | Vai trò thường gặp |
+| Member | Typical Role |
 |---|---|
-| `name` field | Nơi lưu giá trị trong object |
-| `getName()` | Cung cấp giá trị khi serialize |
-| `setName(...)` | Nhận giá trị khi deserialize |
+| `name` field | Stores the value in the object |
+| `getName()` | Supplies the value during serialization |
+| `setName(...)` | Receives the value during deserialization |
 
-Jackson không nhất thiết xem ba thành phần trên là ba thuộc tính JSON riêng biệt. Qua quá trình introspection, chúng thường được gom thành một thuộc tính logic tên `name`.
+Jackson does not necessarily treat these three members as three separate JSON properties. Through introspection, they are normally grouped into one logical property named `name`.
 
-Một thuộc tính có thể có thêm tham số constructor:
+A property can also include a constructor parameter:
 
 ```java
 public class User {
@@ -54,39 +54,39 @@ public class User {
 }
 ```
 
-Trong trường hợp này, constructor parameter là một creator property dùng để tạo object khi deserialize. Getter vẫn có thể cung cấp giá trị cho serialization. Jackson phải xem các thành phần này trong cùng ngữ cảnh thuộc tính để xây dựng metadata phù hợp.
+In this case, the constructor parameter is a creator property used to construct the object during deserialization. The getter can still supply the value for serialization. Jackson must evaluate these members within the same property context to build the right metadata.
 
-## 2. Jackson tìm và gom logical property như thế nào?
+## 2. How does Jackson discover and group logical properties?
 
-Trước khi quyết định annotation nào có ưu tiên, Jackson cần tìm ra những thành phần nào được xem là thuộc tính có thể đọc hoặc ghi.
+Before deciding which annotation has precedence, Jackson must discover which members qualify as readable or writable properties.
 
-Quá trình khái quát gồm các bước:
+The high-level process includes:
 
-1. **Introspection:** xem xét field, getter, setter và constructor/factory creator trong kiểu Java.
-2. **Visibility:** xác định thành phần nào được nhận diện theo quy tắc truy cập mặc định, `@JsonAutoDetect` và cấu hình mapper.
-3. **Property naming:** xác định tên logic từ quy ước Java Bean hoặc tên tường minh trong `@JsonProperty`.
-4. **Grouping:** gom những thành phần cùng đại diện cho một thuộc tính logic.
-5. **Annotation merging:** kết hợp annotation từ các thành phần theo hướng serialize hoặc deserialize.
-6. **Property construction:** tạo metadata và chọn accessor/mutator phù hợp để thực hiện thao tác.
+1. **Introspection:** inspects fields, getters, setters, and constructor/factory creators in the Java type.
+2. **Visibility:** determines which members are recognized based on default access rules, `@JsonAutoDetect`, and mapper configuration.
+3. **Property naming:** determines logical names from JavaBean conventions or explicit names in `@JsonProperty`.
+4. **Grouping:** groups members representing the same logical property.
+5. **Annotation merging:** merges annotations from members according to the serialization or deserialization direction.
+6. **Property construction:** creates metadata and picks the appropriate accessor/mutator to perform the operation.
 
-Do đó, một annotation chỉ có thể tham gia vào quá trình xử lý nếu thành phần chứa nó được Jackson nhận diện. `@JsonAutoDetect`, visibility mặc định, `MapperFeature.USE_ANNOTATIONS` và cấu hình `AnnotationIntrospector` có thể ảnh hưởng đến quá trình này.
+Consequently, an annotation can only participate in processing if the member carrying it is recognized by Jackson. `@JsonAutoDetect`, default visibility, `MapperFeature.USE_ANNOTATIONS`, and `AnnotationIntrospector` settings can all affect this process.
 
-Ví dụ, nếu ứng dụng tắt việc sử dụng annotation Jackson, các annotation như `@JsonProperty` hoặc `@JsonIgnore` sẽ không còn được xử lý theo cách thông thường. Khi gặp kết quả khác dự kiến, cần kiểm tra cả cấu hình mapper và việc property có được phát hiện hay không, thay vì chỉ nhìn vị trí đặt annotation.
+For example, if an application disables Jackson annotations, annotations like `@JsonProperty` or `@JsonIgnore` will no longer be processed normally. When encountering unexpected results, check both mapper configuration and whether the property was detected, rather than looking only at annotation placement.
 
-## 3. Thứ tự ưu tiên khi serialize
+## 3. Precedence order during serialization
 
-Serialization chuyển object Java thành JSON. Jackson cần chọn thành phần cung cấp giá trị của thuộc tính. Thứ tự accessor chính thông thường là:
+Serialization converts a Java object to JSON. Jackson must choose the member providing the property's value. The typical primary accessor order is:
 
-| Mức ưu tiên | Thành phần |
+| Priority | Member |
 |---:|---|
 | 1 | Getter |
 | 2 | Field |
 
-Constructor parameter và setter không phải accessor đọc giá trị chính trong serialization, nhưng annotation của chúng vẫn có thể được xem xét như metadata bổ sung khi Jackson hợp nhất annotation cho logical property.
+Constructor parameters and setters are not primary read accessors during serialization, yet their annotations can still be considered as supplementary metadata when Jackson merges annotations for a logical property.
 
-### 3.1. Getter được ưu tiên hơn field
+### 3.1. Getter takes precedence over field
 
-Ví dụ field và getter cùng có `@JsonProperty`:
+Example where both field and getter have `@JsonProperty`:
 
 ```java
 public class Account {
@@ -104,13 +104,13 @@ public class Account {
 }
 ```
 
-Khi Jackson nhận diện hai thành phần này là cùng logical property và cả hai cùng cung cấp một annotation type có giá trị xung đột, getter là nguồn ưu tiên trong ngữ cảnh serialization. Tuy nhiên, đặt hai tên JSON khác nhau cho cùng một property là cấu hình khó hiểu và có thể làm quá trình gom property hoặc kết quả theo hướng đọc/ghi trở nên khó dự đoán.
+When Jackson recognizes these two members as the same logical property and both provide the same annotation type with conflicting values, the getter is the prioritized source in the serialization context. However, placing two different JSON names on the same property is confusing configuration and can make property grouping or read/write outcomes unpredictable.
 
-Không nên dùng xung đột tên như một kỹ thuật điều khiển API. Hãy đặt một tên JSON thống nhất cho property, hoặc chủ động thiết kế read/write contract riêng bằng các annotation phù hợp.
+Do not use name conflicts as a technique to control an API. Give a property one consistent JSON name, or intentionally design separate read/write contracts using appropriate annotations.
 
-### 3.2. Field là nguồn dự phòng khi không có getter
+### 3.2. Field acts as fallback when there is no getter
 
-Nếu class không có getter được nhận diện, field có thể là thành phần cung cấp giá trị khi serialize:
+If a class has no recognized getter, the field can be the member supplying the value during serialization:
 
 ```java
 public class ApiKey {
@@ -123,22 +123,22 @@ public class ApiKey {
 }
 ```
 
-Ở đây, `@JsonProperty` giúp Jackson nhận diện field và dùng tên JSON `key`, kể cả khi field không phải public theo visibility mặc định. Khả năng truy cập và cách phát hiện thành phần còn phụ thuộc cấu hình Jackson và module Java đang sử dụng.
+Here, `@JsonProperty` helps Jackson recognize the field and use the JSON name `key`, even when the field is not public under default visibility. Accessibility and member detection still depend on Jackson configuration and the Java modules in use.
 
-## 4. Thứ tự ưu tiên khi deserialize
+## 4. Precedence order during deserialization
 
-Deserialization chuyển JSON thành object Java. Jackson cần chọn thành phần nhận giá trị hoặc tạo object. Thứ tự mutator/creator chính thường là:
+Deserialization converts JSON into a Java object. Jackson must choose the member that receives the value or constructs the object. The typical primary mutator/creator order is:
 
-| Mức ưu tiên | Thành phần | Vai trò |
+| Priority | Member | Role |
 |---:|---|---|
-| 1 | Tham số creator | Truyền giá trị vào constructor hoặc factory method được Jackson chọn |
-| 2 | Setter | Gán giá trị thông qua phương thức setter |
-| 3 | Field | Gán trực tiếp vào field có thể truy cập |
-| 4 | Getter | Phương án sau cùng trong những trường hợp Jackson cho phép dùng getter như mutator, thường liên quan collection/map có thể sửa đổi |
+| 1 | Creator parameter | Passes value to the constructor or factory method chosen by Jackson |
+| 2 | Setter | Assigns value through the setter method |
+| 3 | Field | Assigns directly to an accessible field |
+| 4 | Getter | Last-resort option in cases where Jackson permits using a getter as a mutator, typically involving mutable collections/maps |
 
-Thứ tự này mô tả lựa chọn thành phần chính khi các accessor cùng đại diện một property. Việc thực tế Jackson có thể deserialize property hay không còn phụ thuộc constructor, visibility, mutability, annotation và cấu hình liên quan.
+This order describes primary member selection when accessors represent the same property. Whether Jackson can actually deserialize the property also depends on constructors, visibility, mutability, annotations, and related settings.
 
-### 4.1. Setter được ưu tiên hơn field
+### 4.1. Setter takes precedence over field
 
 ```java
 public class Account {
@@ -156,9 +156,9 @@ public class Account {
 }
 ```
 
-Khi deserialize và setter là mutator được chọn, metadata từ setter có độ ưu tiên cao hơn field. Ví dụ này cố ý đặt hai tên khác nhau để minh họa xung đột; trong code ứng dụng, nên giữ tên nhất quán giữa field và setter.
+During deserialization, when the setter is the selected mutator, metadata from the setter has higher priority than the field. This example intentionally puts two different names to illustrate a conflict; in application code, keep names consistent between field and setter.
 
-Nếu setter không tồn tại hoặc không được Jackson nhận diện, field có thể trở thành mutator. Ví dụ field private có thể được dùng theo annotation hoặc visibility được cấu hình:
+If no setter exists or none is recognized by Jackson, the field can become the mutator. For example, a private field can be used via annotation or configured visibility:
 
 ```java
 public class Account {
@@ -167,9 +167,9 @@ public class Account {
 }
 ```
 
-### 4.2. Creator parameter được ưu tiên trước setter
+### 4.2. Creator parameter takes precedence before setter
 
-Với class bất biến, Jackson thường nhận dữ liệu qua constructor hoặc factory method. Nếu property được khai báo trong creator, tham số tương ứng là thành phần quan trọng cho quá trình deserialize:
+For immutable classes, Jackson usually receives data through a constructor or factory method. If a property is declared in the creator, the corresponding parameter is a key member for deserialization:
 
 ```java
 public class Customer {
@@ -190,15 +190,15 @@ public class Customer {
 }
 ```
 
-Khi tạo `Customer` từ JSON, Jackson có thể truyền giá trị `name` vào constructor được đánh dấu `@JsonCreator`. Việc setter cũng tồn tại không có nghĩa setter luôn được dùng thay cho creator parameter. Creator parameter có mức ưu tiên cao hơn trong việc chọn mutator cho property.
+When instantiating `Customer` from JSON, Jackson can pass the `name` value into the constructor marked `@JsonCreator`. The fact that a setter also exists does not mean the setter is always used instead of the creator parameter. The creator parameter has higher priority in mutator selection for the property.
 
-Điều này đặc biệt quan trọng với record và immutable DTO: constructor parameter hoặc record component có thể là con đường chính để tạo object, trong khi không có setter nào để gán lại giá trị sau khi tạo.
+This is especially important for records and immutable DTOs: constructor parameters or record components can be the primary path to instantiate the object, with no setters available to reassign values afterward.
 
-## 5. Annotation được hợp nhất theo hướng xử lý
+## 5. Annotations are merged per processing direction
 
-Jackson không chỉ chọn một thành phần rồi bỏ qua toàn bộ thành phần còn lại. Với một logical property, annotation có thể được hợp nhất từ nhiều accessor. Thành phần được ưu tiên sẽ là nguồn chính; annotation từ thành phần khác có thể bổ sung metadata khi annotation type đó chưa được cung cấp ở nguồn ưu tiên.
+Jackson does not simply select one member and discard all remaining members entirely. For a logical property, annotations can be merged across multiple accessors. The prioritized member acts as the primary source; annotations from other members can supplement metadata when that annotation type is not supplied by the prioritized source.
 
-Có thể ghi nhớ thứ tự nguồn chính như sau:
+The primary source order can be summarized as follows:
 
 ```text
 SERIALIZATION
@@ -206,7 +206,7 @@ SERIALIZATION
       ↓
     field
       ↓
-    constructor parameter / setter (metadata bổ sung)
+    constructor parameter / setter (supplementary metadata)
 
 DESERIALIZATION
     creator parameter
@@ -215,16 +215,16 @@ DESERIALIZATION
       ↓
     field
       ↓
-    getter (fallback phù hợp)
+    getter (suitable fallback)
 ```
 
-Khi cùng một annotation type xuất hiện ở nhiều thành phần và các giá trị xung đột, nguồn có độ ưu tiên cao hơn trong hướng xử lý đó thường quyết định metadata được dùng. Khi annotation khác nhau xuất hiện ở các thành phần, chúng có thể cùng tồn tại; ý nghĩa cuối cùng phụ thuộc vào từng annotation và giai đoạn Jackson sử dụng metadata.
+When the same annotation type appears on multiple members with conflicting values, the higher-priority source in that processing direction usually determines the metadata used. When different annotations appear across members, they can coexist; the final meaning depends on each annotation and the phase in which Jackson consumes the metadata.
 
-Không nên suy rộng thứ tự trên thành quy tắc rằng “mọi annotation đều luôn thắng theo một bảng duy nhất”. Một số annotation có ngữ nghĩa đặc biệt, một số chỉ áp dụng cho serialization hoặc deserialization, và một số được xử lý bằng logic chuyên biệt thay vì chỉ chọn một giá trị đơn.
+Do not generalize the order above into a rule that "every annotation always wins by a single table." Some annotations have special semantics, some apply only to serialization or deserialization, and some are handled by specialized logic rather than simply picking a single value.
 
-## 6. Ví dụ về @JsonFormat trên field, getter và setter
+## 6. Example of @JsonFormat on field, getter, and setter
 
-`@JsonFormat` là ví dụ dễ quan sát vì định dạng ngày có thể khác nhau giữa đọc và ghi. Để xử lý `LocalDate`, cần dependency `jackson-datatype-jsr310` và đăng ký `JavaTimeModule`.
+`@JsonFormat` is an easy example to observe because date formats can differ between reading and writing. To handle `LocalDate`, you need the `jackson-datatype-jsr310` dependency and a registered `JavaTimeModule`.
 
 ```java
 public class Booking {
@@ -243,13 +243,13 @@ public class Booking {
 }
 ```
 
-Với các accessor được Jackson nhận diện là cùng property `date`:
+For accessors recognized by Jackson as the same `date` property:
 
-- Khi serialize, getter là accessor chính nên định dạng trên getter được ưu tiên.
-- Khi deserialize, setter là mutator chính nên định dạng trên setter được ưu tiên.
-- Annotation trên field có thể cung cấp metadata khi thành phần ưu tiên của hướng xử lý tương ứng không khai báo annotation đó.
+- When serializing, the getter is the primary accessor, so the format on the getter takes precedence.
+- When deserializing, the setter is the primary mutator, so the format on the setter takes precedence.
+- The annotation on the field can supply metadata when the prioritized member for the respective direction does not declare that annotation.
 
-Ví dụ minh họa reader/writer theo hai hướng:
+Example illustrating bidirectional reader/writer:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -265,15 +265,15 @@ Booking booking = bookingReader.readValue(
 String json = bookingWriter.writeValueAsString(booking);
 ```
 
-Trong ví dụ này, reader xử lý ngày theo annotation của setter và writer định dạng ngày theo annotation của getter. Đây là lý do cần đánh giá annotation theo từng hướng serialize/deserialize, thay vì chỉ hỏi “annotation nào nằm gần field hơn?”.
+In this example, the reader parses the date according to the setter's annotation, and the writer formats the date according to the getter's annotation. This is why annotations should be evaluated per serialization/deserialization direction rather than merely asking "which annotation is closer to the field?"
 
-Khi đưa ví dụ này vào project thực tế, hãy bảo đảm getter/setter có cùng tên property theo quy ước Jackson và không có naming strategy hoặc mix-in làm thay đổi cách gom property.
+When bringing this example into a real project, ensure getters/setters share the same property name under Jackson rules and that no naming strategy or mix-in changes property grouping.
 
-## 7. Annotation đặc biệt: @JsonIgnore và @JsonProperty
+## 7. Special annotations: @JsonIgnore and @JsonProperty
 
-`@JsonIgnore` có ngữ nghĩa ở cấp property. Khi đặt trên một accessor của property có nhiều accessor, nó thường có thể khiến property bị bỏ qua ở cả quá trình đọc và ghi. Vì vậy, không nên nghĩ rằng đặt `@JsonIgnore` trên getter chỉ đơn giản là ẩn getter còn field và setter vẫn tự động hoạt động như trước.
+`@JsonIgnore` has property-level semantics. When placed on one accessor of a multi-accessor property, it can typically cause the property to be ignored for both reading and writing. Therefore, do not assume placing `@JsonIgnore` on a getter simply hides the getter while the field and setter automatically keep working as before.
 
-Nếu mục tiêu là cho phép chỉ một hướng, nên ưu tiên `@JsonProperty(access = ...)` để diễn đạt rõ hợp đồng:
+If the goal is to allow only one direction, prefer `@JsonProperty(access = ...)` to express the contract clearly:
 
 ```java
 public class Credential {
@@ -290,13 +290,13 @@ public class Credential {
 }
 ```
 
-`WRITE_ONLY` có nghĩa property được nhận khi deserialize JSON vào Java nhưng không được xuất khi serialize Java thành JSON. Ngược lại, `READ_ONLY` có nghĩa property được xuất khi serialize nhưng không được nhận để ghi vào object khi deserialize.
+`WRITE_ONLY` means the property is accepted when deserializing JSON into Java, yet not emitted when serializing Java to JSON. Conversely, `READ_ONLY` means the property is emitted during serialization, yet not accepted to write into the object during deserialization.
 
-Nếu cần tách rõ getter và setter theo hai hướng, Jackson cũng hỗ trợ mô hình split property bằng cách kết hợp `@JsonIgnore` ở một accessor với `@JsonProperty` ở accessor còn lại. Tuy nhiên, cách này cần được dùng có chủ đích và kiểm thử cả hai chiều. `JsonProperty.Access` thường dễ đọc hơn khi mục tiêu chỉ là quy định read-only hoặc write-only.
+If you need to split getter and setter strictly across two directions, Jackson also supports a split-property pattern combining `@JsonIgnore` on one accessor with `@JsonProperty` on the other accessor. However, this approach must be used deliberately and tested in both directions. `JsonProperty.Access` is usually easier to read when the goal is simply specifying read-only or write-only behavior.
 
-## 8. Tên thuộc tính tường minh và xung đột tên
+## 8. Explicit property names and name conflicts
 
-`@JsonProperty("...")` có thể xác định tên JSON bên ngoài của một property. Nếu field, getter, setter hoặc creator parameter cùng đại diện một property, hãy giữ tên tường minh nhất quán:
+`@JsonProperty("...")` can define the external JSON name of a property. If a field, getter, setter, or creator parameter represents the same property, keep explicit names consistent:
 
 ```java
 public class Profile {
@@ -315,9 +315,9 @@ public class Profile {
 }
 ```
 
-Không nên đặt `@JsonProperty("field_name")` trên field và `@JsonProperty("getter_name")` trên getter chỉ để dựa vào ưu tiên accessor. Tên tường minh khác nhau có thể làm thay đổi cách Jackson nhận diện hoặc tách property, khiến output và input không còn thể hiện cùng một hợp đồng.
+Do not put `@JsonProperty("field_name")` on the field and `@JsonProperty("getter_name")` on the getter merely to rely on accessor precedence. Different explicit names can alter how Jackson recognizes or splits properties, causing output and input to stop expressing the same contract.
 
-Nếu API cần chấp nhận nhiều tên đầu vào nhưng chỉ xuất một tên chuẩn, hãy dùng `@JsonAlias` cho các tên thay thế khi deserialize:
+If an API must accept multiple input names yet emit only one canonical name, use `@JsonAlias` for alternative names during deserialization:
 
 ```java
 public class Profile {
@@ -327,37 +327,37 @@ public class Profile {
 }
 ```
 
-Trong ví dụ, `display_name` là tên property chuẩn; `name` và `full_name` là alias có thể được chấp nhận khi đọc. Alias không tạo ra nhiều tên output khi serialize.
+In the example, `display_name` is the canonical property name; `name` and `full_name` are aliases accepted when reading. Aliases do not produce multiple output names during serialization.
 
-## 9. Các yếu tố khác có thể ảnh hưởng đến kết quả
+## 9. Other factors that can affect the result
 
-Thứ tự accessor là nguyên tắc quan trọng, nhưng kết quả cuối cùng còn chịu ảnh hưởng của những cấu hình khác:
+Accessor precedence is an important principle, yet the final outcome is also influenced by other configurations:
 
-- **Visibility:** field/getter/setter có được Jackson phát hiện hay không. `@JsonAutoDetect` và visibility checker có thể thay đổi tập accessor.
-- **Naming strategy:** tên Java như `firstName` có thể được ánh xạ thành `first_name`; đây là bước đặt tên, không phải thứ tự ưu tiên accessor.
-- **Annotation introspector:** mapper có thể dùng Jackson annotation, custom introspector hoặc cặp introspector để đọc metadata.
-- **Mix-in:** annotation từ mix-in có thể bổ sung hoặc thay thế metadata cho kiểu mà ứng dụng không thể sửa trực tiếp.
-- **Feature và module:** cấu hình module, custom serializer/deserializer và feature có thể ảnh hưởng cách annotation được diễn giải.
-- **Hướng xử lý:** cùng một property có thể chọn getter khi serialize và setter/creator khi deserialize.
+- **Visibility:** whether the field/getter/setter is detected by Jackson. `@JsonAutoDetect` and visibility checkers can change the set of accessors.
+- **Naming strategy:** a Java name like `firstName` can be mapped to `first_name`; this is a naming step, not accessor precedence.
+- **Annotation introspector:** a mapper can use Jackson annotations, a custom introspector, or paired introspectors to read metadata.
+- **Mix-ins:** annotations from mix-ins can supplement or replace metadata for types the application cannot modify directly.
+- **Features and modules:** module configuration, custom serializers/deserializers, and features can affect how annotations are interpreted.
+- **Processing direction:** the same property can select a getter when serializing and a setter/creator when deserializing.
 
-Vì vậy, khi kết quả thực tế khác dự đoán, hãy kiểm tra property được phát hiện như thế nào, kiểu đích là gì, hướng xử lý nào đang chạy và mapper đang dùng cấu hình nào.
+Therefore, when actual output differs from expectations, inspect how the property is discovered, what the target type is, which processing direction is running, and which configuration the mapper uses.
 
-## 10. Cách thiết kế annotation để tránh xung đột
+## 10. How to design annotations to avoid conflicts
 
-Một số nguyên tắc giúp model dễ đọc và tránh phụ thuộc vào thứ tự ưu tiên ngầm:
+Several principles keep models readable and avoid relying on implicit precedence:
 
-1. Đặt `@JsonProperty` nhất quán cho các accessor của cùng một property khi cần tên JSON tường minh.
-2. Chỉ đặt annotation ở thành phần có chủ đích. Nếu annotation chỉ điều khiển output, ưu tiên getter hoặc cấu hình serialization phù hợp; nếu chỉ điều khiển input, ưu tiên setter/creator hoặc cấu hình deserialization phù hợp.
-3. Với class bất biến, khai báo creator rõ ràng và dùng tên tham số phù hợp với JSON contract.
-4. Với property chỉ đọc hoặc chỉ ghi, cân nhắc `@JsonProperty(access = READ_ONLY/WRITE_ONLY)` thay vì kết hợp nhiều annotation gây khó hiểu.
-5. Tránh đặt cùng annotation type với giá trị xung đột trên field, getter, setter và constructor parameter.
-6. Khi buộc phải dùng mix-in hoặc custom introspector, ghi rõ mục đích và có test cho cả serialize lẫn deserialize.
+1. Place `@JsonProperty` consistently across accessors of the same property when an explicit JSON name is needed.
+2. Place annotations only on the intended member. If an annotation controls only output, prefer the getter or appropriate serialization config; if it controls only input, prefer the setter/creator or appropriate deserialization config.
+3. For immutable classes, declare creators clearly and use parameter names matching the JSON contract.
+4. For read-only or write-only properties, consider `@JsonProperty(access = READ_ONLY/WRITE_ONLY)` instead of combining confusing annotations.
+5. Avoid placing the same annotation type with conflicting values across field, getter, setter, and constructor parameter.
+6. When mix-ins or custom introspectors are required, document their purpose and write tests for both serialization and deserialization.
 
-## 11. Kiểm tra kết quả ở cả hai chiều
+## 11. Verifying results in both directions
 
-Khi một property có nhiều accessor hoặc annotation, một test chỉ kiểm tra serialize có thể bỏ sót hành vi deserialize khác biệt. Nên kiểm tra cả JSON được tạo ra và object được tạo từ JSON.
+When a property has multiple accessors or annotations, a test checking only serialization can miss differing deserialization behavior. Verify both the generated JSON and objects built from JSON.
 
-Ví dụ kiểm tra tên property và định dạng ngày:
+Example testing property name and date format:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -376,12 +376,12 @@ JsonNode tree = mapper.readTree(output);
 assertEquals("31/12/2026", tree.get("date").asText());
 ```
 
-Test cần phản ánh hợp đồng mà ứng dụng mong muốn. Nếu property được thiết kế write-only, test phải xác nhận JSON đầu vào có thể gán giá trị và JSON đầu ra không chứa property đó. Nếu tên JSON có alias, test nên xác nhận alias được nhận khi đọc nhưng tên chuẩn được dùng khi ghi.
+Tests must reflect the contract the application expects. If a property is designed as write-only, tests must verify input JSON can assign the value and output JSON omits that property. If a JSON name has aliases, tests should confirm aliases are accepted on read while the canonical name is used on write.
 
-Khi muốn xem Jackson đang chọn property và accessor nào, có thể bật logging phù hợp cho quá trình introspection hoặc dùng test nhỏ với JSON đầu vào/đầu ra cụ thể. Đừng dựa vào việc in object Java để kết luận annotation đã được áp dụng đúng; hãy quan sát JSON thực tế.
+When you want to see which property and accessors Jackson selects, enable appropriate logging for introspection or write a small test with concrete input/output JSON. Do not rely on printing the Java object to conclude annotations took effect properly; inspect the actual JSON.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-Khi annotation xuất hiện trên nhiều thành phần của cùng logical property, Jackson hợp nhất metadata và chọn accessor chính theo hướng xử lý. Serialization thường ưu tiên getter rồi đến field; deserialization thường ưu tiên creator parameter, setter rồi đến field, với getter là fallback trong trường hợp phù hợp. Annotation ở accessor ưu tiên cao hơn có thể quyết định giá trị khi cùng annotation type xung đột, nhưng từng annotation vẫn có quy tắc riêng.
+When annotations appear on multiple members of the same logical property, Jackson merges metadata and selects the primary accessor per processing direction. Serialization typically prioritizes getters over fields; deserialization typically prioritizes creator parameters, setters, and then fields, with getters as fallback in suitable cases. Annotations on higher-priority accessors usually decide values when the same annotation type conflicts, though individual annotations still have their own rules.
 
-Để tránh hành vi khó đoán, hãy thống nhất tên property giữa các accessor, đặt annotation ở đúng hướng sử dụng, dùng `JsonProperty.Access` cho thuộc tính read-only/write-only và kiểm tra cả serialize lẫn deserialize. Khi hiểu cách Jackson gom property và chọn accessor, việc đặt annotation trở nên có chủ đích thay vì dựa vào phỏng đoán.
+To avoid unpredictable behavior, keep property names consistent across accessors, place annotations in the right usage direction, use `JsonProperty.Access` for read-only/write-only properties, and test both serialization and deserialization. Understanding how Jackson groups properties and picks accessors makes annotation placement deliberate rather than guesswork.

@@ -1,267 +1,267 @@
-# Thiết kế lộ trình chuẩn (golden path) cho dịch vụ mới
+# Designing Golden Paths for New Services
 
-Khi một đội phát triển tạo service mới, họ thường phải tự tìm repository mẫu, cấu hình build, pipeline, quyền truy cập, metadata Catalog, tài liệu kỹ thuật, logging, metrics và quy trình triển khai. Mỗi đội tự giải quyết các bước này sẽ tạo ra nhiều cách làm khác nhau, khó hỗ trợ và khó kiểm soát rủi ro. Golden path gom những lựa chọn đã được tổ chức kiểm chứng thành một quy trình tự phục vụ có thể lặp lại, giúp developer bắt đầu nhanh mà vẫn đáp ứng các tiêu chuẩn nền tảng.
+When a development team creates a new service, they often have to track down sample repositories, build configurations, pipelines, access permissions, Catalog metadata, technical documentation, logging, metrics, and deployment workflows on their own. Having each team solve these steps independently produces inconsistent practices that are hard to support and hard to govern for risk. A golden path bundles the organization's vetted choices into a repeatable self-service workflow, helping developers get started quickly while still meeting platform standards.
 
-Bài học này thuộc chương **Quản trị nền tảng** của module DEVOPS_BACKSTAGE. Module hướng dẫn xây dựng developer portal với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Người học sẽ thiết kế golden path cho một Java service mới, xác định guardrails và quyền sở hữu, xây Software Template, tạo repository có Catalog metadata và TechDocs, nối CI/CD và kiểm soát bảo mật, rồi đo lường và cải tiến trải nghiệm.
+This lesson belongs to the **Platform Governance** chapter of the DEVOPS_BACKSTAGE module. The module teaches how to build a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while practicing plugin development, DevOps tool integration, identity management, and secure portal deployment. Learners will design a golden path for a new Java service, define guardrails and ownership, build a Software Template, generate a repository with Catalog metadata and TechDocs, connect CI/CD and security controls, and then measure and improve the experience.
 
-## 1. Golden path là gì?
+## 1. What Is a Golden Path?
 
-Golden path là con đường được nền tảng khuyến nghị và hỗ trợ chính thức để tạo, phát triển, triển khai và vận hành một loại workload. Nó đóng gói các quyết định phổ biến thành workflow, template, tài liệu, công cụ và policy có thể tái sử dụng.
+A golden path is the platform's recommended and officially supported route for creating, developing, deploying, and operating a specific type of workload. It packages common decisions into reusable workflows, templates, documentation, tooling, and policies.
 
-Một golden path tốt:
+A good golden path:
 
-- Giải quyết một nhu cầu phổ biến của developer.
-- Đưa ra mặc định an toàn và được hỗ trợ.
-- Tự động hóa các bước lặp lại.
-- Tạo ra metadata và tài liệu có cấu trúc.
-- Tích hợp với hệ thống DevOps mà tổ chức đang vận hành.
-- Có owner, version, lifecycle và support model.
-- Cho phép mở rộng hợp lý khi service có nhu cầu đặc biệt.
-- Được đo lường bằng kết quả developer và vận hành.
+- Solves a common developer need.
+- Provides safe, supported defaults.
+- Automates repetitive steps.
+- Produces structured metadata and documentation.
+- Integrates with the DevOps systems the organization operates.
+- Has an owner, version, lifecycle, and support model.
+- Allows reasonable extensibility when a service has special requirements.
+- Is measured by developer and operational outcomes.
 
-Golden path không phải một bộ quy định chỉ tồn tại trong tài liệu, cũng không phải một template tạo repository rồi bỏ mặc developer. Nó là một sản phẩm nội bộ có vòng đời, trải nghiệm người dùng, chất lượng, bảo trì và cơ chế quản trị.
+A golden path is not a set of rules that exists only on paper, nor is it a template that generates a repository and leaves developers on their own. It is an internal product with a lifecycle, user experience, quality standards, maintenance, and governance mechanisms.
 
-### Golden path khác với paved road và guardrail thế nào?
+### How Does a Golden Path Differ from a Paved Road and Guardrails?
 
-| Khái niệm | Vai trò | Ví dụ |
-| --- | --- | --- |
-| Golden path | Workflow khuyến nghị hoàn chỉnh cho một nhu cầu | Tạo Java REST service từ Backstage, có Catalog, docs, CI và deployment |
-| Paved road | Bộ nền tảng và capability giúp đi theo đường chuẩn dễ dàng | Base image, CI action, deployment chart, logging library |
-| Guardrail | Điều kiện kiểm soát rủi ro hoặc policy bắt buộc | Không deploy production nếu thiếu owner hoặc security scan |
-| Exception path | Quy trình có kiểm soát khi nhu cầu không phù hợp mặc định | Service cần runtime hoặc network policy đặc biệt |
+| Concept | Role | Example |
+|---|---|---|
+| Golden path | Complete recommended workflow for a specific need | Create a Java REST service from Backstage with Catalog, docs, CI, and deployment |
+| Paved road | Set of platform tools and capabilities making the standard path easy | Base images, CI actions, deployment charts, logging libraries |
+| Guardrail | Risk control condition or mandatory policy | Block production deployment if owner or security scan is missing |
+| Exception path | Governed process when defaults do not fit a need | Service needing a specialized runtime or network policy |
 
-Một tổ chức có thể có nhiều golden path: Java service, Python API, frontend application, event consumer, batch job hoặc data pipeline. Không nên ép mọi workload vào cùng một template nếu lifecycle và rủi ro của chúng khác nhau.
+An organization can have multiple golden paths: Java services, Python APIs, frontend applications, event consumers, batch jobs, or data pipelines. Do not force every workload into a single template when their lifecycles and risk profiles differ.
 
-## 2. Mục tiêu thiết kế golden path cho dịch vụ mới
+## 2. Golden Path Design Goals for a New Service
 
-Trong bài tập, platform team muốn developer tạo một service Java/Spring Boot mới từ Backstage. Khi hoàn tất, developer nhận được:
+In this exercise, the platform team wants developers to create a new Java/Spring Boot service from Backstage. Upon completion, the developer receives:
 
-1. Repository được tạo từ template đã kiểm thử.
-2. Cấu trúc code, build và test tối thiểu.
-3. Software Catalog Component có owner, System và metadata đúng.
-4. API contract hoặc điểm bắt đầu để khai báo contract.
-5. TechDocs có trang hướng dẫn phát triển và vận hành.
-6. CI pipeline chạy build, test, scan và policy checks.
-7. Cấu hình triển khai theo môi trường và quy trình promotion.
-8. Observability baseline: logs, metrics, traces và health checks.
-9. Quyền truy cập dựa trên danh tính và vai trò.
-10. Hướng dẫn support, incident và decommission.
+1. A repository created from a tested template.
+2. Minimal code, build, and test structure.
+3. A Software Catalog Component with the correct owner, System, and metadata.
+4. An API contract or starting point to declare the contract.
+5. TechDocs with development and operational guides.
+6. A CI pipeline running build, test, scan, and policy checks.
+7. Environment-specific deployment configuration and a promotion workflow.
+8. Observability baseline: logs, metrics, traces, and health checks.
+9. Identity- and role-based access permissions.
+10. Support, incident, and decommission instructions.
 
-Golden path phải giúp developer hiểu được kết quả sẽ tạo ra, quyền nào được cấp và những trách nhiệm nào vẫn thuộc service owner.
+The golden path must make clear to developers what outputs will be created, which permissions are granted, and which responsibilities remain with the service owner.
 
-### Tiêu chí thiết kế
+### Design Criteria
 
-- **Self-service:** developer có thể hoàn thành các bước chuẩn mà không phải mở nhiều ticket thủ công.
-- **Secure by default:** secret, identity, permissions và deployment được thiết kế an toàn ngay từ đầu.
-- **Discoverable:** service xuất hiện trong Catalog và có thể tìm thấy owner/dependencies.
-- **Operable:** service có health, telemetry, runbook và quy trình support.
-- **Repeatable:** cùng input tạo ra output có cấu trúc nhất quán.
-- **Maintainable:** template có version, test và owner.
-- **Extensible:** service có thể bổ sung capability mà không fork toàn bộ golden path.
+- **Self-service:** developers can complete standard steps without opening multiple manual tickets.
+- **Secure by default:** secrets, identity, permissions, and deployments are designed securely from the start.
+- **Discoverable:** the service appears in the Catalog with discoverable owners and dependencies.
+- **Operable:** the service includes health checks, telemetry, runbooks, and support workflows.
+- **Repeatable:** identical inputs generate consistently structured outputs.
+- **Maintainable:** the template is versioned, tested, and owned.
+- **Extensible:** services can add capabilities without forking the entire golden path.
 
-## 3. Xác định đối tượng sử dụng và phạm vi
+## 3. Defining Target Users and Scope
 
-Trước khi viết template, platform team cần hiểu developer đang tạo loại service nào và những việc họ muốn hoàn thành.
+Before writing a template, the platform team must understand what kinds of services developers are building and what tasks they want to accomplish.
 
-### Persona
+### Personas
 
-| Persona | Nhu cầu | Trở ngại thường gặp |
-| --- | --- | --- |
-| Developer mới | Có project chạy được và biết bắt đầu từ đâu | Không biết cấu trúc repo, CI hoặc owner |
-| Tech lead | Chọn kiến trúc và kiểm soát chất lượng | Các service dùng cấu hình khác nhau |
-| Service owner | Chịu trách nhiệm production và incident | Thiếu runbook, dashboard hoặc metadata |
-| Platform engineer | Duy trì chuẩn dùng chung | Template bị fork và khó nâng cấp |
-| Security engineer | Xác minh guardrails | Policy nằm rải rác và khó audit |
-| SRE/operations | Hỗ trợ service trong production | Thiếu SLO, telemetry và escalation |
+| Persona | Need | Common blockers |
+|---|---|---|
+| New developer | Working project and clear starting point | Unfamiliar with repo structure, CI, or ownership |
+| Tech lead | Choose architecture and enforce quality | Services using inconsistent configurations |
+| Service owner | Accountable for production and incidents | Missing runbooks, dashboards, or metadata |
+| Platform engineer | Maintain shared standards | Templates get forked and are hard to upgrade |
+| Security engineer | Verify guardrails | Scattered policies that are hard to audit |
+| SRE/operations | Support services in production | Missing SLOs, telemetry, and escalation paths |
 
-### Xác định workload đầu tiên
+### Scoping the First Workload
 
-Chọn workload đủ phổ biến để tạo giá trị nhưng có phạm vi kiểm soát được. Ví dụ:
+Choose a workload common enough to deliver value yet bounded enough to control. Example:
 
-- Java 21 và Spring Boot.
-- HTTP REST API stateless.
-- PostgreSQL là dependency tùy chọn.
-- Chạy container trên Kubernetes.
-- Build bằng Maven.
-- Repository trên GitHub Enterprise hoặc GitHub Cloud.
-- Catalog metadata nằm trong repository.
-- TechDocs dùng MkDocs.
-- CI chạy trên nền tảng tổ chức đang hỗ trợ.
+- Java 21 and Spring Boot.
+- Stateless HTTP REST API.
+- PostgreSQL as an optional dependency.
+- Containerized execution on Kubernetes.
+- Built with Maven.
+- Repository hosted on GitHub Enterprise or GitHub Cloud.
+- Catalog metadata stored inside the repository.
+- TechDocs using MkDocs.
+- CI running on the organization's supported platform.
 
-Đây là baseline minh họa. Khi triển khai thực tế, phải chọn runtime, Java version, build tool, container registry, deployment platform và Git provider mà tổ chức thật sự hỗ trợ.
+This is an illustrative baseline. In real implementations, select the runtime, Java version, build tool, container registry, deployment platform, and Git provider that the organization actually supports.
 
-### Viết rõ phạm vi không bao gồm
+### Explicitly Document Out-of-Scope Items
 
-Ví dụ, golden path Java REST service đầu tiên chưa bao gồm:
+For example, the first Java REST service golden path does not yet include:
 
-- Stateful database cluster tự provision.
-- Quyền production cấp tự động không cần approval.
-- Public ingress mặc định.
-- Quyền truy cập dữ liệu nhạy cảm.
-- Tự động tạo cloud account hoặc billing resource.
-- Tự động phê duyệt mọi change.
+- Automated provisioning of stateful database clusters.
+- Automatic production permissions without approval.
+- Public ingress enabled by default.
+- Access to sensitive data.
+- Automatic creation of cloud accounts or billing resources.
+- Automatic approval of all changes.
 
-Những capability này có thể là golden path hoặc workflow riêng sau khi có control và owner phù hợp.
+These capabilities can become separate golden paths or workflows once proper controls and owners are in place.
 
-## 4. Ánh xạ developer journey
+## 4. Mapping the Developer Journey
 
-Golden path cần được thiết kế từ kết quả mà developer muốn đạt, không chỉ từ danh sách công cụ platform team đang có.
+A golden path must be designed around the outcomes developers want to achieve, not just the list of tools the platform team maintains.
 
 ~~~mermaid
 flowchart TD
-    A["Developer mở Backstage"] --> B["Chọn Java Service Template"]
-    B --> C["Nhập tên, mô tả, owner, System"]
-    C --> D["Scaffolder kiểm tra input"]
-    D --> E["Tạo repository và source skeleton"]
-    E --> F["Đăng ký Component vào Catalog"]
-    F --> G["Tạo TechDocs và CI workflow"]
-    G --> H["Developer mở PR đầu tiên"]
+    A["Developer opens Backstage"] --> B["Selects Java Service Template"]
+    B --> C["Enters name, description, owner, System"]
+    C --> D["Scaffolder validates inputs"]
+    D --> E["Creates repository and source skeleton"]
+    E --> F["Registers Component in Catalog"]
+    F --> G["Generates TechDocs and CI workflow"]
+    G --> H["Developer opens first PR"]
     H --> I["CI: build, test, scan, policy"]
-    I --> J["Review và merge"]
-    J --> K["Deploy vào môi trường đầu tiên"]
-    K --> L["Kiểm tra health, telemetry và runbook"]
-    L --> M["Service được bàn giao cho owner"]
+    I --> J["Review and merge"]
+    J --> K["Deploy to first environment"]
+    K --> L["Verify health, telemetry, and runbook"]
+    L --> M["Service handed over to owner"]
 ~~~
 
-Mỗi bước cần xác định:
+For each step, define:
 
-- Input mà developer phải cung cấp.
-- Output mà workflow tạo ra.
-- Automation/action chịu trách nhiệm.
-- Permission cần thiết.
-- Failure mode và cách retry.
-- Evidence hoặc link trả lại cho developer.
-- Owner khi workflow bị lỗi.
+- Inputs the developer must supply.
+- Outputs produced by the workflow.
+- The automation/action responsible.
+- Required permissions.
+- Failure modes and retry handling.
+- Evidence or links returned to the developer.
+- The owner when the workflow fails.
 
-Không bắt developer nhập lại thông tin đã có trong Catalog hoặc identity provider nếu có thể chọn entity hiện hữu một cách an toàn.
+Do not force developers to re-enter information already present in the Catalog or identity provider when existing entities can be safely selected.
 
-## 5. Thiết kế contract của golden path
+## 5. Designing the Golden Path Contract
 
-Template là giao diện giữa developer và platform capability. Cần định nghĩa contract trước khi viết YAML.
+The template serves as the interface between the developer and platform capabilities. Define the contract before writing YAML.
 
-### Input tối thiểu
+### Minimum Inputs
 
-| Input | Mục đích | Kiểm tra |
-| --- | --- | --- |
-| name | Tên service/repository | Pattern, độ dài, uniqueness |
-| description | Mô tả chức năng | Bắt buộc, không chỉ là tên |
-| owner | Nhóm chịu trách nhiệm | EntityPicker trỏ tới Group hợp lệ |
-| system | System nghiệp vụ | EntityPicker trỏ tới System hợp lệ |
-| repoUrl | Nơi tạo repository | Chỉ cho phép host/repository được phê duyệt |
-| lifecycle | Giai đoạn service | Chọn giá trị được tổ chức định nghĩa |
-| language/runtime | Runtime baseline | Chọn phiên bản đang được hỗ trợ |
-| deploymentTarget | Môi trường triển khai | Chỉ hiển thị target được phép |
+| Input | Purpose | Validation |
+|---|---|---|
+| name | Service/repository name | Pattern, length, uniqueness |
+| description | Functional description | Required, not just repeating the name |
+| owner | Accountable team | EntityPicker pointing to a valid Group |
+| system | Business system | EntityPicker pointing to a valid System |
+| repoUrl | Repository destination | Allow only approved hosts/repositories |
+| lifecycle | Service stage | Select from organization-defined values |
+| language/runtime | Runtime baseline | Select supported versions |
+| deploymentTarget | Deployment environment | Show only permitted targets |
 
-Không cho developer nhập owner dưới dạng text tự do nếu Catalog đã có Group entity. Dùng entity picker giúp giảm sai reference và tạo ownership relation nhất quán.
+Do not let developers enter owners as free text when the Catalog already contains Group entities. Using an entity picker reduces broken references and enforces consistent ownership relations.
 
-### Output contract
+### Output Contract
 
-Khi workflow hoàn tất, cần trả:
+Upon completion, the workflow should return:
 
 - Repository URL.
 - Catalog entity reference.
-- Link tới TechDocs.
-- Link tới CI pipeline hoặc lần chạy đầu tiên.
-- Hướng dẫn bước tiếp theo.
-- Thông tin support/owner.
+- Link to TechDocs.
+- Link to the CI pipeline or first run.
+- Next-step instructions.
+- Support/owner information.
 
-Nếu một bước thất bại sau khi repository đã được tạo, workflow cần hiển thị artifact đã tạo và hướng dẫn retry/recovery. Không tuyên bố toàn bộ workflow thành công nếu Catalog registration hoặc publish chưa hoàn tất.
+If a step fails after the repository has been created, the workflow must surface the created artifacts and provide retry/recovery instructions. Do not report the entire workflow as successful if Catalog registration or publishing did not finish.
 
-## 6. Thiết kế guardrails và policy
+## 6. Designing Guardrails and Policies
 
-Không phải mọi lựa chọn đều nên là input. Các cấu hình ảnh hưởng tới bảo mật, vận hành hoặc chi phí cần có default và policy rõ ràng.
+Not every configuration option should be a user input. Settings affecting security, operations, or cost need clear defaults and policies.
 
-### Phân loại quy tắc
+### Rule Classification
 
-| Loại | Cách áp dụng | Ví dụ |
-| --- | --- | --- |
-| Required | Không cho tiếp tục nếu thiếu | Owner và repository name |
-| Default | Điền sẵn giá trị chuẩn | Java runtime được hỗ trợ |
-| Constrained choice | Chọn từ danh sách cho phép | Deployment target, license |
-| Policy gate | Kiểm tra tự động trước promotion | Security scan, branch protection |
-| Approval | Yêu cầu vai trò có thẩm quyền | Production access hoặc public ingress |
-| Advisory | Khuyến nghị và giải thích | SLO ban đầu, dashboard convention |
-| Exception | Quy trình phê duyệt có thời hạn | Runtime ngoài baseline |
+| Type | Enforcement mechanism | Example |
+|---|---|---|
+| Required | Prevent proceeding if missing | Owner and repository name |
+| Default | Pre-filled standard value | Supported Java runtime |
+| Constrained choice | Select from an allowlist | Deployment target, license |
+| Policy gate | Automated check before promotion | Security scan, branch protection |
+| Approval | Requires an authorized role | Production access or public ingress |
+| Advisory | Recommendation with explanation | Starter SLO, dashboard conventions |
+| Exception | Time-bound approval workflow | Non-baseline runtime |
 
-### Guardrails nên đặt ở đâu?
+### Where Should Guardrails Be Placed?
 
-- UI template: giúp người dùng chọn input hợp lệ.
-- Scaffolder backend: kiểm tra input và thực hiện action có quyền.
-- Repository: CODEOWNERS, branch protection và policy files.
-- CI: build, test, scan, license và policy checks.
-- Deployment platform: admission policy, IAM, network policy và approval.
-- Runtime: telemetry, drift detection và compliance monitoring.
+- Template UI: guides users to select valid inputs.
+- Scaffolder backend: validates inputs and runs privileged actions.
+- Repository: CODEOWNERS, branch protection, and policy files.
+- CI: build, test, scan, license, and policy checks.
+- Deployment platform: admission policies, IAM, network policies, and approvals.
+- Runtime: telemetry, drift detection, and compliance monitoring.
 
-Không dựa duy nhất vào UI validation. Người dùng có thể gọi API hoặc sửa repository sau khi template chạy. Các quy tắc bắt buộc phải được thực thi tại hệ thống authoritative như CI, IAM hoặc deployment platform.
+Do not rely solely on UI validation. Users can call APIs directly or modify the repository after the template runs. Mandatory rules must be enforced in authoritative systems such as CI, IAM, or the deployment platform.
 
-### Guardrail không nên trở thành rào cản tùy tiện
+### Guardrails Should Not Become Arbitrary Barriers
 
-Mỗi guardrail cần:
+Each guardrail needs:
 
-- Mục tiêu rủi ro cụ thể.
-- Owner.
-- Phạm vi áp dụng.
-- Cách kiểm tra.
-- Thông báo lỗi có thể hành động.
-- Cơ chế exception nếu policy cho phép.
-- Evidence và audit trail.
+- A specific risk objective.
+- An owner.
+- An applicability scope.
+- A verification method.
+- Actionable error messages.
+- An exception mechanism if permitted by policy.
+- Evidence and an audit trail.
 
-Nếu một rule thường xuyên bị bypass, xem lại tính phù hợp hoặc trải nghiệm của golden path thay vì chỉ tăng số lần cảnh báo.
+If a rule is frequently bypassed, review its suitability or the golden path's usability rather than simply adding more warnings.
 
-## 7. Mô hình governance và trách nhiệm
+## 7. Governance Model and Responsibilities
 
-Golden path là sản phẩm chung giữa platform team và các nhóm sử dụng. Cần xác định ai quyết định chuẩn, ai duy trì template, ai phê duyệt exception và ai chịu trách nhiệm service được tạo.
+A golden path is a shared product between the platform team and adopting teams. Define who sets standards, who maintains templates, who approves exceptions, and who owns the resulting services.
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| Platform product owner | Roadmap, nhu cầu người dùng và ưu tiên |
-| Golden path maintainer | Template, skeleton, actions và version |
-| Security | Guardrails, identity, secret và policy |
+| Role | Responsibility |
+|---|---|
+| Platform product owner | Roadmap, user needs, and priorities |
+| Golden path maintainer | Templates, skeletons, actions, and versioning |
+| Security | Guardrails, identity, secrets, and policies |
 | SRE/platform operations | Deployment baseline, observability, reliability |
-| Service owner | Code, business behavior, SLO và incident |
-| Developer | Cung cấp input chính xác, review output và vận hành service |
-| Architecture/domain owner | Quyết định chuẩn domain và ngoại lệ kiến trúc |
+| Service owner | Code, business behavior, SLOs, and incidents |
+| Developer | Providing accurate inputs, reviewing output, operating the service |
+| Architecture/domain owner | Domain standards and architectural exceptions |
 
-### RACI rút gọn
+### Condensed RACI
 
-| Hoạt động | Platform | Security | Service owner | Developer |
-| --- | --- | --- | --- | --- |
-| Duy trì template | A/R | C | C | I |
-| Định nghĩa guardrail | R | A/R | C | I |
-| Tạo service | C | I | A | R |
-| Phê duyệt production access | C | C | A/R theo policy | I |
-| Sửa lỗi service | C | C | A | R |
-| Nâng cấp template | A/R | C | C | I |
-| Exception | R | A/C theo loại rủi ro | C | I |
+| Activity | Platform | Security | Service owner | Developer |
+|---|---|---|---|---|
+| Maintain template | A/R | C | C | I |
+| Define guardrails | R | A/R | C | I |
+| Create service | C | I | A | R |
+| Approve production access | C | C | A/R per policy | I |
+| Fix service bugs | C | C | A | R |
+| Upgrade template | A/R | C | C | I |
+| Exceptions | R | A/C per risk type | C | I |
 
-RACI cần được điều chỉnh theo tổ chức. A là accountable, R là responsible, C là consulted và I là informed.
+Adapt the RACI to the organization. A is accountable, R is responsible, C is consulted, and I is informed.
 
-### Governance review
+### Governance Reviews
 
-Một hội đồng hoặc nhóm platform governance có thể review:
+A platform governance board or working group can review:
 
-- Golden path mới hoặc thay đổi breaking.
-- Runtime/framework baseline.
-- Security policy và exception.
-- Template deprecation.
-- Plugin/action mới có quyền truy cập hệ thống.
-- Metrics và phản hồi developer.
+- New golden paths or breaking changes.
+- Runtime/framework baselines.
+- Security policies and exceptions.
+- Template deprecations.
+- New plugins/actions with system access.
+- Metrics and developer feedback.
 
-Không cần đưa mọi thay đổi văn bản nhỏ qua hội đồng. Dùng risk tier để quyết định mức review phù hợp.
+Do not route minor text edits through a board. Use risk tiers to determine the appropriate review level.
 
-## 8. Cấu trúc Software Template trong Backstage
+## 8. Software Template Structure in Backstage
 
-Backstage Software Templates dùng Scaffolder để nhận input, thực hiện các bước tạo project và trả link kết quả. Template được khai báo thành entity Template và đăng ký vào Catalog.
+Backstage Software Templates use the Scaffolder to collect inputs, execute project creation steps, and return result links. Templates are declared as Template entities and registered in the Catalog.
 
-Một template thường có:
+A template typically includes:
 
-- metadata: name, title, description, tags và annotations.
-- spec.type: loại template, ví dụ service.
-- spec.parameters: form input.
-- spec.steps: các action theo thứ tự.
-- spec.output: link hoặc entity reference trả cho developer.
+- metadata: name, title, description, tags, and annotations.
+- spec.type: template type, e.g., service.
+- spec.parameters: input form.
+- spec.steps: ordered actions.
+- spec.output: links or entity references returned to the developer.
 
-### Ví dụ Template rút gọn
+### Condensed Template Example
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -269,7 +269,7 @@ kind: Template
 metadata:
   name: java-service-golden-path
   title: Java Service Golden Path
-  description: Tạo Spring Boot service có Catalog, TechDocs và CI baseline
+  description: Creates a Spring Boot service with Catalog, TechDocs, and CI baseline
   tags:
     - java
     - spring-boot
@@ -278,7 +278,7 @@ spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service Information
       required:
         - name
         - description
@@ -286,15 +286,15 @@ spec:
         - system
       properties:
         name:
-          title: Tên service
+          title: Service Name
           type: string
           pattern: '^[a-z][a-z0-9-]{2,39}$'
         description:
-          title: Mô tả
+          title: Description
           type: string
           minLength: 20
         owner:
-          title: Nhóm sở hữu
+          title: Owning Team
           type: string
           ui:field: OwnerPicker
         system:
@@ -317,7 +317,7 @@ spec:
               - github.com
   steps:
     - id: fetch
-      name: Tạo project từ skeleton
+      name: Create project from skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -327,14 +327,14 @@ spec:
           owner: ${{ parameters.owner }}
           system: ${{ parameters.system }}
     - id: publish
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
         description: ${{ parameters.description }}
         defaultBranch: main
     - id: register
-      name: Đăng ký vào Software Catalog
+      name: Register in Software Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -343,29 +343,29 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở trong Catalog
+      - title: Open in Catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Đây là ví dụ để thiết kế và review, không phải cấu hình có thể chạy nguyên trạng trên mọi Backstage instance. OwnerPicker, EntityPicker, RepoUrlPicker, publish:github và các action cần có plugin/action tương ứng được cài đặt và cấu hình. Một số portal dùng phiên bản Scaffolder hoặc action khác; kiểm tra schema của phiên bản đang chạy trước khi publish template.
+This example is for design and review purposes, not an out-of-the-box configuration for every Backstage instance. OwnerPicker, EntityPicker, RepoUrlPicker, publish:github, and other actions require the corresponding plugins/actions to be installed and configured. Some portals run different Scaffolder versions or actions; check the schema of your running version before publishing templates.
 
-Group được khai báo tại spec.owner của Template, ví dụ platform-engineering, phải tồn tại trong Catalog. Link Catalog trả về Component entity; khi TechDocs đã được build/publish và annotation đúng, developer có thể mở tab TechDocs từ trang entity. Nếu tổ chức có URL tài liệu riêng, chỉ thêm output link sau khi builder cung cấp URL ổn định.
+The Group declared in the Template's spec.owner, such as platform-engineering, must exist in the Catalog. The Catalog link returns the Component entity; once TechDocs is built/published and properly annotated, developers can open the TechDocs tab from the entity page. If your organization has a dedicated documentation URL, add that output link only after the builder provides a stable URL.
 
-### Các điểm cần review
+### Review Points
 
-- Chỉ cho phép repository host nằm trong allowlist.
-- Kiểm tra name không trùng với entity/repository hiện hữu.
-- Owner/System phải là entity hợp lệ.
-- Template owner phải là Group có thật và được duy trì.
-- Không yêu cầu developer nhập token hoặc secret.
-- Backend action dùng credential service identity có quyền tối thiểu.
-- Action publish và register có output rõ ràng.
-- Retry không tạo repository hoặc entity trùng ngoài ý muốn.
-- Workflow thất bại phải chỉ rõ bước nào đã hoàn tất.
+- Allow only repository hosts on an allowlist.
+- Check that the name does not collide with existing entities/repositories.
+- Owner/System must be valid entities.
+- The Template owner must be a real, maintained Group.
+- Do not ask developers to input tokens or secrets.
+- Backend actions must use least-privilege service identity credentials.
+- Publish and register actions must produce clear outputs.
+- Retries must not accidentally create duplicate repositories or entities.
+- Failed workflows must indicate clearly which steps completed.
 
-## 9. Skeleton repository cho Java service
+## 9. Repository Skeleton for a Java Service
 
-Template tạo ra cấu trúc nhất quán:
+The template generates a consistent structure:
 
 ~~~text
 order-service/
@@ -392,9 +392,9 @@ order-service/
     values.yaml
 ~~~
 
-Không phải mọi service đều cần cùng thư mục deploy hoặc pipeline. Golden path nên tạo cấu trúc vừa đủ cho workload được hỗ trợ, tránh sinh hàng loạt file mẫu không được duy trì.
+Not every service requires the exact same deploy folder or pipeline. A golden path should generate just enough structure for the supported workload, avoiding boilerplate files that go unmaintained.
 
-### Catalog metadata trong skeleton
+### Catalog Metadata in the Skeleton
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -411,41 +411,41 @@ spec:
   system: ${{ values.system }}
 ~~~
 
-Các biến values.* được truyền từ bước fetch:template trong ví dụ. Template thực tế cần cung cấp đúng mọi biến và xử lý các giá trị có ký tự đặc biệt. Nếu muốn thêm annotation liên kết repository, hãy tạo giá trị từ repository output/owner/repo thực tế theo Git provider đã cấu hình; không tham chiếu một biến chưa được truyền vào skeleton. Không để metadata có placeholder chưa được render.
+The `values.*` variables are passed from the `fetch:template` step in the example. A real template must supply all variables accurately and handle values with special characters. To add repository link annotations, derive values from the actual repository output/owner/repo matching the configured Git provider; do not reference variables that were not passed into the skeleton. Never leave unrendered placeholders in metadata.
 
-### Lifecycle ban đầu
+### Initial Lifecycle
 
-Một service mới có thể bắt đầu ở experimental hoặc lifecycle tương đương theo quy ước tổ chức. Chỉ chuyển sang production khi đạt readiness criteria đã định nghĩa. Không mặc định mọi repository mới tạo đều là production-ready.
+A new service can start in `experimental` or an equivalent lifecycle per organizational convention. Promote it to `production` only after meeting defined readiness criteria. Never default every newly created repository to production-ready.
 
-## 10. Đưa TechDocs vào golden path
+## 10. Embedding TechDocs into the Golden Path
 
-TechDocs giúp service có tài liệu kỹ thuật gần code và có thể hiển thị trong Backstage. Một baseline tài liệu nên có:
+TechDocs keeps technical documentation close to code and renders it inside Backstage. A documentation baseline should cover:
 
-- Tổng quan và mục đích service.
-- Cách chạy local.
-- Cách build và test.
-- Kiến trúc và dependency.
-- API/event contract.
-- Cấu hình môi trường.
-- Cách deploy.
-- Dashboard và alert.
-- Runbook và troubleshooting.
-- Owner và escalation.
+- Service overview and purpose.
+- Local setup instructions.
+- Build and test instructions.
+- Architecture and dependencies.
+- API/event contracts.
+- Environment configuration.
+- Deployment instructions.
+- Dashboards and alerts.
+- Runbooks and troubleshooting.
+- Owners and escalation.
 
-### Ví dụ mkdocs.yml
+### Example mkdocs.yml
 
 ~~~yaml
 site_name: ${{ values.name }}
 nav:
-  - Tổng quan: index.md
-  - Phát triển: development.md
-  - Kiến trúc: architecture.md
-  - Vận hành: operations.md
+  - Overview: index.md
+  - Development: development.md
+  - Architecture: architecture.md
+  - Operations: operations.md
 plugins:
   - techdocs-core
 ~~~
 
-### Annotation TechDocs
+### TechDocs Annotation
 
 ~~~yaml
 metadata:
@@ -453,36 +453,36 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Annotation này yêu cầu TechDocs đọc tài liệu từ thư mục repository theo cấu hình. TechDocs backend/build strategy cần được cài đặt và cấu hình phù hợp; chỉ thêm annotation không tự tạo trang tài liệu nếu mkdocs.yml, docs hoặc builder thiếu.
+This annotation tells TechDocs to read documentation from the repository directory as configured. The TechDocs backend/build strategy must be installed and properly configured; adding the annotation alone will not generate documentation pages if `mkdocs.yml`, `docs`, or the builder is missing.
 
-### Chất lượng tài liệu
+### Documentation Quality
 
-- Không để các heading chỉ có placeholder.
-- Có lệnh local đã kiểm tra.
-- Ghi rõ dependency và quyền cần thiết.
-- Runbook có trigger, bước xử lý và điều kiện rollback.
-- Không đưa secret hoặc dữ liệu production vào docs.
-- CI kiểm tra build TechDocs hoặc markdown theo khả năng của pipeline.
+- Avoid headings containing only placeholders.
+- Provide tested local commands.
+- Document required dependencies and permissions.
+- Include triggers, mitigation steps, and rollback conditions in runbooks.
+- Never include secrets or production data in docs.
+- Have CI validate the TechDocs build or markdown as supported by the pipeline.
 
-## 11. CI baseline và quality gates
+## 11. CI Baseline and Quality Gates
 
-Golden path nên tạo pipeline tối thiểu để mọi service có cùng chất lượng cơ bản.
+The golden path should generate a minimal pipeline so every service shares a baseline quality bar.
 
-### Các bước CI gợi ý
+### Suggested CI Steps
 
-1. Checkout source.
-2. Thiết lập JDK được hỗ trợ.
-3. Build bằng Maven/Gradle.
-4. Chạy unit test.
-5. Chạy static analysis.
-6. Kiểm tra dependency và license theo policy.
+1. Check out source code.
+2. Set up a supported JDK.
+3. Build with Maven/Gradle.
+4. Run unit tests.
+5. Run static analysis.
+6. Check dependencies and licenses per policy.
 7. Build container image.
-8. Scan image và dependency.
-9. Kiểm tra Catalog metadata.
+8. Scan image and dependencies.
+9. Validate Catalog metadata.
 10. Build TechDocs.
-11. Publish artifact theo branch/tag policy.
+11. Publish artifacts per branch/tag policy.
 
-### Ví dụ workflow khái niệm
+### Conceptual Workflow Example
 
 ~~~yaml
 name: service-ci
@@ -511,15 +511,15 @@ jobs:
         run: mkdocs build --strict
 ~~~
 
-Workflow trên là ví dụ khái niệm. Action version, runner, Maven wrapper, script và công cụ docs phải được kiểm tra theo môi trường tổ chức. Không dùng permissions: write-all; chỉ cấp quyền tối thiểu cho job cần publish artifact hoặc cập nhật repository.
+The workflow above is conceptual. Action versions, runners, Maven wrappers, scripts, and docs tools must be verified for the organization's environment. Never use `permissions: write-all`; grant only minimal permissions to jobs that publish artifacts or update repositories.
 
-### CI không thay thế runtime policy
+### CI Does Not Replace Runtime Policy
 
-CI chứng minh một số kiểm tra đã chạy trên source/artifact. Deployment platform vẫn cần xác minh image provenance, policy, identity, environment approval và runtime configuration.
+CI proves that checks ran against source/artifacts. The deployment platform must still verify image provenance, policies, identity, environment approvals, and runtime configuration.
 
-## 12. CD và promotion theo môi trường
+## 12. CD and Environment Promotion
 
-Golden path nên chuẩn hóa cách đưa artifact qua các môi trường:
+The golden path should standardize how artifacts move across environments:
 
 ~~~text
 Pull Request
@@ -546,69 +546,69 @@ Production rollout
 Health + SLO + business validation
 ~~~
 
-### Nguyên tắc
+### Principles
 
-- Build một artifact rồi promote cùng digest qua các môi trường.
-- Không build lại nội dung khác nhau cho production.
-- Tách config môi trường khỏi artifact.
-- Dùng identity riêng cho deployment automation.
-- Production approval theo risk tier.
-- Có health gate và rollback/roll-forward plan.
-- Ghi release ID, artifact digest và deployment event.
+- Build one artifact and promote the exact same digest across environments.
+- Never rebuild different contents for production.
+- Separate environment configuration from the artifact.
+- Use dedicated identities for deployment automation.
+- Require production approvals based on risk tier.
+- Enforce health gates and rollback/roll-forward plans.
+- Record release IDs, artifact digests, and deployment events.
 
-Golden path có thể tạo pipeline file và deployment manifest, nhưng quyền triển khai production vẫn phải được cấp bởi IAM/RBAC và policy. Template không nên nhúng credential production vào repository.
+The golden path can generate pipeline files and deployment manifests, but production deployment permissions must still be granted via IAM/RBAC and policies. Templates must never embed production credentials in repositories.
 
-## 13. Identity và quyền trong Scaffolder
+## 13. Identity and Permissions in Scaffolder
 
-Scaffolder backend thực hiện action thay mặt workflow. Vì vậy, quyền của backend action có thể rộng hơn quyền của developer đang bấm nút nếu không được thiết kế cẩn thận.
+The Scaffolder backend executes actions on behalf of workflows. Consequently, backend actions can wield broader permissions than the developer clicking the button unless carefully designed.
 
-### Tách các loại identity
+### Separating Identity Types
 
-| Identity | Mục đích | Nguyên tắc |
-| --- | --- | --- |
-| Developer identity | Xác định ai khởi tạo template | Xác thực qua provider được tổ chức hỗ trợ |
-| Backstage backend identity | Đọc/ghi hệ thống tích hợp | Least privilege và secret management |
-| Repository automation identity | Tạo repository/PR | Chỉ quyền cần thiết cho org/project |
-| CI identity | Build/scan/publish artifact | Federation/OIDC nếu hỗ trợ, tránh long-lived key |
-| Deployment identity | Promote workload | Scope theo environment và service |
-| Runtime service identity | Service truy cập dependency | Workload identity, không dùng user credential |
+| Identity | Purpose | Principle |
+|---|---|---|
+| Developer identity | Identifies who initiated the template | Authenticated via organization-supported provider |
+| Backstage backend identity | Reads/writes integrated systems | Least privilege and secret management |
+| Repository automation identity | Creates repositories/PRs | Only permissions needed for the org/project |
+| CI identity | Builds/scans/publishes artifacts | Federation/OIDC where supported, avoiding long-lived keys |
+| Deployment identity | Promotes workloads | Scoped by environment and service |
+| Runtime service identity | Service accesses dependencies | Workload identity, never user credentials |
 
-### Kiểm soát Scaffolder action
+### Controlling Scaffolder Actions
 
-- Chỉ cài action cần thiết.
-- Giới hạn allowed hosts và URL fetch.
-- Kiểm tra input trước khi thực thi.
-- Không cho template nhận shell command tùy ý.
-- Dùng credential từ secret store/config backend.
-- Audit task initiator và action execution.
-- Hạn chế quyền publish repository theo namespace/team.
-- Không ghi secret vào task log hoặc output.
+- Install only necessary actions.
+- Restrict allowed hosts and fetch URLs.
+- Validate inputs before execution.
+- Never let templates accept arbitrary shell commands.
+- Load credentials from a secret store or backend config.
+- Audit task initiators and action executions.
+- Restrict repository publishing permissions by namespace/team.
+- Never write secrets into task logs or outputs.
 
-### Owner không phải permission
+### Owner Is Not a Permission
 
-spec.owner trong Catalog giúp xác định trách nhiệm. Nó không tự cấp quyền tạo repository, deploy production hoặc đọc secret. Dùng permission framework và hệ thống IAM để quyết định ai được chạy template/action và ai được truy cập tài nguyên.
+`spec.owner` in the Catalog establishes accountability. It does not automatically grant permissions to create repositories, deploy to production, or read secrets. Use the permission framework and IAM systems to determine who may run templates/actions and access resources.
 
-## 14. Tích hợp Software Catalog và metadata governance
+## 14. Software Catalog Integration and Metadata Governance
 
-Mỗi service tạo từ golden path cần có:
+Every service created from the golden path should have:
 
-- Component entity.
-- Owner hợp lệ.
-- System nếu service thuộc một hệ thống nghiệp vụ.
-- Lifecycle ban đầu.
-- Repository annotation.
-- TechDocs annotation.
-- API entity hoặc reference khi có contract.
-- Resource/dependency references khi đã biết.
+- A Component entity.
+- A valid owner.
+- A System if the service belongs to a business system.
+- An initial lifecycle.
+- A repository annotation.
+- A TechDocs annotation.
+- An API entity or reference when a contract exists.
+- Resource/dependency references when known.
 
-### Metadata tối thiểu
+### Minimum Metadata
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: order-service
-  description: Service xử lý đơn hàng
+  description: Service for processing orders
   annotations:
     github.com/project-slug: acme/order-service
     backstage.io/techdocs-ref: dir:.
@@ -619,66 +619,66 @@ spec:
   system: system:default/order-platform
 ~~~
 
-Đây là ví dụ minh họa. Owner và System phải tồn tại trong Catalog. Annotation repository cần khớp Git provider đã tích hợp. Nếu service chưa thuộc System, không tạo reference giả.
+This is an illustrative example. The Owner and System must exist in the Catalog. The repository annotation must match the integrated Git provider. If the service does not yet belong to a System, do not create dummy references.
 
-### Kiểm soát metadata
+### Controlling Metadata
 
-- Validate schema trong CI.
-- Check owner reference.
-- Check duplicate entity identity.
-- Review thay đổi ownership.
-- Định kỳ rà soát entity orphan.
-- Đưa Catalog metadata vào pull request cùng code.
+- Validate schema in CI.
+- Check owner references.
+- Check for duplicate entity identities.
+- Review ownership changes.
+- Periodically review orphaned entities.
+- Include Catalog metadata changes in pull requests alongside code.
 
-## 15. Security baseline của golden path
+## 15. Golden Path Security Baseline
 
-Golden path cần tạo service có tư thế bảo mật hợp lý ngay từ đầu.
+The golden path should produce services with a sound security posture from day one.
 
-### Source và dependency
+### Source and Dependencies
 
-- Repository private hoặc visibility theo policy.
-- Branch protection và required review.
-- Dependency pinning/lock theo build tool.
+- Private repositories or visibility per policy.
+- Branch protection and required reviews.
+- Dependency pinning/locking per build tool.
 - Dependency vulnerability scanning.
 - Secret scanning.
-- License policy nếu tổ chức yêu cầu.
-- CODEOWNERS cho thư mục nhạy cảm.
+- License policy checks if required by the organization.
+- CODEOWNERS for sensitive directories.
 
-### Container và runtime
+### Container and Runtime
 
-- Base image được duy trì.
-- Không chạy root nếu runtime cho phép.
-- Không nhúng secret vào image.
-- Resource requests/limits có giá trị khởi đầu hợp lý.
-- Readiness/liveness/startup probes phù hợp.
-- Non-root filesystem và security context theo nền tảng.
-- Network egress tối thiểu.
-- Image digest/provenance được xác minh.
+- Maintained base images.
+- Non-root execution if supported by the runtime.
+- Never embed secrets in images.
+- Reasonable initial resource requests/limits.
+- Appropriate readiness/liveness/startup probes.
+- Read-only root filesystem and platform-aligned security contexts.
+- Minimal network egress.
+- Verified image digests/provenance.
 
-### Identity và data
+### Identity and Data
 
-- Không tạo credential tĩnh nếu có workload identity.
-- Secret lấy từ secret manager.
-- TLS cho kết nối cần bảo vệ.
-- Data classification và logging redaction.
-- Authorization theo role/scope.
-- Không mặc định service có quyền truy cập mọi database/topic.
+- Avoid static credentials when workload identity is available.
+- Retrieve secrets from a secret manager.
+- Use TLS for connections requiring protection.
+- Apply data classification and logging redaction.
+- Enforce role/scope-based authorization.
+- Do not grant services default access to all databases or topics.
 
-### Security gate
+### Security Gates
 
-Một finding vượt ngưỡng policy có thể chặn promotion. Exception cần owner, lý do, phạm vi, compensating control và expiry. Không để template tự tạo exception hoặc tự approve policy.
+Findings exceeding policy thresholds can block promotion. Exceptions require an owner, rationale, scope, compensating controls, and an expiry. Never allow templates to auto-generate exceptions or auto-approve policies.
 
-## 16. Observability và operational readiness
+## 16. Observability and Operational Readiness
 
-Một service được tạo từ golden path cần có baseline để đội vận hành nhận biết trạng thái và điều tra sự cố.
+A service generated from the golden path must include a baseline enabling operations teams to monitor health and investigate incidents.
 
 ### Logs
 
 - Structured logs.
-- Timestamp có timezone.
-- Correlation/trace ID.
-- Service name/version/environment.
-- Không ghi secret hoặc payload nhạy cảm.
+- Timestamps with timezones.
+- Correlation/trace IDs.
+- Service name, version, and environment.
+- Never log secrets or sensitive payloads.
 
 ### Metrics
 
@@ -687,158 +687,158 @@ Một service được tạo từ golden path cần có baseline để đội v�
 - Latency percentiles.
 - Saturation/capacity.
 - Dependency errors/timeouts.
-- Business metric quan trọng.
+- Key business metrics.
 
 ### Tracing
 
 - Propagate trace context.
-- Instrument inbound/outbound request.
-- Ghi dependency span.
-- Sampling theo policy.
-- Tránh đưa PII/secret vào span attributes.
+- Instrument inbound/outbound requests.
+- Record dependency spans.
+- Apply policy-based sampling.
+- Avoid putting PII or secrets into span attributes.
 
-### Health endpoints
+### Health Endpoints
 
-- Readiness phản ánh khả năng nhận traffic.
-- Liveness phát hiện process không thể phục hồi.
-- Startup probe bảo vệ ứng dụng khởi động chậm.
-- Không để liveness phụ thuộc trực tiếp vào mọi dependency nếu điều đó gây restart storm.
+- Readiness reflects ability to serve traffic.
+- Liveness detects unrecoverable process states.
+- Startup probes protect slow-starting applications.
+- Avoid making liveness directly dependent on every downstream dependency if it risks restart storms.
 
-### Operational documentation
+### Operational Documentation
 
-TechDocs nên có dashboard link, alert, SLO, runbook, dependency owner và cách rollback. Một service chưa có telemetry/runbook không nên được xem là production-ready chỉ vì deployment thành công.
+TechDocs should include dashboard links, alerts, SLOs, runbooks, dependency owners, and rollback procedures. A service lacking telemetry and runbooks should not be considered production-ready simply because deployment succeeded.
 
-## 17. SLO và maturity gates
+## 17. SLOs and Maturity Gates
 
-Golden path có thể cung cấp SLO starter nhưng không nên áp một con số chung cho mọi service. Service owner cần chọn SLI phù hợp business criticality.
+A golden path can supply starter SLOs, but should not enforce a single uniform number across all services. Service owners must select SLIs aligned with business criticality.
 
-### Ví dụ maturity stages
+### Example Maturity Stages
 
-| Stage | Tiêu chí |
-| --- | --- |
-| Created | Repository và Catalog entity đã được tạo |
-| Development Ready | Build/test chạy, docs và owner đầy đủ |
-| Deployable | Artifact, config, CI/CD và security gates hoạt động |
-| Production Candidate | Staging validation, dashboard, alert và rollback plan |
-| Production Ready | Approval, SLO, on-call, runbook, access và recovery đạt |
-| Mature | SLO review, dependency review, patching và lifecycle governance định kỳ |
+| Stage | Criteria |
+|---|---|
+| Created | Repository and Catalog entity created |
+| Development Ready | Build/tests run, docs and owner complete |
+| Deployable | Artifacts, config, CI/CD, and security gates operational |
+| Production Candidate | Staging validation, dashboards, alerts, and rollback plan |
+| Production Ready | Approvals, SLOs, on-call, runbooks, access, and recovery verified |
+| Mature | Periodic SLO reviews, dependency reviews, patching, and lifecycle governance |
 
-### Promotion criteria
+### Promotion Criteria
 
-Trước production:
+Before production:
 
-- Owner và escalation path được xác nhận.
-- Health/readiness hoạt động.
-- Logs/metrics/traces có thể truy cập.
-- Security scan và policy gate đạt.
-- Deployment strategy phù hợp.
-- Rollback/roll-forward được đánh giá.
-- SLO/SLI và alert có owner.
-- Data backup/migration plan nếu service lưu state.
-- Dependencies và access scope được review.
+- Owner and escalation path confirmed.
+- Health/readiness checks functioning.
+- Logs/metrics/traces accessible.
+- Security scans and policy gates passing.
+- Appropriate deployment strategy in place.
+- Rollback/roll-forward evaluated.
+- SLO/SLIs and alerts have owners.
+- Data backup/migration plan if the service is stateful.
+- Dependencies and access scopes reviewed.
 
-Không nên đánh dấu service production chỉ dựa trên lifecycle field trong YAML. Cần kết hợp metadata với evidence từ pipeline và runtime.
+Do not mark a service as production based solely on the lifecycle field in YAML. Combine metadata with evidence from pipelines and runtime.
 
-## 18. Versioning và nâng cấp golden path
+## 18. Versioning and Upgrading the Golden Path
 
-Golden path cần thay đổi khi Java runtime, framework, base image, pipeline hoặc security baseline thay đổi. Nếu template chỉ có một bản và bị copy vào repository, platform team khó nâng cấp service đã tạo.
+Golden paths must evolve as Java runtimes, frameworks, base images, pipelines, or security baselines change. If a template is copied once into repositories, the platform team will struggle to upgrade existing services.
 
-### Versioning strategy
+### Versioning Strategy
 
-- Gắn version cho template hoặc release notes.
-- Ghi version golden path vào metadata/README của service.
-- Duy trì changelog.
-- Phân loại update: patch, minor, breaking.
-- Có compatibility window cho thay đổi lớn.
-- Thử nâng cấp trên sample repositories.
-- Cung cấp migration guide.
-- Có thời điểm deprecate và support end date.
+- Tag templates with versions or release notes.
+- Record the golden path version in service metadata/README.
+- Maintain a changelog.
+- Classify updates: patch, minor, breaking.
+- Provide a compatibility window for major changes.
+- Test upgrades on sample repositories.
+- Provide migration guides.
+- Publish deprecation timelines and support end dates.
 
-### Template version không tự nâng cấp repository
+### Template Versions Do Not Automatically Upgrade Existing Repositories
 
-Tạo repository từ template là thao tác khởi tạo. Khi template thay đổi, repository đã tạo không tự động nhận thay đổi. Cần cơ chế riêng như:
+Creating a repository from a template is a one-time initialization action. When the template changes, existing repositories do not automatically receive updates. Separate mechanisms are needed, such as:
 
-- Dependabot/Renovate hoặc bot cập nhật dependency.
-- Pull request mẫu từ platform team.
+- Dependabot/Renovate or dependency update bots.
+- Platform-team-generated sample pull requests.
 - Reusable workflow/action versioning.
 - Base image update automation.
-- Codemod/migration script có review.
-- Golden path adoption dashboard.
+- Reviewed codemods or migration scripts.
+- Golden path adoption dashboards.
 
-Không push thay đổi trực tiếp vào repository của developer mà bỏ qua review, trừ khi policy tổ chức đã định nghĩa rõ cơ chế automation đó.
+Do not push changes directly into developer repositories bypassing review, unless organizational policy explicitly defines such automation.
 
 ### Deprecation
 
-Khi một golden path hết hỗ trợ:
+When a golden path reaches end-of-support:
 
-1. Công bố lý do và ngày deprecation.
-2. Xác định service đang dùng version cũ.
-3. Cung cấp migration guide và tool.
-4. Theo dõi adoption.
-5. Hỗ trợ exception có thời hạn nếu cần.
-6. Ngừng tạo service mới từ template cũ.
-7. Retire template sau support window.
+1. Announce the rationale and deprecation date.
+2. Identify services still using older versions.
+3. Provide migration guides and tooling.
+4. Track adoption.
+5. Support time-bound exceptions if necessary.
+6. Stop creating new services from the old template.
+7. Retire the template after the support window.
 
-## 19. Thiết kế exception path
+## 19. Designing the Exception Path
 
-Không phải mọi service đều phù hợp với một golden path. Một workload có thể cần runtime khác, network boundary riêng hoặc quy trình dữ liệu đặc biệt.
+Not every service fits a single golden path. A workload may need a different runtime, a dedicated network boundary, or specialized data processing.
 
-Exception path cần:
+An exception path requires:
 
-- Nhu cầu và lý do kỹ thuật.
-- Golden path baseline đã thử và giới hạn cụ thể.
-- Rủi ro phát sinh.
-- Owner chịu trách nhiệm.
-- Guardrail thay thế hoặc compensating control.
-- Người phê duyệt theo risk tier.
-- Thời hạn và ngày review.
-- Kế hoạch quay về paved road nếu có thể.
+- Technical need and rationale.
+- The golden path baseline evaluated and its specific limitations.
+- Resulting risks.
+- Accountable owner.
+- Alternative guardrails or compensating controls.
+- Approvers matching the risk tier.
+- Expiry date and review date.
+- A plan to return to the paved road if feasible.
 
-Exception không nên trở thành một template tùy biến không có owner. Nếu nhiều đội lặp lại cùng một exception, platform team cần xem xét mở rộng golden path.
+Exceptions must not become unowned custom templates. If multiple teams repeatedly request the same exception, the platform team should consider expanding the golden path.
 
-## 20. Đo lường hiệu quả golden path
+## 20. Measuring Golden Path Effectiveness
 
-Không đánh giá golden path chỉ bằng số template đã tạo hoặc số repository được sinh ra.
+Do not judge a golden path solely by the number of templates built or repositories generated.
 
-### Adoption metrics
+### Adoption Metrics
 
-- Số service được tạo qua template.
-- Tỷ lệ service mới dùng golden path.
-- Tỷ lệ service còn ở template/version được hỗ trợ.
-- Tỷ lệ service có owner/System/TechDocs đầy đủ.
+- Number of services created via templates.
+- Percentage of new services using golden paths.
+- Percentage of services on supported template versions.
+- Percentage of services with complete owner/System/TechDocs.
 
-### Developer experience metrics
+### Developer Experience Metrics
 
 - Time to first successful build.
 - Time to first deployment.
-- Thời gian hoàn thành onboarding.
-- Tỷ lệ workflow thành công ngay lần đầu.
-- Tỷ lệ task thất bại và số lần retry.
+- Onboarding completion duration.
+- First-pass workflow success rate.
+- Task failure rate and retry counts.
 - Developer satisfaction/feedback.
 
-### Operational metrics
+### Operational Metrics
 
-- Tỷ lệ pipeline pass.
-- Security finding theo service cohort.
-- Tỷ lệ service có dashboard/alert/runbook.
+- Pipeline pass rate.
+- Security findings by service cohort.
+- Percentage of services with dashboards/alerts/runbooks.
 - Deployment failure/change failure rate.
-- Mean time to restore nếu dữ liệu được thu thập.
-- Số service orphan hoặc owner không hợp lệ.
+- Mean time to restore if collected.
+- Count of orphaned services or invalid owners.
 
-### Platform cost
+### Platform Cost
 
-- Chi phí vận hành Backstage và plugin.
-- Chi phí build/scan/docs.
-- Chi phí hỗ trợ và maintenance template.
-- Chi phí hạ tầng do default resource requests.
+- Operating cost of Backstage and plugins.
+- Build/scan/docs execution cost.
+- Template support and maintenance cost.
+- Infrastructure cost driven by default resource requests.
 
-### Cẩn trọng khi dùng metrics
+### Caution When Using Metrics
 
-Không khuyến khích developer chọn golden path chỉ để đạt KPI adoption. Nếu template không phù hợp workload, hãy ghi nhận lý do và cải tiến. Metrics nên giúp tìm điểm ma sát và rủi ro, không dùng để xếp hạng cá nhân.
+Do not incentivize developers to pick golden paths just to hit an adoption KPI. If a template does not fit a workload, capture the reason and improve. Metrics should surface friction and risk, not be used to rank individuals.
 
-## 21. Governance lifecycle cho golden path
+## 21. Golden Path Governance Lifecycle
 
-Golden path có vòng đời sản phẩm:
+A golden path follows a product lifecycle:
 
 ~~~text
 Discover need
@@ -864,182 +864,182 @@ Maintain / improve / version
     +----> Deprecate and migrate
 ~~~
 
-### Các hoạt động định kỳ
+### Recurring Activities
 
 - Review framework/runtime support.
-- Update base image và dependency policy.
-- Test template end-to-end.
-- Review Scaffolder actions và credential scopes.
-- Kiểm tra TechDocs build.
-- Review permission và integration.
-- Thu thập phản hồi developer.
-- Rà soát service dùng version cũ.
-- Công bố thay đổi và deprecation.
+- Update base images and dependency policies.
+- Run end-to-end template tests.
+- Review Scaffolder actions and credential scopes.
+- Verify TechDocs builds.
+- Review permissions and integrations.
+- Collect developer feedback.
+- Audit services on older versions.
+- Announce changes and deprecations.
 
-## 22. Runbook xử lý golden path lỗi
+## 22. Runbook for Golden Path Failures
 
-Khi developer không tạo được service:
+When a developer cannot create a service:
 
-1. Ghi task ID, template name/version và người khởi tạo.
-2. Xác định step thất bại: fetch, publish, register hoặc output.
-3. Kiểm tra input và entity references.
-4. Kiểm tra backend logs và Scaffolder task logs.
-5. Xác minh credential/service identity và repository permission.
-6. Kiểm tra action/plugin version và cấu hình.
-7. Xác định repository đã được tạo hay chưa.
-8. Xác định Catalog entity đã được đăng ký hay chưa.
-9. Retry hoặc cleanup theo idempotency và policy.
-10. Ghi incident và remediation nếu lỗi ảnh hưởng nhiều developer.
+1. Record the task ID, template name/version, and initiator.
+2. Identify the failing step: fetch, publish, register, or output.
+3. Verify inputs and entity references.
+4. Inspect backend logs and Scaffolder task logs.
+5. Verify credentials/service identity and repository permissions.
+6. Check action/plugin versions and configuration.
+7. Determine whether the repository was already created.
+8. Determine whether the Catalog entity was already registered.
+9. Retry or clean up according to idempotency and policy.
+10. Log an incident and remediation if the failure affects multiple developers.
 
-### Partial failure
+### Partial Failures
 
-Scaffolder workflow có thể hoàn tất tạo repository nhưng thất bại ở bước register Catalog. Khi đó:
+A Scaffolder workflow might finish creating a repository but fail at the Catalog registration step. In that case:
 
-- Không tạo repository thứ hai theo phản xạ.
-- Lưu repository URL và task output.
-- Sửa nguyên nhân register.
-- Retry riêng bước phù hợp nếu workflow hỗ trợ, hoặc thực hiện đăng ký theo quy trình được phép.
-- Kiểm tra Catalog entity không bị duplicate.
+- Do not reflexively create a second repository.
+- Save the repository URL and task outputs.
+- Fix the cause of the registration failure.
+- Retry only the appropriate step if supported by the workflow, or register via an authorized procedure.
+- Verify that Catalog entities are not duplicated.
 
-Mỗi action nên có behavior khi retry rõ ràng. Nếu action không idempotent, thiết kế recovery path và thông báo partial output cho developer.
+Each action should have clear retry behavior. If an action is not idempotent, design a recovery path and surface partial outputs to the developer.
 
-## 23. Bài thực hành: thiết kế Java Service Golden Path
+## 23. Lab Exercise: Designing a Java Service Golden Path
 
-**Tình huống:** Platform team muốn giảm thời gian tạo service mới và chuẩn hóa metadata, docs, CI và security baseline. Một đội Commerce sẽ thử nghiệm golden path với order-service.
+**Scenario:** The Platform team wants to reduce new service creation time and standardize metadata, docs, CI, and security baselines. A Commerce team will pilot the golden path with `order-service`.
 
-### Phần A — Xác định nhu cầu và policy
+### Part A — Define Needs and Policy
 
-1. Phỏng vấn developer, tech lead và service owner.
-2. Chọn workload Java REST service stateless.
-3. Chọn runtime, build tool, repository provider và deployment target được hỗ trợ.
-4. Liệt kê input, output và failure mode.
-5. Phân loại required/default/constrained/approval/exception.
-6. Xác định platform owner, security reviewer và service owner.
+1. Interview developers, tech leads, and service owners.
+2. Scope a stateless Java REST service workload.
+3. Select supported runtime, build tool, repository provider, and deployment targets.
+4. List inputs, outputs, and failure modes.
+5. Classify required/default/constrained/approval/exception rules.
+6. Identify the platform owner, security reviewer, and service owner.
 
-### Phần B — Thiết kế template
+### Part B — Design the Template
 
-1. Tạo Template entity java-service-golden-path.
-2. Thêm input name, description, owner, System và repository.
-3. Kiểm tra name pattern và repository host.
-4. Tạo skeleton Java/Spring Boot.
-5. Sinh catalog-info.yaml.
-6. Sinh mkdocs.yml và docs starter.
-7. Thêm CI workflow build/test/metadata/docs.
-8. Publish repository và đăng ký Component.
-9. Trả link repository, Catalog và TechDocs.
+1. Create the Template entity `java-service-golden-path`.
+2. Add inputs for name, description, owner, System, and repository.
+3. Validate name patterns and repository hosts.
+4. Create the Java/Spring Boot skeleton.
+5. Generate `catalog-info.yaml`.
+6. Generate `mkdocs.yml` and starter docs.
+7. Add a CI workflow for build/test/metadata/docs.
+8. Publish the repository and register the Component.
+9. Return links for the repository, Catalog, and TechDocs.
 
-### Phần C — Thêm guardrails
+### Part C — Add Guardrails
 
-1. Yêu cầu owner Group hợp lệ.
-2. Hạn chế repository host theo allowlist.
-3. Không cho template nhận secret.
-4. Dùng backend integration credential có least privilege.
-5. Bật branch protection và required review.
-6. Chạy dependency/image scan.
-7. Yêu cầu deployment approval theo môi trường.
-8. Định nghĩa exception path có expiry.
+1. Require a valid owner Group.
+2. Restrict repository hosts via an allowlist.
+3. Prevent templates from accepting secrets.
+4. Use least-privilege backend integration credentials.
+5. Enable branch protection and required reviews.
+6. Run dependency/image scans.
+7. Require environment-based deployment approvals.
+8. Define a time-bound exception path.
 
-### Phần D — Pilot và đo lường
+### Part D — Pilot and Measure
 
-1. Mời một đội pilot tạo service.
-2. Theo dõi task completion và lỗi theo step.
-3. Đo time to first build/deploy.
-4. Kiểm tra Catalog ownership và TechDocs.
-5. Kiểm tra CI/security gates.
-6. Phỏng vấn developer sau khi sử dụng.
-7. Ưu tiên sửa friction lớn nhất.
+1. Invite a pilot team to create a service.
+2. Track task completion and per-step errors.
+3. Measure time to first build/deploy.
+4. Verify Catalog ownership and TechDocs.
+5. Verify CI/security gates.
+6. Interview developers after usage.
+7. Prioritize fixing the biggest friction points.
 
-### Phần E — Publish và vận hành
+### Part E — Publish and Operate
 
-1. Version template.
-2. Viết changelog và support policy.
-3. Công bố golden path trong Backstage.
-4. Thiết lập owner và escalation.
-5. Tạo dashboard adoption/quality.
-6. Lập lịch review runtime, plugin và credential.
-7. Xác định deprecation và migration process.
+1. Version the template.
+2. Write a changelog and support policy.
+3. Publish the golden path in Backstage.
+4. Establish owners and escalation paths.
+5. Create an adoption/quality dashboard.
+6. Schedule reviews for runtimes, plugins, and credentials.
+7. Define deprecation and migration processes.
 
-## 24. Phiếu thiết kế golden path
+## 24. Golden Path Design Sheet
 
-| Hạng mục | Nội dung cần ghi |
-| --- | --- |
-| Persona | Ai sẽ sử dụng golden path? |
-| Workload | Loại service/runtime nào được hỗ trợ? |
-| Developer outcome | Sau workflow developer nhận được gì? |
-| Input contract | Field bắt buộc, default và constrained choice |
+| Item | Required details |
+|---|---|
+| Persona | Who will use the golden path? |
+| Workload | Which service/runtime types are supported? |
+| Developer outcome | What does the developer receive after the workflow? |
+| Input contract | Required fields, defaults, and constrained choices |
 | Output contract | Repository, Catalog, docs, pipeline links |
-| Template owner | Ai duy trì template/action/skeleton? |
+| Template owner | Who maintains the template, actions, and skeleton? |
 | Catalog model | Component, owner, System, API, Resource |
-| TechDocs | Cấu trúc docs, builder và publish strategy |
+| TechDocs | Docs structure, builder, and publishing strategy |
 | CI/CD | Build, test, scan, artifact, promotion |
 | Identity | Developer, backend, CI, deployment, runtime identities |
-| Guardrails | Policy, approval, exception và evidence |
-| Observability | Logs, metrics, traces, health và SLO |
-| Support | Runbook, escalation và incident ownership |
+| Guardrails | Policies, approvals, exceptions, and evidence |
+| Observability | Logs, metrics, traces, health, and SLOs |
+| Support | Runbook, escalation, and incident ownership |
 | Versioning | Template version, changelog, deprecation |
-| Metrics | Adoption, developer time, failure và operational quality |
+| Metrics | Adoption, developer time, failures, and operational quality |
 
-## 25. Tiêu chí nghiệm thu
+## 25. Acceptance Criteria
 
-Golden path được xem là sẵn sàng cho pilot khi:
+A golden path is ready for pilot when:
 
-- Developer hiểu template tạo ra những gì trước khi chạy.
-- Input có validation và entity picker phù hợp.
-- Owner/System references được kiểm tra.
-- Repository được tạo với cấu trúc và branch policy đúng.
-- Catalog Component được đăng ký và tìm thấy.
-- TechDocs build được và có hướng dẫn hữu ích.
-- CI build/test/metadata checks chạy được.
-- Secret không xuất hiện trong repository, logs hoặc template output.
-- Backend/CI/deployment identities có quyền tối thiểu.
-- Có đường xử lý partial failure và retry.
-- Có owner, support channel và version policy.
-- Pilot developer có thể hoàn thành quy trình mà không cần platform team thao tác thủ công ở các bước chuẩn.
+- Developers understand what the template creates before running it.
+- Inputs have appropriate validation and entity pickers.
+- Owner/System references are verified.
+- Repositories are created with the right structure and branch policies.
+- Catalog Components are registered and discoverable.
+- TechDocs build cleanly and contain useful guidance.
+- CI build/test/metadata checks run properly.
+- Secrets do not appear in repositories, logs, or template outputs.
+- Backend/CI/deployment identities hold least-privilege permissions.
+- Partial failures and retries are handled.
+- An owner, support channel, and version policy exist.
+- Pilot developers can complete the flow without manual platform-team intervention on standard steps.
 
-### Điều kiện chưa nên mở rộng
+### Conditions Not Yet Ready to Scale
 
-- Template tạo repository nhưng không đăng ký được Catalog.
-- Owner mặc định không tồn tại hoặc không đúng trách nhiệm.
-- CI dùng credential cá nhân hoặc quyền quá rộng.
-- TechDocs chỉ có placeholder.
-- Workflow thất bại nhưng không chỉ rõ resource đã tạo.
-- Không có cách xử lý duplicate repository/entity.
-- Production deployment không có approval hoặc health gate theo policy.
+- The template creates repositories but fails to register them in the Catalog.
+- Default owners do not exist or lack accountability.
+- CI uses personal credentials or overly broad permissions.
+- TechDocs contain only placeholders.
+- Failed workflows do not identify already-created resources.
+- Duplicate repositories/entities are not handled.
+- Production deployments lack policy-mandated approvals or health gates.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
-| --- | --- | --- |
-| Xây template theo công cụ thay vì developer journey | Form nhiều trường nhưng không giải quyết onboarding | Bắt đầu từ outcome và friction của developer |
-| Một template cho mọi loại workload | Nhiều input tùy chọn và nhánh phức tạp | Tạo golden path riêng theo workload |
-| Cho nhập owner tự do | Catalog ownership sai hoặc không resolve | Entity picker và validation |
-| Nghĩ Catalog owner là quyền IAM | Quyền truy cập bị thiết kế sai | Tách accountability khỏi authorization |
-| Đưa secret vào template parameter/output | Lộ credential trong task logs/repository | Secret manager và backend integration |
-| Chỉ validate ở UI | Input có thể bị bypass | Enforce policy tại backend/CI/deployment |
-| Không xử lý partial failure | Repository được tạo nhưng Catalog thiếu | Task output, idempotency và recovery |
-| Template không có version | Thay đổi phá service đã tạo | Versioning, changelog và migration |
-| TechDocs là placeholder | Service không có tài liệu vận hành | Docs starter có nội dung và CI validation |
-| Bắt buộc mọi service dùng một deployment strategy | Không phù hợp risk/state của workload | Baseline theo loại service và risk tier |
-| Đo adoption bằng số template run | Tối ưu số lượng thay vì chất lượng | Đo time-to-value, success và developer feedback |
-| Không có exception path | Developer bypass golden path | Exception có owner, control và expiry |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Building templates around tools instead of developer journeys | Bloated forms that fail to solve onboarding | Start from developer outcomes and friction |
+| One template for all workload types | Too many optional inputs and complex branches | Create dedicated golden paths per workload |
+| Allowing free-text owner entry | Wrong or unresolved Catalog ownership | Entity pickers and validation |
+| Treating Catalog owner as IAM permission | Misdesigned access controls | Separate accountability from authorization |
+| Putting secrets in template parameters/outputs | Credentials exposed in task logs/repos | Secret managers and backend integrations |
+| Validating only in the UI | Inputs can be bypassed | Enforce policies at backend/CI/deployment |
+| Ignoring partial failures | Repo created but Catalog missing | Task outputs, idempotency, and recovery |
+| Unversioned templates | Changes break existing services | Versioning, changelogs, and migration |
+| Placeholder TechDocs | Services lack operational documentation | Meaningful docs starters and CI validation |
+| Forcing one deployment strategy on all services | Misaligned with workload risk/state | Baselines per service type and risk tier |
+| Measuring adoption by template run count | Optimizes quantity over quality | Measure time-to-value, success, and feedback |
+| No exception path | Developers bypass golden paths | Exceptions with owners, controls, and expiry |
 
-## 27. Tiêu chí hoàn thành bài thực hành
+## 27. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Giải thích golden path, paved road, guardrail và exception path.
-2. Xác định persona, workload scope và developer journey.
-3. Viết input/output contract cho golden path.
-4. Thiết kế governance, owner và RACI.
-5. Xây Backstage Scaffolder Template có validation và entity picker.
-6. Tạo skeleton Java service với Catalog metadata.
-7. Tích hợp TechDocs và CI baseline.
-8. Thiết kế CD promotion, identity và permission.
-9. Đặt security/operational guardrails ở đúng lớp.
-10. Xác định maturity gate và SLO readiness.
-11. Version, deprecate và nâng cấp golden path.
-12. Thiết kế exception path có kiểm soát.
-13. Đo adoption, developer experience và operational quality.
-14. Thực hiện pilot và xử lý partial failure.
+1. Explain golden paths, paved roads, guardrails, and exception paths.
+2. Define personas, workload scope, and developer journeys.
+3. Write an input/output contract for a golden path.
+4. Design governance, ownership, and RACI.
+5. Build a Backstage Scaffolder Template with validation and entity pickers.
+6. Create a Java service skeleton with Catalog metadata.
+7. Integrate TechDocs and a CI baseline.
+8. Design CD promotion, identities, and permissions.
+9. Place security/operational guardrails at the proper layers.
+10. Define maturity gates and SLO readiness.
+11. Version, deprecate, and upgrade golden paths.
+12. Design a controlled exception path.
+13. Measure adoption, developer experience, and operational quality.
+14. Run a pilot and handle partial failures.
 
-Golden path thành công khi developer có thể tự tạo một service có cấu trúc, ownership, tài liệu, pipeline và guardrails đúng ngay từ đầu, đồng thời platform team có thể duy trì và nâng cấp con đường đó như một sản phẩm nội bộ. Backstage cung cấp giao diện và workflow để kết nối các capability; chất lượng cuối cùng phụ thuộc vào contract rõ ràng, policy được thực thi ở đúng hệ thống, identity an toàn, nguồn metadata đáng tin cậy và vòng phản hồi liên tục từ các đội sử dụng.
+A golden path succeeds when developers can self-serve a service with the right structure, ownership, documentation, pipelines, and guardrails from day one, while the platform team can sustain and evolve that route as an internal product. Backstage provides the UI and workflow orchestration to connect these capabilities; ultimate quality depends on clear contracts, policies enforced in the right systems, secure identities, trustworthy metadata sources, and continuous feedback loops from adopting teams.

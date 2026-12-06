@@ -1,128 +1,128 @@
-# Chọn dòng Web Flow phù hợp với Java và Spring Framework
+# Choosing the Right Web Flow Line for Java and Spring Framework
 
-Một ứng dụng **Spring Web Flow (SWF)** thường sống qua nhiều năm: người dùng đi qua các bước nhập dữ liệu, xác nhận, chuyển nhánh và gọi subflow; máy chủ phải giữ đúng `state`, xử lý `event`, chạy `transition`, bind form và bảo vệ `flowScope` qua nhiều HTTP request. Vì Web Flow gắn chặt với **Spring MVC**, **Servlet API**, **cơ chế phiên** và các dependency Spring, chọn sai dòng phiên bản có thể khiến ứng dụng lỗi từ lúc khởi động, chưa cần chạy đến bước đầu tiên của flow.
+A **Spring Web Flow (SWF)** application often lives for many years: users step through data entry, confirmation, branching, and subflow invocations; the server must preserve the right `state`, handle `event`s, run `transition`s, bind forms, and protect `flowScope` across multiple HTTP requests. Because Web Flow is tightly coupled to **Spring MVC**, the **Servlet API**, **session mechanisms**, and Spring dependencies, choosing the wrong version line can break the application at startup before the first step of a flow even runs.
 
-Bài này hướng dẫn chọn dòng SWF phù hợp với **Java**, **Spring Framework**, **Spring Boot (nếu dùng)** và **Servlet/Jakarta EE**; đồng thời đưa ra quy trình kiểm tra tương thích trước khi phát triển hoặc nâng cấp một ứng dụng nhiều bước.
+This lesson guides you on selecting the right SWF line for **Java**, **Spring Framework**, **Spring Boot (if used)**, and **Servlet/Jakarta EE**, while providing a compatibility verification process before building or upgrading a multi-step application.
 
-> **Mốc thông tin: 25/11/2026.** Các phiên bản cụ thể dùng để minh họa trạng thái phát hành ở thời điểm biên soạn. Trước khi tạo dự án mới hoặc triển khai production, kiểm tra lại tài liệu từng dòng, bản vá bảo mật và các phiên bản đã được thử nghiệm trong ứng dụng của bạn.
+> **Information checkpoint: November 25, 2026.** Specific versions are used to illustrate release status at the time of writing. Before starting a new project or deploying to production, verify the documentation for each line, security patches, and the versions tested in your application.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng nhánh **Web Flow 2.5.x, 3.0.x hoặc 4.0.x** dựa trên Java, Spring Framework và Servlet.
-2. Giải thích vì sao Spring Boot và Spring Web Flow là **hai sản phẩm có phiên bản độc lập** dù cùng chạy trên Spring MVC.
-3. Phát hiện sự khác nhau giữa namespace `javax.*` và `jakarta.*` trước khi thêm dependency.
-4. Dùng Maven/Gradle kiểm tra dependency thực tế thay vì chỉ nhìn phiên bản khai báo.
-5. Lập kế hoạch nâng cấp sao cho logic `state → event → transition`, binding, validation và phiên thực thi flow vẫn hoạt động.
-6. Nhận diện rủi ro bảo mật và tránh giữ lại bản SWF có lỗ hổng đã biết.
+1. Choose the right **Web Flow 2.5.x, 3.0.x, or 4.0.x** branch based on Java, Spring Framework, and Servlet.
+2. Explain why Spring Boot and Spring Web Flow are **two independently versioned products** even though both run on Spring MVC.
+3. Detect differences between the `javax.*` and `jakarta.*` namespaces before adding dependencies.
+4. Use Maven/Gradle to inspect actual resolved dependencies instead of looking only at declared versions.
+5. Plan upgrades so that `state → event → transition` logic, binding, validation, and flow execution sessions continue to work.
+6. Recognize security risks and avoid keeping an SWF release with known vulnerabilities.
 
-## 2. Bản đồ tương thích các dòng Spring Web Flow
+## 2. Spring Web Flow Version Line Compatibility Map
 
-Các thế hệ nên được hiểu như **một tổ hợp nền tảng**, không chỉ là phiên bản một file JAR.
+Generations should be understood as **a platform stack combination**, not just a single JAR version.
 
-| Dòng SWF | Java tối thiểu | Spring Framework mục tiêu | Servlet / namespace | Phù hợp trong thực tế |
+| SWF Line | Minimum Java | Target Spring Framework | Servlet / Namespace | Practical fit |
 | --- | --- | --- | --- | --- |
-| **2.5.x** | Java 8 | Spring Framework **5.x** | Servlet 3.1+ thuộc hệ `javax.servlet.*` | Bảo trì ứng dụng legacy Spring 5; cần xem xét nguồn bản vá và lộ trình nâng cấp |
-| **3.0.x** | Java 17 | Spring Framework **6.x** | Hệ **Jakarta EE**, `jakarta.servlet.*` | Ứng dụng Spring 6, điển hình là Spring Boot 3.x |
-| **4.0.x** | Java 17 | Spring Framework **7.0 baseline** | **Servlet 6.1**, `jakarta.servlet.*` | Ứng dụng Spring 7, điển hình là Spring Boot 4.x, với servlet container tương thích |
+| **2.5.x** | Java 8 | Spring Framework **5.x** | Servlet 3.1+ in `javax.servlet.*` | Maintaining legacy Spring 5 applications; evaluate patch sources and upgrade roadmap |
+| **3.0.x** | Java 17 | Spring Framework **6.x** | **Jakarta EE** family, `jakarta.servlet.*` | Spring 6 applications, typically Spring Boot 3.x |
+| **4.0.x** | Java 17 | Spring Framework **7.0 baseline** | **Servlet 6.1**, `jakarta.servlet.*` | Spring 7 applications, typically Spring Boot 4.x, with a compatible servlet container |
 
-**Nguồn của các mốc kỹ thuật:** [Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/), [Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/), [Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/).
+**Sources for technical baselines:** [Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/), [Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/), [Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/).
 
-Một vài điểm đọc bảng cho đúng:
+A few points for reading the table accurately:
 
-- “Java tối thiểu” là **điều kiện bắt buộc**, không phải cam kết mọi JDK mới đều đã được kiểm thử với ứng dụng của bạn. Java 21/25 có thể phù hợp với dòng yêu cầu Java 17+, nhưng vẫn phải xác minh JVM, compiler, thư viện và container thực tế.
-- “Spring Framework mục tiêu” là dòng nên **ghép cùng hệ sinh thái**. Chẳng hạn tài liệu 3.0 ghi “Spring Framework 6.0 or higher”, nhưng khi Spring 7 đã có dòng Web Flow 4.0 riêng, không nên mặc định đưa SWF 3.0 vào ứng dụng Spring 7 mà bỏ qua kiểm thử.
-- **Web Flow 4.0 có baseline Spring Framework 7.0 và Servlet 6.1**; không thể chỉ nâng Java từ 17 lên 21 là biến Web Flow 3.0 thành Web Flow 4.0.
-- **Web Flow 2.5** thuộc thế hệ Java EE/`javax.*`. Thay namespace ở một file không làm các JAR thế hệ cũ tự tương thích với Jakarta EE.
-- Nếu ứng dụng dùng **JSF**: Web Flow 3.0 yêu cầu JSF 4.0+, Web Flow 4.0 yêu cầu JSF 4.1+; ngoài MVC, còn phải kiểm tra integration JSF và implementation tương ứng.
+- "Minimum Java" is a **mandatory prerequisite**, not a guarantee that every newer JDK has been tested with your application. Java 21/25 may fit a line requiring Java 17+, but you must still verify the actual JVM, compiler, libraries, and container.
+- "Target Spring Framework" is the line you should **pair within the same ecosystem**. For example, the 3.0 docs say "Spring Framework 6.0 or higher", yet once Spring 7 has its own Web Flow 4.0 line, do not assume you can drop SWF 3.0 into a Spring 7 app and skip testing.
+- **Web Flow 4.0 has a Spring Framework 7.0 and Servlet 6.1 baseline**; merely upgrading Java from 17 to 21 does not turn Web Flow 3.0 into Web Flow 4.0.
+- **Web Flow 2.5** belongs to the Java EE/`javax.*` generation. Changing namespaces in one source file does not make older-generation JARs automatically compatible with Jakarta EE.
+- If the application uses **JSF**: Web Flow 3.0 requires JSF 4.0+, and Web Flow 4.0 requires JSF 4.1+; beyond MVC, you must also check JSF integration and the corresponding implementation.
 
-### 2.1. Những mốc phát hành minh họa
+### 2.1. Illustrative Release Milestones
 
-Tại thời điểm biên soạn:
+At the time of writing:
 
-| Nhánh | Bản phát hành được dùng trong ví dụ | Điểm cần nhớ |
+| Branch | Release used in examples | Key notes |
 | --- | --- | --- |
-| 2.5 | `2.5.1.RELEASE` trong tài liệu OSS; có các bản vá doanh nghiệp riêng | Bản legacy, không nên lấy làm mặc định cho dự án mới |
-| 3.0 | `3.0.2` | Cập nhật bảo mật tháng 6/2026; dành cho nền tảng Spring 6 |
-| 4.0 | `4.0.2` (19/11/2026) | Nhánh Web Flow 4; release này nâng dependency Spring Framework lên 7.0.11 |
+| 2.5 | `2.5.1.RELEASE` in OSS docs; separate commercial enterprise patches exist | Legacy release, should not be the default for new projects |
+| 3.0 | `3.0.2` | June 2026 security update; intended for the Spring 6 platform |
+| 4.0 | `4.0.2` (Nov 19, 2026) | Web Flow 4 branch; this release bumps the Spring Framework dependency to 7.0.11 |
 
-Xem danh sách phát hành trực tiếp tại [spring-projects/spring-webflow/releases](https://github.com/spring-projects/spring-webflow/releases). **Phiên bản mới nhất của Spring Framework không mặc nhiên là phiên bản mới nhất được kiểm chứng với SWF**: hãy kiểm tra cả bản vá SWF và dependency tree của ứng dụng.
+Check the release list directly at [spring-projects/spring-webflow/releases](https://github.com/spring-projects/spring-webflow/releases). **The latest Spring Framework version is not automatically the latest version verified with SWF**: check both SWF patches and your application's dependency tree.
 
-## 3. Sơ đồ quyết định chọn phiên bản
+## 3. Version Selection Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: hệ thống dùng Java/Spring nào?"] --> B{"Spring Framework chính?"}
-    B -->|"5.x"| C{"Có cần duy trì hiện trạng?"}
-    C -->|"Có"| D["SWF 2.5.x cho legacy; kiểm tra bản vá"]
-    C -->|"Có kế hoạch nâng cấp"| E["Nâng Java, Servlet, Spring trước"]
-    E --> F["Chọn lại SWF theo nền mới"]
-    B -->|"6.x"| G{"JDK >= 17 và Jakarta?"}
-    G -->|"Có"| H["SWF 3.0.x, bản vá mới"]
-    G -->|"Không"| E
+    A["Start: which Java/Spring stack does the system use?"] --> B{"Primary Spring Framework?"}
+    B -->|"5.x"| C{"Need to maintain current state?"}
+    C -->|"Yes"| D["SWF 2.5.x for legacy; check patches"]
+    C -->|"Upgrade planned"| E["Upgrade Java, Servlet, Spring first"]
+    E --> F["Re-select SWF for the new platform"]
+    B -->|"6.x"| G{"JDK >= 17 and Jakarta?"}
+    G -->|"Yes"| H["SWF 3.0.x, latest patch"]
+    G -->|"No"| E
     B -->|"7.x"| I{"Servlet >= 6.1?"}
-    I -->|"Có"| J["SWF 4.0.x, bản vá mới"]
-    I -->|"Không"| K["Nâng servlet container/Jakarta stack"]
+    I -->|"Yes"| J["SWF 4.0.x, latest patch"]
+    I -->|"No"| K["Upgrade servlet container/Jakarta stack"]
     K --> J
-    B -->|"Khác / chưa rõ"| L["Kiểm tra BOM, dependency tree, runtime"]
+    B -->|"Other / unclear"| L["Inspect BOM, dependency tree, runtime"]
     L --> B
 ~~~
 
-Sơ đồ dùng để xác định **ứng viên ban đầu**. Quyết định cuối cùng còn phụ thuộc đến Spring Security, JSF nếu có, template engine, thư viện validation, cấu hình flow executor, các bản vá và kết quả kiểm thử.
+The diagram identifies an **initial candidate**. The final decision also depends on Spring Security, JSF if present, the template engine, validation libraries, flow executor configuration, patches, and test results.
 
-### 3.1. Trường hợp A — đang chạy Java 8 + Spring Framework 5
+### 3.1. Case A — Running Java 8 + Spring Framework 5
 
-Một cổng dịch vụ nội bộ ra đời từ Spring 5 có thể dùng Web Flow 2.5 để giữ màn hình đăng ký nhiều bước hoạt động. Đây là lựa chọn **bảo trì ngắn hạn có kiểm soát**, không phải cơ sở nên sao chép sang dự án mới.
+An internal service portal built on Spring 5 might use Web Flow 2.5 to keep a multi-step registration screen running. This is a **controlled short-term maintenance** choice, not a template to copy into new projects.
 
-Các bước cần làm:
+Steps to take:
 
-1. Xác định chính xác Java runtime, Spring 5.x, Servlet container và bản SWF đang có.
-2. Kiểm tra các bản vá phù hợp với nhánh legacy, nhất là các lỗ hổng đã công bố.
-3. Kiểm tra endpoint thực thi flow, CSRF, binding và session timeout.
-4. Lập lộ trình **Java 17 + Spring 6 + Jakarta + Web Flow 3** hoặc **Spring 7 + Web Flow 4** nếu hạ tầng cho phép; bước nhảy cần được kiểm thử riêng.
+1. Identify the exact Java runtime, Spring 5.x, Servlet container, and current SWF version.
+2. Check available patches for the legacy branch, especially for disclosed vulnerabilities.
+3. Audit flow execution endpoints, CSRF, binding, and session timeouts.
+4. Plan a roadmap to **Java 17 + Spring 6 + Jakarta + Web Flow 3** or **Spring 7 + Web Flow 4** when infrastructure allows; each jump must be tested separately.
 
-**Không thử ghép SWF 3.0 vào JVM Java 8.** Bản 3.0 đòi Java 17 và có dependency dùng namespace Jakarta.
+**Do not try to plug SWF 3.0 into a Java 8 JVM.** Version 3.0 requires Java 17 and has dependencies using the Jakarta namespace.
 
-### 3.2. Trường hợp B — dự án Spring Boot 3.x / Spring Framework 6.x
+### 3.2. Case B — Spring Boot 3.x / Spring Framework 6.x Project
 
-Đây là tổ hợp điển hình để chọn **Web Flow 3.0.x** khi ứng dụng triển khai màn hình nhập và xác nhận nhiều bước bằng Spring MVC.
+This is the typical stack for choosing **Web Flow 3.0.x** when the application implements multi-step entry and confirmation screens with Spring MVC.
 
-Trước khi quyết định, kiểm tra:
+Before deciding, verify:
 
-- Build chạy bằng **Java 17 trở lên**.
-- Servlet API và các library của ứng dụng dùng `jakarta.servlet.*`; Bean Validation cũng theo namespace Jakarta tương ứng.
-- Không còn dependency tích hợp chỉ dành cho Spring 5 hoặc `javax.servlet.*` trên code path.
-- Chọn **bản vá 3.0.x còn phù hợp**, thay vì mặc định dùng bản 3.0.0 từ ví dụ cũ.
+- The build runs on **Java 17 or newer**.
+- The Servlet API and application libraries use `jakarta.servlet.*`; Bean Validation also follows the matching Jakarta namespace.
+- No integration dependencies meant only for Spring 5 or `javax.servlet.*` remain on the code path.
+- Choose an **appropriate patched 3.0.x release**, rather than defaulting to 3.0.0 from an old example.
 
-Nếu dùng Spring Boot, Boot sẽ quản lý nhiều dependency Spring/Servlet. Tuy nhiên không được mặc định rằng mọi phiên bản `spring-webflow` đều được Boot BOM quản lý: cần xem effective dependency và khai báo rõ khi BOM không quản lý artifact đó.
+If using Spring Boot, Boot manages many Spring/Servlet dependencies. However, do not assume every `spring-webflow` version is managed by the Boot BOM: inspect effective dependencies and declare the version explicitly if the BOM does not manage that artifact.
 
-### 3.3. Trường hợp C — Spring Boot 4.x / Spring Framework 7.x
+### 3.3. Case C — Spring Boot 4.x / Spring Framework 7.x
 
-Chọn **Web Flow 4.0.x** làm ứng viên cho hệ Spring 7. Theo tài liệu 4.0.2, baseline gồm **Java 17+, Spring Framework 7.0, Servlet 6.1**. Spring Boot 4 chuyển nền tảng tới Jakarta EE 11 và Servlet 6.1.
+Choose **Web Flow 4.0.x** as the candidate for the Spring 7 stack. According to the 4.0.2 docs, the baseline includes **Java 17+, Spring Framework 7.0, Servlet 6.1**. Spring Boot 4 moves the baseline to Jakarta EE 11 and Servlet 6.1.
 
-Ngoài SWF, hãy kiểm tra:
+In addition to SWF, check:
 
-- Servlet container thực sự hỗ trợ **Servlet 6.1**; Java 17+ không thay thế được yêu cầu Servlet.
-- Cách khai báo starter của Boot 4; **`spring-boot-starter-webmvc`** là starter mới được ưu tiên so với tên cũ `spring-boot-starter-web`.
-- Sự khác biệt của Spring Security, dependency validation, Jackson, template engine và cấu hình nếu ứng dụng nâng từ Boot 3.
-- Ứng dụng vẫn cung cấp các bean kết nối `FlowRegistry`, `FlowExecutor` và MVC handler mapping/adapter theo cấu hình đã chọn.
-- Nếu dùng JSF, kiểm tra **JSF 4.1+** và khả năng hỗ trợ của thư viện component.
+- The Servlet container actually supports **Servlet 6.1**; Java 17+ cannot substitute for the Servlet requirement.
+- Boot 4 starter declarations; **`spring-boot-starter-webmvc`** is the preferred new starter compared to the older `spring-boot-starter-web` name.
+- Differences in Spring Security, validation dependencies, Jackson, template engines, and configuration if upgrading from Boot 3.
+- The application still provides the beans connecting `FlowRegistry`, `FlowExecutor`, and MVC handler mapping/adapter per the chosen configuration.
+- If using JSF, check **JSF 4.1+** and component library support.
 
-Với các bản Spring Framework **7.1** hoặc các bản mới ngoài baseline được tài liệu SWF 4.0.2 mô tả, phải kiểm chứng bằng dependency resolution và integration test trước khi công bố tương thích.
+For Spring Framework **7.1** or newer releases beyond the baseline described in the SWF 4.0.2 documentation, verify compatibility through dependency resolution and integration tests before declaring support.
 
-## 4. Web Flow, Spring Framework và Spring Boot có vai trò riêng
+## 4. Web Flow, Spring Framework, and Spring Boot Have Distinct Roles
 
-Ba thành phần thường được ghi chung một dòng trong tài liệu dự án, nhưng trách nhiệm khác nhau:
+These three components are often mentioned on a single line in project docs, but their responsibilities differ:
 
-| Thành phần | Trách nhiệm | Ví dụ cần kiểm tra |
+| Component | Responsibility | Examples to inspect |
 | --- | --- | --- |
 | **Java/JDK** | Runtime, bytecode, compiler, standard API | `java -version`, Java toolchain |
-| **Spring Framework / Spring MVC** | IoC container, `DispatcherServlet`, data binding, validation, handler adapters | Spring `spring-core`, `spring-webmvc` đã resolve |
-| **Spring Web Flow** | Flow execution, `view-state`, `action-state`, event, transition, subflow, scope | `org.springframework.webflow:spring-webflow` |
-| **Spring Boot** (tùy chọn) | Tổ chức application, dependency management, autoconfiguration, embedded server | Boot plugin, BOM và starter |
-| **Servlet container** | Xử lý HTTP, servlet/filter/session | Container phù hợp với mức Servlet của Spring/Boot |
-| **Security, JSF, templating** (nếu có) | Phân quyền, giao diện, thành phần tích hợp | Version và namespace của từng thư viện |
+| **Spring Framework / Spring MVC** | IoC container, `DispatcherServlet`, data binding, validation, handler adapters | Resolved Spring `spring-core`, `spring-webmvc` |
+| **Spring Web Flow** | Flow execution, `view-state`, `action-state`, events, transitions, subflows, scopes | `org.springframework.webflow:spring-webflow` |
+| **Spring Boot** (optional) | Application structure, dependency management, autoconfiguration, embedded server | Boot plugin, BOM, and starters |
+| **Servlet container** | HTTP handling, servlet/filter/session | Container matching Spring/Boot's Servlet level |
+| **Security, JSF, templating** (if any) | Authorization, UI, integrated components | Version and namespace of each library |
 
 ~~~mermaid
 flowchart TD
@@ -131,46 +131,46 @@ flowchart TD
     MVC --> WF["Spring Web Flow: FlowExecutor + FlowRegistry"]
     WF --> F["Flow definitions + state + event + transition"]
     WF --> S["Service beans + validation + persistence"]
-    BOOT["Spring Boot: cấu hình ứng dụng và BOM"] -.-> SERVER
+    BOOT["Spring Boot: application configuration and BOM"] -.-> SERVER
     BOOT -.-> MVC
     BOOT -.-> WF
 ~~~
 
-Các mũi tên nét đứt biểu thị Boot giúp cấu hình và quản lý phụ thuộc; Boot không biến Web Flow thành tính năng có sẵn của mọi starter. **Spring Web Flow tập trung vào ứng dụng web dựa trên Spring MVC/Servlet**, không nên suy rằng có thể cắm nguyên bộ `FlowHandlerAdapter` của MVC vào stack **Spring WebFlux** chỉ vì cùng tên “Spring web”.
+The dashed arrows indicate that Boot helps configure and manage dependencies; Boot does not turn Web Flow into a built-in feature of every starter. **Spring Web Flow focuses on Spring MVC/Servlet-based web applications**; do not assume you can drop MVC's `FlowHandlerAdapter` directly into a **Spring WebFlux** stack simply because both carry the name "Spring web".
 
-## 5. Kiểm tra `javax` và `jakarta` trước khi nâng cấp
+## 5. Checking `javax` vs. `jakarta` Before Upgrading
 
-Đây là ranh giới kỹ thuật quan trọng giữa dòng **2.5** và các dòng **3.0/4.0**.
+This is the critical technical boundary between the **2.5** line and the **3.0/4.0** lines.
 
-| Chủ đề | Spring 5 / SWF 2.5 | Spring 6+ / SWF 3+ |
+| Topic | Spring 5 / SWF 2.5 | Spring 6+ / SWF 3+ |
 | --- | --- | --- |
 | Servlet request | `javax.servlet.http.HttpServletRequest` | `jakarta.servlet.http.HttpServletRequest` |
 | Servlet filter | `javax.servlet.Filter` | `jakarta.servlet.Filter` |
 | Bean Validation | `javax.validation.Valid` | `jakarta.validation.Valid` |
-| JSF | Các API JSF thế hệ Java EE | `jakarta.faces.*`, version theo dòng Web Flow |
-| Servlet container | Container hỗ trợ thế hệ Java EE/`javax` | Container hỗ trợ thế hệ Jakarta tương ứng |
+| JSF | Java EE–generation JSF APIs | `jakarta.faces.*`, version per Web Flow line |
+| Servlet container | Container supporting Java EE/`javax` generation | Container supporting the corresponding Jakarta generation |
 
-Ví dụ sự khác biệt không thể bỏ qua:
+An example of the difference you cannot ignore:
 
 ~~~java
-// Nguồn Spring 5 / Java EE:
+// Spring 5 / Java EE source:
 import javax.servlet.http.HttpServletRequest;
 import javax.validation.Valid;
 
-// Nguồn Spring 6+ / Jakarta EE (dùng thay thế khi migrate):
+// Spring 6+ / Jakarta EE source (use as replacement when migrating):
 // import jakarta.servlet.http.HttpServletRequest;
 // import jakarta.validation.Valid;
 ~~~
 
-Hai bộ package này định danh **hai kiểu khác nhau**, dù tên class tương tự. Nếu một integration cũ nhận `javax.servlet.http.HttpServletRequest` mà runtime/framework chỉ cung cấp `jakarta.servlet.http.HttpServletRequest`, lỗi có thể xảy ra ở compile, load class hoặc khởi tạo bean.
+These two package sets identify **two different types**, even though the class names look identical. If an old integration expects `javax.servlet.http.HttpServletRequest` while the runtime/framework only provides `jakarta.servlet.http.HttpServletRequest`, failures can happen at compile time, class loading, or bean initialization.
 
-Vì vậy cần kiểm tra **cả source lẫn các dependency transitive**, bao gồm custom filter, servlet listener, thư viện JSP/JSF, validation provider và các JAR tích hợp Web Flow. Việc đổi import trên source chưa thay thế được JAR cũ. Ngược lại, một hệ thống có Java 17 nhưng vẫn dùng Spring 5/`javax` không tự động trở thành Jakarta chỉ vì JDK mới hơn.
+Therefore, inspect **both source code and transitive dependencies**, including custom filters, servlet listeners, JSP/JSF libraries, validation providers, and Web Flow integration JARs. Changing imports in source code does not replace old JARs. Conversely, a system running Java 17 that still uses Spring 5/`javax` does not automatically become Jakarta just because the JDK is newer.
 
-## 6. Ví dụ khai báo dependency theo nền tảng
+## 6. Dependency Declaration Examples by Platform
 
-### 6.1. Gradle: Spring Boot 3.x với Web Flow 3.0.x
+### 6.1. Gradle: Spring Boot 3.x with Web Flow 3.0.x
 
-Trích đoạn dành cho **`build.gradle` dùng Groovy DSL**, giả định dự án đã có plugin Java/Spring Boot 3.x và repository Maven Central:
+Snippet for **`build.gradle` using Groovy DSL**, assuming the project already has the Java/Spring Boot 3.x plugins and Maven Central repository:
 
 ~~~groovy
 dependencies {
@@ -180,11 +180,11 @@ dependencies {
 }
 ~~~
 
-`3.0.2` ở đây là bản cụ thể để nghiên cứu tương thích. Với một ngày triển khai khác, cần chọn bản vá thích hợp ở nhánh 3.0.x. `spring-boot-starter-validation` là ví dụ về implementation validation; nếu ứng dụng không cần bean validation thì quyết định dependency dựa trên nhu cầu thật.
+`3.0.2` here is a specific version for compatibility study. On another deployment date, choose the appropriate patched version on the 3.0.x branch. `spring-boot-starter-validation` is an example validation implementation; if the application does not need bean validation, decide dependencies based on actual needs.
 
-### 6.2. Gradle: Spring Boot 4.x với Web Flow 4.0.x
+### 6.2. Gradle: Spring Boot 4.x with Web Flow 4.0.x
 
-Trích đoạn dành cho dự án đã cấu hình plugin Boot 4.x và Java 17+:
+Snippet for a project already configured with the Boot 4.x plugin and Java 17+:
 
 ~~~groovy
 dependencies {
@@ -194,11 +194,11 @@ dependencies {
 }
 ~~~
 
-Spring Boot 4 tách starter theo công nghệ rõ hơn. Nếu dùng thêm Security, persistence hoặc Thymeleaf thì khai báo các dependency tương ứng, kiểm tra BOM và phiên bản cùng một thế hệ. **Hai đoạn trên chỉ mô tả dependency, chưa phải cấu hình chạy flow đầy đủ**: ứng dụng còn phải đăng ký `FlowRegistry`, `FlowExecutor`, flow handler và tài nguyên view.
+Spring Boot 4 separates starters more cleanly by technology. If you also use Security, persistence, or Thymeleaf, declare the corresponding dependencies and verify the BOM and versions belong to the same generation. **The two snippets above only describe dependencies, not complete flow execution configuration**: the application must still register `FlowRegistry`, `FlowExecutor`, flow handlers, and view resources.
 
-### 6.3. Maven: tọa độ artifact ổn định giữa các dòng
+### 6.3. Maven: Artifact Coordinates Stable Across Lines
 
-Ví dụ chọn SWF 4.0.2:
+Example selecting SWF 4.0.2:
 
 ~~~xml
 <dependency>
@@ -208,23 +208,23 @@ Ví dụ chọn SWF 4.0.2:
 </dependency>
 ~~~
 
-Những phiên bản khác giữ cùng `groupId`/`artifactId` và thay version theo nền tảng đã quyết định. Chỉ khai báo artifact không bảo đảm tích hợp MVC tự động hoàn chỉnh.
+Other versions keep the same `groupId`/`artifactId` and change the version according to the chosen platform. Declaring the artifact alone does not guarantee complete automatic MVC integration.
 
-### 6.4. Để BOM quản lý Spring Framework, kiểm chứng lại SWF
+### 6.4. Let the BOM Manage Spring Framework, Re-verify SWF
 
-Trong ứng dụng Spring Boot, nên để **Spring Framework, Spring MVC và các Spring dependency liên quan** được quản lý đồng bộ theo BOM đang dùng; tránh ghi đè ngẫu nhiên `spring-core`, `spring-webmvc`, `spring-context` để chữa lỗi compile.
+In a Spring Boot application, let **Spring Framework, Spring MVC, and related Spring dependencies** be managed consistently by the active BOM; avoid randomly overriding `spring-core`, `spring-webmvc`, or `spring-context` just to fix compile errors.
 
-Một `spring-webflow` version được pin rõ ràng có thể kéo vào thư viện transitive. Nếu dependency resolution xuất hiện hai thế hệ Spring, chỉ nhìn khai báo `implementation` là chưa đủ. Cần xem phiên bản **thực sự được chọn** ở runtime classpath.
+An explicitly pinned `spring-webflow` version can pull in transitive libraries. If dependency resolution introduces two Spring generations, looking only at the `implementation` declaration is not enough. You must inspect the version **actually selected** on the runtime classpath.
 
-## 7. Quy trình kiểm chứng phiên bản thực tế
+## 7. Process for Verifying Actual Versions
 
-Nên thực hiện kiểm tra theo thứ tự dưới đây ở chính dự án đang chạy:
+Run these checks in order on the actual running project:
 
-### Bước 1 — ghi nhận nền hiện tại
+### Step 1 — Record the Current Baseline
 
-Ghi tối thiểu: JDK chạy build; JDK chạy production; Spring Boot nếu có; Spring Framework; SWF; Servlet container và version Servlet API; namespace `javax`/`jakarta`; JSF nếu dùng. Đặc biệt trong ứng dụng triển khai WAR, **runtime của application server có thể khác với môi trường build**.
+Record at minimum: build JDK; production JDK; Spring Boot if used; Spring Framework; SWF; Servlet container and Servlet API version; `javax`/`jakarta` namespace; JSF if used. Especially for WAR deployments, **the application server runtime may differ from the build environment**.
 
-### Bước 2 — xem dependency tree
+### Step 2 — Inspect the Dependency Tree
 
 Gradle:
 
@@ -242,24 +242,24 @@ mvn dependency:tree
 mvn help:effective-pom
 ~~~
 
-Các lệnh trên là **hướng dẫn tự kiểm tra**, chưa được thực thi trong bài học. Với ứng dụng WAR, dependency Servlet có thể ở scope `provided` nên đôi khi không nằm trong runtime classpath cục bộ; cần xem cả cấu hình server triển khai.
+The commands above are **self-check instructions**, not executed inside this lesson. In WAR applications, Servlet dependencies may be in `provided` scope and thus sometimes absent from the local runtime classpath; check the deployment server configuration as well.
 
-### Bước 3 — kiểm tra dấu hiệu lệch thế hệ
+### Step 3 — Check for Generation Mismatch Signals
 
-Các tình huống cần xử lý trước khi viết flow:
+Situations to resolve before writing flows:
 
-| Phát hiện | Câu hỏi cần trả lời |
+| Finding | Question to answer |
 | --- | --- |
-| SWF 2.5 cùng Spring 6 | Vì sao vẫn còn artifact `javax` trong hệ Spring Jakarta? |
-| SWF 3.x cùng Spring 7 | Tại sao chưa chuyển sang SWF 4.x có baseline Spring 7? |
-| SWF 4.x trên container thiếu Servlet 6.1 | Runtime có đáp ứng hợp đồng Servlet không? |
-| JDK 11 + Spring 6/SWF 3 | Có thể nâng JDK tối thiểu lên 17 không? |
-| Nhiều bản `spring-core` / `spring-webmvc` trên classpath | BOM, constraint hay override nào đã chọn bản cuối cùng? |
-| JSF cũ đi với SWF 3/4 | Có thể nâng lên JSF 4.0/4.1 và thư viện component tương ứng không? |
+| SWF 2.5 with Spring 6 | Why is a `javax` artifact still present in a Spring Jakarta stack? |
+| SWF 3.x with Spring 7 | Why hasn't it moved to SWF 4.x with the Spring 7 baseline? |
+| SWF 4.x on a container lacking Servlet 6.1 | Does the runtime meet the Servlet contract? |
+| JDK 11 + Spring 6/SWF 3 | Can the minimum JDK be upgraded to 17? |
+| Multiple versions of `spring-core` / `spring-webmvc` on classpath | Which BOM, constraint, or override selected the final version? |
+| Old JSF paired with SWF 3/4 | Can it be upgraded to JSF 4.0/4.1 and matching component libraries? |
 
-### Bước 4 — thử cấu hình flow tối thiểu
+### Step 4 — Test a Minimal Flow Configuration
 
-Sau khi dependency resolution sạch, dựng một flow thật nhỏ, ví dụ:
+Once dependency resolution is clean, build a tiny flow, for example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -274,131 +274,131 @@ Sau khi dependency resolution sạch, dựng một flow thật nhỏ, ví dụ:
 </flow>
 ~~~
 
-Đây là **định nghĩa flow minh họa**, chưa bao gồm cấu hình Spring MVC/Web Flow và view templates. Mục tiêu của kiểm tra là xác nhận:
+This is an **illustrative flow definition**, excluding Spring MVC/Web Flow configuration and view templates. The goal of the check is to confirm:
 
-1. Application context tạo được bean SWF và MVC adapter.
-2. URL mở đúng flow, flow registry nạp XML và hiển thị `details`.
-3. Event `next` chuyển sang `review`, `back` trở về `details`, `confirm` kết thúc.
-4. Khi thêm form model, dữ liệu bind và validate đúng; khi thêm subflow, input/output không bị mất.
-5. Session timeout, back/refresh và mở nhiều tab được xử lý đúng theo chính sách repository/flow.
+1. The application context creates SWF beans and the MVC adapter.
+2. The URL opens the right flow, the flow registry loads the XML, and `details` renders.
+3. Event `next` transitions to `review`, `back` returns to `details`, and `confirm` ends the flow.
+4. When a form model is added, data binds and validates properly; when a subflow is added, input/output is not lost.
+5. Session timeout, back/refresh, and multiple open tabs behave according to the repository/flow policy.
 
-Một flow chạy được ở máy local chưa chứng minh môi trường production đáp ứng, đặc biệt với session store, reverse proxy, CSP/CSRF, clustered deployment và JSF.
+A flow running locally does not prove the production environment is ready, especially regarding session stores, reverse proxies, CSP/CSRF, clustered deployment, and JSF.
 
-## 8. Bảo mật và bản vá quyết định cách chọn dòng
+## 8. Security and Patches Drive Line Selection
 
-Chọn phiên bản không chỉ là bài toán compile. Ngày **10/06/2026**, Spring công bố các bản **Web Flow 3.0.2** và **4.0.1** nhằm xử lý hai lỗ hổng:
+Choosing a version is not merely a compile problem. On **June 10, 2026**, Spring published **Web Flow 3.0.2** and **4.0.1** to address two vulnerabilities:
 
-- **CVE-2026-40985**: vấn đề data binding khi ứng dụng cấu hình Unified EL parser ở một số điều kiện cụ thể.
-- **CVE-2026-40986**: `RemotingHandler` trong JavaScript remoting có thể render response không phải HTML như HTML.
+- **CVE-2026-40985**: a data binding issue when an application configures the Unified EL parser under certain conditions.
+- **CVE-2026-40986**: `RemotingHandler` in JavaScript remoting could render a non-HTML response as HTML.
 
-Với CVE-2026-40985, advisory chính thức ghi những phiên bản bị ảnh hưởng gồm **SWF 3.0.0–3.0.1**, **4.0.0** và **2.5.1.RELEASE hoặc cũ hơn**; bản khắc phục OSS gồm **3.0.2** và **4.0.1**. Dòng 2.5 có bản vá qua dịch vụ hỗ trợ thương mại theo advisory. Xem [Spring Security Advisory CVE-2026-40985](https://spring.io/security/cve-2026-40985/) và [thông báo 3.0.2 / 4.0.1](https://spring.io/blog/2026/06/10/spring-webflow-4-0-1-and-3-0-2-available-now/).
+For CVE-2026-40985, the official advisory lists affected versions as **SWF 3.0.0–3.0.1**, **4.0.0**, and **2.5.1.RELEASE or earlier**; OSS fixes are **3.0.2** and **4.0.1**. The 2.5 line has patches available through commercial support per the advisory. See [Spring Security Advisory CVE-2026-40985](https://spring.io/security/cve-2026-40985/) and the [3.0.2 / 4.0.1 release announcement](https://spring.io/blog/2026/06/10/spring-webflow-4-0-1-and-3-0-2-available-now/).
 
-Do vậy:
+Consequently:
 
-- Với Spring 6, chọn **bản SWF 3.0.x đã có bản vá** phù hợp, không dừng tại 3.0.0 chỉ vì ví dụ cũ.
-- Với Spring 7, chọn **bản SWF 4.0.x đã có bản vá** phù hợp; tại thời điểm biên soạn có 4.0.2.
-- Với Spring 5/SWF 2.5 legacy, xác minh lựa chọn bản vá có hỗ trợ; nếu không, coi đó là ràng buộc đáng kể trong kế hoạch nâng cấp.
-- Vẫn phải cấu hình **binding whitelist**, validation và kiểm tra quyền ở service. Bản vá framework không thay thế các biện pháp bảo mật ở tầng ứng dụng.
+- For Spring 6, choose an appropriately **patched SWF 3.0.x release**, rather than stopping at 3.0.0 because of an old example.
+- For Spring 7, choose an appropriately **patched SWF 4.0.x release**; at the time of writing, 4.0.2 is available.
+- For legacy Spring 5/SWF 2.5, verify supported patch options; if none are available, treat that as a major constraint in the upgrade plan.
+- You must still configure **binding whitelists**, validation, and service-level authorization checks. Framework patches do not replace application-layer security controls.
 
-Không nên chỉ pin version cho một JAR rồi bỏ qua Spring Framework, Spring Security, servlet container và các advisory khác. Khi thay đổi version, thực hiện lại kiểm thử các nhánh xử lý event và các trường form có quyền cập nhật.
+Do not pin the version of just one JAR and ignore Spring Framework, Spring Security, the servlet container, and other advisories. Whenever you change versions, re-run tests for event-handling branches and updatable form fields.
 
-## 9. Nâng cấp từ Web Flow 2.5 lên 3.0 hoặc 4.0
+## 9. Upgrading from Web Flow 2.5 to 3.0 or 4.0
 
-Nâng cấp nên được thực hiện theo **từng ranh giới nền tảng rõ ràng** để dễ khoanh vùng lỗi.
+Upgrades should proceed across **clear platform boundaries** so failures are easy to isolate.
 
-### 9.1. Kiểm kê trước khi thay dependency
+### 9.1. Inventory Before Changing Dependencies
 
-Liệt kê:
+List:
 
-- Flow XML: `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state`; event và transition.
-- Java actions, biểu thức EL, validators, converters, formatters và các custom listener.
-- Cấu hình `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`/`FlowHandlerAdapter`, ViewResolver.
-- Cách lưu state qua `flowScope`, `conversationScope`, HTTP session và persistence.
-- Security rules, CSRF, binding giới hạn field, cơ chế xử lý submit lặp.
-- Các giao diện JSP, Thymeleaf, Tiles, JSF hay Ajax/fragment rendering.
+- Flow XML: `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state`; events and transitions.
+- Java actions, EL expressions, validators, converters, formatters, and custom listeners.
+- Configuration of `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`/`FlowHandlerAdapter`, `ViewResolver`.
+- State storage across `flowScope`, `conversationScope`, HTTP session, and persistence.
+- Security rules, CSRF, field binding restrictions, duplicate submission handling.
+- Views in JSP, Thymeleaf, Tiles, JSF, or Ajax/fragment rendering.
 
-Việc này giúp phân biệt **lỗi tương thích runtime** với **lỗi hành vi flow** sau khi nâng cấp.
+This makes it easy to separate **runtime compatibility errors** from **flow behavior bugs** after upgrading.
 
-### 9.2. Lộ trình từ Java 8 / Spring 5 / SWF 2.5
+### 9.2. Roadmap from Java 8 / Spring 5 / SWF 2.5
 
-Một chuỗi thực hành hợp lý:
+A sensible sequence:
 
-1. **Chốt baseline** trên hệ cũ: chạy lại kịch bản nghiệp vụ có back, cancel, validation, timeout, lỗi service và submit lặp.
-2. **Nâng JDK/runtime** tối thiểu lên 17; kiểm tra build plugin và thư viện bên thứ ba.
-3. **Chuyển Servlet/Jakarta stack**: cập nhật container, `javax.servlet`, `javax.validation`, JSF và các integration có liên quan.
-4. **Nâng Spring Framework lên 6.x** (nếu dùng Boot, chọn Boot 3.x phù hợp) và **SWF 3.0.x có bản vá**.
-5. **Thử flow thật** và sửa các thay đổi về template, binding/conversion/validation, security, session repository.
-6. Nếu mục tiêu là Spring 7, thực hiện thêm **một đợt nâng riêng** lên Spring 7/Boot 4, Servlet 6.1 và SWF 4.x; kiểm tra lại starter và JSF 4.1 nếu sử dụng.
+1. **Lock down a baseline** on the old system: re-run business scenarios covering back, cancel, validation, timeout, service errors, and duplicate submission.
+2. **Upgrade JDK/runtime** to at least 17; check build plugins and third-party libraries.
+3. **Migrate the Servlet/Jakarta stack**: update the container, `javax.servlet`, `javax.validation`, JSF, and related integrations.
+4. **Upgrade Spring Framework to 6.x** (if using Boot, pick a matching Boot 3.x) and a **patched SWF 3.0.x**.
+5. **Test real flows** and fix changes in templates, binding/conversion/validation, security, and session repository.
+6. If the target is Spring 7, perform **a separate upgrade wave** to Spring 7/Boot 4, Servlet 6.1, and SWF 4.x; re-check starters and JSF 4.1 if used.
 
-Ví dụ một dự án dùng **Apache Tiles** cần xem lại giao diện: quá trình chuyển từ SWF 2.5 sang 3.0 đã được Spring minh họa bằng việc bỏ Tiles trong sample vì Tiles chưa migrate sang Jakarta; sample booking MVC chuyển sang Thymeleaf Layouts. Tham khảo [thông báo phát hành SWF 3.0](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/).
+For example, a project using **Apache Tiles** must review its UI layer: the move from SWF 2.5 to 3.0 was illustrated by Spring dropping Tiles from the sample because Tiles had not migrated to Jakarta; the MVC booking sample switched to Thymeleaf Layouts. See the [SWF 3.0 release announcement](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/).
 
-### 9.3. Tách lỗi build khỏi lỗi hành trình
+### 9.3. Separating Build Errors from Journey Errors
 
 ~~~mermaid
 flowchart TD
-    A["Nâng version"] --> B{"Build / start thành công?"}
-    B -->|"Không"| C["Xử lý classpath, JDK, Jakarta, container, bean wiring"]
-    B -->|"Có"| D{"Flow vào màn hình đầu?"}
-    D -->|"Không"| E["Kiểm tra FlowRegistry, MVC mapping, view resolver"]
-    D -->|"Có"| F{"Event/binding/validation đúng?"}
-    F -->|"Không"| G["Kiểm tra model, converters, validators, transition"]
-    F -->|"Có"| H["Thử session, back, subflow, timeout, lỗi service"]
-    H --> I["Đủ điều kiện tiếp tục kiểm thử và triển khai"]
+    A["Upgrade version"] --> B{"Build / startup succeeds?"}
+    B -->|"No"| C["Fix classpath, JDK, Jakarta, container, bean wiring"]
+    B -->|"Yes"| D{"Flow enters first screen?"}
+    D -->|"No"| E["Check FlowRegistry, MVC mapping, view resolver"]
+    D -->|"Yes"| F{"Events/binding/validation work?"}
+    F -->|"No"| G["Check model, converters, validators, transitions"]
+    F -->|"Yes"| H["Test session, back, subflow, timeout, service errors"]
+    H --> I["Eligible for further testing and deployment"]
 ~~~
 
-Không nên “khắc phục” lỗi dependency bằng cách trộn Spring Framework 5 và 6/7 trong cùng runtime hoặc ép SWF version khác nền tảng. Điều đó dễ chuyển lỗi compile thành `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi handler khi chạy.
+Do not "fix" dependency errors by mixing Spring Framework 5 and 6/7 in the same runtime or forcing an SWF version from another platform line. That easily turns compile errors into `NoSuchMethodError`, `ClassNotFoundException`, or runtime handler failures.
 
-## 10. Kịch bản kiểm thử sau khi chọn phiên bản
+## 10. Test Scenarios After Choosing a Version
 
-Một ứng dụng đặt lịch có flow **`details → review → confirm`**, có nhánh `back`/`cancel` và một subflow xác minh thông tin, cần được thử ít nhất ở những trường hợp sau:
+A booking application with flow **`details → review → confirm`**, `back`/`cancel` branches, and an information-verification subflow should be tested in at least these cases:
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Mở flow từ URL hợp lệ | Vào đúng state đầu, render đúng view |
-| Gửi form hợp lệ với event `next` | Bind dữ liệu và chuyển đúng transition |
-| Gửi form thiếu trường bắt buộc | Giữ đúng state và hiển thị lỗi; không lưu nghiệp vụ |
-| Event `back` từ review | Trở về state đã định nghĩa, không mất bản nháp ngoài ý muốn |
-| Gọi subflow và trả kết quả | Input/output giữa flow chính và subflow hợp lệ |
-| Kết thúc bằng `confirm` | Gọi service đúng một lần với dữ liệu đã xác thực |
-| Bấm xác nhận hai lần | Service/database chống xử lý trùng nếu nghiệp vụ yêu cầu |
-| Refresh/back khi flow kết thúc | Xử lý execution hết hạn một cách kiểm soát |
-| HTTP session hết hạn giữa chừng | Có thông báo và đường bắt đầu lại rõ ràng |
-| Hai tab hoặc hai người dùng | Không trộn dữ liệu, không rò trạng thái singleton |
-| Không đủ quyền trên một bước | Server từ chối thao tác, kể cả khi event được gửi thủ công |
-| Chạy trên môi trường triển khai thật | Servlet container/session store/proxy hoạt động đúng |
+| Open flow from valid URL | Enters the right initial state, renders the right view |
+| Submit valid form with event `next` | Binds data and follows the right transition |
+| Submit form missing a required field | Stays in the current state and displays errors; does not persist business data |
+| Event `back` from review | Returns to the defined state without losing the draft unintentionally |
+| Call subflow and return result | Input/output between parent flow and subflow is valid |
+| Finish with `confirm` | Calls the service once with validated data |
+| Click confirm twice | Service/database prevents duplicate processing if business rules require it |
+| Refresh/back after flow ends | Handles expired execution in a controlled manner |
+| HTTP session expires mid-flow | Shows clear message and a clean path to restart |
+| Two tabs or two users | No data mixing, no singleton state leakage |
+| Insufficient permission at a step | Server rejects the action, even if the event is sent manually |
+| Run in real deployment environment | Servlet container/session store/proxy operate properly |
 
-Đặc biệt, một bản nâng cấp có thể **compile thành công** nhưng đổi cách bind hoặc convert form, làm dữ liệu ở bước review bị sai. Vì vậy cần kiểm tra theo góc nhìn **state và event của người dùng**, ngoài kiểm tra cấu hình dependency.
+In particular, an upgrade may **compile cleanly** yet alter form binding or conversion behavior, resulting in wrong data at the review step. Therefore, test from the **user state and event** perspective in addition to checking dependency configuration.
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-**“Java 17 nghĩa là phải dùng Web Flow 3.0.”** Sai. Java chỉ là một trục quyết định. Spring Framework 7.0 + Servlet 6.1 sẽ định hướng tới SWF 4.0; Spring 5 cũ trên Java 17 có thể vẫn đang chạy SWF 2.5.
+**"Java 17 means I must use Web Flow 3.0."** False. Java is only one decision axis. Spring Framework 7.0 + Servlet 6.1 points to SWF 4.0; an older Spring 5 app on Java 17 may still be running SWF 2.5.
 
-**“Đã nâng Spring Boot thì Web Flow tự nâng theo.”** Không được giả định. Spring Boot là công cụ cấu hình và quản lý một tập dependency; phải kiểm tra version của artifact `org.springframework.webflow:spring-webflow` và runtime classpath.
+**"Upgrading Spring Boot automatically upgrades Web Flow."** Never assume this. Spring Boot configures and manages a specific set of dependencies; verify the version of `org.springframework.webflow:spring-webflow` and the runtime classpath.
 
-**“Spring MVC 7 có thể chạy với Servlet 5 vì vẫn dùng Jakarta.”** Không phù hợp baseline Web Flow 4.0: tài liệu nêu **Servlet 6.1**. Namespace Jakarta giống nhau không đồng nghĩa mức Servlet API và container tương thích.
+**"Spring MVC 7 can run on Servlet 5 because both use Jakarta."** Does not meet Web Flow 4.0's baseline: the documentation specifies **Servlet 6.1**. Sharing the Jakarta namespace does not mean the Servlet API level and container are compatible.
 
-**“Cứ dùng bản Web Flow mới nhất cho ứng dụng Spring 6.”** Không đúng cách chọn. Đặt nhánh Web Flow cạnh thế hệ Spring/Servlet phù hợp; nếu muốn SWF 4, cần nâng toàn bộ nền lên Spring 7/Servlet 6.1 và kiểm thử.
+**"Always use the newest Web Flow release for a Spring 6 app."** Wrong selection strategy. Pair the Web Flow branch with the matching Spring/Servlet generation; if you want SWF 4, upgrade the entire stack to Spring 7/Servlet 6.1 and test it.
 
-**“Chỉ đổi namespace import là migration xong.”** Không. Còn JAR transitive, Jakarta Validation, JSF, Spring Security, template engine, session và hành vi form binding.
+**"Just changing import namespaces finishes migration."** No. You still have transitive JARs, Jakarta Validation, JSF, Spring Security, template engines, sessions, and form binding behavior.
 
-**“Flow XML không đổi nghĩa là không cần test.”** Không. Một flow XML hợp lệ vẫn có thể thay hành vi vì view, converter, validator, security hoặc session repository khác.
+**"Unchanged Flow XML means no testing needed."** No. Valid Flow XML can still change behavior because views, converters, validators, security, or the session repository changed.
 
-## 12. Bài tập áp dụng và đáp án
+## 12. Applied Exercises and Answers
 
-### Bài tập A — chọn dòng theo bốn hệ thống
+### Exercise A — Pick the Line for Four Systems
 
-Cho bốn dự án và hãy chọn ứng viên SWF, kèm điểm cần kiểm tra:
+Given four projects, choose the SWF candidate along with what to check:
 
-| Dự án | Thông tin đang có | Ứng viên / hướng xử lý |
+| Project | Current information | Candidate / action |
 | --- | --- | --- |
-| A | Java 8, Spring Framework 5.3, Servlet `javax` | SWF 2.5.x legacy; xem bản vá và lập kế hoạch migrate |
-| B | Java 17, Spring Boot 3.x, Spring Framework 6.x | SWF 3.0.x đã vá; kiểm tra Jakarta và Spring MVC |
-| C | Java 21, Spring Boot 4.x, Spring Framework 7.x, Servlet 6.1 | SWF 4.0.x đã vá; kiểm tra MVC starter, view, security |
-| D | Java 17, Spring Framework 7.x, container chỉ Servlet 5 | **Chưa đủ điều kiện** cho SWF 4; nâng container Servlet 6.1 trước |
+| A | Java 8, Spring Framework 5.3, Servlet `javax` | Legacy SWF 2.5.x; review patches and plan migration |
+| B | Java 17, Spring Boot 3.x, Spring Framework 6.x | Patched SWF 3.0.x; verify Jakarta and Spring MVC |
+| C | Java 21, Spring Boot 4.x, Spring Framework 7.x, Servlet 6.1 | Patched SWF 4.0.x; verify MVC starter, views, security |
+| D | Java 17, Spring Framework 7.x, container only Servlet 5 | **Not yet eligible** for SWF 4; upgrade container to Servlet 6.1 first |
 
-### Bài tập B — đọc dependency
+### Exercise B — Reading Dependencies
 
-Giả sử dự án báo:
+Suppose a project reports:
 
 ~~~text
 JDK runtime: 17
@@ -408,35 +408,35 @@ spring-webflow: 2.5.1.RELEASE
 servlet-api: jakarta.servlet
 ~~~
 
-Câu hỏi: tại sao không thể xem đây là tổ hợp tương thích?
+Question: why cannot this be considered a compatible combination?
 
-**Đáp án:** SWF 2.5 thuộc thế hệ Spring 5/`javax`, còn runtime đã lên Spring 6/Jakarta. Cần xác minh và loại dependency legacy, sử dụng SWF 3.0.x có bản vá phù hợp, sau đó test flow. Chỉ đổi import của controller không giải quyết JAR SWF cũ.
+**Answer:** SWF 2.5 belongs to the Spring 5/`javax` generation, whereas the runtime is already on Spring 6/Jakarta. You must identify and remove legacy dependencies, use an appropriately patched SWF 3.0.x release, and then test the flows. Changing imports in controllers alone does not resolve the old SWF JAR.
 
-### Bài tập C — thiết kế kế hoạch nâng cấp
+### Exercise C — Design an Upgrade Plan
 
-Với flow đăng ký tài khoản có các bước `profile`, `terms`, `review`, `finish`, hãy lập bảng các kiểm thử cho chuyển Spring 6/SWF 3 sang Spring 7/SWF 4: loại event, state đích, dữ liệu cần giữ trong `flowScope`, lỗi validation, kết quả khi session timeout và hành vi khi submit hai lần. Gắn mỗi trường hợp với một cơ chế kiểm soát tại flow, MVC, service hoặc database.
+For an account registration flow with steps `profile`, `terms`, `review`, `finish`, create a test matrix for migrating from Spring 6/SWF 3 to Spring 7/SWF 4: event types, target states, data kept in `flowScope`, validation errors, outcome on session timeout, and behavior on double submission. Pair each case with a control mechanism in the flow, MVC, service, or database.
 
-## 13. Checklist trước khi chốt phiên bản
+## 13. Pre-Lock Checklist for Version Selection
 
-- [ ] Java runtime/build đáp ứng baseline dòng đã chọn.
-- [ ] Spring Framework và Spring MVC cùng một thế hệ, được quản lý nhất quán.
-- [ ] SWF cùng thế hệ nền và ở bản vá an toàn phù hợp.
-- [ ] Servlet container đáp ứng API yêu cầu, đặc biệt Servlet 6.1 với SWF 4.x.
-- [ ] Namespace `javax`/`jakarta` và các thư viện validation/JSF nhất quán.
-- [ ] Dependency tree không còn thư viện transitive xung đột.
-- [ ] `FlowRegistry`, `FlowExecutor`, MVC adapter và view resolver khởi động được.
-- [ ] Test state/event/transition, form binding, validation, subflow và scope đều đạt.
-- [ ] Test timeout, back/refresh, nhiều tab, CSRF, quyền truy cập và submit trùng đều đạt.
-- [ ] Đã đối chiếu release notes, security advisories và hỗ trợ của các thư viện tích hợp.
+- [ ] Java runtime/build meets the chosen line's baseline.
+- [ ] Spring Framework and Spring MVC are from the same generation and managed consistently.
+- [ ] SWF matches the platform generation and is on a secure patched release.
+- [ ] Servlet container meets the required API level, especially Servlet 6.1 for SWF 4.x.
+- [ ] `javax`/`jakarta` namespaces and validation/JSF libraries are consistent.
+- [ ] Dependency tree has no conflicting transitive libraries.
+- [ ] `FlowRegistry`, `FlowExecutor`, MVC adapter, and view resolver initialize cleanly.
+- [ ] Tests for state/event/transition, form binding, validation, subflows, and scopes all pass.
+- [ ] Tests for timeout, back/refresh, multiple tabs, CSRF, access control, and duplicate submission all pass.
+- [ ] Release notes, security advisories, and integration library support have been cross-checked.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. [Spring Web Flow 2.5.1 — Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — yêu cầu Java 8/Spring 5, đặc điểm legacy.
-2. [Spring Web Flow 3.0.2 — Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — baseline Java 17/Spring 6, tích hợp MVC và JSF 4.0.
-3. [Spring Web Flow 4.0.2 — Reference Guide](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/) — baseline Java 17/Spring 7/Servlet 6.1, JSF 4.1.
-4. [Spring Web Flow — Releases](https://github.com/spring-projects/spring-webflow/releases) — các bản phát hành mới và thay đổi dependency.
-5. [Spring Boot 4.0 — Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) — Jakarta EE 11/Servlet 6.1, starter và migration.
-6. [Spring Web Flow 3.0 released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) — chuyển đổi Spring Framework 6/Jakarta.
-7. [Spring Web Flow 3.0.2 / 4.0.1 security release](https://spring.io/blog/2026/06/10/spring-webflow-4-0-1-and-3-0-2-available-now/) và [CVE-2026-40985 advisory](https://spring.io/security/cve-2026-40985/).
+1. [Spring Web Flow 2.5.1 — Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — Java 8/Spring 5 requirements, legacy characteristics.
+2. [Spring Web Flow 3.0.2 — Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — Java 17/Spring 6 baseline, MVC and JSF 4.0 integration.
+3. [Spring Web Flow 4.0.2 — Reference Guide](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/) — Java 17/Spring 7/Servlet 6.1 baseline, JSF 4.1.
+4. [Spring Web Flow — Releases](https://github.com/spring-projects/spring-webflow/releases) — recent releases and dependency changes.
+5. [Spring Boot 4.0 — Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) — Jakarta EE 11/Servlet 6.1, starters, and migration.
+6. [Spring Web Flow 3.0 released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) — transition to Spring Framework 6/Jakarta.
+7. [Spring Web Flow 3.0.2 / 4.0.1 security release](https://spring.io/blog/2026/06/10/spring-webflow-4-0-1-and-3-0-2-available-now/) and [CVE-2026-40985 advisory](https://spring.io/security/cve-2026-40985/).
 
-**Kết luận kỹ thuật:** Muốn chọn đúng dòng Spring Web Flow, hãy bắt đầu từ **Spring Framework + Servlet container**, xác nhận **JDK và namespace Jakarta/Java EE**, rồi chọn **bản SWF đã vá tương ứng**. Sau khi dependency chạy được, phải kiểm thử hành vi người dùng qua từng state, event, transition, subflow và session; đó mới là bằng chứng ứng dụng nhiều bước thực sự tương thích.
+**Technical conclusion:** To choose the right Spring Web Flow line, start from **Spring Framework + Servlet container**, verify the **JDK and Jakarta/Java EE namespace**, and then pick the **matching patched SWF release**. Once dependencies run cleanly, you must test user behavior across every state, event, transition, subflow, and session; only then do you have proof that your multi-step application is truly compatible.

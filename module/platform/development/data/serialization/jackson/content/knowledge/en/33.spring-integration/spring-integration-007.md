@@ -1,20 +1,20 @@
-# Kiểm soát định dạng ngày giờ, tên trường và chính sách null
+# Controlling Date/Time Formats, Field Names, and Null Policies
 
-Khi Jackson được tích hợp vào Spring, JSON request và response trở thành một phần của API contract. Contract đó không chỉ quy định tên class Java hay kiểu field. Nó còn quy định ngày giờ được biểu diễn thế nào, property Java tương ứng với tên JSON nào, và ứng dụng hiểu ra sao khi một field bị thiếu hoặc có giá trị null.
+When Jackson is integrated into Spring, JSON requests and responses become part of the API contract. That contract specifies more than Java class names and field types. It also specifies how dates and times are represented, which Java properties correspond to which JSON names, and how the application interprets missing or null fields.
 
-Nếu các quy tắc này không được thiết kế rõ, hai service có thể đọc cùng một JSON thành những giá trị khác nhau. Ví dụ, một timestamp có offset +07:00 có thể bị chuẩn hóa sang UTC; tên field được đổi theo naming strategy có thể làm client cũ không gửi đúng key; hoặc null bị bỏ qua khiến thao tác cập nhật không xóa được giá trị như mong muốn.
+If these rules are not designed explicitly, two services can read the exact same JSON into different values. For example, a timestamp with a `+07:00` offset might get normalized to UTC; a field renamed by a naming strategy might prevent older clients from sending the right key; or ignored nulls might prevent an update operation from clearing a value as intended.
 
-Trong Spring, cần phối hợp ba lớp:
+In Spring, three layers must work together:
 
-- **Jackson mapping** chuyển đổi giữa JSON và Java, gồm date/time, property name và null handling.
-- **Spring MVC/WebFlux binding** đưa request body, query parameter và path variable vào đúng cơ chế chuyển đổi.
-- **Validation và nghiệp vụ** xác nhận dữ liệu đã ánh xạ có hợp lệ và được phép dùng hay không.
+- **Jackson mapping** converts between JSON and Java, including date/time, property names, and null handling.
+- **Spring MVC/WebFlux binding** routes request bodies, query parameters, and path variables into the right conversion path.
+- **Validation and business logic** verify that mapped data is valid and permitted for use.
 
-Bài học này tập trung vào cách định nghĩa các quy tắc đó một cách nhất quán, kiểm thử chúng và tránh thay đổi wire contract ngoài ý muốn.
+This lesson focuses on defining those rules consistently, testing them, and avoiding unintended wire contract changes.
 
-## 1. Ba phần của JSON contract
+## 1. Three Parts of a JSON Contract
 
-Giả sử API nhận một hồ sơ:
+Suppose an API accepts a profile:
 
 ~~~json
 {
@@ -25,7 +25,7 @@ Giả sử API nhận một hồ sơ:
 }
 ~~~
 
-DTO Java có thể biểu diễn:
+A Java DTO can represent it as:
 
 ~~~java
 public class ProfileRequest {
@@ -34,36 +34,36 @@ public class ProfileRequest {
     private Instant registeredAt;
     private String middleName;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Có ba quyết định riêng:
+Three separate decisions exist here:
 
-1. **Định dạng ngày giờ**: birth_date chỉ là ngày lịch; registered_at là một thời điểm tuyệt đối.
-2. **Tên trường**: displayName ánh xạ thành display_name.
-3. **Chính sách null**: middle_name được gửi null có ý nghĩa gì? Có được phép bỏ qua, xóa giá trị hiện tại hay từ chối?
+1. **Date/time format**: `birth_date` is strictly a calendar date; `registered_at` is an absolute instant in time.
+2. **Field names**: `displayName` maps to `display_name`.
+3. **Null policy**: What does sending `middle_name` as `null` mean? Is it ignored, used to clear the current value, or rejected?
 
-Nếu các quyết định này được để mặc định ở nhiều nơi, contract có thể khác nhau giữa request DTO, response DTO, batch job và message consumer. Nên định nghĩa chúng có chủ đích và có test.
+If these decisions are left to defaults scattered across multiple places, contracts can diverge across request DTOs, response DTOs, batch jobs, and message consumers. Define them intentionally and back them with tests.
 
-## 2. Chọn đúng kiểu Java cho ngày giờ
+## 2. Choosing the Right Java Type for Date/Time
 
-Trước khi cấu hình format, cần chọn kiểu biểu diễn đúng ý nghĩa dữ liệu. Các kiểu date/time không thể thay thế cho nhau.
+Before configuring formatting, pick the Java type matching the data's meaning. Date/time types are not interchangeable.
 
-| Kiểu Java | Ý nghĩa | Ví dụ wire value thường dùng |
+| Java Type | Meaning | Common Wire Value Example |
 |---|---|---|
-| LocalDate | Ngày lịch, không có giờ và múi giờ | 2026-11-12 |
-| LocalTime | Giờ trong ngày, không có ngày/múi giờ | 09:30:00 |
-| LocalDateTime | Ngày và giờ địa phương, không có offset/múi giờ | 2026-11-12T09:30:00 |
-| OffsetDateTime | Ngày giờ kèm UTC offset | 2026-11-12T09:30:00+07:00 |
-| ZonedDateTime | Ngày giờ gắn với ZoneId và quy tắc múi giờ | 2026-11-12T09:30:00+07:00[Asia/Ho_Chi_Minh] |
-| Instant | Một thời điểm trên timeline UTC | 2026-11-12T02:30:00Z |
-| Duration | Khoảng thời gian theo giây/nanosecond | PT15M |
-| Period | Khoảng thời gian theo năm/tháng/ngày | P1Y2M |
+| `LocalDate` | Calendar date without time or timezone | `2026-11-12` |
+| `LocalTime` | Time of day without date/timezone | `09:30:00` |
+| `LocalDateTime` | Local date and time without offset/timezone | `2026-11-12T09:30:00` |
+| `OffsetDateTime` | Date and time with UTC offset | `2026-11-12T09:30:00+07:00` |
+| `ZonedDateTime` | Date and time tied to a `ZoneId` and timezone rules | `2026-11-12T09:30:00+07:00[Asia/Ho_Chi_Minh]` |
+| `Instant` | A point on the UTC timeline | `2026-11-12T02:30:00Z` |
+| `Duration` | Time span in seconds/nanoseconds | `PT15M` |
+| `Period` | Time span in years/months/days | `P1Y2M` |
 
-### 2.1. Dùng LocalDate cho ngày sinh, ngày hóa đơn và ngày lịch
+### 2.1. Use LocalDate for birth dates, invoice dates, and calendar dates
 
-Ngày sinh hoặc ngày hóa đơn thường không đại diện cho một thời điểm cụ thể. Dùng LocalDate:
+A birth date or invoice date does not represent a specific instant in time. Use `LocalDate`:
 
 ~~~java
 private LocalDate birthDate;
@@ -77,17 +77,17 @@ JSON:
 }
 ~~~
 
-Không nên dùng Date hoặc Instant cho ngày sinh nếu ứng dụng không có giờ và timezone. Một ngày lịch có thể bị lệch sang ngày trước/sau khi bị diễn giải như một timestamp rồi đổi múi giờ.
+Never use `Date` or `Instant` for a birth date when there is no time or timezone. A calendar date can shift to the previous or next day if interpreted as a timestamp and converted across timezones.
 
-### 2.2. Dùng Instant cho thời điểm tuyệt đối
+### 2.2. Use Instant for absolute instants
 
-Nếu cần lưu thời điểm một giao dịch được tạo, Instant là lựa chọn rõ ràng:
+When recording when a transaction occurred, `Instant` is an explicit choice:
 
 ~~~java
 private Instant createdAt;
 ~~~
 
-Wire format ISO-8601 thường dùng UTC với hậu tố Z:
+The ISO-8601 wire format typically uses UTC with a `Z` suffix:
 
 ~~~json
 {
@@ -95,11 +95,11 @@ Wire format ISO-8601 thường dùng UTC với hậu tố Z:
 }
 ~~~
 
-Instant không lưu timezone ban đầu của người gửi. Nó biểu diễn một điểm trên timeline. Nếu cần biết người dùng nhập giờ theo múi giờ nào, lưu thêm ZoneId hoặc offset theo contract.
+`Instant` does not preserve the sender's original timezone. It represents a point on the timeline. If you need to know which timezone the user entered the time in, store a `ZoneId` or offset separately per contract.
 
-### 2.3. Dùng OffsetDateTime khi offset của client có ý nghĩa
+### 2.3. Use OffsetDateTime when the client's offset matters
 
-OffsetDateTime giữ offset như +07:00 hoặc -05:00:
+`OffsetDateTime` preserves offsets such as `+07:00` or `-05:00`:
 
 ~~~java
 private OffsetDateTime scheduledAt;
@@ -113,11 +113,11 @@ JSON:
 }
 ~~~
 
-Hai giá trị 09:30+07:00 và 02:30Z biểu diễn cùng một thời điểm, nhưng offset được trình bày khác nhau. Nếu ứng dụng cần giữ offset mà client gửi, hãy kiểm tra cấu hình điều chỉnh timezone khi deserialize.
+Both `09:30+07:00` and `02:30Z` represent the same instant, yet their offsets are presented differently. If the application needs to preserve the offset sent by the client, verify timezone adjustment settings during deserialization.
 
-### 2.4. LocalDateTime không xác định được một thời điểm tuyệt đối
+### 2.4. LocalDateTime does not identify an absolute instant
 
-LocalDateTime chỉ chứa ngày và giờ địa phương. Nó không có offset hoặc timezone.
+`LocalDateTime` contains only local date and time. It has neither an offset nor a timezone.
 
 ~~~json
 {
@@ -125,26 +125,26 @@ LocalDateTime chỉ chứa ngày và giờ địa phương. Nó không có offse
 }
 ~~~
 
-Không thể suy ra chắc chắn thời điểm UTC từ giá trị này nếu không biết timezone. Nếu hệ thống dùng LocalDateTime cho lịch hẹn, contract cần nói rõ timezone được lấy từ đâu: cấu hình tenant, địa điểm, profile người dùng hay một field riêng.
+You cannot derive an unambiguous UTC instant from this value without knowing the timezone. If a system uses `LocalDateTime` for appointments, the contract must specify where the timezone comes from: tenant config, location, user profile, or a separate field.
 
-Không nên âm thầm coi LocalDateTime là UTC hoặc timezone của server. Kết quả có thể thay đổi khi ứng dụng chạy ở môi trường khác.
+Never silently assume `LocalDateTime` is UTC or the server's local timezone. Behavior can change when the application runs in a different environment.
 
-### 2.5. Offset không giống ZoneId
+### 2.5. An offset is not the same as a ZoneId
 
-OffsetDateTime giữ độ lệch UTC tại thời điểm đó. ZoneId như Europe/Paris hoặc Asia/Ho_Chi_Minh còn chứa quy tắc timezone theo lịch sử và tương lai, bao gồm daylight saving time ở những vùng có áp dụng.
+`OffsetDateTime` stores the UTC offset at that instant. A `ZoneId` such as `Europe/Paris` or `Asia/Ho_Chi_Minh` also captures historical and future timezone rules, including daylight saving time where applicable.
 
-Nếu nghiệp vụ cần giữ vùng thời gian để tính lịch trong tương lai, chỉ lưu offset có thể chưa đủ. Có thể lưu:
-- LocalDateTime của lịch địa phương.
-- ZoneId của địa điểm.
-- Hoặc ZonedDateTime theo một wire format được công bố rõ.
+If business logic needs the region's timezone to compute future schedules, storing an offset alone may be insufficient. You can store:
+- `LocalDateTime` for the local wall-clock schedule.
+- `ZoneId` for the location.
+- Or `ZonedDateTime` under a clearly published wire format.
 
-Hãy chọn kiểu theo ý nghĩa nghiệp vụ, không chỉ theo chuỗi JSON đang có.
+Choose the type by business meaning, not merely by whatever JSON string happens to be present.
 
-## 3. Đăng ký hỗ trợ java.time trong Jackson
+## 3. Registering java.time Support in Jackson
 
-Các kiểu thuộc java.time được hỗ trợ qua module Jackson Java Time, thường là dependency jackson-datatype-jsr310.
+Types in `java.time` are supported via Jackson's Java Time module, usually the `jackson-datatype-jsr310` dependency.
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -153,9 +153,9 @@ Với Maven:
 </dependency>
 ~~~
 
-Nếu dự án dùng Jackson BOM hoặc dependency management của Spring Boot, để hệ thống quản lý version tương thích thay vì khai báo một version độc lập.
+If the project uses the Jackson BOM or Spring Boot dependency management, let it select the compatible version instead of declaring a standalone version.
 
-Với ObjectMapper thuần, có thể đăng ký JavaTimeModule:
+With a standalone `ObjectMapper`, register `JavaTimeModule`:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -163,22 +163,22 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Hoặc dùng cơ chế khám phá module:
+Or use module discovery:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .findAndRegisterModules();
 ~~~
 
-Trong Spring Boot, Jackson auto-configuration thường tự đăng ký module có trên classpath vào mapper do Boot tạo. Không nên đăng ký module trùng lặp một cách tùy tiện; hãy kiểm tra cấu hình thực tế của ứng dụng.
+In Spring Boot, Jackson auto-configuration usually registers classpath modules automatically on the Boot-created mapper. Avoid registering modules redundantly without reason; inspect the application's actual configuration.
 
-Nếu gặp lỗi kiểu Java 8 date/time không được hỗ trợ, hãy xác nhận dependency Java Time có mặt và mapper đang dùng thật sự là mapper đã được cấu hình module. Một custom ObjectMapper tự tạo có thể không kế thừa các cấu hình/module mà Spring Boot đã tự động thiết lập.
+If you encounter an error stating a Java 8 date/time type is not supported, confirm the Java Time dependency is present and the mapper in use is actually the configured one. A custom self-created `ObjectMapper` may not inherit configurations/modules set up automatically by Spring Boot.
 
-## 4. Dùng ISO-8601 làm wire format mặc định
+## 4. Using ISO-8601 as the Default Wire Format
 
-ISO-8601 là lựa chọn phù hợp cho phần lớn API vì dễ đọc, có quy ước offset và được nhiều nền tảng hỗ trợ.
+ISO-8601 is a solid default for most APIs because it is readable, defines offset conventions, and is broadly supported across platforms.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -190,7 +190,7 @@ Ví dụ:
 }
 ~~~
 
-Đối với Java Time, Jackson thường serialize thành chuỗi ISO khi tắt chế độ timestamp. Có thể cấu hình:
+For Java Time, Jackson normally serializes to ISO strings when timestamp mode is disabled. You can configure:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -200,16 +200,16 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Hai feature có vai trò khác nhau:
+The two features serve different roles:
 
-- WRITE_DATES_AS_TIMESTAMPS kiểm soát cách serialize date/time thành số hoặc dạng timestamp thay vì chuỗi.
-- ADJUST_DATES_TO_CONTEXT_TIME_ZONE ảnh hưởng cách một số kiểu date/time có offset/zone được điều chỉnh theo timezone của context khi deserialize.
+- `WRITE_DATES_AS_TIMESTAMPS` controls whether date/time values serialize as numeric/array timestamps instead of strings.
+- `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` affects whether certain offset/zoned date/time types are adjusted to the context timezone during deserialization.
 
-Nếu API cần giữ offset được gửi trong OffsetDateTime, hãy kiểm tra và cấu hình adjustment phù hợp. Không nên mặc định mọi kiểu date/time đều cần giữ nguyên cùng một loại timezone; Instant vốn biểu diễn thời điểm UTC.
+If an API needs to preserve the offset sent in `OffsetDateTime`, inspect and configure adjustment accordingly. Do not assume all date/time types need the same timezone preservation; `Instant` inherently represents a UTC point in time.
 
-## 5. Cấu hình ngày giờ trong Spring Boot
+## 5. Configuring Date/Time in Spring Boot
 
-Với Spring Boot, có thể cấu hình nhiều quy tắc Jackson qua application.yml:
+With Spring Boot, many Jackson rules can be configured in `application.yml`:
 
 ~~~yaml
 spring:
@@ -224,25 +224,25 @@ spring:
       fail-on-null-for-primitives: true
 ~~~
 
-Ý nghĩa:
-- time-zone đặt timezone mặc định cho các kiểu date/time phụ thuộc timezone.
-- property-naming-strategy áp dụng quy tắc tên property toàn cục.
-- default-property-inclusion kiểm soát việc serialize property null.
-- write-dates-as-timestamps tắt biểu diễn timestamp dạng số khi serializer hỗ trợ feature này.
-- adjust-dates-to-context-time-zone giúp tránh tự điều chỉnh một số giá trị có offset theo context timezone.
-- fail-on-null-for-primitives yêu cầu từ chối explicit JSON null khi target là primitive.
+Meaning:
+- `time-zone`: sets the default timezone for timezone-dependent date/time types.
+- `property-naming-strategy`: applies a global property naming convention.
+- `default-property-inclusion`: controls whether null properties are serialized.
+- `write-dates-as-timestamps`: disables numeric timestamp representation for serializers honoring this feature.
+- `adjust-dates-to-context-time-zone`: avoids automatically shifting certain offset values to the context timezone.
+- `fail-on-null-for-primitives`: rejects explicit JSON `null` when the target is a primitive.
 
-Cấu hình Spring Boot có thể thay đổi theo phiên bản và dòng Jackson đang dùng. Hãy xác nhận property được hỗ trợ trong phiên bản dự án; đặc biệt không giả định spring.jackson.date-format sẽ áp dụng cùng một cách cho cả java.util.Date và mọi kiểu java.time.
+Spring Boot properties can change across versions and Jackson release lines. Confirm supported properties in your project version; in particular, do not assume `spring.jackson.date-format` applies identically to both `java.util.Date` and every `java.time` type.
 
-### 5.1. date-format không phải quy tắc chung cho mọi kiểu thời gian
+### 5.1. date-format is not a universal rule for all temporal types
 
-Thuộc tính spring.jackson.date-format chủ yếu cấu hình DateFormat cho các kiểu date legacy như java.util.Date. Java Time module dùng serializer/deserializer riêng và có thể cần @JsonFormat hoặc cấu hình module tương ứng.
+`spring.jackson.date-format` primarily configures `DateFormat` for legacy date types such as `java.util.Date`. The Java Time module uses its own serializers/deserializers and may require `@JsonFormat` or module-level configuration.
 
-Vì vậy, nếu API có cả Date, LocalDate, Instant và OffsetDateTime, đừng chỉ đặt date-format rồi kỳ vọng mọi field có cùng representation. Hãy kiểm thử từng kiểu.
+Therefore, if an API uses `Date`, `LocalDate`, `Instant`, and `OffsetDateTime`, never set `date-format` alone and expect every field to share the same representation. Test each type.
 
-### 5.2. Tùy chỉnh Jackson bằng builder customizer
+### 5.2. Customizing Jackson with a builder customizer
 
-Nếu cần cấu hình Java thay cho YAML, với Spring Boot sử dụng Jackson 2 có thể dùng Jackson2ObjectMapperBuilderCustomizer:
+When Java configuration is needed instead of YAML, Spring Boot with Jackson 2 supports `Jackson2ObjectMapperBuilderCustomizer`:
 
 ~~~java
 @Configuration
@@ -261,13 +261,13 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Customizer được áp dụng vào builder mà Spring Boot dùng để tạo mapper auto-configured. Đây thường là cách phù hợp khi muốn bổ sung quy tắc mà vẫn giữ các module và cấu hình Boot đã thiết lập.
+The customizer applies to the builder Spring Boot uses to create the auto-configured mapper. This is usually the right approach when adding rules while preserving Boot's modules and defaults.
 
-Nếu ứng dụng dùng Spring Boot/Jackson 3 hoặc một cấu hình MVC/WebFlux tùy chỉnh, tên lớp và extension point có thể khác. Hãy theo API của phiên bản thực tế thay vì copy cấu hình Jackson 2 vào một dự án Jackson 3.
+If the application uses Spring Boot / Jackson 3 or a custom MVC/WebFlux setup, class names and extension points may differ. Follow your actual version's APIs instead of copying Jackson 2 config into a Jackson 3 project.
 
-## 6. Dùng @JsonFormat cho format của từng property
+## 6. Using @JsonFormat for Per-Property Formats
 
-Khi một field cần format riêng, có thể dùng @JsonFormat:
+When a specific field needs a custom format, use `@JsonFormat`:
 
 ~~~java
 public class ReportRequest {
@@ -281,7 +281,7 @@ public class ReportRequest {
     )
     private OffsetDateTime submittedAt;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
@@ -294,48 +294,48 @@ JSON:
 }
 ~~~
 
-Pattern dùng các ký hiệu của DateTimeFormatter:
-- yyyy: năm.
-- MM: tháng.
-- dd: ngày.
-- HH: giờ 00–23.
-- mm: phút.
-- ss: giây.
-- XXX: offset dạng Z hoặc ±HH:MM.
+Patterns follow `DateTimeFormatter` symbols:
+- `yyyy`: year.
+- `MM`: month.
+- `dd`: day.
+- `HH`: hour 00–23.
+- `mm`: minute.
+- `ss`: second.
+- `XXX`: offset such as `Z` or `±HH:MM`.
 
-Phân biệt MM là tháng với mm là phút. Nhầm hai ký hiệu này là lỗi format phổ biến.
+Distinguish `MM` (month) from `mm` (minute). Mixing these two symbols up is a common formatting bug.
 
-Với format chuẩn ISO, thường không cần khai báo pattern nếu serializer mặc định đã đáp ứng contract. Chỉ dùng pattern riêng khi API hoặc hệ thống đối tác yêu cầu một representation cụ thể.
+For standard ISO formats, declaring a pattern is usually unnecessary if default serializers already match the contract. Use explicit patterns only when the API or a partner system requires a specific representation.
 
-### 6.1. Không dùng một pattern cho mọi kiểu
+### 6.1. Do not use one pattern for every type
 
-LocalDate không có giờ hoặc offset. Instant là thời điểm UTC. OffsetDateTime có offset. Một pattern có timezone/offset không có ý nghĩa giống nhau với tất cả các kiểu.
+`LocalDate` has no time or offset. `Instant` is a UTC instant. `OffsetDateTime` carries an offset. A pattern containing timezone/offset tokens does not mean the same thing for every type.
 
-Hãy chọn pattern theo kiểu Java:
-- LocalDate: yyyy-MM-dd.
-- LocalTime: HH:mm:ss hoặc format có fractional seconds theo yêu cầu.
-- LocalDateTime: yyyy-MM-dd'T'HH:mm:ss.
-- OffsetDateTime: format có offset như yyyy-MM-dd'T'HH:mm:ssXXX.
+Pick patterns per Java type:
+- `LocalDate`: `yyyy-MM-dd`.
+- `LocalTime`: `HH:mm:ss` or with fractional seconds if needed.
+- `LocalDateTime`: `yyyy-MM-dd'T'HH:mm:ss`.
+- `OffsetDateTime`: offset-aware format such as `yyyy-MM-dd'T'HH:mm:ssXXX`.
 
-Nếu cần hỗ trợ nanosecond, hãy quy định số chữ số fractional second và test round trip. Không nên cắt phần thập phân chỉ vì UI không hiển thị nó nếu backend cần độ chính xác đó.
+If nanosecond precision must be preserved, specify fractional second digits and test round-trip behavior. Avoid truncating sub-second digits merely because the UI omits them if the backend needs that precision.
 
-### 6.2. @JsonFormat và timezone
+### 6.2. @JsonFormat and timezones
 
-Với Date legacy, timezone trong @JsonFormat thường có tác động trực tiếp đến việc format/parse. Với Java Time, hành vi phụ thuộc kiểu và serializer/deserializer cụ thể; LocalDate không có timezone để chuyển đổi.
+For legacy `Date`, the timezone in `@JsonFormat` directly affects formatting/parsing. For Java Time, behavior depends on the specific type and serializer/deserializer; `LocalDate` has no timezone to convert.
 
-Đừng gắn timezone UTC vào mọi field chỉ để "đồng nhất". Hãy phân biệt:
-- Thời điểm tuyệt đối: thường serialize UTC.
-- Giờ địa phương: cần ZoneId theo nghiệp vụ.
-- Ngày lịch: không chuyển timezone.
+Do not attach a `UTC` timezone to every field just for "consistency". Distinguish:
+- Absolute instants: typically serialized in UTC.
+- Local times: require business-defined `ZoneId`.
+- Calendar dates: no timezone conversion.
 
-## 7. Spring @DateTimeFormat khác @JsonFormat
+## 7. Spring @DateTimeFormat Differs from @JsonFormat
 
-Đây là khác biệt quan trọng khi tích hợp Spring.
+This is a critical distinction in Spring integration:
 
-- @JsonFormat điều khiển Jackson khi serialize/deserialize JSON body.
-- @DateTimeFormat thường điều khiển Spring ConversionService khi bind query parameter, path variable hoặc form data.
+- `@JsonFormat` controls Jackson when serializing/deserializing JSON bodies.
+- `@DateTimeFormat` typically controls Spring `ConversionService` when binding query parameters, path variables, or form data.
 
-Ví dụ request body:
+Request body example:
 
 ~~~json
 {
@@ -351,7 +351,7 @@ public class SearchRequest {
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate date;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
@@ -374,18 +374,18 @@ public ReportResponse getReport(
 }
 ~~~
 
-Không nên chỉ thêm @DateTimeFormat vào field rồi kỳ vọng Jackson dùng nó cho JSON request body. Hai con đường binding khác nhau.
+Do not place only `@DateTimeFormat` on a DTO field and expect Jackson to honor it for JSON request bodies. The two binding paths are separate.
 
-## 8. Tên trường JSON và tên property Java
+## 8. JSON Field Names and Java Property Names
 
-Tên property Java và tên JSON không cần giống nhau. Ví dụ Java dùng camelCase:
+Java property names and JSON field names do not have to match. For example, Java uses camelCase:
 
 ~~~java
 private String displayName;
 private Instant createdAt;
 ~~~
 
-API có thể dùng snake_case:
+The API may use snake_case:
 
 ~~~json
 {
@@ -394,11 +394,11 @@ API có thể dùng snake_case:
 }
 ~~~
 
-Có ba cách thường dùng để định nghĩa mapping.
+There are three common ways to define the mapping.
 
-### 8.1. Naming strategy toàn cục
+### 8.1. Global naming strategy
 
-Cấu hình SNAKE_CASE:
+Configure `SNAKE_CASE`:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -406,7 +406,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Trong Spring Boot:
+In Spring Boot:
 
 ~~~yaml
 spring:
@@ -414,13 +414,13 @@ spring:
     property-naming-strategy: SNAKE_CASE
 ~~~
 
-Khi đó displayName có thể được ánh xạ thành display_name và createdAt thành created_at.
+`displayName` will map to `display_name` and `createdAt` to `created_at`.
 
-Naming strategy áp dụng theo quy tắc cho property của model được mapper xử lý. Đây là lựa chọn thuận tiện nếu toàn bộ API dùng chung một quy ước.
+A naming strategy applies systematically to model properties handled by the mapper. This is convenient when the entire API shares one convention.
 
-### 8.2. @JsonNaming cho một class
+### 8.2. @JsonNaming for a single class
 
-Nếu chỉ một DTO dùng snake_case:
+If only one DTO uses snake_case:
 
 ~~~java
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -428,15 +428,15 @@ public class ProfileResponse {
     private String displayName;
     private Instant createdAt;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Class khác vẫn có thể dùng camelCase theo mapper mặc định. Cách này hữu ích khi tích hợp với đối tác có naming convention riêng.
+Other classes can still use camelCase under the default mapper. This is useful when integrating with partners that follow a different naming convention.
 
-### 8.3. @JsonProperty cho một field cụ thể
+### 8.3. @JsonProperty for a specific field
 
-Nếu chỉ một số property cần tên đặc biệt:
+If only selected properties need custom names:
 
 ~~~java
 public class PaymentResponse {
@@ -447,17 +447,17 @@ public class PaymentResponse {
     @JsonProperty("amount_cents")
     private Long amountCents;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-@JsonProperty xác định tên property trong JSON. Nó phù hợp khi tên wire format phải cố định dù Java refactor hoặc naming strategy toàn cục thay đổi.
+`@JsonProperty` sets the JSON property name explicitly. It keeps the wire format stable even if Java identifiers are refactored or the global naming strategy changes.
 
-Không nên trộn nhiều naming rule mà không có quy ước. Khi annotation ghi đè naming strategy, hãy test tên thực tế được serialize và deserialize.
+Avoid mixing multiple naming rules without a clear convention. When annotations override a naming strategy, test the exact serialized and deserialized names.
 
-## 9. Hỗ trợ tên field cũ bằng @JsonAlias
+## 9. Supporting Legacy Field Names with @JsonAlias
 
-Khi API đổi tên property, consumer có thể cần chấp nhận tên cũ trong một giai đoạn migration.
+When an API renames a property, consumers may need to accept old names during a migration window.
 
 ~~~java
 public class ProfileRequest {
@@ -466,25 +466,25 @@ public class ProfileRequest {
     @JsonAlias({"displayName", "full_name"})
     private String displayName;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Khi deserialize, Jackson có thể chấp nhận các tên alias đã khai báo. Khi serialize, tên chính thức được xác định bởi JsonProperty là display_name.
+During deserialization, Jackson accepts the declared aliases. During serialization, the canonical name specified by `@JsonProperty` (`display_name`) is used.
 
-Điều này giúp:
-- Đọc được payload của client cũ.
-- Công bố một tên chuẩn mới.
-- Chuyển đổi client theo từng giai đoạn.
-- Tránh phải duy trì nhiều DTO chỉ vì tên field khác nhau.
+This allows you to:
+- Read payloads from older clients.
+- Publish one canonical new name.
+- Migrate clients incrementally.
+- Avoid maintaining duplicate DTOs solely for field renames.
 
-Alias là chính sách đọc đầu vào. Nó không có nghĩa serializer sẽ phát tất cả tên alias. Nên có thời hạn loại bỏ alias sau khi các client đã chuyển sang tên chính thức.
+Aliases are an input-reading policy; they do not cause the serializer to emit all alias names. Set a deprecation deadline to remove aliases once clients migrate to the canonical name.
 
-Nếu payload gửi đồng thời nhiều alias cho cùng một property, hãy xác định hành vi mong muốn và test. Không nên để thứ tự field trong JSON quyết định một cách ngẫu nhiên giá trị cuối cùng mà ứng dụng chấp nhận.
+If a payload simultaneously sends multiple aliases for the same property, decide the expected behavior and test it. Do not let JSON key order arbitrarily determine which value the application accepts.
 
-## 10. Phân biệt tên field với thứ tự field
+## 10. Distinguishing Field Names from Field Order
 
-@JsonPropertyOrder có thể quy định thứ tự property khi serialize:
+`@JsonPropertyOrder` can specify property order during serialization:
 
 ~~~java
 @JsonPropertyOrder({
@@ -497,17 +497,17 @@ public class ProfileResponse {
 }
 ~~~
 
-JSON object về mặt ngữ nghĩa không nên phụ thuộc vào thứ tự key. Tuy vậy, thứ tự có thể hữu ích cho:
-- Snapshot test.
-- Log dễ đọc.
-- Hệ thống cũ có parser không tuân thủ chuẩn tốt.
-- Tài liệu hoặc ví dụ.
+Semantically, JSON objects should not depend on key ordering. However, fixed ordering can be helpful for:
+- Snapshot tests.
+- Readable logs.
+- Legacy systems with non-compliant parsers.
+- Documentation or examples.
 
-Không dùng thứ tự field như một cơ chế bảo mật hoặc validation. Consumer phải đọc theo tên property, không dựa vào vị trí key.
+Never rely on field ordering for security or validation. Consumers must look up properties by name, not by key position.
 
-## 11. READ_ONLY và WRITE_ONLY cho field theo chiều dữ liệu
+## 11. READ_ONLY and WRITE_ONLY for Directional Fields
 
-Jackson có thể kiểm soát property chỉ xuất hiện ở một chiều:
+Jackson can restrict a property to a single direction:
 
 ~~~java
 public class UserResponse {
@@ -522,21 +522,21 @@ public class UserResponse {
 }
 ~~~
 
-Ý nghĩa:
-- READ_ONLY: field được serialize ra JSON nhưng không nhận giá trị từ JSON input.
-- WRITE_ONLY: field được deserialize từ JSON input nhưng không serialize ra output.
+Meaning:
+- `READ_ONLY`: serialized to JSON output, but ignored when reading JSON input.
+- `WRITE_ONLY`: deserialized from JSON input, but omitted when serializing output.
 
-Cách này có thể hữu ích cho các property nhạy cảm hoặc do server quản lý. Tuy nhiên, request DTO và response DTO riêng thường rõ ràng hơn khi API có nhiều field khác nhau giữa hai chiều.
+This can be useful for sensitive or server-managed properties. Still, separate request DTOs and response DTOs are usually clearer when many fields differ between input and output.
 
-Không dùng READ_ONLY như cơ chế authorization duy nhất. Service vẫn phải bảo đảm client không thể thay đổi field nội bộ qua endpoint khác.
+Never use `READ_ONLY` as the sole authorization control. The service must still ensure clients cannot modify internal fields through other endpoints.
 
-## 12. Chính sách null có hai chiều khác nhau
+## 12. Null Policies Have Two Distinct Directions
 
-Một điểm dễ nhầm là null khi serialize và null khi deserialize là hai vấn đề riêng.
+A frequent confusion is that null behavior on serialization and null behavior on deserialization are two separate concerns.
 
-### 12.1. Serialization inclusion: có đưa null vào JSON output không?
+### 12.1. Serialization inclusion: should nulls appear in JSON output?
 
-@JsonInclude điều khiển property nào xuất hiện trong JSON khi serialize.
+`@JsonInclude` controls which properties appear in serialized JSON.
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -546,7 +546,7 @@ public class ProfileResponse {
 }
 ~~~
 
-Nếu middleName là null, output có thể bỏ field đó:
+If `middleName` is `null`, the output omits that field:
 
 ~~~json
 {
@@ -554,17 +554,17 @@ Nếu middleName là null, output có thể bỏ field đó:
 }
 ~~~
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Include | Ý nghĩa tổng quát |
+| Include | General Meaning |
 |---|---|
-| ALWAYS | Luôn đưa property vào output |
-| NON_NULL | Bỏ property có giá trị null |
-| NON_ABSENT | Bỏ null và các giá trị absent của kiểu hỗ trợ |
-| NON_EMPTY | Bỏ null và giá trị được xem là rỗng như chuỗi/collection rỗng |
-| NON_DEFAULT | Bỏ giá trị được xem là default theo quy tắc Jackson |
+| `ALWAYS` | Always include the property in output |
+| `NON_NULL` | Omit properties with null values |
+| `NON_ABSENT` | Omit nulls and absent values of supported wrapper types |
+| `NON_EMPTY` | Omit nulls and values considered empty such as empty strings/collections |
+| `NON_DEFAULT` | Omit values considered default per Jackson rules |
 
-Cấu hình toàn cục trong Spring Boot:
+Global configuration in Spring Boot:
 
 ~~~yaml
 spring:
@@ -572,18 +572,18 @@ spring:
     default-property-inclusion: non_null
 ~~~
 
-Hoặc trên một class/field:
+Or on a class/field:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 private List<String> tags;
 ~~~
 
-NON_EMPTY khác NON_NULL. Một list rỗng không phải null, nhưng có thể bị loại khỏi output nếu dùng NON_EMPTY.
+`NON_EMPTY` differs from `NON_NULL`. An empty list is not null, yet it will be omitted from output under `NON_EMPTY`.
 
-### 12.2. Deserialization: xử lý null trong JSON input thế nào?
+### 12.2. Deserialization: how is null handled in JSON input?
 
-Khi JSON có:
+When JSON contains:
 
 ~~~json
 {
@@ -591,13 +591,13 @@ Khi JSON có:
 }
 ~~~
 
-Jackson cần quyết định:
-- Gán null cho property.
-- Bỏ qua lần gán này và giữ giá trị hiện tại.
-- Dùng giá trị empty.
-- Báo lỗi.
+Jackson must decide whether to:
+- Assign `null` to the property.
+- Skip the assignment and preserve the current value.
+- Substitute an empty value.
+- Throw an error.
 
-Có thể dùng @JsonSetter:
+You can use `@JsonSetter`:
 
 ~~~java
 public class ProfileRequest {
@@ -614,19 +614,19 @@ public class ProfileRequest {
 }
 ~~~
 
-Nulls.FAIL từ chối explicit null cho property này. Những lựa chọn khác:
+`Nulls.FAIL` rejects explicit `null` for this property. Other options:
 
-- SET: gán null theo hành vi thông thường.
-- SKIP: bỏ qua setter khi input là null.
-- AS_EMPTY: yêu cầu deserializer dùng empty value của kiểu đích.
-- FAIL: ném lỗi mapping.
-- DEFAULT: dùng chính sách mặc định.
+- `SET`: assign `null` as usual.
+- `SKIP`: skip the setter when input is `null`.
+- `AS_EMPTY`: ask the deserializer for the target type's empty value.
+- `FAIL`: throw a mapping error.
+- `DEFAULT`: use the default policy.
 
-Không nên suy ra null input policy từ JsonInclude. NON_NULL chỉ quyết định output serialization, không có nghĩa Jackson sẽ từ chối null khi đọc.
+Do not infer null input policy from `@JsonInclude`. `NON_NULL` governs output serialization only; it does not make Jackson reject `null` on input.
 
-## 13. Phân biệt missing, null và empty
+## 13. Distinguishing Missing, Null, and Empty
 
-Ba request sau có thể mang ý nghĩa khác nhau:
+The following three payloads can carry different meanings:
 
 ~~~json
 {}
@@ -640,24 +640,24 @@ Ba request sau có thể mang ý nghĩa khác nhau:
 {"middleName": ""}
 ~~~
 
-- Missing: client không gửi property.
-- Explicit null: client gửi property với giá trị null.
-- Empty string: client gửi một chuỗi có độ dài bằng 0.
+- **Missing**: client did not send the property.
+- **Explicit null**: client sent the property with `null`.
+- **Empty string**: client sent a zero-length string.
 
-Nếu property có initializer hoặc setter không được gọi khi thiếu field, missing có thể giữ giá trị ban đầu. Explicit null thường gán null trừ khi @JsonSetter hoặc creator policy thay đổi hành vi. Empty string vẫn là string rỗng trừ khi coercion config hoặc deserializer định nghĩa cách khác.
+If a property has an initializer and the setter is not called when the field is absent, missing may preserve the initial value. Explicit `null` normally assigns `null` unless `@JsonSetter` or creator policies alter behavior. Empty strings remain empty strings unless coercion configs or deserializers define otherwise.
 
-Đối với collection, cần phân biệt thêm:
-- Field bị thiếu.
-- Field null.
-- Collection rỗng [].
-- Collection có phần tử null [null].
-- Collection có phần tử rỗng.
+For collections, also distinguish:
+- Missing field.
+- Null field.
+- Empty collection `[]`.
+- Collection containing a null element `[null]`.
+- Collection containing empty elements.
 
-Các trạng thái này không nên bị nhập làm một nếu API dùng chúng để cập nhật dữ liệu.
+Do not collapse these states if the API uses them to drive updates.
 
-## 14. Nulls.SKIP, AS_EMPTY và FAIL trong thực tế
+## 14. Nulls.SKIP, AS_EMPTY, and FAIL in Practice
 
-### 14.1. SKIP: giữ giá trị hiện tại khi input là null
+### 14.1. SKIP: preserve existing value when input is null
 
 ~~~java
 public class PreferencesRequest {
@@ -675,11 +675,11 @@ public class PreferencesRequest {
 }
 ~~~
 
-Nếu JSON không có locale, setter không được gọi. Nếu JSON gửi locale = null, setter cũng bị bỏ qua, nên giá trị initializer có thể được giữ.
+If JSON omits `locale`, the setter is not invoked. If JSON sends `locale: null`, the setter is skipped too, so the initializer value is preserved.
 
-Điều này có thể hữu ích với một số update request, nhưng cần hiểu rõ: null không thể dùng để xóa locale theo contract này.
+This can be useful for certain update requests, provided you understand the trade-off: under this contract, `null` cannot be used to clear `locale`.
 
-### 14.2. AS_EMPTY: chuyển null thành empty value
+### 14.2. AS_EMPTY: convert null to empty value
 
 ~~~java
 public class SearchRequest {
@@ -687,13 +687,13 @@ public class SearchRequest {
     @JsonSetter(value = "tags", nulls = Nulls.AS_EMPTY)
     private List<String> tags = new ArrayList<>();
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Với collection có empty value phù hợp, explicit null có thể trở thành collection rỗng. Hãy test kiểu dữ liệu cụ thể và deserializer đang dùng; empty value có thể khác nhau giữa String, collection, array và custom type.
+For collections with a suitable empty value, explicit `null` becomes an empty collection. Test the exact data type and deserializer in use; empty values can vary across `String`, collections, arrays, and custom types.
 
-### 14.3. FAIL: từ chối null tường minh
+### 14.3. FAIL: reject explicit null
 
 ~~~java
 public class TransferRequest {
@@ -701,15 +701,15 @@ public class TransferRequest {
     @JsonSetter(value = "amount", nulls = Nulls.FAIL)
     private BigDecimal amount;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Cách này hữu ích khi null không có ý nghĩa hợp lệ. Nếu field cũng bắt buộc phải xuất hiện, cần kiểm tra missing riêng; Nulls.FAIL chỉ xử lý explicit null.
+This is useful when `null` has no valid meaning. If the field must also be present, check missing separately; `Nulls.FAIL` handles explicit `null` only.
 
-### 14.4. contentNulls cho phần tử collection/map
+### 14.4. contentNulls for collection/map elements
 
-Có thể kiểm soát null bên trong collection:
+You can control nulls inside collections:
 
 ~~~java
 public class BatchRequest {
@@ -717,15 +717,15 @@ public class BatchRequest {
     @JsonSetter(contentNulls = Nulls.FAIL)
     private List<String> codes;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Cấu hình contentNulls áp dụng cho nội dung collection/map được hỗ trợ. Ví dụ, field codes có thể không null nhưng một phần tử [null] vẫn bị từ chối.
+`contentNulls` applies to elements of supported collections/maps. For instance, `codes` might be nullable itself while an element `[null]` is rejected.
 
-## 15. Null cho primitive và creator property
+## 15. Nulls for Primitives and Creator Properties
 
-Primitive Java không thể giữ null. Ví dụ int và boolean:
+Java primitives cannot hold `null`. For example `int` and `boolean`:
 
 ~~~java
 public class FeatureRequest {
@@ -734,7 +734,7 @@ public class FeatureRequest {
 }
 ~~~
 
-Nếu JSON gửi retryCount = null, hành vi mặc định có thể đưa về giá trị primitive mặc định tùy đường binding và cấu hình. Để từ chối explicit null cho primitive:
+If JSON sends `retryCount: null`, default behavior may substitute the primitive default value depending on binding path and configuration. To reject explicit `null` for primitives:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -742,7 +742,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Nếu property được truyền qua constructor/creator, có thêm các feature:
+If properties are passed via a constructor/creator, additional features apply:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -751,9 +751,9 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Các feature creator áp dụng cho property được bind qua creator. Chúng không tự biến mọi setter property thành bắt buộc.
+Creator features apply to properties bound via creators. They do not automatically make setter-based properties required.
 
-Với request API, wrapper type thường dễ biểu đạt null hơn:
+For API requests, wrapper types usually express nullability more clearly:
 
 ~~~java
 public class FeatureRequest {
@@ -763,29 +763,29 @@ public class FeatureRequest {
     @NotNull
     private Boolean enabled;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Sau mapping, Bean Validation có thể từ chối null. Nếu cần phân biệt missing với explicit null, hãy dùng constructor có presence logic hoặc một biểu diễn request có trạng thái rõ ràng.
+After mapping, Bean Validation can reject `null`. If you need to distinguish missing from explicit `null`, use a constructor with presence logic or an explicit tri-state request representation.
 
-## 16. Null, missing và PATCH semantics
+## 16. Null, Missing, and PATCH Semantics
 
-Với API cập nhật, ba trạng thái có thể mang nghĩa:
+For update APIs, three states can mean:
 
-| JSON input | Ý nghĩa cập nhật có thể chọn |
+| JSON Input | Possible Update Semantics |
 |---|---|
-| Không có field | Giữ nguyên giá trị hiện tại |
-| Field có null | Xóa giá trị hiện tại |
-| Field có value | Thay bằng giá trị mới |
+| Field absent | Keep current value |
+| Field is `null` | Clear current value |
+| Field has value | Replace with new value |
 
-Đây là semantics phổ biến cho partial update, nhưng Jackson không tự áp dụng quy tắc nghiệp vụ này cho mọi DTO.
+This is standard partial-update semantics, yet Jackson does not apply this business rule automatically to every DTO.
 
-Nếu DTO chỉ có String field:
-- Missing và explicit null có thể cùng cho kết quả null.
-- Code không biết client có chủ động yêu cầu xóa hay không.
+If a DTO has only a plain `String` field:
+- Missing and explicit `null` both produce `null`.
+- Code cannot tell whether the client requested clearing the value.
 
-Có thể giữ presence flag trong custom setter/deserializer:
+You can track a presence flag via a custom setter/deserializer:
 
 ~~~java
 public class ProfilePatchRequest {
@@ -809,25 +809,25 @@ public class ProfilePatchRequest {
 }
 ~~~
 
-Nếu property bị thiếu, setter không chạy và flag là false. Nếu JSON có explicit null, setter chạy với null và flag là true.
+If the property is absent, the setter does not run and the flag stays `false`. If JSON contains explicit `null`, the setter runs with `null` and the flag becomes `true`.
 
-Service có thể áp dụng:
-- provided = false: giữ nguyên.
-- provided = true và value = null: xóa.
-- provided = true và value khác null: cập nhật.
+The service can then apply:
+- `provided = false`: keep unchanged.
+- `provided = true` and `value = null`: clear.
+- `provided = true` and `value != null`: update.
 
-Đây chỉ là một cách triển khai. Với API dùng JSON Merge Patch hoặc một thư viện kiểu JsonNullable, cần tuân theo semantics của format/library tương ứng. Không nên dùng Optional một cách tùy tiện vì Optional trong DTO không tự bảo đảm phân biệt đủ ba trạng thái.
+This is just one implementation approach. For APIs using JSON Merge Patch or a library like `JsonNullable`, follow the semantics of that format/library. Avoid using `Optional` haphazardly, as `Optional` in a DTO does not automatically guarantee distinguishing all three states cleanly.
 
-## 17. Empty string và coercion là chính sách riêng
+## 17. Empty Strings and Coercion Are Separate Policies
 
-Empty string không đồng nghĩa null. Jackson có thể có coercion behavior cho một số kiểu đích và cấu hình. Ví dụ, chuỗi rỗng gửi vào một số kiểu non-text có thể được từ chối, chuyển thành null hoặc xử lý theo coercion action.
+An empty string is not the same as `null`. Jackson has coercion behavior for certain target types and configurations. For example, an empty string sent to a non-text type may be rejected, converted to `null`, or handled according to coercion actions.
 
-Nếu API yêu cầu một số nguyên phải được gửi dưới dạng JSON number, không nên chấp nhận:
-- "42" dưới dạng string.
-- "" dưới dạng empty string.
-- 42.5 dưới dạng floating-point.
+If an API requires an integer to be sent as a JSON number, it should reject:
+- `"42"` as a string.
+- `""` as an empty string.
+- `42.5` as floating-point.
 
-Với Jackson có CoercionConfig:
+With Jackson's `CoercionConfig`:
 
 ~~~java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -845,17 +845,17 @@ mapper.coercionConfigFor(LogicalType.Integer)
         );
 ~~~
 
-API CoercionConfig có từ các phiên bản Jackson 2.x tương ứng; hãy kiểm tra phiên bản cụ thể. Cần cấu hình theo logical type hoặc kiểu đích phù hợp, không mặc định một thiết lập cho Integer sẽ điều khiển mọi kiểu.
+`CoercionConfig` is available in supporting Jackson 2.x versions; verify your exact version. Configure per logical type or target type appropriately instead of assuming an `Integer` setting governs every type.
 
-Đối với string field, dùng Bean Validation như @NotBlank nếu không cho phép chuỗi chỉ có whitespace. Null policy và blank policy là hai điều kiện riêng.
+For string fields, use Bean Validation such as `@NotBlank` when whitespace-only strings are disallowed. Null policy and blank policy are separate checks.
 
-## 18. Bean Validation kiểm tra constraint sau khi Jackson ánh xạ
+## 18. Bean Validation Checks Constraints After Jackson Maps the DTO
 
-Jackson trả lời câu hỏi: JSON có thể chuyển thành object Java theo contract mapping hay không?
+Jackson answers: Can this JSON convert into a Java object under the mapping contract?
 
-Bean Validation trả lời: object đã tạo có đáp ứng constraint dữ liệu hay không?
+Bean Validation answers: Does the constructed object satisfy data constraints?
 
-Ví dụ:
+Example:
 
 ~~~java
 public class CreateEventRequest {
@@ -872,11 +872,11 @@ public class CreateEventRequest {
     @Size(max = 100)
     private String description;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Trong Spring MVC:
+In Spring MVC:
 
 ~~~java
 @PostMapping("/events")
@@ -888,39 +888,39 @@ public ResponseEntity<Void> create(
 }
 ~~~
 
-Nếu JSON không parse được hoặc sai kiểu, Spring thường ném HttpMessageNotReadableException bao quanh lỗi Jackson. Nếu mapping thành công nhưng constraint không đạt, Spring MVC có thể ném MethodArgumentNotValidException.
+If JSON fails to parse or has wrong types, Spring typically throws `HttpMessageNotReadableException` wrapping the Jackson error. If mapping succeeds yet constraints fail, Spring MVC can throw `MethodArgumentNotValidException`.
 
-Không dùng @JsonInclude hoặc @JsonSetter thay cho @NotNull, @NotBlank, @Past, @Future hoặc constraint nghiệp vụ. Chúng giải quyết các tầng khác nhau.
+Do not use `@JsonInclude` or `@JsonSetter` as substitutes for `@NotNull`, `@NotBlank`, `@Past`, `@Future`, or business constraints. They operate at different layers.
 
-## 19. Cấu hình mapper theo phạm vi trong Spring
+## 19. Scoping Mapper Configuration in Spring
 
-Một cấu hình global có thể tiện nhưng ảnh hưởng đến mọi DTO được mapper đó xử lý. Nếu một đối tác cần format ngày khác hoặc naming convention khác, hãy cân nhắc phạm vi riêng.
+A global configuration is convenient, yet it affects every DTO handled by that mapper. If a partner requires a different date format or naming convention, isolate its scope.
 
-Các lựa chọn:
-- Global ObjectMapper cho contract chung của ứng dụng.
-- @JsonFormat/@JsonProperty/@JsonNaming trên DTO riêng.
-- ObjectReader/ObjectWriter chuyên biệt cho một kiểu hoặc một thao tác.
-- Custom HttpMessageConverter hoặc mapper riêng khi endpoint thật sự cần contract khác.
-- DTO riêng cho từng API boundary.
+Options:
+- Global `ObjectMapper` for the application's shared contract.
+- `@JsonFormat`/`@JsonProperty`/`@JsonNaming` on dedicated DTOs.
+- Dedicated `ObjectReader`/`ObjectWriter` for a specific type or operation.
+- Custom `HttpMessageConverter` or separate mapper when an endpoint genuinely needs a different contract.
+- Separate DTOs per API boundary.
 
-Không nên tạo một ObjectMapper mới tùy tiện trong controller vì có thể bỏ qua module, mix-in, naming strategy, custom serializer và cấu hình bảo mật đã được Spring Boot thiết lập.
+Do not instantiate new `ObjectMapper`s arbitrarily inside controllers, as doing so bypasses Spring Boot's modules, mix-ins, naming strategies, custom serializers, and security settings.
 
-### 19.1. Không thay đổi mapper dùng chung sau khi ứng dụng đã chạy
+### 19.1. Do not mutate a shared mapper after the application is running
 
-ObjectMapper được thiết kế để cấu hình trước rồi tái sử dụng. Nếu thay đổi feature hoặc module trong lúc nhiều request đang sử dụng, hành vi có thể không nhất quán.
+`ObjectMapper` is designed to be configured upfront and reused. Toggling features or modules while concurrent requests use the mapper can produce inconsistent behavior.
 
-Hãy:
-1. Khai báo mapper/customizer ở cấu hình Spring.
-2. Hoàn tất module và feature trước khi mapper được sử dụng.
-3. Tạo reader/writer biến thể nếu cần cấu hình riêng.
-4. Dùng DTO/annotation để giới hạn format theo property.
-5. Kiểm thử các contract khác nhau bằng mapper/reader thực tế.
+Instead:
+1. Declare mappers/customizers in Spring configuration.
+2. Finalize modules and features before the mapper is used.
+3. Create reader/writer variants for per-operation settings.
+4. Use DTOs/annotations to scope formats to specific properties.
+5. Test distinct contracts using the real mapper/reader.
 
-## 20. Xử lý lỗi binding trong Spring mà không lộ dữ liệu
+## 20. Handling Binding Errors in Spring Without Leaking Data
 
-Lỗi date format, field type hoặc null policy thường xuất hiện dưới dạng HttpMessageNotReadableException trong Spring MVC.
+Errors in date format, field types, or null policies typically surface as `HttpMessageNotReadableException` in Spring MVC.
 
-Có thể ánh xạ sang response lỗi có cấu trúc:
+Map them to a structured error response:
 
 ~~~java
 @RestControllerAdvice
@@ -950,15 +950,15 @@ public record ApiError(
 }
 ~~~
 
-Không trả nguyên văn exception message hoặc raw JSON value nếu chúng có thể chứa dữ liệu nhạy cảm. Có thể ghi request ID, loại lỗi và property path đã được lọc trong log nội bộ.
+Never return verbatim exception messages or raw JSON values if they could contain sensitive data. Record request ID, error category, and filtered property path in internal logs.
 
-Lỗi validation có thể được xử lý riêng để trả field và constraint code phù hợp. Đừng dựa vào việc parse chuỗi message của Jackson bằng regex vì message không phải API contract ổn định.
+Validation errors can be handled separately to return matching field and constraint codes. Never parse Jackson's message strings with regex, as messages are not a stable API contract.
 
-## 21. Kiểm thử format ngày giờ và timezone
+## 21. Testing Date/Time Formats and Timezones
 
-Test cần kiểm tra cả deserialize lẫn serialize.
+Tests should verify both deserialization and serialization.
 
-### 21.1. LocalDate dùng format ngày lịch
+### 21.1. LocalDate uses calendar date format
 
 ~~~java
 @Test
@@ -977,7 +977,7 @@ void readsLocalDateAsIsoDate() throws Exception {
 }
 ~~~
 
-### 21.2. Instant giữ đúng thời điểm
+### 21.2. Instant preserves the exact point in time
 
 ~~~java
 @Test
@@ -996,9 +996,9 @@ void readsInstantAsUtcMoment() throws Exception {
 }
 ~~~
 
-Hai chuỗi có offset khác nhau nhưng cùng biểu diễn một Instant phải cho cùng thời điểm.
+Two strings with different offsets representing the same `Instant` must yield the same timeline instant.
 
-### 21.3. OffsetDateTime có giữ offset theo contract không?
+### 21.3. Does OffsetDateTime preserve the offset per contract?
 
 ~~~java
 @Test
@@ -1017,9 +1017,9 @@ void preservesOffsetWhenConfiguredToKeepIt() throws Exception {
 }
 ~~~
 
-Test này cần chạy trên mapper có cấu hình timezone adjustment phù hợp. Nếu mapper cố ý chuẩn hóa theo context timezone, assertion phải phản ánh contract đã chọn.
+This test must run against a mapper configured with the matching timezone adjustment setting. If the mapper intentionally normalizes to the context timezone, assertions should reflect the chosen contract.
 
-### 21.4. Round trip theo wire format
+### 21.4. Wire-format round trip
 
 ~~~java
 @Test
@@ -1036,11 +1036,11 @@ void serializesDateTimeAsIsoStrings() throws Exception {
 }
 ~~~
 
-Không chỉ kiểm tra object sau deserialize. Hãy kiểm tra JSON output vì output format cũng là một phần của API contract.
+Do not inspect only the deserialized object. Check the serialized JSON output too, because the output format is equally part of the API contract.
 
-## 22. Kiểm thử tên trường và alias
+## 22. Testing Field Names and Aliases
 
-Test naming strategy:
+Testing naming strategy:
 
 ~~~java
 @Test
@@ -1053,7 +1053,7 @@ void serializesUsingSnakeCase() throws Exception {
 }
 ~~~
 
-Test alias đầu vào và tên chuẩn đầu ra:
+Testing input alias and canonical output name:
 
 ~~~java
 @Test
@@ -1072,24 +1072,24 @@ void acceptsLegacyAliasButWritesCanonicalName() throws Exception {
 }
 ~~~
 
-Hãy test thêm:
-- Field nested.
-- Collection of DTO.
-- Property có @JsonProperty ghi đè naming strategy.
-- Hai alias cùng xuất hiện.
-- Tên field sai chính tả.
-- READ_ONLY/WRITE_ONLY theo cả hai chiều.
+Also test:
+- Nested fields.
+- Collections of DTOs.
+- Properties where `@JsonProperty` overrides naming strategy.
+- Two aliases appearing simultaneously.
+- Misspelled field names.
+- `READ_ONLY`/`WRITE_ONLY` in both directions.
 
-## 23. Kiểm thử null, missing và empty riêng biệt
+## 23. Testing Null, Missing, and Empty Separately
 
-Với mỗi field quan trọng, tạo các input:
-- Không có key.
-- Key có null.
-- Key có chuỗi rỗng.
-- Key có giá trị hợp lệ.
-- Key có giá trị sai kiểu.
+For each important field, construct inputs for:
+- Key omitted.
+- Key with `null`.
+- Key with empty string.
+- Key with valid value.
+- Key with wrong token type.
 
-Ví dụ test null fail:
+Example testing `Nulls.FAIL`:
 
 ~~~java
 @Test
@@ -1106,7 +1106,7 @@ void rejectsExplicitNullForRequiredField() {
 }
 ~~~
 
-Test missing sau mapping và Bean Validation:
+Testing missing via mapping + Bean Validation:
 
 ~~~java
 @Test
@@ -1123,7 +1123,7 @@ void rejectsMissingAmountThroughValidation() throws Exception {
 }
 ~~~
 
-Test PATCH presence:
+Testing PATCH presence:
 
 ~~~java
 @Test
@@ -1146,13 +1146,13 @@ void distinguishesMissingFromExplicitNull() throws Exception {
 }
 ~~~
 
-Các test này giúp ngăn một thay đổi cấu hình null vô tình làm thay đổi semantics của update API.
+These tests prevent a subtle null-configuration change from accidentally breaking update API semantics.
 
-## 24. Kiểm thử contract qua Spring MVC
+## 24. Testing Contracts Through Spring MVC
 
-Unit test ObjectMapper rất hữu ích, nhưng Spring có thể dùng mapper/converter khác với mapper được tạo trong test. Vì vậy, với endpoint quan trọng nên có MockMvc hoặc WebTestClient test.
+`ObjectMapper` unit tests are helpful, yet Spring can use a different mapper/converter than one created inside a test. Therefore, cover critical endpoints with `MockMvc` or `WebTestClient` tests.
 
-Một ví dụ MockMvc:
+A `MockMvc` example:
 
 ~~~java
 @Test
@@ -1169,71 +1169,70 @@ void acceptsIsoDateAndSnakeCaseBody() throws Exception {
 }
 ~~~
 
-Nên có thêm test:
-- Ngày sai format trả 400.
-- Offset không hợp lệ trả 400.
-- Tên field canonical được chấp nhận.
-- Alias cũ được chấp nhận trong thời gian migration.
-- Null bị từ chối đúng field.
-- Empty string bị validation từ chối.
-- Response dùng đúng naming strategy và date format.
-- Error response không chứa raw input.
+Also test:
+- Badly formatted dates return 400.
+- Invalid offsets return 400.
+- Canonical field names are accepted.
+- Legacy aliases are accepted during the migration window.
+- Nulls are rejected for required fields.
+- Empty strings are rejected by validation.
+- Responses use the right naming strategy and date formats.
+- Error responses contain no raw input.
 
-## 25. Các lỗi cấu hình thường gặp
+## 25. Common Configuration Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Dùng Date/Instant cho ngày sinh | Ngày có thể lệch khi đổi timezone | Dùng LocalDate |
-| Dùng LocalDateTime cho thời điểm tuyệt đối | Không có offset để xác định instant | Dùng Instant/OffsetDateTime |
-| Coi offset là timezone | Mất quy tắc DST/ZoneId | Lưu ZoneId nếu nghiệp vụ cần |
-| Chỉ đặt spring.jackson.date-format | Java Time có serializer riêng | Test từng kiểu, dùng @JsonFormat/module phù hợp |
-| Nhầm @DateTimeFormat với @JsonFormat | Query/path binding khác JSON body | Dùng annotation theo đúng conversion path |
-| Đổi naming strategy global mà không test client | Wire field names thay đổi | Version contract, alias hoặc DTO riêng |
-| Nghĩ @JsonAlias thay tên khi serialize | Alias chủ yếu dùng khi đọc | Đặt tên output bằng @JsonProperty |
-| Dùng NON_NULL để từ chối null input | Inclusion chỉ điều khiển output | Dùng @JsonSetter, creator policy và validation |
-| Coi missing giống explicit null | PATCH không phân biệt giữ/xóa | Dùng presence flag hoặc kiểu tri-state |
-| Dùng primitive cho field có thể null | Không biểu diễn được null | Dùng wrapper và validation |
-| Dùng NON_EMPTY thay NON_NULL | Empty string/list cũng có thể bị bỏ | Chọn inclusion theo contract |
-| Dùng @JsonFormat cho mọi field | Một pattern không phù hợp mọi kiểu | Chọn format theo semantic type |
-| Tạo ObjectMapper riêng trong controller | Mất cấu hình Spring Boot | Dùng mapper được inject/customize |
-| Trả exception message nguyên văn | Có thể lộ raw value hoặc nội bộ | Response lỗi tĩnh, có mã ổn định |
+| Using `Date`/`Instant` for birth date | Date can shift across timezones | Use `LocalDate` |
+| Using `LocalDateTime` for absolute instants | No offset to identify the instant | Use `Instant`/`OffsetDateTime` |
+| Treating offset as timezone | Loses DST/`ZoneId` rules | Store `ZoneId` if business logic needs it |
+| Setting only `spring.jackson.date-format` | Java Time uses separate serializers | Test each type; use `@JsonFormat`/module config |
+| Confusing `@DateTimeFormat` with `@JsonFormat` | Query/path binding differs from JSON body | Use each annotation on its proper conversion path |
+| Changing global naming strategy without testing clients | Wire field names change | Version contract, alias, or separate DTOs |
+| Thinking `@JsonAlias` renames serialized output | Aliases apply mainly on read | Set output name with `@JsonProperty` |
+| Using `NON_NULL` to reject null input | Inclusion controls output only | Use `@JsonSetter`, creator policies, and validation |
+| Treating missing identically to explicit null | PATCH cannot distinguish keep vs. clear | Use presence flag or tri-state wrapper |
+| Using primitive for nullable field | Cannot represent null | Use wrapper types and validation |
+| Using `NON_EMPTY` instead of `NON_NULL` | Empty strings/lists may also be omitted | Choose inclusion per contract |
+| Applying one `@JsonFormat` to every field | One pattern does not fit all types | Pick format per semantic type |
+| Creating custom `ObjectMapper` in controller | Loses Spring Boot configuration | Inject/customize the managed mapper |
+| Returning verbatim exception messages | May leak raw values or internals | Static error response with stable codes |
 
-## 26. Quy trình thiết kế date/time, naming và null policy
+## 26. Workflow for Designing Date/Time, Naming, and Null Policies
 
-Khi tạo hoặc thay đổi DTO Spring:
+When creating or updating Spring DTOs:
 
-1. Chọn kiểu Java theo ý nghĩa: LocalDate cho ngày lịch, Instant cho thời điểm, OffsetDateTime/ZonedDateTime khi offset/zone cần được giữ.
-2. Quy định wire format, ưu tiên ISO-8601 nếu không có yêu cầu đối tác khác.
-3. Xác định timezone mặc định và liệu offset đầu vào có cần được giữ hay chuẩn hóa.
-4. Thêm Java Time module và kiểm tra mapper Spring Boot thực tế đã dùng module.
-5. Chọn naming strategy global hoặc annotation trên DTO; tránh đổi tên wire field ngoài kế hoạch.
-6. Dùng @JsonAlias cho giai đoạn đọc tên cũ và giữ một tên canonical khi serialize.
-7. Quy định null output bằng JsonInclude.
-8. Quy định explicit null input bằng JsonSetter/creator policy.
-9. Phân biệt missing, null, empty string và collection rỗng.
-10. Dùng wrapper/creator/presence flag khi cần biết field có được gửi hay không.
-11. Dùng Bean Validation cho constraint sau mapping và domain service cho quy tắc nghiệp vụ.
-12. Kiểm thử ObjectMapper và endpoint Spring bằng request/response thật.
-13. Trả lỗi có cấu trúc, không echo raw payload hoặc exception message.
-14. Khi thay đổi contract, duy trì alias hoặc versioning trong thời gian chuyển đổi.
+1. Choose Java types by semantics: `LocalDate` for calendar dates, `Instant` for points in time, `OffsetDateTime`/`ZonedDateTime` when offset/zone must be preserved.
+2. Specify wire formats, preferring ISO-8601 unless a partner requires otherwise.
+3. Define the default timezone and whether incoming offsets should be preserved or normalized.
+4. Include the Java Time module and verify the actual Spring Boot mapper loads it.
+5. Choose a global naming strategy or DTO annotations; avoid uncoordinated wire name changes.
+6. Use `@JsonAlias` during legacy-name transition windows while keeping one canonical output name.
+7. Specify null output via `@JsonInclude`.
+8. Specify explicit null input via `@JsonSetter`/creator policies.
+9. Distinguish missing, `null`, empty string, and empty collection.
+10. Use wrappers/creators/presence flags when you need to know whether a field was sent.
+11. Use Bean Validation for post-mapping constraints and domain services for business rules.
+12. Test both `ObjectMapper` and Spring endpoints with realistic request/response payloads.
+13. Return structured errors without echoing raw payloads or exception messages.
+14. Maintain aliases or versioning across transition windows when changing contracts.
 
-## 27. Những điểm cần nhớ
+## 27. Key Takeaways
 
-- Ngày lịch, local date-time và thời điểm tuyệt đối cần các kiểu Java khác nhau.
-- LocalDate không có timezone; Instant là thời điểm UTC; OffsetDateTime giữ offset; ZoneId giữ quy tắc vùng thời gian.
-- Java Time cần module jackson-datatype-jsr310; Spring Boot thường tự cấu hình module trên classpath cho mapper auto-configured.
-- ISO-8601 là wire format phù hợp cho phần lớn API.
-- WRITE_DATES_AS_TIMESTAMPS điều khiển cách serialize; ADJUST_DATES_TO_CONTEXT_TIME_ZONE ảnh hưởng việc điều chỉnh timezone khi deserialize một số kiểu.
-- @JsonFormat dành cho Jackson JSON body; @DateTimeFormat thường dành cho Spring query/path/form binding.
-- Naming strategy, @JsonNaming và @JsonProperty quyết định tên property trên wire.
-- @JsonAlias giúp đọc tên cũ nhưng không thay canonical output name.
-- @JsonInclude điều khiển output; @JsonSetter và creator/null features điều khiển input.
-- Missing, explicit null, empty string và empty collection là các trạng thái khác nhau.
-- Nulls.SKIP, AS_EMPTY và FAIL phải được chọn theo semantics của field.
-- Primitive không thể giữ null; dùng wrapper khi null/presence có ý nghĩa.
-- Bean Validation kiểm tra constraint sau mapping; authorization và domain service vẫn cần thiết.
-- Cấu hình mapper một lần trong Spring và tái sử dụng; tránh tạo mapper riêng trong controller.
-- Test cả request lẫn response qua mapper và Spring endpoint để giữ contract ổn định.
+- Calendar dates, local date-times, and absolute instants require distinct Java types.
+- `LocalDate` has no timezone; `Instant` is a UTC point in time; `OffsetDateTime` keeps an offset; `ZoneId` keeps region timezone rules.
+- Java Time requires `jackson-datatype-jsr310`; Spring Boot typically auto-configures classpath modules on the managed mapper.
+- ISO-8601 is the right wire format for most APIs.
+- `WRITE_DATES_AS_TIMESTAMPS` governs serialization; `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` affects timezone adjustment when deserializing certain types.
+- `@JsonFormat` targets Jackson JSON bodies; `@DateTimeFormat` typically targets Spring query/path/form binding.
+- Naming strategy, `@JsonNaming`, and `@JsonProperty` determine wire property names.
+- `@JsonAlias` reads legacy names without changing the canonical output name.
+- `@JsonInclude` governs output; `@JsonSetter` and creator/null features govern input.
+- Missing, explicit `null`, empty strings, and empty collections are distinct states.
+- `Nulls.SKIP`, `AS_EMPTY`, and `FAIL` must be chosen per field semantics.
+- Primitives cannot hold `null`; use wrapper types when null or presence matters.
+- Bean Validation checks constraints after mapping; authorization and domain services remain essential.
+- Configure the mapper once in Spring and reuse it; avoid creating custom mappers in controllers.
+- Test both requests and responses through the mapper and Spring endpoints to keep contracts stable.
 
-Định dạng ngày giờ, tên trường và null policy là ba phần không thể tách rời của JSON contract. Chọn đúng kiểu thời gian giúp tránh sai lệch timezone; quy định tên field rõ ràng giúp client và server hiểu cùng một payload; phân biệt missing, null và empty giúp thao tác tạo/cập nhật có semantics chính xác. Khi các quy tắc được cấu hình ở đúng lớp Spring/Jackson và được kiểm thử qua request/response thực tế, API dễ tích hợp hơn và ít bị thay đổi hành vi ngoài ý muốn.
-
+Date/time formatting, field naming, and null policies are three inseparable parts of a JSON contract. Choosing the right temporal types prevents timezone drift; defining field names clearly ensures clients and servers agree on payloads; and distinguishing missing, null, and empty gives create/update operations accurate semantics. When these rules are configured at the right Spring/Jackson layers and verified against real requests and responses, APIs become easier to integrate and far less prone to unintended behavioral shifts.

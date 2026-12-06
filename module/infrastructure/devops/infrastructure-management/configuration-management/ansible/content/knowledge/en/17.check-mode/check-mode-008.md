@@ -1,48 +1,48 @@
-# Phát hiện sai lệch cấu hình và xác nhận bằng chạy thực trên môi trường thử
+# Detecting Configuration Drift and Confirming with Real Execution in a Test Environment
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong Ansible, playbook mô tả trạng thái cấu hình mong muốn; máy chủ có thể đang ở trạng thái khác do chỉnh sửa thủ công, một lần triển khai trước hoặc công cụ khác. Khoảng cách giữa trạng thái mong muốn và trạng thái thực tế được gọi là **configuration drift** (sai lệch cấu hình).
+In Ansible, a playbook describes the desired configuration state; a server may be in a different state due to manual edits, a previous deployment, or another tool. The gap between desired state and actual state is called **configuration drift**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích desired state, actual state và predicted change.
-- Dùng **check mode** (`--check`) để mô phỏng những thay đổi mà module hỗ trợ.
-- Dùng **diff mode** (`--diff`) để xem nội dung dự kiến thay đổi.
-- Kết hợp `stat`, `assert`, `copy` và `template` để phát hiện drift.
-- Nhận biết giới hạn của check mode với command/shell, module không hỗ trợ, register, when và handler.
-- Thực hiện quy trình baseline → check/diff → review → apply trên môi trường thử → verify → chạy lại để xác nhận idempotence.
-- Bảo vệ secret khỏi diff, log và báo cáo.
+- Explain desired state, actual state, and predicted change.
+- Use **check mode** (`--check`) to simulate changes supported by modules.
+- Use **diff mode** (`--diff`) to view expected content changes.
+- Combine `stat`, `assert`, `copy`, and `template` to detect drift.
+- Recognize check mode limitations with command/shell, unsupported modules, register, when, and handlers.
+- Execute the workflow baseline -> check/diff -> review -> apply on test environment -> verify -> re-run to confirm idempotence.
+- Protect secrets from diffs, logs, and reports.
 
-Nội dung này thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, nơi Ansible được dùng để tự động hóa cấu hình hạ tầng qua inventory, playbook, module, biến Jinja2, roles, collections và Vault.
+This content belongs to module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, where Ansible is used to automate infrastructure configuration through inventory, playbooks, modules, Jinja2 variables, roles, collections, and Vault.
 
-## 1. Configuration drift là gì?
+## 1. What is configuration drift?
 
-Configuration drift xảy ra khi cấu hình của managed node khác trạng thái mà tổ chức đã định nghĩa. Ví dụ:
+Configuration drift occurs when a managed node's configuration diverges from the state defined by the organization. Examples:
 
-- File `/etc/example/app.conf` bị sửa trực tiếp trên máy chủ.
-- Port hoặc tham số dịch vụ bị thay đổi ngoài playbook.
-- Permission file đổi từ `0640` thành `0644`.
-- Package đã được nâng cấp thủ công, không còn đúng phiên bản yêu cầu.
-- Một host có tài khoản hoặc SSH key khác chính sách.
-- Các máy cùng nhóm có nội dung cấu hình không đồng nhất.
+- `/etc/example/app.conf` was edited directly on the server.
+- Ports or service parameters were modified outside the playbook.
+- File permissions changed from `0640` to `0644`.
+- A package was upgraded manually and no longer matches the required version.
+- A host has accounts or SSH keys outside policy.
+- Machines in the same group have inconsistent configuration contents.
 
 ```text
-Nguồn sự thật / trạng thái mong muốn
+Source of truth / desired state
  (inventory, vars, playbook, roles)
                   |
                   v
             Desired state
                   |
-                  | so sánh
+                  | compare
                   v
-       Actual state trên host
+       Actual state on host
                   |
            +------+------+
            |             |
-          Khớp         Sai lệch
+         Match       Divergence
            |             |
-        No change     Configuration drift
+       No change     Configuration drift
                          |
                          v
                    Check / diff
@@ -51,35 +51,35 @@ Nguồn sự thật / trạng thái mong muốn
                        Review
                          |
                          v
-                Apply trên môi trường thử
+                Apply on test environment
                          |
                          v
                        Verify
 ```
 
-Cần phân biệt:
+Distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Desired state | Trạng thái được khai báo trong code và dữ liệu Ansible | `mode: "0640"` |
-| Actual state | Trạng thái hiện có trên managed node | Mode thực tế `0644` |
-| Predicted change | Thay đổi module dự đoán trong check mode | Đổi mode về `0640` |
+| Desired state | State declared in Ansible code and data | `mode: "0640"` |
+| Actual state | Current state on the managed node | Actual mode `0644` |
+| Predicted change | Change predicted by the module in check mode | Change mode back to `0640` |
 
-Check mode cho biết Ansible **dự định làm gì theo module và dữ liệu có thể đánh giá**. Nó không phải bản chụp toàn diện hệ thống và không chứng minh lần chạy thật chắc chắn thành công.
+Check mode shows what Ansible **intends to do based on the module and evaluable data**. It is not a comprehensive snapshot of the system and does not prove a real run will succeed.
 
-## 2. Check mode và diff mode khác nhau thế nào?
+## 2. How do check mode and diff mode differ?
 
-### 2.1. Check mode: mô phỏng thay đổi
+### 2.1. Check mode: simulating changes
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --check
 ```
 
-Check mode yêu cầu Ansible chạy playbook theo chế độ mô phỏng. Với module hỗ trợ, Ansible cố xác định task sẽ báo `changed` hay `ok` mà không áp dụng thay đổi thông thường lên managed node.
+Check mode instructs Ansible to run the playbook in simulation mode. For supported modules, Ansible attempts to determine whether tasks will report `changed` or `ok` without applying normal changes to the managed node.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Dua file cau hinh len host
@@ -91,56 +91,56 @@ Ví dụ:
     mode: "0640"
 ```
 
-Trong check mode, module copy có thể so sánh nội dung và metadata nguồn/đích để dự đoán trạng thái.
+In check mode, the copy module can compare source/destination content and metadata to predict state.
 
-### 2.2. Diff mode: hiển thị nội dung khác biệt
+### 2.2. Diff mode: displaying content differences
 
-Chạy kết hợp:
+Run them combined:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --check --diff
 ```
 
-- `--check`: mô phỏng thay đổi.
-- `--diff`: yêu cầu module hỗ trợ hiển thị khác biệt giữa nội dung hiện tại và nội dung dự kiến.
+- `--check`: simulates changes.
+- `--diff`: asks supporting modules to show differences between current content and predicted content.
 
-Với file cấu hình, diff có thể cho thấy dòng được thêm, xóa hoặc sửa. Đây là cách review hữu ích cho template Jinja2, cấu hình proxy, dịch vụ hoặc ứng dụng.
+For config files, diffs can reveal added, removed, or edited lines. This is a helpful review method for Jinja2 templates, proxy configs, services, or applications.
 
-**Lưu ý:** `--diff` riêng lẻ không phải dry run. Khi chạy `--diff` mà không có `--check`, playbook vẫn có thể áp dụng thay đổi thật và đồng thời hiển thị diff. Muốn xem trước phải dùng cả hai.
+**Note:** `--diff` alone is not a dry run. Running `--diff` without `--check` still allows the playbook to apply real changes while displaying diffs. To preview without applying, use both.
 
-| Lệnh | Mô phỏng? | Có thể thay đổi host? | Mục đích |
+| Command | Simulates? | Can modify host? | Purpose |
 | --- | --- | --- | --- |
-| `ansible-playbook site.yml` | Không | Có | Thực thi thật |
-| `ansible-playbook site.yml --check` | Có | Module hỗ trợ mô phỏng; task bị ép chạy thật vẫn có thể có side effect | Xem task dự kiến thay đổi |
-| `ansible-playbook site.yml --diff` | Không | Có | Thực thi thật và hiển thị diff nếu hỗ trợ |
-| `ansible-playbook site.yml --check --diff` | Có | Các module hỗ trợ mô phỏng | Review trạng thái và nội dung dự kiến |
+| `ansible-playbook site.yml` | No | Yes | Real execution |
+| `ansible-playbook site.yml --check` | Yes | Supporting modules simulate; tasks forced to run normally can still have side effects | See tasks predicted to change |
+| `ansible-playbook site.yml --diff` | No | Yes | Real execution while displaying diffs if supported |
+| `ansible-playbook site.yml --check --diff` | Yes | Supporting modules simulate | Review predicted state and content |
 
-## 3. Module hỗ trợ check mode ở các mức khác nhau
+## 3. Modules support check mode at different levels
 
-Tài liệu module Ansible khai báo khả năng hỗ trợ check mode. Có thể gặp các dạng:
+Ansible module documentation declares check mode support. You may encounter:
 
-1. **Full support:** module có thể mô phỏng thay đổi tương đối đầy đủ.
-2. **Partial support:** một phần trạng thái có thể dự đoán, nhưng kết quả còn phụ thuộc dữ liệu hoặc task trước đó.
-3. **No support:** module không mô phỏng theo cách thông thường; task có thể bị bỏ qua trong check mode.
+1. **Full support:** the module can simulate changes relatively completely.
+2. **Partial support:** part of the state can be predicted, while results still depend on data or earlier tasks.
+3. **No support:** the module does not simulate in the usual way; the task may be skipped in check mode.
 
-| Module/action | Hành vi cần hiểu |
+| Module/action | Behavior to understand |
 | --- | --- |
-| `ansible.builtin.copy` | Hỗ trợ check/diff cho file được quản lý |
-| `ansible.builtin.template` | Có thể mô phỏng file render và diff |
-| `ansible.builtin.file` | Có thể dự đoán thay đổi directory, permission, owner hoặc link trong phạm vi hỗ trợ |
-| `ansible.builtin.stat` | Đọc metadata, không thay đổi file; hữu ích cho baseline |
-| `ansible.builtin.assert` | Đánh giá điều kiện trên dữ liệu thật sự có trong lượt check |
-| `ansible.builtin.command` / `shell` | Không thể suy ra tác động tùy ý; có giới hạn, trừ cơ chế như `creates`/`removes` |
-| `ansible.builtin.service` | Không xem check mode là bằng chứng service đã reload hoặc chạy tốt |
-| Custom/collection module | Phải đọc tài liệu module và phiên bản đang dùng |
+| `ansible.builtin.copy` | Supports check/diff for managed files |
+| `ansible.builtin.template` | Can simulate rendered files and diff |
+| `ansible.builtin.file` | Can predict directory, permission, owner, or link changes within supported scope |
+| `ansible.builtin.stat` | Reads metadata without modifying files; useful for baselines |
+| `ansible.builtin.assert` | Evaluates conditions on data actually present during the check run |
+| `ansible.builtin.command` / `shell` | Cannot infer arbitrary side effects; limited unless using mechanisms like `creates`/`removes` |
+| `ansible.builtin.service` | Do not treat check mode as proof the service reloaded or is running properly |
+| Custom/collection modules | Must read documentation for the exact module and version in use |
 
-Không lấy bảng trên làm cam kết cho mọi version. Với task quan trọng, hãy xem documentation chính thức của đúng module và collection trong execution environment.
+Do not treat the table above as a guarantee across all versions. For critical tasks, consult the official documentation of the exact module and collection in your execution environment.
 
-## 4. Xác định baseline trước khi so sánh
+## 4. Establishing a baseline before comparing
 
-Muốn phát hiện drift, cần biết trạng thái hiện tại và trạng thái nào được xem là đúng.
+To detect drift, you need to know the current state and what state counts as valid.
 
-Ví dụ đọc metadata:
+Example reading metadata:
 
 ```yaml
 - name: Doc metadata file cau hinh hien tai
@@ -157,24 +157,24 @@ Ví dụ đọc metadata:
       - "checksum={{ current_config.stat.checksum | default('missing') }}"
 ```
 
-Các trường thường dùng của `stat`:
+Common `stat` fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `stat.exists` | Đường dẫn tồn tại hay không |
-| `stat.isreg` | Đối tượng có phải file thường |
-| `stat.isdir` | Đối tượng có phải thư mục |
-| `stat.mode` | Permission dạng chuỗi, ví dụ `0640` |
-| `stat.uid` / `stat.gid` | UID/GID sở hữu |
-| `stat.pw_name` / `stat.gr_name` | Tên user/group nếu phân giải được |
-| `stat.checksum` | Checksum nội dung khi được yêu cầu và có thể tính |
-| `stat.size` | Kích thước file |
+| `stat.exists` | Whether the path exists |
+| `stat.isreg` | Whether the target is a regular file |
+| `stat.isdir` | Whether the target is a directory |
+| `stat.mode` | Permissions as a string, e.g., `0640` |
+| `stat.uid` / `stat.gid` | Owning UID/GID |
+| `stat.pw_name` / `stat.gr_name` | User/group name if resolvable |
+| `stat.checksum` | Content checksum when requested and computable |
+| `stat.size` | File size |
 
-Không phải mọi khác biệt đều là drift cần sửa. Timestamp thay đổi có thể bình thường; UID/GID có thể khác giữa các OS nếu tổ chức không cố định ID; nội dung có trường động có thể thay đổi mỗi lần render. Desired state cần nêu rõ thuộc tính nào bắt buộc: nội dung, permission, owner, group, package, service hay network.
+Not every difference is drift that needs remediation. Timestamp changes may be normal; UIDs/GIDs may differ across OSes if the organization does not pin IDs; content with dynamic fields may change on every render. Desired state should specify which attributes are mandatory: content, permissions, owner, group, packages, services, or networking.
 
-## 5. Phát hiện drift bằng stat và assert
+## 5. Detecting drift with stat and assert
 
-Ví dụ kiểm tra file phải tồn tại và là file thường:
+Example verifying a file must exist and be a regular file:
 
 ```yaml
 - name: Kiem tra file cau hinh
@@ -190,7 +190,7 @@ Ví dụ kiểm tra file phải tồn tại và là file thường:
     fail_msg: "File cau hinh khong ton tai hoac khong phai file thuong."
 ```
 
-Kiểm tra permission:
+Checking permissions:
 
 ```yaml
 - name: Kiem tra permission
@@ -200,7 +200,7 @@ Kiểm tra permission:
     fail_msg: "Configuration drift: mode cua app.conf khong phai 0640."
 ```
 
-Đây là **kiểm tra phát hiện drift**, không tự sửa file. Muốn đưa file về mode mong muốn, dùng module quản lý trạng thái:
+This is a **drift detection check**, not a file remediation. To restore the desired mode, use a state-managing module:
 
 ```yaml
 - name: Dam bao permission mong muon
@@ -213,11 +213,11 @@ Kiểm tra permission:
   become: true
 ```
 
-Nếu mục đích chỉ báo cáo thì dừng ở bước kiểm tra. Nếu mục đích sửa drift, cho check mode dự đoán trước, review rồi apply trên môi trường thử.
+If the goal is reporting only, stop at the verification step. If the goal is remediating drift, let check mode predict first, review, and then apply on a test environment.
 
-## 6. Phát hiện drift nội dung bằng copy và template
+## 6. Detecting content drift with copy and template
 
-### 6.1. Copy file tĩnh
+### 6.1. Copying static files
 
 ```yaml
 - name: Dua file chuan len host
@@ -231,9 +231,9 @@ Nếu mục đích chỉ báo cáo thì dừng ở bước kiểm tra. Nếu m�
   become: true
 ```
 
-Nếu nội dung hoặc metadata khác desired state, check mode có thể báo `changed`; diff mode có thể hiển thị nội dung chênh lệch. Khi chạy thật, copy áp dụng nội dung theo cấu hình.
+If content or metadata differs from desired state, check mode can report `changed`; diff mode can show the diverging lines. On a real run, copy applies the configured content.
 
-### 6.2. Template phụ thuộc biến và môi trường
+### 6.2. Templates depending on variables and environments
 
 Template `templates/app.conf.j2`:
 
@@ -257,19 +257,19 @@ Task:
   become: true
 ```
 
-Nếu biến `app_port` hoặc `deployment_environment` khác nhau, nội dung dự kiến khác nhau. Khi review diff, hãy kiểm tra:
+If `app_port` or `deployment_environment` varies, predicted content varies. When reviewing diffs, check:
 
-- Biến được nạp từ inventory, group_vars, host_vars hay extra vars.
-- Variable precedence có ghi đè ngoài ý muốn không.
-- Kết quả Jinja2 sau render có đúng host/môi trường không.
-- Host pattern có chọn đúng nhóm máy không.
-- Diff có chứa secret không.
+- Whether variables are loaded from inventory, group_vars, host_vars, or extra vars.
+- Whether variable precedence causes unintended overrides.
+- Whether rendered Jinja2 output matches the intended host/environment.
+- Whether the host pattern selects the right machine group.
+- Whether the diff contains secrets.
 
-Check mode không xác nhận logic nghiệp vụ của template. Nó chỉ dự đoán module sẽ áp dụng nội dung được render với các biến Ansible đã giải quyết.
+Check mode does not validate the business logic of a template. It only predicts the module would apply content rendered with the resolved Ansible variables.
 
-## 7. Quy trình chạy --check --diff
+## 7. Workflow for running --check --diff
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 ansible-playbook -i inventory.ini deploy.yml \
@@ -278,18 +278,18 @@ ansible-playbook -i inventory.ini deploy.yml \
   --diff
 ```
 
-Quy trình review:
+Review workflow:
 
-1. Xác nhận đúng inventory và môi trường.
-2. Xem host được chọn bằng `--list-hosts`.
-3. Kiểm tra cú pháp bằng `--syntax-check`.
-4. Chạy `--check --diff` trên một host thử.
-5. Đọc task `changed`, `ok`, `skipped`, `failed` và cảnh báo.
-6. Đối chiếu diff với yêu cầu thay đổi.
-7. Kiểm tra task có `check_mode: false` hoặc module không hỗ trợ.
-8. Chỉ sau khi review mới chạy thật trên môi trường thử.
+1. Confirm the right inventory and environment.
+2. Inspect selected hosts via `--list-hosts`.
+3. Validate syntax via `--syntax-check`.
+4. Run `--check --diff` on a single test host.
+5. Read `changed`, `ok`, `skipped`, `failed` tasks, and warnings.
+6. Cross-check diffs against the change request.
+7. Check tasks with `check_mode: false` or unsupported modules.
+8. Run for real on the test environment only after review.
 
-Lệnh tổng hợp:
+Combined commands:
 
 ```bash
 ansible-playbook -i inventory.ini deploy.yml --list-hosts
@@ -297,17 +297,17 @@ ansible-playbook -i inventory.ini deploy.yml --syntax-check
 ansible-playbook -i inventory.ini deploy.yml --limit test01 --check --diff
 ```
 
-Kết quả là **báo cáo dự đoán**, không phải chứng nhận rằng lần chạy thật chắc chắn thành công.
+The output is a **prediction report**, not a certification that a real run is guaranteed to succeed.
 
-## 8. Giới hạn của check mode
+## 8. Limitations of check mode
 
-### 8.1. Module không hỗ trợ
+### 8.1. Unsupported modules
 
-Module không hỗ trợ check mode có thể bị bỏ qua hoặc không cung cấp dự đoán đáng tin cậy. Nếu task sau phụ thuộc output của task đó, kết quả ở check mode có thể khác chạy thật.
+Modules without check mode support may be skipped or fail to provide reliable predictions. If a later task depends on that task's output, check mode results may differ from a real run.
 
-### 8.2. command và shell không suy ra được tác động tùy ý
+### 8.2. command and shell cannot infer arbitrary effects
 
-Ansible không thể biết một script tùy ý sẽ sửa file, restart service, tạo user hay gọi API:
+Ansible cannot know whether an arbitrary script edits files, restarts services, creates users, or calls APIs:
 
 ```yaml
 - name: Chay script cap nhat cau hinh
@@ -317,9 +317,9 @@ Ansible không thể biết một script tùy ý sẽ sửa file, restart servic
       - apply
 ```
 
-Command/shell có giới hạn trong check mode, trừ khi module có thể dùng các tham số như `creates` hoặc `removes` để suy luận trạng thái.
+Command/shell has limitations in check mode unless the module can use parameters like `creates` or `removes` to infer state.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Tao artifact neu chua ton tai
@@ -329,9 +329,9 @@ Ví dụ:
     creates: /opt/app/build/artifact.tar
 ```
 
-`creates` giúp Ansible biết lệnh không cần chạy khi file đã tồn tại. Nhưng check mode không xác nhận artifact được tạo ra có nội dung đúng.
+`creates` informs Ansible the command need not run when the file already exists. Yet check mode does not verify whether an existing artifact holds valid content.
 
-Có thể dùng `removes` khi chỉ cần chạy lệnh nếu một file đang tồn tại:
+You can use `removes` when a command should only run if a file exists:
 
 ```yaml
 - name: Xoa artifact cu neu no dang ton tai
@@ -341,11 +341,11 @@ Có thể dùng `removes` khi chỉ cần chạy lệnh nếu một file đang t
     removes: /opt/app/build/obsolete.tar
 ```
 
-Trong check mode, Ansible có thể dự đoán lệnh sẽ được chạy nếu file được chỉ định tồn tại, hoặc bỏ qua nếu file không tồn tại. Khi apply thật, lệnh vẫn cần được kiểm tra trên môi trường thử; `removes` không chứng minh script xóa đúng tài nguyên ngoài đường dẫn được kiểm tra.
+In check mode, Ansible can predict the command will run if the specified file exists, or skip if it does not. When applying for real, the command still needs verification in a test environment; `removes` does not prove the script deletes the right resources beyond the checked path.
 
-### 8.3. Task có thể bị ép chạy thật
+### 8.3. Tasks can be forced to run for real
 
-Một task đặt:
+A task setting:
 
 ```yaml
 - name: Task doc du lieu duoc phep chay trong check
@@ -355,11 +355,11 @@ Một task đặt:
   check_mode: false
 ```
 
-có thể thực thi ngay cả khi playbook được gọi với `--check`. Đây là lý do check mode **không phải sandbox bảo mật**. Chỉ dùng `check_mode: false` khi đã xác minh lệnh thực sự chỉ đọc và an toàn.
+can execute even when the playbook is invoked with `--check`. This is why check mode is **not a security sandbox**. Use `check_mode: false` only after verifying the command is genuinely read-only and safe.
 
-### 8.4. when và register có thể khác lần chạy thật
+### 8.4. when and register can differ from a real run
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Chuan bi artifact
@@ -374,27 +374,27 @@ Ví dụ:
   when: prepare_result.rc == 0
 ```
 
-Nếu command bị skip hoặc không chạy trong check mode, `prepare_result` có thể không có dữ liệu như lượt chạy thật. Điều kiện và task phụ thuộc phía sau có thể bị skip hoặc lỗi. Với luồng phụ thuộc, hãy thiết kế mô phỏng tương thích hoặc kiểm tra riêng trong môi trường thử.
+If the command is skipped or does not execute in check mode, `prepare_result` may lack the fields of a real run. Downstream conditionals and dependent tasks may skip or fail. For dependent flows, design compatible simulations or test separately in a test environment.
 
-### 8.5. Handler chỉ phản ứng theo trạng thái changed
+### 8.5. Handlers react only to changed status
 
-Handler được notify khi task báo `changed`. Trong check mode, trạng thái này là dự đoán. Handler có thể được xếp hàng, nhưng module handler cũng có giới hạn mô phỏng. Kết quả không chứng minh service đã reload thật.
+Handlers are notified when a task reports `changed`. In check mode, this status is a prediction. Handlers may be queued, yet handler modules also have simulation limitations. Results do not prove a service actually reloaded.
 
-### 8.6. Không phải transaction
+### 8.6. Not a transaction
 
 Check mode:
 
-- Không bảo đảm mọi task được mô phỏng.
-- Không bảo đảm task không có side effect.
-- Không rollback nếu task `check_mode: false` đã thực thi.
-- Không khóa host khỏi thay đổi thủ công giữa check và apply.
-- Không bảo đảm nhiều host giữ nguyên trạng thái trong suốt quy trình.
+- Does not guarantee all tasks are simulated.
+- Does not guarantee tasks have no side effects.
+- Does not roll back if a `check_mode: false` task executes.
+- Does not lock hosts against manual edits between check and apply.
+- Does not guarantee multiple hosts retain identical state throughout the workflow.
 
-Có thể xảy ra `time-of-check to time-of-use`: hệ thống thay đổi sau khi review nhưng trước khi apply. Vì thế check và apply nên diễn ra gần nhau, có kiểm soát thay đổi và trên đúng host đã được xác nhận.
+`time-of-check to time-of-use` issues can occur: the system changes after review but before apply. Therefore, keep check and apply close together under change control and on the exact verified hosts.
 
-## 9. Dùng ansible_check_mode trong playbook
+## 9. Using ansible_check_mode in playbooks
 
-`ansible_check_mode` là magic variable cho biết lượt chạy hiện tại có ở check mode không:
+`ansible_check_mode` is a magic variable indicating whether the current run is in check mode:
 
 ```yaml
 - name: Hien thi che do chay
@@ -407,9 +407,9 @@ Có thể xảy ra `time-of-check to time-of-use`: hệ thống thay đổi sau 
       }}
 ```
 
-Có thể dùng để điều chỉnh logic, nhưng không nên làm hai luồng khác nhau đến mức check mode mất giá trị.
+It can adjust logic, though you should not diverge the two flows so far that check mode loses value.
 
-Một lệnh chỉ đọc có thể được chủ động chạy trong cả hai chế độ:
+A read-only command can be explicitly executed in both modes:
 
 ```yaml
 - name: Doc phien ban ung dung
@@ -422,9 +422,9 @@ Một lệnh chỉ đọc có thể được chủ động chạy trong cả hai
   check_mode: false
 ```
 
-Chỉ đặt `check_mode: false` nếu lệnh thực sự không thay đổi hệ thống. Đọc tài liệu chương trình và thử trên môi trường lab trước.
+Set `check_mode: false` only if the command truly does not modify the system. Read the program's documentation and test in a lab environment first.
 
-Ngược lại, có thể chỉ chạy một hành động ngoài khi thực thi thật:
+Conversely, you can run an external action only during real execution:
 
 ```yaml
 - name: Chi thuc thi hanh dong ngoai khi chay that
@@ -434,32 +434,32 @@ Ngược lại, có thể chỉ chạy một hành động ngoài khi thực thi
   when: not ansible_check_mode
 ```
 
-Nếu task bị loại khỏi check mode, hãy ghi rõ và xác minh riêng bằng thử nghiệm; không che một tác động quan trọng khỏi người review.
+If a task is excluded from check mode, document it clearly and verify separately via testing; do not hide a significant impact from reviewers.
 
-## 10. Phát hiện drift trên nhiều loại tài nguyên
+## 10. Detecting drift across multiple resource types
 
-| Tài nguyên | Module thường dùng | Thuộc tính cần kiểm tra |
+| Resource | Common modules | Attributes to check |
 | --- | --- | --- |
-| File cấu hình | `copy`, `template` | Nội dung, owner, group, mode |
-| Directory | `file` | Tồn tại, type, owner, group, permission |
-| Package | `package`, `apt`, `dnf` | Phiên bản hoặc trạng thái cài đặt |
-| Service | `service`, `systemd_service` | Running/enabled và hành động reload/restart |
-| User/group | `user`, `group` | UID/GID, shell, group membership |
-| SSH key | `ansible.posix.authorized_key` | Key được phép có hoặc không có |
-| Firewall | Module collection tương ứng | Rule thực tế và rule mong muốn |
-| Cloud resource | Module provider | State, cấu hình và thay đổi dự kiến |
+| Configuration files | `copy`, `template` | Content, owner, group, mode |
+| Directories | `file` | Existence, type, owner, group, permissions |
+| Packages | `package`, `apt`, `dnf` | Installed version or state |
+| Services | `service`, `systemd_service` | Running/enabled and reload/restart action |
+| Users/groups | `user`, `group` | UID/GID, shell, group membership |
+| SSH keys | `ansible.posix.authorized_key` | Authorized keys present or absent |
+| Firewalls | Corresponding collection module | Actual rules vs desired rules |
+| Cloud resources | Provider modules | State, configuration, and predicted changes |
 
-Mỗi module có mức hỗ trợ check mode khác nhau. Với resource ngoài máy chủ, việc đọc trạng thái có thể cần quyền API riêng; hãy kiểm tra tài liệu module và môi trường thật.
+Each module has a different level of check mode support. For off-host resources, reading state may require separate API permissions; consult module documentation and real environments.
 
-## 11. Lab: phát hiện drift rồi xác nhận bằng chạy thực
+## 11. Lab: detecting drift and confirming with real execution
 
-Lab chạy trên localhost, tạo file dưới `/tmp/ansible-check-mode-lab`. Quy trình gồm baseline sai lệch, mô phỏng, apply thật, verify và chạy lại.
+This lab runs on localhost, creating files under `/tmp/ansible-check-mode-lab`. The workflow covers drifted baseline, simulation, real apply, verification, and re-run.
 
-Chỉ chạy trong môi trường POSIX có quyền ghi `/tmp`.
+Run only in a POSIX environment with write access to `/tmp`.
 
-### 11.1. Chuẩn bị baseline sai lệch
+### 11.1. Preparing a drifted baseline
 
-Tạo `prepare-lab.yml`:
+Create `prepare-lab.yml`:
 
 ```yaml
 ---
@@ -488,17 +488,17 @@ Tạo `prepare-lab.yml`:
         mode: "0644"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i localhost, prepare-lab.yml
 ```
 
-Baseline cố tình đặt môi trường dev, port 8000 và log level debug.
+The baseline intentionally sets environment dev, port 8000, and log level debug.
 
-### 11.2. Khai báo desired state
+### 11.2. Declaring desired state
 
-Tạo `deploy-lab.yml`:
+Create `deploy-lab.yml`:
 
 ```yaml
 ---
@@ -550,43 +550,43 @@ Tạo `deploy-lab.yml`:
         fail_msg: "File chua dat metadata mong muon."
 ```
 
-Trong check mode, task `copy` dự đoán thay đổi, nhưng task `stat` sau đó vẫn đọc **trạng thái thực tế hiện có**, không đọc trạng thái tương lai sau copy mô phỏng. Assertion cuối có thể thất bại nếu baseline đang sai mode. Đây là ví dụ có chủ đích để nhận ra task sau không nhìn thấy mọi thay đổi dự kiến của task trước.
+In check mode, the `copy` task predicts changes, yet the subsequent `stat` task still reads the **actual existing state**, not the future state after a simulated copy. The final assertion can fail if the baseline has the wrong mode. This example is intentional to demonstrate that downstream tasks do not see all predicted changes from upstream tasks.
 
-Trong quy trình review thật, tách bước xem trước khỏi bước verify sau apply. Không diễn giải assertion đọc trạng thái cũ là bằng chứng copy đã áp dụng sai.
+In real review workflows, separate the preview step from the post-apply verification step. Do not interpret an assertion reading old state as proof that copy applied incorrectly.
 
-### 11.3. Chạy check và diff
+### 11.3. Running check and diff
 
 ```bash
 ansible-playbook -i localhost, deploy-lab.yml --check --diff
 ```
 
-Quan sát:
+Observations:
 
-- Task `copy` có thể báo `changed` vì nội dung và permission khác desired state.
-- Diff dự kiến đổi dev/8000/debug thành staging/8080/info.
-- Task `stat` vẫn đọc file hiện có vì check mode không ghi file mới xuống đĩa.
-- Assertion cuối có thể thất bại vì nó xác minh trạng thái hiện tại chưa được apply.
+- The `copy` task can report `changed` because content and permissions differ from desired state.
+- The predicted diff changes dev/8000/debug to staging/8080/info.
+- The `stat` task still reads the existing file because check mode does not write the new file to disk.
+- The final assertion may fail because it verifies current unapplied state.
 
-Nếu chỉ muốn review dự đoán, có thể tạm tách phần copy/stat/assert ra playbook riêng. Giữ assertion sau apply trong một lượt chạy thật để kiểm chứng trạng thái.
+If you only want to review predictions, temporarily move the copy/stat/assert checks into separate playbooks. Keep post-apply assertions inside a real execution run to verify state.
 
-### 11.4. Apply thật trên môi trường thử
+### 11.4. Real apply in the test environment
 
-Sau khi review diff và chấp nhận thay đổi, chạy:
+After reviewing the diff and accepting the change, run:
 
 ```bash
 ansible-playbook -i localhost, deploy-lab.yml
 ```
 
-Lần này copy thực sự áp dụng desired state. Task stat đọc trạng thái sau thay đổi; assertion phải đạt nếu file được tạo đúng.
+This time copy actually applies the desired state. The stat task reads the post-change state; the assertion should pass if the file was written correctly.
 
-Kiểm tra thủ công:
+Manual inspection:
 
 ```bash
 cat /tmp/ansible-check-mode-lab/app.conf
 stat -c '%a %U %G %n' /tmp/ansible-check-mode-lab/app.conf
 ```
 
-Nội dung dự kiến:
+Expected content:
 
 ```ini
 environment=staging
@@ -594,64 +594,64 @@ listen_port=8080
 log_level=info
 ```
 
-Permission dự kiến là `640`. Owner/group phụ thuộc tài khoản chạy lab; ví dụ không ép root để người học có thể thực hành bằng tài khoản thường.
+Expected permissions are `640`. Owner/group depend on the account running the lab; the example omits forcing root so learners can practice with a regular account.
 
-### 11.5. Chạy lại xác nhận idempotence
+### 11.5. Re-running to confirm idempotence
 
-Chạy lần nữa:
+Run again:
 
 ```bash
 ansible-playbook -i localhost, deploy-lab.yml
 ```
 
-Nếu nội dung và permission đã đúng, task copy thường trả `ok`, `changed: false`. Đây là dấu hiệu playbook không tạo thay đổi lặp khi hệ thống đã đạt desired state.
+If content and permissions already match, the copy task usually returns `ok`, `changed: false`. This indicates the playbook does not generate repeated changes once the system has reached desired state.
 
-Có thể dọn lab sau khi hoàn thành:
+Clean up the lab when finished:
 
 ```bash
 rm -rf /tmp/ansible-check-mode-lab
 ```
 
-Chỉ xóa đúng thư mục lab đã tạo.
+Delete only the lab directory you created.
 
-## 12. Xác nhận thực tế trên môi trường thử
+## 12. Real confirmation in a test environment
 
-Check mode giúp review trước, nhưng chỉ chạy thật trên test environment mới kiểm tra được mọi tương tác mà chế độ mô phỏng không đánh giá.
+Check mode assists with pre-review, but only a real run in a test environment tests all interactions that simulation does not evaluate.
 
-| Bước | Hành động | Bằng chứng cần giữ |
+| Step | Action | Evidence to retain |
 | --- | --- | --- |
-| Baseline | Thu thập trạng thái bằng stat/facts/module read | Host, path, metadata và thời điểm |
-| Syntax | `--syntax-check` | Kết quả cú pháp |
-| Scope | `--list-hosts` | Danh sách host được chọn |
-| Simulation | `--check --diff` | Task changed/ok/skipped và diff |
-| Review | Xác nhận nội dung, permission, host và secret | Quyết định review |
-| Test apply | Chạy thật trên host thử | Output task và kết quả |
-| Verify | Stat/assert/health check | Trạng thái sau apply |
-| Idempotence | Chạy lại cùng playbook | Không còn changed ngoài dự kiến |
-| Expand | Rollout theo batch/serial | Tỷ lệ thành công theo host |
+| Baseline | Collect state with stat/facts/read modules | Host, path, metadata, and timestamp |
+| Syntax | `--syntax-check` | Syntax result |
+| Scope | `--list-hosts` | Selected host list |
+| Simulation | `--check --diff` | Task changed/ok/skipped and diffs |
+| Review | Confirm content, permissions, hosts, and secrets | Review decision |
+| Test apply | Real run on a test host | Task output and results |
+| Verify | Stat/assert/health check | Post-apply state |
+| Idempotence | Re-run same playbook | No unexpected `changed` |
+| Expand | Roll out via batch/serial | Per-host success rate |
 
-Sau apply, xác minh file tồn tại, đúng nội dung, owner/group/mode, service health và các thuộc tính nghiệp vụ cần thiết. `assert` chỉ xác nhận biểu thức bạn viết; nếu bỏ sót một thuộc tính quan trọng thì playbook vẫn có thể pass trong khi cấu hình chưa đúng.
+After applying, verify file existence, exact content, owner/group/mode, service health, and required functional attributes. `assert` only verifies the expressions you wrote; if an important attribute is omitted, the playbook can still pass while the configuration remains incorrect.
 
-## 13. Drift report trên nhiều host
+## 13. Drift reports across multiple hosts
 
-Một nhóm host có thể có các trạng thái khác nhau:
+A host group can be in varying states:
 
-| Host | Nội dung | Mode | Kết luận |
+| Host | Content | Mode | Conclusion |
 | --- | --- | --- | --- |
-| `web01` | Giống desired | `0640` | Khớp |
-| `web02` | Khác desired | `0644` | Drift nội dung và permission |
-| `web03` | Giống desired | `0644` | Drift permission |
-| `web04` | Không tồn tại | — | Thiếu file |
+| `web01` | Matches desired | `0640` | Compliant |
+| `web02` | Differs from desired | `0644` | Content and permission drift |
+| `web03` | Matches desired | `0644` | Permission drift |
+| `web04` | Does not exist | — | Missing file |
 
-Chạy check mode với group có thể cho thấy host nào dự kiến changed. Đọc kết quả theo từng host; không kết luận toàn nhóm đúng chỉ vì một số host trả ok.
+Running check mode against a group shows which hosts are predicted `changed`. Read results per host; never conclude the entire group is compliant just because a few hosts returned `ok`.
 
-Có thể giới hạn một host:
+You can limit to a single host:
 
 ```bash
 ansible-playbook -i production.ini site.yml --limit web02 --check --diff
 ```
 
-Sau khi review và test apply, có thể rollout theo batch:
+After review and test apply, roll out in batches:
 
 ```yaml
 - name: Apply configuration gradually
@@ -672,23 +672,23 @@ Sau khi review và test apply, có thể rollout theo batch:
         state: reloaded
 ```
 
-`serial: 1` giảm số host được xử lý cùng lúc, nhưng không tự tạo rollback và không thay thế health check. Với dịch vụ quan trọng, xác minh sau từng batch và dừng nếu health không đạt.
+`serial: 1` reduces how many hosts are processed simultaneously, but does not provide automatic rollback or replace health checks. For critical services, verify after each batch and halt if health checks fail.
 
-## 14. Bảo mật diff, log và secret
+## 14. Securing diffs, logs, and secrets
 
-Diff có thể hiển thị các dòng thêm hoặc xóa. Nếu file chứa password, token, private configuration hoặc dữ liệu nhạy cảm, output có thể trở thành nơi rò rỉ bí mật.
+Diffs can display added or removed lines. If a file contains passwords, tokens, private configuration, or sensitive data, output can become a secret leak vector.
 
-Cách giảm nguy cơ:
+Ways to reduce risk:
 
-- Không đưa secret dạng rõ vào repository.
-- Dùng Ansible Vault hoặc secret manager phù hợp.
-- Đặt `diff: false` cho task copy/template có nội dung nhạy cảm.
-- Dùng `no_log: true` cho task cần tránh ghi kết quả nhạy cảm vào log.
-- Kiểm soát người xem output CI/CD và artifact run.
-- Không debug toàn bộ `hostvars` hoặc `ansible_facts` nếu có bí mật.
-- Đánh giá bản backup vì file cũ cũng có thể chứa secret.
+- Never put plaintext secrets in the repository.
+- Use Ansible Vault or an appropriate secret manager.
+- Set `diff: false` on copy/template tasks with sensitive content.
+- Use `no_log: true` on tasks that must avoid logging sensitive results.
+- Control who can view CI/CD outputs and run artifacts.
+- Do not debug full `hostvars` or `ansible_facts` if secrets are present.
+- Evaluate backup files because older files may also contain secrets.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Deploy secret-bearing config without diff
@@ -703,66 +703,66 @@ Ví dụ:
   no_log: true
 ```
 
-Tắt diff làm giảm khả năng review nội dung trực tiếp; với secret hãy thay bằng kiểm tra metadata, fingerprint hoặc xác minh từ ứng dụng mà không in giá trị bí mật.
+Disabling diff reduces direct content reviewability; for secrets, substitute metadata checks, fingerprints, or application-level verification without printing secret values.
 
-`no_log` chỉ áp dụng cho task tương ứng; nó không tự che output từ task khác, shell history, file tạm hoặc hệ thống ngoài Ansible.
+`no_log` applies only to its task; it does not mask output from other tasks, shell history, temporary files, or systems outside Ansible.
 
-## 15. Lỗi thường gặp
+## 15. Common errors
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `--check` báo task skipped | Module/action không hỗ trợ hoặc task phụ thuộc trạng thái chưa có | Đọc docs; test riêng trong môi trường thử |
-| Check báo changed nhưng apply thật không đổi | Trạng thái đổi giữa check và apply hoặc dự đoán có giới hạn | Kiểm tra lại actual state, chạy gần nhau |
-| Check báo ok nhưng apply thật thất bại | Check không xác nhận connection, quyền hay mọi điều kiện runtime | Test apply trên host thử |
-| Không có diff | Module không hỗ trợ diff, task bị skip hoặc không khác biệt | Kiểm tra support và desired state |
-| Diff chứa secret | Task cho phép xuất nội dung | Dùng diff false, no_log, Vault |
-| Assertion sau copy fail trong check | Stat đọc trạng thái thực, không đọc trạng thái mô phỏng tương lai | Tách review và verify sau apply |
-| Command không chạy trong check | Module không thể suy ra tác động tùy ý | Dùng module chuyên dụng hoặc creates/removes |
-| When sai trong check | Register từ task trước thiếu output | Thiết kế flow tương thích và test riêng |
-| Handler không chạy như dự kiến | Task không báo changed, bị skip hoặc fail sau notify | Kiểm tra task result và handler policy |
-| Chạy diff tưởng dry run nhưng file đã đổi | Chỉ dùng --diff mà không dùng --check | Dùng cả --check --diff |
-| Permission vẫn drift | Chưa khai báo owner/group/mode hoặc thiếu become | Khai báo rõ và xác minh quyền |
-| Lượt chạy sau vẫn changed | Nội dung động hoặc công cụ khác tiếp tục sửa file | Ổn định template, tìm nguồn drift |
-| Một số host không có kết quả | Unreachable hoặc host không thuộc phạm vi | Xem recap, pattern, limit và connection |
+| `--check` reports task skipped | Module/action unsupported or task depends on missing state | Read docs; test separately in test environment |
+| Check reports changed but real apply makes no change | State changed between check and apply, or limited prediction | Re-check actual state; run closely together |
+| Check reports ok but real apply fails | Check did not verify connectivity, permissions, or all runtime conditions | Test apply on a test host |
+| No diff | Module lacks diff support, task skipped, or no differences | Check support and desired state |
+| Diff contains secrets | Task allowed content output | Use `diff: false`, `no_log`, Vault |
+| Assertion after copy fails in check | Stat reads real state, not simulated future state | Separate review and post-apply verification |
+| Command does not run in check | Module cannot infer arbitrary effects | Use a dedicated module or `creates`/`removes` |
+| `when` wrong in check | Register from earlier task lacks output | Design compatible flow and test separately |
+| Handler does not run as expected | Task did not report changed, was skipped, or failed after notify | Check task result and handler policy |
+| Ran diff thinking it was dry run and file changed | Used `--diff` without `--check` | Use both `--check --diff` |
+| Permissions keep drifting | Owner/group/mode omitted or `become` missing | Declare explicitly and verify permissions |
+| Next run still reports changed | Dynamic content or another tool keeps editing the file | Stabilize template, find drift source |
+| Some hosts lack results | Unreachable or outside host scope | Inspect recap, pattern, limit, and connection |
 
-## 16. Checklist trước khi apply
+## 16. Pre-apply checklist
 
-1. Inventory và host pattern có đúng không?
-2. Desired state có nguồn rõ ràng và biến đầu vào đã được xác thực chưa?
-3. Module nào hỗ trợ check mode và diff mode?
-4. Có command, shell, custom module hoặc `check_mode: false` nào có thể tạo side effect không?
-5. Điều kiện when có phụ thuộc register/facts chỉ có lúc chạy thật không?
-6. Diff có thể chứa secret không?
-7. Permission, owner, group và backup đã được review chưa?
-8. Có task skipped hoặc host unreachable ngoài dự kiến không?
-9. Môi trường thử có tương đồng OS, package, service và quyền với production không?
-10. Có verification sau apply và chạy lại để xác nhận idempotence không?
-11. Có kế hoạch dừng/rollback nếu health check thất bại không?
-12. Kết quả được lưu lại theo host, inventory và phiên bản playbook chưa?
+1. Are the inventory and host pattern correct?
+2. Does desired state have a clear source and have input variables been validated?
+3. Which modules support check mode and diff mode?
+4. Are there any `command`, `shell`, custom modules, or `check_mode: false` tasks that could cause side effects?
+5. Do `when` conditions depend on runtime-only registers/facts?
+6. Could diffs contain secrets?
+7. Have permissions, owner, group, and backups been reviewed?
+8. Are there unexpected skipped tasks or unreachable hosts?
+9. Does the test environment match production OS, packages, services, and permissions?
+10. Are post-apply verification and re-run idempotence checks planned?
+11. Is there a stop/rollback plan if health checks fail?
+12. Are results recorded by host, inventory, and playbook version?
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-### Bài tập 1: phân biệt check và diff
+### Exercise 1: distinguishing check and diff
 
-Giải thích sự khác nhau giữa:
+Explain the differences between:
 
 - `ansible-playbook site.yml --check`
 - `ansible-playbook site.yml --diff`
 - `ansible-playbook site.yml --check --diff`
 
-Nêu lệnh nào có thể áp dụng thay đổi thật.
+State which command(s) can apply real changes.
 
-### Bài tập 2: phát hiện drift metadata
+### Exercise 2: detecting metadata drift
 
-File cần mode `0640` nhưng stat trả `0644`. Viết task assert để báo drift và task file để sửa mode. Giải thích vì sao assert không tự sửa file.
+A file requires mode `0640` yet stat returns `0644`. Write an assert task to flag the drift and a file task to fix the mode. Explain why assert does not fix the file itself.
 
-### Bài tập 3: giới hạn check mode
+### Exercise 3: check mode limits
 
-Một playbook chạy command thay cấu hình rồi đọc output qua register. Giải thích vì sao check mode có thể không có output như lần chạy thật. Đề xuất dùng module chuyên dụng, `creates`/`removes` hoặc phép kiểm tra chỉ đọc.
+A playbook runs a command to update config and reads output via register. Explain why check mode may lack the output of a real run. Propose using a dedicated module, `creates`/`removes`, or a read-only check.
 
-### Bài tập 4: review diff
+### Exercise 4: reviewing a diff
 
-Cho diff:
+Given the diff:
 
 ```diff
 -environment=dev
@@ -773,30 +773,30 @@ Cho diff:
 +log_level=info
 ```
 
-Kiểm tra host có đúng production không, port có trùng dịch vụ khác không, log level có ảnh hưởng điều tra sự cố không, file có secret không và có cần validate/health check không.
+Verify whether the host is truly production, whether the port conflicts with another service, whether the log level impacts incident investigation, whether the file holds secrets, and whether validation/health checks are needed.
 
-### Bài tập 5: quy trình hoàn chỉnh
+### Exercise 5: complete workflow
 
-Thiết kế quy trình cho nhóm web server: baseline, syntax-check, list-hosts, check/diff trên một host thử, review, apply trên test environment, verify nội dung/mode/service, chạy lại và rollout theo serial.
+Design a workflow for a web server group: baseline, syntax-check, list-hosts, check/diff on a test host, review, apply in a test environment, verify content/mode/service, re-run, and roll out with serial.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Configuration drift là gì?
-2. Vì sao check mode không phải transaction?
-3. `--diff` riêng lẻ có thể thay đổi hệ thống không?
-4. Khi nào module không thể dự đoán trạng thái trong check mode?
-5. Vì sao stat sau copy trong check mode vẫn có thể đọc nội dung cũ?
-6. `check_mode: false` tác động thế nào khi chạy `--check`?
-7. Vì sao command/shell không thể mô phỏng tổng quát?
-8. `creates` và `removes` giúp Ansible suy luận điều gì?
-9. Vì sao cần chạy thật trên môi trường thử sau khi review diff?
-10. Làm thế nào xác nhận playbook idempotent?
-11. Diff có thể làm lộ dữ liệu nào?
-12. Khi host có drift nhưng host khác đã đúng, cần đọc kết quả theo cách nào?
+1. What is configuration drift?
+2. Why is check mode not a transaction?
+3. Can `--diff` by itself modify the system?
+4. When can a module not predict state in check mode?
+5. Why can stat after copy in check mode still read old content?
+6. What effect does `check_mode: false` have when running `--check`?
+7. Why can command/shell not be simulated generically?
+8. What do `creates` and `removes` help Ansible infer?
+9. Why is a real run in a test environment needed after reviewing diffs?
+10. How do you confirm a playbook is idempotent?
+11. What data can diffs expose?
+12. When one host has drift while another is already compliant, how should results be read?
 
-**Tiêu chí hoàn thành:** Bạn xác định được drift theo desired state, dùng `--check --diff` đúng mục đích, giải thích giới hạn mô phỏng, apply trên môi trường thử, xác minh trạng thái thực và chứng minh lần chạy tiếp theo không tạo thay đổi ngoài dự kiến.
+**Completion criteria:** You can identify drift against desired state, use `--check --diff` properly, explain simulation limitations, apply in a test environment, verify actual state, and demonstrate that a subsequent run produces no unexpected changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
 - [Ansible — ansible.builtin.copy](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/copy_module.html)
@@ -805,4 +805,3 @@ Thiết kế quy trình cho nhóm web server: baseline, syntax-check, list-hosts
 - [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html)
 - [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
 - [Ansible — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html)
-

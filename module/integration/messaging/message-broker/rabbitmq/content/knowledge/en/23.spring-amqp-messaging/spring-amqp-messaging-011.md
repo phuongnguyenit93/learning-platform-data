@@ -1,38 +1,38 @@
-# Nhận theo lô và phân biệt lô gửi với lô do consumer gom
+# Batch Receiving and Distinguishing Producer-Created vs. Consumer-Created Batches
 
-> **Chương:** Gửi nhận với Spring AMQP  
-> **Phạm vi:** RabbitMQ qua AMQP 0-9-1, Spring AMQP/Spring Boot, `@RabbitListener` và `BatchingRabbitTemplate`.
+> **Chapter:** Messaging with Spring AMQP  
+> **Scope:** RabbitMQ over AMQP 0-9-1, Spring AMQP/Spring Boot, `@RabbitListener`, and `BatchingRabbitTemplate`.
 
-## 1. Vì sao có hai kiểu batch?
+## 1. Why Are There Two Types of Batches?
 
-Một dịch vụ xử lý đơn hàng nhận hàng nghìn sự kiện mỗi giây. Nếu ghi từng sự kiện riêng lẻ vào kho dữ liệu, chi phí tạo transaction và gọi I/O có thể cao. Ta muốn gom nhiều sự kiện để ghi theo lô. Nhưng từ “batch” có thể chỉ **hai thao tác ở hai phía khác nhau của RabbitMQ**:
+An order-processing service receives thousands of events per second. Persisting each event individually to a data store incurs high transaction and I/O overhead, so we want to group events for batch writes. However, the word "batch" can refer to **two operations on opposite sides of RabbitMQ**:
 
-1. **Producer-created batch (lô do bên gửi tạo):** phía gửi đóng gói nhiều thông điệp logic thành **một AMQP message vật lý** trước khi publish đến RabbitMQ.
-2. **Consumer-created batch (lô do consumer gom):** phía gửi publish **từng AMQP message vật lý riêng biệt**; listener container thu thập nhiều lần nhận rồi gọi một lần vào method nhận `List<...>`.
+1. **Producer-created batch:** the sender packs multiple logical messages into **a single physical AMQP message** before publishing to RabbitMQ.
+2. **Consumer-created batch:** the sender publishes **separate physical AMQP messages**; the listener container collects multiple deliveries and invokes a method accepting `List<...>` once.
 
-Cả hai đều có thể dẫn đến lời gọi `@RabbitListener` nhận một `List`, nhưng hành vi trên broker, khả năng xử lý lỗi và độ bền dữ liệu khác nhau.
+Both can result in a `@RabbitListener` call receiving a `List`, yet broker behavior, error handling, and data durability differ significantly.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện chính xác batch tạo ở producer, batch gom ở consumer và batch chỉ dùng để điều chỉnh ack/transaction.
-- Cấu hình `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `SimpleRabbitListenerContainerFactory`, `batchListener`, `consumerBatchEnabled` và `batchSize`.
-- Viết listener nhận `List<String>`, `List<Message>` hoặc `List<org.springframework.messaging.Message<T>>`.
-- Dự đoán batch không đủ số lượng, batch có số phần tử vượt ngưỡng, thời gian chờ, retry, redelivery và tác động của `prefetch`.
-- Chọn chiến lược xử lý lỗi và idempotency khi thao tác theo lô.
+- Accurately distinguish producer-created batches, consumer-collected batches, and batching used solely for ack/transaction grouping.
+- Configure `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `SimpleRabbitListenerContainerFactory`, `batchListener`, `consumerBatchEnabled`, and `batchSize`.
+- Write listeners accepting `List<String>`, `List<Message>`, or `List<org.springframework.messaging.Message<T>>`.
+- Predict partial batches, oversized lists, timeouts, retries, redeliveries, and `prefetch` interactions.
+- Select error-handling and idempotency strategies for batch operations.
 
-## 2. Phân biệt thông điệp vật lý và thông điệp logic
+## 2. Physical Messages vs. Logical Messages
 
-**Thông điệp logic** là một sự kiện nghiệp vụ, chẳng hạn `OrderCreated(orderId)`. **Thông điệp vật lý** là một delivery được RabbitMQ đưa vào queue và truyền đến consumer qua giao thức AMQP. Các khái niệm chỉ trùng nhau khi mỗi sự kiện được publish thành một AMQP message riêng biệt.
+A **logical message** is a business event, such as `OrderCreated(orderId)`. A **physical message** is a delivery placed into a RabbitMQ queue and transmitted to a consumer over AMQP. The two concepts coincide only when each event is published as its own separate AMQP message.
 
-| Tiêu chí | Producer-created batch | Consumer-created batch |
+| Criterion | Producer-Created Batch | Consumer-Created Batch |
 | --- | --- | --- |
-| Ai gom? | `BatchingRabbitTemplate` ở publisher | `SimpleMessageListenerContainer` ở consumer |
-| Số AMQP message trên broker | Thường **1** message vật lý chứa **N** payload logic | **N** message vật lý độc lập |
-| Queue biết từng bản ghi? | Không; queue giữ payload đã đóng gói | Có; mỗi bản ghi là một message riêng |
-| Cách tái tạo danh sách | Spring đọc metadata `springBatchFormat` và tách body | Container thu thập các delivery thành một `List` |
-| Thành phần cấu hình quan trọng | `SimpleBatchingStrategy`, `BatchingRabbitTemplate` | `consumerBatchEnabled`, `batchSize`, `receiveTimeout` |
-| Khi thất bại một bản ghi | Broker chỉ thấy message vật lý chứa toàn bộ batch | Có thể thiết kế giải quyết từng delivery; callback theo batch cần cẩn trọng |
-| Khi phù hợp | Giảm số lượt publish, người gửi và nhận cùng hiểu định dạng batch | Tối ưu xử lý DB/API theo lô nhưng vẫn muốn từng message tồn tại độc lập |
+| Who aggregates? | `BatchingRabbitTemplate` on the publisher | `SimpleMessageListenerContainer` on the consumer |
+| AMQP messages on broker | Typically **1** physical message holding **N** logical payloads | **N** independent physical messages |
+| Does queue see individual records? | No; queue stores the packed payload | Yes; each record is its own message |
+| How the list is reconstructed | Spring reads `springBatchFormat` metadata and splits body | Container collects multiple deliveries into a `List` |
+| Key config components | `SimpleBatchingStrategy`, `BatchingRabbitTemplate` | `consumerBatchEnabled`, `batchSize`, `receiveTimeout` |
+| When one record fails | Broker sees only the physical message carrying the whole batch | Can design per-delivery settlement; batch callbacks require care |
+| Best suited for | Cutting publish calls when sender and receiver share the batch format | Optimizing batch DB/API writes while keeping messages independent in the queue |
 
 ```mermaid
 flowchart TB
@@ -40,7 +40,7 @@ flowchart TB
       P1["Event A"] --> PB["BatchingRabbitTemplate"]
       P2["Event B"] --> PB
       P3["Event C"] --> PB
-      PB -->|"1 AMQP message có 3 phần"| PQ["RabbitMQ queue"]
+      PB -->|"1 AMQP message with 3 parts"| PQ["RabbitMQ queue"]
       PQ --> PD["Debatching"]
       PD --> PL["List: A, B, C"]
     end
@@ -53,15 +53,15 @@ flowchart TB
     end
 ```
 
-**Ghi nhớ:** `List<T>` trong method listener mô tả cách ứng dụng **nhận** dữ liệu, không đủ để kết luận dữ liệu được publish lên broker theo lô.
+**Takeaway:** `List<T>` in a listener signature describes how the application **receives** data; it is not enough to conclude messages were published to the broker in batches.
 
-## 3. Bước chuẩn bị: hai queue để thử nghiệm độc lập
+## 3. Setup: Two Queues for Independent Testing
 
-Bài minh họa với `RabbitTemplate`, `BatchingRabbitTemplate` và `@RabbitListener`, trong ứng dụng Spring Boot có dependency Spring AMQP dành cho **RabbitMQ AMQP 0-9-1**. Với Spring Boot 3.x và các bản Boot 4.0/4.1, dùng `spring-boot-starter-amqp`; với Boot 4.2+, xem starter `spring-boot-starter-rabbitmq` theo tài liệu phiên bản tương ứng.
+This lesson demonstrates with `RabbitTemplate`, `BatchingRabbitTemplate`, and `@RabbitListener` in a Spring Boot app configured for **RabbitMQ AMQP 0-9-1**. Use `spring-boot-starter-amqp` for Spring Boot 3.x and 4.0/4.1; for Boot 4.2+, check `spring-boot-starter-rabbitmq` per version documentation.
 
-Chạy một RabbitMQ cục bộ và cấu hình connection như bình thường. Phần dưới chỉ tập trung vào batch; ví dụ dùng payload kiểu chuỗi để không phụ thuộc JSON converter.
+Run a local RabbitMQ and configure the connection as usual. The code below focuses purely on batching, using string payloads to avoid JSON converter dependencies.
 
-Khai báo exchange direct cùng hai queue, tránh việc hai listener cạnh tranh tiêu thụ cùng một queue:
+Declare a direct exchange with two queues so listeners do not compete on the same queue:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -114,28 +114,28 @@ public class BatchTopology {
 }
 ```
 
-Spring Boot thường tự tạo `ConnectionFactory` và khai báo các bean topology trên broker khi kết nối. Nếu topology được quản lý riêng, hãy bảo đảm exchange/queue/binding tương ứng đã tồn tại trước khi thử.
+Spring Boot normally creates `ConnectionFactory` and declares topology beans on the broker upon connecting. If topology is managed externally, ensure the exchanges/queues/bindings already exist before testing.
 
-## 4. Trường hợp A — producer tạo batch trước khi gửi
+## 4. Case A — Producer Creates Batches Before Sending
 
-### 4.1. `BatchingRabbitTemplate` hoạt động thế nào?
+### 4.1. How Does `BatchingRabbitTemplate` Work?
 
-`BatchingRabbitTemplate` là biến thể của `RabbitTemplate`. Khi gọi `send`/`convertAndSend`, nó đặt các message vào bộ đệm do `BatchingStrategy` quản lý. Đến khi batch đủ số lượng, vượt giới hạn body, hết timeout hoặc được `flush`, template mới publish payload đã ghép đến RabbitMQ.
+`BatchingRabbitTemplate` is a subclass of `RabbitTemplate`. On `send`/`convertAndSend`, it buffers messages under a `BatchingStrategy`. Once the batch reaches its size limit, exceeds the byte buffer limit, hits a timeout, or is explicitly flushed via `flush()`, the template publishes the combined payload to RabbitMQ.
 
-`SimpleBatchingStrategy(batchSize, bufferLimit, timeout)` cung cấp ba ngưỡng:
+`SimpleBatchingStrategy(batchSize, bufferLimit, timeout)` takes three thresholds:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `batchSize` | Số message logic tối đa dự kiến ghép thành một lần gửi |
-| `bufferLimit` | Giới hạn byte để tránh tạo payload ghép quá lớn; có thể làm batch được gửi sớm |
-| `timeout` | Thời gian tối đa để giải phóng batch chưa đầy theo chiến lược gửi |
-| `flush()` | Chủ động đẩy batch đang tích lũy ra broker |
+| `batchSize` | Maximum logical messages expected to be packed into one send |
+| `bufferLimit` | Byte cap preventing oversized combined payloads; can trigger early flush |
+| `timeout` | Maximum wait before releasing a partially filled batch per strategy |
+| `flush()` | Explicitly pushes buffered batches out to the broker |
 
-`SimpleBatchingStrategy` dùng dạng `lengthHeader4`: body gồm các phần, mỗi phần đứng sau một trường độ dài nhị phân 4 byte. Metadata `springBatchFormat=lengthHeader4` báo cho Spring AMQP phía nhận rằng body phải được debatch. Đây là **định dạng batch của Spring AMQP**, không phải cách RabbitMQ tự hiểu nhiều message riêng bên trong một delivery.
+`SimpleBatchingStrategy` uses the `lengthHeader4` format: the body packs fragments, each prefixed with a 4-byte binary length header. Metadata `springBatchFormat=lengthHeader4` tells receiving Spring AMQP to debatch the body. This is a **Spring AMQP batch format**, not native RabbitMQ understanding multiple logical messages inside one delivery.
 
-Chiến lược đơn giản này gom các message có **cùng exchange và routing key**; nếu cần gửi nhiều tuyến khác nhau, hãy lựa chọn mô hình/template phù hợp thay vì giả định một batch có thể trộn nhiều địa chỉ tùy ý.
+This simple strategy groups messages sharing the **same exchange and routing key**; if sending across multiple routes, choose an appropriate model/template rather than assuming one batch mixes arbitrary destinations.
 
-### 4.2. Cấu hình một template gửi riêng và một template batching
+### 4.2. Configuring One Plain Template and One Batching Template
 
 ```java
 import org.springframework.amqp.rabbit.batch.SimpleBatchingStrategy;
@@ -174,9 +174,9 @@ public class BatchSenderConfig {
 }
 ```
 
-Các tên bean tách biệt cho phép ví dụ so sánh gửi từng message với gửi batch mà không lẫn template. `batchSize=5`, `bufferLimit=64 KiB` và `timeout=1000 ms` là giá trị thực hành, không phải mặc định hay khuyến nghị dùng nguyên xi ở production. `ThreadPoolTaskScheduler` giúp gửi những batch chưa đầy khi hết hạn.
+Separate bean names allow comparing individual sends against batched sends cleanly. `batchSize=5`, `bufferLimit=64 KiB`, and `timeout=1000 ms` are practice values, not production defaults or recommendations. `ThreadPoolTaskScheduler` flushes incomplete batches when the timeout expires.
 
-Gửi 5 sự kiện logic:
+Publishing 5 logical events:
 
 ```java
 import org.springframework.amqp.rabbit.core.BatchingRabbitTemplate;
@@ -204,7 +204,7 @@ public class BatchDemoPublisher {
                     "P-" + i
             );
         }
-        // Đảm bảo đẩy phần còn tồn trong buffer khi muốn kết thúc đợt gửi.
+        // Flush any remaining buffered entries at the end of a send burst.
         batchingTemplate.flush();
     }
 
@@ -220,15 +220,15 @@ public class BatchDemoPublisher {
 }
 ```
 
-Ở lượt gọi `sendProducerBatch()`, 5 lần `convertAndSend` thường tạo **một AMQP message vật lý** chứa 5 chuỗi logic. Nếu message quá lớn hoặc timeout/flush xảy ra trước, sẽ có nhiều batch nhỏ hơn. `sendFiveIndependentMessages()` tạo **5 AMQP message vật lý riêng biệt**.
+In `sendProducerBatch()`, 5 `convertAndSend` calls typically produce **one physical AMQP message** containing 5 logical strings. If messages exceed the buffer limit or timeout/flush triggers early, multiple smaller batches are sent. `sendFiveIndependentMessages()` produces **5 distinct physical AMQP messages**.
 
-**Rủi ro quan trọng:** message còn nằm trong bộ nhớ producer có thể mất khi tiến trình chết trước khi được publish. Batching không thay thế publisher confirm, durable queue, lưu trữ nguồn phát hoặc transactional outbox. Publisher confirm xác nhận **message vật lý** đã gửi, không tự xác nhận độc lập từng phần logic.
+**Critical risk:** messages sitting in producer RAM can be lost if the process crashes prior to publishing. Batching does not replace publisher confirms, durable queues, source persistence, or a transactional outbox. Publisher confirms acknowledge the **physical message** sent, not each logical fragment independently.
 
-## 5. Nhận lô do producer tạo
+## 5. Receiving Producer-Created Batches
 
-### 5.1. Nhận từng phần như listener thường
+### 5.1. Receiving Fragment by Fragment Like a Regular Listener
 
-Theo mặc định, container có thể tự debatch message chứa `springBatchFormat` và gọi method listener **mỗi lần cho một phần logic**:
+By default, the container can automatically debatch messages carrying `springBatchFormat` and invoke the listener method **once per logical fragment**:
 
 ```java
 @RabbitListener(queues = BatchTopology.PRODUCER_QUEUE)
@@ -237,11 +237,11 @@ public void onSinglePart(String payload) {
 }
 ```
 
-Với ví dụ 5 phần, dự kiến method được gọi 5 lần mặc dù broker chỉ gửi một delivery vật lý. Không chạy listener này cùng lúc với listener `List` phía dưới trên cùng queue trong lúc thử nghiệm, vì chúng sẽ cạnh tranh lấy message.
+With the 5-part example, the method is invoked 5 times even though the broker delivered one physical message. Do not run this listener concurrently on the same queue as the `List` listener below during tests, or they will compete for messages.
 
-### 5.2. Nhận cả danh sách bằng `batchListener`
+### 5.2. Receiving the Full List via `batchListener`
 
-Để method chỉ được gọi một lần với toàn bộ lô do producer gửi, dùng container factory bật `batchListener`, nhưng **chưa bật** `consumerBatchEnabled`:
+To invoke the method once with the entire producer-sent batch, configure a container factory with `batchListener` enabled while leaving `consumerBatchEnabled` **disabled**:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -258,7 +258,7 @@ public class ProducerBatchReceiverConfig {
                 new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setBatchListener(true);
-        // Không setConsumerBatchEnabled(true) trong trường hợp này.
+        // Do NOT setConsumerBatchEnabled(true) in this scenario.
         return factory;
     }
 }
@@ -281,27 +281,27 @@ public class ProducerBatchReceiver {
 }
 ```
 
-Kết quả dự kiến: `Producer batch: [P-1, P-2, P-3, P-4, P-5]`.
+Expected output: `Producer batch: [P-1, P-2, P-3, P-4, P-5]`.
 
-Ở chế độ này, bộ nhận/adapter tạo `List` bằng cách debatch các phần trong message vật lý của producer. Nó **không chủ động chờ để gom nhiều message vật lý riêng biệt**. Khi `batchListener=true` mà `consumerBatchEnabled=false`, Spring chuyển cách debatching cho listener adapter (thay vì container gọi từng phần).
+In this mode, the receiver/adapter builds the `List` by debatching the fragments inside the producer's physical message. It **does not wait to aggregate multiple separate physical messages**. When `batchListener=true` and `consumerBatchEnabled=false`, Spring delegates debatching to the listener adapter rather than invoking fragment by fragment.
 
-Nếu có nhu cầu nhận thông tin properties của từng phần, có thể khai báo `List<org.springframework.amqp.core.Message>` để lấy raw bytes; hoặc `List<org.springframework.messaging.Message<T>>` để lấy payload đã chuyển đổi cùng headers.
+If per-fragment properties are needed, declare `List<org.springframework.amqp.core.Message>` for raw bytes, or `List<org.springframework.messaging.Message<T>>` for converted payloads alongside headers.
 
-## 6. Trường hợp B — consumer gom các message gửi riêng lẻ
+## 6. Case B — Consumer Aggregates Discrete Messages
 
-### 6.1. Các flag phải bật đúng
+### 6.1. Flags That Must Be Enabled Properly
 
-Đây mới là cơ chế “gom ở phía nhận”:
+This is true "receive-side batching":
 
-- `consumerBatchEnabled=true`: cho phép container gom nhiều delivery từ broker.
-- `batchListener=true`: listener nhận `List` thay vì xử lý từng message; Spring AMQP 3.0+ cũng tự bật chế độ listener batch khi bật `consumerBatchEnabled`, nhưng khai báo tường minh giúp dễ đọc.
-- `deBatchingEnabled=true`: bắt buộc khi consumer gom batch, để các batch do producer gửi được mở thành các phần logic trước khi đưa vào danh sách.
-- `batchSize=N`: ngưỡng số **message vật lý** nhận từ broker trước khi giao một lô cho listener.
-- `receiveTimeout` và (từ Spring AMQP 3.1.2) `batchReceiveTimeout`: giới hạn chờ một phần hoặc cả quá trình gom, để lưu lượng thấp vẫn được xử lý.
+- `consumerBatchEnabled=true`: permits the container to collect multiple deliveries from the broker.
+- `batchListener=true`: listener takes a `List` instead of individual messages; Spring AMQP 3.0+ enables batch listener mode automatically when `consumerBatchEnabled` is set, though setting it explicitly aids clarity.
+- `deBatchingEnabled=true`: required when consumer batching is enabled so any producer-batched messages encountered are unpacked into logical fragments before populating the list.
+- `batchSize=N`: threshold count of **physical messages** collected from the broker before dispatching a batch to the listener.
+- `receiveTimeout` and (since Spring AMQP 3.1.2) `batchReceiveTimeout`: cap wait times for a single message or total collection window so low-traffic streams still get processed.
 
-Sử dụng `SimpleRabbitListenerContainerFactory` và `SimpleMessageListenerContainer`. `DirectRabbitListenerContainerFactory` không cung cấp consumer-side batching như `SimpleRabbitListenerContainerFactory`; nó chỉ có thể hỗ trợ debatch các lô từ producer.
+Use `SimpleRabbitListenerContainerFactory` and `SimpleMessageListenerContainer`. `DirectRabbitListenerContainerFactory` does not provide SMLC-style consumer-side batching; it can only debatch producer-created batches.
 
-### 6.2. Cấu hình factory
+### 6.2. Configuring the Factory
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -327,16 +327,16 @@ public class ConsumerBatchReceiverConfig {
         factory.setBatchReceiveTimeout(1_500L); // Spring AMQP >= 3.1.2
         factory.setPrefetchCount(8);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
-        factory.setDefaultRequeueRejected(false); // demo: tránh requeue vô hạn
+        factory.setDefaultRequeueRejected(false); // demo: avoid infinite requeue
 
         return factory;
     }
 }
 ```
 
-`batchReceiveTimeout` khống chế **tổng thời gian thu thập** batch; `receiveTimeout` ảnh hưởng thời gian chờ tiếp một lần nhận. Khi chỉ đến 2 message, listener không cần đợi mãi cho đủ 4; một phần batch sẽ được giao khi hết điều kiện chờ. Tăng `batchSize` thường cải thiện hiệu quả I/O theo lô nhưng cũng làm tăng độ trễ cho message đầu tiên khi lưu lượng thưa.
+`batchReceiveTimeout` caps the **total collection time** for a batch; `receiveTimeout` governs waiting for the next individual receive. When only 2 messages arrive, the listener does not wait forever for 4; a partial batch is delivered once the wait condition expires. Raising `batchSize` improves batch I/O efficiency at the cost of higher latency for the earliest messages during sparse traffic.
 
-Ví dụ listener:
+Listener example:
 
 ```java
 import java.util.List;
@@ -353,17 +353,17 @@ public class ConsumerBatchReceiver {
         System.out.printf("Consumer collected %d records: %s%n",
                 payloads.size(), payloads);
 
-        // Trong ứng dụng thật: ghi DB theo một lô và kiểm soát idempotency.
-        // Trả về bình thường để container xử lý ack ở chế độ AUTO.
+        // Real app: persist batch to DB with idempotency controls.
+        // Return normally so container settles ACKs under AUTO mode.
     }
 }
 ```
 
-Nếu publish 5 message độc lập, với `batchSize=4` có thể thấy một callback 4 phần tử và một callback 1 phần tử; kết quả cụ thể phụ thuộc thời điểm nhận, timeout, concurrency và lưu lượng. Không nên coi ranh giới callback là phân đoạn nghiệp vụ cố định.
+Publishing 5 independent messages with `batchSize=4` may yield one callback of 4 items and one of 1 item; exact grouping depends on arrival timing, timeouts, concurrency, and traffic. Never treat callback batch boundaries as fixed business segments.
 
-### 6.3. Dùng `application.yml` khi thích cấu hình qua Spring Boot
+### 6.3. Using `application.yml` for Spring Boot Config
 
-Tùy phiên bản Boot, có thể bật consumer batching cho **simple listener mặc định** như sau:
+Depending on Boot version, you can enable consumer batching for the **default simple listener**:
 
 ```yaml
 spring:
@@ -377,19 +377,19 @@ spring:
         prefetch: 8
 ```
 
-`consumer-batch-enabled` và `batch-size` là cấu hình gom message vật lý; với listener method cụ thể vẫn cần bảo đảm factory tương ứng dùng batch listener. Nếu cần nhiều listener có cấu hình khác nhau, factory riêng như phần trên dễ kiểm soát hơn. `batchReceiveTimeout` cũng có thể được cấu hình trực tiếp trên factory; ở Spring AMQP 4.2+ có thể override `batchSize`/`batchReceiveTimeout` theo từng `@RabbitListener`, nhưng **override không tự bật consumer batching**.
+`consumer-batch-enabled` and `batch-size` configure physical message collection; for a given listener method, still ensure its factory enables batch listening. When different listeners need distinct settings, dedicated factories as shown above are easier to reason about. `batchReceiveTimeout` can also be set on the factory directly; in Spring AMQP 4.2+, `batchSize`/`batchReceiveTimeout` can be overridden per `@RabbitListener`, though **overrides do not enable consumer batching by themselves**.
 
-## 7. Vì sao một danh sách có thể lớn hơn `batchSize`?
+## 7. Why Can a List Exceed `batchSize`?
 
-Đây là tình huống dễ nhầm nhất khi cả producer và consumer đều dùng batch.
+This is the easiest nuance to overlook when both producer and consumer batching are active.
 
-Giả sử producer gửi:
+Suppose the producer sends:
 
-- Message vật lý M1 chứa 5 sự kiện logic `A1...A5`.
-- Message vật lý M2 chứa 1 sự kiện `B1`.
-- Message vật lý M3 chứa 1 sự kiện `C1`.
+- Physical message M1 containing 5 logical events `A1...A5`.
+- Physical message M2 containing 1 event `B1`.
+- Physical message M3 containing 1 event `C1`.
 
-Consumer dùng `consumerBatchEnabled=true`, `batchSize=3`, `deBatchingEnabled=true`. Container gom **3 message vật lý**, sau đó debatch và đưa **7 phần tử logic** vào một lần gọi listener.
+The consumer configures `consumerBatchEnabled=true`, `batchSize=3`, `deBatchingEnabled=true`. The container collects **3 physical messages**, debatches them, and delivers **7 logical elements** in a single listener invocation.
 
 ```text
 RabbitMQ queue:
@@ -398,33 +398,33 @@ RabbitMQ queue:
   M3 = C1                (1 physical delivery)
 
 Consumer batchSize = 3 physical messages
-  -> nhận M1, M2, M3
-  -> debatch M1
+  -> receives M1, M2, M3
+  -> debatches M1
   -> listener(List) = [A1,A2,A3,A4,A5,B1,C1]
   -> list.size() = 7 > batchSize (3)
 ```
 
-**`batchSize` trong consumer-side batching đếm message vật lý**, không trực tiếp giới hạn tuyệt đối `List.size()`. Đó cũng là lý do không thể dùng `batchSize` để bảo đảm danh sách chiếm ít hơn một lượng RAM cố định. Hãy tính đến giới hạn kích thước payload ở producer và lượng bộ nhớ của consumer.
+**`batchSize` in consumer-side batching counts physical messages**, not a hard ceiling on `List.size()`. Therefore, you cannot rely on `batchSize` alone to guarantee a list uses less than a fixed amount of RAM. Account for producer payload limits and consumer memory headroom.
 
-## 8. `batchSize` không đồng nghĩa với “listener nhận batch”
+## 8. `batchSize` Does Not Always Mean "Listener Receives a Batch"
 
-Trong `SimpleMessageListenerContainer`, `batchSize` còn có các vai trò ngoài việc gom bản ghi:
+In `SimpleMessageListenerContainer`, `batchSize` also serves roles beyond collecting records into a `List`:
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 | --- | --- |
-| `batchSize=10`, `consumerBatchEnabled=false`, listener nhận `String` | Listener vẫn có thể được gọi **từng message**; `batchSize` liên quan tần suất ack hoặc số message mỗi transaction |
-| `batchListener=true`, `consumerBatchEnabled=false` | Nhận `List` cho **lô do producer tạo**, không gom các delivery độc lập thành lô |
-| `consumerBatchEnabled=true`, `batchListener=true` | Gom các delivery vật lý từ broker rồi giao `List`; tự debatch producer batch khi gặp |
-| `prefetchCount=10` | Broker có thể gửi trước tối đa khoảng 10 delivery chưa ack cho consumer; không đồng nghĩa callback có 10 phần tử |
+| `batchSize=10`, `consumerBatchEnabled=false`, listener takes `String` | Listener is still invoked **message by message**; `batchSize` governs ack frequency or messages per transaction |
+| `batchListener=true`, `consumerBatchEnabled=false` | Receives `List` for **producer-created batches**; does not collect discrete deliveries |
+| `consumerBatchEnabled=true`, `batchListener=true` | Collects physical deliveries from broker and delivers `List`; auto-debatches producer batches encountered |
+| `prefetchCount=10` | Broker can pre-deliver up to ~10 unacked deliveries; does not imply callbacks carry 10 elements |
 
-Ở chế độ `AcknowledgeMode.AUTO`, framework gửi acknowledgement sau khi listener xử lý thành công theo chính sách của container; điều này không có nghĩa việc lưu toàn bộ batch đã trở thành transaction nguyên tử giữa RabbitMQ và database. Khi `batchSize` lớn hơn `prefetchCount` trong `SimpleMessageListenerContainer`, framework có thể nâng prefetch để tránh không bao giờ gom đủ lô.
+Under `AcknowledgeMode.AUTO`, the framework sends acknowledgements after the listener succeeds per container policy; this does not turn persisting the entire batch into an atomic transaction spanning RabbitMQ and the database. When `batchSize` exceeds `prefetchCount` on `SimpleMessageListenerContainer`, the framework may raise prefetch to prevent stalling before collecting a full batch.
 
-Một batch listener không phù hợp với kiểu `@RabbitListener` đa phương thức (`@RabbitHandler` chọn overload), và không hỗ trợ reply trực tiếp theo kiểu RPC có một response tương ứng từng message trong batch.
+A batch listener cannot be combined with multi-method `@RabbitListener` (`@RabbitHandler` overload dispatch) and does not support RPC-style direct replies matching one response per item in the batch.
 
-## 9. Chữ ký listener: List nào để dùng?
+## 9. Listener Signatures: Which List Type Should You Use?
 
 ```java
-// 1) Chỉ cần business payload, không cần message properties:
+// 1) Only need business payloads, no message properties:
 @RabbitListener(
         queues = BatchTopology.CONSUMER_QUEUE,
         containerFactory = "consumerBatchListenerFactory"
@@ -433,7 +433,7 @@ public void values(List<String> values) {
     // ...
 }
 
-// 2) Cần đọc byte payload + MessageProperties của Spring AMQP:
+// 2) Need raw byte payloads + Spring AMQP MessageProperties:
 @RabbitListener(
         queues = BatchTopology.CONSUMER_QUEUE,
         containerFactory = "consumerBatchListenerFactory"
@@ -442,7 +442,7 @@ public void raw(List<org.springframework.amqp.core.Message> messages) {
     // Message#getBody(), getMessageProperties()
 }
 
-// 3) Payload đã chuyển đổi và headers theo Spring Messaging:
+// 3) Converted payloads and Spring Messaging headers:
 @RabbitListener(
         queues = BatchTopology.CONSUMER_QUEUE,
         containerFactory = "consumerBatchListenerFactory"
@@ -453,31 +453,31 @@ public void typed(
 }
 ```
 
-**Lưu ý:** Ba method trên chỉ minh họa **ba chữ ký thay thế**; khi chạy thử, chỉ kích hoạt **một listener trên queue tương ứng** để không cạnh tranh phân phối. Nếu dùng DTO `OrderEvent` thay `String`, hãy cấu hình JSON `MessageConverter` tương thích Spring AMQP của dự án và thống nhất schema producer–consumer.
+**Note:** These three methods show **three alternative signatures**; when testing, enable **only one listener per queue** to avoid competing distribution. If using a DTO `OrderEvent` instead of `String`, configure a JSON `MessageConverter` compatible with your Spring AMQP version and align schemas across producer and consumer.
 
-Khi cần xác định phần cuối cùng của **producer batch** nhưng vẫn xử lý từng phần, Spring AMQP cung cấp `AmqpHeaders.LAST_IN_BATCH` và `AmqpHeaders.BATCH_SIZE`. Đây là thông tin về phần logic sau debatch, không phải một cơ chế giao dịch mới.
+When needing to detect the end of a **producer batch** while still processing fragment by fragment, Spring AMQP provides `AmqpHeaders.LAST_IN_BATCH` and `AmqpHeaders.BATCH_SIZE`. These describe logical fragments after debatching, not a new transaction boundary.
 
-## 10. Acknowledgement, lỗi giữa batch và redelivery
+## 10. Acknowledgements, Mid-Batch Errors, and Redelivery
 
-### 10.1. Producer batch: broker chỉ nhìn thấy một delivery
+### 10.1. Producer Batch: Broker Sees Only One Delivery
 
-Một producer batch gồm `A`, `B`, `C` nhưng được truyền như một AMQP message vật lý. Nếu callback listener xử lý `A` thành công, `B` thất bại, container phải xử lý lỗi ở mức **delivery vật lý chứa cả batch**. RabbitMQ không thể tự `nack` riêng `B` bên trong payload đã ghép. Nếu requeue, toàn bộ lô vật lý có thể được phát lại; `A` cũng có thể được xử lý lần nữa.
+A producer batch holding `A`, `B`, `C` travels as one physical AMQP message. If the listener processes `A` cleanly and fails on `B`, the container must handle failure at the **physical delivery level containing the entire batch**. RabbitMQ cannot `nack` `B` alone inside the packed payload. If requeued, the whole physical batch can redeliver—meaning `A` may run again.
 
-Khi đẩy vào dead-letter exchange, broker cũng dead-letter **message vật lý đã ghép**; nếu mục tiêu là dead-letter từng phần logic, ứng dụng phải triển khai tách, lưu và publish lại từng sự kiện thất bại theo cách có kiểm soát.
+When dead-lettered, the broker dead-letters the **entire packed physical message**; if you want individual failed logical records dead-lettered separately, the application must split, persist, and re-publish failing events under controlled logic.
 
-### 10.2. Consumer batch: nhiều delivery độc lập nhưng callback là một lần
+### 10.2. Consumer Batch: Independent Deliveries, Single Callback
 
-Ở consumer batch, RabbitMQ vẫn quản lý từng delivery vật lý riêng. Tuy nhiên, nếu method xử lý `List` rồi ném exception, framework có thể áp dụng ack/reject/requeue cho **nhiều delivery đang chờ**; đừng giả định nó tự phát hiện record nào thất bại để retry đúng record đó.
+In consumer batching, RabbitMQ still tracks each physical delivery separately. However, if the `List`-accepting method throws an exception, the framework can apply ack/reject/requeue across **the batch's pending deliveries**; do not assume it detects which individual record failed to retry only that record.
 
-Khi có logic “thử ghi batch rồi fallback ghi từng record”, phải thiết kế rõ cách xác nhận từng message và tránh ack trước khi dữ liệu đã bền vững. Với `AcknowledgeMode.MANUAL`, listener phải dùng delivery tag/channel phù hợp và tự ack/nack chính xác các delivery; nhầm `multiple=true` có thể xác nhận luôn những delivery chưa xử lý. Đừng tự thêm `basicAck` trong listener đã dùng chế độ `AUTO`.
+If implementing "try batch insert, fall back to record-by-record," carefully design per-message settlement and avoid acking before durability is guaranteed. Under `AcknowledgeMode.MANUAL`, the listener must track delivery tags/channels accurately and settle deliveries explicitly; misusing `multiple=true` can acknowledge unprocessed deliveries. Never manually call `basicAck` inside an `AUTO`-mode listener.
 
-Spring AMQP khuyến cáo **thận trọng với retry interceptor dành cho consumer-created batch**: sau khi batch thất bại, framework không xác định được chính xác phần tử hỏng để recovery từng message. Nếu nghiệp vụ đòi retry/DLQ từng sự kiện, cân nhắc listener xử lý từng message hoặc workflow có trạng thái xử lý riêng từng record.
+Spring AMQP advises **caution when pairing retry interceptors with consumer-created batches**: after a batch failure, the framework cannot tell which element failed in order to recover individual messages. If business requirements demand per-event retries/DLQs, prefer per-message listeners or workflows tracking per-record status.
 
-### 10.3. Bảo đảm idempotency và transaction
+### 10.3. Ensuring Idempotency and Transactions
 
-Giả sử listener nhận `[evt-1, evt-2, evt-3]`, xử lý xong `evt-1` và `evt-2` nhưng kết nối bị mất trước ack. Khi RabbitMQ giao lại, các sự kiện đã thành công có thể xuất hiện lần nữa.
+Suppose a listener receives `[evt-1, evt-2, evt-3]`, finishes `evt-1` and `evt-2`, and loses connectivity before acking. When RabbitMQ redelivers, already-completed events reappear.
 
-Một cách tiếp cận đáng tin cậy là gán `eventId` bất biến cho từng sự kiện, rồi lưu việc đã xử lý vào database bằng unique constraint/trong cùng transaction với thay đổi nghiệp vụ:
+A reliable approach assigns an immutable `eventId` to each event and records completion in the database via a unique constraint inside the same transaction as the business change:
 
 ```text
 for each event in delivered batch:
@@ -491,76 +491,76 @@ for each event in delivered batch:
 return success only after all required records are durable
 ```
 
-Đây là pseudocode mô tả nguyên tắc; cách phân phối transaction thực tế có thể là một transaction bao cả lô hoặc nhiều transaction độc lập. Nếu cần phân loại bản ghi lỗi, nên lưu kết quả theo `eventId` để khi redelivery không gây tác dụng phụ lặp.
+This pseudocode illustrates the principle; real transaction boundaries may span the whole batch or commit per record. When isolating failing records, persist outcomes by `eventId` so redeliveries never duplicate side effects.
 
-## 11. Hiệu năng và giới hạn tải
+## 11. Performance and Load Limits
 
-Batching giúp giảm overhead mỗi lần publish hoặc mỗi lần gọi DB, nhưng đổi lại có chi phí đợi, sử dụng bộ nhớ và tăng độ khó xử lý lỗi.
+Batching lowers per-publish or per-DB-call overhead, trading off added wait latency, memory footprint, and error-handling complexity.
 
-| Tùy chọn | Tăng lên có thể giúp | Đổi lại cần kiểm soát |
+| Option | Increasing It Helps | Trade-Offs to Control |
 | --- | --- | --- |
-| Producer `batchSize` | Ít lần publish hơn | Chờ đầy batch; mất thêm dữ liệu chưa publish nếu process chết |
-| Producer `bufferLimit` | Chứa lô lớn hơn | Memory và kích thước AMQP message tăng |
-| Producer `timeout` | Tăng khả năng gom đủ lô | Tăng publish latency cho sự kiện đầu tiên |
-| Consumer `batchSize` | Giảm số lần gọi xử lý/DB | Độ trễ, lượng message chưa ack, kích thước `List` |
-| `batchReceiveTimeout` | Gom thêm message ở lưu lượng thấp | Độ trễ tối đa khi gom |
-| `prefetchCount` | Duy trì đủ delivery để xử lý | Nhiều message unacked mỗi consumer, tốn bộ nhớ |
-| `concurrency` | Tăng xử lý song song | Thêm kết nối/channel, cạnh tranh tài nguyên và thay đổi thứ tự xử lý |
+| Producer `batchSize` | Fewer publish calls | Wait to fill batch; more buffered data at risk on process crash |
+| Producer `bufferLimit` | Larger packed batches | Higher memory use and larger AMQP message sizes |
+| Producer `timeout` | Higher chance of filling batches | Higher publish latency for the first event |
+| Consumer `batchSize` | Fewer processing/DB round-trips | Latency, unacked counts, `List` size |
+| `batchReceiveTimeout` | Collects fuller batches at low traffic | Maximum collection delay |
+| `prefetchCount` | Keeps enough deliveries ready | More unacked messages per consumer, higher memory |
+| `concurrency` | More parallel execution | More connections/channels, resource contention, changed order |
 
-Cần đo **throughput (msg/s logic)**, **p50/p95/p99 latency từ publish đến xử lý**, **queue depth**, **unacked count**, **batch-size phân phối**, **retry/DLQ rate**, **CPU, RAM** và thời gian commit DB. Không nên so sánh chỉ trên số message hiển thị trong RabbitMQ Management UI vì producer batch làm số message **vật lý** thấp hơn số sự kiện **logic**.
+Measure **logical throughput (msg/s)**, **p50/p95/p99 publish-to-process latency**, **queue depth**, **unacked count**, **batch-size distribution**, **retry/DLQ rates**, **CPU, RAM**, and DB commit time. Avoid comparing solely by message rates shown in RabbitMQ Management UI because producer batching makes **physical** counts lower than **logical** event counts.
 
-Nếu cần độ trễ thấp, batch cỡ nhỏ và timeout ngắn thường dễ kiểm soát hơn. Nếu yêu cầu nhất quán và xử lý lỗi từng sự kiện nghiêm ngặt, ưu tiên producer gửi các message độc lập rồi để consumer gom cho thao tác DB, kết hợp idempotency và các lựa chọn ack phù hợp.
+For low latency, smaller batches and short timeouts are easier to bound. When strict per-event consistency and error isolation matter, prefer publishing discrete messages on the producer and batching on the consumer for DB writes, backed by idempotency and appropriate ack settings.
 
-## 12. Thực hành ba thí nghiệm để phân biệt tận mắt
+## 12. Three Hands-On Experiments to See the Difference
 
-### Thí nghiệm A — producer gửi một batch vật lý
+### Experiment A — Producer Sends One Physical Batch
 
-1. Chạy broker với topology của mục 3, cấu hình `BatchSenderConfig` và `ProducerBatchReceiver` có `producerBatchListenerFactory`.
-2. Gọi `sendProducerBatch()` từ một `CommandLineRunner`, test hoặc controller nội bộ.
-3. Quan sát listener nhận một danh sách khoảng 5 phần tử: `[P-1, P-2, P-3, P-4, P-5]`.
-4. Tạm tắt listener, gửi lại một batch, quan sát số message **ready** trên queue; khi đủ 5 phần, thường thấy **1 message vật lý**.
+1. Run the broker with Section 3 topology, `BatchSenderConfig`, and `ProducerBatchReceiver` using `producerBatchListenerFactory`.
+2. Call `sendProducerBatch()` from a `CommandLineRunner`, test, or internal controller.
+3. Observe the listener receiving a list of 5 elements: `[P-1, P-2, P-3, P-4, P-5]`.
+4. Temporarily stop the listener, send another batch, and inspect **ready** count on the queue; once all 5 pack together, you typically see **1 physical message**.
 
-Thay `batchSize` của `SimpleBatchingStrategy` thành `10`, gửi chỉ 3 phần và đợi timeout; kiểm tra batch ngắn được giải phóng dù chưa đủ 10.
+Change `SimpleBatchingStrategy`'s `batchSize` to `10`, send only 3 items, and wait past the timeout; verify the partial batch flushes without reaching 10.
 
-### Thí nghiệm B — consumer gom các message riêng lẻ
+### Experiment B — Consumer Collects Discrete Messages
 
-1. Chạy `ConsumerBatchReceiver` với `consumerBatchListenerFactory`, `batchSize=4`.
-2. Gọi `sendFiveIndependentMessages()`.
-3. Quan sát các callback chứa các nhóm `C-...`. Kích thước từng nhóm có thể là 4 rồi 1, hoặc nhỏ hơn do timing.
-4. Tạm tắt listener, gửi lại 5 message và xem queue; có **5 message vật lý** riêng biệt.
+1. Run `ConsumerBatchReceiver` with `consumerBatchListenerFactory`, `batchSize=4`.
+2. Call `sendFiveIndependentMessages()`.
+3. Observe callbacks containing `C-...` groups. Group sizes may be 4 then 1, or smaller depending on timing.
+4. Temporarily stop the listener, send 5 more messages, and inspect the queue; observe **5 separate physical messages**.
 
-Tiếp tục gửi 1 message rồi đợi quá thời gian gom; xác nhận listener xử lý lô ngắn, không bị kẹt chờ đủ 4.
+Send 1 message and wait past the collection timeout; verify the listener processes the partial batch rather than stalling for 4.
 
-### Thí nghiệm C — kết hợp hai cơ chế
+### Experiment C — Combining Both Mechanisms
 
-Trong một môi trường test riêng, định tuyến một producer-created batch chứa 5 phần và thêm hai message riêng vào **cùng queue** được xử lý bởi consumer factory có `consumerBatchEnabled=true`, `batchSize=3`. Khi 3 delivery được gom đủ, số phần tử logic có thể bằng 7; thử in cả `messages.size()` và số delivery vật lý để chứng minh `batchSize` không phải giới hạn của danh sách logic.
+In an isolated test environment, route one 5-fragment producer-created batch plus two individual messages into the **same queue** consumed by a factory with `consumerBatchEnabled=true`, `batchSize=3`. Once all 3 deliveries are collected, the logical element count reaches 7; print both `messages.size()` and physical delivery count to prove `batchSize` does not cap the logical list.
 
-**Tiêu chí đạt:** Học viên giải thích được vì sao 5 bản ghi có thể tương ứng 1 hoặc 5 message trong queue, vì sao `batchSize=3` có thể cho `List` 7 phần tử, và vì sao lỗi 1 phần tử của producer batch không thể `nack` riêng bằng broker.
+**Completion criteria:** learners can explain why 5 records may correspond to 1 or 5 messages in a queue, why `batchSize=3` can yield a 7-element `List`, and why a failure on one element in a producer batch cannot be individually `nack`ed by the broker.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | What to Check |
 | --- | --- | --- |
-| Listener chỉ nhận một `String` mỗi lần | Chưa bật batch listener hoặc đang dùng factory thường | Xem `containerFactory` và `batchListener` |
-| Đặt `batchSize=10` nhưng callback không thành `List` | `consumerBatchEnabled` vẫn `false` | Phân biệt ack batch với consumer batching |
-| Bật `batchListener` nhưng message độc lập không được gom | Chỉ kích hoạt producer batch adapter | Bật `consumerBatchEnabled=true` trên simple factory |
-| `List.size()` lớn hơn `batchSize` | Có producer batch được debatch | Đếm physical delivery và logical record |
-| Không đủ `batchSize` vẫn gọi listener | Timeout làm giao partial batch | Kiểm tra `receiveTimeout`/`batchReceiveTimeout` |
-| Bản ghi đã ghi DB bị lặp | Requeue/redelivery sau lỗi hoặc mất ack | Dùng `eventId`, unique constraint và idempotency |
-| DLQ chứa một payload lớn thay vì bản ghi lỗi | Producer batch chỉ là một AMQP message | Thiết kế recover/tách sự kiện lỗi ở ứng dụng |
-| Không thấy tăng throughput khi tăng batch | Bottleneck ở DB, CPU, mạng, converter hoặc contention | Đo các chỉ số end-to-end thay vì chỉ đếm callback |
+| Listener receives only one `String` at a time | Batch listener not enabled or using regular factory | Check `containerFactory` and `batchListener` |
+| Set `batchSize=10` yet callback doesn't get `List` | `consumerBatchEnabled` is still `false` | Distinguish ack batching from consumer batching |
+| Enabled `batchListener` yet discrete messages aren't collected | Only activates producer-batch adapter | Enable `consumerBatchEnabled=true` on simple factory |
+| `List.size()` exceeds `batchSize` | Producer batch was debatched | Count physical deliveries vs. logical records |
+| Listener invoked below `batchSize` | Timeout released a partial batch | Check `receiveTimeout`/`batchReceiveTimeout` |
+| Duplicate DB writes | Requeue/redelivery after failure or lost ack | Use `eventId`, unique constraints, and idempotency |
+| DLQ holds one huge payload instead of failed record | Producer batch is a single AMQP message | Split and recover failing logical records in application code |
+| Throughput doesn't rise when increasing batch size | Bottleneck in DB, CPU, network, converter, or contention | Measure end-to-end metrics instead of counting callbacks |
 
-## 14. Câu hỏi kiểm tra
+## 14. Self-Check Questions
 
-1. Producer đã publish 20 sự kiện qua `BatchingRabbitTemplate` với `batchSize=10`. Nếu không vượt buffer/timeout, RabbitMQ nhận bao nhiêu message vật lý?
-2. Cùng 20 sự kiện đó được publish riêng qua `RabbitTemplate`; consumer đặt `batchSize=5`, `consumerBatchEnabled=true`. Queue nhận bao nhiêu message vật lý, listener có thể được gọi bao nhiêu lần?
-3. `batchListener=true` nhưng `consumerBatchEnabled=false` có tự gom 5 message riêng thành một callback không? Vì sao?
-4. Vì sao producer batch với 8 phần tử và consumer batch `batchSize=3` không bảo đảm `List.size() <= 3`?
-5. Nếu phần thứ ba trong producer batch lỗi, broker có thể chỉ dead-letter phần đó mà không cần ứng dụng tách lại không?
-6. Cần bảo vệ điều gì để khi consumer batch bị retry, dữ liệu đã xử lý không bị ghi trùng?
-7. Một hệ thống muốn tối ưu bulk insert nhưng vẫn cần retry từng sự kiện độc lập nên ưu tiên mô hình nào, và cần đánh đổi gì?
+1. A producer publishes 20 events through `BatchingRabbitTemplate` with `batchSize=10`. Without hitting buffer limits or timeouts, how many physical messages does RabbitMQ receive?
+2. Those same 20 events are published individually via `RabbitTemplate`; the consumer sets `batchSize=5`, `consumerBatchEnabled=true`. How many physical messages enter the queue, and how many times might the listener be invoked?
+3. Does `batchListener=true` with `consumerBatchEnabled=false` aggregate 5 discrete messages into one callback? Why or why not?
+4. Why doesn't an 8-fragment producer batch combined with consumer batch `batchSize=3` guarantee `List.size() <= 3`?
+5. If the third fragment in a producer batch fails, can the broker dead-letter only that fragment without application-level splitting?
+6. What safeguard prevents processed records from being written twice when a consumer batch retries?
+7. When a system wants bulk-insert optimization yet needs per-event retries, which model should it prefer and what are the trade-offs?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Sending Messages: Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html)
 - [Spring AMQP — Batched Messages / Debatching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html)

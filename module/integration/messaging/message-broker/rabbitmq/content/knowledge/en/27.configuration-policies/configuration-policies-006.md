@@ -1,28 +1,28 @@
-# Cấu hình TTL, DLX, giới hạn queue bằng policy
+# Configuring TTL, DLX, and Queue Limits Using Policies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, producer gửi sự kiện qua **exchange**, broker định tuyến theo **binding/routing key** vào **queue**, và consumer xử lý, ACK/NACK. Tuy nhiên, khi consumer ngừng hoạt động hoặc tăng tải đột ngột, queue có thể tích lũy hàng triệu message; khi message đã quá hạn nghiệp vụ hoặc xử lý thất bại, cần quyết định có bỏ, dead-letter, lưu để điều tra hay phát lại.
+In asynchronous messaging systems with RabbitMQ, producers send events through an **exchange**, the broker routes them via **bindings/routing keys** into a **queue**, and consumers process and ACK/NACK them. However, when consumers stop or traffic spikes, queues can accumulate millions of messages; when messages become stale or fail processing, you must decide whether to discard, dead-letter, retain for investigation, or replay them.
 
-Chương **Cấu hình và chính sách** giới thiệu cách quản lý hành vi của queue bằng **RabbitMQ policy** thay vì nhúng cứng mọi tham số vào mã Java/Spring AMQP. Bài này tập trung vào ba nhóm tham số:
+The **Configuration and Policies** chapter introduces managing queue behavior via **RabbitMQ policies** instead of hard-coding every parameter into Java/Spring AMQP code. This lesson focuses on three parameter groups:
 
-1. **TTL**: `message-ttl` (thời gian sống của message trong queue), `expires` (thời gian không dùng đến trước khi queue bị xóa).
-2. **DLX (Dead Letter Exchange)**: `dead-letter-exchange` và `dead-letter-routing-key`, nơi chuyển message đã hết hạn hoặc bị từ chối.
-3. **Giới hạn queue**: `max-length`, `max-length-bytes` và `overflow` để kiểm soát backlog và phản ứng khi queue đầy.
+1. **TTL**: `message-ttl` (how long messages remain in a queue) and `expires` (idle time before an unused queue is deleted).
+2. **DLX (Dead Letter Exchange)**: `dead-letter-exchange` and `dead-letter-routing-key`, where expired or rejected messages are routed.
+3. **Queue limits**: `max-length`, `max-length-bytes`, and `overflow` to bound backlogs and control behavior when a queue is full.
 
-Học xong, bạn có thể:
+After completing this lesson, you can:
 
-- Dùng `rabbitmqctl set_policy`, Management UI/API để khai báo, xem và cập nhật policy theo vhost/regex.
-- Giải thích đúng thời điểm message hết hạn, hành vi dead-letter, phân biệt giới hạn số message với tổng byte.
-- Hiểu sự khác nhau giữa **regular policy**, **client `x-arguments`** và **operator policy**, cũng như precedence/priority.
-- Viết topology Spring Boot bằng `Queue`/`DirectExchange`/`Binding` mà không hardcode TTL/DLX/length; kiểm thử các policy trên RabbitMQ lab.
-- Lập kế hoạch rollout và rollback policy an toàn, tránh vô tình xóa backlog, drop event hay cấu hình DLQ thành vòng lặp.
+- Use `rabbitmqctl set_policy` and the Management UI/API to declare, inspect, and update policies by vhost/regex.
+- Accurately explain message expiration timing, dead-letter behavior, and the difference between message count limits and total body byte limits.
+- Understand the differences among **regular policies**, **client `x-arguments`**, and **operator policies**, as well as precedence/priority.
+- Define Spring Boot topology using `Queue`/`DirectExchange`/`Binding` without hard-coding TTL/DLX/length; test policies on a lab RabbitMQ instance.
+- Plan safe policy rollouts and rollbacks, avoiding accidental backlog deletion, dropped events, or DLQ loops.
 
-> **Phạm vi:** RabbitMQ AMQP 0-9-1, queue classic/quorum và Java/Spring AMQP. Các key policy được nêu theo tài liệu RabbitMQ 4.x; mức độ hỗ trợ thay đổi theo **loại queue**. RabbitMQ Streams có retention riêng, không đồng nhất với TTL của classic/quorum queue. Với Spring Boot 3.x và 4.0–4.1 dùng `spring-boot-starter-amqp`; từ Spring Boot 4.2 dùng `spring-boot-starter-rabbitmq` cho AMQP 0-9-1.
+> **Scope:** RabbitMQ AMQP 0-9-1, classic/quorum queues, and Java/Spring AMQP. Policy keys follow RabbitMQ 4.x documentation; support varies by **queue type**. RabbitMQ Streams have their own retention mechanisms, distinct from classic/quorum queue TTL. For Spring Boot 3.x and 4.0–4.1 use `spring-boot-starter-amqp`; from Spring Boot 4.2 onward use `spring-boot-starter-rabbitmq` for AMQP 0-9-1.
 
-## 1. Policy là gì và giải quyết vấn đề nào?
+## 1. What Is a Policy and What Problem Does It Solve?
 
-RabbitMQ **policy** là cấu hình dạng JSON cho một tập queue/exchange phù hợp với **regex tên tài nguyên trong một virtual host**. Policy có thể được cập nhật khi broker đang chạy và áp dụng cho queue hiện có hoặc queue được tạo sau này, tùy key và loại queue.
+A RabbitMQ **policy** is a JSON configuration applied to a set of queues/exchanges matching a **resource name regex within a virtual host**. Policies can be updated while the broker is running and apply to existing or future queues depending on the key and queue type.
 
 ```mermaid
 flowchart LR
@@ -35,12 +35,12 @@ flowchart LR
     OPS["Operator policy<br/>resource guardrails"] -.-> Q
 ```
 
-Ví dụ, một ứng dụng Spring Boot đang khai báo queue `lab.orders.work.q` không cần redeploy chỉ để thay `message-ttl` từ 60 giây lên 90 giây, nếu tham số này **chỉ được điều khiển bằng policy**. Việc cập nhật policy sẽ làm RabbitMQ áp dụng lại cấu hình cho queue khớp regex.
+For example, a Spring Boot app declaring `lab.orders.work.q` does not need a redeployment just to raise `message-ttl` from 60 seconds to 90 seconds if that parameter is **controlled exclusively by a policy**. Updating the policy triggers RabbitMQ to reapply the configuration to queues matching the regex.
 
-### Vì sao không đặt toàn bộ vào x-arguments trong code?
+### Why Not Put Everything in Code via `x-arguments`?
 
 ```java
-// Cách gắn chặt cấu hình vận hành vào code:
+// Coupling operational configuration tightly into code:
 Queue queue = QueueBuilder.durable("lab.orders.work.q")
         .ttl(60_000)
         .deadLetterExchange("lab.orders.dlx")
@@ -49,46 +49,46 @@ Queue queue = QueueBuilder.durable("lab.orders.work.q")
         .build();
 ```
 
-Đoạn trên cho thấy cách tạo queue với `x-message-ttl`, `x-dead-letter-exchange` và `x-max-length`. Nó hợp lệ trong một số ứng dụng nhỏ, nhưng bất tiện khi cần đổi policy mà không deploy lại hoặc thay đổi các queue đang tồn tại. Nếu queue đã có tham số khai báo không tương thích, redeclare có thể bị broker từ chối bằng `PRECONDITION_FAILED`.
+The snippet above shows creating a queue with `x-message-ttl`, `x-dead-letter-exchange`, and `x-max-length`. That works in small apps, but becomes inconvenient when policies must change without redeploying or when altering existing queues. If a queue already exists with incompatible declaration parameters, redeclaring can be rejected with `PRECONDITION_FAILED`.
 
-**Cách ưu tiên cho bài này:** mã ứng dụng quản lý **tên queue/exchange/binding**, còn TTL, DLX, giới hạn backlog và overflow nằm trong policy đã được quản trị. Với tham số bắt buộc cố định lúc khai báo, như **queue type** (`x-queue-type`) hoặc số mức priority classic queue (`x-max-priority`), vẫn phải quyết định tại thời điểm tạo queue; không dùng policy để đổi queue type từ classic sang quorum.
+**Preferred approach in this lesson:** application code manages **queue/exchange/binding names**, while TTL, DLX, backlog limits, and overflow live in managed policies. Parameters fixed at declaration time, such as **queue type** (`x-queue-type`) or classic queue priority levels (`x-max-priority`), must still be decided when creating the queue; never use a policy to switch a queue type from classic to quorum.
 
-## 2. Cấu trúc và phạm vi của một policy
+## 2. Structure and Scope of a Policy
 
-Một policy có năm thuộc tính cốt lõi:
+A policy has five core attributes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `name` | Tên policy trong vhost | `lab-orders-guard` |
-| `pattern` | Regex khớp tên queue/exchange | `^lab\.orders\.work\.q$` |
-| `definition` | JSON các tham số policy | `{"message-ttl":60000}` |
-| `priority` | Độ ưu tiên nếu nhiều regular policy cùng match | `10` |
-| `apply-to` | Chỉ áp dụng cho queue, exchange, classic/quorum/stream... | `queues` |
+| `name` | Policy name within the vhost | `lab-orders-guard` |
+| `pattern` | Regex matching queue/exchange names | `^lab\.orders\.work\.q$` |
+| `definition` | JSON of policy parameters | `{"message-ttl":60000}` |
+| `priority` | Precedence when multiple regular policies match | `10` |
+| `apply-to` | Target resource type: queues, exchanges, classic/quorum/streams... | `queues` |
 
-**Chú ý:** policy thuộc **một vhost**. Hai queue cùng tên trong hai vhost khác nhau không mặc nhiên dùng cùng policy. Trong ví dụ, các lệnh mặc định chạy trên vhost `/`; môi trường khác phải thêm `-p <vhost>`, chẳng hạn `-p /orders-lab`, vào lệnh quản trị.
+**Note:** policies belong to **one vhost**. Two same-named queues in different vhosts do not share a policy by default. In examples, commands run on the default `/` vhost; other environments must add `-p <vhost>`, such as `-p /orders-lab`, to admin commands.
 
-### Viết regex có chủ đích
+### Writing Intentional Regexes
 
-| Pattern | Khớp với | Rủi ro |
+| Pattern | Matches | Risk |
 | --- | --- | --- |
-| `.*` | Gần như tất cả tên queue trong phạm vi `apply-to` | Có thể làm TTL/DLX ảnh hưởng cả queue không liên quan |
-| `^lab\.orders\.` | Các queue bắt đầu bằng `lab.orders.` | Có thể bao gồm cả DLQ/retry queue của domain |
-| `^lab\.orders\.work\.q$` | Chỉ queue `lab.orders.work.q` | Thích hợp kiểm thử một queue rõ ràng |
-| `^lab\.orders\.(created|cancelled)\.q$` | Hai queue tên cụ thể theo domain | Phù hợp nhiều queue đã thống nhất contract |
+| `.*` | Nearly all queue names within `apply-to` scope | May apply TTL/DLX to unrelated queues |
+| `^lab\.orders\.` | Queues starting with `lab.orders.` | May also catch the domain's DLQs/retry queues |
+| `^lab\.orders\.work\.q$` | Only `lab.orders.work.q` | Suitable for targeting one specific queue |
+| `^lab\.orders\.(created\|cancelled)\.q$` | Two specific domain queues | Suitable for multiple queues with an agreed contract |
 
-Regex `.` không escape là ký tự đại diện cho **bất kỳ một ký tự**, vì vậy `^lab.orders` có thể khớp hơn mong muốn. Dùng `\.` để khớp dấu chấm thật.
+An unescaped `.` in regex is a wildcard matching **any single character**, so `^lab.orders` can match more than intended. Use `\.` to match a literal dot.
 
-### Một queue áp dụng bao nhiêu regular policy?
+### How Many Regular Policies Apply to One Queue?
 
-RabbitMQ chọn **tối đa một regular policy** cho mỗi queue/exchange khi có nhiều policy cùng khớp. Policy với **priority lớn hơn** được ưu tiên; nếu priority bằng nhau, kết quả lựa chọn có thể không xác định. RabbitMQ **không tự cộng dồn** một policy TTL và một policy DLX chỉ vì cả hai khớp queue.
+RabbitMQ selects **at most one regular policy** per queue/exchange when multiple policies match. The policy with the **higher priority** wins; if priorities tie, selection can be non-deterministic. RabbitMQ **does not automatically combine** a TTL policy and a DLX policy just because both match the queue.
 
-Vì vậy, nếu muốn cùng lúc có **TTL + DLX + max-length + overflow** trên một queue, phương án đơn giản nhất là **đặt cả bốn nhóm key vào cùng một policy**. Operator policy là tầng cấu hình riêng, được xử lý theo quy tắc merging dành cho operator, không phải một regular policy thứ hai để bổ sung tùy ý.
+Therefore, to get **TTL + DLX + max-length + overflow** together on one queue, the simplest approach is to **put all four parameter groups into one policy**. Operator policies are a separate configuration tier processed under operator merging rules, not a second regular policy to tack on arbitrarily.
 
-## 3. TTL: message và queue là hai thứ khác nhau
+## 3. TTL: Message TTL vs. Queue Expiration
 
 ### 3.1. Message TTL — `message-ttl`
 
-`message-ttl` giới hạn thời gian message được giữ **trong một queue**, tính bằng **mili giây**. Ví dụ:
+`message-ttl` limits how long a message is kept **in a queue**, in **milliseconds**. Example:
 
 ```json
 {
@@ -96,19 +96,19 @@ Vì vậy, nếu muốn cùng lúc có **TTL + DLX + max-length + overflow** tr�
 }
 ```
 
-Đây là **60 giây**, không phải 60 giây kể từ khi consumer nhận message. Nếu một publish đi vào hai queue, mỗi queue có thể có TTL khác nhau và message có thể hết hạn ở queue A nhưng vẫn còn ở queue B.
+This is **60 seconds**, not 60 seconds after a consumer receives the message. If a publish is routed to two queues, each queue can have a different TTL, and the message can expire in queue A while remaining in queue B.
 
-- Giá trị là **số nguyên không âm** tính bằng millisecond; `0` có nghĩa message hết hạn gần như ngay khi tới queue nếu không được giao ngay cho consumer.
-- TTL được áp dụng cho **message chờ** trong queue. Một consumer đã nhận message và đang xử lý không bị RabbitMQ “thu hồi ACK” chỉ vì queue TTL hết hạn.
-- RabbitMQ bảo đảm expired messages không được deliver như message hợp lệ sau expiry; nhưng việc **dọn tài nguyên và dead-letter** có thể chưa diễn ra đúng tại mốc thời gian tuyệt đối, nhất là khi message đã hết hạn nằm sau message khác.
-- Requeue/redelivery **không làm mới** TTL đã tính của message như một yêu cầu mới.
-- Thay policy TTL trên queue đang có backlog có thể làm các message cũ **hết hạn ngay theo giá trị mới**, gây sự thay đổi số message đột ngột.
+- The value is a **non-negative integer** in milliseconds; `0` means the message expires almost immediately upon reaching the queue unless delivered to a consumer right away.
+- TTL applies to **queued messages**. A consumer already processing a delivered message does not have its ACK "revoked" by RabbitMQ merely because the queue TTL elapsed.
+- RabbitMQ guarantees expired messages are not delivered as valid messages after expiry; however, **resource cleanup and dead-lettering** may not happen at the exact millisecond, especially when an expired message sits behind others.
+- Requeue/redelivery **does not reset** the message's TTL as if it were newly published.
+- Updating a TTL policy on a queue with an existing backlog can cause older messages to **expire immediately under the new value**, causing a sudden drop in queue depth.
 
-Với per-message TTL (`expiration` do publisher gắn), nếu đồng thời có per-queue TTL, thời hạn hiệu lực là thời hạn ngắn hơn. Per-message `expiration` là **chuỗi biểu diễn số mili giây** trong AMQP 0-9-1 properties; không phải key `message-ttl` của policy.
+With per-message TTL (`expiration` set by the publisher), if a per-queue TTL also exists, the shorter effective deadline applies. Per-message `expiration` is a **string representation of milliseconds** in AMQP 0-9-1 properties; it is not the policy key `message-ttl`.
 
 ### 3.2. Queue TTL — `expires`
 
-`expires` lại quyết định thời gian **queue không được sử dụng** trước khi RabbitMQ xóa **toàn bộ queue**:
+`expires` determines how long a **queue can remain unused** before RabbitMQ deletes the **entire queue**:
 
 ```json
 {
@@ -116,23 +116,23 @@ Với per-message TTL (`expiration` do publisher gắn), nếu đồng thời c�
 }
 ```
 
-Giá trị `1800000` là **30 phút**. Một queue được xem là không còn được sử dụng khi không có consumer, không được redeclare gần đây và không có `basic.get` trong khoảng thời gian tương ứng. Queue có thể được xóa sau khi đủ thời gian, nhưng không có cam kết xóa đúng từng mili giây.
+`1800000` is **30 minutes**. A queue is considered unused when it has no consumers, has not been recently redeclared, and has had no `basic.get` within that period. The queue may be deleted once the period elapses, without a strict millisecond deletion guarantee.
 
-**Cảnh báo rất quan trọng:** khi **cả queue hết hạn**, các message còn trong queue **không được dead-letter** do sự kiện queue bị xóa. Queue TTL vì vậy không phải cách “đưa backlog còn lại sang DLQ”!
+**Critical warning:** when an **entire queue expires**, remaining messages inside it **are not dead-lettered** by the queue-deletion event. Queue TTL is therefore never a way to "move remaining backlog to the DLQ"!
 
-Queue expiration phù hợp chủ yếu cho **queue tạm**, ví dụ reply queue RPC không còn requester. Không nên tùy tiện đặt `expires` trên queue nghiệp vụ durable mà ứng dụng cần giữ trong thời gian bảo trì hoặc downtime dài, vì queue có thể bị xóa cùng toàn bộ backlog.
+Queue expiration suits **temporary queues**, such as RPC reply queues whose requester disappeared. Never casually apply `expires` to durable business queues that apps expect to persist across maintenance or long downtime, or the queue and its entire backlog may be deleted.
 
-| Thuộc tính | `message-ttl` | `expires` |
+| Property | `message-ttl` | `expires` |
 | --- | --- | --- |
-| Đối tượng hết hạn | Từng message trong queue | **Bản thân queue** |
-| Đơn vị | Mili giây | Mili giây |
-| Giá trị `0` | Có nghĩa expiry ngay nếu chưa deliver | **Không hợp lệ**: phải lớn hơn 0 |
-| Có tạo dead-letter? | Có thể, nếu queue có DLX và định tuyến phù hợp | **Không**, khi xóa cả queue |
-| Trường hợp sử dụng | Đơn hàng chờ quá hạn, retry delay, dữ liệu thời gian thực có hạn | Reply queue tạm hoặc queue không cần giữ lâu |
+| What expires | Individual messages in the queue | **The queue itself** |
+| Unit | Milliseconds | Milliseconds |
+| Value `0` | Expires immediately if not delivered at once | **Invalid**: must be greater than 0 |
+| Triggers dead-lettering? | Possibly, if the queue has a DLX and valid routing | **No**, when the whole queue is deleted |
+| Use case | Expiring orders, retry delays, time-bounded real-time data | Temporary reply queues or short-lived queues |
 
-### 3.3. Đặt message TTL bằng policy
+### 3.3. Setting Message TTL via Policy
 
-Ví dụ riêng, chỉ áp dụng cho một queue đã chọn:
+Standalone example applying to one chosen queue:
 
 ```bash
 rabbitmqctl set_policy lab-orders-ttl \
@@ -141,35 +141,35 @@ rabbitmqctl set_policy lab-orders-ttl \
   --apply-to queues --priority 10
 ```
 
-Đây là ví dụ độc lập để hiểu syntax. **Khi cần DLX và giới hạn queue trên cùng queue**, hãy dùng **policy tổng hợp** ở mục 6 thay vì tạo đồng thời ba regular policy chồng nhau có priority khác nhau.
+This is an isolated syntax example. **When you also need DLX and queue limits on the same queue**, use the **combined policy** in section 6 instead of creating three overlapping regular policies with different priorities.
 
-### 3.4. TTL và thời điểm dead-letter
+### 3.4. TTL and Dead-Letter Timing
 
 ```mermaid
 flowchart TD
     P["Publish OrderCreated"] --> Q[("Queue<br/>message-ttl=60s")]
-    Q --> C{"Consumer nhận<br/>trước khi TTL hết?"}
-    C -->|"Có"| W["Xử lý + ACK/NACK"]
-    C -->|"Không"| X["Expired"]
-    X --> D{"Có DLX và binding<br/>hợp lệ?"}
-    D -->|"Có"| DLQ[("Dead-letter queue")]
-    D -->|"Không"| DROP["Message không được giữ lại"]
+    Q --> C{"Consumer receives<br/>before TTL expires?"}
+    C -->|"Yes"| W["Process + ACK/NACK"]
+    C -->|"No"| X["Expired"]
+    X --> D{"Has valid DLX and<br/>binding?"}
+    D -->|"Yes"| DLQ[("Dead-letter queue")]
+    D -->|"No"| DROP["Message is not retained"]
 ```
 
-TTL **không** thay thế retry/backoff hoặc cam kết xử lý. Message có thể hết hạn khi producer gửi nhưng consumer ngừng hoạt động; nếu nghiệp vụ bắt buộc xử lý mọi đơn hàng, đặt TTL ngắn chỉ để giảm queue depth có thể gây mất sự kiện quan trọng.
+TTL **does not** replace retry/backoff or processing guarantees. Messages can expire if producers publish while consumers are offline; if business logic requires processing every order, a short TTL just to keep queue depth low will lose important events.
 
-## 4. DLX: chuyển message đã chết sang nơi xử lý khác
+## 4. DLX: Routing Dead Messages Elsewhere
 
-**Dead Letter Exchange** là exchange bình thường, được broker dùng để **republish** message từ queue nguồn khi một trong các tình huống sau xảy ra:
+A **Dead Letter Exchange** is an ordinary exchange used by the broker to **republish** messages from a source queue when one of these events occurs:
 
-1. Consumer `basicReject(tag, false)` hoặc `basicNack(tag, false, false)`.
-2. Message trong queue **hết TTL**.
-3. Queue vượt **max-length/max-length-bytes** và broker phải loại message theo overflow policy.
-4. **Quorum queue** vượt `delivery-limit` (khi được cấu hình/hỗ trợ).
+1. A consumer calls `basicReject(tag, false)` or `basicNack(tag, false, false)`.
+2. A message in the queue **expires due to TTL**.
+3. The queue exceeds **max-length/max-length-bytes** and the broker evicts a message per the overflow policy.
+4. A **quorum queue** exceeds `delivery-limit` (when configured/supported).
 
-Ngược lại, **consumer ACK thành công** không làm dead-letter, `basicNack(tag, false, true)` yêu cầu **requeue** chứ không đưa sang DLX, và **queue bị xóa vì expires** cũng không dead-letter backlog. <https://www.rabbitmq.com/docs/dlx>
+Conversely, a **successful consumer ACK** does not dead-letter, `basicNack(tag, false, true)` requests a **requeue** rather than sending to the DLX, and a **queue deleted due to `expires`** does not dead-letter its backlog. <https://www.rabbitmq.com/docs/dlx>
 
-### 4.1. Hai key DLX quan trọng
+### 4.1. Two Important DLX Keys
 
 ```json
 {
@@ -178,11 +178,11 @@ Ngược lại, **consumer ACK thành công** không làm dead-letter, `basicNac
 }
 ```
 
-- `dead-letter-exchange` là **tên exchange trong cùng vhost** được dùng khi dead-letter.
-- `dead-letter-routing-key` là **routing key mới** broker sử dụng khi republish. Nếu không đặt, message thường giữ các routing key từ lần publish trước theo quy tắc của RabbitMQ.
-- DLX **không tự tạo** queue đích. Phải có exchange, queue và binding tương ứng để message có chỗ đến.
+- `dead-letter-exchange` is the **name of an exchange in the same vhost** used when dead-lettering.
+- `dead-letter-routing-key` is the **new routing key** used by the broker when republishing. If omitted, messages keep their original routing keys per RabbitMQ rules.
+- DLX **does not automatically create** the target queue. The exchange, queue, and binding must exist for messages to land somewhere.
 
-Ví dụ direct DLX:
+Direct DLX example:
 
 ```text
 Publisher --order.created--> lab.orders.events
@@ -202,28 +202,28 @@ Publisher --order.created--> lab.orders.events
                             lab.orders.dead.q
 ```
 
-### 4.2. Thiếu DLX hoặc sai routing dẫn tới điều gì?
+### 4.2. What Happens If the DLX Is Missing or Misrouted?
 
-Nếu queue có `dead-letter-exchange` nhưng exchange đích không tồn tại đúng lúc broker cần dead-letter, message có thể bị mất. Nếu DLX tồn tại nhưng **không có binding nào match `orders.failed`**, message cũng có thể không được giữ. Một publisher ACK cho lần gửi ban đầu **không bảo đảm** lần republish nội bộ này thành công.
+If a queue specifies `dead-letter-exchange` but that target exchange does not exist when dead-lettering happens, the message can be lost. If the DLX exists but **no binding matches `orders.failed`**, the message can also be dropped. An initial publisher ACK **does not guarantee** that this internal republish succeeds.
 
-Vì vậy, phải kiểm tra **toàn tuyến**:
+Therefore, verify the **entire path**:
 
-- DLX có tồn tại, kiểu exchange chính xác không?
-- DLQ đã được tạo và binding đúng routing key chưa?
-- Broker có quyền và có khả năng ghi message đến đích không?
-- DLQ có TTL/max-length khác làm message biến mất trước khi điều tra không?
+- Does the DLX exist with the correct exchange type?
+- Has the DLQ been created and bound with the right routing key?
+- Does the broker have permission and capacity to route to the destination?
+- Does the DLQ itself have another TTL/max-length that could drop messages before investigation?
 
-**Quyền tại lúc khai báo queue:** RabbitMQ kiểm tra quyền `configure` trên queue, `read` trên queue và `write` trên DLX đối với người dùng khai báo queue có DLX, theo mô hình quyền được tài liệu RabbitMQ mô tả. Đội platform nên cấp quyền có chủ đích, không mở regex quyền toàn vhost chỉ để sửa lỗi triển khai.
+**Permissions at queue declaration:** RabbitMQ verifies `configure` on the queue, `read` on the queue, and `write` on the DLX for the user declaring a queue with DLX, per RabbitMQ's authorization model. Platform teams should grant intentional permissions rather than opening vhost-wide wildcard regexes just to bypass deployment errors.
 
-### 4.3. Không tự coi DLX là bảo đảm “không mất dữ liệu”
+### 4.3. Do Not Assume DLX Alone Guarantees "Zero Data Loss"
 
-Dead-lettering là một lần publish nội bộ. Ở cấu hình mặc định, broker có thể chuyển message mà **không chờ publisher confirm nội bộ**, nên sự cố đích có thể làm mất message. Quorum queues hỗ trợ cơ chế **at-least-once dead-lettering** khi được bật và cấu hình đúng; cần đánh giá giới hạn, lưu lượng, destination availability, tài nguyên và operator policy trước khi dùng. <https://www.rabbitmq.com/docs/dlx>
+Dead-lettering is an internal publish. Under default settings, the broker may forward messages **without waiting for internal publisher confirms**, so destination failures can lose messages. Quorum queues support **at-least-once dead-lettering** when enabled and properly configured; evaluate limits, throughput, destination availability, resources, and operator policies before enabling. <https://www.rabbitmq.com/docs/dlx>
 
-Với dữ liệu tài chính/đơn hàng không chấp nhận mất, DLQ chỉ là một phần; vẫn cần producer outbox, publisher confirms, consumer idempotency, giám sát backlog và phương án replay/đối soát.
+For financial/order data that cannot be lost, a DLQ is only part of the architecture; you still need producer outbox, publisher confirms, consumer idempotency, backlog monitoring, and replay/reconciliation procedures.
 
-### 4.4. Tránh vòng lặp dead-letter
+### 4.4. Avoiding Dead-Letter Loops
 
-Nếu queue A có DLX dẫn về chính A hoặc tạo chuỗi A → B → A không được kiểm soát, các message có thể lặp hoặc bị RabbitMQ loại trong một số chu kỳ không có explicit rejection. Hãy vẽ sơ đồ trước khi cấu hình retry bằng TTL + DLX:
+If queue A's DLX routes back to A itself or forms an uncontrolled A → B → A cycle, messages can loop or be dropped by RabbitMQ during cycles without explicit rejection. Always diagram the flow before combining TTL + DLX for retries:
 
 ```text
 Consumer NACK requeue=false
@@ -233,11 +233,11 @@ Consumer NACK requeue=false
     -> work.queue
 ```
 
-Nếu thực sự thiết kế retry kiểu trên, cần **giới hạn số lần thử**, backoff, idempotency, DLQ cuối cùng và bảo đảm routing ổn định. Quorum queues các phiên bản mới có tính năng delayed retry riêng; không nên tự tạo một vòng dead-letter vô hạn chỉ vì “chờ 10 giây rồi thử lại”.
+If you design retries this way, enforce **bounded retry attempts**, backoff, idempotency, a final DLQ, and stable routing. Newer RabbitMQ quorum queues provide native delayed retry capabilities; avoid building an infinite dead-letter loop just to "wait 10 seconds and retry."
 
-### 4.5. Theo dõi nguyên nhân qua `x-death`
+### 4.5. Tracing Causes via `x-death`
 
-RabbitMQ bổ sung `x-death` header vào message AMQP 0-9-1 khi dead-letter, có thông tin queue nguồn, reason (`expired`, `rejected`, `maxlen`, `delivery_limit` tùy trường hợp) và số lần. Có thể kiểm tra header bằng Java/Spring AMQP:
+RabbitMQ appends an `x-death` header to AMQP 0-9-1 messages upon dead-lettering, recording source queue, reason (`expired`, `rejected`, `maxlen`, `delivery_limit` depending on case), and count. Inspect this header in Java/Spring AMQP:
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -251,25 +251,25 @@ public void inspectDeadLetter(Message message) {
 }
 ```
 
-Đây là mã minh họa quan sát metadata. Trong production, tránh log toàn bộ body hoặc header nhạy cảm; `x-death` không thay thế **business retry counter** được kiểm soát ở tầng ứng dụng cho mọi workflow.
+This snippet illustrates observing metadata. In production, avoid logging full message bodies or sensitive headers; `x-death` also does not replace an application-controlled **business retry counter** for every workflow.
 
-## 5. Giới hạn queue: max-length, max-length-bytes và overflow
+## 5. Queue Limits: `max-length`, `max-length-bytes`, and `overflow`
 
-Khi consumer tắt hoặc xử lý chậm hơn publish rate, queue có thể tăng backlog. RabbitMQ cho phép đặt:
+When consumers are down or slower than the publish rate, queues accumulate backlogs. RabbitMQ lets you set:
 
-| Key policy | Kiểu | Ví dụ | Ý nghĩa |
+| Policy Key | Type | Example | Meaning |
 | --- | --- | --- | --- |
-| `max-length` | Số nguyên không âm | `1000` | Giới hạn số message tính theo quy tắc của queue |
-| `max-length-bytes` | Số nguyên không âm | `10485760` | Giới hạn tổng byte **body** của các message tính vào length |
-| `overflow` | Chuỗi | `drop-head` | Khi vượt giới hạn, loại message cũ ở đầu queue |
-| `overflow` | Chuỗi | `reject-publish` | Từ chối message mới khi queue đầy, có thể báo NACK cho publisher confirm |
-| `overflow` | Chuỗi | `reject-publish-dlx` | Từ chối publish mới **và** dead-letter message bị từ chối theo hỗ trợ của queue |
+| `max-length` | Non-negative integer | `1000` | Maximum message count per queue counting rules |
+| `max-length-bytes` | Non-negative integer | `10485760` | Maximum total **body** bytes of messages counted toward length |
+| `overflow` | String | `drop-head` | When exceeded, evicts oldest messages from the head of the queue |
+| `overflow` | String | `reject-publish` | Rejects new messages when full, potentially sending publisher confirm NACK |
+| `overflow` | String | `reject-publish-dlx` | Rejects new publishes **and** dead-letters rejected messages per queue support |
 
-Nếu cả `max-length` và `max-length-bytes` được đặt, **giới hạn nào bị chạm trước sẽ có hiệu lực**. `max-length-bytes` dựa trên **body bytes**, không bao gồm toàn bộ overhead metadata, index, replication hoặc các chi phí disk khác.
+If both `max-length` and `max-length-bytes` are set, **whichever limit is hit first takes effect**. `max-length-bytes` measures **body bytes** only, excluding full metadata, index, replication, or other disk overhead.
 
-**Điểm dễ nhầm:** giới hạn length của classic queue chủ yếu tính các message **ready**, không phải các message đang ở trạng thái **unacked** trên consumer. Đối với quorum queue, một số message delayed/retry và pending at-least-once dead lettering cũng được tính; cần xem tài liệu loại queue đang dùng. Không được coi `max-length` là mức trần cho tổng RAM/disk mà broker có thể sử dụng.
+**Common misconception:** classic queue length limits primarily count **ready** messages, not **unacked** messages currently held by consumers. For quorum queues, delayed/retry messages and messages pending at-least-once dead-lettering can also count; check documentation for your queue type. Never treat `max-length` as a ceiling on total broker RAM or disk usage.
 
-### 5.1. Overflow mặc định: drop-head
+### 5.1. Default Overflow: `drop-head`
 
 ```json
 {
@@ -278,11 +278,11 @@ Nếu cả `max-length` và `max-length-bytes` được đặt, **giới hạn n
 }
 ```
 
-Khi đầy, broker ưu tiên giữ **các message mới** và loại các message **cũ nhất** ở đầu queue. Nếu DLX đúng thì message bị loại có thể được dead-letter; nếu không thì backlog cũ bị mất.
+When full, the broker favors keeping **newer messages** and discards the **oldest** messages at the head of the queue. With a valid DLX, evicted messages can be dead-lettered; otherwise the old backlog is lost.
 
-**Không dùng `drop-head` cho luồng bắt buộc xử lý đầy đủ mọi nghiệp vụ** chỉ để “queue không tăng”. Ví dụ, loại đơn hàng cũ khi consumer Billing đang offline là quyết định mất dữ liệu nghiệp vụ.
+**Never use `drop-head` for workflows requiring complete business processing** just to "stop the queue from growing." Dropping old orders while a Billing consumer is offline causes silent business data loss.
 
-### 5.2. Overflow reject-publish
+### 5.2. Overflow `reject-publish`
 
 ```json
 {
@@ -291,34 +291,34 @@ Khi đầy, broker ưu tiên giữ **các message mới** và loại các messag
 }
 ```
 
-Khi queue đầy, broker từ chối các publish mới tới queue đó. Nếu bật **publisher confirms**, broker có thể gửi `basic.nack` tới publisher. Producer phải coi NACK là kết quả không thành công, **giữ event trong outbox** và retry có backoff/cảnh báo; không tự bỏ message vì lời gọi `convertAndSend` trả về bình thường.
+When full, the broker rejects new publishes to that queue. With **publisher confirms** enabled, the broker can send `basic.nack` to the publisher. Producers must treat NACK as a failed publish, **keep the event in an outbox**, and retry with backoff/alerting—never discard a message just because `convertAndSend` returned normally.
 
-Nếu một message được route đến **nhiều queue** và **một queue từ chối**, broker có thể báo publisher NACK dù những queue khác **đã nhận message**. Vì vậy retry cùng event ID có thể tạo duplicate ở các queue đã chấp nhận; consumer cần idempotency. <https://www.rabbitmq.com/docs/maxlength>
+If one message routes to **multiple queues** and **one queue rejects**, the broker can NACK the publisher even though the other queues **accepted the message**. Thus, retrying with the same event ID can create duplicates on the queues that already accepted it; consumers need idempotency. <https://www.rabbitmq.com/docs/maxlength>
 
-### 5.3. Overflow reject-publish-dlx
+### 5.3. Overflow `reject-publish-dlx`
 
-`reject-publish-dlx` thêm đường dead-letter cho message mới bị từ chối. Điều này không tự bảo đảm DLQ luôn nhận được: DLX/binding/queue đích phải tồn tại, và độ tin cậy của dead-lettering vẫn phụ thuộc loại queue/cấu hình. Nếu DLQ cũng đầy hoặc các policy chồng chéo, có thể tiếp tục mất message.
+`reject-publish-dlx` adds dead-lettering for newly rejected messages. This does not automatically guarantee the DLQ receives them: DLX/binding/target queue must exist, and dead-lettering reliability still depends on queue type and config. If the DLQ is also full or policies conflict, messages can still be lost.
 
-**Không mặc định dùng `reject-publish-dlx` như giải pháp tổng quát để không mất dữ liệu**. Với backlog quan trọng, hãy thử hành vi này trên đúng phiên bản broker và queue type, theo dõi cả NACK của producer lẫn nội dung DLQ.
+**Do not treat `reject-publish-dlx` as a universal zero-loss solution.** For critical backlogs, test this behavior on your exact broker version and queue type, monitoring both producer NACKs and DLQ contents.
 
-### 5.4. Giới hạn queue không phải giới hạn prefetch hoặc toàn cluster
+### 5.4. Queue Limits Are Not Prefetch or Cluster-Wide Limits
 
-| Cơ chế | Kiểm soát gì? | Không kiểm soát gì? |
+| Mechanism | What It Controls | What It Does Not Control |
 | --- | --- | --- |
-| `max-length` | Backlog message tính vào giới hạn queue | Tổng số delivery **unacked** |
-| `max-length-bytes` | Tổng byte body trong backlog được tính | RAM/disk cluster thực tế |
-| `prefetch` | Số delivery in-flight phía consumer theo QoS | Tổng queue depth khi consumer chết |
-| Broker disk/memory alarms | Backpressure khi tài nguyên broker gặp ngưỡng | Logic retry/idempotency phía ứng dụng |
-| Publisher confirms | Producer biết broker ACK/NACK cho publish | Consumer đã hoàn tất nghiệp vụ |
+| `max-length` | Backlog messages counted toward queue length | Total **unacked** deliveries |
+| `max-length-bytes` | Total body bytes in counted backlog | Actual cluster RAM/disk usage |
+| `prefetch` | In-flight consumer deliveries per QoS | Total queue depth when consumers die |
+| Broker disk/memory alarms | Back-pressure when broker resources cross thresholds | Application-level retry/idempotency logic |
+| Publisher confirms | Tells producer broker ACK/NACKed the publish | Whether consumer finished business work |
 
-Do đó, chọn queue length limit phải dựa trên **message rate**, kích thước trung bình, SLA consumer, thời gian bảo trì, số replica và lượng disk được cấp; không chọn số 1000 một cách máy móc.
+Accordingly, choose queue length limits based on **message rate**, average size, consumer SLA, maintenance windows, replica count, and provisioned disk—never blindly pick `1000`.
 
-## 6. Ví dụ end-to-end: một policy cho TTL + DLX + queue limit
+## 6. End-to-End Example: One Policy for TTL + DLX + Queue Limit
 
-Tình huống lab:
+Lab scenario:
 
 ```text
-Vhost mặc định:         /
+Default vhost:          /
 Source exchange:        lab.orders.events        (direct)
 Source queue:           lab.orders.work.q        (durable)
 Source binding key:     order.created
@@ -328,17 +328,17 @@ Dead-letter queue:      lab.orders.dead.q        (durable)
 Dead-letter binding:    orders.failed
 
 Source queue policy:
-    message-ttl          60000 ms (60 giây)
+    message-ttl          60000 ms (60 seconds)
     dead-letter-exchange lab.orders.dlx
     dead-letter-routing-key orders.failed
-    max-length           1000 message
-    max-length-bytes     10485760 byte (~10 MiB body)
+    max-length           1000 messages
+    max-length-bytes     10485760 bytes (~10 MiB body)
     overflow             reject-publish
 ```
 
-### 6.1. Tạo policy tổng hợp bằng rabbitmqctl
+### 6.1. Creating the Combined Policy via `rabbitmqctl`
 
-Các lệnh sau dùng **Bash/Linux trong RabbitMQ node/container có CLI và quyền quản trị**, trên vhost mặc định `/`:
+The following commands use **Bash/Linux inside a RabbitMQ node/container with CLI and admin rights**, on default vhost `/`:
 
 ```bash
 rabbitmqctl set_policy lab-orders-guard \
@@ -350,19 +350,19 @@ rabbitmqctl set_policy lab-orders-guard \
 rabbitmqctl list_policies
 ```
 
-Policy có thể tồn tại **trước khi queue được tạo**. Khi queue `lab.orders.work.q` xuất hiện, broker sẽ áp dụng policy nếu regex và vhost trùng. Nhưng DLX/queue/binding đích vẫn phải được provision đúng lúc cần dead-letter.
+A policy can exist **before the queue is created**. Once `lab.orders.work.q` appears, the broker applies the policy if regex and vhost match. However, the target DLX/queue/binding must still be provisioned before dead-lettering occurs.
 
-**Cảnh báo quoting:** Bash dùng chuỗi JSON trong dấu nháy đơn. Với PowerShell/CMD, quy tắc escape khác. Ví dụ `rabbitmqctl.bat` chạy qua PowerShell cần đặt JSON bằng cú pháp phù hợp theo tài liệu RabbitMQ, chẳng hạn:
+**Quoting warning:** Bash wraps JSON strings in single quotes. In PowerShell/CMD, escaping rules differ. For example, running `rabbitmqctl.bat` via PowerShell requires escaping JSON according to RabbitMQ docs, such as:
 
 ```powershell
 rabbitmqctl.bat set_policy lab-orders-guard "^lab\.orders\.work\.q$" "{""message-ttl"":60000,""dead-letter-exchange"":""lab.orders.dlx"",""dead-letter-routing-key"":""orders.failed"",""max-length"":1000,""max-length-bytes"":10485760,""overflow"":""reject-publish""}" --apply-to queues --priority 10
 ```
 
-Trên môi trường Docker lab, cách đơn giản và ít nhầm quoting là chạy `rabbitmqctl` **bên trong container Linux** với Bash/sh; trên Windows hãy kiểm tra giá trị policy bằng `list_policies` sau khi đặt.
+In Docker lab environments, the simplest and least error-prone option is running `rabbitmqctl` **inside the Linux container** via Bash/sh; on Windows, verify the stored policy with `list_policies` afterward.
 
-### 6.2. Tạo topology bằng Spring AMQP mà không hardcode TTL/DLX/limit
+### 6.2. Declaring Topology in Spring AMQP Without Hard-Coding TTL/DLX/Limits
 
-Với Spring Boot 3.x/4.0–4.1:
+For Spring Boot 3.x/4.0–4.1:
 
 ```xml
 <dependency>
@@ -371,7 +371,7 @@ Với Spring Boot 3.x/4.0–4.1:
 </dependency>
 ```
 
-Với Spring Boot 4.2+:
+For Spring Boot 4.2+:
 
 ```xml
 <dependency>
@@ -380,7 +380,7 @@ Với Spring Boot 4.2+:
 </dependency>
 ```
 
-Không tự khai báo version starter khi dự án đã dùng Spring Boot BOM phù hợp.
+Do not explicitly specify the starter version when the project uses the matching Spring Boot BOM.
 
 ```java
 package com.example.messaging;
@@ -413,8 +413,8 @@ public class OrderMessagingTopology {
         return new DirectExchange(DLX, true, false);
     }
 
-    // KHÔNG khai báo x-message-ttl, x-dead-letter-exchange,
-    // x-max-length hay x-overflow trong queue arguments.
+    // DO NOT declare x-message-ttl, x-dead-letter-exchange,
+    // x-max-length, or x-overflow in queue arguments.
     @Bean
     Queue ordersWorkQueue() {
         return QueueBuilder.durable(WORK_QUEUE).build();
@@ -442,11 +442,11 @@ public class OrderMessagingTopology {
 }
 ```
 
-**Tại sao chỉ policy nguồn?** Regex `^lab\.orders\.work\.q$` không match `lab.orders.dead.q`, nên **DLQ không vô tình có message TTL 60 giây hoặc overflow reject-publish**. Nếu muốn giới hạn DLQ, phải thiết kế policy riêng có retention và cơ chế xử lý mất dữ liệu phù hợp, không copy nguyên TTL nguồn sang queue điều tra.
+**Why apply the policy only to the source queue?** Regex `^lab\.orders\.work\.q$` does not match `lab.orders.dead.q`, so the **DLQ does not accidentally inherit a 60-second message TTL or `reject-publish` overflow**. If you want limits on the DLQ, design a separate policy with appropriate retention and data-loss safeguards instead of copying the source TTL to an investigation queue.
 
-Khi Spring `RabbitAdmin` được auto-configure và ứng dụng có quyền, các bean exchange/queue/binding sẽ được declare. Trong production, có thể giao topology provisioning cho platform/IaC để quyền runtime hẹp hơn; policy vẫn do người có quyền quản lý broker điều khiển.
+When Spring `RabbitAdmin` is auto-configured and the app has permissions, the exchange/queue/binding beans are declared automatically. In production, topology provisioning can be delegated to platform/IaC so runtime permissions stay tighter; policies remain managed by broker administrators.
 
-### 6.3. Publish một event thử nghiệm
+### 6.3. Publishing a Test Event
 
 ```java
 package com.example.messaging;
@@ -478,9 +478,9 @@ public class OrderEventPublisher {
 }
 ```
 
-Đây là ví dụ API, không phải đảm bảo gửi an toàn hoàn chỉnh: nên bật **correlated publisher confirms** và **mandatory/returns** nếu nghiệp vụ cần biết broker nhận/định tuyến được. Khi `overflow=reject-publish`, publisher có thể nhận **confirm NACK**; `convertAndSend(...)` trả về bình thường **không** đồng nghĩa message đã được queue chấp nhận.
+This is an API example, not a complete reliability guarantee: enable **correlated publisher confirms** and **mandatory/returns** if business logic needs broker acceptance/routing feedback. Under `overflow=reject-publish`, publishers can receive **confirm NACKs**; `convertAndSend(...)` returning normally does **not** mean the queue accepted the message.
 
-### 6.4. Spring Boot application.yml
+### 6.4. Spring Boot `application.yml`
 
 ```yaml
 spring:
@@ -496,54 +496,54 @@ spring:
       mandatory: true
 ```
 
-Spring Boot properties ở trên cấu hình **kết nối và cơ chế xác nhận phía ứng dụng**. Không có property `spring.rabbitmq.message-ttl` tự động thay thế RabbitMQ broker policy; TTL/DLX/length được cấu hình qua **RabbitMQ management plane** như `rabbitmqctl`, HTTP API, Management UI hoặc IaC.
+These Spring Boot properties configure **client connectivity and confirmation behavior**. There is no `spring.rabbitmq.message-ttl` property that automatically replaces RabbitMQ broker policies; TTL/DLX/length are configured via the **RabbitMQ management plane** (`rabbitmqctl`, HTTP API, Management UI, or IaC).
 
-Với môi trường production, không dùng tài khoản `guest` qua mạng ngoài loopback và không lưu credential thật trong source.
+In production, never use `guest` over non-loopback networks and never store real credentials in source.
 
-## 7. Kiểm tra policy đã áp dụng thật hay chưa
+## 7. Verifying Whether the Policy Truly Applied
 
-Việc `rabbitmqctl set_policy` thành công chỉ xác nhận broker lưu policy. Cần xác minh **queue cụ thể** đang dùng định nghĩa hiệu lực:
+`rabbitmqctl set_policy` succeeding only confirms the broker saved the policy. Verify the **specific queue** is using the effective definition:
 
 ```bash
-# User-defined regular policies trong vhost mặc định.
+# User-defined regular policies in the default vhost.
 rabbitmqctl list_policies
 
-# Operator policies (nếu có).
+# Operator policies (if any).
 rabbitmqctl list_operator_policies
 
-# Tên queue, policy match và definition hiệu lực.
+# Queue names, matched policies, and effective definitions.
 rabbitmqctl list_queues \
   name durable arguments policy operator_policy effective_policy_definition
 
-# Đo backlog và trạng thái tiêu thụ.
+# Measure backlog and consumption state.
 rabbitmqctl list_queues \
   name messages messages_ready messages_unacknowledged
 ```
 
-Các cột `arguments` và `effective_policy_definition` phải được đọc **cùng nhau**: `arguments` là phần client khai báo, còn policy là phần broker áp dụng. Queue có thể báo tên policy đúng nhưng bị client `x-arguments` hoặc operator policy ảnh hưởng đến hành vi thực.
+`arguments` and `effective_policy_definition` must be read **together**: `arguments` shows client declarations, while policy reflects broker-applied rules. A queue may show the expected policy name while client `x-arguments` or an operator policy changes the actual behavior.
 
-Trên RabbitMQ Management UI, kiểm tra mục **Admin → Policies** và thông tin policy/effective policy trên trang Queue. Với HTTP Management API, có thể kiểm tra `GET /api/policies/{vhost}` và `GET /api/queues/{vhost}/{name}`; encode vhost `/` thành `%2F` nếu gọi API trực tiếp. Cần quyền API/management phù hợp.
+In the RabbitMQ Management UI, inspect **Admin → Policies** and the policy/effective policy fields on the Queue page. With the HTTP Management API, check `GET /api/policies/{vhost}` and `GET /api/queues/{vhost}/{name}`; encode `/` as `%2F` when calling directly. Appropriate API/management permissions are required.
 
-### Lưu ý update/delete policy
+### Notes on Updating/Deleting Policies
 
 ```bash
-# Cập nhật policy cũ bằng cùng tên, giữ nguyên phạm vi:
+# Update an existing policy by name, keeping the same scope:
 rabbitmqctl set_policy lab-orders-guard \
   '^lab\.orders\.work\.q$' \
   '{"message-ttl":90000,"dead-letter-exchange":"lab.orders.dlx","dead-letter-routing-key":"orders.failed","max-length":1000,"max-length-bytes":10485760,"overflow":"reject-publish"}' \
   --apply-to queues --priority 10
 
-# Chỉ xóa trong broker lab hoặc theo runbook được phê duyệt:
+# Delete only on a lab broker or per an approved runbook:
 rabbitmqctl clear_policy lab-orders-guard
 ```
 
-**Cảnh báo rollback:** `clear_policy` không đưa về “trạng thái an toàn như cũ” nếu một policy khác có priority thấp hơn bắt đầu match queue. Khi điều chỉnh `message-ttl` nhỏ hơn, các message đã tồn tại cũng có thể hết hạn; rollback tăng TTL **không thể khôi phục** message đã expired/drop. Do đó muốn rollback chuẩn, phải lưu **định nghĩa và priority cũ** và đo backlog/DLQ trước khi đổi.
+**Rollback warning:** `clear_policy` does not return to the "previous safe state" if a lower-priority policy begins matching the queue. When lowering `message-ttl`, existing messages can expire too; rolling back to a larger TTL **cannot recover** already expired/dropped messages. To roll back cleanly, save the **old definition and priority** and inspect backlog/DLQ before changing.
 
-## 8. Client x-arguments, regular policy và operator policy
+## 8. Client `x-arguments`, Regular Policies, and Operator Policies
 
-### 8.1. Client x-arguments so với regular policy
+### 8.1. Client `x-arguments` vs. Regular Policies
 
-RabbitMQ hỗ trợ cả:
+RabbitMQ supports both:
 
 ```text
 Queue declare (AMQP client):
@@ -555,16 +555,16 @@ Regular policy:
     dead-letter-exchange: "lab.orders.dlx"
 ```
 
-**Quy tắc tổng quát:** đối với cùng một key như DLX, **client-specified x-arguments thường ưu tiên hơn regular policy**. Với các giới hạn số, RabbitMQ có các quy tắc chọn giá trị chặt hơn (ví dụ trường hợp max-length), và operator policy có quyền áp giới hạn. Vì thế **không nên viết code dựa trên một suy đoán precedence duy nhất cho mọi key**; hãy xem key/queue type cụ thể, kiểm tra effective policy và thử nghiệm thực tế.
+**General rule:** for keys such as DLX, **client-specified `x-arguments` typically take precedence over regular policies**. For numeric limits, RabbitMQ has rules picking the stricter value (such as `max-length`), and operator policies can enforce caps. Thus, **never write code assuming a single precedence rule for every key**; check the specific key/queue type, inspect effective policy, and test directly.
 
-Nếu một queue cũ bị hardcode `x-dead-letter-exchange=legacy.dlx`, chỉ thêm policy `dead-letter-exchange=lab.orders.dlx` sẽ **không tự chuyển DLX**. Cần quản lý migration từ x-arguments cũ sang policy, với kế hoạch an toàn cho queue còn backlog.
+If a legacy queue hard-coded `x-dead-letter-exchange=legacy.dlx`, adding a policy `dead-letter-exchange=lab.orders.dlx` will **not switch the DLX automatically**. Plan a migration from legacy `x-arguments` to policies safely if the queue has a backlog.
 
-### 8.2. Operator policy: hàng rào tài nguyên
+### 8.2. Operator Policies: Resource Guardrails
 
-Đội vận hành broker có thể thiết lập **operator policy** để giới hạn mức tiêu thụ tài nguyên, ngay cả khi team ứng dụng đặt regular policy lớn hơn.
+Broker operators can set an **operator policy** to cap resource usage even when app teams configure larger regular policies.
 
 ```bash
-# Ví dụ trên vhost mặc định / trong broker lab: chỉ match queue nguồn, không áp lên DLQ.
+# Example on default / vhost in a lab broker: matches only source queue, not DLQ.
 rabbitmqctl set_operator_policy lab-orders-ops \
   '^lab\.orders\.work\.q$' \
   '{"max-length":500,"max-length-bytes":5242880}' \
@@ -573,227 +573,227 @@ rabbitmqctl set_operator_policy lab-orders-ops \
 rabbitmqctl list_operator_policies
 ```
 
-Nếu regular policy đặt `max-length=1000` nhưng operator policy giới hạn `500`, giá trị hiệu lực sẽ là **500**. Với các key số thuộc loại tài nguyên được operator policy hỗ trợ, broker thường chọn giá trị **chặt hơn** để cưỡng chế guardrail. Operator policy chỉ hỗ trợ một số tham số nhất định, **không phải nơi tùy ý đặt `dead-letter-exchange`**.
+If the regular policy sets `max-length=1000` while the operator policy caps it at `500`, the effective value is **500**. For numeric keys supported by operator policies on that resource type, the broker generally enforces the **stricter** value as a guardrail. Operator policies support only specific parameters—they are **not the place to set `dead-letter-exchange`**.
 
-| Tầng điều khiển | Ai sở hữu thường gặp | Mục đích |
+| Control Tier | Typical Owner | Purpose |
 | --- | --- | --- |
-| Client x-arguments | Đội viết ứng dụng | Các cấu hình gắn với việc khai báo queue, gồm một số tham số bất biến |
-| Regular policy | Đội ứng dụng/platform được ủy quyền | TTL, DLX, giới hạn queue, routing/behavior có thể đổi runtime |
-| Operator policy | Đội vận hành broker | Giới hạn trần an toàn, tránh một tenant gây cạn tài nguyên |
+| Client `x-arguments` | Application developers | Declaration-bound queue configs, including immutable parameters |
+| Regular policy | Authorized app/platform team | Runtime-changeable TTL, DLX, queue limits, routing/behavior |
+| Operator policy | Broker operations team | Safety ceilings preventing one tenant from exhausting resources |
 
-**Không đặt operator policy quá thấp chỉ để “bảo vệ disk”** nếu nó khiến event quan trọng bị drop/reject hàng loạt. Mức giới hạn phải được thiết kế cùng backpressure, publisher retry, storage capacity và SLA xử lý.
+**Never set an operator policy too low just to "protect disk"** if it causes critical events to be dropped or rejected en masse. Limits must be sized alongside back-pressure, publisher retries, storage capacity, and processing SLAs.
 
-### 8.3. Policy không thay thế được mọi queue declaration argument
+### 8.3. Policies Cannot Replace Every Queue Declaration Argument
 
-| Thuộc tính | Có thay đổi qua regular policy? | Ghi chú |
+| Property | Updatable via Regular Policy? | Notes |
 | --- | --- | --- |
-| `message-ttl` | Có | Có thể ảnh hưởng backlog cũ |
-| `expires` | Có | Xóa queue khi không dùng; cẩn trọng trên durable queues |
-| `dead-letter-exchange` | Có | Kiểm tra DLX/permission/binding |
-| `dead-letter-routing-key` | Có | Tùy routing mới có thể dẫn đến mất DL |
-| `max-length` / `max-length-bytes` | Có | Khi giảm limit, queue có thể drop hoặc từ chối publish |
-| `overflow` | Có, với queue type hỗ trợ | Kiểm tra behavior cụ thể |
-| `x-queue-type` (`classic`/`quorum`) | **Không** | Cần queue mới/migration nếu đổi type |
-| `x-max-priority` của classic queue | **Không** | Quyết định khi declare queue |
+| `message-ttl` | Yes | Can affect existing backlog |
+| `expires` | Yes | Deletes unused queues; use caution on durable queues |
+| `dead-letter-exchange` | Yes | Verify DLX/permissions/bindings |
+| `dead-letter-routing-key` | Yes | Changing routing can lose dead-letters if unbound |
+| `max-length` / `max-length-bytes` | Yes | Lowering limits may drop or reject publishes |
+| `overflow` | Yes, on supporting queue types | Verify exact behavior |
+| `x-queue-type` (`classic`/`quorum`) | **No** | Requires new queue/migration to switch type |
+| `x-max-priority` on classic queue | **No** | Fixed at queue declaration |
 
-## 9. Các tình huống đặc biệt của TTL, DLX và giới hạn queue
+## 9. Special Edge Cases of TTL, DLX, and Queue Limits
 
-### 9.1. TTL không phải cơ chế delay chuẩn cho mọi nghiệp vụ
+### 9.1. TTL Is Not a Precision Delay Mechanism for Every Workflow
 
-Một số hệ thống dùng retry queue có TTL và DLX quay lại work queue. Cách này dễ hiểu nhưng gặp rủi ro: message có thể hết TTL không được dọn ngay nếu còn nằm sau các message khác, retry có thể làm requeue loop, và một DLX hop không chắc chắn có thể mất message.
+Some systems use retry queues with TTL and a DLX looping back to the work queue. While easy to grasp, this carries risks: expired messages may not be cleaned up immediately if sitting behind other messages, retries can loop, and an unconfirmed DLX hop can lose messages.
 
-Với luồng cần retry chính xác, hãy so sánh với lịch retry ở application/outbox, scheduler hoặc tính năng delayed retry phù hợp loại queue/broker đang dùng; **không mặc định TTL là bộ định thời chính xác theo mili giây**.
+For workflows needing accurate delays, compare against application/outbox retry schedules, schedulers, or delayed-retry features suited to your queue type/broker; **never assume TTL is a millisecond-accurate timer**.
 
-### 9.2. DLQ cũng cần retention, nhưng không thể tùy tiện xóa lỗi
+### 9.2. DLQs Need Retention Too, Without Arbitrarily Deleting Errors
 
-DLQ thường chứa dữ liệu cần điều tra. Nếu gắn `message-ttl=60000` giống work queue, lỗi có thể biến mất trước khi nhóm vận hành kịp xem. Có thể đặt policy retention dài hơn dựa trên quy định nghiệp vụ và bảo mật, nhưng phải xác định ai chịu trách nhiệm replay/quarantine và cảnh báo khi gần đầy.
+DLQs typically hold data for investigation. Giving them the same `message-ttl=60000` as the work queue can erase failures before operators can inspect them. Longer retention policies can be configured per business and security rules, provided someone owns replay/quarantine and alerting as DLQs approach capacity.
 
-### 9.3. Quorum queue có khác biệt về dead-letter và length
+### 9.3. Quorum Queues Differ in Dead-Lettering and Length
 
-Quorum queues sử dụng Raft, có `delivery-limit` và hỗ trợ các cơ chế dead-letter/retry riêng. Message đã **unacked** không tính vào length; nhưng delayed messages và những message pending at-least-once dead-lettering có thể được tính khác classic queue. Đừng chạy một cấu hình overflow lên classic queue rồi khẳng định quorum queue sẽ phản ứng hệt như vậy khi queue đầy.
+Quorum queues use Raft, support `delivery-limit`, and implement dedicated dead-letter/retry mechanisms. **Unacked** messages are excluded from length; however, delayed messages and messages pending at-least-once dead-lettering may be counted differently than in classic queues. Never test overflow on a classic queue and assume a quorum queue behaves identically when full.
 
-Một queue classic đang tồn tại không thể đổi thành quorum chỉ bằng cách đặt policy hoặc redeclare với `x-queue-type=quorum`. Cần tạo queue mới, chuyển binding, drain backlog và xác minh idempotent consumer.
+An existing classic queue cannot be turned into quorum via a policy or redeclaration with `x-queue-type=quorum`. Create a new queue, move bindings, drain the backlog, and ensure idempotent consumers.
 
-### 9.4. TTL không có nghĩa producer phải dừng retry
+### 9.4. TTL Does Not Tell Producers to Stop Retrying
 
-Message source `OrderCreated(eventId=E1001)` đã expired và được dead-letter không làm publisher tự biết hoặc bù lại nghiệp vụ. Nếu producer còn outbox record và retry, cùng event ID có thể xuất hiện lại. Consumer và DLQ replay worker cần **idempotency** (unique event ID/inbox) để tránh tác động trùng.
+When `OrderCreated(eventId=E1001)` expires and moves to DLX, the publisher neither learns about it nor compensates business state. If the producer still has an outbox record and retries, the same event ID can arrive again. Consumers and DLQ replay workers need **idempotency** (unique event ID/inbox) to avoid duplicate side effects.
 
-### 9.5. Cảnh báo khi limit đã chạm
+### 9.5. Watch Out When Limits Are Hit
 
-`overflow=reject-publish` không giống backpressure có retry tự động. Publisher phải bật confirm, xử lý NACK và có giới hạn retry/backoff/outbox. Nếu không, việc giới hạn queue chỉ chuyển nguy cơ mất dữ liệu từ broker sang producer.
+`overflow=reject-publish` is not automatic retry back-pressure. Publishers must enable confirms, handle NACKs, and implement bounded retries/backoff/outbox. Otherwise, queue limits simply shift data-loss risk from the broker to the producer.
 
-Nếu một publish fanout vào nhiều queue và chỉ một queue quá tải, producer nhận NACK có thể retry toàn bộ; những queue đã nhận lần đầu sẽ nhận message trùng. Consumer không thể dựa vào một publish attempt là đúng một lần giao.
+If a publish fans out to multiple queues and only one queue is full and rejects, the producer receives a NACK and may retry the whole publish; queues that accepted the first attempt will receive duplicate messages. Consumers cannot treat a single publish attempt as exactly-once delivery.
 
-## 10. Quy trình triển khai policy an toàn
+## 10. Safe Policy Rollout Workflow
 
-Một policy thay đổi ở runtime có thể ảnh hưởng **ngay lập tức** đến nhiều queue đang có backlog. Nên áp dụng quy trình theo giai đoạn:
+A runtime policy change can **immediately** impact multiple queues holding backlogs. Use a staged workflow:
 
-1. **Inventory:** liệt kê vhost, queue names, queue types, x-arguments, policies hiện có, owner, queue depth và quyền khai báo.
-2. **Chọn mục tiêu:** quyết định TTL (có chấp nhận hết hạn/mất message không?), DLX đích, retention DLQ, max-length/backpressure.
-3. **Xác minh regex:** dùng pattern càng hẹp càng tốt; kiểm tra queue được match và không match. Tránh `.*` trong production khi chưa review tác động.
-4. **Dựng DLX trước:** provision exchange, DLQ, binding, quyền và test đường dead-letter. Không chỉ đặt `dead-letter-exchange` rồi mong broker tự tạo queue đích.
-5. **Kiểm tra client x-arguments:** nếu cùng key đã hardcode, lên kế hoạch migration; policy có thể không ghi đè được.
-6. **Đặt policy trên môi trường lab/staging:** kiểm thử expiration, NACK, limit, queue type và hành vi producer/consumer.
-7. **Rollout từng vhost/queue:** dùng policy regex cụ thể, quan sát metrics trước khi mở rộng. Lưu JSON config/policy version trong IaC.
-8. **Giám sát:** theo dõi expired, dead-letter, drop/reject, publisher confirms, DLQ backlog, consumer latency và disk/memory alarms.
-9. **Rollback có điều kiện:** lưu cấu hình cũ; biết rằng các message đã expired/drop không thể tự phục hồi khi tăng TTL trở lại.
-10. **Bổ sung cảnh báo/runbook:** ai xử lý DLQ, khi nào replay, điều kiện dừng publish, và cách backfill nếu mất dữ liệu.
+1. **Inventory:** list vhosts, queue names, queue types, `x-arguments`, existing policies, owners, queue depths, and declaration permissions.
+2. **Define goals:** choose TTL (is expiration/message loss acceptable?), target DLX, DLQ retention, max-length/back-pressure.
+3. **Verify regex:** make patterns as narrow as possible; check which queues match and which do not. Avoid `.*` in production without impact review.
+4. **Build DLX first:** provision the exchange, DLQ, bindings, and permissions, and test the dead-letter path. Never set `dead-letter-exchange` expecting the broker to auto-create the destination queue.
+5. **Check client `x-arguments`:** if the same key is hard-coded, plan a migration; policies may not override it.
+6. **Test in lab/staging:** verify expiration, NACKs, limits, queue type, and producer/consumer behavior.
+7. **Roll out per vhost/queue:** use targeted regex policies and watch metrics before expanding. Store JSON configs/policy versions in IaC.
+8. **Monitor:** track expired, dead-lettered, dropped/rejected counts, publisher confirms, DLQ backlog, consumer latency, and disk/memory alarms.
+9. **Conditional rollback:** keep the old config; remember expired/dropped messages do not return when raising TTL back up.
+10. **Add alerts/runbooks:** who handles the DLQ, when to replay, when to pause publishing, and how to backfill if data was lost.
 
-### Ma trận tác động khi đổi policy
+### Impact Matrix When Changing Policies
 
-| Thay đổi | Tác động có thể xảy ra ngay | Việc cần làm trước |
+| Change | Possible Immediate Impact | Prerequisite Action |
 | --- | --- | --- |
-| Giảm `message-ttl` | Message cũ hết hạn, dead-letter hoặc bị bỏ | Kiểm tra backlog tuổi lớn, DLQ/binding, sự chấp thuận nghiệp vụ |
-| Đặt `expires` trên queue lâu ngày không có consumer | Queue có thể bị xóa cùng backlog | Xác nhận queue không còn cần dữ liệu |
-| Đổi `dead-letter-routing-key` | Message lỗi chuyển đến DLQ khác hoặc không route | Tạo binding mới và kiểm tra trước khi chuyển |
-| Giảm `max-length` | Drop-head hoặc reject publish tùy overflow | Xác nhận consumer/producer nhận biết và xử lý |
-| Đổi `overflow` sang `reject-publish` | Publisher có thể nhận NACK | Bật confirms, outbox và backoff |
-| Thêm operator policy | Giới hạn chặt hơn trên queue match | Đánh giá disk, backlog và nguy cơ thay đổi SLO |
-| Xóa policy ưu tiên cao | Một policy khác có thể bắt đầu áp dụng | Kiểm tra mọi policy match/priority |
+| Lower `message-ttl` | Older messages expire, dead-letter, or get discarded | Check backlog age, DLQ/bindings, business sign-off |
+| Set `expires` on a queue long without consumers | Queue and its backlog may be deleted | Confirm queue data is no longer needed |
+| Change `dead-letter-routing-key` | Future failed messages go to a different DLQ or fail routing | Create new binding and test before switching |
+| Lower `max-length` | `drop-head` or `reject-publish` depending on overflow | Confirm consumers/producers handle it |
+| Switch `overflow` to `reject-publish` | Publishers may receive NACKs | Enable confirms, outbox, and backoff |
+| Add operator policy | Stricter limits on matching queues | Evaluate disk, backlog, and SLO impact |
+| Delete high-priority policy | A lower-priority policy may take over | Inspect all matching policies/priorities |
 
-## 11. Thực hành và kiểm thử với RabbitMQ lab
+## 11. Practice and Testing with a RabbitMQ Lab
 
-Chuẩn bị broker lab hoặc Testcontainers RabbitMQ; không thực hiện thử nghiệm cố ý drop/reject trên production. Với bài test TTL hoặc length, nên **tạm dừng consumer** để backlog thực sự hình thành, tránh consumer đọc trước lúc quan sát.
+Set up a lab broker or Testcontainers RabbitMQ; never intentionally trigger drops/rejects in production. For TTL or length tests, **pause consumers** so backlogs actually form instead of being consumed before observation.
 
-### Bài 1 — Message TTL trong 2 giây
+### Exercise 1 — 2-Second Message TTL
 
-1. Tạo policy `^lab\.ttl\.work\.q$` với `{"message-ttl":2000}`.
-2. Tạo queue và không chạy consumer; gửi một message persistent.
-3. Sau hơn 2 giây, thử `basic.get` và theo dõi message hết hạn.
-4. Gắn DLX/DLQ đúng rồi lặp lại; kiểm tra message vào DLQ, không khẳng định broker dọn chính xác tại mili giây 2000.
+1. Create a policy `^lab\.ttl\.work\.q$` with `{"message-ttl":2000}`.
+2. Create the queue with no consumer; publish a persistent message.
+3. After more than 2 seconds, try `basic.get` and observe message expiration.
+4. Attach a valid DLX/DLQ and repeat; verify the message lands in the DLQ, without asserting the broker sweeps at millisecond 2000.
 
-### Bài 2 — Queue expires
+### Exercise 2 — Queue `expires`
 
-1. Tạo queue tạm tên `lab.rpc.temp.q` không có consumer.
-2. Đặt policy `{"expires":10000}` trên queue đó, tránh `0`.
-3. Không gọi `basic.get` hay redeclare liên tục, đợi queue đủ thời gian không được sử dụng.
-4. Kiểm tra queue bị xóa; giải thích vì sao **message trong queue khi bị xóa không được DLX dead-letter**.
+1. Create a temporary queue `lab.rpc.temp.q` with no consumers.
+2. Apply policy `{"expires":10000}` to that queue, avoiding `0`.
+3. Do not call `basic.get` or redeclare repeatedly; wait for the idle period to pass.
+4. Verify the queue is deleted; explain why **messages inside a deleted queue are not dead-lettered by DLX**.
 
-### Bài 3 — DLX do consumer reject
+### Exercise 3 — DLX from Consumer Reject
 
-1. Tạo work queue, DLX, DLQ và binding `orders.failed`.
-2. Set policy `dead-letter-exchange` / `dead-letter-routing-key` trên work queue.
-3. Consumer nhận với manual ACK rồi gọi `basicNack(tag, false, false)`.
-4. Kiểm tra DLQ có message, và đọc `x-death.reason` tương ứng.
+1. Create work queue, DLX, DLQ, and binding `orders.failed`.
+2. Set `dead-letter-exchange` / `dead-letter-routing-key` policy on the work queue.
+3. Consume with manual ACK and call `basicNack(tag, false, false)`.
+4. Verify the message arrives in the DLQ and inspect `x-death.reason`.
 
-### Bài 4 — Overflow drop-head
+### Exercise 4 — Overflow `drop-head`
 
-1. Dùng queue mới `lab.limit.drop.q`, policy `{"max-length":2,"overflow":"drop-head"}`.
-2. Dừng consumer, publish `E1`, `E2`, `E3`.
-3. Kiểm tra message cũ bị loại khỏi nguồn; nếu có DLX phù hợp thì nó có thể được dead-letter.
-4. Giải thích vì sao consumer **không nhận được cả E1, E2, E3** từ queue nguồn.
+1. Use a new queue `lab.limit.drop.q` with policy `{"max-length":2,"overflow":"drop-head"}`.
+2. Stop consumers and publish `E1`, `E2`, `E3`.
+3. Verify the oldest message is evicted from the source queue; if a valid DLX exists, it may be dead-lettered.
+4. Explain why consumers **do not receive all of E1, E2, E3** from the source queue.
 
-### Bài 5 — Overflow reject-publish và confirms
+### Exercise 5 — Overflow `reject-publish` and Confirms
 
-1. Dùng queue mới `lab.limit.reject.q` với `{"max-length":2,"overflow":"reject-publish"}`.
-2. Tắt consumer, gửi đủ backlog, bật publisher confirm trên channel.
-3. Gửi message tiếp theo; kiểm tra `basic.nack` từ broker (và trạng thái outbox nếu có).
-4. Tạo hai queue cùng nhận một publish, chỉ một queue đầy; kiểm tra rủi ro **partial acceptance và duplicate khi retry**.
+1. Use a new queue `lab.limit.reject.q` with `{"max-length":2,"overflow":"reject-publish"}`.
+2. Stop consumers, fill the backlog, and enable publisher confirms on the channel.
+3. Publish another message; verify `basic.nack` from the broker (and outbox state if applicable).
+4. Create two queues receiving the same publish where only one is full; examine the risk of **partial acceptance and duplicates on retry**.
 
-### Bài 6 — Precedence: x-arguments vs policy
+### Exercise 6 — Precedence: `x-arguments` vs. Policy
 
-1. Tạo queue với `x-dead-letter-exchange` trỏ tới một DLX test riêng.
-2. Đặt policy cùng tên queue nhưng `dead-letter-exchange` trỏ tới DLX khác.
-3. Quan sát đường dead-letter thực tế. Giải thích vì sao cần migration thay vì kỳ vọng policy ghi đè hardcode.
+1. Create a queue with `x-dead-letter-exchange` pointing to one test DLX.
+2. Set a policy matching that queue with `dead-letter-exchange` pointing to a different DLX.
+3. Observe the actual dead-letter path. Explain why migration is required rather than expecting a policy to override hard-coding.
 
-### Bài 7 — Policy priority
+### Exercise 7 — Policy Priority
 
-1. Tạo hai regular policy cùng match `lab.priority.q`: một priority 1, một priority 5.
-2. Xem `list_queues ... policy effective_policy_definition` để xác minh policy ưu tiên cao có hiệu lực.
-3. Xóa policy priority 5, kiểm tra policy priority 1 bắt đầu có hiệu lực.
-4. Giải thích vì sao không nên tạo hai policy cùng priority match cùng một queue.
+1. Create two regular policies matching `lab.priority.q`: one priority 1, one priority 5.
+2. Check `list_queues ... policy effective_policy_definition` to verify the higher-priority policy takes effect.
+3. Delete the priority-5 policy and verify the priority-1 policy takes over.
+4. Explain why two policies matching the same queue must never share the same priority.
 
-### Bài 8 — Operator guardrails
+### Exercise 8 — Operator Guardrails
 
-1. Đặt regular policy `max-length=1000` lên queue lab.
-2. Đặt operator policy `max-length=50` lên cùng queue.
-3. Quan sát effective limit và thử backlog 51 message khi consumer dừng.
-4. Đánh giá tác động của overflow tới publisher và độ an toàn dữ liệu.
+1. Set regular policy `max-length=1000` on a lab queue.
+2. Set operator policy `max-length=50` on the same queue.
+3. Observe the effective limit and test a 51-message backlog with consumers stopped.
+4. Assess the overflow impact on publishers and data safety.
 
-### Bài 9 — Đổi TTL trên queue đã có backlog
+### Exercise 9 — Changing TTL on a Queue with Existing Backlog
 
-1. Tạo 100 message với TTL policy ban đầu rất dài.
-2. Sau một khoảng thời gian, giảm `message-ttl` xuống thấp hơn tuổi của một phần backlog.
-3. Đo số message hết hạn, DLQ và độ trễ cleanup.
-4. Không yêu cầu kiểm thử “tất cả message phải dead-letter chính xác tại thời điểm đổi policy”; đó không phải cam kết của RabbitMQ.
+1. Publish 100 messages under an initially very long TTL policy.
+2. After a while, lower `message-ttl` below the age of part of the backlog.
+3. Measure expired message count, DLQ, and cleanup delay.
+4. Do not assert "all messages must dead-letter at the exact instant the policy changes"; RabbitMQ does not guarantee that.
 
-### Bài 10 — DLQ retention và replay
+### Exercise 10 — DLQ Retention and Replay
 
-1. Đưa một message lỗi vào `lab.orders.dead.q` và ghi nhận `eventId`, `x-death`.
-2. Viết quy trình replay bằng một publisher có confirms, giữ event ID ổn định.
-3. Kiểm tra consumer idempotent và chỉ ACK/xóa bản ghi DLQ sau khi biết kết quả phát lại theo tiêu chí được thống nhất.
-4. Phân tích rủi ro khi DLQ cũng bị giới hạn nhỏ hoặc có TTL rất ngắn.
+1. Route a failed message into `lab.orders.dead.q` and record `eventId` and `x-death`.
+2. Write a replay process using a confirmed publisher keeping the same event ID.
+3. Verify idempotent consumption and only ACK/remove the DLQ record after confirming replay outcome per agreed criteria.
+4. Analyze the risk if the DLQ also has a small length limit or very short TTL.
 
-### Bảng kết quả mong đợi
+### Expected Results Table
 
-| Test | Dự kiến | Không được suy diễn |
+| Test | Expected | Do Not Infer |
 | --- | --- | --- |
-| TTL + DLX | Message hết hạn có thể chuyển tới DLQ hợp lệ | Broker dead-letter đúng mili giây |
-| Queue expires | Queue không dùng bị xóa sau thời gian phù hợp | Backlog trong queue tự chuyển sang DLQ |
-| Consumer NACK false | Message có thể vào DLQ nếu route hợp lệ | NACK false luôn tạo DLQ |
-| Drop-head limit | Message cũ bị loại khi queue đầy | Không mất message quan trọng |
-| Reject-publish limit | Publisher có thể nhận NACK | Các queue khác không nhận message |
-| Policy priority | Regular policy ưu tiên cao được chọn | Mọi regular policy được cộng dồn |
-| Operator policy | Guardrail số chặt hơn có hiệu lực | Operator policy chỉ là mô tả không thực thi |
+| TTL + DLX | Expired messages can route to a valid DLQ | Broker dead-letters at the exact millisecond |
+| Queue `expires` | Idle queue is deleted after the configured time | Remaining backlog moves to DLQ automatically |
+| Consumer NACK false | Message can enter DLQ if routing is valid | NACK false always creates a DLQ |
+| `drop-head` limit | Oldest messages evicted when full | Critical messages cannot be lost |
+| `reject-publish` limit | Publisher can receive NACK | Other queues did not receive the message |
+| Policy priority | Higher-priority regular policy is selected | Multiple regular policies stack |
+| Operator policy | Stricter numeric guardrail applies | Operator policy is merely advisory |
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Set policy thành công nhưng queue không đổi | Regex không match, sai vhost, `apply-to` sai, client x-args ghi đè | Kiểm tra tên queue, `list_policies`, effective policy và arguments |
-| TTL “đủ lâu” nhưng message vẫn còn trong queue metrics | Expired message chưa được cleanup do vị trí trong queue, đặc biệt per-message TTL | Không dựa vào thời điểm dọn tức thì; kiểm thử delivery và DLX |
-| Queue biến mất cùng toàn bộ backlog | Đặt `expires` thay vì `message-ttl` | Chỉ dùng queue expiry khi được phép xóa cả queue |
-| NACK false nhưng DLQ rỗng | DLX/binding thiếu, exchange sai, quyền chưa đủ, dead-letter publish lỗi | Kiểm tra đường DLX và logs, không tự coi DLX bảo đảm bền vững |
-| Queue đầy nhưng publisher vẫn “gửi thành công” | Chỉ kiểm tra `convertAndSend`, chưa đọc confirms/NACK | Bật publisher confirms, có outbox/retry |
-| Bật max-length mà RAM/disk vẫn tăng | Unacked, message metadata, replication hoặc overhead không tính trong length bytes | Theo dõi unacked, disk/memory alarms, prefetch và queue type |
-| DLQ bị dọn mất sau một phút | Policy nguồn `.*` áp luôn lên DLQ | Thu hẹp regex, tạo policy DLQ riêng |
-| Policy TTL và DLX không cùng áp dụng | Hai regular policy trùng match; chỉ một policy được chọn | Gộp key cùng một policy hoặc thiết kế priority/range rõ |
-| `PRECONDITION_FAILED` khi redeclare queue | Tham số x-argument hoặc queue type bất biến không tương thích | Migration có kiểm soát, tránh đổi tại chỗ |
-| Quorum behavior khác classic | Giới hạn/delay/DLX/overflow được triển khai khác nhau | Test đúng queue type và broker version |
-| Xóa policy xong behavior thay đổi bất ngờ | Policy priority thấp hơn bắt đầu match | Ghi nhận danh sách policies trước rollout/rollback |
-| Dead-letter vòng lặp hoặc mất message | DLX quay lại queue nguồn và không giới hạn | Thiết kế retry có giới hạn, DLQ cuối, quan sát x-death |
+| `set_policy` succeeded, queue unchanged | Regex mismatch, wrong vhost, wrong `apply-to`, client `x-args` override | Check queue name, `list_policies`, effective policy, and arguments |
+| TTL "long enough" yet messages still appear in queue metrics | Expired messages not yet swept due to queue position, especially per-message TTL | Do not rely on instant cleanup; test delivery and DLX |
+| Queue vanished along with entire backlog | Used `expires` instead of `message-ttl` | Use queue expiry only when deleting the whole queue is acceptable |
+| NACK false yet DLQ stays empty | Missing DLX/binding, wrong exchange, insufficient permissions, dead-letter publish failure | Inspect DLX path and logs; never treat DLX as guaranteed durability |
+| Queue full yet publisher "sent successfully" | Checked only `convertAndSend`, ignored confirms/NACKs | Enable publisher confirms, add outbox/retry |
+| `max-length` enabled yet RAM/disk keeps growing | Unacked messages, metadata, replication, or overhead excluded from body bytes | Monitor unacked, disk/memory alarms, prefetch, and queue type |
+| DLQ purged after one minute | Source policy `.*` also matched DLQ | Narrow regex, give DLQ its own policy |
+| TTL and DLX policies don't both apply | Two overlapping regular policies; only one is chosen | Combine keys into one policy or design clean priority/patterns |
+| `PRECONDITION_FAILED` on queue redeclaration | Incompatible immutable `x-arguments` or queue type | Controlled migration; avoid modifying in place |
+| Quorum behaves differently from classic | Limits/delay/DLX/overflow implemented differently | Test on exact queue type and broker version |
+| Deleting policy caused unexpected behavior | Lower-priority policy started matching | Record existing policy list before rollout/rollback |
+| Dead-letter loop or message loss | DLX routes back to source queue without bound | Design bounded retries, final DLQ, monitor `x-death` |
 
-## 13. Checklist vận hành
+## 13. Operational Checklist
 
-- [ ] Mỗi policy có **owner, vhost, pattern, priority, apply-to** và JSON lưu trong IaC.
-- [ ] Phân biệt rõ `message-ttl` với `expires`; chỉ dùng queue expiry khi được phép xóa toàn bộ queue.
-- [ ] Gộp các key cần thiết của **một queue** trong policy được chọn, không kỳ vọng nhiều regular policy tự merge.
-- [ ] DLX, DLQ và binding được provision, có quyền phù hợp, được kiểm thử trước khi áp dụng.
-- [ ] Regex không vô tình match DLQ/retry queues hoặc queue của dịch vụ khác.
-- [ ] Kiểm tra client x-arguments và operator policy trước khi tuyên bố cấu hình mới có hiệu lực.
-- [ ] Chọn `max-length`/`max-length-bytes` theo backlog SLA và tài nguyên thực, không chỉ theo số lượng message.
-- [ ] Chọn overflow có hiểu biết: `drop-head` có thể mất message cũ; `reject-publish` cần publisher xử lý NACK.
-- [ ] Producer có confirms/returns/outbox phù hợp; consumer có ACK, retry, idempotency và khả năng replay.
-- [ ] Có metrics về expired, dead-letter, rejected publish, ready/unacked, queue depth và broker disk alarms.
-- [ ] Thử thay policy trên queue đã có backlog và có phương án rollback không dựa vào phục hồi message đã bị drop.
-- [ ] Kiểm thử riêng classic/quorum queue nếu dự án sử dụng cả hai loại.
+- [ ] Every policy has **owner, vhost, pattern, priority, `apply-to`**, and JSON stored in IaC.
+- [ ] Clearly distinguish `message-ttl` from `expires`; use queue expiry only when deleting the whole queue is safe.
+- [ ] Put all needed keys for **a queue** into the selected policy; do not expect regular policies to merge.
+- [ ] DLX, DLQ, and bindings are provisioned, authorized, and tested before policy activation.
+- [ ] Regex does not accidentally match DLQs, retry queues, or other services' queues.
+- [ ] Check client `x-arguments` and operator policies before declaring new settings effective.
+- [ ] Size `max-length`/`max-length-bytes` by backlog SLA and real resources, not arbitrary counts.
+- [ ] Pick `overflow` knowingly: `drop-head` can drop old messages; `reject-publish` requires handling NACKs.
+- [ ] Producers use confirms/returns/outbox; consumers use ACKs, retries, idempotency, and replay capability.
+- [ ] Monitor expired, dead-lettered, rejected publishes, ready/unacked, queue depth, and broker disk alarms.
+- [ ] Test policy edits on queues with existing backlogs and maintain rollback plans not relying on recovering dropped messages.
+- [ ] Test classic and quorum queues separately if the project uses both.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. RabbitMQ policy được match theo những trường nào? Vì sao cần scope theo vhost và regex cụ thể?
-2. Một queue cùng match regular policy TTL priority 1 và DLX priority 10. RabbitMQ có áp dụng cả hai không?
-3. `message-ttl=60000` giới hạn điều gì? Nó có tự động hủy nghiệp vụ đang xử lý ở consumer sau 60 giây không?
-4. `expires=60000` khác `message-ttl=60000` như thế nào? Khi queue expires, message còn lại có được dead-letter không?
-5. DLX được kích hoạt bởi những sự kiện nào? `basicNack(tag, false, true)` có dẫn trực tiếp đến DLX không?
-6. Nếu DLX có thật nhưng không có binding tương ứng, vì sao DLQ vẫn không nhận message?
-7. `max-length` có tính các delivery đang unacked của classic queue không? `max-length-bytes` có phải tổng memory/disk không?
-8. Sự khác nhau giữa `drop-head`, `reject-publish` và `reject-publish-dlx` là gì?
-9. Nếu publisher fanout vào hai queue và một queue đầy nên reject-publish, vì sao retry toàn bộ message có thể tạo duplicate?
-10. Client đã khai báo `x-dead-letter-exchange=old.dlx`; đặt regular policy `dead-letter-exchange=new.dlx` có chắc thay đổi đích không?
-11. Operator policy `max-length=500` và regular policy `max-length=1000` thường cho effective limit bao nhiêu?
-12. Vì sao không nên áp policy TTL 60 giây với regex `.*` lên toàn bộ DLQ trong vhost?
-13. Điều gì cần đo và kiểm chứng trước khi giảm message TTL cho một queue đang có 10.000 message chờ?
-14. Tại sao DLX/TTL/queue limit chưa đủ để thay thế publisher confirms, outbox và consumer idempotency?
+1. Which fields match a RabbitMQ policy? Why scope by vhost and specific regexes?
+2. A queue matches both a priority-1 TTL regular policy and a priority-10 DLX regular policy. Does RabbitMQ apply both?
+3. What does `message-ttl=60000` limit? Does it automatically cancel business processing inside a consumer after 60 seconds?
+4. How does `expires=60000` differ from `message-ttl=60000`? When a queue expires, are remaining messages dead-lettered?
+5. Which events trigger DLX? Does `basicNack(tag, false, true)` send directly to DLX?
+6. If the DLX exists but has no matching binding, why does the DLQ still receive nothing?
+7. Does `max-length` count unacked deliveries on a classic queue? Does `max-length-bytes` measure total memory/disk usage?
+8. What is the difference among `drop-head`, `reject-publish`, and `reject-publish-dlx`?
+9. If a publisher fans out to two queues and one is full and rejects publishes, why can retrying the whole message create duplicates?
+10. A client declared `x-dead-letter-exchange=old.dlx`; will setting a regular policy `dead-letter-exchange=new.dlx` definitely change the target?
+11. With operator policy `max-length=500` and regular policy `max-length=1000`, what is the typical effective limit?
+12. Why shouldn't a 60-second TTL policy with regex `.*` apply to all DLQs in a vhost?
+13. What should be measured and verified before lowering message TTL on a queue holding 10,000 queued messages?
+14. Why aren't DLX/TTL/queue limits enough to replace publisher confirms, outbox, and consumer idempotency?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Policies và Operator Policies](https://www.rabbitmq.com/docs/policies)
+- [RabbitMQ — Policies and Operator Policies](https://www.rabbitmq.com/docs/policies)
 - [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
-- [RabbitMQ — Queue Length Limit và Overflow](https://www.rabbitmq.com/docs/maxlength)
-- [RabbitMQ — Queues: optional arguments, queue type và lifecycle](https://www.rabbitmq.com/docs/queues)
-- [RabbitMQ — rabbitmqctl: set_policy, list_policies và list_queues](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
+- [RabbitMQ — Queue Length Limit and Overflow](https://www.rabbitmq.com/docs/maxlength)
+- [RabbitMQ — Queues: optional arguments, queue type, and lifecycle](https://www.rabbitmq.com/docs/queues)
+- [RabbitMQ — rabbitmqctl: set_policy, list_policies, and list_queues](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
-- [Spring AMQP — RabbitAdmin và khai báo broker topology](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
-- [Spring Boot — AMQP 0-9-1 và RabbitMQ](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Spring AMQP — RabbitAdmin and configuring broker topology](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
+- [Spring Boot — AMQP 0-9-1 and RabbitMQ](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)

@@ -1,72 +1,72 @@
-# Xác thực ứng dụng với Vault và phân quyền truy cập dữ liệu
+# Application Authentication with Vault and Secret Access Authorization
 
-> **Chương:** Bản đồ Spring Vault  
-> **Phạm vi:** Thiết kế cách ứng dụng Spring/Java chứng minh danh tính với HashiCorp Vault, nhận token có giới hạn quyền và sử dụng `VaultTemplate`/`VaultOperations` để truy cập đúng secret hoặc thao tác mà workload được phép.
+> **Chapter:** Spring Vault Map  
+> **Scope:** Design how a Spring/Java application proves its identity to HashiCorp Vault, obtains a scoped token, and uses `VaultTemplate`/`VaultOperations` to access only the secrets or operations the workload is permitted to use.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **authentication (xác thực)**, **authorization (phân quyền)**, **workload identity**, **Vault token**, **auth role** và **policy**.
-2. Giải thích luồng đăng nhập Vault từ Kubernetes ServiceAccount/JWT, AppRole hoặc danh tính cloud, cùng bài toán bootstrap ban đầu.
-3. Thiết kế chính sách Vault theo nguyên tắc **quyền tối thiểu**, nhất là với KV v2, Database, Transit và PKI.
-4. Hiểu nơi `ClientAuthentication`, `SessionManager` và `VaultOperations` tham gia vào ứng dụng Spring.
-5. Đọc một ví dụ cấu hình auth theo workload, triển khai Java đọc KV v2 và xác định chính xác lỗi quyền theo API path.
-6. Đề xuất cách quản lý TTL/rotation/revocation, giám sát và kiểm thử tích hợp, bao gồm các bài thử **bị từ chối**.
+1. Distinguish **authentication**, **authorization**, **workload identity**, **Vault token**, **auth role**, and **policy**.
+2. Explain Vault login flows from Kubernetes ServiceAccount/JWT, AppRole, or cloud identity, along with the initial bootstrap problem.
+3. Design Vault policies following the **principle of least privilege**, especially for KV v2, Database, Transit, and PKI.
+4. Understand where `ClientAuthentication`, `SessionManager`, and `VaultOperations` participate in a Spring application.
+5. Read an example workload auth configuration, a Java KV v2 read implementation, and pinpoint authorization errors by API path.
+6. Propose approaches for TTL/rotation/revocation management, monitoring, and integration testing—including **negative (denied)** tests.
 
-## 1. Đăng nhập thành công chưa có nghĩa được đọc mọi secret
+## 1. A Successful Login Does Not Mean Reading Every Secret
 
-Xét hai ứng dụng Spring Boot chạy trên Kubernetes:
+Consider two Spring Boot applications running on Kubernetes:
 
-- `orders-service` cần API key thanh toán ở KV v2 và được phép **mã hóa** dữ liệu khách hàng bằng Transit.
-- `fraud-service` cần **giải mã** một loại dữ liệu cụ thể để phục vụ rà soát gian lận, nhưng không cần API key thanh toán.
+- `orders-service` needs a payment API key from KV v2 and is allowed to **encrypt** customer data with Transit.
+- `fraud-service` needs to **decrypt** a specific data type for fraud review, but does not need the payment API key.
 
-Nếu cả hai dùng chung một Vault token có quyền quản trị, bất kỳ service nào bị lộ token cũng có thể lấy bí mật của service còn lại. Vault giúp tránh điều đó khi danh tính và quyền được cấu hình đúng.
+If both share an administrative Vault token, either service having its token compromised exposes the other service's secrets. Vault prevents this when identities and permissions are configured properly.
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-- **Authentication:** “Đây có đúng workload được khai báo không?” Vault kiểm tra bằng chứng danh tính qua **auth method**, rồi cấp Vault token theo role và những ràng buộc tương ứng.
-- **Authorization:** “Token của workload này có được `read` hoặc `update` trên **API path** đang gọi không?” Vault kiểm tra policy ở mỗi yêu cầu.
+- **Authentication:** "Is this really the declared workload?" Vault verifies identity proof via an **auth method**, then issues a Vault token according to the role and its constraints.
+- **Authorization:** "Is this workload's token permitted to `read` or `update` on the **API path** being called?" Vault checks policies on every request.
 
 ~~~mermaid
 flowchart LR
-    K["orders-service<br/>danh tính workload"] -->|"Bằng chứng danh tính"| A["Vault auth method<br/>Kubernetes / AppRole / JWT / cloud"]
-    A -->|"Đăng nhập hợp lệ"| T["Vault token<br/>TTL + policies"]
+    K["orders-service<br/>workload identity"] -->|"Identity proof"| A["Vault auth method<br/>Kubernetes / AppRole / JWT / cloud"]
+    A -->|"Valid login"| T["Vault token<br/>TTL + policies"]
     T --> R{"ACL policy:<br/>path + capability?"}
-    R -->|"Được phép"| E["Secrets engine<br/>KV / Database / Transit / PKI"]
-    R -->|"Từ chối"| F["HTTP 403<br/>permission denied"]
-    E --> O["Response cho client"]
+    R -->|"Allowed"| E["Secrets engine<br/>KV / Database / Transit / PKI"]
+    R -->|"Denied"| F["HTTP 403<br/>permission denied"]
+    E --> O["Response to client"]
 ~~~
 
-**Spring Vault** giúp ứng dụng Java gửi request đăng nhập và các yêu cầu tới Vault. **HashiCorp Vault server** mới là nơi xác thực, cấp token, áp policy và thực thi secrets engines. Thư viện Java không tự quyết định policy chỉ vì developer đã gọi đúng hàm.
+**Spring Vault** helps the Java application send login and operational requests to Vault. The **HashiCorp Vault server** is where authentication, token issuance, policy enforcement, and secrets engine execution occur. The Java library does not grant policy permissions merely because a developer called the right method.
 
-## 2. Các khái niệm trong mô hình danh tính của Vault
+## 2. Concepts in Vault's Identity Model
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Workload identity** | Danh tính có thể chứng minh của process/pod/job | Kubernetes ServiceAccount `orders-sa` trong namespace `commerce` |
-| **Auth method** | Cách Vault xác minh danh tính ban đầu | `auth/kubernetes`, `auth/approle`, JWT hoặc cloud IAM |
-| **Auth role** | Quy tắc ánh xạ danh tính hợp lệ sang cấu hình token và policies | Role `orders-role` chỉ nhận ServiceAccount/namespace được chọn |
-| **Vault token** | Credential được client gửi trong những lời gọi Vault tiếp theo | Token có TTL, capabilities suy ra từ policy |
-| **Policy** | Danh sách ACL path và các hành động được phép/từ chối | `read` một key KV v2, `update` một endpoint Transit encrypt |
-| **Secrets engine** | Thành phần phục vụ dữ liệu/chức năng sau khi vượt kiểm tra quyền | KV, Database, Transit, PKI |
-| **Lease** | Vòng đời của một secret động được cấp nếu engine hỗ trợ | Credential PostgreSQL cấp 15 phút |
-| **Audit device** | Ghi nhận truy cập/API theo cấu hình phía Vault | Audit file/socket và hệ thống lưu audit được kiểm soát |
+| **Workload identity** | Verifiable identity of a process/pod/job | Kubernetes ServiceAccount `orders-sa` in namespace `commerce` |
+| **Auth method** | How Vault verifies initial identity | `auth/kubernetes`, `auth/approle`, JWT, or cloud IAM |
+| **Auth role** | Rule mapping a verified identity to token configuration and policies | Role `orders-role` accepting only the designated ServiceAccount/namespace |
+| **Vault token** | Credential sent by the client in subsequent Vault calls | Token with TTL and capabilities derived from policies |
+| **Policy** | List of ACL paths and allowed/denied actions | `read` a KV v2 key, `update` a Transit encrypt endpoint |
+| **Secrets engine** | Component serving data/capabilities once authorization passes | KV, Database, Transit, PKI |
+| **Lease** | Lifecycle of an issued dynamic secret when supported by the engine | 15-minute PostgreSQL credentials |
+| **Audit device** | Records access/API activity per Vault-side configuration | Controlled audit file/socket and audit storage system |
 
-**Role của auth method** không giống **database role**: role Kubernetes quyết định token nào được cấp và với policies nào; role Database secrets engine quyết định cách cấp credential cho hệ DB, thời hạn và phạm vi quyền SQL.
+An **auth method role** is not a **database role**: a Kubernetes role decides which token gets issued and with which policies; a Database secrets engine role decides how credentials are issued to the DB, their lifetime, and their SQL privilege scope.
 
-**Policy** không phải một password và không cần gửi cùng mọi request; policy được cấu hình ở Vault và gắn với token/danh tính phù hợp. Ứng dụng gửi token, Vault đánh giá quyền theo token đó.
+A **policy** is not a password and is not sent on every request; policies are configured in Vault and attached to the appropriate token/identity. The application sends the token, and Vault evaluates permissions for that token.
 
-### 2.1. Spring Security và Vault auth bảo vệ hai biên khác nhau
+### 2.1. Spring Security and Vault Auth Protect Two Different Boundaries
 
 ~~~text
-Người dùng cuối
+End user
     |
-    | Access token/session để gọi REST API
+    | Access token/session to call REST API
     v
 Spring Security --> OrderController --> OrdersService
                                           |
-                                          | Vault token của workload
+                                          | Workload's Vault token
                                           v
                                      Spring Vault
                                           |
@@ -74,38 +74,38 @@ Spring Security --> OrderController --> OrdersService
                                 HashiCorp Vault server
 ~~~
 
-JWT của người dùng cuối dùng để quyết định họ có được xem/tạo đơn hàng không. Danh tính của `orders-service` dùng để quyết định service được truy cập Vault path nào. Không tự chuyển JWT người dùng cuối thành `X-Vault-Token`, cũng không coi quyền `ROLE_ADMIN` trong ứng dụng là quyền quản trị Vault.
+The end user's JWT decides whether they may view or create orders. `orders-service`'s identity decides which Vault paths the service may access. Never automatically forward an end user's JWT as `X-Vault-Token`, and never treat an application `ROLE_ADMIN` authority as Vault administrative permission.
 
-Nếu cần phân quyền từng người dùng đối với Vault, đó là một thiết kế ủy quyền riêng có ràng buộc danh tính và audit; không tự xuất hiện chỉ bằng cách inject `VaultTemplate`.
+If per-user Vault authorization is genuinely needed, that is a separate delegation design with explicit identity binding and auditing; it does not happen automatically just by injecting `VaultTemplate`.
 
-## 3. Bài toán bootstrap: lấy quyền truy cập Vault từ đâu?
+## 3. The Bootstrap Problem: Where Does Vault Access Come From?
 
-Đặt một Vault root token vào `application.yml` chỉ chuyển chỗ lưu bí mật. Kẻ có quyền đọc Git/image/CI logs vẫn có thể lấy token, và token có quyền quá rộng sẽ mở rộng tác động sự cố.
+Putting a Vault root token in `application.yml` only relocates secret storage. Anyone able to read Git, container images, or CI logs can still steal the token, and an overly broad token widens the blast radius of any breach.
 
-Thiết kế theo workload identity thường đi qua các bước:
+A workload-identity design typically follows these steps:
 
-1. Hạ tầng cấp bằng chứng danh tính cho workload, ví dụ ServiceAccount JWT được mount vào pod hoặc thông tin IAM.
-2. Spring Vault hoặc lớp tích hợp tương ứng dùng bằng chứng này để đăng nhập auth method đã cấu hình trên Vault.
-3. Vault kiểm tra bằng chứng, các điều kiện role và trust configuration; nếu hợp lệ, Vault phát token có TTL/policies.
-4. `SessionManager` dùng Vault token cho các request đến KV/Database/Transit/PKI theo cách được cấu hình.
-5. Vault tiếp tục kiểm tra quyền với **từng API path**; token hợp lệ có thể vẫn nhận `403` trên path không được phép.
+1. Infrastructure supplies identity proof to the workload—such as a ServiceAccount JWT mounted into a pod, or IAM identity metadata.
+2. Spring Vault or the integration layer uses that proof to log into the auth method configured on Vault.
+3. Vault verifies the proof, role conditions, and trust configuration; if valid, Vault issues a token with TTL and policies.
+4. `SessionManager` uses the Vault token for requests to KV/Database/Transit/PKI as configured.
+5. Vault continues checking permissions on **every API path**; a valid token can still receive `403` on unauthorized paths.
 
-### 3.1. Những phương thức xác thực thường gặp
+### 3.1. Common Authentication Methods
 
-| Auth method | Bằng chứng ban đầu | Phù hợp khi | Điểm cần kiểm soát |
+| Auth Method | Initial Proof | When Suitable | What Must Be Controlled |
 |---|---|---|---|
-| **Kubernetes** | ServiceAccount JWT của pod | Ứng dụng chạy trong Kubernetes | Namespace/ServiceAccount binding, token audience, issuer/TokenReview, TTL |
-| **JWT/OIDC** | JWT từ nhà phát hành danh tính đáng tin cậy | Workload có JWT được ký/kiểm chứng chuẩn | Issuer, JWKS/signing keys, audience, claims bound vào role |
-| **Cloud IAM** | Danh tính workload của nền tảng cloud | VM/container có danh tính cloud đủ tin cậy | Trust relationship, role mapping, phạm vi quyền của tài nguyên cloud |
-| **AppRole** | `RoleID` và `SecretID` theo cấu hình | Job/máy chủ ngoài môi trường có identity federation thuận lợi | Bảo vệ SecretID, TTL/số lượt sử dụng, CIDR, response wrapping nếu cần |
-| **Client certificate** | Khóa riêng/chứng chỉ client được Vault tin | Có PKI và cơ chế phân phối chứng chỉ cho workload | Private key, CA trust, cert TTL, chính sách auth role |
-| **Token đã cấp trước** | Vault token | Thực hành cục bộ/công cụ vận hành có kiểm soát | Không nhúng root token; TTL và quyền tối thiểu |
+| **Kubernetes** | Pod's ServiceAccount JWT | Applications running inside Kubernetes | Namespace/ServiceAccount binding, token audience, issuer/TokenReview, TTL |
+| **JWT/OIDC** | JWT from a trusted identity issuer | Workloads carrying properly signed/verifiable JWTs | Issuer, JWKS/signing keys, audience, claims bound to role |
+| **Cloud IAM** | Cloud platform workload identity | VMs/containers with trusted cloud identity | Trust relationship, role mapping, cloud resource permission scope |
+| **AppRole** | Configured `RoleID` and `SecretID` | Jobs/servers outside environments with convenient identity federation | Protecting `SecretID`, TTL/use limits, CIDR, response wrapping if needed |
+| **Client certificate** | Client private key/certificate trusted by Vault | PKI and workload certificate distribution exist | Private key protection, CA trust, cert TTL, auth role policy |
+| **Pre-issued token** | Vault token | Local practice or tightly controlled operator tooling | Never embed root tokens; enforce short TTL and least privilege |
 
-Không có phương thức nào “tự an toàn” nếu bên phát hành identity, role mapping hoặc kênh cấp phát bị cấu hình lỏng. Chọn theo môi trường và mô hình tin cậy, không chỉ theo số dòng Java cần viết.
+No method is "automatically secure" if the identity issuer, role mapping, or provisioning channel is loosely configured. Choose based on environment and trust model, not just how few lines of Java are required.
 
-### 3.2. Kubernetes ServiceAccount là danh tính workload, không phải mật khẩu hệ DB
+### 3.2. A Kubernetes ServiceAccount Is Workload Identity, Not a DB Password
 
-Ví dụ:
+Example:
 
 ~~~text
 Kubernetes namespace: commerce
@@ -115,18 +115,18 @@ Vault auth mount:     auth/kubernetes/
 Vault auth role:      orders-role
 Vault policy:         orders-policy
 Vault KV v2 mount:    secret/
-KV key logic:         prod/orders/payment
+Logical KV key:       prod/orders/payment
 ~~~
 
-Một ServiceAccount JWT của `orders-sa` được dùng làm bằng chứng để login; Vault kiểm tra role `orders-role` có cho namespace/ServiceAccount đó hay không. Vault token trả về dùng để đọc API path theo `orders-policy`; JWT ban đầu **không** phải mật khẩu PostgreSQL hay API key của đối tác.
+A ServiceAccount JWT for `orders-sa` serves as login proof; Vault checks whether role `orders-role` permits that namespace/ServiceAccount. The returned Vault token is used to read API paths under `orders-policy`; the initial JWT is **not** a PostgreSQL password or partner API key.
 
-Trên Kubernetes hiện đại, projected ServiceAccount token có thể thay đổi theo thời gian, chứa `aud` và có ngày hết hạn. Cấu hình Vault phải tương thích với issuer/audience và cơ chế TokenReview; client cần đọc nguồn token hiện hành thay vì giả định file sẽ chứa một JWT bất biến suốt vòng đời pod.
+In modern Kubernetes, projected ServiceAccount tokens can rotate over time, carry an `aud` claim, and have an expiration time. Vault configuration must match the issuer/audience and TokenReview mechanism; clients must read the current token source rather than assuming the file holds an immutable JWT for the pod's entire lifetime.
 
-### 3.3. AppRole vẫn có một secret phải bảo vệ
+### 3.3. AppRole Still Has a Secret to Protect
 
-Với AppRole, `RoleID` xác định role và `SecretID` thường là bằng chứng bí mật bổ sung để login. Nếu hard-code `SecretID` cùng source code hoặc image, bạn chưa giải quyết được khâu cấp phát danh tính. Cần cơ chế bảo vệ/phân phối SecretID, cân nhắc response wrapping, TTL, giới hạn số lượt sử dụng và quyền cấp phát. AppRole có thể phù hợp với batch/VM, nhưng cần thiết kế bootstrap đầy đủ.
+With AppRole, `RoleID` identifies the role and `SecretID` is typically an additional secret credential for login. Hard-coding `SecretID` in source code or container images leaves the identity provisioning problem unsolved. You need a mechanism to protect and deliver `SecretID`, considering response wrapping, TTL, use-count limits, and issuance permissions. AppRole can fit batch jobs or VMs, provided the full bootstrap flow is designed.
 
-## 4. Luồng xác thực Kubernetes từ pod đến Vault
+## 4. Kubernetes Authentication Flow from Pod to Vault
 
 ~~~mermaid
 sequenceDiagram
@@ -137,35 +137,35 @@ sequenceDiagram
     participant K as Kubernetes API/identity
     participant ACL as Vault policy + KV v2
 
-    P->>SV: Cung cấp ServiceAccount JWT
+    P->>SV: Supplies ServiceAccount JWT
     SV->>V: POST /v1/auth/kubernetes/login<br/>role=orders-role, jwt=...
-    V->>K: Xác minh JWT/TokenReview<br/>theo cấu hình auth
-    K-->>V: Kết quả xác minh danh tính
-    V->>V: Kiểm tra role ràng buộc SA/namespace
+    V->>K: Verify JWT/TokenReview<br/>per auth configuration
+    K-->>V: Identity verification result
+    V->>V: Check role SA/namespace bindings
     V-->>SV: Vault token + TTL + policies
     SV->>ACL: GET /v1/secret/data/prod/orders/payment<br/>X-Vault-Token
-    alt Token có read trên path
+    alt Token has read on path
         ACL-->>SV: 200 + KV data
-    else Token thiếu quyền hoặc không hợp lệ
+    else Token lacks permission or is invalid
         ACL-->>SV: 403 permission denied
     end
-    SV-->>P: Kết quả hoặc lỗi để ứng dụng xử lý
+    SV-->>P: Result or error for app handling
 ~~~
 
-Điều kiện để sơ đồ hoạt động:
+Conditions for this diagram to work:
 
-- Vault server có auth mount Kubernetes được cấu hình đúng Kubernetes API, chứng chỉ tin cậy và phương thức xác minh token theo phiên bản đang dùng.
-- Role `orders-role` ràng buộc đúng ServiceAccount, namespace và audience nếu cấu hình/loại JWT yêu cầu.
-- Workload thực sự chạy bằng `orders-sa`, có projected token hợp lệ và có đường mạng/TLS tới Vault.
-- Role gán policy chỉ cấp những thao tác cần dùng; secrets engine đã được mount và chứa dữ liệu phù hợp.
-- Ứng dụng không log nội dung ServiceAccount JWT, Vault token hoặc response có secret.
+- The Vault server has the Kubernetes auth mount configured with the right Kubernetes API address, trusted certificate, and token verification method for its version.
+- Role `orders-role` binds the exact ServiceAccount, namespace, and audience if required by the config/JWT type.
+- The workload actually runs under `orders-sa`, has a valid projected token, and has network/TLS connectivity to Vault.
+- The role assigns a policy granting only necessary operations; the secrets engine is mounted and holds the expected data.
+- The application never logs the ServiceAccount JWT, Vault token, or responses containing secrets.
 
-### 4.1. Ví dụ cấu hình phía Vault
+### 4.1. Example Vault-Side Configuration
 
-Giả sử auth method, kết nối Kubernetes và KV v2 mount `secret/` đã được quản trị viên cấu hình, và `orders-policy.hcl` chứa policy hợp lệ. Một ví dụ gán role:
+Assume the auth method, Kubernetes connection, and KV v2 mount `secret/` have been configured by an administrator, and `orders-policy.hcl` contains a valid policy. Example role assignment:
 
 ~~~bash
-# Lệnh ví dụ thực hiện bởi người quản trị trong môi trường test.
+# Example commands run by an administrator in a test environment.
 vault policy write orders-policy orders-policy.hcl
 
 vault write auth/kubernetes/role/orders-role \
@@ -175,67 +175,67 @@ vault write auth/kubernetes/role/orders-role \
   ttl=1h
 ~~~
 
-Không chạy lại role command một cách mù quáng trên production: role có thể đang dùng thêm `audience`, token parameters hoặc giới hạn khác cần giữ. Khi dùng ServiceAccount JWT có audience dành riêng cho Vault, phải cấu hình audience của token và role tương ứng. Ví dụ chỉ tập trung vào quan hệ **Kubernetes identity → Vault role → Vault policy**.
+Do not blindly re-run a role command in production: the existing role may use additional `audience`, token parameters, or constraints that must be preserved. When using a ServiceAccount JWT with a Vault-specific audience, configure the token and role audiences to match. This example focuses purely on the **Kubernetes identity → Vault role → Vault policy** relationship.
 
-Nếu auth method được mount ở path khác `auth/kubernetes/`, login path và cấu hình client phải điều chỉnh theo mount thực tế.
+If the auth method is mounted at a path other than `auth/kubernetes/`, adjust the login path and client configuration to match the actual mount.
 
-## 5. Policy Vault: hành động nào trên API path nào?
+## 5. Vault Policies: Which Action on Which API Path?
 
-Vault ACL policy thường được mô tả bằng HCL, gồm một hoặc nhiều khối `path` với `capabilities`. Khi nhận request, Vault đối chiếu token với quyền trên đường dẫn API tương ứng.
+Vault ACL policies are typically written in HCL, consisting of one or more `path` blocks with `capabilities`. On each request, Vault evaluates the token against permissions on the corresponding API path.
 
-### 5.1. Những capability thường dùng
+### 5.1. Commonly Used Capabilities
 
-| Capability | Mục đích thường gặp | Ví dụ |
+| Capability | Typical Purpose | Example |
 |---|---|---|
-| `read` | Đọc dữ liệu/metadata từ endpoint hỗ trợ đọc | GET một KV v2 secret, GET Database credentials |
-| `create` | Tạo dữ liệu tại endpoint phù hợp | Tạo key mới qua API hỗ trợ tạo |
-| `update` | Ghi/cập nhật hoặc gọi thao tác qua POST/PUT | Transit encrypt/decrypt, PKI issue |
-| `delete` | Xóa tại endpoint tương ứng | Xóa theo API của engine |
-| `list` | Liệt kê các key/path khi endpoint hỗ trợ | KV v2 metadata listing |
-| `sudo` | Thêm quyền cho một số endpoint Vault đặc quyền | Dành cho quản trị cụ thể, không cấp đại trà |
-| `deny` | Chặn quyền tại path | Loại trừ truy cập, có thứ tự ưu tiên theo luật ACL |
+| `read` | Read data/metadata from read-supporting endpoints | GET a KV v2 secret, GET Database credentials |
+| `create` | Create data at creation-supporting endpoints | Create a new key via creation APIs |
+| `update` | Write/update or invoke operations via POST/PUT | Transit encrypt/decrypt, PKI issue |
+| `delete` | Delete at the corresponding endpoint | Delete via engine API |
+| `list` | List keys/paths where supported | KV v2 metadata listing |
+| `sudo` | Additional privilege for certain restricted Vault endpoints | Specific administrative tasks; never grant broadly |
+| `deny` | Block permissions at a path | Deny access; takes precedence under ACL rules |
 
-Không suy luận capability chỉ từ tên HTTP method trong mọi trường hợp. Ví dụ Transit encrypt thường gọi `POST` và yêu cầu capability `update`; muốn biết chính xác cần đối chiếu API và chính sách của endpoint. `read` trên đường dẫn encrypt không tự cho phép mã hóa.
+Do not infer capabilities solely from the HTTP method name in every case. For example, Transit encrypt is normally invoked with `POST` and requires the `update` capability; always check the endpoint's API documentation and policy rules. `read` on an encrypt path does not grant permission to encrypt.
 
-### 5.2. KV v2: phân biệt mount, key logic và ACL path
+### 5.2. KV v2: Distinguishing Mount, Logical Key, and ACL Path
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~text
 Vault address:     https://vault.internal.example:8200
 KV v2 mount:       secret/
-Key logic:         prod/orders/payment
+Logical key:       prod/orders/payment
 Java API:          opsForKeyValue("secret", KV_2).get("prod/orders/payment")
 HTTP API read:     GET /v1/secret/data/prod/orders/payment
 Vault ACL path:    secret/data/prod/orders/payment
 HTTP API list:     LIST /v1/secret/metadata/prod/orders/
 ~~~
 
-Một lỗi rất thường gặp: policy cấp `read` cho `secret/prod/orders/payment` trong khi request KV v2 thực sự đi vào `secret/data/prod/orders/payment`. Thêm `data/` đúng ở **policy path** hoặc khi tự gọi HTTP/raw API; **không** thêm `data/` vào đối số key logic của `opsForKeyValue(..., KV_2).get(...)`.
+A very common mistake: a policy grants `read` on `secret/prod/orders/payment` while the actual KV v2 request targets `secret/data/prod/orders/payment`. Include `data/` properly in the **policy path** or when calling raw HTTP APIs; **do not** add `data/` to the logical key argument of `opsForKeyValue(..., KV_2).get(...)`.
 
-### 5.3. Policy quyền tối thiểu cho orders-service
+### 5.3. Least-Privilege Policy for `orders-service`
 
 ~~~hcl
-# Quyền đọc đúng một key KV v2.
+# Read permission for a single KV v2 key.
 path "secret/data/prod/orders/payment" {
   capabilities = ["read"]
 }
 
-# Orders chỉ mã hóa với khóa Transit đã cấu hình.
+# Orders can only encrypt with the configured Transit key.
 path "transit/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 ~~~
 
-Policy trên không cấp quyền:
+This policy does not grant permission to:
 
-- Liệt kê các key KV (`list` trên `secret/metadata/...`).
-- Đọc secret của `fraud-service` hoặc service khác.
-- Ghi, xóa hoặc destroy version KV.
-- Gọi `transit/decrypt/orders-pii`.
-- Tạo Vault policy, đổi auth method hoặc quản lý root token.
+- List KV keys (`list` on `secret/metadata/...`).
+- Read secrets belonging to `fraud-service` or other services.
+- Write, delete, or destroy KV versions.
+- Call `transit/decrypt/orders-pii`.
+- Create Vault policies, modify auth methods, or manage root tokens.
 
-Nếu `fraud-service` thực sự cần giải mã, hãy tạo role/policy riêng cho workload đó:
+If `fraud-service` genuinely needs to decrypt, create a separate role and policy for that workload:
 
 ~~~hcl
 path "transit/decrypt/orders-pii" {
@@ -243,11 +243,11 @@ path "transit/decrypt/orders-pii" {
 }
 ~~~
 
-Việc này tạo ra ranh giới quyền thực tế: chiếm quyền `orders-service` không tự đem lại quyền giải mã, trừ khi còn một đường quyền khác trong policy, role hoặc hạ tầng.
+This establishes a real authorization boundary: compromising `orders-service` does not grant decryption capability unless another path exists in policies, roles, or infrastructure.
 
-### 5.4. Quyền Vault khác quyền trên hệ thống đích
+### 5.4. Vault Permissions Differ from Target-System Permissions
 
-Với Database secrets engine, policy cho một ứng dụng xin credential có thể là:
+For the Database secrets engine, a policy letting an application request credentials might be:
 
 ~~~hcl
 path "database/creds/orders-reader" {
@@ -255,34 +255,34 @@ path "database/creds/orders-reader" {
 }
 ~~~
 
-Điều này chỉ cho phép ứng dụng xin credential từ engine role `orders-reader`. **Quyền SELECT/INSERT/UPDATE trong PostgreSQL** do cấu hình role của Database engine và quyền SQL trên database quyết định. Vault policy không thay thế kiểm soát quyền của hệ thống đích.
+This only lets the application request credentials from engine role `orders-reader`. **SELECT/INSERT/UPDATE privileges inside PostgreSQL** are determined by the Database engine role configuration and SQL grants on the database. Vault policies do not replace target-system access controls.
 
-Với PKI, quyền `update` trên `pki/issue/orders-client` hoặc `pki/sign/orders-client` cho phép yêu cầu phát hành/ký theo role; danh tính, SAN/domain và TTL của certificate phải tiếp tục được hạn chế bởi PKI role tương ứng.
+For PKI, `update` on `pki/issue/orders-client` or `pki/sign/orders-client` allows requesting issuance/signing under that role; identity, SAN/domain constraints, and certificate TTL must still be restricted by the corresponding PKI role.
 
-### 5.5. Wildcard, quyền liệt kê và phạm vi quá rộng
+### 5.5. Wildcards, Listing Rights, and Overly Broad Scopes
 
-Không mặc định viết:
+Never write by default:
 
 ~~~hcl
-# Ví dụ PHẢN MẪU: trao quá nhiều quyền cho service nghiệp vụ.
+# ANTI-PATTERN example: granting overly broad permissions to a business service.
 path "secret/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ~~~
 
-Một policy rộng có thể cho ứng dụng đọc/sửa nhiều secret không thuộc chức năng của nó. Ngay cả quyền `list` trên KV v2 metadata cũng có thể làm lộ **tên** của những key nhạy cảm. Dùng path cụ thể hoặc nhánh có chủ đích, tách môi trường, tách service, và kiểm tra cả những policy khác được gắn vào token (bao gồm `default` nếu có).
+A broad policy lets an application read or modify secrets unrelated to its function. Even `list` permission on KV v2 metadata can expose the **names** of sensitive keys. Use explicit paths or intentional subtrees, separate environments and services, and inspect all other policies attached to the token (including `default` if present).
 
-Chú ý: Vault có quy tắc khớp đường dẫn, wildcard và độ ưu tiên policy riêng; `deny` có ý nghĩa ưu tiên khi xác định quyền. Đừng phỏng đoán hiệu quả từ việc nhìn một khối HCL đơn lẻ: hãy thử quyền bằng token thực của từng workload.
+Note: Vault applies specific path-matching, wildcard, and policy precedence rules; `deny` takes precedence when evaluating access. Do not guess effective permissions by looking at a single HCL block in isolation—test permissions using an actual token for each workload.
 
-## 6. Spring Vault gắn danh tính và token vào HTTP request ra sao?
+## 6. How Does Spring Vault Attach Identity and Tokens to HTTP Requests?
 
-Ở ứng dụng Spring, ba interface/thành phần đáng nhớ:
+In a Spring application, three interfaces/components are worth keeping in mind:
 
-| Thành phần Spring Vault | Vai trò |
+| Spring Vault Component | Role |
 |---|---|
-| `ClientAuthentication` | Xác định cách lấy Vault token từ bằng chứng danh tính |
-| `SessionManager` | Cung cấp token cho các lời gọi, hỗ trợ chiến lược sử dụng/gia hạn token theo triển khai |
-| `VaultOperations` / `VaultTemplate` | Cung cấp thao tác đọc/ghi/engine bằng API Java và gửi request tới Vault |
+| `ClientAuthentication` | Defines how to obtain a Vault token from identity proof |
+| `SessionManager` | Supplies tokens to calls and supports token reuse/renewal strategies per implementation |
+| `VaultOperations` / `VaultTemplate` | Provides read/write/engine operations via Java APIs and sends requests to Vault |
 
 ~~~mermaid
 flowchart TB
@@ -290,20 +290,20 @@ flowchart TB
     O --> S["SessionManager"]
     S --> A["ClientAuthentication<br/>Kubernetes/JWT/AppRole/..."]
     O --> H["HTTP client + TLS"]
-    A -->|"Login request khi cần"| V["Vault server auth method"]
+    A -->|"Login request when needed"| V["Vault server auth method"]
     V -->|"Token + TTL + policies"| S
     H -->|"GET/POST + X-Vault-Token"| P["Vault policy + secrets engine"]
-    P -->|"JSON response hoặc lỗi"| O
+    P -->|"JSON response or error"| O
 ~~~
 
-`VaultTemplate` chạy trong JVM của ứng dụng, Vault server chạy ở hạ tầng riêng. Client nhận token rồi sử dụng token cho request tiếp theo (thường qua header `X-Vault-Token`). Không tự ghi token vào log, HTTP trace có phạm vi truy cập rộng hoặc exception cho người dùng.
+`VaultTemplate` runs inside the application JVM; the Vault server runs in separate infrastructure. The client obtains a token and attaches it to subsequent requests (normally via the `X-Vault-Token` header). Never write tokens into logs, broadly accessible HTTP traces, or user-facing exceptions.
 
-### 6.1. Cấu hình xác thực Kubernetes trong Spring Cloud Vault
+### 6.1. Configuring Kubernetes Auth in Spring Cloud Vault
 
-Nếu dự án dùng **Spring Cloud Vault** để tích hợp Vault vào hệ thống cấu hình Spring Boot, một mẫu cấu hình theo workload là:
+If a project uses **Spring Cloud Vault** to integrate Vault into Spring Boot's configuration system, an illustrative workload-based configuration is:
 
 ~~~yaml
-# Ví dụ minh họa: cần starter tương thích và Vault/Kubernetes đã cấu hình.
+# Illustrative example: requires compatible starter and configured Vault/Kubernetes.
 spring:
   config:
     import: "vault://"
@@ -316,13 +316,13 @@ spring:
         service-account-token-file: /var/run/secrets/kubernetes.io/serviceaccount/token
 ~~~
 
-Tính khả dụng và cách hoạt động của các property phụ thuộc nhánh Spring Boot/Spring Cloud Vault đang dùng. Cần cấu hình CA trust, auth mount path, context/mount secrets, role và policies ở Vault; một file YAML như trên không tự tạo những thành phần đó.
+Property availability and behavior depend on the Spring Boot and Spring Cloud Vault branches in use. You must still configure CA trust, auth mount path, secret context/mounts, roles, and policies in Vault; a YAML file like this does not create those resources by itself.
 
-**Spring Vault** thuần thích hợp cho code gọi `VaultOperations` chủ động; **Spring Cloud Vault** chuyên tích hợp các key Vault vào `Environment` và nguồn cấu hình. Spring Cloud Vault sử dụng các cơ chế client của hệ sinh thái Spring Vault nhưng việc nạp config và refresh không đồng nghĩa credential trong datasource/HTTP client tự thay khi token hoặc secret hết hạn.
+Pure **Spring Vault** fits code that calls `VaultOperations` explicitly; **Spring Cloud Vault** specializes in integrating Vault keys into `Environment` and configuration property sources. Spring Cloud Vault builds on Spring Vault's client mechanisms, yet loading and refreshing config does not mean credentials inside datasources or HTTP clients automatically swap when tokens or secrets expire.
 
-### 6.2. Ví dụ Java: truy cập KV v2 sau khi client đã xác thực
+### 6.2. Java Example: Accessing KV v2 After the Client Authenticates
 
-Giả sử ứng dụng đã có bean `VaultOperations` sử dụng workload authentication phù hợp (tự cấu hình hoặc qua tích hợp tương thích). Code nghiệp vụ chỉ yêu cầu key logic:
+Assume the application already has a `VaultOperations` bean using appropriate workload authentication (manually configured or via compatible integration). Business code simply requests the logical key:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -356,13 +356,13 @@ public class OrdersPaymentSecret {
 }
 ~~~
 
-`kv.get("prod/orders/payment")` sẽ cần `read` trên `secret/data/prod/orders/payment` khi mount `secret/` là KV v2. Code **không** được quyền hơn policy chỉ vì đã inject bean. Khi bị Vault từ chối, phải phân loại lỗi và kiểm tra auth role/token/path; không thêm “fallback” sang root token.
+`kv.get("prod/orders/payment")` requires `read` on `secret/data/prod/orders/payment` when mount `secret/` is KV v2. Code **does not** gain more permissions than its policy simply because the bean was injected. When Vault denies access, classify the error and verify the auth role/token/path; never add a "fallback" to a root token.
 
-Code minh họa không trình bày cache, rotation hoặc bảo vệ API key trong client gọi đối tác. Các trách nhiệm đó nằm tại ứng dụng dù Vault cấp quyền đọc thành công.
+This illustrative code does not include caching, rotation, or protecting the API key inside the partner-facing client. Those responsibilities belong to the application even after Vault grants read access.
 
-### 6.3. Trường hợp token thử nghiệm được cấp sẵn
+### 6.3. Pre-Provisioned Test Token Case
 
-Để hiểu sự phân tách, có thể đăng ký `ClientAuthentication` dùng token thử nghiệm lấy từ bên ngoài:
+To understand the separation, you can register a `ClientAuthentication` using an externally supplied test token:
 
 ~~~java
 import java.util.Objects;
@@ -373,162 +373,162 @@ ClientAuthentication clientAuthentication = new TokenAuthentication(
     Objects.requireNonNull(System.getenv("VAULT_TOKEN")));
 ~~~
 
-Đây là mẫu tối giản để học API, **không phải hướng khuyến nghị cho workload production**. Người vận hành phải bảo vệ nguồn cấp token; môi trường process không tự mã hóa token. Với Kubernetes/JWT/AppRole/cloud, chọn implementation `ClientAuthentication` tương ứng và kiểm tra API của phiên bản Spring Vault triển khai.
+This is a minimal pattern for learning the API, **not a recommended approach for production workloads**. Operators must protect token provisioning; process environments do not encrypt tokens on their own. For Kubernetes/JWT/AppRole/cloud, choose the matching `ClientAuthentication` implementation and verify the API of your deployed Spring Vault version.
 
-## 7. Vòng đời token và việc đổi secret
+## 7. Token Lifecycle and Secret Rotation
 
-Vault token được cấp với policy và TTL nhất định. Nếu token renewable, client có thể gia hạn theo giới hạn server cho phép; nếu không hoặc token đã bị revoke, client phải có chiến lược xác thực lại hoặc thất bại có kiểm soát.
+A Vault token is issued with specific policies and a TTL. If the token is renewable, the client can renew it within server-permitted limits; if not, or if the token is revoked, the client must have a re-authentication or controlled failure strategy.
 
-| Đối tượng | Thời hạn/luân chuyển nằm ở đâu? | Ứng dụng cần xử lý |
+| Subject | Where Does Lifetime / Rotation Live? | What the Application Must Handle |
 |---|---|---|
-| **ServiceAccount JWT/identity** | Kubernetes/identity provider | Đọc bằng chứng còn hợp lệ, không cache JWT đã hết hạn |
-| **Vault token** | Vault auth/token, TTL/renewability/policy | `SessionManager` quản lý token theo khả năng; login lại hoặc fail khi bị thu hồi |
-| **KV v2 API key tĩnh** | KV version và **bên phát hành** API key | Làm mới giá trị ứng dụng dùng; phối hợp revoke key cũ với đối tác |
-| **Database credential động** | Database engine/lease và DB | Gia hạn/cấp mới khi được phép; chuyển connection pool |
-| **Transit key** | Transit key versions và policy | Thiết kế rewrap/re-encrypt, phân tách quyền encrypt/decrypt |
-| **PKI certificate** | PKI role và thời hạn X.509 | Cấp lại, thay certificate/private key trong TLS context |
+| **ServiceAccount JWT/identity** | Kubernetes / identity provider | Read current valid proof; never cache an expired JWT |
+| **Vault token** | Vault auth/token, TTL/renewability/policy | `SessionManager` manages token per capability; re-login or fail on revocation |
+| **Static KV v2 API key** | KV version and **the API key issuer** | Refresh value used by the app; coordinate revoking old key with partner |
+| **Dynamic Database credential** | Database engine/lease and DB | Renew/re-issue when permitted; cycle connection pool |
+| **Transit key** | Transit key versions and policies | Plan rewrap/re-encryption, separate encrypt/decrypt permissions |
+| **PKI certificate** | PKI role and X.509 validity | Re-issue, swap certificate/private key in TLS context |
 
-Đặc biệt, **Vault token TTL khác lease TTL** của Database credential. Một `SessionManager` gia hạn token không có nghĩa Hibernate/HikariCP dùng account DB cũ được kéo dài hạn sử dụng. Spring Vault có `SecretLeaseContainer` hỗ trợ theo dõi/gia hạn/rotation secret có lease theo cấu hình, nhưng code của ứng dụng vẫn phải thay credential trong datasource/client tương ứng.
+In particular, **Vault token TTL differs from Database credential lease TTL**. A `SessionManager` renewing a Vault token does not extend the lifetime of an old DB account used by Hibernate/HikariCP. Spring Vault provides `SecretLeaseContainer` to track/renew/rotate leased secrets when configured, yet application code must still update credentials in the corresponding datasource or client.
 
-### 7.1. Hai kiểu quản lý phiên
+### 7.1. Two Session Management Modes
 
-- `SimpleSessionManager` không có lịch quản lý gia hạn/thu hồi token theo vòng đời như session manager nâng cao.
-- `LifecycleAwareSessionManager` hỗ trợ lifecycle của login token, có thể lên lịch renewal khi điều kiện cho phép và xử lý đóng phiên.
+- `SimpleSessionManager` does not schedule lifecycle-based token renewal or revocation like the lifecycle-aware session manager.
+- `LifecycleAwareSessionManager` supports login token lifecycles, can schedule renewal when eligible, and handles session shutdown.
 
-Không mặc định mọi token đều renewable, mọi auth method đều trả token cùng đặc tính hoặc một phiên Spring Vault có thể gia hạn vô hạn. Hãy thử thời điểm token hết hạn, role/policy thay đổi và trường hợp Vault không liên lạc được.
+Do not assume every token is renewable, every auth method returns tokens with identical properties, or a Spring Vault session can renew forever. Test token expiration, role/policy updates, and scenarios where Vault is unreachable.
 
-### 7.2. Token bị lộ hoặc workload bị chiếm quyền
+### 7.2. Compromised Token or Compromised Workload
 
-Khi nghi ngờ token lộ, ưu tiên vô hiệu hóa token/quyền theo quy trình sự cố, kiểm tra audit và các secret mà token có thể đọc/cấp. Việc revoke token có thể ảnh hưởng các lease liên quan, song bí mật tĩnh đã lấy ra hoặc đã gửi tới đối tác vẫn có thể tồn tại ngoài Vault. Nếu API key bị lấy khỏi KV, cần phối hợp **thu hồi API key tại nhà phát hành**; revoke Vault token một mình không làm key đó mất hiệu lực.
+When token compromise is suspected, prioritize revoking the token/permissions per incident response procedures, inspecting audit logs, and identifying which secrets the token could read or issue. Revoking a token may impact associated leases, yet static secrets already retrieved or sent to partners can still exist outside Vault. If an API key was read from KV, coordinate **revoking the API key at the issuer**; revoking the Vault token alone does not invalidate that key.
 
-## 8. Những lỗi thường gặp khi tích hợp ứng dụng và policy
+## 8. Common Integration Issues Between Applications and Policies
 
-| Triệu chứng | Vùng cần kiểm tra | Gợi ý |
+| Symptom | Area to Check | Hint |
 |---|---|---|
-| Login Kubernetes thất bại | Vault auth config/role, JWT, Kubernetes identity | Kiểm tra ServiceAccount, namespace, audience, trust/TokenReview, auth mount |
-| Token hợp lệ nhưng đọc KV trả 403 | ACL policy trên path thực, policies gắn với token | KV v2 cần `secret/data/...`; kiểm tra capability `read` |
-| 403 dù đã sửa policy | Token hiện có, role mapping, path hoặc deny policy | Xác nhận token thực đang dùng, hiệu lực thay đổi policy, quyền tổng hợp và precedence |
-| Liệt kê key bị từ chối dù đọc key được | KV v2 metadata policy | `list` tại `secret/metadata/...` là quyền riêng, chỉ cấp khi cần |
-| GET secret trả 404 | Mount/key logic, version, KV v1/v2 | Đối chiếu mount và path, phân biệt với 403 |
-| Token hết hạn/revoked | TTL, session manager, bằng chứng identity | Re-login/renew khi hợp lệ; không retry vô hạn bằng token chết |
-| TLS handshake failed | HTTP/TLS/CA trust | Sửa truststore và tên máy/certificate, không bỏ xác minh TLS |
-| Transit encrypt bị từ chối | Capability/path/role của Transit | Kiểm tra `update` tại `transit/encrypt/<key>`, payload đúng format |
-| Database login từ credential thất bại | Engine DB role, lease TTL, connection pool | Kiểm tra quyền SQL, lease và chiến lược thay credential |
-| Vault timeout/5xx | Mạng, cluster, auth engine, secrets engine | Timeout, backoff và retry hữu hạn theo loại thao tác |
+| Kubernetes login fails | Vault auth config/role, JWT, Kubernetes identity | Check ServiceAccount, namespace, audience, trust/TokenReview, auth mount |
+| Valid token, yet KV read returns 403 | ACL policy on actual path, policies attached to token | KV v2 requires `secret/data/...`; verify `read` capability |
+| 403 even after updating policy | Existing token, role mapping, path, or deny policy | Verify which token is actually used, whether policy change applies, effective permissions, and precedence |
+| Listing keys denied even though reading works | KV v2 metadata policy | `list` at `secret/metadata/...` is a separate permission; grant only when needed |
+| GET secret returns 404 | Mount/logical key, version, KV v1/v2 | Check mount and path; distinguish from 403 |
+| Token expired/revoked | TTL, session manager, identity proof | Re-login/renew when valid; never retry forever with a dead token |
+| TLS handshake failed | HTTP/TLS/CA trust | Fix truststore and hostname/certificate; never skip TLS verification |
+| Transit encrypt denied | Transit capability/path/role | Verify `update` at `transit/encrypt/<key>` and proper payload format |
+| Database login with issued credentials fails | Engine DB role, lease TTL, connection pool | Check SQL grants, lease, and credential-replacement strategy |
+| Vault timeout/5xx | Network, cluster, auth engine, secrets engine | Timeout, backoff, and bounded retries by operation; never blindly retry credential issuance |
 
-**Không xem mọi HTTP 403 chỉ là thiếu policy:** token không hợp lệ/hết hạn và các vấn đề khác cũng có thể dẫn đến “permission denied”. Đầu tiên xác nhận client có token hợp lệ của đúng workload, sau đó kiểm tra path/capability/role. Tương tự, 404 có thể do mount hoặc tài nguyên thiếu; không thay thế secret bắt buộc bằng chuỗi trống để cho nghiệp vụ tiếp tục.
+**Do not treat every HTTP 403 as merely a missing policy:** an invalid/expired token or other issue can also result in "permission denied." First verify the client holds a valid token for the right workload, then inspect path/capability/role. Likewise, `404` can mean a missing mount or resource; never substitute an empty string for a required secret just to let business logic keep running.
 
-## 9. Kiểm tra quyền: thử được phép và bị từ chối
+## 9. Verifying Permissions: Test Both Allowed and Denied Cases
 
-Một ma trận test nên được tạo trước khi viết logic xử lý secret:
+Create a test matrix before writing secret-handling logic:
 
 | Workload | `secret/data/prod/orders/payment` (read) | `secret/data/prod/fraud/config` (read) | Transit encrypt `orders-pii` | Transit decrypt `orders-pii` |
 |---|---|---|---|---|
-| `orders-service` | **Cho phép** | Từ chối | **Cho phép** | Từ chối |
-| `fraud-service` | Từ chối | Theo nghiệp vụ được cấp | Từ chối hoặc theo nhu cầu | **Cho phép** nếu nghiệp vụ yêu cầu |
-| Workload không thuộc role | Từ chối | Từ chối | Từ chối | Từ chối |
+| `orders-service` | **Allow** | Deny | **Allow** | Deny |
+| `fraud-service` | Deny | Granted per business need | Deny or as needed | **Allow** if business requires |
+| Unbound workload | Deny | Deny | Deny | Deny |
 
-Để kết luận role/policy có hiệu lực, cần chạy integration test với **Vault server thật trong môi trường test cô lập**, token và ServiceAccount/identity thử nghiệm, các mount/role/policy được tạo tường minh. Mock `VaultOperations` chỉ kiểm tra code Java phản ứng với kết quả; nó không xác thực Kubernetes auth, cấu trúc policy KV v2 hay quyền trên server.
+To verify that roles and policies actually hold, run integration tests against a **real Vault server in an isolated test environment** with test tokens and ServiceAccounts/identities and explicitly created mounts/roles/policies. Mocking `VaultOperations` only verifies how Java reacts to results; it does not validate Kubernetes auth, KV v2 policy structure, or server-side permissions.
 
-Các bài kiểm tra nên gồm:
+Tests should cover:
 
-1. **Positive auth:** đúng ServiceAccount + namespace + audience login được và nhận token với policy dự kiến.
-2. **Negative auth:** ServiceAccount hoặc namespace khác bị từ chối, token sai audience/issuer bị từ chối khi cấu hình yêu cầu.
-3. **Positive authorization:** đúng role đọc được KV key orders và mã hóa bằng Transit.
-4. **Negative authorization:** cùng token không đọc được key của service khác, không giải mã Transit, không ghi/xóa dữ liệu KV.
-5. **Không lạm quyền list:** không liệt kê được metadata KV khi chưa có nhu cầu và policy `list`.
-6. **Token lifecycle:** thử hết hạn/revoke; client quản lý login lại hoặc trả lỗi hữu hạn, không lộ token.
-7. **Secret lifecycle:** với Database credential hoặc PKI, kiểm thử lease/certificate expiry và việc ứng dụng cập nhật tài nguyên runtime.
-8. **Network failure:** Vault timeout, lỗi TLS, Vault 5xx; ứng dụng fail closed cho secret bắt buộc và không log payload.
+1. **Positive auth:** valid ServiceAccount + namespace + audience logs in and receives a token with expected policies.
+2. **Negative auth:** a different ServiceAccount or namespace is denied; tokens with wrong audience/issuer are denied when configured.
+3. **Positive authorization:** the authorized role reads the orders KV key and encrypts with Transit.
+4. **Negative authorization:** the same token cannot read another service's key, cannot decrypt with Transit, and cannot write/delete KV data.
+5. **No excessive `list` rights:** cannot list KV metadata without explicit need and `list` policy.
+6. **Token lifecycle:** test expiration/revocation; client handles re-login or bounded failure without leaking tokens.
+7. **Secret lifecycle:** for Database credentials or PKI, test lease/certificate expiry and application updates of runtime resources.
+8. **Network failure:** Vault timeout, TLS error, Vault 5xx; application fails closed on mandatory secrets and never logs payloads.
 
-### 9.1. Kiểm tra capability bằng công cụ quản trị
+### 9.1. Checking Capabilities with Admin Tooling
 
-Khi có token test với quyền phù hợp, có thể dùng Vault CLI:
+With a test token carrying the relevant permissions, you can run the Vault CLI:
 
 ~~~bash
-# Chạy trong môi trường test với token của đúng workload.
+# Run in a test environment with the token of the right workload.
 vault token capabilities secret/data/prod/orders/payment
 vault token capabilities transit/encrypt/orders-pii
 vault token capabilities transit/decrypt/orders-pii
 ~~~
 
-Kết quả giúp quan sát quyền hiệu lực của token trên **API path** cụ thể, nhưng không thay thế thử request thật: auth method, mount/engine, key tồn tại và quyền/điều kiện ở hệ thống đích vẫn có thể gây lỗi.
+The output shows the token's effective capabilities on a specific **API path**, yet it does not replace testing real requests: the auth method, mount/engine, key existence, and target-system permissions/conditions can still cause failures.
 
-## 10. Vận hành: bảo vệ thông tin xác thực và quan sát truy cập
+## 10. Operations: Protecting Credentials and Observing Access
 
-Các nguyên tắc nên áp dụng cùng lúc:
+Apply these principles together:
 
-- **Danh tính tách biệt:** mỗi service/job có workload identity và Vault role phù hợp; không dùng chung root token hoặc credential quản trị cho ứng dụng.
-- **Quyền nhỏ và có phạm vi:** policy đúng path, capability và môi trường; hạn chế wildcard, `sudo` và quyền liệt kê không cần thiết.
-- **TTL hợp lý:** Vault token ngắn hạn vừa đủ cho luồng nghiệp vụ, có chiến lược renewal/re-login; secret động/PKI có vòng đời riêng.
-- **TLS có kiểm chứng:** Vault endpoint qua HTTPS, kiểm tra CA và hostname; không vô hiệu hóa certificate verification.
-- **Không rò qua quan sát:** không log JWT, Vault token, `VaultResponse` chứa secret, private key hoặc plaintext; cẩn trọng với HTTP debug và management endpoints.
-- **Audit và metrics:** bật audit devices phía Vault theo yêu cầu vận hành; theo dõi auth failures, 403 theo service/path đã làm sạch, latency, TTL/lease/certificate expiry và lỗi secrets engines.
-- **Sự cố và rotation:** diễn tập revoke token, thay API key ở nhà phát hành, renew/reissue DB credential, thay TLS certificate và mất kết nối Vault.
+- **Separated identities:** every service/job has its own workload identity and Vault role; never share root tokens or admin credentials with applications.
+- **Small, scoped permissions:** policies match exact paths, capabilities, and environments; restrict wildcards, `sudo`, and unnecessary listing rights.
+- **Sensible TTLs:** short-lived Vault tokens sized for the workflow with renewal/re-login strategies; dynamic secrets and PKI maintain their own lifecycles.
+- **Verified TLS:** Vault endpoints over HTTPS with CA and hostname checks; never disable certificate verification.
+- **No leaks via observability:** never log JWTs, Vault tokens, `VaultResponse` objects containing secrets, private keys, or plaintext; be careful with HTTP debug logging and management endpoints.
+- **Auditing and metrics:** enable Vault audit devices per operational requirements; monitor auth failures, `403`s by sanitized service/path, latency, token/lease/cert TTL expirations, and secrets engine errors.
+- **Incidents and rotation:** rehearse token revocation, API key rotation at the issuer, DB credential renew/reissue, TLS certificate swaps, and Vault disconnects.
 
-### 10.1. Kịch bản “mất Vault” và yêu cầu fail closed
+### 10.1. "Vault Unavailable" Scenarios and Fail-Closed Requirements
 
-Nếu Vault tạm thời không sẵn sàng, một API key đã cache có thể vẫn hợp lệ nhưng khả năng dùng tiếp phải được quyết định theo policy nghiệp vụ và thời gian rotation. Nếu ứng dụng cần Transit để mã hóa trước khi lưu dữ liệu thì không được âm thầm bỏ qua bước mã hóa vì Vault timeout. Nếu credential Database đã hết lease, giữ lại giá trị cũ không làm account hợp lệ trở lại.
+If Vault is temporarily unavailable, a cached API key may still be valid, though continued use must be governed by business policy and rotation windows. If the application requires Transit to encrypt data before saving it, it must never silently skip encryption due to a Vault timeout. If Database credentials have an expired lease, keeping the old value will not make the account valid again.
 
-Retry phải có timeout, giới hạn số lần và backoff; các thao tác tạo credential hoặc ghi thay đổi có thể không idempotent nếu server đã xử lý nhưng response bị mất.
+Retries must use timeouts, bounded attempt counts, and backoff; credential-creation or state-changing writes may not be idempotent if the server processed the request before the response was lost.
 
-## 11. Tình huống thực hành: tìm lỗ hổng trong cấu hình
+## 11. Practice Scenarios: Spotting Misconfigurations
 
-### Tình huống A — Role đúng, policy sai path
+### Scenario A — Right Role, Wrong Policy Path
 
-Workload `orders-service` login Kubernetes thành công. Policy được viết:
+Workload `orders-service` succeeds at Kubernetes login. The policy is written as:
 
 ~~~hcl
-# Sai nếu mount secret/ là KV v2 và cần đọc dữ liệu.
+# Wrong if mount secret/ is KV v2 and data needs to be read.
 path "secret/prod/orders/payment" {
   capabilities = ["read"]
 }
 ~~~
 
-Nhưng lời gọi Java `opsForKeyValue("secret", KV_2).get("prod/orders/payment")` cần `read` trên `secret/data/prod/orders/payment`. Kết luận: role auth có thể đúng, song **ACL path không khớp request API**. Sửa policy cho đúng endpoint thay vì cấp quyền `secret/*`.
+However, the Java call `opsForKeyValue("secret", KV_2).get("prod/orders/payment")` needs `read` on `secret/data/prod/orders/payment`. Conclusion: the auth role may be right, yet the **ACL path does not match the API request**. Fix the policy for the exact endpoint rather than granting `secret/*`.
 
-### Tình huống B — Một token dùng cho nhiều service
+### Scenario B — One Token Shared Across Multiple Services
 
-`orders-service` và `fraud-service` cùng dùng token từ một biến môi trường của hệ thống triển khai và token có quyền đọc tất cả secret production. Khi `orders-service` bị chiếm quyền, kẻ tấn công lấy được secret của `fraud-service`. Cách khắc phục là phân tách ServiceAccount/role/policies/TTL, giới hạn đường phát token và rà soát lại các bản sao secret đã bị đọc; không chỉ thay tên biến.
+`orders-service` and `fraud-service` share a token from a deployment environment variable that can read all production secrets. When `orders-service` is compromised, the attacker obtains `fraud-service`'s secrets. The fix is to separate ServiceAccounts, roles, policies, and TTLs, restrict token issuance paths, and audit/rotate copies of secrets that could have been read—not merely renaming the variable.
 
-### Tình huống C — Token được gia hạn nhưng database không kết nối được
+### Scenario C — Token Renewed, Yet Database Cannot Connect
 
-`LifecycleAwareSessionManager` gia hạn Vault token thành công, nhưng credential Database được cấp động đã đến hạn lease. Ứng dụng vẫn giữ HikariCP dùng credential cũ. Giải pháp thuộc vòng đời **secret động và connection pool**, không phải thêm vòng gia hạn Vault token.
+`LifecycleAwareSessionManager` successfully renews the Vault token, yet dynamically issued Database credentials reached their lease limit. The application still keeps HikariCP using the old credentials. The solution belongs to the **dynamic secret and connection pool** lifecycle, not adding another Vault token renewal loop.
 
-### Tình huống D — Muốn “chỉ mã hóa, không giải mã”
+### Scenario D — Wanting "Encrypt Only, No Decrypt"
 
-`orders-service` chỉ cần ghi ciphertext. Policy chỉ có `update` cho `transit/encrypt/orders-pii` là điểm xuất phát phù hợp. `fraud-service` cần giải mã thì phải có identity/role/policy riêng cho `transit/decrypt/orders-pii`. Cả hai đều đi qua Vault auth nhưng quyền khác nhau.
+`orders-service` only needs to write ciphertext. A policy granting only `update` on `transit/encrypt/orders-pii` is the right starting point. `fraud-service` needs to decrypt, so it must have its own identity, role, and policy for `transit/decrypt/orders-pii`. Both go through Vault auth, yet hold different permissions.
 
-## 12. Ghi nhớ và câu hỏi tự kiểm tra
+## 12. Takeaways and Self-Check Questions
 
-Với Spring Vault, chuỗi quan hệ cốt lõi là:
+With Spring Vault, the core relationship chain is:
 
 ~~~text
-Danh tính workload
+Workload identity
   -> Auth method + role
   -> Vault token (TTL, policies)
   -> VaultOperations / VaultTemplate
-  -> API path + capability được kiểm tra ở Vault server
+  -> API path + capability checked at the Vault server
   -> Secrets engine
-  -> Ứng dụng sử dụng kết quả và quản lý vòng đời
+  -> Application uses the result and manages its lifecycle
 ~~~
 
-Muốn ứng dụng Java truy cập Vault an toàn, cả **xác thực workload**, **phân quyền trên đúng path** và **xử lý secret sau khi nhận** phải đúng. Spring Vault hỗ trợ giao tiếp/phiên, còn Vault server mới thực thi chính sách; hệ thống đích vẫn kiểm soát quyền sử dụng credential mà ứng dụng đã nhận.
+For a Java application to access Vault securely, **workload authentication**, **authorization on the exact path**, and **handling secrets after retrieval** must all be right. Spring Vault handles communication and sessions, while the Vault server enforces policies; the target system still governs permissions for credentials the application receives.
 
-Tự trả lời:
+Answer these for yourself:
 
-1. Vì sao Spring Security xác thực người dùng thành công không có nghĩa workload được đọc một KV key trong Vault?
-2. Auth method, auth role, Vault token và ACL policy liên hệ với nhau như thế nào?
-3. Với KV v2 mount `secret/` và key logic `prod/orders/payment`, policy path đọc dữ liệu là gì? Path liệt kê key có khác không?
-4. Khi nào nên dùng Kubernetes auth, AppRole hoặc một phương thức danh tính cloud? Secret bootstrap của từng phương thức nằm ở đâu?
-5. Token có quyền `read` trên KV có tự được phép gọi Transit encrypt không? Vì sao?
-6. Revoke Vault token có tự làm API key tĩnh đã lộ ở bên thứ ba mất hiệu lực không?
-7. Những negative test nào chứng minh `orders-service` không thể đọc bí mật hoặc giải mã dữ liệu của workload khác?
+1. Why does Spring Security authenticating an end user successfully not mean the workload can read a KV key in Vault?
+2. How do an auth method, auth role, Vault token, and ACL policy relate to each other?
+3. Given KV v2 mount `secret/` and logical key `prod/orders/payment`, what is the policy path for reading data? Is the path for listing keys different?
+4. When should you choose Kubernetes auth, AppRole, or a cloud identity method? Where does the bootstrap secret reside for each?
+5. Does a token with `read` permission on KV automatically get permission to call Transit encrypt? Why or why not?
+6. Does revoking a Vault token automatically invalidate a static API key already leaked to a third party?
+7. Which negative tests prove that `orders-service` cannot read another workload's secrets or decrypt data?
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
-- [Spring Vault — VaultTemplate và VaultOperations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
+- [Spring Vault — VaultTemplate and VaultOperations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html)
 - [HashiCorp Vault — Authentication](https://developer.hashicorp.com/vault/docs/auth)
@@ -538,4 +538,4 @@ Tự trả lời:
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens)
 
-> **Giới hạn ví dụ:** Tên mount, role, ServiceAccount, path và TTL là giả định phục vụ học tập. Cách cấu hình authentication/session và tham số role phụ thuộc phiên bản Spring Vault/Spring Cloud Vault/Vault cùng môi trường Kubernetes. Trước khi dùng trên hệ thống thật, cần đối chiếu đúng tài liệu phiên bản, kiểm tra quyền bằng token của workload và thử cả trường hợp bị từ chối.
+> **Example Limitations:** Mount names, roles, ServiceAccounts, paths, and TTLs are illustrative assumptions for learning. Authentication/session setup and role parameters depend on your versions of Spring Vault, Spring Cloud Vault, Vault, and Kubernetes environment. Before using in a real system, verify against version-matched documentation, test permissions with the workload's actual token, and test denied cases as well.

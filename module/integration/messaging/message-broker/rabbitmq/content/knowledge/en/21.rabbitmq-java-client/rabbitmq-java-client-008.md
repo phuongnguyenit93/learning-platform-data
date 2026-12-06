@@ -1,71 +1,71 @@
-# ShutdownListener, ReturnListener và theo dõi vòng đời client
+# ShutdownListener, ReturnListener, and Client Lifecycle Monitoring
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, producer và consumer Java cần biết không chỉ cách gửi/nhận bản tin, mà còn **khi nào connection hoặc channel ngừng hoạt động**, **vì sao một bản tin không đến queue**, và **điều gì xảy ra sau khi kết nối được khôi phục**. Bài này dùng **RabbitMQ Java Client qua AMQP 0-9-1** để giải thích hai callback quan trọng:
+In an asynchronous messaging system with RabbitMQ, Java producers and consumers need to know not only how to send and receive messages, but also **when a connection or channel stops working**, **why a message failed to reach a queue**, and **what happens after a connection is recovered**. This lesson uses the **RabbitMQ Java Client over AMQP 0-9-1** to explain two key callbacks:
 
-- `ShutdownListener`: nhận thông báo khi `Connection` hoặc `Channel` đã đóng, từ đó ghi nhận lý do và quyết định cách phục hồi.
-- `ReturnListener`: nhận bản tin bị **trả lại do không định tuyến được** khi publisher gửi với cờ `mandatory=true`.
+- `ShutdownListener`: receives notification when a `Connection` or `Channel` closes, allowing you to record the reason and decide how to recover.
+- `ReturnListener`: receives messages **returned as unroutable** when a publisher sends with `mandatory=true`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vòng đời connection, channel và sự kiện đóng do ứng dụng, broker, lỗi mạng hoặc lỗi giao thức.
-2. Đăng ký `ShutdownListener`, đọc `ShutdownSignalException` và ghi log chẩn đoán hữu ích.
-3. Đăng ký `ReturnListener`, dùng `mandatory=true` và xử lý `basic.return` đúng mục đích.
-4. Phân biệt `basic.return`, publisher confirm `basic.ack/basic.nack`, consumer acknowledgement và các trường hợp channel bị đóng.
-5. Theo dõi automatic recovery bằng `RecoveryListener` và xây dựng chiến lược phát lại bản tin chưa chắc chắn mà không tạo lỗi nghiệp vụ.
+1. Distinguish connection and channel lifecycles, as well as closures initiated by the application, broker, network failures, or protocol errors.
+2. Register `ShutdownListener`, inspect `ShutdownSignalException`, and write useful diagnostic logs.
+3. Register `ReturnListener`, use `mandatory=true`, and handle `basic.return` for its intended purpose.
+4. Distinguish between `basic.return`, publisher confirms `basic.ack/basic.nack`, consumer acknowledgements, and channel closure cases.
+5. Monitor automatic recovery with `RecoveryListener` and build a strategy to resend uncertain messages without causing business errors.
 
-> Phạm vi: API `com.rabbitmq.client.Connection`, `Channel` và các listener của **RabbitMQ Java Client**. RabbitMQ Stream Java Client có mô hình producer/consumer và giao thức riêng; không áp dụng trực tiếp các callback AMQP 0-9-1 này cho stream native producer.
+> Scope: APIs `com.rabbitmq.client.Connection`, `Channel`, and listeners of the **RabbitMQ Java Client**. The RabbitMQ Stream Java Client has its own producer/consumer model and protocol; do not apply these AMQP 0-9-1 callbacks directly to native stream producers.
 
-## 1. Tại sao phải quan sát vòng đời client?
+## 1. Why Must We Observe Client Lifecycle?
 
-Giả sử dịch vụ `checkout-service` publish sự kiện `OrderCreated` qua exchange `orders.events` với routing key `orders.created`. Trong thực tế có thể xảy ra ba tình huống rất khác nhau:
+Suppose `checkout-service` publishes an `OrderCreated` event to the `orders.events` exchange with routing key `orders.created`. In practice, three very different scenarios can occur:
 
-- **Queue không nhận message** vì routing key không khớp binding. Connection và channel vẫn hoạt động; đây là bài toán **routing**.
-- **Channel bị broker đóng** vì ứng dụng khai báo một queue với tham số xung đột hoặc dùng exchange không tồn tại. Connection có thể vẫn sống; đây thường là lỗi **giao thức hoặc cấu hình ứng dụng**.
-- **Connection bị đứt** do mạng hoặc broker mất kết nối. Các channel phụ thuộc connection đó cũng bị ảnh hưởng; client có thể bắt đầu **automatic recovery**.
+- **No queue receives the message** because the routing key matches no binding. Connection and channel remain healthy; this is a **routing** issue.
+- **The channel is closed by the broker** because the application declared a queue with conflicting parameters or used a non-existent exchange. The connection may remain alive; this is typically a **protocol or application configuration** error.
+- **The connection drops** due to network or broker disconnection. Channels depending on that connection are also affected; the client may start **automatic recovery**.
 
-Không được xử lý cả ba trường hợp bằng một vòng lặp retry chung. Một sự kiện đóng connection có thể được phục hồi tự động, nhưng routing key sai cần sửa topology hoặc dữ liệu định tuyến; một channel bị đóng do `PRECONDITION_FAILED` cần sửa cấu hình thay vì liên tục gửi lại.
+Do not handle all three scenarios with one generic retry loop. A connection drop may recover automatically, whereas a wrong routing key requires fixing topology or routing data; a channel closed due to `PRECONDITION_FAILED` requires fixing configuration rather than continuously resending.
 
-### Các đối tượng và tín hiệu
+### Objects and Signals
 
-| Đối tượng / callback | Phát sinh ở đâu? | Trả lời câu hỏi nào? |
+| Object / Callback | Where It Originates | What Question Does It Answer? |
 | --- | --- | --- |
-| `Connection` | Kết nối AMQP/TCP đến RabbitMQ | Ứng dụng còn đường trao đổi dữ liệu với broker không? |
-| `Channel` | Phiên AMQP logic nằm trong connection | Các thao tác publish/consume trên phiên này có dùng được không? |
-| `ShutdownListener` | Có thể đăng ký ở connection **và** channel | Tài nguyên vừa đóng; ai khởi tạo việc đóng và nguyên nhân gì? |
-| `ReturnListener` | Đăng ký trên channel dùng để publish | Message gửi với `mandatory` có bị broker trả lại vì không định tuyến được không? |
-| Publisher confirms | Đăng ký/chờ trên channel đã `confirmSelect()` | Broker đã đưa ra kết quả ACK/NACK cho lần publish chưa? |
-| `RecoveryListener` | Đăng ký trên đối tượng `Recoverable` | Automatic recovery bắt đầu/kết thúc khi nào? |
-| Consumer acknowledgements | Consumer gửi `basicAck`, `basicNack`, `basicReject` | Consumer đã xử lý delivery như thế nào? |
+| `Connection` | AMQP/TCP connection to RabbitMQ | Does the application still have a communication link to the broker? |
+| `Channel` | Logical AMQP session inside a connection | Are publish/consume operations usable on this session? |
+| `ShutdownListener` | Can be registered on connection **and** channel | The resource just closed; who initiated the close and why? |
+| `ReturnListener` | Registered on a publishing channel | Was a message sent with `mandatory` returned by the broker as unroutable? |
+| Publisher confirms | Registered/awaited on a `confirmSelect()` channel | Did the broker issue an ACK/NACK for the publish? |
+| `RecoveryListener` | Registered on a `Recoverable` object | When did automatic recovery start/finish? |
+| Consumer acknowledgements | Consumer sends `basicAck`, `basicNack`, `basicReject` | How did the consumer handle the delivery? |
 
-Ba nhóm sự kiện `ShutdownListener`, `ReturnListener` và publisher confirm cùng hỗ trợ quan sát nhưng có **ngữ nghĩa khác nhau**. Một publish được broker confirm ACK vẫn có thể đã bị return vì không có queue nhận.
+The three event groups—`ShutdownListener`, `ReturnListener`, and publisher confirms—all aid observability, yet they have **different semantics**. A publish confirmed with an ACK by the broker may still have been returned because no queue received it.
 
-## 2. Vòng đời Connection và Channel
+## 2. Connection and Channel Lifecycle
 
-RabbitMQ Java Client mô tả các trạng thái tổng quát của connection/channel:
+The RabbitMQ Java Client models the general connection/channel states:
 
 ```mermaid
 flowchart LR
-    A["OPEN<br/>Sẵn sàng xử lý"] -->|"Ứng dụng gọi close()"| B["CLOSING<br/>Đang đóng có kiểm soát"]
-    B --> C["CLOSED<br/>Đã đóng"]
-    A -->|"Broker đóng, lỗi giao thức,<br/>lỗi mạng hoặc I/O"| C
-    C -.->|"Auto recovery phù hợp:<br/>khôi phục kết nối logic"| A
+    A["OPEN<br/>Ready to process"] -->|"Application calls close()"| B["CLOSING<br/>Controlled shutdown"]
+    B --> C["CLOSED<br/>Closed"]
+    A -->|"Broker close, protocol error,<br/>network or I/O error"| C
+    C -.->|"Eligible auto recovery:<br/>restores logical connection"| A
 ```
 
-Sơ đồ nét đứt mô tả **quá trình recovery đối với đối tượng client được hỗ trợ**, không có nghĩa mọi channel đã đóng đều tự mở lại. Java Client có thể giữ đối tượng connection/channel dưới dạng proxy rồi khôi phục kết nối thực bên trong; những channel đã đóng trước đó do lỗi giao thức hoặc đóng tường minh **không được tự phục hồi**.
+The dashed line illustrates **recovery for supported client objects**, not that every closed channel reopens automatically. The Java Client can retain connection/channel objects as proxies and restore the underlying physical connection; channels previously closed by protocol errors or explicit application close **are not automatically recovered**.
 
-**Đóng tường minh:** gọi `channel.close()` hoặc `connection.close()` khi ứng dụng kết thúc đúng cách. `ShutdownListener` vẫn được gọi; đây là kết quả bình thường. Đóng connection cũng làm các channel phụ thuộc ngừng hoạt động.
+**Explicit close:** calling `channel.close()` or `connection.close()` during clean shutdown. `ShutdownListener` is still invoked; this is expected behavior. Closing a connection also stops its dependent channels.
 
-**Đóng bởi broker:** sai tham số khi declare queue, truy cập tài nguyên không có quyền, publish đến exchange không tồn tại hoặc lỗi AMQP khác. Tùy loại lỗi, broker có thể đóng **channel** hoặc toàn **connection**. Phân tích reason thay vì chỉ nhìn thông báo “connection closed”.
+**Broker-initiated close:** wrong arguments on queue declaration, accessing unauthorized resources, publishing to a non-existent exchange, or other AMQP errors. Depending on the error, the broker closes either the **channel** or the entire **connection**. Inspect the reason rather than only looking at a "connection closed" message.
 
-**Mạng lỗi hoặc broker mất kết nối:** channel và connection mất khả năng trao đổi. Java Client 5.x mặc định bật automatic connection recovery và topology recovery; ứng dụng vẫn phải xử lý kết quả publish chưa xác định trong thời gian mất kết nối.
+**Network error or broker disconnect:** channels and connections lose communication. Java Client 5.x enables automatic connection recovery and topology recovery by default; the application must still handle uncertain publish outcomes during the outage.
 
-**Kiểm tra `isOpen()`:** chỉ phản ánh trạng thái tại đúng thời điểm gọi. Mẫu `if (channel.isOpen()) channel.basicPublish(...)` có race condition vì channel có thể đóng ngay sau khi check. Hãy thực hiện thao tác, xử lý exception và theo dõi sự kiện vòng đời.
+**Checking `isOpen()`:** reflects state only at the exact instant of the call. Patterns like `if (channel.isOpen()) channel.basicPublish(...)` have a race condition because the channel can close right after the check. Perform the operation, handle exceptions, and monitor lifecycle events.
 
-## 3. ShutdownListener: biết tài nguyên nào vừa đóng
+## 3. ShutdownListener: Knowing Which Resource Just Closed
 
-API chính:
+Core API:
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -73,7 +73,7 @@ import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ShutdownListener;
 import com.rabbitmq.client.ShutdownSignalException;
 
-// connection và channel đã được tạo trước đó.
+// connection and channel were created earlier.
 ShutdownListener connectionListener = cause ->
     System.err.println("Connection closed: " + cause.getMessage());
 
@@ -83,27 +83,27 @@ ShutdownListener channelListener = cause ->
 connection.addShutdownListener(connectionListener);
 channel.addShutdownListener(channelListener);
 
-// Khi không cần theo dõi nữa:
+// When no longer needed:
 // connection.removeShutdownListener(connectionListener);
 // channel.removeShutdownListener(channelListener);
 ```
 
-`shutdownCompleted(ShutdownSignalException cause)` là phương thức của `ShutdownListener`. Callback xảy ra khi đối tượng chuyển sang trạng thái đã đóng. Nếu đăng ký listener **sau khi đối tượng đã đóng**, callback có thể được gọi ngay, vì vậy cần tránh logic dựa vào giả định listener chỉ gọi trong tương lai.
+`shutdownCompleted(ShutdownSignalException cause)` is the method of `ShutdownListener`. The callback fires when the resource transitions to the closed state. If you register a listener **after the object is already closed**, the callback may run immediately, so avoid logic assuming listeners only fire in the future.
 
-### Giải mã ShutdownSignalException
+### Interpreting ShutdownSignalException
 
-`ShutdownSignalException` cho biết đặc điểm của lần đóng:
+`ShutdownSignalException` describes the characteristics of the closure:
 
-| Phương thức | Cách hiểu |
+| Method | Interpretation |
 | --- | --- |
-| `isInitiatedByApplication()` | `true` nếu ứng dụng chủ động bắt đầu shutdown; thường gặp khi gọi `close()`. Dùng để phân biệt đóng có kế hoạch với sự cố. |
-| `isHardError()` | `true`: lỗi/cơ chế đóng ở cấp **connection**; `false`: cấp **channel**. “Hard” ở đây là phân loại phạm vi AMQP, không phải độ nghiêm trọng tuyệt đối. |
-| `getReason()` | Phương thức AMQP gây đóng, thường là `AMQP.Channel.Close` hoặc `AMQP.Connection.Close`; **có thể `null`** với lỗi I/O/mạng. |
-| `getCause()` | Nguyên nhân Java gốc, hữu ích khi lỗi socket/I/O khiến `getReason()` không có giá trị. |
-| `getReference()` | Đối tượng connection/channel liên quan; giúp xác định nơi sự kiện phát sinh. |
-| `getMessage()` | Mô tả tổng hợp dành cho chẩn đoán; không nên parse chuỗi này để quyết định luồng xử lý nghiệp vụ. |
+| `isInitiatedByApplication()` | `true` if the application initiated the shutdown; typically seen when calling `close()`. Distinguishes planned closes from failures. |
+| `isHardError()` | `true`: close/error at the **connection** level; `false`: **channel** level. "Hard" here refers to AMQP scope classification, not absolute severity. |
+| `getReason()` | AMQP method that caused closure, typically `AMQP.Channel.Close` or `AMQP.Connection.Close`; **may be `null`** on I/O/network errors. |
+| `getCause()` | Underlying Java exception, useful when socket/I/O errors leave `getReason()` unset. |
+| `getReference()` | Related connection/channel object; helps identify where the event originated. |
+| `getMessage()` | Summary description for diagnostics; do not parse this string to drive business control flow. |
 
-Ví dụ hàm logging dùng chung:
+Example shared logging helper:
 
 ```java
 import com.rabbitmq.client.ShutdownSignalException;
@@ -133,44 +133,44 @@ private static void logShutdown(
 }
 ```
 
-Khi phân tích lỗi, ưu tiên ghi nhận **tên client instance**, connection name, số channel, thời điểm, loại lỗi, reply code và reply text của AMQP nếu có. Tránh ghi toàn bộ payload hay thông tin xác thực vào log. Với hệ thống nhiều instance, gắn correlation ID cho các lần publish để tra cứu liên quan.
+When analyzing failures, prioritize recording **client instance name**, connection name, channel number, timestamp, error type, and AMQP reply code and reply text if present. Avoid writing full payloads or credentials into logs. In multi-instance systems, attach correlation IDs to publishes for cross-referencing.
 
-### Channel đóng và connection đóng khác gì nhau?
+### How Do Channel Closure and Connection Closure Differ?
 
-Giả sử một channel gọi `queueDeclare("orders.q", true, ...)` trong khi `orders.q` đã tồn tại với tham số `durable=false`. Broker có thể trả lỗi `PRECONDITION_FAILED` và đóng **channel** đó. Connection vẫn có thể mở; `ShutdownListener` của channel nhận tín hiệu và channel ấy không còn được dùng để publish. Ứng dụng cần sửa định nghĩa topology hoặc cơ chế triển khai cấu hình, sau đó mới tạo channel mới nếu phù hợp.
+Suppose a channel calls `queueDeclare("orders.q", true, ...)` while `orders.q` already exists with `durable=false`. The broker may return `PRECONDITION_FAILED` and close that **channel**. The connection can remain open; the channel's `ShutdownListener` receives the signal and that channel can no longer be used to publish. The application must fix the topology definition or configuration deployment, then open a new channel if appropriate.
 
-Ngược lại, nếu broker ngừng hoạt động hoặc socket bị ngắt, connection cùng các channel liên quan bị ảnh hưởng. Lúc này ứng dụng cần theo dõi recovery và xác minh những publish chưa được confirm. Bắt mọi `ShutdownSignalException` rồi gọi `createChannel()` ngay không giải quyết được lỗi quyền, topology hoặc network.
+Conversely, if the broker shuts down or the socket breaks, the connection and all associated channels are affected. In this case, the application must monitor recovery and reconcile unconfirmed publishes. Simply catching every `ShutdownSignalException` and immediately calling `createChannel()` will not fix permission, topology, or network errors.
 
-## 4. ReturnListener: nhận message không định tuyến được
+## 4. ReturnListener: Receiving Unroutable Messages
 
-Trong AMQP 0-9-1, message đi qua exchange rồi mới đến queue phù hợp theo binding. Khi publisher đặt cờ `mandatory=true` mà message không thể định tuyến đến queue nào, broker trả lại message bằng `basic.return` và Java Client gọi `ReturnListener` tương ứng.
+In AMQP 0-9-1, messages go through an exchange before reaching matching queues via bindings. When a publisher sets `mandatory=true` and the message cannot be routed to any queue, the broker returns the message using `basic.return` and the Java Client invokes the corresponding `ReturnListener`.
 
-Ví dụ:
+Example:
 
 ```text
-Exchange direct: orders.events
+Direct exchange: orders.events
 Binding: orders.created -> orders.created.q
 
 Publish(routingKey = "orders.created", mandatory = true)
-  -> Được định tuyến vào orders.created.q.
+  -> Routed to orders.created.q.
 
 Publish(routingKey = "orders.cancelled", mandatory = true)
-  -> Không có binding phù hợp.
-  -> Broker gửi basic.return (ví dụ 312 NO_ROUTE).
-  -> ReturnListener được gọi.
+  -> No matching binding.
+  -> Broker sends basic.return (e.g., 312 NO_ROUTE).
+  -> ReturnListener is invoked.
 ```
 
-**Các điều kiện cần nhớ:**
+**Conditions to remember:**
 
-1. `ReturnListener` được đăng ký **trên channel publish**, không phải listener cho toàn ứng dụng.
-2. Nếu publish với `mandatory=false` (bao gồm overload `basicPublish(exchange, key, props, body)`), bản tin không định tuyến được có thể bị broker bỏ mà **không phát `basic.return`**.
-3. Nếu exchange có **alternate exchange** và message được định tuyến vào queue qua nhánh đó, message có thể không bị return.
-4. `basic.return` khác lỗi publish đến **exchange không tồn tại**: trường hợp exchange không tồn tại thường dẫn đến lỗi giao thức và channel bị đóng.
-5. `basic.return` không dùng để báo consumer ném exception, hết TTL, dead-letter hay queue từ chối xử lý nghiệp vụ. Những vấn đề đó có cơ chế theo dõi khác.
+1. `ReturnListener` is registered **on the publishing channel**, not globally for the whole application.
+2. If published with `mandatory=false` (including the `basicPublish(exchange, key, props, body)` overload), an unroutable message may be dropped by the broker **without firing `basic.return`**.
+3. If the exchange has an **alternate exchange** and the message routes to a queue via that branch, it may not be returned.
+4. `basic.return` differs from publishing to a **non-existent exchange**: publishing to a missing exchange typically triggers a protocol error and closes the channel.
+5. `basic.return` does not report consumer exceptions, TTL expiration, dead-lettering, or business-level rejection from a queue. Those are tracked by other mechanisms.
 
-### Đăng ký ReturnListener bằng Java
+### Registering a ReturnListener in Java
 
-`ReturnListener` có callback `handleReturn(replyCode, replyText, exchange, routingKey, properties, body)`:
+`ReturnListener` provides `handleReturn(replyCode, replyText, exchange, routingKey, properties, body)`:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -195,46 +195,46 @@ channel.addReturnListener(new ReturnListener() {
                 + "exchange=%s routingKey=%s bytes=%d%n",
                 messageId, replyCode, replyText,
                 exchange, routingKey, body.length);
-        // Production: chuyển sự kiện lỗi sang hàng đợi xử lý
-        // nội bộ hoặc storage bền vững; không xử lý nặng tại callback.
+        // Production: forward failure event to an internal queue
+        // or durable storage; avoid heavy processing inside the callback.
     }
 });
 
-// Đây là overload bật mandatory:
+// This overload enables mandatory:
 channel.basicPublish("orders.events", "orders.cancelled",
         true, properties, payload);
 ```
 
-Trên các phiên bản Java Client 5.x hiện đại còn có overload `addReturnListener(ReturnCallback)` để dùng lambda một tham số bao thông tin return. Nếu dùng lambda trực tiếp mà trình biên dịch báo overload mơ hồ, hãy khai báo kiểu `ReturnCallback` hoặc dùng `ReturnListener` như ví dụ.
+Modern Java Client 5.x releases also offer `addReturnListener(ReturnCallback)` to accept a single-argument lambda wrapping return details. If using a lambda directly causes compiler overload ambiguity, specify the `ReturnCallback` type or use `ReturnListener` as shown.
 
-### ReturnListener không thay thế publisher confirm
+### ReturnListener Does Not Replace Publisher Confirms
 
-Đây là điểm dễ hiểu sai nhất:
+This is the most easily misunderstood point:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant P as Java publisher
     participant E as Exchange
-    P->>E: basic.publish(mandatory=true, key không match)
+    P->>E: basic.publish(mandatory=true, unmatched key)
     E-->>P: basic.return (NO_ROUTE)
-    Note over P: ReturnListener: routing thất bại
+    Note over P: ReturnListener: routing failed
     E-->>P: basic.ack (publisher confirm)
-    Note over P: Confirm ACK không nói rằng queue đã nhận
+    Note over P: Confirm ACK does not mean a queue received it
 ```
 
-Broker phát `basic.return` **trước** publisher confirm ACK/NACK tương ứng theo giao thức. Confirm ACK báo broker đã xử lý publish theo ngữ nghĩa confirm, không bảo đảm có queue nhận. Vì vậy một lần publish có thể có **return + confirm ACK** mà vẫn là **thất bại theo yêu cầu nghiệp vụ “phải có queue đích”**.
+Per protocol, the broker sends `basic.return` **before** the corresponding publisher confirm ACK/NACK. A confirm ACK means the broker processed the publish according to confirm semantics, not that a queue received it. Therefore, a single publish can receive **return + confirm ACK** and still be a **failure under a business requirement that a target queue must exist**.
 
-Với nhiều message gửi đồng thời, hãy có chiến lược ghép `messageId`, business event ID, các return và publisher confirms vào **trạng thái gửi của ứng dụng**. Phần mềm cần lưu kết quả routing và confirm để quyết định thành công cuối cùng; không coi một dòng log trong callback là đủ cho workflow cần độ tin cậy cao.
+When publishing many messages concurrently, correlate `messageId`, business event IDs, returns, and publisher confirms into **application publish state**. Software must persist both routing and confirm outcomes to determine final success; a single log line in a callback is insufficient for high-reliability workflows.
 
-## 5. Ví dụ đầy đủ: publisher có listener theo dõi vòng đời
+## 5. Complete Example: Publisher with Lifecycle Monitoring Listeners
 
-Ví dụ dưới đây sử dụng RabbitMQ Java Client 5.x với broker ở `localhost:5672`. Tài khoản mặc định của client chỉ phù hợp cho demo trên loopback nếu broker cho phép; triển khai thật cần lấy credential, vhost và TLS từ cấu hình an toàn. Đặt mã sau vào `ClientLifecycleDemo.java` trong project đã khai báo dependency `com.rabbitmq:amqp-client`.
+The example below uses RabbitMQ Java Client 5.x against a broker at `localhost:5672`. Default client credentials are suitable only for loopback demos if permitted by the broker; real deployments must load credentials, vhost, and TLS from secure configuration. Place this code in `ClientLifecycleDemo.java` in a project with `com.rabbitmq:amqp-client`.
 
-Chương trình tạo exchange/queue/binding, gắn cả hai listener, bật recovery và publisher confirms, gửi một message JSON UTF-8, rồi giữ tiến trình tới khi bấm Enter để bạn quan sát sự kiện đóng hoặc phục hồi. Có thể truyền routing key qua đối số dòng lệnh:
+The program declares the exchange/queue/binding, attaches both listeners, enables recovery and publisher confirms, publishes a UTF-8 JSON message, and keeps the process alive until Enter is pressed so you can observe close or recovery events. You can pass a routing key as a command-line argument:
 
-- Không truyền đối số: `orders.created`, có queue đích.
-- Truyền `orders.missing`: cố ý tạo message không định tuyến được để kích hoạt `ReturnListener`.
+- No argument: `orders.created`, which has a target queue.
+- Pass `orders.missing`: intentionally creates an unroutable message to trigger `ReturnListener`.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -269,13 +269,13 @@ public final class ClientLifecycleDemo {
                      factory.newConnection("orders-lifecycle-demo");
              Channel channel = connection.createChannel()) {
 
-            // 1. Theo dõi việc đóng connection và channel.
+            // 1. Monitor connection and channel closures.
             connection.addShutdownListener(
                     cause -> logShutdown("connection", cause));
             channel.addShutdownListener(
                     cause -> logShutdown("channel", cause));
 
-            // 2. Theo dõi automatic recovery.
+            // 2. Monitor automatic recovery.
             if (connection instanceof Recoverable) {
                 ((Recoverable) connection).addRecoveryListener(
                         new RecoveryListener() {
@@ -302,7 +302,7 @@ public final class ClientLifecycleDemo {
                     QUEUE, true, false, false, null);
             channel.queueBind(QUEUE, EXCHANGE, ROUTING_KEY);
 
-            // 4. Nhận các message bị trả lại khi mandatory=true.
+            // 4. Receive returned messages when mandatory=true.
             channel.addReturnListener(new ReturnListener() {
                 @Override
                 public void handleReturn(
@@ -325,7 +325,7 @@ public final class ClientLifecycleDemo {
                 }
             });
 
-            // 5. Confirm cho producer.
+            // 5. Producer confirms.
             channel.confirmSelect();
 
             String eventId = UUID.randomUUID().toString();
@@ -343,20 +343,20 @@ public final class ClientLifecycleDemo {
                             .messageId(eventId)
                             .build();
 
-            // 6. mandatory=true để broker trả lại bản tin
-            // khi không có queue nào nhận.
+            // 6. mandatory=true so the broker returns the message
+            // when no queue receives it.
             channel.basicPublish(
                     EXCHANGE, routingKey, true, props, body);
 
-            // 7. Chờ confirm; ACK không đồng nghĩa đã được route.
+            // 7. Wait for confirm; ACK does not imply routed.
             channel.waitForConfirmsOrDie(5_000);
 
             System.out.println("Publisher confirm completed. id="
                     + eventId + ", routingKey=" + routingKey);
             System.out.println(
-                    "Nhấn Enter để kết thúc và đóng tài nguyên.");
+                    "Press Enter to finish and close resources.");
 
-            // Giữ demo sống đủ lâu để quan sát đóng / recovery.
+            // Keep demo alive long enough to observe close / recovery.
             System.in.read();
         }
     }
@@ -375,13 +375,13 @@ public final class ClientLifecycleDemo {
 }
 ```
 
-Khi dùng `orders.missing`, cần kỳ vọng **RETURN** xuất hiện vì binding mẫu chỉ khai báo `orders.created`. Chương trình có thể vẫn in `Publisher confirm completed`: đây là kết quả confirm và **không chứng minh routing thành công**. Vì callback có thể chạy ở luồng khác, thứ tự các dòng `println` không nhất thiết phản ánh chính xác thứ tự các frame AMQP; hãy phân biệt **thứ tự sự kiện giao thức** với **thứ tự hiển thị log**.
+When passing `orders.missing`, expect **RETURN** to appear because the sample binding only declares `orders.created`. The program may still print `Publisher confirm completed`: that is the confirm outcome and **does not prove routing succeeded**. Because callbacks can run on different threads, the order of `println` lines does not necessarily reflect the exact order of AMQP frames; distinguish **protocol event order** from **console output order**.
 
-Chương trình kết thúc khi bấm Enter; `try-with-resources` gọi close cho channel rồi connection. Shutdown callback có `appInitiated=true` trong trường hợp đóng chủ động, đó là hành vi dự kiến. Lưu ý nếu channel/connection bị lỗi trước khi thực thi `System.in.read()`, chương trình có thể ném exception và kết thúc sớm; đây là demo chẩn đoán, không phải service có vòng xử lý vô hạn.
+The program exits when Enter is pressed; `try-with-resources` closes the channel and then the connection. Shutdown callbacks show `appInitiated=true` for intentional closes, which is expected. Note that if the channel/connection fails before reaching `System.in.read()`, the program may throw an exception and exit early; this is a diagnostic demo, not a service with an infinite processing loop.
 
-## 6. Automatic recovery: theo dõi và hiểu giới hạn
+## 6. Automatic Recovery: Monitoring and Understanding Limitations
 
-Java Client 5.x mặc định hỗ trợ **automatic connection recovery** và **topology recovery**. Khi gặp các lỗi kết nối ngoài dự kiến như socket lỗi, heartbeat timeout hoặc I/O failure, client có thể kết nối lại rồi phục hồi channel, listener, publisher-confirm mode, queue/exchange/binding/consumer mà client quản lý được. Các sự kiện này có thể theo dõi qua `RecoveryListener`:
+Java Client 5.x enables **automatic connection recovery** and **topology recovery** by default. On unexpected connection failures such as socket errors, heartbeat timeouts, or I/O failures, the client can reconnect and restore managed channels, listeners, publisher-confirm mode, and client-tracked queues/exchanges/bindings/consumers. These events can be observed via `RecoveryListener`:
 
 ```java
 import com.rabbitmq.client.Recoverable;
@@ -405,114 +405,114 @@ if (connection instanceof Recoverable) {
 }
 ```
 
-**Recovery không bao phủ mọi lỗi:**
+**Recovery does not cover every failure:**
 
-| Tình huống | Kỳ vọng phù hợp |
+| Scenario | Appropriate Expectation |
 | --- | --- |
-| Kết nối đã thành công, sau đó mạng đứt | Automatic recovery có thể được kích hoạt và thử kết nối lại. |
-| Lần đầu gọi `factory.newConnection()` thất bại | **Không có automatic recovery cho bước tạo kết nối ban đầu**; ứng dụng cần retry có giới hạn/backoff ở tầng bootstrap. |
-| Ứng dụng chủ động `connection.close()` | Không tự khởi chạy automatic recovery. |
-| Channel bị broker đóng do lỗi `PRECONDITION_FAILED` hoặc tài nguyên không tồn tại | Không tự khôi phục channel đã đóng do lỗi này; cần sửa nguyên nhân, sau đó tạo channel mới nếu thích hợp. |
-| Client đang ở trạng thái recovery nhưng publisher gọi `basicPublish` | Có thể bị từ chối bằng exception; client **không lưu một hàng đợi nội bộ để phát lại tự động**. |
-| Kết nối đứt sau `basicPublish` nhưng trước confirm | **Không biết chắc** broker đã lưu bản tin hay chưa; ứng dụng phải xử lý xác nhận và khả năng phát lại an toàn. |
+| Connection succeeded, then network drops | Automatic recovery can trigger and attempt reconnection. |
+| First call to `factory.newConnection()` fails | **No automatic recovery for initial connection creation**; the application needs bounded/backoff retries at bootstrap. |
+| Application explicitly calls `connection.close()` | Does not trigger automatic recovery. |
+| Channel closed by broker due to `PRECONDITION_FAILED` or missing resource | Does not automatically recover a channel closed for this reason; fix the cause, then create a new channel if appropriate. |
+| Client is recovering while publisher calls `basicPublish` | May be rejected with an exception; the client **does not keep an internal buffer to replay automatically**. |
+| Connection drops after `basicPublish` but before confirm | **Uncertain** whether the broker stored the message; the application must handle confirmation and safe retries. |
 
-Trong production, hãy dùng publisher confirms cùng một **nguồn message có thể phát lại** (outbox hoặc store bền vững). Nếu chưa nhận confirm do lỗi mạng, giữ lại event ID khi retry để consumer có thể xử lý idempotent. Không gửi lại payload ngay trong `ShutdownListener` hay `RecoveryListener`; chuyển tín hiệu thành công việc cho bộ điều phối publisher và chỉ publish khi điều kiện vận hành phù hợp.
+In production, pair publisher confirms with a **replayable message source** (an outbox or durable store). If confirm is missed due to network loss, preserve the event ID on retry so consumers can process idempotently. Never republish payloads directly inside `ShutdownListener` or `RecoveryListener`; forward signals as work for a publisher coordinator and publish only when operational conditions are healthy.
 
-### Không để callback cản trở luồng I/O
+### Do Not Block I/O Threads in Callbacks
 
-Callback có thể được Java Client gọi trên các luồng dành cho giao tiếp hoặc dispatch sự kiện. Vì vậy:
+Callbacks may be invoked by the Java Client on communication or event-dispatch threads. Therefore:
 
-- Ghi log/metric ngắn gọn, an toàn luồng; không `sleep`, không đợi confirm đồng bộ và không thực hiện retry hàng loạt bên trong listener.
-- Khi phải lưu một returned message, cân nhắc đẩy dữ liệu cần thiết sang hàng đợi nội bộ có giới hạn hoặc persistence riêng; thiết kế rõ việc gì xảy ra nếu hệ thống nội bộ đã đầy.
-- Bảo đảm logic callback không làm hỏng đường truyền vì exception chưa xử lý; cấu hình `ExceptionHandler` khi cần quan sát exception phát sinh trong callback/consumer.
-- Quản lý listener gắn với **tài nguyên thực sự sử dụng**; tránh đăng ký lặp một callback khi logic ứng dụng tự tạo lại channel.
+- Log/record metrics concisely and thread-safely; never `sleep`, wait synchronously for confirms, or perform bulk retries inside listeners.
+- When needing to persist a returned message, consider pushing needed data to a bounded internal queue or dedicated persistence; define clear behavior if the internal buffer fills up.
+- Ensure callback logic does not break processing with unhandled exceptions; configure an `ExceptionHandler` when you need to observe exceptions thrown inside callbacks/consumers.
+- Manage listeners attached to **the actual resources in use**; avoid registering duplicate callbacks if application logic recreates channels manually.
 
-## 7. Thiết kế trạng thái phát hành tin cậy
+## 7. Designing Reliable Publish State Tracking
 
-Đối với publisher có yêu cầu đáng tin cậy, nên quản lý trạng thái theo **business event ID** và theo dõi hai khía cạnh độc lập: có được broker xác nhận hay chưa, và có được định tuyến đến queue đích hay không.
+For publishers requiring reliability, track state by **business event ID** across two independent dimensions: whether the broker confirmed the publish, and whether it routed to a destination queue.
 
-| Sự kiện quan sát | Điều chắc chắn có thể kết luận | Hướng xử lý hợp lý |
+| Observed Event | What Can Be Concluded With Certainty | Reasonable Handling |
 | --- | --- | --- |
-| `basic.return` với `NO_ROUTE` | Bản tin bị trả vì không có queue đích theo cờ `mandatory`. | Kiểm tra exchange/binding/routing key; giữ bản tin và báo routing failure. |
-| Publisher `basic.ack`, **không có return** trong điều kiện theo dõi đầy đủ | Broker đã xác nhận lần publish; việc bảo đảm lưu trữ tùy queue/đích và chế độ message. | Chỉ đánh dấu publish thành công sau khi đã xét cả kết quả routing và confirm. |
-| Publisher `basic.nack` | Broker không thể nhận trách nhiệm về lần publish. | Theo dõi bản tin còn tồn, retry có giới hạn/backoff và giữ business ID. |
-| Mất connection hoặc timeout trước confirm | Kết quả publish **không xác định**; broker có thể đã nhận/lưu. | Giữ event chưa hoàn tất; khi hệ thống ổn định, retry an toàn với idempotency. |
-| `ShutdownListener` báo đóng channel do lỗi cấu hình | Channel đã vô hiệu; gửi tiếp trên channel đó không có tác dụng. | Chẩn đoán, sửa lỗi topology/quyền, tạo channel mới khi thích hợp. |
-| `RecoveryListener` báo hoàn thành | Kết nối/channel được hỗ trợ đã qua quá trình phục hồi. | Mở lại luồng publish theo state của ứng dụng và xử lý các in-flight message chưa chắc chắn. |
+| `basic.return` with `NO_ROUTE` | Message was returned because no destination queue matched under `mandatory`. | Check exchange/binding/routing key; retain message and report routing failure. |
+| Publisher `basic.ack`, **no return** under full observation | Broker confirmed the publish; storage durability depends on target queue and message mode. | Mark publish successful only after evaluating both routing and confirm outcomes. |
+| Publisher `basic.nack` | Broker could not take responsibility for the publish. | Retain event, retry with bounded backoff, preserve business ID. |
+| Connection drop or timeout before confirm | Publish outcome is **indeterminate**; broker may have received/stored it. | Keep event unfinished; once healthy, safely retry with idempotency. |
+| `ShutdownListener` reports channel closed due to config error | Channel is unusable; further sends on it will fail. | Diagnose, fix topology/permissions, create a new channel if appropriate. |
+| `RecoveryListener` reports completion | Supported connections/channels have completed recovery. | Reopen publishing flow per application state and reconcile uncertain in-flight messages. |
 
-**Chú ý khi xác định “không có return”:** Sự vắng mặt của log return **không đủ** để khẳng định routing thành công nếu listener đăng ký muộn, process crash, callback chưa kịp xử lý, hoặc theo dõi không đầy đủ. Với thông lượng cao, phải thiết kế tương quan trả về với xác nhận trên channel và quản lý các sự kiện chưa hoàn tất có kiểm soát.
+**Caution when concluding "no return":** The absence of a return log is **not enough** to claim routing succeeded if the listener registered late, the process crashed, callbacks lagged, or tracking was incomplete. At high throughput, correlate returns with channel confirms and manage unsettled events systematically.
 
-### Theo dõi bằng metric và log
+### Monitoring with Metrics and Logs
 
-Một số phép đo hữu ích cho vận hành:
+Useful operational metrics:
 
-- Số lần connection/channel shutdown theo `initiator` và loại lỗi, kèm tỉ lệ `unexpected shutdown`.
-- Số lần `basic.return` theo exchange, nhóm routing key và reply code; tránh gắn event ID trực tiếp làm nhãn metric vì cardinality rất cao.
-- Số lần recovery bắt đầu/kết thúc, thời gian recovery và thời gian connection không sẵn sàng.
-- Số message đang chờ confirm, độ trễ confirm, `nack`, retry và tồn kho outbox chưa phát hành.
-- Số message trả về không có phương án xử lý, cùng trạng thái nguồn dữ liệu lưu lại để phát hành sau.
+- Connection/channel shutdown counts by `initiator` and error type, along with `unexpected shutdown` rate.
+- `basic.return` counts by exchange, routing key group, and reply code; avoid attaching event IDs directly as metric labels due to high cardinality.
+- Recovery start/finish counts, recovery duration, and connection unavailability duration.
+- Messages awaiting confirm, confirm latency, `nack`, retries, and unpublished outbox backlog.
+- Returned messages without a fallback path, plus remaining store items awaiting replay.
 
-RabbitMQ Management UI và Prometheus/Grafana có thể hỗ trợ quan sát kết nối, channel, message rates và các thống kê broker. Tuy nhiên, chỉ **ứng dụng publisher** mới có đầy đủ ngữ cảnh về event ID, lỗi routing, quyết định retry và trạng thái nghiệp vụ.
+RabbitMQ Management UI and Prometheus/Grafana help observe connections, channels, message rates, and broker statistics. However, only the **publisher application** has full context on event IDs, routing errors, retry decisions, and business state.
 
-## 8. Bài thực hành kiểm chứng
+## 8. Hands-On Verification Exercises
 
-Sử dụng broker thử nghiệm, queue `orders.created.q` và ví dụ `ClientLifecycleDemo` ở mục 5. Mỗi bài cần ghi lại log, kết quả và giải thích:
+Use a test broker, queue `orders.created.q`, and the `ClientLifecycleDemo` example in section 5. For each exercise, record logs, outcomes, and explanations:
 
-**Bài 1 — Đóng có chủ đích.** Chạy chương trình với routing key mặc định; sau khi nhận confirm, bấm Enter. Kiểm tra `ShutdownListener` được gọi trên channel/connection và `isInitiatedByApplication()` phản ánh việc đóng do ứng dụng.
+**Exercise 1 — Intentional Close.** Run the program with the default routing key; after receiving the confirm, press Enter. Verify `ShutdownListener` runs on the channel/connection and `isInitiatedByApplication()` reflects application-initiated closure.
 
-**Bài 2 — Return vì routing key sai.** Chạy chương trình với đối số `orders.missing`. Quan sát `RETURN`, reply code (thường `312 / NO_ROUTE`), rồi quan sát confirm. Giải thích vì sao confirm ACK có thể xuất hiện cùng return.
+**Exercise 2 — Return Due to Wrong Routing Key.** Run the program with argument `orders.missing`. Observe `RETURN`, the reply code (typically `312 / NO_ROUTE`), and then the confirm. Explain why a confirm ACK can appear alongside a return.
 
-**Bài 3 — Bỏ mandatory.** Đổi đối số `true` trong `basicPublish` thành `false` ở môi trường thực hành, gửi routing key sai một lần nữa. Giải thích vì sao không thấy callback return và hậu quả nếu chỉ dùng confirm để phát hiện routing failure.
+**Exercise 3 — Disable Mandatory.** Change `true` in `basicPublish` to `false` in the lab environment and send the wrong routing key again. Explain why no return callback fires and the consequences of relying solely on confirms to detect routing failures.
 
-**Bài 4 — Channel error.** Trong một bản sao code thử nghiệm, tạo một thao tác declare queue không tương thích với queue đã tồn tại hoặc publish đến exchange không tồn tại. Quan sát channel shutdown và giá trị `getReason()`; chỉ sử dụng topology dành riêng cho lab để tránh ảnh hưởng dữ liệu thật.
+**Exercise 4 — Channel Error.** In a test copy of the code, trigger an incompatible queue declaration against an existing queue or publish to a non-existent exchange. Observe channel shutdown and `getReason()`; use dedicated lab topology only to avoid affecting real data.
 
-**Bài 5 — Mất connection và recovery.** Giữ chương trình đang chạy, tạm ngắt kết nối tới broker bằng môi trường lab hoặc khởi động lại broker lab. Kiểm tra các callback shutdown/recovery và sự thay đổi về khả năng publish. Ghi nhận các lần phát hành chưa được confirm nếu có.
+**Exercise 5 — Connection Loss and Recovery.** Keep the program running, temporarily interrupt the broker connection in the lab or restart the lab broker. Check shutdown/recovery callbacks and publishing behavior. Record any unconfirmed publishes if applicable.
 
-**Bài 6 — Retry an toàn.** Thiết kế một outbox nhỏ (có thể là bảng database hoặc file trong lab) chứa event ID và payload. Mô phỏng trường hợp publish đã thực hiện nhưng confirm chưa tới. Sau recovery, phát lại event với **cùng business ID** và chứng minh consumer cần có cơ chế idempotency riêng để tránh ghi lặp nghiệp vụ.
+**Exercise 6 — Safe Retry.** Build a small outbox (a database table or file in the lab) holding event IDs and payloads. Simulate a publish sent before confirm arrives. After recovery, replay the event with the **same business ID** and demonstrate that the consumer needs its own idempotency mechanism to avoid double-applying business updates.
 
-### Bảng ghi kết quả mẫu
+### Sample Results Recording Table
 
-| Thử nghiệm | Có `ReturnListener`? | Có `ShutdownListener`? | Có publisher ACK? | Kết luận |
+| Experiment | `ReturnListener` Fired? | `ShutdownListener` Fired? | Publisher ACK? | Conclusion |
 | --- | --- | --- | --- | --- |
-| Gửi đúng key, không lỗi | Không mong đợi | Khi đóng app | Có thể có ACK khi bật confirm | Message đã được broker xác nhận; kiểm tra consumer để xác nhận đích nghiệp vụ. |
-| Sai key, `mandatory=true` | Có, nếu không có alternate route | Khi đóng app | Có thể ACK | Message bị return vì không định tuyến được. |
-| Sai key, `mandatory=false` | Không | Khi đóng app | Có thể ACK | Không có thông báo return, rủi ro mất message do routing. |
-| Lỗi protocol cấp channel | Không nhất thiết | Có ở channel | Không nhất thiết | Cần sửa nguyên nhân làm channel đóng. |
-| Ngắt kết nối | Không nhất thiết | Có thể ở connection/channel | Có thể chưa nhận | Trạng thái publish chưa xác định; theo dõi recovery. |
+| Valid key, no errors | Not expected | On app close | Yes, when confirms enabled | Broker confirmed message; check consumer to confirm business target. |
+| Wrong key, `mandatory=true` | Yes, if no alternate route | On app close | Can ACK | Message returned as unroutable. |
+| Wrong key, `mandatory=false` | No | On app close | Can ACK | No return notice; risk of silent routing loss. |
+| Channel-level protocol error | Not necessarily | Yes, on channel | Not necessarily | Fix root cause of channel closure. |
+| Disconnection | Not necessarily | May fire on connection/channel | May not be received | Publish outcome indeterminate; monitor recovery. |
 
-> Trong môi trường lab, callback có thể không xuất hiện đúng thứ tự dòng console khi có nhiều luồng. Dùng thời gian, tên connection/channel, event ID và log phía broker để đối chiếu. Không dùng restart hoặc phá hủy tài nguyên production cho bài thực hành.
+> In lab environments, callbacks may not print in exact console line order across multiple threads. Use timestamps, connection/channel names, event IDs, and broker logs to correlate events. Never restart or destroy production resources for exercises.
 
-## 9. Những lỗi triển khai thường gặp
+## 9. Common Implementation Mistakes
 
-**Dùng ReturnListener khi không bật mandatory.** Listener vẫn được đăng ký nhưng broker thường không trả message không định tuyến được. Cần dùng overload `basicPublish(exchange, routingKey, true, props, body)` khi muốn phát hiện lỗi routing này.
+**Using ReturnListener without enabling mandatory.** The listener registers fine, yet the broker will normally not return unroutable messages. Use `basicPublish(exchange, routingKey, true, props, body)` to detect such routing errors.
 
-**Xem callback shutdown là lỗi nghiêm trọng trong mọi trường hợp.** `close()` của ứng dụng cũng tạo shutdown signal. Luôn kiểm tra `isInitiatedByApplication()` và nguyên nhân trước khi phát cảnh báo.
+**Treating every shutdown callback as a critical failure.** Application `close()` also produces a shutdown signal. Always check `isInitiatedByApplication()` and the cause before alerting.
 
-**Nhầm confirm ACK với queue delivery.** Với mandatory unroutable, broker có thể return rồi ACK. Chỉ xem confirm mà không xem return dẫn đến đánh dấu thành công giả.
+**Confusing confirm ACK with queue delivery.** With mandatory unroutable messages, the broker can return and then ACK. Checking only confirms leads to false success markers.
 
-**Giả định auto recovery tự lưu và phát lại message.** Client không tự buffer các publish trong lúc kết nối gián đoạn; các publish chưa xác nhận cần được ứng dụng bảo vệ bằng outbox, confirms và retry có idempotency.
+**Assuming auto recovery buffers and resends messages.** The client does not buffer publishes during outages; unconfirmed publishes must be protected by an application outbox, confirms, and idempotent retries.
 
-**Cố phục hồi channel đóng do lỗi giao thức như lỗi mạng.** Một channel bị đóng vì `PRECONDITION_FAILED` sẽ không được client tự phục hồi. Cần sửa sai khác cấu hình trước.
+**Trying to recover a protocol-closed channel as a network error.** A channel closed by `PRECONDITION_FAILED` will not be recovered automatically by the client. Fix the configuration mismatch first.
 
-**Lấy `isOpen()` làm kiểm tra duy nhất.** Trạng thái có thể đổi ngay sau lệnh kiểm tra; vẫn phải xử lý exception và kết quả từ callback.
+**Using `isOpen()` as the sole guard.** State can change right after the check; you must still handle exceptions and callback outcomes.
 
-**Gửi lại trong callback.** Callback có thể chạy trong ngữ cảnh cần phản hồi nhanh; thao tác mạng, I/O nặng, khóa chờ hoặc gọi lại publish trên cùng channel dễ gây nghẽn và lỗi cạnh tranh.
+**Republishing inside callbacks.** Callbacks run in contexts needing fast return; network calls, heavy I/O, blocking locks, or republishing on the same channel easily cause stalls and race conditions.
 
-**Đăng ký listener nhiều lần qua mỗi lần khôi phục.** Khi client tự phục hồi listener đã đăng ký, việc ứng dụng cũng chủ động đăng ký lặp lại có thể gây ghi log/cảnh báo trùng. Quản lý listener theo vòng đời channel/connection rõ ràng.
+**Registering listeners repeatedly on every recovery.** Since the client restores registered listeners automatically, manually re-registering them can produce duplicate logs/alerts. Manage listeners cleanly according to channel/connection lifecycles.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Sự khác nhau giữa `ShutdownListener` của connection và channel là gì? Trường hợp nào chỉ channel bị đóng?
-2. `isHardError()` và `isInitiatedByApplication()` lần lượt cho biết điều gì?
-3. Tại sao `getReason()` có thể `null` khi connection mất?
-4. Vì sao sử dụng `channel.isOpen()` trước `basicPublish(...)` vẫn có thể gặp lỗi?
-5. Khi nào RabbitMQ gửi `basic.return`? Điều kiện `mandatory` ảnh hưởng thế nào?
-6. Làm sao một message vừa bị return do `NO_ROUTE` vừa nhận publisher confirm ACK?
-7. Automatic recovery có áp dụng cho lần đầu gọi `newConnection()` thất bại và channel đóng do `PRECONDITION_FAILED` không?
-8. Nếu kết nối đứt giữa `basicPublish` và publisher confirm, vì sao ứng dụng cần lưu lại event ID và có idempotent consumer?
-9. Những dữ liệu nào nên đưa vào log/metric mà không làm lộ payload hoặc gây cardinality cao?
+1. What is the difference between a connection `ShutdownListener` and a channel `ShutdownListener`? When does only the channel close?
+2. What do `isHardError()` and `isInitiatedByApplication()` indicate, respectively?
+3. Why can `getReason()` be `null` when a connection drops?
+4. Why can calling `channel.isOpen()` before `basicPublish(...)` still encounter errors?
+5. When does RabbitMQ send `basic.return`? How does the `mandatory` flag affect it?
+6. How can a message both be returned with `NO_ROUTE` and receive a publisher confirm ACK?
+7. Does automatic recovery apply when the initial `newConnection()` fails or when a channel closes due to `PRECONDITION_FAILED`?
+8. If a connection breaks between `basicPublish` and publisher confirm, why must the application retain the event ID and have an idempotent consumer?
+9. What data should be included in logs/metrics without exposing payloads or causing high cardinality?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Java Client API Guide: Handling Unroutable Messages, Shutdown Protocol, Automatic Recovery](https://www.rabbitmq.com/client-libraries/java-api-guide)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)

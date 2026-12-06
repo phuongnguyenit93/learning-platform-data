@@ -1,11 +1,11 @@
-# Phân biệt namespace `javax.jms` và `jakarta.jms` khi chọn thư viện
+# Distinguishing `javax.jms` and `jakarta.jms` Namespaces When Choosing Libraries
 
-> **Chương:** Classic và Artemis  
-> **Bối cảnh:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis cung cấp message broker cho giao tiếp bất đồng bộ qua queue, topic và các giao thức mạng. Java producer/consumer có thể dùng JMS hoặc Jakarta Messaging để gửi thông điệp, xác nhận nhận, thực hiện giao dịch, xử lý gửi lại và dead-letter queue (DLQ).
+> **Chapter:** Classic and Artemis  
+> **Context:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis provide message brokers for asynchronous communication via queues, topics, and network protocols. Java producers/consumers can use JMS or Jakarta Messaging to send messages, acknowledge receipt, execute transactions, handle redelivery, and use dead-letter queues (DLQ).
 
-## 1. Tình huống thực tế
+## 1. Real-World Scenario
 
-Một ứng dụng đặt hàng gửi sự kiện `order.created` vào queue; dịch vụ thanh toán nhận thông điệp, ghi dữ liệu rồi xác nhận đã xử lý. Trong dự án Java cũ, bạn thấy:
+An order application sends an `order.created` event to a queue; a payment service consumes the message, persists data, and acknowledges processing. In an older Java project, you see:
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -13,7 +13,7 @@ import javax.jms.Message;
 import javax.jms.Queue;
 ```
 
-Trong một dự án mới dùng Spring Framework 6, bạn lại thấy:
+In a new project using Spring Framework 6, you instead see:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -21,77 +21,77 @@ import jakarta.jms.Message;
 import jakarta.jms.Queue;
 ```
 
-Tên interface giống nhau, nhưng `javax.jms.ConnectionFactory` và `jakarta.jms.ConnectionFactory` là **hai kiểu Java khác nhau**. Compiler và JVM nhận diện kiểu theo tên package đầy đủ; chúng không thể tự gán, cast hoặc liên kết nhị phân thay thế cho nhau. Khi chọn sai client library, bạn có thể gặp lỗi biên dịch, `NoClassDefFoundError`, `ClassCastException` hoặc lỗi khởi tạo bean Spring.
+The interface names look identical, but `javax.jms.ConnectionFactory` and `jakarta.jms.ConnectionFactory` are **two different Java types**. The compiler and JVM identify types by their fully qualified package name; they cannot be assigned, cast, or binary-linked interchangeably. Choosing the wrong client library can cause compilation errors, `NoClassDefFoundError`, `ClassCastException`, or Spring bean initialization failures.
 
-**Mục tiêu bài học:** nhận biết thế hệ API, chọn đúng thư viện client cho Classic/Artemis, viết ví dụ producer/consumer, sửa lỗi trộn namespace và chuẩn bị một lần di chuyển `javax` → `jakarta` có kiểm thử.
+**Lesson objectives:** recognize the API generations, choose the right client library for Classic/Artemis, write producer/consumer examples, resolve namespace-mixing errors, and prepare a tested `javax` → `jakarta` migration.
 
-## 2. Hai namespace ra đời như thế nào?
+## 2. How Did the Two Namespaces Come About?
 
-JMS (Java Message Service) là giao diện tiêu chuẩn để ứng dụng Java giao tiếp với hệ thống messaging. Khi nền tảng Java EE chuyển sang Jakarta EE, đặc tả JMS được đổi tên thành **Jakarta Messaging**; mốc quan trọng nhất đối với source code là lần đổi package ở Jakarta Messaging **3.0**.
+JMS (Java Message Service) is the standard interface for Java applications to communicate with messaging systems. When the Java EE platform transitioned to Jakarta EE, the JMS specification was renamed **Jakarta Messaging**; the most significant milestone for source code was the package rename in Jakarta Messaging **3.0**.
 
-| Nền tảng / đặc tả | Package của các interface JMS | Lưu ý |
+| Platform / Specification | Package of JMS Interfaces | Notes |
 | --- | --- | --- |
-| Java EE, JMS 1.1 / 2.0 | `javax.jms.*` | Nhiều ứng dụng Java EE và Spring cũ sử dụng |
-| Jakarta EE 8, Jakarta Messaging 2.0 | **Vẫn** `javax.jms.*` | Tên tiêu chuẩn đổi nhưng namespace chưa đổi |
-| Jakarta EE 9, Jakarta Messaging 3.0 | `jakarta.jms.*` | Mốc thay `javax` bằng `jakarta` |
-| Jakarta EE 10, Jakarta Messaging 3.1 | `jakarta.jms.*` | API được các stack Jakarta hiện đại sử dụng |
+| Java EE, JMS 1.1 / 2.0 | `javax.jms.*` | Used by many legacy Java EE and older Spring applications |
+| Jakarta EE 8, Jakarta Messaging 2.0 | **Still** `javax.jms.*` | The standard name changed, but the namespace had not yet changed |
+| Jakarta EE 9, Jakarta Messaging 3.0 | `jakarta.jms.*` | Milestone replacing `javax` with `jakarta` |
+| Jakarta EE 10, Jakarta Messaging 3.1 | `jakarta.jms.*` | API used by modern Jakarta stacks |
 
-Cần phân biệt **tên Maven artifact** với **package Java bên trong JAR**:
+It is essential to distinguish the **Maven artifact name** from the **Java package inside the JAR**:
 
-- `jakarta.jms:jakarta.jms-api:2.0.3` **vẫn chứa** `javax.jms.*`. Đừng đoán namespace từ chữ “jakarta” trong `groupId`.
-- `jakarta.jms:jakarta.jms-api:3.1.0` chứa `jakarta.jms.*`.
-- JAR API chỉ định nghĩa giao diện như `ConnectionFactory`, `Queue`, `Message`. Để kết nối broker, ứng dụng còn cần **provider client** tương thích.
+- `jakarta.jms:jakarta.jms-api:2.0.3` **still contains** `javax.jms.*`. Do not guess the namespace from the word "jakarta" in the `groupId`.
+- `jakarta.jms:jakarta.jms-api:3.1.0` contains `jakarta.jms.*`.
+- The API JAR only defines interfaces such as `ConnectionFactory`, `Queue`, and `Message`. To connect to a broker, the application also needs a compatible **provider client**.
 
-Ví dụ, đoạn sau **không tương đương** về kiểu Java:
+For example, the following snippet is **not type-compatible** in Java:
 
 ```java
 javax.jms.ConnectionFactory oldFactory;
 jakarta.jms.ConnectionFactory newFactory;
 
-// Sai về mặt kiểu, dù tên interface cuối cùng giống nhau:
+// Invalid type assignment, even though the simple interface name is the same:
 // newFactory = oldFactory;
 ```
 
-Đổi namespace không tự thay đổi semantics của queue/topic, acknowledgment, transaction, redelivery hay DLQ. Những hành vi đó đến từ đặc tả, phiên bản provider và cấu hình broker; vẫn phải thử nghiệm riêng khi nâng cấp.
+Changing the namespace does not automatically alter the semantics of queues/topics, acknowledgment, transactions, redelivery, or DLQs. Those behaviors come from the specification, provider version, and broker configuration; they still must be tested separately during an upgrade.
 
-### API Java không đồng nghĩa với giao thức mạng
+### Java API Is Not the Same as Wire Protocol
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng A\njavax.jms"] --> C1["Provider client A"]
-    B["Ứng dụng B\njakarta.jms"] --> C2["Provider client B"]
-    C1 -->|"Giao thức broker hỗ trợ"| D["ActiveMQ Broker"]
-    C2 -->|"Giao thức broker hỗ trợ"| D
+    A["Application A\njavax.jms"] --> C1["Client provider A"]
+    B["Application B\njakarta.jms"] --> C2["Client provider B"]
+    C1 -->|"Broker-supported protocol"| D["ActiveMQ Broker"]
+    C2 -->|"Broker-supported protocol"| D
     D --> E["Queue / Topic"]
 ```
 
-Ứng dụng A và B **có thể** dùng hai namespace khác nhau khi chạy ở hai JVM, kết nối đến cùng broker, và mỗi client tương thích với giao thức, destination, định dạng message. Ví dụ hai dịch vụ truyền JSON trong `TextMessage` qua queue không nhất thiết phải sử dụng cùng namespace Java. Ngược lại, **trong cùng JVM**, các class `javax.jms.*` không tự đáp ứng nơi yêu cầu `jakarta.jms.*`.
+Applications A and B **can** use different namespaces when running in separate JVMs, connecting to the same broker, provided each client is compatible with the protocol, destination, and message format. For example, two services exchanging JSON in a `TextMessage` over a queue do not have to share the same Java namespace. Conversely, **within the same JVM**, `javax.jms.*` classes cannot satisfy dependencies expecting `jakarta.jms.*`.
 
-Ba yếu tố cần kiểm tra riêng:
+Three factors must be verified separately:
 
-1. **API compile/runtime:** code và framework dùng `javax.jms` hay `jakarta.jms`?
-2. **Thư viện client:** artifact cung cấp implementation `ConnectionFactory` nào?
-3. **Broker/protocol:** client dùng OpenWire, Artemis Core, AMQP hoặc giao thức tương ứng có kết nối được broker không?
+1. **Compile/runtime API:** do the code and framework use `javax.jms` or `jakarta.jms`?
+2. **Client library:** which artifact provides the `ConnectionFactory` implementation?
+3. **Broker/protocol:** can the client connect to the broker using OpenWire, Artemis Core, AMQP, or the corresponding protocol?
 
-## 3. Bảng chọn thư viện cho Classic và Artemis
+## 3. Library Selection Table for Classic and Artemis
 
-Bảng sử dụng các phiên bản **minh họa đã phát hành tính đến tháng 11/2026**. Trong dự án thật, giữ phiên bản khớp với BOM, JDK, broker và release notes đang triển khai.
+The table uses **illustrative released versions as of November 2026**. In real projects, keep versions aligned with your BOM, JDK, broker, and deployed release notes.
 
-| Broker / mục đích | Maven dependency cho client | Namespace Java | Điểm cần nhớ |
+| Broker / Purpose | Maven Dependency for Client | Java Namespace | Key Points |
 | --- | --- | --- | --- |
-| **Classic 5.19.x**, ứng dụng truyền thống | `org.apache.activemq:activemq-client:5.19.12` | `javax.jms` | Client Classic 5.x |
-| **Classic 5.19.x**, ứng dụng Jakarta | `org.apache.activemq:activemq-client-jakarta:5.19.12` | `jakarta.jms` | Client chuyển tiếp, kết nối **broker từ xa** |
-| **Classic 6.4.x** | `org.apache.activemq:activemq-client:6.4.0` | `jakarta.jms` | Tên artifact `activemq-client` được giữ, namespace đã đổi |
-| **Artemis 2.57.0**, JMS truyền thống | `org.apache.artemis:artemis-jms-client:2.57.0` | `javax.jms` | Client JMS 2.0 |
-| **Artemis 2.57.0**, Jakarta | `org.apache.artemis:artemis-jakarta-client:2.57.0` | `jakarta.jms` | Client Jakarta Messaging 3.x |
+| **Classic 5.19.x**, traditional apps | `org.apache.activemq:activemq-client:5.19.12` | `javax.jms` | Classic 5.x client |
+| **Classic 5.19.x**, Jakarta apps | `org.apache.activemq:activemq-client-jakarta:5.19.12` | `jakarta.jms` | Transition client for connecting to **remote brokers** |
+| **Classic 6.4.x** | `org.apache.activemq:activemq-client:6.4.0` | `jakarta.jms` | Artifact name `activemq-client` retained; namespace changed |
+| **Artemis 2.57.0**, traditional JMS | `org.apache.artemis:artemis-jms-client:2.57.0` | `javax.jms` | JMS 2.0 client |
+| **Artemis 2.57.0**, Jakarta | `org.apache.artemis:artemis-jakarta-client:2.57.0` | `jakarta.jms` | Jakarta Messaging 3.x client |
 
-### 3.1. ActiveMQ Classic 5.x: có client chuyển tiếp riêng
+### 3.1. ActiveMQ Classic 5.x: Dedicated Transition Client
 
-Với Classic 5.x, `activemq-client` dùng namespace `javax.jms`. Apache cung cấp `activemq-client-jakarta` từ **5.18.1+** cho ứng dụng đã chuyển sang `jakarta.jms` nhưng vẫn cần kết nối đến broker Classic thế hệ 5.x.
+For Classic 5.x, `activemq-client` uses the `javax.jms` namespace. Apache provides `activemq-client-jakarta` starting from **5.18.1+** for applications that have moved to `jakarta.jms` but still need to connect to a Classic 5.x broker.
 
-**Hạn chế quan trọng:** `activemq-client-jakarta` là client cho **remote broker**. Theo tài liệu Apache, không dùng nó trong cùng JVM với `activemq-client` hoặc embedded Classic broker còn dựa trên `javax.jms`; do đó nó không hỗ trợ kịch bản embedded broker/`vm://` tương ứng. Hãy chạy broker thành tiến trình riêng và kết nối qua TCP.
+**Important limitation:** `activemq-client-jakarta` is a client for **remote brokers**. According to Apache documentation, do not use it in the same JVM as `activemq-client` or an embedded Classic broker still based on `javax.jms`; consequently, it does not support embedded broker/`vm://` scenarios. Run the broker as a separate process and connect over TCP.
 
-Cấu hình Maven với Classic 5.19.12 khi code dùng `javax.jms`:
+Maven configuration for Classic 5.19.12 when code uses `javax.jms`:
 
 ```xml
 <dependency>
@@ -101,7 +101,7 @@ Cấu hình Maven với Classic 5.19.12 khi code dùng `javax.jms`:
 </dependency>
 ```
 
-Nếu code dùng `jakarta.jms` và broker Classic 5.x chạy **remote**, **thay** dependency ở trên bằng:
+If code uses `jakarta.jms` and the Classic 5.x broker runs **remotely**, **replace** the dependency above with:
 
 ```xml
 <dependency>
@@ -111,11 +111,11 @@ Nếu code dùng `jakarta.jms` và broker Classic 5.x chạy **remote**, **thay*
 </dependency>
 ```
 
-**Không đặt cả hai biến thể 5.x vào một module** chỉ để có đủ namespace: chúng có class triển khai trùng tên và đường dùng không tương thích.
+**Do not place both 5.x variants in the same module** just to have both namespaces available: they contain identically named implementation classes and incompatible runtime paths.
 
-### 3.2. ActiveMQ Classic 6.x: artifact quen thuộc, namespace mới
+### 3.2. ActiveMQ Classic 6.x: Familiar Artifact, New Namespace
 
-Ở Classic 6.x, `activemq-client` dùng `jakarta.jms`:
+In Classic 6.x, `activemq-client` uses `jakarta.jms`:
 
 ```xml
 <dependency>
@@ -125,16 +125,16 @@ Nếu code dùng `jakarta.jms` và broker Classic 5.x chạy **remote**, **thay*
 </dependency>
 ```
 
-Module `activemq-client-jakarta` chuyển tiếp không còn được phát hành trong Classic 6.x. Vì vậy **chỉ nhìn tên `activemq-client` là không đủ**: phải nhìn cả major version.
+The transition module `activemq-client-jakarta` is no longer published in Classic 6.x. Therefore, **looking only at the name `activemq-client` is not enough**: you must check the major version as well.
 
-Apache công bố Classic hỗ trợ JMS 2.0/Jakarta Messaging 3.1 **một phần**. Một số API nâng cao như gửi bất đồng bộ bằng `CompletionListener`, delivery delay hoặc shared topic consumer có tiến độ phát triển theo từng bản. Nếu cần các API đó, kiểm tra bảng *Implementation Progress* và chạy integration test với đúng phiên bản đang dùng, thay vì suy ra sự hỗ trợ đầy đủ từ tên namespace.
+Apache documents Classic's support for JMS 2.0/Jakarta Messaging 3.1 as **partial**. Some advanced APIs such as asynchronous sending with `CompletionListener`, delivery delay, or shared topic consumers progress release by release. If you need those APIs, check the *Implementation Progress* table and run integration tests on the exact version in use rather than inferring full support from the namespace name.
 
-### 3.3. Artemis: chọn một trong hai client
+### 3.3. Artemis: Choose One of the Two Clients
 
-Artemis cung cấp riêng hai artifact:
+Artemis provides two separate artifacts:
 
 ```xml
-<!-- Dự án dùng javax.jms -->
+<!-- Project using javax.jms -->
 <dependency>
     <groupId>org.apache.artemis</groupId>
     <artifactId>artemis-jms-client</artifactId>
@@ -143,7 +143,7 @@ Artemis cung cấp riêng hai artifact:
 ```
 
 ```xml
-<!-- Dự án dùng jakarta.jms: thay dependency ở trên bằng dependency này -->
+<!-- Project using jakarta.jms: replace the dependency above with this one -->
 <dependency>
     <groupId>org.apache.artemis</groupId>
     <artifactId>artemis-jakarta-client</artifactId>
@@ -151,29 +151,29 @@ Artemis cung cấp riêng hai artifact:
 </dependency>
 ```
 
-**Lưu ý về Maven groupId:** Artemis đã trở thành dự án Apache độc lập. Từ bản **2.50.0**, groupId thay từ `org.apache.activemq` thành **`org.apache.artemis`**. Với bản cũ hơn, tài liệu và POM có thể còn dùng `org.apache.activemq:artemis-jms-client` hoặc `org.apache.activemq:artemis-jakarta-client`. Với 2.50.0 trở lên, nên dùng groupId mới; các relocation POM cũ chỉ nhằm hỗ trợ chuyển tiếp.
+**Note on Maven groupId:** Artemis has become an independent Apache top-level project. Starting from version **2.50.0**, the groupId changed from `org.apache.activemq` to **`org.apache.artemis`**. For older versions, documentation and POMs may still reference `org.apache.activemq:artemis-jms-client` or `org.apache.activemq:artemis-jakarta-client`. For 2.50.0 and later, use the new groupId; old relocation POMs exist only for transition support.
 
-Việc đổi groupId **không đồng nghĩa đổi tên Java class** của Artemis provider:
+Changing the groupId **does not mean renaming the Java class** of the Artemis provider:
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ```
 
-Bạn vẫn dùng class trên nhưng **kiểu interface mà class triển khai** phụ thuộc vào việc build chọn `artemis-jms-client` hay `artemis-jakarta-client`.
+You still use the class above, but **which interface type the class implements** depends on whether the build selects `artemis-jms-client` or `artemis-jakarta-client`.
 
-## 4. Ví dụ producer/consumer Java theo từng namespace
+## 4. Java Producer/Consumer Examples by Namespace
 
-Giả định một broker **Artemis** đã chạy và cho phép kết nối đến `tcp://localhost:61616`. Queue `demo.orders` đã được cấu hình hoặc được phép tự tạo trên broker. Hai ví dụ sau dùng **hai Maven project độc lập**, mỗi project chỉ sử dụng đúng một dependency Artemis tương ứng ở mục 3.3.
+Assume an **Artemis** broker is running and accepting connections at `tcp://localhost:61616`. Queue `demo.orders` is configured or allowed to auto-create on the broker. The two examples below use **two independent Maven projects**, each including only its corresponding Artemis dependency from Section 3.3.
 
-Để minh họa acknowledgment theo giao dịch, mỗi ví dụ:
+To illustrate transacted acknowledgment, each example:
 
-1. Tạo transacted `JMSContext`.
-2. Gửi `TextMessage` persistent vào queue.
-3. `commit()` giao dịch gửi.
-4. Nhận một message với timeout 5 giây.
-5. `commit()` để chốt giao dịch nhận.
+1. Creates a transacted `JMSContext`.
+2. Sends a persistent `TextMessage` to the queue.
+3. Calls `commit()` on the send transaction.
+4. Receives a message with a 5-second timeout.
+5. Calls `commit()` to finalize the receive transaction.
 
-### 4.1. Dự án A: `javax.jms` + `artemis-jms-client`
+### 4.1. Project A: `javax.jms` + `artemis-jms-client`
 
 File `JavaxArtemisDemo.java`:
 
@@ -199,24 +199,24 @@ public class JavaxArtemisDemo {
             context.createProducer()
                    .setDeliveryMode(DeliveryMode.PERSISTENT)
                    .send(orders, "ORDER-1001");
-            context.commit(); // Chốt giao dịch gửi
+            context.commit(); // Commit send transaction
 
             Message message = context.createConsumer(orders).receive(5000);
             if (message == null) {
-                System.out.println("Queue chưa có thông điệp trong 5 giây");
+                System.out.println("No message on queue within 5 seconds");
                 return;
             }
 
-            System.out.println("Đã nhận: " + message.getBody(String.class));
-            context.commit(); // Chốt giao dịch nhận
+            System.out.println("Received: " + message.getBody(String.class));
+            context.commit(); // Commit receive transaction
         }
     }
 }
 ```
 
-`JMSContext`, `Queue` và `Message` ở đây là kiểu **`javax.jms`**. Ví dụ sử dụng JMS 2.0, không phụ thuộc vào tính năng chỉ có ở Jakarta Messaging 3.x.
+Here `JMSContext`, `Queue`, and `Message` are **`javax.jms`** types. The example uses JMS 2.0 without relying on features exclusive to Jakarta Messaging 3.x.
 
-### 4.2. Dự án B: `jakarta.jms` + `artemis-jakarta-client`
+### 4.2. Project B: `jakarta.jms` + `artemis-jakarta-client`
 
 File `JakartaArtemisDemo.java`:
 
@@ -246,26 +246,26 @@ public class JakartaArtemisDemo {
 
             Message message = context.createConsumer(orders).receive(5000);
             if (message == null) {
-                System.out.println("Queue chưa có thông điệp trong 5 giây");
+                System.out.println("No message on queue within 5 seconds");
                 return;
             }
 
-            System.out.println("Đã nhận: " + message.getBody(String.class));
+            System.out.println("Received: " + message.getBody(String.class));
             context.commit();
         }
     }
 }
 ```
 
-**Nhận xét:** Phần lớn logic gửi/nhận giống hệt nhau. Sự lựa chọn namespace ở **import JMS** phải đi kèm artifact provider client thích hợp; tên class `ActiveMQConnectionFactory` của Artemis không thay đổi.
+**Observation:** Most of the send/receive logic is identical. Choosing the namespace in the **JMS imports** must be paired with the appropriate client provider artifact; the Artemis class name `ActiveMQConnectionFactory` does not change.
 
-Ví dụ dùng `SESSION_TRANSACTED` nên xác nhận nhận message bằng `commit()`, không gọi `message.acknowledge()`. Nếu xử lý lỗi trước `commit()`, có thể gọi `context.rollback()`; broker sẽ quyết định redelivery và DLQ theo chính sách cấu hình. Cần viết consumer **idempotent** vì thông điệp có thể được xử lý lại. Namespace `javax` hoặc `jakarta` không tự quyết định số lần gửi lại hay tên DLQ.
+Because the example uses `SESSION_TRANSACTED`, receipt is confirmed with `commit()`, not `message.acknowledge()`. If processing fails before `commit()`, you can call `context.rollback()`; the broker handles redelivery and DLQ according to configured policies. Consumers must be written to be **idempotent** since a message can be reprocessed. Neither the `javax` nor the `jakarta` namespace by itself determines retry counts or DLQ names.
 
-**Khi dùng Classic:** thay class factory thành `org.apache.activemq.ActiveMQConnectionFactory` và chọn artifact Classic theo bảng mục 3. Chú ý mức hỗ trợ JMS 2.0 của Classic theo từng tính năng. Trong môi trường yêu cầu tương thích với mã JMS 1.1, có thể sử dụng API truyền thống `Connection` → `Session` → `MessageProducer` / `MessageConsumer` thay vì `JMSContext`.
+**When using Classic:** change the factory class to `org.apache.activemq.ActiveMQConnectionFactory` and select the Classic artifact from the table in Section 3. Pay attention to Classic's per-feature JMS 2.0 support level. In environments requiring compatibility with JMS 1.1 code, you can use the traditional `Connection` → `Session` → `MessageProducer` / `MessageConsumer` API instead of `JMSContext`.
 
-## 5. Các lỗi đặc trưng và cách sửa
+## 5. Typical Errors and How to Fix Them
 
-### 5.1. Sai kiểu `ConnectionFactory` ngay khi biên dịch
+### 5.1. Wrong `ConnectionFactory` Type at Compile Time
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -277,11 +277,11 @@ public class WrongClient {
 }
 ```
 
-Đoạn này **không hợp lệ** nếu Maven đang chỉ chọn `artemis-jakarta-client`, vì provider implement `jakarta.jms.ConnectionFactory`, không phải `javax.jms.ConnectionFactory`. Compiler có thể báo `incompatible types`.
+This snippet is **invalid** if Maven only resolves `artemis-jakarta-client`, because that provider implements `jakarta.jms.ConnectionFactory`, not `javax.jms.ConnectionFactory`. The compiler will report `incompatible types`.
 
-**Sửa:** chọn một trong hai hướng hoàn chỉnh: (a) `javax.jms` + `artemis-jms-client`, hoặc (b) `jakarta.jms` + `artemis-jakarta-client`. Đổi import riêng lẻ mà không đổi dependency là chưa đủ.
+**Fix:** pick one complete stack: either (a) `javax.jms` + `artemis-jms-client`, or (b) `jakarta.jms` + `artemis-jakarta-client`. Changing imports alone without changing the dependency is insufficient.
 
-### 5.2. Chỉ có API JAR, thiếu provider
+### 5.2. Only the API JAR Is Present, Missing the Provider
 
 ```xml
 <dependency>
@@ -291,34 +291,34 @@ public class WrongClient {
 </dependency>
 ```
 
-Dependency này cung cấp **interface**, không tự tạo provider kết nối ActiveMQ. Cần thêm client Artemis/Classic đúng loại hoặc dùng Spring Boot starter có quản lý client.
+This dependency supplies **interfaces** only; it does not provide an implementation to connect to ActiveMQ. You must add the appropriate Artemis/Classic client or use a Spring Boot starter that manages the client.
 
-### 5.3. Nhầm `jakarta.jms-api:2.0.3` với `jakarta.jms`
+### 5.3. Confusing `jakarta.jms-api:2.0.3` with `jakarta.jms`
 
-Maven tọa độ `jakarta.jms:jakarta.jms-api:2.0.3` vẫn có package **`javax.jms`**. Khi code import `jakarta.jms`, compiler có thể báo `package jakarta.jms does not exist`. Đọc đúng phiên bản, kiểm tra JAR thật trong dependency tree hoặc với `jar tf`.
+Maven coordinates `jakarta.jms:jakarta.jms-api:2.0.3` still use the **`javax.jms`** package. When code imports `jakarta.jms`, the compiler may report `package jakarta.jms does not exist`. Read versions carefully and inspect the actual JAR in the dependency tree or with `jar tf`.
 
-### 5.4. Lỗi runtime do classpath không đồng bộ
+### 5.4. Runtime Errors from an Unaligned Classpath
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| `NoClassDefFoundError: jakarta/jms/ConnectionFactory` | Runtime không có API `jakarta.jms` hoặc dependency bị exclude | Xem runtime dependency tree và file đóng gói |
-| `NoClassDefFoundError: javax/jms/ConnectionFactory` | Module cũ cần `javax.jms` nhưng classpath thiếu | Đồng bộ lại provider/API/framework |
-| `ClassCastException` / `LinkageError` | Thành phần Java được compile theo namespace khác hoặc provider xung đột | Dùng cùng namespace trong một integration boundary |
-| `NoSuchMethodError` | Lệch phiên bản API/provider/framework hoặc JAR cũ còn tồn tại | Xác định class/JAR thực sự được JVM load |
-| Khởi tạo bean `ConnectionFactory` thất bại trong Spring | Spring cần `jakarta.jms` nhưng client cung cấp `javax.jms`, hoặc ngược lại | Chọn client đúng với thế hệ Spring |
-| Không tạo được embedded broker Classic 5.x cùng Jakarta client | Hạn chế `activemq-client-jakarta` chuyển tiếp | Chạy Classic 5.x broker remote và kết nối TCP |
+| `NoClassDefFoundError: jakarta/jms/ConnectionFactory` | Runtime lacks the `jakarta.jms` API or the dependency was excluded | Inspect runtime dependency tree and packaged artifact |
+| `NoClassDefFoundError: javax/jms/ConnectionFactory` | Legacy module requires `javax.jms` but classpath lacks it | Re-align provider, API, and framework |
+| `ClassCastException` / `LinkageError` | Java components compiled against different namespaces or conflicting providers | Use a single namespace within an integration boundary |
+| `NoSuchMethodError` | Mismatched API/provider/framework versions or stale JARs present | Identify which class/JAR the JVM actually loads |
+| `ConnectionFactory` bean creation fails in Spring | Spring expects `jakarta.jms` while client supplies `javax.jms`, or vice versa | Pick the client matching the Spring generation |
+| Cannot create an embedded Classic 5.x broker with Jakarta client | Transition `activemq-client-jakarta` limitation | Run the Classic 5.x broker remotely and connect over TCP |
 
-**Không sửa sai kiểu bằng cách tự thêm cả hai biến thể provider vào classpath.** Hai API package khác nhau có thể tồn tại đồng thời về tên Java, nhưng những provider có class trùng tên hoặc framework chỉ chấp nhận một kiểu `ConnectionFactory` vẫn có thể xung đột.
+**Do not try to fix type mismatches by adding both provider variants to the classpath.** Two different Java API package names can coexist as types, but providers with identically named classes or frameworks expecting a single `ConnectionFactory` type will still conflict.
 
-## 6. Đặt trong bối cảnh Spring và dependency management
+## 6. Context in Spring and Dependency Management
 
-| Stack ứng dụng | Namespace JMS thường dùng | Lựa chọn |
+| Application Stack | Typical JMS Namespace | Selection |
 | --- | --- | --- |
-| Spring Framework 5 / Spring Boot 2.x | `javax.jms` | Chọn client Javax, ví dụ Artemis `artemis-jms-client` |
-| Spring Framework 6 / Spring Boot 3.x trở lên | `jakarta.jms` | Chọn client Jakarta, ví dụ Artemis `artemis-jakarta-client` |
-| Java SE không dùng Spring | Do project quyết định | Chọn theo API đang compile và provider cần dùng |
+| Spring Framework 5 / Spring Boot 2.x | `javax.jms` | Choose a Javax client, e.g., Artemis `artemis-jms-client` |
+| Spring Framework 6 / Spring Boot 3.x and later | `jakarta.jms` | Choose a Jakarta client, e.g., Artemis `artemis-jakarta-client` |
+| Plain Java SE without Spring | Decided by the project | Choose based on the compiled API and required provider |
 
-Ví dụ Spring Boot kết nối **Artemis**, để BOM/starter quản lý phiên bản phụ thuộc:
+Spring Boot example connecting to **Artemis**, letting the BOM/starter manage dependency versions:
 
 ```xml
 <dependency>
@@ -327,7 +327,7 @@ Ví dụ Spring Boot kết nối **Artemis**, để BOM/starter quản lý phiê
 </dependency>
 ```
 
-Cấu hình kết nối ví dụ:
+Example connection configuration:
 
 ```yaml
 spring:
@@ -335,10 +335,10 @@ spring:
     mode: native
     broker-url: tcp://localhost:61616
     user: app_user
-    # Cấu hình password qua biến môi trường/secret của môi trường triển khai.
+    # Configure password via environment variable or deployment secret management.
 ```
 
-Với Spring Framework 6, `JmsTemplate` vẫn thuộc package `org.springframework.jms.core`, nhưng bean factory sử dụng `jakarta.jms.ConnectionFactory`:
+With Spring Framework 6, `JmsTemplate` remains in package `org.springframework.jms.core`, while the factory bean uses `jakarta.jms.ConnectionFactory`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -358,9 +358,9 @@ public class OrderPublisher {
 }
 ```
 
-Nếu dùng starter, tránh ép một bản client bất kỳ khác với BOM khi chưa kiểm tra tương thích. Với Classic 5.x và Spring Jakarta, cần lưu ý hạn chế remote-only của client chuyển tiếp. Với embedded broker, xem kỹ dòng Classic được framework hỗ trợ.
+When using a starter, avoid overriding the client to an arbitrary version different from the BOM without compatibility checks. For Classic 5.x with Jakarta Spring, keep in mind the remote-only limitation of the transition client. For embedded brokers, check the exact Classic line supported by the framework.
 
-Kiểm tra các phụ thuộc bằng Maven:
+Inspect dependencies with Maven:
 
 ```bash
 mvn dependency:tree
@@ -369,64 +369,64 @@ mvn dependency:tree -Dincludes=org.apache.activemq:activemq-client
 mvn dependency:tree -Dincludes=org.apache.artemis:artemis-jakarta-client
 ```
 
-Kiểm tra package thực tế trong JAR (ví dụ dùng shell có `grep`):
+Inspect actual packages inside a JAR (for example in a shell with `grep`):
 
 ```bash
 jar tf path/to/jakarta.jms-api-2.0.3.jar | grep 'javax/jms/ConnectionFactory'
 jar tf path/to/jakarta.jms-api-3.1.0.jar | grep 'jakarta/jms/ConnectionFactory'
 ```
 
-Trên PowerShell có thể thay `grep` bằng `Select-String`. `path/to/...` là placeholder; phải dùng đường dẫn JAR mà Maven đã tải. Với ứng dụng đóng gói Docker, fat JAR hoặc chạy trên application server, cần xem **runtime classpath** thực tế, không chỉ dependency compile.
+On PowerShell, you can replace `grep` with `Select-String`. `path/to/...` is a placeholder; use the actual JAR path downloaded by Maven. For Dockerized apps, fat JARs, or application server deployments, inspect the actual **runtime classpath**, not just compile dependencies.
 
-## 7. Lộ trình chuyển từ `javax.jms` sang `jakarta.jms`
+## 7. Roadmap for Migrating from `javax.jms` to `jakarta.jms`
 
-Giả sử dịch vụ order-processing đang dùng Spring Boot 2 + Artemis client `javax.jms` và muốn chuyển sang Spring Boot 3+.
+Suppose an `order-processing` service currently uses Spring Boot 2 + the Artemis `javax.jms` client and needs to migrate to Spring Boot 3+.
 
-1. **Kiểm kê code và dependency:** tìm `javax.jms.*`, `ConnectionFactory`, `JmsTemplate`, `@JmsListener`, transaction manager, pooling, message converter và test fixtures.
-2. **Chốt stack đích:** xác định JDK, Spring version và client provider tương ứng. Với Artemis chọn `artemis-jakarta-client`; với Classic 5.19.x chọn client chuyển tiếp nếu broker remote; với Classic 6.x dùng `activemq-client` 6.x.
-3. **Đổi dependency rồi import:** cập nhật API package cùng provider client, giải quyết thư viện kéo theo. Đừng đổi hàng loạt `javax.naming.*` thành `jakarta.naming.*`: JNDI `javax.naming` thuộc Java SE, không phải phần namespace JMS vừa chuyển.
-4. **Rà soát Maven groupId khi dùng Artemis:** nếu từ Artemis 2.49 hoặc cũ hơn lên 2.50+, cập nhật `org.apache.activemq` sang `org.apache.artemis` cho các Artemis module liên quan.
-5. **Kiểm tra contract qua broker:** producer/consumer phải dùng queue/topic, routing, serialization và quyền truy cập tương thích. Ưu tiên message payload dạng JSON/Avro/Protobuf có schema rõ ràng khi tích hợp nhiều service; hạn chế `ObjectMessage` dùng Java serialization do vấn đề classloader, tương thích class và an toàn giải tuần tự hóa.
-6. **Thử nghiệm lỗi và vận hành:** gửi message persistent, xác nhận đúng thời điểm, thử `commit`/`rollback`, redelivery, DLQ, restart broker, phân quyền tài khoản, backlog queue và log reconnect. Chuyển từng service nếu giao thức broker cho phép, theo dõi lỗi trước khi mở rộng rollout.
+1. **Inventory code and dependencies:** locate `javax.jms.*`, `ConnectionFactory`, `JmsTemplate`, `@JmsListener`, transaction managers, pooling, message converters, and test fixtures.
+2. **Lock the target stack:** determine the JDK, Spring version, and corresponding client provider. For Artemis choose `artemis-jakarta-client`; for Classic 5.19.x choose the transition client if the broker is remote; for Classic 6.x use `activemq-client` 6.x.
+3. **Update dependencies, then imports:** update the API package together with the client provider and resolve transitive libraries. Do not bulk-replace `javax.naming.*` with `jakarta.naming.*`: JNDI `javax.naming` belongs to Java SE, not the migrated JMS namespace.
+4. **Review Maven groupId for Artemis:** if upgrading from Artemis 2.49 or earlier to 2.50+, update `org.apache.activemq` to `org.apache.artemis` for the relevant Artemis modules.
+5. **Verify contracts across the broker:** producers/consumers must use compatible queues/topics, routing, serialization, and access permissions. Prefer schema-defined payloads like JSON/Avro/Protobuf when integrating multiple services; avoid `ObjectMessage` using Java serialization due to classloader, class compatibility, and deserialization security issues.
+6. **Test failure paths and operations:** send persistent messages, verify acknowledgment timing, test `commit`/`rollback`, redelivery, DLQ, broker restarts, account permissions, queue backlogs, and reconnect logs. Migrate one service at a time where broker protocols allow, monitoring errors before broader rollout.
 
-**Điều không đổi:** đổi namespace không đồng nghĩa phải xóa queue/topic, thay toàn bộ broker hay thay routing key. **Điều phải kiểm chứng:** nhà cung cấp client có hỗ trợ đúng môi trường và tính năng thực sự sử dụng hay không.
+**What does not change:** switching namespaces does not require deleting queues/topics, replacing the entire broker, or changing routing keys. **What must be verified:** whether the client provider supports your exact environment and the features actually used.
 
-## 8. Bài thực hành và câu hỏi kiểm tra
+## 8. Hands-On Exercises and Self-Check Questions
 
-**Bài thực hành:** tạo hai Maven project Java (ví dụ JDK 17), kết nối đến broker Artemis chạy tại `localhost:61616` và được cấp quyền send/consume queue `demo.orders`.
+**Hands-on exercise:** create two Java Maven projects (e.g., JDK 17) connecting to an Artemis broker at `localhost:61616` with send/consume permissions on queue `demo.orders`.
 
-1. Project A dùng `org.apache.artemis:artemis-jms-client:2.57.0` và `JavaxArtemisDemo`; xác nhận nhận `ORDER-1001`.
-2. Project B dùng `org.apache.artemis:artemis-jakarta-client:2.57.0` và `JakartaArtemisDemo`; xác nhận nhận `ORDER-2002`.
-3. Cố ý đổi import trong project B sang `javax.jms` nhưng giữ dependency Jakarta; giải thích lỗi kiểu mà compiler báo.
-4. Thử gọi `rollback()` thay vì `commit()` sau khi nhận; quan sát broker redelivery theo policy và số lần xử lý lại. Không thử trong queue production.
-5. Dùng `mvn dependency:tree`, chỉ ra JAR chứa API và JAR cung cấp provider implementation.
+1. Project A uses `org.apache.artemis:artemis-jms-client:2.57.0` and `JavaxArtemisDemo`; verify receipt of `ORDER-1001`.
+2. Project B uses `org.apache.artemis:artemis-jakarta-client:2.57.0` and `JakartaArtemisDemo`; verify receipt of `ORDER-2002`.
+3. Intentionally change the imports in Project B to `javax.jms` while keeping the Jakarta dependency; explain the type error reported by the compiler.
+4. Try calling `rollback()` instead of `commit()` after receiving; observe broker redelivery per policy and retry counts. Do not test on a production queue.
+5. Run `mvn dependency:tree` and identify which JAR provides the API and which JAR provides the provider implementation.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-- `jakarta.jms-api:2.0.3` có cung cấp `jakarta.jms.ConnectionFactory` không? **Không**; bản 2.0.x vẫn dùng `javax.jms`.
-- Classic 5.19.x muốn dùng `jakarta.jms` chọn gì? **`activemq-client-jakarta`**, với broker chạy **remote**.
-- Classic 6.4.x muốn dùng `jakarta.jms` chọn gì? **`activemq-client`** dòng 6.x.
-- Artemis 2.57.0 muốn dùng `javax.jms` chọn gì? **`org.apache.artemis:artemis-jms-client`**.
-- Hai dịch vụ khác namespace có thể trao đổi message không? **Có thể**, nếu client tương thích broker/protocol và message contract.
-- Thay `javax.jms` bằng `jakarta.jms` có tự thay policy redelivery/DLQ không? **Không**.
+- Does `jakarta.jms-api:2.0.3` provide `jakarta.jms.ConnectionFactory`? **No**; 2.0.x still uses `javax.jms`.
+- What should Classic 5.19.x use for `jakarta.jms`? **`activemq-client-jakarta`**, with the broker running **remotely**.
+- What should Classic 6.4.x use for `jakarta.jms`? **`activemq-client`** from the 6.x line.
+- What should Artemis 2.57.0 use for `javax.jms`? **`org.apache.artemis:artemis-jms-client`**.
+- Can two services on different namespaces exchange messages? **Yes**, provided the clients are compatible with the broker/protocol and message contract.
+- Does replacing `javax.jms` with `jakarta.jms` automatically change redelivery/DLQ policies? **No**.
 
-## 9. Checklist trước khi chốt dependency
+## 9. Checklist Before Finalizing Dependencies
 
-- [ ] Đã xác định framework yêu cầu `javax.jms` hay `jakarta.jms`.
-- [ ] Đã xác định rõ Classic **5.x**, Classic **6.x** hay Artemis.
-- [ ] Đã chọn đúng client artifact và **phiên bản** tương thích.
-- [ ] Nếu Artemis >= 2.50.0, đã kiểm tra Maven `groupId=org.apache.artemis`.
-- [ ] Đã kiểm tra API JAR và provider JAR trong dependency tree.
-- [ ] Không đặt hai client provider xung đột trong cùng classpath.
-- [ ] Với Classic, đã kiểm tra giới hạn hỗ trợ JMS 2.0/3.1 và điều kiện embedded/remote.
-- [ ] Đã kiểm thử gửi/nhận queue/topic, acknowledgment, transaction, redelivery, DLQ và phân quyền broker.
+- [ ] Identified whether the framework requires `javax.jms` or `jakarta.jms`.
+- [ ] Clearly identified Classic **5.x**, Classic **6.x**, or Artemis.
+- [ ] Selected the matching client artifact and compatible **version**.
+- [ ] If Artemis >= 2.50.0, verified Maven `groupId=org.apache.artemis`.
+- [ ] Verified both the API JAR and provider JAR in the dependency tree.
+- [ ] No conflicting client providers placed on the same classpath.
+- [ ] For Classic, checked JMS 2.0/3.1 support limits and embedded/remote constraints.
+- [ ] Tested queue/topic send/receive, acknowledgment, transactions, redelivery, DLQ, and broker permissions.
 
-## Nguồn tham khảo
+## References
 
-1. [Jakarta Messaging 3.1 Specification — phụ lục thay đổi namespace ở 3.0](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
+1. [Jakarta Messaging 3.1 Specification — Appendix on Namespace Changes in 3.0](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
 2. [Jakarta Messaging 2.0 API — `javax.jms`](https://jakarta.ee/specifications/messaging/2.0/apidocs/javax/jms/package-summary).
 3. [ActiveMQ Classic — Jakarta Messaging 3.1 & JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2).
-4. [ActiveMQ Classic — các dòng phát hành và khả năng hỗ trợ](https://activemq.apache.org/components/classic/download/).
-5. [ActiveMQ Artemis — Client Classpath và hai loại client](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath).
-6. [Artemis — thay đổi Maven groupId từ bản 2.50.0](https://artemis.apache.org/artemis-tlp-groupid-migration).
-7. [Spring Boot — JMS, Classic và Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html).
+4. [ActiveMQ Classic — Release Lines and Support Status](https://activemq.apache.org/components/classic/download/).
+5. [ActiveMQ Artemis — Client Classpath and Two Client Variants](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath).
+6. [Artemis — Maven groupId Migration from 2.50.0](https://artemis.apache.org/artemis-tlp-groupid-migration).
+7. [Spring Boot — JMS, Classic, and Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html).

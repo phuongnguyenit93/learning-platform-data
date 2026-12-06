@@ -1,160 +1,160 @@
-# Đánh giá khóa bảng, thời gian chạy và ảnh hưởng của thay đổi schema
+# Assessing Table Locks, Runtime, and Impact of Schema Changes
 
-Database migration thường được xem là một bước kỹ thuật trong quá trình phát hành, nhưng một câu lệnh thay đổi schema có thể ảnh hưởng trực tiếp tới request production. Một thao tác DDL có thể phải chờ transaction đang mở, giữ khóa làm chặn truy vấn, quét hoặc viết lại hàng triệu dòng, tạo index tiêu tốn I/O, làm tăng WAL/binlog và khiến replica bị trễ. Vì vậy, đánh giá migration không chỉ là xác nhận SQL chạy đúng; cần dự đoán **khóa nào được lấy, thời gian chờ và thời gian giữ khóa, lượng tài nguyên tiêu thụ, ảnh hưởng tới ứng dụng và khả năng phục hồi**.
+Database migrations are often treated as a routine technical step during a release, yet a single schema-altering statement can directly impact production requests. A DDL operation may wait on open transactions, hold locks that block queries, scan or rewrite millions of rows, build indexes consuming heavy I/O, inflate WAL/binlog volume, and cause replicas to lag. Therefore, assessing a migration is not merely confirming that SQL syntax runs; you must predict **which locks are acquired, wait time and hold time, resource consumption, application impact, and recoverability**.
 
-Bài này hướng dẫn cách phân loại thay đổi schema, đọc rủi ro khóa trên PostgreSQL và MySQL, ước lượng thời gian, thực hiện online DDL hoặc backfill theo batch, theo dõi tác động và lập kế hoạch dừng/rollback. Các hành vi cụ thể phụ thuộc engine, phiên bản, storage engine, loại bảng và cấu hình; luôn xác minh trên đúng môi trường trước khi chạy production.
+This lesson teaches how to classify schema changes, assess lock risks on PostgreSQL and MySQL, estimate duration, execute online DDL or batched backfills, monitor impact, and plan pauses/rollbacks. Exact behavior depends on engine, version, storage engine, table type, and configuration; always verify on the target environment before running in production.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt thời gian chờ khóa, thời gian giữ khóa và tổng thời gian migration.
-2. Nhận diện DDL chỉ đổi metadata, DDL cần scan/rewrite và DDL xây dựng index.
-3. Đánh giá table lock, row lock và metadata lock trong PostgreSQL/MySQL.
-4. Ước lượng tác động của migration lên latency, I/O, CPU, disk, WAL/binlog và replication lag.
-5. Chọn online DDL, concurrent index hoặc backfill theo batch khi phù hợp.
-6. Dùng lock timeout, statement timeout, monitoring và runbook để giới hạn rủi ro.
-7. Kết hợp migration với Rolling Update, Blue-Green, Canary và expand-migrate-contract.
+1. Distinguish lock wait time, lock hold time, and total migration duration.
+2. Identify metadata-only DDL, scan/rewrite DDL, and index-building DDL.
+3. Assess table locks, row locks, and metadata locks in PostgreSQL/MySQL.
+4. Estimate migration impact on latency, I/O, CPU, disk, WAL/binlog, and replication lag.
+5. Choose online DDL, concurrent indexing, or batched backfills when appropriate.
+6. Use lock timeouts, statement timeouts, monitoring, and runbooks to bound risk.
+7. Combine migrations with Rolling Update, Blue-Green, Canary, and expand-migrate-contract.
 
-## 1. Migration có thể tác động tới production như thế nào?
+## 1. How Can Migrations Impact Production?
 
-### 1.1. Ba khoảng thời gian cần phân biệt
+### 1.1. Three Durations to Distinguish
 
-Tổng thời gian một migration có thể chia thành:
+Total migration time can be divided into:
 
-- **Lock wait time:** thời gian chờ lấy được khóa cần thiết. DDL có thể chưa bắt đầu làm việc nhưng đã nằm trong hàng đợi khóa.
-- **Lock hold time:** thời gian giữ khóa có thể chặn hoặc hạn chế transaction khác. Một số thao tác giữ khóa mạnh chỉ trong thời gian ngắn; một số thao tác giữ lâu trong suốt quá trình scan/rewrite.
-- **Execution time:** thời gian thực hiện công việc như scan bảng, copy dữ liệu, tạo index, validate constraint hoặc cập nhật metadata. Một phần thời gian này có thể chạy đồng thời với DML nếu engine và loại DDL hỗ trợ.
+- **Lock wait time:** time spent waiting to acquire the required lock. DDL may not have started doing real work yet while sitting in the lock queue.
+- **Lock hold time:** time holding a lock that blocks or restricts other transactions. Some operations hold strong locks briefly; others hold them throughout a full scan/rewrite.
+- **Execution time:** time spent performing work such as scanning tables, copying data, building indexes, validating constraints, or updating metadata. Part of this may run concurrently with DML if supported by the engine and DDL type.
 
-Thời gian tổng có thể biểu diễn khái quát:
+Total time can be expressed generally as:
 
 \[
 T_{migration} = T_{wait} + T_{execute} + T_{commit/cleanup}
 \]
 
-Không được nhầm một DDL chạy “online” với DDL không có lock. Online DDL thường vẫn cần lấy metadata lock hoặc lock ngắn ở đầu/cuối; nó chủ yếu giảm thời gian chặn DML trong phần việc dài.
+Do not confuse an "online" DDL with a lock-free DDL. Online DDL usually still acquires metadata locks or brief locks at start/end; it mainly reduces DML blocking during the lengthy work phase.
 
-### 1.2. Các loại tác động
+### 1.2. Impact Categories
 
-| Loại tác động | Biểu hiện | Hệ quả có thể gặp |
+| Impact type | Manifestation | Possible consequences |
 | --- | --- | --- |
-| Lock contention | DDL chờ transaction hoặc DML chờ DDL | Request treo, connection pool cạn, p95/p99 tăng |
-| Table scan | Đọc toàn bộ hoặc phần lớn bảng | Tăng I/O, cache churn, cạnh tranh với query ứng dụng |
-| Table rewrite/copy | Tạo lại dữ liệu hoặc cấu trúc bảng | Tốn CPU, disk, I/O, WAL/binlog và thời gian |
-| Index build | Đọc bảng và tạo cấu trúc index | Tăng I/O, CPU, disk tạm và replication traffic |
-| Constraint validation | Kiểm tra dữ liệu hiện có | Scan bảng, lock theo engine và thời gian chạy dài |
-| Backfill | Cập nhật nhiều dòng theo batch | Tăng write load, WAL/binlog, dead tuple, replica lag |
-| Metadata lock | Thay đổi định nghĩa bảng/schema | Có thể bị transaction dài giữ chặn; DDL chờ có thể làm query mới xếp hàng |
-| Replica catch-up | Replica xử lý log phát sinh từ migration | Read replica trễ, failover readiness giảm |
+| Lock contention | DDL waits on transactions or DML waits on DDL | Stalled requests, connection pool exhaustion, p95/p99 spikes |
+| Table scan | Reading all or most of a table | Higher I/O, cache churn, contention with app queries |
+| Table rewrite/copy | Rebuilding table data or structure | Heavy CPU, disk, I/O, WAL/binlog, and time consumption |
+| Index build | Reading table and building index structures | Higher I/O, CPU, temp disk, and replication traffic |
+| Constraint validation | Checking existing data | Table scans, engine-dependent locks, long runtime |
+| Backfill | Updating many rows in batches | Increased write load, WAL/binlog, dead tuples, replica lag |
+| Metadata lock | Changing table/schema definition | Can be blocked by long transactions; queued DDL can stall new queries |
+| Replica catch-up | Replicas applying logs generated by migration | Stale read replicas, reduced failover readiness |
 
 ```mermaid
 flowchart TD
-    A[Review schema diff] --> B[Kiểm tra engine, version và dữ liệu]
-    B --> C[Rehearsal: lock, runtime, disk, log]
-    C --> D{Có đủ headroom và compatibility?}
-    D -- Không --> E[Đổi thiết kế hoặc lịch chạy]
-    D -- Có --> F[Chạy migration có timeout]
-    F --> G[Theo dõi lock, latency, I/O và replica]
-    G --> H{Vượt stop condition?}
-    H -- Có --> I[Pause/abort theo runbook]
-    H -- Không --> J[Validate schema và dữ liệu]
-    J --> K[Tiếp tục rollout / contract sau rollback window]
+    A[Review schema diff] --> B[Check engine, version, and data]
+    B --> C[Rehearsal: locks, runtime, disk, logs]
+    C --> D{Sufficient headroom and compatibility?}
+    D -- No --> E[Redesign or reschedule]
+    D -- Yes --> F[Run migration with timeouts]
+    F --> G[Monitor locks, latency, I/O, and replicas]
+    G --> H{Stop condition exceeded?}
+    H -- Yes --> I[Pause/abort per runbook]
+    H -- No --> J[Validate schema and data]
+    J --> K[Continue rollout / contract after rollback window]
 ```
 
-### 1.3. Tại sao một câu lệnh ngắn có thể gây outage?
+### 1.3. Why Can a Short Statement Cause an Outage?
 
-Một lệnh `ALTER TABLE` chỉ có vài chục ký tự nhưng có thể cần lock mạnh. Nếu transaction khác đang mở và giữ lock lâu, DDL phải chờ. Trong một số hệ quản trị, khi DDL mạnh đã chờ trong hàng đợi, các query mới cũng có thể bị xếp sau nó dù bản thân chúng chỉ cần lock nhẹ. Kết quả là nhiều request cùng bị chặn, connection pool tăng và dịch vụ có thể timeout.
+An `ALTER TABLE` statement may be just a few dozen characters long yet require a strong lock. If another transaction is open holding a conflicting lock, the DDL must wait. In some DBMSs, once a strong DDL is waiting in the queue, incoming queries also queue behind it even if they only need light locks. Consequently, requests pile up, connection pools saturate, and the service can time out.
 
-Ngược lại, một thao tác tạo index mất 20 phút nhưng cho phép DML tiếp tục có thể ít ảnh hưởng hơn một DDL mất 100 ms nhưng giữ lock độc quyền làm dừng toàn bộ truy cập bảng. Vì vậy, hãy đánh giá cả thời gian chạy lẫn mức độ và thời gian giữ khóa.
+Conversely, an index creation taking 20 minutes while allowing DML to proceed may be far less disruptive than a 100 ms DDL holding an exclusive lock that halts all table access. Always evaluate both runtime and lock severity/duration.
 
-## 2. Phân loại thay đổi schema trước khi chọn cách chạy
+## 2. Classifying Schema Changes Before Choosing an Execution Method
 
-### 2.1. Thay đổi metadata đơn giản
+### 2.1. Simple Metadata Changes
 
-Một số thao tác chỉ cần thay đổi metadata hoặc có thể hoàn thành rất nhanh trên phiên bản engine cụ thể. Ví dụ thêm một cột nullable không có default phức tạp có thể là thao tác metadata-only ở một số engine/phiên bản. Tuy nhiên, nó vẫn cần lock để cập nhật định nghĩa bảng và có thể chờ transaction đang sử dụng bảng.
+Some operations only alter metadata or finish quickly on specific engine versions. For instance, adding a nullable column without a complex default can be metadata-only on certain engines/versions. However, it still needs a lock to update the table definition and may wait on open transactions using the table.
 
-Không suy luận “thêm cột luôn nhanh”. Default có tính volatile, thay đổi kiểu dữ liệu, constraint, generated column hoặc đặc điểm storage có thể làm engine phải đánh giá hay viết lại dữ liệu.
+Never assume "adding a column is always fast." Volatile defaults, data type changes, constraints, generated columns, or storage characteristics may force the engine to evaluate or rewrite data.
 
-### 2.2. Thay đổi cần scan hoặc rewrite
+### 2.2. Changes Requiring Scans or Rewrites
 
-Các thao tác sau thường có khả năng tốn thời gian theo kích thước dữ liệu:
+These operations commonly scale with data size:
 
-- Đổi kiểu cột cần chuyển đổi từng giá trị.
-- Đặt `NOT NULL` hoặc thêm constraint cần xác minh dữ liệu hiện có.
-- Thay đổi encoding/collation hoặc cấu trúc lưu trữ.
-- Thêm cột có default cần materialize trên phiên bản/engine cũ.
-- Rebuild hoặc copy bảng.
-- Backfill hàng triệu dòng.
+- Changing column data types requiring per-value conversion.
+- Setting `NOT NULL` or adding constraints requiring validation of existing data.
+- Changing encoding/collation or storage layout.
+- Adding a column with a default requiring materialization on older engines/versions.
+- Rebuilding or copying tables.
+- Backfilling millions of rows.
 
-Một scan có thể chỉ đọc dữ liệu, nhưng vẫn tiêu thụ I/O và buffer cache. Rewrite/copy còn cần ghi dữ liệu mới, log transaction và disk tạm. Hãy đo riêng hai loại này.
+A scan may only read data, yet still consumes I/O and buffer cache. A rewrite/copy additionally writes new data, transaction logs, and temporary disk. Measure these two separately.
 
-### 2.3. Tạo, xóa hoặc thay đổi index
+### 2.3. Creating, Dropping, or Modifying Indexes
 
-Index build thường đọc bảng và tạo cấu trúc index. Tác động phụ thuộc thuật toán:
+Index builds read the table and construct index structures. Impact depends on the algorithm:
 
-- Tạo index thông thường có thể lấy lock làm hạn chế ghi hoặc đọc trong quá trình build.
-- Cách tạo concurrent/online cho phép một số DML tiếp tục nhưng thường cần nhiều lượt scan, thêm bước xác minh và có thể kéo dài hơn.
-- Rebuild index có thể cần dung lượng tạm gần với kích thước index mới.
-- Index mới làm tăng chi phí INSERT/UPDATE/DELETE và dung lượng lưu trữ sau khi hoàn tất.
+- Standard index creation may acquire locks restricting writes or reads during build.
+- Concurrent/online builds allow certain DML to proceed but typically require multiple scans, extra validation phases, and longer total duration.
+- Rebuilding an index may need temporary space close to the new index's size.
+- New indexes increase INSERT/UPDATE/DELETE overhead and storage footprint afterward.
 
-Index không phải lúc nào cũng cải thiện hiệu năng tổng thể. Index thừa làm write chậm hơn và tăng I/O; cần xem query plan và workload trước khi thêm.
+Indexes do not always improve overall performance. Unnecessary indexes slow writes and add I/O; inspect query plans and workloads before adding them.
 
-### 2.4. Bảng đánh giá sơ bộ
+### 2.4. Preliminary Assessment Table
 
-| Thay đổi | Công việc có thể phát sinh | Rủi ro chính | Việc cần xác minh |
+| Change | Potential work incurred | Primary risk | Items to verify |
 | --- | --- | --- | --- |
-| Thêm cột nullable | Metadata update hoặc rewrite tùy engine/version | Lock ngắn, transaction chờ | Engine version, default, table size |
-| Thêm cột với default | Metadata-only ở một số trường hợp; có thể rewrite ở trường hợp khác | Scan/rewrite, lock, log tăng | Default constant/volatile, phiên bản DB |
-| Đổi kiểu cột | Scan, cast, rewrite, rebuild index | Thời gian dài, lock và disk | Kiểu cũ/mới, dữ liệu không chuyển đổi được |
-| Thêm `NOT NULL` | Kiểm tra dữ liệu, constraint validation | Scan, lock và lỗi nếu còn NULL | Có thể thêm constraint rồi validate riêng không |
-| Thêm foreign key | Kiểm tra dữ liệu và khóa các bảng liên quan | Chặn DML, scan lớn | Kích thước cả hai bảng, orphan rows |
-| Tạo index | Scan và ghi index | I/O, CPU, disk, lock | Online/concurrent algorithm và write load |
-| Xóa cột/bảng | Thay đổi metadata; cleanup vật lý có thể khác | Consumer cũ lỗi, lock, dữ liệu mất | Không còn consumer, backup và rollback |
-| Backfill dữ liệu | Nhiều transaction UPDATE | WAL/binlog, bloat, replica lag | Batch size, throttle, idempotency |
+| Add nullable column | Metadata update or rewrite depending on engine/version | Brief lock, waiting transactions | Engine version, default, table size |
+| Add column with default | Metadata-only in some cases; rewrite in others | Scan/rewrite, locks, log growth | Constant vs volatile default, DB version |
+| Change column type | Scan, cast, rewrite, index rebuild | Long runtime, locks, and disk | Old/new types, unconvertible data |
+| Add `NOT NULL` | Data check, constraint validation | Scan, lock, and failure if NULLs exist | Whether constraint can be added and validated separately |
+| Add foreign key | Data check and locking related tables | Blocks DML, large scan | Size of both tables, orphan rows |
+| Create index | Scan and index writes | I/O, CPU, disk, locks | Online/concurrent algorithm and write load |
+| Drop column/table | Metadata change; physical cleanup may vary | Old consumers break, locks, data loss | No consumers left, backups, and rollback |
+| Backfill data | Many UPDATE transactions | WAL/binlog, bloat, replica lag | Batch size, throttling, idempotency |
 
-Đây là ma trận định hướng, không phải cam kết về lock mode. Cần xem tài liệu đúng phiên bản database và thử nghiệm trên schema/dữ liệu tương tự production.
+This matrix is a directional guide, not a guarantee of lock modes. Consult documentation for your exact database version and test on a production-like schema and dataset.
 
-## 3. Khóa bảng và metadata lock
+## 3. Table Locks and Metadata Locks
 
-### 3.1. Phân biệt row lock, table lock và metadata lock
+### 3.1. Distinguishing Row Locks, Table Locks, and Metadata Locks
 
-- **Row lock:** khóa một hoặc nhiều hàng, thường do UPDATE/DELETE hoặc SELECT FOR UPDATE tạo ra. Transaction khác có thể vẫn thao tác hàng khác.
-- **Table lock:** khóa ở mức bảng, có thể ngăn một số loại truy cập hoặc DDL tùy lock mode.
-- **Metadata lock (MDL):** bảo vệ định nghĩa bảng/schema trong lúc truy vấn hoặc thay đổi cấu trúc. MySQL dùng metadata lock; PostgreSQL quản lý catalog và relation lock với cơ chế lock riêng.
+- **Row lock:** locks one or more rows, typically acquired by UPDATE/DELETE or SELECT FOR UPDATE. Other transactions can still modify different rows.
+- **Table lock:** locks at the table level, potentially blocking certain accesses or DDLs depending on lock mode.
+- **Metadata lock (MDL):** protects table/schema definitions while queries or structural changes execute. MySQL uses metadata locks; PostgreSQL manages catalog and relation locks with its own lock modes.
 
-Một câu lệnh DDL có thể cần lock bảng dù không sửa từng row. Một transaction SELECT kéo dài cũng có thể giữ lock/metadata reference khiến DDL không thể hoàn tất. Hãy kiểm tra transaction age và lock graph thay vì chỉ nhìn CPU.
+A DDL statement may need a table lock even without modifying any rows. A long-running SELECT transaction can also hold locks/metadata references preventing DDL from completing. Inspect transaction ages and lock graphs rather than looking at CPU alone.
 
-### 3.2. PostgreSQL: lock mode và DDL
+### 3.2. PostgreSQL: Lock Modes and DDL
 
-PostgreSQL có nhiều table-level lock mode. Một số ví dụ thường gặp:
+PostgreSQL has multiple table-level lock modes. Common examples:
 
-| Thao tác | Lock tham khảo | Ghi chú |
+| Operation | Reference lock | Notes |
 | --- | --- | --- |
-| SELECT thông thường | `ACCESS SHARE` | Thường tương thích với nhiều lock khác; bị chặn bởi `ACCESS EXCLUSIVE` |
-| INSERT/UPDATE/DELETE | `ROW EXCLUSIVE` | Cũng dùng row-level locks khi sửa dữ liệu |
-| CREATE INDEX thông thường | `SHARE` | Có thể chặn DML trong lúc build |
-| CREATE INDEX CONCURRENTLY | Lock nhẹ hơn trên bảng trong phần lớn quá trình | Cho phép DML nhưng có thêm scan/wait và giới hạn transaction |
-| Nhiều dạng ALTER TABLE | Thường `ACCESS EXCLUSIVE` trừ subcommand có quy định khác | Có thể chặn cả SELECT trong thời gian giữ lock |
+| Standard SELECT | `ACCESS SHARE` | Compatible with many locks; blocked by `ACCESS EXCLUSIVE` |
+| INSERT/UPDATE/DELETE | `ROW EXCLUSIVE` | Also acquires row-level locks when modifying data |
+| Standard CREATE INDEX | `SHARE` | Can block DML during build |
+| CREATE INDEX CONCURRENTLY | Lighter table locks during most of the process | Allows DML but requires extra scans/waits and has transaction limits |
+| Many forms of ALTER TABLE | Often `ACCESS EXCLUSIVE` unless a subcommand specifies otherwise | Can block even SELECT while held |
 
-Lock mode chính xác phụ thuộc subcommand và phiên bản. Không nên áp dụng một nhãn lock cho mọi `ALTER TABLE`; hãy kiểm tra PostgreSQL documentation và xác nhận trong staging. Điểm quan trọng là `ACCESS EXCLUSIVE` xung đột với mọi table-level lock khác, kể cả `ACCESS SHARE` của SELECT.
+Exact lock modes depend on the subcommand and version. Never apply one lock label to all `ALTER TABLE` statements; check PostgreSQL documentation and confirm in staging. Crucially, `ACCESS EXCLUSIVE` conflicts with all other table-level locks, including SELECT's `ACCESS SHARE`.
 
-### 3.3. Transaction dài có thể chặn DDL
+### 3.3. Long Transactions Can Block DDL
 
-Một transaction mở lâu có thể:
+A long-open transaction can:
 
-- Giữ lock trên bảng dù ứng dụng không còn gửi câu lệnh mới.
-- Giữ snapshot cũ khiến vacuum không thu hồi được phiên bản row cũ.
-- Làm DDL chờ lấy lock.
-- Khi DDL đang chờ lock mạnh, query mới có thể xếp hàng sau yêu cầu đó.
+- Hold table locks even when the application stops sending new statements.
+- Hold an old snapshot preventing vacuum from reclaiming old row versions.
+- Force DDL to wait for locks.
+- Once DDL waits for a strong lock, queue incoming queries behind that request.
 
-Trước migration, tìm transaction idle-in-transaction, transaction có thời gian mở lâu và query bị chặn. Không kill transaction tùy tiện; xác định owner, tác động và cách rollback transaction trước.
+Before migrating, check for `idle in transaction` sessions, long-open transactions, and blocked queries. Do not kill transactions arbitrarily; identify the owner, impact, and how the transaction rolls back first.
 
-### 3.4. PostgreSQL: kiểm tra lock và blocker
+### 3.4. PostgreSQL: Inspecting Locks and Blockers
 
-Các truy vấn chỉ đọc tham khảo:
+Reference read-only queries:
 
 ```sql
--- Transaction/query đang chạy lâu hoặc chờ lock
+-- Long-running or lock-waiting transactions/queries
 SELECT
     pid,
     usename,
@@ -170,7 +170,7 @@ ORDER BY xact_start NULLS LAST;
 ```
 
 ```sql
--- Lock trên bảng cần migration
+-- Locks on the table being migrated
 SELECT
     l.pid,
     l.mode,
@@ -184,15 +184,15 @@ WHERE l.relation = 'public.orders'::regclass
 ORDER BY l.granted, a.xact_start NULLS LAST;
 ```
 
-Tên bảng trong ví dụ cần thay theo schema/table thực tế. `pg_blocking_pids` hữu ích để tìm blocker; cần xem toàn bộ chuỗi blocker nếu nhiều transaction chặn lẫn nhau.
+Replace the example table name with your actual schema/table. `pg_blocking_pids` helps locate blockers; inspect the full blocker chain when multiple transactions block one another.
 
-### 3.5. MySQL: metadata lock
+### 3.5. MySQL: Metadata Locks
 
-MySQL sử dụng metadata lock để bảo vệ metadata của bảng. Một transaction đã truy cập bảng có thể giữ metadata lock tới khi transaction kết thúc. DDL cần metadata lock độc quyền để thay đổi định nghĩa, vì vậy transaction dài có thể khiến `ALTER TABLE` chờ.
+MySQL uses metadata locks to protect table definitions. Any transaction accessing a table can hold a metadata lock until the transaction finishes. DDL requires an exclusive metadata lock to alter definitions, so long transactions can stall `ALTER TABLE`.
 
-Một DDL đang chờ metadata lock cũng có thể khiến các query mới bị xếp sau nó tùy thứ tự hàng đợi và loại lock. Khi đó, dù DDL chưa chạy phần copy/rebuild, ứng dụng vẫn có thể thấy request treo và connection tăng.
+A DDL waiting for a metadata lock can also cause new queries to queue behind it depending on queue ordering and lock types. Even before the DDL starts copying/rebuilding, the application may see hanging requests and rising connection counts.
 
-Kiểm tra metadata lock qua Performance Schema nếu được bật:
+Inspect metadata locks via Performance Schema if enabled:
 
 ```sql
 SELECT
@@ -207,51 +207,51 @@ WHERE OBJECT_SCHEMA = 'production'
   AND OBJECT_NAME = 'orders';
 ```
 
-Có thể đối chiếu transaction đang mở trong `information_schema.innodb_trx` và thread/query tương ứng trong Performance Schema. Quyền đọc Performance Schema và tên cột có thể khác theo phiên bản/cấu hình.
+You can correlate open transactions in `information_schema.innodb_trx` and matching threads/queries in Performance Schema. Permissions and column names may vary by version/configuration.
 
-### 3.6. Không dùng kill query như biện pháp đầu tiên
+### 3.6. Do Not Use Kill Query as a First Resort
 
-Kết thúc session có thể giải phóng lock nhưng cũng có thể rollback một transaction lớn, tạo thêm I/O và kéo dài phục hồi. Trước khi terminate:
+Terminating a session frees locks, yet can also roll back a large transaction, generating extra I/O and prolonging recovery. Before terminating:
 
-1. Xác định session đang giữ lock hay đang chờ.
-2. Xác định owner/service và transaction có side effect gì.
-3. Kiểm tra rollback time và ảnh hưởng connection pool.
-4. Ưu tiên yêu cầu ứng dụng kết thúc transaction đúng cách nếu có thể.
-5. Chỉ terminate theo runbook và quyền được duyệt.
+1. Identify whether the session holds locks or is waiting.
+2. Identify the owner/service and what side effects the transaction has.
+3. Check rollback time and connection pool impact.
+4. Prefer asking the application to end the transaction cleanly if possible.
+5. Terminate only per runbook and approved authorization.
 
-## 4. PostgreSQL: chọn cách chạy DDL phù hợp
+## 4. PostgreSQL: Choosing the Right DDL Approach
 
-### 4.1. Thêm cột với default
+### 4.1. Adding Columns with Defaults
 
-Trên PostgreSQL 11 trở lên, thêm cột với một default hằng số thường có thể tránh rewrite toàn bộ bảng bằng cách lưu default trong metadata cho các row cũ. Tuy nhiên, thao tác vẫn cần lock trên bảng và có thể chờ transaction đang mở. Default volatile hoặc các trường hợp khác có thể có hành vi khác.
+In PostgreSQL 11+, adding a column with a constant default can typically avoid a full-table rewrite by storing the default in metadata for existing rows. However, the operation still needs a table lock and can wait on open transactions. Volatile defaults or other cases may behave differently.
 
-Ví dụ:
+Example:
 
 ```sql
 ALTER TABLE orders
 ADD COLUMN source VARCHAR(30) DEFAULT 'web';
 ```
 
-Trước khi chạy, xác minh phiên bản PostgreSQL, kiểu default và kích thước/hoạt động của bảng. Nếu cần tương thích với code cũ, kiểm tra ứng dụng có chịu được cột mới và giá trị mặc định hay không.
+Before running, verify your PostgreSQL version, default type, and table size/activity. For backward compatibility with old code, check whether the application tolerates the new column and default value.
 
-### 4.2. Tạo index concurrent
+### 4.2. Creating Concurrent Indexes
 
-Với bảng đang nhận traffic ghi, `CREATE INDEX CONCURRENTLY` thường phù hợp hơn tạo index thông thường vì cho phép INSERT/UPDATE/DELETE tiếp tục trong phần lớn quá trình build:
+On tables receiving live write traffic, `CREATE INDEX CONCURRENTLY` is usually preferable to standard index creation because it allows INSERT/UPDATE/DELETE during most of the build:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_orders_created_at
 ON orders (created_at);
 ```
 
-Lưu ý:
+Notes:
 
-- PostgreSQL thực hiện nhiều giai đoạn/scan và có thể phải chờ transaction cũ.
-- Index concurrent thường tốn thời gian và tài nguyên hơn build thông thường.
-- Không chạy trong transaction block.
-- Nếu thất bại, có thể để lại index trạng thái `INVALID`; cần kiểm tra và xử lý trước khi chạy lại.
-- Concurrent không có nghĩa không dùng lock hoặc không ảnh hưởng I/O.
+- PostgreSQL executes multiple phases/scans and may wait on older transactions.
+- Concurrent indexing typically consumes more time and resources than standard builds.
+- Cannot run inside a transaction block.
+- If it fails, it may leave an `INVALID` index; inspect and clean up before retrying.
+- Concurrent does not mean lock-free or zero I/O impact.
 
-Kiểm tra trạng thái index sau khi chạy:
+Inspect index status after running:
 
 ```sql
 SELECT
@@ -262,11 +262,11 @@ FROM pg_index
 WHERE indexrelid = 'idx_orders_created_at'::regclass;
 ```
 
-Nếu index invalid, xác định nguyên nhân trước khi drop/recreate. `DROP INDEX CONCURRENTLY` cũng có giới hạn transaction tương tự; xem đúng phiên bản trước khi dùng.
+If the index is invalid, identify the root cause before dropping/recreating. `DROP INDEX CONCURRENTLY` carries similar transaction restrictions; check your exact version before using.
 
-### 4.3. Thêm constraint rồi validate riêng
+### 4.3. Adding Constraints and Validating Separately
 
-Với một số constraint như CHECK hoặc FOREIGN KEY, PostgreSQL cho phép thêm ở trạng thái `NOT VALID`, sau đó xác minh dữ liệu hiện có bằng `VALIDATE CONSTRAINT`:
+For constraints like CHECK or FOREIGN KEY, PostgreSQL allows adding them as `NOT VALID`, then checking existing data via `VALIDATE CONSTRAINT`:
 
 ```sql
 ALTER TABLE orders
@@ -274,37 +274,37 @@ ADD CONSTRAINT orders_total_nonnegative
 CHECK (total_amount >= 0) NOT VALID;
 ```
 
-Sau khi xử lý dữ liệu cũ và theo dõi ghi mới:
+After cleaning up old data and monitoring new writes:
 
 ```sql
 ALTER TABLE orders
 VALIDATE CONSTRAINT orders_total_nonnegative;
 ```
 
-`NOT VALID` tránh scan toàn bộ dữ liệu cũ ngay ở bước thêm constraint, nhưng constraint vẫn được áp dụng cho các row mới hoặc row bị thay đổi theo quy tắc PostgreSQL. `VALIDATE` vẫn phải scan dữ liệu và tiêu thụ tài nguyên; lock mode và tương tác với DML khác với thao tác thêm constraint thông thường. Hãy kiểm tra tài liệu phiên bản đang chạy.
+`NOT VALID` avoids scanning all historical data during constraint creation, while the constraint still applies to new or modified rows per PostgreSQL rules. `VALIDATE` still scans data and consumes resources; its lock mode and DML interaction differ from standard constraint creation. Consult documentation for your running version.
 
-### 4.4. Đổi kiểu dữ liệu
+### 4.4. Changing Data Types
 
-Ví dụ:
+Example:
 
 ```sql
 ALTER TABLE orders
 ALTER COLUMN external_code TYPE VARCHAR(200);
 ```
 
-Đổi kiểu có thể cần rewrite bảng hoặc index tùy cặp kiểu, USING expression và phiên bản. Cần xem xét:
+Type changes may require rewriting the table or indexes depending on the type pair, USING expression, and version. Check:
 
-- Có giá trị nào không cast được không?
-- Có index, constraint, view, function hoặc foreign key phụ thuộc không?
-- Có cần lock mạnh trong suốt thao tác không?
-- Dung lượng tạm và WAL có đủ không?
-- Replica có theo kịp lượng WAL phát sinh không?
+- Are there values that fail casting?
+- Are there dependent indexes, constraints, views, functions, or foreign keys?
+- Are strong locks required throughout the operation?
+- Are temporary space and WAL sufficient?
+- Can replicas keep up with generated WAL?
 
-Với thay đổi rủi ro cao, cân nhắc thêm cột mới, dual-write/backfill, chuyển consumer rồi contract thay vì đổi trực tiếp một cột lớn đang được sử dụng.
+For high-risk changes, consider adding a new column, dual-writing/backfilling, migrating consumers, and contracting instead of altering a large live column in place.
 
-### 4.5. Đặt timeout có chủ đích
+### 4.5. Setting Explicit Timeouts
 
-PostgreSQL hỗ trợ `lock_timeout` để giới hạn thời gian chờ lock và `statement_timeout` để giới hạn thời gian chạy statement:
+PostgreSQL supports `lock_timeout` to cap lock wait duration and `statement_timeout` to cap statement runtime:
 
 ```sql
 SET lock_timeout = '3s';
@@ -314,27 +314,27 @@ ALTER TABLE orders
 ADD COLUMN source VARCHAR(30);
 ```
 
-Đặt timeout trong đúng session/migration connection và chọn theo loại thao tác. `lock_timeout` không giới hạn thời gian thực thi sau khi lấy được lock; `statement_timeout` giới hạn tổng thời gian statement. Timeout giúp DDL thất bại có kiểm soát thay vì chờ vô hạn, nhưng không thay thế việc chọn cửa sổ và thiết kế migration an toàn.
+Set timeouts on the exact migration session/connection and tune them per operation type. `lock_timeout` does not limit execution time once the lock is acquired; `statement_timeout` bounds total statement runtime. Timeouts ensure DDL fails cleanly instead of hanging indefinitely, though they do not replace picking safe windows and migration designs.
 
-## 5. MySQL: online DDL và metadata lock
+## 5. MySQL: Online DDL and Metadata Locks
 
-### 5.1. ALGORITHM và LOCK
+### 5.1. ALGORITHM and LOCK
 
-MySQL InnoDB có các thuật toán DDL phổ biến:
+MySQL InnoDB provides common DDL algorithms:
 
-| Algorithm | Ý nghĩa khái quát | Tác động |
+| Algorithm | General meaning | Impact |
 | --- | --- | --- |
-| `INSTANT` | Thay đổi metadata cho các thao tác được hỗ trợ | Thường nhanh, không rebuild dữ liệu; vẫn cần metadata lock ngắn |
-| `INPLACE` | Thực hiện thay đổi trong engine mà không nhất thiết copy toàn bảng theo cách COPY | Có thể vẫn rebuild/scan, tốn I/O và tài nguyên |
-| `COPY` | Tạo cấu trúc bảng mới và copy dữ liệu | Thường tốn thời gian, disk và có giới hạn DML lớn hơn |
+| `INSTANT` | Metadata-only change for supported operations | Usually fast, no data rebuild; still acquires brief metadata lock |
+| `INPLACE` | Performs change in-engine without necessarily copying the whole table like COPY | May still rebuild/scan, consuming I/O and resources |
+| `COPY` | Creates a new table structure and copies data | Usually consumes time, disk, and imposes heavier DML restrictions |
 
-Tùy operation, MySQL có thể hỗ trợ `LOCK=NONE`, `LOCK=SHARED` hoặc `LOCK=EXCLUSIVE`. `LOCK=NONE` cho phép concurrent DML trong phần được hỗ trợ, nhưng không có nghĩa không có metadata lock ở đầu/cuối hoặc không có tác động tài nguyên.
+Depending on the operation, MySQL may support `LOCK=NONE`, `LOCK=SHARED`, or `LOCK=EXCLUSIVE`. `LOCK=NONE` permits concurrent DML during supported phases, yet does not mean zero start/end metadata locks or zero resource impact.
 
-Khả năng `INSTANT`/`INPLACE`/`LOCK=NONE` phụ thuộc phiên bản MySQL, InnoDB, loại bảng, row format và thao tác cụ thể. Đừng lấy ví dụ từ một phiên bản khác áp dụng trực tiếp cho production.
+Availability of `INSTANT`/`INPLACE`/`LOCK=NONE` depends on MySQL version, InnoDB, table type, row format, and the exact operation. Never blindly apply examples from a different version to production.
 
-### 5.2. Yêu cầu thuật toán rõ ràng
+### 5.2. Requiring Explicit Algorithms
 
-Nếu cần tránh fallback âm thầm sang thuật toán tốn kém, có thể yêu cầu thuật toán và mức lock mà môi trường phải hỗ trợ:
+To prevent silent fallback to an expensive algorithm, require the algorithm and lock level the environment must support:
 
 ```sql
 ALTER TABLE orders
@@ -342,7 +342,7 @@ ADD COLUMN source VARCHAR(30) NULL,
 ALGORITHM=INSTANT;
 ```
 
-Hoặc với thao tác được xác nhận hỗ trợ online:
+Or for an operation confirmed to support online execution:
 
 ```sql
 ALTER TABLE orders
@@ -351,94 +351,94 @@ ALGORITHM=INPLACE,
 LOCK=NONE;
 ```
 
-Nếu server không hỗ trợ combination đó, câu lệnh có thể thất bại thay vì tự chuyển sang cách khác. Đây thường là hành vi mong muốn trong change có ràng buộc an toàn, nhưng cần xác nhận cú pháp và khả năng trên đúng phiên bản trước khi phát hành.
+If the server cannot satisfy that combination, the statement fails instead of silently switching methods. This is usually desirable for safety-constrained changes, though syntax and support must be confirmed on the exact version prior to release.
 
-### 5.3. Metadata lock và transaction dài
+### 5.3. Metadata Locks and Long Transactions
 
-Một transaction mở lâu có thể giữ metadata lock trên bảng. Khi DDL cần exclusive metadata lock, nó sẽ chờ. Kiểm tra transaction age, `performance_schema.metadata_locks`, process list và trạng thái InnoDB trước migration.
+A long-open transaction can hold a metadata lock on a table. When DDL needs an exclusive metadata lock, it waits. Check transaction ages, `performance_schema.metadata_locks`, the process list, and InnoDB status before migrating.
 
-`lock_wait_timeout` của MySQL kiểm soát thời gian chờ metadata lock; đây không phải giới hạn thời gian thực thi toàn bộ DDL. Cần đặt trong session migration và có kế hoạch khi timeout. Không tăng timeout thật cao để “chắc chắn chạy được” vì có thể làm hàng đợi query bị kéo dài.
+MySQL's `lock_wait_timeout` governs metadata lock wait time; it is not a timeout for the entire DDL execution. Set it on the migration session and prepare a timeout response plan. Do not raise the timeout excessively just to "force it through," as that can lengthen query queues.
 
-### 5.4. Dung lượng và log
+### 5.4. Space and Logs
 
-Online DDL vẫn có thể cần temporary space, online alter log, redo/undo, binlog và tài nguyên I/O. Theo dõi dung lượng disk, filesystem, InnoDB tablespace, tốc độ sinh log và replica apply rate. Một DDL hoàn tất ở primary nhưng replica chưa apply xong có thể làm read traffic trễ hoặc failover không sẵn sàng.
+Online DDL can still consume temporary space, online alter logs, redo/undo logs, binlogs, and I/O. Monitor disk space, filesystems, InnoDB tablespaces, log generation rates, and replica apply rates. A DDL finishing on the primary while replicas lag behind can delay read traffic or leave failover unready.
 
-## 6. Ước lượng thời gian và tài nguyên trước migration
+## 6. Estimating Runtime and Resources Before Migration
 
-### 6.1. Những yếu tố quyết định thời gian
+### 6.1. Factors Determining Duration
 
-- Kích thước bảng và số row.
-- Phân bố row, độ rộng row và số page.
-- Index hiện có và index cần rebuild.
-- Tốc độ storage, IOPS, throughput và cache hit.
-- Concurrent workload: query, write, vacuum/purge, backup và replication.
-- Lock wait do transaction dài.
-- Engine version và thuật toán DDL.
-- Trigger, constraint, foreign key và partitioning.
-- Disk tạm, WAL/binlog và replica apply capacity.
+- Table size and row count.
+- Row distribution, row width, and page count.
+- Existing indexes and indexes needing rebuilds.
+- Storage speed, IOPS, throughput, and cache hit ratio.
+- Concurrent workload: queries, writes, vacuum/purge, backups, and replication.
+- Lock wait from long transactions.
+- Engine version and DDL algorithm.
+- Triggers, constraints, foreign keys, and partitioning.
+- Temp disk, WAL/binlog, and replica apply capacity.
 
-Không ước lượng chỉ dựa trên số row. Một bảng ít row nhưng row lớn hoặc nhiều index có thể tốn thời gian hơn dự kiến.
+Do not estimate based on row count alone. A table with fewer rows but wide rows or many indexes can take longer than expected.
 
-### 6.2. Rehearsal trên dữ liệu gần production
+### 6.2. Rehearsing on Near-Production Data
 
-Trước khi chạy production:
+Before running in production:
 
-1. Dùng bản sao schema và dữ liệu có kích thước/phân bố tương tự.
-2. Giữ cấu hình engine, phiên bản, extension và index tương đồng.
-3. Chạy workload nền đại diện trong lúc migration.
-4. Ghi thời gian lock wait, execution, CPU, I/O, disk, WAL/binlog và replica lag.
-5. Kiểm tra request latency và lock queue trong suốt quá trình.
-6. Lặp lại nếu thay đổi thuật toán, batch size hoặc schema.
+1. Use a copy of the schema and data with similar size/distribution.
+2. Keep engine configuration, version, extensions, and indexes aligned.
+3. Run a representative background workload during the migration.
+4. Record lock wait, execution time, CPU, I/O, disk, WAL/binlog, and replica lag.
+5. Monitor request latency and lock queues throughout.
+6. Re-test if changing algorithms, batch sizes, or schema.
 
-Test trên bảng nhỏ không thể dự đoán tuyến tính thời gian trên bảng lớn. Cần thêm buffer cho peak traffic, sự khác biệt dữ liệu và thời gian phục hồi nếu thao tác phải dừng.
+Testing on small tables cannot linearly predict runtime on large tables. Add buffer for peak traffic, data skew, and recovery time if the operation must be halted.
 
-### 6.3. Ước lượng scan/rewrite
+### 6.3. Estimating Scans/Rewrites
 
-Một ước lượng đơn giản cho scan có thể dựa trên dung lượng dữ liệu và throughput đọc thực tế:
+A simple scan estimate based on data size and effective read throughput:
 
 \[
 T_{scan} \approx \frac{DataSize}{EffectiveReadThroughput}
 \]
 
-Rewrite/copy cần đọc và ghi, có thể tạo log và index mới:
+Rewrites/copies involve reads and writes, plus logs and new indexes:
 
 \[
 T_{rewrite} \approx \frac{ReadBytes + WriteBytes + IndexWork}{EffectiveThroughput}
 \]
 
-Đây chỉ là mô hình sơ bộ. Effective throughput bị ảnh hưởng bởi workload đồng thời, cache, random I/O, lock và replication. Benchmark trên môi trường tương tự đáng tin hơn việc dùng thông số tối đa của storage.
+This is only a rough model. Effective throughput is impacted by concurrent workloads, caching, random I/O, locks, and replication. Benchmarking on a similar environment is more reliable than using maximum storage specs.
 
-### 6.4. Kiểm tra dung lượng trống
+### 6.4. Checking Free Space
 
-Trước migration, xác nhận đủ chỗ cho:
+Before migrating, confirm sufficient space for:
 
-- Index hoặc table copy mới.
-- Temporary files và sort/build workspace.
-- WAL/binlog/redo/undo trong thời gian migration.
-- Replica relay log hoặc archive log.
-- Backup và snapshot theo policy.
-- Khoảng trống vận hành để tránh filesystem đầy.
+- New indexes or table copies.
+- Temporary files and sort/build workspaces.
+- WAL/binlog/redo/undo logs during migration.
+- Replica relay logs or archive logs.
+- Policy-required backups and snapshots.
+- Operational headroom to prevent full filesystems.
 
-Disk đầy giữa migration có thể làm thao tác thất bại, tăng downtime hoặc khiến replication dừng. Không chỉ kiểm tra dung lượng data directory; cần kiểm tra mount point và volume chứa temporary/log files.
+Running out of disk mid-migration can fail the operation, extend downtime, or halt replication. Check not just the data directory, but also mount points and volumes holding temp/log files.
 
-## 7. Backfill an toàn theo batch
+## 7. Safe Batched Backfills
 
-### 7.1. Vì sao không cập nhật toàn bảng một lần?
+### 7.1. Why Not Update the Whole Table at Once?
 
-Một lệnh `UPDATE` hàng triệu row trong một transaction có thể:
+Updating millions of rows in one transaction can:
 
-- Giữ row lock lâu và chặn transaction khác.
-- Tạo lượng WAL/binlog/undo lớn.
-- Tăng replication lag.
-- Làm phình bảng/index hoặc tăng dead tuple.
-- Tạo rollback rất lâu nếu phải hủy.
-- Làm transaction log hoặc disk tạm cạn.
+- Hold row locks for a long time and block other transactions.
+- Generate huge WAL/binlog/undo volumes.
+- Increase replication lag.
+- Bloat tables/indexes or accumulate dead tuples.
+- Cause lengthy rollbacks if aborted.
+- Exhaust transaction logs or temp disk.
 
-Backfill theo batch nhỏ giúp giới hạn thời gian mỗi transaction, quan sát được tiến độ và có thể điều chỉnh tốc độ. Batch size không nên chọn theo một con số cố định; cần benchmark và theo dõi downstream.
+Batched backfills bound each transaction's duration, expose progress, and allow rate adjustments. Batch sizes should not be hardcoded; benchmark and monitor downstream systems.
 
-### 7.2. Ví dụ batch theo khóa tăng dần
+### 7.2. Example Batching by Ascending Key
 
-Giả sử cần điền `display_name` từ `customer_name`. Có thể cập nhật theo khoảng khóa:
+Suppose `display_name` must be populated from `customer_name`. Update by key range:
 
 ```sql
 UPDATE customers
@@ -448,46 +448,46 @@ WHERE id > :last_id
   AND display_name IS NULL;
 ```
 
-Sau mỗi batch:
+After each batch:
 
-1. Commit transaction.
-2. Ghi checkpoint `next_id`.
-3. Đo thời gian, số row, lock wait, replication lag và lỗi.
-4. Nghỉ hoặc giảm batch khi tải tăng.
-5. Tiếp tục từ checkpoint đã xác minh.
+1. Commit the transaction.
+2. Save checkpoint `next_id`.
+3. Measure duration, row count, lock wait, replication lag, and errors.
+4. Sleep or reduce batch size when load climbs.
+5. Resume from the verified checkpoint.
 
-Điều kiện `display_name IS NULL` giúp một số lần chạy lại không ghi đè dữ liệu đã được cập nhật bởi ứng dụng, nhưng cần xác định rõ semantics nếu null là giá trị hợp lệ. Với dữ liệu thay đổi đồng thời, thiết kế dual-write hoặc watermark để tránh bỏ sót row mới.
+The `display_name IS NULL` condition helps some retries avoid overwriting application-updated data, though semantics must be defined clearly if null is a valid value. For concurrently modified data, design dual-writes or watermarks to avoid missing new rows.
 
-### 7.3. Chọn batch size và throttle
+### 7.3. Choosing Batch Size and Throttling
 
-Có thể bắt đầu với batch nhỏ, ví dụ vài trăm hoặc vài nghìn row, rồi tăng nếu thời gian transaction và replication lag ổn định. Theo dõi:
+Start with small batches, such as a few hundred or thousand rows, and increase if transaction duration and replication lag remain stable. Monitor:
 
-- Thời gian mỗi batch và lock wait.
-- Rows affected và số row còn lại.
-- CPU, I/O, disk và log generation.
-- Database connection, deadlock và query latency.
-- Replica lag và queue backlog.
-- Tải ứng dụng trong cùng thời gian.
+- Batch duration and lock waits.
+- Rows affected and remaining rows.
+- CPU, I/O, disk, and log generation.
+- Database connections, deadlocks, and query latency.
+- Replica lag and queue backlog.
+- Concurrent application load.
 
-Nếu latency production hoặc replica lag vượt ngưỡng, giảm batch, tăng thời gian nghỉ hoặc pause job. Backfill nên có rate limit và khả năng tiếp tục, không chạy như một transaction khổng lồ.
+If production latency or replica lag exceeds thresholds, shrink batches, increase pauses, or pause the job. Backfills need rate limiting and resumability rather than running as one giant transaction.
 
-### 7.4. Idempotency và concurrency
+### 7.4. Idempotency and Concurrency
 
-Backfill phải được thiết kế để chạy lại an toàn sau lỗi. Cần xác định:
+Backfills must be designed to rerun safely after failures. Determine:
 
-- Checkpoint được lưu sau khi commit hay trước khi commit?
-- Nếu job chết giữa batch, có thể chạy lại batch mà không tạo sai dữ liệu không?
-- Ứng dụng có ghi cùng field trong lúc backfill không?
-- Có cần optimistic condition hoặc version column để tránh ghi đè cập nhật mới?
-- Nhiều worker có thể chạy chồng lấn không?
+- Are checkpoints saved after commit or before commit?
+- If the job dies mid-batch, can the batch rerun without corrupting data?
+- Does the application write the same field during backfill?
+- Are optimistic conditions or version columns needed to prevent overwriting newer updates?
+- Can multiple workers overlap?
 
-Không dùng checkpoint chỉ dựa trên `MAX(id)` nếu ID có thể được tạo ngoài thứ tự hoặc có transaction chèn row cũ hơn watermark. Cần chiến lược quét lại khoảng, timestamp/watermark hoặc đối soát cuối để bảo đảm đầy đủ.
+Do not checkpoint solely on `MAX(id)` if IDs can arrive out of order or transactions insert rows below the watermark. Use range rescans, timestamps/watermarks, or final reconciliation to ensure completeness.
 
-## 8. Constraint và index với ít gián đoạn
+## 8. Constraints and Indexes with Minimal Disruption
 
-### 8.1. Thêm constraint sau khi dữ liệu đã sạch
+### 8.1. Adding Constraints After Data Is Clean
 
-Trước khi thêm `NOT NULL`, CHECK hoặc foreign key, kiểm tra dữ liệu hiện tại:
+Before adding `NOT NULL`, CHECK, or foreign keys, inspect existing data:
 
 ```sql
 SELECT COUNT(*)
@@ -495,9 +495,9 @@ FROM orders
 WHERE total_amount IS NULL OR total_amount < 0;
 ```
 
-Xử lý dữ liệu không hợp lệ theo nghiệp vụ, sau đó thêm constraint bằng phương pháp phù hợp với engine. Không tự động gán giá trị mặc định cho record cũ nếu chưa xác nhận semantics.
+Remediate invalid data per business rules, then add constraints using an engine-appropriate method. Do not automatically assign default values to old records without confirming semantics.
 
-### 8.2. PostgreSQL: thêm CHECK rồi validate
+### 8.2. PostgreSQL: Add CHECK Then Validate
 
 ```sql
 ALTER TABLE orders
@@ -508,174 +508,174 @@ ALTER TABLE orders
 VALIDATE CONSTRAINT orders_total_nonnegative;
 ```
 
-Tách bước thêm constraint và validate giúp kiểm soát thời điểm scan dữ liệu cũ. Vẫn cần theo dõi lock, scan và workload; validation có thể tiêu thụ I/O đáng kể.
+Separating constraint creation and validation lets you control when historical data is scanned. Still monitor locks, scans, and workload; validation can consume substantial I/O.
 
-### 8.3. PostgreSQL: index concurrent
+### 8.3. PostgreSQL: Concurrent Indexing
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_orders_customer_created
 ON orders (customer_id, created_at);
 ```
 
-Chọn thứ tự cột theo query pattern và selectivity phù hợp. Concurrent build không chặn DML như index build thông thường nhưng cần nhiều scan và có thể chờ transaction lâu. Sau khi tạo, kiểm tra `indisvalid`, query plan và write overhead.
+Order columns according to query patterns and selectivity. Concurrent builds do not block DML like standard index builds, yet require multiple scans and may wait on long transactions. Afterward, verify `indisvalid`, query plans, and write overhead.
 
-### 8.4. MySQL: online index/DDL
+### 8.4. MySQL: Online Index/DDL
 
-Với InnoDB, kiểm tra khả năng `ALGORITHM=INPLACE` và `LOCK=NONE` cho thao tác cụ thể. Nếu yêu cầu không thỏa, để câu lệnh thất bại có kiểm soát thay vì fallback sang COPY trong giờ cao điểm. Theo dõi online alter log, temporary disk, metadata lock và replica lag.
+In InnoDB, verify `ALGORITHM=INPLACE` and `LOCK=NONE` availability for the specific operation. If unsatisfied, let the statement fail cleanly instead of falling back to `COPY` during peak hours. Monitor online alter logs, temp disk, metadata locks, and replica lag.
 
-### 8.5. Index có thể làm chậm ghi sau migration
+### 8.5. Indexes Can Slow Down Writes After Migration
 
-Sau khi index được tạo, mỗi INSERT/UPDATE/DELETE có thể cần cập nhật thêm index. Đánh giá:
+Once an index exists, every INSERT/UPDATE/DELETE may have to update it. Evaluate:
 
-- Tần suất ghi của bảng.
-- Kích thước index và cache footprint.
-- Index có trùng hoặc prefix với index khác không.
-- Query plan có thực sự sử dụng index không.
-- Có làm tăng write amplification hoặc vacuum/purge work không.
+- Table write frequency.
+- Index size and cache footprint.
+- Whether the index duplicates or prefixes another index.
+- Whether query plans actually use the index.
+- Whether write amplification or vacuum/purge work rises.
 
-Không giữ index chỉ vì migration tạo thành công; cần xác nhận lợi ích và chi phí sau triển khai.
+Do not keep an index simply because the migration succeeded; verify benefits and costs post-deployment.
 
-## 9. Tích hợp migration với deployment strategy
+## 9. Integrating Migrations with Deployment Strategies
 
 ### 9.1. Rolling Update
 
-Trong Rolling Update, Pod cũ và mới có thể cùng hoạt động. Migration phải giữ schema tương thích với cả hai phiên bản:
+In Rolling Updates, old and new Pods operate simultaneously. Migrations must keep the schema compatible with both versions:
 
-1. Expand schema theo hướng không phá code cũ.
-2. Deploy ứng dụng mới có thể đọc/ghi schema mới và cũ trong giai đoạn chuyển tiếp.
-3. Backfill theo batch và kiểm tra dữ liệu.
-4. Chuyển toàn bộ consumer sang cấu trúc mới.
-5. Hết rollback window rồi mới contract schema cũ.
+1. Expand the schema without breaking old code.
+2. Deploy new apps able to read/write both old and new schemas during transition.
+3. Backfill in batches and verify data.
+4. Move all consumers to the new structures.
+5. Contract the old schema only after the rollback window ends.
 
-Không chạy migration rename/drop cột ngay trước khi rollout nếu Pod cũ còn truy cập cột đó.
+Never run a column rename/drop migration right before rollout if old Pods still access that column.
 
 ### 9.2. Blue-Green
 
-Blue và Green có thể cùng dùng database. Nếu Green migration làm Blue không đọc được schema, rollback bằng cách đổi Service selector sẽ không đủ. Giữ schema tương thích với Blue trong toàn bộ rollback window; chỉ contract sau khi quyết định giữ Green lâu dài và có phương án phục hồi.
+Blue and Green may share a database. If Green's migration prevents Blue from reading the schema, rolling back by flipping a Service selector will fail. Keep the schema compatible with Blue throughout the rollback window; contract only after committing to Green long-term with a recovery plan.
 
 ### 9.3. Canary
 
-Canary chỉ nhận một phần traffic nhưng có thể ghi dữ liệu dùng chung. Nếu Canary tạo giá trị enum mới hoặc event schema mới mà consumer Stable không hiểu, sự cố có thể lan ra toàn hệ thống. Trước khi mở Canary, xác minh producer/consumer compatibility và dữ liệu shared.
+Canary takes only part of traffic, yet writes to shared data. If Canary introduces new enum values or event schemas that Stable consumers do not understand, failures can ripple system-wide. Before opening Canary, verify producer/consumer compatibility and shared data safety.
 
 ### 9.4. Recreate
 
-Recreate giảm thời gian hai phiên bản cùng chạy trong cùng Deployment nhưng không loại bỏ consumer cũ bên ngoài, worker khác, mobile client hoặc message trong queue. Migration phá vỡ vẫn có thể làm rollback code cũ thất bại. Cần kiểm tra dữ liệu và dependency trước khi thực hiện.
+Recreate shortens the window where two Deployment versions coexist, yet does not eliminate external old consumers, other workers, mobile clients, or queued messages. Breaking migrations can still cause old-code rollbacks to fail. Verify data and dependencies beforehand.
 
-## 10. Monitoring trong và sau migration
+## 10. Monitoring During and After Migration
 
-### 10.1. Chỉ số cần theo dõi
+### 10.1. Metrics to Track
 
-| Nhóm | Chỉ số | Dấu hiệu rủi ro |
+| Category | Metrics | Risk signs |
 | --- | --- | --- |
-| Lock | Lock wait, blocker age, blocked sessions | DDL chờ lâu, query queue tăng |
-| Query | p95/p99, timeout, deadlock, active connections | Request chậm hoặc pool cạn |
-| Compute | CPU, memory, I/O wait, cache hit | DB bị tranh chấp tài nguyên |
-| Storage | Disk free, temporary space, table/index growth | Có nguy cơ hết dung lượng |
-| Transaction log | WAL/binlog/redo generation và archive | Log tăng nhanh hoặc archive không theo kịp |
-| Replication | Replica lag, apply rate, replication slot/relay log | Read replica stale hoặc failover readiness giảm |
-| Application | Error rate, latency, pool wait, retry | Ảnh hưởng user-facing service |
-| Data | Row count, null count, checksum/sample validation | Backfill thiếu hoặc sai |
+| Lock | Lock wait, blocker age, blocked sessions | Long DDL waits, growing query queues |
+| Query | p95/p99, timeouts, deadlocks, active connections | Slow requests or exhausted pools |
+| Compute | CPU, memory, I/O wait, cache hit | DB resource contention |
+| Storage | Free disk, temp space, table/index growth | Risk of running out of space |
+| Transaction log | WAL/binlog/redo generation and archiving | Rapid log growth or lagging archive |
+| Replication | Replica lag, apply rate, replication slots/relay logs | Stale read replicas or degraded failover readiness |
+| Application | Error rate, latency, pool waits, retries | Impact on user-facing services |
+| Data | Row counts, null counts, checksums/sample validation | Incomplete or corrupted backfill |
 
-### 10.2. PostgreSQL replication và WAL
+### 10.2. PostgreSQL Replication and WAL
 
-Migration ghi nhiều dữ liệu hoặc tạo index có thể làm WAL tăng. Theo dõi replica lag, replication slot giữ WAL, archive throughput và dung lượng ổ đĩa. Nếu replica không theo kịp, read traffic có thể đọc dữ liệu cũ; failover có thể kéo dài hoặc không đáp ứng RPO.
+Write-heavy migrations or index builds increase WAL volume. Monitor replica lag, WAL retained by replication slots, archive throughput, and disk space. If replicas lag behind, read traffic may see stale data; failovers can take longer or violate RPO.
 
-### 10.3. MySQL replication và binlog
+### 10.3. MySQL Replication and Binlog
 
-DDL và backfill tạo binlog/redo/undo tùy cấu hình. Replica cần apply thay đổi và có thể bị trễ nếu migration tạo lượng log lớn hoặc query dài. Theo dõi replication lag, applier worker, relay log, disk và trạng thái replica trước khi tiếp tục batch.
+DDL and backfills generate binlog/redo/undo logs depending on config. Replicas must apply changes and can fall behind under heavy log volume or long queries. Monitor replication lag, applier workers, relay logs, disk, and replica status before advancing batches.
 
-### 10.4. Xác minh dữ liệu sau migration
+### 10.4. Post-Migration Data Verification
 
-Không chỉ dựa vào exit code. Kiểm tra:
+Do not rely solely on exit codes. Verify:
 
-- Row count trước/sau và số row được backfill.
-- Số giá trị null hoặc vi phạm constraint.
-- Sample record theo các trường hợp biên.
-- Tổng tiền, số lượng, checksum hoặc aggregate theo nghiệp vụ.
-- Replica đã apply tới vị trí log cần thiết.
-- Ứng dụng mới và cũ có thể đọc dữ liệu trong rollback window.
+- Before/after row counts and backfilled row counts.
+- Null counts or constraint violations.
+- Edge-case sample records.
+- Totals, quantities, checksums, or business aggregates.
+- Replicas have applied through the target log position.
+- Both new and old applications can read data during the rollback window.
 
-## 11. Dừng, rollback và phục hồi migration
+## 11. Pausing, Rolling Back, and Recovering Migrations
 
-### 11.1. Khi nào nên dừng migration?
+### 11.1. When Should a Migration Stop?
 
-Đặt stop condition trước khi chạy, ví dụ:
+Set stop conditions beforehand, such as:
 
-- Lock wait vượt giới hạn đã duyệt.
-- p95/p99 hoặc error rate production vượt ngưỡng.
-- Database connection pool gần cạn.
-- Disk free xuống dưới safety reserve.
-- Replica lag vượt RPO hoặc ngưỡng vận hành.
-- Deadlock, timeout hoặc query cancellation tăng bất thường.
-- Backfill làm tăng queue backlog hoặc ảnh hưởng luồng ghi cốt lõi.
+- Lock wait exceeds approved limits.
+- Production p95/p99 or error rate exceeds thresholds.
+- Database connection pool nears exhaustion.
+- Free disk drops below safety reserve.
+- Replica lag exceeds RPO or operational limits.
+- Deadlocks, timeouts, or query cancellations spike abnormally.
+- Backfill swells queue backlogs or disrupts core write flows.
 
-Khi vi phạm, dừng hoặc pause theo cách phù hợp với loại migration. Không tự động kill process nếu thao tác đang ở giai đoạn commit/cleanup; kiểm tra trạng thái database và tài liệu engine trước.
+When breached, stop or pause appropriately for the migration type. Do not automatically kill processes if an operation is committing/cleaning up; inspect database state and engine docs first.
 
-### 11.2. DDL rollback không phải lúc nào cũng đơn giản
+### 11.2. DDL Rollback Is Not Always Simple
 
-Một số DDL PostgreSQL có thể nằm trong transaction và rollback được; `CREATE INDEX CONCURRENTLY` là ngoại lệ không chạy trong transaction block. MySQL DDL thường có implicit commit và khả năng atomic DDL phụ thuộc phiên bản/operation; không giả định có thể `ROLLBACK` toàn bộ câu lệnh sau khi đã hoàn tất.
+Some PostgreSQL DDLs can run inside transactions and roll back; `CREATE INDEX CONCURRENTLY` is an exception that cannot run in a transaction block. MySQL DDLs typically trigger implicit commits, and atomic DDL support depends on version/operation; never assume `ROLLBACK` reverses everything once executed.
 
-Với thao tác destructive như drop column/table hoặc rewrite semantics, rollback có thể cần backup/restore, forward migration hoặc phục hồi dữ liệu riêng. Restore có thể làm mất thay đổi hợp lệ phát sinh sau backup, nên phải đánh giá RPO và quy trình point-in-time recovery.
+For destructive operations like dropping columns/tables or semantic rewrites, rollback may require backups/restores, forward migrations, or targeted data recovery. Restores can lose valid changes occurring after the backup, so evaluate RPO and point-in-time recovery procedures.
 
-### 11.3. Ưu tiên forward-fix khi dữ liệu đã chuyển
+### 11.3. Prefer Forward-Fix When Data Has Migrated
 
-Nếu ứng dụng mới đã ghi dữ liệu theo cấu trúc mới, quay lại schema cũ có thể làm mất dữ liệu hoặc khiến ứng dụng không đọc được. Trong nhiều trường hợp, forward-fix an toàn hơn:
+If the new application has already written data in the new structure, reverting to the old schema can lose data or render it unreadable. In many cases, forward-fix is safer:
 
-- Sửa code để hỗ trợ cả schema trung gian.
-- Khôi phục index/constraint bị thiếu.
-- Backfill dữ liệu còn thiếu hoặc chuyển đổi lại theo batch.
-- Tạo adapter/view để phiên bản cũ đọc được trong thời gian chuyển tiếp.
-- Tạm tắt luồng ghi mới bằng feature flag nếu nhánh cũ vẫn tương thích.
+- Patch code to support the intermediate schema.
+- Restore missing indexes/constraints.
+- Backfill missing data or re-transform in batches.
+- Create adapters/views so old versions can read during transition.
+- Temporarily toggle off new write paths via feature flags if old branches remain compatible.
 
-### 11.4. Runbook khi migration đang gây blocking
+### 11.4. Runbook When a Migration Causes Blocking
 
-1. Xác định migration session, trạng thái và câu lệnh đang chạy.
-2. Tìm blocker/blocked sessions và transaction age.
-3. Đánh giá tác động user-facing và replica.
-4. Nếu DDL chưa lấy lock và vượt lock timeout, cho phép thất bại có kiểm soát rồi xử lý blocker.
-5. Nếu DDL đang chạy, xác định engine có thể cancel an toàn ở giai đoạn hiện tại không.
-6. Dừng nguồn backfill/migration theo checkpoint nếu phù hợp.
-7. Xác minh dữ liệu, index/constraint và replica sau khi dừng.
-8. Chỉ chạy lại khi nguyên nhân đã được xử lý và có cửa sổ/giới hạn mới.
+1. Identify the migration session, status, and running statement.
+2. Find blocker/blocked sessions and transaction ages.
+3. Assess user-facing and replica impact.
+4. If DDL has not acquired locks and hits `lock_timeout`, let it fail cleanly and resolve blockers.
+5. If DDL is actively running, verify whether the engine can safely cancel at its current stage.
+6. Pause backfill/migration sources at checkpoints if applicable.
+7. Verify data, indexes/constraints, and replicas after stopping.
+8. Rerun only after root causes are resolved and a new window/limits are set.
 
-## 12. Ví dụ kế hoạch migration an toàn
+## 12. Example Safe Migration Plan
 
-### 12.1. Yêu cầu
+### 12.1. Requirement
 
-Ứng dụng `orders-api` cần thêm `delivery_note` và index trên `created_at` cho bảng `orders` có hàng chục triệu dòng. Dịch vụ vẫn phải nhận ghi trong giờ làm việc.
+`orders-api` needs to add `delivery_note` and an index on `created_at` to an `orders` table with tens of millions of rows. The service must accept writes continuously during business hours.
 
-### 12.2. Kế hoạch
+### 12.2. Plan
 
-| Giai đoạn | Thao tác | Gate |
+| Phase | Action | Gate |
 | --- | --- | --- |
-| 1. Baseline | Đo lock, latency, I/O, disk, WAL/replica lag | Dashboard và ngưỡng stop sẵn sàng |
-| 2. Expand | Thêm cột nullable, default tương thích | Lock ngắn, migration hoàn tất trong timeout |
-| 3. App compatibility | Deploy code đọc được cả giá trị null và mới | Rolling/Blue-Green không lỗi |
-| 4. Backfill | Điền dữ liệu theo batch, commit từng batch | Latency và replica lag trong ngưỡng |
-| 5. Index | Tạo index concurrent/online phù hợp engine | Index valid, query plan cải thiện |
-| 6. Validate | Đếm null, đối chiếu dữ liệu và query | Dữ liệu đúng, consumer mới ổn định |
-| 7. Contract (nếu cần) | Thêm constraint hoặc xóa field cũ ở release sau | Không còn consumer cũ, rollback window hết |
+| 1. Baseline | Measure locks, latency, I/O, disk, WAL/replica lag | Dashboards and stop thresholds ready |
+| 2. Expand | Add nullable column, compatible default | Brief lock, migration finishes within timeout |
+| 3. App compatibility | Deploy code handling both null and new values | Rolling/Blue-Green error-free |
+| 4. Backfill | Populate data in batches, commit each batch | Latency and replica lag within thresholds |
+| 5. Index | Create engine-appropriate concurrent/online index | Index valid, query plan improves |
+| 6. Validate | Count nulls, reconcile data and queries | Data accurate, new consumers stable |
+| 7. Contract (if needed) | Add constraints or drop old fields in a later release | No old consumers remain, rollback window closed |
 
-### 12.3. Ví dụ PostgreSQL
+### 12.3. PostgreSQL Example
 
 ```sql
--- Expand: thêm cột tương thích
+-- Expand: add compatible column
 SET lock_timeout = '3s';
 SET statement_timeout = '2min';
 
 ALTER TABLE orders
 ADD COLUMN delivery_note VARCHAR(500);
 
--- Tạo index không chặn DML trong phần lớn quá trình build
+-- Build index without blocking DML during most of the build
 CREATE INDEX CONCURRENTLY idx_orders_created_at
 ON orders (created_at);
 ```
 
-Backfill chạy bằng job riêng theo batch và có checkpoint. Không đặt toàn bộ hàng chục triệu row trong một transaction. Sau khi ứng dụng mới đã ghi/đọc ổn định, kiểm tra dữ liệu rồi mới quyết định constraint hoặc contract ở release sau.
+Backfills run via a separate checkpointed batch job. Never place tens of millions of rows in one transaction. After the new app reads/writes steadily, verify data before deciding on constraints or contracting in a later release.
 
-### 12.4. Ví dụ MySQL
+### 12.4. MySQL Example
 
-Trước hết xác nhận phiên bản và operation hỗ trợ `INSTANT`:
+First confirm the version and operation support `INSTANT`:
 
 ```sql
 ALTER TABLE orders
@@ -683,7 +683,7 @@ ADD COLUMN delivery_note VARCHAR(500) NULL,
 ALGORITHM=INSTANT;
 ```
 
-Nếu tạo index, thử nghiệm và xác minh khả năng online DDL cụ thể:
+For index creation, test and confirm specific online DDL capability:
 
 ```sql
 ALTER TABLE orders
@@ -692,79 +692,79 @@ ALGORITHM=INPLACE,
 LOCK=NONE;
 ```
 
-Không áp dụng các clause này nếu engine/version không hỗ trợ. Nếu lệnh thất bại do không đáp ứng thuật toán/lock yêu cầu, dừng để đánh giá; không bỏ clause rồi chạy lại trong production mà chưa biết server sẽ dùng COPY hay lock mode nào.
+Do not apply these clauses if the engine/version does not support them. If the command fails for not meeting algorithm/lock constraints, stop and assess; never drop the clauses and rerun in production without knowing whether the server will use `COPY` or what lock mode it will take.
 
-## 13. Checklist review migration
+## 13. Migration Review Checklist
 
-### Trước khi chạy
+### Before Execution
 
-- [ ] Xác định database engine, version, storage engine và loại bảng.
-- [ ] Phân loại thao tác: metadata, scan, rewrite/copy, index hoặc backfill.
-- [ ] Xác định lock mode, thời gian lock wait và lock hold theo tài liệu/diễn tập.
-- [ ] Kiểm tra transaction dài, idle-in-transaction và blocker.
-- [ ] Rehearsal trên dữ liệu có kích thước/phân bố gần production.
-- [ ] Ước lượng CPU, I/O, disk, WAL/binlog, temp space và replica lag.
-- [ ] Đặt lock timeout/statement timeout phù hợp.
-- [ ] Xác định cửa sổ, owner, người trực và điều kiện dừng.
-- [ ] Kiểm tra tương thích code cũ/mới và rollback constraint.
+- [ ] Identified database engine, version, storage engine, and table type.
+- [ ] Classified operation: metadata, scan, rewrite/copy, index, or backfill.
+- [ ] Verified lock mode, lock wait, and lock hold time via docs/rehearsal.
+- [ ] Checked for long transactions, `idle in transaction` sessions, and blockers.
+- [ ] Rehearsed on data with near-production size and distribution.
+- [ ] Estimated CPU, I/O, disk, WAL/binlog, temp space, and replica lag.
+- [ ] Set appropriate lock timeouts and statement timeouts.
+- [ ] Defined execution window, owner, on-call responder, and stop conditions.
+- [ ] Checked old/new code compatibility and rollback constraints.
 
-### Trong khi chạy
+### During Execution
 
-- [ ] Theo dõi lock queue, blocker và transaction age.
-- [ ] Theo dõi p95/p99, error rate, connection pool và deadlock.
-- [ ] Theo dõi CPU, I/O, disk, WAL/binlog và replication lag.
-- [ ] Backfill theo batch có checkpoint, idempotency và throttle.
-- [ ] Không tăng batch hoặc chạy DDL tiếp khi guardrail bị vượt.
-- [ ] Ghi lại thời gian, số row và trạng thái từng bước.
+- [ ] Monitor lock queues, blockers, and transaction ages.
+- [ ] Monitor p95/p99, error rates, connection pools, and deadlocks.
+- [ ] Monitor CPU, I/O, disk, WAL/binlog, and replication lag.
+- [ ] Run backfills in batches with checkpoints, idempotency, and throttling.
+- [ ] Do not raise batch sizes or proceed with DDL when guardrails are breached.
+- [ ] Record duration, row counts, and status of each step.
 
-### Sau khi chạy
+### After Execution
 
-- [ ] Xác minh schema, index valid và constraint đúng.
-- [ ] Đối chiếu row count, null, aggregate và sample data.
-- [ ] Xác minh replica theo kịp và read path đúng.
-- [ ] Theo dõi workload ứng dụng sau khi query plan thay đổi.
-- [ ] Lưu migration ID, output, thời gian và audit record.
-- [ ] Chỉ contract/xóa cấu trúc cũ sau khi hết rollback window và không còn consumer.
+- [ ] Verify schema, valid indexes, and accurate constraints.
+- [ ] Reconcile row counts, nulls, aggregates, and sample data.
+- [ ] Verify replicas caught up and read paths work properly.
+- [ ] Monitor app workloads after query plan changes.
+- [ ] Save migration ID, output, duration, and audit records.
+- [ ] Contract/drop old structures only after the rollback window closes and no consumers remain.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Phân biệt lock wait và execution time
+### Exercise 1 — Distinguishing Lock Wait and Execution Time
 
-Một lệnh `ALTER TABLE` mất tổng cộng 12 phút. Log cho thấy 10 phút chờ lock và 2 phút thực thi. Hãy giải thích vì sao tăng tốc storage không giải quyết phần lớn thời gian và cần kiểm tra gì trước khi chạy lại.
+An `ALTER TABLE` command takes 12 minutes total. Logs show 10 minutes waiting for locks and 2 minutes executing. Explain why faster storage will not eliminate most of the duration and what must be checked before rerunning.
 
-**Gợi ý:** bottleneck là lock wait. Tìm transaction giữ lock, owner, thời gian mở và query liên quan; xử lý blocker hoặc chọn cửa sổ phù hợp. Không chỉ tăng IOPS.
+**Hint:** the bottleneck is lock wait. Locate transactions holding locks, their owners, open durations, and related queries; clear blockers or pick a better window. Do not merely boost IOPS.
 
-### Bài tập 2 — Chọn cách tạo index
+### Exercise 2 — Choosing Index Creation Methods
 
-Bảng `orders` có hàng chục triệu row và vẫn nhận INSERT liên tục. So sánh `CREATE INDEX` thông thường với `CREATE INDEX CONCURRENTLY` trên PostgreSQL. Vì sao concurrent không có nghĩa miễn phí?
+Table `orders` has tens of millions of rows and receives continuous INSERTs. Compare standard `CREATE INDEX` with `CREATE INDEX CONCURRENTLY` on PostgreSQL. Why is concurrent not free?
 
-**Gợi ý:** index thông thường có thể chặn DML; concurrent cho phép DML trong phần lớn quá trình nhưng cần nhiều scan/wait, tốn I/O và không chạy trong transaction block; thất bại có thể để lại index invalid.
+**Hint:** standard indexing can block DML; concurrent allows DML for most of the run yet needs multiple scans/waits, consumes I/O, and cannot run in a transaction block; failures can leave invalid indexes.
 
-### Bài tập 3 — Đánh giá MySQL online DDL
+### Exercise 3 — Assessing MySQL Online DDL
 
-Một migration MySQL được đề xuất với `ALGORITHM=INPLACE, LOCK=NONE`. Hãy liệt kê các yếu tố phải xác minh trước khi áp dụng production.
+A MySQL migration is proposed with `ALGORITHM=INPLACE, LOCK=NONE`. List everything that must be verified before applying to production.
 
-**Gợi ý:** phiên bản MySQL/InnoDB, operation và table format có hỗ trợ không, có rebuild/scan không, metadata lock đầu/cuối, temporary space, online alter log, DML load và replica lag. Rehearsal trên bản sao gần production.
+**Hint:** MySQL/InnoDB version, whether the operation and table format support it, whether rebuild/scan occurs, start/end metadata locks, temporary space, online alter logs, DML load, and replica lag. Rehearse on a near-production copy.
 
-### Bài tập 4 — Thiết kế backfill
+### Exercise 4 — Designing a Backfill
 
-Một bảng có 30 triệu row cần chuyển giá trị từ `old_code` sang `new_code`. Hãy đề xuất cách chia batch, checkpoint, throttle và xác minh dữ liệu.
+A 30-million-row table needs values migrated from `old_code` to `new_code`. Propose batching, checkpointing, throttling, and data verification approaches.
 
-**Gợi ý:** chia theo primary key hoặc cursor ổn định, commit từng batch, lưu checkpoint sau commit, điều kiện update tránh ghi đè thay đổi mới, giới hạn concurrency, theo dõi WAL/replica/latency và đối soát cuối.
+**Hint:** split by primary key or stable cursor, commit each batch, save checkpoints after commit, guard updates against overwriting newer changes, cap concurrency, monitor WAL/replicas/latency, and run final reconciliation.
 
-### Bài tập 5 — Migration gây replica lag
+### Exercise 5 — Migration Causing Replica Lag
 
-Backfill vẫn chạy thành công ở primary nhưng replica lag tăng từ 2 giây lên 4 phút, vượt ngưỡng read freshness. Hãy quyết định tiếp tục, giảm tốc hay dừng và nêu các kiểm tra cần làm.
+Backfill succeeds on the primary, yet replica lag climbs from 2 seconds to 4 minutes, breaching the read freshness threshold. Decide whether to continue, slow down, or pause, and list checks to perform.
 
-**Gợi ý:** dừng tăng tải; giảm batch/throttle hoặc pause job theo policy. Kiểm tra log generation, replica apply rate, I/O, query và read path; xác minh RPO/failover readiness trước khi tiếp tục.
+**Hint:** stop increasing load; reduce batch/throttle or pause the job per policy. Inspect log generation, replica apply rate, I/O, queries, and read paths; verify RPO/failover readiness before resuming.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Đánh giá migration phải tách lock wait, lock hold và execution time; một DDL ngắn vẫn có thể gây blocking lớn.
-- Thay đổi metadata, scan/rewrite, index build và backfill có profile lock/tài nguyên khác nhau.
-- PostgreSQL `ACCESS EXCLUSIVE` có thể chặn cả SELECT; `CREATE INDEX CONCURRENTLY` giảm blocking DML nhưng cần scan/wait và không chạy trong transaction block.
-- MySQL `INSTANT`, `INPLACE`, `COPY` và `LOCK=NONE` phụ thuộc version/operation; online DDL vẫn có metadata lock và chi phí tài nguyên.
-- Transaction dài, metadata lock, disk tạm, WAL/binlog và replica lag là các điểm phải kiểm tra trước và trong migration.
-- Backfill nên chia batch, commit, checkpoint, idempotent và có throttle; không mặc định chạy một UPDATE toàn bảng.
-- Dùng lock timeout/statement timeout và stop condition để thất bại có kiểm soát.
-- Chỉ contract schema sau khi code cũ/consumer cũ không còn phụ thuộc và rollback window đã kết thúc.
+- Migration assessment must separate lock wait, lock hold, and execution time; even a short DDL can cause major blocking.
+- Metadata changes, scans/rewrites, index builds, and backfills have distinct lock and resource profiles.
+- PostgreSQL `ACCESS EXCLUSIVE` can block SELECTs; `CREATE INDEX CONCURRENTLY` reduces DML blocking yet requires scans/waits and cannot run in a transaction block.
+- MySQL `INSTANT`, `INPLACE`, `COPY`, and `LOCK=NONE` depend on version/operation; online DDL still incurs metadata locks and resource costs.
+- Long transactions, metadata locks, temporary disk, WAL/binlogs, and replica lag must be checked before and during migrations.
+- Backfills should be batched, committed, checkpointed, idempotent, and throttled; never default to a whole-table UPDATE.
+- Use lock timeouts/statement timeouts and stop conditions to fail safely.
+- Contract schemas only after old code/consumers no longer depend on them and the rollback window has ended.

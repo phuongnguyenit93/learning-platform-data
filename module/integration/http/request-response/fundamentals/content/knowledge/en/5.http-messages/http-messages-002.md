@@ -1,41 +1,41 @@
-# Yêu cầu và phản hồi HTTP khác nhau ở những thành phần nào?
+# How Do HTTP Requests and Responses Differ in Their Components?
 
-Trong một lần giao tiếp HTTP, **client gửi request (yêu cầu)** để đề nghị thực hiện một thao tác trên tài nguyên; **server gửi response (phản hồi)** để cho biết kết quả xử lý. Hai loại thông điệp đều có thể chứa **thông tin điều khiển**, **các trường HTTP (header fields)**, **nội dung (content/body)** và đôi khi **trailer fields**. Điểm khác nhau nằm ở **thông tin điều khiển bắt buộc**, các trường thường được dùng và ý nghĩa của nội dung.
+In an HTTP exchange, **the client sends a request** to propose performing an operation on a resource; **the server sends a response** to report the processing outcome. Both message types can contain **control data**, **HTTP fields (header fields)**, **content/body**, and sometimes **trailer fields**. The differences lie in their **required control data**, the fields commonly used, and the meaning of the content.
 
-Hiểu sự khác nhau này giúp đọc đúng hành trình request–response: xác định URL và method, phân tích status code, xem header để hiểu content negotiation, cache, redirect và khoanh vùng lỗi truyền tải. Đây là ngữ nghĩa chung của HTTP, dù HTTP/1.1, HTTP/2 và HTTP/3 biểu diễn các thành phần trên đường truyền theo những cách khác nhau.
+Understanding these differences helps you trace the request–response lifecycle accurately: identifying the URL and method, analyzing status codes, inspecting headers for content negotiation, caching, and redirects, and isolating transport errors. These are shared HTTP semantics, even though HTTP/1.1, HTTP/2, and HTTP/3 represent the components differently on the wire.
 
-## 1. So sánh nhanh request và response
+## 1. Quick Comparison of Request and Response
 
-| Góc nhìn | Request — client → server | Response — server → client |
+| Perspective | Request — client → server | Response — server → client |
 | --- | --- | --- |
-| Mục tiêu | Nêu **thao tác muốn thực hiện** và **tài nguyên đích** | Báo **kết quả của yêu cầu** |
-| Thông tin điều khiển | **Method** và **request target** (gắn với URI đích) | **Status code** |
-| Dòng đầu trong HTTP/1.1 | `GET /items/7 HTTP/1.1` | `HTTP/1.1 200 OK` |
-| Trường thường gặp | `Host`, `Accept`, `Authorization`, `If-None-Match`, `Content-Type` | `Content-Type`, `Location`, `ETag`, `Cache-Control`, `WWW-Authenticate` |
-| Nội dung nếu có | Dữ liệu client gửi để server xử lý, ví dụ JSON tạo đơn | Dữ liệu server trả cho client, ví dụ JSON kết quả |
-| Có bắt buộc phải có content? | **Không**; `GET` thường không gửi content, `POST` có thể gửi | **Không**; tùy method request và status response |
-| Vai trò của trailer | Trường bổ sung xuất hiện sau content, nếu được sử dụng | Tương tự request, nếu được sử dụng |
-| Ai tạo thông điệp? | Client (hoặc thành phần đóng vai client ở chặng tiếp theo) | Server đáp ứng request (có thể là proxy/cache ở chặng tương ứng) |
+| Purpose | States the **operation to perform** and the **target resource** | Reports the **outcome of the request** |
+| Control data | **Method** and **request target** (tied to the target URI) | **Status code** |
+| Start-line in HTTP/1.1 | `GET /items/7 HTTP/1.1` | `HTTP/1.1 200 OK` |
+| Common fields | `Host`, `Accept`, `Authorization`, `If-None-Match`, `Content-Type` | `Content-Type`, `Location`, `ETag`, `Cache-Control`, `WWW-Authenticate` |
+| Content, if present | Data sent by the client for the server to process, e.g., order-creation JSON | Data returned by the server to the client, e.g., result JSON |
+| Is content required? | **No**; `GET` typically sends no content, `POST` may send content | **No**; depends on the request method and response status |
+| Role of trailers | Additional fields appearing after content, if used | Same as requests, if used |
+| Who generates the message? | Client (or a component acting as a client on the next hop) | Responding server (or a proxy/cache at the corresponding hop) |
 
-> **Quy tắc nhận diện:** Request hỏi “**làm gì với tài nguyên nào?**”; response trả lời “**kết quả ra sao?**”. Dòng đầu của response thông thường **không chứa method hay URL**; client liên hệ response với request đã gửi qua ngữ cảnh kết nối/stream.
+> **Rule of thumb:** A request asks "**do what to which resource?**"; a response answers "**what happened?**" A typical response start-line **contains neither a method nor a URL**; the client correlates a response with its sent request via connection/stream context.
 
-### Sơ đồ một vòng giao tiếp
+### Diagram of a Communication Round Trip
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: Request: method + target + headers + content (nếu có)
-    Note over S: Phân tích method, đích, trường và dữ liệu
-    S-->>C: Response: status + headers + content (nếu có)
-    Note over C: Đọc status, metadata và kết quả
+    C->>S: Request: method + target + headers + content (if any)
+    Note over S: Parse method, target, fields, and data
+    S-->>C: Response: status + headers + content (if any)
+    Note over C: Read status, metadata, and result
 ```
 
-Một request thường nhận **một response cuối cùng (final response)**, nhưng có thể xuất hiện một hoặc nhiều **response tạm thời 1xx** trước đó, ví dụ `100 Continue`. Vì vậy, khi đọc bản ghi HTTP, không được kết luận cứ thấy hai response liên tiếp là máy chủ phản hồi trùng lặp.
+A request typically receives **one final response**, though one or more **interim `1xx` responses** may appear beforehand, such as `100 Continue`. Therefore, when reading HTTP captures, do not assume that seeing two consecutive responses means the server replied twice in error.
 
-## 2. Điểm khác nhau quan trọng nhất: phần điều khiển ở đầu thông điệp
+## 2. The Most Important Difference: Control Data at the Start of the Message
 
-### 2.1. HTTP/1.1 request: method + request target + protocol version
+### 2.1. HTTP/1.1 Request: Method + Request Target + Protocol Version
 
 ```http
 GET /products/7?view=full HTTP/1.1
@@ -44,16 +44,16 @@ Accept: application/json
 
 ```
 
-Dòng đầu là **request line**:
+The first line is the **request line**:
 
-- `GET` là **method**: yêu cầu lấy biểu diễn của tài nguyên.
-- `/products/7?view=full` là **request target** ở dạng *origin-form*: đường dẫn và query của đích.
-- `HTTP/1.1` là **phiên bản giao thức** trong dòng request.
-- `Host: shop.example.test` là **header field**, không thuộc request line; ở HTTP/1.1 nó góp phần xác định authority của URI đích. Scheme (`http`/`https`) và authority cùng target giúp xác định URI hiệu lực.
+- `GET` is the **method**: requests a representation of the resource.
+- `/products/7?view=full` is the **request target** in *origin-form*: the path and query of the target.
+- `HTTP/1.1` is the **protocol version** in the request line.
+- `Host: shop.example.test` is a **header field**, not part of the request line; in HTTP/1.1 it helps determine the authority of the target URI. The scheme (`http`/`https`) and authority together with the target determine the effective URI.
 
-Không phải mọi request target đều luôn có dạng đường dẫn: HTTP/1.1 còn các dạng khác cho những trường hợp như gửi qua proxy, `CONNECT` hoặc `OPTIONS *`. Dù dùng dạng nào, request vẫn mang ý định thao tác và đích theo ngữ nghĩa HTTP.
+Not every request target always takes path form: HTTP/1.1 has other forms for cases like sending through a proxy, `CONNECT`, or `OPTIONS *`. Regardless of form, the request carries the intended operation and target under HTTP semantics.
 
-### 2.2. HTTP/1.1 response: protocol version + status code + reason phrase
+### 2.2. HTTP/1.1 Response: Protocol Version + Status Code + Reason Phrase
 
 ```http
 HTTP/1.1 200 OK
@@ -63,96 +63,96 @@ Cache-Control: max-age=60
 {"id":7,"name":"Book"}
 ```
 
-Dòng đầu là **status line**:
+The first line is the **status line**:
 
-- `HTTP/1.1` cho biết phiên bản trong thông điệp phản hồi.
-- `200` là **status code**: máy chủ xử lý yêu cầu thành công theo ngữ nghĩa mã trạng thái.
-- `OK` là **reason phrase** phục vụ khả năng đọc của con người trong HTTP/1.1; **status code**, không phải văn bản reason phrase, quyết định ngữ nghĩa.
-- `Content-Type` và `Cache-Control` là **response header fields**.
-- JSON sau dòng trống là **response content**.
+- `HTTP/1.1` indicates the version in the response message.
+- `200` is the **status code**: the server processed the request successfully according to status code semantics.
+- `OK` is the **reason phrase** for human readability in HTTP/1.1; the **status code**, not the reason phrase text, determines the semantics.
+- `Content-Type` and `Cache-Control` are **response header fields**.
+- The JSON after the blank line is the **response content**.
 
-Response ở ví dụ này không nhắc lại `GET` hoặc `/products/7?view=full` trong status line. Khi muốn biết `200` tương ứng request nào, phải đối chiếu theo luồng giao tiếp, request ID/correlation ID của ứng dụng (nếu có) hoặc stream mà client dùng. Không suy ra URL đã gọi chỉ từ response status.
+The response in this example does not repeat `GET` or `/products/7?view=full` in its status line. To tell which request a `200` corresponds to, you must match it using the exchange flow, an application-level request ID/correlation ID (if present), or the stream the client used. Do not deduce the called URL solely from a response status.
 
-### 2.3. Cùng ngữ nghĩa ở HTTP/2 và HTTP/3
+### 2.3. Same Semantics in HTTP/2 and HTTP/3
 
-HTTP/2 và HTTP/3 **không truyền request line/status line dưới dạng văn bản**. Chúng sử dụng *pseudo-header fields* trong header block để biểu diễn thông tin điều khiển:
+HTTP/2 and HTTP/3 **do not transmit request lines or status lines in text form**. They use *pseudo-header fields* inside header blocks to represent control data:
 
 ```text
-Request (biểu diễn logic HTTP/2 hoặc HTTP/3)
+Request (HTTP/2 or HTTP/3 logical representation)
 :method: GET
 :scheme: https
 :authority: shop.example.test
 :path: /products/7?view=full
 accept: application/json
 
-Response tương ứng
+Corresponding response
 :status: 200
 content-type: application/json
 ```
 
-Pseudo-header `:method`, `:scheme`, `:authority` và `:path` thường có trong request thông thường; `:status` có trong response. Có ngoại lệ về bộ pseudo-header cho một số method, như `CONNECT`. Đây là cú pháp riêng của HTTP/2/3, **không phải** các dòng header tự tạo cho HTTP/1.1. Ngữ nghĩa method, target và status vẫn giống nhau; khác biệt là framing và cách mã hóa.
+The `:method`, `:scheme`, `:authority`, and `:path` pseudo-headers are present in normal requests; `:status` is present in responses. Exceptions to the pseudo-header set exist for certain methods, such as `CONNECT`. This syntax is specific to HTTP/2/3 and is **not** a set of custom header lines to invent for HTTP/1.1. The semantics of method, target, and status stay the same; the difference is framing and encoding.
 
-| Phiên bản | Request được biểu diễn bằng | Response được biểu diễn bằng | Cách ghép request với response |
+| Version | How a Request Is Represented | How a Response Is Represented | How Request and Response Are Paired |
 | --- | --- | --- | --- |
-| HTTP/1.1 | Request line, header section, message body nếu có | Status line, header section, message body nếu có | Thứ tự trên kết nối; phản hồi tạm thời và quy tắc framing cần được xét đúng |
-| HTTP/2 | Pseudo-headers trong HEADERS; DATA frames khi có content | `:status` trong HEADERS; DATA frames khi có content | Cùng một **stream** của HTTP/2 |
-| HTTP/3 | Pseudo-headers trong HEADERS; DATA frames khi có content | `:status` trong HEADERS; DATA frames khi có content | Cùng một **request stream** trên QUIC |
+| HTTP/1.1 | Request line, header section, message body if any | Status line, header section, message body if any | Order on the connection; interim responses and framing rules must be accounted for properly |
+| HTTP/2 | Pseudo-headers in HEADERS; DATA frames when content exists | `:status` in HEADERS; DATA frames when content exists | Same HTTP/2 **stream** |
+| HTTP/3 | Pseudo-headers in HEADERS; DATA frames when content exists | `:status` in HEADERS; DATA frames when content exists | Same **request stream** over QUIC |
 
-## 3. Header fields: không phải field nào cũng có vai trò giống nhau
+## 3. Header Fields: Not Every Field Has the Same Role
 
-Header fields đều có dạng khái niệm là **tên và giá trị**, nhưng một số dành cho việc client nêu điều kiện/mong muốn, một số để server giải thích kết quả. Một số khác xuất hiện ở **cả request lẫn response**. Vì vậy không có quy tắc “cứ là header thì cả hai phía đều dùng y hệt”.
+Conceptually, header fields all take the form of a **name and value**, yet some exist for the client to express conditions or preferences while others let the server explain the result. Still others appear in **both requests and responses**. Thus there is no rule that "if it's a header, both sides use it identically."
 
-### 3.1. Các field thường xuất hiện trong request
+### 3.1. Fields Commonly Appearing in Requests
 
-| Field | Client dùng để làm gì? | Ví dụ / chú ý |
+| Field | What the Client Uses It For | Examples / Notes |
 | --- | --- | --- |
-| `Host` | Nêu host/port đích với HTTP/1.1 | `Host: api.example.test`; HTTP/2/3 thường dùng `:authority` |
-| `Accept` | Cho biết media type mong muốn ở response | `Accept: application/json` |
-| `Accept-Language` | Nêu ưu tiên ngôn ngữ của representation | `Accept-Language: vi, en;q=0.8` |
-| `Accept-Encoding` | Nêu content coding client có thể xử lý trong response | `Accept-Encoding: gzip` |
-| `Authorization` | Gửi thông tin xác thực theo cơ chế ứng dụng/giao thức | Không đưa giá trị bí mật vào log công khai |
-| `If-None-Match` | Đặt điều kiện theo entity tag, thường để kiểm tra cache | `If-None-Match: "catalog-v4"` |
-| `Range` | Yêu cầu một khoảng byte của representation khi được hỗ trợ | `Range: bytes=0-999` |
-| `Content-Type` | Mô tả media type của dữ liệu request gửi đi, nếu có | `Content-Type: application/json` |
+| `Host` | Specifies target host/port in HTTP/1.1 | `Host: api.example.test`; HTTP/2/3 typically use `:authority` |
+| `Accept` | Indicates desired media type in the response | `Accept: application/json` |
+| `Accept-Language` | Expresses language preference for the representation | `Accept-Language: vi, en;q=0.8` |
+| `Accept-Encoding` | Lists content codings the client can handle in the response | `Accept-Encoding: gzip` |
+| `Authorization` | Sends authentication credentials per the application/protocol scheme | Do not expose secret values in public logs |
+| `If-None-Match` | Sets a precondition using an entity tag, often for cache validation | `If-None-Match: "catalog-v4"` |
+| `Range` | Requests a byte range of a representation when supported | `Range: bytes=0-999` |
+| `Content-Type` | Describes the media type of the outgoing request data, if any | `Content-Type: application/json` |
 
-**Hai ngộ nhận phổ biến:**
+**Two common misconceptions:**
 
-1. `Accept: application/json` **không có nghĩa** request body là JSON. Nó mô tả kiểu response client muốn nhận.
-2. `Authorization` **không thay thế** method/target. Request cần đầy đủ thông tin điều khiển; credentials chỉ tham gia kiểm tra quyền truy cập.
+1. `Accept: application/json` **does not mean** the request body is JSON. It describes the response format the client wants to receive.
+2. `Authorization` **does not replace** method/target. A request needs complete control data; credentials only participate in access control checks.
 
-### 3.2. Các field thường xuất hiện trong response
+### 3.2. Fields Commonly Appearing in Responses
 
-| Field | Server dùng để làm gì? | Ví dụ / chú ý |
+| Field | What the Server Uses It For | Examples / Notes |
 | --- | --- | --- |
-| `Content-Type` | Mô tả media type của representation được trả, nếu có | `Content-Type: application/json` |
-| `Content-Encoding` | Mô tả content coding của representation data | `Content-Encoding: gzip` |
-| `Location` | Chỉ URI cho tài nguyên tạo mới hoặc đích chuyển hướng tùy status | Hay gặp với `201`, `3xx` |
-| `ETag` | Cung cấp entity tag để kiểm tra biến thể/điều kiện sau này | `ETag: "catalog-v4"` |
-| `Vary` | Cho cache biết các field của request ảnh hưởng lựa chọn response | `Vary: Accept-Language` |
-| `Cache-Control` | Đặt chính sách cache của response | `Cache-Control: max-age=60` |
-| `WWW-Authenticate` | Đưa ra thử thách xác thực theo cơ chế HTTP | Thường đi kèm `401 Unauthorized` |
-| `Allow` | Cho biết các method tài nguyên hỗ trợ | Bắt buộc trong response `405 Method Not Allowed` theo HTTP semantics |
-| `Set-Cookie` | Đề nghị user agent lưu/cập nhật cookie theo quy tắc cookie | Không đồng nghĩa `Cookie` client gửi ở request |
+| `Content-Type` | Describes the media type of the returned representation, if any | `Content-Type: application/json` |
+| `Content-Encoding` | Describes the content coding of the representation data | `Content-Encoding: gzip` |
+| `Location` | Indicates URI of a newly created resource or redirect target, depending on status | Common with `201`, `3xx` |
+| `ETag` | Provides an entity tag for future variant/conditional checks | `ETag: "catalog-v4"` |
+| `Vary` | Tells caches which request fields affect response selection | `Vary: Accept-Language` |
+| `Cache-Control` | Sets caching policy for the response | `Cache-Control: max-age=60` |
+| `WWW-Authenticate` | Issues an authentication challenge per the HTTP scheme | Commonly accompanies `401 Unauthorized` |
+| `Allow` | Lists methods supported by the resource | Required in `405 Method Not Allowed` responses per HTTP semantics |
+| `Set-Cookie` | Instructs the user agent to store/update cookies per cookie rules | Not equivalent to `Cookie` sent by the client in a request |
 
-Nhiều field trong bảng chỉ có ý nghĩa khi xét chung **status** và bối cảnh request. Chẳng hạn `Location` trong response `201 Created` có thể xác định tài nguyên vừa được tạo, còn trong response `302 Found` có thể xác định địa chỉ chuyển hướng. Không nên thấy `Location` là tự động kết luận phải redirect.
+Many fields in this table only make sense when read alongside the **status** and request context. For example, `Location` in a `201 Created` response can identify the newly created resource, whereas in a `302 Found` response it can specify a redirect target. Do not see `Location` and automatically assume a redirect.
 
-### 3.3. Các field có thể có mặt ở cả hai phía
+### 3.3. Fields That Can Appear on Both Sides
 
-| Field | Trong request | Trong response |
+| Field | In Requests | In Responses |
 | --- | --- | --- |
-| `Content-Type` | Media type của dữ liệu request gửi lên | Media type của dữ liệu response trả về |
-| `Content-Encoding` | Content coding của dữ liệu request, khi được dùng | Content coding của dữ liệu response, khi được dùng |
-| `Content-Length` | Độ dài byte được xác định theo quy tắc của thông điệp | Độ dài byte hoặc giá trị có ý nghĩa đặc biệt với các response không có content như `HEAD` |
-| `Cache-Control` | Client có thể đặt yêu cầu về cache | Server đặt các chỉ dẫn cache cho response |
-| `Connection` *(HTTP/1.1)* | Quản lý một số tùy chọn của kết nối ở chặng hiện tại | Tương tự; không dùng như connection-specific field trong HTTP/2/3 |
+| `Content-Type` | Media type of outgoing request data | Media type of returned response data |
+| `Content-Encoding` | Content coding of request data, when used | Content coding of response data, when used |
+| `Content-Length` | Byte length determined per the message's rules | Byte length, or a value with special meaning on contentless responses like `HEAD` |
+| `Cache-Control` | Client may specify caching requirements | Server sets caching directives for the response |
+| `Connection` *(HTTP/1.1)* | Manages connection options on the current hop | Same; not used as a connection-specific field in HTTP/2/3 |
 
-Tên field HTTP **không phân biệt chữ hoa/chữ thường**, nhưng ngữ nghĩa giá trị phụ thuộc định nghĩa của từng field. HTTP/2/3 yêu cầu tên field trong mã hóa phải viết chữ thường. Không tự tiện nối mọi giá trị header bằng dấu phẩy: có field như `Set-Cookie` cần xử lý riêng.
+HTTP field names are **case-insensitive**, while value semantics depend on each field's definition. HTTP/2/3 require field names in wire encoding to be lowercase. Do not arbitrarily join every repeated header value with commas: fields like `Set-Cookie` require special handling.
 
-## 4. Content/body: chiều gửi và ý nghĩa dữ liệu khác nhau
+## 4. Content/Body: Different Transfer Directions and Data Meanings
 
-### 4.1. Request content: đầu vào cho thao tác
+### 4.1. Request Content: Input for an Operation
 
-Request có thể mang JSON, form data, file tải lên hoặc các byte khác. Content có ý nghĩa gì là do method, tài nguyên đích và hợp đồng API quyết định.
+A request can carry JSON, form data, uploaded files, or other bytes. What the content means is determined by the method, target resource, and API contract.
 
 ```http
 POST /orders HTTP/1.1
@@ -164,16 +164,16 @@ Content-Length: 20
 {"sku":"B7","qty":2}
 ```
 
-Phân tích:
+Breakdown:
 
-1. **Control data:** `POST /orders HTTP/1.1` yêu cầu server xử lý dữ liệu gửi tới `/orders`.
-2. **Request fields:** `Host` xác định host, `Accept` nói client chấp nhận response JSON, `Content-Type` mô tả request content là JSON.
-3. **Request content:** `{"sku":"B7","qty":2}` mang mã hàng và số lượng.
-4. `Content-Length: 20` biểu thị **20 byte ASCII** của JSON mẫu; dòng xuống hàng do cách trình bày Markdown không được tính vào body.
+1. **Control data:** `POST /orders HTTP/1.1` asks the server to process the data sent to `/orders`.
+2. **Request fields:** `Host` identifies the host, `Accept` states the client accepts a JSON response, and `Content-Type` describes the request content as JSON.
+3. **Request content:** `{"sku":"B7","qty":2}` carries the item code and quantity.
+4. `Content-Length: 20` represents the **20 ASCII bytes** of the sample JSON; the trailing newline from Markdown formatting is not counted in the body.
 
-HTTP không tự quyết định `qty` phải dương hay `sku` có tồn tại. Đó là kiểm tra nghiệp vụ của API. Content không hợp lệ có thể dẫn đến response `400 Bad Request`, `415 Unsupported Media Type` hay mã khác tùy nguyên nhân và thiết kế API.
+HTTP itself does not decide whether `qty` must be positive or whether `sku` exists. Those are API business validations. Invalid content may result in `400 Bad Request`, `415 Unsupported Media Type`, or another status depending on the cause and API design.
 
-### 4.2. Response content: kết quả hoặc biểu diễn trả về
+### 4.2. Response Content: Returned Result or Representation
 
 ```http
 HTTP/1.1 201 Created
@@ -184,46 +184,46 @@ Content-Length: 14
 {"orderId":93}
 ```
 
-Trong response này:
+In this response:
 
-- **Control data:** `201` cho biết server đã tạo tài nguyên theo ngữ nghĩa status code.
-- **Response fields:** `Location` xác định URI của tài nguyên mới; `Content-Type` mô tả JSON.
-- **Response content:** `{"orderId":93}` cung cấp dữ liệu ứng dụng bổ sung cho client; mẫu này có **14 byte ASCII**.
+- **Control data:** `201` indicates the server created a resource according to status code semantics.
+- **Response fields:** `Location` identifies the URI of the new resource; `Content-Type` describes JSON.
+- **Response content:** `{"orderId":93}` provides additional application data to the client; this sample is **14 ASCII bytes**.
 
-Một response thành công có thể mang biểu diễn tài nguyên, kết quả xử lý hoặc thông tin khác theo method/status. Client nên kiểm tra **status code trước**, rồi mới quyết định có cần đọc/parse content và parse theo media type nào. Không dùng một field JSON riêng như `"success": true` thay cho status HTTP.
+A successful response may carry a resource representation, a processing result, or other information depending on method and status. Clients should check the **status code first**, then decide whether to read/parse content and under which media type. Do not rely on a custom JSON field like `"success": true` instead of the HTTP status.
 
-### 4.3. Không phải mọi request hay response đều có content
+### 4.3. Not Every Request or Response Has Content
 
-| Ví dụ | Request content | Response content | Lý do |
+| Example | Request Content | Response Content | Reason |
 | --- | --- | --- | --- |
-| `GET /items/7` → `200 OK` | Thông thường không có | Thường có | Request xin biểu diễn, response gửi dữ liệu |
-| `POST /orders` → `201 Created` | Thường có | Có thể có hoặc không | Server xử lý đầu vào; có thể trả kết quả và `Location` |
-| `DELETE /items/7` → `204 No Content` | Thường không có | **Không có** | `204` được định nghĩa không có response content |
-| `HEAD /items/7` → `200 OK` | Thông thường không có | **Không có** | `HEAD` lấy metadata của response tương ứng `GET` |
-| `GET` có điều kiện → `304 Not Modified` | Thông thường không có | **Không có** | Client có thể tái sử dụng bản phù hợp đã lưu trong cache |
-| Một request bất kỳ → `1xx` | Tùy request | **Không có** trong response tạm thời | `1xx` chưa phải response cuối cùng |
+| `GET /items/7` → `200 OK` | Usually none | Usually present | Request asks for a representation; response delivers data |
+| `POST /orders` → `201 Created` | Usually present | May or may not be present | Server processes input; may return result and `Location` |
+| `DELETE /items/7` → `204 No Content` | Usually none | **None** | `204` is defined to have no response content |
+| `HEAD /items/7` → `200 OK` | Usually none | **None** | `HEAD` fetches metadata of the corresponding `GET` response |
+| Conditional `GET` → `304 Not Modified` | Usually none | **None** | Client can reuse a matching cached representation |
+| Any request → `1xx` | Depends on request | **None** in the interim response | `1xx` is not yet the final response |
 
-Ngoài ra, sau response `2xx` thành công cho `CONNECT`, kết nối trở thành **tunnel**; byte tiếp theo thuộc đường hầm, không phải response content HTTP thông thường.
+In addition, after a successful `2xx` response to `CONNECT`, the connection becomes a **tunnel**; subsequent bytes belong to the tunnel, not ordinary HTTP response content.
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- `Content-Type` **không đảm bảo** có body, body hợp lệ hay đúng schema.
-- Với `HEAD`, `Content-Length` trong response (khi xuất hiện và hợp lệ) có thể cho biết kích thước content của `GET` tương ứng; không có nghĩa `HEAD` đang chuyển các byte đó.
-- `200 OK` với content dài **0 byte** và `204 No Content` **không đồng nghĩa**.
-- Content trong request `GET` không có ngữ nghĩa chung được tiêu chuẩn hóa; không mặc định rằng mọi server hoặc proxy sẽ hiểu request body của `GET`.
-- Sau khi nhận đủ byte dữ liệu và xử lý `Content-Encoding` (nếu có), ứng dụng mới diễn giải JSON/HTML/hình ảnh theo `Content-Type`.
+- `Content-Type` **does not guarantee** that a body exists, is valid, or matches a schema.
+- For `HEAD`, `Content-Length` in the response (when present and valid) may indicate the content size of the corresponding `GET`; it does not mean `HEAD` is transmitting those bytes.
+- `200 OK` with **0-byte** content and `204 No Content` are **not synonymous**.
+- Content in a `GET` request has no standardized general semantics; do not assume every server or proxy will interpret a `GET` request body.
+- Only after receiving all content bytes and handling `Content-Encoding` (if any) does the application interpret JSON/HTML/images according to `Content-Type`.
 
-### 4.4. Header section, body và trailer có ở cả hai loại thông điệp
+### 4.4. Header Section, Body, and Trailers Exist in Both Message Types
 
-Trong HTTP/1.1, dòng trống `CRLF CRLF` phân tách **header section** khỏi message body, nhưng **không đồng nghĩa** đọc đến khi gặp dòng trống tiếp theo là hết body. Ranh giới body phải theo quy tắc framing (ví dụ độ dài byte, transfer coding hoặc các ngoại lệ của status/method).
+In HTTP/1.1, the empty line `CRLF CRLF` separates the **header section** from the message body, but it **does not mean** reading until the next blank line marks the end of the body. Body boundaries must follow framing rules (such as byte length, transfer coding, or status/method exceptions).
 
-`Content-Length` biểu thị số **byte**, không phải số ký tự Unicode hay số phần tử JSON. `Transfer-Encoding: chunked` là cách phân định message body trong HTTP/1.1; các dòng kích thước chunk **không phải nội dung ứng dụng**. HTTP/2/3 dùng framing riêng, không dùng `Transfer-Encoding: chunked`. Một số message có **trailer fields** xuất hiện sau content; đây vẫn là trường HTTP, không phải nội dung phụ mới.
+`Content-Length` denotes the number of **bytes**, not the number of Unicode characters or JSON elements. `Transfer-Encoding: chunked` is an HTTP/1.1 method for delimiting a message body; the chunk size lines **are not application content**. HTTP/2/3 use their own framing and do not use `Transfer-Encoding: chunked`. Some messages have **trailer fields** appearing after content; these are still HTTP fields, not a new secondary body.
 
-Nếu một parser nhầm request/response body boundary, nó có thể đọc thiếu, chờ mãi hoặc vô tình ghép byte của thông điệp khác. Đây là lỗi lớp truyền tải/framing, cần phân biệt với lỗi API trả sai JSON.
+If a parser mistakes a request/response body boundary, it may under-read, hang indefinitely, or accidentally merge bytes from another message. That is a transport/framing bug and must be distinguished from an API returning invalid JSON.
 
-## 5. Đối chiếu request–response trong ba tình huống thực tế
+## 5. Comparing Request–Response in Three Real-World Scenarios
 
-### Tình huống A — Content negotiation: đề nghị và kết quả
+### Scenario A — Content Negotiation: Proposal and Outcome
 
 **Request:**
 
@@ -235,7 +235,7 @@ Accept-Language: vi
 
 ```
 
-**Response có thể xảy ra:**
+**Possible response:**
 
 ```http
 HTTP/1.1 200 OK
@@ -246,9 +246,9 @@ Vary: Accept-Language
 {"title":"Huong dan"}
 ```
 
-`Accept` và `Accept-Language` trong request biểu thị **ưu tiên của client**; `Content-Type` và `Content-Language` trong response cho biết **biểu diễn thực tế** được chọn. `Vary` hướng dẫn cache rằng response có thể thay đổi theo header của request. Nếu server không có representation đáp ứng và không chọn cách khác phù hợp, nó có thể trả `406 Not Acceptable`. Không giả định server bắt buộc phải chọn đúng ưu tiên cao nhất của client trong mọi tình huống.
+`Accept` and `Accept-Language` in the request express **client preferences**; `Content-Type` and `Content-Language` in the response state the **actual representation** selected. `Vary` informs caches that the response can change depending on request headers. If the server has no satisfactory representation and chooses not to serve another, it may return `406 Not Acceptable`. Do not assume the server is strictly required to pick the client's top preference in every situation.
 
-### Tình huống B — Conditional request và cache: gửi điều kiện, nhận `304`
+### Scenario B — Conditional Request and Caching: Sending a Condition, Receiving `304`
 
 **Request:**
 
@@ -268,9 +268,9 @@ Cache-Control: max-age=120
 
 ```
 
-`If-None-Match` là **request field** đưa điều kiện; `304` là **response status**; `ETag` và `Cache-Control` bổ sung metadata cho cache. **Response `304` không có content**: client/cache có thể sử dụng biểu diễn đã lưu phù hợp sau khi áp dụng các quy tắc cache. Đừng cố parse `304` thành JSON rỗng rồi coi là lỗi.
+`If-None-Match` is a **request field** supplying a condition; `304` is the **response status**; `ETag` and `Cache-Control` provide updated cache metadata. **A `304` response has no content**: the client/cache can reuse a matching stored representation after applying caching rules. Do not try to parse `304` as empty JSON and treat it as an error.
 
-### Tình huống C — Redirect: response chỉ dẫn request tiếp theo
+### Scenario C — Redirect: Response Directs the Next Request
 
 **Request:**
 
@@ -289,13 +289,13 @@ Content-Length: 0
 
 ```
 
-`301` là status của **response hiện tại**; `Location` cung cấp địa chỉ cho một **request tiếp theo** nếu client chọn làm theo redirect. `Location` **không phải request target của response**: response không có method/target độc lập. Khi theo redirect, client tạo một request mới.
+`301` is the status of the **current response**; `Location` provides an address for a **subsequent request** if the client chooses to follow the redirect. `Location` **is not the response's request target**: responses do not have an independent method/target. When following a redirect, the client constructs a new request.
 
-Các status redirect không đồng nhất về xử lý method: `303 See Other` thường hướng client tới thao tác truy xuất (như `GET`); `307 Temporary Redirect` và `308 Permanent Redirect` yêu cầu giữ nguyên method ở request tự động tiếp theo. Điều này đặc biệt quan trọng với request có content như `POST`.
+Redirect statuses do not treat methods uniformly: `303 See Other` typically directs the client toward a retrieval operation (such as `GET`); `307 Temporary Redirect` and `308 Permanent Redirect` require preserving the original method in an automatic follow-up request. This is especially important for requests with content like `POST`.
 
-## 6. Quy trình đọc log để phân biệt hai loại thông điệp
+## 6. Workflow for Reading Logs to Distinguish the Two Message Types
 
-Giả sử công cụ phát triển trình duyệt hiển thị:
+Suppose browser developer tools display:
 
 ```text
 Request Method: POST
@@ -314,77 +314,77 @@ Response Body:
   {"orderId":93}
 ```
 
-Đây là **bản trình bày lại** của công cụ, không nhất thiết là các byte thô truyền qua mạng. Khi điều tra một giao dịch:
+This is a **reformatted presentation** by the tool, not necessarily raw bytes sent over the network. When investigating a transaction:
 
-1. **Chọn đúng request**: xác định method, URL, phiên bản giao thức, đích và các request header quan trọng.
-2. **Kiểm tra request content**: nó có được gửi không, có đủ byte, có khớp `Content-Type` và hợp đồng API không?
-3. **Đọc response status trước**: `2xx`, `3xx`, `4xx` và `5xx` báo nhóm kết quả khác nhau. `100 Continue` không phải câu trả lời cuối cùng.
-4. **Đọc response fields**: `Location` cho redirect/tài nguyên tạo mới; `Content-Type` cho định dạng; `ETag`/`Cache-Control` cho cache; `WWW-Authenticate` cho thử thách xác thực.
-5. **Xác định có response content hợp lệ hay không**: chú ý `HEAD`, `1xx`, `204`, `304` và `CONNECT`. Nếu có, giải mã đúng trước khi parse nội dung ứng dụng.
-6. **Nếu thông điệp bị cắt hoặc treo**: kiểm tra độ dài byte, framing, stream, kết nối và lỗi transport; không quy mọi lỗi về JSON hoặc status code.
+1. **Select the right request:** identify method, URL, protocol version, target, and key request headers.
+2. **Inspect request content:** was it sent, were all bytes included, and does it match `Content-Type` and the API contract?
+3. **Read the response status first:** `2xx`, `3xx`, `4xx`, and `5xx` report different outcome categories. `100 Continue` is not the final answer.
+4. **Read response fields:** `Location` for redirects or newly created resources; `Content-Type` for format; `ETag`/`Cache-Control` for caching; `WWW-Authenticate` for auth challenges.
+5. **Determine whether valid response content exists:** watch for `HEAD`, `1xx`, `204`, `304`, and `CONNECT`. If present, decode properly before parsing application content.
+6. **If a message is truncated or hangs:** check byte length, framing, streams, connections, and transport errors; do not blame every failure on JSON or status codes.
 
-| Dấu hiệu khi debug | Thành phần cần soi | Vì sao |
+| Debugging Symptom | Component to Inspect | Why |
 | --- | --- | --- |
-| API vô tình gọi sai thao tác | **Request method**, request target | Method/đích xác định ý định ban đầu |
-| Server trả `405 Method Not Allowed` | Request method và response `Allow` | Response bác bỏ method đối với tài nguyên đó |
-| Server trả `415 Unsupported Media Type` | Request `Content-Type` và payload | Server không hỗ trợ định dạng dữ liệu gửi lên |
-| Client parse JSON nhưng nhận HTML | Request `Accept`, response `Content-Type`, response content | Kiểu mong đợi và kiểu thực tế khác nhau |
-| Client luôn tải lại tài nguyên | Request `If-None-Match`, response `ETag`/`Cache-Control`/`Vary` | Cache validator, chính sách hoặc biến thể chưa khớp |
-| Client bị chuyển hướng sai | Response status `3xx` và `Location`, request tiếp theo | Redirect diễn ra qua nhiều cặp request–response |
-| Treo khi đọc body | Framing HTTP/1.1, stream HTTP/2/3, byte count | Phải xác định đúng điểm kết thúc thông điệp |
+| API accidentally invokes wrong operation | **Request method**, request target | Method/target defines the initial intent |
+| Server returns `405 Method Not Allowed` | Request method and response `Allow` | Response rejects that method for the target resource |
+| Server returns `415 Unsupported Media Type` | Request `Content-Type` and payload | Server does not support the submitted data format |
+| Client parses JSON but receives HTML | Request `Accept`, response `Content-Type`, response content | Desired format and actual format differ |
+| Client always re-fetches resource | Request `If-None-Match`, response `ETag`/`Cache-Control`/`Vary` | Cache validator, policy, or variant did not match |
+| Client redirects to wrong target | Response `3xx` status and `Location`, next request | Redirects span multiple request–response pairs |
+| Hang while reading body | HTTP/1.1 framing, HTTP/2/3 stream, byte count | Must determine the exact end of the message |
 
-## 7. Những nhầm lẫn cần tránh
+## 7. Misconceptions to Avoid
 
-**Nhầm lẫn 1 — “Response cũng phải có URL/method như request.”** Sai: response có status; nó gắn với request trước đó theo ngữ cảnh giao tiếp. `Location` không phải method/target của response.
+**Misconception 1 — "Responses must also have a URL/method like requests."** False: responses have a status; they are tied to the preceding request by exchange context. `Location` is not the response's method/target.
 
-**Nhầm lẫn 2 — “`Accept` và `Content-Type` giống nhau.”** Sai: `Accept` nêu điều client chấp nhận từ response; `Content-Type` nêu kiểu dữ liệu gắn với thông điệp chứa field đó (request hoặc response).
+**Misconception 2 — "`Accept` and `Content-Type` are the same."** False: `Accept` states what the client accepts from the response; `Content-Type` states the media type attached to the message carrying that field (request or response).
 
-**Nhầm lẫn 3 — “Mọi response thành công đều có body.”** Sai: response `204` không mang content; response cho `HEAD` không mang content kể cả khi metadata mô tả dữ liệu của `GET`.
+**Misconception 3 — "Every successful response has a body."** False: `204` responses carry no content; `HEAD` responses carry no content even when metadata describes a `GET` payload.
 
-**Nhầm lẫn 4 — “`404` nằm trong response body.”** Sai: `404` là status code thuộc thông tin điều khiển của response; body lỗi, nếu có, chỉ bổ sung mô tả.
+**Misconception 4 — "`404` lives inside the response body."** False: `404` is a status code belonging to the response's control data; an error body, if present, only adds descriptive details.
 
-**Nhầm lẫn 5 — “`Content-Length` là số ký tự JSON.”** Sai: nó tính theo byte và tuân thủ quy tắc framing/semantics; Unicode có thể cần nhiều byte cho một ký tự.
+**Misconception 5 — "`Content-Length` is the number of JSON characters."** False: it is measured in bytes and follows framing/semantic rules; Unicode can take multiple bytes per character.
 
-**Nhầm lẫn 6 — “Dòng đầu HTTP/1.1 tồn tại nguyên dạng trong HTTP/2/3.”** Sai: HTTP/2/3 dùng pseudo-header và frame/stream, nhưng vẫn có ngữ nghĩa request method/target và response status tương ứng.
+**Misconception 6 — "HTTP/1.1 start-lines exist verbatim in HTTP/2/3."** False: HTTP/2/3 use pseudo-headers and frames/streams, though they retain the corresponding request method/target and response status semantics.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Cho hai dòng sau, hãy xác định dòng nào là request, dòng nào là response:
+**Question 1.** Given the two lines below, identify which is a request and which is a response:
 
 ```http
 PATCH /profile HTTP/1.1
 HTTP/1.1 204 No Content
 ```
 
-**Đáp án:** Dòng đầu là **request line** có method `PATCH` và target `/profile`; dòng sau là **status line** của response với status `204`. Khi là thông điệp thực, chúng thuộc hai message khác nhau và phải đi kèm các phần còn lại/phân định phù hợp.
+**Answer:** The first line is a **request line** with method `PATCH` and target `/profile`; the second is a response **status line** with status `204`. In real messages, they belong to two separate messages and must be accompanied by the remaining sections and proper delimitation.
 
-**Câu 2.** Request chứa `Accept: application/json` và `Content-Type: text/plain`. Có tự mâu thuẫn không?
+**Question 2.** A request contains `Accept: application/json` and `Content-Type: text/plain`. Is it self-contradictory?
 
-**Đáp án:** Không. Client đang gửi dữ liệu `text/plain` và đề nghị server trả `application/json`; server có thể chấp nhận hay từ chối định dạng request.
+**Answer:** No. The client is sending `text/plain` data and asking the server to return `application/json`; the server may accept or reject the request's format.
 
-**Câu 3.** Response cho `HEAD /report` có `Content-Length: 10000`. Client có đọc 10.000 byte response content không?
+**Question 3.** The response to `HEAD /report` has `Content-Length: 10000`. Should the client read 10,000 bytes of response content?
 
-**Đáp án:** Không. Response `HEAD` **không có content**. Metadata độ dài có thể mô tả response `GET` tương ứng.
+**Answer:** No. A `HEAD` response **has no content**. The length metadata can describe the corresponding `GET` response.
 
-**Câu 4.** Response `304 Not Modified` không có JSON body. Đây có phải lỗi truyền tải không?
+**Question 4.** A `304 Not Modified` response has no JSON body. Is this a transport error?
 
-**Đáp án:** Không. `304` theo chuẩn **không chứa content**. Cần kiểm tra cache/validator để hiểu cách sử dụng biểu diễn đã lưu.
+**Answer:** No. By standard, `304` **contains no content**. Inspect caching/validators to understand how the stored representation is reused.
 
-**Câu 5.** Trong HTTP/2, đâu là dấu hiệu rõ nhất phân biệt thông điệp request và response ở phần điều khiển?
+**Question 5.** In HTTP/2, what is the clearest sign distinguishing a request message from a response message in control data?
 
-**Đáp án:** Request thông thường mang `:method` cùng pseudo-header xác định đích; response mang `:status`. Cả hai được trao đổi trong cùng stream ứng với request đó.
+**Answer:** A normal request carries `:method` along with target-identifying pseudo-headers; a response carries `:status`. Both are exchanged within the same stream corresponding to that request.
 
-## Ghi nhớ cuối bài
+## Final Takeaways
 
-- **Request = method + tài nguyên đích + request fields + content tùy chọn.**
-- **Response = status code + response fields + content tùy điều kiện.**
-- Cả hai có thể dùng các trường chung như `Content-Type` hoặc `Content-Length`; **vai trò được xác định theo loại thông điệp, method và status**.
-- Không được nhầm header điều kiện/ưu tiên của request với metadata/kết quả của response. Cache, redirect, content negotiation và lỗi framing đều dễ hiểu hơn khi phân tách đúng.
-- HTTP/1.1 biểu diễn phần điều khiển bằng các dòng đầu dạng text; HTTP/2/3 dùng pseudo-header và framing khác, nhưng **ngữ nghĩa request–response không thay đổi**.
+- **Request = method + target resource + request fields + optional content.**
+- **Response = status code + response fields + conditional content.**
+- Both can share fields such as `Content-Type` or `Content-Length`; **their role is determined by message type, method, and status**.
+- Do not confuse request conditional/preference headers with response metadata/results. Caching, redirects, content negotiation, and framing errors all become easier to diagnose once cleanly separated.
+- HTTP/1.1 expresses control data with textual start-lines; HTTP/2/3 use pseudo-headers and different framing, but **request–response semantics remain unchanged**.
 
-### Tham khảo chuẩn
+### Standards References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP messages, request/response control data, fields, content, method, status và redirect.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line, message framing và transfer coding.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header fields, stream, HEADERS/DATA frames.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): biểu diễn HTTP message trên QUIC.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP messages, request/response control data, fields, content, methods, statuses, and redirects.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line, message framing, and transfer coding.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header fields, streams, HEADERS/DATA frames.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP message representation over QUIC.

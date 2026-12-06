@@ -1,103 +1,103 @@
-# Thiết lập thời điểm, phạm vi và quyền truy cập bản sao lưu
+# Setting Backup Timing, Scope, and Access Permissions
 
-## Mục tiêu và tình huống vận hành
+## Objectives and Operational Scenario
 
-Trong chương **Sao lưu và phục hồi** thuộc module **DEVOPS_DOCKER_COMPOSE**, một stack Docker Compose có thể gồm API, PostgreSQL, Redis, worker, named volumes, configs, secrets và các dịch vụ bên ngoài. Compose giúp tạo và vận hành containers, nhưng **không tự quyết định lịch sao lưu, dữ liệu nào phải nằm trong cùng một bản phục hồi hay ai được phép đọc/xóa dữ liệu sao lưu**.
+In the **Backups and Recovery** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a Docker Compose stack may include an API, PostgreSQL, Redis, workers, named volumes, configs, secrets, and external services. Compose helps create and run containers, but it **does not decide the backup schedule, which data belongs in the same recovery set, or who is allowed to read/delete backup data**.
 
-Giả sử API ghi metadata đơn hàng vào PostgreSQL và tệp đính kèm vào volume `uploads_data`. Nếu chỉ `pg_dump` database, sau restore sẽ có bản ghi trỏ vào file không còn. Nếu copy thô thư mục PostgreSQL đang ghi, dữ liệu có thể không nhất quán. Nếu backup ở cùng host với source, sự cố disk có thể xóa cả hai. Nếu mọi developer đều tải được archive, backup là một điểm rò rỉ dữ liệu nhạy cảm.
+Suppose the API writes order metadata to PostgreSQL and attachments to the `uploads_data` volume. If you only run `pg_dump` on the database, after restore you will have records pointing to missing files. If you raw-copy an actively writing PostgreSQL directory, the data may be inconsistent. If backups stay on the same host as the source, a disk failure can wipe both. If every developer can download the archive, backups become a leak vector for sensitive data.
 
-Bài học này giải quyết ba quyết định liên quan trực tiếp tới **phạm vi, thời điểm và quyền**:
+This lesson addresses three decisions directly tied to **scope, timing, and permissions**:
 
-1. **Khi nào backup?** Xác định RPO, RTO, cửa sổ ghi dữ liệu, backup cadence, consistency point và sự kiện cần trigger.
-2. **Backup những gì?** Lập inventory toàn bộ dữ liệu nghiệp vụ, file, DB metadata, cấu hình, dependency ngoài Compose; xác định những thứ chủ đích **không** đưa vào archive.
-3. **Ai được làm gì?** Phân tách quyền xem dữ liệu nguồn, chạy backup, ghi repository, decrypt, restore, thay retention và xóa bản sao.
+1. **When to back up?** Define RPO, RTO, write windows, backup cadence, consistency points, and trigger events.
+2. **What to back up?** Inventory all business data, files, DB metadata, configs, and external dependencies; define what is intentionally **excluded** from archives.
+3. **Who can do what?** Separate permissions for reading source data, running backups, writing to the repository, decrypting, restoring, changing retention, and deleting copies.
 
-Sau bài học, bạn có thể lập ma trận backup policy cho một ứng dụng đa container; vận hành một backup set PostgreSQL + uploads; kiểm tra checksum, quyền DB reader và khôi phục cô lập; và biết giới hạn của bản sao lưu chỉ nằm trên Docker host.
+After this lesson, you will be able to build a backup policy matrix for a multi-container application; operate a PostgreSQL + uploads backup set; verify checksums, DB reader permissions, and isolated restores; and recognize the limits of backups stored only on the Docker host.
 
-**Phạm vi bài lab:** Docker Compose V2 trên Docker Engine Linux, PostgreSQL 17 và Alpine. Chỉ sử dụng credential/data giả. Không khởi động Docker hay thao tác hệ thống thật chỉ từ ví dụ đọc được ở đây.
+**Lab scope:** Docker Compose V2 on a Linux Docker Engine, PostgreSQL 17, and Alpine. Use only dummy credentials and data. Do not launch Docker or manipulate real systems based solely on examples read here.
 
-## 1. RPO, RTO và điểm dữ liệu được bảo vệ
+## 1. RPO, RTO, and Protected Data Points
 
-**RPO — Recovery Point Objective** là độ cũ tối đa của dữ liệu có thể chấp nhận khi khôi phục. **RTO — Recovery Time Objective** là thời gian tối đa đưa dịch vụ trở lại trạng thái hoạt động được chấp nhận.
+**RPO — Recovery Point Objective** is the maximum acceptable age of data upon recovery. **RTO — Recovery Time Objective** is the maximum time to bring the service back to an acceptable operating state.
 
-Ví dụ mục tiêu giả định:
+Hypothetical target examples:
 
-| Tài sản | RPO tham khảo | RTO tham khảo | Chiến lược cần đánh giá |
+| Asset | Reference RPO | Reference RTO | Strategy to Evaluate |
 | --- | --- | --- | --- |
-| Đơn hàng trong PostgreSQL | 15 phút | 60 phút | Physical base backup + WAL/PITR, hoặc managed DB backup tương đương |
-| File upload | 60 phút | 2 giờ | Versioned object storage/snapshot hoặc file backup đồng bộ với metadata DB |
-| Redis chỉ lưu cache có thể tạo lại | Có thể mất hết key | 15 phút nạp lại | Không nhất thiết backup cache; vẫn lưu cấu hình |
-| Redis lưu queue/session quan trọng | Theo nhu cầu nghiệp vụ | Theo SLA | RDB/AOF, queue acknowledgement, replay, backup riêng |
-| Compose YAML và non-secret configs | Mỗi release | 30 phút | Git, image digests, artifact registry, release metadata |
-| Secrets | Theo vòng đời credential | Theo quy trình key recovery | Vault/KMS, rotation, lưu tham chiếu phiên bản thay vì plaintext |
+| Orders in PostgreSQL | 15 minutes | 60 minutes | Physical base backup + WAL/PITR, or equivalent managed DB backup |
+| Uploaded files | 60 minutes | 2 hours | Versioned object storage/snapshot or file backup synced with DB metadata |
+| Redis holding only rebuildable cache | All keys may be lost | 15 minutes to warm | Not strictly necessary to back up cache; still preserve configuration |
+| Redis holding critical queues/sessions | Per business need | Per SLA | RDB/AOF, queue acknowledgements, replay, dedicated backup |
+| Compose YAML and non-secret configs | Per release | 30 minutes | Git, image digests, artifact registry, release metadata |
+| Secrets | Per credential lifecycle | Per key recovery process | Vault/KMS, rotation, store version references instead of plaintext |
 
-Các số chỉ để minh họa. Backup hàng ngày lúc 02:00 **không tự đáp ứng RPO 15 phút**. Ngay cả backup mỗi 15 phút vẫn có thể vi phạm nếu job chạy lâu, fail, chưa upload off-host hoặc điểm restore thực tế cũ hơn dự kiến.
+Numbers are illustrative only. A daily backup at 02:00 **does not meet a 15-minute RPO**. Even a backup every 15 minutes can violate it if jobs run long, fail, haven't uploaded off-host, or the actual restore point is older than expected.
 
-### Bốn thời điểm cần ghi rõ trong một bản sao
+### Four Timestamps to Record Explicitly for Each Copy
 
 ~~~mermaid
 flowchart LR
-    A["Bắt đầu job"] --> B["Consistency point / DB snapshot"]
-    B --> C["Tạo archive hoàn tất"]
-    C --> D["Checksum, upload off-host hoàn tất"]
-    D --> E["Có thể restore theo policy"]
+    A["Job starts"] --> B["Consistency point / DB snapshot"]
+    B --> C["Archive creation finished"]
+    C --> D["Checksum, off-host upload complete"]
+    D --> E["Restorable per policy"]
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `started_at`: scheduler khởi chạy.
-- `consistency_at`: thời điểm hoặc transaction snapshot mà dữ liệu phản ánh.
-- `finished_at`: archive local đã tạo xong.
-- `available_off_host_at`: bản sao đã tới failure domain khác và được xác nhận.
+- `started_at`: scheduler started the job.
+- `consistency_at`: timestamp or transactional snapshot reflected by the data.
+- `finished_at`: local archive creation finished.
+- `available_off_host_at`: copy reached a separate failure domain and was verified.
 
-**Đừng ghi “backup lúc 02:30” nếu dữ liệu trong bản sao thực sự tương ứng điểm 02:00.** Nhãn file dùng timestamp không bảo đảm đó là consistency point.
+**Do not record “backed up at 02:30” if the data in the copy actually corresponds to 02:00.** A filename timestamp does not guarantee it is the consistency point.
 
-### Mục tiêu thiết kế lịch
+### Schedule Design Goals
 
-- Chọn cadence thấp hơn ngưỡng RPO và có chỗ cho job failure/retry.
-- Đo thời gian đọc source, nén, upload, checksum và restore thực tế.
-- Tránh lúc tải giao dịch cao nếu việc backup làm ảnh hưởng latency.
-- Cân nhắc lịch full/incremental, WAL/binlog, versioned snapshots theo engine.
-- Kiểm soát backup jobs chồng nhau bằng lock và tên bộ artifact duy nhất.
-- Lập cảnh báo khi **bản sao cuối đã được verify và off-host** quá hạn, không chỉ khi cron không chạy.
-- Đồng bộ UTC/timezone, retention và lịch maintenance.
+- Choose a cadence shorter than the RPO threshold, leaving room for job failures/retries.
+- Measure actual time to read source, compress, upload, checksum, and restore.
+- Avoid peak transaction windows if backups impact latency.
+- Consider full/incremental schedules, WAL/binlogs, and engine-specific versioned snapshots.
+- Prevent overlapping backup jobs with locks and unique artifact set names.
+- Alert when the **last verified and off-host copy** is overdue, not just when cron fails to run.
+- Align UTC/timezones, retention, and maintenance windows.
 
-## 2. Phạm vi backup: không đồng nghĩa “sao chép mọi volume”
+## 2. Backup Scope: Not Equivalent to “Copy Every Volume”
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Compose nhiều tầng"] --> D["PostgreSQL: giao dịch + metadata"]
-    A --> U["uploads_data: file gốc"]
+    A["Multi-tier Compose application"] --> D["PostgreSQL: transactions + metadata"]
+    A --> U["uploads_data: original files"]
     A --> R["Redis: cache / queue"]
-    A --> C["Compose model, cấu hình, image digest"]
-    A --> S["Secrets trong vault"]
-    D --> B["Backup DB theo engine"]
-    U --> F["Backup file / object version"]
-    R --> P["Chính sách riêng theo loại dữ liệu"]
+    A --> C["Compose model, config, image digest"]
+    A --> S["Secrets in vault"]
+    D --> B["Engine-aware DB backup"]
+    U --> F["File backup / object versions"]
+    R --> P["Separate policy by data type"]
     C --> V["Git / release artifact"]
     S --> K["Vault/KMS reference + key recovery"]
-    B --> M["Backup set, manifest, kiểm chứng restore"]
+    B --> M["Backup set, manifest, restore verification"]
     F --> M
 ~~~
 
-| Tài nguyên | Cần bảo vệ gì? | Phương pháp phù hợp | Lỗ hổng thường gặp |
+| Resource | What Needs Protection? | Appropriate Method | Common Gaps |
 | --- | --- | --- | --- |
-| PostgreSQL | Schema, records, sequences, extensions, large objects nếu dùng | `pg_dump` logical; physical backup + WAL/PITR khi cần | `pg_dump` một DB không tự có cluster roles/tablespaces |
-| MySQL/MariaDB | Transactions, schema, routines/events/triggers | Backup công cụ đúng engine, binlog nếu cần | Dump không có transaction consistency hoặc thiếu flags |
-| Redis | Xác định cache tái tạo hay dữ liệu duy nhất | Cache có thể bỏ; queue/session cần RDB/AOF/backup phù hợp | Gọi tất cả Redis là “cache có thể xóa” |
-| File upload | Tệp gốc, cấu trúc đường dẫn, ACL/xattrs nếu cần | Versioned object store hoặc backup/snapshot files | DB còn metadata nhưng file không còn |
-| Bind mounts | Data/config từ host | Backup host path hoặc quản lý cấu hình | Thư mục nằm ngoài project root không được liệt kê |
-| Named volumes | Dữ liệu theo owner từng service | Tool ứng dụng và backup theo format phù hợp | `tar` trực tiếp PGDATA khi DB đang ghi |
-| External volumes / managed DB | Assets nằm ngoài quyền sở hữu Compose | Backup từ dịch vụ/storage provider | Tưởng `docker compose down` quản lý được mọi tài nguyên |
-| Compose YAML, overrides | Model, profiles, deploy config, digest | Source control và release artifacts | File cuối khác base vì `-f`/interpolation |
-| Docker images | Code cần deploy đúng version | Registry/digest, reproducible builds | Dựa vào tag mutable |
-| Secrets | Credential, private keys | Vault/KMS backup và rotation riêng | Đưa giá trị plaintext vào zip backup |
-| Logs/audit | Sự kiện cần giữ để điều tra/tuân thủ | Central logging/retention | Container logs mất sau remove |
-| Networking/ports | Cấu hình kết nối và exposure | IaC/Compose + inventory | Không nằm trong database dump |
+| PostgreSQL | Schemas, records, sequences, extensions, large objects if used | Logical `pg_dump`; physical backup + WAL/PITR when needed | Single-DB `pg_dump` omits cluster roles/tablespaces |
+| MySQL/MariaDB | Transactions, schemas, routines/events/triggers | Engine-appropriate backup tool, binlogs if needed | Dump lacks transaction consistency or required flags |
+| Redis | Identify rebuildable cache vs. sole source data | Cache can be skipped; queues/sessions need RDB/AOF/backup | Calling all Redis “disposable cache” |
+| Uploaded files | Original files, directory structure, ACLs/xattrs if needed | Versioned object store or file backup/snapshot | DB has metadata but files are missing |
+| Bind mounts | Host data/config | Host path backup or config management | Folders outside project root overlooked |
+| Named volumes | Service-owned data | App tools and backups in appropriate format | Running `tar` directly on live PGDATA |
+| External volumes / managed DB | Assets outside Compose ownership | Provider/storage backups | Assuming `docker compose down` manages every resource |
+| Compose YAML, overrides | Model, profiles, deploy config, digests | Source control and release artifacts | Final resolved file differs from base due to `-f`/interpolation |
+| Docker images | Exact deployable code version | Registry/digests, reproducible builds | Relying on mutable tags |
+| Secrets | Credentials, private keys | Separate Vault/KMS backup and rotation | Putting plaintext values into backup zips |
+| Logs/audit | Events kept for investigation/compliance | Central logging/retention | Container logs lost on removal |
+| Networking/ports | Connectivity and exposure config | IaC/Compose + inventory | Not contained in database dumps |
 
-### Manifest phạm vi là một contract
+### Scope Manifest as a Contract
 
-Một mẫu *chỉ minh họa*:
+An *illustrative* sample:
 
 ~~~yaml
 backup_set: "20261130T020000Z"
@@ -123,19 +123,19 @@ requires:
   - recovery_test
 ~~~
 
-Đây **không phải** manifest của backup thực. Trong production, phải bổ sung tool/database version, thời điểm consistency, archive checksum, vị trí off-host, encryption key reference, retention/legal hold, kiểm tra restore, schema version và người/automation đã tạo.
+This is **not** a production backup manifest. In production, add tool/database versions, consistency timestamp, archive checksums, off-host location, encryption key reference, retention/legal hold, restore verification status, schema version, and the creator/automation identity.
 
-### Những thứ không nên gộp tùy tiện
+### Things Not to Bundle Arbitrarily
 
-- Không copy trực tiếp directory `/var/lib/postgresql/data` khi Postgres đang chạy rồi gọi đó là logical/consistent backup.
-- Không dùng `docker commit` làm backup named volume; mounted volume data không được lưu vào image theo cách thay backup.
-- Không đính kèm `.private/`, `.env.production`, SSH keys hoặc Kubernetes/cloud credentials vào cùng artifact mà developer được download.
-- Không mặc định logs/image/cache có cùng retention như dữ liệu cá nhân.
-- Không tự động xóa source volumes để “thử quy trình restore”.
+- Do not copy `/var/lib/postgresql/data` directly while Postgres is running and call it a logical/consistent backup.
+- Do not use `docker commit` to back up a named volume; mounted volume data is not saved into images as a backup replacement.
+- Do not include `.private/`, `.env.production`, SSH keys, or Kubernetes/cloud credentials in an artifact developers can download.
+- Do not assume logs/images/caches share the same retention as personal data.
+- Do not automatically delete source volumes to “test the restore procedure.”
 
-## 3. Tính nhất quán: dữ liệu DB và file khác transaction domain
+## 3. Consistency: DB Data and Files Have Different Transaction Domains
 
-PostgreSQL có thể dùng transaction snapshot khi `pg_dump` đang đọc. Nhưng files trên `uploads_data` **không tham gia** transaction đó.
+PostgreSQL can use a transaction snapshot while `pg_dump` reads. However, files in `uploads_data` **do not participate** in that transaction.
 
 ~~~text
 DB snapshot:       02:00:00 UTC
@@ -144,19 +144,19 @@ Files tar started: 02:06:10 UTC
 Files tar ended:   02:10:00 UTC
 ~~~
 
-Nếu ứng dụng ghi hoặc xóa file giữa các thời điểm, hai archive có thể mâu thuẫn. **Gắn cùng tên backup set không khiến hai job thành một snapshot atomic.**
+If the application writes or deletes files between these timestamps, the two archives can contradict each other. **Giving them the same backup set name does not turn two jobs into an atomic snapshot.**
 
-Những chiến lược thực tế:
+Practical strategies:
 
-1. **Quiesce writes có kiểm soát:** chặn request ghi mới, cho phép request/job đang xử lý kết thúc, đợi DB commit và filesystem flush, rồi tạo bộ artifact.
-2. **Snapshot ứng dụng/storage được điều phối:** dùng API snapshot/freeze theo khả năng DB + filesystem, kiểm tra consistency point.
-3. **Versioned immutable objects:** DB lưu object version, backup chọn cùng version range và có thể đối chiếu.
-4. **Transactional outbox/reconciliation:** đủ metadata để tìm file mồ côi hoặc DB references thiếu file sau restore.
-5. **Chọn phương pháp PITR** nếu cần khôi phục tới thời điểm gần sự cố hơn full dump định kỳ.
+1. **Controlled write quiesce:** block new write requests, let in-flight requests/jobs finish, wait for DB commits and filesystem flushes, then create the artifact set.
+2. **Coordinated app/storage snapshot:** use snapshot/freeze APIs per DB + filesystem capabilities and verify the consistency point.
+3. **Versioned immutable objects:** DB stores object versions, backup selects the matching version range and can reconcile.
+4. **Transactional outbox/reconciliation:** keep enough metadata to detect orphaned files or DB references missing files after restore.
+5. **Choose PITR** if recovery must get closer to an incident than periodic full dumps allow.
 
-Không dừng Postgres rồi tiếp tục `pg_dump -h db` tới container đã dừng. Nếu dùng logical dump online, Postgres phải phục vụ kết nối; cần quiesce **application writers**, không phải tắt database trước khi dump.
+Do not stop Postgres and then run `pg_dump -h db` against a stopped container. For an online logical dump, Postgres must serve connections; you quiesce **application writers**, not shut down the database before dumping.
 
-### `pg_dump` làm được gì và không làm được gì?
+### What Can and Cannot `pg_dump` Do?
 
 ~~~bash
 pg_dump -h db -U backup_reader -d appdb \
@@ -164,34 +164,34 @@ pg_dump -h db -U backup_reader -d appdb \
   -f /backup/appdb.dump
 ~~~
 
-`pg_dump` có thể tạo bản dump nhất quán của một database theo phạm vi đã chọn; custom format hỗ trợ `pg_restore`, xem TOC, restore chọn lọc. Nhưng:
+`pg_dump` can create a consistent dump of one database within the selected scope; custom format supports `pg_restore`, TOC listing, and selective restore. However:
 
-- Không tự dump mọi database trong cluster.
-- Không tự lưu cluster-global roles/tablespaces (cần chính sách riêng, `pg_dumpall --globals-only` trong trường hợp phù hợp).
-- Dùng `--schema=lab` chỉ sao lưu schema đó, không đảm bảo mọi bảng, functions, large objects hoặc extension dependencies khác.
-- RLS và quyền `SELECT` có thể ảnh hưởng thành công/độ đầy đủ của dump.
-- `--no-owner --no-acl` giúp restore sandbox dễ hơn nhưng cần tái tạo quyền production ở bước khác.
-- Không thay thế WAL/PITR khi RPO yêu cầu thời điểm chi tiết.
+- It does not automatically dump all databases in a cluster.
+- It does not include cluster-global roles/tablespaces (requires separate policy, e.g., `pg_dumpall --globals-only` where appropriate).
+- Passing `--schema=lab` only backs up that schema, without guaranteeing tables, functions, large objects, or extension dependencies elsewhere.
+- RLS and `SELECT` privileges can affect dump success or completeness.
+- `--no-owner --no-acl` eases sandbox restores, requiring production permissions to be re-applied separately.
+- It does not replace WAL/PITR when RPO requires fine-grained timestamps.
 
-Với file volume, `tar -czf` chỉ nên dùng khi có snapshot/đã ngừng writer hoặc ứng dụng cho phép nhất quán; cần kiểm tra ownership, metadata, symlink và ACL nếu nghiệp vụ phụ thuộc chúng.
+For file volumes, `tar -czf` should only be used with a snapshot, stopped writers, or when the application permits eventual consistency; check ownership, metadata, symlinks, and ACLs if business logic depends on them.
 
-## 4. Quyền truy cập bản sao: read, create, decrypt, restore, delete phải tách
+## 4. Copy Access Permissions: Read, Create, Decrypt, Restore, and Delete Must Be Separated
 
-| Vai trò | DB nguồn | Uploads nguồn | Staging backup | Kho off-host | DB đích restore | Delete/retention |
+| Role | Source DB | Source Uploads | Backup Staging | Off-Host Vault | Restore Target DB | Delete/Retention |
 | --- | --- | --- | --- | --- | --- | --- |
-| Backup DB job | `CONNECT/USAGE/SELECT` đúng scope | Không | Ghi artifact mới | Không trực tiếp, trừ khi cần | Không | Không |
-| Backup files job | Không | Read-only mount | Ghi artifact mới | Không trực tiếp | Không | Không |
-| Uploader | Không cần | Không cần | Đọc artifacts cần upload | Put new object/prefix đúng ENV | Không | Không |
-| Restore operator | Không cần | Không cần | Đọc bản đã duyệt | Get/decrypt theo approval | Ghi vào đích đã duyệt | Không |
-| Retention operator | Không cần | Không cần | Không cần | Policy/delete theo vai trò | Không | Có, theo legal hold |
-| Key/security admin | Không mặc định | Không mặc định | Không cần | Quản lý key/identity | Không mặc định | Quyền riêng |
-| Developer/test | Chỉ tài nguyên test | Test | Test-only | Test-only | Test-only | Test-only |
+| DB backup job | Scoped `CONNECT/USAGE/SELECT` | No | Write new artifact | Not directly, unless needed | No | No |
+| File backup job | No | Read-only mount | Write new artifact | Not directly | No | No |
+| Uploader | Not needed | Not needed | Read artifacts to upload | Put new object/prefix for ENV | No | No |
+| Restore operator | Not needed | Not needed | Read approved copies | Get/decrypt per approval | Write to approved target | No |
+| Retention operator | Not needed | Not needed | Not needed | Policy/delete per role | No | Yes, subject to legal hold |
+| Key/security admin | Not by default | Not by default | Not needed | Manage keys/identities | Not by default | Separate privileges |
+| Developer/test | Test resources only | Test | Test-only | Test-only | Test-only | Test-only |
 
-**Compose local không tự cung cấp toàn bộ hệ thống IAM này.** Cần quyền PostgreSQL, permissions/ACL của host, user của container, object storage policy, encryption/KMS, CI identity và Docker daemon permissions.
+**Local Compose does not provide this entire IAM system on its own.** You need PostgreSQL roles, host permissions/ACLs, container users, object storage policies, encryption/KMS, CI identities, and Docker daemon permissions.
 
-### Quyền PostgreSQL hẹp hơn SUPERUSER
+### Narrower PostgreSQL Privileges Than SUPERUSER
 
-Ví dụ cho schema application:
+Example for an application schema:
 
 ~~~sql
 GRANT CONNECT ON DATABASE appdb TO backup_reader;
@@ -200,65 +200,65 @@ GRANT SELECT ON ALL TABLES IN SCHEMA app TO backup_reader;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO backup_reader;
 ~~~
 
-Với objects tạo trong tương lai, cần `ALTER DEFAULT PRIVILEGES` cho **role thực tế tạo bảng**, không mặc định một câu lệnh áp cho toàn bộ database.
+For future objects, set `ALTER DEFAULT PRIVILEGES` for **the role that actually creates tables**, rather than assuming one statement covers the entire database.
 
-Backup reader có thể đọc dữ liệu nhạy cảm trong scope được cấp. **Không** cấp superuser để “chắc chắn dump chạy được” khi chưa biết vì sao thiếu quyền.
+`backup_reader` can read sensitive data within its granted scope. **Never** grant superuser just to “make sure the dump works” without knowing why permissions were missing.
 
-### Quyền filesystem và backup repository
+### Filesystem and Backup Repository Permissions
 
-Trên host POSIX trong lab:
+On a POSIX host in the lab:
 
 ~~~bash
 mkdir -p .private backups
 chmod 700 .private backups
 ~~~
 
-Trong backup job:
+Inside the backup job:
 
 ~~~sh
 umask 077
-# Tạo file mới trong staging directory đã được bảo vệ
+# Create new files inside the protected staging directory
 ~~~
 
-Nhưng cần hiểu:
+However, understand:
 
-- Một container rootful ghi vào bind mount có thể tạo file owner root trên host; Docker Desktop/rootless/Windows ACL có semantics khác.
-- `read_only: true` ở rootfs không tự khiến bind mount `/backup-out` read-only.
-- Backup job vẫn có thể xóa archive trong staging nếu được cấp write; **staging không phải immutable storage**.
-- Mount `/var/run/docker.sock` có thể trao quyền rất cao tới Docker daemon; backup jobs không cần nó.
-- SHA-256 phát hiện corruption khi checksum lấy từ nguồn tin cậy, nhưng attacker có thể sửa **cả file và checksum**; cần signed manifest/immutability/chính sách key riêng nếu yêu cầu chống giả mạo.
+- A rootful container writing to a bind mount may create root-owned files on the host; Docker Desktop/rootless/Windows ACLs have different semantics.
+- `read_only: true` on rootfs does not make a `/backup-out` bind mount read-only.
+- A backup job can still delete archives in staging if given write access; **staging is not immutable storage**.
+- Mounting `/var/run/docker.sock` grants high privileges over the Docker daemon; backup jobs do not need it.
+- SHA-256 detects corruption when the checksum comes from a trusted source, but an attacker could alter **both the file and the checksum**; use signed manifests, immutability, or separate key policies if tamper resistance is required.
 
-### Bản sao ngoài host, encryption và retention
+### Off-Host Copies, Encryption, and Retention
 
-Một bản backup đủ cho production thường cần:
+A production-grade backup typically requires:
 
-1. Kho **off-host/off-site hoặc khác failure domain**, không nằm trên cùng ổ đĩa với source.
-2. TLS/encryption in transit và encryption at rest; key không nằm cùng archive plaintext.
-3. Account upload chỉ có quyền put theo prefix/project, không có quyền xóa history nếu nền tảng cho phép.
-4. Object Lock/WORM/immutable copy hoặc bản offline khi threat model có ransomware.
-5. Quyền đọc/decrypt thuộc restore operator theo approval; quyền delete/retention độc lập.
-6. Audit mọi truy cập và lần restore; không đưa secret value vào log.
-7. Kiểm tra restore với key hiện còn truy cập được; một bản mã hóa mất key là không thể khôi phục.
-8. Retention/legal hold phù hợp quy định và backup chain; không xóa incremental base còn đang được tham chiếu.
+1. Storage **off-host/off-site or in a separate failure domain**, not on the same disk as the source.
+2. TLS/encryption in transit and encryption at rest; keys must not sit alongside plaintext archives.
+3. Upload accounts restricted to putting objects in a specific prefix/project, without permission to delete history where supported by the platform.
+4. Object Lock/WORM/immutable or offline copies when ransomware is in your threat model.
+5. Read/decrypt permissions belonging to restore operators under approval; delete/retention permissions kept independent.
+6. Auditing of all accesses and restores; never log secret values.
+7. Testing restores with currently accessible keys; an encrypted backup with a lost key is unrecoverable.
+8. Retention/legal hold aligned with regulations and backup chains; never delete an incremental base still referenced by chain members.
 
-Mô hình “3-2-1” có thể hữu ích như một điểm bắt đầu, nhưng chỉ số lượng bản sao không chứng minh RPO/RTO, immutability hoặc khả năng restore.
+The “3-2-1” model can be a helpful starting point, yet copy count alone does not prove RPO/RTO, immutability, or restorability.
 
-## 5. Lab: hai nguồn dữ liệu, hai job backup, hai đích restore riêng
+## 5. Lab: Two Data Sources, Two Backup Jobs, Two Separate Restore Targets
 
-Lab này tạo:
+This lab creates:
 
-- `db`: PostgreSQL 17, một database `labdb` có schema `lab` và table `orders`; volume `postgres_data`.
-- `file_writer`: one-off tool tạo file trên `uploads_data`.
-- `backup_db`: one-off job dùng user PostgreSQL `backup_reader` chỉ có SELECT/USAGE trong schema `lab`, xuất custom-format dump.
-- `backup_files`: one-off job mount source uploads **read-only**, nén `tar.gz`.
-- `restore_db`: PostgreSQL riêng trên volume `restore_pgdata`, **không dùng** volume source.
-- `restore_files`: giải nén vào `restore_uploads_data` riêng, **không đè** source uploads.
+- `db`: PostgreSQL 17, one database `labdb` with schema `lab` and table `orders`; volume `postgres_data`.
+- `file_writer`: one-off tool creating a file on `uploads_data`.
+- `backup_db`: one-off job using PostgreSQL user `backup_reader` with only SELECT/USAGE in schema `lab`, exporting a custom-format dump.
+- `backup_files`: one-off job mounting source uploads **read-only**, creating a `tar.gz` archive.
+- `restore_db`: separate PostgreSQL on volume `restore_pgdata`, **not using** the source volume.
+- `restore_files`: extracts into separate `restore_uploads_data`, **not overwriting** source uploads.
 
-Hai artifacts cùng có `BACKUP_SET` dạng UTC timestamp; đó là **nhãn nhóm**, không phải bằng chứng snapshot atomic. Trong lab không có API/worker liên tục ghi, ta sẽ **chủ động không ghi thêm** trong thời gian chạy hai backup jobs.
+Both artifacts share a UTC timestamp `BACKUP_SET`; that is a **grouping label**, not proof of an atomic snapshot. Because the lab has no continuously writing API/worker, we **intentionally make no further writes** while both backup jobs run.
 
-### 5.1. Thư mục và secret demo
+### 5.1. Directories and Demo Secrets
 
-Cần Docker Compose V2 và Linux containers, có thể pull `postgres:17-alpine` và `alpine:3.21`, cùng Python 3 trên host để tạo demo passwords. Không publish port DB lên host.
+Requires Docker Compose V2 and Linux containers, ability to pull `postgres:17-alpine` and `alpine:3.21`, plus Python 3 on the host to generate demo passwords. No DB port is published to the host.
 
 ~~~text
 backup-scope-lab/
@@ -288,7 +288,7 @@ backups/
 *.sha256
 ~~~
 
-Sinh **ba password khác nhau** mà không in giá trị:
+Generate **three distinct passwords** without printing their values:
 
 ~~~bash
 python3 - <<'PY'
@@ -302,26 +302,26 @@ for name in ("db_admin_password", "backup_reader_password", "restore_password"):
     if path.exists():
         raise SystemExit(f"Refusing to overwrite: {name}")
     path.write_text(secrets.token_urlsafe(36) + "\n", encoding="utf-8")
-    # Lab Compose local: PostgreSQL entrypoint hạ quyền sang user postgres,
-    # nên file bind-backed secret phải đọc được bên trong container.
-    # Thư mục cha .private vẫn bị khóa 0700 trên host POSIX.
+    # Local Compose lab: PostgreSQL entrypoint drops privileges to user postgres,
+    # so the bind-backed secret file must be readable inside the container.
+    # Parent directory .private stays locked at 0700 on a POSIX host.
     path.chmod(0o644)
     print(f"Created {name}: [REDACTED]")
 PY
 ~~~
 
-Lab dùng password được sinh từ tập ký tự URL-safe hẹp để bootstrap SQL dưới đây. Với **Compose local file-backed secrets**, file nguồn có thể được bind mount với permission của host, trong khi PostgreSQL entrypoint hạ quyền từ root sang user `postgres`. Vì vậy lab đặt file nguồn `0644` **bên trong thư mục host `.private` được khóa `0700`** để process PostgreSQL không phải root vẫn đọc được file secret đã cấp. Đây chỉ là lựa chọn tương thích cho lab trên host POSIX một người dùng: không dùng file `0644` rải rác ngoài thư mục riêng tư trong production. Trong môi trường thật, ưu tiên secret manager hoặc ownership/ACL/UID/GID được kiểm chứng, file có mode hạn chế phù hợp và host permissions riêng; không tùy tiện `chmod 777` để chữa lỗi. `.gitignore` không mã hóa dữ liệu và không xóa secrets đã từng được commit; nếu secret bị lộ phải rotate/thu hồi.
+The lab uses passwords generated from a narrow URL-safe character set for the bootstrap SQL below. With **local file-backed Compose secrets**, the source file may be bind-mounted with host permissions while the PostgreSQL entrypoint drops privileges from root to user `postgres`. Thus the lab sets the source file to `0644` **inside a host `.private` folder locked to `0700`** so the non-root PostgreSQL process can read the provided secret. This is purely a compatibility choice for a single-user POSIX lab host: do not scatter `0644` files outside private directories in production. In real environments, prefer a secret manager or verified ownership/ACL/UID/GID, appropriately restricted file modes, and dedicated host permissions; never `chmod 777` to work around errors. `.gitignore` does not encrypt data or remove previously committed secrets; if a secret is exposed, rotate/revoke it.
 
-### 5.2. Bootstrap PostgreSQL và quyền chỉ đọc
+### 5.2. Bootstrap PostgreSQL and Read-Only Privileges
 
-Tạo `initdb/01_setup.sh`:
+Create `initdb/01_setup.sh`:
 
 ~~~sh
 #!/bin/sh
 set -eu
 backup_pw="$(cat /run/secrets/backup_reader_password)"
 
-# Chỉ chấp nhận ký tự token_urlsafe của lab trước khi đặt vào SQL.
+# Accept only lab token_urlsafe characters before embedding into SQL.
 case "$backup_pw" in
   ""|*[!A-Za-z0-9_-]*)
     echo "Invalid lab backup password format" >&2
@@ -355,13 +355,13 @@ unset backup_pw
 echo "Lab schema and restricted backup_reader provisioned"
 ~~~
 
-Official PostgreSQL image xử lý `/docker-entrypoint-initdb.d/*.sh` khi **khởi tạo cluster mới**. Khi `postgres_data` đã chứa cluster, sửa bootstrap script hoặc secret file không khiến script tự chạy lại. Đảm bảo file dùng LF line endings; trên POSIX có thể `chmod +x initdb/01_setup.sh` để chạy như shell script, hoặc để entrypoint source file theo quy tắc của official image.
+The official PostgreSQL image runs `/docker-entrypoint-initdb.d/*.sh` only when **initializing a new cluster**. Once `postgres_data` already holds a cluster, editing bootstrap scripts or secret files will not trigger them to re-run. Ensure LF line endings; on POSIX, you can `chmod +x initdb/01_setup.sh` to execute it as a shell script, or let the entrypoint source it per official image rules.
 
-**Giới hạn bảo mật:** Script lab xác thực password chỉ chứa ký tự do `token_urlsafe` sinh rồi nội suy vào SQL qua stdin; **không áp dụng cách nối SQL string này với dữ liệu bất kỳ**. Production cần quy trình provisioning/secret rotation được review, tránh ghi SQL statement có password vào log/argv. Role này không được cấp superuser hay quyền ghi, nhưng vẫn có thể đọc dữ liệu trong schema `lab`.
+**Security limitation:** The lab script validates that the password contains only `token_urlsafe` characters before interpolating into SQL via stdin; **do not apply this SQL string interpolation pattern to arbitrary input**. Production requires reviewed provisioning/secret rotation workflows that avoid logging SQL statements containing passwords or exposing them in argv. This role has no superuser or write privileges, though it can still read data inside schema `lab`.
 
-### 5.3. Cấu hình Compose: dịch vụ nguồn và one-off backup
+### 5.3. Compose Configuration: Source Services and One-Off Backups
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ~~~yaml
 name: backup-scope-lab
@@ -527,19 +527,19 @@ secrets:
     file: ./.private/restore_password
 ~~~
 
-**Ký tự `$` trong Compose:** Shell ở container cần nhận `${BACKUP_SET}`, nhưng Compose nội suy biến có `$` trong YAML trước khi tạo container. Vì vậy ở phần `command` của job, phải viết **`$${BACKUP_SET}`** để chuyển thành `${BACKUP_SET}` ở shell. Tương tự, `$$(...)` giữ command substitution chạy trong container. Tránh đưa secrets vào biến nội suy để không lộ qua `docker compose config`.
+**`$` characters in Compose:** The container shell needs `${BACKUP_SET}`, while Compose interpolates `$` variables in YAML before creating containers. Therefore inside the job's `command`, write **`$${BACKUP_SET}`** so it passes through as `${BACKUP_SET}` to the shell. Similarly, `$$(...)` keeps command substitution inside the container. Avoid putting secrets into interpolated variables so they are not exposed via `docker compose config`.
 
-**Giới hạn scope và quyền:**
+**Scope and permission boundaries:**
 
-- `backup_db` chỉ nhận `backup_reader_password`, kết nối DB qua network, **không** mount `postgres_data`.
-- `backup_files` chỉ mount `uploads_data:/source:ro`, không được cấp DB password và không có network.
-- `restore_db` dùng volume `restore_pgdata` độc lập; admin password **khác** source.
-- `restore_files` giải nén vào `restore_uploads_data`, không đè source uploads.
-- `./backups` là host staging writable đối với backup jobs, **không phải immutable/off-host**.
-- `--schema=lab` tạo **partial logical dump có chủ ý**, không phải toàn bộ DB/cluster.
-- Các service backup/restore có profiles để không chạy cùng core `db` trong lần `up -d` mặc định.
+- `backup_db` receives only `backup_reader_password`, connects to DB over the network, and does **not** mount `postgres_data`.
+- `backup_files` mounts only `uploads_data:/source:ro`, has no DB password, and has no network.
+- `restore_db` uses an independent `restore_pgdata` volume; its admin password **differs** from source.
+- `restore_files` extracts into `restore_uploads_data`, never overwriting source uploads.
+- `./backups` is host staging writable by backup jobs, **not immutable or off-host**.
+- `--schema=lab` creates an **intentional partial logical dump**, not the entire DB/cluster.
+- Backup/restore services use profiles so they do not start alongside core `db` on a default `up -d`.
 
-### 5.4. Preflight Compose trước khi ghi dữ liệu
+### 5.4. Compose Preflight Before Writing Data
 
 ~~~bash
 docker compose version
@@ -550,12 +550,12 @@ docker compose config --services
 docker compose config --volumes
 ~~~
 
-Xác nhận đúng đường dẫn secret nguồn, source volume và restore volume **khác nhau**, file backup mount như dự kiến, role backup không nhận admin secret, không có published database port. Trong lab có thể xem `docker compose config` đầy đủ; môi trường thật phải tránh in model nội suy chứa credentials/path nhạy cảm.
+Confirm the secret source paths, that source and restore volumes **differ**, that backup mounts match expectations, that backup roles do not receive the admin secret, and that no database port is published. In the lab you may view full `docker compose config`; in real environments, avoid printing interpolated models containing sensitive credentials or paths.
 
-`config --quiet` không chứng minh backup job có quyền đọc secret, kết nối được PostgreSQL hoặc tạo archive hợp lệ; phải đọc log và kiểm thử runtime.
-### 5.5. Chạy database và tạo dữ liệu mẫu
+`config --quiet` does not prove backup jobs can read secrets, connect to PostgreSQL, or produce valid archives; inspect logs and test at runtime.
+### 5.5. Run the Database and Seed Sample Data
 
-Trong đúng thư mục `backup-scope-lab`:
+Inside `backup-scope-lab`:
 
 ~~~bash
 docker compose up -d db
@@ -563,20 +563,20 @@ docker compose ps --all
 docker compose logs --tail=50 db
 ~~~
 
-PostgreSQL tạo cluster và chạy `01_setup.sh` trong lần init đầu. Đợi DB healthy, rồi đọc bảng:
+PostgreSQL creates the cluster and runs `01_setup.sh` on initial init. Wait for DB to become healthy, then query the table:
 
 ~~~bash
 docker compose exec db psql -U lab_admin -d labdb -Atc \
   "SELECT id, note FROM lab.orders ORDER BY id;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 1|before-backup
 ~~~
 
-Tạo file demo vào named volume uploads:
+Create the demo file inside the uploads named volume:
 
 ~~~bash
 docker compose --profile tools run --rm --no-deps file_writer
@@ -584,13 +584,13 @@ docker compose --profile tools run --rm --no-deps \
   file_writer "cat /uploads/report.txt"
 ~~~
 
-Kỳ vọng `before-backup`.
+Expected: `before-backup`.
 
-**Điều kiện tính nhất quán của lab:** Từ đây đến khi hai archive được tạo xong, không có ứng dụng hay người dùng nào khác ghi vào PostgreSQL hoặc uploads. Nếu có writer khác, bạn phải dừng/điều phối writer trước, không chỉ tin rằng hai lệnh backup chạy nhanh.
+**Lab consistency condition:** From here until both archives are created, no other application or user writes to PostgreSQL or uploads. If other writers exist, you must stop or coordinate them first, rather than merely hoping the two backup commands run fast enough.
 
-### 5.6. Kiểm tra backup reader trước khi tạo bản sao
+### 5.6. Verify `backup_reader` Before Creating a Copy
 
-Đọc thuộc tính role (không in password):
+Read role attributes (without printing passwords):
 
 ~~~bash
 docker compose exec db psql -U lab_admin -d labdb -c \
@@ -598,9 +598,9 @@ docker compose exec db psql -U lab_admin -d labdb -c \
    FROM pg_roles WHERE rolname = 'backup_reader';"
 ~~~
 
-Kỳ vọng role tồn tại và các cột `rolsuper`, `rolcreatedb`, `rolcreaterole` đều `f`.
+Expect the role to exist and `rolsuper`, `rolcreatedb`, `rolcreaterole` all equal `f`.
 
-Một kiểm tra quyền đọc:
+A read-privilege check:
 
 ~~~bash
 docker compose exec db psql -U lab_admin -d labdb -Atc \
@@ -609,53 +609,53 @@ docker compose exec db psql -U lab_admin -d labdb -Atc \
    );"
 ~~~
 
-Kỳ vọng `t`. Đừng coi một câu SELECT đủ chứng minh role có thể backup toàn bộ production database. Bài lab chỉ dùng schema đơn giản, không bật RLS và không có large objects ngoài scope.
+Expected: `t`. Do not treat a single `SELECT` as sufficient proof that the role can back up an entire production database. The lab uses a simple schema without RLS or out-of-scope large objects.
 
-### 5.7. Đặt ID và chạy một bộ backup
+### 5.7. Set an ID and Run One Backup Set
 
-Trên shell POSIX, sinh một timestamp UTC:
+On a POSIX shell, generate a UTC timestamp:
 
 ~~~bash
 BACKUP_SET="$(date -u +%Y%m%dT%H%M%SZ)"
 printf 'BACKUP_SET=%s\n' "$BACKUP_SET"
 ~~~
 
-Ví dụ dạng `20261130T020000Z`. Đừng dùng nhãn ví dụ cũ nếu thực tế đang chạy vào ngày khác. Một bộ backup sẽ gồm hai archive có **cùng ID**, nhưng không mặc nhiên là snapshot atomic.
+Example format `20261130T020000Z`. Do not reuse an old example label if actually running on a different day. A backup set consists of two archives sharing **the same ID**, though that does not automatically make it an atomic snapshot.
 
-Tạo dump PostgreSQL bằng role `backup_reader`:
+Create the PostgreSQL dump using `backup_reader`:
 
 ~~~bash
 docker compose --profile backup run --rm \
   -e BACKUP_SET="$BACKUP_SET" backup_db
 ~~~
 
-Tạo archive uploads từ source mount read-only:
+Create the uploads archive from the read-only source mount:
 
 ~~~bash
 docker compose --profile backup run --rm --no-deps \
   -e BACKUP_SET="$BACKUP_SET" backup_files
 ~~~
 
-Ví dụ output:
+Example output:
 
 ~~~text
 DB backup created: labdb-lab-20261130T020000Z.dump
 Uploads backup created: uploads-20261130T020000Z.tar.gz
 ~~~
 
-Job từ chối ghi đè nếu file đích đã tồn tại. Khi thử lại với **cùng** `BACKUP_SET`, nó có thể báo lỗi; đó là một guardrail có chủ đích. Một lịch tự động thực tế cần lock, unique run ID, retry policy và xử lý backup set failed/partial.
+The job refuses to overwrite if the target file already exists. Re-running with the **same** `BACKUP_SET` will fail; that is an intentional guardrail. A real automated schedule needs locks, unique run IDs, retry policies, and handling for failed/partial backup sets.
 
-Các file sẽ nằm trong `./backups` của Docker host đã chạy lệnh. Tùy Docker Engine/rootless/Desktop, file bind mount có thể mang owner/permission khác khi nhìn từ host. **Đừng dùng chmod 777**; cần giải quyết đúng ownership hoặc staging integration.
+The files will reside in `./backups` on the Docker host that ran the command. Depending on Docker Engine/rootless/Desktop, bind-mounted files may appear with different owners/permissions on the host. **Do not use `chmod 777`**; solve ownership or staging integration properly.
 
-### 5.8. Kiểm tra checksum và catalog
+### 5.8. Verify Checksums and Catalog
 
-Liệt kê artifacts:
+List artifacts:
 
 ~~~bash
 ls -lh backups/
 ~~~
 
-Kỳ vọng có bốn file với cùng backup ID:
+Expect four files sharing the same backup ID:
 
 ~~~text
 labdb-lab-<BACKUP_SET>.dump
@@ -664,7 +664,7 @@ uploads-<BACKUP_SET>.tar.gz
 uploads-<BACKUP_SET>.tar.gz.sha256
 ~~~
 
-Kiểm tra hash trên host:
+Verify hashes on the host:
 
 ~~~bash
 (cd backups && \
@@ -672,31 +672,31 @@ Kiểm tra hash trên host:
   sha256sum -c "uploads-${BACKUP_SET}.tar.gz.sha256")
 ~~~
 
-Kỳ vọng hai dòng `OK`. Checksum được tạo bằng **tên file tương đối** trong `/backup-out`, nên khi kiểm tra trong thư mục `backups` của host, các tên vẫn trỏ đúng file. Trên macOS nếu không có `sha256sum`, có thể dùng `shasum -a 256 -c` cho từng file `.sha256`; hai công cụ nhận định dạng checksum kiểu phổ biến tương thích trong trường hợp lab này.
+Expect two `OK` lines. Checksums were generated using **relative filenames** inside `/backup-out`, so verifying inside the host `backups` directory resolves the files properly. On macOS without `sha256sum`, use `shasum -a 256 -c` per `.sha256` file; both tools accept the common checksum format used in this lab.
 
-**Quan trọng:** `pg_restore --list` trong job kiểm tra custom-format catalog có thể đọc được. Checksum phát hiện file bị thay so với hash nguồn tin cậy. **Cả hai không chứng minh backup đã restore thành công.**
+**Important:** `pg_restore --list` inside the job checks that the custom-format catalog is readable. Checksums detect file modifications relative to a trusted source hash. **Neither proves the backup restores cleanly.**
 
-Lệnh đọc TOC sẽ dùng `restore_db` ở bước tiếp theo, vì service đó mount `./backups` **read-only**; không chạy lại `backup_db` chỉ để đọc TOC, vì nó là job tạo backup và có chế độ từ chối ghi đè.
+The TOC listing command will use `restore_db` in the next step because that service mounts `./backups` **read-only**; do not re-run `backup_db` just to inspect the TOC, as it is a backup creation job with overwrite protection.
 
-### 5.9. Ghi dữ liệu mới **sau** điểm backup
+### 5.9. Write New Data **After** the Backup Point
 
-Bây giờ cho phép thay đổi source nhằm chứng minh restore quay về snapshot cũ.
+Now allow source modifications to prove restore returns to the older snapshot.
 
-Thêm một hàng vào database nguồn:
+Insert a row into the source database:
 
 ~~~bash
 docker compose exec db psql -U lab_admin -d labdb -c \
   "INSERT INTO lab.orders(note) VALUES ('after-backup');"
 ~~~
 
-Thay file nguồn bằng nội dung mới:
+Replace the source file with new content:
 
 ~~~bash
 docker compose --profile tools run --rm --no-deps \
   file_writer "echo after-backup > /uploads/report.txt"
 ~~~
 
-Kiểm tra dữ liệu hiện tại:
+Inspect current data:
 
 ~~~bash
 docker compose exec db psql -U lab_admin -d labdb -Atc \
@@ -706,11 +706,11 @@ docker compose --profile tools run --rm --no-deps \
   file_writer "cat /uploads/report.txt"
 ~~~
 
-Kỳ vọng source database có **2 rows** và file source ghi `after-backup`. Backup artifacts vẫn là trạng thái **trước** hai thay đổi đó.
+Expect the source database to have **2 rows** and the source file to contain `after-backup`. Backup artifacts remain at the state **before** those two changes.
 
-### 5.10. Restore database vào container/volume khác
+### 5.10. Restore the Database into a Different Container/Volume
 
-Start **riêng** service restore database:
+Start **only** the restore database service:
 
 ~~~bash
 docker compose --profile restore up -d restore_db
@@ -718,18 +718,18 @@ docker compose --profile restore ps --all
 docker compose --profile restore logs --tail=30 restore_db
 ~~~
 
-Nhớ rằng `restore_db` có tên database `restorelab` và volume `restore_pgdata`. Nó **không dùng** `labdb` hoặc `postgres_data` của nguồn.
+Remember `restore_db` has database name `restorelab` and volume `restore_pgdata`. It **does not use** source `labdb` or `postgres_data`.
 
-Xem catalog của bản dump:
+Inspect the dump catalog:
 
 ~~~bash
 docker compose --profile restore exec restore_db \
   pg_restore --list "/backup-in/labdb-lab-${BACKUP_SET}.dump"
 ~~~
 
-Kỳ vọng có objects tương ứng với schema `lab`, table `orders`, table data và sequence.
+Expect objects corresponding to schema `lab`, table `orders`, table data, and sequence.
 
-Restore bản dump vào database `restorelab` mới và trống:
+Restore the dump into the fresh, empty `restorelab` database:
 
 ~~~bash
 docker compose --profile restore exec -T \
@@ -748,9 +748,9 @@ docker compose --profile restore exec -T \
   '
 ~~~
 
-Không dùng `--clean` hoặc thao tác xóa database đang hoạt động để “thử restore”. Dữ liệu nguồn phải được bảo toàn. `--single-transaction` và `--exit-on-error` phù hợp để phát hiện/rollback lỗi SQL trong kịch bản restore đơn giản; không đồng nghĩa mọi phương án restore production đều có thể transaction như thế.
+Never use `--clean` or drop a live database just to “test restore.” Source data must be preserved. `--single-transaction` and `--exit-on-error` are suitable for catching/rolling back SQL errors in simple restore scenarios; that does not mean every production restore can run in a single transaction.
 
-Kiểm tra bản khôi phục:
+Verify the restored database:
 
 ~~~bash
 docker compose --profile restore exec restore_db \
@@ -758,46 +758,46 @@ docker compose --profile restore exec restore_db \
   "SELECT COUNT(*) FROM lab.orders;"
 ~~~
 
-Kỳ vọng **`1`**. Source `labdb` vẫn có **2 rows**. Nếu restore lỗi “schema already exists”, có thể bạn đang chạy lại trên target **không còn trống**; không vội chạy `--clean` với target chưa được kiểm tra.
+Expect **`1`**. Source `labdb` still has **2 rows**. If restore fails with “schema already exists,” you may be re-running against a **non-empty** target; do not rush to add `--clean` on an unverified target.
 
-### 5.11. Restore uploads vào volume riêng
+### 5.11. Restore Uploads into a Separate Volume
 
-Với cùng `BACKUP_SET`:
+Using the same `BACKUP_SET`:
 
 ~~~bash
 docker compose --profile restore run --rm --no-deps \
   -e BACKUP_SET="$BACKUP_SET" restore_files
 ~~~
 
-Job giải nén archive đã tạo **chỉ vào `restore_uploads_data`** và in:
+The job extracts the created archive **only into `restore_uploads_data`** and prints:
 
 ~~~text
 Restored file content:
 before-backup
 ~~~
 
-Xác minh file nguồn vẫn có nội dung mới:
+Verify the source file still holds the new content:
 
 ~~~bash
 docker compose --profile tools run --rm --no-deps \
   file_writer "cat /uploads/report.txt"
 ~~~
 
-Kỳ vọng `after-backup`.
+Expect `after-backup`.
 
-Đây là restore drill tối thiểu theo mục tiêu bài học:
+This is the minimal restore drill matching the lesson goals:
 
-- DB và uploads **cùng backup set** đều khôi phục được vào đích độc lập.
-- Source DB/upload **không bị ghi đè**.
-- Snapshot cũ không chứa những thay đổi được thực hiện sau thời điểm backup.
-- Backup job không cần admin secret của database nguồn.
-- Restore operator có credential riêng cho database khôi phục.
+- Both DB and uploads from **the same backup set** restore into independent targets.
+- Source DB/uploads **are not overwritten**.
+- The older snapshot does not contain changes made after the backup timestamp.
+- The backup job does not require the source database's admin secret.
+- The restore operator uses separate credentials for the restored database.
 
-**Giới hạn:** Lab không có logic ứng dụng liên kết `orders` tới file path, nên thử nghiệm chưa xác minh cross-asset referential integrity thực sự. Trong production, phải kiểm tra DB references ↔ files, file checksums, quyền đọc, extension/schema compatibility, authentication và ứng dụng sau restore.
+**Limitation:** The lab has no application logic linking `orders` to file paths, so the test has not verified real cross-asset referential integrity. In production, verify DB references ↔ files, file checksums, read permissions, extension/schema compatibility, authentication, and the application after restore.
 
-### 5.12. Kiểm tra backup_reader không có quyền INSERT
+### 5.12. Verify `backup_reader` Lacks `INSERT` Permission
 
-Chỉ trên database lab, có thể thử một lệnh được thiết kế để **bị từ chối**, dùng password secret mà không in ra:
+Only on the lab database, you can run a statement designed to **be denied**, using the secret password without printing it:
 
 ~~~bash
 docker compose --profile backup run --rm --no-deps \
@@ -807,37 +807,37 @@ docker compose --profile backup run --rm --no-deps \
    -c "INSERT INTO lab.orders(note) VALUES ('\''not-allowed'\'');"'
 ~~~
 
-Kỳ vọng `permission denied for table orders`. Lệnh non-zero là kết quả kiểm tra phân quyền thành công; nếu INSERT thật sự thành công, dừng lại và kiểm tra grants, role membership hoặc đối tượng đang dùng.
+Expect `permission denied for table orders`. A non-zero exit indicates the permission check succeeded; if the `INSERT` succeeds, stop and check grants, role membership, or which object was targeted.
 
-Không chạy phép thử ghi thất bại này với production data và không đưa admin credential vào backup job chỉ để “dễ kiểm chứng”.
+Do not run failing-write tests against production data, and never pass admin credentials to a backup job just to “make verification easier.”
 
-### 5.13. Cleanup đúng phạm vi
+### 5.13. Properly Scoped Cleanup
 
-Khi đã thu thập kết quả:
+Once results are collected:
 
 ~~~bash
 docker compose --profile tools --profile backup \
   --profile restore down
 ~~~
 
-Lệnh `down` gỡ container và network nhưng mặc định **giữ named volumes** `postgres_data`, `uploads_data`, `restore_pgdata` và `restore_uploads_data`.
+`down` removes containers and networks while **preserving named volumes** `postgres_data`, `uploads_data`, `restore_pgdata`, and `restore_uploads_data` by default.
 
-**Chỉ khi xác nhận toàn bộ là data disposable của lab**, có thể chọn:
+**Only when confirming everything is disposable lab data**, you may choose:
 
 ~~~bash
 docker compose --profile tools --profile backup \
   --profile restore down --volumes
 ~~~
 
-`down --volumes` có thể xóa cả dữ liệu source và restore, không dùng để “reset” backup ở môi trường thật. Các file `./backups` và `.private` trên host **không tự bị lệnh này xóa**; chúng có vòng đời, retention và credential cleanup **riêng**.
+`down --volumes` can delete both source and restore data; do not use it to “reset” backups in real environments. `./backups` and `.private` files on the host **are not automatically deleted by this command**; they have **separate** lifecycles, retention, and credential cleanup.
 
-## 6. Đưa backup local thành chính sách production
+## 6. Turning Local Backups into Production Policy
 
-### 6.1. Lịch chạy và chống overlap
+### 6.1. Scheduling and Preventing Overlap
 
-Compose local **không có scheduler backup theo giờ tích hợp**. Có thể dùng cron, systemd timer, cloud scheduler hoặc một pipeline tin cậy gọi các one-off jobs.
+Local Compose **has no built-in hourly backup scheduler**. Use cron, systemd timers, cloud schedulers, or a trusted pipeline invoking one-off jobs.
 
-Ví dụ systemd timer **mang tính khái niệm**:
+A **conceptual** systemd timer example:
 
 ~~~ini
 [Unit]
@@ -852,7 +852,7 @@ RandomizedDelaySec=10min
 WantedBy=timers.target
 ~~~
 
-Một service unit liên quan:
+An associated service unit:
 
 ~~~ini
 [Unit]
@@ -866,53 +866,53 @@ WorkingDirectory=/srv/approved-project
 ExecStart=/usr/local/sbin/backup-stack-with-lock
 ~~~
 
-**Không copy/enable trên production** khi chưa triển khai script wrapper và phân quyền thật. Wrapper cần:
+**Do not copy or enable in production** without implementing a real wrapper script and permissions. The wrapper must:
 
-1. Kiểm tra đúng Docker context, project, Compose files và dữ liệu nguồn.
-2. Kiểm tra quyền đọc source và khóa backup không cho chạy đồng thời.
-3. Dựng `BACKUP_SET` duy nhất (UTC + run ID nếu cần).
-4. Đưa ứng dụng vào consistency window hoặc lấy snapshot theo kế hoạch.
-5. Chạy từng job và kiểm tra exit code/size/catalog/hash.
-6. Ghi manifest chính xác với begin/end/consistency point.
-7. Upload artifacts sang kho **off-host** và xác thực checksum/key policy tại đích.
-8. Chỉ đánh dấu `last_successful_backup` khi **mọi artifact bắt buộc** đã có.
-9. Gỡ quiesce theo quy trình an toàn ngay cả khi job thất bại.
-10. Gửi alert/số liệu; không coi output của scheduler là bằng chứng restore.
-11. Dọn staging tạm sau khi bảo đảm kho off-host đã nhận/giữ bản.
-12. Định kỳ tổ chức restore drill, không chỉ thử `pg_restore --list`.
+1. Verify the right Docker context, project, Compose files, and source data.
+2. Check source read permissions and acquire a lock preventing concurrent backup runs.
+3. Construct a unique `BACKUP_SET` (UTC + run ID if needed).
+4. Place the application into its consistency window or take a planned snapshot.
+5. Run each job and verify exit codes, sizes, catalogs, and hashes.
+6. Write an accurate manifest with start, finish, and consistency timestamps.
+7. Upload artifacts to **off-host** storage and verify checksums/key policies at destination.
+8. Only update `last_successful_backup` once **every required artifact** is present.
+9. Release quiescing safely even if a job fails.
+10. Emit alerts/metrics; do not treat scheduler exit status as restore proof.
+11. Clean temporary staging after confirming off-host storage received and retained the copy.
+12. Periodically run restore drills, not just `pg_restore --list`.
 
-`Persistent=true` có thể chạy bù khi host trở lại sau thời gian tắt, **không** khôi phục những dữ liệu đã mất cùng host. Lịch backup phải tính đường lưu trữ và failure domain, không chỉ thời điểm cron.
+`Persistent=true` catches up missed runs when a host returns from downtime; it **does not** recover data lost alongside the host. Schedules must account for storage paths and failure domains, not just cron times.
 
-### 6.2. Backup chain và retention
+### 6.2. Backup Chains and Retention
 
-Retention mẫu để thảo luận:
+Sample retention for discussion:
 
-| Loại bản | Giữ bao lâu (ví dụ) | Mục đích |
+| Copy Type | Example Retention | Purpose |
 | --- | --- | --- |
-| Hourly | 48 bản | Phục hồi lỗi được phát hiện sớm |
-| Daily | 14 ngày | Phát hiện lỗi trong nhiều ngày |
-| Weekly | 8 tuần | Lịch sử vài tháng |
-| Monthly | 12 tháng | Yêu cầu dài hạn theo policy |
-| Immutable/offline | Theo threat model | Kháng xóa/sửa bởi tài khoản bị chiếm |
+| Hourly | 48 copies | Recover from recently detected errors |
+| Daily | 14 days | Detect errors over multiple days |
+| Weekly | 8 weeks | Multi-month history |
+| Monthly | 12 months | Long-term policy requirements |
+| Immutable/offline | Per threat model | Resist deletion/tampering by compromised accounts |
 
-Lịch thực tế có thể khác rất nhiều. Không xóa base backup khi incremental/WAL còn phụ thuộc nó. Retention phải xử lý cả **legal hold, data deletion policies và encryption key lifecycle**.
+Real schedules vary widely. Never delete a base backup while incremental/WAL chains still depend on it. Retention must also honor **legal holds, data deletion policies, and encryption key lifecycles**.
 
-**Đừng cấp quyền `DELETE` trên mọi bản sao cho account upload hàng ngày**. Khi cần prune, dùng principal khác, được audit và bị ràng buộc bởi chính sách retention/immutability. Không chạy `docker volume prune` hay `docker system prune` trên Docker Engine dùng chung như một bước tự động của backup script.
+**Do not grant `DELETE` across all copies to the daily upload account.** When pruning is needed, use a separate audited principal constrained by retention/immutability policies. Never run `docker volume prune` or `docker system prune` on a shared Docker Engine as an automated backup step.
 
-### 6.3. Encryption, checksum và chữ ký không giống nhau
+### 6.3. Encryption, Checksums, and Signatures Are Not the Same
 
-- **SHA-256:** phát hiện file khác so với checksum đã tin cậy; không chống attacker đổi cùng lúc file và checksum.
-- **Encryption at rest:** bảo vệ nội dung backup nếu storage bị truy cập trái phép, phụ thuộc key policy.
-- **TLS in transit:** bảo vệ khi vận chuyển archive.
-- **Signature/authenticated manifest:** giúp phát hiện sửa đổi trái phép nếu signing key được bảo vệ độc lập.
-- **Immutable/WORM storage:** hạn chế xóa/sửa trong thời gian retention nếu được nền tảng thực thi.
-- **Restore drill:** xác minh rằng backup có thể tạo lại hệ thống và dữ liệu thực tế, không chỉ giải nén được.
+- **SHA-256:** detects file differences relative to a trusted checksum; does not stop an attacker who alters both file and checksum.
+- **Encryption at rest:** protects backup contents if storage is accessed without authorization, depending on key policy.
+- **TLS in transit:** protects archives during transport.
+- **Signatures/authenticated manifests:** detect unauthorized modification if the signing key is protected independently.
+- **Immutable/WORM storage:** restricts deletion/modification during retention if enforced by the platform.
+- **Restore drills:** verify backups can actually recreate the system and data, not merely decompress.
 
-Một bản dump được mã hóa tốt nhưng **mất key** là bản backup không thể khôi phục. Ngược lại, bản backup chỉ có checksum nhưng được chia sẻ công khai vẫn tạo rủi ro dữ liệu cá nhân.
+A well-encrypted dump whose **key is lost** is unrecoverable. Conversely, a backup with only a checksum shared publicly still creates a personal data exposure risk.
 
-### 6.4. Quy trình key và secret không nằm trong zip backup thông thường
+### 6.4. Key and Secret Processes Do Not Belong in Plain Backup Zips
 
-Một release manifest có thể ghi:
+A release manifest can record:
 
 ~~~yaml
 backup_set: "20261130T020000Z"
@@ -925,54 +925,54 @@ plaintext_secret_values: false
 restore_test_status: pending
 ~~~
 
-Không lưu mật khẩu hoặc private key plaintext chỉ vì “để restore cho nhanh”. Nếu khôi phục database cần credentials, thiết kế **kho bí mật có thể khôi phục và quyền cấp token mới** riêng. Đặc biệt đổi `POSTGRES_PASSWORD_FILE` trên host không tự thay password role đã lưu trong database cũ; credential rotation phải có bước server-side.
+Do not store plaintext passwords or private keys just to “make restores faster.” If restoring a database requires credentials, design a **recoverable secret vault and token-issuance permissions** separately. Specifically, changing `POSTGRES_PASSWORD_FILE` on the host does not automatically change role passwords inside an existing database; credential rotation requires a server-side step.
 
-## 7. Runbook chọn điểm khôi phục và thao tác có kiểm soát
+## 7. Runbook for Selecting a Recovery Point and Controlled Operations
 
-Khi có sự cố:
+During an incident:
 
-1. **Phân loại:** lỗi logic ứng dụng, DB bị xóa, file bị mất, ransomware, host disk failure hay deploy sai?
-2. **Ngăn phát sinh thêm hại:** dừng ghi/traffic đúng scope khi cần, giữ chứng cứ; đừng chạy `down --volumes`.
-3. **Xác định backup set/consistency point:** tìm bản gần nhất trước sự cố, phù hợp RPO.
-4. **Kiểm tra artifact và key:** archive, hashes, off-host objects, permission decrypt và tình trạng legal hold.
-5. **Xác minh scope:** DB/schema, globals, files, config, image, secrets và external dependencies.
-6. **Restore vào sandbox trước** nếu cho phép, tránh ghi đè dữ liệu gốc hoặc external volume dùng chung.
-7. **Kiểm chứng nghiệp vụ:** số bản ghi, file tồn tại, kiểm tra DB refs ↔ uploads, checksum, permissions, HTTP/SQL smoke test.
-8. **Đo RTO thực tế** từ lúc bắt đầu đến lúc người dùng có thể làm việc.
-9. **Lập kế hoạch cutover:** DNS/gateway, application shutdown, connection pools, cache warming, migration compatibility.
-10. **Ghi kết quả và audit:** ai duyệt, ai thao tác, artifacts/version, giới hạn dữ liệu mất, rollback.
-11. **Không xóa bản gốc** nếu còn cần điều tra hoặc chưa có bản thay thế đạt policy.
-12. **Hậu kiểm:** cập nhật lịch/scope/quyền/monitoring/retention từ nguyên nhân thực.
+1. **Classify:** application logic bug, dropped DB, lost files, ransomware, host disk failure, or bad deploy?
+2. **Prevent further damage:** stop writes/traffic within the right scope as needed and preserve evidence; never run `down --volumes`.
+3. **Identify backup set / consistency point:** locate the latest valid set prior to the incident meeting RPO.
+4. **Verify artifacts and keys:** archives, hashes, off-host objects, decrypt permissions, and legal hold status.
+5. **Verify scope:** DB/schemas, globals, files, configs, images, secrets, and external dependencies.
+6. **Restore into a sandbox first** when permitted, avoiding overwriting source data or shared external volumes.
+7. **Business verification:** row counts, file presence, DB refs ↔ uploads checks, checksums, permissions, HTTP/SQL smoke tests.
+8. **Measure actual RTO** from incident start until users can work.
+9. **Plan cutover:** DNS/gateway, application shutdown, connection pools, cache warming, migration compatibility.
+10. **Record results and audit:** approver, operator, artifacts/versions, data loss bounds, rollback path.
+11. **Keep the original** if still needed for investigation or until a policy-compliant replacement exists.
+12. **Postmortem:** update schedules, scope, permissions, monitoring, and retention from the root cause.
 
-### Những thao tác không được làm khi chưa có quyền và kế hoạch
+### Actions Prohibited Without Authorization and a Plan
 
-- Không `pg_restore --clean` vào DB production theo tên service suy đoán.
-- Không giải nén `tar.gz` không đáng tin vào volume nguồn; archive có thể chứa path/symlink bất thường.
-- Không sửa trực tiếp PGDATA từ container khác.
-- Không sao chép production dump vào laptop hoặc CI dev không được phê duyệt.
-- Không giải mã toàn bộ backup rồi đăng vào log/ticket.
-- Không xóa incremental base hoặc bản duy nhất restore được để lấy dung lượng.
-- Không xem một file `.dump` hợp lệ về format là bằng chứng đã phục hồi xong hệ thống.
+- Do not run `pg_restore --clean` against a production DB based on a guessed service name.
+- Do not extract untrusted `tar.gz` archives into source volumes; archives can contain unsafe paths/symlinks.
+- Do not modify PGDATA directly from another container.
+- Do not copy production dumps onto unapproved laptops or dev CI.
+- Do not decrypt entire backups and paste them into logs or tickets.
+- Do not delete incremental bases or the sole restorable copy to reclaim disk space.
+- Do not treat a validly formatted `.dump` file as proof that the system has been recovered.
 
-## 8. Monitoring và bằng chứng thành công
+## 8. Monitoring and Proof of Success
 
-Một backup pipeline tốt có các tín hiệu đo được:
+A strong backup pipeline exposes measurable signals:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question Answered |
 | --- | --- |
-| `last_restore_usable_backup_at` | Bản gần nhất thực sự có thể lấy để restore được tạo lúc nào? |
-| `consistency_at` | Dữ liệu backup tương ứng thời điểm nào? |
-| `archive_complete` | Các artifact bắt buộc đều không còn `.part` và có size hợp lệ? |
-| `checksum_verified` | Nguồn và bản off-host có trùng checksum? |
-| `off_host_verified` | Đã đọc được object từ failure domain độc lập? |
-| `encrypted_and_key_available` | Có thể decrypt và key còn hợp lệ? |
-| `retention_lock` | Bản sao đang được bảo vệ khỏi xóa đúng hạn? |
-| `restore_drill_result` | Restore và smoke test có pass? |
-| `RTO_measurement` | Thời gian phục hồi có đạt mục tiêu? |
-| `backup_reader_privileges` | Tài khoản backup chỉ có quyền đúng scope? |
-| `source_impact` | Backup làm tăng IO/DB latency tới mức nào? |
+| `last_restore_usable_backup_at` | When was the latest actually retrievable and restorable backup created? |
+| `consistency_at` | What point in time does the backed-up data represent? |
+| `archive_complete` | Are all required artifacts free of `.part` extensions and validly sized? |
+| `checksum_verified` | Do source and off-host copies have matching checksums? |
+| `off_host_verified` | Was the object successfully read from an independent failure domain? |
+| `encrypted_and_key_available` | Can it be decrypted and is the key still valid? |
+| `retention_lock` | Is the copy protected from premature deletion? |
+| `restore_drill_result` | Did the restore and smoke tests pass? |
+| `RTO_measurement` | Did the recovery time meet the target? |
+| `backup_reader_privileges` | Does the backup account hold only scoped privileges? |
+| `source_impact` | How much I/O or DB latency did the backup add? |
 
-Ví dụ manifest **chỉ mang tính mẫu, chưa phải kết quả lab**:
+Example manifest — **purely illustrative, not actual lab output**:
 
 ~~~json
 {
@@ -989,41 +989,41 @@ Ví dụ manifest **chỉ mang tính mẫu, chưa phải kết quả lab**:
 }
 ~~~
 
-Đừng đổi `off_host_verified` thành `true` nếu mới có `./backups` trên cùng host. Đừng báo `restore_drill: passed` chỉ vì checksum trùng. Từng trạng thái phải dựa trên hành động đã thực hiện và bằng chứng đã lưu.
+Do not flip `off_host_verified` to `true` when you only have `./backups` on the same host. Do not report `restore_drill: passed` merely because checksums matched. Every status must reflect executed actions and stored evidence.
 
-## 9. Bảng lỗi và phương pháp chẩn đoán
+## 9. Failure Matrix and Diagnostic Methods
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Chỉ backup DB, restore thiếu files | Scope chưa bao gồm uploads | Inventory/backup cả volumes/object storage và consistency check |
-| `pg_dump` lỗi permission denied | Role thiếu SELECT/USAGE/sequence hoặc RLS | Cấp quyền hẹp theo objects, không mặc định SUPERUSER |
-| Backup role INSERT được | Role/grants quá rộng | Thu hồi quyền, kiểm tra role inheritance và backup audit |
-| `pg_dump -n lab` thiếu object | Scope chỉ một schema | Cập nhật scope/backup toàn DB khi phù hợp, kiểm tra globals |
-| Archive PGDATA tar không phục hồi | Copy raw DB khi đang ghi | Dùng engine-aware backup, snapshot recovery đúng quy trình |
-| Hai artifacts cùng ID nhưng dữ liệu lệch | Writers vẫn hoạt động | Quiesce/snapshot/versioned objects, consistency point thực |
-| Lịch backup chồng nhau | Job lâu hơn cadence, không lock | Lock/timeout và ID duy nhất; không overwrite |
-| Backup file 0 B hoặc `.part` | Job bị ngắt/đầy disk | Exit checks, tmp rename, alert và retry có kiểm soát |
-| SHA OK nhưng restore lỗi | Format/schema/version khác hoặc archive thiếu data | Restore drill, catalog/extension/roles audit |
-| Dump trên host bị mất cùng disk | Không có bản off-host | Upload sang failure domain khác, test fetch/decrypt |
-| Backup operator xóa được lịch sử | IAM không tách write/delete | Append-only/object lock và retention role riêng |
-| Không decrypt được backup | KMS key/permission mất | Key recovery, rotation runbook và test định kỳ |
-| Backup tự in password | Debug echo/`set -x`/argument | Dùng secrets, tắt tracing, rotate credential lộ |
-| Docker context nhầm | CLI đang nối Engine khác | `docker context show`, project labels, approval |
-| Redis cache backup nhưng đơn hàng mất | Phân loại nguồn dữ liệu sai | Ưu tiên system of record và dependency mapping |
-| File upload restore ghi đè nội dung mới | Restore vào source volume | Restore vào volume mới, diff/cutover có kiểm soát |
-| Quên external DB/storage | Chỉ quan sát `docker volume ls` | Inventory tài sản ngoài Compose |
-| Backup chạy xong nhưng chưa off-host | Upload hoặc encryption step fail | Chỉ công bố success sau off-host verification |
-| `down -v` xóa source data | Nhầm cleanup với backup | Restore từ bản được quản lý, tránh cleanup phá hủy |
-| Retention xóa nhầm base backup | Quên chuỗi incremental/WAL | Chain-aware retention, legal hold và restore tests |
-| Backup job dùng Docker socket | Trao đặc quyền daemon quá rộng | Orchestrate từ trusted scheduler, không mount socket |
-| Host secret file không đọc được | UID/GID/mode của local file-backed secret | Kiểm tra quyền thực, chọn secret provider phù hợp |
-| DB role password đổi trong file nhưng không auth | Database role chưa rotate | Rotation tại DB + client credential đồng bộ |
-| Backup chậm, ảnh hưởng production | IO, nén, snapshot, full table scan | Stagger, rate limits, performance metrics |
-| Job thành công nhưng RPO bị vượt | Đo theo schedule thay vì điểm backup có thể restore | Theo dõi consistency timestamp và off-host status |
-| Không ai có quyền restore | Quá tách quyền nhưng thiếu on-call/runbook | Phê duyệt restore access, key recovery và diễn tập |
-| Backup quá cũ vẫn giữ dữ liệu nhạy cảm | Retention/delete policy thiếu | Review pháp lý, data lifecycle và secure erasure |
+| Only DB backed up; restore missing files | Scope excluded uploads | Inventory/back up volumes/object storage and verify consistency |
+| `pg_dump` permission denied | Role lacks SELECT/USAGE/sequence or blocked by RLS | Grant narrow object privileges; avoid defaulting to SUPERUSER |
+| Backup role can INSERT | Overly broad role/grants | Revoke privileges, audit role inheritance and backups |
+| `pg_dump -n lab` missing objects | Scope limited to one schema | Expand scope/back up whole DB as appropriate; check globals |
+| PGDATA `tar` archive fails to restore | Raw DB copied while writing | Use engine-aware backups or proper snapshot recovery |
+| Two artifacts with same ID have drifted data | Writers stayed active | Quiesce/snapshot/versioned objects; establish real consistency point |
+| Overlapping backup schedules | Job runs longer than cadence without lock | Locking, timeouts, and unique IDs; never overwrite |
+| 0 B or `.part` backup file | Interrupted job or full disk | Exit checks, temp rename, alerts, controlled retries |
+| SHA OK yet restore fails | Format/schema/version mismatch or incomplete archive | Restore drills, catalog/extension/roles audit |
+| Host dump lost with disk | No off-host copy | Upload to separate failure domain; test fetch/decrypt |
+| Backup operator can delete history | IAM failed to separate write/delete | Append-only/object lock and separate retention role |
+| Cannot decrypt backup | Lost KMS key or permission | Key recovery, rotation runbook, periodic tests |
+| Backup prints passwords | Debug `echo`/`set -x`/arguments | Use secrets, disable tracing, rotate leaked credentials |
+| Wrong Docker context | CLI connected to different Engine | `docker context show`, project labels, approvals |
+| Redis cache backed up while orders lost | Misclassified data sources | Prioritize systems of record and dependency mapping |
+| Upload restore overwrites new content | Restored into source volume | Restore to new volume; controlled diff/cutover |
+| Forgot external DB/storage | Looked only at `docker volume ls` | Inventory assets outside Compose |
+| Backup finished but not off-host | Upload or encryption step failed | Report success only after off-host verification |
+| `down -v` deleted source data | Confused cleanup with backup | Restore from managed copy; avoid destructive cleanup |
+| Retention deleted base backup prematurely | Ignored incremental/WAL chain | Chain-aware retention, legal hold, and restore tests |
+| Backup job uses Docker socket | Granted excessive daemon privileges | Orchestrate from trusted scheduler; never mount socket |
+| Host secret file unreadable | Local file-backed secret UID/GID/mode | Inspect actual permissions; choose appropriate secret provider |
+| DB role password changed in file but auth fails | Database role not rotated | Rotate in DB and synchronize client credentials |
+| Slow backup impacting production | I/O, compression, snapshots, full scans | Stagger schedules, rate limits, performance metrics |
+| Job succeeds yet RPO missed | Measured by schedule instead of restorable point | Track consistency timestamp and off-host status |
+| Nobody authorized to restore | Over-segregated duties without on-call/runbook | Approve restore access, key recovery, and drills |
+| Old backups still hold sensitive data | Missing retention/deletion policy | Legal review, data lifecycle, and secure erasure |
 
-### Bộ lệnh điều tra chỉ đọc
+### Read-Only Investigation Commands
 
 ~~~bash
 docker context show
@@ -1033,156 +1033,156 @@ docker compose config --volumes
 docker volume ls --filter "label=com.docker.compose.project=backup-scope-lab"
 docker compose logs --timestamps --tail=50 db
 
-# Xem role có đặc quyền cao không, không in password.
+# Check whether role has excessive privileges without printing passwords.
 docker compose exec db psql -U lab_admin -d labdb -c \
   "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole
    FROM pg_roles WHERE rolname = 'backup_reader';"
 
-# Xem artifact local; KHÔNG cat dump hoặc secret.
+# Inspect local artifacts; DO NOT cat dumps or secrets.
 ls -lh backups/
 ~~~
 
-Trong production, `docker compose config` đầy đủ hoặc `docker inspect` toàn bộ có thể in paths, env values, mount metadata nhạy cảm. Dùng bộ lọc và quyền phù hợp; không đưa raw output vào kênh công khai.
+In production, full `docker compose config` or `docker inspect` can print sensitive paths, env values, and mount metadata. Use filters and proper permissions; do not post raw output to public channels.
 
-## 10. Checklist review thời điểm, phạm vi và quyền
+## 10. Checklist for Reviewing Timing, Scope, and Permissions
 
-1. **Mỗi loại dữ liệu có owner và phân loại rõ**: DB, uploads, cache, queue, configs, secrets.
-2. **RPO/RTO được người chịu trách nhiệm phê duyệt**, không chỉ DevOps tự chọn.
-3. **Có cadence và consistency point** tương ứng mức thay đổi dữ liệu.
-4. **Lịch tính tới off-host verified** chứ không chỉ `pg_dump` exit 0.
-5. **Đặt timezone/UTC rõ** trong backup filenames, manifests, logs và scheduler.
-6. **Chống overlap** bằng lock, timeout, unique backup ID, retry và alert.
-7. **Có danh sách source assets đầy đủ**, gồm volumes/bind mounts/external services.
-8. **DB backup dùng công cụ theo engine**, không tar trực tiếp PGDATA đang active.
-9. **Chọn full/incremental/WAL/PITR** theo RPO và khả năng khôi phục thực tế.
-10. **Đảm bảo DB–uploads consistency** bằng quiesce/snapshot hoặc thiết kế versioned.
-11. **Có backup reader quyền hẹp**, kiểm tra thực tế trên schema/table/sequence.
-12. **Backup files job mount source read-only**, không có quyền sửa files nguồn.
-13. **Không mount Docker socket** vào backup container.
-14. **Backup writer không có quyền xóa history** hoặc đổi retention.
-15. **Restore operator có quyền target riêng**, không mặc định được quyền production.
-16. **Secrets có lifecycle riêng**, không lưu plaintext trong archive/config public.
-17. **Staging backup directory bị giới hạn quyền host**, không dùng chmod 777.
-18. **Bản sao được chuyển off-host**, tránh chung host/disk failure domain.
-19. **Có encryption và key recovery**, không giữ key chung với data plaintext.
-20. **Có checksum/signature và immutable/offline copy khi cần**.
-21. **Không đánh dấu success khi artifact còn `.part` hoặc thiếu catalog/hash**.
-22. **Quản lý retention theo chain và legal hold**, không xóa base backup còn dùng.
-23. **Có monitoring last-success và alerts** về độ cũ backup, IO, size, upload failure.
-24. **Có restore drill vào môi trường riêng**, so sánh row counts/files/metadata.
-25. **Restore drill kiểm tra nghiệp vụ**, không chỉ format/checksum.
-26. **Ghi image/config/schema version** để triển khai lại hệ thống đúng phiên bản.
-27. **Có kế hoạch rollback/cutover** không ghi đè source vô ý.
-28. **Cấp quyền thử production restore theo approval và audit**.
-29. **Không dùng `down --volumes`/`prune` trong quy trình backup thường ngày**.
-30. **Xem lại scope backup khi thêm service, schema, volume hoặc external dependency**.
+1. **Every data type has a clear owner and classification**: DB, uploads, cache, queues, configs, secrets.
+2. **RPO/RTO are approved by accountable owners**, not chosen unilaterally by DevOps.
+3. **Cadence and consistency points** match data change rates.
+4. **Schedules measure up to off-host verified**, not just `pg_dump` exit 0.
+5. **Timezones/UTC are explicit** in backup filenames, manifests, logs, and schedulers.
+6. **Overlap is prevented** with locks, timeouts, unique backup IDs, retries, and alerts.
+7. **Source asset inventory is complete**, including volumes, bind mounts, and external services.
+8. **DB backups use engine-aware tools**, never tarring active PGDATA directly.
+9. **Full/incremental/WAL/PITR** chosen based on RPO and actual recoverability.
+10. **DB–uploads consistency** enforced via quiesce/snapshot or versioned design.
+11. **Least-privilege backup reader**, verified on schemas, tables, and sequences.
+12. **File backup jobs mount sources read-only**, unable to modify source files.
+13. **Docker socket is never mounted** into backup containers.
+14. **Backup writers cannot delete history** or alter retention.
+15. **Restore operators hold separate target permissions**, not default production write access.
+16. **Secrets have a separate lifecycle**, never stored plaintext in public archives/configs.
+17. **Staging backup directories use restricted host permissions**, never `chmod 777`.
+18. **Copies are moved off-host**, avoiding a shared host/disk failure domain.
+19. **Encryption and key recovery exist**, without storing keys alongside plaintext data.
+20. **Checksums/signatures and immutable/offline copies** are used where needed.
+21. **Never mark success while `.part` files remain or catalog/hash checks are missing.**
+22. **Retention tracks chains and legal holds**, never deleting an in-use base backup.
+23. **Last-success monitoring and alerts** cover backup age, I/O, size, and upload failures.
+24. **Restore drills target a separate environment**, comparing row counts, files, and metadata.
+25. **Restore drills verify business functionality**, not only formats/checksums.
+26. **Image/config/schema versions are recorded** to redeploy the matching stack version.
+27. **Rollback/cutover plans exist** without accidentally overwriting source.
+28. **Production restore test permissions require approval and auditing.**
+29. **Never use `down --volumes` or `prune` in routine backup workflows.**
+30. **Re-review backup scope whenever adding services, schemas, volumes, or external dependencies.**
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** RPO và RTO khác nhau thế nào?  
-**Đáp án:** RPO là độ cũ dữ liệu khôi phục được chấp nhận; RTO là thời gian tối đa phục hồi dịch vụ.
+**Q1.** How do RPO and RTO differ?  
+**Answer:** RPO is the acceptable age of recovered data; RTO is the maximum acceptable time to restore the service.
 
-**Câu 2.** Vì sao backup hàng ngày không tự đáp ứng RPO 15 phút?  
-**Đáp án:** Khoảng giữa các điểm backup có thể dài hàng giờ; cần cơ chế incremental/log/PITR hoặc cadence phù hợp.
+**Q2.** Why does a daily backup not automatically meet a 15-minute RPO?  
+**Answer:** Gaps between backup points can span hours; you need incremental/log/PITR mechanisms or an appropriate cadence.
 
-**Câu 3.** Cùng tên `BACKUP_SET` có tạo atomic snapshot DB và uploads không?  
-**Đáp án:** Không. Phải quiesce writers, snapshot có điều phối hoặc cơ chế consistency tương đương.
+**Q3.** Does sharing a `BACKUP_SET` name create an atomic snapshot of DB and uploads?  
+**Answer:** No. You must quiesce writers, take coordinated snapshots, or use an equivalent consistency mechanism.
 
-**Câu 4.** Tại sao `pg_dump` phù hợp hơn `tar` PGDATA đang chạy?  
-**Đáp án:** `pg_dump` dùng transaction snapshot được PostgreSQL quản lý, còn raw file copy live không mặc nhiên nhất quán.
+**Q4.** Why is `pg_dump` better suited than tarring a running PGDATA?  
+**Answer:** `pg_dump` uses a PostgreSQL-managed transaction snapshot, whereas raw file copies of live DB files are not automatically consistent.
 
-**Câu 5.** `pg_dump --schema=lab` có backup toàn bộ cluster không?  
-**Đáp án:** Không, chỉ các đối tượng trong scope của một database, không tự bao gồm globals/roles khác.
+**Q5.** Does `pg_dump --schema=lab` back up the entire cluster?  
+**Answer:** No, only objects within that scope of a single database, excluding globals and other roles.
 
-**Câu 6.** Bản DB backup có đường dẫn upload nhưng không có file thì sao?  
-**Đáp án:** Restore có thể có broken references; phải backup files và kiểm tra liên kết.
+**Q6.** What happens if a DB backup holds upload paths but the files are missing?  
+**Answer:** Restore can yield broken references; you must back up files and validate links.
 
-**Câu 7.** Named volume Docker đã là off-host backup chưa?  
-**Đáp án:** Chưa. Đó là live storage, vẫn cùng failure domain nếu dùng driver local.
+**Q7.** Is a Docker named volume already an off-host backup?  
+**Answer:** No. It is live storage sharing the same failure domain when using the local driver.
 
-**Câu 8.** Backup reader có cần superuser không?  
-**Đáp án:** Không mặc định; ưu tiên CONNECT/USAGE/SELECT đúng phạm vi, xét ngoại lệ theo RLS/objects.
+**Q8.** Does `backup_reader` need superuser?  
+**Answer:** Not by default; prefer scoped CONNECT/USAGE/SELECT, evaluating exceptions for RLS or specific objects.
 
-**Câu 9.** Vì sao nên tách quyền backup writer và delete/retention?  
-**Đáp án:** Tài khoản backup bị chiếm quyền sẽ khó xóa/sửa toàn bộ lịch sử bản sao.
+**Q9.** Why separate backup writer and delete/retention permissions?  
+**Answer:** A compromised backup account cannot easily wipe or alter the entire copy history.
 
-**Câu 10.** Mount uploads `:ro` chặn điều gì?  
-**Đáp án:** Chặn job ghi vào source mount, không chặn nó sửa staging output được cấp writable.
+**Q10.** What does mounting uploads `:ro` block?  
+**Answer:** It prevents the job from writing to the source mount; it does not stop it from altering a writable staging output.
 
-**Câu 11.** SHA-256 có chứng minh archive không bị giả mạo không?  
-**Đáp án:** Không nếu attacker đổi cả archive và checksum; cần authenticated manifest/immutability.
+**Q11.** Does SHA-256 prove an archive was not tampered with?  
+**Answer:** Not if an attacker can alter both the archive and the checksum; authenticated manifests/immutability are required.
 
-**Câu 12.** Vì sao dùng `.part` rồi `mv`?  
-**Đáp án:** Tránh coi file đang được ghi dở là artifact đã hoàn tất.
+**Q12.** Why write `.part` and then `mv`?  
+**Answer:** To avoid treating an incomplete, mid-write file as a finished artifact.
 
-**Câu 13.** `pg_restore --list` pass đã đủ công bố backup restore-ready chưa?  
-**Đáp án:** Chưa, cần thử restore và kiểm tra dữ liệu/nghiệp vụ.
+**Q13.** Is passing `pg_restore --list` enough to declare a backup restore-ready?  
+**Answer:** No; you must test restoring and verify data/business workflows.
 
-**Câu 14.** Trong lab, source DB có 2 rows sau backup, restore cũ có mấy rows?  
-**Đáp án:** 1 row, vì backup được tạo trước lần INSERT tiếp theo.
+**Q14.** In the lab, the source DB has 2 rows after backup—how many rows does the old restore have?  
+**Answer:** 1 row, because the backup was taken before the subsequent INSERT.
 
-**Câu 15.** Vì sao restore DB vào `restore_pgdata`?  
-**Đáp án:** Để không ghi đè hoặc phá dữ liệu trong `postgres_data` nguồn.
+**Q15.** Why restore the DB into `restore_pgdata`?  
+**Answer:** To avoid overwriting or corrupting data in the source `postgres_data`.
 
-**Câu 16.** Vì sao `restore_files` không mount source uploads làm đích?  
-**Đáp án:** Restore có thể ghi đè file mới; dùng volume cô lập rồi kiểm tra và cutover có kiểm soát.
+**Q16.** Why does `restore_files` not mount source uploads as its target?  
+**Answer:** Restoring could overwrite newer files; use an isolated volume, verify, and cut over in a controlled manner.
 
-**Câu 17.** `down --volumes` có nguy cơ gì?  
-**Đáp án:** Nó có thể xóa named volumes source và restore, kể cả dữ liệu cần giữ.
+**Q17.** What risk does `down --volumes` carry?  
+**Answer:** It can delete both source and restore named volumes, including data that must be kept.
 
-**Câu 18.** File-backed Compose secret có tự là KMS không?  
-**Đáp án:** Không. Phải bảo vệ file nguồn/host, quản trị key/rotation theo hệ thống riêng.
+**Q18.** Is a file-backed Compose secret a KMS?  
+**Answer:** No. You must protect host source files and manage keys/rotation via dedicated systems.
 
-**Câu 19.** Vì sao tránh đưa password vào command-line arguments?  
-**Đáp án:** Process inspection/log/automation metadata có thể tiết lộ giá trị.
+**Q19.** Why avoid passing passwords in command-line arguments?  
+**Answer:** Process inspection, logs, and automation metadata can expose the value.
 
-**Câu 20.** Backup DB trong lab có thể INSERT không?  
-**Đáp án:** Không theo grants thiết kế; phép thử INSERT bằng `backup_reader` dự kiến bị permission denied.
+**Q20.** Can the lab's DB backup job execute `INSERT`?  
+**Answer:** Not under the configured grants; an `INSERT` test as `backup_reader` is expected to fail with permission denied.
 
-**Câu 21.** Tại sao cache Redis có thể không cần backup?  
-**Đáp án:** Nếu chỉ là cache có thể tái tạo; queue/session quan trọng phải phân loại lại.
+**Q21.** Why might a Redis cache not need backups?  
+**Answer:** If it holds purely reconstructible cache; critical queues/sessions must be reclassified.
 
-**Câu 22.** Khi host mất ổ đĩa, backup trong thư mục cùng host giúp được gì?  
-**Đáp án:** Không bảo đảm, vì backup cùng failure domain; cần bản off-host.
+**Q22.** When a host loses a disk, how much does a backup folder on the same host help?  
+**Answer:** Not reliably, because the backup shares the failure domain; an off-host copy is required.
 
-**Câu 23.** Tại sao metadata nên giữ secret reference thay vì secret value?  
-**Đáp án:** Tránh tạo một archive/manifest làm lộ credential; vault và rotation cần tách.
+**Q23.** Why should metadata record secret references rather than secret values?  
+**Answer:** To avoid creating an archive/manifest that leaks credentials; vaults and rotation must stay separate.
 
-**Câu 24.** Ai nên được phép restore vào production?  
-**Đáp án:** Restore operator được phê duyệt, có audit và scope target riêng; không mặc định mọi backup writer.
+**Q24.** Who should be allowed to restore into production?  
+**Answer:** Approved restore operators with auditing and scoped target privileges—not every backup writer by default.
 
-**Câu 25.** `Persistent=true` của systemd timer có đủ bảo đảm RPO không?  
-**Đáp án:** Không; nó có thể chạy bù lịch nhưng không phục hồi dữ liệu đã mất hoặc bản chưa off-host.
+**Q25.** Is systemd timer `Persistent=true` enough to guarantee RPO?  
+**Answer:** No; it catches up missed runs, but cannot recover lost data or un-uploaded copies.
 
-**Câu 26.** Vì sao phải chống overlap giữa các backup jobs?  
-**Đáp án:** Tránh tranh I/O, ghi đè artifact, sai consistency và trạng thái last-success.
+**Q26.** Why must overlapping backup jobs be prevented?  
+**Answer:** To prevent I/O contention, overwriting artifacts, inconsistent points, and misleading last-success states.
 
-**Câu 27.** Bản backup đã mã hóa nhưng mất key có khôi phục được không?  
-**Đáp án:** Không. Key recovery phải được thử trong restore drill.
+**Q27.** Can an encrypted backup be restored if the key is lost?  
+**Answer:** No. Key recovery must be exercised during restore drills.
 
-**Câu 28.** Restore SQL thành công đã đủ coi ứng dụng phục hồi chưa?  
-**Đáp án:** Chưa; phải kiểm tra file uploads, ACL, schema, secret, health và luồng nghiệp vụ.
+**Q28.** Is a successful SQL restore enough to consider the application recovered?  
+**Answer:** No; you must verify uploads, ACLs, schemas, secrets, health, and business flows.
 
-**Câu 29.** Vì sao timestamp bắt đầu job và consistency point phải tách?  
-**Đáp án:** Backup có thể kéo dài; độ mới dữ liệu phản ánh snapshot, không phải lúc file kết thúc ghi.
+**Q29.** Why must job start time and consistency point be tracked separately?  
+**Answer:** Backups can take a long time; data freshness reflects the snapshot time, not when the file finished writing.
 
-**Câu 30.** Có nên đưa production dump vào CI dev để tiện test không?  
-**Đáp án:** Không mặc định; dump có thể chứa dữ liệu nhạy cảm, cần môi trường được phép hoặc dữ liệu đã làm giả/ẩn danh.
+**Q30.** Should production dumps be brought into dev CI for testing convenience?  
+**Answer:** Not by default; dumps can contain sensitive data and require authorized environments or synthetic/anonymized data.
 
-**Ghi nhớ:** Một bản sao lưu đáng tin là **bộ artifact có consistency point, scope đủ phục hồi nghiệp vụ, quyền đọc/ghi/xóa tách biệt, nguồn ngoài host, integrity/immutability, key recovery và restore drill**. Docker Compose giúp chạy các jobs gắn với đúng service/volume, nhưng không thay thế thiết kế RPO/RTO, IAM, scheduler, backup storage hay kế hoạch phục hồi.
+**Remember:** A reliable backup is an **artifact set with an explicit consistency point, sufficient scope to recover the business, segregated read/write/delete permissions, off-host storage, integrity/immutability, key recovery, and a verified restore drill**. Docker Compose helps run jobs wired to the right services and volumes, but it does not replace RPO/RTO design, IAM, scheduling, backup storage, or a recovery plan.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Use volumes in Compose](https://docs.docker.com/compose/how-tos/volumes/): named volumes, source ownership và vòng đời dữ liệu.
-- Docker Docs — [Docker Engine volumes](https://docs.docker.com/engine/storage/volumes/): backup, restore và migration volumes.
-- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): file-backed secrets và per-service grants.
-- Docker Docs — [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): tách one-off backup/restore jobs khỏi stack mặc định.
-- Docker Docs — [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/): chạy one-off container, `--rm` và environment flags.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): tác động của `--volumes` và giữ named volume mặc định.
-- PostgreSQL Docs — [`pg_dump`](https://www.postgresql.org/docs/current/app-pgdump.html): consistent logical dump, custom format, privileges và schema selection.
-- PostgreSQL Docs — [`pg_restore`](https://www.postgresql.org/docs/current/app-pgrestore.html): list catalog, restore, transaction và error handling.
-- PostgreSQL Docs — [`pg_dumpall`](https://www.postgresql.org/docs/current/app-pg-dumpall.html): cluster-wide backup và global objects.
-- PostgreSQL Docs — [Continuous archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html): base backups, WAL và point-in-time recovery.
-- PostgreSQL Docs — [`GRANT`](https://www.postgresql.org/docs/current/sql-grant.html) và [`ALTER DEFAULT PRIVILEGES`](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html): quyền đọc tối thiểu.
-- Docker Official Image — [PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md): initialization scripts, `POSTGRES_PASSWORD_FILE` và PGDATA.
-- Redis Docs — [Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB/AOF và durability.
+- Docker Docs — [Use volumes in Compose](https://docs.docker.com/compose/how-tos/volumes/): named volumes, source ownership, and data lifecycles.
+- Docker Docs — [Docker Engine volumes](https://docs.docker.com/engine/storage/volumes/): backing up, restoring, and migrating volumes.
+- Docker Docs — [Use secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): file-backed secrets and per-service grants.
+- Docker Docs — [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): separating one-off backup/restore jobs from the default stack.
+- Docker Docs — [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/): running one-off containers, `--rm`, and environment flags.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): impact of `--volumes` and default named volume preservation.
+- PostgreSQL Docs — [`pg_dump`](https://www.postgresql.org/docs/current/app-pgdump.html): consistent logical dumps, custom format, privileges, and schema selection.
+- PostgreSQL Docs — [`pg_restore`](https://www.postgresql.org/docs/current/app-pgrestore.html): catalog listing, restores, transactions, and error handling.
+- PostgreSQL Docs — [`pg_dumpall`](https://www.postgresql.org/docs/current/app-pg-dumpall.html): cluster-wide backups and global objects.
+- PostgreSQL Docs — [Continuous archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html): base backups, WAL, and point-in-time recovery.
+- PostgreSQL Docs — [`GRANT`](https://www.postgresql.org/docs/current/sql-grant.html) and [`ALTER DEFAULT PRIVILEGES`](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html): least-privilege read access.
+- Docker Official Image — [PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md): initialization scripts, `POSTGRES_PASSWORD_FILE`, and PGDATA.
+- Redis Docs — [Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB/AOF and durability.

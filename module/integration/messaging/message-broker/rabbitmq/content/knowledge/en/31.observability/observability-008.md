@@ -1,31 +1,31 @@
-# Prometheus Plugin, thu thập metrics và dashboard Grafana
+# Prometheus Plugin, Metric Collection, and Grafana Dashboards
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi RabbitMQ nhận message qua exchange, định tuyến theo binding/routing key đến queue và consumer xử lý rồi ACK, hệ thống cần được quan sát **liên tục**, không chỉ kiểm tra broker còn chạy. Nếu Ready backlog tăng nhưng Unacked bằng 0, có thể consumer chưa start; nếu Unacked gần `prefetch × consumers`, có thể handler đang chậm; nếu message giảm vì TTL/DLX/overflow, queue rỗng chưa chắc đã xử lý thành công.
+When RabbitMQ receives messages via an exchange, routes them by binding/routing key to a queue, and consumers process and ACK them, the system needs **continuous** observability—not just checking whether the broker process is up. If the Ready backlog grows while Unacked is 0, consumers may not be started; if Unacked sits near `prefetch × consumers`, handlers may be slow; and if counts drop due to TTL/DLX/overflow, an empty queue does not guarantee successful processing.
 
-Bài thuộc chương **Quan sát hệ thống** của module RabbitMQ, tập trung xây dựng pipeline **RabbitMQ Prometheus Plugin → Prometheus → Grafana → cảnh báo**, kết hợp ứng dụng Java/Spring AMQP và quy trình vận hành cụm. Học xong bạn có thể:
+This lesson belongs to the **Observability** chapter of the RabbitMQ module and focuses on building the **RabbitMQ Prometheus Plugin → Prometheus → Grafana → Alerting** pipeline alongside Java/Spring AMQP applications and cluster operations. By the end, you will be able to:
 
-1. Bật `rabbitmq_prometheus`, kiểm tra cổng listener và endpoint metrics.
-2. Phân biệt `/metrics` (aggregated), `/metrics/per-object` và `/metrics/detailed?family=...`.
-3. Cấu hình Prometheus scrape từ **mọi RabbitMQ node**, chọn metric families, interval và labels.
-4. Đọc Ready, Unacked, Total, consumer count, publisher metrics, ACK/redelivery rate và node health.
-5. Nhập dashboard Grafana chính thức, tạo panel PromQL và biến lọc vhost/queue.
-6. Thiết kế cảnh báo theo backlog, availability, consumer health và SLO thay vì chỉ chọn threshold cố định.
-7. Bổ sung application metrics bằng Spring Boot Actuator/Micrometer để biết **business processing** đã hoàn tất chưa.
-8. Thực hành thử tải, dừng consumer, mô phỏng mất metrics và xử lý sự cố.
-9. Quản trị cardinality, bảo mật endpoint, retention và quy trình production.
+1. Enable `rabbitmq_prometheus`, verify its listener port, and inspect metrics endpoints.
+2. Distinguish `/metrics` (aggregated), `/metrics/per-object`, and `/metrics/detailed?family=...`.
+3. Configure Prometheus scraping across **every RabbitMQ node**, selecting metric families, intervals, and labels.
+4. Read Ready, Unacked, Total, consumer count, publisher metrics, ACK/redelivery rates, and node health.
+5. Import official Grafana dashboards and build PromQL panels plus vhost/queue template variables.
+6. Design alerts around backlogs, availability, consumer health, and SLOs rather than static count thresholds alone.
+7. Add application metrics via Spring Boot Actuator/Micrometer to confirm whether **business processing** actually succeeded.
+8. Practice load tests, stopping consumers, simulating telemetry outages, and troubleshooting.
+9. Manage cardinality, endpoint security, retention, and production workflows.
 
-> **Phạm vi:** RabbitMQ AMQP 0-9-1, classic/quorum queues, Prometheus và Grafana, với cú pháp RabbitMQ 4.x. Tên metric/family có thể thay đổi theo phiên bản; kiểm tra chính endpoint broker đang chạy trước khi áp dụng PromQL. RabbitMQ Streams có metrics offset/retention riêng, không dùng queue depth thay cho stream consumer lag.
+> **Scope:** RabbitMQ AMQP 0-9-1, classic/quorum queues, Prometheus, and Grafana, using RabbitMQ 4.x conventions. Metric/family names can vary across versions; verify against your live broker endpoint before deploying PromQL. RabbitMQ Streams expose separate offset/retention metrics—do not substitute queue depth for stream consumer lag.
 
-## 1. Pipeline quan sát RabbitMQ từ đầu đến cuối
+## 1. End-to-End RabbitMQ Observability Pipeline
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>Java/Spring"] -->|"basic.publish"| E{{"Exchange"}}
     E --> Q[("orders.billing.q")]
     Q --> C["Consumer<br/>ACK/NACK"]
-    B["rabbitmq_prometheus<br/>trên từng broker node"] -->|"/metrics"| M[("Prometheus TSDB")]
+    B["rabbitmq_prometheus<br/>on each broker node"] -->|"/metrics"| M[("Prometheus TSDB")]
     B -->|"/metrics/detailed"| M
     A["Spring Boot Actuator<br/>Micrometer"] -->|"/actuator/prometheus"| M
     M --> G["Grafana dashboard"]
@@ -35,40 +35,40 @@ flowchart LR
     C -. "handler latency" .-> A
 ```
 
-| Nguồn | Nên đo | Không tự chứng minh được |
+| Source | What to Measure | What It Cannot Prove Alone |
 | --- | --- | --- |
-| Broker RabbitMQ | Ready/Unacked/Total, deliver/ack/redeliver, queue consumers, publish/returns, disk/RAM, Raft metrics | Database đã commit, ứng dụng gọi API thành công hay không |
-| Ứng dụng Java/Spring Boot | Handler latency, success/failure, inbox duplicate, outbox backlog, dependency latency | Tất cả cluster nodes còn quorum hoặc message đã route đúng nếu app chưa nhận |
-| Hạ tầng | CPU, disk volume, packet loss, container restarts, saturation | Consumer đã ACK hay business event có tác động đúng |
+| RabbitMQ Broker | Ready/Unacked/Total, deliver/ack/redeliver, queue consumers, publish/returns, disk/RAM, Raft metrics | Whether the database committed or downstream API calls succeeded |
+| Java/Spring Boot App | Handler latency, success/failure, inbox duplicates, outbox backlog, dependency latency | Whether all cluster nodes still hold quorum or messages routed cleanly if app has not received them |
+| Infrastructure | CPU, disk volumes, packet loss, container restarts, saturation | Whether consumers ACKed or business events took effect |
 
-**Nguyên tắc:** sử dụng metrics RabbitMQ cho **trạng thái broker**, metrics ứng dụng cho **kết quả nghiệp vụ**, logs/traces để điều tra một event ID cụ thể. Không gắn eventId/messageId vào Prometheus labels.
+**Guiding rule:** use RabbitMQ metrics for **broker state**, application metrics for **business outcomes**, and logs/traces to investigate individual event IDs. Never attach `eventId`/`messageId` to Prometheus labels.
 
-## 2. Bật RabbitMQ Prometheus Plugin
+## 2. Enabling the RabbitMQ Prometheus Plugin
 
-`rabbitmq_prometheus` là exporter tích hợp trong RabbitMQ, phát HTTP text exposition format. Không cần viết riêng một service Java poll Management API nếu exporter đã cung cấp metrics cần thiết.
+`rabbitmq_prometheus` is a built-in exporter emitting HTTP text exposition format. You do not need to write a custom Java service polling the Management API when the exporter already exposes the needed metrics.
 
-| Port mặc định | Chức năng | Đối tượng |
+| Default Port | Function | Consumer |
 | --- | --- | --- |
-| `5672` / `5671` | AMQP / AMQPS (TLS) | Publisher, consumer |
-| `15672` | Management UI và HTTP API | Quản trị viên/operator |
-| `15692` | Prometheus HTTP metrics | Prometheus scraper trong mạng monitoring |
-| `15691` | Prometheus HTTPS metrics (nếu cấu hình) | Scraper TLS |
+| `5672` / `5671` | AMQP / AMQPS (TLS) | Publishers, consumers |
+| `15672` | Management UI and HTTP API | Administrators/operators |
+| `15692` | Prometheus HTTP metrics | Prometheus scraper inside monitoring network |
+| `15691` | Prometheus HTTPS metrics (if configured) | TLS scraper |
 
-Trên **mỗi broker node**:
+On **each broker node**:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 rabbitmq-plugins list -e
 rabbitmq-diagnostics -s listeners
 
-# Chỉ truy vấn ở môi trường được cấp quyền.
+# Query only in authorized environments.
 curl --fail --silent --show-error \
   http://127.0.0.1:15692/metrics | head -n 20
 ```
 
-Trong container, dùng `docker exec` (hoặc phương án thích hợp trên Kubernetes) để chạy CLI **trong node**. Plugin bật trên node A không bảo đảm đã bật trên B/C. Xem output `rabbitmq-diagnostics -s listeners` để biết cổng thật.
+In containers, use `docker exec` (or the appropriate Kubernetes mechanism) to run CLI commands **inside each node**. Enabling the plugin on node A does not enable it on B/C. Check `rabbitmq-diagnostics -s listeners` to confirm the live port.
 
-Ví dụ cấu hình `rabbitmq.conf`:
+Example `rabbitmq.conf`:
 
 ```ini
 prometheus.tcp.port = 15692
@@ -76,40 +76,40 @@ prometheus.return_per_object_metrics = false
 collect_statistics_interval = 10000
 ```
 
-`prometheus.return_per_object_metrics = false` giữ endpoint mặc định ở dạng aggregated, hạn chế chi phí. `collect_statistics_interval` tính bằng **mili giây**, ở đây 10 giây. Đừng mở `prometheus.tcp.ip = 0.0.0.0` ra mạng công cộng nếu không có network policy/firewall phù hợp.
+`prometheus.return_per_object_metrics = false` keeps the default endpoint aggregated to limit overhead. `collect_statistics_interval` is in **milliseconds** (10 seconds here). Never bind `prometheus.tcp.ip = 0.0.0.0` to a public network without strict firewall/network policies.
 
-**Đừng nhầm:** `http://broker:15672/api/overview` thuộc Management API, còn `http://broker:15692/metrics` thuộc plugin Prometheus. Cả hai cũng không thay thế publisher confirms hoặc consumer ACK.
+**Do not confuse:** `http://broker:15672/api/overview` belongs to the Management API, whereas `http://broker:15692/metrics` belongs to the Prometheus plugin. Neither replaces publisher confirms or consumer ACKs.
 
-## 3. Chọn endpoint: aggregate hay chi tiết theo queue?
+## 3. Choosing an Endpoint: Aggregated or Per-Queue Detailed?
 
-| Endpoint | Trả về | Dùng khi nào? |
+| Endpoint | Returns | When to Use |
 | --- | --- | --- |
-| `GET /metrics` | **Aggregated metrics** theo mặc định, không phải một series cho mỗi queue | Cluster/node overview, scrape thường xuyên |
-| `GET /metrics/per-object` | **Toàn bộ** per-object metrics, có thể rất tốn chi phí | Lab hoặc điều tra có phạm vi hẹp, đã benchmark |
-| `GET /metrics/detailed` | Chỉ các `family` và filters được yêu cầu | Queue/exchange panel, alert theo ứng dụng |
-| `GET /metrics/memory-breakdown` | Chi tiết memory allocation, có thể tốn CPU | Điều tra RAM, scrape thưa hơn |
+| `GET /metrics` | **Aggregated metrics** by default; no per-queue series | Cluster/node overview, frequent scraping |
+| `GET /metrics/per-object` | **All** per-object metrics; can be very expensive | Labs or tightly scoped, benchmarked investigations |
+| `GET /metrics/detailed` | Only requested `family` and filters | Queue/exchange panels and app-specific alerts |
+| `GET /metrics/memory-breakdown` | Detailed memory allocation; CPU-intensive | RAM debugging, scraped less frequently |
 
-### 3.1. Endpoint tổng hợp
+### 3.1. Aggregated Endpoint
 
 ```bash
 curl http://rabbit1:15692/metrics
 ```
 
-Để ý `/metrics` mặc định **không cung cấp mọi metric theo tên từng queue**. Bật `prometheus.return_per_object_metrics=true` trên hệ thống có hàng nghìn queue/connection có thể tạo hàng trăm nghìn series, tăng tải cho broker lẫn Prometheus. **Ưu tiên giữ false**.
+Notice `/metrics` by default **does not emit metrics broken down by individual queue name**. Setting `prometheus.return_per_object_metrics=true` on brokers with thousands of queues/connections can generate hundreds of thousands of series, straining both the broker and Prometheus. **Prefer keeping it `false`.**
 
-### 3.2. Endpoint chọn family
+### 3.2. Family-Filtered Endpoint
 
 ```bash
-# Ready, Unacked, Total, số consumer theo queue.
+# Ready, Unacked, Total, and consumer count per queue.
 curl 'http://rabbit1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count'
 
-# Thêm ACK và redelivery counters.
+# Add ACK and redelivery counters.
 curl 'http://rabbit1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_delivery_metrics'
 ```
 
-Điểm đặc biệt: `/metrics/detailed` **mặc định không trả metrics** nếu không có `family` phù hợp. Các metric từ endpoint này bắt đầu bằng `rabbitmq_detailed_`, còn endpoint aggregated dùng prefix `rabbitmq_` cho các metric tương ứng.
+Key behavior: `/metrics/detailed` **returns zero metrics by default** unless `family` parameters are specified. Metrics from this endpoint start with `rabbitmq_detailed_`, whereas aggregated `/metrics` uses `rabbitmq_`.
 
-Lọc ngay trên exporter:
+Filter right at the exporter:
 
 ```bash
 curl --get \
@@ -120,27 +120,27 @@ curl --get \
   'http://rabbit1:15692/metrics/detailed'
 ```
 
-`vhost` có thể xuất hiện nhiều lần; `queue` nhận **một regex**; `family` có thể lặp lại. Lọc tại exporter khác với việc scrape toàn bộ rồi chọn subset bằng Grafana/PromQL: cách sau vẫn phải trả chi phí serialize và lưu mọi series.
+`vhost` can appear multiple times; `queue` takes **one regex**; `family` can repeat. Filtering at the exporter avoids the serialization and TSDB storage cost of scraping everything and filtering later in Grafana/PromQL.
 
-### 3.3. Các family nên biết
+### 3.3. Families Worth Knowing
 
-| Family | Dữ liệu | Chi phí/nhận xét |
+| Family | Data | Cost / Notes |
 | --- | --- | --- |
-| `queue_coarse_metrics` | Ready, Unacked, Total | Nhẹ, phù hợp thường xuyên |
-| `queue_consumer_count` | Số consumer theo queue | Nhẹ hơn `queue_metrics` đầy đủ |
-| `queue_delivery_metrics` | Deliver/get, ACK, redelivery counters | Hữu ích xử lý backlog |
-| `exchange_metrics` | Publisher rate, confirms, unroutable returns | Gỡ lỗi định tuyến |
-| `node_coarse_metrics` | RAM, disk free, descriptors, sockets | Node health |
-| `node_metrics` | Resource limits, uptime và chỉ số node sâu hơn | Giám sát chi tiết |
-| `queue_metrics` | Consumer capacity, message bytes, queue memory | Đắt hơn coarse |
-| `ra_metrics` | Raft/quorum/stream | Khi dùng quorum queue/cluster |
+| `queue_coarse_metrics` | Ready, Unacked, Total | Lightweight, suitable for regular scraping |
+| `queue_consumer_count` | Registered consumers per queue | Cheaper than full `queue_metrics` |
+| `queue_delivery_metrics` | Deliver/get, ACK, redelivery counters | Useful for backlog triage |
+| `exchange_metrics` | Publish rate, confirms, unroutable returns | Routing debugging |
+| `node_coarse_metrics` | RAM, free disk, descriptors, sockets | Node health |
+| `node_metrics` | Resource limits, uptime, deeper node stats | Detailed node monitoring |
+| `queue_metrics` | Consumer capacity, message bytes, queue memory | More expensive than coarse |
+| `ra_metrics` | Raft/quorum/streams | When running quorum queues/clusters |
 | `connection_churn_metrics` | Connections/channels opened/closed | Reconnect storms |
 
-Nếu muốn xem `consumer_capacity`, `queue_metrics` phải được yêu cầu; `queue_consumer_count` chỉ đủ cho consumer count. Không copy toàn bộ danh sách family vào scrape production nếu dashboard chưa sử dụng.
+To retrieve `consumer_capacity`, `queue_metrics` must be requested; `queue_consumer_count` covers consumer count only. Do not copy every family into production scrape configs if your dashboards do not use them.
 
-## 4. Khởi động một broker lab
+## 4. Starting a Lab Broker
 
-Chỉ chạy các lệnh sau trên máy thử nghiệm có Docker; **không động chạm broker production**:
+Run these commands only on a test machine with Docker; **never touch production brokers**:
 
 ```bash
 docker run -d --name rabbitmq-obs-lab \
@@ -151,7 +151,7 @@ docker run -d --name rabbitmq-obs-lab \
   -p 127.0.0.1:15692:15692 \
   rabbitmq:4.4-management
 
-# Đợi node khởi động thành công rồi bật plugin:
+# Wait for node startup before enabling the plugin:
 docker exec rabbitmq-obs-lab \
   rabbitmq-plugins enable rabbitmq_prometheus
 
@@ -159,29 +159,29 @@ curl --fail http://127.0.0.1:15692/metrics
 curl 'http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count'
 ```
 
-Khi RabbitMQ container chưa ready, `docker exec`/`curl` có thể thất bại tạm thời; đợi readiness rồi thử lại. Nếu image version không được registry cho phép, thay bằng tag được đội vận hành phê duyệt. Ví dụ `RABBITMQ_DEFAULT_PASS` chỉ là password **lab**, tuyệt đối không dùng cho production.
+While the RabbitMQ container is still starting up, `docker exec`/`curl` may fail transiently; wait for readiness and retry. If that image tag is disallowed by your registry policy, substitute an approved tag. `RABBITMQ_DEFAULT_PASS` above is a **lab-only** password—never use it in production.
 
-**Networking:** `127.0.0.1` là loopback trên Docker host. Nếu Prometheus chạy ở **container khác**, `localhost:15692` trong Prometheus container sẽ không trỏ tới RabbitMQ; cần cùng Docker network và dùng DNS alias/container name, hoặc host gateway theo runtime.
+**Networking:** `127.0.0.1` is loopback on the Docker host. If Prometheus runs in **another container**, `localhost:15692` inside the Prometheus container will not reach RabbitMQ; place them on the same Docker network using DNS aliases/container names or an appropriate host gateway.
 
-Để tạo traffic, dùng publisher Java/Spring AMQP vào queue lab, có consumer `autoAck=false` rồi tạm dừng ACK:
+To generate test traffic, publish from Java/Spring AMQP to a lab queue with an `autoAck=false` consumer that pauses ACKs:
 
-1. Chưa có consumer → Ready tăng.
-2. Consumer nhận delivery chưa ACK → Ready giảm, Unacked tăng, Total chưa giảm.
-3. Consumer ACK → Unacked và Total giảm, ACK counter tăng.
-4. Consumer disconnect khi còn unacked → broker có thể requeue, sau đó redelivery tăng.
+1. No consumers → Ready climbs.
+2. Consumer receives deliveries without ACKing → Ready falls, Unacked climbs, Total stays flat.
+3. Consumer ACKs → Unacked and Total fall, ACK counter increments.
+4. Consumer disconnects while holding unacked deliveries → broker requeues, then redelivery increments.
 
-Không kỳ vọng mọi gauge cập nhật tức thì vì metrics được lấy theo chu kỳ. Khi hoàn tất lab:
+Do not expect gauges to update instantaneously because metrics are collected periodically. When finished with the lab:
 
 ```bash
-# Chỉ xóa container riêng đã tạo cho bài học.
+# Delete only the dedicated container created for this lesson.
 docker rm -f rabbitmq-obs-lab
 ```
 
-## 5. Prometheus scrape mọi RabbitMQ node
+## 5. Scraping Every RabbitMQ Node in Prometheus
 
-RabbitMQ cluster không phải một exporter chung: **mỗi node cung cấp metrics của chính nó**. Với cluster A/B/C, Prometheus phải có **target riêng** cho mỗi node. Đặt một load balancer trả về ngẫu nhiên một node cho cùng một target có thể bỏ sót metrics và tạo số liệu khó diễn giải.
+A RabbitMQ cluster does not act as a single unified exporter: **each node exports its own metrics**. For a cluster of A/B/C, Prometheus needs **individual targets** for each node. Pointing one target at a load balancer that randomly hits one node skips metrics on others and produces confusing series.
 
-### 5.1. Cấu hình Prometheus YAML mẫu
+### 5.1. Sample Prometheus YAML Configuration
 
 ```yaml
 global:
@@ -218,95 +218,95 @@ scrape_configs:
           environment: lab
 ```
 
-Tên `rabbit1`/`rabbit2`/`rabbit3` chỉ là **DNS ví dụ**. Trên Kubernetes, dùng PodMonitor/ServiceMonitor hoặc service discovery phù hợp nhưng bảo đảm scrape từng pod/node chứ không chỉ một service endpoint bất kỳ. Prometheus tự gắn `job`/`instance`, có thể bổ sung `cluster` và `environment` từ inventory.
+`rabbit1`/`rabbit2`/`rabbit3` are **example DNS names**. On Kubernetes, use PodMonitor/ServiceMonitor or service discovery targeting every pod/node rather than a randomly load-balanced Service. Prometheus automatically adds `job` and `instance`; add `cluster` and `environment` from inventory.
 
-**Khoảng lấy mẫu:** RabbitMQ mặc định thường cập nhật `collect_statistics_interval` mỗi 5 giây; tài liệu khuyến nghị production scrape Prometheus **ít nhất 15 giây** và RabbitMQ statistics interval khoảng **10 giây**. Chọn cửa sổ `rate()` dài đủ để có nhiều mẫu (ví dụ 5 phút với scrape 15 giây). Scrape 1 giây không bảo đảm nhìn thấy từng event và có thể gây tải không cần thiết.
+**Sampling intervals:** RabbitMQ's default `collect_statistics_interval` is often 5 seconds; documentation recommends scraping Prometheus **at least every 15 seconds** in production with a RabbitMQ stats interval around **10 seconds**. Use `rate()` windows wide enough to capture multiple samples (e.g., 5 minutes for 15s scrapes). Scraping every 1 second will not capture individual events and adds unnecessary overhead.
 
-Kiểm tra Prometheus **Status → Targets**: tất cả targets của hai jobs phải `UP`. Khi một target hiện `DOWN`, xem DNS/network/firewall, plugin listener, TLS/authentication, exporter CPU và scrape timeout. Cần đo thời gian scrape và số series chứ không chỉ kiểm tra HTTP 200.
+Verify Prometheus **Status → Targets**: all targets across both jobs should show `UP`. When a target goes `DOWN`, check DNS/network/firewall, plugin listener, TLS/auth, exporter CPU, and scrape timeout. Monitor scrape duration and sample counts, not just HTTP 200.
 
-### 5.2. Bảo mật metrics endpoint
+### 5.2. Securing the Metrics Endpoint
 
-RabbitMQ hỗ trợ HTTP authentication và TLS:
+RabbitMQ supports HTTP authentication and TLS:
 
 ```ini
-# Bật xác thực HTTP nếu hạ tầng giám sát sử dụng cơ chế này.
+# Enable HTTP auth if your monitoring stack uses it.
 prometheus.authentication.enabled = true
 
-# HTTPS listener ví dụ; đường dẫn certificate chỉ minh họa.
+# Example HTTPS listener; certificate paths are illustrative.
 prometheus.ssl.port = 15691
 prometheus.ssl.cacertfile = /etc/rabbitmq/certs/ca.pem
 prometheus.ssl.certfile = /etc/rabbitmq/certs/server.pem
 prometheus.ssl.keyfile = /etc/rabbitmq/certs/server-key.pem
 
-# Có thể tắt HTTP plaintext theo chính sách:
+# Optionally disable plaintext HTTP per security policy:
 # prometheus.tcp.listener = none
 ```
 
-Nếu bật TLS, Prometheus cần `scheme: https` và `tls_config` CA/hostname verification phù hợp; nếu bật authentication, cấu hình `basic_auth` hoặc secret được hỗ trợ. Không lưu password trực tiếp trong Git/Grafana dashboard, không vô hiệu hóa certificate verification để “chữa” lỗi scrape. Giới hạn port 15692/15691 chỉ từ mạng observability tin cậy; hạn chế retention/quyền truy cập vì metrics có thể lộ thông tin tên queue/vhost/nodes.
+When enabling TLS, Prometheus requires `scheme: https` and valid `tls_config` CA/hostname verification; when enabling auth, configure `basic_auth` or supported secrets. Never commit plaintext passwords in Git/Grafana dashboards or disable certificate verification to "fix" scrapes. Restrict ports 15692/15691 to trusted observability networks, and apply retention/access controls because metrics expose queue/vhost/node names.
 
-**Quy tắc quan trọng:** bảo mật metrics khác với AMQP TLS trên 5671 và Management UI auth trên 15672; không giả định bật TLS ở một listener sẽ tự bảo vệ các listener còn lại.
+**Key rule:** securing metrics is separate from AMQP TLS on 5671 and Management UI auth on 15672; enabling TLS on one listener does not automatically protect the others.
 
-## 6. Metric names và ý nghĩa: chọn đúng gauge/counter
+## 6. Metric Names and Semantics: Picking the Right Gauge or Counter
 
-Prometheus sử dụng **metric name + tập labels + timestamp + value** để ghi nhận một mẫu. RabbitMQ cung cấp gauges cho số lượng đang tồn tại và counters cho số sự kiện đã xảy ra. Nhầm loại sẽ khiến biểu đồ khó hiểu và cảnh báo sai.
+Prometheus records samples as **metric name + label set + timestamp + value**. RabbitMQ exports gauges for current counts and counters for cumulative events. Mixing them up corrupts charts and alerts.
 
 ### 6.1. Ready, Unacked, Total
 
-Khi scrape `/metrics/detailed` với `queue_coarse_metrics`:
+When scraping `/metrics/detailed` with `queue_coarse_metrics`:
 
-| Tên metric chính thức | Loại | Ý nghĩa |
+| Official Metric Name | Type | Meaning |
 | --- | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Gauge | Message đang sẵn sàng giao cho consumer |
-| `rabbitmq_detailed_queue_messages_unacked` | Gauge | Delivery đã giao nhưng broker chưa nhận ACK |
+| `rabbitmq_detailed_queue_messages_ready` | Gauge | Messages ready for consumer delivery |
+| `rabbitmq_detailed_queue_messages_unacked` | Gauge | Deliveries dispatched awaiting ACK |
 | `rabbitmq_detailed_queue_messages` | Gauge | **Total = Ready + Unacked** |
 
-Những metric này có labels như `vhost` và `queue`, cho phép lọc queue cụ thể. Không nhầm tên `rabbitmq_detailed_queue_messages_unacked` với Management API/CLI `messages_unacknowledged`.
+These metrics carry labels such as `vhost` and `queue` for per-queue filtering. Do not confuse Prometheus `rabbitmq_detailed_queue_messages_unacked` with Management API/CLI `messages_unacknowledged`.
 
 \[
 \text{Total}=\text{Ready}+\text{Unacknowledged}
 \]
 
-Ví dụ Ready=800, Unacked=200, Total=1.000: chỉ 800 message chưa được giao, còn 200 delivery đang in-flight theo góc nhìn broker. Số Unacked **không chứng minh** 200 transaction đang chạy CPU hay đã commit database.
+Example Ready=800, Unacked=200, Total=1,000: only 800 messages remain undelivered, while 200 deliveries are in flight from the broker's perspective. Unacked **does not prove** 200 transactions are running on CPU or committed in the DB.
 
-### 6.2. ACK và redelivery rates
+### 6.2. ACK and Redelivery Rates
 
-Khi scrape thêm family `queue_delivery_metrics`:
+When also scraping `queue_delivery_metrics`:
 
-| Tên metric | Ý nghĩa |
+| Metric Name | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_acked_total` | Tổng số delivery được consumer ACK |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Tổng số delivery được giao lại |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Delivery cần manual acknowledgement |
-| `rabbitmq_detailed_queue_messages_delivered_total` | Delivery auto-ack của consumer |
-| `rabbitmq_detailed_queue_get_ack_total` | Số lần `basic.get` nhận message với manual ACK |
-| `rabbitmq_detailed_queue_get_empty_total` | Số lần `basic.get` không lấy được message |
+| `rabbitmq_detailed_queue_messages_acked_total` | Total deliveries ACKed by consumers |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Total deliveries redelivered |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Deliveries requiring manual acknowledgement |
+| `rabbitmq_detailed_queue_messages_delivered_total` | Consumer auto-ack deliveries |
+| `rabbitmq_detailed_queue_get_ack_total` | `basic.get` calls with manual ACK |
+| `rabbitmq_detailed_queue_get_empty_total` | `basic.get` calls returning empty |
 
-Hậu tố `_total` trên counter là một dấu hiệu, nhưng hãy kiểm tra metadata `# TYPE ... counter` ngay trong exporter. Counter có thể reset khi node restart; sử dụng `rate()`/`increase()` thay vì trừ hai điểm thiếu kiểm tra reset.
+The `_total` suffix indicates a counter, though you should always verify `# TYPE ... counter` directly in the exporter output. Counters reset on node restarts; use `rate()`/`increase()` instead of manually subtracting points without reset handling.
 
-**Một consumer ACK hai lần delivery trùng do redelivery** có thể làm ACK counter tăng 2 trong khi business side effect đúng một lần nhờ idempotency. Vì vậy ACK rate **không phải** unique-event processing rate.
+**A consumer ACKing two duplicate deliveries caused by redelivery** increments the ACK counter by 2 while idempotency ensures the business side effect happens once. Thus ACK rate is **not** unique-event processing rate.
 
-### 6.3. Resource, exchange và Raft metrics
+### 6.3. Resource, Exchange, and Raft Metrics
 
-| Family | Metric ví dụ | Câu hỏi |
+| Family | Example Metric | Question |
 | --- | --- | --- |
-| `queue_consumer_count` | `rabbitmq_detailed_queue_consumers` | Queue còn consumer nào không? |
-| `queue_metrics` | `rabbitmq_detailed_queue_consumer_capacity` | Broker có thể lập tức giao message cho consumer thường xuyên không? |
-| `queue_metrics` | `rabbitmq_detailed_queue_messages_bytes` | Bao nhiêu byte body đang được giữ? |
-| `node_coarse_metrics` | `rabbitmq_detailed_process_resident_memory_bytes` | Node dùng bao nhiêu RAM? |
-| `node_coarse_metrics` | `rabbitmq_detailed_disk_space_available_bytes` | Disk free còn bao nhiêu? |
-| `node_coarse_metrics` | `rabbitmq_detailed_process_open_fds` | Open file descriptors có tăng cao? |
-| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_published_total` | Exchange nhận bao nhiêu publishes? |
-| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_confirmed_total` | Có bao nhiêu publishes được confirm tại exchange? |
-| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_unroutable_returned_total` | Có mandatory publishes không route được? |
-| `ra_metrics` | Các metric `rabbitmq_detailed_raft_*` | Raft log/term/commit/elections đang biến động ra sao? |
+| `queue_consumer_count` | `rabbitmq_detailed_queue_consumers` | Does the queue still have consumers? |
+| `queue_metrics` | `rabbitmq_detailed_queue_consumer_capacity` | How often can the broker deliver immediately to consumers? |
+| `queue_metrics` | `rabbitmq_detailed_queue_messages_bytes` | How many body bytes are held? |
+| `node_coarse_metrics` | `rabbitmq_detailed_process_resident_memory_bytes` | How much RAM is the node using? |
+| `node_coarse_metrics` | `rabbitmq_detailed_disk_space_available_bytes` | How much free disk remains? |
+| `node_coarse_metrics` | `rabbitmq_detailed_process_open_fds` | Are open file descriptors climbing? |
+| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_published_total` | How many publishes entered the exchange? |
+| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_confirmed_total` | How many publishes did the exchange confirm? |
+| `exchange_metrics` | `rabbitmq_detailed_exchange_messages_unroutable_returned_total` | Are mandatory publishes unroutable? |
+| `ra_metrics` | `rabbitmq_detailed_raft_*` metrics | How are Raft log/term/commits/elections behaving? |
 
-`consumer_capacity` (trước đây còn được gọi là consumer utilisation) cần diễn giải cùng traffic. Capacity 100% khi queue gần như không có message không tự chứng minh worker xử lý nhanh hay business SLO đạt.
+`consumer_capacity` (formerly consumer utilisation) must be read alongside traffic. 100% capacity on a nearly empty queue does not prove workers are fast or meeting business SLOs.
 
-Các metric `node_coarse_metrics` là **node-specific**; không tự dùng `sum` memory usage theo cluster nếu mục tiêu cảnh báo là **một node** sắp vượt ngưỡng. Với quorum queue, xem cả disk/replication/leader, không chỉ Ready backlog.
+`node_coarse_metrics` are **node-specific**; never call `sum` on memory usage across a cluster when alerting on **one node** nearing its limit. For quorum queues, monitor disk/replication/leader alongside Ready backlogs.
 
-## 7. PromQL cơ bản cho dashboard queue-level
+## 7. Basic PromQL for Queue-Level Dashboards
 
-Giả định đã cấu hình job `rabbitmq-queues`, vhost `/orders` và queue `orders.billing.q`. Những PromQL bên dưới có thể dán vào Prometheus expression browser hoặc panel Grafana **nếu series thực sự được scrape**.
+Assuming job `rabbitmq-queues`, vhost `/orders`, and queue `orders.billing.q`, the PromQL expressions below can be pasted into Prometheus Explore or Grafana panels **once those series are actively scraped**.
 
 ### 7.1. Ready
 
@@ -338,9 +338,9 @@ rabbitmq_detailed_queue_messages{
 }
 ```
 
-Trong Grafana, có thể đặt ba queries vào một time series panel **Queue depth**. `Total` đã chứa Ready và Unacked, **không cộng thêm** Total lần nữa.
+In Grafana, place all three queries into one **Queue depth** time-series panel. `Total` already equals Ready + Unacked—**do not sum Total on top again**.
 
-### 7.4. Active consumers
+### 7.4. Active Consumers
 
 ```promql
 rabbitmq_detailed_queue_consumers{
@@ -350,9 +350,9 @@ rabbitmq_detailed_queue_consumers{
 }
 ```
 
-Consumer count khác consumer **đang thực sự xử lý**; listener có thể đang idle, chờ database, prefetched nhiều message hoặc là replica standby. Đừng chỉ dùng consumer count làm SLO.
+Consumer count differs from **actively executing** consumers; listeners may be idle, waiting on DBs, holding prefetched messages, or standby replicas under SAC. Never treat consumer count alone as an SLO.
 
-### 7.5. ACK và redelivery rate
+### 7.5. ACK and Redelivery Rates
 
 ```promql
 rate(
@@ -374,9 +374,9 @@ rate(
 )
 ```
 
-`rate` trả kết quả mỗi **giây**. Nếu redelivery tăng, kiểm tra disconnect, NACK requeue, poison loop, leader changes và prefetch. Đừng suy producer nhất định đã gửi trùng.
+`rate` returns operations per **second**. When redelivery rises, inspect disconnects, NACK requeues, poison loops, leader changes, and prefetch. Do not assume the producer sent duplicates.
 
-### 7.6. Backlog tăng hay giảm?
+### 7.6. Is the Backlog Growing or Shrinking?
 
 ```promql
 delta(
@@ -388,18 +388,18 @@ delta(
 )
 ```
 
-`delta` biểu diễn **biến thiên ròng của gauge** trong cửa sổ 10 phút, không phải tổng số publish. Nếu Ready tăng 1.500 trong 300 giây, tốc độ tăng ròng trung bình khoảng 5 message/s; nhưng publish rate thực tế có thể lớn hơn nhiều, vì consumer vẫn xử lý một phần.
+`delta` shows the **net change of a gauge** over 10 minutes, not total publishes. If Ready grows by 1,500 in 300 seconds, net growth averages ~5 messages/s—while actual publish rate can be much higher because consumers are still processing some traffic.
 
-Không dùng `rate()` trực tiếp lên Ready/Unacked/Total như thể chúng là counters monotonic. Khi muốn dự báo thời gian drain backlog, đo **ACK throughput thực** và **queue ingress** trong cùng scope rồi ước lượng:
+Never apply `rate()` directly to Ready/Unacked/Total as if they were monotonic counters. To estimate backlog drain time, measure **real ACK throughput** and **queue ingress** at the same scope and approximate:
 
 \[
-\text{Thời gian drain}\approx\frac{\text{Ready}}
+\text{Drain time}\approx\frac{\text{Ready}}
 {\text{Processing capacity}-\text{Incoming rate}}
 \]
 
-Chỉ có ý nghĩa nếu năng lực processing lớn hơn incoming và các tốc độ ổn định; cần xem thêm retry, DLQ, TTL, message sizes và app latency.
+Valid only while processing capacity exceeds incoming rate and rates are steady; also factor in retries, DLQs, TTLs, message sizes, and app latency.
 
-### 7.7. Exchange publish và returns
+### 7.7. Exchange Publishes and Returns
 
 ```promql
 rate(
@@ -421,55 +421,55 @@ increase(
 )
 ```
 
-Một publish có thể route tới **nhiều queues**; không lấy exchange publish trừ ACK của một queue để kết luận tồn đọng một cách máy móc. Nếu `mandatory=true`, một publish unroutable có thể tạo **basic.return** rồi vẫn được publisher confirm ACK. Cần xử lý returns và confirms riêng.
+One publish can route to **multiple queues**; never mechanically subtract one queue's ACKs from exchange publishes to infer backlog. With `mandatory=true`, an unroutable publish can trigger **`basic.return`** and still receive a publisher confirm ACK. Track returns and confirms independently.
 
-### 7.8. Scrape UP vs queue healthy
+### 7.8. Scrape UP vs. Queue Healthy
 
 ```promql
 up{job="rabbitmq-nodes"}
 ```
 
-`up=1` chứng minh Prometheus vừa lấy metrics thành công, không chứng minh broker có khả năng publish tới quorum queue hoặc consumer đã xử lý nghiệp vụ. Một target có thể **biến mất khỏi service discovery** thay vì còn một series `up=0`; cần thêm inventory/expected-node check.
+`up=1` proves Prometheus just scraped metrics successfully—it does not prove the broker can accept publishes to a quorum queue or that consumers finished business work. A target can also **vanish from service discovery** instead of leaving an `up=0` series; add inventory/expected-node checks.
 
-## 8. Lưu ý cluster: scrape từng node, không đếm hai lần
+## 8. Cluster Caveats: Scrape Every Node Without Double-Counting
 
-RabbitMQ Prometheus plugin trả node-specific metrics. Queue leader có thể đổi node trong failover; cùng một queue có thể xuất hiện dưới `instance`/`node` khác nhau theo thời gian. Khi xử lý dữ liệu:
+The RabbitMQ Prometheus plugin exports node-specific metrics. Queue leaders can move across nodes during failovers, so the same queue may appear under different `instance`/`node` labels over time. When processing data:
 
-1. Scrape từng RabbitMQ node riêng thay vì qua load balancer random node.
-2. Giữ labels `environment`, `cluster`, `node`/`instance` rõ ràng; kiểm tra labels thật ở exporter.
-3. Không mặc định `sum by(queue)` mọi metrics: nếu có series trùng đại diện **cùng logical queue** từ nhiều node/replica, phép cộng sẽ đếm sai.
-4. Trước khi tạo recording rule tổng hợp, đối chiếu với `rabbitmqctl list_queues` hoặc Management UI ở trạng thái bình thường **và khi leader failover**.
-5. Đặt alert riêng nếu thiếu target hoặc queue series bất thường; một series mất hẳn không đồng nghĩa giá trị gauge bằng 0.
-6. Giữ history qua node restarts; đánh giá counter reset, relabeling và staleness trong Prometheus.
+1. Scrape each RabbitMQ node individually rather than through a randomizing load balancer.
+2. Preserve `environment`, `cluster`, and `node`/`instance` labels; verify exact label names emitted by your exporter.
+3. Never blindly `sum by(queue)` every metric: if multiple nodes/replicas emit series for the **same logical queue**, summing double-counts.
+4. Before creating aggregate recording rules, reconcile against `rabbitmqctl list_queues` or Management UI both in steady state **and during leader failovers**.
+5. Maintain separate alerts for missing targets or missing queue series; a vanished series does not mean the gauge is 0.
+6. Preserve history across node restarts; account for counter resets, relabeling, and Prometheus staleness.
 
 ```promql
-# Số RabbitMQ nodes được scrape thành công trong cluster lab.
+# Number of RabbitMQ nodes successfully scraped in the lab cluster.
 count(up{job="rabbitmq-nodes"} == 1)
 ```
 
-Với cluster mong đợi 3 nodes, kết quả cần là 3. Nếu chỉ có 2 target trong Prometheus, có thể một target đã biến mất khỏi discovery và không hề hiện DOWN. Lưu danh sách **expected nodes** ở inventory hoặc hệ thống cấu hình, không suy hoàn toàn từ targets còn lại.
+In an expected 3-node cluster, the result must be 3. If only 2 targets exist in Prometheus, one target may have vanished from service discovery without ever reading DOWN. Maintain the list of **expected nodes** in inventory or config management rather than inferring it solely from remaining targets.
 
-## 9. Grafana: dùng dashboard chính thức và tự xây dashboard dịch vụ
+## 9. Grafana: Using Official Dashboards and Building Service Dashboards
 
-RabbitMQ cung cấp dashboard được duy trì cho **RabbitMQ-Overview**, Erlang memory/runtime, inter-node links và **RabbitMQ-Raft**. Chúng có nhóm panels và conventions hữu ích, nhưng các ngưỡng mặc định không biết SLA từng ứng dụng.
+RabbitMQ maintains official dashboards for **RabbitMQ-Overview**, Erlang memory/runtime, inter-node links, and **RabbitMQ-Raft**. They provide helpful panels and conventions, though default thresholds know nothing about your application's SLAs.
 
-### 9.1. Import RabbitMQ-Overview
+### 9.1. Importing RabbitMQ-Overview
 
-1. Vào danh sách chính thức: <https://grafana.com/orgs/rabbitmq/dashboards>.
-2. Chọn **RabbitMQ-Overview**, xem mô tả phiên bản/requirements và lấy Dashboard ID hoặc JSON.
-3. Trong Grafana, chọn **Dashboards → New → Import** (tên menu tùy bản).
-4. Dán Dashboard ID hoặc tải JSON, chọn Prometheus data source.
-5. Chọn cluster/instance, xác minh panels có dữ liệu; nếu `No data` hãy kiểm tra metric prefix, jobs, labels và target availability.
-6. Import thêm **RabbitMQ-Raft** nếu đang giám sát quorum queues, Streams hoặc Raft internals.
-7. Tùy chỉnh thresholds, đơn vị, panel links và SLO; màu xanh mặc định **không** đồng nghĩa mọi event đã được xử lý.
+1. Visit the official list: <https://grafana.com/orgs/rabbitmq/dashboards>.
+2. Pick **RabbitMQ-Overview**, check version requirements, and copy the Dashboard ID or JSON.
+3. In Grafana, open **Dashboards → New → Import** (menu wording varies by version).
+4. Paste the Dashboard ID or upload JSON and choose your Prometheus data source.
+5. Select cluster/instance and verify panels populate; if `No data` appears, check metric prefixes, jobs, labels, and target health.
+6. Also import **RabbitMQ-Raft** when monitoring quorum queues, Streams, or Raft internals.
+7. Customize thresholds, units, panel links, and SLOs; green defaults **do not** mean every event was processed.
 
-Hướng dẫn và liên kết dashboard JSON chính thức: <https://www.rabbitmq.com/docs/prometheus>.
+Official docs and JSON links: <https://www.rabbitmq.com/docs/prometheus>.
 
-### 9.2. Cấu hình data source Prometheus
+### 9.2. Configuring the Prometheus Data Source
 
-Trong Grafana web UI: **Connections → Data sources → Add data source → Prometheus**, đặt URL `http://prometheus:9090` nếu Grafana và Prometheus có chung Docker network, rồi **Save & test**.
+In the Grafana web UI: **Connections → Data sources → Add data source → Prometheus**, set URL `http://prometheus:9090` if Grafana and Prometheus share a Docker network, then click **Save & test**.
 
-Ví dụ provisioning YAML dành cho một Grafana instance độc lập:
+Example provisioning YAML for a standalone Grafana instance:
 
 ```yaml
 apiVersion: 1
@@ -482,29 +482,29 @@ datasources:
     editable: false
 ```
 
-`localhost:9090` bên trong Grafana container chỉ là loopback **Grafana**, không tự trỏ sang Prometheus container. Với môi trường TLS/auth, bổ sung cấu hình đúng và bảo vệ credentials.
+`localhost:9090` inside a Grafana container refers to **Grafana's own** loopback, not the Prometheus container. In TLS/authenticated environments, add matching configuration and protect credentials.
 
-### 9.3. Dashboard RabbitMQ cho một queue nghiệp vụ
+### 9.3. Business-Queue RabbitMQ Dashboard
 
-| Hàng | Panel | Query hoặc nguồn |
+| Row | Panel | Query or Source |
 | --- | --- | --- |
-| **Health** | Stat: Scrape UP từng node | `up` |
+| **Health** | Stat: Scrape UP per node | `up` |
 | | Stat: Consumer count | `rabbitmq_detailed_queue_consumers` |
-| | Stat: Ready / Unacked / Total | Ba queue coarse gauges |
-| **Flow** | Time series: Queue depth | Ready, Unacked, Total trong cùng cửa sổ |
-| | Time series: ACK/s, Redelivery/s | `rate` trên queue delivery counters |
+| | Stat: Ready / Unacked / Total | Three coarse queue gauges |
+| **Flow** | Time series: Queue depth | Ready, Unacked, Total on the same timeline |
+| | Time series: ACK/s, Redelivery/s | `rate` on queue delivery counters |
 | | Time series: Publish/Returns | `exchange_metrics` |
-| **Resources** | Time series: RAM, disk free | `node_coarse_metrics` |
-| | Time series: Raft state | `ra_metrics` nếu cần |
+| **Resources** | Time series: RAM, free disk | `node_coarse_metrics` |
+| | Time series: Raft state | `ra_metrics` if needed |
 | **Business** | p95/p99 handler latency | Spring Boot/Micrometer |
 | | Oldest pending event age | Application outbox metric |
-| | DLQ backlog / failure rate | Queue DLQ + app metrics |
+| | DLQ backlog / failure rate | DLQ + app metrics |
 
-Đặt đơn vị: counts = `short`, rates = `ops/s` hoặc messages/s, memory/disk = `bytes`, latency = `seconds`. Biểu đồ time series thường hữu ích hơn một giá trị đơn để phát hiện độ dốc tăng backlog.
+Set units cleanly: counts = `short`, rates = `ops/s` or messages/s, memory/disk = `bytes`, latency = `seconds`. Time-series graphs reveal backlog slopes far better than single stat numbers.
 
-### 9.4. Biến lọc theo vhost/queue
+### 9.4. Filtering Variables for Vhost and Queue
 
-Ví dụ Grafana Prometheus variables:
+Example Grafana Prometheus template variables:
 
 ```text
 Variable: vhost
@@ -517,7 +517,7 @@ Query: label_values(
   rabbitmq_detailed_queue_messages_ready{vhost="$vhost"}, queue)
 ```
 
-Query panel:
+Panel query:
 
 ```promql
 rabbitmq_detailed_queue_messages_ready{
@@ -527,26 +527,26 @@ rabbitmq_detailed_queue_messages_ready{
 }
 ```
 
-Grafana multi-value variables thường cần `=~`; với value chứa dấu chấm hoặc ký tự regex đặc biệt phải đảm bảo Grafana escape đúng. Nếu dashboard cần chỉ một queue cố định, có thể dùng match `=` để tránh match vô tình.
+Grafana multi-value variables typically require `=~`; if values contain dots or regex metacharacters, ensure Grafana escapes them properly. For single-queue dashboards, prefer exact `=` matching to avoid unintended wildcard matches.
 
-### 9.5. Dashboard cần giúp người trực hệ thống ra quyết định
+### 9.5. Dashboards Must Support On-Call Decisions
 
-Một dashboard chỉ có 20 biểu đồ kỹ thuật vẫn chưa đủ. Nên có:
+A dashboard packed with 20 technical charts is not enough. Organize by:
 
-- **Overview**: node status, disk/memory, publish/ack rates, total backlog theo service.
-- **Queue drill-down**: Ready/Unacked/Total, consumers, delivery/ACK/redelivery, TTL/DLX, queue type và leader.
-- **Application**: consumer handler latency, retry outcomes, failed event type, business event completion.
-- **Alert context**: ngưỡng/tần suất, dashboard link, log query, runbook, owner, scope vhost/queue.
+- **Overview**: node status, disk/memory, publish/ack rates, total backlog by service.
+- **Queue drill-down**: Ready/Unacked/Total, consumers, delivery/ACK/redelivery, TTL/DLX, queue type, and leader.
+- **Application**: consumer handler latency, retry outcomes, failed event types, business completions.
+- **Alert context**: thresholds/frequencies, dashboard links, log queries, runbooks, owners, vhost/queue scope.
 
-**Không đưa raw message bodies hoặc thông tin nhạy cảm lên Grafana dashboard**. Kết hợp logs/traces với `eventId` khi điều tra nhưng tránh dùng ID đó làm Prometheus label; cardinality có thể tăng theo từng message.
+**Never display raw message bodies or sensitive data on Grafana dashboards.** Correlate with logs/traces by `eventId` when investigating, without promoting that ID into a Prometheus label where cardinality grows per message.
 
-## 10. Cảnh báo Prometheus: ưu tiên hành vi và SLO
+## 10. Prometheus Alerting: Prioritize Behavior and SLOs
 
-Ngưỡng `Ready > 1000` cho mọi queue là anti-pattern: queue Analytics throughput lớn có thể bình thường, nhưng Billing chậm 50 message quá 10 phút đã vi phạm SLA. Cảnh báo nên có **độ trễ thời gian** (`for`), kết hợp nhiều tín hiệu và phân biệt severity.
+Applying `Ready > 1000` across every queue is an anti-pattern: high-throughput Analytics queues fluctuate normally, while Billing delayed by 50 messages for 10 minutes already breaches SLA. Alerts need **sustained duration** (`for`), combined signals, and clear severity tiers.
 
-### 10.1. Alert rules YAML minh họa
+### 10.1. Illustrative Alert Rules YAML
 
-Các rule dưới đây giả định một **queue quan trọng** và scrape job như mục 5. Thay thresholds bằng baseline/SLO đã được đo của dịch vụ.
+Rules below assume a **critical queue** and scrape job from Section 5. Replace thresholds with measured service baselines/SLOs.
 
 ```yaml
 groups:
@@ -560,8 +560,8 @@ groups:
           severity: warning
           team: platform
         annotations:
-          summary: "Không scrape được RabbitMQ node"
-          description: "Kiểm tra exporter, network, TLS và node health"
+          summary: "Cannot scrape RabbitMQ node"
+          description: "Inspect exporter, network, TLS, and node health"
 
       - alert: RabbitMQBillingReadyBacklog
         expr: |
@@ -574,8 +574,8 @@ groups:
           severity: warning
           team: billing
         annotations:
-          summary: "Billing queue Ready backlog cao kéo dài"
-          description: "Xem consumer count, ACK/s, DB latency, DLQ"
+          summary: "Billing queue Ready backlog sustained high"
+          description: "Check consumer count, ACK/s, DB latency, and DLQ"
 
       - alert: RabbitMQBillingUnackedHigh
         expr: |
@@ -588,8 +588,8 @@ groups:
           severity: warning
           team: billing
         annotations:
-          summary: "Billing có nhiều delivery chưa ACK"
-          description: "Đối chiếu prefetch, consumers, xử lý DB"
+          summary: "Billing has many unACKed deliveries"
+          description: "Cross-check prefetch, consumers, and DB processing"
 
       - alert: RabbitMQBillingConsumersMissing
         expr: |
@@ -611,15 +611,15 @@ groups:
           severity: critical
           team: billing
         annotations:
-          summary: "Billing có backlog nhưng không có consumer"
+          summary: "Billing has backlog but zero consumers"
 ```
 
-**Lưu ý:** bộ rule trên là **snippet cho file rule được Prometheus load**, không phải toàn bộ `prometheus.yml`. Khi đưa vào production, thêm `rule_files` và kiểm tra syntax/logic bằng công cụ quản lý Prometheus phù hợp. `on(job,instance,vhost,queue)` giả định hai series cùng labels và cùng node ở job này; nếu scrape/aggregation khác, phải điều chỉnh vector matching.
+**Note:** the rules above are a **snippet for a Prometheus rule file**, not a complete `prometheus.yml`. In production, reference it via `rule_files` and validate syntax/logic with Prometheus tooling. `on(job,instance,vhost,queue)` assumes both series share those exact labels on the same node in this job; adjust vector matching if your scraping or aggregation differs.
 
-### 10.2. Alert về DLQ hoặc redelivery
+### 10.2. Alerts for DLQ or Redeliveries
 
 ```promql
-# Số message chưa xử lý trên DLQ, tùy SLO mà chọn ngưỡng.
+# Unprocessed messages sitting in DLQ; choose threshold per SLO.
 rabbitmq_detailed_queue_messages_ready{
   job="rabbitmq-queues",
   vhost="/orders",
@@ -628,7 +628,7 @@ rabbitmq_detailed_queue_messages_ready{
 ```
 
 ```promql
-# Có ít nhất 100 redeliveries trong 10 phút.
+# At least 100 redeliveries within 10 minutes.
 increase(
   rabbitmq_detailed_queue_messages_redelivered_total{
     job="rabbitmq-queues",
@@ -638,11 +638,11 @@ increase(
 ) > 100
 ```
 
-Một DLQ được cố ý dùng cho nghiệp vụ có thể có retention nhiều giờ; threshold phải theo quy trình triage, không mặc định mọi DLQ >0 đều critical. Redelivery tăng cũng có thể do deploy rolling restart; kết hợp release/consumer health context.
+A DLQ used intentionally in a business workflow may retain items for hours; base thresholds on triage procedures rather than paging critically on every `>0`. Redelivery spikes can also happen during rolling restarts—correlate with deployments and consumer health.
 
-### 10.3. Queue mất series không tự bằng 0
+### 10.3. Missing Queue Series Does Not Mean Zero
 
-Nếu `rabbitmq_detailed_queue_messages_ready` **biến mất**, rule `> 1000` không fire vì biểu thức trả vector rỗng. Với queue bắt buộc tồn tại, dùng một rule **absence có scope** kết hợp inventory:
+If `rabbitmq_detailed_queue_messages_ready` **disappears**, a `> 1000` rule stops firing because the expression yields an empty vector. For mandatory queues, add a **scoped absence rule** paired with inventory:
 
 ```promql
 absent(
@@ -654,35 +654,35 @@ absent(
 )
 ```
 
-Không dùng `absent(...)` làm bằng chứng queue bị xóa: có thể exporter down, scope vhost filter sai, queue leader chuyển node, scrape failed hoặc queue không phát metrics ở node bạn chọn. Alert cần dẫn tới kiểm tra topology, expected queue inventory và targets.
+Do not treat `absent(...)` as proof the queue was deleted: the exporter might be down, vhost filter misconfigured, queue leader moved, scrape failed, or metrics absent on the queried node. Route the alert to inspect topology, expected queue inventory, and targets.
 
-### 10.4. Độ tuổi business event quan trọng hơn depth tuyệt đối
+### 10.4. Business Event Age Matters More Than Absolute Depth
 
-RabbitMQ có thể expose `rabbitmq_detailed_queue_head_message_timestamp` trong family `queue_metrics`, nhưng cách hiểu/khả dụng phụ thuộc queue type/version và nó không phải chuẩn “oldest unprocessed business event” cho mọi workload.
+RabbitMQ can expose `rabbitmq_detailed_queue_head_message_timestamp` in `queue_metrics`, though semantics and availability vary by queue type/version and it is not a universal "oldest unprocessed business event" gauge across all workloads.
 
-Với hệ thống quan trọng, nên phát `eventId` và `occurredAt` theo schema, lưu timestamp nguồn trong **outbox/inbox**, rồi expose gauge từ ứng dụng:
+For critical flows, include `eventId` and `occurredAt` in the schema, persist source timestamps in **outbox/inbox**, and export application gauges:
 
 ```text
 app_outbox_oldest_pending_age_seconds{service="orders"} 182
 app_inbox_oldest_unprocessed_age_seconds{service="billing"} 150
 ```
 
-Các metric ở đây chỉ là **tên thiết kế minh họa**, không phải RabbitMQ builtin metric. Alert khi oldest age vượt ngưỡng nghiệp vụ giúp tìm lỗi mà Ready gần bằng 0 vẫn không phát hiện được.
+These metric names are **illustrative design examples**, not built-in RabbitMQ metrics. Alerting when oldest age breaches business SLOs catches stuck-message bugs even when Ready is near 0.
 
-## 11. Spring Boot Actuator/Micrometer: đo kết quả xử lý của consumer
+## 11. Spring Boot Actuator/Micrometer: Measuring Consumer Processing Outcomes
 
-RabbitMQ broker không biết một message `OrderCreated` có thật sự tạo được hóa đơn trong database hay không. RabbitMQ nhận ACK chỉ biết **delivery đã được consumer xác nhận**. Một listener có thể:
+The RabbitMQ broker has no idea whether an `OrderCreated` message actually created an invoice in the database. Receiving an ACK tells RabbitMQ only that **the consumer acknowledged the delivery**. A listener might:
 
-- ACK sau khi transaction thành công (đúng).
-- Bắt lỗi rồi return mà quên báo thất bại, khiến container ACK mặc dù business chưa commit (sai).
-- Commit xong nhưng mất ACK do connection lỗi, dẫn tới redelivery và xử lý idempotent.
-- NACK vào DLX; Total của queue nguồn giảm nhưng DLQ tăng.
+- ACK after a successful transaction (correct).
+- Catch an exception and return normally, causing the container to ACK even though business commit failed (bug).
+- Commit and then lose the ACK due to a connection drop, causing redelivery handled idempotently.
+- NACK into a DLX; source queue Total drops while DLQ grows.
 
-Vì vậy dashboard phải ghép **broker metrics** với **application metrics**.
+Dashboards must therefore pair **broker metrics** with **application metrics**.
 
-### 11.1. Maven dependencies
+### 11.1. Maven Dependencies
 
-Ví dụ với Spring Boot dùng dependency management chính thức:
+Example using official Spring Boot dependency management:
 
 ```xml
 <!-- Spring Boot 3.x / 4.0–4.1 -->
@@ -691,8 +691,8 @@ Ví dụ với Spring Boot dùng dependency management chính thức:
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 
-<!-- Spring Boot 4.2+: thay starter trên bằng
-     spring-boot-starter-rabbitmq cho AMQP 0-9-1. -->
+<!-- Spring Boot 4.2+: replace the starter above with
+     spring-boot-starter-rabbitmq for AMQP 0-9-1. -->
 
 <dependency>
     <groupId>org.springframework.boot</groupId>
@@ -705,9 +705,9 @@ Ví dụ với Spring Boot dùng dependency management chính thức:
 </dependency>
 ```
 
-Chọn **một** starter RabbitMQ phù hợp version đang dùng, không copy nguyên các dependency và comment thành hai starter. Để Spring Boot BOM quản lý phiên bản Spring AMQP/Micrometer phù hợp.
+Pick the **single** RabbitMQ starter matching your Boot version rather than pasting both active dependencies together. Let the Spring Boot BOM manage compatible Spring AMQP and Micrometer versions.
 
-### 11.2. Cấu hình metrics ứng dụng
+### 11.2. Application Metrics Configuration
 
 ```yaml
 spring:
@@ -729,11 +729,11 @@ management:
         billing.rabbitmq.processing: true
 ```
 
-**Giải thích:** Spring AMQP `acknowledge-mode: auto` thường là **container-managed ACK sau handler thành công**, không phải broker `autoAck=true`. Histogram cho timer tạo `_bucket` để Prometheus tính p95/p99; nếu không bật histogram, series bucket không xuất hiện và `histogram_quantile` không có dữ liệu như ví dụ.
+**Explanation:** Spring AMQP `acknowledge-mode: auto` means **container-managed ACK after successful handler execution**, not broker `autoAck=true`. Enabling histograms on the timer generates `_bucket` series so Prometheus can calculate p95/p99; without histograms, bucket series do not exist and `histogram_quantile` returns nothing.
 
-`/actuator/prometheus` là **metrics endpoint của ứng dụng**, khác `:15692/metrics` của RabbitMQ. Cần giới hạn quyền và network, không expose Actuator toàn bộ trên internet.
+`/actuator/prometheus` is the **application's metrics endpoint**, distinct from RabbitMQ's `:15692/metrics`. Restrict access by permissions and network policy—never expose Actuator endpoints openly on the Internet.
 
-### 11.3. Code Java ghi nhận thời gian xử lý
+### 11.3. Java Code Recording Processing Duration
 
 ```java
 package com.example.billing;
@@ -760,8 +760,8 @@ public class ObservedBillingListener {
         String result = "success";
 
         try {
-            // processOnce() phải commit transaction và xử lý
-            // idempotent theo eventId trước khi return.
+            // processOnce() must commit its transaction and execute
+            // idempotently by eventId before returning.
             service.processOnce(jsonPayload);
             registry.counter(
                     "billing.rabbitmq.processed",
@@ -772,8 +772,8 @@ public class ObservedBillingListener {
             registry.counter(
                     "billing.rabbitmq.processed",
                     "result", "failure").increment();
-            // Không swallow exception: để listener container
-            // thực hiện retry/reject theo chính sách cấu hình.
+            // Never swallow exceptions: let the listener container
+            // perform retry/reject per configured policy.
             throw failure;
         }
         finally {
@@ -785,29 +785,29 @@ public class ObservedBillingListener {
 }
 ```
 
-`BillingService` là bean nghiệp vụ do project hiện thực, ví dụ:
+`BillingService` is an application-implemented business bean, e.g.:
 
 ```java
 package com.example.billing;
 
 public interface BillingService {
-    // Transaction + unique eventId/inbox để chống xử lý trùng.
+    // Transaction + unique eventId/inbox to prevent duplicate processing.
     void processOnce(String jsonPayload);
 }
 ```
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-1. Metric `success` chỉ ghi sau khi `service.processOnce` trả thành công; nếu transaction được commit sau khi method return trong một cấu trúc khác, cần thay điểm đặt metric.
-2. Khi listener throw lỗi và container retry nội bộ, một event có thể làm counter `failure` tăng nhiều lần. Counters phản ánh **attempts**, không mặc định unique business events.
-3. Tên label `result` chỉ có hai giá trị `success`/`failure`, cardinality thấp. **Không gắn eventId, orderId, messageId hoặc exception message** vào labels.
-4. Việc converter lỗi trước khi gọi listener method sẽ **không được đếm** trong code này; phải theo dõi container error handler/observation hoặc instrument đúng chỗ.
-5. Spring AMQP có cơ chế Micrometer/Observation tùy version và cấu hình; tránh bật đồng thời nhiều instrumentation tạo duplicate metrics mà dashboard tưởng là hai sự kiện độc lập.
-6. Số `success` không chứng minh ACK tới broker: nếu connection lỗi sau commit, broker có thể redeliver. Hãy kiểm tra idempotency và `redelivery`.
+1. `success` is recorded only after `service.processOnce` returns cleanly; if another design commits the transaction after the method returns, move the metric recording point.
+2. When the listener throws and the container retries internally, one event can increment `failure` multiple times. Counters reflect **attempts**, not automatically unique business events.
+3. `result` has only two values (`success`/`failure`), keeping cardinality low. **Never put `eventId`, `orderId`, `messageId`, or exception messages** into labels.
+4. Message converter failures before invoking the listener method **will not be counted** here; monitor container error handlers/observations or instrument appropriately.
+5. Spring AMQP has built-in Micrometer/Observation support depending on version and settings; avoid running duplicate overlapping instrumentation that dashboards misread as two separate events.
+6. `success` counts do not prove broker ACK reached RabbitMQ: if the connection drops right after commit, the broker can redeliver. Pair with idempotency and `redelivery` tracking.
 
-### 11.4. PromQL xử lý p95/p99
+### 11.4. PromQL for p95/p99
 
-Nếu app `/actuator/prometheus` có histogram buckets với tên phù hợp:
+If `/actuator/prometheus` emits histogram buckets with matching names:
 
 ```promql
 histogram_quantile(
@@ -822,9 +822,9 @@ histogram_quantile(
 )
 ```
 
-Metric bucket name và labels thực tế cần xem trực tiếp từ `/actuator/prometheus`. Histogram quantile là **ước lượng** dựa trên buckets; nếu cần tính p99 riêng theo service/queue, giữ labels ổn định trong `sum by(le,service,queue)`. Không gộp histogram của workflows khác SLA chỉ để có một số đẹp.
+Verify exact bucket names and labels directly on `/actuator/prometheus`. Histogram quantiles are **bucketed approximations**; to calculate p99 per service/queue, keep stable labels inside `sum by(le,service,queue)`. Never merge histograms across workflows with different SLAs just to produce a nicer aggregate.
 
-### 11.5. Scrape ứng dụng và broker là hai jobs khác nhau
+### 11.5. Scraping the App and Broker Are Separate Jobs
 
 ```yaml
 scrape_configs:
@@ -837,66 +837,66 @@ scrape_configs:
           - billing2:8080
 ```
 
-Đây là **snippet bổ sung** vào `scrape_configs`, không thay thế jobs RabbitMQ ở mục 5. Với container/Kubernetes, dùng hostname thực sự resolve được từ Prometheus. Hệ thống cần secrets/auth nếu Actuator không phải anonymous endpoint trên mạng monitoring.
+This is an **additional `scrape_configs` snippet**, not a replacement for the RabbitMQ jobs in Section 5. In containers/Kubernetes, use hostnames resolvable from Prometheus and configure auth/secrets if Actuator is protected on the monitoring network.
 
-## 12. Cảnh báo theo từng lớp và mối liên hệ nguyên nhân
+## 12. Layer-by-Layer Alerting and Causal Relationships
 
-Một số tổ hợp metrics rất hữu ích:
+Useful multi-metric diagnostic combinations:
 
-| Ready | Unacked | ACK rate | Consumers | Giả thuyết đầu tiên |
+| Ready | Unacked | ACK Rate | Consumers | Primary Hypothesis |
 | --- | --- | --- | --- | --- |
-| Tăng | Gần 0 | 0 | 0 | Consumer chưa start, sai vhost/queue, ACL hoặc deployment |
-| Tăng | Gần `prefetch × consumers` | Thấp | Lớn hơn 0 | Handler/DB/API chậm, consumer giữ in-flight |
-| Thấp | Cao | 0 hoặc thấp | Lớn hơn 0 | Manual ACK bị quên, thread stuck, connection chưa phát hiện lỗi |
-| Giảm | Giảm | Cao | Lớn hơn 0 | Queue đang drain; xác minh business success |
-| Giảm rất nhanh | Không đổi | 0 | Bất kỳ | TTL expire, max-length drop, DLX hoặc purge |
-| 0 | 0 | 0 | Lớn hơn 0 | Có thể queue khỏe **hoặc** publisher không route được |
+| Rising | Near 0 | 0 | 0 | Consumer not started, wrong vhost/queue, ACL, or deployment error |
+| Rising | Near `prefetch × consumers` | Low | Greater than 0 | Slow handler/DB/API; consumers holding in-flight window |
+| Low | High | 0 or low | Greater than 0 | Forgotten manual ACK, stuck threads, undetected dead connection |
+| Falling | Falling | High | Greater than 0 | Queue draining; verify business success |
+| Dropping very fast | Unchanged | 0 | Any | TTL expiration, max-length drop, DLX, or purge |
+| 0 | 0 | 0 | Greater than 0 | Queue may be healthy **or** publisher is failing to route |
 
-Điểm đặc biệt: **message count giảm không chứng minh hệ thống xử lý thành công**. Ví dụ cấu hình `overflow=drop-head` có thể khiến Ready giảm, trong khi ACK rate bằng 0 và business events bị loại. Luôn đối chiếu TTL/DLX/overflow, publisher returns, outbox và inbox.
+Key insight: **falling message counts do not prove successful processing**. For example, `overflow=drop-head` drops Ready messages while ACK rate is 0 and business events are lost. Always cross-check TTL/DLX/overflow, publisher returns, outbox, and inbox.
 
-### 12.1. Prioritise signals cho production
+### 12.1. Prioritizing Production Signals
 
-- **Availability:** `up` cho mỗi node, consumer count, publisher connect/confirm, quorum queue leader/majority, disk/memory alarms.
-- **Queue lag:** Ready/Total trends, oldest pending age, backlog drain time, consumer capacity và message bytes.
-- **Data safety:** NACK, returns, DLQ backlog, redeliver rate, outbox UNKNOWN, inbox idempotency.
-- **Business SLO:** age của event chưa xử lý, p95/p99 processing, tỷ lệ side effect thành công.
+- **Availability:** `up` per node, consumer count, publisher connect/confirm, quorum queue leader/majority, disk/memory alarms.
+- **Queue lag:** Ready/Total trends, oldest pending age, backlog drain time, consumer capacity, and message bytes.
+- **Data safety:** NACKs, returns, DLQ backlog, redeliver rate, outbox UNKNOWN, inbox idempotency.
+- **Business SLO:** age of oldest unprocessed event, p95/p99 processing, rate of successful side effects.
 
-Một alert tốt phải trả lời **ai xử lý**, **mức nghiêm trọng**, **đường link Grafana**, **các metric đối chiếu** và **runbook**. Tránh gửi paging cho mọi dao động vài giây khi consumer rolling restart.
+A good alert identifies **who owns it**, **severity**, **Grafana link**, **correlating metrics**, and **runbook**. Avoid paging on transient fluctuations during normal consumer rolling restarts.
 
-## 13. Giới hạn cardinality và chi phí monitoring
+## 13. Controlling Cardinality and Monitoring Overhead
 
-Mục tiêu của observability là giảm thời gian chẩn đoán, không phải tạo thêm một bottleneck.
+Observability exists to speed up troubleshooting, not become a new bottleneck.
 
-### 13.1. Vì sao per-object bùng nổ?
+### 13.1. Why Per-Object Metrics Explode
 
-Giả sử bạn scrape:
+Suppose you scrape:
 
 ```text
-Queues = 10.000
-Metric series trên mỗi queue ≈ 30
-Một nhóm labels node/vhost/queue ổn định
+Queues = 10,000
+Metric series per queue ≈ 30
+One set of stable node/vhost/queue labels
 
-Số series thô có thể ≈ 300.000
-Chưa tính replicas, channels, connection metrics và labels khác.
+Raw series count ≈ 300,000
+Before accounting for replicas, channels, connection metrics, or extra labels.
 ```
 
-Con số chỉ minh họa; số series thực tế phụ thuộc family, version và topology. Nếu bật `prometheus.return_per_object_metrics=true` toàn broker, số metrics thu thập tăng theo các objects và có thể làm scrape chậm, CPU serialization cao, Prometheus TSDB nở lớn.
+Numbers are illustrative; actual series depend on families, versions, and topology. Turning on `prometheus.return_per_object_metrics=true` broker-wide scales series by object count, slowing scrapes, spiking serialization CPU, and bloating Prometheus TSDB memory/disk.
 
-### 13.2. Kế hoạch giảm chi phí
+### 13.2. Cost-Control Plan
 
-1. Giữ `/metrics` aggregated làm nguồn node overview mặc định.
-2. Chỉ bật `/metrics/detailed` với `queue_coarse_metrics`, `queue_consumer_count` và `queue_delivery_metrics` cho queue quan trọng.
-3. Lọc `vhost` và `queue` ngay ở endpoint khi cần, không chỉ lọc sau scrape.
-4. Không scrape `/metrics/per-object` rộng toàn bộ cluster chỉ để vẽ hai panels.
-5. Scrape `/metrics/memory-breakdown` thưa và chỉ khi có use case cụ thể.
-6. Dùng metric labels **ổn định**; không thêm identifiers per message.
-7. Kiểm tra `scrape_samples_scraped`, `scrape_duration_seconds`, Prometheus `prometheus_tsdb_head_series` và cardinality theo job.
-8. Thiết lập data retention phù hợp chi phí/quy định, dùng recording rules cho aggregations thường xuyên đã kiểm chứng.
-9. Nếu cần monitoring nhiều clusters, chuẩn hóa `cluster`, `environment` và discovery; không gộp metric cùng tên khi ngữ nghĩa không tương đồng.
+1. Keep `/metrics` aggregated as the default node-overview source.
+2. Enable `/metrics/detailed` only for `queue_coarse_metrics`, `queue_consumer_count`, and `queue_delivery_metrics` on critical queues.
+3. Filter `vhost` and `queue` at the exporter endpoint rather than post-scrape.
+4. Never scrape `/metrics/per-object` across a large cluster just to draw two panels.
+5. Scrape `/metrics/memory-breakdown` infrequently and only for targeted use cases.
+6. Keep metric labels **stable**; never attach per-message identifiers.
+7. Watch `scrape_samples_scraped`, `scrape_duration_seconds`, Prometheus `prometheus_tsdb_head_series`, and per-job cardinality.
+8. Set retention per cost/compliance policies and use recording rules for verified heavy aggregations.
+9. When monitoring multiple clusters, standardize `cluster`, `environment`, and discovery; never merge identically named metrics whose semantics differ.
 
-### 13.3. Application metrics: không dùng ID làm label
+### 13.3. Application Metrics: Never Use IDs as Labels
 
-**Không nên:**
+**Avoid:**
 
 ```text
 billing_event_duration_seconds{
@@ -906,7 +906,7 @@ billing_event_duration_seconds{
 } ...
 ```
 
-**Nên:**
+**Prefer:**
 
 ```text
 billing_event_duration_seconds{
@@ -916,148 +916,148 @@ billing_event_duration_seconds{
 } ...
 ```
 
-Ngay cả `eventType` phải đến từ một danh sách schema được cho phép, không lấy tùy ý từ producer message. Muốn truy lại một event, dùng structured log/tracing với `eventId` được bảo vệ quyền, không qua Prometheus labels.
+Even `eventType` must come from an allowlisted schema enum rather than arbitrary unvalidated producer strings. To trace a single event, use access-controlled structured logs/tracing with `eventId`, never Prometheus labels.
 
-## 14. Troubleshooting: Prometheus hoặc Grafana không hiện số liệu
+## 14. Troubleshooting: Prometheus or Grafana Shows No Data
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `curl :15692/metrics` lỗi connection refused | Plugin chưa bật, sai port, listener khác interface | `rabbitmq-plugins list -e`, `rabbitmq-diagnostics -s listeners` |
-| HTTP 401/403 | Metrics authentication bật nhưng scraper thiếu/sai quyền | Credential, auth logs, secret mount |
-| HTTP TLS handshake error | Dùng HTTP vào HTTPS hoặc CA/hostname không hợp lệ | `scheme`, certificate chain, TLS verification |
-| `/metrics` không có tên từng queue | Aggregated endpoint mặc định | Dùng `/metrics/detailed?family=queue_coarse_metrics` |
-| `/metrics/detailed` rỗng | Thiếu `family`, sai vhost/queue regex | Thử family đơn giản, bỏ filter tạm ở lab |
-| Grafana `No data` nhưng curl có metrics | Data source URL sai, job/label/metric name không đúng | Prometheus Targets/Explore, Grafana variable |
-| Không thấy ACK/redelivery counters | Chỉ scrape `queue_coarse_metrics` | Bổ sung `queue_delivery_metrics` |
-| Không thấy consumer capacity | Chưa lấy `queue_metrics` | Bổ sung có chủ đích, đo chi phí |
-| Một số queue không còn series | Queue/node leader đổi, filter vhost sai, node down | Scrape mọi nodes, xem queue inventory |
-| Dashboard chỉ có một broker node | Scrape qua LB thay vì từng node | Tạo targets riêng cho mỗi node/pod |
-| Series stale hoặc có nhiều mẫu giống nhau | Stats update interval và scrape interval khác | `collect_statistics_interval`, timestamps |
-| Metrics trả chậm khi số queue lớn | Per-object quá nhiều hoặc scrape quá dày | Chuyển sang aggregated + detailed families |
-| `up=1` nhưng publish không hoàn tất | Broker có socket nhưng queue mất leader/quorum, disk alarm | Quorum/Raft, broker logs, confirms |
-| Alert không fire khi queue biến mất | Rule so sánh threshold nhận vector rỗng | `absent` + expected queue inventory |
+| `curl :15692/metrics` connection refused | Plugin disabled, wrong port, listener bound to another interface | `rabbitmq-plugins list -e`, `rabbitmq-diagnostics -s listeners` |
+| HTTP 401/403 | Metrics auth enabled while scraper lacks/has wrong credentials | Credentials, auth logs, secret mounts |
+| HTTP TLS handshake error | Hitting HTTPS with HTTP or invalid CA/hostname | `scheme`, cert chain, TLS verification |
+| `/metrics` lacks per-queue names | Default aggregated endpoint | Use `/metrics/detailed?family=queue_coarse_metrics` |
+| `/metrics/detailed` empty | Missing `family`, wrong vhost/queue regex | Test a simple family; temporarily drop filters in lab |
+| Grafana `No data` while `curl` works | Wrong data source URL, job/label/metric name mismatch | Prometheus Targets/Explore, Grafana variables |
+| Missing ACK/redelivery counters | Scraping only `queue_coarse_metrics` | Add `queue_delivery_metrics` |
+| Missing consumer capacity | `queue_metrics` not requested | Add intentionally after checking cost |
+| Some queues lose series | Queue/node leader moved, wrong vhost filter, node down | Scrape all nodes, check queue inventory |
+| Dashboard shows only one broker node | Scraping through LB instead of each node | Define separate targets per node/pod |
+| Stale series or repeated flat samples | Mismatched stats update interval vs. scrape interval | `collect_statistics_interval`, timestamps |
+| Slow metrics response with many queues | Excessive per-object scraping or too-frequent scrapes | Switch to aggregated + filtered detailed families |
+| `up=1` yet publishes fail | Broker socket up while queue lost leader/quorum or hit disk alarm | Quorum/Raft, broker logs, confirms |
+| Alert silent when queue disappears | Threshold rule gets empty vector | `absent` + expected queue inventory |
 
-### Quy trình điều tra panel No data
+### Investigation Workflow for "No Data" Panels
 
-1. Gọi trực tiếp endpoint từ **máy Prometheus** để xác nhận mạng và body có metric mong muốn.
-2. Trong Prometheus `Status → Targets` kiểm tra target, scrape duration, scrape error và timestamp.
-3. Query chỉ **metric name**, sau đó thêm `job`, `vhost` và `queue` từng bước để tìm label lệch.
-4. Trong Grafana, kiểm tra data source URL, time range, dashboard variables và panel transformations.
-5. Xem queue ownership/leader, labels `instance`/`node` khi cluster failover.
-6. Đối chiếu metric family/label thực sự với docs **đúng version RabbitMQ**; không tự đổi tên bằng suy đoán.
+1. Query the endpoint directly from the **Prometheus host** to verify network reachability and expected metric body.
+2. In Prometheus `Status → Targets`, inspect target state, scrape duration, scrape error, and last scrape timestamp.
+3. Query just the **metric name**, then add `job`, `vhost`, and `queue` one at a time to find mismatched labels.
+4. In Grafana, inspect the data source URL, time range, template variables, and panel transformations.
+5. Check queue ownership/leader and `instance`/`node` labels across cluster failovers.
+6. Verify metric families and labels against documentation for **your exact RabbitMQ version** rather than guessing names.
 
-Không “sửa” No data bằng cách tắt TLS hoặc bật `return_per_object_metrics=true` toàn cluster khi chưa đánh giá hậu quả.
+Never "fix" No Data by disabling TLS or enabling cluster-wide `return_per_object_metrics=true` without evaluating the impact.
 
-## 15. Runbook: từ cảnh báo đến backlog được xử lý
+## 15. Runbook: From Alert to Drained Backlog
 
-**A — Xác minh tình trạng và tác động:**
+**A — Verify Status and Impact:**
 
-1. Xác nhận `environment/cluster/vhost/queue`, ownership và thời điểm alert bắt đầu.
-2. Kiểm tra RabbitMQ targets có `up=1` và đủ số node kỳ vọng không; thiếu metrics không nghĩa queue bằng 0.
-3. Đọc Ready, Unacked, Total cùng timeline 5–30 phút và kiểm tra queue type/leader.
-4. So sánh consumer count, ACK/s, redelivery/s, producer confirms/returns, oldest age và processing p95/p99.
-5. Kiểm tra node disk/memory alarms, lỗi mạng/quorum và app DB/API latency.
+1. Confirm `environment/cluster/vhost/queue`, owner, and alert start time.
+2. Verify RabbitMQ targets report `up=1` for all expected nodes; missing metrics do not mean queue=0.
+3. Read Ready, Unacked, and Total over a 5–30 minute timeline and check queue type/leader.
+4. Compare consumer count, ACK/s, redelivery/s, producer confirms/returns, oldest age, and processing p95/p99.
+5. Check node disk/memory alarms, network/quorum faults, and app DB/API latency.
 
-**B — Phân loại nguyên nhân:**
+**B — Classify Root Cause:**
 
-| Tổ hợp tín hiệu | Giả thuyết ưu tiên | Hành động thận trọng |
+| Signal Combination | Primary Hypothesis | Cautious Action |
 | --- | --- | --- |
-| Ready↑, consumers=0 | Listener không chạy, sai queue/vhost/ACL | Sửa startup và connection |
-| Ready↑, Unacked≈prefetch limit | Handler/API/DB chậm | Sửa bottleneck, scale có giới hạn |
-| Ready≈0, Unacked↑, ACK/s≈0 | ACK quên, consumer kẹt, connection chưa phát hiện lỗi | Kiểm tra handler, manual ACK, network |
-| Redelivery/s↑ | NACK requeue, crash, retries, failover | Chặn hot loop, backoff, idempotency |
-| Returns↑ | Exchange/binding/routing key sai | Sửa topology, giữ outbox event |
-| Total↓, ACK/s≈0 | TTL, drop-head, NACK false, DLX hoặc purge | Đối soát DLQ/event IDs, kiểm tra mất dữ liệu |
-| Exporter UP nhưng queue unavailable | Raft leader/majority, resource alarms | Runbook quorum/network, không reset mù |
+| Ready↑, consumers=0 | Listener not running, wrong queue/vhost/ACL | Fix startup and connection |
+| Ready↑, Unacked≈prefetch limit | Slow handler/API/DB | Fix bottleneck; scale within safe bounds |
+| Ready≈0, Unacked↑, ACK/s≈0 | Missing ACK, hung consumer, undetected dead connection | Inspect handlers, manual ACKs, network |
+| Redelivery/s↑ | NACK requeues, crashes, retries, failovers | Stop hot loops, enforce backoff, idempotency |
+| Returns↑ | Wrong exchange/binding/routing key | Fix topology; retain outbox events |
+| Total↓, ACK/s≈0 | TTL, drop-head, NACK false, DLX, or purge | Reconcile DLQ/event IDs; check for data loss |
+| Exporter UP yet queue unavailable | Raft leader/majority loss, resource alarms | Quorum/network runbook; avoid blind resets |
 
-**C — Xác nhận phục hồi:**
+**C — Confirm Recovery:**
 
-1. Sửa đúng root cause thay vì chỉ tăng prefetch khiến Ready giảm và Unacked tăng.
-2. Đo ACK throughput cao hơn queue ingress đủ lâu để backlog drain.
-3. Xác minh oldest pending age và application processing latency giảm.
-4. Kiểm tra DLQ, outbox UNKNOWN, publisher returns và event IDs trùng.
-5. Đối soát source outbox và downstream inbox/DB, không tuyên bố “xử lý xong” chỉ vì Total=0.
-6. Lưu postmortem, biểu đồ trước/sau, alert thresholds và quy trình tái phát.
+1. Fix the true root cause instead of raising prefetch merely to shift Ready into Unacked.
+2. Confirm ACK throughput exceeds queue ingress long enough for backlog drain.
+3. Verify oldest pending age and application processing latency drop.
+4. Inspect DLQ, outbox UNKNOWNs, publisher returns, and duplicate event IDs.
+5. Reconcile source outbox against downstream inbox/DB; never declare completion from Total=0 alone.
+6. Document postmortem, before/after graphs, alert thresholds, and preventive steps.
 
-**Không thực hiện:** purge/delete queue, giảm TTL xuống 0, bật drop-head hoặc `force_reset` broker chỉ để biểu đồ đẹp lên. Những thao tác đó có thể mất dữ liệu và phải có quyết định vận hành riêng, không phải cách khắc phục backlog chuẩn.
+**Do NOT:** purge/delete queues, set TTL to 0, enable drop-head, or run broker `force_reset` just to turn graphs green. Those operations destroy data and require explicit operational authorization—never treat them as routine backlog fixes.
 
-## 16. Bài thực hành
+## 16. Hands-On Exercises
 
-**Bài 1 — Bật exporter:** dùng `rabbitmq-plugins enable rabbitmq_prometheus` trên broker lab; tìm port 15692 trong `rabbitmq-diagnostics -s listeners` và kiểm tra response `/metrics`.
+**Exercise 1 — Enable exporter:** run `rabbitmq-plugins enable rabbitmq_prometheus` on a lab broker; locate port 15692 in `rabbitmq-diagnostics -s listeners` and inspect `/metrics`.
 
-**Bài 2 — Chọn endpoint:** so sánh `/metrics`, `/metrics/per-object` và `/metrics/detailed` cùng số lượng series/bytes. Giải thích vì sao per-object tốn chi phí hơn aggregated.
+**Exercise 2 — Compare endpoints:** compare `/metrics`, `/metrics/per-object`, and `/metrics/detailed` in series count and payload bytes. Explain why per-object costs more than aggregated.
 
-**Bài 3 — Ready/Unacked/Total:** gửi 20 messages có publisher confirms vào queue lab, không chạy consumer; bật consumer manual ACK nhận 5 messages nhưng chưa ACK, rồi ACK 3. Đo ba gauge sau mỗi bước.
+**Exercise 3 — Ready/Unacked/Total:** publish 20 confirmed messages to a lab queue with no consumers; start a manual-ACK consumer that takes 5 without ACKing, then ACKs 3. Record all three gauges after each step.
 
-**Bài 4 — Redelivery:** đóng channel khi còn unacked; quan sát Ready tăng trở lại, Unacked giảm và redelivered counter tăng khi consumer mới nhận.
+**Exercise 4 — Redelivery:** close the channel while holding unacked deliveries; observe Ready rise again, Unacked drop, and the redelivered counter increment when a new consumer receives them.
 
-**Bài 5 — Ba broker targets:** trên cluster lab ba node, kiểm tra `up` cho từng node, không dùng một LB target thay thế. Chặn metrics port của một node trong lab và xem `up=0`.
+**Exercise 5 — Three broker targets:** on a three-node lab cluster, monitor `up` per node rather than one LB target. Block one node's metrics port in the lab and observe `up=0`.
 
-**Bài 6 — Dashboard:** tạo panels Ready, Unacked, Total, consumers, ACK/s, redelivery/s, memory, disk; thêm variables `vhost`/`queue` và kiểm tra từng filter.
+**Exercise 6 — Dashboard:** build panels for Ready, Unacked, Total, consumers, ACK/s, redelivery/s, memory, and disk; add `vhost`/`queue` variables and verify filtering.
 
-**Bài 7 — Publisher mandatory returns:** gửi một publish có `mandatory=true` và routing key không match binding, xác minh callback return và exchange metric `unroutable_returned_total`. So sánh với publisher confirm.
+**Exercise 7 — Mandatory publisher returns:** publish with `mandatory=true` and an unmatched routing key; verify the return callback and exchange metric `unroutable_returned_total`. Compare against publisher confirm.
 
-**Bài 8 — DLQ:** tạo source queue có DLX, NACK requeue=false một delivery. Đo Total nguồn giảm và DLQ Ready tăng. Giải thích vì sao “drain” không có nghĩa business success.
+**Exercise 8 — DLQ:** configure a source queue with a DLX and NACK with `requeue=false`. Observe source Total drop while DLQ Ready climbs. Explain why "draining" does not mean business success.
 
-**Bài 9 — Tuning interval:** thay đổi `scrape_interval` từ 15s sang giá trị khác trong lab, đo scrape duration/series và ảnh hưởng khi tính rate trên cửa sổ quá ngắn.
+**Exercise 9 — Tuning intervals:** vary `scrape_interval` from 15s in the lab and observe scrape duration/series and noisy rates over overly short windows.
 
-**Bài 10 — Cardinality:** tạo nhiều queue test có giới hạn, so per-object và detailed family response; tránh tạo hàng chục nghìn tài nguyên trên broker dùng chung.
+**Exercise 10 — Cardinality:** create a bounded number of test queues and compare per-object vs. detailed family responses; never create tens of thousands of queues on a shared broker.
 
-**Bài 11 — Spring Boot:** thêm `MeterRegistry` timer cho listener, bật `/actuator/prometheus`; kiểm tra metric success/failure, p95 sau khi bật histogram.
+**Exercise 11 — Spring Boot:** add a `MeterRegistry` timer to a listener, expose `/actuator/prometheus`, and inspect success/failure metrics and p95 after enabling histograms.
 
-**Bài 12 — Consumer stop:** dừng listener khi backlog còn Ready; xác minh alert consumers missing sau khoảng `for`, start lại rồi xem ACK/s phục hồi.
+**Exercise 12 — Stopped consumer:** stop the listener while Ready backlog exists; confirm the missing-consumers alert fires after `for`, then restart and watch ACK/s recover.
 
-**Bài 13 — Missing metrics:** làm target DOWN và sau đó giả lập target biến mất khỏi discovery; giải thích khác biệt `up==0` với không có series `up`.
+**Exercise 13 — Missing metrics:** take a target DOWN and then simulate removing it from discovery; explain the difference between `up==0` and an absent `up` series.
 
-**Bài 14 — Quorum queue failover:** trong cluster lab 3-node, kiểm tra Raft metrics/leader và labels theo node khi một follower hoặc leader tạm dừng; không lẫn logical queue với từng replica.
+**Exercise 14 — Quorum queue failover:** in a 3-node lab cluster, inspect Raft metrics/leader and per-node labels while pausing a follower or leader; never confuse the logical queue with individual replicas.
 
-**Bài 15 — Thiết kế SLO:** với Billing Ready chỉ 30 nhưng oldest pending age 180 giây, SLA 60 giây, hãy tạo alert theo age và đề xuất runbook. Vì sao một threshold Ready>1.000 lại bỏ sót sự cố?
+**Exercise 15 — Designing SLOs:** when Billing Ready is just 30 while oldest pending age hits 180 seconds against a 60-second SLA, build an age-based alert and runbook. Why does `Ready>1,000` miss this outage?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `rabbitmq_prometheus` khác Management UI về endpoint, định dạng và mục đích gì?
-2. Vì sao mỗi RabbitMQ node nên là một Prometheus target riêng?
-3. `/metrics` khác `/metrics/per-object` và `/metrics/detailed` như thế nào?
-4. Vì sao `/metrics/detailed` không có `family` thường không đủ dữ liệu?
-5. Family nào cung cấp Ready, Unacked, Total theo queue với chi phí tương đối thấp?
-6. Tên metric Unacked của Prometheus detailed có phải `messages_unacknowledged` không?
-7. `rate()` phù hợp hơn với ACK counter hay Ready gauge, và tại sao?
-8. Vì sao ACK/s không phải số unique business events thành công mỗi giây?
-9. `up=1` có chứng minh quorum queue còn leader và xử lý publish thành công không?
-10. Nếu queue series mất hẳn, có được kết luận Ready=0 không?
-11. Khi nào nên bổ sung `queue_delivery_metrics`, `queue_metrics` và `ra_metrics`?
-12. Giá trị `collect_statistics_interval=10000` có đơn vị gì?
-13. Một dashboard Grafana có biến `queue`/`vhost` dễ bị lỗi nào khi sử dụng regex?
-14. Vì sao không nên gắn `eventId`/`orderId` làm labels Prometheus?
-15. Vì sao cần ứng dụng Spring Boot/Micrometer dù đã có RabbitMQ ACK metrics?
-16. Ready giảm đột ngột nhưng ACK/s gần 0 có thể do những cơ chế nào?
-17. Alert chỉ dùng `Ready>1000` có thể bỏ sót tình huống nghiệp vụ nào?
-18. Khi consumer bị crash sau DB commit nhưng trước broker ACK, điều gì xảy ra với redelivery và application metrics?
-19. Đâu là khác biệt giữa target DOWN và target biến mất khỏi Prometheus service discovery?
-20. Khi gặp network partition, vì sao không được chạy reset/delete queue để xử lý alert?
+1. How does `rabbitmq_prometheus` differ from the Management UI in endpoint, format, and purpose?
+2. Why should each RabbitMQ node be a separate Prometheus target?
+3. How do `/metrics`, `/metrics/per-object`, and `/metrics/detailed` differ?
+4. Why does `/metrics/detailed` without `family` return insufficient data?
+5. Which family provides Ready, Unacked, and Total per queue at relatively low cost?
+6. Is the Prometheus detailed Unacked metric named `messages_unacknowledged`?
+7. Is `rate()` suited for the ACK counter or the Ready gauge, and why?
+8. Why is ACK/s not the count of unique successful business events per second?
+9. Does `up=1` prove a quorum queue still has a leader and accepts publishes?
+10. If a queue's series disappears completely, can you conclude Ready=0?
+11. When should you add `queue_delivery_metrics`, `queue_metrics`, and `ra_metrics`?
+12. What unit does `collect_statistics_interval=10000` use?
+13. What regex pitfall affects Grafana dashboards with `queue`/`vhost` template variables?
+14. Why should `eventId`/`orderId` stay out of Prometheus labels?
+15. Why do you still need Spring Boot/Micrometer app metrics when RabbitMQ already exposes ACK metrics?
+16. Which mechanisms can make Ready drop abruptly while ACK/s stays near 0?
+17. Which business incidents can a `Ready>1000` alert miss completely?
+18. When a consumer crashes after DB commit but before broker ACK, what happens to redeliveries and app metrics?
+19. What is the difference between a DOWN target and a target missing from Prometheus service discovery?
+20. During a network partition, why must you never run queue reset/delete commands to clear an alert?
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Plugin Prometheus được bật trên **mọi RabbitMQ node** cần quan sát.
-- [ ] Kiểm tra ports/listeners thật, không nhầm AMQP, Management API và metrics endpoint.
-- [ ] `/metrics` giữ aggregated, `/metrics/detailed` chỉ scrape families cần thiết.
-- [ ] Prometheus có targets riêng cho từng node, labels `cluster/environment/instance` rõ ràng.
-- [ ] Scrape interval và RabbitMQ statistics interval có kế hoạch, benchmark và SLO phù hợp.
-- [ ] Endpoint được giới hạn bằng firewall/network policy, TLS và authentication nếu yêu cầu.
-- [ ] Dashboard có Ready, Unacked, Total, consumers, ACK/redelivery rate và publisher returns.
-- [ ] Có metric memory/disk alarms và Raft/quorum status nếu dùng quorum queues.
-- [ ] Import dashboard RabbitMQ-Overview; tạo queue drill-down và app business panels.
-- [ ] PromQL kiểm tra đúng tên metrics, family, vhost, queue và nhãn node/instance.
-- [ ] Không `sum` queue replicas một cách vô thức khiến logical queue bị đếm trùng.
-- [ ] Cảnh báo dùng `for`, thresholds theo workload, oldest pending age và business SLO.
-- [ ] Có kiểm tra **missing series/expected targets**, không coi dữ liệu vắng là 0.
-- [ ] Có Spring Boot application metrics cho handler latency, success/failure, outbox/inbox.
-- [ ] Metrics labels không chứa eventId/messageId/orderId/payload, bảo đảm cardinality.
-- [ ] Test được các failure scenarios: stop consumer, requeue, DLX, unroutable và node scrape lỗi.
-- [ ] Runbook và dashboard links có owner/alert route, phục hồi không làm mất message.
-- [ ] Sau sự cố, đối soát business event IDs, không kết luận thành công chỉ từ queue depth.
+- [ ] Prometheus plugin enabled on **every RabbitMQ node** requiring visibility.
+- [ ] Live ports/listeners verified; never confuse AMQP, Management API, and metrics endpoints.
+- [ ] `/metrics` kept aggregated; `/metrics/detailed` scrapes only required families.
+- [ ] Prometheus scrapes each node individually with clear `cluster/environment/instance` labels.
+- [ ] Scrape interval and RabbitMQ statistics interval aligned with benchmarks and SLOs.
+- [ ] Endpoints restricted via firewall/network policy, plus TLS and auth where required.
+- [ ] Dashboards include Ready, Unacked, Total, consumers, ACK/redelivery rates, and publisher returns.
+- [ ] Includes memory/disk alarms and Raft/quorum status for quorum queues.
+- [ ] RabbitMQ-Overview imported; queue drill-down and app business panels added.
+- [ ] PromQL verified for exact metric names, families, vhosts, queues, and node/instance labels.
+- [ ] Queue replicas are never blindly `sum`med into double-counted logical queues.
+- [ ] Alerts use `for`, workload-specific thresholds, oldest pending age, and business SLOs.
+- [ ] Separate checks monitor **missing series/expected targets**; absent data is never treated as 0.
+- [ ] Spring Boot app metrics cover handler latency, success/failure, and outbox/inbox.
+- [ ] Metric labels exclude `eventId`/`messageId`/`orderId`/payloads to control cardinality.
+- [ ] Failure scenarios tested: stopped consumers, requeues, DLX, unroutable, and node scrape failures.
+- [ ] Runbooks and dashboard links include owners/alert routes with non-destructive recovery steps.
+- [ ] Post-incident reconciliation checks business event IDs rather than concluding success from queue depth.
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus)
 - [RabbitMQ — Monitoring: Metrics and Best Practices](https://www.rabbitmq.com/docs/monitoring)

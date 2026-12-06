@@ -1,41 +1,41 @@
-# Đọc SQL cùng tham số để tái hiện đúng truy vấn
+# Reading SQL With Parameters to Reproduce Queries Accurately
 
-Một câu SQL có dấu `?` chưa đủ để tái hiện truy vấn MyBatis. Cần biết giá trị được bind theo thứ tự nào, dùng kiểu Java/JDBC gì, có TypeHandler chuyển đổi hay không và truy vấn chạy trong bối cảnh database nào. Cùng một SQL nhưng khác giá trị, kiểu tham số, schema hoặc dữ liệu có thể cho kết quả và thời gian chạy rất khác nhau.
+A SQL query containing `?` placeholders is not enough to reproduce a MyBatis query. You need to know which values are bound in what order, which Java/JDBC types are used, whether a TypeHandler performs any conversion, and which database context the query runs in. The same SQL with different parameter values, parameter types, schema, or data can produce very different results and execution times.
 
-Đọc log đúng giúp trả lời hai câu hỏi riêng: ứng dụng thực sự gửi truy vấn nào và database thực thi truy vấn đó ra sao. Nếu chỉ chép SQL rồi thay tham số bằng các literal trông giống log, bạn có thể đang đo một truy vấn khác với truy vấn của ứng dụng.
+Reading logs properly answers two distinct questions: which query the application actually sent, and how the database executed that query. If you simply copy SQL and replace placeholders with literals that look like log output, you may end up measuring a different query from the one the application ran.
 
-Bài này hướng dẫn thu thập SQL và tham số của MyBatis, chạy lại bằng prepared statement và dùng kết quả tái hiện để phân tích hiệu năng.
+This lesson explains how to collect MyBatis SQL and parameters, replay them using a prepared statement, and use the reproduced query for performance analysis.
 
-## 1. Những thành phần tạo nên một lần thực thi
+## 1. Components That Make Up a Single Execution
 
-Một bản ghi tái hiện hữu ích gồm:
+A useful reproduction record includes:
 
 ```text
 Mapped statement id
-+ SQL cuối cùng được gửi tới JDBC
-+ danh sách tham số theo vị trí
-+ kiểu và quy tắc chuyển đổi tham số
++ final SQL sent to JDBC
++ positional parameter list
++ parameter types and conversion rules
 + database/schema/session context
-+ dữ liệu và thời điểm quan sát
-+ cách thực thi và cách đo
++ data and observation timestamp
++ execution mode and measurement method
 ```
 
-| Thành phần | Ví dụ | Vì sao cần |
+| Component | Example | Why It Is Needed |
 | --- | --- | --- |
-| Statement id | `com.example.order.OrderMapper.findPage` | Tìm đúng Mapper và phiên bản SQL |
-| SQL sau xử lý động | `... status = ? ... customer_id IN (?, ?)` | Biết nhánh động và số placeholder thực tế |
-| Thứ tự bind | Vị trí 1 là tenant, vị trí 2 là trạng thái | Không nhầm thứ tự method argument với thứ tự SQL |
-| Kiểu Java/JDBC | `Long/BIGINT`, `String/VARCHAR` | Ảnh hưởng chuyển đổi và cách database xử lý |
-| TypeHandler | Handler mặc định hoặc tùy chỉnh | Giá trị Java có thể khác giá trị được bind |
-| Bối cảnh session | Schema, timezone, isolation, role | Ảnh hưởng ngữ nghĩa và khả năng nhìn thấy dữ liệu |
-| Dữ liệu đại diện | Tenant lớn, khoảng thời gian, độ chọn lọc | Kế hoạch và thời gian phụ thuộc phân bố dữ liệu |
-| Phép đo | Thời gian database hay toàn bộ Mapper call | Không so sánh hai đại lượng khác nhau |
+| Statement id | `com.example.order.OrderMapper.findPage` | Locate the exact Mapper and SQL version |
+| Post-dynamic SQL | `... status = ? ... customer_id IN (?, ?)` | Know active dynamic branches and actual placeholder count |
+| Bind order | Position 1 is tenant, position 2 is status | Avoid confusing method argument order with SQL parameter order |
+| Java/JDBC type | `Long/BIGINT`, `String/VARCHAR` | Affects conversion and how the database processes values |
+| TypeHandler | Default or custom handler | Java value may differ from the bound value |
+| Session context | Schema, timezone, isolation, role | Affects semantics and data visibility |
+| Representative data | Large tenant, time range, selectivity | Plans and timings depend on data distribution |
+| Measurement | Database time vs. full Mapper call | Avoid comparing two different quantities |
 
-Không cần ghi lại toàn bộ đối tượng request chỉ để biết truy vấn. Cần đúng những dữ liệu tham gia vào việc tạo SQL, bind tham số và xác định bối cảnh chạy.
+You do not need to log the entire request object just to know the query. You need the exact data involved in building the SQL, binding parameters, and establishing the execution context.
 
-## 2. Ví dụ SQL động và thứ tự bind
+## 2. Dynamic SQL Example and Bind Order
 
-Giả sử Mapper nhận một bộ lọc và giới hạn số hàng:
+Suppose a Mapper takes a filter and a row limit:
 
 ```java
 List<OrderRow> findPage(
@@ -44,7 +44,7 @@ List<OrderRow> findPage(
 );
 ```
 
-`OrderFilter` cung cấp các thuộc tính `tenantId`, `status`, `createdFrom` và `customerIds`. Truy vấn ví dụ dùng cú pháp phân trang của PostgreSQL và kiểu thời gian `timestamp without time zone` tương ứng với `LocalDateTime`:
+`OrderFilter` provides `tenantId`, `status`, `createdFrom`, and `customerIds` properties. The example query uses PostgreSQL pagination syntax and the `timestamp without time zone` type corresponding to `LocalDateTime`:
 
 ```xml
 <select id="findPage" resultType="com.example.order.OrderRow">
@@ -82,9 +82,9 @@ List<OrderRow> findPage(
 </select>
 ```
 
-Trong ví dụ, `customerIds=null` nghĩa là không lọc theo khách hàng; danh sách rỗng nghĩa là không có khách hàng nào phù hợp. Đây là hợp đồng được viết rõ để tránh danh sách rỗng vô tình biến thành truy vấn rộng.
+In this example, `customerIds=null` means do not filter by customer; an empty list means no customers match. This contract is written explicitly so an empty list does not accidentally turn into an unfiltered broad query.
 
-Với đầu vào:
+With inputs:
 
 ```text
 tenantId    = 42L
@@ -94,7 +94,7 @@ customerIds = [120L, 121L]
 limit       = 50
 ```
 
-SQL sau xử lý động tương đương:
+The equivalent SQL after dynamic processing is:
 
 ```sql
 SELECT id, status, created_at
@@ -107,24 +107,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?
 ```
 
-Bảng bind:
+Bind table:
 
-| Vị trí JDBC | Ý nghĩa | Giá trị | Kiểu Java | JDBC type đã khai báo |
+| JDBC Position | Meaning | Value | Java Type | Declared JDBC Type |
 | --- | --- | --- | --- | --- |
 | 1 | Tenant | `42` | `Long` | `BIGINT` |
-| 2 | Trạng thái | `PAID` | `String` | `VARCHAR` |
-| 3 | Mốc thời gian | `2026-11-01T00:00` | `LocalDateTime` | `TIMESTAMP` |
-| 4 | Khách hàng đầu | `120` | `Long` | `BIGINT` |
-| 5 | Khách hàng sau | `121` | `Long` | `BIGINT` |
-| 6 | Giới hạn | `50` | `Integer` | `INTEGER` |
+| 2 | Status | `PAID` | `String` | `VARCHAR` |
+| 3 | Timestamp | `2026-11-01T00:00` | `LocalDateTime` | `TIMESTAMP` |
+| 4 | First customer | `120` | `Long` | `BIGINT` |
+| 5 | Second customer | `121` | `Long` | `BIGINT` |
+| 6 | Limit | `50` | `Integer` | `INTEGER` |
 
-Chỉ có hai đối số Java ở method Mapper nhưng có sáu vị trí JDBC. Thứ tự bind đi theo các parameter mapping trong SQL sau xử lý động, không đi theo số đối số của method.
+There are only two Java arguments on the Mapper method, yet there are six JDBC positions. Bind order follows the parameter mappings in the post-dynamic SQL, not the method's argument list.
 
-Nếu `status=null`, điều kiện trạng thái bị bỏ khỏi SQL và vị trí của các tham số phía sau thay đổi. Không thể lấy SQL của lần gọi này rồi ghép danh sách tham số của lần gọi khác.
+If `status=null`, the status condition is omitted from the SQL and the positions of subsequent parameters shift. You cannot take the SQL from one invocation and pair it with the parameter list from another.
 
-## 3. Đọc log MyBatis có mục tiêu
+## 3. Targeted MyBatis Logging
 
-Trong ứng dụng Spring Boot dùng hệ thống log tương ứng, có thể bật mức `DEBUG` cho một statement:
+In a Spring Boot application using the corresponding logging system, you can enable `DEBUG` level for a single statement:
 
 ```yaml
 logging:
@@ -132,9 +132,9 @@ logging:
     com.example.order.OrderMapper.findPage: DEBUG
 ```
 
-Tên logger thường gắn với statement id; nếu dự án cấu hình tiền tố log hoặc cơ chế log riêng, cần điều chỉnh tương ứng. Bật đúng statement hoặc namespace giúp tránh tạo lượng log quá lớn khi đang phân tích một truy vấn.
+Logger names are usually tied to the statement ID; if the project configures a log prefix or a custom logging mechanism, adjust accordingly. Enabling logging for the exact statement or namespace avoids generating excessive log volume while analyzing one query.
 
-Một đoạn log minh họa:
+An illustrative log snippet:
 
 ```text
 Preparing: SELECT id, status, created_at FROM orders
@@ -149,67 +149,67 @@ Parameters: 42(Long), PAID(String),
 Total: 50
 ```
 
-Định dạng cụ thể phụ thuộc phiên bản và cơ chế log. Cần đọc các phần như sau:
+The exact format depends on version and logging implementation. Read the parts as follows:
 
-- `Preparing` là SQL chuẩn bị thực thi, thường còn placeholder.
-- `Parameters` mô tả các giá trị bind được quan sát ở đường JDBC của MyBatis.
-- `Total` thường phản ánh số hàng kết quả đã được đọc qua cơ chế log, không phải thời gian chạy và không phải số hàng database đã quét.
+- `Preparing` is the SQL prepared for execution, usually still containing placeholders.
+- `Parameters` describes the bound values observed along MyBatis's JDBC path.
+- `Total` usually reflects the number of result rows read through the logging mechanism, not execution time and not how many rows the database scanned.
 
-Log tham số là bản biểu diễn để đọc, không phải một định dạng dữ liệu có thể luôn phân tích ngược một cách chính xác. Một chuỗi có dấu phẩy, dấu ngoặc hoặc xuống dòng có thể làm việc tách bằng dấu phẩy sai ngay lập tức. Binary, JSON, mảng và đối tượng driver cũng có thể không được biểu diễn đầy đủ.
+Parameter logs are a human-readable representation, not a data format that can always be parsed back accurately. A string containing commas, parentheses, or newlines can immediately break comma splitting. Binaries, JSON, arrays, and driver objects may also not be fully represented.
 
-Mức `TRACE` có thể ghi thêm nội dung kết quả. Không cần bật mức này chỉ để lấy SQL và tham số, nhất là khi kết quả lớn hoặc có dữ liệu nhạy cảm.
+The `TRACE` level may additionally log result contents. You do not need to enable it just to capture SQL and parameters, especially when results are large or contain sensitive data.
 
-### Ghép đúng các dòng của cùng một lần gọi
+### Correlating Lines From the Same Call
 
-Khi nhiều request chạy đồng thời, log SQL và log tham số có thể xen kẽ. Dùng request id, trace id, thread và thời điểm để ghép đúng một lần thực thi. Thread name riêng lẻ chưa đủ trong môi trường tái sử dụng thread hoặc thực thi bất đồng bộ.
+When multiple requests run concurrently, SQL logs and parameter logs can interleave. Use request ID, trace ID, thread, and timestamp to correlate a single execution accurately. Thread name alone is insufficient in environments that reuse threads or execute asynchronously.
 
-Nếu một request có nhiều truy vấn, cần cả statement id và thứ tự sự kiện. Không ghép `Preparing` của một truy vấn con với `Parameters` của truy vấn cha chỉ vì chúng đứng gần nhau trong file log.
+If a request runs multiple queries, you also need the statement ID and event ordering. Do not pair `Preparing` from a child query with `Parameters` from a parent query merely because they sit next to each other in a log file.
 
-## 4. Tham số trước và sau TypeHandler có thể khác nhau
+## 4. Parameters Before and After a TypeHandler Can Differ
 
-Xét một enum Java:
+Consider a Java enum:
 
 ```java
 OrderStatus.PAID
 ```
 
-Giá trị được JDBC nhận có thể là:
+The value received by JDBC might be:
 
 ```text
-"PAID"   nếu lưu tên enum
-2        nếu dùng một quy tắc mã số
-"P"      nếu TypeHandler tùy chỉnh chuyển sang mã domain
+"PAID"   if storing the enum name
+2        if using a numeric code convention
+"P"      if a custom TypeHandler converts it to a domain code
 ```
 
-Chạy lại bằng chuỗi `PAID` là sai nếu handler thật bind `P`. Tương tự:
+Replaying with the string `PAID` is wrong if the real handler binds `P`. Similarly:
 
-| Đầu vào Java | Chuyển đổi có thể xảy ra |
+| Java Input | Possible Conversion |
 | --- | --- |
-| Kiểu giá trị `OrderCode` | Handler lấy chuỗi nội bộ |
-| `Instant` hoặc `OffsetDateTime` | Chuyển biểu diễn thời gian theo handler và driver |
-| Đối tượng JSON | Serialize thành chuỗi hoặc một kiểu driver hỗ trợ |
-| Enum | Tên, ordinal hoặc mã tùy chỉnh |
-| Giá trị mã hóa | Handler tạo biểu diễn lưu trữ khác dữ liệu gốc |
+| Value type `OrderCode` | Handler extracts internal string |
+| `Instant` or `OffsetDateTime` | Time representation converted by handler and driver |
+| JSON object | Serialized to a string or a driver-supported type |
+| Enum | Name, ordinal, or custom code |
+| Encrypted value | Handler produces a storage representation different from raw data |
 
-Vì vậy cần phân biệt:
+Therefore, distinguish between:
 
 ```text
-Giá trị trong request
-       != luôn luôn
-Giá trị Java trong parameter object
-       != luôn luôn
-Giá trị và kiểu gửi qua JDBC
+Value in request
+       != always
+Java value in parameter object
+       != always
+Value and type sent over JDBC
 ```
 
-Log tại `Executor` hoặc parameter object có ích để biết đầu vào nghiệp vụ. Quan sát lệnh bind JDBC có ích để biết database thực sự được truyền gì. Không xem hai điểm quan sát đó là tương đương trong mọi ứng dụng.
+Logging at `Executor` or on the parameter object is useful for knowing business inputs. Observing JDBC bind calls is useful for knowing what was actually passed to the database. Do not treat those two observation points as equivalent in every application.
 
-Với tham số null, giữ lại cả vị trí và thông tin kiểu. `NULL` không giống chuỗi `"null"`, `0` hoặc chuỗi rỗng. Một số driver yêu cầu thông tin JDBC type phù hợp khi đặt null; sao chép duy nhất chữ `null` từ log sẽ làm mất chi tiết này.
+For null parameters, preserve both position and type information. `NULL` is not the same as the string `"null"`, `0`, or an empty string. Some drivers require appropriate JDBC type metadata when setting null; copying only the word `null` from a log loses this detail.
 
-## 5. `BoundSql` giúp quan sát điều gì?
+## 5. What Does `BoundSql` Help You Observe?
 
-`MappedStatement` đại diện cho statement MyBatis; `BoundSql` chứa SQL đã được tạo từ đầu vào cùng danh sách parameter mapping cho lần tạo đó.
+`MappedStatement` represents a MyBatis statement; `BoundSql` contains the SQL generated from the inputs along with the parameter mapping list for that generation pass.
 
-Một đoạn kiểm tra metadata minh họa:
+An illustrative metadata inspection snippet:
 
 ```java
 import java.util.HashMap;
@@ -251,59 +251,59 @@ for (int i = 0; i < mappings.size(); i++) {
 }
 ```
 
-`factory`, `filter` và `limit` là các đối tượng có sẵn của ngữ cảnh kiểm tra. Map trong ví dụ chứa đúng các tên `@Param` mà XML sử dụng. Một parameter object tự tạo khác cấu trúc thực tế có thể tạo SQL khác hoặc gây lỗi đánh giá biểu thức.
+`factory`, `filter`, and `limit` are objects available in the inspection context. The map in the example holds the exact `@Param` names used by the XML. A manually constructed parameter object whose structure differs from runtime may generate different SQL or fail expression evaluation.
 
-Đoạn mã không thực thi truy vấn và không in giá trị dữ liệu. Trong ứng dụng thật, dùng cơ chế chẩn đoán hoặc logger của dự án thay cho `System.out`.
+This snippet does not execute the query and does not print data values. In a real application, use the project's diagnostic mechanism or logger instead of `System.out`.
 
-### Không lấy mọi giá trị chỉ bằng getter trên parameter object
+### Do Not Fetch Every Value Solely via Getters on the Parameter Object
 
-`<foreach>` và `<bind>` có thể tạo giá trị hoặc tên tham số bổ sung. MyBatis duy trì additional parameters trong `BoundSql` để hỗ trợ những trường hợp này.
+`<foreach>` and `<bind>` can create additional parameter values or names. MyBatis maintains additional parameters inside `BoundSql` to support these cases.
 
-Tên property trong parameter mapping của một phần tử vòng lặp có thể là tên nội bộ, không phải chuỗi `filter.customerIds[0]`. Tên nội bộ có thể khác theo cách xử lý và phiên bản; không viết bộ thu thập phụ thuộc vào một tiền tố tự đoán.
+The property name in a parameter mapping for a loop item may be an internal generated name rather than the string `filter.customerIds[0]`. Internal names can vary by processing path and version; do not write a collector that relies on a guessed prefix.
 
-Nếu viết công cụ chẩn đoán, cần xét cơ chế của `BoundSql.hasAdditionalParameter(...)` và `getAdditionalParameter(...)`, kiểu của parameter object và quy tắc của `ParameterHandler`. Không thể dùng duy nhất:
+If writing a diagnostic tool, account for `BoundSql.hasAdditionalParameter(...)` and `getAdditionalParameter(...)`, the parameter object's type, and `ParameterHandler` rules. You cannot rely solely on:
 
 ```java
 parameterObject.toString()
 ```
 
-để suy ra danh sách bind theo vị trí.
+to infer the positional bind list.
 
-Cũng không nên tự viết lại toàn bộ logic bind chỉ để tạo một dòng SQL hoàn chỉnh. Với hệ thống có handler, provider, tham số null và plugin, quan sát tại đúng tầng thường đáng tin cậy hơn một bộ thay thế chuỗi tự xây.
+You also should not reimplement the entire binding logic just to build a complete SQL line. In systems with handlers, providers, null parameters, and plugins, observing at the proper layer is usually more reliable than a custom string-replacement utility.
 
-### `BoundSql` được tạo thủ công chưa chắc là SQL cuối cùng
+### Manually Created `BoundSql` May Not Be the Final SQL
 
-Interceptor phân trang, đa tenant hoặc các plugin khác có thể sửa SQL hoặc parameter mapping trong đường thực thi. Gọi `MappedStatement.getBoundSql(...)` riêng ở ngoài đường đó chỉ cho thấy SQL tại thời điểm tạo BoundSql, chưa bảo đảm phản ánh mọi thay đổi sau đó.
+Pagination, multi-tenancy interceptors, or other plugins may modify the SQL or parameter mappings along the execution path. Calling `MappedStatement.getBoundSql(...)` separately outside that path only shows the SQL at BoundSql creation time and does not guarantee it reflects subsequent changes.
 
-Khi cần chứng minh SQL gửi tới database, quan sát statement chuẩn bị thực thi và lệnh bind thực tế. Nếu dùng interceptor để thu thập, phải hiểu thứ tự plugin và điểm chặn; kiểm chứng bằng một truy vấn đã biết trước kết quả thay vì mặc định một điểm chặn bất kỳ là đủ.
+When you need to prove what SQL is sent to the database, observe the prepared statement and actual bind calls. If using an interceptor to collect data, understand plugin ordering and interception points; verify using a query with known results rather than assuming any single interception point suffices.
 
-Với callable statement, tham số `OUT` và `INOUT` cần được ghi nhận cùng mode và vị trí. Chúng không thể được xử lý như một danh sách chỉ có tham số đầu vào của `SELECT` thông thường.
+For callable statements, `OUT` and `INOUT` parameters must be recorded with their mode and position. They cannot be treated like an input-only parameter list of a standard `SELECT`.
 
-## 6. Vì sao không thay từng dấu `?` bằng chuỗi từ log?
+## 6. Why Not Replace Each `?` With a String From the Log?
 
-Ví dụ dễ đọc:
+A readable example:
 
 ```sql
 WHERE customer_name = 'O''Brien'
 ```
 
-Chuỗi gốc là `O'Brien`; literal SQL cần escape theo cú pháp của hệ quản trị đang dùng. Các kiểu khác còn có biểu diễn riêng:
+The original string is `O'Brien`; SQL literals must be escaped according to the syntax of the database engine in use. Other types also have specific representations:
 
-- Timestamp có hoặc không có timezone.
-- Binary và UUID.
-- Boolean, enum, JSON, ARRAY.
-- Giá trị decimal có precision/scale.
-- SQL `NULL` với hoặc không có kiểu ép tường minh.
+- Timestamps with or without timezone.
+- Binary and UUID.
+- Booleans, enums, JSON, ARRAYs.
+- Decimal values with precision/scale.
+- SQL `NULL` with or without an explicit type cast.
 
-Một dấu `?` trong chuỗi literal hoặc comment cũng không nhất thiết là placeholder. Thay bằng biểu thức chính quy trên toàn SQL không biết cấu trúc cú pháp và có thể thay sai vị trí.
+A `?` inside a string literal or comment is also not necessarily a placeholder. Running a regex replacement over the entire SQL is unaware of syntactic structure and can substitute the wrong positions.
 
-Ngay cả khi tạo được SQL literal đúng ngữ nghĩa, database có thể lập kế hoạch khác giữa câu chứa literal và prepared statement với kiểu tham số cụ thể. Điều đó đặc biệt quan trọng khi đang điều tra truy vấn chỉ chậm với một số giá trị.
+Even if you produce semantically valid literal SQL, the database may choose a different execution plan between a literal query and a prepared statement with specific parameter types. That matters especially when investigating a query that is only slow for certain values.
 
-Có thể tạo bản SQL dễ đọc để trao đổi, nhưng phải giữ bản prepared SQL và bảng bind làm dữ liệu gốc của việc tái hiện. Nếu bản dễ đọc đã che hoặc rút gọn tham số, ghi rõ nó không còn đủ để chạy lại chính xác.
+You can generate a readable SQL version for discussion, but you must keep the prepared SQL and bind table as the source of truth for reproduction. If the readable version masks or truncates parameters, state clearly that it is no longer sufficient for exact replay.
 
-## 7. Tái hiện bằng JDBC prepared statement
+## 7. Reproducing via a JDBC Prepared Statement
 
-Đối với ví dụ ban đầu, cách gần với ứng dụng là chạy lại SQL có placeholder và đặt tham số qua JDBC:
+For the initial example, the closest approach to the application is replaying the SQL with placeholders and setting parameters via JDBC:
 
 ```java
 import java.sql.Connection;
@@ -347,25 +347,25 @@ static List<Long> replay(Connection connection) throws SQLException {
 }
 ```
 
-Ví dụ dùng driver hỗ trợ JDBC 4.2 cho `LocalDateTime`, như đường handler tương ứng trong cấu hình MyBatis thông thường. Nếu handler của dự án dùng cách đặt tham số khác, hãy tái hiện chính cách đó.
+The example uses a driver supporting JDBC 4.2 for `LocalDateTime`, matching the corresponding handler path in a typical MyBatis setup. If your project's handler sets parameters differently, reproduce that exact mechanism.
 
-Connection được truyền vào phải có bối cảnh phù hợp: database, schema, session setting và trạng thái giao dịch cần thiết. Hàm không tự thay đổi auto-commit hay commit/rollback vì những quyết định đó thuộc bên sở hữu connection.
+The passed-in connection must have the proper context: database, schema, session settings, and required transaction state. The method does not alter auto-commit or commit/rollback because those decisions belong to the connection owner.
 
-Hàm đọc hết kết quả để tránh chỉ đo bước gửi truy vấn. Nó chỉ lấy `id`, nên chưa tái hiện chi phí tạo toàn bộ `OrderRow` hay các nested query của MyBatis. Nếu cần đo toàn bộ Mapper call, kiểm tra thêm qua chính Mapper với `resultMap`, plugin và cấu hình thật.
+The method reads through all results to avoid measuring only the query submission step. It only retrieves `id`, so it does not yet reproduce the cost of instantiating full `OrderRow` objects or MyBatis nested queries. If you need to measure the full Mapper call, test via the Mapper itself with its real `resultMap`, plugins, and configuration.
 
-### Đầu vào null
+### Null Inputs
 
-Nếu một placeholder thực sự nhận null, đặt null theo kiểu phù hợp, chẳng hạn:
+If a placeholder actually receives null, set null with the appropriate type, for example:
 
 ```java
 statement.setNull(position, java.sql.Types.VARCHAR);
 ```
 
-Nhưng nếu SQL động đã bỏ hẳn điều kiện khi đầu vào null thì không còn placeholder đó để bind. Phải tái hiện SQL đã sinh ra, không chỉ đầu vào request ban đầu.
+However, if dynamic SQL omitted the condition altogether when the input was null, that placeholder no longer exists to bind. You must reproduce the generated SQL, not just the original request inputs.
 
-## 8. Tái hiện bằng công cụ database
+## 8. Reproducing With Database Tools
 
-Nếu công cụ hỗ trợ bind có kiểu, ưu tiên giữ placeholder và khai báo kiểu tham số. Với PostgreSQL, có thể minh họa bằng prepared statement phía server:
+If the tool supports typed binds, prefer keeping placeholders and declaring parameter types. With PostgreSQL, you can illustrate this using a server-side prepared statement:
 
 ```sql
 PREPARE order_lookup(
@@ -397,11 +397,11 @@ EXECUTE order_lookup(
 DEALLOCATE order_lookup;
 ```
 
-Đây là cú pháp PostgreSQL, không phải cú pháp chung cho mọi database. Kiểu `timestamp` trong ví dụ phù hợp giả định `LocalDateTime` và cột không mang timezone. Nếu ứng dụng dùng dữ liệu có offset hoặc timezone, phải thay kiểu và giá trị theo hợp đồng thực tế.
+This is PostgreSQL syntax, not generic SQL for all databases. The `timestamp` type in the example fits the assumption of `LocalDateTime` and a timezone-naive column. If the application uses data with an offset or timezone, substitute types and values per the actual contract.
 
-Prepared statement phía server trong công cụ database là một cách đối chiếu có ích, nhưng chưa tự tái hiện mọi cấu hình driver, cách prepare hoặc lịch sử sử dụng statement của ứng dụng.
+Server-side prepared statements in a database tool are a useful cross-check, but they do not automatically reproduce every driver setting, prepare strategy, or statement usage history of the application.
 
-Khi xem kế hoạch có đo thực thi, PostgreSQL có thể dùng:
+When inspecting an execution plan with runtime metrics, PostgreSQL can use:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -415,76 +415,76 @@ EXECUTE order_lookup(
 );
 ```
 
-Thực hiện trước khi `DEALLOCATE`. `ANALYZE` thực thi truy vấn để lấy số đo; với câu lệnh có thay đổi dữ liệu, không chạy lại chỉ để xem kế hoạch mà chưa có môi trường kiểm thử và ranh giới giao dịch phù hợp.
+Run this before `DEALLOCATE`. `ANALYZE` executes the query to gather metrics; for statements that mutate data, do not run it just to inspect a plan without an appropriate test environment and transaction boundary.
 
-Khi đối chiếu kế hoạch, giữ nguyên các kiểu bind và chú ý cơ chế lựa chọn kế hoạch cho prepared statement. Một lần chạy literal trong công cụ không chứng minh ứng dụng sẽ dùng cùng kế hoạch sau nhiều lần thực thi.
+When comparing plans, preserve bind types and pay attention to prepared statement plan selection behavior. A single run with literals in a tool does not prove the application will use the same plan after repeated executions.
 
-## 9. Giữ đúng bối cảnh để kết quả có ý nghĩa
+## 9. Preserve Context So Results Are Meaningful
 
-### 9.1. Database, schema và quyền truy cập
+### 9.1. Database, Schema, and Access Privileges
 
-Cùng tên bảng `orders` có thể chỉ những bảng khác nhau nếu schema hoặc search path khác. Role, row-level security và cấu hình tenant cũng có thể thay đổi tập dữ liệu nhìn thấy.
+The same table name `orders` can refer to different tables if the schema or search path differs. Roles, row-level security, and tenant configurations can also change the visible dataset.
 
-Xác nhận đích kết nối và bối cảnh session thay vì chỉ so sánh host database. Tránh đưa credential hoặc URL chứa bí mật vào bản ghi chẩn đoán.
+Verify the connection target and session context rather than comparing only the database host. Avoid putting credentials or URLs containing secrets into diagnostic records.
 
-### 9.2. Thời gian và precision
+### 9.2. Time and Precision
 
-Giữ lại:
+Preserve:
 
-- Kiểu Java: `LocalDateTime`, `Instant`, `OffsetDateTime` hay kiểu khác.
-- Kiểu SQL của cột và tham số.
-- Giá trị timezone/offset nếu dữ liệu có thông tin này.
-- Độ chính xác phần giây và quy tắc làm tròn liên quan.
+- Java type: `LocalDateTime`, `Instant`, `OffsetDateTime`, or another type.
+- SQL type of both column and parameter.
+- Timezone/offset values if the data carries this information.
+- Fractional second precision and related rounding rules.
 
-Một mốc hiển thị giống nhau trên hai màn hình chưa chắc là cùng một thời điểm. Đổi literal từ có timezone sang không có timezone có thể làm thay đổi cả tập kết quả lẫn độ chọn lọc của điều kiện thời gian.
+A timestamp displayed identically on two screens is not guaranteed to be the same instant. Changing a literal from timezone-aware to timezone-naive can alter both the result set and the selectivity of a time predicate.
 
-### 9.3. Dữ liệu và phân bố tham số
+### 9.3. Data and Parameter Distribution
 
-Một tenant có hàng triệu đơn hàng khác tenant có vài trăm đơn. Hai trạng thái có thể có tần suất khác nhau nhiều lần. Danh sách `IN` có 2 phần tử khác danh sách 2.000 phần tử về SQL sinh ra, số bind và chi phí xử lý.
+A tenant with millions of orders differs from a tenant with a few hundred. Two statuses can have vastly different frequencies. An `IN` list with 2 elements differs from one with 2,000 elements in generated SQL, bind count, and processing cost.
 
-Nếu phải thay dữ liệu nhạy cảm bằng dữ liệu test, giữ những đặc điểm ảnh hưởng đến truy vấn như cardinality, tỷ lệ khớp và độ rộng khoảng thời gian. Thay mọi giá trị bằng một mã ngẫu nhiên không có dữ liệu thường làm truy vấn nhanh giả tạo.
+If sensitive data must be replaced with test data, preserve characteristics that affect the query such as cardinality, match rate, and time-range width. Replacing every value with a random ID that has no data often makes queries artificially fast.
 
-### 9.4. Giao dịch, snapshot và replica
+### 9.4. Transactions, Snapshots, and Replicas
 
-Một truy vấn trong giao dịch dài có thể đọc snapshot khác truy vấn mới mở ở client. Read replica cũng có dữ liệu hoặc tải khác primary.
+A query inside a long transaction may read a different snapshot than a newly opened query in a client. A read replica also has different data or load than the primary.
 
-Để tái hiện lỗi kết quả, đối chiếu isolation và thời điểm dữ liệu. Để phân tích hiệu năng, ghi nhận cả đích đọc và tình trạng tải liên quan; không xem chênh lệch giữa primary và replica là do MyBatis nếu chưa đo riêng.
+To reproduce a result discrepancy, compare isolation levels and data timing. To analyze performance, record both the read target and relevant load conditions; do not attribute differences between primary and replica to MyBatis without measuring them separately.
 
-## 10. Đo cùng một phạm vi
+## 10. Measure the Same Scope
 
-Thời gian một lời gọi Mapper có thể gồm:
+The duration of a Mapper call can include:
 
 ```text
-Chờ lấy connection
-+ chuẩn bị statement
-+ bind tham số
-+ thực thi database
-+ truyền và đọc các hàng
+Waiting for connection
++ preparing statement
++ binding parameters
++ database execution
++ transferring and reading rows
 + TypeHandler
-+ tạo đối tượng/resultMap
-+ truy vấn bổ sung nếu có
++ object creation / resultMap
++ additional queries if any
 ```
 
-Một công cụ database chỉ hiển thị thời gian server thực thi không đo hết các phần đó. Ngược lại, thời gian request API còn có thể gồm nhiều bước ngoài truy vấn.
+A database tool showing only server execution time does not measure all of those parts. Conversely, API request duration may include many steps outside the query.
 
-| Phạm vi | Dùng để xác định |
+| Scope | Used to Identify |
 | --- | --- |
-| Kế hoạch và thời gian phía database | Scan, join, sort, lock, ước lượng số hàng |
-| Thời gian JDBC gồm đọc hết kết quả | Tác động driver, mạng và fetch |
-| Thời gian Mapper | Mapping, TypeHandler, nested query và plugin |
-| Thời gian nghiệp vụ/request | Pool, nhiều truy vấn và xử lý ứng dụng |
+| Plan and database-side time | Scans, joins, sorts, locks, row estimates |
+| JDBC time including full result read | Driver, network, and fetch impact |
+| Mapper time | Mapping, TypeHandlers, nested queries, and plugins |
+| Business/request time | Pool, multiple queries, and application processing |
 
-`fetchSize` không phải `LIMIT`; nó thường là chỉ dẫn về cách lấy dữ liệu qua driver và có hành vi phụ thuộc môi trường. Đọc 50 hàng đầu rồi dừng cũng khác đọc hết một kết quả lớn.
+`fetchSize` is not `LIMIT`; it is usually a hint about how the driver retrieves batches of rows and behaves depending on the environment. Reading the first 50 rows and stopping also differs from reading an entire large result set.
 
-Nếu Mapper lấy dữ liệu từ cache, có thể không có truy vấn JDBC trong lần gọi đang đo. Phân biệt cache hit với một lần truy vấn thật và giữ điều kiện so sánh nhất quán. Không tắt mọi cache trên production chỉ để tạo một phép đo đơn giản.
+If the Mapper gets data from cache, there may be no JDBC query during the measured call. Distinguish cache hits from actual queries and keep comparison conditions consistent. Do not disable all caches in production just to take a simple measurement.
 
-Nếu database chạy nhanh nhưng Mapper chậm, kiểm tra số truy vấn thực tế, nested select, số đối tượng tạo ra, TypeHandler và thời gian lấy connection. Tối ưu index không giải quyết thời gian đang bị tiêu tốn chủ yếu ngoài database.
+If the database runs fast but the Mapper is slow, check actual query count, nested selects, number of objects created, TypeHandlers, and connection acquisition time. Optimizing indexes will not fix time spent primarily outside the database.
 
-## 11. Ghi nhận an toàn mà vẫn đủ để tái hiện
+## 11. Record Safely While Retaining Enough to Reproduce
 
-SQL và tham số có thể chứa dữ liệu cá nhân, token hoặc nội dung nghiệp vụ. Nên thu thập có mục tiêu theo statement và khoảng thời gian, kiểm soát nơi lưu và thời hạn lưu theo quy tắc của dự án.
+SQL and parameters can contain personal data, tokens, or business content. Collect them selectively by statement and time window, controlling storage location and retention according to project rules.
 
-Một bản ghi có cấu trúc nên giữ riêng:
+A structured record should keep separately:
 
 ```text
 statementId
@@ -494,21 +494,21 @@ context[database, schema, timezone, isolation, driver]
 measurement[scope, duration, rows]
 ```
 
-Nếu giá trị được che, có thể giữ một tham chiếu tới bộ dữ liệu kiểm thử hoặc một nơi lưu được phép truy cập thay vì in nguyên giá trị vào log chung. Không ghi rằng bản log đã che tham số là đủ để tái hiện chính xác nếu thực tế đã mất các giá trị quyết định.
+If values are masked, you can keep a reference to a test dataset or an authorized store rather than printing raw values into general logs. Do not claim a masked log is sufficient for exact reproduction if decisive values were actually lost.
 
-Không dùng SQL literal đã ghép từ dữ liệu log để xây lại truy vấn trong ứng dụng. Mục tiêu ở đây là chẩn đoán; đường thực thi ứng dụng vẫn cần bind tham số qua prepared statement và quy tắc whitelist cho các phần cấu trúc không thể bind như tên cột sắp xếp.
+Do not use literal SQL stitched from log data to rebuild queries inside the application. The goal here is diagnostics; the application execution path must still bind parameters via prepared statements and apply whitelist rules for structural parts that cannot be bound, such as sort column names.
 
-## 12. Quy trình tái hiện một truy vấn chậm
+## 12. Workflow for Reproducing a Slow Query
 
-1. Chọn một statement id và một lần gọi cụ thể, có dấu vết liên kết rõ ràng.
-2. Lấy SQL sau xử lý động và sau những thay đổi plugin có liên quan.
-3. Lập bảng tham số theo vị trí, kèm null, Java/JDBC type và TypeHandler.
-4. Xác nhận câu SQL và bộ tham số đến từ cùng lần thực thi.
-5. Chạy lại bằng prepared statement trên bối cảnh database và dữ liệu đại diện.
-6. Đối chiếu kết quả trước, gồm thứ tự và số hàng mong đợi.
-7. Đo cùng phạm vi; đọc hết kết quả nếu đang so thời gian hoàn tất truy vấn.
-8. Xem kế hoạch thực thi và các số đo database nếu phần chậm nằm ở server.
-9. Nếu phần chậm nằm ngoài server, kiểm tra fetch, mapping, truy vấn bổ sung và pool.
-10. Sau thay đổi, chạy lại cùng bộ tình huống thay vì chỉ chọn một đầu vào thuận lợi.
+1. Pick a statement ID and a specific invocation with clear correlation tracing.
+2. Capture the SQL after dynamic processing and relevant plugin modifications.
+3. Build a positional parameter table, including nulls, Java/JDBC types, and TypeHandlers.
+4. Confirm the SQL and parameter set came from the same execution.
+5. Replay using a prepared statement against representative database context and data.
+6. Verify results first, including expected ordering and row count.
+7. Measure the same scope; read all results if comparing total query completion time.
+8. Inspect the execution plan and database metrics if the slowness is server-side.
+9. If the slowness is outside the server, check fetching, mapping, additional queries, and the pool.
+10. After making changes, re-run the same set of scenarios rather than picking only one favorable input.
 
-Một lần tái hiện đáng tin cậy không chỉ làm câu SQL chạy được trong công cụ database. Nó giữ được các yếu tố quyết định hành vi: cấu trúc SQL thực tế, vị trí và kiểu bind, dữ liệu đại diện, bối cảnh session và phạm vi đo đang cần giải thích.
+A reliable reproduction does more than make the SQL runnable in a database tool. It preserves the factors that determine behavior: actual SQL structure, bind positions and types, representative data, session context, and the exact measurement scope being explained.

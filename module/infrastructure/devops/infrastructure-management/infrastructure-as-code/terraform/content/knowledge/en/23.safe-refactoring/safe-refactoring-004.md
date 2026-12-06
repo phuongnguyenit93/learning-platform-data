@@ -1,18 +1,18 @@
-# Chuyển count sang for_each với kế hoạch ánh xạ từng instance
+# Converting count to for_each With a Per-Instance Mapping Plan
 
-## Vì sao cần chuyển từ count sang for_each?
+## Why Convert From count to for_each?
 
-Terraform dùng `count` để tạo một số lượng instance có địa chỉ gắn với chỉ số số nguyên, bắt đầu từ `0`. Cách này phù hợp khi các instance gần như đồng nhất và danh tính của chúng thực sự mang tính vị trí. Tuy nhiên, nếu mỗi instance đại diện cho một thành phần có tên hoặc vai trò riêng, chỉ số như `[0]`, `[1]` không diễn tả được ý nghĩa của tài nguyên.
+Terraform uses `count` to create a number of instances whose addresses are tied to integer indices starting from `0`. This approach fits when instances are nearly identical and their identity is truly positional. However, if each instance represents a component with its own name or role, indices like `[0]` and `[1]` do not express the resource's meaning.
 
-`for_each` cho phép định danh instance bằng khóa ổn định của map hoặc set. Ví dụ, `aws_instance.app["api"]` cho biết instance phục vụ API; `aws_instance.app["worker"]` là worker. Khi thêm một instance mới, các khóa cũ không đổi. Khi bỏ một khóa, Terraform chỉ nhắm đến instance tương ứng.
+`for_each` lets you identify instances using stable keys of a map or set. For example, `aws_instance.app["api"]` indicates the instance serving the API; `aws_instance.app["worker"]` is the worker. When adding a new instance, existing keys do not change. When removing a key, Terraform targets only the corresponding instance.
 
-Chuyển từ `count` sang `for_each` là thay đổi địa chỉ resource trong state. Nếu chỉ sửa HCL mà không ánh xạ địa chỉ cũ sang địa chỉ mới, Terraform có thể hiểu các instance cũ cần bị destroy và các instance mới cần được create. Một kế hoạch an toàn phải xác định chính xác instance `[0]` nào trở thành khóa nào, giữ nguyên binding với đối tượng cloud và review plan trước khi apply.
+Converting from `count` to `for_each` changes resource addresses in state. If you merely edit HCL without mapping old addresses to new addresses, Terraform may treat the old instances as needing destruction and the new instances as needing creation. A safe plan must determine accurately which `[0]` instance becomes which key, preserve bindings to cloud objects, and review the plan before applying.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, đây là một kỹ thuật tái cấu trúc quan trọng để chuyển từ danh tính theo vị trí sang danh tính theo ý nghĩa, đồng thời bảo toàn hạ tầng đang chạy. Bài này tập trung vào bảng ánh xạ từng instance, `moved` block, phương án `terraform state mv`, kiểm tra từng workspace và xử lý rollback.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, this is an important refactoring technique to shift from positional identity to meaningful identity while preserving running infrastructure. This lesson focuses on per-instance mapping tables, `moved` blocks, the `terraform state mv` alternative, per-workspace verification, and rollback handling.
 
-## Hiểu địa chỉ instance của count
+## Understanding count Instance Addresses
 
-Ví dụ một resource dùng `count` để tạo ba máy ảo:
+Example of a resource using `count` to create three virtual machines:
 
 ```hcl
 variable "instances" {
@@ -37,7 +37,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu biến đầu vào có ba phần tử theo thứ tự `api`, `worker`, `scheduler`, state có các địa chỉ:
+If the input variable has three items in the order `api`, `worker`, `scheduler`, state contains the addresses:
 
 ```text
 aws_instance.app[0]
@@ -45,22 +45,22 @@ aws_instance.app[1]
 aws_instance.app[2]
 ```
 
-Chỉ số là vị trí trong danh sách, không phải định danh nghiệp vụ. Terraform không tự biết `[0]` có nghĩa là `api`. Nếu danh sách bị sắp xếp lại, một instance có thể nhận cấu hình của phần tử khác; thuộc tính thay đổi có thể dẫn đến update hoặc replacement dù mục tiêu chỉ là đổi thứ tự dữ liệu.
+The index is a list position, not a business identifier. Terraform does not inherently know that `[0]` means `api`. If the list is reordered, an instance can receive another element's configuration; attribute changes can lead to updates or replacements even when the goal was only reordering data.
 
-Với một danh sách cố định gồm các instance giống hệt nhau, `count` có thể vẫn là lựa chọn đơn giản. Việc chuyển sang `for_each` có giá trị nhất khi mỗi instance có tên, vai trò, cấu hình hoặc vòng đời riêng và cần giữ danh tính ổn định khi thêm/bớt phần tử.
+For a fixed list of identical instances, `count` may still be the simpler choice. Converting to `for_each` is most valuable when each instance has its own name, role, configuration, or lifecycle and needs stable identity when adding or removing elements.
 
-## Xác định danh tính thực tế trước khi thay đổi HCL
+## Identify Actual Identities Before Changing HCL
 
-Không lập bảng ánh xạ chỉ dựa trên thứ tự hiện tại của file `.tfvars`. Trước hết, cần xác định mỗi địa chỉ state đang đại diện cho remote object nào.
+Do not build a mapping table based solely on the current order of a `.tfvars` file. First, determine which remote object each state address currently represents.
 
-Kiểm tra workspace và danh sách địa chỉ:
+Check the workspace and list of addresses:
 
 ```bash
 terraform workspace show
 terraform state list
 ```
 
-Đọc từng instance để lấy ID và thuộc tính nhận diện:
+Inspect each instance to retrieve its ID and identifying attributes:
 
 ```bash
 terraform state show 'aws_instance.app[0]'
@@ -68,25 +68,25 @@ terraform state show 'aws_instance.app[1]'
 terraform state show 'aws_instance.app[2]'
 ```
 
-Đối chiếu `id`, tag `Name`, subnet, vai trò ứng dụng và thông tin từ nền tảng. Khi cần, kiểm tra tài nguyên thực tế qua console hoặc API theo quy trình read-only của nhóm. Mục tiêu là biết `[0]` đang là máy nào, không chỉ biết phần tử đầu tiên trong danh sách cấu hình hiện tại.
+Cross-check `id`, `Name` tag, subnet, application role, and platform details. When needed, inspect actual resources via console or API using the team's read-only procedure. The goal is to know which machine `[0]` actually is, not just the first item in the current configuration list.
 
-Lập bảng ánh xạ được review trước khi sửa cấu hình:
+Build a mapping table reviewed before editing configuration:
 
-| Địa chỉ cũ trong state | Remote object đã xác minh | Khóa mới | Địa chỉ mới |
+| Old state address | Verified remote object | New key | New address |
 |---|---|---|---|
-| `aws_instance.app[0]` | Instance có tag `Name=orders-api` | `api` | `aws_instance.app["api"]` |
-| `aws_instance.app[1]` | Instance có tag `Name=orders-worker` | `worker` | `aws_instance.app["worker"]` |
-| `aws_instance.app[2]` | Instance có tag `Name=orders-scheduler` | `scheduler` | `aws_instance.app["scheduler"]` |
+| `aws_instance.app[0]` | Instance with tag `Name=orders-api` | `api` | `aws_instance.app["api"]` |
+| `aws_instance.app[1]` | Instance with tag `Name=orders-worker` | `worker` | `aws_instance.app["worker"]` |
+| `aws_instance.app[2]` | Instance with tag `Name=orders-scheduler` | `scheduler` | `aws_instance.app["scheduler"]` |
 
-Mỗi địa chỉ nguồn phải ánh xạ đến đúng một khóa đích. Không dùng cùng một khóa cho hai instance, không bỏ sót instance đang tồn tại và không suy đoán quan hệ chỉ từ thứ tự của một danh sách đã có thể thay đổi.
+Each source address must map to exactly one target key. Do not reuse the same key for two instances, do not omit an existing instance, and do not guess relationships solely from the order of a list that might have changed.
 
-## Thiết kế map có khóa ổn định
+## Designing a Map With Stable Keys
 
-Sau khi xác định danh tính, chuyển biến đầu vào từ list sang map. Khóa map nên biểu diễn vai trò hoặc định danh ổn định của instance; giá trị chứa cấu hình của instance đó.
+Once identities are confirmed, convert the input variable from a list to a map. Map keys should represent the instance's stable role or logical identifier; values hold that instance's configuration.
 
 ```hcl
 variable "instances_by_key" {
-  description = "Các instance được định danh bằng khóa ổn định."
+  description = "Instances identified by stable keys."
   type = map(object({
     name          = string
     ami_id        = string
@@ -108,7 +108,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Ví dụ file `production.tfvars`:
+Example `production.tfvars` file:
 
 ```hcl
 instances_by_key = {
@@ -133,7 +133,7 @@ instances_by_key = {
 }
 ```
 
-Các địa chỉ mới là:
+The new addresses are:
 
 ```text
 aws_instance.app["api"]
@@ -141,11 +141,11 @@ aws_instance.app["worker"]
 aws_instance.app["scheduler"]
 ```
 
-Giữ khóa ổn định qua các lần triển khai. Không dùng IP động, ID do provider cấp sau apply hoặc giá trị có thể đổi theo thứ tự truy vấn làm khóa nếu chúng chưa biết tại thời điểm plan. Với `for_each` dạng map, các khóa phải xác định được khi lập kế hoạch; giá trị bên trong map có thể chứa thuộc tính unknown nếu Terraform vẫn biết các khóa.
+Keep keys stable across deployments. Do not use dynamic IPs, provider-assigned IDs known only after apply, or values that can change by query order as keys if they are unknown at plan time. With a map `for_each`, keys must be determinable during planning; values inside the map may contain unknown attributes as long as Terraform knows the keys.
 
-## Ánh xạ từng instance bằng moved block
+## Mapping Each Instance With moved Blocks
 
-Với Terraform 1.1 trở lên, có thể dùng `moved` block để khai báo địa chỉ cũ và địa chỉ mới. Terraform sẽ chuyển binding trong state khi lập kế hoạch và áp dụng thay đổi, thay vì coi đó là một resource cũ bị xóa và một resource mới được tạo.
+With Terraform 1.1 or later, you can use `moved` blocks to declare old and new addresses. Terraform will move bindings in state when planning and applying the change, rather than treating it as an old resource deleted and a new resource created.
 
 ```hcl
 moved {
@@ -164,17 +164,17 @@ moved {
 }
 ```
 
-Các block này được khai báo trong module chứa resource, thường là root module nếu resource nằm trực tiếp trong root. Chúng mô tả từng cặp địa chỉ cụ thể; không có biểu thức lặp để tự suy ra một bảng ánh xạ động. Vì vậy, phải xác minh danh sách instance và khóa đích trước khi viết các block.
+These blocks are declared in the module containing the resource, usually the root module if the resource lives directly in root. They describe individual address pairs; there is no loop expression to automatically derive a dynamic mapping table. Therefore, verify the instance list and target keys before writing the blocks.
 
-`moved` block thay đổi địa chỉ Terraform trong state, không đổi ID của remote object. Nếu cấu hình resource và các thuộc tính khác không thay đổi, plan thường hiển thị thông báo resource đã được chuyển từ địa chỉ cũ sang địa chỉ mới mà không có hành động create/destroy. Nếu plan đồng thời hiển thị update hoặc replacement, cần tách biệt nguyên nhân do đổi địa chỉ với nguyên nhân do cấu hình/provider.
+A `moved` block changes the Terraform address in state, not the remote object's ID. If the resource configuration and other attributes have not changed, the plan typically shows notices that resources moved from old addresses to new addresses without create/destroy actions. If the plan also shows updates or replacements, separate causes due to address changes from causes due to configuration/provider changes.
 
-## Kế hoạch migration đầy đủ
+## Complete Migration Plan
 
-Giả sử state hiện có ba instance như bảng ánh xạ và mục tiêu là đổi sang `for_each`. Thực hiện theo các bước sau.
+Suppose state currently holds three instances as in the mapping table and the goal is converting to `for_each`. Follow these steps.
 
-### Bước 1: đóng băng thay đổi và sao lưu state
+### Step 1: freeze changes and back up state
 
-Tạm dừng các pipeline hoặc người vận hành có thể apply cùng root configuration trong thời gian refactor. Xác nhận đúng backend và workspace:
+Pause pipelines or operators that could apply the same root configuration during refactoring. Confirm the right backend and workspace:
 
 ```bash
 terraform workspace show
@@ -182,23 +182,23 @@ terraform workspace list
 terraform state list
 ```
 
-Sao lưu state hiện tại của workspace đang chọn:
+Back up the current state of the selected workspace:
 
 ```bash
 terraform state pull > state-before-count-to-for-each.json
 ```
 
-State có thể chứa dữ liệu nhạy cảm. Lưu bản sao trong vùng bảo vệ, không commit vào Git và ghi rõ workspace, backend cùng thời điểm backup. Nếu có nhiều workspace, cần backup từng state theo quy trình riêng.
+State may contain sensitive data. Store the copy in a protected location, do not commit it to Git, and record the workspace, backend, and backup timestamp. If there are multiple workspaces, back up each state per its own procedure.
 
-### Bước 2: lập bảng ánh xạ và chốt khóa
+### Step 2: build the mapping table and finalize keys
 
-Đọc từng địa chỉ bằng `terraform state show`, đối chiếu remote object và thống nhất khóa đích với người sở hữu ứng dụng. Chốt bảng ánh xạ trong review thay đổi. Nếu một instance sẽ bị loại bỏ có chủ đích, đánh dấu rõ ràng; không âm thầm bỏ nó khỏi map trong cùng lần migration nếu mục tiêu hiện tại chỉ là đổi cách định danh.
+Inspect each address with `terraform state show`, cross-reference remote objects, and agree on target keys with the application owner. Finalize the mapping table in the change review. If an instance is intentionally being removed, mark it clearly; do not silently drop it from the map in the same migration if the current goal is purely changing identification.
 
-### Bước 3: thay đổi input và resource sang for_each
+### Step 3: change input and resource to for_each
 
-Chuyển biến từ list sang map có khóa ổn định. Thay `count` và các biểu thức `count.index` bằng `for_each`, `each.key` hoặc `each.value`. Cập nhật mọi tham chiếu tới resource để dùng khóa mới.
+Convert the variable from a list to a map with stable keys. Replace `count` and `count.index` expressions with `for_each`, `each.key`, or `each.value`. Update all references to the resource to use the new keys.
 
-Ví dụ, tham chiếu cũ:
+For example, old reference:
 
 ```hcl
 output "api_instance_id" {
@@ -206,7 +206,7 @@ output "api_instance_id" {
 }
 ```
 
-Sau migration:
+After migration:
 
 ```hcl
 output "api_instance_id" {
@@ -214,33 +214,33 @@ output "api_instance_id" {
 }
 ```
 
-### Bước 4: thêm moved blocks
+### Step 4: add moved blocks
 
-Thêm một `moved` block cho từng instance trong bảng ánh xạ. Kiểm tra kỹ cả địa chỉ nguồn lẫn đích, bao gồm tên module nếu resource nằm trong child module.
+Add one `moved` block for each instance in the mapping table. Double-check both source and destination addresses, including module names if the resource lives inside a child module.
 
-### Bước 5: tạo plan và review từng địa chỉ
+### Step 5: generate plan and review each address
 
-Chạy plan trong đúng workspace, dùng đúng file biến:
+Run plan in the right workspace using the right variable file:
 
 ```bash
 terraform plan -var-file="production.tfvars" -out=count-to-for-each.tfplan
 ```
 
-Xác nhận mọi địa chỉ cũ được chuyển sang đúng địa chỉ mới. Plan không được đề xuất destroy/create chỉ vì đổi `count` sang `for_each`. Nếu có update in-place hoặc replacement, xác định thuộc tính gây ra thay đổi và quyết định đó có nằm trong phạm vi refactor hay không.
+Confirm all old addresses move to the right new addresses. The plan must not propose destroy/create solely from converting `count` to `for_each`. If there are in-place updates or replacements, identify which attributes caused them and decide whether they fall within the refactoring scope.
 
-### Bước 6: apply saved plan đã được phê duyệt
+### Step 6: apply the approved saved plan
 
-Sau khi review hoàn tất, áp dụng đúng plan đã lưu:
+After review is complete, apply the exact saved plan:
 
 ```bash
 terraform apply count-to-for-each.tfplan
 ```
 
-Không tạo plan ở một workspace rồi apply sang workspace khác. Saved plan gắn với state và dữ liệu của lần lập kế hoạch đó.
+Do not generate a plan in one workspace and apply it to another workspace. A saved plan is tied to the state and data of that specific planning run.
 
-### Bước 7: xác minh state sau migration
+### Step 7: verify state after migration
 
-Liệt kê địa chỉ mới:
+List the new addresses:
 
 ```bash
 terraform state list
@@ -249,13 +249,13 @@ terraform state show 'aws_instance.app["worker"]'
 terraform state show 'aws_instance.app["scheduler"]'
 ```
 
-Đối chiếu ID của từng remote object với bảng ánh xạ trước migration. Chạy plan thêm lần nữa để xác nhận không còn thay đổi ngoài dự kiến. Chỉ mở lại pipeline khi state và plan đã được xác minh.
+Cross-check each remote object's ID against the pre-migration mapping table. Run plan once more to confirm no unexpected changes remain. Re-enable pipelines only once state and plan are verified.
 
-## Phương án thay thế: terraform state mv
+## Alternative: terraform state mv
 
-Nếu không thể dùng `moved` block, chẳng hạn dự án đang chạy Terraform trước phiên bản 1.1 hoặc có quy trình migration thủ công đặc thù, có thể dùng `terraform state mv` để đổi địa chỉ trực tiếp trong state.
+If `moved` blocks cannot be used—for instance, the project runs Terraform prior to 1.1 or follows a specific manual migration procedure—you can use `terraform state mv` to change addresses directly in state.
 
-Trước tiên, cấu hình HCL đích phải dùng `for_each` và có đủ khóa mới. Sau khi backup và khóa quy trình ghi state, chạy từng lệnh cho workspace hiện tại:
+First, the target HCL configuration must use `for_each` and include all new keys. After backing up and locking state-writing workflows, run each command for the current workspace:
 
 ```bash
 terraform state mv 'aws_instance.app[0]' 'aws_instance.app["api"]'
@@ -263,37 +263,37 @@ terraform state mv 'aws_instance.app[1]' 'aws_instance.app["worker"]'
 terraform state mv 'aws_instance.app[2]' 'aws_instance.app["scheduler"]'
 ```
 
-Lệnh `state mv` thay đổi binding trong state; nó không gọi provider để tạo hoặc xóa remote object. Tuy nhiên, đây là thao tác state có tác động trực tiếp. Phải xác minh đúng backend/workspace, source và destination, có backup và không có tiến trình Terraform khác đang ghi state.
+The `state mv` command alters bindings in state; it does not call the provider to create or delete remote objects. However, it is a direct state-modifying operation. You must verify the right backend/workspace, source, and destination, have backups, and ensure no other Terraform process is writing state.
 
-Chọn một trong hai phương án cho cùng một lần migration: `moved` block hoặc `terraform state mv`. Không cần chạy cả hai cho cùng mapping. `moved` block thường dễ review, lưu lịch sử trong mã nguồn và có thể được áp dụng lần lượt cho nhiều state; `state mv` phù hợp với migration thủ công nhưng phải thực hiện và xác minh riêng trên từng workspace.
+Choose one of the two options for a given migration: `moved` blocks or `terraform state mv`. Do not run both for the same mapping. `moved` blocks are generally easier to review, keep history in source code, and can be applied sequentially across multiple states; `state mv` fits manual migrations but must be executed and verified separately in each workspace.
 
-## Chuyển đổi nhiều workspace
+## Migrating Multiple Workspaces
 
-Mỗi Terraform CLI workspace có state riêng. Một `moved` block trong cấu hình có thể được xử lý khi từng workspace chạy plan/apply, nhưng không có nghĩa tất cả workspace đã được chuyển chỉ vì một workspace thành công.
+Each Terraform CLI workspace has its own state. A `moved` block in configuration can be processed when each workspace runs plan/apply, but one workspace succeeding does not mean all workspaces are migrated.
 
-Ví dụ dự án có `dev`, `staging` và `production`:
+For example, a project has `dev`, `staging`, and `production`:
 
-1. Liệt kê workspace và xác nhận các state cần migration.
-2. Sao lưu state của từng workspace.
-3. Chọn workspace `dev`, xác minh bảng ánh xạ và chạy plan/apply.
-4. Chọn `staging`, kiểm tra state thực tế vì thứ tự instance có thể khác dev; tạo plan riêng.
-5. Chọn `production`, thực hiện review độc lập và yêu cầu phê duyệt trước apply.
-6. Xác minh ID và địa chỉ mới trong từng state.
+1. List workspaces and identify states requiring migration.
+2. Back up each workspace's state.
+3. Select the `dev` workspace, verify the mapping table, and run plan/apply.
+4. Select `staging`, inspect actual state since instance order may differ from dev; create a separate plan.
+5. Select `production`, perform independent review and require approval before apply.
+6. Verify IDs and new addresses in each state.
 
-Một điểm đặc biệt quan trọng: nếu `count[0]` đại diện cho `api` ở dev nhưng lại đại diện cho `worker` ở production, cùng một moved block `from [0] to ["api"]` không thể đúng cho cả hai state. Không áp dụng một mapping tĩnh nếu ý nghĩa instance khác nhau giữa workspace. Khi đó, cần chuẩn hóa dữ liệu/địa chỉ trước hoặc dùng quy trình `state mv` riêng cho từng workspace với bảng ánh xạ được xác minh độc lập.
+A particularly important point: if `count[0]` represents `api` in dev but represents `worker` in production, the same `from [0] to ["api"]` moved block cannot be correct for both states. Do not apply a static mapping if instance meanings differ across workspaces. In that case, normalize data/addresses first or use a separate `state mv` workflow per workspace with an independently verified mapping table.
 
-Không dùng một saved plan cho nhiều workspace. Mỗi state cần plan, review và apply riêng.
+Do not use one saved plan across multiple workspaces. Each state needs its own plan, review, and apply.
 
-## Cập nhật các tham chiếu và outputs
+## Updating References and Outputs
 
-Đổi resource sang `for_each` ảnh hưởng tới các biểu thức đang dùng chỉ số số nguyên. Cần tìm và cập nhật mọi tham chiếu trong cùng module:
+Switching a resource to `for_each` affects expressions using integer indices. Find and update all references in the same module:
 
-- `aws_instance.app[0].id` thành `aws_instance.app["api"].id`.
-- `count.index` trong resource phụ thuộc thành `each.key` hoặc `each.value` theo mục đích.
-- Tham chiếu trong output, local, policy, template và module input.
-- Các biểu thức điều kiện hoặc `depends_on` đang giả định resource là list.
+- `aws_instance.app[0].id` to `aws_instance.app["api"].id`.
+- `count.index` in dependent resources to `each.key` or `each.value` as intended.
+- References in outputs, locals, policies, templates, and module inputs.
+- Conditional expressions or `depends_on` assuming the resource is a list.
 
-Output có thể thay đổi hình dạng dữ liệu. Ví dụ, output cũ dùng splat:
+Outputs may change data shape. For example, an old output using splat:
 
 ```hcl
 output "instance_ids" {
@@ -301,7 +301,7 @@ output "instance_ids" {
 }
 ```
 
-Sau `for_each`, có thể công bố map theo khóa:
+After `for_each`, you can publish a keyed map:
 
 ```hcl
 output "instance_ids_by_key" {
@@ -311,64 +311,64 @@ output "instance_ids_by_key" {
 }
 ```
 
-Đây là thay đổi hợp đồng output đối với consumer. Nếu root module hoặc hệ thống khác đang mong đợi list, hãy đánh giá tương thích và có thể giữ output cũ trong giai đoạn chuyển tiếp bằng một cách ánh xạ có thứ tự được định nghĩa rõ. Không dựa vào thứ tự ngẫu nhiên hoặc giả định của map để giữ giao diện cũ.
+This is an output contract change for consumers. If another root module or system expects a list, evaluate compatibility and consider keeping the old output during a transition period using a clearly defined ordered mapping. Do not rely on arbitrary or assumed map ordering to maintain an old interface.
 
-## Chọn khóa for_each có ý nghĩa và ổn định
+## Choosing Meaningful and Stable for_each Keys
 
-Khóa là một phần của resource address và trở thành danh tính instance trong state. Chọn khóa tốt giúp tránh thay đổi địa chỉ khi thuộc tính hiển thị hoặc cấu hình không liên quan thay đổi.
+The key is part of the resource address and becomes the instance identity in state. Choosing good keys avoids address changes when display attributes or unrelated settings change.
 
-Nên:
+Do:
 
-- Dùng tên vai trò ổn định như `api`, `worker`, `scheduler`.
-- Dùng mã định danh logic không đổi theo thời gian nếu tên hiển thị có thể thay đổi.
-- Giữ khóa giống nhau giữa các lần triển khai và giữa môi trường nếu chúng đại diện cùng một loại instance.
-- Đưa các thuộc tính có thể thay đổi vào `each.value`, không biến chúng thành khóa nếu không cần thiết.
-- Kiểm tra khóa map đã biết tại plan time.
+- Use stable role names like `api`, `worker`, `scheduler`.
+- Use logical identifiers that do not change over time if display names may change.
+- Keep keys consistent across deployments and environments if they represent the same instance type.
+- Put mutable attributes in `each.value`; do not make them keys unnecessarily.
+- Verify map keys are known at plan time.
 
-Tránh:
+Avoid:
 
-- Dùng index của list để tạo khóa mới mà không có ý nghĩa ổn định.
-- Dùng IP động, timestamp hoặc ID chỉ được cấp sau apply làm khóa.
-- Dùng tên có thể đổi do quy ước marketing hoặc display name.
-- Dùng `toset` trên danh sách có thể chứa phần tử trùng hoặc giá trị chưa biết.
+- Using list indices to build new keys without stable meaning.
+- Using dynamic IPs, timestamps, or IDs only allocated after apply as keys.
+- Using names that change due to marketing or display-name conventions.
+- Using `toset` on lists that could contain duplicates or unknown values.
 
-Với `for_each` là map, Terraform cần biết tập khóa trước khi apply. Giá trị map có thể chứa một số thuộc tính unknown, nhưng khóa không thể phụ thuộc vào kết quả chỉ xuất hiện sau khi tạo resource.
+With a map `for_each`, Terraform needs to know the key set before applying. Map values can contain some unknown attributes, but keys cannot depend on results only available after resource creation.
 
-## Khi nào không cần chuyển sang for_each?
+## When Not to Convert to for_each?
 
-Không phải mọi resource dùng `count` đều cần refactor. Giữ `count` khi số lượng là điều quan trọng duy nhất, các instance đồng nhất và thứ tự có ý nghĩa ổn định. Ví dụ, một tập node giống nhau được định danh theo ordinal hoặc một số lượng fixed replica có thể phù hợp với `count`.
+Not every resource using `count` needs refactoring. Keep `count` when quantity is the only thing that matters, instances are identical, and ordering has stable meaning. For example, a pool of identical nodes identified by ordinal or a fixed replica count may fit `count`.
 
-Nên cân nhắc `for_each` khi:
+Consider `for_each` when:
 
-- Các instance có vai trò hoặc tên riêng.
-- Thêm/bớt một instance không nên làm thay đổi danh tính các instance khác.
-- Cấu hình từng instance khác nhau và cần truy cập theo khóa.
-- Danh sách đầu vào thường được sắp xếp lại.
-- Output và dependency cần gắn với từng thành phần có tên.
+- Instances have distinct roles or names.
+- Adding/removing one instance should not change the identities of others.
+- Per-instance configuration varies and needs keyed access.
+- Input lists are frequently reordered.
+- Outputs and dependencies need to bind to named components.
 
-Mục tiêu là dùng cơ chế định danh phù hợp với bản chất tài nguyên, không phải loại bỏ `count` khỏi toàn bộ cấu hình.
+The goal is using an identification mechanism matching the nature of the resource, not eliminating `count` from the entire configuration.
 
-## Những dấu hiệu plan cho thấy migration chưa an toàn
+## Plan Signs Showing an Unsafe Migration
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động |
+| Sign | Possible Cause | Action |
 |---|---|---|
-| `destroy` địa chỉ cũ và `create` địa chỉ mới | Thiếu moved mapping hoặc địa chỉ đích sai | Dừng apply, kiểm tra moved block và bảng ánh xạ |
-| Một ID cloud xuất hiện dưới khóa không đúng | Mapping dựa trên thứ tự thay vì danh tính thực tế | Đối chiếu `state show` và sửa mapping |
-| Một số index không được chuyển | Bỏ sót instance trong state hoặc workspace | Kiểm tra state list và mapping cho từng workspace |
-| Replacement sau khi chuyển địa chỉ | Thuộc tính cấu hình thay đổi hoặc provider yêu cầu replacement | Tách khỏi refactor và đánh giá tác động riêng |
-| `for_each` báo key chưa biết | Khóa phụ thuộc giá trị chỉ có sau apply | Dùng khóa logic đã biết trước |
-| Consumer/output bị lỗi kiểu dữ liệu | Output chuyển từ list sang map hoặc reference chưa cập nhật | Lập kế hoạch tương thích giao diện |
-| Dev chạy đúng nhưng production ánh xạ sai | Index có ý nghĩa khác nhau giữa các state | Tạo mapping riêng và review production độc lập |
+| `destroy` old address and `create` new address | Missing moved mapping or wrong target address | Stop apply, check moved blocks and mapping table |
+| A cloud ID appears under the wrong key | Mapping based on order instead of real identity | Cross-check `state show` and fix mapping |
+| Some indices were not moved | Omitted instance in state or workspace | Check state list and mapping for each workspace |
+| Replacement after address move | Configuration attributes changed or provider requires replacement | Separate from refactor and assess impact separately |
+| `for_each` reports unknown keys | Keys depend on values only available after apply | Use logical keys known upfront |
+| Consumer/output hits type error | Output switched from list to map or reference not updated | Plan interface compatibility |
+| Dev works right but production maps wrong | Indices have different meanings across states | Create separate mappings and review production independently |
 
-Một plan an toàn không chỉ cần không có destroy/create; nó phải chứng minh mỗi địa chỉ mới giữ đúng remote object cũ. Kiểm tra ID và thuộc tính nhận diện là bằng chứng quan trọng hơn việc chỉ nhìn số lượng resource trong summary.
+A safe plan does not merely lack destroy/create; it must prove each new address retains the exact old remote object. Checking IDs and identifying attributes is stronger evidence than just looking at resource counts in the summary.
 
-## Rollback sau khi địa chỉ đã được chuyển
+## Rollback After Addresses Have Been Moved
 
-Rollback cần phụ thuộc vào thời điểm migration.
+Rollback depends on the migration stage.
 
-**Chưa apply plan:** nếu chỉ mới sửa HCL và thêm moved block, có thể sửa hoặc revert commit sau khi xác nhận state chưa thay đổi. Tạo plan mới để kiểm tra lại.
+**Plan not yet applied:** if you only edited HCL and added moved blocks, you can edit or revert the commit after confirming state has not changed. Generate a new plan to recheck.
 
-**Đã apply moved block hoặc state mv:** state đã dùng địa chỉ `for_each`. Không chỉ revert HCL về `count`, vì Terraform có thể đề xuất tạo/xóa resource. Cần lập kế hoạch chuyển địa chỉ ngược, ví dụ:
+**Moved blocks or state mv already applied:** state now uses `for_each` addresses. Do not merely revert HCL back to `count`, because Terraform may propose creating/destroying resources. Plan a reverse address move, for example:
 
 ```hcl
 moved {
@@ -387,29 +387,29 @@ moved {
 }
 ```
 
-Đây là ví dụ cho một thay đổi rollback riêng: loại bỏ các mapping forward khỏi phiên bản cấu hình rollback và khai báo mapping ngược phù hợp. Sau đó review plan để xác nhận binding được chuyển về đúng index và không có remote object bị thay thế.
+This is an example for a separate rollback change: remove forward mappings from the rollback configuration version and declare appropriate reverse mappings. Then review the plan to confirm bindings move back to the right indices and no remote objects are replaced.
 
-Nếu dùng `terraform state mv`, có thể chuyển ngược từng địa chỉ trong đúng workspace sau khi backup. Chỉ khôi phục backup state khi chắc chắn không có thay đổi hợp lệ nào xảy ra sau thời điểm backup; ghi đè state mới bằng bản cũ có thể làm mất binding hoặc cập nhật.
+If using `terraform state mv`, you can reverse each address in the right workspace after backing up. Only restore a state backup when certain no valid changes occurred after the backup timestamp; overwriting newer state with an old copy can lose bindings or updates.
 
-Rollback mã nguồn và rollback state là hai việc liên quan nhưng không giống nhau. Luôn xác định state đang ở địa chỉ nào trước khi quyết định cách revert.
+Code rollback and state rollback are related but not identical. Always determine which addresses state currently holds before deciding how to revert.
 
-## Quy trình review trước khi apply
+## Pre-Apply Review Process
 
-Trước khi phê duyệt migration, reviewer nên xác nhận:
+Before approving the migration, reviewers should confirm:
 
-1. Backend và workspace đúng với môi trường cần chuyển.
-2. State đã được backup và các pipeline ghi đồng thời đã tạm dừng.
-3. Mỗi index nguồn đã được đối chiếu với remote object thật.
-4. Mỗi khóa đích là duy nhất, ổn định và đã được thống nhất.
-5. Có một mapping `moved` cho mỗi instance cần bảo toàn, hoặc state mv tương ứng đã được lập kế hoạch.
-6. Các tham chiếu, locals, outputs và resource phụ thuộc đã được cập nhật.
-7. Plan hiển thị đúng các địa chỉ moved và không có destroy/create ngoài mục tiêu.
-8. ID cloud của từng instance trước/sau tương ứng chính xác.
-9. Mọi update hoặc replacement khác đều được giải thích và phê duyệt riêng.
-10. Có kế hoạch xử lý từng workspace và rollback nếu một môi trường không đạt.
+1. Backend and workspace match the environment being migrated.
+2. State is backed up and concurrent write pipelines are paused.
+3. Each source index has been matched against a real remote object.
+4. Each target key is unique, stable, and agreed upon.
+5. There is a `moved` mapping for every instance to preserve, or corresponding `state mv` commands are planned.
+6. References, locals, outputs, and dependent resources are updated.
+7. Plan shows the right moved addresses with no unintended destroy/create.
+8. Cloud IDs of each instance before/after correspond accurately.
+9. Any other updates or replacements are explained and approved separately.
+10. A plan exists for handling each workspace and rolling back if one environment fails.
 
-Sau khi apply, chạy `terraform state list`, `terraform state show` cho các địa chỉ mới và một plan tiếp theo. Nếu plan tiếp tục đề xuất thay đổi ngoài dự kiến, giữ pipeline ở trạng thái dừng và điều tra trước khi mở rộng.
+After apply, run `terraform state list`, `terraform state show` for the new addresses, and a subsequent plan. If the plan keeps proposing unexpected changes, keep pipelines paused and investigate before expanding rollout.
 
-## Kết luận
+## Conclusion
 
-Chuyển từ `count` sang `for_each` là thay đổi danh tính instance trong Terraform state. Hãy xác minh remote object của từng index, lập bảng ánh xạ index sang khóa ổn định, chuyển input sang map và khai báo `moved` block cho từng địa chỉ. Với Terraform cũ hoặc quy trình thủ công, có thể dùng `terraform state mv` sau khi backup và xác nhận đúng workspace. Review plan phải chứng minh mỗi khóa mới giữ đúng ID cũ và không tạo/destroy ngoài ý muốn; thực hiện riêng cho từng workspace vì mapping có thể khác giữa các state. Cập nhật mọi tham chiếu và output, giữ migration history cho đến khi các state liên quan đã chuyển, rồi mới mở rộng rollout. Cách làm này giúp cấu hình dùng danh tính có ý nghĩa mà vẫn bảo toàn tài nguyên đang chạy.
+Converting from `count` to `for_each` changes instance identity in Terraform state. Verify the remote object of each index, build an index-to-stable-key mapping table, convert the input to a map, and declare a `moved` block for each address. With older Terraform or manual workflows, `terraform state mv` can be used after backing up and confirming the right workspace. Plan review must prove each new key keeps the exact old ID and causes no unintended create/destroy; execute per workspace since mappings can differ between states. Update all references and outputs, keep migration history until relevant states have migrated, and then expand rollout. This approach lets configurations use meaningful identities while preserving running resources.

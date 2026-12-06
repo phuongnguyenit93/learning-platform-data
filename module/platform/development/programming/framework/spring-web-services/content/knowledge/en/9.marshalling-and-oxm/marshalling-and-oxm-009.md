@@ -1,26 +1,26 @@
-# Vòng đời bộ ánh xạ, sử dụng đồng thời và các phụ thuộc có trạng thái
+# Mapper Lifecycle, Concurrent Use, and Stateful Dependencies
 
-Trong **Spring Web Services (Spring-WS)**, cùng một bộ ánh xạ Java ↔ XML có thể phục vụ hàng trăm lời gọi SOAP từ nhiều luồng xử lý. Một yêu cầu gửi `SubmitOrderRequest` phải được marshal thành đúng QName và cấu trúc XSD; phản hồi `SubmitOrderResponse` cần được unmarshal về kiểu Java tương ứng. Nếu quản lý sai vòng đời của bộ ánh xạ, hệ thống có thể chạy đúng khi thử một request nhưng phát sinh lỗi ngẫu nhiên, lẫn dữ liệu giữa hai khách hàng hoặc giảm hiệu năng khi có nhiều request đồng thời.
+In **Spring Web Services (Spring-WS)**, the same Java ↔ XML mapper may serve hundreds of SOAP calls concurrently across multiple threads. An outbound `SubmitOrderRequest` must be marshalled with the exact QName and XSD structure; an inbound `SubmitOrderResponse` must be unmarshalled into the corresponding Java type. Mismanaging mapper lifecycles can allow single-request tests to pass while causing intermittent errors, cross-customer data leaks, or degraded throughput under concurrent load.
 
-Bài học thuộc chương **Marshalling và OXM** của module **SPRING_WEB_SERVICES**, đặt trong bối cảnh phát triển SOAP **contract-first**: định nghĩa XSD/WSDL, sinh mã JAXB, cấu hình `Jaxb2Marshaller`, xây dựng `@Endpoint` và `WebServiceTemplate`, xử lý SOAP Fault, interceptor, XML security và WS-Security. Trọng tâm là **vòng đời** và **trạng thái**: thành phần nào nên dùng chung, thành phần nào phải tạo riêng cho từng thao tác, và điều gì xảy ra nếu một phụ thuộc được dùng chung nhưng lại giữ dữ liệu của request trước đó.
+This lesson belongs to the **Marshalling and OXM** chapter of the **SPRING_WEB_SERVICES** module, situated within **contract-first** SOAP development: defining XSD/WSDL, generating JAXB classes, configuring `Jaxb2Marshaller`, building `@Endpoint` and `WebServiceTemplate`, handling SOAP Faults, interceptors, XML security, and WS-Security. The focus is **lifecycle** and **state**: which components may be shared, which must be created per operation, and what happens when a shared dependency retains state from a prior request.
 
-> Quy tắc nền tảng: có thể **dùng chung metadata JAXB được khởi tạo ổn định**, nhưng không tùy tiện dùng chung các đối tượng JAXB `Marshaller`, `Unmarshaller` và những helper giữ trạng thái của từng request.
+> Core rule: **safely initialized JAXB metadata can be shared**, whereas JAXB `Marshaller` and `Unmarshaller` instances and per-request stateful helpers must never be shared arbitrarily.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `JAXBContext`, `jakarta.xml.bind.Marshaller`, `jakarta.xml.bind.Unmarshaller` với interface `org.springframework.oxm.Marshaller` và `Jaxb2Marshaller` của Spring OXM.
-- Thiết kế vòng đời bean cấu hình một lần rồi tái sử dụng, đồng thời cô lập trạng thái XML của mỗi request.
-- Giải thích vì sao JAXB `Marshaller`/`Unmarshaller` không an toàn để nhiều thread gọi đồng thời trên cùng một instance.
-- Nhận biết nguy cơ từ `XmlAdapter`, `ValidationEventHandler`, `Marshaller.Listener`, interceptor, callback, cache và đối tượng nghiệp vụ có trạng thái.
-- Cấu hình Spring-WS endpoint/client để gửi đúng SOAP payload theo QName từ XSD/WSDL mà không lưu request vào field dùng chung.
-- Phân biệt tính an toàn luồng của mapper với tính an toàn luồng của dữ liệu đầu vào, kết nối transport và phụ thuộc nghiệp vụ.
-- Tạo kiểm thử đồng thời, kiểm thử lỗi schema và tình huống timeout/retry để phát hiện lẫn trạng thái.
+- Distinguish `JAXBContext`, `jakarta.xml.bind.Marshaller`, and `jakarta.xml.bind.Unmarshaller` from Spring OXM's `org.springframework.oxm.Marshaller` interface and `Jaxb2Marshaller`.
+- Design a configure-once, reuse-many bean lifecycle while isolating XML state per request.
+- Explain why a single JAXB `Marshaller`/`Unmarshaller` instance is unsafe for concurrent calls across threads.
+- Identify hazards in `XmlAdapter`, `ValidationEventHandler`, `Marshaller.Listener`, interceptors, callbacks, caches, and stateful business collaborators.
+- Configure Spring-WS endpoints and clients to emit QName-accurate SOAP payloads per XSD/WSDL without storing requests in shared fields.
+- Separate mapper thread safety from input-data thread safety, transport connection safety, and business-dependency safety.
+- Build concurrency, schema-error, and timeout/retry tests to expose state leakage.
 
-## 2. Phác họa vòng đời ánh xạ trong một lượt SOAP
+## 2. Sketching the Mapping Lifecycle in a Single SOAP Round-Trip
 
-Sơ đồ tổng quát từ SOAP đến object Java:
+High-level sequence from SOAP to Java objects:
 
 ```mermaid
 sequenceDiagram
@@ -28,41 +28,41 @@ sequenceDiagram
     participant T as WebServiceTemplate
     participant M as Spring OXM / JAXB
     participant S as SOAP endpoint
-    C->>T: submit(request Java)
+    C->>T: submit(Java request)
     T->>M: marshal(request)
-    Note over M: JAXBContext dùng chung; JAXB Marshaller riêng lượt gọi
+    Note over M: Shared JAXBContext; per-call JAXB Marshaller
     M-->>T: XML payload
     T->>S: SOAP Envelope + payload
-    S->>S: unmarshal/validate và xử lý nghiệp vụ
-    S-->>T: SOAP response hoặc Fault
+    S->>S: unmarshal/validate and execute business logic
+    S-->>T: SOAP response or Fault
     T->>M: unmarshal(response)
-    Note over M: JAXB Unmarshaller riêng lượt gọi
-    M-->>T: response Java
-    T-->>C: kết quả hoặc exception
+    Note over M: Shared JAXBContext; per-call JAXB Unmarshaller
+    M-->>T: Java response
+    T-->>C: result or exception
 ```
 
-**Lưu ý:** sơ đồ mô tả các lớp chức năng, không khẳng định Spring-WS luôn gọi chính xác một `Jaxb2Marshaller` ở cả hai phía. Server và client có thể dùng bean khác nhau hoặc các endpoint adapter riêng. Điểm cần hiểu là mỗi lời gọi SOAP cần dữ liệu và trạng thái xử lý riêng, trong khi metadata/contract thường được tải và dùng lại.
+**Note:** this diagram depicts functional responsibilities and does not claim Spring-WS always invokes the exact same `Jaxb2Marshaller` on both sides. Server and client may use distinct beans or endpoint adapters. The core point is that every SOAP call needs its own per-call data and execution state, while contract metadata is loaded once and reused.
 
-Trong hệ Spring:
+Within a Spring application:
 
-| Thành phần | Phạm vi điển hình | Có thể dùng chung? | Nguy cơ cần kiểm soát |
+| Component | Typical Scope | Shareable? | Risks to Control |
 |---|---|---|---|
-| XSD/WSDL đã phê duyệt | Theo phiên bản contract | Có, dữ liệu chỉ đọc | Đổi schema đang chạy mà không đồng bộ client. |
-| `JAXBContext` | Theo tập lớp JAXB/package | Có, được thiết kế để chia sẻ | Khởi tạo nhiều lần làm tăng chi phí; đổi tập class không được tự phản ánh. |
-| JAXB `Marshaller` | Theo thao tác marshal | **Không chia sẻ đồng thời** | Thay properties/listener/schema trên instance. |
-| JAXB `Unmarshaller` | Theo thao tác unmarshal | **Không chia sẻ đồng thời** | Adapter, event handler, validation và dữ liệu đầu vào. |
-| Spring `Jaxb2Marshaller` | Bean cấu hình lâu dài | Thường có, sau khi cấu hình xong | Helper được cấu hình có thể mang trạng thái dùng chung. |
-| `WebServiceTemplate` | Bean client lâu dài | Có thể tái sử dụng sau cấu hình | Mutable interceptor, sender, callback tự viết. |
-| `@Endpoint` và service | Spring singleton theo mặc định | Có nếu stateless hoặc đồng bộ đúng | Field lưu request/response hiện tại. |
-| SOAP payload / request DTO | Một lần gọi | Không chia sẻ để chỉnh sửa đồng thời | Lẫn dữ liệu hoặc thay đổi trong lúc marshal. |
-| `Schema` của JAXP | Theo XSD biên dịch | Có thể tái sử dụng | Nguồn schema/import, schema version. |
-| JAXP `Validator` | Một lần kiểm tra | Không chia sẻ đồng thời | Error handler và trạng thái validation. |
+| Approved XSD/WSDL | Per contract version | Yes, read-only data | Updating a live schema out of sync with clients. |
+| `JAXBContext` | Per JAXB class/package set | Yes, designed to be shared | Repeated creation adds cost; class-set changes do not auto-reload. |
+| JAXB `Marshaller` | Per marshal operation | **Never share concurrently** | Mutating properties/listeners/schemas on the instance. |
+| JAXB `Unmarshaller` | Per unmarshal operation | **Never share concurrently** | Adapters, event handlers, validation, and input state. |
+| Spring `Jaxb2Marshaller` | Long-lived config bean | Usually yes, once initialized | Configured helpers may carry shared mutable state. |
+| `WebServiceTemplate` | Long-lived client bean | Reusable after configuration | Mutable interceptors, senders, or custom callbacks. |
+| `@Endpoint` and services | Spring singleton by default | Yes if stateless or properly synchronized | Fields holding current request/response. |
+| SOAP payload / request DTO | Single call | Never share for concurrent mutation | Data corruption or mutation mid-marshal. |
+| JAXP `Schema` | Per compiled XSD | Reusable | Schema/import resolution, schema versions. |
+| JAXP `Validator` | Single validation check | **Never share concurrently** | Error handlers and validation state. |
 
-Bảng trên là định hướng thiết kế. Tính an toàn thực tế phụ thuộc cả **implementation**, cách cấu hình và việc ứng dụng có thay đổi object sau khi khởi tạo hay không.
+This table is a design guide. Actual safety also depends on the **implementation**, configuration, and whether application code mutates objects after setup.
 
-## 3. Phân biệt hai bộ API mang tên Marshaller
+## 3. Distinguishing Two API Families Named `Marshaller`
 
-Trong Java/Spring có hai khái niệm rất dễ nhầm:
+In Java/Spring there are two easily confused concepts:
 
 **JAXB API:**
 
@@ -80,25 +80,25 @@ org.springframework.oxm.Unmarshaller
 org.springframework.oxm.jaxb.Jaxb2Marshaller
 ```
 
-`Jaxb2Marshaller` triển khai các interface OXM của Spring và **sử dụng JAXB bên dưới**. Một bean `Jaxb2Marshaller` có thể được Spring quản lý dạng singleton, nhưng điều đó không có nghĩa ứng dụng nên tạo một singleton `jakarta.xml.bind.Marshaller` rồi gọi chung trên mọi thread.
+`Jaxb2Marshaller` implements Spring's OXM interfaces and **delegates to JAXB under the hood**. A `Jaxb2Marshaller` bean can be managed by Spring as a singleton, yet that does not mean the application should keep a singleton `jakarta.xml.bind.Marshaller` and invoke it across threads.
 
-Bảng so sánh:
+Comparison table:
 
-| Khía cạnh | `JAXBContext` | JAXB `Marshaller`/`Unmarshaller` | Spring `Jaxb2Marshaller` |
+| Aspect | `JAXBContext` | JAXB `Marshaller`/`Unmarshaller` | Spring `Jaxb2Marshaller` |
 |---|---|---|---|
-| Vai trò | Lưu metadata ánh xạ JAXB. | Xử lý một quá trình chuyển đổi XML/object. | Adapter Spring OXM dựa trên JAXB. |
-| Khởi tạo | Tương đối tốn kém; thường cache/chia sẻ. | Tạo từ context. | Được Spring quản lý như bean. |
-| Thread safety | Có thể chia sẻ giữa thread. | Không bảo đảm an toàn khi dùng đồng thời. | Cơ chế phổ biến tạo instance JAXB xử lý riêng mỗi lời gọi. |
-| Cấu hình | Package/class binding. | Encoding, schema, listeners, adapters, event handlers. | Context path/classes, schema, properties và các tùy chọn chuyển đổi. |
-| Lỗi thường gặp | Context path/namespace sai hoặc thiếu runtime. | Race condition, state leak nếu share một instance. | Chia sẻ collaborator mutable hoặc sửa bean lúc đang phục vụ. |
+| Role | Holds JAXB mapping metadata. | Executes one XML/object conversion. | Spring OXM adapter backed by JAXB. |
+| Initialization | Relatively expensive; typically cached/shared. | Created from context. | Managed by Spring as a bean. |
+| Thread safety | Safe to share across threads. | Not guaranteed thread-safe for concurrent use. | Standard implementation creates per-call JAXB instances. |
+| Configuration | Package/class bindings. | Encoding, schema, listeners, adapters, event handlers. | Context path/classes, schema, properties, conversion options. |
+| Common pitfalls | Wrong context path/namespace or missing runtime. | Race conditions and state leaks when sharing one instance. | Sharing mutable collaborators or mutating bean while serving traffic. |
 
-Giả định trong các ví dụ Java là stack **Spring Boot 3 / Spring-WS 4 / JAXB Jakarta**. Các kiểu `javax.xml.namespace.QName` và `javax.xml.validation.Schema` vẫn thuộc JDK, trong khi JAXB dùng `jakarta.xml.bind.*`. Với stack cũ dùng `javax.xml.bind.*`, thay import theo đúng bộ thư viện và phiên bản đang triển khai.
+Java examples assume **Spring Boot 3 / Spring-WS 4 / Jakarta JAXB**. Types like `javax.xml.namespace.QName` and `javax.xml.validation.Schema` remain in the JDK, while JAXB uses `jakarta.xml.bind.*`. On older `javax.xml.bind.*` stacks, match imports to your deployed library versions.
 
-## 4. Vòng đời `JAXBContext`: khởi tạo một lần, dùng nhiều lần
+## 4. `JAXBContext` Lifecycle: Initialize Once, Reuse Many Times
 
-`JAXBContext` lưu các thông tin để JAXB biết kiểu Java ánh xạ với XML element và XML type nào. Nó thường là phần tạo tốn kém vì phải xét annotation, `ObjectFactory`, tên QName và các package/class.
+`JAXBContext` holds the metadata telling JAXB which Java types map to which XML elements and types. Constructing it is relatively expensive because it inspects annotations, `ObjectFactory`, QNames, and packages/classes.
 
-Ví dụ cách dùng hợp lý ngoài Spring:
+Reasonable usage outside Spring:
 
 ```java
 import jakarta.xml.bind.JAXBContext;
@@ -108,7 +108,7 @@ import jakarta.xml.bind.Unmarshaller;
 
 public final class OrderXmlCodec {
 
-    // Khởi tạo context một lần cho tập lớp contract đã biết.
+    // Initialize context once for a known contract class set.
     private final JAXBContext context;
 
     public OrderXmlCodec() throws JAXBException {
@@ -127,17 +127,17 @@ public final class OrderXmlCodec {
 }
 ```
 
-Package `org.example.orders.contract` phải tồn tại và có metadata JAXB phù hợp, ví dụ `ObjectFactory` hoặc `jaxb.index`, cùng JAXB runtime trong classpath. Nếu sinh mã từ XSD ở nhiều package, context phải nhận biết các phần tử/kiểu thực sự cần ánh xạ.
+Package `org.example.orders.contract` must exist with proper JAXB metadata—such as `ObjectFactory` or `jaxb.index`—along with a JAXB runtime on the classpath. If XSD codegen spans multiple packages, the context must cover all elements/types actually mapped.
 
-Mỗi lần `newMarshaller()` hay `newUnmarshaller()` sẽ tạo một đối tượng xử lý riêng; **context được dùng lại**. Có thể dùng `JAXBContext.newInstance(Class<?>...)` khi muốn khởi tạo bằng tập lớp thay vì context path.
+Each `newMarshaller()` or `newUnmarshaller()` call creates a fresh processor object while **reusing the context**. You can use `JAXBContext.newInstance(Class<?>...)` when initializing from explicit classes instead of a context path.
 
-### Chi phí khởi tạo và cache
+### Initialization Cost and Caching
 
-Một lỗi hiệu năng điển hình:
+A classic performance bug:
 
 ```java
 public String encodeOrder(SubmitOrderRequest request) throws Exception {
-    // Kém hiệu quả: xây lại JAXBContext cho từng request.
+    // Inefficient: rebuilds JAXBContext on every request.
     JAXBContext context =
         JAXBContext.newInstance(SubmitOrderRequest.class);
     Marshaller marshaller = context.createMarshaller();
@@ -148,15 +148,15 @@ public String encodeOrder(SubmitOrderRequest request) throws Exception {
 }
 ```
 
-Đoạn trên có thể tạo đúng XML nhưng tốn công phân tích metadata trong mọi lượt gọi. Với dịch vụ throughput lớn, chi phí này tăng đáng kể. Cách hợp lý là **dùng chung context**, nhưng vẫn tạo marshaller theo mỗi lượt.
+This snippet emits valid XML, yet re-analyzes metadata on every single call. Under high throughput, the cost grows rapidly. The sound pattern is **sharing the context** while creating a marshaller per call.
 
-Nếu cache nhiều context theo tenant/schema version, cần thiết kế khóa cache rõ ràng, giới hạn bộ nhớ và chính sách loại bỏ. Không để cache chứa data request hoặc chọn sai context giữa hai namespace/version.
+If caching multiple contexts by tenant or schema version, design explicit cache keys, memory bounds, and eviction policies. Never store request data inside the cache or accidentally pick a context for the wrong namespace/version.
 
-## 5. JAXB `Marshaller` và `Unmarshaller`: không chia sẻ giữa thread
+## 5. JAXB `Marshaller` and `Unmarshaller`: Do Not Share Across Threads
 
-JAXB `Marshaller` có cấu hình và trạng thái xử lý như encoding, schema, adapters, listener, event handler hoặc attachment marshaller. `Unmarshaller` cũng giữ các cấu hình và collaborator tương tự. Hai loại đối tượng **không có cam kết an toàn luồng** để nhiều thread sử dụng đồng thời.
+JAXB `Marshaller` holds configuration and processing state such as encoding, schema, adapters, listeners, event handlers, and attachment marshallers. `Unmarshaller` holds similar settings and collaborators. Neither guarantees **thread safety** for concurrent invocation across threads.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
 public final class UnsafeCodec {
@@ -169,16 +169,16 @@ public final class UnsafeCodec {
 
     public String marshal(Object value) throws Exception {
         java.io.StringWriter out = new java.io.StringWriter();
-        // Nhiều thread đồng thời dùng cùng một Marshaller.
+        // Multiple threads concurrently using the exact same Marshaller.
         sharedMarshaller.marshal(value, out);
         return out.toString();
     }
 }
 ```
 
-Rủi ro không chỉ là lỗi exception: thông tin trạng thái đang xử lý có thể xung đột. Không có cơ sở để giả định `Marshaller` không thay đổi trạng thái nội bộ vì method `marshal` trông như thao tác đọc.
+The risk goes beyond exceptions: internal processing state can collide. Never assume `Marshaller` leaves internal fields untouched merely because `marshal` sounds like a read-only operation.
 
-Cách an toàn hơn:
+Safer approach:
 
 ```java
 import jakarta.xml.bind.JAXBContext;
@@ -193,7 +193,7 @@ public final class OrderXmlWriter {
     }
 
     public String marshal(Object value) throws JAXBException {
-        // Mỗi lời gọi có Marshaller riêng.
+        // Each invocation gets its own Marshaller.
         Marshaller marshaller = context.createMarshaller();
         marshaller.setProperty(
             Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.FALSE
@@ -206,9 +206,9 @@ public final class OrderXmlWriter {
 }
 ```
 
-`StringWriter` là biến cục bộ, chỉ thuộc một lời gọi. Khi cần tùy biến per-request, đặt property trên **marshaller được tạo riêng** thay vì đổi cấu hình của một instance dùng chung.
+`StringWriter` is a local variable scoped to a single call. Whenever per-request customization is needed, set properties on the **freshly created marshaller** rather than mutating a shared instance.
 
-Đối với unmarshal cũng tương tự:
+The same applies to unmarshalling:
 
 ```java
 public Object unmarshal(
@@ -220,17 +220,17 @@ public Object unmarshal(
 }
 ```
 
-Đây là nguyên tắc thiết kế, chưa thay thế cấu hình XML parser an toàn khi tiếp nhận dữ liệu không tin cậy.
+This is a concurrency design principle and does not replace safe XML parser configuration when reading untrusted input.
 
-### Có nên bọc `synchronized` quanh một marshaller chung?
+### Should You Wrap a Shared Marshaller in `synchronized`?
 
-Đồng bộ hóa toàn bộ lần marshal có thể ngăn **sử dụng đồng thời**, nhưng tạo nút thắt cổ chai và phải bảo đảm mọi lời gọi đều đi qua cùng khóa. Nó cũng không xử lý triệt để trường hợp code khác đổi adapter, schema hoặc listener sai vòng đời.
+Synchronizing around the entire marshal call prevents **concurrent execution**, yet creates a serialization bottleneck and requires every caller to acquire the exact same lock. It also fails to guard against other code mutating adapters, schemas, or listeners out of lifecycle order.
 
-Với hệ thống SOAP cần concurrency, mặc định nên tạo JAXB Marshaller/Unmarshaller riêng từ context dùng chung. Pool đối tượng hoặc `ThreadLocal` chỉ nên được cân nhắc sau khi đo hiệu năng và có cơ chế **reset đầy đủ trạng thái** giữa các lần sử dụng.
+In concurrent SOAP services, default to creating a fresh JAXB `Marshaller`/`Unmarshaller` per call from a shared context. Object pools or `ThreadLocal` should only be considered after profiling and with a mechanism that **completely resets state** between uses.
 
-## 6. Vòng đời bean `Jaxb2Marshaller` trong Spring OXM
+## 6. `Jaxb2Marshaller` Bean Lifecycle in Spring OXM
 
-Trong Spring, cấu hình điển hình:
+Typical configuration in Spring:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -249,39 +249,39 @@ public class OrderXmlConfiguration {
 }
 ```
 
-Spring quản lý bean theo scope mặc định **singleton**: một cấu hình OXM được dùng lại trong ứng dụng. `Jaxb2Marshaller` quản lý JAXB context và trong những phiên bản Spring hiện đại sẽ tạo JAXB `Marshaller`/`Unmarshaller` cho mỗi thao tác, sau đó áp dụng các cấu hình đã định nghĩa.
+Spring manages beans in **singleton** scope by default: one OXM configuration is reused across the application. `Jaxb2Marshaller` manages the JAXB context and, in modern Spring versions, creates a fresh JAXB `Marshaller`/`Unmarshaller` per operation and applies the configured settings.
 
-Điều đó cho phép một bean OXM phục vụ nhiều request đồng thời **nếu mọi cấu hình và collaborator dùng chung đều phù hợp concurrency**. Không được suy luận rằng mọi thành phần nằm trong một `Jaxb2Marshaller` đương nhiên thread-safe.
+That allows a single OXM bean to serve concurrent requests **provided all configured settings and shared collaborators are concurrency-safe**. Never assume every object plugged into `Jaxb2Marshaller` is automatically thread-safe.
 
-### Khởi tạo và đóng vòng đời
+### Initialization and Shutdown Lifecycle
 
-- **Khi tạo bean:** đặt context path hoặc classes, namespace/schema và các thuộc tính cần thiết.
-- **Khi Spring khởi tạo:** cấu hình được kiểm tra và JAXB context được chuẩn bị theo chế độ khởi tạo của phiên bản/cấu hình (có thể có tùy chọn lazy initialization).
-- **Khi chạy:** nhiều thread gọi `marshal`/`unmarshal` trên bean đã cấu hình; code không thay đổi cấu hình bean giữa các lượt.
-- **Khi dừng ứng dụng:** Spring hủy context/bean theo vòng đời ứng dụng; các writer, reader, stream hoặc network resource tạo riêng cần được đóng theo nơi sở hữu của chúng.
+- **Bean definition:** configure context path or classes, namespaces/schemas, and required properties.
+- **Spring startup:** configuration is validated and the JAXB context is prepared per version/initialization settings (unless lazy initialization is enabled).
+- **Runtime:** multiple threads call `marshal`/`unmarshal` on the configured bean; code never mutates bean configuration between calls.
+- **Shutdown:** Spring tears down contexts/beans with the application lifecycle; any per-call writers, readers, streams, or network resources must be closed by their owners.
 
-Không nên tạo `new Jaxb2Marshaller()` rồi cấu hình lại trong từng request nếu bean có thể được quản lý sẵn bởi Spring. Khi cần nhiều contract (ví dụ `order/v1` và `order/v2`), tạo **hai bean cố định** hoặc một cấu trúc chọn bean theo phiên bản với logic rõ ràng.
+Do not instantiate `new Jaxb2Marshaller()` and configure it per request when Spring can manage a bean. When supporting multiple contracts (e.g., `order/v1` and `order/v2`), declare **two fixed beans** or an explicit version-to-bean lookup.
 
-### Không thay đổi bean OXM sau khi ứng dụng bắt đầu phục vụ
+### Never Mutate an OXM Bean After Traffic Starts
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```java
 public String processForTenant(String tenant, Object request) {
-    // Sai thiết kế: thay contextPath của mapper dùng chung.
+    // Broken design: mutating contextPath on a shared mapper.
     sharedJaxb2Marshaller.setContextPath(
         "org.example." + tenant + ".contract"
     );
 
-    // Thread khác có thể đang sử dụng mapper cùng lúc.
+    // Another thread may be using the mapper concurrently.
     // ...
     return "unsafe";
 }
 ```
 
-Thay context path, schema, adapters, marshaller properties hoặc listener trên một bean đang có request đồng thời có thể tạo kết quả không nhất quán hoặc phá vỡ trạng thái đã khởi tạo. Tenant và contract version cần được chọn **trước khi gọi**, không bằng cách tái cấu hình bean singleton trong thời gian thực.
+Mutating `contextPath`, schemas, adapters, marshaller properties, or listeners on a bean serving concurrent traffic produces inconsistent output or corrupts initialized state. Select the tenant or contract version **before invoking**, never by reconfiguring a singleton bean at runtime.
 
-Cấu trúc an toàn hơn là map bất biến `version → mapper` sau startup, với từng mapper có tập class/schema riêng:
+A safer design uses an immutable `version → mapper` lookup built at startup, with each mapper owning its own class/schema set:
 
 ```java
 public final class ContractMapperRegistry {
@@ -303,11 +303,11 @@ public final class ContractMapperRegistry {
 }
 ```
 
-Đây là minh họa: tên khóa và mapping thực tế cần tuân theo QName, WSDL version và bean names. `Map.copyOf` chỉ làm bất biến cấu trúc map, **không tự biến nội bộ các mapper thành immutable**. Chúng vẫn phải được cấu hình xong trước khi cung cấp cho request handler.
+This is illustrative: real keys and mappings should align with QNames, WSDL versions, and bean names. `Map.copyOf` only makes the map structure unmodifiable; it **does not automatically make the mappers inside immutable**. Configure every mapper completely before exposing it to request handlers.
 
-## 7. Ranh giới dùng chung khi ứng dụng chạy nhiều request
+## 7. Sharing Boundaries Under Concurrent Requests
 
-Giả sử hai client gửi đồng thời:
+Suppose two clients send requests simultaneously:
 
 ```xml
 <ord:SubmitOrderRequest
@@ -323,47 +323,47 @@ Giả sử hai client gửi đồng thời:
 </ord:SubmitOrderRequest>
 ```
 
-Trong ví dụ này, payload được rút gọn để minh họa sự độc lập về dữ liệu, không khẳng định nó hợp lệ với một XSD cụ thể nếu XSD yêu cầu thêm các trường khác.
+In this example, the payload is abbreviated to highlight data isolation rather than claiming validity against an XSD requiring additional fields.
 
 ```mermaid
 flowchart LR
     A["Thread A - request A-001"] --> M["Jaxb2Marshaller singleton"]
     B["Thread B - request B-002"] --> M
-    M --> J["JAXBContext dùng chung"]
-    M --> X["JAXB Marshaller/Unmarshaller riêng từng lần gọi"]
-    X --> R["XML output / Java object thuộc từng request"]
+    M --> J["Shared JAXBContext"]
+    M --> X["Per-call JAXB Marshaller/Unmarshaller"]
+    X --> R["Per-request XML output / Java object"]
 ```
 
-**Không chia sẻ dữ liệu từng request giữa các thread**, kể cả khi dùng chung mapper. Một instance `SubmitOrderRequest` không nên bị thread A sửa trường `requestId` trong lúc thread B marshal nó. JAXB bean có thể an toàn nhưng object đầu vào vẫn không an toàn khi có concurrent mutation.
+**Never share per-request data across threads**, even when sharing the mapper. Thread A must never mutate `requestId` on a `SubmitOrderRequest` instance while Thread B is marshalling it. A thread-safe JAXB bean cannot protect input objects undergoing concurrent mutation.
 
-Các biến nên đặt trong method hoặc đối tượng riêng cho request:
+Objects that belong inside the method or scoped strictly per request:
 
-- Request/response DTO JAXB.
-- `StringWriter`, `StringReader`, `Source`/`Result`, `InputStream`/`OutputStream` phục vụ XML.
-- `JAXBElement<T>` mang QName của payload.
-- `WebServiceMessageCallback` chứa thông tin đặc thù của một request.
-- Correlation ID, idempotency key, SOAP header values và thông tin chứng thực của lượt xử lý.
+- JAXB request/response DTOs.
+- `StringWriter`, `StringReader`, `Source`/`Result`, and XML `InputStream`/`OutputStream`.
+- `JAXBElement<T>` carrying payload QNames.
+- `WebServiceMessageCallback` holding per-request details.
+- Correlation IDs, idempotency keys, SOAP header values, and per-call credentials.
 
-Một bean singleton có thể phụ thuộc vào các service singleton, nhưng mọi service cũng cần được thiết kế stateless hoặc đồng bộ đúng, thay vì chỉ tin rằng Spring đã quản lý bean thì tự nhiên an toàn luồng.
+A singleton bean may depend on singleton services, yet every service must itself be stateless or properly synchronized rather than assuming Spring bean management automatically grants thread safety.
 
-## 8. Những phụ thuộc có trạng thái dễ bị bỏ sót
+## 8. Stateful Dependencies That Are Easy to Overlook
 
-Ngay cả khi `Jaxb2Marshaller` tạo JAXB Marshaller mới cho mỗi lời gọi, một số thành phần tùy biến được truyền vào có thể **vẫn là cùng một instance** và mang trạng thái mutable. Đây là nguồn lỗi khó đoán vì stack trace thường chỉ ra XML binding chứ không rõ biến nào đã bị chia sẻ.
+Even when `Jaxb2Marshaller` creates a fresh JAXB `Marshaller` per call, custom collaborators plugged into it may **remain the exact same shared instance** and hold mutable state. These bugs are notoriously hard to trace because stack traces point to XML binding without revealing which variable was shared.
 
-| Loại phụ thuộc | Ví dụ trạng thái | Nguy cơ khi dùng chung |
+| Dependency Type | Example Mutable State | Risk When Shared |
 |---|---|---|
-| `XmlAdapter` | `SimpleDateFormat`, buffer, trường lưu giá trị vừa chuyển đổi | Sai ngày tháng, dữ liệu request này lẫn request khác. |
-| `ValidationEventHandler` | `List<ValidationEvent>` tích lũy lỗi | Báo lỗi chéo; list bị ghi đồng thời. |
-| `Marshaller.Listener` / `Unmarshaller.Listener` | `currentRequestId`, counters mutable | Callback A ghi đè thông tin của B. |
-| `AttachmentMarshaller` / `AttachmentUnmarshaller` | Stream, attachment ID, MIME context | Gắn nhầm file/attachment giữa request. |
-| Spring-WS `ClientInterceptor` | Field lưu SOAP message/header hiện tại | Lẫn token và correlation ID. |
-| Error handler / SOAP Fault resolver tùy biến | Tham chiếu đến exception gần nhất | Phát Fault detail của request khác. |
-| Cache tùy biến | `HashMap` ghi đồng thời không có đồng bộ | Race condition, giá trị lỗi hoặc cấu trúc dữ liệu hỏng. |
-| ThreadLocal | Đối tượng request giữ lại sau request | Rò dữ liệu trong thread pool và tích lũy bộ nhớ. |
+| `XmlAdapter` | `SimpleDateFormat`, buffer, field caching last converted value | Corrupted dates; data bleeding from one request into another. |
+| `ValidationEventHandler` | `List<ValidationEvent>` accumulating errors | Cross-request error leakage; unsynchronized concurrent list writes. |
+| `Marshaller.Listener` / `Unmarshaller.Listener` | `currentRequestId`, mutable counters | Callback A overwrites B's state. |
+| `AttachmentMarshaller` / `AttachmentUnmarshaller` | Streams, attachment IDs, MIME context | Swapped files/attachments across requests. |
+| Spring-WS `ClientInterceptor` | Field holding current SOAP message/header | Mixed tokens and correlation IDs. |
+| Custom error handler / SOAP Fault resolver | Reference to last exception | Emitting another request's Fault details. |
+| Custom cache | Unsynchronized `HashMap` written concurrently | Race conditions, wrong values, or corrupted structure. |
+| `ThreadLocal` | Request object left attached after call completes | Data leaks across thread-pool reuse and memory retention. |
 
-### 8.1. `XmlAdapter` và đối tượng format không an toàn
+### 8.1. `XmlAdapter` and Non-Thread-Safe Formatters
 
-Ví dụ adapter **không phù hợp để dùng chung**:
+Adapter **unsafe to share**:
 
 ```java
 import jakarta.xml.bind.annotation.adapters.XmlAdapter;
@@ -388,9 +388,9 @@ public final class UnsafeDateAdapter
 }
 ```
 
-`SimpleDateFormat` có trạng thái nội bộ mutable và không an toàn khi nhiều thread cùng sử dụng. Nếu cùng một adapter instance được đăng ký cho các lời gọi JAXB, việc truy cập đồng thời có thể làm sai kết quả.
+`SimpleDateFormat` holds mutable internal calendar state and is not thread-safe under concurrent calls. If the same adapter instance is registered across JAXB calls, concurrent access corrupts parsed or formatted dates.
 
-Có thể tránh vấn đề bằng API thời gian Java hiện đại, immutable và thread-safe:
+Avoid this using Java's modern, immutable, thread-safe time API:
 
 ```java
 import jakarta.xml.bind.annotation.adapters.XmlAdapter;
@@ -415,13 +415,13 @@ public final class LocalDateAdapter
 }
 ```
 
-`DateTimeFormatter.ISO_LOCAL_DATE` dùng chung an toàn; adapter ở đây không lưu dữ liệu từng request. Khi XSD có timezone hoặc lexical rules cụ thể, cần chọn kiểu và format đúng hợp đồng, không tự đổi sang `LocalDate` nếu contract yêu cầu timestamp có offset.
+`DateTimeFormatter.ISO_LOCAL_DATE` is safe to share, and this adapter stores no per-request state. Whenever an XSD defines timezone or lexical rules, pick the contract-accurate type and format rather than switching to `LocalDate` if offsets are required.
 
-**Cần kiểm tra phạm vi instance thực tế:** JAXB có thể tạo adapter riêng theo mapping, còn Spring OXM có thể nhận adapter instance được cấu hình qua `setAdapters(...)`. Không nên dựa vào việc implementation ngẫu nhiên tạo riêng adapter để bỏ qua phân tích thread safety.
+**Verify actual instance scope:** JAXB may instantiate adapters per mapping, while Spring OXM can accept shared adapter instances via `setAdapters(...)`. Never rely on an implementation coincidentally creating separate adapter instances to skip thread-safety analysis.
 
-### 8.2. Event handler và listener
+### 8.2. Event Handlers and Listeners
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 public final class UnsafeValidationHandler
@@ -434,7 +434,7 @@ public final class UnsafeValidationHandler
     public boolean handleEvent(
             jakarta.xml.bind.ValidationEvent event) {
         errors.add(event.getMessage());
-        return false; // Yêu cầu dừng khi gặp sự kiện.
+        return false; // Abort on event.
     }
 
     public java.util.List<String> getErrors() {
@@ -443,15 +443,15 @@ public final class UnsafeValidationHandler
 }
 ```
 
-Nếu cùng instance `UnsafeValidationHandler` được gắn cho nhiều unmarshaller, list `errors` lưu lại lỗi cũ và nhiều thread ghi đồng thời vào `ArrayList`. Cách đúng là tạo handler riêng cho mỗi lần unmarshal, hoặc viết handler **stateless** chỉ log/đẩy sự kiện vào hệ thống an toàn đồng thời và có correlation ID rõ ràng.
+If the same `UnsafeValidationHandler` instance is attached across multiple unmarshallers, `errors` retains stale errors and concurrent threads mutate `ArrayList` simultaneously. Instead, create a fresh handler per unmarshal call, or make the handler **stateless** so it only logs/forwards events through concurrency-safe sinks with an explicit correlation ID.
 
-Khi cần trả danh sách lỗi validation cho một request, tốt nhất thu thập trong một object **request-local**, ví dụ biến cục bộ được gắn vào `Unmarshaller` do chính request tạo. Không giữ `lastError` trong singleton.
+To return a list of validation errors for a single request, collect them inside a **request-local** object—for instance a local variable attached to the per-request `Unmarshaller`. Never store `lastError` on a singleton.
 
-### 8.3. Interceptor, callback và token
+### 8.3. Interceptors, Callbacks, and Tokens
 
-Một interceptor Spring-WS thường là bean dùng chung. Nó có thể đọc SOAP Header để kiểm tra hoặc gắn thông tin, nhưng không nên giữ `currentToken`, `lastMessage` hay `currentTenant` trong instance field rồi dùng lại ở request kế tiếp.
+A Spring-WS interceptor is normally a shared singleton bean. It may inspect or inject SOAP Headers, yet must never store `currentToken`, `lastMessage`, or `currentTenant` in instance fields across requests.
 
-Với SOAP client, tạo callback mang dữ liệu riêng cho từng lần gọi:
+On the SOAP client, construct a callback capturing per-call data:
 
 ```java
 String requestId = "REQ-1001";
@@ -460,29 +460,29 @@ webServiceTemplate.marshalSendAndReceive(
     endpointUri,
     request,
     message -> {
-        // message thuộc chính lần gửi này.
-        // Viết SOAP Header / SOAPAction theo hợp đồng
-        // bằng dữ liệu cục bộ requestId.
+        // 'message' belongs strictly to this invocation.
+        // Write SOAP Header / SOAPAction per contract
+        // using local requestId.
     }
 );
 ```
 
-Đây là phác thảo điểm mở rộng; mã production cần thao tác header qua API SOAP phù hợp và tránh viết raw XML không được kiểm soát. `requestId` có thể được capture như dữ liệu không thay đổi. Không đặt nó vào field mutable của bean singleton chỉ để interceptor “nhìn thấy” giá trị.
+This sketches the extension point; production code must manipulate headers via the proper SOAP API and avoid writing raw uncontrolled XML. `requestId` is captured as effectively final local data—never stash it in a mutable field on a singleton bean just so an interceptor can "see" it.
 
-Khi dùng **WS-Security**, việc xác minh chữ ký, timestamp, UsernameToken và chứng chỉ phụ thuộc cấu hình interceptor, keystore/truststore và crypto provider. Đảm bảo callback handler có cơ chế lấy thông tin danh tính phù hợp từng request và không lưu plaintext password/token trong trạng thái dùng chung.
+When using **WS-Security**, verifying signatures, timestamps, `UsernameToken`, and certificates depends on interceptor settings, keystores/truststores, and crypto providers. Ensure callback handlers fetch per-request identities cleanly and never retain plaintext passwords or tokens in shared state.
 
-## 9. Validation với schema và trạng thái của JAXP
+## 9. Schema Validation and JAXP Statefulness
 
-Một hệ Spring-WS contract-first thường cần kiểm tra XSD để ngăn request sai cấu trúc trước khi xử lý nghiệp vụ.
+A contract-first Spring-WS service typically validates XSDs to block malformed structures before business execution.
 
-Giữa các lớp có sự khác biệt:
+Key differences across JAXP classes:
 
-- `SchemaFactory` được dùng để **biên dịch XSD thành `Schema`** và không nên được chia sẻ tùy tiện nếu có thread đồng thời thao tác cấu hình/tạo schema.
-- `Schema` đã tạo từ XSD là đối tượng có thể dùng chung giữa các thread.
-- `Validator` được tạo bởi `Schema.newValidator()`, có trạng thái dùng trong quá trình validation và **không được chia sẻ đồng thời**.
-- `ValidatorHandler` cũng không nên được dùng chung giữa nhiều lượt xử lý đồng thời.
+- `SchemaFactory` **compiles XSDs into a `Schema`** and should not be shared arbitrarily if threads concurrently mutate settings or compile schemas.
+- `Schema` produced from XSDs is thread-safe and shareable across threads.
+- `Validator` created via `Schema.newValidator()` holds per-validation state and **must never be shared concurrently**.
+- `ValidatorHandler` likewise must never be shared concurrently across invocations.
 
-Ví dụ JAXP:
+JAXP example:
 
 ```java
 import javax.xml.XMLConstants;
@@ -526,13 +526,13 @@ public final class OrderSchemaValidator {
 }
 ```
 
-Mỗi lần `validate` tạo một `Validator` riêng từ `Schema` dùng chung. Với XSD có `xs:import` hoặc `xs:include`, cấu hình chặn external schema access đòi hỏi tài nguyên cục bộ hoặc resolver tin cậy; không nới quyền truy cập mạng tùy tiện để tránh lỗi khởi tạo.
+Each `validate` call creates a fresh `Validator` from the shared `Schema`. For XSDs using `xs:import` or `xs:include`, blocking external schema access requires local resources or a trusted resolver; never relax network permissions indiscriminately just to fix initialization errors.
 
-Cấu hình trên tập trung vào JAXP; **SOAP parser, SAAJ, StAX/SAX/DOM** và message size limits còn cần được xử lý an toàn ở các code path tương ứng. Schema validation không thay thế kiểm tra WS-Security hoặc phân quyền nghiệp vụ.
+The settings above focus on JAXP; **SOAP parsers, SAAJ, StAX/SAX/DOM**, and message size limits also need hardening along their respective code paths. Schema validation does not replace WS-Security checks or business authorization.
 
-### Trong `Jaxb2Marshaller`
+### Inside `Jaxb2Marshaller`
 
-Spring OXM có thể được cấu hình XSD để validate khi marshal/unmarshal theo cơ chế của nó:
+Spring OXM can be configured with an XSD to validate during marshalling/unmarshalling:
 
 ```java
 @Bean
@@ -548,13 +548,13 @@ public Jaxb2Marshaller orderMarshaller() {
 }
 ```
 
-Cần đảm bảo file XSD chính xác với contract đang sử dụng và được đóng gói trong classpath. Khi schema có imports, phải cấu hình resolver, đường dẫn và quyền đọc tài nguyên thích hợp.
+Ensure the XSD matches the active contract and is packaged on the classpath. When the schema has imports, configure resolvers, paths, and resource permissions appropriately.
 
-Đối với server Spring-WS, có thể dùng `PayloadValidatingInterceptor` độc lập để validate payload request/response. Nếu cả mapper và interceptor đều validate, cần quyết định rõ việc nào là bắt buộc, tránh chạy kiểm tra lặp không cần thiết hoặc tạo Fault khác nhau cho cùng một lỗi. Đặc biệt cần test đường lỗi SOAP Fault, vì failure ở bước unmarshal có thể xảy ra trước endpoint.
+On a Spring-WS server, `PayloadValidatingInterceptor` can validate request/response payloads independently. If both the mapper and interceptor validate, decide clearly which is authoritative to avoid redundant validation or emitting inconsistent Faults for the same error. Test the SOAP Fault path explicitly, since unmarshal failures may fire before the endpoint.
 
-## 10. Spring Web Services: bean dùng chung, dữ liệu request riêng
+## 10. Spring Web Services: Shared Beans, Isolated Request Data
 
-Giả sử hệ thống có XSD `order-v1.xsd` với root `SubmitOrderRequest`/`SubmitOrderResponse`. Cấu hình bean OXM cho một contract có thể dùng cho cả client và server:
+Suppose the system defines `order-v1.xsd` with roots `SubmitOrderRequest`/`SubmitOrderResponse`. An OXM bean configuration for a contract can serve client and server needs:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -588,11 +588,11 @@ public class SoapClientConfiguration {
 }
 ```
 
-Spring `WebServiceTemplate` được thiết kế để sử dụng lại sau khi cấu hình hoàn chỉnh. Khi nhiều thread gọi cùng template, từng lần gọi vẫn phải có request object, callback và trạng thái riêng. Nếu cấu hình message sender, interceptors hoặc default URI đang được **thay đổi trong lúc phục vụ**, việc dùng chung có thể không còn an toàn.
+Spring `WebServiceTemplate` is designed for reuse once configured. When multiple threads call the same template, each call must still supply its own request object, callback, and per-call state. If message senders, interceptors, or default URIs are **mutated while serving requests**, sharing is no longer safe.
 
-### Phản mẫu trong `@Endpoint`
+### Anti-Pattern in `@Endpoint`
 
-Spring `@Endpoint` thường là singleton. Đừng lưu request vừa nhận vào field:
+Spring `@Endpoint` beans are singletons by default. Never store the incoming request in an instance field:
 
 ```java
 @Endpoint
@@ -608,15 +608,15 @@ public class UnsafeOrderEndpoint {
     public SubmitOrderResponse submit(
             @RequestPayload SubmitOrderRequest request) {
 
-        this.lastRequest = request; // Sai: field dùng chung!
+        this.lastRequest = request; // Bug: shared mutable field!
         return orderService.submit(this.lastRequest);
     }
 }
 ```
 
-Giữa hai dòng trên, thread khác có thể ghi đè `lastRequest`. Tệ hơn, nếu request mang dữ liệu khách hàng nhạy cảm, field còn kéo dài vòng đời của dữ liệu đó sau khi lượt xử lý đã kết thúc.
+Between those two lines, another thread can overwrite `lastRequest`. Worse, if the request contains sensitive customer data, the field extends the data's lifetime past the end of the request.
 
-Cách an toàn:
+Safe approach:
 
 ```java
 @Endpoint
@@ -636,19 +636,19 @@ public class OrderEndpoint {
     public SubmitOrderResponse submit(
             @RequestPayload SubmitOrderRequest request) {
 
-        // Dữ liệu request chỉ được dùng trong lượt này.
+        // Request data is scoped strictly to this call.
         return orderService.submit(request);
     }
 }
 ```
 
-Các lớp JAXB, `OrderService` và import endpoint annotation được lược bớt để minh họa trạng thái. `OrderService` vẫn phải bảo đảm an toàn đồng thời ở nghiệp vụ, giao dịch và repository; endpoint stateless không tự động làm toàn bộ hệ thống thread-safe.
+JAXB classes, `OrderService`, and annotation imports are omitted to highlight state handling. `OrderService` must still ensure concurrency safety across business logic, transactions, and repositories; a stateless endpoint does not automatically make the entire system thread-safe.
 
-Khi cần mã tương quan cho SOAP Fault hoặc log, truyền `requestId` qua method parameter, object context thuộc request, hoặc cơ chế context của framework có cleanup rõ ràng. Không để field `currentRequestId` trong singleton.
+When correlation IDs are needed for SOAP Faults or logs, pass `requestId` via method arguments, request-scoped context objects, or framework context mechanisms with guaranteed cleanup. Never keep a `currentRequestId` field on a singleton.
 
-## 11. Những phụ thuộc ngoài JAXB cũng có thể giữ trạng thái
+## 11. Dependencies Outside JAXB Can Also Hold State
 
-Một request SOAP đi qua nhiều lớp:
+A SOAP request traverses multiple layers:
 
 ```text
 HTTP/TLS transport
@@ -668,22 +668,22 @@ JAXB marshalling
 SOAP response / Fault
 ```
 
-Nếu một tầng giữ trạng thái dùng chung không đúng, kết quả sai có thể xuất hiện ở tầng khác:
+If any layer misuses shared state, symptoms can surface in another layer:
 
-- **HTTP connection pooling:** connection pool phải hỗ trợ concurrent use đúng theo thư viện; không chia sẻ một response body/input stream giữa request khác.
-- **WS-Security:** crypto configuration, truststore và policy có thể là cấu hình dùng chung, nhưng token, nonce, timestamp và chữ ký của từng thông điệp phải gắn đúng request.
-- **SOAP attachments/MTOM:** stream và attachment identifier phải thuộc vòng đời của thông điệp, không lưu chung trong một field singleton.
-- **Interceptor:** đọc/viết SOAP Header trên chính `MessageContext` của lời gọi; tránh cache trực tiếp mutable message.
-- **SOAP Fault resolver:** không giữ exception cuối cùng trong field; tạo Fault detail riêng từ lỗi hiện tại.
-- **Database transaction:** không giữ một persistence context/transaction mutable trong field service singleton; sử dụng abstraction quản lý vòng đời request/transaction.
-- **Retry:** dùng idempotency key ổn định của cùng yêu cầu; không tái sử dụng một mutable request object đã bị chỉnh sửa bởi thread khác.
-- **Monitoring:** counters có thể dùng cơ chế atomic/metric registry, còn dữ liệu request riêng phải có tagging/correlation đúng.
+- **HTTP connection pooling:** the connection pool must support concurrent use per its library docs; never share a response body or input stream across requests.
+- **WS-Security:** crypto configs, truststores, and policies can be shared configuration, yet each message's tokens, nonces, timestamps, and signatures belong to its own request.
+- **SOAP attachments/MTOM:** streams and attachment identifiers must match message lifetime, never stored in singleton fields.
+- **Interceptors:** read/write SOAP Headers on the call's own `MessageContext`; avoid caching mutable messages directly.
+- **SOAP Fault resolvers:** never hold the last exception in a field; construct Fault details freshly from the current exception.
+- **Database transactions:** never store a mutable persistence context/transaction in a singleton service field; use request/transaction-lifecycle abstractions.
+- **Retries:** use a stable idempotency key for the same operation; never reuse a mutable request object concurrently modified by another thread.
+- **Monitoring:** counters can use atomics or metric registries, while per-request data requires proper tagging/correlation.
 
-### Vấn đề `ThreadLocal` trong thread pool
+### `ThreadLocal` Pitfalls in Thread Pools
 
-`ThreadLocal` cô lập giá trị giữa **các thread**, không mặc nhiên cô lập giữa **các request kế tiếp trên cùng thread**. Application server dùng thread pool nên một thread có thể phục vụ nhiều khách hàng lần lượt.
+`ThreadLocal` isolates values **across threads**, not automatically **across consecutive requests on the same thread**. Application servers use thread pools, so one thread serves many clients sequentially.
 
-Nếu dùng `ThreadLocal` cho correlation context, phải luôn cleanup ở cuối lượt xử lý, kể cả khi có SOAP Fault hoặc exception:
+If using `ThreadLocal` for correlation context, always clear it at the end of the call—even when a SOAP Fault or exception occurs:
 
 ```java
 try {
@@ -694,31 +694,31 @@ try {
 }
 ```
 
-Đây là ví dụ khái niệm khi `requestContext` là `ThreadLocal<String>`. Với lời gọi bất đồng bộ, ThreadLocal không tự truyền an toàn sang thread khác; nên dùng context API được framework hỗ trợ hoặc truyền dữ liệu rõ ràng. Không đặt password, token hoặc thông tin nhạy cảm vào ThreadLocal một cách tùy tiện.
+This is a conceptual snippet where `requestContext` is a `ThreadLocal<String>`. Across async calls, `ThreadLocal` does not propagate safely to worker threads; use framework context APIs or pass data explicitly. Never stash passwords, tokens, or sensitive values in `ThreadLocal` carelessly.
 
-## 12. Bảo mật XML khi có nhiều lời gọi đồng thời
+## 12. XML Security Under Concurrent Traffic
 
-An toàn đồng thời chỉ giải quyết **sử dụng chung bộ nhớ**; không giải quyết XML độc hại. Một dịch vụ có mapper đúng vòng đời vẫn có thể gặp vấn đề nếu parser cho phép entity expansion quá mức hoặc tải DTD từ mạng.
+Concurrency safety only solves **shared-memory corruption**; it does not prevent malicious XML. A service with impeccable mapper lifecycles remains vulnerable if its parser permits unbounded entity expansion or fetches remote DTDs.
 
-Những điểm cần kết hợp:
+Combine these safeguards:
 
-1. **Sử dụng schema tin cậy** do dịch vụ quản lý, không tự tải `xsi:schemaLocation` từ request rồi tin rằng đó là contract.
-2. **Vô hiệu hoặc giới hạn external entities/DTD** theo parser implementation và nhu cầu tích hợp.
-3. **Đặt giới hạn** độ lớn SOAP Body, độ sâu XML, số phần tử và attachment theo gateway/message factory/transport.
-4. **Không giữ XML input/output nhạy cảm trong singleton cache**; nếu cần audit, xử lý che dữ liệu cá nhân và credential.
-5. **Kiểm tra chữ ký SOAP và timestamp** theo WS-Security trước khi tin dữ liệu nghiệp vụ, với cấu hình phù hợp SOAP binding.
-6. **Kiểm tra TLS/chứng chỉ** ở transport; lỗi TLS có thể xảy ra trước khi XML/Unmarshaller được tạo.
-7. **Kiểm soát response Fault**: không dùng chung Fault detail mutable hay lộ stack trace trong body trả đối tác.
+1. **Use trusted schemas** managed by the service; never download `xsi:schemaLocation` from incoming requests and trust it as the contract.
+2. **Disable or restrict external entities/DTDs** per parser implementation and integration requirements.
+3. **Enforce bounds** on SOAP Body size, XML nesting depth, element counts, and attachments across gateways, message factories, and transport.
+4. **Never retain sensitive XML inputs/outputs in singleton caches**; for auditing, mask personal data and credentials.
+5. **Verify SOAP signatures and timestamps** per WS-Security before trusting business data, configured consistently with the SOAP binding.
+6. **Verify TLS/certificates** at transport; TLS errors can occur before an XML parser or `Unmarshaller` is even created.
+7. **Isolate Fault responses:** never share mutable Fault detail objects or leak stack traces to partners.
 
-Bài này không thay cho thiết kế chính sách WS-Security. Điểm kết nối với OXM là một payload JAXB **đúng schema** chưa chắc đã **được xác thực**, và một request được xác thực vẫn cần **xử lý dữ liệu và trạng thái đúng theo từng lượt**.
+This lesson does not replace designing a full WS-Security policy. The key intersection with OXM is that a **schema-valid JAXB payload** is not necessarily **authenticated**, and an authenticated request still requires **proper per-request data and state isolation**.
 
-## 13. Kiểm thử đồng thời mapper và kiểm thử hợp đồng
+## 13. Testing Mapper Concurrency and Contract Compliance
 
-Test concurrency không thể chứng minh mọi tình huống production, nhưng có thể phát hiện việc chia sẻ nhầm instance JAXB hoặc collaborator có trạng thái.
+Concurrency tests cannot prove every production scenario, yet they readily catch shared JAXB instances or stateful collaborators.
 
-### 13.1. Test nhiều lượt marshal trên một bean OXM
+### 13.1. Testing Concurrent Marshalling on One OXM Bean
 
-Ví dụ JUnit 5 dưới đây giả sử `SubmitOrderRequest` là lớp JAXB đã sinh từ XSD và có setter `setRequestId(...)`. Bộ test dùng một bean `Jaxb2Marshaller` cấu hình sẵn, nhưng tạo object và writer riêng cho từng tác vụ:
+The JUnit 5 example below assumes `SubmitOrderRequest` was generated from XSD with `setRequestId(...)`. The test shares one configured `Jaxb2Marshaller` bean while creating a fresh request object and writer per task:
 
 ```java
 import java.io.StringWriter;
@@ -766,7 +766,7 @@ class ConcurrentMarshallingTest {
                     new SubmitOrderRequest();
                 request.setRequestId(id);
 
-                // Điền các field bắt buộc khác theo XSD thực tế.
+                // Populate other required fields per actual XSD.
 
                 StringWriter writer = new StringWriter();
                 mapper.marshal(request, new StreamResult(writer));
@@ -792,29 +792,29 @@ class ConcurrentMarshallingTest {
 }
 ```
 
-Test trên minh họa **cách tổ chức** (một mapper dùng chung, object/writer theo request). Muốn dùng làm test hợp đồng thực tế, hãy tạo **đầy đủ dữ liệu hợp lệ theo XSD**, phân giải XML bằng parser namespace-aware và assert QName/gía trị `requestId` đúng thay vì chỉ tìm substring. Cũng cần bảo đảm context path JAXB và schema của dự án đã được thiết lập.
+This test illustrates **structure** (one shared mapper, per-request objects/writers). To turn it into a real contract test, populate **all XSD-required fields**, parse output XML with a namespace-aware parser, and assert QNames and exact `requestId` values instead of just checking substrings. Also ensure the project's JAXB context path and schema are configured.
 
-Một test đầy đủ phải kiểm cả **không có ID của request khác** trong XML đầu ra, nhất là khi adapter hay listener có trạng thái. Nếu chỉ assert `xml.contains(expectedId)`, lỗi “lẫn thêm ID” có thể bị bỏ qua.
+A thorough test also verifies **no other request's ID appears** in the output XML—especially when stateful adapters or listeners are present. Asserting only `xml.contains(expectedId)` can miss "leaked extra ID" bugs.
 
-### 13.2. Kiểm thử với các trạng thái lỗi khác nhau
+### 13.2. Testing Mixed Error States Concurrently
 
-Nên kết hợp các tác vụ sau trong cùng đợt:
+Combine these workloads in the same concurrent batch:
 
-| Nhóm | Đầu vào mỗi lời gọi | Kỳ vọng |
+| Group | Per-Call Input | Expected Outcome |
 |---|---|---|
-| A | Payload hợp lệ với `requestId` riêng | XML có QName và ID đúng, không lẫn request khác. |
-| B | Payload thiếu trường XSD bắt buộc | Validation theo schema từ chối đúng yêu cầu. |
-| C | XML sai namespace URI | Endpoint/unmarshaller không nhận như contract cũ. |
-| D | Lỗi WS-Security | Chỉ request sai token/chữ ký bị từ chối; không làm nhiễm request hợp lệ. |
-| E | SOAP Fault nghiệp vụ | Fault detail chứa đúng mã và correlation ID của yêu cầu. |
-| F | Timeout và retry | Không tạo đơn trùng nếu contract có idempotency. |
-| G | MTOM/attachment | Nội dung file/attachment gắn đúng thông điệp và stream được đóng. |
+| A | Valid payload with unique `requestId` | XML carries right QName and ID without cross-request leakage. |
+| B | Payload missing an XSD-required field | Schema validation rejects that request cleanly. |
+| C | XML with wrong namespace URI | Endpoint/unmarshaller rejects rather than accepting as old contract. |
+| D | WS-Security failure | Only the invalid-token/signature request fails; valid requests remain unaffected. |
+| E | Business SOAP Fault | Fault detail carries that request's exact error code and correlation ID. |
+| F | Timeout and retry | No duplicate orders created if contract uses idempotency. |
+| G | MTOM/attachments | File/attachment bytes match each message and streams are closed. |
 
-Concurrency test là một loại xác minh bổ sung. Nó không thay thế kiểm tra cấu trúc SOAP message, XSD, WSDL, chính sách bảo mật hoặc thử nghiệm qua network transport thật.
+Concurrency tests are a supplementary verification layer. They do not replace validating SOAP message structure, XSD, WSDL, security policies, or real network transport tests.
 
-### 13.3. Test direct JAXB khi cần xác định nguyên nhân
+### 13.3. Direct JAXB Isolation Test for Root-Cause Debugging
 
-Nếu nghi ngờ mapper OXM, có thể kiểm tra direct JAXB để cô lập lớp nào đang giữ trạng thái:
+If you suspect the OXM mapper, test direct JAXB to pinpoint which layer holds state:
 
 ```java
 JAXBContext context =
@@ -823,64 +823,64 @@ JAXBContext context =
 Marshaller marshallerA = context.createMarshaller();
 Marshaller marshallerB = context.createMarshaller();
 
-// Hai marshaller độc lập có thể sử dụng cùng context.
-// Các object và output stream cũng phải độc lập.
+// Two independent marshallers can safely share the same context.
+// Input objects and output streams must likewise remain independent.
 ```
 
-Nếu direct JAXB an toàn nhưng ứng dụng Spring-WS vẫn lẫn dữ liệu, cần kiểm tra interceptor, callback, listener/adapter, service nghiệp vụ và transport. Nếu direct JAXB cùng một `Marshaller` chia sẻ bị lỗi, đó là dấu hiệu rõ ràng của vấn đề sử dụng không đúng vòng đời.
+If direct JAXB is clean while the Spring-WS app still leaks data, inspect interceptors, callbacks, listeners/adapters, business services, and transport. If direct JAXB fails when sharing one `Marshaller`, that directly confirms lifecycle misuse.
 
-## 14. Hiệu năng: lựa chọn tối ưu sau khi đo
+## 14. Performance: Optimize Only After Measuring
 
-Các cách dùng JAXB khác nhau có chi phí và độ phức tạp khác nhau:
+Different JAXB usage patterns carry distinct costs and complexity:
 
-| Cách triển khai | Ưu điểm | Hạn chế |
+| Strategy | Advantage | Limitation |
 |---|---|---|
-| Tạo `JAXBContext` cho mỗi lần marshal | Đơn giản về phạm vi object | Tốn chi phí tạo metadata nhiều lần. |
-| Dùng chung `JAXBContext`, tạo `Marshaller` riêng mỗi lần | Cân bằng an toàn và hiệu năng, dễ lập luận | Có chi phí tạo Marshaller/Unmarshaller trên mỗi lời gọi. |
-| Dùng bean `Jaxb2Marshaller` đã cấu hình | Dễ tích hợp Spring-WS và Spring OXM | Phải kiểm tra collaborator mutable và version. |
-| Pool `Marshaller`/`Unmarshaller` | Có thể giảm chi phí tạo object trong một số workload | Cần reset toàn bộ properties, adapters, handlers, buffers; nguy cơ state leak. |
-| `ThreadLocal<Marshaller>` | Giảm khởi tạo theo thread | Thread pool giữ state lâu, khó cleanup, tăng memory; không mặc định đáng dùng. |
+| Create `JAXBContext` per marshal call | Simple object lifetime | Pays expensive metadata construction repeatedly. |
+| Share `JAXBContext`, create `Marshaller` per call | Balances safety and throughput, easy to reason about | Small per-call `Marshaller`/`Unmarshaller` allocation cost. |
+| Use configured `Jaxb2Marshaller` bean | Seamless Spring-WS and Spring OXM integration | Must audit mutable collaborators and versions. |
+| Pool `Marshaller`/`Unmarshaller` | May reduce allocation in certain workloads | Must reset all properties, adapters, handlers, buffers; state-leak risk. |
+| `ThreadLocal<Marshaller>` | Reduces per-thread allocations | Thread pools retain state long-term, hard to clean up, increases memory; not recommended by default. |
 
-Một số nguyên tắc:
+Key guidelines:
 
-- **Đừng tối ưu bằng việc chia sẻ trực tiếp một JAXB Marshaller mutable** mà không có cơ chế bảo đảm thread safety.
-- Đo throughput và latency với **payload thật**, schema validation, SOAP Header, WS-Security/MTOM và số thread dự kiến.
-- So sánh profile CPU/heap trước và sau thay đổi, không kết luận “JAXB chậm” chỉ dựa trên một lần chạy.
-- Hạn chế biến SOAP/XML thành chuỗi chỉ để log rồi parse lại nếu không cần; stream/transform đúng API có thể giảm allocation.
-- Nếu dùng pool, mỗi object phải được trả pool trong `finally` và reset trạng thái, đặc biệt khi ngoại lệ phát sinh giữa chừng.
+- **Never optimize by sharing a mutable JAXB `Marshaller` directly** without proven thread safety.
+- Benchmark throughput and latency with **realistic payloads**, schema validation, SOAP Headers, WS-Security/MTOM, and target concurrency.
+- Compare CPU/heap profiles before and after changes rather than declaring "JAXB is slow" from a single run.
+- Avoid converting SOAP/XML to strings solely to log and re-parse unnecessarily; proper stream/transform APIs cut allocations.
+- If pooling is ever used, return every object in a `finally` block and reset all state, especially when exceptions occur mid-conversion.
 
-Với nhiều dịch vụ doanh nghiệp, cache `JAXBContext` và dùng bean `Jaxb2Marshaller` cấu hình một lần là điểm khởi đầu phù hợp. Các kỹ thuật nâng cao nên dựa trên số liệu đo và kết quả test concurrency.
+For most enterprise services, caching `JAXBContext` via a single configured `Jaxb2Marshaller` bean is the right starting point. Advanced optimizations should be driven by profiling data and concurrency tests.
 
-## 15. Ma trận lỗi và cách chẩn đoán
+## 15. Error Matrix and Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | Check First |
 |---|---|---|
-| Thỉnh thoảng XML request A chứa ID của B | DTO, buffer, adapter hoặc listener được dùng chung sai cách. | Kiểm tra instance field trong endpoint/interceptor và object truyền vào mapper. |
-| Lỗi JAXB chỉ xuất hiện khi nhiều thread | Chia sẻ `Marshaller`/`Unmarshaller` trực tiếp. | Tạo instance JAXB riêng từng lời gọi từ context dùng chung. |
-| Độ trễ cao ngay cả khi payload nhỏ | Tạo lại `JAXBContext` trên mỗi request. | Profile initialization, chuyển context sang lifecycle lâu dài. |
-| Validation báo lỗi cũ của request trước | Handler ghi lỗi trong list dùng chung. | Dùng event handler per invocation hoặc stateless. |
-| XML sai namespace ở một số tenant | Đổi `contextPath`/schema trên mapper singleton lúc chạy. | Tách mapper theo contract/namespace version. |
-| SOAP client báo `unexpected element` | JAXB mapping sai QName hoặc schema khác WSDL. | So namespace URI/local name, `@XmlRootElement`/`@XmlElementDecl`. |
-| Mất attachment hoặc gắn nhầm file | Attachment callback/stream dùng chung. | Rà soát ownership và cleanup theo message. |
-| Chỉ một số request bị lỗi SOAP Header | Interceptor giữ token/correlation ID trong field. | Dùng `MessageContext` và dữ liệu request-local. |
-| Memory leak sau tải cao | ThreadLocal không remove, cache giữ DTO/XML, stream không đóng. | Heap dump, thread pool và cache policy. |
-| SOAP Fault chi tiết không đúng request | Resolver giữ last exception/last fault detail. | Tạo Fault details từ exception hiện tại; test song song. |
-| XML bị chặn vì external entities | Cấu hình XML security thiếu hoặc schema import không tin cậy. | Kiểm tra parser, resolver, `ACCESS_EXTERNAL_*` và schema location. |
-| Timeout rồi tạo hai giao dịch | Retry dùng ID mới hoặc service không idempotent. | Request ID ổn định, dedup và transaction boundary. |
+| Occasionally request A's XML contains B's ID | Shared DTO, buffer, adapter, or listener misused. | Inspect instance fields in endpoints/interceptors and objects passed to mapper. |
+| JAXB errors occur only under concurrent threads | Sharing `Marshaller`/`Unmarshaller` directly. | Create per-call JAXB instances from a shared context. |
+| High latency even on small payloads | Rebuilding `JAXBContext` on every request. | Profile initialization; move context to a long-lived singleton lifecycle. |
+| Validation reports stale errors from previous request | Handler accumulates errors in a shared list. | Use per-invocation or stateless event handlers. |
+| XML has wrong namespace for some tenants | Mutating `contextPath`/schema on a singleton mapper at runtime. | Isolate mappers per contract/namespace version. |
+| SOAP client reports `unexpected element` | JAXB mapping QName mismatch or schema differs from WSDL. | Compare namespace URI/local name, `@XmlRootElement`/`@XmlElementDecl`. |
+| Missing attachment or swapped files | Shared attachment callback/stream. | Audit per-message ownership and cleanup. |
+| Intermittent SOAP Header errors | Interceptor holds token/correlation ID in a field. | Use `MessageContext` and request-local data. |
+| Memory leak after heavy load | Unremoved `ThreadLocal`, caches holding DTOs/XML, unclosed streams. | Inspect heap dumps, thread pools, and cache policies. |
+| SOAP Fault details mismatch request | Resolver caches last exception/fault detail. | Build Fault details freshly from current exception; test concurrently. |
+| XML blocked due to external entities | Missing XML security config or untrusted schema import. | Check parser settings, resolvers, `ACCESS_EXTERNAL_*`, and schema locations. |
+| Timeout causes duplicate transactions | Retry generates new ID or service is non-idempotent. | Stable request IDs, deduplication, and transaction boundaries. |
 
-Một quy trình gỡ lỗi thực tế:
+Practical debugging workflow:
 
-1. Ghi **QName của SOAP Body**, correlation ID và version contract.
-2. Xác định thời điểm lỗi: trước unmarshal, khi validator chạy, sau service nghiệp vụ, hay khi marshal response.
-3. Kiểm tra nơi lưu dữ liệu hiện tại: local variable hay field của singleton.
-4. Phân biệt object dùng chung theo thiết kế với state bị chia sẻ vô tình; rà soát listeners/adapters/handlers.
-5. Chạy lại bằng hai request với ID khác nhau gửi đồng thời, rồi xác nhận dữ liệu không bị trộn.
-6. Test XML theo schema và SOAP Fault riêng; đừng chỉ đếm HTTP 200/500.
-7. Chỉ sửa tối ưu hiệu năng sau khi đã đảm bảo đúng hợp đồng và an toàn dữ liệu.
+1. Capture the **SOAP Body QName**, correlation ID, and contract version.
+2. Identify the failure phase: pre-unmarshal, validator, post-business-service, or response marshalling.
+3. Check where live data lives: local variable vs. singleton instance field.
+4. Distinguish intentionally shared objects from accidentally shared state; audit listeners, adapters, and handlers.
+5. Re-run with two concurrent requests carrying distinct IDs and verify zero cross-contamination.
+6. Test XML against schemas and SOAP Faults separately instead of merely counting HTTP 200/500 responses.
+7. Optimize performance only after correctness and data isolation are verified.
 
-## 16. Bài thực hành: phát hiện và sửa phụ thuộc có trạng thái
+## 16. Hands-On Exercise: Finding and Fixing Stateful Dependencies
 
-Hãy xem đoạn mã (giả sử các lớp contract/JAXB đã tồn tại):
+Review this snippet (assuming contract/JAXB classes exist):
 
 ```java
 @Component
@@ -903,21 +903,21 @@ public class OrderClient {
 }
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thành phần nào được dùng chung **đúng mục đích**?
-2. Thành phần nào có nguy cơ lẫn dữ liệu giữa các lượt gọi?
-3. Tạo `Marshaller` trong method đã đủ đảm bảo thread safety của toàn bộ method chưa?
-4. Làm sao sửa để hai request đồng thời đều nhận XML độc lập?
-5. Nếu thêm một `XmlAdapter` có `SimpleDateFormat` instance field được dùng chung, còn vấn đề nào cần sửa?
-6. Nếu service có `@Endpoint` singleton giữ field `currentRequest` thì cần điều chỉnh ra sao?
+1. Which component is shared **properly**?
+2. Which component risks leaking data across invocations?
+3. Is creating `Marshaller` inside the method enough to make the whole method thread-safe?
+4. How do you fix it so two concurrent requests get independent XML?
+5. If a shared `XmlAdapter` holding a `SimpleDateFormat` instance field is added, what else must be fixed?
+6. If a singleton `@Endpoint` holds a `currentRequest` field, how must it be refactored?
 
-**Lời giải tham khảo:**
+**Reference solution:**
 
-- `JAXBContext` dùng chung là hợp lý.
-- `sharedWriter` là mutable, được giữ trong singleton và không reset an toàn. Hai lời gọi có thể chồng nội dung hoặc tiếp tục append dữ liệu cũ.
-- Marshaller riêng **chưa đủ** nếu output writer hoặc input request object bị dùng chung/sửa đồng thời.
-- Đưa writer vào trong method:
+- Sharing `JAXBContext` is appropriate.
+- `sharedWriter` is mutable, held on a singleton, and never safely reset. Concurrent calls can interleave output or keep appending to prior XML.
+- A per-call `Marshaller` is **not sufficient** if the output writer or input request object is shared or mutated concurrently.
+- Move the writer inside the method:
 
 ```java
 public String xml(SubmitOrderRequest request)
@@ -929,17 +929,17 @@ public String xml(SubmitOrderRequest request)
 }
 ```
 
-- Thay adapter bằng logic stateless/immutable hoặc tạo adapter riêng cho mỗi invocation.
-- Đưa `currentRequest` thành method parameter/local, không lưu vào singleton.
+- Replace the adapter with stateless/immutable logic or create a fresh adapter per invocation.
+- Turn `currentRequest` into a method parameter/local variable, never a singleton field.
 
-### Thử thách thêm: chỉnh lỗi không thể thấy qua test tuần tự
+### Bonus Challenge: Bugs Invisible to Sequential Tests
 
-Giả sử `ValidationEventHandler` có trường `List<String> errors`. Khi chạy test 1 rồi test 2 tuần tự, developer gọi `errors.clear()` trước mỗi lần. Cách này vẫn có thể sai nếu hai thread chạy đồng thời: thread A có thể đang ghi lỗi, thread B đã clear list, khiến cả hai mất/chia sẻ dữ liệu.
+Suppose a `ValidationEventHandler` holds a `List<String> errors` field. Running test 1 then test 2 sequentially, a developer calls `errors.clear()` before each run. That still breaks under two concurrent threads: Thread A may be recording errors just as Thread B clears the list, causing lost or cross-contaminated errors.
 
-Thiết kế đúng hơn là **mỗi thao tác có vùng chứa lỗi riêng**, hoặc không giữ error list trong handler dùng chung. Đừng dùng cách “clear state trước request” như một cơ chế thay thế request isolation trong hệ thống nhiều thread.
+The clean design gives **each operation its own error collector**, or avoids storing error lists inside a shared handler. Never use "clear shared state before each request" as a substitute for request isolation in multithreaded systems.
 
-## 17. Tổng kết
+## 17. Summary
 
-Trong marshalling và OXM của Spring Web Services, **vòng đời mapper** quyết định cả hiệu năng lẫn tính đúng đắn. `JAXBContext` đại diện metadata có thể chia sẻ; JAXB `Marshaller` và `Unmarshaller` là đối tượng xử lý có trạng thái, không nên dùng chung đồng thời. `Jaxb2Marshaller` của Spring OXM thường là bean singleton được cấu hình một lần và tạo các đối tượng JAXB xử lý riêng cho từng lần gọi.
+In Spring Web Services marshalling and OXM, **mapper lifecycle** determines both throughput and correctness. `JAXBContext` holds shareable metadata; JAXB `Marshaller` and `Unmarshaller` are stateful processors that must never be shared concurrently. Spring OXM's `Jaxb2Marshaller` is typically a configure-once singleton bean that spins up per-call JAXB processors.
 
-An toàn đồng thời chỉ thực sự đạt được khi các phụ thuộc phía sau cũng được quản lý đúng: `XmlAdapter`, listener, validation handler, SOAP interceptor, callback, stream, DTO, schema validator, WS-Security context và business service. Với cách làm **contract-first**, luôn đối chiếu QName/XSD/WSDL và kiểm thử SOAP response/Fault thực tế, đặc biệt ở tình huống nhiều request, lỗi schema, timeout và retry. Một mapper dùng chung đúng cách giúp giảm chi phí, còn dữ liệu thuộc từng request phải luôn được cô lập.
+True concurrency safety is achieved only when downstream collaborators are managed properly as well: `XmlAdapter`s, listeners, validation handlers, SOAP interceptors, callbacks, streams, DTOs, schema validators, WS-Security contexts, and business services. Under **contract-first** development, always verify QNames/XSD/WSDL and test real SOAP responses and Faults—especially under concurrent traffic, schema errors, timeouts, and retries. Sharing a mapper properly cuts overhead, while per-request data must always remain strictly isolated.

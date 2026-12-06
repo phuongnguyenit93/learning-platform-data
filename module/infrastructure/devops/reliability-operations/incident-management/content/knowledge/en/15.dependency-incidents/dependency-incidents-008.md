@@ -1,165 +1,165 @@
-# Theo dõi trạng thái nhà cung cấp mà vẫn kiểm chứng tác động thực tế
+# Monitoring Provider Status While Independently Verifying Real Impact
 
-> **Chương:** Sự cố phụ thuộc  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Dependency Incidents  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một nền tảng đặt lịch thấy tỷ lệ hoàn tất thanh toán đúng hạn giảm ở region A. Provider payment hiển thị tất cả component là Operational; support case mới nhất ghi “No known issue”. Dashboard nội bộ vẫn có 2xx, nhưng p99 tăng cao, callback đến muộn và một số giao dịch đang UNKNOWN. Một kỹ sư cho rằng incident đã kết thúc vì status page xanh; một kỹ sư khác muốn tiếp tục báo outage toàn provider. Cả hai kết luận đều vượt quá những gì dữ liệu hiện có chứng minh.
+**Opening scenario.** A booking platform sees timely payment completion drop in region A. The payment provider's status page marks all components Operational; the latest support update reads “No known issue.” Internal dashboards still show 2xx responses, yet p99 climbed sharply, callbacks arrive late, and several transactions sit UNKNOWN. One engineer thinks the incident is over because the status page is green; another wants to declare a provider-wide outage. Both conclusions go beyond what available evidence proves.
 
-Trạng thái do vendor công bố là **một nguồn thông tin quan trọng**, nhưng chỉ mô tả phạm vi và định nghĩa mà vendor đang theo dõi. Nó không tự chứng minh mọi account, endpoint, region và hành trình của khách hàng đều khỏe. Ngược lại, một nhóm khách hàng bị ảnh hưởng không nhất thiết đồng nghĩa toàn bộ dịch vụ vendor đang outage.
+Vendor-published status is an **important signal**, yet it reflects only the scope and definitions the vendor tracks. It never proves every customer account, endpoint, region, and journey is healthy. Conversely, one affected customer cohort does not automatically mean the vendor's entire platform is down.
 
-Năng lực cần có là **theo dõi song song trạng thái vendor và tác động thực tế của hệ thống mình**, nối các tín hiệu ở đúng phạm vi và thời gian, quản lý những điểm chưa biết, rồi quyết định khi nào mitigated/recovered/closed. Đây là một phần của DEVOPS_INCIDENT_MANAGEMENT: phát hiện, phân cấp ảnh hưởng, Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông và postmortem không đổ lỗi.
+The required capability is **tracking vendor status and actual internal impact in parallel**, correlating signals across matching scope and time, managing unknowns, and deciding when incidents reach mitigated/recovered/closed. This belongs to DEVOPS_INCIDENT_MANAGEMENT: detection, impact classification, Incident Command, investigation, mitigation, recovery verification, communication, and blameless postmortems.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt vendor status page, component status, support update, health API, maintenance notice và customer-facing SLI.
-2. Xác định đúng product, endpoint, method, account, tenant, region, POP, environment và operation type.
-3. Đánh giá timestamp, timezone, freshness, aggregation window, sampling và phạm vi dữ liệu.
-4. Đối chiếu trạng thái vendor với RUM, synthetic, logs, metrics, traces, queue và business ledger.
-5. Phân biệt availability, latency, timely valid completion, correctness và hậu quả dữ liệu.
-6. Nhận diện trạng thái “xanh giả”, thiếu telemetry, partial degradation và account-specific issue.
-7. Thiết kế dashboard, alert, polling cadence và incident timeline có owner.
-8. Truyền thông facts/unknowns và next checkpoint mà không phóng đại hay hạ thấp tác động.
-9. Xác minh mitigation/recovery theo từng cohort và hành trình nghiệp vụ.
-10. Diễn tập, bàn giao và cải tiến cách theo dõi trạng thái vendor sau incident.
+1. Distinguish vendor status pages, component statuses, support updates, health APIs, maintenance notices, and customer-facing SLIs.
+2. Identify exact products, endpoints, methods, accounts, tenants, regions, POPs, environments, and operation types.
+3. Evaluate timestamps, timezones, freshness, aggregation windows, sampling, and data coverage.
+4. Cross-check vendor status against RUM, synthetics, logs, metrics, traces, queues, and business ledgers.
+5. Distinguish availability, latency, timely valid completion, correctness, and data fallout.
+6. Detect “false green” statuses, missing telemetry, partial degradation, and account-specific issues.
+7. Design dashboards, alerts, polling cadences, and owned incident timelines.
+8. Communicate facts/unknowns and next checkpoints without exaggerating or downplaying impact.
+9. Verify mitigation/recovery across cohorts and business journeys.
+10. Drill, hand off, and continuously improve vendor status monitoring post-incident.
 
-## 1. Hai câu hỏi khác nhau cần theo dõi
+## 1. Two separate questions to track
 
-Trong incident phụ thuộc, luôn tách:
+In dependency incidents, always separate:
 
-**Câu hỏi về vendor:** Nhà cung cấp công bố component/service nào đang gặp vấn đề, ở đâu, trong thời gian nào và trạng thái điều tra/mitigation ra sao?
+**The vendor question:** Which components/services does the provider announce as degraded, where, during what window, and what is their investigation/mitigation status?
 
-**Câu hỏi về người dùng của mình:** Những hành trình nào đang bị ảnh hưởng, bao nhiêu logical operations không hoàn tất đúng hạn, trạng thái dữ liệu có an toàn không và khách hàng còn gặp hậu quả gì?
+**The user question:** Which of our journeys are impacted, how many logical operations fail to complete on time, is data state safe, and what consequences do customers still face?
 
-Hai câu hỏi có liên hệ nhưng không thay thế nhau. Vendor có thể báo Operational trong khi một merchant account bị throttling; consumer có thể báo timeout do DNS/egress nội bộ dù vendor hoàn toàn khỏe; một component có thể đã được mitigate nhưng queue/callback backlog vẫn còn.
+These questions relate yet never replace each other. A vendor can report Operational while one merchant account is throttled; a consumer can time out from internal DNS/egress while the vendor is totally healthy; a component may be mitigated while callback/queue backlogs linger.
 
-### 1.1. Bốn lớp trạng thái
+### 1.1. Four status layers
 
-| Lớp | Ví dụ | Chủ yếu trả lời |
+| Layer | Examples | Primarily answers |
 | --- | --- | --- |
-| **Vendor component state** | Operational, Degraded, Partial outage, Major outage, Maintenance | Vendor đang công bố điều gì về component? |
-| **Vendor support state** | Acknowledged, Investigating, Mitigating, Monitoring, Resolved | Case của mình đang được xử lý tới đâu? |
-| **Technical path state** | DNS/connect/TLS, latency, 429/5xx, pool, queue | Đường request từ hệ thống mình có hoạt động? |
-| **Business/user state** | Timely valid completion, pending, UNKNOWN, duplicate, backlog | Người dùng có hoàn tất công việc đúng và an toàn? |
+| **Vendor component state** | Operational, Degraded, Partial outage, Major outage, Maintenance | What is the vendor publishing about the component? |
+| **Vendor support state** | Acknowledged, Investigating, Mitigating, Monitoring, Resolved | Where does our specific support case stand? |
+| **Technical path state** | DNS/connect/TLS, latency, 429/5xx, pools, queues | Is the request path from our system working? |
+| **Business/user state** | Timely valid completion, pending, UNKNOWN, duplicates, backlog | Are users finishing tasks accurately and safely? |
 
-Không gộp bốn lớp thành một đèn xanh/đỏ duy nhất. Có thể hiển thị chúng cạnh nhau, nhưng cần giữ định nghĩa và nguồn riêng.
+Never collapse these four layers into a single red/green indicator. Display them side by side while preserving separate definitions and sources.
 
-### 1.2. Trạng thái không phải nguyên nhân
+### 1.2. Status is not root cause
 
-“Degraded” là nhãn trạng thái, không giải thích vì sao. “Operational” là nhãn theo tiêu chí vendor, không chứng minh không có lỗi theo account/region. “Investigating” không chứng minh vendor đã xác định root cause. Mọi kết luận nguyên nhân cần evidence cụ thể.
+“Degraded” is a status label, not an explanation why. “Operational” is a label under vendor criteria, not proof against account/regional errors. “Investigating” does not mean the vendor found root cause. Every causal conclusion needs concrete evidence.
 
-## 2. Các loại thông tin trạng thái vendor
+## 2. Types of vendor status information
 
-| Nguồn | Nội dung thường có | Giới hạn |
+| Source | Typical contents | Limitations |
 | --- | --- | --- |
-| **Public status page** | Component status, incident notice, maintenance | Có thể tổng hợp, cập nhật trễ hoặc không nêu account cụ thể |
-| **Private/account status** | Tenant/account-specific health hoặc notice | Chỉ bao phủ account và feature được hỗ trợ |
-| **Status API/feed** | Máy đọc trạng thái component và event | Cần hiểu schema, polling, caching và timestamp |
-| **Support case** | Điều tra cho account/request IDs cụ thể | Chỉ phản ánh case và thông tin vendor cung cấp |
-| **Email/notification** | Maintenance, incident, mitigation notice | Có thể đến trễ, forwarding hoặc timezone không rõ |
-| **Vendor health endpoint** | Probe tới một endpoint/operation nhất định | Có thể không đi qua toàn bộ data path |
-| **Service dashboard/portal** | Usage, quota, errors, account events | Metric definition và retention có thể giới hạn |
-| **Post-incident report** | Timeline, cause, mitigation, follow-up | Thường có sau sự kiện; scope có thể khác impact nội bộ |
+| **Public status page** | Component status, incident notices, maintenance | Often aggregated, delayed, or silent on specific accounts |
+| **Private/account status** | Tenant/account-specific health or notices | Covers only supported accounts and features |
+| **Status API/feed** | Machine-readable component statuses and events | Requires understanding schemas, polling, caching, timestamps |
+| **Support cases** | Investigation for specific accounts/request IDs | Reflects only that case and vendor-supplied info |
+| **Email/notifications** | Maintenance, incident, mitigation notices | Can lag, fail forwarding, or lack clear timezones |
+| **Vendor health endpoint** | Probes against a specific endpoint/operation | May bypass full business data paths |
+| **Service dashboard/portal** | Usage, quotas, errors, account events | Metric definitions and retention may be limited |
+| **Post-incident report** | Timeline, cause, mitigation, follow-up | Arrives post-event; scope may differ from internal impact |
 
-### 2.1. Status page công khai
+### 2.1. Public status pages
 
-Status page phù hợp để:
+Public status pages help to:
 
-- Nhận biết vendor đã công bố sự kiện hay chưa;
-- Xem component và region nào vendor cho là bị ảnh hưởng;
-- Theo dõi timeline, maintenance và cập nhật mitigation;
-- Có một nguồn tham chiếu chung cho support case và stakeholder.
+- See whether the vendor has declared an event;
+- Identify which components and regions the vendor believes are affected;
+- Track timelines, maintenance, and mitigation updates;
+- Give support cases and stakeholders a shared reference.
 
-Nó thường không thay thế telemetry theo merchant/account, endpoint, API method, POP hoặc customer cohort.
+They rarely replace telemetry per merchant/account, endpoint, API method, POP, or customer cohort.
 
-### 2.2. Support case riêng
+### 2.2. Private support cases
 
-Case riêng có thể có thông tin chính xác hơn về request IDs, account throttling hoặc tenant. Tuy vậy, thông tin case vẫn là **bằng chứng từ một nguồn**; cần đối chiếu với user outcome, logs và dữ liệu của mình.
+Private cases yield sharper info on request IDs, account throttling, or tenants. Even so, case statements are **single-source evidence**—cross-check against your own user outcomes, logs, and data.
 
-### 2.3. Maintenance notice
+### 2.3. Maintenance notices
 
-Maintenance có thể là planned, emergency, rolling hoặc theo region. Kiểm tra:
+Maintenance may be planned, emergency, rolling, or regional. Inspect:
 
-- Thời gian bắt đầu/kết thúc và timezone;
-- Component, endpoint, account/region bị ảnh hưởng;
-- Tác động dự kiến: connection reset, latency, failover, read-only hay quota;
-- Có hành động client nào cần làm không;
-- Thông báo thay đổi lịch hoặc hoàn tất được gửi qua kênh nào.
+- Start/end times and timezone;
+- Affected components, endpoints, accounts/regions;
+- Expected impact: connection resets, latency, failovers, read-only modes, or quotas;
+- Whether client-side actions are needed;
+- Which channels carry schedule changes or completion notices.
 
-Không mặc định mọi maintenance đều gây incident; cũng không bỏ qua notice chỉ vì chưa thấy impact ở một probe đơn lẻ.
+Do not assume every maintenance window triggers an incident; likewise do not dismiss a notice simply because one isolated probe looks clean.
 
-## 3. Hiểu semantics của trạng thái
+## 3. Understanding status semantics
 
-Tên trạng thái khác nhau giữa các vendor. Bảng dưới đây là cách diễn giải khái niệm, không phải taxonomy bắt buộc:
+Label names vary across vendors. The table below outlines conceptual interpretations rather than a universal taxonomy:
 
-| Trạng thái | Diễn giải thường gặp | Điều cần xác minh |
+| Status | Typical interpretation | What to verify |
 | --- | --- | --- |
-| **Operational/Available** | Vendor không ghi nhận sự cố theo tiêu chí công bố | Scope, account, endpoint, metric và freshness |
-| **Degraded performance** | Một số request chậm/lỗi hoặc chất lượng giảm | Mức, region, operation và customer impact |
-| **Partial outage** | Một phần component/region/feature không phục vụ | Phần nào vẫn hoạt động và phần nào không |
-| **Major outage** | Suy giảm rộng theo định nghĩa vendor | Account của mình có nằm trong scope? |
-| **Under maintenance** | Có hoạt động bảo trì | Planned window, impact, rollback và completion |
-| **Investigating** | Vendor đang tìm hiểu | Họ đã xác nhận triệu chứng nào? |
-| **Identified** | Vendor công bố một nguyên nhân/điều kiện | Đây là hypothesis, finding hay confirmed cause? |
-| **Monitoring** | Đã triển khai mitigation và đang quan sát | Metric nào, scope nào, thời gian bao lâu? |
-| **Resolved** | Vendor đánh dấu sự kiện đã kết thúc theo quy trình | Còn backlog, delayed effects hoặc account issue không? |
+| **Operational/Available** | Vendor detects no incident under published criteria | Scope, account, endpoint, metrics, freshness |
+| **Degraded performance** | Some requests slow/failing or quality reduced | Magnitude, region, operation, customer impact |
+| **Partial outage** | Subset of components/regions/features unavailable | What still works vs. what is down |
+| **Major outage** | Broad degradation per vendor definition | Does scope include our accounts? |
+| **Under maintenance** | Active maintenance work | Planned window, impact, rollback, completion |
+| **Investigating** | Vendor is looking into symptoms | Which symptoms have they confirmed? |
+| **Identified** | Vendor names a factor/condition | Hypothesis, finding, or confirmed cause? |
+| **Monitoring** | Mitigation deployed and under observation | Which metrics, scope, and observation duration? |
+| **Resolved** | Vendor closed event per their process | Any remaining backlogs, delayed effects, or account issues? |
 
-### 3.1. “Resolved” không phải “mọi hậu quả đã hết”
+### 3.1. “Resolved” does not mean “all consequences ended”
 
-Vendor có thể đóng incident sau khi component khỏe lại. Các request đã nhận trước đó vẫn có thể:
+Vendors often close incidents once components recover. Requests accepted earlier may still sit:
 
-- Đang ở queue hoặc retry;
-- Có kết quả chưa được gửi về client;
-- Chờ webhook/callback;
-- Cần đối soát transaction;
-- Bị xử lý chậm ở downstream;
-- Để lại message trong DLQ hoặc job quá hạn.
+- In queues or retry buffers;
+- With results not yet returned to clients;
+- Awaiting webhooks/callbacks;
+- Needing transaction reconciliation;
+- Lagging in downstream processing;
+- Stranded in DLQs or expired jobs.
 
-Tổ chức cần quản lý các tác vụ này theo owner và business deadline, ngay cả khi vendor status đã chuyển Resolved.
+Your organization must manage these tasks with owners and business deadlines even after vendor status switches to Resolved.
 
-### 3.2. “Identified” không luôn là RCA cuối
+### 3.2. “Identified” is not always the final RCA
 
-Vendor có thể đã xác định một yếu tố liên quan nhưng chưa chứng minh toàn bộ nguyên nhân. Ghi đúng mức chắc chắn và thời điểm. RCA cuối có thể được cập nhật sau incident.
+A vendor may have spotted one contributing factor without proving the whole causal chain. Record exact confidence and timestamps; final RCAs often evolve post-incident.
 
-## 4. Phạm vi trạng thái: component, account, region và operation
+## 4. Status scope: component, account, region, and operation
 
-Một status xanh ở cấp sản phẩm tổng thể có thể che một lỗi nhỏ hơn nhưng vẫn nghiêm trọng với hành trình của mình.
+A green product-level status can mask a localized yet severe breakdown in your journey.
 
-| Chiều phạm vi | Ví dụ | Câu hỏi |
+| Scope dimension | Examples | Questions |
 | --- | --- | --- |
-| Product/service | Payment API, Identity, Messaging | Sản phẩm nào được nói tới? |
-| Component | Authorize, token issuance, webhook, DNS | Phần cụ thể nào? |
-| API version | v1/v2, SDK version | Có một phiên bản bị ảnh hưởng? |
-| Operation type | authorize, capture, refund, query | Operation nào lỗi/chậm? |
-| Account/merchant | Một merchant account hoặc project | Có throttling/account issue riêng? |
-| Tenant/customer | Một nhóm tenant | Phạm vi có giới hạn theo tenant? |
-| Region/zone/POP | Region A, edge POP B | Lỗi có cục bộ theo vị trí? |
-| Network path | Egress/NAT/resolver/ISP | Đường đi nào được dùng? |
-| Environment | Production/sandbox | Có trộn dữ liệu test và thật? |
-| Time window | Một khoảng 5 phút hoặc một maintenance window | Trạng thái có còn mới? |
+| Product/service | Payment API, Identity, Messaging | Which exact product is reported? |
+| Component | Authorize, token issuance, webhooks, DNS | Which specific piece? |
+| API version | v1/v2, SDK version | Is only one version affected? |
+| Operation type | authorize, capture, refund, query | Which operations fail/slow? |
+| Account/merchant | One merchant account or project | Is there account-specific throttling/blocking? |
+| Tenant/customer | One tenant cohort | Is scope tenant-bounded? |
+| Region/zone/POP | Region A, edge POP B | Is the fault localized? |
+| Network path | Egress/NAT/resolver/ISP | Which path carries traffic? |
+| Environment | Production/sandbox | Are test and live data separated? |
+| Time window | A 5-minute spike or maintenance window | Is the status still fresh? |
 
-### 4.1. Ghi scope đã biết và chưa biết
+### 4.1. Recording known vs. unknown scope
 
-Ví dụ:
+For example:
 
 - **Confirmed affected:** production, merchant alias M1, authorize endpoint, egress region A.
-- **Not observed:** COD flow và subscription renewal.
-- **Unknown:** provider processing region, các merchant account khác.
+- **Not observed:** COD flow and subscription renewals.
+- **Unknown:** provider processing region, other merchant accounts.
 
-Không suy rằng toàn bộ sản phẩm vendor bị ảnh hưởng chỉ vì một account bị lỗi. Cũng không suy rằng account khác khỏe nếu chưa có traffic hoặc phép đo.
+Never infer the vendor's whole product is broken because one account fails. Likewise never assume other accounts are healthy without traffic or measurements.
 
-### 4.2. Region người dùng không phải region xử lý
+### 4.2. User region is not processing region
 
-Phân biệt:
+Separate:
 
 - User origin/edge region;
 - Consumer workload region;
 - DNS resolver/egress region;
 - Vendor endpoint/POP;
-- Provider processing region nếu vendor công bố.
+- Provider processing region if disclosed.
 
-Đừng suy provider region từ hostname, IP hoặc vị trí người dùng nếu chưa có nguồn đáng tin.
+Do not guess provider regions from hostnames, IPs, or user location without reliable confirmation.
 
-## 5. Đường dữ liệu để đối chiếu trạng thái
+## 5. Data paths for cross-checking status
 
 ~~~mermaid
 flowchart LR
@@ -181,142 +181,142 @@ flowchart LR
     B -.-> X
 ~~~
 
-Sơ đồ cho thấy status vendor là một nhánh bằng chứng; internal telemetry và business outcome là các nhánh khác. Cần nối chúng bằng timestamp, scope và identifiers phù hợp.
+This diagram highlights that vendor status is one branch of evidence; internal telemetry and business outcomes form the other branches. Join them using matching timestamps, scope, and identifiers.
 
-### 5.1. Nguồn dữ liệu nội bộ
+### 5.1. Internal data sources
 
-- **RUM:** trải nghiệm thực từ browser/mobile, theo cohort và phiên bản;
-- **Synthetic:** probe được kiểm soát, đo các bước đã chọn;
-- **Metrics:** rate, errors, duration, histogram, queue, saturation;
-- **Logs:** lỗi, response metadata, config version và operation state;
-- **Traces:** thời gian từng hop, parent/child, retry attempt và error origin;
-- **Business ledger:** payment/booking/order state, pending và reconciliation;
-- **Support/CS:** phản ánh khách hàng, số case, nội dung tác động;
-- **Deployment/change records:** release, config, secret, cert, routing.
+- **RUM:** real browser/mobile user experience by cohort and version;
+- **Synthetics:** controlled probes measuring chosen steps;
+- **Metrics:** rates, errors, durations, histograms, queues, saturation;
+- **Logs:** errors, response metadata, config versions, operation states;
+- **Traces:** hop timings, parent/child spans, retry attempts, error origins;
+- **Business ledger:** payment/booking/order states, pending items, reconciliation;
+- **Support/CS:** customer reports, case counts, impact descriptions;
+- **Deployment/change records:** releases, configs, secrets, certs, routing.
 
-### 5.2. Nguồn vendor
+### 5.2. Vendor sources
 
-- Public/private status;
-- Status API/webhook/email;
+- Public/private status pages;
+- Status APIs/webhooks/emails;
 - Support case comments;
-- Provider request lookup;
-- Quota/usage/account dashboard;
+- Provider request lookups;
+- Quota/usage/account dashboards;
 - Maintenance/change notices;
-- Post-incident report.
+- Post-incident reports.
 
-Mỗi nguồn cần có **owner, cách truy cập, định nghĩa, freshness và giới hạn**.
+Each source needs an **owner, access path, definition, freshness check, and known limits**.
 
-## 6. Availability không đủ để mô tả sức khỏe
+## 6. Availability alone cannot describe health
 
-Một component có thể trả 2xx nhưng vẫn không đáp ứng hành trình:
+A component returning 2xx can still break journeys:
 
-- Response tới sau user deadline;
-- API thành công nhưng business commit lỗi;
-- Provider accepted nhưng delivery chưa hoàn tất;
-- Request được queue nhưng oldest age vượt hạn;
-- Một số tenant/region bị ảnh hưởng trong khi tổng thể tốt;
-- Tỷ lệ lỗi thấp nhưng giao dịch có giá trị cao đang UNKNOWN.
+- Responses arrive past user deadlines;
+- API succeeds while business commits fail;
+- Provider accepts while delivery lags;
+- Requests queue with oldest age exceeding limits;
+- Subset of tenants/regions fails while aggregate totals look fine;
+- Low error rate hides high-value transactions stuck UNKNOWN.
 
-### 6.1. Các chiều sức khỏe
+### 6.1. Dimensions of health
 
-| Chiều | Câu hỏi | Metric minh họa |
+| Dimension | Question | Illustrative metric |
 | --- | --- | --- |
-| Availability | Có phản hồi hợp lệ không? | Success/error rate theo contract |
-| Latency | Có đủ nhanh không? | p50/p95/p99, threshold exceedance |
-| Timeliness | Có hoàn tất trước deadline không? | Timely valid completion |
-| Correctness | Kết quả có đúng và duy nhất không? | Duplicate/conflict/data mismatch |
-| Completeness | Tác vụ downstream đã xong chưa? | Callback/delivery/queue completion |
-| Capacity | Còn xử lý được tải không? | QPS, concurrency, quota, saturation |
-| Freshness | Dữ liệu đo có mới không? | Last ingest/last successful poll |
-| Scope coverage | Có quan sát đủ nhóm quan trọng không? | Cohort/region/tenant sample coverage |
+| Availability | Are valid contract replies returning? | Success/error rate per contract |
+| Latency | Fast enough? | p50/p95/p99, threshold exceedance |
+| Timeliness | Finishing before deadlines? | Timely valid completion |
+| Correctness | Accurate and non-duplicated outcomes? | Duplicates/conflicts/data mismatches |
+| Completeness | Did downstream work finish? | Callback/delivery/queue completion |
+| Capacity | Headroom for load? | QPS, concurrency, quotas, saturation |
+| Freshness | Are measurements recent? | Last ingest/last successful poll |
+| Scope coverage | Are critical segments observed? | Cohort/region/tenant sample coverage |
 
-### 6.2. SLI theo hành trình
+### 6.2. Journey-based SLIs
 
-Định nghĩa riêng cho login, payment authorization, booking, notification và các luồng quan trọng. Ví dụ:
+Define distinct SLIs for logins, payment authorizations, bookings, notifications, and key flows. Example:
 
-**Timely valid payment completion** = số logical payment operations được xác nhận đúng trạng thái và hoàn tất trong deadline / số logical operations đủ điều kiện trong cùng cửa sổ.
+**Timely valid payment completion** = logical payment operations confirmed accurate and completed within deadline / eligible logical operations in the same window.
 
-Mẫu số phải bao gồm đúng tập operation đủ điều kiện, xử lý cancelled/abandoned/duplicate theo định nghĩa được phê duyệt. Không thay logical operations bằng HTTP attempts.
+Denominators must accurately capture eligible operations, treating cancellations/abandonments/duplicates consistently per approved definition. Never replace logical operations with HTTP attempts.
 
-### 6.3. Vendor API success và user success
+### 6.3. Vendor API success vs. user success
 
-Vendor có thể đo request response 2xx; consumer cần đo kết quả cuối. Hai metric trả lời hai câu hỏi khác nhau. Nếu không tương quan được, nêu rõ khoảng trống thay vì lấy một metric thay thế metric kia.
+Vendors measure 2xx HTTP replies; consumers measure final user outcomes. The two metrics answer different questions. If they cannot be linked cleanly, note the gap rather than substituting one for the other.
 
-## 7. Status page xanh nhưng user impact đỏ
+## 7. Green status page yet red user impact
 
-Đây là tình huống cần kỹ năng phân tích, không phải lý do để bỏ một trong hai nguồn.
+This demands analytical rigor, not discarding either source.
 
-### 7.1. Những giả thuyết cần kiểm tra
+### 7.1. Hypotheses to inspect
 
-1. **Account-specific:** quota, merchant setting, project, tenant hoặc credential.
-2. **Endpoint/method-specific:** chỉ authorize, capture hoặc webhook bị chậm.
-3. **Regional/POP-specific:** một POP/region/network path suy giảm.
-4. **Latency degradation:** availability cao nhưng tail latency vượt deadline.
-5. **Partial failure:** một phần request/tenant/version lỗi.
-6. **Local path:** DNS, egress, NAT, TLS, pool hoặc SDK phía consumer.
-7. **Data-plane/control-plane mismatch:** API hoạt động nhưng callback, status query hoặc dashboard trễ.
-8. **Observability gap:** status page tổng hợp hoặc telemetry nội bộ thiếu mẫu.
+1. **Account-specific:** quotas, merchant settings, projects, tenants, or credentials.
+2. **Endpoint/method-specific:** only authorize, capture, or webhooks slowed.
+3. **Regional/POP-specific:** one POP/region/network path degraded.
+4. **Latency degradation:** availability high while tail latency breaches deadlines.
+5. **Partial failure:** subset of requests/tenants/versions failing.
+6. **Local path:** consumer-side DNS, egress, NAT, TLS, pools, or SDK.
+7. **Data-plane/control-plane mismatch:** API works while callbacks, status queries, or dashboards lag.
+8. **Observability gap:** aggregated status page or internal telemetry missing samples.
 
-### 7.2. Cách điều tra
+### 7.2. Investigation approach
 
-- Xác định chính xác component/endpoint/account/region.
-- Lấy provider references đại diện và cửa sổ có timezone.
-- So sánh client phase timings với provider-side duration nếu có.
-- Kiểm tra cohort khác, region khác hoặc operation khác chỉ khi có traffic/measurement hợp lệ.
-- Kiểm tra DNS/connect/TLS/pool/queue và các thay đổi nội bộ.
-- Hỏi support vendor về scope, request receipt, quota và account-specific status.
-- Ghi facts/hypotheses/unknowns và phép kiểm tra tiếp theo.
+- Pinpoint exact component/endpoint/account/region.
+- Collect representative provider references and timezone-anchored windows.
+- Compare client phase timings with provider-side durations if supplied.
+- Cross-check other cohorts, regions, or operations only where valid traffic/metrics exist.
+- Inspect DNS/connect/TLS/pools/queues and internal changes.
+- Ask vendor support about scope, request receipt, quotas, and account-specific status.
+- Record facts/hypotheses/unknowns and next verification checks.
 
-### 7.3. Không ép hai nguồn thành một kết luận
+### 7.3. Avoid forcing both sources into one premature claim
 
-Có thể ghi:
+You can report:
 
-“Vendor public status hiện báo Operational. Internal measurement vẫn ghi nhận payment authorization p99 vượt deadline ở production account M1, egress region A. Chúng tôi chưa xác định đây là account-specific provider issue hay client/network path; vendor đang kiểm tra các request references đính kèm.”
+“Vendor public status currently reads Operational. Internal telemetry records payment authorization p99 breaching deadlines on production account M1, egress region A. We have not yet determined whether this is an account-specific provider issue or a client/network path issue; the vendor is checking attached request references.”
 
-Đây là một báo cáo chính xác: status vendor và user impact cùng tồn tại, nguyên nhân vẫn đang điều tra.
+This statement is accurate: both vendor status and user impact are preserved, and causation remains open.
 
-## 8. Vendor báo đỏ nhưng hệ thống mình chưa thấy tác động
+## 8. Red vendor status yet no internal impact seen
 
-Vendor có thể báo incident ở một region/component mà tổ chức chưa sử dụng hoặc chưa có traffic tới đó.
+A vendor may announce an incident in a region/component you do not actively use or lack current traffic in.
 
-### 8.1. Điều cần làm
+### 8.1. Steps to take
 
-- Xác định component/region/account scope;
-- Kiểm tra kiến trúc và dependency map xem dịch vụ mình có dùng thành phần đó không;
-- Xác định traffic hiện tại, route dự phòng và cohort có thể bị ảnh hưởng;
-- Kiểm tra synthetic/read-only probe có giới hạn ở các đường liên quan;
-- Theo dõi user SLI, queue và data state;
-- Đánh giá nguy cơ lan rộng và chuẩn bị phương án theo runbook.
+- Determine exact component/region/account scope;
+- Check architecture and dependency maps for usage of that component;
+- Check live traffic, backup routes, and potentially exposed cohorts;
+- Run bounded synthetic/read-only probes along relevant paths;
+- Watch user SLIs, queues, and data states;
+- Assess cascade risks and prepare runbook mitigations.
 
-### 8.2. Không tuyên bố “không ảnh hưởng” nếu chưa có traffic
+### 8.2. Never declare “unaffected” without traffic
 
-Không có request trong region bị ảnh hưởng có thể chỉ có nghĩa **chưa quan sát được**. Nếu hệ thống đang failover hoặc traffic thấp, hãy ghi trạng thái là “no impact observed in current scope; coverage limited” thay vì “unaffected”.
+Zero errors in an affected region may simply mean **zero observations**. During low traffic or standby states, record “no impact observed in current scope; coverage limited” rather than “unaffected.”
 
-### 8.3. Chuẩn bị theo blast radius
+### 8.3. Prepare by blast radius
 
-Một component chưa ảnh hưởng trực tiếp vẫn có thể làm tăng rủi ro nếu là dependency của failover, backup, auth, telemetry hoặc control plane. Phân tích **criticality và transitive dependency**, không chỉ traffic hiện tại.
+An unused primary component can still raise risk if it underpins failover, backups, auth, telemetry, or control planes. Check **criticality and transitive dependencies**, not only live traffic.
 
-## 9. Timestamp, freshness và độ trễ cập nhật
+## 9. Timestamps, freshness, and update lag
 
-Một trạng thái chỉ hữu ích khi biết **nó được quan sát lúc nào và được cập nhật lúc nào**.
+Status data is useful only alongside **when it was observed and when it was updated**.
 
-### 9.1. Các timestamp khác nhau
+### 9.1. Distinct timestamps
 
-| Timestamp | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| Event occurred at | Khi vendor nói sự kiện bắt đầu/xảy ra |
-| Vendor published at | Khi status page đăng cập nhật |
-| Vendor updated at | Lần cuối nội dung trạng thái thay đổi |
-| Retrieved at | Khi hệ thống mình lấy dữ liệu |
-| Observed at | Khi internal telemetry ghi nhận tín hiệu |
-| Ingested at | Khi dữ liệu tới hệ thống monitoring |
-| Business completed at | Khi nghiệp vụ được xác nhận hoàn tất |
+| Event occurred at | When vendor states event started/happened |
+| Vendor published at | When status page posted the update |
+| Vendor updated at | Last time status content actually changed |
+| Retrieved at | When your system fetched the status |
+| Observed at | When internal telemetry caught the signal |
+| Ingested at | When data reached monitoring storage |
+| Business completed at | When business operation finished |
 
-Không dùng retrieved_at thay cho event time. Nếu status API được cache, thời điểm lấy thành công không nhất thiết là thời điểm vendor cập nhật nội dung.
+Never treat `retrieved_at` as event time. Cached status APIs can return HTTP 200 long after vendor content stopped updating.
 
-### 9.2. Chuẩn thời gian
+### 9.2. Time standards
 
-Ưu tiên ISO 8601 UTC hoặc timestamp kèm offset, ví dụ:
+Prefer ISO 8601 UTC or explicit offset timestamps, e.g.:
 
 ~~~text
 event_started_at: 2026-12-01T03:00:00Z
@@ -325,258 +325,258 @@ retrieved_at: 2026-12-01T03:08:12Z
 internal_observed_at: 2026-12-01T03:02:31Z
 ~~~
 
-Các mốc trên chỉ minh họa. Cần ghi timezone/clock source và xem xét clock skew khi so sánh các hệ thống.
+Timestamps above are illustrative. Record timezones/clock sources and account for skew across systems.
 
 ### 9.3. Freshness age
 
-Có thể tính tuổi dữ liệu ở thời điểm hiện tại:
+Compute data age at current time:
 
 **Freshness age = now − source_updated_at**.
 
-Nếu không có source_updated_at, có thể theo dõi thời điểm retrieve thành công nhưng phải ghi rõ đó là **retrieval freshness**, không phải event freshness. Không tự suy status mới chỉ vì API trả 200.
+If `source_updated_at` is unavailable, track successful fetch timestamps clearly labeled as **retrieval freshness**, never event freshness. Never assume status is current simply because the API returned 200.
 
-### 9.4. Hai loại stale
+### 9.4. Two kinds of staleness
 
-- **Stale status:** Nội dung vendor không được cập nhật trong thời gian dài hoặc feed không hoạt động.
-- **Stale internal telemetry:** Metrics/logs không được ingest mới, dashboard đang hiển thị dữ liệu cũ.
+- **Stale status:** Vendor text stopped updating for a long stretch or feed stalled.
+- **Stale internal telemetry:** Metrics/logs stopped ingesting; dashboards display frozen history.
 
-Một bên stale không thể dùng để phủ định bên còn lại. Dashboard cần thể hiện freshness riêng cho từng nguồn.
+Staleness on one side never refutes signals on the other. Dashboards should display freshness per source independently.
 
-## 10. Polling status API và notification feed
+## 10. Polling status APIs and notification feeds
 
-Nếu vendor cung cấp API/feed, việc lấy dữ liệu cũng phải có giới hạn và theo contract.
+Where vendors expose status APIs/feeds, consumption must remain bounded and contract-compliant.
 
-### 10.1. Thiết kế polling
+### 10.1. Polling design
 
-- Dùng polling interval phù hợp với contract và mục đích, không gọi dồn dập.
-- Tôn trọng rate limit, cache headers, ETag/Last-Modified hoặc cursor nếu được hỗ trợ.
-- Dùng backoff/jitter khi status endpoint lỗi.
-- Có timeout và retry budget riêng cho status polling.
-- Phân biệt API poll thất bại với vendor component status.
-- Lưu source timestamp, retrieved timestamp, response code và data version.
-- Có cảnh báo khi poll stale/missing; không tự đổi component state thành Operational.
+- Use contract-appropriate polling intervals; never hammer endpoints.
+- Honor rate limits, cache headers, ETag/Last-Modified, or cursors where supported.
+- Apply backoff/jitter on status endpoint failures.
+- Isolate timeouts and retry budgets for status polling.
+- Distinguish API polling failure from actual vendor component health.
+- Store source timestamps, retrieval timestamps, response codes, and data versions.
+- Alert on stale/missing polls; never default component state to Operational.
 
-### 10.2. Notification webhook/feed
+### 10.2. Notification webhooks/feeds
 
-Nếu vendor gửi event:
+When vendors push status events:
 
-- Xác thực chữ ký/nguồn theo contract;
-- Lưu event bền vững trước khi ACK nếu cần;
-- Deduplicate theo event ID;
-- Xử lý out-of-order và update trùng;
-- Giữ raw event trong retention đã duyệt, có redaction nếu cần;
-- Đối chiếu định kỳ với status API/page để phát hiện mất event.
+- Verify signatures/origins per contract;
+- Persist events durably before ACKing where needed;
+- Deduplicate by event ID;
+- Handle out-of-order and duplicate updates;
+- Retain raw events per retention policy, redacting if needed;
+- Periodically reconcile against the status API/page to catch dropped events.
 
-### 10.3. Không dùng polling thay monitoring dịch vụ
+### 10.3. Never replace service monitoring with polling
 
-Status API thường không phản ánh user-facing journey hoặc account-specific behavior. Cần kết hợp status feed với **RUM, synthetic, internal SLI, logs/traces và business data**.
+Status APIs rarely capture user-facing journeys or account-specific faults. Pair status feeds with **RUM, synthetics, internal SLIs, logs/traces, and business data**.
 
-## 11. Polling failure không phải vendor outage
+## 11. Polling failure is not a vendor outage
 
-Nếu status endpoint trả 5xx, DNS fail hoặc auth error, có thể là:
+If the status endpoint returns 5xx, DNS failures, or auth errors, causes include:
 
-- Status service của vendor bị lỗi;
-- Mạng/egress nội bộ không tới được status host;
-- Credential/token của status API hết hạn;
-- Rate limit hoặc proxy chặn;
-- Feed schema thay đổi;
-- Client parser lỗi sau update.
+- Vendor's status page service failed (unrelated to data plane);
+- Internal network/egress cannot reach the status host;
+- Status API credentials/tokens expired;
+- Rate limiting or proxy blocks;
+- Feed schema changed;
+- Client parser broke after an update.
 
-Ghi riêng **status source availability** và **vendor product health**. Không chuyển mọi component thành Major Outage chỉ vì polling agent không truy cập được status page.
+Track **status source availability** separately from **vendor product health**. Never flip all components to Major Outage just because the polling agent lost access to the status page.
 
-## 12. Sampling, sample count và giới hạn thống kê
+## 12. Sampling, sample counts, and statistical limits
 
-Một status “Operational” hoặc metric “0 errors” có thể dựa trên sample không đại diện. Khi theo dõi trạng thái, luôn hỏi:
+“Operational” statuses or “0 errors” can rest on unrepresentative samples. Always check:
 
-- Bao nhiêu logical operations/requests được đo?
-- Sample lấy từ account/region/cohort nào?
-- Có sampling ở client, gateway, tracing hay vendor không?
-- Có bỏ request timeout, cancelled hoặc abandoned?
-- Có missing data/collector outage?
-- Window aggregation là 1 phút, 5 phút hay dài hơn?
-- Metric là average, percentile hay threshold exceedance?
+- How many logical operations/requests were measured?
+- Which accounts/regions/cohorts did samples come from?
+- Is sampling happening at clients, gateways, tracing, or the vendor?
+- Are timed-out, cancelled, or abandoned requests excluded?
+- Is there missing data or collector downtime?
+- Is the aggregation window 1 minute, 5 minutes, or longer?
+- Is the metric a mean, percentile, or threshold exceedance?
 
-### 12.1. Không dùng p99 từ mẫu quá nhỏ như kết luận chắc chắn
+### 12.1. Never draw hard claims from tiny-sample p99s
 
-Khi chỉ có vài request trong cửa sổ, percentile có thể không ổn định. Báo sample count và dùng histogram/threshold exceedance, request examples hoặc cửa sổ dài hơn theo policy. Không kéo dài cửa sổ đến mức che mất thời điểm bắt đầu sự cố.
+With only a few requests per window, percentiles swing wildly. Report sample counts and lean on histograms/threshold exceedances, specific request examples, or longer windows per policy—without stretching windows so wide they blur incident onset.
 
-### 12.2. Aggregation có thể che partial outage
+### 12.2. Aggregation hides partial outages
 
-Một region lớn có thể làm trung bình toàn cầu trông tốt dù một POP/tenant nhỏ bị lỗi hoàn toàn. Dashboard cần phân đoạn theo **region, account/tenant, endpoint/method, client version và operation type** khi có đủ dữ liệu và policy cho phép.
+Large healthy regions mask tiny broken POPs or tenants in global averages. Slice dashboards by **region, account/tenant, endpoint/method, client version, and operation type** where data volume and policy allow.
 
-### 12.3. Không cộng percentiles
+### 12.3. Never sum percentiles
 
-Không cộng p99 các hop để suy p99 hành trình; không lấy trung bình p99 của các region để suy p99 toàn hệ thống. Dùng end-to-end trace/SLI hoặc histogram đúng phạm vi.
+Never add hop p99s to estimate journey p99, and never average regional p99s to estimate global p99. Use end-to-end traces/SLIs or properly merged histograms.
 
-## 13. Phát hiện telemetry stale hoặc mất mẫu
+## 13. Detecting stale telemetry or sample loss
 
-Một dashboard có thể hiển thị số liệu đẹp vì **không còn nhận dữ liệu mới**. Trong incident, freshness cần được xem như một tín hiệu sức khỏe độc lập.
+Dashboards look great when **fresh data stops arriving**. Treat freshness as an independent health signal during incidents.
 
-### 13.1. Kiểm tra freshness
+### 13.1. Freshness checks
 
 - Last successful scrape/poll;
 - Last event/log ingest;
-- Age của sample mới nhất;
-- Collector/agent health và queue backlog;
-- Expected vs received series/partitions;
-- Missing region/tenant/endpoint;
-- Clock synchronization và timestamp parse errors;
-- Dashboard query/cache refresh time.
+- Age of newest sample;
+- Collector/agent health and queue backlogs;
+- Expected vs. received series/partitions;
+- Missing regions/tenants/endpoints;
+- Clock sync and timestamp parsing errors;
+- Dashboard query/cache refresh timestamps.
 
-### 13.2. Phân biệt zero với missing
+### 13.2. Distinguish zero from missing
 
-**Zero errors** là có quan sát và không ghi nhận lỗi trong phạm vi đo. **No data** là không có dữ liệu để kết luận. Không hiển thị missing thành 0; dùng trạng thái UNKNOWN/STALE và alert cho telemetry pipeline.
+**Zero errors** means measurements arrived and observed zero faults in scope. **No data** means blindness. Never render missing data as `0`; display `UNKNOWN`/`STALE` and fire telemetry pipeline alerts.
 
-### 13.3. Nguồn độc lập
+### 13.3. Independent sources
 
-Khi một collector lỗi, đối chiếu với nguồn độc lập phù hợp: gateway counters, application logs, provider request lookup, synthetic probe hoặc business ledger. Hai dashboard dùng chung collector không phải hai nguồn độc lập.
+When a collector breaks, cross-check via independent telemetry: gateway counters, app logs, provider request lookups, synthetic probes, or business ledgers. Two dashboards reading the same broken collector are not independent sources.
 
 ### 13.4. Coordinated omission
 
-Một probe chỉ gửi request mới sau khi request trước hoàn tất có thể bỏ qua khoảng thời gian hệ thống bị treo. Histogram/latency vì vậy có thể đánh giá thấp tail. Dùng workload/measurement model phù hợp, nêu rõ cách phát sinh sample và không so sánh benchmark khác phương pháp như thể tương đương.
+A probe waiting for each reply before sending the next skips intervals when the system hangs, understating tail latency. Account for workload/measurement models, document sample generation, and never compare mismatched benchmark methodologies directly.
 
-## 14. RUM, synthetic và business telemetry
+## 14. RUM, synthetics, and business telemetry
 
-Ba nguồn này bổ sung cho nhau:
+These three sources complement each other:
 
-| Nguồn | Điểm mạnh | Giới hạn |
+| Source | Strengths | Limits |
 | --- | --- | --- |
-| **RUM** | Trải nghiệm thực, cohort, browser/device/network | Có sampling, ad blocker, client clock và privacy constraints |
-| **Synthetic** | Probe có kiểm soát, so sánh endpoint/region theo lịch | Không đại diện toàn bộ traffic, account hoặc dữ liệu thật |
-| **Business telemetry** | Kết quả cuối, logical operations, pending/duplicate | Có thể đến trễ và cần định nghĩa nghiệp vụ |
+| **RUM** | Real user experience, cohorts, browsers/devices/networks | Sampling, ad blockers, client clocks, privacy limits |
+| **Synthetics** | Controlled probes comparing endpoints/regions on schedule | Never captures all traffic, accounts, or real data |
+| **Business telemetry** | Final outcomes, logical operations, pending/duplicates | Can lag and requires business definitions |
 
-### 14.1. Thiết kế synthetic probe
+### 14.1. Designing synthetic probes
 
-Probe nên:
+Probes should:
 
-- Kiểm tra đúng endpoint/operation cần theo dõi;
-- Dùng read-only hoặc test account/sandbox khi có side effect;
-- Có rate, timeout, deadline và budget riêng;
-- Phân biệt probe health với production user traffic;
-- Chạy từ những vùng có ý nghĩa nhưng không tạo tải quá mức;
-- Có correlation ID riêng và không lẫn với giao dịch thật;
-- Ghi sample count, last success và last failure;
-- Có owner, lịch, expiry và hướng xử lý khi probe lỗi.
+- Target exact endpoints/operations under watch;
+- Use read-only calls or test accounts/sandboxes when side effects exist;
+- Enforce isolated rates, timeouts, deadlines, and budgets;
+- Separate probe health from production user traffic;
+- Run from meaningful regions without creating excessive load;
+- Carry distinct correlation IDs isolated from real transactions;
+- Track sample counts, last success, and last failure;
+- Have named owners, schedules, expiries, and runbooks when failing.
 
-### 14.2. Probe thành công không chứng minh mọi khách hàng thành công
+### 14.2. Passing probes do not prove all customers succeed
 
-Một synthetic transaction có thể đi qua account test hoặc POP khác với merchant production. Báo cáo rõ **probe scope**. Không lấy một probe thành công làm lý do phủ định RUM/SLI đang đỏ.
+A synthetic transaction may hit a test account or different POP from production merchants. Always note **probe scope**. Never use a passing synthetic to dismiss red RUM/SLIs.
 
-### 14.3. Probe thất bại cũng chưa chứng minh vendor lỗi
+### 14.3. Failing probes also do not prove vendor fault
 
-Probe có thể lỗi do runner, DNS resolver, credential test, test data hoặc network riêng. Kiểm tra runner health, route và các bước trước/sau dependency. Phân loại lỗi theo phase.
+Probes can fail from runner outages, DNS resolvers, expired test credentials, stale test data, or local networking. Inspect runner health, paths, and pre/post-dependency steps, classifying faults by phase.
 
-## 15. Correlation giữa vendor status và internal telemetry
+## 15. Correlating vendor status with internal telemetry
 
-Để kết hợp nguồn, cần mapping các trường:
+Map fields across sources:
 
-| Trường | Vendor source | Internal source | Dùng để |
+| Field | Vendor source | Internal source | Used for |
 | --- | --- | --- | --- |
-| Event time | Incident start/update timestamp | First observed / SLI breach | So sánh cửa sổ |
-| Component | Component name | Dependency/endpoint mapping | Nối đúng dịch vụ |
-| Region/POP | Vendor region/POP | Egress/client/workload region | Xem partial scope |
-| Account | Merchant/project/tenant alias | Internal account mapping | Tìm account-specific issue |
-| Request reference | Provider request ID | Operation/attempt/trace mapping | Tra request cụ thể |
-| State | Operational/degraded/monitoring | User SLI/technical health | Đối chiếu kết quả |
-| Change | Vendor maintenance/deploy notice | Internal release/config event | Kiểm tra tương quan |
+| Event time | Incident start/update timestamp | First observed / SLI breach | Aligning windows |
+| Component | Component name | Dependency/endpoint mapping | Linking exact services |
+| Region/POP | Vendor region/POP | Egress/client/workload region | Checking partial scope |
+| Account | Merchant/project/tenant alias | Internal account mapping | Spotting account-specific issues |
+| Request reference | Provider request ID | Operation/attempt/trace map | Tracing exact requests |
+| State | Operational/degraded/monitoring | User SLIs/technical health | Cross-checking outcomes |
+| Change | Vendor maintenance/deploy notice | Internal release/config event | Checking correlation |
 
-### 15.1. Correlation không phải causation
+### 15.1. Correlation is not causation
 
-Hai sự kiện xảy ra cùng lúc chưa chứng minh sự kiện này gây ra sự kiện kia. Ví dụ vendor maintenance bắt đầu 10:00 và latency nội bộ tăng 10:01 là một tương quan đáng điều tra; vẫn cần xem endpoint, region, request path và thay đổi nội bộ.
+Two events sharing timestamps do not prove one caused the other. Vendor maintenance at 10:00 and internal latency rising at 10:01 is a strong clue to investigate—still check endpoints, regions, paths, and internal changes.
 
-### 15.2. So sánh trước–trong–sau
+### 15.2. Before–during–after comparisons
 
-Chọn baseline cùng loại traffic và cohort. So sánh:
+Pick baselines with matching traffic types and cohorts across:
 
-- Trước incident;
-- Cửa sổ bắt đầu;
+- Pre-incident;
+- Onset window;
 - Peak impact;
-- Sau vendor mitigation;
-- Sau internal mitigation;
+- Post-vendor mitigation;
+- Post-internal mitigation;
 - Recovery window.
 
-Giữ nguyên metric definition, timezone và sample scope. Nếu traffic mix thay đổi mạnh, nêu rõ vì sao so sánh có thể không trực tiếp.
+Keep metric definitions, timezones, and sample scopes constant. If traffic mix shifted sharply, note why comparisons are indirect.
 
-## 16. Dashboard theo dõi vendor và user impact
+## 16. Dashboards tracking both vendor and user impact
 
-Dashboard nên hiển thị **hai nhóm tín hiệu song song**, không ép thành một health score khó giải thích.
+Dashboards should place **both signal groups side by side**, never collapsing them into an opaque single health score.
 
-### 16.1. Bố cục gợi ý
+### 16.1. Suggested layout
 
-| Khu vực | Nội dung |
+| Panel area | Contents |
 | --- | --- |
 | **Vendor status** | Component, incident ID, vendor state, source updated, retrieved at, status age |
 | **Vendor scope** | Product, endpoint, account alias, region/POP, maintenance |
-| **Customer impact** | Timely valid completion, affected logical operations, cohort/region |
+| **Customer impact** | Timely valid completion, affected logical operations, cohorts/regions |
 | **Technical path** | DNS/connect/TLS, pool wait, upstream duration, 429/5xx/timeouts |
 | **Tail latency** | p50/p95/p99, threshold exceedance, sample count/window |
-| **Data state** | UNKNOWN, pending, duplicate, callback and reconciliation age |
+| **Data state** | UNKNOWNs, pending, duplicates, callback and reconciliation age |
 | **Capacity** | QPS, concurrency, quota/headroom, queue depth/oldest age |
 | **Telemetry health** | Last ingest, scrape/poll success, missing series, source freshness |
 | **Incident operations** | IC, Liaison, support case ID, last update, next checkpoint |
 
-### 16.2. Bộ lọc quan trọng
+### 16.2. Essential filters
 
 - Environment;
 - Product/dependency;
-- API version, endpoint và method;
+- API version, endpoint, and method;
 - Account/tenant alias;
-- Client egress region và provider region/POP;
+- Client egress region and provider region/POP;
 - Operation type;
 - SDK/client version;
-- Time window và source.
+- Time window and source.
 
-Không thêm raw customer IDs hoặc provider secrets làm dashboard labels. Dùng alias/pseudonymous dimensions theo policy.
+Never expose raw customer IDs or provider secrets as dashboard labels. Use policy-compliant aliases/pseudonymous dimensions.
 
-### 16.3. Hiển thị trạng thái từng nguồn
+### 16.3. Displaying status per source
 
-Ví dụ:
+Example:
 
-| Nguồn | Trạng thái | Freshness | Ghi chú |
+| Source | Status | Freshness | Notes |
 | --- | --- | --- | --- |
-| Vendor public status | Operational | Updated 3 phút trước | Scope công khai, không theo account |
-| Vendor support case | Investigating | Update 2 phút trước | Đang tra 8 provider references |
-| Internal payment SLI | Degraded | 30 giây | Region A, prepaid authorization |
-| Internal traces | Elevated latency | 20 giây | Pool wait bình thường, upstream span chậm |
-| Payment ledger | Pending/UNKNOWN | 45 giây | 24 operations đang reconciliation |
+| Vendor public status | Operational | Updated 3 min ago | Public scope, not per-account |
+| Vendor support case | Investigating | Updated 2 min ago | Tracing 8 provider references |
+| Internal payment SLI | Degraded | 30 seconds | Region A, prepaid authorization |
+| Internal traces | Elevated latency | 20 seconds | Normal pool wait, slow upstream span |
+| Payment ledger | Pending/UNKNOWN | 45 seconds | 24 operations reconciling |
 
-Các giá trị chỉ minh họa. Bố cục này giúp người xem không nhầm trạng thái vendor với tác động của mình.
+Values are illustrative. This layout prevents readers from confusing vendor status with your actual impact.
 
-## 17. Cảnh báo dựa trên nhiều tín hiệu
+## 17. Multi-signal alerting
 
-Một alert hữu ích kết hợp **impact, technical symptoms, scope và telemetry freshness**.
+Good alerts combine **impact, technical symptoms, scope, and telemetry freshness**.
 
-| Alert | Điều kiện kết hợp khái niệm | Hành động |
+| Alert | Conceptual combined condition | Action |
 | --- | --- | --- |
-| User journey degraded | Timely completion giảm trong cửa sổ đủ mẫu | On-call/IC đánh giá severity |
-| Vendor incident overlaps | Vendor component incident cùng scope/time window | Mở/đính evidence support case |
-| Account-specific issue | Một account/tenant lỗi, cohort khác bình thường | Vendor Liaison kiểm tra quota/account |
-| Partial region failure | Một region/POP xấu, nguồn khác khỏe | Network/vendor investigation theo vùng |
-| Status feed stale | Source update age/poll failure vượt policy | Báo telemetry owner; không suy Operational |
-| Business state risk | UNKNOWN/duplicate/queue age vượt guardrail | Gọi Data/Business Owner |
-| False recovery risk | HTTP errors giảm cùng traffic/user completion giảm | Kiểm tra circuit, drop, sample coverage |
-| Vendor mitigation unverified | Vendor báo resolved nhưng internal SLI chưa đạt | Giữ incident/monitoring, yêu cầu scope |
+| User journey degraded | Timely completion drops with sufficient samples | On-call/IC assesses severity |
+| Vendor incident overlaps | Vendor component incident matches scope/time window | Open/attach evidence to support case |
+| Account-specific issue | One account/tenant fails while others look normal | Vendor Liaison checks quota/account |
+| Partial region failure | One region/POP degrades while others stay healthy | Regional network/vendor check |
+| Status feed stale | Source age/poll failures breach policy | Notify telemetry owner; never assume Operational |
+| Business state risk | UNKNOWN/duplicates/queue age breach guardrails | Page Data/Business Owner |
+| False recovery risk | HTTP errors fall alongside falling traffic/completions | Inspect circuits, drops, sample coverage |
+| Unverified vendor mitigation | Vendor marks resolved while internal SLIs still fail | Keep incident/monitoring active, clarify scope |
 
-### 17.1. Tránh alert storm
+### 17.1. Preventing alert storms
 
-Gộp các tín hiệu cùng dependency/incident vào một alert group, dùng suppression có điều kiện và escalation rõ. Nhưng không suppress hard alerts về duplicate/data integrity hoặc mất telemetry critical chỉ vì vendor đã công bố incident.
+Group alerts sharing a dependency/incident, using conditional suppression and clear escalation. Never suppress hard alerts on duplicates/data integrity or lost critical telemetry just because a vendor declared an incident.
 
-### 17.2. Alert cần có hành động
+### 17.2. Alerts must be actionable
 
-Alert nên nói:
+Include:
 
-- Tín hiệu và metric;
-- Scope và time window;
+- Signal and metric;
+- Scope and time window;
 - Sample count/freshness;
 - Runbook/action owner;
-- Vendor case nếu đã có;
-- Câu hỏi cần trả lời.
+- Active vendor case if any;
+- Question requiring an answer.
 
-Alert chỉ nói “vendor status changed” mà không nêu component/scope/impact thường không đủ để trực ca quyết định.
+An alert saying only “vendor status changed” without component/scope/impact rarely gives responders enough to act.
 
-## 18. Theo dõi thay đổi trạng thái qua lifecycle
+## 18. Tracking state transitions through the lifecycle
 
-Một incident vendor thường trải qua các mốc:
+A vendor incident commonly transitions through:
 
 ~~~mermaid
 stateDiagram-v2
@@ -590,140 +590,140 @@ stateDiagram-v2
     Resolved --> Investigating: Recurrence / reopened event
 ~~~
 
-Đây là trạng thái vendor công bố, không phải state machine recovery của consumer. Nội bộ có thể vẫn ở **Investigating** khi vendor đã Resolved, hoặc đang Monitoring khi vendor chưa công bố incident.
+This depicts vendor-published state, not the consumer's recovery state machine. Internally you may remain **Investigating** after the vendor marks Resolved, or **Monitoring** before the vendor publishes anything.
 
-### 18.1. Ghi transition, không chỉ snapshot cuối
+### 18.1. Log transitions, not just the latest snapshot
 
-Mỗi lần trạng thái đổi, lưu:
+At every transition, record:
 
-- Source và component;
+- Source and component;
 - Old/new state;
-- Source event time và retrieved time;
+- Source event time and retrieved time;
 - Incident/update ID;
 - Scope text;
-- Nội dung thay đổi;
-- Người ghi nhận;
-- Impact nội bộ tại thời điểm đó;
-- Quyết định/next action.
+- What changed;
+- Recorder;
+- Internal impact at that instant;
+- Decisions/next actions.
 
-Snapshot cuối không đủ để dựng timeline, phân tích độ trễ thông báo hoặc hiểu vì sao đội đã quyết định mitigation.
+Snapshots alone cannot build timelines, measure disclosure lag, or explain why mitigation choices were made.
 
-## 19. Nhịp theo dõi và checkpoint trong incident
+## 19. Monitoring and checkpoint cadence during incidents
 
-Cadence phụ thuộc severity, độ biến động và support tier. Không có một tần suất polling/update phù hợp cho mọi incident.
+Cadence depends on severity, volatility, and support tiers. No single polling or update interval fits every incident.
 
-### 19.1. Hai nhịp khác nhau
+### 19.1. Two separate cadences
 
-- **Telemetry cadence:** scrape/poll/event ingest theo thiết kế monitoring và vendor contract.
-- **Human update cadence:** thời điểm IC/Vendor Liaison cập nhật bridge, stakeholder, support case và khách hàng.
+- **Telemetry cadence:** scrape/poll/event ingest per monitoring design and vendor contract.
+- **Human update cadence:** when IC/Vendor Liaison briefs bridges, stakeholders, support cases, and customers.
 
-Không cần đợi status page thay đổi mới cập nhật nội bộ nếu user impact đang tăng. Ngược lại, không gửi một bản tin khách hàng mỗi lần vendor đổi câu chữ nhỏ mà không có tác động mới.
+Do not wait for status-page updates to brief internally when user impact climbs. Conversely, do not blast customer bulletins for every minor wording tweak on a vendor page lacking new impact.
 
-### 19.2. Mỗi checkpoint cần câu trả lời
+### 19.2. Questions every checkpoint should answer
 
-1. User impact tăng, giảm hay không đổi?
-2. Vendor status/source có mới và đúng scope không?
-3. Có request references hoặc finding mới?
-4. Internal technical path và business state ra sao?
-5. Mitigation nào đang chạy, owner và rủi ro?
-6. Có cần escalation/đổi severity?
-7. Next checkpoint và người chịu trách nhiệm?
+1. Is user impact rising, falling, or steady?
+2. Are vendor status/sources fresh and matching scope?
+3. Any new request references or findings?
+4. How do internal technical paths and business states look?
+5. Which mitigations are running, with what owners and risks?
+6. Need escalation or severity adjustment?
+7. When is the next checkpoint and who owns it?
 
-### 19.3. Nếu không có cập nhật mới
+### 19.3. When there is no new update
 
-Ghi rõ “no material change observed” cùng cửa sổ và nguồn. Nêu điều gì vẫn UNKNOWN và ai đang kiểm tra. Không tự điền ETA hoặc nguyên nhân chỉ để bản tin có nội dung.
+State “no material change observed” with window and source. Highlight what stays UNKNOWN and who is checking it. Never pad updates with fabricated ETAs or guessed causes.
 
-## 20. Theo dõi nhiều dependency cùng lúc
+## 20. Tracking multiple dependencies simultaneously
 
-Một dịch vụ có thể phụ thuộc cloud, DNS, identity, payment, messaging, database và observability. Cần theo dõi **đồ thị phụ thuộc**, không chỉ một status page.
+Services depend on cloud, DNS, identity, payments, messaging, databases, and observability. Monitor the **dependency graph**, not one status page.
 
 ### 20.1. Dependency matrix
 
 | Dependency | Critical journey | Vendor source | Internal SLI | Shared failure domain | Owner |
 | --- | --- | --- | --- | --- | --- |
-| Identity | Login/session | Status + support | Login success/latency | DNS, KMS, SSO control plane | IAM |
+| Identity | Login/sessions | Status + support | Login success/latency | DNS, KMS, SSO control plane | IAM |
 | Payment | Checkout | Status + merchant portal | Timely payment completion | Egress, DNS, ledger | Payments |
 | Messaging | Booking confirmation | Status + delivery API | Delivery/oldest age | Event bus, DNS | Messaging |
-| Database | Booking/order | Cloud health + DB metrics | Commit success/latency | Region, network, storage | Data |
+| Database | Booking/orders | Cloud health + DB metrics | Commit success/latency | Region, network, storage | Data |
 | CDN/edge | Web/API access | POP status | RUM/TTFB | DNS, ISP, origin | Edge |
-| Observability | Incident response | Monitoring vendor status | Freshness/coverage | SSO, network, collector | SRE |
+| Observability | Incident response | Monitoring vendor status | Freshness/coverage | SSO, network, collectors | SRE |
 
 ### 20.2. Shared dependencies
 
-Hai vendor khác nhau có thể dùng chung DNS, cloud region, certificate authority, network egress hoặc identity. Nếu nhiều thành phần cùng suy giảm, hãy kiểm tra **common failure domain** trước khi mở nhiều incident không liên quan. Tuy nhiên, tương quan vẫn cần được kiểm chứng bằng timing và đường đi.
+Two distinct vendors can share DNS, cloud regions, certificate authorities, network egress, or identity. When multiple components degrade together, inspect **common failure domains** before opening unrelated incidents—while still verifying correlation via timings and call paths.
 
-### 20.3. Tránh một health score che mất rủi ro
+### 20.3. Avoid letting one aggregate score mask risk
 
-Nếu một dependency quan trọng bị đỏ nhưng các dependency khác xanh, điểm trung bình có thể vẫn đẹp. Dùng trạng thái theo dependency và journey, nêu rõ **criticality/impact**, không gộp bằng trung bình số học.
+If one critical dependency turns red while five others stay green, an arithmetic average still looks healthy. Display per-dependency and per-journey status highlighting **criticality/impact**.
 
-## 21. Quy trình theo dõi vendor trong một incident
+## 21. Workflow for monitoring vendor status during an incident
 
-### 21.1. Khi phát hiện
+### 21.1. On detection
 
-1. Mở incident nội bộ theo user impact.
-2. Xác định dependency, product, endpoint, operation, account, region và environment.
-3. Kiểm tra status page/feed và ghi source timestamp/retrieved timestamp.
-4. Thu thập internal SLI, phase timings, request references và business state.
-5. Phân biệt facts, hypotheses, unknowns; đánh giá telemetry freshness.
-6. Chỉ định Vendor Liaison và mở/update case theo support tier.
-7. Đặt checkpoint cho IC, vendor và stakeholder.
+1. Open an internal incident based on user impact.
+2. Identify dependency, product, endpoint, operation, account, region, and environment.
+3. Inspect status page/feed and record source timestamp and retrieved timestamp.
+4. Collect internal SLIs, phase timings, request references, and business state.
+5. Separate facts, hypotheses, unknowns; verify telemetry freshness.
+6. Assign Vendor Liaison; open/update support case per tier.
+7. Set checkpoints for IC, vendor, and stakeholders.
 
-### 21.2. Trong điều tra
+### 21.2. During investigation
 
-- Theo dõi vendor status transitions và support case updates;
-- Theo dõi user SLI/technical path/data state riêng;
-- Cập nhật evidence theo version và request references;
-- So sánh từng region/account/cohort;
-- Kiểm tra maintenance/change notices;
-- Escalate khi impact tăng hoặc response target bị trễ;
-- Đánh giá mitigation đề xuất theo quyền nội bộ.
+- Track vendor status transitions and support case updates;
+- Track user SLIs/technical paths/data state independently;
+- Version evidence updates and request references;
+- Compare across regions/accounts/cohorts;
+- Check maintenance/change notices;
+- Escalate if impact climbs or response targets slip;
+- Review proposed mitigations under internal authority.
 
-### 21.3. Khi vendor báo mitigation
+### 21.3. When vendor reports mitigation
 
-1. Ghi scope và thời điểm vendor áp dụng;
-2. Kiểm tra internal technical path;
-3. Xác minh business completion và state consistency;
-4. Theo dõi backlog, callbacks, queue và pending transactions;
-5. Duy trì monitoring trong thời gian ổn định theo SLO/runbook;
-6. Cập nhật stakeholder với phạm vi đã xác minh;
-7. Chỉ chuyển incident state khi tiêu chí nội bộ đạt.
+1. Record scope and timestamp of vendor change;
+2. Verify internal technical path;
+3. Verify business completions and state consistency;
+4. Track backlogs, callbacks, queues, and pending transactions;
+5. Monitor across a full stability window per SLO/runbook;
+6. Brief stakeholders strictly within verified scope;
+7. Transition incident state only when internal criteria pass.
 
-### 21.4. Khi vendor đóng incident
+### 21.4. When vendor closes the incident
 
-Ghi vendor incident/case ID và trạng thái cuối, nhưng tiếp tục theo dõi:
+Log the vendor incident/case ID and final state, yet keep watching:
 
-- Operation pending/UNKNOWN;
-- Webhook/callback và settlement;
-- DLQ/backlog/oldest age;
-- Tenant/region không có đủ sample;
-- Customer support cases;
-- Workaround tạm và config cần hoàn tác;
+- Pending/UNKNOWN operations;
+- Webhooks/callbacks and settlements;
+- DLQs/backlogs/oldest age;
+- Tenants/regions lacking sufficient samples;
+- Customer support tickets;
+- Temporary workarounds and configs needing cleanup;
 - Follow-up RCA/vendor report.
 
-## 22. Decision matrix khi hai nguồn không đồng thuận
+## 22. Decision matrix when two sources disagree
 
-| Vendor status | Internal user SLI | Cách diễn giải | Hành động |
+| Vendor status | Internal user SLI | Interpretation | Action |
 | --- | --- | --- | --- |
-| Operational | Healthy | Chưa thấy impact trong scope quan sát | Tiếp tục monitoring theo cadence |
-| Operational | Degraded | Account/endpoint/local path/latency/partial issue có thể tồn tại | Mở/duy trì investigation, gửi evidence |
-| Degraded | Healthy | Vendor issue có thể nằm ngoài traffic/scope của mình | Đánh giá blast radius, chuẩn bị và theo dõi |
-| Degraded | Degraded | Hai nguồn phù hợp nhau ở một mức nào đó | Incident coordination, scope and mitigation |
-| Resolved | Degraded | Recovery chưa hoàn tất ở consumer hoặc scope khác | Giữ incident/monitoring, tìm backlog/local issue |
-| Stale/Unavailable | Healthy | Thiếu nguồn vendor; internal hiện chưa thấy impact | Ghi UNKNOWN vendor state, tiếp tục internal monitoring |
-| Stale/Unavailable | Degraded | Mất status source cùng lúc có impact | Tăng quan sát độc lập, mở support case |
-| Maintenance | Degraded | Có thể liên quan nhưng cần đối chiếu window/scope | Xác minh change, request path và impact |
+| Operational | Healthy | No impact observed in current scope | Keep monitoring on cadence |
+| Operational | Degraded | Possible account/endpoint/local path/latency/partial issue | Open/maintain investigation, send evidence |
+| Degraded | Healthy | Vendor fault may sit outside your active traffic/scope | Assess blast radius, prepare and watch |
+| Degraded | Degraded | Sources align to some degree | Coordinate incident, scope, and mitigation |
+| Resolved | Degraded | Recovery incomplete on consumer or alternate scope | Keep incident/monitoring active; hunt backlogs/local bugs |
+| Stale/Unavailable | Healthy | Lost vendor status; internal shows no impact yet | Mark vendor state UNKNOWN; keep internal watch |
+| Stale/Unavailable | Degraded | Lost status source alongside live user impact | Increase independent checks, open support case |
+| Maintenance | Degraded | Potentially related; cross-check window/scope | Verify change, request path, and impact |
 
-### 22.1. Quy tắc quyết định
+### 22.1. Decision rules
 
-- **Không hạ severity chỉ vì vendor xanh.**
-- **Không nâng severity toàn vendor chỉ vì một cohort nội bộ đỏ.**
-- Không coi thiếu dữ liệu là không có impact.
-- Không chờ vendor xác nhận root cause mới bắt đầu mitigation nội bộ.
-- Ghi rõ phần nào được xác nhận và phần nào còn chưa rõ.
+- **Never downgrade severity solely because vendor status is green.**
+- **Never declare vendor-wide severity solely because one internal cohort is red.**
+- Never equate missing data with zero impact.
+- Never wait for vendor root-cause confirmation to start safe internal mitigations.
+- Explicitly document what is confirmed vs. still unclear.
 
-## 23. Cách công bố trạng thái nội bộ
+## 23. Internal status communication format
 
-Một bản cập nhật nội bộ nên cho người đọc thấy **vendor đang nói gì, hệ thống mình đang thấy gì và bước tiếp theo là gì**.
+Internal updates should show **what the vendor says, what our system sees, and what happens next**.
 
 ~~~text
 DEPENDENCY STATUS UPDATE — INTERNAL
@@ -757,91 +757,92 @@ ACTION:
 - Next checkpoint: <timestamp + timezone>
 ~~~
 
-## 24. Thông báo khách hàng khi vendor status và tác động khác nhau
+## 24. Customer messaging when vendor status and impact diverge
 
-Khách hàng cần biết **dịch vụ họ dùng đang hoạt động ra sao**, không cần suy đoán về nội bộ vendor.
+Customers care about **how the service they use is behaving**, not internal vendor speculation.
 
-### 24.1. Khi vendor status xanh nhưng một hành trình bị ảnh hưởng
-
-~~~text
-Chúng tôi đang ghi nhận sự chậm trễ ở một phần thao tác <chức năng>
-đối với <phạm vi đã xác minh>.
-Một số yêu cầu có thể chưa hoàn tất trong thời gian dự kiến.
-Đội ứng phó đang kiểm tra đường xử lý và trạng thái các yêu cầu đang chờ.
-Nếu thao tác của bạn đang ở trạng thái chờ, vui lòng <hướng dẫn tra cứu đã duyệt>
-trước khi gửi lại để tránh thao tác trùng.
-Chúng tôi sẽ cập nhật vào <thời điểm/kênh>.
-~~~
-
-Không nói vendor “không có lỗi” hoặc “đã xác nhận khỏe” nếu khách hàng vẫn chịu impact. Cũng không đổ lỗi vendor khi nguyên nhân chưa được xác minh.
-
-### 24.2. Khi vendor báo incident nhưng nội bộ chưa thấy impact
+### 24.1. When vendor status is green while a journey is impacted
 
 ~~~text
-Nhà cung cấp một thành phần mà chúng tôi sử dụng đang thông báo
-về sự cố ở <phạm vi vendor đã công bố>.
-Hiện tại, chúng tôi chưa quan sát thấy ảnh hưởng tới <hành trình/phạm vi đã kiểm tra>.
-Đội vận hành đang theo dõi các luồng liên quan và sẽ cập nhật nếu có thay đổi.
+We are experiencing delays on a subset of <feature> operations
+affecting <verified scope>.
+Some requests may not complete within expected timeframes.
+Our response team is checking processing paths and pending request statuses.
+If your action is currently pending, please <approved lookup guidance>
+before resubmitting to avoid duplicate operations.
+We will share our next update at <time/channel>.
 ~~~
 
-Nêu “chưa quan sát thấy” và phạm vi đã kiểm tra; không hứa chắc không bị ảnh hưởng về sau.
+Never say the vendor has “no issues” or is “confirmed healthy” while customers face impact. Equally, never blame the vendor before causation is verified.
 
-### 24.3. Khi vendor báo resolved nhưng backlog còn tồn
+### 24.2. When vendor declares an incident yet internal impact is unobserved
 
 ~~~text
-Nhà cung cấp đã thông báo khắc phục thành phần liên quan.
-Các thao tác mới đang được kiểm chứng; một số yêu cầu phát sinh trong thời gian trước
-vẫn đang được xử lý/đối soát.
-Chúng tôi sẽ cập nhật khi trạng thái của các yêu cầu tồn được xác nhận.
+A third-party component provider is reporting an incident
+within <vendor-published scope>.
+Currently, we have observed no impact on <checked journeys/scope>.
+Our operations team is monitoring affected paths closely and will update
+if conditions change.
 ~~~
 
-## 25. Theo dõi mitigation và recovery theo từng lớp
+Use “observed no impact” scoped to what you checked—never promise future immunity.
+
+### 24.3. When vendor marks resolved while backlogs persist
+
+~~~text
+The provider reports that the underlying component has been restored.
+New operations are currently under verification; some earlier requests
+remain in processing or reconciliation.
+We will provide another update once the status of pending items is confirmed.
+~~~
+
+## 25. Tracking mitigation and recovery layer by layer
 
 ### 25.1. Mitigated
 
-Impact đã giảm đủ để người dùng có thể tiếp tục một phần hoặc phần lớn hành trình. Có thể vẫn còn:
+Impact dropped enough for users to finish most or key journeys. What may remain:
 
-- Chế độ degraded/fallback;
-- Một số account/region chưa phục hồi;
+- Degraded/fallback modes;
+- Select unrecovered accounts/regions;
 - Pending transactions;
-- Queue/callback backlog;
-- Giới hạn quota hoặc latency tail;
-- Hạn chế tính năng cần thông báo.
+- Queue/callback backlogs;
+- Quota caps or tail latency;
+- Feature limits requiring customer notice.
 
 ### 25.2. Recovered
 
-Các hành trình quan trọng đạt tiêu chí phục hồi đã định; data integrity, latency, capacity và coverage đủ tin cậy. Nếu còn backlog, cần có định nghĩa riêng về mức ảnh hưởng và owner, không giấu trong chữ “recovered”.
+Critical journeys meet defined recovery criteria; data integrity, latency, capacity, and coverage pass checks. Any remaining backlogs need explicit impact scoping and owners rather than hiding behind “recovered.”
 
 ### 25.3. Closed
 
-Incident được đóng khi:
+Incident closes once:
 
-- Severity/impact đã được cập nhật và phê duyệt;
-- User-facing state và communications đã xử lý;
-- Pending/UNKNOWN/backlog có kết quả hoặc owner/plan rõ;
-- Workaround tạm có quyết định cleanup/expiry;
-- Vendor case/report được liên kết;
-- Timeline, decisions, action items và postmortem được lên lịch;
-- Quyền khẩn cấp/alert suppression được thu hồi đúng quy trình.
+- Severity/impact updated and approved;
+- User-facing states and communications settled;
+- Pending/UNKNOWNs/backlogs resolved or backed by clear owners/plans;
+- Temp workarounds have cleanup/expiry decisions;
+- Vendor cases/reports linked;
+- Timeline, decisions, actions, and postmortem scheduled;
+- Emergency privileges and alert suppressions revoked per process.
 
 ### 25.4. Recovery checklist
 
-- [ ] Vendor status/source được cập nhật và đúng component/scope.
-- [ ] Client/adapter path latency, timeout, 429/5xx ổn định.
-- [ ] User SLI đúng hạn cải thiện với sample đại diện.
-- [ ] Account/tenant/region/method bị ảnh hưởng đã được kiểm tra.
-- [ ] UNKNOWN/pending transactions có kết quả hoặc reconciliation owner.
-- [ ] Callback, queue, DLQ, settlement và delivery receipts được kiểm tra.
-- [ ] Không có duplicate/data mismatch mới.
-- [ ] Telemetry freshness và coverage đủ; missing data không bị coi là zero.
-- [ ] Synthetic probes và RUM phù hợp với production scope.
-- [ ] Workaround/fallback được review, tắt hoặc giữ với owner/expiry.
-- [ ] Khách hàng/stakeholder nhận cập nhật chính xác.
-- [ ] Vendor case ID, status, follow-up report và escalation history được lưu.
+- [ ] Vendor status/source updated for exact component/scope.
+- [ ] Client/adapter path latency, timeouts, and 429/5xx stabilized.
+- [ ] Timely user SLIs improved with representative samples.
+- [ ] Affected accounts/tenants/regions/methods verified.
+- [ ] UNKNOWN/pending transactions settled or assigned reconciliation owners.
+- [ ] Callbacks, queues, DLQs, settlements, and delivery receipts checked.
+- [ ] Zero new duplicates/data mismatches.
+- [ ] Telemetry freshness and coverage adequate; missing data never shown as zero.
+- [ ] Synthetics and RUM aligned with production scope.
+- [ ] Workarounds/fallbacks reviewed, disabled, or kept with owner/expiry.
+- [ ] Customers/stakeholders received accurate updates.
+- [ ] Vendor case ID, status, follow-up report, and escalation history archived.
 
-## 26. Mẫu YAML theo dõi trạng thái dependency
+## 26. Dependency status tracking YAML sample
 
-Mẫu dưới đây mô tả một **record giám sát khái niệm**, không phải schema bắt buộc của vendor:
+This YAML illustrates a **conceptual monitoring record**, not a mandatory vendor schema:
 
 ~~~yaml
 dependency_status_record:
@@ -913,81 +914,81 @@ dependency_status_record:
     retention_policy: "<policy reference>"
 ~~~
 
-Các trạng thái OPERATIONAL/DEGRADED/FRESH là nhãn ví dụ; cần định nghĩa riêng trong hệ thống. Không đặt secret, PII hoặc payload thật trong record chung. Timestamp minh họa không đại diện incident thực.
+States like `OPERATIONAL`/`DEGRADED`/`FRESH` are example labels requiring concrete system definitions. Never put secrets, PII, or live payloads in shared records. Illustrative timestamps do not depict real incidents.
 
-## 27. Quy tắc tự động hóa status ingestion
+## 27. Rules for automating status ingestion
 
-Tự động lấy vendor status giúp giảm thao tác thủ công, nhưng parser/poller có thể tạo ra **false green, false red hoặc stale state** nếu thiết kế sai.
+Automating vendor status ingestion cuts manual work, yet buggy parsers/pollers cause **false green, false red, or stale state**.
 
-### 27.1. Các nguyên tắc
+### 27.1. Core principles
 
-- Lưu nguyên source event/reference theo retention policy;
-- Lưu source timestamp và retrieval timestamp riêng;
-- Kiểm tra schema/version và unknown enum;
-- Xử lý duplicate/out-of-order event;
-- Có timeout, retry budget và jitter cho polling;
-- Không đổi status thành Operational khi poll thất bại;
-- Dùng UNKNOWN/STALE khi feed quá hạn hoặc parser không hiểu payload;
-- Ghi source URL/identifier nội bộ theo policy, không để lộ credential;
-- Alert riêng cho ingestion pipeline;
-- Có cách đối chiếu thủ công khi feed/API hỏng.
+- Store raw source events/references per retention policy;
+- Store source timestamps and retrieval timestamps separately;
+- Validate schemas/versions and unknown enums;
+- Handle duplicate/out-of-order events;
+- Enforce timeouts, retry budgets, and jitter on pollers;
+- Never revert status to Operational when polling fails;
+- Mark UNKNOWN/STALE when feeds expire or payloads fail parsing;
+- Track internal source URLs/IDs per policy without leaking credentials;
+- Alert independently on ingestion pipeline failures;
+- Maintain a manual lookup fallback when feeds/APIs break.
 
-### 27.2. Unknown enum
+### 27.2. Unknown enums
 
-Nếu vendor thêm trạng thái mới, parser không nên mặc định coi là Operational. Ghi **UNRECOGNIZED/UNKNOWN**, giữ raw event được kiểm soát và alert owner cập nhật mapping. Đây là fail-safe cho dữ liệu trạng thái.
+If a vendor introduces a new state value, parsers must never default to Operational. Map to **`UNRECOGNIZED`/`UNKNOWN`**, preserve the controlled raw event, and alert the owner to update mappings—this is fail-safe status handling.
 
 ### 27.3. Out-of-order updates
 
-Một event Monitoring có thể tới sau Resolved do delay hoặc retry. Dùng vendor event ID/version/updated timestamp theo contract; không để event cũ ghi đè trạng thái mới. Nếu không có ordering guarantee, cần reconciliation bằng fetch latest state.
+A delayed `Monitoring` event can arrive after `Resolved`. Check vendor event IDs/versions/updated timestamps per contract so stale events never overwrite newer states. If ordering guarantees lack, reconcile via latest-state fetches.
 
-### 27.4. Status feed là input, không phải action tự động
+### 27.4. Status feeds are inputs, not automatic triggers
 
-Vendor status có thể kích hoạt alert hoặc mở incident draft. Không tự động failover, tắt chức năng, thay routing hay gửi thông báo khách hàng chỉ dựa vào một nhãn status, trừ khi đã có policy, kiểm chứng, thẩm quyền và stop conditions được phê duyệt.
+Vendor status changes can trigger alerts or draft incidents. Never auto-failover, disable features, shift routing, or notify customers solely off a status label unless governed by approved policies, checks, authority, and stop conditions.
 
-## 28. Quy trình runbook theo dõi trạng thái vendor
+## 28. Runbook workflows for tracking vendor status
 
-### 28.1. Khi có vendor incident notice
+### 28.1. When a vendor incident notice arrives
 
-1. Lưu source, event ID, published time và retrieved time.
-2. Xác định component, product, region, account/tenant và environment.
-3. Tra dependency map để biết các hành trình nội bộ sử dụng component.
-4. Kiểm tra internal SLI, RUM, synthetic, traces, queue và business state.
-5. Đánh giá impact và mở/đính kèm incident nếu đạt tiêu chí nội bộ.
-6. Chỉ định Vendor Liaison; mở case nếu cần account-specific investigation.
-7. Đặt checkpoint, người cập nhật và thông điệp phù hợp.
+1. Record source, event ID, published time, and retrieved time.
+2. Identify component, product, region, account/tenant, and environment.
+3. Check the dependency map for internal journeys using that component.
+4. Inspect internal SLIs, RUM, synthetics, traces, queues, and business states.
+5. Assess impact and open/link an incident if internal thresholds trigger.
+6. Assign Vendor Liaison; open a case if account-specific checks are needed.
+7. Set checkpoints, updaters, and appropriate messaging.
 
-### 28.2. Khi user impact xảy ra nhưng vendor status xanh
+### 28.2. When user impact appears while vendor status stays green
 
-1. Không hạ severity chỉ vì status xanh.
-2. Xác minh internal telemetry freshness/sample count.
-3. Thu hẹp account, endpoint, operation, region và time window.
-4. Kiểm tra local path trước vendor: pool, DNS, TLS, egress, client SDK.
-5. Lấy provider references và yêu cầu vendor xác nhận request receipt/process state.
-6. Ghi hypothesis/unknown, không quy nguyên nhân sớm.
-7. Tiếp tục mitigation nội bộ theo runbook và quyền.
+1. Never downgrade severity solely for green status.
+2. Check internal telemetry freshness and sample counts.
+3. Narrow down account, endpoint, operation, region, and time window.
+4. Inspect local paths ahead of the vendor: pools, DNS, TLS, egress, client SDKs.
+5. Gather provider references and ask the vendor to confirm receipt/processing state.
+6. Record hypotheses/unknowns without premature causal blame.
+7. Run internal mitigations per runbooks and authority.
 
-### 28.3. Khi vendor chuyển Resolved
+### 28.3. When vendor transitions to Resolved
 
-1. Ghi source timestamp và scope resolved.
-2. So sánh vendor mitigation window với internal metrics.
-3. Kiểm tra user SLI và business outcomes.
-4. Kiểm tra pending/UNKNOWN, webhook, queue, DLQ và settlement.
-5. Theo dõi đủ cửa sổ ổn định theo SLO.
-6. Cập nhật status nội bộ: Monitoring, Recovered hoặc vẫn Degraded tùy evidence.
-7. Đóng incident theo policy khi hậu quả tồn có owner/plan rõ.
+1. Record source timestamp and resolved scope.
+2. Compare vendor mitigation window against internal metrics.
+3. Check user SLIs and business outcomes.
+4. Check pending/UNKNOWNs, webhooks, queues, DLQs, and settlements.
+5. Monitor across a full SLO stability window.
+6. Update internal state: Monitoring, Recovered, or still Degraded per evidence.
+7. Close incident per policy once residual work has clear owners/plans.
 
-### 28.4. Khi status feed stale hoặc unavailable
+### 28.4. When status feeds go stale or unavailable
 
-1. Ghi retrieval failure và last known source update.
-2. Đánh dấu vendor state UNKNOWN/STALE, không tự chuyển xanh.
-3. Kiểm tra status qua kênh khác đã được xác minh nếu cần.
-4. Dựa vào internal signals và support case để tiếp tục đánh giá impact.
-5. Mở incident cho monitoring pipeline nếu ảnh hưởng response capability.
-6. Gán owner sửa ingestion và thời điểm kiểm tra lại.
+1. Log retrieval failure and last known source update.
+2. Mark vendor state UNKNOWN/STALE—never turn green automatically.
+3. Check status via an alternate verified channel if needed.
+4. Rely on internal signals and support cases to keep evaluating impact.
+5. Open a monitoring-pipeline incident if response capability degrades.
+6. Assign an owner to restore ingestion with a recheck time.
 
-## 29. Mẫu polling/alert policy
+## 29. Polling/alert policy sample
 
-Mẫu YAML sau chỉ minh họa cách mô tả chính sách:
+This YAML merely illustrates how to express policy:
 
 ~~~yaml
 vendor_status_monitor:
@@ -1042,11 +1043,11 @@ vendor_status_monitor:
     require_human_review_for_customer_notice: true
 ~~~
 
-Các giá trị dạng placeholder phải được xác định theo contract, SLO, capacity và policy. Không sao chép nguyên cấu hình minh họa vào production.
+Placeholder values must be filled from contracts, SLOs, capacity, and policies. Never copy illustrative configs verbatim into production.
 
-## 30. Mẫu bản tin khi chưa đủ dữ liệu
+## 30. Bulletin template when evidence is incomplete
 
-Khi nguồn vendor và nội bộ chưa thống nhất, cần nói rõ điều gì đã biết và chưa biết.
+When vendor and internal sources disagree, clarify what is known vs. unconfirmed.
 
 ~~~text
 STATUS: INVESTIGATING
@@ -1076,166 +1077,166 @@ NEXT UPDATE:
 <time + timezone + owner/channel>
 ~~~
 
-### 30.1. Vì sao bản tin này hữu ích?
+### 30.1. Why this format helps
 
-Người đọc biết vendor status đang nói gì, tổ chức đang thấy gì, hai nguồn chưa khớp ở đâu và ai đang giải quyết. Không cần gán root cause hoặc ETA khi chưa có dữ liệu.
+Readers immediately grasp what the vendor says, what your org sees, where they diverge, and who owns the next step—without inventing root causes or ETAs prematurely.
 
-## 31. Tình huống A — Vendor Operational nhưng một merchant account bị throttling
+## 31. Scenario A — Vendor Operational while one merchant account is throttled
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Payment status page báo Operational. Một merchant account của tổ chức bắt đầu nhận 429 và latency tăng; các account test khác vẫn bình thường. Checkout timely completion giảm trong prepaid card flow; COD không bị ảnh hưởng.
+Payment status page reports Operational. One production merchant account starts getting 429s and elevated latency while test accounts stay normal. Timely checkout completion falls in prepaid cards; COD stays fine.
 
-### 31.2. Phân tích
+### 31.2. Analysis
 
-- Status page có thể phản ánh service-level health tổng hợp.
-- Rate limit có thể áp theo merchant/API key/endpoint.
-- Account test không đại diện production merchant.
-- 429 phải được phân loại theo response headers, Retry-After và contract.
-- Cần so logical operations, attempts và user outcomes.
+- Status pages reflect aggregate service health.
+- Rate limits apply per merchant/API key/endpoint.
+- Test accounts do not represent production merchants.
+- 429s must be classified via response headers, `Retry-After`, and contracts.
+- Compare logical operations, attempts, and user outcomes.
 
-### 31.3. Hành động
+### 31.3. Actions
 
-1. Kiểm tra account alias, endpoint, method, API version và quota scope.
-2. Lấy request references cho 429 và các request thành công cùng cửa sổ.
-3. Yêu cầu vendor xác nhận rate-limit scope, quota và account event.
-4. Giảm retry/concurrency theo policy; không đổi key để né limit.
-5. Theo dõi timely completion và UNKNOWN transaction.
-6. Chỉ kết luận scope sau khi vendor/internal evidence khớp.
+1. Verify account alias, endpoint, method, API version, and quota scope.
+2. Pull request references for 429s and passing calls in the same window.
+3. Ask the vendor to confirm rate-limit scope, quotas, and account events.
+4. Curb retries/concurrency per policy; never rotate keys to dodge limits.
+5. Track timely completion and UNKNOWN transactions.
+6. Conclude scope only once vendor and internal evidence align.
 
-## 32. Tình huống B — Vendor báo Major Outage nhưng một số hành trình vẫn hoạt động
+## 32. Scenario B — Vendor reports Major Outage while some journeys work
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Vendor công bố Major Outage ở một product component. Hệ thống mình dùng hai API methods; authorize bị ảnh hưởng ở region A, query status vẫn hoạt động và region B chưa có đủ traffic.
+Vendor declares a Major Outage on a product component. Your system uses two API methods: `authorize` fails in region A, `status query` works, and region B lacks sufficient traffic.
 
-### 32.2. Phân tích
+### 32.2. Analysis
 
-Không mô tả “mọi payment đều down”. Cần phân biệt:
+Never report “all payments down.” Separate:
 
-- Operation nào bị ảnh hưởng;
-- Operation nào còn hoạt động;
-- Region nào có sample;
-- Query status có thể dùng để reconciliation không;
-- Có giao dịch pending cần giữ nguyên trạng thái không;
-- Failover sang B có readiness/capacity và data safety không.
+- Which operations fail;
+- Which operations work;
+- Which regions have samples;
+- Whether status queries can support reconciliation;
+- Which pending transactions need state preservation;
+- Whether failover to B meets readiness/capacity and data-safety checks.
 
-### 32.3. Hành động
+### 32.3. Actions
 
-Giới hạn traffic/operation theo runbook, duy trì status query nếu contract cho phép, theo dõi account/region và pending state. Truyền thông rằng **một phần chức năng thanh toán bị ảnh hưởng** với phạm vi đã xác minh; không hứa toàn bộ flow vẫn bình thường.
+Restrict traffic/operations per runbook, keep status queries running if contracts allow, track accounts/regions and pending states. Communicate that **a subset of payment functions is affected** inside verified scope rather than promising everything else works.
 
-## 33. Tình huống C — Vendor Resolved nhưng callback backlog vẫn tồn
+## 33. Scenario C — Vendor Resolved while callback backlog persists
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Provider thông báo incident Resolved. Authorize request mới đã trở lại bình thường, nhưng webhook queue nội bộ còn 3.000 event, oldest age 18 phút. Một số đơn đang pending dù provider có thể đã chấp thuận.
+Provider marks the incident Resolved. New `authorize` calls normalize, yet the internal webhook queue still holds 3,000 events with an oldest age of 18 minutes. Some orders stay pending even though the provider approved them.
 
-### 33.2. Phân tích
+### 33.2. Analysis
 
-Vendor status nói về component incident theo định nghĩa của họ; callback backlog là trạng thái xử lý còn tồn trong đường dữ liệu của tổ chức. Cần xác minh:
+Vendor status tracks component health under their definitions; callback backlogs sit inside your own data pipeline. Check:
 
-- Provider đã gửi event hay chưa;
-- Webhook receiver có nhận và persist không;
-- Event ID nào bị duplicate/out-of-order;
-- Consumer có retry/DLQ không;
-- Ledger/order state đã được cập nhật chưa;
-- Có operation UNKNOWN cần query status không.
+- Did the provider emit all events?
+- Did the webhook receiver accept and persist them?
+- Which event IDs are duplicated/out-of-order?
+- Are consumers hitting retries/DLQs?
+- Did ledger/order states update?
+- Do UNKNOWN operations need status queries?
 
-### 33.3. Hành động
+### 33.3. Actions
 
-Giữ incident ở Monitoring/Recovery workstream; xử lý backlog theo rate có giới hạn, deduplicate và reconciliation. Không ACK/drop event để làm queue depth giảm. Chỉ đóng khi user/data state được xác minh hoặc phần tồn có owner/plan rõ theo policy.
+Keep the incident open in Monitoring/Recovery; drain backlogs at bounded rates with deduplication and reconciliation. Never ACK/drop events just to empty queues. Close only once user/data states verify cleanly or remaining work holds clear policy owners/plans.
 
-## 34. Tình huống D — Status feed không cập nhật nhưng service có thể vẫn khỏe
+## 34. Scenario D — Stale status feed while the service may be fine
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Status API trả 401 vì token monitor hết hạn; public page vẫn truy cập được. Dashboard nội bộ chuyển toàn bộ component sang Unknown. Synthetic và user SLI chưa thấy impact.
+Status API returns 401 due to an expired monitor token; the public status page remains reachable. Internal dashboards flip every component to Unknown. Synthetics and user SLIs show zero impact.
 
-### 34.2. Hành động
+### 34.2. Actions
 
-1. Ghi polling failure là vấn đề ingestion/auth của monitor.
-2. Không gán provider outage từ 401 status API.
-3. Kiểm tra credential rotation và permission theo quy trình secret management.
-4. Dùng public status/support source như một nguồn thay thế có giới hạn.
-5. Tiếp tục theo dõi internal SLI và synthetic.
-6. Khôi phục polling, xác minh freshness và ghi khoảng trống dữ liệu.
+1. Record polling failure as a monitoring ingestion/auth issue.
+2. Never infer a provider outage from a status API 401.
+3. Check credential rotation and permissions per secret-management procedures.
+4. Use public status/support updates as a limited interim reference.
+5. Keep monitoring internal SLIs and synthetics.
+6. Restore polling, confirm freshness, and log the telemetry gap.
 
-Đây có thể là **monitoring incident** ảnh hưởng khả năng quan sát, nhưng không tự động là service outage.
+This may be a **monitoring incident** impairing visibility, not automatically a service outage.
 
-## 35. Tình huống E — Vendor status đỏ ở region chưa có traffic
+## 35. Scenario E — Red vendor status in a region with zero live traffic
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Vendor báo degradation ở region B. Consumer hiện chỉ route traffic production tới region A; region B là standby và chưa có synthetic probe gần đây.
+Vendor reports degradation in region B. Consumer currently sends production traffic only to region A; region B is standby with no recent synthetic probes.
 
-### 35.2. Hành động
+### 35.2. Actions
 
-- Ghi vendor scope và xác nhận dependency map;
-- Đánh giá liệu failover path có dùng component B không;
-- Kiểm tra readiness/capacity và probe an toàn nếu được duyệt;
-- Không kết luận “không ảnh hưởng” khi chưa thử đường dự phòng;
-- Không chuyển traffic sang region đang báo degradation;
-- Cập nhật risk/contingency cho IC và owner.
+- Record vendor scope and verify dependency maps;
+- Assess whether failover paths rely on component B;
+- Check readiness/capacity and run approved safe probes;
+- Never conclude “no impact” without testing the backup path;
+- Never shift traffic into a region reporting degradation;
+- Update contingency risks for the IC and owners.
 
-Không có traffic hiện tại chỉ cho biết chưa có user impact quan sát được; không chứng minh standby path an toàn.
+Zero current traffic only confirms no user impact observed yet—it never proves standby paths are safe.
 
-## 36. Hậu kiểm chất lượng theo dõi trạng thái
+## 36. Postmortem on status tracking quality
 
-Postmortem cần hỏi:
+Postmortems should ask:
 
-- Status page/feed có được lấy và ghi timestamp đúng?
-- Có nhầm vendor state với internal service health?
-- Scope product/account/region/endpoint có chính xác?
-- Có freshness/coverage và sample count?
-- RUM/synthetic/business telemetry có bổ sung đúng?
-- Dashboard có phân biệt zero với missing?
-- Có alert cho status feed stale và business impact?
-- Có update nào bị hiểu nhầm là RCA hoặc recovery?
-- Incident timeline có ghi vendor status transitions và internal impact song song?
-- Vendor case, request references và follow-up report có được liên kết?
-- Có customer update quá sớm hoặc quá muộn?
-- Có hành động nào tự động failover/close incident chỉ từ vendor status?
+- Were status pages/feeds fetched and timestamped cleanly?
+- Did anyone mistake vendor state for internal service health?
+- Were product/account/region/endpoint scopes accurate?
+- Were freshness/coverage and sample counts visible?
+- Did RUM/synthetics/business telemetry fill blind spots?
+- Did dashboards distinguish zero from missing data?
+- Did stale-feed and business-impact alerts work?
+- Were interim vendor updates misread as final RCA or recovery?
+- Did incident timelines track vendor transitions alongside internal impact?
+- Were vendor cases, request references, and reports linked?
+- Were customer updates premature or overly delayed?
+- Did any automation failover or close incidents off vendor status alone?
 
-### 36.1. Action items có thể kiểm chứng
+### 36.1. Verifiable action items
 
-| Action | Owner | Tiêu chí nghiệm thu |
+| Action | Owner | Acceptance criteria |
 | --- | --- | --- |
-| Thêm freshness age cho từng vendor status source | Observability owner | Feed stale chuyển UNKNOWN, không hiện xanh |
-| Xây dashboard vendor vs user SLI | SRE/service owner | Tabletop đọc được scope, source time và business impact |
-| Thêm cohort segmentation | Product analytics owner | Phát hiện partial region/account issue trong test |
-| Tự động nối provider refs với operation/trace | Integration owner | Drill tìm được request sample hai chiều |
-| Chuẩn hóa recovery checklist | Incident management owner | Diễn tập vendor Resolved nhưng backlog tồn |
-| Rà soát support/status contacts | Vendor manager | Primary/alternate route được xác nhận |
+| Add freshness age per vendor status source | Observability owner | Stale feeds flip to UNKNOWN, never green |
+| Build paired vendor vs. user SLI dashboard | SRE/service owner | Tabletop reads scope, source time, and business impact cleanly |
+| Add cohort segmentation | Product analytics owner | Catches partial region/account issues in tests |
+| Auto-link provider refs to operations/traces | Integration owner | Drill traces request samples in both directions |
+| Standardize recovery checklist | Incident management owner | Drills vendor Resolved with lingering backlogs |
+| Audit support/status contacts | Vendor manager | Primary/alternate routes verified |
 
-Action item phải có owner, hạn, bằng chứng hoàn thành và retest. Không chỉ ghi “cần xem status page thường xuyên hơn”.
+Actions must carry owners, due dates, completion evidence, and retests—never “check status pages more often.”
 
-## 37. Checklist nghiệm thu năng lực theo dõi trạng thái vendor
+## 37. Competency acceptance checklist for vendor status monitoring
 
-- [ ] Phân biệt vendor component status, support case state, technical path và business/user state.
-- [ ] Hiểu giới hạn của public status page, private account status, status API, support update và maintenance notice.
-- [ ] Xác định đúng product, component, endpoint/method, API version, account, tenant, region/POP, environment và operation type.
-- [ ] Ghi source event time, published/updated time, retrieved time, observed time và timezone.
-- [ ] Có freshness age riêng cho vendor feed và internal telemetry.
-- [ ] Phân biệt zero errors với no data/missing samples.
-- [ ] Báo cáo p50/p95/p99, sample count, aggregation window, cohort và limitations.
-- [ ] Không cộng percentiles các hop hoặc lấy trung bình percentile region để suy hành trình.
-- [ ] Đo availability, latency, timely completion, correctness, completeness, capacity và freshness.
-- [ ] Có RUM, synthetic và business telemetry với scope/giới hạn rõ.
-- [ ] Synthetic probe có rate/deadline/budget, không tạo side effect ngoài ý muốn.
-- [ ] Nối business operation → attempt → trace/span → provider reference → final business state.
-- [ ] Không nhầm trace ID nội bộ với provider request ID hoặc support case ID.
-- [ ] Đối chiếu vendor status với account/endpoint/region-specific internal observations.
-- [ ] Ghi facts/hypotheses/unknowns riêng; không suy root cause từ status label.
-- [ ] Dashboard hiển thị vendor state và internal impact song song, không gộp thành một health score.
-- [ ] Alert có scope, sample, freshness, owner, runbook và action cụ thể.
-- [ ] Polling/feed tôn trọng rate limit, backoff, event dedup, schema version và out-of-order updates.
-- [ ] Status feed lỗi/stale/unknown enum không tự chuyển component sang Operational.
-- [ ] Vendor status change không tự động failover hoặc đóng internal incident nếu chưa có policy được duyệt.
-- [ ] Incident timeline ghi vendor transitions và internal impact riêng.
-- [ ] Có nhịp update/checkpoint và owner cho Vendor Liaison, IC, Technical Lead, Data Owner, Communications.
-- [ ] Vendor mitigation được xác minh bằng user SLI, data integrity, callback/queue và coverage.
-- [ ] Phân biệt vendor mitigated, consumer recovered, support case resolved và internal incident closed.
-- [ ] Handoff có source timestamps, status scope, case ID, evidence, unknowns, next checkpoint và owner.
-- [ ] Postmortem có action owner, deadline, evidence và retest; không đổ lỗi cá nhân.
+- [ ] Distinguished vendor component status, support case state, technical paths, and business/user states.
+- [ ] Understood limits of public status pages, private account status, status APIs, support updates, and maintenance notices.
+- [ ] Pinpointed exact product, component, endpoint/method, API version, account, tenant, region/POP, environment, and operation type.
+- [ ] Recorded source event time, published/updated time, retrieved time, observed time, and timezones.
+- [ ] Tracked separate freshness ages for vendor feeds and internal telemetry.
+- [ ] Separated zero errors from no data/missing samples.
+- [ ] Reported p50/p95/p99, sample counts, aggregation windows, cohorts, and limitations.
+- [ ] Never added hop percentiles or averaged regional percentiles to infer journeys.
+- [ ] Measured availability, latency, timely completion, correctness, completeness, capacity, and freshness.
+- [ ] Paired RUM, synthetics, and business telemetry with clear scopes/limits.
+- [ ] Enforced rates/deadlines/budgets on synthetic probes with zero unintended side effects.
+- [ ] Joined business operation → attempt → trace/span → provider reference → final business state.
+- [ ] Never confused internal trace IDs with provider request IDs or support case IDs.
+- [ ] Cross-checked vendor status against account/endpoint/region-specific internal observations.
+- [ ] Kept facts/hypotheses/unknowns separate; never inferred root cause from status labels.
+- [ ] Dashboards show vendor state and internal impact side by side without collapsing into one score.
+- [ ] Alerts include scope, samples, freshness, owners, runbooks, and concrete actions.
+- [ ] Pollers/feeds obey rate limits, backoff, event dedup, schema versioning, and out-of-order updates.
+- [ ] Failed/stale/unknown-enum status feeds never auto-default components to Operational.
+- [ ] Vendor status transitions never auto-failover or close internal incidents without approved policies.
+- [ ] Incident timelines log vendor transitions and internal impact independently.
+- [ ] Maintained update cadences and owners across Vendor Liaison, IC, Technical Lead, Data Owner, and Communications.
+- [ ] Verified vendor mitigations via user SLIs, data integrity, callbacks/queues, and coverage.
+- [ ] Separated vendor mitigated, consumer recovered, support case resolved, and internal incident closed.
+- [ ] Handoffs capture source timestamps, status scope, case IDs, evidence, unknowns, next checkpoints, and owners.
+- [ ] Blameless postmortems track owned, dated, evidenced, retested actions.
 
-**Ghi nhớ:** Trạng thái vendor cho biết nhà cung cấp đang công bố điều gì về phạm vi họ theo dõi. Trạng thái nội bộ cho biết request path và người dùng của mình đang trải qua điều gì. Hãy giữ hai nguồn cạnh nhau, kiểm tra **scope, timestamp, freshness, sample và business outcome**, rồi nối bằng request references và timeline. Status page xanh không xóa impact đã đo; status page đỏ không tự chứng minh mọi khách hàng đều bị ảnh hưởng. Chỉ xác nhận recovery khi **hành trình hoàn tất đúng hạn, dữ liệu nhất quán, backlog được xử lý hoặc có owner rõ và telemetry đủ tin cậy**.
+**Key takeaway:** Vendor status tells you what the provider reports for the scope they monitor. Internal status tells you what your request paths and users experience. Keep both side by side, verify **scope, timestamps, freshness, samples, and business outcomes**, and link them via request references and timelines. Green status pages do not erase measured user impact; red status pages do not automatically prove every user is affected. Declare recovery only when **journeys finish on time, data is consistent, backlogs are cleared or owned, and telemetry is trustworthy**.

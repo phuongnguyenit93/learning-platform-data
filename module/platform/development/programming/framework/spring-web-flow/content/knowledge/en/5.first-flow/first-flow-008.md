@@ -1,75 +1,75 @@
-# Khai báo dữ liệu cần dùng trong ví dụ tối giản
+# Declaring Data Needed in a Minimal Example
 
-## 1. Một flow tối giản cần những dữ liệu nào?
+## 1. What data does a minimal flow need?
 
-Một flow không chỉ có state và transition. Ngay cả ví dụ đầu tiên cũng cần dữ liệu để biết người dùng đang thao tác với đối tượng nào, lưu các giá trị họ nhập, gọi service tạo kết quả và trả thông tin khi flow kết thúc.
+A flow is more than states and transitions. Even the first example needs data to know which entity the user is working with, store entered values, call a service to produce results, and return information when the flow finishes.
 
-Trong Spring Web Flow, dữ liệu của một hành trình thường đến từ bốn nơi:
+In Spring Web Flow, a journey's data typically comes from four places:
 
-1. **Flow input:** dữ liệu được truyền vào lúc khởi chạy flow, ví dụ mã khách sạn.
-2. **Flow variable:** object mà flow cần giữ qua nhiều state, ví dụ bản nháp đặt chỗ.
-3. **Action result:** giá trị do service hoặc expression trả về, được lưu vào một scope để dùng tiếp.
-4. **View model:** object mà view-state dùng để bind dữ liệu form và hiển thị.
+1. **Flow input:** data passed in when launching the flow, such as a hotel ID.
+2. **Flow variable:** an object the flow retains across multiple states, such as a booking draft.
+3. **Action result:** a value returned by a service or expression and stored in a scope for later use.
+4. **View model:** an object a view-state uses for form binding and rendering.
 
-Khi flow kết thúc, một **output attribute** có thể trả kết quả cho nơi gọi flow. Những khái niệm này liên quan với nhau nhưng có thời điểm tạo và vòng đời riêng.
+When the flow terminates, an **output attribute** can return results to the caller. These concepts are related, yet each has its own creation point and lifecycle.
 
-Ví dụ đặt chỗ:
+Booking example:
 
-- Browser khởi chạy flow với `hotelId`.
-- Flow tạo một bản nháp `booking`.
-- Người dùng nhập tên và email vào bản nháp.
-- Flow trả `bookingId` sau khi xác nhận.
+- The browser launches the flow with `hotelId`.
+- The flow creates a `booking` draft.
+- The user enters guest name and email into the draft.
+- The flow returns `bookingId` after confirmation.
 
 ```mermaid
 flowchart TD
     A["Flow input: hotelId"] --> B["on-start"]
-    B --> C["Service tạo BookingDraft"]
+    B --> C["Service creates BookingDraft"]
     C --> D["flowScope.booking"]
-    D --> E["view-state: nhập thông tin"]
-    E --> F["Model binding cập nhật booking"]
-    F --> G["view-state: xem lại"]
+    D --> E["view-state: enter details"]
+    E --> F["Model binding updates booking"]
+    F --> G["view-state: review"]
     G --> H["end-state"]
     H --> I["Output: bookingId"]
 ```
 
-Bài thuộc chương **Flow đầu tiên** của module `SPRING_WEB_FLOW`. Module hướng dẫn mô hình hóa hành trình nhiều bước qua state, event, transition và subflow, đồng thời thực hành form binding, validation, scope, phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Bài này tập trung vào lượng dữ liệu nhỏ nhất cần có để flow chạy từ đầu đến cuối.
+This lesson belongs to the **First Flow** chapter of the `SPRING_WEB_FLOW` module. The module covers modeling multi-step journeys with states, events, transitions, and subflows, along with form binding, validation, scopes, sessions, Spring MVC integration, testing, and error recovery. This lesson focuses on the minimal amount of data required for a flow to run end to end.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt flow input, flow variable, action result, view model và output.
-2. Khai báo input bằng `<input>` và hiểu cách chuyển kiểu, kiểm tra required.
-3. Khai báo object được tạo khi flow bắt đầu bằng `<var>`.
-4. Lưu kết quả service vào `flowScope` bằng `<evaluate result="...">`.
-5. Chọn scope phù hợp với vòng đời dữ liệu.
-6. Dùng một object làm model cho `view-state`.
-7. Trả dữ liệu bằng `<output>` trong `end-state`.
-8. Kiểm tra khả năng serialization và tránh đưa dữ liệu không phù hợp vào flow scope.
+1. Distinguish flow input, flow variable, action result, view model, and output.
+2. Declare inputs with `<input>` and understand type conversion and `required` checks.
+3. Declare an object instantiated at flow startup with `<var>`.
+4. Store service results into `flowScope` using `<evaluate result="...">`.
+5. Choose the right scope for a piece of data's lifecycle.
+6. Use an object as the model for a `view-state`.
+7. Return data with `<output>` inside an `end-state`.
+8. Verify serialization readiness and avoid placing unsuitable objects into flow scope.
 
-## 2. Flow input: dữ liệu được truyền vào khi bắt đầu
+## 2. Flow input: data passed in at startup
 
-Flow input là dữ liệu bên ngoài truyền vào flow khi một execution mới được khởi chạy. Nó tạo thành contract đầu vào của flow, tương tự tham số của một lời gọi hàm.
+A flow input is external data passed into a flow when a new execution starts. It forms the flow's input contract, much like parameters to a function call.
 
-Ví dụ, một flow đặt chỗ cần biết khách sạn nào đang được đặt:
+For example, a booking flow needs to know which hotel is being booked:
 
 ```xml
 <input name="hotelId" />
 ```
 
-Giá trị đầu vào được lưu trong flow scope dưới tên `hotelId`. Các state và action tiếp theo có thể đọc biến này.
+The input value is stored in flow scope under the name `hotelId`. Subsequent states and actions can read this variable.
 
-### 2.1. Khai báo kiểu dữ liệu
+### 2.1. Declaring data types
 
-Nếu mã khách sạn là số nguyên dài, khai báo kiểu:
+If the hotel ID is a long integer, declare its type:
 
 ```xml
 <input name="hotelId" type="long" />
 ```
 
-Web Flow thử chuyển giá trị nhận được sang kiểu đã khai báo. Khi không khai báo `type`, giá trị đầu vào có thể được giữ theo kiểu mà nơi gọi truyền vào.
+Web Flow attempts to convert the incoming value to the declared type. When `type` is omitted, the input value may be kept in whatever type the caller supplied.
 
-Một số ví dụ:
+Examples:
 
 ```xml
 <input name="hotelId" type="long" required="true" />
@@ -78,33 +78,33 @@ Một số ví dụ:
 <input name="campaign" />
 ```
 
-Tên kiểu phải được conversion service hỗ trợ. Với kiểu domain riêng, ứng dụng cần có converter phù hợp.
+Type names must be supported by the conversion service. For custom domain types, the application must register an appropriate converter.
 
-### 2.2. Đánh dấu input bắt buộc
+### 2.2. Marking required inputs
 
-Thuộc tính `required="true"` yêu cầu input không null hoặc rỗng:
+The `required="true"` attribute requires the input to be non-null and non-empty:
 
 ```xml
 <input name="hotelId" type="long" required="true" />
 ```
 
-Nếu không có `hotelId`, flow không thỏa contract đầu vào. Nếu giá trị là chuỗi không chuyển được sang `long`, conversion cũng có thể thất bại.
+If `hotelId` is missing, the flow does not satisfy its input contract. If the value is a string that cannot convert to `long`, conversion can also fail.
 
-`required` chỉ kiểm tra sự hiện diện của giá trị và điều kiện chuyển đổi kiểu. Nó không chứng minh khách sạn tồn tại, còn chỗ hoặc người dùng có quyền đặt. Những kiểm tra đó thuộc service và domain logic.
+`required` only checks value presence and type conversion preconditions. It does not prove the hotel exists, has rooms available, or that the user is authorized to book. Those checks belong to the service and domain logic.
 
-### 2.3. Input tùy chọn
+### 2.3. Optional inputs
 
-Một input không khai báo `required="true"` có thể vắng mặt:
+An input without `required="true"` may be absent:
 
 ```xml
 <input name="campaign" />
 ```
 
-Flow phải xử lý trường hợp `campaign` là null hoặc không có giá trị. Không viết expression giả định mọi client đều gửi tham số này.
+The flow must handle the case where `campaign` is null or unset. Never write expressions assuming every client sends optional parameters.
 
-### 2.4. Ánh xạ input vào property của object
+### 2.4. Mapping an input into an object property
 
-Thuộc tính `value` chỉ định expression nhận giá trị input:
+The `value` attribute specifies an expression that receives the input value:
 
 ```xml
 <input name="hotelId"
@@ -113,30 +113,30 @@ Thuộc tính `value` chỉ định expression nhận giá trị input:
        required="true" />
 ```
 
-Ví dụ này giả định `flowScope.requestContext` đã được tạo và property `hotelId` có thể ghi. Khi chỉ cần một biến đơn giản, nên dùng tên input trực tiếp:
+This example assumes `flowScope.requestContext` has already been created and its `hotelId` property is writable. When only a simple variable is needed, use the direct input name:
 
 ```xml
 <input name="hotelId" type="long" required="true" />
 ```
 
-Không nhầm `value` với tên query parameter. Đây là expression đích trong flow context.
+Do not confuse `value` with a query parameter name. It is the destination expression in the flow context.
 
-## 3. Flow variable: object thuộc về hành trình
+## 3. Flow variable: an object owned by the journey
 
-Một flow variable là object được Web Flow tạo khi flow bắt đầu. Dùng nó cho dữ liệu có cấu trúc mà nhiều state cần đọc hoặc cập nhật, ví dụ `SearchCriteria`, `RegistrationDraft` hoặc `BookingDraft`.
+A flow variable is an object instantiated by Web Flow when the flow begins. Use it for structured data that multiple states read or update, such as `SearchCriteria`, `RegistrationDraft`, or `BookingDraft`.
 
-Khai báo bằng `<var>`:
+Declare it with `<var>`:
 
 ```xml
 <var name="searchCriteria"
      class="com.example.search.SearchCriteria" />
 ```
 
-`name` là tên biến trong flow. `class` là tên đầy đủ của lớp Java được khởi tạo.
+`name` is the variable name inside the flow. `class` is the fully qualified name of the Java class to instantiate.
 
-### 3.1. Lớp của flow variable
+### 3.1. Class for a flow variable
 
-Ví dụ lớp tiêu chí tìm kiếm:
+Example search criteria class:
 
 ```java
 import java.io.Serializable;
@@ -166,11 +166,11 @@ public class SearchCriteria implements Serializable {
 }
 ```
 
-Với implementation mặc định, object lưu trong flow scope cần hỗ trợ serialization vì trạng thái flow được lưu giữa các request. Vì vậy, lớp flow variable nên triển khai `Serializable` và các object mà nó tham chiếu cũng cần đáp ứng yêu cầu lưu trữ tương ứng.
+With the default implementation, objects stored in flow scope must support serialization because flow state is saved between requests. Therefore, a flow variable class should implement `Serializable` and any referenced objects must also satisfy the corresponding storage requirements.
 
-### 3.2. Khi nào dùng var?
+### 3.2. When to use var?
 
-Dùng `<var>` khi flow tự sở hữu một object có thể khởi tạo trực tiếp:
+Use `<var>` when the flow owns an object that can be instantiated directly:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -183,46 +183,46 @@ Dùng `<var>` khi flow tự sở hữu một object có thể khởi tạo trự
 </flow>
 ```
 
-Object `searchCriteria` được tạo khi flow bắt đầu và có thể được dùng trong các state.
+The `searchCriteria` object is created when the flow starts and can be used across states.
 
-Không cần khai báo `<var>` cho mọi biến tạm. Kết quả tính toán chỉ cần tồn tại trong flow scope có thể được tạo bằng action result.
+You do not need `<var>` for every temporary variable. Computed values that only need to live in flow scope can be produced as action results.
 
-### 3.3. Không khai báo var trùng với biến được tạo từ action result
+### 3.3. Do not declare var for a variable also created by an action result
 
-Hai cách sau là hai cách khởi tạo khác nhau.
+The two approaches below are distinct initialization mechanisms.
 
-**Cách A — Web Flow khởi tạo object theo class:**
+**Approach A — Web Flow instantiates the object by class:**
 
 ```xml
 <var name="booking"
      class="com.example.booking.BookingDraft" />
 ```
 
-**Cách B — Service tạo object và trả về:**
+**Approach B — A service creates and returns the object:**
 
 ```xml
 <evaluate expression="bookingService.createDraft(hotelId)"
           result="flowScope.booking" />
 ```
 
-Nếu service là nơi tạo object với dữ liệu nghiệp vụ ban đầu, dùng cách B. Không đồng thời khai báo `<var name="booking">` rồi ghi đè nó bằng một object khác mà không có lý do rõ ràng.
+If a service constructs the object with initial business data, use Approach B. Do not simultaneously declare `<var name="booking">` only to overwrite it with another object without a clear reason.
 
-## 4. Action result: lưu giá trị trả về từ service
+## 4. Action result: saving values returned by a service
 
-Phần tử `<evaluate>` đánh giá một expression. Expression có thể gọi method của Spring bean hoặc method trên flow variable.
+The `<evaluate>` element evaluates an expression. Expressions can invoke methods on Spring beans or methods on flow variables.
 
-Ví dụ tạo bản nháp:
+Example creating a draft:
 
 ```xml
 <evaluate expression="bookingService.createDraft(hotelId, currentUser.name)"
           result="flowScope.booking" />
 ```
 
-Khi expression trả về object, thuộc tính `result` chỉ định nơi lưu object đó. Trong ví dụ, Web Flow gán object vào `flowScope.booking`.
+When the expression returns an object, the `result` attribute specifies where to store that object. Here, Web Flow assigns the object to `flowScope.booking`.
 
-### 4.1. Tạo dữ liệu lúc flow bắt đầu
+### 4.1. Creating data when the flow starts
 
-Đặt action trong `on-start` nếu dữ liệu cần được chuẩn bị một lần khi flow bắt đầu:
+Place an action inside `on-start` if data must be prepared once when the flow begins:
 
 ```xml
 <on-start>
@@ -231,13 +231,13 @@ Khi expression trả về object, thuộc tính `result` chỉ định nơi lưu
 </on-start>
 ```
 
-`hotelId` là flow input. `currentUser.name` lấy tên principal đã xác thực từ context bảo mật. Service tạo draft và trả về object để flow dùng ở các bước sau.
+`hotelId` is a flow input. `currentUser.name` reads the authenticated principal name from the security context. The service creates the draft and returns the object for later steps in the flow.
 
-`on-start` thích hợp cho khởi tạo dữ liệu của cả hành trình. Nếu đặt truy vấn chỉ phục vụ một màn hình trong `on-render`, truy vấn đó có thể chạy lại khi view được render nhiều lần.
+`on-start` suits journey-wide initialization. If a query meant for a single screen is placed in `on-render`, that query may rerun whenever the view re-renders.
 
-### 4.2. Lưu kết quả cho một view-state
+### 4.2. Storing results for a single view-state
 
-Nếu dữ liệu chỉ cần trong một màn hình, có thể lưu kết quả vào view scope:
+If data is only needed on one screen, store the result in view scope:
 
 ```xml
 <view-state id="chooseRoom" view="booking/rooms">
@@ -249,25 +249,25 @@ Nếu dữ liệu chỉ cần trong một màn hình, có thể lưu kết quả
 </view-state>
 ```
 
-`availableRooms` được dùng trong view-state `chooseRoom`. Khi rời state, view scope của state đó kết thúc.
+`availableRooms` is available inside the `chooseRoom` view-state. Upon leaving the state, that state's view scope ends.
 
-Không lưu dữ liệu vào `viewScope` nếu các state tiếp theo cần đọc lại nó. Khi cần dữ liệu qua nhiều bước, dùng `flowScope` hoặc tính lại ở state tiếp theo.
+Do not store data in `viewScope` if subsequent states still need to read it. When data spans multiple steps, use `flowScope` or recompute it in the next state.
 
-### 4.3. Action không cần lưu kết quả
+### 4.3. Actions that do not need to save a result
 
-Nếu method chỉ thực hiện hành vi và không trả object cần dùng tiếp, có thể bỏ `result`:
+If a method simply performs an action and returns no object needed later, omit `result`:
 
 ```xml
 <evaluate expression="auditService.recordFlowStarted(hotelId)" />
 ```
 
-Không gán result cho method `void`. Nếu flow cần quyết định dựa trên kết quả, service nên trả về một kiểu có ý nghĩa như DTO, enum hoặc Boolean theo contract rõ ràng.
+Do not assign `result` for a `void` method. If the flow must branch based on an outcome, the service should return a meaningful type such as a DTO, enum, or Boolean according to a clear contract.
 
-## 5. Dữ liệu khởi tạo bằng set
+## 5. Initializing data with set
 
-`<set>` dùng để gán một expression vào một vị trí có thể ghi. Đây là cách đơn giản để tạo một giá trị mặc định hoặc cập nhật property.
+`<set>` assigns an expression to a writable target. It is a straightforward way to initialize a default value or update a property.
 
-Ví dụ tạo một biến mới trong flow scope:
+Example creating a new variable in flow scope:
 
 ```xml
 <on-start>
@@ -276,9 +276,9 @@ Ví dụ tạo một biến mới trong flow scope:
 </on-start>
 ```
 
-Tên scope được ghi rõ trong `name` vì đây là biến mới. Giá trị chuỗi trong SpEL được đặt trong dấu nháy đơn bên trong XML.
+The scope name is explicitly written in `name` because this creates a new variable. String literals in SpEL are wrapped in single quotes inside XML.
 
-### 5.1. Gán literal
+### 5.1. Assigning literals
 
 ```xml
 <set name="flowScope.status" value="'DRAFT'" />
@@ -286,52 +286,52 @@ Tên scope được ghi rõ trong `name` vì đây là biến mới. Giá trị 
 <set name="flowScope.requiresReview" value="true" />
 ```
 
-Chuỗi cần dấu nháy đơn trong expression. Số và Boolean dùng literal tương ứng.
+Strings require single quotes inside the expression. Numbers and Booleans use their respective literals.
 
-### 5.2. Cập nhật biến đã tồn tại
+### 5.2. Updating an existing variable
 
-Khi cập nhật property của object đã có, dùng tên biến trực tiếp:
+When updating a property on an existing object, reference the variable directly:
 
 ```xml
 <set name="booking.status" value="'READY_FOR_REVIEW'" />
 ```
 
-`booking` đã tồn tại trong flow scope. `booking.status` cập nhật property trên object đó. Không cần gán lại toàn bộ object.
+`booking` already exists in flow scope. `booking.status` updates the property on that object without reassigning the entire object.
 
-### 5.3. Quy tắc scope khi ghi và đọc
+### 5.3. Scope rules for reading and writing
 
-Khi tạo biến mới, phải chỉ rõ scope đích, ví dụ `flowScope.booking` hoặc `viewScope.availableRooms`.
+When creating a new variable, specify the target scope explicitly, such as `flowScope.booking` or `viewScope.availableRooms`.
 
-Khi truy cập một biến đã tồn tại, có thể dùng tên biến trực tiếp, ví dụ `booking` hoặc `booking.status`. Web Flow tìm biến theo thuật toán scope search. Tuy vậy, trong biểu thức phức tạp hoặc khi có tên biến trùng giữa các scope, nên ghi rõ scope để code dễ đọc và tránh nhầm lẫn.
+When accessing an existing variable, you can refer to it directly, such as `booking` or `booking.status`. Web Flow resolves variables using its scope search algorithm. Still, in complex expressions or when names could collide across scopes, qualifying the scope keeps code readable and avoids ambiguity.
 
-## 6. Chọn scope theo vòng đời dữ liệu
+## 6. Choosing scopes by data lifecycle
 
-Web Flow cung cấp năm scope chính. Chọn scope dựa trên khoảng thời gian dữ liệu cần tồn tại.
+Web Flow provides five primary scopes. Choose the scope based on how long the data needs to live.
 
-| Scope | Vòng đời | Ví dụ sử dụng |
+| Scope | Lifetime | Example usage |
 | --- | --- | --- |
-| `requestScope` | Trong lần xử lý request flow hiện tại | Giá trị tạm chỉ cần cho lần request |
-| `flashScope` | Được giữ tới lần render view kế tiếp rồi được xóa sau render | Thông báo thành công hoặc lỗi ngắn hạn |
-| `viewScope` | Từ khi vào đến khi rời một view-state | Danh sách lựa chọn chỉ dùng trong màn hình |
-| `flowScope` | Từ khi flow bắt đầu đến khi flow kết thúc | Bản nháp đặt chỗ, tiêu chí tìm kiếm |
-| `conversationScope` | Từ khi top-level flow bắt đầu đến khi top-level flow kết thúc; chia sẻ với subflow | Context chung giữa flow cha và subflow |
+| `requestScope` | Duration of the current flow request | Temporary values needed only for one request |
+| `flashScope` | Retained until the next view render, then cleared | Short-lived success or error notices |
+| `viewScope` | From entering to exiting a single view-state | Option lists used only on one screen |
+| `flowScope` | From flow start to flow termination | Booking draft, search criteria |
+| `conversationScope` | From top-level flow start to end; shared with subflows | Shared context between parent flow and subflows |
 
 ### 6.1. Flow scope
 
-Flow scope được tạo khi flow bắt đầu và bị hủy khi flow kết thúc. Đây là nơi phù hợp cho object cần tồn tại qua nhiều state.
+Flow scope is created when the flow starts and destroyed when the flow ends. It is the right place for objects that must survive across multiple states.
 
 ```xml
 <evaluate expression="bookingService.createDraft(hotelId, currentUser.name)"
           result="flowScope.booking" />
 ```
 
-Trong ví dụ, `booking` còn tồn tại khi người dùng đi từ `enterDetails` sang `review`.
+In this example, `booking` remains alive as the user moves from `enterDetails` to `review`.
 
-Với implementation mặc định, object trong flow scope cần serializable.
+Under the default implementation, objects in flow scope must be serializable.
 
 ### 6.2. View scope
 
-View scope được tạo khi vào một `view-state` và bị hủy khi rời state. Chỉ tham chiếu view scope trong view-state tương ứng.
+View scope is created upon entering a `view-state` and destroyed upon leaving it. Only reference view scope inside that view-state.
 
 ```xml
 <on-render>
@@ -340,56 +340,56 @@ View scope được tạo khi vào một `view-state` và bị hủy khi rời s
 </on-render>
 ```
 
-Danh sách phòng chỉ dùng để hiển thị trong màn hình chọn phòng có thể nằm ở view scope. Nếu người dùng rời màn hình, không dựa vào `availableRooms` ở state khác.
+A room list shown solely on the room selection screen fits view scope. Once the user leaves that screen, do not rely on `availableRooms` in another state.
 
 ### 6.3. Request scope
 
-Request scope dành cho dữ liệu ngắn hạn của lần xử lý request. Ví dụ:
+Request scope holds short-lived data for a single request execution. Example:
 
 ```xml
 <set name="requestScope.requestLabel"
      value="'booking-submit'" />
 ```
 
-Không dùng request scope để giữ draft qua nhiều lần submit. Khi request tiếp theo được xử lý, dữ liệu request trước không còn là nguồn lưu trữ phù hợp.
+Do not use request scope to hold a draft across multiple submissions. Once the next request arrives, prior request data is no longer retained.
 
 ### 6.4. Flash scope
 
-Flash scope được tạo khi flow bắt đầu, được xóa sau mỗi lần render view và kết thúc cùng flow. Dùng cho thông báo ngắn hạn:
+Flash scope begins with the flow, clears after each view render, and ends with the flow. Use it for short-lived messages:
 
 ```xml
 <set name="flashScope.notice"
-     value="'Bản nháp đã được lưu'" />
+     value="'Draft has been saved'" />
 ```
 
-Không dùng flash scope cho dữ liệu nghiệp vụ cần tồn tại qua nhiều bước.
+Do not use flash scope for business data needed across multiple steps.
 
 ### 6.5. Conversation scope
 
-Conversation scope bắt đầu cùng top-level flow và kết thúc khi top-level flow kết thúc. Nó được chia sẻ giữa flow cha và các subflow.
+Conversation scope starts with the top-level flow and ends when the top-level flow ends. It is shared across the parent flow and any subflows.
 
 ```xml
 <set name="conversationScope.customerContext"
      value="customerService.loadContext(currentUser.name)" />
 ```
 
-Chỉ dùng scope này khi nhiều flow liên quan thực sự cần chia sẻ dữ liệu. Với object chỉ một flow sử dụng, `flowScope` có phạm vi nhỏ và dễ kiểm soát hơn.
+Use this scope only when multiple related flows genuinely need shared data. For objects used by a single flow, `flowScope` has a tighter, easier-to-control boundary.
 
-Conversation-scoped object mặc định được lưu trong HTTP session và nên serializable để hỗ trợ session replication.
+Conversation-scoped objects are stored in the HTTP session by default and should be serializable to support session replication.
 
-## 7. Phân biệt flow input và requestParameters
+## 7. Distinguishing flow input from requestParameters
 
-Flow input được truyền khi tạo execution mới. Sau khi nhận, input được lưu trong flow scope theo tên attribute.
+Flow input is passed when launching a new execution. Once received, the input is stored in flow scope under the attribute name.
 
-Ví dụ:
+Example:
 
 ```xml
 <input name="hotelId" type="long" required="true" />
 ```
 
-Các request tiếp theo không cần gửi lại `hotelId` để flow tiếp tục đọc biến này.
+Subsequent requests do not need to resend `hotelId` for the flow to keep reading it.
 
-`requestParameters` đại diện tham số HTTP của request hiện tại. Ví dụ:
+`requestParameters` represents the HTTP parameters of the current request. Example:
 
 ```xml
 <transition on="sort">
@@ -398,20 +398,20 @@ Các request tiếp theo không cần gửi lại `hotelId` để flow tiếp t�
 </transition>
 ```
 
-`sortBy` chỉ có mặt nếu request hiện tại gửi tham số đó. Nếu cần giữ giá trị qua các bước, hãy sao chép nó vào một scope có vòng đời phù hợp.
+`sortBy` is present only if the current request submits that parameter. If you need the value across steps, copy it into a scope with an appropriate lifetime.
 
-| Câu hỏi | Flow input | `requestParameters` |
+| Question | Flow input | `requestParameters` |
 | --- | --- | --- |
-| Được nhận khi nào? | Khi khởi chạy execution mới | Mỗi request đang xử lý flow |
-| Dùng để làm gì? | Truyền context ban đầu vào flow | Đọc tham số của request hiện tại |
-| Có tồn tại qua nhiều state không? | Có, được lưu trong flow scope | Không nên giả định request sau còn gửi |
-| Ví dụ | `hotelId` | `sortBy`, `page` |
+| When is it received? | When launching a new execution | On each request processed by the flow |
+| What is it for? | Passing initial context into the flow | Reading parameters of the current request |
+| Does it persist across states? | Yes, stored in flow scope | Do not assume future requests still send it |
+| Example | `hotelId` | `sortBy`, `page` |
 
-Không coi mọi query parameter hoặc form field là flow input. Flow input thuộc contract khởi chạy; `requestParameters` là dữ liệu của request hiện tại.
+Do not treat every query parameter or form field as a flow input. Flow inputs belong to the launch contract; `requestParameters` belong to the current request.
 
-## 8. Dùng object làm model của view-state
+## 8. Using an object as a view-state model
 
-Một `view-state` có thể chỉ định model mà view sẽ bind:
+A `view-state` can declare the model that its view binds to:
 
 ```xml
 <view-state id="enterDetails"
@@ -425,11 +425,11 @@ Một `view-state` có thể chỉ định model mà view sẽ bind:
 </view-state>
 ```
 
-`booking` là object được tạo ở `on-start` và lưu trong flow scope. Binder chỉ cho phép các property mà form cần cập nhật.
+`booking` is the object created in `on-start` and kept in flow scope. The binder allows only the properties the form needs to update.
 
-### 8.1. Model cần có property có thể bind
+### 8.1. The model needs bindable properties
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 import java.io.Serializable;
@@ -486,25 +486,25 @@ public class BookingDraft implements Serializable {
 }
 ```
 
-Model có getter/setter cho các property được bind. Không đưa các field chỉ do server quản lý như `hotelId`, `status` hoặc `id` vào binder nếu người dùng không được phép thay đổi chúng.
+The model provides getters/setters for the bound properties. Exclude server-managed fields such as `hotelId`, `status`, or `id` from the binder if users are not allowed to modify them.
 
-### 8.2. Form binding thay đổi object đã có
+### 8.2. Form binding mutates the existing object
 
-Khi người dùng gửi form, Web Flow bind giá trị vào model của view-state. Trong ví dụ, `guestName` và `email` được cập nhật trực tiếp trên object `booking`.
+When the user submits the form, Web Flow binds values into the view-state's model. Here, `guestName` and `email` are updated directly on the `booking` object.
 
-Không cần tạo một object mới cho mỗi field. Cũng không cần dùng `<set>` để gán thủ công từng request parameter khi binder đã đảm nhận việc binding.
+You do not need to create a new object per field, nor do you need `<set>` to manually copy each request parameter when the binder handles binding.
 
-### 8.3. Binding không thay thế validation
+### 8.3. Binding does not replace validation
 
-`required="true"` trên binding yêu cầu field có giá trị. Validator có thể kiểm tra định dạng email và các quy tắc dữ liệu khác.
+`required="true"` on a binding requires a non-empty value. A validator can check email formatting and other data constraints.
 
-Service vẫn phải kiểm tra các quy tắc nghiệp vụ khi xác nhận đặt chỗ. Ví dụ, hotel phải tồn tại, còn khả năng nhận đặt chỗ và người dùng có quyền thao tác.
+The service must still verify business rules when confirming the booking—for example, that the hotel exists, still has capacity, and the user has permission to act.
 
-## 9. Trả dữ liệu khi flow kết thúc
+## 9. Returning data when a flow ends
 
-Flow có thể trả output attributes thông qua `end-state`. Output là một phần của contract giữa flow và nơi gọi flow.
+A flow can return output attributes via `end-state`. Outputs form part of the contract between the flow and its caller.
 
-Ví dụ:
+Example:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -512,9 +512,9 @@ Ví dụ:
 </end-state>
 ```
 
-Khi flow kết thúc ở `bookingConfirmed`, expression `booking.id` được dùng làm giá trị output có tên `bookingId`.
+When the flow ends at `bookingConfirmed`, the expression `booking.id` supplies the value for the output named `bookingId`.
 
-Nếu bỏ thuộc tính `value`, Web Flow lấy giá trị từ flow scope theo tên output:
+If the `value` attribute is omitted, Web Flow looks up a variable with the same name as the output in flow scope:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -522,21 +522,21 @@ Nếu bỏ thuộc tính `value`, Web Flow lấy giá trị từ flow scope theo
 </end-state>
 ```
 
-Trong trường hợp này, flow cần có biến `bookingId` trong flow scope.
+In this case, the flow must already hold a `bookingId` variable in flow scope.
 
-### 9.1. Output phụ thuộc outcome
+### 9.1. Outputs depend on the outcome
 
-Mỗi end-state có thể đại diện một kết quả khác nhau. Ví dụ `bookingConfirmed` trả `bookingId`, còn `bookingCancelled` không cần trả ID.
+Each end-state can represent a different result. For example, `bookingConfirmed` returns `bookingId`, whereas `bookingCancelled` needs no ID.
 
-Không đặt output vào giữa các state đang chạy. Output được khai báo trong end-state để thể hiện dữ liệu trả về khi flow kết thúc theo outcome đó.
+Do not place outputs in intermediate active states. Outputs are declared in end-states to represent what is returned when the flow finishes with that outcome.
 
-### 9.2. Output không phải database persistence
+### 9.2. Output is not database persistence
 
-Trả `bookingId` không tự lưu bản ghi. Service phải thực hiện thao tác lưu cần thiết trước khi flow kết thúc. Output chỉ chuyển dữ liệu kết quả về caller.
+Returning `bookingId` does not save the record on its own. The service must perform the required persistence before the flow ends. Outputs only pass result data back to the caller.
 
-## 10. Ví dụ hoàn chỉnh: flow đặt chỗ tối giản
+## 10. Complete example: minimal booking flow
 
-Ví dụ dưới đây kết hợp flow input, action result, model binding và output. Các bean `bookingService` và lớp `BookingDraft` là thành phần do ứng dụng cung cấp.
+The example below combines flow input, action results, model binding, and outputs. The `bookingService` bean and `BookingDraft` class are supplied by the application.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -546,10 +546,10 @@ Ví dụ dưới đây kết hợp flow input, action result, model binding và 
           http://www.springframework.org/schema/webflow
           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Context được truyền khi khởi chạy flow. -->
+    <!-- Context passed in when launching the flow. -->
     <input name="hotelId" type="long" required="true" />
 
-    <!-- Tạo dữ liệu ban đầu cho toàn bộ hành trình. -->
+    <!-- Initialize data for the entire journey. -->
     <on-start>
         <evaluate
             expression="bookingService.createDraft(hotelId, currentUser.name)"
@@ -558,7 +558,7 @@ Ví dụ dưới đây kết hợp flow input, action result, model binding và 
              value="'hotel-detail-page'" />
     </on-start>
 
-    <!-- Model này được giữ trong flow scope giữa các bước. -->
+    <!-- This model stays in flow scope across steps. -->
     <view-state id="enterDetails"
                 view="booking/details"
                 model="booking">
@@ -593,41 +593,41 @@ Ví dụ dưới đây kết hợp flow input, action result, model binding và 
 </flow>
 ```
 
-### 10.1. Đọc từng phần dữ liệu
+### 10.1. Reading each piece of data
 
-| Phần tử | Dữ liệu | Vai trò |
+| Element | Data | Role |
 | --- | --- | --- |
-| `<input name="hotelId">` | `hotelId` | Nhận mã khách sạn lúc launch |
-| `<evaluate ... result="flowScope.booking">` | `booking` | Lưu draft do service tạo |
-| `<set name="flowScope.source">` | `source` | Lưu nguồn khởi chạy |
-| `model="booking"` | `booking` | Dùng draft làm model của form |
-| `<binding property="guestName">` | `guestName` | Cho phép form cập nhật tên khách |
-| `<binding property="email">` | `email` | Cho phép form cập nhật email |
-| `<action-state id="confirmBooking">` | `booking` | Gọi service xác nhận draft trước khi kết thúc |
-| `<output name="bookingId">` | `bookingId` | Trả ID khi xác nhận |
+| `<input name="hotelId">` | `hotelId` | Receives the hotel ID at launch |
+| `<evaluate ... result="flowScope.booking">` | `booking` | Stores the draft created by the service |
+| `<set name="flowScope.source">` | `source` | Stores the launch origin |
+| `model="booking"` | `booking` | Uses the draft as the form model |
+| `<binding property="guestName">` | `guestName` | Allows the form to update guest name |
+| `<binding property="email">` | `email` | Allows the form to update email |
+| `<action-state id="confirmBooking">` | `booking` | Calls service to confirm draft before finishing |
+| `<output name="bookingId">` | `bookingId` | Returns the ID upon confirmation |
 
-### 10.2. View nhập thông tin
+### 10.2. Input view
 
-View `booking/details` hiển thị hai field tương ứng với binder:
+The `booking/details` view renders the two fields matching the binder:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
-    <label for="guestName">Tên khách</label>
+    <label for="guestName">Guest Name</label>
     <input id="guestName" name="guestName" type="text" />
 
     <label for="email">Email</label>
     <input id="email" name="email" type="email" />
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-`${flowExecutionUrl}` là biến template của Web Flow trỏ tới URL hiện hành của flow execution. View engine phải render biểu thức này theo cơ chế tích hợp của ứng dụng. Các field name phải khớp property đã khai báo trong binder.
+`${flowExecutionUrl}` is a Web Flow template variable pointing to the current flow execution URL. The view engine must render this expression via the application's integration mechanism. Field names must match the properties declared in the binder.
 
-### 10.3. Service tạo draft
+### 10.3. Service creating the draft
 
-Service có thể có contract minh họa:
+Illustrative service contract:
 
 ```java
 public interface BookingService {
@@ -636,144 +636,144 @@ public interface BookingService {
 }
 ```
 
-Khi tạo draft, service nên xác minh khách sạn tồn tại và người dùng có quyền đặt. Nó trả về một `BookingDraft` có trạng thái ban đầu phù hợp. Method `confirm` kiểm tra lại dữ liệu và điều kiện nghiệp vụ, lưu booking trong transaction ngắn, rồi trả về bản booking có ID đã được xác nhận.
+When creating the draft, the service should verify the hotel exists and the user has permission to book. It returns a `BookingDraft` with an appropriate initial state. The `confirm` method re-validates data and business rules, saves the booking within a short transaction, and returns the confirmed booking with its assigned ID.
 
-Không lấy username từ request parameter hoặc hidden field. Ví dụ sử dụng `currentUser.name`, là principal đã xác thực trong context bảo mật.
+Never take the username from a request parameter or hidden field. The example uses `currentUser.name`, the authenticated principal from the security context.
 
-### 10.4. Điều gì xảy ra khi người dùng đi qua các state?
+### 10.4. What happens as the user moves through the states?
 
-1. Flow nhận `hotelId` khi launch.
-2. `on-start` gọi service và lưu draft vào `flowScope.booking`.
-3. View-state `enterDetails` bind tên khách và email vào draft.
-4. Event `next` chuyển sang `review`.
-5. Event `back` quay lại form để sửa dữ liệu.
-6. Event `confirm` chuyển sang action-state `confirmBooking`.
-7. Action-state gọi service để kiểm tra và xác nhận booking, rồi lưu kết quả vào flow scope.
-8. End-state `bookingConfirmed` trả `bookingId` cho caller.
+1. The flow receives `hotelId` at launch.
+2. `on-start` calls the service and stores the draft in `flowScope.booking`.
+3. View-state `enterDetails` binds guest name and email into the draft.
+4. Event `next` transitions to `review`.
+5. Event `back` returns to the form to edit data.
+6. Event `confirm` moves to action-state `confirmBooking`.
+7. The action-state calls the service to verify and confirm the booking, storing the updated result in flow scope.
+8. End-state `bookingConfirmed` returns `bookingId` to the caller.
 
-Flow giữ draft trong suốt hành trình. Service chỉ nên lưu booking chính thức khi nghiệp vụ xác nhận yêu cầu đó; một wizard không nên giữ transaction database mở trong toàn bộ thời gian người dùng nhập liệu.
+The flow keeps the draft throughout the journey. The service should persist the official booking only when the business confirmation occurs; a wizard should never keep a database transaction open across the user's input time.
 
-## 11. Những object không nên lưu trong flow scope
+## 11. Objects not to store in flow scope
 
-Flow scope có thể tồn tại qua nhiều HTTP request và được lưu thành execution snapshot. Vì vậy, hãy lưu dữ liệu phù hợp với serialization và vòng đời của flow.
+Flow scope can span multiple HTTP requests and be serialized into execution snapshots. Therefore, store data suited for serialization and the flow's lifecycle.
 
-Nên lưu:
+Good to store:
 
-- DTO hoặc draft object nhỏ, có cấu trúc rõ.
-- ID của entity cần tải lại.
-- Các lựa chọn người dùng cần giữ qua nhiều state.
-- Kết quả tính toán có thể tái sử dụng trong hành trình.
+- Small, well-structured DTOs or draft objects.
+- IDs of entities that can be reloaded.
+- User selections needed across multiple states.
+- Computed values reusable across the journey.
 
-Tránh lưu trực tiếp:
+Avoid storing directly:
 
-- `HttpServletRequest` hoặc `HttpServletResponse`.
-- JDBC connection hoặc transaction manager resource.
-- `EntityManager` hoặc persistence context đang mở.
-- File stream, socket hoặc thread.
-- Multipart upload object cần xử lý trong request hiện tại.
-- Object lớn chứa cả một graph không cần thiết.
+- `HttpServletRequest` or `HttpServletResponse`.
+- JDBC connections or transaction manager resources.
+- `EntityManager` or open persistence contexts.
+- File streams, sockets, or threads.
+- Multipart upload objects meant for processing in the current request.
+- Large object graphs filled with unnecessary associations.
 
-Với implementation mặc định, object trong flow scope và view scope phải serializable. Conversation scope cũng nên dùng object serializable để hỗ trợ session replication. Khi không chắc object có thể lưu an toàn hay không, chỉ lưu ID và tải dữ liệu lại qua service ở state cần dùng.
+With the default implementation, objects in flow scope and view scope must be serializable. Conversation scope should also use serializable objects to support session replication. When unsure whether an object can be safely stored, store only its ID and reload it via a service in the state that needs it.
 
-## 12. Lỗi thường gặp khi khai báo dữ liệu
+## 12. Common mistakes when declaring data
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| Flow không nhận `hotelId` | Caller không truyền input hoặc tên không khớp | Kiểm tra input contract và input map |
-| Input chuyển kiểu thất bại | Giá trị không chuyển được sang kiểu khai báo | Kiểm tra `type` và converter |
-| Input null nhưng flow vẫn giả định có giá trị | Chưa đặt `required` hoặc chưa xử lý optional | Khai báo required hoặc xử lý null |
-| `booking` không tồn tại | Chưa tạo action result hoặc result gán sai scope | Kiểm tra `on-start` và `flowScope.booking` |
-| Object bị tạo hai lần | Dùng cả `<var>` và action result cho cùng tên | Chọn một cách khởi tạo |
-| View không bind được field | `model` hoặc binder property sai tên | So sánh model name và getter/setter |
-| Dữ liệu biến mất khi sang state khác | Lưu vào view/request scope quá ngắn | Dùng flow scope |
-| Thông báo biến mất quá sớm hoặc tồn tại quá lâu | Chọn sai scope cho thông báo | Dùng flash scope cho thông báo ngắn hạn |
-| Flow lỗi khi lưu snapshot | Object không serializable hoặc chứa resource không thể serialize | Dùng DTO/ID phù hợp |
-| Output rỗng | End-state trỏ sai expression hoặc biến chưa được tạo | Kiểm tra output value và flow scope |
-| Dữ liệu client sửa được field nhạy cảm | Binder cho phép quá nhiều property | Whitelist field người dùng được phép sửa |
-| Service không tìm thấy object | Tin input mà chưa kiểm tra nghiệp vụ | Kiểm tra tồn tại và quyền trong service |
+| Flow does not receive `hotelId` | Caller omitted input or names mismatch | Check the input contract and input mapping |
+| Input type conversion fails | Value cannot convert to declared type | Check `type` and converters |
+| Null input causes failure later | Missing `required` or unhandled optional input | Declare `required` or handle nulls |
+| `booking` does not exist | Action result missing or assigned to wrong scope | Check `on-start` and `flowScope.booking` |
+| Object instantiated twice | Using both `<var>` and action result for the same name | Pick a single initialization mechanism |
+| View fails to bind fields | Wrong `model` or binder property name | Compare model name and getters/setters |
+| Data disappears on next state | Stored in too-short view/request scope | Use flow scope |
+| Notice vanishes too early or lingers | Wrong scope chosen for messages | Use flash scope for short-lived notices |
+| Flow fails when saving snapshot | Non-serializable object or unserializable resource | Use proper DTOs/IDs |
+| Output is empty | End-state points to wrong expression or missing variable | Check output value expression and flow scope |
+| Client alters sensitive fields | Binder exposes too many properties | Whitelist only user-editable fields |
+| Service cannot find entity | Trusting input without business checks | Verify existence and permissions in service |
 
-## 13. Kiểm thử contract dữ liệu
+## 13. Testing the data contract
 
-Khi kiểm thử ví dụ tối giản, xác minh dữ liệu ở từng mốc của flow.
+When testing a minimal example, verify data at each milestone of the flow.
 
-### 13.1. Kiểm thử input
+### 13.1. Testing inputs
 
-- Khởi chạy với `hotelId` hợp lệ.
-- Khởi chạy khi thiếu `hotelId`.
-- Truyền `hotelId` không chuyển được sang `long`.
-- Truyền một ID không tồn tại để xác nhận service xử lý lỗi nghiệp vụ.
+- Launch with a valid `hotelId`.
+- Launch with a missing `hotelId`.
+- Pass a `hotelId` that cannot convert to `long`.
+- Pass a non-existent ID to verify the service handles the business error.
 
-### 13.2. Kiểm thử khởi tạo
+### 13.2. Testing initialization
 
-- Xác nhận `on-start` gọi service tạo draft.
-- Xác nhận `flowScope.booking` tồn tại.
-- Xác nhận `source` được gán đúng.
-- Xác nhận flow variable có kiểu và trạng thái ban đầu mong đợi.
+- Verify `on-start` invokes the draft creation service.
+- Verify `flowScope.booking` exists.
+- Verify `source` is assigned properly.
+- Verify flow variables have the expected types and initial values.
 
-### 13.3. Kiểm thử binding
+### 13.3. Testing binding
 
-- Gửi `guestName` và `email` hợp lệ.
-- Xác nhận hai property trên `booking` được cập nhật.
-- Gửi property không có trong binder và xác nhận model không bị thay đổi ngoài ý muốn.
-- Quay lại từ `review` và xác nhận dữ liệu draft được giữ.
+- Submit valid `guestName` and `email`.
+- Verify both properties on `booking` are updated.
+- Submit a property absent from the binder and verify the model is not unexpectedly modified.
+- Go back from `review` and verify draft data is preserved.
 
-### 13.4. Kiểm thử output
+### 13.4. Testing outputs
 
-- Xác nhận flow kết thúc đúng end-state.
-- Xác nhận output `bookingId` lấy đúng từ `booking.id`.
-- Xác nhận outcome hủy không trả kết quả xác nhận đặt chỗ.
-- Xác nhận service đã thực hiện thao tác nghiệp vụ cần thiết trước khi flow trả output.
+- Verify the flow ends at the expected end-state.
+- Verify output `bookingId` comes from `booking.id`.
+- Verify the cancel outcome does not return a booking confirmation result.
+- Verify the service performed the required business operation before the flow returned its output.
 
-## 14. Quy trình chọn nơi khai báo dữ liệu
+## 14. Process for choosing where to declare data
 
-Trước khi thêm một field hoặc object vào flow, hãy trả lời các câu hỏi sau:
+Before adding a field or object to a flow, answer these questions:
 
-1. Dữ liệu được truyền từ caller khi launch? Dùng `<input>`.
-2. Flow cần tự khởi tạo một object theo class? Dùng `<var>`.
-3. Service tạo object và trả về? Dùng `<evaluate result="flowScope...">`.
-4. Chỉ cần một giá trị mặc định? Dùng `<set>` với scope rõ ràng.
-5. Chỉ một view-state cần dữ liệu? Cân nhắc `viewScope`.
-6. Nhiều state cần cùng draft? Dùng `flowScope`.
-7. Flow cha và subflow cần chia sẻ context? Cân nhắc `conversationScope`.
-8. Caller cần nhận kết quả khi flow kết thúc? Dùng `<output>` trong `end-state`.
+1. Is the data passed from the caller at launch? Use `<input>`.
+2. Does the flow instantiate a class directly? Use `<var>`.
+3. Does a service construct and return the object? Use `<evaluate result="flowScope...">`.
+4. Do you only need a default value? Use `<set>` with an explicit scope.
+5. Does only one view-state need the data? Consider `viewScope`.
+6. Do multiple states share the same draft? Use `flowScope`.
+7. Must a parent flow and subflow share context? Consider `conversationScope`.
+8. Does the caller need a return value when the flow ends? Use `<output>` in `end-state`.
 
-Không tạo biến chỉ vì có thể tạo. Mỗi biến nên có tên rõ, kiểu phù hợp và vòng đời được xác định.
+Do not create variables just because you can. Every variable should have a clear name, appropriate type, and defined lifetime.
 
-## 15. Checklist và câu hỏi tự luyện
+## 15. Checklist and self-study questions
 
 ### Checklist
 
-- [ ] Đã phân biệt flow input với request parameter.
-- [ ] Input có tên và kiểu phù hợp.
-- [ ] Input bắt buộc đã khai báo `required`.
-- [ ] Đã chọn giữa `<var>` và action result để tạo object.
-- [ ] Kết quả service được lưu vào scope đúng.
-- [ ] Model của view-state trỏ tới object đã tồn tại.
-- [ ] Binder chỉ cho phép field người dùng được sửa.
-- [ ] Scope phù hợp với vòng đời dữ liệu.
-- [ ] Object lưu qua request đáp ứng yêu cầu serialization.
-- [ ] Output được khai báo trong end-state phù hợp.
-- [ ] Service kiểm tra dữ liệu và quyền trước khi ghi nghiệp vụ.
+- [ ] Distinguished flow inputs from request parameters.
+- [ ] Inputs have appropriate names and types.
+- [ ] Mandatory inputs declare `required`.
+- [ ] Chose clearly between `<var>` and action result for object creation.
+- [ ] Service results are stored in the proper scope.
+- [ ] View-state models point to existing objects.
+- [ ] Binders permit only user-editable fields.
+- [ ] Scopes match data lifetimes.
+- [ ] Objects retained across requests satisfy serialization requirements.
+- [ ] Outputs are declared in the appropriate end-states.
+- [ ] Services validate data and permissions before persisting business changes.
 
-### Câu hỏi tự luyện
+### Self-study questions
 
-1. Flow input được lưu ở đâu sau khi khởi chạy?
-2. `type="long"` trong `<input>` có tác dụng gì?
-3. `required="true"` có chứng minh ID tồn tại trong database không?
-4. `<var>` khác với `result="flowScope.booking"` như thế nào?
-5. Khi nào nên tạo object bằng service thay vì `<var>`?
-6. Vì sao `result` của một biến mới phải chỉ rõ scope?
-7. Khi cập nhật property của biến đã tồn tại, có cần ghi scope prefix không?
-8. Vì sao `flowScope` phù hợp với draft nhiều bước?
-9. Khi nào nên dùng `viewScope` thay cho `flowScope`?
-10. Flash scope phù hợp với loại dữ liệu nào?
-11. `conversationScope` được chia sẻ giữa những flow nào?
-12. Vì sao object trong flow scope cần serializable?
-13. Binder có vai trò gì đối với model của view-state?
-14. Output trong end-state khác với một biến flow scope như thế nào?
-15. Vì sao output `bookingId` không tự lưu booking vào database?
+1. Where is a flow input stored after launch?
+2. What does `type="long"` on `<input>` do?
+3. Does `required="true"` prove an ID exists in the database?
+4. How does `<var>` differ from `result="flowScope.booking"`?
+5. When should an object be created by a service instead of `<var>`?
+6. Why must `result` specify a scope when creating a new variable?
+7. When updating a property on an existing variable, is a scope prefix required?
+8. Why is `flowScope` well suited for multi-step drafts?
+9. When should `viewScope` be used instead of `flowScope`?
+10. What kind of data fits flash scope?
+11. Between which flows is `conversationScope` shared?
+12. Why must objects in flow scope be serializable?
+13. What role does the binder play for a view-state's model?
+14. How does an output in an end-state differ from a flow-scope variable?
+15. Why does outputting `bookingId` not automatically save the booking to the database?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Essential Language Elements](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_essential_language_elements)
 - [Spring Web Flow 3.0.2 Reference Guide — Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_actions)
@@ -784,4 +784,4 @@ Không tạo biến chỉ vì có thể tạo. Mỗi biến nên có tên rõ, k
 - [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_binding_to_a_model)
 - [Spring Web Flow 3.0.2 Reference Guide — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_testing_flows)
 
-Các ví dụ dùng XML Flow Definition Language và Spring EL theo Spring Web Flow 3.0.2. Khi áp dụng vào dự án, hãy kiểm tra converter, validator, model binding và cấu hình execution repository đang sử dụng.
+Examples use the XML Flow Definition Language and Spring EL according to Spring Web Flow 3.0.2. When applying them to a project, verify your converters, validators, model binding, and execution repository configuration.

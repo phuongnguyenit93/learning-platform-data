@@ -1,10 +1,10 @@
-# Sử dụng entity reference đầy đủ hoặc rút gọn trong Backstage
+# Using Full or Shorthand Entity References in Backstage
 
-## 1. Entity reference dùng để làm gì?
+## 1. What Are Entity References Used For?
 
-**Software Catalog** của Backstage lưu trữ các entity mô tả phần mềm và những thành phần liên quan như Component, API, System, Resource, Group và User. Các entity liên kết với nhau qua những trường tham chiếu: một Component thuộc về một Group sở hữu, nằm trong một System, phụ thuộc vào Resource hoặc cung cấp một API.
+Backstage's **Software Catalog** stores entities describing software and related parts such as Component, API, System, Resource, Group, and User. Entities link to each other via reference fields: a Component belongs to an owning Group, resides in a System, depends on a Resource, or provides an API.
 
-Để những liên kết này không phụ thuộc vào tên hiển thị hay vị trí của file YAML, Backstage sử dụng **entity reference** — một định danh có cấu trúc xác định chính xác entity được nhắc tới. Ví dụ:
+So that these links do not depend on display names or YAML file paths, Backstage uses an **entity reference** — a structured identifier specifying the exact entity referred to. Example:
 
 ```text
 component:default/payments-api
@@ -13,27 +13,27 @@ system:default/payments
 api:default/payments-http
 ```
 
-Trong module **DEVOPS_BACKSTAGE**, Catalog là nền tảng kết nối metadata sở hữu với Software Templates, TechDocs và các tích hợp DevOps. Khi template tạo service mới, nó cần ghi đúng owner; khi người dùng xem một Component, portal cần tìm đúng System, API hoặc Resource liên quan. Entity reference giúp các plugin trao đổi những định danh ổn định theo cùng một quy ước.
+In the **DEVOPS_BACKSTAGE** module, the Catalog is the foundation connecting ownership metadata with Software Templates, TechDocs, and DevOps integrations. When a template creates a new service, it must record the right owner; when a user views a Component, the portal needs to find the right related System, API, or Resource. Entity references allow plugins to exchange stable identifiers following a single convention.
 
-Một entity reference không phải tên hiển thị, URL repository, đường dẫn YAML hay ID tự sinh của database. Nó xác định entity theo ba thành phần: **kind**, **namespace** và **name**.
+An entity reference is not a display name, repository URL, YAML path, or auto-generated database ID. It identifies an entity by three parts: **kind**, **namespace**, and **name**.
 
-## 2. Cấu trúc của entity reference
+## 2. Structure of an Entity Reference
 
-Dạng đầy đủ của một entity reference là:
+The full form of an entity reference is:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Part | Meaning | Example |
 | --- | --- | --- |
-| `kind` | Loại entity trong Catalog | `component`, `group`, `user`, `system`, `api`, `resource` |
-| `namespace` | Không gian tên để phân biệt entity cùng kind và name | `default`, `payments`, `platform` |
-| `name` | Tên định danh entity trong namespace và kind đó | `payments-api`, `platform-team`, `payments` |
+| `kind` | Entity type in the Catalog | `component`, `group`, `user`, `system`, `api`, `resource` |
+| `namespace` | Namespace distinguishing entities with the same kind and name | `default`, `payments`, `platform` |
+| `name` | Identifying name of the entity within that namespace and kind | `payments-api`, `platform-team`, `payments` |
 
-Ví dụ `component:default/payments-api` được đọc như sau: entity có kind `Component`, thuộc namespace `default`, tên `payments-api`.
+For example, `component:default/payments-api` reads as: an entity with kind `Component`, belonging to namespace `default`, named `payments-api`.
 
-Ba thành phần kết hợp tạo thành định danh. Vì thế, các reference dưới đây có thể chỉ tới những entity khác nhau:
+The three parts combine to form the identity. Thus, the references below can point to different entities:
 
 ```text
 component:default/payments-api
@@ -41,11 +41,11 @@ component:payments/payments-api
 resource:default/payments-api
 ```
 
-Hai dòng đầu khác namespace; dòng thứ ba khác kind. Không thể dùng riêng `payments-api` để phân biệt cả ba trường hợp.
+The first two lines differ in namespace; the third differs in kind. `payments-api` alone cannot distinguish all three cases.
 
-### Namespace `default`
+### The `default` Namespace
 
-Backstage dùng namespace mặc định là `default` khi entity không khai báo namespace. Do đó, một entity descriptor như sau:
+Backstage uses `default` as the default namespace when an entity does not declare a namespace. Therefore, an entity descriptor such as:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -58,36 +58,36 @@ spec:
   owner: group:default/platform-team
 ```
 
-có định danh đầy đủ:
+has the full identifier:
 
 ```text
 component:default/payments-api
 ```
 
-Nếu khai báo `metadata.namespace: payments`, định danh đầy đủ sẽ là `component:payments/payments-api`. Namespace là một phần của identity, không phải nhãn trang trí. Khi nhiều nhóm quản lý entity cùng tên, namespace giúp tránh va chạm và làm rõ phạm vi quản lý.
+If `metadata.namespace: payments` is declared, the full identifier becomes `component:payments/payments-api`. Namespace is part of the identity, not a decorative label. When multiple teams manage entities with the same name, namespaces prevent collisions and clarify governance scope.
 
-## 3. Reference đầy đủ và reference rút gọn
+## 3. Full References and Shorthand References
 
-Backstage cho phép một số dạng viết tắt khi ngữ cảnh đã xác định kind hoặc namespace mặc định. Việc rút gọn không thay đổi entity đích nếu các giá trị mặc định được áp dụng đúng.
+Backstage allows certain shorthand forms when the context already establishes a default kind or namespace. Shorthand does not change the target entity as long as the defaults are applied consistently.
 
-| Dạng viết | Ví dụ | Cách hiểu |
+| Form | Example | Interpretation |
 | --- | --- | --- |
-| Đầy đủ | `component:default/payments-api` | Có đủ kind, namespace và name |
-| Bỏ namespace | `component:payments-api` | Kind là `component`, namespace được hiểu là `default` |
-| Bỏ kind | `default/payments-api` | Namespace là `default`, kind lấy từ ngữ cảnh hoặc `defaultKind` |
-| Chỉ name | `payments-api` | Kind và namespace đều phải được xác định từ ngữ cảnh hoặc giá trị mặc định |
+| Full | `component:default/payments-api` | Includes kind, namespace, and name |
+| Namespace omitted | `component:payments-api` | Kind is `component`, namespace is assumed to be `default` |
+| Kind omitted | `default/payments-api` | Namespace is `default`, kind comes from context or `defaultKind` |
+| Name only | `payments-api` | Both kind and namespace must be determined from context or defaults |
 
-Một reference rút gọn chỉ an toàn khi bên đọc biết rõ các giá trị mặc định. Ví dụ, `payments-api` trong một trường đang chờ `Component` có thể được hiểu là `component:default/payments-api`; cùng chuỗi đó trong một trường chờ `API` có thể được hiểu thành `api:default/payments-api`.
+A shorthand reference is only safe when the reader clearly knows the default values. For instance, `payments-api` in a field expecting a `Component` may be interpreted as `component:default/payments-api`; the same string in a field expecting an `API` may be interpreted as `api:default/payments-api`.
 
-Vì vậy:
+Therefore:
 
-- Dùng reference đầy đủ trong metadata liên kết giữa entity, dữ liệu được lưu lâu dài, tích hợp backend và những nơi có thể mất ngữ cảnh.
-- Dùng reference rút gọn khi giao diện hoặc API đã quy định rõ kind/namespace mặc định và người nhập hiểu được quy ước.
-- Không loại bỏ namespace hoặc kind khỏi một giá trị chỉ vì hiện tại repository chỉ có một entity trùng tên. Sau này Catalog có thể chứa entity cùng tên ở namespace khác.
+- Use full references in metadata linking entities, persisted data, backend integrations, and anywhere context might be lost.
+- Use shorthand references when the UI or API already enforces explicit default kind/namespace and users understand the convention.
+- Do not strip namespace or kind from a value simply because a repository currently has only one entity with that name. Later, the Catalog may contain entities with the same name in different namespaces.
 
-## 4. Entity reference xuất hiện ở đâu trong Software Catalog?
+## 4. Where Do Entity References Appear in the Software Catalog?
 
-Reference thường xuất hiện trong `spec` của entity descriptor để tạo quan hệ giữa các entity. Ví dụ một Component của hệ thống thanh toán:
+References commonly appear in the `spec` of an entity descriptor to form relationships between entities. Example of a Component in the payment system:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -95,7 +95,7 @@ kind: Component
 metadata:
   name: payments-api
   namespace: default
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -110,17 +110,17 @@ spec:
     - api:default/payments-http
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `spec.owner` trỏ tới Group chịu trách nhiệm sở hữu Component.
-- `spec.system` trỏ tới System mà Component thuộc về.
-- `spec.dependsOn` liệt kê các Component hoặc Resource mà service phụ thuộc.
-- `spec.providesApis` trỏ tới API mà Component cung cấp.
-- Annotation TechDocs cho biết nơi chứa tài liệu được build theo cấu hình TechDocs của repository.
+- `spec.owner` points to the Group responsible for owning the Component.
+- `spec.system` points to the System the Component belongs to.
+- `spec.dependsOn` lists the Components or Resources the service depends on.
+- `spec.providesApis` points to the API provided by the Component.
+- The TechDocs annotation specifies where documentation is built from according to the repository's TechDocs configuration.
 
-Các reference trên chỉ tạo được quan hệ Catalog có ý nghĩa khi entity đích được Catalog nhận diện và các loại quan hệ được hỗ trợ. Viết đúng chuỗi reference không tự tạo entity còn thiếu; Catalog cần ingest descriptor tương ứng qua location hoặc provider đã cấu hình.
+The references above only create meaningful Catalog relations when the target entities are recognized by the Catalog and the relation types are supported. Writing a syntactically valid reference string does not automatically create missing entities; the Catalog needs to ingest the corresponding descriptors via configured locations or providers.
 
-### Quan hệ giữa entity
+### Relationships Between Entities
 
 ```mermaid
 flowchart TD
@@ -131,13 +131,13 @@ flowchart TD
     C -->|providesApis| A[API<br/>api:default/payments-http]
 ```
 
-Nhờ reference, Catalog có thể tạo các relation để người dùng duyệt từ owner tới các service do nhóm phụ trách, từ System tới các Component, hoặc từ Component tới dependency và API liên quan. Đây là cơ sở để dashboard ownership và trải nghiệm developer portal phản ánh cùng một đồ thị phần mềm.
+Using references, the Catalog builds relations so users can navigate from an owner to the services managed by that team, from a System to its Components, or from a Component to related dependencies and APIs. This enables ownership dashboards and the developer portal experience to reflect a unified software graph.
 
-## 5. Parse và stringify reference trong TypeScript
+## 5. Parsing and Stringifying References in TypeScript
 
-Trong plugin, nên dùng các hàm của package `@backstage/catalog-model` để phân tích và tạo entity reference. Tránh tự tách chuỗi bằng `split(':')` hoặc `split('/')`, vì reference có thể ở dạng rút gọn và cần áp dụng default kind/namespace.
+In plugins, use the functions from the `@backstage/catalog-model` package to parse and construct entity references. Avoid manually splitting strings with `split(':')` or `split('/')`, because references can be in shorthand form and require applying default kind/namespace.
 
-### Phân tích reference đầy đủ
+### Parsing a Full Reference
 
 ```ts
 import { parseEntityRef } from '@backstage/catalog-model';
@@ -149,7 +149,7 @@ console.log(ref.namespace); // default
 console.log(ref.name);      // payments-api
 ```
 
-`parseEntityRef` chuyển chuỗi thành đối tượng có các trường `kind`, `namespace` và `name`. Với reference rút gọn, truyền default rõ ràng để kết quả không phụ thuộc vào giả định ngầm:
+`parseEntityRef` converts a string into an object with `kind`, `namespace`, and `name` fields. For shorthand references, pass explicit defaults so the result does not depend on implicit assumptions:
 
 ```ts
 import { parseEntityRef } from '@backstage/catalog-model';
@@ -160,11 +160,11 @@ const ref = parseEntityRef('payments-api', {
 });
 ```
 
-Ở đây, chuỗi `payments-api` được diễn giải trong ngữ cảnh Component thuộc namespace `default`. Nếu caller không biết chắc kind hoặc namespace, hãy yêu cầu reference đầy đủ thay vì đoán.
+Here, the string `payments-api` is interpreted in the context of a Component in namespace `default`. If the caller is unsure of the kind or namespace, require a full reference instead of guessing.
 
-### Chuyển đối tượng thành reference đầy đủ
+### Converting an Object to a Full Reference
 
-Khi có entity object và cần tạo chuỗi định danh để lưu hoặc truyền sang API khác, dùng `stringifyEntityRef`:
+When you have an entity object and need to produce an identifier string to store or pass to another API, use `stringifyEntityRef`:
 
 ```ts
 import { stringifyEntityRef } from '@backstage/catalog-model';
@@ -178,7 +178,7 @@ const entityRef = stringifyEntityRef({
 // component:default/payments-api
 ```
 
-Với entity lấy từ Catalog, có thể tạo reference từ các trường định danh của nó:
+For an entity fetched from the Catalog, you can build the reference from its identifying fields:
 
 ```ts
 import { stringifyEntityRef } from '@backstage/catalog-model';
@@ -193,11 +193,11 @@ export function toEntityRef(entity: Entity): string {
 }
 ```
 
-`stringifyEntityRef` giúp định dạng theo quy ước chung và giảm nguy cơ tạo chuỗi sai do thiếu thành phần. Trong ứng dụng thực tế, ưu tiên các helper của catalog model thay vì tự xây dựng reference bằng nối chuỗi.
+`stringifyEntityRef` formats according to shared conventions and reduces the risk of malformed strings from missing parts. In real applications, prefer catalog model helpers over building references via string concatenation.
 
-### So sánh entity reference
+### Comparing Entity References
 
-Không so sánh entity object với một chuỗi reference hoặc chỉ so sánh `metadata.name`. Hãy chuẩn hóa cả hai về cùng định dạng trước khi so sánh:
+Do not compare an entity object against a reference string or compare only `metadata.name`. Normalize both to the same format before comparing:
 
 ```ts
 import {
@@ -216,11 +216,11 @@ const isSameEntity =
   stringifyEntityRef(selected) === stringifyEntityRef(current);
 ```
 
-Kết quả so sánh chỉ có ý nghĩa khi cả hai giá trị được diễn giải với cùng quy tắc chuẩn hóa. Nếu dữ liệu đến từ nguồn người dùng nhập, cần validate và xử lý lỗi parse trước khi sử dụng.
+Comparison results are only meaningful when both values are interpreted under the same normalization rules. If data comes from user input, validate and handle parse errors before using it.
 
-## 6. Dùng reference đầy đủ trong entity YAML
+## 6. Using Full References in Entity YAML
 
-Với dữ liệu được lưu trong Catalog, nên ghi rõ kind và namespace của các entity liên quan. Ví dụ Group sở hữu service:
+For data persisted in the Catalog, explicitly specify the kind and namespace of related entities. Example of a Group owning a service:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -235,7 +235,7 @@ spec:
   children: []
 ```
 
-Entity Component tham chiếu Group bằng reference đầy đủ:
+The Component entity references the Group using a full reference:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -249,26 +249,26 @@ spec:
   owner: group:default/platform-team
 ```
 
-Giá trị `metadata.name` là `platform-team`, còn `profile.displayName` là `Platform Team`. `spec.owner` phải trỏ tới entity định danh `Group`, không phải chuỗi display name. Hai giá trị có mục đích khác nhau: display name dành cho người dùng, entity reference dành cho quan hệ máy có thể phân giải.
+The `metadata.name` value is `platform-team`, whereas `profile.displayName` is `Platform Team`. `spec.owner` must point to the `Group` entity identifier, not the display name string. The two values serve different purposes: display name is for humans, while entity reference is for machine-resolvable relations.
 
-Khi owner là một User thay vì Group, reference phải nêu đúng kind và namespace của User. Trong nhiều tổ chức, Group được dùng làm owner để tránh gắn ownership vào một cá nhân; lựa chọn mô hình nào phụ thuộc quy trình quản trị và danh tính của tổ chức.
+When the owner is a User rather than a Group, the reference must specify the User's exact kind and namespace. In many organizations, Groups are used as owners to avoid tying ownership to an individual; which model to choose depends on the organization's governance and identity workflows.
 
-## 7. Entity reference trong Software Templates
+## 7. Entity References in Software Templates
 
-Software Templates thường yêu cầu người tạo chọn owner cho service mới. Backstage Scaffolder có thể dùng trường `OwnerPicker` để người dùng chọn entity từ Catalog. Ví dụ phần schema của template:
+Software Templates typically ask the creator to choose an owner for a new service. Backstage Scaffolder can use the `OwnerPicker` field so users select an entity from the Catalog. Example template schema snippet:
 
 ```yaml
 parameters:
-  - title: Thông tin service
+  - title: Service Information
     required:
       - name
       - owner
     properties:
       name:
-        title: Tên service
+        title: Service name
         type: string
       owner:
-        title: Nhóm sở hữu
+        title: Owning team
         type: string
         ui:field: OwnerPicker
         ui:options:
@@ -276,7 +276,7 @@ parameters:
             kind: Group
 ```
 
-Giá trị `owner` do picker trả về là entity reference, thường ở dạng đầy đủ. Template có thể truyền giá trị đó vào descriptor được sinh ra:
+The `owner` value returned by the picker is an entity reference, usually in full form. The template can pass that value into the generated descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -289,21 +289,21 @@ spec:
   owner: ${{ parameters.owner }}
 ```
 
-Ví dụ minh họa cú pháp template và field picker; cần bảo đảm phiên bản Scaffolder và schema UI của repository hỗ trợ field/options đang dùng. Với custom picker hoặc input text thông thường, đừng giả định người dùng đã chọn một entity hợp lệ. Cần xác minh reference được trả về có đúng kind, namespace và entity tồn tại theo quy trình Catalog của tổ chức.
+This example illustrates template syntax and field pickers; ensure the repository's Scaffolder version and UI schema support the field/options used. With custom pickers or plain text inputs, never assume the user selected a valid entity. Verify that the returned reference has the expected kind and namespace and that the entity exists according to your organization's Catalog workflow.
 
-Khi template tạo repository, metadata owner được ghi vào `catalog-info.yaml`. Catalog ingest descriptor đó để liên kết Component với Group; trang entity và dashboard ownership sau đó dùng cùng reference. Nếu template lưu display name như `Platform Team` vào `spec.owner`, quan hệ có thể không phân giải được.
+When the template creates a repository, the owner metadata is written into `catalog-info.yaml`. The Catalog ingests that descriptor to link the Component with the Group; the entity page and ownership dashboard then use the same reference. If the template stores a display name like `Platform Team` in `spec.owner`, the relation may fail to resolve.
 
-## 8. Reference đầy đủ trong API và giao diện plugin
+## 8. Full References in Plugin APIs and UI
 
-API giữa các plugin nên truyền entity reference thay vì chỉ truyền tên. Ví dụ, backend endpoint có thể nhận query parameter `entityRef` để xác định entity cần thao tác:
+APIs between plugins should pass entity references rather than just names. For example, a backend endpoint can accept a query parameter `entityRef` to identify the target entity:
 
 ```text
 GET /api/portal/service-health?entityRef=component%3Adefault%2Fpayments-api
 ```
 
-Trong URL, ký tự `:` và `/` được URL-encode. Backend cần parse giá trị, xác thực định dạng và kiểm tra caller có quyền xem dữ liệu entity đó. Entity reference là định danh, **không phải bằng chứng phân quyền**; biết reference của một service không có nghĩa người dùng được phép truy cập mọi thông tin liên quan.
+In the URL, `:` and `/` characters are URL-encoded. The backend must parse the value, validate its format, and check that the caller has permission to view that entity's data. An entity reference is an identifier, **not proof of authorization**; knowing a service's reference does not mean a user is allowed to access all related information.
 
-Ở frontend, khi người dùng chọn một entity từ Catalog, có thể tạo chuỗi định danh từ object trước khi gọi API:
+On the frontend, when a user selects an entity from the Catalog, you can build the identifier string from the object before calling the API:
 
 ```tsx
 import type { Entity } from '@backstage/catalog-model';
@@ -322,45 +322,45 @@ export function openServiceHealth(entity: Entity) {
 }
 ```
 
-Đoạn code tập trung minh họa việc truyền identity. Ứng dụng Backstage thực tế nên dùng API discovery/fetch phù hợp của nền tảng để xử lý base URL, authentication và các middleware; không hardcode origin hoặc bỏ qua API client của hệ thống.
+This snippet focuses on passing identity. Real Backstage applications should use the platform's appropriate API discovery/fetch APIs to handle base URLs, authentication, and middleware; do not hardcode origins or bypass the system's API client.
 
-## 9. Lỗi thường gặp khi dùng reference
+## 9. Common Errors When Using References
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Entity relation không xuất hiện | `spec.owner`, `spec.system` hoặc dependency trỏ sai reference | Kiểm tra kind, namespace và name của entity đích |
-| Reference chỉ có name nhưng parse sai kind | Caller không truyền `defaultKind` phù hợp | Dùng reference đầy đủ hoặc đặt default kind rõ ràng |
-| Entity được tạo trong namespace khác dự kiến | `metadata.namespace` khác `default` hoặc bị bỏ qua khi tạo reference | Kiểm tra namespace của entity nguồn và entity đích |
-| Hai entity trùng tên gây chọn nhầm | Chỉ dùng `metadata.name` hoặc reference rút gọn | So sánh và lưu reference đầy đủ |
-| Owner không được Catalog phân giải | Dùng display name hoặc Group chưa được ingest | Dùng `group:<namespace>/<name>` và xác nhận Group tồn tại |
-| `parseEntityRef` ném lỗi | Chuỗi rỗng, sai cú pháp hoặc dữ liệu không hợp lệ | Validate input, xử lý lỗi parse và thông báo rõ cho người dùng |
-| Reference bị ghép sai khi có slash/colon | Tự parse bằng `split` | Dùng `parseEntityRef` và `stringifyEntityRef` |
-| Template tạo entity nhưng thiếu owner | Input tùy chọn hoặc custom field không trả reference | Đánh dấu owner bắt buộc và validate trước khi render descriptor |
-| API tìm được entity nhưng người gọi không được phép xem | Nhầm entity reference với quyền truy cập | Enforce authentication/authorization ở backend |
+| Entity relation does not appear | `spec.owner`, `spec.system`, or dependency points to the wrong reference | Verify the target entity's kind, namespace, and name |
+| Name-only reference parses with the wrong kind | Caller did not pass the appropriate `defaultKind` | Use a full reference or set an explicit default kind |
+| Entity created in an unexpected namespace | `metadata.namespace` differs from `default` or was omitted when building the reference | Check the namespaces of both source and target entities |
+| Two entities with the same name cause mis-selection | Relying only on `metadata.name` or a shorthand reference | Compare and store full references |
+| Owner is not resolved by the Catalog | Used display name or Group has not been ingested yet | Use `group:<namespace>/<name>` and verify the Group exists |
+| `parseEntityRef` throws an error | Empty string, invalid syntax, or malformed input | Validate input, handle parse errors, and show a clear message to the user |
+| Reference gets mangled when containing slashes/colons | Parsing manually with `split` | Use `parseEntityRef` and `stringifyEntityRef` |
+| Template creates entity without an owner | Optional input or custom field did not return a reference | Mark owner required and validate before rendering the descriptor |
+| API finds entity but caller is unauthorized | Confusing entity reference with access permissions | Enforce authentication/authorization on the backend |
 
-### Phân biệt lỗi định dạng và lỗi phân giải
+### Distinguishing Format Errors from Resolution Errors
 
-Hai trường hợp sau không giống nhau:
+These two cases are not the same:
 
-- **Reference sai cú pháp:** parser không thể diễn giải chuỗi thành kind, namespace và name.
-- **Reference hợp lệ nhưng entity không tồn tại trong Catalog:** parser có thể phân tích thành công, nhưng Catalog không có entity tương ứng hoặc chưa ingest location chứa entity đó.
+- **Malformed reference syntax:** the parser cannot interpret the string into kind, namespace, and name.
+- **Valid reference but entity does not exist in the Catalog:** the parser succeeds, but the Catalog has no matching entity or has not ingested the location containing it.
 
-Trong xử lý lỗi, hãy báo đúng nguyên nhân. Sửa cú pháp không giải quyết việc thiếu entity; ngược lại, ingest thêm một entity không sửa được một chuỗi reference bị sai định dạng.
+In error handling, report the exact cause. Fixing syntax does not resolve a missing entity; conversely, ingesting another entity does not fix a malformed reference string.
 
-## 10. Thực hành với một quan hệ ownership
+## 10. Hands-On Practice with an Ownership Relation
 
-Thực hiện trong môi trường Backstage phát triển hoặc repository mẫu:
+Carry out in a Backstage development environment or sample repository:
 
-1. Tạo hoặc xác định một Group có `kind: Group`, `metadata.name: platform-team` và namespace `default`.
-2. Tạo một Component có `metadata.name: payments-api` và `spec.owner: group:default/platform-team`.
-3. Đăng ký location chứa các descriptor vào Catalog theo quy trình của môi trường.
-4. Mở Catalog, tìm Component và kiểm tra quan hệ owner được hiển thị đúng Group.
-5. Trong một TypeScript playground hoặc test của plugin, parse `component:default/payments-api` rồi stringify lại để kiểm tra reference đầy đủ.
-6. Parse `payments-api` với `defaultKind: 'Component'` và `defaultNamespace: 'default'`; so sánh kết quả với reference đầy đủ.
-7. Thử một reference sai cú pháp và một reference đúng cú pháp nhưng chưa có entity trong Catalog; quan sát hai loại lỗi khác nhau.
-8. Nếu có Software Template, cấu hình OwnerPicker chỉ cho phép chọn Group và xác nhận descriptor được sinh ra lưu reference đầy đủ.
+1. Create or locate a Group with `kind: Group`, `metadata.name: platform-team`, and namespace `default`.
+2. Create a Component with `metadata.name: payments-api` and `spec.owner: group:default/platform-team`.
+3. Register the location containing the descriptors into the Catalog following your environment's workflow.
+4. Open the Catalog, find the Component, and verify the owner relation displays the right Group.
+5. In a TypeScript playground or plugin test, parse `component:default/payments-api` and stringify it back to verify the full reference.
+6. Parse `payments-api` with `defaultKind: 'Component'` and `defaultNamespace: 'default'`; compare the result with the full reference.
+7. Test one syntactically invalid reference and one syntactically valid reference whose entity is not yet in the Catalog; observe the two different error types.
+8. If using a Software Template, configure `OwnerPicker` to allow selecting only Groups and confirm the generated descriptor stores the full reference.
 
-Ví dụ test đơn giản cho parse/stringify:
+Simple test example for parse/stringify:
 
 ```ts
 import {
@@ -388,34 +388,34 @@ describe('entity reference', () => {
 });
 ```
 
-Đây là test minh họa cho package `@backstage/catalog-model`; cần chạy trong workspace có dependency và test runner đã cấu hình. Test parse/stringify kiểm tra định dạng và quy tắc mặc định, còn việc entity có thực sự tồn tại cần kiểm tra qua Catalog API hoặc integration test.
+This is an illustrative test for the `@backstage/catalog-model` package; run it in a workspace with configured dependencies and test runner. Parse/stringify tests verify formatting and default rules, whereas whether an entity actually exists must be checked via the Catalog API or integration tests.
 
-## 11. Quy tắc lựa chọn reference
+## 11. Rules for Choosing References
 
-| Ngữ cảnh | Cách dùng khuyến nghị | Lý do |
+| Context | Recommended Usage | Reason |
 | --- | --- | --- |
-| `spec.owner`, `spec.system`, `spec.dependsOn` | Reference đầy đủ | Dữ liệu được lưu và cần phân giải ổn định |
-| Template OwnerPicker | Chấp nhận reference do picker trả về; kiểm tra kind/namespace theo yêu cầu | UI đã có ngữ cảnh lựa chọn từ Catalog |
-| Ô nhập tên đơn giản | Chỉ cho phép dạng rút gọn nếu kind/default đã cố định và có validation | Tránh hiểu nhầm tên entity |
-| API giữa frontend và backend | Reference đầy đủ | Không phụ thuộc default ẩn ở hai phía |
-| So sánh hai entity | Parse/normalize rồi stringify cùng quy tắc | Không nhầm entity trùng name |
-| Log hoặc audit | Ghi reference đầy đủ khi cần định danh entity | Dễ truy vết owner và đối tượng tác động |
+| `spec.owner`, `spec.system`, `spec.dependsOn` | Full reference | Data is persisted and needs stable resolution |
+| Template `OwnerPicker` | Accept the reference returned by the picker; validate kind/namespace as required | UI already has selection context from the Catalog |
+| Simple name input box | Allow shorthand only if kind/defaults are fixed and validated | Avoids entity name ambiguity |
+| API between frontend and backend | Full reference | Does not rely on implicit defaults on either side |
+| Comparing two entities | Parse/normalize then stringify with the same rules | Prevents confusing entities sharing the same name |
+| Logs or audit trails | Record full reference when identifying an entity | Easy to trace owner and affected object |
 
-Một quy ước hữu ích là **dùng reference đầy đủ làm dạng lưu trữ và trao đổi chuẩn**, chỉ chấp nhận reference rút gọn tại biên giao diện khi ngữ cảnh đã xác định. Quy tắc này giảm lỗi khi portal lớn dần, thêm namespace mới hoặc có nhiều plugin cùng trao đổi dữ liệu Catalog.
+A useful rule of thumb is to **use full references as the canonical storage and interchange format**, accepting shorthand references only at UI boundaries where context is well defined. This minimizes bugs as the portal grows, new namespaces are added, or multiple plugins exchange Catalog data.
 
-## 12. Checklist và tiêu chí hoàn thành
+## 12. Checklist and Completion Criteria
 
-Trước khi đưa một entity reference vào Catalog hoặc plugin, hãy xác nhận:
+Before putting an entity reference into the Catalog or a plugin, confirm:
 
-- [ ] Biết rõ kind của entity đích (`Component`, `Group`, `System`, `API`, `Resource` hoặc loại phù hợp).
-- [ ] Namespace của entity được xác định; không mặc định `default` nếu metadata khai báo namespace khác.
-- [ ] Name lấy từ `metadata.name`, không lấy nhầm display name hoặc tên repository.
-- [ ] Reference lưu trong metadata/contract có đủ kind, namespace và name.
-- [ ] Nếu dùng dạng rút gọn, caller đã truyền `defaultKind`/`defaultNamespace` hoặc có ngữ cảnh tương đương rõ ràng.
-- [ ] Code dùng `parseEntityRef` và `stringifyEntityRef`, không tự tách chuỗi.
-- [ ] Entity đích đã được Catalog ingest; cú pháp hợp lệ không thay thế việc xác nhận entity tồn tại.
-- [ ] API kiểm tra quyền truy cập riêng; entity reference không phải token hoặc permission.
-- [ ] Software Template lưu owner reference đúng định dạng và kiểm tra loại entity được phép chọn.
-- [ ] Có test cho reference đầy đủ, reference rút gọn, giá trị không hợp lệ và các namespace khác nhau khi cần.
+- [ ] The target entity's kind is clearly known (`Component`, `Group`, `System`, `API`, `Resource`, or the appropriate type).
+- [ ] The entity's namespace is identified; do not assume `default` if metadata declares another namespace.
+- [ ] Name is taken from `metadata.name`, not mistaken for display name or repository name.
+- [ ] References stored in metadata/contracts include full kind, namespace, and name.
+- [ ] If shorthand is used, the caller passes `defaultKind`/`defaultNamespace` or has an equally clear context.
+- [ ] Code uses `parseEntityRef` and `stringifyEntityRef`, rather than splitting strings manually.
+- [ ] The target entity has been ingested by the Catalog; valid syntax does not replace verifying entity existence.
+- [ ] APIs check access permissions separately; an entity reference is not a token or permission.
+- [ ] Software Templates store owner references in the proper format and validate selectable entity types.
+- [ ] Tests cover full references, shorthand references, invalid values, and multiple namespaces where needed.
 
-Người học hoàn thành chủ đề **Software Catalog — Sử dụng entity reference đầy đủ hoặc rút gọn** khi có thể giải thích cấu trúc `kind:namespace/name`, xác định lúc nào có thể bỏ kind/namespace, dùng helper của `@backstage/catalog-model` để parse và stringify, và tạo được quan hệ owner giữa Component với Group. Đây là kỹ năng nền tảng để metadata sở hữu, Software Templates và các plugin trong **DEVOPS_BACKSTAGE** cùng tham chiếu chính xác một entity.
+Learners complete the topic **Software Catalog — Using Full or Shorthand Entity References** when they can explain the `kind:namespace/name` structure, determine when kind/namespace may be omitted, use `@backstage/catalog-model` helpers to parse and stringify, and establish owner relations between a Component and a Group. This is a foundational skill so ownership metadata, Software Templates, and plugins in **DEVOPS_BACKSTAGE** all refer to the exact same entity.

@@ -1,88 +1,88 @@
-# Mô phỏng lỗi rồi kiểm chứng khôi phục không mất hoặc nhân đôi kết quả
+# Simulating Failures and Verifying Recovery Without Loss or Duplication
 
-> **Chương: Thực hành tổng hợp — module `DATA_PROCESSING`.** Khi thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, kết quả đúng ở lần chạy bình thường là chưa đủ. Batch có thể dừng giữa hai file; streaming có thể phát lại sự kiện sau khi worker chết; xử lý phân tán có thể thay đổi owner của partition. Bài này hướng dẫn một bài thực hành **tiêm lỗi (fault injection) → khởi động lại → phát lại → đối soát**, với mục tiêu không bỏ sót sự kiện hợp lệ và không nhân đôi tác động lên kết quả. Phần mô phỏng dùng Java 17/JUnit 5, sau đó mở rộng sang checkpoint, state, cửa sổ thời gian, backpressure, sink thật và quy trình vận hành.
+> **Chapter: Integrated Practice — `DATA_PROCESSING` module.** When building pipelines to normalize, filter, transform, group, join, and aggregate with Java Collections and the Stream API, passing the normal run is not enough. Batch jobs can halt between files; streaming jobs can replay events after a worker dies; distributed processors can reassign partition ownership. This lesson guides an integrated **fault injection → restart → replay → reconciliation** exercise aimed at never dropping valid events and never duplicating effects on outputs. The simulation uses Java 17 / JUnit 5, then extends to checkpoints, state, time windows, backpressure, real sinks, and operational runbooks.
 
-## 1. Mục tiêu và tiêu chí đạt
+## 1. Objectives and Pass Criteria
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **nguồn phát lại ít nhất một lần** (*at-least-once delivery*) có thể gây cộng trùng nếu sink không idempotent.
-2. Phân biệt **đã xử lý trong RAM**, **đã commit sink**, **đã lưu vị trí nguồn** và **đã phản hồi thành công**: bốn mốc không tự động xảy ra cùng lúc.
-3. Xây dựng bộ xử lý có **định danh sự kiện**, cập nhật tổng và dấu đã xử lý trong một ranh giới nguyên tử, rồi mới cập nhật checkpoint.
-4. Mô phỏng lỗi ở ít nhất ba điểm, khởi động một worker mới từ state bền vững giả lập và đối soát bằng đáp án độc lập.
-5. Thiết kế các phép kiểm chứng bổ sung cho dữ liệu lỗi, thay đổi/chỉnh sửa dữ liệu (CDC), cửa sổ thời gian, nhiều partition và sink thật.
+1. Explain why **at-least-once delivery** causes double-counting if the sink is not idempotent.
+2. Distinguish **processed in RAM**, **sink committed**, **source position persisted**, and **success acknowledged**: four milestones that do not happen simultaneously by default.
+3. Build a processor with **event identities**, updating totals and processed markers inside an atomic boundary before advancing checkpoints.
+4. Inject failures at three or more points, start a new worker from simulated durable state, and reconcile against an independent oracle.
+5. Design additional verification checks for bad records, data mutations/deletions (CDC), time windows, multiple partitions, and real sinks.
 
-**Điều kiện PASS của bài mô phỏng:** với bộ dữ liệu đã chốt, sau mọi lần phục hồi có thể hoàn tất đến offset cuối; tổng theo từng khách hàng khớp phép tính lại; mỗi `eventId` hợp lệ chỉ tạo hiệu ứng nghiệp vụ một lần; không bị trôi checkpoint và không chấp nhận âm thầm hai payload khác nhau mang cùng ID.
+**PASS criteria for the simulation:** over the fixed dataset, after every recovery path the run completes to the final offset; per-customer totals match recomputation; every valid `eventId` applies its business effect once; checkpoints never drift past committed effects; and conflicting payloads sharing an ID are never silently accepted.
 
-## 2. Hiểu chính xác “không mất hoặc nhân đôi”
+## 2. Defining "No Loss or Duplication" Precisely
 
-Có ba khái niệm cần tách biệt:
+Three concepts to separate:
 
-| Tính chất | Ý nghĩa | Chưa đủ để kết luận |
+| Property | Meaning | Insufficient on its own |
 | --- | --- | --- |
-| **At-most-once** | Có thể bỏ sự kiện nhưng tránh phát lại | Không đáp ứng yêu cầu không mất dữ liệu |
-| **At-least-once** | Sự kiện có thể được phát lại cho đến khi được xác nhận | Không tự chống cộng trùng vào bảng tổng |
-| **Effectively-once tại sink** | Nhiều lần nhận cùng sự kiện nhưng **hiệu ứng nghiệp vụ đã commit** chỉ xảy ra một lần | Không có nghĩa mọi side effect ở mọi hệ thống đều exactly-once |
+| **At-most-once** | May drop events to avoid redelivery | Fails zero-data-loss requirements |
+| **At-least-once** | May redeliver events until acknowledged | Does not prevent double-counting in totals |
+| **Effectively-once at sink** | Multiple deliveries produce **a single committed business effect** | Does not imply every side effect in every external system is exactly-once |
 
-Trong bài thực hành, nguồn là danh sách sự kiện bất biến, mỗi vị trí có một `offset` liên tục. Mô hình cam kết hiệu ứng **effectively-once đối với một sink** nhờ `eventId` và giao dịch logic; checkpoint của nguồn được ghi **sau** khi sink commit. Mô phỏng không khẳng định đã chứng minh end-to-end exactly-once cho DB, broker, API bên ngoài hoặc nhiều sink độc lập.
+In this exercise, the source is an immutable list of events with contiguous `offset` positions. The model achieves **effectively-once effects on one sink** via `eventId` and a logical transaction; source checkpoints persist **after** sink commits. The simulation does not claim to prove end-to-end exactly-once across separate DBs, brokers, external APIs, or multiple independent sinks.
 
-**Bất biến cần kiểm tra:**
+**Invariants to verify:**
 
-- **Không mất:** với mỗi vị trí nguồn đã được đánh dấu hoàn tất, sự kiện tương ứng đã có một kết quả bền vững: được áp dụng một lần, bị nhận dạng là phát lại hợp lệ, hoặc được ghi cách ly bền vững theo chính sách lỗi.
-- **Không nhân đôi:** một `eventId` với cùng payload chỉ góp vào tổng một lần, bất kể bị đọc lại bao nhiêu lần hoặc xuất hiện ở nhiều offset.
-- **Kết quả đúng:** tổng theo khóa ở sink = tổng tính lại từ tập `eventId` duy nhất có đóng góp, ở **cùng mốc nguồn và cùng quy tắc**.
-- **Phục hồi lặp lại:** chạy lại worker thêm lần nữa sau khi hoàn tất không thay đổi kết quả, số ID đã ghi hay vị trí nguồn.
+- **No loss:** for every source position marked complete, its event has a durable outcome: applied once, recognized as a valid replay, or durably quarantined per error policy.
+- **No duplication:** one `eventId` with the same payload contributes to totals once, regardless of how many times it is reread or repeated across offsets.
+- **Correct result:** per-key sink totals equal recomputation over unique contributing `eventId`s at **the same source cut and rules**.
+- **Repeated recovery:** restarting a worker again after completion changes neither outputs, recorded IDs, nor source position.
 
-Các bất biến phụ thuộc hợp đồng đầu vào. Nếu hai sự kiện có cùng `eventId` nhưng payload khác nhau, đó là **xung đột cần xử lý**, không nên tùy tiện chọn bản đầu tiên rồi tuyên bố “không trùng”.
+Invariants depend on the input contract. Two events with the same `eventId` but differing payloads constitute a **conflict requiring handling**, never arbitrarily picking the first one and calling it "deduplicated."
 
-## 3. Phạm vi và dữ liệu cố định của bài thực hành
+## 3. Scope and Fixed Dataset of the Exercise
 
-Ta xử lý sự kiện đơn hàng **append-only, bất biến**. Mỗi sự kiện gồm `offset`, `eventId`, `customerId`, số tiền nguyên cent và trạng thái. Khóa khách hàng được chuẩn hóa (loại khoảng trắng đầu/cuối, viết hoa bằng `Locale.ROOT`). Chỉ bản ghi `PAID` có `amountCents > 0` đóng góp doanh thu. Trạng thái `PENDING` và số tiền bằng 0 vẫn được ghi nhận là đã xử lý, nhưng không tăng tổng.
+We process **append-only, immutable** order events. Each event has `offset`, `eventId`, `customerId`, whole-cent amount, and status. Customer keys are normalized (trim outer whitespace, uppercase via `Locale.ROOT`). Only `PAID` records with `amountCents > 0` contribute revenue. `PENDING` and zero-cent records are still recorded as processed without incrementing totals.
 
-**Bộ đầu vào mẫu:**
+**Sample input dataset:**
 
-| Offset | Event ID | Customer | Cent | Trạng thái | Hiệu ứng lần đầu |
+| Offset | Event ID | Customer | Cents | Status | First-time effect |
 | ---: | --- | --- | ---: | --- | --- |
 | 0 | `e1` | ` a ` | 100 | PAID | A +100 |
 | 1 | `e2` | B | 200 | PAID | B +200 |
-| 2 | `e3` | A | 50 | PENDING | Không cộng |
-| 3 | `e2` | B | 200 | PAID | Trùng đúng `e2`: không cộng |
+| 2 | `e3` | A | 50 | PENDING | Not added |
+| 3 | `e2` | B | 200 | PAID | Exact duplicate `e2`: not added |
 | 4 | `e4` | A | 25 | PAID | A +25 |
-| 5 | `e5` | B | 0 | PAID | Không cộng |
+| 5 | `e5` | B | 0 | PAID | Not added |
 
-Kết quả chuẩn, tính tay:
+Hand-calculated oracle:
 
-- Đã đọc **6 vị trí**, nhưng chỉ có **5 `eventId` khác nhau**.
-- Có **3 sự kiện tạo đóng góp tiền**: `e1`, `e2` và `e4`.
-- Tổng `A = 125` cent, `B = 200` cent; tổng toàn pipeline = **325 cent**.
-- Offset cuối đã hoàn tất là **5** (đánh số bắt đầu từ 0).
+- Read **6 positions**, containing **5 distinct `eventId`s**.
+- **3 events contribute money**: `e1`, `e2`, and `e4`.
+- Totals: `A = 125` cents, `B = 200` cents; pipeline grand total = **325 cents**.
+- Final completed offset is **5** (0-indexed).
 
-> Ví dụ này **không** mô tả CDC update/delete. Nếu `e2` được sửa tiền từ 200 thành 250, không thể chỉ gửi lại `e2` với payload mới và mong hệ thống tự cập nhật: mô hình hiện tại sẽ báo xung đột. Bài toán CDC cần `recordId + version`, lưu ảnh cũ/mới và áp dụng delta hoặc rebuild phù hợp. Ta giữ ví dụ append-only để thấy rõ cơ chế fault injection và chống replay trước khi mở rộng.
+> This example **does not** model CDC updates/deletes. If `e2` is amended from 200 to 250, you cannot simply resend `e2` with a new payload expecting an automatic update: the current model flags a conflict. CDC requires `recordId + version`, retaining before/after images and applying deltas or rebuilds. We keep an append-only example first to highlight fault injection and replay protection before scaling.
 
-## 4. Kiến trúc mô phỏng và thứ tự commit
+## 4. Simulation Architecture and Commit Order
 
 ```mermaid
 flowchart LR
-    A[(Nguồn bất biến theo offset)] --> B[Worker / validate]
+    A[(Immutable offset-ordered source)] --> B[Worker / validate]
     B --> C{Sink transaction}
-    C --> D[(Ledger eventId + tổng theo khóa)]
+    C --> D[(eventId ledger + keyed totals)]
     D --> E[(Checkpoint offset)]
-    E --> F[ACK / hoàn tất]
-    B -.-> X1[Tiêm lỗi trước sink]
-    D -.-> X2[Tiêm lỗi trước checkpoint]
-    E -.-> X3[Tiêm lỗi trước ACK]
-    A -. Phục hồi .-> B
+    E --> F[ACK / complete]
+    B -.-> X1[Inject fault before sink]
+    D -.-> X2[Inject fault before checkpoint]
+    E -.-> X3[Inject fault before ACK]
+    A -. Recover .-> B
 ```
 
-Các thành phần:
+Components:
 
-1. **Source:** danh sách có vị trí 0..N, nguồn cho phép đọc lại khi worker khởi động.
-2. **TxSink:** giữ hai cấu trúc cùng một ranh giới commit: `processed[eventId] = payload` và `totals[customer] = totalCents`. Lưu dấu trước khi cập nhật tổng, hoặc ngược lại, **không đủ** nếu hai ghi không nguyên tử.
-3. **OffsetStore:** nhớ `lastCommittedOffset`; ban đầu là `-1`, ghi khi sink đã hoàn tất sự kiện.
-4. **Worker:** đọc tuần tự những offset lớn hơn checkpoint. Nếu cùng sự kiện được gửi lại, sink nhận ra và không cộng lần hai.
-5. **Fault injector:** cố ý ném lỗi tại một trong ba điểm, đại diện việc tiến trình ngừng trước khi người gọi thấy thành công.
+1. **Source:** indexed list 0..N allowing workers to reread from any position on restart.
+2. **TxSink:** keeps two structures in one commit boundary: `processed[eventId] = payload` and `totals[customer] = totalCents`. Recording the marker before updating totals—or vice versa—is **insufficient** unless both writes are atomic.
+3. **OffsetStore:** remembers `lastCommittedOffset`; starts at `-1` and updates only after sink completion.
+4. **Worker:** reads sequentially from offsets greater than the checkpoint. If the same event arrives again, the sink recognizes it and skips re-adding.
+5. **Fault injector:** deliberately throws at one of three points, modeling process termination before the caller sees completion.
 
-**Thứ tự bắt buộc trong mô hình:**
+**Mandatory order in this model:**
 
 ```text
 read next event
@@ -93,26 +93,26 @@ read next event
   -> ACK / return success
 ```
 
-Tại mỗi ranh giới, lưu ý:
+At each boundary, observe:
 
-| Thời điểm dừng | Điều gì đã tồn tại? | Khi chạy lại |
+| Stop point | What is already durable? | On restart |
 | --- | --- | --- |
-| **Trước sink commit** | Chưa có hiệu ứng của sự kiện hiện tại; checkpoint chưa tiến | Đọc lại và áp dụng sự kiện |
-| **Sau sink commit, trước checkpoint** | Sink đã áp dụng một lần; checkpoint còn ở offset cũ | Đọc lại; marker `eventId` khiến hiệu ứng không lặp |
-| **Sau checkpoint, trước ACK** | Sink và checkpoint đều đã hoàn tất | Worker mới bỏ qua offset đã xác nhận |
+| **Before sink commit** | No effect for current event; checkpoint unchanged | Rereads and applies event |
+| **After sink commit, before checkpoint** | Sink applied once; checkpoint still at prior offset | Rereads; `eventId` marker prevents duplicate effect |
+| **After checkpoint, before ACK** | Both sink and checkpoint committed | New worker skips committed offset |
 
-**Phản ví dụ nguy hiểm:** nếu checkpoint được ghi **trước** sink commit, rồi tiến trình dừng, worker mới sẽ bỏ qua sự kiện chưa từng tới sink. Đây là trường hợp *mất dữ liệu*, nên không sử dụng trình tự này.
+**Dangerous counterexample:** persisting the checkpoint **before** the sink commits and crashing in between causes the new worker to skip an event that never reached the sink. That causes *data loss* and must be avoided.
 
-## 5. Chuẩn bị bài lab
+## 5. Preparing the Lab
 
-Yêu cầu để thực hành theo code: Java 17 trở lên và JUnit Jupiter 5 trên test classpath. Không cần broker hay DB thật để chạy **mô phỏng ở mức unit test**. Hai file ví dụ trong tài liệu là:
+Code requirements: Java 17+ and JUnit Jupiter 5 on the test classpath. No real broker or database is needed to run the **unit-level simulation**. The two example files in this guide are:
 
-- `src/main/java/example/processing/RecoveryLab.java`: mô hình source, sink, checkpoint và chèn lỗi.
-- `src/test/java/example/processing/RecoveryLabTest.java`: kiểm thử tự động khôi phục và đối soát.
+- `src/main/java/example/processing/RecoveryLab.java`: source, sink, checkpoint, and fault injection models.
+- `src/test/java/example/processing/RecoveryLabTest.java`: automated recovery and reconciliation tests.
 
-Đây là **đường dẫn bài tập minh họa**; nội dung bài học không tự tạo hai file source trong dự án của người học. Nếu chạy thật, người học tạo chúng trong một dự án Java có JUnit 5 rồi chạy bài kiểm thử bằng IDE hoặc hệ thống build của dự án.
+These are **illustrative exercise paths**; the documentation does not create files in your workspace automatically. To run them, place them into a Java project with JUnit 5 and execute via your IDE or build tool.
 
-### 5.1. Mã mô phỏng Java 17
+### 5.1. Java 17 Simulation Code
 
 ```java
 package example.processing;
@@ -140,7 +140,7 @@ public final class RecoveryLab {
                     || status == null || amountCents < 0) {
                 throw new IllegalArgumentException("Invalid event");
             }
-            eventId = eventId.strip();                 // ID phân biệt hoa/thường
+            eventId = eventId.strip();                 // Case-sensitive ID
             customerId = customerId.strip().toUpperCase(Locale.ROOT);
             if (eventId.isEmpty() || customerId.isEmpty()) {
                 throw new IllegalArgumentException("Blank event/customer ID");
@@ -181,8 +181,8 @@ public final class RecoveryLab {
         }
     }
 
-    // GIẢ LẬP kho bền vững. Worker mới tiếp tục dùng cùng object này.
-    // Hai map được tính hoàn chỉnh trước khi cập nhật state mô phỏng.
+    // SIMULATES durable storage. New workers reuse this same instance.
+    // Both maps are prepared completely before swapping simulated state.
     public static final class TxSink {
         private Map<String, Payload> processed = Map.of();
         private Map<String, Long> totals = Map.of();
@@ -198,7 +198,7 @@ public final class RecoveryLab {
                             "Same eventId with conflicting payload: "
                             + event.eventId());
                 }
-                return; // replay hợp lệ: không áp dụng lại
+                return; // valid replay: do not reapply
             }
 
             Map<String, Payload> nextProcessed = new HashMap<>(processed);
@@ -210,7 +210,7 @@ public final class RecoveryLab {
             }
             nextProcessed.put(event.eventId(), payload);
 
-            // Chuẩn bị trước khi thay snapshot công khai.
+            // Prepare before publishing updated snapshots.
             Map<String, Payload> committedProcessed =
                     Map.copyOf(nextProcessed);
             Map<String, Long> committedTotals = Map.copyOf(nextTotals);
@@ -227,7 +227,7 @@ public final class RecoveryLab {
         }
     }
 
-    // GIẢ LẬP checkpoint bền vững cho nguồn đơn partition và offset liên tục.
+    // SIMULATES durable checkpoint for a single-partition contiguous source.
     public static final class OffsetStore {
         private long lastCommitted = -1;
 
@@ -260,7 +260,7 @@ public final class RecoveryLab {
             for (Event event : source) {
                 long last = checkpoint.lastCommitted();
                 if (event.offset() <= last) {
-                    continue; // đã hoàn tất tới mốc này
+                    continue; // already committed up to here
                 }
                 if (event.offset() != last + 1) {
                     throw new IllegalStateException(
@@ -291,7 +291,7 @@ public final class RecoveryLab {
                 new Event(5, "e5", "B", 0, Status.PAID));
     }
 
-    // Oracle riêng: dựng tập sự kiện duy nhất từ nguồn, không đọc sink.
+    // Independent oracle: builds unique event set from source without reading sink.
     public static Map<String, Long> fullRecompute(List<Event> source) {
         Objects.requireNonNull(source, "source");
         Map<String, Payload> byEventId = new LinkedHashMap<>();
@@ -317,19 +317,19 @@ public final class RecoveryLab {
 }
 ```
 
-**Điểm thiết kế quan trọng:**
+**Important design points:**
 
-- `eventId` được chuẩn hóa bằng `strip()` nhưng **không** đổi chữ hoa/thường; `customerId` được canonicalize theo hợp đồng minh họa. Thay hợp đồng khóa sẽ làm thay đổi kết quả và yêu cầu kiểm thử lại.
-- Mọi event hợp lệ đều được đưa vào `processed`, kể cả `PENDING` hoặc 0 cent. Nhờ đó replay không thể nhân đôi tác dụng về sau khi pipeline thay đổi cách lọc.
-- Giao dịch logic trong `applyOnce()` giữ **dấu chống trùng và tổng** đi cùng nhau; thao tác cộng dùng `Math.addExact` để không tràn số âm thầm.
-- `OffsetStore.commit()` chỉ tiến từng bước vì source có **một partition và offset liên tục**. Dùng lại nguyên mẫu cho Kafka nhiều partition là sai; với nguồn nhiều partition phải lưu vector offset theo partition và đồng bộ theo cơ chế của runtime.
-- Hai store **không bị tạo lại** khi dựng `new Worker(...)`: đó là cách mô phỏng việc một dịch vụ bên ngoài vẫn giữ dữ liệu sau khi tiến trình worker chết.
+- `eventId` trims whitespace via `strip()` **without** folding case; `customerId` canonicalizes under the illustrative contract. Changing key contracts alters outputs and requires new tests.
+- Every valid event enters `processed`, even `PENDING` or 0-cent events. That ensures future pipeline filter changes will not cause old replays to double-apply.
+- The logical transaction in `applyOnce()` keeps **the dedup marker and totals** together; arithmetic uses `Math.addExact` to avoid silent overflow.
+- `OffsetStore.commit()` advances one offset at a time because the source is **single-partition with contiguous offsets**. Reusing this directly on multi-partition Kafka is wrong; multi-partition sources need per-partition offset vectors coordinated with the runtime.
+- Neither store is recreated when instantiating `new Worker(...)`, simulating external storage surviving worker crashes.
 
-**Ranh giới của mô phỏng:** `synchronized` và copy-map là giao dịch logic ở **một tiến trình còn sống**, không phải commit bền vững qua mất điện hoặc kill JVM. Trong production, `processed_event` và `totals` phải được ghi nguyên tử trong DB/transactional state backend thật. `OffsetStore` cũng phải là checkpoint bền vững. Các unit test dưới đây **không chứng minh** tính bền vững của ổ đĩa, durability của DB, isolation đa worker hoặc giao dịch xuyên broker–sink.
+**Boundaries of the simulation:** `synchronized` and map copying model atomicity within **one live process**, not durability across power loss or `kill -9`. In production, `processed_event` and `totals` must commit atomically in a real DB or transactional state backend, and `OffsetStore` must be durable. The unit tests below **do not prove** disk durability, DB isolation, multi-worker concurrency, or cross-broker/sink transactions.
 
-## 6. Viết JUnit 5: chèn lỗi rồi khởi động lại
+## 6. Writing JUnit 5 Tests: Fault Injection and Restart
 
-Ta chạy mỗi `CrashPoint` ở **mọi offset**. Mỗi phép thử tạo sink và checkpoint mới, cho worker đầu tiên gặp lỗi, sau đó **dựng worker thứ hai trên cùng hai store**. Worker thứ hai chạy không chèn lỗi, đọc tiếp nguồn và phải đạt đúng oracle.
+We test every `CrashPoint` at **every offset**. Each test creates fresh sink and checkpoint stores, faults the first worker, and **launches a second worker sharing the same two stores**. The second worker runs without faults, reads from the source, and must match the oracle.
 
 ```java
 package example.processing;
@@ -360,7 +360,7 @@ class RecoveryLabTest {
             TxSink sink, OffsetStore checkpoint) {
         assertEquals(5L, checkpoint.lastCommitted());
         assertEquals(EXPECTED, RecoveryLab.fullRecompute(SOURCE));
-        assertEquals(EXPECTED, sink.totals()); // oracle tính tay
+        assertEquals(EXPECTED, sink.totals()); // hand-calculated oracle
         assertEquals(RecoveryLab.fullRecompute(SOURCE), sink.totals());
         assertEquals(EXPECTED_IDS, sink.processedIds());
     }
@@ -398,7 +398,7 @@ class RecoveryLabTest {
                 restarted.run(SOURCE, Fault.none());
                 assertFullyRecovered(sink, checkpoint);
 
-                // Lần restart tiếp theo cũng không tạo hiệu ứng mới.
+                // Subsequent restart also produces no new effects.
                 new Worker(sink, checkpoint).run(SOURCE, Fault.none());
                 assertFullyRecovered(sink, checkpoint);
             }
@@ -420,7 +420,7 @@ class RecoveryLabTest {
         assertEquals(Set.of("e1"), sink.processedIds());
 
         new Worker(sink, checkpoint).run(SOURCE, Fault.none());
-        assertFullyRecovered(sink, checkpoint); // e1 không cộng lần hai
+        assertFullyRecovered(sink, checkpoint); // e1 not added a second time
     }
 
     @Test
@@ -456,52 +456,52 @@ class RecoveryLabTest {
 }
 ```
 
-**Đọc kết quả test:** vòng lặp thử 3 điểm lỗi × 6 vị trí = **18 kịch bản crash/restart**. Mỗi kịch bản kiểm tra lại kết quả theo khóa, danh sách ID đã áp dụng và offset cuối; không chỉ kiểm tra “không ném exception”. Test `afterSinkCommitBeforeCheckpointReallyReplays` trực tiếp xác nhận trường hợp khó: sink đã cộng 100 cent nhưng checkpoint còn `-1`, nên restart đọc lại `e1` và bị dedup.
+**Reading test coverage:** the nested loop runs 3 crash points × 6 offsets = **18 crash/restart scenarios**. Each checks keyed totals, processed ID sets, and final offset—not merely "no exception thrown." `afterSinkCommitBeforeCheckpointReallyReplays` directly exercises the tricky case: sink already added 100 cents while checkpoint remained `-1`, so restarting rereads `e1` and deduplicates it.
 
-Để phát hiện lỗi nghiêm trọng, thử **phá cấu hình có chủ đích** trong một bản nháp code riêng: chuyển `checkpoint.commit(event.offset())` lên trước `sink.applyOnce(event)`. Lúc tiêm crash giữa hai bước, nguồn có thể bị đánh dấu hoàn tất dù tổng chưa cập nhật. Một phép thử âm nên bắt được sai lệch này; không đưa logic lỗi đó vào production.
+To catch critical ordering bugs, try **deliberately breaking the order** in a temporary scratch copy: move `checkpoint.commit(event.offset())` before `sink.applyOnce(event)`. Injecting a crash between them marks the source processed even though totals never updated. A negative test should catch this discrepancy; never deploy that broken order to production.
 
-## 7. Bảng dự đoán trạng thái ở từng điểm tiêm lỗi
+## 7. Predicted State Table at Each Fault Injection Point
 
-Giả sử tiêm lỗi tại `offset=4` (sự kiện `e4`, A +25). Trước khi đọc offset 4, checkpoint đã tới 3, sink có `A=100, B=200`, và `e1/e2/e3` đã được ghi dấu.
+Suppose a fault triggers at `offset=4` (event `e4`, A +25). Before reading offset 4, checkpoint reached 3, sink holds `A=100, B=200`, and `e1/e2/e3` are recorded.
 
-| Điểm tiêm lỗi | Checkpoint ngay khi crash | Tổng ngay khi crash | Hành vi khi restart |
+| Fault point | Checkpoint right at crash | Totals right at crash | Behavior on restart |
 | --- | ---: | --- | --- |
-| Trước sink commit offset 4 | 3 | A=100, B=200 | Áp dụng `e4`, cập nhật offset 4 |
-| Sau sink, trước checkpoint offset 4 | 3 | A=125, B=200 | Đọc lại `e4`; thấy marker nên không cộng lần hai |
-| Sau checkpoint, trước ACK offset 4 | 4 | A=125, B=200 | Bỏ qua `e4`, tiếp tục offset 5 |
+| Before sink commit offset 4 | 3 | A=100, B=200 | Applies `e4`, advances offset to 4 |
+| After sink, before checkpoint offset 4 | 3 | A=125, B=200 | Rereads `e4`; sees marker, skips second add |
+| After checkpoint, before ACK offset 4 | 4 | A=125, B=200 | Skips `e4`, continues at offset 5 |
 
-Sau khi hoàn thành offset 5, **cả ba trường hợp** phải đạt `A=125, B=200` và checkpoint 5. Không nên chỉ so tổng toàn hệ thống: một lỗi chuyển nhầm 25 cent từ A sang B có thể giữ nguyên tổng chung 325 cent nhưng vẫn sai.
+After completing offset 5, **all three scenarios** must reach `A=125, B=200` and checkpoint 5. Never check only the grand total: a bug misattributing 25 cents from A to B keeps the grand total at 325 cents while still corrupting keyed outputs.
 
-## 8. Hợp đồng “đã xử lý” phải rõ ràng với mọi nhánh dữ liệu
+## 8. The "Processed" Contract Must Cover Every Data Branch
 
-Trong code mô phỏng, mọi event đều hợp lệ về cấu trúc, chỉ khác việc có đóng góp tiền hay không. Một pipeline thật thường thêm parse/validate/filter, join và quarantine. Quy tắc an toàn:
+In the simulation, every event is structurally valid, differing only in whether it contributes money. Real pipelines add parsing/validation/filtering, joins, and quarantine. Safe rules:
 
-1. **Không hợp lệ về cấu trúc:** không được âm thầm tăng checkpoint rồi bỏ record; cần dừng hoặc ghi **quarantine bền vững** cùng `source offset`, `eventId`, error code và phiên bản rule.
-2. **Hợp lệ nhưng bị filter:** được đánh dấu đã xử lý theo ID dù không tạo output. Một sự kiện `PENDING` không phải là “mất” chỉ vì không làm tăng doanh thu.
-3. **Phát lại với payload giống nhau:** bỏ hiệu ứng lặp; có thể vẫn tính vào metric `delivery_attempts`.
-4. **Phát lại với payload mâu thuẫn:** dừng/cách ly để điều tra, không ghi đè marker hoặc tiếp tục checkpoint như thể thành công.
-5. **Phép join không có dữ liệu tham chiếu:** chọn rõ inner join, left join hay chờ lookup; một bản ghi bị loại theo inner join có thể hợp lệ, nhưng thiếu reference do sự cố không nên bị coi là filter nghiệp vụ.
-6. **Sink timeout không rõ commit:** truy vấn theo `eventId/operationId` hoặc retry idempotent, không quyết định chỉ từ phản hồi timeout.
-7. **Lỗi overflow hoặc lỗi logic:** không được commit “đã xử lý” nếu business effect chưa commit; trong ví dụ `Math.addExact` ném trước khi state mới được thay thế.
+1. **Structurally invalid:** never silently advance checkpoints and drop the record; stop or write to **durable quarantine** with `source offset`, `eventId`, error code, and rule version.
+2. **Valid but filtered:** mark processed by ID even without producing monetary output. A `PENDING` event is not "lost" just because it adds zero revenue.
+3. **Replay with identical payload:** suppress duplicate business effects; optionally increment a `delivery_attempts` metric.
+4. **Replay with conflicting payload:** stop/quarantine for investigation; never overwrite the marker or advance checkpoints as if successful.
+5. **Join missing reference data:** choose inner join, left join, or pending lookup explicitly; an inner-join miss may be valid, whereas missing references due to outages must not be misclassified as business filters.
+6. **Sink timeout with unknown commit status:** query by `eventId/operationId` or execute an idempotent retry rather than guessing from the timeout.
+7. **Overflow or logic bug:** never commit "processed" when the business effect failed to commit; in our example, `Math.addExact` throws before swapping state.
 
-Một điều kiện đủ ở quy mô xử lý từng sự kiện là:
+A sufficient condition for per-event processing:
 
 ```text
-Checkpoint chỉ được vượt qua offset N khi mọi offset <= N
-đã có hiệu ứng nghiệp vụ bền vững HOẶC có quyết định
-loại/cách ly bền vững, có thể truy vết, theo đúng hợp đồng.
+The checkpoint may advance past offset N only when every offset <= N
+has a durable business effect OR a durable, traceable
+exclusion/quarantine decision under the contract.
 ```
 
-Quyết định cách ly không bảo đảm bản ghi đã được tính vào kết quả tài chính. Khi đối soát, phải công khai số `rejected/quarantined` và khả năng chạy lại những bản ghi ấy.
+Quarantining a record does not include it in financial figures. When reconciling, report `rejected/quarantined` counts and the ability to reprocess them.
 
-## 9. Từ mô phỏng sang sink thật: atomicity, idempotency và checkpoint
+## 9. From Simulation to Real Sinks: Atomicity, Idempotency, and Checkpoints
 
-### 9.1. Ví dụ kiến trúc với database giao dịch
+### 9.1. Transactional Database Architecture Example
 
-Với PostgreSQL hoặc DB có giao dịch tương đương, mô hình bảng có thể gồm:
+With PostgreSQL or an equivalent transactional DB, tables might look like:
 
 ```sql
--- SQL minh họa, không phải migration đã triển khai.
+-- Illustrative SQL, not a deployed migration.
 CREATE TABLE processed_events (
     event_id       TEXT PRIMARY KEY,
     payload_digest TEXT NOT NULL
@@ -520,106 +520,106 @@ CREATE TABLE source_checkpoints (
 );
 ```
 
-**Transaction của sink** phải gắn marker và cập nhật tổng trong cùng giao dịch:
+**Sink transaction** must couple the marker and total update in one transaction:
 
 ```text
 BEGIN TRANSACTION
-  1. Thử INSERT processed_events(event_id, payload_digest).
-  2. Nếu marker đã tồn tại:
-       - đối chiếu payload_digest để phát hiện conflict;
-       - nếu trùng hợp lệ: không cộng totals.
-  3. Nếu INSERT marker mới thành công:
-       - UPSERT customer_totals bằng phép cộng chính xác.
-  4. COMMIT cả marker và totals.
-Nếu lỗi trước COMMIT: rollback cả hai.
-Sau COMMIT thành công mới commit checkpoint nguồn.
+  1. Attempt INSERT processed_events(event_id, payload_digest).
+  2. If marker already exists:
+       - compare payload_digest to detect conflicts;
+       - if valid duplicate: do not add to totals.
+  3. If new marker INSERT succeeded:
+       - UPSERT customer_totals using exact addition.
+  4. COMMIT both marker and totals.
+On error before COMMIT: roll back both.
+Commit source checkpoint only after COMMIT succeeds.
 ```
 
-Trong ứng dụng thật, UPSERT phải xử lý cạnh tranh khi nhiều worker cập nhật cùng khóa, kiểu số/overflow, transaction isolation và giới hạn retry. Nếu checkpoint cũng nằm **cùng DB**, có thể cập nhật nó trong một giao dịch chung với sink khi kiến trúc cho phép. Nếu offset ở broker khác DB, thường phải chấp nhận replay sau sink commit và dùng dedup/idempotency để bảo đảm hiệu ứng duy nhất. Không khẳng định có một transaction phân tán nếu hệ thống không thực sự hỗ trợ.
+In real applications, the UPSERT must handle concurrent workers on the same key, numeric types/overflow, transaction isolation, and retry limits. If checkpoints live in **the same DB**, they can share a transaction with the sink when architecture permits. When offsets reside in an external broker, expect replays after sink commits and rely on dedup/idempotency to preserve single-effect semantics. Never claim a distributed transaction where the infrastructure does not genuinely provide one.
 
-**Marker retention:** lưu `eventId` đủ lâu cho toàn bộ khả năng phát lại. Nếu xóa marker sau 24 giờ trong khi nguồn cho phép replay 7 ngày, một sự kiện cũ có thể được tính lại. Nếu khối lượng quá lớn, cần chiến lược dedup có checkpoint/snapshot, retention, phạm vi partition và chính sách backfill được chứng minh đúng.
+**Marker retention:** retain `eventId` markers longer than the full replay horizon. Expiring markers after 24 hours when the source replays up to 7 days lets old events get re-counted. At high scale, use checkpointed/snapshotted dedup, bounded retention, partition scoping, and verified backfill policies.
 
-### 9.2. Không nhầm một upsert tổng với “exactly-once”
+### 9.2. Do Not Confuse a Total Upsert with "Exactly-Once"
 
-Một câu lệnh kiểu `UPDATE totals SET cents = cents + :amount` **không idempotent**: thực thi hai lần cộng hai lần. Đặt `eventId` vào log của ứng dụng nhưng không khóa/commit cùng kết quả cũng chưa đủ.
+A statement like `UPDATE totals SET cents = cents + :amount` **is not idempotent**: running twice adds twice. Logging `eventId` in application logs without committing a lock/marker alongside results is also insufficient.
 
-Ngược lại, ghi bản ghi có khóa định danh tự nhiên bằng `INSERT ... ON CONFLICT ...` chỉ có thể idempotent **đối với bản ghi ấy**, không tự bảo đảm một email, một API request, một báo cáo đã export hoặc một transaction ở sink thứ hai không bị lặp. Mọi side effect cần hợp đồng riêng, outbox/inbox hoặc cơ chế phối hợp tương ứng.
+Conversely, inserting a naturally keyed record via `INSERT ... ON CONFLICT ...` is idempotent **only for that record**, and does not protect emails, HTTP requests, exported files, or secondary sink writes from duplicating. Every external side effect needs its own contract, outbox/inbox, or coordination mechanism.
 
-## 10. Mô phỏng crash ở hệ thống thật: tăng mức độ khó
+## 10. Simulating Crashes in Real Systems: Raising Realism
 
-Unit test chỉ khởi tạo lại object `Worker`. Để kiểm chứng mất điện, kill process hoặc broker redelivery, triển khai thí nghiệm cấp tích hợp **trên môi trường kiểm thử có thể hủy và tái tạo**, không tiêm lỗi tùy ý vào production:
+Unit tests merely reinstantiate `Worker`. To test power loss, process kills, or broker redelivery, run integration experiments **in disposable test environments**, never injecting random faults in production:
 
-| Cấp độ | Cách gây lỗi | Bằng chứng cần thu |
+| Level | Fault method | Evidence to collect |
 | --- | --- | --- |
-| Unit | Ném `SimulatedCrash` tại hook cố định | Sink/offset mô phỏng đúng sau restart |
-| Integration | Dừng process worker trước commit, sau commit hoặc lúc nhận timeout | DB ledger, totals, offset, transaction result đúng |
-| Broker + DB | Dừng worker sau DB COMMIT trước broker ACK/offset COMMIT | Broker redeliver; sink dedup, không cộng lại |
-| Checkpoint/state | Ngắt lúc snapshot, restore từ checkpoint trước | State và source position nhất quán |
-| Distributed | Thu hồi lease/rebalance partition khi worker cũ còn chạy | Worker cũ không ghi được sau khi mất quyền (*fencing*) |
-| End-to-end | Khôi phục service có sink và consumer thực | Đầu ra cuối khớp oracle; không lặp tác động downstream |
+| Unit | Throw `SimulatedCrash` at fixed hooks | Simulated sink/offset accurate after restart |
+| Integration | Kill worker process pre-commit, post-commit, or on timeout | DB ledger, totals, offsets, transaction outcome accurate |
+| Broker + DB | Kill worker after DB COMMIT before broker ACK/offset COMMIT | Broker redelivers; sink deduplicates, never double-adds |
+| Checkpoint/state | Interrupt snapshot, restore from prior checkpoint | State and source position align |
+| Distributed | Revoke lease / rebalance partition while old worker runs | Old worker blocked from writing after losing ownership (*fencing*) |
+| End-to-end | Recover service with real sink and downstream consumers | Final output matches oracle; no repeated downstream effects |
 
-Chu trình thực nghiệm đề nghị:
+Recommended test loop:
 
-1. **Chốt fixture** có `eventId`, `partition/offset`, checksum và số tiền mong đợi tính tay.
-2. **Chạy baseline** không lỗi, lấy đối soát full recomputation so với sink.
-3. **Tiêm lỗi đúng một vị trí**; lưu log về vị trí nguồn, thao tác commit và thời điểm dừng.
-4. **Khởi động worker mới** từ checkpoint thực, không tự chỉnh offset bằng tay.
-5. **Đợi nguồn/sink về cùng mốc cắt**; phân biệt “đã ACK” với “đã publish”.
-6. **Kiểm tra ledger và output**: `missing ID`, `extra ID`, `duplicated effect`, tổng theo khách hàng và cửa sổ.
-7. **Lặp lại** ở nhiều vị trí, kiểu lỗi và số lượng worker; lưu seed/config để tái hiện.
+1. **Pin fixture** with `eventId`, `partition/offset`, checksum, and hand-calculated expected totals.
+2. **Run fault-free baseline**, reconciling full recomputation against the sink.
+3. **Inject fault at one exact point**; log source position, commit call, and crash timing.
+4. **Start a fresh worker** from persisted checkpoint without hand-editing offsets.
+5. **Wait for source/sink to reach the same cut**; distinguish "ACKed" from "published."
+6. **Inspect ledger and outputs**: `missing ID`, `extra ID`, `duplicated effect`, keyed and windowed totals.
+7. **Repeat** across multiple points, failure modes, and worker counts; save seeds/configs for reproducibility.
 
-Khi không điều khiển được thời điểm crash chính xác, đặt **hook kiểm thử** quanh ranh giới giao dịch và dùng proxy gây lỗi mạng, fault-injection framework hoặc test harness phù hợp. Không sử dụng `Thread.sleep()` đơn thuần để giả định crash luôn xảy ra đúng giữa hai commit.
+When exact crash timing is hard to trigger naturally, place **test hooks** around transaction boundaries and use network-fault proxies, fault-injection frameworks, or test harnesses. Never rely solely on `Thread.sleep()` assuming crashes land cleanly between two commits.
 
-## 11. Batch, streaming và phân tán khác nhau ở đâu?
+## 11. How Batch, Streaming, and Distributed Systems Differ
 
 ### 11.1. Batch
 
-Một batch có thể đọc nhiều file và tạo bảng tổng. Thiết kế an toàn:
+A batch job may read multiple files and build summary tables. Safe design:
 
-- Input snapshot/manifest liệt kê **đúng tập file**, checksum và phiên bản rule.
-- Ghi kết quả vào đường dẫn hoặc bảng **candidate** riêng theo `runId`, không sửa in-place bản đang phục vụ.
-- Sau khi xử lý hết, ghi manifest kết quả và đối soát; chỉ khi PASS mới công bố bằng con trỏ/transaction phù hợp.
-- Khi worker chết, retry dùng cùng `runId` để nhận dạng các output đã commit hoặc tạo phiên bản candidate mới có kiểm soát.
-- Một batch “DONE” nhưng thiếu một partition hoặc file không đạt tiêu chí không mất dữ liệu.
+- Input snapshot/manifest lists **exact file set**, checksums, and rule version.
+- Write results to a `runId`-scoped **candidate** path or table instead of mutating live tables in place.
+- Once complete, write a result manifest and reconcile; publish via atomic pointer/transaction only on PASS.
+- On worker death, retries reuse `runId` to recognize committed outputs or create a controlled fresh candidate version.
+- A batch marked "DONE" while missing a partition or file fails the no-data-loss criterion.
 
-### 11.2. Streaming và cửa sổ thời gian
+### 11.2. Streaming and Time Windows
 
-Khi dùng event time, khóa đối soát có thể là `(customerId, windowStart)`. Ví dụ với cửa sổ UTC `[10:00, 10:05)`, sự kiện lúc `10:04:59.999` thuộc cửa sổ bắt đầu 10:00; `10:05:00.000` thuộc cửa sổ 10:05. Ngoài dedup, cần kiểm tra:
+With event time, reconciliation keys may be `(customerId, windowStart)`. For UTC window `[10:00, 10:05)`, an event at `10:04:59.999` belongs to 10:00; `10:05:00.000` belongs to 10:05. Beyond dedup, verify:
 
-- **Watermark và allowed lateness:** sự kiện đến muộn có được áp dụng, sửa cửa sổ đã xuất hay đưa vào nhánh late/drop?
-- **State retention:** mất dấu dedup hoặc xóa window state quá sớm sẽ khiến replay sai.
-- **Timer và checkpoint:** restore phải phục hồi cả state cửa sổ, lịch timer và vị trí nguồn theo hợp đồng runtime.
-- **Output cập nhật:** nếu window có nhiều phiên bản tạm, sink phải hỗ trợ upsert/retraction hay version output; không xem mỗi thông điệp cập nhật là một khoản cộng mới.
-- **Backpressure:** GC pause hoặc sink chậm có thể làm lag tăng; giới hạn queue và tốc độ replay, không hy sinh tính đúng để xử lý nhanh hơn.
+- **Watermarks and allowed lateness:** are late events applied, amending emitted windows, or routed to late/drop branches?
+- **State retention:** expiring dedup markers or window state too early breaks replays.
+- **Timers and checkpoints:** restores must recover window state, scheduled timers, and source positions per runtime contract.
+- **Updated outputs:** if windows emit provisional versions, sinks must handle upsert/retraction or versioned outputs; never treat updates as additive amounts.
+- **Backpressure:** GC pauses or slow sinks grow lag; bound queues and replay rates without sacrificing correctness for speed.
 
-Một sự kiện được xử lý **đúng một lần** vẫn có thể không xuất hiện trong kết quả cuối nếu chính sách quá muộn cho phép loại. Khi đó “không mất dữ liệu” phải được định nghĩa cho cả **đầu ra nghiệp vụ** và **dấu vết loại có chủ đích**.
+An event processed **exactly once** may still be excluded from final business output if the too-late policy drops it. Thus, "no data loss" must cover both **business outputs** and **traceable intentional exclusions**.
 
-### 11.3. Phân tán và nhiều partition
+### 11.3. Distributed and Multi-Partition
 
-Bài mẫu có một offset tuyến tính. Trong hệ thống nhiều partition, cần:
+The sample had one linear offset. In multi-partition systems:
 
-- Lưu checkpoint theo **(topic/stream, partition)**; mốc cắt là vector offset, không lấy offset cực đại chung.
-- Bảo đảm mỗi khóa cần thứ tự có cùng owner, hoặc dùng đồng bộ/transaction bảo toàn quy tắc.
-- Khi rebalance, **fencing** ngăn worker mất lease tiếp tục ghi state/sink.
-- Kiểm tra worker cũ và mới có thể xử lý cùng event trong khoảng chuyển giao: dedup và transaction vẫn phải chống double count.
-- Khi rescale, khôi phục đúng state và rule version; không “tạo lại map trống” rồi nối vào checkpoint cũ.
+- Persist checkpoints per **(topic/stream, partition)**; the cut-off is an offset vector, never a global max offset.
+- Route keys requiring ordering to the same owner, or enforce synchronization/transactions preserving rules.
+- During rebalances, **fencing** stops deposed workers from mutating state/sinks.
+- Test overlap windows where old and new workers process the same event during handoff: dedup and transactions must still prevent double-counting.
+- On rescale, restore state and rule versions accurately; never initialize empty maps against old checkpoints.
 
-Với CDC **update/delete**, `eventId` riêng lẻ chưa đủ: cần biết `recordId`, `version`, payload trước/sau và cách thu hồi đóng góp cũ. Khi sửa khóa join hay window, bản ghi có thể chuyển nhóm; test phải kiểm tra trừ ở nhóm cũ và cộng vào nhóm mới. Đừng áp công thức append-only của bài mẫu cho CDC mà không thay hợp đồng.
+For CDC **update/delete**, `eventId` alone is insufficient: track `recordId`, `version`, before/after payloads, and old-contribution retraction. When join keys or window timestamps change, records switch groups; tests must check subtraction from the old group and addition to the new one. Never apply the append-only formula directly to CDC without changing the contract.
 
-## 12. Đối soát phục hồi: không chỉ một tổng chung
+## 12. Recovery Reconciliation: Never Just One Grand Total
 
-Một báo cáo đầy đủ nên ghi:
+A complete reconciliation report records:
 
-| Nhóm | Ví dụ chỉ số | Ý nghĩa |
+| Group | Example metrics | Meaning |
 | --- | --- | --- |
-| Nguồn | `input_cut`, `offset_by_partition`, `records_read` | Nhánh nào đã nhìn thấy bản ghi nào |
-| Định danh | `unique_event_ids`, `replay_deliveries`, `conflicts` | Trùng hợp lệ hay xung đột payload |
-| Tính đúng | `totals_by_key`, `mismatched_keys`, `missing_keys` | Sai bản ghi/khóa nào |
-| State | `checkpoint_version`, `last_committed_offset`, `dedup_size` | Có thể resume đúng sau crash không |
-| Lỗi | `quarantined_records`, `retry_attempts`, `unknown_commits` | Các trường hợp chưa đủ điều kiện hoàn tất |
-| Hiệu năng | `source_lag`, `sink_latency`, `checkpoint_duration`, `backpressure` | Recovery có bắt kịp tải mà không quá sức không |
+| Source | `input_cut`, `offset_by_partition`, `records_read` | Which branch observed which records |
+| Identity | `unique_event_ids`, `replay_deliveries`, `conflicts` | Valid duplicates vs. payload conflicts |
+| Correctness | `totals_by_key`, `mismatched_keys`, `missing_keys` | Which specific records/keys diverged |
+| State | `checkpoint_version`, `last_committed_offset`, `dedup_size` | Whether clean crash resume is possible |
+| Errors | `quarantined_records`, `retry_attempts`, `unknown_commits` | Unresolved or incomplete items |
+| Performance | `source_lag`, `sink_latency`, `checkpoint_duration`, `backpressure` | Whether recovery catches up without overload |
 
-Với bộ fixture của bài, biên bản PASS cuối cùng có thể là:
+For our fixture, a final PASS report might look like:
 
 ```text
 source_cut                 : offset 5
@@ -636,68 +636,68 @@ missing_or_extra_ids       : 0
 status                     : VERIFIED
 ```
 
-Nếu checkpoint đã tới 5 nhưng `processedIds` thiếu `e4`, đó là tín hiệu nguy hiểm dù kết quả của một phép tổng cuối vô tình bằng nhau. Nếu tổng A giảm, cần xác minh dữ liệu nguồn, sự kiện lọc, state, version rule và lỗi sink. Nếu chưa đợi một partition hoàn tất mốc cut, gắn trạng thái `NOT_READY` chứ không báo sai thuật toán.
+If checkpoint reached 5 yet `processedIds` lacks `e4`, that is a critical failure even if a grand total accidentally matches. If A's total drops, check source data, filters, state, rule versions, and sink failures. If one partition has not yet reached the cut-off, report `NOT_READY` rather than claiming an algorithm error.
 
-### 12.1. Dùng full recomputation làm oracle nhưng vẫn cần đáp án độc lập
+### 12.1. Using Full Recomputation as an Oracle Still Requires Independent Answers
 
-Hàm `fullRecompute()` trong bài quét toàn bộ input rồi dựng tập ID duy nhất, không sử dụng state tăng dần. Đây là một oracle thuận tiện. Tuy nhiên, nếu hai thuật toán chia sẻ cùng một quy tắc chuẩn hóa sai, chúng vẫn có thể khớp nhau. Vì vậy kiểm thử còn cần **đáp án tính tay**, dữ liệu biên, property-based testing và kiểm tra hợp đồng nghiệp vụ với người chịu trách nhiệm.
+`fullRecompute()` scans all inputs and builds unique IDs without incremental state, making it a convenient oracle. Still, if both algorithms share a broken normalization rule, they can agree on wrong numbers. Therefore, testing also needs **hand-calculated answers**, boundary cases, property-based tests, and business-owner contract sign-offs.
 
-## 13. Những lỗi thiết kế cần chủ động phát hiện
+## 13. Design Bugs to Proactively Catch
 
-| Sai lầm | Hậu quả | Phép thử gợi ý |
+| Mistake | Consequence | Suggested test |
 | --- | --- | --- |
-| Commit offset trước sink | Mất bản ghi khi crash đúng khoảng giữa | Inject crash sau offset nhưng trước sink |
-| Cộng totals trước rồi mới lưu dedup marker ở transaction khác | Sau crash replay cộng lần hai | Crash sau cộng, trước marker |
-| Ghi marker trước rồi mới cộng ở transaction khác | Marker tồn tại nhưng tổng thiếu | Crash sau marker, trước cộng |
-| Chỉ dedup trong `HashSet` RAM của worker | Mất dấu sau kill/redeploy | Khởi động process mới, phát lại nguồn |
-| TTL marker ngắn hơn thời gian replay | Sự kiện cũ lại được cộng | Replay event nằm ngoài TTL |
-| Cùng ID nhưng payload khác bị bỏ qua | Che giấu xung đột dữ liệu | Test khác `amountCents` nhưng cùng `eventId` |
-| Dùng `double` tính doanh thu | Sai số tổng hoặc lệch theo thứ tự | Test cent, overflow và kết quả theo khóa |
-| Chỉ kiểm tra `job.status=SUCCESS` | Không thấy sink thiếu partition/bản ghi | Đối soát source cut, counts, IDs, totals |
-| Tự bỏ poison event rồi commit offset | Thất lạc dữ liệu không có audit | Kiểm tra quarantine bền vững trước commit |
-| Replay dữ liệu CDC như append-only | Double count khi update và không xử lý delete | Test update, tombstone, version |
-| Tái dùng checkpoint khi đổi rule | State có ngữ nghĩa cũ, tổng không còn đúng | Rebuild/migration + full recomputation |
-| Không kiểm tra sink sau timeout commit | Retry lặp hoặc tuyên bố thất bại sai | Truy vấn theo ID, retry idempotent |
+| Commit offset before sink | Drops records on mid-window crash | Inject crash post-offset, pre-sink |
+| Update totals first, persist dedup marker in separate tx | Post-crash replay double-adds | Crash post-total, pre-marker |
+| Persist marker first, update totals in separate tx | Marker exists while total missing | Crash post-marker, pre-total |
+| Dedup only in worker RAM `HashSet` | Loses history on kill/redeploy | Start fresh process, replay source |
+| Marker TTL shorter than replay horizon | Old events get re-added | Replay event older than TTL |
+| Ignore differing payloads sharing an ID | Hides data conflicts | Test differing `amountCents` with same `eventId` |
+| Use `double` for revenue | Sum drift or order sensitivity | Test cents, overflow, and per-key sums |
+| Check only `job.status=SUCCESS` | Misses dropped partitions/records | Reconcile source cuts, counts, IDs, totals |
+| Drop poison events and commit offset | Silent data loss without audit | Verify durable quarantine pre-commit |
+| Replay CDC as append-only | Double-counts updates, ignores deletes | Test updates, tombstones, versions |
+| Reuse checkpoints across rule changes | Stale state semantics corrupt totals | Rebuild/migrate + full recompute |
+| Skip checking sink after commit timeout | Duplicate retries or false failures | Query by ID, idempotent retry |
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-**Bài 1 — Crash đúng lúc có duplicate.** Tiêm lỗi sau sink commit tại offset 3 (bản `e2` bị phát lại). Trước và sau restart, quan sát `processedIds`, `totals` và `lastCommitted`. Giải thích tại sao checkpoint vẫn phải tiến qua offset 3 dù không cộng thêm tiền.
+**Exercise 1 — Crash right on a duplicate.** Inject a fault after sink commit at offset 3 (replayed `e2`). Before and after restart, inspect `processedIds`, `totals`, and `lastCommitted`. Explain why the checkpoint must still advance past offset 3 even though no money was added.
 
-**Bài 2 — Cố ý tạo lỗ hổng.** Tách thao tác `processed.put(id)` và `totals.merge(...)` thành hai giao dịch không chung commit. Mô tả hai điểm crash dẫn tới **mất** hoặc **nhân đôi** kết quả. Đề xuất cách sửa bằng DB transaction.
+**Exercise 2 — Deliberately create a hole.** Split `processed.put(id)` and `totals.merge(...)` into two uncommitted-together operations. Identify two crash points leading to **data loss** or **double-counting**. Fix with a DB transaction.
 
-**Bài 3 — Nhiều partition.** Chia sáu sự kiện vào hai partition có offset riêng. Thiết kế `Map<Partition, Offset>`, mốc đối soát dạng vector và test khi một partition đã tới offset cuối nhưng partition kia còn lag. Đừng dùng `max(offset)` làm bằng chứng chung.
+**Exercise 3 — Multiple partitions.** Split the six events across two partitions with separate offsets. Design `Map<Partition, Offset>`, a vector reconciliation cut, and a test where one partition finishes while the other lags. Never use `max(offset)` as global proof.
 
-**Bài 4 — Event đến muộn.** Thêm `eventTime`, tumbling window 5 phút và watermark. Cho một event đã được dedup đến sau khi window được công bố; xác định liệu phải điều chỉnh output, tạo bản sửa hay cách ly theo chính sách.
+**Exercise 4 — Late events.** Add `eventTime`, 5-minute tumbling windows, and watermarks. Send a deduplicated event after window publication; decide whether to amend output, emit a correction, or quarantine per policy.
 
-**Bài 5 — CDC update.** Biến `e2` thành một thực thể `orderId=o2` có `version=1 amount=200` và `version=2 amount=250`. Thiết kế lại state theo `orderId/version`, trừ đóng góp cũ trước khi cộng đóng góp mới; thêm tombstone xóa bản ghi rồi replay phiên bản cũ để chứng minh không hồi sinh.
+**Exercise 5 — CDC updates.** Turn `e2` into entity `orderId=o2` with `version=1 amount=200` and `version=2 amount=250`. Redesign state by `orderId/version`, subtracting old contributions before adding new ones; add a delete tombstone and replay the older version to prove it does not resurrect.
 
-**Bài 6 — Kết nối sink thật.** Trên môi trường kiểm thử, tạo bảng marker và tổng trong DB transactional, sau đó kill worker tại điểm **DB COMMIT xong nhưng offset chưa COMMIT**. So `processed_events`, `customer_totals` và mốc nguồn với oracle. Lặp lại sau lỗi mạng trả timeout không rõ commit.
+**Exercise 6 — Real sink integration.** In a test environment, create marker and total tables in a transactional DB, then kill the worker right **after DB COMMIT but before offset COMMIT**. Compare `processed_events`, `customer_totals`, and source position against the oracle. Repeat after a network timeout leaving commit status ambiguous.
 
-## 15. Runbook ngắn cho một sự cố phục hồi
+## 15. Short Runbook for a Recovery Incident
 
-1. **Phát hiện:** ghi `jobId`, loại lỗi, khoảng thời gian, partition/offset, backlog và dữ liệu bị tác động.
-2. **Khoanh vùng:** xác nhận source retention còn đủ, snapshot/rule version không đổi, checkpoint cuối đáng tin cậy và sink đã commit đến đâu.
-3. **Dừng an toàn:** tránh hai worker cùng ghi state nếu không có fencing/transaction; giữ nguyên dữ liệu để điều tra.
-4. **Xác định ranh giới:** trước sink, sau sink trước offset, hay sau offset? Nếu timeout không rõ trạng thái, hỏi sink bằng identity thay vì đoán.
-5. **Phê duyệt phục hồi:** chốt `inputCut`, source offset vector, rule version, idempotency policy, quota và phạm vi sink; không cho backfill tự ghi đè kết quả đang phục vụ.
-6. **Replay có kiểm soát:** bắt đầu từ checkpoint hợp lệ, rate limit khi cần, tiếp tục dùng marker bền vững; ghi log/correlation ID cho retry.
-7. **Đối soát:** so bản ghi theo ID, tổng theo khóa/window và tình trạng DLQ trên **cùng mốc**, không chỉ nhìn message count hay status job.
-8. **Công bố:** chỉ publish candidate sau khi kiểm chứng và được phê duyệt, dùng con trỏ/transaction có điều kiện để không lộ kết quả dở.
-9. **Báo cáo:** lưu nguyên nhân, timeline, số lần retry, sai lệch trước/sau, RTO/RPO đạt được và bằng chứng phục hồi.
-10. **Ngăn tái phát:** bổ sung test injection, alert về checkpoint lag/mismatch, giới hạn replay và kiểm tra retention của nguồn/marker.
+1. **Detect:** capture `jobId`, error class, time range, partition/offset, backlog, and affected data.
+2. **Isolate:** verify source retention suffices, snapshot/rule versions haven't drifted, last checkpoint is trustworthy, and how far the sink committed.
+3. **Stop safely:** prevent two workers mutating state concurrently without fencing/transactions; preserve evidence for investigation.
+4. **Identify boundary:** before sink, post-sink/pre-offset, or post-offset? On ambiguous timeouts, query the sink by identity instead of guessing.
+5. **Approve recovery:** lock `inputCut`, source offset vector, rule version, idempotency policy, quotas, and sink scope; forbid backfills from overwriting live outputs unguarded.
+6. **Controlled replay:** resume from valid checkpoint, apply rate limits if needed, keep durable dedup markers active, and log correlation IDs for retries.
+7. **Reconcile:** compare records by ID, keyed/windowed totals, and DLQ counts at **the exact same cut-off**, not just message counts or job status.
+8. **Publish:** promote candidates only after verification and sign-off, using conditional pointers/transactions so partial results never leak.
+9. **Report:** document root cause, timeline, retry counts, before/after diffs, achieved RTO/RPO, and recovery evidence.
+10. **Prevent recurrence:** add fault-injection tests, alerts for checkpoint lag/mismatch, replay caps, and source/marker retention audits.
 
-## 16. Checklist hoàn thành bài lab
+## 16. Lab Completion Checklist
 
-- [ ] Có fixture bất biến với ít nhất một event bị phát lại và đáp án tổng theo khóa tính tay.
-- [ ] Tách danh tính sự kiện khỏi offset nguồn; trùng ID cùng payload có tác dụng một lần.
-- [ ] Marker chống trùng và business effect thuộc **cùng ranh giới commit**.
-- [ ] Checkpoint chỉ được cập nhật sau khi sink đã có kết quả bền vững hoặc quarantine được ghi theo hợp đồng.
-- [ ] Đã tiêm lỗi trước sink, sau sink trước checkpoint và sau checkpoint trước ACK.
-- [ ] Khởi động worker mới từ state/checkpoint được giữ lại, không lén reset kết quả.
-- [ ] Kiểm tra toàn bộ ID, tổng theo từng khóa và vị trí cuối sau mỗi lần phục hồi.
-- [ ] Test phát hiện payload xung đột cùng ID, nguồn thiếu offset và tràn số.
-- [ ] Phân biệt kết quả mô phỏng trong RAM với bảo đảm giao dịch bền vững của DB/broker thật.
-- [ ] Có kế hoạch kiểm thử thêm cho multi-partition, state/window, backpressure, DLQ và CDC nếu hệ thống sử dụng chúng.
-- [ ] Có gói bằng chứng đối soát, runbook và tiêu chí PASS/FAIL trước khi publish.
+- [ ] Immutable fixture with at least one replayed event and hand-calculated per-key totals.
+- [ ] Event identity decoupled from source offset; duplicate ID + same payload applies once.
+- [ ] Dedup marker and business effect share **the same commit boundary**.
+- [ ] Checkpoints advance only after durable sink writes or contracted quarantine commits.
+- [ ] Faults injected before sink, post-sink/pre-checkpoint, and post-checkpoint/pre-ACK.
+- [ ] Fresh worker restarts from retained state/checkpoints without resetting outputs.
+- [ ] All IDs, per-key totals, and final offsets verified after every recovery.
+- [ ] Tests catch conflicting payloads sharing an ID, source offset gaps, and integer overflow.
+- [ ] Clear distinction between in-RAM simulation and real DB/broker durability guarantees.
+- [ ] Plan for extending tests to multi-partition, stateful windows, backpressure, DLQ, and CDC where applicable.
+- [ ] Reconciliation evidence pack, runbook, and PASS/FAIL gates ready before publication.
 
-**Ghi nhớ:** Khôi phục an toàn không được chứng minh bằng việc “worker chạy lại không lỗi”. Điều phải chứng minh là **mọi sự kiện đã được xác nhận đều có kết quả bền vững, mọi lần phát lại đều không nhân đôi hiệu ứng, và kết quả cuối khớp oracle tại cùng mốc nguồn và cùng quy tắc**. Hãy chủ động tiêm lỗi **giữa các ranh giới commit**, không chỉ ở đầu và cuối job.
+**Remember:** safe recovery is never proven by "the worker restarted without errors." What must be proven is that **every acknowledged event has a durable outcome, every replay produces zero duplicate effects, and final outputs match the oracle at the exact same source point and rules**. Proactively inject faults **between commit boundaries**, not just at job start and end.

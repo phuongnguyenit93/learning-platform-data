@@ -1,76 +1,76 @@
-# Tổ chức giai đoạn phát triển có công cụ và giai đoạn chạy tối giản
+# Organizing a tool-equipped development stage and a minimal runtime stage
 
-Trong quá trình phát triển ứng dụng, lập trình viên cần SDK, compiler, trình kiểm thử, Git, shell, công cụ kiểm tra HTTP và đôi khi debugger. Nhưng khi ứng dụng đã được biên dịch và triển khai, hầu hết công cụ này **không cần có trong container đang phục vụ người dùng**. Đưa tất cả vào một image duy nhất khiến bản phát hành thường lớn hơn, khó kiểm soát thành phần và mang thêm phần mềm không phục vụ vận hành.
+During application development, developers need SDKs, compilers, test runners, Git, a shell, HTTP inspection tools, and sometimes debuggers. Once an application is compiled and deployed, however, most of these tools **do not belong inside containers serving users**. Putting everything into a single image makes releases larger, complicates component tracking, and ships software that serves no operational purpose.
 
-**Multi-stage build** cho phép định nghĩa nhiều giai đoạn trong cùng một Dockerfile: có thể có **development** để viết và chẩn đoán code, **test** để chạy kiểm thử, **build** để tạo artifact, và **runtime** chỉ chứa thứ ứng dụng thật sự cần. Lệnh build chọn một giai đoạn mục tiêu (*target*), trong khi kết quả image cuối không phải mang theo toàn bộ công cụ từ các giai đoạn khác.
+**Multi-stage builds** allow defining multiple stages within the same Dockerfile: **development** for writing and debugging code, **test** for running checks, **build** for producing artifacts, and **runtime** holding only what the application genuinely requires. The build command picks a target stage (*target*), while the resulting final image does not carry all the tools from other stages.
 
-Bài học thuộc chương **Build đa giai đoạn** của module Docker, liên hệ với Dockerfile, BuildKit/Buildx, Docker Compose, kiểm soát tài nguyên, image layers và bảo mật chuỗi cung ứng. Trọng tâm là **tổ chức stage theo nhiệm vụ và dùng đúng stage ở từng môi trường**, không chỉ tối ưu số MB.
+This lesson belongs to the **Multi-stage builds** chapter of the Docker module, connecting Dockerfiles, BuildKit/Buildx, Docker Compose, resource control, image layers, and supply chain security. The focus is on **organizing stages by responsibility and using the right stage in each environment**, not merely shaving off megabytes.
 
-> **Phạm vi:** Bài lab dùng Linux container với Docker Engine/Docker Desktop, Go trong development/build stage và một runtime image từ `scratch`. Tên tag và cổng đều phục vụ thực hành. Các lệnh ví dụ giả định Docker CLI có BuildKit/Buildx; không chạy chúng trên Docker host production.
+> **Scope:** This lab uses Linux containers with Docker Engine/Docker Desktop, Go in the development/build stages, and a runtime image based on `scratch`. Tag names and ports are for hands-on practice. Example commands assume the Docker CLI has BuildKit/Buildx; do not run them against a production Docker host.
 
-## 1. Phân biệt nhu cầu ở môi trường phát triển và vận hành
+## 1. Distinguishing development and operational environment needs
 
-Một ứng dụng có thể cần những thành phần rất khác nhau theo vòng đời:
+An application can require very different components across its lifecycle:
 
-| Thành phần hoặc tác vụ | Development | Test/build | Runtime |
+| Component or task | Development | Test/build | Runtime |
 | --- | --- | --- | --- |
-| Compiler, SDK, công cụ định dạng code | Cần để sửa và chạy thử | Cần để tạo/kiểm tra artifact | Thường không cần với ứng dụng đã biên dịch |
-| Git, Bash, curl, công cụ chẩn đoán | Hữu ích cho lập trình viên | Có thể cần trong pipeline | Thường không cần |
-| Mã nguồn, unit tests, test fixtures | Cần | Cần | Chỉ giữ file thật sự cần lúc chạy |
-| Development-only dependencies | Có | Có nếu phục vụ build/test | Không |
-| Binary/build output | Có thể chưa tồn tại | Được tạo | Thường cần |
-| Runtime interpreter / shared libraries | Cần khi thực thi trực tiếp | Có thể cần để test | **Phải có** nếu ứng dụng phụ thuộc |
-| CA certificates, assets và runtime data | Tùy chức năng | Nên được kiểm tra | **Phải có khi ứng dụng cần** |
-| Server chính và cấu hình port | Chạy ở chế độ dev | Kiểm tra khởi động | Phải chạy đúng |
-| Quyền truy cập secret/volume/network | Môi trường giả lập, phạm vi dev | Quyền tối thiểu cho CI | Cấp theo chính sách production |
+| Compiler, SDK, code formatters | Needed to edit and test runs | Needed to produce/verify artifacts | Usually unneeded for compiled applications |
+| Git, Bash, curl, diagnostic utilities | Helpful for developers | May be needed in pipelines | Usually unneeded |
+| Source code, unit tests, test fixtures | Needed | Needed | Keep only files genuinely needed at runtime |
+| Development-only dependencies | Yes | Yes if used for build/test | No |
+| Binary/build output | May not exist yet | Produced | Usually needed |
+| Runtime interpreter / shared libraries | Needed when running directly | May be needed for testing | **Must exist** if the application depends on them |
+| CA certificates, assets, and runtime data | Depends on features | Should be verified | **Must exist when needed by the app** |
+| Main server and port configuration | Runs in dev mode | Verifies startup | Must run reliably |
+| Secret/volume/network access | Mocked environment, dev scope | Minimal CI permissions | Granted per production policy |
 
-Để thiết kế Dockerfile, đặt hai câu hỏi độc lập:
+To design a Dockerfile, ask two independent questions:
 
-1. **Để tạo và kiểm thử artifact, tôi cần những công cụ gì?** Đó là nhiệm vụ của development/test/build stages.
-2. **Khi chỉ chạy artifact, tiến trình cần những file và thư viện nào?** Đó là phạm vi của runtime stage.
+1. **To create and test the artifact, which tools do I need?** That is the scope of development/test/build stages.
+2. **To solely run the artifact, which files and libraries does the process need?** That is the scope of the runtime stage.
 
-Chuyển trực tiếp toàn bộ filesystem từ development sang runtime thường đánh mất lợi ích quan trọng nhất của multi-stage: cô lập công cụ xây dựng khỏi image phát hành.
+Carrying the entire filesystem directly from development into runtime usually defeats the primary benefit of multi-stage builds: isolating build tools from the release image.
 
-## 2. Sơ đồ tổ chức nhiều giai đoạn
+## 2. Multi-stage organization diagram
 
-Một thiết kế thực tế có thể chia:
+A practical layout can split stages as follows:
 
 ```mermaid
 flowchart TD
-    B["base<br/>SDK và working directory"] --> D["development<br/>Git, Bash, curl, code"]
+    B["base<br/>SDK and working directory"] --> D["development<br/>Git, Bash, curl, code"]
     B --> T["test<br/>source + go test"]
     B --> C["build<br/>source + compiler → /out/server"]
     CERT["certificates<br/>CA bundle"] --> R["runtime<br/>binary + CA + non-root user"]
     C -->|"COPY --from=build /out/server"| R
-    D -->|"docker build --target development"| DI["Image dành cho lập trình viên"]
-    T -->|"docker build --target test"| TI["Kiểm tra trong CI"]
-    R -->|"docker build --target runtime"| RI["Image đưa vào triển khai"]
+    D -->|"docker build --target development"| DI["Image for developers"]
+    T -->|"docker build --target test"| TI["Verification in CI"]
+    R -->|"docker build --target runtime"| RI["Image shipped for deployment"]
 ```
 
-| Stage | Vai trò | Tồn tại dưới dạng final image khi nào? |
+| Stage | Role | When does it become the final image? |
 | --- | --- | --- |
-| `base` | Thiết lập công cụ hoặc môi trường chung cho các stage phía sau | Khi build nhắm tới `base`; thường chỉ được tham chiếu |
-| `development` | Chạy ứng dụng từ source, có công cụ tương tác/debug | `--target development` |
-| `test` | Chạy kiểm thử và dừng build nếu test thất bại | `--target test` hoặc khi stage khác phụ thuộc nó |
-| `build` | Biên dịch, đóng gói artifact | `--target build` hoặc được runtime tham chiếu |
-| `certificates` | Chuẩn bị một tập file hỗ trợ runtime | Chỉ khi được chọn hoặc được tham chiếu |
-| `runtime` | Chạy ứng dụng với ít thành phần nhất có thể | Thường là **stage cuối** và là image phát hành |
+| `base` | Sets up shared tools or environment for downstream stages | When targeting `base`; usually only inherited |
+| `development` | Runs the app from source with interactive/debug tools | `--target development` |
+| `test` | Runs tests and fails the build if tests fail | `--target test` or when another stage depends on it |
+| `build` | Compiles and packages artifacts | `--target build` or referenced by runtime |
+| `certificates` | Prepares a supporting file set for runtime | Only when targeted or referenced |
+| `runtime` | Runs the app with as few components as possible | Usually the **last stage** and the release image |
 
-**Quy tắc chọn target:** Với Dockerfile có nhiều `FROM`, lệnh `docker build` thông thường tạo image từ **stage cuối cùng** khi không khai báo `--target`. Chọn `--target development` thì build chỉ nhằm tạo image của stage development, không tự chuyển qua runtime.
+**Target selection rule:** For a Dockerfile with multiple `FROM`s, a plain `docker build` builds the **last stage** when `--target` is omitted. Passing `--target development` instructs the build to produce the development stage image without advancing to runtime.
 
-**Lưu ý quan trọng với BuildKit:** BuildKit có thể **bỏ qua các stage không nằm trong đồ thị phụ thuộc của target**. Vì vậy `test` xuất hiện trước `runtime` **không đồng nghĩa** lệnh build runtime đã chạy unit tests. CI cần gọi riêng `--target test` hoặc thiết kế một dependency được ràng buộc rõ ràng.
+**Important BuildKit note:** BuildKit can **skip stages outside the target's dependency graph**. Thus, placing `test` before `runtime` **does not mean** building runtime executed unit tests. CI must invoke `--target test` separately or wire an explicit dependency constraint.
 
-## 3. Bài lab: một Dockerfile, hai trải nghiệm khác nhau
+## 3. Lab: one Dockerfile, two distinct experiences
 
-Ví dụ sau tự chứa, chỉ dùng thư viện chuẩn Go. Kết quả là HTTP server có endpoint `/health`. Ta sẽ dùng cùng source để tạo:
+The following example is self-contained and uses only the Go standard library. The result is an HTTP server with a `/health` endpoint. From the same source we will produce:
 
-- Image `stage-lab:dev` có Go SDK, Bash, Git và curl, phù hợp chạy thử và quan sát.
-- Image `stage-lab:runtime` chỉ có Go binary tĩnh và CA bundle cần thiết cho trường hợp mở rộng có kết nối HTTPS.
-- Một target `test` cho phép CI thất bại nếu unit test không đạt.
+- Image `stage-lab:dev` with Go SDK, Bash, Git, and curl, suited to live runs and inspection.
+- Image `stage-lab:runtime` containing only the static Go binary and a CA bundle needed if extended for HTTPS connections.
+- A `test` target enabling CI to fail if unit tests fail.
 
-### 3.1. Tạo source code và unit test
+### 3.1. Create source code and unit tests
 
-Trong một **thư mục lab riêng** trên máy có Docker CLI, tạo các file:
+In a **separate lab directory** on a machine with Docker CLI, create these files:
 
 `go.mod`
 
@@ -132,20 +132,20 @@ func TestHealth(t *testing.T) {
 }
 ```
 
-Điểm thiết kế: hàm `handler()` tách việc tạo HTTP router khỏi bước mở listener, nên unit test không cần mở cổng thật. Trong dự án lớn, stage test sẽ thêm dependency test hoặc tích hợp phù hợp, nhưng **stage runtime không cần mang theo các file `*_test.go`**.
+Design note: `handler()` separates HTTP router creation from opening the listener, so unit tests do not need to bind a real port. In larger projects, the test stage adds test or integration dependencies as appropriate, yet the **runtime stage never needs to carry `*_test.go` files**.
 
-### 3.2. Dockerfile với development, test, build và runtime
+### 3.2. Dockerfile with development, test, build, and runtime
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: nền chung chỉ phục vụ development/test/build.
+# Stage 1: shared base solely for development/test/build.
 FROM golang:1.26-alpine AS base
 WORKDIR /workspace
 
-# Stage 2: môi trường phát triển có công cụ tương tác.
+# Stage 2: development environment with interactive tools.
 FROM base AS development
 RUN apk add --no-cache bash curl git
 COPY go.mod ./
@@ -153,13 +153,13 @@ COPY main.go main_test.go ./
 EXPOSE 8080/tcp
 CMD ["go", "run", "."]
 
-# Stage 3: CI chỉ tập trung vào việc kiểm thử.
+# Stage 3: CI focuses strictly on testing.
 FROM base AS test
 COPY go.mod ./
 COPY main.go main_test.go ./
 RUN go test -v ./...
 
-# Stage 4: tạo binary. Artifact nằm ở /out/server.
+# Stage 4: produce binary. Artifact lives at /out/server.
 FROM base AS build
 COPY go.mod ./
 COPY main.go ./
@@ -168,11 +168,11 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/server .
 
-# Stage phụ: chuẩn bị CA trust store, không đưa package manager vào runtime.
+# Auxiliary stage: prepare CA trust store without bringing package manager to runtime.
 FROM alpine:3.22 AS certificates
 RUN apk add --no-cache ca-certificates
 
-# Stage cuối: không có Go SDK, Git, Bash, curl hoặc source code.
+# Final stage: free of Go SDK, Git, Bash, curl, or source code.
 FROM scratch AS runtime
 COPY --from=build /out/server /server
 COPY --from=certificates \
@@ -183,22 +183,22 @@ EXPOSE 8080/tcp
 ENTRYPOINT ["/server"]
 ```
 
-**Chú thích về version:** Các tag `golang:1.26-alpine` và `alpine:3.22` là ví dụ; trong hệ thống thực cần chọn version đang được duy trì, kiểm tra kiến trúc và cân nhắc pin digest để truy vết. Không mặc định các tag luôn bất biến theo thời gian.
+**Note on versions:** The tags `golang:1.26-alpine` and `alpine:3.22` are examples; in real systems choose actively maintained versions, check architecture support, and consider digest pinning for traceability. Never assume tags stay immutable over time.
 
-Đọc các lệnh:
+Reading the instructions:
 
-- `FROM ... AS name` khai báo **một stage có tên**. Dùng tên thay cho số thứ tự để các bước `COPY --from=...` dễ đọc và ít hỏng khi chèn thêm stage.
-- `FROM base AS development` kế thừa filesystem và cấu hình từ `base`, sau đó cài công cụ và code phục vụ lập trình viên. Nó **không** thay đổi nội dung stage `base` đã dùng cho build và test.
-- `FROM base AS test` chạy `go test` khi **target test được build**; stage này không đưa toolchain/test data vào final runtime.
-- `FROM base AS build` dùng compiler và chỉ tạo artifact `/out/server`. `CGO_ENABLED=0` phù hợp ví dụ Go thuần; không nên dùng mặc định nếu ứng dụng cần CGO/native library.
-- `ARG TARGETOS` và `ARG TARGETARCH` lấy giá trị target platform do BuildKit cung cấp, phục vụ `GOOS/GOARCH`. Đối với build cross-platform, cần bảo đảm builder có thể thực thi công cụ build trên platform được chọn; có thể dùng `--platform=$BUILDPLATFORM` cho stage compiler và cross-compile theo target nếu phù hợp.
-- `FROM scratch` tạo runtime stage rỗng, sau đó chỉ copy Go binary và CA bundle. Không có package manager hay shell.
-- `USER 65532:65532` dùng UID/GID số vì `scratch` không có sẵn database người dùng. Binary demo chỉ lắng nghe port 8080 và ghi log ra stdout nên không cần quyền root.
-- `EXPOSE` chỉ mô tả cổng; để truy cập từ host cần publish bằng `-p` hoặc Compose `ports`.
+- `FROM ... AS name` declares **a named stage**. Use names instead of positional numbers so `COPY --from=...` steps remain readable and do not break when inserting stages.
+- `FROM base AS development` inherits the filesystem and config of `base`, then installs developer tools and code. It **does not** alter the `base` stage used by build and test.
+- `FROM base AS test` executes `go test` when **target test is built**; this stage puts no toolchain or test data into the final runtime.
+- `FROM base AS build` uses the compiler and produces only artifact `/out/server`. `CGO_ENABLED=0` suits pure-Go examples; do not force it if an application requires CGO/native libraries.
+- `ARG TARGETOS` and `ARG TARGETARCH` receive BuildKit-provided target platform values for `GOOS`/`GOARCH`. For cross-platform builds, ensure the builder can run build tools on the chosen platform; you may use `--platform=$BUILDPLATFORM` on the compiler stage and cross-compile for the target when appropriate.
+- `FROM scratch` starts an empty runtime stage, copying only the Go binary and CA bundle. There is no package manager or shell.
+- `USER 65532:65532` uses numeric UID/GID because `scratch` has no user database. The demo binary only listens on port 8080 and logs to stdout, so root privileges are unnecessary.
+- `EXPOSE` documents the port; to reach it from the host, publish with `-p` or Compose `ports`.
 
-### 3.3. Thêm .dockerignore để kiểm soát build context
+### 3.3. Add .dockerignore to control the build context
 
-Trong cùng thư mục, tạo `.dockerignore`:
+In the same directory, create `.dockerignore`:
 
 ```dockerignore
 .git
@@ -210,15 +210,15 @@ coverage/
 tmp/
 ```
 
-File này giúp hạn chế dữ liệu không liên quan đi vào build context; với bài lab, Dockerfile đã dùng `COPY` chọn lọc nên không tự copy mọi file từ host. Trong dự án thực tế, **không vô tình loại khỏi context file mà builder cần**, chẳng hạn `go.mod`, `go.sum` hoặc assets.
+This file restricts unrelated data from entering the build context; in this lab, the Dockerfile already uses selective `COPY` instructions so it does not automatically copy every host file. In real projects, **never accidentally exclude files the builder needs**, such as `go.mod`, `go.sum`, or assets.
 
-> **Điểm quan trọng:** `.dockerignore` giảm nguy cơ vô tình đưa dữ liệu vào build context nhưng **không phải cơ chế quản lý secrets**. Với credentials cần thiết khi build, dùng BuildKit secret/SSH mount phù hợp.
+> **Important point:** `.dockerignore` lowers the risk of accidentally pulling data into the build context, yet it **is not a secrets management mechanism**. For credentials needed during a build, use appropriate BuildKit secret/SSH mounts.
 
-## 4. Chạy các target và quan sát khác biệt
+## 4. Running targets and observing differences
 
-### 4.1. Chạy stage development
+### 4.1. Run the development stage
 
-Từ thư mục chứa source và Dockerfile:
+From the directory containing the source and Dockerfile:
 
 ```bash
 docker build --target development -t stage-lab:dev .
@@ -231,9 +231,9 @@ docker logs stage-lab-dev
 curl --fail http://127.0.0.1:18080/health
 ```
 
-Lần đầu `go run .` sẽ biên dịch ứng dụng lúc container chạy nên có thể mất thời gian trước khi HTTP server sẵn sàng. Nếu `curl` thất bại ngay sau `docker run -d`, hãy xem `docker logs` và thử lại **sau khi** server báo đang lắng nghe; không vội kết luận mapping sai.
+On the first run, `go run .` compiles the application at container startup, which may take a moment before the HTTP server is ready. If `curl` fails right after `docker run -d`, check `docker logs` and retry **after** the server logs that it is listening; do not immediately assume port mapping is wrong.
 
-Container development có đủ công cụ để kiểm tra:
+The development container includes tools for inspection:
 
 ```bash
 docker exec stage-lab-dev go version
@@ -241,26 +241,26 @@ docker exec stage-lab-dev git --version
 docker exec stage-lab-dev bash -lc 'curl -fsS http://127.0.0.1:8080/health'
 ```
 
-Trong container, `127.0.0.1:8080` là loopback **của container**; khi gọi từ host, dùng port đã publish `127.0.0.1:18080`. Sự có mặt của `go`, `git`, `bash` và `curl` là **chủ đích thiết kế cho môi trường phát triển**, không phải vấn đề phải “tối ưu” ngay trong stage này.
+Inside the container, `127.0.0.1:8080` is the **container's** loopback; from the host, hit the published port `127.0.0.1:18080`. Having `go`, `git`, `bash`, and `curl` present is **intentional for the development environment**, not an issue to "optimize away" inside this stage.
 
-### 4.2. Chạy unit tests riêng bằng --target test
+### 4.2. Run unit tests separately with --target test
 
 ```bash
 docker build --target test --progress=plain -t stage-lab:test .
 ```
 
-Trong log build, tìm kết quả `go test -v ./...` và `TestHealth`. Nếu test fail, stage test thất bại và không được xem là đạt tiêu chí phát hành.
+In the build logs, check the output of `go test -v ./...` and `TestHealth`. If tests fail, the test stage fails and must not be considered release-ready.
 
-**Không suy luận rằng lệnh `docker build --target runtime` đã chạy test** chỉ vì Dockerfile chứa `FROM base AS test` trước stage runtime. Trong thiết kế này, runtime phụ thuộc vào `build` và `certificates`, **không** phụ thuộc vào `test`. Pipeline chuẩn cần một bước build target test trước khi phát hành:
+**Do not infer that `docker build --target runtime` ran tests** simply because the Dockerfile places `FROM base AS test` above runtime. In this design, runtime depends on `build` and `certificates`, **not** on `test`. A standard pipeline runs a test target build step before releasing:
 
 ```text
-Kiểm tra source → build --target test → build --target runtime
-→ kiểm thử runtime image → push/deploy
+Inspect source → build --target test → build --target runtime
+→ verify runtime image → push/deploy
 ```
 
-Đây là một **cổng kiểm tra trong CI/CD**. Nếu ứng dụng có integration tests hoặc end-to-end tests, chúng cần thêm điều kiện hạ tầng phù hợp, không thể thay thế bằng unit tests duy nhất.
+This forms a **CI/CD verification gate**. If the application has integration or end-to-end tests, those require matching infrastructure conditions and cannot be replaced solely by unit tests.
 
-### 4.3. Build và chạy runtime image tối giản
+### 4.3. Build and run the minimal runtime image
 
 ```bash
 docker build --target runtime -t stage-lab:runtime .
@@ -273,19 +273,19 @@ curl --fail http://127.0.0.1:18081/health
 docker logs stage-lab-runtime
 ```
 
-Kết quả kỳ vọng của hai bản dev/runtime đều là `ok` tại endpoint `/health`. Sự khác nhau nằm ở **cách image chứa công cụ và artifact**, không phải ở hợp đồng HTTP của ứng dụng.
+Expected output for both dev and runtime variants at `/health` is `ok`. The difference lies in **how the images carry tools and artifacts**, not in the application's HTTP contract.
 
-Thử chạy shell trong runtime image:
+Try launching a shell inside the runtime image:
 
 ```bash
 docker exec stage-lab-runtime /bin/sh
 ```
 
-Lệnh trên **dự kiến thất bại** vì `scratch` không có shell. Đó không phải bằng chứng runtime image bị lỗi; nó thể hiện sự tối giản có chủ đích. Dùng logs, metrics, healthcheck hoặc một debug image được cấp quyền riêng để kiểm tra runtime thay vì cài shell vào production image.
+The command above is **expected to fail** because `scratch` has no shell. That does not mean the runtime image is broken; it reflects deliberate minimalism. Rely on logs, metrics, healthchecks, or an authorized separate debug image for runtime diagnostics rather than adding a shell to the production image.
 
-## 5. Kiểm chứng image runtime không mang công cụ phát triển
+## 5. Verifying the runtime image carries no dev tools
 
-Xem image và lịch sử:
+Inspect images and history:
 
 ```bash
 docker image ls stage-lab
@@ -297,15 +297,15 @@ docker image inspect --format '{{json .Config.Entrypoint}}' stage-lab:runtime
 docker image inspect --format '{{json .Config.User}}' stage-lab:runtime
 ```
 
-Thường image development lớn hơn vì có Go SDK và nhiều công cụ; runtime chỉ chứa binary và certificate bundle. **Không đặt một con số MB cố định**: kích thước thay đổi theo base image digest, kiến trúc, compiler và ứng dụng. Image size trên local không giống số byte nén phải truyền qua registry.
+Typically the development image is larger due to the Go SDK and tools, while runtime holds only the binary and certificate bundle. **Do not memorize a fixed MB figure**: sizes vary by base image digest, architecture, compiler, and application. Local unpacked image size also differs from compressed bytes transferred across a registry.
 
-Nhìn vào `docker image history` cần phân biệt **layer filesystem** và lịch sử instruction metadata: `USER`, `CMD`, `EXPOSE` có thể không tạo filesystem layer. Việc runtime không có Git/Bash/curl được bảo đảm bởi cách chọn `FROM scratch` và copy artifact có kiểm soát, không phải chỉ nhờ số dòng history.
+When reading `docker image history`, separate **filesystem layers** from instruction metadata history: `USER`, `CMD`, and `EXPOSE` may not create filesystem layers. Ensuring runtime lacks Git/Bash/curl comes from picking `FROM scratch` and copying artifacts selectively, not merely from the line count in history.
 
-Kiểm chứng về mặt chức năng cũng thiết yếu: runtime phải thực sự chạy được, có quyền đọc file và kết nối dịch vụ cần thiết. “Không có shell” hoặc “nhỏ hơn” **không tự chứng minh** an toàn hay sẵn sàng production.
+Functional verification is equally essential: the runtime must actually start, have permission to read files, and reach required services. "No shell" or "smaller" **does not by itself prove** security or production readiness.
 
-## 6. Tổ chức stage cho Docker Compose development và production
+## 6. Organizing stages for Docker Compose development and production
 
-Docker Compose hỗ trợ `build.target` để chọn stage trong Dockerfile. Ví dụ `compose.yaml` dùng **cùng Dockerfile** cho hai service có cách chạy riêng:
+Docker Compose supports `build.target` to pick a stage in the Dockerfile. Example `compose.yaml` using the **same Dockerfile** for two differently run services:
 
 ```yaml
 services:
@@ -331,37 +331,37 @@ volumes:
   go-build-cache:
 ```
 
-Khởi chạy từng môi trường:
+Launch each environment:
 
 ```bash
-# Chạy riêng service phát triển khi cần
+# Run the development service separately when needed
 docker compose --profile dev up -d --build dev
 docker compose --profile dev logs -f dev
 
-# Chạy service dùng runtime image (đây vẫn là mô phỏng local)
+# Run the service using the runtime image (still a local simulation)
 docker compose up -d --build prod
 
-# Dọn các service của project lab
+# Clean up the lab project services
 docker compose --profile dev down
 ```
 
-**Điều cần hiểu:**
+**Points to understand:**
 
-- `build.target: development` chọn stage phát triển, có công cụ như Git, Bash, curl.
-- `build.target: runtime` tạo image từ stage cuối tối giản, không có toolchain.
-- Bind mount `./:/workspace` cho service dev làm source tại host xuất hiện trong container, hỗ trợ chỉnh code mà không cần build lại image vì một thay đổi file nguồn nhỏ.
-- **Bind mount không tự tạo hot reload.** Trong ví dụ, `go run .` được thực thi một lần lúc startup; sửa source có thể cần khởi động lại service hoặc sử dụng file watcher có kiểm soát như một công cụ phát triển bổ sung.
-- Named volume `go-build-cache` lưu Go compilation cache trong môi trường dev để tránh biên dịch mọi thứ lại từ đầu; đây là **runtime volume của service dev**, không đồng nghĩa BuildKit cache.
-- Không đưa bind mount source code, cache build hoặc công cụ phát triển vào service prod. `profiles` chỉ giúp chọn service khi vận hành Compose, **không phải kiểm soát quyền truy cập** vào Docker host.
-- Trong triển khai thật, Compose có thể sử dụng image đã được CI build và push thay vì build lại tại host production; cấu hình runtime environment, volume, network, resource limits và secret cần được quản lý riêng.
+- `build.target: development` picks the development stage containing tools such as Git, Bash, and curl.
+- `build.target: runtime` builds the image from the minimal final stage without the toolchain.
+- Bind-mounting `./:/workspace` into `dev` exposes host source inside the container, allowing code edits without rebuilding the image for minor source tweaks.
+- **Bind mounts do not automatically enable hot reload.** In this example, `go run .` starts once at launch; editing source requires restarting the service or adding a controlled file watcher as an extra dev tool.
+- The named volume `go-build-cache` persists the Go compilation cache in dev to avoid recompiling everything from scratch; this is a **dev service runtime volume**, distinct from BuildKit build cache.
+- Never include source code bind mounts, build caches, or dev tools in the `prod` service. `profiles` only toggles services in Compose operations—it **is not access control** for the Docker host.
+- In real deployments, Compose can reference images already built and pushed by CI rather than rebuilding on production hosts; runtime environment config, volumes, networks, resource limits, and secrets must be managed separately.
 
-Khi dùng Compose, tên `prod` chỉ là tên service ở ví dụ, **không làm nó tự đạt chuẩn production**. Chất lượng triển khai còn phụ thuộc TLS, secrets, logging, rollback, healthcheck, policy mạng và bảo mật host.
+In Compose, the service name `prod` is only an example label—it **does not make it production-grade**. Production quality also requires TLS, secrets, logging, rollback, healthchecks, network policies, and host security.
 
-## 7. Tổ chức stage để giảm lặp lại nhưng không mang nhầm dependency
+## 7. Organizing stages to reduce duplication without pulling wrong dependencies
 
-### 7.1. Kế thừa có chủ đích
+### 7.1. Intentional inheritance
 
-Một cách phổ biến là có stage `base` chứa SDK và working directory, rồi phát triển các nhánh:
+A common layout uses a `base` stage holding the SDK and working directory, then branches out:
 
 ```dockerfile
 FROM golang:1.26-alpine AS base
@@ -371,22 +371,22 @@ FROM base AS development
 RUN apk add --no-cache bash git curl
 
 FROM base AS build
-# Chỉ dùng công cụ nền cần thiết để biên dịch.
+# Keep only the baseline tools required to compile.
 
 FROM scratch AS runtime
-# Chỉ COPY artifact thực sự cần từ build stage.
+# COPY only artifacts genuinely needed from the build stage.
 ```
 
-**Không đặt Git/debug toolchain vào `base` nếu chỉ development cần chúng.** Mặc dù việc này không tự làm final `scratch` lớn hơn, nó khiến cả build/test stages kế thừa tool không cần thiết, tăng thời gian và bề mặt tấn công của môi trường build.
+**Do not put Git/debug toolchains into `base` if only development needs them.** While doing so would not inflate the final `scratch` image directly, it forces build/test stages to inherit unneeded tools, increasing build time and the build environment's attack surface.
 
-Khi nhiều stage cần cùng bộ dependencies, có thể tạo stage `deps` dành riêng cho cài đặt phụ thuộc có kiểm soát. Lựa chọn cho mỗi project phụ thuộc ngôn ngữ và build system; tránh một stage “chứa hết mọi thứ” chỉ để đỡ viết Dockerfile.
+When multiple stages share the same dependencies, you can add a dedicated `deps` stage for controlled dependency installation. Exact choices per project depend on the language and build system; avoid a single "everything included" stage just to type fewer Dockerfile lines.
 
-### 7.2. Thứ tự COPY và hiệu quả cache
+### 7.2. COPY ordering and cache efficiency
 
-Với project Go sử dụng module bên ngoài, thường nên tách tải dependency khỏi thay đổi source:
+For Go projects using external modules, separate dependency downloads from source changes:
 
 ```dockerfile
-# Ví dụ mẫu, yêu cầu go.mod và go.sum thật sự tồn tại.
+# Illustrative sample; requires go.mod and go.sum to actually exist.
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -396,19 +396,19 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -o /out/server ./cmd/server
 ```
 
-Khi code thay đổi nhưng `go.mod`/`go.sum` không đổi, bước tải module có cơ hội dùng cache. Các cache mount được BuildKit quản lý, **không tự copy vào runtime image**. Ví dụ lab ở mục 3 chỉ dùng thư viện chuẩn nên không tạo `go.sum`; không áp nguyên đoạn mẫu này vào bài lab khi file đó chưa tồn tại.
+When code changes while `go.mod`/`go.sum` remain unchanged, the module download step can hit cache. Cache mounts are managed by BuildKit and **are not automatically copied into the runtime image**. The lab in section 3 uses only the standard library so it has no `go.sum`; do not paste this snippet verbatim into the lab when that file does not exist.
 
-Khi xử lý secret trong build, không đưa khóa/token vào `ARG` hoặc `ENV`. Hãy dùng `RUN --mount=type=secret` hoặc `RUN --mount=type=ssh` tùy giao thức và chỉ cấp tại bước cần thiết.
+When handling secrets during a build, never pass keys/tokens via `ARG` or `ENV`. Use `RUN --mount=type=secret` or `RUN --mount=type=ssh` per protocol, scoping them strictly to the step that needs them.
 
-### 7.3. Build đúng target trong CI/CD
+### 7.3. Building the right targets in CI/CD
 
-Một pipeline tối thiểu có thể viết dưới dạng:
+A minimal pipeline might look like:
 
 ```bash
 docker buildx build --target test --progress=plain .
 docker buildx build --target runtime --load -t stage-lab:ci .
 
-# Smoke test của final image, trước khi quyết định publish/deploy:
+# Smoke test of the final image before deciding to publish/deploy:
 docker run --rm -d --name stage-lab-ci \
   -p 127.0.0.1:18082:8080 \
   stage-lab:ci
@@ -416,37 +416,37 @@ curl --fail http://127.0.0.1:18082/health
 docker rm -f stage-lab-ci
 ```
 
-Trong CI thật nên dùng cơ chế chờ health/readiness và dọn container cả khi test thất bại, thay vì chỉ chạy `curl` ngay sau `docker run -d`. Với builder loại `docker-container`, `--load` thường cần khi muốn đưa một image single-platform về local image store; còn khi triển khai qua registry, dùng `--push` và các quy trình ký/kiểm chứng phù hợp.
+Real CI should wait for health/readiness and clean up containers even on test failure, rather than calling `curl` immediately after `docker run -d`. With a `docker-container` builder, `--load` is typically required to pull a single-platform image into the local store; when releasing via a registry, use `--push` along with proper signing/verification steps.
 
-**Chú ý:** Đừng coi một lệnh build thành công từ cache là bằng chứng các bài test đã thực thi lại trong lần chạy này. Khi mục tiêu là xác minh lại test với trạng thái dependency hiện tại, xem log của stage và cân nhắc cách vô hiệu cache phù hợp.
+**Note:** Do not treat a cached build success as proof that tests re-executed on this run. When you need to re-verify tests against current dependency state, read stage logs and consider controlled cache invalidation.
 
-## 8. Phụ thuộc cần giữ lại trong runtime stage
+## 8. Dependencies to retain in the runtime stage
 
-Nguyên tắc “chỉ copy binary” chỉ đúng với ứng dụng đủ điều kiện. Ví dụ Go trong bài dùng `CGO_ENABLED=0`, chỉ thư viện chuẩn và copy CA bundle nên phù hợp `scratch`; dự án khác có thể cần nhiều thứ hơn.
+The rule "copy only the binary" holds only for qualifying apps. The Go example here uses `CGO_ENABLED=0`, only the standard library, and copies a CA bundle, fitting `scratch`; other projects require more.
 
-| Loại ứng dụng | Builder/development cần | Runtime thực sự có thể cần |
+| Application type | Builder/development needs | What runtime may genuinely require |
 | --- | --- | --- |
-| Go thuần, binary tĩnh | Go SDK, Git, debugger | Binary, CA, timezone data nếu có chức năng theo múi giờ |
-| Go với CGO/native C | C compiler, header, linker | Dynamic loader, `libc` và shared libraries phù hợp |
-| Node.js/TypeScript | Node SDK, TypeScript compiler, test/dev dependencies | Node runtime, JS output, production packages và native addons |
+| Pure Go, static binary | Go SDK, Git, debugger | Binary, CAs, timezone data if using timezone features |
+| Go with CGO/native C | C compiler, headers, linker | Dynamic loader, `libc`, and matching shared libraries |
+| Node.js/TypeScript | Node SDK, TypeScript compiler, test/dev dependencies | Node runtime, JS output, production packages, and native addons |
 | Python | Pip, wheel compiler, build tools, test deps | Python interpreter, runtime wheels/packages, shared libraries, templates |
-| Java | JDK, Maven/Gradle, test tools | JVM/JRE phù hợp hoặc jlink runtime, JAR, CA và runtime data |
-| Ứng dụng cần render PDF/ảnh | Font/build tool, renderer | Fonts, fontconfig, native rendering libraries theo nhu cầu |
+| Java | JDK, Maven/Gradle, test tools | Suitable JVM/JRE or jlink runtime, JAR, CAs, and runtime data |
+| Apps rendering PDFs/images | Font/build tools, renderers | Fonts, fontconfig, native rendering libraries as needed |
 
-Trong runtime tối giản, những lỗi dễ gặp gồm:
+Common failures in minimal runtimes include:
 
-- **Thiếu CA certificates:** HTTPS outbound báo lỗi xác minh chứng chỉ, dù endpoint HTTP local vẫn trả đúng.
-- **Thiếu timezone/locale:** ứng dụng chạy nhưng tính lịch hoặc hiển thị ngày sai trong một số múi giờ.
-- **Thiếu native loader hoặc thư viện:** binary có tồn tại nhưng `exec` báo “no such file or directory”, “error loading shared libraries” hoặc kiến trúc không tương thích.
-- **Thiếu assets/templates:** route chính hoạt động nhưng việc xuất report, gửi email hoặc render HTML lỗi.
-- **Sai UID/GID:** runtime non-root không đọc được file được copy, hoặc không có quyền ghi vào thư mục dữ liệu.
-- **Không có shell:** debug bằng `docker exec -it CONTAINER sh` thất bại; cần observability phù hợp thay vì sửa image cho dễ thao tác.
+- **Missing CA certificates:** outbound HTTPS fails certificate validation while local HTTP endpoints still respond.
+- **Missing timezone/locale:** app starts yet computes schedules or formats dates incorrectly in certain timezones.
+- **Missing native loader or libraries:** binary exists yet `exec` fails with "no such file or directory", "error loading shared libraries", or architecture mismatch.
+- **Missing assets/templates:** main routes work while report generation, emails, or HTML rendering fail.
+- **Wrong UID/GID:** non-root runtime cannot read copied files or lacks write permissions to data directories.
+- **No shell:** debugging via `docker exec -it CONTAINER sh` fails; rely on proper observability instead of modifying the image for convenience.
 
-Tập phụ thuộc runtime cần được **đo và kiểm thử bằng image cuối**, không thể xác định chỉ bằng việc nhìn tên framework.
+The runtime dependency set must be **measured and tested on the final image**, never guessed purely from the framework name.
 
-## 9. So sánh với cách tổ chức Node.js/TypeScript
+## 9. Comparison with organizing Node.js/TypeScript
 
-Với một dự án Node.js có `package-lock.json`, script `build` và entrypoint `dist/server.js`, có thể tổ chức:
+For a Node.js project with `package-lock.json`, a `build` script, and entrypoint `dist/server.js`, stages can be structured as:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -475,125 +475,125 @@ USER node
 CMD ["node", "dist/server.js"]
 ```
 
-Đây là **mẫu minh họa** cho project có package scripts tương ứng, không thể chạy độc lập nếu thiếu source/lockfile. Chú ý:
+This is an **illustrative pattern** for projects with matching package scripts, not runnable standalone without source/lockfile. Note:
 
-1. Development cần `npm ci` đầy đủ để chạy bundler, test runner và tooling.
-2. Build stage lấy environment đã có devDependencies để chạy `npm run build`.
-3. Production dependency stage chỉ chạy `npm ci --omit=dev`, giúp phân biệt runtime packages với công cụ build.
-4. Runtime vẫn chứa **Node interpreter** và các dependency cần khi chạy, không thể chuyển sang `scratch` chỉ vì TypeScript đã được biên dịch thành JavaScript.
-5. Nếu runtime đọc templates, static assets hoặc migrations, phải copy đúng thư mục đó. Nếu dùng native addons, cần bảo đảm kiến trúc/ABI và system shared libs tương thích ở production stage.
-6. Cần `.dockerignore` để tránh copy `node_modules` từ host đè lên phụ thuộc đã cài trong container.
+1. Development needs full `npm ci` to run bundlers, test runners, and tooling.
+2. The build stage uses the devDependencies-equipped environment to run `npm run build`.
+3. The production-dependency stage runs only `npm ci --omit=dev`, separating runtime packages from build tools.
+4. Runtime still retains the **Node interpreter** and runtime packages; it cannot move to `scratch` merely because TypeScript compiled to JavaScript.
+5. If runtime reads templates, static assets, or migrations, copy those exact folders. With native addons, ensure matching architecture/ABI and system shared libraries in the production stage.
+6. Use `.dockerignore` to prevent host `node_modules` from overwriting dependencies installed inside the container.
 
-Đây là điểm cốt lõi: **development stage có thể nhiều công cụ; runtime stage không chỉ cần ít file, mà cần đúng file**. Chỉ giảm kích thước bằng cách bỏ package tùy tiện có thể tạo image không hoạt động.
+Here is the core point: **the development stage can hold many tools; the runtime stage needs not just fewer files, but the exact right files**. Blindly shrinking size by dropping packages can yield a broken image.
 
-## 10. Bảo mật và vận hành các stage
+## 10. Stage security and operations
 
-### 10.1. Tại sao không dùng development image cho production?
+### 10.1. Why not use the development image in production?
 
-Development image thường chứa shell, Git, SDK, debugger, mã nguồn và đôi khi test fixtures. Những thứ đó có ích cho lập trình, nhưng trên production sẽ:
+Development images typically contain shells, Git, SDKs, debuggers, source code, and sometimes test fixtures. Useful for coding, yet in production they:
 
-- Mở rộng bề mặt cần theo dõi và cập nhật lỗ hổng bảo mật.
-- Có thể để lộ source hoặc cấu hình không nên có trong artifact phát hành.
-- Làm image lớn hơn, tăng thời gian pull và chi phí lưu trữ/truyền tải.
-- Khuyến khích sửa trực tiếp container đang chạy thay vì build lại từ source.
+- Expand the surface requiring vulnerability tracking and patching.
+- Risk exposing source code or config that does not belong in release artifacts.
+- Enlarge images, slowing pulls and raising storage/transfer costs.
+- Encourage live-patching running containers instead of rebuilding cleanly from source.
 
-Runtime image tối giản không bảo đảm an toàn tuyệt đối; phải còn cập nhật base, quét dependency, quản lý secrets, kiểm soát network, runtime user và resource limits.
+A minimal runtime image does not guarantee complete security; you must still update bases, scan dependencies, manage secrets, and enforce network, runtime user, and resource limit controls.
 
-### 10.2. Build cache và intermediate stages cũng là tài sản cần bảo vệ
+### 10.2. Build caches and intermediate stages are also assets to protect
 
-Không copy toolchain vào runtime không có nghĩa các file build đã **biến mất khỏi builder**. BuildKit có thể lưu cache, intermediate snapshots và metadata ở máy build hoặc external cache. Nếu dùng private source, build secrets hay dependency riêng:
+Not copying the toolchain into runtime does not mean build files **vanished from the builder**. BuildKit may retain caches, intermediate snapshots, and metadata on the build host or external caches. When working with private sources, build secrets, or proprietary dependencies:
 
-- Không copy bí mật vào image layer ngay cả ở builder stage.
-- Dùng BuildKit secret mount/SSH mount đúng cách, giới hạn quyền và thời gian tồn tại.
-- Không đẩy cache chứa dữ liệu nội bộ lên registry công khai.
-- Phân quyền CI runner, Docker socket/Engine và registry; quản lý cache retention.
-- Với production image, chỉ copy artifact cần thiết và kiểm tra image/layer trước khi phát hành.
+- Never copy secrets into image layers even in the builder stage.
+- Use BuildKit secret/SSH mounts properly, restricting permissions and lifetime.
+- Never push caches holding internal data to public registries.
+- Restrict access to CI runners, Docker sockets/Engines, and registries; manage cache retention.
+- For production images, copy only required artifacts and inspect images/layers before releasing.
 
-### 10.3. Tránh “debug bằng cách sửa image runtime”
+### 10.3. Avoid "debugging by modifying the runtime image"
 
-Khi runtime stage không có shell hoặc curl, các hướng điều tra tốt hơn thường là:
+When the runtime stage lacks a shell or curl, better investigation methods include:
 
-- `docker logs`, `docker inspect`, metrics và health endpoints.
-- Một `debug` target độc lập dùng cùng source/artifact nhưng có công cụ chẩn đoán, không publish image đó làm bản chính.
-- Debug container tạm ở cùng network khi có quyền, thay vì thêm SDK vào runtime.
-- Đối với sự cố phụ thuộc thiếu, bổ sung đúng thành phần vào runtime stage, build lại và chạy test, không sửa filesystem container rồi `docker commit` làm phương án phát hành.
+- `docker logs`, `docker inspect`, metrics, and health endpoints.
+- A standalone `debug` target sharing the same source/artifact yet equipped with diagnostic tools, never published as the primary release.
+- An ephemeral debug container attached to the same network when authorized, rather than baking SDKs into runtime.
+- For missing dependency bugs, add the exact missing component to the runtime stage, rebuild, and test—never patch a container filesystem and `docker commit` it as a release strategy.
 
-## 11. Bảng lỗi thường gặp
+## 11. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Possible cause | How to check and fix |
 | --- | --- | --- |
-| `docker build` mặc định tạo image runtime nhưng người học muốn vào Bash | Docker chọn stage cuối; runtime không có Bash | Build `--target development` và chạy image dev |
-| `docker run stage-lab:dev` chậm lúc đầu | `go run .` biên dịch lúc container startup | Xem logs, chờ ready; production dùng binary đã build |
-| Lệnh build runtime PASS nhưng code có unit test đang fail | Test stage không nằm trong dependency graph của runtime | CI phải build `--target test` riêng, kiểm tra exit code |
-| `COPY --from=build` báo không tìm thấy file | Artifact chưa được tạo hoặc đường dẫn output không khớp | Xem đường dẫn `go build -o /out/server` và `COPY` |
-| Dev có thể chạy nhưng runtime báo thiếu thư viện | Final stage chưa chứa tất cả runtime deps | Dò dynamic loader, shared libs, CA, assets; chọn base phù hợp |
-| Runtime có file server nhưng không chạy được | Sai kiến trúc CPU/OS, quyền file hoặc missing ELF loader | Kiểm tra platform, `CGO_ENABLED`, quyền file và ABI |
-| `docker exec ... sh` thất bại trên runtime | Image `scratch` không chứa shell | Dùng logs, debug stage hoặc công cụ riêng |
-| Dev source sửa mà HTTP output không đổi | Bind mount không tự restart `go run .` | Khởi động lại dev process hoặc thêm file watcher |
-| `go.mod` bị thiếu khi COPY | Context sai hoặc `.dockerignore` lọc nhầm | Kiểm tra `docker build ... .`, file và ignore rules |
-| `npm ci --omit=dev` làm Node runtime thiếu module | Package runtime khai báo nhầm vào `devDependencies` | Sửa package manifest rồi test image cuối |
-| Image dev và runtime bị dùng lẫn trong triển khai | Cùng tag, target/build config không rõ | Đặt tag riêng, quản lý `build.target` và kiểm tra digest/artifact |
-| Build CI bị chậm hoặc cache liên tục miss | COPY source trước dependency manifest; cache không ổn định | Tách cài dependency và source, dùng cache mount phù hợp |
+| Default `docker build` outputs runtime image when learner wants Bash | Docker builds the last stage; runtime has no Bash | Build `--target development` and run the dev image |
+| `docker run stage-lab:dev` starts slowly at first | `go run .` compiles at container startup | Check logs, wait for ready; production uses prebuilt binary |
+| Runtime build succeeds while code has failing unit tests | Test stage is not in runtime's dependency graph | Have CI build `--target test` separately and check exit code |
+| `COPY --from=build` reports file not found | Artifact not built or output path mismatch | Verify `go build -o /out/server` path and `COPY` |
+| Dev runs fine yet runtime reports missing library | Final stage lacks all runtime deps | Check dynamic loader, shared libs, CAs, assets; choose suitable base |
+| Runtime has server file yet fails to execute | Wrong CPU/OS arch, file permissions, or missing ELF loader | Check platform, `CGO_ENABLED`, permissions, and ABI |
+| `docker exec ... sh` fails on runtime | `scratch` image has no shell | Use logs, debug stage, or separate tools |
+| Edited dev source yet HTTP output stays stale | Bind mount does not auto-restart `go run .` | Restart dev process or add a file watcher |
+| `go.mod` missing during COPY | Wrong context or `.dockerignore` filtered it out | Check `docker build ... .`, files, and ignore rules |
+| `npm ci --omit=dev` leaves Node runtime missing a module | Runtime package mistakenly listed in `devDependencies` | Fix package manifest and test the final image |
+| Dev and runtime images confused during deployment | Same tag, unclear target/build config | Use distinct tags, manage `build.target`, verify digests/artifacts |
+| CI builds are slow or continually miss cache | `COPY` source before dependency manifests; unstable cache | Separate dependency install from source, use appropriate cache mounts |
 
-## 12. Checklist chọn stage đúng mục đích
+## 12. Checklist for choosing purpose-fit stages
 
-Trước khi đưa image vào môi trường có người dùng thật, nhóm nên xác nhận:
+Before shipping an image to environments serving real users, the team should confirm:
 
-1. Dockerfile có **stage được đặt tên rõ**; stage phát triển chứa công cụ cần thiết, stage runtime chỉ chứa tập phụ thuộc đã kiểm chứng.
-2. CI chạy `--target test` và kiểm tra kết quả, không dựa vào thứ tự các `FROM`.
-3. Build runtime sử dụng đúng `--target runtime` hoặc biết chắc runtime là stage cuối.
-4. Các lệnh `COPY --from` chỉ đưa **artifact dự kiến** sang final image; không tự copy toàn bộ source, dependency cache hoặc file secrets.
-5. Runtime đáp ứng startup, API, TLS, timezone, assets, permission, health và shutdown theo yêu cầu.
-6. Image phát hành không mang compiler, Git, test tools hoặc shell nếu chúng không cần thiết.
-7. Build cache, private dependencies, CI credentials, registry và Docker socket được quản lý quyền phù hợp.
-8. Compose/manifest chỉ định đúng image, target, port, volume, môi trường và giới hạn tài nguyên; các dev bind mounts không được đưa vào cấu hình production.
-9. Có số liệu so sánh image size, build duration và pull time khi thay đổi Dockerfile; không tuyên bố tối ưu bằng phỏng đoán.
-10. Có phương án rollback và khả năng tái tạo image từ source và dependency versions đã quản lý.
+1. The Dockerfile has **clearly named stages**; the development stage holds needed tools, while the runtime stage holds only verified dependencies.
+2. CI runs `--target test` and checks results rather than relying on `FROM` order.
+3. Runtime builds use explicit `--target runtime` or reliably verify runtime is the final stage.
+4. `COPY --from` instructions transfer only **intended artifacts** into the final image; never wholesale source, dependency caches, or secret files.
+5. Runtime meets startup, API, TLS, timezone, asset, permission, health, and shutdown requirements.
+6. Release images exclude compilers, Git, test tools, or shells unless genuinely needed.
+7. Build caches, private dependencies, CI credentials, registries, and Docker sockets have proper access controls.
+8. Compose/manifests specify exact images, targets, ports, volumes, environments, and resource limits; dev bind mounts stay out of production configs.
+9. You have measured comparisons of image size, build duration, and pull time when changing the Dockerfile; never claim optimization by guesswork.
+10. Rollback plans and reproducibility from managed source and dependency versions exist.
 
-## 13. Bài tập thực hành và câu hỏi tự kiểm tra
+## 13. Hands-on exercises and review questions
 
-### 13.1. Thực hành
+### 13.1. Practice
 
-1. Tạo bốn tệp `go.mod`, `main.go`, `main_test.go`, `Dockerfile` theo mục 3.
-2. Build `--target development`, chạy container và xác nhận có `go version`, `git --version`, Bash và curl.
-3. Build `--target test`, ghi nhận kết quả `TestHealth`. Thử đổi kỳ vọng trong test để thấy stage test báo lỗi, sau đó hoàn tác.
-4. Build `--target runtime`, chạy HTTP server trên host port `18081`, xác nhận `/health` hoạt động.
-5. Thử `docker exec stage-lab-runtime /bin/sh`, giải thích vì sao thất bại là hành vi dự kiến.
-6. Dùng `docker image inspect` và `docker image history` so sánh hai image; ghi kích thước thực tế, không dùng con số giả định.
-7. Chạy Compose service `dev` có bind mount; sửa log hoặc nội dung response trong `main.go` rồi giải thích vì sao bind mount cần kết hợp restart/file watcher.
-8. Đề xuất cách đưa thêm một file template hoặc một CA trust store vào runtime; kiểm thử chức năng phụ thuộc file đó.
+1. Create `go.mod`, `main.go`, `main_test.go`, and `Dockerfile` per section 3.
+2. Build `--target development`, start the container, and verify `go version`, `git --version`, Bash, and curl are available.
+3. Build `--target test`, note `TestHealth` output. Try changing the test expectation to observe the test stage fail, then revert.
+4. Build `--target runtime`, run the HTTP server on host port `18081`, and confirm `/health` responds.
+5. Run `docker exec stage-lab-runtime /bin/sh` and explain why failing is expected behavior.
+6. Use `docker image inspect` and `docker image history` to compare both images; record measured sizes rather than assumed numbers.
+7. Start Compose service `dev` with the bind mount; edit a log or response string in `main.go` and explain why bind mounts require a restart or file watcher.
+8. Propose how to add a template file or CA trust store to runtime, and test the feature relying on that file.
 
-### 13.2. Câu hỏi suy luận
+### 13.2. Conceptual questions
 
-1. Vì sao **development stage** có thể chứa Git, shell, compiler mà **runtime stage** không nhất thiết cần chúng?
-2. `--target development` khác `--target runtime` ở kết quả image và mục đích sử dụng như thế nào?
-3. Vì sao khai báo `FROM base AS test` trước `FROM scratch AS runtime` không bảo đảm unit tests được chạy khi build runtime?
-4. Vì sao image `scratch` chạy được Go binary tĩnh nhưng có thể không chạy được Node.js application hoặc binary Go dùng CGO?
-5. Khi `COPY --from=build /out/server /server` thất bại, bước nào nên được kiểm tra trước?
-6. Vì sao `go run .` phù hợp với dev nhưng binary biên dịch sẵn phù hợp hơn với runtime?
-7. `build.target` của Compose và Docker CLI `--target` có tương đương về mục đích không? Ai quyết định stage sẽ được đưa vào image?
-8. Trong một project có nhiều module private, tại sao vẫn phải bảo vệ builder cache ngay cả khi final runtime image không chứa Git hoặc SSH agent?
-9. Chọn runtime có shell để debug dễ hơn hay scratch/distroless để tối giản là một quyết định thuần túy về dung lượng hay không? Những yếu tố nào cần đánh giá?
-10. Nếu development image chạy tốt nhưng runtime image lỗi HTTPS, có thể stage runtime còn thiếu gì và nên kiểm thử ở đâu?
+1. Why may a **development stage** include Git, a shell, and a compiler, while the **runtime stage** usually does not need them?
+2. How do `--target development` and `--target runtime` differ in resulting image and intended use?
+3. Why does declaring `FROM base AS test` before `FROM scratch AS runtime` not guarantee unit tests run during a runtime build?
+4. Why can `scratch` run a static Go binary yet fail to run a Node.js application or a Go binary using CGO?
+5. When `COPY --from=build /out/server /server` fails, which step should you inspect first?
+6. Why does `go run .` fit dev while a precompiled binary fits runtime better?
+7. Are Compose `build.target` and Docker CLI `--target` equivalent in purpose? What determines which stage goes into the image?
+8. In a project with private modules, why must builder caches still be protected even when the final runtime image contains no Git or SSH agent?
+9. Is picking a shell-equipped runtime for easier debugging vs. scratch/distroless for minimalism purely a size trade-off? What factors must be evaluated?
+10. If the development image runs fine yet the runtime image fails HTTPS calls, what might runtime be missing and where should you test?
 
-### 13.3. Dọn môi trường thực hành
+### 13.3. Cleaning up the lab environment
 
-Khi đã hoàn tất và chắc chắn chỉ thao tác với đối tượng của bài lab:
+Once finished and certain you are targeting only lab resources:
 
 ```bash
 docker rm -f stage-lab-dev stage-lab-runtime
 docker image rm stage-lab:dev stage-lab:test stage-lab:runtime stage-lab:ci
 ```
 
-Nếu không chạy một số biến thể, Docker có thể báo container/image tương ứng không tồn tại; hãy xóa **những đối tượng đã tạo thực tế**. Với Compose, dọn `docker compose --profile dev down` trong đúng thư mục bài tập. Đừng dùng `docker system prune` hoặc xóa volume của dự án khác chỉ để dọn lab.
+If some variants were never run, Docker may report missing containers/images; delete only **objects actually created**. For Compose, clean up with `docker compose --profile dev down` inside the lab directory. Never run `docker system prune` or remove another project's volumes just to clean up a lab.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): đặt tên stage, `COPY --from`, `--target` và quan hệ phụ thuộc giữa các stage.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `COPY`, `ARG`, `RUN`, `USER` và `ENTRYPOINT`.
-- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): cấu trúc Dockerfile, chọn base image và nguyên tắc tạo image dễ bảo trì.
-- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): sắp xếp dependency layers, `.dockerignore` và BuildKit cache mounts.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): cấp dữ liệu bí mật trong bước build.
-- [Docker Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): `build.target` để lựa chọn stage.
-- [Docker Compose Profiles](https://docs.docker.com/compose/how-tos/profiles/): bật/tắt service phát triển với profiles.
-- [Docker Docs — Understanding image layers](https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/): layer, kích thước image và sự khác biệt giữa dữ liệu build và runtime.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): stage naming, `COPY --from`, `--target`, and stage dependency relationships.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `COPY`, `ARG`, `RUN`, `USER`, and `ENTRYPOINT`.
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): Dockerfile structure, base image selection, and maintainable image principles.
+- [Docker Docs — Optimize cache usage](https://docs.docker.com/build/cache/optimize/): ordering dependency layers, `.dockerignore`, and BuildKit cache mounts.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): supplying secret data during build steps.
+- [Docker Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): `build.target` for stage selection.
+- [Docker Compose Profiles](https://docs.docker.com/compose/how-tos/profiles/): toggling development services with profiles.
+- [Docker Docs — Understanding image layers](https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/): layers, image sizes, and differences between build and runtime data.

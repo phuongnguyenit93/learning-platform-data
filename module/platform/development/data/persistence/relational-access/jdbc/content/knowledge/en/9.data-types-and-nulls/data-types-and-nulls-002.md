@@ -1,16 +1,16 @@
-# Vai trò của Types, JDBCType và SQLType
+# Roles of Types, JDBCType, and SQLType
 
-Trong **JDBC (Java Database Connectivity)**, Java trao đổi dữ liệu với cơ sở dữ liệu quan hệ bằng các giá trị có kiểu: số nguyên, chuỗi, số thập phân, ngày, giờ, dữ liệu nhị phân và nhiều kiểu khác. Khi sử dụng `PreparedStatement` hoặc đọc `ResultSet`, driver cần biết **kiểu SQL đích** để chuyển đổi giá trị Java cho đúng.
+In **JDBC (Java Database Connectivity)**, Java exchanges data with relational databases using typed values: integers, strings, decimals, dates, times, binary data, and many others. When using `PreparedStatement` or reading a `ResultSet`, the driver needs to know the **target SQL type** to convert Java values properly.
 
-JDBC cung cấp ba tên dễ bị nhầm lẫn:
+JDBC provides three easily confused names:
 
-- **`java.sql.Types`**: lớp tập hợp các **hằng số `int`** đại diện cho mã kiểu SQL/JDBC.
-- **`java.sql.JDBCType`**: một **`enum`** đại diện cho các kiểu JDBC chuẩn, có tên dễ đọc và có thể chuyển về mã kiểu `int`.
-- **`java.sql.SQLType`**: một **interface** biểu diễn một kiểu SQL; `JDBCType` triển khai interface này, và nhà cung cấp driver cũng có thể cung cấp những kiểu riêng.
+- **`java.sql.Types`**: a class holding **`int` constants** representing SQL/JDBC type codes.
+- **`java.sql.JDBCType`**: an **`enum`** representing standard JDBC types, with human-readable names that can be converted back to `int` type codes.
+- **`java.sql.SQLType`**: an **interface** representing a SQL type; `JDBCType` implements this interface, and driver vendors can also provide custom types.
 
-Bài học thuộc chương **Kiểu dữ liệu và NULL**. Mục tiêu là hiểu lúc nào dùng `Types.INTEGER`, `JDBCType.INTEGER` hay biến kiểu `SQLType`; dùng đúng overload của `PreparedStatement`; xử lý SQL `NULL`; và kiểm tra kiểu cột qua metadata mà không giả định mọi driver đều giống nhau.
+This lesson belongs to the **Data Types and NULLs** chapter. Its goal is to understand when to use `Types.INTEGER`, `JDBCType.INTEGER`, or an `SQLType` variable; use the right `PreparedStatement` overloads; handle SQL `NULL`; and inspect column types via metadata without assuming all drivers behave identically.
 
-## 1. Mô hình ba thành phần
+## 1. The three-component model
 
 ~~~text
                    JDBC API
@@ -18,42 +18,42 @@ Bài học thuộc chương **Kiểu dữ liệu và NULL**. Mục tiêu là hi�
           ┌────────────┴──────────────┐
           │                           │
    java.sql.Types             java.sql.SQLType
-   lớp chứa hằng số int        interface mô tả kiểu SQL
+   class with int constants    interface describing SQL types
           │                           ▲
           │                           │ implements
           │                    java.sql.JDBCType
-          │                    enum kiểu JDBC chuẩn
+          │                    enum of standard JDBC types
           │                           │
           └───────────┬───────────────┘
                       ▼
-            Driver JDBC hiểu kiểu
+            JDBC driver understands type
                       │
                       ▼
-                Giá trị trong DB
+                 Value in DB
 ~~~
 
-Ví dụ ba cách biểu diễn kiểu số thập phân:
+Example of three ways to represent the decimal type:
 
 ~~~java
-// Cách 1: int theo API JDBC truyền thống
+// Approach 1: int per traditional JDBC API
 int legacyCode = java.sql.Types.DECIMAL;
 
-// Cách 2: enum có tên theo JDBC 4.2
+// Approach 2: named enum per JDBC 4.2
 java.sql.JDBCType standardType = java.sql.JDBCType.DECIMAL;
 
-// Cách 3: tham chiếu qua interface chung
+// Approach 3: referenced through the common interface
 java.sql.SQLType sqlType = java.sql.JDBCType.DECIMAL;
 
-// Chuyển enum tiêu chuẩn về mã kiểu int
+// Convert the standard enum to an int type code
 Integer vendorCode = standardType.getVendorTypeNumber();
 System.out.println(legacyCode == vendorCode); // true
 ~~~
 
-Ở đoạn code này, `vendorCode` thực tế là mã kiểu chuẩn của `JDBCType.DECIMAL`; tên phương thức là `getVendorTypeNumber()` vì interface `SQLType` còn phục vụ kiểu do nhà cung cấp định nghĩa. **Giá trị mà biến lưu trữ thuộc kiểu Java nào** và **kiểu SQL mà câu lệnh kỳ vọng** là hai thứ cần phân biệt.
+In this snippet, `vendorCode` is actually the standard type code for `JDBCType.DECIMAL`; the method is named `getVendorTypeNumber()` because the `SQLType` interface also serves vendor-defined types. **Which Java type a variable holds** and **which SQL type the statement expects** are two things that must be distinguished.
 
-## 2. `java.sql.Types`: mã kiểu SQL dạng số nguyên
+## 2. `java.sql.Types`: integer SQL type codes
 
-`Types` là lớp chứa các hằng số tĩnh như `Types.INTEGER`, `Types.VARCHAR` và `Types.TIMESTAMP`. Mỗi hằng số có giá trị `int` theo JDBC:
+`Types` is a class containing static constants such as `Types.INTEGER`, `Types.VARCHAR`, and `Types.TIMESTAMP`. Each constant has a JDBC `int` value:
 
 ~~~java
 import java.sql.Types;
@@ -64,51 +64,51 @@ int decimalCode = Types.DECIMAL;
 int dateCode = Types.DATE;
 ~~~
 
-Các phương thức có từ các phiên bản JDBC cũ thường nhận mã kiểu `int`:
+Methods originating from older JDBC versions typically accept an `int` type code:
 
 ~~~java
-// Kiểu SQL cho giá trị NULL
+// SQL type for a NULL value
 statement.setNull(1, Types.VARCHAR);
 
-// Kiểu SQL được yêu cầu khi chuyển đổi giá trị
+// SQL type requested when converting a value
 statement.setObject(2, new java.math.BigDecimal("19.95"),
                     Types.DECIMAL);
 ~~~
 
-*Trong ví dụ, `statement` là một `PreparedStatement` đã được tạo và các chỉ số `1`, `2` tương ứng với vị trí dấu `?` trong SQL.*
+*In the example, `statement` is an already-created `PreparedStatement`, and indices `1`, `2` correspond to the `?` positions in the SQL.*
 
-`Types` hữu ích khi làm việc với:
+`Types` is useful when working with:
 
 - `PreparedStatement.setNull(int parameterIndex, int sqlType)`;
 - `PreparedStatement.setObject(int parameterIndex, Object value, int targetSqlType)`;
-- `ResultSetMetaData.getColumnType(int column)` và `ParameterMetaData.getParameterType(int parameter)`;
-- các API driver, thư viện và code cũ vốn sử dụng mã kiểu số nguyên.
+- `ResultSetMetaData.getColumnType(int column)` and `ParameterMetaData.getParameterType(int parameter)`;
+- driver APIs, libraries, and legacy code that use integer type codes.
 
-### Những mã kiểu hay gặp
+### Commonly encountered type codes
 
-| Hằng số `Types` | Ý nghĩa SQL thường gặp | Kiểu Java thường dùng |
+| `Types` constant | Common SQL meaning | Common Java type |
 | --- | --- | --- |
-| `INTEGER` | Số nguyên 32-bit | `Integer` / `int` |
-| `BIGINT` | Số nguyên có miền lớn | `Long` / `long` |
-| `DECIMAL`, `NUMERIC` | Số thập phân chính xác | `BigDecimal` |
-| `VARCHAR`, `CHAR` | Ký tự, chuỗi | `String` |
-| `BOOLEAN`, `BIT` | Giá trị logic/bit | `Boolean` / `boolean` |
-| `DATE` | Ngày | `LocalDate` hoặc `java.sql.Date` |
-| `TIME` | Giờ | `LocalTime` hoặc `java.sql.Time` |
-| `TIMESTAMP` | Ngày giờ, không tự biểu diễn múi giờ | `LocalDateTime` hoặc `java.sql.Timestamp` |
-| `TIMESTAMP_WITH_TIMEZONE` | Ngày giờ có thông tin múi giờ/offset theo kiểu SQL tương ứng | `OffsetDateTime` khi driver hỗ trợ |
-| `VARBINARY`, `BINARY` | Dữ liệu nhị phân | `byte[]` |
-| `BLOB`, `CLOB` | Đối tượng nhị phân/ký tự lớn | `Blob`, `Clob` hoặc stream theo API phù hợp |
-| `ARRAY` | Mảng SQL | `java.sql.Array` |
-| `OTHER` | Kiểu ngoài các nhóm chuẩn, thường phụ thuộc DB | Phụ thuộc driver |
+| `INTEGER` | 32-bit integer | `Integer` / `int` |
+| `BIGINT` | Large-range integer | `Long` / `long` |
+| `DECIMAL`, `NUMERIC` | Exact decimal number | `BigDecimal` |
+| `VARCHAR`, `CHAR` | Character, string | `String` |
+| `BOOLEAN`, `BIT` | Logical/bit value | `Boolean` / `boolean` |
+| `DATE` | Date | `LocalDate` or `java.sql.Date` |
+| `TIME` | Time | `LocalTime` or `java.sql.Time` |
+| `TIMESTAMP` | Date and time, does not represent a time zone on its own | `LocalDateTime` or `java.sql.Timestamp` |
+| `TIMESTAMP_WITH_TIMEZONE` | Date and time with time zone/offset information per corresponding SQL type | `OffsetDateTime` when supported by the driver |
+| `VARBINARY`, `BINARY` | Binary data | `byte[]` |
+| `BLOB`, `CLOB` | Binary/character large object | `Blob`, `Clob`, or stream via appropriate API |
+| `ARRAY` | SQL array | `java.sql.Array` |
+| `OTHER` | Type outside standard groups, usually DB-dependent | Driver-dependent |
 
-Bảng trên là hướng dẫn ánh xạ thường gặp, **không phải cam kết mọi driver chấp nhận mọi cặp Java/SQL**. Chẳng hạn DB có thể không hỗ trợ kiểu `BOOLEAN` độc lập hoặc ánh xạ `TIMESTAMP_WITH_TIMEZONE` theo quy tắc riêng. Khi cần độ chính xác, tra tài liệu driver và schema thật.
+The table above is a common mapping guide, **not a guarantee that every driver accepts every Java/SQL pair**. For example, a DB may not support a standalone `BOOLEAN` type or may map `TIMESTAMP_WITH_TIMEZONE` using its own rules. When precision is required, consult the driver documentation and the real schema.
 
-Các mã kiểu `Types` là **mã nhận diện**, không phải độ dài tính bằng byte, số chữ số, số bit hay thứ tự ưu tiên. Không so sánh chúng theo `>` hoặc `<` để kết luận một kiểu “rộng hơn” kiểu khác.
+`Types` type codes are **identifiers**, not byte lengths, digit counts, bit widths, or precedence orders. Do not compare them with `>` or `<` to conclude one type is “wider” than another.
 
-## 3. `java.sql.JDBCType`: enum cho các kiểu JDBC chuẩn
+## 3. `java.sql.JDBCType`: enum for standard JDBC types
 
-`JDBCType` là enum được bổ sung cùng các API dùng `SQLType` trong JDBC 4.2 (Java 8). Enum này tạo ra cách diễn đạt có tên, thuận tiện khi cần truyền kiểu SQL:
+`JDBCType` is an enum introduced alongside `SQLType`-based APIs in JDBC 4.2 (Java 8). This enum provides a named representation that is convenient when passing a SQL type:
 
 ~~~java
 import java.sql.JDBCType;
@@ -117,10 +117,10 @@ import java.sql.SQLType;
 SQLType type = JDBCType.VARCHAR;
 
 System.out.println(type.getName());             // VARCHAR
-System.out.println(type.getVendorTypeNumber()); // Mã int chuẩn tương ứng
+System.out.println(type.getVendorTypeNumber()); // Corresponding standard int code
 ~~~
 
-`JDBCType` **triển khai `SQLType`**, nên bạn có thể truyền `JDBCType.DECIMAL` cho phương thức nhận `SQLType`:
+`JDBCType` **implements `SQLType`**, so you can pass `JDBCType.DECIMAL` to a method accepting `SQLType`:
 
 ~~~java
 statement.setObject(
@@ -130,9 +130,9 @@ statement.setObject(
 );
 ~~~
 
-Đây là overload nhận `SQLType`; nếu driver hỗ trợ, nó giúp thể hiện rõ yêu cầu chuyển đổi sang kiểu SQL `DECIMAL`.
+This is an overload accepting `SQLType`; if the driver supports it, it clearly expresses the request to convert to SQL type `DECIMAL`.
 
-Bạn cũng có thể chuyển mã số nguyên của kiểu chuẩn sang enum:
+You can also convert a standard integer code to the enum:
 
 ~~~java
 import java.sql.JDBCType;
@@ -142,25 +142,25 @@ JDBCType type = JDBCType.valueOf(Types.INTEGER);
 System.out.println(type); // INTEGER
 ~~~
 
-`JDBCType.valueOf(int)` chỉ tìm các giá trị có trong enum chuẩn. Nếu truyền mã không tương ứng với `JDBCType`, phương thức ném `IllegalArgumentException`; không nên dùng để ép **mọi mã riêng của DB** thành kiểu JDBC chuẩn.
+`JDBCType.valueOf(int)` only looks up values present in the standard enum. If passed a code that does not correspond to a `JDBCType`, the method throws `IllegalArgumentException`; do not use it to force **every DB-specific code** into a standard JDBC type.
 
-### Không phải API nào cũng nhận JDBCType trực tiếp
+### Not every API accepts JDBCType directly
 
-Hai lời gọi sau minh họa sự khác biệt về chữ ký phương thức:
+The following two calls illustrate the difference in method signatures:
 
 ~~~java
-// setNull truyền mã int:
+// setNull takes an int code:
 statement.setNull(1, Types.INTEGER);
 
-// setObject có overload nhận SQLType:
+// setObject has an overload taking SQLType:
 statement.setObject(2, Integer.valueOf(10), JDBCType.INTEGER);
 ~~~
 
-Không viết `statement.setNull(1, JDBCType.INTEGER)`: `setNull` trong `PreparedStatement` nhận `int` ở vị trí kiểu SQL, không có overload chuẩn `setNull(int, SQLType)`. Nếu code đang giữ biến `SQLType`, phải xét việc lấy mã `getVendorTypeNumber()` và mức hỗ trợ của driver trước khi chuyển về API `int`.
+Do not write `statement.setNull(1, JDBCType.INTEGER)`: `setNull` in `PreparedStatement` takes `int` at the SQL type position; there is no standard `setNull(int, SQLType)` overload. If code holds an `SQLType` variable, you must consider retrieving `getVendorTypeNumber()` and the driver's level of support before passing it to an `int`-based API.
 
-## 4. `java.sql.SQLType`: interface chung cho kiểu SQL
+## 4. `java.sql.SQLType`: common interface for SQL types
 
-`SQLType` định nghĩa ba phương thức mô tả một kiểu:
+`SQLType` defines three methods describing a type:
 
 ~~~java
 public interface SQLType {
@@ -170,17 +170,17 @@ public interface SQLType {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getName()` | Tên của kiểu SQL do đối tượng mô tả |
-| `getVendor()` | Tên nhà cung cấp hoặc hệ thống định nghĩa kiểu |
-| `getVendorTypeNumber()` | Mã số nhận diện kiểu trong phạm vi vendor; về mặt interface có thể là `null` |
+| `getName()` | Name of the SQL type described by the object |
+| `getVendor()` | Name of the vendor or system defining the type |
+| `getVendorTypeNumber()` | Numeric code identifying the type within the vendor scope; per the interface, may be `null` |
 
-Đối với kiểu chuẩn, `JDBCType` cung cấp triển khai tương ứng. Đối với một kiểu đặc thù của DB — chẳng hạn một enum do ứng dụng tạo trong database, kiểu không gian hoặc một kiểu JSON riêng — driver **có thể** cung cấp đối tượng `SQLType` riêng. Cách xử lý kiểu đó phụ thuộc driver.
+For standard types, `JDBCType` provides the corresponding implementation. For a DB-specific type — such as an application-created enum in the database, a spatial type, or a proprietary JSON type — a driver **may** provide a custom `SQLType` object. How that type is handled depends on the driver.
 
-Ví dụ về lập trình với interface:
+Example of programming against the interface:
 
 ~~~java
 import java.sql.JDBCType;
@@ -195,53 +195,53 @@ public static void printSqlType(SQLType type) {
 printSqlType(JDBCType.VARCHAR);
 ~~~
 
-Phương thức này có thể nhận bất kỳ implementation `SQLType` nào, nhưng **việc truyền một đối tượng `SQLType` tới driver không bảo đảm driver sẽ hiểu kiểu đó**. Interface chỉ cung cấp hợp đồng mô tả kiểu. Với kiểu riêng, cần dùng các hướng dẫn về binding và chuyển đổi của driver hiện tại.
+This method can accept any `SQLType` implementation, but **passing an `SQLType` object to a driver does not guarantee the driver understands that type**. The interface only provides a contract for describing types. For vendor-specific types, follow the current driver's binding and conversion guidelines.
 
-### Mối quan hệ giữa ba API
+### Relationship between the three APIs
 
-| Tiêu chí | `Types` | `JDBCType` | `SQLType` |
+| Criterion | `Types` | `JDBCType` | `SQLType` |
 | --- | --- | --- | --- |
-| Loại Java | Lớp chứa hằng số | Enum | Interface |
-| Biểu diễn | `int` | `JDBCType` | Đối tượng triển khai interface |
-| Kiểu chuẩn JDBC | Có | Có | Có, thông qua `JDBCType` |
-| Kiểu riêng của driver | Có thể có mã do driver công bố | Enum không tự thêm hằng số mới | Có thể được driver triển khai |
-| Được dùng trực tiếp bởi | API `setNull`, `setObject(..., int)` và metadata | API nhận `SQLType` | API nhận `SQLType` |
-| Mục đích chính | Khả năng tương thích với API mã số | Kiểu chuẩn có tên và rõ nghĩa | Mở rộng cách mô tả kiểu |
+| Java kind | Class with constants | Enum | Interface |
+| Representation | `int` | `JDBCType` | Object implementing the interface |
+| Standard JDBC types | Yes | Yes | Yes, via `JDBCType` |
+| Driver-specific types | May have codes published by the driver | Enum cannot dynamically add new constants | Can be implemented by the driver |
+| Used directly by | `setNull`, `setObject(..., int)`, and metadata APIs | APIs accepting `SQLType` | APIs accepting `SQLType` |
+| Primary purpose | Compatibility with numeric-code APIs | Named, self-documenting standard types | Extensible type description |
 
-**Điểm mấu chốt:** `Types.DECIMAL` và `JDBCType.DECIMAL` mô tả cùng một kiểu JDBC chuẩn, nhưng chúng **không cùng kiểu Java**. `SQLType` không phải enum thứ ba; đó là interface mà `JDBCType` triển khai.
+**Key takeaway:** `Types.DECIMAL` and `JDBCType.DECIMAL` describe the same standard JDBC type, but they **do not have the same Java type**. `SQLType` is not a third enum; it is the interface implemented by `JDBCType`.
 
-## 5. Tại sao cần chỉ rõ kiểu khi bind tham số?
+## 5. Why specify the type explicitly when binding parameters?
 
-`PreparedStatement` cho phép truyền giá trị theo nhiều cách:
+`PreparedStatement` allows passing values in several ways:
 
 ~~~java
-// Driver thường suy ra kiểu từ setter:
+// The driver usually infers the type from the setter:
 statement.setInt(1, 42);
 statement.setString(2, "Keyboard");
 
-// Chỉ rõ mã kiểu SQL kiểu cũ:
+// Explicitly specify legacy SQL type code:
 statement.setObject(3, new java.math.BigDecimal("49.95"),
                     java.sql.Types.DECIMAL);
 
-// Chỉ rõ SQLType kiểu mới:
+// Explicitly specify modern SQLType:
 statement.setObject(4, java.time.LocalDate.of(2026, 1, 15),
                     java.sql.JDBCType.DATE);
 ~~~
 
-Các dạng này không phải lúc nào cũng thay thế cho nhau:
+These forms are not always interchangeable:
 
-- `setInt`, `setString`, `setBigDecimal` nêu rõ kiểu giá trị Java; driver thường ánh xạ sang kiểu SQL phù hợp với cột.
-- `setObject(index, value)` yêu cầu driver suy luận ánh xạ từ đối tượng Java; sự suy luận có thể không rõ khi kiểu Java khớp nhiều kiểu SQL.
-- `setObject(index, value, targetSqlType)` yêu cầu driver thực hiện chuyển đổi hướng đến kiểu SQL đích. Tham số `targetSqlType` có thể là mã `int` hoặc `SQLType` tùy overload.
-- `setObject(index, value, targetSqlType, scaleOrLength)` còn nhận độ chính xác/thang số hoặc độ dài theo contract của loại dữ liệu. Đây là API cần kiểm tra kỹ theo driver.
+- `setInt`, `setString`, and `setBigDecimal` state the Java value type explicitly; the driver usually maps it to a SQL type matching the column.
+- `setObject(index, value)` asks the driver to infer the mapping from the Java object; inference can be ambiguous when a Java type matches multiple SQL types.
+- `setObject(index, value, targetSqlType)` instructs the driver to convert toward the target SQL type. `targetSqlType` can be an `int` code or `SQLType` depending on the overload.
+- `setObject(index, value, targetSqlType, scaleOrLength)` also accepts precision/scale or length per the data type's contract. This API must be checked carefully against the driver.
 
-Đặt kiểu SQL đích không có nghĩa mọi phép chuyển đổi đều hợp lệ. Ví dụ chuỗi `"abc"` không thể mặc nhiên chuyển thành `INTEGER`. Driver hoặc DB có thể ném `SQLException`/`SQLDataException` khi dữ liệu không hợp lệ, tràn số hoặc không hỗ trợ chuyển đổi.
+Setting a target SQL type does not mean every conversion is valid. For example, the string `"abc"` cannot be implicitly converted to `INTEGER`. The driver or DB may throw `SQLException`/`SQLDataException` when data is invalid, overflows, or the conversion is unsupported.
 
-## 6. SQL NULL khác Java null và khác kiểu cột
+## 6. SQL NULL differs from Java null and from column type
 
-Trong SQL, `NULL` biểu diễn **không có giá trị** hoặc **không xác định** theo ngữ nghĩa SQL. Nó **không phải** số `0`, chuỗi rỗng `""` hay giá trị Boolean `false`. Một cột kiểu `DECIMAL` có thể chứa giá trị số hoặc `NULL` tùy ràng buộc schema, nhưng cột đó vẫn có **kiểu dữ liệu DECIMAL**.
+In SQL, `NULL` represents **no value** or **unknown** under SQL semantics. It is **not** the number `0`, empty string `""`, or Boolean value `false`. A `DECIMAL` column can hold numeric values or `NULL` depending on schema constraints, yet that column still has **data type DECIMAL**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE products (
@@ -253,7 +253,7 @@ CREATE TABLE products (
 );
 ~~~
 
-`description` có thể `NULL`; kiểu cột vẫn là `VARCHAR(500)`. Khi dùng JDBC, giá trị Java `null` cần được bind một cách rõ nghĩa cho kiểu cột tương ứng:
+`description` can be `NULL`; the column type remains `VARCHAR(500)`. When using JDBC, Java `null` must be bound explicitly for the corresponding column type:
 
 ~~~java
 String description = null;
@@ -265,38 +265,38 @@ if (description == null) {
 }
 ~~~
 
-`Types.VARCHAR` cho driver biết kiểu SQL dự kiến của marker tại vị trí `5`. Với các kiểu phức tạp như user-defined type, một số driver yêu cầu overload có `typeName`:
+`Types.VARCHAR` tells the driver the expected SQL type of the parameter marker at position `5`. For complex types such as user-defined types, some drivers require the overload with `typeName`:
 
 ~~~java
-// Chỉ dùng khi driver/DB yêu cầu tên kiểu SQL cụ thể:
+// Only use when the driver/DB requires a specific SQL type name:
 statement.setNull(parameterIndex,
                   java.sql.Types.STRUCT,
                   sqlTypeName);
 ~~~
 
-Trong ví dụ này `parameterIndex` và `sqlTypeName` là các giá trị được xác định từ schema/driver. Cú pháp tên kiểu và việc hỗ trợ `STRUCT` thay đổi theo hệ quản trị.
+In this example, `parameterIndex` and `sqlTypeName` are values determined from the schema/driver. Type name syntax and `STRUCT` support vary by DBMS.
 
-### Có nên dùng `Types.NULL` cho mọi giá trị null?
+### Should `Types.NULL` be used for every null value?
 
-`Types.NULL` là **một mã kiểu JDBC đặc biệt**, nhưng không phải lựa chọn thay thế cho kiểu SQL thực tế của cột khi bạn đã biết schema. Cách ổn định hơn là gọi `setNull(index, Types.VARCHAR)` cho cột `VARCHAR`, `setNull(index, Types.INTEGER)` cho cột `INTEGER`, `setNull(index, Types.DATE)` cho cột `DATE`, v.v.
+`Types.NULL` is **a special JDBC type code**, not a substitute for the column's actual SQL type when you already know the schema. A more reliable approach is to call `setNull(index, Types.VARCHAR)` for a `VARCHAR` column, `setNull(index, Types.INTEGER)` for an `INTEGER` column, `setNull(index, Types.DATE)` for a `DATE` column, etc.
 
-Nhiều driver có thể tự suy luận kiểu của marker trong `setObject(index, null)`, nhưng **không nên phụ thuộc vào khả năng đó trên mọi DB/driver**, đặc biệt khi câu SQL có biểu thức chưa cho phép suy ra kiểu như `? IS NULL`. Nếu biết kiểu đích, hãy truyền nó tường minh.
+Many drivers can infer the marker type in `setObject(index, null)`, but **do not rely on that capability across all DBs/drivers**, especially when the SQL contains expressions that do not permit type inference such as `? IS NULL`. If you know the target type, pass it explicitly.
 
-### So sánh SQL NULL bằng cú pháp nào?
+### Which syntax compares SQL NULL?
 
 ~~~sql
--- Đúng: tìm sản phẩm chưa có mô tả
+-- Correct: find products without a description
 SELECT id FROM products WHERE description IS NULL;
 
--- Sai về mặt ngữ nghĩa: kết quả của "= NULL" không phải TRUE
+-- Semantically wrong: the result of "= NULL" is not TRUE
 SELECT id FROM products WHERE description = NULL;
 ~~~
 
-Khi muốn cho phép người dùng chọn giữa “không lọc theo mô tả”, “chỉ tìm mô tả NULL” và “tìm mô tả bằng một chuỗi”, chương trình phải có ba chế độ rõ ràng. Một giá trị Java `null` đơn lẻ không đủ để mô tả cả ba ý định.
+When you want to let users choose between “do not filter by description”, “only find NULL descriptions”, and “find descriptions equal to a string”, the program must have three distinct modes. A single Java `null` value is not enough to describe all three intentions.
 
-## 7. Ví dụ hoàn chỉnh: chèn dữ liệu có NULL và kiểu ngày
+## 7. Complete example: inserting data with NULL and a date type
 
-Đoạn mã sau minh họa việc kết hợp `Types`, `JDBCType` và các setter thường gặp. Ví dụ dùng Java 17 trở lên; giả sử `DataSource`, bảng `products` và driver JDBC đã được cấu hình.
+The following snippet illustrates combining `Types`, `JDBCType`, and common setters. The example uses Java 17 or later; it assumes `DataSource`, the `products` table, and the JDBC driver are configured.
 
 ~~~java
 import java.math.BigDecimal;
@@ -336,14 +336,14 @@ public final class ProductWriter {
             statement.setLong(1, id);
             statement.setString(2, name);
 
-            // JDBC 4.2: SQLType thông qua enum JDBCType
+            // JDBC 4.2: SQLType via the JDBCType enum
             statement.setObject(3, price, JDBCType.DECIMAL);
 
             if (availableOn == null) {
                 statement.setNull(4, Types.DATE);
             } else {
-                // Mapping java.time được hỗ trợ bởi JDBC 4.2;
-                // kiểm tra phiên bản driver trong thực tế.
+                // java.time mapping is supported by JDBC 4.2;
+                // verify the driver version in practice.
                 statement.setObject(4, availableOn, JDBCType.DATE);
             }
 
@@ -359,32 +359,32 @@ public final class ProductWriter {
 }
 ~~~
 
-Giải thích theo từng tham số:
+Parameter-by-parameter explanation:
 
-| Marker | Cột SQL | Dữ liệu Java | Cách bind |
+| Marker | SQL column | Java data | How to bind |
 | --- | --- | --- | --- |
 | `1` | `id BIGINT` | `long` | `setLong(1, id)` |
 | `2` | `name VARCHAR` | `String` | `setString(2, name)` |
 | `3` | `price DECIMAL` | `BigDecimal` | `setObject(3, price, JDBCType.DECIMAL)` |
-| `4` | `available_on DATE` | `LocalDate` hoặc `null` | `setObject(..., JDBCType.DATE)` hoặc `setNull(..., Types.DATE)` |
-| `5` | `description VARCHAR` | `String` hoặc `null` | `setString(...)` hoặc `setNull(..., Types.VARCHAR)` |
+| `4` | `available_on DATE` | `LocalDate` or `null` | `setObject(..., JDBCType.DATE)` or `setNull(..., Types.DATE)` |
+| `5` | `description VARCHAR` | `String` or `null` | `setString(...)` or `setNull(..., Types.VARCHAR)` |
 
-Ở mức JDBC 4.2, `LocalDate` tương ứng kiểu SQL `DATE`; tuy nhiên, môi trường chỉ hỗ trợ driver cũ có thể cần chuyển bằng `java.sql.Date.valueOf(availableOn)` và gọi `setDate(...)`. Với `BigDecimal`, `setBigDecimal(3, price)` cũng là lựa chọn rõ ràng và thường di động.
+At the JDBC 4.2 level, `LocalDate` corresponds to SQL type `DATE`; however, environments that only support older drivers may need to convert with `java.sql.Date.valueOf(availableOn)` and call `setDate(...)`. For `BigDecimal`, `setBigDecimal(3, price)` is also a clear and generally portable choice.
 
-`executeUpdate()` trả số dòng được driver báo là chèn/tác động; nó không trả `ResultSet`. Giá trị trả về không thay thế cho việc quản lý `commit()/rollback()` khi các thao tác nằm trong giao dịch tường minh.
+`executeUpdate()` returns the row count reported by the driver as inserted/affected; it does not return a `ResultSet`. Its return value does not replace managing `commit()/rollback()` when operations run inside an explicit transaction.
 
-**Giá trị `price` là bắt buộc theo schema ví dụ**. Trong code production, hãy kiểm tra các tham số bắt buộc từ tầng ứng dụng, ví dụ không cho phép `price == null` và không cho phép tên rỗng, thay vì chỉ chờ DB từ chối.
+**The `price` value is required according to the example schema.** In production code, validate required parameters at the application layer—for example, disallowing `price == null` and empty names—instead of simply waiting for the DB to reject them.
 
-## 8. Đọc NULL từ ResultSet: tránh biến NULL thành 0 hoặc false
+## 8. Reading NULL from ResultSet: avoid turning NULL into 0 or false
 
-Khi gọi getter trả kiểu nguyên thủy, JDBC không thể trả Java `null`. Ví dụ:
+When calling a getter that returns a primitive type, JDBC cannot return Java `null`. For example:
 
 ~~~java
 int stock = rows.getInt("stock");
 boolean active = rows.getBoolean("active");
 ~~~
 
-Nếu giá trị SQL ở cột là `NULL`, `getInt(...)` trả `0` và `getBoolean(...)` trả `false`. Muốn phân biệt chúng với giá trị thật, dùng `ResultSet.wasNull()` **ngay sau getter tương ứng**:
+If the column's SQL value is `NULL`, `getInt(...)` returns `0` and `getBoolean(...)` returns `false`. To distinguish them from real values, use `ResultSet.wasNull()` **immediately after the corresponding getter**:
 
 ~~~java
 int stockValue = rows.getInt("stock");
@@ -394,29 +394,29 @@ boolean activeValue = rows.getBoolean("active");
 Boolean active = rows.wasNull() ? null : activeValue;
 ~~~
 
-`wasNull()` kiểm tra **giá trị cột vừa đọc**. Vì vậy phải gọi ngay sau getter mà bạn muốn kiểm tra, không chen getter khác vào giữa.
+`wasNull()` checks **the most recently read column value**. Therefore, call it immediately after the getter you want to check, without another getter call in between.
 
-Một cách khác là gọi getter trả object:
+Another approach is calling a getter that returns an object:
 
 ~~~java
 String description = rows.getString("description");
 BigDecimal price = rows.getBigDecimal("price");
 
-// Với những getter này, SQL NULL thông thường trở thành Java null.
+// With these getters, SQL NULL normally becomes Java null.
 ~~~
 
-Với Java time và JDBC 4.2, nhiều driver hỗ trợ:
+With `java.time` and JDBC 4.2, many drivers support:
 
 ~~~java
 java.time.LocalDate availableOn =
         rows.getObject("available_on", java.time.LocalDate.class);
 ~~~
 
-Nếu cột là SQL `NULL`, getter đối tượng có thể trả Java `null`. Mức hỗ trợ `getObject(column, Class<T>)` và mapping `java.time` cần kiểm tra trên phiên bản driver thực tế. Với driver không hỗ trợ, dùng `getDate(...)` rồi chuyển thành `LocalDate` sau khi kiểm tra null.
+If the column is SQL `NULL`, the object getter can return Java `null`. Support for `getObject(column, Class<T>)` and `java.time` mappings should be verified on the actual driver version. For drivers without support, use `getDate(...)` and convert to `LocalDate` after checking for null.
 
-## 9. Đọc kiểu SQL thực tế qua metadata
+## 9. Reading the actual SQL type via metadata
 
-Khi không chắc kiểu cột được DB/driver báo cáo là gì, `ResultSetMetaData` cung cấp các thông tin hữu ích:
+When unsure what column type the DB/driver reports, `ResultSetMetaData` provides useful information:
 
 ~~~java
 import java.sql.ResultSet;
@@ -439,7 +439,7 @@ public static void describeColumns(ResultSet rows)
         );
 
         try {
-            // Chỉ chuyển đổi nếu đây là mã có trong enum chuẩn.
+            // Only convert if this is a code in the standard enum.
             JDBCType type = JDBCType.valueOf(typeCode);
             System.out.println("JDBC standard type: " + type);
         } catch (IllegalArgumentException unknown) {
@@ -449,129 +449,129 @@ public static void describeColumns(ResultSet rows)
 }
 ~~~
 
-Phân biệt:
+Distinction:
 
-- `getColumnType(int)` trả **mã `int`** theo hệ mã `java.sql.Types`, hoặc mã khác được driver công bố khi phù hợp.
-- `getColumnTypeName(int)` trả **tên kiểu do DB/driver báo cáo**, ví dụ tên SQL đặc trưng của nhà cung cấp.
-- `getColumnLabel(int)` là nhãn cột trong kết quả, có thể là alias từ `SELECT ... AS ...`.
-- `getColumnClassName(int)`, nếu cần, cho biết tên lớp Java mà driver dự kiến dùng cho `getObject()`.
+- `getColumnType(int)` returns an **`int` code** in the `java.sql.Types` code system, or another code advertised by the driver when appropriate.
+- `getColumnTypeName(int)` returns the **type name reported by the DB/driver**, such as a vendor-specific SQL name.
+- `getColumnLabel(int)` is the column label in the result, which may be an alias from `SELECT ... AS ...`.
+- `getColumnClassName(int)`, if needed, indicates the Java class name the driver expects to use for `getObject()`.
 
-**Không nhầm kiểu cột trong metadata với kiểu của giá trị hiện tại.** Cột `DECIMAL` có thể chứa `NULL`; `getColumnType` vẫn mô tả `DECIMAL`. Đồng thời, metadata của biểu thức SQL như `CAST(...)`, `COUNT(*)` hoặc phép tính có thể phản ánh kiểu **biểu thức trả về**, khác với kiểu của cột gốc.
+**Do not confuse the column type in metadata with the type of the current value.** A `DECIMAL` column can contain `NULL`; `getColumnType` still describes `DECIMAL`. At the same time, metadata of SQL expressions such as `CAST(...)`, `COUNT(*)`, or arithmetic operations may reflect the **expression's return type**, differing from the underlying column's type.
 
-### Metadata tham số có giới hạn gì?
+### What are the limitations of parameter metadata?
 
-`ParameterMetaData` có `getParameterType(int)` trả mã `int`, nhưng không phải driver nào cũng suy ra được đầy đủ kiểu của mọi marker `?` trước khi thực thi. Trong câu lệnh phức tạp, một marker chưa có ngữ cảnh rõ ràng có thể bị driver báo loại chung hoặc không hỗ trợ metadata.
+`ParameterMetaData` has `getParameterType(int)` returning an `int` code, but not every driver can fully infer the type of every `?` marker prior to execution. In complex statements, a marker without clear context may be reported by the driver as a generic type or fail to support metadata.
 
-Vì thế, **không dùng metadata làm cách duy nhất để suy ra kiểu của tham số** nếu đã biết schema và ràng buộc nghiệp vụ. Setter có kiểu rõ ràng vẫn là cách truyền dữ liệu dễ kiểm chứng hơn.
+Therefore, **do not rely on metadata as the sole way to infer parameter types** when the schema and business constraints are already known. Typed setters remain a more verifiable way to pass data.
 
-## 10. Kiểu dữ liệu của vendor và mã Types.OTHER
+## 10. Vendor data types and the Types.OTHER code
 
-Các DB cung cấp kiểu mở rộng như JSON/JSONB, UUID, enum, kiểu không gian hoặc kiểu người dùng tự định nghĩa. JDBC cung cấp `Types.OTHER` cho trường hợp kiểu không ánh xạ trực tiếp vào một kiểu chuẩn thích hợp; driver có thể ánh xạ các kiểu mở rộng khác nhau theo cách riêng.
+DBs provide extended types such as JSON/JSONB, UUID, enum, spatial types, or user-defined types. JDBC provides `Types.OTHER` for cases where a type does not map directly to a suitable standard type; drivers may map different extended types in their own ways.
 
-Ví dụ một driver có thể báo:
+For example, a driver may report:
 
 ~~~text
 getColumnType(...)     -> Types.OTHER
-getColumnTypeName(...) -> tên kiểu riêng của database
+getColumnTypeName(...) -> database-specific type name
 ~~~
 
-Cách bind giá trị cho kiểu đó phụ thuộc driver, ví dụ có thể cần:
+How to bind a value for such a type depends on the driver; for example, it may require:
 
-- Một đối tượng Java do driver cung cấp;
-- `setObject(..., Types.OTHER)` hoặc một đối tượng `SQLType` riêng;
-- Một cú pháp `CAST(? AS ...)` với tên kiểu từ code cấu hình tin cậy;
-- Một API vendor-specific hoặc type handler của framework.
+- A Java object provided by the driver;
+- `setObject(..., Types.OTHER)` or a custom `SQLType` object;
+- `CAST(? AS ...)` syntax with a type name from trusted configuration code;
+- A vendor-specific API or framework type handler.
 
-**Không giả định `setObject(index, value, JDBCType.OTHER)` là cách chung để ghi mọi kiểu JSON/UUID/enum trên mọi DB.** `OTHER` chỉ là nhãn chung, còn định dạng dữ liệu, kiểu SQL đích và phép chuyển đổi do driver/DB quyết định. Nếu sử dụng `SQLType` do driver cung cấp, phải bảo đảm driver đó thực sự nhận biết và hỗ trợ đối tượng ấy.
+**Do not assume `setObject(index, value, JDBCType.OTHER)` is a universal way to write every JSON/UUID/enum type across all DBs.** `OTHER` is merely a generic label, while the data format, target SQL type, and conversion rules are decided by the driver/DB. If using a driver-provided `SQLType`, ensure that driver actually recognizes and supports that object.
 
-Với cột SQL có tên kiểu do người dùng định nghĩa, không chèn tên kiểu từ input không tin cậy vào SQL qua phép nối chuỗi. Tên kiểu là **cấu trúc SQL**, không phải một giá trị có thể thay bằng marker `?`; hãy chọn từ danh sách hợp lệ do ứng dụng định nghĩa.
+For SQL columns with user-defined type names, do not inject type names from untrusted input into SQL via string concatenation. A type name is **SQL structure**, not a value replaceable by a `?` marker; select from an application-defined allowlist.
 
-## 11. Lưu ý về độ chính xác, ngày giờ và chuyển kiểu
+## 11. Notes on precision, date/time, and type conversion
 
-Chọn đúng mã kiểu là điều kiện cần nhưng chưa đủ để bảo vệ dữ liệu.
+Choosing the right type code is necessary but not sufficient to protect data.
 
-| Trường hợp | Rủi ro | Cách làm |
+| Scenario | Risk | Practice |
 | --- | --- | --- |
-| Lưu tiền tệ bằng `double` rồi bind vào `DECIMAL` | Sai số nhị phân có thể xuất hiện trước khi ghi DB | Dùng `BigDecimal` và xác định scale/rounding rõ ràng |
-| Lưu số Java vượt miền kiểu SQL | Overflow hoặc ngoại lệ chuyển đổi | Kiểm tra giới hạn của cột và kiểu setter |
-| Lưu `LocalDateTime` vào `TIMESTAMP` | Không tự chứa thông tin múi giờ | Xác định rõ timezone/offset theo thiết kế nghiệp vụ |
-| Lưu `OffsetDateTime` | Hỗ trợ/mapping phụ thuộc driver và kiểu DB | Chọn kiểu SQL phù hợp, kiểm tra JDBC 4.2 và hành vi driver |
-| Bind `null` bằng kiểu SQL không tương thích | DB không suy ra hoặc từ chối kiểu | Dùng `setNull` với mã kiểu phù hợp schema |
-| Dùng `getInt` đọc cột nullable | SQL NULL dễ bị hiểu thành 0 | Dùng `wasNull()` hoặc API object phù hợp |
-| Dùng `getString` cho mọi kiểu | Có thể mất ngữ nghĩa kiểu, phụ thuộc format của driver | Chọn getter có kiểu tương ứng |
-| Dùng `Types.OTHER` cho mọi kiểu không rõ | Driver có thể không chuyển đổi đúng | Xác định schema, kiểm tra metadata và tài liệu driver |
+| Storing money in `double` then binding to `DECIMAL` | Binary rounding error may occur before writing to DB | Use `BigDecimal` and define scale/rounding explicitly |
+| Storing a Java number exceeding the SQL type range | Overflow or conversion exception | Check column bounds and setter type |
+| Storing `LocalDateTime` into `TIMESTAMP` | Does not carry time zone information on its own | Define timezone/offset explicitly per business design |
+| Storing `OffsetDateTime` | Support/mapping depends on driver and DB type | Pick suitable SQL type, verify JDBC 4.2 and driver behavior |
+| Binding `null` with an incompatible SQL type | DB cannot infer or rejects the type | Use `setNull` with a type code matching the schema |
+| Using `getInt` to read a nullable column | SQL NULL easily mistaken for 0 | Use `wasNull()` or an appropriate object API |
+| Using `getString` for all types | Can lose type semantics, depends on driver formatting | Pick the corresponding typed getter |
+| Using `Types.OTHER` for all unknown types | Driver may fail to convert properly | Identify schema, check metadata and driver docs |
 
-Đặc biệt với `DECIMAL(p,s)`, `p` là độ chính xác tổng số chữ số và `s` là số chữ số thập phân theo quy tắc kiểu SQL. `JDBCType.DECIMAL` **không tự cung cấp** giá trị `p` và `s` của cột; thông tin đó thuộc schema/metadata hoặc yêu cầu nghiệp vụ.
+In particular, for `DECIMAL(p,s)`, `p` is the total digit precision and `s` is the number of decimal digits according to SQL type rules. `JDBCType.DECIMAL` **does not automatically supply** the column's `p` and `s` values; that information belongs to the schema/metadata or business requirements.
 
-## 12. Khi nào chọn Types, JDBCType hay SQLType?
+## 12. When to choose Types, JDBCType, or SQLType?
 
-Có thể chọn dựa trên chữ ký API và tính tương thích:
+You can choose based on API signatures and compatibility:
 
-1. **API yêu cầu `int`**: dùng `Types.X`. Ví dụ `setNull(index, Types.VARCHAR)`, hoặc khi so sánh với `ResultSetMetaData.getColumnType(...)`.
-2. **API nhận `SQLType` và dùng kiểu chuẩn**: dùng `JDBCType.X`. Ví dụ `setObject(index, amount, JDBCType.DECIMAL)`.
-3. **Muốn viết hàm nhận nhiều kiểu từ driver**: nhận tham số `SQLType`, nhưng cần kiểm tra driver có hỗ trợ kiểu và mã vendor đó hay không.
-4. **Chỉ cần bind Java value thông thường**: ưu tiên các setter có kiểu rõ ràng như `setLong`, `setString`, `setBigDecimal` hoặc `setDate`; không phải lúc nào cũng cần gọi `setObject`.
-5. **Đang có SQL NULL**: dùng `setNull` với mã kiểu thật của cột; đừng coi `Types.NULL` hoặc Java `null` là câu trả lời duy nhất cho mọi kiểu dữ liệu.
+1. **API requires `int`**: use `Types.X`. For example, `setNull(index, Types.VARCHAR)`, or when comparing against `ResultSetMetaData.getColumnType(...)`.
+2. **API accepts `SQLType` and uses standard types**: use `JDBCType.X`. For example, `setObject(index, amount, JDBCType.DECIMAL)`.
+3. **Writing a function that accepts multiple driver types**: take an `SQLType` parameter, but verify the driver supports that type and vendor code.
+4. **Only binding ordinary Java values**: prefer strongly typed setters like `setLong`, `setString`, `setBigDecimal`, or `setDate`; you do not always need to call `setObject`.
+5. **Passing SQL NULL**: use `setNull` with the column's actual type code; do not treat `Types.NULL` or Java `null` as a one-size-fits-all answer for every data type.
 
-Ví dụ chọn một cách nhất quán:
+Example of choosing consistently:
 
 ~~~java
-// Code cũ và setNull:
+// Legacy code and setNull:
 statement.setNull(1, java.sql.Types.DATE);
 
-// API JDBC 4.2 nhận SQLType:
+// JDBC 4.2 API accepting SQLType:
 statement.setObject(2, java.time.LocalDate.of(2026, 11, 16),
                     java.sql.JDBCType.DATE);
 
-// Setter kiểu rõ ràng, không cần SQLType:
+// Strongly typed setter, no SQLType needed:
 statement.setBigDecimal(3, new java.math.BigDecimal("15.75"));
 ~~~
 
-Nếu một driver không hỗ trợ overload `setObject(..., SQLType)`, có thể cần dùng overload `int` hoặc setter chuyên biệt tương ứng. Việc chọn API phải dựa trên **phiên bản driver và cơ sở dữ liệu đang triển khai**, không chỉ dựa trên phiên bản JDK.
+If a driver does not support the `setObject(..., SQLType)` overload, you may need the `int` overload or the corresponding dedicated setter. Choosing an API must be based on **the deployed driver and database versions**, not solely on the JDK version.
 
-## 13. Các lỗi thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Điều chỉnh |
+| Misconception | Correction |
 | --- | --- |
-| “`Types` là enum.” | `Types` là lớp chứa hằng `int`; `JDBCType` mới là enum. |
-| “`SQLType` là một hằng số số nguyên.” | `SQLType` là interface, một object có `getName()`, `getVendor()` và `getVendorTypeNumber()`. |
-| “`JDBCType` và `SQLType` là hai enum khác nhau.” | `JDBCType implements SQLType`. |
-| “`setNull(1, JDBCType.INTEGER)` là overload chuẩn.” | Dùng `setNull(1, Types.INTEGER)`; API `setNull` nhận mã `int`. |
-| “Có JDBCType là driver hỗ trợ mọi kiểu.” | Enum mô tả kiểu, còn hỗ trợ thực tế do driver và DB quyết định. |
-| “SQL NULL có nghĩa cột không còn kiểu dữ liệu.” | Cột vẫn có kiểu SQL; NULL chỉ là trạng thái giá trị. |
-| “SQL NULL luôn đọc được bằng `getInt` như Java null.” | Getter nguyên thủy trả giá trị mặc định; gọi `wasNull()` để kiểm tra. |
-| “`Types.OTHER` giúp tự hiểu mọi kiểu riêng.” | Ánh xạ vendor-specific cần tài liệu, metadata và cách bind thích hợp. |
-| “`getColumnTypeName()` là tên lớp Java của cột.” | Đây là tên kiểu SQL; tên lớp Java xem `getColumnClassName()`. |
-| “`DECIMAL` và `double` luôn giữ nguyên dữ liệu tiền.” | Dùng `BigDecimal` để tránh sai số nhị phân ngoài ý muốn. |
+| “`Types` is an enum.” | `Types` is a class of `int` constants; `JDBCType` is the enum. |
+| “`SQLType` is an integer constant.” | `SQLType` is an interface, an object with `getName()`, `getVendor()`, and `getVendorTypeNumber()`. |
+| “`JDBCType` and `SQLType` are two different enums.” | `JDBCType implements SQLType`. |
+| “`setNull(1, JDBCType.INTEGER)` is the standard overload.” | Use `setNull(1, Types.INTEGER)`; the `setNull` API takes an `int` code. |
+| “Having JDBCType means the driver supports every type.” | The enum describes types; actual support is determined by the driver and DB. |
+| “SQL NULL means the column no longer has a data type.” | The column still has a SQL type; NULL is merely a value state. |
+| “SQL NULL can always be read by `getInt` as Java null.” | Primitive getters return a default value; call `wasNull()` to check. |
+| “`Types.OTHER` automatically understands every custom type.” | Vendor-specific mappings require documentation, metadata, and an appropriate binding method. |
+| “`getColumnTypeName()` is the column's Java class name.” | That is the SQL type name; check `getColumnClassName()` for the Java class name. |
+| “`DECIMAL` and `double` always preserve monetary data.” | Use `BigDecimal` to avoid unintended binary rounding errors. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Câu 1.** `Types.INTEGER`, `JDBCType.INTEGER` và `SQLType` khác nhau thế nào?
+**Question 1.** How do `Types.INTEGER`, `JDBCType.INTEGER`, and `SQLType` differ?
 
-`Types.INTEGER` là giá trị `int`; `JDBCType.INTEGER` là một phần tử enum; `SQLType` là interface mà phần tử enum đó triển khai. Cả ba liên quan đến **kiểu SQL INTEGER**, nhưng có dạng biểu diễn Java khác nhau.
+`Types.INTEGER` is an `int` value; `JDBCType.INTEGER` is an enum constant; `SQLType` is the interface that enum constant implements. All three relate to the **SQL INTEGER type**, but have different Java representations.
 
-**Câu 2.** Cột `description VARCHAR(500)` được phép NULL. Khi giá trị Java là `null`, nên gọi gì?
+**Question 2.** The `description VARCHAR(500)` column allows NULL. When the Java value is `null`, what should be called?
 
-`statement.setNull(index, Types.VARCHAR)`, dùng đúng chỉ số marker và kiểu SQL của cột. Không cần biến SQL thành chuỗi `'NULL'`; đây là một chuỗi ký tự, không phải giá trị NULL.
+`statement.setNull(index, Types.VARCHAR)`, using the right marker index and the column's SQL type. Do not turn the SQL into the string `'NULL'`; that is a character string, not a NULL value.
 
-**Câu 3.** `rows.getInt("stock")` trả `0`. Có đủ cơ sở để nói cột chứa 0 không?
+**Question 3.** `rows.getInt("stock")` returns `0`. Is that sufficient basis to say the column contains 0?
 
-Không. SQL NULL cũng khiến getter nguyên thủy trả 0; cần gọi `rows.wasNull()` ngay sau `getInt(...)`.
+No. SQL NULL also causes primitive getters to return 0; `rows.wasNull()` must be called immediately after `getInt(...)`.
 
-**Câu 4.** Có thể gọi `statement.setObject(1, amount, JDBCType.DECIMAL)` ở đâu?
+**Question 4.** Where can `statement.setObject(1, amount, JDBCType.DECIMAL)` be called?
 
-Ở overload `PreparedStatement.setObject(int, Object, SQLType)` của JDBC 4.2, nếu driver hỗ trợ. `amount` nên là giá trị Java phù hợp như `BigDecimal`.
+In JDBC 4.2's `PreparedStatement.setObject(int, Object, SQLType)` overload, if supported by the driver. `amount` should be an appropriate Java value such as `BigDecimal`.
 
-**Câu 5.** `ResultSetMetaData.getColumnType(...)` trả `Types.OTHER`. Có thể kết luận giá trị cột phải đọc thành `String` không?
+**Question 5.** `ResultSetMetaData.getColumnType(...)` returns `Types.OTHER`. Can you conclude the column value must be read as `String`?
 
-Không. `OTHER` không nói một lớp Java duy nhất. Cần xem `getColumnTypeName(...)`, metadata khác và hướng dẫn của driver cho kiểu riêng đó.
+No. `OTHER` does not specify a single Java class. Check `getColumnTypeName(...)`, other metadata, and the driver's guide for that vendor-specific type.
 
-**Câu 6.** Khi cần nhận một kiểu SQL do driver định nghĩa, chữ ký hàm nên dùng `SQLType` hay `JDBCType`?
+**Question 6.** When needing to accept a driver-defined SQL type, should the method signature use `SQLType` or `JDBCType`?
 
-`SQLType` linh hoạt hơn vì có thể nhận cả `JDBCType` và implementation vendor-specific. Nhưng driver phải thực sự hỗ trợ kiểu đó khi binding; chỉ thỏa interface chưa đủ.
+`SQLType` is more flexible because it can accept both `JDBCType` and vendor-specific implementations. However, the driver must actually support that type during binding; merely satisfying the interface is not enough.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-Trong JDBC, **`Types` cung cấp mã số kiểu SQL, `JDBCType` cung cấp các tên kiểu chuẩn dưới dạng enum, còn `SQLType` là interface chung để biểu diễn kiểu SQL**. Khi API yêu cầu `int`, dùng `Types.X`; khi API nhận `SQLType` và cần kiểu chuẩn, dùng `JDBCType.X`. Với kiểu riêng của DB, kiểm tra tài liệu driver và đừng coi `OTHER` là phép chuyển đổi tự động.
+In JDBC, **`Types` provides numeric SQL type codes, `JDBCType` provides standard type names as an enum, and `SQLType` is the common interface for representing SQL types**. When an API requires `int`, use `Types.X`; when an API accepts `SQLType` and a standard type is needed, use `JDBCType.X`. For DB-specific types, check the driver documentation and do not treat `OTHER` as an automatic conversion.
 
-Khi gặp giá trị **SQL NULL**, hãy phân biệt kiểu của cột với trạng thái không có giá trị, bind bằng `setNull(index, Types.X)` khi biết kiểu đích, và kiểm tra `wasNull()` ngay sau getter nguyên thủy. Kết hợp đúng các API kiểu dữ liệu, metadata và quản lý `PreparedStatement`/`ResultSet` sẽ giúp ứng dụng JDBC trao đổi dữ liệu chính xác và dễ bảo trì.
+When encountering **SQL NULL** values, distinguish the column's type from the absent-value state, bind with `setNull(index, Types.X)` when the target type is known, and check `wasNull()` immediately after primitive getters. Combining data-type APIs, metadata, and proper `PreparedStatement`/`ResultSet` management helps JDBC applications exchange data accurately and maintainably.

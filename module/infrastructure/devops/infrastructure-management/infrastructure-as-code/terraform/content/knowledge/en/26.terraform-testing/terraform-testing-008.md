@@ -1,195 +1,195 @@
-# Kết hợp công cụ lint, quét cấu hình và kiểm tra bảo mật khi phù hợp
+# Combining Linting, Configuration Scanning, and Security Checks Appropriately
 
-Terraform có các lệnh kiểm tra như `terraform fmt` và `terraform validate`, nhưng chúng không bao phủ mọi lỗi về chất lượng HCL, quy tắc provider hay rủi ro bảo mật. Một repository hạ tầng còn cần phát hiện cách dùng resource lỗi thời, cấu hình mở quyền quá rộng, storage không mã hóa, secret bị commit và thay đổi vi phạm chính sách tổ chức.
+Terraform provides checking commands such as `terraform fmt` and `terraform validate`, yet they do not cover every issue around HCL quality, provider conventions, or security risks. Infrastructure repositories also need to catch deprecated resource usage, overly permissive configurations, unencrypted storage, committed secrets, and changes violating organizational policies.
 
-Một pipeline tốt kết hợp nhiều lớp: formatter giữ định dạng nhất quán; validator kiểm tra cấu trúc Terraform; linter tìm cách dùng HCL/provider đáng ngờ; scanner phát hiện misconfiguration; secret scanner tìm dữ liệu nhạy cảm; policy engine đánh giá kế hoạch thay đổi. Các bước này giúp phát hiện vấn đề sớm và tạo bằng chứng review trước khi apply.
+A sound pipeline combines multiple layers: a formatter maintains consistent layout; a validator verifies Terraform structure; a linter catches questionable HCL/provider usage; a scanner uncovers misconfigurations; a secret scanner finds sensitive data; and a policy engine evaluates planned changes. These steps catch issues early and produce review evidence before apply.
 
-Không có một công cụ nào chứng minh toàn bộ hạ tầng an toàn. Mỗi công cụ nhìn cấu hình từ một góc độ, có phạm vi rule và giới hạn riêng. Bài học này giải thích cách chọn, cấu hình và phối hợp các công cụ lint, quét cấu hình và kiểm tra bảo mật trong quy trình Terraform, đồng thời kiểm soát false positive, ngoại lệ và artifact nhạy cảm.
+No single tool proves an entire infrastructure is secure. Each tool examines configurations from a different angle with its own rule coverage and limits. This lesson explains how to select, configure, and combine linting, configuration scanning, and security checking tools in a Terraform workflow while managing false positives, exceptions, and sensitive artifacts.
 
-## 1. Các lớp kiểm tra trong quy trình Terraform
+## 1. Check Layers in a Terraform Workflow
 
-Một quy trình kiểm tra thường có nhiều lớp. Mỗi lớp trả lời một nhóm câu hỏi khác nhau:
+A verification workflow typically consists of multiple layers, each answering a distinct set of questions:
 
-1. **Formatting:** HCL có được định dạng theo quy ước chung không?
-2. **Validation:** Cấu hình có hợp lệ theo Terraform language và provider schema đã tải không?
-3. **Linting:** Có cách dùng resource, argument, provider hoặc biểu thức đáng ngờ không?
-4. **Misconfiguration scanning:** Có thiết lập nào vi phạm best practice hoặc baseline bảo mật không?
-5. **Secret scanning:** Có credential, token hoặc private key bị đưa vào source không?
-6. **Policy checking:** Kế hoạch thay đổi có tuân thủ quy tắc tổ chức không?
-7. **Plan review:** Thay đổi Terraform dự kiến thực hiện có đúng mục đích không?
+1. **Formatting:** Is HCL formatted according to shared conventions?
+2. **Validation:** Is the configuration valid against the Terraform language and loaded provider schemas?
+3. **Linting:** Are there questionable resource, argument, provider, or expression usages?
+4. **Misconfiguration scanning:** Do any settings violate best practices or security baselines?
+5. **Secret scanning:** Have credentials, tokens, or private keys been introduced into source?
+6. **Policy checking:** Does the change plan comply with organizational rules?
+7. **Plan review:** Are Terraform's planned actions aligned with intent?
 
 ~~~mermaid
 flowchart TD
     A["Pull request / commit"] --> B["terraform fmt"]
-    B --> C["terraform init và validate"]
+    B --> C["terraform init and validate"]
     C --> D["TFLint"]
     D --> E["Trivy / Checkov"]
     E --> F["Secret scanning"]
     F --> G["terraform plan"]
-    G --> H["Policy check trên plan"]
-    H --> I["Review và approval"]
-    I --> J["Apply theo pipeline"]
+    G --> H["Policy check on plan"]
+    H --> I["Review and approval"]
+    I --> J["Pipeline apply"]
 ~~~
 
-Thứ tự cụ thể tùy repository. Một số scanner có thể chạy song song với validate hoặc lint sau khi source đã được checkout. Plan và policy check cần provider, backend hoặc credential theo cấu hình, nên phải có bước chuẩn bị riêng.
+The exact order depends on the repository. Some scanners can run in parallel with validation or linting right after checkout. Plan and policy checks require providers, backends, or credentials as configured, so they need dedicated setup.
 
-### 1.1. Formatting không phải linting
+### 1.1. Formatting Is Not Linting
 
-`terraform fmt` chuẩn hóa cách trình bày HCL: indentation, khoảng trắng và bố cục biểu thức. Nó không đánh giá liệu security group có mở Internet, bucket có public hay IAM policy có quyền quá rộng.
+`terraform fmt` standardizes HCL presentation: indentation, whitespace, and expression layout. It does not evaluate whether a security group is open to the Internet, a bucket is public, or an IAM policy is overly broad.
 
 ~~~bash
 terraform fmt -check -recursive
 ~~~
 
-Lệnh trên kiểm tra định dạng và trả mã lỗi nếu file cần được format. Khi chạy local để sửa tự động, dùng `terraform fmt -recursive`.
+This command checks formatting and exits non-zero if files need formatting. When running locally to fix files automatically, use `terraform fmt -recursive`.
 
-### 1.2. Validate không phải security scan
+### 1.2. Validate Is Not a Security Scan
 
-`terraform validate` kiểm tra cấu hình có hợp lệ theo cú pháp và schema đã tải hay không. Nó có thể phát hiện argument sai, tham chiếu không hợp lệ hoặc kiểu dữ liệu không tương thích.
+`terraform validate` checks whether configuration is valid against syntax and loaded schemas. It catches invalid arguments, broken references, or incompatible types.
 
-Tuy nhiên, cấu hình hợp lệ vẫn có thể không an toàn. Ví dụ, một security group mở cổng quản trị ra toàn Internet có thể đúng schema provider nhưng vi phạm policy bảo mật.
+However, a valid configuration can still be insecure. For instance, a security group opening admin ports to the entire Internet may match the provider schema while violating security policy.
 
-### 1.3. Linting và scanning bổ sung cho nhau
+### 1.3. Linting and Scanning Complement Each Other
 
-Linter thường tập trung vào chất lượng mã, cách dùng Terraform và provider. Scanner tập trung vào các cấu hình có thể tạo ra rủi ro bảo mật, compliance hoặc reliability.
+Linters typically focus on code quality, Terraform idioms, and provider usage. Scanners focus on configurations that pose security, compliance, or reliability risks.
 
-Một lỗi có thể được phát hiện bởi nhiều công cụ, nhưng kết quả và mức độ nghiêm trọng không nhất thiết giống nhau. Nhóm nên xác định công cụ nào là nguồn chính cho từng loại kiểm tra để tránh cảnh báo trùng lặp khó xử lý.
+One issue may be flagged by multiple tools, though results and severities may differ. Teams should designate a primary tool for each check category to avoid duplicate alerts that complicate triage.
 
-## 2. Chọn công cụ theo mục tiêu
+## 2. Selecting Tools by Purpose
 
-Không nên cài thật nhiều scanner mà không xác định ai sẽ xử lý kết quả. Chọn bộ công cụ vừa đủ với quy mô repository, cloud provider, yêu cầu bảo mật và khả năng duy trì rule.
+Do not install numerous scanners without defining who will handle their output. Choose a minimal toolset matched to repository size, cloud provider, security requirements, and rule maintenance capacity.
 
-| Công cụ/cơ chế | Mục đích chính | Ví dụ phát hiện |
+| Tool/mechanism | Primary purpose | Example findings |
 |---|---|---|
-| `terraform fmt` | Định dạng HCL | Indentation hoặc format không nhất quán |
-| `terraform validate` | Kiểm tra cấu hình Terraform | Argument sai, reference lỗi, type không tương thích |
-| TFLint | Lint Terraform và quy tắc provider | Deprecated usage, cấu hình provider/resource đáng ngờ |
-| Trivy config | Quét misconfiguration trong IaC | Storage/network/identity cấu hình rủi ro |
-| Checkov | Static analysis và policy checks cho IaC | Encryption, public access, IAM và compliance |
-| Gitleaks hoặc secret scanner tương đương | Phát hiện secret trong repository | Token, key, credential bị commit |
-| OPA/Conftest hoặc policy engine | Kiểm tra policy tùy chỉnh trên plan/config | Chặn resource thiếu tag hoặc vi phạm vùng triển khai |
+| `terraform fmt` | HCL formatting | Inconsistent indentation or layout |
+| `terraform validate` | Terraform configuration check | Invalid arguments, broken references, type mismatches |
+| TFLint | Terraform linting and provider rules | Deprecated usage, questionable provider/resource settings |
+| Trivy config | IaC misconfiguration scanning | Risky storage/network/identity configurations |
+| Checkov | Static analysis and policy checks for IaC | Encryption, public access, IAM, and compliance |
+| Gitleaks or equivalent secret scanner | Secret detection in repositories | Committed tokens, keys, credentials |
+| OPA/Conftest or policy engine | Custom policy checks on plans/configs | Blocking untagged resources or disallowed regions |
 
-Tên rule, mức độ nghiêm trọng và khả năng hỗ trợ phụ thuộc phiên bản công cụ. Cần pin phiên bản scanner và kiểm tra tài liệu của phiên bản đang sử dụng.
+Rule names, severity ratings, and supported checks vary by tool version. Pin scanner versions and consult documentation for the exact version in use.
 
-### 2.1. TFLint phù hợp cho chất lượng Terraform
+### 2.1. TFLint for Terraform Code Quality
 
-TFLint là linter dành cho Terraform. Nó có thể kiểm tra các vấn đề về Terraform language, cấu hình provider và các rule set mở rộng.
+TFLint is a Terraform linter. It detects Terraform language issues, provider configurations, and extensible ruleset violations.
 
-TFLint có thể giúp tìm:
+TFLint helps catch:
 
-- Cách dùng argument hoặc resource không còn được khuyến nghị.
-- Biểu thức và cấu hình có dấu hiệu lỗi.
-- Quy tắc naming hoặc convention của tổ chức.
-- Cấu hình provider-specific theo plugin tương ứng.
-- Một số lỗi có thể không bị phát hiện chỉ bằng validate.
+- Deprecated arguments or resources.
+- Expressions and configurations showing error patterns.
+- Organizational naming or convention rules.
+- Provider-specific rules via corresponding plugins.
+- Issues not caught by `validate` alone.
 
-TFLint không thay thế scanner bảo mật chuyên dụng. Một cấu hình có thể lint sạch nhưng vẫn chứa misconfiguration nguy hiểm.
+TFLint does not replace dedicated security scanners. A configuration can pass linting cleanly yet still contain dangerous misconfigurations.
 
-### 2.2. Trivy và Checkov phù hợp cho misconfiguration scanning
+### 2.2. Trivy and Checkov for Misconfiguration Scanning
 
-Trivy có thể quét cấu hình IaC để tìm các thiết lập không an toàn. Checkov cũng hỗ trợ phân tích Terraform và nhiều định dạng IaC khác, với bộ kiểm tra theo policy.
+Trivy can scan IaC configurations for insecure settings. Checkov also analyzes Terraform and other IaC formats against policy checks.
 
-Nhóm có thể chọn một công cụ làm scanner chính, sau đó bổ sung công cụ thứ hai nếu nó cung cấp rule hoặc workflow thực sự cần thiết. Chạy hai scanner với cùng mục tiêu nhưng không có quy trình hợp nhất findings sẽ làm tăng cảnh báo và thời gian xử lý.
+Teams can designate one tool as the primary scanner and add a second only if it provides genuinely needed rules or workflows. Running two scanners with overlapping goals and no deduplication process inflates noise and triage overhead.
 
-### 2.3. Secret scanning là lớp riêng
+### 2.3. Secret Scanning Is a Separate Layer
 
-Secret scanner tìm credential hoặc dữ liệu nhạy cảm trong source và lịch sử repository. Misconfiguration scanner không nhất thiết phát hiện đầy đủ secret trong mọi file.
+Secret scanners search for credentials or sensitive values in source code and repository history. Misconfiguration scanners do not reliably detect secrets across all files.
 
-Ví dụ dữ liệu cần phát hiện:
+Examples of data to detect:
 
-- Cloud access key.
-- API token.
-- Private key.
-- Password hardcode trong variable default.
-- Credential trong file tfvars.
-- Secret bị ghi trong shell script hoặc pipeline YAML.
+- Cloud access keys.
+- API tokens.
+- Private keys.
+- Passwords hardcoded in variable defaults.
+- Credentials in tfvars files.
+- Secrets embedded in shell scripts or pipeline YAML.
 
-Khi phát hiện secret đã commit, xóa dòng khỏi commit mới chưa đủ. Cần revoke/rotate credential và xử lý lịch sử Git theo quy trình bảo mật của tổ chức.
+When a committed secret is detected, removing the line in a new commit is insufficient. Revoke/rotate the credential and handle Git history according to organizational security procedures.
 
-### 2.4. Policy engine kiểm tra quy tắc riêng của tổ chức
+### 2.4. Policy Engines for Organization-Specific Rules
 
-Các scanner phổ biến có rule set tổng quát, nhưng mỗi tổ chức có thể có yêu cầu riêng:
+Public scanners ship general rule sets, while organizations often have custom requirements:
 
-- Production resource phải có tag owner và cost center.
-- Workload chỉ được triển khai trong region được phê duyệt.
-- Storage chứa dữ liệu nhạy cảm phải bật encryption.
-- Security group không được mở cổng quản trị ra dải Internet.
-- Resource quan trọng phải có backup/retention.
-- Public endpoint phải có exception được phê duyệt.
+- Production resources must carry owner and cost-center tags.
+- Workloads may deploy only into approved regions.
+- Storage holding sensitive data must enable encryption.
+- Security groups must not expose admin ports to the Internet.
+- Critical resources must configure backups/retention.
+- Public endpoints require approved exceptions.
 
-Có thể dùng OPA/Conftest hoặc policy framework phù hợp để kiểm tra Terraform plan hoặc dữ liệu cấu hình.
+OPA/Conftest or an appropriate policy framework can evaluate Terraform plans or configuration data against these rules.
 
-## 3. Chuẩn hóa môi trường kiểm tra
+## 3. Standardizing the Checking Environment
 
-Kết quả lint và scan chỉ có thể so sánh nếu các lần chạy dùng cùng source, phiên bản công cụ và rule set.
+Lint and scan results are comparable only when runs use identical source, tool versions, and rule sets.
 
-Trước khi thiết kế pipeline, xác định:
+Before designing a pipeline, determine:
 
-- Phiên bản Terraform CLI được hỗ trợ.
-- Provider version và lock file.
-- Phiên bản TFLint.
-- Phiên bản Trivy/Checkov/secret scanner.
-- Bộ plugin hoặc rule set cần cài.
-- Nguồn tải công cụ và cách xác minh package.
-- Cách lưu log và artifact.
-- Quy tắc cập nhật công cụ.
+- Supported Terraform CLI version.
+- Provider versions and lock file.
+- TFLint version.
+- Trivy/Checkov/secret scanner versions.
+- Required plugins or rule sets.
+- Tool download sources and package verification.
+- Log and artifact storage methods.
+- Tool update policy.
 
-### 3.1. Pin phiên bản công cụ
+### 3.1. Pinning Tool Versions
 
-Không nên dùng một binary thay đổi theo thời gian mà không ghi nhận version. Khi rule set thay đổi, cùng một commit có thể đột nhiên có kết quả scan khác.
+Avoid using an unpinned binary that drifts over time. When rule sets change, the same commit can suddenly yield different scan results.
 
-Có thể pin phiên bản qua:
+Pin versions via:
 
-- Container image có tag version hoặc digest.
-- Tool version manager.
-- Action/plugin đã pin version trong pipeline.
-- Internal artifact repository.
-- Script cài đặt có checksum được xác minh.
+- Container images with version tags or digests.
+- Tool version managers.
+- Version-pinned pipeline actions/plugins.
+- Internal artifact repositories.
+- Checksum-verified installation scripts.
 
-Ghi lại phiên bản công cụ trong log CI để reviewer biết kết quả được tạo bởi môi trường nào.
+Log tool versions in CI output so reviewers know which environment produced the results.
 
-### 3.2. Dùng Terraform lock file
+### 3.2. Using the Terraform Lock File
 
-File `.terraform.lock.hcl` ghi lại provider selection và checksum. Commit file này theo chính sách repository để các runner sử dụng provider đã được xác minh.
+`.terraform.lock.hcl` records provider selections and checksums. Commit it according to repository policy so runners use verified providers.
 
 ~~~bash
 terraform init -backend=false -lockfile=readonly
 terraform validate
 ~~~
 
-Cách chạy trên giả định repository đã commit lock file và runner có thể tải provider/module cần thiết. Nếu lock file chưa tồn tại hoặc cần cập nhật provider, thực hiện quy trình init riêng và review thay đổi lock file trước khi merge.
+This assumes the repository has committed its lock file and runners can fetch providers/modules. If the lock file does not exist or providers need updating, run a dedicated init process and review lock file changes before merging.
 
-### 3.3. Không để công cụ tự cập nhật dependency trong bước lint
+### 3.3. Never Let Linting Steps Auto-Update Dependencies
 
-Một bước lint nên kiểm tra source ở trạng thái commit. Tránh để CI tự chạy nâng cấp provider hoặc module ngoài ý muốn, vì kết quả scan khi đó không còn phản ánh chính xác dependency mà pull request đang đề xuất.
+A lint step should inspect source exactly as committed. Avoid letting CI implicitly upgrade providers or modules, as scan results would no longer reflect the dependencies proposed by the pull request.
 
-## 4. Formatting và Terraform validation
+## 4. Formatting and Terraform Validation
 
-Bước format và validate thường là nền tảng tối thiểu của mọi Terraform pipeline.
+Formatting and validation form the minimum baseline of every Terraform pipeline.
 
-### 4.1. Kiểm tra format
+### 4.1. Checking Format
 
 ~~~bash
 terraform fmt -check -recursive
 ~~~
 
-Nếu thất bại, developer chạy:
+If it fails, developers run:
 
 ~~~bash
 terraform fmt -recursive
 ~~~
 
-Sau đó review diff và commit phần format. Không nên để CI tự format rồi sửa file trong workspace mà không tạo diff rõ cho pull request.
+Then review the diff and commit the formatting changes. Do not let CI reformat files in the workspace silently without producing a clear pull request diff.
 
-### 4.2. Khởi tạo không dùng backend
+### 4.2. Initializing Without a Backend
 
-Với kiểm tra cấu hình không cần đọc/ghi state remote, có thể dùng:
+For configuration checks that do not read/write remote state, use:
 
 ~~~bash
 terraform init -backend=false -lockfile=readonly
 ~~~
 
-Tùy cấu hình, Terraform vẫn cần truy cập registry để tải provider và module. Nếu runner không có network hoặc dependency cache, bước init có thể thất bại dù HCL không sai.
+Depending on the configuration, Terraform still needs registry access to fetch providers and modules. If a runner lacks network access or a dependency cache, init can fail even when HCL is valid.
 
 ### 4.3. Validate
 
@@ -197,15 +197,15 @@ Tùy cấu hình, Terraform vẫn cần truy cập registry để tải provider
 terraform validate
 ~~~
 
-Validate kiểm tra cấu hình trong working directory sau khi dependency đã được khởi tạo. Với monorepo có nhiều root module, chạy trong từng root module cần kiểm tra.
+Validate checks configuration inside the working directory once dependencies are initialized. In monorepos with multiple root modules, run it inside each root module under test.
 
-Không chạy validate chỉ ở thư mục gốc nếu Terraform configuration thực tế nằm trong các thư mục con và không được gọi như một root module.
+Do not run validate only at the repository root if actual Terraform configurations live in subdirectories not called as a single root module.
 
-## 5. Cấu hình TFLint
+## 5. Configuring TFLint
 
-TFLint đọc cấu hình từ file `.tflint.hcl`. Có thể bật rule set Terraform và cấu hình các plugin cần thiết.
+TFLint reads configuration from `.tflint.hcl`. You can enable the Terraform ruleset and configure needed plugins.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ~~~hcl
 config {
@@ -218,28 +218,28 @@ plugin "terraform" {
 }
 ~~~
 
-Preset và rule có thể thay đổi theo phiên bản TFLint. Hãy đọc tài liệu phiên bản được pin và chọn rule phù hợp với Terraform CLI mà repository hỗ trợ.
+Presets and rules vary across TFLint versions. Consult documentation for your pinned version and choose rules matching the Terraform CLI version supported by the repository.
 
-### 5.1. Khởi tạo plugin và chạy lint
+### 5.1. Initializing Plugins and Running Lint
 
 ~~~bash
 tflint --init
 tflint
 ~~~
 
-Với repository chứa nhiều module hoặc root module:
+For repositories containing multiple modules or root modules:
 
 ~~~bash
 tflint --recursive
 ~~~
 
-TFLint có thể cần tải plugin trong bước init. Trong CI có kiểm soát mạng chặt, có thể cache plugin hoặc cung cấp plugin qua nguồn nội bộ theo chính sách tổ chức.
+TFLint may need to download plugins during init. In tightly network-controlled CI environments, cache plugins or serve them from internal sources per organizational policy.
 
-### 5.2. Thêm provider-specific ruleset
+### 5.2. Adding Provider-Specific Rulesets
 
-TFLint có các plugin ruleset cho một số provider. Nếu dự án cần AWS, Azure hoặc Google Cloud, chọn plugin đúng provider và pin version.
+TFLint provides plugin rulesets for several providers. If a project targets AWS, Azure, or Google Cloud, select the matching provider plugin and pin its version.
 
-Ví dụ cấu trúc plugin cần được lấy theo tài liệu plugin đang dùng:
+Example plugin structure to adapt from your plugin's documentation:
 
 ~~~hcl
 plugin "provider_rules" {
@@ -249,149 +249,149 @@ plugin "provider_rules" {
 }
 ~~~
 
-Tên plugin, source và version trong ví dụ là placeholder minh họa. Thay bằng plugin thực tế được tổ chức phê duyệt; không commit placeholder vào cấu hình chạy thật.
+Plugin name, source, and version here are illustrative placeholders. Replace them with actual organization-approved plugins; never commit placeholders into live configuration.
 
-### 5.3. Phân loại finding của TFLint
+### 5.3. Triaging TFLint Findings
 
-Khi TFLint báo lỗi, xem xét:
+When TFLint reports an issue, evaluate:
 
-- Đây là lỗi cấu hình có thể gây failure hay chỉ là convention?
-- Rule áp dụng cho provider version hiện tại không?
-- Có module cũ cần migration không?
-- Có lý do hợp lệ để ngoại lệ không?
-- Sửa có làm thay đổi resource address hoặc plan không?
+- Is this a configuration error likely to fail, or merely a convention?
+- Does the rule apply to the current provider version?
+- Is a legacy module pending migration?
+- Is there a valid reason for an exception?
+- Will fixing it alter resource addresses or plans?
 
-Không tắt toàn bộ rule set chỉ vì một rule không phù hợp. Điều chỉnh cấu hình hẹp và ghi rõ lý do.
+Do not disable an entire ruleset just because one rule does not fit. Scope configuration overrides narrowly and document the rationale.
 
-## 6. Quét misconfiguration bằng Trivy
+## 6. Scanning Misconfigurations with Trivy
 
-Trivy có lệnh config scan dành cho cấu hình IaC. Lệnh tổng quát:
+Trivy includes a config scan command for IaC configurations. General command:
 
 ~~~bash
 trivy config .
 ~~~
 
-Có thể đặt ngưỡng severity và mã thoát cho pipeline:
+You can set severity thresholds and exit codes for pipelines:
 
 ~~~bash
 trivy config --severity HIGH,CRITICAL --exit-code 1 .
 ~~~
 
-Lệnh ví dụ yêu cầu pipeline trả lỗi khi phát hiện finding ở mức HIGH hoặc CRITICAL theo rule set và phiên bản Trivy đang dùng.
+This example fails the pipeline when HIGH or CRITICAL findings appear under the active Trivy version and ruleset.
 
-### 6.1. Chọn phạm vi scan
+### 6.1. Choosing Scan Scope
 
-Đối với Terraform repository, cần xác định scanner có nhìn thấy:
+For a Terraform repository, verify whether the scanner sees:
 
-- Root module trong từng môi trường.
-- Child module nội bộ.
-- File HCL dùng chung.
-- Module source được tải từ registry hoặc Git.
-- File template sinh cấu hình.
-- Các file JSON/YAML liên quan đến deployment.
+- Root modules per environment.
+- Internal child modules.
+- Shared HCL files.
+- Module sources fetched from registries or Git.
+- Configuration-generating template files.
+- Related JSON/YAML deployment files.
 
-Scanner có thể có hành vi khác nhau với module từ xa hoặc file được sinh ra. Đọc tài liệu công cụ để biết phạm vi thực tế và tránh giả định rằng một lệnh ở repository root đã kiểm tra mọi dependency.
+Scanners can behave differently with remote modules or generated files. Check tool documentation to confirm actual coverage rather than assuming one command at the repo root inspects every dependency.
 
-### 6.2. Chọn severity threshold
+### 6.2. Choosing Severity Thresholds
 
-| Mức | Cách xử lý gợi ý |
+| Level | Suggested handling |
 |---|---|
-| CRITICAL | Chặn merge/deploy; cần xử lý hoặc exception có phê duyệt khẩn |
-| HIGH | Thường chặn merge; yêu cầu owner và thời hạn xử lý |
-| MEDIUM | Tạo finding để xử lý theo SLA hoặc risk acceptance |
-| LOW | Theo dõi và cải thiện theo mức ưu tiên |
-| UNKNOWN | Review thủ công trước khi quyết định |
+| CRITICAL | Block merge/deploy; require fix or urgent approved exception |
+| HIGH | Usually block merge; require owner and remediation deadline |
+| MEDIUM | Track finding per SLA or risk acceptance |
+| LOW | Monitor and improve by priority |
+| UNKNOWN | Review manually before deciding |
 
-Severity của scanner không tự phản ánh đầy đủ mức ảnh hưởng trong môi trường. Một rule HIGH trên resource không được dùng có thể có rủi ro thực tế thấp hơn một rule MEDIUM trên resource public production. Kết hợp severity với exposure, dữ liệu, blast radius và khả năng khai thác.
+Scanner severity alone does not reflect real environmental impact. A HIGH rule on an unused resource may carry less practical risk than a MEDIUM rule on a public production resource. Combine severity with exposure, data sensitivity, blast radius, and exploitability.
 
-### 6.3. Tránh scan chỉ một phần cấu hình
+### 6.3. Avoiding Partial Scans
 
-Nếu repository có nhiều root module, xác định cách scanner duyệt tất cả thư mục. Với monorepo, có thể chạy từng root module hoặc scan toàn bộ các thư mục IaC đã được xác định.
+If a repository has multiple root modules, define how scanners traverse all directories. In monorepos, scan each root module or all designated IaC directories.
 
-Không quét cả repository một cách mù quáng nếu nó chứa generated output, vendor code hoặc fixture không thuộc phạm vi triển khai. Cấu hình include/exclude phải được review để không bỏ sót module production.
+Do not scan an entire repository blindly if it contains generated outputs, vendored code, or non-deployed fixtures. Review include/exclude settings so production modules are never skipped.
 
-## 7. Quét Terraform bằng Checkov
+## 7. Scanning Terraform with Checkov
 
-Checkov hỗ trợ phân tích cấu hình Terraform theo các rule bảo mật và compliance.
+Checkov analyzes Terraform configurations against security and compliance rules.
 
 ~~~bash
 checkov -d . --framework terraform
 ~~~
 
-Có thể chỉ định thư mục cụ thể của root module hoặc cấu hình framework theo repository. Các flag và rule set cần được kiểm tra theo phiên bản Checkov được pin.
+Specify exact root module directories or frameworks per repository layout. Check flags and rule sets against the pinned Checkov version.
 
-### 7.1. Những loại cấu hình có thể được kiểm tra
+### 7.1. Types of Configurations Checked
 
-Tùy provider và rule set, scanner có thể tìm:
+Depending on provider and rule set, scanners can detect:
 
-- Storage không bật encryption.
-- Bucket hoặc database cho phép public access.
-- Security group mở cổng không phù hợp.
-- IAM policy cấp quyền rộng.
-- Logging hoặc audit chưa được bật.
-- Resource quan trọng thiếu backup.
-- TLS hoặc transport policy yếu.
-- Resource thiếu tag hoặc thuộc tính bắt buộc.
+- Storage without encryption enabled.
+- Buckets or databases permitting public access.
+- Security groups opening inappropriate ports.
+- IAM policies granting broad permissions.
+- Disabled logging or auditing.
+- Critical resources missing backups.
+- Weak TLS or transport policies.
+- Resources missing required tags or attributes.
 
-Không coi danh sách này là bảo đảm mọi rule đều được bật mặc định. Xem kết quả và cấu hình rule set thực tế.
+Do not assume every item in this list is enabled by default. Inspect actual scan results and rule set configurations.
 
-### 7.2. Source scan và plan scan
+### 7.2. Source Scans vs. Plan Scans
 
-Source scan kiểm tra cấu hình HCL. Plan scan kiểm tra dữ liệu kế hoạch đã được Terraform tạo, giúp phát hiện trạng thái resource và giá trị sau khi đánh giá expression.
+Source scans inspect HCL directly. Plan scans inspect Terraform plan data, revealing resource states and evaluated expressions.
 
-Một số scanner hỗ trợ đọc Terraform plan JSON. Khi dùng plan JSON, cần bảo vệ artifact vì dữ liệu có thể chứa secret hoặc thuộc tính nhạy cảm.
+Some scanners can read Terraform plan JSON. Protect plan JSON artifacts carefully because they can contain secrets or sensitive attributes.
 
-Không upload plan JSON lên hệ thống công khai hoặc lưu thành artifact không giới hạn quyền truy cập. Áp dụng retention ngắn và xóa theo chính sách sau khi review.
+Never upload plan JSON to public systems or store it as an unrestricted artifact. Enforce short retention and delete per policy after review.
 
-### 7.3. Chọn scanner chính
+### 7.3. Choosing a Primary Scanner
 
-Nếu đã dùng Trivy, Checkov hoặc công cụ tương đương, hãy đánh giá độ phủ rule và cách tích hợp với workflow. Chỉ thêm Checkov bên cạnh Trivy khi có nhu cầu rõ ràng, chẳng hạn custom policy, report format hoặc rule coverage bổ sung.
+If you already use Trivy, Checkov, or an equivalent tool, evaluate rule coverage and workflow fit. Add Checkov alongside Trivy only for a clear need such as custom policies, reporting formats, or supplemental rule coverage.
 
-Chạy nhiều scanner không đồng nghĩa bảo mật tăng theo số lượng. Cần đo tỷ lệ finding có thể hành động, mức trùng lặp và thời gian xử lý.
+Running multiple scanners does not increase security proportionally. Measure actionable findings, overlap, and triage time.
 
-## 8. Secret scanning cho Terraform repository
+## 8. Secret Scanning for Terraform Repositories
 
-Terraform thường cần tham chiếu secret, nhưng không nên hardcode giá trị bí mật vào HCL, tfvars hoặc pipeline file.
+Terraform often references secrets, yet secrets must never be hardcoded into HCL, tfvars, or pipeline files.
 
-Secret scanner có thể chạy trên:
+Secret scanners can run on:
 
-- Working tree hiện tại.
-- Pull request diff.
-- Git history theo lịch.
-- File cấu hình và script liên quan.
-- Artifact được tạo từ pipeline nếu có quy định phù hợp.
+- Current working tree.
+- Pull request diffs.
+- Scheduled Git history scans.
+- Related configuration files and scripts.
+- Pipeline-generated artifacts where policy permits.
 
-Ví dụ với Gitleaks:
+Example with Gitleaks:
 
 ~~~bash
 gitleaks dir .
 ~~~
 
-Cú pháp và hành vi phụ thuộc phiên bản Gitleaks. Lệnh trên quét working tree; để quét Git history, dùng chế độ repository tương ứng của phiên bản đang pin, chẳng hạn `gitleaks git .`. Có thể dùng chế độ quét diff hoặc history theo nhu cầu. Trong CI, chọn chế độ phù hợp để phát hiện secret mới và tránh quét lại toàn bộ lịch sử không cần thiết trong mọi pull request.
+Syntax and behavior depend on the Gitleaks version. This command scans the working tree; to scan Git history, use the repository mode of your pinned version, such as `gitleaks git .`. Choose diff or history modes per workflow needs. In CI, use a mode that catches new secrets without rescanning full history needlessly on every pull request.
 
-### 8.1. Khi phát hiện secret
+### 8.1. When a Secret Is Detected
 
-Quy trình xử lý:
+Response workflow:
 
-1. Xác định loại credential và nơi nó có thể đã bị lộ.
-2. Revoke hoặc rotate credential theo quy trình.
-3. Xác định phạm vi truy cập và hoạt động đáng ngờ.
-4. Loại bỏ secret khỏi source hiện tại.
-5. Xử lý Git history nếu chính sách yêu cầu.
-6. Cập nhật secret manager hoặc cơ chế cấp credential.
-7. Ghi nhận incident và kiểm tra lại repository.
+1. Identify the credential type and where it may have been exposed.
+2. Revoke or rotate the credential per procedure.
+3. Assess access scope and suspicious activity.
+4. Remove the secret from current source.
+5. Rewrite/scrub Git history if required by policy.
+6. Update the secret manager or credential-issuing mechanism.
+7. Document the incident and re-scan the repository.
 
-Chỉ xóa secret khỏi file không làm credential cũ mất hiệu lực. Nếu đã commit hoặc push, giả định rằng secret có thể đã bị lộ và xử lý theo quy trình incident.
+Simply deleting the secret from a file does not invalidate the old credential. Once committed or pushed, assume the secret may be compromised and follow incident response procedures.
 
-### 8.2. Terraform sensitive không đồng nghĩa secret an toàn
+### 8.2. Terraform `sensitive` Does Not Equal Secret Security
 
-Thuộc tính `sensitive = true` giúp hạn chế hiển thị giá trị trong một số đầu ra Terraform. Nó không tự mã hóa mọi bản sao của secret trong state hoặc plan.
+The `sensitive = true` attribute restricts value display in certain Terraform outputs. It does not encrypt copies of secrets inside state or plans.
 
-Không commit state, plan hoặc tfvars chứa secret vào Git. Bảo vệ backend, CI artifact, log và quyền truy cập người dùng.
+Never commit state, plans, or tfvars containing secrets to Git. Protect backends, CI artifacts, logs, and user access.
 
-## 9. Policy as code trên Terraform plan
+## 9. Policy as Code on Terraform Plans
 
-Static scanner đọc source HCL, nhưng một số policy cần đánh giá cấu hình sau khi Terraform đã giải quyết module, variable và expression. Khi đó, có thể kiểm tra Terraform plan JSON.
+Static scanners inspect HCL source, yet some policies must evaluate configurations after Terraform resolves modules, variables, and expressions. In those cases, inspect Terraform plan JSON.
 
 ~~~bash
 terraform plan -out=tfplan
@@ -399,50 +399,50 @@ terraform show -json tfplan > tfplan.json
 conftest test tfplan.json --policy policy/
 ~~~
 
-Cần pin phiên bản Conftest/OPA và viết policy phù hợp schema plan JSON của Terraform. Không chạy ví dụ này nếu chưa thiết kế policy và bảo vệ artifact.
+Pin Conftest/OPA versions and write policies matching Terraform's plan JSON schema. Do not run this example without designing policies and protecting the resulting artifacts.
 
-### 9.1. Những policy có thể kiểm tra trên plan
+### 9.1. Policies Suitable for Plan Checking
 
-- Resource production phải có tag owner.
-- Resource chỉ được tạo trong region được cho phép.
-- Không tạo public IP cho workload thuộc nhóm private.
-- Storage cần encryption.
-- Security group không mở cổng quản trị cho dải không được phê duyệt.
-- Database production phải có backup retention.
-- Resource có thay đổi destructive phải có approval bổ sung.
+- Production resources must carry an owner tag.
+- Resources may be created only in approved regions.
+- No public IPs for private workloads.
+- Storage requires encryption.
+- Security groups must not open admin ports to unapproved ranges.
+- Production databases must have backup retention.
+- Destructive resource changes require additional approval.
 
-### 9.2. Xử lý unknown values
+### 9.2. Handling Unknown Values
 
-Trong plan, một số thuộc tính có thể chưa biết cho tới apply. Policy cần phân biệt:
+In plans, certain attributes remain unknown until apply. Policies must distinguish between:
 
-- Giá trị đã biết và vi phạm.
-- Giá trị đã biết và hợp lệ.
-- Giá trị unknown.
-- Thuộc tính không tồn tại trong resource type.
-- Resource đang bị xóa hoặc thay thế.
+- Known and non-compliant values.
+- Known and compliant values.
+- Unknown values.
+- Attributes absent on the resource type.
+- Resources being deleted or replaced.
 
-Không tự động coi unknown là hợp lệ. Với policy quan trọng, có thể yêu cầu dữ liệu đầu vào rõ hơn hoặc chặn plan để review thủ công.
+Do not treat unknown as compliant automatically. For critical policies, require more explicit inputs or block the plan for manual review.
 
-### 9.3. Policy check không thay thế plan review
+### 9.3. Policy Checks Do Not Replace Plan Review
 
-Policy engine chỉ kiểm tra những điều kiện đã được viết. Nó không hiểu mọi tác động nghiệp vụ của thay đổi. Reviewer vẫn cần đọc resource diff, replacement, destroy, dependency và blast radius.
+A policy engine checks only the rules explicitly encoded. It does not grasp all business impacts of a change. Reviewers must still inspect resource diffs, replacements, destroys, dependencies, and blast radius.
 
-## 10. Tổ chức pipeline CI cho lint và security scan
+## 10. Structuring a CI Pipeline for Linting and Security Scanning
 
-Một pipeline cơ bản có thể chia thành các stage:
+A baseline pipeline can be divided into stages:
 
-| Stage | Công cụ | Kết quả cần có |
+| Stage | Tool | Expected outcome |
 |---|---|---|
-| Format | terraform fmt | HCL nhất quán |
-| Init/Validate | terraform init, validate | Cấu hình và dependency hợp lệ |
-| Lint | TFLint | Không còn lint error chưa được chấp nhận |
-| IaC scan | Trivy hoặc Checkov | Không có finding vượt ngưỡng chặn |
-| Secret scan | Gitleaks hoặc tương đương | Không phát hiện secret mới |
-| Plan | Terraform plan | Tập thay đổi cụ thể |
-| Policy | OPA/Conftest hoặc scanner plan mode | Plan đáp ứng policy |
-| Review | Pull request approval | Người có thẩm quyền chấp thuận |
+| Format | terraform fmt | Consistent HCL |
+| Init/Validate | terraform init, validate | Valid configuration and dependencies |
+| Lint | TFLint | No unaccepted lint errors |
+| IaC scan | Trivy or Checkov | No findings exceeding blocking threshold |
+| Secret scan | Gitleaks or equivalent | No new secrets detected |
+| Plan | Terraform plan | Concrete change set |
+| Policy | OPA/Conftest or scanner plan mode | Plan satisfies policy |
+| Review | Pull request approval | Authorized reviewer sign-off |
 
-### 10.1. Ví dụ các lệnh CI
+### 10.1. Example CI Command Sequence
 
 ~~~bash
 terraform fmt -check -recursive
@@ -454,24 +454,24 @@ trivy config --severity HIGH,CRITICAL --exit-code 1 .
 gitleaks detect --source . --no-git
 ~~~
 
-Đây là chuỗi lệnh minh họa cho một root module đã chuẩn bị dependency và công cụ. Tùy cấu trúc repository, cần chạy trong từng root module hoặc điều chỉnh phạm vi scan. Không copy nguyên chuỗi vào mọi pipeline mà chưa kiểm tra flag, version và quyền truy cập.
+This illustrates a command sequence for a root module with prepared dependencies and tools. Depending on repository layout, run inside each root module or adjust scan scopes. Do not copy verbatim into every pipeline without verifying flags, versions, and access rights.
 
-### 10.2. Phân biệt stage cần credential và stage không cần credential
+### 10.2. Separating Credentialed and Non-Credentialed Stages
 
-Các bước fmt, lint và source scan thường có thể chạy mà không cần cloud credential. Init có thể cần truy cập registry/module source; plan với remote backend hoặc data source có thể cần credential cloud.
+Formatting, linting, and source scanning typically run without cloud credentials. Init may need registry/module source access; plan against a remote backend or data sources may require cloud credentials.
 
-Giảm quyền theo stage:
+Scope permissions per stage:
 
-- Job source scan chỉ cần đọc repository.
-- Job init chỉ cần tải dependency từ nguồn được phép.
-- Job plan dùng role read-only hoặc quyền tối thiểu theo cấu hình.
-- Job apply dùng role có quyền thay đổi và approval tương ứng.
+- Source scan jobs need only repository read access.
+- Init jobs need only dependency downloads from allowed sources.
+- Plan jobs use a read-only role or least-privilege permissions per configuration.
+- Apply jobs use a write role gated by appropriate approvals.
 
-Không cấp quyền apply cho job lint hoặc scanner chỉ vì pipeline dùng chung runner.
+Never grant apply permissions to lint or scanner jobs merely because pipeline stages share a runner.
 
-### 10.3. Chạy nhiều root module
+### 10.3. Running Across Multiple Root Modules
 
-Với monorepo:
+In a monorepo:
 
 ~~~text
 terraform/
@@ -485,218 +485,218 @@ terraform/
     └── database/
 ~~~
 
-Cần xác định scanner chạy trên module dùng chung và từng root module. Nếu chỉ scan thư mục environments/dev, module production hoặc module dùng chung có thể bị bỏ sót.
+Ensure scanners run on shared modules and every root module. Scanning only `environments/dev` may miss production modules or shared modules.
 
-Có thể dùng ma trận pipeline theo root module, hoặc một bước discovery đã được kiểm soát để chạy công cụ trên mọi thư mục Terraform thuộc phạm vi.
+Use a pipeline matrix by root module or a controlled discovery step to run tools across all in-scope Terraform directories.
 
-## 11. Quản lý finding, false positive và exception
+## 11. Managing Findings, False Positives, and Exceptions
 
-Scanner sẽ tạo finding có mức độ tin cậy và bối cảnh khác nhau. Một quy trình tốt cần có cách xác minh và xử lý nhất quán.
+Scanners generate findings with varying confidence and context. A sound process handles verification and resolution consistently.
 
-### 11.1. Xác minh finding
+### 11.1. Verifying Findings
 
-Với mỗi finding, ghi:
+For each finding, record:
 
-- Scanner và rule ID.
-- File, dòng hoặc resource address.
-- Severity và mô tả.
-- Tác động nếu khai thác.
-- Resource có thực sự được triển khai không.
-- Môi trường và exposure.
-- Owner xử lý.
-- Quyết định fix, accept hoặc suppress.
+- Scanner and rule ID.
+- File, line, or resource address.
+- Severity and description.
+- Impact if exploited.
+- Whether the resource is actually deployed.
+- Environment and exposure.
+- Remediation owner.
+- Decision to fix, accept, or suppress.
 
-Đừng đóng finding chỉ vì scanner báo sai. Cần ghi bằng chứng tại sao rule không áp dụng hoặc tại sao rủi ro đã được kiểm soát.
+Never dismiss a finding simply by claiming the scanner is wrong. Record evidence explaining why the rule does not apply or how the risk is mitigated.
 
-### 11.2. Phân biệt false positive và risk acceptance
+### 11.2. Distinguishing False Positives from Risk Acceptance
 
-- **False positive:** scanner hiểu sai cấu hình hoặc rule không áp dụng với trường hợp thực tế.
-- **Risk acceptance:** finding là đúng, nhưng owner chấp nhận rủi ro có thời hạn và có biện pháp kiểm soát.
-- **Exception:** policy cho phép ngoại lệ có điều kiện và người phê duyệt.
-- **Fix:** thay đổi cấu hình để loại bỏ nguyên nhân.
+- **False positive:** the scanner misinterpreted the configuration or the rule does not apply to reality.
+- **Risk acceptance:** the finding is real, yet the owner accepts the risk temporarily with compensating controls.
+- **Exception:** policy allows a conditional waiver with an approver.
+- **Fix:** modify the configuration to eliminate the cause.
 
-Không dùng nhãn false positive cho một rủi ro có thật chỉ vì sửa khó hoặc tốn thời gian.
+Never label a genuine risk as a false positive merely because fixing it is hard or time-consuming.
 
-### 11.3. Exception cần có thời hạn
+### 11.3. Exceptions Must Have Expiration Dates
 
-Một exception nên ghi:
+An exception should record:
 
-- Rule ID và resource/module cụ thể.
-- Lý do kỹ thuật.
-- Owner và người phê duyệt.
-- Biện pháp bù trừ.
-- Ngày hết hạn hoặc ngày review.
-- Ticket theo dõi.
-- Phạm vi áp dụng tối thiểu.
+- Specific rule ID and resource/module.
+- Technical justification.
+- Owner and approver.
+- Compensating controls.
+- Expiration or review date.
+- Tracking ticket.
+- Minimum applicable scope.
 
-Tránh suppress toàn bộ rule hoặc toàn repository khi chỉ một resource cần ngoại lệ.
+Avoid suppressing a rule globally or repository-wide when only a single resource needs a waiver.
 
-### 11.4. Không để exception trở thành cấu hình vĩnh viễn
+### 11.4. Preventing Permanent Exceptions
 
-Tạo báo cáo exception sắp hết hạn. Khi điều kiện không còn, bỏ suppression và chạy scan lại. Với resource production, cần review định kỳ theo chính sách bảo mật.
+Generate reports for expiring exceptions. Once conditions change, remove the suppression and re-scan. For production resources, review waivers periodically per security policy.
 
-## 12. Ưu tiên xử lý finding
+## 12. Prioritizing Findings
 
-Không phải finding nào cũng cần xử lý cùng lúc. Kết hợp severity, exposure và tác động:
+Not every finding demands immediate remediation at once. Combine severity, exposure, and impact:
 
-1. Secret đã lộ hoặc credential có quyền cao.
-2. Public exposure dẫn tới dữ liệu hoặc control plane quan trọng.
-3. IAM permission quá rộng hoặc trust relationship không an toàn.
-4. Storage/database không mã hóa hoặc thiếu backup quan trọng.
-5. Network policy mở rộng ngoài yêu cầu.
-6. Logging/audit thiếu ở tài nguyên nhạy cảm.
-7. Naming, tagging hoặc convention.
-8. Cải thiện chất lượng và maintainability.
+1. Exposed secrets or high-privilege credentials.
+2. Public exposure leading to sensitive data or critical control planes.
+3. Overly broad IAM permissions or unsafe trust relationships.
+4. Unencrypted storage/databases or missing critical backups.
+5. Overly permissive network policies.
+6. Missing logging/auditing on sensitive resources.
+7. Naming, tagging, or convention issues.
+8. Code quality and maintainability improvements.
 
-Danh sách này là thứ tự tham khảo. Chính sách nội bộ và mức ảnh hưởng thực tế có thể thay đổi thứ tự.
+This order is a reference guide. Internal policy and real blast radius may alter priorities.
 
-### 12.1. Đánh giá blast radius
+### 12.1. Assessing Blast Radius
 
-Một finding trên module dùng chung có thể ảnh hưởng hàng chục root module. Một lỗi trong module chỉ dùng cho sandbox có blast radius nhỏ hơn. Ưu tiên dựa trên phạm vi sử dụng, số lượng môi trường và khả năng khai thác.
+A finding in a shared module can affect dozens of root modules. A bug in a sandbox-only module has a smaller blast radius. Prioritize based on usage breadth, environment count, and exploitability.
 
-### 12.2. Xử lý theo owner
+### 12.2. Routing by Owner
 
-Mỗi finding nên có owner rõ. Platform team có thể chịu trách nhiệm module chung, security team quản lý baseline, application team xử lý input và cấu hình workload.
+Every finding needs a clear owner. Platform teams may own shared modules, security teams manage baselines, and application teams handle workload inputs and configurations.
 
-Không chuyển tất cả finding cho nhóm bảo mật. Người sở hữu resource thường là người có thể sửa đúng cấu hình và đánh giá tác động.
+Do not dump all findings onto the security team. Resource owners are usually best positioned to fix configurations properly and assess side effects.
 
-## 13. Bảo vệ artifact và dữ liệu scan
+## 13. Protecting Artifacts and Scan Data
 
-Terraform plan, state và báo cáo scanner có thể chứa thông tin nhạy cảm. Pipeline cần bảo vệ dữ liệu này như dữ liệu vận hành.
+Terraform plans, state, and scanner reports can contain sensitive information. Pipelines must protect them as operational data.
 
-### 13.1. Plan và plan JSON
+### 13.1. Plans and Plan JSON
 
-Plan binary và JSON có thể chứa giá trị nhạy cảm, kể cả những giá trị Terraform che trong giao diện terminal. Khi xuất JSON:
+Binary and JSON plans can hold sensitive values, including values Terraform masks in terminal output. When exporting JSON:
 
 ~~~bash
 terraform show -json tfplan > tfplan.json
 ~~~
 
-Cần:
+Ensure you:
 
-- Lưu trong artifact storage có ACL hạn chế.
-- Không publish ra log hoặc pull request comment công khai.
-- Đặt retention ngắn.
-- Không gửi tới dịch vụ scan bên ngoài nếu chưa được phê duyệt.
-- Xóa sau thời hạn theo chính sách.
-- Kiểm soát ai có quyền download.
+- Store them in artifact storage with restricted ACLs.
+- Never publish them to public logs or pull request comments.
+- Set short retention periods.
+- Never send them to unapproved external scanning services.
+- Delete them after retention expires per policy.
+- Control download permissions.
 
-### 13.2. Log scanner
+### 13.2. Scanner Logs
 
-Log có thể chứa đường dẫn nội bộ, tên resource, account ID hoặc đoạn cấu hình. Cần giới hạn quyền đọc và tránh bật debug output nếu không cần thiết.
+Logs may reveal internal paths, resource names, account IDs, or configuration snippets. Restrict read access and avoid enabling debug output unnecessarily.
 
-### 13.3. State và lock file
+### 13.3. State and Lock Files
 
-Không commit state vào repository. Lock file provider không phải state và thường được commit để giữ dependency selection. Phân biệt hai loại file trong .gitignore và quy trình review.
+Never commit state to the repository. Provider lock files are not state and are typically committed to pin dependency selections. Distinguish both in `.gitignore` and code review.
 
-## 14. Tích hợp policy và scanner vào pull request
+## 14. Integrating Policies and Scanners into Pull Requests
 
-Kết quả scanner nên xuất hiện ở nơi reviewer có thể hành động, nhưng không tiết lộ secret hoặc toàn bộ plan nhạy cảm.
+Scanner feedback should appear where reviewers can act without exposing secrets or full sensitive plans.
 
-Một pull request report hữu ích có thể gồm:
+A useful pull request summary includes:
 
-- Trạng thái từng stage.
-- Phiên bản Terraform và công cụ.
-- Số finding theo severity.
-- Rule ID và đường dẫn source.
-- Finding mới so với baseline.
-- Exception còn hiệu lực.
-- Link tới artifact bảo mật có quyền truy cập.
-- Người owner và trạng thái xử lý.
+- Status per stage.
+- Terraform and tool versions.
+- Finding counts by severity.
+- Rule IDs and source paths.
+- New findings relative to baseline.
+- Active exceptions.
+- Links to access-controlled secure artifacts.
+- Owners and remediation status.
 
-### 14.1. Chặn finding mới hay chặn mọi finding?
+### 14.1. Blocking Only New Findings vs. All Findings?
 
-Có hai chiến lược:
+Two strategies exist:
 
-- **Baseline mode:** không tạo thêm finding mới; phù hợp repository cũ có backlog lớn.
-- **Strict mode:** chặn mọi finding thuộc mức severity được chọn; phù hợp repository mới hoặc baseline đã được xử lý.
+- **Baseline mode:** block any newly introduced findings; suited for legacy repositories with large backlogs.
+- **Strict mode:** block all findings at selected severities; suited for new repositories or clean baselines.
 
-Nếu dùng baseline, cần có kế hoạch giảm backlog. Nếu không, các finding cũ có thể tồn tại vô thời hạn.
+If using baseline mode, maintain a backlog reduction plan; otherwise old findings can linger indefinitely.
 
-### 14.2. Không dùng soft-fail cho mọi stage
+### 14.2. Avoid Making Every Stage Soft-Fail
 
-Một số công cụ có chế độ soft-fail để không làm pipeline thất bại. Chế độ này hữu ích trong giai đoạn triển khai thử hoặc thu thập baseline, nhưng không nên bật vô thời hạn cho các rule chặn quan trọng.
+Some tools offer soft-fail modes that keep pipelines green. This helps during initial rollout or baseline gathering, but critical blocking rules should not remain soft-fail indefinitely.
 
-Phân biệt stage quan sát và stage enforcement. Khi chuyển sang enforcement, thông báo rõ ngưỡng, exception và ngày hiệu lực cho nhóm phát triển.
+Distinguish observation stages from enforcement stages. When enabling enforcement, clearly communicate thresholds, exception processes, and effective dates to developers.
 
-## 15. Những giới hạn cần hiểu khi dùng scanner
+## 15. Limitations to Understand When Using Scanners
 
-### Scanner chỉ nhìn dữ liệu mà nó nhận được
+### Scanners Only See the Data They Receive
 
-Nếu module remote chưa được tải hoặc file nằm ngoài phạm vi scan, kết quả không bao phủ chúng. Kiểm tra command, working directory và cấu hình exclude.
+If remote modules are not downloaded or files sit outside scan scope, results will miss them. Verify commands, working directories, and exclusion rules.
 
-### Rule set không bao phủ mọi rủi ro
+### Rule Sets Do Not Cover Every Risk
 
-Một scanner không thể biết toàn bộ kiến trúc, luồng dữ liệu, threat model và policy nội bộ. Bổ sung policy riêng và review con người.
+No scanner understands your full architecture, data flows, threat model, or internal policies. Supplement them with custom policies and human review.
 
-### Source scan không giống runtime scan
+### Source Scanning Differs from Runtime Scanning
 
-Source scan phân tích cấu hình mong muốn. Nó không xác minh resource đang chạy thực tế có drift hay không. Muốn kiểm tra runtime, cần cloud security posture management, inventory hoặc công cụ audit phù hợp.
+Source scanning inspects desired configuration. It does not check whether live running resources have drifted. Checking runtime requires cloud security posture management, inventory, or audit tools.
 
-### Validate không chứng minh resource deploy được
+### Validate Does Not Prove Deployability
 
-Provider schema hợp lệ không đảm bảo API cloud chấp nhận request, quota còn đủ hoặc IAM có quyền. Plan và môi trường thử nghiệm cung cấp thêm bằng chứng.
+Valid provider schemas do not guarantee cloud APIs accept requests, quotas suffice, or IAM grants permission. Plans and test environments provide additional evidence.
 
-### Không phải mọi finding đều là lỗ hổng khai thác được
+### Not Every Finding Is an Exploitable Vulnerability
 
-Một misconfiguration có thể là risk indicator, nhưng cần đánh giá exposure, dữ liệu và quyền truy cập trước khi kết luận mức ảnh hưởng.
+A misconfiguration may indicate risk, yet exposure, data sensitivity, and access controls must be evaluated before concluding actual impact.
 
-### Scanner không thay thế approval
+### Scanners Do Not Replace Approval
 
-Một pipeline xanh không đồng nghĩa thay đổi đã được phê duyệt. Production apply vẫn cần quy trình review và quyền hạn phù hợp.
+A green pipeline does not mean a change is approved. Production apply still requires review workflows and authorized sign-off.
 
-## 16. Quy trình triển khai bộ kiểm tra theo từng giai đoạn
+## 16. Phased Rollout for Verification Checks
 
-Với repository mới hoặc đang bổ sung security scanning, có thể triển khai theo các giai đoạn:
+For new repositories or teams adding security scanning, roll out in phases:
 
-### Giai đoạn 1 — Baseline
+### Phase 1 — Baseline
 
-- Chọn một root module đại diện.
-- Bật fmt và validate.
-- Bật TFLint với preset phù hợp.
-- Chạy một IaC scanner.
-- Chạy secret scanner.
-- Thu thập finding và phân loại.
+- Pick a representative root module.
+- Enable fmt and validate.
+- Enable TFLint with an appropriate preset.
+- Run one IaC scanner.
+- Run a secret scanner.
+- Collect and triage findings.
 
-### Giai đoạn 2 — Chuẩn hóa
+### Phase 2 — Standardization
 
-- Pin version công cụ.
-- Chuẩn hóa cấu hình rule.
-- Thống nhất severity threshold.
-- Xác định exception process.
-- Phân công owner và SLA.
-- Bảo vệ artifact và log.
+- Pin tool versions.
+- Standardize rule configurations.
+- Agree on severity thresholds.
+- Define an exception process.
+- Assign owners and SLAs.
+- Protect artifacts and logs.
 
-### Giai đoạn 3 — Enforce trên pull request
+### Phase 3 — Pull Request Enforcement
 
-- Chặn lỗi format/validate.
-- Chặn lint error đã thống nhất.
-- Chặn finding bảo mật nghiêm trọng.
-- Chặn secret mới.
-- Đưa policy check vào plan khi cần.
-- Yêu cầu approval cho exception.
+- Block format/validation errors.
+- Block agreed lint errors.
+- Block severe security findings.
+- Block newly introduced secrets.
+- Add plan policy checks where needed.
+- Require approvals for exceptions.
 
-### Giai đoạn 4 — Mở rộng toàn repository
+### Phase 4 — Repository-Wide Expansion
 
-- Thêm các root module khác.
-- Kiểm tra module dùng chung.
-- Bổ sung rule theo provider.
-- Theo dõi thời gian pipeline.
-- Loại bỏ rule trùng lặp.
-- Định kỳ cập nhật tool version và rule set.
+- Add remaining root modules.
+- Cover shared modules.
+- Add provider-specific rules.
+- Monitor pipeline duration.
+- Remove duplicate rules.
+- Periodically update tool versions and rule sets.
 
-### Giai đoạn 5 — Cải tiến liên tục
+### Phase 5 — Continuous Improvement
 
-- Review finding và exception hết hạn.
-- Kiểm tra độ phủ scan.
-- Đo tỷ lệ false positive.
-- Kiểm tra toolchain mới trong branch thử nghiệm.
-- Cập nhật policy khi kiến trúc thay đổi.
-- Audit log và quyền truy cập artifact.
+- Review findings and expiring exceptions.
+- Audit scan coverage.
+- Track false positive rates.
+- Test toolchain upgrades on experimental branches.
+- Update policies as architecture evolves.
+- Audit logs and artifact access permissions.
 
-## 17. Ví dụ pipeline tổng hợp
+## 17. Example Integrated Pipeline
 
-Đây là một ví dụ logic pipeline, không gắn với một nền tảng CI cụ thể:
+This is a conceptual pipeline example, independent of a specific CI platform:
 
 ~~~yaml
 stages:
@@ -735,41 +735,41 @@ terraform_plan:
     access: restricted
 ~~~
 
-Các trường trong YAML là minh họa khái niệm; cú pháp artifact, access control và cách khai báo job phụ thuộc nền tảng CI. Không dùng nguyên mẫu này nếu nền tảng không hỗ trợ các thuộc tính đó.
+Fields in this YAML illustrate concepts; artifact syntax, access controls, and job definitions depend on your CI platform. Do not copy this template verbatim if your platform does not support these attributes.
 
-Trong pipeline thật, nên:
+In real pipelines, you should:
 
-- Pin phiên bản Terraform, TFLint, Trivy, Gitleaks và Conftest.
-- Chạy trong đúng root module.
-- Cấp credential tối thiểu cho plan.
-- Bảo vệ plan artifact và JSON.
-- Đặt approval trước apply production.
-- Lưu kết quả và commit SHA để truy vết.
+- Pin versions of Terraform, TFLint, Trivy, Gitleaks, and Conftest.
+- Run inside the appropriate root module.
+- Grant least-privilege credentials for plan.
+- Protect plan artifacts and JSON.
+- Require approval before production apply.
+- Store results and commit SHAs for traceability.
 
-## 18. Checklist review lint và security scanning
+## 18. Lint and Security Scanning Review Checklist
 
-Trước khi merge pipeline hoặc thay đổi cấu hình scanner, kiểm tra:
+Before merging pipeline or scanner configuration changes, verify:
 
-- [ ] Đã xác định mục tiêu riêng cho formatter, validator, linter và scanner.
-- [ ] Terraform CLI và provider lock file được quản lý.
-- [ ] Phiên bản TFLint và plugin được pin.
-- [ ] Trivy/Checkov được chọn theo độ phủ cần thiết.
-- [ ] Secret scanner quét đúng phạm vi repository.
-- [ ] Các root module và module dùng chung đều được kiểm tra.
-- [ ] Exclude không bỏ sót cấu hình production.
-- [ ] Severity threshold và quy tắc chặn được công bố.
-- [ ] False positive và exception có owner, lý do và hạn review.
-- [ ] Secret bị lộ có quy trình revoke/rotate.
-- [ ] Plan JSON, state và log được bảo vệ.
-- [ ] Policy xử lý unknown values có chủ đích.
-- [ ] Pipeline không cấp quyền apply cho job lint/scan.
-- [ ] Plan được review trước khi apply.
-- [ ] Công cụ và rule set được cập nhật theo lịch.
+- [ ] Distinct purposes are defined for formatter, validator, linter, and scanners.
+- [ ] Terraform CLI and provider lock files are managed.
+- [ ] TFLint and plugin versions are pinned.
+- [ ] Trivy/Checkov is selected based on needed coverage.
+- [ ] Secret scanner covers the right repository scope.
+- [ ] Root modules and shared modules are all checked.
+- [ ] Exclusions do not skip production configurations.
+- [ ] Severity thresholds and blocking rules are published.
+- [ ] False positives and exceptions have owners, justifications, and review deadlines.
+- [ ] Exposed secrets have a revoke/rotate response procedure.
+- [ ] Plan JSON, state, and logs are protected.
+- [ ] Policies handle unknown values intentionally.
+- [ ] Pipelines do not grant apply rights to lint/scan jobs.
+- [ ] Plans are reviewed before apply.
+- [ ] Tools and rule sets are updated on schedule.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Kết hợp lint, quét cấu hình và kiểm tra bảo mật giúp Terraform phát hiện lỗi ở nhiều lớp. Dùng `terraform fmt` cho format, `terraform validate` cho tính hợp lệ của cấu hình, TFLint cho linting, Trivy hoặc Checkov cho misconfiguration, secret scanner cho credential và OPA/Conftest hoặc policy engine cho quy tắc tổ chức.
+Combining linting, configuration scanning, and security checks catches Terraform issues across multiple layers. Use `terraform fmt` for formatting, `terraform validate` for configuration validity, TFLint for linting, Trivy or Checkov for misconfigurations, secret scanners for credentials, and OPA/Conftest or a policy engine for organizational rules.
 
-Chọn công cụ theo mục tiêu, pin version, xác định phạm vi scan và phân công owner xử lý finding. Severity cần được đặt trong bối cảnh exposure và blast radius; false positive, risk acceptance và exception phải có bằng chứng, người phê duyệt và thời hạn.
+Choose tools by objective, pin versions, define scan scope, and assign owners to findings. Evaluate severity in the context of exposure and blast radius; false positives, risk acceptances, and exceptions must have evidence, approvers, and expiration dates.
 
-Source scan, plan scan và runtime audit cung cấp các góc nhìn khác nhau. Bảo vệ state, plan JSON, log và artifact; không cấp quyền apply cho job lint/scan. Pipeline xanh là một phần bằng chứng review, còn quyết định apply vẫn cần plan được đọc và phê duyệt theo quy trình của môi trường.
+Source scans, plan scans, and runtime audits offer complementary views. Protect state, plan JSON, logs, and artifacts; never grant apply permissions to lint/scan jobs. A green pipeline serves as review evidence, while the apply decision still requires reading and approving the plan per environment procedure.

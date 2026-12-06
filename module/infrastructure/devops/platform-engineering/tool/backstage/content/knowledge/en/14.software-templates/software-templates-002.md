@@ -1,59 +1,59 @@
-# Phân biệt Template entity, bộ khung mã và task được tạo
+# Distinguishing Template Entities, Code Skeletons, and Created Tasks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Software Templates** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **Software Templates** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Phân biệt Template entity trong Software Catalog, bộ khung mã nguồn (skeleton) và task thực thi do Scaffolder tạo ra.
-2. Đọc cấu trúc một Template descriptor, hiểu vai trò của metadata, parameters, steps và output.
-3. Lần theo dữ liệu từ form người dùng nhập vào action và các file được sinh từ skeleton.
-4. Giải thích cách task thực thi các action để tạo repository, đăng ký Component và trả liên kết kết quả.
-5. Nhận biết các artifact tồn tại trước, trong và sau một lần chạy template.
-6. Điều tra lỗi template không hiển thị, file không được render, action thiếu, task thất bại hoặc Component chưa xuất hiện trong Catalog.
-7. Thiết kế template có thể tái sử dụng, dễ kiểm thử, an toàn với credential và phù hợp quy trình self-service của tổ chức.
+1. Distinguish a Template entity in the Software Catalog, a source code skeleton, and an execution task created by Scaffolder.
+2. Read the structure of a Template descriptor and understand the roles of `metadata`, `parameters`, `steps`, and `output`.
+3. Trace data from user-entered form fields into actions and files generated from the skeleton.
+4. Explain how a task executes actions to create a repository, register a Component, and return result links.
+5. Identify the artifacts that exist before, during, and after a template run.
+6. Investigate issues such as missing templates, unrendered files, missing actions, failed tasks, or Components not appearing in the Catalog.
+7. Design reusable, testable templates that handle credentials safely and fit organizational self-service workflows.
 
-## 1. Vì sao cần phân biệt ba khái niệm?
+## 1. Why Distinguish These Three Concepts?
 
-Trong Backstage, Software Templates giúp đội platform đóng gói quy trình khởi tạo phần mềm thành một trải nghiệm tự phục vụ. Một lập trình viên có thể chọn mẫu dịch vụ Java, nhập tên, owner, repository và môi trường, sau đó để Scaffolder tạo mã nguồn, publish lên Git và đăng ký Component vào Software Catalog.
+In Backstage, Software Templates help the platform team package software initialization workflows into a self-service experience. A developer can select a Java service template, enter a name, owner, repository, and environment, and let Scaffolder generate the source code, publish it to Git, and register the Component in the Software Catalog.
 
-Khi tìm hiểu tính năng này, ba khái niệm thường bị gọi chung là “template”:
+When learning this feature, three concepts are often loosely grouped together as "the template":
 
-- **Template entity:** định nghĩa template được đăng ký trong Software Catalog. Nó mô tả biểu mẫu cần nhập và các bước sẽ chạy.
-- **Code skeleton:** thư mục chứa file mẫu và nội dung placeholder mà Scaffolder sao chép/render để tạo mã nguồn ban đầu.
-- **Scaffolder task:** một lần thực thi cụ thể của Template entity. Task chạy các step/action, ghi log, lưu trạng thái và kết quả của lần chạy.
+- **Template entity:** the template definition registered in the Software Catalog. It describes the input form and the steps to run.
+- **Code skeleton:** the directory containing sample files and placeholder content that Scaffolder copies and renders to generate the initial source code.
+- **Scaffolder task:** a specific execution instance of a Template entity. The task runs steps/actions, records logs, and stores the status and results of that run.
 
-Sau khi task thành công, tổ chức có thể có thêm repository và một Component entity được đăng ký vào Catalog. Các kết quả này cũng là những đối tượng riêng, không phải Template entity hay task.
+After a task succeeds, the organization may have a new repository and a Component entity registered in the Catalog. These outputs are also separate objects—not the Template entity or the task itself.
 
-Hãy hình dung một Template tên **Java Spring Boot Service** được đăng ký một lần. Mỗi khi lập trình viên tạo một dịch vụ mới từ template đó, Scaffolder tạo một task mới. Task lấy skeleton, thay placeholder bằng dữ liệu người dùng, tạo repository và đăng ký Component. Một Template có thể được chạy nhiều lần để tạo nhiều dịch vụ.
+Imagine a Template named **Java Spring Boot Service** registered once. Every time a developer creates a new service from that template, Scaffolder creates a new task. The task fetches the skeleton, replaces placeholders with user inputs, creates a repository, and registers a Component. One Template can be executed many times to create many services.
 
-## 2. Phân biệt các đối tượng trong một quy trình
+## 2. Distinguishing Objects in a Workflow
 
-| Đối tượng | Bản chất | Nơi tồn tại | Vòng đời |
+| Object | Nature | Where It Exists | Lifecycle |
 | --- | --- | --- | --- |
-| Template entity | Định nghĩa có cấu trúc, kind Template | Software Catalog | Tồn tại và được cập nhật theo nguồn descriptor |
-| Template descriptor | File YAML mô tả Template entity | Repository hoặc location được Catalog đọc | Thay đổi qua Git/review và refresh Catalog |
-| Code skeleton | Các file/folder mẫu có placeholder | Cùng repository template hoặc nguồn được tham chiếu | Được đọc khi task chạy |
-| Step | Một bước khai báo trong spec.steps | Template descriptor | Được thực thi theo từng task |
-| Action | Handler thực hiện một thao tác cụ thể | Built-in action hoặc backend module đã cài | Chạy trong task |
-| Scaffolder task | Một lần thực thi template | Scaffolder backend/task store | Có trạng thái, log, ID và kết quả riêng |
-| Workspace | Thư mục làm việc tạm cho task | Môi trường chạy backend | Được dùng trong khi task thực thi |
-| Repository được tạo | Mã nguồn sau khi skeleton được render và publish | GitHub/GitLab/Azure DevOps... | Tồn tại độc lập sau khi task kết thúc |
-| Component entity | Entity phần mềm được đăng ký từ catalog-info.yaml được sinh ra | Software Catalog | Được Catalog ingest và quản lý theo location |
-| Task output | Link hoặc nội dung kết quả hiển thị sau chạy | Task result/UI | Gắn với lần chạy cụ thể |
+| Template entity | Structured definition, kind `Template` | Software Catalog | Exists and updates according to its descriptor source |
+| Template descriptor | YAML file describing the Template entity | Repository or location read by the Catalog | Changes via Git/review and Catalog refresh |
+| Code skeleton | Sample files/folders with placeholders | Same template repository or referenced source | Read when a task runs |
+| Step | A declared step in `spec.steps` | Template descriptor | Executed per task |
+| Action | Handler performing a specific operation | Built-in action or installed backend module | Runs inside a task |
+| Scaffolder task | One execution of a template | Scaffolder backend/task store | Has its own status, logs, ID, and results |
+| Workspace | Temporary working directory for a task | Backend execution environment | Used while the task executes |
+| Created repository | Source code after skeleton rendering and publishing | GitHub/GitLab/Azure DevOps... | Exists independently after the task finishes |
+| Component entity | Software entity registered from the generated `catalog-info.yaml` | Software Catalog | Ingested and managed by the Catalog via its location |
+| Task output | Links or summary content displayed after execution | Task result/UI | Tied to the specific run |
 
-### 2.1. Template entity là bản hướng dẫn có thể tái sử dụng
+### 2.1. A Template Entity Is a Reusable Blueprint
 
-Template entity thường có entity reference dạng:
+A Template entity typically has an entity reference like:
 
 ~~~text
 template:default/java-service
 ~~~
 
-Nó cho biết template có tên gì, ai chịu trách nhiệm, tạo loại Component nào, cần người dùng nhập dữ liệu gì và backend sẽ chạy các bước nào. Template entity không phải bản sao của repository được tạo.
+It specifies the template's name, who maintains it, what kind of Component it creates, what input data users must provide, and what steps the backend will execute. The Template entity is not a copy of the generated repository.
 
-### 2.2. Skeleton là nguyên liệu để tạo mã nguồn
+### 2.2. A Skeleton Is the Raw Material for Source Code
 
-Skeleton là cây thư mục chứa những file sẽ được đưa vào workspace. Ví dụ:
+A skeleton is a directory tree containing files to be placed into the workspace. For example:
 
 ~~~text
 template/
@@ -67,50 +67,50 @@ template/
         com/acme/Application.java
 ~~~
 
-Các file có thể chứa placeholder như tên dịch vụ, owner, package name hoặc cấu hình runtime. Khi action fetch:template chạy, Scaffolder lấy file, render giá trị và ghi kết quả vào workspace của task.
+Files can contain placeholders such as service name, owner, package name, or runtime configuration. When the `fetch:template` action runs, Scaffolder retrieves the files, renders the values, and writes the results into the task workspace.
 
-Skeleton không phải entity trong Catalog. Catalog không hiển thị mỗi file Java hoặc Dockerfile như một Template; nó hiển thị Template entity được mô tả trong template.yaml.
+The skeleton is not an entity in the Catalog. The Catalog does not display each Java file or Dockerfile as a Template; it displays the Template entity described in `template.yaml`.
 
-### 2.3. Task là một lần chạy, không phải định nghĩa
+### 2.3. A Task Is a Single Run, Not the Definition
 
-Mỗi lần người dùng submit form và bấm Create, Scaffolder tạo một task có ID riêng. Task thực thi các step của Template entity với bộ parameters cụ thể cho lần chạy đó.
+Every time a user submits the form and clicks Create, Scaffolder creates a task with its own ID. The task executes the Template entity's steps using the specific set of parameters for that run.
 
-Task có thể đang chờ, đang xử lý, hoàn tất, thất bại hoặc bị hủy. Giao diện và Task API cho phép theo dõi log, kiểm tra chi tiết, hủy hoặc retry theo khả năng của phiên bản Scaffolder.
+A task may be waiting, processing, completed, failed, or cancelled. The UI and Task API allow monitoring logs, inspecting details, cancelling, or retrying depending on the Scaffolder version's capabilities.
 
-Task không thay đổi định nghĩa template chỉ vì nó được chạy. Sửa Template entity không làm thay đổi những task đã hoàn tất trước đó.
+Running a task does not modify the template definition. Editing a Template entity does not alter tasks that already completed earlier.
 
-## 3. Kiến trúc tổng thể: từ Template đến Component mới
+## 3. Overall Architecture: From Template to New Component
 
 ~~~mermaid
 flowchart TD
-    SRC["Repository chứa template.yaml và skeleton"] --> CAT["Software Catalog"]
+    SRC["Repository containing template.yaml and skeleton"] --> CAT["Software Catalog"]
     CAT --> TE["Template entity<br/>template:default/java-service"]
     TE --> UI["Scaffolder UI<br/>/create"]
-    USER["Developer nhập parameters"] --> UI
-    UI --> TASK["Tạo Scaffolder task<br/>task ID riêng"]
+    USER["Developer enters parameters"] --> UI
+    UI --> TASK["Create Scaffolder task<br/>unique task ID"]
     TASK --> WS["Task workspace"]
     TE --> STEPS["spec.steps"]
     STEPS --> ACT["Actions"]
     ACT --> WS
     WS --> SK["fetch:template<br/>render skeleton"]
     SK --> PUB["publish:github / publish:gitlab"]
-    PUB --> REPO["Repository mới"]
+    PUB --> REPO["New repository"]
     REPO --> REG["catalog:register"]
-    REG --> COMP["Component entity mới"]
+    REG --> COMP["New Component entity"]
     COMP --> CAT
     TASK --> OUT["Task output<br/>repository link + Catalog link"]
 ~~~
 
-Quy trình gồm hai luồng có liên hệ:
+The process consists of two connected flows:
 
-1. **Luồng quản lý Template:** repository chứa template descriptor và skeleton được đăng ký vào Catalog. Catalog tạo Template entity để Scaffolder hiển thị.
-2. **Luồng thực thi:** người dùng chọn Template entity, nhập parameters, Scaffolder tạo task, chạy actions, publish mã nguồn và đăng ký Component mới.
+1. **Template management flow:** the repository containing the template descriptor and skeleton is registered in the Catalog. The Catalog creates a Template entity for Scaffolder to display.
+2. **Execution flow:** a user selects the Template entity, enters parameters, and Scaffolder creates a task, runs actions, publishes the code, and registers a new Component.
 
-Luồng thứ hai có thể chạy nhiều lần từ cùng một Template entity. Mỗi lần chạy có task ID riêng và có thể tạo repository/Component khác nhau.
+The second flow can run multiple times from the same Template entity. Each run has its own task ID and can create a different repository and Component.
 
-## 4. Cấu trúc repository chứa Template
+## 4. Structure of a Template Repository
 
-Một repository template thường được tổ chức như sau:
+A template repository is commonly organized as follows:
 
 ~~~text
 backstage-templates/
@@ -138,31 +138,31 @@ backstage-templates/
           index.ts
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- templates/java-service/template.yaml là descriptor của Template entity Java Service.
-- templates/java-service/template/ là skeleton của dịch vụ Java được sinh ra.
-- templates/node-service/template.yaml là một Template entity khác.
-- templates/node-service/template/ là skeleton tương ứng của Node Service.
+- `templates/java-service/template.yaml` is the descriptor of the Java Service Template entity.
+- `templates/java-service/template/` is the skeleton of the generated Java service.
+- `templates/node-service/template.yaml` is another Template entity.
+- `templates/node-service/template/` is the corresponding skeleton for the Node Service.
 
-Tên thư mục template/ chỉ là quy ước tổ chức. Có thể dùng tên khác nếu đường dẫn trong action fetch:template trỏ đúng tới thư mục skeleton.
+The directory name `template/` is merely an organizational convention. Another name can be used as long as the path in the `fetch:template` action points to the skeleton directory.
 
-### 4.1. Không nhầm template.yaml với catalog-info.yaml
+### 4.1. Do Not Confuse template.yaml with catalog-info.yaml
 
-Hai file có vai trò khác nhau:
+These two files have distinct roles:
 
-| File | Mô tả | Entity liên quan |
+| File | Description | Related Entity |
 | --- | --- | --- |
-| template.yaml | Khai báo biểu mẫu, step/action và output của template | Template |
-| template/catalog-info.yaml | Descriptor được render để mô tả dịch vụ mới | Component |
+| `template.yaml` | Declares the form, steps/actions, and output of the template | `Template` |
+| `template/catalog-info.yaml` | Descriptor rendered to describe the newly created service | `Component` |
 
-File template.yaml thường có apiVersion scaffolder.backstage.io/v1beta3 và kind Template. File catalog-info.yaml được sinh ra thường có apiVersion backstage.io/v1alpha1 và kind Component.
+`template.yaml` typically has `apiVersion: scaffolder.backstage.io/v1beta3` and `kind: Template`. The generated `catalog-info.yaml` file typically has `apiVersion: backstage.io/v1alpha1` and `kind: Component`.
 
-Khi Catalog ingest template.yaml, nó tạo Template entity để Scaffolder hiển thị. Khi task chạy xong và action catalog:register đăng ký catalog-info.yaml được publish trong repository mới, Catalog tạo Component entity. Đây là hai entity reference khác nhau.
+When the Catalog ingests `template.yaml`, it creates a `Template` entity for Scaffolder to display. When the task finishes and `catalog:register` registers the `catalog-info.yaml` published in the new repository, the Catalog creates a `Component` entity. These are two different entity references.
 
-## 5. Template entity: đọc định nghĩa và metadata
+## 5. Template Entity: Reading Definitions and Metadata
 
-Một Template entity là entity thuộc Software Catalog. Ví dụ:
+A Template entity is an entity in the Software Catalog. Example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -170,7 +170,7 @@ kind: Template
 metadata:
   name: java-service
   title: Java Spring Boot Service
-  description: Tạo dịch vụ Spring Boot theo tiêu chuẩn của tổ chức
+  description: Create a Spring Boot service following organizational standards
   tags:
     - java
     - spring-boot
@@ -179,20 +179,20 @@ spec:
   owner: group:default/platform
   type: service
   parameters:
-    - title: Thông tin dịch vụ
+    - title: Service information
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên dịch vụ
+          title: Service name
           type: string
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
         description:
-          title: Mô tả
+          title: Description
           type: string
         owner:
-          title: Nhóm sở hữu
+          title: Owning group
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -203,7 +203,7 @@ spec:
         - repoUrl
       properties:
         repoUrl:
-          title: Repository đích
+          title: Target repository
           type: string
           ui:field: RepoUrlPicker
           ui:options:
@@ -213,7 +213,7 @@ spec:
               - acme
   steps:
     - id: fetchBase
-      name: Lấy skeleton và render file
+      name: Fetch skeleton and render files
       action: fetch:template
       input:
         url: ./template
@@ -222,102 +222,102 @@ spec:
           description: ${{ parameters.description }}
           owner: ${{ parameters.owner }}
     - id: publish
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
         description: ${{ parameters.description }}
         defaultBranch: main
     - id: register
-      name: Đăng ký Component
+      name: Register Component
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
         catalogInfoPath: /catalog-info.yaml
   output:
     links:
-      - title: Mở repository
+      - title: Open repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở Component trong Catalog
+      - title: Open Component in Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Đây là ví dụ minh họa theo schema Template v1beta3 được tài liệu Scaffolder sử dụng. Hãy đối chiếu schema với phiên bản Backstage của dự án trước khi đưa vào production.
+This is an illustrative example following the Template v1beta3 schema used by Scaffolder documentation. Verify the schema against your project's Backstage version before deploying to production.
 
-### 5.1. metadata mô tả Template entity
+### 5.1. metadata Describes the Template Entity
 
-Các trường metadata thường dùng:
+Commonly used metadata fields:
 
-- name: định danh ổn định của Template trong namespace.
-- title: tên hiển thị cho lập trình viên.
-- description: mục đích và loại artifact được tạo.
-- tags: nhãn giúp tìm kiếm hoặc nhóm template.
-- annotations: metadata bổ sung nếu plugin hoặc quy ước nội bộ cần.
+- `name`: stable identifier of the Template within its namespace.
+- `title`: display name shown to developers.
+- `description`: purpose and type of artifact generated.
+- `tags`: labels aiding template search or grouping.
+- `annotations`: additional metadata if required by plugins or internal conventions.
 
-Ví dụ Template có entity reference template:default/java-service. Nếu đổi metadata.name, entity reference thay đổi và các tham chiếu hoặc automation dựa vào tên cũ có thể bị ảnh hưởng.
+For example, the Template has entity reference `template:default/java-service`. If `metadata.name` is changed, the entity reference changes, which may impact references or automations relying on the old name.
 
-### 5.2. spec.owner và spec.type
+### 5.2. spec.owner and spec.type
 
-spec.owner xác định nhóm hoặc User chịu trách nhiệm duy trì Template. Đây là owner của chính Template entity, không phải owner của Component sẽ được sinh ra.
+`spec.owner` identifies the Group or User responsible for maintaining the Template. This is the owner of the Template entity itself, not the owner of the Component to be generated.
 
-spec.type mô tả loại Component mà template hướng tới, ví dụ service, website hoặc library. Giá trị này giúp tổ chức phân loại template; nên thống nhất taxonomy với Component spec.type được tạo ra.
+`spec.type` describes the kind of Component the template produces, such as `service`, `website`, or `library`. This value helps the organization categorize templates; the taxonomy should align with the `spec.type` of generated Components.
 
-Owner của Template và owner của Component có thể khác nhau:
+The owner of the Template and the owner of the Component can differ:
 
-- Template owner có thể là Platform.
-- Component owner được người dùng chọn là Payments.
-- Platform chịu trách nhiệm duy trì quy trình tạo dịch vụ.
-- Payments chịu trách nhiệm phát triển và vận hành dịch vụ được tạo.
+- The Template owner may be Platform.
+- The Component owner chosen by the user is Payments.
+- Platform is responsible for maintaining the service creation workflow.
+- Payments is responsible for developing and operating the created service.
 
-### 5.3. spec.parameters: dữ liệu người dùng nhập
+### 5.3. spec.parameters: User-Entered Data
 
-parameters là JSON Schema được Scaffolder dùng để dựng form trên frontend. Có thể chia thành nhiều bước nhập liệu.
+`parameters` is a JSON Schema used by Scaffolder to build the frontend form. It can be split into multiple input steps.
 
-Ví dụ:
+Examples:
 
-- Tên và mô tả dịch vụ.
+- Service name and description.
 - Owner Group.
 - Repository host/organization/name.
-- Runtime hoặc ngôn ngữ.
-- Tùy chọn database, cache, observability.
-- Môi trường triển khai.
+- Runtime or language.
+- Database, cache, and observability options.
+- Deployment environment.
 
-Các thuộc tính required, type, enum, pattern, minimum, maximum và format giúp kiểm tra dữ liệu. Các trường ui:field và ui:options chọn giao diện chuyên biệt như OwnerPicker hoặc RepoUrlPicker.
+Properties such as `required`, `type`, `enum`, `pattern`, `minimum`, `maximum`, and `format` help validate inputs. `ui:field` and `ui:options` select specialized UI controls like `OwnerPicker` or `RepoUrlPicker`.
 
-Form parameters chỉ là giao diện thu thập đầu vào. Backend vẫn cần kiểm tra dữ liệu và quyền thực thi ở action; không coi giá trị do frontend gửi là dữ liệu đáng tin tuyệt đối.
+Form parameters are solely an interface for gathering inputs. The backend still needs to validate data and execution permissions within actions; never treat values submitted by the frontend as unconditionally trustworthy.
 
-### 5.4. spec.steps: chuỗi hành động backend
+### 5.4. spec.steps: Sequence of Backend Actions
 
-steps là danh sách step mà Scaffolder thực thi. Mỗi step thường có:
+`steps` is the list of steps Scaffolder executes. Each step typically contains:
 
-- id: tên duy nhất trong Template, dùng tham chiếu output của step.
-- name: nhãn hiển thị trên giao diện task.
-- action: ID của action đã đăng ký trong backend.
-- input: dữ liệu truyền cho action.
-- if: điều kiện để bỏ qua hoặc chạy step.
-- each: chạy cùng step nhiều lần theo tập dữ liệu.
+- `id`: unique name within the Template, used to reference step outputs.
+- `name`: label displayed in the task UI.
+- `action`: ID of an action registered in the backend.
+- `input`: data passed to the action.
+- `if`: condition to skip or run the step.
+- `each`: run the same step multiple times over a dataset.
 
-Một Template có thể gọi built-in action như fetch:template, fetch:plain, publish:github, publish:gitlab và catalog:register. Một số action cần cài backend module tương ứng trước khi Template có thể sử dụng.
+A Template can call built-in actions such as `fetch:template`, `fetch:plain`, `publish:github`, `publish:gitlab`, and `catalog:register`. Some actions require installing the corresponding backend module before the Template can use them.
 
-### 5.5. spec.output: kết quả hiển thị sau task
+### 5.5. spec.output: Results Displayed After the Task
 
-output định nghĩa những liên kết hoặc nội dung mà giao diện hiển thị sau khi task hoàn tất.
+`output` defines the links or content the UI shows after the task completes.
 
-Ví dụ:
+Examples:
 
-- Link tới repository vừa tạo.
-- Link tới Component trong Catalog.
-- Link tới pipeline CI.
-- Tóm tắt tên dịch vụ và owner.
+- Link to the newly created repository.
+- Link to the Component in the Catalog.
+- Link to the CI pipeline.
+- Summary of the service name and owner.
 
-Output thường lấy giá trị từ parameters hoặc step outputs. Nó không phải skeleton và cũng không phải task record; nó là phần kết quả được Template định nghĩa để hiển thị cho người chạy.
+Output typically pulls values from `parameters` or step outputs. It is neither the skeleton nor the task record; it is the result section defined by the Template to display to the runner.
 
-## 6. Code skeleton: file mẫu được render thành source code
+## 6. Code Skeleton: Sample Files Rendered into Source Code
 
-Skeleton là cây file được dùng làm đầu vào cho action fetch:template. Đây là nơi platform team đặt những nội dung tiêu chuẩn mà mọi dịch vụ sinh ra cần có.
+The skeleton is the file tree used as input for the `fetch:template` action. This is where the platform team places standardized content every generated service needs.
 
-Ví dụ:
+Example:
 
 ~~~text
 template/
@@ -334,9 +334,9 @@ template/
         com/acme/Application.java
 ~~~
 
-File skeleton có thể chứa giá trị cố định như cấu trúc thư mục, dependency, pipeline và quy ước logging. Các giá trị khác nhau theo từng dịch vụ được biểu diễn bằng placeholder.
+Skeleton files can contain static content such as folder structures, dependencies, pipelines, and logging conventions. Values that vary per service are represented using placeholders.
 
-### 6.1. Ví dụ catalog-info.yaml trong skeleton
+### 6.1. Example catalog-info.yaml in the Skeleton
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -352,22 +352,22 @@ spec:
   owner: ${{ values.owner }}
 ~~~
 
-Khi task chạy, action fetch:template nhận các giá trị trong input.values và render file. Ví dụ người dùng nhập:
+When the task runs, `fetch:template` receives values from `input.values` and renders the file. Suppose the user enters:
 
 ~~~yaml
 name: payment-api
-description: API xử lý thanh toán
+description: Payment processing API
 owner: group:default/payments
 ~~~
 
-File được sinh ra sẽ có nội dung tương ứng:
+The generated file will contain:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     github.com/project-slug: acme/payment-api
 spec:
@@ -376,20 +376,20 @@ spec:
   owner: group:default/payments
 ~~~
 
-Đây là Component descriptor được tạo trong repository đích. Nó không còn là Template descriptor.
+This is the Component descriptor created in the target repository. It is no longer a Template descriptor.
 
-### 6.2. Hai ngữ cảnh biểu thức khác nhau
+### 6.2. Two Different Expression Contexts
 
-Cần phân biệt biểu thức trong template.yaml với biểu thức trong skeleton:
+Distinguish expressions in `template.yaml` from expressions in the skeleton:
 
-| Vị trí | Cú pháp | Ý nghĩa |
+| Location | Syntax | Meaning |
 | --- | --- | --- |
-| template.yaml, parameters/steps/output | ${{ parameters.name }} | Lấy dữ liệu người dùng nhập |
-| template.yaml, output của step trước | ${{ steps.publish.output.remoteUrl }} | Lấy kết quả action |
-| template.yaml, secret parameter | ${{ secrets.token }} | Lấy secret được bảo vệ |
-| Skeleton được fetch:template render | ${{ values.name }} | Lấy giá trị đã truyền vào input.values |
+| `template.yaml`, parameters/steps/output | `${{ parameters.name }}` | Reads user-entered form data |
+| `template.yaml`, output of a previous step | `${{ steps.publish.output.remoteUrl }}` | Reads action result |
+| `template.yaml`, secret parameter | `${{ secrets.token }}` | Reads a protected secret |
+| Skeleton rendered by `fetch:template` | `${{ values.name }}` | Reads a value passed into `input.values` |
 
-Ví dụ trong template.yaml:
+Example in `template.yaml`:
 
 ~~~yaml
 steps:
@@ -401,7 +401,7 @@ steps:
         name: ${{ parameters.name }}
 ~~~
 
-Trong file README.md thuộc skeleton:
+In `README.md` inside the skeleton:
 
 ~~~markdown
 # ${{ values.name }}
@@ -411,11 +411,11 @@ ${{ values.description }}
 Owner: ${{ values.owner }}
 ~~~
 
-Nếu dùng parameters.name trực tiếp trong skeleton, file có thể không được render như mong muốn vì skeleton nhận ngữ cảnh values. Ngược lại, values.name không phải dữ liệu form để tham chiếu trực tiếp ở template.yaml.
+If `parameters.name` is used directly in the skeleton, the file may not render as intended because the skeleton receives the `values` context. Conversely, `values.name` is not form data to reference directly in `template.yaml`.
 
-### 6.3. Điều kiện và vòng lặp trong skeleton
+### 6.3. Conditionals and Loops in the Skeleton
 
-Nunjucks-compatible templating có thể tạo nội dung có điều kiện:
+Nunjucks-compatible templating can generate conditional content:
 
 ~~~yaml
 {% if values.enableDatabase %}
@@ -425,29 +425,29 @@ spring:
 {% endif %}
 ~~~
 
-Có thể dùng vòng lặp cho danh sách module hoặc dependency nếu quy ước template cho phép. Nên giữ logic skeleton đơn giản, dễ đọc và dễ kiểm thử. Logic nghiệp vụ phức tạp, truy cập hệ thống ngoài hoặc tạo resource nên đặt trong action phù hợp.
+Loops can be used for lists of modules or dependencies if template conventions allow. Keep skeleton logic simple, readable, and easy to test. Complex business logic, external system access, or resource provisioning should live in appropriate actions.
 
-### 6.4. Skeleton không nhất thiết chỉ là một thư mục local
+### 6.4. Skeletons Do Not Have to Be Only a Local Directory
 
-Action fetch:template có thể đọc nguồn được cấu hình và được phép truy cập. Trong ví dụ phổ biến, url: ./template tham chiếu thư mục skeleton tương đối với vị trí Template descriptor. Có thể dùng nguồn được hỗ trợ khác nếu backend UrlReader và cấu hình đọc cho phép.
+The `fetch:template` action can read from configured and permitted sources. In the common example, `url: ./template` references a skeleton directory relative to the Template descriptor's location. Other supported sources may be used if the backend `UrlReader` and read rules permit them.
 
-Khi sử dụng remote source, cần kiểm tra host integration, quyền đọc và quy tắc backend.reading.allow. Không mở rộng danh sách host đọc một cách tùy tiện.
+When using remote sources, verify host integrations, read permissions, and `backend.reading.allow` rules. Do not arbitrarily widen the list of allowed read hosts.
 
-## 7. Scaffolder task: một lần chạy cụ thể
+## 7. Scaffolder Task: A Specific Execution Run
 
-Khi người dùng chọn Template trên trang /create, frontend hiển thị form dựa trên spec.parameters. Sau khi nhập dữ liệu và xác nhận trang Review, người dùng bấm Create. Scaffolder backend tạo một task mới.
+When a user selects a Template on the `/create` page, the frontend displays the form based on `spec.parameters`. After entering data and confirming on the Review page, the user clicks Create. The Scaffolder backend creates a new task.
 
-Task có thể được xem như một execution record gồm:
+A task can be thought of as an execution record containing:
 
-- Task ID để truy vết lần chạy.
-- Template được sử dụng.
-- Parameters đã submit và secret được truyền qua cơ chế bảo vệ của Scaffolder; không xem secret là dữ liệu log/output công khai.
-- Các step và action đã thực hiện.
-- Trạng thái thực thi.
-- Log/event theo tiến trình.
-- Kết quả và output sau khi hoàn tất.
+- Task ID for tracing the run.
+- Template used.
+- Submitted parameters and secrets passed through Scaffolder's protection mechanism; never treat secrets as public log/output data.
+- Steps and actions executed.
+- Execution status.
+- Progress logs/events.
+- Results and outputs upon completion.
 
-Một Template entity có thể tạo nhiều task:
+One Template entity can spawn many tasks:
 
 ~~~mermaid
 flowchart TD
@@ -463,20 +463,20 @@ flowchart TD
     C --> CC["Component inventory-api"]
 ~~~
 
-Template entity là định nghĩa dùng chung; task #101, #102, #103 là ba lần thực thi độc lập với parameters và kết quả riêng.
+The Template entity is the shared definition; tasks #101, #102, and #103 are three independent executions with separate parameters and results.
 
-### 7.1. Task workspace
+### 7.1. Task Workspace
 
-Scaffolder chạy các action trong workspace của task. Action fetch:template thường tạo file trong workspace; action publish đọc file từ workspace để tạo repository.
+Scaffolder executes actions inside the task's workspace. `fetch:template` typically creates files in the workspace; the publish action reads files from the workspace to create the repository.
 
-Workspace là vùng làm việc trong backend, không phải thư mục skeleton gốc và cũng không phải repository cuối cùng. Nó tồn tại để các action trao đổi file trong một lần chạy.
+The workspace is a working area in the backend—not the original skeleton directory and not the final repository. It exists so actions can exchange files during a single run.
 
-### 7.2. Step và Action khác nhau thế nào?
+### 7.2. How Are Step and Action Different?
 
-- **Step** là một mục trong spec.steps, xác định thứ tự, tên, điều kiện và action cần gọi.
-- **Action** là phần logic thực thi được backend đăng ký với một ID, schema input/output và handler.
+- **Step** is an entry in `spec.steps`, specifying order, name, condition, and which action to call.
+- **Action** is the execution logic registered by the backend with an ID, input/output schema, and handler.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 steps:
@@ -487,13 +487,13 @@ steps:
       repoUrl: ${{ parameters.repoUrl }}
 ~~~
 
-publish là step ID; publish:github là action ID. Step này gọi action đã cài trong backend và truyền repoUrl làm input.
+`publish` is the step ID; `publish:github` is the action ID. This step invokes the action installed in the backend and passes `repoUrl` as input.
 
-Nếu Template gọi một action mà backend chưa đăng ký, task sẽ thất bại tại step đó với lỗi action không tồn tại hoặc không được hỗ trợ.
+If a Template calls an action that the backend has not registered, the task will fail at that step with an error indicating the action does not exist or is unsupported.
 
-### 7.3. Step output được truyền sang step tiếp theo
+### 7.3. Passing Step Outputs to Subsequent Steps
 
-Một action có thể xuất dữ liệu để step sau dùng. Ví dụ action publish:github trả repoContentsUrl:
+An action can emit data for later steps to use. For example, `publish:github` returns `repoContentsUrl`:
 
 ~~~yaml
 steps:
@@ -508,30 +508,30 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Step register dùng output của publish để đăng ký descriptor trong repository vừa tạo. Vì vậy, task là nơi điều phối chuỗi action và truyền kết quả giữa chúng.
+The `register` step uses the output of `publish` to register the descriptor in the newly created repository. Thus, the task coordinates the sequence of actions and passes results between them.
 
-### 7.4. Task log, cancel và retry
+### 7.4. Task Logs, Cancel, and Retry
 
-Giao diện Scaffolder cho phép người dùng xem tiến trình, mở log của step bị lỗi và hủy task đang chạy. Khi cancel, Scaffolder gửi tín hiệu hủy; step hiện tại chỉ dừng ngay nếu action hỗ trợ cancellation. Các step tiếp theo sẽ không tiếp tục theo luồng hủy.
+The Scaffolder UI lets users track progress, view logs of failed steps, and cancel running tasks. On cancel, Scaffolder sends an abort signal; the current step stops immediately only if the action supports cancellation. Subsequent steps will not proceed under cancellation.
 
-Task API hỗ trợ các thao tác như liệt kê task, lấy chi tiết theo ID, hủy task, retry và đọc task events/log. Task list có thể lọc theo ownership hoặc trạng thái.
+The Task API supports operations such as listing tasks, retrieving details by ID, cancelling tasks, retrying, and reading task events/logs. The task list can be filtered by ownership or status.
 
-Phân biệt hai thao tác thường gặp:
+Distinguish two common operations:
 
-- **Retry:** khởi động lại task từ điểm thất bại theo khả năng của task API/phiên bản đang dùng.
-- **Start Over:** từ giao diện task list, tạo một lần thực thi mới với parameters đã điền trước đó; người dùng có thể sửa dữ liệu trước khi chạy lại.
+- **Retry:** restarts the task from the failure point according to the capabilities of the Task API/version in use.
+- **Start Over:** from the task list UI, creates a new execution pre-populated with previously entered parameters; users can edit inputs before running again.
 
-Khi action đã tạo repository hoặc resource bên ngoài trước lúc task thất bại, retry có thể gặp resource đã tồn tại. Action tích hợp nên có tính idempotent hoặc kiểm tra trạng thái trước khi tạo lại.
+When an action already created a repository or external resource before the task failed, retrying may encounter an already-existing resource. Integrated actions should be idempotent or check resource state before re-creating.
 
-## 8. Sau task: repository và Component mới
+## 8. After the Task: New Repository and Component
 
-Một quy trình tạo dịch vụ thường có ít nhất ba kết quả:
+A service creation workflow typically yields at least three results:
 
-1. Repository chứa mã nguồn được render từ skeleton.
-2. Component entity được Catalog ingest từ catalog-info.yaml.
-3. Task output chứa link giúp người dùng mở repository và Component.
+1. A repository containing source code rendered from the skeleton.
+2. A Component entity ingested by the Catalog from `catalog-info.yaml`.
+3. Task output containing links for the user to open the repository and Component.
 
-Ví dụ repository mới:
+Example new repository:
 
 ~~~text
 payment-api/
@@ -548,47 +548,47 @@ payment-api/
         com/acme/Application.java
 ~~~
 
-File catalog-info.yaml trong repository là descriptor của Component. Khi action catalog:register chạy, Catalog tiếp nhận location của file đó và tạo hoặc cập nhật Component entity tương ứng.
+The `catalog-info.yaml` file in the repository is the Component's descriptor. When `catalog:register` runs, the Catalog takes that file's location and creates or updates the corresponding Component entity.
 
-Entity mới có thể có reference:
+The new entity may have reference:
 
 ~~~text
 component:default/payment-api
 ~~~
 
-Trong khi Template entity ban đầu vẫn là:
+While the original Template entity remains:
 
 ~~~text
 template:default/java-service
 ~~~
 
-Task có ID riêng, ví dụ một UUID do Scaffolder cấp. Ba định danh này trả lời ba câu hỏi khác nhau:
+The task has its own ID, such as a UUID assigned by Scaffolder. These three identifiers answer three different questions:
 
-- Template ref: người dùng đã chọn quy trình nào?
-- Task ID: lần chạy cụ thể nào đã tạo ra kết quả?
-- Component ref: phần mềm nào đã được đăng ký vào Catalog?
+- Template ref: which workflow did the user select?
+- Task ID: which specific run produced the result?
+- Component ref: which software entity was registered in the Catalog?
 
-### 8.1. Component không tự động được tạo chỉ vì repository được publish
+### 8.1. A Component Is Not Automatically Created Just Because a Repository Is Published
 
-Nếu Template chỉ có action publish:github, Scaffolder có thể tạo repository nhưng Catalog chưa chắc đã có Component entity. Muốn đăng ký Component, cần có descriptor hợp lệ trong repository và một bước đăng ký như catalog:register hoặc một cơ chế discovery khác.
+If a Template only includes `publish:github`, Scaffolder can create the repository, but the Catalog will not automatically have a Component entity. To register the Component, there must be a valid descriptor in the repository and a registration step such as `catalog:register` or another discovery mechanism.
 
-Ngược lại, nếu catalog:register chạy trước khi file được publish hoặc path không đúng, Catalog có thể không đọc được descriptor. Hãy kiểm tra thứ tự step và output URL từ action publish.
+Conversely, if `catalog:register` runs before files are published or if the path is wrong, the Catalog may fail to read the descriptor. Check step ordering and the output URL from the publish action.
 
-### 8.2. Task thành công không đảm bảo runtime service đã chạy
+### 8.2. A Successful Task Does Not Guarantee the Runtime Service Is Running
 
-Một task có thể tạo source code, publish repository và đăng ký Component thành công. Điều đó chỉ chứng minh quy trình scaffolding đã hoàn tất. Nó không đồng nghĩa:
+A task can successfully generate source code, publish a repository, and register a Component. That only proves the scaffolding workflow completed. It does not mean:
 
-- CI build đã chạy và pass.
-- Container image đã được build.
-- Deployment đã lên Kubernetes.
-- Health check của service đã thành công.
-- Monitoring và alert đã được cấu hình đầy đủ.
+- The CI build has run and passed.
+- The container image has been built.
+- The deployment has landed on Kubernetes.
+- The service's health check is passing.
+- Monitoring and alerts are fully configured.
 
-Nếu Template có các action deploy hoặc provision, task có thể tạo thêm resource, nhưng trạng thái runtime vẫn cần được kiểm tra từ hệ thống đích và plugin tương ứng.
+If the Template includes deploy or provisioning actions, the task may create additional resources, yet runtime health still must be verified via the target systems and corresponding plugins.
 
-## 9. Đưa Template entity vào Software Catalog
+## 9. Adding a Template Entity to the Software Catalog
 
-Template descriptor phải được Catalog ingest trước khi xuất hiện trong trang Create. Có thể đăng ký bằng static location:
+A Template descriptor must be ingested by the Catalog before appearing on the Create page. It can be registered using a static location:
 
 ~~~yaml
 catalog:
@@ -600,7 +600,7 @@ catalog:
             - Template
 ~~~
 
-Hoặc đăng ký bằng file location trong môi trường phát triển:
+Or registered using a file location in development environments:
 
 ~~~yaml
 catalog:
@@ -612,25 +612,25 @@ catalog:
             - Template
 ~~~
 
-Có thể dùng Catalog Import hoặc discovery/integration phù hợp để đưa Template vào Catalog. Quy tắc location phải cho phép kind Template; nếu không, file có thể được tìm thấy nhưng entity bị từ chối theo Catalog rules.
+Catalog Import or an appropriate discovery/integration can also bring Templates into the Catalog. Location rules must allow kind `Template`; otherwise, the file may be found but the entity rejected under Catalog rules.
 
-### 9.1. Backend modules cần có
+### 9.1. Required Backend Modules
 
-Một cấu hình backend hiện đại thường cần:
+A modern backend setup typically requires:
 
-- Scaffolder backend để nhận và thực thi task.
-- Catalog backend để lưu Template/Component entity.
-- Catalog Scaffolder entity model module để hỗ trợ Template kind trong Catalog.
-- Action module theo SCM mà template sử dụng, ví dụ GitHub hoặc GitLab.
-- Các module bổ sung nếu template gọi action từ hệ thống khác.
+- Scaffolder backend to accept and execute tasks.
+- Catalog backend to store `Template`/`Component` entities.
+- Catalog Scaffolder entity model module to support the `Template` kind in the Catalog.
+- Action modules matching the SCM used by templates, such as GitHub or GitLab.
+- Additional modules if templates invoke actions from other systems.
 
-Ví dụ cài action module GitHub:
+Example installing the GitHub action module:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-github
 ~~~
 
-Ví dụ đăng ký backend:
+Example backend registration:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -647,58 +647,58 @@ backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.start();
 ~~~
 
-Đây là cấu hình rút gọn minh họa phần Catalog và Scaffolder. Ứng dụng thực tế còn cần các plugin/module khác và cấu hình SCM integration trong app-config.yaml.
+This is a minimal configuration illustrating the Catalog and Scaffolder pieces. A real application also requires other plugins/modules and SCM integration configuration in `app-config.yaml`.
 
-### 9.2. Template thay đổi nhưng trang Create vẫn hiển thị bản cũ
+### 9.2. Template Changed but the Create Page Still Shows the Old Version
 
-Khi thay template.yaml hoặc skeleton trong repository, Catalog có thể chưa đọc phiên bản mới ngay. Nếu Template entity được quản lý bởi location tĩnh hoặc URL, hãy refresh location tương ứng và kiểm tra lần processing mới.
+When changing `template.yaml` or the skeleton in a repository, the Catalog may not read the new version immediately. If the Template entity is managed by a static or URL location, refresh the corresponding location and check the new processing cycle.
 
-Sau khi refresh, xác nhận:
+After refreshing, verify:
 
-- Template entity đã cập nhật.
-- Các parameter form hiển thị đúng.
-- Step/action mới đã được backend hỗ trợ.
-- URL skeleton vẫn trỏ đúng.
-- Task thử nghiệm render ra nội dung mới.
+- The Template entity has updated.
+- Form parameters display correctly.
+- Any new steps/actions are supported by the backend.
+- The skeleton URL still points to the right location.
+- A test task renders the new content.
 
-Đừng nhầm việc thay file trong Git với việc Catalog đã cập nhật Template entity.
+Do not confuse changing a file in Git with the Catalog having updated the Template entity.
 
-## 10. Tích hợp SCM và action modules
+## 10. SCM Integrations and Action Modules
 
-Template có thể dùng các action để tạo repository hoặc gửi thay đổi lên hệ thống quản lý mã nguồn. Một số action modules phổ biến:
+Templates can use actions to create repositories or push changes to source control management systems. Common action modules:
 
-| SCM | Action/module thường dùng | Kết quả |
+| SCM | Common Action/Module | Result |
 | --- | --- | --- |
-| GitHub | publish:github | Tạo repository hoặc publish source lên GitHub |
-| GitLab | publish:gitlab | Tạo project/repository hoặc publish source lên GitLab |
-| Azure DevOps | Action module Azure DevOps | Publish repository theo khả năng của module |
-| Bitbucket | Action module Bitbucket Cloud/Server | Publish source vào workspace/project tương ứng |
+| GitHub | `publish:github` | Creates repository or publishes source to GitHub |
+| GitLab | `publish:gitlab` | Creates project/repository or publishes source to GitLab |
+| Azure DevOps | Azure DevOps action module | Publishes repository per module capabilities |
+| Bitbucket | Bitbucket Cloud/Server action module | Publishes source into the corresponding workspace/project |
 
-Các action không nhất thiết được cài mặc định trong backend. Cần cài module và khai báo integration host/token phù hợp. RepoUrlPicker chỉ nên cho phép host mà tổ chức đã cấu hình và muốn hỗ trợ.
+Actions are not necessarily installed by default in the backend. Modules must be installed and matching integration hosts/tokens configured. `RepoUrlPicker` should only permit hosts that the organization has configured and intends to support.
 
-Ngoài action publish, Template thường gọi:
+In addition to publish actions, Templates often invoke:
 
-- fetch:template để render skeleton.
-- fetch:plain để lấy nội dung không cần render.
-- catalog:register để đăng ký descriptor.
-- debug:log để hỗ trợ thử nghiệm.
-- Custom action để gọi API nội bộ hoặc thực hiện quy trình riêng.
+- `fetch:template` to render skeletons.
+- `fetch:plain` to fetch content without rendering.
+- `catalog:register` to register descriptors.
+- `debug:log` to assist with testing.
+- Custom actions to call internal APIs or run custom workflows.
 
-Danh sách action đã đăng ký có thể xem tại trang /create/actions. Nếu action không xuất hiện, kiểm tra backend module đã được cài và nạp hay chưa.
+Registered actions can be viewed at `/create/actions`. If an action does not appear, check whether its backend module is installed and loaded.
 
-## 11. Bảo mật parameters, secrets và task execution
+## 11. Securing Parameters, Secrets, and Task Execution
 
-Software Template có thể tạo repository, cấp tài nguyên cloud, cấu hình CI/CD hoặc gọi API nội bộ. Vì vậy, cần xem template như một workflow backend có quyền thực thi.
+A Software Template can create repositories, provision cloud resources, configure CI/CD, or call internal APIs. Therefore, treat templates as privileged backend workflows.
 
-### 11.1. Parameters không phải nơi lưu secret lâu dài
+### 11.1. Parameters Are Not for Long-Lived Secrets
 
-Parameters thường là dữ liệu người dùng nhập như tên dịch vụ, owner, repository và runtime. Không đưa token, mật khẩu hoặc private key vào trường thông thường nếu có cách quản lý secret phù hợp.
+Parameters typically hold user inputs such as service name, owner, repository, and runtime. Do not put tokens, passwords, or private keys into regular fields when proper secret handling is available.
 
-Với secret parameter, có thể dùng field Secret và tham chiếu bằng secrets thay vì parameters:
+For secret parameters, use the `Secret` field and reference `secrets` instead of `parameters`:
 
 ~~~yaml
 parameters:
-  - title: Thông tin xác thực
+  - title: Credentials
     required:
       - deployToken
     properties:
@@ -713,11 +713,11 @@ steps:
       token: ${{ secrets.deployToken }}
 ~~~
 
-Secret được bảo vệ khỏi hiển thị như một parameter thông thường. Tuy nhiên, action vẫn phải xử lý secret an toàn, không ghi token vào log, file skeleton hoặc output.
+Secrets are protected from being displayed like regular parameters. However, actions must still handle secrets safely and never write tokens into logs, skeleton files, or outputs.
 
-### 11.2. Default environment secrets
+### 11.2. Default Environment Secrets
 
-Scaffolder có thể cung cấp parameters và secrets mặc định qua cấu hình backend:
+Scaffolder can provide default parameters and secrets via backend configuration:
 
 ~~~yaml
 scaffolder:
@@ -730,7 +730,7 @@ scaffolder:
       DOCKER_REGISTRY_TOKEN: ${DOCKER_REGISTRY_TOKEN}
 ~~~
 
-Trong template, có thể dùng:
+Inside a template, you can use:
 
 ~~~yaml
 steps:
@@ -741,98 +741,98 @@ steps:
       token: ${{ environment.secrets.GITHUB_TOKEN }}
 ~~~
 
-Default secrets chỉ dành cho backend action execution, không nên đưa vào frontend form. Dùng secret manager hoặc biến môi trường để cấp credential.
+Default secrets are only for backend action execution and should not be exposed in frontend forms. Use a secret manager or environment variables to supply credentials.
 
-### 11.3. Giới hạn đích publish
+### 11.3. Restricting Publish Destinations
 
-Với RepoUrlPicker, dùng allowedHosts để giới hạn SCM host. Có thể thêm allowedOwners và allowedRepos nếu chỉ muốn publish vào một tập organization/repository nhất định.
+With `RepoUrlPicker`, use `allowedHosts` to restrict SCM hosts. You can also add `allowedOwners` and `allowedRepos` to limit publishing to specific organizations/repositories.
 
-Không cho phép người dùng nhập tùy ý host nội bộ hoặc endpoint nhạy cảm nếu action có thể gửi credential tới host đó. Backend integration và action phải thực hiện kiểm tra đích đến theo cấu hình tin cậy.
+Do not allow users to enter arbitrary internal hosts or sensitive endpoints if an action could send credentials to that host. Backend integrations and actions must validate destinations against trusted configurations.
 
-### 11.4. Permission và quyền của action
+### 11.4. Permissions and Action Authorization
 
-Người có thể xem Template không nhất thiết được phép chạy mọi Template hoặc mọi action. Scaffolder tích hợp Permission Framework để tổ chức kiểm soát task, parameter, step và action theo policy.
+Someone who can view a Template is not necessarily permitted to run every Template or every action. Scaffolder integrates with the Permission Framework so organizations can control tasks, parameters, steps, and actions via policies.
 
-Hãy xem xét:
+Consider:
 
-- Ai được chạy Template tạo repository public?
-- Ai được chạy action provision hạ tầng?
-- Ai được truyền secret hoặc tham số triển khai production?
-- Ai được xem task log và output?
-- Ai được retry hoặc cancel task của người khác?
+- Who can run a Template that creates public repositories?
+- Who can run actions that provision infrastructure?
+- Who can supply secrets or production deployment parameters?
+- Who can view task logs and outputs?
+- Who can retry or cancel someone else's task?
 
-Không dùng việc ẩn Template trên frontend như biện pháp bảo vệ duy nhất. Backend permission và quyền tại SCM/cloud/CI/CD vẫn phải được kiểm tra.
+Do not rely on hiding a Template in the frontend as the sole safeguard. Backend permissions and permissions in SCM/cloud/CI/CD must still be enforced.
 
-## 12. Kiểm thử Template trước khi đưa vào sử dụng
+## 12. Testing Templates Before Rollout
 
-Template là quy trình có thể tạo tài nguyên thật. Hãy kiểm thử từ form đến kết quả repository và Catalog entity.
+Templates are workflows capable of creating real resources. Test end-to-end from the form to the resulting repository and Catalog entity.
 
-### Bước 1 — Kiểm tra Template entity
+### Step 1 — Verify the Template Entity
 
-Tìm Template trong Catalog hoặc trang /create. Kiểm tra tên, mô tả, owner, tags và entity reference.
+Locate the Template in the Catalog or on the `/create` page. Check its name, description, owner, tags, and entity reference.
 
-Nếu không xuất hiện, kiểm tra location đã đăng ký, rule allow Template và Catalog processing status.
+If it does not appear, check registered locations, the `allow: [Template]` rule, and Catalog processing status.
 
-### Bước 2 — Kiểm tra form parameters
+### Step 2 — Verify Form Parameters
 
-- Trường required có đúng không?
-- Pattern/enum/type có validate đúng không?
-- OwnerPicker chỉ cho phép chọn Group phù hợp không?
-- RepoUrlPicker chỉ cho phép host/owner dự kiến không?
-- Các parameter có mô tả rõ để developer biết cần nhập gì không?
+- Are `required` fields accurate?
+- Do `pattern`/`enum`/`type` rules validate properly?
+- Does `OwnerPicker` filter to appropriate Groups?
+- Does `RepoUrlPicker` restrict to expected hosts/owners?
+- Do parameters have clear descriptions so developers know what to enter?
 
-### Bước 3 — Kiểm tra skeleton render
+### Step 3 — Verify Skeleton Rendering
 
-Dùng Template Editor hoặc môi trường thử nghiệm để load template directory và xem kết quả dry-run. Kiểm tra:
+Use the Template Editor or a test environment to load the template directory and inspect dry-run results. Check:
 
-- Tất cả file cần thiết có được fetch không?
-- Placeholder values đã được thay đúng chưa?
-- Điều kiện Nunjucks có hoạt động đúng không?
-- File không chứa secret hoặc placeholder còn sót lại không?
-- catalog-info.yaml có entity name và owner hợp lệ không?
+- Are all required files fetched?
+- Are `values` placeholders replaced accurately?
+- Do Nunjucks conditionals work as expected?
+- Do files avoid containing secrets or leftover placeholders?
+- Does `catalog-info.yaml` have a valid entity name and owner?
 
-### Bước 4 — Kiểm tra action modules
+### Step 4 — Verify Action Modules
 
-Xác nhận tất cả action ID trong spec.steps đã được đăng ký ở backend. Kiểm tra action schema input/output và các SCM integration credentials.
+Confirm all action IDs in `spec.steps` are registered in the backend. Verify action input/output schemas and SCM integration credentials.
 
-Có thể xem action list ở /create/actions để biết action nào đang được cài.
+You can check the action list at `/create/actions` to see which actions are installed.
 
-### Bước 5 — Chạy task thử nghiệm
+### Step 5 — Run a Test Task
 
-Dùng repository thử nghiệm và quyền publish giới hạn. Theo dõi từng step và log:
+Use a test repository and limited publish permissions. Observe each step and its logs:
 
-1. fetch:template hoàn thành.
-2. Các file đã được render trong workspace.
-3. publish action tạo repository đúng visibility.
-4. catalog:register nhận đúng URL và path.
-5. Task output chứa link repository và Component.
+1. `fetch:template` completes.
+2. Files are rendered in the workspace.
+3. The publish action creates the repository with the right visibility.
+4. `catalog:register` receives the correct URL and path.
+5. Task output contains links to the repository and Component.
 
-### Bước 6 — Xác minh kết quả độc lập
+### Step 6 — Independently Verify Results
 
-Mở repository vừa tạo, đọc catalog-info.yaml, kiểm tra file build và pipeline. Sau đó tìm Component trong Catalog bằng entity reference. Kiểm tra task status, output và log nếu thiếu kết quả.
+Open the newly created repository, read `catalog-info.yaml`, and check build files and pipelines. Then look up the Component in the Catalog by entity reference. Inspect task status, output, and logs if anything is missing.
 
-Task success chỉ là một tín hiệu. Cần xác minh repository và Component thực sự tồn tại ở hệ thống đích.
+Task success is only a signal. You must verify that the repository and Component actually exist in the target systems.
 
-## 13. Troubleshooting: lỗi thuộc Template, skeleton hay task?
+## 13. Troubleshooting: Is the Error in the Template, Skeleton, or Task?
 
-| Triệu chứng | Lớp cần kiểm tra | Nguyên nhân thường gặp |
+| Symptom | Layer to Inspect | Common Cause |
 | --- | --- | --- |
-| Template không xuất hiện trong /create | Template entity | Location chưa đăng ký, Catalog rules không cho phép Template hoặc processing lỗi |
-| Trang Create hiển thị nội dung cũ | Template entity/source | Location chưa refresh hoặc Catalog chưa đọc phiên bản mới |
-| Form thiếu trường | spec.parameters | JSON Schema sai, field chưa khai báo hoặc ui:field extension chưa được cài |
-| Task báo action không tồn tại | Step/action/backend | Thiếu backend action module hoặc action ID viết sai |
-| File skeleton không xuất hiện | Skeleton/fetch:template | Sai URL, sai path, nguồn không đọc được hoặc targetPath không đúng |
-| File có placeholder chưa render | Skeleton | Dùng sai ngữ cảnh parameters thay vì values hoặc thiếu input.values |
-| Task lỗi ở bước publish | Action/SCM | Credential thiếu quyền, host sai, repository đã tồn tại hoặc visibility không hợp lệ |
-| Repository có nhưng Component không xuất hiện | Step register/Catalog | Thiếu catalog-info.yaml, catalogInfoPath sai, URL output sai hoặc Catalog từ chối entity |
-| Task bị treo hoặc chậm | Task/action/runtime | Action chờ API ngoài, timeout, network hoặc worker/backend quá tải |
-| Retry tạo lỗi resource đã tồn tại | Task/action | Action không idempotent hoặc lần chạy trước đã tạo resource nhưng chưa ghi nhận output |
-| Output không có link | spec.output/step output | Sai step ID, action không trả output hoặc biểu thức tham chiếu sai |
-| Template có owner nhưng Component sai owner | Skeleton mapping | Owner của Template bị nhầm với owner parameter của Component |
+| Template does not appear in `/create` | Template entity | Location not registered, Catalog rules disallow `Template`, or processing error |
+| Create page shows old content | Template entity/source | Location not refreshed or Catalog has not ingested new version |
+| Form is missing fields | `spec.parameters` | Invalid JSON Schema, undeclared field, or `ui:field` extension not installed |
+| Task reports action not found | Step/action/backend | Missing backend action module or misspelled action ID |
+| Skeleton files missing | Skeleton/`fetch:template` | Wrong URL, wrong path, unreadable source, or incorrect `targetPath` |
+| Files have unrendered placeholders | Skeleton | Used `parameters` context instead of `values`, or missing `input.values` |
+| Task fails at publish step | Action/SCM | Credential lacks permissions, wrong host, repository exists, or invalid visibility |
+| Repository exists but Component is missing | Register step/Catalog | Missing `catalog-info.yaml`, wrong `catalogInfoPath`, bad output URL, or Catalog rejected entity |
+| Task hangs or runs slowly | Task/action/runtime | Action waiting on external API, timeout, network issue, or overloaded worker/backend |
+| Retry throws resource already exists | Task/action | Action not idempotent or earlier run created resource before recording output |
+| Output missing links | `spec.output`/step output | Wrong step ID, action returned no output, or wrong reference expression |
+| Template has owner but Component has wrong owner | Skeleton mapping | Template owner confused with Component owner parameter |
 
-### 13.1. Template không xuất hiện
+### 13.1. Template Does Not Appear
 
-Kiểm tra location của Template descriptor:
+Check the Template descriptor's location:
 
 ~~~yaml
 catalog:
@@ -843,19 +843,19 @@ catalog:
         - allow: [Template]
 ~~~
 
-Đảm bảo kind Template được phép. Sau đó kiểm tra entity trong Catalog và refresh location nếu nguồn đã thay đổi.
+Ensure kind `Template` is allowed. Then verify the entity in the Catalog and refresh the location if the source changed.
 
-### 13.2. Skeleton không render
+### 13.2. Skeleton Does Not Render
 
-Đối chiếu:
+Cross-check:
 
-- URL trong fetch:template có đúng thư mục skeleton không?
-- Template descriptor có thể đọc thư mục tương đối đó không?
-- input.values có chứa đủ key skeleton cần không?
-- File dùng values.name hay parameters.name?
-- Template syntax có tương thích Nunjucks subset mà Backstage hỗ trợ không?
+- Does the URL in `fetch:template` point to the right skeleton folder?
+- Can the Template descriptor read that relative folder?
+- Does `input.values` contain every key the skeleton needs?
+- Do files use `values.name` or `parameters.name`?
+- Is the template syntax compatible with the Nunjucks subset Backstage supports?
 
-Ví dụ đúng:
+Correct example:
 
 ~~~yaml
 input:
@@ -864,124 +864,124 @@ input:
     name: ${{ parameters.name }}
 ~~~
 
-Trong file skeleton:
+In the skeleton file:
 
 ~~~text
 Service name: ${{ values.name }}
 ~~~
 
-### 13.3. Task thất bại sau khi publish
+### 13.3. Task Fails After Publish
 
-Nếu repository đã được tạo nhưng task thất bại ở bước register, không nên lập tức chạy lại mà không kiểm tra trạng thái repository. Task có thể đã hoàn thành một phần side effect bên ngoài.
+If the repository was already created but the task failed at the register step, do not immediately rerun without checking repository state. The task may have completed partial external side effects.
 
-Kiểm tra repository có tồn tại, catalog-info.yaml có được commit, URL có thể đọc và action catalog:register có nhận đúng repoContentsUrl hay không. Khi thiết kế action tùy chỉnh, hãy làm cho thao tác có tính idempotent hoặc có cơ chế phát hiện resource đã tồn tại.
+Verify that the repository exists, `catalog-info.yaml` was committed, the URL is readable, and `catalog:register` received the right `repoContentsUrl`. When designing custom actions, make operations idempotent or detect existing resources.
 
-## 14. Thiết kế Template bền vững cho DEVOPS_BACKSTAGE
+## 14. Designing Sustainable Templates for DEVOPS_BACKSTAGE
 
-Với một portal phục vụ nhiều nhóm, Template entity và skeleton nên được quản lý như sản phẩm nội bộ của Platform Engineering.
+For a portal serving multiple teams, Template entities and skeletons should be managed as internal products of Platform Engineering.
 
-### 14.1. Phân vai rõ ràng
+### 14.1. Clear Role Separation
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Template owner | Duy trì descriptor, form, steps và tiêu chuẩn của template |
-| Skeleton maintainer | Cập nhật source files, dependencies, pipeline và cấu trúc project |
-| Developer sử dụng template | Cung cấp parameters chính xác và chịu trách nhiệm về service mới |
-| Platform team | Cung cấp action modules, integration và runtime capability |
-| Security team | Xác định policy cho secret, permission và tài nguyên nhạy cảm |
+| Template owner | Maintains the descriptor, form, steps, and template standards |
+| Skeleton maintainer | Updates source files, dependencies, pipelines, and project layout |
+| Developer using template | Provides accurate parameters and takes ownership of the new service |
+| Platform team | Provides action modules, integrations, and runtime capabilities |
+| Security team | Defines policies for secrets, permissions, and sensitive resources |
 
-Một Template entity có thể có owner là Platform, trong khi Component sinh ra có owner do developer chọn từ Catalog.
+A Template entity can be owned by Platform while generated Components are owned by whichever team the developer selects from the Catalog.
 
-### 14.2. Version hóa và tương thích
+### 14.2. Versioning and Compatibility
 
-Template source nên được quản lý trong Git với pull request và review. Có thể gắn tag/version hoặc duy trì các Template entity khác nhau khi cần hỗ trợ nhiều thế hệ công nghệ.
+Template sources should be managed in Git with pull requests and reviews. Tags/versions can be attached or distinct Template entities maintained when supporting multiple technology generations.
 
-Khi thay skeleton:
+When changing a skeleton:
 
-- Xác định thay đổi có ảnh hưởng source code mới tạo không.
-- Cập nhật test fixture và ví dụ.
-- Kiểm tra các file sinh ra không còn placeholder cũ.
-- Thử với parameters hợp lệ và không hợp lệ.
-- Refresh Template entity để Catalog đọc phiên bản mới.
-- Ghi rõ thay đổi trong description hoặc tài liệu template.
+- Determine whether the change affects newly created source code.
+- Update test fixtures and examples.
+- Check that generated files do not leave behind old placeholders.
+- Test with valid and invalid parameters.
+- Refresh the Template entity so the Catalog reads the new version.
+- Document changes in the template description or documentation.
 
-Không giả định task đã hoàn tất sẽ tự cập nhật theo skeleton mới. Repository đã tạo là sản phẩm độc lập; muốn nâng cấp phải có quy trình migration/update riêng.
+Do not assume completed tasks automatically update to match a new skeleton. Created repositories are independent products; upgrading them requires a dedicated migration/update workflow.
 
-### 14.3. Không nhồi mọi quy trình vào một Template
+### 14.3. Do Not Cram Every Workflow into One Template
 
-Template tốt nên có mục đích rõ ràng: Java service, Node API, frontend website, library hoặc infrastructure module. Tránh tạo một template duy nhất với quá nhiều nhánh điều kiện khiến form và step khó hiểu.
+A good template has a clear purpose: Java service, Node API, frontend website, library, or infrastructure module. Avoid creating a single template with excessive conditional branches that make forms and steps hard to understand.
 
-Có thể chia Template theo:
+Templates can be split by:
 
-- Loại artifact.
+- Artifact type.
 - Runtime/framework.
-- Mức độ tuân thủ hoặc môi trường.
-- Mô hình deployment.
-- Nhóm sở hữu template.
+- Compliance tier or environment.
+- Deployment model.
+- Template owning team.
 
-Dùng tags và description để developer chọn đúng template.
+Use `tags` and `description` so developers choose the right template.
 
-### 14.4. Task có thể tạo side effects
+### 14.4. Tasks Can Create Side Effects
 
-Một task không chỉ tạo file. Action có thể tạo repository, branch, pull request, cloud resource, namespace hoặc deployment. Nếu một step sau thất bại, những side effect trước đó vẫn có thể tồn tại.
+A task does not just create files. Actions can create repositories, branches, pull requests, cloud resources, namespaces, or deployments. If a later step fails, earlier side effects may still persist.
 
-Thiết kế workflow nên:
+Workflow design should:
 
-- Xác định thứ tự step để tránh tạo tài nguyên quá sớm.
-- Kiểm tra quyền và đầu vào trước khi tạo resource.
-- Dùng action idempotent khi có thể.
-- Có bước cleanup khi phù hợp.
-- Ghi log đủ để điều tra nhưng không làm lộ secret.
-- Xác minh trạng thái hệ thống đích trước khi retry.
+- Order steps to avoid provisioning resources prematurely.
+- Validate permissions and inputs before creating resources.
+- Use idempotent actions whenever possible.
+- Include cleanup steps when appropriate.
+- Log enough information to investigate without exposing secrets.
+- Verify target system state before retrying.
 
-## 15. Bài tập thực hành
+## 15. Practical Exercise
 
-Team Platform muốn cung cấp Template Java Spring Boot Service cho các nhóm Payments và Identity. Khi developer sử dụng, hệ thống cần tạo repository GitHub, sinh catalog-info.yaml với owner do người dùng chọn, rồi đăng ký Component vào Catalog.
+The Platform team wants to offer a Java Spring Boot Service Template for the Payments and Identity teams. When a developer uses it, the system needs to create a GitHub repository, generate `catalog-info.yaml` with the user-selected owner, and register the Component in the Catalog.
 
-Hãy thiết kế:
+Design:
 
-1. Cây thư mục chứa template.yaml và skeleton.
-2. Template entity có metadata, owner, type, parameters, steps và output.
-3. Skeleton có pom.xml, README.md, Dockerfile và catalog-info.yaml.
-4. Mapping từ parameters.name/owner sang values.name/owner.
-5. Chuỗi action fetch:template → publish:github → catalog:register.
-6. Các backend module và GitHub integration cần có.
-7. Cách phân biệt Template entity, task ID và Component entity sau khi chạy.
-8. Cách xử lý khi task publish thành công nhưng catalog:register thất bại.
-9. Cách bảo vệ credential và giới hạn repository host/owner.
-10. Cách kiểm thử dry-run và xác minh repository/Component sau task.
+1. A directory tree containing `template.yaml` and the skeleton.
+2. A Template entity with metadata, owner, type, parameters, steps, and output.
+3. A skeleton with `pom.xml`, `README.md`, `Dockerfile`, and `catalog-info.yaml`.
+4. Mapping from `parameters.name`/`owner` to `values.name`/`owner`.
+5. The action sequence `fetch:template` → `publish:github` → `catalog:register`.
+6. Required backend modules and GitHub integration.
+7. How to distinguish the Template entity, task ID, and Component entity after execution.
+8. How to handle a task where publish succeeds but `catalog:register` fails.
+9. How to protect credentials and restrict repository hosts/owners.
+10. How to run dry-run tests and verify the repository/Component after the task.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- Template entity có reference template:default/java-service.
-- template.yaml mô tả form và steps; thư mục template/ chứa code skeleton.
-- fetch:template nhận parameters qua input.values và render các file dùng values.*.
-- publish:github tạo repository và trả output remoteUrl/repoContentsUrl.
-- catalog:register dùng repoContentsUrl và catalogInfoPath để đăng ký catalog-info.yaml.
-- Task có ID riêng cho mỗi lần chạy; Component mới có reference component:default/<service-name>.
-- Nếu publish đã tạo repository, hãy kiểm tra repository và descriptor trước khi retry.
-- Secret đặt ở backend environment/secret store và không xuất hiện trong skeleton hoặc task output.
+- The Template entity has reference `template:default/java-service`.
+- `template.yaml` describes the form and steps; the `template/` folder holds the code skeleton.
+- `fetch:template` receives parameters via `input.values` and renders files using `values.*`.
+- `publish:github` creates the repository and returns `remoteUrl`/`repoContentsUrl` outputs.
+- `catalog:register` uses `repoContentsUrl` and `catalogInfoPath` to register `catalog-info.yaml`.
+- Each run has its own task ID; the new Component has reference `component:default/<service-name>`.
+- If publish already created the repository, inspect the repository and descriptor before retrying.
+- Secrets belong in backend environment/secret stores and must not appear in the skeleton or task output.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Template entity** là định nghĩa có kind Template trong Software Catalog.
-- **Template descriptor** thường là template.yaml, chứa metadata, parameters, steps và output.
-- **Code skeleton** là cây file mẫu mà fetch:template lấy và render thành source code.
-- **Step** khai báo một bước trong quy trình; **Action** là logic backend thực thi bước đó.
-- **Scaffolder task** là một lần chạy Template entity, có task ID, trạng thái, log và kết quả riêng.
-- Một Template entity có thể tạo nhiều task; mỗi task có thể tạo một repository và Component riêng.
-- parameters được tham chiếu bằng parameters.* trong template.yaml; skeleton dùng values.* sau khi fetch:template nhận input.values.
-- catalog:register đăng ký Component descriptor được sinh ra; chỉ publish repository chưa đủ để bảo đảm Component xuất hiện.
-- Task success không chứng minh service đã build, deploy hoặc khỏe trong runtime.
-- Quản lý Template, skeleton, action modules, permissions và secrets như một quy trình self-service có kiểm soát.
+- **Template entity** is a definition with kind `Template` in the Software Catalog.
+- **Template descriptor** is usually `template.yaml`, containing metadata, parameters, steps, and output.
+- **Code skeleton** is the sample file tree that `fetch:template` fetches and renders into source code.
+- **Step** declares a stage in the workflow; **Action** is the backend logic executing that step.
+- **Scaffolder task** is a single execution of a Template entity, with its own task ID, status, logs, and results.
+- One Template entity can spawn many tasks; each task can create a separate repository and Component.
+- `parameters` are referenced via `parameters.*` in `template.yaml`; skeletons use `values.*` after `fetch:template` receives `input.values`.
+- `catalog:register` registers the generated Component descriptor; publishing a repository alone is not enough to ensure the Component appears.
+- Task success does not prove the service builds, deploys, or is healthy at runtime.
+- Manage Templates, skeletons, action modules, permissions, and secrets as a controlled self-service workflow.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Software Templates Overview](https://backstage.io/docs/features/software-templates/) — trải nghiệm chọn template, nhập form, chạy task, xem kết quả và task list.
-2. [Backstage — Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/) — đăng ký Template entity vào Catalog và refresh location.
-3. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — Template descriptor, parameters, steps, output, templating syntax và Template Editor.
-4. [Backstage — Template Entity Descriptor](https://backstage.io/docs/features/software-catalog/descriptor-format/) — kind Template và các trường của spec.
-5. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — SCM integrations, publish defaults, default environment và secrets.
-6. [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — action modules cho fetch, Catalog và các SCM provider.
-7. [Backstage — Scaffolder Tasks API](https://backstage.io/docs/features/software-templates/api/tasks/) — tạo, liệt kê, kiểm tra, cancel, retry và đọc task events.
-8. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — mở rộng Scaffolder bằng action backend tùy chỉnh.
+1. [Backstage — Software Templates Overview](https://backstage.io/docs/features/software-templates/) — experience of picking a template, filling forms, running tasks, viewing results, and task lists.
+2. [Backstage — Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/) — registering Template entities in the Catalog and refreshing locations.
+3. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — Template descriptors, parameters, steps, output, templating syntax, and Template Editor.
+4. [Backstage — Template Entity Descriptor](https://backstage.io/docs/features/software-catalog/descriptor-format/) — kind `Template` and `spec` fields.
+5. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — SCM integrations, publish defaults, default environment, and secrets.
+6. [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — action modules for fetch, Catalog, and SCM providers.
+7. [Backstage — Scaffolder Tasks API](https://backstage.io/docs/features/software-templates/api/tasks/) — creating, listing, inspecting, cancelling, retrying, and reading task events.
+8. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — extending Scaffolder with custom backend actions.

@@ -1,56 +1,56 @@
-# Ngày giờ, decimal, dữ liệu nhị phân và adapter tùy chỉnh
+# Dates and Times, Decimals, Binary Data, and Custom Adapters
 
-> **Chương:** Marshalling và OXM  
-> **Ngữ cảnh:** SPRING_WEB_SERVICES – xây dựng dịch vụ SOAP theo hướng **contract-first** bằng Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client, đồng thời kiểm soát SOAP Fault, interceptor, XML security, WS-Security và tính tương thích doanh nghiệp.
+> **Chapter:** Marshalling and OXM  
+> **Context:** SPRING_WEB_SERVICES – building **contract-first** SOAP services with Spring Web Services, designing XSD/WSDL, JAXB mapping, endpoints and SOAP clients, while controlling SOAP Faults, interceptors, XML security, WS-Security, and enterprise interoperability.
 
-## 1. Vì sao các kiểu này đặc biệt quan trọng?
+## 1. Why Are These Types Especially Critical?
 
-**Marshalling** là chuyển đối tượng Java thành XML theo hợp đồng; **unmarshalling** là chuyển XML nhận được thành dữ liệu Java. OXM (*Object/XML Mapping*) là cách tổ chức quá trình ánh xạ đó. Với SOAP, “Java đọc được XML” chưa đủ: XML phải đúng **kiểu, namespace, cú pháp giá trị và ràng buộc của XSD/WSDL** mà hai bên đã thống nhất.
+**Marshalling** converts a Java object into contract-compliant XML; **unmarshalling** converts incoming XML into Java data. OXM (*Object/XML Mapping*) is how that mapping process is structured. In SOAP, "Java can read the XML" is not enough: the XML must conform to the **types, namespaces, lexical syntax, and XSD/WSDL constraints** agreed upon by both sides.
 
-Ngày giờ, tiền tệ và file đính kèm là ba nhóm dữ liệu dễ gây sai lệch nhất:
+Dates/times, monetary amounts, and file attachments are the three data categories most prone to subtle distortion:
 
-- Một timestamp không có múi giờ có thể bị các máy hiểu thành những thời điểm khác nhau.
-- `BigDecimal` cần bảo toàn độ chính xác thập phân; dùng `double` cho tiền dễ gây sai số biểu diễn nhị phân.
-- `xs:base64Binary` làm XML lớn hơn dữ liệu gốc; tài liệu dung lượng lớn có thể cần **MTOM/XOP** và xử lý tài nguyên phù hợp.
-- Một `XmlAdapter` có thể chuyển sang kiểu Java tiện dụng hơn, nhưng cũng có thể âm thầm thay đổi ý nghĩa dữ liệu hoặc chấp nhận ít giá trị hơn XSD.
-- Một client JAXB thành công không có nghĩa XML đã qua **schema validation** hoặc tuân thủ chính sách bảo mật.
+- A timestamp without a timezone can be interpreted as different instants by different machines.
+- `BigDecimal` must preserve decimal precision; using `double` for money introduces binary floating-point representation errors.
+- `xs:base64Binary` enlarges XML beyond the raw payload size; large documents may need **MTOM/XOP** and appropriate resource controls.
+- An `XmlAdapter` can convert to a more convenient Java type, yet it can also silently alter data semantics or accept fewer values than the XSD permits.
+- A successful JAXB client call does not mean the XML passed **schema validation** or complied with security policies.
 
-Mục tiêu của bài là chọn kiểu XSD phù hợp, hiểu ánh xạ JAXB mặc định, viết adapter có kiểm soát, thiết kế xử lý binary theo dung lượng và kiểm thử hợp đồng SOAP ở ranh giới tích hợp.
+The goal of this lesson is to select appropriate XSD types, understand default JAXB mappings, write controlled adapters, design size-aware binary handling, and test SOAP contracts at the integration boundary.
 
-## 2. Bản đồ kiểu XSD ↔ Java/JAXB
+## 2. XSD ↔ Java/JAXB Type Map
 
-| XSD | Ý nghĩa trên wire | Ánh xạ JAXB thường gặp | Điểm cần quyết định |
+| XSD | Wire Meaning | Common JAXB Mapping | Key Decision |
 |---|---|---|---|
-| `xs:date` | Ngày theo ISO, có thể có timezone | `XMLGregorianCalendar` | Ngày nghiệp vụ không nên tự đổi sang một thời điểm UTC |
-| `xs:time` | Giờ trong ngày, timezone có thể tùy chọn | `XMLGregorianCalendar` | Giờ địa phương gắn với khu vực hay giờ có offset? |
-| `xs:dateTime` | Ngày + giờ; XML Schema 1.0 cho phép có hoặc không có timezone | `XMLGregorianCalendar` | Có bắt buộc offset/UTC hay không? |
-| `xs:decimal` | Số thập phân chính xác | `BigDecimal` | Độ chính xác, scale, làm tròn, currency |
-| `xs:integer`, `xs:long` | Số nguyên, có ràng buộc miền giá trị khác nhau | `BigInteger`, `Long`/`long` tùy kiểu | Không thay thập phân bằng integer khi hợp đồng chứa phần lẻ |
-| `xs:base64Binary` | Byte mã hóa base64 dưới dạng text XML | `byte[]`; có thể dùng `DataHandler` khi có MIME mapping | Dung lượng, MTOM, giới hạn giải mã |
-| `xs:hexBinary` | Byte biểu diễn bằng các cặp chữ số hex | `byte[]` | Hex dùng cho mã băm, khóa/định danh khi contract yêu cầu |
-| Kiểu Java cần chuyển đổi | Không nhất thiết có một XSD primitive tương ứng | `XmlAdapter<ValueType, BoundType>` | Chuẩn lexical, null, timezone, lỗi chuyển đổi |
+| `xs:date` | ISO calendar date, optionally with timezone | `XMLGregorianCalendar` | A business date should not silently shift to a UTC instant |
+| `xs:time` | Time of day, timezone optional | `XMLGregorianCalendar` | Local wall time tied to a region or time with an offset? |
+| `xs:dateTime` | Date + time; XML Schema 1.0 allows with or without timezone | `XMLGregorianCalendar` | Is an offset/UTC required or optional? |
+| `xs:decimal` | Exact decimal number | `BigDecimal` | Precision, scale, rounding, currency |
+| `xs:integer`, `xs:long` | Integers with differing value-range constraints | `BigInteger`, `Long`/`long` depending on type | Do not replace decimals with integers when the contract allows fractions |
+| `xs:base64Binary` | Base64-encoded bytes as XML text | `byte[]`; optionally `DataHandler` when MIME-mapped | Payload size, MTOM, decoding limits |
+| `xs:hexBinary` | Bytes encoded as pairs of hex digits | `byte[]` | Hex for hashes, keys/IDs when required by contract |
+| Custom Java types | No direct 1:1 XSD primitive | `XmlAdapter<ValueType, BoundType>` | Lexical form, null handling, timezones, conversion errors |
 
-Đây là **ánh xạ phổ biến**, không phải cam kết mọi công cụ sinh mã tạo cùng class và annotation. Phiên bản JAXB, binding customization, namespace và quy tắc sinh mã có thể thay đổi kết quả. Ở ứng dụng Jakarta hiện đại, JAXB dùng `jakarta.xml.bind.*`; API thời Java EE cũ dùng `javax.xml.bind.*`. Trong khi đó `javax.xml.datatype.XMLGregorianCalendar` thuộc JAXP trong JDK và vẫn mang tên `javax` trên Java mới.
+These are **common mappings**, not a guarantee that every code generator produces identical classes and annotations. JAXB version, binding customizations, namespaces, and codegen rules can alter output. In modern Jakarta applications, JAXB uses `jakarta.xml.bind.*`; legacy Java EE APIs used `javax.xml.bind.*`. Meanwhile `javax.xml.datatype.XMLGregorianCalendar` belongs to JAXP inside the JDK and retains the `javax` package name on modern Java.
 
 ~~~mermaid
 flowchart LR
   A["XSD/WSDL contract"] --> B["XML payload"]
   B --> C["Unmarshaller / JAXB"]
   C --> D["Boundary model"]
-  D --> E["Chuyển sang domain model"]
+  D --> E["Map to domain model"]
   E --> F["Business service"]
-  F --> G["Tạo response model"]
+  F --> G["Build response model"]
   G --> H["Marshaller / JAXB"]
-  H --> I["SOAP response đúng schema"]
+  H --> I["Schema-valid SOAP response"]
 ~~~
 
-Quyết định tốt thường là **giữ model biên theo XSD** và chuyển sang domain model theo quy tắc nghiệp vụ ở một lớp rõ ràng. Không nên ép entity database, `Instant` và kiểu tiền nội bộ xuất thẳng ra XML nếu như vậy làm đổi contract.
+A sound design practice is **keeping the boundary model aligned with the XSD** and translating to/from the domain model in an explicit layer according to business rules. Do not force database entities, `Instant`, and internal money types directly onto XML if doing so alters the contract.
 
-## 3. Xây XSD contract-first cho một receipt SOAP
+## 3. Designing a Contract-First XSD for a SOAP Receipt
 
-Giả sử SOAP operation `GetReceipt` trả về một biên nhận: thời điểm xử lý, ngày hạch toán, giờ đóng sổ, số tiền và nội dung tài liệu.
+Suppose a SOAP operation `GetReceipt` returns a receipt: processing timestamp, posting date, cutoff time, amount, and document content.
 
-Tạo file `receipt.xsd` minh họa:
+Illustrative `receipt.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,15 +99,15 @@ Tạo file `receipt.xsd` minh họa:
 </xs:schema>
 ~~~
 
-Giải thích các quyết định:
+Rationale behind these decisions:
 
-1. `processedAt` biểu diễn **thời điểm xử lý**; quy tắc nghiệp vụ của ví dụ là server luôn ghi offset hoặc `Z` (UTC). XSD 1.0 `xs:dateTime` tự nó **không bắt buộc phải có timezone**; cần kiểm tra quy tắc này tại boundary hoặc thiết kế validation bổ sung.
-2. `postingDate` là **ngày hạch toán**. Không chuyển một ngày thuần túy sang UTC midnight rồi đổi lại theo timezone khác nếu nghiệp vụ không yêu cầu.
-3. `cutoffTime` biểu diễn giờ đóng sổ; muốn xác định một *instant* duy nhất còn cần thông tin ngày và múi giờ/ngữ cảnh kinh doanh.
-4. `AmountType` mô tả số không âm, nhiều nhất 18 chữ số tổng cộng và 2 chữ số phần thập phân theo quy tắc XSD. `CurrencyCodeType` kiểm soát hình thức mã ba ký tự viết hoa, **không xác thực** mã đó có thuộc danh sách ISO 4217 đang áp dụng hay không.
-5. `document` là tùy chọn; `xmime:expectedContentTypes` là **gợi ý về MIME mapping** cho các công cụ hỗ trợ, không phải phép bảo đảm rằng byte thực sự là PDF hợp lệ.
+1. `processedAt` represents the **processing instant**; this example's business rule requires the server to always emit an offset or `Z` (UTC). XSD 1.0 `xs:dateTime` itself **does not mandate a timezone**; enforce this policy at the boundary or design additional validation.
+2. `postingDate` is the **posting calendar date**. Do not convert a pure date to UTC midnight and re-shift it into another timezone unless business rules dictate it.
+3. `cutoffTime` represents the daily cutoff time; pinpointing a unique *instant* would also require a date and an agreed timezone/context.
+4. `AmountType` specifies a non-negative number with at most 18 total digits and 2 fractional digits per XSD rules. `CurrencyCodeType` checks three uppercase letters syntactically, **without validating** whether the code is an active ISO 4217 currency.
+5. `document` is optional; `xmime:expectedContentTypes` is a **MIME-mapping hint** for supporting tools, not proof that the bytes actually form a valid PDF.
 
-Một response **về cấu trúc** theo XSD trên (bỏ trường document vì tùy chọn):
+A **structurally** compliant response per the XSD above (omitting the optional document field):
 
 ~~~xml
 <r:GetReceiptResponse xmlns:r="urn:demo:receipt:v1">
@@ -119,23 +119,23 @@ Một response **về cấu trúc** theo XSD trên (bỏ trường document vì 
 </r:GetReceiptResponse>
 ~~~
 
-Trong WSDL 1.1 document/literal, `wsdl:message` tham chiếu đến **global element** `tns:GetReceiptResponse` qua `wsdl:part/@element`. Spring-WS thường định tuyến tới `@Endpoint` bằng QName của root trong SOAP Body. Kiểu Java dùng bên trong không được làm thay đổi QName hoặc thứ tự con của payload.
+In WSDL 1.1 document/literal, `wsdl:message` references the **global element** `tns:GetReceiptResponse` via `wsdl:part/@element`. Spring-WS typically routes to `@Endpoint` by the SOAP Body root QName. Internal Java types must never alter the payload QName or child element order.
 
-## 4. Ngày giờ: phân biệt calendar date, wall time và instant
+## 4. Dates and Times: Calendar Date vs. Wall Time vs. Instant
 
-### 4.1. Ba ý nghĩa khác nhau
+### 4.1. Three Distinct Meanings
 
-| Câu hỏi nghiệp vụ | Kiểu phù hợp | Ví dụ | Java domain type thường dùng |
+| Business Question | Suitable Type | Example | Typical Java Domain Type |
 |---|---|---|---|
-| Đơn hàng được ghi nhận vào **ngày nào**? | `xs:date` | `2026-11-27` | `LocalDate` |
-| Quầy ngừng nhận giao dịch lúc **mấy giờ trong ngày**? | `xs:time` | `17:30:00` | `LocalTime` hoặc `OffsetTime` tùy contract |
-| Sự kiện xảy ra tại **thời điểm chính xác nào**? | `xs:dateTime` với offset rõ | `2026-11-27T09:18:00+07:00` | `Instant` hoặc `OffsetDateTime` |
+| On **which calendar date** was the order booked? | `xs:date` | `2026-11-27` | `LocalDate` |
+| At **what time of day** does the counter close? | `xs:time` | `17:30:00` | `LocalTime` or `OffsetTime` per contract |
+| At **which exact instant** did the event occur? | `xs:dateTime` with explicit offset | `2026-11-27T09:18:00+07:00` | `Instant` or `OffsetDateTime` |
 
-Một timezone như `Asia/Ho_Chi_Minh` mang thông tin **vùng thời gian** cùng quy tắc lịch sử/chính sách; offset `+07:00` là độ lệch tại một thời điểm. `xs:dateTime` có offset **không trực tiếp lưu ZoneId IANA**. Nếu hệ thống cần biết lịch/zone nguyên gốc, hãy thiết kế thêm field `zoneId` có quy tắc xác thực riêng.
+A timezone like `Asia/Ho_Chi_Minh` carries **region rules** including historical/policy transitions; an offset like `+07:00` is merely the displacement at a given point in time. An `xs:dateTime` with an offset **does not directly carry an IANA ZoneId**. If the system needs the original zone/calendar, add a dedicated `zoneId` field with its own validation rules.
 
-### 4.2. Đầu vào hợp lệ và rủi ro diễn giải
+### 4.2. Valid Inputs and Interpretation Risks
 
-Các lexical form dưới đây có thể hợp lệ với `xs:dateTime` trong XSD 1.0:
+All of these lexical forms are valid for `xs:dateTime` in XSD 1.0:
 
 ~~~text
 2026-11-27T09:18:00Z
@@ -144,9 +144,9 @@ Các lexical form dưới đây có thể hợp lệ với `xs:dateTime` trong X
 2026-11-27T09:18:00.123Z
 ~~~
 
-Dòng **không có timezone** không xác định duy nhất một instant toàn cầu. Nếu code dùng timezone mặc định của JVM để chuyển nó, cùng XML có thể trở thành hai kết quả khác nhau ở hai server.
+The line **without a timezone** does not identify a unique global instant. If code converts it using the JVM's default timezone, identical XML can produce two different instants on two servers.
 
-JAXB thường ánh xạ `xs:date`, `xs:time`, `xs:dateTime` sang `XMLGregorianCalendar`. Ví dụ đọc timezone:
+JAXB typically maps `xs:date`, `xs:time`, and `xs:dateTime` to `XMLGregorianCalendar`. Example inspecting the timezone:
 
 ~~~java
 import javax.xml.datatype.DatatypeConstants;
@@ -156,31 +156,31 @@ XMLGregorianCalendar xmlTime = response.getProcessedAt();
 
 if (xmlTime.getTimezone() == DatatypeConstants.FIELD_UNDEFINED) {
     throw new IllegalArgumentException(
-            "processedAt phải có UTC offset theo hợp đồng nghiệp vụ");
+            "processedAt must include a UTC offset per business contract");
 }
 
-// Khi đã xác định offset, mới chuyển có chủ đích sang Instant.
+// Only once an offset is verified, intentionally convert to Instant.
 java.time.Instant instant = xmlTime
         .toGregorianCalendar()
         .toZonedDateTime()
         .toInstant();
 ~~~
 
-`getTimezone()` trả số **phút lệch UTC** hoặc `FIELD_UNDEFINED`. Đoạn code chỉ xử lý trường `processedAt` theo policy bắt buộc offset; với `postingDate`, không nên dùng cùng cách chuyển sang instant chỉ để dễ thao tác. Với `cutoffTime`, nếu muốn biết instant thì phải ghép thêm một ngày và timezone/offset đã thống nhất.
+`getTimezone()` returns the **UTC offset in minutes** or `FIELD_UNDEFINED`. This snippet applies solely to `processedAt` under an offset-required policy; for `postingDate`, never apply the same conversion to an instant just for convenience. For `cutoffTime`, obtaining an instant requires pairing it with a date and an agreed timezone/offset.
 
-### 4.3. Chú ý thay đổi múi giờ và tính tương thích
+### 4.3. Watch Out for Timezone Shifts and Compatibility
 
-- **Không chuẩn hóa tất cả giá trị thời gian thành `LocalDateTime`.** Nó không chứa offset, dễ làm mất ý nghĩa thời điểm.
-- **Không tự thêm `Z`** cho timestamp thiếu offset. Đó là một giả định nghiệp vụ, không phải chuyển đổi an toàn.
-- **Không gộp ngày hạch toán với thời điểm xử lý.** Một giao dịch xử lý lúc 00:15 ở nước A có thể hạch toán theo ngày kinh doanh khác ở nước B.
-- **Không dùng format theo locale của máy** như `dd/MM/yyyy HH:mm` làm wire format; cần tuân thủ lexical XML Schema.
-- Nếu cần quy định **bắt buộc có timezone** một cách máy kiểm tra được, XSD 1.1 có `explicitTimezone` nhưng hỗ trợ trên các stack SOAP có thể không đồng đều. Với XSD 1.0, nên kết hợp schema và kiểm tra policy nghiệp vụ hoặc ràng buộc lexical được thiết kế cẩn thận.
+- **Do not normalize every temporal value to `LocalDateTime`.** It drops offset information and obscures instant semantics.
+- **Do not silently append `Z`** to offset-less timestamps. That is a business assumption, not a safe conversion.
+- **Do not conflate posting date with processing instant.** A transaction processed at 00:15 in country A may belong to a different business date in country B.
+- **Do not use machine locale formats** such as `dd/MM/yyyy HH:mm` on the wire; always adhere to XML Schema lexical syntax.
+- If you need machine-enforceable **required timezones**, XSD 1.1 provides `explicitTimezone`, though support varies across SOAP stacks. Under XSD 1.0, combine schema checks with business policy enforcement or carefully crafted lexical restrictions.
 
-## 5. Decimal: giữ chính xác và kiểm soát làm tròn
+## 5. Decimals: Preserving Precision and Controlling Rounding
 
-### 5.1. Vì sao dùng BigDecimal?
+### 5.1. Why Use `BigDecimal`?
 
-`xs:decimal` là số thập phân chính xác, không sử dụng biểu diễn dấu phẩy động nhị phân như Java `double`. Cách ánh xạ JAXB phổ biến là `java.math.BigDecimal`:
+`xs:decimal` represents exact decimal numbers without binary floating-point approximation like Java `double`. The standard JAXB mapping is `java.math.BigDecimal`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -190,103 +190,103 @@ BigDecimal amount = new BigDecimal("125000.50");
 BigDecimal taxRate = new BigDecimal("0.10");
 BigDecimal tax = amount.multiply(taxRate);
 
-// Chỉ làm tròn khi quy tắc nghiệp vụ thực sự yêu cầu.
+// Round only when business rules explicitly require it.
 BigDecimal taxRounded = tax.setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Không khởi tạo `new BigDecimal(0.1)` khi cần giá trị thập phân chính xác theo chữ số người dùng nhập. Dùng constructor nhận **chuỗi** hoặc `BigDecimal.valueOf(...)` khi nguồn dữ liệu đã là double và bạn hiểu hệ quả. Với tiền tệ, tốt hơn lấy chính giá trị thập phân nguyên thủy từ contract/DB.
+Never construct `new BigDecimal(0.1)` when exact user-entered decimal digits are required. Use the **String** constructor, or `BigDecimal.valueOf(...)` only when the source is already a `double` and you understand the implications. For monetary values, keep exact decimal representations from the contract/DB throughout.
 
-### 5.2. Scale, precision và fractionDigits không phải một thứ
+### 5.2. Scale, Precision, and `fractionDigits` Are Not the Same Thing
 
-- **Precision** của `BigDecimal` là số chữ số của *unscaled value* (không tính dấu và dấu thập phân theo cách thể hiện object).
-- **Scale** là số chữ số vị trí phần thập phân theo cách biểu diễn Java, có thể là âm.
-- **`xs:totalDigits`** và **`xs:fractionDigits`** là ràng buộc XSD trên giá trị số thập phân; không nên đồng nhất máy móc với thuộc tính precision/scale của một instance `BigDecimal`, đặc biệt khi có số 0 cuối hoặc dạng biểu diễn khác nhau.
-- `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` là `false` do khác scale, nhưng `compareTo(...) == 0` vì cùng giá trị số học.
+- **`BigDecimal` precision** is the total number of digits in the *unscaled value* (excluding sign and decimal point).
+- **Scale** is the number of digits to the right of the decimal point in Java's representation (which can be negative).
+- **`xs:totalDigits`** and **`xs:fractionDigits`** are XSD constraints on the decimal value; do not mechanically equate them with an instance's `precision()`/`scale()`, especially with trailing zeros or alternative lexical forms.
+- `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` is `false` due to differing scale, whereas `compareTo(...) == 0` is true because their numeric values match.
 
-Ví dụ kiểm soát scale mà **không âm thầm làm tròn**:
+Example checking scale **without silent rounding**:
 
 ~~~java
 BigDecimal input = new BigDecimal("123.456");
 try {
     BigDecimal normalized = input.setScale(2, RoundingMode.UNNECESSARY);
-    // Nếu thành công, giá trị đã có thể biểu diễn chính xác với 2 số lẻ.
+    // If successful, the value can be represented exactly with 2 decimal places.
 } catch (ArithmeticException ex) {
-    // Reject hoặc đưa vào quy trình làm tròn đã được thỏa thuận.
+    // Reject or route through an agreed rounding policy.
 }
 ~~~
 
-Trong bài này `AmountType` có `fractionDigits="2"` nên giá trị thập phân có phần lẻ khác 0 quá hai vị trí không phù hợp. Tuy vậy, XML `125000.500` và `125000.50` có thể biểu diễn **cùng một giá trị số**; cách một validator áp dụng facet phụ thuộc quy tắc giá trị của XML Schema, không chỉ việc đếm ký tự sau dấu chấm. Đừng dùng một regex tự viết thay cho validator XSD rồi coi là tương đương.
+Here `AmountType` specifies `fractionDigits="2"`, so values with non-zero digits beyond two decimal places violate the contract. However, XML `125000.500` and `125000.50` represent **the same numeric value**; how a validator enforces facets follows XML Schema value rules rather than simply counting characters after the dot. Never substitute a handwritten regex for an XSD validator and assume they are equivalent.
 
-### 5.3. Decimal khác currency
+### 5.3. Decimal Is Not Currency
 
-`125000.50` không cho biết số tiền theo đơn vị nào, có cần làm tròn theo đơn vị tiền hay không hoặc có thể âm trong giao dịch hoàn tiền không. XSD nên mô tả rõ ý nghĩa của field và có currency ở nơi phù hợp, nhưng:
+`125000.50` does not tell you which currency unit is used, whether subunit rounding applies, or whether negative amounts are allowed for refunds. The XSD should clearly document field meaning and include currency where appropriate, noting that:
 
-- `fractionDigits="2"` là quyết định **contract**, không phải quy tắc phù hợp cho mọi đồng tiền.
-- Làm tròn thuế, phí, số dư phải dựa trên **quy tắc nghiệp vụ**, không mặc định dùng HALF_UP hay HALF_EVEN.
-- Nếu tiền bị chuyển sang double ở bất kỳ lớp nào, có thể mất tính chính xác dù SOAP message dùng `xs:decimal`.
-- Khi serialize, `BigDecimal.toPlainString()` hữu ích để tránh dạng exponent trong các đường chuyển đổi thủ công; hãy để JAXB serializer tạo lexical form đúng `xs:decimal` và kiểm tra XML thực tế.
+- `fractionDigits="2"` is a **contract** choice, not valid for every currency.
+- Rounding for taxes, fees, and balances must follow **business rules**, never defaulting blindly to `HALF_UP` or `HALF_EVEN`.
+- Passing money through a `double` in any layer can corrupt precision even when SOAP uses `xs:decimal`.
+- During manual serialization, `BigDecimal.toPlainString()` avoids scientific notation; let the JAXB serializer produce valid `xs:decimal` lexical output and inspect the actual XML.
 
-Bảng smoke test giá trị:
+Value smoke-test table:
 
-| Trường hợp | Mong đợi |
+| Case | Expectation |
 |---|---|
-| `0` hoặc `0.00` | Hợp lệ vì `minInclusive="0"` |
-| `125000.50` | Hợp lệ |
-| `-0.01` | Không hợp lệ |
-| `123.456` | Không hợp lệ do phần lẻ vượt giới hạn |
-| Số có quá 18 chữ số có nghĩa | Không hợp lệ do `totalDigits` |
-| `1.2E3` | Không phải lexical form hợp lệ của `xs:decimal` |
+| `0` or `0.00` | Valid since `minInclusive="0"` |
+| `125000.50` | Valid |
+| `-0.01` | Invalid |
+| `123.456` | Invalid due to fractional digits exceeding limit |
+| Number with over 18 significant digits | Invalid due to `totalDigits` |
+| `1.2E3` | Not a valid lexical form for `xs:decimal` |
 
-Một hệ thống SOAP contract-first cần test cả **giá trị biên** và **XML lexical form**, không chỉ kết quả phép cộng/trừ Java.
+A contract-first SOAP service must test both **boundary values** and **XML lexical forms**, not just Java arithmetic results.
 
-## 6. Dữ liệu nhị phân: base64Binary, hexBinary và MTOM
+## 6. Binary Data: `base64Binary`, `hexBinary`, and MTOM
 
-### 6.1. XML không truyền byte tùy ý như text thông thường
+### 6.1. XML Does Not Carry Raw Bytes Like Ordinary Text
 
-XML là định dạng văn bản. Khi cần mang byte tùy ý trong một phần tử, XSD có hai kiểu phổ biến:
+XML is a text format. To carry arbitrary bytes inside an element, XSD provides two common types:
 
-- **`xs:base64Binary`:** biểu diễn byte thành ký tự Base64. Ví dụ 5 byte của chuỗi ASCII `Hello` được biểu diễn thành `SGVsbG8=`.
-- **`xs:hexBinary`:** biểu diễn mỗi byte bằng hai ký tự hex. Cùng 5 byte sẽ thành `48656C6C6F`.
+- **`xs:base64Binary`:** encodes bytes as Base64 characters. For example, the 5 ASCII bytes of `Hello` encode to `SGVsbG8=`.
+- **`xs:hexBinary`:** encodes each byte as two hexadecimal digits. The same 5 bytes become `48656C6C6F`.
 
 ~~~xml
 <xs:element name="inlineData" type="xs:base64Binary"/>
 <xs:element name="digest" type="xs:hexBinary"/>
 ~~~
 
-Instance tương ứng:
+Corresponding instances:
 
 ~~~xml
 <r:inlineData xmlns:r="urn:demo:receipt:v1">SGVsbG8=</r:inlineData>
 <r:digest xmlns:r="urn:demo:receipt:v1">48656C6C6F</r:digest>
 ~~~
 
-Trong Java/JAXB, cả hai có thể ánh xạ sang `byte[]`. Nhưng phần **lexical XML** hoàn toàn khác; nếu sai loại encoder hoặc khai báo XSD thì receiver có thể từ chối.
+In Java/JAXB, both can map to `byte[]`. However, their **XML lexical formats** are completely different; using the wrong encoder or XSD declaration will cause the receiver to reject the payload.
 
-Ở ví dụ XSD phần 3, `document` là `xs:base64Binary`. Một SOAP payload nhỏ có thể gửi inline:
+In section 3's XSD, `document` is `xs:base64Binary`. A small SOAP payload can send it inline:
 
 ~~~xml
 <r:document xmlns:r="urn:demo:receipt:v1">SGVsbG8=</r:document>
 ~~~
 
-Đây chỉ là **5 byte demo "Hello"**, không phải một PDF. Không suy ra file đúng định dạng PDF từ tên trường, MIME type hoặc giá trị Base64. Với tài liệu thực tế cần xác thực kiểu file, định dạng, dung lượng, malware policy và tính toàn vẹn theo yêu cầu nghiệp vụ.
+This is merely **the 5 demo bytes for "Hello"**, not a PDF. Never assume a file is a valid PDF based on field name, MIME type, or Base64 encoding. For real documents, validate file signature, format, size, malware policy, and integrity per business requirements.
 
-### 6.2. Kích thước và chi phí của Base64
+### 6.2. Size and Cost of Base64
 
-Base64 mã hóa mỗi 3 byte thành 4 ký tự, nên phần nội dung đã mã hóa dài xấp xỉ **4/3 dữ liệu gốc** (chưa tính XML, header, dấu xuống dòng và chi phí parser). Với file 12 MiB, phần base64 nguyên thủy sẽ khoảng 16 MiB.
+Base64 encodes every 3 bytes into 4 characters, making the encoded content roughly **4/3 the original byte size** (excluding XML tags, headers, line breaks, and parser overhead). For a 12 MiB file, raw Base64 text is roughly 16 MiB.
 
-Một số hệ quả:
+Consequences:
 
-1. SOAP Envelope lớn hơn và tốn băng thông hơn.
-2. Parser XML có thể giữ chuỗi và dữ liệu giải mã trong bộ nhớ cùng lúc.
-3. `byte[]` có thể khiến ứng dụng nạp toàn bộ tài liệu vào heap.
-4. Schema validation, canonicalization và chữ ký XML có thể làm tăng CPU và bộ nhớ.
-5. Một request hợp lệ về cú pháp vẫn có thể gây quá tải nếu không đặt giới hạn dung lượng.
+1. Larger SOAP Envelopes and higher bandwidth consumption.
+2. XML parsers may hold both the encoded string and decoded bytes in memory simultaneously.
+3. `byte[]` forces the application to load the entire document into the heap.
+4. Schema validation, canonicalization, and XML signatures amplify CPU and memory load.
+5. Even a syntactically valid request can exhaust resources if size limits are absent.
 
-Với blob lớn, **MTOM (Message Transmission Optimization Mechanism)** và **XOP (XML-binary Optimized Packaging)** cho phép tối ưu việc truyền phần binary ra thành MIME attachment, tránh nhúng toàn bộ Base64 text trong XML body.
+For large blobs, **MTOM (Message Transmission Optimization Mechanism)** and **XOP (XML-binary Optimized Packaging)** optimize transmission by moving binary data into MIME attachments instead of embedding huge Base64 text inside the XML body.
 
-### 6.3. MTOM/XOP không phải một schema type mới
+### 6.3. MTOM/XOP Is Not a New Schema Type
 
-Hợp đồng XSD vẫn khai báo `xs:base64Binary`. Khi giao thức và hai đầu tương thích MTOM, SOAP request/response trên dây có thể là **MIME multipart**, trong đó SOAP XML chứa tham chiếu:
+The XSD contract still declares `xs:base64Binary`. When both endpoints and the protocol support MTOM, the SOAP message on the wire becomes a **MIME multipart** package in which the SOAP XML contains an include reference:
 
 ~~~xml
 <r:document xmlns:r="urn:demo:receipt:v1"
@@ -295,33 +295,33 @@ Hợp đồng XSD vẫn khai báo `xs:base64Binary`. Khi giao thức và hai đ�
 </r:document>
 ~~~
 
-Đây chỉ là **mảnh XML được trích ra từ MTOM/XOP package**, không phải toàn bộ request hợp lệ để gửi bằng `curl -H "Content-Type: text/xml"`. MIME package thực còn có root part, boundary, content ID và các part binary; content type thường là `multipart/related` với thông tin `application/xop+xml` và SOAP version tương ứng.
+This is only an **XML fragment extracted from an MTOM/XOP package**, not a standalone request you can send with `curl -H "Content-Type: text/xml"`. The actual MIME package includes a root part, boundaries, content IDs, and binary parts; the `Content-Type` is typically `multipart/related` referencing `application/xop+xml` and the matching SOAP version.
 
-- Ở **mô hình XML**, element `document` vẫn tương ứng nội dung nhị phân `xs:base64Binary`.
-- Ở **mô hình đóng gói**, binary có thể nằm trong một MIME part bên ngoài SOAP XML.
-- Không phải cứ bật MTOM thì **mọi** blob đều thành attachment: runtime có thể inline các dữ liệu nhỏ hoặc áp dụng tiêu chí tối ưu riêng.
-- MTOM không tự tạo ra chữ ký hay encryption. Nếu đối tác dùng WS-Security, phải cấu hình profile/policy có xử lý attachments và XOP đúng cách.
+- In the **XML infoset model**, `document` still represents `xs:base64Binary` binary content.
+- In the **wire packaging model**, the binary bytes live in an external MIME part outside the SOAP XML.
+- Enabling MTOM does **not** turn every blob into an attachment automatically: the runtime may inline small payloads or apply threshold policies.
+- MTOM does not inherently sign or encrypt attachments. If a partner uses WS-Security, configure a profile/policy that properly handles attachments and XOP.
 
-### 6.4. Khi nào dùng byte[] và khi nào dùng DataHandler?
+### 6.4. When to Use `byte[]` vs. `DataHandler`
 
-| Nhu cầu | Kiểu Java thường chọn | Đánh đổi |
+| Requirement | Typical Java Type | Trade-off |
 |---|---|---|
-| Payload rất nhỏ, dễ test | `byte[]` | Đơn giản, nhưng dữ liệu thường nằm trong heap |
-| File tương đối lớn, cần MIME/MTOM | `jakarta.activation.DataHandler` hoặc abstraction stream phù hợp | Có thể tránh giữ toàn bộ trong một `byte[]`; mức streaming thực phụ thuộc runtime |
-| Hash/digest nhị phân | `byte[]` + XSD `hexBinary`/`base64Binary` được chốt | Phải thống nhất thuật toán và encoding |
-| Tài liệu không được phép xuất ra SOAP Body | Giao thức tải file riêng + metadata/tham chiếu | Thêm giao thức/lifecycle, nhưng có thể dễ giới hạn hơn với file lớn |
+| Very small payloads, easy testing | `byte[]` | Simple, though data stays in the heap |
+| Larger files requiring MIME/MTOM | `jakarta.activation.DataHandler` or suitable stream abstraction | Avoids holding the entire payload in one `byte[]`; actual streaming depends on runtime |
+| Binary hashes/digests | `byte[]` + agreed `hexBinary`/`base64Binary` XSD | Must agree on algorithm and encoding |
+| Documents too large for SOAP Body | Separate file transfer protocol + metadata/reference | Adds protocol/lifecycle, yet gives tighter control for large files |
 
-Khi sử dụng `DataHandler`, hãy xem cấu hình spool file/threshold, thời gian sống input stream, kiểm tra kích thước **trước và sau giải mã** và dọn dữ liệu tạm. **MTOM không bảo đảm zero-copy** và không đảm bảo server không đọc file vào RAM; điều đó phụ thuộc đường triển khai cụ thể.
+When using `DataHandler`, check temp-file spooling/threshold settings, input stream lifetimes, size checks **before and after decoding**, and temp-file cleanup. **MTOM does not guarantee zero-copy** or guarantee the server avoids buffering in RAM; that depends on the exact runtime pipeline.
 
-## 7. JAXB adapter tùy chỉnh: khi schema đúng nhưng domain model khác
+## 7. Custom JAXB Adapters: When the Schema Is Right but the Domain Model Differs
 
-### 7.1. XmlAdapter làm việc ở ranh giới nào?
+### 7.1. Where Does `XmlAdapter` Operate?
 
-Trong JAXB/Jakarta XML Binding, `XmlAdapter<ValueType, BoundType>` biến giá trị mà JAXB hiểu trên wire (`ValueType`) thành đối tượng Java muốn dùng (`BoundType`) và ngược lại.
+In JAXB/Jakarta XML Binding, `XmlAdapter<ValueType, BoundType>` converts between the wire representation JAXB understands (`ValueType`) and the Java object you want to use (`BoundType`), in both directions.
 
 ~~~mermaid
 flowchart LR
-    XML["XML theo XSD"] --> JAXB["JAXB lexical value"]
+    XML["XSD-compliant XML"] --> JAXB["JAXB lexical value"]
     JAXB -->|unmarshal| AD["XmlAdapter"]
     AD --> JAVA["Java domain value"]
     JAVA -->|marshal| AD
@@ -329,7 +329,7 @@ flowchart LR
     JAXB --> XML
 ~~~
 
-Ví dụ chuyển `xs:dateTime` thành `Instant`. Contract yêu cầu timestamp phải có timezone/offset và muốn quy về một thời điểm tuyệt đối. Ta dùng adapter không phụ thuộc timezone hệ thống.
+Example converting `xs:dateTime` to `Instant`. The contract requires timestamps to carry a timezone/offset and maps them to an absolute instant, without depending on the host's default timezone.
 
 ~~~java
 package com.example.receipt.xml;
@@ -347,7 +347,7 @@ public final class InstantOffsetAdapter
         if (text == null) {
             return null;
         }
-        // Bắt buộc Z hoặc +/-HH:MM; không tự gán timezone mặc định.
+        // Require Z or +/-HH:MM; never assume a default timezone.
         return OffsetDateTime.parse(
                 text, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 .toInstant();
@@ -358,13 +358,13 @@ public final class InstantOffsetAdapter
         if (instant == null) {
             return null;
         }
-        // Quy ước đầu ra: UTC ISO-8601 với hậu tố Z.
+        // Output convention: UTC ISO-8601 with trailing Z.
         return DateTimeFormatter.ISO_INSTANT.format(instant);
     }
 }
 ~~~
 
-Annotation ở trường JAXB-bound (minh họa một DTO có accessor theo field):
+Annotating the JAXB-bound field (illustrating a DTO using field access):
 
 ~~~java
 import java.time.Instant;
@@ -391,13 +391,13 @@ public class ReceiptXmlModel {
 }
 ~~~
 
-**Phạm vi ví dụ:** adapter + field này minh họa cách chuyển một giá trị. Class trên không phải JAXB model hoàn chỉnh của `GetReceiptResponse` ở phần 3 (còn nhiều field và namespace), không được dùng để công bố lại WSDL code-first. Với mô hình sinh từ XSD, cần cấu hình **external binding customization** hoặc cơ chế cấu hình JAXB thích hợp để giữ adapter qua các lần regenerate; đừng sửa trực tiếp generated source rồi hy vọng thay đổi còn nguyên.
+**Example scope:** this adapter + field illustrates converting a single value. This class is not the complete JAXB model for section 3's `GetReceiptResponse` (which has additional fields and namespaces), and should not be used to republish a code-first WSDL. For XSD-generated models, use **external binding customizations** or appropriate JAXB configuration so the adapter survives regeneration; never hand-edit generated sources expecting changes to persist.
 
-**Giới hạn có chủ đích:** `xs:dateTime` cho phép timestamp không offset, trong khi `InstantOffsetAdapter` từ chối loại đó. Đây là quy tắc ứng dụng được đưa ra bởi contract nghiệp vụ, chưa được XSD 1.0 `xs:dateTime` nguyên thủy biểu đạt hết. Nếu đối tác gửi dạng không offset nhưng vẫn coi là hợp lệ, adapter này sẽ lỗi; cần thống nhất policy với bên gửi hoặc dùng `XMLGregorianCalendar` để giữ nguyên semantics.
+**Deliberate restriction:** `xs:dateTime` permits timestamps without offsets, whereas `InstantOffsetAdapter` rejects them. This is an application-level business contract rule not fully captured by raw XSD 1.0 `xs:dateTime`. If a partner validly sends offset-less timestamps, this adapter will fail; align policies with the sender or retain `XMLGregorianCalendar` to preserve exact schema semantics.
 
-### 7.2. Adapter cho LocalDate chỉ khi đã rõ policy
+### 7.2. `LocalDate` Adapters Only When Policy Is Explicit
 
-Với `xs:date` không có timezone, Java `LocalDate` là kiểu domain tự nhiên. Nhưng `xs:date` có thể bao gồm timezone offset; adapter đơn giản sau **chỉ phù hợp** với hợp đồng quy định rõ ngày dạng `yyyy-MM-dd`, không offset:
+For `xs:date` without timezones, Java `LocalDate` is a natural domain type. However, `xs:date` can include a timezone offset; the simple adapter below is **only appropriate** when the contract explicitly mandates `yyyy-MM-dd` dates with no offset:
 
 ~~~java
 import java.time.LocalDate;
@@ -420,42 +420,42 @@ public final class IsoLocalDateAdapter
 }
 ~~~
 
-Không dùng adapter này cho mọi `xs:date` tùy ý: XSD có thể cho phép timezone và các trường hợp năm đặc biệt mà `LocalDate.parse` theo ISO_DATE thông thường không bao phủ. Với đối tác yêu cầu mọi lexical form hợp lệ của XSD, giữ `XMLGregorianCalendar` hoặc viết bộ chuyển đổi/kiểm chứng tương thích đúng profile đã chốt.
+Do not apply this adapter indiscriminately to every `xs:date`: XSD allows timezone suffixes and edge-case year formats not covered by standard `ISO_LOCAL_DATE`. When partners require full XSD lexical coverage, retain `XMLGregorianCalendar` or write a converter/validator tailored to the agreed profile.
 
-### 7.3. Adapter không nên sửa dữ liệu âm thầm
+### 7.3. Adapters Should Never Silently Mutate Data
 
-Nguyên tắc cho một `XmlAdapter` chất lượng:
+Principles for a solid `XmlAdapter`:
 
-1. **Xác định rõ policy:** input nào hợp lệ, timezone có bắt buộc, định dạng đầu ra có canonicalization hay không.
-2. **Chuyển đổi hai chiều ổn định:** marshal/unmarshal round-trip không làm mất thông tin nghiệp vụ quan trọng.
-3. **Tôn trọng null và optional:** phân biệt vắng mặt, `xsi:nil="true"` và chuỗi rỗng nếu contract có ý nghĩa khác nhau.
-4. **Báo lỗi rõ:** sai định dạng thì tạo lỗi conversion được ánh xạ SOAP Fault có kiểm soát, không im lặng đổi sang default.
-5. **Không giấu rounding:** nếu decimal vượt fractionDigits, từ chối hoặc áp dụng luật làm tròn đã chốt với nghiệp vụ.
-6. **Không phụ thuộc máy:** tránh `ZoneId.systemDefault()`, `Locale.getDefault()` và format theo cài đặt vùng khi đang xử lý wire format.
-7. **Không nhúng dữ liệu nhạy cảm vào exception/log:** đặc biệt số tài khoản, ngày sinh, tài liệu và token.
+1. **Define explicit policy:** which inputs are valid, whether timezones are required, and whether output is canonicalized.
+2. **Preserve bidirectional fidelity:** marshal/unmarshal round-trips must not lose critical business information.
+3. **Respect null and optional semantics:** distinguish absent, `xsi:nil="true"`, and empty strings where the contract separates them.
+4. **Fail loudly:** invalid formats should trigger a controlled conversion failure mapped to a SOAP Fault rather than silently falling back to defaults.
+5. **Never hide rounding:** if decimals exceed `fractionDigits`, reject or apply an explicitly agreed business rounding rule.
+6. **Stay host-independent:** avoid `ZoneId.systemDefault()`, `Locale.getDefault()`, and regional formatting on wire formats.
+7. **Keep sensitive data out of exceptions/logs:** especially account numbers, birthdates, documents, and tokens.
 
-### 7.4. Có nên adapter BigDecimal thành String?
+### 7.4. Should You Adapt `BigDecimal` to `String`?
 
-Thường **không cần**: JAXB đã ánh xạ `xs:decimal` sang `BigDecimal`. Chỉ viết adapter nếu thật sự cần domain type riêng như `Money` mang currency và quy tắc nghiệp vụ, và nhớ rằng XSD của hai field `amount` + `currency` không được tự biến thành một XML text value. Adapter JAXB một field không thể tùy tiện thay đổi cấu trúc của hai sibling elements trên wire.
+Usually **no**: JAXB already maps `xs:decimal` to `BigDecimal`. Write an adapter only if you truly need a dedicated domain type like `Money` carrying currency and business rules—remembering that two separate XSD fields `amount` + `currency` cannot be collapsed into one XML text value by a single-field JAXB adapter.
 
-Nếu muốn `Money` trong domain layer, một hướng dễ kiểm soát hơn là:
+If you want `Money` in the domain layer, a cleaner approach is:
 
 ~~~java
-// Boundary JAXB model vẫn có amount và currency.
+// Boundary JAXB model retains separate amount and currency fields.
 BigDecimal amount = xmlResponse.getAmount();
 String currency = xmlResponse.getCurrency();
 
-// Chuyển thành domain object theo một chính sách riêng.
+// Map to domain object via an explicit policy.
 Money money = Money.of(amount, currency);
 ~~~
 
-Đoạn này là ý tưởng tích hợp domain model: `Money` và `xmlResponse` phải được định nghĩa trong ứng dụng. Nó giữ XSD làm nguồn sự thật, đồng thời tách validation XML khỏi business rules về tiền tệ.
+This illustrates domain model integration: `Money` and `xmlResponse` are defined in your application. It keeps the XSD as the source of truth while separating XML validation from monetary business rules.
 
-## 8. Cấu hình OXM và MTOM trong Spring Web Services
+## 8. Configuring OXM and MTOM in Spring Web Services
 
-### 8.1. Jaxb2Marshaller cho SOAP client
+### 8.1. `Jaxb2Marshaller` for a SOAP Client
 
-Spring OXM cung cấp `org.springframework.oxm.jaxb.Jaxb2Marshaller`. Với `WebServiceTemplate`, có thể dùng một marshaller cho request và response:
+Spring OXM provides `org.springframework.oxm.jaxb.Jaxb2Marshaller`. With `WebServiceTemplate`, one marshaller can handle both requests and responses:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -469,7 +469,7 @@ public class ReceiptSoapClientConfig {
     @Bean
     public Jaxb2Marshaller receiptMarshaller() {
         Jaxb2Marshaller m = new Jaxb2Marshaller();
-        // Package phải chứa lớp đã sinh từ XSD.
+        // Package must contain XSD-generated classes.
         m.setContextPath("com.example.receipt.contract");
         m.setMtomEnabled(true);
         return m;
@@ -486,13 +486,13 @@ public class ReceiptSoapClientConfig {
 }
 ~~~
 
-Để chạy được, cần JAXB API/runtime tương thích với phiên bản Spring; package `com.example.receipt.contract` thực sự chứa model mà JAXB nhận diện (`ObjectFactory` hoặc `jaxb.index` phù hợp); SOAP message factory/transport hỗ trợ attachments. `setMtomEnabled(true)` bật hỗ trợ MTOM ở JAXB marshaller; **không tự động bảo đảm server, gateway và đối tác đã hỗ trợ MTOM**.
+To run properly, you need a JAXB API/runtime compatible with your Spring version, a `com.example.receipt.contract` package containing discoverable JAXB models (`ObjectFactory` or valid `jaxb.index`), and a SOAP message factory/transport supporting attachments. `setMtomEnabled(true)` enables MTOM on the JAXB marshaller; **it does not guarantee the server, gateways, or partners support MTOM**.
 
-Đối với Spring-WS `@Endpoint` ở server, method argument và return adapter có cơ chế JAXB riêng. **Không mặc định bean client `receiptMarshaller` cũng đang được mọi endpoint adapter sử dụng**. Nếu có custom `XmlAdapter` và MTOM, hãy xác minh cả chiều server/client.
+For server-side Spring-WS `@Endpoint` methods, argument and return-value adapters have their own JAXB resolution mechanisms. **Do not assume the client `receiptMarshaller` bean is automatically used by every server endpoint adapter**. When using custom `XmlAdapter`s and MTOM, verify both server and client sides.
 
-### 8.2. Gọi dịch vụ với WebServiceTemplate
+### 8.2. Invoking the Service with `WebServiceTemplate`
 
-Ví dụ giả định `GetReceiptRequest` và `GetReceiptResponse` đã được sinh từ XSD:
+Example assuming `GetReceiptRequest` and `GetReceiptResponse` were generated from the XSD:
 
 ~~~java
 GetReceiptRequest request = new GetReceiptRequest();
@@ -506,11 +506,11 @@ BigDecimal amount = response.getAmount();
 XMLGregorianCalendar processedAt = response.getProcessedAt();
 ~~~
 
-Đoạn này minh họa luồng gọi, không phải chương trình Java độc lập. Cần import, bean injection, endpoint thực, bảo mật, timeout và fault handling. Một số schema sinh `JAXBElement<GetReceiptRequest>` và `JAXBElement<GetReceiptResponse>` qua `ObjectFactory` thay vì tạo class có root annotation; lúc đó phải marshal/unmarshal đúng root object.
+This snippet shows the call flow rather than a standalone Java program; real code requires imports, bean injection, live endpoints, security, timeouts, and fault handling. Some schemas generate `JAXBElement<GetReceiptRequest>` and `JAXBElement<GetReceiptResponse>` via `ObjectFactory` instead of `@XmlRootElement`-annotated classes; in that case, marshal and unmarshal the root wrapper properly.
 
-### 8.3. DataHandler thay cho byte[]
+### 8.3. `DataHandler` Instead of `byte[]`
 
-Một JAXB-bound model có thể mang binary bằng `DataHandler`:
+A JAXB-bound model can carry binary data via `DataHandler`:
 
 ~~~java
 import jakarta.activation.DataHandler;
@@ -522,9 +522,9 @@ import jakarta.xml.bind.annotation.XmlMimeType;
 private DataHandler document;
 ~~~
 
-Đây là **mảnh field**, không phải toàn bộ lớp JAXB. Nếu model được sinh từ XSD có `xmime:expectedContentTypes`, một số JAXB tools có thể chọn `DataHandler` thay `byte[]`; kết quả tùy tooling và binding configuration. Phải xem mã sinh thật.
+This is a **field snippet**, not a complete JAXB class. When models are generated from XSDs bearing `xmime:expectedContentTypes`, some JAXB tools select `DataHandler` instead of `byte[]` depending on tooling and binding configs. Always inspect the generated code.
 
-Đặt nguồn file đáng tin cậy cho DTO ví dụ:
+Populating from a trusted file source in an illustrative DTO:
 
 ~~~java
 import jakarta.activation.DataHandler;
@@ -536,39 +536,39 @@ DataHandler content = new DataHandler(new FileDataSource(file));
 response.setDocument(content);
 ~~~
 
-`setDocument` chỉ tồn tại nếu DTO có accessor phù hợp. Không xây đường dẫn file từ input chưa tin cậy; kiểm tra quyền, path traversal, dung lượng, content type thực và thời gian sống stream. MIME type hay phần mở rộng `.pdf` không chứng minh nội dung an toàn.
+`setDocument` exists only if the DTO provides that accessor. Never build file paths from untrusted input; verify permissions, path traversal protection, size, true content type, and stream lifetimes. A MIME header or `.pdf` extension never proves the content is safe.
 
-### 8.4. Vai trò các tầng với MTOM
+### 8.4. Layer Responsibilities with MTOM
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| XSD/WSDL | Quy định `xs:base64Binary`, MIME hints và policy theo contract |
-| JAXB model | Biểu diễn nhị phân bằng `byte[]` hoặc `DataHandler` |
-| OXM | Marshal/unmarshal XML, dùng attachment khi MTOM được hỗ trợ |
-| SOAP message factory | Tạo SOAP package, MIME parts và Content-ID |
-| HTTP/gateway | Chuyển tiếp và giới hạn `multipart/related` |
-| WS-Security | Xử lý chữ ký/mã hóa và attachments theo profile phù hợp |
-| Ứng dụng | Kiểm tra kích thước, file thực, quyền truy cập và cleanup |
+| XSD/WSDL | Declares `xs:base64Binary`, MIME hints, and contract policy |
+| JAXB model | Represents binary data as `byte[]` or `DataHandler` |
+| OXM | Marshals/unmarshals XML, producing attachments when MTOM is active |
+| SOAP message factory | Builds the SOAP package, MIME parts, and Content-IDs |
+| HTTP/gateway | Forwards and enforces limits on `multipart/related` |
+| WS-Security | Handles signatures/encryption and attachments per profile |
+| Application | Validates size, genuine file type, authorization, and cleanup |
 
-Một đối tác có thể hiểu **inline Base64** nhưng không hỗ trợ **MTOM**. Một bên khác có thể yêu cầu MTOM khi file lớn. Vì thế, phải kiểm tra contract và chạy test end-to-end trên tuyến HTTP/gateway thực tế.
+One partner may understand **inline Base64** yet reject **MTOM**. Another may require MTOM for large files. Verify the contract and run end-to-end tests across the real HTTP/gateway path.
 
-## 9. Conversion, XSD validation và business validation là ba trách nhiệm
+## 9. Conversion, XSD Validation, and Business Validation Are Three Separate Responsibilities
 
-| Input | Conversion | XSD validation | Kiểm tra nghiệp vụ |
+| Input | Conversion | XSD Validation | Business Validation |
 |---|---|---|---|
-| `2026-02-30T10:00:00Z` | Parser ngày giờ có thể lỗi | Ngày không tồn tại ⇒ không hợp lệ | Không xử lý |
-| `2026-11-27T09:18:00` | `XMLGregorianCalendar` đọc được; `InstantOffsetAdapter` từ chối | `xs:dateTime` thuần túy cho phép không offset | Quy tắc yêu cầu offset ⇒ từ chối |
-| `123.456` | `BigDecimal` đọc được | Không thỏa `fractionDigits=2` | Không hạch toán |
-| `-10.00` | `BigDecimal` đọc được | Không thỏa `minInclusive=0` | Hoàn tiền có thể cần contract khác |
-| `SGVsbG8=` | Giải mã thành 5 byte | `base64Binary` hợp lệ | Không phải PDF hợp lệ |
-| PDF vượt quota | Byte có thể giải mã hợp lệ | XSD có thể chưa đặt giới hạn byte | Từ chối do dung lượng |
+| `2026-02-30T10:00:00Z` | Date/time parser may fail | Non-existent date ⇒ invalid | Not reached |
+| `2026-11-27T09:18:00` | `XMLGregorianCalendar` reads it; `InstantOffsetAdapter` rejects it | Raw `xs:dateTime` permits offset-less values | Offset-required rule ⇒ rejected |
+| `123.456` | `BigDecimal` reads it | Fails `fractionDigits=2` | Not posted |
+| `-10.00` | `BigDecimal` reads it | Fails `minInclusive=0` | Refunds may require a distinct contract |
+| `SGVsbG8=` | Decodes to 5 bytes | Valid `base64Binary` | Not a valid PDF |
+| PDF exceeding quota | Bytes may decode cleanly | XSD may not cap byte count | Rejected for exceeding size limit |
 
-Spring-WS có `PayloadValidatingInterceptor` để kiểm tra payload theo XSD đã cấu hình; JAXB cũng có cơ chế validation riêng tùy cách tích hợp. **Chỉ có XSD hoặc class được sinh từ XSD không tự bảo đảm runtime validate đầy đủ.**
+Spring-WS provides `PayloadValidatingInterceptor` to validate payloads against configured XSDs; JAXB also supports schema validation depending on integration. **Simply having an XSD or XSD-generated classes does not guarantee full runtime validation.**
 
 ~~~mermaid
 flowchart TD
-  A["SOAP request"] --> B["HTTP/MIME size và resource limits"]
-  B --> C["SOAP/XML parser được bảo vệ"]
+  A["SOAP request"] --> B["HTTP/MIME size & resource limits"]
+  B --> C["Hardened SOAP/XML parser"]
   C --> D["XSD validation"]
   D --> E["JAXB unmarshal + XmlAdapter"]
   E --> F["Business validation"]
@@ -577,73 +577,73 @@ flowchart TD
   H --> I["SOAP response"]
 ~~~
 
-Đây là mô hình trách nhiệm, không khẳng định chính xác thứ tự interceptor/adapter cho mọi cấu hình. Dữ liệu chưa tin cậy phải được giới hạn và kiểm tra trước khi đưa vào tầng nghiệp vụ hoặc lưu trữ.
+This is a responsibility model, not a claim of exact interceptor/adapter ordering for every configuration. Untrusted input must be bounded and validated before reaching business logic or storage.
 
-### 9.1. Phân biệt omitted, nil và empty
+### 9.1. Distinguishing Omitted, Nil, and Empty
 
-- **Bỏ phần tử** chỉ hợp lệ khi `minOccurs="0"` hoặc content model cho phép.
-- **`xsi:nil="true"`** chỉ hợp lệ nếu element có `nillable="true"`.
-- **Element rỗng** như `<amount/>` không phải decimal hợp lệ; `<processedAt/>` không phải dateTime hợp lệ. Với `xs:base64Binary`, chuỗi rỗng có thể biểu diễn mảng byte 0 phần tử, vẫn cần business validation.
+- **Omitting an element** is valid only when `minOccurs="0"` or the content model permits it.
+- **`xsi:nil="true"`** is valid only when the element declares `nillable="true"`.
+- **An empty element** like `<amount/>` is not a valid decimal; `<processedAt/>` is not a valid dateTime. For `xs:base64Binary`, an empty string represents a zero-byte array, which still requires business validation.
 
-Vì vậy không nên adapter mọi trường hợp “vắng, nil, rỗng” thành giá trị mặc định giống nhau nếu contract có phân biệt.
+Never adapt "absent, nil, and empty" into the same default value if the contract distinguishes them.
 
-## 10. SOAP Fault, XML security và chứng chỉ
+## 10. SOAP Faults, XML Security, and Certificates
 
-### 10.1. Các lỗi thường gặp
+### 10.1. Common Failure Modes
 
-Một số lỗi có thể xuất hiện **trước khi endpoint được gọi**:
+Several failures occur **before the endpoint is ever invoked**:
 
-- SOAP Envelope sai namespace/version hoặc XML không well-formed.
-- Lỗi lexical ngày giờ, decimal, Base64 hoặc vi phạm facet/occurrence của XSD.
-- `XmlAdapter` từ chối timezone thiếu hoặc định dạng không được phép.
-- MIME part lỗi, Content-ID không tồn tại, kích thước vượt giới hạn.
-- Chữ ký SOAP không hợp lệ, chứng chỉ không được tin cậy hoặc timestamp hết hạn.
+- Wrong SOAP Envelope namespace/version or malformed XML.
+- Lexical errors in dates/times, decimals, Base64, or XSD facet/occurrence violations.
+- `XmlAdapter` rejecting missing timezones or disallowed formats.
+- Corrupted MIME parts, missing Content-IDs, or size-limit violations.
+- Invalid SOAP signature, untrusted certificate, or expired timestamp.
 
-Lỗi cần được ánh xạ thành SOAP Fault phù hợp contract, tránh đưa stack trace, local path, token hoặc raw file vào response. Spring-WS có `EndpointExceptionResolver` và SOAP fault resolver; lỗi từ parser/transport/security có thể đi qua đường xử lý khác nên phải thử cả pipeline.
+Failures should map to contract-compliant SOAP Faults without exposing stack traces, local file paths, tokens, or raw files. Spring-WS provides `EndpointExceptionResolver` and SOAP fault resolvers; parser/transport/security failures may take different paths, so test the entire pipeline.
 
-### 10.2. XML parser và tài nguyên
+### 10.2. XML Parsers and Resource Protection
 
-Cần kiểm soát:
+Control the following:
 
-1. Giới hạn tổng HTTP body, số part MIME, kích thước từng attachment, thời gian đọc và tải CPU.
-2. Cấu hình parser chống XXE/external entities; không tự tải schema/DTD chưa tin cậy.
-3. Giới hạn byte **sau giải mã** Base64; kiểm tra kích thước raw XML thôi chưa đủ.
-4. Không giữ tất cả file lớn vào `byte[]` nếu có nhu cầu streaming; xác minh khả năng spool/temp file/cleanup của runtime.
-5. Kiểm tra file thực tế, không dựa duy nhất vào tên, extension, MIME header hoặc `@XmlMimeType`.
-6. Bảo vệ quá trình xác minh XML signature, canonicalization và attachments trước payload phức tạp độc hại.
+1. Cap total HTTP body size, MIME part count, individual attachment size, read timeouts, and CPU time.
+2. Harden parsers against XXE/external entities; never fetch untrusted external schemas/DTDs.
+3. Bound **post-decoding** Base64 bytes; checking raw XML size alone is insufficient.
+4. Avoid holding large files entirely in `byte[]` when streaming is needed; verify runtime spooling, temp files, and cleanup.
+5. Inspect actual file contents rather than trusting filenames, extensions, MIME headers, or `@XmlMimeType`.
+6. Protect XML signature verification, canonicalization, and attachment processing against maliciously complex payloads.
 
-### 10.3. WS-Security khi dùng MTOM
+### 10.3. WS-Security with MTOM
 
-TLS/HTTPS bảo vệ kênh truyền; WS-Security có thể bảo vệ các phần của SOAP message bằng chữ ký, mã hóa, token, timestamp. Với MTOM/XOP:
+TLS/HTTPS protects the transport channel; WS-Security protects parts of the SOAP message with signatures, encryption, tokens, and timestamps. With MTOM/XOP:
 
-- Biểu diễn optimized attachment khác inline Base64; chữ ký và canonicalization phải xử lý theo profile/transform tương thích.
-- Cần kiểm tra chính sách attachment security và hỗ trợ thực tế của Spring-WS/CXF, gateway và đối tác.
-- Không giả định bật MTOM giữ nguyên hành vi chữ ký SOAP Body; chạy kiểm thử xác minh chữ ký hai chiều.
-- Keystore, truststore, certificate chain, rotation, chống replay và ủy quyền nghiệp vụ độc lập với JAXB/OXM.
-- Không log toàn bộ SOAP Body/attachment nếu chứa tài liệu hoặc dữ liệu nhạy cảm.
+- Optimized attachments differ on the wire from inline Base64; signing and canonicalization must use compatible profiles/transforms.
+- Verify attachment security policies and actual support across Spring-WS/CXF, gateways, and partners.
+- Never assume enabling MTOM leaves SOAP Body signature behavior unchanged; test signature verification in both directions.
+- Keystores, truststores, certificate chains, rotation, replay protection, and business authorization are independent of JAXB/OXM.
+- Avoid logging full SOAP Bodies or attachments containing sensitive documents or data.
 
-Nếu đối tác không hỗ trợ MTOM hoặc profile WS-Security được yêu cầu, các bên phải thống nhất phương án khác. Không tự đổi XSD/WSDL chính thức chỉ để phù hợp một runtime.
+If a partner does not support MTOM or the required WS-Security profile, agree on another approach together. Never alter the official XSD/WSDL unilaterally just to appease one runtime.
 
-## 11. Kiểm thử marshalling/unmarshalling có ý nghĩa
+## 11. Meaningful Marshalling/Unmarshalling Tests
 
-Không chỉ kiểm tra object được tạo. Với SOAP, cần so cả **giá trị Java** và **XML phát sinh** theo hợp đồng. Một ma trận tối thiểu:
+Do not only test that an object gets created. In SOAP, verify both **Java values** and **generated XML** against the contract. Minimum test matrix:
 
-| Nhóm | Input kiểm thử | Kết quả cần chứng minh |
+| Category | Test Input | What Must Be Proven |
 |---|---|---|
-| Ngày giờ | `2026-11-27T09:18:00+07:00` và `2026-11-27T02:18:00Z` | Hai giá trị cùng instant dù lexical khác |
-| Ngày giờ | `2026-11-27T09:18:00` không offset | Adapter theo policy từ chối, hoặc xử lý theo contract khác đã thống nhất |
-| Ngày giờ | Ngày không tồn tại, thời điểm có phần giây thập phân | XSD/parser chấp nhận hoặc từ chối đúng |
-| Ngày nghiệp vụ | `2026-11-27` ở server timezone khác | `LocalDate`/calendar date không bị dịch sang ngày khác |
-| Decimal | `0`, `125000.50`, giới hạn `totalDigits` | Không mất precision, XSD validation đúng |
-| Decimal | `-1.00`, `123.456`, `1.2E3` | Trả lỗi lexical/facet, không tự làm tròn |
-| Binary inline | `SGVsbG8=` | Giải mã đúng 5 byte của chuỗi `Hello` |
-| Binary sai | Base64 chứa ký tự/độ dài không hợp lệ | Bị xử lý như input không hợp lệ |
-| MTOM | Tệp lớn với MIME/XOP attachment | SOAP + attachment round-trip, bytes và checksum không đổi |
-| Compatibility | Client Java/CXF hoặc .NET sinh từ WSDL | Interoperability thực tế với namespace, SOAP Fault và policy |
+| Date/Time | `2026-11-27T09:18:00+07:00` and `2026-11-27T02:18:00Z` | Both resolve to the same instant despite differing lexical strings |
+| Date/Time | `2026-11-27T09:18:00` without offset | Rejected by policy adapter, or handled per agreed contract |
+| Date/Time | Non-existent date, fractional seconds | XSD/parser accepts or rejects accurately |
+| Business Date | `2026-11-27` under different server timezones | `LocalDate`/calendar date never shifts to another day |
+| Decimal | `0`, `125000.50`, `totalDigits` boundary | Precision preserved, XSD validation accurate |
+| Decimal | `-1.00`, `123.456`, `1.2E3` | Lexical/facet error raised without silent rounding |
+| Inline Binary | `SGVsbG8=` | Decodes cleanly to the 5 bytes of `Hello` |
+| Invalid Binary | Base64 with invalid characters or padding/length | Rejected as invalid input |
+| MTOM | Large file via MIME/XOP attachment | SOAP + attachment round-trip preserves bytes and checksum |
+| Compatibility | WSDL-generated Java/CXF or .NET client | Real interoperability on namespaces, SOAP Faults, and policies |
 
-### 11.1. Test adapter theo giá trị tuyệt đối
+### 11.1. Testing Adapters Against Absolute Values
 
-Với `InstantOffsetAdapter` ở phần 7, một bài test JUnit 5 minh họa:
+Illustrative JUnit 5 test for section 7's `InstantOffsetAdapter`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -675,11 +675,11 @@ class InstantOffsetAdapterTest {
 }
 ~~~
 
-Bài test này xác minh **quy tắc adapter**; chưa kiểm tra annotation JAXB được gắn đúng property hay có ảnh hưởng đến WSDL. Cần thêm bài test marshal/unmarshal JAXB, validate XML với XSD và integration test qua SOAP.
+This test verifies the **adapter rules**; it does not verify that JAXB annotations are wired to the right property or how they affect the WSDL. Add JAXB marshalling/unmarshalling tests, XSD validation, and SOAP integration tests.
 
-### 11.2. Test BigDecimal
+### 11.2. Testing `BigDecimal`
 
-Đối chiếu:
+Comparison:
 
 ~~~java
 BigDecimal a = new BigDecimal("10.0");
@@ -692,20 +692,20 @@ BigDecimal amount = new BigDecimal("125000.50");
 assert amount.compareTo(new BigDecimal("125000.50")) == 0;
 ~~~
 
-Trong thực tế nên dùng JUnit assertions thay cho Java `assert` nếu không muốn phụ thuộc JVM flag `-ea`. Code trên chỉ minh họa semantics. Để test XSD facet, hãy tạo XML với `amount` hợp lệ và không hợp lệ rồi chạy **schema validator**; test `BigDecimal` riêng không thay thế được.
+In practice, use JUnit assertions instead of Java's `assert` keyword so tests do not depend on JVM `-ea`. This snippet illustrates semantics. To test XSD facets, construct XML with valid and invalid `amount` values and run a **schema validator**; standalone `BigDecimal` tests cannot replace that.
 
-### 11.3. Test binary đúng dữ liệu gốc
+### 11.3. Testing Binary Data Integrity
 
-Với file nhị phân, so sánh **mảng byte hoặc SHA-256 của byte gốc** giữa trước gửi và sau nhận, thay vì so MIME boundary hoặc chuỗi Base64, vì các cách biểu diễn trên wire có thể khác nhau nhưng dữ liệu nhị phân tương đương.
+For binary files, compare **byte arrays or SHA-256 hashes of the raw bytes** before sending and after receiving, rather than comparing MIME boundaries or Base64 strings, because wire encodings may vary while representing identical binary data.
 
-Ví dụ so SHA-256, chỉ nhằm kiểm chứng tính toàn vẹn dữ liệu trong bài test:
+Example SHA-256 check purely to verify data integrity in a test:
 
 ~~~java
 import java.security.MessageDigest;
 import java.util.Arrays;
 
-byte[] before = ...;  // Byte gốc đọc trong test fixture.
-byte[] after = ...;   // Byte được nhận và giải mã qua SOAP.
+byte[] before = ...;  // Original bytes read from test fixture.
+byte[] after = ...;   // Bytes received and decoded over SOAP.
 
 byte[] digestBefore =
         MessageDigest.getInstance("SHA-256").digest(before);
@@ -717,83 +717,83 @@ if (!Arrays.equals(digestBefore, digestAfter)) {
 }
 ~~~
 
-Đây không phải chữ ký số hay cơ chế xác thực người gửi; SHA-256 được dùng ở đây như phương tiện kiểm tra dữ liệu trong test. Với yêu cầu an ninh, dùng signature/MAC hoặc WS-Security theo chính sách được thỏa thuận.
+This is not a digital signature or sender authentication mechanism; SHA-256 is used here purely as a test integrity check. For security requirements, use signatures/MACs or WS-Security per agreed policy.
 
-## 12. Tương thích và versioning khi thay đổi ánh xạ
+## 12. Compatibility and Versioning When Changing Mappings
 
-Một thay đổi ở Java có thể là thay đổi nội bộ **hoặc** có thể vô tình làm đổi XML phát ra. Hãy phân biệt:
+A Java change may remain purely internal **or** inadvertently alter emitted XML. Distinguish the two:
 
-| Thay đổi | Ảnh hưởng cần kiểm tra |
+| Change | Impact to Check |
 |---|---|
-| Đổi `XMLGregorianCalendar` sang `Instant` + adapter, vẫn phát XML theo schema cũ | Có thể an toàn nếu nhận đúng toàn bộ giá trị đối tác gửi và không đổi semantics |
-| Tự động chuyển dateTime không timezone sang UTC | Có nguy cơ đổi **ý nghĩa thời điểm**, không an toàn nếu chưa thỏa thuận |
-| Đổi `xs:decimal` sang `xs:double` | Thay contract và precision, có thể phá client |
-| Thêm `fractionDigits` chặt hơn | Giá trị trước đây hợp lệ có thể bị từ chối |
-| Đổi `xs:base64Binary` sang `xs:hexBinary` | Thay lexical XML và cấu trúc hợp đồng |
-| Bật MTOM nhưng XSD giữ base64Binary | Schema type không đổi, nhưng transport/package/policy phải được client hỗ trợ |
-| Đổi field optional thành required | Client cũ có thể thiếu field |
-| Thay JAXB-generated class/namespace | Có thể đổi QName root hoặc child elements nếu mapping không được giữ ổn định |
+| Switching `XMLGregorianCalendar` to `Instant` + adapter while preserving old schema XML | Safe only if it accepts all partner values and preserves semantics |
+| Automatically shifting offset-less `dateTime` to UTC | Risks changing **instant semantics**; unsafe unless agreed |
+| Changing `xs:decimal` to `xs:double` | Alters contract and precision; likely breaks clients |
+| Tightening `fractionDigits` | Previously valid values may start failing |
+| Changing `xs:base64Binary` to `xs:hexBinary` | Breaks XML lexical format and contract structure |
+| Enabling MTOM while keeping XSD `base64Binary` | Schema type stays identical, yet transport/packaging/policy must be supported by clients |
+| Changing optional field to required | Older clients may omit the field |
+| Changing JAXB-generated class/namespace | May alter root or child QNames if mapping stability is broken |
 
-Không tuyên bố tương thích chỉ vì mã Java biên dịch hoặc cùng một service trả HTTP 200. Kiểm tra các phần tử XML thực, namespace, offset, decimal text, binary bytes, SOAP Fault và bảo mật trong môi trường đối tác.
+Never declare compatibility merely because Java compiles or one service returns HTTP 200. Verify real XML elements, namespaces, offsets, decimal text, binary bytes, SOAP Faults, and security in partner environments.
 
-### Một ca lỗi thường gặp
+### A Common Real-World Bug
 
-Hệ thống lưu `processedAt` bằng Java `LocalDateTime`; adapter dùng timezone mặc định trên máy. Ở Việt Nam, một timestamp không offset được hiểu là `09:18 +07:00`; trên máy chủ đặt UTC, nó bị hiểu thành `09:18Z`. Cùng một XML tạo hai thời điểm cách nhau bảy giờ. Đây là **lỗi semantics tại lớp ánh xạ**, không phải lỗi Java parser. Giải pháp là chốt chính sách timezone trong contract và từ chối đầu vào thiếu thông tin nếu nghiệp vụ yêu cầu instant.
+A system stores `processedAt` in a Java `LocalDateTime`; the adapter falls back to the machine's default timezone. In Vietnam, an offset-less timestamp is interpreted as `09:18 +07:00`; on a UTC server, it is interpreted as `09:18Z`. The exact same XML yields two instants seven hours apart. This is a **semantic bug at the mapping layer**, not a Java parser bug. The fix is locking down timezone policy in the contract and rejecting incomplete inputs when an instant is required.
 
-Một ca khác: tiền `125000.50` được chuyển qua `double` rồi ghi database dưới dạng decimal. Dữ liệu có thể bị sai khi qua các phép tính hoặc thao tác làm tròn; SOAP sử dụng `xs:decimal` không cứu được precision đã mất ở Java. Giữ `BigDecimal` xuyên suốt pipeline tiền tệ là biện pháp thiết kế căn bản.
+Another case: monetary value `125000.50` passes through a `double` before being written to the database as decimal. Calculations or rounding can corrupt the value; using `xs:decimal` in SOAP cannot recover precision already lost in Java. Keeping `BigDecimal` end-to-end across monetary pipelines is foundational design.
 
-## 13. Bài tập thực hành có gợi ý
+## 13. Guided Practice Exercises
 
-### Bài 1 — Cùng thời điểm hay không?
+### Exercise 1 — Same Instant or Not?
 
-Hai giá trị:
+Two values:
 
 ~~~text
 2026-11-27T09:18:00+07:00
 2026-11-27T02:18:00Z
 ~~~
 
-**Câu hỏi:** Chúng có cùng instant không? Adapter `InstantOffsetAdapter` sẽ trả gì?
+**Question:** Do they represent the same instant? What will `InstantOffsetAdapter` return?
 
-**Gợi ý:** Có, cả hai bằng `2026-11-27T02:18:00Z`. Nếu cần lưu offset nguyên gốc để hiển thị hợp đồng, `Instant` không giữ thông tin đó; cân nhắc `OffsetDateTime` hoặc trường riêng.
+**Hint:** Yes, both equal `2026-11-27T02:18:00Z`. If you need to preserve the original offset for contract display, `Instant` drops that offset; consider `OffsetDateTime` or a separate field.
 
-### Bài 2 — XSD chấp nhận nhưng adapter từ chối
+### Exercise 2 — XSD Accepts, Adapter Rejects
 
-`xs:dateTime` trong XSD 1.0 có thể chấp nhận `2026-11-27T09:18:00`. Tại sao adapter ví dụ từ chối?
+`xs:dateTime` in XSD 1.0 permits `2026-11-27T09:18:00`. Why does the sample adapter reject it?
 
-**Gợi ý:** Bởi ứng dụng đặt policy **bắt buộc offset** để chuyển thành instant duy nhất. Đây là một hạn chế bổ sung so với kiểu XSD cơ sở; phải được công bố/thống nhất và kiểm thử tương thích.
+**Hint:** Because the application enforces an **offset-required policy** to resolve a unique instant. That is a stricter constraint than the base XSD type; it must be published, agreed upon, and tested for compatibility.
 
-### Bài 3 — Decimal và làm tròn
+### Exercise 3 — Decimals and Rounding
 
-Input XML ghi `<amount>123.456</amount>` cho XSD `fractionDigits="2"`. Có nên tự làm tròn thành `123.46` khi unmarshalling?
+Incoming XML sends `<amount>123.456</amount>` against an XSD with `fractionDigits="2"`. Should unmarshalling silently round it to `123.46`?
 
-**Gợi ý:** Không làm âm thầm. Đây là một input không thỏa contract. Nếu nghiệp vụ muốn cho phép ba chữ số rồi làm tròn, phải định nghĩa quy tắc và schema tương ứng.
+**Hint:** Never silently mutate it. That input violates the contract. If business rules want to accept three decimal places and round them, define that rule and update the schema accordingly.
 
-### Bài 4 — Binary và MTOM
+### Exercise 4 — Binary and MTOM
 
-Một SOAP client gửi PDF 15 MiB bằng Base64 inline và server dùng `byte[]` để nhận. Những vấn đề nào cần kiểm tra trước khi chuyển sang MTOM?
+A SOAP client sends a 15 MiB PDF via inline Base64 and the server binds it to `byte[]`. What concerns must you evaluate before switching to MTOM?
 
-**Gợi ý:** Dung lượng request/decoded bytes, quota MIME, memory/streaming, XOP support ở server/gateway/client, chính sách WS-Security attachments, xử lý Content-ID và kiểm thử checksum byte gốc.
+**Hint:** Request/decoded byte limits, MIME quotas, memory/streaming behavior, XOP support across server/gateway/client, WS-Security attachment policies, Content-ID handling, and checksum verification of raw bytes.
 
-### Bài 5 — Kiểm thử fault
+### Exercise 5 — Fault Testing
 
-Đối tác gửi chuỗi `abc` vào element `amount` khai báo `xs:decimal`. Endpoint không được gọi. Đây là loại lỗi nào?
+A partner sends the string `abc` in the `amount` element declared as `xs:decimal`. The endpoint method is never invoked. What category of error is this?
 
-**Gợi ý:** Lỗi cú pháp/kiểu XML ở ranh giới OXM/XSD. Cần trả SOAP Fault được kiểm soát qua stack, không kết luận business service xử lý sai và không phơi stack trace.
+**Hint:** An XML syntax/type error at the OXM/XSD boundary. Return a controlled SOAP Fault via the stack rather than blaming business service logic or exposing stack traces.
 
-## 14. Checklist trước khi công bố SOAP contract
+## 14. Pre-Release Checklist for SOAP Contracts
 
-- [ ] XSD dùng đúng `xs:date`, `xs:time`, `xs:dateTime`, `xs:decimal` và binary type theo ý nghĩa dữ liệu.
-- [ ] Quy tắc timezone/offset được thống nhất cho từng field; không tự áp dụng timezone mặc định.
-- [ ] `BigDecimal` giữ precision; rounding, scale và currency là quy tắc có chủ đích.
-- [ ] Mọi `XmlAdapter` xử lý null, input không hợp lệ, round-trip và thông tin bị mất.
-- [ ] JAXB model và namespace được sinh từ đúng XSD, không sửa generated code tùy tiện.
-- [ ] Có test cả XML lexical form và schema validation, ngoài test Java object.
-- [ ] Đã xác định ngưỡng dung lượng và chọn inline Base64/MTOM phù hợp.
-- [ ] MIME attachments được giới hạn, kiểm tra nội dung thật, xử lý stream/temp file an toàn.
-- [ ] Client Spring-WS và client độc lập xác nhận payload QName, SOAP Fault và binary bytes.
-- [ ] WS-Security, TLS/chứng chỉ, XML parser security và chính sách attachment được kiểm thử.
-- [ ] Có bộ mẫu XML/MTOM và test hồi quy để phát hiện thay đổi sau nâng JAXB/Spring-WS/CXF.
-- [ ] Không nhầm marshalling/unmarshalling thành công với contract, business hay security validation thành công.
+- [ ] XSD uses the right `xs:date`, `xs:time`, `xs:dateTime`, `xs:decimal`, and binary types matching data semantics.
+- [ ] Timezone/offset policy is agreed per field; no silent fallback to machine default timezones.
+- [ ] `BigDecimal` preserves precision; rounding, scale, and currency follow explicit rules.
+- [ ] Every `XmlAdapter` handles null, invalid inputs, round-trips, and potential data loss.
+- [ ] JAXB models and namespaces are generated from the authoritative XSD without arbitrary hand edits.
+- [ ] Tests cover XML lexical forms and schema validation in addition to Java objects.
+- [ ] Payload thresholds are defined to choose between inline Base64 and MTOM appropriately.
+- [ ] MIME attachments are size-bounded, validated by genuine file content, and safely streamed/cleaned up.
+- [ ] Both Spring-WS clients and independent clients confirm payload QNames, SOAP Faults, and binary bytes.
+- [ ] WS-Security, TLS/certificates, XML parser hardening, and attachment policies are tested.
+- [ ] Sample XML/MTOM fixtures and regression tests exist to catch changes after upgrading JAXB/Spring-WS/CXF.
+- [ ] Successful marshalling/unmarshalling is never mistaken for passing contract, business, or security validation.
 
-**Ghi nhớ:** Thiết kế OXM tốt trong Spring Web Services giữ **XSD/WSDL làm hợp đồng**, dùng `XMLGregorianCalendar` hoặc adapter có chính sách rõ cho ngày giờ, giữ `BigDecimal` cho decimal, chọn `byte[]`/`DataHandler` và MTOM theo dung lượng, đồng thời kiểm thử XML, SOAP Fault và bảo mật bằng client thực. Mục tiêu là bảo toàn ý nghĩa dữ liệu và khả năng tương thích xuyên hệ thống, chứ không chỉ chuyển đổi Java object thành công.
+**Key takeaway:** Sound OXM design in Spring Web Services keeps **XSD/WSDL as the contract**, uses `XMLGregorianCalendar` or policy-explicit adapters for dates and times, preserves `BigDecimal` for decimals, selects `byte[]`/`DataHandler` and MTOM based on payload size, and tests XML, SOAP Faults, and security with real clients. The goal is preserving data semantics and cross-system interoperability, not merely instantiating Java objects.

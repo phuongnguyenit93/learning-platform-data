@@ -1,99 +1,99 @@
-# Phân biệt phân mảnh RSocket với chia gói của TCP
+# Distinguishing RSocket Fragmentation from TCP Segmentation
 
-Khi gửi một payload lớn qua RSocket/TCP, dữ liệu có thể được chia ở nhiều tầng. **RSocket fragmentation** chia một payload logic thành nhiều RSocket frame để phù hợp giới hạn kích thước frame. **TCP segmentation** chia luồng byte thành các TCP segment để truyền qua mạng. Hai cơ chế giải quyết hai vấn đề khác nhau và có thể cùng xảy ra trên một kết nối.
+When sending a large payload over RSocket/TCP, data can be split at multiple layers. **RSocket fragmentation** splits a logical payload into multiple RSocket frames to fit within frame size limits. **TCP segmentation** splits a byte stream into TCP segments for network transmission. The two mechanisms solve different problems and can occur simultaneously on a single connection.
 
-Điểm quan trọng là RSocket hiểu ranh giới payload, Stream ID và cờ FOLLOWS; TCP chỉ vận chuyển một luồng byte có thứ tự. TCP không biết payload RSocket bắt đầu hay kết thúc ở đâu, cũng không biết một fragment có phải là phần tiếp theo của payload trước đó hay không.
+The key point is that RSocket understands payload boundaries, Stream IDs, and the FOLLOWS flag; TCP only transports an ordered byte stream. TCP does not know where an RSocket payload begins or ends, nor does it know whether a fragment is a continuation of a previous payload.
 
-## 1. Hai tầng chia dữ liệu
+## 1. Two Data-Splitting Layers
 
-Một ứng dụng Java tạo payload, ví dụ một thông điệp JSON có kích thước 200 KB. RSocket cần đóng gói payload đó thành frame theo giao thức. Nếu frame vượt giới hạn mà implementation cho phép, RSocket có thể phân mảnh payload thành nhiều frame nhỏ. Sau đó transport TCP vận chuyển byte của các frame ấy; TCP có thể chia byte thành các segment phù hợp với mạng.
+A Java application creates a payload, for example a 200 KB JSON message. RSocket must encapsulate that payload into protocol frames. If a frame exceeds the limit allowed by the implementation, RSocket can fragment the payload into smaller frames. The TCP transport then carries the bytes of those frames; TCP can split those bytes into segments suitable for the network.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng tạo một payload logic] --> B[RSocket fragmentation]
+    A[Application creates one logical payload] --> B[RSocket fragmentation]
     B --> C[Frame 1: FOLLOWS]
     B --> D[Frame 2: FOLLOWS]
-    B --> E[Frame cuối: FOLLOWS tắt]
+    B --> E[Final frame: FOLLOWS off]
     C --> F[TCP byte stream]
     D --> F
     E --> F
-    F --> G[TCP segmentation thành các segment]
-    G --> H[Mạng truyền và TCP reassembly]
-    H --> I[Khôi phục luồng byte của transport]
-    I --> J[Đọc ranh giới RSocket frame]
+    F --> G[TCP segmentation into segments]
+    G --> H[Network transmission and TCP reassembly]
+    H --> I[Restore transport byte stream]
+    I --> J[Read RSocket frame boundaries]
     J --> K[RSocket reassembly]
-    K --> L[Một payload logic cho ứng dụng]
+    K --> L[One logical payload for application]
 ~~~
 
-Hai tầng có thể chia theo những ranh giới hoàn toàn khác nhau:
+The two layers can split along completely different boundaries:
 
-- Một RSocket frame có thể trải qua nhiều TCP segment.
-- Một TCP segment có thể chứa byte của nhiều RSocket frame.
-- Một payload RSocket có thể được chia thành nhiều RSocket frame; mỗi frame đó lại có thể bị TCP chia nhỏ thêm.
-- TCP reassembly chỉ khôi phục luồng byte theo thứ tự. RSocket reassembly mới ghép các fragment thành payload logic.
+- A single RSocket frame can span multiple TCP segments.
+- A single TCP segment can contain bytes from multiple RSocket frames.
+- A single RSocket payload can be split into multiple RSocket frames; each of those frames can in turn be further split by TCP.
+- TCP reassembly only restores the ordered byte stream. RSocket reassembly is what combines the fragments back into a logical payload.
 
-Vì vậy, không thể đếm số TCP segment để suy ra số payload hoặc số fragment RSocket.
+Therefore, you cannot count TCP segments to deduce the number of payloads or RSocket fragments.
 
-## 2. RSocket fragmentation là gì?
+## 2. What Is RSocket Fragmentation?
 
-RSocket fragmentation là cơ chế ở tầng giao thức để chia một payload lớn thành nhiều frame. Nó hữu ích khi payload vượt kích thước frame mà transport hoặc cấu hình implementation chấp nhận.
+RSocket fragmentation is a protocol-layer mechanism for splitting a large payload into multiple frames. It is useful when a payload exceeds the frame size accepted by the transport or implementation configuration.
 
-Mỗi fragment thuộc cùng một tương tác và giữ cùng **Stream ID**. Cờ **FOLLOWS** cho biết payload hiện tại còn fragment tiếp theo hay không:
+Each fragment belongs to the same interaction and keeps the same **Stream ID**. The **FOLLOWS** flag indicates whether the current payload has subsequent fragments:
 
-- Các fragment chưa phải fragment cuối bật FOLLOWS.
-- Fragment cuối tắt FOLLOWS.
-- Receiver thu thập các fragment theo thứ tự và reassemble thành một payload logic trước khi giao lên tầng ứng dụng.
+- Non-final fragments have FOLLOWS enabled.
+- The final fragment has FOLLOWS disabled.
+- The receiver collects the fragments in order and reassembles them into a single logical payload before delivering it to the application layer.
 
-Ví dụ một payload được chia thành ba fragment:
+Example of a payload split into three fragments:
 
 ~~~text
 Stream ID = 17
 
-Fragment 1: frame đầu, FOLLOWS = 1
+Fragment 1: initial frame, FOLLOWS = 1
 Fragment 2: PAYLOAD, FOLLOWS = 1
 Fragment 3: PAYLOAD, FOLLOWS = 0
                          |
                          v
-                Một payload logic
+                One logical payload
 ~~~
 
-Ba fragment không phải ba sự kiện ứng dụng. Với request-stream, consumer nhận một phần tử sau khi toàn bộ payload đã được reassemble. Không được xử lý fragment đầu như một DTO hoàn chỉnh rồi xử lý các fragment sau thành những DTO riêng.
+Three fragments are not three application events. With request-stream, the consumer receives one element after the entire payload has been reassembled. The first fragment must not be processed as a complete DTO and subsequent fragments must not be processed as separate DTOs.
 
-### Frame đầu và các frame tiếp theo
+### Initial Frame and Subsequent Frames
 
-Nếu payload lớn nằm trong frame khởi tạo tương tác, chẳng hạn REQUEST_RESPONSE, REQUEST_STREAM hoặc REQUEST_CHANNEL, frame đầu vẫn mang loại request tương ứng. Những frame tiếp theo tiếp tục mang phần còn lại của payload theo quy tắc fragmentation, thường được biểu diễn bằng PAYLOAD frame.
+If the large payload is in the interaction-initiating frame, such as REQUEST_RESPONSE, REQUEST_STREAM, or REQUEST_CHANNEL, the first frame retains the corresponding request type. Subsequent frames carry the remainder of the payload according to fragmentation rules, typically represented by PAYLOAD frames.
 
-Nếu payload lớn là một phần tử của stream đang hoạt động, frame đầu là PAYLOAD và các frame sau tiếp tục payload đó. Receiver dựa trên Stream ID cùng FOLLOWS để biết các frame thuộc cùng một payload đang ghép.
+If the large payload is an element of an active stream, the first frame is PAYLOAD and subsequent frames continue that payload. The receiver uses the Stream ID together with FOLLOWS to know which frames belong to the same payload being reassembled.
 
-## 3. FOLLOWS không phải là TCP segmentation
+## 3. FOLLOWS Is Not TCP Segmentation
 
-FOLLOWS là cờ của RSocket frame. Nó có ý nghĩa ở tầng ứng dụng/giao thức: còn fragment của payload logic hiện tại.
+FOLLOWS is an RSocket frame flag. It carries meaning at the application/protocol layer: there are more fragments of the current logical payload.
 
-TCP segmentation là cách TCP đóng gói byte thành segment. TCP không có cờ FOLLOWS và không biết RSocket payload được chia thành bao nhiêu phần.
+TCP segmentation is how TCP packages bytes into segments. TCP has no FOLLOWS flag and has no knowledge of how many parts an RSocket payload was split into.
 
-| Đặc điểm | RSocket fragmentation | TCP segmentation |
+| Characteristic | RSocket fragmentation | TCP segmentation |
 |---|---|---|
-| Tầng | Giao thức ứng dụng RSocket | Transport TCP |
-| Đơn vị chia | Payload logic thành RSocket frame | Luồng byte thành TCP segment |
-| Lý do | Giới hạn kích thước frame, xử lý payload lớn | MSS, MTU đường truyền và điều kiện mạng |
-| Nhận biết ranh giới | Stream ID, Frame Type, FOLLOWS | TCP sequence number và độ dài segment |
-| Ghép lại ở đâu? | RSocket layer reassemble payload | TCP stack reassemble byte stream |
-| Ứng dụng có thấy không? | Thường không thấy fragment nếu reassembly thành công | Không thấy segment trong API socket thông thường |
+| Layer | RSocket application protocol | TCP transport |
+| Unit of splitting | Logical payload into RSocket frames | Byte stream into TCP segments |
+| Reason | Frame size limits, handling large payloads | MSS, path MTU, and network conditions |
+| Boundary identification | Stream ID, Frame Type, FOLLOWS | TCP sequence number and segment length |
+| Where is it reassembled? | RSocket layer reassembles payload | TCP stack reassembles byte stream |
+| Visible to the application? | Usually fragments are hidden if reassembly succeeds | Segments are not visible in standard socket APIs |
 
-TCP cung cấp byte stream có thứ tự, tin cậy trong một kết nối. Ứng dụng đọc byte từ socket không nhận được ranh giới message tương ứng với từng lần ghi ở phía gửi. Một lần write có thể được nhận qua nhiều lần read; nhiều lần write cũng có thể được gộp trong dữ liệu mà bên nhận đọc được.
+TCP provides a reliable, ordered byte stream within a connection. An application reading bytes from a socket does not receive message boundaries corresponding to each write on the sender side. A single write may be received across multiple reads; multiple writes may also be coalesced in the data read by the receiver.
 
-Với RSocket chạy trên TCP, transport có cơ chế đóng khung để khôi phục ranh giới RSocket frame từ byte stream. Việc đóng khung này vẫn khác với segmentation của TCP: length prefix của transport xác định kích thước frame, còn TCP segment chỉ vận chuyển byte.
+With RSocket running over TCP, the transport has a framing mechanism to recover RSocket frame boundaries from the byte stream. This framing is still distinct from TCP segmentation: the transport's length prefix determines the frame size, whereas TCP segments merely carry bytes.
 
-TCP segmentation cũng không đồng nghĩa với **IP fragmentation**. TCP tạo segment dựa trên MSS và điều kiện đường truyền; IP fragmentation là việc chia một IP packet ở tầng mạng khi cần. Đây là một cơ chế khác nữa, không tạo RSocket frame và không mang cờ FOLLOWS.
+TCP segmentation is also not synonymous with **IP fragmentation**. TCP creates segments based on MSS and path conditions; IP fragmentation is the splitting of an IP packet at the network layer when necessary. That is yet another mechanism, which neither creates RSocket frames nor carries the FOLLOWS flag.
 
-## 4. Ví dụ cùng một payload qua hai tầng
+## 4. Example of the Same Payload Passing Through Both Layers
 
-Giả sử ứng dụng tạo một payload 90 KB và implementation đặt giới hạn fragment RSocket khoảng 32 KB. RSocket có thể tạo ba fragment logic, ví dụ 32 KB, 32 KB và phần còn lại.
+Suppose the application creates a 90 KB payload and the implementation sets an RSocket fragment limit of around 32 KB. RSocket can create three logical fragments, for example 32 KB, 32 KB, and the remainder.
 
-TCP sau đó có thể chia byte của các frame này thành nhiều segment theo MSS của đường truyền. Kích thước segment thực tế còn phụ thuộc TCP options, MTU, TLS và điều kiện mạng.
+TCP can then split the bytes of these frames into multiple segments according to the path MSS. The actual segment size also depends on TCP options, MTU, TLS, and network conditions.
 
 ~~~text
-Ứng dụng:
+Application:
   Payload P (90 KB)
        |
        v
@@ -104,61 +104,61 @@ RSocket:
        |
        v
 TCP:
-  Segment 1: một phần byte của Frame A
-  Segment 2: phần còn lại của Frame A + byte tiếp theo
-  Segment 3: byte của Frame B
-  Segment 4: phần byte của Frame C
+  Segment 1: part of Frame A's bytes
+  Segment 2: remaining bytes of Frame A + next bytes
+  Segment 3: bytes of Frame B
+  Segment 4: part of Frame C's bytes
   ...
        |
        v
-Bên nhận:
-  TCP khôi phục byte stream
+Receiver:
+  TCP restores byte stream
        |
-  Transport tách các RSocket frame
+  Transport separates RSocket frames
        |
-  RSocket ghép A + B + C
+  RSocket reassembles A + B + C
        |
-  Ứng dụng nhận Payload P (90 KB)
+  Application receives Payload P (90 KB)
 ~~~
 
-Các con số chỉ minh họa. Không có quy tắc rằng một fragment RSocket phải tương ứng với một TCP segment. Fragment RSocket được quyết định bởi giới hạn frame của RSocket implementation; TCP segment được quyết định ở tầng transport và mạng.
+The numbers are illustrative only. There is no rule that one RSocket fragment must correspond to one TCP segment. RSocket fragments are determined by the frame limit of the RSocket implementation; TCP segments are determined at the transport and network layers.
 
-## 5. Vai trò của giới hạn frame và kích thước fragment
+## 5. Role of Frame Limits and Fragment Size
 
-Fragment size cần đủ nhỏ để frame sau khi cộng header và metadata vẫn nằm trong giới hạn mà transport chấp nhận. Khi chọn kích thước, cần xem xét:
+The fragment size must be small enough so that the frame, after adding the header and metadata, stays within the limit accepted by the transport. When choosing the size, consider:
 
-- Giới hạn frame của RSocket implementation.
-- Overhead của header, length prefix và metadata.
-- Giới hạn của transport, proxy hoặc gateway.
-- Kích thước payload thường gặp và payload lớn nhất.
-- Số stream có thể cùng truyền payload lớn.
-- Bộ nhớ cần cho các payload đang reassemble.
+- Frame limit of the RSocket implementation.
+- Overhead of headers, length prefixes, and metadata.
+- Limits of the transport, proxy, or gateway.
+- Typical payload size and maximum payload size.
+- Number of streams that may transmit large payloads concurrently.
+- Memory required for payloads currently being reassembled.
 
-Không nên đặt fragment size bằng đúng kích thước payload tối đa nếu header và metadata có thể làm frame vượt giới hạn. Cũng không nên chọn fragment quá nhỏ: số frame tăng, overhead tăng và receiver phải quản lý nhiều mảnh hơn.
+Do not set the fragment size equal to the exact maximum payload size if headers and metadata can push the frame over the limit. Also do not choose fragments that are too small: the number of frames increases, overhead rises, and the receiver has to manage more pieces.
 
-Cấu hình fragmentation phụ thuộc implementation và phiên bản thư viện RSocket Java. Hãy dùng API cấu hình max fragment/frame size do phiên bản đang triển khai cung cấp và xác minh cả client lẫn server. Không nên giả định chỉ cần chỉnh MSS của TCP là đã bật RSocket fragmentation.
+Fragmentation configuration depends on the implementation and version of the RSocket Java library. Use the API for configuring max fragment/frame size provided by the deployed version and verify both client and server. Do not assume that merely tuning TCP MSS enables RSocket fragmentation.
 
-Một số implementation cho phép cấu hình ngưỡng fragment ở connector/server. Khi dùng Spring Boot, cấu hình thường được thực hiện qua RSocket connector mà ứng dụng sử dụng; tên method và cách truyền cấu hình phụ thuộc phiên bản Spring/RSocket Java. Kiểm tra tài liệu đúng phiên bản trước khi áp dụng cấu hình vào production.
+Some implementations allow configuring the fragment threshold on the connector/server. When using Spring Boot, configuration is typically done through the RSocket connector used by the application; method names and how configuration is passed depend on the Spring/RSocket Java version. Check the documentation for your exact version before applying configuration to production.
 
-## 6. Metadata và data khi phân mảnh
+## 6. Metadata and Data During Fragmentation
 
-Một RSocket payload có thể có metadata và data. Khi payload bị phân mảnh, thứ tự logic của hai phần phải được giữ nguyên để receiver tái tạo đúng payload ban đầu.
+An RSocket payload can have metadata and data. When a payload is fragmented, the logical order of the two parts must be preserved so the receiver can accurately reconstruct the original payload.
 
-Metadata được truyền trước data. Nếu metadata cũng vượt giới hạn fragment, các fragment đầu có thể chứa những phần tiếp theo của metadata; sau khi metadata đã được truyền hết mới đến phần data. Cờ M cho biết fragment có mang metadata. Receiver ghép metadata và data theo đúng thứ tự trước khi decode payload.
+Metadata is transmitted before data. If metadata also exceeds the fragment limit, early fragments can carry subsequent portions of metadata; only after all metadata has been transmitted does the data portion begin. The M flag indicates whether a fragment carries metadata. The receiver reassembles metadata and data in the exact order before decoding the payload.
 
-Điều này có một số hệ quả:
+This has several implications:
 
-- Không giả định mọi fragment đều chứa cả metadata lẫn data.
-- Không parse metadata hoặc decode DTO khi mới nhận fragment đầu.
-- Giới hạn kích thước metadata riêng với data.
-- Đảm bảo MIME type và codec tương thích giữa hai peer.
-- Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào metadata.
+- Do not assume every fragment contains both metadata and data.
+- Do not parse metadata or decode DTOs upon receiving only the first fragment.
+- Limit metadata size separately from data.
+- Ensure MIME types and codecs are compatible between the two peers.
+- Do not put unnecessary tokens, passwords, or sensitive data into metadata.
 
-Metadata lớn bất thường có thể gây tiêu tốn bộ nhớ tương tự data lớn. Vì vậy, tổng payload limit nên đi cùng giới hạn metadata và giới hạn kích thước từng trường.
+Abnormally large metadata can cause memory consumption similar to large data. Therefore, a total payload limit should be paired with a metadata limit and per-field size limits.
 
-## 7. Reassembly ở phía nhận
+## 7. Reassembly on the Receiving Side
 
-Receiver cần giữ các fragment của một payload cho đến khi nhận fragment cuối, tức fragment không bật FOLLOWS. Sau đó, nó ghép nội dung thành payload logic và chuyển đến handler/subscriber.
+The receiver needs to hold the fragments of a payload until it receives the final fragment, i.e., the fragment without FOLLOWS set. It then combines the contents into a logical payload and delivers it to the handler/subscriber.
 
 ~~~mermaid
 sequenceDiagram
@@ -166,55 +166,55 @@ sequenceDiagram
     participant T as Transport Receiver
     participant R as RSocket Reassembler
     participant A as Application
-    S->>T: Byte stream chứa các frame
+    S->>T: Byte stream containing frames
     T->>R: Frame 1 (Stream 17, FOLLOWS=1)
     T->>R: Frame 2 (Stream 17, FOLLOWS=1)
     T->>R: Frame 3 (Stream 17, FOLLOWS=0)
-    Note over R: Ghép metadata và data
-    R->>A: Một payload logic hoàn chỉnh
+    Note over R: Reassemble metadata and data
+    R->>A: One complete logical payload
 ~~~
 
-Reassembly cần giữ đúng thứ tự và đúng Stream ID. Nếu thiếu fragment hoặc kết nối bị đóng giữa chừng, payload chưa hoàn chỉnh không được chuyển lên ứng dụng như dữ liệu hợp lệ.
+Reassembly must preserve the exact order and the exact Stream ID. If a fragment is missing or the connection closes mid-way, the incomplete payload must not be delivered to the application as valid data.
 
-Việc reassemble tiêu tốn bộ nhớ. Với nhiều stream cùng gửi payload lớn, lượng bộ nhớ cần thiết có thể xấp xỉ tổng kích thước các payload đang chờ hoàn tất, cộng overhead của buffer và object. Do đó, giới hạn kích thước frame đơn lẻ chưa đủ để bảo vệ ứng dụng.
+Reassembling consumes memory. With multiple streams sending large payloads simultaneously, the required memory can approach the total size of payloads waiting to complete, plus buffer and object overhead. Thus, a single-frame size limit alone is not enough to protect the application.
 
-Nên áp dụng các giới hạn độc lập:
+Independent limits should be enforced:
 
-- Kích thước tối đa của payload logic sau reassembly.
-- Kích thước tối đa của metadata.
-- Số payload đang được reassemble đồng thời.
-- Thời gian tối đa một payload được phép ở trạng thái chưa hoàn tất.
-- Số fragment hoặc tổng byte được phép tích lũy.
-- Cleanup khi stream bị CANCEL, ERROR hoặc connection đóng.
+- Maximum size of the logical payload after reassembly.
+- Maximum size of metadata.
+- Number of payloads being reassembled concurrently.
+- Maximum time a payload is allowed to remain in an incomplete state.
+- Number of fragments or total bytes allowed to accumulate.
+- Cleanup when a stream receives CANCEL, ERROR, or when the connection closes.
 
-## 8. TCP segmentation có thể gây head-of-line blocking
+## 8. TCP Segmentation Can Cause Head-of-Line Blocking
 
-TCP đảm bảo byte được giao theo thứ tự. Nếu một segment bị mất, TCP phải truyền lại và dữ liệu phía sau trên cùng byte stream có thể phải chờ cho đến khi phần byte thiếu được khôi phục.
+TCP guarantees in-order byte delivery. If a segment is lost, TCP must retransmit it, and subsequent data on the same byte stream may have to wait until the missing bytes are recovered.
 
-Điều này tạo ra head-of-line blocking ở tầng TCP. RSocket multiplex nhiều stream trên một kết nối, nhưng nếu dùng chung một TCP connection thì các byte của những stream đó vẫn đi qua cùng một byte stream có thứ tự. Một packet loss có thể làm chậm việc giao byte cho nhiều stream trên kết nối đó.
+This creates head-of-line blocking at the TCP layer. RSocket multiplexes multiple streams over one connection, but if they share a single TCP connection, the bytes of those streams still travel through the same ordered byte stream. A single packet loss can delay byte delivery for multiple streams on that connection.
 
-RSocket fragmentation và TCP segmentation không loại bỏ hiện tượng này. Fragment nhỏ có thể giúp giới hạn kích thước frame và bộ nhớ reassembly, nhưng không làm TCP mất tính chất byte stream có thứ tự.
+RSocket fragmentation and TCP segmentation do not eliminate this phenomenon. Smaller fragments can help bound frame size and reassembly memory, but they do not take away TCP's ordered byte-stream nature.
 
-Nếu độ trễ do mất gói là vấn đề quan trọng, cần đo RTT, retransmission, packet loss và latency đầu-cuối. Việc đổi transport hoặc chia tải qua nhiều kết nối là quyết định kiến trúc riêng, không phải tác dụng tự động của fragmentation.
+If latency caused by packet loss is a critical concern, measure RTT, retransmissions, packet loss, and end-to-end latency. Switching transports or sharding load across multiple connections is a separate architectural decision, not an automatic effect of fragmentation.
 
-## 9. Khi nào dùng RSocket fragmentation, khi nào chia chunk ở tầng ứng dụng?
+## 9. When to Use RSocket Fragmentation vs. Application-Level Chunking
 
-RSocket fragmentation phù hợp khi ứng dụng muốn gửi một payload logic lớn mà vẫn xem nó như một request hoặc một phần tử stream duy nhất. Fragmentation được xử lý ở tầng giao thức và thường trong suốt với handler.
+RSocket fragmentation is suitable when the application wants to send a large logical payload while still treating it as a single request or a single stream element. Fragmentation is handled at the protocol layer and is usually transparent to the handler.
 
-Chia chunk ở tầng ứng dụng phù hợp khi nghiệp vụ cần kiểm soát từng phần dữ liệu:
+Application-level chunking is suitable when business logic needs control over individual pieces of data:
 
-| Nhu cầu | RSocket fragmentation | Application-level chunking |
+| Requirement | RSocket fragmentation | Application-level chunking |
 |---|---|---|
-| Chỉ cần chuyển một payload lớn | Phù hợp | Có thể không cần |
-| Theo dõi tiến độ từng phần | Không biểu đạt tiến độ nghiệp vụ | Phù hợp |
-| Retry riêng từng phần | Không phải mục tiêu chính | Có thể thiết kế |
-| Resume từ offset sau disconnect | Không tự cung cấp offset nghiệp vụ | Có thể thiết kế cursor/offset |
-| Kiểm tra checksum từng chunk | Không tự cung cấp quy tắc nghiệp vụ | Có thể thiết kế |
-| Giới hạn bộ nhớ bằng streaming từng phần | Reassembly vẫn giữ payload logic | Có thể xử lý từng chunk rồi giải phóng |
+| Only need to transfer one large payload | Suitable | May not be needed |
+| Track per-part progress | Does not express business progress | Suitable |
+| Retry individual parts | Not the primary goal | Can be designed |
+| Resume from an offset after disconnect | Does not inherently provide business offsets | Can design cursor/offset |
+| Verify per-chunk checksum | Does not inherently provide business rules | Can be designed |
+| Bound memory via incremental streaming | Reassembly still holds the logical payload | Can process each chunk then release |
 
-Ví dụ upload tệp 2 GB thường không nên tạo một payload logic duy nhất rồi chờ reassemble toàn bộ trong heap. Có thể chia thành các chunk ở tầng ứng dụng, mỗi chunk có upload ID, offset, kích thước, checksum và trạng thái xác nhận. Server ghi từng chunk vào storage và chỉ giữ bộ nhớ cho phần đang xử lý.
+For example, a 2 GB file upload should generally not create a single logical payload and wait to reassemble it entirely on the heap. It can be split into application-level chunks, each carrying an upload ID, offset, size, checksum, and acknowledgment status. The server writes each chunk to storage and only keeps memory for the part currently being processed.
 
-Ví dụ hợp đồng cho một chunk ở tầng ứng dụng:
+Example contract for an application-level chunk:
 
 ~~~java
 public record UploadChunk(
@@ -228,7 +228,7 @@ public record UploadChunk(
 public record ChunkAck(long nextOffset, boolean accepted) {}
 ~~~
 
-Client có thể gửi từng chunk và chờ xác nhận offset tiếp theo trước khi tiếp tục:
+The client can send each chunk and wait for acknowledgment of the next offset before continuing:
 
 ~~~java
 Mono<ChunkAck> sendChunk(UploadChunk chunk) {
@@ -239,73 +239,72 @@ Mono<ChunkAck> sendChunk(UploadChunk chunk) {
 }
 ~~~
 
-Đây chỉ là ví dụ về hợp đồng ứng dụng. Một triển khai hoàn chỉnh cần kiểm tra upload ID, offset, kích thước chunk, checksum, quyền truy cập và tính idempotent khi chunk được gửi lại.
+This is only an example of an application contract. A complete implementation must validate the upload ID, offset, chunk size, checksum, access permissions, and idempotency when a chunk is resent.
 
-Ngược lại, một request JSON 200 KB cần được xử lý như một đối tượng duy nhất có thể dùng RSocket fragmentation, miễn là giới hạn payload và tài nguyên reassembly được cấu hình phù hợp.
+Conversely, a 200 KB JSON request that needs to be processed as a single object can use RSocket fragmentation, provided payload limits and reassembly resources are properly configured.
 
-## 10. Kiểm soát tài nguyên và an toàn
+## 10. Resource Control and Safety
 
-Payload lớn có thể được sử dụng để làm tăng bộ nhớ, CPU giải mã hoặc thời gian giữ stream. Kẻ gửi có thể gửi rất nhiều fragment, gửi fragment chậm hoặc mở nhiều stream đồng thời để làm tăng số payload đang reassemble.
+Large payloads can be exploited to increase memory usage, decoding CPU, or stream holding time. A sender could transmit many fragments, send fragments slowly, or open many concurrent streams to increase the number of payloads currently reassembling.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Đặt max frame size và max reassembled payload size.
-- Giới hạn kích thước data và metadata riêng.
-- Giới hạn số stream và số payload đang reassemble đồng thời.
-- Đặt timeout cho quá trình reassembly hoặc stream không tiến triển.
-- Dọn buffer khi nhận CANCEL, ERROR hoặc khi transport đóng.
-- Xác thực và phân quyền peer trước khi thực hiện nghiệp vụ.
-- Theo dõi số fragment, tổng byte, thời gian reassembly và overflow.
-- Tránh log nội dung payload nhạy cảm.
+- Set max frame size and max reassembled payload size.
+- Limit data and metadata sizes separately.
+- Limit the number of concurrent streams and payloads being reassembled.
+- Set timeouts for reassembly or non-progressing streams.
+- Clean up buffers upon receiving CANCEL, ERROR, or when the transport closes.
+- Authenticate and authorize peers before executing business logic.
+- Monitor fragment counts, total bytes, reassembly duration, and overflows.
+- Avoid logging sensitive payload contents.
 
-Backpressure giới hạn số payload logic mà consumer yêu cầu; nó không tự giới hạn kích thước byte của từng payload. Một payload đơn lẻ vẫn có thể rất lớn dù consumer chỉ có một credit. Vì thế demand, payload size limit và reassembly memory limit phải được thiết kế cùng nhau.
+Backpressure limits the number of logical payloads a consumer requests; it does not automatically limit the byte size of each payload. A single payload can still be huge even if the consumer only has one credit. Therefore, demand, payload size limits, and reassembly memory limits must be designed together.
 
-## 11. Cách quan sát hai tầng khi debug
+## 11. Observing Both Layers During Debugging
 
-Khi phân tích một payload lớn bị lỗi hoặc chậm, cần thu thập thông tin riêng ở từng tầng.
+When analyzing a large payload that fails or is slow, collect information separately at each layer.
 
-**Ở tầng RSocket:**
+**At the RSocket layer:**
 
-- Stream ID và loại frame.
-- Số fragment trên mỗi payload.
-- Trạng thái FOLLOWS của fragment cuối.
-- Kích thước data và metadata.
-- Thời gian từ fragment đầu đến khi reassembly xong.
-- Số payload đang reassemble và lỗi do vượt giới hạn.
+- Stream ID and frame type.
+- Number of fragments per payload.
+- FOLLOWS status of the final fragment.
+- Data and metadata sizes.
+- Duration from the first fragment until reassembly completes.
+- Number of payloads currently reassembling and limit-exceeded errors.
 
-**Ở tầng TCP:**
+**At the TCP layer:**
 
-- Số TCP segment và kích thước segment.
-- Retransmission, duplicate ACK và packet loss.
-- RTT và thời gian truyền lại.
-- Kết nối bị reset hoặc đóng.
-- MTU/MSS và ảnh hưởng của TLS hoặc proxy.
+- Number of TCP segments and segment sizes.
+- Retransmissions, duplicate ACKs, and packet loss.
+- RTT and retransmission time.
+- Connection resets or closures.
+- MTU/MSS and the impact of TLS or proxies.
 
-Wireshark có thể giúp quan sát TCP segment và byte stream. Để xác định RSocket frame, cần giải mã hoặc tái dựng framing RSocket tương ứng. Không nên suy ra số fragment RSocket chỉ từ số segment TCP trong packet capture.
+Wireshark can help observe TCP segments and the byte stream. To identify RSocket frames, you need to decode or reconstruct the corresponding RSocket framing. Do not infer the number of RSocket fragments solely from the number of TCP segments in a packet capture.
 
-## 12. Kiểm thử fragmentation và TCP segmentation
+## 12. Testing Fragmentation and TCP Segmentation
 
-Nên kiểm thử riêng từng tầng và kiểm thử tích hợp:
+Test each layer separately as well as in integration tests:
 
-1. Payload nhỏ hơn fragment threshold: không cần fragmentation.
-2. Payload vượt threshold một ít: receiver reassemble đúng một payload.
-3. Payload lớn hơn nhiều fragment: FOLLOWS bật ở các fragment chưa cuối và tắt ở fragment cuối.
-4. Payload có metadata: metadata được ghép đúng và nằm trước data.
-5. Nhiều stream gửi payload lớn: reassembly không trộn fragment giữa các Stream ID.
-6. Kết nối đóng giữa quá trình gửi fragment: payload chưa hoàn chỉnh bị loại bỏ và buffer được giải phóng.
-7. Client hủy stream khi payload đang được reassemble: tài nguyên tạm được cleanup.
-8. Payload vượt aggregate size limit: bị từ chối có kiểm soát.
-9. Mô phỏng TCP segmentation hoặc packet loss: RSocket vẫn nhận byte stream đúng khi TCP phục hồi, hoặc nhận lỗi transport khi kết nối không thể phục hồi.
+1. Payload smaller than the fragment threshold: no fragmentation needed.
+2. Payload slightly exceeding the threshold: receiver reassembles accurately into one payload.
+3. Payload spanning many fragments: FOLLOWS is enabled on non-final fragments and disabled on the final fragment.
+4. Payload with metadata: metadata is reassembled properly and precedes data.
+5. Multiple streams sending large payloads: reassembly does not mix fragments across Stream IDs.
+6. Connection closes mid-fragment transmission: incomplete payload is discarded and buffers are freed.
+7. Client cancels stream while payload is reassembling: temporary resources are cleaned up.
+8. Payload exceeding the aggregate size limit: rejected in a controlled manner.
+9. Simulate TCP segmentation or packet loss: RSocket still receives the byte stream properly when TCP recovers, or receives a transport error when the connection cannot recover.
 
-Ở tầng unit test, có thể kiểm tra logic xử lý payload và giới hạn kích thước. Ở tầng integration test, dùng RSocket client/server thật với fragment size được cấu hình nhỏ để dễ tạo nhiều fragment. Ở tầng mạng, công cụ mô phỏng packet loss hoặc packet capture giúp quan sát TCP segmentation độc lập.
+At the unit test level, you can verify payload processing logic and size limits. At the integration test level, use a real RSocket client/server with a small configured fragment size to easily produce multiple fragments. At the network level, packet-loss simulation tools or packet capture help observe TCP segmentation independently.
 
-## 13. Kết luận
+## 13. Conclusion
 
-RSocket fragmentation chia một payload logic thành nhiều RSocket frame và dùng FOLLOWS để báo còn fragment tiếp theo. Receiver ghép các fragment theo Stream ID, thứ tự và metadata/data trước khi chuyển một payload hoàn chỉnh lên ứng dụng.
+RSocket fragmentation splits one logical payload into multiple RSocket frames and uses FOLLOWS to signal that more fragments follow. The receiver combines fragments by Stream ID, order, and metadata/data before delivering a complete payload to the application.
 
-TCP segmentation chia byte stream thành các segment để vận chuyển qua mạng. TCP không hiểu Stream ID, payload hoặc FOLLOWS; nó chỉ đảm bảo byte được khôi phục theo thứ tự. Một RSocket frame có thể đi qua nhiều TCP segment và một TCP segment có thể chứa byte của nhiều frame.
+TCP segmentation splits a byte stream into segments for network transport. TCP does not understand Stream ID, payload, or FOLLOWS; it only guarantees in-order byte recovery. One RSocket frame can span multiple TCP segments and one TCP segment can contain bytes from multiple frames.
 
-Khi thiết kế ứng dụng Java/Spring Boot, hãy dùng fragmentation cho payload cần được xử lý như một đơn vị logic, đặt giới hạn reassembly và metadata, và dùng chunk ở tầng ứng dụng khi cần tiến độ, retry từng phần hoặc resume theo offset. Phân biệt hai tầng này giúp đọc packet capture chính xác, kiểm soát bộ nhớ và chẩn đoán độ trễ realtime hiệu quả hơn.
+When designing Java/Spring Boot applications, use fragmentation for payloads that need to be processed as a single logical unit, set reassembly and metadata limits, and use application-level chunking when you need progress tracking, per-part retries, or offset-based resumption. Distinguishing these two layers helps you read packet captures accurately, control memory, and diagnose real-time latency more effectively.
 
-Tài liệu tham khảo: [RSocket Protocol](https://rsocket.io/about/protocol/) và [RSocket Java](https://github.com/rsocket/rsocket-java).
-
+References: [RSocket Protocol](https://rsocket.io/about/protocol/) and [RSocket Java](https://github.com/rsocket/rsocket-java).

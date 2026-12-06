@@ -1,24 +1,24 @@
-# Kết nối entity với tài liệu bằng techdocs-ref
+# Connecting an Entity to Documentation with techdocs-ref
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo trải nghiệm tự phục vụ cho lập trình viên. Software Catalog mô tả Component, API, Resource, System, Domain, User và Group; TechDocs cung cấp tài liệu kỹ thuật gắn với các entity đó.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to create a self-service developer experience. Software Catalog describes Components, APIs, Resources, Systems, Domains, Users, and Groups; TechDocs provides technical documentation attached to those entities.
 
-Annotation `backstage.io/techdocs-ref` cho TechDocs biết nơi lấy source documentation của một entity. Khi khai báo đúng, developer có thể mở tài liệu ngay từ trang Catalog của Component, đọc hướng dẫn phát triển, kiến trúc, API, vận hành và runbook mà không phải tự tìm file trong repository.
+The `backstage.io/techdocs-ref` annotation tells TechDocs where to fetch the source documentation for an entity. When declared properly, developers can open documentation directly from the Component's Catalog page, reading development guides, architecture, APIs, operations, and runbooks without having to hunt for files in the repository.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- Hiểu vai trò của `backstage.io/techdocs-ref` trong entity descriptor.
-- Chọn đúng giá trị `dir:` hoặc `url:` theo vị trí tài liệu.
-- Tổ chức repository, `mkdocs.yml` và thư mục tài liệu.
-- Cấu hình TechDocs builder, generator và publisher.
-- Kết nối TechDocs với monorepo, tài liệu độc lập và Software Templates.
-- Phân biệt `techdocs-ref` với các annotation tham chiếu tài liệu của entity khác.
-- Kiểm tra, bảo mật và xử lý lỗi khi TechDocs không hiển thị.
+- Understanding the role of `backstage.io/techdocs-ref` in the entity descriptor.
+- Choosing the right `dir:` or `url:` value based on documentation location.
+- Organizing the repository, `mkdocs.yml`, and documentation directory.
+- Configuring the TechDocs builder, generator, and publisher.
+- Connecting TechDocs with monorepos, standalone documentation, and Software Templates.
+- Distinguishing `techdocs-ref` from documentation reference annotations of other entities.
+- Validating, securing, and troubleshooting when TechDocs does not display.
 
-## 2. TechDocs kết nối với Software Catalog như thế nào?
+## 2. How does TechDocs connect to Software Catalog?
 
-TechDocs không tự đoán tài liệu nào thuộc về Component. Catalog entity cần khai báo annotation trong `metadata.annotations`. Ví dụ:
+TechDocs does not guess which documentation belongs to a Component. The Catalog entity must declare an annotation under `metadata.annotations`. For example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -27,7 +27,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: Payment transaction processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -36,32 +36,32 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-Giá trị `dir:.` cho biết source documentation nằm trong cùng thư mục với file `catalog-info.yaml`. TechDocs dùng reference này để tìm `mkdocs.yml` và các file tài liệu, sau đó build hoặc đọc site đã được publish tùy cấu hình.
+The value `dir:.` indicates that the source documentation resides in the same directory as the `catalog-info.yaml` file. TechDocs uses this reference to locate `mkdocs.yml` and the documentation files, then builds or reads the published site depending on the configuration.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
   Entity["Catalog entity<br/>catalog-info.yaml"]
   Ref["backstage.io/techdocs-ref"]
-  Prepare["Prepare source<br/>đọc repository / thư mục"]
+  Prepare["Prepare source<br/>read repository / directory"]
   MkDocs["mkdocs.yml + docs/"]
   Build{"TechDocs builder"}
   Local["Local builder<br/>TechDocs backend build"]
   CI["External builder<br/>CI/CD build + publish"]
   Storage["TechDocs publisher storage"]
-  Reader["TechDocs reader trong Backstage"]
+  Reader["TechDocs reader in Backstage"]
   Entity --> Ref --> Prepare --> MkDocs --> Build
   Build -->|local| Local --> Storage
   Build -->|external| CI --> Storage
   Storage --> Reader
 ~~~
 
-Annotation chỉ xác định source reference. Để tài liệu xuất hiện, ứng dụng vẫn cần cài và cấu hình TechDocs frontend/backend, có cấu hình build/publish phù hợp và có tài liệu hợp lệ.
+The annotation only identifies the source reference. For documentation to appear, the application still needs TechDocs frontend/backend installed and configured, an appropriate build/publish configuration, and valid documentation.
 
-## 3. Cấu trúc repository được khuyến nghị
+## 3. Recommended repository structure
 
-TechDocs theo triết lý **Docs Like Code**: tài liệu được viết, review, version và phát hành cùng source code của phần mềm. Với phần lớn Component, nên đặt `catalog-info.yaml`, `mkdocs.yml` và thư mục tài liệu ở cùng một thư mục:
+TechDocs follows the **Docs Like Code** philosophy: documentation is written, reviewed, versioned, and released alongside the software source code. For most Components, place `catalog-info.yaml`, `mkdocs.yml`, and the documentation directory in the same folder:
 
 ~~~text
 payments-api/
@@ -78,36 +78,36 @@ payments-api/
 └── tests/
 ~~~
 
-Với cấu trúc này:
+With this structure:
 
-- `catalog-info.yaml` định nghĩa entity và annotation TechDocs.
-- `mkdocs.yml` định nghĩa site name, navigation, theme và plugin.
-- `docs/` chứa Markdown được chuyển thành website tài liệu.
-- `src/` và `tests/` chứa source code và kiểm thử của Component.
+- `catalog-info.yaml` defines the entity and the TechDocs annotation.
+- `mkdocs.yml` defines the site name, navigation, theme, and plugins.
+- `docs/` contains the Markdown converted into the documentation website.
+- `src/` and `tests/` contain the Component's source code and tests.
 
-File `docs/index.md` là trang bắt đầu tối thiểu. Có thể chia tài liệu theo nhiệm vụ để người đọc nhanh chóng tìm thấy hướng dẫn phù hợp:
+The `docs/index.md` file is the minimal starting page. Documentation can be divided by task so readers can quickly find the appropriate guide:
 
-| Tài liệu | Nội dung nên có |
+| Document | Recommended content |
 | --- | --- |
-| Overview | Mục đích, phạm vi, owner, dependency và trạng thái |
-| Architecture | Sơ đồ, thành phần, luồng dữ liệu và quyết định thiết kế |
-| Development | Setup local, build, test, debug và coding convention |
-| API | Cách gọi API, authentication, contract và ví dụ |
-| Deployment | Quy trình release, cấu hình môi trường và rollback |
-| Operations | Dashboard, alert, troubleshooting, incident và runbook |
+| Overview | Purpose, scope, owner, dependencies, and status |
+| Architecture | Diagrams, components, data flow, and design decisions |
+| Development | Local setup, build, test, debug, and coding conventions |
+| API | How to call the API, authentication, contracts, and examples |
+| Deployment | Release process, environment configuration, and rollback |
+| Operations | Dashboards, alerts, troubleshooting, incidents, and runbooks |
 
-Không nhất thiết mọi Component phải có tất cả trang. Tạo navigation phản ánh cách developer sử dụng phần mềm và duy trì nội dung cùng code.
+Not every Component needs all of these pages. Create navigation that reflects how developers use the software and maintain content alongside the code.
 
-## 4. Khai báo `backstage.io/techdocs-ref`
+## 4. Declaring `backstage.io/techdocs-ref`
 
-Annotation có hai dạng reference thường gặp:
+The annotation has two common reference forms:
 
-- `dir:` — source tài liệu nằm trong một thư mục được tải về cùng location chứa entity descriptor.
-- `url:` — source tài liệu được đọc từ một URL của hệ thống quản lý mã nguồn được hỗ trợ.
+- `dir:` — source documentation resides in a directory fetched alongside the location containing the entity descriptor.
+- `url:` — source documentation is read from a URL of a supported source code management system.
 
-### 4.1. `dir:.` — tài liệu ở cùng thư mục với descriptor
+### 4.1. `dir:.` — documentation in the same directory as the descriptor
 
-Đây là cách được khuyến nghị trong hầu hết trường hợp:
+This is the recommended approach in most cases:
 
 ~~~yaml
 metadata:
@@ -115,11 +115,11 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-TechDocs tìm `mkdocs.yml` cùng cấp với `catalog-info.yaml`; nội dung tài liệu thường nằm trong `docs/` theo cấu hình MkDocs.
+TechDocs looks for `mkdocs.yml` at the same level as `catalog-info.yaml`; documentation content usually lives in `docs/` per the MkDocs configuration.
 
-### 4.2. `dir:./sub-folder` — tài liệu nằm trong thư mục con
+### 4.2. `dir:./sub-folder` — documentation in a subdirectory
 
-Nếu repository muốn giữ root gọn hoặc có nhiều phần mềm trong một monorepo, có thể đặt tài liệu trong thư mục con:
+If a repository wants to keep the root clean or houses multiple software projects in a monorepo, documentation can be placed in a subdirectory:
 
 ~~~text
 platform/
@@ -138,20 +138,20 @@ metadata:
     backstage.io/techdocs-ref: dir:./service-docs
 ~~~
 
-Thư mục được chỉ định phải chứa file cấu hình MkDocs và nguồn docs theo cấu hình của site. Đường dẫn tương đối được tính từ vị trí của entity descriptor/location theo cơ chế URL Reader của Catalog và TechDocs; hãy xác minh bằng cấu trúc repository thực tế.
+The specified directory must contain the MkDocs configuration file and the docs source according to the site configuration. Relative paths are resolved from the entity descriptor/location via the Catalog and TechDocs URL Reader mechanism; verify against the actual repository structure.
 
-### 4.3. `url:` — tài liệu nằm ở repository hoặc location khác
+### 4.3. `url:` — documentation in another repository or location
 
-Nếu tài liệu không nằm cùng nơi với `catalog-info.yaml`, dùng URL reference. Cấu trúc URL phụ thuộc nhà cung cấp SCM:
+If documentation is not co-located with `catalog-info.yaml`, use a URL reference. The URL structure depends on the SCM provider:
 
-| SCM | Ví dụ URL reference |
+| SCM | Example URL reference |
 | --- | --- |
 | GitHub | `url:https://github.com/acme/platform-docs/tree/main/payments/` |
 | GitLab | `url:https://gitlab.example.com/acme/platform-docs` |
 | Bitbucket | `url:https://bitbucket.example.com/PLAT/platform-docs/src/main/payments/` |
 | Azure DevOps | `url:https://dev.azure.com/acme/Commerce/_git/platform-docs` |
 
-Ví dụ trong descriptor:
+Example in descriptor:
 
 ~~~yaml
 metadata:
@@ -159,37 +159,37 @@ metadata:
     backstage.io/techdocs-ref: url:https://github.com/acme/platform-docs/tree/main/payments/
 ~~~
 
-Với subdirectory trong repository, giữ dấu `/` ở cuối URL để các đường dẫn tương đối được phân giải nhất quán. Cấu trúc URL thực tế cần khớp host và định dạng mà URL Reader/provider hỗ trợ.
+For a subdirectory within a repository, keep a trailing `/` in the URL so relative paths resolve consistently. The actual URL structure must match the host and format supported by the URL Reader/provider.
 
-### 4.4. Chọn reference phù hợp
+### 4.4. Choosing the appropriate reference
 
-| Tình huống | Reference nên dùng |
+| Scenario | Recommended reference |
 | --- | --- |
-| Docs cùng root với `catalog-info.yaml` | `dir:.` |
-| Docs nằm trong subdirectory cạnh descriptor | `dir:./sub-folder` |
-| Docs được quản lý ở repository khác | `url:<SCM source URL>` |
-| Một Component trong monorepo có thư mục docs riêng | `dir:./path/to/component-docs` nếu descriptor và URL Reader cùng location hỗ trợ đường dẫn đó |
-| Site tài liệu độc lập không gắn với source code Component | Tạo entity documentation riêng và khai báo reference cho entity đó |
+| Docs share root with `catalog-info.yaml` | `dir:.` |
+| Docs reside in a subdirectory next to the descriptor | `dir:./sub-folder` |
+| Docs are managed in another repository | `url:<SCM source URL>` |
+| A Component in a monorepo has its own docs folder | `dir:./path/to/component-docs` if the descriptor and URL Reader at that location support that path |
+| Standalone documentation site not tied to Component source code | Create a dedicated documentation entity and declare the reference on that entity |
 
-Không dùng URL tới trang TechDocs đã render làm `techdocs-ref`. Reference này trỏ tới **source documentation**, không phải URL của website đã publish.
+Do not use the URL of a rendered TechDocs page as `techdocs-ref`. This reference points to the **source documentation**, not the published website URL.
 
-### 4.5. Repository private và quyền đọc source
+### 4.5. Private repositories and source read permissions
 
-Annotation không chứa credential và cũng không cấp quyền đọc repository. Nếu source nằm trong repository private:
+The annotation does not contain credentials and does not grant repository read permissions. If the source resides in a private repository:
 
-- Với local builder, TechDocs backend cần đọc source thông qua SCM integration/URL Reader được cấu hình ở Backstage.
-- Với external builder, CI runner cần quyền checkout/đọc repository.
-- Với publisher, CI runner cần quyền ghi vào storage; TechDocs backend cần quyền đọc site đã publish.
+- With the local builder, the TechDocs backend needs to read the source via the SCM integration/URL Reader configured in Backstage.
+- With the external builder, the CI runner needs permission to check out/read the repository.
+- With the publisher, the CI runner needs write permission to storage; the TechDocs backend needs read permission for the published site.
 
-Ba quyền này có thể thuộc ba principal/runtime khác nhau. Không nhúng PAT, app private key hoặc token vào `techdocs-ref`, URL repository hay `mkdocs.yml`. Dùng SCM integration và secret manager của CI/runtime.
+These three permissions can belong to three different principals/runtimes. Never embed PATs, app private keys, or tokens into `techdocs-ref`, repository URLs, or `mkdocs.yml`. Use SCM integrations and the CI/runtime secret manager.
 
-## 5. Tạo `mkdocs.yml` và nội dung docs
+## 5. Creating `mkdocs.yml` and docs content
 
-Ví dụ cấu hình MkDocs tối thiểu:
+Minimal MkDocs configuration example:
 
 ~~~yaml
 site_name: Payments API
-site_description: Tài liệu phát triển và vận hành Payments API
+site_description: Development and operations documentation for Payments API
 nav:
   - Overview: index.md
   - Architecture: architecture.md
@@ -201,45 +201,45 @@ plugins:
   - techdocs-core
 ~~~
 
-Ví dụ `docs/index.md`:
+Example `docs/index.md`:
 
 ~~~markdown
 # Payments API
 
-Payments API tiếp nhận và xử lý giao dịch thanh toán của nền tảng Commerce.
+Payments API receives and processes payment transactions for the Commerce platform.
 
-## Bắt đầu
+## Getting Started
 
-- Đọc [kiến trúc](architecture.md).
-- Làm theo [hướng dẫn phát triển](development.md).
-- Xem [runbook](operations/runbook.md) khi vận hành.
+- Read the [architecture](architecture.md).
+- Follow the [development guide](development.md).
+- Check the [runbook](operations/runbook.md) during operations.
 ~~~
 
-Các lưu ý:
+Notes:
 
-- Đường dẫn trong `nav` tương đối với thư mục tài liệu `docs_dir` của MkDocs.
-- `docs_dir` mặc định thường là `docs`; nếu đổi tên, cập nhật `mkdocs.yml`.
-- Plugin `techdocs-core` cung cấp cấu hình/extension phù hợp cho TechDocs.
-- Có thể dùng theme và Markdown extensions được TechDocs cho phép.
-- Khi dùng plugin hoặc extension bổ sung, kiểm tra allowlist/sanitizer và cấu hình generator của TechDocs.
+- Paths in `nav` are relative to MkDocs's `docs_dir` documentation directory.
+- `docs_dir` defaults to `docs`; if renamed, update `mkdocs.yml`.
+- The `techdocs-core` plugin provides configurations/extensions suitable for TechDocs.
+- Themes and Markdown extensions allowed by TechDocs may be used.
+- When using additional plugins or extensions, check the TechDocs allowlist/sanitizer and generator configuration.
 
-TechDocs có thể tự bổ sung `techdocs-core` nếu thiếu theo cấu hình mặc định, nhưng khai báo rõ ràng trong `mkdocs.yml` giúp repository dễ hiểu và nhất quán.
+TechDocs can automatically add `techdocs-core` if missing under default settings, but declaring it explicitly in `mkdocs.yml` keeps the repository clear and consistent.
 
-## 6. Cấu hình TechDocs backend: builder, generator và publisher
+## 6. Configuring TechDocs backend: builder, generator, and publisher
 
-Ba cấu hình quan trọng:
+Three key settings:
 
-| Thành phần | Trách nhiệm | Giá trị thường gặp |
+| Component | Responsibility | Common values |
 | --- | --- | --- |
-| `techdocs.builder` | Quyết định nơi build tài liệu | `local`, `external` |
-| `techdocs.generator` | Công cụ/môi trường build | MkDocs, Docker hoặc local runtime |
-| `techdocs.publisher` | Nơi lưu site đã build | Local filesystem, GCS, S3, Azure Blob Storage |
+| `techdocs.builder` | Determines where documentation is built | `local`, `external` |
+| `techdocs.generator` | Build tool/environment | MkDocs, Docker or local runtime |
+| `techdocs.publisher` | Where the built site is stored | Local filesystem, GCS, S3, Azure Blob Storage |
 
-Các publisher type được hỗ trợ phổ biến gồm `local`, `googleGcs`, `awsS3` và `azureBlobStorage`. Hãy chọn một storage dùng được từ cả CI runner (khi builder external) và TechDocs backend; quyền đọc/ghi cần được cấp cho đúng runtime.
+Commonly supported publisher types include `local`, `googleGcs`, `awsS3`, and `azureBlobStorage`. Choose storage accessible from both the CI runner (when using external builder) and the TechDocs backend; read/write permissions must be granted to the right runtime.
 
-### 6.1. Basic setup: backend build tài liệu
+### 6.1. Basic setup: backend builds documentation
 
-Ví dụ:
+Example:
 
 ~~~yaml
 techdocs:
@@ -250,15 +250,15 @@ techdocs:
     type: 'local'
 ~~~
 
-Khi người dùng mở trang TechDocs, backend có thể lấy source theo `techdocs-ref`, chạy generator, publish kết quả và phục vụ trang tài liệu. Cấu hình này thuận tiện để phát triển hoặc thử nghiệm ban đầu.
+When a user opens a TechDocs page, the backend can fetch the source via `techdocs-ref`, run the generator, publish the result, and serve the documentation page. This configuration is convenient for initial development or testing.
 
-Nếu Backstage chạy trong container, generator dùng Docker có thể tạo tình huống Docker-in-Docker. Có thể cân nhắc `generator.runIn: local` nếu runtime đã cài đầy đủ MkDocs và dependency tương ứng.
+If Backstage runs in a container, a Docker-based generator may create a Docker-in-Docker situation. Consider `generator.runIn: local` if the runtime already has MkDocs and its corresponding dependencies installed.
 
-### 6.2. Recommended setup: CI/CD build và publish
+### 6.2. Recommended setup: CI/CD build and publish
 
-Trong môi trường production, cách triển khai được khuyến nghị là build tài liệu trong CI/CD của repository rồi publish site lên external storage. Backstage đọc site đã publish và đóng vai trò phục vụ/hiển thị.
+In production environments, the recommended deployment is to build documentation in the repository's CI/CD and publish the site to external storage. Backstage reads the published site and acts as the server/display layer.
 
-Ví dụ cấu hình backend:
+Example backend configuration:
 
 ~~~yaml
 techdocs:
@@ -270,37 +270,37 @@ techdocs:
       region: ap-southeast-1
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc publisher; cấu hình credential, bucket, encryption, endpoint và quyền IAM cần theo môi trường AWS của tổ chức. Với GCS hoặc Azure Blob Storage, dùng publisher tương ứng theo tài liệu.
+This example only illustrates the publisher structure; credentials, bucket, encryption, endpoint, and IAM permissions must follow your organization's AWS environment. For GCS or Azure Blob Storage, use the corresponding publisher per the documentation.
 
-Trong mô hình external:
+In the external model:
 
-- CI/CD chuẩn bị source, chạy TechDocs CLI/generator và publish site.
-- TechDocs backend không tự build tài liệu khi người dùng mở trang.
-- `backstage.io/techdocs-ref` vẫn nên có trong descriptor để thể hiện entity có TechDocs và giữ thông tin source cho các luồng build phù hợp.
-- Với external builder mặc định, backend không dùng giá trị annotation này để tải source và build tại thời điểm người dùng mở trang; CI/CD chịu trách nhiệm chuẩn bị source, build và publish.
-- Nếu pipeline chưa publish site, trang TechDocs có thể không tìm thấy tài liệu trong storage.
+- CI/CD prepares the source, runs TechDocs CLI/generator, and publishes the site.
+- The TechDocs backend does not build documentation itself when users open a page.
+- `backstage.io/techdocs-ref` should still be present in the descriptor to indicate the entity has TechDocs and retain source information for appropriate build flows.
+- With the default external builder, the backend does not use this annotation value to download source and build at page-load time; CI/CD is responsible for preparing source, building, and publishing.
+- If the pipeline has not published the site yet, the TechDocs page may fail to find documentation in storage.
 
-### 6.3. So sánh Basic và Recommended
+### 6.3. Comparing Basic and Recommended
 
-| Tiêu chí | Basic/local builder | Recommended/external builder |
+| Criterion | Basic/local builder | Recommended/external builder |
 | --- | --- | --- |
-| Nơi build | TechDocs backend | CI/CD của repository |
-| Thời điểm build | Khi backend xử lý yêu cầu/refresh theo cơ chế TechDocs | Theo pipeline, commit hoặc trigger |
-| Tài nguyên build | Tải lên Backstage backend/runtime | Phân tán theo CI runner |
-| Storage | Có thể local trong thử nghiệm | Thường external storage dùng chung |
-| Khả năng mở rộng | Phù hợp quy mô nhỏ/dev | Phù hợp production và nhiều repository |
-| Trách nhiệm cập nhật | Backend thực hiện build | Repository owner duy trì pipeline |
+| Build location | TechDocs backend | Repository CI/CD |
+| Build timing | When backend processes request/refresh per TechDocs mechanism | Per pipeline, commit, or trigger |
+| Build resources | Loaded onto Backstage backend/runtime | Distributed across CI runners |
+| Storage | Can be local for testing | Usually shared external storage |
+| Scalability | Suitable for small scale/dev | Suitable for production and many repositories |
+| Update responsibility | Backend performs the build | Repository owner maintains the pipeline |
 
-Không chuyển sang `builder: external` trước khi pipeline của các repository đã publish site và backend được cấu hình đọc đúng storage.
+Do not switch to `builder: external` before repository pipelines have published sites and the backend is configured to read from the right storage.
 
-## 7. Tích hợp TechDocs vào Software Template
+## 7. Integrating TechDocs into a Software Template
 
-Một Software Template tốt nên sinh sẵn cấu trúc TechDocs để Component mới có tài liệu ngay từ ngày đầu.
+A good Software Template should pre-generate the TechDocs structure so a new Component has documentation from day one.
 
 Skeleton:
 
 ~~~text
-skeleton/
+template-skeleton/
 ├── catalog-info.yaml
 ├── mkdocs.yml
 └── docs/
@@ -327,7 +327,7 @@ spec:
 
 ~~~yaml
 site_name: ${{ values.title }}
-site_description: Tài liệu kỹ thuật của ${{ values.component_id }}
+site_description: Technical documentation for ${{ values.component_id }}
 nav:
   - Overview: index.md
   - Development: development.md
@@ -341,22 +341,22 @@ plugins:
 ~~~markdown
 # ${{ values.title }}
 
-Tài liệu cho Component ${{ values.component_id }}.
+Documentation for Component ${{ values.component_id }}.
 
-## Bắt đầu
+## Getting Started
 
-Mô tả mục đích, cách chạy local và nơi tìm hỗ trợ.
+Describe purpose, how to run locally, and where to find support.
 ~~~
 
-Template nên truyền các giá trị nhất quán vào skeleton và validate các field như component ID, title và owner. Sau khi publish repository và đăng ký entity, TechDocs có thể tìm source dựa trên `dir:.`.
+The template should pass consistent values into the skeleton and validate fields such as component ID, title, and owner. After publishing the repository and registering the entity, TechDocs can find the source based on `dir:.`.
 
-Nếu tổ chức dùng external builder, template cũng cần tạo hoặc tham chiếu pipeline publish TechDocs. Chỉ tạo `mkdocs.yml` và annotation chưa đủ để có site trong external storage.
+If the organization uses the external builder, the template must also create or reference the TechDocs publish pipeline. Creating `mkdocs.yml` and the annotation alone is not enough to get a site into external storage.
 
-## 8. Tài liệu độc lập và dùng chung tài liệu của entity cha
+## 8. Standalone documentation and sharing a parent entity's documentation
 
 ### 8.1. Standalone documentation entity
 
-Không phải mọi bộ tài liệu đều thuộc về một Component có source code riêng. Ví dụ onboarding guide, platform standards hoặc hướng dẫn quy trình chung có thể được mô hình hóa thành một entity documentation:
+Not every documentation set belongs to a Component with its own source code. For example, onboarding guides, platform standards, or shared process guides can be modeled as a documentation entity:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -373,11 +373,11 @@ spec:
   owner: group:default/platform-engineering
 ~~~
 
-Repository của tài liệu vẫn cần `mkdocs.yml` và thư mục docs. Đăng ký entity vào Catalog để người dùng có thể tìm tài liệu như một thành phần độc lập.
+The documentation repository still needs `mkdocs.yml` and a docs folder. Register the entity in the Catalog so users can find the documentation as a standalone item.
 
-### 8.2. Dùng TechDocs của entity khác
+### 8.2. Using another entity's TechDocs
 
-Một entity con có thể trỏ tới tài liệu TechDocs của entity cha thông qua annotation `backstage.io/techdocs-entity`. Ví dụ, một số Component trong System muốn dùng chung tài liệu kiến trúc do System quản lý:
+A child entity can point to a parent entity's TechDocs documentation via the `backstage.io/techdocs-entity` annotation. For example, several Components in a System may want to share architecture documentation managed by the System:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -406,13 +406,13 @@ spec:
   system: system:commerce/commerce-platform
 ~~~
 
-Ở đây `techdocs-entity` chỉ tới entity sở hữu site TechDocs. Nó khác với `techdocs-ref`, vốn chỉ nguồn tài liệu để build cho chính entity. Dùng cách này khi muốn nhiều entity chia sẻ một bộ tài liệu có owner và vòng đời rõ ràng.
+Here `techdocs-entity` points to the entity that owns the TechDocs site. It differs from `techdocs-ref`, which specifies the documentation source to build for the entity itself. Use this approach when you want multiple entities to share one documentation set with a clear owner and lifecycle.
 
-### 8.3. Deep link tới một trang trong TechDocs
+### 8.3. Deep linking to a page inside TechDocs
 
-Annotation `backstage.io/techdocs-entity-path` có thể dùng cùng `techdocs-entity` để mở sâu vào một đường dẫn tài liệu cụ thể của entity được tham chiếu. Điều này hữu ích khi Component con muốn đưa người dùng tới đúng phần tài liệu liên quan trong site của System cha.
+The `backstage.io/techdocs-entity-path` annotation can be used alongside `techdocs-entity` to open directly to a specific documentation path on the referenced entity. This is useful when a child Component wants to take users straight to the relevant section in the parent System's site.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -421,36 +421,36 @@ metadata:
     backstage.io/techdocs-entity-path: /payments/overview
 ~~~
 
-Đường dẫn phải khớp cấu trúc site đã publish. Kiểm tra hành vi deep link với phiên bản TechDocs frontend đang dùng.
+The path must match the published site structure. Verify deep-link behavior with the TechDocs frontend version in use.
 
-## 9. Liên kết repository và nút chỉnh sửa tài liệu
+## 9. Repository link and edit documentation button
 
-TechDocs có thể hiển thị liên kết để người dùng mở source hoặc đề xuất chỉnh sửa tài liệu, tùy SCM provider và cấu hình. Trong `mkdocs.yml`, có thể khai báo:
+TechDocs can display links for users to open the source or propose documentation edits, depending on the SCM provider and configuration. In `mkdocs.yml`, you can declare:
 
 ~~~yaml
 repo_url: https://github.com/acme/payments-api
 edit_uri: edit/main/docs/
 ~~~
 
-`repo_url` chỉ tới repository; `edit_uri` chỉ đường dẫn chỉnh sửa tương ứng với cấu trúc SCM và branch. Hãy xác minh URL edit thực tế với provider, branch protection và quyền của người dùng.
+`repo_url` points to the repository; `edit_uri` specifies the edit path matching the SCM structure and branch. Verify the actual edit URL with your provider, branch protection, and user permissions.
 
-Với host SCM không thuộc các provider được nhận diện tự động, có thể cần cấu hình integration tương ứng trong `app-config.yaml`. Không đưa token hoặc credential vào `repo_url`/ `edit_uri`.
+For SCM hosts not among the automatically recognized providers, you may need to configure the corresponding integration in `app-config.yaml`. Do not put tokens or credentials into `repo_url` / `edit_uri`.
 
-## 10. Bảo mật và kiểm soát nội dung TechDocs
+## 10. TechDocs security and content controls
 
-TechDocs render tài liệu thành nội dung web. Source Markdown và cấu hình MkDocs cần được review như code:
+TechDocs renders documentation into web content. Markdown source and MkDocs configuration must be reviewed like code:
 
-- Không commit password, token, private key hoặc dữ liệu production nhạy cảm vào docs.
-- Kiểm soát ai có quyền đọc repository và TechDocs storage.
-- Review plugin MkDocs/extension bổ sung trước khi đưa vào generator.
-- Chỉ cho phép iframe từ host đáng tin cậy bằng cấu hình sanitizer khi thực sự cần.
-- Không nới lỏng HTML sanitizer hoặc allowed URI protocol chỉ để làm một trang render được.
-- Không để tài liệu chứa URL quản trị hoặc thao tác nhạy cảm mà không mô tả quyền cần có.
-- Tách nội dung public/internal/restricted theo khả năng phân quyền của nguồn và kiến trúc Backstage; không giả định việc ẩn tab là cơ chế bảo vệ dữ liệu.
+- Do not commit passwords, tokens, private keys, or sensitive production data into docs.
+- Control who has read access to the repository and TechDocs storage.
+- Review additional MkDocs plugins/extensions before adding them to the generator.
+- Only allow iframes from trusted hosts via sanitizer configuration when genuinely needed.
+- Do not relax the HTML sanitizer or allowed URI protocols just to make a page render.
+- Do not include admin URLs or sensitive operations in documentation without describing the required permissions.
+- Separate public/internal/restricted content according to source authorization capabilities and Backstage architecture; do not assume hiding a tab acts as a data protection mechanism.
 
-TechDocs dùng cơ chế sanitize HTML để giảm nguy cơ XSS. Nếu cho phép iframe, custom elements hoặc URI protocol bổ sung, hãy giới hạn allowlist theo host/tag/attribute cần thiết và đánh giá nguồn nội dung.
+TechDocs uses HTML sanitization to reduce XSS risk. If allowing additional iframes, custom elements, or URI protocols, restrict the allowlist to necessary hosts/tags/attributes and evaluate the content source.
 
-Ví dụ chỉ cho phép iframe từ một host được tổ chức phê duyệt:
+Example allowing iframes only from an organization-approved host:
 
 ~~~yaml
 techdocs:
@@ -459,91 +459,91 @@ techdocs:
       - diagrams.example.com
 ~~~
 
-TechDocs dùng DOMPurify để sanitize HTML trước khi hiển thị. Không mở rộng `allowedIframeHosts`, custom element hoặc URI protocol thành wildcard; chỉ thêm host/protocol thật sự cần cho tài liệu.
+TechDocs uses DOMPurify to sanitize HTML before display. Do not broaden `allowedIframeHosts`, custom elements, or URI protocols to wildcards; only add hosts/protocols truly needed for documentation.
 
-## 11. Kiểm tra và chẩn đoán TechDocs
+## 11. Verifying and diagnosing TechDocs
 
-### Checklist theo thứ tự
+### Ordered checklist
 
-1. Entity đã được Catalog ingest và có đúng kind/namespace/name chưa?
-2. Annotation `backstage.io/techdocs-ref` có nằm trong `metadata.annotations` không?
-3. Giá trị `dir:`/`url:` có trỏ tới thư mục chứa `mkdocs.yml` không?
-4. Source location có thể truy cập từ backend/CI runner không?
-5. Có file `mkdocs.yml` và ít nhất một trang Markdown không?
-6. Navigation path và `docs_dir` có đúng không?
-7. Generator có cài engine/plugin cần thiết không?
-8. Builder đang là `local` hay `external`; pipeline đã publish chưa?
-9. Publisher có quyền ghi/đọc storage và entity path đúng không?
-10. Frontend TechDocs reader có được cài và cấu hình không?
+1. Has the entity been ingested by the Catalog and does it have the right kind/namespace/name?
+2. Is the `backstage.io/techdocs-ref` annotation under `metadata.annotations`?
+3. Does the `dir:`/`url:` value point to the directory containing `mkdocs.yml`?
+4. Is the source location accessible from the backend/CI runner?
+5. Are `mkdocs.yml` and at least one Markdown page present?
+6. Are navigation paths and `docs_dir` correct?
+7. Does the generator have the necessary engine/plugins installed?
+8. Is the builder `local` or `external`; has the pipeline published yet?
+9. Does the publisher have read/write storage permissions and the correct entity path?
+10. Is the TechDocs frontend reader installed and configured?
 
-### Lỗi thường gặp
+### Common issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không có tab Docs | Thiếu annotation, TechDocs frontend chưa cài hoặc entity chưa refresh | Kiểm tra entity metadata và frontend plugin |
-| Không tìm thấy source | Sai `dir:`/`url:`, path hoặc quyền SCM | Kiểm tra vị trí descriptor, host, branch và SCM integration |
-| Không tìm thấy `mkdocs.yml` | Reference trỏ nhầm thư mục | Đặt reference tới thư mục chứa cấu hình MkDocs |
-| Build thất bại | MkDocs YAML, Markdown, plugin hoặc extension lỗi | Xem generator log và kiểm tra cấu hình |
-| Link trong navigation trả 404 | Sai đường dẫn hoặc file không tồn tại | Đối chiếu `nav` với file trong `docs_dir` |
-| Trang trắng với external builder | CI chưa publish hoặc publisher/storage sai | Kiểm tra pipeline, bucket/object path và quyền |
-| Local builder không chạy trong container | Generator cần Docker nhưng runtime không hỗ trợ | Cấu hình local generator hoặc cung cấp Docker runtime phù hợp |
-| Tài liệu không cập nhật | Site chưa được build/publish lại hoặc cache chưa refresh | Kiểm tra commit, pipeline và storage metadata |
-| Entity con không dùng docs của entity cha | `techdocs-entity` sai reference hoặc entity cha không có site | Kiểm tra entity ref, namespace và TechDocs site của entity cha |
-| Edit link sai | `repo_url` hoặc `edit_uri` không khớp SCM/branch | Cập nhật MkDocs config và xác minh link |
+| No Docs tab | Missing annotation, TechDocs frontend not installed, or entity not refreshed | Check entity metadata and frontend plugin |
+| Source not found | Wrong `dir:`/`url:`, path, or SCM permissions | Check descriptor location, host, branch, and SCM integration |
+| `mkdocs.yml` not found | Reference points to the wrong directory | Point reference to the directory containing the MkDocs config |
+| Build fails | MkDocs YAML, Markdown, plugin, or extension error | Check generator logs and verify configuration |
+| Link in navigation returns 404 | Wrong path or file does not exist | Cross-check `nav` with files in `docs_dir` |
+| Blank page with external builder | CI has not published or wrong publisher/storage | Check pipeline, bucket/object path, and permissions |
+| Local builder fails inside container | Generator needs Docker but runtime does not support it | Configure local generator or provide appropriate Docker runtime |
+| Documentation not updating | Site has not been rebuilt/republished or cache not refreshed | Check commits, pipeline, and storage metadata |
+| Child entity not using parent entity's docs | `techdocs-entity` wrong reference or parent entity has no site | Check entity ref, namespace, and parent entity's TechDocs site |
+| Wrong edit link | `repo_url` or `edit_uri` does not match SCM/branch | Update MkDocs config and verify the link |
 
-### Tạo và publish bằng TechDocs CLI
+### Generating and publishing with TechDocs CLI
 
-Trong pipeline, TechDocs CLI có thể được dùng để tạo và publish site theo hướng dẫn triển khai của tổ chức. Một luồng khái niệm:
+In a pipeline, TechDocs CLI can be used to generate and publish sites per the organization's deployment guide. A conceptual flow:
 
 ~~~sh
 techdocs-cli generate --no-docker --source-dir . --output-dir ./site
 techdocs-cli publish --publisher-type awsS3 --storage-name backstage-techdocs --entity commerce/Component/payments-api --directory ./site
 ~~~
 
-Đây là ví dụ minh họa; flags và publisher credentials phải được xác minh theo phiên bản `@techdocs/cli` và publisher đang dùng. Giá trị `--entity` theo thứ tự `namespace/kind/name`, phân biệt chữ hoa/thường; với ví dụ này là `commerce/Component/payments-api`. Pipeline cần cung cấp SCM context, storage credentials và entity reference chính xác. Không ghi secret trực tiếp vào command line nếu CI log có thể lưu lại; ưu tiên secret store và cơ chế credential của runner.
+This is an illustrative example; flags and publisher credentials must be verified against the `@techdocs/cli` version and publisher in use. The `--entity` value follows `namespace/kind/name` order and is case-sensitive; in this example it is `commerce/Component/payments-api`. The pipeline must supply SCM context, storage credentials, and the exact entity reference. Do not print secrets directly on the command line if CI logs may retain them; prefer a secret store and the runner's credential mechanism.
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-**Tình huống:** Nhóm Commerce có repository `payments-api`. Họ muốn tài liệu được quản lý cùng source code, hiển thị trong trang Component và được build trong CI/CD.
+**Scenario:** The Commerce team has a `payments-api` repository. They want documentation managed alongside source code, displayed on the Component page, and built in CI/CD.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `catalog-info.yaml` cho Component và khai báo `backstage.io/techdocs-ref: dir:.`.
-2. Tạo `mkdocs.yml` với navigation Overview, Architecture, Development và Operations.
-3. Tạo `docs/index.md` cùng các trang được tham chiếu trong navigation.
-4. Xác minh cấu trúc repository có `catalog-info.yaml`, `mkdocs.yml` và `docs/` cùng cấp.
-5. Cấu hình TechDocs backend ở chế độ external và publisher storage phù hợp.
-6. Tạo CI workflow chạy TechDocs CLI và publish site theo entity reference.
-7. Xác minh TechDocs reader mở được trang của `component:commerce/payments-api`.
-8. Thử một thay đổi Markdown, chạy pipeline và kiểm tra nội dung mới xuất hiện.
-9. Tạo một entity tài liệu độc lập cho Platform Onboarding hoặc cho Component dùng chung docs của System cha.
-10. Kiểm tra quyền SCM/storage và bảo đảm không có secret trong tài liệu hoặc log.
+1. Create `catalog-info.yaml` for the Component and declare `backstage.io/techdocs-ref: dir:.`.
+2. Create `mkdocs.yml` with Overview, Architecture, Development, and Operations navigation.
+3. Create `docs/index.md` along with the pages referenced in navigation.
+4. Verify the repository structure has `catalog-info.yaml`, `mkdocs.yml`, and `docs/` at the same level.
+5. Configure the TechDocs backend in external mode with appropriate publisher storage.
+6. Create a CI workflow running TechDocs CLI and publishing the site by entity reference.
+7. Verify TechDocs reader can open the page for `component:commerce/payments-api`.
+8. Make a Markdown change, run the pipeline, and verify the new content appears.
+9. Create a standalone documentation entity for Platform Onboarding or have a Component share a parent System's docs.
+10. Verify SCM/storage permissions and ensure no secrets exist in documentation or logs.
 
-**Tiêu chí hoàn thành:** Catalog entity có annotation hợp lệ; TechDocs tìm được source; MkDocs build thành công; pipeline publish site vào storage; trang TechDocs hiển thị đúng nội dung và cập nhật sau commit mới.
+**Completion criteria:** Catalog entity has a valid annotation; TechDocs locates the source; MkDocs builds successfully; pipeline publishes the site to storage; TechDocs page displays the right content and updates after new commits.
 
-## 13. Checklist trước production
+## 13. Pre-production checklist
 
-- [ ] Mỗi entity cần TechDocs có `backstage.io/techdocs-ref` hợp lệ.
-- [ ] `dir:` trỏ tới đúng thư mục chứa `mkdocs.yml`; `url:` dùng định dạng SCM được hỗ trợ.
-- [ ] `mkdocs.yml` và `docs/` được quản lý cùng repository hoặc location có owner rõ.
-- [ ] Navigation không tham chiếu file không tồn tại.
-- [ ] TechDocs frontend và backend đã được cài/cấu hình.
-- [ ] Builder mode phù hợp với cách build của tổ chức.
-- [ ] External builder có CI/CD publish pipeline cho từng repository.
-- [ ] Publisher storage có quyền đọc/ghi, backup và retention phù hợp.
-- [ ] Entity reference trong publish command đúng namespace/kind/name.
-- [ ] Template mới sinh sẵn TechDocs skeleton nếu cần.
-- [ ] Entity dùng chung docs có `techdocs-entity` và deep link phù hợp.
-- [ ] `repo_url`/`edit_uri` đúng branch và SCM provider.
-- [ ] Nội dung không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Sanitizer/iframe/extension allowlist được giới hạn.
-- [ ] Có kiểm tra build, publish và cập nhật tài liệu trong CI.
+- [ ] Each entity needing TechDocs has a valid `backstage.io/techdocs-ref`.
+- [ ] `dir:` points to the directory containing `mkdocs.yml`; `url:` uses a supported SCM format.
+- [ ] `mkdocs.yml` and `docs/` are managed in the same repository or a location with a clear owner.
+- [ ] Navigation does not reference non-existent files.
+- [ ] TechDocs frontend and backend are installed/configured.
+- [ ] Builder mode matches the organization's build approach.
+- [ ] External builder has a CI/CD publish pipeline for each repository.
+- [ ] Publisher storage has proper read/write permissions, backups, and retention.
+- [ ] Entity reference in publish command uses correct namespace/kind/name.
+- [ ] New templates pre-generate a TechDocs skeleton if needed.
+- [ ] Entities sharing docs have appropriate `techdocs-entity` and deep links.
+- [ ] `repo_url`/`edit_uri` match branch and SCM provider.
+- [ ] Content contains no secrets or sensitive data.
+- [ ] Sanitizer/iframe/extension allowlists are restricted.
+- [ ] Build, publish, and documentation updates are checked in CI.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-`backstage.io/techdocs-ref` là cầu nối giữa Catalog entity và **source documentation**. Dùng `dir:.` khi tài liệu nằm cùng thư mục với `catalog-info.yaml`; dùng `dir:./sub-folder` cho thư mục con; dùng `url:` khi source nằm ở repository/location khác theo định dạng SCM được hỗ trợ. Thư mục nguồn cần `mkdocs.yml` và nội dung Markdown. TechDocs có thể build trong backend với local builder hoặc build/publish từ CI/CD với external builder. Khi nắm rõ source reference, generator, publisher và entity relation, DEVOPS_BACKSTAGE có thể đưa tài liệu kỹ thuật tới đúng Component, System và người sở hữu.
+`backstage.io/techdocs-ref` is the bridge between a Catalog entity and **source documentation**. Use `dir:.` when documentation lives in the same directory as `catalog-info.yaml`; use `dir:./sub-folder` for a subdirectory; use `url:` when source resides in another repository/location in a supported SCM format. The source directory needs `mkdocs.yml` and Markdown content. TechDocs can build in the backend with the local builder or build/publish from CI/CD with the external builder. By mastering source references, generators, publishers, and entity relations, DEVOPS_BACKSTAGE can bring technical documentation directly to the right Component, System, and owner.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/)
 - [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/)

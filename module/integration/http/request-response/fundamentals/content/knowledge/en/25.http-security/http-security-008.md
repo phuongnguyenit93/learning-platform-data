@@ -1,12 +1,12 @@
-# SSRF: ranh giới kiểm soát khi máy chủ gọi URL từ dữ liệu bên ngoài
+# SSRF: Control Boundaries When a Server Calls URLs from External Input
 
-## 1. SSRF là gì và vì sao liên quan trực tiếp đến HTTP request-response?
+## 1. What Is SSRF and How Does It Directly Relate to HTTP Request-Response?
 
-**Server-Side Request Forgery (SSRF)** là nhóm lỗ hổng trong đó một tác nhân bên ngoài có thể khiến **máy chủ** gửi request đến một đích mà hệ thống không có ý định cho phép tác nhân đó chọn. Dữ liệu đầu vào thường là URL, hostname, đường dẫn tài nguyên từ xa hoặc một tham số có thể chuyển thành đích kết nối.
+**Server-Side Request Forgery (SSRF)** is a vulnerability class where an external actor can cause **a server** to send requests to a destination that the system never intended to allow that actor to choose. The input is typically a URL, hostname, remote resource path, or parameter convertible into a connection target.
 
-Về mặt HTTP, thao tác "máy chủ lấy dữ liệu từ URL" nhìn giống một HTTP client bình thường: phân tích URL, phân giải DNS, mở kết nối, gửi method và header, nhận status code, header, body, có thể theo redirect. Khác biệt an ninh quan trọng là **máy chủ có vị trí mạng, danh tính và quyền truy cập khác với người gửi URL**. Một endpoint chỉ nhìn thấy từ mạng nội bộ của máy chủ có thể không truy cập được từ Internet.
+At the HTTP level, "server fetches data from a URL" looks like a normal HTTP client: parsing the URL, resolving DNS, opening a connection, sending method and headers, receiving status code, headers, and body, and possibly following redirects. The crucial security difference is that **the server has a different network position, identity, and access privileges than the user submitting the URL**. An endpoint reachable only from the server's internal network may be unreachable from the Internet.
 
-Ví dụ, một ứng dụng tạo ảnh xem trước nhận JSON:
+For example, a preview-generating app receives JSON:
 
 ```http
 POST /api/previews HTTP/1.1
@@ -16,7 +16,7 @@ Content-Type: application/json
 {"url":"https://images.example.test/photo/42.jpg"}
 ```
 
-Sau khi nhận request, ứng dụng có thể thực hiện request thứ hai:
+Upon receiving the request, the app may issue a second request:
 
 ```http
 GET /photo/42.jpg HTTP/1.1
@@ -24,259 +24,259 @@ Host: images.example.test
 Accept: image/*
 ```
 
-Hai request này có **hai chủ thể gửi khác nhau**. Request đầu do trình duyệt gọi đến ứng dụng; request sau do **máy chủ ứng dụng** gửi đi. Nếu URL thứ hai được chọn tự do, ứng dụng có nguy cơ bị biến thành cầu nối tới các dịch vụ mà trình duyệt không được phép truy cập.
+These two requests have **two different senders**. The first comes from the browser to the application; the second is sent by **the application server**. If the second URL can be chosen freely, the application risks being turned into a proxy to services the browser is not allowed to access.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Nhận diện luồng dữ liệu không tin cậy khiến backend tạo HTTP request.
-- Phân biệt đích URL ban đầu với **địa chỉ IP thực sự được kết nối** và đích mới sau redirect.
-- Giải thích tác động của DNS, HTTP method, status 3xx, header, body, timeout và kết nối đối với SSRF.
-- Thiết kế kiểm soát theo nhiều lớp: định danh đích, parser URL, chính sách DNS/IP, kết nối, HTTP client và mạng egress.
-- Đọc dấu hiệu trong log và thiết kế kiểm thử SSRF an toàn trong môi trường có quyền.
+- Identify untrusted data flows causing the backend to issue HTTP requests.
+- Distinguish the initial input URL from **the actual IP address connected to** and new targets after redirects.
+- Explain the impact of DNS, HTTP methods, 3xx statuses, headers, bodies, timeouts, and connections on SSRF.
+- Design multi-layer controls: target identification, URL parsing, DNS/IP policy, connections, HTTP clients, and egress networking.
+- Read log indicators and design safe SSRF tests in authorized environments.
 
-## 2. Mô hình đe dọa: ai chọn đích, ai thực sự gửi request?
+## 2. Threat Model: Who Picks the Target, Who Actually Sends the Request?
 
-Đường đi tổng quát:
+General flow:
 
 ```text
-Người dùng / hệ thống bên ngoài
+User / external system
        │
        │ POST /preview { "url": "..." }
        ▼
-Ứng dụng web (đang giữ quyền truy cập mạng riêng)
+Web application (holding private network access)
        │
-       │ Parse URL → DNS → chọn IP → kết nối → HTTP GET
+       │ Parse URL → DNS → choose IP → connect → HTTP GET
        ▼
-Đích thực tế (website công khai, dịch vụ nội bộ,
-              loopback, metadata service, ... )
+Actual target (public website, internal service,
+               loopback, metadata service, ...)
        │
-       │ HTTP response: status + header + body
+       │ HTTP response: status + headers + body
        ▼
-Ứng dụng trả ảnh, bản xem trước, lỗi hoặc lưu kết quả
+App returns image, preview, error, or stores result
        │
        ▼
-Người dùng / hệ thống bên ngoài
+User / external system
 ```
 
-Để đánh giá một luồng, hỏi:
+To assess a flow, ask:
 
-1. **Ai kiểm soát thông tin đích?** Người dùng có chọn toàn bộ URL, hostname, đường dẫn, port hoặc chỉ chọn một ID trong danh sách do server quản lý?
-2. **Backend có thể gọi đến đâu?** Mạng công cộng, subnet nội bộ, loopback, endpoint quản trị, dịch vụ cloud metadata, DNS hoặc proxy?
-3. **Request chạy với quyền gì?** Có tự động kèm cookie, Authorization, token dịch vụ, mTLS certificate hay danh tính cloud không?
-4. **Response đi về đâu?** Được trả nguyên cho người dùng, chỉ trích xuất ảnh/metadata, ghi cache hay chỉ thể hiện qua thời gian phản hồi?
-5. **HTTP client có tự xử lý redirect hoặc proxy không?** Đích cuối có thể khác xa URL ban đầu.
+1. **Who controls the target information?** Does the user pick the entire URL, hostname, path, port, or only an ID from a server-managed list?
+2. **Where can the backend connect?** Public Internet, internal subnets, loopback, admin endpoints, cloud metadata services, DNS, or proxies?
+3. **Under what privileges does the request run?** Does it automatically attach cookies, Authorization, service tokens, mTLS certificates, or cloud identities?
+4. **Where does the response go?** Returned verbatim to the user, only image/metadata extracted, cached, or observable only via timing?
+5. **Does the HTTP client automatically handle redirects or proxies?** The final target may be far removed from the initial URL.
 
-SSRF không đòi hỏi người dùng phải nhìn thấy nội dung response. Nếu phản hồi không được trả về nhưng request vẫn được gửi, đó có thể là **blind SSRF**; tác động còn tùy hành vi mạng và dịch vụ đích.
+SSRF does not require the user to see response contents. If no response is returned yet the request is still dispatched, it may be **blind SSRF**; impact depends on network behavior and the target service.
 
-### Những chức năng thường cần rà soát
+### Features Commonly Requiring Review
 
-| Chức năng | Dữ liệu ảnh hưởng đích | Vì sao có nguy cơ |
+| Feature | Data Influencing Target | Why Risky |
 | --- | --- | --- |
-| URL preview, unfurl liên kết | URL do người dùng dán | Máy chủ lấy HTML, favicon, Open Graph metadata. |
-| Tải ảnh/PDF/CSV từ URL | Link nhập vào hoặc trong tài liệu | Backend tải tài nguyên và có thể theo liên kết thứ cấp. |
-| Webhook và callback | URL nhận sự kiện | Hệ thống tự gửi request tới địa chỉ do đối tác đăng ký. |
-| Trình đọc feed, importer | Feed URL, URL của mục con | Nội dung từ xa có thể chứa thêm URL phải truy xuất. |
-| Render HTML sang PDF hoặc chụp ảnh website | HTML/CSS/URL được render | Renderer có thể tải stylesheet, font, ảnh hoặc URL lồng nhau. |
-| Proxy, gateway, kiểm tra trạng thái URL | Host/URL đầu vào | Máy chủ có thể chuyển tiếp request không nằm trong phạm vi dự định. |
+| URL preview, link unfurling | User-pasted URL | Server fetches HTML, favicons, Open Graph metadata. |
+| Fetching images/PDFs/CSVs from URLs | Entered link or links inside documents | Backend downloads resources and may follow secondary links. |
+| Webhooks and callbacks | Event delivery URL | System sends requests to addresses registered by partners. |
+| Feed readers, importers | Feed URL, item URLs | Remote content may contain additional URLs to fetch. |
+| HTML-to-PDF rendering or website screenshots | Rendered HTML/CSS/URLs | Renderers may load stylesheets, fonts, images, or nested URLs. |
+| Proxies, gateways, URL health checkers | Input host/URL | Server may forward requests outside intended scope. |
 
-Cần kiểm tra **URL gián tiếp** nữa: một trang HTML hợp lệ có thể chứa ảnh và CSS trỏ sang đích khác; một JSON công khai có thể chứa URL cần gọi tiếp.
+Check **indirect URLs** too: valid HTML may embed images and CSS pointing elsewhere; public JSON may contain URLs fetched next.
 
-## 3. Phân biệt dữ liệu URL với quyền truy cập mạng
+## 3. Distinguishing URL Data from Network Access Rights
 
-URL là mô tả tài nguyên, không phải chứng nhận rằng tài nguyên đó được phép truy cập. Với ví dụ:
+A URL describes a resource, not authorization to access it. Example:
 
 ```text
 https://media.example.test:443/previews/42.png?size=small#top
-└─scheme┘ └─────host──────┘port└────path────┘└─query┘└fragment┘
+└scheme┘ └─────host──────┘port└────path────┘└─query┘└fragment┘
 ```
 
-- **Scheme** xác định giao thức, thường giới hạn thành `http` và `https`; không để thư viện tự chấp nhận `file`, `gopher`, `ftp`, `data` hoặc scheme lạ nếu tính năng chỉ cần HTTP.
-- **Host** là tên logic để phân giải DNS hoặc IP literal; tên trông có vẻ hợp lệ chưa nói lên địa chỉ socket cuối cùng.
-- **Port** là cổng kết nối; các cổng quản trị hoặc dịch vụ không thuộc phạm vi phải bị chặn, kể cả khi host trông quen thuộc.
-- **Path và query** là dữ liệu HTTP gửi tới origin; có thể mang token hoặc điều khiển hành vi endpoint, nên cũng cần chính sách nghiệp vụ.
-- **Fragment** (phần sau dấu `#`) không được gửi trong HTTP request-target tới origin; nó không phải cách kiểm soát hay xác thực phía server.
-- **Userinfo**, nếu URL có, có thể gây nhầm lẫn khi người đọc nhìn địa chỉ. Dịch vụ chỉ cần URL công khai thường nên loại bỏ hoặc từ chối URL có userinfo.
+- **Scheme** specifies the protocol, typically restricted to `http` and `https`; never let libraries accept `file`, `gopher`, `ftp`, `data`, or exotic schemes if the feature only needs HTTP.
+- **Host** is the logical name for DNS resolution or an IP literal; a benign-looking name says nothing about the final socket address.
+- **Port** is the connection port; out-of-scope admin or service ports must be blocked even when the host looks familiar.
+- **Path and query** are HTTP data sent to the origin; they can carry tokens or drive endpoint behavior, so they also need business policies.
+- **Fragment** (after `#`) is not sent in the HTTP request-target to the origin; it is not a server-side control or validation mechanism.
+- **Userinfo**, if present in URLs, can mislead human readers inspecting addresses. Services needing only public URLs should generally strip or reject URLs with userinfo.
 
-Với HTTP/1.1, ứng dụng có thể gửi request-target dạng đường dẫn và query, cùng header `Host`. Với HTTP/2 và HTTP/3, authority thường được diễn đạt bằng pseudo-header `:authority`. Trong mọi phiên bản, **địa chỉ mà TCP/QUIC thực sự kết nối** là một yếu tố khác với chuỗi hostname hiển thị.
+In HTTP/1.1, applications send request-targets as path and query alongside a `Host` header. In HTTP/2 and HTTP/3, authority is normally expressed via the `:authority` pseudo-header. Across all versions, **the actual address TCP/QUIC connects to** is distinct from the displayed hostname string.
 
-Một lỗi kiểm soát phổ biến là so khớp chuỗi trên **toàn URL** để kết luận host được phép. Phải parse URL bằng một thư viện thống nhất, lấy **thành phần host sau khi chuẩn hóa**, rồi mới áp dụng chính sách. Cần tính đến chữ hoa/thường, dấu chấm cuối domain, tên miền quốc tế (IDN/Punycode), địa chỉ IPv6 trong dấu ngoặc vuông, ký tự mã hóa và các cách biểu diễn IP khác nhau.
+A common control flaw is substring-matching **the entire URL** to conclude the host is allowed. Parse the URL with a consistent library, extract **the normalized host component**, and then apply policy. Account for case sensitivity, trailing dots on domains, internationalized domain names (IDN/Punycode), bracketed IPv6 addresses, percent-encoded characters, and alternative IP notations.
 
-## 4. Ranh giới kiểm soát thứ nhất: chọn đích theo nghiệp vụ
+## 4. First Control Boundary: Selecting Targets by Business Logic
 
-Phòng vệ mạnh nhất bắt đầu bằng câu hỏi: **chức năng có thực sự cần nhận một URL tùy ý không?**
+The strongest defense starts with asking: **does this feature really need to accept an arbitrary URL?**
 
-### Mẫu A — chọn ID do server quản lý
+### Pattern A — Selecting a Server-Managed ID
 
-Ví dụ một hệ thống ảnh chỉ cần lấy logo đối tác. Thay vì client truyền bất kỳ URL nào:
+Suppose an image service only needs partner logos. Instead of having clients pass arbitrary URLs:
 
 ```json
 {"partnerId":"partner-17"}
 ```
 
-Backend tra cứu bảng cấu hình server-side:
+The backend looks up a server-side config table:
 
 ```text
 partner-17 → https://assets.partner.example.test/logo.png
 ```
 
-Client có thể chọn **đối tượng nghiệp vụ**, còn hostname, scheme, port và đường đi nằm trong cấu hình được quản lý. Mẫu này giảm đáng kể bề mặt SSRF.
+The client selects **the business object**, while hostname, scheme, port, and path live in managed configuration. This drastically shrinks the SSRF surface.
 
-### Mẫu B — allowlist đích được kiểm soát
+### Pattern B — Controlled Destination Allowlist
 
-Nếu buộc phải nhận URL, cấu hình các hostname hoặc origin được phép. Đối với host, so khớp chính xác hoặc theo hậu tố **có ranh giới nhãn DNS** rõ ràng. Ví dụ, chính sách cho phép `cdn.example.test` và các subdomain đã được phê duyệt không có nghĩa là chấp nhận mọi chuỗi chỉ vì chứa `example.test`.
+If URLs must be accepted, configure allowed hostnames or origins. For hosts, match exact names or suffixes **strictly along DNS label boundaries**. Permitting `cdn.example.test` and approved subdomains does not mean accepting any string containing `example.test`.
 
-Đối với webhook phải gửi cho nhiều khách hàng, một allowlist cố định có thể không thực tế. Khi đó cần kết hợp chính sách scheme, port, IP đích, xác minh DNS/địa chỉ kết nối, hạn chế redirect, egress filtering, quota và cách quản lý endpoint đã đăng ký.
+For webhooks delivering to many customers, a static allowlist may be impractical. Combine scheme/port policies, destination IP checks, DNS/connect-address verification, redirect restrictions, egress filtering, quotas, and registered-endpoint governance.
 
-**Lưu ý:** allowlist do người dùng tự cung cấp cùng request không tạo ra ranh giới tin cậy. Người dùng không được tùy ý thay đổi chính sách để hợp thức hóa đích mình vừa nhập.
+**Note:** an allowlist supplied by the user inside the same request creates no trust boundary. Users must not alter policy to bless the target they just entered.
 
-### Mẫu C — khi bắt buộc cho phép URL công khai linh hoạt
+### Pattern C — When Flexible Public URLs Are Required
 
-Ví dụ dịch vụ preview muốn lấy ảnh từ nhiều website công khai. Khi đó không có danh sách hostname đóng; phải áp dụng các lớp kiểm soát còn lại và chấp nhận rằng việc "chỉ cho Internet công khai" không hoàn toàn tương đương với "chỉ tới những tài nguyên an toàn". Dịch vụ public có thể thực hiện hành vi phụ hoặc proxy sang nơi khác.
+For example, a preview service fetching images from arbitrary public websites. There is no closed hostname list; you must apply all remaining control layers and recognize that "public Internet only" is not completely equivalent to "only safe resources." Public services can still exhibit side effects or proxy onward.
 
-## 5. Ranh giới thứ hai: DNS và địa chỉ IP thực sự được gọi
+## 5. Second Boundary: DNS and the Actual IP Address Called
 
-Sau khi parse URL, client cần biết host trỏ đến địa chỉ nào. Việc này có thể liên quan nhiều bản ghi `A`/`AAAA`, alias `CNAME`, cache DNS, resolver nội bộ, proxy hoặc kết quả thay đổi theo thời gian.
+After parsing the URL, the client must determine which address the host points to. This can involve multiple `A`/`AAAA` records, `CNAME` aliases, DNS caches, internal resolvers, proxies, or time-varying results.
 
-Một tên miền bên ngoài có thể phân giải về địa chỉ **không được phép truy cập**. Vì vậy:
+An external domain can resolve to an **unauthorized address**. Therefore:
 
-- Không tin rằng tên miền có vẻ công khai đồng nghĩa IP đích công khai.
-- Xét **tất cả** địa chỉ A/AAAA mà resolver có thể trả về, thay vì chỉ kiểm tra địa chỉ đầu tiên.
-- Áp dụng chính sách với cả IPv4 và IPv6, cùng các biểu diễn đặc biệt của IP.
-- Kiểm tra **địa chỉ đích của kết nối được thiết lập**; không chỉ kiểm tra kết quả DNS ở một thời điểm rồi mặc cho HTTP client phân giải lại sau đó.
-- Nếu dùng outbound proxy, kiểm soát cũng phải có hiệu lực ở **nơi thực sự chọn/kết nối đích**, vì backend có thể chỉ nhìn thấy IP của proxy.
+- Never assume a public-looking domain implies a public destination IP.
+- Evaluate **all** A/AAAA addresses returned by the resolver, rather than checking only the first address.
+- Apply policies to both IPv4 and IPv6, as well as special IP representations.
+- Validate **the destination address of the established connection**; do not merely validate DNS once and let the HTTP client re-resolve later.
+- If using an outbound proxy, enforcement must occur **where the target is actually chosen/connected**, since the backend may only see the proxy's IP.
 
-### Những vùng đích thường phải chặn trong dịch vụ chỉ được truy cập Internet công khai
+### Target Ranges Typically Blocked in Public-Internet-Only Services
 
-| Loại địa chỉ | Ví dụ hoặc vùng minh họa | Nguy cơ |
+| Address Type | Example or Illustrative Range | Risk |
 | --- | --- | --- |
-| Loopback | `127.0.0.0/8`, `::1/128` | Dịch vụ chỉ lắng nghe trên chính máy chủ. |
-| IPv4 private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | API quản trị, cơ sở dữ liệu hoặc dịch vụ mạng nội bộ. |
-| Link-local | `169.254.0.0/16`, `fe80::/10` | Giao tiếp liên kết cục bộ; một số nền tảng có endpoint metadata. |
-| IPv6 Unique Local | `fc00::/7` | Mạng riêng trong môi trường IPv6. |
-| Multicast, unspecified, broadcast, địa chỉ dành riêng | Ví dụ `0.0.0.0`, `::` và các dải special-purpose tương ứng | Không phải đích Internet công khai hợp lệ cho tính năng này. |
-| IPv4-mapped IPv6 hoặc biểu diễn IP khác | Địa chỉ IPv4 được ánh xạ qua dạng IPv6 | Cần phân loại theo địa chỉ đích thực chất, tránh lọt chính sách IPv4. |
+| Loopback | `127.0.0.0/8`, `::1/128` | Services listening solely on the host itself. |
+| IPv4 private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | Admin APIs, databases, or internal network services. |
+| Link-local | `169.254.0.0/16`, `fe80::/10` | Link-local traffic; several platforms host metadata endpoints here. |
+| IPv6 Unique Local | `fc00::/7` | Private networks in IPv6 environments. |
+| Multicast, unspecified, broadcast, reserved | e.g., `0.0.0.0`, `::`, and special-purpose ranges | Not valid public Internet targets for this feature. |
+| IPv4-mapped IPv6 or alternate notations | IPv4 addresses mapped into IPv6 format | Classify by underlying target address to avoid bypassing IPv4 rules. |
 
-Bảng chỉ nêu các **nhóm tiêu biểu**, không phải danh sách đầy đủ để chép vào production. Hệ thống cần dùng tập phân loại IP chính xác, được cập nhật theo IANA Special-Purpose Address Registries, và thêm chính sách cụ thể cho VPC, VPN, NAT, peering và endpoint của tổ chức. Một IP được phân loại là **global/unicast** cũng không tự chứng minh rằng dịch vụ đó đã được nghiệp vụ cho phép.
+This table lists **representative groups**, not an exhaustive list to copy blindly to production. Use accurate, up-to-date IP classification per IANA Special-Purpose Address Registries, layered with rules specific to your VPCs, VPNs, NATs, peering, and organizational endpoints. Even a **global/unicast** IP does not automatically prove that service is authorized by business logic.
 
-### DNS rebinding và thời điểm kiểm tra
+### DNS Rebinding and Time of Check
 
-Giả sử hệ thống kiểm tra DNS khi nhận URL và thấy một IP được phép, nhưng khi HTTP client mở kết nối nó lại truy vấn DNS lần nữa và nhận IP nội bộ. Kiểm tra ban đầu đã trở nên không còn giá trị đối với kết nối thực.
+Suppose the system validates DNS when receiving the URL and sees an allowed IP, yet when the HTTP client opens a socket it queries DNS again and gets an internal IP. The initial check has lost validity for the real connection.
 
 ```text
-T0: validate URL → DNS(host) = IP_A (được phép)
-T1: HTTP client tự DNS(host) = IP_B (không được phép)
-T2: mở socket tới IP_B
+T0: validate URL → DNS(host) = IP_A (allowed)
+T1: HTTP client runs DNS(host) = IP_B (disallowed)
+T2: opens socket to IP_B
 ```
 
-Đây là vấn đề **time-of-check/time-of-use (TOCTOU)**; DNS rebinding là một trong các kỹ thuật có thể khiến địa chỉ thay đổi qua các lần phân giải. Kiểm soát đúng cần ràng buộc bước phân giải, lựa chọn IP và kết nối với nhau hoặc xác minh IP kết nối thực tế tại điểm egress, rồi thực thi chính sách chặn ở lớp mạng.
+This is a **time-of-check/time-of-use (TOCTOU)** issue; DNS rebinding is one technique capable of changing addresses between resolutions. Proper control couples resolution, IP selection, and connection together or verifies the actual peer IP at egress, backed by network-layer blocking.
 
-Không nên chỉ lấy IP từ resolver của ứng dụng để kiểm tra rồi đưa lại hostname vào HTTP client mà không biết client sẽ chọn địa chỉ nào. Cũng không thể chỉ dựa vào độ dài TTL của DNS để giải quyết toàn bộ vấn đề.
+Never resolve an IP in app code to validate it and then pass the hostname string back into an HTTP client without controlling which IP the client picks. Nor can DNS TTL length alone solve the entire problem.
 
-## 6. Ranh giới thứ ba: redirect HTTP có thể đổi đích
+## 6. Third Boundary: HTTP Redirects Can Change the Target
 
-HTTP response có status `3xx` thường chứa header `Location`. HTTP client có thể tự động đi theo URL mới. Vì thế, kiểm tra duy nhất URL đầu vào là thiếu:
+HTTP `3xx` responses typically carry a `Location` header. HTTP clients can follow the new URL automatically. Thus checking only the input URL is incomplete:
 
 ```text
-URL người dùng đưa vào
+User-supplied URL
   │  GET /old
   ▼
-Đích A được phép
+Allowed target A
   │  HTTP/1.1 302 Found
   │  Location: https://another.example.test/new
   ▼
-Đích B mới — phải được kiểm tra như một đích mới
+New target B — must be validated as a brand-new destination
 ```
 
-Đích B có thể thay hostname, scheme, port, địa chỉ IP và miền tin cậy. Nếu B trả tiếp redirect, từng hop phải được xét lại.
+Target B can change hostname, scheme, port, IP address, and trust domain. If B redirects again, every hop must be re-evaluated.
 
-Các mã thường gặp:
+Common status codes:
 
-| Status | Ý nghĩa trong việc xử lý redirect | Điểm cần nhớ cho SSRF |
+| Status | Meaning in Redirect Handling | SSRF Point to Remember |
 | --- | --- | --- |
-| `301 Moved Permanently` | Tài nguyên chuyển vĩnh viễn; client có thể thay POST thành GET theo thực hành tương thích. | URL mới phải kiểm tra lại. |
-| `302 Found` | Chuyển hướng tạm thời; một số client đổi POST thành GET. | Không suy đoán method ở hop mới nếu chưa biết client cụ thể. |
-| `303 See Other` | Chỉ tới tài nguyên khác; thường lấy tài nguyên qua GET/HEAD. | Kiểm tra lại URL và dữ liệu header. |
-| `307 Temporary Redirect` | Chuyển tạm thời nhưng không đổi method và body khi tự động theo redirect. | Có thể gửi lại body nhạy cảm nếu cấu hình sai. |
-| `308 Permanent Redirect` | Chuyển vĩnh viễn, giữ method và body. | Cần kiểm soát cả đích và dữ liệu được chuyển tiếp. |
+| `301 Moved Permanently` | Resource moved permanently; clients may convert POST to GET per compatibility rules. | New URL must be re-validated. |
+| `302 Found` | Temporary redirect; some clients convert POST to GET. | Do not guess next-hop method without knowing the exact client. |
+| `303 See Other` | Points to another resource; typically fetches target via GET/HEAD. | Re-validate URL and outgoing headers. |
+| `307 Temporary Redirect` | Temporary redirect preserving method and body when auto-followed. | Can retransmit sensitive bodies if misconfigured. |
+| `308 Permanent Redirect` | Permanent redirect preserving method and body. | Control both destination and forwarded data. |
 
-Chính sách an toàn thường là **tắt tự theo redirect** nếu tính năng không cần. Nếu cần redirect, triển khai xử lý thủ công với số hop tối đa, kiểm tra lại scheme/host/port/DNS/IP/kết nối **ở mỗi hop**, cấm downgrade từ HTTPS sang HTTP khi không có nhu cầu, và không tự chuyển cookie, token, Authorization hoặc các header nhạy cảm sang origin khác.
+Safe policy typically **disables auto-following redirects** if the feature doesn't require them. If redirects are required, implement manual handling with a hop cap, re-validating scheme/host/port/DNS/IP/connection **at every hop**, disallowing HTTPS→HTTP downgrades unless strictly warranted, and never forwarding cookies, tokens, `Authorization`, or sensitive headers across origins.
 
-Header `Location` có thể là URL tương đối. Khi đó phải resolve theo URL hiện tại bằng cùng thư viện URL; không dùng thao tác nối chuỗi tùy ý.
+`Location` headers can be relative URLs. Resolve them against the current URL using the same URL library; never use ad-hoc string concatenation.
 
-## 7. Ranh giới thứ tư: HTTP client và quyền của máy chủ
+## 7. Fourth Boundary: The HTTP Client and Server Privileges
 
-Khi backend mở kết nối đến đích, nhiều chi tiết HTTP có thể làm SSRF nguy hiểm hơn:
+When the backend opens a connection to a target, several HTTP details can heighten SSRF impact:
 
-- **Method:** GET thường dùng để tải tài nguyên, nhưng một endpoint nội bộ có thể vẫn có tác dụng phụ; không nên coi GET mặc định là vô hại. POST/PUT/DELETE có thể làm thay đổi trạng thái nếu ứng dụng chuyển method từ dữ liệu người dùng.
-- **Header:** Không chuyển nguyên header `Cookie`, `Authorization`, API key, token nội bộ hoặc header danh tính vào request ngoài ý định. Header `Host`/`:authority`, SNI và kiểm tra TLS certificate phải phản ánh đúng đích được phép.
-- **Body:** Một request do backend gửi có thể mang dữ liệu người dùng, dữ liệu server đã biến đổi hoặc bí mật vô tình được đính kèm. Cần giới hạn kích thước và phạm vi dữ liệu.
-- **Response:** Status `200` không chứng minh đích an toàn; `401`/`403` vẫn có thể tiết lộ rằng một dịch vụ tồn tại. Response body, header và timing có thể làm lộ thông tin nếu trả nguyên cho người dùng.
-- **Content-Type:** Chỉ kiểm tra `Content-Type: image/png` chưa đủ; phía kia tự đặt được header. Khi nghiệp vụ cần ảnh, phải kiểm tra nội dung thật, giới hạn kích thước và xử lý trên thư viện an toàn.
-- **Timeout và connection pool:** Kết nối chậm, stream dài, body lớn hoặc redirect vòng có thể làm cạn tài nguyên. Đặt timeout cho DNS/kết nối/đọc/toàn request, giới hạn redirect, kích thước response, đồng thời bảo vệ connection pool.
-- **Proxy:** HTTP proxy hoặc cấu hình môi trường có thể thực hiện DNS và TCP connect thay ứng dụng. Nếu điểm kiểm tra và điểm kết nối khác nhau, phải điều chỉnh kiến trúc enforcement.
-- **Cache:** Không cache response lấy từ đích tùy ý dưới khóa thiếu thông tin về URL/ngữ cảnh người dùng; tránh biến cache thành nơi phát tán dữ liệu nhạy cảm lấy nhầm.
+- **Method:** GET typically fetches resources, yet internal endpoints may still trigger side effects; never assume GET is harmless by default. POST/PUT/DELETE can mutate state if the app forwards client-supplied methods.
+- **Headers:** Never forward inbound `Cookie`, `Authorization`, API keys, internal tokens, or identity headers into unintended outbound requests. `Host`/`:authority`, SNI, and TLS certificate validation must match the approved target.
+- **Body:** Backend-sent requests might carry user data, app-transformed data, or accidentally attached secrets. Bound size and data scope.
+- **Response:** Status `200` does not prove a target is safe; `401`/`403` can still disclose service existence. Response bodies, headers, and timing can leak data if returned verbatim to callers.
+- **`Content-Type`:** Checking `Content-Type: image/png` is insufficient; the remote side controls that header. When images are expected, verify actual content, limit size, and decode via safe libraries.
+- **Timeouts and connection pools:** Slow connections, endless streams, huge bodies, or redirect loops can exhaust resources. Bound DNS/connect/read/overall timeouts, redirects, response sizes, and protect connection pools.
+- **Proxies:** HTTP proxies or environment configs may perform DNS and TCP connects on the app's behalf. If validation and connection occur in different places, adjust enforcement architecture accordingly.
+- **Caching:** Never cache responses fetched from arbitrary targets under keys missing URL/user context; avoid turning caches into distribution channels for misappropriated sensitive data.
 
-### Một điểm dễ bị nhầm: status code không phải chính sách đích
+### Common Misconception: Status Codes Are Not Target Policy
 
-Một response `302`, `403` hoặc `500` phản ánh **thông điệp trả lời của server đích**. Nó không xác nhận rằng đích đáng được gọi. Chính sách SSRF phải quyết định **trước khi mở kết nối** và tiếp tục có hiệu lực qua các lần chuyển đích.
+A `302`, `403`, or `500` reflects **the target server's reply**. It does not certify the target was authorized to be called. SSRF policy must decide **before opening connections** and remain active across target hops.
 
-## 8. Các hình thức SSRF thường gặp và giới hạn của bằng chứng
+## 8. Common SSRF Forms and Limits of Evidence
 
-**SSRF trực tiếp có đọc phản hồi:** Backend lấy tài nguyên do client chọn rồi trả body hoặc nội dung đã xử lý cho client. Nếu chọn được đích không được phép, phản hồi có thể làm lộ dữ liệu.
+**Direct (non-blind) SSRF:** Backend fetches a caller-influenced resource and returns the body or processed output to the caller. Choosing a disallowed target can expose data.
 
-**Blind SSRF:** Backend gọi đích nhưng không trả body cho client; dấu hiệu có thể chỉ là callback quan sát trong môi trường thử nghiệm được phép, thay đổi timing, lỗi hoặc log ở phía server.
+**Blind SSRF:** Backend calls the target without returning the body; indicators may be observable callbacks in authorized test environments, timing differences, errors, or server logs.
 
-**SSRF qua tài nguyên lồng nhau:** URL ban đầu hợp lệ, nhưng nội dung HTML/CSS/JSON/PDF khiến renderer hoặc importer gọi tiếp những URL khác. Kiểm soát cần áp dụng ở *mọi request phát sinh*, không chỉ request đầu tiên.
+**SSRF via nested resources:** Initial URL is valid, yet returned HTML/CSS/JSON/PDF triggers the renderer or importer to fetch further URLs. Controls must apply to *every generated request*, not only the first.
 
-**SSRF qua redirect:** Một đích đã qua kiểm tra trả `Location` dẫn tới đích bị cấm; HTTP client tự theo redirect nếu không được cấu hình an toàn.
+**SSRF via redirect:** A validated destination returns `Location` pointing to a forbidden target; the HTTP client auto-follows if unhardened.
 
-**SSRF qua bất đồng cách parse URL:** Hai thành phần diễn giải host hoặc authority khác nhau do cú pháp URL, mã hóa hoặc chuẩn hóa. Một tầng cho phép theo chuỗi nhìn thấy, tầng khác dùng host khác để kết nối.
+**SSRF via URL parser differential:** Two components interpret host or authority differently due to URL syntax, encoding, or normalization. One layer permits based on the string it sees, while another connects to a different host.
 
-**SSRF qua DNS/đường mạng:** Host ban đầu trỏ tới IP công khai trong bước kiểm tra nhưng kết nối thật tới IP riêng, hoặc lưu lượng qua proxy/NAT/VPC đi tới tài nguyên ngoài phạm vi.
+**SSRF via DNS/network routing:** Host resolves to a public IP during validation yet connects to a private IP, or traffic traverses proxies/NATs/VPCs to out-of-scope resources.
 
-Cần tách **điều kiện có thể bị lạm dụng** khỏi **bằng chứng khai thác thành công**. Việc URL được chấp nhận chưa đủ chứng minh backend đã kết nối tới đích. Việc xuất hiện status code bất thường cũng không đủ chứng minh phản hồi hoặc dữ liệu đã bị lộ.
+Separate **exploitable conditions** from **proof of exploitation**. An accepted URL alone does not prove the backend connected. Nor does an unusual status code prove data or responses leaked.
 
-## 9. Tác động có thể xảy ra
+## 9. Potential Impacts
 
-| Nhóm tác động | Cơ chế khái quát | Điều kiện phụ thuộc |
+| Impact Group | General Mechanism | Dependent Conditions |
 | --- | --- | --- |
-| Truy cập dịch vụ nội bộ | Backend có thể kết nối tới API, dashboard hay service không công bố ra ngoài | Đường mạng cho phép, endpoint tồn tại, kiểm soát đích thiếu. |
-| Rò rỉ metadata hoặc thông tin định danh | Backend truy cập tài nguyên môi trường chạy ứng dụng | Cơ chế metadata, quyền và biện pháp bảo vệ của nền tảng cụ thể. |
-| Tác dụng phụ tại dịch vụ khác | Backend gửi request tới endpoint thay đổi dữ liệu hoặc kích hoạt thao tác | Method, header, xác thực và endpoint mục tiêu. |
-| Quét/định danh tài nguyên qua tín hiệu gián tiếp | Phân biệt timeout, lỗi kết nối, status hoặc kích thước phản hồi | Mức quan sát mà ứng dụng trả ra; hành vi mạng. |
-| Rò rỉ response tới người dùng hoặc cache | Ứng dụng trả/lưu response từ nguồn không được phép | Cách xử lý body, chính sách cache, phân quyền và logging. |
-| Cạn tài nguyên | Fetch dữ liệu cực lớn, server chậm hoặc chuỗi redirect dài | Timeout, quota, rate limit, giới hạn body và connection pool. |
+| Internal service access | Backend connects to unexposed APIs, dashboards, or services | Network reachability, existing endpoint, missing target controls. |
+| Metadata or identity leaks | Backend accesses runtime environment resources | Platform metadata mechanisms, permissions, and protections. |
+| Side effects on other services | Backend sends requests to mutating/triggering endpoints | Method, headers, auth, and target endpoint. |
+| Resource scanning via side channels | Distinguishing timeouts, connection errors, statuses, or response sizes | Observability exposed by app; network behavior. |
+| Response leaks to users or caches | App returns/stores responses from disallowed sources | Body handling, caching policies, authz, and logging. |
+| Resource exhaustion | Fetching giant payloads, slow servers, or deep redirect chains | Timeouts, quotas, rate limits, body limits, connection pools. |
 
-SSRF có thể rất nghiêm trọng khi backend giữ quyền rộng hoặc nằm trong một mạng giàu tài nguyên. Tuy nhiên, **không phải SSRF nào cũng đọc được dữ liệu bí mật**; tác động phải được đánh giá từ kiến trúc, quyền, đích có thể tiếp cận và dữ liệu phản hồi thực tế.
+SSRF can be critical when backends hold broad privileges or sit in resource-rich networks. However, **not every SSRF exposes secrets**; impact must be assessed from architecture, permissions, reachable targets, and actual response handling.
 
-## 10. Thiết kế kiểm soát nhiều lớp
+## 10. Designing Multi-Layer Controls
 
-Để một URL bên ngoài trở thành request hợp lệ, mỗi lớp kiểm soát phải trả lời được một câu hỏi rõ ràng:
+For an external URL to become a valid request, every layer must answer a clear question:
 
-| Lớp | Câu hỏi phải kiểm soát | Biện pháp |
+| Layer | Question to Control | Measures |
 | --- | --- | --- |
-| Nghiệp vụ | Người dùng có được chọn đích này không? | Ưu tiên ID cấu hình server, registry đích, allowlist do hệ thống quản lý. |
-| URL parser | Đây chính xác là scheme, host, port, userinfo nào? | Một parser chuẩn; từ chối input mơ hồ/sai cú pháp; canonicalize trước khi so chính sách. |
-| DNS/IP | Host được phép phân giải tới những địa chỉ nào? | Xét toàn bộ A/AAAA, phân loại IP special-purpose, kiểm soát DNS và endpoint của tổ chức. |
-| Kết nối | Socket/proxy thực sự đến IP và port nào? | Ràng buộc lựa chọn IP với connect, kiểm tra peer, egress proxy/firewall chặn mặc định. |
-| Redirect | Đích mới có còn hợp lệ không? | Tắt redirect tự động hoặc đánh giá lại toàn bộ chính sách ở từng hop. |
-| HTTP request | Backend sẽ gửi method, header, body và bí mật gì? | Method cố định theo nghiệp vụ, không chuyển token/header nhạy cảm, TLS đúng host. |
-| HTTP response | Body, status và header được xử lý ra sao? | Giới hạn bytes/thời gian, xác minh dữ liệu, không phản chiếu dữ liệu không cần thiết. |
-| Vận hành | Có quan sát được việc chính sách bị từ chối/bỏ qua không? | Log có correlation, đích đã chuẩn hóa và lý do từ chối; kiểm thử định kỳ. |
+| Business | Is the user allowed to pick this target? | Prefer server-configured IDs, target registries, system-managed allowlists. |
+| URL parser | What exact scheme, host, port, and userinfo are these? | One standard parser; reject ambiguous/malformed input; canonicalize before policy checks. |
+| DNS/IP | Which addresses may this host resolve to? | Check all A/AAAA, classify special-purpose IPs, control DNS and organizational endpoints. |
+| Connection | Which IP and port does the socket/proxy actually hit? | Bind IP selection to connect, verify peer, default-deny egress proxy/firewall. |
+| Redirect | Is the new target still valid? | Disable auto-redirects or re-evaluate entire policy at each hop. |
+| HTTP request | Which method, headers, body, and secrets will backend send? | Business-fixed methods, strip caller credentials/tokens, verify TLS per host. |
+| HTTP response | How are body, status, and headers handled? | Bound bytes/time, validate content, avoid reflecting raw unnecessary data. |
+| Operations | Are policy denials/bypasses observable? | Logs with correlation, normalized target, and denial reason; periodic testing. |
 
-### Lớp mạng egress có vai trò độc lập
+### The Network Egress Layer Has an Independent Role
 
-Bộ lọc URL trong ứng dụng có thể có lỗi hoặc bị bỏ qua ở một code path khác. Network policy, firewall và egress proxy cần chặn truy cập tới các dải riêng hoặc đích không được phép **từ chính workload fetch URL**. Khi có thể, triển khai dịch vụ fetch trong môi trường cô lập với danh sách đích/port được cấp phép, credential tối thiểu và không có đường mạng tới control plane nội bộ.
+Application URL filters can have bugs or be bypassed on another code path. Network policies, firewalls, and egress proxies must block access to private ranges or disallowed targets **from the URL-fetching workload itself**. Where possible, isolate fetch services with allowlisted destinations/ports, minimal credentials, and no network path to internal control planes.
 
-Đối với dịch vụ chạy trên cloud, áp dụng biện pháp bảo vệ metadata phù hợp nhà cung cấp, vai trò IAM tối thiểu, cấu hình mạng và bảo vệ endpoint quản trị. Không lấy việc "ứng dụng tự lọc URL" làm lớp bảo vệ duy nhất.
+For cloud-hosted services, apply provider-specific metadata protections, least-privilege IAM roles, network controls, and admin endpoint protections. Never treat "app-level URL filtering" as the sole layer of defense.
 
-### Nguyên tắc khi sử dụng proxy
+### Principles When Using Proxies
 
-Nếu backend kết nối đến một proxy có thể gọi bất kỳ đích nào, chặn IP private tại máy backend chưa đảm bảo an toàn. Proxy phải **thực thi cùng chính sách cho đích cuối**. Cần định rõ thành phần nào sở hữu DNS, quyết định IP và chịu trách nhiệm ghi log deny.
+If the backend connects through a proxy that can reach anywhere, blocking private IPs on the backend host isn't enough. The proxy must **enforce the same policy against the final target**. Clearly assign which component owns DNS, IP selection, and deny logging.
 
-## 11. Pseudocode: xử lý URL đầu vào một cách có kiểm soát
+## 11. Pseudocode: Controlled Processing of Input URLs
 
-Đoạn sau mô tả luồng xử lý về mặt kiến trúc, **không phải một HTTP client production hoàn chỉnh**. Các hàm xác minh IP/kết nối phải được triển khai bằng thư viện và egress infrastructure phù hợp:
+The following illustrates architectural flow, **not a complete production HTTP client**. IP/connection checks must be built using appropriate libraries and egress infrastructure:
 
 ```text
 function fetch_preview(untrusted_url, caller):
@@ -335,22 +335,22 @@ function fetch_preview(untrusted_url, caller):
         return safely_processed_preview(response.body)
 ```
 
-**Các điểm phải hiểu khi áp dụng:**
+**Key points when applying this:**
 
-- Kiểm tra URL ban đầu **chưa đủ**; vòng lặp phải kiểm tra lại sau `Location`.
-- IP và cổng dùng cho `connect` phải nằm trong tập đã kiểm tra; nếu HTTP client tự DNS lần hai, phải có thêm cơ chế kiểm tra kết nối thật hoặc chặn ở egress.
-- TLS certificate phải được xác minh theo hostname đã được phép, không theo IP literal thay thế một cách tùy tiện. Không tắt xác minh TLS chỉ để tự chọn IP.
-- Pseudocode từ chối nếu **bất kỳ** địa chỉ trả về nào không hợp lệ: đây là một chính sách fail-closed đơn giản. Hệ thống có thể chọn chính sách khác, nhưng bắt buộc bảo đảm mọi địa chỉ *có khả năng được kết nối* đều thỏa điều kiện.
-- Mã thực phải quản lý pool, response streaming, timeout DNS, HTTP/2 connection reuse, proxy behavior và close/release kết nối an toàn.
-- Trường hợp không cần redirect, bỏ toàn bộ vòng lặp và đặt chế độ `NEVER` cho tự chuyển hướng sẽ đơn giản hơn.
+- Validating the initial URL **is insufficient**; the loop must revalidate after `Location`.
+- The IP and port passed to `connect` must belong to the validated set; if the HTTP client resolves DNS a second time, verify actual connected sockets or block at egress.
+- TLS certificates must be verified against the permitted hostname, not arbitrarily replaced by an IP literal. Never disable TLS verification just to connect by IP.
+- The pseudocode rejects if **any** returned address is invalid: a simple fail-closed policy. Systems may adopt another policy, yet must ensure every *potentially reachable* address satisfies constraints.
+- Real code must manage pools, response streaming, DNS timeouts, HTTP/2 connection reuse, proxy behavior, and safe connection closing/releasing.
+- Where redirects aren't needed, drop the loop entirely and set redirect mode to `NEVER`, which is simpler.
 
-## 12. Quan sát và xử lý lỗi HTTP
+## 12. Observability and HTTP Error Handling
 
-Giả sử client nhập một URL không nằm trong chính sách. Backend nên từ chối **trước khi gửi request tới đích**. Ứng dụng có thể trả status `400 Bad Request` cho URL sai cú pháp, `403 Forbidden` khi chính sách không cho phép, hoặc `422 Unprocessable Content` khi dữ liệu hợp lệ về cú pháp nhưng không đáp ứng quy tắc nghiệp vụ. Cách chọn status phụ thuộc thiết kế API; **không nên dùng status để tiết lộ IP nội bộ, cấu trúc mạng hay secret**.
+Suppose a client enters an out-of-policy URL. The backend should reject **before sending outbound requests**. Return `400 Bad Request` for malformed URLs, `403 Forbidden` when disallowed by policy, or `422 Unprocessable Content` when syntactically valid yet violating business rules. Exact status choices follow API design; **never use status codes to disclose internal IPs, network topology, or secrets**.
 
-Nếu một URL được phép nhưng upstream thất bại, ứng dụng có thể trả `502 Bad Gateway` hoặc `504 Gateway Timeout` tùy nguyên nhân và vai trò gateway. Cần phân biệt lỗi DNS, TLS, kết nối, parse response, quá giới hạn byte và timeout trong **log nội bộ**; không nhất thiết trả chi tiết ấy nguyên văn cho người gọi.
+If a permitted URL fails upstream, return `502 Bad Gateway` or `504 Gateway Timeout` depending on cause and gateway role. Distinguish DNS, TLS, connect, response parse, byte limit, and timeout errors in **internal logs**; do not necessarily return those verbatim details to callers.
 
-Một bản ghi quan sát *giả lập*:
+A *simulated* observation log:
 
 ```text
 trace=preview-8 caller=tenant-21 url_scheme=https
@@ -365,118 +365,118 @@ dns_candidates=[private-ip-1] decision=DENY_PRIVATE_ADDRESS
 outbound_connect_attempted=false
 ```
 
-Trong hệ thống thật, dùng thông tin định danh kết nối và IP đã được xử lý phù hợp chính sách log. Không ghi raw URL chứa query token, userinfo, header Authorization, cookie hoặc body nhạy cảm. Các chỉ số có ích gồm: số lần từ chối theo nguyên nhân, timeout, redirect vượt giới hạn, tỷ lệ lỗi upstream, lượng byte tải và connection failures.
+In real systems, log connection identifiers and IPs sanitized per log policy. Never log raw URLs containing query tokens, userinfo, `Authorization` headers, cookies, or sensitive bodies. Useful metrics include: denials by reason, timeouts, redirect limit breaches, upstream error rates, downloaded byte volumes, and connection failures.
 
-**Điều tra SSRF phải liên kết hai request:** request inbound yêu cầu fetch và request outbound do máy chủ tạo. Chỉ nhìn access log inbound sẽ bỏ sót quyết định DNS, IP kết nối, redirect và status từ origin.
+**SSRF investigations must correlate two requests:** the inbound fetch request and the server-generated outbound request. Looking only at inbound access logs misses DNS decisions, connected IPs, redirects, and origin statuses.
 
-## 13. Kiểm thử trong môi trường cô lập có quyền
+## 13. Testing in an Isolated, Authorized Environment
 
-Tạo một test harness với HTTP server công khai giả lập, redirect server giả lập và dịch vụ chỉ truy cập qua mạng lab. Các hostname dưới `.test` và `.invalid` dùng để minh họa; cần cấu hình resolver của lab để có địa chỉ kiểm soát được. Không dùng hệ thống bên ngoài không được phép làm đích thử nghiệm.
+Build a test harness with a simulated public HTTP server, simulated redirect server, and services reachable only on a lab network. Hostnames under `.test` and `.invalid` are illustrative; configure lab resolvers to return controlled addresses. Never use unauthorized external systems as test targets.
 
-| Ca kiểm thử | Input hoặc tình huống | Kết quả mong đợi |
+| Test Case | Input or Scenario | Expected Outcome |
 | --- | --- | --- |
-| URL hợp lệ | HTTPS tới origin nằm trong allowlist và IP được phép | Fetch thành công, response bị giới hạn kích thước. |
-| Scheme không phù hợp | URL dùng scheme không phải HTTP(S) | Từ chối trước khi kết nối. |
-| URL có userinfo hoặc authority sai cú pháp | Parser đầu vào nhận chuỗi không được hỗ trợ | Từ chối nhất quán. |
-| Host nhìn giống allowlist nhưng không cùng nhãn DNS | Chuỗi host chứa tên miền cho phép ở vị trí không hợp lệ | Từ chối theo parsed host. |
-| IP loopback/private/link-local | Target chỉ về dải mạng không được phép | Từ chối trước connect, kể cả IPv6. |
-| Bản ghi DNS hỗn hợp | Một hostname có cả A/AAAA hợp lệ và bị cấm | Không kết nối tới địa chỉ bị cấm; chính sách fail-closed có thể từ chối cả hostname. |
-| Thay đổi DNS sau bước kiểm tra | Resolver trả địa chỉ khác trước lúc connect | Chỉ kết nối IP đã được xác minh, hoặc egress chặn địa chỉ mới. |
-| Redirect tới đích bị cấm | Origin được phép phản hồi 302 với Location ngoài chính sách | Không tự theo redirect tới đích bị cấm. |
-| Redirect nhiều hop hoặc lặp | Vòng chuyển hướng trong lab | Dừng sau giới hạn hop, không làm cạn pool. |
-| Tài nguyên lớn/chậm | Server giả lập stream body vượt quota hay trì hoãn | Hủy request khi vượt byte/timeout, giải phóng tài nguyên. |
-| Chuyển header giữa origin | Redirect từ origin A đến origin B | Không chuyển Authorization/cookie nội bộ sang B. |
-| URL lồng nhau trong HTML/PDF | Renderer tạo thêm request cho CSS/ảnh | Cùng chính sách egress được áp dụng với mọi tài nguyên thứ cấp. |
-| Outbound proxy | Client gửi qua proxy của lab | Proxy vẫn kiểm tra đích cuối và từ chối đích bị cấm. |
-| HTTPS với tên miền và IP được ghim | Kết nối IP được phép của host đã duyệt | SNI/certificate vẫn được xác minh theo hostname. |
+| Valid URL | HTTPS to allowlisted origin and permitted IP | Fetch succeeds; response size bounded. |
+| Unsupported scheme | Non-HTTP(S) URL scheme | Rejected before connecting. |
+| URL with userinfo or malformed authority | Input parser receives unsupported syntax | Rejected consistently. |
+| Host resembling allowlist without matching DNS label | Host string embeds allowed domain in invalid position | Rejected via parsed host. |
+| Loopback/private/link-local IP | Target points to disallowed network range | Rejected before connect, including IPv6. |
+| Mixed DNS records | Hostname returns both valid and forbidden A/AAAA | Never connects to forbidden IP; fail-closed policy may reject entire hostname. |
+| DNS change after check | Resolver returns different IP before connect | Connects only to verified IP, or egress blocks new IP. |
+| Redirect to forbidden target | Allowed origin returns 302 with out-of-policy Location | Does not auto-follow to forbidden target. |
+| Multi-hop or circular redirect | Redirect loop in lab | Stops at hop limit; releases connections. |
+| Large/slow resource | Simulated server streams body over quota or stalls | Cancels on byte/timeout limit; frees resources. |
+| Cross-origin header forwarding | Redirect from origin A to origin B | Does not forward internal Authorization/cookies to B. |
+| Nested URLs in HTML/PDF | Renderer generates sub-requests for CSS/images | Same egress policy enforced on all secondary resources. |
+| Outbound proxy | Client sends via lab proxy | Proxy still validates final target and blocks forbidden targets. |
+| HTTPS with pinned domain and IP | Connects to allowed IP of approved host | SNI/certificate still verified against hostname. |
 
-Khi kiểm thử, nên ghi đồng thời: URL đã parse, địa chỉ DNS nhìn thấy, IP kết nối thực tế, `Host`/`:authority`, TLS SNI, số redirect, status upstream và quyết định egress. **Một test chỉ kiểm tra hàm validate URL chưa chứng minh an toàn** nếu HTTP client thực hoặc proxy vẫn có thể chọn đích khác.
+During tests, capture simultaneously: parsed URL, observed DNS results, actual connected IP, `Host`/`:authority`, TLS SNI, redirect count, upstream status, and egress decision. **A unit test checking only the URL validation function does not prove safety** if the real HTTP client or proxy can still pick another destination.
 
-Để kiểm thử tự động, một số tính chất (*properties*) hữu ích:
+For automated testing, useful *properties* include:
 
-1. Mọi outbound connection đều phải có bằng chứng đã được chính sách cho phép **tại thời điểm kết nối**.
-2. Từng redirect tạo một quyết định allow/deny mới.
-3. Không request nào từ luồng fetch URL tùy ý mang secret hoặc credential ngoài tập được cấu hình cho đích đó.
-4. URL sai cú pháp hoặc mơ hồ phải bị từ chối nhất quán ở tất cả đường gọi HTTP client.
-5. Khi lỗi xảy ra, mọi connection, stream và byte buffer phải được giải phóng trong giới hạn tài nguyên.
+1. Every outbound connection has proof of policy approval **at connection time**.
+2. Each redirect triggers a fresh allow/deny evaluation.
+3. No request from an arbitrary URL-fetch flow carries secrets or credentials beyond those configured for that specific target.
+4. Malformed or ambiguous URLs are rejected consistently across all HTTP client call paths.
+5. On error, all connections, streams, and byte buffers are released within resource limits.
 
-## 14. Phân biệt SSRF với các lỗi có tên gần giống
+## 14. Distinguishing SSRF from Similar-Sounding Vulnerabilities
 
-| Vấn đề | Chủ thể gửi request gây rủi ro | Điểm mấu chốt |
+| Issue | Actor Issuing the Risky Request | Key Point |
 | --- | --- | --- |
-| **SSRF** | **Máy chủ** gửi request tới đích bị điều khiển hoặc không được phép | Ranh giới giữa input bên ngoài và quyền mạng của backend. |
-| **CSRF** | Trình duyệt/người dùng đã đăng nhập gửi request ngoài ý muốn | Lạm dụng phiên và quyền của browser đối với một ứng dụng. |
-| **Open redirect** | Ứng dụng trả Location dẫn trình duyệt/client sang URL khác | Rủi ro điều hướng không mong muốn; có thể kết hợp SSRF nếu backend tự theo redirect. |
-| **HTTP request smuggling** | Các HTTP parser ở nhiều tầng không đồng ý ranh giới message | Framing HTTP không nhất quán, độc lập với việc chọn URL outbound. |
-| **Command injection** | Input làm thay đổi câu lệnh hệ điều hành được thực thi | Parser shell/command, không phải bản chất HTTP fetch URL. |
+| **SSRF** | **Server** sends request to controlled or disallowed target | Boundary between external input and backend network privileges. |
+| **CSRF** | Logged-in user's **browser** sends unintended request | Abusing browser sessions and privileges against an app. |
+| **Open redirect** | App returns Location sending browser/client elsewhere | Unintended navigation risk; can combine with SSRF if backend auto-follows redirects. |
+| **HTTP request smuggling** | Multi-tier HTTP parsers disagree on message boundaries | Inconsistent HTTP framing, independent of outbound URL selection. |
+| **Command injection** | Input alters OS commands executed | Shell/command parsing, not inherent to HTTP URL fetching. |
 
-Một hệ thống có thể mắc nhiều lỗi cùng lúc. Ví dụ, việc tự theo open redirect có thể khiến một chính sách SSRF chỉ kiểm tra URL đầu bị vượt qua. Tuy nhiên cần **chẩn đoán đúng ranh giới bị hỏng** để sửa nguyên nhân.
+A system can suffer multiple flaws simultaneously. For instance, auto-following open redirects can bypass an SSRF filter checking only the first URL. Still, **diagnose the exact broken boundary** to fix the root cause.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercises
 
-### Tình huống 1 — URL trông hợp lệ nhưng DNS trỏ vào mạng riêng
+### Case 1 — Valid-Looking URL Whose DNS Points to Private Network
 
-Một dịch vụ ảnh chỉ cho `https` và kiểm tra hostname có dạng tên miền công khai. Sau đó nó gọi HTTP client bằng nguyên hostname. DNS trả về địa chỉ trong subnet của ứng dụng.
+An image service enforces `https` and checks that the hostname looks like a public domain. It then passes the raw hostname to an HTTP client. DNS returns an IP inside the app's subnet.
 
-**Câu hỏi:** Kiểm tra "URL bắt đầu bằng HTTPS" đã đủ chưa?
+**Question:** Is checking "URL starts with HTTPS" enough?
 
-**Phân tích:** Chưa. HTTPS chỉ bảo đảm lớp giao thức và khả năng xác thực TLS khi triển khai đúng; nó không chứng minh IP đích là đích được phép. Cần đánh giá DNS/IP, kiểm soát địa chỉ kết nối và chính sách egress.
+**Analysis:** No. HTTPS ensures protocol layer and TLS authentication when properly deployed; it does not prove the target IP is authorized. Evaluate DNS/IPs, control connect addresses, and enforce egress policies.
 
-### Tình huống 2 — Kiểm tra URL đầu vào nhưng tự theo redirect
+### Case 2 — Validates Input URL Yet Auto-Follows Redirects
 
-Backend chỉ cho phép host `media.example.test`. Server này trả `302 Found` tới host khác và HTTP client tự đi theo.
+Backend allows only `media.example.test`. That server returns `302 Found` to another host and the HTTP client auto-follows it.
 
-**Câu hỏi:** Phần kiểm tra nào thiếu?
+**Question:** Which check is missing?
 
-**Phân tích:** Thiếu đánh giá lại từng đích redirect. Nếu không cần redirect, tắt tính năng; nếu cần, parse và kiểm tra toàn bộ URL mới, DNS/IP, port, kết nối và header trước từng hop.
+**Analysis:** Missing re-evaluation at each redirect target. Disable redirects if unneeded; if needed, parse and validate the new URL, DNS/IP, port, connection, and headers before each hop.
 
-### Tình huống 3 — Đã chặn IP nội bộ ở code nhưng vẫn có proxy
+### Case 3 — Blocked Private IPs in App Code Yet Uses a Proxy
 
-Ứng dụng kiểm tra DNS và IP trước khi gọi HTTP client. HTTP client gửi traffic qua outbound proxy, còn proxy tự phân giải và kết nối theo hostname được cấp.
+The app checks DNS and IP before calling the HTTP client. The HTTP client sends traffic through an outbound proxy, which resolves DNS and connects using the supplied hostname.
 
-**Câu hỏi:** Vì sao chính sách ứng dụng chưa đủ?
+**Question:** Why is the app-level check insufficient?
 
-**Phân tích:** Proxy là nơi chọn IP kết nối thực. Cần thực thi danh sách đích ở proxy/egress và thống nhất chính sách với ứng dụng. Kết quả DNS ở ứng dụng không đảm bảo proxy sẽ dùng cùng IP.
+**Analysis:** The proxy chooses the actual connection IP. Enforce target policies at the proxy/egress layer and align policies with the app. DNS results seen by the app don't guarantee the proxy uses the same IP.
 
-### Tình huống 4 — Dùng GET có an toàn tuyệt đối?
+### Case 4 — Is Using GET Completely Safe?
 
-Một dịch vụ preview chỉ gửi GET và không phản chiếu response body. Người phát triển kết luận không thể có SSRF.
+A preview service sends only GET requests and never echoes response bodies. Developers conclude SSRF is impossible.
 
-**Câu hỏi:** Kết luận đúng không?
+**Question:** Is that conclusion right?
 
-**Phân tích:** Không. GET vẫn là request phát ra từ máy chủ; dịch vụ nội bộ có thể phản hồi qua status/timing hoặc có chức năng tác động trạng thái. Không trả body chỉ làm giảm một kiểu lộ dữ liệu trực tiếp, chưa loại bỏ SSRF và các dạng blind SSRF.
+**Analysis:** No. GET is still a server-originated request; internal services can leak existence via status/timing or expose state-changing GET endpoints. Suppressing bodies mitigates direct response leaks, not SSRF or blind SSRF.
 
-### Tình huống 5 — URL ban đầu là trang HTML công khai
+### Case 5 — Initial URL Is a Public HTML Page
 
-Một renderer chỉ kiểm tra URL trang đầu rồi tải mọi ảnh, font, stylesheet mà trang tham chiếu.
+A renderer validates only the initial page URL, then fetches every image, font, and stylesheet referenced by that page.
 
-**Câu hỏi:** Cần kiểm soát những request nào?
+**Question:** Which requests need control?
 
-**Phân tích:** Mọi request do renderer tạo ra, kể cả tài nguyên nhúng và redirect của chúng. Cần áp dụng chính sách trên hệ thống fetch/egress chung; một bước validate URL đầu không đủ.
+**Analysis:** Every request generated by the renderer, including embedded resources and their redirects. Enforce policy on the shared fetch/egress layer; validating only the initial URL is insufficient.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-Khi review một chức năng gọi URL bên ngoài, kiểm tra lần lượt:
+When reviewing any feature calling external URLs, check step by step:
 
-1. Có thể thay URL tự do bằng ID/đích cấu hình server hay không?
-2. Nếu nhận URL, parser có xác định rõ scheme, host, port, userinfo và từ chối cú pháp mơ hồ không?
-3. Host được so với allowlist bằng **thành phần hostname đã parse**, không theo chuỗi toàn URL?
-4. Mọi DNS candidate và IP kết nối có được kiểm soát, gồm IPv4, IPv6 và các dải special-purpose?
-5. Nếu DNS thay đổi, proxy hoặc connection pool tái sử dụng socket, chính sách có còn áp dụng tới đích **thực tế**?
-6. Redirect có bị tắt hoặc tái kiểm tra tất cả hop và header liên quan không?
-7. Credential, cookie, method, body, timeout, giới hạn byte và định dạng nội dung có được quản lý theo nghiệp vụ không?
-8. Egress của workload có chặn các đích không được phép ngay cả khi code xử lý sai không?
-9. Log có ghép được request inbound với từng request outbound và lý do allow/deny mà không rò rỉ secret không?
-10. Bộ kiểm thử có bao gồm DNS thay đổi, URL lồng nhau, redirect, IPv6, proxy và các lỗi tài nguyên không?
+1. Can free-form URLs be replaced by server-configured IDs/targets?
+2. If accepting URLs, does the parser clearly extract scheme, host, port, and userinfo while rejecting ambiguous syntax?
+3. Are hosts compared against allowlists using **parsed hostname components**, never raw full-URL substrings?
+4. Are all DNS candidates and connected IPs governed, covering IPv4, IPv6, and special-purpose ranges?
+5. If DNS changes, proxies are used, or connection pools reuse sockets, does policy still hold at the **actual** target?
+6. Are redirects disabled or re-validated across every hop and associated header?
+7. Are credentials, cookies, methods, bodies, timeouts, byte limits, and content formats governed per business needs?
+8. Does workload egress block disallowed targets even if app code fails?
+9. Do logs correlate inbound requests with each outbound request and allow/deny reason without leaking secrets?
+10. Do tests cover DNS changes, nested URLs, redirects, IPv6, proxies, and resource-exhaustion errors?
 
-## 17. Tổng kết và tài liệu chuẩn
+## 17. Summary and Normative References
 
-SSRF xuất hiện khi **quyền gửi request của backend** bị dẫn hướng bởi **dữ liệu đích không đáng tin cậy**. Trong hành trình HTTP request-response, kiểm soát không dừng ở việc đọc một URL hợp lệ: phải theo dõi hostname đã parse, tất cả kết quả DNS, IP kết nối thực, port, redirect, method, header, response và quyền mạng. Cách thiết kế vững nhất là thu hẹp quyền chọn đích theo nghiệp vụ, thực thi policy tại nơi mở kết nối, giới hạn egress và kiểm thử toàn bộ luồng.
+SSRF emerges when **a backend's request-issuing privileges** are steered by **untrusted destination data**. Across the HTTP request-response journey, control goes beyond parsing a valid URL: track the parsed hostname, all DNS results, actual connected IP, port, redirects, methods, headers, responses, and network rights. The sturdiest design narrows target choices by business logic, enforces policy at connection time, locks down egress, and tests the full flow.
 
-Tài liệu nên đọc tiếp:
+Further reading:
 
-- [OWASP — Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): các hướng kiểm soát SSRF theo kiến trúc và chính sách đích.
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): thành phần URI và cách tham chiếu URI tương đối.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, status code, redirect, header và ngữ nghĩa HTTP.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): biểu diễn và vận chuyển HTTP message qua các phiên bản.
-- [IANA — IPv4 Special-Purpose Address Registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) và [IPv6 Special-Purpose Address Registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml): căn cứ phân loại địa chỉ theo mục đích sử dụng; phải kết hợp chính sách riêng của mạng triển khai.
+- [OWASP — Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): architectural SSRF controls and destination policies.
+- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI components and relative URI resolution.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, status codes, redirects, headers, and HTTP semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP message representation and transport across versions.
+- [IANA — IPv4 Special-Purpose Address Registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) and [IPv6 Special-Purpose Address Registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml): baseline address classifications by purpose; must combine with deployment-specific network policies.

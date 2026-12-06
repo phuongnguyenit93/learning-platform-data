@@ -1,26 +1,26 @@
-# 429, Retry-After và phản hồi khi quá hạn mức
+# 429, Retry-After, and Responses When Exceeding Quotas
 
-## 1. Khi API đúng chức năng nhưng không thể nhận mọi yêu cầu
+## 1. When an API Functions Normally Yet Cannot Accept Every Request
 
-Trong REST API, không phải yêu cầu có URI, phương thức HTTP, JSON và quyền truy cập hợp lệ đều được xử lý ngay. Một client có thể gửi quá nhiều request trong thời gian ngắn; nhiều client có thể cùng tạo tải đột biến; hoặc một tài nguyên khan hiếm như cơ sở dữ liệu, dịch vụ thanh toán, công cụ tạo báo cáo đang chạm giới hạn công suất.
+In a REST API, not every request with a valid URI, HTTP method, JSON, and access permission can be processed immediately. One client may send too many requests in a short window; many clients may create simultaneous traffic spikes; or a scarce resource such as a database, payment gateway, or report generator may reach capacity limits.
 
-Để diễn đạt trường hợp **bên gọi vượt giới hạn tốc độ hoặc hạn mức được áp dụng**, HTTP có mã **429 Too Many Requests**. Server cũng có thể trả header **Retry-After** để gợi ý khi nào bên gọi nên thử lại. Hợp đồng API cần cho client biết:
+To express that **the caller exceeded an applied rate limit or quota**, HTTP provides **429 Too Many Requests**. The server may also return a **Retry-After** header suggesting when the caller should try again. The API contract should tell the client:
 
-1. Yêu cầu hiện tại **được xử lý hay bị từ chối**?
-2. Giới hạn được tính **theo người dùng, API key, tenant, địa chỉ IP, endpoint, chi phí thao tác hay toàn dịch vụ**?
-3. Khi nào có thể thử lại, và client phải **giảm nhịp gửi** như thế nào?
-4. Nếu request tạo hoặc thay đổi dữ liệu, việc thử lại có **an toàn trước thao tác lặp** không?
-5. Client có thể theo dõi hạn mức, nhận cảnh báo hoặc yêu cầu nâng gói bằng cơ chế nào?
+1. Was the current request **processed or rejected**?
+2. Is the limit tracked **by user, API key, tenant, IP address, endpoint, operation cost, or service-wide**?
+3. When can it retry, and how must the client **throttle its sending rate**?
+4. If the request creates or mutates data, is retrying **safe against duplicate operations**?
+5. How can clients track quotas, receive warnings, or request higher tiers?
 
-Bài học thuộc chương **Mã trạng thái** của module **INTEGRATION_API_REST**, kết nối ngữ nghĩa HTTP với thiết kế resource và URI, phương thức, hợp đồng phản hồi rõ ràng, idempotency, caching, xác thực/phân quyền, OpenAPI và kiểm thử Java/Spring. Mục tiêu là thiết kế một API **công bằng, có thể dự đoán và phục hồi được khi chịu tải lớn**.
+This lesson belongs to the **Status Codes** chapter of the **INTEGRATION_API_REST** module, connecting HTTP semantics with resource and URI design, methods, clear response contracts, idempotency, caching, authn/authz, OpenAPI, and Java/Spring testing. The goal is designing an API that is **fair, predictable, and resilient under heavy load**.
 
-> **Nguyên tắc:** **429** diễn đạt một giới hạn đã được áp dụng cho bên gọi hoặc nhóm yêu cầu. **Retry-After** là chỉ dẫn chờ có ích, nhưng không phải lời bảo đảm lần thử sau chắc chắn được chấp nhận.
+> **Principle:** **429** indicates a limit has been applied to the caller or request group. **Retry-After** is a helpful wait hint, not a guarantee that the next attempt will definitely be accepted.
 
-## 2. Ngữ nghĩa chính xác của 429 Too Many Requests
+## 2. Exact Semantics of 429 Too Many Requests
 
-RFC 6585 định nghĩa **429 Too Many Requests** để cho biết người dùng/client đã gửi **quá nhiều yêu cầu trong một khoảng thời gian nhất định**. “Người dùng” ở đây là khái niệm áp dụng chính sách: tùy API, có thể là một người đăng nhập, tenant, API key, thiết bị, địa chỉ IP hoặc một nhóm lưu lượng.
+RFC 6585 defines **429 Too Many Requests** to indicate the user/client has sent **too many requests in a given amount of time**. "User" here is a policy concept: depending on the API, it can mean a logged-in user, tenant, API key, device, IP address, or traffic bucket.
 
-### Phản hồi 429 cơ bản
+### Basic 429 Response
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -32,78 +32,78 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/rate-limit-exceeded",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Bạn đã vượt hạn mức tạo báo cáo. Hãy giảm tần suất yêu cầu.",
+  "detail": "You have exceeded the report generation quota. Please reduce request frequency.",
   "code": "RATE_LIMIT_EXCEEDED"
 }
 ~~~
 
-Phản hồi này cho biết request bị từ chối vì giới hạn; **30** là số giây server đề nghị chờ trước khi thử tiếp. Body theo kiểu **Problem Details** giúp client phân loại lỗi có cấu trúc. Header **Cache-Control: no-store** ở đây chỉ nhằm nhấn mạnh ý định tránh lưu; bản thân RFC 6585 đã yêu cầu **response 429 không được lưu trong HTTP cache**.
+This response tells the caller the request was rejected due to a limit; **30** is the number of seconds the server suggests waiting before trying again. A **Problem Details** body lets clients classify errors systematically. Here **Cache-Control: no-store** merely reinforces the intent not to cache; RFC 6585 itself already mandates that **429 responses must not be stored by HTTP caches**.
 
-### Những điều cần nhớ
+### Things to Remember
 
-| Thuộc tính | Quy tắc diễn giải |
+| Property | Interpretation Rule |
 |---|---|
-| Mã trạng thái | **429** thuộc nhóm **4xx**, chỉ tình huống vượt hạn mức áp dụng cho request |
-| Body | Nên có thông tin đủ để client hiểu giới hạn và điều chỉnh; không có schema bắt buộc riêng của 429 |
-| Retry-After | **Có thể** được gửi cùng 429; không phải header bắt buộc đối với mọi 429 |
-| Đếm hạn mức | HTTP không quy định một thuật toán đếm hoặc phạm vi giới hạn duy nhất |
-| Cache | Response **429 không được HTTP cache lưu trữ** theo RFC 6585 |
-| Quyền truy cập | 429 không thay thế 401/403 và không có nghĩa client được quyền với resource |
-| Trạng thái nghiệp vụ | 429 không có nghĩa yêu cầu trước đó đã hoàn thành, cũng không bảo đảm retry là an toàn |
+| Status code | **429** belongs to **4xx**, indicating the request exceeded an applied quota/rate limit |
+| Body | Should give enough details for the client to understand the limit and adjust; no mandatory 429-specific schema |
+| Retry-After | **May** be sent with 429; not a mandatory header on every 429 |
+| Counting limits | HTTP does not prescribe a single counting algorithm or limit scope |
+| Caching | **429 responses must not be stored by HTTP caches** per RFC 6585 |
+| Access rights | 429 does not replace 401/403 and does not imply the client is authorized for the resource |
+| Business state | 429 does not mean a previous request completed, nor guarantee retries are safe |
 
-Nếu API muốn trả một **chính sách hạn mức theo ngày/tháng**, nên công bố rõ thời gian đặt lại, quyền được sử dụng và quy tắc nâng hạn mức. Một request bị từ chối do hết **quota hàng tháng** có thể vẫn trả 429 theo chính sách API, nhưng gợi ý “thử lại sau 1 giây” sẽ gây hiểu nhầm.
+If an API enforces a **daily/monthly quota policy**, publish reset schedules, usage allowances, and upgrade rules clearly. A request rejected because the **monthly quota** is exhausted may still return 429 per API policy, yet hinting "retry in 1 second" would be misleading.
 
-### 429 không phải cơ chế chống tấn công đầy đủ
+### 429 Is Not a Complete Defense Against Attacks
 
-Rate limiting hỗ trợ bảo vệ tài nguyên và công bằng giữa người dùng, nhưng vẫn cần **authentication, authorization, bảo vệ mạng/WAF, kiểm soát abuse, quota tổng và giám sát**. Không nên tiết lộ dữ liệu nhạy cảm về tài khoản, lượng tài nguyên của người khác hoặc cấu trúc nội bộ thông qua body lỗi.
+Rate limiting aids resource protection and fairness among users, yet you still need **authentication, authorization, network/WAF protection, abuse controls, overall quotas, and monitoring**. Never expose sensitive account data, another caller's usage, or internal architecture in error bodies.
 
-## 3. Phân biệt 429 với các mã trạng thái gần nhau
+## 3. Distinguishing 429 from Nearby Status Codes
 
-| Tình huống | Mã thường phù hợp | Ý nghĩa và hành động |
+| Scenario | Usually Appropriate Code | Meaning and Action |
 |---|---|---|
-| Một API key vượt 100 request/phút | **429** | Giảm tốc độ; có thể chờ theo Retry-After |
-| Một tenant dùng hết số lượt tạo báo cáo theo chính sách | **429** nếu mô hình quota được API định nghĩa như vậy | Xem lịch reset/nâng gói hoặc đợi kỳ tiếp theo |
-| Toàn bộ dịch vụ tạm không đủ công suất hoặc đang bảo trì | **503 Service Unavailable** | Lỗi khả dụng của dịch vụ; có thể kèm Retry-After |
-| Chưa gửi chứng thực hợp lệ cho endpoint bảo vệ | **401 Unauthorized** | Xác thực lại; 429 không thay bước xác thực |
-| Đã xác thực nhưng không có quyền sử dụng chức năng | **403 Forbidden** | Cần quyền/chính sách; chờ một lúc không tạo thêm quyền |
-| Một cập nhật xung đột trạng thái resource | **409 Conflict** | Giải quyết xung đột nghiệp vụ |
-| Điều kiện If-Match không thỏa | **412 Precondition Failed** | Lấy ETag/trạng thái mới và xử lý xung đột |
-| Payload không hợp lệ theo quy tắc nghiệp vụ | **422 Unprocessable Content** nếu dùng mã này trong contract | Sửa dữ liệu; retry nguyên request thường không giúp |
-| Đang tạo báo cáo bất đồng bộ và đã ghi bền vững | **202 Accepted** | Request đã được nhận để xử lý tiếp; không phải 429 |
+| An API key exceeds 100 requests/minute | **429** | Slow down; may wait per Retry-After |
+| A tenant uses up report generation allowance per policy | **429** if the API's quota model defines it so | Check reset schedule/plan upgrade or wait for next window |
+| Entire service lacks capacity or is in maintenance | **503 Service Unavailable** | Service availability error; may include Retry-After |
+| Missing valid credentials for a protected endpoint | **401 Unauthorized** | Re-authenticate; 429 does not replace authentication |
+| Authenticated yet lacking permission to use feature | **403 Forbidden** | Needs permission/policy; waiting will not grant permission |
+| An update conflicts with resource state | **409 Conflict** | Resolve business conflict |
+| If-Match precondition fails | **412 Precondition Failed** | Fetch new ETag/state and resolve conflict |
+| Payload invalid under business rules | **422 Unprocessable Content** if used in contract | Fix data; retrying identical request usually fails |
+| Async report creation durably persisted | **202 Accepted** | Request accepted for later processing; not 429 |
 
-**503 và 429 có thể cùng xuất hiện trong một hệ thống.** Ví dụ, API gateway trả 429 cho tenant vượt giới hạn cá nhân; khi database production không thể nhận thêm request dù tenant chưa vượt quota, tầng ứng dụng có thể trả 503. Hai mã đều có thể mang **Retry-After**, nhưng nguyên nhân và cách vận hành khác nhau.
+**503 and 429 can coexist in one system.** For instance, the API gateway returns 429 when a tenant exceeds its personal limit; when the production database cannot accept more requests even though the tenant has quota left, the app layer may return 503. Both can carry **Retry-After**, yet causes and operational handling differ.
 
-Đừng dùng **429 cho mọi lỗi công suất** vì client cần biết khi nào tự giảm tốc độ theo chính sách, khi nào dịch vụ gặp sự cố diện rộng. Ngược lại, khi đã áp dụng giới hạn tốc độ cho một client cụ thể, trả 500 sẽ khiến client tưởng server bị lỗi và có thể retry quá mạnh.
+Never use **429 for all capacity errors** because clients need to know when to throttle themselves per policy vs. when the service suffers a broad outage. Conversely, once a rate limit is enforced on a specific client, returning 500 tricks clients into thinking the server crashed and may trigger aggressive retries.
 
-## 4. Hạn mức, giới hạn tốc độ và số request đang xử lý
+## 4. Quotas, Rate Limits, and Concurrent Requests
 
-Các giới hạn thường phục vụ mục tiêu khác nhau:
+Different limits serve different goals:
 
-| Loại giới hạn | Ví dụ | Tác dụng chính |
+| Limit Type | Example | Primary Effect |
 |---|---|---|
-| **Rate limit** | 60 request/phút/API key | Khống chế nhịp gọi theo thời gian |
-| **Burst limit** | Tối đa 20 request dồn trong thời gian rất ngắn | Hấp thụ burst nhỏ, chặn đột biến lớn |
-| **Quota tổng** | 10.000 lượt xử lý/ngày/tenant | Kiểm soát mức sử dụng theo chu kỳ |
-| **Concurrency limit** | Tối đa 5 báo cáo đang chạy cùng lúc/tenant | Bảo vệ tài nguyên xử lý đắt |
-| **Global safety limit** | Tối đa 500 thao tác ghi/giây toàn cụm | Bảo vệ database, downstream hoặc chi phí chung |
-| **Weighted limit** | GET tốn 1 đơn vị; tạo report tốn 10 đơn vị | Phản ánh mức tiêu thụ tài nguyên khác nhau |
+| **Rate limit** | 60 requests/min/API key | Smooths request pacing over time |
+| **Burst limit** | Max 20 requests clustered in a brief window | Absorbs small bursts, blocks huge spikes |
+| **Aggregate quota** | 10,000 operations/day/tenant | Controls total consumption per billing cycle |
+| **Concurrency limit** | Max 5 reports running concurrently/tenant | Protects expensive processing resources |
+| **Global safety limit** | Max 500 writes/sec cluster-wide | Protects databases, downstreams, or shared spend |
+| **Weighted limit** | GET costs 1 unit; report creation costs 10 units | Reflects unequal resource consumption |
 
-Một API có thể áp dụng **nhiều giới hạn đồng thời**. Ví dụ người dùng còn quota ngày nhưng đã vượt burst limit tại thời điểm hiện tại; vẫn cần trả 429 cho request bị từ chối. Hợp đồng nên giải thích **giới hạn nào đang bị chạm** ở mức hữu ích và an toàn.
+An API can enforce **multiple limits simultaneously**. For example, a user may have daily quota left yet exceed the instantaneous burst limit; rejected requests still return 429. Contracts should explain **which limit was hit** as helpfully and safely as possible.
 
-### Định danh bên gọi chính xác
+### Identifying the Caller Accurately
 
-Trong hệ thống đã xác thực, ưu tiên định danh đáng tin cậy từ **API key, user ID, tenant ID hoặc service identity**. Với endpoint chưa đăng nhập, có thể giới hạn theo IP hay thiết bị, kết hợp chính sách chống abuse. Khi đứng sau reverse proxy, **không tin trực tiếp X-Forwarded-For do client tự gửi**; chỉ sử dụng thông tin đã được một proxy tin cậy chuẩn hóa.
+In authenticated systems, prefer trusted identifiers from **API keys, user IDs, tenant IDs, or service identities**. On unauthenticated endpoints, limit by IP or device combined with anti-abuse policies. Behind reverse proxies, **never blindly trust client-supplied X-Forwarded-For headers**; use only values normalized by a trusted proxy.
 
-Rate limit chỉ dựa trên IP có thể khiến nhiều người dùng chung NAT bị chặn oan. Ngược lại, chỉ dựa trên API key có thể bị lạm dụng ở endpoint xác thực chưa có key. Có thể cần **giới hạn thô tại edge** và **giới hạn theo tenant/user tại API**, mỗi lớp có mục tiêu, ngưỡng và owner rõ ràng.
+Rate limiting solely by IP can unfairly block many users behind shared NAT. Conversely, relying solely on API keys leaves unauthenticated auth endpoints exposed. You may need **coarse limits at the edge** and **per-tenant/user limits in the API**, each layer with clear purpose, thresholds, and owners.
 
-## 5. Retry-After: cú pháp, ý nghĩa và giới hạn
+## 5. Retry-After: Syntax, Semantics, and Limits
 
-Theo HTTP Semantics (RFC 9110), header **Retry-After** chỉ dẫn client nên đợi bao lâu trước khi gửi yêu cầu tiếp theo. Giá trị có **hai dạng hợp lệ**:
+Per HTTP Semantics (RFC 9110), **Retry-After** indicates how long the client should wait before sending a follow-up request. It has **two valid formats**:
 
-1. **delay-seconds:** số nguyên thập phân không âm, đơn vị **giây**.
-2. **HTTP-date:** ngày giờ tuyệt đối theo định dạng ngày HTTP.
+1. **delay-seconds:** non-negative decimal integer in **seconds**.
+2. **HTTP-date:** absolute timestamp formatted as an HTTP date.
 
-### Dạng khoảng chờ
+### Delay-Seconds Format
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -113,9 +113,9 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ~~~
 
-**Retry-After: 60** nghĩa là server gợi ý chờ **60 giây**, không phải 60 mili giây, không phải timestamp Unix. Không sử dụng **Retry-After: 0.5** như một giá trị chuẩn vì delay-seconds là **số nguyên không âm**. Nếu chính sách cho phép chờ ngắn hơn một giây, vẫn phải quyết định hợp đồng phản hồi phù hợp với tính chính xác của header.
+**Retry-After: 60** means the server suggests waiting **60 seconds**, not 60 milliseconds and not a Unix timestamp. Never use **Retry-After: 0.5** as a standard value because delay-seconds must be a **non-negative integer**. If policy permits sub-second waits, design a response contract matching header precision.
 
-### Dạng ngày giờ tuyệt đối
+### Absolute Timestamp Format
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -126,29 +126,29 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ~~~
 
-Ví dụ trên đề nghị thử lại sau **09:31:00 GMT**, tương đương 60 giây sau Date. Client phải **phân tích ngày HTTP**, không nhầm sang ngày giờ địa phương hoặc ngày theo định dạng tự phát. Cần tính đến sai lệch đồng hồ giữa client/server và độ trễ truyền mạng.
+The example suggests retrying after **09:31:00 GMT**, 60 seconds after Date. Clients must **parse HTTP dates**, avoiding local-timezone confusion or ad-hoc date formats. Account for clock skew between client/server and network transit latency.
 
-### Khi nào nên trả Retry-After?
+### When Should Retry-After Be Returned?
 
-- Có **cửa sổ reset** tương đối xác định, chẳng hạn giới hạn cố định mỗi phút.
-- Có thể tính **thời điểm sớm nhất** mà token hoặc slot mới dự kiến sẵn sàng.
-- Server hoặc downstream đang bảo trì/tạm quá tải và có ước lượng phục hồi hợp lý.
+- There is a fairly deterministic **reset window**, such as fixed per-minute limits.
+- You can compute the **earliest time** when new tokens or slots are expected.
+- The server or downstream is under maintenance/temporary overload with a reasonable recovery estimate.
 
-Nếu API không biết khi nào hạn mức được cấp lại (ví dụ quota đã hết và cần quản trị viên nâng gói), không nên bịa một khoảng chờ nhỏ. Có thể **bỏ Retry-After**, trả lỗi có code rõ ràng và link tài liệu, hoặc gửi thời điểm reset thực sự biết được.
+If the API does not know when quota will replenish (e.g., quota exhausted until an admin upgrades the plan), do not invent a short wait time. Either **omit Retry-After**, returning an error with a clear code and doc link, or send the true known reset timestamp.
 
-### Retry-After không phải đặt chỗ
+### Retry-After Is Not a Reservation
 
-Ngay cả khi chờ đủ số giây, request có thể lại nhận 429 vì **những client khác đã tiêu thụ quota**, nhiều quota khác đồng thời có hiệu lực, hoặc dịch vụ đang giảm công suất. Client cần giữ **retry budget**, dùng **backoff có jitter**, giới hạn tổng thời gian và báo trạng thái phù hợp cho người dùng.
+Even after waiting the full duration, the next request may still get 429 because **other clients consumed capacity**, multiple limits are active simultaneously, or service capacity shrank. Clients must maintain a **retry budget**, apply **backoff with jitter**, cap total wait time, and display clear UI states.
 
-Header này cũng có thể xuất hiện với **503 Service Unavailable** và trong các ngữ cảnh HTTP khác, ví dụ chuyển hướng; không được lập trình logic “có Retry-After nghĩa là chắc chắn 429”.
+This header can also appear on **503 Service Unavailable** and other HTTP contexts such as redirects; never hardcode logic assuming "Retry-After present definitely means 429."
 
-## 6. Headers mô tả hạn mức và hợp đồng phản hồi
+## 6. Quota-Describing Headers and Response Contracts
 
-Ngoài Retry-After, nhiều API cung cấp thông tin hạn mức còn lại hoặc thời gian đặt lại. Có nhiều cách đặt tên và quy ước khác nhau, ví dụ các trường **RateLimit-Limit**, **RateLimit-Remaining**, **RateLimit-Reset** hoặc họ header **X-RateLimit-*** của nhà cung cấp.
+Alongside Retry-After, many APIs expose remaining quota or reset time. Naming conventions vary, such as **RateLimit-Limit**, **RateLimit-Remaining**, **RateLimit-Reset**, or vendor **X-RateLimit-*** headers.
 
-**Các header giới hạn không luôn hiện diện và không mặc nhiên có cùng ngữ nghĩa ở mọi API**; cần công bố định dạng, đơn vị và cách chọn giới hạn nào được phản ánh. Khi triển khai, hãy theo hợp đồng của phiên bản đặc tả/proxy đang sử dụng thay vì giả định các tên có thể thay thế nhau.
+**Rate-limit headers are neither universally present nor guaranteed to share identical semantics across APIs**; publish format, units, and which limit is reflected. When implementing, follow the exact spec/proxy version you use instead of assuming names are interchangeable.
 
-Ví dụ minh họa **một hợp đồng API tự công bố**:
+Illustrative example of **a self-published API contract**:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -163,35 +163,35 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/rate-limit-exceeded",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Giới hạn 100 yêu cầu trong cửa sổ được áp dụng đã hết.",
+  "detail": "The limit of 100 requests in the active window has been exhausted.",
   "code": "RATE_LIMIT_EXCEEDED",
   "limitScope": "api-key"
 }
 ~~~
 
-Ở **ví dụ hợp đồng này**, Limit thể hiện giới hạn được báo, Remaining là số lượng còn lại và Reset được quy ước tính bằng giây tới mốc reset. Nếu API dùng bộ header hoặc định dạng RateLimit khác, **không được suy nghĩa chỉ dựa trên tên**. Khi có nhiều giới hạn (mỗi giây, phút, ngày), chính sách cần nêu rõ cặp giá trị tương ứng với giới hạn nào và điều gì xảy ra nếu một giới hạn khác bị chạm.
+In **this contract example**, Limit represents the advertised limit, Remaining is remaining allowance, and Reset is defined in seconds until reset. If an API uses another RateLimit header set or format, **never infer semantics from header names alone**. When multiple limits exist (per second, minute, day), specify which limit those values represent and what happens when another limit triggers.
 
-### Dùng Problem Details để máy và người đều đọc được
+### Using Problem Details for Both Machines and Humans
 
-Các trường chuẩn của **Problem Details** gồm **type**, **title**, **status**, **detail**, **instance** khi phù hợp. API có thể thêm extension như **code**, **limitScope**, **requestId** hoặc link tài liệu.
+Standard **Problem Details** fields are **type**, **title**, **status**, **detail**, and **instance** when relevant. APIs can add extensions such as **code**, **limitScope**, **requestId**, or doc links.
 
-Một quy ước hữu ích:
+A helpful convention:
 
-| Trường | Ví dụ | Công dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| **type** | URI mô tả loại lỗi | Client có thể phân loại theo lỗi ổn định |
-| **title** | Too Many Requests | Mô tả ngắn |
-| **status** | 429 | Phản ánh mã HTTP |
-| **detail** | “Giới hạn 100 request/phút đã hết.” | Giải thích dễ hiểu; không lộ nội bộ |
-| **code** (mở rộng) | RATE_LIMIT_EXCEEDED | Client phân nhánh không phụ thuộc ngôn ngữ detail |
-| **limitScope** (mở rộng) | tenant | Giúp xử lý công bằng, nếu thông tin an toàn để lộ |
-| **requestId** (mở rộng) | req-8a21 | Tra cứu logs và hỗ trợ |
+| **type** | URI describing error type | Clients classify consistently by stable error |
+| **title** | Too Many Requests | Short summary |
+| **status** | 429 | Mirrors HTTP status |
+| **detail** | "Limit of 100 requests/min exhausted." | Human-friendly explanation; reveals no internals |
+| **code** (extension) | RATE_LIMIT_EXCEEDED | Client branches independent of localized detail |
+| **limitScope** (extension) | tenant | Aids fair throttling if safe to expose |
+| **requestId** (extension) | req-8a21 | Log lookup and support |
 
-Không đưa **API key thô, địa chỉ nội bộ, ID người dùng khác, cấu trúc database hoặc thông tin bí mật** vào body lỗi. Phía client nên ưu tiên **status/code/type** cho logic; **detail** dùng cho hiển thị và debug có kiểm soát.
+Never embed **raw API keys, internal addresses, other users' IDs, database schemas, or secrets** in error bodies. Clients should prioritize **status/code/type** for logic and use **detail** for display and controlled debugging.
 
-### CORS và việc đọc Retry-After trên trình duyệt
+### CORS and Reading Retry-After in Browsers
 
-Nếu web frontend gọi API cross-origin, phản hồi 429 cũng cần **CORS headers hợp lệ** để JavaScript đọc được body/status. Trường **Retry-After** không thuộc nhóm response header tự động được JavaScript truy cập trong mọi trường hợp; nếu frontend cần đọc nó qua **fetch**, hãy đưa header này vào **Access-Control-Expose-Headers** theo chính sách phù hợp.
+If a web frontend calls an API cross-origin, 429 responses also need **valid CORS headers** so JavaScript can read status and body. **Retry-After** is not automatically exposed to JavaScript in every browser request; if the frontend needs to read it via **fetch**, include it in **Access-Control-Expose-Headers** per policy.
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -204,82 +204,82 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ~~~
 
-Ví dụ áp dụng khi origin trên nằm trong allowlist của server. **CORS không thay authentication/authorization**, và preflight OPTIONS cần được xử lý theo chính sách riêng để tránh trình duyệt bị chặn trước khi gửi request chính.
+This example assumes the origin is on the server's allowlist. **CORS does not replace authentication/authorization**, and preflight OPTIONS requests must follow their own policy so browsers are not blocked before sending the actual request.
 
-## 7. Chọn thuật toán giới hạn tốc độ
+## 7. Choosing a Rate-Limiting Algorithm
 
-Không có thuật toán đúng cho tất cả workload. Mỗi thuật toán đánh đổi giữa độ chính xác, công bằng, khả năng hấp thụ burst, tài nguyên lưu trạng thái và mức độ khó vận hành.
+No single algorithm fits every workload. Each trades off accuracy, fairness, burst absorption, state storage overhead, and operational complexity.
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Hạn chế cần lưu ý |
+| Algorithm | How It Works | Pros | Trade-offs to Watch |
 |---|---|---|---|
-| **Fixed window** | Đếm request trong cửa sổ cố định, ví dụ từng phút | Dễ hiểu, dễ triển khai | Có thể cho burst lớn sát ranh giới hai cửa sổ |
-| **Sliding window log** | Lưu thời điểm request trong khoảng trượt | Chính xác cho khoảng trượt | Tốn bộ nhớ/ghi khi lưu lượng lớn |
-| **Sliding window counter** | Ước lượng dựa trên bộ đếm các cửa sổ liền kề | Ít trạng thái hơn log | Có sai số tùy cách nội suy |
-| **Token bucket** | Token được bổ sung theo tốc độ; request tiêu thụ token | Cho burst ngắn, kiểm soát tốc độ dài hạn | Cần quyết định capacity/refill/cost và xử lý đồng thời |
-| **Leaky bucket / paced queue** | Điều tiết luồng ra với nhịp đều hoặc giới hạn xả | Giảm dồn tải xuống downstream | Tăng độ trễ; cần giới hạn hàng chờ và timeout |
-| **Concurrency semaphore** | Chỉ cho một số thao tác chạy đồng thời | Hữu ích với công việc tốn RAM/connection | Không trực tiếp giới hạn số request theo thời gian |
+| **Fixed window** | Counts requests in fixed intervals, e.g., per minute | Simple to understand and implement | Allows double bursts straddling window boundaries |
+| **Sliding window log** | Stores timestamps of requests in a sliding interval | Accurate sliding window | High memory/write overhead at high traffic |
+| **Sliding window counter** | Estimates rate from adjacent window counts | Much less state than logs | Approximation error depending on interpolation |
+| **Token bucket** | Tokens refill at steady rate; requests spend tokens | Allows short bursts, bounds long-term rate | Must size capacity/refill/cost and handle concurrency |
+| **Leaky bucket / paced queue** | Smooths output at steady rate or drain limit | Shields downstreams from spikes | Adds latency; needs bounded queues and timeouts |
+| **Concurrency semaphore** | Caps simultaneous in-flight operations | Great for RAM/connection-heavy tasks | Does not directly cap requests over time |
 
-### Fixed window: ranh giới cửa sổ
+### Fixed Window: Boundary Spikes
 
-Giả sử giới hạn là **100 request/phút**. Một client gửi 100 request vào cuối phút trước và 100 request vào đầu phút sau có thể được chấp nhận **200 request trong vài giây** dù mỗi cửa sổ riêng không vượt 100. Nếu database cần bảo vệ trước burst cực ngắn, fixed window đơn độc có thể chưa đủ.
+Suppose the limit is **100 requests/minute**. A client sending 100 requests at the end of minute 1 and 100 requests at the start of minute 2 gets **200 requests accepted within a few seconds** while neither individual window exceeded 100. If a database needs protection from brief bursts, fixed window alone may fall short.
 
-### Token bucket: tốc độ trung bình và burst
+### Token Bucket: Average Rate and Bursts
 
-Một tenant có token bucket:
+A tenant has a token bucket:
 
-- **Capacity = 20 token** (cho burst tối đa 20 thao tác cùng lúc).
-- **Refill rate = 1 token/giây** (tốc độ bền vững khoảng 60 thao tác/phút).
-- Mỗi thao tác thường tiêu tốn **1 token**.
+- **Capacity = 20 tokens** (allows bursts up to 20 simultaneous operations).
+- **Refill rate = 1 token/second** (sustainable rate ~60 operations/minute).
+- Each regular operation spends **1 token**.
 
-Nếu bucket đang đầy và **50 request đồng thời** tới, một cách triển khai atomic có thể **nhận 20** và trả **429 cho 30**. Sau 4 giây không có request mới, bucket bổ sung khoảng **4 token**, không phải reset thành 20. **Retry-After: 1** chỉ gợi ý lúc dự kiến có token kế tiếp; không có nghĩa cả 30 request bị chặn đều có thể thử đồng loạt sau 1 giây.
+If the bucket is full and **50 concurrent requests** arrive, an atomic implementation **accepts 20** and returns **429 for 30**. After 4 idle seconds, the bucket refills about **4 tokens**, not resetting to 20. **Retry-After: 1** only hints when the next token is expected; it does not mean all 30 rejected requests can fire together after 1 second.
 
-Đặt số token tiêu thụ theo chi phí thực tế khi có endpoint quá đắt:
+Set token costs according to actual work when expensive endpoints exist:
 
-- **GET /reports/{id}**: 1 đơn vị.
-- **POST /reports**: 10 đơn vị.
-- **POST /reports/export**: 20 đơn vị.
+- **GET /reports/{id}**: 1 unit.
+- **POST /reports**: 10 units.
+- **POST /reports/export**: 20 units.
 
-Các trọng số này là **ví dụ hợp đồng nội bộ**, cần đo CPU, truy vấn, memory, queue và chi phí downstream để chọn. Việc thay trọng số sau khi phát hành ảnh hưởng client và có thể là thay đổi hợp đồng/giá dịch vụ.
+These weights are **internal contract examples**; measure CPU, queries, memory, queues, and downstream costs to size them. Changing weights post-release affects clients and can be a breaking contract/pricing change.
 
-### Concurrency limit
+### Concurrency Limit
 
-Một request tạo báo cáo có thể chạy 5 phút, nên giới hạn **5 báo cáo đồng thời/tenant** dù tenant còn quota/phút. Nếu API đã lưu bền vững một job vào queue và trả 202, cách giới hạn số **job đang chạy** có thể nằm ở worker scheduler; nếu endpoint buộc xử lý đồng bộ, một request vượt số slot có thể nhận 429 hoặc mã lỗi phù hợp với chính sách đã công bố.
+A report generation request may run for 5 minutes, so cap at **5 concurrent reports/tenant** even if the tenant still has per-minute quota. If the API durably queues jobs and returns 202, **running-job** concurrency can live in the worker scheduler; if an endpoint runs synchronously, requests exceeding slots can return 429 or an error code matching published policy.
 
-Đừng trả 429 chỉ vì **queue tạm thời có backlog** nếu API trước đó đã cam kết có thể nhận công việc và vẫn còn công suất nhận an toàn. Cần phân biệt **khả năng chấp nhận job**, **khả năng xử lý job** và **deadline hoàn tất**.
+Never return 429 merely because a **queue has a temporary backlog** if the API already promised to accept work and still has safe acceptance capacity. Distinguish **job acceptance capacity**, **job execution capacity**, and **completion deadlines**.
 
-## 8. Thiết kế rate limiting trong kiến trúc phân tán
+## 8. Designing Rate Limiting in Distributed Architectures
 
-Một thiết kế đám mây thực tế có thể kết hợp **hạn mức thô ở edge**, **hạn mức chi tiết ở API** và **giới hạn công suất ở downstream**:
+A practical cloud design combines **coarse limits at the edge**, **fine-grained limits in the API**, and **capacity protections downstream**:
 
 ~~~mermaid
 flowchart TD
-    C["Client"] --> E["CDN / WAF / API Gateway<br/>giới hạn IP và kết nối"]
-    E --> A["Auth + định danh tenant/API key"]
+    C["Client"] --> E["CDN / WAF / API Gateway<br/>IP and connection limits"]
+    E --> A["Auth + identify tenant/API key"]
     A --> L["Rate-limit decision<br/>tenant + endpoint + quota"]
     L <--> S[("Shared quota state<br/>atomic update + TTL")]
-    L --> D{"Còn hạn mức?"}
-    D -- "Không" --> R["429 + Problem Details<br/>Retry-After nếu tính được"]
-    D -- "Có" --> P["REST endpoint / service"]
+    L --> D{"Quota remaining?"}
+    D -- "No" --> R["429 + Problem Details<br/>Retry-After if computable"]
+    D -- "Yes" --> P["REST endpoint / service"]
     P --> DB[("Database / downstream")]
-    DB -. "capacity & errors" .-> O["Metrics, alert, capacity policy"]
+    DB -. "capacity & errors" .-> O["Metrics, alerts, capacity policy"]
     L -. "admitted/rejected" .-> O
     R --> C
     P --> C
 ~~~
 
-### Ba lớp bảo vệ và trách nhiệm
+### Three Defense Layers and Responsibilities
 
-1. **Edge:** chặn burst hoặc abuse trước khi tải đến ứng dụng, nhất là với endpoint công khai/chưa xác thực. Cần cấu hình theo IP đáng tin cậy, tránh chặn oan người dùng chung NAT.
-2. **API/application:** áp dụng quota theo **tenant, API key, user, endpoint, gói sử dụng hoặc giá trị chi phí**. Có thể kết hợp global limit để bảo vệ database hoặc cổng thanh toán.
-3. **Worker/downstream:** giới hạn **concurrency, connection pool, throughput** và retry, tránh trường hợp hàng nghìn request hợp lệ cùng làm nghẽn tài nguyên đích.
+1. **Edge:** stops floods or abuse before traffic hits the app, especially on public/unauthenticated endpoints. Configure with trusted IP extraction to avoid penalizing users behind shared NAT.
+2. **API/application:** enforces quotas per **tenant, API key, user, endpoint, tier, or cost**. Can pair with global limits to protect databases or payment gateways.
+3. **Worker/downstream:** caps **concurrency, connection pools, throughput**, and retries so thousands of valid requests cannot saturate target resources.
 
-**Không nên để mọi instance tự đếm quota độc lập** nếu hợp đồng yêu cầu quota thống nhất trên toàn cụm. Ví dụ ba pod, mỗi pod tự cho 100 request/phút, có thể dẫn tới khoảng 300 request/phút cho cùng API key tùy cân bằng tải.
+**Do not let every instance count quotas independently** if the contract promises a cluster-wide quota. Three pods each allowing 100 requests/minute could allow roughly 300 requests/minute for one API key depending on load balancing.
 
-### Dữ liệu hạn mức dùng chung
+### Shared Quota State
 
-Có thể dùng managed gateway có rate limiting, Redis/data store hỗ trợ phép cập nhật atomic, hoặc một hệ thống quota chuyên dụng. Với token bucket phân tán, logic **đọc trạng thái → tính refill → kiểm tra token → trừ token → ghi trạng thái** cần thực hiện **nguyên tử** theo khóa chính sách; nếu đọc và ghi riêng, hai request song song có thể cùng dùng một token.
+Use a managed gateway with rate limiting, Redis/data store supporting atomic updates, or a dedicated quota service. For a distributed token bucket, **read state -> compute refill -> check tokens -> deduct tokens -> write state** must run **atomically** per policy key; separating reads and writes lets two parallel requests spend the same token.
 
-Phác thảo thuật toán:
+Algorithm outline:
 
 ~~~text
 decision = atomic_token_bucket(tenantKey, endpointKey, cost, now):
@@ -304,19 +304,19 @@ decision = atomic_token_bucket(tenantKey, endpointKey, cost, now):
     return REJECT_429(retrySeconds)
 ~~~
 
-Đây là **giả mã thuật toán**, không phải cú pháp Redis/Spring có thể chạy ngay. Cần giải quyết trường hợp **refillPerSecond = 0**, đồng hồ lệch, request lớn hơn capacity, key hết hạn, chính sách thay đổi, và độ chính xác thời gian. Chính sách cho request có cost lớn hơn capacity phải được xác định rõ, **không yêu cầu client retry vĩnh viễn** một thao tác không thể vừa bucket.
+This is **algorithmic pseudocode**, not runnable Redis/Spring syntax. Handle **`refillPerSecond = 0`**, clock skew, requests larger than capacity, key expiration, policy updates, and time precision. Policy for requests with cost exceeding capacity must be explicit, **never telling clients to infinitely retry** an operation that can never fit in the bucket.
 
-### Chọn phương án khi kho đếm quota gặp sự cố
+### Choosing Behavior When the Quota Store Fails
 
-- **Fail-open:** tạm cho qua nhiều request, tăng khả dụng nhưng có thể làm downstream quá tải hoặc vượt quota tài chính.
-- **Fail-closed:** chặn request khi không xác minh được quota, bảo vệ nguồn lực nhưng gây suy giảm dịch vụ ngay khi bộ đếm lỗi.
-- **Fallback cục bộ/giới hạn bảo vệ:** có thể hữu ích với một số endpoint, nhưng cần nêu rõ độ chính xác giảm và giới hạn an toàn.
+- **Fail-open:** temporarily lets requests through, preserving availability while risking downstream overload or financial quota overruns.
+- **Fail-closed:** blocks requests when quota cannot be verified, protecting resources while degrading service immediately when the counter fails.
+- **Local fallback/protective cap:** useful on some endpoints, though reduced accuracy and safety bounds must be clearly specified.
 
-Chọn theo **rủi ro nghiệp vụ và mức độ quan trọng**, không tự động coi một lựa chọn là tốt hơn. Gắn **metrics, alert, runbook, owner và phép thử sự cố** cho tầng quota; nó có thể trở thành thành phần trọng yếu của đường xử lý.
+Choose based on **business risk and criticality**, never assuming one option is universally superior. Attach **metrics, alerts, runbooks, owners, and failure drills** to the quota layer; it can become a critical-path dependency.
 
-## 9. Thiết kế chuỗi phản hồi khi quá hạn mức
+## 9. Designing the Response Flow When Exceeding Quotas
 
-### Khi request đến gateway và API
+### When Requests Hit Gateway and API
 
 ~~~mermaid
 sequenceDiagram
@@ -325,49 +325,49 @@ sequenceDiagram
     participant A as Application
     participant Q as Quota Store
     C->>G: GET /api/reports?page=1
-    G->>A: Request đã qua kiểm tra đầu vào của gateway
+    G->>A: Request passed gateway input checks
     A->>Q: Check-and-consume quota (tenant, endpoint, cost)
-    alt Còn quota
+    alt Quota available
         Q-->>A: ACCEPT
-        A-->>C: 200 OK + dữ liệu
-    else Vượt quota
+        A-->>C: 200 OK + data
+    else Quota exceeded
         Q-->>A: REJECT, retryAfter=30s
         A-->>C: 429 + Retry-After: 30 + Problem Details
-        Note over C: Chờ, giảm tốc độ và kiểm tra retry budget
-        C->>G: Retry sau khi đủ điều kiện
+        Note over C: Wait, throttle rate, check retry budget
+        C->>G: Retry when eligible
     end
 ~~~
 
-Trong thực tế gateway thường chuyển phản hồi qua cùng đường về client; sơ đồ rút gọn đường trả để tập trung vào quota. Nếu **gateway** đã tự trả 429, application có thể **không nhìn thấy request**. Do đó cần log/metric từ cả gateway và ứng dụng, với request ID thống nhất khi có thể.
+In reality, gateways normally forward responses along the return path to the client; the diagram simplifies the return path to focus on quotas. If the **gateway** returns 429 itself, the application may **never see the request**. Thus collect logs/metrics from both gateway and app, with unified request IDs where possible.
 
-### Một hợp đồng phản hồi thống nhất
+### A Uniform Response Contract
 
-Các endpoint nên nhất quán về:
+Endpoints should stay consistent on:
 
-- **Status 429** khi vượt quy tắc giới hạn được định nghĩa.
-- **Problem Details** với loại lỗi và code ổn định, không lẫn cùng lỗi validation.
-- **Retry-After** khi có ước lượng đáng tin, đơn vị/định dạng đúng chuẩn.
-- **Chỉ số hạn mức** khi công bố; rõ đơn vị, scope và ý nghĩa.
-- **CORS** và request ID để client và vận hành chẩn đoán được.
-- **Chính sách retry/idempotency** cho phương thức có side effect.
-- **Tài liệu giới hạn** và cách cấp quota, nhất là với đối tác công khai.
+- **Status 429** when defined rate/quota rules are exceeded.
+- **Problem Details** with stable error types and codes, distinct from validation errors.
+- **Retry-After** when a reliable estimate exists, in standard units/format.
+- **Quota headers** when advertised; clear units, scope, and meaning.
+- **CORS** and request IDs for client and ops diagnostics.
+- **Retry/idempotency policy** for side-effecting methods.
+- **Limit documentation** and quota allocation rules, especially for public partners.
 
-Nếu một yêu cầu phải được xử lý an toàn sau khi đã **accepted**, tránh trường hợp ghi thay đổi nghiệp vụ rồi vẫn trả 429 như thể request chắc chắn chưa được nhận. Hạn mức thường nên kiểm tra **trước khi thực hiện side effect**, đồng thời cần xác định tình huống giao dịch timeout sau khi commit có thể khiến client không biết kết quả.
+If a request must be handled safely once **accepted**, avoid mutating business state and then returning 429 as though the request was never received. Quotas should normally be checked **before executing side effects**, while accounting for transactions that time out after commit leaving clients unsure of the outcome.
 
-## 10. Client xử lý 429 đúng cách
+## 10. Proper Client Handling of 429
 
-Một client “mạnh mẽ” không phải client retry nhanh nhất; nó phải giúp hệ thống hồi phục, không nhân đôi giao dịch và không vượt quá hạn mức.
+A "resilient" client is not the one that retries fastest; it helps the system recover, avoids duplicating transactions, and stays within limits.
 
-### Thuật toán ứng xử đề xuất
+### Recommended Client Behavior Algorithm
 
-1. Khi nhận **429**, đọc **Retry-After** nếu có và hợp lệ.
-2. Kiểm tra request có **thể retry an toàn** không. GET/HEAD thường an toàn về ngữ nghĩa; POST tạo giao dịch cần idempotency key hoặc cách tra cứu kết quả.
-3. Tính thời điểm có thể gửi lại; nếu không có Retry-After, dùng **exponential backoff có jitter** với giới hạn.
-4. Tôn trọng **deadline tổng** và **retry budget** (số lần thử, thời gian, mức tải). Không để tất cả thread cùng retry ngay.
-5. Điều chỉnh **tốc độ gửi lâu dài** nếu liên tục gặp 429; một vòng retry không thay thế limiter ở phía client.
-6. Nếu phải dừng, trả thông tin thân thiện và trạng thái rõ ràng cho người dùng; không biến 429 thành “đã tạo đơn thành công”.
+1. On receiving **429**, read **Retry-After** if present and valid.
+2. Check whether the request is **safe to retry**. GET/HEAD are semantically safe; transaction-creating POSTs need idempotency keys or status lookup.
+3. Compute next eligible send time; if Retry-After is absent, use **bounded exponential backoff with jitter**.
+4. Respect an **overall deadline** and **retry budget** (max attempts, time, load). Never let all threads retry simultaneously.
+5. Adjust **sustained sending rate** if hitting 429 repeatedly; a retry loop does not replace a client-side rate limiter.
+6. When stopping, surface helpful status to the user; never turn 429 into "order created successfully."
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 request_with_retry(request, deadline, maxAttempts):
@@ -395,23 +395,23 @@ request_with_retry(request, deadline, maxAttempts):
     return RATE_LIMIT_RETRY_EXHAUSTED
 ~~~
 
-Khi **Retry-After** là ngày tuyệt đối, parser cần xử lý chênh lệch đồng hồ; khi là delay-seconds, đơn vị là **giây**. Giới hạn chờ phải hợp với nghiệp vụ: một giao diện tìm kiếm không nên giữ spinner hàng giờ vì quota ngày đã hết. Không gộp các giới hạn thời gian vào một con số tùy ý rồi trả về cho mọi loại request.
+When **Retry-After** is an absolute timestamp, parsers must account for clock skew; when delay-seconds, the unit is **seconds**. Wait caps must fit UX: a search screen should not spin for hours because a daily quota ran out. Never collapse distinct time limits into one arbitrary number returned across all requests.
 
-### Exponential backoff và jitter
+### Exponential Backoff and Jitter
 
-Với lỗi tạm thời và không có Retry-After:
+For transient failures without Retry-After:
 
 \[
 \text{baseDelay}(n)=\min(D_{\max},\,D_0\times2^{n-1}).
 \]
 
-Giả sử \(D_0 = 1\) giây, \(D_{\max}=16\) giây, các giá trị trước jitter là **1, 2, 4, 8, 16 giây**. **Jitter** làm nhiều client không cùng thức dậy vào một giây rồi gây “thundering herd”. Nếu Retry-After cung cấp thời điểm sớm nhất, chiến lược jitter không nên khiến client thử lại **trước** thời điểm server đã đề nghị.
+Suppose \(D_0 = 1\) second, \(D_{\max}=16\) seconds; pre-jitter values are **1, 2, 4, 8, 16 seconds**. **Jitter** prevents many clients from waking up on the exact same second in a "thundering herd." When Retry-After provides an earliest timestamp, jitter should not cause the client to retry **before** the server's advised time.
 
-### Thao tác không idempotent
+### Non-Idempotent Operations
 
-**GET** và **HEAD** là safe; **PUT** và **DELETE** idempotent ở cấp ngữ nghĩa HTTP nếu server thực thi đúng, nhưng vẫn phải xem rủi ro của trạng thái nghiệp vụ và lỗi mạng. **POST** thường không idempotent nếu không có cơ chế riêng.
+**GET** and **HEAD** are safe; **PUT** and **DELETE** are idempotent in HTTP semantics if implemented properly, yet still carry business-state and network-error risks. **POST** is generally not idempotent without dedicated mechanisms.
 
-Ví dụ client gọi:
+Example client call:
 
 ~~~http
 POST /api/payments HTTP/1.1
@@ -422,19 +422,19 @@ Content-Type: application/json
 {"orderId":"ord-913","amount":150000,"currency":"VND"}
 ~~~
 
-Nếu API trả 429 **trước khi nhận yêu cầu** thì client có thể retry theo chính sách. Tuy nhiên trong một hệ thống thực, timeout hoặc lỗi đường truyền có thể xảy ra **sau khi server đã commit**. Do đó, với thanh toán cần **idempotency key được lưu bền vững và ràng buộc với payload/người gọi**, hoặc endpoint tra cứu trạng thái giao dịch. Đừng chỉ dựa vào status 429 của một lần gọi để kết luận mọi request tương tự đều chưa từng được thực hiện.
+If the API returns 429 **before accepting the request**, the client can retry per policy. Yet in real systems, timeouts or network drops can happen **after the server committed**. Hence payments require **durably stored idempotency keys bound to payload/caller**, or a transaction-status lookup endpoint. Never deduce from a single 429 response that no prior similar request ever executed.
 
-### Tránh retry storm
+### Avoiding Retry Storms
 
-Khi API gateway, service trung gian, SDK và ứng dụng đều retry một request ba lần, lượng lời gọi cuối cùng có thể tăng mạnh. Cần xác định **tầng được phép retry**, dùng **retry budget chung**, timeout end-to-end và giới hạn concurrency để giảm nhân bội tải. 429 lặp lại nhiều lần là tín hiệu cần **giảm tốc độ**, không phải tín hiệu tăng số client thread.
+When an API gateway, intermediate service, SDK, and app each retry a request three times, total call volume multiplies dramatically. Designate **which layer owns retries**, use a **shared retry budget**, end-to-end timeouts, and concurrency caps to curb load amplification. Repeated 429s signal **slowing down**, not spinning up more client threads.
 
-## 11. Triển khai phản hồi 429 trong Java/Spring
+## 11. Implementing 429 Responses in Java/Spring
 
-### 11.1. Nơi quyết định hạn mức
+### 11.1. Where Rate Limits Are Decided
 
-Trong ứng dụng Spring, việc áp dụng rate limit có thể nằm ở API gateway, filter, interceptor, service hoặc một dịch vụ quota. Quyết định cần được đưa ra **trước side effect nghiệp vụ** nếu request sẽ bị từ chối. Với môi trường nhiều instance, bộ đếm nên dùng **shared state có cập nhật atomic** hoặc dịch vụ quản lý đáp ứng hợp đồng.
+In Spring applications, rate limiting can live in an API gateway, filter, interceptor, service, or dedicated quota service. Decisions must happen **before business side effects** if the request will be rejected. Across multiple instances, counters must use **atomic shared state** or a managed service matching the contract.
 
-Ví dụ nhỏ dưới đây tập trung vào **cách ánh xạ lỗi hạn mức thành HTTP 429 và Retry-After**. Nó giả định rằng một limiter riêng đã phát hiện vượt giới hạn và tạo exception. Nó **không triển khai thuật toán hạn mức** bằng bộ đếm trong RAM.
+The small snippet below focuses on **mapping a quota error to HTTP 429 and Retry-After**. It assumes a separate limiter detected the breach and threw an exception. It **does not implement a rate-limiting algorithm** with in-memory counters.
 
 ~~~java
 import java.net.URI;
@@ -466,7 +466,7 @@ class RateLimitExceptionHandler {
     ResponseEntity<ProblemDetail> handle(QuotaExceededException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.TOO_MANY_REQUESTS,
-                "Đã vượt giới hạn yêu cầu. Vui lòng giảm tốc độ gửi.");
+                "Request limit exceeded. Please reduce your sending rate.");
         problem.setType(URI.create(
                 "https://api.example.test/problems/rate-limit-exceeded"));
         problem.setTitle("Too Many Requests");
@@ -482,45 +482,45 @@ class RateLimitExceptionHandler {
 }
 ~~~
 
-Ví dụ dành cho **Spring Framework 6 / Spring Boot 3** và các phiên bản tương thích. Một ứng dụng thật có thể tách lớp, package và cấu hình exception handler phù hợp. **Nếu không biết thời gian retry hợp lý**, exception/handler nên cho phép **bỏ Retry-After** thay vì ép giá trị 0. Ví dụ này luôn có thời gian chờ vì đó là hợp đồng của loại exception minh họa.
+This targets **Spring Framework 6 / Spring Boot 3** and compatible releases. Real applications organize classes, packages, and exception handler configuration appropriately. **When no reasonable retry window is known**, the exception/handler should allow **omitting Retry-After** instead of forcing 0. This example always emits a wait time because that is the contract of the illustrative exception type.
 
-### 11.2. Tích hợp với limiter và phương thức HTTP
+### 11.2. Integrating with the Limiter and HTTP Methods
 
-Giả mã ở tầng service:
+Service-layer pseudocode:
 
 ~~~java
-// Pseudocode: dùng limiter thực có trạng thái chia sẻ giữa các instance.
+// Pseudocode: uses a real limiter with cross-instance shared state.
 QuotaDecision decision = quotaService.tryConsume(
         authenticatedTenantId,
         "POST:/api/reports",
-        10 /* cost của một lần tạo báo cáo */);
+        10 /* cost of one report generation */);
 
 if (!decision.allowed()) {
     throw new QuotaExceededException(
             decision.retryAfterSeconds());
 }
 
-// Chỉ đi vào xử lý nghiệp vụ khi quota được chấp nhận.
+// Enter business processing only once quota is granted.
 return reportService.createReport(command);
 ~~~
 
-**Không đưa tenantId do client tự nhập vào đây nếu chưa xác thực và xác minh quyền.** Hệ thống cần quy định khi nào quota bị tính: request được chấp nhận, request xử lý thành công, hay tác vụ thực sự hoàn tất; mỗi lựa chọn có tác động công bằng và chi phí. Nếu giới hạn theo số tác vụ đang chạy, điểm tính/quy hoàn quota phải khớp vòng đời job.
+**Never pass a client-supplied tenantId here without authentication and authorization.** Define when quota is charged: request accepted, request succeeded, or task completed; each choice affects fairness and cost. If capping concurrent running tasks, charging and releasing slots must align with the job lifecycle.
 
-### 11.3. Filter, proxy và Spring Security
+### 11.3. Filters, Proxies, and Spring Security
 
-Một gateway có thể trả 429 **trước khi request đến Spring**, nên exception handler phía ứng dụng không thay được chính sách của gateway. Khi ứng dụng tự áp dụng hạn mức:
+A gateway can return 429 **before requests reach Spring**, so app exception handlers cannot replace gateway policies. When enforcing limits inside the app:
 
-- Phân biệt **đối tượng đã xác thực** với IP công khai để chọn quota key.
-- Không vô tình chặn **CORS preflight OPTIONS** như một thao tác nghiệp vụ có chi phí lớn.
-- Giữ hành vi **401/403** rõ ràng với quyền truy cập, đồng thời giới hạn thô ở edge khi có nguy cơ abuse.
-- Chỉ tin thông tin forwarding từ reverse proxy tin cậy.
-- Đảm bảo mọi phản hồi 429, kể cả từ gateway, có **request ID**, CORS và định dạng lỗi nhất quán khi khả thi.
+- Distinguish **authenticated principals** from public IPs when picking quota keys.
+- Avoid accidentally blocking **CORS preflight OPTIONS** as an expensive business operation.
+- Keep **401/403** behavior clear for access control alongside coarse edge limits against abuse.
+- Trust forwarding headers only from trusted reverse proxies.
+- Ensure all 429 responses, including gateway ones, share consistent **request IDs**, CORS, and error formatting where feasible.
 
-Trong kiến trúc sử dụng nhiều filter, thứ tự **security → định danh quota → application** và điểm chặn thực tế cần được thiết kế theo rủi ro. Một endpoint login chưa xác thực thường cần giới hạn theo IP/định danh được chuẩn hóa; endpoint nghiệp vụ có thể cần quota theo tenant.
+In multi-filter architectures, design the **security -> quota identification -> application** order and enforcement points by risk. Unauthenticated login endpoints usually need normalized IP/identifier limits; business endpoints often need per-tenant quotas.
 
-## 12. Mô tả trong OpenAPI
+## 12. Describing in OpenAPI
 
-Hợp đồng OpenAPI nên khai báo **429**, **Retry-After**, cấu trúc **Problem Details** và những mã khác có thể xuất hiện trong tình huống giới hạn. Ví dụ OpenAPI 3.1 rút gọn cho thao tác tạo báo cáo:
+OpenAPI contracts should declare **429**, **Retry-After**, **Problem Details** structure, and other statuses that can occur under limits. Condensed OpenAPI 3.1 example for report generation:
 
 ~~~yaml
 openapi: 3.1.0
@@ -530,10 +530,10 @@ info:
 paths:
   /api/reports:
     post:
-      summary: Tạo yêu cầu tạo báo cáo
+      summary: Create a report generation request
       description: >
-        Có giới hạn tần suất và hạn mức theo tenant.
-        Yêu cầu đã được nhận bền vững sẽ trả 202.
+        Subject to per-tenant rate and quota limits.
+        Durably accepted requests return 202.
       parameters:
         - in: header
           name: Idempotency-Key
@@ -542,14 +542,14 @@ paths:
             type: string
       responses:
         '202':
-          description: Đã nhận yêu cầu và bắt đầu xử lý bất đồng bộ
+          description: Request accepted and async processing started
         '429':
-          description: Vượt hạn mức áp dụng cho bên gọi
+          description: Caller exceeded applied quota/rate limit
           headers:
             Retry-After:
               description: >
-                Số giây không âm hoặc ngày HTTP; có thể vắng mặt
-                khi không xác định được thời điểm thử lại phù hợp.
+                Non-negative seconds or HTTP-date; may be absent
+                when no suitable retry time can be determined.
               schema:
                 type: string
               example: "30"
@@ -572,16 +572,16 @@ paths:
                     type: string
                     example: RATE_LIMIT_EXCEEDED
         '503':
-          description: Tạm không thể tiếp nhận an toàn do dịch vụ quá tải
+          description: Temporarily unable to accept safely due to service overload
 ~~~
 
-Đoạn YAML minh họa **hợp đồng được API chủ động chọn**. Nếu API không hỗ trợ idempotency key hoặc không trả 202, tài liệu phải được sửa theo hành vi thật. Với API do gateway áp quota, cần phối hợp để **tài liệu, phản hồi gateway và response ứng dụng thống nhất**.
+This YAML illustrates a **deliberately chosen API contract**. If the API does not support idempotency keys or does not return 202, align docs with real behavior. When gateways enforce quotas, coordinate so **docs, gateway responses, and app responses agree**.
 
-Không nên biến mọi trường mô tả quota thành bắt buộc nếu tầng gateway không thể cung cấp chính xác. Hãy nêu rõ **giới hạn theo route, tenant, chi phí request, phiên bản API và chính sách thay đổi hạn mức** trong tài liệu dành cho client.
+Do not mark every quota header mandatory if the gateway cannot supply it accurately. Document **limits by route, tenant, request cost, API version, and limit-change policies** in client docs.
 
-## 13. Kiểm thử API và hành vi client
+## 13. Testing the API and Client Behavior
 
-### 13.1. Kiểm tra 429 bằng curl
+### 13.1. Verifying 429 with curl
 
 ~~~bash
 curl -i \
@@ -589,170 +589,170 @@ curl -i \
   https://api.example.test/api/reports
 ~~~
 
-Thay host và token bằng giá trị trong môi trường thử nghiệm. Để kiểm tra 429, cần **cấu hình quota nhỏ dành cho test**, ví dụ 2 request trong một cửa sổ phù hợp, hoặc dựng một mock limiter có đồng hồ điều khiển. Không nên tạo flood request trên hệ thống production chỉ để ép phát sinh 429.
+Substitute test-environment host and token. To test 429, **configure a small test quota**—such as 2 requests per window—or use a mock limiter with a controllable clock. Never flood production just to trigger 429.
 
-Khi nhận 429, kiểm tra:
+Upon receiving 429, verify:
 
-- Status đúng **429 Too Many Requests**.
-- **Retry-After** nếu có: là số giây nguyên không âm hoặc ngày HTTP hợp lệ.
-- Body lỗi được định nghĩa rõ; không lộ thông tin nhạy cảm.
-- Request bị từ chối không tạo side effect.
-- Sau khi quota có lại, request hợp lệ có thể được xét tiếp theo chính sách.
+- Status is **429 Too Many Requests**.
+- **Retry-After**, if present, is a non-negative integer seconds or valid HTTP-date.
+- Error body is well-defined and leaks no sensitive information.
+- Rejected requests produce no side effects.
+- Once quota replenishes, valid requests can proceed per policy.
 
-### 13.2. Ma trận test quan trọng
+### 13.2. Essential Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 |---|---|
-| Dưới ngưỡng quota | Request đi tới xử lý thông thường; quota bị trừ theo đúng chính sách |
-| Đúng ranh giới giới hạn | Không bị off-by-one; request thứ N và N+1 cho kết quả dự kiến |
-| Hai request đồng thời tranh token cuối | Chỉ một request tiêu thụ token nếu policy yêu cầu atomic |
-| Burst sát ranh giới hai phút | Không vượt giới hạn burst đã cam kết |
-| Nhiều instance xử lý cùng API key | Quota tổng vẫn đúng, không nhân theo số instance |
-| Hai tenant độc lập | Tenant A vượt giới hạn không chặn oan B |
-| Một tenant qua nhiều API key | Hạn mức theo tenant vẫn có tác dụng nếu hợp đồng yêu cầu |
-| Retry-After dạng giây | Client đọc đúng giây và đợi phù hợp |
-| Retry-After dạng HTTP-date | Client parse ngày HTTP, xử lý clock skew |
-| Không có Retry-After | Client dùng backoff/jitter, không retry vòng lặp nóng |
-| POST tạo đơn hoặc thanh toán bị từ chối | Không tạo giao dịch trùng hoặc phản hồi thành công giả |
-| Redis/quota store gặp lỗi | Hành vi fail-open/fail-closed/fallback đúng thiết kế |
-| 429 do gateway tạo | CORS, body, request ID, logs và tài liệu không mâu thuẫn |
-| 503 do service quá tải | Client phân biệt nguyên nhân với 429 |
-| API bị giới hạn quota ngày | Không bảo client retry vô hạn mỗi giây |
-| CORS preflight và 429 từ request thật | Browser đọc được status, body và Retry-After khi policy cho phép |
+| Below quota threshold | Request proceeds normally; quota deducted per policy |
+| Right at limit boundary | No off-by-one; Nth and (N+1)th requests behave as expected |
+| Two concurrent requests racing for last token | Only one consumes the token if policy requires atomicity |
+| Burst straddling two-minute boundary | Does not exceed committed burst limit |
+| Multiple instances serving same API key | Cluster-wide quota stays accurate, not multiplied by instance count |
+| Two independent tenants | Tenant A hitting limit does not block Tenant B |
+| One tenant with multiple API keys | Tenant-level cap still holds if required by contract |
+| Retry-After in seconds | Client reads seconds accurately and waits appropriately |
+| Retry-After as HTTP-date | Client parses HTTP-date and handles clock skew |
+| Absent Retry-After | Client uses backoff/jitter rather than tight spin retries |
+| Rejected order/payment POST | No duplicate transactions or false success responses |
+| Redis/quota store failure | Fail-open/fail-closed/fallback behaves as designed |
+| Gateway-generated 429 | CORS, body, request ID, logs, and docs stay consistent |
+| Overloaded-service 503 | Clients distinguish cause from 429 |
+| Daily-quota-exhausted API | Does not tell clients to infinitely retry every second |
+| CORS preflight and 429 on real request | Browser reads status, body, and Retry-After if policy permits |
 
-### 13.3. Kiểm thử với đồng hồ giả
+### 13.3. Testing with a Fake Clock
 
-Thay vì ngủ nhiều giây trong unit test, dùng một **clock có thể điều khiển** để kiểm tra refill/reset:
+Instead of sleeping seconds in unit tests, use a **controllable clock** to test refill/reset:
 
 ~~~text
 Given: capacity=2, refill=1 token/second, tokens=2
 At t=0.0s:
     request A -> ACCEPT
     request B -> ACCEPT
-    request C -> 429; Retry-After khoảng 1 giây
+    request C -> 429; Retry-After ~1 second
 
-Advance clock to t=1.0s, không có request trung gian:
+Advance clock to t=1.0s, with no intervening requests:
     request D -> ACCEPT
-    request E -> 429; Retry-After khoảng 1 giây
+    request E -> 429; Retry-After ~1 second
 
 Concurrent test:
-    đưa bucket về 1 token
-    gửi đồng thời 2 request cho cùng quota key
-    assert đúng 1 ACCEPT, đúng 1 REJECT
+    set bucket to 1 token
+    send 2 concurrent requests for the same quota key
+    assert exactly 1 ACCEPT, exactly 1 REJECT
 ~~~
 
-Trong triển khai thực tế, tính Retry-After phải tuân thủ cách làm tròn số giây của contract. Test cần xác minh **atomicity**, **phạm vi quota** và trường hợp race condition; không chỉ so sánh thuật toán với chính nó.
+In real implementations, Retry-After calculation must obey contract rounding rules for seconds. Tests must verify **atomicity**, **quota scoping**, and race conditions—not just compare an algorithm against itself.
 
-## 14. Quan sát, bảo mật và vận hành quota
+## 14. Observability, Security, and Quota Operations
 
-### Metric nên theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational Question |
 |---|---|
-| **Allowed vs rejected requests** theo route/tenant/tier | Ai đang chạm giới hạn, ở khu vực nào? |
-| **429 rate** và tỷ lệ 429/total | Chặn phù hợp với dự kiến hay quota quá chặt? |
-| **Retry-After distribution** | Người dùng phải chờ bao lâu? |
-| **p95/p99 latency** của bước kiểm tra quota | Limiter có thành nút thắt không? |
-| **Quota store errors/timeouts** | Có fail-open/fail-closed bất thường không? |
-| **5xx/503 và downstream saturation** | Hạn mức có bảo vệ được tài nguyên không? |
-| **Client retry rate / burst patterns** | Client có đang tạo retry storm không? |
-| **Cost per tenant/endpoint** | Chính sách có phù hợp chi phí compute, database, API bên thứ ba? |
+| **Allowed vs. rejected requests** by route/tenant/tier | Who is hitting limits, and where? |
+| **429 rate** and 429/total ratio | Is throttling expected or are quotas too tight? |
+| **Retry-After distribution** | How long are users asked to wait? |
+| **p95/p99 latency** of quota check | Is the limiter becoming a bottleneck? |
+| **Quota store errors/timeouts** | Any abnormal fail-open/fail-closed triggers? |
+| **5xx/503 and downstream saturation** | Are limits successfully protecting resources? |
+| **Client retry rate / burst patterns** | Are clients creating retry storms? |
+| **Cost per tenant/endpoint** | Do policies align with compute, DB, and third-party API costs? |
 
-**429 không phải lúc nào cũng là sự cố hệ thống.** Trong nhiều dịch vụ, một số phản hồi 429 là cơ chế bảo vệ có chủ đích. Cảnh báo nên tập trung vào **tỷ lệ tăng bất thường, nhóm khách bị ảnh hưởng, lỗi cấu hình, tỷ lệ 503, vi phạm SLO hoặc quota store lỗi**, thay vì mặc định mọi 429 đều là pager incident.
+**A 429 is not always an outage.** In many services, some 429 responses reflect intentional protection. Alerts should focus on **abnormal spikes, impacted customer groups, misconfigurations, 503 rates, SLO breaches, or quota store failures**, rather than paging on every single 429.
 
-### Bảo mật và công bằng
+### Security and Fairness
 
-- Tránh phân loại quota chỉ theo dữ liệu client tự khai báo; xác minh tenant/identity trước khi gắn quota key.
-- Không ghi raw token/API key vào log, metric labels hoặc error body; dùng định danh nội bộ an toàn.
-- Tránh label theo số lượng user ID không giới hạn trong metrics, gây **cardinality cao**; dùng aggregate và truy vấn log theo yêu cầu.
-- Thiết kế ưu tiên hợp lý cho endpoint đặc biệt như login, password reset, emergency/admin; vừa ngăn abuse vừa tránh khóa tất cả người dùng hợp lệ.
-- Phân biệt request giá rẻ và tác vụ đắt; một endpoint tạo báo cáo nhiều phút không nên được bảo vệ bằng cùng một giới hạn request/giây đơn giản với GET metadata.
-- Khi quota store hỏng, cần alert, owner, runbook và phương án tránh đẩy rủi ro sang database hoặc chi phí đối tác.
+- Avoid classifying quotas solely from client-asserted values; verify tenant/identity before assigning quota keys.
+- Never log raw tokens/API keys in logs, metric labels, or error bodies; use safe internal identifiers.
+- Avoid unbounded user ID labels in metrics causing **high cardinality**; aggregate and query logs on demand.
+- Prioritize carefully for special endpoints like login, password reset, and emergency/admin; stop abuse without locking out all legitimate users.
+- Separate cheap requests from expensive operations; a multi-minute report generator should not share the exact same simple req/s limit as metadata GETs.
+- When the quota store fails, have alerts, owners, runbooks, and safeguards preventing risk from spilling onto databases or partner costs.
 
-### Runbook khi 429 tăng đột ngột
+### Runbook for Sudden 429 Spikes
 
-1. Xác định **người gọi/tier/route**, thời điểm bắt đầu, phiên bản cấu hình mới và ảnh hưởng nghiệp vụ.
-2. So sánh 429 với **lưu lượng hợp lệ, lỗi 5xx/503, CPU, DB connection, quota của downstream**.
-3. Xác minh chính sách có được áp đúng đối tượng hay bị sai định danh sau thay đổi proxy/auth.
-4. Kiểm tra **quy tắc rate/capacity**, TTL, thời gian refill và lỗi distributed state.
-5. Nếu client tăng retry, hướng dẫn **backoff/jitter**, giảm concurrency hoặc phát cảnh báo quota từ SDK.
-6. Chỉ thay quota sau khi biết **capacity headroom** và tác động công bằng; nâng quota không được làm sập hệ thống đích.
-7. Sau khôi phục, so sánh SLO, hiệu suất, chi phí và ghi quyết định thay đổi chính sách.
+1. Identify **callers/tiers/routes**, start time, recent config changes, and business impact.
+2. Compare 429s against **legitimate traffic, 5xx/503 errors, CPU, DB connections, and downstream quotas**.
+3. Verify policies apply to the right callers rather than mis-keying after proxy/auth changes.
+4. Inspect **rate/capacity rules**, TTLs, refill math, and distributed state errors.
+5. If clients escalate retries, guide them on **backoff/jitter**, lower concurrency, or SDK quota warnings.
+6. Raise quotas only after confirming **capacity headroom** and fairness; raising limits must never topple target systems.
+7. Post-recovery, compare SLOs, performance, and cost, and record policy decisions.
 
-## 15. Tình huống thực hành: API tạo báo cáo theo gói sử dụng
+## 15. Practice Scenario: Tiered Report Generation API
 
-### Yêu cầu nghiệp vụ giả định
+### Hypothetical Business Requirements
 
-Một dịch vụ cung cấp REST API cho đối tác:
+A service provides a partner REST API:
 
-- **Basic:** 60 thao tác thông thường/phút, burst tối đa 20.
-- **Pro:** 600 thao tác thông thường/phút, burst tối đa 100.
-- **POST /api/reports** tiêu tốn **10 token** vì tạo job xử lý nền.
-- **GET /api/reports/{id}** tiêu tốn **1 token** vì chỉ tra cứu trạng thái.
-- Mỗi tenant được định danh qua API key đã xác thực; tenant có thể dùng nhiều key.
-- Khi chạm hạn mức ngắn hạn, server cố gắng trả **Retry-After**.
-- Một tenant có thể có **tối đa 5 report đang chạy** để bảo vệ worker pool.
+- **Basic:** 60 standard operations/minute, max burst 20.
+- **Pro:** 600 standard operations/minute, max burst 100.
+- **POST /api/reports** costs **10 tokens** since it starts a background job.
+- **GET /api/reports/{id}** costs **1 token** since it only reads status.
+- Each tenant is identified via an authenticated API key; a tenant may use multiple keys.
+- When short-term limits are hit, the server tries to return **Retry-After**.
+- A tenant can have **at most 5 running reports** to protect the worker pool.
 
-Các thông số là **giả định để thiết kế**, không phải giới hạn của nhà cung cấp cloud cụ thể.
+Numbers are **hypothetical design values**, not limits of any specific cloud provider.
 
-### Lựa chọn mô hình
+### Model Choice
 
-Dùng **token bucket theo tenant**:
+Use a **per-tenant token bucket**:
 
-| Tier | Capacity | Refill | Thông lượng dài hạn giả định |
+| Tier | Capacity | Refill | Assumed Sustained Throughput |
 |---|---:|---:|---:|
-| Basic | 20 token | 1 token/giây | Khoảng 60 token/phút |
-| Pro | 100 token | 10 token/giây | Khoảng 600 token/phút |
+| Basic | 20 tokens | 1 token/second | ~60 tokens/minute |
+| Pro | 100 tokens | 10 tokens/second | ~600 tokens/minute |
 
-Vì **POST tạo report tốn 10 token**, không nên hiểu Basic có thể tạo 60 báo cáo/phút. Nếu chỉ gọi POST, mức tiêu thụ dài hạn lý thuyết tương đương khoảng **6 lần tạo report/phút**, và concurrency limit 5 có thể tiếp tục hạn chế số job chạy.
+Because **POST creating a report costs 10 tokens**, Basic does not mean 60 reports/minute. Calling only POST yields a theoretical sustained rate of ~**6 report creations/minute**, and the concurrency limit of 5 can further bound running jobs.
 
-### Tính thử một burst
+### Calculating a Burst
 
-Giả sử Basic có **20 token**, đồng thời gửi **5 request POST tạo report** ở cùng thời điểm, mỗi request cần 10 token. Nếu cập nhật quota atomic:
+Suppose Basic has **20 tokens**, and **5 concurrent POST report requests** arrive at once, each needing 10 tokens. With atomic quota updates:
 
 \[
-\text{Số POST nhận ngay}=\left\lfloor \frac{20}{10}\right\rfloor=2.
+\text{Immediate accepted POSTs}=\left\lfloor \frac{20}{10}\right\rfloor=2.
 \]
 
-**2 request** được phép xét tiếp theo nghiệp vụ; **3 request** còn lại nhận 429 do quota. Sau khi tiêu hết token, cần khoảng **10 giây** để tích lại 10 token cho một POST mới (trong giả định không có request khác). Nếu server trả **Retry-After: 10**, đó chỉ là thời điểm **một POST** có thể có đủ token, không phải giấy phép cho cả ba request cùng được nhận.
+**2 requests** proceed to business processing; the remaining **3 requests** receive 429 due to quota. Once tokens hit 0, it takes ~**10 seconds** to refill 10 tokens for one new POST (assuming no other requests). If the server returns **Retry-After: 10**, that only marks when **one POST** might have enough tokens—not permission for all three rejected requests together.
 
-Giả sử worker report đã có đủ **5 job đang chạy**. Một request mới có thể cần chờ slot, nhận 429 theo chính sách concurrency, hoặc được nhận vào queue và trả 202 nếu hệ thống bảo đảm tiếp nhận bền vững và công bố thời hạn hoàn thành. **Chọn một hợp đồng rõ ràng**, không nhận job vào hàng đợi rồi báo 429 như thể chưa nhận.
+Suppose report workers already have **5 running jobs**. A new request may wait for a slot, receive 429 per concurrency policy, or enter the queue and return 202 if durable acceptance and completion deadlines are guaranteed. **Pick one clear contract**; never enqueue a job and return 429 as if it were rejected.
 
-### Luồng client nên thực hiện
+### Recommended Client Flow
 
-1. Đọc quota tài liệu, chủ động dùng client-side limiter theo tenant và trọng số.
-2. Khi nhận 429, đọc Retry-After và thông báo người dùng thay vì gửi POST liên tục.
-3. Gửi **Idempotency-Key** khi tạo report để tránh duplicate do timeout/retry.
-4. Với **202 Accepted**, gọi status endpoint theo nhịp hợp lý, tránh việc polling quá nhanh làm tốn quota cho GET.
-5. Khi quota ngày/tháng hết hoặc tài khoản không có quyền chức năng, đưa ra hướng xử lý khác, không chỉ “thử lại ngay”.
+1. Read quota docs and proactively apply a client-side limiter by tenant and weight.
+2. On 429, read Retry-After and inform the user instead of hammering POST.
+3. Send **Idempotency-Key** when creating reports to avoid duplicates on timeouts/retries.
+4. For **202 Accepted**, poll status endpoints at sensible intervals, avoiding tight polling that burns GET quota.
+5. When daily/monthly quotas expire or permissions are missing, surface actionable options rather than "try again right now."
 
-## 16. Bài tập và gợi ý lời giải
+## 16. Exercises and Suggested Solutions
 
-Một REST API quản lý đơn hàng áp dụng **token bucket** cho mỗi tenant với **capacity 30 token**, bổ sung **5 token/giây**; mỗi request GET tiêu thụ 1 token và mỗi POST tạo đơn tiêu thụ 6 token. Bucket đang đầy trước khi bắt đầu bài.
+An order management REST API uses a per-tenant **token bucket** with **capacity 30 tokens**, refilling **5 tokens/second**; each GET spends 1 token and each POST creating an order spends 6 tokens. The bucket starts full.
 
-### Câu hỏi
+### Questions
 
-1. Trong cùng một thời điểm, client gửi **45 GET** đồng thời. Bao nhiêu request được chấp nhận qua limiter, bao nhiêu request nhận 429, giả sử phép trừ token atomic?
-2. Ngay sau burst, không có request mới trong **4 giây**. Bucket có bao nhiêu token?
-3. Sau 4 giây, client gửi cùng lúc **25 GET**. Bao nhiêu GET có thể được chấp nhận?
-4. Nếu bucket rỗng và client muốn gửi **POST tốn 6 token**, cần chờ tối thiểu bao nhiêu giây trong mô hình lý tưởng, không có request cạnh tranh?
-5. Viết một response 429 hợp lệ cho trường hợp vừa hết token, gồm **Retry-After** và Problem Details.
-6. Nếu client đã vượt quota **theo ngày** và server không biết thời điểm được nâng quota, có nên trả Retry-After: 1 không? Vì sao?
-7. API đặt hàng đang gọi cổng thanh toán; response bị mất trên mạng sau khi thanh toán thành công. Vì sao không thể dựa vào retry HTTP đơn thuần để đảm bảo không trừ tiền hai lần?
-8. Nếu tất cả tenant đều chưa vượt quota nhưng database production hết connection, **429 hay 503** phù hợp hơn cho lỗi thiếu khả dụng chung? Cần thêm cơ chế bảo vệ nào?
-9. Hãy đề xuất tối thiểu **năm test** và **bốn metric** chứng minh giới hạn thực sự công bằng trên nhiều instance.
+1. Simultaneously, the client sends **45 concurrent GETs**. How many pass the limiter and how many get 429, assuming atomic token deduction?
+2. Right after that burst, no requests arrive for **4 seconds**. How many tokens are in the bucket?
+3. After 4 seconds, the client sends **25 concurrent GETs**. How many GETs are accepted?
+4. If the bucket is empty and the client wants to send a **6-token POST**, what is the minimum ideal wait in seconds with no competing traffic?
+5. Write a valid 429 response right when tokens run out, including **Retry-After** and Problem Details.
+6. If the client exceeded a **daily quota** and the server does not know when it will be raised, should it return Retry-After: 1? Why or why not?
+7. The ordering API calls a payment gateway; the response drops on the network after payment succeeds. Why can plain HTTP retries not guarantee avoiding double charges?
+8. If no tenant exceeded quota yet the production DB ran out of connections, is **429 or 503** better for the global unavailability error? What additional safeguards are needed?
+9. Propose at least **five tests** and **four metrics** proving limits are truly fair across multiple instances.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**Câu 1:** Có 30 token, mỗi GET tốn 1; **30 GET được limiter cho qua**, **15 GET trả 429**.
+**Question 1:** With 30 tokens at 1 per GET, **30 GETs pass the limiter** and **15 GETs receive 429**.
 
-**Câu 2:** Không có request khác, sau 4 giây bổ sung \(4\times5=20\) token; bucket có **20 token**, chưa đạt capacity 30.
+**Question 2:** With no other requests, 4 seconds refills \(4\times5=20\) tokens; the bucket holds **20 tokens**, under capacity 30.
 
-**Câu 3:** Với 20 token, **20 GET được cho qua**, **5 GET trả 429**.
+**Question 3:** With 20 tokens, **20 GETs pass** and **5 GETs receive 429**.
 
-**Câu 4:** POST cần 6 token; tại tốc độ 5 token/giây, thời gian lý tưởng là \(6/5=1{,}2\) giây. Nếu dùng header Retry-After dạng **delay-seconds**, giá trị số nguyên an toàn có thể là **2 giây** (làm tròn lên), trong điều kiện không có cạnh tranh và không có giới hạn khác.
+**Question 4:** POST needs 6 tokens; at 5 tokens/second, ideal time is \(6/5=1.2\) seconds. Using integer **delay-seconds** in Retry-After, a safe integer is **2 seconds** (rounded up), assuming no competition and no other limits.
 
-**Câu 5:** Ví dụ khi vừa cần 1 token và phải đợi tối thiểu 0,2 giây, server có thể làm tròn lên:
+**Question 5:** Example when 1 token is needed and minimum wait is 0.2s, rounded up:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -764,52 +764,52 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/rate-limit-exceeded",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Hạn mức ngắn hạn đã hết.",
+  "detail": "Short-term rate limit exhausted.",
   "code": "RATE_LIMIT_EXCEEDED"
 }
 ~~~
 
-**Câu 6:** Không. Nếu không có ước lượng đáng tin, nên bỏ Retry-After và cung cấp thông tin quota/hỗ trợ rõ ràng. Một giá trị ngắn gây retry storm nhưng không làm quota ngày được cấp lại.
+**Question 6:** No. Without a reliable estimate, omit Retry-After and give clear quota/support info. A short wait triggers retry storms without restoring daily quota.
 
-**Câu 7:** Server có thể đã hoàn tất side effect dù client không nhận response. Cần **idempotency key bền vững**, khóa theo giao dịch nghiệp vụ, cơ chế tra cứu/đối soát và chính sách retry an toàn; không thể suy rằng timeout là “chưa thanh toán”.
+**Question 7:** The server may have finished the side effect even though the client missed the response. Durable **idempotency keys**, business transaction locks, lookup/reconciliation, and safe retry policies are required; never assume a timeout means "unpaid."
 
-**Câu 8:** Nếu đây là lỗi thiếu khả dụng **toàn dịch vụ**, **503** thường phù hợp hơn; có thể kèm Retry-After nếu biết thời điểm nên thử tiếp. Cần **global admission control, bounded concurrency, connection pool limits và backpressure**, bên cạnh quota theo tenant.
+**Question 8:** Because this is **service-wide** unavailability, **503** fits better, optionally with Retry-After if recovery timing is known. Add **global admission control, bounded concurrency, connection pool limits, and backpressure** alongside per-tenant quotas.
 
-**Câu 9:** Kiểm thử **ranh giới capacity**, **đồng thời tranh token cuối**, **quota giữa nhiều pod**, **độc lập hai tenant**, **nhiều API key cùng tenant**, **clock/reset**, **quota store failure**, **POST với idempotency**. Theo dõi **allowed/rejected**, **429 rate theo route/tier**, **quota store latency/error**, **DB connection/503**, và **Retry-After distribution**.
+**Question 9:** Test **capacity boundaries**, **concurrent race for last token**, **multi-pod shared quota**, **two-tenant isolation**, **multiple API keys per tenant**, **clock/reset**, **quota store failure**, and **POST with idempotency**. Track **allowed/rejected**, **429 rate by route/tier**, **quota store latency/errors**, **DB connections/503**, and **Retry-After distribution**.
 
-### Tiêu chí đánh giá bài làm
+### Rubric Criteria
 
-| Nhóm năng lực | Điểm gợi ý | Điều kiện đạt |
+| Competency Group | Suggested Weight | Passing Criteria |
 |---|---:|---|
-| Hiểu 429 và Retry-After | 25 | Chọn đúng status, hai dạng header, phân biệt 503 |
-| Tính quota/token bucket | 25 | Tính đúng burst/refill và hiểu giới hạn Retry-After |
-| An toàn khi retry | 20 | Idempotency, deadline, backoff/jitter, không nhân đôi giao dịch |
-| Thiết kế phân tán | 15 | Atomic shared quota, multi-tenant fairness và bảo vệ downstream |
-| Kiểm thử và quan sát | 15 | Test race condition, contract, metric và incident response |
+| Understanding 429 & Retry-After | 25 | Picks right status, both header forms, distinguishes 503 |
+| Quota / token bucket math | 25 | Calculates burst/refill accurately and understands Retry-After limits |
+| Retry safety | 20 | Idempotency, deadlines, backoff/jitter, no duplicate transactions |
+| Distributed design | 15 | Atomic shared quota, multi-tenant fairness, downstream protection |
+| Testing & observability | 15 | Race tests, contracts, metrics, incident response |
 
-## 17. Checklist cho API production
+## 17. Production API Checklist
 
-- [ ] Có **định nghĩa quota/rate limit rõ ràng** theo principal, tier, endpoint, thời gian và trọng số.
-- [ ] Phân biệt **429** của bên gọi với **503** của lỗi thiếu khả dụng diện rộng.
-- [ ] Response **429** có body đủ hiểu, status đúng và không làm rò rỉ dữ liệu nhạy cảm.
-- [ ] **Retry-After** chỉ được gửi khi có ước lượng phù hợp; dùng đúng **giây nguyên không âm** hoặc **HTTP-date**.
-- [ ] Không giả định Retry-After là lời bảo đảm; client có backoff, jitter, deadline và retry budget.
-- [ ] Với POST/side effect, có **idempotency key**, trạng thái và cách đối soát khi response bị mất.
-- [ ] Rate limit được kiểm tra **trước side effect** cho request bị từ chối; tránh “đã ghi rồi vẫn báo chưa nhận”.
-- [ ] Nhiều instance dùng **atomic shared quota state** hoặc dịch vụ rate limit đủ tin cậy; không đếm sai theo pod.
-- [ ] Có chính sách **fail-open/fail-closed/fallback** và runbook khi quota store lỗi.
-- [ ] Bảo vệ IP/endpoint công khai, tenant, workload đắt tiền và **global downstream capacity** theo các lớp phù hợp.
-- [ ] Nếu trả các header RateLimit tùy chọn, đã công bố **ngữ nghĩa, đơn vị, scope** và kiểm thử tính nhất quán.
-- [ ] Phản hồi 429 không được HTTP cache lưu; CORS cho phép frontend đọc status/header cần thiết.
-- [ ] OpenAPI và hành vi gateway/Spring đồng nhất; kiểm thử 429, 503, quota ngày và concurrent race.
-- [ ] Quan sát được 429 theo tier/route, quota errors, retry storm, 5xx/503 và mức tiêu thụ tài nguyên.
-- [ ] Quota được đánh giá lại bằng **số liệu tải, công bằng và chi phí** khi nghiệp vụ thay đổi.
+- [ ] **Clear quota/rate-limit definitions** by principal, tier, endpoint, window, and weight.
+- [ ] Distinguishes caller-specific **429** from broad unavailability **503**.
+- [ ] **429** responses have clear bodies, accurate status, and leak no sensitive data.
+- [ ] **Retry-After** is sent only when a valid estimate exists; uses valid **non-negative integer seconds** or **HTTP-date**.
+- [ ] Never assumes Retry-After guarantees success; clients implement backoff, jitter, deadlines, and retry budgets.
+- [ ] Side-effecting POSTs use **idempotency keys**, state persistence, and reconciliation when responses drop.
+- [ ] Rate limits are checked **before side effects** on rejected requests; never "wrote already yet reported rejected."
+- [ ] Multi-instance deployments use **atomic shared quota state** or reliable rate-limit services; never miscount per pod.
+- [ ] Explicit **fail-open/fail-closed/fallback** policies and runbooks exist for quota store failures.
+- [ ] Public IPs/endpoints, tenants, expensive workloads, and **global downstream capacity** are protected at appropriate layers.
+- [ ] If emitting optional RateLimit headers, **semantics, units, and scope** are documented and consistency-tested.
+- [ ] 429 responses are never stored by HTTP caches; CORS lets frontends read needed status/headers.
+- [ ] OpenAPI, gateway, and Spring agree; tested for 429, 503, daily quotas, and concurrent races.
+- [ ] Observes 429 by tier/route, quota errors, retry storms, 5xx/503, and resource consumption.
+- [ ] Quotas are re-evaluated using **load, fairness, and cost data** as business scales.
 
-**Điểm cần nhớ:** **429 Too Many Requests** cho biết bên gọi đang vượt chính sách hạn mức; **Retry-After** đề nghị một mốc thử lại nếu server có thể tính được. Thiết kế tốt phải có **quy tắc quota rõ, phản hồi HTTP nhất quán, client retry an toàn, bảo vệ hệ thống đích và khả năng quan sát trên toàn cụm**. Không tăng tốc retry chỉ để “vượt qua” 429: hãy điều chỉnh nhịp gửi và xử lý đúng ngữ nghĩa nghiệp vụ.
+**Key takeaway:** **429 Too Many Requests** indicates the caller exceeded an applied limit policy; **Retry-After** suggests a retry time when the server can compute one. Good design pairs **clear quota rules, consistent HTTP responses, safe client retries, target-system protection, and cluster-wide observability**. Never speed up retries just to "push past" 429: adjust pacing and respect business semantics.
 
-### Tài liệu chuẩn để tra cứu
+### Standards Reference
 
-- **RFC 6585 — Additional HTTP Status Codes:** mục 429 Too Many Requests và quy tắc không cache phản hồi 429.
-- **RFC 9110 — HTTP Semantics:** định nghĩa Retry-After, HTTP-date, mã trạng thái và cách diễn đạt phản hồi.
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng lỗi máy có thể đọc với media type application/problem+json.
-- **OpenAPI Specification 3.1:** mô tả response 429, headers, schema lỗi và hợp đồng API.
+- **RFC 6585 — Additional HTTP Status Codes:** Section on 429 Too Many Requests and rule prohibiting caching 429 responses.
+- **RFC 9110 — HTTP Semantics:** defines Retry-After, HTTP-date, status codes, and response semantics.
+- **RFC 9457 — Problem Details for HTTP APIs:** machine-readable error format with media type `application/problem+json`.
+- **OpenAPI Specification 3.1:** describing 429 responses, headers, error schemas, and API contracts.

@@ -1,26 +1,26 @@
-# Khai báo named volume và gắn vào đúng đường dẫn dữ liệu
+# Declaring Named Volumes and Mounting Them to the Right Data Paths
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tại sao filesystem của container không phải vị trí phù hợp để lưu dữ liệu cần giữ lâu dài và vai trò của **named volume** trong Docker Compose.
-- Khai báo named volume ở cấp cao nhất của YAML rồi gắn vào **đúng đường dẫn dữ liệu trong container** bằng cú pháp ngắn và dài.
-- Phân biệt named volume, bind mount và anonymous volume; nhận biết đâu là **nguồn lưu trữ** và đâu là **đường dẫn đích bên trong container**.
-- Xác định thư mục lưu dữ liệu theo **image, phiên bản image và cấu hình thực tế** của PostgreSQL, Redis và ứng dụng riêng; tránh suy đoán đường dẫn.
-- Kiểm tra mount bằng `docker compose config`, `docker compose ps`, `docker inspect` và bài thử ghi/đọc dữ liệu.
-- Dự đoán kết quả khi chạy `up`, `stop`, `restart`, `down`, `down -v` hoặc tái tạo container; phòng mất dữ liệu do đổi project name, volume name và mount path.
-- Áp dụng quy trình kiểm tra, sao lưu và khôi phục hợp lý trước khi cập nhật image, thay đổi cấu hình database hoặc dọn stack.
+- Explain why a container's filesystem is not suitable for long-term data storage and describe the role of **named volumes** in Docker Compose.
+- Declare a named volume at the top level of YAML and mount it to the **exact data path inside the container** using both short and long syntax.
+- Distinguish named volumes, bind mounts, and anonymous volumes; identify what acts as the **storage source** versus the **target path inside the container**.
+- Determine data directories by **image, image version, and actual configuration** for PostgreSQL, Redis, and custom applications, avoiding path guesswork.
+- Verify mounts with `docker compose config`, `docker compose ps`, `docker inspect`, and read/write tests.
+- Predict outcomes when running `up`, `stop`, `restart`, `down`, `down -v`, or recreating containers; prevent data loss from changing project names, volume names, and mount paths.
+- Apply sensible verification, backup, and restore workflows before updating images, modifying database configuration, or tearing down stacks.
 
-Bài thuộc chương **Volume và dữ liệu** của module **DEVOPS_DOCKER_COMPOSE**. Trong module này, Docker Compose dùng để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố. Named volume giúp tách vòng đời **dữ liệu** khỏi vòng đời **container**, nhưng nó chỉ bảo vệ dữ liệu nếu được gắn **đúng thư mục ứng dụng thực sự sử dụng**.
+This lesson belongs to the **Volumes and Data** chapter of the **DEVOPS_DOCKER_COMPOSE** module. In this module, Docker Compose is used to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development or integration test stacks; and handle dependencies, secrets, persistent data, and troubleshooting. Named volumes decouple the **data** lifecycle from the **container** lifecycle, but they only protect data if mounted to **the exact directory the application actually uses**.
 
-## 1. Tại sao container cần volume?
+## 1. Why Do Containers Need Volumes?
 
-Khi Docker tạo container từ image, container có một lớp filesystem có thể ghi. Nếu ứng dụng lưu file trong lớp này, file thường còn trong lúc **chính container ấy** tồn tại và qua thao tác `stop`/`start`. Tuy nhiên khi container bị **xóa và tạo lại**, lớp ghi gắn với container cũ không còn là nguồn dữ liệu của container mới.
+When Docker creates a container from an image, the container gets a writable filesystem layer. If an application stores files in this layer, those files normally persist while **that same container** exists and across `stop`/`start`. However, when the container is **removed and recreated**, the writable layer attached to the old container is no longer the data source for the new container.
 
-Ví dụ một service database ghi dữ liệu vào thư mục `/var/lib/postgresql/data`. Nếu bạn không cấu hình nơi lưu bền vững phù hợp, việc Compose recreate service có thể tạo một database trống hoặc làm dữ liệu cũ không còn truy cập được như trước.
+For example, a database service writes data into `/var/lib/postgresql/data`. If you do not configure suitable persistent storage, having Compose recreate the service can yield an empty database or make old data inaccessible as before.
 
-Docker volume giải quyết nhu cầu này bằng cách gắn một vùng lưu trữ có vòng đời riêng vào một đường dẫn trong container:
+Docker volumes solve this by attaching a storage region with an independent lifecycle to a path inside the container:
 
 ```text
 Docker daemon host / volume storage
@@ -33,33 +33,33 @@ Docker daemon host / volume storage
 |                                          |
 | /var/lib/postgresql/data  <── volume     |
 |           ^                              |
-|           | PostgreSQL ghi dữ liệu vào   |
+|           | PostgreSQL writes data here  |
 +------------------------------------------+
 
-Container bị thay mới ──> volume vẫn có thể được gắn lại.
+Container is replaced ──> volume can still be reattached.
 ```
 
-**Ba khái niệm quan trọng:**
+**Three key concepts:**
 
-1. **Volume source**: tài nguyên lưu trữ bên ngoài lớp ghi của container, ví dụ named volume `db_data` do Compose quản lý.
-2. **Mount target**: đường dẫn **bên trong container** mà ứng dụng ghi/đọc dữ liệu, ví dụ `/var/lib/postgresql/data`.
-3. **Mount mapping**: kết nối volume source với mount target. Việc mapping thành công **không tự chứng minh** ứng dụng thực sự dùng đúng đường dẫn đó.
+1. **Volume source**: storage resource outside the container's writable layer, such as the named volume `db_data` managed by Compose.
+2. **Mount target**: path **inside the container** where the application reads/writes data, such as `/var/lib/postgresql/data`.
+3. **Mount mapping**: the connection between volume source and mount target. A successful mapping **does not automatically prove** the application actually uses that path.
 
-Vì vậy, mục tiêu không chỉ là “có khai báo volume trong YAML”. Bạn phải biết **ứng dụng ghi ở đâu** và xác minh file/dữ liệu thật sự nằm trong volume đã gắn.
+Therefore, the goal is not merely "having a volume declared in YAML". You must know **where the application writes** and verify that the files/data actually reside inside the mounted volume.
 
-## 2. Phân biệt named volume, bind mount và anonymous volume
+## 2. Distinguishing Named Volumes, Bind Mounts, and Anonymous Volumes
 
-| Kiểu lưu trữ | Cú pháp Compose điển hình | Vùng lưu trữ được xác định bởi | Khi phù hợp |
+| Storage type | Typical Compose syntax | Storage determined by | When appropriate |
 | --- | --- | --- | --- |
-| **Named volume** | `db_data:/var/lib/postgresql/data` | Tên volume do Docker quản lý; thường gắn với project Compose. | Database, Redis có persistence, dữ liệu cần giữ khi container recreate. |
-| **Bind mount** | `./src:/app/src` | Đường dẫn cụ thể trên máy **chạy Docker daemon**. | Mã nguồn phát triển, file cấu hình có chủ đích, chia sẻ file với host. |
-| **Anonymous volume** | `/var/lib/postgresql/data` | Volume Docker tự cấp tên ngẫu nhiên, không đặt tên trong Compose. | Dữ liệu tạm hoặc trường hợp image/ứng dụng chủ ý dùng volume ẩn danh. |
+| **Named volume** | `db_data:/var/lib/postgresql/data` | Volume name managed by Docker; usually scoped to the Compose project. | Databases, persistent Redis, data that must survive container recreation. |
+| **Bind mount** | `./src:/app/src` | Specific path on the machine **running the Docker daemon**. | Development source code, intentional config files, sharing files with host. |
+| **Anonymous volume** | `/var/lib/postgresql/data` | Volume auto-named randomly by Docker, unnamed in Compose. | Temporary data or cases where an image/app intentionally uses an anonymous volume. |
 
-Dù đều là mount, ba loại có khác biệt lớn.
+Even though all three are mounts, they behave very differently.
 
-### 2.1. Named volume
+### 2.1. Named Volume
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -72,13 +72,13 @@ volumes:
   db_data:
 ```
 
-`db_data` ở **bên trái** dấu `:` là tên **logic** của volume trong Compose; `/var/lib/postgresql/data` ở **bên phải** là thư mục **bên trong container db**. Docker thường lưu named volume trong vùng do daemon quản lý, không phải thư mục `./db_data` cạnh YAML.
+`db_data` on the **left side** of `:` is the **logical name** of the volume in Compose; `/var/lib/postgresql/data` on the **right side** is the directory **inside the `db` container**. Docker normally stores named volumes in daemon-managed storage, not in a `./db_data` folder next to the YAML file.
 
-Named volume thường dễ di chuyển giữa những lần tạo lại container **trên cùng daemon**, nhưng không tự động được sao lưu, mã hóa hoặc đồng bộ sang daemon khác.
+Named volumes are easy to carry across container recreations **on the same daemon**, but they are not automatically backed up, encrypted, or synced to another daemon.
 
-### 2.2. Bind mount
+### 2.2. Bind Mount
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -88,13 +88,13 @@ services:
       - ./site:/usr/share/nginx/html:ro
 ```
 
-`./site` là đường dẫn trên host, được Compose resolve theo quy tắc đường dẫn của project và các file `-f`; `/usr/share/nginx/html` là đường dẫn trong container. Với bind mount, bạn có thể sửa file trong `./site` và ứng dụng có thể nhìn thấy ngay. Việc sửa có được phản ánh ra HTTP hay không còn tùy cache và hành vi ứng dụng.
+`./site` is a path on the host, resolved by Compose according to project and `-f` file path rules; `/usr/share/nginx/html` is the path inside the container. With a bind mount, you can edit files in `./site` and the application can see them right away. Whether edits appear over HTTP also depends on caching and application behavior.
 
-**Không nhầm:** `db_data:/data` là named volume; `./db_data:/data` là bind mount. Chỉ thêm `./` đã chuyển ý nghĩa bên trái từ **volume name** sang **host path**.
+**Do not confuse:** `db_data:/data` is a named volume; `./db_data:/data` is a bind mount. Adding `./` changes the left side from a **volume name** to a **host path**.
 
-### 2.3. Anonymous volume
+### 2.3. Anonymous Volume
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -104,13 +104,13 @@ services:
       - /var/lib/app/data
 ```
 
-Chỉ định mỗi target như trên khiến Docker dùng một anonymous volume. Anonymous volume vẫn có thể chứa dữ liệu; “anonymous” **không** có nghĩa file tự động biến mất ngay khi container dừng. Nhưng vì thiếu tên ổn định để quản lý, việc tái gắn, sao lưu và dọn dẹp dễ nhầm hơn named volume. Với database cần dữ liệu bền vững, ưu tiên named volume được đặt tên tường minh.
+Specifying only the target above causes Docker to use an anonymous volume. An anonymous volume can still hold data; "anonymous" does **not** mean files automatically vanish as soon as the container stops. However, because it lacks a stable name for management, reattaching, backing up, and cleaning it up are far more error-prone than with a named volume. For databases requiring persistent data, prefer an explicitly named volume.
 
-Tùy chọn `docker compose up -V` / `--renew-anon-volumes` ảnh hưởng cách Compose tái sử dụng anonymous volumes khi recreate; nó không phải thao tác thay tên named volume đã khai báo.
+The `docker compose up -V` / `--renew-anon-volumes` option affects how Compose reuses anonymous volumes on recreation; it does not rename declared named volumes.
 
-## 3. Khai báo named volume đúng hai cấp
+## 3. Declaring Named Volumes Properly at Two Levels
 
-Cú pháp tối thiểu gồm **hai nơi**: một nơi gắn volume vào service và một nơi định nghĩa volume trong top-level `volumes`.
+The minimal syntax involves **two places**: mounting the volume on the service and defining it under top-level `volumes`.
 
 ```yaml
 name: volume-example
@@ -126,15 +126,15 @@ volumes:
   cache_data:
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-- `services.cache.volumes`: service `cache` được mount volume tại `/data`.
-- `cache_data:/data`: bên trái là tên volume logic, bên phải là đường dẫn trong Redis container.
-- `volumes.cache_data` ở **cấp cao nhất**: Compose biết phải quản lý tài nguyên volume tên `cache_data`.
-- `redis:7-alpine`: image Redis 7, có thư mục dữ liệu `/data`.
-- `--appendonly yes`: Redis bật AOF để ghi dữ liệu bền vững, làm lab dễ chứng minh dữ liệu còn sau khi thay container.
+- `services.cache.volumes`: service `cache` mounts a volume at `/data`.
+- `cache_data:/data`: left side is the logical volume name, right side is the path inside the Redis container.
+- `volumes.cache_data` at the **top level**: tells Compose to manage the volume resource named `cache_data`.
+- `redis:7-alpine`: Redis 7 image, whose data directory is `/data`.
+- `--appendonly yes`: enables Redis AOF persistence, making the lab clearly show data surviving container replacement.
 
-### 3.1. Sơ đồ cấp YAML
+### 3.1. YAML Hierarchy Diagram
 
 ```text
 compose.yaml
@@ -142,23 +142,23 @@ compose.yaml
 +-- services:
 |   +-- cache:
 |       +-- image: redis:7-alpine
-|       +-- volumes:                     <-- GẮN vào container
+|       +-- volumes:                     <-- MOUNT into container
 |           +-- cache_data:/data
 |
-+-- volumes:                               <-- KHAI BÁO nguồn
++-- volumes:                               <-- DECLARE source
     +-- cache_data:
 ```
 
-**Hai lỗi khác nhau:**
+**Two distinct mistakes:**
 
-- Chỉ viết top-level `volumes: cache_data:` mà **không có** `services.cache.volumes`: volume được khai báo nhưng **không gắn vào service**; dữ liệu Redis sẽ không được bảo vệ bởi khai báo đó.
-- Chỉ viết `services.cache.volumes: ["cache_data:/data"]` nhưng quên top-level `volumes.cache_data`: mô hình Compose có thể bị từ chối vì **named volume không được khai báo**.
+- Writing only top-level `volumes: cache_data:` **without** `services.cache.volumes`: the volume is declared but **not mounted to the service**; Redis data will not be protected by that declaration.
+- Writing only `services.cache.volumes: ["cache_data:/data"]` while forgetting top-level `volumes.cache_data`: the Compose model may be rejected due to an **undeclared named volume**.
 
-Những mount dạng bind có source là đường dẫn host (ví dụ `./src:/app/src`) không cần khai báo trong top-level `volumes`. Đừng tạo top-level volume cho source bind path.
+Bind mounts whose source is a host path (such as `./src:/app/src`) do not need to be declared in top-level `volumes`. Do not create a top-level volume entry for a bind path source.
 
-### 3.2. Cú pháp ngắn và cú pháp dài
+### 3.2. Short Syntax and Long Syntax
 
-**Dạng ngắn:**
+**Short syntax:**
 
 ```yaml
 services:
@@ -172,7 +172,7 @@ volumes:
   cache_data:
 ```
 
-**Dạng dài tương đương về ý nghĩa mount chính:**
+**Equivalent long syntax for the core mount semantics:**
 
 ```yaml
 services:
@@ -188,15 +188,15 @@ volumes:
   cache_data:
 ```
 
-| Thuộc tính dạng dài | Ý nghĩa |
+| Long syntax attribute | Meaning |
 | --- | --- |
-| `type: volume` | Chọn loại Docker volume, không phải bind mount. |
-| `source: cache_data` | Tên logic ở top-level `volumes`. |
-| `target: /data` | Đường dẫn **trong container**. |
-| `read_only: true` | Mount chỉ đọc. Chỉ phù hợp khi ứng dụng không cần ghi vào dữ liệu đó. |
-| `volume.nocopy: true` | Không sao chép nội dung có sẵn ở mount target trong image vào một volume trống khi gắn lần đầu. |
+| `type: volume` | Selects a Docker volume mount rather than a bind mount. |
+| `source: cache_data` | Logical name in top-level `volumes`. |
+| `target: /data` | Path **inside the container**. |
+| `read_only: true` | Read-only mount. Suitable only when the application does not need to write to that data. |
+| `volume.nocopy: true` | Prevents copying existing image contents at the mount target into an empty volume on first mount. |
 
-Ví dụ volume read-only dùng để chia sẻ dữ liệu đã tạo với một service chỉ đọc:
+Example of a read-only volume used to share generated data with a read-only service:
 
 ```yaml
 services:
@@ -219,16 +219,16 @@ volumes:
   shared_data:
 ```
 
-Ví dụ này chỉ minh họa quyền mount. Muốn `reader` chạy sau khi `writer` đã tạo file, phải điều phối thứ tự chạy hoặc dùng bài kiểm tra riêng; chỉ khai báo chung volume **không tự đồng bộ thời điểm dữ liệu được ghi**. Các container cùng ghi vào một named volume cũng không tự có cơ chế khóa, đồng bộ hay tính nhất quán ở cấp ứng dụng.
+This example only illustrates mount permissions. To ensure `reader` runs after `writer` creates the file, you must coordinate execution order or use a dedicated check; sharing a volume **does not synchronize when data is written**. Containers writing concurrently to the same named volume also do not automatically get locking, synchronization, or application-level consistency.
 
-## 4. Chọn **đúng đường dẫn dữ liệu** theo image
+## 4. Choosing the **Right Data Path** for the Image
 
-Một named volume gắn đúng cú pháp nhưng **sai target** vẫn có thể gây mất trạng thái khi tạo lại container.
+A syntactically valid named volume mounted at the **wrong target** can still cause state loss when recreating containers.
 
-Giả sử Redis đang ghi AOF vào `/data`, nhưng bạn khai báo:
+Suppose Redis writes AOF to `/data`, but you declare:
 
 ```yaml
-# SAI cho Redis 7 theo cấu hình này:
+# WRONG for Redis 7 under this configuration:
 services:
   cache:
     image: redis:7-alpine
@@ -240,9 +240,9 @@ volumes:
   cache_data:
 ```
 
-Compose có thể tạo và mount volume `cache_data` ở `/backup` bình thường, nhưng Redis vẫn ghi dữ liệu vào `/data`. Dữ liệu trong `/data` không nằm trong **volume bạn vừa gắn tại `/backup`**. Sau khi container cũ bị xóa hoặc recreate, bạn có thể thấy Redis trống và tưởng Docker đã làm mất dữ liệu của named volume.
+Compose can create and mount `cache_data` at `/backup` without error, yet Redis still writes data to `/data`. Data in `/data` does not reside in **the volume you mounted at `/backup`**. After the old container is removed or recreated, you may see an empty Redis instance and mistakenly think Docker lost the named volume's data.
 
-**Sửa đúng:**
+**Correct fix:**
 
 ```yaml
 services:
@@ -256,29 +256,29 @@ volumes:
   cache_data:
 ```
 
-### 4.1. Bảng đường dẫn dữ liệu thường gặp
+### 4.1. Common Data Path Reference
 
-| Image/cấu hình minh họa | Đường dẫn mount thường dùng | Điều kiện cần xác minh |
+| Illustrative image/config | Typical mount path | Conditions to verify |
 | --- | --- | --- |
-| `redis:7-alpine` với AOF/RDB mặc định | `/data` | `dir` thực tế của Redis và chế độ persistence; Redis chạy trong container không tự bật AOF nếu không được cấu hình. |
-| `postgres:16-alpine` theo mặc định image chính thức | `/var/lib/postgresql/data` | `PGDATA`, version tag và Dockerfile/image reference. |
-| `mysql:8.0` theo mặc định image chính thức | `/var/lib/mysql` | `datadir` được ứng dụng thực sự sử dụng; cấu hình image/version có thể thay đổi. |
-| `mariadb:11` theo mặc định image chính thức | `/var/lib/mysql` | `datadir` thực tế và quyền ghi trong image. |
-| Ứng dụng nội bộ, ví dụ ghi file upload | Theo đường dẫn ứng dụng khai báo, ví dụ `/app/uploads` | Đường dẫn được ứng dụng dùng, working directory, quyền và mount option. |
+| `redis:7-alpine` with default AOF/RDB | `/data` | Actual Redis `dir` and persistence mode; Redis in a container does not enable AOF automatically unless configured. |
+| `postgres:16-alpine` official image default | `/var/lib/postgresql/data` | `PGDATA`, version tag, and Dockerfile/image reference. |
+| `mysql:8.0` official image default | `/var/lib/mysql` | `datadir` actually used by the engine; image/version configuration can vary. |
+| `mariadb:11` official image default | `/var/lib/mysql` | Actual `datadir` and write permissions inside the image. |
+| Internal app, e.g. saving file uploads | Path configured by the app, e.g. `/app/uploads` | Path used by the app, working directory, permissions, and mount options. |
 
-Đây là **ví dụ có giới hạn theo image/tag**. Không sao chép mù quáng một target sang mọi major version. Cụ thể, khi đổi **major version PostgreSQL**, hãy đọc tài liệu của **đúng tag** vì layout, `PGDATA` và hướng dẫn mount có thể khác; **đừng mặc định** một đường dẫn ví dụ cho `postgres:16-alpine` áp dụng nguyên xi cho mọi phiên bản PostgreSQL mới.
+These are **image/tag-scoped examples**. Do not blindly copy a target across every major version. Specifically, when changing the **PostgreSQL major version**, read the documentation for **that exact tag** because directory layouts, `PGDATA`, and mount guidance may differ; **do not assume** an example path for `postgres:16-alpine` applies unchanged to every newer PostgreSQL release.
 
-### 4.2. Kiểm tra tài liệu và cấu hình hiệu lực của image
+### 4.2. Check Image Documentation and Effective Configuration
 
-Trước khi khai báo volume cho image mới, kiểm tra:
+Before declaring a volume for a new image, check:
 
-1. Tài liệu image chính thức mô tả thư mục dữ liệu nào và có hỗ trợ biến `PGDATA`, `dir` hoặc `datadir` không.
-2. File cấu hình thực tế của ứng dụng có đổi thư mục mặc định không.
-3. Entrypoint có tạo thư mục phụ hoặc điều chỉnh quyền sở hữu trước khi chạy không.
-4. Các Dockerfile hoặc image base có khai báo `VOLUME` mặc định không; một `VOLUME` ẩn có thể dẫn tới anonymous volume nếu bạn không mount đè đúng đường dẫn.
-5. Có cần mount **thư mục cha** thay vì thư mục con theo hướng dẫn của phiên bản image không.
+1. Which data directory the official image documentation describes and whether variables like `PGDATA`, `dir`, or `datadir` are supported.
+2. Whether the application's actual configuration file overrides the default directory.
+3. Whether the entrypoint creates subdirectories or adjusts ownership before startup.
+4. Whether Dockerfiles or base images declare a default `VOLUME`; a hidden `VOLUME` can spawn anonymous volumes if you do not mount over the exact path.
+5. Whether the image version's instructions require mounting a **parent directory** rather than a subdirectory.
 
-Ví dụ với PostgreSQL 16 mặc định:
+Example with default PostgreSQL 16:
 
 ```yaml
 services:
@@ -301,26 +301,26 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Trong ví dụ, password được cấp bằng secret **ngoài YAML**, và file secret thật cần được tạo bằng quy trình an toàn. `pg_data` gắn ở thư mục dữ liệu phù hợp với **image `postgres:16-alpine` theo mặc định**. Khi tùy chỉnh `PGDATA`, phải đối chiếu vị trí mount với đường dẫn dữ liệu thực tế và bảo đảm thư mục đó nằm **bên trong vùng volume**. Mẫu này không chứng minh container sẽ chạy nếu secret file chưa có hoặc Docker Engine chưa sẵn sàng.
+In this example, the password is supplied via a secret **outside YAML**, and the real secret file must be created through a secure workflow. `pg_data` is mounted at the data directory appropriate for **`postgres:16-alpine` by default**. When customizing `PGDATA`, align the mount location with the actual data path and ensure that directory lies **inside the volume**. This template does not guarantee the container will start if the secret file is missing or Docker Engine is not ready.
 
-### 4.3. Đường dẫn host và đường dẫn container không được đánh đồng
+### 4.3. Do Not Equate Host Paths with Container Paths
 
-Với named volume:
+With a named volume:
 
 ```yaml
 volumes:
   - pg_data:/var/lib/postgresql/data
 ```
 
-`/var/lib/postgresql/data` **không phải** đường dẫn bạn cần tạo sẵn trong thư mục repo. Đó là đường dẫn trong container. Docker Engine quản lý nơi lưu volume trên daemon host.
+`/var/lib/postgresql/data` is **not** a directory you need to pre-create in your repo folder. It is a path inside the container. Docker Engine manages where the volume is stored on the daemon host.
 
-Trên Docker Desktop, Engine có thể chạy bên trong VM; vị trí `Mountpoint` trong kết quả `docker volume inspect` không nhất thiết là một thư mục bạn có thể mở trực tiếp trong macOS/Windows Explorer. Trên remote Docker context, storage nằm ở **host chạy daemon từ xa**, không phải trên laptop gọi CLI.
+On Docker Desktop, the Engine may run inside a VM; the `Mountpoint` shown by `docker volume inspect` is not necessarily a folder you can open directly in macOS Finder or Windows Explorer. On a remote Docker context, storage resides on the **remote daemon host**, not on the laptop running the CLI.
 
-Không nên chỉnh trực tiếp file vật lý trong thư mục storage nội bộ của Docker từ host: có thể phá quyền, cấu trúc, WAL/AOF hoặc làm hỏng dữ liệu. Muốn đọc/backup, dùng công cụ ứng dụng hoặc container tạm mount volume có kiểm soát.
+Do not edit physical files directly inside Docker's internal storage directory from the host: doing so can break permissions, directory structures, WAL/AOF files, or corrupt data. To read or back up data, use application tools or a controlled temporary container mounting the volume.
 
-## 5. Volume được tạo và đặt tên như thế nào?
+## 5. How Volumes Are Created and Named
 
-Với:
+Given:
 
 ```yaml
 name: training-stack
@@ -336,19 +336,19 @@ volumes:
   cache_data:
 ```
 
-Compose thường tạo volume thực tế tên dạng:
+Compose usually creates an actual volume named:
 
 ```text
 training-stack_cache_data
 ```
 
-`cache_data` là tên logic trong Compose model; `training-stack_cache_data` là tên volume được quản lý trên Docker Engine theo project name.
+`cache_data` is the logical name in the Compose model; `training-stack_cache_data` is the volume name managed on Docker Engine scoped to the project name.
 
-**Tên project ảnh hưởng tới volume.** Nếu bạn đổi `-p` hoặc `COMPOSE_PROJECT_NAME` và gọi `up`, Compose có thể tạo một **volume khác**, dù trong YAML vẫn ghi `cache_data`. Redis/PostgreSQL mới có thể bắt đầu với dữ liệu trống. Volume cũ chưa chắc mất — nó có thể vẫn tồn tại dưới tên project trước đó.
+**Project names affect volume names.** If you change `-p` or `COMPOSE_PROJECT_NAME` and run `up`, Compose may create a **different volume**, even though the YAML still says `cache_data`. A new Redis/PostgreSQL instance may start with empty data. The old volume is not necessarily lost—it may still exist under the previous project name.
 
-### 5.1. Khi nào nên dùng tên volume cố định?
+### 5.1. When Should You Use a Fixed Volume Name?
 
-Compose cho phép chỉ định tên volume thực tế:
+Compose allows specifying the actual volume name:
 
 ```yaml
 services:
@@ -362,13 +362,13 @@ volumes:
     name: training-cache-data
 ```
 
-Trường `name: training-cache-data` nói Docker sử dụng tên volume **không tự thêm tiền tố project**. Việc này đôi khi cần khi nhiều Compose project phải truy cập cùng dữ liệu, nhưng làm giảm khả năng cách ly của mỗi project.
+The `name: training-cache-data` field instructs Docker to use that volume name **without automatically prepending the project prefix**. This is occasionally needed when multiple Compose projects must access the same data, though it reduces per-project isolation.
 
-**Cảnh báo:** Hai project dùng chung named volume với cùng tên thực tế có thể vô tình cùng đọc/ghi dữ liệu; chạy song song hai instance database trên cùng thư mục dữ liệu có thể gây **hỏng dữ liệu nghiêm trọng**. Đừng dùng `name:` cố định chỉ để “đỡ khó nhớ” nếu mục tiêu là tách biệt dev và CI.
+**Warning:** Two projects sharing a named volume with the same physical name can accidentally read/write the same data; running two database instances concurrently on the same data directory can cause **severe data corruption**. Do not set a fixed `name:` just for "easier memorization" if your goal is separating dev and CI.
 
-### 5.2. Volume `external`
+### 5.2. `external` Volumes
 
-Nếu volume đã được quản trị từ trước, có thể dùng:
+If a volume is provisioned externally beforehand, you can use:
 
 ```yaml
 services:
@@ -383,76 +383,76 @@ volumes:
     name: database-data-managed-outside-compose
 ```
 
-Trong cấu hình này, Docker Compose **không tự tạo** volume `database-data-managed-outside-compose` nếu nó không tồn tại; bạn hoặc hệ thống quản trị phải tạo/chuẩn bị trước. Compose cũng **không xóa external volume** khi `down -v` dọn project.
+In this configuration, Docker Compose **will not create** `database-data-managed-outside-compose` if it does not exist; you or an infrastructure provisioning system must create/prepare it beforehand. Compose also **does not delete external volumes** when `down -v` cleans up the project.
 
-Trước khi gắn một external volume vào database, xác nhận volume thuộc đúng môi trường, đúng schema/data version và không có một writer khác đang sử dụng. **External không đồng nghĩa đã backup hoặc có quyền đọc phù hợp**.
+Before attaching an external volume to a database, verify that the volume belongs to the right environment, matches the schema/data version, and has no other active writer. **External does not mean already backed up or having proper read/write permissions.**
 
-### 5.3. Tách dữ liệu theo môi trường
+### 5.3. Separating Data by Environment
 
-Một quy ước an toàn:
+A safe convention:
 
-| Môi trường | Project name | Named volume logic | Tên volume vật lý thường thấy |
+| Environment | Project name | Logical named volume | Typical physical volume name |
 | --- | --- | --- | --- |
-| Dev cá nhân | `course_dev` | `db_data` | `course_dev_db_data` |
-| Kiểm thử tích hợp | `course_ci` | `db_data` | `course_ci_db_data` |
+| Personal dev | `course_dev` | `db_data` | `course_dev_db_data` |
+| Integration test | `course_ci` | `db_data` | `course_ci_db_data` |
 | Staging | `course_staging` | `db_data` | `course_staging_db_data` |
 
-Những tên này minh họa cách Compose thêm tiền tố project khi **không** có top-level volume `name` cố định hoặc `external`. Chọn project name riêng là cách đơn giản để tránh dev/CI dùng chung volume tình cờ. Cũng cần tách host ports và các tài nguyên `external` nếu các stack chạy trên cùng Docker Engine.
+These names illustrate how Compose prepends the project name when there is **no** fixed top-level volume `name` or `external`. Choosing distinct project names is a simple way to avoid dev and CI accidentally sharing a volume. You must also separate host ports and `external` resources if the stacks run on the same Docker Engine.
 
-## 6. Vòng đời container không phải vòng đời dữ liệu
+## 6. Container Lifecycle Is Not Data Lifecycle
 
-Các lệnh Compose thường gặp có tác động rất khác nhau:
+Common Compose commands have very different effects:
 
-| Thao tác | Tác động đến container | Tác động mặc định tới named volume |
+| Operation | Impact on container | Default impact on named volume |
 | --- | --- | --- |
-| `docker compose up -d` lần đầu | Tạo và khởi động container. | Tạo volume nếu chưa tồn tại rồi mount. |
-| `docker compose up -d` khi image/cấu hình đổi | Có thể dừng và **recreate** container. | Thông thường dùng lại named volume đang tham chiếu. |
-| `docker compose up -d --force-recreate` | Ép tái tạo container. | Named volume vẫn được mount lại nếu tên/mount không đổi. |
-| `docker compose stop` | Dừng container, không xóa. | Giữ nguyên. |
-| `docker compose restart` | Restart container cũ. | Giữ nguyên. |
-| `docker compose down` | Xóa container và network do Compose quản lý. | **Không xóa named volume theo mặc định**. |
-| `docker compose down -v` | Dọn container/network và volume phù hợp. | **Có thể xóa named volumes khai báo ở top-level và anonymous volumes được gắn vào container**, mất dữ liệu nếu không backup. |
-| `docker compose up -V` | Có thể tạo lại container theo các điều kiện bình thường. | `-V` làm mới **anonymous volumes** khi container được tái tạo, không phải lệnh xóa named volumes. |
+| First `docker compose up -d` | Creates and starts container. | Creates volume if missing, then mounts it. |
+| `docker compose up -d` when image/config changes | May stop and **recreate** container. | Normally reuses the referenced named volume. |
+| `docker compose up -d --force-recreate` | Forces container recreation. | Named volume is remounted if name/mount is unchanged. |
+| `docker compose stop` | Stops container without removing it. | Unchanged. |
+| `docker compose restart` | Restarts the existing container. | Unchanged. |
+| `docker compose down` | Removes Compose-managed containers and networks. | **Does not remove named volumes by default**. |
+| `docker compose down -v` | Cleans up containers/networks and eligible volumes. | **Can remove top-level declared named volumes and anonymous volumes attached to containers**, losing data if unbacked up. |
+| `docker compose up -V` | May recreate containers under normal conditions. | `-V` renews **anonymous volumes** when containers are recreated; it is not a command to delete named volumes. |
 
-**Phát biểu chính xác:** volume giúp dữ liệu **có thể** sống lâu hơn container, nhưng không ngăn việc xóa volume, không tự có backup và không làm ứng dụng đúng khi đổi đường dẫn mount hoặc image major version.
+**Accurate statement:** volumes allow data to **potentially** outlive containers, but they do not prevent volume deletion, do not provide automatic backups, and do not keep applications working if mount paths or major image versions change.
 
-### 6.1. Vì sao gọi `down` rồi `up` thường vẫn còn dữ liệu?
+### 6.1. Why Does Calling `down` Then `up` Usually Retain Data?
 
-Khi `down` kết thúc, container và network được dọn, còn named volume vẫn tồn tại trên cùng daemon. Lần `up` kế tiếp, nếu project name và volume mapping không đổi, Compose tìm lại đúng volume đó và gắn vào target của container mới.
+When `down` finishes, containers and networks are cleaned up while the named volume remains on the same daemon. On the next `up`, if the project name and volume mapping have not changed, Compose locates that same volume and attaches it to the new container's target.
 
-Điều kiện cần là:
+Required conditions:
 
-- Đang kết nối **cùng Docker daemon/context**.
-- Tên project và tên volume vật lý vẫn trùng với volume đã lưu dữ liệu.
-- Mount target vẫn là **đường dẫn ứng dụng thực sự đọc**.
-- Image/ứng dụng mới có khả năng đọc dữ liệu cũ và quyền filesystem cho phép.
-- Không có thao tác `down -v`, `docker volume rm` hoặc cleanup khác đã xóa dữ liệu.
+- Connecting to **the same Docker daemon/context**.
+- Project name and physical volume name still match the volume holding the data.
+- Mount target is still **the path the application actually reads**.
+- The new image/application can read the old data and filesystem permissions allow it.
+- No `down -v`, `docker volume rm`, or other cleanup deleted the data.
 
-Nếu một trong những điều kiện trên khác, có thể nhìn thấy một database mới trống dù volume cũ vẫn còn ở nơi khác.
+If any of these conditions differ, you may see a fresh empty database even though the old volume still exists elsewhere.
 
-### 6.2. `down -v` phải được coi là thao tác dữ liệu có rủi ro cao
+### 6.2. `down -v` Must Be Treated as a High-Risk Data Operation
 
-Trước khi dùng `down -v` cho môi trường test có dữ liệu cần giữ, xác minh:
+Before running `down -v` on a test environment containing data you need to keep, verify:
 
-1. `docker context show` đang trỏ tới daemon nào.
-2. `docker compose -p <project> ps` có đúng project không.
-3. Volume nào sẽ bị ảnh hưởng và chúng có chứa dữ liệu quan trọng hay không.
-4. Backup có tồn tại và đã được thử khôi phục chưa.
-5. Cùng bộ file `-f` và `-p` được dùng giữa `up`, `down`, `config` hay chưa.
+1. Which daemon `docker context show` points to.
+2. Whether `docker compose -p <project> ps` targets the right project.
+3. Which volumes will be affected and whether they contain important data.
+4. Whether a backup exists and has been restore-tested.
+5. Whether the same `-f` files and `-p` project name are used consistently across `up`, `down`, and `config`.
 
-Đừng dùng `docker volume prune` để “sửa lỗi” không tìm thấy dữ liệu. Đây là thao tác dọn volume cấp daemon có thể ảnh hưởng nhiều project, không chỉ bài lab đang làm.
+Do not use `docker volume prune` to "fix" missing data. It is a daemon-wide volume cleanup operation that can affect multiple projects, not just the lab you are working on.
 
-## 7. Lần mount đầu: dữ liệu sẵn trong image và hiện tượng che khuất
+## 7. First Mount: Pre-Existing Image Data and Masking Behavior
 
-Cơ chế mount có thể tạo ra hai hiệu ứng dễ gây nhầm lẫn.
+Mounting can produce two easily misunderstood effects.
 
-### 7.1. Nội dung có sẵn trong image có thể được sao chép vào volume trống
+### 7.1. Existing Image Content Can Be Copied into an Empty Volume
 
-Khi gắn **một named volume mới, rỗng** vào thư mục trong container đã có file, Docker thường **sao chép nội dung hiện có tại mount target trong image vào volume** lần đầu, trừ khi cấu hình ngăn sao chép. Điều này được gọi là *copy-up/population* của volume.
+When attaching **a new, empty named volume** to a container directory that already has files, Docker normally **copies existing contents at the mount target from the image into the volume** on first mount, unless configured otherwise. This is known as volume *copy-up/population*.
 
-Ví dụ một image có sẵn `/app/defaults/sample.txt`; bạn mount volume rỗng vào `/app/defaults`. Lần tạo container đầu có thể thấy file sample được đưa vào volume.
+For example, an image contains `/app/defaults/sample.txt`; you mount an empty volume at `/app/defaults`. On first container creation, the sample file can be populated into the volume.
 
-Tùy chọn dạng dài:
+Long syntax option:
 
 ```yaml
 services:
@@ -469,28 +469,28 @@ volumes:
   app_data:
 ```
 
-`volume.nocopy: true` tắt việc sao chép nội dung đã có từ image vào volume khi gắn lần đầu. `example/app` chỉ là image placeholder; ví dụ này nhằm giải thích trường `nocopy`, không phải stack có thể chạy ngay.
+`volume.nocopy: true` disables copying existing image content into the volume on initial mount. `example/app` is only a placeholder image; this example illustrates the `nocopy` field, not a directly runnable stack.
 
-### 7.2. Mount có thể che những file ở đường dẫn đích trong image
+### 7.2. Mounts Can Mask Files at the Target Path in the Image
 
-Khi một volume **đã có dữ liệu** được mount vào `/app/data`, nội dung ở đường dẫn `/app/data` vốn nằm trong lớp image có thể bị **che bởi nội dung của volume**. Ứng dụng nhìn thấy file trong volume, không phải file image bên dưới trong cùng mount path.
+When a volume **that already contains data** is mounted at `/app/data`, the contents at `/app/data` in the image layer can be **masked (hidden) by the volume's contents**. The application sees the files in the volume, not the underlying image files at that mount path.
 
-Vì thế:
+Consequently:
 
-- Đổi image không nhất thiết làm file cấu hình/dữ liệu ở đường dẫn đã mount trở thành bản mới từ image.
-- Mount cả thư mục ứng dụng `/app` có thể vô tình che code hoặc tệp cấu hình mà image cần.
-- Đừng mount volume vào một thư mục “trông có vẻ hợp lý” nhưng không được image thiết kế để lưu dữ liệu.
-- Với database, cần kiểm tra thư mục lưu dữ liệu chính xác và cơ chế khởi tạo của entrypoint.
+- Changing the image does not necessarily update config/data files at the mounted path to the new image's version.
+- Mounting an entire application directory like `/app` can accidentally mask code or config files required by the image.
+- Do not mount a volume onto a directory that merely "looks reasonable" if the image was not designed to store data there.
+- For databases, verify the exact data storage directory and entrypoint initialization logic.
 
-Một volume đã có dữ liệu **không tự bị overwrite** bởi những file cùng tên trong image khi container được tái tạo. Muốn nâng cấp cấu trúc dữ liệu, dùng quy trình ứng dụng/database phù hợp.
+An existing non-empty volume **is not automatically overwritten** by same-named files from an image when the container is recreated. To upgrade data structures, use an appropriate application/database migration workflow.
 
-## 8. Thực hành: chứng minh Redis giữ dữ liệu qua recreate và `down`
+## 8. Hands-On Lab: Proving Redis Keeps Data Across Recreate and `down`
 
-Đây là lab trực tiếp tập trung vào named volume. Không cần tạo service web hay database khác. Phần chạy thật cần Docker Engine hoạt động và có thể tải image Redis; không được chạy lệnh dọn volume trên project chứa dữ liệu cần giữ.
+This is a focused lab centered on named volumes. No web service or other database is needed. Running it live requires an active Docker Engine able to pull the Redis image; never run volume-cleanup commands on projects containing data you must keep.
 
-### 8.1. Tạo thư mục và tệp Compose
+### 8.1. Create the Directory and Compose File
 
-Trong một thư mục riêng ví dụ `redis-volume-lab`, tạo `compose.yaml`:
+In a dedicated directory such as `redis-volume-lab`, create `compose.yaml`:
 
 ```yaml
 name: redis-volume-lab
@@ -511,19 +511,19 @@ volumes:
   cache_data:
 ```
 
-Ở đây:
+Here:
 
-- Service `cache` chạy Redis.
-- Redis 7 sử dụng `/data` để lưu file persistence theo cấu hình này.
-- `cache_data` là named volume được Docker tạo và gắn tại `/data`.
-- `--appendonly yes` bật persistence AOF, giúp quan sát dữ liệu sau khi thay container.
-- Healthcheck gọi `redis-cli ping`; kết quả `PONG` giúp Compose đánh giá service sẵn sàng.
+- Service `cache` runs Redis.
+- Redis 7 uses `/data` for persistence files under this configuration.
+- `cache_data` is a named volume created by Docker and mounted at `/data`.
+- `--appendonly yes` enables AOF persistence, making it easy to observe data surviving container replacement.
+- The healthcheck invokes `redis-cli ping`; a `PONG` response lets Compose evaluate service readiness.
 
-**Không khai báo `ports`**: mọi lệnh kiểm tra Redis được thực hiện từ trong container bằng `docker compose exec`, nên không cần mở Redis ra host. Điều này an toàn và đơn giản hơn so với publish cổng 6379.
+**No `ports` are declared:** all Redis verification commands are run inside the container via `docker compose exec`, so there is no need to expose Redis on the host. This is safer and simpler than publishing port 6379.
 
-### 8.2. Kiểm tra cấu hình trước khi chạy
+### 8.2. Validate Configuration Before Running
 
-Trong thư mục `redis-volume-lab`:
+Inside `redis-volume-lab`:
 
 ```bash
 docker compose version
@@ -533,15 +533,15 @@ docker compose config --volumes
 docker compose config --services
 ```
 
-Kỳ vọng:
+Expected:
 
-- `config --quiet` thành công nếu YAML hợp lệ.
-- `config --volumes` chứa `cache_data`.
-- `config --services` chứa `cache`.
+- `config --quiet` succeeds if the YAML is valid.
+- `config --volumes` lists `cache_data`.
+- `config --services` lists `cache`.
 
-Lưu ý `config --volumes` chỉ liệt kê volume trong **mô hình Compose**; lệnh không xác nhận volume vật lý đã được tạo hoặc có dữ liệu.
+Note that `config --volumes` only lists volumes in the **Compose model**; it does not confirm that the physical volume has been created or contains data.
 
-### 8.3. Khởi chạy và xác minh Redis
+### 8.3. Start and Verify Redis
 
 ```bash
 docker compose up -d
@@ -549,66 +549,66 @@ docker compose ps
 docker compose exec cache redis-cli ping
 ```
 
-Kỳ vọng `redis-cli ping` trả `PONG`. Nếu Redis chưa sẵn sàng ngay sau `up -d`, kiểm tra `docker compose ps` và `docker compose logs cache` rồi thử khi healthcheck đã báo healthy. Bài lab không giả định một khoảng thời gian chờ cố định.
+Expect `redis-cli ping` to return `PONG`. If Redis is not ready immediately after `up -d`, check `docker compose ps` and `docker compose logs cache`, then retry once the healthcheck reports healthy. The lab does not assume a fixed wait time.
 
-### 8.4. Ghi dữ liệu và đọc lại
+### 8.4. Write and Read Back Data
 
 ```bash
 docker compose exec cache redis-cli SET course:key "named-volume-survives"
 docker compose exec cache redis-cli GET course:key
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 OK
 "named-volume-survives"
 ```
 
-Đây là dữ liệu **ở cấp ứng dụng Redis**. Cấu hình AOF yêu cầu Redis ghi dữ liệu vào thư mục `/data` được mount; khi Redis dừng bình thường, dữ liệu có thể được phục hồi từ volume ở lần chạy tiếp theo.
+This is data **at the Redis application level**. The AOF configuration instructs Redis to write data into the mounted `/data` directory; when Redis shuts down cleanly, data can be recovered from the volume on the next run.
 
-### 8.5. Quan sát volume mà Docker đã tạo
+### 8.5. Observe the Volume Docker Created
 
 ```bash
 docker volume ls
 ```
 
-Với project `redis-volume-lab` và tên logic `cache_data`, volume vật lý thường có tên:
+With project `redis-volume-lab` and logical name `cache_data`, the physical volume is typically named:
 
 ```text
 redis-volume-lab_cache_data
 ```
 
-Bạn có thể kiểm tra metadata:
+You can inspect its metadata:
 
 ```bash
 docker volume inspect redis-volume-lab_cache_data
 ```
 
-Kết quả thường chứa `Name`, `Driver`, `Mountpoint` và `Labels`. `Mountpoint` là đường dẫn của daemon, không nhất thiết là đường dẫn dễ truy cập từ máy chạy CLI.
+The output typically contains `Name`, `Driver`, `Mountpoint`, and `Labels`. `Mountpoint` is a path on the daemon, not necessarily an easily accessible path from the machine running the CLI.
 
-Muốn kiểm tra mount của **container**, trước tiên lấy ID:
+To inspect the **container's** mounts, first get its ID:
 
 ```bash
 docker compose ps -q cache
 ```
 
-Sau đó dùng ID thực tế thay cho ký hiệu `<container-id>`:
+Then replace `<container-id>` with the actual ID:
 
 ```bash
 docker inspect <container-id>
 ```
 
-Trong danh sách `Mounts`, tìm:
+In the `Mounts` list, look for:
 
 - `Type: volume`.
-- `Name` là volume `redis-volume-lab_cache_data`.
+- `Name` equal to `redis-volume-lab_cache_data`.
 - `Destination: /data`.
-- Quyền đọc/ghi thích hợp cho Redis.
+- Appropriate read/write permissions for Redis.
 
-**Đừng chỉ dựa vào `docker volume ls`:** volume tồn tại không chứng minh service đã mount nó vào đúng target. Bản ghi mount của container mới cho biết đường đi đang được sử dụng.
+**Do not rely solely on `docker volume ls`:** the existence of a volume does not prove the service mounted it at the right target. The container's mount record shows the path actually in use.
 
-### 8.6. Ép tái tạo container, kiểm tra dữ liệu vẫn còn
+### 8.6. Force-Recreate the Container and Verify Data Persists
 
 ```bash
 docker compose up -d --force-recreate cache
@@ -616,13 +616,13 @@ docker compose ps
 docker compose exec cache redis-cli GET course:key
 ```
 
-Kỳ vọng vẫn nhận `"named-volume-survives"`.
+Expect `"named-volume-survives"` to still be returned.
 
-`--force-recreate` buộc Compose tạo container mới dù YAML không đổi. Named volume `cache_data` vẫn được dùng lại theo tên, nên dữ liệu Redis còn nếu tiến trình cũ dừng bình thường và mount không thay đổi.
+`--force-recreate` forces Compose to create a new container even though the YAML has not changed. Named volume `cache_data` is reused by name, so Redis data remains if the old process stopped cleanly and the mount did not change.
 
-Để chứng minh **container thực sự đổi**, so sánh `docker compose ps -q cache` trước và sau lệnh `--force-recreate`. Không nên so sánh tên container vì tên có thể được dùng lại trong project.
+To prove **the container actually changed**, compare `docker compose ps -q cache` before and after `--force-recreate`. Do not compare container names, since names can be reused within the project.
 
-### 8.7. Dùng `down`, sau đó `up` lại
+### 8.7. Run `down`, Then `up` Again
 
 ```bash
 docker compose down
@@ -631,13 +631,13 @@ docker compose up -d
 docker compose exec cache redis-cli GET course:key
 ```
 
-Kỳ vọng key vẫn trả `"named-volume-survives"`. `down` xóa container/network của project nhưng **mặc định giữ named volume**.
+Expect the key to still return `"named-volume-survives"`. `down` removes project containers and networks, but **retains named volumes by default**.
 
-Nếu key không còn, kiểm tra project name, Docker context, mount target, trạng thái AOF và volume thực tế. Không kết luận dữ liệu đã bị Docker xóa chỉ vì tên container thay đổi.
+If the key is missing, check project name, Docker context, mount target, AOF status, and actual volume. Do not conclude Docker deleted the data just because the container name changed.
 
-### 8.8. Thử lỗi mount sai đường dẫn trên project test riêng
+### 8.8. Test a Wrong-Path Mount Error on a Separate Test Project
 
-**Không sửa lab đang chứa dữ liệu cần giữ nếu bạn chưa backup.** Tạo một project thử nghiệm tách biệt và dùng tên volume khác, hoặc chỉ phân tích tĩnh lỗi sau:
+**Do not edit a lab holding data you want to keep before backing it up.** Create a separate test project with a different volume name, or simply analyze the following mistake statically:
 
 ```yaml
 name: redis-wrong-mount-lab
@@ -653,32 +653,32 @@ volumes:
   wrong_data:
 ```
 
-Mặc dù `config --quiet` có thể thành công, Redis không được hướng dẫn ghi AOF vào `/backup`. Nó vẫn dùng `/data` theo thiết lập của image/command. `wrong_data` không bảo vệ dữ liệu Redis thật. Điều này cho thấy **hợp lệ về YAML không bằng đúng về lưu trữ**.
+Although `config --quiet` may pass, Redis is not instructed to write AOF to `/backup`. It still uses `/data` per the image/command settings. `wrong_data` does not protect real Redis data. This shows that **valid YAML does not equal correct storage configuration**.
 
-Nếu muốn sửa, đổi thành `wrong_data:/data` **trước khi tạo dữ liệu**, hoặc lập kế hoạch migration khi đã có dữ liệu. Không xóa volume cũ trong quá trình chẩn đoán.
+To fix this, change it to `wrong_data:/data` **before creating data**, or plan a migration if data already exists. Do not delete the old volume during diagnosis.
 
-### 8.9. Dọn lab có kiểm soát
+### 8.9. Clean Up the Lab Safely
 
-Khi muốn **giữ dữ liệu** để thử lại:
+When you want to **keep the data** to test again:
 
 ```bash
 docker compose down
 ```
 
-Khi chủ động muốn **xóa toàn bộ dữ liệu Redis của lab** và đã xác nhận chính xác Docker daemon/project:
+When you intentionally want to **delete all Redis lab data** and have confirmed the exact Docker daemon and project:
 
 ```bash
-# CHỈ chạy với project thực hành có thể bỏ toàn bộ dữ liệu.
+# ONLY run on a practice project where all data can be discarded.
 docker compose down -v
 ```
 
-Lệnh `down -v` có thể xóa named volume `cache_data` và dữ liệu bên trong; không làm điều này trên database quan trọng. Nếu trước đó đã `down` và volume trở thành volume không được attach, việc xóa cần một quyết định quản lý volume riêng, không nên tự dùng `docker volume prune` hàng loạt.
+`down -v` can delete the named volume `cache_data` and its contents; never do this on important databases. If you already ran `down` earlier and the volume became unattached, deleting it requires an explicit volume-management decision rather than running `docker volume prune` indiscriminately.
 
-## 9. Named volume dùng cho PostgreSQL và dữ liệu có cấu trúc
+## 9. Named Volumes for PostgreSQL and Structured Data
 
-Redis thuận tiện cho lab, nhưng database quan hệ đặt thêm yêu cầu về schema, transaction và backup nhất quán.
+Redis is convenient for a quick lab, while relational databases add requirements around schemas, transactions, and consistent backups.
 
-Ví dụ PostgreSQL 16:
+PostgreSQL 16 example:
 
 ```yaml
 name: pg-volume-demo
@@ -708,44 +708,44 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Cấu hình cần file secret hợp lệ đã được tạo ngoài Git và Docker Engine/registry hoạt động trước khi chạy. Không đặt password thật vào `POSTGRES_PASSWORD` trong tài liệu hoặc repository.
+This configuration requires a valid secret file created outside Git and a working Docker Engine/registry before running. Never put real passwords into `POSTGRES_PASSWORD` in documentation or repositories.
 
-### 9.1. Khởi tạo database và volume đã có dữ liệu
+### 9.1. Database Initialization and Pre-Populated Volumes
 
-Các image database thường có entrypoint khởi tạo dữ liệu khi thư mục dữ liệu **trống**. Với PostgreSQL official image, script trong `/docker-entrypoint-initdb.d` được xử lý trong quá trình khởi tạo một database mới, **không chạy lại mỗi lần container recreate** khi thư mục dữ liệu đã có database.
+Database images typically run an entrypoint that initializes data when the data directory is **empty**. With the official PostgreSQL image, scripts in `/docker-entrypoint-initdb.d` are processed during initialization of a new database, and **do not rerun on every container recreation** once the data directory already holds a database.
 
-Do đó:
+Therefore:
 
-- Thay `POSTGRES_DB` hoặc `POSTGRES_USER` trong Compose sau khi database đã khởi tạo **không tự tạo lại** database hoặc user tương ứng.
-- Thay file secret password **không tự đổi password SQL** đã lưu trong PostgreSQL.
-- Thay image major version **không tự nâng cấp định dạng dữ liệu**. Cần quy trình backup, upgrade/migration riêng.
-- Khi muốn tạo database test từ đầu, phải có quyết định rõ ràng về xóa/reset **volume thử nghiệm**, không làm theo thói quen trên volume production.
+- Changing `POSTGRES_DB` or `POSTGRES_USER` in Compose after the database is initialized **does not automatically recreate** the corresponding database or user.
+- Changing the password secret file **does not automatically change the SQL password** already stored inside PostgreSQL.
+- Changing the major image version **does not automatically upgrade the data format**. A dedicated backup and upgrade/migration process is required.
+- When you want to create a test database from scratch, make an explicit decision to delete/reset the **test volume**, never out of habit on a production volume.
 
-### 9.2. Tại sao nâng image cần thận trọng?
+### 9.2. Why Do Image Upgrades Require Caution?
 
-Đổi `postgres:16-alpine` sang một major version mới có thể thay yêu cầu về cấu trúc thư mục, quyền, `PGDATA` và format dữ liệu. Không phải cứ named volume tồn tại là PostgreSQL mới đọc được ngay. Phải đọc hướng dẫn của tag đích, backup và thử migration trên bản sao dữ liệu.
+Switching from `postgres:16-alpine` to a newer major version may alter directory structure, permissions, `PGDATA`, and data format requirements. A named volume existing does not mean the new PostgreSQL release can read it directly. Always read the target tag's documentation, take a backup, and test migration on a copy of the data.
 
-Tương tự, Redis bật AOF và Redis không bật persistence có hành vi khác nhau khi container bị mất lớp filesystem. Khả năng giữ dữ liệu phụ thuộc **cả mount lẫn chính sách ghi của ứng dụng**.
+Similarly, Redis with AOF enabled versus Redis without persistence behaves differently when a container loses its filesystem layer. Data retention depends on **both the mount and the application's write policy**.
 
-## 10. Sao lưu và kiểm tra khôi phục trước khi thay đổi volume
+## 10. Backing Up and Testing Restores Before Changing Volumes
 
-**Named volume không phải backup.** Một volume vẫn có thể bị xóa bởi lệnh quản trị, hỏng do lỗi filesystem, bị ghi hỏng bởi ứng dụng hoặc mất nếu host/daemon gặp sự cố.
+**A named volume is not a backup.** A volume can still be deleted by an administrative command, corrupted by filesystem errors, overwritten by an application bug, or lost if the host/daemon fails.
 
-### 10.1. Các nguyên tắc backup
+### 10.1. Backup Principles
 
-1. Xác định volume vật lý, project, Docker daemon/context và mount target đang dùng.
-2. Chọn phương pháp sao lưu **nhất quán** với ứng dụng.
-3. Với database đang hoạt động, ưu tiên công cụ backup ứng dụng như `pg_dump`/`pg_dumpall`, cơ chế snapshot phù hợp hoặc quy trình backup được vendor hỗ trợ.
-4. Không giả định copy file volume trong khi database đang ghi liên tục sẽ cho backup nhất quán.
-5. Lưu bản backup **ngoài cùng volume** và kiểm tra khả năng khôi phục trên môi trường cô lập.
-6. Đảm bảo backup được bảo vệ về quyền truy cập, mã hóa và thời gian lưu giữ khi chứa dữ liệu nhạy cảm.
+1. Identify the physical volume, project, Docker daemon/context, and mount target in use.
+2. Choose a backup method that is **consistent** with the application.
+3. For live databases, prefer native tools like `pg_dump`/`pg_dumpall`, proper snapshot mechanisms, or vendor-supported backup workflows.
+4. Do not assume copying volume files while a database writes continuously produces a consistent backup.
+5. Store backups **outside the same volume** and test restore capability in an isolated environment.
+6. Ensure backups are protected with proper access controls, encryption, and retention when containing sensitive data.
 
-### 10.2. Ví dụ backup filesystem khi ứng dụng đã dừng an toàn
+### 10.2. Example Filesystem Backup When the App Is Safely Stopped
 
-Với volume Redis lab đã được dừng và **không có writer khác**, có thể mount read-only vào container tạm để nén file. Ví dụ Bash Linux/macOS/WSL chạy với Docker daemon local:
+For the Redis lab volume once stopped and with **no other active writers**, you can mount it read-only into a temporary container to archive files. Example for Bash on Linux/macOS/WSL with a local Docker daemon:
 
 ```bash
-# Chỉ làm sau khi đã dừng app và xác minh tên volume vật lý.
+# Only do this after stopping the app and verifying the physical volume name.
 mkdir -p backups
 
 docker run --rm \
@@ -755,64 +755,64 @@ docker run --rm \
   tar -czf /backup/cache_data.tar.gz -C /source .
 ```
 
-Đây là ví dụ minh họa cơ chế mount volume vào container khác để backup, không phải quy trình backup production hoàn chỉnh. Nếu dùng PowerShell Windows hoặc daemon remote, cách truyền đường dẫn host sang `docker run -v` khác và cần xác minh; không sao chép nguyên `"$PWD/backups"` của Bash để mặc định hoạt động trong mọi shell.
+This illustrates mounting a volume into another container for backup, not a complete production backup procedure. If using Windows PowerShell or a remote daemon, passing host paths to `docker run -v` differs and must be verified; do not copy Bash's `"$PWD/backups"` assuming it works identically in every shell.
 
-**Không dùng cách tar trực tiếp khi database đang ghi để khẳng định backup nhất quán.** Với PostgreSQL, dùng backup logic/physical được hỗ trợ và quy trình khôi phục phù hợp. Không restore vào volume đang có writer hoạt động.
+**Do not use direct `tar` while a database is actively writing and claim the backup is consistent.** For PostgreSQL, use supported logical/physical backups and proper restore workflows. Never restore into a volume with an active writer.
 
-### 10.3. Khi thay tên hoặc đường dẫn volume
+### 10.3. When Changing Volume Name or Path
 
-Giả sử ban đầu gắn `db_data:/var/lib/postgresql/data`, sau đó muốn đổi thành `new_db_data:/var/lib/postgresql/data`. Container mới sẽ sử dụng **volume khác**. Docker không tự copy dữ liệu `db_data` sang `new_db_data`.
+Suppose you initially mounted `db_data:/var/lib/postgresql/data` and later change it to `new_db_data:/var/lib/postgresql/data`. The new container will use **a different volume**. Docker does not automatically copy data from `db_data` to `new_db_data`.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Xác minh volume cũ và tạo backup nhất quán.
-2. Dừng ứng dụng để tránh ghi trong lúc migration khi cần.
-3. Chuẩn bị volume mới và restore dữ liệu theo hướng dẫn của ứng dụng.
-4. Kiểm tra owner/permission, định dạng dữ liệu và khả năng khởi động.
-5. Thử đọc/ghi, healthcheck và tích hợp trên một project cô lập.
-6. Chỉ sau khi xác minh khôi phục mới thay cấu hình chính và quyết định thời điểm xóa volume cũ.
+1. Verify the old volume and create a consistent backup.
+2. Stop the application to prevent writes during migration when needed.
+3. Prepare the new volume and restore data according to the application's instructions.
+4. Verify owner/permissions, data format, and startup capability.
+5. Test reads/writes, healthchecks, and integration in an isolated project.
+6. Only after verifying the restore, switch the main configuration and decide when to remove the old volume.
 
-Không “giải quyết” database trống bằng cách chạy `down -v` rồi `up` khi chưa biết volume cũ ở đâu.
+Never "fix" an empty database by running `down -v` and `up` before knowing where the old volume is.
 
-## 11. Quy trình xác minh volume trước khi triển khai
+## 11. Volume Verification Workflow Before Deployment
 
-Một checklist dành cho DevOps khi đọc bất kỳ service nào có dữ liệu:
+A DevOps checklist when inspecting any stateful service:
 
-| Bước | Câu hỏi | Cách kiểm tra |
+| Step | Question | How to check |
 | --- | --- | --- |
-| **1. Mô hình Compose** | Có top-level volume và service gắn đúng source không? | `docker compose config --quiet`, `docker compose config --volumes`. |
-| **2. Đường dẫn đích** | Ứng dụng thật sự ghi vào mount target nào? | Tài liệu image/tag, cấu hình ứng dụng như `PGDATA`, Redis `dir` hoặc MySQL `datadir`. |
-| **3. Kiểu mount** | Đây là named volume, bind hay anonymous? | Đọc `services.<name>.volumes`, `docker inspect` trong runtime. |
-| **4. Project/context** | Volume nằm ở daemon nào, tên vật lý là gì? | `docker context show`, project name, `docker volume inspect`. |
-| **5. Runtime** | Container có mount đúng target và quyền phù hợp không? | `docker compose ps`, `docker inspect <container-id>`, log ứng dụng. |
-| **6. Dữ liệu** | Có ghi dữ liệu vào đúng volume và đọc lại sau recreate/down được không? | Bài kiểm tra ghi–đọc ở cấp ứng dụng; restart/recreate có kiểm soát. |
-| **7. An toàn** | Có backup nhất quán, quyền phù hợp và kế hoạch rollback không? | Quy trình backup/restore và kiểm thử môi trường cô lập. |
+| **1. Compose model** | Are there top-level volumes and does the service mount the right source? | `docker compose config --quiet`, `docker compose config --volumes`. |
+| **2. Target path** | Which mount target does the application actually write to? | Image/tag docs, app config such as `PGDATA`, Redis `dir`, or MySQL `datadir`. |
+| **3. Mount type** | Is it a named volume, bind mount, or anonymous volume? | Inspect `services.<name>.volumes`, `docker inspect` at runtime. |
+| **4. Project/context** | Which daemon holds the volume, and what is its physical name? | `docker context show`, project name, `docker volume inspect`. |
+| **5. Runtime** | Did the container mount the right target with suitable permissions? | `docker compose ps`, `docker inspect <container-id>`, application logs. |
+| **6. Data** | Can data be written to the right volume and read back after recreate/down? | Application-level write–read test; controlled restart/recreate. |
+| **7. Safety** | Are consistent backups, proper permissions, and a rollback plan in place? | Backup/restore workflow and isolated environment testing. |
 
-Dùng đúng bộ `-f`, `-p` và môi trường biến khi gọi `config`, `up`, `ps` và `down`. Nếu đổi tên project hoặc Docker context giữa các lệnh, việc kiểm tra có thể nhắm vào **volume khác** dù tệp Compose nhìn giống hệt nhau.
+Use the exact same `-f`, `-p`, and environment variables when invoking `config`, `up`, `ps`, and `down`. Changing the project name or Docker context between commands can target **a different volume** even when the Compose file looks identical.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `config` báo named volume chưa khai báo | Service dùng `cache_data:/data` nhưng thiếu top-level `volumes.cache_data`. | Khai báo volume ở đúng cấp YAML; chạy lại `config --quiet`. |
-| `config` thành công nhưng dữ liệu mất sau recreate | Mount sai target; ứng dụng ghi nơi khác; persistence chưa bật; thay volume name/project. | Kiểm tra dữ liệu dir của ứng dụng, `docker inspect .Mounts`, image/tag và project. |
-| Redis chạy nhưng key không còn sau `down`/`up` | Redis không ghi bền vững hoặc volume mount ngoài `dir` thực, dùng volume mới. | Xác minh Redis persistence/AOF, `/data`, tên volume và trạng thái dừng bình thường. |
-| Database trống sau đổi `-p` | Compose tạo volume có tiền tố project mới; volume cũ có thể vẫn tồn tại. | Kiểm tra `docker volume ls` và đúng project/daemon, không xóa vội volume cũ. |
-| File trong image “biến mất” sau mount | Volume có dữ liệu che nội dung ở đường dẫn đích của image. | Kiểm tra nội dung volume, mount target và quy tắc copy-up; thiết kế lại mount nếu cần. |
-| `Permission denied` khi DB ghi dữ liệu | UID/GID, quyền volume, filesystem/SELinux hoặc thư mục không phù hợp. | Xem log, tài liệu image và quyền thực tế; sửa bằng quy trình phù hợp, không tự chmod 777. |
-| `docker volume inspect` trả không tìm thấy | Sai tên volume vật lý, đang dùng context khác, volume chưa được tạo hoặc đã xóa. | Xem tên project, `docker volume ls`, `docker context show`. |
-| Dữ liệu không còn sau `down -v` | Volume đã bị xóa theo đúng cờ, không phải hành vi mặc định `down`. | Kiểm tra backup; dừng thao tác dọn dữ liệu và xử lý khôi phục. |
-| Image PostgreSQL mới không chạy với volume cũ | Format dữ liệu, mount layout hoặc major version không tương thích. | Dừng cập nhật, kiểm tra hướng dẫn version, backup và quy trình upgrade. |
-| `POSTGRES_DB` đổi nhưng database không đổi | Biến khởi tạo chỉ có tác dụng khi dữ liệu ban đầu chưa có. | Thực hiện thay đổi SQL/migration; không reset volume production. |
-| Hai service database ghi vào cùng volume | Dùng top-level `name` cố định hoặc `external` vô tình chia sẻ; nhiều writer không hỗ trợ phối hợp. | Tách volume từng instance và kiểm tra project/owner; không chạy đồng thời hai database trên cùng data dir. |
-| Dữ liệu không xuất hiện trong folder repo | Named volume do daemon quản lý, không phải `./folder`. | Dùng `docker volume inspect` và công cụ backup phù hợp thay vì tìm thư mục repo. |
-| `down` rồi `up` trên remote context đọc dữ liệu khác | Context chuyển sang Docker daemon khác, volume tồn tại ở host khác. | Xác minh `docker context show` và vị trí dữ liệu trước triển khai. |
+| `config` reports undeclared named volume | Service uses `cache_data:/data` without top-level `volumes.cache_data`. | Declare the volume at the proper YAML level; re-run `config --quiet`. |
+| `config` passes but data disappears after recreate | Wrong target mount; app writes elsewhere; persistence disabled; changed volume name/project. | Check app data dir, `docker inspect .Mounts`, image/tag, and project. |
+| Redis runs but keys disappear after `down`/`up` | Redis not persisting or volume mounted outside actual `dir`, using a new volume. | Verify Redis persistence/AOF, `/data`, volume name, and clean shutdown. |
+| Database is empty after changing `-p` | Compose created a volume with the new project prefix; old volume may still exist. | Check `docker volume ls` and the right project/daemon; do not delete old volumes prematurely. |
+| Image files "disappear" after mount | Volume already has data masking the image's target path content. | Check volume contents, mount target, and copy-up rules; redesign mount if needed. |
+| `Permission denied` when DB writes data | Mismatched UID/GID, volume permissions, filesystem/SELinux, or directory setup. | Check logs, image docs, and actual permissions; fix properly without blind `chmod 777`. |
+| `docker volume inspect` returns not found | Wrong physical volume name, wrong context, volume never created, or already deleted. | Check project name, `docker volume ls`, `docker context show`. |
+| Data gone after `down -v` | Volume deleted by flag as designed, not default `down` behavior. | Check backups; stop cleanup operations and begin recovery. |
+| Newer PostgreSQL image fails on old volume | Incompatible data format, mount layout, or major version. | Stop update, check version docs, backup and follow upgrade procedure. |
+| `POSTGRES_DB` changed but database unchanged | Init variables only apply when initial data does not yet exist. | Run SQL/migration changes; do not reset production volumes. |
+| Two DB services write to the same volume | Shared fixed top-level `name` or `external`; multiple writers unsupported. | Separate volumes per instance and check project/owner; never run two DBs on one data dir. |
+| Data does not appear in repo folder | Named volumes are daemon-managed, not `./folder`. | Use `docker volume inspect` and proper backup tools instead of looking in the repo folder. |
+| `down` then `up` on remote context reads different data | Context switched to another Docker daemon where a separate volume lives. | Verify `docker context show` and data location before deployment. |
 
-Không coi mọi vấn đề “dữ liệu trống” là volume đã bị xóa. **Sai đường dẫn đích**, sai tên project, sai daemon hoặc ứng dụng chưa bật persistence đều có thể tạo cùng triệu chứng.
+Do not treat every "empty data" symptom as a deleted volume. **Wrong target path**, wrong project name, wrong daemon, or disabled application persistence can all produce the same symptom.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-### Tình huống 1 — Volume có khai báo nhưng không được dùng
+### Scenario 1 — Volume Declared but Unused
 
 ```yaml
 services:
@@ -824,11 +824,11 @@ volumes:
   cache_data:
 ```
 
-**Hỏi:** Có thể khẳng định dữ liệu Redis đang nằm trong `cache_data` không?
+**Question:** Can you conclude that Redis data is stored in `cache_data`?
 
-**Đáp án:** Không. Volume mới chỉ được khai báo ở top-level, chưa có mount tại `services.cache.volumes`. Cần thêm `cache_data:/data` vào service và xác minh Redis dùng `/data` theo cấu hình.
+**Answer:** No. The volume is only declared at the top level, with no mount under `services.cache.volumes`. You must add `cache_data:/data` to the service and verify Redis uses `/data` under that configuration.
 
-### Tình huống 2 — Mount sai đích
+### Scenario 2 — Wrong Mount Target
 
 ```yaml
 services:
@@ -842,56 +842,56 @@ volumes:
   cache_data:
 ```
 
-**Hỏi:** Vì sao `config --quiet` có thể hợp lệ nhưng Redis mất key sau khi container bị thay?
+**Question:** Why does `config --quiet` succeed yet Redis loses keys after container replacement?
 
-**Đáp án:** Compose chỉ thấy mapping hợp lệ. Redis vẫn ghi persistence vào `/data` trong cấu hình này, không phải `/backup`. Volume `cache_data` không chứa file persistence thực tế. Sửa mount thành `cache_data:/data` và thực hành ghi–đọc lại.
+**Answer:** Compose only checks that the mapping is syntactically valid. Redis still writes persistence data to `/data` in this configuration, not `/backup`. `cache_data` does not hold the actual persistence files. Fix the mount to `cache_data:/data` and re-test writing and reading.
 
-### Tình huống 3 — Đổi project name
+### Scenario 3 — Changing the Project Name
 
-Project `team_dev` có volume logic `db_data` và đã lưu dữ liệu. Người học chạy cùng YAML với `-p team_ci`.
+Project `team_dev` has logical volume `db_data` containing saved data. A learner runs the same YAML with `-p team_ci`.
 
-**Hỏi:** Vì sao database có thể hiện ra trống? Dữ liệu cũ đã bị xóa chưa?
+**Question:** Why can the database appear empty? Has the old data been deleted?
 
-**Đáp án:** Compose có thể tạo một named volume mới theo tên project `team_ci_db_data`; volume `team_dev_db_data` có thể vẫn còn trên daemon cũ. Cần xác minh tên volume và context, không kết luận đã xóa dữ liệu.
+**Answer:** Compose may create a new named volume prefixed by project name `team_ci_db_data`; `team_dev_db_data` may still exist on the original daemon. Verify volume names and context rather than concluding data was deleted.
 
-### Tình huống 4 — Lệnh dọn dữ liệu
+### Scenario 4 — Data Cleanup Commands
 
-`docker compose down` khác `docker compose down -v` ra sao?
+How does `docker compose down` differ from `docker compose down -v`?
 
-**Đáp án:** `down` mặc định xóa container/network của project mà giữ named volumes. `down -v` còn có thể xóa named volumes khai báo trong Compose và anonymous volumes được gắn vào container, dẫn tới mất dữ liệu. External volumes không bị Compose xóa. Với dữ liệu quan trọng, cần backup và kiểm tra project/context trước.
+**Answer:** `down` removes project containers and networks by default while preserving named volumes. `down -v` can also delete Compose-declared named volumes and anonymous volumes attached to containers, causing data loss. External volumes are not removed by Compose. For important data, back up and check project/context first.
 
-### Tình huống 5 — Nâng image PostgreSQL
+### Scenario 5 — Upgrading the PostgreSQL Image
 
-Service dùng `postgres:16-alpine` với `pg_data:/var/lib/postgresql/data`. Nhóm muốn nâng lên major version mới.
+A service uses `postgres:16-alpine` with `pg_data:/var/lib/postgresql/data`. The team wants to upgrade to a new major version.
 
-**Hỏi:** Có thể chỉ thay tag image rồi tin rằng mọi dữ liệu sẽ được đọc đúng vì named volume còn tồn tại không?
+**Question:** Can they simply update the image tag and assume all data will be read cleanly because the named volume persists?
 
-**Đáp án:** Không. Giữ volume khác với tương thích database. Cần đọc tài liệu tag image đích, xác minh target/`PGDATA`, kiểm tra định dạng dữ liệu, backup nhất quán và dùng quy trình upgrade/migration được hỗ trợ.
+**Answer:** No. Retaining a volume differs from database compatibility. Read the target image tag documentation, verify target/`PGDATA`, check data format, take a consistent backup, and follow a supported upgrade/migration procedure.
 
-### Tình huống 6 — Hai container cùng volume
+### Scenario 6 — Two Containers Sharing One Volume
 
-Một service ghi file upload, service khác chỉ tạo thumbnail từ file upload. Nhóm muốn mount cùng named volume.
+One service writes uploaded files, while another only generates thumbnails from those uploads. The team wants both to mount the same named volume.
 
-**Đáp án gợi ý:** Có thể mount cùng volume nếu ứng dụng được thiết kế cho việc đó; nên để service xử lý thumbnail mount read-only nếu chỉ đọc và đảm bảo cơ chế phối hợp khi file chưa ghi xong. Không áp dụng lối chia sẻ tùy tiện này cho hai PostgreSQL instances cùng sử dụng một data directory.
+**Suggested Answer:** They can mount the same volume if the application is designed for it; the thumbnail service should mount it read-only if it only reads, and coordination should handle files still being written. Never apply casual sharing like this to two PostgreSQL instances using the same data directory.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi hiểu **named volume được quản lý bởi Docker**, còn đường dẫn mount nằm trong filesystem của container.
-- Tôi viết đúng cả `services.<service>.volumes` và top-level `volumes`.
-- Tôi xác minh **đường dẫn ứng dụng thực sự ghi dữ liệu**, không chỉ kiểm tra YAML hợp lệ.
-- Tôi phân biệt named volume, bind mount và anonymous volume bằng source/target.
-- Tôi biết `up`, recreate và `down` mặc định thường giữ named volume; `down -v` có thể xóa dữ liệu.
-- Tôi hiểu đổi tên project, volume hoặc Docker context có thể dẫn tới một volume khác, không nhất thiết volume cũ đã mất.
-- Tôi biết bảo toàn volume không đồng nghĩa có backup, tương thích image version hoặc dữ liệu nhất quán.
-- Tôi có thể chứng minh persistence qua bài lab Redis ghi–đọc trước/sau recreate và `down`.
+- I understand that **named volumes are managed by Docker**, while mount paths live inside the container filesystem.
+- I declare both `services.<service>.volumes` and top-level `volumes` accurately.
+- I verify **the path where the application actually writes data**, not merely that the YAML validates.
+- I distinguish named volumes, bind mounts, and anonymous volumes by source/target.
+- I know `up`, recreate, and `down` preserve named volumes by default; `down -v` can delete data.
+- I understand changing project name, volume name, or Docker context can point to a different volume rather than meaning the old volume was lost.
+- I know preserving a volume does not equate to having backups, image-version compatibility, or consistent data.
+- I can demonstrate persistence through the Redis lab by writing and reading before/after recreate and `down`.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) — đặc điểm named/anonymous volumes, copy-up, lifecycle và lưu trữ do daemon quản lý.
-- [Docker Docs — Compose volumes reference](https://docs.docker.com/reference/compose-file/volumes/) — top-level `volumes`, `name`, `external` và cách tham chiếu.
-- [Docker Docs — Compose services volumes](https://docs.docker.com/reference/compose-file/services/#volumes) — short/long syntax, `type`, `source`, `target`, `read_only` và `volume.nocopy`.
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — recreate container và bảo toàn mounted volumes.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — mặc định giữ named volumes và tác động của `-v`.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — kiểm tra mô hình service, mount và volume.
-- [Docker Docs — Manage data in Docker](https://docs.docker.com/engine/storage/) — lựa chọn volume hoặc bind mount theo nhu cầu.
-- [Docker Docs — PostgreSQL official image](https://hub.docker.com/_/postgres) và [Redis official image](https://hub.docker.com/_/redis) — kiểm tra đường dẫn dữ liệu và cách khởi tạo theo từng tag/image.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) — named/anonymous volume traits, copy-up, lifecycle, and daemon-managed storage.
+- [Docker Docs — Compose volumes reference](https://docs.docker.com/reference/compose-file/volumes/) — top-level `volumes`, `name`, `external`, and referencing.
+- [Docker Docs — Compose services volumes](https://docs.docker.com/reference/compose-file/services/#volumes) — short/long syntax, `type`, `source`, `target`, `read_only`, and `volume.nocopy`.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — container recreation and preserving mounted volumes.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — retaining named volumes by default and the impact of `-v`.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — inspecting the service, mount, and volume model.
+- [Docker Docs — Manage data in Docker](https://docs.docker.com/engine/storage/) — choosing between volumes and bind mounts by need.
+- [Docker Docs — PostgreSQL official image](https://hub.docker.com/_/postgres) and [Redis official image](https://hub.docker.com/_/redis) — verifying data paths and initialization behavior per tag/image.

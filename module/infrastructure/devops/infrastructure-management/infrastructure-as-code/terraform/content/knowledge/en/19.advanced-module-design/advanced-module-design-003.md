@@ -1,25 +1,25 @@
-# Tránh module quá nhiều cờ điều kiện và giao diện khó hiểu
+# Avoiding Over-Flagged Modules and Confusing Interfaces
 
-Một Terraform module tốt giúp người gọi diễn đạt rõ thành phần hạ tầng cần triển khai và các thuộc tính cần cấu hình. Khi module tích lũy quá nhiều cờ boolean, nhiều chế độ hoạt động và các điều kiện phụ thuộc lẫn nhau, giao diện trở nên khó hiểu. Người dùng phải biết tổ hợp nào hợp lệ, thay đổi một cờ có thể tạo hoặc xóa những resource nào và output nào còn tồn tại trong từng trường hợp.
+A well-designed Terraform module helps callers clearly express the infrastructure components to deploy and the attributes to configure. When a module accumulates too many boolean flags, operating modes, and mutually dependent conditions, its interface becomes confusing. Users must figure out which combinations are valid, which resources a flag change might create or destroy, and which outputs still exist in each scenario.
 
-Vấn đề này thường xuất hiện khi một module ban đầu được tạo cho một trường hợp đơn giản rồi tiếp tục nhận thêm trách nhiệm: tạo database, cache, load balancer, monitoring, backup, endpoint công khai và nhiều biến thể môi trường. Thay vì mở rộng module vô hạn, cần xem lại ranh giới thành phần, cách biểu diễn cấu hình và hợp đồng giữa module gọi với module được gọi.
+This problem often arises when a module initially built for a simple use case keeps taking on new responsibilities: creating databases, caches, load balancers, monitoring, backups, public endpoints, and multiple environment variants. Instead of expanding a module indefinitely, you should re-examine component boundaries, configuration representation, and the contract between calling and called modules.
 
-Bài này thuộc chủ đề thiết kế module Terraform nâng cao trong module quản lý hạ tầng bằng Terraform và HCL. Nội dung tập trung vào cách nhận diện giao diện quá nhiều cờ, tách thành phần có vòng đời riêng, gom cấu hình liên quan thành object có kiểu, giữ output ổn định và tiến hành refactor mà không gây thay đổi hạ tầng ngoài dự kiến.
+This lesson belongs to the advanced Terraform module design topic within the Terraform and HCL infrastructure management module. It focuses on identifying over-flagged interfaces, splitting components with separate lifecycles, grouping related configurations into typed objects, keeping outputs stable, and refactoring without causing unintended infrastructure changes.
 
-## 1. Dấu hiệu module có quá nhiều cờ điều kiện
+## 1. Signs a module has too many conditional flags
 
-Một module có nhiều input variable không nhất thiết là module kém thiết kế. Vấn đề nằm ở việc các input có tạo thành một giao diện nhất quán hay không. Một module thường bắt đầu khó sử dụng khi:
+A module with many input variables is not necessarily poorly designed. The issue lies in whether the inputs form a coherent interface. A module typically becomes hard to use when:
 
-- Có nhiều boolean chỉ để bật/tắt các nhóm resource khác nhau.
-- Một cờ chỉ có ý nghĩa khi một hoặc nhiều cờ khác cũng được bật.
-- Nhiều cờ tạo ra tổ hợp không hợp lệ hoặc mâu thuẫn.
-- Tên biến không cho biết resource nào sẽ được tạo, thay đổi hoặc xóa.
-- Người gọi phải hiểu cấu trúc nội bộ của module để truyền đúng giá trị.
-- Output có thể là null, list rỗng hoặc object khác cấu trúc tùy tổ hợp cờ.
-- Mỗi tính năng mới buộc phải thêm điều kiện vào nhiều resource, local và output.
-- Module khó viết ví dụ, tài liệu và kiểm thử vì có quá nhiều nhánh hành vi.
+- Multiple booleans exist solely to toggle different resource groups on or off.
+- One flag is only meaningful when one or more other flags are also enabled.
+- Several flags produce invalid or conflicting combinations.
+- Variable names do not indicate which resources will be created, modified, or destroyed.
+- Callers must understand the module's internal structure to pass valid values.
+- Outputs can be `null`, an empty list, or objects with different shapes depending on flag combinations.
+- Every new feature forces adding conditions across multiple resources, locals, and outputs.
+- Writing examples, documentation, and tests becomes difficult due to too many behavioral branches.
 
-Ví dụ giao diện khó mở rộng:
+Example of a hard-to-scale interface:
 
 ```hcl
 module "application_platform" {
@@ -41,35 +41,35 @@ module "application_platform" {
 }
 ```
 
-Chỉ nhìn lời gọi module, người dùng khó biết `enable_backup` có hợp lệ khi `enable_database` là false hay không, `enable_public_endpoint` có xung đột với `enable_private_endpoint` không, hoặc `enable_read_replica` có yêu cầu database engine cụ thể nào. Càng thêm tính năng, người dùng càng phải nhớ nhiều quy tắc ngầm.
+Just by looking at the module call, users can hardly tell whether `enable_backup` is valid when `enable_database` is false, whether `enable_public_endpoint` conflicts with `enable_private_endpoint`, or whether `enable_read_replica` requires a specific database engine. As more features are added, users must memorize more implicit rules.
 
-Một cách đánh giá hữu ích là hỏi: nếu người dùng cần một database nhưng không cần cache, họ có phải đọc tài liệu của toàn bộ platform module để tìm đúng tổ hợp boolean không? Nếu có, giao diện có thể đang gom nhiều thành phần độc lập vào cùng một module.
+A useful evaluation question is: if a user needs a database but not a cache, must they read the documentation for the entire platform module to find the right boolean combination? If yes, the interface is likely bundling multiple independent components into a single module.
 
-## 2. Phân biệt tùy chọn của một thành phần với việc bật cả thành phần
+## 2. Distinguishing a component option from enabling an entire component
 
-Không phải mọi boolean đều xấu. Một boolean phù hợp khi nó biểu đạt một lựa chọn đơn giản bên trong một thành phần có cùng vòng đời và trách nhiệm.
+Not every boolean is bad. A boolean is appropriate when it expresses a simple choice inside a single component sharing the same lifecycle and responsibility.
 
-Ví dụ, `multi_az` có thể là một thuộc tính hợp lệ của cấu hình database. Nó điều khiển cách triển khai database, không làm xuất hiện một nhóm thành phần hoàn toàn khác.
+For example, `multi_az` can be a valid attribute of a database configuration. It controls how the database is deployed without introducing an entirely separate group of components.
 
-Ngược lại, `enable_database` trong một module ứng dụng lớn có thể bật/tắt cả database, subnet group, parameter group, secret và output liên quan. Nếu cache, monitoring và load balancer cũng có cờ riêng, module đang điều khiển nhiều thành phần độc lập.
+Conversely, `enable_database` in a large application module might toggle a database, subnet group, parameter group, secret, and related outputs. If cache, monitoring, and load balancer also have their own flags, the module is controlling multiple independent components.
 
-Hãy phân biệt:
+Distinguish between them:
 
-| Loại lựa chọn | Ví dụ | Cách biểu diễn phù hợp |
+| Choice type | Example | Appropriate representation |
 | --- | --- | --- |
-| Thuộc tính của một thành phần | Database có Multi-AZ hay không | Boolean hoặc enum trong cấu hình database |
-| Cấu hình chi tiết của thành phần | Engine, instance class, backup retention | Object có kiểu rõ ràng |
-| Sự hiện diện của thành phần độc lập | Có triển khai cache hay không | Module riêng, được gọi khi có cấu hình |
-| Biến thể kiến trúc | Web service hay batch worker | Module chuyên biệt hoặc composition rõ ràng |
-| Môi trường triển khai | Development, staging, production | Input môi trường, tfvars hoặc root module riêng |
+| Attribute of a single component | Whether a database uses Multi-AZ | Boolean or enum inside database configuration |
+| Detailed component configuration | Engine, instance class, backup retention | Clearly typed object |
+| Presence of an independent component | Whether to deploy a cache | Separate module, called when configured |
+| Architectural variant | Web service vs. batch worker | Specialized module or explicit composition |
+| Deployment environment | Development, staging, production | Environment inputs, tfvars, or separate root modules |
 
-Khi một tính năng có tài nguyên, quyền truy cập, chi phí và vòng đời riêng, hãy cân nhắc tách nó thành module riêng thay vì thêm một cờ vào module tổng hợp.
+When a feature has its own resources, access permissions, costs, and lifecycle, consider splitting it into a separate module rather than adding a flag to a composite module.
 
-## 3. Tách module theo trách nhiệm và vòng đời
+## 3. Splitting modules by responsibility and lifecycle
 
-Ranh giới module nên phản ánh một thành phần hạ tầng có trách nhiệm tương đối rõ, có thể được cấu hình, review và thay đổi mà không cần hiểu toàn bộ thành phần khác.
+Module boundaries should reflect an infrastructure component with a relatively clear responsibility that can be configured, reviewed, and changed without needing to understand all other components.
 
-Ví dụ, một ứng dụng có thể được ghép từ các module:
+For example, an application can be assembled from modules:
 
 ```text
 modules/
@@ -85,7 +85,7 @@ environments/
   production/
 ```
 
-Root module của môi trường chịu trách nhiệm kết hợp các thành phần:
+The environment's root module takes responsibility for combining the components:
 
 ```hcl
 module "network" {
@@ -114,19 +114,19 @@ module "database" {
 }
 ```
 
-Trong cách tổ chức này, root module thể hiện kiến trúc và quan hệ giữa các thành phần. Module database không cần biết cache có được triển khai hay không; module application không cần có boolean để điều khiển backup của database.
+In this organization, the root module makes the architecture and relationships between components visible. The database module does not need to know whether a cache is deployed; the application module does not need a boolean to control database backups.
 
-Tách module không có nghĩa mỗi resource phải nằm trong một module riêng. Một module chỉ có một resource đơn giản thường làm tăng số lượng thư mục, input và output mà không tạo ra ranh giới hữu ích. Hãy nhóm các resource cùng phục vụ một trách nhiệm và thường thay đổi cùng nhau.
+Splitting modules does not mean every resource belongs in its own module. A module containing a single simple resource often increases directory, input, and output count without creating a useful boundary. Group resources that serve a shared responsibility and typically change together.
 
-## 4. Dùng cấu hình tùy chọn để biểu đạt sự hiện diện của thành phần
+## 4. Using optional configuration to express component presence
 
-Thay vì một boolean bật/tắt cộng với nhiều biến cấu hình riêng, có thể dùng một object tùy chọn. Object có giá trị null nghĩa là thành phần không được yêu cầu; object có giá trị nghĩa là thành phần cần được cấu hình và triển khai.
+Instead of an on/off boolean plus multiple separate configuration variables, you can use an optional object. A `null` object means the component is not requested; a non-null object means the component should be configured and deployed.
 
-Ví dụ input cho database:
+Example input for a database:
 
 ```hcl
 variable "database" {
-  description = "Cấu hình database; null nếu môi trường không cần database"
+  description = "Database configuration; null if the environment does not need a database"
   type = object({
     engine_version        = string
     instance_class        = string
@@ -138,19 +138,19 @@ variable "database" {
 
   validation {
     condition = var.database == null ? true : var.database.backup_retention_days >= 0
-    error_message = "backup_retention_days phải lớn hơn hoặc bằng 0."
+    error_message = "backup_retention_days must be greater than or equal to 0."
   }
 }
 ```
 
-Với giao diện này:
+With this interface:
 
-- `database = null` biểu thị môi trường không yêu cầu thành phần database.
-- Khi object được cung cấp, các thuộc tính bắt buộc như engine version và instance class phải có.
-- Các thuộc tính tùy chọn có giá trị mặc định được nêu rõ trong kiểu object.
-- Không cần thêm `enable_database` vì sự hiện diện của object đã biểu đạt ý định tạo thành phần.
+- `database = null` indicates the environment does not require a database component.
+- When an object is provided, required attributes such as engine version and instance class must be present.
+- Optional attributes have their defaults clearly stated in the object type.
+- There is no need to add `enable_database` because the presence of the object already expresses intent to create the component.
 
-Để dùng `optional(...)` trong object type constraint, cần phiên bản Terraform hỗ trợ thuộc tính tùy chọn trong object type, chẳng hạn Terraform 1.3 trở lên. Module nên khai báo `required_version` tương ứng và ghi rõ phiên bản hỗ trợ.
+To use `optional(...)` in object type constraints, you need a Terraform version supporting optional attributes in object types, such as Terraform 1.3 or later. Modules should declare the corresponding `required_version` and document supported versions.
 
 ```hcl
 terraform {
@@ -158,13 +158,13 @@ terraform {
 }
 ```
 
-Object tùy chọn phù hợp khi các thuộc tính cùng mô tả một thành phần. Không nên tạo một object khổng lồ chứa mọi cấu hình của toàn bộ platform; điều đó chỉ chuyển sự phức tạp từ nhiều boolean sang một cấu trúc lồng nhau khó đọc.
+Optional objects work well when attributes collectively describe a single component. Avoid creating one giant object containing every configuration for an entire platform; that merely shifts complexity from many booleans into a hard-to-read nested structure.
 
-## 5. Gọi module tùy chọn bằng for_each
+## 5. Calling optional modules with for_each
 
-Root module có thể dùng `for_each` với map rỗng hoặc map có một phần tử để tạo module tùy chọn. Cách này giữ địa chỉ module có key rõ ràng và không cần truy cập instance theo chỉ số.
+The root module can use `for_each` with an empty map or a single-element map to create an optional module. This keeps module addresses keyed explicitly and avoids indexing instances by number.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "database" {
@@ -183,26 +183,26 @@ module "database" {
 }
 
 output "database_endpoint" {
-  description = "Endpoint database; null nếu không triển khai database"
+  description = "Database endpoint; null if no database is deployed"
   value       = try(module.database["primary"].endpoint, null)
 }
 ```
 
-Khi `var.database` là null, map `for_each` rỗng và không có module instance. Khi có cấu hình, module được tạo với key `primary`. Output dùng `try` để trả null khi key không tồn tại.
+When `var.database` is `null`, the `for_each` map is empty and no module instance is created. When configuration is provided, the module is created with the key `primary`. The output uses `try` to return `null` when the key does not exist.
 
-Nếu cần nhiều database có danh tính riêng, input có thể là map theo tên thay vì một object tùy chọn đơn. Khi đó output nên là map cùng key để người gọi biết endpoint nào thuộc database nào.
+If multiple databases with distinct identities are needed, the input can be a named map instead of a single optional object. Outputs should then be a map using the same keys so callers know which endpoint belongs to which database.
 
-Không nên dùng `for_each` chỉ để né một boolean nếu thành phần thực tế luôn tồn tại. Chọn cách biểu diễn theo ý nghĩa nghiệp vụ và vòng đời của thành phần.
+Do not use `for_each` merely to dodge a boolean if the component actually always exists. Choose the representation based on business meaning and component lifecycle.
 
-## 6. Gom các thuộc tính liên quan thành object có kiểu
+## 6. Grouping related attributes into typed objects
 
-Một số module cần nhiều input vì thành phần thực sự có nhiều thuộc tính. Có thể nhóm chúng thành object khi các thuộc tính thường được hiểu và thay đổi cùng nhau.
+Some modules require many inputs because the component genuinely has many attributes. You can group them into an object when attributes are typically understood and changed together.
 
-Ví dụ cấu hình logging:
+Example logging configuration:
 
 ```hcl
 variable "logging" {
-  description = "Cấu hình log cho dịch vụ"
+  description = "Logging configuration for the service"
   type = object({
     retention_days = optional(number, 30)
     format         = optional(string, "json")
@@ -212,17 +212,17 @@ variable "logging" {
 
   validation {
     condition     = var.logging.retention_days >= 1
-    error_message = "retention_days phải ít nhất là 1 ngày."
+    error_message = "retention_days must be at least 1 day."
   }
 
   validation {
     condition     = contains(["json", "text"], var.logging.format)
-    error_message = "format chỉ nhận json hoặc text."
+    error_message = "format only accepts json or text."
   }
 }
 ```
 
-Lời gọi module trở nên gọn hơn:
+The module call becomes cleaner:
 
 ```hcl
 module "application" {
@@ -234,17 +234,17 @@ module "application" {
 }
 ```
 
-Nhóm object nên có ý nghĩa riêng như `logging`, `network`, `scaling` hoặc `database`. Tránh tên chung chung như `options`, `settings` hoặc `advanced` nếu người gọi không biết những thuộc tính nào nằm bên trong.
+Object groups should carry distinct meanings such as `logging`, `network`, `scaling`, or `database`. Avoid generic names like `options`, `settings`, or `advanced` when callers cannot tell which attributes live inside.
 
-Đừng gom hai thuộc tính không liên quan chỉ để giảm số input variable. Object tốt giúp người gọi hiểu một khái niệm; object xấu chỉ che giấu một danh sách biến dài.
+Do not bundle two unrelated attributes just to reduce input variable count. Good objects help callers grasp a single concept; bad objects merely hide a long variable list.
 
-## 7. Dùng optional attribute và default có chủ đích
+## 7. Using optional attributes and intentional defaults
 
-Thuộc tính tùy chọn giúp module đưa ra mặc định hợp lý cho các chi tiết ít khi cần tùy chỉnh. Ví dụ:
+Optional attributes allow a module to provide sensible defaults for details rarely needing customization. Example:
 
 ```hcl
 variable "scaling" {
-  description = "Cấu hình mở rộng của dịch vụ"
+  description = "Service scaling configuration"
   type = object({
     min_capacity = optional(number, 2)
     max_capacity = optional(number, 6)
@@ -257,7 +257,7 @@ variable "scaling" {
       var.scaling.min_capacity >= 0 &&
       var.scaling.max_capacity >= var.scaling.min_capacity
     )
-    error_message = "max_capacity phải lớn hơn hoặc bằng min_capacity."
+    error_message = "max_capacity must be greater than or equal to min_capacity."
   }
 
   validation {
@@ -265,12 +265,12 @@ variable "scaling" {
       var.scaling.cpu_target > 0 &&
       var.scaling.cpu_target <= 100
     )
-    error_message = "cpu_target phải nằm trong khoảng lớn hơn 0 đến 100."
+    error_message = "cpu_target must be greater than 0 and up to 100."
   }
 }
 ```
 
-Người gọi có thể chỉ truyền giá trị cần thay đổi:
+Callers can pass only the values they want to override:
 
 ```hcl
 module "application" {
@@ -283,13 +283,13 @@ module "application" {
 }
 ```
 
-Các thuộc tính không được truyền sẽ nhận default đã khai báo trong object type. Điều này làm giao diện dễ dùng hơn nhưng mặc định phải được chọn có chủ đích, có tài liệu và phù hợp với chi phí/rủi ro vận hành.
+Omitted attributes receive the defaults declared in the object type. This makes the interface easier to use, though defaults must be chosen deliberately, documented, and aligned with operational cost and risk.
 
-Tránh dùng default quá rộng khiến module tự tạo tài nguyên tốn chi phí hoặc mở quyền truy cập mà người gọi không nhận ra. Những lựa chọn có ảnh hưởng lớn tới bảo mật, dữ liệu hoặc chi phí nên được biểu đạt rõ trong input hoặc có mặc định an toàn được giải thích.
+Avoid overly broad defaults that cause the module to provision expensive resources or open access permissions without the caller realizing it. Choices with major security, data, or cost impact should be explicitly expressed in inputs or carry well-explained safe defaults.
 
-## 8. Tránh các cờ boolean phụ thuộc lẫn nhau
+## 8. Avoiding mutually dependent boolean flags
 
-Một giao diện khó hiểu thường có các cờ chỉ hợp lệ trong một số tổ hợp:
+A confusing interface often has flags that are only valid in specific combinations:
 
 ```hcl
 variable "enable_database" {
@@ -308,7 +308,7 @@ variable "enable_backup" {
 }
 ```
 
-Nếu read replica và backup chỉ có ý nghĩa khi database tồn tại, cần kiểm tra quan hệ này. Nhưng tốt hơn là đưa replica và backup vào cấu hình database:
+If read replicas and backups only make sense when the database exists, that relationship must be validated. Better yet, place replica and backup configurations inside the database configuration:
 
 ```hcl
 variable "database" {
@@ -326,17 +326,17 @@ variable "database" {
 }
 ```
 
-Khi database không tồn tại, các cấu hình backup và replica cũng không có nơi để gắn vào. Khi database tồn tại, các cấu hình con biểu đạt rõ quan hệ phụ thuộc của chúng.
+When the database does not exist, backup and replica configurations have nowhere to attach. When the database exists, child objects clearly express their dependency relationship.
 
-Nếu có các lựa chọn loại trừ nhau, hãy dùng kiểu dữ liệu hoặc cấu trúc biểu đạt đúng ý nghĩa. Ví dụ một endpoint có thể có một trong các chế độ `internal` hoặc `public`; đừng tạo hai boolean `enable_internal` và `enable_public` rồi cho phép cả hai cùng true mà không có quy tắc.
+If options are mutually exclusive, use a data type or structure that reflects that meaning. For instance, an endpoint can be either `internal` or `public`; do not create two booleans `enable_internal` and `enable_public` and allow both to be `true` without rules.
 
-Với trường hợp thực sự có nhiều chế độ, một string enum hoặc object theo biến thể có thể rõ hơn, nhưng cần validation và tài liệu giải thích từng lựa chọn.
+When multiple modes genuinely exist, a string enum or variant-based object can be clearer, provided validations and documentation explain every choice.
 
-## 9. Khi nào nên dùng enum hoặc module chuyên biệt?
+## 9. When to use an enum vs. specialized modules
 
-Một biến `mode` có thể phù hợp khi các chế độ là những biến thể của cùng một thành phần và chia sẻ phần lớn hợp đồng. Ví dụ một dịch vụ có thể chạy theo chế độ `web` hoặc `worker` với các thuộc tính chung như tên, image và environment.
+A `mode` variable can work when modes are variants of the same component sharing most of the contract. For example, a service might run in `web` or `worker` mode with shared attributes like name, image, and environment.
 
-Tuy nhiên, nếu mỗi mode tạo ra một kiến trúc khác nhau, nhiều điều kiện sẽ dồn vào một module:
+However, if each mode produces a different architecture, many conditionals pile up inside one module:
 
 ```hcl
 variable "deployment_mode" {
@@ -345,14 +345,14 @@ variable "deployment_mode" {
 
   validation {
     condition     = contains(["web", "worker", "scheduled"], var.deployment_mode)
-    error_message = "deployment_mode phải là web, worker hoặc scheduled."
+    error_message = "deployment_mode must be web, worker, or scheduled."
   }
 }
 ```
 
-Đây là cách có thể chấp nhận nếu các mode thực sự là biến thể của cùng một thành phần và khác biệt được giới hạn. Nếu `web`, `worker` và `scheduled` có resource, quyền, scaling và lifecycle khác nhau đáng kể, nên tách thành các module chuyên biệt và để root module chọn module cần dùng.
+This is acceptable if the modes are truly variants of the same component with limited differences. If `web`, `worker`, and `scheduled` differ significantly in resources, permissions, scaling, and lifecycle, split them into specialized modules and let the root module pick which module to use.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "web_service" {
@@ -380,13 +380,13 @@ module "scheduled_job" {
 }
 ```
 
-Ví dụ trên dùng cùng biến `deployment_mode` đã khai báo ở phần trước để lựa chọn một module. Các module chuyên biệt cần có input tương ứng với trách nhiệm của chúng. Nếu nhiều nhánh có cùng output, có thể chuẩn hóa output ở root module để người dùng downstream không phải biết chi tiết module nào được gọi.
+The example above uses the same `deployment_mode` variable declared earlier to select one module. Specialized modules should have inputs matching their responsibilities. If multiple branches share the same outputs, those outputs can be normalized in the root module so downstream consumers do not need to know which module was invoked.
 
-Không nên tạo một module mới cho mỗi giá trị enum nếu khác biệt chỉ là một thuộc tính đơn giản. Ranh giới module phải giúp giảm độ phức tạp tổng thể.
+Do not create a new module for every enum value if the difference is merely a simple attribute. Module boundaries should reduce overall complexity.
 
-## 10. Giữ module tập trung và để root module làm composition
+## 10. Keeping modules focused and letting the root module handle composition
 
-Một reusable child module nên quản lý một thành phần hoặc một nhóm tài nguyên có trách nhiệm rõ ràng. Root module hoặc một composition module có thể kết nối các thành phần:
+A reusable child module should manage one component or resource group with a clear responsibility. The root module or a composition module can connect components:
 
 ```hcl
 module "network" {
@@ -411,28 +411,28 @@ module "monitoring" {
 }
 ```
 
-Các tham chiếu output tạo phụ thuộc ngầm giữa module. Terraform có thể suy ra thứ tự cần thiết mà không cần thêm `depends_on` nếu dữ liệu đã thể hiện quan hệ.
+Output references create implicit dependencies between modules. Terraform can infer the required order without adding `depends_on` when data already expresses the relationship.
 
-Composition module có thể hữu ích khi một tổ chức thường xuyên triển khai cùng một kiến trúc. Tuy nhiên, nó nên là lớp kết hợp rõ ràng, có input/output phù hợp và không biến thành một module khổng lồ chứa mọi tùy chọn có thể tưởng tượng.
+Composition modules can be helpful when an organization frequently deploys the same architecture. However, they should remain explicit wiring layers with appropriate inputs/outputs and not turn into giant modules packing every conceivable option.
 
-## 11. Thiết kế input variable dễ hiểu
+## 11. Designing understandable input variables
 
-Một input variable tốt có tên cụ thể, mô tả mục đích, kiểu dữ liệu và validation phù hợp. Hãy thiết kế theo các nguyên tắc:
+A good input variable has a specific name, purpose description, data type, and suitable validations. Design according to these principles:
 
-- Dùng tên phản ánh khái niệm nghiệp vụ, chẳng hạn `database`, `network` hoặc `logging`.
-- Đặt description cho biến và thuộc tính quan trọng.
-- Dùng type constraint để loại bỏ đầu vào không đúng cấu trúc.
-- Dùng optional attribute cho chi tiết có default hợp lý.
-- Dùng `null` có chủ đích để biểu đạt không cung cấp hoặc không triển khai thành phần.
-- Thêm validation cho miền giá trị và quan hệ giữa các thuộc tính.
-- Tránh tên boolean mơ hồ như `enabled`, `advanced`, `custom` nếu không nói rõ tính năng nào.
-- Không lặp cùng một thông tin ở nhiều biến nếu có thể lấy từ một nguồn có thẩm quyền.
+- Use names reflecting domain concepts, such as `database`, `network`, or `logging`.
+- Write descriptions for variables and important attributes.
+- Use type constraints to reject malformed inputs.
+- Use optional attributes for details with sensible defaults.
+- Use `null` deliberately to express omitting or not deploying a component.
+- Add validations for value ranges and cross-attribute relationships.
+- Avoid vague boolean names like `enabled`, `advanced`, or `custom` unless the feature is clear.
+- Do not repeat the same information across multiple variables if it can be derived from a single authoritative source.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "network" {
-  description = "Thông tin mạng mà dịch vụ sử dụng"
+  description = "Network information used by the service"
   type = object({
     vpc_id             = string
     private_subnet_ids = set(string)
@@ -441,18 +441,18 @@ variable "network" {
 
   validation {
     condition     = length(var.network.private_subnet_ids) > 0
-    error_message = "Cần ít nhất một private subnet."
+    error_message = "At least one private subnet is required."
   }
 }
 ```
 
-Tên `network` có ý nghĩa vì các thuộc tính cùng mô tả kết nối mạng của dịch vụ. `assign_public_ip` vẫn là boolean hợp lệ vì nó là một lựa chọn cụ thể của cấu hình network, không phải một cờ bật/tắt cả nhóm tài nguyên độc lập.
+The name `network` is meaningful because its attributes collectively describe the service's network connectivity. `assign_public_ip` remains a valid boolean because it is a specific option of the network configuration, not a flag toggling an entire independent resource group.
 
-## 12. Validation cho các cấu hình liên quan
+## 12. Validating related configurations
 
-Khi một object chứa nhiều thuộc tính có quan hệ, validation giúp báo lỗi gần input thay vì để provider trả lỗi khó hiểu ở bước apply.
+When an object contains multiple related attributes, validations help catch errors near the input instead of letting the provider return obscure errors during `apply`.
 
-Ví dụ kiểm tra scaling:
+Example scaling validation:
 
 ```hcl
 variable "scaling" {
@@ -467,65 +467,65 @@ variable "scaling" {
       var.scaling.min_capacity <= var.scaling.desired &&
       var.scaling.desired <= var.scaling.max_capacity
     )
-    error_message = "desired phải nằm giữa min_capacity và max_capacity."
+    error_message = "desired must be between min_capacity and max_capacity."
   }
 }
 ```
 
-Với điều kiện phụ thuộc vào resource hoặc giá trị chỉ có trong quá trình plan, có thể dùng precondition hoặc postcondition ở lifecycle phù hợp. Validation thường phù hợp cho tính hợp lệ của input; precondition phù hợp cho điều kiện phải đúng trước thao tác resource; postcondition kiểm tra kết quả sau khi provider đọc hoặc tạo đối tượng.
+For conditions depending on resources or values only available during plan, use `precondition` or `postcondition` inside the appropriate lifecycle block. Input `validation` suits input validity; `precondition` suits conditions that must hold before resource actions; `postcondition` checks results after the provider reads or creates an object.
 
-Không dùng validation để tái tạo một hệ thống luật phức tạp mà người gọi không thể hiểu. Nếu cần nhiều quy tắc phụ thuộc lẫn nhau, đó có thể là dấu hiệu module đang nhận quá nhiều trách nhiệm hoặc object đầu vào cần được chia lại.
+Do not use validations to recreate a complex rule system callers cannot understand. Needing many mutually dependent rules may signal that the module holds too many responsibilities or the input object should be split.
 
-## 13. Output là một phần của giao diện module
+## 13. Outputs as part of the module interface
 
-Giao diện module không chỉ có input. Output cũng cần ổn định, dễ hiểu và không buộc người gọi biết cấu trúc nội bộ.
+A module's interface is not just inputs. Outputs must also be stable, easy to understand, and avoid forcing callers to know internal structures.
 
-Một output tốt nên:
+A good output should:
 
-- Công bố các giá trị mà module gọi thực sự cần.
-- Có tên rõ ràng, mô tả ý nghĩa và kiểu kết quả dễ dự đoán.
-- Giữ cấu trúc nhất quán khi số instance thay đổi.
-- Không công bố toàn bộ object resource nếu người gọi chỉ cần một vài thuộc tính.
-- Không vô tình công bố secret hoặc dữ liệu nhạy cảm.
+- Expose values that calling modules actually need.
+- Have a clear name, meaningful description, and predictable result type.
+- Maintain consistent structure when instance counts change.
+- Avoid exposing entire resource objects when callers only need a few attributes.
+- Avoid accidentally exposing secrets or sensitive data.
 
-Ví dụ module network chỉ công bố những giá trị cần cho module khác:
+Example network module exposing only values needed by other modules:
 
 ```hcl
 output "vpc_id" {
-  description = "ID VPC được module network quản lý"
+  description = "VPC ID managed by the network module"
   value       = aws_vpc.main.id
 }
 
 output "application_subnet_ids" {
-  description = "ID các subnet dành cho application"
+  description = "IDs of subnets dedicated to the application"
   value       = [for subnet in aws_subnet.application : subnet.id]
 }
 
 output "application_security_group_id" {
-  description = "Security group ID dành cho application"
+  description = "Security group ID for the application"
   value       = aws_security_group.application.id
 }
 ```
 
-Không nên tạo output `all_resources` chứa toàn bộ thuộc tính của mọi resource. Output như vậy làm lộ chi tiết triển khai và khiến module khó thay đổi nội bộ mà không ảnh hưởng người gọi.
+Avoid creating an `all_resources` output containing every attribute of every resource. Such outputs leak implementation details and make internal changes hard without impacting callers.
 
-Nếu thành phần là tùy chọn, hãy chọn hợp đồng rõ ràng: output đơn có thể là `null`, list có thể rỗng hoặc map có thể không có key. Ghi rõ hành vi đó trong description và tài liệu module.
+If a component is optional, pick a clear contract: a single output can be `null`, a list can be empty, or a map can omit keys. Document that behavior in the description and module documentation.
 
-## 14. Tránh output có kiểu và ý nghĩa thay đổi theo cờ
+## 14. Avoiding outputs whose types and meanings change with flags
 
-Một giao diện khó sử dụng có thể trả cùng một output theo các kiểu khác nhau:
+A difficult-to-use interface might return the same output in different types:
 
-- Khi cờ A bật, output là string.
-- Khi cờ B bật, output là list.
-- Khi cả hai tắt, output là null.
+- When flag A is on, the output is a string.
+- When flag B is on, the output is a list.
+- When both are off, the output is `null`.
 
-Người gọi phải thêm điều kiện để đoán kiểu kết quả. Hãy chuẩn hóa output thành một kiểu ổn định, ví dụ luôn là map theo tên thành phần hoặc luôn là list các endpoint.
+Callers then have to add conditionals to guess the result type. Standardize the output to a stable type—for example, always a map keyed by component name or always a list of endpoints.
 
-Ví dụ map kết quả:
+Example result map:
 
 ```hcl
 output "service_endpoints" {
-  description = "Endpoint theo tên thành phần; map rỗng nếu không có endpoint"
+  description = "Endpoints by component name; empty map if no endpoints exist"
   value = merge(
     {
       application = module.application.endpoint
@@ -538,15 +538,15 @@ output "service_endpoints" {
 }
 ```
 
-Đây là ví dụ composition khi `module.cache` được gọi bằng `for_each`. Trong module thực tế, các key phải có ý nghĩa ổn định và không được thay đổi tùy tiện vì consumer có thể dựa vào chúng.
+This is a composition example where `module.cache` is called with `for_each`. In real modules, keys must have stable meanings and should not be changed arbitrarily because consumers may rely on them.
 
-Đừng chuẩn hóa bằng cách đưa mọi thứ vào một map không có cấu trúc hoặc đặt tên key khó đoán. Output cần giữ hợp đồng rõ ràng, có tài liệu và tương thích với người gọi.
+Do not standardize by stuffing everything into an unstructured map or using unpredictable keys. Outputs need clear, documented contracts compatible with callers.
 
-## 15. Provider configuration và ranh giới module
+## 15. Provider configuration and module boundaries
 
-Module con tái sử dụng nên khai báo provider requirement và nhận provider configuration từ root module. Không nên nhúng thông tin xác thực hoặc cấu hình provider riêng vào child module dùng chung.
+Reusable child modules should declare provider requirements and receive provider configurations from the root module. Avoid embedding credentials or separate provider configurations inside shared child modules.
 
-Ví dụ root module cấu hình provider:
+Example root module provider setup:
 
 ```hcl
 provider "aws" {
@@ -575,53 +575,53 @@ module "security_controls" {
 }
 ```
 
-Child module khai báo `required_providers` với source address và version constraint phù hợp. Nếu module cần provider alias, khai báo `configuration_aliases` trong `required_providers` và để root module truyền alias qua `providers` map.
+Child modules declare `required_providers` with appropriate source addresses and version constraints. If a module requires provider aliases, declare `configuration_aliases` inside `required_providers` and let the root module pass aliases via the `providers` map.
 
-Child module tái sử dụng không nên chứa block `provider` có cấu hình riêng như một cách tự chọn credential hoặc region. Legacy child module tự định nghĩa provider configuration có thể không tương thích với `count`, `for_each` hoặc `depends_on` trên module call và làm việc composition khó kiểm soát.
+Reusable child modules should not include configured `provider` blocks to select credentials or regions themselves. Legacy child modules defining their own provider configurations may be incompatible with `count`, `for_each`, or `depends_on` on module calls and make composition harder to control.
 
-## 16. Giữ giao diện module tương thích qua các phiên bản
+## 16. Keeping module interfaces compatible across versions
 
-Module là một hợp đồng giữa người cung cấp và người sử dụng. Khi thay đổi input hoặc output, cần đánh giá ảnh hưởng tới các root module đang gọi nó.
+A module is a contract between provider and consumer. When changing inputs or outputs, assess the impact on root modules calling it.
 
-Các thay đổi có thể phá vỡ tương thích:
+Changes that can break compatibility:
 
-- Đổi tên input variable hoặc output.
-- Đổi type của input hoặc output.
-- Đổi ý nghĩa mặc định.
-- Chuyển output từ string sang object hoặc ngược lại.
-- Thay đổi key của map output.
-- Thay đổi hành vi null/empty.
-- Thêm validation làm các cấu hình trước đây không hợp lệ.
-- Thay đổi resource address khiến Terraform hiểu nhầm là resource mới.
+- Renaming input variables or outputs.
+- Changing input or output types.
+- Changing default meanings.
+- Switching an output from string to object or vice versa.
+- Changing map output keys.
+- Changing null/empty behavior.
+- Adding validations that invalidate previously accepted configurations.
+- Changing resource addresses such that Terraform treats them as new resources.
 
-Các nguyên tắc quản lý phiên bản:
+Version management principles:
 
-1. Ưu tiên bổ sung input tùy chọn có default an toàn khi cần thêm khả năng mới.
-2. Giữ tên, type và semantics của input/output hiện có nếu không có lý do phá vỡ tương thích.
-3. Đánh dấu input cũ là deprecated trong description và tài liệu trước khi loại bỏ.
-4. Nếu có breaking change, phát hành phiên bản major mới theo chính sách versioning của module.
-5. Cung cấp hướng dẫn nâng cấp và ví dụ chuyển đổi.
-6. Dùng `moved` block khi refactor địa chỉ resource/module mà cần giữ binding state.
+1. Prefer adding optional inputs with safe defaults when introducing new capabilities.
+2. Preserve names, types, and semantics of existing inputs/outputs unless there is a reason to break compatibility.
+3. Mark old inputs as deprecated in descriptions and documentation before removal.
+4. If breaking changes occur, release a new major version according to the module's versioning policy.
+5. Provide upgrade guides and conversion examples.
+6. Use `moved` blocks when refactoring resource/module addresses while preserving state bindings.
 
-Không nên thêm một boolean mới chỉ để giữ tương thích với một thiết kế cũ nếu nó làm giao diện ngày càng khó hiểu. Có thể lên kế hoạch deprecate và loại bỏ cờ cũ trong phiên bản major tiếp theo.
+Do not add a new boolean solely to maintain backward compatibility with an old design if it makes the interface increasingly convoluted. Plan to deprecate and remove the old flag in the next major version.
 
-## 17. Refactor module mà không tạo thay đổi hạ tầng ngoài dự kiến
+## 17. Refactoring modules without unintended infrastructure changes
 
-Khi tách một module lớn thành nhiều module nhỏ, địa chỉ resource có thể thay đổi. Ví dụ địa chỉ cũ:
+When splitting a large module into smaller modules, resource addresses can change. Example old address:
 
 ```text
 module.application_platform.aws_db_instance.main
 ```
 
-Sau khi tách database thành module riêng, địa chỉ mới có thể là:
+After extracting the database into its own module, the new address might be:
 
 ```text
 module.database.aws_db_instance.main
 ```
 
-Nếu chỉ di chuyển block HCL, Terraform có thể xem địa chỉ cũ đã bị bỏ và địa chỉ mới cần tạo. Cần khai báo chuyển địa chỉ bằng `moved` block phù hợp hoặc thực hiện quy trình state migration có backup, review và kế hoạch rollback.
+If you only move HCL blocks, Terraform may see the old address removed and the new address needing creation. You must declare the address transition using an appropriate `moved` block or execute a state migration workflow with backups, reviews, and a rollback plan.
 
-Ví dụ moved block ở root module:
+Example `moved` block in the root module:
 
 ```hcl
 moved {
@@ -630,15 +630,15 @@ moved {
 }
 ```
 
-Địa chỉ `from` và `to` phải phản ánh chính xác địa chỉ cũ và mới trong state. Trước khi apply, chạy plan để xác nhận Terraform nhận diện thao tác là move thay vì destroy/create. Với thay đổi state phức tạp hoặc nhiều workspace, cần có kế hoạch migration riêng và kiểm tra từng state.
+The `from` and `to` addresses must accurately reflect the old and new addresses in state. Before applying, run `plan` to confirm Terraform recognizes the operation as a move rather than destroy/create. For complex state changes or multiple workspaces, establish a dedicated migration plan and verify each state.
 
-Không xóa module cũ hoặc bỏ moved block ngay khi chưa xác nhận mọi môi trường đã chuyển đổi. Module được dùng chung có thể có nhiều state và mỗi state cần được nâng cấp theo nhịp riêng.
+Do not delete the old module or remove `moved` blocks before confirming all environments have migrated. Shared modules may back many states, each upgrading on its own schedule.
 
-## 18. Khi nào dynamic block làm giao diện khó hiểu hơn?
+## 18. When do dynamic blocks make interfaces harder to understand?
 
-`dynamic` block giúp sinh các nested block theo collection. Nó hữu ích khi số lượng block thực sự thay đổi, nhưng không nên dùng để biến mọi cấu hình thành một ngôn ngữ tổng quát khó hiểu.
+`dynamic` blocks generate nested blocks from a collection. They are useful when the number of blocks genuinely varies, but should not be used to turn every configuration into an obscure generic language.
 
-Ví dụ có thể hợp lý khi module nhận nhiều rule ingress:
+For example, it can be reasonable when a module accepts multiple ingress rules:
 
 ```hcl
 variable "ingress_rules" {
@@ -670,24 +670,24 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Đây là giao diện phù hợp nếu người gọi thật sự cần cung cấp một tập rule. Tuy nhiên, nếu module có nhiều nested object lồng nhau, nhiều trường tùy chọn và nhiều quy tắc điều kiện để sinh các block không liên quan, hãy cân nhắc tách trách nhiệm hoặc dùng resource riêng theo pattern provider hỗ trợ.
+This is an appropriate interface if callers truly need to supply a rule set. However, if a module relies on deeply nested objects, many optional fields, and complex conditional rules to generate unrelated blocks, consider splitting responsibilities or using standalone resources following provider-supported patterns.
 
-Một giao diện tốt không phải giao diện có ít dòng HCL nhất. Nó là giao diện mà người gọi có thể hiểu và dự đoán kết quả mà không phải đọc toàn bộ implementation.
+A good interface is not the one with the fewest lines of HCL. It is the interface callers can understand and predict without reading the entire implementation.
 
-## 19. Tài liệu và ví dụ là một phần của giao diện
+## 19. Documentation and examples are part of the interface
 
-Module dễ sử dụng cần có tài liệu trả lời được:
+An easy-to-use module needs documentation that answers:
 
-- Module quản lý thành phần nào và không quản lý điều gì?
-- Input bắt buộc là gì, input nào tùy chọn?
-- `null`, default và collection rỗng có ý nghĩa gì?
-- Những tổ hợp cấu hình nào hợp lệ?
-- Output nào có thể null hoặc rỗng?
-- Provider nào cần được truyền vào?
-- Phiên bản Terraform/provider tối thiểu là gì?
-- Thay đổi input/output có thể tác động state như thế nào?
+- Which components does the module manage and what does it not manage?
+- Which inputs are required and which are optional?
+- What do `null`, defaults, and empty collections mean?
+- Which configuration combinations are valid?
+- Which outputs can be `null` or empty?
+- Which providers must be passed in?
+- What are the minimum Terraform/provider versions?
+- How can input/output changes affect state?
 
-Nên cung cấp ví dụ nhỏ cho các trường hợp phổ biến thay vì một ví dụ duy nhất bật mọi tính năng:
+Provide small examples for common scenarios rather than a single example turning on every feature:
 
 ```text
 examples/
@@ -697,29 +697,29 @@ examples/
   production/
 ```
 
-Ví dụ tối thiểu cho thấy module có thể dùng với ít input nhất. Ví dụ có database hoặc cache minh họa cách composition. Ví dụ production nên giải thích những lựa chọn có ảnh hưởng đến bảo mật, tính sẵn sàng và chi phí.
+The minimal example shows the module used with the fewest inputs. Examples with a database or cache illustrate composition. Production examples should explain choices impacting security, availability, and cost.
 
-Ví dụ phải phản ánh đúng interface hiện tại. Khi thay đổi input, cập nhật ví dụ và tài liệu cùng lúc để người dùng không học theo một hợp đồng đã lỗi thời.
+Examples must reflect the current interface. Whenever inputs change, update examples and documentation simultaneously so users do not learn an outdated contract.
 
-## 20. Kiểm tra chất lượng giao diện module
+## 20. Checking module interface quality
 
-Review module nên tập trung vào cách người dùng gọi module, không chỉ số lượng resource bên trong.
+Module reviews should focus on how users invoke the module, not just the number of internal resources.
 
-Một checklist review:
+Review checklist:
 
-- [ ] Mỗi module có một trách nhiệm và vòng đời dễ giải thích.
-- [ ] Các thành phần độc lập có thể được composition ở root module.
-- [ ] Không có boolean trùng lặp với sự hiện diện của object cấu hình.
-- [ ] Boolean còn lại mô tả một lựa chọn cụ thể, không bật/tắt cả subsystem.
-- [ ] Object input có tên, type, description và default rõ ràng.
-- [ ] Validation phát hiện các giá trị hoặc tổ hợp không hợp lệ.
-- [ ] Output có type và semantics ổn định.
-- [ ] Module con nhận provider từ caller và không chứa credential.
-- [ ] Có ví dụ tối thiểu và ví dụ cho các thành phần tùy chọn.
-- [ ] Có hướng dẫn versioning, deprecation và migration.
-- [ ] Refactor địa chỉ resource có kế hoạch bảo vệ state.
+- [ ] Each module has an easily explainable responsibility and lifecycle.
+- [ ] Independent components can be composed in the root module.
+- [ ] No booleans duplicate the presence of a configuration object.
+- [ ] Remaining booleans describe a specific option rather than toggling an entire subsystem.
+- [ ] Input objects have clear names, types, descriptions, and defaults.
+- [ ] Validations catch invalid values or combinations.
+- [ ] Outputs have stable types and semantics.
+- [ ] Child modules receive providers from callers and contain no credentials.
+- [ ] Minimal examples and examples for optional components exist.
+- [ ] Versioning, deprecation, and migration guidance are documented.
+- [ ] Resource address refactoring has a state protection plan.
 
-Các bước kiểm tra kỹ thuật thường dùng:
+Common technical verification steps:
 
 ```bash
 terraform fmt -check
@@ -727,31 +727,31 @@ terraform validate
 terraform plan
 ```
 
-Với module có nhiều nhánh tùy chọn, cần kiểm tra ít nhất trường hợp không có thành phần tùy chọn, trường hợp chỉ bật một thành phần, và các tổ hợp được hỗ trợ. Có thể dùng `terraform test` hoặc các kiểm thử module trong CI để xác minh input validation, output và hành vi plan. Bài này không chạy các lệnh kiểm tra; đây là quy trình tham khảo để nhóm áp dụng trong repository thực tế.
+For modules with multiple optional branches, test at least the case with no optional components, the case with a single optional component enabled, and supported combinations. You can use `terraform test` or CI module tests to verify input validations, outputs, and plan behavior. This lesson does not run those verification commands; this is a reference workflow for teams to adopt in actual repositories.
 
-Không cần kiểm thử mọi tổ hợp boolean nếu thiết kế đã loại bỏ các tổ hợp vô nghĩa. Mục tiêu là kiểm tra các cấu hình được hỗ trợ và những biên quan trọng của interface.
+There is no need to test every boolean combination once the design eliminates nonsensical combinations. The goal is to test supported configurations and key interface boundaries.
 
-## 21. Quy trình refactor một module quá nhiều cờ
+## 21. Workflow for refactoring an over-flagged module
 
-Khi gặp module có giao diện phức tạp, có thể tiến hành theo các bước:
+When encountering a module with a complex interface, proceed through these steps:
 
-1. Liệt kê input, output và resource mà mỗi input điều khiển.
-2. Đánh dấu các cờ phụ thuộc lẫn nhau hoặc tạo tổ hợp không hợp lệ.
-3. Nhóm input theo thành phần và trách nhiệm: network, database, cache, logging, scaling.
-4. Xác định thành phần có vòng đời độc lập để tách module.
-5. Chuyển cấu hình chi tiết thành object có type constraint và optional attribute phù hợp.
-6. Dùng `null` hoặc collection rỗng để biểu đạt sự vắng mặt của thành phần theo một hợp đồng nhất quán.
-7. Giữ output ổn định và có mô tả rõ.
-8. Thêm validation cho các điều kiện nghiệp vụ còn lại.
-9. Thiết kế migration state bằng `moved` block hoặc quy trình state migration khi địa chỉ thay đổi.
-10. Cập nhật ví dụ, tài liệu, version constraint và hướng dẫn nâng cấp.
-11. Chạy kiểm tra cho các cấu hình được hỗ trợ và review plan ở từng môi trường trước khi apply.
+1. List inputs, outputs, and the resources each input controls.
+2. Flag mutually dependent flags or those producing invalid combinations.
+3. Group inputs by component and responsibility: network, database, cache, logging, scaling.
+4. Identify components with independent lifecycles to split into separate modules.
+5. Convert detailed configurations into typed objects with appropriate optional attributes.
+6. Use `null` or empty collections to represent component absence under a consistent contract.
+7. Keep outputs stable and clearly documented.
+8. Add validations for remaining business rules.
+9. Design state migration using `moved` blocks or a state migration procedure when addresses change.
+10. Update examples, documentation, version constraints, and upgrade guides.
+11. Run checks on supported configurations and review plans in each environment before applying.
 
-Refactor nên được chia thành các thay đổi nhỏ có thể review. Nếu vừa thay đổi giao diện, vừa chuyển địa chỉ resource, vừa đổi provider hoặc backend trong một lần, sẽ khó xác định nguyên nhân khi plan có hành động ngoài dự kiến.
+Refactorings should be broken into small, reviewable changes. Changing the interface, moving resource addresses, and switching providers or backends all at once makes it hard to pinpoint the cause when a plan produces unexpected actions.
 
-## 22. Ví dụ trước và sau khi thiết kế lại
+## 22. Before and after redesign example
 
-Giả sử module cũ quản lý ứng dụng, database và cache với nhiều cờ:
+Suppose an old module manages application, database, and cache with many flags:
 
 ```hcl
 module "platform" {
@@ -768,7 +768,7 @@ module "platform" {
 }
 ```
 
-Sau khi phân tích, nhóm nhận thấy database, cache và monitoring có vòng đời riêng. Giao diện mới có thể tách chúng:
+After analysis, the team sees that database, cache, and monitoring have separate lifecycles. The new interface can separate them:
 
 ```hcl
 module "application" {
@@ -811,39 +811,39 @@ module "monitoring" {
 }
 ```
 
-Ví dụ giả định `var.database` và `var.cache` là object tùy chọn có type constraint được khai báo ở root module. Backup là một phần cấu hình database; monitoring được composition riêng. Người gọi có thể đọc lời gọi module và thấy ngay những thành phần nào được triển khai.
+The example assumes `var.database` and `var.cache` are optional objects with type constraints declared in the root module. Backups are part of the database configuration; monitoring is composed separately. Callers can read the module calls and immediately see which components are deployed.
 
-Thiết kế mới không nhất thiết giảm tổng số dòng HCL. Giá trị của nó nằm ở chỗ mỗi module có trách nhiệm rõ, các thành phần có thể thay đổi độc lập và giao diện của từng thành phần chỉ chứa các lựa chọn liên quan.
+The new design does not necessarily reduce total HCL lines. Its value lies in giving each module a clear responsibility, allowing components to evolve independently, and ensuring each component's interface contains only relevant choices.
 
-## 23. Những nhầm lẫn thường gặp
+## 23. Common misconceptions
 
-**"Module càng ít input variable càng tốt."** Không đúng. Module vẫn cần đủ input để diễn đạt cấu hình hợp lệ. Mục tiêu là input có ý nghĩa và nhóm theo trách nhiệm, không phải giảm số lượng bằng mọi giá.
+**"The fewer input variables a module has, the better."** Incorrect. A module still needs enough inputs to express valid configurations. The goal is meaningful inputs grouped by responsibility, not minimizing count at all costs.
 
-**"Mọi boolean đều là dấu hiệu thiết kế xấu."** Không đúng. Boolean phù hợp với một lựa chọn cụ thể, đơn giản của cùng một thành phần, như `multi_az` hoặc `assign_public_ip`.
+**"Every boolean is a sign of bad design."** Incorrect. Booleans fit specific, simple options of a single component, such as `multi_az` or `assign_public_ip`.
 
-**"Chỉ cần gom tất cả biến vào một object là giao diện đã tốt."** Không đúng. Object khổng lồ hoặc lồng sâu có thể khó hiểu hơn nhiều input độc lập. Chỉ nhóm các thuộc tính cùng một khái niệm.
+**"Putting all variables into a single object makes the interface good."** Incorrect. Massive or deeply nested objects can be harder to understand than multiple independent inputs. Only group attributes belonging to a single concept.
 
-**"Dùng null thay cho mọi boolean sẽ giải quyết mọi vấn đề."** Không đúng. `null` phù hợp để biểu đạt thành phần tùy chọn; nó không thay thế các lựa chọn boolean có ý nghĩa bên trong thành phần.
+**"Using null instead of every boolean solves everything."** Incorrect. `null` fits expressing optional components; it does not replace meaningful boolean options within a component.
 
-**"Một module lớn có thể quản lý mọi thành phần để dễ triển khai."** Điều đó thường làm các vòng đời độc lập bị ghép chặt. Hãy dùng root module hoặc composition module để kết hợp các thành phần có trách nhiệm riêng.
+**"One large module can manage all components for easy deployment."** This usually couples independent lifecycles tightly together. Use a root module or composition module to combine components with separate responsibilities.
 
-**"Tách module chỉ là di chuyển block HCL."** Không đúng. Địa chỉ resource có thể thay đổi và tác động đến state. Cần dùng `moved` block hoặc quy trình migration có kiểm soát.
+**"Splitting modules is just moving HCL blocks."** Incorrect. Resource addresses can change and affect state. You must use `moved` blocks or a controlled migration workflow.
 
-**"Output có thể thay đổi kiểu tùy theo tính năng được bật."** Điều này làm consumer khó sử dụng. Hãy giữ kiểu và ý nghĩa output ổn định, dùng null hoặc collection rỗng có chủ đích.
+**"Outputs can change type depending on enabled features."** This makes modules hard for consumers to use. Keep output types and meanings stable, using `null` or empty collections deliberately.
 
-**"Dynamic block làm module linh hoạt hơn trong mọi trường hợp."** Không đúng. Dynamic block hữu ích cho collection nested block thực sự biến thiên, nhưng có thể che giấu một giao diện quá tổng quát.
+**"Dynamic blocks make modules more flexible in all cases."** Incorrect. Dynamic blocks are useful for truly variable nested block collections, but can hide an overly generic interface.
 
-## 24. Tự kiểm tra mức độ hiểu bài
+## 24. Self-check questions
 
-1. Những dấu hiệu nào cho thấy module đang có quá nhiều cờ điều kiện?
-2. Phân biệt boolean mô tả thuộc tính của một thành phần với boolean bật/tắt một subsystem.
-3. Khi nào nên tách database, cache hoặc monitoring thành module riêng?
-4. Cách dùng object tùy chọn để biểu đạt thành phần có thể không được triển khai là gì?
-5. Vì sao `optional(...)` trong object type giúp đơn giản hóa input?
-6. Khi nào nên dùng enum, và khi nào nên tách thành module chuyên biệt?
-7. Vì sao output cần giữ type và semantics ổn định?
-8. `moved` block giúp gì khi refactor module và thay đổi địa chỉ resource?
-9. Những trách nhiệm nào nên nằm ở root module composition thay vì reusable child module?
-10. Cần kiểm tra những trường hợp nào trước khi phát hành phiên bản module mới?
+1. What signs indicate a module has too many conditional flags?
+2. Distinguish between a boolean describing an attribute of a component and a boolean toggling an entire subsystem.
+3. When should database, cache, or monitoring be split into separate modules?
+4. How do you use an optional object to represent a component that may not be deployed?
+5. Why does `optional(...)` in object types help simplify inputs?
+6. When should you use an enum vs. splitting into specialized modules?
+7. Why must outputs maintain stable types and semantics?
+8. How do `moved` blocks help when refactoring modules and changing resource addresses?
+9. Which responsibilities belong in root module composition rather than reusable child modules?
+10. Which scenarios should be tested before releasing a new module version?
 
-Khi trả lời được các câu hỏi này, người học có thể đánh giá độ phức tạp của module interface, tách thành phần theo trách nhiệm, thiết kế input/output có kiểu rõ ràng và refactor module mà vẫn giữ quyền kiểm soát đối với Terraform state và kế hoạch thay đổi hạ tầng.
+When you can answer these questions, you will be able to assess module interface complexity, separate components by responsibility, design clearly typed inputs/outputs, and refactor modules while keeping full control over Terraform state and infrastructure change plans.

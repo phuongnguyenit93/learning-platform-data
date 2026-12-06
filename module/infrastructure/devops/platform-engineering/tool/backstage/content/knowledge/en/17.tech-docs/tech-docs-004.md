@@ -1,16 +1,16 @@
-# Hiểu các bước chuẩn bị nguồn, sinh tài liệu và xuất bản
+# Understanding Preparing, Generating, and Publishing Steps
 
-## 1. Quy trình TechDocs gồm những bước nào?
+## 1. What steps make up the TechDocs workflow?
 
-Để một trang tài liệu xuất hiện trong Backstage, cần thực hiện ba bước chính: **chuẩn bị nguồn (prepare), sinh site tài liệu (generate) và xuất bản site (publish)**. Mỗi bước có đầu vào, đầu ra và trách nhiệm riêng.
+For a documentation page to appear in Backstage, three main steps are performed: **preparing the source (prepare), generating the documentation site (generate), and publishing the site (publish)**. Each step has its own inputs, outputs, and responsibilities.
 
-Trong module **DEVOPS_BACKSTAGE**, TechDocs kết nối tài liệu trong repository với Software Catalog và trang entity. Developer viết Markdown cùng cấu hình MkDocs trong source repository; pipeline lấy đúng source, tạo static site và publish lên storage; `techdocs-backend` đọc site đã publish để TechDocs Reader hiển thị cho người dùng.
+In the **DEVOPS_BACKSTAGE** module, TechDocs connects repository documentation with Software Catalog and the entity page. Developers write Markdown along with MkDocs configuration in the source repository; the pipeline fetches the right source, builds the static site, and publishes it to storage; `techdocs-backend` reads the published site so TechDocs Reader can display it to users.
 
-| Bước | Đầu vào | Công việc | Đầu ra |
+| Step | Inputs | Work | Outputs |
 | --- | --- | --- | --- |
-| **Prepare** | Entity Catalog, `backstage.io/techdocs-ref`, repository hoặc source directory | Xác định nguồn, checkout/đọc file và chuẩn bị workspace | Source tree có `mkdocs.yml` và tài liệu |
-| **Generate** | Source tree, MkDocs config, engine và plugin được phép | Chạy MkDocs/Zensical để tạo static site | HTML, assets, search data và metadata trong thư mục output |
-| **Publish** | Thư mục output, entity reference, storage credentials | Upload site tới publisher tương ứng | Static site được lưu dưới namespace/kind/name của entity |
+| **Prepare** | Catalog entity, `backstage.io/techdocs-ref`, repository or source directory | Locate source, check out/read files, and prepare workspace | Source tree with `mkdocs.yml` and documentation |
+| **Generate** | Source tree, MkDocs config, allowed engine and plugins | Run MkDocs/Zensical to build static site | HTML, assets, search data, and metadata in output directory |
+| **Publish** | Output directory, entity reference, storage credentials | Upload site to the corresponding publisher | Static site stored under the entity's namespace/kind/name |
 
 ```mermaid
 flowchart LR
@@ -24,18 +24,18 @@ flowchart LR
     H --> I[TechDocs Reader]
 ```
 
-Trong kiến trúc CI/CD được khuyến nghị, pipeline của repository thực hiện prepare, generate và publish. Backstage backend chủ yếu đọc static site từ storage. Ở cấu hình local/basic, backend có thể tự prepare, generate và publish khi người dùng mở trang tài liệu.
+In the recommended CI/CD architecture, the repository pipeline handles prepare, generate, and publish. Backstage backend primarily reads the static site from storage. In local/basic configurations, the backend can handle prepare, generate, and publish itself when a user opens a documentation page.
 
-## 2. Chuẩn bị entity và nguồn tài liệu
+## 2. Preparing the entity and documentation source
 
-Trước khi chạy pipeline, cần biết tài liệu thuộc entity nào và source nằm ở đâu. Catalog entity thường khai báo annotation:
+Before running the pipeline, you must know which entity the documentation belongs to and where the source resides. A Catalog entity usually declares the annotation:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -44,29 +44,29 @@ spec:
   owner: group:default/payments-team
 ```
 
-`backstage.io/techdocs-ref` chỉ định vị trí nguồn TechDocs. `dir:.` có nghĩa source tài liệu nằm trong thư mục chứa descriptor `catalog-info.yaml`. Nếu tài liệu nằm trong thư mục con, có thể trỏ tới `dir:./documentation`.
+`backstage.io/techdocs-ref` specifies the TechDocs source location. `dir:.` means the documentation source is in the directory containing the `catalog-info.yaml` descriptor. If documentation is in a subdirectory, it can point to `dir:./documentation`.
 
-Với source được lưu trên SCM, annotation có thể trỏ tới repository URL theo dạng `url:<URL>` mà TechDocs source reader hỗ trợ. Cần bảo đảm host nằm trong SCM integrations và credential có quyền đọc repository private.
+For sources stored in SCM, the annotation can point to a repository URL in the `url:<URL>` format supported by the TechDocs source reader. Ensure the host is in SCM integrations and credentials have permission to read private repositories.
 
-Annotation không thay thế `mkdocs.yml` hoặc nội dung Markdown. Nó chỉ giúp TechDocs xác định nơi lấy source. Nếu source không có cấu hình MkDocs hoặc file tài liệu cần thiết, bước generate sẽ thất bại.
+The annotation does not replace `mkdocs.yml` or Markdown content. It only tells TechDocs where to fetch the source. If the source lacks an MkDocs configuration or required documentation files, the generate step will fail.
 
-## 3. Phân biệt source directory, repository URL và entity reference
+## 3. Distinguishing source directory, repository URL, and entity reference
 
-Ba giá trị thường xuất hiện trong pipeline nhưng có ý nghĩa khác nhau:
+Three values frequently appear in pipelines but carry different meanings:
 
-| Giá trị | Ví dụ | Ý nghĩa |
+| Value | Example | Meaning |
 | --- | --- | --- |
-| Source directory | `.` hoặc `./docs-project` | Thư mục trên runner chứa `mkdocs.yml` và docs source để generate |
-| TechDocs source reference | `dir:.` hoặc `url:https://github.com/acme/payments-api` | Annotation cho biết source tài liệu nằm ở đâu |
-| Entity reference cho publish | `default/Component/payments-api` | Định danh Catalog entity để xác định nơi lưu site trong publisher |
+| Source directory | `.` or `./docs-project` | Directory on the runner containing `mkdocs.yml` and docs source to generate |
+| TechDocs source reference | `dir:.` or `url:https://github.com/acme/payments-api` | Annotation indicating where documentation source is located |
+| Entity reference for publish | `default/Component/payments-api` | Catalog entity identifier determining where the site is stored in the publisher |
 
-`--source-dir` là đường dẫn filesystem của runner, không phải URL Git. `--entity` không phải repository URL; nó xác định site thuộc entity nào. Thứ tự trong `--entity` là **namespace/kind/name**, ví dụ `default/Component/payments-api`.
+`--source-dir` is a filesystem path on the runner, not a Git URL. `--entity` is not a repository URL; it identifies which entity the site belongs to. The order in `--entity` is **namespace/kind/name**, e.g. `default/Component/payments-api`.
 
-Các giá trị entity trong lệnh publish có phân biệt chữ hoa/chữ thường. Nếu entity không khai báo namespace trong Catalog descriptor, dùng `default`. Không đảo thứ tự thành `Component/default/payments-api`.
+Entity values in the publish command are case-sensitive. If the entity does not declare a namespace in the Catalog descriptor, use `default`. Do not invert the order to `Component/default/payments-api`.
 
-## 4. Chuẩn bị cấu trúc repository
+## 4. Preparing the repository structure
 
-Một repository tối thiểu có thể được tổ chức như sau:
+A minimal repository can be organized as follows:
 
 ```text
 payments-api/
@@ -83,44 +83,44 @@ payments-api/
     └── ...
 ```
 
-`mkdocs.yml` nằm trong source directory mà pipeline truyền cho `techdocs-cli generate`. `docs/` là thư mục nội dung mặc định của MkDocs, trừ khi `docs_dir` được đổi trong cấu hình. `catalog-info.yaml` chứa entity reference và annotation `backstage.io/techdocs-ref`.
+`mkdocs.yml` sits in the source directory passed by the pipeline to `techdocs-cli generate`. `docs/` is the default content directory of MkDocs, unless `docs_dir` is changed in configuration. `catalog-info.yaml` holds the entity reference and `backstage.io/techdocs-ref` annotation.
 
-Ví dụ MkDocs config:
+Example MkDocs config:
 
 ```yaml
 site_name: Payments API
-site_description: Hướng dẫn phát triển và vận hành Payments API
+site_description: Development and operations guide for Payments API
 
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
-  - Phát triển: development.md
-  - Vận hành:
-      - Triển khai: operations/deployment.md
-      - Khắc phục sự cố: operations/troubleshooting.md
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Development: development.md
+  - Operations:
+      - Deployment: operations/deployment.md
+      - Troubleshooting: operations/troubleshooting.md
 
 plugins:
   - techdocs-core
 ```
 
-Trước khi generate, kiểm tra tất cả đường dẫn trong `nav` đều tồn tại tương ứng trong `docs_dir`. File Markdown không được tham chiếu có thể vẫn được xử lý tùy cấu hình MkDocs, nhưng sẽ không xuất hiện ở vị trí menu mong muốn.
+Before generating, verify all paths in `nav` exist under `docs_dir`. Unreferenced Markdown files may still be processed depending on MkDocs settings, but will not appear in the desired menu location.
 
-## 5. Bước Prepare trong TechDocs backend
+## 5. The Prepare step in TechDocs backend
 
-Trong luồng backend local, TechDocs **Preparer** lấy source dựa trên `backstage.io/techdocs-ref` và chuẩn bị file cho generator. Có hai loại preparer chính:
+In the local backend flow, the TechDocs **Preparer** fetches source based on `backstage.io/techdocs-ref` and prepares files for the generator. There are two main preparer types:
 
-| Preparer | Cách hoạt động | Đặc điểm |
+| Preparer | How it works | Characteristics |
 | --- | --- | --- |
-| Common Git Preparer | Thực hiện `git clone` repository | Hoạt động với repository URL Git có thể clone; phụ thuộc Git và quyền truy cập network/credential |
-| URL Reader | Dùng API của SCM provider để tải file source | Thường nhanh hơn, tránh clone toàn bộ Git history và được khuyến nghị khi provider được hỗ trợ |
+| Common Git Preparer | Performs `git clone` on the repository | Works with cloneable Git repository URLs; depends on Git and network/credential access |
+| URL Reader | Uses SCM provider APIs to download source files | Usually faster, avoids cloning full Git history, and is recommended when the provider is supported |
 
-Preparer chịu trách nhiệm lấy source; nó không render Markdown thành HTML. Nếu dùng URL Reader, cần cấu hình SCM integration và credential đọc repository. Nếu dùng Git preparer, backend cần truy cập Git host và có cách xác thực phù hợp với repository private.
+The preparer is responsible for fetching source; it does not render Markdown into HTML. If using URL Reader, configure SCM integrations and repository read credentials. If using the Git preparer, the backend needs access to the Git host and appropriate authentication for private repositories.
 
-Trong kiến trúc external CI/CD, bước checkout thường do CI runner thực hiện bằng `actions/checkout`, `git clone` hoặc bước tương đương. Khi đó, pipeline đã chuẩn bị source directory và gọi TechDocs CLI trực tiếp; không cần gọi lại preparer của `techdocs-backend`.
+In the external CI/CD architecture, the checkout step is typically performed by the CI runner using `actions/checkout`, `git clone`, or an equivalent step. The pipeline then has the prepared source directory and calls TechDocs CLI directly; there is no need to invoke `techdocs-backend`'s preparer again.
 
-## 6. Bước Prepare trong CI/CD
+## 6. The Prepare step in CI/CD
 
-CI thường bắt đầu bằng việc checkout đúng repository và branch/commit cần build. Ví dụ GitHub Actions:
+CI usually starts by checking out the exact repository and branch/commit to build. GitHub Actions example:
 
 ```yaml
 steps:
@@ -136,46 +136,46 @@ steps:
       test -f docs/index.md
 ```
 
-`fetch-depth: 1` đủ cho nhiều pipeline chỉ cần build nội dung tại commit hiện tại. Nếu workflow cần Git history, tags hoặc version metadata, điều chỉnh checkout depth theo nhu cầu.
+`fetch-depth: 1` is sufficient for many pipelines that only need to build content at the current commit. If the workflow needs Git history, tags, or version metadata, adjust checkout depth as needed.
 
-Nếu documentation ở repository riêng, checkout repository đó vào một thư mục xác định và truyền thư mục này cho `--source-dir`. Đảm bảo descriptor và entity reference được lấy từ đúng nguồn. Với monorepo có nhiều component, mỗi site cần source directory và entity reference tương ứng; không publish cùng một output vào nhiều entity nếu nội dung không thuộc cùng entity.
+If documentation resides in a separate repository, check out that repository into a specific directory and pass that directory to `--source-dir`. Ensure the descriptor and entity reference come from the right source. For a monorepo with multiple components, each site needs its own source directory and entity reference; do not publish the same output to multiple entities if the content does not belong to the same entity.
 
-## 7. Kiểm tra nguồn trước khi generate
+## 7. Validating source before generating
 
-Một số lỗi có thể phát hiện trước khi chạy generator:
+Several errors can be caught before running the generator:
 
-- `catalog-info.yaml` tồn tại và khai báo đúng `kind`, `metadata.name`, `metadata.namespace`.
-- `backstage.io/techdocs-ref` trỏ đúng thư mục/repository.
-- `mkdocs.yml` nằm trong source directory.
-- `docs_dir` và mọi file trong `nav` đúng đường dẫn.
-- Hình ảnh, file download và relative links trỏ tới tài nguyên tồn tại.
-- Không có secret trong Markdown, YAML hoặc asset.
-- Plugin/extension MkDocs được TechDocs cho phép hoặc đã được review và allowlist.
-- Source tree không chứa symlink trỏ ra ngoài repository tree.
+- `catalog-info.yaml` exists and declares the right `kind`, `metadata.name`, and `metadata.namespace`.
+- `backstage.io/techdocs-ref` points to the right directory/repository.
+- `mkdocs.yml` is inside the source directory.
+- `docs_dir` and all files in `nav` have valid paths.
+- Images, downloads, and relative links point to existing assets.
+- No secrets exist in Markdown, YAML, or assets.
+- MkDocs plugins/extensions are permitted by TechDocs or have been reviewed and allowlisted.
+- The source tree contains no symlinks pointing outside the repository tree.
 
-TechDocs có thể loại bỏ plugin hoặc extension không nằm trong allowlist khi build. Chỉ mở rộng `dangerouslyAllowAdditionalPlugins` hoặc `dangerouslyAllowAdditionalExtensions` cho thành phần đã được kiểm tra; plugin MkDocs có thể thực thi code hoặc gọi network trong lúc build.
+TechDocs may strip plugins or extensions not on the allowlist during build. Only expand `dangerouslyAllowAdditionalPlugins` or `dangerouslyAllowAdditionalExtensions` for vetted components; MkDocs plugins can execute code or make network calls during build.
 
-## 8. Bước Generate: chuyển Markdown thành static site
+## 8. The Generate step: turning Markdown into a static site
 
-Generator nhận source tree và chạy documentation engine. MkDocs là engine mặc định; TechDocs cũng hỗ trợ Zensical qua module tương ứng. Generator tạo HTML, CSS, JavaScript được phép, hình ảnh, search data và metadata để TechDocs Reader hiển thị.
+The generator receives the source tree and runs the documentation engine. MkDocs is the default engine; TechDocs also supports Zensical via the corresponding module. The generator produces HTML, CSS, permitted JavaScript, images, search data, and metadata for TechDocs Reader to display.
 
-TechDocs CLI có lệnh:
+TechDocs CLI provides the command:
 
 ```bash
 techdocs-cli generate
 ```
 
-Các tùy chọn quan trọng:
+Key options:
 
-| Option | Ý nghĩa | Mặc định |
+| Option | Meaning | Default |
 | --- | --- | --- |
-| `--source-dir` | Thư mục chứa `mkdocs.yml` và docs source | `.` |
-| `--output-dir` | Thư mục chứa site đã generate | `./site/` |
-| `--no-docker` | Chạy engine/plugin trong môi trường hiện tại thay vì Docker | Tắt |
-| `--docker-image` | Image generator tùy chỉnh | Image theo engine |
-| `--engine` | Chọn engine, ghi đè annotation engine của entity | Theo annotation, sau đó MkDocs |
+| `--source-dir` | Directory containing `mkdocs.yml` and docs source | `.` |
+| `--output-dir` | Directory containing the generated site | `./site/` |
+| `--no-docker` | Run engine/plugins in current environment instead of Docker | Off |
+| `--docker-image` | Custom generator image | Engine-specific image |
+| `--engine` | Select engine, overriding the entity's engine annotation | Per annotation, then MkDocs |
 
-Ví dụ:
+Example:
 
 ```bash
 techdocs-cli generate \
@@ -183,17 +183,17 @@ techdocs-cli generate \
   --output-dir ./site
 ```
 
-Mặc định CLI dùng Docker và TechDocs container để bảo đảm các dependency của generator được cài đúng. Nếu dùng `--no-docker`, runner phải tự cài đúng MkDocs/Zensical và các plugin cần thiết. Không thêm `--no-docker` chỉ để tránh Docker nếu môi trường runner chưa được chuẩn bị.
+By default, the CLI uses Docker and the TechDocs container to ensure generator dependencies are installed properly. If using `--no-docker`, the runner must install the right MkDocs/Zensical and required plugins itself. Do not add `--no-docker` merely to avoid Docker if the runner environment has not been prepared.
 
-## 9. Chọn documentation engine
+## 9. Selecting a documentation engine
 
-TechDocs CLI chọn engine theo thứ tự:
+TechDocs CLI selects the engine in order:
 
-1. Tham số `--engine` nếu được truyền.
-2. Annotation `backstage.io/techdocs-engine` trong `catalog-info.yaml`.
-3. Engine mặc định là `mkdocs`.
+1. The `--engine` argument if passed.
+2. The `backstage.io/techdocs-engine` annotation in `catalog-info.yaml`.
+3. The default engine, `mkdocs`.
 
-Ví dụ entity chọn MkDocs:
+Example entity selecting MkDocs:
 
 ```yaml
 metadata:
@@ -202,7 +202,7 @@ metadata:
     backstage.io/techdocs-engine: mkdocs
 ```
 
-Nếu tổ chức dùng Zensical và đã đăng ký generator tương ứng:
+If the organization uses Zensical and has registered the corresponding generator:
 
 ```yaml
 metadata:
@@ -211,11 +211,11 @@ metadata:
     backstage.io/techdocs-engine: zensical
 ```
 
-Engine phải được cài và đăng ký trong môi trường build/backend. Nếu entity hoặc cấu hình mặc định chọn engine không có generator tương ứng, build sẽ thất bại. TechDocs ghi engine đã dùng trong `techdocs_metadata.json` của site.
+The engine must be installed and registered in the build/backend environment. If an entity or default config selects an engine without a corresponding generator, the build will fail. TechDocs records the engine used in the site's `techdocs_metadata.json`.
 
-## 10. Xác minh kết quả Generate
+## 10. Verifying Generate output
 
-Sau khi lệnh generate thành công, kiểm tra thư mục output:
+After a successful generate command, inspect the output directory:
 
 ```text
 site/
@@ -232,24 +232,24 @@ site/
 └── techdocs_metadata.json
 ```
 
-Đây là cấu trúc minh họa; tên thư mục và file phụ thuộc navigation, engine và plugin. `techdocs_metadata.json` lưu thông tin site và metadata phục vụ TechDocs, bao gồm content hash/etag được CLI tạo để so sánh nội dung khi publish.
+This is an illustrative structure; folder and file names depend on navigation, engine, and plugins. `techdocs_metadata.json` stores site information and metadata for TechDocs, including the content hash/etag generated by the CLI to compare content during publish.
 
-Trước khi publish, kiểm tra:
+Before publishing, check:
 
-- `site/index.html` tồn tại và không rỗng.
-- Các trang trong navigation đã được tạo.
-- Hình ảnh và asset được copy vào output.
-- Không có file source nhạy cảm hoặc credential trong output.
-- Metadata thể hiện đúng engine và site.
-- Preview site bằng local server hoặc `techdocs-cli serve` cho kết quả đúng.
+- `site/index.html` exists and is non-empty.
+- Pages in navigation have been generated.
+- Images and assets were copied into output.
+- No sensitive source files or credentials appear in output.
+- Metadata reflects the right engine and site.
+- Previewing the site with a local server or `techdocs-cli serve` yields accurate results.
 
-Không sửa trực tiếp file trong `site/` để chữa nội dung. Sửa Markdown hoặc `mkdocs.yml` trong source rồi chạy generate lại; output sẽ bị tạo mới.
+Do not edit files directly in `site/` to fix content. Edit Markdown or `mkdocs.yml` in source and re-run generate; output will be regenerated.
 
-## 11. Bước Publish: đưa static site lên storage
+## 11. The Publish step: uploading the static site to storage
 
-Publish upload thư mục output lên publisher mà Backstage backend có thể đọc. CLI hỗ trợ các loại publisher như AWS S3, Google Cloud Storage và Azure Blob Storage.
+Publish uploads the output directory to a publisher that the Backstage backend can read. The CLI supports publisher types such as AWS S3, Google Cloud Storage, and Azure Blob Storage.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 techdocs-cli publish \
@@ -259,7 +259,7 @@ techdocs-cli publish \
   --directory ./site
 ```
 
-Ví dụ AWS S3:
+AWS S3 example:
 
 ```bash
 techdocs-cli publish \
@@ -269,38 +269,38 @@ techdocs-cli publish \
   --directory ./site
 ```
 
-Các tham số bắt buộc:
+Required parameters:
 
-| Option | Giá trị | Giải thích |
+| Option | Values | Explanation |
 | --- | --- | --- |
-| `--publisher-type` | `awsS3`, `googleGcs`, `azureBlobStorage` | Loại publisher; phải khớp `techdocs.publisher.type` ở backend |
-| `--storage-name` | Bucket hoặc container | Tên storage đích; với AWS/GCS là bucket, Azure là container |
-| `--entity` | `namespace/kind/name` | Entity mà site thuộc về; giá trị phân biệt hoa/thường |
-| `--directory` | `./site` | Thư mục output đã generate; mặc định `./site/` |
+| `--publisher-type` | `awsS3`, `googleGcs`, `azureBlobStorage` | Publisher type; must match `techdocs.publisher.type` on backend |
+| `--storage-name` | Bucket or container | Target storage name; bucket for AWS/GCS, container for Azure |
+| `--entity` | `namespace/kind/name` | Entity the site belongs to; case-sensitive |
+| `--directory` | `./site` | Generated output directory; defaults to `./site/` |
 
-Storage path được tổ chức theo `namespace/kind/name/<files>`. Ví dụ `default/Component/payments-api`. Nếu publish sai entity reference, TechDocs backend sẽ tìm site ở path khác và người dùng có thể thấy trang không có tài liệu.
+Storage paths are organized as `namespace/kind/name/<files>`. For example, `default/Component/payments-api`. If published under the wrong entity reference, the TechDocs backend will look in a different path and users may see a page with no documentation.
 
-Publish không tạo bucket/container cho bạn. Storage phải tồn tại, publisher có credential ghi và backend có quyền đọc nội dung tương ứng.
+Publish does not create the bucket/container for you. Storage must already exist, the publisher must have write credentials, and the backend must have corresponding read permissions.
 
-## 12. Xác thực với storage và phân quyền CI/backend
+## 12. Storage authentication and CI/backend permissions
 
-CI publisher và Backstage reader có hai trách nhiệm khác nhau:
+The CI publisher and Backstage reader have two distinct responsibilities:
 
-| Thành phần | Quyền cần có |
+| Component | Required permissions |
 | --- | --- |
-| CI/CD identity | Ghi/cập nhật site cho entity hoặc prefix được giao |
-| TechDocs backend identity | Đọc site đã publish từ bucket/container |
-| Storage administrator | Tạo bucket/container, lifecycle policy, encryption và access policy |
+| CI/CD identity | Write/update sites for assigned entities or prefixes |
+| TechDocs backend identity | Read published sites from the bucket/container |
+| Storage administrator | Create buckets/containers, lifecycle policies, encryption, and access policies |
 
-Ưu tiên workload identity hoặc cơ chế short-lived credentials của cloud provider. Với AWS, có thể dùng OIDC từ CI để assume role; với GCP/Azure, dùng Workload Identity Federation hoặc managed identity theo môi trường. Tránh lưu access key dài hạn trong Git repository hoặc `app-config.yaml`.
+Prefer workload identity or cloud provider short-lived credentials. On AWS, CI can use OIDC to assume a role; on GCP/Azure, use Workload Identity Federation or managed identities per environment. Avoid storing long-lived access keys in Git repositories or `app-config.yaml`.
 
-Không mở bucket public chỉ để TechDocs hiển thị nội dung. Backend nên đọc storage bằng identity riêng; CI chỉ có quyền ghi prefix cần thiết. Nếu tài liệu nội bộ cần hạn chế người đọc, kiểm soát quyền source repository, storage và Backstage theo mô hình triển khai của tổ chức.
+Do not open buckets publicly just for TechDocs to display content. The backend should read storage using its own identity; CI only needs write permission on required prefixes. If internal documentation requires restricting readers, control source repository, storage, and Backstage permissions according to your organization's deployment model.
 
-## 13. Bỏ qua upload khi nội dung không đổi
+## 13. Skipping upload when content is unchanged
 
-`techdocs-cli generate` tự tính content hash/etag của site và ghi vào `techdocs_metadata.json`. Khi publish với `--skip-if-unchanged`, CLI so sánh etag local với etag đã publish. Nếu giống nhau, upload được bỏ qua để tiết kiệm thời gian và băng thông.
+`techdocs-cli generate` automatically calculates the site's content hash/etag and writes it to `techdocs_metadata.json`. When publishing with `--skip-if-unchanged`, the CLI compares the local etag against the published etag. If they match, the upload is skipped to save time and bandwidth.
 
-Ví dụ:
+Example:
 
 ```bash
 techdocs-cli publish \
@@ -311,11 +311,11 @@ techdocs-cli publish \
   --skip-if-unchanged
 ```
 
-Tùy chọn này hữu ích khi pipeline chạy sau mọi thay đổi source nhưng nội dung tài liệu thực tế không đổi, ví dụ một commit chỉ sửa code. Etag phải được tạo từ bước generate tương ứng; không copy `site/` từ build khác rồi giả định metadata vẫn phản ánh đúng nội dung.
+This option is useful when a pipeline runs on every source change even if documentation content did not actually change, such as a code-only commit. The etag must come from the corresponding generate step; do not copy `site/` from another build and assume metadata still reflects the content accurately.
 
-## 14. Pipeline CI/CD end-to-end
+## 14. End-to-end CI/CD pipeline
 
-Ví dụ GitHub Actions cho một repository chứa docs và Component `payments-api`:
+GitHub Actions example for a repository containing docs and Component `payments-api`:
 
 ```yaml
 name: Generate and publish TechDocs
@@ -365,13 +365,13 @@ jobs:
             --skip-if-unchanged
 ```
 
-Đây là khung tham khảo cho AWS. Cần cấu hình OIDC trust giữa GitHub Actions và AWS role, quyền ghi đúng bucket/prefix, region và repository secrets/variables tương ứng. Với GCS hoặc Azure Blob Storage, thay bước xác thực và `--publisher-type` theo provider.
+This is a reference skeleton for AWS. You must configure OIDC trust between GitHub Actions and the AWS role, write permissions on the right bucket/prefix, region, and corresponding repository secrets/variables. For GCS or Azure Blob Storage, replace the authentication step and `--publisher-type` per provider.
 
-Nếu repository chứa nhiều entity hoặc monorepo, tạo một job/site cho từng entity với source directory và `--entity` riêng. Không để hai pipeline đồng thời publish khác nội dung vào cùng entity/prefix nếu chưa có cơ chế concurrency hoặc serialization.
+If the repository contains multiple entities or is a monorepo, create a job/site for each entity with its own source directory and `--entity`. Do not let two pipelines concurrently publish different content to the same entity/prefix without concurrency control or serialization.
 
-## 15. Cấu hình TechDocs backend để đọc site đã publish
+## 15. Configuring TechDocs backend to read published sites
 
-Khi CI/CD chịu trách nhiệm generate/publish, backend nên dùng external builder:
+When CI/CD is responsible for generate/publish, the backend should use the external builder:
 
 ```yaml
 techdocs:
@@ -383,13 +383,13 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Ví dụ thể hiện nguyên tắc cấu hình; các credential/auth options cụ thể phụ thuộc AWS SDK và môi trường runtime. Backend cần quyền đọc bucket, còn CI role cần quyền ghi. Publisher type và storage name trong CLI phải khớp bucket mà backend cấu hình.
+This example illustrates the configuration pattern; specific credential/auth options depend on the AWS SDK and runtime environment. The backend needs read permission on the bucket, while the CI role needs write permission. Publisher type and storage name in the CLI must match the bucket configured on the backend.
 
-Với `builder: external`, TechDocs backend không generate tài liệu khi người dùng mở trang; nó đọc static site đã publish. Nếu pipeline chưa chạy hoặc publish sai entity, backend không thể tự tạo output thay thế.
+With `builder: external`, the TechDocs backend does not generate documentation when users open a page; it reads the already published static site. If the pipeline has not run or published under the wrong entity, the backend cannot generate a fallback output.
 
-## 16. Local/basic flow để phát triển
+## 16. Local/basic flow for development
 
-Khi mới thử TechDocs, có thể để backend tự tạo tài liệu:
+When first trying TechDocs, you can let the backend generate documentation itself:
 
 ```yaml
 techdocs:
@@ -400,113 +400,113 @@ techdocs:
     type: 'local'
 ```
 
-Trong cấu hình này, backend dùng preparer lấy source, generator chạy engine và local publisher lưu output trên filesystem. Đây là cách nhanh để thử nghiệm mà chưa cần cloud storage hoặc CI pipeline.
+In this configuration, the backend uses a preparer to fetch source, the generator runs the engine, and the local publisher stores output on the filesystem. This is a quick way to experiment without needing cloud storage or a CI pipeline yet.
 
-Để preview riêng nội dung khi viết, có thể dùng:
+To preview content alone while writing, you can use:
 
 ```bash
 npx @techdocs/cli serve
 ```
 
-`serve` cung cấp preview trong môi trường gần với TechDocs; `serve:raw` chạy preview server của engine (ví dụ MkDocs) trực tiếp. Các lệnh này phục vụ phát triển nội dung, không thay thế generate/publish pipeline production.
+`serve` provides a preview in an environment close to TechDocs; `serve:raw` runs the engine's preview server (e.g., MkDocs) directly. These commands are for content development and do not replace the production generate/publish pipeline.
 
-## 17. Lỗi thường gặp theo từng bước
+## 17. Common issues by step
 
-| Bước | Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Step | Symptom | Possible cause | Resolution |
 | --- | --- | --- | --- |
-| Prepare | Không tìm thấy source | `techdocs-ref` sai hoặc source directory không đúng | Kiểm tra annotation và checkout path |
-| Prepare | `git clone`/URL Reader bị từ chối | SCM credential thiếu quyền hoặc host chưa cấu hình | Kiểm tra SCM integration và repository access |
-| Prepare | Không thấy `mkdocs.yml` | `--source-dir` trỏ sai thư mục | Trỏ tới thư mục chứa MkDocs config |
-| Prepare | Không có entity identity | Descriptor thiếu kind/name/namespace hoặc entity ref sai | Kiểm tra Catalog entity và namespace mặc định |
-| Generate | MkDocs báo thiếu file trong nav | Đường dẫn navigation sai hoặc file chưa được commit | Sửa `mkdocs.yml`/docs tree |
-| Generate | Plugin bị loại khỏi build | Plugin không nằm trong TechDocs allowlist | Chỉ allowlist plugin đã được audit |
-| Generate | Docker image không chạy | Runner thiếu Docker hoặc không pull được image | Kiểm tra Docker daemon, registry và image |
-| Generate | Engine không được đăng ký | Chọn engine không có generator tương ứng | Cài/đăng ký engine hoặc chọn MkDocs |
-| Generate | Site output rỗng/không có index | Build lỗi hoặc output dir sai | Kiểm tra log generator và `--output-dir` |
-| Publish | Access denied | CI identity thiếu quyền ghi | Cấp quyền write đúng bucket/prefix |
-| Publish | Upload vào path không mong muốn | `--entity` sai namespace/kind/name | So khớp entity descriptor, nhớ case-sensitive |
-| Publish | CLI không nhận publisher | `--publisher-type` không hợp lệ hoặc CLI cũ | Kiểm tra CLI version và publisher support |
-| Publish | Upload chậm dù nội dung không đổi | Chưa dùng `--skip-if-unchanged` hoặc etag không khớp | Generate lại và bật skip flag |
-| Reader | Backstage không tìm thấy site | Backend bucket/container hoặc entity path khác pipeline | So khớp publisher config và entity reference |
-| Reader | Trang hiển thị bản cũ | Pipeline chưa chạy, publish thất bại hoặc cache | Kiểm tra workflow run, storage object và cache |
+| Prepare | Source not found | Wrong `techdocs-ref` or wrong source directory | Check annotation and checkout path |
+| Prepare | `git clone`/URL Reader denied | SCM credentials lack permission or host not configured | Check SCM integration and repository access |
+| Prepare | `mkdocs.yml` not found | `--source-dir` points to wrong directory | Point to directory containing MkDocs config |
+| Prepare | Missing entity identity | Descriptor lacks kind/name/namespace or wrong entity ref | Check Catalog entity and default namespace |
+| Generate | MkDocs reports missing file in nav | Wrong navigation path or file not committed | Fix `mkdocs.yml`/docs tree |
+| Generate | Plugin stripped from build | Plugin not in TechDocs allowlist | Only allowlist audited plugins |
+| Generate | Docker image fails to run | Runner lacks Docker or cannot pull image | Check Docker daemon, registry, and image |
+| Generate | Engine not registered | Selected engine has no corresponding generator | Install/register engine or select MkDocs |
+| Generate | Output site empty/missing index | Build failed or wrong output dir | Check generator logs and `--output-dir` |
+| Publish | Access denied | CI identity lacks write permission | Grant write permission on right bucket/prefix |
+| Publish | Uploaded to unexpected path | `--entity` has wrong namespace/kind/name | Match entity descriptor, remember case-sensitivity |
+| Publish | CLI rejects publisher | Invalid `--publisher-type` or outdated CLI | Check CLI version and publisher support |
+| Publish | Slow upload despite unchanged content | `--skip-if-unchanged` not used or etag mismatch | Regenerate and enable skip flag |
+| Reader | Backstage cannot find site | Backend bucket/container or entity path differs from pipeline | Match publisher config and entity reference |
+| Reader | Page shows stale version | Pipeline didn't run, publish failed, or cache | Check workflow runs, storage objects, and cache |
 
-Thứ tự điều tra nên là **annotation/entity → source checkout/preparer → MkDocs config → generator output → publisher credentials/path → backend storage config → TechDocs Reader**. Cách này giúp xác định đúng giai đoạn bị lỗi thay vì thay đổi nhiều cấu hình cùng lúc.
+The investigation order should be **annotation/entity → source checkout/preparer → MkDocs config → generator output → publisher credentials/path → backend storage config → TechDocs Reader**. This pinpoints the exact failing stage rather than changing multiple settings at once.
 
-## 18. Bảo mật và vận hành pipeline
+## 18. Pipeline security and operations
 
-Pipeline TechDocs xử lý nội dung và plugin do repository cung cấp. Hãy áp dụng các nguyên tắc:
+The TechDocs pipeline processes content and plugins supplied by repositories. Apply these principles:
 
-- Runner chỉ có quyền đọc source và ghi đúng storage prefix cần thiết.
-- Backend chỉ cần quyền đọc site; không dùng chung credential ghi của CI.
-- Dùng OIDC/workload identity thay cho access key dài hạn nếu provider hỗ trợ.
-- Không in environment, token, Authorization header hoặc response credential vào log.
-- Không commit secret vào Markdown, `mkdocs.yml`, `catalog-info.yaml` hoặc static output.
-- Audit MkDocs plugins và extensions; không mở allowlist chỉ để làm build hết cảnh báo.
-- Kiểm tra URL ngoài, link, hình ảnh và nội dung được đưa vào static site.
-- Kiểm soát concurrency để các build cũ không ghi đè site của commit mới hơn.
-- Giữ build log và commit SHA để truy vết site được publish từ phiên bản source nào.
-- Có quy trình xử lý tài liệu bị thu hồi hoặc repository bị xóa, gồm dọn static site khỏi storage nếu cần.
+- Runners should only have read access to source and write access to the required storage prefix.
+- The backend only needs read access to the site; do not share CI write credentials.
+- Use OIDC/workload identity instead of long-lived access keys if the provider supports it.
+- Do not print environment variables, tokens, Authorization headers, or credential responses to logs.
+- Do not commit secrets into Markdown, `mkdocs.yml`, `catalog-info.yaml`, or static output.
+- Audit MkDocs plugins and extensions; do not expand the allowlist just to silence build warnings.
+- Review external URLs, links, images, and content included in the static site.
+- Control concurrency so older builds do not overwrite sites from newer commits.
+- Retain build logs and commit SHAs to trace which source version a site was published from.
+- Establish procedures for revoked documentation or deleted repositories, including cleaning up static sites from storage if needed.
 
-Nếu tài liệu chứa thông tin nội bộ, quyền đọc cần được quản lý đồng bộ giữa source repository, cloud storage và Backstage. Không giả định bucket private tự động làm mọi người dùng Backstage có quyền phù hợp; cần xác định cách backend phục vụ nội dung và permission model của portal.
+If documentation contains internal information, read access must be managed consistently across the source repository, cloud storage, and Backstage. Do not assume a private bucket automatically ensures every Backstage user has appropriate permissions; define how the backend serves content and the portal's permission model.
 
-## 19. Bài thực hành
+## 19. Hands-on lab
 
-Thiết lập pipeline TechDocs cho Component `payments-api`:
+Set up a TechDocs pipeline for Component `payments-api`:
 
-1. Kiểm tra `catalog-info.yaml` có `kind: Component`, `metadata.name: payments-api` và annotation `backstage.io/techdocs-ref` đúng.
-2. Chuẩn bị `mkdocs.yml` cùng `docs/index.md`, `architecture.md` và `operations.md`.
-3. Xác minh navigation và các relative links.
-4. Checkout repository trong CI runner; xác nhận source directory chứa MkDocs config.
-5. Cài TechDocs CLI và chọn engine phù hợp.
-6. Chạy `techdocs-cli generate --source-dir . --output-dir ./site`.
-7. Kiểm tra `site/index.html`, assets và `techdocs_metadata.json`.
-8. Xác định entity reference dạng `default/Component/payments-api`.
-9. Cấu hình publisher storage thử nghiệm và CI workload identity.
-10. Chạy `techdocs-cli publish` với đúng publisher type, storage name, entity và directory.
-11. Cấu hình Backstage backend `builder: external` và publisher cùng storage.
-12. Mở TechDocs Reader của entity, xác minh site được đọc từ storage.
-13. Chạy pipeline lần nữa khi không thay đổi docs và kiểm tra `--skip-if-unchanged`.
-14. Thử sai entity reference hoặc thiếu file trong navigation để quan sát lỗi đúng giai đoạn; sau đó khôi phục.
+1. Verify `catalog-info.yaml` has `kind: Component`, `metadata.name: payments-api`, and the right `backstage.io/techdocs-ref` annotation.
+2. Prepare `mkdocs.yml` along with `docs/index.md`, `architecture.md`, and `operations.md`.
+3. Verify navigation and relative links.
+4. Check out the repository in the CI runner; confirm the source directory contains the MkDocs config.
+5. Install TechDocs CLI and select the appropriate engine.
+6. Run `techdocs-cli generate --source-dir . --output-dir ./site`.
+7. Inspect `site/index.html`, assets, and `techdocs_metadata.json`.
+8. Identify the entity reference as `default/Component/payments-api`.
+9. Configure test publisher storage and CI workload identity.
+10. Run `techdocs-cli publish` with the right publisher type, storage name, entity, and directory.
+11. Configure the Backstage backend with `builder: external` and the publisher pointing to the same storage.
+12. Open TechDocs Reader for the entity and verify the site is read from storage.
+13. Run the pipeline again without changing docs and verify `--skip-if-unchanged`.
+14. Test an intentionally wrong entity reference or missing file in navigation to observe stage-specific errors; then restore.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to verify | Notes |
 | --- | --- | --- |
-| Entity source | Annotation và entity reference chính xác | ... |
-| Prepare | Runner lấy đúng repository/branch/directory | ... |
-| Generate | Engine tạo static site thành công | ... |
-| Output validation | HTML, assets và metadata tồn tại | ... |
-| Publish | Site được upload vào đúng entity path | ... |
-| Storage access | CI ghi được, backend đọc được | ... |
-| External builder | TechDocs Reader hiển thị site đã publish | ... |
-| Skip unchanged | Upload được bỏ qua khi etag giống nhau | ... |
-| Security | Không có secret trong log hoặc site output | ... |
+| Entity source | Annotation and entity reference accurate | ... |
+| Prepare | Runner fetches right repository/branch/directory | ... |
+| Generate | Engine generates static site successfully | ... |
+| Output validation | HTML, assets, and metadata exist | ... |
+| Publish | Site uploaded to the right entity path | ... |
+| Storage access | CI can write, backend can read | ... |
+| External builder | TechDocs Reader displays published site | ... |
+| Skip unchanged | Upload skipped when etag matches | ... |
+| Security | No secrets in logs or site output | ... |
 
-## 20. Checklist và tiêu chí hoàn thành
+## 20. Checklist and completion criteria
 
-Trước khi vận hành TechDocs pipeline, hãy xác nhận:
+Before operating a TechDocs pipeline, confirm:
 
-- [ ] Entity Catalog tồn tại, có kind/name/namespace và annotation `backstage.io/techdocs-ref` đúng.
-- [ ] Đã phân biệt source directory, source reference và entity reference dùng khi publish.
-- [ ] Repository có `mkdocs.yml`, docs directory và `index.md`.
-- [ ] Bước Prepare checkout/đọc đúng source, branch và commit.
-- [ ] SCM reader/preparer có quyền đọc source private khi cần.
-- [ ] Navigation, relative links, hình ảnh và file tham chiếu hợp lệ.
-- [ ] Documentation engine được cài/đăng ký và thống nhất giữa CI với backend.
-- [ ] `techdocs-cli generate` dùng đúng `--source-dir`, `--output-dir` và engine.
-- [ ] Generator output có HTML, assets và `techdocs_metadata.json` hợp lệ.
-- [ ] `--entity` dùng đúng thứ tự namespace/kind/name và đúng chữ hoa/thường.
-- [ ] Publisher type/storage name khớp với cấu hình TechDocs backend.
-- [ ] CI identity có quyền ghi tối thiểu; backend identity có quyền đọc tối thiểu.
-- [ ] Đã bật `--skip-if-unchanged` nếu pipeline có thể publish lặp không đổi nội dung.
-- [ ] Backend dùng `builder: external` khi CI/CD chịu trách nhiệm generate/publish.
-- [ ] Có log/commit SHA/correlation để truy vết lỗi prepare, generate và publish.
-- [ ] Plugin/extension được audit; không có secret trong source, logs hoặc static output.
-- [ ] Đã kiểm thử lỗi source, build, credential, storage path và đọc site từ entity page.
+- [ ] Catalog entity exists, has kind/name/namespace, and a valid `backstage.io/techdocs-ref` annotation.
+- [ ] Source directory, source reference, and entity reference used for publishing are clearly distinguished.
+- [ ] Repository has `mkdocs.yml`, docs directory, and `index.md`.
+- [ ] Prepare step checks out/reads the right source, branch, and commit.
+- [ ] SCM reader/preparer has read access to private sources when needed.
+- [ ] Navigation, relative links, images, and referenced files are valid.
+- [ ] Documentation engine is installed/registered and consistent between CI and backend.
+- [ ] `techdocs-cli generate` uses the right `--source-dir`, `--output-dir`, and engine.
+- [ ] Generator output contains valid HTML, assets, and `techdocs_metadata.json`.
+- [ ] `--entity` uses the right `namespace/kind/name` order and exact casing.
+- [ ] Publisher type/storage name match the TechDocs backend configuration.
+- [ ] CI identity has least-privilege write access; backend identity has least-privilege read access.
+- [ ] `--skip-if-unchanged` is enabled if the pipeline may publish repeatedly without content changes.
+- [ ] Backend uses `builder: external` when CI/CD handles generate/publish.
+- [ ] Logs/commit SHA/correlation exist to trace prepare, generate, and publish errors.
+- [ ] Plugins/extensions are audited; no secrets appear in source, logs, or static output.
+- [ ] Errors tested for source, build, credentials, storage path, and reading site from the entity page.
 
-Người học hoàn thành chủ đề **TechDocs — Hiểu các bước chuẩn bị nguồn, sinh tài liệu và xuất bản** khi có thể giải thích vai trò của Preparer, Generator và Publisher; chuẩn bị source từ Catalog annotation hoặc CI checkout; chạy `techdocs-cli generate`; kiểm tra output; publish theo đúng entity reference và cấu hình Backstage đọc site đã xuất bản. Đây là quy trình nền tảng để **DEVOPS_BACKSTAGE** cung cấp tài liệu kỹ thuật có thể tái tạo, kiểm soát và khám phá ngay từ Software Catalog.
+Learners complete the topic **TechDocs — Understanding Preparing, Generating, and Publishing Steps** when they can explain the roles of Preparer, Generator, and Publisher; prepare source from Catalog annotations or CI checkout; run `techdocs-cli generate`; verify output; publish under the exact entity reference; and configure Backstage to read the published site. This is the foundational workflow for **DEVOPS_BACKSTAGE** to deliver reproducible, controlled technical documentation discoverable directly from Software Catalog.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — TechDocs Concepts: Preparing, Generating and Publishing](https://backstage.io/docs/features/techdocs/concepts/)
 - [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/)

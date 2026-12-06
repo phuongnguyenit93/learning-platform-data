@@ -1,34 +1,34 @@
-# Định nghĩa tiêu chí mất dữ liệu, giao trùng và thời gian phục hồi
+# Defining Criteria for Data Loss, Duplicate Delivery, and Recovery Time
 
-Khi đưa RabbitMQ vào hệ thống bất đồng bộ, câu hỏi “Có mất message không?” chưa đủ chính xác để đánh giá độ tin cậy. Một message có thể đang chờ trong queue, đã được publisher confirm nhưng chưa tới consumer, đã được consumer nhận nhiều lần hoặc đã được ACK trong khi giao dịch nghiệp vụ vẫn thất bại. Cũng có thể cả hệ thống broker hoạt động lại sau 30 giây nhưng backlog phải mất hai giờ mới xử lý xong. Vì vậy, cần **định nghĩa tiêu chí có thể đo và kiểm thử** cho ba vấn đề: **mất dữ liệu**, **giao trùng** và **thời gian phục hồi**.
+When introducing RabbitMQ into an asynchronous system, asking "Did we lose any messages?" is not precise enough to evaluate reliability. A message may be waiting in a queue, confirmed by the publisher yet unconsumed, delivered to a consumer multiple times, or ACKed even though the business transaction failed. Likewise, a broker might come back online in 30 seconds while draining the backlog takes two hours. Therefore, you need **measurable, testable criteria** for three dimensions: **data loss**, **duplicate delivery**, and **recovery time**.
 
-Bài thuộc chương **Bảo đảm giao nhận**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` (`INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`): xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Ở bài này, các cơ chế đó không chỉ được giải thích riêng lẻ mà được dùng để thiết kế **tiêu chí chấp nhận và quy trình đo lường end-to-end**.
+This lesson belongs to the **Delivery Guarantees** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` (`INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`): building asynchronous messaging systems with exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations. Here those mechanisms are not examined in isolation—they are used to design **acceptance criteria and end-to-end measurement workflows**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Viết **định nghĩa có thể kiểm chứng** cho sự kiện mất, sự kiện trễ, delivery trùng và side effect nghiệp vụ trùng.
-2. Phân biệt **producer đã commit**, **broker đã confirm**, **queue đang giữ message**, **consumer đã nhận** và **nghiệp vụ đã commit**.
-3. Xác định các mẫu số và cửa sổ thời gian cho SLI/SLO: loss rate, duplicate-delivery rate, duplicate-business-effect rate, end-to-end latency và recovery time.
-4. Giải thích **RPO, RTO, MTTR** trong bối cảnh broker và toàn bộ pipeline, tránh đánh đồng thời gian node online với thời gian mọi đơn hàng đã được xử lý.
-5. Xây dựng bảng đối soát bằng `eventId`/`subscriberName` và chuỗi trạng thái outbox, publish attempt, consumer processing.
-6. Thiết kế thí nghiệm có chủ đích khi mất connection, failover, dừng consumer, sai binding, queue TTL và retry.
-7. Đưa kết quả đo vào tiêu chí release, cảnh báo, runbook và quyết định kiến trúc.
+1. Write **verifiable definitions** for lost events, late events, duplicate deliveries, and duplicate business side effects.
+2. Distinguish **producer committed**, **broker confirmed**, **queued message**, **consumer received**, and **business committed**.
+3. Define denominators and observation windows for SLIs/SLOs: loss rate, duplicate-delivery rate, duplicate-business-effect rate, end-to-end latency, and recovery time.
+4. Explain **RPO, RTO, MTTR** in the context of both the broker and the full pipeline, avoiding equating node uptime with every order having been processed.
+5. Build a reconciliation schema keyed by `eventId`/`subscriberName` along with state transitions across outbox, publish attempts, and consumer processing.
+6. Design intentional experiments for disconnects, failovers, stopped consumers, bad bindings, queue TTL, and retries.
+7. Feed measured outcomes into release gates, alerts, runbooks, and architectural decisions.
 
-## 2. Phải xác định phạm vi bảo đảm trước khi đo
+## 2. Guarantee Scope Must Be Defined Before Measuring
 
-RabbitMQ không tự biết một sự kiện có ý nghĩa nghiệp vụ gì. Trước khi chọn công thức, nhóm phải thống nhất:
+RabbitMQ does not automatically know what an event means to the business. Before picking formulas, the team must agree on:
 
-- **Nguồn sự thật (source of truth):** bảng `orders`, `outbox_events`, hệ thống thanh toán hay nơi khác?
-- **Đơn vị cần bảo vệ:** mỗi *sự kiện nghiệp vụ* `eventId`, mỗi *publish attempt*, mỗi *delivery*, hay mỗi *business effect* như tạo hóa đơn?
-- **Subscriber bắt buộc:** Billing và Audit đều phải xử lý, hay chỉ Billing? Với một topic exchange nhiều queue, mỗi subscriber có outcome riêng.
-- **Điểm bắt đầu:** khi transaction nghiệp vụ commit, khi outbox có record, hay khi publisher bắt đầu gửi?
-- **Điểm kết thúc:** khi RabbitMQ nhận publisher confirm, khi consumer ACK, hay khi kết quả đã được ghi bền vững vào hệ thống đích?
-- **Cửa sổ quan sát:** sau 5 phút chưa xử lý là *late*, hay thực sự *lost*? Cần phân loại hai trường hợp.
-- **Ngoại lệ được phép:** message bị từ chối do schema không hợp lệ, đã hết business deadline hoặc được lọc theo hợp đồng có tính là mất không?
+- **Source of truth:** `orders` table, `outbox_events`, payment system, or elsewhere?
+- **Unit of protection:** each *business event* `eventId`, each *publish attempt*, each *delivery*, or each *business effect* such as creating an invoice?
+- **Mandatory subscribers:** must both Billing and Audit process, or Billing only? On a topic exchange fanning out to multiple queues, each subscriber has its own outcome.
+- **Start boundary:** when the business transaction commits, when the outbox row appears, or when the publisher starts sending?
+- **End boundary:** when RabbitMQ sends publisher confirm, when the consumer ACKs, or when the outcome is durably persisted in the target system?
+- **Observation window:** after 5 minutes unprocessed, is it *late* or truly *lost*? Both must be separated.
+- **Permitted exclusions:** do messages rejected for invalid schema, expired past a business deadline, or filtered by contract count as losses?
 
-Ví dụ dùng xuyên suốt:
+Running example used throughout:
 
 ```text
 Order Service:
@@ -40,15 +40,15 @@ RabbitMQ topic exchange:
   audit.orders   <- orders.#
 
 Billing:
-  xử lý evt-1001 -> tạo invoice -> commit DB -> consumer ACK
+  processes evt-1001 -> creates invoice -> commits DB -> consumer ACK
 
 Audit:
-  xử lý evt-1001 -> ghi audit record -> commit DB -> consumer ACK
+  processes evt-1001 -> writes audit record -> commits DB -> consumer ACK
 ```
 
-Với hợp đồng này, **một event hợp lệ được commit** tạo ra **hai nghĩa vụ xử lý**: Billing và Audit. Billing hoàn tất không làm Audit hoàn tất; broker đã xác nhận publish cũng không làm hai nghĩa vụ đó tự động được coi là thành công.
+Under this contract, **one committed valid event** creates **two processing obligations**: Billing and Audit. Billing finishing does not mean Audit finished; the broker confirming publish also does not automatically satisfy either obligation.
 
-### Hệ thống đang đo điều gì?
+### What Is the System Measuring?
 
 ```mermaid
 flowchart LR
@@ -66,178 +66,178 @@ flowchart LR
     CA -.->|"consumer ACK"| QA
 ```
 
-Mỗi mũi tên là một ranh giới có thể hỏng. Nếu chỉ đo số `publisher confirm ACK`, ta mới biết một phần đường đi; nếu chỉ đo `messages_ready=0`, ta cũng chưa biết invoice/audit có được commit hay chưa.
+Every arrow is a boundary that can fail. Measuring only `publisher confirm ACK` covers only part of the journey; measuring only `messages_ready=0` still tells you nothing about whether invoices or audits committed.
 
-## 3. Từ vựng chuẩn: event, attempt, delivery và effect
+## 3. Standard Vocabulary: Event, Attempt, Delivery, and Effect
 
-| Đơn vị | Ví dụ ID | Khi nào có nhiều bản? | Dùng để đo gì? |
+| Unit | Example ID | When can multiples exist? | Used to measure |
 | --- | --- | --- | --- |
-| **Business event** | `eventId=evt-1001` | Một event có thể được publish/replay nhiều lần | Mất sự kiện và tính đầy đủ end-to-end |
-| **Publish attempt** | `evt-1001:attempt:2` | Retry vì NACK, return sau sửa topology hoặc kết quả UNKNOWN | Confirm, return, publish latency, retry |
-| **Broker message instance** | Bản message trong queue | Một publish route tới nhiều queue; nhiều publish có cùng event ID | Backlog/storage/routing |
-| **Consumer delivery** | `channel + deliveryTag` | Requeue/redelivery hoặc publish trùng | Delivery attempts, redelivery rate |
-| **Business effect** | `invoiceId=INV-O-1001` | Side effect có thể bị thực hiện lại nếu không idempotent | Duplicate nghiệp vụ, tính đúng đắn |
+| **Business event** | `eventId=evt-1001` | One event can be published/replayed multiple times | Event loss and end-to-end completeness |
+| **Publish attempt** | `evt-1001:attempt:2` | Retries after NACK, return after topology fix, or `UNKNOWN` | Confirms, returns, publish latency, retries |
+| **Broker message instance** | Queued message copy | One publish routes to multiple queues; multiple publishes carry same event ID | Backlog / storage / routing |
+| **Consumer delivery** | `channel + deliveryTag` | Requeue/redelivery or duplicate publishes | Delivery attempts, redelivery rate |
+| **Business effect** | `invoiceId=INV-O-1001` | Side effect may repeat if non-idempotent | Business duplicates, correctness |
 
-**Không lấy AMQP delivery tag làm event ID.** Delivery tag có phạm vi channel; channel mới hoặc consumer khác có thể dùng lại cùng số. Publisher confirm sequence number cũng có phạm vi channel publisher và không định danh một event xuyên retry.
+**Never treat an AMQP delivery tag as an event ID.** Delivery tags are channel-scoped; a new channel or another consumer can reuse the same integer. Publisher confirm sequence numbers are also scoped to the publisher channel and do not identify an event across retries.
 
-Một event ID phải **ổn định** qua các lần retry của cùng sự kiện. Khi phát sinh một nghiệp vụ mới thật sự, mới tạo event ID mới. Consumer nên kiểm tra cả `eventId` và một dấu nhận dạng payload/version phù hợp để tránh trường hợp cùng ID bị tái sử dụng cho hai payload khác nhau mà hệ thống lặng lẽ bỏ qua một bản.
+An event ID must remain **stable** across retries of the same event. Generate a new event ID only when a genuinely new business event occurs. Consumers should verify both `eventId` and an appropriate payload/version fingerprint so an accidentally reused ID with a different payload is never silently skipped.
 
-## 4. Định nghĩa “mất dữ liệu” theo điều kiện có thể chứng minh
+## 4. Defining "Data Loss" by Provable Conditions
 
-Không nên đặt tên mọi event chưa thấy ở consumer là `LOST`. Hãy phân biệt:
+Never label every event not yet seen at a consumer as `LOST`. Distinguish:
 
-| Phân loại | Điều kiện quan sát | Ý nghĩa |
+| Classification | Observable conditions | Meaning |
 | --- | --- | --- |
-| **IN_PROGRESS** | Event đã commit, còn outbox/queue hoặc consumer đang xử lý, chưa hết deadline | Chưa mất |
-| **LATE / SLO_VIOLATION** | Hết deadline xử lý nhưng vẫn còn đường khôi phục hợp lệ | Trễ; không mặc nhiên mất |
-| **UNKNOWN** | Không xác định được publish/delivery nào đã hoàn tất vì mất tín hiệu | Thiếu bằng chứng; cần đối soát |
-| **RECOVERABLE** | Event thiếu business effect nhưng còn bản ở outbox, DLQ, nguồn sự thật hoặc replay log | Có thể phục hồi theo quy trình |
-| **UNRECOVERABLE_LOSS** | Event cần xử lý đã commit nhưng **không còn nguồn hợp lệ để tái tạo/replay** và không có business effect cần thiết | Mất công việc/dữ liệu theo hợp đồng |
-| **INTENTIONALLY_EXCLUDED** | Event bị loại theo chính sách nghiệp vụ được phê duyệt, có dấu vết | Không được gọi là mất nếu contract cho phép |
+| **IN_PROGRESS** | Event committed, still in outbox/queue or consumer processing, before deadline | Not lost yet |
+| **LATE / SLO_VIOLATION** | Processing deadline passed, yet a valid recovery path remains | Delayed; not automatically lost |
+| **UNKNOWN** | Cannot determine which publish/delivery succeeded due to lost signals | Lacks evidence; needs reconciliation |
+| **RECOVERABLE** | Business effect missing, yet copy remains in outbox, DLQ, source of truth, or replay log | Recoverable via procedure |
+| **UNRECOVERABLE_LOSS** | Mandatory event committed, **no valid source left to reconstruct/replay**, and required business effect missing | Contracted work/data loss |
+| **INTENTIONALLY_EXCLUDED** | Event dropped under an approved business policy with audit trail | Not counted as loss if contract permits |
 
-Định nghĩa vận hành gợi ý:
+Suggested operational definition:
 
-> Một sự kiện được coi là **mất không thể khôi phục** đối với subscriber S nếu sự kiện ấy đã được nguồn sự thật commit và thuộc phạm vi bắt buộc của S, S chưa có kết quả nghiệp vụ được xác nhận bền vững, và không còn đường phục hồi/replay hợp lệ nào theo chính sách retention hoặc nguồn dữ liệu còn có thể truy cập.
+> An event is considered **unrecoverably lost** for subscriber S if the event committed at the source of truth within S's mandatory scope, S lacks a durably confirmed business outcome, and no valid recovery/replay path remains under retention policies or accessible data sources.
 
-Với yêu cầu “mọi event phải hoàn thành trước 5 phút”, event bị xử lý sau 8 phút là **vi phạm thời gian xử lý**, không nhất thiết là **mất dữ liệu**. Nếu gộp cả hai vào cùng một chỉ số, đội vận hành có thể báo sai mức độ nghiêm trọng và chọn sai cách sửa.
+With a requirement like "all events must complete within 5 minutes," an event processed at 8 minutes is a **processing-time violation**, not necessarily **data loss**. Merging both into one metric misleads severity reporting and drives wrong fixes.
 
-### Những giới hạn của khả năng chứng minh
+### Limits of Provability
 
-Trong hệ thống phân tán, một bên có thể không nhận được confirm/ACK dù phía kia đã commit. **Thiếu tín hiệu không chứng minh thao tác chưa xảy ra**. Vì vậy:
+In distributed systems, one side can miss a confirm/ACK even though the other side committed. **Absence of signal does not prove an action did not happen.** Therefore:
 
-- Định nghĩa `UNKNOWN` riêng thay vì ép thành `FAILED` hoặc `SUCCESS`.
-- Đối soát bằng **source-of-truth** và trạng thái đích, không chỉ callback.
-- Giữ event ID ổn định để retry an toàn.
-- Định nghĩa rõ khi nào một trường hợp `UNKNOWN` đủ điều kiện chuyển thành `RECOVERABLE`, `PROCESSED` hoặc `UNRECOVERABLE_LOSS`.
+- Model `UNKNOWN` explicitly rather than forcing it into `FAILED` or `SUCCESS`.
+- Reconcile using the **source of truth** and target state, not callbacks alone.
+- Keep event IDs stable for safe retries.
+- Define clear criteria for transitioning `UNKNOWN` into `RECOVERABLE`, `PROCESSED`, or `UNRECOVERABLE_LOSS`.
 
-## 5. Các chỉ số mất dữ liệu: mẫu số quan trọng hơn tử số
+## 5. Data-Loss Metrics: The Denominator Matters More Than the Numerator
 
-Đối với nhóm event bắt buộc xử lý, định nghĩa một tập:
+For mandatory events, define the set:
 
 \[
-E_W = \{\text{các event hợp lệ, đã commit, trong cửa sổ }W\}
+E_W = \{\text{valid, committed events within window } W\}
 \]
 
-Với subscriber `s`, gọi `required(e,s)` là hợp đồng đòi subscriber ấy phải xử lý event `e`. Tập nghĩa vụ:
+For subscriber `s`, let `required(e,s)` indicate the contract requires `s` to process `e`. The obligation set is:
 
 \[
 O_W = \{(e,s)\mid e\in E_W,\ \operatorname{required}(e,s)\}
 \]
 
-Sau một **cửa sổ đủ trưởng thành** (đã hết deadline và đủ thời gian đối soát), có thể định nghĩa:
+After a **sufficiently mature window** (past deadline and reconciliation time), define:
 
 \[
 \text{Unrecoverable loss rate}
-=\frac{\#\{\text{nghĩa vụ trong }O_W\text{ xác minh mất không thể khôi phục}\}}
+=\frac{\#\{\text{obligations in }O_W\text{ verified unrecoverably lost}\}}
 {\#O_W}
 \]
 
-Và:
+And:
 
 \[
 \text{Late completion rate}
-=\frac{\#\{\text{nghĩa vụ hoàn tất sau deadline}\}}
+=\frac{\#\{\text{obligations completed after deadline}\}}
 {\#O_W}
 \]
 
-**Không tính denominator bằng số message được consumer nhận**: những event thực sự mất trước consumer sẽ biến mất khỏi mẫu số và chỉ số nhìn có vẻ đẹp giả tạo. Mẫu số phải xuất phát từ **những sự kiện nguồn đã commit và các nghĩa vụ subscriber đã xác định**.
+**Never use consumer-received message count as the denominator**: events lost before reaching the consumer vanish from the denominator, making the metric look artificially good. The denominator must come from **committed source events and defined subscriber obligations**.
 
-### Ví dụ tính tay
+### Worked Numerical Example
 
-Trong ngày thử nghiệm có 10.000 event `orders.created` hợp lệ, và chỉ **Billing** là subscriber bắt buộc cho phép đo này. Kết quả đối soát cuối kỳ:
+On a test day, 10,000 valid `orders.created` events occurred, and only **Billing** is a mandatory subscriber for this measurement. End-of-window reconciliation yields:
 
-| Kết quả | Số event | Phân loại |
+| Outcome | Event count | Classification |
 | --- | ---: | --- |
-| Billing commit trong 5 phút | 9.950 | Đúng hạn |
-| Billing commit sau 5 phút | 45 | Trễ nhưng không mất |
-| Chưa commit, còn trong DLQ và replay được | 4 | Đang cần phục hồi |
-| Không commit và mọi nguồn replay đã mất | 1 | Mất không thể phục hồi |
-| **Tổng** | **10.000** | **Mẫu số từ producer DB** |
+| Billing committed within 5 minutes | 9,950 | On time |
+| Billing committed after 5 minutes | 45 | Late, not lost |
+| Uncommitted, still in DLQ and replayable | 4 | Recoverable |
+| Uncommitted and all replay sources lost | 1 | Unrecoverable loss |
+| **Total** | **10,000** | **Denominator from producer DB** |
 
-Trong ví dụ này, **unrecoverable loss rate = 1/10.000 = 0,01%**; tỷ lệ hoàn tất đúng hạn tại thời điểm đối soát là **9.950/10.000 = 99,5%**; bốn event còn trong DLQ **không phải mất không thể phục hồi**, nhưng có thể đã vi phạm SLO xử lý đúng hạn. Cần tách các chỉ số thay vì báo “hệ thống đạt 99,99%” mà không nói đang đo điều gì.
+Here, **unrecoverable loss rate = 1 / 10,000 = 0.01%**; on-time completion at reconciliation is **9,950 / 10,000 = 99.5%**; the four events in the DLQ are **not unrecoverably lost**, though they likely breached the timeliness SLO. Report these metrics separately instead of claiming "the system is 99.99%" without stating what is measured.
 
-Nếu thêm Audit là subscriber bắt buộc, mẫu số **nghĩa vụ xử lý** sẽ thành 20.000 cho cùng 10.000 event, trừ khi hợp đồng định nghĩa một công thức khác. Không được tự cộng số ACK của Billing và Audit để gọi đó là số event duy nhất.
+If Audit is also a mandatory subscriber, the **obligation** denominator becomes 20,000 for the same 10,000 events unless the contract defines otherwise. Never sum Billing ACKs and Audit ACKs and call that "unique events."
 
-## 6. Giao trùng: ba hiện tượng khác nhau
+## 6. Duplicate Delivery: Three Distinct Phenomena
 
-**Duplicate delivery** nghĩa là cùng business event được delivery nhiều lần, nhưng không nhất thiết có lỗi nghiệp vụ. **Duplicate business effect** nghĩa là cùng event gây tác động nghiệp vụ vượt số lần cho phép.
+**Duplicate delivery** means the same business event is delivered more than once, without necessarily causing a business error. **Duplicate business effect** means the same event triggers a business mutation more times than permitted.
 
-| Hiện tượng | Ví dụ | Có nhất thiết là lỗi? | Cách đo |
+| Phenomenon | Example | Necessarily a bug? | How to measure |
 | --- | --- | --- | --- |
-| **Duplicate publish** | Outbox worker gửi `evt-1` lần 2 khi confirm lần 1 mất | Có thể là hành vi phục hồi đúng | Số publish attempts cho mỗi event |
-| **Duplicate delivery** | Consumer nhận `evt-1` hai lần do ACK mất | Có thể chấp nhận trong at-least-once | Số delivery attempts theo subscriber/event ID |
-| **Duplicate processing attempt** | Consumer thực thi lại handler, nhưng gặp unique key nên bỏ qua | Bình thường nếu idempotency hoạt động | Handler invocations so với distinct event IDs |
-| **Duplicate business effect** | Tạo hai hóa đơn cho cùng `orderId`/`eventId` | **Lỗi nghiêm trọng** nếu hợp đồng yêu cầu một | Đối soát DB/system of record |
+| **Duplicate publish** | Outbox worker resends `evt-1` when confirm #1 was lost | Can be correct recovery behavior | Publish attempts per event |
+| **Duplicate delivery** | Consumer receives `evt-1` twice due to lost ACK | Acceptable under at-least-once | Delivery attempts per subscriber / event ID |
+| **Duplicate processing attempt** | Consumer runs handler again, hits unique key, skips | Normal when idempotency works | Handler invocations vs distinct event IDs |
+| **Duplicate business effect** | Creates two invoices for same `orderId`/`eventId` | **Critical bug** if contract requires one | Reconcile DB / system of record |
 
-Một nhận định quan trọng:
+Key insight:
 
-**Duplicate-delivery rate tăng sau failover không tự chứng minh độ tin cậy giảm.** Có thể đây là kết quả bình thường của at-least-once, với consumer idempotent bảo đảm không gây tác động trùng. Cần đo **hai chỉ số độc lập** để không nhầm mục tiêu:
+**A rising duplicate-delivery rate after failover does not prove reliability degraded.** It can simply be normal at-least-once recovery while idempotent consumers prevent duplicate effects. Measure **two separate metrics** so goals aren't confused:
 
 \[
 \text{Duplicate delivery fraction}
-=\frac{\#\text{delivery attempts vượt quá lần đầu của mỗi }(eventId,subscriber)}
-{\#\text{tổng delivery attempts}}
+=\frac{\#\text{delivery attempts beyond the first for each }(eventId,subscriber)}
+{\#\text{total delivery attempts}}
 \]
 
 \[
 \text{Duplicate business effect rate}
-=\frac{\#\text{event/subscriber có tác động nghiệp vụ vượt quá hợp đồng}}
-{\#\text{event/subscriber đã xử lý thành công}}
+=\frac{\#\text{event/subscriber pairs with side effects exceeding contract}}
+{\#\text{successfully processed event/subscriber pairs}}
 \]
 
-Ví dụ Billing nhận 1.020 delivery cho 1.000 event khác nhau; giả sử 20 lần là giao lại của event đã từng nhận, thì duplicate delivery fraction **20/1.020 ≈ 1,96%**. Nếu tất cả đều bị phát hiện và bỏ qua đúng bằng transaction idempotent, **duplicate business effect rate = 0**. Hai con số này không mâu thuẫn nhau.
+Suppose Billing receives 1,020 deliveries across 1,000 distinct events; if 20 were redeliveries of previously seen events, duplicate delivery fraction is **20 / 1,020 ≈ 1.96%**. If all 20 were caught and skipped cleanly via an idempotent transaction, **duplicate business effect rate = 0**. Those two figures are completely consistent.
 
-### Đừng đánh đồng cờ `redelivered` với “tổng số giao trùng”
+### Do Not Equate the `redelivered` Flag with "Total Duplicates"
 
-RabbitMQ envelope có thể có cờ `redelivered` cho lần giao lại, giúp quan sát nhưng **không phải lịch sử đầy đủ mọi publish có cùng event ID**. Một publisher retry có thể đưa **message mới mang cùng event ID** vào queue; lần giao đầu của message mới không nhất thiết có `redelivered=true`. Muốn đếm duplicate nghiệp vụ chính xác, cần đối chiếu **`eventId` + subscriber ID**, không chỉ nhìn cờ envelope.
+RabbitMQ's envelope carries `redelivered` for queue-level redeliveries—helpful for observability, yet **not a complete history of all publishes with the same event ID**. A publisher retry can push a **brand-new message with the same event ID** into the queue; the first delivery of that new message need not have `redelivered=true`. To count duplicates accurately, correlate **`eventId` + subscriber ID**, not the envelope flag alone.
 
-### Khi nào duplicate được chấp nhận?
+### When Are Duplicates Acceptable?
 
-- **Giao lại:** có thể chấp nhận nếu consumer chống trùng, ACK đúng và SLA cho phép.
-- **Báo cáo lặp:** chỉ chấp nhận nếu hợp đồng cho phép tạo nhiều kết quả độc lập; khi đó phải định nghĩa **idempotency scope** thích hợp.
-- **Thanh toán:** thường không chấp nhận **hai lần thu tiền** cho cùng một yêu cầu; cần idempotency key hoặc fencing/đối soát với bên thanh toán.
-- **Email/notification:** có thể chịu một mức duplicate khác thanh toán nhưng vẫn cần xác định tác động đến người dùng và chính sách chống gửi trùng.
+- **Redelivery:** acceptable when consumers deduplicate, ACK properly, and SLAs allow it.
+- **Repeated reports:** acceptable only if the contract permits multiple independent outputs; define an appropriate **idempotency scope**.
+- **Payments:** generally never accept **charging twice** for the same request; requires idempotency keys or fencing/reconciliation with the payment provider.
+- **Email/notifications:** tolerance differs from payments, yet user impact and anti-spam deduplication policies must still be defined.
 
-## 7. Thời gian phục hồi: RPO, RTO, MTTR và độ trễ backlog
+## 7. Recovery Time: RPO, RTO, MTTR, and Backlog Lag
 
-Đối với RabbitMQ, nên phân biệt **mục tiêu không mất dữ liệu** với **mục tiêu sớm xử lý trở lại**.
+For RabbitMQ, separate **zero-data-loss objectives** from **fast-resumption objectives**.
 
-| Khái niệm | Cách hiểu phù hợp | Lưu ý |
+| Concept | Proper interpretation | Notes |
 | --- | --- | --- |
-| **RPO — Recovery Point Objective** | Mức mất dữ liệu tối đa chấp nhận, thường biểu diễn bằng độ dài thời gian dữ liệu bị mất khi phục hồi; có thể bổ sung số event tối đa | Phải xác định **loại dữ liệu và điểm commit** nào được bảo vệ |
-| **RTO — Recovery Time Objective** | Thời gian tối đa từ thời điểm sự cố được định nghĩa đến khi chức năng cần thiết được khôi phục | Broker online chưa chắc đồng nghĩa toàn bộ pipeline phục hồi |
-| **MTTR — Mean Time To Recovery/Restore** | Trung bình thời gian khôi phục qua các sự cố theo định nghĩa đo | Số trung bình có thể che giấu đuôi p95/p99 rất dài |
-| **Backlog drain time** | Thời gian giải quyết lượng message tích lũy sau outage | Có thể dài hơn nhiều so với thời gian broker quay lại |
-| **End-to-end event latency** | Từ event nguồn commit tới business outcome của subscriber | Phản ánh trải nghiệm hệ thống hơn là chỉ broker uptime |
-| **Detection time** | Từ lúc sự cố bắt đầu đến khi phát hiện/cảnh báo | Một thành phần quan trọng của thời gian khôi phục |
+| **RPO — Recovery Point Objective** | Max acceptable data loss, typically expressed as time span lost on recovery; may also bound event count | Must specify **which data and commit point** are protected |
+| **RTO — Recovery Time Objective** | Max elapsed time from defined incident start until required capability is restored | Broker online does not automatically mean the full pipeline recovered |
+| **MTTR — Mean Time To Recovery/Restore** | Average recovery duration across incidents per measurement definition | Averages can hide very long p95/p99 tails |
+| **Backlog drain time** | Time to clear accumulated messages after an outage | Can far exceed broker restart time |
+| **End-to-end event latency** | From source event commit to subscriber business outcome | Reflects user/system experience better than broker uptime alone |
+| **Detection time** | From incident start until detected/alerted | A major component of total recovery time |
 
-Không nên nói đơn giản “RPO của RabbitMQ bằng 0” nếu không xác định **nguồn** và **failure model**. Với outbox bền vững, publisher confirm, queue quorum và các nguồn replay được giữ, hệ thống có thể đặt **mục tiêu không mất những event đã commit** trong một số kịch bản lỗi đã định nghĩa; điều đó **không phải lời hứa tuyệt đối** trước mất toàn bộ dữ liệu, xóa nhầm, bug ứng dụng, retention sai hoặc sự cố tương quan nhiều thành phần.
+Never casually claim "RabbitMQ's RPO is 0" without stating the **source** and **failure model**. With a durable outbox, publisher confirms, quorum queues, and retained replay sources, a system can target **zero loss of committed events** across defined failure scenarios; that **is not an absolute guarantee** against total data destruction, accidental deletion, app bugs, misconfigured retention, or correlated multi-component failures.
 
-### Hai định nghĩa RTO thường được dùng nhưng khác nhau
+### Two Common Yet Different Definitions of RTO
 
-**Infrastructure RTO:** từ `broker unavailable` tới thời điểm client kết nối, queue/quorum có thể publish/consume lại.
+**Infrastructure RTO:** from `broker unavailable` until clients reconnect and queues/quorum can publish/consume again.
 
-**Business pipeline RTO:** từ lúc sự cố làm vi phạm tiêu chí nghiệp vụ tới khi **các event bắt buộc tiếp tục được xử lý trong SLA**, và backlog/đối soát theo định nghĩa phục hồi đã đạt.
+**Business pipeline RTO:** from when the incident breaks business criteria until **mandatory events resume processing within SLA**, and backlog/reconciliation criteria for recovery are satisfied.
 
 ```mermaid
 flowchart LR
-    A["10:00 Sự cố bắt đầu"] --> B["10:10 Broker lên lại"]
-    B --> C["10:15 Queue/quorum sẵn sàng"]
-    C --> D["10:25 Publisher gửi tiếp"]
-    D --> E["11:10 Consumer drain backlog"]
-    E --> F["11:20 Đối soát hoàn tất"]
+    A["10:00 Incident begins"] --> B["10:10 Broker back up"]
+    B --> C["10:15 Queue/quorum ready"]
+    C --> D["10:25 Publisher resumes sending"]
+    D --> E["11:10 Consumer drains backlog"]
+    E --> F["11:20 Reconciliation finishes"]
 ```
 
-Theo lịch minh họa, broker bắt đầu không khả dụng lúc 10:00 và sẵn sàng khoảng 10:15 nên **infrastructure recovery ≈ 15 phút**. Nhưng nếu tiêu chí kết thúc là **backlog đã xử lý và đối soát xong lúc 11:20**, **business recovery ≈ 80 phút** tính từ 10:00. Báo chỉ “phục hồi trong 15 phút” sẽ che giấu phần 65 phút tác vụ người dùng vẫn bị chậm.
+In this illustrative timeline, the broker becomes unavailable at 10:00 and ready around 10:15, so **infrastructure recovery ≈ 15 minutes**. Yet if the exit criterion is **backlog drained and reconciled at 11:20**, **business recovery ≈ 80 minutes** from 10:00. Reporting only "recovered in 15 minutes" hides the 65 minutes during which user tasks stayed delayed.
 
-### Đặt mốc đo rõ ràng
+### Define Measurement Timestamps Clearly
 
 ```text
-t0 = thời điểm đầu tiên khả năng xử lý bắt buộc bị gián đoạn
-t1 = phát hiện/cảnh báo sự cố
-t2 = broker/queue sẵn sàng nhận và giao message trở lại
-t3 = publisher/consumer đã reconnect và xử lý luồng mới thành công
-t4 = backlog và các event quá hạn được đối soát theo ngưỡng
+t0 = first moment mandatory processing capability is disrupted
+t1 = incident detected / alerted
+t2 = broker/queue ready to accept and deliver messages again
+t3 = publisher/consumer reconnected and processing new traffic
+t4 = backlog and overdue events reconciled within threshold
 
 Detection latency = t1 - t0
 Broker availability recovery = t2 - t0
@@ -246,96 +246,96 @@ Business recovery = t4 - t0
 Backlog catch-up after broker = t4 - t2
 ```
 
-Phải ghi các mốc bằng log/metrics có đồng bộ thời gian đủ tốt. Nếu timestamp từ nhiều hệ thống lệch nhau, cần hiệu chỉnh clock skew và định nghĩa sai số phép đo. Với duration trong cùng một process, ưu tiên monotonic clock; với đối soát giữa hệ thống, dùng thời gian chuẩn hóa UTC có kiểm soát.
+Record timestamps using sufficiently synchronized clocks. When timestamps span multiple hosts, account for clock skew and state measurement tolerances. Within a single process, prefer a monotonic clock; in DB reconciliation, use standardized UTC timestamps consistently.
 
-## 8. Một bộ SLI/SLO mẫu để ký nhận
+## 8. A Sample SLI/SLO Suite for Sign-Off
 
-Ví dụ minh họa cho event `orders.created`. Các ngưỡng **không phải giá trị mặc định RabbitMQ khuyến nghị**, cần chốt theo nhu cầu và năng lực vận hành.
+Illustrative example for `orders.created`. Thresholds **are not RabbitMQ defaults**; tune to business needs and operational capacity.
 
-| SLI | Định nghĩa đề xuất | SLO ví dụ |
+| SLI | Proposed definition | Example SLO |
 | --- | --- | --- |
-| **Event conservation** | Tỷ lệ event nguồn đã commit còn có business outcome hoặc đường replay hợp lệ sau cửa sổ đối soát | Không có event bắt buộc bị mất không thể khôi phục trong kịch bản lỗi đã cam kết |
-| **Timely Billing processing** | Số event Billing commit trong 5 phút / tổng event Billing bắt buộc đã commit và đủ tuổi quan sát | ≥ 99,9% trên cửa sổ 30 ngày |
-| **Duplicate business effect** | Số event tạo >1 invoice trong cùng idempotency scope / số event có invoice | 0 trường hợp trong cửa sổ đo |
-| **Recovery time** | Từ sự cố làm gián đoạn xử lý tới khi luồng mới và backlog về trạng thái phục hồi theo ngưỡng | ≤ 30 phút với single-node failure thuộc failure model |
-| **Publish confirmation latency** | p99 của thời gian publish attempt → confirm/return được phân loại | Ngưỡng được đặt theo p99 đã đo và SLA của outbox |
-| **Outbox age** | Tuổi event nguồn cũ nhất đang READY/UNKNOWN/RETRY_WAIT | Cảnh báo trước khi có nguy cơ vượt processing SLO |
-| **DLQ actionable backlog** | Số nghĩa vụ có message trong DLQ chờ điều tra vượt hạn xử lý | Không có event ở DLQ quá SLA nếu thiếu ticket/owner |
+| **Event conservation** | Fraction of committed source events with a business outcome or valid replay path after reconciliation window | Zero mandatory events unrecoverably lost across committed failure models |
+| **Timely Billing processing** | Billing events committed within 5 min / total mandatory committed Billing events old enough to evaluate | ≥ 99.9% over a 30-day window |
+| **Duplicate business effect** | Events creating >1 invoice within the same idempotency scope / events with invoices | 0 incidents in measurement window |
+| **Recovery time** | From processing-disrupting incident until new flow and backlog meet recovery thresholds | ≤ 30 min for single-node failure within failure model |
+| **Publish confirmation latency** | p99 duration from publish attempt → classified confirm/return | Threshold set from measured p99 and outbox SLA |
+| **Outbox age** | Age of oldest source event in `READY`/`UNKNOWN`/`RETRY_WAIT` | Alert before risking processing SLO breach |
+| **DLQ actionable backlog** | Obligations sitting in DLQ awaiting investigation past handling limit | Zero DLQ events past SLA without ticket/owner |
 
-**Điều kiện để SLO có ý nghĩa:**
+**Prerequisites for meaningful SLOs:**
 
-1. **Mẫu số đầy đủ:** lấy từ transaction nguồn và nghĩa vụ subscriber, không chỉ từ những message broker nhìn thấy.
-2. **Cửa sổ đủ tuổi:** không đánh giá event mới commit 2 giây như “quá hạn 5 phút”.
-3. **Phân loại kết quả:** `processed`, `late`, `recoverable`, `unrecoverable` và `excluded` phải tách riêng.
-4. **Thời hạn xử lý cho mỗi subscriber:** Billing và Audit có thể có deadline khác nhau.
-5. **Phạm vi failure model:** single worker crash, node failover, mất network hay mất toàn bộ region không thể dùng chung lời hứa nếu kiến trúc không hỗ trợ.
-6. **Tác động người dùng:** zero duplicate delivery không nhất thiết khả thi trong at-least-once; mục tiêu hợp lý hơn là **zero duplicate business effect**.
+1. **Complete denominator:** drawn from source transactions and subscriber obligations, not just messages the broker saw.
+2. **Mature evaluation window:** never score an event committed 2 seconds ago as "breached 5-minute SLA."
+3. **Outcome classification:** keep `processed`, `late`, `recoverable`, `unrecoverable`, and `excluded` distinct.
+4. **Per-subscriber deadlines:** Billing and Audit may have different SLAs.
+5. **Failure-model scope:** single worker crash, node failover, network drop, and full-region outage cannot share one promise unless the architecture covers all of them.
+6. **User impact:** zero duplicate delivery is impractical under at-least-once; a far better goal is **zero duplicate business effects**.
 
-### SLO xử lý đúng hạn và “error budget”
+### Timeliness SLOs and the "Error Budget"
 
-Nếu 30 ngày có 1.000.000 nghĩa vụ Billing hợp lệ, SLO 99,9% xử lý trong 5 phút cho phép tối đa **1.000 nghĩa vụ** quá hạn trong cửa sổ đó. Đây là ngân sách **trễ xử lý**, **không phải ngân sách cho 1.000 event bị mất không thể khôi phục**. Hai chỉ tiêu có cấp độ rủi ro khác nhau nên phải báo riêng.
+If 30 days contain 1,000,000 valid Billing obligations, a 99.9% within-5-minutes SLO permits at most **1,000 overdue obligations** in that window. That is a **lateness budget**, **not a budget to unrecoverably lose 1,000 events**. Those two indicators carry completely different risk levels and must be reported separately.
 
-Với một SLO mất dữ liệu bằng 0, tỷ lệ quan sát được bằng 0 trong một khoảng đo **không chứng minh xác suất mất dữ liệu bằng 0**; đó là một mục tiêu vận hành có giới hạn bằng chứng và phạm vi lỗi. Khi truyền đạt ra ngoài, cần mô tả chính xác.
+For a zero-loss SLO, observing zero losses in a measurement period **does not prove loss probability is zero**; it is an operational target bound by measurement evidence and failure scope. State that precisely when communicating externally.
 
-## 9. Các điểm thất bại và tiêu chí chấp nhận tương ứng
+## 9. Failure Points and Corresponding Acceptance Criteria
 
-| Cửa sổ lỗi | Kết quả có thể xảy ra | Bằng chứng cần có | Tiêu chí chấp nhận |
-| --- | --- | --- | --- |
-| API commit order rồi crash trước publish | Event chưa vào broker | Order + outbox record | Outbox worker gửi lại sau restart |
-| Publisher mất connection khi đang publish | UNKNOWN; có thể đã tới queue | Attempt state, confirm/return, event ID | Giữ event; retry idempotent |
-| Exchange không có binding | Unroutable/discarded | Mandatory return, topology snapshot | Có cảnh báo; không lặng lẽ đánh dấu đã giao |
-| Broker node crash trước confirm | Có thể chưa ghi bền vững | Confirm state, queue type/quorum health | Retry pending, không tạo effect trùng |
-| Consumer auto-ack rồi crash | Broker có thể đã loại delivery | Consumer mode, business state | Workload bắt buộc không dùng auto-ack |
-| Consumer commit rồi ACK mất | Redelivery | Processed-event marker | Không thêm business effect thứ hai |
-| Queue hit TTL/length limit | Expire/drop/reject theo policy | Queue policy, DLQ, reject/confirm | Không làm mất nghĩa vụ mà không có nguồn replay |
-| DLX target không có quorum | Dead-letter có thể thất bại | Dead-letter strategy và source queue | Chấp nhận chỉ khi có cơ chế chuyển an toàn/replay |
-| Quorum leader failover | Tạm unavailable/confirm trễ | Queue majority, reconnect | Thỏa RTO và không mất event đã commit |
-| Consumer treo/processing timeout | Unacked lâu hoặc bị cancel/channel close | Delivery age, redelivery, logs | Recovery + idempotency, không để job vô thời hạn |
-| Backlog sau outage | Event trễ dù broker online | Queue depth, outbox age, business commit | Đạt business recovery time theo định nghĩa |
-| Sai quyền truy cập/vhost | Publish hoặc consume thất bại | Auth errors, routing/connection metadata | Phát hiện và xử lý trước retention expiry |
+| Failure window | Possible outcome | Required evidence | Acceptance criterion |
+|---|---|---|---|
+| API commits order then crashes before publish | Event never entered broker | Order + outbox record | Outbox worker sends after restart |
+| Publisher loses connection mid-publish | `UNKNOWN`; may have reached queue | Attempt state, confirm/return, event ID | Event retained; idempotent retry |
+| Exchange lacks matching binding | Unroutable / discarded | Mandatory return, topology snapshot | Alerted; never silently marked delivered |
+| Broker node crashes before confirm | May not be durably written | Confirm state, queue type/quorum health | Pending retried; no duplicate effects |
+| Consumer auto-acks then crashes | Broker may have dropped delivery | Consumer mode, business state | Mandatory workloads never use auto-ack |
+| Consumer commits then loses ACK | Redelivery | Processed-event marker | No second business effect created |
+| Queue hits TTL / length limit | Expired/dropped/rejected per policy | Queue policy, DLQ, reject/confirm | Obligations not lost without replay source |
+| DLX target lacks quorum | Dead-lettering can fail | Dead-letter strategy and source queue | Accepted only with safe transfer/replay |
+| Quorum leader failover | Brief unavailability / slow confirms | Queue majority, reconnect | Meets RTO with zero committed-event loss |
+| Consumer hangs / processing timeout | Prolonged Unacked or cancelled/channel closed | Delivery age, redeliveries, logs | Recovery + idempotency; no stuck jobs |
+| Post-outage backlog | Events delayed despite broker online | Queue depth, outbox age, business commit | Meets defined business recovery time |
+| Bad ACL / vhost permissions | Publish or consume fails | Auth errors, routing/connection metadata | Detected and fixed before retention expires |
 
-Đây là **ma trận acceptance test**, không phải lời hứa rằng mọi tình huống đều tự được RabbitMQ sửa. Mỗi dòng cần có test setup, điều kiện quan sát, nguồn bằng chứng, ngưỡng và người chịu trách nhiệm.
+This is an **acceptance-test matrix**, not a promise that RabbitMQ resolves every scenario automatically. Each row needs test setup, observability conditions, evidence sources, thresholds, and owners.
 
-## 10. Phân tích bằng số: vì sao broker phục hồi rồi vẫn không đạt RTO?
+## 10. Quantitative Analysis: Why Can RTO Still Fail After the Broker Recovers?
 
-Giả sử khi broker ngừng phục vụ, producer vẫn ghi outbox với tốc độ **200 event/giây**. Outage 10 phút tạo thêm:
-
-\[
-200\times 600=120.000\ \text{event chờ phát}
-\]
-
-Khi broker trở lại, nếu tổng năng lực pipeline xử lý bền vững là **500 event/giây**, trong lúc producer tiếp tục phát **200 event/giây**, tốc độ giảm backlog ròng chỉ là:
+Suppose while the broker is down, the producer continues writing to the outbox at **200 events/second**. A 10-minute outage accumulates:
 
 \[
-500-200=300\ \text{event/giây}
+200\times 600=120{,}000\ \text{pending events}
 \]
 
-Thời gian drain tối thiểu trong mô hình đơn giản:
+Once the broker returns, if sustainable end-to-end processing capacity is **500 events/second** while the producer keeps emitting **200 events/second**, the net backlog drain rate is only:
 
 \[
-\frac{120.000}{300}=400\ \text{giây}\approx 6\ \text{phút}\ 40\ \text{giây}
+500-200=300\ \text{events/second}
 \]
 
-Đây chỉ là **ước lượng thông lượng ổn định**, chưa tính reconnect, publisher confirm latency, DLQ/retry, consumer DB bottleneck, burst size và message size. Nếu năng lực xử lý bền vững chỉ là **180 event/giây** khi đầu vào vẫn 200 event/giây, backlog **không thể tự giảm**; không có RTO hữu hạn cho điều kiện đó nếu không scale hoặc giảm load.
+Minimum drain time in this simplified model:
 
-Vì vậy, tiêu chí recovery phải đi kèm **năng lực xử lý dự phòng và giới hạn tải**, không chỉ số replica RabbitMQ.
+\[
+\frac{120{,}000}{300}=400\ \text{seconds}\approx 6\ \text{minutes}\ 40\ \text{seconds}
+\]
 
-### Độ trễ đầu-cuối nên đo qua phân phối, không chỉ trung bình
+That is only a **steady-state throughput estimate**, excluding reconnects, publisher confirm latency, DLQ/retries, consumer DB bottlenecks, burst sizes, and payload sizes. If sustainable processing capacity were only **180 events/second** while ingress stayed 200 events/second, the backlog **could never shrink on its own**; no finite RTO exists under those conditions without scaling or load shedding.
 
-Nên thu thập latency từ `event committed at source` đến `business outcome committed`:
+Therefore, recovery criteria must include **headroom capacity and load limits**, not merely RabbitMQ replica counts.
+
+### End-to-End Latency Should Be Measured as a Distribution, Not Just a Mean
+
+Collect latency from `event committed at source` to `business outcome committed`:
 
 ```text
 event_id           source_commit           billing_commit            elapsed
 evt-1001           10:00:00.000            10:00:03.300              3.3 s
 evt-1002           10:00:01.000            10:06:15.000              374 s
-evt-1003           10:00:02.000            pending                    chưa đo completion
+evt-1003           10:00:02.000            pending                   completion unmeasured
 ```
 
-Không đưa `evt-1003` ra khỏi mẫu số chỉ vì chưa có completion; nếu làm vậy p99 có thể đẹp giả tạo khi event kẹt biến mất khỏi latency histogram. Cần báo riêng số **pending quá tuổi**, violation rate và distribution của **đã hoàn tất**, cùng quy tắc xử lý dữ liệu bị right-censored khi phân tích.
+Never drop `evt-1003` from the denominator simply because it has not completed yet; doing so makes p99 look artificially clean as stuck events vanish from the histogram. Separately report **overdue pending counts**, violation rates, and the distribution of **completed** events, handling right-censored data explicitly.
 
-## 11. Một bảng đối soát đủ để tìm event thất lạc
+## 11. A Reconciliation Schema Sufficient to Hunt Missing Events
 
-Một thiết kế tối thiểu có thể dùng:
+A minimal design might use:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -367,36 +367,36 @@ CREATE TABLE processed_events (
 );
 ```
 
-Mẫu SQL này là **mô hình khái niệm**, cần khóa ngoại, indexes, unique constraints theo contract, transaction boundaries, retention, locking/lease, concurrency và kiểm soát dữ liệu nhạy cảm. Khi cần đo đúng số lần **delivery**, thêm bảng/stream telemetry `consumer_attempts` hoặc log có retention đủ, thay vì đếm hàng trong `processed_events` (bảng này cố ý chỉ có một hàng cho mỗi event/subscriber).
+This SQL is a **conceptual model** requiring foreign keys, indexes, contract unique constraints, transaction boundaries, retention, locking/leases, concurrency guards, and sensitive-data protections. To count exact **delivery** attempts, add a `consumer_attempts` table/telemetry stream or retention-backed logs rather than counting rows in `processed_events` (which intentionally stores one row per event/subscriber).
 
-### Logic đối soát theo nghĩa vụ
+### Obligation-Based Reconciliation Logic
 
 ```text
-Với mỗi event nguồn đã commit và đủ tuổi để đối soát:
-    tìm danh sách subscriber bắt buộc theo contract/version ở thời điểm event
-    với mỗi subscriber:
-        nếu có business completion bền vững:
-            đánh dấu PROCESSED, tính latency
-        nếu chưa có completion và còn source replay/outbox/queue/DLQ hợp lệ:
-            nếu đã quá deadline: LATE_RECOVERABLE
-            ngược lại: IN_PROGRESS
-        nếu trạng thái gửi/delivery không biết chắc:
-            UNKNOWN; tiếp tục đối soát, không loại khỏi báo cáo
-        nếu không còn completion và không còn đường phục hồi hợp lệ:
+For each committed source event mature enough to reconcile:
+    look up mandatory subscribers per contract/version at event time
+    for each subscriber:
+        if durable business completion exists:
+            mark PROCESSED, compute latency
+        else if valid source replay/outbox/queue/DLQ remains:
+            if past deadline: LATE_RECOVERABLE
+            else: IN_PROGRESS
+        else if send/delivery outcome is uncertain:
+            UNKNOWN; keep reconciling, do not exclude from report
+        else if no completion and no valid recovery path remain:
             UNRECOVERABLE_LOSS
-    kiểm tra effect count/idempotency theo business key
-    ghi nhận duplicate business effect nếu vượt hợp đồng
+    verify effect count/idempotency per business key
+    record duplicate business effect if exceeding contract
 ```
 
-**Nguồn danh sách subscriber là một phần của hợp đồng versioned.** Khi thêm Analytics queue sau ngày phát event, không nên tự động coi toàn bộ event quá khứ là “mất ở Analytics” nếu Analytics không có nghĩa vụ nhận trước khi subscriber đó ra đời.
+**The subscriber list is part of the versioned contract.** If an Analytics queue is added days after events were emitted, past events should not automatically be counted as "lost in Analytics" if Analytics had no obligation prior to launch.
 
-### Tại sao cần payload hash và không dùng hash làm event ID?
+### Why Store `payload_hash` Without Using the Hash as the Event ID?
 
-`payload_hash` giúp phát hiện việc cùng event ID bị phát với body khác nhau, hoặc phiên bản schema bị đổi khi replay. Tuy nhiên, hash của hai event có payload giống nhau **không làm chúng thành cùng một event**; business ID, event ID và version mới xác định idempotency scope. Không ghi body chứa PII/token vào log để đối soát; có thể ghi hash, event type và metadata không nhạy cảm khi chính sách cho phép.
+`payload_hash` detects whether the same `eventId` was emitted with differing bodies or if a schema version shifted during replay. However, two events hashing identically **does not make them the same event**; business ID, event ID, and version define the idempotency scope. Never log PII/token-bearing bodies for reconciliation; log non-sensitive hashes, event types, and metadata when policy allows.
 
-## 12. Ghi nhận bằng Java Client: publisher confirms và returns
+## 12. Instrumenting with Java Client: Publisher Confirms and Returns
 
-Ví dụ sau minh họa **một publish attempt** trên channel riêng trong môi trường lab. Nó tạo queue demo, bật confirm mode, đăng ký return listener, gửi JSON và phân biệt broker confirmed với routing failed/unknown. **Nó không thay thế transactional outbox**; mục tiêu là chỉ ra các tín hiệu cần lưu để đo loss/unknown.
+The example below illustrates **a single publish attempt** on a dedicated channel in a lab environment. It declares a demo queue, enables confirm mode, registers a return listener, sends JSON, and distinguishes broker-confirmed from unroutable/unknown. **It does not replace a transactional outbox**; its goal is showing which signals to record to measure loss/unknown states.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -426,7 +426,7 @@ public class DeliverySliPublishDemo {
             AtomicBoolean returned = new AtomicBoolean(false);
             channel.addReturnListener((code, text, exchange, key, props, body) -> {
                 returned.set(true);
-                // Chỉ ghi metadata an toàn; không dump body production.
+                // Log only safe metadata; never dump production bodies.
                 System.err.println("RETURN code=" + code + " key=" + key);
             });
 
@@ -462,9 +462,9 @@ public class DeliverySliPublishDemo {
 }
 ```
 
-Trong code trên, trường hợp `IOException` khi chờ confirm được xếp **UNKNOWN thận trọng** để không vội kết luận mất. **NACK có thể phát sinh exception riêng trong API đồng bộ** và cần được phân loại theo phiên bản client khi chuyển sang production. Để đo chính xác nhiều publish đồng thời, ứng dụng nên dùng **asynchronous confirms** với mapping `(channel, sequence) → attemptId` và tracking return riêng.
+In this code, `IOException` while awaiting confirms is conservatively classified as **UNKNOWN** rather than assuming loss. **NACKs can raise a specific exception in synchronous APIs** and should be classified per client version for production. To measure concurrent publishes accurately, use **asynchronous confirms** mapping `(channel, sequence) → attemptId` alongside separate return tracking.
 
-### Bộ đếm cần ghi ở producer
+### Producer Counters to Emit
 
 ```text
 outbox_committed_total{eventType}
@@ -474,11 +474,11 @@ outbox_pending_events{status}
 outbox_oldest_event_age_seconds
 ```
 
-Không đưa từng `eventId` làm label Prometheus hoặc metrics backend vì cardinality rất cao. Event ID nên xuất hiện trong **log/tracing/DB đối soát** với retention và quyền phù hợp; metrics dùng nhóm nhãn hữu hạn như event type, service và result.
+Never place individual `eventId`s into Prometheus or metrics-backend labels due to high cardinality. Event IDs belong in **reconciliation DBs/logs/traces** with proper retention and access controls; metrics use bounded labels like event type, service, and result.
 
-## 13. Ghi nhận bằng Java Client: consumer ACK sau business commit
+## 13. Instrumenting with Java Client: Consumer ACK After Business Commit
 
-Để đo duplicate-delivery và tránh duplicate effect, consumer cần giữ event ID cùng kết quả nghiệp vụ, thay vì chỉ ghi số lần callback chạy.
+To measure duplicate deliveries while avoiding duplicate effects, consumers must track event IDs together with business outcomes, not merely callback invocation counts.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -492,13 +492,13 @@ public final class AccountableConsumer {
             String eventId = delivery.getProperties().getMessageId();
 
             try {
-                // Hàm tự triển khai: validate body/eventId, kiểm tra hash,
-                // transaction cùng processed marker và invoice.
+                // Must be implemented: validate body/eventId, check hash,
+                // run transaction with processed marker and invoice.
                 BillingResult result =
                         billing.processIdempotently(eventId, delivery.getBody());
 
                 if (result == BillingResult.ALREADY_PROCESSED) {
-                    // Đếm duplicate attempt, KHÔNG tạo invoice thứ hai.
+                    // Count duplicate attempt; DO NOT create a second invoice.
                     recordDuplicateAttempt();
                 } else {
                     recordBusinessCommit();
@@ -506,43 +506,43 @@ public final class AccountableConsumer {
                 channel.basicAck(deliveryTag, false);
 
             } catch (InvalidEventException invalid) {
-                // Chỉ dùng requeue=false khi DLX/quarantine phù hợp.
+                // Use requeue=false only with valid DLX/quarantine.
                 channel.basicNack(deliveryTag, false, false);
             } catch (TransientBillingException retryable) {
-                // Ví dụ không requeue nóng; cần retry/DLX đã thiết kế.
+                // Example avoids hot requeue; requires designed retry/DLX.
                 channel.basicNack(deliveryTag, false, false);
             }
         };
     }
 
-    // Điểm tích hợp vào metrics đã được cấu hình trong ứng dụng.
+    // Integration hooks to application's configured metrics.
     private static void recordDuplicateAttempt() {}
     private static void recordBusinessCommit() {}
 }
 ```
 
-`BillingService`, `BillingResult`, `InvalidEventException` và `TransientBillingException` là các thành phần **nghiệp vụ cần triển khai**. Hai phương thức `record...` ở đây là stub để chỉ ra chỗ ghi metrics, **không phải bộ đếm hoạt động**. Khi xây production, phải xử lý ngoại lệ ngoài dự kiến và trường hợp ACK thất bại, không để callback giữ delivery unacked vô hạn. Tính đúng đắn đến từ **transaction/idempotency của BillingService**, không đến từ các dòng log.
+`BillingService`, `BillingResult`, `InvalidEventException`, and `TransientBillingException` are **business components you must implement**. The two `record...` methods here are stubs indicating where metrics attach, **not live counters**. Production code must also handle unexpected exceptions and failed ACKs without leaving deliveries unacked indefinitely. Correctness comes from **`BillingService` transactions/idempotency**, not log lines.
 
-### Một ví dụ transaction logic
+### Transaction Logic Example
 
 ```sql
--- Pseudocode với một transaction DB:
+-- Pseudocode for a single DB transaction:
 BEGIN;
 -- INSERT processed_events(subscriber='billing', eventId='evt-1001')
--- với unique constraint. Nếu đã có:
---     kiểm tra payload hash/version
---     không tạo thêm invoice
--- nếu INSERT mới:
---     tạo/cập nhật invoice trong CÙNG transaction
+-- with unique constraint. If already present:
+--     verify payload hash/version
+--     skip invoice creation
+-- if newly inserted:
+--     create/update invoice in the SAME transaction
 COMMIT;
--- Sau COMMIT mới gửi basic.ack cho delivery RabbitMQ.
+-- Send basic.ack for the RabbitMQ delivery only AFTER COMMIT.
 ```
 
-Nếu transaction rollback thì **cả marker và invoice** phải rollback. Nếu external API có side effect nằm ngoài transaction DB, cần idempotency key/fencing hoặc reconciliation với hệ thống đích. Gửi ACK trước khi commit sẽ phá tiêu chí mất dữ liệu ngay cả khi code dùng manual mode.
+If the transaction rolls back, **both the marker and the invoice** must roll back. If external API side effects sit outside the DB transaction, idempotency keys/fencing or target reconciliation are required. Sending ACK before commit breaks data-loss criteria even in manual mode.
 
-## 14. Spring AMQP: quan sát confirm và kết quả listener
+## 14. Spring AMQP: Observing Confirms and Listener Outcomes
 
-Spring AMQP hỗ trợ `RabbitTemplate` với correlated confirms/returns và `@RabbitListener` với ACK do container hoặc ứng dụng quản lý.
+Spring AMQP provides `RabbitTemplate` with correlated confirms/returns and `@RabbitListener` with container- or app-managed ACKs.
 
 ```yaml
 spring:
@@ -557,9 +557,9 @@ spring:
         prefetch: 10
 ```
 
-Cấu hình minh họa cho Spring Boot/Simple listener container; cần kiểm tra version của dự án, TLS, vhost, credentials và quyền. **Spring `acknowledge-mode: auto` không phải RabbitMQ AMQP `autoAck=true`**: container thường ACK sau khi listener thành công. Spring `NONE` mới tương ứng no-ack mode của giao thức.
+Illustrative Spring Boot / Simple listener container settings; verify your project's versions, TLS, vhost, credentials, and permissions. **Spring `acknowledge-mode: auto` is not RabbitMQ AMQP `autoAck=true`**: the container normally ACKs after the listener succeeds. Spring `NONE` is what maps to protocol no-ack mode.
 
-### Theo dõi một publish bằng `CorrelationData`
+### Tracking a Publish with `CorrelationData`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -587,7 +587,7 @@ public final class MeasuredOrderPublisher {
                 .build();
 
         CorrelationData correlation = new CorrelationData(attemptId);
-        long start = System.nanoTime(); // Monotonic duration trong JVM.
+        long start = System.nanoTime(); // Monotonic duration inside JVM.
         try {
             rabbitTemplate.send(
                     "orders.events", "orders.created", msg, correlation);
@@ -604,8 +604,8 @@ public final class MeasuredOrderPublisher {
                     confirm.isAck() ? "CONFIRMED" : "NACKED",
                     durationNs);
         } catch (Exception uncertain) {
-            // Bản mẫu: production phải phân loại ngoại lệ chi tiết,
-            // bảo toàn interrupt flag, lưu outbox và theo dõi late confirms.
+            // Sample: production must classify exceptions cleanly,
+            // preserve interrupt flag, save outbox, and watch late confirms.
             return new PublishObservation(
                     "UNKNOWN", System.nanoTime() - start);
         }
@@ -615,9 +615,9 @@ public final class MeasuredOrderPublisher {
 }
 ```
 
-Code dùng **Java record (Java 16+)** và Spring AMQP có `CorrelationData.getFuture()`. Với Java cũ hơn, thay record bằng một lớp thông thường. Trong production, không nuốt `InterruptedException`: phải giữ interrupt flag, phân loại lỗi routing/permission/connection và không coi mọi exception đều như nhau. **Timeout khi chờ future không hủy publish đã gửi**, nên `UNKNOWN` vẫn có thể được broker xử lý thành công.
+This uses **Java records (Java 16+)** and Spring AMQP's `CorrelationData.getFuture()`. On older Java, replace the record with a normal class. In production, never swallow `InterruptedException`: restore the interrupt flag, separate routing/permission/connection errors, and avoid treating all exceptions alike. **Timing out while waiting on the future does not cancel an already-sent publish**, so an `UNKNOWN` attempt can still be processed by the broker.
 
-### Listener chỉ kết thúc khi nghiệp vụ đã hoàn tất
+### Listener Returns Only After Business Completion
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -633,243 +633,243 @@ public class MeasuredBillingListener {
 
     @RabbitListener(queues = "billing.orders", ackMode = "AUTO")
     public void onOrderCreated(byte[] body) {
-        // Phải validate eventId, schema và xử lý idempotent.
-        // Hàm chỉ return sau khi transaction business thật sự COMMIT.
+        // Must validate eventId, schema, and handle idempotently.
+        // Method returns only after business transaction truly COMMITs.
         billing.processIdempotently(body);
     }
 }
 ```
 
-Đừng chỉ submit sang thread pool rồi return, vì Spring container có thể ACK trước khi task async commit. Nếu framework hỗ trợ async completion, phải cấu hình đầy đủ và kiểm thử ngữ nghĩa ACK theo phiên bản, hoặc dùng **durable job handoff** trước khi ACK. Lỗi nghiệp vụ cần được phân loại theo error handler/retry/DLX, không nên nuốt rồi return thành công.
+Never just submit to a thread pool and return, or the Spring container may ACK before the async task commits. If using framework async completion, configure and test ACK semantics thoroughly for your version, or perform a **durable job handoff** before ACKing. Business errors must be handled via error handlers/retry/DLX rather than swallowed with a normal return.
 
-## 15. Không đo mất dữ liệu bằng mỗi RabbitMQ metrics
+## 15. Do Not Measure Data Loss Using RabbitMQ Metrics Alone
 
-Một số metrics broker rất quan trọng nhưng **không đủ** để chứng minh kết quả nghiệp vụ:
+Several broker metrics are vital yet **insufficient** to prove business outcomes:
 
-| Broker metric | Nó cho biết | Điểm mù |
+| Broker metric | What it tells you | Blind spot |
 | --- | --- | --- |
-| `messages_ready` | Số message đang sẵn sàng giao | Không gồm message đã auto-ack/drop/expire hoặc unacked |
-| `messages_unacknowledged` | Delivery broker đang chờ consumer ACK | Không nói DB đã commit chưa |
-| Publish/confirm rate | Broker nhận và phản hồi publish nhanh đến đâu | Không xác minh business effect |
-| Return/unroutable rate | Vấn đề routing được phát hiện qua returns/metrics | Không chứng minh đúng queue business nếu có đích khác |
-| Redelivery rate | Dấu hiệu giao lại từ queue | Không đếm mọi duplicate do publisher retry |
-| Dead-letter count/DLQ depth | Message lỗi/expire được chuyển/giữ | Không chứng minh DLX chuyển luôn bền vững hoặc đã replay |
-| Quorum status/leader changes | Queue có đủ khả năng phục vụ và vừa failover không | Không tự bảo đảm transaction ứng dụng |
+| `messages_ready` | Messages ready for delivery | Excludes auto-acked/dropped/expired or unacked messages |
+| `messages_unacknowledged` | Deliveries awaiting consumer ACK | Does not say whether DB committed yet |
+| Publish/confirm rate | How quickly broker receives and confirms publishes | Does not verify business effect |
+| Return/unroutable rate | Routing problems surfaced via returns/metrics | Does not prove right business queue if another target exists |
+| Redelivery rate | Queue-level redelivery indicator | Misses duplicates caused by publisher retries |
+| Dead-letter count / DLQ depth | Failed/expired messages routed/held | Does not prove DLX transfers are always durable or replayed |
+| Quorum status / leader changes | Queue availability and recent failovers | Does not guarantee application transactions |
 
-**Cách đầy đủ hơn:** đối soát event nguồn, outbox attempts, publisher confirms/returns, queue state, consumer processing records và business system of record. Khi các nguồn số liệu mâu thuẫn, ưu tiên truy tìm **event ID cụ thể** trước khi đổi toàn bộ cấu hình broker.
+**A better approach:** reconcile source events, outbox attempts, publisher confirms/returns, queue state, consumer processing records, and the business system of record. When metrics conflict, trace a **specific `eventId`** before reconfiguring the whole broker.
 
-### An toàn quan sát
+### Observability Safety
 
-Không đưa `eventId`, email, order ID, token hoặc toàn bộ payload làm label của time series metrics vì có thể gây cardinality cao hoặc lộ dữ liệu. Dùng nhãn hữu hạn như `service`, `eventType`, `queueClass`, `result`, `region`; dùng log/tracing có quyền truy cập và retention phù hợp để tra event cụ thể. Không cần dump body để chứng minh một event được ACK.
+Never put `eventId`, email, order ID, tokens, or full payloads into time-series metric labels due to high cardinality and data leakage. Use bounded labels like `service`, `eventType`, `queueClass`, `result`, and `region`, keeping specific event tracing inside access-controlled, retention-bounded logs and traces. You do not need to dump message bodies to prove an event was ACKed.
 
-## 16. Chuẩn hóa các mốc thời gian đo độ trễ
+## 16. Standardizing Latency Measurement Timestamps
 
-Để time-to-recovery và end-to-end latency có ý nghĩa, định nghĩa timestamp:
+To make time-to-recovery and end-to-end latency meaningful, define timestamps:
 
-| Timestamp | Nguồn gốc | Ý nghĩa |
+| Timestamp | Origin | Meaning |
 | --- | --- | --- |
-| `source_committed_at` | Transaction DB producer | Mốc xuất phát của event nghiệp vụ |
-| `publish_attempt_started_at` | Outbox worker | Bắt đầu một lần thử publish |
-| `confirm_observed_at` | Publisher callback | Producer thấy confirm ACK/NACK |
-| `consumer_delivery_at` | Consumer | Bắt đầu nhận delivery |
-| `business_committed_at` | System of record của subscriber | Kết quả nghiệp vụ đã bền vững |
-| `consumer_ack_sent_at` | Consumer | Ứng dụng gửi ACK; không phải bằng chứng broker đã nhận |
-| `incident_started_at` | SLI alert/event injection | Mốc đầu phục hồi |
-| `recovery_verified_at` | Probe + reconciliation | Mốc hoàn tất phục hồi theo contract |
+| `source_committed_at` | Producer DB transaction | Origin milestone of the business event |
+| `publish_attempt_started_at` | Outbox worker | Start of a single publish attempt |
+| `confirm_observed_at` | Publisher callback | Producer sees confirm ACK/NACK |
+| `consumer_delivery_at` | Consumer | Start of receiving delivery |
+| `business_committed_at` | Subscriber system of record | Business outcome durably persisted |
+| `consumer_ack_sent_at` | Consumer | App sent ACK; not proof of broker receipt |
+| `incident_started_at` | SLI alert / fault injection | Start of recovery measurement |
+| `recovery_verified_at` | Probe + reconciliation | Recovery complete per contract |
 
-Không lấy `confirm_observed_at - source_committed_at` làm toàn bộ business latency vì nó bỏ qua backlog và consumer. Khi đo cross-system duration, cần đồng hồ được đồng bộ tốt và ghi sai số. Một phép đo latency trong cùng process nên dùng monotonic timer; event timestamps trong DB phải có timezone nhất quán.
+Never use `confirm_observed_at - source_committed_at` as end-to-end business latency—it ignores backlogs and consumers. When measuring cross-system durations, synchronize clocks and track error bounds. Within a single process, use monotonic timers; in databases, enforce consistent UTC timezones.
 
-### Khác nhau giữa detection, mitigation và recovery
+### Differences Between Detection, Mitigation, and Recovery
 
-Một sự cố có thể phát triển:
+An incident can unfold like this:
 
 ```text
-09:00  Consumer không còn commit invoice (incident starts)
-09:03  Alert on business completion lag fires
-09:10  Thay consumer instance / khôi phục downstream
-09:12  Event mới bắt đầu commit trở lại
-09:35  Backlog cũ đã drain và reconciliation hoàn tất
+09:00  Consumer stops committing invoices (incident starts)
+09:03  Business completion lag alert fires
+09:10  Consumer instance replaced / downstream restored
+09:12  New events resume committing
+09:35  Backlog drained and reconciliation completes
 ```
 
-- **Detection:** 3 phút.
-- **Mitigation:** 10 phút đến khi thay consumer/khôi phục nguyên nhân.
-- **New traffic recovered:** 12 phút.
-- **Business recovery theo định nghĩa drain+reconciliation:** 35 phút.
+- **Detection:** 3 minutes.
+- **Mitigation:** 10 minutes until consumer/root cause fixed.
+- **New traffic recovered:** 12 minutes.
+- **Business recovery (drain + reconciliation):** 35 minutes.
 
-Không nên trộn bốn con số này khi báo cáo incident.
+Never conflate these four numbers in incident reports.
 
-## 17. Ma trận kiểm thử fault injection có tiêu chí đỗ/trượt
+## 17. Pass/Fail Fault-Injection Test Matrix
 
-Các thí nghiệm phải chạy trên **vhost/cluster lab** hoặc môi trường được phép. Mỗi test sử dụng event ID nhân tạo, không dùng thanh toán thật, PII hoặc payload production.
+Experiments must run on **lab vhosts/clusters** or authorized environments. Every test uses synthetic event IDs—never real payments, PII, or production payloads.
 
-| Thí nghiệm | Tín hiệu cần tạo | Kỳ vọng để PASS | Nếu FAIL |
-| --- | --- | --- | --- |
-| **Crash sau DB commit, trước publish** | Kill producer sau transaction outbox | Outbox vẫn giữ event; worker phục hồi gửi được | Mất ý định publish |
-| **Mất confirm sau khi broker nhận** | Cắt network trong cửa sổ confirm | Attempt UNKNOWN; retry giữ event ID; một business effect | Thiếu recovery hoặc effect trùng |
-| **Routing key không khớp** | Publish `orders.unknown` vào topic thiếu binding | Mandatory return/alert, event chưa bị đánh dấu routed | Mất âm thầm |
-| **Consumer autoAck crash** | Worker nhận rồi chết trước commit | Test nhận diện mất công việc và đánh dấu thiết kế không đạt | Không phát hiện lỗi |
-| **Manual ACK crash trước commit** | Đóng connection trước ACK | Redelivery sau khi broker phát hiện mất connection | Event không phục hồi |
-| **Crash sau business commit, trước ACK** | Ngắt connection trước ACK | Redelivery, không tạo effect thứ hai | Duplicate business effect |
-| **Queue TTL/length policy** | Cho message expire/overflow | Có policy và cơ chế replay/alert đúng contract | Dữ liệu bị bỏ mà không phát hiện |
-| **DLX target lỗi** | Target queue unavailable trong lab | Đánh giá mất/trùng theo strategy, có recovery | Giả định DLQ luôn giữ được |
-| **Quorum leader failover** | Dừng một node lab đúng quy trình | Đạt RTO, outbox/consumer phục hồi, không mất committed obligations | RTO/loss SLO vi phạm |
-| **Backlog cao sau outage** | Ngưng consumer có kiểm soát rồi mở lại | Drain trong hạn và đúng effect count | Luồng phục hồi chậm/không ổn định |
+| Experiment | Signal to induce | Expected for PASS | If FAIL |
+|---|---|---|---|
+| **Crash after DB commit, before publish** | Kill producer after outbox transaction | Outbox retains event; worker recovers and sends | Publish intent lost |
+| **Confirm lost after broker receives** | Sever network in confirm window | Attempt `UNKNOWN`; retry keeps event ID; single business effect | Missing recovery or duplicate effect |
+| **Routing key mismatch** | Publish `orders.unknown` to topic missing binding | Mandatory return/alert; event never marked routed | Silent loss |
+| **Consumer autoAck crash** | Worker receives then dies before commit | Test catches lost work and rejects the design | Fault undetected |
+| **Manual ACK crash before commit** | Close connection before ACK | Redelivery once broker detects disconnect | Event never recovers |
+| **Crash after business commit, before ACK** | Cut connection before ACK | Redelivery, zero second business effect | Duplicate business effect |
+| **Queue TTL / length policy** | Force message expiry/overflow | Policy and replay/alert align with contract | Data dropped undetected |
+| **DLX target failure** | Target queue unavailable in lab | Assess loss/duplicates per strategy; recovery exists | Falsely assumes DLQ always keeps |
+| **Quorum leader failover** | Cleanly stop one lab node | Meets RTO, outbox/consumer recover, zero lost committed obligations | RTO/loss SLO breached |
+| **High backlog post-outage** | Pause consumers cleanly then resume | Drains within budget with exact effect count | Slow/unstable recovery flow |
 
-**PASS phải dựa trên trạng thái DB/event đối soát, không chỉ “process không crash”**. Mỗi test cần lưu số event nguồn, số nghĩa vụ subscriber, số processed unique, số duplicate deliveries, số duplicate effects và các mốc thời gian khôi phục.
+**PASS must rest on DB/event reconciliation, never merely "the process didn't crash."** Every test should log source event counts, subscriber obligations, unique processed counts, duplicate deliveries, duplicate effects, and recovery milestones.
 
-## 18. Ví dụ một bài kiểm thử RTO end-to-end
+## 18. Example End-to-End RTO Verification Test
 
-Giả sử yêu cầu:
+Suppose the requirements state:
 
 ```text
 Workload:
   100 events/s, 2 mandatory subscribers: Billing + Audit
-  Producer vẫn có thể commit outbox trong suốt broker outage
+  Producer keeps committing to outbox throughout broker outage
 
 Failure model:
-  Mất một node RabbitMQ, các node còn lại đủ quorum
+  Single RabbitMQ node lost; surviving nodes retain quorum
 
 Acceptance criteria:
-  - Không mất event đã commit và không thể replay.
-  - Không có invoice trùng cho cùng business id.
-  - Confirm/consume có thể tiến triển lại sau failover.
-  - Business recovery ≤ 30 phút.
-  - Mọi event quá 5 phút phải được ghi nhận SLO violation.
+  - Zero committed events lost without replay path.
+  - Zero duplicate invoices for the same business ID.
+  - Confirms/consumption resume after failover.
+  - Business recovery ≤ 30 minutes.
+  - Every event past 5 minutes is recorded as an SLO violation.
 ```
 
-Quy trình:
+Procedure:
 
-1. Gửi baseline event ID tuần tự và lưu tập event commit từ database.
-2. Bắt đầu đồng hồ sự cố ở thời điểm mất tính năng nghiệp vụ (không chỉ lúc script dừng node).
-3. Ghi thời gian publisher connection loss/reconnect, confirms/NACK/UNKNOWN.
-4. Theo dõi trạng thái queue quorum/leader và sự thay đổi consumer delivery/ACK.
-5. Sau khi node phục hồi, đo tốc độ drain outbox và backlog ở từng subscriber.
-6. Đối soát từng event đã commit với processed record của Billing/Audit.
-7. Kiểm tra invoice unique key, tổng duplicate attempts, duplicate effects.
-8. Đánh dấu `recovery_verified_at` khi các điều kiện business recovery cùng đạt, không chỉ khi broker health xanh.
-9. Xuất báo cáo gồm RPO observed, RTO observed, p50/p95/p99 event latency, SLO violations và số UNKNOWN chưa phân loại.
+1. Emit sequential baseline event IDs and record committed source events from the database.
+2. Start the incident clock when business capability breaks (not merely when the node-stop script runs).
+3. Record publisher disconnect/reconnect timestamps and confirms/NACK/UNKNOWN counts.
+4. Track quorum/leader status and consumer delivery/ACK changes.
+5. After node recovery, measure outbox and per-subscriber backlog drain rates.
+6. Reconcile every committed event against Billing and Audit processed records.
+7. Check invoice unique keys, total duplicate attempts, and duplicate effects.
+8. Mark `recovery_verified_at` only when all business recovery checks pass, not just green broker health.
+9. Output a report with observed RPO, observed RTO, p50/p95/p99 event latencies, SLO violations, and unclassified `UNKNOWN`s.
 
-Nếu 10.000 event đã commit, Billing chỉ có 9.999 processed records và event còn lại vẫn có thể replay từ outbox, thì kết luận là **chưa hoàn tất phục hồi/đang trễ**, chưa đủ bằng chứng để gọi **mất không thể khôi phục**. Nếu event không còn bất kỳ nguồn hợp lệ nào và business chưa xử lý, cần ghi là **unrecoverable loss** theo hợp đồng.
+If 10,000 events committed, Billing has 9,999 processed records, and the remaining event can still be replayed from the outbox, classify it as **recovery incomplete / late**, not yet **unrecoverable loss**. If the event has no valid source left and remains unprocessed by the business, record **unrecoverable loss** per contract.
 
-## 19. Runbook điều tra khi chỉ số mất/giao trùng tăng
+## 19. Investigation Runbook When Loss or Duplicate Metrics Spike
 
-### 19.1. Khi nghi mất event
+### 19.1. When Suspecting Lost Events
 
-1. Lấy event ID từ **producer source of truth**, xác nhận transaction đã commit.
-2. Kiểm tra outbox còn record/retention không, số attempt và kết quả `CONFIRMED/RETURNED/NACKED/UNKNOWN`.
-3. Kiểm tra vhost, exchange type, routing key, binding và alternate exchange; một event có thể route nhầm queue.
-4. Kiểm tra queue durable/type, TTL, queue expiry, overflow, delivery limit và sự kiện delete/purge.
-5. Kiểm tra publisher confirm/return logs, resource alarms, quorum leader/majority.
-6. Kiểm tra consumer ACK mode, redelivery, listener exceptions, DLQ/retention và transaction DB.
-7. Đối soát processed marker với business effect; phân loại **late, recoverable, unknown hoặc unrecoverable**.
-8. Chỉ replay khi đã xác minh idempotency và chủ sở hữu nghiệp vụ phê duyệt quy trình cần thiết.
+1. Pull the `eventId` from the **producer source of truth** and verify the transaction committed.
+2. Check whether the outbox retains the record/retention, attempt count, and `CONFIRMED/RETURNED/NACKED/UNKNOWN` status.
+3. Inspect vhost, exchange type, routing key, bindings, and alternate exchanges; an event may have routed to the wrong queue.
+4. Inspect queue durability/type, TTL, queue expiry, overflow, delivery limits, and delete/purge events.
+5. Check publisher confirm/return logs, resource alarms, and quorum leader/majority.
+6. Check consumer ACK mode, redeliveries, listener exceptions, DLQ/retention, and DB transactions.
+7. Reconcile processed markers against business effects; classify **late, recoverable, unknown, or unrecoverable**.
+8. Replay only after verifying idempotency and obtaining required business-owner approval.
 
-### 19.2. Khi số delivery trùng tăng
+### 19.2. When Duplicate Deliveries Spike
 
-1. Phân biệt duplicate do **publisher retry**, **consumer redelivery** hay event nguồn thực sự được tạo hai lần.
-2. Xác nhận event ID ổn định qua retry; inspect attempt IDs và callback confirms/UNKNOWN.
-3. Kiểm tra ACK lost, consumer reconnect, timeout, NACK requeue, prefetch, failover.
-4. Kiểm tra `processed_events` unique key và transaction với side effect.
-5. Đo **duplicate business effect**, không chỉ tần suất cờ `redelivered`.
-6. Nếu xuất hiện thanh toán/hóa đơn trùng, kích hoạt quy trình đối soát/hoàn tác nghiệp vụ, không chỉ chỉnh RabbitMQ.
+1. Separate duplicates from **publisher retries**, **consumer redeliveries**, or genuinely duplicated source events.
+2. Verify `eventId` stayed stable across retries; inspect attempt IDs and confirms/UNKNOWN logs.
+3. Check lost ACKs, consumer reconnects, timeouts, NACK requeues, prefetch, and failovers.
+4. Verify `processed_events` unique keys and same-transaction side effects.
+5. Measure **duplicate business effects**, not merely `redelivered` flag frequency.
+6. If duplicate payments/invoices occurred, trigger business reconciliation/compensation rather than tweaking RabbitMQ alone.
 
-### 19.3. Khi thời gian phục hồi kéo dài
+### 19.3. When Recovery Time Drags
 
-1. Xác định incident bắt đầu khi nào, và đang đo **infrastructure** hay **business recovery**.
-2. Đo tốc độ producer input, outbox publish, queue ingress, consumer processing và backlog drain **ròng**.
-3. Kiểm tra worker/prefetch/downstream DB/HTTP rate limits; tăng consumer không luôn tăng throughput.
-4. Kiểm tra quorum majority, queue leader, disk/memory alarms và connection blocked.
-5. Giới hạn retry storm, xử lý poison messages, ưu tiên event quá hạn theo chính sách an toàn.
-6. Xác minh backlog đã giảm về ngưỡng và không còn nghĩa vụ bị bỏ sót trong đối soát.
-7. Báo lại nhiều mốc thời gian: detection, broker recovery, new traffic recovery, business recovery.
+1. Pinpoint when the incident began and confirm whether you are measuring **infrastructure** or **business recovery**.
+2. Measure producer input, outbox publish, queue ingress, consumer processing, and **net** backlog drain rates.
+3. Check worker/prefetch/downstream DB/HTTP rate limits; adding consumers does not always raise throughput.
+4. Check quorum majority, queue leaders, disk/memory alarms, and blocked connections.
+5. Curb retry storms, isolate poison messages, and prioritize overdue events safely.
+6. Verify backlog dropped below threshold with zero missed obligations in reconciliation.
+7. Report multiple milestones: detection, broker recovery, new-traffic recovery, and business recovery.
 
-### Lệnh CLI hỗ trợ
+### Helpful CLI Commands
 
 ```bash
-# Khảo sát topology trong vhost /.
+# Inspect topology in vhost /.
 rabbitmqctl list_exchanges -p / name type durable
 rabbitmqctl list_bindings -p / source_name destination_name destination_kind routing_key
 
-# Quan sát các queue và consumer:
+# Observe queues and consumers:
 rabbitmqctl list_queues -p / name type durable arguments messages_ready messages_unacknowledged consumers
 rabbitmqctl list_connections name state channels
 
-# Tình trạng broker và cluster:
+# Broker and cluster status:
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Các tùy chọn, tên cột và metrics hỗ trợ có thể thay đổi theo RabbitMQ release. Dùng Management/Prometheus nếu được bật, kết hợp log/trace và DB đã kiểm soát quyền. Không dump body hay dữ liệu nhạy cảm để tra một event.
+Available flags, column names, and metrics vary across RabbitMQ releases. Pair Management/Prometheus (if enabled) with access-controlled logs/traces and DB queries. Never dump bodies or sensitive data just to trace one event.
 
-## 20. Quy tắc bảo mật khi định nghĩa độ tin cậy
+## 20. Security Rules When Defining Reliability
 
-Nhiều pipeline phát hiện dữ liệu “mất” bằng cách replay từ DLQ hoặc outbox. Điều này có thể vô tình **mở rộng thời gian lưu thông tin cá nhân**, lưu nhiều bản message có secret hoặc đưa payload vào log kiểm toán. Vì vậy, khi chốt loss/recovery SLO phải thống nhất:
+Many pipelines catch "lost" data by replaying from DLQs or outboxes. Doing so can inadvertently **extend personal-data retention**, store extra message copies containing secrets, or expose payloads in audit logs. Therefore, when locking loss/recovery SLOs, agree on:
 
-- Dữ liệu nào thực sự cần giữ để replay: **event ID, schema version, payload reference, checksum** hay toàn bộ body?
-- Cơ chế mã hóa dữ liệu lưu ở outbox, queue, DLQ, backup và object storage.
-- Quyền `configure/write/read` theo vhost/exchange/queue; không để tool replay có quyền rộng hơn cần thiết.
-- Thời hạn retention và quy định xóa dữ liệu, kể cả khi vẫn có SLO khôi phục.
-- Truy vết an toàn: hash/ID không nhạy cảm, redaction headers/body, không để token vào routing key.
-- Nếu sự kiện đã bị xóa theo yêu cầu tuân thủ hợp lệ, định nghĩa rõ **đây có phải loại trừ được phê duyệt** hay là lỗi bảo đảm giao nhận.
+- What data is actually needed for replay: **event ID, schema version, payload reference, checksum**, or the full body?
+- Encryption at rest across outbox, queues, DLQs, backups, and object storage.
+- Per-vhost/exchange/queue `configure/write/read` permissions; replay tools must not hold overly broad privileges.
+- Retention limits and deletion compliance rules, even when recovery SLOs exist.
+- Safe tracing: non-sensitive hashes/IDs, redacted headers/bodies, never putting tokens into routing keys.
+- If an event was deleted for a valid compliance request, define explicitly whether it is an **approved exclusion** rather than a delivery-guarantee failure.
 
-Không dùng mục tiêu “không mất event bằng mọi giá” để giữ dữ liệu nhạy cảm vô hạn trái chính sách. Độ tin cậy và bảo mật/retention phải được thiết kế cùng nhau.
+Never use "never lose an event at all costs" as an excuse to retain sensitive data indefinitely in violation of policy. Reliability and security/retention must be designed together.
 
-## 21. Các bài tập tình huống
+## 21. Scenario Exercises
 
-**A — Không confirm không có nghĩa mất:** Publisher gửi `evt-A`, broker lưu vào quorum queue nhưng publisher mất TCP trước confirm. Hệ thống quan sát trạng thái nào? Nếu retry, số delivery và số business effects mong muốn là bao nhiêu?
+**A — Missing Confirm Does Not Mean Lost:** Publisher sends `evt-A`, broker saves it to a quorum queue, yet the publisher loses TCP before receiving the confirm. What state does the system observe? If retried, what are the expected delivery count and business-effect count?
 
-**B — Queue trống, DB trống:** Consumer dùng AMQP `autoAck=true` rồi crash trước khi ghi DB. Broker queue ready/unacked đều bằng 0. Đây có phải bằng chứng đã xử lý thành công không? Tiêu chí loss nào phát hiện được sự cố?
+**B — Empty Queue, Empty DB:** Consumer uses AMQP `autoAck=true` and crashes before writing DB. Both `ready` and `unacked` on the broker queue are 0. Is that proof of success? Which loss criterion catches this failure?
 
-**C — Hai subscriber:** Có 100 event `orders.created`, Billing xử lý đủ 100, Audit xử lý 90 và 10 nằm trong DLQ. Nếu cả hai là mandatory subscribers, có bao nhiêu nghĩa vụ xử lý? Bao nhiêu event đã mất không thể phục hồi ở thời điểm này nếu DLQ vẫn replay được?
+**C — Two Subscribers:** Out of 100 `orders.created` events, Billing handles 100, while Audit handles 90 and 10 sit in the DLQ. If both are mandatory subscribers, how many processing obligations exist? How many events are unrecoverably lost right now if the DLQ can still be replayed?
 
-**D — Duplicate delivery nhưng không duplicate invoice:** Billing nhận 1.050 delivery cho 1.000 event khác nhau; có 50 delivery lặp, nhưng unique key ngăn tạo hóa đơn trùng. Tính duplicate delivery fraction và duplicate business effect rate.
+**D — Duplicate Delivery Without Duplicate Invoice:** Billing receives 1,050 deliveries for 1,000 distinct events; 50 were duplicates, yet unique keys blocked duplicate invoices. Compute duplicate delivery fraction and duplicate business effect rate.
 
-**E — RTO báo cáo sai:** Broker hồi phục sau 2 phút, nhưng outbox và queue mất 40 phút drain. Nếu contract yêu cầu backlog và nghiệp vụ hoàn tất mới coi recovery, có được báo RTO 2 phút không?
+**E — Misleading RTO Reporting:** Broker recovers in 2 minutes, yet outbox and queues take 40 minutes to drain. If the contract defines recovery as backlog drained and business caught up, may you report a 2-minute RTO?
 
-**F — RPO bằng 0 có điều kiện:** Quorum queue ba thành viên, publisher confirm ACK, nhưng người quản trị purge nhầm queue. Tại sao đây có thể là mất dữ liệu dù có quorum replication? Nguồn replay nào phải còn tồn tại để đạt mục tiêu?
+**F — Conditional RPO=0:** Three-member quorum queue, publisher confirm ACKed, yet an admin accidentally purges the queue. Why can this lose data despite quorum replication? Which replay source must exist to meet the target?
 
-**G — TTL và retention:** Audit queue giữ message tối đa 24 giờ, nhưng SLA xử lý cuối tuần có thể ngừng hai ngày. Những tiêu chí nào mâu thuẫn và cần thay đổi điều gì trước khi chấp nhận triển khai?
+**G — TTL vs. Retention:** Audit queue caps message TTL at 24 hours, yet weekend processing SLAs allow two-day pauses. Which criteria conflict and what must change before go-live?
 
-**H — Replay sau UNKNOWN:** Outbox retry với event ID mới cho cùng đơn hàng; consumer dedup theo messageId. Vì sao vẫn có invoice trùng? Nên phân biệt event ID với attempt ID thế nào?
+**H — Replay After UNKNOWN:** Outbox retries with a new event ID for the same order; consumer dedupes by `messageId`. Why does a duplicate invoice still happen? How should event ID vs attempt ID be separated?
 
-**I — Khả năng drain:** Đầu vào là 300 event/s, consumer xử lý ổn định 250 event/s sau broker failover. Liệu backlog có thể giảm mà không thay đổi hệ thống không? Điều kiện nào cần để có business RTO hữu hạn?
+**I — Drain Capacity:** Ingress is 300 events/s while consumers sustainably process 250 events/s after broker failover. Can the backlog ever shrink without system changes? What is required for a finite business RTO?
 
-**J — Thêm subscriber mới:** Analytics được thêm ngày 15, nhưng kho event nguồn có record từ ngày 1. Có nên coi mọi event ngày 1–14 là “mất ở Analytics” không? Làm sao version hóa nghĩa vụ?
+**J — Adding a New Subscriber:** Analytics launches on day 15, while source event storage holds records since day 1. Should days 1–14 events count as "lost in Analytics"? How should obligations be versioned?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao phải xác định **nguồn sự thật** trước khi tính tỷ lệ mất event?
-2. Một event chưa xử lý sau deadline có phải chắc chắn mất không? Phân biệt `LATE`, `UNKNOWN`, `RECOVERABLE` và `UNRECOVERABLE_LOSS`.
-3. Publisher confirm ACK có chứng minh consumer đã ghi DB chưa?
-4. Tại sao `messages_ready=0` và `messages_unacknowledged=0` không chứng minh toàn bộ nghiệp vụ hoàn tất?
-5. Phân biệt duplicate publish, duplicate delivery, duplicate processing attempt và duplicate business effect.
-6. Vì sao RabbitMQ `redelivered` flag không đo được mọi trường hợp duplicate do publisher retry?
-7. Tại sao consumer phải idempotent ngay cả khi publisher dùng outbox và quorum queue?
-8. Nếu một event có ba mandatory subscribers, mẫu số nghĩa vụ xử lý được tính thế nào?
-9. Khi đo end-to-end latency, mốc bắt đầu và kết thúc nào phản ánh đúng nghiệp vụ?
-10. RPO khác RTO ở đâu? Vì sao không hứa RPO=0 một cách vô điều kiện?
-11. Broker online sau 5 phút nhưng backlog drain 2 giờ. Bạn báo những recovery metrics nào?
-12. Nếu năng lực drain nhỏ hơn input rate, business recovery có thể hoàn tất khi đầu vào không đổi không?
-13. SLO 99,9% trong 5 phút có cho phép 0,1% event bị mất vĩnh viễn không?
-14. Nếu processed marker commit riêng trước invoice transaction, có thể tạo lỗ hổng mất công việc không?
-15. Cần kiểm thử những cửa sổ crash nào để chứng minh idempotency?
-16. Vì sao phân tích loss phải tính các trường hợp TTL, DLX, overflow và purge?
-17. RTO có thể bị đo sai ra sao khi chỉ quan sát cluster health mà không đo business completion?
-18. Tại sao không nên đưa từng event ID vào Prometheus label?
-19. Một message đi từ exchange vào nhiều queue; consumer ACK ở queue A có xác nhận queue B xử lý không?
-20. Vì sao “0 duplicate delivery” chưa chắc là mục tiêu tốt hơn “0 duplicate business effect” trong at-least-once?
+1. Why must the **source of truth** be defined before calculating event-loss rates?
+2. Is an event still unprocessed past its deadline definitely lost? Distinguish `LATE`, `UNKNOWN`, `RECOVERABLE`, and `UNRECOVERABLE_LOSS`.
+3. Does a publisher confirm ACK prove the consumer wrote to the DB?
+4. Why do `messages_ready=0` and `messages_unacknowledged=0` not prove all business work completed?
+5. Distinguish duplicate publish, duplicate delivery, duplicate processing attempt, and duplicate business effect.
+6. Why does RabbitMQ's `redelivered` flag fail to count all duplicates from publisher retries?
+7. Why must consumers remain idempotent even when publishers use an outbox and quorum queues?
+8. If an event has three mandatory subscribers, how is the obligation denominator computed?
+9. When measuring end-to-end latency, which start and end milestones reflect true business progress?
+10. How does RPO differ from RTO? Why should RPO=0 never be promised unconditionally?
+11. Broker is back in 5 minutes while backlog drains in 2 hours. Which recovery metrics do you report?
+12. If drain rate is lower than input rate, can business recovery ever complete under steady load?
+13. Does a 99.9%-within-5-minutes SLO permit permanently losing 0.1% of events?
+14. If the processed marker commits separately before the invoice transaction, can a lost-work bug occur?
+15. Which crash windows must be tested to prove idempotency?
+16. Why must loss analysis include TTL, DLX, overflow, and purges?
+17. How can RTO be mismeasured by watching cluster health without tracking business completion?
+18. Why avoid placing individual event IDs into Prometheus labels?
+19. One message fans out from an exchange into multiple queues; does consumer ACK on queue A confirm processing on queue B?
+20. Why is "0 duplicate deliveries" rarely a better target than "0 duplicate business effects" under at-least-once?
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): ranh giới lỗi mạng, broker, publisher và consumer, khả năng phục hồi/at-least-once.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, confirms, delivery tags, redelivery và độc lập hai chiều xác nhận.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publisher confirms, message returns, exchange routing và những kết quả không chắc chắn.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): consensus, replication, delivery limit, failure recovery và dead-letter strategy.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): sự kiện dead-letter, chuyển tiếp và điều kiện/rủi ro khi target không khả dụng.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): theo dõi RabbitMQ, queue/connection/cluster và metrics liên quan.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network, broker, publisher, and consumer fault boundaries, recovery, and at-least-once.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, confirms, delivery tags, redelivery, and independence of the two confirmation directions.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publisher confirms, message returns, exchange routing, and uncertain outcomes.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): consensus, replication, delivery limits, failure recovery, and dead-letter strategies.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter events, forwarding, and unavailable-target risks.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring RabbitMQ, queues/connections/cluster, and metrics.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Bảo đảm giao nhận không thể đánh giá chỉ bằng việc RabbitMQ còn chạy, queue đã trống hay publisher nhận confirm ACK.** Trước tiên phải định nghĩa **đơn vị cần bảo vệ**, **subscriber bắt buộc**, **mốc bắt đầu/kết thúc**, **cửa sổ quan sát**, **nguồn replay** và **failure model**. Từ đó mới tính đúng mất không thể khôi phục, vi phạm deadline, duplicate delivery, duplicate business effect và thời gian phục hồi.
+**Delivery guarantees cannot be judged merely by RabbitMQ staying up, queues sitting empty, or publishers getting confirm ACKs.** First define the **unit of protection**, **mandatory subscribers**, **start/end milestones**, **observation window**, **replay source**, and **failure model**. Only then can you accurately compute unrecoverable losses, deadline violations, duplicate deliveries, duplicate business effects, and recovery time.
 
-Một hệ thống RabbitMQ đáng tin cậy thường chấp nhận **at-least-once delivery** và **UNKNOWN sau lỗi mạng**, nhưng giữ event nguồn trong transactional outbox, dùng publisher confirms/mandatory returns, queue durability/quorum phù hợp, consumer ACK sau commit và idempotency để tránh trùng nghiệp vụ. **RPO bảo vệ mức mất dữ liệu chấp nhận; RTO đo thời gian phục hồi theo tiêu chí đã thống nhất; business recovery phải bao gồm backlog và reconciliation nếu hợp đồng yêu cầu.** Chỉ khi các tiêu chí được kiểm thử bằng crash/failover, đo bằng dữ liệu nguồn–đích và có runbook phản ứng rõ ràng, lời cam kết “không mất dữ liệu, không xử lý trùng, phục hồi nhanh” mới trở thành một tiêu chuẩn kỹ thuật có thể kiểm chứng.
+A reliable RabbitMQ system usually accepts **at-least-once delivery** and **UNKNOWN after network failures**, yet preserves source events in a transactional outbox, pairs publisher confirms/mandatory returns with proper queue durability/quorum, ACKs consumers after commit, and uses idempotency to block duplicate business mutations. **RPO bounds acceptable data loss; RTO measures recovery against agreed criteria; business recovery must include backlog drain and reconciliation when contracted.** Only when criteria are tested via crashes/failovers, measured across source-to-target records, and backed by clear runbooks do promises of "no lost data, no duplicate processing, fast recovery" become verifiable engineering standards.

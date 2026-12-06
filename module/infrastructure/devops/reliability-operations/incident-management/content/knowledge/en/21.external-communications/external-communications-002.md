@@ -1,425 +1,425 @@
-# Thiết lập trách nhiệm soạn, kiểm chứng và phê duyệt thông báo
+# Establishing Responsibility for Drafting, Verifying, and Approving Notifications
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vì sao **soạn thảo – kiểm chứng – phê duyệt – phát hành** là bốn hoạt động khác nhau trong truyền thông bên ngoài khi xảy ra incident; phân biệt **ACK nhận công việc** với **quyết định APPROVE** và **bằng chứng SENT/DELIVERED**.
-2. Thiết kế **mô hình trách nhiệm rõ ràng** cho Incident Commander (IC), Communications Lead, người soạn, người xác minh kỹ thuật/nghiệp vụ, Security/Privacy/Legal, chủ quan hệ khách hàng/đối tác, người duyệt có thẩm quyền, người phát hành và Scribe.
-3. Xây dựng ma trận **RACI/DRI và cơ chế ủy quyền/dự phòng** theo loại thông báo, đối tượng, kênh, mức nhạy cảm và mức độ khẩn; tránh “nhiều người cùng duyệt” nhưng không ai có quyền quyết định cuối cùng.
-4. Lập bản nháp có **incident ID, audience, scope, tình trạng đã xác minh, điều chưa biết, hành động an toàn và mốc cập nhật**, không suy đoán nguyên nhân gốc, ETA, tỷ lệ khách hàng hay tình trạng giao dịch.
-5. Kiểm chứng từng **khẳng định (claim)** bằng nguồn có timestamp, phạm vi và owner; phân biệt dữ kiện, ước lượng, giả thuyết, quyết định đã chốt, cam kết và nội dung bắt buộc đánh giá chuyên biệt.
-6. Quản lý **phê duyệt theo phiên bản, phạm vi, kênh, ngôn ngữ và thời điểm**, chống gửi bản thảo cũ hoặc tự ý thay người nhận/nội dung sau duyệt; xử lý từ chối, yêu cầu sửa, tình huống người duyệt vắng mặt.
-7. Thiết lập nhịp soạn – kiểm chứng – duyệt – phát **đáp ứng tính khẩn cấp** nhưng vẫn có guardrail về dữ liệu, pháp lý và quyền; xác định đường emergency approval hợp lệ thay vì bỏ qua kiểm soát.
-8. Kiểm tra kết quả phát hành, sửa thông tin sai, duy trì lịch cập nhật tiếp theo, bàn giao trách nhiệm qua ca trực và sử dụng log để cải tiến runbook, diễn tập và postmortem không đổ lỗi.
+1. Explain why **drafting – verifying – approving – publishing** are four distinct activities in external incident communications; distinguish **ACKing task receipt** from an **APPROVE decision** and **SENT/DELIVERED evidence**.
+2. Design a **clear accountability model** for the Incident Commander (IC), Communications Lead, drafter, technical/business verifiers, Security/Privacy/Legal, customer/partner relationship owners, authorized approvers, publishers, and Scribe.
+3. Build a **RACI/DRI matrix and delegation/backup mechanism** by notice type, audience, channel, sensitivity, and urgency; avoid "multiple reviewers" where no one holds final decision authority.
+4. Draft updates containing **incident ID, audience, scope, verified status, unknowns, safe actions, and next update milestone**, without guessing root cause, ETA, customer percentages, or transaction states.
+5. Verify each **claim** against sources with timestamps, scope, and owners; separate facts, estimates, hypotheses, finalized decisions, commitments, and content requiring specialist review.
+6. Manage **approvals by version, scope, channel, language, and timestamp**, preventing stale drafts or unauthorized post-approval edits to recipients/content; handle rejections, revision requests, and absent approvers.
+7. Establish a drafting – verification – approval – dispatch cadence that **meets urgency** while keeping data, legal, and authority guardrails; define valid emergency approval paths rather than bypassing controls.
+8. Verify publication outcomes, correct inaccurate notices, maintain upcoming update schedules, hand off responsibilities across shifts, and use logs to improve runbooks, drills, and blameless postmortems.
 
-Bài nằm trong chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Phạm vi năng lực chung gồm phát hiện, phân cấp mức ảnh hưởng và tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục; truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung **ai chịu trách nhiệm soạn, kiểm chứng, quyết định được gửi và thật sự gửi thông báo** cho người dùng/đối tác trong khi thông tin kỹ thuật còn thay đổi.
+This lesson is in the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The broader competency spans detection, severity classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **who owns drafting, verifying, authorizing, and actually sending notifications** to users/partners while technical details are still changing.
 
-> **Nguyên tắc nền tảng:** **Một bản nháp không phải thông báo được phép phát.** Người soạn có thể làm nhanh, người kiểm chứng có thể xác nhận một phần sự thật, nhưng **chỉ người/cơ chế được ủy quyền mới phê duyệt phiên bản, đối tượng và kênh**. Sau khi duyệt, người phát hành phải gửi **đúng phiên bản đó** và ghi chứng cứ. Nếu phát hiện dữ kiện thay đổi, phải kiểm tra lại tính hợp lệ của approval trước khi gửi.
+> **Foundational Principle:** **A draft is not an authorized notice.** Drafters can move fast and verifiers can confirm partial facts, but **only an authorized person/mechanism approves the version, audience, and channel**. After approval, the publisher must send **that exact version** and record evidence. If underlying facts change, approval validity must be re-checked before sending.
 
-Các ID, tên tổ chức giả định, số liệu, vai trò, giờ và mẫu thông báo trong bài chỉ phục vụ **đào tạo**. Chính sách phê duyệt, nghĩa vụ hợp đồng, thời hạn pháp lý và quyền xử lý thông tin phụ thuộc từng tổ chức/ngành/khu vực; không được lấy ví dụ làm quyền hoặc deadline mặc định.
+IDs, fictional organization names, metrics, roles, times, and notice templates in this lesson are for **training only**. Real approval policies, contractual obligations, legal deadlines, and information-handling authority depend on each organization, industry, and jurisdiction; examples must not be treated as default authority or deadlines.
 
 ---
 
-## 1. Vì sao trách nhiệm thông báo là một phần của ứng phó sự cố?
+## 1. Why Is Notification Ownership Part of Incident Response?
 
-Một sự cố Checkout có thể được giảm lỗi tại Gateway nhưng trạng thái giao dịch vẫn chưa đối soát. Ops báo “traffic shift thành công”, DB báo “một số request timeout đã commit”, CS lại nhận cuộc gọi “tôi có nên thanh toán lại?”. Nếu một người vội đăng “Thanh toán đã hoạt động bình thường, xin thử lại”, thông báo có thể **sai về recovery** và khiến người dùng **thao tác có rủi ro ghi trùng**.
+A Checkout incident might see errors drop at the Gateway while transaction states remain unreconciled. Ops reports "traffic shift succeeded," DB reports "some timed-out requests committed," and CS gets calls asking "should I pay again?" If someone hastily posts "Payments are operating normally, please retry," the message can be **wrong about recovery** and drive users into **duplicate-charge risks**.
 
-Vấn đề không chỉ nằm ở kỹ năng viết. Hệ thống truyền thông cần trả lời:
+The challenge is not just writing skill. The communications system must answer:
 
-- Ai có **thẩm quyền diễn giải tình trạng** của incident và dữ kiện kỹ thuật?
-- Ai kiểm tra **tác động nghiệp vụ** và lời khuyên hành động?
-- Ai đánh giá **khách hàng/đối tác nào được nhận**, loại thông tin nào được phép chia sẻ?
-- Ai rà **nguy cơ dữ liệu, bảo mật, hợp đồng hoặc quy định** khi cần?
-- Ai là người **phê duyệt cuối** cho bản cụ thể và kênh cụ thể?
-- Ai có quyền bấm phát hành hoặc cập nhật status page?
-- Ai đối chiếu bản đã gửi, người nhận, mốc cập nhật tiếp theo và xử lý sai sót?
+- Who holds **authority to interpret the incident's status** and technical facts?
+- Who checks **business impact** and action advice?
+- Who assesses **which customers/partners receive it** and what information may be shared?
+- Who reviews **data, security, contractual, or regulatory risks** when needed?
+- Who is the **final approver** for a specific version and channel?
+- Who has permission to hit publish or update the status page?
+- Who reconciles sent versions, recipients, next update milestones, and handles corrections?
 
-Khi những trách nhiệm này mơ hồ, có thể xảy ra hai cực đoan: **im lặng quá lâu** vì mọi người chờ nhau, hoặc **gửi quá sớm và quá mức** vì người có quyền chưa tham gia.
+When these responsibilities are ambiguous, two extremes occur: **staying silent too long** while everyone waits on someone else, or **sending too early and too broadly** before authorized roles weigh in.
 
-### 1.1. Phân biệt năm mốc không thể nhập làm một
+### 1.1. Distinguishing Five Milestones That Cannot Be Merged
 
-| Mốc | Đã xảy ra điều gì? | Chưa được suy ra |
+| Milestone | What has happened? | What cannot yet be inferred |
 | --- | --- | --- |
-| **DRAFTED** | Có nội dung do người soạn chuẩn bị | Chưa có xác minh dữ kiện hoặc quyền phát. |
-| **FACT_CHECKED** | Những khẳng định trong phạm vi được giao đã được kiểm chứng/đánh dấu | Chưa chắc đáp ứng luật, hợp đồng, đối tượng và quyền công bố. |
-| **APPROVED** | Người có thẩm quyền chốt **phiên bản + audience + kênh + điều kiện** | Chưa chắc bản đã được gửi hoặc vẫn còn đúng sau tình hình mới. |
-| **PUBLISHED / DISPATCHED** | Người phát hành đã gửi/cập nhật kênh được chỉ định | Chưa chắc mọi người nhận thực sự nhận/đọc/hiểu. |
-| **DELIVERY VERIFIED** | Đã đối chiếu kết quả hệ thống gửi, phản hồi/bounce khi có | Không chứng minh incident recovered hoặc tất cả người nhận đồng ý. |
+| **DRAFTED** | Content prepared by a writer | Not yet fact-checked or authorized to send. |
+| **FACT_CHECKED** | Claims within assigned scope have been verified/tagged | May still fail legal, contractual, audience, or disclosure rules. |
+| **APPROVED** | Authorized role locked **version + audience + channel + conditions** | Does not mean already sent or still valid after new developments. |
+| **PUBLISHED / DISPATCHED** | Publisher sent/updated the designated channel | Does not prove all recipients received, read, or understood it. |
+| **DELIVERY VERIFIED** | Sending system results and bounces/feedback cross-checked | Does not prove the incident recovered or all recipients agree. |
 
-Một lời nhắn “đã duyệt rồi” không đủ nếu không biết **duyệt bản nào, cho ai, trong phạm vi nào, tại lúc nào**.
+A message saying "approved already" is insufficient unless you know **which version was approved, for whom, in what scope, and as of when**.
 
-### 1.2. Thông báo là “sản phẩm vận hành có kiểm soát”
+### 1.2. A Notification Is a "Controlled Operational Deliverable"
 
-Hãy coi mỗi lần phát hành như một thay đổi có rủi ro:
+Treat every dispatch like a risky change:
 
-- **Đầu vào:** SITREP có thẩm quyền, bằng chứng tác động, audience plan, chính sách thông báo.
-- **Người thực hiện:** drafter, technical/factual reviewer, approver, publisher.
-- **Điều kiện trước:** claim có chứng cứ, recipient và nội dung đúng quyền, approval có hiệu lực.
-- **Hành động:** phát đúng bản, đúng kênh; có một chủ xuất bản để tránh gửi trùng.
-- **Kiểm tra sau:** message/version, timestamp, delivery, phản hồi, bản cần sửa.
-- **Điều kiện dừng:** phát hiện thông tin sai, audience sai, dữ kiện mới khiến nội dung không còn đúng hoặc rủi ro dữ liệu tăng.
+- **Inputs:** authoritative SITREP, impact evidence, audience plan, notification policy.
+- **Executors:** drafter, technical/factual reviewer, approver, publisher.
+- **Preconditions:** sourced claims, authorized recipients and content, valid approval.
+- **Action:** send exact version on right channel; single publishing owner to avoid duplicates.
+- **Post-checks:** message/version, timestamp, delivery, feedback, needed corrections.
+- **Stop conditions:** inaccurate information discovered, wrong audience, new facts invalidating content, or rising data risk.
 
-Cách nhìn này **không biến truyền thông thành một quy trình chậm cứng nhắc**; nó tạo sẵn mẫu, vai, cơ chế dự phòng và đường rút gọn hợp lệ để gửi nhanh khi cần.
+This mindset **does not turn communications into slow bureaucracy**; it pre-builds templates, roles, backup mechanisms, and valid fast paths so teams can send quickly when needed.
 
-## 2. Cấu trúc trách nhiệm: một owner cho mỗi đầu ra
+## 2. Responsibility Structure: One Owner per Deliverable
 
-Bên cạnh một Incident Commander điều phối chung, workstream External Communications thường có một **Communications Lead (Comms Lead)** chịu trách nhiệm lịch, ma trận kênh và vòng phê duyệt. Người này không nhất thiết tự viết, tự xác nhận chuyên môn, tự duyệt và tự bấm gửi.
+Alongside an Incident Commander coordinating overall response, the External Communications workstream typically has a **Communications Lead (Comms Lead)** owning the schedule, channel matrix, and approval cycle. This person does not necessarily write, verify domain facts, approve, and click send themselves.
 
-### 2.1. Các vai trò nên xác định từ khi tuyên bố incident
+### 2.1. Roles to Define at Incident Declaration
 
-| Vai trò | Trách nhiệm chính | Điểm kiểm soát |
+| Role | Primary responsibility | Control point |
 | --- | --- | --- |
-| **Incident Commander (IC)** | Giữ ảnh hưởng/severity/state, mục tiêu và ưu tiên; chốt lịch thông tin theo policy và giải quyết xung đột điều phối | Không tự có quyền kết luận pháp lý hay phê duyệt mọi thông điệp. |
-| **Comms Lead / Message Owner** | Chịu trách nhiệm một bản phát hành từ brief đến kiểm tra sau gửi; phân công người soạn, reviewer và lịch | Một bản có **một DRI**; người được giao phải ACK. |
-| **Drafter / Writer** | Biến brief có dữ kiện thành nội dung đúng đối tượng và kênh | Không tự suy root cause/ETA hoặc phát bản nháp. |
-| **Technical Fact Checker** | Xác minh claim kỹ thuật theo logs/metrics/synthetic, phạm vi và thời điểm | Chỉ xác nhận điều có bằng chứng; không tự duyệt khía cạnh pháp lý. |
-| **Business/Data Verifier** | Kiểm tra người dùng/giao dịch, backlog, an toàn hướng dẫn retry và tác động nghiệp vụ | Không suy client timeout là giao dịch thất bại. |
-| **Audience/Account/Partner Owner** | Xác minh người nhận, contact, quan hệ hợp đồng và kênh phù hợp | Không tự gửi cho end users của đối tác nếu chưa có quyền. |
-| **Security/Privacy/Legal Reviewer** | Đánh giá thông tin nhạy cảm, nghĩa vụ và rủi ro công bố theo playbook | Chỉ xử lý phạm vi thuộc quyền; kênh/hồ sơ có phân quyền. |
-| **Authorized Approver** | Ra quyết định APPROVE/REJECT/REVISE/DEFER cho **đối tượng, kênh, nội dung, phiên bản** | Phải đúng thẩm quyền/ủy quyền, có dấu vết. |
-| **Publisher / Channel Operator** | Thực thi gửi bản đã duyệt trên status page/email/portal/partner channel | Kiểm tra version và recipient trước phát; không tự biên tập sau duyệt. |
-| **Scribe / Audit Keeper** | Lưu phiên bản, timestamp, người kiểm chứng, approval và delivery exceptions | Không ghi “SENT” khi mới lên lịch hoặc đã chuẩn bị. |
-| **Backup / Escalation Contact** | Thay người bận/vắng mặt theo quy trình | Có quyền thực, ACK và thời điểm hiệu lực; không mượn tài khoản. |
+| **Incident Commander (IC)** | Owns impact/severity/state, goals, and priorities; sets comms cadence per policy and resolves coordination conflicts | Does not automatically hold legal conclusion or blanket message approval rights. |
+| **Comms Lead / Message Owner** | Owns a release end-to-end from brief to post-send checks; assigns writer, reviewers, and schedule | Each notice has **one DRI**; assignees must ACK. |
+| **Drafter / Writer** | Turns sourced briefs into audience- and channel-appropriate copy | Does not guess root cause/ETA or publish drafts. |
+| **Technical Fact Checker** | Verifies technical claims against logs/metrics/synthetics, scope, and timestamps | Confirms only evidenced facts; does not approve legal aspects. |
+| **Business/Data Verifier** | Checks users/transactions, backlog, retry guidance safety, and business impact | Does not infer failed transaction from client timeout. |
+| **Audience/Account/Partner Owner** | Verifies recipients, contacts, contractual relationships, and appropriate channels | Does not directly message partners' end users without authority. |
+| **Security/Privacy/Legal Reviewer** | Evaluates sensitive details, obligations, and disclosure risks per playbook | Acts strictly within authority; access-controlled channels/records. |
+| **Authorized Approver** | Issues APPROVE/REJECT/REVISE/DEFER for **audience, channel, content, version** | Must hold real authority/delegation with audit trail. |
+| **Publisher / Channel Operator** | Executes dispatch of approved copy on status page/email/portal/partner channel | Checks version and recipients before send; no post-approval edits. |
+| **Scribe / Audit Keeper** | Records versions, timestamps, verifiers, approvals, and delivery exceptions | Never marks "SENT" when only scheduled or prepared. |
+| **Backup / Escalation Contact** | Covers absent/busy roles per workflow | Holds real authority, ACK, and effective window; never shares accounts. |
 
-Một tổ chức nhỏ có thể gộp một số vai nếu policy cho phép, nhưng phải **chỉ rõ mỗi hành động đang do ai thực hiện và ai có quyền chốt**. Với thông tin có rủi ro lớn, phân tách người soạn/người kiểm chứng/người duyệt là một lớp bảo vệ có ích.
+Small organizations may combine roles if policy allows, but must **explicitly identify who executes each step and who holds final sign-off**. For high-risk notices, separating drafter, verifier, and approver provides a valuable safeguard.
 
-### 2.2. DRI, reviewer và approver khác nhau thế nào?
+### 2.2. How DRI, Reviewer, and Approver Differ
 
-**Directly Responsible Individual (DRI)** sở hữu **tiến độ và kết quả của bản phát hành**: đảm bảo nhận đủ dữ kiện, xử lý reviewer, xin approval đúng nơi và kiểm tra delivery. DRI **không nhất thiết có quyền phê duyệt nội dung**.
+The **Directly Responsible Individual (DRI)** owns **progress and delivery of the release**: ensuring complete inputs, driving reviews, obtaining proper approval, and verifying delivery. The DRI **does not necessarily hold approval authority**.
 
-**Reviewer** xác minh trong phạm vi chuyên môn và ghi điều chưa chắc. Ví dụ DB owner có thể xác nhận “trong mẫu 30 requests timeout có 4 đã commit”, nhưng không được từ đó kết luận “tất cả giao dịch an toàn”.
+The **Reviewer** verifies within domain expertise and documents uncertainties. For instance, a DB owner can confirm "in a sample of 30 timed-out requests, 4 committed," without concluding "all transactions are safe."
 
-**Approver** chốt bản có thể phát theo ma trận quyền. Với loại thông báo khác nhau, approver có thể là người khác hoặc cần **nhiều phê duyệt chuyên biệt** (kỹ thuật, Legal, Privacy, partner owner), nhưng cần **một quy tắc hoàn tất approval** được nêu rõ. Không để ba người nhận tin “please review” mà ai cũng tưởng người khác chốt.
+The **Approver** authorizes release per the authority matrix. Depending on notice type, the approver may differ or require **multiple specialist approvals** (technical, Legal, Privacy, partner owner), requiring **one explicit approval completion rule**. Never drop "please review" to three people where everyone assumes someone else gave the final GO.
 
-### 2.3. Bàn giao trách nhiệm không chuyển giao quyền mặc định
+### 2.3. Handing Off Tasks Does Not Transfer Implicit Authority
 
-Drafter-b nhận ca thay Drafter-a có thể tiếp tục một bản nháp đã có, nhưng **không tự kế thừa** quyền gửi public status page nếu quyền chỉ cấp cho Publisher-a. Comms Lead mới phải kiểm tra danh sách draft, trạng thái approval, kênh và lịch. Nếu thay người phê duyệt, người mới cần đúng ủy quyền và scope.
+Drafter-b taking over for Drafter-a can continue an existing draft, but **does not inherit** public status page publishing permissions granted only to Publisher-a. The incoming Comms Lead must review open drafts, approval states, channels, and schedules. Changing an approver requires an incoming approver with real delegation and matching scope.
 
-## 3. Chọn mô hình phê duyệt theo loại thông báo
+## 3. Choosing Approval Paths by Notice Type
 
-Không mọi tin đều cần cùng vòng review. Một cập nhật availability theo mẫu đã duyệt có thể đi qua đường nhanh hơn thông báo an ninh/dữ liệu hoặc yêu cầu đối tác điều chỉnh hoạt động tài chính.
+Not every update needs the same review loop. A templated availability update can move faster than a security/data disclosure or a notice asking partners to adjust financial processing.
 
-### 3.1. Ma trận phân loại rủi ro truyền thông
+### 3.1. Communication Risk Classification Matrix
 
-| Loại thông báo | Claim/hậu quả chủ yếu | Kiểm chứng cốt lõi | Đường duyệt tham khảo |
+| Notice type | Main claim/consequence | Core verification | Reference approval path |
 | --- | --- | --- | --- |
-| **Thông báo tác động ban đầu** | Dịch vụ/vùng đang có lỗi, chưa biết nguyên nhân | IC/technical impact + scope + audience | Comms approver theo policy; chủ khách hàng/đối tác nếu kênh riêng. |
-| **Cập nhật tiến độ định kỳ** | Tình trạng đang điều tra/giảm ảnh hưởng, mốc tiếp | SITREP mới và delta có nguồn | Đường duyệt vận hành đã định nghĩa; rà thêm nếu có claim mới nhạy cảm. |
-| **Hướng dẫn hành động cho khách hàng** | Retry, tạm dừng giao dịch, workaround, xử lý đơn | Service/Business/Data owner kiểm tra an toàn | Comms và chủ nghiệp vụ/người có quyền; thêm Legal/Security khi cần. |
-| **Đối tác API/webhook** | Tình trạng API, retry semantics, callback backlog | Partner owner + API/Payments/SRE | Partner/Contract/Comms theo kênh và quyền. |
-| **Thông báo phục hồi** | Chức năng đã hoạt động theo tiêu chí nào | Verifier xác nhận end-to-end, dữ liệu, stability window | IC/service owner và approver truyền thông theo policy. |
-| **Thông báo Security/Privacy** | Sự kiện bảo mật/dữ liệu, nghĩa vụ, đối tượng và nội dung nhạy cảm | Security/Privacy/Legal xác định facts và trigger | Quy trình chuyên biệt có thẩm quyền, không tự dùng approval availability. |
-| **PR/media/executive statement** | Phát ngôn công khai có thể ảnh hưởng nghĩa vụ, niềm tin và uy tín | Factual, audience, legal/compliance và chủ thương hiệu | PR/Legal/executive authority theo quy định. |
-| **Thông báo bồi thường/SLA** | Quyền lợi, credit, trách nhiệm hợp đồng, cam kết | Contract/Finance/Legal và tình trạng dịch vụ | Người được phân quyền chốt điều khoản; kỹ sư không tự cam kết. |
+| **Initial impact notice** | Service/region experiencing errors, cause unknown | IC/technical impact + scope + audience | Comms approver per policy; customer/partner owner if private channel. |
+| **Periodic progress update** | Investigating/mitigating status, next milestone | Latest SITREP and sourced delta | Defined operational approval path; extra review if new sensitive claims appear. |
+| **Customer action guidance** | Retry, pause transactions, workaround, order handling | Service/Business/Data owner safety check | Comms and business owner/authority; add Legal/Security as needed. |
+| **API/webhook partner notice** | API status, retry semantics, callback backlog | Partner owner + API/Payments/SRE | Partner/Contract/Comms per channel and authority. |
+| **Recovery notice** | Feature operating per defined criteria | Verifier confirms end-to-end, data, stability window | IC/service owner and comms approver per policy. |
+| **Security/Privacy notice** | Security/data event, obligations, sensitive audience/content | Security/Privacy/Legal establish facts and triggers | Dedicated authorized workflow; never reuse availability approval. |
+| **PR/media/executive statement** | Public statement affecting obligations, trust, reputation | Factual, audience, legal/compliance, brand owner | PR/Legal/executive authority per policy. |
+| **Compensation/SLA notice** | Entitlements, credits, contractual liability, commitments | Contract/Finance/Legal and service status | Delegated terms authority; engineers never commit. |
 
-**Quan trọng:** đây là **mẫu suy nghĩ**, không phải danh sách approver mặc định. Người học phải chuyển hóa thành ma trận quyền của tổ chức và giữ liên kết tới runbook có hiệu lực.
+**Important:** this is a **thinking model**, not a default approver list. Learners must translate it into their organization's authority matrix linked to active runbooks.
 
-### 3.2. Chọn đường nhanh không đồng nghĩa bỏ qua rủi ro
+### 3.2. Fast Paths Do Not Mean Skipping Risk Controls
 
-Có thể chuẩn bị sẵn:
+You can prepare in advance:
 
-- Mẫu “đang điều tra”, “đang giảm ảnh hưởng”, “đang xác minh” với vị trí thay thế scope/time.
-- Danh sách approver/backup theo service, kênh, ngôn ngữ và loại thông tin.
-- Quy tắc **phần nào được giữ nguyên** khi dùng mẫu đã qua review, phần nào cần kiểm chứng mới.
-- Nguồn SITREP và người có quyền thay đổi severity/impact.
-- Đường escalation nếu approver không ACK theo mốc policy.
-- Bước kiểm tra bản nháp **không có biến placeholder hoặc dữ kiện stale** trước phát.
+- Pre-approved templates for "investigating," "mitigating," and "verifying" with slots for scope/time.
+- Approver/backup rosters by service, channel, language, and info type.
+- Rules for **which parts stay fixed** in pre-reviewed templates vs. which need fresh verification.
+- Authoritative SITREP source and who can change severity/impact.
+- Escalation paths if an approver fails to ACK by policy deadlines.
+- Pre-send checks ensuring **no leftover placeholders or stale facts**.
 
-Mẫu đã duyệt về **cấu trúc** không đồng nghĩa một thông điệp **có dữ kiện mới** được tự phê duyệt toàn bộ. Nếu chèn ETA, đánh giá dữ liệu cá nhân hoặc hướng dẫn retry, phải đi đúng đường xem xét của claim đó.
+A structurally pre-approved template does not auto-approve a message containing **new factual claims**. Adding an ETA, personal data assessment, or retry advice must go through that claim's proper review path.
 
-## 4. RACI thực hành cho một thông báo bên ngoài
+## 4. Practical RACI for an External Notification
 
-**RACI** là công cụ làm rõ ai Responsible (thực hiện), Accountable (chịu trách nhiệm ra quyết định cuối), Consulted (được hỏi) và Informed (được thông tin). Nó không thay ma trận phân quyền. Người có nhãn Accountable **phải đúng người có quyền theo policy**, chứ không tự có quyền vì bảng RACI ghi vậy.
+**RACI** clarifies who is Responsible, Accountable, Consulted, and Informed. It does not replace the authority matrix. Whoever holds Accountable **must hold actual policy authority**, rather than gaining authority simply from a RACI cell.
 
-### 4.1. Bảng RACI minh họa
+### 4.1. Illustrative RACI Table
 
-| Hoạt động | IC | Comms Lead | Writer | Tech/Data verifier | Legal/Privacy/Partner | Authorized approver | Publisher/Scribe |
+| Activity | IC | Comms Lead | Writer | Tech/Data verifier | Legal/Privacy/Partner | Authorized approver | Publisher/Scribe |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Xác nhận impact SITREP | **A** theo incident policy | C | I | **R** | C khi cần | I | I |
-| Xác định đối tượng/kênh | C | **R** | I | C | **C/R** theo quan hệ | **A** cho quyết định phát | I |
-| Soạn thông báo | C | **A** về tiến độ | **R** | C | C | I | I |
-| Kiểm chứng claim | C | Điều phối **R** | Sửa theo phản hồi | **A/R** trong phạm vi chuyên môn | **A/R** cho claim thuộc quyền | I | Ghi chứng cứ |
-| Chốt quyền phát bản cụ thể | C | **R** xin duyệt | I | C | C/phê duyệt chuyên biệt | **A** | I |
-| Phát bản được duyệt | I | **A** giám sát | I | I | I | I | **R** |
-| Xác minh delivery và cập nhật log | I | **A** | I | I | C khi cần | I | **R** |
-| Sửa bản đã phát sai | C | **R** điều phối | **R** bản sửa | **R** kiểm chứng lại | C/phê duyệt khi cần | **A** bản đính chính | **R** phát và lưu log |
+| Confirm SITREP impact | **A** per incident policy | C | I | **R** | C as needed | I | I |
+| Define audience/channel | C | **R** | I | C | **C/R** per relationship | **A** for send decision | I |
+| Draft notification | C | **A** for progress | **R** | C | C | I | I |
+| Verify claims | C | Coordinates **R** | Revises per feedback | **A/R** within domain | **A/R** for scoped claims | I | Logs evidence |
+| Approve specific version | C | **R** seeks approval | I | C | C/specialist approval | **A** | I |
+| Publish approved version | I | **A** oversees | I | I | I | I | **R** |
+| Verify delivery and update log | I | **A** | I | I | C as needed | I | **R** |
+| Correct inaccurate release | C | **R** coordinates | **R** correction | **R** re-verifies | C/approval as needed | **A** correction | **R** sends & logs |
 
-Trong bảng, một số ô cùng có chữ **A/R theo phạm vi chuyên môn** để thể hiện **cổng xác minh chuyên biệt**, không phải nhiều người cùng có quyền phát cuối. Khi triển khai thực tế, lập **một approver final có thẩm quyền cho từng loại bản phát** và các review/approval bắt buộc tùy nội dung. Không để “tất cả cùng chịu trách nhiệm” dẫn đến không ai trả lời GO.
+Where multiple cells note **A/R within domain**, that marks **specialized verification gates**, not multiple people holding final publish authority. In practice, establish **one final authorized approver per release type** plus mandatory domain reviews/approvals based on content. Never let "everyone is responsible" leave nobody answering GO.
 
-### 4.2. Mẫu bảng quyền thực thi hơn RACI thuần túy
+### 4.2. An Authority Table More Actionable Than Pure RACI
 
-| Artifact | Owner/DRI | Reviewer bắt buộc | Approver có quyền | Publisher | Fallback |
+| Artifact | Owner/DRI | Mandatory reviewers | Authorized approver | Publisher | Fallback |
 | --- | --- | --- | --- | --- | --- |
-| `PUBLIC-STATUS-01` | @comms-a ACK | @tech-lead ACK | @status-approver theo policy | @status-operator | @status-approver-backup |
+| `PUBLIC-STATUS-01` | @comms-a ACK | @tech-lead ACK | @status-approver per policy | @status-operator | @status-approver-backup |
 | `MERCHANT-EMAIL-02` | @comms-b ACK | @payments-owner, @account-owner | @customer-comms-approver | @crm-operator | @comms-lead-backup |
 | `PARTNER-API-03` | @partner-comms ACK | @api-owner, @partner-manager | @partner-approver | @partner-ops | @partner-duty-backup |
-| `SECURITY-RESTRICTED-04` | @security-comms ACK | @security-lead, @privacy/legal | @security-notification-authority | @restricted-publisher | Đường backup đặc thù |
+| `SECURITY-RESTRICTED-04` | @security-comms ACK | @security-lead, @privacy/legal | @security-notification-authority | @restricted-publisher | Specialized backup path |
 
-Các tên người là **ví dụ**; khi một approver vắng, chỉ gọi người có **ủy quyền thực**, không tự thay bằng kỹ sư cao cấp hơn.
+Names are **examples**; when an approver is absent, call only someone with **real delegated authority**, never arbitrarily substitute a more senior engineer.
 
-## 5. Luồng chuẩn từ tín hiệu đến thông báo có bằng chứng
+## 5. Standard Flow from Signal to Evidenced Notification
 
 ```mermaid
 flowchart TD
-    A["IC/Comms xác định nhu cầu thông báo"] --> B["Tạo MESSAGE BRIEF: impact, audience, channel, deadline"]
-    B --> C["Comms Lead giao writer/reviewer/approver/publisher, nhận ACK"]
-    C --> D["Writer soạn draft theo SITREP và nguồn có timestamp"]
-    D --> E["Technical/Business reviewers kiểm tra từng claim"]
-    E --> F{"Có claim thiếu chứng cứ hoặc rủi ro dữ liệu?"}
-    F -- "Có" --> G["Sửa/bỏ claim, lấy thêm evidence, đánh dấu UNKNOWN"]
+    A["IC/Comms identifies notification need"] --> B["Create MESSAGE BRIEF: impact, audience, channel, deadline"]
+    B --> C["Comms Lead assigns writer/reviewer/approver/publisher, gets ACK"]
+    C --> D["Writer drafts from SITREP and timestamped sources"]
+    D --> E["Technical/Business reviewers check each claim"]
+    E --> F{"Any claim lacks evidence or poses data risk?"}
+    F -- "Yes" --> G["Revise/drop claim, gather evidence, mark UNKNOWN"]
     G --> E
-    F -- "Không" --> H["Audience, Security/Privacy/Legal, contract review nếu cần"]
-    H --> I{"Đủ điều kiện phê duyệt theo policy?"}
-    I -- "Chưa" --> J["DEFER/REVISE/ESCALATE; giữ draft chưa phát"]
+    F -- "No" --> H["Audience, Security/Privacy/Legal, contract review as needed"]
+    H --> I{"Meets approval criteria per policy?"}
+    I -- "No" --> J["DEFER/REVISE/ESCALATE; hold draft unsent"]
     J --> D
-    I -- "Đủ" --> K["Approver chốt version + audience + channel + scope"]
-    K --> L{"Trước giờ gửi có incident delta làm draft stale?"}
-    L -- "Có" --> D
-    L -- "Không" --> M["Publisher kiểm tra manifest và gửi đúng bản được duyệt"]
-    M --> N["Xác minh message ID, kênh, người nhận, delivery/bounce"]
-    N --> O["Scribe lưu audit; Comms hẹn update tiếp hoặc sửa sai"]
-    O --> P["IC/Comms xem lại khi impact thay đổi"]
+    I -- "Yes" --> K["Approver locks version + audience + channel + scope"]
+    K --> L{"Incident delta makes draft stale before send?"}
+    L -- "Yes" --> D
+    L -- "No" --> M["Publisher checks manifest and sends exact approved copy"]
+    M --> N["Verify message ID, channel, recipients, delivery/bounces"]
+    N --> O["Scribe stores audit; Comms schedules next update or correction"]
+    O --> P["IC/Comms re-evaluates when impact changes"]
     P --> B
 ```
 
-Đường vòng ở sơ đồ không đòi hỏi mọi nhóm viết lại toàn bộ thông báo sau mỗi metric thay đổi. Chỉ cần **claim thay đổi thực sự ảnh hưởng nội dung hoặc scope** được xác minh và phê duyệt lại theo chính sách. Cập nhật sự kiện nguy hiểm có thể kích hoạt thông báo nhanh đúng quyền ngoài cadence định kỳ.
+The loop in the diagram does not require rewriting every message whenever any metric fluctuates. Only **claim changes that materially affect content or scope** must be re-verified and re-approved per policy. Dangerous event changes can trigger fast authorized notices outside routine cadence.
 
-### 5.1. Một message brief gọn trước khi soạn
+### 5.1. A Concise Message Brief Before Drafting
 
 ```text
 [EXTERNAL MESSAGE BRIEF] INC-20260416-0042 | MSG-EXT-03 | 02:24Z
-Purpose: Cập nhật tác động Checkout APAC, chưa xác nhận hồi phục.
-Audience: Merchant A/B qua contact được duyệt; public status scope APAC riêng.
-Need-to-know: Có request Checkout thất bại; một số timeout có thể đã commit.
+Purpose: Update on Checkout APAC impact; recovery not yet confirmed.
+Audience: Merchants A/B via approved contacts; separate APAC public status scope.
+Need-to-know: Checkout requests failing; some timeouts may have committed.
 Confirmed sources: SITREP v6 <link>, Gateway 5xx <link>,
                    merchant impact report <link>, DB risk <restricted-link>.
-Unknown: Unique users affected, transaction integrity toàn bộ, root cause.
-Required caution: KHÔNG khuyên retry hàng loạt; không nói "mọi giao dịch lỗi".
-Next update: <approved UTC time> và timezone hiển thị.
+Unknown: Unique users affected, full transaction integrity, root cause.
+Required caution: DO NOT advise mass retry; do not say "all transactions failed".
+Next update: <approved UTC time> and display timezone.
 Writer: @writer-a [PENDING_ACK].
 Technical/Business: @ops-verifier, @payments-owner [PENDING_ACK].
 Audience: @merchant-csm [PENDING_ACK].
-Approver: @customer-comms-approver theo policy.
-Publisher: @crm-operator; không gửi trước APPROVED đúng version.
+Approver: @customer-comms-approver per policy.
+Publisher: @crm-operator; do not send before exact version APPROVED.
 Owner/DRI: @comms-lead (ACK); timeline: <incident>.
 ```
 
-**Message brief không phải nội dung khách hàng**; nó là hợp đồng nhiệm vụ giữa các vai. Đề bài rõ giúp writer nhanh hơn và reviewer không phải đoán.
+A **message brief is not customer-facing copy**; it is a task contract among roles. A clear brief speeds up the writer and prevents reviewers from guessing.
 
-### 5.2. Trạng thái công việc là nguồn sự thật riêng
+### 5.2. Work Item State as a Dedicated Source of Truth
 
-Một work item thông báo có thể đi qua:
+A notification work item can progress through:
 
 ```text
 NEEDED
   -> BRIEFED
   -> DRAFTING
   -> FACT_REVIEW
-  -> SPECIALIST_REVIEW (nếu cần)
+  -> SPECIALIST_REVIEW (if needed)
   -> PENDING_APPROVAL
   -> APPROVED
-  -> SCHEDULED (nếu có)
+  -> SCHEDULED (if applicable)
   -> PUBLISHING
   -> SENT
   -> DELIVERY_CHECK
   -> VERIFIED / PARTIAL_DELIVERY / CORRECTION_NEEDED
 ```
 
-Các nhánh khác: `REVISE_REQUIRED`, `DEFERRED`, `REJECTED`, `SUPERSEDED`, `CANCELLED`. Đây là **mô hình tham khảo**, không phải trạng thái bắt buộc của một công cụ. Trạng thái hiện hành phải có **owner, timestamp và căn cứ**, không chỉ tick trong bảng.
+Other branches: `REVISE_REQUIRED`, `DEFERRED`, `REJECTED`, `SUPERSEDED`, `CANCELLED`. This is a **reference model**, not mandatory statuses of a single tool. The active status must carry **owner, timestamp, and basis**, not just a ticked checkbox.
 
-## 6. Soạn bản nháp: đúng loại người nhận và mức độ chắc chắn
+## 6. Drafting: Matching Audience Type and Certainty Level
 
-Writer cần biết **mục đích và người đọc** trước khi viết. Một Merchant Operations cần hướng dẫn đối soát; một người mua hàng cuối cần biết chức năng có thể không hoạt động; đối tác API cần thông tin endpoint/callback và khuyến nghị kỹ thuật đã được duyệt.
+Writers need to know the **purpose and reader** before writing. Merchant Operations needs reconciliation instructions; an end shopper needs to know a feature may fail; an API partner needs endpoint/callback details and approved technical advice.
 
-### 6.1. Cấu trúc thông báo sự cố bên ngoài
+### 6.1. External Incident Notification Structure
 
-1. **What:** chức năng nào bị ảnh hưởng, tránh ngôn ngữ hạ tầng khó hiểu.
-2. **Who/where:** phạm vi nhóm người dùng, vùng, tenant/đối tác nếu phù hợp và được phép.
-3. **When:** cửa sổ tác động đã xác minh hoặc thời điểm phát hiện, nêu múi giờ.
-4. **Current status:** đang điều tra, giảm thiểu, xác minh hay đã hồi phục theo tiêu chí.
-5. **Safe action:** nếu có hướng dẫn người nhận thực hiện, phải được chủ nghiệp vụ/kỹ thuật kiểm chứng.
-6. **Uncertainty:** điều chưa xác minh, không gán nguyên nhân hoặc ETA khi chưa có căn cứ.
-7. **Next update/contact:** thời điểm cập nhật tiếp và kênh hỗ trợ chính thức.
-8. **Approval/metadata nội bộ:** phiên bản, người duyệt và nguồn, **không đưa thông tin nội bộ nhạy cảm vào bản phát công khai**.
+1. **What:** which feature is affected, avoiding opaque infrastructure jargon.
+2. **Who/where:** user group, region, tenant/partner scope where appropriate and permitted.
+3. **When:** verified impact window or detection time, stating timezone.
+4. **Current status:** investigating, mitigating, verifying, or recovered per criteria.
+5. **Safe action:** if giving recipient instructions, they must be verified by business/technical owners.
+6. **Uncertainty:** unverified items; never attribute cause or ETA without basis.
+7. **Next update/contact:** next update time and official support channel.
+8. **Internal approval/metadata:** version, approver, and sources; **never expose sensitive internal info publicly**.
 
-### 6.2. Cách diễn đạt sai và cách chỉnh
+### 6.2. Common Drafting Errors and Evidence-Based Fixes
 
-| Bản nháp dễ sai | Rủi ro | Sửa theo bằng chứng |
+| Error-prone draft | Risk | Evidence-based fix |
 | --- | --- | --- |
-| “18% khách hàng bị lỗi” từ chart 18% request | Đổi sai mẫu số, làm sai tác động | “Khoảng 18% request Checkout qua route A thất bại trong cửa sổ đã đo”; cần dịch sang ngôn ngữ khách hàng phù hợp khi phát. |
-| “Tất cả giao dịch timeout đều thất bại” | Có thể đã commit, retry gây trùng | “Một số yêu cầu chưa có kết quả rõ; chúng tôi đang đối soát trạng thái giao dịch.” |
-| “Nguyên nhân do nhà cung cấp X” khi chỉ trùng giờ vendor lỗi | Quy kết chưa có bằng chứng, tác động quan hệ hợp đồng | “Chúng tôi đang điều tra một thành phần phụ thuộc”, nếu người có quyền cho phép. |
-| “Dịch vụ đã khôi phục” vì rollout job thành công | Lẫn execution với customer recovery | “Một biện pháp giảm ảnh hưởng đã hoàn tất; đang kiểm tra hành trình và dữ liệu.” |
-| “Dự kiến hết lỗi lúc 10:00” vì có SITREP 10:00 | ETA không có cơ sở | “Chúng tôi sẽ cập nhật tình hình tiếp theo vào 10:00 [timezone].” |
-| “Không có ảnh hưởng bảo mật” khi chỉ chưa thấy alert | Có thể vượt phạm vi xác minh | Không đưa tuyên bố an ninh nếu chưa có xác minh/duyệt chuyên biệt. |
-| “Tất cả khách ở châu Á” khi chỉ route APAC subset | Scope quá rộng | Xác định phạm vi phù hợp evidence; nếu không đủ dữ kiện, nói “một số yêu cầu trong khu vực…”. |
-| “Hãy thử thanh toán lại ngay” khi idempotency chưa rõ | Có thể tạo lệnh trùng | Chỉ hướng dẫn check status hoặc liên hệ hỗ trợ theo cách đã được Payments/Comms duyệt. |
+| "18% of customers failed" from an 18% request chart | Wrong denominator, misstates impact | "Roughly 18% of Checkout requests via route A failed in the measured window"; adapt to customer language when publishing. |
+| "All timed-out transactions failed" | May have committed; retries cause duplicates | "Some requests have unclear outcomes; we are reconciling transaction states." |
+| "Caused by provider X" on timing overlap alone | Unproven attribution, harms contract relations | "We are investigating a dependency," if authorized roles approve. |
+| "Service recovered" because rollout job succeeded | Confuses execution with customer recovery | "A mitigation has been applied; we are verifying user journeys and data." |
+| "Expected resolution at 10:00" from a 10:00 SITREP | Ungrounded ETA | "We will provide our next update at 10:00 [timezone]." |
+| "No security impact" just because no alerts fired | Exceeds verified scope | Omit security claims without specialist verification/approval. |
+| "All customers in Asia" when only an APAC route subset failed | Overbroad scope | Bound scope to evidence; if insufficient data, say "some requests in the region…". |
+| "Try paying again now" when idempotency is unclear | Risks duplicate charges | Direct users to check status or contact support via Payments/Comms-approved phrasing. |
 
-### 6.3. Mẫu bản nháp trung tính khi chưa có root cause
+### 6.3. Neutral Draft Template When Root Cause Is Unknown
 
 ```text
 [DRAFT — CUSTOMER STATUS, NOT APPROVED]
-Title: Gián đoạn một phần yêu cầu Checkout tại APAC
-Chúng tôi đang điều tra tình trạng một số yêu cầu thanh toán
-không hoàn tất như mong đợi tại khu vực APAC.
-Đội ngũ đang triển khai các biện pháp giảm ảnh hưởng và xác minh
-trạng thái những yêu cầu có kết quả chưa rõ.
-Thông tin về nguyên nhân và phạm vi người dùng vẫn đang được kiểm chứng.
-Chúng tôi sẽ cung cấp bản cập nhật tiếp theo vào <UTC timestamp
-và giờ địa phương nếu cần> tại <kênh chính thức>.
+Title: Partial Disruption to Checkout Requests in APAC
+We are investigating an issue causing some payment requests
+in the APAC region not to complete as expected.
+Teams are implementing mitigations and verifying the status
+of requests with unclear outcomes.
+Root cause and affected user scope remain under verification.
+We will provide the next update at <UTC timestamp
+and local time if needed> via <official channel>.
 ```
 
-Đây là **mẫu học tập**, không phải bản được duyệt. Chỉ phát sau khi xác nhận source, audience, contact, các rủi ro và quyền theo quy trình.
+This is a **learning template**, not an approved release. Publish only after confirming sources, audience, contacts, risks, and authority per workflow.
 
-## 7. Kiểm chứng từng claim: chống truyền nhầm giả thuyết thành sự thật
+## 7. Claim-by-Claim Verification: Preventing Hypotheses from Becoming Facts
 
-**Fact checking** là kiểm tra từng câu khẳng định quan trọng bằng bằng chứng có thẩm quyền. Không đủ nếu reviewer chỉ nhắn “đọc thấy ổn”.
+**Fact checking** verifies each material assertion against authoritative evidence. It is not enough for a reviewer to simply reply "reads fine."
 
-### 7.1. Claim ledger: từng câu phải có nguồn
+### 7.1. Claim Ledger: Every Statement Must Have a Source
 
-| Claim trong bản dự kiến | Phân loại | Nguồn kiểm chứng | Trạng thái |
+| Proposed claim | Classification | Verification source | Status |
 | --- | --- | --- | --- |
-| “Checkout APAC đang có lỗi một phần” | Impact fact | Synthetic + Gateway metrics có scope/time | `VERIFIED_IN_SCOPE` |
-| “Lỗi bắt đầu lúc 02:10Z” | Temporal claim | Detection/observability timeline, clock/source | `ESTIMATED_START` nếu chưa xác minh chính xác |
-| “Merchant A/B có yêu cầu lỗi” | Tenant fact | Impact report và owner được phép | `VERIFIED_IN_SCOPE`; chỉ trong targeted notice |
-| “Mọi yêu cầu timeout đều thất bại” | Transaction claim | DB đối soát cho thấy có commit | `REJECTED` |
-| “Đã hoàn tất traffic shift” | Execution fact | Change job/control plane | `VERIFIED_EXECUTION_ONLY` |
-| “Dịch vụ đã phục hồi” | Recovery claim | User journey, data/backlog, stability window | `NOT_YET_VERIFIED` |
-| “Có thể thử lại an toàn” | Advice/action claim | Payments idempotency/runbook và quyền duyệt | `PENDING_BUSINESS_REVIEW` |
-| “Sẽ cập nhật vào 03:00Z” | Commitment | Comms schedule/owner đã ACK | `READY_AFTER_APPROVAL` |
+| "Checkout APAC has partial errors" | Impact fact | Synthetics + Gateway metrics with scope/time | `VERIFIED_IN_SCOPE` |
+| "Errors began at 02:10Z" | Temporal claim | Detection/observability timeline, clock/source | `ESTIMATED_START` if exact start unverified |
+| "Merchants A/B have failed requests" | Tenant fact | Impact report and authorized owner | `VERIFIED_IN_SCOPE`; targeted notice only |
+| "All timed-out requests failed" | Transaction claim | DB reconciliation shows commits | `REJECTED` |
+| "Traffic shift completed" | Execution fact | Change job/control plane | `VERIFIED_EXECUTION_ONLY` |
+| "Service recovered" | Recovery claim | User journeys, data/backlog, stability window | `NOT_YET_VERIFIED` |
+| "Safe to retry" | Advice/action claim | Payments idempotency/runbook and approval authority | `PENDING_BUSINESS_REVIEW` |
+| "Will update at 03:00Z" | Commitment | Comms schedule/owner ACKed | `READY_AFTER_APPROVAL` |
 
-Một claim có thể **đúng trong một mẫu nhỏ nhưng không đủ để phát ở phạm vi rộng**. Ví dụ 10/10 synthetic EU đạt không chứng minh Checkout APAC đã phục hồi.
+A claim can be **true in a small sample yet insufficient for broad publication**. For example, 10/10 passing EU synthetics do not prove Checkout APAC recovered.
 
-### 7.2. Thực hành đánh dấu mức chắc chắn
+### 7.2. Practice Marking Certainty Levels
 
-- **CONFIRMED:** có nguồn đã kiểm chứng với cửa sổ và phạm vi.
-- **ESTIMATED:** ước lượng hợp lý có phương pháp và hạn chế.
-- **HYPOTHESIS:** giả thuyết, chưa được phát như kết luận root cause.
-- **UNKNOWN:** chưa biết hoặc monitoring thiếu; không tự chuyển thành phủ định.
-- **CONFLICTING:** các nguồn khác phạm vi/cửa sổ hoặc có lỗi đo; cần giải quyết.
-- **SUPERSEDED:** dữ kiện đúng ở bản cũ nhưng đã bị bản mới thay thế.
+- **CONFIRMED:** verified source with window and scope.
+- **ESTIMATED:** reasonable estimate with stated method and limits.
+- **HYPOTHESIS:** hypothesis, not to be published as confirmed root cause.
+- **UNKNOWN:** unknown or monitoring missing; never convert into a negative assertion.
+- **CONFLICTING:** sources differ in scope/window or have measurement issues; must be resolved.
+- **SUPERSEDED:** facts valid in an earlier version but replaced by a newer version.
 
-Reviewer phải nêu rõ **“xác minh điều gì, không xác minh điều gì”**, không chỉ một dấu duyệt.
+Reviewers must state explicitly **"what was verified and what was not verified,"** not just give a checkmark.
 
-### 7.3. Mẫu kiểm chứng nội bộ
+### 7.3. Internal Fact-Check Example
 
 ```text
 [FACT REVIEW] INC-20260416-0042 | MSG-EXT-03 v4 | 02:31Z
 Reviewer: @technical-lead (ACK)
-Claim 1 "Một số Checkout APAC bị lỗi": VERIFIED_IN_SCOPE
+Claim 1 "Some Checkout APAC requests failing": VERIFIED_IN_SCOPE
   Source: <synthetic> <gateway-metrics>, window 02:20–02:30Z.
-Claim 2 "Traffic shift đang giảm lỗi": VERIFIED_TREND_ONLY
-  Source: <before-after>; chưa đủ end-to-end/data checks.
-Claim 3 "Dịch vụ đã khôi phục": REJECT — chưa đạt recovery criteria.
-Claim 4 "Khách có thể retry": BLOCK — idempotency/reconciliation chưa rõ.
-Claim 5 "Next update 03:00Z": cần Comms owner xác nhận lịch.
-Result: REVISE_REQUIRED, chưa đủ điều kiện approval; xin writer sửa v5.
-Notes: Không đưa tenant IDs hoặc transaction details vào public version.
+Claim 2 "Traffic shift is reducing errors": VERIFIED_TREND_ONLY
+  Source: <before-after>; insufficient for end-to-end/data checks.
+Claim 3 "Service recovered": REJECT — recovery criteria not met.
+Claim 4 "Customers may retry": BLOCK — idempotency/reconciliation unclear.
+Claim 5 "Next update 03:00Z": needs Comms owner schedule confirmation.
+Result: REVISE_REQUIRED, not ready for approval; ask writer for v5.
+Notes: Do not include tenant IDs or transaction details in public version.
 ```
 
-### 7.4. Trạng thái verification phụ thuộc thời điểm
+### 7.4. Verification State Is Time-Dependent
 
-Giả sử lúc 02:31Z claim “chỉ APAC bị ảnh hưởng” được xác minh trong dữ liệu hiện có, nhưng 02:33Z synthetic EU bắt đầu lỗi. Trước khi gửi lúc 02:35Z, Publisher/Comms phải chạy **freshness check**. Approval cho bản cũ có thể không còn hợp lệ; **không gửi nội dung sai vì đã duyệt một phút trước**.
+Suppose at 02:31Z the claim "only APAC is affected" is verified in available data, but at 02:33Z EU synthetics begin failing. Before sending at 02:35Z, Publisher/Comms must run a **freshness check**. Approval for the old version may no longer be valid; **never send inaccurate copy just because it was approved one minute earlier**.
 
-Một bản đã phát đúng tại thời điểm cũ không cần bị xóa khỏi lịch sử. Nếu tình hình đổi, phát bản tiếp theo có `as_of` mới; nếu bản cũ thực sự sai, thực hiện quy trình đính chính.
+A previously published version that was accurate at its time need not be erased from history. When conditions change, publish a subsequent update with a new `as_of`; if the old release was genuinely wrong, run the correction process.
 
-## 8. Technical review khác với review hành động người dùng
+## 8. Technical Review Differs from User-Action Review
 
-Đội kỹ thuật có thể chứng minh 5xx giảm, nhưng lời khuyên “nên bấm thanh toán lại” còn phụ thuộc nghiệp vụ, trạng thái giao dịch, SDK retry/idempotency và nghĩa vụ hợp đồng.
+Engineering can prove 5xx dropped, yet advising "click pay again" also depends on business logic, transaction states, SDK retry/idempotency, and contractual obligations.
 
-### 8.1. Ba lớp đánh giá
+### 8.1. Three Layers of Assessment
 
-| Lớp | Câu hỏi | Người nên tham gia |
+| Layer | Question | Who should participate |
 | --- | --- | --- |
-| **Technical facts** | Endpoint/region nào lỗi; change nào đã chạy; metric có cửa sổ nào? | Ops/SRE/Service Owner. |
-| **Customer/business effects** | Người dùng/tenant nào thất bại; transaction đã commit chưa; backlog còn gì? | Product/Payments/DB/Impact Owner. |
-| **Permitted customer instruction** | Có được yêu cầu retry, chuyển kênh, dừng xử lý hoặc liên hệ ai? | Business/Data/Partner owners, Comms và người có quyền tương ứng. |
+| **Technical facts** | Which endpoint/region failed; what change ran; what metric window? | Ops/SRE/Service Owner. |
+| **Customer/business effects** | Which users/tenants failed; did transactions commit; what backlog remains? | Product/Payments/DB/Impact Owner. |
+| **Permitted customer instruction** | Can we advise retry, switching channels, halting processing, or contacting someone? | Business/Data/Partner owners, Comms, and relevant authorities. |
 
-Một thông điệp chỉ nói trạng thái ảnh hưởng có thể không cần xác nhận mọi chi tiết retry. Nhưng khi **đưa khuyến nghị thao tác**, phải kiểm tra rủi ro hậu quả.
+A status-only update may not need every retry detail verified. Whenever **issuing operational advice**, downstream consequence risks must be vetted.
 
-### 8.2. Phân biệt thực thi mitigation với recovery
+### 8.2. Distinguishing Mitigation Execution from Recovery
 
-- **Change APPROVED:** mới có quyền làm trong scope.
-- **Job EXECUTED:** công cụ xác nhận đã thực hiện.
-- **Metrics IMPROVING:** một số tín hiệu giảm lỗi.
-- **User journey VERIFIED:** hành trình người dùng đạt điều kiện trong phạm vi đo.
-- **Data integrity VERIFIED:** dữ liệu/backlog/transaction được xác nhận theo tiêu chí liên quan.
-- **INCIDENT RECOVERED/RESOLVED:** người có thẩm quyền chốt theo policy.
+- **Change APPROVED:** authorized to execute within scope.
+- **Job EXECUTED:** tool confirmed execution.
+- **Metrics IMPROVING:** some signals show error reduction.
+- **User journey VERIFIED:** user journeys pass criteria in measured scope.
+- **Data integrity VERIFIED:** data/backlog/transactions confirmed per relevant criteria.
+- **INCIDENT RECOVERED/RESOLVED:** finalized by authorized role per policy.
 
-Không bỏ qua các bước giữa chỉ vì muốn dùng chữ “đã khôi phục” trên status page. Với nhiều vùng/tenant, phục hồi có thể **không đồng thời**; thông báo cần chỉ đúng phân đoạn.
+Never skip intermediate steps just to put "recovered" on the status page. Across multiple regions/tenants, recovery may be **non-simultaneous**; updates must target the right segment.
 
-## 9. Specialist review: Legal, Privacy, Security và hợp đồng
+## 9. Specialist Review: Legal, Privacy, Security, and Contracts
 
-Một thông báo availability thông thường và một thông báo sự kiện dữ liệu **không cùng cơ chế phê duyệt**. Khi có dấu hiệu nhạy cảm, Comms cần huy động người có quyền **đúng lúc**, không chờ root cause hoàn chỉnh mới hỏi.
+A routine availability notice and a data-event notification **do not share the same approval mechanism**. When sensitive indicators emerge, Comms must engage authorized specialists **promptly**, without waiting for complete root cause.
 
-### 9.1. Khi nào phải đưa nội dung sang review chuyên biệt?
+### 9.1. When Must Content Route to Specialist Review?
 
-- Có giả thuyết hoặc bằng chứng liên quan tới **truy cập trái phép, thông tin cá nhân, secrets, dữ liệu giao dịch**.
-- Đề xuất nêu danh tính khách hàng/tenant hoặc nhà cung cấp có thể gây lộ thông tin hợp đồng.
-- Cần phát ngôn về **nghĩa vụ thông báo**, vi phạm, số bản ghi bị ảnh hưởng hoặc trách nhiệm pháp lý.
-- Muốn nêu hoặc hứa **SLA credit, hoàn tiền, bồi thường, xử lý hợp đồng**.
-- Đối tác phải điều chỉnh xử lý tài chính, retry hoặc dữ liệu theo hướng dẫn.
-- Thông báo có thể đến người ở nhiều khu vực pháp lý khác nhau.
-- Phải báo cơ quan quản lý hoặc người nhận được pháp luật/hợp đồng chỉ định.
+- Hypotheses or evidence involving **unauthorized access, personal information, secrets, or transaction data**.
+- Proposals to name customers/tenants or vendors that could expose contractual details.
+- Statements needed on **notification obligations**, breaches, affected record counts, or legal liability.
+- Desires to mention or promise **SLA credits, refunds, compensation, or contract remedies**.
+- Partners needing to adjust financial, retry, or data processing per instructions.
+- Notices reaching recipients across multiple legal jurisdictions.
+- Mandatory reporting to regulators or statutorily/contractually designated recipients.
 
-**Không tự đặt một thời hạn luật chung** cho mọi incident. Chính sách và tư vấn có thẩm quyền quyết định trigger, thời điểm, người nhận, ngôn ngữ, hình thức và lưu hồ sơ.
+**Never impose one generic statutory deadline** across all incidents. Organizational policy and authorized counsel determine triggers, timing, recipients, wording, format, and recordkeeping.
 
-### 9.2. Review có quyền hạn, không phát tán chứng cứ
+### 9.2. Restricted Review Without Spreading Evidence
 
-Khi Security điều tra, Comms có thể được biết:
+During a Security investigation, Comms might be briefed as follows:
 
 ```text
 [SECURITY RESTRICTION FOR COMMS] INC-20260416-0042
-Một nhánh Security/Privacy đang triage dấu hiệu chưa xác minh.
-Không công bố kết luận vi phạm dữ liệu hoặc "không có ảnh hưởng bảo mật".
-Thông tin được phép dùng cho availability notice: impact Checkout đã xác minh.
-Claim cần Security/Privacy/Legal phê duyệt riêng: mọi phát ngôn về dữ liệu,
-nguyên nhân an ninh, số bản ghi, nghĩa vụ và đối tượng thông báo.
+A Security/Privacy workstream is triaging unverified indicators.
+Do not state data breach conclusions or "no security impact".
+Approved info for availability notice: verified Checkout impact.
+Claims requiring separate Security/Privacy/Legal approval: any statements on data,
+security causes, record counts, obligations, and notification audiences.
 Restricted evidence location: <approved restricted source>.
 Liaison: @security-comms; request review ID <ref>.
 ```
 
-Nội dung nhạy cảm được giữ trong hệ thống có phân quyền; không copy PII, token hay audit thô vào kênh thông cáo rộng để “mọi người cùng duyệt”.
+Keep sensitive details in access-controlled systems; never paste PII, tokens, or raw audits into broad comms channels "for everyone to review."
 
-### 9.3. Hai loại quyết định không nên trộn
+### 9.3. Two Decisions That Must Not Be Mixed
 
-**Quyết định cho phép phát cập nhật availability:** “Checkout APAC đang ảnh hưởng một số request; đang giảm thiểu; lần cập nhật tiếp theo…”.
+**Availability update authorization:** "Checkout APAC is affecting some requests; mitigating; next update…".
 
-**Quyết định thông báo dữ liệu/an ninh:** “Sự kiện đã được xác nhận thuộc loại nào, nhóm nhận và thời hạn nào, thông tin gì bắt buộc/được phép”. Điều thứ hai phải theo đường Security/Privacy/Legal và quyền thực tế. Không được dùng approval status page làm approval thông báo dữ liệu.
+**Data/security notification decision:** "What type of event was confirmed, which audiences and deadlines apply, and what content is mandatory/permitted." The latter must follow Security/Privacy/Legal channels and real authority. Never treat status-page approval as approval for data notifications.
 
-### 9.4. Đối tác B2B và trách nhiệm chuyển tiếp
+### 9.4. B2B Partners and Relay Responsibilities
 
-Đối tác tích hợp có thể cần thông điệp kỹ thuật, trong khi người dùng cuối của họ nhận tin qua chính đối tác. Chủ quan hệ hợp đồng phải kiểm tra **ai có trách nhiệm thông báo downstream**. Người có quyền không nên tự gửi cho end users lấy từ logs của merchant/partner. Việc chọn audience và quyền dùng dữ liệu liên hệ là cổng kiểm soát **bên cạnh** kiểm chứng nội dung.
+Integration partners may need technical notices while their end users receive communications through the partner. Contract owners must check **who is responsible for downstream notification**. Authorized personnel should not directly contact end users pulled from merchant/partner logs. Audience selection and contact-data permissions act as a control gate **alongside** content verification.
 
-## 10. Approval là quyết định có phạm vi, không phải câu “OK”
+## 10. Approval Is a Scoped Decision, Not a Casual "OK"
 
-Một approval đầy đủ phải xác định:
+A complete approval must specify:
 
-- **message_id / version / digest** của nội dung.
-- **incident_id** và mục đích phát.
-- **audience version**, tập người nhận và phạm vi hiển thị.
-- **channel**, ngôn ngữ và khu vực có thể công bố.
-- **review facts** hoặc claim ledger version dùng làm căn cứ.
-- **approver** có quyền, mốc và quyết định.
-- **constraints:** không thêm ETA, không công bố nguyên nhân, không tự mở rộng người nhận.
-- **validity/freshness:** mốc gửi hoặc điều kiện bản phải được xem lại nếu incident thay đổi.
-- **publisher** được chỉ định và mốc phát/kiểm tra.
-- **link audit** cho reviewer, người chốt, version và time.
+- **message_id / version / digest** of the content.
+- **incident_id** and release purpose.
+- **audience version**, recipient set, and visibility scope.
+- **channel**, language, and publishable regions.
+- **review facts** or claim ledger version serving as basis.
+- authorized **approver**, timestamp, and decision.
+- **constraints:** no ETA, no cause disclosure, no expanding recipients.
+- **validity/freshness:** send window or conditions requiring re-review if the incident shifts.
+- designated **publisher** and dispatch/verification time.
+- **audit links** for reviewers, final approver, version, and timestamps.
 
-### 10.1. Các kết quả phê duyệt phải rõ
+### 10.1. Explicit Approval Outcomes
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| **APPROVED** | Có quyền phát đúng version/scope/kênh và điều kiện | Publisher kiểm tra lại freshness trước gửi. |
-| **REVISE_REQUIRED** | Có lỗi claim, cách diễn đạt, audience hoặc thiếu bằng chứng | Writer tạo version mới; reviewer xét phần thay đổi, xin approval lại. |
-| **DEFERRED** | Chưa thể quyết định vì thiếu điều kiện, người nhận hoặc quyền | Giao blocker có owner/report-by và điều kiện xem lại. |
-| **REJECTED / NO-GO** | Không được phát bản đó trong phạm vi nêu | Giữ log lý do, tìm bản hoặc phương án khác được phép. |
-| **EXPIRED / SUPERSEDED** | Approval không còn áp dụng vì phiên bản, thời gian, scope hoặc dữ kiện đổi | Không gửi; đánh giá lại và xin duyệt phù hợp. |
+| **APPROVED** | Authorized to send exact version/scope/channel and conditions | Publisher runs freshness check before sending. |
+| **REVISE_REQUIRED** | Issues in claims, phrasing, audience, or missing evidence | Writer creates new version; reviewer checks changes, re-requests approval. |
+| **DEFERRED** | Cannot decide yet due to missing conditions, audience, or authority | Assign blocker with owner/report-by and review conditions. |
+| **REJECTED / NO-GO** | Prohibited from publishing that version in stated scope | Log reason, pursue an alternative permitted version or approach. |
+| **EXPIRED / SUPERSEDED** | Approval no longer applies due to changed version, time, scope, or facts | Do not send; re-evaluate and seek appropriate approval. |
 
-**ACK review** khác **approval**. Một reviewer nói “đã nhận, sẽ xem” chỉ giải quyết bước nhận công việc. Nếu người phê duyệt nói “OK, nhưng nhớ sửa một câu”, đó thường là **REVISE_REQUIRED**, không nên tự coi bản sửa là đã được duyệt trừ khi policy có cơ chế chấp thuận rõ cho chỉnh sửa đó.
+**Review ACK** is not **approval**. A reviewer replying "received, reviewing" only completes task intake. If an approver says "OK, just change one sentence," that is usually **REVISE_REQUIRED**; do not treat the edited text as approved unless policy explicitly defines an allowance for minor edits.
 
-### 10.2. Một approval không tự mở rộng
+### 10.2. One Approval Does Not Auto-Expand
 
 ```text
 [EXTERNAL COMMS APPROVAL] INC-20260416-0042 | MSG-EXT-03 v5
@@ -432,133 +432,133 @@ Language: vi.
 Content artifact: <versioned-message-v5> | digest <checksum/ref>.
 Verified claims: <claim-ledger-v5>.
 Conditions:
-- Không thêm "đã khôi phục", root cause, ETA hoặc lời khuyên retry.
-- Nếu impact mở sang EU hoặc transaction state đổi, hold và xem lại.
-- Publisher @crm-operator gửi trong khung đã duyệt, ghi message ID/delivery.
-- Comms @comms-lead giữ lịch cập nhật tiếp theo 03:00Z.
+- Do not add "recovered", root cause, ETA, or retry advice.
+- If impact expands to EU or transaction state changes, hold and re-review.
+- Publisher @crm-operator dispatches within approved window, logs message ID/delivery.
+- Comms @comms-lead maintains next update schedule at 03:00Z.
 Approval record: <link>.
 ```
 
-Bản duyệt trên **không cho phép** gửi tới tất cả merchant khác, đăng nguyên văn lên public status page hoặc tạo bản tiếng Anh với claim khác mà không qua quy trình phù hợp.
+That approval **does not authorize** sending to all other merchants, posting verbatim to the public status page, or creating an English version with altered claims without proper review.
 
-### 10.3. Tránh “approval shopping”
+### 10.3. Avoid "Approval Shopping"
 
-Nếu Approver A từ chối vì thông tin chưa chắc, không gọi ngẫu nhiên Approver B để tìm một câu “GO” thuận tiện. Escalate **đúng chain có thẩm quyền**, cung cấp bằng chứng và lý do cần chốt. Nếu policy có quyền tái xét, ghi ai đã **thay thế** quyết định nào và vì sao.
+If Approver A rejects because data is uncertain, do not randomly ping Approver B looking for a convenient "GO." Escalate through the **proper authorized chain**, providing evidence and decision rationale. If policy permits overrides, record who **superseded** which decision and why.
 
-### 10.4. Phân tách nhiệm vụ có ích ở đâu?
+### 10.4. Where Separation of Duties Helps
 
-Đối với bản tin có hậu quả cao, tránh để một người vừa tự kết luận dữ liệu, vừa tự duyệt và phát nếu policy yêu cầu kiểm soát độc lập. Trong đội nhỏ hoặc incident ngoài giờ, có thể dùng **đường phê duyệt khẩn đã ủy quyền**, reviewer backup hoặc mẫu đã phê duyệt trước; không tự sáng tạo quyền bỏ kiểm soát.
+For high-consequence notices, avoid having one person draw data conclusions, self-approve, and publish if policy requires independent checks. In small teams or off-hours incidents, use **authorized emergency approval paths**, backup reviewers, or pre-approved templates; never invent ad-hoc authority to bypass controls.
 
-## 11. Quản lý phiên bản, freshness và đóng băng trước khi gửi
+## 11. Versioning, Freshness, and Pre-Send Freeze
 
-Một incident thay đổi nhanh: lúc 02:30Z status “đang điều tra”, 02:34Z Gateway 5xx giảm, 02:35Z DB phát hiện rủi ro ghi trùng. Nếu người phát dùng bản draft từ 02:25Z, dù ngôn ngữ đẹp, thông tin có thể đã sai hoặc thiếu rủi ro quan trọng.
+Incidents move fast: at 02:30Z status is "investigating," at 02:34Z Gateway 5xx drops, at 02:35Z DB detects duplicate-write risk. If the publisher sends the 02:25Z draft, however polished the prose, it may be wrong or miss critical risks.
 
-### 11.1. Mỗi artifact nên có phiên bản
+### 11.1. Every Artifact Should Have a Version
 
-- `SITREP v8` phản ánh tác động lúc `as_of 02:30Z`.
-- `AUDIENCE v3` phản ánh nhóm nhận đã quyết định và các coverage gaps.
-- `CLAIMS v5` ghi danh sách câu đã được kiểm chứng.
-- `MESSAGE v6` là bản sẽ được duyệt/phát.
-- `APPROVAL D-12` chỉ tới MESSAGE v6 + AUDIENCE v3 + CHANNEL + điều kiện.
-- `DISPATCH R-27` xác nhận bản nào đã gửi, lúc nào, qua kênh nào.
+- `SITREP v8` reflects impact as of `02:30Z`.
+- `AUDIENCE v3` captures decided recipients and coverage gaps.
+- `CLAIMS v5` records verified statements.
+- `MESSAGE v6` is the candidate for approval/dispatch.
+- `APPROVAL D-12` points strictly to MESSAGE v6 + AUDIENCE v3 + CHANNEL + conditions.
+- `DISPATCH R-27` confirms which version went out, when, and on which channel.
 
-Khi một bản thay đổi, **approval cũ có thể không còn hiệu lực**. Không dùng nhãn `final.docx` hay `latest-message` mà không có revision cụ thể.
+When one artifact changes, **prior approvals may become invalid**. Never use `final.docx` or `latest-message` without specific revisions.
 
-### 11.2. Mốc thời gian cần phân biệt
+### 11.2. Timestamps to Distinguish
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `incident_event_at` | Khi tác động hoặc sự kiện thực xảy ra theo nguồn. |
-| `observed_at` | Khi metric/đầu mối quan sát được. |
-| `sitrep_as_of` | Bức tranh tình trạng được xác nhận đến thời điểm này. |
-| `reviewed_at` | Reviewer đánh giá claim tại thời điểm đó. |
-| `approved_at` | Người có quyền phê duyệt phiên bản cụ thể. |
-| `scheduled_at` | Hệ thống được đặt để gửi, chưa phải đã gửi. |
-| `sent_at` / `published_at` | Khi thực sự phát qua kênh. |
-| `delivered_at` / `acknowledged_at` | Kênh báo đến nơi hoặc đối tác xác nhận, nếu có. |
-| `next_update_at` | Mốc thông tin tiếp theo, **không phải ETA recovery**. |
+| `incident_event_at` | When the actual impact or event occurred per source. |
+| `observed_at` | When metrics/contacts observed it. |
+| `sitrep_as_of` | State snapshot confirmed as of this point. |
+| `reviewed_at` | When the reviewer evaluated claims. |
+| `approved_at` | When the authorized role approved a specific version. |
+| `scheduled_at` | Queued in system to send, not yet sent. |
+| `sent_at` / `published_at` | When actually dispatched via the channel. |
+| `delivered_at` / `acknowledged_at` | When channel reported delivery or partner confirmed, if available. |
+| `next_update_at` | Next communication milestone, **not a recovery ETA**. |
 
-Dùng timestamp có offset hoặc UTC, thêm timezone IANA khi hiển thị lịch cho vùng khác nhau. Ví dụ `2026-04-16T02:30:00Z` là `09:30 ICT` ở Việt Nam; không chỉ viết “9:30” nếu đối tác ở múi giờ khác.
+Use offset or UTC timestamps, adding IANA timezones when displaying schedules across regions. For example, `2026-04-16T02:30:00Z` is `09:30 ICT` in Vietnam; never write just "9:30" if partners sit in other timezones.
 
-### 11.3. “Send gate” ngay trước phát
+### 11.3. Pre-Dispatch "Send Gate"
 
-Publisher/Comms Lead tự kiểm tra:
+Publisher/Comms Lead checks immediately prior to sending:
 
-1. Có approval **APPROVED** cho đúng message version, audience, channel, ngôn ngữ?
-2. Có bản SITREP hoặc event update **mới hơn** làm claim, scope hoặc lời khuyên không còn đúng?
-3. Có placeholder, TODO, internal link, secret, PII, tên tenant khác, dữ liệu hạn chế quyền trong bản gửi không?
-4. Có nguy cơ gửi nhầm To/CC, list sai, kênh không hoạt động hoặc trạng thái subscription sai?
-5. Ai đang giữ quyền phát? Có một publisher được giao và ACK?
-6. Hệ thống gửi có đang chờ một job tương tự, có thể gây duplicate không?
-7. Có kế hoạch xác minh gửi và mốc cập nhật tiếp theo?
+1. Does an **APPROVED** decision exist for the exact message version, audience, channel, and language?
+2. Is there a **newer** SITREP or event update that invalidates claims, scope, or advice?
+3. Are there placeholders, TODOs, internal links, secrets, PII, other tenant names, or restricted data in the copy?
+4. Is there risk of misaddressed To/CC, wrong list, broken channel, or wrong subscription state?
+5. Who holds publishing control? Is a single publisher assigned and ACKed?
+6. Does the sending system have a pending similar job that could cause duplicates?
+7. Is there a plan for delivery verification and the next update milestone?
 
-Nếu một điều kiện thiết yếu chưa đạt, **HOLD** và gọi đúng owner/approver. Đã hứa giờ cập nhật không cho phép gửi một bản có nội dung sai.
+If any essential check fails, **HOLD** and contact the proper owner/approver. Having promised an update time never permits sending inaccurate information.
 
-## 12. Khi không đủ thời gian duyệt: đường khẩn nhưng không tùy tiện
+## 12. When Approval Time Is Tight: Fast Paths Without Arbitrary Shortcuts
 
-Thời gian trong incident có giá trị. Một nhánh Comms bị chặn vì approver vắng mặt cần được **chuyển cấp có yêu cầu cụ thể**.
+Time matters in incidents. A blocked Comms branch due to an absent approver must be **escalated with a concrete ask**.
 
-### 12.1. Phân biệt thiếu người với thiếu quyền
+### 12.1. Distinguishing Missing People from Missing Authority
 
-| Blocker | Hành động phù hợp |
+| Blocker | Appropriate action |
 | --- | --- |
-| Writer chưa ACK | Giao writer backup, giữ brief và mốc. |
-| Technical reviewer đang giữ production job | Gọi reviewer dự phòng có năng lực/quyền; không rút operator giữa lệnh rủi ro. |
-| Reviewer không thể xác minh root cause | Bỏ claim root cause hoặc ghi UNKNOWN, vẫn đánh giá tác động đã xác minh. |
-| Approver không ACK | Theo paging/backup escalation chain; giữ trạng thái PENDING_APPROVAL. |
-| Người phản hồi không có thẩm quyền | Định tuyến tới đúng authority, không coi câu “đồng ý” là approval hợp lệ. |
-| Legal/Privacy cần xét trigger | Dùng playbook chuyên biệt; không gửi data/security conclusion từ bản availability. |
-| Status page tool gặp sự cố | Dùng kênh dự phòng đã được phê duyệt; không tự đăng bằng tài khoản cá nhân. |
-| Bản mới vừa làm approval cũ stale | Sửa scope/nội dung và phê duyệt lại theo policy. |
+| Writer has not ACKed | Assign backup writer, keep brief and milestone. |
+| Technical reviewer is running a risky production job | Call qualified/authorized backup reviewer; never pull an operator mid-command. |
+| Reviewer cannot verify root cause | Drop root-cause claim or mark UNKNOWN; still assess verified impact. |
+| Approver does not ACK | Follow paging/backup escalation chain; keep state PENDING_APPROVAL. |
+| Responder lacks authority | Route to real authority; never treat casual "agreed" as valid approval. |
+| Legal/Privacy must evaluate trigger | Use specialized playbook; do not send data/security conclusions via availability copy. |
+| Status page tool fails | Use approved backup channel; never post from personal accounts. |
+| New facts just invalidated old approval | Revise scope/copy and re-approve per policy. |
 
-### 12.2. Mẫu escalation có thể hành động
+### 12.2. Actionable Escalation Template
 
 ```text
 [ESCALATION — EXTERNAL NOTICE APPROVAL] INC-20260416-0042
 Message: MSG-EXT-03 v5 | audience-plan v2 | channel enterprise email.
-Impact: Merchant A/B đang chịu lỗi Checkout APAC đã xác minh.
-Due: <mốc update theo policy/commitment, UTC>.
-Blocker: Approver hiện hành chưa ACK; approval còn PENDING.
-Facts verified: <claim-ledger-v5>, không nêu root cause/ETA.
-Safety: Chưa gửi, không hướng dẫn retry thiếu duyệt.
-ASK: Approver backup có thẩm quyền ACK và chốt
-     APPROVE / REVISE / NO-GO cho bản/recipient cụ thể.
+Impact: Merchants A/B experiencing verified Checkout APAC errors.
+Due: <update milestone per policy/commitment, UTC>.
+Blocker: Primary approver has not ACKed; approval remains PENDING.
+Facts verified: <claim-ledger-v5>, no root cause/ETA stated.
+Safety: Held unsent, no unvetted retry advice.
+ASK: Authorized backup approver ACK and issue
+     APPROVE / REVISE / NO-GO for this specific version/recipient set.
 Owner: @comms-lead (ACK), reviewer @payments-owner (ACK).
-If no response: thực hiện đường tiếp theo của runbook, giữ deadline visible.
+If no response: execute next runbook step, keep deadline visible.
 Record: <incident> <message> <approval-audit>.
 ```
 
-Mốc phản hồi và thứ tự escalation **do chính sách, severity và nghĩa vụ thực tế quyết định**. Không tự bịa “sau 5 phút mọi người được quyền gửi”.
+Response deadlines and escalation order **are governed by actual policy, severity, and obligations**. Never invent "after 5 minutes anyone is authorized to send."
 
-### 12.3. Lựa chọn khi một số claim chưa thể xác minh
+### 12.3. Options When Some Claims Cannot Yet Be Verified
 
-Thay vì trì hoãn mọi thông tin đến khi biết root cause, có thể:
+Instead of delaying all communication until root cause is found, you can:
 
-- Gửi **bản impact-only** theo mẫu/kênh đã được duyệt, không thêm nguyên nhân.
-- Nêu “đang xác minh” và **mốc cập nhật tiếp**, không bịa ETA.
-- Giảm phạm vi người nhận nếu chưa có cơ sở gửi rộng, miễn không bỏ nghĩa vụ cần rà.
-- Phân tách **thông báo availability** khỏi **thông báo Security/Privacy** chuyên biệt.
-- Để khuyến nghị retry/chuyển tiền sang bản riêng sau khi chủ nghiệp vụ xác minh.
-- Chuyển quyết định audience, pháp lý hoặc kênh sang người có thẩm quyền.
+- Send an **impact-only version** using approved templates/channels, omitting cause.
+- State "under verification" and **next update milestone**, without inventing an ETA.
+- Narrow the recipient scope if broad outreach lacks basis, provided obligation checks are not skipped.
+- Separate **availability notices** from specialized **Security/Privacy notices**.
+- Defer retry/payment instructions to a subsequent notice after business verification.
+- Escalate audience, legal, or channel decisions to authorized personnel.
 
-Lựa chọn này phải **được duyệt**, không phải writer tự ý “rút gọn nên chắc không cần duyệt”.
+Choosing this option must still **be approved**, not treated by the writer as "shortened so it probably needs no approval."
 
-## 13. Kiểm soát phát hành: đã duyệt rồi vẫn có thể gửi sai
+## 13. Dispatch Controls: Approved Copy Can Still Go Out Wrong
 
-Một thông báo có nội dung chính xác nhưng gửi sai người/đối tác hoặc sai ngôn ngữ cũng là sự cố truyền thông.
+An accurate notice sent to the wrong customer/partner or in the wrong language is still a communications failure.
 
-### 13.1. Publisher phải xác minh cả bốn khớp nối
+### 13.1. Publisher Must Verify All Four Links
 
-| Khớp nối | Câu hỏi |
+| Link | Question |
 | --- | --- |
-| **Message ↔ Approval** | Nội dung checksum/revision có đúng bản được duyệt? |
-| **Audience ↔ Approval** | Danh sách/segment/tenant và contact có đúng scope được duyệt? |
-| **Channel ↔ Approval** | Đúng status page, email, partner portal, webhook hay kênh hạn chế quyền? |
-| **Time ↔ Facts** | Dữ kiện/phiên bản tại thời điểm gửi còn đủ mới? |
+| **Message ↔ Approval** | Does content checksum/revision match the approved version? |
+| **Audience ↔ Approval** | Do list/segments/tenants and contacts match the approved scope? |
+| **Channel ↔ Approval** | Correct status page, email, partner portal, webhook, or restricted channel? |
+| **Time ↔ Facts** | Are facts/versions still fresh at dispatch time? |
 
-Cần lưu `message_id`, `approval_id`, `audience_version`, `channel`, `publisher` và `sent_at`. Nếu công cụ hỗ trợ, dùng một **publish manifest** để người phát hành có thể kiểm tra trước gửi.
+Store `message_id`, `approval_id`, `audience_version`, `channel`, `publisher`, and `sent_at`. Where tooling supports it, use a **publish manifest** so publishers can verify prior to sending.
 
-### 13.2. Mẫu publish manifest
+### 13.2. Publish Manifest Example
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -576,8 +576,8 @@ approval:
   approved_at: "2026-04-16T02:33:00Z"
   approval_record_url: "<approval>"
   restrictions:
-    - "Không thêm ETA, root cause hoặc hướng dẫn retry"
-    - "Không gửi ngoài Merchant A/B"
+    - "Do not add ETA, root cause, or retry instructions"
+    - "Do not send outside Merchants A/B"
 publish:
   owner: crm-operator
   owner_ack: true
@@ -593,334 +593,334 @@ sources:
   audience_decision_log: "<audience-log>"
 ```
 
-Đây là **YAML vận hành minh họa**, không phải schema bắt buộc của phần mềm hay metadata bài học. Ở trạng thái trên, **chưa được ghi SENT** vì `sent_at: null`.
+This is **illustrative operational YAML**, not mandatory software schema or lesson metadata. In the state above, **do not mark SENT** because `sent_at: null`.
 
-### 13.3. Đối soát khi gửi một batch
+### 13.3. Reconciling a Batch Send
 
-Với email targeted:
+For targeted email:
 
-1. Chọn đúng recipient list đã được phê duyệt, lưu version và tổng số ở cấp phù hợp.
-2. Chạy validation tránh trùng contact/tenant và hạn chế lộ danh tính qua To/CC.
-3. Gửi qua công cụ và tài khoản có quyền, không mượn credentials.
-4. Lưu provider message ID, request ID, timestamp và version.
-5. Kiểm tra hard bounce, reject, partial delivery, kênh dự phòng.
-6. Cập nhật từng segment có ngoại lệ; không đánh dấu toàn bộ là “đã thông báo” khi có nhóm chưa đến.
-7. Đảm bảo lịch Comms tiếp theo đã có owner nhận trách nhiệm.
+1. Select the exact approved recipient list; log version and aggregate count appropriately.
+2. Run validation to avoid duplicate contacts/tenants and prevent exposing identities via To/CC.
+3. Dispatch through authorized tooling and accounts, never borrowed credentials.
+4. Store provider message IDs, request IDs, timestamps, and versions.
+5. Check hard bounces, rejections, partial deliveries, and backup channels.
+6. Update any segment with exceptions; never mark the entire batch "notified" while some failed.
+7. Ensure the next Comms milestone has an assigned, ACKed owner.
 
-**DISPATCHED ≠ DELIVERED ≠ READ ≠ ACKNOWLEDGED.** Với đối tác được yêu cầu làm thao tác kỹ thuật, cần ACK theo hợp đồng/kênh, không dựa vào email-open tracking như chứng cứ duy nhất.
+**DISPATCHED ≠ DELIVERED ≠ READ ≠ ACKNOWLEDGED.** For partners asked to take technical actions, require contractual/channel ACK rather than relying on email-open tracking alone.
 
-### 13.4. Gửi đúng nội dung nhưng kênh chính hỏng
+### 13.4. Valid Content When Primary Channels Fail
 
-Nếu status page hoặc hệ thống email gặp lỗi cùng lúc incident, Comms Lead dùng **kênh dự phòng đã được duyệt** với audience, nội dung và quyền tương ứng. Không tự dùng email cá nhân, social account chưa được cấp hoặc công cụ không có audit vì “khẩn quá”.
+If the status page or email system fails during an incident, the Comms Lead uses an **approved backup channel** with matching audience, content, and authority. Never resort to personal email, unapproved social accounts, or un-audited tools "because it's urgent."
 
-## 14. Khi nào thông báo đã duyệt phải dừng hoặc sửa?
+## 14. When Must an Approved Notice Be Held or Corrected?
 
-Một bản vừa được duyệt có thể stale **trước khi bấm gửi**, hoặc phát ra rồi mới phát hiện sai.
+An approved notice can go stale **before hitting send**, or errors may be discovered after release.
 
-### 14.1. Trigger tạm dừng trước phát
+### 14.1. Pre-Send Hold Triggers
 
-- Tác động lan sang region/tenant mới, bản nói “chỉ APAC” không còn đúng.
-- Bản nói “đang giảm ảnh hưởng”, nhưng rollback thất bại hoặc sự cố tái phát.
-- Bản nói “đã phục hồi”, nhưng synthetic/backlog/data integrity chưa đạt.
-- Security/Privacy xuất hiện dấu hiệu làm thay đổi nội dung hoặc đối tượng được phép.
-- Audience list/contract/contact đã được thay đổi hoặc có nguy cơ gửi sai tenant.
-- Claim được xác minh bằng metric đã stale sau production change quan trọng.
-- Publisher phát hiện bản draft có nội dung khác revision đã duyệt.
-- Bản status page của một incident khác bị trộn nhầm vào tin hiện tại.
+- Impact expands to new regions/tenants, making "APAC only" wrong.
+- Copy states "mitigating," but rollback failed or errors recurred.
+- Copy states "recovered," but synthetics/backlog/data integrity failed.
+- Security/Privacy signals emerge altering permitted content or recipients.
+- Audience list/contract/contacts changed or risk hitting wrong tenants.
+- Verified metric claims became stale after a major production change.
+- Publisher spots draft text differing from the approved revision.
+- Status page copy from another incident got mixed into the current notice.
 
-Khi gặp trigger: **đánh dấu HOLD / APPROVAL_REVIEW**, báo Comms Lead và người có quyền, làm mới nguồn và tạo version nếu cần. Không tự sửa vài chữ trong bản đã được duyệt và giữ nguyên approval như không có gì xảy ra.
+On any trigger: **mark HOLD / APPROVAL_REVIEW**, notify Comms Lead and authorized roles, refresh sources, and create a new version if needed. Never tweak a few words in approved copy and keep the old approval as if nothing happened.
 
-### 14.2. Quy trình đính chính sau phát
+### 14.2. Post-Send Correction Workflow
 
-1. Ghi rõ bản đã phát, audience, channel, timestamp, claim sai hoặc thiếu.
-2. Đánh giá tác động của thông tin sai: người nhận có thể **thử lại giao dịch, ngừng dịch vụ hoặc hiểu sai nghĩa vụ** không?
-3. Báo IC, Comms Lead và reviewer/Legal/Security theo phạm vi.
-4. Soạn bản đính chính **có dẫn chiếu rõ** tới thông tin trước, không xóa lịch sử.
-5. Xác minh sự thật và audience tương ứng; approval mới cho correction.
-6. Phát qua kênh phù hợp, ưu tiên đúng nhóm đã nhận bản lỗi; kiểm tra delivery.
-7. Ghi timeline, thông tin đã sửa, ai chốt, khi nào và action items hậu kiểm.
+1. Document exact sent version, audience, channel, timestamp, and wrong or missing claim.
+2. Assess impact of the wrong info: might recipients **retry transactions, halt services, or misread obligations**?
+3. Notify IC, Comms Lead, and relevant reviewers/Legal/Security.
+4. Draft a correction **explicitly referencing** prior messaging; never erase history.
+5. Verify corrected facts and audience; obtain fresh approval for the correction.
+6. Dispatch via appropriate channels, prioritizing groups that received the flawed copy; verify delivery.
+7. Log timeline, corrected details, approver, timestamp, and follow-up action items.
 
-Không phải mọi typo đều cần quá trình giống một sai sót dữ liệu có thể khiến khách hàng thao tác nguy hiểm; **mức kiểm soát theo hậu quả**, nhưng vẫn cần audit và người có quyền.
+Not every minor typo requires the same heavyweight flow as a data error causing risky user actions; **scale controls to consequence**, while preserving audit and authority.
 
-### 14.3. Mẫu đính chính trung tính
+### 14.3. Neutral Correction Template
 
 ```text
 [DRAFT — CORRECTION, NOT APPROVED]
-Trong bản cập nhật trước lúc <timestamp>, chúng tôi đã mô tả
-<phần thông tin cần sửa>. Sau khi kiểm tra thêm, thông tin được xác minh
-tại thời điểm <as_of> là <kết luận đúng và phạm vi>.
-Chúng tôi đang <hành động thực tế đã xác minh> và sẽ cập nhật tiếp
-vào <mốc có timezone>. Nếu cần hỗ trợ về <hành trình liên quan>,
-vui lòng dùng <kênh chính thức được duyệt>.
+In our previous update at <timestamp>, we stated
+<information needing correction>. Upon further verification, the confirmed
+status as of <as_of> is <accurate conclusion and scope>.
+We are currently <verified actual action> and will provide the next update
+at <time with timezone>. If you need assistance regarding <affected journey>,
+please use <approved official channel>.
 ```
 
-Cách viết nên thừa nhận thay đổi có căn cứ, không dựng một nguyên nhân chưa rõ hoặc lặng lẽ sửa status page mà không lưu lịch sử.
+Phrasing should candidly acknowledge the evidence-based update rather than fabricating an unclear cause or silently editing the status page without preserving history.
 
-## 15. Bàn giao giữa ca khi vòng review/phê duyệt còn dở
+## 15. Shift Handoff When Review/Approval Is Mid-Flight
 
-Một thông báo có thể **dừng ở PENDING_APPROVAL** đúng lúc Communications Lead hoặc approver chuyển ca. Người mới cần hiểu **quyền và cam kết**, không chỉ thấy bản nháp.
+A notice may sit in **PENDING_APPROVAL** right as the Communications Lead or approver shifts off duty. Incoming staff must understand **authority and commitments**, not just see a draft.
 
-### 15.1. Gói handoff tối thiểu
+### 15.1. Minimum Handoff Package
 
-- Incident ID, severity/state từ nguồn chính thức, SITREP version và `as_of`.
-- Audience, channel, language và **nghĩa vụ/đầu mối hợp đồng** nếu có.
-- Message ID/version/draft link, claim ledger và reviewer đã ACK/xác minh gì.
-- Approval đang ở trạng thái nào, người có thẩm quyền nào được gọi và backup.
-- Quyết định đã có: APPROVED/REVISE/DEFER/NO-GO và restrictions.
-- Bản nào đã thực sự phát, mốc phát, trạng thái delivery, bản sửa nếu có.
-- Mốc cập nhật đã hứa và trigger báo ngay khi incident thay đổi.
-- Contact registry/channel nào được phép dùng, nguồn nào bị hạn chế quyền.
-- Người nhận mới có quyền, đã đọc bản, đã ACK và mốc chuyển trách nhiệm.
-- Nếu publisher/job đang gửi, trạng thái batch thực tế và rủi ro gửi trùng.
+- Incident ID, authoritative severity/state, SITREP version, and `as_of`.
+- Audience, channel, language, and **contractual obligations/contacts** if any.
+- Message ID/version/draft link, claim ledger, and what reviewers ACKed/verified.
+- Current approval state, which authorized role was paged, and backups.
+- Decisions already made: APPROVED/REVISE/DEFER/NO-GO and restrictions.
+- Which versions actually went out, dispatch times, delivery state, corrections if any.
+- Promised update milestones and triggers for immediate updates on incident shifts.
+- Which contact registries/channels are authorized, and which sources are access-restricted.
+- Incoming person's authority, confirmation they read the copy, ACK, and effective handoff time.
+- If a publisher/job is mid-send, actual batch state and duplicate-send risk.
 
-### 15.2. Mẫu handoff
+### 15.2. Handoff Template
 
 ```text
 [COMMS HANDOFF PROPOSED] INC-20260416-0042 | 02:52Z
 Outgoing @comms-a -> incoming @comms-b, proposed effective 03:00Z.
 Current SITREP: v7 as_of 02:50Z, Checkout APAC VERIFYING.
-MSG-EXT-03 v5 Merchant A/B: APPROVED and SENT 02:36Z,
-  Merchant B email hard bounce -> @merchant-csm xử lý backup.
+MSG-EXT-03 v5 Merchants A/B: APPROVED and SENT 02:36Z,
+  Merchant B email hard bounced -> @merchant-csm handling backup.
 MSG-EXT-04 v2 Partner P1: FACT_REVIEW completed,
-  audience/contract review PENDING; chưa được gửi.
-D-COMMS-12 chỉ áp dụng MSG-EXT-03 v5 audience v2/channel email.
-Restrictions: Không nói recovered, không hướng dẫn retry khi data chưa rõ.
+  audience/contract review PENDING; unsent.
+D-COMMS-12 applies strictly to MSG-EXT-03 v5 audience v2/email channel.
+Restrictions: Do not state recovered; do not advise retry while data unclear.
 Customer update 03:00Z; Partner P1 review 03:05Z.
 Evidence: <incident> <messages> <approvals> <delivery-log>.
-@comms-b: xác minh quyền, nguồn và mốc, gửi [ACK COMMS HANDOFF].
+@comms-b: verify authority, sources, and milestones, reply [ACK COMMS HANDOFF].
 
-[ACK COMMS HANDOFF] Tôi đã xem approval scope, draft, bounce và deadlines.
-Nhận workstream từ thời điểm được công bố; chưa tự phát Partner P1 notice.
+[ACK COMMS HANDOFF] I have reviewed approval scope, drafts, bounces, and deadlines.
+Assuming workstream at announced time; will not auto-send Partner P1 notice.
 ```
 
-Khi không có ACK, không tự coi handoff xong; gọi backup theo policy. Nếu người cũ mất kết nối, người có quyền điều phối tiếp nhận phải kiểm tra **trạng thái batch gửi thật** để tránh gửi trùng.
+Without ACK, never assume handoff completed; engage backup per policy. If an outgoing responder disconnects unexpectedly, the authorized incoming coordinator must inspect **actual sending batch status** to prevent duplicates.
 
-## 16. Kịch bản xuyên suốt: Checkout APAC và thông báo cho Merchant
+## 16. End-to-End Scenario: Checkout APAC and Merchant Notification
 
-Tình huống sau hoàn toàn **mô phỏng**. Service gồm Checkout API, Gateway, Payments DB và Callback Queue. Có khách hàng merchant B2B và người dùng cuối qua ứng dụng của merchant. Một phần request Checkout APAC lỗi; một số client timeout có thể đã commit.
+The scenario below is purely **simulated**. Services include Checkout API, Gateway, Payments DB, and Callback Queue. B2B merchant customers and end shoppers via merchant apps are served. A portion of Checkout APAC requests fail; some client timeouts may have committed.
 
-### 16.1. Bối cảnh và phân vai
+### 16.1. Context and Role Assignment
 
-- **IC:** @ic-oncall, sở hữu impact/state và nhịp điều phối, không mặc nhiên duyệt hợp đồng.
-- **Comms Lead:** @comms-a, DRI cho thông báo Merchant/Status.
-- **Writer:** @writer-a, chuẩn bị bản theo brief.
-- **Technical Verifier:** @gateway-sme, kiểm tra tác động API, vùng và trạng thái mitigation.
-- **Business/Data Verifier:** @payments-owner, xác minh claim an toàn giao dịch/retry.
-- **Audience Reviewer:** @merchant-csm, kiểm tra Merchant A/B, contact và nghĩa vụ.
-- **Approver:** @customer-comms-approver theo chính sách giả định.
-- **Publisher:** @crm-operator gửi email; @status-operator cập nhật public status.
-- **Scribe:** @scribe-a ghi phiên bản, approval và delivery.
+- **IC:** @ic-oncall, owns impact/state and coordination cadence; does not auto-approve contracts.
+- **Comms Lead:** @comms-a, DRI for Merchant/Status notices.
+- **Writer:** @writer-a, prepares copy from briefs.
+- **Technical Verifier:** @gateway-sme, checks API impact, region, and mitigation status.
+- **Business/Data Verifier:** @payments-owner, verifies transaction/retry safety claims.
+- **Audience Reviewer:** @merchant-csm, checks Merchants A/B, contacts, and obligations.
+- **Approver:** @customer-comms-approver per simulated policy.
+- **Publisher:** @crm-operator sends email; @status-operator updates public status.
+- **Scribe:** @scribe-a logs versions, approvals, and delivery.
 
-Người học cần phân biệt rõ **người đã xem bản nháp** với **người được quyền phê duyệt**.
+Learners must clearly distinguish **someone who looked at a draft** from **someone authorized to approve**.
 
-### 16.2. Dữ kiện vào 09:20 ICT
+### 16.2. Facts at 09:20 ICT
 
 ```text
 [COMMAND SITREP] INC-20260416-0042 | 09:20 ICT
-Impact: Checkout API APAC tăng timeout/5xx trên route A.
-Confirmed: Synthetic Checkout thất bại trong một phần thử nghiệm;
-           Merchant A/B có attempts lỗi trong cửa sổ đã đo.
-Data risk: Một số request timeout vẫn có thể đã commit.
-Unknown: Unique users affected, root cause cuối, toàn bộ transaction states.
-Mitigation: Ops đánh giá/chạy theo approval riêng, chưa chứng minh recovered.
+Impact: Checkout API APAC elevated timeouts/5xx on route A.
+Confirmed: Checkout synthetics failing in subset of checks;
+           Merchants A/B have failed attempts in measured window.
+Data risk: Some timed-out requests may still have committed.
+Unknown: Unique users affected, final root cause, all transaction states.
+Mitigation: Ops evaluating/running under separate approval, recovery unproven.
 Next technical review: 09:28 ICT.
-Comms goal: Cung cấp thông tin ảnh hưởng chính xác cho Merchant A/B,
-            không khuyến nghị retry khi chưa được Payments xác nhận.
+Comms goal: Provide accurate impact update to Merchants A/B,
+            do not recommend retry before Payments confirms.
 ```
 
-Ở đây chỉ có **bản nguồn nội bộ**. Nó chưa xác định câu cuối cùng sẽ dùng cho khách hàng hoặc có được phát cho người dùng cuối của merchant hay không.
+Here we only have an **internal source**. It has not yet settled final customer phrasing or whether merchant end users may be messaged.
 
-### 16.3. Timeline soạn – kiểm chứng – duyệt – gửi
+### 16.3. Drafting – Verification – Approval – Send Timeline
 
-| Giờ ICT | Hoạt động | Trách nhiệm/điểm kiểm soát |
+| Time ICT | Activity | Responsibility/control gate |
 | --- | --- | --- |
-| **09:10** | Synthetic và Gateway ghi nhận lỗi | IC tuyên bố incident theo policy; chưa cần biết root cause để triage thông tin. |
-| **09:18** | Impact report xác định Merchant A/B có attempts lỗi | Impact/Audience Owner chuẩn bị nhóm nhận; không suy số unique users. |
-| **09:20** | DB phát hiện timeout có thể đã commit | Payments báo guardrail, không phát hướng dẫn retry mù. |
-| **09:22** | Comms lập brief `MSG-EXT-03`, phân công owner/reviewer/approver | Mỗi vai ACK; xác định audience và kênh email có quyền. |
-| **09:24** | Writer soạn v1: “Hãy thử thanh toán lại” | Business reviewer BLOCK vì idempotency chưa rõ. |
-| **09:26** | Writer sửa v2 bỏ retry, không nêu root cause | Technical reviewer xác nhận claim Checkout APAC có nguồn. |
-| **09:28** | Merchant CSM xác minh Merchant A/B và contact | Audience v2; hợp đồng khác cần review riêng nếu có. |
-| **09:30** | Comms gửi v3 xin approval | Reviewer đính kèm claim ledger, bản chưa được phát. |
-| **09:32** | Approver yêu cầu rõ “mốc cập nhật” và bỏ câu “sẽ khôi phục trong 30 phút” | `REVISE_REQUIRED`, không dùng approval cho v3. |
-| **09:34** | Writer sửa v4; review claim/thời điểm | Approver phê duyệt **v4 + audience v2 + email**. |
-| **09:36** | Publisher kiểm tra nội dung/source và phát | Ghi `sent_at`, provider IDs; Comms giữ lịch update tiếp. |
-| **09:37** | Merchant B contact hard bounce | Delivery exception; không đánh dấu Merchant B đã nhận. |
-| **09:39** | Partner P1 callback trễ được xác minh | Mở **MSG-EXT-04** riêng; không tự gửi cùng bản merchant. |
-| **09:45** | Gateway 5xx giảm nhưng DB backlog còn | Không gửi “recovered” cho tất cả; tiếp tục review. |
-| **10:00** | Comms cập nhật theo mốc đã hứa | Dùng SITREP mới, audience delta và approval đúng bản. |
+| **09:10** | Synthetics and Gateway log errors | IC declares incident per policy; no need to wait for root cause to triage comms. |
+| **09:18** | Impact report identifies Merchants A/B with failed attempts | Impact/Audience Owner prepares recipients; does not infer unique users. |
+| **09:20** | DB discovers timeouts may have committed | Payments issues guardrail; no blind retry advice. |
+| **09:22** | Comms opens brief `MSG-EXT-03`, assigns owner/reviewers/approver | Each role ACKs; confirms audience and authorized email channel. |
+| **09:24** | Writer drafts v1: "Please try paying again" | Business reviewer BLOCKS due to unclear idempotency. |
+| **09:26** | Writer revises v2 dropping retry, omitting root cause | Technical reviewer confirms sourced Checkout APAC claims. |
+| **09:28** | Merchant CSM verifies Merchants A/B and contacts | Audience v2; other contracts need separate review if applicable. |
+| **09:30** | Comms submits v3 for approval | Reviewer attaches claim ledger; draft held unsent. |
+| **09:32** | Approver asks for explicit "update milestone" and drops "will recover in 30 mins" | `REVISE_REQUIRED`; no approval granted for v3. |
+| **09:34** | Writer revises v4; claim/timestamp check | Approver approves **v4 + audience v2 + email**. |
+| **09:36** | Publisher verifies copy/sources and dispatches | Logs `sent_at`, provider IDs; Comms maintains next update schedule. |
+| **09:37** | Merchant B contact hard bounces | Delivery exception; do not mark Merchant B notified. |
+| **09:39** | Partner P1 callback delay verified | Open separate **MSG-EXT-04**; do not bundle into merchant copy. |
+| **09:45** | Gateway 5xx drops while DB backlog remains | Do not send "recovered" to all; continue review. |
+| **10:00** | Comms updates on promised milestone | Uses fresh SITREP, audience delta, and versioned approval. |
 
-Các thời điểm chỉ để diễn tập **luồng trách nhiệm**, không phải SLA hoặc thời hạn thông báo chuẩn.
+Timestamps only illustrate **the flow of accountability**, not standard SLAs or notification deadlines.
 
-### 16.4. Một vòng review có phản hồi cụ thể
+### 16.4. A Concrete Review Cycle with Feedback
 
 ```text
 09:22 [MESSAGE ASSIGNMENT] MSG-EXT-03
-@writer-a ACK soạn v1. @gateway-sme kiểm kỹ thuật, @payments-owner
-kiểm lời khuyên giao dịch, @merchant-csm kiểm audience/contact.
-@comms-a DRI, cần bản fact-reviewed để xin duyệt 09:30 ICT.
+@writer-a ACK drafting v1. @gateway-sme checks tech, @payments-owner
+checks transaction advice, @merchant-csm checks audience/contacts.
+@comms-a DRI, need fact-reviewed copy for approval by 09:30 ICT.
 
 09:24 [FACT REVIEW: REVISE_REQUIRED] @payments-owner
-Câu "mọi timeout đã thất bại, hãy thử lại ngay" không có căn cứ.
-Trong mẫu có request timeout đã commit. Xóa lời khuyên retry.
-Không đưa transaction IDs vào email.
+Line "all timeouts failed, retry immediately" is unsubstantiated.
+Sample shows timed-out requests committed. Remove retry advice.
+Do not include transaction IDs in email.
 
 09:26 [FACT REVIEW: PASS IN SCOPE] @gateway-sme
-Có 5xx và synthetic lỗi ở Checkout APAC route A trong cửa sổ đã đo.
-Không xác nhận root cause; không xác nhận recovered.
+5xx and synthetic errors confirmed on Checkout APAC route A in measured window.
+Root cause unconfirmed; recovery unconfirmed.
 
 09:28 [AUDIENCE CHECK] @merchant-csm
-Merchant A/B có attempts lỗi và contact operations hợp lệ.
-Audience v2 đã được rà. Merchant C chưa có evidence đủ để targeted.
-Cần kênh merchant email đã được duyệt; không gửi tới end users trực tiếp.
+Merchants A/B have failed attempts and valid operations contacts.
+Audience v2 reviewed. Merchant C lacks sufficient evidence for targeting.
+Must use approved merchant email channel; do not send directly to end users.
 
 09:32 [APPROVAL: REVISE_REQUIRED] @customer-comms-approver
-Không chấp thuận ETA "sẽ khôi phục sau 30 phút".
-Thay bằng next update 10:00 ICT. Xin gửi lại đúng bản và audience v2.
+Reject ETA "will recover in 30 minutes".
+Replace with next update 10:00 ICT. Resubmit exact copy and audience v2.
 
 09:34 [APPROVED] MSG-EXT-03 v4, audience v2, enterprise email,
-điều kiện: không root cause, không retry advice, không mở rộng recipient.
+conditions: no root cause, no retry advice, do not expand recipients.
 Approval audit: <link>.
 
 09:36 [DISPATCH] MSG-EXT-03 v4
-Publisher @crm-operator đã phát qua hệ thống được duyệt, message IDs <links>.
-Merchant A accepted; Merchant B còn chờ delivery result.
+Publisher @crm-operator sent via approved system, message IDs <links>.
+Merchant A accepted; Merchant B awaiting delivery result.
 
 09:37 [DELIVERY EXCEPTION]
-Merchant B hard bounce; @merchant-csm ACK tìm contact backup.
-Comms log = PARTIAL_DELIVERY, không ghi ALL_NOTIFIED.
+Merchant B hard bounce; @merchant-csm ACK locating backup contact.
+Comms log = PARTIAL_DELIVERY, do not mark ALL_NOTIFIED.
 ```
 
-### 16.5. Vì sao không “gửi cho nhanh” bản lúc 09:24?
+### 16.5. Why Not "Send Fast" the 09:24 Draft?
 
-Thông báo nhanh nhưng sai có thể khiến người dùng **thử lại giao dịch đã commit**, gia tăng rủi ro nghiệp vụ. Quy trình review không chỉ bảo vệ thương hiệu mà còn bảo vệ **hành động người nhận**.
+A fast but wrong notice could lead users to **retry committed transactions**, compounding business risk. Review gates protect not just brand reputation, but **recipient actions**.
 
-Nếu mức độ nghiêm trọng khiến phải thông báo cực sớm, IC/Comms cần kích hoạt **đường duyệt khẩn hợp lệ** cho một bản impact-only không chứa hướng dẫn rủi ro, đồng thời giải quyết claim chi tiết sau. Không được tự phát bản có thông tin sai.
+If severity demands immediate notice, IC/Comms should trigger a **valid emergency approval path** for an impact-only notice free of risky guidance, resolving detailed claims afterward. Never send inaccurate information on your own.
 
-### 16.6. Khi đến giờ recovery notice
+### 16.6. When It Is Time for a Recovery Notice
 
-Giả sử lúc 10:05 ICT, Gateway 5xx gần bình thường nhưng Callback Queue còn backlog và DB vẫn đối soát. Technical reviewer chỉ có thể xác nhận **một số metric cải thiện**. Việc phê duyệt thông báo `RECOVERED` phải chờ:
+Suppose at 10:05 ICT Gateway 5xx is nearly normal, yet Callback Queue holds backlog and DB reconciliation continues. The technical reviewer can only confirm **some metrics improving**. Approving a `RECOVERED` notice must wait until:
 
-- Checkout end-to-end trong phạm vi nhận tin đạt tiêu chí runbook.
-- Tình trạng transaction/backlog và các rủi ro dữ liệu được người có quyền xác nhận.
-- Cửa sổ ổn định và khả năng tái phát được xem xét.
-- Các segment/đối tác có recovery khác nhau được phân biệt.
-- IC/service owner chốt trạng thái recovery và Comms approver duyệt bản/kênh phù hợp.
+- End-to-end Checkout in the recipient scope meets runbook criteria.
+- Transaction/backlog status and data risks are confirmed by authorized roles.
+- Stability windows and recurrence risk are evaluated.
+- Segments/partners recovering at different rates are separated.
+- IC/service owner finalizes recovery state and the Comms approver authorizes copy/channel.
 
-Một thông báo giảm ảnh hưởng và một thông báo khôi phục có **claim và gate khác nhau**, không tự dùng lại approval trước đó.
+A mitigation-progress notice and a recovery notice have **different claims and gates**; never reuse prior approval.
 
-## 17. Kịch bản thứ hai: Auth EU và nghi vấn an ninh
+## 17. Second Scenario: Auth EU and Security Suspicion
 
-Giả sử Auth Service EU gặp login timeout; Security sau đó phát hiện một alert truy cập bất thường. Alert **chưa chứng minh có xâm nhập hoặc lộ dữ liệu**. Đồng thời, bộ phận hỗ trợ cần thông báo người dùng rằng đăng nhập đang gián đoạn.
+Suppose Auth Service EU suffers login timeouts; Security later spots an anomalous access alert. The alert **does not yet prove intrusion or data exposure**. Meanwhile, support needs to notify users that login is disrupted.
 
-### 17.1. Hai work item khác nhau
+### 17.1. Two Separate Work Items
 
 **Availability notice (`AUTH-STATUS-01`):**
 
-- Facts: Login EU có lỗi trong phạm vi synthetic/support đã kiểm chứng.
-- Reviewer: Auth/SRE, Comms, owner audience.
-- Nội dung: chức năng/region bị ảnh hưởng, đang điều tra, mốc tiếp.
-- Không có claim về data breach, danh tính kẻ tấn công hoặc root cause.
+- Facts: Login EU failing within verified synthetic/support scope.
+- Reviewers: Auth/SRE, Comms, audience owner.
+- Content: affected feature/region, investigating, next milestone.
+- No claims about data breach, attacker identity, or root cause.
 
 **Restricted Security/Privacy review (`SEC-NOTICE-02`):**
 
-- Facts: alert đã quan sát, điều đang được xác minh, chứng cứ có quyền.
-- Reviewer/approver: Security/Privacy/Legal theo playbook.
-- Câu hỏi: có trigger thông báo nào áp dụng, ai nhận, thời hạn/kênh nào?
-- Không tự phát như thông báo công khai chỉ vì availability incident đang SEV cao.
+- Facts: observed alert, what is under verification, authorized evidence.
+- Reviewers/approvers: Security/Privacy/Legal per playbook.
+- Questions: do any notification triggers apply, who receives, what deadlines/channels?
+- Never publish publicly merely because the availability incident is high SEV.
 
-### 17.2. Thông điệp điều phối hợp lệ
+### 17.2. Valid Coordination Message
 
 ```text
 [EXTERNAL COMMS SPLIT] INC-20260416-0081 | 14:22Z
 AUTH-STATUS-01:
-  Impact-only draft cho Login EU, technical review đang hoàn tất.
-  Không nêu root cause/an ninh.
-  Owner @comms-auth, approver @availability-approver theo policy.
+  Impact-only draft for Login EU, technical review completing.
+  Omit root cause/security.
+  Owner @comms-auth, approver @availability-approver per policy.
 SEC-NOTICE-02:
-  Security triage chưa kết luận breach.
-  Bằng chứng chi tiết ở kênh restricted <link>.
-  Owner @security-comms, Legal/Privacy authority đánh giá trigger.
+  Security triage has not concluded breach.
+  Detailed evidence in restricted channel <link>.
+  Owner @security-comms, Legal/Privacy authority assessing triggers.
 Shared guardrail:
-  Không phát ngôn "dữ liệu đã bị lộ" hoặc "không có ảnh hưởng bảo mật"
-  khi chưa có kết luận được phép.
-Next decisions: <mốc theo playbook>; update availability không chờ RCA.
+  Do not state "data was exposed" or "no security impact"
+  without authorized conclusions.
+Next decisions: <milestones per playbook>; availability update does not wait for RCA.
 ```
 
-Hai luồng có thể diễn ra song song nhưng **không được lấy quyền duyệt của luồng này cho luồng kia**.
+Both streams can run in parallel, but **never use one stream's approval for the other**.
 
-## 18. Tình huống biên và cách xử lý
+## 18. Edge Cases and How to Handle Them
 
-### 18.1. IC yêu cầu gửi nhưng approver chưa duyệt
+### 18.1. IC Demands Sending While Approver Has Not Approved
 
-IC có trách nhiệm điều phối tính khẩn nhưng không tự có mọi quyền công bố. Comms Lead xác nhận yêu cầu, nêu phạm vi đang chờ và kích hoạt approver/backup theo policy. Trong lúc chờ, chuẩn bị bản impact-only hợp lệ, không tự chuyển PENDING_APPROVAL sang SENT.
+The IC owns urgency coordination, not all publishing rights. Comms Lead acknowledges the request, states the pending scope, and pages the approver/backup per policy. Meanwhile, prepare a valid impact-only version; never move PENDING_APPROVAL to SENT yourself.
 
-### 18.2. Người duyệt nói “được” trong một cuộc gọi không ghi log
+### 18.2. Approver Says "Yes" on an Unlogged Call
 
-Scribe/Comms xác minh người đó có thẩm quyền và yêu cầu **ghi lại quyết định, phiên bản, audience/kênh và điều kiện** trên nguồn chính thức hoặc đường emergency audit cho phép. Không tự suy một câu nói chung là approval cho tất cả các bản.
+Scribe/Comms verifies that person holds real authority and requests **logging the decision, version, audience/channel, and conditions** in the official record or allowed emergency audit trail. Never treat a casual verbal remark as blanket approval across versions.
 
-### 18.3. Technical reviewer và Legal bất đồng
+### 18.3. Technical Reviewer and Legal Disagree
 
-Reviewer kỹ thuật có thể thấy claim đúng về metric, nhưng Legal cho rằng cách công bố gây nghĩa vụ hoặc rò rỉ thông tin. Comms không lấy vote đa số. Ghi xung đột, scope hai đánh giá, đưa tới **người có thẩm quyền giải quyết**; cân nhắc bỏ claim gây tranh chấp hoặc phát bản khác được phép.
+Technical reviewers may find metric claims accurate, while Legal judges the phrasing creates obligations or leaks information. Comms does not take a majority vote. Log the conflict and both scoped assessments, escalate to the **authorized tie-breaker**, and consider dropping disputed claims or issuing another permitted version.
 
-### 18.4. Một bản đã duyệt được dịch sang ngôn ngữ khác
+### 18.4. An Approved Version Is Translated into Another Language
 
-Bản dịch có thể làm đổi mức chắc chắn, phủ định hoặc ý nghĩa hướng dẫn hành động. Cần kiểm tra translation review và quyền duyệt theo policy; **không tự suy approval bản tiếng Việt bao trùm bản tiếng Anh**, đặc biệt với thông báo pháp lý hoặc hành động tài chính.
+Translation can shift certainty levels, negations, or action meanings. Run translation review and approval per policy; **never assume Vietnamese approval covers an English version**, especially for legal notices or financial actions.
 
-### 18.5. Lịch gửi tự động chạy sau khi nội dung đã stale
+### 18.5. Scheduled Auto-Send Fires After Copy Becomes Stale
 
-Nếu hệ thống có scheduled publish, Comms cần cơ chế **freeze/cancel/review freshness** trước mốc. Khi impact đổi, hủy bản cũ theo quyền, lưu audit và lập version mới. Không để bot tiếp tục gửi chỉ vì hàng đợi đã đặt từ trước.
+If tooling uses scheduled publishing, Comms needs a **pre-send freeze/cancel/freshness check**. When impact shifts, cancel the old version under proper authority, keep audit, and create a new version. Never let a bot dispatch stale copy simply because it was queued earlier.
 
-### 18.6. Comms Lead mất kết nối giữa lúc một batch email đang gửi
+### 18.6. Comms Lead Drops Offline Mid-Batch
 
-Kiểm tra provider job/message IDs; không giả định đã gửi hay chưa chỉ từ giao diện timeout. Người thay nhận ACK và quyền theo policy, tra trạng thái batch thực tế, tránh retry gây duplicate. Ghi recipient nào đã nhận, pending hoặc failed.
+Inspect provider job/message IDs; never guess sent/unsent status from a UI timeout. An authorized successor ACKs and takes over, checks actual batch state to prevent duplicates, and logs which recipients succeeded, remain pending, or failed.
 
-### 18.7. Một khách hàng đã nhận nhiều kênh
+### 18.7. One Customer Receives Multiple Channels
 
-Status page và targeted email có thể bổ sung nhau. Xác định các kênh có mục đích khác nhau và tránh phát hai thông điệp mâu thuẫn; nếu phải có nhiều thông báo, dùng **cùng source facts** và nêu cùng trạng thái tại thời điểm `as_of`.
+Status pages and targeted emails can complement each other. Define distinct channel purposes and avoid contradictions; when sending across channels, use **the same source facts** and matching status as of `as_of`.
 
-### 18.8. Người duyệt chính không online theo múi giờ
+### 18.8. Primary Approver Is Offline Across Timezones
 
-Dùng danh sách backup/ủy quyền có hiệu lực và lịch trực đã xác minh. Ghi UTC cho mốc quyết định, timezone IANA cho lịch làm việc theo vùng. Không để “đang là 09:00 ở đây” khiến người nhận ở nơi khác bỏ lỡ ngày/giờ.
+Use active backup/delegation lists and verified on-call schedules. Record decisions in UTC and regional shifts in IANA timezones. Never let "it's 09:00 here" cause recipients elsewhere to miss dates/times.
 
-### 18.9. Vendor muốn viết một bản thay cho tổ chức
+### 18.9. Vendor Offers to Write Copy on Your Behalf
 
-Vendor có thể cung cấp facts hoặc draft, nhưng tổ chức vẫn chịu trách nhiệm **kiểm chứng tác động của mình**, contract, audience và approval. Không sao chép một ETA từ vendor chưa chắc thành lời hứa phục hồi.
+Vendors can supply facts or drafts, yet your organization remains responsible for **verifying your own impact**, contracts, audience, and approval. Never copy an uncertain vendor ETA as your own recovery commitment.
 
-### 18.10. Marketing muốn thêm lời khuyên hoặc thông điệp thương hiệu
+### 18.10. Marketing Wants to Add Advice or Brand Messaging
 
-Trong incident, nội dung phải ưu tiên tác động, thông tin an toàn và mốc tiếp; claim quảng bá có thể làm loãng hoặc không phù hợp. Mọi thêm/bớt có ảnh hưởng nội dung phải được kiểm chứng/duyệt đúng version.
+During incidents, copy must prioritize impact, safety details, and next milestones; promotional language dilutes clarity or fits poorly. Any content edits require versioned verification/approval.
 
-### 18.11. Thông báo bị phát nhầm tenant hoặc chứa dữ liệu của tenant khác
+### 18.11. Notice Sent to Wrong Tenant or Contains Another Tenant's Data
 
-Đây có thể là **sự cố thông tin riêng** ngoài incident availability. Dừng gửi tiếp, báo Security/Privacy/Legal/Comms theo playbook, giữ audit và đánh giá remediation/correction hợp lệ. Không âm thầm xóa dấu vết hoặc gửi một bản sửa vội không được duyệt.
+This can be a **separate information security/privacy incident** beyond the availability incident. Halt further sends, notify Security/Privacy/Legal/Comms per playbook, preserve audits, and evaluate proper remediation/correction. Never silently delete logs or fire off an unapproved quick fix.
 
-### 18.12. Có nhiều incident đồng thời trên cùng status page
+### 18.12. Multiple Concurrent Incidents on the Same Status Page
 
-Mỗi message có incident ID, component/region, phiên bản và owner. Nếu soạn thông báo tổng hợp, phải giữ trạng thái riêng của từng service; **incident A recovered không đồng nghĩa B recovered**. Không dùng quyết định approval của A để gửi claim về B.
+Each notice carries its own incident ID, component/region, version, and owner. If writing a combined notice, preserve each service's distinct state; **incident A recovered does not imply B recovered**. Never use A's approval to publish claims about B.
 
-### 18.13. Không có gì mới trước giờ update đã hứa
+### 18.13. Nothing New Before a Promised Update Time
 
-Vẫn có thể cần phát bản “đang tiếp tục xử lý, chưa có cập nhật xác nhận mới, mốc tới…” theo policy và sự thật mới nhất. Phần **không thay đổi** cũng cần kiểm chứng freshness, không tái phát một bản cũ chỉ để đúng giờ.
+You may still need to issue "continuing to investigate, no new confirmed updates, next milestone…" per policy and latest facts. **Unchanged** facts still require a freshness check; never re-send stale copy just to hit the clock.
 
-### 18.14. Người dùng yêu cầu ETA hoặc khoản bồi thường
+### 18.14. Users Demand ETA or Compensation
 
-Không tự hứa thời gian khôi phục, hoàn tiền hoặc credit khi chưa có dữ kiện/quyền. Dùng câu trả lời trung tính và chuyển yêu cầu đến Account/Legal/Finance theo chính sách, đồng thời giữ cập nhật tác động có ích.
+Do not promise recovery times, refunds, or credits without data/authority. Use neutral phrasing and route requests to Account/Legal/Finance per policy while maintaining helpful impact updates.
 
-## 19. Audit, dữ liệu có cấu trúc và khả năng truy vết
+## 19. Audit, Structured Data, and Traceability
 
-Một log tốt giúp trả lời không chỉ “đã gửi tin chưa?” mà còn:
+A solid log answers not just "was a message sent?" but also:
 
-- **Tin nào**, trong **phiên bản** nào, bằng **ngôn ngữ** nào?
-- **Nguồn facts** lúc duyệt là gì, có stale không?
-- **Ai** kiểm chứng từng loại claim, có điều kiện nào còn mở?
-- **Ai có quyền APPROVE**, approval có phạm vi recipient/kênh nào?
-- **Ai phát** và hệ thống trả kết quả gì, có batch đang chạy hoặc gửi trùng không?
-- **Ai chưa nhận được** do bounce/reject, cần follow-up nào?
-- Có ai **sửa bản đã gửi** hoặc phát bản correction/recovery theo evidence nào?
-- Mốc tiếp theo và **owner được ACK** là ai?
+- **Which message**, in which **version**, in which **language**?
+- **What fact sources** existed at approval time, and were they fresh?
+- **Who** verified each claim type, and what conditions remained open?
+- **Who held APPROVE authority**, and to which recipients/channels did it apply?
+- **Who sent it**, what did the system return, and are batches running or duplicated?
+- **Who did not receive it** due to bounces/rejections, and what follow-up is needed?
+- Did anyone **correct a sent notice** or publish recovery based on what evidence?
+- What is the next milestone and who is the **ACKed owner**?
 
-### 19.1. Mô hình một message record
+### 19.1. Message Record Model
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -962,8 +962,8 @@ approval:
   decision_at: "2026-04-16T02:33:00Z"
   approval_url: "<record>"
   restrictions:
-    - "Không thêm ETA/root cause/retry recommendation"
-    - "Không gửi ngoài audience-plan v2"
+    - "Do not add ETA/root cause/retry recommendation"
+    - "Do not send outside audience-plan v2"
 publication:
   operator: crm-operator
   operator_ack: true
@@ -979,205 +979,205 @@ audit:
   message_history_url: "<revisions>"
 ```
 
-Đây là **YAML ví dụ vận hành**, không được thêm các trường này vào YAML metadata của bài học. Một hệ thống có thể dùng database/issue tracker thay thế. Điều quan trọng là **đúng nghĩa từng trạng thái**: `APPROVED` chưa phải `SENT` và `SENT` chưa phải `DELIVERED`.
+This is **operational example YAML**; do not add these fields to lesson metadata. Systems may use databases or issue trackers instead. What matters is **faithful state semantics**: `APPROVED` is not `SENT`, and `SENT` is not `DELIVERED`.
 
-### 19.2. Kiểm soát thay đổi trong record
+### 19.2. Change Control Within Records
 
-Nếu một người sửa `version: 5` thành `version: 6` nhưng không thay approval/review, công cụ nên cảnh báo bản chưa được duyệt. Nếu hệ thống hỗ trợ versioning, dùng checksum/reference bất biến của nội dung đã duyệt, approval ID, người cập nhật và thời điểm.
+If someone bumps `version: 5` to `version: 6` without updating approval/reviews, tooling should flag the unapproved version. Where versioning is supported, tie immutable checksums/references of approved copy to approval IDs, updaters, and timestamps.
 
-Ghi event/phiên bản mới thay vì **ghi đè lặng lẽ** bản cũ, nhất là khi đối tác hỏi “tại sao lúc đầu chúng tôi được thông báo khác với sau?”. Lịch sử thay đổi thông tin trong áp lực incident là đầu vào quan trọng cho hậu kiểm.
+Record new events/versions rather than **silently overwriting** old ones, especially when partners ask "why were we told something different earlier?" The history of message revisions under incident pressure is vital post-incident evidence.
 
-## 20. Đánh giá chất lượng quy trình và postmortem không đổ lỗi
+## 20. Evaluating Process Quality and Blameless Postmortems
 
-Chỉ đếm “đã gửi bao nhiêu tin” không đủ để biết quy trình tốt. Cần đo **đúng, kịp, có quyền, đến đúng người và có thể sửa khi tình hình đổi**.
+Counting "how many notices went out" does not measure process health. Measure **accuracy, timeliness, authority, reaching the right audience, and ability to correct when situations shift**.
 
-| Chỉ số / câu hỏi | Điều giúp đánh giá | Cách tránh diễn giải sai |
+| Metric / question | What it evaluates | Avoiding misinterpretation |
 | --- | --- | --- |
-| Tỷ lệ message có DRI/writer/reviewer/approver/publisher được chỉ định và ACK | Trách nhiệm rõ, không để bản nháp vô chủ | Có tên trên bảng chưa chắc có quyền/thời gian thực. |
-| Thời gian từ impact xác nhận tới bản đầu tiên được phê duyệt | Độ hiệu quả vòng chuẩn bị | Gửi nhanh nhưng sai audience/claim là thất bại khác. |
-| Thời gian review theo loại claim | Nút thắt technical/business/specialist | Không ép rút thời gian khi data/legal cần kiểm chứng. |
-| Số lần approval phải sửa vì source stale/claim sai | Chất lượng brief và freshness gate | Không quy kết người báo sớm với thông tin chưa đầy đủ. |
-| Tỷ lệ approval có scope/version/audience/kênh và người có quyền | Khả năng chống phát nhầm hoặc mở rộng trái phép | Dấu APPROVED không đủ nếu không kiểm tra thẩm quyền. |
-| Tỷ lệ bản gửi khớp revision được duyệt | Kiểm soát tác vụ publisher | Lỗi công cụ mapping version cũng cần điều tra. |
-| Tỷ lệ email/webhook không tới hoặc gửi trùng | Chất lượng kênh và contact registry | Delivered không chứng minh người nhận đã hiểu. |
-| Tỷ lệ lịch update có owner và được giữ | Tính liên tục/độ tin cậy | Đúng giờ nhưng lặp tin stale không được coi đạt. |
-| Số correction do thông tin sai có tác động đến người nhận | Khả năng kiểm soát claim và sửa sai | Phân biệt correction do thông tin mới với lỗi công bố. |
-| Số thông báo recovery khi chưa đủ tiêu chí | Khả năng phân biệt mitigation và recovery | Cần kiểm tra dashboard, runbook, owner, không đổ lỗi cá nhân. |
-| Thời gian từ incident delta nguy hiểm tới Comms biết | Khả năng event-driven update | Phân biệt event time và lúc phát hiện/ghi nhận. |
-| Số lần duyệt bị chặn vì thiếu backup/ủy quyền | Khả năng vận hành 24/7 | Ưu tiên cải tiến routing và lịch trực hơn “nhắc nhanh hơn”. |
+| Share of messages with assigned & ACKed DRI/writer/reviewer/approver/publisher | Clear ownership, no orphan drafts | Having a name on a roster does not guarantee real authority/availability. |
+| Time from confirmed impact to first approved notice | Prep-loop efficiency | Fast sends to wrong audiences/claims are still failures. |
+| Review duration by claim type | Technical/business/specialist bottlenecks | Never rush data/legal verification artificially. |
+| Approvals revised due to stale sources/bad claims | Brief and freshness-gate quality | Do not blame early reporters for incomplete info. |
+| Share of approvals specifying scope/version/audience/channel and authority | Preventing misdirected or expanded sends | An APPROVED tag means little without checking authority. |
+| Share of dispatches matching approved revisions | Publisher execution controls | Investigate tooling version-mapping bugs too. |
+| Rate of failed/bounced/duplicate emails or webhooks | Channel and contact-registry quality | Delivered does not prove recipient comprehension. |
+| Share of update schedules with owners upheld | Continuity and reliability | On-time stale repeats do not count as success. |
+| Corrections triggered by impactful errors | Claim control and remediation | Separate corrections from new facts vs. initial publishing errors. |
+| Premature recovery notices lacking criteria | Distinguishing mitigation from recovery | Inspect dashboards, runbooks, owners—not individual blame. |
+| Time from dangerous incident delta to Comms awareness | Event-driven update agility | Distinguish event time from detection/logging time. |
+| Approvals blocked by missing backup/delegation | 24/7 operational readiness | Fix routing and on-call schedules rather than "nag faster." |
 
-### 20.1. Câu hỏi hậu kiểm
+### 20.1. Postmortem Review Questions
 
-- Một claim sai đến từ **nguồn dữ liệu thiếu**, sai mẫu số, thông tin stale hay thiếu reviewer?
-- Vì sao approved content và sent content lệch nhau — công cụ, quy trình hay người không thấy đúng version?
-- Người có quyền duyệt có dễ tìm và có backup thực sự không?
-- Chúng ta có **mẫu impact-only** an toàn cho giai đoạn chưa biết root cause không?
-- Đã có ai buộc gửi một thông điệp có rủi ro vì áp lực deadline mà không có emergency approval path?
-- Cơ chế thông báo event mới có chạm tới Comms trước khi bấm gửi không?
-- Audience registry, contract obligations và chính sách privacy có sẵn trong giờ trực không?
-- Khi công cụ gửi lỗi, vì sao có duplicate hoặc nhóm chưa được thông báo?
-- Approval Security/Privacy có được tách khỏi availability notice phù hợp không?
-- Bàn giao Comms giữa ca có giữ được draft, decision, delivery exception và lịch update không?
+- Did a wrong claim stem from **missing data**, wrong denominators, stale info, or a missing reviewer?
+- Why did approved content and sent content diverge—tooling, workflow, or someone missing the right version?
+- Were authorized approvers reachable with real backups?
+- Do we have safe **impact-only templates** for when root cause is unknown?
+- Did anyone feel pressured to send risky copy for a deadline without an emergency approval path?
+- Did event-change notifications reach Comms before hitting send?
+- Were audience registries, contract obligations, and privacy policies accessible during on-call hours?
+- When sending tools failed, why did duplicates or missed groups occur?
+- Were Security/Privacy approvals properly separated from availability notices?
+- Did Comms shift handoffs preserve drafts, decisions, delivery exceptions, and schedules?
 
-**Postmortem không đổ lỗi** cần tìm hệ thống tạo điều kiện sai: mô hình quyền thiếu rõ, đứt nguồn sự thật, lịch trực không có backup, UI không gắn version, thiếu mẫu an toàn hoặc workflow gửi không kiểm tra. Các action items phải có owner, tiêu chí nghiệm thu và mốc xem lại, ví dụ “không cho Publish nếu approval tham chiếu version khác”.
+**Blameless postmortems** must uncover systemic conditions behind errors: unclear authority models, fragmented sources of truth, missing backup rosters, unversioned UIs, absent safe templates, or unchecked send workflows. Action items require owners, acceptance criteria, and review dates—for example, "block Publish if approval references a different version."
 
-## 21. Checklist tác nghiệp
+## 21. Operational Checklist
 
-**Trước khi soạn:**
+**Before drafting:**
 
-- [ ] Incident ID, severity/state, SITREP và `as_of` có nguồn chuẩn.
-- [ ] Nhu cầu thông báo, đối tượng, kênh, mục tiêu và mốc theo policy đã rõ.
-- [ ] Comms Lead/DRI, writer, technical/business reviewer, specialist và approver đã được chỉ định và ACK.
-- [ ] Người có quyền gửi và backup được xác định, không dùng tài khoản không được phép.
-- [ ] Các giới hạn Security/Privacy/Contract được ghi cho người soạn.
-- [ ] Một message ID/version và nơi lưu lịch sử được mở.
+- [ ] Authoritative incident ID, severity/state, SITREP, and `as_of` exist.
+- [ ] Notice need, audience, channel, objective, and milestone are clear per policy.
+- [ ] Comms Lead/DRI, writer, technical/business reviewers, specialists, and approver are assigned and ACKed.
+- [ ] Authorized publisher and backup identified; no unauthorized shared accounts.
+- [ ] Security/Privacy/Contract constraints noted for the writer.
+- [ ] A message ID/version and audit log location are open.
 
-**Trong khi soạn và kiểm chứng:**
+**During drafting and verification:**
 
-- [ ] Claim có evidence/time/window/scope, không suy từ request thành unique user.
-- [ ] Root cause và ETA chưa xác minh được lược bỏ hoặc ghi bất định phù hợp.
-- [ ] Lời khuyên retry, workaround, dữ liệu và giao dịch được chủ nghiệp vụ kiểm tra an toàn.
-- [ ] Nội dung phản ánh user impact, không chỉ trạng thái job infrastructure.
-- [ ] Danh sách recipient/contact và quyền dùng dữ liệu được kiểm tra riêng.
-- [ ] Reviewer ghi PASS/REVISE/BLOCK đúng phạm vi, không chỉ “OK”.
-- [ ] Nội dung có thời điểm cập nhật tiếp, kênh và múi giờ không mơ hồ.
-- [ ] Không dán token, PII, dữ liệu transaction hoặc evidence restricted vào bản công khai.
+- [ ] Claims cite evidence/time/window/scope; requests are not conflated with unique users.
+- [ ] Unverified root causes and ETAs are omitted or properly marked uncertain.
+- [ ] Retry, workaround, data, and transaction advice is safety-checked by business owners.
+- [ ] Copy reflects user impact, not just infrastructure job states.
+- [ ] Recipient/contact lists and data permissions are checked separately.
+- [ ] Reviewers log scoped PASS/REVISE/BLOCK decisions, not just "OK."
+- [ ] Copy includes next update time, channel, and unambiguous timezone.
+- [ ] No tokens, PII, transaction payloads, or restricted evidence pasted into public copy.
 
-**Trước khi phê duyệt/phát:**
+**Before approval/dispatch:**
 
-- [ ] Approval chốt message version, audience version, channel, language, scope và restrictions.
-- [ ] Approver đúng thẩm quyền; reviewer ACK không bị hiểu thành GO.
-- [ ] Nếu REVISE/DEFER/NO-GO, bản chưa được phát và có blocker owner/report-by.
-- [ ] Tin được đối chiếu SITREP/event mới nhất, không còn stale claim.
-- [ ] Không có placeholder, lỗi To/CC, tenant lẫn nhau hoặc draft nhầm.
-- [ ] Publisher ACK, hệ thống gửi hoạt động và không có job trùng đang chạy.
-- [ ] Có kế hoạch đối soát delivery và mốc thông báo tiếp.
+- [ ] Approval locks message version, audience version, channel, language, scope, and restrictions.
+- [ ] Approver holds real authority; reviewer ACK is not mistaken for GO.
+- [ ] If REVISE/DEFER/NO-GO, copy stays unsent with blocker owner/report-by.
+- [ ] Copy is cross-checked against latest SITREP/events for stale claims.
+- [ ] No placeholders, To/CC errors, cross-tenant leaks, or wrong drafts.
+- [ ] Publisher ACKed, sending system healthy, and no duplicate jobs active.
+- [ ] Plan exists to reconcile delivery and maintain the next update milestone.
 
-**Sau khi phát:**
+**After dispatch:**
 
-- [ ] Ghi `sent_at`, message/provider ID, version, channel và audience.
-- [ ] Theo dõi bounce/partial delivery/duplicate, có owner xử lý.
-- [ ] Chỉ đánh dấu DELIVERED/ACK khi có bằng chứng tương ứng.
-- [ ] Khi impact đổi, tạo delta/new version; không sửa ngược lịch sử.
-- [ ] Khi phát hiện sai, kích hoạt correction được xác minh/duyệt.
-- [ ] Không tuyên bố recovered chỉ vì job thành công hoặc metric giảm.
-- [ ] Handoff ca có ACK, approval/draft/delivery exception/next update.
-- [ ] Dữ liệu hậu kiểm giúp cải tiến quyền, mẫu, công cụ và diễn tập.
+- [ ] Record `sent_at`, message/provider IDs, version, channel, and audience.
+- [ ] Monitor bounces/partial deliveries/duplicates with assigned owner.
+- [ ] Mark DELIVERED/ACK only upon matching evidence.
+- [ ] When impact shifts, create deltas/new versions; never rewrite history.
+- [ ] When errors are found, trigger verified/approved corrections.
+- [ ] Never declare recovered solely from job success or metric drops.
+- [ ] Shift handoffs carry ACK, approvals/drafts/delivery exceptions/next updates.
+- [ ] Post-incident findings feed back into authority matrices, templates, tooling, and drills.
 
-## 22. Bài tập thực hành và đáp án gợi ý
+## 22. Practice Exercises and Suggested Answers
 
-### Bài tập A — Tách người xem khỏi người được quyền duyệt
+### Exercise A — Separating Reviewers from Authorized Approvers
 
-Một kỹ sư SRE và một nhân viên CS cùng nhắn “looks good” cho bản thông báo Checkout. Người được ghi trong ma trận quyền là Customer Communications Approver chưa phản hồi.
+An SRE and a CS agent both comment "looks good" on a Checkout notice. The Customer Communications Approver listed in the authority matrix has not responded.
 
-**Yêu cầu:** Bản đã được phép phát chưa? Ghi trạng thái và hành động tiếp.
+**Task:** Is the notice authorized to send? Record status and next actions.
 
-*Gợi ý đáp án:* Chưa. Hai lời phản hồi có thể là review trong phạm vi tương ứng nhưng không thay approval. Giữ `PENDING_APPROVAL`, liên hệ đúng approver/backup theo policy với version, audience, channel, deadline và căn cứ. Chỉ ghi APPROVED khi có quyết định hợp lệ.
+*Suggested answer:* No. Those comments may serve as domain reviews, not approval. Keep state `PENDING_APPROVAL`, contact the proper approver/backup per policy with version, audience, channel, deadline, and basis. Record APPROVED only upon valid decision.
 
-### Bài tập B — Claim “đã khôi phục” dựa trên job thành công
+### Exercise B — "Recovered" Claim Based on Job Success
 
-Ops gửi ảnh CI/CD pipeline “traffic shift completed” và writer viết “Thanh toán đã khôi phục toàn bộ”. Synthetic APAC còn thất bại, Callback Queue chưa đối soát.
+Ops sends a CI/CD screenshot showing "traffic shift completed," and the writer writes "Payments fully restored." APAC synthetics still fail and Callback Queue remains unreconciled.
 
-**Yêu cầu:** Lập claim ledger cho câu đó và đề xuất bản sửa.
+**Task:** Build a claim ledger for that line and propose a revised version.
 
-*Gợi ý đáp án:* Claim recovery = `NOT_VERIFIED`; job execution đã xong không chứng minh end-to-end/dữ liệu khỏe. Sửa thành “đã thực hiện một biện pháp giảm ảnh hưởng và đang tiếp tục xác minh”, nếu có source/approval; cần Verifier/Payments/IC chốt recovery criteria trước tin resolved.
+*Suggested answer:* Recovery claim = `NOT_VERIFIED`; completed job execution does not prove healthy end-to-end flows or data. Revise to "a mitigation has been applied and verification continues," provided sources/approvals exist; Verifier/Payments/IC must settle recovery criteria before resolved notices.
 
-### Bài tập C — Người duyệt yêu cầu sửa ETA
+### Exercise C — Approver Requests an ETA Edit
 
-Draft v3 ghi “sẽ khôi phục lúc 10:00”. Approver nói “bỏ ETA, sửa thành cập nhật tiếp lúc 10:00 nhé”. Writer sửa thành v4 rồi Publisher muốn gửi ngay.
+Draft v3 says "will recover at 10:00." The approver says "drop the ETA, change it to next update at 10:00." The writer edits v4 and the Publisher wants to send immediately.
 
-**Yêu cầu:** Cần làm gì trước phát?
+**Task:** What must happen before sending?
 
-*Gợi ý đáp án:* Quyết định dành cho v3 là `REVISE_REQUIRED` nếu approver chưa chốt v4; phải kiểm tra bản v4 và approval rõ theo policy. Xác nhận 10:00 là mốc thông tin có owner, không phải ETA; ghi version/audience/channel và không gửi khi còn thiếu approval.
+*Suggested answer:* The decision on v3 is `REVISE_REQUIRED` unless the approver explicitly signs off on v4; v4 must be checked and approved clearly per policy. Confirm 10:00 is an owned comms milestone, not an ETA; log version/audience/channel and hold until approval completes.
 
-### Bài tập D — Email đã gửi nhưng contact hard bounce
+### Exercise D — Email Sent but Contact Hard Bounced
 
-Merchant B nằm trong nhóm audience được duyệt; batch email được công cụ báo “success” nhưng địa chỉ Merchant B hard bounce. CS hỏi có thể báo “đã thông báo tất cả merchant” không.
+Merchant B is in the approved audience; the email batch reports "success," yet Merchant B's address hard bounced. CS asks if they can state "all merchants notified."
 
-**Yêu cầu:** Ghi delivery state và kế hoạch.
+**Task:** Record delivery state and next plan.
 
-*Gợi ý đáp án:* Không. Batch có thể `PARTIAL_DELIVERY`, Merchant B `DELIVERY_FAILED`. Giao Account/Contact Owner tìm kênh dự phòng hợp lệ, bảo toàn message version và audit. Nếu có nghĩa vụ thời gian, escalate theo policy; không tự dùng email không được phép.
+*Suggested answer:* No. The batch may be `PARTIAL_DELIVERY`, Merchant B `DELIVERY_FAILED`. Assign Account/Contact Owner to find a valid backup channel while preserving message version and audit. Escalate per policy if time-bound obligations apply; never use unauthorized personal emails.
 
-### Bài tập E — Hai nhóm review không thống nhất
+### Exercise E — Two Review Teams Disagree
 
-Technical verifier xác nhận tỷ lệ lỗi ở Checkout API, nhưng Payments Owner chưa duyệt câu “nếu timeout, hãy thử lại”. Comms muốn phát cho Merchant càng sớm càng tốt.
+The technical verifier confirms Checkout API error rates, while Payments Owner has not approved "if it times out, retry." Comms wants to notify Merchants ASAP.
 
-**Yêu cầu:** Đề xuất cách phát một bản an toàn hơn mà vẫn giữ tốc độ.
+**Task:** Propose a way to publish a safer notice quickly.
 
-*Gợi ý đáp án:* Không chứa hướng dẫn retry chưa an toàn. Có thể tạo bản impact-only dùng facts đã xác minh, ghi trạng thái đối soát và next update; xin approval đúng audience/kênh. Phần retry/workaround được xử lý riêng khi Payments xác minh. Không để Comms tự suy dữ liệu timeout.
+*Suggested answer:* Omit unvetted retry instructions. Create an impact-only copy using verified facts, noting reconciliation status and next update; obtain proper audience/channel approval. Handle retry/workarounds separately once Payments verifies safety. Never let Comms guess timeout behavior.
 
-### Bài tập F — Dịch thông báo sang tiếng khác
+### Exercise F — Translating a Notice into Another Language
 
-Một thông báo tiếng Việt được duyệt cho Merchant A/B; nhóm US dịch sang tiếng Anh và muốn gửi cho toàn bộ đối tác quốc tế.
+A Vietnamese notice is approved for Merchants A/B; the US team translates it into English and wants to send it to all international partners.
 
-**Yêu cầu:** Nêu hai scope đã thay đổi và những review cần làm.
+**Task:** Identify two scopes that changed and required reviews.
 
-*Gợi ý đáp án:* Thay **ngôn ngữ/ý nghĩa** và **audience/quan hệ hợp đồng**, có thể cả region/kênh. Cần review dịch chính xác, nguồn facts áp dụng quốc tế, audience/contact, hợp đồng/Legal nếu cần và approval mới theo scope. Không coi duyệt bản tiếng Việt cho A/B là phép phát bản tiếng Anh cho mọi đối tác.
+*Suggested answer:* **Language/meaning** and **audience/contractual relationships** changed, possibly region/channel too. Require accurate translation review, globally valid fact sources, audience/contact checks, contract/Legal review if needed, and fresh scope approval. Never treat Vietnamese approval for A/B as blanket permission for international English sends.
 
-### Bài tập G — Approver vắng mặt trong sự cố nghiêm trọng
+### Exercise G — Approver Absent in a Major Incident
 
-Comms có bản impact-only, technical claims đã kiểm chứng, deadline khách hàng sắp tới nhưng approver chưa ACK; người quản lý kỹ thuật nói “cứ gửi trước”.
+Comms has an impact-only copy with verified technical claims, customer deadline approaching, and no approver ACK; an engineering manager says "just send it first."
 
-**Yêu cầu:** Viết `[ESCALATION]` ngắn và phương án trong lúc chờ.
+**Task:** Write a short `[ESCALATION]` and an interim plan while waiting.
 
-*Gợi ý đáp án:* Nêu message/version, audience/channel, impact, deadline có nguồn, facts, blocker chính là thiếu approval, người có quyền/backup cần chốt và guardrail “chưa gửi”. Kích hoạt emergency approval path được policy ủy quyền nếu có; không tự dùng lời quản lý kỹ thuật không có quyền làm GO. Chuẩn bị bản và kênh để gửi ngay sau approval.
+*Suggested answer:* State message/version, audience/channel, impact, sourced deadline, facts, main blocker (missing approval), authorized/backup role needed, and guardrail "held unsent." Trigger policy-authorized emergency approval paths if available; do not treat an unauthorized engineering manager's remark as GO. Ready copy and channel for immediate send upon approval.
 
-### Bài tập H — Bản đã duyệt trở nên stale trước giờ gửi
+### Exercise H — Approved Notice Turns Stale Before Dispatch
 
-Lúc 09:30 approved notice ghi chỉ APAC ảnh hưởng. Lúc 09:32 synthetic EU lỗi; lúc 09:33 Publisher chuẩn bị gửi bản cũ.
+At 09:30 an approved notice states only APAC is affected. At 09:32 EU synthetics fail; at 09:33 the Publisher prepares to send the old copy.
 
-**Yêu cầu:** Trạng thái phải đổi thế nào? Cách ghi lịch sử ra sao?
+**Task:** How must status change and how should history be recorded?
 
-*Gợi ý đáp án:* HOLD bản cũ, đánh dấu `APPROVAL_REVIEW / STALE`; triage scope EU và nguồn/độ chắc chắn; Comms sửa version/khẳng định phù hợp, kiểm chứng và xin approval lại. Giữ approval cũ và lý do supersede trong log; không tự sửa nó thành “đã biết EU” từ 09:30.
+*Suggested answer:* HOLD old copy, mark `APPROVAL_REVIEW / STALE`; triage EU scope and sources/certainty; Comms updates version/claims, re-verifies, and re-requests approval per policy. Preserve old approval and supersession reason in logs; never retroactively edit it to claim "EU known at 09:30."
 
-### Bài tập I — Diễn tập vòng truyền thông khẩn
+### Exercise I — Emergency Communications Cycle Drill
 
-Chia nhóm thành IC, Comms Lead, Writer, SRE/Verifier, Payments/Data Owner, Account/Partner Owner, Authorized Approver, Publisher và Scribe. Người hướng dẫn đưa các lượt:
+Split into IC, Comms Lead, Writer, SRE/Verifier, Payments/Data Owner, Account/Partner Owner, Authorized Approver, Publisher, and Scribe. The facilitator injects turns:
 
-1. Checkout APAC tăng 18% **request errors**; chưa rõ số unique users. Cần tin trạng thái ban đầu.
-2. Writer đưa câu “18% khách bị lỗi”; fact checker phát hiện sai mẫu số.
-3. DB phát hiện một số timeout đã commit; writer đang định khuyên retry.
-4. Approver chính chưa ACK, backup có quyền theo policy; giờ cập nhật gần đến.
-5. Bản v3 được duyệt cho Merchant A/B, nhưng Publisher chuẩn bị gửi v2 với audience rộng.
-6. Khi đổi thành v4, Merchant B contact hard bounce; Partner P1 phát sinh callback delay.
-7. Gateway cải thiện nhưng transaction/backlog chưa kiểm chứng; có người đề nghị recovery notice.
-8. Comms đổi ca; Security xuất hiện tín hiệu chưa xác minh cần kênh review hạn chế.
+1. Checkout APAC shows 18% **request errors**; unique users unknown. Initial status needed.
+2. Writer drafts "18% of customers failed"; fact checker catches wrong denominator.
+3. DB finds some timeouts committed; writer is about to advise retries.
+4. Primary approver has not ACKed, policy-authorized backup exists; update time nears.
+5. Version v3 approved for Merchants A/B, yet Publisher readies v2 for a broad audience.
+6. Updating to v4, Merchant B bounces; Partner P1 develops callback delay.
+7. Gateway improves while transactions/backlog remain unverified; someone proposes a recovery notice.
+8. Comms shifts change; Security surfaces an unverified signal needing restricted review.
 
-Ở mỗi lượt, nhóm cần:
+At each turn, the team must:
 
-- Giữ một message brief có **owner và mốc**.
-- Ghi claim ledger với nguồn, độ chắc chắn và quyết định reviewer.
-- Xác định audience/channel, approver và backup có quyền.
-- Kiểm tra tính đúng version trước gửi, phân biệt ACK/APPROVE/SENT/DELIVERED.
-- Xử lý xung đột facts/Legal, escalation khi thiếu người.
-- Duy trì SITREP/current facts và mốc cập nhật, không hứa ETA thiếu căn cứ.
-- Khi phát hành, ghi provider ID và delivery exceptions.
-- Handoff có ACK với draft, approval, restrictions và lịch còn mở.
-- Sau diễn tập, tạo action item cải thiện runbook hoặc công cụ với tiêu chí nghiệm thu.
+- Maintain a message brief with **owners and milestones**.
+- Record a claim ledger with sources, certainty, and reviewer decisions.
+- Verify audience/channel, authorized approver, and backup.
+- Check version match pre-send, distinguishing ACK/APPROVE/SENT/DELIVERED.
+- Resolve fact/Legal conflicts and escalate missing roles.
+- Keep current SITREP/facts and update schedule without ungrounded ETAs.
+- Log provider IDs and delivery exceptions upon dispatch.
+- Perform ACKed handoffs covering drafts, approvals, restrictions, and open schedules.
+- Close with an action item improving runbooks or tooling with acceptance criteria.
 
-**Tiêu chí đánh giá:** Người vắng cuộc gọi có thể xem log và trả lời: **Ai đang sở hữu bản nào? Claim nào đã được xác minh? Ai có quyền duyệt? Đã duyệt version/audience/kênh nào? Ai thật sự phát và gửi có đến nơi? Khi nào và ai chịu trách nhiệm cập nhật tiếp?**
+**Evaluation criteria:** Anyone absent from the call can read the log and answer: **Who owns which version? Which claims were verified? Who held approval authority? Which version/audience/channel was approved? Who actually published and did it arrive? When is the next update and who owns it?**
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. Vì sao một bản nháp được reviewer nhận xét tốt vẫn có thể chưa được phép phát?
-2. Sự khác biệt giữa Comms Lead/DRI, Writer, Technical Fact Checker, Authorized Approver và Publisher?
-3. IC có thể chốt severity/ưu tiên mà không có quyền công bố mọi thông tin vì sao?
-4. Ma trận RACI hỗ trợ điều phối như thế nào, và nó có tự cấp quyền phê duyệt không?
-5. Vì sao Technical Fact Check không tự chứng minh an toàn cho lời khuyên retry?
-6. Thế nào là một claim có nguồn, cửa sổ, scope và mức chắc chắn?
-7. Khẳng định “job mitigation thành công” khác “người dùng đã phục hồi” thế nào?
-8. Khi có alert Security/Privacy, vì sao thông báo availability và thông báo dữ liệu cần đường review khác nhau?
-9. Một approval cần gắn tối thiểu những thông tin nào để chống gửi nhầm?
-10. Khi người duyệt nói “đồng ý nhưng sửa thêm”, trạng thái bản nên là gì?
-11. Vì sao người có quyền duyệt bản tiếng Việt cho Merchant A/B không tự cho phép gửi bản tiếng Anh tới toàn bộ đối tác?
-12. Những tình huống nào khiến bản đã được APPROVED trở nên stale trước khi PUBLISHED?
-13. Làm sao giữ lịch cập nhật khi approver vắng mặt mà không bỏ qua chính sách?
-14. DISPATCHED, DELIVERED, READ và ACK khác nhau thế nào?
-15. Khi có hard bounce hoặc provider timeout, Publisher/Comms cần kiểm tra gì trước khi gửi lại?
-16. Khi phát hiện thông báo sai đã phát, cần quy trình sửa và bảo toàn lịch sử nào?
-17. Vì sao việc thay người Comms giữa ca cần ACK và các quyết định còn hiệu lực?
-18. Những chỉ số nào giúp cải tiến tốc độ mà không khuyến khích gửi sai/thiếu kiểm chứng?
-19. Postmortem không đổ lỗi nên hỏi gì khi approval không đúng version?
-20. Nếu impact lan vùng trong lúc chờ gửi, trách nhiệm nào phải kích hoạt trước khi bấm Publish?
+1. Why might a draft praised by reviewers still not be authorized to publish?
+2. How do Comms Lead/DRI, Writer, Technical Fact Checker, Authorized Approver, and Publisher differ?
+3. Why can an IC set severity/priorities without automatically holding authority to publish every detail?
+4. How does a RACI matrix assist coordination, and does it grant approval authority by itself?
+5. Why does a Technical Fact Check not prove retry guidance is safe?
+6. What makes a claim properly sourced with window, scope, and certainty?
+7. How does "mitigation job succeeded" differ from "users recovered"?
+8. When a Security/Privacy alert occurs, why do availability and data notices need separate review paths?
+9. What minimum metadata must an approval bind to prevent misdirected sends?
+10. When an approver says "approved, but fix this sentence," what should the version status be?
+11. Why does approval for a Vietnamese notice to Merchants A/B not authorize an English send to all partners?
+12. What events make an `APPROVED` notice stale before `PUBLISHED`?
+13. How do you preserve update cadences when an approver is absent without violating policy?
+14. How do DISPATCHED, DELIVERED, READ, and ACK differ?
+15. On a hard bounce or provider timeout, what must Publisher/Comms check before retrying?
+16. When an inaccurate notice has gone out, what correction and history-preservation workflow is needed?
+17. Why do mid-incident Comms shift handoffs require ACK and active decisions?
+18. Which metrics improve speed without incentivizing inaccurate or unverified sends?
+19. What should a blameless postmortem ask when an approval mismatches the sent version?
+20. If impact spreads geographically while awaiting dispatch, which responsibility triggers before hitting Publish?
 
-**Kết quả mong đợi:** Người học có thể thiết lập **trách nhiệm soạn, kiểm chứng và phê duyệt thông báo** thành một workflow có DRI, reviewer, approver, publisher, backup, nguồn facts, version và kiểm soát gửi. Khi sự cố thay đổi nhanh, đội vẫn có thể thông tin kịp thời cho đúng người bằng các phát ngôn đã được kiểm chứng và có quyền, tránh lời khuyên gây hại, phạm vi công bố sai hoặc bản cũ lọt ra ngoài; đồng thời duy trì lịch thông báo, dấu vết phục vụ hậu kiểm không đổ lỗi và cải tiến runbook, diễn tập ứng phó lâu dài.
+**Expected outcome:** Learners can establish **responsibility for drafting, verifying, and approving notifications** as a workflow with DRI, reviewers, approvers, publishers, backups, fact sources, versions, and send gates. When incidents evolve rapidly, teams still deliver timely updates to the right people through verified, authorized statements—avoiding harmful advice, wrong disclosure scope, or leaked stale drafts while preserving schedules, auditable trails for blameless postmortems, runbook improvements, and response drills.

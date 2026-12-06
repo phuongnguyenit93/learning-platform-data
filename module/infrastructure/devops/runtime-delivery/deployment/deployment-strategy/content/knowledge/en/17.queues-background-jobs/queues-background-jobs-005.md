@@ -1,58 +1,58 @@
-# Kiểm soát ack, retry và khả năng xuất hiện tác vụ trùng lặp
+# Controlling Acknowledgements, Retries, and Duplicate Task Risks
 
-## 1. Vì sao queue có thể giao một tác vụ nhiều lần?
+## 1. Why can a queue deliver the same task multiple times?
 
-Queue và background worker giúp tách request người dùng khỏi công việc chạy lâu như gửi email, xử lý đơn, tạo hóa đơn, đồng bộ dữ liệu, gọi dịch vụ ngoài hoặc chạy batch. Broker lưu message và giao cho consumer xử lý. Khi công việc hoàn tất, consumer gửi acknowledgement (ack) để broker biết message đã được xử lý theo semantics của hệ thống.
+Queues and background workers decouple user requests from long-running jobs such as sending emails, processing orders, generating invoices, syncing data, calling external services, or running batches. Brokers store messages and deliver them to consumers for processing. Upon completion, consumers send an acknowledgement (ack) so the broker knows the message was processed per system semantics.
 
-Trong môi trường phân tán, broker và worker không thể luôn biết chính xác một side effect đã xảy ra hay chưa. Ví dụ:
+In distributed environments, brokers and workers cannot always know with certainty whether a side effect occurred. For example:
 
-1. Worker nhận message order-paid.
-2. Worker cập nhật trạng thái đơn và gọi dịch vụ thanh toán hoặc thông báo.
-3. Worker hoàn tất nghiệp vụ nhưng process bị crash trước khi ack tới broker.
-4. Broker không thấy ack nên giao lại message.
-5. Worker khác xử lý lại cùng tác vụ.
+1. Worker receives message `order-paid`.
+2. Worker updates order state and calls a payment or notification service.
+3. Worker completes business work, but the process crashes before the ack reaches the broker.
+4. Broker sees no ack and redelivers the message.
+5. Another worker executes the same task again.
 
-Một message có thể được giao nhiều lần dù broker hoạt động đúng. Redelivery có thể xuất hiện khi worker restart, network partition, timeout, visibility timeout hết hạn, consumer rebalance hoặc ack bị mất trên đường truyền.
+A message can be delivered multiple times even when the broker behaves correctly. Redelivery occurs during worker restarts, network partitions, timeouts, visibility timeout expirations, consumer rebalances, or acks lost in transit.
 
-**Nguyên tắc vận hành:** thiết kế consumer để xử lý lặp an toàn; ack sau khi kết quả cần bảo toàn đã được ghi bền vững; retry có giới hạn và có phân loại lỗi; message không thể xử lý phải được cách ly để điều tra.
+**Operational principle:** design consumers to tolerate repeated execution safely; ack only after durable results are persisted; bound retries with error classification; and isolate unprocessable messages for investigation.
 
-## 2. Phân biệt delivery semantics
+## 2. Distinguishing delivery semantics
 
 ### 2.1. At-most-once
 
-Message được giao tối đa một lần. Nếu consumer xác nhận hoặc bỏ message trước khi xử lý bền vững, lỗi xảy ra sau đó có thể làm tác vụ mất vĩnh viễn.
+Messages are delivered at most once. If a consumer acknowledges or drops a message before durable processing, subsequent failures can permanently lose the task.
 
-Ưu điểm là tránh redelivery theo cơ chế đó, nhưng phải chấp nhận khả năng mất tác vụ. Chỉ phù hợp với công việc có thể bỏ qua hoặc được tạo lại từ nguồn khác và khi nghiệp vụ chấp nhận mất một số message.
+The upside is avoiding redelivery via that mechanism, at the cost of accepting potential task loss. Only suitable for ignorable or regenerable tasks where business rules tolerate losing some messages.
 
 ### 2.2. At-least-once
 
-Broker tiếp tục giao lại message cho đến khi nhận ack hoặc đạt chính sách hết hạn/DLQ. Một message có thể được xử lý một hoặc nhiều lần.
+Brokers continue redelivering a message until an ack is received or expiration/DLQ policies trigger. A message may be processed one or more times.
 
-Đây là semantics phổ biến của queue bền vững. Nó giảm nguy cơ mất message khi worker crash, nhưng consumer phải chịu được redelivery và duplicate.
+This is the common semantics for durable queues. It lowers message loss risks when workers crash, but consumers must tolerate redeliveries and duplicates.
 
-### 2.3. Exactly-once và effectively-once
+### 2.3. Exactly-once and effectively-once
 
-Exactly-once thường chỉ đúng trong một phạm vi transaction hoặc broker cụ thể. Một broker có thể hỗ trợ transaction hoặc producer idempotence trong phạm vi log của nó; điều đó không tự bảo đảm một lần ghi database, một lần gửi email và một lần thu tiền trên các hệ thống độc lập.
+Exactly-once typically holds only within a specific transaction or broker boundary. A broker may support transactions or producer idempotence inside its own log; that does not automatically ensure one database write, one email sent, and one payment charged across independent systems.
 
-Trong thực tế, thường xây dựng effectively-once business effect bằng:
+In practice, effectively-once business effects are built using:
 
-- Event ID hoặc idempotency key ổn định.
-- Bảng deduplication/inbox có unique constraint.
-- Ghi dấu đã xử lý và cập nhật nghiệp vụ trong cùng transaction.
-- Transactional outbox cho side effect cần phát sang hệ thống khác.
-- API bên ngoài hỗ trợ idempotency key hoặc cơ chế đối soát.
+- Stable event IDs or idempotency keys.
+- Deduplication/inbox tables with unique constraints.
+- Recording processed markers and business updates in the same transaction.
+- Transactional outboxes for downstream side effects sent to other systems.
+- External APIs supporting idempotency keys or reconciliation.
 
-Không hứa với nghiệp vụ rằng message chỉ chạy đúng một lần. Hãy mô tả semantics thực tế: broker có thể redeliver, còn business effect được bảo vệ khỏi việc lặp trong phạm vi đã thiết kế.
+Never promise stakeholders a message runs strictly once. Describe real semantics accurately: brokers may redeliver, while business effects are protected against duplication within designed boundaries.
 
-| Semantics | Nguy cơ mất message | Nguy cơ xử lý lặp | Trách nhiệm của consumer |
+| Semantics | Message loss risk | Duplicate processing risk | Consumer responsibility |
 | --- | --- | --- | --- |
-| At-most-once | Có thể mất khi lỗi xảy ra sau khi xác nhận | Thấp hơn do không redeliver theo cơ chế đó | Chấp nhận mất hoặc có nguồn tái tạo |
-| At-least-once | Thấp hơn nếu broker/message bền vững và retry được cấu hình | Có | Bắt buộc idempotent/deduplicate |
-| Effectively-once | Phụ thuộc transaction và cơ chế phục hồi | Message vẫn có thể giao lại | Bảo vệ business effect bằng transaction và idempotency |
+| At-most-once | Possible if failures happen after confirmation | Lower because mechanism avoids redelivery | Tolerate loss or maintain regeneration sources |
+| At-least-once | Lower if broker/messages are durable and retries configured | Yes | Must be idempotent/deduplicating |
+| Effectively-once | Depends on transactions and recovery mechanisms | Messages may still be redelivered | Protect business effects with transactions and idempotency |
 
-## 3. Ack đúng thời điểm
+## 3. Timing acknowledgements properly
 
-### 3.1. Luồng xử lý cơ bản
+### 3.1. Basic processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -60,90 +60,90 @@ sequenceDiagram
     participant W as Worker
     participant DB as Database
     B->>W: Deliver message
-    W->>W: Validate và xử lý
+    W->>W: Validate and process
     W->>DB: Commit business change + processed event ID
-    DB-->>W: Commit thành công
+    DB-->>W: Commit succeeded
     W->>B: ACK
-    B-->>W: Xóa/đánh dấu message đã hoàn tất
+    B-->>W: Delete/mark message complete
 ~~~
 
-Ack nên được gửi sau khi consumer đã hoàn thành công việc cần bảo toàn và commit kết quả bền vững. Nếu worker ack trước khi commit, broker có thể xóa message trong khi database chưa có kết quả.
+Acks should be sent after consumers finish all work requiring preservation and durably commit results. If a worker acks before committing, the broker may delete the message while the database lacks the result.
 
-### 3.2. Ack trước khi xử lý xong: nguy cơ mất tác vụ
+### 3.2. Acking before completion: task loss risk
 
-Tình huống:
+Scenario:
 
-1. Worker nhận message.
-2. Worker ack ngay.
-3. Worker bắt đầu cập nhật database.
-4. Process crash hoặc database timeout.
-5. Broker đã coi message hoàn tất nên không giao lại.
+1. Worker receives message.
+2. Worker acks immediately.
+3. Worker begins updating database.
+4. Process crashes or database times out.
+5. Broker considers the message complete and does not redeliver.
 
-Kết quả là tác vụ có thể bị mất. Không ack chỉ vì đã nhận được message hoặc đã đưa message vào bộ nhớ process.
+Result: the task may be lost. Never ack merely because a message arrived or entered process memory.
 
-### 3.3. Ack sau commit: vẫn có thể nhận duplicate
+### 3.3. Acking after commit: duplicates remain possible
 
-Tình huống:
+Scenario:
 
-1. Worker ghi database thành công.
-2. Process crash trước khi ack tới broker.
-3. Broker redeliver message.
-4. Worker xử lý lại.
+1. Worker writes database successfully.
+2. Process crashes before ack reaches broker.
+3. Broker redelivers message.
+4. Worker reprocesses.
 
-Đây là cửa sổ lỗi không thể loại bỏ chỉ bằng cách đổi thứ tự ack. Cần idempotency để lần giao lại nhận ra business effect đã được áp dụng.
+This failure window cannot be eliminated simply by reordering acks. Idempotency is needed so redelivery recognizes the business effect was already applied.
 
-### 3.4. Ack sau side effect ngoài database
+### 3.4. Acking after side effects outside the database
 
-Giả sử worker gọi payment provider thành công rồi crash trước khi lưu kết quả và ack. Lần redelivery có thể thu tiền lần nữa. Database transaction không thể bao trùm một API bên ngoài trừ khi nhà cung cấp hỗ trợ giao thức transaction chung, điều hiếm gặp.
+Suppose a worker successfully calls a payment provider and crashes before saving the result and acking. Redelivery may charge the customer again. A database transaction cannot span an external API unless the provider supports distributed transaction protocols, which is rare.
 
-Giải pháp:
+Solutions:
 
-- Gửi idempotency key ổn định theo business operation.
-- Lưu trạng thái operation và provider reference.
-- Truy vấn hoặc đối soát kết quả trước khi gửi lại nếu response trước đó không rõ.
-- Dùng outbox/saga để quản lý nhiều bước và trạng thái trung gian.
-- Không tạo idempotency key mới mỗi lần retry.
+- Send stable idempotency keys per business operation.
+- Persist operation state and provider references.
+- Query or reconcile status before resending when prior responses are ambiguous.
+- Use outboxes/sagas to manage multi-step flows and intermediate states.
+- Never generate a new idempotency key on retry.
 
-### 3.5. Ack, nack và reject
+### 3.5. Ack, nack, and reject
 
-Broker thường cung cấp các thao tác:
+Brokers typically provide operations:
 
-- **ACK:** message đã được xử lý thành công theo quy ước consumer.
-- **NACK/reject với requeue:** từ chối và có thể đưa lại queue để giao tiếp.
-- **NACK/reject không requeue:** không giao lại ở queue hiện tại; có thể chuyển DLQ nếu cấu hình.
-- **Timeout/lease expiry:** broker coi consumer không còn giữ message và có thể giao lại.
+- **ACK:** message processed successfully per consumer convention.
+- **NACK/reject with requeue:** refuse message and return it to the queue for further delivery.
+- **NACK/reject without requeue:** do not redeliver on current queue; may route to DLQ if configured.
+- **Timeout/lease expiry:** broker considers the consumer no longer holding the message and may redeliver.
 
-Tên gọi và semantics khác nhau theo RabbitMQ, Kafka, SQS và các hệ thống khác. Đọc tài liệu broker đang dùng; không coi ACK/NACK của mọi sản phẩm là tương đương.
+Names and semantics vary across RabbitMQ, Kafka, SQS, and others. Read documentation for your exact broker; never treat ACK/NACK across products as equivalent.
 
-## 4. Idempotency: làm cho xử lý lặp không tạo tác động lặp
+## 4. Idempotency: preventing repeated runs from duplicating effects
 
-### 4.1. Định nghĩa idempotent
+### 4.1. Defining idempotency
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng khóa/đầu vào mà trạng thái nghiệp vụ cuối cùng không bị nhân đôi.
+An idempotent operation can be executed multiple times with the same key/input while leaving final business state identical to a single execution.
 
-Ví dụ:
+Examples:
 
-- Đặt trạng thái order thành PAID có thể idempotent nếu kiểm tra chuyển trạng thái và payment reference.
-- Cộng thêm 100.000 đồng vào số dư không idempotent nếu chạy lại sẽ cộng thêm lần nữa.
-- Gửi email thường không idempotent nếu provider không hỗ trợ deduplication.
-- Tạo invoice với invoice_id cố định có thể idempotent nếu database enforce unique key.
+- Setting order status to `PAID` can be idempotent if checking state transitions and payment references.
+- Adding 100,000 VND to a balance is not idempotent if reruns add it again.
+- Sending email is typically not idempotent unless the provider deduplicates.
+- Creating an invoice with a fixed `invoice_id` can be idempotent if the database enforces a unique key.
 
-Idempotency không đơn giản là kiểm tra message đã thấy trong memory. Process có thể restart và nhiều worker có thể xử lý cùng event đồng thời. Cần lưu dấu bền vững và có ràng buộc uniqueness ở nơi thực hiện business effect.
+Idempotency is not simply checking seen messages in memory. Processes restart and multiple workers can process the same event concurrently. Persist markers durably with concurrency constraints where business effects take place.
 
-### 4.2. Chọn idempotency key ổn định
+### 4.2. Choosing stable idempotency keys
 
-Ưu tiên event ID hoặc operation ID do producer tạo một lần và giữ nguyên qua mọi lần retry. Key có thể gồm:
+Prefer producer-generated event IDs or operation IDs preserved across all retries. Keys can include:
 
 - Consumer/handler name.
-- Event ID hoặc operation ID.
-- Tenant/account scope nếu ID không unique toàn hệ thống.
-- Loại nghiệp vụ nếu cùng một event có nhiều handler độc lập.
+- Event ID or operation ID.
+- Tenant/account scope if IDs are not globally unique.
+- Operation type if multiple independent handlers process one event.
 
-Không dùng timestamp hiện tại hoặc random UUID mới tạo ở mỗi lần consumer retry. Không dùng payload hash làm key duy nhất nếu hai giao dịch hợp lệ có payload giống hệt nhau.
+Never use current timestamps or fresh random UUIDs generated per consumer retry. Never use payload hashes as sole keys if two valid transactions share identical payloads.
 
-### 4.3. Bảng inbox/deduplication
+### 4.3. Inbox/deduplication table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -154,7 +154,7 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Trong một transaction:
+Within one transaction:
 
 ~~~sql
 BEGIN;
@@ -163,16 +163,16 @@ INSERT INTO processed_messages (consumer_name, event_id)
 VALUES ('order-projection', '9c1e9c18-3d7f-4e2d-8e21-51c8a7a2a001')
 ON CONFLICT DO NOTHING;
 
--- Ứng dụng kiểm tra affected row count trước khi chạy business update.
+-- Application checks affected row count before executing business updates.
 
 COMMIT;
 ~~~
 
-Đoạn SQL minh họa phần ghi dấu. Ứng dụng phải kiểm tra số dòng được insert; nếu key đã tồn tại thì bỏ qua business update và ack message. Nếu lần đầu insert thành công, thực hiện business update trong cùng transaction. Nếu transaction rollback, cả dấu dedup và business update cùng rollback.
+This SQL illustrates recording the marker. Applications must check inserted row counts; if the key already exists, skip business updates and ack the message. If first-time insert succeeds, run business updates in the same transaction. If the transaction rolls back, both the dedup marker and business updates roll back together.
 
-### 4.4. Ghi dedup và business effect trong cùng transaction
+### 4.4. Persisting dedup markers and business effects in one transaction
 
-Mẫu xử lý:
+Processing pattern:
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -191,37 +191,37 @@ COMMIT
 ACK message
 ~~~
 
-Unique constraint bảo vệ khi hai worker cùng nhận một event gần như đồng thời. Nếu chỉ SELECT trước rồi mới INSERT, hai worker có thể cùng thấy chưa xử lý và cùng thực hiện side effect.
+Unique constraints protect when two workers receive the same event nearly simultaneously. Checking with a `SELECT` before `INSERT` lets two workers both observe absence and both apply side effects.
 
-Nếu business effect nằm ở một hệ thống ngoài database, bảng inbox không thể tự bảo vệ lời gọi đó trong mọi crash window. Cần idempotency key tại API đích, outbox hoặc quy trình saga/reconciliation.
+If business effects live outside the database, an inbox table alone cannot guard those external calls across every crash window. Use destination API idempotency keys, outboxes, or saga/reconciliation processes.
 
-### 4.5. Thời gian lưu dấu dedup
+### 4.5. Retention of dedup markers
 
-Giữ processed event ID ít nhất trong toàn bộ khoảng thời gian message có thể được redeliver hoặc replay:
+Retain processed event IDs for at least the entire window during which messages might be redelivered or replayed:
 
-- Retention của queue/topic.
-- Retry delay lớn nhất.
-- Thời gian message nằm trong DLQ.
-- Cửa sổ replay/backfill.
-- Thời gian khôi phục backup hoặc consumer group offset.
-- Yêu cầu pháp lý/nghiệp vụ về đối soát.
+- Queue/topic retention.
+- Maximum retry delay.
+- Time messages spend in DLQs.
+- Replay/backfill windows.
+- Backup restore or consumer group offset recovery windows.
+- Regulatory/business reconciliation requirements.
 
-Nếu xóa dấu dedup quá sớm, replay một message cũ có thể tạo business effect lần nữa. Có thể partition/TTL bảng theo thời gian, nhưng phải tính tới event replay horizon.
+Deleting dedup markers too early lets replayed old messages repeat business effects. Tables can use time-based partitioning/TTLs, provided they account for the event replay horizon.
 
-## 5. Transactional outbox cho tác vụ phát sinh từ transaction
+## 5. Transactional outbox for transaction-triggered tasks
 
-### 5.1. Vấn đề dual-write
+### 5.1. The dual-write problem
 
-Ứng dụng thường cần vừa cập nhật database vừa publish message:
+Applications often need to update a database and publish a message:
 
-1. Ghi order vào database.
-2. Publish order-created vào broker.
+1. Write order to database.
+2. Publish `order-created` to broker.
 
-Nếu database commit nhưng publish thất bại, downstream không biết order đã tạo. Nếu publish thành công nhưng database rollback, consumer nhận event không có bản ghi tương ứng.
+If the database commits but publishing fails, downstreams never learn the order was created. If publishing succeeds but the database rolls back, consumers receive an event without a corresponding record.
 
 ### 5.2. Outbox pattern
 
-Ghi business state và outbox row trong cùng transaction:
+Write business state and outbox rows in the same transaction:
 
 ~~~sql
 BEGIN;
@@ -240,143 +240,143 @@ VALUES (
 COMMIT;
 ~~~
 
-Một relay đọc outbox và publish lên broker. Sau khi broker xác nhận, relay đánh dấu row đã gửi hoặc lưu checkpoint. Relay có thể crash sau publish nhưng trước khi đánh dấu; do đó event có thể publish lặp. Consumer vẫn cần idempotency.
+A relay reads the outbox and publishes to the broker. Once the broker confirms, the relay marks the row sent or advances a checkpoint. The relay may crash after publishing before marking; thus events can publish twice. Consumers still require idempotency.
 
-Outbox giải quyết tính nguyên tử giữa business update và việc ghi ý định publish trong cùng database. Nó không tự tạo exactly-once end-to-end.
+Outboxes solve atomicity between business updates and recording publish intent in the same database. They do not automatically create end-to-end exactly-once delivery.
 
 ### 5.3. Inbox + outbox
 
-Trong hệ thống nhiều service:
+In multi-service architectures:
 
-- Producer dùng outbox để phát event bền vững.
-- Consumer dùng inbox/dedup để nhận event lặp an toàn.
-- Consumer ghi business state và outbox event tiếp theo trong cùng transaction.
-- Relay tiếp tục publish event tiếp theo.
+- Producers use outboxes to emit events durably.
+- Consumers use inboxes/dedup to safely absorb duplicate events.
+- Consumers write business state and next outbox events in the same transaction.
+- Relays publish subsequent events.
 
-Mô hình này tạo chuỗi xử lý có thể phục hồi và quan sát. Cần theo dõi outbox backlog, tuổi event cũ nhất, số lần publish và dead-letter.
+This creates a recoverable and observable processing chain. Monitor outbox backlogs, oldest event age, publish attempts, and dead-letters.
 
-## 6. Retry: phân loại lỗi trước khi giao lại
+## 6. Retries: classifying errors before redelivery
 
-### 6.1. Lỗi tạm thời và lỗi vĩnh viễn
+### 6.1. Transient vs. permanent errors
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error class | Examples | Handling approach |
 | --- | --- | --- |
-| Network/transient | Connection reset, DNS timeout, temporary unavailable | Retry có backoff và giới hạn |
-| Rate limit | HTTP 429, quota exceeded | Tuân thủ Retry-After, giảm concurrency |
-| Service transient | HTTP 5xx, database failover, broker unavailable | Retry có giới hạn, quan sát dependency |
-| Lock/contention | Deadlock, optimistic concurrency conflict | Retry transaction an toàn với jitter |
-| Validation/permanent | Payload thiếu field bắt buộc, sai format | Không retry vô hạn; đưa DLQ/quarantine |
-| Authorization/config | Credential sai, permission thiếu | Pause/alert hoặc retry sau khi cấu hình được sửa; tránh loop dày |
-| Business rejection | Đơn đã hủy, trạng thái không cho phép | Áp dụng nghiệp vụ; không tự retry như lỗi mạng |
-| Poison message | Payload luôn làm consumer crash hoặc deserialize fail | Cách ly, lưu lỗi và điều tra |
+| Network/transient | Connection reset, DNS timeout, temporary unavailable | Retry with backoff and limits |
+| Rate limit | HTTP 429, quota exceeded | Honor `Retry-After`, reduce concurrency |
+| Service transient | HTTP 5xx, database failover, broker unavailable | Bounded retry, monitor dependencies |
+| Lock/contention | Deadlock, optimistic concurrency conflict | Safe transaction retry with jitter |
+| Validation/permanent | Missing required field, invalid format | Never retry infinitely; route to DLQ/quarantine |
+| Authorization/config | Bad credentials, missing permissions | Pause/alert or retry after config fix; avoid tight loops |
+| Business rejection | Cancelled order, disallowed state | Record business outcome; do not retry like network errors |
+| Poison message | Payload consistently crashes consumer or fails deserialization | Isolate, log error, and investigate |
 
-Không phân loại mọi HTTP 4xx là vĩnh viễn hoặc mọi 5xx là tạm thời một cách máy móc. Ví dụ 401 có thể do credential hết hạn có thể refresh; 409 có thể là conflict cần đọc trạng thái mới; 429 thường cần giảm tốc độ.
+Do not mechanically classify every HTTP 4xx as permanent or every 5xx as transient. For instance, 401 may stem from expired refreshable credentials; 409 may be a conflict requiring state refresh; 429 typically requires throttling down.
 
-### 6.2. Exponential backoff và jitter
+### 6.2. Exponential backoff and jitter
 
-Retry liên tục ngay lập tức có thể tạo retry storm khi dependency đang quá tải. Exponential backoff tăng thời gian chờ sau mỗi lần lỗi:
+Immediate continuous retries can create retry storms against overloaded dependencies. Exponential backoff grows wait times after each failure:
 
-[
+\[
 delay_n = \min(maxDelay, baseDelay \times 2^n)
 \]
 
-Thêm jitter để các worker không cùng retry tại một thời điểm:
+Add jitter so workers do not retry simultaneously:
 
-[
+\[
 actualDelay = random(0, delay_n)
 \]
 
-Ví dụ: base delay 1 giây, max delay 5 phút, tối đa 8 lần retry. Đây chỉ là thông số minh họa; chọn dựa trên timeout budget, SLA, tốc độ phục hồi dependency và mức tồn đọng cho phép.
+Example: base delay 1 second, max delay 5 minutes, max 8 retries. These numbers are illustrative; calibrate based on timeout budgets, SLAs, dependency recovery speeds, and acceptable backlogs.
 
-### 6.3. Giới hạn retry và retry budget
+### 6.3. Retry limits and retry budgets
 
-Mỗi message nên có:
+Each message should track:
 
-- Số lần thử hoặc retry count.
-- Thời điểm thử tiếp theo.
-- Lỗi gần nhất và nhóm lỗi.
-- Thời gian xử lý đã tiêu tốn.
-- Hạn cuối nghiệp vụ nếu message hết giá trị sau một thời điểm.
+- Attempt or retry count.
+- Next retry timestamp.
+- Last error and error class.
+- Cumulative processing time spent.
+- Business expiration deadline if the message loses value past a time.
 
-Giới hạn retry theo message và toàn hệ thống. Nếu mọi worker đều retry một dependency lỗi, tổng số request có thể lớn hơn nhiều so với traffic gốc. Có thể pause consumer hoặc mở circuit breaker khi dependency suy giảm.
+Enforce retry limits per message and system-wide. If every worker retries a failing dependency, total requests can far exceed normal traffic. Pause consumers or open circuit breakers when dependencies degrade.
 
-### 6.4. Không dùng requeue tức thì cho lỗi lặp
+### 6.4. Avoid immediate requeue loops for recurring failures
 
-Với RabbitMQ, nack với requeue=true ngay lập tức có thể khiến cùng message chạy vòng lặp nóng giữa broker và consumer. Với broker khác, retry không delay cũng có thể tạo tải cao và làm message mới bị đói.
+With RabbitMQ, nacking with `requeue=true` immediately can trap the same message in a hot loop between broker and consumer. On other brokers, zero-delay retries similarly generate high load and starve newer messages.
 
-Dùng retry queue/topic có delay, scheduled retry hoặc visibility timeout có kiểm soát. Sau số lần thử tối đa, chuyển message sang DLQ/quarantine.
+Use delayed retry queues/topics, scheduled retries, or controlled visibility timeouts. Beyond max attempts, move messages to a DLQ/quarantine.
 
-## 7. Visibility timeout, lease và thời gian xử lý
+## 7. Visibility timeout, leases, and processing duration
 
-### 7.1. Visibility timeout quá ngắn
+### 7.1. Visibility timeout too short
 
-Một số broker ẩn message khỏi consumer khác trong thời gian xử lý. Nếu worker chưa hoàn tất mà visibility timeout hết hạn, message có thể được giao cho worker khác. Hai worker có thể cùng chạy một tác vụ.
+Some brokers hide messages from other consumers during processing. If a worker takes longer than the visibility timeout, the message may be delivered to another worker. Two workers can then run the same task simultaneously.
 
-Đặt visibility timeout lớn hơn thời gian xử lý dự kiến ở percentile cao, cộng thêm margin cho network/commit. Với job dài, gia hạn lease/visibility định kỳ bằng heartbeat.
+Set visibility timeouts above high-percentile expected processing durations, plus margins for network/commits. For long jobs, extend leases/visibility periodically via heartbeats.
 
-### 7.2. Visibility timeout quá dài
+### 7.2. Visibility timeout too long
 
-Nếu worker crash ngay sau khi nhận message nhưng timeout quá dài, message có thể bị giữ ẩn lâu trước khi retry. Điều này kéo dài thời gian phục hồi.
+If a worker crashes right after receiving a message while timeouts are very long, the message stays hidden long before retrying, stretching recovery times.
 
-Chọn timeout cân bằng giữa duplicate do timeout ngắn và recovery chậm do timeout dài. Theo dõi tuổi message đang in-flight và thời gian xử lý thực tế.
+Choose timeouts balancing duplicate risk from short timeouts against slow recovery from long timeouts. Monitor ages of in-flight messages and actual processing durations.
 
-### 7.3. Heartbeat và lease renewal
+### 7.3. Heartbeats and lease renewal
 
-Worker xử lý lâu cần gia hạn lease trước khi hết hạn. Nếu gia hạn thất bại hoặc mất kết nối, worker nên giả định có thể có consumer khác nhận message. Idempotency vẫn bắt buộc; heartbeat không loại bỏ mọi race condition.
+Long-running workers must renew leases before expiration. If renewal fails or connectivity drops, workers should assume another consumer may claim the message. Idempotency remains mandatory; heartbeats do not eliminate every race condition.
 
-Không gia hạn vô hạn một message bị treo. Có giới hạn thời gian tối đa, timeout nghiệp vụ và cơ chế đưa job bị kẹt vào trạng thái cần can thiệp.
+Do not renew leases indefinitely for hung messages. Set maximum duration caps, business timeouts, and mechanisms to move stuck jobs into intervention states.
 
-## 8. Dead-letter queue và replay
+## 8. Dead-letter queues and replay
 
-### 8.1. Khi nào đưa message vào DLQ?
+### 8.1. When to send messages to the DLQ
 
-Đưa message vào DLQ/quarantine khi:
+Route messages to DLQ/quarantine when:
 
-- Hết số lần retry.
-- Payload không hợp lệ hoặc schema không tương thích.
-- Business rule từ chối vĩnh viễn và cần điều tra.
-- Consumer crash lặp lại trên cùng message.
-- Message quá hạn nghiệp vụ.
+- Retry limits are exhausted.
+- Payloads are invalid or schemas incompatible.
+- Business rules permanently reject and require investigation.
+- Workers repeatedly crash on the same message.
+- Messages exceed business expiration deadlines.
 
-DLQ cần giữ payload gốc hoặc reference an toàn, event ID, source queue/topic, consumer version, retry count, lỗi cuối, thời điểm và trace/correlation ID. Không ghi secret hoặc PII không cần thiết.
+DLQs must preserve original payloads or safe references, event IDs, source queues/topics, consumer versions, retry counts, last errors, timestamps, and trace/correlation IDs. Do not log unnecessary secrets or PII.
 
-### 8.2. DLQ không phải nơi để quên message
+### 8.2. DLQs are not a place to forget messages
 
-Thiết kế quy trình vận hành:
+Design an operational workflow:
 
-1. Alert khi DLQ có message mới hoặc tăng nhanh.
-2. Phân loại lỗi theo schema, dependency, dữ liệu hay bug.
-3. Quyết định sửa dữ liệu, sửa consumer hay bỏ message theo chính sách.
-4. Kiểm tra idempotency và side effect trước replay.
-5. Replay có giới hạn tốc độ, theo batch và có audit.
-6. Xác minh message đã được xử lý và DLQ giảm đúng.
+1. Alert when DLQs receive new messages or grow rapidly.
+2. Triage errors by schema, dependency, data, or bug.
+3. Decide whether to patch data, fix consumers, or discard per policy.
+4. Verify idempotency and side effects prior to replay.
+5. Replay with rate limits, in batches, with audit trails.
+6. Confirm messages process cleanly and DLQ counts drop as expected.
 
-Không replay hàng loạt ngay sau khi sửa consumer nếu dependency vẫn quá tải hoặc message tạo side effect không idempotent.
+Do not bulk-replay immediately after fixing a consumer if dependencies remain overloaded or messages trigger non-idempotent side effects.
 
-### 8.3. Poison message
+### 8.3. Poison messages
 
-Poison message có thể làm consumer crash mỗi lần nhận. Nếu broker luôn requeue về queue chính, message đó có thể chặn các message sau hoặc tiêu tốn toàn bộ capacity.
+Poison messages crash consumers every time they are received. If the broker always requeues to the main queue, those messages can block subsequent messages or exhaust capacity.
 
-Giải pháp:
+Mitigations:
 
-- Giới hạn delivery count.
-- Cách ly message lỗi sau ngưỡng.
-- Ghi stack/error fingerprint và payload reference.
-- Không log toàn bộ dữ liệu nhạy cảm.
-- Tạo công cụ replay sau khi fix.
+- Cap delivery counts.
+- Quarantine failing messages past thresholds.
+- Capture stack/error fingerprints and payload references.
+- Avoid logging full sensitive data.
+- Build replay tooling post-fix.
 
-## 9. Khác biệt giữa các broker
+## 9. Differences across brokers
 
 ### 9.1. RabbitMQ
 
-Với manual acknowledgement:
+With manual acknowledgement:
 
-- Consumer nhận delivery tag.
-- Xử lý và commit business effect.
-- Gửi basic.ack sau khi thành công.
-- Dùng basic.nack/reject khi lỗi theo chính sách requeue hoặc dead-letter.
+- Consumer receives a delivery tag.
+- Processes and commits business effects.
+- Sends `basic.ack` upon success.
+- Uses `basic.nack`/`reject` on errors per requeue or dead-letter policy.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~python
 def handle_delivery(channel, method, properties, body):
@@ -394,23 +394,23 @@ def handle_delivery(channel, method, properties, body):
         channel.basic_ack(delivery_tag=method.delivery_tag)
 ~~~
 
-Pseudocode giả định schedule_delayed_retry đã ghi message retry bền vững và có cơ chế tránh mất message giữa publish retry và ack bản gốc. Trong triển khai thật, cần publisher confirms, retry topology hoặc outbox để không tạo cửa sổ mất message. Không ack bản gốc nếu chưa bảo đảm bản retry đã được lưu.
+This pseudocode assumes `schedule_delayed_retry` durably persists the retry message and protects against loss between publishing the retry and acking the original. Real implementations need publisher confirms, retry topologies, or outboxes to eliminate loss windows. Never ack the original without guaranteeing the retry copy is safely stored.
 
-RabbitMQ có thể redeliver khi channel/connection đóng trước khi ack được xác nhận. Prefetch giới hạn số message chưa ack; đặt quá cao có thể khiến nhiều message bị giữ bởi một consumer đang chậm.
+RabbitMQ can redeliver if channels/connections close before acks are confirmed. Prefetch caps unacked messages; setting it too high lets slow consumers hoard messages.
 
 ### 9.2. Apache Kafka
 
-Kafka thường quản lý tiến độ consumer bằng offset commit theo partition, không dùng ack cho từng message theo cách giống RabbitMQ.
+Kafka generally tracks consumer progress via per-partition offset commits rather than per-message acks like RabbitMQ.
 
-Nguyên tắc:
+Principles:
 
-- Xử lý record và ghi business effect bền vững trước khi commit offset.
-- Nếu commit offset trước khi xử lý xong, crash có thể làm record bị bỏ qua.
-- Nếu xử lý xong nhưng crash trước commit, record có thể được đọc lại.
-- Khi xử lý song song trong một partition, chỉ commit offset cao nhất mà mọi offset trước đó đã hoàn tất liên tục; không commit vượt qua record chưa xử lý.
-- Rebalance có thể chuyển partition sang consumer khác; xử lý in-flight và commit phải theo đúng lifecycle.
+- Process records and durably persist business effects before committing offsets.
+- Committing offsets before processing finishes risks skipping records on crashes.
+- Finishing processing but crashing before committing risks rereading records.
+- When processing concurrently within one partition, commit only the highest offset where all preceding offsets finished contiguously; never commit past incomplete records.
+- Rebalances can reassign partitions to other consumers; in-flight work and commits must follow proper lifecycle hooks.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 for record in consumer:
@@ -422,142 +422,142 @@ for record in consumer:
     commit Kafka offset after completed record
 ~~~
 
-Kafka transaction có thể phối hợp consume-process-produce trong phạm vi Kafka khi cấu hình đúng, nhưng không tự làm transaction với database hoặc payment provider trở thành exactly-once. Consumer vẫn cần idempotency cho external side effect.
+Kafka transactions can coordinate consume-process-produce within Kafka when configured properly, yet do not automatically make external databases or payment providers transactional. Consumers still need idempotency for external side effects.
 
 ### 9.3. Amazon SQS
 
-Với SQS:
+With SQS:
 
-- Consumer nhận message và message trở nên invisible trong visibility timeout.
-- Sau khi xử lý bền vững, gọi DeleteMessage.
-- Nếu worker crash hoặc timeout hết trước khi xóa, message có thể xuất hiện lại.
-- Với job dài, gia hạn visibility timeout bằng thao tác phù hợp.
-- Cấu hình redrive policy/maxReceiveCount để chuyển message sang DLQ.
+- Consumer receives a message and it turns invisible for the visibility timeout.
+- After durable processing, call `DeleteMessage`.
+- If the worker crashes or timeouts expire before deletion, the message may reappear.
+- For long jobs, extend visibility timeouts via appropriate API calls.
+- Configure redrive policies/`maxReceiveCount` to move failing messages to DLQs.
 
-SQS Standard có at-least-once delivery và có thể giao trùng. FIFO hỗ trợ deduplication/order trong các giới hạn của queue, nhưng không thay thế idempotency ở business database hoặc hệ thống ngoài.
+SQS Standard provides at-least-once delivery and can deliver duplicates. FIFO offers deduplication/ordering within queue limits, yet does not replace idempotency in business databases or external systems.
 
-### 9.4. Không trộn semantics giữa broker
+### 9.4. Do not mix broker semantics
 
-| Broker | Cơ chế xác nhận/tiến độ | Cửa sổ duplicate thường gặp |
+| Broker | Confirmation/progress mechanism | Common duplicate windows |
 | --- | --- | --- |
-| RabbitMQ | Manual ack/nack theo delivery | Business commit xong nhưng ack chưa tới broker; channel đóng |
-| Kafka | Offset commit theo partition | Record xử lý xong nhưng offset chưa commit; rebalance |
-| SQS | Delete message trước khi visibility timeout hết | Worker xử lý xong nhưng chưa DeleteMessage; visibility hết hạn |
+| RabbitMQ | Manual ack/nack per delivery | Business commit finished but ack missed broker; channel closed |
+| Kafka | Offset commit per partition | Record processed but offset uncommitted; rebalance |
+| SQS | Delete message before visibility expires | Worker finished but skipped `DeleteMessage`; visibility expired |
 
-Adapter abstraction của ứng dụng không nên che giấu khác biệt quan trọng như offset ordering, prefetch, visibility timeout hoặc dead-letter policy.
+Application adapter abstractions should not hide critical differences like offset ordering, prefetch, visibility timeouts, or dead-letter policies.
 
-## 10. Ordering, concurrency và backpressure
+## 10. Ordering, concurrency, and backpressure
 
-### 10.1. Ordering không tự có ở mọi queue
+### 10.1. Ordering is not automatic in every queue
 
-Nếu nghiệp vụ cần thứ tự, xác định ordering key:
+If business rules require ordering, define ordering keys:
 
-- Theo order ID, account ID hoặc aggregate ID.
-- Giữ các event của cùng aggregate trong một partition/group.
-- Xử lý tuần tự trong phạm vi key.
-- Kiểm tra version/sequence để từ chối event cũ đến muộn.
+- By order ID, account ID, or aggregate ID.
+- Route events for the same aggregate to one partition/group.
+- Process sequentially within key boundaries.
+- Validate versions/sequences to reject stale late-arriving events.
 
-Không yêu cầu thứ tự toàn cục nếu chỉ cần thứ tự theo aggregate; điều đó làm giảm concurrency. Với Kafka, partition key quyết định record cùng key đi vào cùng partition. Với SQS FIFO, message group ID xác định nhóm thứ tự.
+Do not enforce global ordering if per-aggregate ordering suffices; global order reduces concurrency. In Kafka, partition keys steer same-key records to the same partition. In SQS FIFO, message group IDs define ordering groups.
 
-### 10.2. Concurrency và duplicate song song
+### 10.2. Concurrency and parallel duplicates
 
-Hai worker có thể nhận cùng message do lease/visibility hết hạn hoặc redelivery. Một worker có thể vẫn đang chạy khi broker đã giao lại cho worker khác. Idempotency và unique constraint cần xử lý race ở database, không chỉ khóa trong process.
+Two workers can receive the same message due to lease/visibility expiration or redelivery. One worker may still be running when the broker reassigns work to another. Idempotency and unique constraints must resolve races in the database, not just in-process locks.
 
-Giới hạn concurrency theo capacity của database và dependency. Tăng consumer count không luôn làm throughput tăng nếu bottleneck là connection pool, lock hoặc API rate limit.
+Cap concurrency based on database and dependency capacities. Increasing consumer counts will not raise throughput if bottlenecks lie in connection pools, locks, or API rate limits.
 
 ### 10.3. Backpressure
 
-Khi tốc độ producer lớn hơn consumer:
+When producer rates exceed consumer rates:
 
-- Queue backlog tăng.
-- Message age tăng và có thể vượt deadline nghiệp vụ.
-- Retry/DLQ tăng khi dependency quá tải.
-- Database và external API có thể bị dồn tải khi consumer scale out.
+- Queue backlogs grow.
+- Message age climbs and may breach business deadlines.
+- Retries/DLQs climb as dependencies saturate.
+- Databases and external APIs can get overwhelmed as consumers scale out.
 
-Dùng giới hạn prefetch/batch/concurrency, autoscaling theo queue age/depth có hysteresis, rate limit và circuit breaker. Scale worker cần đồng thời kiểm tra connection budget của dependency.
+Apply prefetch/batch/concurrency limits, backlog-age/depth autoscaling with hysteresis, rate limits, and circuit breakers. Scaling workers must simultaneously account for dependency connection budgets.
 
 ### 10.4. Batch processing
 
-Nếu một batch có nhiều record:
+When a batch contains multiple records:
 
-- Xác định ack/commit theo từng record hay cả batch.
-- Không ack toàn batch nếu một phần chưa được ghi bền vững.
-- Lưu checkpoint hoặc xử lý lại an toàn khi batch crash.
-- Đảm bảo một record lỗi không khiến toàn batch bị retry vô hạn nếu có thể cách ly riêng.
+- Define whether acks/commits occur per record or per batch.
+- Never ack an entire batch if part of it failed to persist durably.
+- Persist checkpoints or reprocess safely if batches crash.
+- Isolate individual bad records instead of forcing endless retries of entire batches when feasible.
 
-## 11. Triển khai và cập nhật worker an toàn
+## 11. Deploying and updating workers safely
 
 ### 11.1. Mixed-version consumers
 
-Trong Rolling Update, worker cũ và mới có thể cùng consume một queue. Producer có thể phát event mới trong khi worker cũ vẫn đang chạy. Cần:
+During Rolling Updates, old and new workers can consume the same queue concurrently. Producers may emit new events while old workers still run. Ensure:
 
-- Consumer cũ bỏ qua field mới hoặc được nâng cấp trước khi producer phát contract mới.
-- Consumer mới đọc được event cũ trong backlog.
-- Retry/DLQ message cũ vẫn được xử lý bởi phiên bản mới.
-- Database schema tương thích với cả hai phiên bản.
-- Business effect không bị thực hiện hai lần khi một message được redeliver giữa worker cũ và mới.
+- Old consumers ignore new fields or upgrade before producers emit new contracts.
+- New consumers read legacy events in backlogs.
+- Old retry/DLQ messages remain processable by new versions.
+- Database schemas stay compatible with both versions.
+- Business effects are not duplicated if messages redeliver between old and new workers.
 
-Mở rộng schema/event theo hướng tương thích trước; chỉ contract sau khi queue backlog, retry queue và DLQ không còn message cần consumer cũ.
+Expand schemas/events compatibly first; contract only after backlogs, retry queues, and DLQs no longer require old consumers.
 
 ### 11.2. Recreate
 
-Khi dừng toàn bộ worker cũ trước khi chạy worker mới:
+When stopping all old workers before starting new ones:
 
-1. Ngừng nhận message mới.
-2. Chờ các message in-flight hoàn tất trong giới hạn thời gian.
-3. Ack các message đã commit thành công.
-4. Với message chưa hoàn tất, để broker redeliver hoặc đưa về retry theo chính sách.
-5. Dừng process sau khi drain.
-6. Khởi động worker mới và xác minh backlog được xử lý.
+1. Stop intake of new messages.
+2. Wait for in-flight messages to finish within deadlines.
+3. Ack successfully committed messages.
+4. Leave incomplete messages for broker redelivery or retry per policy.
+5. Exit processes after draining.
+6. Start new workers and verify backlog drainage.
 
-Recreate có thể làm backlog tăng trong thời gian downtime. Tính capacity sau khi worker mới khởi động và không ack message chưa xử lý chỉ để drain nhanh.
+Recreate can grow backlogs during downtime. Plan post-startup catch-up capacity and never ack unfinished messages merely to drain faster.
 
 ### 11.3. Rolling Update
 
-Khi worker cũ/mới cùng tồn tại:
+When old and new workers coexist:
 
-- Dùng graceful shutdown để Pod bị terminate ngừng poll message mới.
-- Hoàn tất hoặc nhả lease các message đang xử lý.
-- Đặt termination grace period đủ cho thời gian drain đã định.
-- Kiểm tra worker mới và cũ cùng hiểu schema/contract.
-- Theo dõi consumer lag, retry và error theo version.
+- Use graceful shutdown so terminating Pods stop polling new messages.
+- Complete or release leases for in-flight messages.
+- Set termination grace periods long enough for planned drains.
+- Verify old and new workers understand shared schemas/contracts.
+- Track consumer lag, retries, and errors by version.
 
-Kubernetes readiness false có thể loại Pod khỏi Service HTTP nhưng không tự dừng consumer polling. Ứng dụng cần có cơ chế pause consumption khi nhận SIGTERM hoặc khi termination state đổi.
+Kubernetes readiness false removes Pods from HTTP Services but does not stop consumer polling. Applications must explicitly pause consumption upon SIGTERM or termination state changes.
 
 ### 11.4. Blue-Green
 
-Hai nhóm worker Blue/Green có thể cùng kết nối queue. Với queue kiểu competing consumers, broker có thể phân phối message cho cả hai nhóm; điều này hợp lệ nếu hai phiên bản tương thích và xử lý cùng semantics. Nhưng nếu mục tiêu là chỉ Green xử lý sau cutover, phải có cơ chế pause/stop Blue hoặc chuyển producer/queue routing rõ ràng.
+Blue and Green worker pools may both connect to queues. With competing-consumer queues, brokers distribute messages across both pools; this is valid if versions are compatible and share semantics. However, if only Green should process post-cutover, pause/stop Blue or explicitly shift producer/queue routing.
 
-Không để Blue và Green cùng chạy hai consumer group độc lập trên cùng Kafka topic nếu không muốn cả hai nhóm xử lý toàn bộ record. Hai group độc lập sẽ nhận bản sao luồng dữ liệu riêng; cần kiểm soát side effect hoặc dùng topic/partition routing phù hợp.
+Do not run Blue and Green as two independent consumer groups on the same Kafka topic unless both groups are meant to process every record. Two separate groups receive duplicate copies of the stream; control side effects or use explicit topic/partition routing.
 
-### 11.5. Canary cho background worker
+### 11.5. Canaries for background workers
 
-Canary worker không thể mặc định dùng 5% Pod để bảo đảm chỉ xử lý 5% message. Cách phân phối phụ thuộc broker:
+Canary workers cannot default to 5% of Pods to ensure processing 5% of messages. Distribution depends on broker mechanics:
 
-- Với queue competing-consumer, số consumer và prefetch ảnh hưởng phân phối nhưng không phải tỷ lệ ổn định theo message.
-- Với Kafka, thêm consumer vào cùng group sẽ làm rebalance partition; không tạo tỷ lệ xử lý theo phần trăm request một cách trực tiếp.
-- Một consumer group Kafka riêng đọc cùng topic sẽ nhận toàn bộ record độc lập, không phải chỉ một phần.
-- Có thể route một nhóm tenant/key/partition sang queue/topic riêng hoặc dùng assignment/routing key có kiểm soát.
-- Shadow consumer có thể đọc bản sao để so sánh, nhưng phải chặn side effect.
+- With competing-consumer queues, consumer count and prefetch affect distribution without yielding steady per-message ratios.
+- With Kafka, adding consumers to the same group rebalances partitions; it does not directly split traffic by request percentage.
+- A separate Kafka consumer group reading the same topic receives all records independently, not a slice.
+- Route specific tenants/keys/partitions to separate queues/topics or use controlled assignments/routing keys.
+- Shadow consumers can read copies for comparison, but must suppress side effects.
 
-Canary worker cần metrics riêng theo version, queue, partition, tenant cohort và business result. Có khả năng dừng candidate mà không làm mất message hoặc để backlog bị mắc kẹt.
+Canary workers need metrics tagged by version, queue, partition, tenant cohort, and business outcome. Keep the ability to halt candidates without losing messages or stranding backlogs.
 
-## 12. Graceful shutdown trên Kubernetes
+## 12. Graceful shutdown on Kubernetes
 
-### 12.1. Trình tự dừng worker
+### 12.1. Worker termination sequence
 
-Khi Pod nhận SIGTERM:
+When a Pod receives SIGTERM:
 
-1. Đánh dấu worker không nhận thêm message.
-2. Dừng poll/fetch hoặc pause partition/consumer.
-3. Chờ in-flight task hoàn tất trong grace period.
-4. Commit business transaction và ack/commit offset cho task đã hoàn tất.
-5. Với task chưa hoàn tất, không ack; đóng channel/lease để broker giao lại hoặc thực hiện release theo API.
-6. Đóng connection và thoát process.
+1. Mark the worker unable to take additional messages.
+2. Stop polling/fetching or pause partitions/consumers.
+3. Wait for in-flight tasks to complete within the grace period.
+4. Commit business transactions and ack/commit offsets for completed tasks.
+5. Leave incomplete tasks unacked; close channels/leases for broker redelivery or release via API.
+6. Close connections and exit the process.
 
-Không chỉ dựa vào preStop sleep. Một khoảng chờ cố định không chứng minh worker đã drain và có thể làm Pod bị kill khi task vẫn đang chạy. Logic shutdown phải nằm trong ứng dụng và được kiểm thử.
+Never rely solely on a `preStop` sleep. A fixed wait proves nothing about drain completion and can get Pods killed mid-task. Shutdown logic belongs inside the application and must be tested.
 
-### 12.2. Deployment minh họa
+### 12.2. Illustrative Deployment
 
 ~~~yaml
 apiVersion: apps/v1
@@ -588,206 +588,206 @@ spec:
                 command: ["/app/worker-control", "stop-consuming"]
 ~~~
 
-Đây là ví dụ minh họa; /app/worker-control phải là lệnh thực sự do ứng dụng cung cấp. Thời gian drain phải dựa trên p99 processing time và giới hạn shutdown; terminationGracePeriodSeconds cần lớn hơn thời gian dừng + drain + đóng kết nối. Nếu job có thể chạy lâu hơn, cần checkpoint/lease renewal hoặc tách job thành bước nhỏ.
+This is illustrative; `/app/worker-control` must be an actual command provided by the app. Drain limits must reflect p99 processing times and shutdown budgets; `terminationGracePeriodSeconds` must exceed stop + drain + connection cleanup times. For longer jobs, use checkpoints/lease renewals or split jobs into smaller units.
 
-### 12.3. Scale down và autoscaling
+### 12.3. Scale down and autoscaling
 
-Khi HPA scale in, Pod có thể bị terminate trong lúc đang giữ message. Worker phải hỗ trợ graceful drain và idempotency. Đặt minReplicas phù hợp với SLA và queue age; scale theo oldest-message age hoặc queue depth khi phù hợp, nhưng tránh scale-out làm database/external API quá tải.
+During HPA scale-in, Pods may terminate while holding messages. Workers must support graceful draining and idempotency. Set `minReplicas` to fit SLAs and queue ages; scale on oldest-message age or queue depth where appropriate, while avoiding scale-outs that saturate databases/external APIs.
 
-PodDisruptionBudget hỗ trợ giới hạn disruption tự nguyện trong một số tình huống, nhưng không thay thế xử lý SIGTERM, ack semantics hoặc bảo vệ duplicate.
+`PodDisruptionBudget` limits voluntary disruptions in some situations, yet does not replace SIGTERM handling, ack semantics, or duplicate protection.
 
-## 13. Observability cho ack, retry và duplicate
+## 13. Observability for acks, retries, and duplicates
 
-### 13.1. Metrics vận hành
+### 13.1. Operational metrics
 
-Theo dõi theo queue/topic, consumer, version và region:
+Monitor by queue/topic, consumer, version, and region:
 
-- Messages received, acked, nacked, deleted hoặc committed.
-- Redelivery count và duplicate detected.
-- Retry count theo nhóm lỗi và retry delay.
-- DLQ depth, DLQ oldest age và tốc độ đưa vào DLQ.
-- Queue depth, oldest message age và consumer lag.
-- In-flight/unacked messages, prefetch và processing concurrency.
+- Messages received, acked, nacked, deleted, or committed.
+- Redelivery counts and duplicates detected.
+- Retry counts by error class and retry delays.
+- DLQ depth, DLQ oldest age, and DLQ inflow rate.
+- Queue depth, oldest message age, and consumer lag.
+- In-flight/unacked messages, prefetch, and processing concurrency.
 - Processing duration p50/p95/p99.
-- Ack/commit latency và lỗi khi ack/commit.
-- Idempotency hit rate và business operation conflict.
-- Outbox backlog, publish retry và inbox/dedup insert conflict.
+- Ack/commit latency and ack/commit errors.
+- Idempotency hit rates and business operation conflicts.
+- Outbox backlog, publish retries, and inbox/dedup insert conflicts.
 
-Không chỉ xem queue depth. Queue có thể ít message nhưng message cũ bị kẹt; queue có thể nhiều message nhưng throughput đủ nhanh. Oldest-message age thường giúp đánh giá SLA tốt hơn.
+Never watch queue depth alone. A queue with few messages can have a stuck old message; a queue with many messages might drain rapidly if throughput is high. Oldest-message age often reflects SLAs better.
 
-### 13.2. Log và trace
+### 13.2. Logs and traces
 
-Mỗi lần xử lý nên ghi:
+Each execution should record:
 
-- Event/message ID và correlation/trace ID.
-- Queue/topic, partition và offset/delivery tag khi phù hợp.
-- Consumer name, app version và release ID.
-- Attempt/delivery count và nhóm lỗi.
-- Idempotency decision: first-process hay duplicate-skip.
-- Thời gian xử lý, transaction result và ack/commit result.
+- Event/message ID and correlation/trace ID.
+- Queue/topic, partition, and offset/delivery tag where applicable.
+- Consumer name, app version, and release ID.
+- Attempt/delivery count and error class.
+- Idempotency decision: first-process vs. duplicate-skip.
+- Processing duration, transaction outcome, and ack/commit outcome.
 
-Không log token, secret hoặc payload chứa PII không cần thiết. Dùng sampling/redaction và kiểm soát quyền truy cập.
+Never log tokens, secrets, or unnecessary PII payloads. Use sampling/redaction and access controls.
 
-### 13.3. Alert gợi ý
+### 13.3. Suggested alerts
 
-| Điều kiện | Ý nghĩa | Hành động |
+| Condition | Meaning | Action |
 | --- | --- | --- |
-| Oldest message age vượt SLA | Backlog bị chậm | Kiểm tra throughput, dependency và consumer capacity |
-| Redelivery tăng đột biến | Worker crash, timeout hoặc visibility quá ngắn | Kiểm tra ack timing, lease và restart |
-| DLQ tăng nhanh | Poison message hoặc lỗi contract | Dừng retry loop, phân loại và điều tra |
-| Ack/commit error tăng | Broker/network hoặc lifecycle lỗi | Kiểm tra connection, rebalance và permission |
-| Duplicate business effect | Idempotency thiếu hoặc race | Dừng consumer/side effect liên quan và đối soát |
-| Outbox backlog tăng | Relay không publish kịp | Kiểm tra broker, relay và database |
-| Consumer lag tăng sau rollout | Phiên bản mới chậm hoặc lỗi | Pause rollout/canary và so sánh theo version |
+| Oldest message age breaches SLA | Backlog lagging | Inspect throughput, dependencies, and consumer capacity |
+| Redelivery spike | Worker crashes, timeouts, or visibility too short | Check ack timing, leases, and restarts |
+| Rapid DLQ growth | Poison messages or contract errors | Stop retry loops, triage, and investigate |
+| Ack/commit errors rising | Broker/network or lifecycle errors | Inspect connections, rebalances, and permissions |
+| Duplicate business effects | Missing idempotency or race conditions | Pause affected consumers/side effects and reconcile |
+| Outbox backlog growing | Relay falling behind | Inspect broker, relay, and database |
+| Consumer lag rising post-rollout | New version slow or failing | Pause rollout/canary and compare by version |
 
-## 14. Kiểm thử failure và duplicate
+## 14. Testing failures and duplicates
 
-### 14.1. Các cửa sổ lỗi phải mô phỏng
+### 14.1. Failure windows to simulate
 
-1. Worker crash trước khi ghi database.
-2. Worker crash sau commit nhưng trước ack.
-3. Ack/offset commit thất bại hoặc network bị ngắt.
-4. External API thành công nhưng worker không nhận response.
-5. Visibility timeout/lease hết khi task vẫn đang chạy.
-6. Hai worker xử lý cùng event đồng thời.
-7. Worker nhận SIGTERM giữa transaction hoặc lúc gọi dependency.
-8. Consumer rebalance khi đang xử lý record.
-9. Retry queue/DLQ publish thành công nhưng ack message gốc thất bại.
-10. Replay message cũ sau khi đã hết cửa sổ rollout.
+1. Worker crashes before database writes.
+2. Worker crashes after commit but before ack.
+3. Ack/offset commit fails or network disconnects.
+4. External API succeeds but worker misses response.
+5. Visibility timeout/lease expires while task still runs.
+6. Two workers process the same event concurrently.
+7. Worker receives SIGTERM mid-transaction or mid-dependency call.
+8. Consumer rebalances while processing records.
+9. Retry queue/DLQ publish succeeds but original message ack fails.
+10. Replaying legacy messages after rollout windows end.
 
-### 14.2. Tiêu chí kiểm thử
+### 14.2. Test criteria
 
-- Business state chỉ chuyển một lần theo idempotency key.
-- Không mất tác vụ khi worker crash trước khi commit.
-- Redelivery không tạo giao dịch, email hoặc event trùng ngoài chính sách.
-- Ack/offset chỉ tiến sau khi kết quả bền vững.
-- Retry có delay, jitter, max attempts và không tạo storm.
-- Poison message được cách ly và có thể điều tra/replay.
-- Worker drain không ack task chưa hoàn tất.
-- Phiên bản worker cũ/mới xử lý được backlog theo compatibility contract.
+- Business state transitions once per idempotency key.
+- Zero lost tasks when workers crash prior to commit.
+- Redelivery triggers zero out-of-policy duplicate charges, emails, or events.
+- Acks/offsets advance only after durable results.
+- Retries use delays, jitter, max attempts, and avoid storms.
+- Poison messages are isolated and inspectable/replayable.
+- Draining workers never ack unfinished tasks.
+- Old and new worker versions process backlogs per compatibility contracts.
 
-### 14.3. Test race condition
+### 14.3. Race condition testing
 
-Chạy hai consumer cùng nhận một event ID trong môi trường kiểm thử. Xác minh unique constraint chỉ cho một transaction áp dụng business update; transaction còn lại nhận duplicate và bỏ qua. Lặp lại test với timeout/rollback để bảo đảm không có trạng thái đã đánh dấu processed nhưng business update chưa commit.
+Run two consumers receiving the same event ID simultaneously in a test environment. Confirm unique constraints let only one transaction apply the business update; the second sees a duplicate and skips. Repeat with timeouts/rollbacks to ensure no state ends up marked processed without committed business updates.
 
-## 15. Runbook khi retry hoặc duplicate tăng
+## 15. Runbook when retries or duplicates spike
 
-### Bước 1 – Khoanh vùng
+### Step 1 – Contain and scope
 
-1. Xác định queue/topic, consumer version và thời điểm bắt đầu.
-2. Kiểm tra redelivery, retry, DLQ, oldest-message age và consumer lag.
-3. Đối chiếu deploy/config/flag change gần thời điểm đó.
-4. Kiểm tra dependency latency, timeout, quota và broker connection.
+1. Identify affected queue/topic, consumer version, and onset timestamp.
+2. Check redeliveries, retries, DLQ, oldest-message age, and consumer lag.
+3. Correlate with recent deploys, configs, or feature flag changes.
+4. Inspect dependency latency, timeouts, quotas, and broker connections.
 
-### Bước 2 – Ngăn khuếch đại
+### Step 2 – Prevent amplification
 
-1. Pause promotion hoặc rollout worker mới.
-2. Giảm concurrency/prefetch nếu dependency quá tải.
-3. Tắt retry tức thì hoặc chuyển sang delayed retry.
-4. Pause consumer bị lỗi nếu nó tạo poison-message loop.
-5. Giữ message bền vững; không purge queue để làm dashboard giảm.
+1. Pause promotions or rollouts of new workers.
+2. Lower concurrency/prefetch if dependencies are saturated.
+3. Disable immediate retries or move to delayed retries.
+4. Pause failing consumers if they drive poison-message loops.
+5. Keep messages durable; never purge queues just to clear dashboards.
 
-### Bước 3 – Bảo vệ nghiệp vụ
+### Step 3 – Protect business state
 
-1. Kiểm tra idempotency key và unique constraint.
-2. Đối soát payment/order/email/event đã phát sinh.
-3. Dừng side effect không idempotent nếu có nguy cơ lặp.
-4. Kiểm tra outbox/inbox và transaction state.
-5. Cách ly poison message vào DLQ.
+1. Audit idempotency keys and unique constraints.
+2. Reconcile emitted payments, orders, emails, and events.
+3. Disable non-idempotent side effects if duplication risk persists.
+4. Inspect outbox/inbox tables and transaction states.
+5. Quarantine poison messages into the DLQ.
 
-### Bước 4 – Phục hồi
+### Step 4 – Recover
 
-1. Sửa lỗi hoặc rollback worker về phiên bản tương thích.
-2. Xác nhận schema/event contract và credentials.
-3. Resume consumer với concurrency thấp.
-4. Theo dõi throughput, oldest age, retry và duplicate.
-5. Replay DLQ theo batch sau khi đã kiểm tra idempotency.
+1. Patch bugs or roll back workers to compatible versions.
+2. Verify schema/event contracts and credentials.
+3. Resume consumers at low concurrency.
+4. Watch throughput, oldest age, retries, and duplicates.
+5. Replay DLQs in batches after verifying idempotency.
 
-### Bước 5 – Kết thúc
+### Step 5 – Close out
 
-1. Xác nhận backlog trở về mức bình thường.
-2. Đối soát business effect và số message đã xử lý.
-3. Ghi nguyên nhân, cửa sổ lỗi và thời gian phục hồi.
-4. Bổ sung failure test, alert hoặc guardrail còn thiếu.
+1. Confirm backlogs return to baseline.
+2. Reconcile business effects against processed message counts.
+3. Document root cause, failure window, and recovery time.
+4. Add missing failure tests, alerts, or guardrails.
 
-## 16. Bài thực hành: xử lý message trùng và retry
+## 16. Practice exercise: handling duplicate messages and retries
 
-**Bối cảnh:** dịch vụ orders phát order-paid vào queue. Worker invoice nhận message, tạo invoice và gọi notification service. Broker có thể redeliver nếu worker crash trước ack.
+**Context:** the orders service publishes `order-paid` to a queue. The invoice worker receives the message, creates an invoice, and calls the notification service. The broker can redeliver if the worker crashes before acking.
 
-### Phần A – Quan sát ack
+### Part A – Observing ack timing
 
-1. Gửi một event có event ID cố định.
-2. Xử lý và commit invoice.
-3. Cố ý crash worker trước khi ack.
-4. Khởi động worker lại và quan sát redelivery.
-5. Ghi nhận vì sao ack timing tạo duplicate window.
+1. Send an event with a fixed event ID.
+2. Process and commit the invoice.
+3. Intentionally crash the worker before acking.
+4. Restart the worker and observe redelivery.
+5. Document why ack timing opens a duplicate window.
 
-### Phần B – Thêm idempotency
+### Part B – Adding idempotency
 
-1. Tạo bảng processed_messages có unique key theo consumer + event ID.
-2. Ghi dedup record và invoice trong cùng transaction.
-3. Gửi lại cùng event ID nhiều lần.
-4. Gửi hai consumer đồng thời cùng event ID.
-5. Xác nhận invoice chỉ được tạo một lần và message duplicate được ack sau khi nhận ra đã xử lý.
+1. Create a `processed_messages` table with a unique key on consumer + event ID.
+2. Insert the dedup record and invoice inside the same transaction.
+3. Resend the same event ID multiple times.
+4. Send the same event ID to two consumers concurrently.
+5. Confirm the invoice is created only once and duplicate messages are acked after detection.
 
-### Phần C – Retry và DLQ
+### Part C – Retries and DLQs
 
-1. Mô phỏng timeout tạm thời từ notification service.
-2. Cấu hình exponential backoff, jitter và max attempts.
-3. Mô phỏng payload sai schema.
-4. Xác nhận lỗi vĩnh viễn được đưa vào DLQ thay vì retry vô hạn.
-5. Sửa lỗi và replay DLQ có giới hạn.
+1. Simulate transient timeouts from the notification service.
+2. Configure exponential backoff, jitter, and max attempts.
+3. Simulate an invalid-schema payload.
+4. Confirm permanent errors go to the DLQ instead of retrying infinitely.
+5. Fix the issue and replay the DLQ with rate limits.
 
-### Phần D – Deploy worker mới
+### Part D – Deploying new workers
 
-1. Chạy worker v1 và v2 đồng thời trong lab.
-2. Gửi backlog gồm event schema cũ và mới.
-3. Thực hiện Rolling Update và gửi SIGTERM khi worker đang xử lý.
-4. Xác minh worker drain, ack task hoàn tất và để task chưa hoàn tất được redeliver.
-5. Mô phỏng rollback v2 về v1 và kiểm tra message/backlog vẫn tương thích.
+1. Run worker v1 and v2 concurrently in the lab.
+2. Feed a backlog mixing old and new event schemas.
+3. Perform a Rolling Update and send SIGTERM while workers are active.
+4. Verify workers drain, ack finished tasks, and let unfinished tasks redeliver.
+5. Simulate rolling back v2 to v1 and confirm remaining messages/backlogs remain compatible.
 
-**Tiêu chí hoàn thành:** người học giải thích được delivery semantics và duplicate window; đặt ack sau durable commit; triển khai idempotency/inbox/outbox; phân loại retry và DLQ; xử lý visibility timeout/rebalance; và cập nhật worker mà không mất hoặc nhân đôi business effect.
+**Completion criteria:** learners explain delivery semantics and duplicate windows; place acks after durable commits; implement idempotency/inbox/outbox; classify retries and DLQs; handle visibility timeouts/rebalances; and update workers without losing or duplicating business effects.
 
-## 17. Checklist vận hành ack, retry và duplicate
+## 17. Operational checklist for acks, retries, and duplicates
 
-### Consumer và acknowledgement
+### Consumers and acknowledgements
 
-- [ ] Ack chỉ sau khi business effect đã commit bền vững.
-- [ ] Không ack message chỉ vì đã nhận hoặc đưa vào memory.
-- [ ] Có xử lý redelivery và duplicate đồng thời.
-- [ ] Kafka offset không commit vượt qua record chưa hoàn tất.
-- [ ] Visibility timeout/lease phù hợp với processing time và có heartbeat khi cần.
+- [ ] Ack occurs only after business effects durably commit.
+- [ ] Messages are never acked merely upon receipt or buffering in memory.
+- [ ] Redelivery and concurrent duplicates are handled.
+- [ ] Kafka offsets never commit ahead of unfinished records.
+- [ ] Visibility timeouts/leases match processing times with heartbeats where needed.
 
-### Idempotency và transaction
+### Idempotency and transactions
 
-- [ ] Producer tạo event ID/idempotency key ổn định.
-- [ ] Dedup record có unique constraint và được lưu bền vững.
-- [ ] Inbox/dedup và business update nằm trong cùng transaction khi có thể.
-- [ ] External side effect dùng idempotency key hoặc reconciliation.
-- [ ] Outbox/inbox backlog và retention được theo dõi.
+- [ ] Producers generate stable event IDs/idempotency keys.
+- [ ] Dedup records enforce unique constraints and persist durably.
+- [ ] Inbox/dedup and business updates share the same transaction whenever possible.
+- [ ] External side effects use idempotency keys or reconciliation.
+- [ ] Outbox/inbox backlogs and retention are monitored.
 
-### Retry và DLQ
+### Retries and DLQs
 
-- [ ] Lỗi transient/permanent được phân loại.
-- [ ] Retry có exponential backoff, jitter, max attempts và budget.
-- [ ] Không có requeue loop tức thì.
-- [ ] Poison message được cách ly vào DLQ.
-- [ ] DLQ có owner, alert, audit và quy trình replay.
+- [ ] Transient and permanent errors are classified.
+- [ ] Retries use exponential backoff, jitter, max attempts, and budgets.
+- [ ] Zero immediate requeue loops exist.
+- [ ] Poison messages are quarantined into DLQs.
+- [ ] DLQs have owners, alerts, audits, and replay procedures.
 
-### Deploy worker
+### Worker deployments
 
-- [ ] Worker dừng nhận message mới khi SIGTERM.
-- [ ] In-flight task được drain hoặc để broker redeliver an toàn.
-- [ ] Grace period đủ dài và không dựa vào sleep cố định.
-- [ ] Consumer cũ/mới tương thích schema và backlog.
-- [ ] Canary/Blue-Green có routing/partition plan rõ, không nhân đôi consumer group ngoài ý muốn.
-- [ ] Rollback không làm mất event, offset hoặc side effect.
+- [ ] Workers stop taking new messages on SIGTERM.
+- [ ] In-flight tasks drain or safely return for broker redelivery.
+- [ ] Grace periods are sufficient and do not rely on fixed sleeps.
+- [ ] Old and new consumers share schema and backlog compatibility.
+- [ ] Canary/Blue-Green deployments have clear routing/partition plans avoiding unintended duplicate consumer groups.
+- [ ] Rollbacks preserve events, offsets, and side effects.
 
 ### Observability
 
-- [ ] Có queue depth, oldest age, consumer lag và in-flight count.
-- [ ] Có ack/commit, redelivery, retry, DLQ và duplicate metrics.
-- [ ] Có processing latency, error class, release ID và consumer version.
-- [ ] Có alert và runbook cho retry storm, poison message và duplicate business effect.
+- [ ] Queue depth, oldest age, consumer lag, and in-flight counts are tracked.
+- [ ] Ack/commit, redelivery, retry, DLQ, and duplicate metrics exist.
+- [ ] Processing latency, error class, release ID, and consumer version are tracked.
+- [ ] Alerts and runbooks exist for retry storms, poison messages, and duplicate business effects.
 
-**Ghi nhớ:** ack xác nhận message đã được xử lý theo semantics của broker, nhưng không làm transaction giữa broker, database và dịch vụ ngoài trở thành nguyên tử. Với at-least-once delivery, redelivery là tình huống bình thường. Hãy ack sau durable commit, bảo vệ business effect bằng idempotency/inbox/outbox, retry có giới hạn và cập nhật worker với graceful drain cùng compatibility cho backlog cũ.
+**Key takeaway:** ack confirms message processing per broker semantics, yet does not make transactions across brokers, databases, and external services atomic. Under at-least-once delivery, redelivery is normal. Ack after durable commits, guard business effects with idempotency/inbox/outbox patterns, cap retries, and deploy worker updates with graceful draining and compatibility for legacy backlogs.

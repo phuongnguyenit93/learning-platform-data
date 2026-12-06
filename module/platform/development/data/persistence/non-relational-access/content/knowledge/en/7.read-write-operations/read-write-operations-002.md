@@ -1,31 +1,31 @@
-# Đọc theo khóa và biểu diễn trường hợp không tìm thấy
+# Reading by Key and Representing Not-Found Cases
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java thực hiện các thao tác đọc/ghi trên nhiều kiểu lưu trữ NoSQL: MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Một thao tác cơ bản là **đọc theo khóa** (*lookup by key*): biết định danh của bản ghi hoặc thực thể và muốn nhận lại dữ liệu tương ứng.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, a Java application performs read/write operations across multiple NoSQL storage models: MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). A fundamental operation is **reading by key** (*lookup by key*): knowing the identifier of a record or entity and wanting to retrieve its corresponding data.
 
-Ví dụ API `GET /orders/{orderId}` phải xác định một đơn hàng có tồn tại trong phạm vi khách hàng hoặc tenant được phép truy cập hay không. Trong Java, không nên biến mọi tình huống không có dữ liệu thành cùng một giá trị `null`. Có ít nhất ba kết quả cần phân biệt:
+For example, the API `GET /orders/{orderId}` must determine whether an order exists within the customer or tenant scope permitted to access it. In Java, you should not collapse every absence of data into the same `null` value. There are at least three distinct outcomes to differentiate:
 
-1. **Tìm thấy (found):** bản ghi tồn tại và dữ liệu có thể được trả về, kể cả khi một số trường không bắt buộc đang thiếu.
-2. **Không tìm thấy (not found):** thao tác đọc hoàn tất hợp lệ tại nguồn có thẩm quyền nhưng không có bản ghi khớp khóa và điều kiện truy cập.
-3. **Chưa xác định được (read failure/unknown):** thao tác lỗi do timeout, không kết nối được, xác thực thất bại, không giải mã được dữ liệu hoặc có sự cố khác. Khi đó chưa thể kết luận bản ghi tồn tại hay không.
+1. **Found:** the record exists and its data can be returned, even if some optional fields are missing.
+2. **Not found:** the read operation completed validly at an authoritative source, and no record matched the key and access conditions.
+3. **Indeterminate (read failure/unknown):** the operation failed due to timeout, connection failure, authentication failure, data deserialization error, or other incident. In that case, you cannot conclude whether the record exists or not.
 
-Mỗi driver có cách báo hiệu *không tìm thấy* khác nhau, còn ý nghĩa của kết quả phụ thuộc **kiểu khóa, mô hình dữ liệu, TTL, index, consistency, topology và cache**. Bài này tập trung thiết kế đường đọc đúng nghĩa và cách biểu diễn kết quả rõ ràng trong ứng dụng Java.
+Each driver signals *not found* differently, while the meaning of the result depends on **key type, data model, TTL, index, consistency, topology, and cache**. This lesson focuses on designing a sound read path and representing outcomes clearly in a Java application.
 
-## 1. Đọc theo khóa khác gì với tìm kiếm?
+## 1. How Does Key Lookup Differ from Search?
 
-**Đọc theo khóa** có đầu vào định danh được thiết kế để xác định trực tiếp một thực thể hoặc một nhóm dữ liệu nhỏ: MongoDB `_id`, Redis key, Cassandra partition/primary key hoặc property định danh đã lập chỉ mục trong Neo4j. **Tìm kiếm** có thể lọc theo nội dung, thời gian, trạng thái và trả về nhiều phần tử.
+**Key lookup** takes an identifier input designed to pinpoint a single entity or a small group of data directly: MongoDB `_id`, Redis key, Cassandra partition/primary key, or an indexed identifier property in Neo4j. **Search** can filter by content, time, and status, returning multiple elements.
 
-| Hệ | Định vị phổ biến cho lookup | Điều kiện để truy cập hiệu quả | Dấu hiệu không tìm thấy thường gặp |
+| System | Common locator for lookup | Condition for efficient access | Common not-found signal |
 | --- | --- | --- | --- |
-| **MongoDB** | `_id` hoặc unique indexed field; có thể thêm điều kiện `tenantId` | Kiểu `_id` phải đúng (String, ObjectId, UUID/Binary...), query dùng index thích hợp | `find(...).first() == null` |
-| **Redis** | Key theo quy ước, ví dụ `order:view:<tenant>:<id>` | Biết đúng key, kiểu dữ liệu và codec/serializer | `GET` trả null/nil khi key không tồn tại |
-| **Cassandra** | Toàn bộ partition key, kèm clustering columns khi đọc một hàng | CQL `WHERE` khớp schema primary key và access pattern | `ResultSet.one() == null` nếu không có hàng |
-| **Neo4j** | Property định danh ổn định của node; có index/constraint | Cypher `MATCH` theo ID nghiệp vụ và scope phù hợp | Truy vấn không trả record nào |
+| **MongoDB** | `_id` or unique indexed field; may include `tenantId` condition | `_id` type must match (String, ObjectId, UUID/Binary...), query uses an appropriate index | `find(...).first() == null` |
+| **Redis** | Key by convention, e.g., `order:view:<tenant>:<id>` | Knowing the exact key, data type, and codec/serializer | `GET` returns null/nil when the key does not exist |
+| **Cassandra** | Full partition key, plus clustering columns when reading a single row | CQL `WHERE` matches primary key schema and access pattern | `ResultSet.one() == null` if no row exists |
+| **Neo4j** | Stable identifier property of a node; with index/constraint | Cypher `MATCH` by business ID and appropriate scope | Query returns no records |
 
-**Không có dữ liệu theo một điều kiện lọc** không luôn đồng nghĩa thực thể gốc không tồn tại. Ví dụ Cypher tìm “đơn hàng có ít nhất một mặt hàng” trả 0 record có thể do đơn hàng có tồn tại nhưng chưa có relationship `HAS_ITEM`. Tương tự, đọc Redis cache không có key chỉ chứng minh **cache miss**, không chứng minh dữ liệu chính đã bị xóa.
+**No data matching a filter condition** does not always mean the root entity does not exist. For example, a Cypher query searching for "an order with at least one item" returning 0 records could happen because the order exists but has no `HAS_ITEM` relationship yet. Likewise, reading a Redis cache and finding no key only proves a **cache miss**, not that the primary data was deleted.
 
-### 1.1. Một ví dụ xuyên suốt
+### 1.1. A Running Example
 
-Giả sử domain model Java:
+Suppose the Java domain model is:
 
 ~~~java
 import java.time.Instant;
@@ -39,22 +39,22 @@ record OrderView(
 ) {}
 ~~~
 
-Mỗi phương án lưu trữ phải trả lời rõ:
+Each storage option must clearly answer:
 
-- **Khóa:** `tenantId` và `orderId` được lưu dưới kiểu gì; điều kiện nào bảo vệ dữ liệu giữa các tenant?
-- **Kết quả:** bản ghi nào xác định `OrderView` tồn tại, field nào được phép vắng mặt?
-- **Lỗi:** thất bại đọc có trả exception, trạng thái lỗi riêng hay bị nhầm thành `Optional.empty()`?
-- **Nguồn thẩm quyền:** dữ liệu được đọc từ kho chính hay chỉ là cache/projection có thể trễ?
+- **Key:** What types store `tenantId` and `orderId`; what condition isolates data between tenants?
+- **Result:** Which record defines that `OrderView` exists, and which fields are allowed to be absent?
+- **Errors:** Do read failures throw exceptions, return a separate error state, or get mistakenly turned into `Optional.empty()`?
+- **Authoritative source:** Is data read from the primary store or merely a cache/projection that can lag?
 
-Trong các ví dụ bên dưới, giả sử `orderId` là UUID nhưng được **lưu dạng chuỗi canonical** ở MongoDB và Neo4j, dùng UUID native ở Cassandra, và là thành phần chuỗi trong Redis key. Đó là quyết định minh họa, không phải yêu cầu chung; ứng dụng thật phải tuân theo biểu diễn dữ liệu đã triển khai.
+In the examples below, assume `orderId` is a UUID **stored as a canonical string** in MongoDB and Neo4j, stored as a native UUID in Cassandra, and used as a string segment in Redis keys. That is an illustrative choice, not a universal requirement; a real application must follow its deployed data representation.
 
-## 2. Thiết kế khóa ổn định trước khi gọi driver
+## 2. Designing Stable Keys Before Calling the Driver
 
-Một `getById` chỉ đúng nếu người gọi và nơi ghi thống nhất **quy tắc tạo khóa**. Ví dụ chuỗi `"a-b"` không thể tìm bản ghi đã lưu bằng BSON ObjectId hay Binary UUID chỉ nhờ cùng nội dung văn bản.
+A `getById` is only correct if callers and writers agree on **the key-construction rules**. For instance, the string `"a-b"` cannot find a record stored as a BSON ObjectId or Binary UUID merely by having the same textual content.
 
-### 2.1. Chuẩn hóa định danh và scope
+### 2.1. Normalizing Identifiers and Scope
 
-Trong API đa tenant, khóa logic thường là `(tenantId, orderId)`. `tenantId` nên lấy từ ngữ cảnh xác thực/ủy quyền đáng tin cậy, không chỉ tin trực tiếp vào query parameter từ client.
+In a multi-tenant API, the logical key is usually `(tenantId, orderId)`. `tenantId` should be obtained from the trusted authentication/authorization context rather than directly trusting a query parameter from the client.
 
 ~~~java
 record OrderKey(String tenantId, UUID orderId) {
@@ -67,30 +67,30 @@ record OrderKey(String tenantId, UUID orderId) {
 }
 ~~~
 
-Một số lựa chọn vật lý:
+Some physical storage choices:
 
-| Kho | Ví dụ khóa vật lý | Lưu ý |
+| Store | Physical key example | Notes |
 | --- | --- | --- |
-| MongoDB | `_id = "f4e..."`, field `tenantId` | `_id` chỉ duy nhất trong collection; thêm tenant filter vào query để giới hạn quyền truy cập. Nếu `orderId` chỉ duy nhất trong tenant, có thể dùng compound unique index hoặc encoded compound ID. |
-| Redis | `order:view:shop-a:f4e...` | Dùng quy ước tên, escape thành phần nếu có ký tự phân cách; giới hạn độ dài key và quy tắc TTL. |
-| Cassandra | `PRIMARY KEY ((tenant_id, order_id))` | Phải cung cấp đủ hai phần của partition key; không mong đợi query hiệu quả khi chỉ biết `order_id`. |
-| Neo4j | `(:Order {tenantId: "shop-a", id: "f4e..."})` | Index hoặc uniqueness constraint trên tổ hợp định danh; tránh phụ thuộc vào internal node ID có thể thay đổi. |
+| MongoDB | `_id = "f4e..."`, field `tenantId` | `_id` is unique only within a collection; add a tenant filter to queries to restrict access. If `orderId` is unique only within a tenant, use a compound unique index or encoded compound ID. |
+| Redis | `order:view:shop-a:f4e...` | Follow naming conventions, escape segments if they contain delimiters; enforce key-length limits and TTL rules. |
+| Cassandra | `PRIMARY KEY ((tenant_id, order_id))` | Both parts of the partition key must be provided; do not expect efficient queries when only `order_id` is known. |
+| Neo4j | `(:Order {tenantId: "shop-a", id: "f4e..."})` | Index or uniqueness constraint on the identifier combination; avoid relying on internal node IDs, which may change. |
 
-Những trường như email, số điện thoại hay mã đơn bên ngoài có thể thay đổi hoặc tái sử dụng. Nếu chúng được dùng làm khóa, cần xác định chính sách chuẩn hóa, tính duy nhất và migration. Đối với mã định danh public, hãy phân biệt **input sai định dạng** (có thể trả HTTP 400) với **khóa hợp lệ nhưng không tồn tại** (có thể trả HTTP 404).
+Fields like email, phone number, or external order codes can change or be reused. If used as keys, define normalization, uniqueness, and migration policies. For public identifiers, distinguish **malformed input** (which may return HTTP 400) from a **valid key that does not exist** (which may return HTTP 404).
 
-### 2.2. Cần biết đầy đủ khóa hay chỉ một phần?
+### 2.2. Do You Need the Full Key or Only Part of It?
 
-MongoDB có thể tìm bằng `_id`, Redis cần đúng key, Cassandra thường cần đủ partition key theo schema, còn Neo4j cần pattern property có chỉ mục phù hợp. Một câu hỏi `findByOrderId` trông giống nhau ở Java nhưng có thể cần cấu trúc dữ liệu khác ở từng hệ.
+MongoDB can look up by `_id`, Redis needs the exact key, Cassandra usually needs the full partition key per schema, and Neo4j needs an appropriately indexed property pattern. A seemingly identical `findByOrderId` method in Java may require different data structures in each system.
 
-**Đọc đúng một hàng** và **đọc một phân vùng có nhiều hàng** là hai dạng API khác nhau trong Cassandra. Nếu partition key là `customerId` và clustering key là `createdAt`, query bằng `customerId` trả nhiều đơn hàng; nếu muốn đúng một đơn theo `orderId`, cần bảng truy cập theo order ID hoặc bổ sung khóa phù hợp với schema.
+**Reading a single row** and **reading a multi-row partition** are two different API shapes in Cassandra. If the partition key is `customerId` and the clustering key is `createdAt`, querying by `customerId` returns multiple orders; if you want a single order by `orderId`, you need an order-ID lookup table or an additional schema-aligned key.
 
-Không dùng `LIMIT 1` để che tình trạng nhiều bản ghi cùng khóa logic khi thực ra cần ràng buộc duy nhất. Tốt hơn là thiết kế key/constraint chính xác và có kiểm tra lỗi dữ liệu trùng trong những hệ hỗ trợ.
+Do not use `LIMIT 1` to mask multiple records sharing the same logical key when a uniqueness constraint is actually needed. It is better to design keys/constraints accurately and check for duplicate data errors in systems that support them.
 
-## 3. MongoDB: document không tồn tại và field không tồn tại
+## 3. MongoDB: Absent Document vs. Absent Field
 
-MongoDB Java Sync Driver có API `find(filter).first()`, trả `null` khi **không có document khớp filter**. Đây là một tình huống không tìm thấy hợp lệ; khác với lỗi kết nối hoặc lỗi server, vốn thường làm thao tác ném exception.
+The MongoDB Java Sync Driver provides `find(filter).first()`, which returns `null` when **no document matches the filter**. This is a valid not-found case, unlike connection or server errors, which typically throw an exception.
 
-### 3.1. Đọc theo ID với MongoDB Java Driver
+### 3.1. Reading by ID with the MongoDB Java Driver
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -99,7 +99,7 @@ import org.bson.Document;
 
 import java.util.Optional;
 
-// mongoOrders: MongoCollection<Document> đã được tạo từ MongoDatabase.
+// mongoOrders: MongoCollection<Document> obtained from MongoDatabase.
 Optional<Document> findMongoOrder(
         MongoCollection<Document> mongoOrders, OrderKey key) {
     Document document = mongoOrders.find(
@@ -113,42 +113,42 @@ Optional<Document> findMongoOrder(
 }
 ~~~
 
-Phương thức trả `Optional.empty()` nếu query chạy thành công nhưng không có document. Nếu lỗi mạng, xác thực hoặc server timeout, **để exception đi qua** đến tầng xử lý lỗi. Không dùng `catch (Exception e) { return Optional.empty(); }` vì sẽ biến sự cố hệ thống thành thông báo sai “đơn hàng không tồn tại”.
+The method returns `Optional.empty()` if the query completes successfully with no document. On network, authentication, or server timeout errors, **let the exception propagate** to the error-handling layer. Never write `catch (Exception e) { return Optional.empty(); }`, as that turns a system outage into a false "order does not exist" message.
 
-MongoDB mặc định có index trên `_id`. Khi query đồng thời `_id` và `tenantId`, database có thể dùng index `_id` để tìm ứng viên rồi kiểm tra tenant; vẫn cần xem `explain`/chi phí truy vấn với dữ liệu thực. Nếu ứng dụng dùng ObjectId hay Binary UUID cho `_id` thì phải đổi kiểu điều kiện `Filters.eq` tương ứng.
+MongoDB has an index on `_id` by default. When querying both `_id` and `tenantId`, the database can use the `_id` index to locate the candidate and then check the tenant; you should still verify `explain` and query cost against real data. If the application uses `ObjectId` or Binary UUID for `_id`, adjust the `Filters.eq` value type accordingly.
 
-### 3.2. Document tìm thấy nhưng field thiếu
+### 3.2. Document Found, Field Missing
 
-Xét hai document:
+Consider two documents:
 
 ~~~javascript
-// Document A: field couponCode không tồn tại.
+// Document A: couponCode field does not exist.
 { _id: "order-1", tenantId: "shop-a", status: "NEW" }
 
-// Document B: field couponCode tồn tại với BSON null.
+// Document B: couponCode field exists with BSON null.
 { _id: "order-2", tenantId: "shop-a", status: "NEW", couponCode: null }
 ~~~
 
-`document.get("couponCode") == null` có thể đúng trong **cả hai trường hợp**. Muốn phân biệt field vắng mặt với field có `null`, dùng thêm `document.containsKey("couponCode")`. Còn để nhận biết document có tồn tại, trước hết phải xem **toàn bộ `document` có bằng `null` hay không**.
+`document.get("couponCode") == null` can be true in **both cases**. To distinguish an absent field from a field set to `null`, also use `document.containsKey("couponCode")`. And to determine whether the document itself exists, first check whether **the entire `document` is `null`**.
 
 ~~~java
 Document doc = mongoOrders.find(Filters.eq("_id", id)).first();
 if (doc == null) {
-    // Không có document khớp khóa.
+    // No document matches the key.
 } else if (!doc.containsKey("couponCode")) {
-    // Document có thật, field couponCode vắng mặt.
+    // Document exists, couponCode field is absent.
 } else if (doc.get("couponCode") == null) {
-    // Document có thật, field couponCode mang BSON null.
+    // Document exists, couponCode field holds BSON null.
 } else {
-    // Document và field có giá trị.
+    // Document and field both have values.
 }
 ~~~
 
-Field bắt buộc bị thiếu hoặc sai kiểu là **lỗi dữ liệu/serialization** theo hợp đồng domain, không nên âm thầm biến thành “không có đơn hàng”. Ví dụ nếu `status` bắt buộc, việc `doc.getString("status")` trả `null` cần được xử lý theo quy tắc schema migration hoặc báo lỗi.
+A missing or mistyped required field is a **data/serialization error** under the domain contract, and should not silently become "order not found". For instance, if `status` is required, `doc.getString("status")` returning `null` should be handled via schema migration rules or by raising an error.
 
-### 3.3. Projection và đọc có điều kiện
+### 3.3. Projections and Conditional Reads
 
-Nếu API chỉ cần `id`, `status` và `createdAt`, có thể dùng projection để giảm dữ liệu trả về:
+If an API only needs `id`, `status`, and `createdAt`, a projection can reduce returned data:
 
 ~~~java
 var doc = mongoOrders
@@ -160,15 +160,15 @@ var doc = mongoOrders
     .first();
 ~~~
 
-Document trả về không chứa field vì **projection đã loại bỏ field** không có nghĩa field đó không tồn tại trong database. Vì vậy DTO dùng cho lookup nên có hợp đồng rõ ràng theo danh sách field đã yêu cầu, tránh dùng mapper của full document cho một projection thiếu dữ liệu.
+A returned document lacking a field because **a projection excluded it** does not mean that field is absent in the database. Therefore, DTOs used for lookups should have explicit contracts matching the requested field list, avoiding reusing a full-document mapper on an incomplete projection.
 
-Trong replica set/sharded cluster, read preference, read concern và đường định tuyến có thể ảnh hưởng khả năng quan sát dữ liệu mới ghi. Một lookup không thấy document trên nguồn đọc có thể là kết quả **chưa nhìn thấy bản ghi mới** trong cấu hình cho phép đọc trễ. Đừng suy ngay thành “đã xóa vĩnh viễn”.
+In a replica set or sharded cluster, read preference, read concern, and routing paths can affect visibility of newly written data. A lookup failing to see a document on a read source may mean **the new record is not yet visible** under a configuration that allows stale reads. Do not jump immediately to "permanently deleted".
 
-## 4. Redis: key không tồn tại khác cache miss, field thiếu và lỗi
+## 4. Redis: Absent Key vs. Cache Miss, Missing Field, and Error
 
-Redis đặc biệt thích hợp cho đọc theo key khi API đã biết key. Tuy nhiên, một lệnh `GET` không biết gì về `OrderView` của Java; nó chỉ đọc giá trị String tại key rồi client giải mã.
+Redis is particularly well suited for key-based reads when the API already knows the key. However, a `GET` command knows nothing about Java's `OrderView`; it merely reads the String value at the key and the client decodes it.
 
-### 4.1. `GET` với Lettuce
+### 4.1. `GET` with Lettuce
 
 ~~~java
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -182,28 +182,28 @@ Optional<String> findRedisString(
 }
 ~~~
 
-Giả sử tên key theo quy ước `order:view:shop-a:<uuid>` và codec String dùng UTF-8. Khi key không có hoặc đã hết TTL, Redis trả nil, client sync thông thường trả Java `null`. Nếu value lưu chuỗi literal `"null"`, kết quả là **String `"null"`**, không phải key vắng mặt. Nếu key đang chứa kiểu dữ liệu khác String, `GET` có thể báo lỗi kiểu dữ liệu (*WRONGTYPE*) thay vì trả null.
+Suppose keys follow the convention `order:view:shop-a:<uuid>` and the String codec uses UTF-8. When the key does not exist or its TTL has expired, Redis returns nil, and a typical sync client returns Java `null`. If the stored value is the literal string `"null"`, the result is **the String `"null"`**, not an absent key. If the key holds a data type other than String, `GET` may raise a type error (*WRONGTYPE*) instead of returning null.
 
-Nếu `GET` dùng cho **cache**, `Optional.empty()` chỉ là **cache miss**. Phải đọc nguồn dữ liệu có thẩm quyền trước khi đưa ra kết luận `NotFound` cho đơn hàng.
+If `GET` is used for a **cache**, `Optional.empty()` is only a **cache miss**. You must read the authoritative data source before concluding `NotFound` for the order.
 
-### 4.2. Redis Hash: phân biệt key và field
+### 4.2. Redis Hash: Distinguishing Key and Field
 
-Với đơn hàng là Hash:
+With an order stored as a Hash:
 
 ~~~text
 HSET order:view:shop-a:123 status NEW total 123456
 HGET order:view:shop-a:123 status   # "NEW"
-HGET order:view:shop-a:123 coupon   # nil nếu field coupon vắng mặt
-HGETALL order:view:shop-a:123      # map các field hiện có
+HGET order:view:shop-a:123 coupon   # nil if coupon field is absent
+HGETALL order:view:shop-a:123      # map of existing fields
 ~~~
 
-`HGET` trả nil khi field không có, kể cả khi **toàn bộ key Hash không tồn tại**. Tương tự, `HGETALL` trả map rỗng nếu key vắng mặt; kiểm tra “map rỗng” phù hợp để nhận biết thiếu một projection bắt buộc nhưng không cho biết vì sao dữ liệu vắng mặt.
+`HGET` returns nil when the field does not exist, even when **the entire Hash key does not exist**. Similarly, `HGETALL` returns an empty map if the key is absent; checking for an "empty map" works to detect a missing required projection, but does not tell you why the data is absent.
 
-Không dùng `EXISTS key` rồi `GET key` với kỳ vọng hai lệnh luôn thấy cùng trạng thái: TTL, eviction hoặc ghi/xóa đồng thời có thể thay đổi key giữa hai request. Nếu thật sự cần chụp trạng thái nguyên tử của nhiều trường/key, phải dùng lệnh/phương thức có bảo đảm nguyên tử phù hợp với mô hình triển khai và Redis Cluster.
+Do not run `EXISTS key` followed by `GET key` expecting both commands to always see the same state: TTL expiration, eviction, or concurrent writes/deletes can alter the key between the two requests. If you genuinely need an atomic snapshot across multiple fields/keys, use commands/methods with appropriate atomicity guarantees for the deployment model and Redis Cluster.
 
-### 4.3. Quy ước value và negative cache
+### 4.3. Value Conventions and Negative Caching
 
-Nếu cache lưu JSON, hãy dùng một envelope hoặc hợp đồng codec rõ ràng:
+If the cache stores JSON, use an explicit envelope or codec contract:
 
 ~~~json
 {
@@ -214,17 +214,17 @@ Nếu cache lưu JSON, hãy dùng một envelope hoặc hợp đồng codec rõ 
 }
 ~~~
 
-Không nên cho rằng `GET` trả String không rỗng là một bản ghi hợp lệ. JSON lỗi, thiếu trường bắt buộc hoặc phiên bản schema không được reader hỗ trợ là **lỗi giải mã hoặc dữ liệu cache không hợp lệ**. Có thể bỏ entry cache hỏng và đọc lại nguồn chính, đồng thời ghi nhận metrics để điều tra.
+Do not assume that `GET` returning a non-empty String means a valid record. Malformed JSON, missing required fields, or a schema version unsupported by the reader are **decoding errors or invalid cache entries**. You can discard the corrupt cache entry and fall back to reading the primary source while recording metrics for investigation.
 
-**Negative caching** là kỹ thuật cache kết quả “không có bản ghi” trong thời gian ngắn để tránh lặp lại nhiều lookup tốn kém. Cần phân biệt rõ sentinel `NOT_FOUND` với payload dữ liệu thật bằng kiểu envelope hoặc namespace riêng; đặt TTL ngắn và xác định cách vô hiệu hóa khi bản ghi vừa được tạo. Nếu không, người dùng có thể nhận 404 trong vài giây sau khi đơn hàng được tạo thành công.
+**Negative caching** is the technique of caching a "no record found" result briefly to avoid repeating expensive lookups. You must clearly distinguish a `NOT_FOUND` sentinel from real data payloads via an envelope type or a separate namespace; set a short TTL and define invalidation when a record is newly created. Otherwise, users may receive 404 responses for several seconds after an order was successfully created.
 
-Các trường hợp `eviction`, replica Redis trễ hoặc cache được cập nhật không đồng bộ đều làm giá trị đọc có thể thiếu/cũ. Một lớp cache không có trách nhiệm đưa ra kết luận cuối cùng về sự tồn tại của bản ghi chính nếu hợp đồng hệ thống không trao quyền đó.
+`eviction`, lagging Redis replicas, or asynchronous cache updates can all cause read values to be missing or stale. A cache layer is not responsible for making the final determination on primary-record existence unless the system contract grants it that authority.
 
-## 5. Cassandra: đọc bằng đủ partition key và kiểm tra hàng
+## 5. Cassandra: Reading with the Full Partition Key and Checking the Row
 
-Cassandra định hướng truy vấn theo **partition key và clustering columns**. Một lời gọi `SELECT` không biết đủ khóa có thể không được chấp nhận hoặc không đi vào đường đọc trực tiếp. Cần thiết kế schema theo lookup trước khi viết DAO.
+Cassandra orients queries around **partition keys and clustering columns**. A `SELECT` call without enough keys may be rejected or fail to hit a direct read path. Design the schema around the lookup before writing the DAO.
 
-### 5.1. Bảng theo khóa định danh
+### 5.1. Table by Identifier Key
 
 ~~~sql
 CREATE TABLE order_by_id (
@@ -236,7 +236,7 @@ CREATE TABLE order_by_id (
 );
 ~~~
 
-Với composite partition key `(tenant_id, order_id)`, cặp giá trị xác định partition/hàng. Đường đọc:
+With composite partition key `(tenant_id, order_id)`, the value pair identifies the partition/row. Read path:
 
 ~~~sql
 SELECT tenant_id, order_id, status, created_at
@@ -245,7 +245,7 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ~~~
 
-Không thể mặc định chỉ `WHERE order_id = ?` cũng tìm nhanh hàng trên toàn bảng, vì `order_id` chỉ là **một phần của composite partition key**. Nếu API tra cứu toàn hệ theo order ID, hãy điều chỉnh key hoặc có thêm bảng truy cập phù hợp; việc nhân bản theo access pattern cần chiến lược đồng bộ.
+You cannot assume `WHERE order_id = ?` alone will look up rows quickly across the table, because `order_id` is only **one part of the composite partition key**. If the API looks up orders globally by order ID, adjust the key or add a suitable lookup table; duplicating data by access pattern requires a synchronization strategy.
 
 ### 5.2. Java Driver: `Row == null`
 
@@ -255,7 +255,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 import java.util.Optional;
 
-// recent statement nên được prepare một lần ở tầng adapter.
+// Statements should be prepared once at the adapter layer.
 final class CassandraOrderReader {
     private final CqlSession session;
     private final PreparedStatement findByKey;
@@ -288,21 +288,21 @@ final class CassandraOrderReader {
 }
 ~~~
 
-Ở đây `one() == null` là **không có hàng** trong kết quả hợp lệ. Khi `row` tồn tại nhưng `status` bị null, đó là lỗi dữ liệu theo ví dụ, **không phải không tìm thấy bản ghi**. Có thể dùng `row.isNull("field")` để phân biệt giá trị null trước khi gọi getter primitive.
+Here `one() == null` means **no row** in a valid result. When `row` exists but `status` is null, that is a data error in this example, **not a missing record**. You can use `row.isNull("field")` to check for null before calling primitive getters.
 
-Phương thức `session.execute(...)` có thể ném exception khi hết timeout, không đủ replica, không có quyền, lỗi protocol hoặc server trả lỗi. Không biến các lỗi này thành `Optional.empty()`. Đặc biệt, timeout đọc không cho phép khẳng định bản ghi không tồn tại.
+`session.execute(...)` can throw exceptions on timeouts, insufficient replicas, authorization failures, protocol errors, or server errors. Do not turn these errors into `Optional.empty()`. In particular, a read timeout does not permit concluding that the record does not exist.
 
-### 5.3. Consistency, TTL và tombstone
+### 5.3. Consistency, TTL, and Tombstones
 
-Cassandra có consistency level của từng thao tác; lựa chọn mức đọc/ghi, replication factor và trạng thái replica quyết định mức bảo đảm nhìn thấy ghi mới. Nếu một lần đọc được thực hiện ở mức cho phép stale data, trạng thái “không tìm thấy” có thể phản ánh **bản sao chưa nhận ghi**. Với bất biến cần đọc sau ghi, phải thiết kế consistency theo yêu cầu, không chỉ tăng timeout.
+Cassandra has per-operation consistency levels; the chosen read/write levels, replication factor, and replica health determine the guarantee of observing recent writes. If a read runs at a level permitting stale data, a "not found" result may reflect **replicas that have not yet received the write**. For invariants requiring read-after-write, design consistency around the requirement rather than just increasing timeouts.
 
-TTL và xóa tạo trạng thái hết hiệu lực/tombstone. Khi dữ liệu hết TTL, kết quả SELECT có thể không còn hàng trong cách nhìn logic, dù dữ liệu vật lý chưa được compaction dọn ngay. Đó không phải lỗi driver. Nếu ứng dụng cần phân biệt “chưa từng tồn tại” với “đã bị xóa”, phải lưu **trạng thái nghiệp vụ/tombstone logic** ở nơi có thẩm quyền hoặc sự kiện xóa; SELECT không tự cho biết lịch sử tồn tại.
+TTLs and deletions create expired states/tombstones. When data expires via TTL, `SELECT` may return no row logically even before compaction physically reclaims disk space. That is not a driver error. If the application needs to distinguish "never existed" from "was deleted", it must store **business state/logical tombstones** in an authoritative store or deletion events; `SELECT` alone does not report existence history.
 
-Với bảng có clustering columns, cần phân biệt query một partition trả nhiều hàng với query một hàng cụ thể. Sử dụng `one()` trên query có thể trả nhiều hàng sẽ lấy **một** hàng và che lỗi thiết kế nếu service muốn tra cứu một thực thể duy nhất.
+For tables with clustering columns, distinguish querying a multi-row partition from querying a specific single row. Calling `one()` on a query that can return multiple rows grabs **one** row and hides a design error if the service intended to look up a unique entity.
 
-## 6. Neo4j: không có record khác với node không có property
+## 6. Neo4j: No Record vs. Node Missing a Property
 
-Trong Neo4j, ứng dụng thường dùng **khóa nghiệp vụ** trên property của node và Cypher `MATCH`. Không nên dùng internal node ID làm ID ổn định xuyên vòng đời dữ liệu. Để tránh trùng định danh theo tenant, có thể tạo uniqueness constraint theo phiên bản Neo4j đang dùng:
+In Neo4j, applications typically use **business keys** on node properties and Cypher `MATCH`. Avoid using internal node IDs as stable IDs across the data lifecycle. To prevent duplicate identifiers within a tenant, create a uniqueness constraint supported by your Neo4j version:
 
 ~~~cypher
 CREATE CONSTRAINT order_tenant_id_unique IF NOT EXISTS
@@ -310,7 +310,7 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.id) IS UNIQUE;
 ~~~
 
-### 6.1. Java Driver: kiểm tra có record trước khi đọc
+### 6.1. Java Driver: Check for a Record Before Reading
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -350,20 +350,20 @@ Optional<OrderView> findNeo4jOrder(
 }
 ~~~
 
-Ví dụ giả sử `o.createdAt` được lưu bằng kiểu Neo4j `datetime` có timezone/offset, tương thích với `asZonedDateTime()` của driver, và `driver` đã được khởi tạo. Nếu dữ liệu thực lưu thời gian bằng chuỗi hoặc số epoch, cần mapper khác. Đường đọc dùng `executeRead` có thể retry transaction do lỗi tạm thời theo chính sách driver; callback không nên có side effect bên ngoài.
+The example assumes `o.createdAt` is stored as a Neo4j `datetime` with timezone/offset compatible with the driver's `asZonedDateTime()`, and that `driver` is already initialized. If actual data stores timestamps as strings or epoch numbers, a different mapper is needed. A read path using `executeRead` can retry transactions on transient errors per driver policy; the callback should have no external side effects.
 
-`result.hasNext() == false` nghĩa là **query không trả record**. Ngược lại, query tìm thấy node nhưng property `status` vắng mặt vẫn trả record với value null; không biến thành `Optional.empty()` nếu status là field bắt buộc. Có thể dùng `single()` khi chắc chắn kết quả đúng một record, nhưng API này ném exception nếu kết quả không đúng cardinality mong đợi; kiểm tra `hasNext()` là cách rõ ràng để thể hiện trường hợp không tìm thấy.
+`result.hasNext() == false` means **the query returned no records**. Conversely, a query that finds the node but lacks the `status` property still returns a record with a null value; do not convert it to `Optional.empty()` if `status` is a required field. `single()` can be used when exactly one record is certain, but that API throws an exception if the cardinality is not exactly one; checking `hasNext()` clearly expresses the not-found case.
 
-### 6.2. Cẩn thận với pattern quan hệ
+### 6.2. Be Careful with Relationship Patterns
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})-[:HAS_ITEM]->(i:OrderItem)
 RETURN o, collect(i) AS items;
 ~~~
 
-Không có kết quả có thể do **đơn hàng không tồn tại** hoặc do **đơn hàng tồn tại nhưng không có relationship `HAS_ITEM`**. Nếu cần biểu diễn đơn hàng rỗng, bắt đầu từ node đơn hàng rồi dùng `OPTIONAL MATCH`:
+Receiving no result could mean **the order does not exist** or **the order exists but has no `HAS_ITEM` relationships**. If you need to represent an empty order, start from the order node and use `OPTIONAL MATCH`:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -371,39 +371,39 @@ OPTIONAL MATCH (o)-[:HAS_ITEM]->(i:OrderItem)
 RETURN o, collect(i) AS items;
 ~~~
 
-Giờ query vẫn có thể trả node `o` kể cả khi danh sách `items` rỗng. Kết quả không còn record mới đủ để nhận biết thiếu node theo khóa. Cần kiểm tra cả index/constraint và điều kiện tenant ở điểm xuất phát; graph traversal có thể tốn kém nếu tìm không đúng điểm bắt đầu.
+Now the query can still return node `o` even when `items` is an empty list. Only having zero records is sufficient to conclude the node for the key is missing. Also check indexes/constraints and tenant conditions at the starting point; graph traversal can become expensive if starting from the wrong anchor.
 
-## 7. Biểu diễn kết quả trong kiến trúc Java
+## 7. Representing Outcomes in Java Architecture
 
-Mục tiêu của tầng repository là tách **sự tồn tại của bản ghi** khỏi **giá trị của từng field** và **lỗi kỹ thuật**. Một hợp đồng đơn giản:
+The goal of the repository layer is to separate **record existence** from **individual field values** and **technical errors**. A simple contract:
 
 ~~~java
 import java.util.Optional;
 
 interface OrderReader {
-    // Trả Optional.empty() chỉ khi lookup hoàn tất nhưng không có đơn.
-    // Lỗi DB, decode, timeout... được báo bằng exception phù hợp.
+    // Returns Optional.empty() only when the lookup completes and no order exists.
+    // DB, decode, timeout errors... are reported via appropriate exceptions.
     Optional<OrderView> findByKey(OrderKey key);
 }
 ~~~
 
-Trong service, chỉ map một kết quả lookup hoàn tất thành `Optional`:
+In the service layer, map only a completed lookup to `Optional`:
 
 ~~~java
 Optional<OrderView> order = reader.findByKey(key);
 if (order.isEmpty()) {
-    // Nhánh nghiệp vụ không tìm thấy.
+    // Not-found business branch.
 } else {
     OrderView view = order.orElseThrow();
-    // Có bản ghi; các field vẫn cần tuân theo hợp đồng DTO.
+    // Record present; fields must still satisfy the DTO contract.
 }
 ~~~
 
-Với `Optional<OrderView>`, **không trả `Optional.of(null)`**; Java sẽ ném `NullPointerException`. `Optional.ofNullable(value)` chỉ phù hợp khi `null` từ driver mang đúng nghĩa “không có bản ghi”, không dùng để che field bắt buộc bị null hoặc lỗi decoder.
+With `Optional<OrderView>`, **do not pass `null` to `Optional.of(null)`**; Java throws `NullPointerException`. `Optional.ofNullable(value)` is only appropriate when `null` from the driver genuinely means "no record", not to mask null required fields or decoder failures.
 
-### 7.1. Khi nào `Optional` không đủ?
+### 7.1. When Is `Optional` Not Enough?
 
-Nếu API phải phân biệt nhiều trạng thái nghiệp vụ, có thể dùng một **result type** rõ ràng hơn:
+If the API must distinguish multiple business states, use an explicit **result type**:
 
 ~~~java
 sealed interface LookupResult<T>
@@ -419,29 +419,29 @@ sealed interface LookupResult<T>
 }
 ~~~
 
-Khi lỗi hạ tầng xảy ra, có thể để exception chuyên biệt đi lên để xử lý ở **error boundary**, hoặc thiết kế thêm biến thể `Unavailable`/`Failure` nếu hợp đồng cần trả lỗi dưới dạng giá trị. Không dùng `NotFound` làm fallback mặc định của mọi exception vì sẽ phá khả năng giám sát và thử lại thao tác.
+When an infrastructure error occurs, you can let a dedicated exception bubble up to an **error boundary**, or add an `Unavailable`/`Failure` variant if the contract requires returning errors as values. Do not use `NotFound` as the default fallback for all exceptions, as that breaks observability and retry handling.
 
-Trong lập trình reactive, cần kiểm tra quy ước của stack: một publisher **hoàn tất rỗng** có thể biểu diễn không tìm thấy, còn lỗi phải qua error channel. Không dùng operator bắt mọi lỗi rồi chuyển thành empty nếu API cần phân biệt “không có bản ghi” với “database đang gặp sự cố”.
+In reactive programming, verify your stack's conventions: a publisher **completing empty** can represent not found, while errors must travel through the error channel. Do not use operators that catch all errors and convert them to empty if the API must distinguish "record absent" from "database outage".
 
-### 7.2. Phân biệt bản ghi vắng mặt và dữ liệu sai định dạng
+### 7.2. Distinguishing an Absent Record from Malformed Data
 
-Một mapper có thể phân loại:
+A mapper can classify inputs as follows:
 
-| Đầu vào từ driver | Kết quả Java | Ý nghĩa |
+| Driver input | Java outcome | Meaning |
 | --- | --- | --- |
-| Không có document/row/record hoặc Redis nil tại **nguồn có thẩm quyền** | `Optional.empty()` hoặc `NotFound` | Lookup thành công, không có dữ liệu theo key |
-| Có bản ghi với field tùy chọn thiếu | `Optional.of(DTO)` với field tùy chọn theo quy tắc | Bản ghi tồn tại |
-| Có bản ghi nhưng thiếu field bắt buộc | Exception mapping/schema hoặc kết quả `InvalidData` riêng | Dữ liệu hỏng/không tương thích |
-| Timeout, permission, handshake, connection lỗi | Exception kỹ thuật hoặc `Unavailable` | Chưa xác định bản ghi tồn tại hay không |
-| Redis cache miss | Cache miss nội bộ; tiếp tục lookup nguồn chính | Chưa kết luận về bản ghi chính |
+| No document/row/record or Redis nil at the **authoritative source** | `Optional.empty()` or `NotFound` | Lookup succeeded, no data for key |
+| Record present with optional field missing | `Optional.of(DTO)` with optional field handled per rules | Record exists |
+| Record present but missing a required field | Mapping/schema exception or separate `InvalidData` result | Corrupt/incompatible data |
+| Timeout, permission, handshake, connection error | Technical exception or `Unavailable` | Indeterminate whether record exists |
+| Redis cache miss | Internal cache miss; continue lookup at primary source | No conclusion yet on primary record |
 
-Nếu hệ thống cần diễn đạt “đã bị xóa” riêng, nên lưu trạng thái `DELETED` hoặc event xóa ở nguồn đáng tin cậy. `null` từ một truy vấn không cho biết bản ghi chưa từng tồn tại hay đã bị xóa trước đây.
+If the system needs to express "deleted" separately, store a `DELETED` status or deletion event in a trusted store. `null` from a query does not distinguish whether a record never existed or was previously deleted.
 
-## 8. Đưa kết quả lookup ra REST API
+## 8. Exposing Lookup Results in a REST API
 
-Trong HTTP API, `404 Not Found` thường phù hợp khi khóa hợp lệ nhưng **không có tài nguyên có thể truy cập** theo hợp đồng. `200 OK` phù hợp khi tìm thấy bản ghi; `204 No Content` không phải cách mặc định để nói “không có tài nguyên” ở một endpoint lấy đơn theo ID.
+In an HTTP API, `404 Not Found` is usually appropriate when the key is valid but **no accessible resource exists** under the contract. `200 OK` fits when the record is found; `204 No Content` is not the standard way to indicate "resource missing" on a get-by-ID endpoint.
 
-Ví dụ Spring Web MVC:
+Spring Web MVC example:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -472,41 +472,41 @@ final class OrderController {
 }
 ~~~
 
-`TenantContext` ở đây là abstraction lấy tenant từ thông tin đã xác thực, không phải class có sẵn trong Spring; ứng dụng triển khai theo cơ chế authorization của mình. Khi chuỗi path không parse được thành UUID, Spring thường xử lý thành lỗi yêu cầu không hợp lệ, phù hợp với HTTP 400 theo cấu hình handler. Với exception database, hệ thống nên có error handler trả mã phù hợp như 503 cho tình huống tạm thời không thể phục vụ, thay vì để exception bị đổi thành 404.
+`TenantContext` here is an application abstraction extracting the tenant from authenticated credentials, not a built-in Spring class; applications implement it according to their authorization mechanism. When the path string cannot be parsed as a UUID, Spring typically handles it as an invalid request error, fitting HTTP 400 depending on handler configuration. For database exceptions, the system should have an error handler returning an appropriate code such as 503 for temporary unavailability instead of letting exceptions turn into 404.
 
-### 8.1. Bảng ánh xạ tình huống sang hành vi API
+### 8.1. Mapping Scenarios to API Behavior
 
-| Tình huống | Hành vi có thể chọn | Giải thích |
+| Scenario | Possible behavior | Explanation |
 | --- | --- | --- |
-| Khóa có định dạng sai | `400 Bad Request` | Client phải sửa đầu vào |
-| Khóa hợp lệ, lookup tại nguồn có thẩm quyền không thấy | `404 Not Found` | Không tìm thấy tài nguyên trong scope được phép |
-| Tài nguyên đã bị xóa và API có chính sách lưu tombstone nghiệp vụ | `404` hoặc `410 Gone` theo hợp đồng | Chỉ chọn `410` khi **biết chắc** tài nguyên đã từng tồn tại và bị xóa |
-| User chưa xác thực | `401 Unauthorized` | Cần xác thực theo hợp đồng bảo mật |
-| User không có quyền | `403 Forbidden` hoặc `404` nếu muốn tránh tiết lộ sự tồn tại | Quyết định bảo mật nhất quán; không dùng khác biệt response để làm lộ tenant khác |
-| Timeout hoặc datastore không sẵn sàng | `503 Service Unavailable` / mã 5xx thích hợp | Không kết luận “không tồn tại”; client có thể retry theo chính sách |
-| Bản ghi có field bắt buộc hỏng | 5xx hoặc lỗi nội bộ được phân loại | Cần sửa dữ liệu/schema, không biến thành 404 |
+| Malformed key | `400 Bad Request` | Client must fix input |
+| Valid key, lookup at authoritative source finds nothing | `404 Not Found` | Resource not found within permitted scope |
+| Resource deleted and API policy keeps a business tombstone | `404` or `410 Gone` per contract | Choose `410` only when **certain** the resource existed and was deleted |
+| Unauthenticated user | `401 Unauthorized` | Authentication required per security contract |
+| Unauthorized user | `403 Forbidden`, or `404` to avoid leaking existence | Consistent security decision; do not leak cross-tenant existence via response differences |
+| Datastore timeout or unavailable | `503 Service Unavailable` / suitable 5xx | Do not conclude "does not exist"; client may retry per policy |
+| Record has corrupt required field | 5xx or classified internal error | Data/schema needs fixing, do not convert to 404 |
 
-Các mã HTTP trên là gợi ý thiết kế, cần thống nhất theo hợp đồng API hiện có. Nếu dữ liệu chỉ là projection hoặc cache, trạng thái miss tại chúng **không tự động** được dùng để tạo HTTP 404.
+The HTTP codes above are design guidelines and should align with existing API contracts. If data comes only from a projection or cache, a miss there must **not automatically** produce an HTTP 404.
 
-## 9. Đọc qua cache, projection và nhất quán cuối cùng
+## 9. Reading Through Cache, Projections, and Eventual Consistency
 
-Một kiến trúc NoSQL thường phối hợp nhiều kho: MongoDB là nguồn chính lưu đơn hàng, Redis cache bản xem nhanh, Cassandra lưu bảng đọc theo customer và Neo4j phục vụ quan hệ. Ở đây, **“không tìm thấy” tại một kho không chứng minh toàn bộ hệ không có đơn**.
+A NoSQL architecture often coordinates multiple stores: MongoDB as the primary store for orders, Redis caching quick views, Cassandra storing customer read tables, and Neo4j serving relationships. Here, **"not found" in one store does not prove the entire system lacks the order**.
 
-### 9.1. Quy trình cache-aside đúng nghĩa
+### 9.1. Proper Cache-Aside Flow
 
 ~~~mermaid
 flowchart TD
     A["GET /orders/{id}"] --> B["Redis GET cache key"]
-    B --> C{"Cache hit hợp lệ?"}
-    C -->|Có| D["Trả dữ liệu cache theo freshness policy"]
-    C -->|Không| E["Đọc kho có thẩm quyền"]
-    E --> F{"Nguồn chính trả gì?"}
-    F -->|Tìm thấy| G["Ghi cache với TTL rồi trả bản ghi"]
-    F -->|Không tìm thấy| H["Trả NotFound; có thể negative-cache ngắn hạn"]
-    F -->|Lỗi / timeout| I["Báo lỗi; không suy thành NotFound"]
+    B --> C{"Valid cache hit?"}
+    C -->|Yes| D["Return cached data per freshness policy"]
+    C -->|No| E["Read authoritative store"]
+    E --> F{"What did primary source return?"}
+    F -->|Found| G["Write cache with TTL and return record"]
+    F -->|Not found| H["Return NotFound; optionally short-term negative-cache"]
+    F -->|Error / timeout| I["Report error; do not infer NotFound"]
 ~~~
 
-Pseudocode Java:
+Java pseudocode:
 
 ~~~java
 Optional<OrderView> findOrderWithCache(OrderKey key) {
@@ -514,11 +514,11 @@ Optional<OrderView> findOrderWithCache(OrderKey key) {
         Optional<OrderView> cached = cache.read(key);
         if (cached.isPresent()) return cached;
     } catch (CacheReadException ex) {
-        // Chính sách best-effort: ghi metrics và tiếp tục đọc nguồn chính.
+        // Best-effort policy: record metrics and continue reading primary source.
         metrics.cacheReadFailure();
     }
 
-    // Chỉ nguồn chính được quyết định NotFound ở flow này.
+    // Only the primary source determines NotFound in this flow.
     Optional<OrderView> source = orderSource.findByKey(key);
 
     if (source.isPresent()) {
@@ -532,75 +532,75 @@ Optional<OrderView> findOrderWithCache(OrderKey key) {
 }
 ~~~
 
-Đây là pseudocode thể hiện chính sách, `cache`, `orderSource`, `metrics` và `CACHE_TTL` là abstraction của ứng dụng. Logic này **không tự giải quyết race condition**: bản ghi có thể bị xóa giữa lúc nguồn chính trả dữ liệu và cache ghi; cần TTL phù hợp, invalidation sau write, version hoặc cơ chế đồng bộ theo mức nhất quán được yêu cầu.
+This is pseudocode illustrating policy; `cache`, `orderSource`, `metrics`, and `CACHE_TTL` are application abstractions. This logic **does not by itself solve race conditions**: a record could be deleted between when the primary source returns data and when the cache writes; you need suitable TTLs, post-write invalidation, versioning, or synchronization aligned with required consistency.
 
-Nếu cache dùng negative entry, `cache.read` không thể chỉ trả `Optional<OrderView>` nếu cần phân biệt “cache chưa có key” với “cache đã biết NotFound”. Hãy dùng envelope/result riêng như `CacheHit<OrderView>`, `NegativeHit` và `CacheMiss`, với TTL và chính sách vô hiệu hóa rõ ràng.
+If the cache uses negative entries, `cache.read` cannot return just `Optional<OrderView>` if you need to distinguish "cache does not have key" from "cache knows NotFound". Use a dedicated envelope/result such as `CacheHit<OrderView>`, `NegativeHit`, and `CacheMiss`, with clear TTL and invalidation policies.
 
-### 9.2. Projection chưa cập nhật
+### 9.2. Unupdated Projections
 
-Giả sử tạo đơn thành công ở MongoDB, sau đó sự kiện bất đồng bộ cập nhật Cassandra `orders_by_customer` và graph Neo4j. Trong vài giây, đọc Cassandra hoặc Neo4j có thể không thấy đơn mới; đó là **độ trễ của projection**.
+Suppose an order is created in MongoDB, and then an asynchronous event updates Cassandra `orders_by_customer` and the Neo4j graph. For a few seconds, reads from Cassandra or Neo4j may not see the new order; that is **projection lag**.
 
-Nếu API yêu cầu xác nhận đơn vừa tạo, nên đọc lại từ nguồn có thẩm quyền hoặc sử dụng cơ chế **read-your-writes** được thiết kế phù hợp. Nếu API công bố eventual consistency, có thể hiển thị trạng thái đang đồng bộ hoặc thông tin lần đồng bộ gần nhất. Không tự coi kết quả trống của projection là bằng chứng đơn hàng không tồn tại ở nguồn chính.
+If an API requires confirming a newly created order, read back from the authoritative source or use a properly designed **read-your-writes** mechanism. If the API advertises eventual consistency, it can display a syncing status or last-synced metadata. Never treat an empty projection result as proof that the order does not exist in the primary source.
 
-### 9.3. Read consistency ảnh hưởng độ tin cậy của NotFound
+### 9.3. How Read Consistency Affects Reliability of NotFound
 
-| Kho | Điểm cần kiểm tra khi đọc không thấy bản ghi |
+| Store | What to inspect when a read finds no record |
 | --- | --- |
-| MongoDB | Read preference/read concern, primary/secondary, write concern và replication lag |
-| Redis | TTL, eviction, cache invalidation, replica và khả năng cache được xây dựng lại |
-| Cassandra | Consistency level, replication factor, trạng thái replica, TTL/tombstone và đường query theo partition key |
-| Neo4j | Routing/read replica, transaction/bookmark khi cần đọc sau ghi và trạng thái projection graph |
+| MongoDB | Read preference/read concern, primary/secondary, write concern, and replication lag |
+| Redis | TTL, eviction, cache invalidation, replicas, and whether cache can be rebuilt |
+| Cassandra | Consistency level, replication factor, replica health, TTL/tombstones, and partition-key query path |
+| Neo4j | Routing/read replicas, transactions/bookmarks when read-after-write is needed, and graph projection status |
 
-Muốn đưa ra kết luận NotFound với bảo đảm mạnh, phải chứng minh nguồn đọc và mức nhất quán được cấu hình đáp ứng **hợp đồng nghiệp vụ cụ thể**. Không có một mức nhất quán chung tối ưu cho mọi đường đọc; danh sách gợi ý sản phẩm có thể chấp nhận trễ, còn kiểm tra quyền truy cập hoặc tồn kho thường cần chính sách chặt hơn.
+To return `NotFound` with strong guarantees, you must prove that the configured read source and consistency level satisfy the **specific business contract**. There is no single consistency level optimal for all read paths; product recommendation lists can tolerate lag, whereas access control or inventory checks typically require stricter policies.
 
-## 10. Lỗi đọc, retry và quan sát vận hành
+## 10. Read Errors, Retries, and Operational Observability
 
-Thao tác đọc thường idempotent ở nghĩa không tạo thay đổi dữ liệu, nhưng retry vẫn tiêu tốn tài nguyên và có thể làm quá tải cluster đang gặp sự cố. Hãy phân loại exception, đặt **deadline**, giới hạn số lần retry, dùng backoff có jitter nếu phù hợp và tránh retry lỗi không thể phục hồi như thiếu quyền.
+Reads are usually idempotent in the sense of not mutating data, yet retries still consume resources and can overload a struggling cluster. Classify exceptions, set **deadlines**, bound retry counts, use jittered backoff where appropriate, and avoid retrying non-recoverable errors like missing permissions.
 
-| Sự kiện | Có coi là NotFound? | Hành động hợp lý |
+| Event | Treat as NotFound? | Appropriate action |
 | --- | --- | --- |
-| Query hoàn tất và không có record tại nguồn có thẩm quyền | Có, theo consistency contract | Trả result thiếu bản ghi |
-| Timeout khi chờ response | Không | Phân loại lỗi tạm thời, retry có giới hạn/ghi metrics |
-| Kết nối bị từ chối, cluster unavailable | Không | Phát hiện sự cố, circuit breaker nếu có, phản hồi lỗi dịch vụ |
-| Lỗi auth/ACL | Không | Kiểm tra credential/permission, không retry vô hạn |
-| Lỗi decode JSON/BSON/CQL/Bolt | Không | Ghi nhận dữ liệu/schema không tương thích, xử lý theo hợp đồng |
-| Cache key đã hết TTL | Không, nếu cache không có thẩm quyền | Đọc lại nguồn chính, theo dõi cache hit/miss |
-| Replica/secondary chưa có dữ liệu mới | Có thể thấy NotFound tạm thời | Xem mức nhất quán, routing và nhu cầu read-after-write |
+| Query completes with no record at authoritative source | Yes, per consistency contract | Return missing-record outcome |
+| Timeout waiting for response | No | Classify as transient error, bounded retry/record metrics |
+| Connection refused, cluster unavailable | No | Detect incident, circuit breaker if present, return service error |
+| Auth/ACL error | No | Check credentials/permissions, do not retry indefinitely |
+| JSON/BSON/CQL/Bolt decode error | No | Record incompatible data/schema, handle per contract |
+| Cache key expired TTL | No, if cache is not authoritative | Fall back to primary source, track cache hit/miss |
+| Replica/secondary lacks new data | May observe temporary NotFound | Review consistency level, routing, and read-after-write needs |
 
-Để phân tích hệ thống cần đo riêng:
+To analyze the system, measure separately:
 
-- `lookup_found_total`: số lookup thành công, trả bản ghi.
-- `lookup_not_found_total`: số lookup thành công nhưng không có bản ghi theo key.
-- `lookup_error_total` với nhãn phân loại lỗi kỹ thuật; không gắn ID thô làm label metric vì cardinality rất cao.
-- `lookup_latency` theo backend và operation, ưu tiên p95/p99.
-- `cache_hit_total`, `cache_miss_total` và `cache_error_total` để không lẫn miss cache với NotFound nguồn chính.
+- `lookup_found_total`: successful lookups returning a record.
+- `lookup_not_found_total`: successful lookups finding no record for the key.
+- `lookup_error_total` with technical error classification labels; do not attach raw IDs as metric labels due to high cardinality.
+- `lookup_latency` by backend and operation, prioritizing p95/p99.
+- `cache_hit_total`, `cache_miss_total`, and `cache_error_total` so cache misses are not conflated with primary-source NotFound.
 
-Trong log, có thể ghi correlation ID, backend, operation và loại lỗi; **không log toàn bộ dữ liệu nhạy cảm** hoặc khóa tenant/order theo cách gây lộ thông tin. Trên đường request, log một lỗi nhiều lần ở các tầng có thể làm nhiễu; nên có một ranh giới chịu trách nhiệm ghi nhận phù hợp.
+In logs, you can record correlation ID, backend, operation, and error category; **do not log full sensitive payloads** or tenant/order keys in ways that leak data. Along a request path, logging the same error multiple times across layers creates noise; establish a clear responsibility boundary for logging.
 
-## 11. Kiểm thử thiết kế lookup
+## 11. Testing Lookup Design
 
-Một hàm `findByKey` cần kiểm thử cả **kết quả âm** và **lỗi thật** bằng driver/cấu hình tương ứng, không chỉ test nhánh happy path:
+A `findByKey` function must be tested for both **negative outcomes** and **real failures** with corresponding drivers/configurations, not just the happy path:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| ID hợp lệ và tồn tại | `Found` / `Optional.of(view)`, field được map đúng |
-| ID hợp lệ nhưng chưa từng tồn tại | `NotFound` / `Optional.empty()`, API 404 theo hợp đồng |
-| ID tồn tại ở tenant A nhưng request thuộc tenant B | Không trả dữ liệu tenant A; status theo chính sách 403/404 |
-| MongoDB document có field tùy chọn thiếu | Vẫn là Found với field tùy chọn xử lý đúng |
-| Cassandra có Row nhưng `status` null sai schema | Báo lỗi dữ liệu, không trả NotFound |
-| Redis key cache hết TTL | Chuyển đọc nguồn chính; không kết luận 404 từ cache miss |
-| Neo4j Order có node nhưng không có `HAS_ITEM` | Trả Order với items rỗng nếu hợp đồng cho phép, dùng `OPTIONAL MATCH` |
-| Mất kết nối hoặc timeout đến nguồn chính | Báo lỗi 5xx thích hợp; không trả `Optional.empty()` |
-| Cache có payload sai version/codec | Không trả giá trị hỏng; báo lỗi hoặc bỏ entry rồi đọc nguồn chính |
-| Tạo đơn rồi đọc ngay qua replica/projection | Quan sát mức nhất quán đã công bố, không giả định đồng bộ tức thời |
-| Hai luồng tạo/xóa và GET đồng thời | Kết quả phù hợp chính sách; không trả dữ liệu tenant khác hoặc cache quá cũ vượt TTL |
+| Valid, existing ID | `Found` / `Optional.of(view)`, fields mapped accurately |
+| Valid ID that has never existed | `NotFound` / `Optional.empty()`, API 404 per contract |
+| ID exists in tenant A, request from tenant B | Must not return tenant A's data; status 403/404 per policy |
+| MongoDB document missing an optional field | Still Found with optional field handled properly |
+| Cassandra has Row but `status` is null violating schema | Data error reported, does not return NotFound |
+| Redis cache key TTL expired | Falls back to primary source; does not conclude 404 from cache miss |
+| Neo4j Order has node but no `HAS_ITEM` | Returns Order with empty items if contract allows, using `OPTIONAL MATCH` |
+| Connection loss or timeout to primary source | Returns appropriate 5xx error; does not return `Optional.empty()` |
+| Cache has payload with wrong version/codec | Does not return corrupt value; reports error or drops entry and reads primary source |
+| Create order then immediately read via replica/projection | Observes advertised consistency level, does not assume instant sync |
+| Concurrent create/delete and GET | Result matches policy; never returns another tenant's data or stale cache past TTL |
 
-Nên chạy test tích hợp với MongoDB replica set nếu sử dụng read preference/transaction, Redis Cluster nếu dùng hash slot, Cassandra nhiều replica nếu yêu cầu nhất quán và Neo4j topology phù hợp khi dùng routing/bookmark. Một test với database đơn lẻ chỉ kiểm tra một phần hành vi.
+Run integration tests against a MongoDB replica set if using read preferences/transactions, Redis Cluster if using hash slots, multi-replica Cassandra if requiring consistency, and an appropriate Neo4j topology when using routing/bookmarks. Single-node database tests verify only part of the behavior.
 
-### 11.1. Ví dụ kiểm thử phân biệt missing và failure
+### 11.1. Example Test Distinguishing Missing vs. Failure
 
 ~~~java
-// Pseudocode unit test ở tầng repository; fake backend chỉ minh họa.
+// Repository-layer unit test pseudocode; fakeBackend is illustrative only.
 var key = new OrderKey("shop-a", orderId);
 
 fakeBackend.returnNoRecord();
@@ -611,25 +611,25 @@ assertThrows(DataAccessTimeoutException.class,
              () -> reader.findByKey(key));
 ~~~
 
-Điểm cần kiểm tra là **timeout không được chuyển thành empty**. Trong integration test, sử dụng exception thật của driver rồi map sang lỗi hệ thống phù hợp; ví dụ trên dùng tên kiểu test minh họa, không phải API có sẵn ở mọi stack.
+The key check is that **a timeout must not be turned into empty**. In integration tests, use real driver exceptions and map them to appropriate system errors; the example above uses illustrative test names, not APIs built into every stack.
 
-## 12. Bài tập ứng dụng: API đọc đơn qua bốn kho
+## 12. Applied Exercise: Order Lookup API Across Four Stores
 
-Hệ thống Java có MongoDB làm nguồn chính cho đơn hàng, Redis lưu cache theo key, Cassandra lưu bảng `order_by_id` để phục vụ một số truy vấn phân tán, còn Neo4j lưu quan hệ giữa Order, Customer và Item. API yêu cầu `GET /orders/{orderId}` hỗ trợ nhiều tenant.
+A Java system uses MongoDB as the primary source for orders, Redis for key-based caching, Cassandra for an `order_by_id` table serving certain distributed queries, and Neo4j for relationships among Order, Customer, and Item. The API requires `GET /orders/{orderId}` supporting multi-tenancy.
 
-Hãy thiết kế với các bước:
+Design the solution in these steps:
 
-1. **Chọn định dạng khóa:** tạo kiểu `OrderKey`, quy định cách lưu UUID và tenant trong MongoDB, Redis, Cassandra và Neo4j.
-2. **Viết bốn hàm lookup:** mỗi hàm trả rõ Found/NotFound và để lỗi kỹ thuật được nhận diện; làm rõ Redis chỉ là cache hay nguồn chính trong từng luồng.
-3. **Thử các trường hợp field thiếu:** MongoDB thiếu `couponCode`, Cassandra thiếu `status`, Neo4j không có relationship `HAS_ITEM`; quyết định hành vi cho từng trường hợp.
-4. **Thiết kế REST mapping:** ID sai định dạng, khóa không tồn tại, dữ liệu tenant khác, database timeout và schema hỏng phải được xử lý riêng.
-5. **Thêm cache-aside:** chứng minh cache miss dẫn đến đọc MongoDB, có TTL, invalidation và xử lý negative cache khi tạo đơn mới.
-6. **Kiểm thử eventual consistency:** giả lập sự kiện cập nhật Cassandra/Neo4j đến chậm và xác định API nào được phép trả trạng thái chưa đồng bộ.
+1. **Choose key formats:** create an `OrderKey` type and define how UUID and tenant are stored in MongoDB, Redis, Cassandra, and Neo4j.
+2. **Write four lookup functions:** each explicitly returning Found/NotFound while surfacing technical errors; clarify whether Redis is only a cache or an authoritative source in each flow.
+3. **Test missing-field cases:** MongoDB missing `couponCode`, Cassandra missing `status`, Neo4j lacking a `HAS_ITEM` relationship; decide behavior for each case.
+4. **Design REST mapping:** malformed ID, non-existent key, cross-tenant data, database timeout, and corrupt schema must each be handled distinctly.
+5. **Add cache-aside:** demonstrate that a cache miss reads MongoDB, with TTL, invalidation, and negative-cache handling when creating a new order.
+6. **Test eventual consistency:** simulate delayed update events reaching Cassandra/Neo4j and specify which APIs are permitted to return unsynchronized state.
 
-Kết quả cần đánh giá bằng tính đúng đắn của dữ liệu và **nghĩa của việc không tìm thấy**, không chỉ bằng số lượng request thành công. Một API trả 404 ngay khi Redis bị timeout có vẻ “nhanh” nhưng đã trộn lỗi hạ tầng với kết luận nghiệp vụ sai.
+Evaluate the result by data correctness and **the semantics of not-found**, not merely the count of successful requests. An API that returns 404 as soon as Redis times out may seem "fast", but it mixes infrastructure failure with a wrong business conclusion.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Key Principles to Remember
 
-Đọc theo khóa là thao tác đơn giản về cú pháp, nhưng tính đúng đắn phụ thuộc vào **mô hình định danh, nguồn đọc, schema và khả năng quan sát dữ liệu**. MongoDB trả `null` khi `first()` không thấy document; Redis trả nil khi key hoặc hash field không tồn tại; Cassandra trả không có `Row` khi query không có hàng; Neo4j trả không có `Record` khi `MATCH` không khớp. **Không có bản ghi**, **bản ghi thiếu field**, **cache miss** và **lỗi đọc** là các tình huống khác nhau.
+Reading by key is syntactically simple, yet correctness depends on **the identifier model, read source, schema, and data visibility**. MongoDB returns `null` when `first()` finds no document; Redis returns nil when a key or hash field does not exist; Cassandra returns no `Row` when a query has no matching row; Neo4j returns no `Record` when `MATCH` finds no match. **No record**, **record missing a field**, **cache miss**, and **read error** are distinct situations.
 
-Trong Java, hãy biểu diễn NotFound rõ ràng bằng `Optional` hoặc result type chuyên biệt, để timeout/exception theo đường xử lý lỗi, xác định tenant và ID từ nguồn tin cậy, và chỉ chuyển thành HTTP 404 khi có bằng chứng phù hợp từ nguồn có thẩm quyền. Cách làm này giúp các hệ MongoDB, Redis, Cassandra và Neo4j phục vụ API nhất quán về mặt nghiệp vụ ngay cả khi dữ liệu được cache, nhân bản hoặc đồng bộ bất đồng bộ.
+In Java, express `NotFound` explicitly using `Optional` or a dedicated result type, let timeouts/exceptions follow the error-handling path, derive tenant and ID from trusted sources, and only map to HTTP 404 with proper evidence from an authoritative source. This keeps MongoDB, Redis, Cassandra, and Neo4j serving business-consistent APIs even when data is cached, replicated, or synchronized asynchronously.

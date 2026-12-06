@@ -1,115 +1,115 @@
-# Gắn hoặc tách container khỏi mạng
+# Attaching or Detaching Containers from a Network
 
-Trong một hệ thống nhiều container, ứng dụng web có thể cần truy cập mạng phía người dùng và một mạng nội bộ chứa database. Một container công cụ cần được gắn tạm vào mạng backend để chẩn đoán, rồi phải được tách ra khi công việc hoàn tất. Những thao tác đó không nhất thiết yêu cầu build lại Docker image: Docker có thể **gắn (connect) hoặc tách (disconnect) một container đang chạy khỏi user-defined network**.
+In a multi-container system, a web application may need access to a user-facing network and an internal network hosting a database. A diagnostic container may need to be attached temporarily to a backend network for troubleshooting, then detached once the investigation finishes. These operations do not require rebuilding a Docker image: Docker can **connect or disconnect a running container from a user-defined network**.
 
-Hai lệnh trọng tâm là `docker network connect NETWORK CONTAINER` và `docker network disconnect NETWORK CONTAINER`. Chúng thay đổi **network endpoint của container**, không thay nội dung image, không tự thêm quyền xác thực ứng dụng và cũng không tự tạo ánh xạ cổng từ container ra host.
+The two central commands are `docker network connect NETWORK CONTAINER` and `docker network disconnect NETWORK CONTAINER`. They modify a **container's network endpoints** without altering image contents, adding application authentication, or creating host port mappings.
 
-Bài thuộc chương **Mạng container** của module Docker, liên hệ với Docker Engine, bridge driver, network namespace, DNS nội bộ, Compose, network isolation, bảo mật và vận hành. Người học sẽ thấy trực tiếp cách kết nối đến một dịch vụ **xuất hiện hoặc biến mất** khi thay đổi tư cách thành viên mạng, cũng như cách xác minh hiện trạng thay vì dựa vào giả định.
+This lesson belongs to the **Container Networking** chapter of the Docker module, tying into Docker Engine, the bridge driver, network namespaces, embedded DNS, Compose, network isolation, security, and operations. Learners will directly observe connectivity to a service **appear or disappear** as network membership changes, and verify actual state rather than relying on assumptions.
 
-> **Môi trường:** Ví dụ dùng Linux container trên Docker Engine/Docker Desktop và hai user-defined bridge network trên **cùng Docker daemon**. Các lệnh chạy với Docker CLI, không yêu cầu chỉnh firewall host hoặc quyền quản trị mạng bên ngoài. Chỉ tạo/xóa những đối tượng có tiền tố `net-lab-`; không thực hiện các thao tác tách mạng trên workload production.
+> **Environment:** Examples use Linux containers on Docker Engine/Docker Desktop and two user-defined bridge networks on the **same Docker daemon**. Commands run via the Docker CLI without requiring host firewall edits or external network admin rights. Create/remove only objects prefixed with `net-lab-`; never run detachment operations on live production workloads.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **network** với **endpoint**, **IP theo từng mạng**, **DNS alias** và **host port publishing**.
-2. Dùng `docker network create`, `docker network connect` và `docker network disconnect` đúng thứ tự.
-3. Quan sát một container tham gia **nhiều mạng đồng thời**, mỗi mạng có IP và tên phân giải trong phạm vi riêng.
-4. Kiểm tra trạng thái kết nối bằng `docker network inspect`, `docker inspect`, DNS và HTTP.
-5. Biết khi nào cần `--alias`, `--ip` hay `--gw-priority`, đồng thời hiểu các rủi ro cấu hình tĩnh.
-6. Khai báo topology ổn định bằng Docker Compose thay vì dựa vào thao tác CLI tạm thời có thể bị mất khi service được tạo lại.
-7. Tránh tách nhầm container khỏi mạng duy nhất mà nó cần, gây gián đoạn kết nối đang hoạt động.
+1. Distinguish a **network** from an **endpoint**, **per-network IPs**, **DNS aliases**, and **host port publishing**.
+2. Use `docker network create`, `docker network connect`, and `docker network disconnect` in the proper order.
+3. Observe a container attached to **multiple networks simultaneously**, each with its own IP and scoped name resolution.
+4. Verify connectivity state using `docker network inspect`, `docker inspect`, DNS, and HTTP.
+5. Know when `--alias`, `--ip`, or `--gw-priority` are needed, along with the risks of static configuration.
+6. Declare stable topologies in Docker Compose instead of relying on temporary CLI changes that can be lost when services recreate.
+7. Avoid accidentally detaching a container from the only network it depends on, which disrupts active connections.
 
-## 2. Network membership thực sự là gì?
+## 2. What Is Network Membership Really?
 
-Mỗi Docker network có một driver và cấu hình riêng như subnet, gateway, DNS hoặc các option dành cho driver. Một container có thể có **nhiều kết nối mạng**, giống như một máy có nhiều network interface. Mỗi lần gắn vào một mạng thích hợp, Docker thiết lập endpoint của container trên mạng đó và cấp IP tương ứng theo cơ chế IPAM.
+Each Docker network has its own driver and configuration, such as subnet, gateway, DNS, or driver options. A container can hold **multiple network attachments**, much like a machine with multiple network interfaces. Whenever it attaches to a compatible network, Docker creates an endpoint on that network and assigns an IP via IPAM.
 
 ```mermaid
 flowchart LR
-    U["Người dùng hoặc proxy"] --> FRONT["Network front<br/>user-defined bridge"]
-    FRONT --> WEB["Container web<br/>endpoint front: IP A"]
-    WEB -->|"endpoint back: IP B"| BACK["Network back<br/>user-defined bridge"]
-    BACK --> DB["Container db<br/>endpoint back: IP C"]
+    U["User or proxy"] --> FRONT["Network front<br/>user-defined bridge"]
+    FRONT --> WEB["Container web<br/>front endpoint: IP A"]
+    WEB -->|"back endpoint: IP B"| BACK["Network back<br/>user-defined bridge"]
+    BACK --> DB["Container db<br/>back endpoint: IP C"]
     DEBUG["Container debug"] -. "docker network connect back debug" .-> BACK
-    DEBUG -. "docker network disconnect back debug" .-> OUT["Không còn endpoint back"]
+    DEBUG -. "docker network disconnect back debug" .-> OUT["No longer has back endpoint"]
 ```
 
-Trong ví dụ:
+In this example:
 
-- Container `web` nằm trên cả hai mạng, có thể gọi frontend và backend trong phạm vi policy tương ứng.
-- Container `db` chỉ nằm trên backend network, **không cần publish cổng database ra host** để web truy cập.
-- Container debug chỉ được kết nối backend khi có nhu cầu; tách mạng sẽ làm mất đường trực tiếp và tên DNS của backend qua mạng đó.
-- Việc cùng tham gia network giúp container có khả năng truyền gói tin phù hợp nhưng **không thay thế xác thực, mã hóa hoặc quyền truy cập ở tầng ứng dụng**.
+- Container `web` sits on both networks and can call frontend and backend within applicable policies.
+- Container `db` sits only on the backend network and **does not need its database port published to the host** for `web` to reach it.
+- The debug container joins backend only when needed; disconnecting it removes direct reachability and backend DNS names over that network.
+- Sharing a network gives containers packet transport where permitted, but **does not replace application-layer authentication, encryption, or access control**.
 
-### 2.1. Một container, nhiều endpoint
+### 2.1. One Container, Multiple Endpoints
 
-Khi gắn container `web` vào mạng khác, Docker **không tạo container thứ hai** và không rebuild image. Container cũ được bổ sung endpoint mạng và đường đi tương ứng.
+When attaching `web` to another network, Docker **does not create a second container** or rebuild the image. The existing container receives an additional network endpoint and corresponding route.
 
-| Thành phần | Ví dụ | Có thay đổi khi connect/disconnect? |
+| Component | Example | Changes on connect/disconnect? |
 | --- | --- | --- |
-| Image | `busybox:1.36` | Không |
-| Container ID và process | `net-lab-client` đang chạy `sleep` | Không tạo lại container; process thường vẫn chạy |
-| Network membership | `net-lab-front`, `net-lab-back` | **Có** |
-| IP của container theo mạng | Một IP riêng trên mỗi bridge network | **Có thể thêm/xóa/đổi** |
-| DNS alias trong network | `diagnostic-client` | Xuất hiện hoặc biến mất theo endpoint |
-| Docker volume/bind mount | `/data` | Không thay đổi bởi hai lệnh network |
-| Host port mapping | `-p 127.0.0.1:8080:80` | Không được tự tạo bởi network connect |
+| Image | `busybox:1.36` | No |
+| Container ID and process | `net-lab-client` running `sleep` | Container is not recreated; process normally keeps running |
+| Network membership | `net-lab-front`, `net-lab-back` | **Yes** |
+| Container IP per network | A separate IP on each bridge network | **Added/removed/may change** |
+| DNS alias on the network | `diagnostic-client` | Appears or disappears with the endpoint |
+| Docker volumes/bind mounts | `/data` | Unchanged by these two network commands |
+| Host port mapping | `-p 127.0.0.1:8080:80` | Not created automatically by `network connect` |
 
-Địa chỉ IP cấp phát động **không nên hardcode** trong cấu hình ứng dụng: khi container ngắt và kết nối lại, bị recreate hoặc endpoint được cấp lại, IP có thể khác. Ưu tiên tên service/container hoặc alias trên user-defined network khi phù hợp.
+Dynamically allocated IPs **should not be hardcoded** in application config: when a container disconnects and reconnects, recreates, or gets a reassigned endpoint, its IP can change. Prefer service/container names or aliases on user-defined networks when appropriate.
 
-## 3. Điều kiện tiên quyết: chọn đúng loại network
+## 3. Prerequisite: Choose the Right Network Type
 
-Docker có các network driver và network mode khác nhau. Với bài lab và nhiều ứng dụng trên **một Docker daemon**, user-defined `bridge` là lựa chọn đơn giản:
+Docker provides different network drivers and modes. For this lab and many applications on **a single Docker daemon**, a user-defined `bridge` is the simplest choice:
 
-| Mạng / driver | Đặc điểm liên quan đến attach/detach |
+| Network / driver | Behavior regarding attach/detach |
 | --- | --- |
-| **User-defined bridge** | Docker quản lý endpoint, DNS nội bộ theo tên/alias và hỗ trợ gắn/tách container đang chạy |
-| Default `bridge` | Bridge mặc định khi không chỉ rõ network; không có tự động phân giải tên container như user-defined bridge (ngoại lệ `--link` legacy); thao tác tách khỏi default bridge khác biệt, thường phải recreate với cấu hình khác |
-| `overlay` | Phục vụ multi-host trong chế độ/cấu hình phù hợp; gắn container standalone có yêu cầu network `attachable` nếu áp dụng |
-| `host` | Container dùng network namespace của host trong môi trường hỗ trợ; **không** phải một bridge thông thường có endpoint riêng để thêm/tách như lab |
-| `none` | Không cấp kết nối mạng thông thường; không dùng như bridge trao đổi service |
-| `macvlan`, `ipvlan` và plugin | Cấu trúc L2/L3, địa chỉ và quy tắc riêng; cần thiết kế subnet/routing/driver cụ thể |
+| **User-defined bridge** | Docker manages endpoints, embedded DNS by name/alias, and supports attaching/detaching running containers |
+| Default `bridge` | Default bridge when `--network` is omitted; lacks automatic container-name resolution like user-defined bridges (aside from legacy `--link`); detaching from default bridge behaves differently and often requires recreating with different settings |
+| `overlay` | Used for multi-host setups where configured; attaching standalone containers requires an `attachable` network if applicable |
+| `host` | Container shares the host's network namespace in supported environments; **not** a standard bridge with separate endpoints to add/detach like this lab |
+| `none` | Provides no standard network connectivity; not used as a service-exchange bridge |
+| `macvlan`, `ipvlan`, and plugins | Layer 2/3 structures, addressing, and rules of their own; require specific subnet/routing/driver designs |
 
-**Không dùng `--link` làm cơ chế khám phá dịch vụ mới**. Với user-defined bridge, Docker cung cấp DNS tự động để các container trên cùng mạng phân giải tên/alias. `docker network connect` hữu ích vì user-defined bridge hỗ trợ thêm hoặc bớt endpoint của container đang chạy, không cần xóa container đó.
+**Do not use `--link` as a new service discovery mechanism.** On a user-defined bridge, Docker provides automatic DNS so containers on the same network resolve names/aliases. `docker network connect` is useful because user-defined bridges support adding or removing endpoints on a running container without deleting it.
 
-### 3.1. Network connect khác port publishing
+### 3.1. `network connect` Differs from Port Publishing
 
-`docker network connect net-lab-back net-lab-client` kết nối **mạng nội bộ Docker**, không tương đương:
+`docker network connect net-lab-back net-lab-client` connects an **internal Docker network**; it is not equivalent to:
 
 ```bash
 docker run -p 8080:80 image-name
 ```
 
-`-p` yêu cầu Docker publish cổng container ra địa chỉ/cổng của **host**. Một container khác thuộc cùng user-defined network thường gọi dịch vụ bằng `http://service:CONTAINER_PORT` mà **không cần -p**. Ngược lại, có `EXPOSE 80` trong Dockerfile cũng không tự gắn network mới hay publish cổng ra host.
+`-p` instructs Docker to publish a container port to a **host** address/port. Another container on the same user-defined network normally calls the service via `http://service:CONTAINER_PORT` **without `-p`**. Conversely, having `EXPOSE 80` in a Dockerfile neither attaches a new network nor publishes a port to the host.
 
-## 4. Cú pháp CLI để gắn và tách
+## 4. CLI Syntax for Attaching and Detaching
 
 ```bash
-# Gắn một container vào network đã tồn tại.
+# Attach a container to an existing network.
 docker network connect [OPTIONS] NETWORK CONTAINER
 
-# Tách container đang chạy khỏi network.
+# Detach a running container from a network.
 docker network disconnect [OPTIONS] NETWORK CONTAINER
 ```
 
-Trong hai lệnh, `NETWORK` có thể là tên/ID network và `CONTAINER` có thể là tên/ID container. **Thứ tự là NETWORK rồi CONTAINER**, không phải ngược lại.
+In both commands, `NETWORK` can be a network name or ID and `CONTAINER` can be a container name or ID. **The order is NETWORK then CONTAINER**, not the reverse.
 
-### 4.1. Các tùy chọn chính của network connect
+### 4.1. Key Options of `network connect`
 
-| Tùy chọn | Chức năng | Lưu ý |
+| Option | Function | Notes |
 | --- | --- | --- |
-| `--alias NAME` | Thêm tên DNS thay thế **trong network này** | Không phải hostname công khai; cùng alias có thể được nhiều container dùng |
-| `--ip IPV4` | Chọn IPv4 trên network đích | Cần subnet/IPAM phù hợp, IP khả dụng; kiểm soát xung đột |
-| `--ip6 IPV6` | Chọn IPv6 | Network phải có IPv6 được cấu hình |
-| `--gw-priority N` | Đặt độ ưu tiên gateway của endpoint; gateway có ưu tiên cao nhất được chọn làm default | Không dùng `eth0` hay thứ tự attach để suy default route |
-| `--driver-opt KEY=VALUE` | Cấu hình option cho endpoint tùy driver | Chỉ dùng khi hiểu hỗ trợ của driver và phiên bản Engine |
-| `--link` | Cơ chế liên kết legacy | Không khuyến nghị cho thiết kế mới |
+| `--alias NAME` | Adds an alternate DNS name **on this network** | Not a public hostname; multiple containers can share an alias |
+| `--ip IPV4` | Chooses an IPv4 address on the target network | Requires matching subnet/IPAM and available IP; manage conflicts |
+| `--ip6 IPV6` | Chooses an IPv6 address | Network must have IPv6 configured |
+| `--gw-priority N` | Sets the endpoint's gateway priority; highest priority becomes default | Do not rely on `eth0` or attach order to infer the default route |
+| `--driver-opt KEY=VALUE` | Sets driver-specific endpoint options | Use only when you understand driver and Engine version support |
+| `--link` | Legacy linking mechanism | Not recommended for new designs |
 
-Lệnh `docker network disconnect` có tùy chọn `-f`/`--force`. Chỉ cân nhắc khi endpoint không thể được tách bình thường và bạn đã kiểm tra container/network/các kết nối. **Không dùng --force làm thao tác mặc định trên hệ thống đang chạy thật.**
+`docker network disconnect` offers `-f`/`--force`. Consider it only when an endpoint cannot detach normally and you have inspected the container, network, and active connections. **Never use `--force` as a routine action on live systems.**
 
-Theo Docker CLI, **container cần đang chạy để disconnect** khỏi network; nếu đã stop, bạn cần lựa chọn đúng quy trình thay cấu hình/tạo lại container thay vì cho rằng mọi thao tác tách nóng luôn hợp lệ. Khi stop và start lại, Docker gắn container với các network đã cấu hình và có thể cấp lại IP theo tình trạng hiện tại.
+In the Docker CLI, **the container needs to be running to disconnect** from a network; if stopped, use the proper reconfiguration/recreation workflow rather than assuming live detach is always valid. When stopped and started again, Docker attaches the container to its configured networks and may reassign IPs based on current state.
 
-### 4.2. Những lệnh xem network
+### 4.2. Commands to Inspect Networks
 
 ```bash
 docker network ls
@@ -118,18 +118,18 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
 docker network inspect --format '{{json .Containers}}' net-lab-back
 ```
 
-Đây là các lệnh **ví dụ**; chỉ chạy sau khi đã tạo các đối tượng trong bài lab. `docker network inspect` cho biết subnet/gateway/containers đang tham gia; `docker inspect` trên container cho biết endpoint, IP, gateway, aliases và thông tin theo từng network. Phân biệt **mạng tồn tại** với **container thực sự đã được gắn vào mạng**.
+These are **example** commands; run them only after creating the lab objects. `docker network inspect` shows subnets, gateways, and participating containers; `docker inspect` on a container shows endpoints, IPs, gateways, aliases, and per-network details. Distinguish **the network existing** from **the container actually being attached to it**.
 
-## 5. Thực hành 1 — Tạo hai mạng cô lập và quan sát trước khi connect
+## 5. Lab 1 — Create Two Isolated Networks and Observe Before Connecting
 
-Bài này không mở cổng ra host. Ta tạo:
+This lab opens no host ports. We create:
 
-- `net-lab-front`: mạng frontend cho một container client.
-- `net-lab-back`: mạng backend có HTTP service.
-- `net-lab-db`: container BusyBox chạy HTTP server trên cổng 8080 **bên trong backend network**.
-- `net-lab-client`: container client ban đầu **chỉ ở frontend network**.
+- `net-lab-front`: frontend network for a client container.
+- `net-lab-back`: backend network hosting an HTTP service.
+- `net-lab-db`: BusyBox container running an HTTP server on port 8080 **inside the backend network**.
+- `net-lab-client`: client container initially **only on the frontend network**.
 
-### 5.1. Tạo hai user-defined bridge networks
+### 5.1. Create Two User-Defined Bridge Networks
 
 ```bash
 docker network create --driver bridge net-lab-front
@@ -140,9 +140,9 @@ docker network inspect --format '{{json .IPAM.Config}}' net-lab-front
 docker network inspect --format '{{json .IPAM.Config}}' net-lab-back
 ```
 
-Docker thường tự cấp subnet phù hợp cho từng network từ các dải cấu hình. **Không lấy IP minh họa rồi hardcode**: hãy đọc IPAM và endpoint thực tế trên máy của bạn.
+Docker usually assigns suitable subnets for each network from configured pools. **Do not copy illustrative IPs and hardcode them**: read the actual IPAM and endpoints on your machine.
 
-### 5.2. Chạy backend HTTP server
+### 5.2. Run the Backend HTTP Server
 
 ```bash
 docker run -d --name net-lab-db \
@@ -155,9 +155,9 @@ docker logs net-lab-db
 docker port net-lab-db
 ```
 
-`httpd` là HTTP server applet của BusyBox; nó phục vụ file `/www/index.html` trên cổng 8080. **Không có `-p`** trong lệnh nên `docker port net-lab-db` không liệt kê host mapping. Nếu phiên bản/biến thể BusyBox của bạn không bao gồm `httpd`, cần chọn một image HTTP server được kiểm tra trước hoặc thay bằng service nội bộ khác; đừng coi lỗi applet là lỗi Docker network.
+`httpd` is BusyBox's HTTP server applet; it serves `/www/index.html` on port 8080. **No `-p`** is in the command, so `docker port net-lab-db` lists no host mappings. If your BusyBox build/variant omits `httpd`, choose a pre-verified HTTP server image or substitute another internal service rather than treating a missing applet as a Docker network bug.
 
-### 5.3. Chạy client trên frontend network
+### 5.3. Run the Client on the Frontend Network
 
 ```bash
 docker run -d --name net-lab-client \
@@ -168,46 +168,46 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
 docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-db
 ```
 
-Trước khi connect, hai container **không chia sẻ** user-defined bridge network. Kiểm tra DNS từ phía client bằng một lệnh có xử lý lỗi như sau:
+Before connecting, the two containers **do not share** a user-defined bridge network. Test DNS from the client with an error-handling command:
 
 ```bash
 docker exec net-lab-client sh -c \
   'if nslookup net-lab-db >/dev/null 2>&1; then echo "unexpected-name-resolution"; else echo "backend-not-on-client-network"; fi'
 ```
 
-Kết quả mong đợi trong lab không có cấu hình DNS tùy biến là `backend-not-on-client-network`. Không nên dùng mỗi lệnh `ping` để khẳng định kết nối ứng dụng vì ICMP có thể bị chặn trong một số môi trường, trong khi TCP vẫn hoạt động.
+Expected result in a lab without custom DNS is `backend-not-on-client-network`. Avoid using `ping` alone to verify application connectivity because ICMP may be blocked in some environments even when TCP works.
 
-> **Điểm cốt lõi:** Không cùng user-defined bridge thì tên container backend chưa được Docker DNS công bố cho client ở frontend. Trên host có các chính sách routing/published ports khác vẫn có thể tồn tại đường đi khác; đây là bài lab với hai bridge riêng và không publish port.
+> **Core takeaway:** Without sharing a user-defined bridge, Docker DNS does not expose the backend container name to a client on the frontend. On a host with custom routing or published ports, other paths could exist; this lab uses two separate bridges with no published ports.
 
-## 6. Thực hành 2 — Gắn container đang chạy vào mạng thứ hai
+## 6. Lab 2 — Attach a Running Container to a Second Network
 
-Giữ `net-lab-client` đang chạy và thực hiện:
+Keep `net-lab-client` running and execute:
 
 ```bash
 docker network connect net-lab-back net-lab-client
 
-# Xem client đang có endpoint trên cả front và back.
+# Confirm client now has endpoints on both front and back.
 docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
 docker network inspect --format '{{json .Containers}}' net-lab-back
 
-# Kiểm tra Docker DNS và HTTP service trên mạng back.
+# Test Docker DNS and the HTTP service on the back network.
 docker exec net-lab-client nslookup net-lab-db
 docker exec net-lab-client wget -qO- http://net-lab-db:8080/
 ```
 
-Nội dung HTTP mong đợi:
+Expected HTTP response:
 
 ```text
 backend-ok
 ```
 
-**Vì sao hoạt động?**
+**Why does it work?**
 
-1. Lệnh `network connect` tạo endpoint mới cho `net-lab-client` trên `net-lab-back`.
-2. Client vẫn có endpoint ở `net-lab-front`, không phải chuyển hẳn từ front sang back.
-3. Docker DNS của user-defined bridge cho phép container trên mạng chung phân giải tên `net-lab-db`.
-4. HTTP server thực sự lắng nghe cổng 8080 **trong container**, nên client gọi `http://net-lab-db:8080`.
-5. Không có lệnh `docker run -p`; cổng này **không cần** được publish ra host.
+1. `network connect` creates a new endpoint for `net-lab-client` on `net-lab-back`.
+2. The client keeps its endpoint on `net-lab-front`; it is not moved from front to back.
+3. User-defined bridge Docker DNS lets containers on the shared network resolve `net-lab-db`.
+4. The HTTP server actually listens on port 8080 **inside the container**, so the client calls `http://net-lab-db:8080`.
+5. There is no `docker run -p`; this port **does not need** to be published to the host.
 
 ```mermaid
 flowchart TD
@@ -215,68 +215,68 @@ flowchart TD
     C --- B["net-lab-back"]
     B --- D["net-lab-db<br/>HTTP :8080"]
     C -->|"wget http://net-lab-db:8080/"| D
-    X["Docker host"] -.->|"Không có -p<br/>không có host mapping trong lab"| D
+    X["Docker host"] -.->|"No -p<br/>no host mapping in lab"| D
 ```
 
-### 6.1. Đọc đúng thông tin endpoint
+### 6.1. Reading Endpoint Information Correctly
 
-Trong kết quả `docker inspect`, `.NetworkSettings.Networks` là một object có khóa theo **tên network**, ví dụ `net-lab-front` và `net-lab-back`, mỗi phần tử chứa `IPAddress`, `Gateway`, `Aliases` và dữ liệu liên quan tùy phiên bản Engine.
+In `docker inspect` output, `.NetworkSettings.Networks` is an object keyed by **network name**, such as `net-lab-front` and `net-lab-back`, each containing `IPAddress`, `Gateway`, `Aliases`, and related fields depending on Engine version.
 
-Một container **không có một IP duy nhất chung cho mọi mạng**. Khi ứng dụng gửi gói tin tới backend, routing sẽ dựa vào địa chỉ đích và các network mà container kết nối. Cổng tiến trình `8080` vẫn là cổng của service bên trong container, không biến thành host port 8080 do connect.
+A container **does not have a single IP shared across all networks**. When an app sends packets to the backend, routing uses the destination address and the container's connected networks. Process port `8080` remains the service's internal container port—connecting does not turn it into host port 8080.
 
-## 7. Thực hành 3 — DNS alias theo phạm vi network
+## 7. Lab 3 — Network-Scoped DNS Aliases
 
-Lệnh `docker network connect --alias` có thể thêm một tên DNS phụ trong mạng mới. Để làm rõ, trước hết tách client khỏi backend (client vẫn còn frontend):
+`docker network connect --alias` adds a secondary DNS name on the newly attached network. To see this clearly, first disconnect the client from backend (it remains on frontend):
 
 ```bash
 docker network disconnect net-lab-back net-lab-client
 docker network connect --alias diagnostic-client net-lab-back net-lab-client
 ```
 
-Từ container backend, kiểm tra alias của client:
+From the backend container, look up the client's alias:
 
 ```bash
 docker exec net-lab-db nslookup diagnostic-client
 docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
 ```
 
-Alias `diagnostic-client` chỉ được đăng ký **trong mạng `net-lab-back`**. Container chỉ thuộc `net-lab-front` sẽ không có quyền dùng DNS của back để phân giải alias này theo cơ chế service discovery mặc định.
+The alias `diagnostic-client` is registered **only on `net-lab-back`**. A container attached only to `net-lab-front` cannot use back's DNS to resolve this alias under default service discovery.
 
-| Tên | Phạm vi và ý nghĩa |
+| Name | Scope and meaning |
 | --- | --- |
-| `net-lab-client` | Tên container có thể được phân giải bởi container chia sẻ user-defined network phù hợp |
-| `diagnostic-client` | Alias cấp lúc attach vào `net-lab-back` |
-| `localhost` | Loopback của **chính container đang chạy**, không trỏ tới container bên cạnh |
-| IP `172.x.x.x` | IP được cấp trong một mạng; có thể thay đổi, không nên dùng làm định danh ổn định |
-| Host published port | Cơ chế truy cập qua địa chỉ/cổng của host, khác DNS nội bộ Docker |
+| `net-lab-client` | Container name resolvable by containers sharing a compatible user-defined network |
+| `diagnostic-client` | Alias assigned when attaching to `net-lab-back` |
+| `localhost` | Loopback of the **currently executing container**, never pointing to a neighboring container |
+| IP `172.x.x.x` | Address assigned on one network; can change and should not be used as a stable identifier |
+| Host published port | Mechanism for access via host address/port, distinct from Docker internal DNS |
 
-Nếu hai container dùng cùng network alias, DNS có thể trả kết quả không duy nhất hoặc chọn container không như kỳ vọng. Không coi `--alias` là cơ chế cân bằng tải có bảo đảm hay bảo mật. Với service Compose, **tên service** thường là định danh ổn định hơn tên container cụ thể.
+If two containers share the same network alias, DNS can return non-unique results or select an unexpected container. Do not treat `--alias` as a guaranteed load balancer or security boundary. For Compose services, the **service name** is generally more stable than specific container names.
 
-## 8. Thực hành 4 — Tách container khỏi backend network
+## 8. Lab 4 — Detach a Container from the Backend Network
 
-Để tách mạng khi client đang chạy:
+To detach the network while the client is running:
 
 ```bash
 docker network disconnect net-lab-back net-lab-client
 
-# Client vẫn tồn tại và vẫn gắn vào frontend.
+# Client still exists and remains attached to frontend.
 docker ps --filter name=net-lab-client
 docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
 
-# Backend không còn xuất hiện trong DNS của client trên front.
+# Backend no longer appears in client's DNS on front.
 docker exec net-lab-client sh -c \
   'if nslookup net-lab-db >/dev/null 2>&1; then echo "unexpected-name-resolution"; else echo "backend-detached"; fi'
 ```
 
-Kết quả mong đợi là `backend-detached`. Cũng có thể nhìn `docker network inspect net-lab-back` để xác nhận không còn endpoint của `net-lab-client`, trong khi endpoint của `net-lab-db` vẫn có.
+Expected result is `backend-detached`. You can also check `docker network inspect net-lab-back` to confirm `net-lab-client` no longer has an endpoint there, while `net-lab-db` remains attached.
 
-Lệnh disconnect **không dừng hoặc xóa container**; container client vẫn tiếp tục chạy `sleep` và có thể sử dụng network front. Nhưng mọi kết nối TCP đang sử dụng endpoint back có thể bị gián đoạn ngay lúc tách. Một số ứng dụng cache kết quả DNS hoặc giữ connection pool nên có thể tiếp tục báo lỗi đến khi thiết lập lại kết nối.
+`disconnect` **does not stop or remove the container**; the client keeps running `sleep` and can still use the front network. However, active TCP connections over the detached back endpoint may drop immediately. Some applications cache DNS or hold connection pools and may continue failing until connections are re-established.
 
-> **Không tách mạng tùy tiện trên production:** Nếu container đang kết nối database hoặc message broker qua back network, disconnect có thể làm request đang xử lý thất bại. Hãy đánh giá luồng lưu lượng, chuyển hướng hoặc drain connections trước và chuẩn bị phương án khôi phục.
+> **Do not detach networks carelessly in production:** If a container is actively talking to a database or message broker over the back network, disconnecting can fail in-flight requests. Assess traffic flows, drain connections or reroute first, and prepare a recovery plan.
 
-### 8.1. Nếu lỡ tách nhầm thì khôi phục ra sao?
+### 8.1. How to Recover After an Accidental Detach
 
-Nếu container **vẫn chạy** và network còn tồn tại:
+If the container is **still running** and the network still exists:
 
 ```bash
 docker network connect net-lab-back net-lab-client
@@ -284,22 +284,22 @@ docker exec net-lab-client nslookup net-lab-db
 docker exec net-lab-client wget -qO- http://net-lab-db:8080/
 ```
 
-Lệnh connect lại **có thể cấp IP khác**, nên ứng dụng dùng hardcoded IP/connection pool cũ phải tự tái kết nối và phân giải DNS lại. Nếu trước đó có `--alias` hoặc `--ip`, khi tạo endpoint mới cần khai báo lại những thuộc tính mong muốn; không mặc định chúng được khôi phục nguyên trạng.
+Reconnecting **may assign a different IP**, so apps using hardcoded IPs or stale connection pools must reconnect and re-resolve DNS. If `--alias` or `--ip` was used earlier, pass those desired properties again when creating the new endpoint; do not assume they are restored automatically.
 
-## 9. IP tĩnh, IPv6 và gateway khi có nhiều mạng
+## 9. Static IPs, IPv6, and Gateways with Multiple Networks
 
-Với workload cần kiểm soát địa chỉ, Docker hỗ trợ `--ip` và `--ip6` khi `docker network connect`. **Không nên sử dụng IP tĩnh chỉ để tránh học DNS**; đổi container hoặc network có thể khiến IP bị trùng hoặc không còn thuộc subnet.
+For workloads requiring address control, Docker supports `--ip` and `--ip6` with `docker network connect`. **Do not use static IPs just to avoid learning DNS**; changing containers or networks can cause IP conflicts or out-of-subnet errors.
 
-### 9.1. Ví dụ IP tĩnh (tùy chọn)
+### 9.1. Static IP Example (Optional)
 
-Chỉ chạy thí nghiệm riêng khi subnet `172.30.70.0/24` **không xung đột** mạng Docker, VPN hay hạ tầng hiện có:
+Run this separate experiment only if `172.30.70.0/24` **does not conflict** with existing Docker networks, VPNs, or infrastructure:
 
 ```bash
-# Tạo network thử nghiệm với subnet do bạn đã kiểm tra là khả dụng.
+# Create a test network with a subnet you verified is available.
 docker network create --driver bridge \
   --subnet 172.30.70.0/24 net-lab-static
 
-# Container client vẫn có thể giữ mạng front/back tùy bước lab.
+# Client can keep front/back attachments depending on lab step.
 docker network connect --ip 172.30.70.20 net-lab-static net-lab-client
 
 docker inspect --format '{{json .NetworkSettings.Networks}}' net-lab-client
@@ -308,34 +308,34 @@ docker network disconnect net-lab-static net-lab-client
 docker network rm net-lab-static
 ```
 
-Điều kiện: IP phải thuộc subnet của network, chưa bị dùng và được driver hỗ trợ. Khi container stop rồi start lại, Docker cố khôi phục địa chỉ tĩnh đã chỉ định; nếu IP đó không còn khả dụng, container có thể không khởi động như mong muốn. Có thể thiết kế `--ip-range` để phân tách vùng IP cấp phát động khỏi những địa chỉ tĩnh được quản trị.
+Conditions: the IP must belong to the network's subnet, be unused, and be supported by the driver. When a container stops and starts again, Docker attempts to restore the requested static IP; if that IP is no longer available, the container may fail to start as expected. You can configure `--ip-range` to separate the dynamic allocation pool from managed static addresses.
 
-`--ip6` chỉ có ý nghĩa khi IPv6 được bật và cấu hình đúng trên network. Trên Docker Desktop, Linux host hoặc môi trường mạng doanh nghiệp, khả năng route IPv6 ra ngoài khác nhau; cần kiểm tra khả năng thực tế chứ không suy từ một địa chỉ IPv6 nội bộ.
+`--ip6` applies only when IPv6 is enabled and properly configured on the network. Across Docker Desktop, Linux hosts, and corporate networks, outbound IPv6 routing differs; test actual reachability rather than assuming it from an internal IPv6 address.
 
-### 9.2. Default gateway có thể thay đổi
+### 9.2. The Default Gateway Can Change
 
-Một container gắn nhiều mạng có nhiều interface, nhiều route liên quan. **Default gateway** dành cho các đích không thuộc mạng kết nối trực tiếp có thể thay đổi khi gắn/tách mạng. Docker hỗ trợ chỉ định **gateway priority**:
+A container attached to multiple networks has multiple interfaces and multiple routes. The **default gateway** for destinations outside directly connected subnets can change when attaching or detaching networks. Docker supports specifying **gateway priority**:
 
 ```bash
-# Ví dụ cú pháp khi gắn endpoint mới ở Docker phiên bản hỗ trợ.
+# Syntax example when attaching a new endpoint on a supported Docker version.
 docker network connect --gw-priority 1 net-lab-back net-lab-client
 ```
 
-**Không chạy lệnh trên nếu client đã ở net-lab-back**: Docker sẽ báo đã kết nối. Đây là cú pháp minh họa cho **lần connect mới**, không phải lệnh chỉnh priority của endpoint đã có. Giá trị `--gw-priority` mặc định thường là 0; network có ưu tiên gateway cao hơn được chọn làm default. Nếu cần một default gateway ổn định, cần thiết kế rõ từ lúc tạo container hoặc khi thêm endpoint.
+**Do not run the command above if client is already on `net-lab-back`**: Docker will report it is already connected. This illustrates syntax for a **new attachment**, not a command to modify an existing endpoint's priority. The default `--gw-priority` is typically 0; the network with the highest gateway priority is chosen as default. When a stable default gateway is needed, design it explicitly at container creation or attachment time.
 
-Đừng dựa vào giả định `eth0` là mạng mặc định hay mạng được connect đầu tiên luôn mang default route. Kiểm tra bảng route thực tế trong container nếu image có công cụ `ip route` hoặc dùng một image debug được quản lý quyền.
+Do not assume `eth0` is always the default network or that the first connected network always holds the default route. Inspect the actual routing table inside the container if the image includes `ip route`, or use an authorized debug image.
 
-### 9.3. Multi-network không đồng nghĩa Docker tự làm router xuyên mạng
+### 9.3. Multi-Network Does Not Mean Docker Acts as a Cross-Network Router
 
-Một container nằm trên mạng front và back có thể nói chuyện với hai mạng, nhưng điều đó **không tự biến mọi container trên front thành thành viên back**. Muốn frontend truy cập backend thường cần **một ứng dụng trung gian** có chức năng proxy/gateway hoặc kết nối tới service phù hợp.
+A container on both `front` and `back` can talk to both networks, but that **does not turn every container on `front` into a member of `back`**. For frontend traffic to reach backend typically requires **an intermediary application** acting as a proxy/gateway or calling backend services appropriately.
 
-Container có nhiều kết nối mạng vẫn là một điểm nhạy cảm về bảo mật: một service bị chiếm quyền có thể sử dụng các đường mạng mà nó được cấp. Phân quyền network theo nhu cầu tối thiểu, kiểm tra service authentication và không biến việc connect thêm mạng thành thao tác debug vô điều kiện.
+Multi-network containers remain security-sensitive points: a compromised service can use any network paths granted to it. Grant network access on a least-privilege basis, verify service authentication, and do not make attaching extra networks a casual debugging habit.
 
-## 10. Compose: khai báo mạng thay cho thao tác thủ công
+## 10. Compose: Declare Networks Instead of Manual Operations
 
-`docker network connect` phù hợp để kiểm tra nhanh hoặc thay đổi network membership của một container được quản lý thủ công. Với **Docker Compose**, nên mô tả network ngay trong `compose.yaml` để hệ thống có thể recreate nhất quán.
+`docker network connect` is handy for quick checks or adjusting network membership on manually managed containers. With **Docker Compose**, describe networks in `compose.yaml` so the topology recreates consistently.
 
-Ví dụ với hai mạng `front` và `back`, cùng một service web sử dụng cả hai:
+Example with two networks (`front` and `back`) and a `web` service connected to both:
 
 ```yaml
 services:
@@ -368,28 +368,28 @@ networks:
     internal: true
 ```
 
-Chạy trong **thư mục dự án riêng** có file `compose.yaml`:
+Run in a **dedicated project directory** containing `compose.yaml`:
 
 ```bash
 docker compose config
 docker compose up -d
 docker compose exec web nslookup internal-db
 
-# Frontend không nằm trên back nên không phân giải internal-db theo DNS mặc định.
+# Frontend is not on back, so it does not resolve internal-db via default DNS.
 docker compose exec frontend sh -c \
   'if nslookup internal-db >/dev/null 2>&1; then echo "unexpected-resolution"; else echo "not-on-back-network"; fi'
 
-# Dọn project Compose, không dùng -v ở đây.
+# Clean up the Compose project; do not use -v here.
 docker compose down
 ```
 
-Đây là ví dụ topology DNS; `db` chỉ chạy `sleep`, **không chạy database thật**. `internal: true` trên mạng back hạn chế đường ra bên ngoài từ mạng đó; service `web` còn nối vào mạng front nên vẫn có thể có các đường kết nối khác qua front theo cấu hình.
+This is a DNS topology example; `db` only runs `sleep` and **does not run a real database**. `internal: true` on `back` restricts external access from that network; since `web` also attaches to `front`, `web` may still have external paths through `front` per configuration.
 
-**Trong Compose, `networks` là cấu hình mong muốn.** Nếu bạn tự chạy `docker network connect` trên một container do Compose quản lý, thay đổi đó **không tự ghi ngược vào compose.yaml**. Khi Compose recreate container hoặc triển khai lại project, endpoint ngoài cấu hình có thể biến mất. Hãy sửa khai báo service `networks` rồi để Compose cập nhật/tạo lại container khi muốn thay đổi lâu dài.
+**In Compose, `networks` is the desired state.** If you manually run `docker network connect` on a Compose-managed container, that change **is not written back to `compose.yaml`**. When Compose recreates the container or redeploys the project, out-of-band endpoints disappear. Edit the service's `networks` declaration and let Compose update/recreate containers for lasting changes.
 
-### 10.1. Network thuộc dự án và external network
+### 10.1. Project Networks and External Networks
 
-Docker Compose thường tạo network với tên có tiền tố project. Nếu muốn nhiều dự án dùng chung một network được quản lý bên ngoài, có thể dùng:
+Docker Compose normally names networks with a project prefix. To let multiple projects share an externally managed network, use:
 
 ```yaml
 services:
@@ -405,46 +405,46 @@ networks:
     name: approved-shared-network
 ```
 
-Network `approved-shared-network` **phải có sẵn**; Compose không tự tạo external network không tồn tại. Khi cần, quản trị viên có thể tạo nó riêng với driver và policy đã duyệt. Đừng nối tùy tiện hai ứng dụng nhạy cảm qua cùng một external network chỉ vì tiện phân giải tên.
+`approved-shared-network` **must already exist**; Compose does not automatically create missing external networks. Administrators can pre-create it with approved drivers and policies. Do not carelessly connect two sensitive apps through the same external network just for convenient name resolution.
 
-### 10.2. Port mapping và service discovery trong Compose
+### 10.2. Port Mapping and Service Discovery in Compose
 
-Hai service cùng network gọi nhau bằng **tên service và container port** (ví dụ `http://db:8080` nếu db chạy HTTP ở 8080). Compose `ports` phục vụ **publish qua Docker host**, không phải điều kiện cho các service cùng network giao tiếp. Service chỉ xuất hiện trong cùng network, nhưng vẫn cần chương trình đang lắng nghe đúng IP/cổng.
+Two services on the same network call each other by **service name and container port** (e.g., `http://db:8080` if `db` serves HTTP on 8080). Compose `ports` handles **publishing through the Docker host**, not enabling communication among services on the same network. Joining the same network puts services on the network, yet the program must still listen on the right IP and port.
 
-## 11. Chẩn đoán khi connect/disconnect không như mong đợi
+## 11. Troubleshooting When Connect/Disconnect Behaves Unexpectedly
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `network ... not found` | Sai tên/ID, network chưa tạo hoặc Docker context trỏ daemon khác | `docker network ls`, `docker context show`, kiểm tra nguồn |
-| `No such container` | Sai tên/ID hoặc container không tồn tại trên daemon hiện tại | `docker ps -a`, xác nhận container |
-| `endpoint ... already exists` | Container đã được connect vào network đó | Xem `.NetworkSettings.Networks`, không connect lại không cần thiết |
-| Disconnect báo container phải đang chạy | Container đang stopped; không thể tách nóng như ví dụ | Xem `docker ps -a`, lập kế hoạch start/recreate phù hợp |
-| Container ở hai mạng nhưng không resolve được tên backend | Không thực sự chia sẻ user-defined network; alias sai; DNS client cache; dịch vụ DNS tùy biến | `docker network inspect`, `docker exec ... nslookup`, kiểm tra name/alias |
-| DNS resolve đúng nhưng `wget` bị từ chối | Ứng dụng không chạy, không nghe đúng IP/cổng hoặc bị policy chặn | Kiểm tra logs/backend listener và port 8080 trong container |
-| Ping được nhưng HTTP lỗi | ICMP và TCP là hai kiểm tra khác nhau | Test chính giao thức TCP/HTTP và log ứng dụng |
-| Không kết nối được từ host dù cùng Docker network | Chưa publish cổng hoặc routing/firewall không cho phép | Cân nhắc `-p` hoặc proxy theo thiết kế; `connect` không publish |
-| Connect với `--ip` báo IP không khả dụng | IP ngoài subnet, trùng endpoint hoặc network IPAM không phù hợp | Kiểm tra `docker network inspect`, chọn subnet/IP hợp lệ |
-| Sau connect, dịch vụ ngoài network mất kết nối | Default route/gateway đổi hoặc network policy thay đổi | Kiểm tra gateways, `--gw-priority`, routing thực tế |
-| Network không xóa được vì `has active endpoints` | Còn container đang dùng network | `docker network inspect`, tách/loại đúng endpoints trước khi xóa |
-| Compose service mất network attach thủ công sau redeploy | Thay đổi CLI không có trong Compose config | Chỉnh `services.<name>.networks`, recreate có kiểm soát |
-| Container bị ngắt kết nối khi dùng `disconnect` | Endpoint bị loại khỏi đường mạng đang phục vụ traffic | Reconnect nếu cần, xử lý retry và connection pool |
+| `network ... not found` | Wrong name/ID, network not created, or Docker context points to another daemon | `docker network ls`, `docker context show`, verify target |
+| `No such container` | Wrong name/ID or container does not exist on the current daemon | `docker ps -a`, confirm container |
+| `endpoint ... already exists` | Container is already connected to that network | Check `.NetworkSettings.Networks`; no need to reconnect |
+| Disconnect reports container must be running | Container is stopped; live detach like the lab does not apply | Check `docker ps -a`; plan appropriate start/recreate |
+| Multi-network container cannot resolve backend name | Not actually sharing a user-defined network; wrong alias; client DNS cache; custom DNS | `docker network inspect`, `docker exec ... nslookup`, check name/alias |
+| DNS resolves properly but `wget` is refused | App not running, not listening on right IP/port, or blocked by policy | Check backend logs/listener and container port 8080 |
+| Ping succeeds but HTTP fails | ICMP and TCP are separate checks | Test the actual TCP/HTTP protocol and check app logs |
+| Cannot connect from host despite sharing a Docker network | Port not published or routing/firewall blocks it | Consider `-p` or proxy by design; `connect` does not publish |
+| Connect with `--ip` reports IP unavailable | IP outside subnet, endpoint collision, or incompatible IPAM | Check `docker network inspect`; choose valid subnet/IP |
+| After connecting, services outside the network lose access | Default route/gateway changed or network policy shifted | Check gateways, `--gw-priority`, and actual routing |
+| Network cannot be removed because it `has active endpoints` | Containers still use the network | `docker network inspect`; detach/remove right endpoints before removing |
+| Compose service loses manual network attach after redeploy | CLI change missing from Compose config | Update `services.<name>.networks` and recreate cleanly |
+| Container drops connections on `disconnect` | Endpoint removed from path carrying active traffic | Reconnect if needed; handle retries and connection pools |
 
-### 11.1. Quy trình kiểm tra theo tầng
+### 11.1. Layered Troubleshooting Workflow
 
 ```mermaid
 flowchart TD
-    A["Không gọi được container đích"] --> B{"Container còn chạy?"}
-    B -->|"Không"| C["docker ps -a, docker logs, kiểm tra process"]
-    B -->|"Có"| D{"Hai container chia sẻ network?"}
-    D -->|"Không"| E["docker network inspect, connect đúng network"]
-    D -->|"Có"| F{"Tên/alias phân giải được?"}
-    F -->|"Không"| G["User-defined DNS, alias, network membership"]
-    F -->|"Có"| H{"TCP/HTTP đúng cổng?"}
-    H -->|"Không"| I["Ứng dụng bind, firewall/policy, logs"]
-    H -->|"Có"| J["Kiểm tra application auth và giao thức"]
+    A["Cannot reach target container"] --> B{"Is container still running?"}
+    B -->|"No"| C["docker ps -a, docker logs, check process"]
+    B -->|"Yes"| D{"Do both containers share a network?"}
+    D -->|"No"| E["docker network inspect, connect right network"]
+    D -->|"Yes"| F{"Does name/alias resolve?"}
+    F -->|"No"| G["User-defined DNS, alias, network membership"]
+    F -->|"Yes"| H{"TCP/HTTP on right port?"}
+    H -->|"No"| I["App bind, firewall/policy, logs"]
+    H -->|"Yes"| J["Check application auth and protocol"]
 ```
 
-Các lệnh chẩn đoán hữu ích:
+Useful diagnostic commands:
 
 ```bash
 docker network ls
@@ -456,73 +456,73 @@ docker exec net-lab-client nslookup net-lab-db
 docker exec net-lab-client wget -qO- http://net-lab-db:8080/
 ```
 
-Các câu lệnh DNS/HTTP ở hai dòng cuối chỉ được kỳ vọng thành công **sau khi client đang gắn vào back network và backend đang phục vụ HTTP**. Không coi lỗi có chủ đích ở bài lab trước/sau disconnect là một lỗi môi trường cần “sửa bằng quyền root”.
+The DNS/HTTP commands on the last two lines are expected to succeed **only while client is attached to the back network and backend is serving HTTP**. Do not treat intentional lab failures before/after disconnect as environment bugs to “fix with root privileges.”
 
-## 12. Bảo mật và lưu ý vận hành
+## 12. Security and Operational Considerations
 
-**Mạng chung không có nghĩa ứng dụng đã được cấp quyền.** Bất kỳ container nào được phép nối vào network chung có thể tiếp cận những port đang lắng nghe trên network đó, tùy network driver và chính sách hệ thống. Vì vậy network isolation chỉ là một **lớp bảo vệ**, cần thêm xác thực, TLS, phân quyền ứng dụng, quản lý secrets và logging.
+**A shared network does not mean the application is authorized.** Any container permitted to join a shared network can probe listening ports on that network, subject to driver and system policies. Network isolation is therefore only one **layer of defense**; add authentication, TLS, application authorization, secrets management, and logging.
 
-- **Least privilege:** chỉ nối service với network mà nó cần. Debug container chỉ nên được connect tạm, dùng image có nguồn tin cậy và tách khi hoàn tất.
-- **Không công bố database ra host nếu không cần:** các container cùng user-defined bridge gọi nhau trực tiếp bằng service name/port. Publish host port tăng phạm vi tiếp cận và cần firewall/auth phù hợp.
-- **Tránh network trung gian quá rộng:** nếu web vừa gắn frontend vừa backend, ứng dụng bị compromise có thể tiếp cận tài nguyên cả hai mạng. Không coi việc tách mạng của client khác là chính sách bảo vệ tuyệt đối.
-- **Kiểm tra khi tách live:** disconnect có thể cắt kết nối đang hoạt động; lên lịch thay đổi, quan sát application retry, kiểm tra log, sẵn sàng rollback.
-- **Quản lý network thay đổi theo code:** với Compose, coi `compose.yaml` là nguồn sự thật về topology. Thay đổi nóng bằng CLI có thể hữu ích khi xử lý sự cố nhưng phải được phản ánh lại vào manifest nếu cần lâu dài.
-- **Docker socket là quyền nhạy cảm:** người có quyền thao tác Docker Engine có thể thay đổi membership và kiểm soát container; không cấp Docker socket cho container chỉ để nó tự connect vào mạng khác.
-- **Driver, platform và phiên bản khác nhau:** kết nối overlay, macvlan, rootless hoặc môi trường multi-host có giới hạn khác bridge local. Không áp nguyên bài lab bridge cho mọi kiến trúc mạng.
-- **Không dùng --force vô thức:** khi không disconnect được, kiểm tra trạng thái endpoint và container trước; tùy chọn `--force` không thay cho quy trình bảo đảm nhất quán của ứng dụng.
+- **Least privilege:** attach a service only to networks it requires. Debug containers should connect only temporarily, use trusted images, and detach once finished.
+- **Do not expose databases to the host unnecessarily:** containers on the same user-defined bridge call each other directly via service name/port. Publishing a host port widens exposure and requires matching firewalls and auth.
+- **Avoid overly broad intermediary networks:** if `web` attaches to both frontend and backend, a compromised app can reach resources on both. Do not treat isolating another client as an absolute security guarantee.
+- **Verify before live detach:** disconnecting can sever active connections; schedule changes, watch application retries, inspect logs, and keep a rollback plan ready.
+- **Manage network changes as code:** with Compose, treat `compose.yaml` as the source of truth for topology. Hot CLI changes help during incidents, but must be reflected back into manifests if kept long term.
+- **The Docker socket is sensitive:** anyone authorized to talk to Docker Engine can change memberships and control containers; never mount the Docker socket into a container just so it can attach itself to other networks.
+- **Drivers, platforms, and versions vary:** overlay, macvlan, rootless, or multi-host environments have different constraints from local bridges. Do not apply local bridge lab assumptions blindly to every network architecture.
+- **Do not use `--force` mindlessly:** when a disconnect fails, check endpoint and container state first; `--force` does not ensure application consistency.
 
-## 13. Tổng kết lệnh thực hành và dọn dẹp
+## 13. Summary of Lab Commands and Cleanup
 
-Sau các bước thực hành chính, client có thể đang ở back network nếu đã thực hiện phần khôi phục ở mục 8. Trước khi xóa mạng, xóa **đúng container bài lab**:
+After the main lab steps, `client` may still be on the back network if you completed the Section 8 recovery step. Before deleting networks, remove **only the lab containers**:
 
 ```bash
-# Chỉ dùng khi chắc chắn đây là container của bài thực hành.
+# Run only when certain these are the lab's containers.
 docker rm -f net-lab-client net-lab-db
 
-# Các network lab sẽ không còn endpoint do những container trên tạo.
+# Lab networks will no longer hold endpoints from those containers.
 docker network rm net-lab-front net-lab-back
 ```
 
-Nếu bạn chưa tạo một đối tượng hoặc đã xóa nó ở bước trước, Docker có thể báo không tồn tại; không cần dọn thêm các container/network ngoài phạm vi lab. Nếu làm bài IP tĩnh ở mục 9, xóa riêng `net-lab-static` **sau khi bảo đảm không có endpoint khác**.
+If you skipped creating an object or removed it earlier, Docker may report it does not exist; do not clean up containers/networks outside the lab scope. If you ran the Section 9 static IP exercise, remove `net-lab-static` separately **after confirming no other endpoints remain**.
 
-Đừng dùng `docker network prune` để dọn nhanh trên host dùng chung: lệnh đó có thể loại những network không được dùng khác mà bạn không sở hữu.
+Never run `docker network prune` for quick cleanup on a shared host: it can delete unused networks you do not own.
 
-## 14. Câu hỏi tự đánh giá và bài tập mở rộng
+## 14. Self-Assessment Questions and Extended Exercises
 
-### 14.1. Câu hỏi
+### 14.1. Questions
 
-1. `docker network connect BACK CONTAINER` có tạo thêm container hoặc thay đổi Docker image không? Nó bổ sung điều gì?
-2. `docker run --network NAME` khác `docker network connect NAME CONTAINER` ở thời điểm áp dụng như thế nào?
-3. Vì sao một container đang ở front network không phân giải được tên backend trên back network trong bài lab?
-4. Khi connect client vào back, vì sao `wget http://net-lab-db:8080/` hoạt động dù backend không dùng `-p`?
-5. Một container có thể có bao nhiêu IP khi nối nhiều network? Vì sao không nên lưu cố định IP của container khác?
-6. DNS alias được khai báo bằng `--alias` có tác dụng trên mọi Docker network hoặc trên Internet không?
-7. Vì sao lệnh disconnect có thể gây lỗi application dù process container vẫn đang chạy?
-8. Docker CLI hiện hành yêu cầu container ở trạng thái nào khi `docker network disconnect`?
-9. Trường hợp nào `--ip` có thể gây khó khởi động lại container? Cách giảm rủi ro cấp trùng IP?
-10. Khi một container kết nối hai mạng, vì sao không nên dựa vào tên interface `eth0` để suy default gateway? Vai trò `--gw-priority` là gì?
-11. Vì sao cấu hình `services.web.networks` trong Compose đáng tin cậy hơn `docker network connect` thủ công cho môi trường cần recreate?
-12. Gắn một container debug vào backend network là bước có rủi ro gì về bảo mật, và nên áp dụng những kiểm soát nào?
+1. Does `docker network connect BACK CONTAINER` create a second container or modify the Docker image? What does it add?
+2. How does `docker run --network NAME` differ from `docker network connect NAME CONTAINER` in when each applies?
+3. Why could a container on the front network not resolve the backend's name on the back network in the lab?
+4. When connecting `client` to `back`, why did `wget http://net-lab-db:8080/` work even though backend did not use `-p`?
+5. How many IPs can a container hold when connected to multiple networks? Why should you not store another container's IP permanently?
+6. Does a DNS alias set via `--alias` apply across every Docker network or on the Internet?
+7. Why can `disconnect` cause application errors even while the container process keeps running?
+8. What state does the current Docker CLI require a container to be in for `docker network disconnect`?
+9. When can `--ip` make restarting a container fail? How do you reduce IP collision risk?
+10. When a container connects to two networks, why shouldn't you rely on `eth0` to infer the default gateway? What is `--gw-priority`'s role?
+11. Why is `services.web.networks` in Compose more reliable than manual `docker network connect` for environments that get recreated?
+12. What security risks arise from attaching a debug container to a backend network, and what controls should be applied?
 
-### 14.2. Bài tập thực hành mở rộng
+### 14.2. Extended Hands-On Exercises
 
-1. Tạo `net-lab-front` và `net-lab-back`, chạy client và backend ở hai mạng khác nhau; chứng minh chưa phân giải được DNS.
-2. Dùng `docker network connect` để thêm client vào back; kiểm tra `docker inspect` và gọi HTTP bằng tên `net-lab-db`.
-3. Ngắt client khỏi back, kết nối lại với `--alias diagnostic-client` và giải thích phạm vi DNS alias.
-4. Dùng `docker network disconnect`, ghi nhận tên backend không còn phân giải từ client nhưng container vẫn chạy.
-5. Khôi phục membership, ghi nhận khả năng IP đã đổi và mô tả cách application kết nối lại.
-6. Chỉ trong môi trường lab phù hợp, tạo subnet tĩnh không xung đột và thử `--ip`. So sánh với cấp IP tự động.
-7. Tạo Compose project với service ở front/back và một service nối cả hai; sửa `compose.yaml` để thay topology rồi dùng `docker compose up -d` cập nhật.
-8. Xây checklist thay đổi mạng cho một service production giả định: kiểm tra phụ thuộc, thời gian bảo trì, thao tác thực thi, kiểm thử sau thay đổi và rollback.
+1. Create `net-lab-front` and `net-lab-back`, run client and backend on different networks, and prove DNS does not resolve yet.
+2. Use `docker network connect` to attach client to back; verify with `docker inspect` and call HTTP via `net-lab-db`.
+3. Detach client from back, reconnect with `--alias diagnostic-client`, and explain the DNS alias scope.
+4. Run `docker network disconnect`, verify the backend name no longer resolves from client while the container stays running.
+5. Restore membership, note that the IP may have changed, and describe how applications should reconnect.
+6. Only in a suitable lab environment, create a non-overlapping static subnet and test `--ip`. Compare with automatic IP assignment.
+7. Create a Compose project with services on front/back and a bridge service on both; edit `compose.yaml` to alter the topology and apply via `docker compose up -d`.
+8. Write a network change checklist for a hypothetical production service: dependency checks, maintenance window, execution steps, post-change verification, and rollback.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI — docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/): cú pháp, `--alias`, `--ip`, `--ip6`, `--gw-priority` và network membership.
-- [Docker CLI — docker network disconnect](https://docs.docker.com/reference/cli/docker/network/disconnect/): điều kiện container đang chạy, `--force` và ví dụ disconnect.
-- [Docker Docs — Networking overview](https://docs.docker.com/engine/network/): multiple networks, route/gateway, network modes và kết nối.
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridge, default bridge, DNS tự động và khả năng connect/disconnect nóng.
-- [Docker CLI — docker network create](https://docs.docker.com/reference/cli/docker/network/create/): tạo bridge, subnet, IPAM và các option.
-- [Docker CLI — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): xác minh endpoint và cấu hình network.
-- [Docker Compose — Networking](https://docs.docker.com/compose/how-tos/networking/): cách Compose quản lý network và service discovery.
-- [Docker Compose — Networks reference](https://docs.docker.com/reference/compose-file/networks/): top-level network, internal và external network.
-- [Docker Compose — Services reference](https://docs.docker.com/reference/compose-file/services/): khai báo `services.<name>.networks`, alias và gateway priority.
+- [Docker CLI — docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/): syntax, `--alias`, `--ip`, `--ip6`, `--gw-priority`, and network membership.
+- [Docker CLI — docker network disconnect](https://docs.docker.com/reference/cli/docker/network/disconnect/): running-container requirement, `--force`, and disconnect examples.
+- [Docker Docs — Networking overview](https://docs.docker.com/engine/network/): multiple networks, routes/gateways, network modes, and connectivity.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridge, default bridge, automatic DNS, and hot connect/disconnect.
+- [Docker CLI — docker network create](https://docs.docker.com/reference/cli/docker/network/create/): creating bridges, subnets, IPAM, and options.
+- [Docker CLI — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): verifying endpoints and network config.
+- [Docker Compose — Networking](https://docs.docker.com/compose/how-tos/networking/): how Compose manages networks and service discovery.
+- [Docker Compose — Networks reference](https://docs.docker.com/reference/compose-file/networks/): top-level networks, internal and external networks.
+- [Docker Compose — Services reference](https://docs.docker.com/reference/compose-file/services/): `services.<name>.networks`, aliases, and gateway priority.

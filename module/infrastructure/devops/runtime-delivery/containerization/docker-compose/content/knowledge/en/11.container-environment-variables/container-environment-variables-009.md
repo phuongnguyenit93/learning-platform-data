@@ -1,94 +1,94 @@
-# Nhận diện thay đổi biến cần tái tạo container thay vì chỉ restart
+# Recognizing Variable Changes That Require Recreating Containers Instead of Restarting
 
-Giả sử bạn đổi `LOG_LEVEL=info` thành `LOG_LEVEL=debug` trong tệp môi trường của dự án, sau đó chạy `docker compose restart api`. Container được khởi động lại nhưng ứng dụng vẫn đọc `info`. Đây là hành vi bình thường: **biến môi trường được cố định trong cấu hình container tại thời điểm container được tạo**. Lệnh restart dừng rồi khởi động lại **chính container hiện có**, nên không nạp lại các giá trị mới từ Compose YAML, `.env` hoặc `env_file`.
+Suppose you change `LOG_LEVEL=info` to `LOG_LEVEL=debug` in your project's environment file, and then run `docker compose restart api`. The container restarts, yet the application still reads `info`. This is normal behavior: **environment variables are fixed in the container configuration at the time the container is created**. The `restart` command stops and starts **the exact same existing container**, so it does not reload new values from Compose YAML, `.env`, or `env_file`.
 
-Bài học thuộc chương **Biến môi trường container** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là biết khi nào thay đổi chỉ cần restart tiến trình, khi nào cần **recreate container** bằng Docker Compose, và khi nào phải **build lại image** trước khi recreate. Ta sẽ dựng một service nhỏ để tự kiểm chứng bằng cấu hình hiệu lực, ID container và giá trị môi trường bên trong, rồi áp dụng vào stack phát triển hoặc kiểm thử tích hợp có nhiều service, network, volume, secrets và healthcheck.
+This lesson belongs to the **Container Environment Variables** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Its goal is to identify when a change only needs a process restart, when it requires **recreating the container** with Docker Compose, and when it requires **rebuilding the image** before recreating. We will spin up a small service to verify this firsthand using effective configuration, container IDs, and internal environment values, then apply it to development or integration-testing stacks with multiple services, networks, volumes, secrets, and healthchecks.
 
-## 1. Biến môi trường gắn với lúc tạo container
+## 1. Environment Variables Are Bound at Container Creation Time
 
-Compose đọc cấu hình và kết hợp các nguồn giá trị để yêu cầu Docker Engine tạo container. Tại thời điểm **create**, Docker Engine lưu bộ biến môi trường trong cấu hình container. Khi khởi động, tiến trình chính nhận một môi trường được tạo từ bộ giá trị đó.
+Compose reads configuration and combines value sources to ask Docker Engine to create a container. At **create** time, Docker Engine stores the environment variable set in the container's configuration. Upon startup, the main process receives an environment constructed from that set.
 
 ```text
-compose.yaml + .env + env_file + biến shell
+compose.yaml + .env + env_file + shell vars
                   │
                   ▼
         docker compose config
-         (cấu hình mong muốn)
+        (desired configuration)
                   │
                   ▼
        docker compose up -d
-                  │ tạo container
+                  │ creates container
                   ▼
           Container ID = A
-          Config.Env = bản 1
+          Config.Env = version 1
                   │
         ┌─────────┴───────────┐
         │                     │
   docker compose          docker compose
-  restart                 up -d (cấu hình đổi)
+  restart                 up -d (config changed)
         │                     │
         ▼                     ▼
-  Vẫn container A        Xóa/tạo lại theo
-  Env vẫn bản 1          thay đổi cấu hình
+  Still container A      Removes/recreates per
+  Env still version 1    configuration changes
                               │
                               ▼
                        Container ID = B
-                       Config.Env = bản 2
+                       Config.Env = version 2
 ```
 
-Thực tế ứng dụng có thể đọc tệp cấu hình, database hoặc API mỗi khi khởi động; khi ấy một lần restart có thể khiến **dữ liệu được ứng dụng đọc lại** thay đổi. Nhưng điều đó không có nghĩa Docker đã đổi `Config.Env` của container. Nếu muốn thay **environment được khai báo trong Compose**, cần tạo container mới với cấu hình mới.
+In reality, an application may read a config file, database, or API on every startup; in that case, a restart can change **data re-read by the app**. That does not mean Docker modified the container's `Config.Env`. To change the **environment declared in Compose**, you must create a new container with the new configuration.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Restart:** dừng và chạy lại container hiện tại; ID container và cấu hình môi trường của nó được giữ.
-- **Recreate:** thay container cũ bằng container mới dựa trên cấu hình hiệu lực; container ID thay đổi và biến môi trường mới được áp dụng.
-- **Rebuild:** thực thi Dockerfile để tạo phiên bản image mới. Đây là chuyện khác với cập nhật biến môi trường runtime; khi image đổi, container chạy image cũ vẫn cần được thay hoặc tạo lại để nhận image mới.
+- **Restart:** stops and starts the existing container; its container ID and environment configuration are preserved.
+- **Recreate:** replaces the old container with a new container based on the effective configuration; the container ID changes and new environment variables take effect.
+- **Rebuild:** executes the Dockerfile to build a new image version. This is distinct from updating runtime environment variables; when an image changes, containers running the old image still need to be replaced or recreated to run the new image.
 
-Docker Compose quản lý **service** như một mẫu định nghĩa; Docker Engine chạy các **container** được tạo từ mẫu đó tại một thời điểm. Sửa định nghĩa service trên đĩa không tự sửa cấu hình của những container đã được tạo trước đó.
+Docker Compose manages a **service** as a definition template; Docker Engine runs **containers** instantiated from that template at a point in time. Editing service definitions on disk does not automatically alter the configuration of previously created containers.
 
-## 2. Lệnh nào áp dụng cấu hình môi trường mới?
+## 2. Which Commands Apply New Environment Configuration?
 
-| Lệnh hoặc thao tác | Có tạo container mới không? | Có áp dụng thay đổi `environment`/`env_file` không? | Dùng khi nào |
+| Command or Action | Creates a New Container? | Applies `environment`/`env_file` Changes? | When to Use |
 | --- | --- | --- | --- |
-| `docker compose restart api` | **Không** | **Không** | Cần khởi động lại tiến trình với đúng cấu hình container đang có. |
-| `docker restart <container>` | **Không** | **Không** | Restart container cụ thể ngoài lớp lệnh Compose. |
-| `docker compose stop api` rồi `start api` | **Không** | **Không** | Tạm dừng, tiếp tục container hiện tại. |
-| `docker compose up -d api` | **Có, nếu Compose phát hiện cấu hình hoặc image đã đổi** | **Có, khi container được recreate** | Đồng bộ trạng thái service với Compose file/biến hiện tại. |
-| `docker compose up -d --force-recreate api` | **Có, kể cả khi cấu hình không đổi** | **Có** | Cần chắc chắn tạo lại container theo cấu hình hiệu lực. |
-| `docker compose up -d --no-recreate api` | **Không recreate container đã tồn tại** | **Không** đối với container cũ | Cố ý giữ container hiện có; không phù hợp khi muốn nạp lại biến. |
-| `docker compose down` rồi `up -d` | **Có** với container của project đã hạ | **Có** | Tạo lại stack toàn project; cần cân nhắc thời gian gián đoạn. |
-| `docker compose run --rm -e KEY=value api ...` | **Tạo container một lần chạy** | Chỉ container mới của lệnh `run` | Chạy tác vụ/thử nghiệm tạm thời; không cập nhật service container đang chạy. |
-| `docker compose build api` | **Không** tự thay container đang chạy | **Không** tự đổi runtime environment | Build image từ Dockerfile; phải thực hiện bước tạo lại container nếu muốn chạy image mới. |
+| `docker compose restart api` | **No** | **No** | Need to restart the process with its exact existing container config. |
+| `docker restart <container>` | **No** | **No** | Restart a specific container outside the Compose command layer. |
+| `docker compose stop api` then `start api` | **No** | **No** | Pause and resume the existing container. |
+| `docker compose up -d api` | **Yes, if Compose detects config or image changed** | **Yes, when container is recreated** | Sync service state with current Compose file/variables. |
+| `docker compose up -d --force-recreate api` | **Yes, even if config is unchanged** | **Yes** | Need to guarantee container recreation from effective config. |
+| `docker compose up -d --no-recreate api` | **Does not recreate existing containers** | **No** for existing containers | Intentionally preserve existing containers; unsuitable for reloading variables. |
+| `docker compose down` then `up -d` | **Yes** for project containers torn down | **Yes** | Recreate the entire project stack; weigh downtime impact. |
+| `docker compose run --rm -e KEY=value api ...` | **Creates a one-off container** | Only the new container from `run` | Run temporary tasks/tests; does not update running service containers. |
+| `docker compose build api` | **No**, does not automatically replace running containers | **No**, does not automatically alter runtime environment | Build image from Dockerfile; must still recreate containers to run the new image. |
 
-Với Compose V2 hiện đại, `up` so sánh cấu hình/image mong muốn với trạng thái container đã tạo và thường recreate service khi phát hiện khác biệt. Nếu muốn tránh phụ thuộc vào việc Compose tự phát hiện thay đổi, `--force-recreate` là lựa chọn tường minh. Tùy quy mô stack, việc tạo lại container có thể khiến kết nối đang hoạt động gián đoạn; hãy cân nhắc healthcheck, dependencies, volume và thời điểm triển khai.
+In modern Compose V2, `up` compares desired config/images against created container state and typically recreates services when differences are detected. To avoid relying on Compose's change detection, `--force-recreate` is the explicit option. Depending on stack size, recreating containers can interrupt active connections; weigh healthchecks, dependencies, volumes, and deployment timing.
 
-**Điểm dễ nhầm:** `docker compose restart` **không** có chức năng “đọc lại Compose file và cập nhật env”. Nó chỉ restart container. Lệnh `docker compose up -d` mới thực hiện việc đối chiếu cấu hình và tạo lại khi cần.
+**Common misconception:** `docker compose restart` **does not** "re-read the Compose file and update env." It only restarts the container. `docker compose up -d` is what reconciles configuration and recreates when needed.
 
-## 3. Xác định biến mới đến từ đâu
+## 3. Identifying Where New Variables Come From
 
-Trước khi recreate, hãy xác minh rằng giá trị mới thực sự nằm trong **cấu hình hiệu lực**:
+Before recreating, verify that the new value actually resides in the **effective configuration**:
 
-| Nguồn | Vai trò | Một thay đổi có thể ảnh hưởng runtime khi nào? |
+| Source | Role | When Does a Change Affect Runtime? |
 | --- | --- | --- |
-| `.env` hoặc `docker compose --env-file ./lab.env` | Cung cấp giá trị để **nội suy** biểu thức như `${LOG_LEVEL}` trong Compose YAML | Khi biểu thức đó được dùng để tính `environment` hoặc một trường ảnh hưởng đến container; chỉ sửa một biến không được tham chiếu thì chưa chắc thay gì. |
-| `services.api.env_file: ./runtime.env` | Đưa các biến trong tệp vào môi trường service | Khi Compose tạo/recreate container sau khi nội dung env file được thay đổi. |
-| `services.api.environment` | Khai báo biến runtime trực tiếp, có thể nội suy từ nguồn Compose | Khi tạo/recreate container; với cùng tên biến, thường ưu tiên hơn giá trị từ `env_file` của service. |
-| `ENV` trong Dockerfile | Đặt mặc định có trong image | Khi build lại image có giá trị `ENV` mới, rồi tạo container mới từ image mới; có thể bị `environment`/`env_file` ghi đè. |
-| `ARG`/`build.args` | Tham số **build image** | Không tự trở thành biến runtime. Muốn thay artifact phải build lại; muốn đổi env runtime phải cấu hình riêng. |
-| `docker compose run -e` | Ghi đè biến cho **container của một lệnh run** | Chỉ tác động đến container mới do lệnh đó tạo; không sửa service container đang chạy. |
+| `.env` or `docker compose --env-file ./lab.env` | Supplies values to **interpolate** expressions like `${LOG_LEVEL}` in Compose YAML | When that expression is used to compute `environment` or a container-affecting field; editing an unreferenced variable may change nothing. |
+| `services.api.env_file: ./runtime.env` | Injects variables from the file into the service's environment | When Compose creates/recreates the container after env file contents change. |
+| `services.api.environment` | Declares runtime variables directly, optionally interpolated from Compose sources | At container creation/recreation; for matching variable names, typically takes precedence over service `env_file`. |
+| `ENV` in Dockerfile | Sets defaults baked into the image | When rebuilding the image with new `ENV` values and creating a new container from it; can be overridden by `environment`/`env_file`. |
+| `ARG`/`build.args` | **Image build** parameters | Do not automatically become runtime variables. Rebuild to change artifacts; configure runtime separately to change runtime env. |
+| `docker compose run -e` | Overrides variables for **one `run` command's container** | Affects only the new container created by that command; does not modify running service containers. |
 
-Chú ý hai lớp dễ nhầm:
+Pay attention to two easily confused layers:
 
-1. `.env` ở thư mục dự án, hoặc nguồn `--env-file` của **CLI**, không tự động đưa mọi biến vào container. Biến chỉ vào runtime nếu được dùng bởi `environment`/`env_file` hoặc cơ chế runtime tương ứng.
-2. `env_file:` nằm trong cấu hình **service**, dùng để nạp biến môi trường container. File này có thể được Compose đọc để tạo mô hình hiệu lực, nhưng thay nội dung file trên host không cập nhật bộ biến `Config.Env` trong container đã tồn tại.
+1. `.env` in the project directory, or the **CLI's** `--env-file` source, does not automatically push all variables into containers. Variables enter runtime only if consumed by `environment`/`env_file` or a matching runtime mechanism.
+2. `env_file:` inside **service** configuration loads container environment variables. Compose can read this file to build the effective model, yet editing the file on the host does not update `Config.Env` inside an existing container.
 
-Giá trị cuối cùng của một biến có thể do thứ tự ưu tiên quyết định: môi trường của image từ Dockerfile `ENV` thường là mặc định; `env_file` và `environment` của Compose ghi đè khi cùng tên; lệnh `run -e` lại có thể ghi đè cho container tạm do `run` tạo. Đừng chỉ xem một file và suy ra biến thực tế.
+A variable's final value can depend on precedence order: image environment from Dockerfile `ENV` acts as default; Compose `env_file` and `environment` override matching names; `run -e` can override for temporary containers created by `run`. Never inspect only one file and deduce actual runtime values.
 
-## 4. Phòng lab: restart vẫn dùng env cũ, recreate nhận env mới
+## 4. Lab: `restart` Keeps Old Env, `recreate` Picks Up New Env
 
-Lab dùng Alpine để chạy một service `probe` và in ba biến môi trường. Nó không cần Dockerfile, cổng mạng công khai, registry riêng hay secrets thật. Bạn cần Docker Engine/Docker Desktop hoạt động và Docker Compose V2; base image `alpine:3.20` có thể cần pull nếu chưa có local.
+This lab uses Alpine to run a `probe` service and print three environment variables. It needs no Dockerfile, public network ports, private registry, or real secrets. You need Docker Engine/Docker Desktop running and Docker Compose V2; base image `alpine:3.20` may be pulled if not cached locally.
 
-Tạo thư mục thực hành riêng, bên trong có:
+Create a dedicated lab directory containing:
 
 ```text
 env-recreate-lab/
@@ -97,9 +97,9 @@ env-recreate-lab/
 └── runtime.env
 ```
 
-### Bước 1 — Khai báo service và hai nguồn biến
+### Step 1 — Declare the Service and Two Variable Sources
 
-Tệp `compose.yaml`:
+`compose.yaml`:
 
 ```yaml
 services:
@@ -118,27 +118,27 @@ services:
       retries: 3
 ```
 
-Tệp `.env` ban đầu:
+Initial `.env`:
 
 ```dotenv
 APP_MODE=blue
 LOG_LEVEL=warn
 ```
 
-Tệp `runtime.env` ban đầu:
+Initial `runtime.env`:
 
 ```dotenv
 REPORT_FORMAT=plain
 LOG_LEVEL=from-file
 ```
 
-Service đặt `APP_MODE` và `LOG_LEVEL` qua `environment`, còn `REPORT_FORMAT` chỉ nằm trong `env_file`. Vì `LOG_LEVEL` xuất hiện ở cả hai nơi, giá trị từ `environment` là `warn` sẽ ưu tiên hơn `from-file`.
+The service sets `APP_MODE` and `LOG_LEVEL` via `environment`, while `REPORT_FORMAT` lives only in `env_file`. Because `LOG_LEVEL` appears in both places, `environment`'s `warn` overrides `from-file`.
 
-`healthcheck.test` dùng `$$APP_MODE` để giữ lại `$APP_MODE` cho shell **trong container**. Còn `${APP_MODE:-blue}` được Compose nội suy từ môi trường của CLI. Hai biểu thức cùng liên quan đến biến nhưng được giải quyết ở **hai thời điểm khác nhau**.
+`healthcheck.test` uses `$$APP_MODE` to keep `$APP_MODE` for the shell **inside the container**, whereas `${APP_MODE:-blue}` is interpolated by Compose from the CLI environment. Both expressions relate to variables, yet are resolved at **two different times**.
 
-### Bước 2 — Đọc cấu hình hiệu lực trước khi chạy
+### Step 2 — Read Effective Configuration Before Running
 
-Từ thư mục chứa ba tệp:
+From the directory containing all three files:
 
 ```bash
 docker compose version
@@ -147,11 +147,11 @@ docker compose --env-file .env -p env-recreate-lab -f compose.yaml config --quie
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml config
 ```
 
-Với Compose CLI hiện đại, output `config` sẽ cho thấy giá trị môi trường hiệu lực tương ứng `APP_MODE=blue`, `LOG_LEVEL=warn`, `REPORT_FORMAT=plain`, đồng thời cho phép kiểm tra healthcheck. `config --quiet` chỉ xác nhận cấu hình parse/validate được; nó không cho bạn biết biến có **đúng ý định** hay không.
+With modern Compose CLI, `config` output shows effective environment values corresponding to `APP_MODE=blue`, `LOG_LEVEL=warn`, and `REPORT_FORMAT=plain`, while also allowing you to inspect the healthcheck. `config --quiet` only confirms the configuration parses/validates; it does not tell you whether values match **your intent**.
 
-**Trong lab chỉ dùng giá trị công khai.** Ở dự án thật, output `config` có thể bao gồm password/token từ `environment` hoặc `env_file`, nên không đưa toàn bộ output vào log CI, issue hoặc chat không được phân quyền.
+**Only public values are used in the lab.** In real projects, `config` output can include passwords/tokens from `environment` or `env_file`, so never post full output to CI logs, issues, or unauthorized chats.
 
-### Bước 3 — Tạo container phiên bản đầu
+### Step 3 — Create the First Container Version
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml up -d
@@ -160,7 +160,7 @@ docker compose --env-file .env -p env-recreate-lab -f compose.yaml ps -q probe
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml exec -T probe printenv APP_MODE LOG_LEVEL REPORT_FORMAT
 ```
 
-Ba dòng cuối của lệnh `printenv` phải là:
+The last three lines from `printenv` must be:
 
 ```text
 blue
@@ -168,34 +168,34 @@ warn
 plain
 ```
 
-Ghi lại **container ID** từ `ps -q probe` để so sánh. Lệnh `exec -T ... printenv` chạy một tiến trình tạm trong container đang hoạt động và in các biến mà tiến trình mới nhận được theo cấu hình container. Nó không mặc định đọc được những biến mà tiến trình ứng dụng đã tự sửa trong bộ nhớ của riêng mình sau lúc start.
+Record the **container ID** from `ps -q probe` for comparison. `exec -T ... printenv` starts a temporary process inside the running container and prints the variables received by that new process per container config. It does not by default read variables that the application process mutated inside its own memory after startup.
 
-### Bước 4 — Đổi cả `.env` và `runtime.env` trên host
+### Step 4 — Modify Both `.env` and `runtime.env` on the Host
 
-Sửa tệp `.env` thành:
+Edit `.env` to:
 
 ```dotenv
 APP_MODE=green
 LOG_LEVEL=debug
 ```
 
-Sửa tệp `runtime.env` thành:
+Edit `runtime.env` to:
 
 ```dotenv
 REPORT_FORMAT=json
 LOG_LEVEL=from-file
 ```
 
-Giữ nguyên `compose.yaml`. Sau đó chạy:
+Keep `compose.yaml` unchanged. Then run:
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml config --quiet
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml config
 ```
 
-**Cấu hình mong muốn bây giờ là `APP_MODE=green`, `LOG_LEVEL=debug`, `REPORT_FORMAT=json`.** Nhưng container đang chạy được tạo **trước khi các tệp thay đổi**. Vì vậy đầu ra `config` mới và các biến của container cũ có thể khác nhau mà không phải Compose bị lỗi.
+**Desired configuration is now `APP_MODE=green`, `LOG_LEVEL=debug`, `REPORT_FORMAT=json`.** However, the running container was created **before the files changed**. Therefore, the new `config` output and the old container's variables can differ without indicating a Compose bug.
 
-### Bước 5 — Thử restart: container ID và env không đổi
+### Step 5 — Try `restart`: Container ID and Env Remain Unchanged
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml restart probe
@@ -203,7 +203,7 @@ docker compose --env-file .env -p env-recreate-lab -f compose.yaml ps -q probe
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml exec -T probe printenv APP_MODE LOG_LEVEL REPORT_FORMAT
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 blue
@@ -211,9 +211,9 @@ warn
 plain
 ```
 
-Container ID vẫn bằng ID ghi ở bước 3 (nếu không có một thao tác độc lập nào khác đã recreate container). Restart khiến tiến trình chính chạy lại trong **container cũ**, không thay bộ biến môi trường được lưu trong container.
+The container ID still equals the ID recorded in Step 3 (assuming no independent action recreated the container). Restart reruns the main process inside the **old container**, without altering the environment variables saved in the container.
 
-### Bước 6 — Dùng `up` để áp dụng cấu hình mới
+### Step 6 — Use `up` to Apply New Configuration
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml up -d --no-deps probe
@@ -221,7 +221,7 @@ docker compose --env-file .env -p env-recreate-lab -f compose.yaml ps -q probe
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml exec -T probe printenv APP_MODE LOG_LEVEL REPORT_FORMAT
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 green
@@ -229,148 +229,148 @@ debug
 json
 ```
 
-Với Compose V2 thông thường, `up` nhận ra cấu hình service đã thay đổi và **recreate** container. Lúc này ID container khác với ID ở bước 3; bộ biến môi trường mới được nạp khi tạo container mới. `--no-deps` ở lab chỉ giúp giới hạn thao tác vào service `probe`; service này không có dependency. Với stack thật, không nên bỏ qua các phụ thuộc khi chưa xác nhận chúng vẫn sẵn sàng.
+With standard Compose V2, `up` detects that the service configuration changed and **recreates** the container. Now the container ID differs from Step 3's ID; the new environment variable set was loaded when creating the new container. `--no-deps` in the lab merely scopes the operation to `probe`; this service has no dependencies. In real stacks, do not bypass dependencies without confirming they are still ready.
 
-Nếu lệnh `up` báo service không thay đổi nhưng bạn vẫn muốn ép tạo lại để xác minh, chạy:
+If `up` reports the service is unchanged yet you still want to force recreation to verify, run:
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml up -d --force-recreate --no-deps probe
 ```
 
-`--force-recreate` luôn tạo lại container được chọn, kể cả khi cấu hình không thay đổi. Nó hữu ích cho chẩn đoán hoặc thay đổi yêu cầu chắc chắn tạo container mới, nhưng vẫn có thể làm gián đoạn request đang chạy; dùng có kế hoạch trên môi trường chung.
+`--force-recreate` always recreates the targeted container, even when configuration did not change. It is useful for diagnostics or changes that must guarantee a fresh container, though it can disrupt active requests; use thoughtfully in shared environments.
 
-### Bước 7 — Dọn lab
+### Step 7 — Clean Up the Lab
 
 ```bash
 docker compose --env-file .env -p env-recreate-lab -f compose.yaml down
 ```
 
-`down` dừng và xóa container/network của project. Trong lab này không khai báo named volume. Với dự án thực có database trong named volume, `down` thông thường **giữ volume**, còn `down --volumes` có thể xóa dữ liệu; không thêm tùy chọn xóa volume chỉ để nạp giá trị môi trường mới.
+`down` stops and removes project containers/networks. This lab declares no named volumes. In real projects with a database in a named volume, plain `down` **preserves volumes**, whereas `down --volumes` can delete data; never add volume-deletion flags just to reload environment values.
 
-## 5. Phân biệt cấu hình mong muốn với trạng thái container thực tế
+## 5. Distinguishing Desired Configuration from Actual Container State
 
-Có hai nguồn bằng chứng khác nhau:
+There are two distinct sources of evidence:
 
-1. **Cấu hình hiệu lực**: `docker compose config` cho biết Compose sẽ đọc những giá trị nào khi khởi tạo service theo tập tệp và biến **hiện tại**.
-2. **Cấu hình đã ghi vào container**: `docker inspect` cho thấy những biến được lưu khi container **được tạo trước đây**; `docker compose exec ... printenv` cho thấy environment của tiến trình `exec` mới trong container đang chạy.
+1. **Effective configuration**: `docker compose config` shows which values Compose will read when instantiating services using the **current** files and variables.
+2. **Configuration recorded in the container**: `docker inspect` shows the variables saved when the container **was created previously**; `docker compose exec ... printenv` shows the environment of a new `exec` process inside the running container.
 
-Ở một dự án thực, có thể dùng:
+In a real project, you can run:
 
 ```bash
 docker compose -p <project> -f compose.yaml config --quiet
 docker compose -p <project> -f compose.yaml config
 docker compose -p <project> -f compose.yaml ps -q <service>
 
-# Thay CONTAINER_ID bằng ID thực lấy từ lệnh ps -q
+# Replace CONTAINER_ID with the actual ID obtained from ps -q
 docker inspect CONTAINER_ID --format '{{json .Config.Env}}'
 ```
 
-Các chuỗi `<project>`, `<service>`, `CONTAINER_ID` trong đoạn trên là chỗ điền thông tin thực tế, không phải lệnh có thể dán nguyên xi. Khi đọc `docker inspect`, nhớ rằng `Config.Env` có thể chứa bí mật, URL kết nối và thông tin nội bộ; chỉ xem trên terminal có quyền và tránh sao chép vào log công khai.
+`<project>`, `<service>`, and `CONTAINER_ID` above are placeholders for real details, not copy-paste commands. When reading `docker inspect`, remember `Config.Env` may hold secrets, connection URLs, and internal details; inspect only on authorized terminals and avoid copying into public logs.
 
-Trong hệ thống thực, một ứng dụng có thể thay đổi biến cục bộ của tiến trình khi đang chạy hoặc đọc file cấu hình mới; `docker compose exec printenv` không bắt buộc hiển thị những thay đổi nội bộ của tiến trình PID 1. Để kiểm chứng **ứng dụng đã nhận cấu hình mới**, ngoài container env còn phải quan sát logs, healthcheck hoặc hành vi ứng dụng tương ứng.
+In real systems, an application may modify local process variables while running or read new config files; `docker compose exec printenv` does not necessarily show internal mutations inside PID 1. To verify **the app picked up new configuration**, observe logs, healthchecks, or corresponding application behavior in addition to container env.
 
-### Dấu hiệu cho thấy cần recreate
+### Signs That Recreation Is Needed
 
-| Quan sát | Diễn giải | Hành động |
+| Observation | Interpretation | Action |
 | --- | --- | --- |
-| `config` có `APP_MODE=green` nhưng `exec printenv` vẫn là `blue` | Cấu hình mong muốn đã đổi nhưng container cũ chưa được thay | `docker compose up -d <service>`; nếu cần bảo đảm tạo mới, dùng `--force-recreate`. |
-| `config` vẫn là `blue` sau khi sửa `.env` | Biến shell, `--env-file`, đường dẫn/tập file hoặc giá trị mặc định có thể đang ưu tiên | Sửa nguồn giá trị/biểu thức trước; recreate lúc này chỉ nạp lại `blue`. |
-| Container ID không đổi sau `restart` | Đúng hành vi restart | Nếu muốn áp dụng environment mới, dùng `up` để recreate. |
-| Container ID đổi nhưng biến vẫn cũ | Service đã recreate nhưng cấu hình hiệu lực chưa chứa giá trị mới, hoặc đang xem sai project/context | Đối chiếu `docker context show`, `-p`, `-f`, nguồn biến và `config`. |
-| `config` và `inspect` khớp nhưng ứng dụng vẫn hành xử như cũ | App có cache riêng, cần đọc lại cấu hình hoặc đang kết nối dịch vụ sai | Kiểm tra entrypoint, logs, healthcheck và mã ứng dụng. |
+| `config` has `APP_MODE=green` yet `exec printenv` still shows `blue` | Desired config changed, but old container has not been replaced | `docker compose up -d <service>`; to guarantee fresh creation, use `--force-recreate`. |
+| `config` still shows `blue` after editing `.env` | Shell variables, `--env-file`, paths/file sets, or defaults may be taking precedence | Fix the value source/expression first; recreating now would just reload `blue`. |
+| Container ID did not change after `restart` | Normal `restart` behavior | To apply a new environment, use `up` to recreate. |
+| Container ID changed yet variables stayed old | Service recreated, but effective config lacked new values, or you are looking at the wrong project/context | Compare `docker context show`, `-p`, `-f`, variable sources, and `config`. |
+| `config` and `inspect` match yet app still behaves as before | App caches state internally, needs config reload, or is talking to the wrong service | Check entrypoint, logs, healthchecks, and application code. |
 
-## 6. Những thay đổi có thể chỉ restart, những thay đổi cần rebuild
+## 6. Changes That May Only Need Restart vs. Changes Requiring Rebuild
 
-Không phải mọi thay đổi liên quan đến cấu hình đều nằm trong biến environment.
+Not every configuration-related change lives in environment variables.
 
-| Thay đổi | Restart container hiện tại có đủ không? | Cách xử lý phù hợp |
+| Change | Is Restarting the Current Container Enough? | Appropriate Action |
 | --- | --- | --- |
-| Thay `environment.LOG_LEVEL` trong Compose | **Không** | Recreate service bằng `up`. |
-| Thay giá trị có hiệu lực trong `env_file` của service | **Không** | Recreate service bằng `up` hoặc `--force-recreate`. |
-| Thay `.env` nhưng biến mới chỉ tham gia `build.args` | **Không** | Build lại image nếu arg được Dockerfile sử dụng, rồi recreate container chạy image mới. |
-| Thay `ENV` trong Dockerfile | **Không** | Build lại image, rồi tạo lại container từ image mới, trừ khi biến bị cấu hình runtime ghi đè. |
-| Thay cấu hình file được bind mount mà ứng dụng **đọc khi start** | **Có thể** | Restart đủ nếu ứng dụng đọc lại file đó và không cần đổi mount/Config.Env. |
-| Thay nội dung một file mounted được ứng dụng **hot reload** | **Có thể không cần restart** | Tùy cơ chế hot reload của ứng dụng; kiểm tra hành vi thật. |
-| Thay `volumes`, `ports`, `networks` hay `user` trong Compose | **Không** | Recreate để Docker cấp lại mount/network/quyền theo cấu hình mới. |
-| Đổi tham chiếu image và muốn chạy bản mới | **Không** | Pull/build image đúng và recreate container; chú ý migration dữ liệu. |
+| Changed `environment.LOG_LEVEL` in Compose | **No** | Recreate service with `up`. |
+| Changed effective values in service `env_file` | **No** | Recreate service with `up` or `--force-recreate`. |
+| Changed `.env`, yet variable only feeds `build.args` | **No** | Rebuild image if the Dockerfile uses the arg, then recreate container from new image. |
+| Changed `ENV` in Dockerfile | **No** | Rebuild image, then recreate container from new image, unless runtime config overrides it. |
+| Changed a bind-mounted config file read by the app **at startup** | **Possibly** | Restart suffices if the app re-reads that file and neither mounts nor `Config.Env` changed. |
+| Changed contents of a mounted file that the app **hot reloads** | **May not even need restart** | Depends on the app's hot-reload mechanism; verify actual behavior. |
+| Changed `volumes`, `ports`, `networks`, or `user` in Compose | **No** | Recreate so Docker applies updated mounts/networks/permissions. |
+| Changed image reference and want to run the new version | **No** | Pull/build the right image and recreate container; watch for data migrations. |
 
-Nếu ứng dụng đọc file cấu hình từ bind mount ngay khi nhận tín hiệu reload hoặc tự theo dõi thay đổi file, bạn có thể cập nhật **nội dung file** mà không recreate container. Nhưng **tên mount, điểm mount, biến môi trường dùng để chỉ vị trí file** vẫn thuộc cấu hình container và thường cần recreate khi thay đổi.
+If an application reads a config file from a bind mount upon receiving a reload signal or watches file changes automatically, you can update **file contents** without recreating the container. However, **mount names, mount points, and environment variables pointing to file locations** remain container configuration and usually require recreation when altered.
 
-Ví dụ với một container có `ENV APP_MODE=production` được đóng trong image: nếu đổi Dockerfile thành `ENV APP_MODE=staging` mà không build lại, `docker compose up` không thể tự tạo ra nội dung image mới. Ngược lại, nếu Compose đang đặt `environment.APP_MODE=local`, giá trị runtime `local` vẫn ưu tiên dù bạn đã build image có mặc định mới.
+For example, in a container with `ENV APP_MODE=production` baked into the image: if you edit the Dockerfile to `ENV APP_MODE=staging` without rebuilding, `docker compose up` cannot magically produce the new image content. Conversely, if Compose sets `environment.APP_MODE=local`, the runtime `local` value still wins even after building an image with a new default.
 
-## 7. Cẩn thận với `run -e`, `exec` và export biến trong shell
+## 7. Watch Out for `run -e`, `exec`, and Shell Exports
 
-Một số lệnh cho cảm giác như đã “sửa biến” nhưng thực tế không đổi service:
+Certain commands feel like they "changed a variable" without actually altering the service:
 
 ```bash
-# Chỉ tạo một container tạm, không sửa container service đang chạy
+# Creates only a temporary container; does not edit the running service container
 docker compose -p <project> -f compose.yaml run --rm -e APP_MODE=temporary <service> printenv APP_MODE
 
-# Chỉ đặt biến trong tiến trình shell do exec tạo
+# Sets variable only inside the shell process spawned by exec
 docker compose -p <project> -f compose.yaml exec -T <service> sh -c 'APP_MODE=temporary; export APP_MODE; printenv APP_MODE'
 ```
 
-Trong hai ví dụ, giá trị `temporary` chỉ có phạm vi trong container một lần chạy hoặc trong shell được `exec` tạo ra. Nó **không** cập nhật `Config.Env`, không sửa Compose YAML và không làm PID 1 của container đang chạy nhận environment mới. Trong lab thực tế, thay `<project>`/`<service>` bằng tên đúng. Nếu cần thay runtime env của service, sửa cấu hình nguồn và recreate.
+In both examples, `temporary` is scoped solely to the one-off container or the `exec`-spawned shell. It **does not** update `Config.Env`, does not edit Compose YAML, and does not give PID 1 of the running container a new environment. In real labs, substitute real names for `<project>`/`<service>`. To change a service's runtime env, update source configuration and recreate.
 
-Đối với service có nhiều replica, `docker compose exec` thường nhắm một container/replica theo lựa chọn; kiểm tra `ps` và lựa chọn replica khi cần. Thay cấu hình cần được áp dụng cho **tất cả** replica liên quan, không chỉ một lần `exec` vào một container.
+For services with multiple replicas, `docker compose exec` usually targets one selected container/replica; check `ps` and pick replicas as needed. Configuration changes must be applied to **all** relevant replicas, not just one `exec` into a single container.
 
-## 8. Tác động khi recreate stack nhiều service
+## 8. Impact When Recreating Multi-Service Stacks
 
-Recreate là thao tác bình thường của Compose nhưng có ảnh hưởng thực tế:
+Recreation is normal Compose operation, yet it carries real operational effects:
 
-- **Kết nối và request:** container cũ có thể bị dừng, kết nối đang mở bị ngắt. Với API/worker, cần kế hoạch cập nhật và retry; Compose local không tự cung cấp mọi tính năng zero-downtime orchestration.
-- **Network:** tên service vẫn giúp container mới tham gia network Compose theo cấu hình, nhưng địa chỉ IP container có thể đổi. Ứng dụng khác nên kết nối qua tên service và có cơ chế kết nối lại.
-- **Volume và dữ liệu:** named volume/bind mount thường tồn tại độc lập với container và được gắn lại khi recreate theo cùng cấu hình. Dữ liệu chỉ ở lớp ghi của container cũ sẽ mất khi container đó bị xóa; cần dùng volume hoặc backup cho dữ liệu quan trọng.
-- **Healthcheck và phụ thuộc:** tạo lại database có thể làm API tạm thời mất kết nối. `depends_on` không thay cho retry logic ứng dụng; dùng healthcheck và điều kiện sẵn sàng phù hợp. Khi thay config từng service, xem lại những service phụ thuộc.
-- **Secrets:** biến môi trường có thể lộ qua `inspect`, `exec` và output `config`. Dữ liệu nhạy cảm nên được quản lý bằng secret store/cơ chế Compose secrets phù hợp; thay secret bằng file mount có thể có cơ chế cập nhật khác với biến môi trường, nhưng ứng dụng vẫn cần nạp giá trị mới.
-- **Image:** thay biến runtime không cần build lại image; thay build arg/Dockerfile có thể yêu cầu build mới. Không xóa image hay volume cũ trước khi biết khả năng rollback và bảo toàn dữ liệu.
+- **Connections and requests:** the old container may be stopped, dropping active connections. For APIs/workers, plan updates and retries; local Compose does not automatically provide full zero-downtime orchestration.
+- **Networking:** service names still let the new container join Compose networks per configuration, though container IP addresses may change. Other apps should connect by service name and implement reconnection logic.
+- **Volumes and data:** named volumes/bind mounts normally persist independently of containers and reattach on recreate under the same config. Data written solely to the old container's writable layer is lost when that container is removed; use volumes or backups for important data.
+- **Healthchecks and dependencies:** recreating a database can briefly disconnect APIs. `depends_on` does not replace application retry logic; use appropriate healthchecks and readiness conditions. When changing one service's config, review dependent services.
+- **Secrets:** environment variables can be exposed via `inspect`, `exec`, and `config` output. Sensitive data should be managed with an appropriate secret store/Compose secrets mechanism; updating file-mounted secrets may behave differently from env vars, though the app still needs to reload new values.
+- **Images:** changing runtime variables does not require rebuilding images; changing build args/Dockerfiles may require a fresh build. Never delete old images or volumes before confirming rollback capability and data safety.
 
-Với stack có service `api`, `worker` và `db`, hãy xác định biến nào thuộc service nào. Thay `LOG_LEVEL` của `api` không phải lý do recreate `db` và làm gián đoạn database. Lệnh `up -d --no-deps api` có thể giúp giới hạn thao tác khi dependencies vẫn đang chạy và thỏa điều kiện. Không áp dụng `--no-deps` máy móc nếu service yêu cầu khởi tạo phụ thuộc mới.
+In a stack with `api`, `worker`, and `db`, identify which variables belong to which service. Changing `LOG_LEVEL` on `api` is no reason to recreate `db` and disrupt the database. `up -d --no-deps api` can scope the change when dependencies are already running and healthy. Do not apply `--no-deps` blindly if a service needs new dependency initialization.
 
-## 9. Khoanh vùng sự cố và quy trình cập nhật trong CI
+## 9. Fault Isolation and CI Update Workflows
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra hoặc xử lý |
+| Symptom | Common Cause | Check or Resolution |
 | --- | --- | --- |
-| Đổi `.env` rồi `restart` nhưng env không đổi | Container được restart, chưa được recreate | Xem `config`, chạy `up -d` cho service cần thay. |
-| Đã `up -d` nhưng env vẫn là giá trị trước | Shell có biến cùng tên ưu tiên, dùng nhầm `--env-file`, file `-f` hoặc context | In tên/tập tệp sử dụng, kiểm tra `docker compose config` trong môi trường an toàn. |
-| Chỉnh `runtime.env` nhưng `config` không đổi | Service không dùng `env_file` đó, đường dẫn sai, hoặc `environment` đang ghi đè cùng tên | Xem cấu hình hiệu lực và thứ tự ưu tiên, kiểm tra tên biến đúng. |
-| Image mới build nhưng container vẫn dùng image cũ | Chưa recreate container hoặc đang xem project khác | Kiểm tra `docker compose ps`, ID/image và chạy `up -d --build` khi phù hợp. |
-| Sau recreate mất tệp ghi khi chạy | Dữ liệu chỉ nằm trong lớp ghi container, không được mount | Di chuyển dữ liệu cần giữ sang volume/bind mount và chuẩn bị backup trước khi thay đổi. |
-| Env đúng nhưng healthcheck không healthy | Giá trị mới khiến ứng dụng lỗi hoặc healthcheck kiểm tra sai | Xem `ps`, `logs`, kiểm tra điều kiện truy cập dependency. |
-| Container khác đột ngột bị restart | Chạy `down/up` toàn project hoặc thay đổi phụ thuộc rộng | Giới hạn service mục tiêu, review kế hoạch deploy và lệnh Compose thực tế. |
-| CI chạy được còn máy local không | Khác biến shell, Compose CLI, image, Docker context hoặc env source | Ghi nhận phiên bản CLI, nguồn nội suy, project/context, đối chiếu cấu hình hiệu lực. |
+| Edited `.env` and ran `restart`, yet env didn't change | Container restarted, not recreated | Check `config`, run `up -d` for the service needing changes. |
+| Already ran `up -d`, yet env still holds previous value | Higher-precedence shell var, wrong `--env-file`, `-f` file, or context | Print names/files in use, inspect `docker compose config` in a safe environment. |
+| Edited `runtime.env`, yet `config` didn't change | Service does not use that `env_file`, wrong path, or `environment` overrides the same key | Inspect effective config and precedence, verify exact variable name. |
+| Rebuilt image, yet container still runs old image | Container not recreated, or viewing wrong project | Check `docker compose ps`, IDs/images, and run `up -d --build` when appropriate. |
+| Files written at runtime disappeared after recreate | Data lived only in container writable layer, not mounted | Move persistent data to a volume/bind mount and prepare backups before changes. |
+| Env is right, yet healthcheck fails | New value causes app error or healthcheck checks wrong condition | Check `ps`, `logs`, verify dependency reachability. |
+| Another container unexpectedly restarted | Ran `down/up` on whole project or changed broad dependencies | Scope to target service, review deployment plan and exact Compose command. |
+| Works in CI, fails locally | Differences in shell vars, Compose CLI, images, Docker context, or env sources | Record CLI version, interpolation sources, project/context, compare effective config. |
 
-Một quy trình thay biến runtime an toàn cho môi trường phát triển/kiểm thử:
+A safe runtime variable-update workflow for dev/testing environments:
 
-1. Xác nhận **Docker context, project name và tập Compose file** mà bạn định thay.
-2. Sửa `environment` hoặc `env_file` đúng service; kiểm tra `.env`/`--env-file` chỉ cung cấp giá trị nội suy khi có tham chiếu.
-3. Chạy `docker compose ... config --quiet`, sau đó review những giá trị **không nhạy cảm** trong cấu hình hiệu lực.
-4. Ghi nhận container ID và trạng thái trước thay đổi; xác định service nào phải recreate và những phụ thuộc cần được giữ hoạt động.
-5. Chạy `docker compose ... up -d <service>`; khi cần chắc chắn tạo mới, cân nhắc `--force-recreate`; chỉ dùng `--build` nếu image thực sự cần build lại.
-6. Xác minh container ID, biến runtime không nhạy cảm, healthcheck, logs và hành vi ứng dụng. Nếu không đúng, xem lại nguồn biến và khả năng rollback.
-7. Dọn tài nguyên theo phạm vi project; **không dùng `down --volumes`** chỉ vì muốn reload environment.
+1. Confirm the **Docker context, project name, and Compose file set** you intend to change.
+2. Edit `environment` or `env_file` on the right service; verify `.env`/`--env-file` supplies interpolation values only where referenced.
+3. Run `docker compose ... config --quiet`, then review **non-sensitive** values in the effective config.
+4. Note container IDs and status before changes; identify which services must be recreated and which dependencies should stay up.
+5. Run `docker compose ... up -d <service>`; consider `--force-recreate` when fresh creation must be guaranteed; add `--build` only if the image actually needs rebuilding.
+6. Verify container IDs, non-sensitive runtime variables, healthchecks, logs, and application behavior. If wrong, re-examine variable sources and rollback options.
+7. Clean up resources within the project scope; **never run `down --volumes`** just to reload the environment.
 
-Trong CI, có thể thêm bước `docker compose config --quiet` để bắt lỗi cấu hình trước khi chạy stack. Khi cần assert giá trị runtime, chọn biến **kiểm thử không nhạy cảm**; không in toàn bộ env hoặc `docker inspect` vào log. Với production, ưu tiên một cách triển khai có khả năng rollback và theo dõi thời điểm các container được recreate.
+In CI, add a `docker compose config --quiet` step to catch configuration errors before starting the stack. When asserting runtime values, pick **non-sensitive test variables**; never dump full env or `docker inspect` into logs. For production, prefer a deployment process supporting rollback and tracking container recreation timestamps.
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-- [ ] Biết biến môi trường được lưu vào cấu hình container lúc **create**, không được Compose nạp lại khi `restart`.
-- [ ] Phân biệt restart, recreate và rebuild, cả về lệnh Docker lẫn ảnh hưởng tới container ID/image.
-- [ ] Biết `.env` là nguồn nội suy và `env_file` cấp biến runtime cho service.
-- [ ] Biết `environment` có thể ghi đè giá trị cùng tên trong `env_file` hoặc Dockerfile `ENV`.
-- [ ] Biết dùng `docker compose config` để xem cấu hình mong muốn và `exec printenv`/`inspect` để xem trạng thái container hiện tại.
-- [ ] Có thể giải thích vì sao `up -d` áp dụng thay đổi env còn `restart` thì không.
-- [ ] Biết trường hợp sử dụng `--force-recreate`, `--no-recreate`, `--no-deps` và `--build`.
-- [ ] Không coi `run -e` hoặc `exec export` là thao tác thay cấu hình của service đang chạy.
-- [ ] Biết recreate có thể làm đổi IP/container ID và làm mất dữ liệu chỉ lưu trong lớp ghi container.
-- [ ] Biết bảo vệ secrets trong env/config/log và xác minh healthcheck sau thay đổi.
+- [ ] Know that environment variables are stored in container configuration at **create** time and are not reloaded by Compose on `restart`.
+- [ ] Distinguish restart, recreate, and rebuild, both in Docker commands and their effects on container IDs/images.
+- [ ] Know that `.env` is an interpolation source and `env_file` passes runtime variables to services.
+- [ ] Know that `environment` can override matching values in `env_file` or Dockerfile `ENV`.
+- [ ] Know how to use `docker compose config` to inspect desired config and `exec printenv`/`inspect` to inspect current container state.
+- [ ] Can explain why `up -d` applies env changes while `restart` does not.
+- [ ] Know when to use `--force-recreate`, `--no-recreate`, `--no-deps`, and `--build`.
+- [ ] Never mistake `run -e` or `exec export` for changing a running service's configuration.
+- [ ] Know that recreating can change IP/container IDs and discard data stored only in a container's writable layer.
+- [ ] Know how to protect secrets in env/config/logs and verify healthchecks after changes.
 
-**Câu hỏi 1:** Bạn thay `LOG_LEVEL=info` bằng `LOG_LEVEL=debug` trong `env_file` và chạy `docker compose restart api`. Vì sao logs vẫn cho thấy `info`? **Vì container cũ vẫn giữ environment được lưu lúc tạo.** Hãy xác minh nguồn biến trong `config` rồi dùng `up` để recreate service.
+**Question 1:** You replace `LOG_LEVEL=info` with `LOG_LEVEL=debug` in `env_file` and run `docker compose restart api`. Why do logs still show `info`? **Because the old container retains the environment saved when it was created.** Verify the variable source in `config`, then use `up` to recreate the service.
 
-**Câu hỏi 2:** Một biến được đổi trong `.env` nhưng không được tham chiếu ở Compose YAML hay nguồn cấp env khác. Có bắt buộc recreate không? **Không phải vì thay đổi đó**: `.env` không tự đẩy mọi biến vào container; cần xem cấu hình hiệu lực có đổi hay không.
+**Question 2:** A variable changes in `.env` without being referenced in Compose YAML or another env-supplying source. Is recreation mandatory? **Not because of that change**: `.env` does not automatically push all variables into containers; check whether the effective configuration changed.
 
-**Câu hỏi 3:** Sau khi đổi Dockerfile `ENV APP_MODE=green`, bạn chỉ chạy `docker compose restart api`. Container có dùng giá trị mới không? **Không**. Phải build lại image theo Dockerfile mới và tạo lại container từ image đó; nếu `environment.APP_MODE` ghi đè, giá trị ghi đè mới là giá trị runtime.
+**Question 3:** After editing Dockerfile `ENV APP_MODE=green`, you run only `docker compose restart api`. Will the container use the new value? **No**. You must rebuild the image from the updated Dockerfile and recreate the container from that image; if `environment.APP_MODE` overrides it, the override remains the runtime value.
 
-**Câu hỏi 4:** `docker compose up -d --force-recreate api` có nguy cơ gì với database nếu service ghi dữ liệu vào lớp ghi container? **Dữ liệu ngoài mount có thể mất khi container cũ bị xóa.** Cần dùng named volume/bind mount và có backup cho dữ liệu quan trọng, đồng thời kiểm tra phạm vi service phụ thuộc.
+**Question 4:** What risk does `docker compose up -d --force-recreate api` pose to a database if the service writes data to the container's writable layer? **Data outside mounts can be lost when the old container is removed.** Use named volumes/bind mounts, maintain backups for important data, and check dependent service scope.
 
-Khi biến môi trường của Compose thay đổi, phép kiểm chứng đáng tin cậy là **cấu hình hiệu lực mới → container được tạo lại → environment thực tế và hành vi ứng dụng được xác nhận**. Restart chỉ phù hợp khi bạn thực sự muốn chạy lại tiến trình với cấu hình hiện có. Phân biệt đúng ba bước restart, recreate và rebuild sẽ giúp thay đổi cấu hình nhiều container an toàn, tái tạo được và ít gián đoạn hơn.
+When Compose environment variables change, the reliable verification path is **new effective configuration → recreated container → confirmed actual environment and application behavior**. Restart is appropriate only when you genuinely want to rerun the process with its existing configuration. Clearly distinguishing restart, recreate, and rebuild makes multi-container configuration changes safer, reproducible, and less disruptive.

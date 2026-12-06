@@ -1,8 +1,8 @@
-# Kiểm thử ràng buộc, NULL, số thập phân và thời gian trong JPA
+# Testing Constraints, NULLs, Decimals, and Temporal Types in JPA
 
-Một entity có thể được lưu thành công trên môi trường test nhưng thất bại hoặc trả dữ liệu sai trên database production. Những sai lệch khó nhận thấy thường tập trung vào bốn nhóm: **ràng buộc toàn vẹn**, **NULL**, **số thập phân** và **thời gian**.
+An entity may persist without issue in a test environment yet fail or return corrupted data on the production database. Subtle discrepancies usually cluster around four areas: **integrity constraints**, **NULLs**, **decimals**, and **temporal types**.
 
-Ví dụ:
+Example:
 
 ```java
 @Column(
@@ -13,36 +13,36 @@ Ví dụ:
 private BigDecimal totalAmount;
 ```
 
-Annotation trên mô tả metadata ánh xạ, nhưng **không tự chứng minh mọi giá trị có hơn hai chữ số thập phân sẽ bị từ chối**. PostgreSQL có thể làm tròn khi ghi vào `NUMERIC(14,2)`. Tương tự, một thuộc tính `@Column(nullable = false)` trong Java không chứng minh schema production đã có `NOT NULL`, còn một thời điểm `Instant` lưu vào cột timestamp có thể mất những chữ số nano vượt độ chính xác của database.
+This annotation describes mapping metadata, yet **does not prove that values with more than two decimal places will be rejected**. PostgreSQL can round values when writing into `NUMERIC(14,2)`. Similarly, `@Column(nullable = false)` in Java does not prove the production schema actually has `NOT NULL`, and an `Instant` stored in a timestamp column can lose nanoseconds beyond the database's precision.
 
-Một bài kiểm thử đúng cần trả lời cả bốn câu hỏi:
+A proper test must answer all four questions:
 
-1. **Ứng dụng** có kiểm tra input và bất biến nghiệp vụ như mong muốn không?
-2. **JPA provider** có ánh xạ giá trị và phát SQL phù hợp không?
-3. **Database thực** có enforce constraint, NULL semantics, numeric precision/scale và temporal type đúng không?
-4. Sau **commit**, khi đọc bằng một persistence context mới, dữ liệu có đúng hợp đồng không?
+1. Does the **application** validate input and business invariants as intended?
+2. Does the **JPA provider** map values and emit appropriate SQL?
+3. Does the **real database** enforce constraints, NULL semantics, numeric precision/scale, and temporal types properly?
+4. After **commit**, when read back with a fresh persistence context, does the data satisfy the contract?
 
-Bài thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Kiểm thử JPA**, với đề mục trực tiếp **“Kiểm thử ràng buộc, NULL, số thập phân và thời gian”**.
+This lesson belongs to **Data Persistence Relational Access ORM JPA**, chapter **JPA Testing**, titled **“Testing Constraints, NULLs, Decimals, and Temporal Types in JPA.”**
 
-Sau bài học, người đọc sẽ:
+After completing this lesson, you will be able to:
 
-- Thiết kế integration tests kiểm tra `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK` trên database thật.
-- Phân biệt Bean Validation với SQL constraint violation và lỗi ở `persist`, `flush`, `commit`.
-- Kiểm thử ba trạng thái khác nhau: null, chuỗi rỗng và chuỗi toàn khoảng trắng.
-- Hiểu SQL three-valued logic, `IS NULL` và các trường hợp `UNIQUE` cho phép nhiều NULL.
-- Dùng `BigDecimal` với `precision`, `scale`, `@Digits`, rounding policy và boundary values rõ ràng.
-- Phân biệt `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` và kiểu cột database.
-- Thiết kế phép thử thời điểm qua nhiều múi giờ, thời điểm chuyển giờ mùa hè (DST), độ chính xác microsecond và truy vấn khoảng thời gian.
-- Kiểm tra kết quả thực bằng EntityManager mới sau commit, tránh L1 cache/transaction rollback mặc định che lỗi.
-- Dùng JUnit 5, Testcontainers, PostgreSQL và JPA RESOURCE_LOCAL; biết điều chỉnh cho Spring Data JPA.
+- Design integration tests verifying `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` on a real database.
+- Distinguish Bean Validation from SQL constraint violations and errors at `persist`, `flush`, and `commit`.
+- Test three distinct states: `null`, empty strings, and whitespace-only strings.
+- Understand SQL three-valued logic, `IS NULL`, and cases where `UNIQUE` permits multiple NULLs.
+- Use `BigDecimal` with clear `precision`, `scale`, `@Digits`, rounding policies, and boundary values.
+- Distinguish `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime`, and database column types.
+- Design temporal tests spanning time zones, Daylight Saving Time (DST) transitions, microsecond precision, and time-range queries.
+- Verify real outcomes with a fresh `EntityManager` after commit, avoiding tests masked by L1 cache or default test transaction rollbacks.
+- Use JUnit 5, Testcontainers, PostgreSQL, and JPA `RESOURCE_LOCAL`, and adapt patterns to Spring Data JPA.
 
-**Nguyên tắc trung tâm:** *Đừng chỉ kiểm tra một object Java sau `persist()` hoặc `flush()`. Hãy định nghĩa điều kiện ở tầng Java và database, commit giao dịch, rồi đọc lại bằng ngữ cảnh mới để xác nhận giá trị và ràng buộc thực tế.*
+**Core principle:** *Do not merely inspect a Java object after `persist()` or `flush()`. Define conditions at both the Java and database layers, commit the transaction, and read back in a fresh context to verify actual values and constraints.*
 
 ---
 
-## 1. Bốn tầng cần kiểm thử
+## 1. Four Layers to Test
 
-Một thao tác ghi có thể đi qua:
+A write operation may pass through:
 
 ```text
 DTO / request validation
@@ -69,49 +69,49 @@ NEW EntityManager
 Assert committed state
 ```
 
-Mỗi tầng có thể thất bại ở thời điểm khác nhau.
+Each layer can fail at a different stage.
 
-### 1.1. Không đồng nhất metadata JPA và schema database
+### 1.1. Do Not Equate JPA Metadata With the Database Schema
 
-| Khai báo Java | Mục đích | Điều **chưa** được chứng minh |
+| Java Declaration | Purpose | What Is **Not** Proven |
 | --- | --- | --- |
-| `@Column(nullable=false)` | Metadata nullability | Cột production thực sự `NOT NULL` |
-| `@Column(unique=true)` | Metadata unique | Constraint/index đã được migrate đúng |
-| `@Table(uniqueConstraints=...)` | Khai báo unique constraint trong metadata | Unique behavior của database mục tiêu |
-| `@JoinColumn(nullable=false)` | Metadata join column | FK và `NOT NULL` thực tế đúng |
-| `@Digits(integer=12,fraction=2)` | Bean Validation digits | Database sẽ từ chối mọi SQL trực tiếp sai scale |
-| `@DecimalMin("0.00")` | Bean Validation minimum | Có DB `CHECK (amount >= 0)` |
-| `@Column(precision=14,scale=2)` | Metadata cột numeric | Chính sách rounding đã được áp trước SQL |
-| `Instant` | Java instant trên trục UTC | Cột DB lưu được mọi nanosecond |
-| `LocalDate` | Ngày lịch không có thời điểm | Tất cả clients dùng cùng timezone khi chuyển ngày |
+| `@Column(nullable=false)` | Nullability metadata | Production column is actually `NOT NULL` |
+| `@Column(unique=true)` | Uniqueness metadata | Constraint/index was properly migrated |
+| `@Table(uniqueConstraints=...)` | Declares unique constraint in metadata | Uniqueness behavior of the target database |
+| `@JoinColumn(nullable=false)` | Join column metadata | Physical FK and `NOT NULL` exist properly |
+| `@Digits(integer=12,fraction=2)` | Bean Validation digit bounds | Database rejects direct SQL with invalid scale |
+| `@DecimalMin("0.00")` | Bean Validation minimum | DB has `CHECK (amount >= 0)` |
+| `@Column(precision=14,scale=2)` | Numeric column metadata | Rounding policy is applied before SQL |
+| `Instant` | Java instant on UTC timeline | DB column preserves every nanosecond |
+| `LocalDate` | Calendar date without time | All clients share the same time zone when converting dates |
 
-**Bộ kiểm thử nên có hai nhóm độc lập:** tests validation ở application và tests enforcing ràng buộc của database.
+**A test suite should have two independent groups:** tests for application-level validation and tests enforcing database constraints.
 
-### 1.2. Đừng chờ database làm công việc của domain validation
+### 1.2. Do Not Wait for the Database to Do Domain Validation's Job
 
-Database thường bảo vệ các invariant nền tảng: khóa ngoại, duy nhất, không null, phạm vi giá trị. Domain layer cần quyết định **ngữ nghĩa**: email có hợp lệ không, số tiền có được làm tròn không, ngày thanh toán có được ở tương lai không, hay một đơn hàng có được chuyển trạng thái không.
+The database typically protects foundational invariants: foreign keys, uniqueness, non-nullability, and value ranges. The domain layer must enforce **semantics**: whether an email is valid, whether an amount may be rounded, whether a payment date may be in the future, or whether an order may transition states.
 
-Không phải mọi business rule có thể hoặc nên biểu diễn thành một DB constraint.
+Not every business rule can or should be expressed as a DB constraint.
 
-### 1.3. Test phải có giả thuyết cụ thể
+### 1.3. Tests Must State Specific Hypotheses
 
-Ví dụ:
+Example:
 
-> Trong cùng một tenant, hai hóa đơn không được có cùng `invoiceNumber`. Ở hai tenants khác nhau, chúng có thể có cùng `invoiceNumber`.
+> Within the same tenant, two invoices must not share the same `invoiceNumber`. Across different tenants, they may share the same `invoiceNumber`.
 
-Đây là test contract tốt hơn câu:
+This is a far stronger test contract than:
 
-> Gọi `save` và kỳ vọng không có exception.
+> Call `save` and expect no exception.
 
-Nó buộc test tạo **ít nhất hai tình huống**: duplicate cùng tenant bị từ chối và duplicate khác tenant được chấp nhận.
+It forces the test to construct **at least two scenarios**: a same-tenant duplicate is rejected, and a cross-tenant duplicate is accepted.
 
 ---
 
-# Phần I — Mô hình hóa dữ liệu để kiểm thử
+# Part I — Modeling Data for Testing
 
-## 2. Bài toán: Customer và Invoice
+## 2. Problem Domain: `Customer` and `Invoice`
 
-Ta dùng hai bảng:
+We use two tables:
 
 ```text
 customers
@@ -131,21 +131,21 @@ invoices
    paid_at TIMESTAMPTZ (NULL allowed)
 ```
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-1. `Invoice` phải thuộc một tenant.
-2. Cặp `(tenant_id, invoice_number)` phải duy nhất.
-3. Một invoice phải tham chiếu customer có thật.
-4. Số tiền không âm và phải được quyết định với tối đa hai chữ số thập phân, **không tự làm tròn ngoài ý muốn**.
-5. `issueDate` là ngày lịch; `createdAt`/`paidAt` là các thời điểm.
-6. `paidAt` có thể null trước khi thanh toán.
-7. `status` chỉ thuộc các giá trị đã định nghĩa.
+1. An `Invoice` must belong to a tenant.
+2. `(tenant_id, invoice_number)` must be unique.
+3. An invoice must reference an existing customer.
+4. Amounts are non-negative and must be resolved to at most two decimal places, **without unintended automatic rounding**.
+5. `issueDate` is a calendar date; `createdAt`/`paidAt` are instants in time.
+6. `paidAt` may be null prior to payment.
+7. `status` must belong to the defined enum values.
 
-Các ví dụ dùng Java 17+, `jakarta.persistence`, Bean Validation và PostgreSQL. Những phần riêng PostgreSQL sẽ được ghi chú, không xem là đặc tả portable của JPA.
+Examples use Java 17+, `jakarta.persistence`, Bean Validation, and PostgreSQL. PostgreSQL-specific behaviors are noted explicitly rather than treated as portable JPA specifications.
 
 ---
 
-## 3. Enum InvoiceStatus
+## 3. Enum `InvoiceStatus`
 
 ```java
 package com.example.invoice;
@@ -158,24 +158,24 @@ public enum InvoiceStatus {
 }
 ```
 
-Trong entity, dùng:
+In the entity, use:
 
 ```java
 @Enumerated(EnumType.STRING)
 private InvoiceStatus status;
 ```
 
-### 3.1. Vì sao ưu tiên STRING hơn ORDINAL trong bài học?
+### 3.1. Why Prefer `STRING` Over `ORDINAL` in This Lesson?
 
-Với `ORDINAL`, thay thứ tự các enum constants có thể thay nghĩa dữ liệu cũ. Với `STRING`, tên constant được lưu rõ hơn, nhưng vẫn cần chiến lược migration khi đổi tên enum.
+With `ORDINAL`, reordering enum constants silently alters the meaning of existing persisted rows. With `STRING`, constant names are stored explicitly, though renaming enum constants still requires a migration strategy.
 
-### 3.2. DB CHECK cần đồng bộ enum
+### 3.2. DB `CHECK` Must Stay Synchronized With the Enum
 
-Nếu Java thêm `REFUNDED` nhưng database `CHECK` chưa cho phép, provider vẫn có thể parse enum và object Java hợp lệ, nhưng INSERT/UPDATE sẽ bị DB từ chối. Test phải đi qua migrations thật để phát hiện mismatch.
+If Java adds `REFUNDED` before the database `CHECK` allows it, the provider parses the enum and the Java object appears valid, yet `INSERT`/`UPDATE` gets rejected by the DB. Tests must run against real migrations to expose mismatches.
 
 ---
 
-## 4. Entity Customer
+## 4. `Customer` Entity
 
 ```java
 package com.example.invoice;
@@ -222,13 +222,13 @@ public class Customer {
 }
 ```
 
-Ở ví dụ này, `@NotBlank` bảo vệ dữ liệu qua Bean Validation nếu được kích hoạt; `NOT NULL` ở database còn phải được kiểm tra độc lập.
+Here, `@NotBlank` protects data via Bean Validation when enabled; database `NOT NULL` still requires independent verification.
 
-**Không kết luận đã test NOT NULL ở DB chỉ vì `new Customer(null)` bị constructor từ chối.**
+**Do not conclude DB `NOT NULL` is tested merely because `new Customer(null)` is rejected by the constructor.**
 
 ---
 
-## 5. Entity Invoice
+## 5. `Invoice` Entity
 
 ```java
 package com.example.invoice;
@@ -399,21 +399,21 @@ public class Invoice {
 }
 ```
 
-### 5.1. Constructors trong ví dụ cố ý đơn giản
+### 5.1. Constructors in Examples Are Intentionally Simple
 
-Đây là entity cho kiểm thử mapping. Production domain nên có factories/commands để validate `tenantId`, invoice number, money scale và tenant ownership chặt chẽ hơn.
+This entity is structured for mapping tests. A production domain should use factories/commands to strictly validate `tenantId`, invoice numbers, monetary scale, and tenant ownership.
 
-### 5.2. `@Digits` không tự định nghĩa chính sách làm tròn
+### 5.2. `@Digits` Does Not Define a Rounding Policy
 
-Annotation Bean Validation hạn chế số chữ số phần nguyên/phần thập phân của giá trị Java, nhưng database có thể tự round khi nhận `NUMERIC(14,2)`. Nếu yêu cầu **không được làm tròn**, cần business guard trước khi SQL được gửi.
+This Bean Validation annotation restricts the integer and fractional digit counts of the Java value, whereas the database can silently round values written to `NUMERIC(14,2)`. If **zero rounding** is required, enforce a business guard before SQL is issued.
 
-### 5.3. `@Column` không thay migration
+### 5.3. `@Column` Does Not Replace Migrations
 
-Một entity có `@Column(precision=14,scale=2)` không chứng minh cột đang chạy là `NUMERIC(14,2)`. Phải kiểm tra migrations/schema thực.
+Having `@Column(precision=14,scale=2)` on an entity does not prove the live column is `NUMERIC(14,2)`. Always verify actual migrations/schema.
 
 ---
 
-## 6. DDL PostgreSQL dùng trong integration tests
+## 6. PostgreSQL DDL Used in Integration Tests
 
 ```sql
 CREATE TABLE customers (
@@ -460,41 +460,41 @@ CREATE UNIQUE INDEX uk_invoices_tenant_external_ref
     ON invoices (tenant_id, external_ref);
 ```
 
-### 6.1. Vai trò từng constraint
+### 6.1. Role of Each Constraint
 
-| Constraint/cột | Hợp đồng |
+| Constraint / Column | Contract |
 | --- | --- |
-| `customers.full_name NOT NULL` | Cột không nhận SQL NULL |
-| `invoices.tenant_id NOT NULL` | Invoice phải có tenant |
-| `uk_invoices_tenant_number` | Không trùng invoice number trong tenant |
-| `fk_invoices_customer` | Customer ID phải tham chiếu row tồn tại |
-| `total_amount NUMERIC(14,2)` | Tối đa 14 chữ số, gồm 2 chữ số phần thập phân theo PostgreSQL |
-| `ck_invoices_amount` | Giá trị sau chuyển kiểu không âm |
-| `ck_invoices_status` | Chỉ lưu các trạng thái cho phép |
-| `issue_date DATE` | Ngày lịch |
-| `created_at TIMESTAMPTZ` | Thời điểm có diễn giải theo timezone |
-| `paid_at TIMESTAMPTZ NULL` | Chưa thanh toán có thể không có thời điểm |
-| Index unique trên `external_ref` | Unique theo tenant với semantics NULL của PostgreSQL |
+| `customers.full_name NOT NULL` | Column rejects SQL NULL |
+| `invoices.tenant_id NOT NULL` | Invoice must have a tenant |
+| `uk_invoices_tenant_number` | No duplicate invoice numbers within a tenant |
+| `fk_invoices_customer` | Customer ID must reference an existing row |
+| `total_amount NUMERIC(14,2)` | Up to 14 total digits including 2 fractional digits in PostgreSQL |
+| `ck_invoices_amount` | Post-conversion value must be non-negative |
+| `ck_invoices_status` | Stores only permitted status values |
+| `issue_date DATE` | Calendar date |
+| `created_at TIMESTAMPTZ` | Point in time with timezone interpretation |
+| `paid_at TIMESTAMPTZ NULL` | Unpaid invoices may lack a timestamp |
+| Unique index on `external_ref` | Tenant-scoped uniqueness under PostgreSQL NULL semantics |
 
-### 6.2. DDL này là nguồn sự thật trong test
+### 6.2. This DDL Is the Source of Truth in Tests
 
-Nếu test muốn chứng minh migrations production, phải chạy migration thực tế (chẳng hạn Flyway/Liquibase), không cho Hibernate tự dựng schema rồi gọi đó là kiểm thử migration.
+If tests aim to verify production migrations, execute the actual migration scripts (e.g., Flyway/Liquibase) rather than letting Hibernate auto-generate the schema and calling that a migration test.
 
-### 6.3. `NUMERIC(14,2)` không có nghĩa chặn input có scale = 3
+### 6.3. `NUMERIC(14,2)` Does Not Mean Scale-3 Inputs Are Rejected
 
-PostgreSQL có thể **làm tròn** giá trị trước khi lưu. Vì vậy assertion kiểu “INSERT 1.235 phải thất bại” có thể sai nếu chỉ có numeric column và CHECK như trên.
+PostgreSQL can **round** the value before storing it. Thus an assertion expecting “INSERT 1.235 must fail” will be wrong if relying solely on the numeric column and CHECK above.
 
-### 6.4. FK không tự bảo đảm cùng tenant
+### 6.4. FK Does Not Automatically Enforce Same-Tenant Ownership
 
-DDL `customer_id REFERENCES customers(id)` kiểm tra row tồn tại, **chưa kiểm tra** customer có thuộc tenant của invoice hay không. Nếu ứng dụng multi-tenant, cần bổ sung authorization/domain logic hoặc constraint phù hợp, ví dụ composite keys/FK ở schema được thiết kế có tenant.
+`customer_id REFERENCES customers(id)` checks that the row exists, **not** whether the customer belongs to the invoice's tenant. Multi-tenant systems must enforce domain/authorization checks or appropriate constraints such as tenant-inclusive composite keys/FKs.
 
 ---
 
-# Phần II — Phân biệt Bean Validation và database constraints
+# Part II — Distinguishing Bean Validation From Database Constraints
 
-## 7. Hai loại ConstraintViolationException
+## 7. Two Kinds of `ConstraintViolationException`
 
-Có hai exception rất dễ bị nhầm:
+Two exceptions are very easy to confuse:
 
 **Bean Validation:**
 
@@ -508,34 +508,34 @@ jakarta.validation.ConstraintViolationException
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Hai class có **cùng simple name** nhưng package và semantics khác nhau.
+Both share the **same simple class name**, yet have different packages and semantics.
 
-### 7.1. Bean Validation có thể chạy trước SQL
+### 7.1. Bean Validation Can Run Before SQL
 
-Nếu property có:
+If a property has:
 
 ```java
 @NotNull
 private BigDecimal totalAmount;
 ```
 
-và integration với Bean Validation được bật, entity có thể bị từ chối khi persistence lifecycle validation diễn ra, trước khi INSERT/UPDATE gửi DB.
+and Bean Validation integration is active, the entity may be rejected during persistence lifecycle validation before any `INSERT`/`UPDATE` reaches the DB.
 
-Đây không phải chứng minh database `NOT NULL` hoặc `CHECK`.
+That does not prove database `NOT NULL` or `CHECK` enforcement.
 
-### 7.2. Database vẫn là hàng rào cuối
+### 7.2. The Database Remains the Final Guardrail
 
-Một native SQL query hoặc external integration có thể bỏ qua Bean Validation của entity Java. Database constraints bảo vệ dữ liệu chung cho nhiều writers.
+A native SQL query or external writer bypasses Java entity Bean Validation. Database constraints protect shared data across all writers.
 
-### 7.3. Đừng bắt mọi exception rồi trả một lỗi duy nhất
+### 7.3. Do Not Catch Everything and Return One Generic Error
 
-Một `DataIntegrityViolationException` trong Spring có thể bọc `UNIQUE`, `FK`, `NOT NULL` hay `CHECK`. Phải phân loại SQLSTATE/constraint name nếu muốn trả business error chính xác.
+Spring's `DataIntegrityViolationException` can wrap `UNIQUE`, `FK`, `NOT NULL`, or `CHECK`. Inspect SQLSTATE / constraint name to return the accurate business error.
 
 ---
 
-## 8. Test trực tiếp Bean Validation
+## 8. Direct Bean Validation Tests
 
-Ví dụ tạo `Validator`:
+Creating a `Validator`:
 
 ```java
 ValidatorFactory factory =
@@ -544,7 +544,7 @@ ValidatorFactory factory =
 Validator validator = factory.getValidator();
 ```
 
-Kiểm tra một entity sai:
+Validating an invalid entity:
 
 ```java
 Invoice invoice = new Invoice(
@@ -572,13 +572,13 @@ import jakarta.validation.ValidatorFactory;
 import java.util.Set;
 ```
 
-### 8.1. Validator test không cần database
+### 8.1. Validator Tests Need No Database
 
-Ưu điểm là nhanh và xác nhận annotation constraints. Nó **không kiểm tra** DB schema, `@Column` precision, SQL CHECK hoặc actual constraint names.
+They are fast and verify annotation constraints. They **do not verify** DB schema, `@Column` precision, SQL CHECKs, or physical constraint names.
 
-### 8.2. Xác nhận property path
+### 8.2. Assert the Property Path
 
-Thay vì chỉ `!violations.isEmpty()`, test tốt hơn có thể xác minh:
+Rather than only `!violations.isEmpty()`, stronger tests verify:
 
 ```java
 boolean totalAmountInvalid =
@@ -592,57 +592,57 @@ boolean totalAmountInvalid =
 assertTrue(totalAmountInvalid);
 ```
 
-### 8.3. Tách Bean Validation khỏi constructor validation
+### 8.3. Separate Bean Validation From Constructor Validation
 
-Nếu constructor ném exception trước khi tạo entity, test đó là domain validation; muốn kiểm tra Bean Validation annotation phải có object chứa state invalid (qua factory/test-only path phù hợp) để validator thực sự chạy.
+If the constructor throws before creating an entity, that test verifies domain validation; to test Bean Validation annotations specifically, instantiate an invalid state (via a suitable factory or test-only path) so the validator actually executes.
 
-Không làm yếu domain API production chỉ để tạo dữ liệu lỗi trong một unit test.
+Never weaken production domain APIs merely to fabricate invalid inputs for a unit test.
 
 ---
 
-# Phần III — Bộ khung integration test JPA
+# Part III — JPA Integration Test Harness
 
-## 9. Vì sao dùng database mục tiêu?
+## 9. Why Use the Target Database?
 
-H2 thuận tiện nhưng các vấn đề sau có thể khác PostgreSQL:
+H2 is convenient, yet the following behaviors can diverge from PostgreSQL:
 
 - `UNIQUE` + `NULL`.
-- Numeric scale/rounding.
+- Numeric scale and rounding.
 - Timestamp precision.
-- Kiểu `TIMESTAMPTZ`.
-- Enum/SQL CHECK.
-- SQLSTATE và constraint metadata.
+- `TIMESTAMPTZ` type behavior.
+- Enum / SQL `CHECK` enforcement.
+- SQLSTATE and constraint metadata.
 - Constraint deferral.
-- Timezone/collation.
+- Timezone and collation rules.
 - Transaction isolation.
-- Native SQL dialect.
+- Native SQL dialect syntax.
 
-Nếu production dùng PostgreSQL, nên dùng PostgreSQL trong tests quan trọng về schema semantics. Testcontainers giúp khởi động database cô lập.
+If production runs PostgreSQL, run schema-semantics tests against PostgreSQL. Testcontainers spins up an isolated instance cleanly.
 
 ---
 
-## 10. Dependencies của test
+## 10. Test Dependencies
 
-Các thành phần cần có:
+Required components:
 
-- Jakarta Persistence API/JPA provider (ví dụ Hibernate).
+- Jakarta Persistence API / JPA provider (e.g., Hibernate).
 - PostgreSQL JDBC driver.
-- Jakarta Bean Validation provider (ví dụ Hibernate Validator).
+- Jakarta Bean Validation provider (e.g., Hibernate Validator).
 - JUnit Jupiter.
-- Testcontainers PostgreSQL và JUnit Jupiter integration.
-- Flyway hoặc công cụ migration tương ứng nếu test migrations.
+- Testcontainers PostgreSQL and JUnit Jupiter integration.
+- Flyway or corresponding migration tool if testing migrations.
 
-Mục tiêu của bài là thiết kế kiểm thử, không khóa một version thư viện cụ thể. Dùng versions tương thích trong dependency management của project.
+This lesson focuses on test design rather than pinning specific library versions; use compatible versions from your project's dependency management.
 
-### 10.1. Không giả định JPA tự validate mọi annotations
+### 10.1. Do Not Assume JPA Automatically Validates Every Annotation
 
-Nếu Bean Validation provider không có trên classpath hoặc validation mode/config tắt validation, hành vi `@NotNull` và `@Digits` trước SQL có thể khác. Test phải xác minh behavior của deployment mục tiêu.
+If no Bean Validation provider is on the classpath or validation mode disables it, `@NotNull` and `@Digits` behave differently prior to SQL. Tests should reflect the target deployment configuration.
 
 ---
 
-## 11. JUnit 5 + Testcontainers + Flyway + RESOURCE_LOCAL
+## 11. JUnit 5 + Testcontainers + Flyway + `RESOURCE_LOCAL`
 
-Phác thảo test fixture:
+Test fixture outline:
 
 ```java
 package com.example.invoice;
@@ -700,7 +700,7 @@ class InvoicePersistenceIT {
             postgres.getPassword()
         );
 
-        // Hibernate-specific: test schema đã migrate.
+        // Hibernate-specific: verify migrated schema.
         properties.put(
             "hibernate.hbm2ddl.auto",
             "validate"
@@ -721,9 +721,9 @@ class InvoicePersistenceIT {
 }
 ```
 
-Trong ví dụ, migration SQL ở phần 6 được đặt tại `src/test/resources/db/migration/V1__invoice_schema.sql` hoặc đường dẫn tương đương theo Flyway conventions.
+In this setup, place the migration SQL from Section 6 at `src/test/resources/db/migration/V1__invoice_schema.sql` or follow your Flyway path conventions.
 
-### 11.1. Persistence unit cho tests
+### 11.1. Persistence Unit for Tests
 
 `src/test/resources/META-INF/persistence.xml`:
 
@@ -749,21 +749,21 @@ Trong ví dụ, migration SQL ở phần 6 được đặt tại `src/test/resou
 </persistence>
 ```
 
-Tên persistence unit và package phải khớp class trong project. Hibernate property `hibernate.hbm2ddl.auto=validate` kiểm tra một số khía cạnh schema, **không chứng minh tất cả constraints/indexes đã đúng**; các SQL-level tests vẫn cần thiết.
+The persistence unit name and packages must match the project classes. Hibernate's `hibernate.hbm2ddl.auto=validate` checks certain schema expectations, **yet does not prove all constraints/indexes exist properly**; SQL-level tests remain necessary.
 
-### 11.2. Đừng kết nối tests với production
+### 11.2. Never Point Tests at Production
 
-Testcontainers dùng tài khoản/password của một container ephemeral. Không dùng `DB_PASSWORD` production trong integration tests hoặc PR CI.
+Testcontainers uses ephemeral container credentials. Never use production `DB_PASSWORD` values in integration tests or PR CI.
 
-### 11.3. Không dùng `create-drop` để chứng minh migrations
+### 11.3. Do Not Use `create-drop` to Claim Migrations Work
 
-Nếu Hibernate tự sinh cả schema từ entity metadata, test có thể che đi một migration bị quên, thiếu CHECK, thiếu UNIQUE hoặc sai temporal type.
+If Hibernate generates the entire schema from entity metadata, tests can hide missing migrations, missing CHECKs, missing UNIQUE constraints, or mismatched temporal types.
 
 ---
 
-## 12. Transaction helper có commit thật
+## 12. Transaction Helper Performing Real Commits
 
-Trong cùng test class:
+Inside the test class:
 
 ```java
 private static <T> T tx(
@@ -776,10 +776,10 @@ private static <T> T tx(
 
         T result = body.apply(em);
 
-        // SQL/validation lỗi có thể xảy ra tại flush.
+        // SQL/validation errors may surface on flush.
         em.flush();
 
-        // Deferred constraints có thể lỗi ở commit.
+        // Deferred constraints may fail on commit.
         em.getTransaction().commit();
 
         return result;
@@ -801,21 +801,21 @@ private static <T> T tx(
 }
 ```
 
-### 12.1. Tại sao phải bao cả flush và commit?
+### 12.1. Why Wrap Both `flush` and `commit`?
 
-Một constraint violation có thể xuất hiện tại `persist` (đặc biệt với generated IDs), `flush`, hoặc `commit` (ví dụ deferred constraints). Bắt exception ở **toàn bộ transaction attempt** tránh test phụ thuộc sai vào timing.
+A constraint violation can trigger at `persist` (especially with generated IDs), `flush`, or `commit` (e.g., deferred constraints). Wrapping the **entire transaction attempt** keeps tests independent of exact SQL timing.
 
-### 12.2. Không tiếp tục dùng context sau SQL exception
+### 12.2. Do Not Continue Using a Context After a SQL Exception
 
-Sau database constraint failure, transaction có thể rollback-only/aborted. Test phải rollback/close rồi dùng EM mới để xác minh DB.
+After a DB constraint failure, the transaction may be rollback-only or aborted. Tests must roll back, close, and inspect the DB with a fresh EM.
 
-### 12.3. `commit()` có thể thất bại
+### 12.3. `commit()` Can Fail
 
-Không khẳng định giao dịch thành công chỉ vì `em.flush()` chạy qua. Chỉ trả success khi transaction boundary hoàn tất.
+Never conclude a transaction succeeded solely because `em.flush()` did not throw. Report success only after the transaction boundary completes.
 
 ---
 
-## 13. Read helper bằng EntityManager mới
+## 13. Read Helper With a Fresh `EntityManager`
 
 ```java
 private static <T> T readFresh(
@@ -831,19 +831,19 @@ private static <T> T readFresh(
 }
 ```
 
-Một fresh context giúp tránh first-level cache giữ entity cũ hoặc pending changes chưa commit.
+A fresh context prevents L1 cache from returning stale managed entities or uncommitted pending changes.
 
-### 13.1. Read consistency còn phụ thuộc transaction isolation
+### 13.1. Read Consistency Still Depends on Transaction Isolation
 
-Một context mới không tự thay đổi isolation của database. Khi cần consistency theo snapshot, hãy khai báo transaction/isolation policy rõ; bài test dùng transactions đã commit trước khi verify để giảm ambiguity.
+A new context does not alter database isolation settings on its own. When snapshot consistency is required, configure transaction/isolation policies explicitly; our tests commit transactions prior to verification to eliminate ambiguity.
 
-### 13.2. Không dùng `em.find` của attempt thất bại
+### 13.2. Never Call `em.find` on a Failed Attempt's EM
 
-Persistence context sau failed flush có thể không an toàn; nếu cần verify outcome, dùng context/connection mới sau cleanup.
+After a failed flush, the persistence context is unsafe; verify outcomes through a new context or connection after cleanup.
 
 ---
 
-## 14. Tạo fixtures có reference hợp lệ
+## 14. Creating Fixtures With Valid References
 
 ```java
 private static Long createCustomer(String name) {
@@ -856,7 +856,7 @@ private static Long createCustomer(String name) {
 }
 ```
 
-Tạo invoice:
+Creating an invoice:
 
 ```java
 private static Long createInvoice(
@@ -894,28 +894,28 @@ private static Long createInvoice(
 }
 ```
 
-### 14.1. Tạo invoiceNumber unique cho từng test
+### 14.1. Generate a Unique `invoiceNumber` Per Test
 
 ```java
 String number =
     "INV-" + java.util.UUID.randomUUID();
 ```
 
-Không dùng cùng một số hóa đơn cố định trong nhiều tests nếu DB/container được share và tests chạy song song.
+Never reuse the same hardcoded invoice number across tests when sharing a DB/container or running in parallel.
 
-### 14.2. Không dùng fixture sai cho positive tests
+### 14.2. Never Use Invalid Fixtures in Positive Tests
 
-Một test numeric rounding không nên tình cờ thất bại do customer FK thiếu. Giữ tất cả các fields khác hợp lệ để lỗi được quan sát chỉ thuộc điều đang kiểm tra.
+A numeric rounding test should not fail accidentally due to a missing customer FK. Keep unrelated fields valid so failures isolate strictly to the aspect under test.
 
-### 14.3. `IDENTITY` có thể INSERT sớm
+### 14.3. `IDENTITY` Can Issue Early INSERTs
 
-Trong ví dụ provider có thể phải gửi INSERT khi `persist()` để lấy ID. Vì vậy helper gọi `flush()` trước khi trả ID, song lỗi vẫn có thể xảy ra sớm hơn.
+Here the provider may send an INSERT during `persist()` to retrieve the ID. The helper calls `flush()` before returning the ID, though errors can still occur earlier.
 
 ---
 
-# Phần IV — Kiểm thử ràng buộc toàn vẹn
+# Part IV — Testing Integrity Constraints
 
-## 15. Test UNIQUE trong cùng tenant
+## 15. Testing Same-Tenant `UNIQUE`
 
 ```java
 @Test
@@ -953,13 +953,13 @@ void rejectsDuplicateInvoiceNumberInSameTenant() {
 }
 ```
 
-`23505` là PostgreSQL `unique_violation`. `hasSqlState` được minh họa ở phần sau.
+`23505` is PostgreSQL's `unique_violation`. `hasSqlState` is shown later.
 
-### 15.1. Khẳng định lỗi đúng nguyên nhân
+### 15.1. Assert the Specific Cause
 
-Nếu chỉ `assertThrows(RuntimeException.class, ...)`, test có thể xanh vì mất kết nối hoặc thiếu bảng. Phải inspect SQLSTATE/constraint name phù hợp.
+If you only run `assertThrows(RuntimeException.class, ...)`, the test can pass on a connection drop or missing table. Inspect SQLSTATE or constraint names directly.
 
-### 15.2. Cần verify row count sau rollback
+### 15.2. Verify Row Count After Rollback
 
 ```java
 Long count = readFresh(em ->
@@ -980,15 +980,15 @@ Long count = readFresh(em ->
 assertEquals(1L, count);
 ```
 
-Tình huống này xác nhận chỉ invoice đầu tiên tồn tại. Không chỉ dựa vào exception class.
+This confirms only the first invoice persisted, rather than trusting exception types alone.
 
-### 15.3. Constraint thực tế là composite key
+### 15.3. The Physical Constraint Is a Composite Key
 
-Nếu unique constraint không có `tenant_id`, hai tenants sẽ không được trùng invoice number; nếu unique chỉ trên tenant, duplicate trong tenant sẽ lọt qua. Positive và negative tests phải bao phủ cả hai chiều.
+If the unique constraint omitted `tenant_id`, two tenants could not share an invoice number; if unique applied only to tenant, same-tenant duplicates would slip through. Positive and negative tests should cover both directions.
 
 ---
 
-## 16. Test cùng invoice number ở hai tenants
+## 16. Testing the Same Invoice Number Across Two Tenants
 
 ```java
 @Test
@@ -1019,17 +1019,17 @@ void sameInvoiceNumberIsAllowedInDifferentTenants() {
 }
 ```
 
-Đây là test phạm vi của `UNIQUE (tenant_id, invoice_number)`.
+This tests the scope of `UNIQUE (tenant_id, invoice_number)`.
 
-**Lưu ý:** ví dụ Customer chưa được scope theo tenant. Nếu production yêu cầu Customer thuộc đúng tenant, test fixture và schema cần bổ sung tenant ownership để không vô tình hợp thức hóa tham chiếu chéo tenant.
+**Note:** In this simplified example, `Customer` is not tenant-scoped. If production requires customers to belong to a specific tenant, add tenant ownership to fixtures and schema so you don't normalize cross-tenant references.
 
 ---
 
-## 17. Test NOT NULL ở database, tránh Bean Validation chặn trước
+## 17. Testing Database `NOT NULL` Without Bean Validation Blocking First
 
-Nếu constructor hoặc `@NotNull` từ chối null trước khi SQL, chưa chứng minh DB có ràng buộc `NOT NULL`.
+If the constructor or `@NotNull` rejects null before SQL executes, DB `NOT NULL` enforcement remains unproven.
 
-Một test DB riêng dùng SQL constant trong môi trường test:
+A dedicated DB test using constant SQL in the test environment:
 
 ```java
 @Test
@@ -1053,19 +1053,19 @@ void databaseRejectsNullCustomerName() {
 }
 ```
 
-`23502` là PostgreSQL `not_null_violation`.
+`23502` is PostgreSQL's `not_null_violation`.
 
-### 17.1. Vì sao native SQL ở đây hợp lý?
+### 17.1. Why Is Native SQL Appropriate Here?
 
-Nó cố ý đi **qua database** mà không qua entity Bean Validation/constructor guard. Đây là test ràng buộc thật.
+It deliberately targets the **database layer** directly without passing through Bean Validation or constructor guards, verifying the physical constraint.
 
-### 17.2. Không dùng native SQL để bypass validation trong production
+### 17.2. Never Use Native SQL to Bypass Validation in Production
 
-Test cần cô lập các tầng. Production code thông thường vẫn nên có input/domain validation trước khi INSERT.
+Tests isolate individual layers. Production code should still run input and domain validation before issuing INSERTs.
 
-### 17.3. Check NULL khác blank
+### 17.3. Checking NULL vs. Blank
 
-`NOT NULL` chặn SQL NULL, nhưng không tự chặn:
+`NOT NULL` blocks SQL NULL, yet does not block:
 
 ```text
 ""
@@ -1073,13 +1073,13 @@ Test cần cô lập các tầng. Production code thông thường vẫn nên c�
 "   "
 ```
 
-`@NotBlank` có thể chặn chuỗi rỗng/toàn whitespace ở Bean Validation. Nếu database cũng cần chặn, phải có CHECK phù hợp và test riêng.
+`@NotBlank` catches empty or whitespace-only strings at Bean Validation. If the database must block them too, add an explicit CHECK constraint and test it separately.
 
 ---
 
-## 18. Test FOREIGN KEY
+## 18. Testing `FOREIGN KEY`
 
-Tạo một invoice hợp lệ, rồi cố gán `customer_id` không có row tương ứng bằng native SQL:
+Create a valid invoice, then try assigning a nonexistent `customer_id` via native SQL:
 
 ```java
 @Test
@@ -1117,25 +1117,25 @@ void databaseRejectsUnknownCustomerReference() {
 }
 ```
 
-`23503` là PostgreSQL `foreign_key_violation`.
+`23503` is PostgreSQL's `foreign_key_violation`.
 
-### 18.1. Vì sao dùng native UPDATE?
+### 18.1. Why Use a Native `UPDATE`?
 
-Nếu dùng `em.getReference(Customer.class, missingId)`, provider có thể ném `EntityNotFoundException` trong một số đường truy cập trước khi DB nhận FK value. Native SQL cô lập việc **database có thực thi FK constraint** hay không.
+Calling `em.getReference(Customer.class, missingId)` can cause the provider to throw `EntityNotFoundException` on certain access paths before the DB checks the FK value. Native SQL isolates **whether the database enforces the FK constraint**.
 
-### 18.2. Cần xác minh dữ liệu cũ vẫn còn
+### 18.2. Verify the Old Data Still Exists
 
-Sau failed UPDATE/rollback, fresh EM phải đọc được invoice vẫn có `customerId` ban đầu.
+After the failed UPDATE and rollback, a fresh EM read must show the invoice still points to its original `customerId`.
 
-### 18.3. FK không đồng nghĩa authorization
+### 18.3. FK Does Not Mean Authorization
 
-Ngay cả FK đúng, một Customer thuộc tenant khác có thể tồn tại. Dữ liệu liên tenant cần domain authorization hoặc composite FK/RLS tương ứng.
+Even when an FK is valid, the referenced Customer might belong to another tenant. Cross-tenant isolation requires domain authorization, composite FKs, or RLS.
 
 ---
 
-## 19. Test CHECK constraint
+## 19. Testing `CHECK` Constraints
 
-Ví dụ một hóa đơn hợp lệ có `totalAmount=10.00`, sau đó SQL cố cập nhật âm:
+Seed a valid invoice with `totalAmount=10.00`, then attempt a negative SQL update:
 
 ```java
 @Test
@@ -1181,25 +1181,25 @@ void databaseRejectsNegativeAmount() {
 }
 ```
 
-`23514` là PostgreSQL `check_violation`.
+`23514` is PostgreSQL's `check_violation`.
 
-### 19.1. Dùng CHECK trên DB không thay @DecimalMin
+### 19.1. DB `CHECK` Supplements Rather Than Replaces `@DecimalMin`
 
-Hai lớp bảo vệ bổ sung nhau. Một native SQL path không đi qua entity Bean Validation vẫn phải bị DB từ chối.
+Both defense layers complement one another. A native SQL write bypassing entity Bean Validation must still be rejected by the DB.
 
-### 19.2. Test rollback state
+### 19.2. Verify Rolled-Back State
 
-Assertion cuối cho thấy UPDATE âm không được commit; giá trị cũ vẫn còn.
+The final assertion proves the negative UPDATE did not commit; the original value remains intact.
 
-### 19.3. Không quy mọi integrity error thành UNIQUE
+### 19.3. Do Not Equate Every Integrity Error With `UNIQUE`
 
-Cùng một Spring exception wrapper có thể bọc CHECK, UNIQUE hoặc FK. Kiểm thử phải phân biệt theo SQLSTATE/constraint.
+The same Spring wrapper can wrap `CHECK`, `UNIQUE`, or `FK` errors. Classify failures by SQLSTATE or constraint name.
 
 ---
 
-## 20. Test CHECK cho trạng thái enum
+## 20. Testing `CHECK` Constraints for Enum States
 
-Native SQL có thể bỏ qua `@Enumerated(EnumType.STRING)`:
+Native SQL can bypass `@Enumerated(EnumType.STRING)`:
 
 ```java
 RuntimeException error = assertThrows(
@@ -1222,21 +1222,21 @@ RuntimeException error = assertThrows(
 assertTrue(hasSqlState(error, "23514"));
 ```
 
-Nếu DB không có CHECK tương ứng, native writer có thể lưu giá trị không được Java enum hỗ trợ, dẫn đến lỗi khi Hibernate materialize entity sau này.
+Without a matching DB CHECK, a native writer can store a string unsupported by the Java enum, crashing Hibernate later when materializing the entity.
 
-### 20.1. Khi thêm enum constant
+### 20.1. When Adding a New Enum Constant
 
-Test migration phải bảo đảm Java version và database CHECK cùng chấp nhận tập trạng thái được hỗ trợ, đặc biệt khi triển khai rolling upgrade.
+Migration tests must ensure both Java code and the DB CHECK accept the supported set of values, especially during rolling upgrades.
 
-### 20.2. Không dựa riêng vào Hibernate schema validation
+### 20.2. Do Not Rely Solely on Hibernate Schema Validation
 
-Schema validation không nhất thiết phát hiện mọi khác biệt CHECK/index/privileges. Integration test trực tiếp là bằng chứng hữu ích hơn cho invariant cụ thể.
+Schema validation does not catch every discrepancy in CHECK constraints, indexes, or privileges. Direct integration tests give stronger proof for specific invariants.
 
 ---
 
-## 21. Helper đọc SQLSTATE
+## 21. Helper to Inspect `SQLSTATE`
 
-Một helper đơn giản:
+A simple helper:
 
 ```java
 private static boolean hasSqlState(
@@ -1269,13 +1269,13 @@ private static boolean hasSqlState(
 }
 ```
 
-### 21.1. Giới hạn của helper minh họa
+### 21.1. Limitations of This Illustrative Helper
 
-Một số JDBC batches có nhiều nested/linked SQLExceptions; production classifier có thể cần duyệt cả cause và `getNextException()` với bảo vệ vòng lặp. Ở đây test các tình huống đơn giản.
+Some JDBC batches nest multiple linked `SQLException`s; a production classifier may need cycle protection while traversing both causes and `getNextException()`. Here we test straightforward single-statement cases.
 
-### 21.2. SQLSTATE có thể khác DB vendor
+### 21.2. `SQLSTATE` Codes Can Differ Across DB Vendors
 
-| PostgreSQL SQLSTATE | Ý nghĩa |
+| PostgreSQL SQLSTATE | Meaning |
 | --- | --- |
 | `23505` | unique violation |
 | `23503` | foreign key violation |
@@ -1285,57 +1285,57 @@ Một số JDBC batches có nhiều nested/linked SQLExceptions; production clas
 | `22008` | datetime field overflow |
 | `22007` | invalid datetime format |
 
-Các mã chỉ là ví dụ PostgreSQL. Một driver/provider khác có thể bọc exception khác hoặc trả vendor error code cụ thể.
+These codes apply to PostgreSQL. Other drivers or providers may wrap exceptions differently or return vendor-specific error codes.
 
-### 21.3. Đọc root cause, không parse message
+### 21.3. Inspect Root Cause, Not Error Message Text
 
-Thông điệp raw SQL error có thể khác theo DB version/locale và đôi khi chứa dữ liệu nhạy cảm. Dùng SQLSTATE/constraint name khi có để phân loại.
+Raw SQL error messages vary by DB version and locale and can leak sensitive values. Prefer `SQLSTATE` or constraint names when classifying failures.
 
 ---
 
-# Phần V — Kiểm thử NULL
+# Part V — Testing NULLs
 
-## 22. SQL NULL có nghĩa gì?
+## 22. What Does SQL `NULL` Mean?
 
-SQL NULL thường biểu diễn **unknown/missing/not applicable**, không giống số 0 hay chuỗi rỗng.
+SQL `NULL` represents **unknown / missing / not applicable**, distinct from zero or an empty string.
 
-Ví dụ `Invoice.paidAt == null` có thể mang nghĩa hóa đơn chưa thanh toán.
+For example, `Invoice.paidAt == null` indicates the invoice is unpaid.
 
-Một số giá trị cần phân biệt:
+Values that must be distinguished:
 
-| Giá trị | Ý nghĩa có thể có |
+| Value | Possible Meaning |
 | --- | --- |
-| `null` | Chưa có dữ liệu hoặc không áp dụng |
-| `""` | Chuỗi có độ dài 0 |
-| `" "` | Chuỗi chứa khoảng trắng |
-| `BigDecimal.ZERO` | Giá trị số 0 thật |
-| `LocalDate.of(1970,1,1)` | Một ngày thực, không phải NULL |
-| `Instant.EPOCH` | Thời điểm 1970-01-01T00:00:00Z, không phải missing |
-| `false` | Boolean false, khác unknown |
+| `null` | No data recorded or not applicable |
+| `""` | Zero-length string |
+| `" "` | String containing spaces |
+| `BigDecimal.ZERO` | True numeric zero |
+| `LocalDate.of(1970,1,1)` | A real calendar date, not NULL |
+| `Instant.EPOCH` | The timestamp `1970-01-01T00:00:00Z`, not missing |
+| `false` | Boolean false, distinct from unknown |
 
-Không tự thay NULL bằng sentinel value nếu domain chưa định nghĩa rõ.
+Never substitute NULL with an arbitrary sentinel value unless explicitly defined by the domain.
 
 ---
 
-## 23. SQL three-valued logic
+## 23. SQL Three-Valued Logic
 
-Trong SQL, biểu thức so sánh với NULL thường cho kết quả `UNKNOWN`, không phải `TRUE` hoặc `FALSE` theo Boolean hai giá trị thông thường.
+In SQL, comparisons against NULL normally evaluate to `UNKNOWN`, rather than standard two-valued Boolean `TRUE` or `FALSE`.
 
-Ví dụ:
+For example:
 
 ```sql
 WHERE paid_at = NULL
 ```
 
-không chọn các rows `paid_at IS NULL`.
+does not match rows where `paid_at IS NULL`.
 
-Cách đúng:
+Correct form:
 
 ```sql
 WHERE paid_at IS NULL
 ```
 
-JPQL tương ứng:
+Corresponding JPQL:
 
 ```java
 List<Invoice> unpaid = em.createQuery(
@@ -1349,13 +1349,13 @@ List<Invoice> unpaid = em.createQuery(
 .getResultList();
 ```
 
-### 23.1. Query `= :value` với null không đồng nghĩa IS NULL
+### 23.1. `= :value` With a Null Parameter Does Not Mean `IS NULL`
 
 ```java
 query.setParameter("paidAt", null);
 ```
 
-không biến biểu thức `i.paidAt = :paidAt` thành `IS NULL` một cách portable.
+does not portably transform `i.paidAt = :paidAt` into `IS NULL`.
 
 ### 23.2. `IS NOT NULL`
 
@@ -1363,15 +1363,15 @@ không biến biểu thức `i.paidAt = :paidAt` thành `IS NULL` một cách po
 WHERE i.paidAt IS NOT NULL
 ```
 
-phù hợp để tìm hóa đơn có thời điểm thanh toán.
+matches invoices that have a payment timestamp.
 
-### 23.3. SQL `NOT (x = NULL)` cũng không đúng
+### 23.3. `NOT (x = NULL)` Is Also Wrong
 
-Vì `x = NULL` là `UNKNOWN`, phủ định của UNKNOWN vẫn UNKNOWN. Không sử dụng `<> NULL` hoặc `NOT = NULL` thay `IS NOT NULL`.
+Because `x = NULL` yields `UNKNOWN`, negating `UNKNOWN` still yields `UNKNOWN`. Never write `<> NULL` or `NOT = NULL` instead of `IS NOT NULL`.
 
 ---
 
-## 24. Test nullable field roundtrip
+## 24. Testing Nullable Field Roundtrip
 
 ```java
 @Test
@@ -1396,17 +1396,17 @@ void nullablePaidAtRemainsNullAfterCommit() {
 }
 ```
 
-### 24.1. Vì sao check sau commit?
+### 24.1. Why Check After Commit?
 
-Entity constructor có thể tự mặc định null. Test cần chứng minh **database chấp nhận NULL** và provider đọc lại đúng.
+The Java constructor may leave fields null by default. The test must prove the **database accepts NULL** and the provider reads it back cleanly.
 
-### 24.2. Không dùng một entity reference cũ
+### 24.2. Do Not Reuse an Old Entity Reference
 
-Sau transaction kết thúc, `Invoice` từ context cũ có thể detached. Nếu chỉ assert `invoice.getPaidAt()==null` ngay sau constructor, chưa test mapping.
+After a transaction finishes, the `Invoice` from the old context is detached. Asserting `invoice.getPaidAt() == null` right after calling the constructor tests nothing about ORM mapping.
 
-### 24.3. NULL vẫn có thể không phải business hợp lệ
+### 24.3. NULL Can Still Be Business-Invalid
 
-`paidAt=null` hợp lệ khi `status=DRAFT`, nhưng có thể không hợp lệ khi `status=PAID`. Nếu cần invariant chéo trường, có thể dùng domain validation và CHECK:
+`paidAt=null` is valid when `status=DRAFT`, yet invalid when `status=PAID`. To enforce cross-field invariants, combine domain validation with a DB `CHECK`:
 
 ```sql
 CHECK (
@@ -1415,11 +1415,11 @@ CHECK (
 )
 ```
 
-Khi thêm constraint, cần migration và test cả trạng thái hợp lệ/không hợp lệ.
+When adding such a constraint, migrate it and test both valid and invalid combinations.
 
 ---
 
-## 25. Test query IS NULL
+## 25. Testing `IS NULL` Queries
 
 ```java
 @Test
@@ -1458,30 +1458,30 @@ void queryIsNullFindsUnpaidInvoice() {
 }
 ```
 
-Trong repository production, tenant ID phải lấy từ authenticated context đã xác minh chứ không tin raw request.
+In production repositories, `tenantId` must come from an authenticated, verified context rather than trusting raw client input.
 
-### 25.1. Test `IS NOT NULL` đối lập
+### 25.1. Test the Opposite `IS NOT NULL` Case
 
-Tạo một invoice đã `issue()`/`markPaid(when)` trong transaction mới, commit, rồi xác nhận query `IS NOT NULL` tìm được invoice đã thanh toán.
+Create an invoice, call `issue()`/`markPaid(when)` in a new transaction, commit, and verify the `IS NOT NULL` query finds the paid invoice.
 
-### 25.2. Query trả entity sau EM close
+### 25.2. Returning Entities After EM Closes
 
-Ví dụ `readFresh` trả `List<Invoice>` đã detached. Các scalar fields cơ bản đang loaded thường dùng được, nhưng không truy cập lazy association `getCustomer().getFullName()` sau EM close nếu chưa được tải; test NULL không nên phụ thuộc lazy loading ngoài transaction.
+`readFresh` returns a detached `List<Invoice>`. Loaded scalar fields remain readable, yet unloaded lazy associations like `getCustomer().getFullName()` must not be accessed after the EM closes; NULL tests should not depend on lazy loading outside a transaction.
 
 ---
 
-## 26. UNIQUE và NULL: database-specific semantics
+## 26. `UNIQUE` and `NULL`: Database-Specific Semantics
 
-Trong PostgreSQL, một unique index thông thường như:
+In PostgreSQL, a standard unique index like:
 
 ```sql
 CREATE UNIQUE INDEX uk_invoices_tenant_external_ref
     ON invoices(tenant_id, external_ref);
 ```
 
-cho phép nhiều rows có `external_ref IS NULL` (theo mặc định), dù `tenant_id` giống nhau.
+permits multiple rows with `external_ref IS NULL` (by default), even when `tenant_id` matches.
 
-### 26.1. Hai NULL không bị coi là một duplicate mặc định
+### 26.1. Two NULLs Are Not Treated as Duplicates by Default
 
 ```text
 tenant_id | external_ref
@@ -1490,49 +1490,49 @@ tenant_id | external_ref
 601       | NULL
 ```
 
-có thể hợp lệ với PostgreSQL unique index thông thường.
+can both exist validly under a standard PostgreSQL unique index.
 
-### 26.2. Non-null values vẫn unique
+### 26.2. Non-Null Values Remain Unique
 
 ```text
 tenant_id | external_ref
 ----------+-------------
 601       | EXT-001
-601       | EXT-001  <- bị từ chối
+601       | EXT-001  <- rejected
 ```
 
-### 26.3. PostgreSQL có lựa chọn `NULLS NOT DISTINCT`
+### 26.3. PostgreSQL Supports `NULLS NOT DISTINCT`
 
-Trong các phiên bản PostgreSQL có hỗ trợ, unique constraint/index có thể được cấu hình để xem NULL là không phân biệt nhằm áp uniqueness semantics khác.
+In supporting PostgreSQL versions, a unique constraint or index can treat NULLs as non-distinct to enforce stricter uniqueness semantics.
 
-Không giả định Oracle, MySQL, SQL Server và PostgreSQL có cùng xử lý nullable unique keys.
+Never assume Oracle, MySQL, SQL Server, and PostgreSQL handle nullable unique keys identically.
 
-### 26.4. Test cả NULL và non-NULL
+### 26.4. Test Both NULL and Non-NULL Cases
 
-Một test đúng cần xác nhận:
+A thorough test confirms:
 
-1. Hai invoices cùng tenant, externalRef null → **được phép** theo schema hiện tại.
-2. Hai invoices cùng tenant, externalRef `"EXT-001"` → **bị từ chối**.
-3. Hai tenants khác nhau, cùng externalRef non-null → được phép nếu unique scope gồm tenant.
+1. Two invoices in the same tenant with null `externalRef` → **allowed** under the current schema.
+2. Two invoices in the same tenant with `externalRef = "EXT-001"` → **rejected**.
+3. Two different tenants sharing a non-null `externalRef` → allowed when the unique scope includes tenant.
 
-### 26.5. Một unique column nullable có thể sai domain
+### 26.5. A Nullable Unique Column Can Reflect a Domain Mistake
 
-Nếu business yêu cầu external reference luôn unique kể cả “chưa có”, cần định nghĩa rõ có thực sự cho nhiều NULL không. Đừng đợi production mới biết database có cách hiểu khác application.
+If business rules expect uniqueness even for “absent” values, decide explicitly whether multiple NULLs are allowed. Do not wait until production to discover the DB interprets NULL differently from the application.
 
 ---
 
-## 27. NULL, COALESCE và aggregate
+## 27. `NULL`, `COALESCE`, and Aggregates
 
-Một số truy vấn dùng:
+Some queries use:
 
 ```jpql
 SELECT COALESCE(i.externalRef, 'UNKNOWN')
 FROM Invoice i
 ```
 
-`COALESCE` thay NULL bằng một giá trị trong kết quả, nhưng **không sửa dữ liệu lưu ở database**.
+`COALESCE` substitutes NULL in the query result, **without modifying stored database values**.
 
-### 27.1. COUNT khác nhau
+### 27.1. Different `COUNT` Forms
 
 SQL:
 
@@ -1540,93 +1540,93 @@ SQL:
 COUNT(*)
 ```
 
-đếm rows.
+counts all matching rows.
 
 ```sql
 COUNT(paid_at)
 ```
 
-chỉ đếm các rows `paid_at` không NULL.
+counts only rows where `paid_at` is non-NULL.
 
-JPQL aggregate semantics tương ứng cần được test nếu báo cáo sử dụng nullable columns.
+Test corresponding JPQL aggregate semantics whenever reports touch nullable columns.
 
-### 27.2. SUM và NULL
+### 27.2. `SUM` and `NULL`
 
-`SUM` của các giá trị có thể bỏ qua NULL, còn khi không có rows phù hợp, aggregate có thể trả NULL tùy hàm/semantics. Không mặc định mọi aggregate trả `BigDecimal.ZERO`.
+`SUM` ignores NULL values inside non-empty sets, yet returns `NULL` when zero rows match depending on the function/semantics. Never assume every aggregate defaults to `BigDecimal.ZERO`.
 
-### 27.3. Sort NULLS
+### 27.3. Sorting NULLs
 
-Cách NULL được sắp trong `ORDER BY` có thể phụ thuộc database và sort direction; nếu API yêu cầu vị trí NULL cụ thể, hãy test dialect hoặc dùng biểu thức có semantics rõ.
+How NULLs sort in `ORDER BY` depends on the DB and sort direction; if an API mandates specific NULL placement, test the dialect or use explicit `NULLS FIRST`/`NULLS LAST` semantics.
 
 ---
 
-# Phần VI — Số thập phân và precision/scale
+# Part VI — Decimals and Precision/Scale
 
-## 28. Vì sao không dùng double cho tiền?
+## 28. Why Avoid `double` for Money?
 
-Java `double` dùng binary floating-point. Nhiều số thập phân như 0.1 không có biểu diễn nhị phân chính xác tuyệt đối.
+Java `double` uses binary floating-point. Many decimal fractions like `0.1` have no exact binary representation.
 
-Sai cho domain tiền:
+Broken for monetary domains:
 
 ```java
 double amount = 0.1 + 0.2;
 ```
 
-Tổng có thể không bằng literal `0.3` theo binary floating-point.
+The sum can differ from literal `0.3` in binary floating-point.
 
-Dùng:
+Use:
 
 ```java
 BigDecimal amount =
     new BigDecimal("0.30");
 ```
 
-### 28.1. Không dùng `new BigDecimal(0.1)`
+### 28.1. Never Use `new BigDecimal(0.1)`
 
 ```java
 new BigDecimal(0.1)
 ```
 
-chuyển giá trị `double` đã xấp xỉ sang decimal representation, có thể mang nhiều chữ số ngoài ý muốn.
+converts the already imprecise `double` approximation into a decimal carrying unintended extra digits.
 
-Ưu tiên:
+Prefer:
 
 ```java
 new BigDecimal("0.1");
 BigDecimal.valueOf(0.1);
 ```
 
-`valueOf(double)` dùng chuỗi decimal theo `Double.toString`, nhưng tốt hơn vẫn nhận tiền từ request như một chuỗi decimal/DTO mapping có kiểm soát thay vì round-trip qua double.
+`valueOf(double)` uses `Double.toString`, though receiving monetary inputs from requests as decimal strings or controlled DTO mappings without round-tripping through `double` is still safer.
 
 ---
 
-## 29. Precision và scale là gì?
+## 29. What Are Precision and Scale?
 
-Với `NUMERIC(14,2)`:
+For `NUMERIC(14,2)`:
 
-- **Precision = 14**: tối đa 14 chữ số có nghĩa theo giới hạn kiểu dữ liệu.
-- **Scale = 2**: hai chữ số sau dấu thập phân trong stored representation.
-- Số chữ số phần nguyên tối đa thông thường: `14 - 2 = 12`.
+- **Precision = 14**: up to 14 significant digits in the column type.
+- **Scale = 2**: two digits after the decimal point in stored representation.
+- Typical maximum integer digits: `14 - 2 = 12`.
 
-Giá trị lớn nhất dương có thể biểu diễn theo scale này là:
+Largest positive representable value at this scale:
 
 ```text
 999999999999.99
 ```
 
-Một giá trị:
+A value such as:
 
 ```text
 1000000000000.00
 ```
 
-có 13 chữ số phần nguyên, vượt giới hạn và có thể bị DB từ chối.
+has 13 integer digits, exceeds the limit, and can be rejected by the DB.
 
-### 29.1. Không tự tính precision bằng độ dài String tùy tiện
+### 29.1. Do Not Measure Precision With Arbitrary String Length
 
-Dấu âm, leading zeros, scientific notation, trailing zeros và `BigDecimal` scale làm string length không tương đương precision/scale business logic.
+Negative signs, leading zeros, scientific notation, trailing zeros, and `BigDecimal` scale mean string length does not equal business precision/scale.
 
-### 29.2. Đọc thông số `BigDecimal`
+### 29.2. Inspecting `BigDecimal` Properties
 
 ```java
 BigDecimal value = new BigDecimal("123.4500");
@@ -1635,27 +1635,27 @@ int precision = value.precision(); // 7
 int scale = value.scale();         // 4
 ```
 
-Giá trị có thể được biểu diễn tương đương về mặt số học với `123.45` nhưng scale của object ban đầu là 4.
+Numerically equal to `123.45`, yet this object's scale is `4`.
 
-### 29.3. Dữ liệu có scale khác vẫn có giá trị số học bằng nhau
+### 29.3. Differing Scales Can Still Be Numerically Equal
 
 ```java
 new BigDecimal("1.0")
     .compareTo(new BigDecimal("1.00")) == 0
 ```
 
-nhưng:
+whereas:
 
 ```java
 new BigDecimal("1.0")
     .equals(new BigDecimal("1.00"))
 ```
 
-trả `false` vì `BigDecimal.equals` tính cả scale.
+returns `false` because `BigDecimal.equals` compares scale too.
 
 ---
 
-## 30. Test BigDecimal roundtrip đúng cách
+## 30. Testing `BigDecimal` Roundtrip Properly
 
 ```java
 @Test
@@ -1683,41 +1683,41 @@ void decimalRoundtripPreservesCentValue() {
 }
 ```
 
-### 30.1. Tại sao dùng compareTo?
+### 30.1. Why Use `compareTo`?
 
-Test đang xác nhận **giá trị số học**. `BigDecimal.equals` có thể fail khi database hoặc converter chuẩn hóa scale về 2 dù giá trị số không đổi.
+This test checks **numerical equality**. `BigDecimal.equals` can fail if the database or converter normalizes scale to `2` without changing the numeric value.
 
-### 30.2. Khi nào cần assert scale?
+### 30.2. When Should You Assert Scale?
 
-Nếu API/database contract bắt buộc representation có `scale=2`, có thể thêm:
+If the API/database contract specifically requires `scale == 2`, add:
 
 ```java
 assertEquals(2, actual.scale());
 ```
 
-Nhưng đó là assertion **cụ thể theo mapping/driver/database**, không phải quy luật mọi JPA provider sẽ trả cùng scale cho mọi kiểu numeric.
+Understand that this assertion depends on the **specific mapping, driver, and database**, rather than a universal guarantee that every JPA provider returns identical scale for all numeric columns.
 
-### 30.3. Test số 0
+### 30.3. Testing Zero
 
-`0`, `0.0` và `0.00` bằng nhau theo `compareTo`, khác nhau theo `equals`. Quyết định contract cần cả numeric equality và canonical representation hay không.
+`0`, `0.0`, and `0.00` compare equal via `compareTo`, yet differ via `equals`. Decide whether your contract demands numeric equality or canonical representation.
 
 ---
 
-## 31. Rounding khác rejecting invalid scale
+## 31. Rounding Differs From Rejecting Invalid Scale
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 SELECT CAST(1.235 AS NUMERIC(14,2));
 ```
 
-có thể trả giá trị đã được làm tròn về hai chữ số thập phân.
+returns a value rounded to two decimal places.
 
-Nếu ứng dụng yêu cầu **không bao giờ tự làm tròn**, DB numeric column một mình chưa đủ.
+If the application must **never silently round**, a DB numeric column alone is not enough.
 
-### 31.1. Test kỳ vọng làm tròn có chủ ý
+### 31.1. Testing Intentional Rounding
 
-Một hệ thống tính giá có thể cho phép:
+A pricing engine might explicitly normalize:
 
 ```java
 BigDecimal normalized =
@@ -1727,7 +1727,7 @@ BigDecimal normalized =
     );
 ```
 
-Khi đó test:
+Then test:
 
 ```java
 assertEquals(
@@ -1737,9 +1737,9 @@ assertEquals(
 );
 ```
 
-Rounding mode phải được chọn theo nghiệp vụ, currency, thuế và pháp lý áp dụng. `HALF_UP` chỉ là ví dụ, không phải chuẩn cho mọi loại tiền.
+Select the rounding mode based on business rules, currency, tax law, and regulation. `HALF_UP` is only an example, not universal across all financial domains.
 
-### 31.2. Test kỳ vọng từ chối mọi rounding
+### 31.2. Testing Rejection of Any Rounding
 
 ```java
 private static BigDecimal requireExactCents(
@@ -1758,7 +1758,7 @@ private static BigDecimal requireExactCents(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 assertEquals(
@@ -1769,7 +1769,7 @@ assertEquals(
 );
 ```
 
-Chuỗi `"12.340"` có một chữ số 0 thừa nhưng không cần rounding để thành `12.34`.
+`"12.340"` has an extra trailing zero yet needs no rounding to become `12.34`.
 
 ```java
 assertThrows(
@@ -1780,29 +1780,29 @@ assertThrows(
 );
 ```
 
-### 31.3. `@Digits` và `RoundingMode.UNNECESSARY` kiểm tra khác nhau
+### 31.3. `@Digits` and `RoundingMode.UNNECESSARY` Check Different Things
 
-`@Digits(integer=12,fraction=2)` kiểm tra số chữ số theo Bean Validation; một object `12.340` có fractional digits nhiều hơn 2 có thể bị đánh giá khác với yêu cầu **giá trị biểu diễn chính xác đến cent**.
+`@Digits(integer=12,fraction=2)` checks digit counts under Bean Validation; an input like `12.340` has more than two fractional digits and may fail validation differently from checking **exact cent representability**.
 
-Nếu domain muốn cho phép trailing zeros, dùng `setScale(2, UNNECESSARY)` là một cách biểu đạt chính sách đó. Nếu muốn cấm mọi input có scale > 2, cần check trực tiếp theo contract.
+If the domain accepts trailing zeros, `setScale(2, UNNECESSARY)` expresses that policy cleanly. If inputs with `scale > 2` must always be rejected, check explicitly per contract.
 
-### 31.4. Không viết test DB “phải từ chối 1.235” nếu DB đang round
+### 31.4. Do Not Write a DB Test Expecting `1.235` to Fail When the DB Rounds
 
-Một bài test có assertion sai sẽ khiến người đọc nhầm DB behavior với validation rule. Tách test input validation, normalization và DB stored roundtrip.
+A misaligned assertion leads readers to mistake DB behavior for a validation rule. Separate input validation, normalization, and DB storage roundtrip tests.
 
 ---
 
-## 32. Test vượt precision/range
+## 32. Testing Precision / Range Overflow
 
-Với `NUMERIC(14,2)`, một giá trị quá lớn như:
+With `NUMERIC(14,2)`, an oversized value like:
 
 ```text
 1000000000000.00
 ```
 
-không vừa 12 chữ số phần nguyên.
+exceeds 12 integer digits.
 
-Để test **database numeric limit**, dùng native SQL trên một invoice hợp lệ, tránh Bean Validation chặn trước:
+To test the **database numeric limit**, run native SQL against a valid invoice so Bean Validation does not intercept earlier:
 
 ```java
 RuntimeException error = assertThrows(
@@ -1826,32 +1826,32 @@ RuntimeException error = assertThrows(
 assertTrue(hasSqlState(error, "22003"));
 ```
 
-Đây là PostgreSQL-specific test; cần bảo đảm row `invoiceId` hợp lệ và được tạo/commit trước.
+This test is PostgreSQL-specific; ensure `invoiceId` is valid and committed beforehand.
 
-### 32.1. Vì sao CAST trong ví dụ?
+### 32.1. Why Use `CAST` in the Example?
 
-Để rõ rằng đây là numeric literal được DB xử lý, không phải string được ghép từ input người dùng. Production code vẫn phải bind values.
+It clearly signals a database-processed numeric literal rather than concatenating user strings. Production code must always bind parameters.
 
-### 32.2. Test giới hạn dương và âm
+### 32.2. Testing Positive and Negative Boundaries
 
-Một test tốt xác nhận:
+Good tests verify:
 
-- `0.00` hợp lệ.
-- `999999999999.99` hợp lệ nếu domain cho phép.
-- Giá trị vượt range bị từ chối.
-- Giá trị âm bị CHECK/domain validation từ chối.
+- `0.00` is valid.
+- `999999999999.99` is valid if permitted by the domain.
+- Out-of-range values are rejected.
+- Negative values are rejected by CHECK/domain validation.
 
-### 32.3. Overflow có thể xuất hiện ở nhiều tầng
+### 32.3. Overflow Can Surface at Multiple Layers
 
-Java `BigDecimal` có precision rất lớn; lỗi chỉ có thể lộ khi mapping/driver/database chuyển sang cột hữu hạn. Nếu dùng DTO convert qua `double`, dữ liệu còn có thể mất chính xác trước khi tới DB.
+Java `BigDecimal` supports huge precision; errors may appear only when the mapping, driver, or database converts into a fixed-width column. Passing values through a `double` DTO loses precision even earlier.
 
 ---
 
-## 33. Tính toán BigDecimal và MathContext
+## 33. `BigDecimal` Arithmetic and `MathContext`
 
-Không phải mọi phép tính decimal đều có kết quả hữu hạn với scale mong muốn.
+Not every decimal calculation produces a finite expansion at the desired scale.
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal unit =
@@ -1863,9 +1863,9 @@ BigDecimal quantity =
 BigDecimal total = unit.multiply(quantity);
 ```
 
-Kết quả là một BigDecimal exact theo phép nhân decimal.
+This yields an exact decimal product.
 
-Nhưng:
+However:
 
 ```java
 BigDecimal ratio =
@@ -1874,9 +1874,9 @@ BigDecimal ratio =
     );
 ```
 
-có thể ném `ArithmeticException` nếu không chỉ định rounding/MathContext, vì 1/3 có decimal expansion vô hạn.
+throws `ArithmeticException` without an explicit rounding mode or `MathContext`, because `1/3` has a non-terminating decimal expansion.
 
-### 33.1. Chọn rounding rõ
+### 33.1. Specify Rounding Explicitly
 
 ```java
 BigDecimal ratio =
@@ -1887,26 +1887,26 @@ BigDecimal ratio =
     );
 ```
 
-Không biến rounding mode ở Java thành implicit database rounding mà không kiểm thử.
+Never rely on implicit database rounding as a substitute for explicit Java rounding policies without testing.
 
-### 33.2. Nhiều loại tiền có số chữ số thập phân khác nhau
+### 33.2. Currencies Have Different Decimal Scales
 
-`NUMERIC(14,2)` phù hợp với một số domain nhưng không phải mọi currencies, cryptoassets, exchange rates, quantities. Không hard-code hai chữ số cho mọi nghiệp vụ tài chính.
+`NUMERIC(14,2)` fits many currencies, yet not all currencies, cryptoassets, FX rates, or quantities. Never hardcode two decimal places across every financial domain.
 
-### 33.3. Test phép tính trước khi lưu
+### 33.3. Test Calculations Before Storage
 
-Tách:
+Separate:
 
-1. Unit test phép tính `BigDecimal`.
-2. Test normalization/validation.
-3. Integration test lưu/đọc DB.
-4. Test báo cáo SUM/AVG và type conversion.
+1. Unit tests for `BigDecimal` arithmetic.
+2. Normalization/validation tests.
+3. DB storage/readback integration tests.
+4. `SUM`/`AVG` reporting and type conversion tests.
 
 ---
 
-## 34. SUM, AVG và kiểu trả về
+## 34. `SUM`, `AVG`, and Return Types
 
-JPQL có aggregate:
+JPQL aggregates:
 
 ```java
 BigDecimal total = em.createQuery(
@@ -1921,122 +1921,122 @@ BigDecimal total = em.createQuery(
 .getSingleResult();
 ```
 
-Với BigDecimal fields, aggregate có semantics numeric phù hợp, nhưng test cần xem:
+On `BigDecimal` fields, aggregates preserve decimal numeric semantics, though tests should check:
 
-- Không có rows → SUM có thể trả `null`, không phải 0.
-- Rounding của AVG có thể không giống rounding của tổng.
-- Native SQL driver scalar type có thể là `BigDecimal` hoặc kiểu khác theo mapping.
-- Total overflow limits tùy DB expression type.
+- Zero matching rows → `SUM` can return `null`, not `0`.
+- `AVG` rounding can differ from `SUM` behavior.
+- Native SQL scalar return types can be `BigDecimal` or another mapped numeric type.
+- Aggregate overflow limits depend on DB expression types.
 
-### 34.1. Tránh `doubleValue()` trong assert money
+### 34.1. Avoid `.doubleValue()` in Money Assertions
 
-Nếu test chuyển `BigDecimal` thành double rồi assert equality, nó có thể che hoặc tạo sai số không mong muốn.
+Converting `BigDecimal` to `double` in assertions can hide or introduce floating-point drift.
 
-### 34.2. Test aggregation bằng fixtures độc lập
+### 34.2. Test Aggregations With Independent Fixtures
 
-Ví dụ `10.10 + 20.20 = 30.30`; so sánh với `BigDecimal("30.30")` bằng `compareTo`.
+For example, `10.10 + 20.20 = 30.30`; compare against `new BigDecimal("30.30")` using `compareTo`.
 
 ---
 
-# Phần VII — Thời gian và múi giờ
+# Part VII — Time and Time Zones
 
-## 35. Phân biệt bốn kiểu java.time
+## 35. Distinguishing Four `java.time` Types
 
-| Java type | Biểu diễn | Dùng cho |
+| Java Type | Represents | Use Case |
 | --- | --- | --- |
-| `LocalDate` | Ngày lịch không timezone | Ngày phát hành, ngày sinh, kỳ hóa đơn |
-| `LocalTime` | Giờ trong ngày không ngày/timezone | Giờ mở cửa theo địa phương |
-| `LocalDateTime` | Ngày + giờ không offset/timezone | Lịch hẹn theo giờ địa phương khi có zone riêng |
-| `Instant` | Điểm trên trục thời gian UTC | Event/audit createdAt, paidAt |
-| `OffsetDateTime` | Ngày giờ + UTC offset | Timestamp có offset trong API |
-| `ZonedDateTime` | Ngày giờ + `ZoneId` và rules | Lịch địa phương chịu DST |
+| `LocalDate` | Calendar date without timezone | Issue dates, birthdates, billing periods |
+| `LocalTime` | Time of day without date/timezone | Local store opening hours |
+| `LocalDateTime` | Date + time without offset/timezone | Local appointments paired with an explicit zone |
+| `Instant` | Point on the UTC timeline | Event/audit `createdAt`, `paidAt` |
+| `OffsetDateTime` | Date-time + UTC offset | Offset timestamps in APIs |
+| `ZonedDateTime` | Date-time + `ZoneId` and rules | Local schedules subject to DST |
 
-Mỗi type có ý nghĩa riêng. Việc có thể “convert về timestamp” không biến chúng thành hoán đổi được.
+Each type carries distinct meaning. Being “convertible to a timestamp” does not make them interchangeable.
 
-### 35.1. LocalDate không phải một Instant
+### 35.1. `LocalDate` Is Not an `Instant`
 
-`2026-10-01` là ngày lịch, không chỉ định bắt đầu/kết thúc lúc nào trên trục UTC nếu chưa chọn timezone.
+`2026-10-01` is a calendar date; it does not identify start or end instants on the UTC timeline without choosing a timezone.
 
-### 35.2. LocalDateTime không chứa timezone
+### 35.2. `LocalDateTime` Contains No Timezone
 
 ```java
 LocalDateTime.of(2026, 11, 1, 1, 30);
 ```
 
-không cho biết đây là 01:30 ở đâu, hay lần 01:30 thứ nhất/thứ hai trong ngày có DST overlap.
+does not say where `01:30` occurs, nor which `01:30` (first or second) is meant on a DST fall-back overlap day.
 
-### 35.3. Instant biểu diễn thời điểm rõ
+### 35.3. `Instant` Represents an Unambiguous Point in Time
 
 ```java
 Instant.parse("2026-11-01T06:30:00Z")
 ```
 
-là một thời điểm cụ thể, không phụ thuộc timezone của máy hiển thị.
+pinpoints an exact moment independent of the viewing machine's timezone.
 
 ---
 
-## 36. Mapping kiểu SQL
+## 36. Mapping SQL Types
 
-Trong bài:
+In this lesson:
 
 ```java
 @Column(name = "issue_date")
 private LocalDate issueDate;
 ```
 
-tương ứng PostgreSQL:
+maps in PostgreSQL to:
 
 ```sql
 issue_date DATE NOT NULL
 ```
 
-Và:
+And:
 
 ```java
 @Column(name = "created_at")
 private Instant createdAt;
 ```
 
-tương ứng:
+maps to:
 
 ```sql
 created_at TIMESTAMPTZ NOT NULL
 ```
 
-### 36.1. TIMESTAMP WITHOUT TIME ZONE khác TIMESTAMPTZ
+### 36.1. `TIMESTAMP WITHOUT TIME ZONE` Differs From `TIMESTAMPTZ`
 
-PostgreSQL:
+In PostgreSQL:
 
-- `TIMESTAMP WITHOUT TIME ZONE`: local date/time fields, không tự gắn một instant duy nhất.
-- `TIMESTAMPTZ`: lưu thời điểm với timezone interpretation; thường được chuẩn hóa nội bộ, khi hiển thị có thể phụ thuộc session timezone.
+- `TIMESTAMP WITHOUT TIME ZONE`: stores local date/time fields without anchoring to an unambiguous instant.
+- `TIMESTAMPTZ`: stores a point in time with timezone-aware conversion, normalized internally and formatted according to session timezone when displayed.
 
-`TIMESTAMPTZ` **không lưu nguyên tên timezone** như `"America/New_York"`. Khi chỉ lưu `Instant`, nếu cần biết timezone của user để hiển thị, phải lưu/biết `ZoneId` ở cấp application/domain.
+`TIMESTAMPTZ` **does not retain the original timezone name** such as `"America/New_York"`. If you only store `Instant` yet need the user's zone for local display, store/track `ZoneId` at the application/domain layer.
 
-### 36.2. OffsetDateTime không luôn round-trip offset gốc
+### 36.2. `OffsetDateTime` Does Not Always Round-Trip Its Original Offset
 
-Một value:
+Both:
 
 ```text
 2026-01-01T09:00:00+09:00
 ```
 
-và:
+and:
 
 ```text
 2026-01-01T00:00:00Z
 ```
 
-biểu diễn cùng một instant. PostgreSQL `TIMESTAMPTZ` có thể đọc lại với offset khác mà vẫn đúng thời điểm.
+represent the same instant. PostgreSQL `TIMESTAMPTZ` can return it in a different offset while representing the exact same instant.
 
-Không viết test kỳ vọng offset/string representation y hệt nếu database không có contract lưu offset ban đầu.
+Do not write assertions expecting the exact original offset string unless your schema explicitly contracts to store offsets.
 
-### 36.3. Không tự gắn @Temporal cho java.time
+### 36.3. Do Not Attach `@Temporal` to `java.time` Fields
 
-`@Temporal` được dùng cho một số legacy `java.util.Date`/`Calendar` mappings theo Jakarta Persistence, không phải cách cấu hình mặc định cho `LocalDate`, `LocalDateTime`, `Instant`.
+`@Temporal` targets legacy `java.util.Date`/`Calendar` mappings in Jakarta Persistence, not standard `LocalDate`, `LocalDateTime`, or `Instant`.
 
 ---
 
-## 37. Test LocalDate roundtrip
+## 37. Testing `LocalDate` Roundtrip
 
 ```java
 @Test
@@ -2064,33 +2064,33 @@ void dateRoundtripPreservesCalendarDate() {
 }
 ```
 
-### 37.1. Test ngày nhuận
+### 37.1. Testing Leap Days
 
-Thêm:
+Furthermore:
 
 ```java
 LocalDate.of(2024, 2, 29);
 ```
 
-là ngày hợp lệ.
+is a valid date.
 
-`LocalDate.of(2025,2,29)` ném Java `DateTimeException` trước SQL, nên test đó là Java input validation chứ không chứng minh DB DATE constraint.
+`LocalDate.of(2025, 2, 29)` throws Java `DateTimeException` before SQL runs, verifying Java input validation rather than a DB `DATE` constraint.
 
-### 37.2. Không chuyển LocalDate qua Instant tùy tiện
+### 37.2. Never Convert `LocalDate` Through `Instant` Arbitrarily
 
-Nếu `issueDate` chỉ là ngày hóa đơn, việc đặt `Instant` lúc midnight UTC có thể khiến người dùng ở timezone phía Tây nhìn thấy ngày hôm trước.
+If `issueDate` is strictly an invoice calendar date, converting it into midnight UTC as an `Instant` shifts it to the previous day for users in western time zones.
 
-### 37.3. Date boundary thuộc domain contract
+### 37.3. Date Boundaries Belong to the Domain Contract
 
-Ngày hóa đơn theo timezone nào? Ngày hệ thống, ngày cửa hàng hay ngày người dùng? Test phải dùng chính sách đó, không dựa vào default timezone của máy chạy tests.
+Under whose timezone is the invoice date computed—system clock, merchant timezone, or user timezone? Tests must enforce that explicit policy instead of relying on the test runner's default JVM timezone.
 
 ---
 
-## 38. Test Instant roundtrip với độ chính xác phù hợp
+## 38. Testing `Instant` Roundtrip With Appropriate Precision
 
-Java `Instant` hỗ trợ nanosecond precision. Nhiều cơ sở dữ liệu và JDBC mapping lưu timestamp ở độ chính xác thấp hơn, ví dụ PostgreSQL phổ biến ở microsecond.
+Java `Instant` supports nanosecond precision. Many databases and JDBC mappings store timestamps at lower precision—PostgreSQL commonly uses microseconds.
 
-Ví dụ chọn value có đúng sáu chữ số phần microsecond:
+Pick a test value with six fractional digits (microseconds):
 
 ```java
 Instant expected =
@@ -2127,50 +2127,50 @@ void instantRoundtripPreservesMicrosecondValue() {
 }
 ```
 
-**Đây là test phụ thuộc PostgreSQL/provider/driver mapping đã cấu hình**, không phải lời hứa JPA mọi database giữ microsecond chính xác. Nếu mapping đang ép kiểu khác, test cần khai báo kỳ vọng tương ứng.
+**This test depends on the configured PostgreSQL/provider/driver mapping**, not a blanket JPA guarantee that all databases retain microsecond precision. Adjust expectations if your mapping casts differently.
 
-### 38.1. Test nanoseconds ngoài độ chính xác DB
+### 38.1. Testing Nanoseconds Beyond DB Precision
 
 ```java
 Instant input =
     Instant.parse("2026-04-01T10:11:12.123456789Z");
 ```
 
-Không nên mặc định:
+Do not assume:
 
 ```java
 assertEquals(input, loaded);
 ```
 
-sẽ đúng với DB lưu microsecond.
+will pass on a database storing microseconds.
 
-Cần quyết định hợp đồng:
+Define a clear contract:
 
-- **Normalize** trước khi ghi, ví dụ truncate về microseconds.
-- **Round** theo chính sách có chủ đích.
-- **Chấp nhận sai lệch trong giới hạn** khi đọc lại.
-- Hoặc dùng storage representation có thể giữ toàn bộ nanoseconds nếu nghiệp vụ cần.
+- **Normalize** before writing (e.g., truncate to microseconds).
+- **Round** per explicit policy.
+- **Accept bounded precision tolerance** on readback.
+- Or choose a storage representation capable of preserving full nanoseconds if required.
 
-### 38.2. Truncation và rounding không giống nhau
+### 38.2. Truncation Is Not Rounding
 
 ```java
 Instant normalized =
     input.truncatedTo(ChronoUnit.MICROS);
 ```
 
-là **cắt** phần nano sau microsecond, không phải rounding. Database/provider có thể dùng cơ chế rounding khác. Test cần theo chính sách được thiết kế, không tự đoán.
+**truncates** sub-microsecond nanoseconds rather than rounding. The database or driver might apply rounding instead. Write tests matching your chosen policy rather than guessing.
 
-### 38.3. Không so sánh formatted strings để kết luận instant
+### 38.3. Do Not Compare Formatted Strings to Assert Instants
 
-Hai timestamps có offset/text khác nhau vẫn có thể biểu diễn cùng instant. Ưu tiên so sánh `Instant` hoặc normalized epoch value.
+Two timestamps formatted with different offsets or text can represent the same instant. Compare `Instant` objects or normalized epoch values.
 
 ---
 
-## 39. Chuyển một ngày địa phương thành khoảng Instant
+## 39. Converting a Local Calendar Day Into an `Instant` Interval
 
-Giả sử UI yêu cầu: “Tìm hóa đơn được tạo trong ngày 2026-11-01 ở New York”.
+Suppose a UI asks: “Find invoices created on `2026-11-01` in New York.”
 
-Không viết:
+Do not write:
 
 ```java
 LocalDate day = LocalDate.of(2026, 11, 1);
@@ -2180,9 +2180,9 @@ Instant from =
        .toInstant();
 ```
 
-nếu nghiệp vụ yêu cầu **ngày theo múi giờ New York**, không phải UTC.
+when the business wants the **New York calendar day**, not UTC.
 
-Cách đúng:
+Correct version:
 
 ```java
 LocalDate day =
@@ -2200,7 +2200,7 @@ Instant toExclusive =
        .toInstant();
 ```
 
-Sau đó:
+Then:
 
 ```java
 List<Invoice> invoices = em.createQuery(
@@ -2219,37 +2219,37 @@ List<Invoice> invoices = em.createQuery(
 .getResultList();
 ```
 
-### 39.1. Vì sao dùng `[from, to)`?
+### 39.1. Why Use `[from, to)`?
 
-Khoảng half-open:
+A half-open interval:
 
 ```text
 from <= createdAt < to
 ```
 
-tránh phải đoán “thời điểm cuối cùng trong ngày” theo độ chính xác seconds/millis/micros/nanos.
+eliminates guessing the “last instant of the day” across seconds, milliseconds, microseconds, or nanoseconds.
 
-### 39.2. Không cộng 24 giờ một cách máy móc
+### 39.2. Do Not Mechanically Add 24 Hours
 
-Trong ngày chuyển DST, khoảng từ midnight ngày này đến midnight ngày sau ở một timezone có thể dài **23 hoặc 25 giờ**, không phải luôn 24 giờ.
+On DST transition days, midnight-to-midnight in a timezone spans **23 or 25 hours**, not always 24 hours.
 
-Vì vậy:
+Hence:
 
 ```java
 day.plusDays(1).atStartOfDay(zone)
 ```
 
-thể hiện ngày lịch tiếp theo chính xác hơn:
+accurately captures the next local calendar day better than:
 
 ```java
 from.plus(1, ChronoUnit.DAYS)
 ```
 
-khi mục tiêu là ngày địa phương.
+when targeting local calendar dates.
 
-### 39.3. Test DST ngày thu 2026
+### 39.3. Testing Fall 2026 DST Transition
 
-New York kết thúc daylight saving time vào ngày 2026-11-01 theo timezone rules hiện hành. Một test có thể xác nhận khoảng ngày địa phương đó dài 25 giờ:
+Under current timezone rules, New York ends Daylight Saving Time on `2026-11-01`. A test can assert that local day lasts 25 hours:
 
 ```java
 LocalDate day =
@@ -2271,19 +2271,19 @@ assertEquals(
 );
 ```
 
-Test này phụ thuộc timezone database (tzdb) của JDK theo rules áp dụng. Với nghiệp vụ lịch lâu dài, cần xem thay đổi timezone rules do cơ quan quản lý địa phương.
+This test relies on the JDK timezone database (tzdb) under active rules. For long-horizon schedules, account for future regulatory timezone updates.
 
 ---
 
-## 40. DST gap và overlap
+## 40. DST Gaps and Overlaps
 
-Một `LocalDateTime` địa phương có thể:
+A local `LocalDateTime` can be:
 
-- **Hợp lệ duy nhất:** chỉ có một offset.
-- **Không tồn tại:** đồng hồ nhảy qua một khoảng khi bắt đầu DST.
-- **Mơ hồ:** đồng hồ lặp lại một khoảng khi kết thúc DST.
+- **Uniquely valid:** exactly one valid offset.
+- **Nonexistent (gap):** clocks spring forward past an interval at DST start.
+- **Ambiguous (overlap):** clocks fall back and repeat an hour at DST end.
 
-Ví dụ New York 2026:
+New York 2026 examples:
 
 ```java
 LocalDateTime gap =
@@ -2292,9 +2292,9 @@ LocalDateTime gap =
     );
 ```
 
-02:30 có thể nằm trong spring-forward gap.
+`02:30` falls inside the spring-forward gap.
 
-Kiểm tra:
+Check:
 
 ```java
 ZoneId zone =
@@ -2306,7 +2306,7 @@ List<ZoneOffset> offsets =
 assertEquals(0, offsets.size());
 ```
 
-Một giờ overlap:
+An overlap hour:
 
 ```java
 LocalDateTime overlap =
@@ -2322,23 +2322,23 @@ List<ZoneOffset> offsets =
 assertEquals(2, offsets.size());
 ```
 
-### 40.1. Không tự chuyển LocalDateTime sang Instant mà không có policy
+### 40.1. Never Convert `LocalDateTime` to `Instant` Without an Explicit Policy
 
-Nếu một lịch hẹn bắt đầu lúc 01:30 trong ngày overlap, cần quyết định chọn offset sớm hay muộn, hoặc hỏi người dùng. Mặc định của một API có thể chọn một offset, nhưng bài test nghiệp vụ không nên dựa vào mặc định ngầm.
+If an appointment is scheduled for `01:30` on an overlap day, decide whether to pick the earlier or later offset, or ask the user. An API's default resolver might pick one implicitly, yet business tests should never rely on silent defaults.
 
-### 40.2. Lưu timezone nếu cần khôi phục lịch địa phương
+### 40.2. Store Timezone If Local Schedules Must Be Reconstructed
 
-Nếu cần biết người dùng đặt cuộc hẹn ở `America/New_York`, chỉ lưu Instant có thể không đủ để tái tạo ý định lịch khi timezone rules thay đổi. Có thể cần lưu `ZoneId` và local date/time tùy domain.
+If you need to know the user booked an appointment in `America/New_York`, storing only `Instant` may fail to preserve original wall-clock intent if timezone rules change later. Store `ZoneId` plus local date/time when required by the domain.
 
-### 40.3. Không nhầm DST với lỗi ORM
+### 40.3. Do Not Mistake DST Effects for ORM Bugs
 
-Nếu đọc `LocalDateTime` thấy lệch hoặc một giờ lặp lại, nguyên nhân có thể thuộc conversion policy, timezone, session/JVM configuration hoặc DB type, không nhất thiết Hibernate query sai.
+If a read `LocalDateTime` shifts or repeats an hour, look at conversion policies, timezones, session/JVM configs, and DB column types before blaming Hibernate queries.
 
 ---
 
-## 41. OffsetDateTime và cách kiểm thử
+## 41. `OffsetDateTime` and How to Test It
 
-Ví dụ:
+Example:
 
 ```java
 OffsetDateTime input =
@@ -2350,7 +2350,7 @@ Instant expected =
     input.toInstant();
 ```
 
-Nếu lưu vào `TIMESTAMPTZ`, kiểm tra **instant** sau readback:
+When stored in `TIMESTAMPTZ`, verify the **instant** on readback:
 
 ```java
 assertEquals(
@@ -2359,27 +2359,27 @@ assertEquals(
 );
 ```
 
-Không luôn:
+Rather than always expecting:
 
 ```java
 assertEquals(input, actualOffsetDateTime);
 ```
 
-bởi database/driver có thể trả offset khác.
+because the database or driver may normalize to a different offset.
 
-### 41.1. Offset không phải timezone region
+### 41.1. An Offset Is Not a Timezone Region
 
-`+09:00` là offset, không nói timezone rules lâu dài như `Asia/Tokyo` hay một vùng lịch sử có DST.
+`+09:00` is a fixed offset; it carries no historical or future DST rules like `Asia/Tokyo` or a DST-observing region.
 
-### 41.2. JPA provider/version có thể map OffsetDateTime khác nhau
+### 41.2. JPA Providers/Versions Can Map `OffsetDateTime` Differently
 
-Có thể cần cấu hình kiểu cột, JDBC timezone hoặc provider extension. Bài test phải chạy trên stack thực và mô tả giá trị nào cần preserve.
+Column type configuration, JDBC timezone settings, or provider extensions may be required. Run tests against the real stack and state clearly which components must be preserved.
 
 ---
 
-## 42. Timezone của JVM, JDBC và database session
+## 42. Timezones of the JVM, JDBC Driver, and Database Session
 
-Một bug thường chỉ xuất hiện trong production:
+A bug that surfaces only in production:
 
 ```text
 Developer machine: UTC+07
@@ -2388,117 +2388,117 @@ Database session: UTC
 Application server: America/New_York
 ```
 
-Nếu dùng `LocalDateTime` và một cột DB có timezone interpretation khác, việc chuyển đổi có thể dịch thời điểm.
+Using `LocalDateTime` alongside a DB column carrying timezone conversions can shift timestamps across environments.
 
-### 42.1. Không đổi timezone toàn JVM trong tests chạy song song
+### 42.1. Never Mutate JVM Default Timezone in Parallel Tests
 
 ```java
 TimeZone.setDefault(...)
 ```
 
-thay đổi global process state và có thể làm nhiễu tests khác, nhất là khi chạy parallel.
+alters global process state and corrupts concurrent tests running in the same JVM.
 
-Để kiểm tra timezone matrix, ưu tiên:
+To test timezone matrices, prefer:
 
-- Chạy test suites ở JVM processes riêng với timezone configuration khác.
-- Chọn `ZoneId` tường minh trong conversion code.
-- Dùng database/session timezone config có kiểm soát.
-- Giữ dữ liệu fixture có instant rõ ràng.
+- Running test suites in separate JVM processes configured with distinct timezones.
+- Passing explicit `ZoneId` values in conversion logic.
+- Controlling database/session timezone configuration explicitly.
+- Keeping test fixture data expressed as unambiguous instants.
 
-### 42.2. Hibernate JDBC timezone configuration là provider-specific
+### 42.2. Hibernate JDBC Timezone Configuration Is Provider-Specific
 
-Một số Hibernate setups dùng property như:
+Some Hibernate setups configure:
 
 ```properties
 hibernate.jdbc.time_zone=UTC
 ```
 
-Hành vi cụ thể tùy Hibernate version, JDBC types và driver. Không xem property này là giải pháp vạn năng cho mọi `java.time` mapping hoặc như một phần chuẩn Jakarta Persistence.
+Exact effects depend on Hibernate version, JDBC types, and driver. Do not treat it as a universal silver bullet for all `java.time` mappings or part of standard Jakarta Persistence.
 
-### 42.3. `TIMESTAMPTZ` và session display timezone
+### 42.3. `TIMESTAMPTZ` and Session Display Timezone
 
-PostgreSQL có thể hiển thị cùng instant khác string theo session timezone. Native SQL text output khác nhau không có nghĩa persisted instant sai.
+PostgreSQL formats the same instant as different strings depending on the session timezone. Differing native SQL text formatting does not mean the persisted instant changed.
 
-So sánh bằng instant/epoch hoặc normalized Java temporal type.
+Compare using `Instant`/epoch values or normalized Java temporal types.
 
 ---
 
-## 43. Test khoảng thời gian và ranh giới
+## 43. Testing Time Ranges and Boundary Values
 
-Giả sử khoảng:
+Consider interval:
 
 ```text
 [2026-06-01T00:00:00Z,
  2026-06-02T00:00:00Z)
 ```
 
-Tạo fixtures:
+Create fixtures:
 
-1. Một invoice trước `from` một microsecond.
-2. Một invoice đúng `from`.
-3. Một invoice ở giữa.
-4. Một invoice đúng `toExclusive`.
-5. Một invoice sau `toExclusive`.
+1. An invoice one microsecond before `from`.
+2. An invoice at exact `from`.
+3. An invoice inside the interval.
+4. An invoice at exact `toExclusive`.
+5. An invoice after `toExclusive`.
 
-Kỳ vọng:
+Expectations:
 
-- Đúng `from` → được chọn.
-- Ở giữa → được chọn.
-- Đúng `toExclusive` → không được chọn.
-- Trước `from` → không được chọn.
-- Sau `toExclusive` → không được chọn.
+- Exact `from` → included.
+- Mid-interval → included.
+- Exact `toExclusive` → excluded.
+- Before `from` → excluded.
+- After `toExclusive` → excluded.
 
-### 43.1. Tránh `BETWEEN` khi muốn half-open interval
+### 43.1. Avoid `BETWEEN` When You Want a Half-Open Interval
 
-JPQL `BETWEEN` thường bao gồm cả hai endpoints. Với audit/event time ranges, `>= from` và `< to` thường giảm overlap giữa các pagination/batch windows.
+JPQL `BETWEEN` is normally inclusive at both ends. For audit or event windows, `>= from` and `< to` prevent overlapping pagination or batch windows.
 
-### 43.2. Query bind đúng type
+### 43.2. Bind Parameters With Proper Types
 
 ```java
 .setParameter("fromTime", from)
 .setParameter("toTime", toExclusive)
 ```
 
-`Instant` values cần được provider/driver mapping chính xác. Không ghép ISO date strings vào native SQL source.
+Ensure `Instant` parameters map cleanly through your provider and driver. Never concatenate ISO date strings into native SQL.
 
-### 43.3. Kiểm tra precision ở boundary
+### 43.3. Check Precision at Boundaries
 
-Nếu DB chỉ lưu microsecond, một input `...123456789` có thể được rounded/truncated làm biến đổi việc nằm bên trái/phải boundary. Normalize policy trước khi ghi và trước khi query theo contract.
+If the DB stores microseconds, an input ending in `...123456789` may round or truncate across the boundary edge. Normalize consistently prior to both writing and querying per contract.
 
 ---
 
-## 44. Test giá trị thời gian NULL
+## 44. Testing NULL Temporal Values
 
-`paidAt` có thể null. Kiểm tra:
+`paidAt` is nullable. Verify:
 
-1. Invoice mới `paidAt == null` sau commit.
-2. JPQL `IS NULL` tìm được.
-3. Sau `issue()` và `markPaid(Instant)`, commit rồi đọc lại, `paidAt` không null.
-4. JPQL `IS NOT NULL` tìm được.
-5. Không cho `markPaid(null)` theo domain validation.
-6. Nếu DB `CHECK` đòi status PAID thì paid_at không null, test native SQL path.
+1. Newly created Invoice has `paidAt == null` after commit.
+2. JPQL `IS NULL` finds it.
+3. After `issue()` and `markPaid(Instant)`, committing and reading back shows `paidAt` non-null.
+4. JPQL `IS NOT NULL` finds it.
+5. Domain validation rejects `markPaid(null)`.
+6. If a DB `CHECK` requires `PAID` status to have non-null `paid_at`, test that via native SQL.
 
-### 44.1. NULL không bằng Instant.EPOCH
+### 44.1. `NULL` Does Not Equal `Instant.EPOCH`
 
-Không dùng:
+Never store:
 
 ```java
 Instant.EPOCH
 ```
 
-để biểu diễn “chưa thanh toán” khi schema đã cho phép NULL. Epoch là một thời điểm thực, có thể làm sai báo cáo và query.
+as a stand-in for “unpaid” when the schema permits `NULL`. Epoch is a real timestamp that corrupts reports and range queries.
 
-### 44.2. Optional field đổi trạng thái
+### 44.2. Optional Fields Linked to State Transitions
 
-Một invoice được thanh toán có thể cần đặt `paidAt` và `status` trong cùng transaction, với invariant ở domain/DB. Test trạng thái sau commit, không chỉ gọi setter trong memory.
+Paying an invoice may update both `paidAt` and `status` atomically within one transaction, guarded by domain and DB invariants. Assert persisted state after commit rather than merely calling setters in memory.
 
 ---
 
-# Phần VIII — Transaction, Spring và xác minh trạng thái
+# Part VIII — Transactions, Spring, and State Verification
 
-## 45. `flush()` không phải `commit()`
+## 45. `flush()` Is Not `commit()`
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
@@ -2507,31 +2507,31 @@ Invoice invoice = ...;
 em.persist(invoice);
 em.flush();
 
-// Cột/constraint có thể được kiểm tra ở đây.
-// Nhưng transaction chưa commit.
+// Columns/constraints may be checked here.
+// Yet the transaction has not committed.
 
 em.getTransaction().rollback();
 ```
 
-Sau rollback, invoice row không phải committed data.
+After rollback, the invoice row is not committed data.
 
-### 45.1. Dữ liệu Java object có thể không được undo
+### 45.1. Java Object State Is Not Automatically Undone
 
-Ngay cả khi DB rollback, entity object có thể vẫn giữ generated ID hoặc các giá trị đã set.
+Even after DB rollback, the Java entity may still carry a generated ID or assigned field values.
 
-Không dùng `invoice.getId() != null` làm bằng chứng row tồn tại trong database sau rollback.
+Never use `invoice.getId() != null` after rollback as proof the row exists in the database.
 
-### 45.2. Một số constraints có thể deferred
+### 45.2. Some Constraints Can Be Deferred
 
-PostgreSQL hỗ trợ các constraints `DEFERRABLE` trong những trường hợp nhất định. Với constraint bị defer, `flush()` có thể thành công và lỗi chỉ xuất hiện ở `commit()`.
+PostgreSQL supports `DEFERRABLE` constraints in specific cases. With a deferred constraint, `flush()` succeeds and failure surfaces only at `commit()`.
 
-Bộ test cần bắt toàn transaction boundary để không bỏ lỡ deferred failure.
+Wrap the entire transaction boundary in tests so deferred failures aren't missed.
 
 ---
 
-## 46. Spring @DataJpaTest thường rollback khi kết thúc
+## 46. Spring `@DataJpaTest` Normally Rolls Back on Completion
 
-Ví dụ:
+Example:
 
 ```java
 @DataJpaTest
@@ -2542,7 +2542,7 @@ class InvoiceRepositoryTest {
 
     @Test
     void savesInvoice() {
-        // Fixture tạo parent, invoice ...
+        // Fixtures creating parent, invoice ...
         em.persistAndFlush(invoice);
 
         assertNotNull(invoice.getId());
@@ -2550,13 +2550,13 @@ class InvoiceRepositoryTest {
 }
 ```
 
-Test này hữu ích để kiểm tra ORM mapping trong một transaction, nhưng **không mặc định chứng minh dữ liệu đã committed** vì test transaction thường rollback.
+This test usefully checks ORM mapping inside one transaction, yet **does not prove data committed by default** because the test transaction rolls back afterward.
 
-### 46.1. Khi cần commit thực
+### 46.1. When Real Commits Are Required
 
-Một cách là tắt outer test transaction cho test đó, dùng service/`TransactionTemplate` để thực thi và commit, rồi dùng transaction/context mới để verify.
+One approach is disabling the outer test transaction for that test, executing and committing via a service or `TransactionTemplate`, and verifying in a fresh transaction/context.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 @Test
@@ -2577,23 +2577,23 @@ void checksCommittedState() {
 }
 ```
 
-Đây là skeleton: `InvoiceDto` và transactionTemplate cần được cấu hình trong test project. Nếu `TransactionTemplate` dùng propagation REQUIRED trong một outer transaction khác, các boundary có thể không tách như mong muốn.
+This is a skeleton: `InvoiceDto` and `transactionTemplate` must be wired in the test project. Note that if `TransactionTemplate` uses `REQUIRED` propagation inside another active outer transaction, boundaries will not split as intended.
 
-### 46.2. `saveAndFlush` không đảm bảo commit
+### 46.2. `saveAndFlush` Does Not Guarantee Commit
 
-`saveAndFlush()` khiến pending changes được flush, không tự hoàn tất outer transaction. Test cần biết service/repository đang tham gia transaction nào.
+`saveAndFlush()` flushes pending changes without completing an outer transaction. Know which transaction your service/repository participates in.
 
-### 46.3. Test DB constraints dưới runtime stack thật
+### 46.3. Test DB Constraints Under the Real Runtime Stack
 
-Spring có thể dịch Hibernate constraint violation sang `DataIntegrityViolationException`. Một test mong `jakarta.persistence.PersistenceException` trên thuần JPA không nhất thiết nhận cùng lớp exception khi qua Spring Data repository.
+Spring may translate Hibernate constraint violations into `DataIntegrityViolationException`. A test expecting `jakarta.persistence.PersistenceException` in plain JPA will not necessarily see the same exception class through a Spring Data repository.
 
-Phân loại theo layer và cause chain phù hợp.
+Classify appropriately by layer and cause chain.
 
 ---
 
-## 47. Cùng một test, hai mức assertion
+## 47. One Concept, Two Assertion Levels
 
-**Mức application:**
+**Application level:**
 
 ```java
 assertThrows(
@@ -2604,7 +2604,7 @@ assertThrows(
 );
 ```
 
-**Mức database:**
+**Database level:**
 
 ```java
 assertTrue(
@@ -2615,11 +2615,11 @@ assertTrue(
 );
 ```
 
-Một lỗi validation trước persistence không chứng minh DB CHECK; một DB CHECK violation cũng không chứng minh API trả field validation message đúng.
+A pre-persistence validation error does not prove DB CHECK exists; likewise, a DB CHECK failure does not prove the API returns the expected field validation message.
 
-### 47.1. Tách testcase theo nguồn lỗi
+### 47.1. Split Test Cases by Failure Source
 
-Để dễ điều tra, mỗi test nên nhắm đến một contract:
+To keep failures easy to diagnose, aim each test at a single contract:
 
 - Bean Validation.
 - DB constraint.
@@ -2628,368 +2628,368 @@ Một lỗi validation trước persistence không chứng minh DB CHECK; một 
 - Query boundary.
 - Transaction rollback.
 
-Không cố dồn tất cả vào một test dài rồi chỉ assert final count.
+Avoid cramming everything into one long test that only checks a final row count.
 
-### 47.2. Dữ liệu fixture cần tránh conflict chéo
+### 47.2. Avoid Cross-Conflict Collisions in Fixtures
 
-Nếu test decimal invalid đồng thời dùng invoice number đã tồn tại, thất bại có thể do UNIQUE chứ không phải numeric scale. Mỗi test cần isolate đúng error source.
-
----
-
-# Phần IX — Các sai lầm thường gặp
-
-## 48. “Có @NotNull là database chắc chắn NOT NULL”
-
-Sai. Bean Validation và JPA schema metadata không xác nhận migration production. Dùng native SQL test DB.
-
-## 49. “@Column(nullable=false) khiến constructor tự ném lỗi”
-
-Không. Annotation JPA là metadata; nếu cần validation lập tức ở constructor/domain service phải tự thực hiện.
-
-## 50. “`BigDecimal` luôn lưu nguyên mọi chữ số”
-
-Không. DB numeric column có precision/scale hữu hạn; provider/DB có thể round hoặc báo overflow theo rules tương ứng.
-
-## 51. “NUMERIC(14,2) từ chối mọi số có ba chữ số thập phân”
-
-Không đúng với PostgreSQL phổ biến: có thể round. Hãy test policy business và DB behavior riêng.
-
-## 52. “BigDecimal equals là đúng cho mọi assert tiền”
-
-`BigDecimal.equals` nhạy scale; `compareTo` xét giá trị số. Chọn assertion theo contract.
-
-## 53. “0.1 dùng new BigDecimal(0.1) sẽ luôn chính xác decimal”
-
-Sai. Constructor từ `double` có thể mang binary floating-point approximation. Dùng String hoặc `valueOf` khi phù hợp.
-
-## 54. “NULL và empty string là một”
-
-Không mặc định. PostgreSQL phân biệt; một số DB như Oracle có semantics đặc thù cho chuỗi rỗng và NULL. Test trên DB mục tiêu.
-
-## 55. “WHERE x = NULL tìm các row null”
-
-Sai. Dùng `IS NULL`; `= :param` với param null không tự tạo `IS NULL`.
-
-## 56. “UNIQUE nghĩa là chỉ được một NULL”
-
-Không phải quy luật portable. PostgreSQL default unique index thường cho phép nhiều NULL; có lựa chọn `NULLS NOT DISTINCT` ở versions phù hợp.
-
-## 57. “FK đúng nghĩa là user được phép liên kết bất kỳ parent”
-
-Sai. FK xác nhận reference tồn tại, không tự enforce tenant/ownership authorization.
-
-## 58. “@Enumerated(STRING) bảo đảm DB CHECK cập nhật theo enum”
-
-Sai. Migrations cần đồng bộ enum constants và CHECK values.
-
-## 59. “LocalDate và Instant là hai cách lưu cùng ngày”
-
-Sai. LocalDate là ngày lịch; Instant là thời điểm cụ thể trên trục UTC.
-
-## 60. “TIMESTAMPTZ lưu nguyên timezone tên vùng”
-
-Không. PostgreSQL TIMESTAMPTZ không lưu riêng `ZoneId` như `America/New_York`; cần lưu timezone context nếu domain yêu cầu.
-
-## 61. “OffsetDateTime phải trả lại đúng offset ban đầu”
-
-Không luôn; DB có thể preserve instant nhưng trả offset khác.
-
-## 62. “Một ngày lịch luôn bằng 24 giờ”
-
-Sai trong các timezone có DST transitions. Dùng start-of-day của ngày này và ngày sau theo cùng ZoneId.
-
-## 63. “Instant luôn giữ nanoseconds sau DB roundtrip”
-
-Không được bảo đảm với cột timestamp có độ chính xác thấp hơn. Test/normalize.
-
-## 64. “Thay TimeZone default trong test song song là vô hại”
-
-Sai. `TimeZone.setDefault()` thay global process state và có thể làm tests khác bị ảnh hưởng.
-
-## 65. “persistAndFlush nghĩa là test đã commit”
-
-Sai trong Spring transactional test; flush khác commit.
-
-## 66. “Một RuntimeException là đủ chứng minh đúng constraint”
-
-Không. Phải xác nhận SQLSTATE/constraint name và state DB sau rollback.
+If a decimal-overflow test also reuses an existing invoice number, it may fail due to `UNIQUE` instead of numeric scale. Keep test fixtures isolated to the error source under test.
 
 ---
 
-# Phần X — Bài tập và lời giải
+# Part IX — Common Misconceptions
 
-## 67. Tình huống thực hành
+## 48. “Having `@NotNull` Means the Database Definitely Has `NOT NULL`”
 
-### Bài 1. Customer tên null nhưng constructor đã từ chối
+False. Bean Validation and JPA schema metadata do not verify production migrations. Test the DB directly with native SQL.
 
-**Lời giải:** Đây là domain validation, chưa chứng minh DB NOT NULL. Dùng native SQL trong integration test và kiểm tra SQLSTATE 23502.
+## 49. “`@Column(nullable=false)` Makes the Constructor Throw Immediately”
 
-### Bài 2. Hai invoices trùng number trong một tenant
+No. JPA annotations are metadata; immediate constructor or domain enforcement must be implemented explicitly in Java.
 
-**Lời giải:** DB UNIQUE composite phải từ chối; assert 23505/constraint name và chỉ một committed row.
+## 50. “`BigDecimal` Always Persists Every Digit Intact”
 
-### Bài 3. Hai tenants trùng invoice number
+No. DB numeric columns have finite precision and scale; the provider/DB may round or overflow according to column rules.
 
-**Lời giải:** Phải được cho phép nếu unique key là `(tenant_id, invoice_number)`. Test positive để phát hiện unique index đặt sai scope.
+## 51. “`NUMERIC(14,2)` Rejects Every Number With Three Decimal Places”
 
-### Bài 4. Invoice tham chiếu customer không tồn tại
+Not true on standard PostgreSQL: it can round. Test business scale rules and DB behavior separately.
 
-**Lời giải:** DB FK phải từ chối, thường SQLSTATE 23503 ở PostgreSQL. `getReference` có thể fail sớm ở provider; dùng native update để cô lập DB constraint.
+## 52. “`BigDecimal.equals` Works for Every Monetary Assertion”
 
-### Bài 5. Tổng tiền âm
+`BigDecimal.equals` depends on scale; `compareTo` checks numerical equality. Pick the assertion matching your contract.
 
-**Lời giải:** Bean Validation/domain và DB CHECK đều nên bảo vệ. Native SQL test DB trả 23514 theo PostgreSQL.
+## 53. “`new BigDecimal(0.1)` Is Always Decimal-Exact”
 
-### Bài 6. Trạng thái Java enum thêm REFUNDED nhưng DB CHECK chưa đổi
+False. The `double` constructor captures binary floating-point approximation. Use `String` or `BigDecimal.valueOf` as appropriate.
 
-**Lời giải:** Migration mismatch. Cần test update enum/constraint và rollout compatibility.
+## 54. “`NULL` and Empty String Are the Same”
 
-### Bài 7. Chuỗi rỗng với NOT NULL
+Not by default. PostgreSQL distinguishes them; some DBs like Oracle treat empty strings specially relative to NULL. Test on the target DB.
 
-**Lời giải:** NOT NULL không tự cấm `""`; dùng @NotBlank/domain rule hoặc CHECK tương ứng.
+## 55. “`WHERE x = NULL` Finds Null Rows”
 
-### Bài 8. `WHERE paidAt = NULL`
+False. Use `IS NULL`; binding null to `= :param` does not portably become `IS NULL`.
 
-**Lời giải:** Sai SQL NULL semantics. Dùng `IS NULL`.
+## 56. “`UNIQUE` Always Means At Most One `NULL`”
 
-### Bài 9. Query param `:paidAt` được bind null
+Not a portable rule. Default PostgreSQL unique indexes permit multiple NULLs; `NULLS NOT DISTINCT` is an opt-in option on supporting versions.
 
-**Lời giải:** `i.paidAt = :paidAt` không portable để tìm NULL. Xây predicate `IS NULL` theo contract.
+## 57. “A Valid FK Means Any User May Link Any Parent”
 
-### Bài 10. Unique nullable external reference
+False. Foreign keys verify row existence, not tenant ownership or authorization.
 
-**Lời giải:** PostgreSQL default cho phép nhiều NULL, nhưng duplicate non-null cùng tenant bị từ chối. Test đúng schema/DB version.
+## 58. “`@Enumerated(STRING)` Automatically Updates DB `CHECK` Constraints”
 
-### Bài 11. COUNT(paid_at) ít hơn COUNT(*)
+False. Migrations must keep enum constants and DB CHECK values synchronized.
 
-**Lời giải:** COUNT(column) bỏ NULL; COUNT(*) đếm mọi row. Không phải JPA mất dữ liệu.
+## 59. “`LocalDate` and `Instant` Are Two Ways to Store the Same Thing”
 
-### Bài 12. BigDecimal("1.0").equals(BigDecimal("1.00"))
+False. `LocalDate` is a calendar date; `Instant` is a UTC timeline point.
 
-**Lời giải:** False vì scale khác. `compareTo` bằng 0; chọn assertion đúng mục tiêu.
+## 60. “`TIMESTAMPTZ` Preserves the Zone Name”
 
-### Bài 13. Input 1.235 ghi NUMERIC(14,2)
+No. PostgreSQL `TIMESTAMPTZ` does not store a `ZoneId` like `America/New_York`; persist timezone context explicitly when the domain needs it.
 
-**Lời giải:** DB có thể round. Nếu domain không cho rounding, validate trước SQL bằng `RoundingMode.UNNECESSARY` hoặc policy tương ứng.
+## 61. “`OffsetDateTime` Must Return the Exact Original Offset”
 
-### Bài 14. Input 12.340
+Not always; the DB may preserve the instant while returning a different offset.
 
-**Lời giải:** Có thể normalize chính xác thành 12.34 bằng `setScale(2, UNNECESSARY)`; một rule kiểm tra scale ban đầu có thể xử lý khác, cần định nghĩa.
+## 62. “Every Calendar Day Is 24 Hours Long”
 
-### Bài 15. Input 1000000000000.00
+False in timezones with DST transitions. Compute start-of-day for the day and next day using the same `ZoneId`.
 
-**Lời giải:** Vượt 12 chữ số phần nguyên của NUMERIC(14,2), PostgreSQL có thể trả SQLSTATE 22003.
+## 63. “`Instant` Always Keeps All Nanoseconds Across DB Roundtrip”
 
-### Bài 16. Tiền tính bằng double
+Not guaranteed on columns with lower precision. Test and normalize explicitly.
 
-**Lời giải:** Có sai số nhị phân. Dùng BigDecimal từ String/decimal representation, kiểm thử arithmetic và roundtrip.
+## 64. “Calling `TimeZone.setDefault` in Parallel Tests Is Harmless”
 
-### Bài 17. BigDecimal division 1/3
+False. `TimeZone.setDefault()` mutates global JVM state and causes races across parallel tests.
 
-**Lời giải:** Chỉ định scale/MathContext/rounding policy; nếu không có thể ArithmeticException.
+## 65. “`persistAndFlush` Means the Test Committed”
 
-### Bài 18. SUM không có rows
+False inside a Spring transactional test; flushing differs from committing.
 
-**Lời giải:** Có thể trả NULL thay vì zero. Test query/DTO handling theo DB/JPA semantics.
+## 66. “Asserting Any `RuntimeException` Proves the Right Constraint Fired”
 
-### Bài 19. `LocalDate.of(2025,2,29)`
-
-**Lời giải:** Java DateTimeException trước database. Muốn test DB invalid DATE phải dùng SQL path khác và phân loại lỗi tương ứng.
-
-### Bài 20. Ngày phát hành bị lệch một ngày ở UTC−8
-
-**Lời giải:** Có thể đã chuyển LocalDate qua midnight UTC thành Instant. Giữ `DATE`/LocalDate cho ngày lịch và định nghĩa timezone khi cần.
-
-### Bài 21. Instant có 9 chữ số nano
-
-**Lời giải:** PostgreSQL timestamp thường microsecond precision; normalize/compare theo hợp đồng, không mặc định exact nanos roundtrip.
-
-### Bài 22. OffsetDateTime đọc lại ở +00:00 thay vì +09:00
-
-**Lời giải:** Có thể vẫn cùng instant. So sánh `toInstant()`, lưu offset/ZoneId riêng nếu domain cần.
-
-### Bài 23. New York ngày 2026-11-01
-
-**Lời giải:** Ngày địa phương có thể dài 25 giờ do DST kết thúc. Dùng `day.atStartOfDay(zone)` và ngày kế tiếp, không thêm 24 giờ.
-
-### Bài 24. LocalDateTime 02:30 lúc spring-forward
-
-**Lời giải:** Có thể không tồn tại. Kiểm tra valid offsets và định nghĩa policy xử lý gap.
-
-### Bài 25. LocalDateTime 01:30 lúc fall-back
-
-**Lời giải:** Có thể mơ hồ hai offsets. Phải chọn offset theo business policy hoặc yêu cầu người dùng xác nhận.
-
-### Bài 26. Query BETWEEN bao gồm endpoint cuối
-
-**Lời giải:** Dùng half-open `[from,to)` khi muốn chia windows không trùng; `>= :from` và `< :to`.
-
-### Bài 27. `TimeZone.setDefault` trong parallel tests
-
-**Lời giải:** Có thể làm tests race vì global state. Dùng JVM processes riêng hoặc ZoneId tường minh.
-
-### Bài 28. JPA entity trông đúng ngay sau flush
-
-**Lời giải:** Chưa chứng minh commit/DB state; mở fresh EM sau commit để verify.
-
-### Bài 29. `@DataJpaTest` pass nhưng production fail commit
-
-**Lời giải:** Test method có thể rollback mặc định; cần test transaction boundary/commit đúng và chạy migration DB thật.
-
-### Bài 30. `assertThrows(RuntimeException.class)` khi duplicate invoice
-
-**Lời giải:** Chưa đủ. Kiểm tra PostgreSQL SQLSTATE 23505 và committed row count để tránh false positives.
-
-### Bài 31. FK hợp lệ nhưng cross-tenant
-
-**Lời giải:** FK chỉ chứng minh row tồn tại, không chứng minh authorization. Thêm tenant-aware policy/constraints và test.
-
-### Bài 32. DTO amount null được đổi thành BigDecimal.ZERO
-
-**Lời giải:** Có thể che dữ liệu thiếu. Domain phải phân biệt missing/null và giá trị số 0; test API mapping và JPA separately.
-
-### Bài 33. Database session timezone khác JVM
-
-**Lời giải:** Test temporal mapping, lựa chọn SQL type và instant conversion. Không chỉ so sánh timestamp text.
-
-### Bài 34. `@Column(precision,scale)` trong Java nhưng schema production là FLOAT
-
-**Lời giải:** Migration/schema mismatch, có thể mất chính xác. Test schema type và roundtrip với PostgreSQL database thực.
-
-### Bài 35. Một test constraint không commit fixture trước
-
-**Lời giải:** Có thể bị L1/outer transaction che. Tạo fixture transaction riêng, commit rồi test lỗi và verify bằng context mới.
+No. Verify `SQLSTATE`/constraint name and post-rollback DB state.
 
 ---
 
-## 68. Checklist hoàn thiện bài kiểm thử
+# Part X — Exercises and Solutions
 
-### Ràng buộc
+## 67. Practice Scenarios
 
-1. Có test DB NOT NULL bằng SQL path không bị Java validation chặn?
-2. Có test Bean Validation độc lập?
-3. Có kiểm tra UNIQUE cùng tenant và khác tenant?
-4. Có kiểm tra FK với reference thực sự không tồn tại?
-5. Có kiểm tra CHECK cho amount/status?
-6. Có phân biệt constraint names/SQLSTATE?
-7. Có kiểm tra data rollback bằng context mới?
-8. Có dùng migration thật thay vì ORM auto-create?
-9. Có test các constraints có thể deferred đến commit?
-10. Có test raw native/bulk writers nếu hệ thống sử dụng?
+### Exercise 1. Null Customer Name Rejected by Constructor
 
-### NULL
+**Solution:** That exercises domain validation, not DB `NOT NULL`. Use native SQL in an integration test and assert PostgreSQL SQLSTATE `23502`.
 
-11. Có phân biệt NULL, empty string, whitespace, zero?
-12. Có test nullable field roundtrip?
-13. Có test JPQL IS NULL/IS NOT NULL?
-14. Có hiểu COUNT(column) và COUNT(*)?
-15. Có test nullable unique semantics trên DB đích?
-16. Có tránh sentinel date/number tùy tiện thay NULL?
-17. Có bảo vệ invariant giữa status và paidAt?
+### Exercise 2. Duplicate Invoice Number Within One Tenant
 
-### Decimal
+**Solution:** Composite DB `UNIQUE` must reject it; assert SQLSTATE `23505`/constraint name and verify strictly one committed row.
 
-18. Có dùng BigDecimal thay vì double cho money?
-19. Có parse decimal tránh binary approximation?
-20. Có test precision/scale upper bounds?
-21. Có kiểm soát rounding policy?
-22. Có test giá trị cần rounding và giá trị chỉ có trailing zeros?
-23. Có phân biệt @Digits và DB NUMERIC semantics?
-24. Có test numeric roundtrip từ fresh context?
-25. Assertion dùng compareTo hay equals đúng contract?
-26. Có test arithmetic và aggregate types?
+### Exercise 3. Same Invoice Number Across Two Tenants
 
-### Temporal
+**Solution:** Should be permitted when the unique key is `(tenant_id, invoice_number)`. Write a positive test to catch overly narrow unique indexes lacking `tenant_id`.
 
-27. Có chọn đúng LocalDate/Instant/LocalDateTime/OffsetDateTime?
-28. Có test DATE roundtrip và leap day?
-29. Có test timestamp precision của DB?
-30. Có test timezone/offset conversion phù hợp?
-31. Có test DST gap/overlap khi nghiệp vụ dùng timezone có DST?
-32. Có dùng half-open ranges cho time-window queries?
-33. Có test from/to boundary values?
-34. Có tránh dùng default timezone tùy môi trường?
-35. Có lưu ZoneId nếu nghiệp vụ cần khôi phục giờ địa phương?
-36. Có tránh đổi global TimeZone trong parallel tests?
+### Exercise 4. Invoice Referencing a Missing Customer
 
-### Transaction và môi trường
+**Solution:** DB FK must reject it, typically PostgreSQL SQLSTATE `23503`. `getReference` may fail early in the provider; use native SQL update to isolate the DB constraint.
 
-37. Fixture đã commit trước khi verify?
-38. Có readback bằng EntityManager mới?
-39. Có đóng EM/rollback khi error?
-40. Có test JDBC/provider thực tế?
-41. Có phân biệt `flush()` và `commit()`?
-42. Với Spring tests, có biết outer transaction rollback mặc định?
-43. Có tách provider-specific assertions khỏi portable JPA contracts?
-44. Có tránh dữ liệu fixture trùng làm false positive?
-45. Có log thông tin lỗi đủ nhưng không lộ dữ liệu nhạy cảm?
+### Exercise 5. Negative Total Amount
+
+**Solution:** Both Bean Validation/domain checks and DB `CHECK` should guard against it. A native SQL DB test yields PostgreSQL SQLSTATE `23514`.
+
+### Exercise 6. Java Enum Adds `REFUNDED` While DB `CHECK` Is Unchanged
+
+**Solution:** Migration mismatch. Test enum/constraint alignment and rolling-upgrade compatibility.
+
+### Exercise 7. Empty String Under `NOT NULL`
+
+**Solution:** `NOT NULL` does not forbid `""`; enforce `@NotBlank`, a domain rule, or a matching DB `CHECK`.
+
+### Exercise 8. `WHERE paidAt = NULL`
+
+**Solution:** Broken SQL NULL logic. Use `IS NULL`.
+
+### Exercise 9. Query Parameter `:paidAt` Bound to Null
+
+**Solution:** `i.paidAt = :paidAt` is not portable for matching NULL. Build an explicit `IS NULL` predicate per contract.
+
+### Exercise 10. Nullable Unique External Reference
+
+**Solution:** PostgreSQL defaults allow multiple NULLs while rejecting duplicate non-nulls within the same tenant. Test against your exact schema and DB version.
+
+### Exercise 11. `COUNT(paid_at)` Is Less Than `COUNT(*)`
+
+**Solution:** `COUNT(column)` skips NULLs; `COUNT(*)` counts all rows. JPA did not lose data.
+
+### Exercise 12. `new BigDecimal("1.0").equals(new BigDecimal("1.00"))`
+
+**Solution:** `false` because scales differ. `compareTo` returns `0`; choose the assertion matching your contract.
+
+### Exercise 13. Input `1.235` Written to `NUMERIC(14,2)`
+
+**Solution:** The DB may round it. If domain rules forbid rounding, reject beforehand with `RoundingMode.UNNECESSARY` or an equivalent check.
+
+### Exercise 14. Input `12.340`
+
+**Solution:** Normalizes losslessly to `12.34` via `setScale(2, UNNECESSARY)`; if raw input scale `> 2` is forbidden, define and test that rule explicitly.
+
+### Exercise 15. Input `1000000000000.00`
+
+**Solution:** Exceeds the 12 integer digits of `NUMERIC(14,2)`; PostgreSQL returns SQLSTATE `22003`.
+
+### Exercise 16. Money Computed With `double`
+
+**Solution:** Suffers binary floating-point error. Construct `BigDecimal` from decimal strings and test arithmetic plus DB roundtrips.
+
+### Exercise 17. `BigDecimal` Division `1/3`
+
+**Solution:** Specify scale, `MathContext`, and rounding policy; otherwise `ArithmeticException` occurs.
+
+### Exercise 18. `SUM` Over Zero Rows
+
+**Solution:** Returns `NULL` rather than zero. Test query and DTO handling per DB/JPA semantics.
+
+### Exercise 19. `LocalDate.of(2025, 2, 29)`
+
+**Solution:** Throws Java `DateTimeException` before reaching the DB. To test invalid DB `DATE` handling, use a SQL-level path and classify the error properly.
+
+### Exercise 20. Issue Date Shifted by One Day at `UTC-8`
+
+**Solution:** Likely converted `LocalDate` through midnight UTC `Instant`. Keep `DATE`/`LocalDate` for calendar dates and specify timezones explicitly where needed.
+
+### Exercise 21. `Instant` With 9 Nanosecond Digits
+
+**Solution:** PostgreSQL timestamps generally have microsecond precision; normalize and compare per contract instead of assuming full nanosecond roundtrip.
+
+### Exercise 22. `OffsetDateTime` Read Back as `+00:00` Instead of `+09:00`
+
+**Solution:** Still represents the same instant. Compare `.toInstant()`, and store offset/`ZoneId` separately if the domain requires preserving original offset.
+
+### Exercise 23. New York on `2026-11-01`
+
+**Solution:** That local day is 25 hours long due to DST fall-back. Use `day.atStartOfDay(zone)` and the next day rather than adding 24 hours.
+
+### Exercise 24. `LocalDateTime` `02:30` During Spring-Forward
+
+**Solution:** May not exist. Inspect valid offsets and define gap-handling policy.
+
+### Exercise 25. `LocalDateTime` `01:30` During Fall-Back
+
+**Solution:** Ambiguous with two valid offsets. Pick earlier/later offset per business policy or require user disambiguation.
+
+### Exercise 26. `BETWEEN` Query Including Upper Endpoint
+
+**Solution:** Use half-open `[from, to)` intervals (`>= :from` and `< :to`) to keep time windows non-overlapping.
+
+### Exercise 27. `TimeZone.setDefault` in Parallel Tests
+
+**Solution:** Mutates global state and causes test races. Use isolated JVM processes or explicit `ZoneId` parameters.
+
+### Exercise 28. JPA Entity Looks Right Immediately After `flush`
+
+**Solution:** Does not prove commit or durable DB state; read in a fresh EM after commit.
+
+### Exercise 29. `@DataJpaTest` Passes While Production Commit Fails
+
+**Solution:** Test method rolls back by default; test actual commit boundaries against migrated real DB schemas.
+
+### Exercise 30. `assertThrows(RuntimeException.class)` on Duplicate Invoice
+
+**Solution:** Insufficient. Check PostgreSQL SQLSTATE `23505` and committed row count to rule out false positives.
+
+### Exercise 31. Valid FK Pointing Across Tenants
+
+**Solution:** FK verifies existence only, not authorization. Add tenant-aware policies/constraints and test them.
+
+### Exercise 32. Null DTO Amount Converted to `BigDecimal.ZERO`
+
+**Solution:** Masks missing input. Keep missing/null distinct from explicit `0`, and test API mapping separately from JPA.
+
+### Exercise 33. DB Session Timezone Differs From JVM
+
+**Solution:** Test temporal mapping, SQL column type choices, and instant conversion—not just formatted timestamp strings.
+
+### Exercise 34. `@Column(precision,scale)` in Java While Production Column Is `FLOAT`
+
+**Solution:** Migration/schema drift causing precision loss. Verify column types and decimal roundtrips against real PostgreSQL.
+
+### Exercise 35. Constraint Test Fails to Commit Fixtures First
+
+**Solution:** Masked by L1 cache or outer transaction. Create and commit fixtures in an isolated transaction, run the error test, and verify in a fresh context.
 
 ---
 
-## 69. Sơ đồ ra quyết định khi viết một integration test
+## 68. Comprehensive Test Completion Checklist
+
+### Constraints
+
+1. Are DB `NOT NULL` constraints tested via a SQL path not intercepted by Java validation?
+2. Is Bean Validation tested independently?
+3. Are `UNIQUE` constraints tested both within the same tenant and across tenants?
+4. Are foreign keys tested against genuinely nonexistent parent rows?
+5. Are `CHECK` constraints tested for amount and status?
+6. Are constraint names / `SQLSTATE` codes checked specifically?
+7. Is rolled-back state verified from a fresh context?
+8. Are real migrations executed instead of ORM auto-DDL?
+9. Are constraints that may be deferred until commit tested across commit?
+10. Are native SQL or bulk write paths tested if the system uses them?
+
+### NULLs
+
+11. Are `NULL`, empty string, whitespace, and zero clearly distinguished?
+12. Is nullable field persistence roundtrip tested?
+13. Are JPQL `IS NULL` and `IS NOT NULL` tested?
+14. Are `COUNT(column)` vs. `COUNT(*)` semantics understood?
+15. Are nullable unique semantics tested on the target DB?
+16. Are arbitrary sentinel dates/numbers avoided in place of NULL?
+17. Are cross-field invariants (e.g., `status` and `paidAt`) protected?
+
+### Decimals
+
+18. Is `BigDecimal` used instead of `double` for money?
+19. Are decimals parsed cleanly without binary floating-point approximation?
+20. Are precision and scale upper bounds tested?
+21. Is rounding policy controlled explicitly?
+22. Are both values needing rounding and values with only trailing zeros tested?
+23. Are `@Digits` and DB `NUMERIC` semantics distinguished?
+24. Is numeric roundtrip verified from a fresh context?
+25. Do assertions use `compareTo` vs. `equals` according to contract?
+26. Are arithmetic and aggregate return types tested?
+
+### Temporal Types
+
+27. Are `LocalDate`, `Instant`, `LocalDateTime`, and `OffsetDateTime` chosen accurately?
+28. Are `DATE` roundtrips and leap days tested?
+29. Is DB timestamp precision tested?
+30. Are timezone and offset conversions tested appropriately?
+31. Are DST gaps and overlaps tested if business logic uses DST timezones?
+32. Are half-open ranges `[from, to)` used for time-window queries?
+33. Are `from`/`to` boundary edge values tested?
+34. Are ambient machine default timezones avoided?
+35. Is `ZoneId` persisted if local wall-clock schedules must be reconstructed?
+36. Are global `TimeZone` mutations avoided in parallel tests?
+
+### Transactions and Environment
+
+37. Are fixtures committed before verification starts?
+38. Is readback performed via a fresh `EntityManager`?
+39. Are EMs closed and failed transactions rolled back cleanly?
+40. Are tests executed against a real JDBC driver and provider?
+41. Are `flush()` and `commit()` distinguished clearly?
+42. For Spring tests, is default outer transaction rollback accounted for?
+43. Are provider-specific assertions separated from portable JPA contracts?
+44. Are duplicate fixture collisions avoided to prevent false positives?
+45. Do error logs capture enough context without exposing sensitive payloads?
+
+---
+
+## 69. Decision Flow When Writing an Integration Test
 
 ```text
-              Bắt đầu với một invariant
-                           |
-                           v
-                  Nó thuộc tầng nào?
-                  /       |        \
-                 /        |         \
-                v         v          v
-         Domain/Bean    JPA type   Database
-          Validation     Mapping   constraint
-                |         |          |
-                v         v          v
-         Unit/validator  Persist   Native SQL test
-              test       & load   on real DB
-                |         |          |
-                +---------+----------+
+               Start with an invariant
                           |
                           v
-              Bắt đúng transaction phase
-               persist/flush/commit
+                 Which layer owns it?
+                 /        |        \
+                /         |         \
+               v          v          v
+         Domain/Bean   JPA type   Database
+          Validation    Mapping   constraint
+               |          |          |
+               v          v          v
+         Unit/validator Persist   Native SQL test
+              test      & load    on real DB
+               |          |          |
+               +----------+----------+
                           |
                           v
-                Commit hoặc rollback
+              Cover full transaction phase
+                 persist/flush/commit
+                          |
+                          v
+                  Commit or rollback
                           |
                           v
               NEW EntityManager/connection
                           |
                           v
-             Assert persisted values/rows
+              Assert persisted values/rows
                           |
                           v
                 Check edge boundaries:
                 NULL, decimals, time
 ```
 
-Từng assertion cần thể hiện **điều gì đã được chứng minh**. Việc Java constructor từ chối null chứng minh domain guard, nhưng không chứng minh SQL NOT NULL. Việc Hibernate query trả đúng một object trong cùng context không chứng minh commit. Và việc numeric value thay đổi sau roundtrip có thể là **rounding policy** chứ không phải ORM lỗi.
+Every assertion must clarify **what it actually proves**. A Java constructor rejecting null proves a domain guard, not SQL `NOT NULL`. A Hibernate query returning a modified object in the same context does not prove commit. And a numeric value changing across a roundtrip may reflect **rounding policy** rather than an ORM defect.
 
 ---
 
-## 70. Kết luận
+## 70. Conclusion
 
-Kiểm thử **ràng buộc, NULL, số thập phân và thời gian** là bước quan trọng để bảo đảm rằng mô hình Java/JPA và dữ liệu quan hệ có cùng ý nghĩa.
+Testing **constraints, NULLs, decimals, and temporal types** is essential to ensure the Java/JPA model and relational storage share the exact same meaning.
 
-Những nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. **Bean Validation, domain validation, JPA metadata và database constraints là các tầng khác nhau.** Test riêng từng tầng.
-2. **UNIQUE cần kiểm thử theo đúng scope**, ví dụ `(tenant_id, invoice_number)`, và nullable unique có behavior đặc thù database.
-3. **NOT NULL không cấm empty string**; `IS NULL` khác `= NULL`.
-4. **FOREIGN KEY kiểm tra reference**, không tự bảo đảm tenant ownership/authorization.
-5. **CHECK bảo vệ invariant ở database**, đặc biệt cho native SQL/external writers.
-6. **BigDecimal là lựa chọn phù hợp cho decimal exact**, nhưng DB `NUMERIC(p,s)` vẫn có giới hạn và có thể làm tròn.
-7. **Đặt rounding policy trước khi ghi**, không phụ thuộc vào việc database có làm tròn theo cách mong đợi hay không.
-8. **So sánh BigDecimal bằng `compareTo` cho numeric equality**, chỉ dùng equals/scale assertions khi representation là một phần contract.
-9. **LocalDate là ngày lịch, Instant là thời điểm**, còn LocalDateTime cần timezone context để trở thành một instant.
-10. **TIMESTAMPTZ không lưu nguyên ZoneId**, offset có thể đổi khi đọc mà instant vẫn đúng.
-11. **Timestamp nanoseconds không được mọi database giữ nguyên**; chọn precision và normalization policy rõ.
-12. **Ngày địa phương có DST có thể dài 23 hoặc 25 giờ**, nên dùng start-of-day của ngày hiện tại và ngày tiếp theo.
-13. **Truy vấn thời gian nên dùng khoảng `[from,to)`** để tránh trùng ranh giới.
-14. **`flush` không phải `commit`**; test muốn kiểm tra dữ liệu cuối phải commit và đọc bằng EntityManager mới.
-15. **Spring `@DataJpaTest` thường rollback mặc định**; cần transaction boundaries rõ nếu test committed state.
-16. **Dùng DB/schema/provider mục tiêu**, không lấy H2 hay ORM-generated schema làm bằng chứng đầy đủ cho production.
-17. **Không chỉ assert một RuntimeException**; kiểm tra SQLSTATE/constraint và trạng thái database sau rollback.
-18. **Một bài test tốt có cả positive, negative, boundary và roundtrip cases** cho mọi kiểu dữ liệu quan trọng.
+1. **Bean Validation, domain validation, JPA metadata, and database constraints are distinct layers.** Test each layer separately.
+2. **Test `UNIQUE` at its true scope**—such as `(tenant_id, invoice_number)`—and remember nullable uniqueness behaves differently across databases.
+3. **`NOT NULL` does not forbid empty strings**; `IS NULL` is not `= NULL`.
+4. **`FOREIGN KEY` validates row existence**, not tenant ownership or authorization.
+5. **`CHECK` enforces invariants inside the database**, especially guarding against native SQL and external writers.
+6. **`BigDecimal` is the right choice for exact decimals**, yet DB `NUMERIC(p,s)` has finite bounds and can round.
+7. **Apply explicit rounding policies before writing**, rather than assuming the database rounds as desired.
+8. **Compare `BigDecimal` with `compareTo` for numerical equality**; assert `equals`/`scale` only when exact representation is part of the contract.
+9. **`LocalDate` is a calendar date, `Instant` is a point in time**, and `LocalDateTime` requires timezone context to become an instant.
+10. **`TIMESTAMPTZ` does not preserve `ZoneId` names**; returned offsets may shift while still representing the exact same instant.
+11. **Sub-microsecond nanoseconds are not preserved by every database**; define clear precision and normalization contracts.
+12. **DST-aware local days can span 23 or 25 hours**; compute boundaries from start-of-day of the day and the following day.
+13. **Use half-open `[from, to)` ranges for time queries** to avoid overlapping boundary rows.
+14. **`flush` is not `commit`**; tests verifying durable state must commit and read back with a fresh `EntityManager`.
+15. **Spring `@DataJpaTest` rolls back by default**; manage explicit transaction boundaries when verifying committed outcomes.
+16. **Test against your target DB, schema, and provider**, rather than treating H2 or ORM-generated DDL as full proof for production.
+17. **Never assert a bare `RuntimeException`**; inspect `SQLSTATE`/constraint names and post-rollback database state.
+18. **Include positive, negative, boundary, and roundtrip cases** for every critical data type.
 
-**Dữ liệu đáng tin cậy không chỉ là dữ liệu “lưu được”, mà là dữ liệu vẫn thỏa invariant và giữ đúng ý nghĩa sau khi đi qua validation, JPA, JDBC, database, commit và một lần đọc lại độc lập.**
+**Trustworthy data is not merely data that “saves without error”—it is data that continues to satisfy every invariant and retain exact meaning after passing through validation, JPA, JDBC, the database, commit, and an independent readback.**

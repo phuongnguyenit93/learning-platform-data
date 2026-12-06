@@ -1,40 +1,40 @@
-# Nhận diện phạm vi ảnh hưởng khi nhiều phiên bản cùng tồn tại
+# Identifying Blast Radius When Multiple Versions Coexist
 
-## 1. Vì sao cần nhìn xa hơn số lượng Pod của mỗi phiên bản?
+## 1. Why Look Beyond the Pod Count of Each Version?
 
-Khi triển khai ứng dụng, một khoảng thời gian có thể tồn tại đồng thời **phiên bản cũ (v1)** và **phiên bản mới (v2)**. Đây là trạng thái bình thường của Rolling Update, Blue-Green và Canary. Tuy nhiên, “cùng tồn tại” không chỉ có nghĩa là hai nhóm Pod đang chạy: người dùng có thể giữ phiên đăng nhập cũ, ứng dụng di động chưa cập nhật vẫn gọi API, tác vụ nền tiếp tục xử lý sự kiện do bản khác phát ra, và cả hai phiên bản có thể đọc/ghi chung cơ sở dữ liệu.
+During an application deployment, the **old version (v1)** and **new version (v2)** can exist simultaneously for a window of time. This is normal for Rolling Update, Blue-Green, and Canary. However, “coexisting” does not merely mean two sets of Pods are running: users may retain old login sessions, un-updated mobile apps still call APIs, background jobs keep processing events emitted by another version, and both versions may read and write to a shared database.
 
-Trong phạm vi **chiến lược triển khai DevOps/runtime delivery** (`DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`), nhiệm vụ của người vận hành là xác định **phạm vi ảnh hưởng (blast radius)** trước khi chuyển lưu lượng, theo dõi trong lúc phát hành và giữ được đường rollback an toàn. Cần cân nhắc đồng thời downtime, lượng tài nguyên cần bổ sung, độ phức tạp vận hành và mức rủi ro khi các phiên bản tương tác.
+Within the scope of **DevOps/runtime delivery deployment strategy** (`DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`), the operator's job is to determine the **blast radius** before shifting traffic, monitor it during the release, and preserve a safe rollback path. Downtime, extra resource requirements, operational complexity, and risk when versions interact must all be weighed together.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Vẽ ranh giới giữa lưu lượng được chuyển sang v2 và các tài nguyên, dữ liệu, tác vụ vẫn dùng chung.
-- Chỉ ra cặp tương tác v1/v2 nào có thể không tương thích, kể cả khi kiểm tra sức khỏe (health check) vẫn báo xanh.
-- Giải thích vì sao “5% Canary” không mặc nhiên có nghĩa là chỉ 5% hệ thống bị ảnh hưởng.
-- Lựa chọn cách quan sát, ngừng phát hành và rollback phù hợp cho Recreate, Rolling Update, Blue-Green và Canary trên Kubernetes hoặc nền tảng cloud.
+- Draw the boundary between traffic shifted to v2 and resources, data, or jobs that remain shared.
+- Point out which v1/v2 interactions can be incompatible even when health checks report green.
+- Explain why “5% Canary” does not automatically mean only 5% of the system is affected.
+- Choose appropriate observability, halt, and rollback practices for Recreate, Rolling Update, Blue-Green, and Canary on Kubernetes or cloud platforms.
 
-## 2. Ba loại cùng tồn tại cần phân biệt
+## 2. Three Types of Coexistence to Distinguish
 
-**Cùng tồn tại ở tầng chạy (runtime).** Trong một khoảng thời gian, request có thể đến v1 hoặc v2. Việc chọn phiên bản phụ thuộc Service, Ingress, API gateway, service mesh, load balancer hoặc bộ định tuyến của cloud. Hai request liên tiếp từ cùng một người dùng có thể tới hai bản khác nhau nếu không có cơ chế cố định phiên (session affinity).
+**Runtime coexistence.** For a period, requests can land on either v1 or v2. Version selection depends on a Service, Ingress, API gateway, service mesh, load balancer, or cloud router. Two consecutive requests from the same user may hit different versions without session affinity.
 
-**Cùng tồn tại ở tầng dữ liệu và trạng thái.** Hai bản có thể dùng chung bảng dữ liệu, hàng đợi, cache, object storage, token xác thực và dữ liệu phiên. Một thay đổi ghi bởi v2 có thể khiến v1 lỗi **ngay cả khi không có request nào được định tuyến trực tiếp tới v1 từ nhóm thử nghiệm**.
+**Data and state coexistence.** Both versions may share database tables, queues, caches, object storage, auth tokens, and session data. A write performed by v2 can break v1 **even when no requests from the test cohort are routed directly to v1**.
 
-**Cùng tồn tại theo thời gian.** Pod v1 đã ngừng hoạt động không đồng nghĩa toàn bộ dấu vết v1 biến mất. Client cũ, sự kiện đã nằm trong queue, tác vụ chạy lâu, dữ liệu ghi trước đó và kết nối đang mở vẫn tồn tại. Do đó, thời điểm kết thúc Rolling Update chưa chắc là thời điểm có thể xóa trường dữ liệu hoặc giao thức cũ.
+**Temporal coexistence.** Stopping v1 Pods does not mean all traces of v1 vanish. Old clients, queued events, long-running jobs, previously written records, and open connections still persist. Thus, finishing a Rolling Update is not necessarily the moment to delete old data fields or protocols.
 
-Ví dụ, hệ thống đặt hàng triển khai v2 với thay đổi giá trị trạng thái từ `PENDING` thành `AWAITING_PAYMENT`. Nếu v2 ghi giá trị mới vào bảng `orders` dùng chung nhưng v1 chỉ hiểu `PENDING`, màn hình tra cứu đơn trên v1 có thể lỗi dù chỉ một phần nhỏ request đi tới v2. Đây là **ảnh hưởng lan qua dữ liệu**, không phản ánh trực tiếp tỷ lệ lưu lượng của Canary.
+For example, an ordering system deploys v2 changing a status value from `PENDING` to `AWAITING_PAYMENT`. If v2 writes the new value to the shared `orders` table while v1 only understands `PENDING`, order lookup screens on v1 can fail even though only a small share of requests reaches v2. This is **data-propagated impact**, not a direct reflection of the Canary traffic percentage.
 
-## 3. Lập bản đồ nơi các phiên bản giao nhau
+## 3. Mapping Where Versions Intersect
 
-Hình sau minh họa một hệ thống có frontend/client, bộ định tuyến, ứng dụng web, dữ liệu dùng chung và worker xử lý bất đồng bộ:
+The diagram below illustrates a system with frontends/clients, a router, web application, shared data stores, and asynchronous workers:
 
 ```mermaid
 flowchart LR
-    C[Web / mobile / client cũ] --> R[Ingress / Gateway / LB]
-    R --> V1[Ứng dụng v1]
-    R --> V2[Ứng dụng v2]
-    V1 --> D[(CSDL dùng chung)]
+    C[Web / mobile / legacy clients] --> R[Ingress / Gateway / LB]
+    R --> V1[App v1]
+    R --> V2[App v2]
+    V1 --> D[(Shared DB)]
     V2 --> D
-    V1 --> K[(Cache chung)]
+    V1 --> K[(Shared cache)]
     V2 --> K
     V1 --> Q[(Queue / Event stream)]
     V2 --> Q
@@ -42,84 +42,84 @@ flowchart LR
     Q --> W2[Worker v2]
 ```
 
-Sơ đồ là **mô hình logic**, không hàm ý Kubernetes Service tự hỗ trợ phân chia lưu lượng theo phần trăm. Với hàng đợi kiểu *competing consumers*, một thông điệp thường do một consumer nhận; với pub/sub, có thể có nhiều subscriber nhận bản sao. Cần kiểm tra cơ chế thực tế trước khi kết luận mức độ lan truyền.
+This diagram is a **logical model**; it does not imply a Kubernetes Service natively supports percentage-based traffic splitting. With *competing consumers* queues, each message is typically handled by one consumer; with pub/sub, multiple subscribers may receive copies. Always verify actual messaging semantics before estimating spread.
 
-| Điểm giao nhau | Dấu hiệu hai phiên bản cùng tồn tại | Lỗi điển hình | Cách khoanh vùng và kiểm chứng |
+| Intersection Point | Sign of Version Coexistence | Typical Failure | How to Isolate and Verify |
 | --- | --- | --- | --- |
-| HTTP/API | Request phân bổ giữa Pod v1/v2; client cũ gọi API mới | Thay đổi field bắt buộc, mã lỗi, enum hoặc ý nghĩa response | Contract test cho client cũ và mới; metric theo `version`, `route`, `client_version` |
-| CSDL | Hai bản đọc/ghi cùng bảng hoặc chung schema | v2 ghi giá trị v1 không hiểu; đổi tên/xóa cột sớm | Ma trận thao tác đọc/ghi; thử v1 trên schema đã mở rộng; quan sát lỗi query |
-| Cache/session | Cùng đọc key, serialized value hoặc token | v2 đổi định dạng value khiến v1 giải mã sai; phiên đăng nhập bị mất | Version key/serialization; thử chuyển phiên qua hai bản; theo dõi cache miss |
-| Queue/event | Producer và consumer khác version, backlog còn dữ liệu cũ | Consumer không hiểu event mới; xử lý trùng khi retry | Schema compatibility, dead-letter queue, queue lag, idempotency key |
-| Tác vụ nền | CronJob/worker cũ vẫn chạy trong lúc API mới ra mắt | Chạy đồng thời tác vụ không an toàn; cập nhật lặp trạng thái | Kiểm kê job đang chạy, quy tắc leader/lock, khả năng chạy lại |
-| Hệ thống ngoài | Webhook, đối tác, mobile app có vòng đời riêng | Thay đổi hợp đồng một chiều làm bên nhận lỗi | Version API và integration test với phiên bản được hỗ trợ |
-| Quan sát/vận hành | Log và metric của hai bản trộn chung | Tổng số request thành công che lỗi riêng của v2 | Gắn version/release vào log, trace và dashboard; so baseline v1/v2 |
+| HTTP/API | Requests split across v1/v2 Pods; old clients call new API | Changed required fields, error codes, enums, or response semantics | Contract tests for old and new clients; metrics by `version`, `route`, `client_version` |
+| Database | Both versions read/write same tables or shared schema | v2 writes values v1 rejects; premature column rename/drop | Read/write operation matrix; test v1 on expanded schema; watch query errors |
+| Cache/session | Shared keys, serialized values, or tokens | v2 changes value format causing v1 deserialization errors; lost login sessions | Versioned keys/serialization; test session handoff across versions; watch cache misses |
+| Queue/event | Different producer/consumer versions; backlog holds old payloads | Consumer fails to parse new event; duplicate processing on retries | Schema compatibility, dead-letter queues, queue lag, idempotency keys |
+| Background jobs | Old CronJobs/workers still run as new API launches | Unsafe concurrent job runs; repeated state updates | Inventory active jobs, leader/lock rules, safe re-entrancy |
+| External systems | Webhooks, partners, mobile apps with independent lifecycles | One-way contract change breaks downstream receivers | API versioning and integration tests across supported client versions |
+| Observability/ops | Logs and metrics from both versions mixed together | Overall success rate masks v2-specific errors | Tag logs, traces, and dashboards with version/release; compare v1/v2 baselines |
 
-Đừng chỉ đặt câu hỏi “bao nhiêu Pod v2 đã Ready?”. Hãy hỏi thêm: **Ai đang đọc dữ liệu do v2 ghi? Bản nào đang tiêu thụ sự kiện do v2 phát ra? Ai tiếp tục hoạt động sau khi đã chuyển hết lưu lượng HTTP?**
+Do not only ask “how many v2 Pods are Ready?”. Also ask: **Who reads data written by v2? Which version consumes events emitted by v2? What keeps running after all HTTP traffic has shifted?**
 
-## 4. So sánh phạm vi giao thoa của bốn chiến lược triển khai
+## 4. Comparing Overlap Scope Across the Four Deployment Strategies
 
-| Chiến lược | Hai phiên bản có cùng phục vụ traffic? | Downtime và tài nguyên | Phạm vi ảnh hưởng nổi bật | Khả năng quay lại phiên bản cũ |
+| Strategy | Do Two Versions Serve Traffic Simultaneously? | Downtime and Resources | Notable Blast Radius | Rollback Feasibility |
 | --- | --- | --- | --- | --- |
-| **Recreate** | Thông thường không: dừng Pod cũ rồi tạo Pod mới | Có nguy cơ gián đoạn; ít cần tài nguyên chạy song song | Traffic bị ảnh hưởng toàn bộ khi chuyển; client, dữ liệu và job cũ vẫn có thể còn | Triển khai lại v1; phải bảo đảm schema/dữ liệu vẫn tương thích |
-| **Rolling Update** | Có, trong giai đoạn thay Pod theo đợt | Có thể duy trì phục vụ khi đủ capacity, readiness/draining đúng; cần tài nguyên tạm thời theo `maxSurge` | Request phân tán giữa v1/v2; DB/cache/queue chung; lỗi có thể lan qua dữ liệu | `rollout undo` có thể phục hồi Pod template trước đó, không hoàn tác dữ liệu |
-| **Blue-Green** | Hai môi trường có thể cùng chạy, nhưng traffic chính được chuyển từ Blue sang Green | Cần gần gấp đôi tài nguyên cho lớp ứng dụng nếu giữ hai môi trường đầy đủ; cutover có thể ít/không gián đoạn nếu kiểm soát tốt | Lưu lượng được tách tương đối rõ; DB chung, session và kết nối đang mở có thể vượt ranh giới | Đổi định tuyến về Blue nhanh nếu Blue còn khỏe và dữ liệu tương thích |
-| **Canary** | Có, v2 nhận một tỷ lệ request hoặc một nhóm người dùng | Không nhất thiết downtime; cần hai phiên bản, routing và quan sát chi tiết | Có thể giới hạn lỗi thuộc xử lý request; **không tự giới hạn** lỗi tác động tài nguyên chung | Đưa tỷ lệ v2 về 0, tiếp tục kiểm tra dữ liệu, event và công việc đã chạy |
+| **Recreate** | Typically no: stop old Pods before starting new Pods | Risk of interruption; minimal parallel resource need | All traffic affected during transition; legacy clients, data, and jobs may persist | Redeploy v1; must ensure schema/data remain compatible |
+| **Rolling Update** | Yes, during batched Pod replacement | Can maintain service with sufficient capacity, readiness/draining; temporary resources per `maxSurge` | Requests split across v1/v2; shared DB/cache/queues; errors can propagate via data | `rollout undo` restores previous Pod template, does not undo data |
+| **Blue-Green** | Two environments may run concurrently, while primary traffic shifts from Blue to Green | Nearly double application-tier resources if keeping two full fleets; cutover can be low/zero disruption if well controlled | Traffic separates fairly cleanly; shared DB, sessions, and open connections cross the boundary | Switch routing back to Blue quickly if Blue stays healthy and data-compatible |
+| **Canary** | Yes, v2 takes a slice of requests or a user cohort | Not inherently disruptive; needs two versions, routing, and granular observability | Can bound request-processing faults; **does not automatically bound** shared-resource faults | Set v2 weight to 0, continue checking data, events, and in-flight work |
 
-Các nhận định trên là hành vi thường gặp, không phải bảo đảm tuyệt đối. Chẳng hạn, `maxUnavailable: 0` giúp Rolling Update cố giữ số Pod sẵn sàng, nhưng không khắc phục được thiếu tài nguyên node, readiness probe sai hoặc kết nối lâu bị ngắt. Trong Blue-Green, đổi Service selector hoặc load balancer không tự giải quyết được giao dịch đang thực hiện hay thay đổi schema phá vỡ tương thích.
+These statements reflect common behavior, not absolute guarantees. For example, `maxUnavailable: 0` helps Rolling Update preserve ready Pod count, yet cannot overcome insufficient node resources, flawed readiness probes, or dropped long-lived connections. In Blue-Green, switching a Service selector or load balancer does not automatically resolve in-flight transactions or breaking schema changes.
 
-**Lưu ý về Canary trên Kubernetes:** `Service` mặc định phân phối đến các endpoint đủ điều kiện theo cơ chế của hệ thống mạng; nó không cung cấp cấu hình tổng quát `weight: 5%` để bảo đảm đúng 5% request tới v2. Muốn chia tỷ lệ hoặc phân nhóm theo header/cookie/user, cần chức năng phù hợp từ Ingress controller, Gateway API implementation, service mesh hay cloud load balancer. Phải nêu rõ controller đang dùng và xác minh chính sách routing thực tế.
+**Note on Canary in Kubernetes:** a default `Service` distributes traffic to eligible endpoints via network rules; it provides no generic `weight: 5%` setting to guarantee 5% of requests hit v2. Percentage splitting or header/cookie/user routing requires appropriate Ingress controller, Gateway API, service mesh, or cloud load balancer capabilities. Specify the controller in use and verify actual routing policy behavior.
 
-## 5. Đo phạm vi ảnh hưởng theo đường đi, không chỉ theo phần trăm traffic
+## 5. Measuring Blast Radius by Path, Not Only Traffic Percentage
 
-Tỷ lệ Canary mô tả **cửa vào được chuyển**, còn blast radius thực tế phụ thuộc đường đi tiếp theo của dữ liệu và tác vụ. “5% request” cũng không đồng nghĩa “5% người dùng”: một người dùng có thể gửi nhiều request, có session affinity, hoặc một endpoint thanh toán có rủi ro cao hơn endpoint đọc danh sách.
+The Canary percentage describes the **shifted entry gate**, while actual blast radius depends on the downstream path of data and jobs. “5% of requests” does not equal “5% of users”: one user can issue many requests, session affinity may stick users, or a payment endpoint carries far higher risk than a read-only list endpoint.
 
-Để phân tích, chia ảnh hưởng thành bốn phần:
+To analyze blast radius, break impact into four dimensions:
 
-1. **Đối tượng tiếp xúc:** nhóm user, tenant, vùng địa lý, client hoặc request có thể đến v2.
-2. **Hệ thống dùng chung:** database, cache, queue, dịch vụ xác thực, cổng thanh toán và tài nguyên cluster có thể bị ảnh hưởng xuyên phiên bản.
-3. **Độ nghiêm trọng:** lỗi chỉ tăng độ trễ của một API, làm mất chức năng của một nhóm user, hay làm hỏng dữ liệu dùng chung.
-4. **Thời gian lan truyền và phát hiện:** lỗi đồng bộ xảy ra ngay; lỗi worker, dữ liệu batch, cache TTL hoặc webhook có thể xuất hiện sau vài phút đến vài giờ.
+1. **Exposed subjects:** user groups, tenants, regions, clients, or requests able to reach v2.
+2. **Shared systems:** databases, caches, queues, auth services, payment gateways, and cluster resources impacted across versions.
+3. **Severity:** whether failure only adds latency to one API, breaks functionality for a cohort, or corrupts shared data.
+4. **Propagation and detection time:** synchronous failures appear immediately; worker bugs, batch records, cache TTLs, or webhooks can surface minutes to hours later.
 
-Ví dụ phân tích một đợt Canary v2 ở mức 5%:
+Example analysis of a 5% v2 Canary:
 
-| Thay đổi của v2 | Đối tượng chịu ảnh hưởng trực tiếp | Có thể lan sang v1? | Kết luận |
+| v2 Change | Directly Affected | Can It Spread to v1? | Conclusion |
 | --- | --- | --- | --- |
-| Hiển thị sai nhãn trong response riêng của v2 | Request đến v2 | Thường không, nếu kết quả không được ghi/chia sẻ | Traffic routing có thể giới hạn phần lớn phạm vi |
-| Ghi enum mới vào bảng đơn hàng chung | Những bản ghi do v2 sửa; bất kỳ v1 nào đọc chúng | Có | Mức ảnh hưởng có thể lớn hơn 5% request |
-| Đổi cấu trúc payload event trên queue chung | Worker nhận event mới, kể cả v1 | Có | Cần kiểm tra contract producer/consumer trước khi tăng traffic |
-| Chạy migration khóa bảng lớn | Mọi bản đang truy cập bảng | Có, ngay cả khi v2 nhận 0% request | Canary routing không giới hạn ảnh hưởng migration |
-| Đổi cấu trúc cache cùng namespace | Mọi bản đọc những key bị thay | Có | Cần version cache key hoặc cơ chế đọc tương thích |
+| Wrong label rendered in v2-only response | Requests hitting v2 | Usually no, if output is not persisted/shared | Traffic routing mostly contains scope |
+| Writes new enum into shared orders table | Records touched by v2; any v1 reading them | Yes | Impact can exceed 5% of requests |
+| Changes event payload structure on shared queue | Workers receiving new events, including v1 | Yes | Must verify producer/consumer contracts before ramping |
+| Runs migration locking a large table | Every version accessing that table | Yes, even when v2 gets 0% traffic | Canary routing does not isolate migration impact |
+| Changes cache format in same namespace | Any version reading altered keys | Yes | Version cache keys or use compatible reader |
 
-Không nên lấy phép nhân “tỷ lệ traffic × mức độ lỗi” làm con số rủi ro chính xác. Tỷ lệ request chỉ là một đầu vào; thay đổi ở tài nguyên chung có thể vượt ranh giới traffic ngay lập tức.
+Do not treat “traffic percentage × error severity” as an exact risk number. Request percentage is only one input; shared-resource changes can cross traffic boundaries immediately.
 
-## 6. Kiểm tra tương thích hai chiều trước khi tăng lưu lượng
+## 6. Verifying Bidirectional Compatibility Before Ramping Traffic
 
-Khi v1 và v2 cùng tồn tại, **backward compatibility** (v2 xử lý được dữ liệu/đầu vào cũ) thường chưa đủ. Cần kiểm tra cả khả năng **v1 tiếp tục xử lý dữ liệu và tác động do v2 tạo ra** trong thời gian overlap hoặc khi rollback.
+When v1 and v2 coexist, **backward compatibility** (v2 handling old data/inputs) is often not enough. You must also verify **forward tolerance—v1 continuing to handle data and side effects produced by v2** during overlap or rollback.
 
-Ma trận tối thiểu cho luồng đặt hàng:
+Minimum compatibility matrix for an ordering flow:
 
-| Tình huống | Điều cần xác nhận | Nếu thất bại |
+| Scenario | What to Confirm | On Failure |
 | --- | --- | --- |
-| Client cũ → API v2 | API v2 vẫn nhận request cũ và giữ contract đã cam kết | Chặn rollout, bổ sung tương thích hoặc version API |
-| Client mới → API v1 | Feature mới có fallback hoặc được định tuyến đúng | Không bật feature cho client mới trước khi hạ tầng sẵn sàng |
-| v1 đọc bản ghi do v2 ghi | v1 hiểu field, enum, giá trị null/default và invariant | Đổi thiết kế ghi, dùng feature flag hoặc schema chuyển tiếp |
-| v2 đọc bản ghi do v1 ghi | v2 xử lý dữ liệu cũ chưa backfill | Bổ sung fallback, test dữ liệu lịch sử |
-| Worker v1 nhận event từ v2 | Event có schema tương thích và ý nghĩa không đổi bất ngờ | Dùng schema version/consumer mới, hỗ trợ song song |
-| Rollback v2 → v1 | v1 chạy được trên DB đã migrate; xử lý được event còn tồn | Không cho phép cutover/rollback chỉ bằng image; chuẩn bị phục hồi có kiểm soát |
+| Old client → API v2 | API v2 accepts legacy requests and honors committed contract | Block rollout, add compatibility or API versioning |
+| New client → API v1 | New feature falls back cleanly or routes properly | Do not enable feature for new clients until backend is ready |
+| v1 reads record written by v2 | v1 understands fields, enums, null/default values, and invariants | Redesign writes, guard with feature flag, or use transitional schema |
+| v2 reads record written by v1 | v2 handles un-backfilled legacy rows | Add fallback logic, test historical data |
+| Worker v1 consumes event from v2 | Event uses compatible schema without surprising semantic shifts | Use schema versioning/new consumers, support parallel versions |
+| Rollback v2 → v1 | v1 runs on migrated DB; processes remaining queued events | Disallow image-only cutover/rollback; prepare controlled recovery |
 
-Một quy trình điển hình để thay đổi schema an toàn là **Expand → Migrate → Contract**:
+A standard safe schema evolution flow is **Expand → Migrate → Contract**:
 
-1. **Expand:** thêm cột/bảng/field mới theo cách v1 vẫn chạy được; giữ trường cũ và tránh thay đổi ý nghĩa của giá trị hiện hữu. Áp dụng migration và kiểm tra v1 trước khi mở traffic v2.
-2. **Migrate:** triển khai v2 đọc được cả dạng cũ và mới; nếu cần, ghi tương thích hoặc dùng dual-write được kiểm soát và giám sát. Backfill dữ liệu lịch sử theo lô nhỏ, có khả năng chạy lại và đo lỗi.
-3. **Contract:** chỉ ngừng hỗ trợ trường cũ khi chắc chắn không còn runtime, client, job hay nhu cầu rollback phụ thuộc trường đó. Bước này thường thuộc một lần phát hành sau.
+1. **Expand:** add new columns/tables/fields so v1 continues running; preserve old fields and avoid changing meanings of existing values. Apply migration and verify v1 before opening v2 traffic.
+2. **Migrate:** deploy v2 reading both old and new forms; if needed, write compatibly or use monitored dual-writes. Backfill historical records in small, re-runnable batches and track errors.
+3. **Contract:** remove support for old fields only once no runtime, client, job, or rollback dependency relies on them. This step typically belongs in a subsequent release.
 
-Ví dụ, để thay `customer_name` bằng `buyer_name`, không xóa `customer_name` ngay khi v2 được deploy. Có thể thêm `buyer_name`, cho v2 đọc fallback từ `customer_name`, đồng bộ dữ liệu theo quy tắc rõ ràng và kiểm tra v1 vẫn đọc được; sau khi xác nhận không còn phiên bản cũ cần rollback mới xóa trường. Dual-write cần xác định nguồn dữ liệu chuẩn và cách xử lý khi chỉ một lần ghi thành công.
+For example, when replacing `customer_name` with `buyer_name`, do not drop `customer_name` when v2 deploys. Add `buyer_name`, let v2 read with fallback from `customer_name`, sync data under clear rules, and verify v1 still reads cleanly; drop the old field only after rollback needs expire. Dual-writes must define an authoritative source of truth and handle partial write failures.
 
-Các biện pháp tương tự cần áp dụng cho **cache** (version key hoặc serializer tương thích), **event** (field bổ sung tùy chọn, schema version, consumer hỗ trợ nhiều bản), **session/token** (định dạng dùng chung hoặc cơ chế chuyển đổi), **job** (idempotency, lock, retry và giới hạn concurrency). Với kết nối dài như WebSocket hoặc streaming, cần kế hoạch *drain*; routing mới không tự kết thúc kết nối cũ một cách an toàn.
+Apply similar safeguards to **caches** (versioned keys or compatible serializers), **events** (optional additive fields, schema versions, multi-version consumers), **sessions/tokens** (shared formats or translation logic), and **jobs** (idempotency, locking, retries, concurrency limits). Long-lived connections like WebSockets or streams require a *draining* plan; updating routing does not safely close existing connections on its own.
 
-## 7. Thực hành nhận diện phạm vi ảnh hưởng trên Kubernetes
+## 7. Practicing Blast Radius Identification on Kubernetes
 
-Giả sử namespace `demo` có Deployment `checkout` 4 replica, Service cùng tên chuyển request tới các Pod có nhãn `app=checkout`. Trước khi rollout, hãy lập bảng các phụ thuộc chung (DB, queue, cache, worker) và đánh dấu thành phần nào còn dùng v1. Đoạn cấu hình sau minh họa **Rolling Update**, không phải Canary có trọng số:
+Assume namespace `demo` has a 4-replica `checkout` Deployment and a matching Service routing to Pods labeled `app=checkout`. Before rollout, tabulate all shared dependencies (DB, queue, cache, workers) and mark which components still run v1. The snippet below illustrates **Rolling Update**, not weighted Canary:
 
 ```yaml
 apiVersion: apps/v1
@@ -154,84 +154,84 @@ spec:
             periodSeconds: 5
 ```
 
-Với `maxSurge: 1`, trong điều kiện bình thường Kubernetes có thể tạo tối đa một Pod bổ sung so với 4 replica mong muốn trong quá trình cập nhật. `maxUnavailable: 0` đặt mục tiêu giữ các replica khả dụng khi thay bản. Readiness probe cần phản ánh việc ứng dụng **có thể phục vụ request** và được thử với lỗi thực tế; endpoint `/ready` chỉ là ví dụ, phải do ứng dụng cung cấp. Cần có đủ tài nguyên cho Pod bổ sung và kế hoạch drain các kết nối đang xử lý.
+With `maxSurge: 1`, Kubernetes may normally create up to one Pod above the 4 desired replicas during update. `maxUnavailable: 0` targets maintaining available replicas while swapping versions. The readiness probe must reflect whether the app **can serve requests** and be tested against real failures; `/ready` is only an example and must be implemented by the app. Sufficient capacity for the surge Pod and a drain plan for in-flight connections are also required.
 
-Các lệnh quan sát minh họa (chạy trên môi trường thử nghiệm đã cấu hình context phù hợp):
+Illustrative observation commands (run in a test environment with the appropriate context):
 
 ```bash
-# Kiểm tra chiến lược và số replica mong muốn/khả dụng.
+# Check strategy and desired/available replicas.
 kubectl -n demo describe deployment checkout
 
-# Nhìn các Pod v1/v2 trong thời gian overlap (nếu có nhãn version).
+# Watch v1/v2 Pods during overlap (if version labels are present).
 kubectl -n demo get pods -l app=checkout -L version -w
 
-# Xem các endpoint có thể nhận traffic của Service.
+# Inspect endpoints eligible to receive Service traffic.
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=checkout
 
-# Theo dõi tiến trình; lệnh này không đo tỷ lệ lỗi nghiệp vụ.
+# Track rollout progress; this does not measure business error rates.
 kubectl -n demo rollout status deployment/checkout --timeout=180s
 ```
 
-Trong một bài thực hành Rolling Update, sau khi lưu manifest và thiết lập image ban đầu là v1, thay image bằng v2 bằng cơ chế triển khai được phép của môi trường lab; theo dõi Pod v1/v2 và EndpointSlice theo thời gian. Ghi lại **thời điểm có hai bản cùng hoạt động**, **thời điểm chỉ còn v2**, và **các phụ thuộc vẫn có thể chứa dữ liệu v1**. Nếu các Pod thiếu nhãn version, đối chiếu `image`/`imageID` và ReplicaSet để phân biệt bản, đừng kết luận dựa vào tên Pod.
+In a Rolling Update lab, after saving the manifest with an initial v1 image, update to v2 using the lab's permitted deploy method; watch v1/v2 Pods and EndpointSlices over time. Record **when both versions are active**, **when only v2 remains**, and **which dependencies may still hold v1 data**. If Pods lack a version label, compare `image`/`imageID` and ReplicaSets rather than guessing from Pod names.
 
-Muốn làm bài lab Blue-Green/Canary, cần hai tập workload độc lập và quy tắc routing cụ thể. Với Blue-Green, xác nhận Service/load balancer chỉ sang tập mong muốn và kiểm tra các request đang được drain. Với Canary, dùng gateway/Ingress/service mesh/cloud load balancer **thực sự hỗ trợ** trọng số hoặc chia nhóm; ghi nhận cấu hình và tỷ lệ request quan sát được theo version. Không suy ra tỷ lệ Canary chỉ từ số lượng replica của hai Deployment.
+For Blue-Green/Canary labs, stand up two independent workload sets and explicit routing rules. For Blue-Green, verify the Service/load balancer points only to the intended group and monitor connection draining. For Canary, use a gateway/Ingress/service mesh/cloud load balancer that **actually supports** weights or cohort splits; record config and observed per-version request ratios. Never infer Canary split percentages solely from replica counts across two Deployments.
 
-## 8. Quan sát theo phiên bản và đặt điều kiện dừng
+## 8. Version-Level Observability and Stop Conditions
 
-Kubernetes báo Pod Ready và Deployment đã hoàn tất rollout là **tín hiệu hạ tầng**, chưa đủ để kết luận phát hành an toàn. Cần quan sát theo `release/version`, route, cohort và theo tài nguyên dùng chung:
+Kubernetes reporting Pods Ready and rollout complete is an **infrastructure signal**, insufficient to declare a release safe. Observe by `release/version`, route, cohort, and shared resources:
 
-| Nhóm tín hiệu | Cần đo gì? | Vì sao cần tách v1/v2 hoặc quan sát chung? |
+| Signal Group | What to Measure | Why Isolate v1/v2 or Watch Shared State? |
 | --- | --- | --- |
-| HTTP | Tỷ lệ 5xx/4xx bất thường, độ trễ p95/p99, timeout, throughput | Tổng trung bình che lỗi chỉ xảy ra ở Canary hoặc một endpoint |
-| Nghiệp vụ | Tỷ lệ thanh toán thành công, tạo đơn, hoàn tiền, dữ liệu sai | 2xx không bảo đảm nghiệp vụ đúng |
-| Pod/cluster | Ready replicas, restart, CPU/memory, OOM, số endpoint | Thiếu capacity và lỗi probe có thể gây downtime khi rollout |
-| CSDL/cache | Query error, lock wait, pool saturation, cache hit/miss, lỗi deserialize | Tài nguyên chung có thể gây lỗi ở cả v1 lẫn v2 |
-| Bất đồng bộ | Queue lag, retry, dead-letter, độ tuổi event cũ, xử lý trùng | Lỗi có thể xuất hiện sau khi traffic HTTP đã ổn định |
-| Phân nhóm | User/tenant/vùng, client version, feature flag, tỷ lệ request theo release | Đo đúng nhóm thực sự tiếp xúc với thay đổi |
+| HTTP | Abnormal 5xx/4xx rates, p95/p99 latency, timeouts, throughput | Overall averages hide errors occurring only in Canary or one endpoint |
+| Business | Payment success rate, order creation, refunds, corrupted records | 2xx responses do not guarantee business correctness |
+| Pod/cluster | Ready replicas, restarts, CPU/memory, OOMs, endpoint count | Insufficient capacity and probe failures cause rollout downtime |
+| DB/cache | Query errors, lock waits, pool saturation, cache hit/miss, deserialization errors | Shared resources can trigger failures across both v1 and v2 |
+| Asynchronous | Queue lag, retries, dead-letter queue, oldest event age, duplicate processing | Failures can appear after HTTP traffic looks stable |
+| Cohort | User/tenant/region, client version, feature flag, request ratio per release | Measures the exact audience exposed to the change |
 
-Hãy đặt **ngưỡng dừng trước khi phát hành**, dựa trên baseline và SLO thực tế. Ví dụ trong lab, tạm dừng tăng Canary nếu tỷ lệ lỗi 5xx của v2 cao hơn baseline đáng kể, p95 tăng mạnh, hoặc queue lag tăng liên tục; không dùng ngưỡng ví dụ này như giá trị chung cho mọi hệ thống. Cần đủ request và cửa sổ quan sát để tránh quyết định từ mẫu quá nhỏ, đồng thời dành thời gian cho luồng chậm và tác vụ nền.
+Define **stop thresholds before releasing**, grounded in actual baselines and SLOs. For example in a lab, pause Canary ramp if v2 5xx rate significantly exceeds baseline, p95 spikes sharply, or queue lag rises steadily; do not treat lab thresholds as universal constants. Ensure adequate request volume and observation time to avoid small-sample noise, leaving time for slow paths and background jobs.
 
-Khi phát hiện bất thường, xác định lỗi thuộc **traffic v2**, **tài nguyên chung**, hay **dữ liệu/event đã được v2 tạo ra**. Ba loại này dẫn tới cách xử lý khác nhau: ngừng chuyển traffic có thể giải quyết loại đầu tiên, nhưng không tự sửa hai loại sau.
+When anomalies appear, classify whether the fault belongs to **v2 traffic**, **shared resources**, or **data/events already created by v2**. These three require different actions: halting traffic expansion resolves the first, not the latter two.
 
-## 9. Rollback khi v1 và v2 đã tác động qua lại
+## 9. Rollback When v1 and v2 Have Interacted
 
-Một kế hoạch rollback có ít nhất hai mặt:
+A rollback plan has at least two sides:
 
-**Khôi phục luồng request.** Rolling Update có thể đưa Deployment về Pod template trước bằng `kubectl rollout undo deployment/checkout` nếu lịch sử rollout còn tồn tại. Blue-Green chuyển routing về Blue; Canary dừng tăng và đưa traffic v2 về 0. Với Recreate phải triển khai/khởi động lại v1, nên cần tính thời gian khởi động và nguy cơ gián đoạn.
+**Restoring request flow.** Rolling Update can revert a Deployment to the previous Pod template with `kubectl rollout undo deployment/checkout` if rollout history remains. Blue-Green switches routing back to Blue; Canary stops ramping and drops v2 traffic to 0. Recreate must redeploy/restart v1, factoring in startup time and interruption risk.
 
-**Xử lý hệ quả đã phát sinh.** Kiểm tra dữ liệu do v2 ghi, migration đã chạy, event chờ xử lý, tác vụ bất đồng bộ, cache và session. Không giả định `rollout undo` hoàn tác CSDL. Rollback schema phá hủy dữ liệu có thể nguy hiểm hơn việc giữ schema đã mở rộng và chạy v1 tương thích. Nếu phát sinh side effect ở hệ thống ngoài (thanh toán, gửi email, webhook), cần cơ chế đối soát hoặc thao tác bù (compensation), không đơn giản phát lại mọi request.
+**Handling side effects already incurred.** Inspect data written by v2, applied migrations, pending events, async jobs, caches, and sessions. Do not assume `rollout undo` reverts the DB. Destructive schema rollbacks can be riskier than keeping the expanded schema and running a compatible v1. If external side effects occurred (payments, emails, webhooks), use reconciliation or compensating actions rather than blindly replaying requests.
 
-Một quy trình phản ứng thực tế:
+Practical incident response sequence:
 
-1. **Dừng mở rộng phạm vi:** đóng feature flag hoặc đưa routing v2 về 0 nếu khả thi; tạm dừng rollout đang tiến triển.
-2. **Giữ dấu vết:** lưu release ID, thời điểm, request/trace mẫu, migration version và số event tồn; kiểm tra dữ liệu nhạy cảm theo quy định hệ thống.
-3. **Kiểm tra khả năng chạy lại v1:** xác nhận v1 hiểu schema và dữ liệu mới; nếu không, áp dụng kế hoạch phục hồi dữ liệu/ứng dụng đã chuẩn bị trước.
-4. **Khôi phục và quan sát:** đưa workload/routing về bản ổn định, theo dõi cả metric ứng dụng lẫn DB/cache/queue và các sự kiện phát sinh trễ.
-5. **Chỉ kết thúc sự cố khi trạng thái chung ổn định:** xác nhận không còn backlog lỗi, giao dịch chưa đối soát hoặc client không tương thích.
+1. **Stop expanding exposure:** turn off feature flags or drop v2 routing to 0 if viable; pause ongoing rollouts.
+2. **Preserve evidence:** capture release ID, timestamps, sample requests/traces, migration version, and queued event counts; handle sensitive data per policy.
+3. **Check v1 viability:** confirm v1 understands the current schema and data; if not, invoke the pre-planned data/app recovery path.
+4. **Restore and observe:** return workloads/routing to the stable version, monitoring both app metrics and DB/cache/queues plus delayed async events.
+5. **Close the incident only once overall state stabilizes:** confirm no error backlogs, unreconciled transactions, or broken clients remain.
 
-Rollback được coi là *đã thử nghiệm* khi thực hành cả bước quay lại workload lẫn kiểm chứng dữ liệu và event, thay vì chỉ thấy Pod v1 Ready.
+A rollback is *tested* only when both workload reversion and data/event verification have been practiced—not merely seeing v1 Pods Ready.
 
-## 10. Bài tập tình huống: chọn ranh giới phát hành hợp lý
+## 10. Scenario Exercise: Choosing a Sensible Release Boundary
 
-Nhóm của bạn có hệ thống `checkout` phục vụ nhiều tenant. Bản v2 bổ sung field `payment_method` vào response, thay đổi cấu trúc cache của giỏ hàng và phát thêm loại event `PaymentAuthorized`. Mục tiêu là hạn chế downtime và phát hiện lỗi trên nhóm nhỏ trước khi mở rộng.
+Your team operates a multi-tenant `checkout` system. Version v2 adds a `payment_method` field to responses, changes cart cache serialization, and emits a new `PaymentAuthorized` event type. The goal is minimizing downtime while catching defects on a small audience before broad rollout.
 
-Hãy lập bảng với các cột **thay đổi**, **đối tượng tiếp xúc**, **phụ thuộc chung**, **v1 có xử lý được không**, **tín hiệu quan sát**, **rollback**. Một cách phân tích tham khảo:
+Build a table with columns **change**, **exposed audience**, **shared dependencies**, **can v1 handle it**, **signals to watch**, **rollback**. Reference analysis:
 
-| Thay đổi | Phạm vi ban đầu | Rủi ro vượt nhóm Canary | Việc cần làm trước khi tăng tỷ lệ |
+| Change | Initial Scope | Risk Escaping Canary | Prerequisite Before Ramping |
 | --- | --- | --- | --- |
-| Thêm field `payment_method` tùy chọn vào response | Client nhận response v2 | Client parser cũ không chấp nhận field lạ hoặc ý nghĩa mới | Contract test với client thực tế được hỗ trợ |
-| Đổi serialization cache giỏ hàng | Request v2 đọc/ghi cache | v1 đọc key do v2 ghi bị lỗi giải mã | Version cache key hoặc giữ định dạng tương thích; kiểm tra cache TTL |
-| Phát event `PaymentAuthorized` | Các consumer của cùng event stream | Worker v1 có thể bỏ sót hoặc từ chối event, gây backlog | Đưa consumer tương thích lên trước; kiểm tra retry/DLQ |
-| Thử nghiệm 5% user theo tenant | Các tenant được chọn, nếu routing ổn định | Mọi tenant có thể dùng chung DB, queue, tài nguyên | Cố định nhóm thử, gắn telemetry tenant/version, kiểm tra dữ liệu dùng chung |
+| Add optional `payment_method` field to response | Clients receiving v2 responses | Old client parsers may reject unknown fields or new semantics | Contract-test against actual supported clients |
+| Change cart cache serialization | v2 requests reading/writing cache | v1 reading keys written by v2 hits deserialization errors | Version cache keys or keep compatible format; check cache TTL |
+| Emit `PaymentAuthorized` event | Consumers on the same event stream | v1 workers may drop or reject events, causing backlog | Deploy compatible consumers first; verify retry/DLQ |
+| Trial 5% of users by tenant | Selected tenants, if routing is deterministic | All tenants may share DB, queues, and compute resources | Pin trial cohort, tag tenant/version telemetry, check shared data |
 
-Chiến lược phù hợp có thể là **Canary theo tenant** nếu routing và metric hỗ trợ, sau khi đã bảo đảm tương thích cache, event và schema. Blue-Green có thể thuận tiện nếu muốn chuẩn bị môi trường mới đầy đủ và cutover nhanh, nhưng riêng việc giữ hai màu không loại trừ rủi ro DB/queue chung. Rolling Update đơn giản hơn về vận hành nhưng khó giới hạn chính xác nhóm người dùng tiếp xúc với v2. Recreate thường không đáp ứng mục tiêu hạn chế downtime của tình huống này.
+A suitable strategy may be **tenant-scoped Canary** if routing and metrics support it, after securing cache, event, and schema compatibility. Blue-Green works well if you want a full new environment validated prior to fast cutover, though keeping two colors alone does not eliminate shared DB/queue risks. Rolling Update is simpler operationally yet struggles to precisely constrain which users hit v2. Recreate generally fails the low-downtime objective here.
 
-**Tiêu chí hoàn thành bài thực hành:** bạn chỉ rõ điểm giao nhau của v1/v2 trên sơ đồ; chứng minh được đường tương thích khi đọc/ghi dữ liệu và nhận event; có metric theo release/cohort; giải thích được cách ngừng mở rộng và rollback bao gồm cả hệ quả ở dữ liệu, queue và session.
+**Lab completion criteria:** clearly mark v1/v2 intersections on an architecture diagram; prove read/write and event compatibility; provide release/cohort-scoped metrics; explain how to stop expansion and roll back including data, queue, and session consequences.
 
-## 11. Checklist trước khi xác nhận một bản phát hành an toàn
+## 11. Checklist Before Confirming a Safe Release
 
-- **Trước triển khai:** liệt kê toàn bộ client, API, Pod, job, DB, cache, queue, đối tác và kết nối dài; lập ma trận tương thích v1/v2; xác nhận probe, capacity, định tuyến, ngưỡng dừng, thời gian quan sát và đường rollback.
-- **Trong khi hai bản cùng tồn tại:** theo dõi đúng tỉ lệ traffic thực tế, lỗi/độ trễ theo version và nhóm người dùng; giám sát tài nguyên chung; kiểm tra tác vụ phát sinh trễ; không tiếp tục tăng traffic khi có dấu hiệu sai lệch.
-- **Sau khi chuyển hết traffic:** xác nhận không còn Pod/job/client cần tương thích với v1; kiểm tra backlog, session, dữ liệu, event và kết nối cũ trước khi xóa schema hoặc cơ chế tương thích.
+- **Pre-deploy:** inventory all clients, APIs, Pods, jobs, DBs, caches, queues, partners, and long-lived connections; build a v1/v2 compatibility matrix; verify probes, capacity, routing, stop thresholds, observation windows, and rollback path.
+- **While both versions coexist:** monitor actual traffic ratios, errors/latency per version and cohort; watch shared resources; inspect delayed async jobs; halt traffic expansion on any divergence.
+- **After shifting 100% traffic:** confirm no remaining Pods/jobs/clients depend on v1 compatibility; inspect backlogs, sessions, data, events, and stale connections before removing schemas or compatibility shims.
 
-Điểm cốt lõi là: **chiến lược triển khai kiểm soát cách mã mới nhận traffic; phạm vi ảnh hưởng thực tế còn phụ thuộc tất cả trạng thái và tác vụ mà nhiều phiên bản có thể chia sẻ.** Thiết kế tương thích và khả năng quan sát phải bao trùm cả hai phía của ranh giới đó.
+Key takeaway: **deployment strategy governs how new code receives traffic; actual blast radius also depends on every state and job shared across versions.** Compatibility design and observability must cover both sides of that boundary.

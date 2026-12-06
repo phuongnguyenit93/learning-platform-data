@@ -1,78 +1,78 @@
-# Các kiểu Secret và lựa chọn dữ liệu phù hợp trong Kubernetes
+# Secret Types and Choosing the Right Data Representation in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Ứng dụng trên Kubernetes thường cần thông tin không nên công khai: mật khẩu cơ sở dữ liệu, khóa riêng TLS, thông tin đăng nhập container registry hoặc token truy cập một API. Kubernetes cung cấp đối tượng **Secret** để lưu dữ liệu nhạy cảm và cung cấp chúng cho Pod hoặc các controller phù hợp. Tuy nhiên, Secret **không tự trở thành kho bí mật an toàn tuyệt đối** chỉ vì mang tên “Secret”; độ an toàn còn phụ thuộc RBAC, mã hóa dữ liệu khi lưu, cách đưa dữ liệu vào cluster, quyền đọc trên node và vòng đời xoay vòng khóa.
+Applications on Kubernetes often need information that should not be made public: database passwords, TLS private keys, container registry credentials, or API access tokens. Kubernetes provides the **Secret** object to store sensitive data and supply it to Pods or appropriate controllers. However, a Secret **does not automatically become a completely secure vault** simply because it is named "Secret"; security also depends on RBAC, encryption at rest, how data is introduced into the cluster, read permissions on the node, and key rotation lifecycles.
 
-Bài thuộc chương **Secret** của lộ trình Kubernetes, kết nối việc quản lý cấu hình bảo mật với Pod, Deployment, Service, networking, RBAC, storage và các thao tác triển khai, cập nhật, giám sát, khắc phục sự cố workload theo nguyên tắc trạng thái mong muốn và vận hành an toàn.
+This lesson belongs to the **Secret** chapter of the Kubernetes curriculum, connecting secure configuration management with Pods, Deployments, Services, networking, RBAC, storage, and deploying, updating, monitoring, and troubleshooting workloads according to desired-state principles and safe operations.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt Secret và ConfigMap, dữ liệu nhạy cảm và dữ liệu cấu hình không nhạy cảm.
-2. Nhận diện các kiểu Secret dựng sẵn, xác định đúng `type` cho tài khoản, TLS, SSH, registry, service account hoặc bootstrap token.
-3. Hiểu `data`, `stringData`, Base64, quy tắc key, namespace và giới hạn kích thước.
-4. Tạo/quan sát Secret bằng YAML và `kubectl` mà không đưa credential thật vào shell history, terminal log hoặc Git.
-5. Chọn hình thức sử dụng qua **environment variables**, **Secret volume**, **imagePullSecrets** hoặc projected service account token đúng mục đích.
-6. Giải thích cập nhật, rotation, `immutable`, quyền truy cập RBAC, mã hóa at rest và các rủi ro rò rỉ qua Pod/log.
-7. Thực hành trên namespace riêng với giá trị giả, kiểm chứng ứng dụng nhận được Secret mà không in nội dung bí mật.
+1. Distinguish between a Secret and a ConfigMap, and between sensitive data and non-sensitive configuration data.
+2. Identify built-in Secret types and determine the right `type` for credentials, TLS, SSH, registries, service accounts, or bootstrap tokens.
+3. Understand `data`, `stringData`, Base64, key rules, namespaces, and size limits.
+4. Create and inspect Secrets with YAML and `kubectl` without putting real credentials into shell history, terminal logs, or Git.
+5. Choose the right consumption method via **environment variables**, **Secret volumes**, **imagePullSecrets**, or projected service account tokens for each purpose.
+6. Explain updates, rotation, `immutable`, RBAC access permissions, encryption at rest, and leak risks through Pods and logs.
+7. Practice in a dedicated namespace using dummy values and verify that an application receives the Secret without printing secret contents.
 
-## 1. Secret giải quyết điều gì và không giải quyết điều gì?
+## 1. What Does a Secret Solve, and What Does It Not Solve?
 
-**Secret là tài nguyên API có `apiVersion: v1`, `kind: Secret`** và luôn thuộc một namespace. Đối tượng lưu các cặp key–value dạng byte (trong manifest `data` được mã hóa Base64). Khi Pod hoặc controller được cấu hình sử dụng Secret, kubelet hoặc thành phần tương ứng có thể lấy dữ liệu và cung cấp cho tiến trình.
+**A Secret is an API resource with `apiVersion: v1`, `kind: Secret`** and always belongs to a namespace. The object stores key–value pairs as bytes (in a manifest, `data` is Base64-encoded). When a Pod or controller is configured to use a Secret, kubelet or the corresponding component can retrieve the data and supply it to the process.
 
 ~~~mermaid
 flowchart LR
-    O["Nguồn bí mật được quản lý<br/>vault / hệ thống cấp phát / pipeline"]
+    O["Managed secret source<br/>vault / provisioning system / pipeline"]
     S["Kubernetes Secret<br/>namespace: app-lab"]
-    API[("kube-apiserver / etcd<br/>RBAC + encryption at rest nếu bật")]
-    K["kubelet trên node có Pod"]
-    P["Container ứng dụng<br/>env hoặc volume mount"]
-    C["Controller tích hợp<br/>Ingress, registry, operator"]
-    O -->|"quy trình tạo / đồng bộ có kiểm soát"| S
+    API[("kube-apiserver / etcd<br/>RBAC + encryption at rest if enabled")]
+    K["kubelet on the node running the Pod"]
+    P["Application container<br/>env or volume mount"]
+    C["Integrated controller<br/>Ingress, registry, operator"]
+    O -->|"controlled creation / sync workflow"| S
     S --> API
-    API -->|"API có kiểm soát"| K --> P
-    API -->|"nếu được phép và hỗ trợ"| C
+    API -->|"controlled API"| K --> P
+    API -->|"if permitted and supported"| C
 ~~~
 
-Secret giúp **tách credential khỏi image ứng dụng** và đặt cơ chế cấp phát qua Kubernetes API, nhưng không tự:
+Secrets help **decouple credentials from application images** and provide a distribution mechanism through the Kubernetes API, but they do not automatically:
 
-- Mã hóa dữ liệu chỉ vì `data` chứa chuỗi Base64.
-- Ngăn mọi người có quyền `get`/`list` Secret hoặc có quyền tạo Pod sử dụng Secret trong cùng namespace đọc giá trị.
-- Bảo đảm credential không xuất hiện trong log, biến môi trường, bộ nhớ tiến trình, bản sao lưu hoặc công cụ quan sát.
-- Xoay vòng mật khẩu ở hệ thống nguồn hay buộc ứng dụng nạp lại giá trị mới.
-- Thay thế hệ thống quản lý secret chuyên dụng, HSM/KMS hoặc giải pháp danh tính ngắn hạn khi rủi ro cao.
+- Encrypt data just because `data` contains Base64 strings.
+- Prevent anyone with `get`/`list` Secret permissions, or anyone allowed to create a Pod using Secrets in the same namespace, from reading the values.
+- Guarantee that credentials will not appear in logs, environment variables, process memory, backups, or observability tools.
+- Rotate passwords at the source system or force an application to reload new values.
+- Replace a dedicated secret management system, HSM/KMS, or short-lived identity solution when risk is high.
 
-### Secret và ConfigMap
+### Secret vs. ConfigMap
 
-| Tiêu chí | Secret | ConfigMap |
+| Criterion | Secret | ConfigMap |
 |---|---|---|
-| Mục đích | Dữ liệu nhạy cảm và dữ liệu cần kiểm soát truy cập | Cấu hình không nhạy cảm |
-| Ví dụ | API credential, password, private key, registry auth | URL dịch vụ công khai, feature flag không nhạy cảm, port, template thông thường |
+| Purpose | Sensitive data and data requiring access control | Non-sensitive configuration |
+| Examples | API credentials, passwords, private keys, registry auth | Public service URLs, non-sensitive feature flags, ports, standard templates |
 | API | `kind: Secret` | `kind: ConfigMap` |
-| Dạng dữ liệu | `data` (bytes, Base64 trong YAML) và `stringData` (chuỗi đầu vào) | `data` (string) và `binaryData` (bytes, Base64) |
-| Kiểm soát | RBAC, admission, encryption at rest, Pod access; cần cấu hình đúng | RBAC vẫn quan trọng nhưng không thiết kế để chứa credential |
-| Có được bảo mật tự động? | **Không**; cần cấu hình cluster và workflow | **Không**; không lưu bí mật |
+| Data format | `data` (bytes, Base64 in YAML) and `stringData` (input strings) | `data` (string) and `binaryData` (bytes, Base64) |
+| Controls | RBAC, admission, encryption at rest, Pod access; requires proper configuration | RBAC still matters, but not designed to hold credentials |
+| Automatically secured? | **No**; requires cluster and workflow configuration | **No**; does not store secrets |
 
-**Ranh giới thực tế:** host database dạng công khai như `db.internal.svc` thường có thể là ConfigMap, còn mật khẩu/truy cập phải là Secret. Tuy nhiên một URL **chứa username/password hoặc token** là dữ liệu nhạy cảm, kể cả khi trường có tên `DATABASE_URL`.
+**Practical boundary:** a public-style database host like `db.internal.svc` can usually go into a ConfigMap, whereas the password/access credentials must be a Secret. However, a URL **containing a username/password or token** is sensitive data, even if the field is named `DATABASE_URL`.
 
-## 2. Tám kiểu Secret dựng sẵn của Kubernetes
+## 2. Eight Built-in Kubernetes Secret Types
 
-Trường `type` là một **chuỗi xác định quy ước dữ liệu**, giúp Kubernetes hoặc công cụ tiêu thụ nhận ra ý nghĩa của Secret. Không phải loại nào cũng do Kubernetes tự sử dụng trong mọi trường hợp; nhiều kiểu chỉ hữu ích khi Pod/controller được cấu hình tham chiếu đến nó.
+The `type` field is a **string identifying a data convention**, helping Kubernetes or consuming tools recognize the meaning of a Secret. Not every type is used automatically by Kubernetes in all cases; many types are only useful when a Pod or controller is configured to reference them.
 
-| `type` | Dùng cho | Các key dữ liệu thường gặp | Lưu ý |
+| `type` | Used For | Common Data Keys | Notes |
 |---|---|---|---|
-| `Opaque` | Credential/tài liệu nhạy cảm tùy ứng dụng | Key tùy chọn như `password`, `api-token` | Mặc định khi không chỉ định `type`; không có schema credential chuyên dụng. |
-| `kubernetes.io/service-account-token` | Token gắn với ServiceAccount theo cơ chế **legacy** | `token`, `namespace`, `ca.crt`; annotation `kubernetes.io/service-account.name` | Không nên tạo token dài hạn cho workload thông thường; ưu tiên TokenRequest/projected token. |
-| `kubernetes.io/dockercfg` | Thông tin đăng nhập registry theo định dạng Docker cũ | `.dockercfg` | Legacy; thường chọn `dockerconfigjson` cho cấu hình hiện đại. |
-| `kubernetes.io/dockerconfigjson` | Docker registry authentication | `.dockerconfigjson` | Dùng qua `imagePullSecrets`; dữ liệu là JSON hợp lệ theo cấu trúc config. |
-| `kubernetes.io/basic-auth` | Username/password cho ứng dụng hoặc dịch vụ dùng Basic Auth | `username`, `password` | Dữ liệu phải đi cùng bảo vệ đường truyền; type không tự bật HTTP Basic Auth. |
-| `kubernetes.io/ssh-auth` | SSH private key | `ssh-privatekey` | Private key rất nhạy cảm; ứng dụng tự triển khai kết nối và xác minh host key. |
-| `kubernetes.io/tls` | TLS certificate và private key | `tls.crt`, `tls.key` | Hay dùng với Ingress/controller có hỗ trợ; phải quản lý hết hạn và tương thích key/cert. |
-| `bootstrap.kubernetes.io/token` | Bootstrap token khi node tham gia cluster theo quy trình bootstrap | `token-id`, `token-secret` và các trường cấu hình bootstrap | Thường ở namespace `kube-system`; dành cho quản trị cluster, không phải credential của ứng dụng. |
+| `Opaque` | Application-specific sensitive credentials/data | Arbitrary keys such as `password`, `api-token` | Default when `type` is omitted; no dedicated credential schema. |
+| `kubernetes.io/service-account-token` | Token attached to a ServiceAccount via the **legacy** mechanism | `token`, `namespace`, `ca.crt`; annotation `kubernetes.io/service-account.name` | Do not create long-lived tokens for ordinary workloads; prefer TokenRequest/projected tokens. |
+| `kubernetes.io/dockercfg` | Registry credentials in the legacy Docker format | `.dockercfg` | Legacy; usually choose `dockerconfigjson` for modern setups. |
+| `kubernetes.io/dockerconfigjson` | Docker registry authentication | `.dockerconfigjson` | Used via `imagePullSecrets`; data is valid JSON matching the config structure. |
+| `kubernetes.io/basic-auth` | Username/password for apps or services using Basic Auth | `username`, `password` | Data must be paired with transport protection; the type does not enable HTTP Basic Auth on its own. |
+| `kubernetes.io/ssh-auth` | SSH private key | `ssh-privatekey` | Private keys are highly sensitive; the application implements the connection and host key verification itself. |
+| `kubernetes.io/tls` | TLS certificate and private key | `tls.crt`, `tls.key` | Commonly used with supporting Ingress/controllers; expiration and key/cert compatibility must be managed. |
+| `bootstrap.kubernetes.io/token` | Bootstrap token when a node joins a cluster via the bootstrap flow | `token-id`, `token-secret`, and bootstrap config fields | Usually in the `kube-system` namespace; intended for cluster administration, not application credentials. |
 
-### 2.1. Khi nào chọn `Opaque`?
+### 2.1. When to Choose `Opaque`?
 
-Chọn `Opaque` khi dữ liệu nhạy cảm **không thuộc hợp đồng định dạng đặc biệt** của các kiểu dựng sẵn, ví dụ API key của ứng dụng, mật khẩu database, signing secret hoặc webhook secret.
+Choose `Opaque` when sensitive data **does not belong to a special format contract** of the built-in types—for example, an application API key, database password, signing secret, or webhook secret.
 
 ~~~yaml
 apiVersion: v1
@@ -86,13 +86,13 @@ stringData:
   api-token: "DEMO_ONLY_NOT_A_REAL_TOKEN"
 ~~~
 
-**Đây chỉ là giá trị giả** để học cú pháp. Với credential thật, **không** lưu giá trị rõ trong manifest được commit lên Git hoặc đăng lên chat/ticket. Dùng quy trình tạo và đồng bộ bí mật an toàn của tổ chức.
+**These are only dummy values** for learning syntax. For real credentials, **do not** store plaintext values in manifests committed to Git or posted in chat/tickets. Use your organization's secure secret creation and synchronization workflow.
 
-`Opaque` không buộc key phải là `username` hay `api-token`. **Ứng dụng mới là nơi quyết định** key nào phải tồn tại, định dạng giá trị và cách sử dụng.
+`Opaque` does not require keys to be named `username` or `api-token`. **The application itself determines** which keys must exist, the value format, and how they are used.
 
-### 2.2. `kubernetes.io/basic-auth` cho Basic Authentication
+### 2.2. `kubernetes.io/basic-auth` for Basic Authentication
 
-Một số ứng dụng cần bộ username/password có ý nghĩa rõ. Kiểu `basic-auth` dùng quy ước `username` và `password`:
+Some applications require an explicit username/password pair. The `basic-auth` type uses the `username` and `password` convention:
 
 ~~~yaml
 apiVersion: v1
@@ -106,42 +106,42 @@ stringData:
   password: "DEMO_ONLY_NOT_A_REAL_PASSWORD"
 ~~~
 
-Secret type này **không cấu hình HTTP server hoặc reverse proxy để tự bật authentication**. Chỉ controller/ứng dụng biết đọc Secret mới thực thi Basic Auth. HTTP Basic Authentication gửi thông tin định danh theo cách có thể giải mã từ header; trên đường truyền thực phải có TLS và chính sách truy cập phù hợp.
+This Secret type **does not configure an HTTP server or reverse proxy to turn on authentication automatically**. Only a controller or application that knows how to read the Secret enforces Basic Auth. HTTP Basic Authentication sends identity information in headers that can be decoded; in real transit, TLS and appropriate access policies are required.
 
-### 2.3. `kubernetes.io/ssh-auth` cho SSH private key
+### 2.3. `kubernetes.io/ssh-auth` for SSH Private Keys
 
-Kiểu `ssh-auth` dùng key `ssh-privatekey`. Trong vận hành, có thể tạo từ file chứa private key tại đường dẫn đã được bảo vệ:
+The `ssh-auth` type uses the `ssh-privatekey` key. In operations, it can be created from a file containing a private key at a protected path:
 
 ~~~bash
-# Ví dụ cú pháp; KHÔNG thực thi nếu không có private key thử nghiệm được phép dùng.
+# Syntax example; DO NOT execute unless you have an authorized test private key.
 kubectl -n secrets-lab create secret generic demo-ssh-key \
   --type=kubernetes.io/ssh-auth \
   --from-file=ssh-privatekey=/secure/path/to/test_private_key
 ~~~
 
-Kubernetes kiểm tra định dạng/khóa ở một mức nhất định theo Secret type nhưng **không thay thế kiểm tra rằng private key hợp lệ, đúng quyền, không bị lộ hoặc khớp server/host key**. SSH host verification vẫn là vấn đề riêng (ví dụ tệp `known_hosts` được quản lý phù hợp).
+Kubernetes validates the format/key to a certain extent based on the Secret type, but **does not replace verifying that the private key is valid, has proper permissions, is uncompromised, or matches the server/host key**. SSH host verification remains a separate concern (for example, a properly managed `known_hosts` file).
 
-Không nhúng private key thật trực tiếp vào ví dụ YAML, command line hoặc tài liệu; không dùng Secret như một cách bỏ qua yêu cầu về bảo vệ và luân chuyển khóa.
+Do not embed real private keys directly into example YAML, command lines, or documentation; do not use Secrets as a way to bypass key protection and rotation requirements.
 
-### 2.4. `kubernetes.io/tls` cho chứng chỉ và khóa riêng TLS
+### 2.4. `kubernetes.io/tls` for TLS Certificates and Private Keys
 
-Kiểu `tls` quy ước hai key bắt buộc trong dữ liệu:
+The `tls` type mandates two required keys in the data:
 
-- `tls.crt`: chứng chỉ PEM (và chuỗi trung gian nếu controller yêu cầu).
-- `tls.key`: private key PEM tương ứng.
+- `tls.crt`: the PEM certificate (and intermediate chain if required by the controller).
+- `tls.key`: the corresponding PEM private key.
 
-Có thể tạo từ các file đã được quản lý:
+It can be created from managed files:
 
 ~~~bash
-# Chỉ chạy nếu file được phép sử dụng và cluster/namespace đã xác minh.
+# Only run if the files are authorized for use and the cluster/namespace has been verified.
 kubectl -n secrets-lab create secret tls demo-web-tls \
   --cert=/secure/path/to/tls.crt \
   --key=/secure/path/to/tls.key
 ~~~
 
-Kubernetes Secret object **không tự động làm cổng 443 phục vụ HTTPS**. Một Ingress controller, gateway, ứng dụng hoặc TLS termination component phải được cấu hình tham chiếu Secret; còn phải kiểm tra tên miền, chuỗi chứng chỉ, thời hạn, thuật toán và private key khớp chứng chỉ. Việc Secret đã tạo thành công **không chứng minh chứng chỉ được browser tin cậy**.
+A Kubernetes Secret object **does not automatically make port 443 serve HTTPS**. An Ingress controller, gateway, application, or TLS termination component must be configured to reference the Secret; you also must verify the domain name, certificate chain, expiration, algorithm, and that the private key matches the certificate. Successful creation of the Secret **does not prove the certificate is trusted by browsers**.
 
-Ví dụ Ingress tham chiếu Secret trong **cùng namespace**:
+Example of an Ingress referencing a Secret in the **same namespace**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -168,20 +168,20 @@ spec:
                   number: 80
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải một manifest đủ điều kiện triển khai: `ingressClassName`, DNS, controller, Service và chứng chỉ cần tồn tại/thỏa mãn trước. Đừng dùng `demo.example.com` hoặc key thử nghiệm cho production.
+This is an **illustrative structure**, not a ready-to-deploy manifest: `ingressClassName`, DNS, the controller, the Service, and the certificate must exist and be satisfied first. Do not use `demo.example.com` or test keys in production.
 
-### 2.5. `kubernetes.io/dockerconfigjson` để pull image từ private registry
+### 2.5. `kubernetes.io/dockerconfigjson` for Pulling Images from a Private Registry
 
-Với registry cần đăng nhập, Secret loại `kubernetes.io/dockerconfigjson` chứa key `.dockerconfigjson`, thường được cấp cho kubelet qua `imagePullSecrets`.
+For registries requiring authentication, a Secret of type `kubernetes.io/dockerconfigjson` contains the `.dockerconfigjson` key, typically supplied to kubelet via `imagePullSecrets`.
 
 ~~~bash
-# Cú pháp tạo từ một Docker config JSON thử nghiệm đã được kiểm tra nội dung.
+# Syntax to create from a verified test Docker config JSON.
 kubectl -n secrets-lab create secret generic demo-registry-auth \
   --type=kubernetes.io/dockerconfigjson \
   --from-file=.dockerconfigjson=/secure/path/to/config.json
 ~~~
 
-Ví dụ Pod tham chiếu:
+Example Pod reference:
 
 ~~~yaml
 spec:
@@ -192,69 +192,69 @@ spec:
       image: registry.example.com/team/app:1.0.0
 ~~~
 
-Secret registry phải tồn tại trong **cùng namespace với Pod**. `imagePullSecrets` cung cấp thông tin để kéo image, **không** có nghĩa dữ liệu registry được mount thành environment variable trong ứng dụng.
+The registry Secret must exist in the **same namespace as the Pod**. `imagePullSecrets` supplies credentials for pulling images; it **does not** mean the registry data is mounted as environment variables in the application.
 
-**Bảo mật file nguồn:** Docker config có thể chứa credential dạng mã hóa có thể đảo ngược hoặc thông tin đăng nhập nhiều registry. Đừng sao chép nguyên `~/.docker/config.json` vào cluster nếu nó chứa quyền rộng không cần thiết. Một số config chỉ tham chiếu credential helper và không chứa auth inline phù hợp để dùng trực tiếp. Ưu tiên credential pull giới hạn quyền đọc, scope repository rõ, có TTL/rotation.
+**Source file security:** A Docker config may contain reversibly encoded credentials or login details for multiple registries. Do not copy `~/.docker/config.json` wholesale into a cluster if it holds unnecessarily broad permissions. Some configs only reference a credential helper and do not contain inline auth suitable for direct use. Prefer pull credentials restricted to read-only access, scoped to specific repositories, with a TTL/rotation schedule.
 
-Kiểu `kubernetes.io/dockercfg` dùng key `.dockercfg` cho định dạng Docker cũ. Chỉ chọn khi công cụ cần định dạng ấy; phần lớn quy trình mới nên dùng `dockerconfigjson`. API kiểm tra JSON ở mức cú pháp theo type, **không tự xác minh credential thật sự được registry chấp nhận**.
+The `kubernetes.io/dockercfg` type uses the `.dockercfg` key for the legacy Docker format. Only choose it when tooling requires that format; most modern workflows should use `dockerconfigjson`. The API validates JSON syntactically according to the type, **and does not automatically verify that the credentials are actually accepted by the registry**.
 
-### 2.6. `kubernetes.io/service-account-token`: cơ chế legacy, tránh dùng mặc định
+### 2.6. `kubernetes.io/service-account-token`: Legacy Mechanism, Avoid by Default
 
-Một Secret kiểu `kubernetes.io/service-account-token` được gắn với ServiceAccount thông qua annotation như `kubernetes.io/service-account.name`. Controller có thể điền token và dữ liệu liên quan cho cơ chế token lâu dài/legacy.
+A Secret of type `kubernetes.io/service-account-token` is bound to a ServiceAccount via an annotation such as `kubernetes.io/service-account.name`. A controller can populate the token and related data for the long-lived/legacy token mechanism.
 
-**Với workload thông thường, không nên tự tạo loại Secret này.** Kubernetes hiện đại ưu tiên **projected service account token** với TokenRequest: token được gắn theo thời hạn và đối tượng sử dụng, kubelet có thể refresh phù hợp. Nếu cần token cho một tác vụ quản trị có kiểm soát, có thể dùng cơ chế yêu cầu token tạm thời:
+**For ordinary workloads, do not manually create this Secret type.** Modern Kubernetes prefers **projected service account tokens** with TokenRequest: tokens are bound to an expiration and audience, and kubelet can refresh them as appropriate. If a token is needed for a controlled administrative task, a temporary token request mechanism can be used:
 
 ~~~bash
-# Lệnh sẽ in credential nhạy cảm ra stdout; chỉ chạy theo quy trình được phép.
+# This command prints a sensitive credential to stdout; run only under an authorized procedure.
 kubectl -n secrets-lab create token demo-service-account --duration=10m
 ~~~
 
-`demo-service-account` phải tồn tại và người gọi phải có quyền thích hợp. `--duration` là thời hạn được yêu cầu; thời hạn thực tế chịu chính sách của API server. Không dán token vào log, chat hoặc ticket và không coi việc có token là đã có RBAC mong muốn.
+`demo-service-account` must exist and the caller must have appropriate permissions. `--duration` is the requested lifetime; the actual lifetime is subject to API server policy. Do not paste tokens into logs, chat, or tickets, and do not assume having a token means the desired RBAC permissions are in place.
 
-Đối với Pod không cần gọi Kubernetes API, nên xem xét:
+For Pods that do not need to call the Kubernetes API, consider:
 
 ~~~yaml
 spec:
   automountServiceAccountToken: false
 ~~~
 
-Đối với Pod cần API, thiết kế ServiceAccount riêng có quyền RBAC tối thiểu, ưu tiên token ngắn hạn/rotation thay vì phát token tĩnh lâu dài.
+For Pods that need the API, design a dedicated ServiceAccount with least-privilege RBAC, favoring short-lived/rotated tokens instead of issuing static long-lived tokens.
 
-### 2.7. `bootstrap.kubernetes.io/token`: dùng cho quản trị cluster
+### 2.7. `bootstrap.kubernetes.io/token`: For Cluster Administration
 
-Kiểu `bootstrap.kubernetes.io/token` phục vụ cơ chế **bootstrap token** khi node đăng ký với control plane qua luồng bootstrap được cấu hình. Đây không phải Secret cấp API key cho ứng dụng.
+The `bootstrap.kubernetes.io/token` type serves the **bootstrap token** mechanism when a node registers with the control plane through a configured bootstrap flow. It is not a Secret for issuing API keys to applications.
 
-Nó thường có tên theo định dạng `bootstrap-token-<token-id>` và được quản lý trong `kube-system` với các trường như `token-id`, `token-secret`, `expiration` và các cờ `usage-bootstrap-...`. Cách dùng thực tế phụ thuộc chính sách bootstrap và công cụ quản trị cluster như kubeadm.
+It is typically named in the format `bootstrap-token-<token-id>` and managed in `kube-system` with fields such as `token-id`, `token-secret`, `expiration`, and `usage-bootstrap-...` flags. Actual usage depends on bootstrap policy and cluster management tools such as kubeadm.
 
-Không tạo, chỉnh hoặc xóa bootstrap token trong cluster đang vận hành chỉ để thử kiểu Secret. Sai sót có thể ảnh hưởng quy trình node join và quyền xác thực.
+Do not create, edit, or delete bootstrap tokens in an operating cluster just to test Secret types. Mistakes can disrupt node join workflows and authentication permissions.
 
-### 2.8. Secret type tùy chỉnh
+### 2.8. Custom Secret Types
 
-Kubernetes cũng cho phép giá trị `type` tùy chỉnh, ví dụ `secrets.example.com/vendor-credential`. Khi ấy các key dữ liệu và ý nghĩa do **controller/ứng dụng** của tổ chức định nghĩa; API core không tự hiểu định dạng tùy chỉnh như một kiểu dựng sẵn.
+Kubernetes also allows custom `type` values, such as `secrets.example.com/vendor-credential`. In that case, the data keys and their meanings are defined by your organization's **controller or application**; the core API does not interpret custom formats the way it does built-in types.
 
-Nếu controller yêu cầu một type cụ thể, đừng thay bằng `Opaque` chỉ vì nhìn thấy dữ liệu bên trong tương tự: controller có thể chọn Secret dựa vào `type` hoặc yêu cầu các key riêng.
+If a controller requires a specific type, do not substitute `Opaque` just because the internal data looks similar: the controller may select Secrets based on `type` or require dedicated keys.
 
-## 3. Chọn loại Secret theo trường hợp sử dụng
+## 3. Choosing a Secret Type by Use Case
 
-| Nhu cầu | Nên cân nhắc | Dữ liệu cần kiểm soát | Khi nào cân nhắc lựa chọn khác |
+| Need | Consider Using | Data to Verify | When to Consider Another Option |
 |---|---|---|---|
-| Mật khẩu database / API token của ứng dụng | `Opaque` | Key do ứng dụng quy định, ví dụ `db-password` | Nếu có workload identity hoặc dynamic secret có TTL ngắn, có thể không cần lưu credential tĩnh lâu dài. |
-| Username/password theo giao thức Basic Auth | `kubernetes.io/basic-auth` | `username` và `password` | Một ứng dụng có hợp đồng riêng có thể dùng `Opaque` nếu không tiêu thụ type này. |
-| Chứng chỉ TLS và private key | `kubernetes.io/tls` | `tls.crt`, `tls.key` | Dịch vụ quản lý chứng chỉ/operator có thể tự cấp và rotate Secret theo quy trình. |
-| SSH private key | `kubernetes.io/ssh-auth` | `ssh-privatekey` | Ưu tiên identity/token ngắn hạn hoặc cơ chế không cần private key nếu hỗ trợ. |
-| Kéo image từ registry riêng | `kubernetes.io/dockerconfigjson` | `.dockerconfigjson` | Registry có node/workload identity hoặc credential provider phù hợp có thể tránh Secret tĩnh. |
-| Tương thích Docker config cũ | `kubernetes.io/dockercfg` | `.dockercfg` | Với cấu hình mới nên chuyển sang dockerconfigjson khi có thể. |
-| Workload gọi Kubernetes API | Projected ServiceAccount token (không cần tự tạo legacy Secret) | Token ngắn hạn do hệ thống cấp | Chỉ dùng legacy service-account-token Secret khi có yêu cầu tương thích và kiểm soát rõ. |
-| Node bootstrap | `bootstrap.kubernetes.io/token` | Token bootstrap và metadata tham gia cluster | Chỉ dành cho cluster administrator và quy trình bootstrap được phê duyệt. |
-| Cấu hình không nhạy cảm | **ConfigMap**, không phải Secret | Feature flag, URL không có credential | Nếu giá trị chứa password/token, chuyển sang Secret hoặc nguồn bí mật phù hợp. |
+| Database password / application API token | `Opaque` | Keys defined by the app, e.g., `db-password` | If workload identity or short-TTL dynamic secrets are available, long-lived static credentials may not be needed. |
+| Username/password for Basic Auth protocol | `kubernetes.io/basic-auth` | `username` and `password` | An app with its own contract may use `Opaque` if it does not consume this type. |
+| TLS certificate and private key | `kubernetes.io/tls` | `tls.crt`, `tls.key` | A certificate management service/operator can issue and rotate the Secret automatically per policy. |
+| SSH private key | `kubernetes.io/ssh-auth` | `ssh-privatekey` | Prefer short-lived identity/tokens or keyless mechanisms where supported. |
+| Pulling images from a private registry | `kubernetes.io/dockerconfigjson` | `.dockerconfigjson` | Registries with node/workload identity or a suitable credential provider can avoid static Secrets. |
+| Legacy Docker config compatibility | `kubernetes.io/dockercfg` | `.dockercfg` | For new configurations, migrate to `dockerconfigjson` whenever possible. |
+| Workload calling the Kubernetes API | Projected ServiceAccount token (no need to manually create a legacy Secret) | System-issued short-lived token | Only use legacy `service-account-token` Secrets when compatibility requires it and controls are explicit. |
+| Node bootstrap | `bootstrap.kubernetes.io/token` | Bootstrap token and cluster join metadata | Reserved for cluster administrators and approved bootstrap workflows. |
+| Non-sensitive configuration | **ConfigMap**, not Secret | Feature flags, URLs without credentials | If a value contains a password/token, move it to a Secret or appropriate secret source. |
 
-**Nguyên tắc:** chọn theo **người tiêu thụ dữ liệu** và mức nhạy cảm, không chỉ dựa vào tên gọi. Kiểu TLS không thay thế việc kiểm tra certificate chain; kiểu Docker config không tự bảo đảm pull image; kiểu basic-auth không tự bật xác thực tại ứng dụng.
+**Principle:** choose based on the **data consumer** and sensitivity level, not merely on the name. The TLS type does not replace verifying the certificate chain; the Docker config type does not guarantee an image pull succeeds; the basic-auth type does not turn on authentication in the application.
 
-## 4. `data`, `stringData` và Base64: đọc đúng trước khi lưu
+## 4. `data`, `stringData`, and Base64: Read Carefully Before Storing
 
-### 4.1. `data` là byte được biểu diễn bằng Base64
+### 4.1. `data` Is Bytes Represented in Base64
 
-Trong YAML/JSON của Kubernetes Secret, `data` là map key → byte string; ở biểu diễn JSON/YAML, giá trị được mã hóa Base64:
+In Kubernetes Secret YAML/JSON, `data` is a map of key → byte string; in the JSON/YAML representation, values are Base64-encoded:
 
 ~~~yaml
 apiVersion: v1
@@ -267,15 +267,15 @@ data:
   message: ZGVtby1vbmx5
 ~~~
 
-`ZGVtby1vbmx5` là Base64 của chuỗi **`demo-only`**. Bất kỳ ai có giá trị Base64 đều có thể giải mã. Vì vậy:
+`ZGVtby1vbmx5` is the Base64 encoding of the string **`demo-only`**. Anyone who has the Base64 value can decode it. Therefore:
 
-- **Base64 là encoding, không phải encryption**, không có khóa giải mã hay cơ chế bảo mật.
-- File YAML chứa `data` Base64 của mật khẩu thật vẫn là **chứa mật khẩu** xét về rủi ro lộ lọt.
-- Câu lệnh `kubectl get secret ... -o yaml/json` có thể lộ các giá trị này; `kubectl describe secret` thường chỉ hiển thị tên key và kích thước, an toàn hơn cho quan sát thông thường, nhưng vẫn phải kiểm soát metadata.
+- **Base64 is encoding, not encryption**—there is no decryption key or security boundary.
+- A YAML file containing Base64 `data` for a real password still **contains the password** in terms of exposure risk.
+- `kubectl get secret ... -o yaml/json` can expose these values; `kubectl describe secret` typically shows only key names and sizes, making it safer for routine inspection, though metadata still requires control.
 
-### 4.2. `stringData` cho đầu vào là chuỗi
+### 4.2. `stringData` for String Input
 
-`stringData` cho phép viết giá trị dạng chuỗi, API server chuyển thành `data` khi lưu:
+`stringData` lets you write values as plain strings, which the API server converts into `data` upon storage:
 
 ~~~yaml
 apiVersion: v1
@@ -289,25 +289,25 @@ stringData:
   api-token: "DEMO_ONLY_NOT_A_REAL_TOKEN"
 ~~~
 
-Khi đọc lại đối tượng live, bạn thường thấy dữ liệu ở `data` dạng Base64; `stringData` là trường **write-only** dùng để nhập liệu. Nếu cùng một key xuất hiện ở cả `data` và `stringData` lúc tạo/cập nhật, giá trị từ `stringData` có ưu tiên khi tổng hợp.
+When reading back the live object, you normally see the data under `data` in Base64; `stringData` is a **write-only** input field. If the same key appears in both `data` and `stringData` during creation/update, the value from `stringData` takes precedence when merging.
 
-**Cảnh báo với server-side apply:** `stringData` **không hoạt động tốt với cơ chế server-side apply/field ownership** vì không được lưu như trường thông thường. Trong workflow GitOps/SSA, cần xem hướng dẫn của công cụ quản lý Secret và cân nhắc cơ chế cấp phát từ bên ngoài thay vì lưu plaintext trong Git.
+**Warning on server-side apply:** `stringData` **does not work well with server-side apply / field ownership** because it is not persisted as an ordinary field. In GitOps/SSA workflows, consult your Secret management tool's documentation and consider external provisioning rather than storing plaintext in Git.
 
-### 4.3. Quy tắc key, kích thước và namespace
+### 4.3. Key Rules, Size, and Namespace
 
-- Key dưới `data`/`stringData` dùng ký tự chữ, số, `-`, `_`, `.`; với `envFrom`, tên nào không hợp lệ theo quy tắc environment variable có thể bị bỏ qua.
-- Một Secret có kích thước dữ liệu bị giới hạn, thông thường **tối đa 1 MiB**. Secret không phải nơi lưu bản sao database, file media hay certificate bundle lớn tùy tiện.
-- Secret là tài nguyên **namespaced**. Pod và Secret được tham chiếu theo cơ chế Pod thông thường nằm **cùng namespace**; không giả định Pod có thể mount trực tiếp Secret từ namespace khác chỉ qua trường tên.
-- Tên Secret và key là dữ liệu cấu hình, không nên chứa chính credential hoặc thông tin cá nhân nhạy cảm.
-- Tạo quá nhiều Secret rất lớn cũng có chi phí bộ nhớ và API, nhất là khi có nhiều Pod/volume cần đồng bộ dữ liệu.
+- Keys under `data`/`stringData` use alphanumeric characters, `-`, `_`, `.`; with `envFrom`, any name that is invalid under environment variable naming rules may be skipped.
+- A Secret has a size limit, typically **up to 1 MiB**. Secrets are not meant for storing database dumps, media files, or arbitrary large certificate bundles.
+- Secrets are **namespaced** resources. A Pod and a Secret referenced through standard Pod mechanisms must reside in the **same namespace**; do not assume a Pod can mount a Secret directly from another namespace using only its name field.
+- Secret names and keys are configuration metadata and should not themselves contain credentials or sensitive personal data.
+- Creating too many very large Secrets also incurs memory and API overhead, especially when many Pods/volumes must synchronize data.
 
-### 4.4. Đừng nhầm `type` với cách dữ liệu được bảo vệ
+### 4.4. Do Not Confuse `type` with How Data Is Protected
 
-Kiểu `Opaque`, `tls`, `basic-auth` đều lưu dữ liệu qua cùng cơ chế Secret của Kubernetes. `type` giúp chọn **cấu trúc và hợp đồng tiêu thụ**, không quyết định “mã hóa mạnh hơn”. Secret type khác nhau có thể có **kiểm tra các key bắt buộc** khác nhau, nhưng không bảo đảm dữ liệu bên trong thực sự hợp lệ với hệ thống đích.
+`Opaque`, `tls`, and `basic-auth` all store data through the same Kubernetes Secret mechanism. `type` selects the **structure and consumption contract**, not "stronger encryption." Different Secret types may have different **required-key validations**, but they do not guarantee that the internal data is valid for the target system.
 
-## 5. Đưa Secret vào Pod: env, volume và imagePullSecrets
+## 5. Injecting Secrets into Pods: env, volume, and imagePullSecrets
 
-### 5.1. Tham chiếu một key qua environment variable
+### 5.1. Referencing a Single Key via Environment Variable
 
 ~~~yaml
 apiVersion: v1
@@ -329,11 +329,11 @@ spec:
               key: api-token
 ~~~
 
-Khi container khởi động, kubelet đưa giá trị `api-token` thành environment variable `DEMO_TOKEN`. **Không in `$DEMO_TOKEN` ra log**. Giá trị đưa qua env có thể lộ qua chính tiến trình, crash report, debug shell hoặc cơ chế quan sát với quyền cao.
+When the container starts, kubelet passes the `api-token` value as the `DEMO_TOKEN` environment variable. **Do not print `$DEMO_TOKEN` to logs.** Values passed via env can leak through the process itself, crash reports, debug shells, or high-privilege observability tools.
 
-**Cập nhật Secret không tự đổi environment variable của một container đang chạy.** Phải chủ động cho ứng dụng/Pod khởi động lại theo quy trình rollout nếu muốn nhận env mới. Ngoài ra, không nhầm thay `Secret.data` với thay `Deployment.spec.template`: Kubernetes không tự tạo revision Deployment chỉ vì Secret đã đổi.
+**Updating a Secret does not automatically update environment variables of a running container.** You must actively restart the application/Pod via a rollout workflow to receive the new env values. Also, do not confuse changing `Secret.data` with changing `Deployment.spec.template`: Kubernetes does not automatically create a new Deployment revision just because a Secret changed.
 
-### 5.2. `envFrom` nạp nhiều key nhưng phải kiểm soát tên
+### 5.2. `envFrom` Loads Multiple Keys, Requiring Key Name Control
 
 ~~~yaml
 envFrom:
@@ -341,11 +341,11 @@ envFrom:
       name: demo-strings
 ~~~
 
-`envFrom` nạp những key phù hợp làm tên environment variable; nếu key không hợp lệ cho tên biến môi trường theo quy tắc áp dụng, kubelet có thể bỏ qua key đó và tạo Event. Với tên như `api-token` có dấu `-`, **không nên dùng `envFrom` khi muốn chắc chắn tạo `DEMO_TOKEN`**. Dùng `env[].valueFrom.secretKeyRef` để đặt tên biến rõ ràng.
+`envFrom` loads keys that are valid as environment variable names; if a key is invalid as an environment variable name under the applicable rules, kubelet may skip that key and emit an Event. With a key like `api-token` containing a hyphen `-`, **do not rely on `envFrom` when you specifically expect `DEMO_TOKEN` to be created**. Use `env[].valueFrom.secretKeyRef` to name the variable explicitly.
 
-Nạp toàn bộ Secret còn tăng phạm vi dữ liệu mà container nhìn thấy; hãy chỉ chuyển những key nó cần.
+Loading an entire Secret also widens the scope of data visible to the container; pass only the keys it actually needs.
 
-### 5.3. Mount Secret thành file
+### 5.3. Mounting a Secret as a File
 
 ~~~yaml
 spec:
@@ -367,18 +367,18 @@ spec:
           readOnly: true
 ~~~
 
-Kubelet cung cấp các key đã chọn thành file trong Secret volume. `defaultMode: 0400` minh họa chế độ chỉ owner đọc theo semantics filesystem; quyền thực tế còn phụ thuộc user/group, fsGroup, chính sách bảo mật và container runtime.
+Kubelet projects the selected keys as files inside the Secret volume. `defaultMode: 0400` illustrates owner-read-only mode according to filesystem semantics; actual access also depends on user/group, fsGroup, security policies, and the container runtime.
 
-**Điểm cần nhớ khi rotation:**
+**Key points to remember during rotation:**
 
-- Với Secret volume được mount thông thường, kubelet có cơ chế cập nhật dữ liệu **theo thời gian**, không đồng bộ tức thì. Ứng dụng còn phải **đọc lại file** hoặc reload cấu hình để nhận giá trị mới.
-- Secret dùng trong volume với `subPath` **không nhận cập nhật tự động** theo cơ chế Secret volume thông thường.
-- Khi Secret được đánh dấu `immutable`, không thể sửa `data`; rotation thường phải tạo Secret mới và đổi reference.
-- Nếu ứng dụng giữ file descriptor cũ hoặc cache credential, dù file mới xuất hiện, tiến trình vẫn có thể dùng giá trị cũ.
+- For a normally mounted Secret volume, kubelet updates the data **eventually**, not synchronously in real time. The application must also **re-read the file** or reload its configuration to pick up the new value.
+- A Secret mounted via `subPath` **does not receive automatic updates** through the standard Secret volume mechanism.
+- When a Secret is marked `immutable`, `data` cannot be modified; rotation typically requires creating a new Secret and updating the reference.
+- If the application holds onto an old file descriptor or caches the credential, even when the new file appears, the process may continue using the old value.
 
-### 5.4. Secret để kéo image
+### 5.4. Secrets for Pulling Images
 
-`imagePullSecrets` nằm ở **Pod spec** (hoặc có thể được thiết lập qua ServiceAccount để Pod sử dụng theo cơ chế tương ứng). Kubelet dùng credential này để xác thực với registry khi cần kéo image.
+`imagePullSecrets` lives in the **Pod spec** (or can be configured via a ServiceAccount for Pods to inherit through the corresponding mechanism). Kubelet uses these credentials to authenticate with a registry when pulling an image.
 
 ~~~yaml
 spec:
@@ -389,100 +389,100 @@ spec:
       image: registry.example.com/team/app:1.0.0
 ~~~
 
-Không trộn `imagePullSecrets` với `env` hay `volumeMounts`: cái đầu là credential phục vụ **image pulling**, hai cách sau cấp dữ liệu cho tiến trình ứng dụng. Khi `ImagePullBackOff`, phải điều tra registry, image, token scope, network/TLS và Events, không mặc định lỗi Pod application.
+Do not mix up `imagePullSecrets` with `env` or `volumeMounts`: the first provides credentials for **image pulling**, while the latter two supply data to the application process. On `ImagePullBackOff`, investigate the registry, image, token scope, network/TLS, and Events rather than assuming an application Pod bug.
 
-### 5.5. Tính tùy chọn và lỗi thiếu key
+### 5.5. Optionality and Missing-Key Errors
 
-Nếu Pod tham chiếu Secret hoặc một key bắt buộc nhưng không tồn tại, container có thể không được tạo đúng cách; Events sẽ cho biết lý do (ví dụ cấu hình thiếu). Cờ `optional: true` ở những vị trí được hỗ trợ có thể cho phép thiếu Secret/key, nhưng **không nên dùng** để che một credential thật sự bắt buộc cho startup.
+If a Pod references a Secret or required key that does not exist, the container may fail to be created properly; Events will indicate the reason (such as missing configuration). The `optional: true` flag where supported can allow a missing Secret or key, but **should not be used** to mask a credential that is genuinely required for startup.
 
-Đối với Secret được cập nhật sau khi Pod chạy, không có bảo đảm mọi controller bên ngoài (Ingress, CSI, operator) tự reload giống Secret volume. Luôn đọc tài liệu của **thành phần tiêu thụ**.
+When a Secret is updated while a Pod is running, there is no guarantee that all external components (Ingress, CSI, operators) reload automatically the way a Secret volume does. Always check the documentation of the **consuming component**.
 
-## 6. Mô hình bảo mật: ai có thể nhìn thấy dữ liệu?
+## 6. Security Model: Who Can See the Data?
 
-### 6.1. Đọc Secret là đọc credential
+### 6.1. Reading a Secret Is Reading the Credential
 
-Secret chứa dữ liệu nhạy cảm ở dạng có thể khôi phục; người hoặc service account có quyền `get`/`list` Secret trong namespace thường có thể truy xuất các giá trị đó. **List permission** còn có thể lộ nhiều Secret cùng lúc. Không coi quy tắc đặt tên Secret hay Base64 là một lớp bảo vệ.
+A Secret holds sensitive data in a recoverable form; a user or service account with `get`/`list` Secret permissions in a namespace can generally retrieve those values. **`list` permission** can also expose many Secrets at once. Never treat Secret naming conventions or Base64 as a security layer.
 
 ~~~bash
-# Lệnh xem quyền, không hiển thị dữ liệu của Secret
+# Permission-check commands; they do not display Secret data
 kubectl auth can-i get secrets -n secrets-lab
 kubectl auth can-i list secrets -n secrets-lab
 kubectl auth can-i create pods -n secrets-lab
 kubectl auth can-i update secrets -n secrets-lab
 ~~~
 
-Khi RBAC cho phép tạo Pod trong namespace, một tác nhân có thể có cách **gián tiếp** tiếp cận Secret của namespace đó bằng cách tạo Pod tham chiếu Secret, ngay cả khi tác nhân không có quyền đọc Secret trực tiếp, tùy admission/security policy đang áp dụng. Vì vậy chỉ hạn chế `get secrets` mà cấp quyền tạo Pod tùy ý **chưa đủ** để tạo ranh giới bí mật mạnh.
+When RBAC allows creating Pods in a namespace, an actor may have an **indirect** way to access Secrets in that namespace by creating a Pod that references the Secret, even without direct read permission on Secrets, depending on active admission/security policies. Therefore, restricting `get secrets` alone while granting arbitrary Pod creation rights is **not enough** to establish a strong secret boundary.
 
-Áp dụng:
+Apply the following practices:
 
-- Namespace tách theo miền tin cậy phù hợp, không chỉ theo tên ứng dụng.
-- ServiceAccount riêng cho workload, quyền tối thiểu; nhiều ứng dụng **không cần quyền API để dùng Secret đã mount**.
-- Kiểm soát cả quyền `create/patch/update pods` và quyền sửa Deployment/StatefulSet, vì Pod template có thể được dùng để tham chiếu Secret.
-- Admission policy và các kiểm soát cluster giúp giới hạn image, runtime, namespace, mount, service account và truy cập mạng.
-- Bảo vệ `kubectl exec`/ephemeral debug containers, vì người có quyền gắn vào container hoặc chạy lệnh phù hợp có thể đọc môi trường và file đã mount.
+- Separate namespaces by appropriate trust boundaries, not just by application name.
+- Use dedicated ServiceAccounts for workloads with least privilege; many applications **do not need API permissions to use mounted Secrets**.
+- Control both `create/patch/update pods` and permissions to edit Deployments/StatefulSets, because Pod templates can be used to reference Secrets.
+- Use admission policies and cluster controls to restrict images, runtimes, namespaces, mounts, service accounts, and network access.
+- Protect `kubectl exec` and ephemeral debug containers, because anyone permitted to attach to a container or run commands inside it can read environment variables and mounted files.
 
-### 6.2. Encryption at rest: khác Base64
+### 6.2. Encryption at Rest: Different from Base64
 
-Kubernetes có cơ chế **encryption at rest** cho dữ liệu API được hỗ trợ, bao gồm Secret, khi quản trị viên cấu hình phù hợp. Trong cluster chưa bật cơ chế đó, Secret có thể được lưu ở etcd mà không được mã hóa ở tầng lưu trữ Kubernetes. Hệ thống cần xem xét:
+Kubernetes provides an **encryption at rest** mechanism for supported API resources, including Secrets, when properly configured by an administrator. In a cluster without this enabled, Secrets may be stored in etcd unencrypted at the Kubernetes storage layer. Systems should consider:
 
-1. EncryptionConfiguration và cơ chế mã hóa do API server hỗ trợ.
-2. Envelope encryption/KMS khi yêu cầu quản lý khóa tập trung.
-3. Quyền truy cập vào etcd, snapshot/backup, disk và hạ tầng control plane.
-4. Rotation của khóa mã hóa và quy trình re-encrypt theo chính sách.
-5. Audit truy cập API và bảo vệ log để không lưu credential ngoài ý muốn.
+1. `EncryptionConfiguration` and the encryption providers supported by the API server.
+2. Envelope encryption/KMS when centralized key management is required.
+3. Access permissions to etcd, snapshots/backups, disks, and control plane infrastructure.
+4. Encryption key rotation and re-encryption procedures per policy.
+5. API access auditing and log protection so credentials are not inadvertently captured.
 
-Mã hóa at rest bảo vệ dữ liệu khi lưu **trong phạm vi thiết kế**, không biến dữ liệu thành không thể đọc với những chủ thể có quyền API hợp lệ. Kubelet/container vẫn phải nhận được giá trị rõ để sử dụng.
+Encryption at rest protects stored data **within its design scope**; it does not make data unreadable to principals with valid API permissions. Kubelet and containers still must receive plaintext values to use them.
 
-### 6.3. Node và ứng dụng vẫn là bề mặt tấn công
+### 6.3. Nodes and Applications Remain Attack Surfaces
 
-Khi Pod cần Secret, kubelet trên node có cơ chế lấy và cung cấp dữ liệu cho Pod đó. Secret volume được hỗ trợ bằng cơ chế lưu trữ tạm trên node (thường RAM-backed), nhưng kẻ tấn công có quyền đặc quyền trên node hoặc quyền truy cập vào tiến trình vẫn có thể đọc dữ liệu phù hợp.
+When a Pod needs a Secret, kubelet on the node retrieves and supplies the data to that Pod. Secret volumes are backed by temporary storage on the node (commonly RAM-backed), yet an attacker with privileged access on the node or access to the process can still read the relevant data.
 
-Một số rủi ro:
+Common risks:
 
-| Đường lộ lọt | Ví dụ | Biện pháp |
+| Leak Vector | Example | Mitigation |
 |---|---|---|
-| Source control | Commit YAML `stringData.password` thật | Dùng hệ thống cấp phát bí mật/secret scanning, không lưu plaintext trong Git. |
-| Terminal và CI | `--from-literal=password=...` được lưu shell history, process args hoặc pipeline logs | Ưu tiên file protected/stdin hoặc tích hợp vault/CI secret store; không bật shell trace. |
-| Log ứng dụng | In tất cả env để debug | Redact/không log credential, kiểm tra framework và lỗi exception. |
-| Container debug | Người có quyền exec đọc env hoặc Secret volume | RBAC tối thiểu, admission/runtime policy, audit và giới hạn debug. |
-| Node | Process đặc quyền đọc memory/mount | Cứng hóa node, giới hạn privileged/hostPath, kiểm soát root và kubelet access. |
-| API/etcd backup | Secret trích qua `get -o yaml` hoặc snapshot | Mã hóa at rest, bảo vệ backup, giới hạn quyền đọc và audit. |
-| File tạo tạm | Copy PEM/private key vào thư mục chung | Tệp nguồn giới hạn quyền, dọn an toàn, không đóng gói vào image. |
+| Source control | Committing YAML with real `stringData.password` | Use secret provisioning systems and secret scanning; never store plaintext in Git. |
+| Terminal and CI | `--from-literal=password=...` saved in shell history, process args, or pipeline logs | Prefer protected files/stdin or vault/CI secret stores; do not enable shell tracing. |
+| Application logs | Printing all env vars for debugging | Redact/do not log credentials; inspect frameworks and exception handlers. |
+| Container debugging | Someone with `exec` access reading env or Secret volumes | Least-privilege RBAC, admission/runtime policies, auditing, and debug restrictions. |
+| Node | Privileged process reading memory/mounts | Harden nodes, restrict `privileged`/`hostPath`, control root and kubelet access. |
+| API/etcd backups | Extracting Secrets via `get -o yaml` or snapshots | Encryption at rest, protect backups, restrict read access, and audit. |
+| Temporary files | Copying PEM/private keys into shared directories | Restrict source file permissions, clean up securely, never bake into images. |
 
-**Không dùng Secret như cơ chế truyền dữ liệu tùy ý giữa các nhóm không tin cậy trong cùng namespace.** Namespace/RBAC/Pod access cần được thiết kế đồng bộ với mức nhạy cảm của dữ liệu.
+**Do not use Secrets as an arbitrary data-passing mechanism across untrusted groups in the same namespace.** Namespaces, RBAC, and Pod access must be designed cohesively with data sensitivity.
 
-## 7. Vòng đời: tạo, cập nhật, rotate và thu hồi
+## 7. Lifecycle: Create, Update, Rotate, and Revoke
 
-Secret thường không tồn tại độc lập mà gắn với **vòng đời credential** tại một hệ thống nguồn:
+A Secret rarely exists in isolation; it is tied to the **credential lifecycle** at a source system:
 
 ~~~mermaid
 flowchart LR
-    A["Cấp credential<br/>phạm vi và TTL"]
-    B["Đưa vào cluster<br/>quy trình an toàn"]
-    C["Pod/controller<br/>dùng Secret"]
-    D["Xoay vòng<br/>cấp phiên bản mới"]
-    E["Xác minh workload<br/>đã dùng phiên bản mới"]
-    F["Thu hồi credential cũ<br/>sau thời gian chuyển tiếp"]
+    A["Issue credential<br/>scope and TTL"]
+    B["Deliver to cluster<br/>secure workflow"]
+    C["Pod/controller<br/>consumes Secret"]
+    D["Rotate<br/>issue new version"]
+    E["Verify workload<br/>uses new version"]
+    F["Revoke old credential<br/>after transition period"]
     A --> B --> C --> D --> E --> F
 ~~~
 
-### 7.1. Đổi dữ liệu Secret không có nghĩa mọi ứng dụng đã nhận giá trị mới
+### 7.1. Changing Secret Data Does Not Mean Every App Has the New Value
 
-| Cách tiêu thụ | Khi Secret được cập nhật | Việc cần làm |
+| Consumption Method | When Secret Is Updated | Action Needed |
 |---|---|---|
-| `env.valueFrom.secretKeyRef` | Environment variable hiện có của container **không tự thay đổi** | Rollout/restart Pod có kiểm soát hoặc cơ chế tự lấy credential khác. |
-| `envFrom.secretRef` | Tương tự env: giá trị đã nạp không đổi cho tiến trình đang chạy | Thay thế/restart Pod theo chiến lược có kiểm soát. |
-| Secret volume thông thường | Kubelet có thể cập nhật file **sau một độ trễ** | Ứng dụng phải đọc lại hoặc reload file; kiểm tra propagation. |
-| Secret volume dùng `subPath` | Không nhận cập nhật động như volume mount bình thường | Tránh subPath nếu cần rotation tự động; thay Pod khi cần. |
-| `imagePullSecrets` | Dùng khi cần pull image/đăng nhập registry | Kiểm tra lần pull mới và cấp quyền registry; Pod đang chạy không cần pull lại chỉ vì Secret đổi. |
-| TLS Secret dùng bởi Ingress/controller | Phụ thuộc khả năng watch/reload của controller | Kiểm tra tài liệu controller, chứng chỉ đang phục vụ thực tế và thời điểm hết hạn. |
-| Projected service account token | Kubelet có thể refresh token khi cần theo cơ chế TokenRequest | Ứng dụng/client phải đọc lại token đúng cách; không giữ token quá hạn trong cache. |
+| `env.valueFrom.secretKeyRef` | Existing container environment variables **do not change automatically** | Controlled Pod rollout/restart or another credential-fetching mechanism. |
+| `envFrom.secretRef` | Same as `env`: loaded values do not change for running processes | Controlled Pod replacement/restart. |
+| Standard Secret volume | Kubelet may update files **after a delay** | App must re-read or reload the file; verify propagation. |
+| Secret volume using `subPath` | Does not receive dynamic updates like a normal volume mount | Avoid `subPath` if automatic rotation is needed; replace Pod as needed. |
+| `imagePullSecrets` | Used when pulling images / authenticating with registry | Check subsequent pulls and registry permissions; running Pods do not re-pull just because the Secret changed. |
+| TLS Secret used by Ingress/controller | Depends on the controller's watch/reload capability | Check controller documentation, live served certificate, and expiration time. |
+| Projected service account token | Kubelet can refresh the token as needed via TokenRequest | App/client must re-read the token properly; do not cache expired tokens. |
 
-Đừng chỉ nhìn `kubectl get secret` để kết luận rotation thành công. Cần kiểm tra **nguồn credential**, **Pod/ứng dụng thực tế** và **thời điểm thu hồi khóa cũ**. Nếu thu hồi quá sớm, những Pod chưa reload có thể ngừng hoạt động; nếu thu hồi quá muộn, khóa cũ vẫn là một bề mặt rủi ro.
+Do not look solely at `kubectl get secret` to conclude rotation succeeded. You must verify the **credential source**, the **actual Pods/applications**, and **when the old key is revoked**. Revoking too early can break Pods that have not reloaded yet; revoking too late leaves the old key as an active risk surface.
 
 ### 7.2. `immutable: true`
 
-Với Secret có dữ liệu **không cần thay đổi** trong vòng đời, có thể dùng:
+For Secrets whose data **should not change** during their lifecycle, you can use:
 
 ~~~yaml
 apiVersion: v1
@@ -496,29 +496,29 @@ stringData:
   token: "DEMO_ONLY_IMMUTABLE_V1"
 ~~~
 
-Khi `immutable: true` được thiết lập, dữ liệu Secret không thể được sửa tại chỗ; cũng không thể chỉ đổi lại `immutable` thành `false` để bỏ ràng buộc. Với rotation, tạo **Secret mới có tên khác** (ví dụ `demo-immutable-v2`), cập nhật các reference của Pod/Deployment và rollout có kiểm soát.
+When `immutable: true` is set, the Secret data cannot be modified in place; nor can you simply flip `immutable` back to `false` to lift the constraint. For rotation, create a **new Secret with a different name** (for example, `demo-immutable-v2`), update Pod/Deployment references, and perform a controlled rollout.
 
-Không mặc định xóa rồi tạo lại **cùng tên** sẽ tự cập nhật mọi container/volume đang dùng một Secret immutable cũ. Kubelet và Pod đã tồn tại có thể tiếp tục dùng dữ liệu cũ; cần kế hoạch thay Pod. Tính immutable có thể giảm một số chi phí watch và tránh sửa nhầm, nhưng không thay quản trị credential.
+Do not assume that deleting and recreating an immutable Secret **with the same name** will automatically update all containers/volumes using the old Secret. Kubelet and existing Pods may continue using the old data; plan Pod replacement. Immutability can reduce watch overhead and prevent accidental edits, but it does not replace credential governance.
 
-### 7.3. Giảm thời gian sống của credential
+### 7.3. Shorten Credential Lifetimes
 
-Khi có thể, ưu tiên:
+Whenever possible, prefer:
 
-- Workload identity/federation thay vì lưu access key lâu dài.
-- Credential chỉ có quyền cần thiết, scope theo dịch vụ và môi trường.
-- Token ngắn hạn được refresh tự động, có đường thu hồi/đối soát.
-- Cơ chế Secret manager/KMS và controller được quản trị để đồng bộ dữ liệu vào Kubernetes khi thực sự cần.
-- Image pull credential read-only theo registry/repository.
+- Workload identity/federation instead of storing long-lived access keys.
+- Credentials with only required permissions, scoped by service and environment.
+- Short-lived tokens refreshed automatically with revocation/reconciliation paths.
+- Managed secret managers/KMS and controllers to sync data into Kubernetes only when truly needed.
+- Read-only image pull credentials scoped per registry/repository.
 
-**External Secrets Operator**, **Secrets Store CSI Driver**, **Sealed Secrets** và các giải pháp tương tự là các **thành phần bổ sung**, không phải cách mọi cluster Kubernetes mặc định hoạt động. Chúng có các đặc tính bảo mật khác nhau; ví dụ có giải pháp đồng bộ thành **Kubernetes Secret** còn giải pháp khác mount trực tiếp từ kho bí mật ngoài. Phải hiểu điểm lưu plaintext, quyền provider, quy trình rotation và xử lý mất kết nối.
+**External Secrets Operator**, **Secrets Store CSI Driver**, **Sealed Secrets**, and similar solutions are **add-on components**, not how every Kubernetes cluster works by default. They have different security properties; for instance, some sync into **Kubernetes Secrets** while others mount directly from an external secret store. You must understand where plaintext resides, provider permissions, rotation flows, and disconnect handling.
 
-## 8. Thực hành an toàn: Secret giả và Pod tiêu thụ
+## 8. Safe Hands-On Practice: Dummy Secret and Consumer Pod
 
-**Mục tiêu:** tạo một Secret kiểu `Opaque` với **dữ liệu giả**, cho một Pod đọc qua env và file, quan sát cấu trúc mà không in credential. Không sử dụng password, token, chứng chỉ hoặc registry credential thật.
+**Goal:** create an `Opaque` Secret with **dummy data**, have a Pod read it via env and file, and inspect the structure without printing credentials. Do not use real passwords, tokens, certificates, or registry credentials.
 
-**Chuẩn bị:** có cluster lab (kind, minikube hoặc cluster thử nghiệm được cấp), `kubectl`, kubeconfig đúng, quyền tạo namespace, Secret và Pod. Nếu không có quyền tạo namespace, sử dụng namespace lab được cấp **sau khi** điều chỉnh tất cả manifest/lệnh; không lấy namespace production làm nơi học.
+**Prerequisites:** a lab cluster (`kind`, `minikube`, or an assigned test cluster), `kubectl`, the right kubeconfig, and permissions to create a namespace, Secret, and Pod. If you cannot create namespaces, use an assigned lab namespace **after** adjusting all manifests/commands; never use a production namespace for learning.
 
-### Bước 1 — Xác minh context và quyền
+### Step 1 — Verify Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -526,7 +526,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu context đúng cluster thử nghiệm và được phép, tạo namespace riêng:
+If the context points to the right test cluster and is authorized, create a dedicated namespace:
 
 ~~~bash
 kubectl create namespace secrets-lab
@@ -534,11 +534,11 @@ kubectl auth can-i create secrets -n secrets-lab
 kubectl auth can-i create pods -n secrets-lab
 ~~~
 
-**Dừng trước khi ghi** nếu thấy context sai hoặc chính sách không cho phép. `kubectl auth can-i` chỉ đánh giá quyền được mô tả; admission policy, quota hoặc cấu hình cluster vẫn có thể từ chối thao tác.
+**Stop before writing** if the context is wrong or policy forbids it. `kubectl auth can-i` only evaluates described RBAC permissions; admission policies, quotas, or cluster configuration can still reject the operation.
 
-### Bước 2 — Tạo Secret chỉ chứa giá trị giả
+### Step 2 — Create a Secret Containing Only Dummy Values
 
-Lưu thành file `lab-secret.yaml` trên máy lab:
+Save as `lab-secret.yaml` on your lab machine:
 
 ~~~yaml
 apiVersion: v1
@@ -554,7 +554,7 @@ stringData:
   api-token: "DEMO_ONLY_NOT_A_REAL_TOKEN"
 ~~~
 
-Xem trước và áp dụng:
+Preview and apply:
 
 ~~~bash
 kubectl apply --dry-run=server -f lab-secret.yaml
@@ -563,11 +563,11 @@ kubectl -n secrets-lab get secrets
 kubectl -n secrets-lab describe secret lab-credentials
 ~~~
 
-Đọc `Type`, `Data`, tên key và kích thước trong `describe`; đừng xuất toàn bộ Secret ra terminal vì các lệnh như `get -o yaml` sẽ chứa dữ liệu Base64 có thể giải mã. Vì ở lab chỉ có giá trị giả, bạn có thể học định dạng mà không gây lộ credential thật.
+Check `Type`, `Data`, key names, and sizes in `describe`; avoid dumping the whole Secret to the terminal because commands like `get -o yaml` contain decodable Base64 data. Because the lab only uses dummy values, you can learn the format without risking exposure of real credentials.
 
-### Bước 3 — Tạo Pod đọc Secret qua hai cơ chế
+### Step 3 — Create a Pod Reading the Secret via Both Mechanisms
 
-Lưu thành `lab-pod.yaml`:
+Save as `lab-pod.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -624,7 +624,7 @@ spec:
             path: token
 ~~~
 
-Pod dùng `DEMO_USER`/`DEMO_TOKEN` từ `secretKeyRef` và mount cùng key `api-token` dưới dạng file `/run/credentials/token`. Script chỉ kiểm tra **sự tồn tại**, không log nội dung. `automountServiceAccountToken: false` tránh tự cấp token Kubernetes API không cần thiết cho Pod lab.
+The Pod uses `DEMO_USER`/`DEMO_TOKEN` from `secretKeyRef` and mounts the same `api-token` key as `/run/credentials/token`. The script only checks for **existence**, never logging the contents. `automountServiceAccountToken: false` avoids automatically mounting an unnecessary Kubernetes API token for the lab Pod.
 
 ~~~bash
 kubectl apply --dry-run=server -f lab-pod.yaml
@@ -634,17 +634,17 @@ kubectl -n secrets-lab wait --for=condition=Ready pod/demo-consumer --timeout=12
 kubectl -n secrets-lab logs pod/demo-consumer -c app
 ~~~
 
-Kết quả mong đợi khi Pod chạy và script kiểm tra thành công:
+Expected output when the Pod runs and the check script succeeds:
 
 ~~~text
 PASS: env and mounted secret file exist; values not printed
 ~~~
 
-Trong ví dụ Pod ngủ khoảng hai phút rồi exit `0`; nếu đọc log hoặc `wait` sau khi nó đã hoàn tất, condition Ready có thể không còn phù hợp để quan sát. Khi đó xem `status.containerStatuses` và logs thay vì chạy lại toàn bộ. Nếu Pod Pending, ContainerCreating hoặc có lỗi mount, dùng `describe pod` và Events.
+In the example, the Pod sleeps for about two minutes and then exits `0`; if you read logs or `wait` after it has completed, the `Ready` condition may no longer apply. In that case, inspect `status.containerStatuses` and logs instead of re-running everything. If the Pod is `Pending`, `ContainerCreating`, or has a mount error, use `describe pod` and Events.
 
-### Bước 4 — Chẩn đoán thiếu Secret/key mà không lộ nội dung
+### Step 4 — Diagnose a Missing Secret/Key Without Exposing Contents
 
-Các lệnh an toàn hơn để điều tra cấu trúc:
+Safer commands for structural investigation:
 
 ~~~bash
 kubectl -n secrets-lab describe secret lab-credentials
@@ -653,11 +653,11 @@ kubectl -n secrets-lab get events --sort-by=.lastTimestamp
 kubectl -n secrets-lab get pod demo-consumer -o wide
 ~~~
 
-Nếu `secretKeyRef.key` trong Pod không trùng tên key của Secret, container có thể chưa được khởi động vì không lấy được cấu hình. Nếu Secret nằm ở namespace khác, reference bằng tên không tự đi qua namespace ấy. Nếu key tồn tại nhưng script vẫn lỗi, kiểm tra path mount, chế độ file, environment variable name và script, **không in credential thật để debug**.
+If `secretKeyRef.key` in the Pod does not match a key name in the Secret, the container may fail to start because configuration cannot be retrieved. If the Secret is in another namespace, referencing it by name will not cross namespace boundaries. If the key exists yet the script still fails, check the mount path, file permissions, environment variable name, and script—**never print real credentials to debug**.
 
-### Bước 5 — Xem khác biệt giữa env và volume khi rotation
+### Step 5 — Observe the Difference Between env and Volume During Rotation
 
-Với **giá trị giả của lab**, bạn có thể sửa `lab-secret.yaml` thành:
+With the **lab's dummy values**, you can edit `lab-secret.yaml` to:
 
 ~~~yaml
 stringData:
@@ -665,125 +665,125 @@ stringData:
   api-token: "DEMO_ONLY_ROTATED_V2"
 ~~~
 
-Đây là **trích đoạn cần thay bên trong Secret hiện có**, không phải một manifest độc lập. Sau đó chạy:
+This is an **excerpt to replace inside the existing Secret**, not a standalone manifest. Then run:
 
 ~~~bash
 kubectl apply -f lab-secret.yaml
 kubectl -n secrets-lab describe secret lab-credentials
 ~~~
 
-Nếu Pod vẫn chạy, Secret volume thông thường có thể được kubelet làm mới sau một khoảng trễ, còn biến môi trường `DEMO_TOKEN` đã nhận khi container khởi động **không tự đổi**. Bài lab không yêu cầu in hoặc so sánh giá trị; hãy hiểu hành vi theo cơ chế. Với ứng dụng thật, phải có probe/metric hoặc khả năng kiểm tra phiên bản credential không làm lộ giá trị.
+If the Pod is still running, the standard Secret volume may be refreshed by kubelet after a delay, while the `DEMO_TOKEN` environment variable received at container startup **does not change automatically**. This lab does not ask you to print or compare values; understand the behavior from the underlying mechanics. For real applications, use probes/metrics or non-sensitive credential version checks that do not expose values.
 
-Do `stringData` là trường write-only và không hoạt động tốt với SSA, quy trình rotation production cần tuân theo công cụ quản lý cấu hình của tổ chức. Không biến ví dụ lab thành cách lưu plaintext thật trong Git.
+Because `stringData` is write-only and does not work well with SSA, production rotation workflows must follow your organization's configuration management tooling. Do not turn a lab example into a habit of storing real plaintext in Git.
 
-### Bước 6 — Dọn dẹp
+### Step 6 — Cleanup
 
-Xác nhận lại context và namespace trước khi xóa:
+Re-verify the context and namespace before deleting:
 
 ~~~bash
 kubectl config current-context
 kubectl -n secrets-lab get pods,secrets
 ~~~
 
-Chỉ nếu `secrets-lab` do bạn tạo riêng cho bài học và **không có dữ liệu/workload của người khác**:
+Only if `secrets-lab` was created specifically by you for this lesson and **contains no one else's data or workloads**:
 
 ~~~bash
 kubectl delete namespace secrets-lab
 ~~~
 
-Xóa namespace sẽ yêu cầu xóa toàn bộ tài nguyên namespaced bên trong. Với credential thật, xóa Secret khỏi cluster **không thay thế việc thu hồi credential ở nguồn** nếu khóa đã từng được sử dụng hoặc có nguy cơ lộ.
+Deleting a namespace deletes all namespaced resources inside it. For real credentials, deleting a Secret from the cluster **does not replace revoking the credential at the source** if the key was ever used or at risk of exposure.
 
-## 9. Chẩn đoán theo kiểu Secret và đường tiêu thụ
+## 9. Diagnosing by Secret Type and Consumption Path
 
-| Dấu hiệu | Nguyên nhân cần nghĩ tới | Hướng xác minh |
+| Symptom | Likely Causes | Verification Steps |
 |---|---|---|
-| API từ chối Secret TLS | Thiếu `tls.crt` hoặc `tls.key`, dữ liệu sai cấu trúc | Kiểm tra keys và kiểu, xác minh file cert/key trước khi tạo. |
-| Ingress vẫn không phục vụ HTTPS | Secret sai namespace/tên, controller không đọc được, DNS hoặc chứng chỉ không phù hợp | `describe ingress`, Events và log controller được cấp quyền. |
-| Pod `ImagePullBackOff` dù đã tạo registry Secret | Secret sai namespace, `imagePullSecrets` chưa tham chiếu, auth/token scope lỗi, registry inaccessible | `describe pod`, `ServiceAccount`, tên image, registry và network. |
-| Pod không tạo container vì thiếu key | `secretKeyRef`/Secret volume tham chiếu key không tồn tại hoặc Secret chưa tạo | `describe pod`, `describe secret`, kiểm tra tên/namespace. |
-| Secret đã đổi nhưng ứng dụng vẫn dùng mật khẩu cũ | Env không tự refresh, ứng dụng cache credential hoặc mount `subPath` | Đường tiêu thụ, lịch rollout, cơ chế reload của ứng dụng. |
-| Secret volume đã cập nhật mà TLS endpoint vẫn cũ | Controller không tự reload hoặc giữ TLS session/config cũ | Kiểm tra tài liệu controller, chứng chỉ đang phục vụ và trạng thái reconciliation. |
-| ServiceAccount token hết hạn | Ứng dụng cache token, token TTL/audience không phù hợp | Kiểm tra projected token, client reload và RBAC, không chuyển sang token legacy lâu dài tùy tiện. |
-| Secret được tạo nhưng ứng dụng Unauthorized | Credential không đúng, bị thu hồi hoặc scope thiếu | Xác minh credential ở nguồn và chính sách quyền; type chỉ mô tả dữ liệu. |
-| `Forbidden` khi đọc Secret | RBAC không cho phép verb/resource/namespace | `kubectl auth can-i` với đúng context, ServiceAccount và namespace. |
-| `data` hiển thị Base64 gây hiểu nhầm “đã mã hóa” | Base64 chỉ là biểu diễn byte | Không xem đó là bảo mật; rà lại RBAC và encryption at rest. |
-| Secret bị ghi đè sau khi patch | GitOps/operator/ExternalSecret controller đang reconcile | Xem nguồn quản lý, field ownership, policy và quá trình sync. |
-| Không thể sửa Secret có `immutable: true` | Dữ liệu được khóa bất biến | Cấp Secret tên mới, đổi Pod reference và rollout. |
-| Secret quá lớn hoặc quota vượt ngưỡng | Kích thước Secret > giới hạn, giới hạn namespace | Dùng hệ thống lưu trữ/cấu hình khác cho file lớn, giảm phạm vi dữ liệu. |
+| API rejects TLS Secret | Missing `tls.crt` or `tls.key`, malformed data | Check keys and type; validate cert/key files before creation. |
+| Ingress still does not serve HTTPS | Wrong Secret namespace/name, controller cannot read it, DNS or cert mismatch | `describe ingress`, Events, and authorized controller logs. |
+| Pod `ImagePullBackOff` despite registry Secret | Secret in wrong namespace, `imagePullSecrets` not referenced, auth/token scope error, unreachable registry | `describe pod`, `ServiceAccount`, image name, registry, and network. |
+| Pod fails to create container due to missing key | `secretKeyRef`/Secret volume references nonexistent key or Secret not yet created | `describe pod`, `describe secret`, verify names/namespace. |
+| Secret changed but app still uses old password | Env does not auto-refresh, app caches credentials, or `subPath` mount used | Consumption path, rollout schedule, application reload logic. |
+| Secret volume updated but TLS endpoint still serves old cert | Controller does not auto-reload or retains old TLS sessions/config | Check controller documentation, live served cert, and reconciliation status. |
+| ServiceAccount token expired | App caches token, unsuitable token TTL/audience | Check projected token, client reload, and RBAC; do not revert arbitrarily to static legacy tokens. |
+| Secret created but app gets Unauthorized | Invalid/revoked credentials or insufficient scope | Verify credentials at source and permission policy; `type` only describes data. |
+| `Forbidden` when reading Secret | RBAC does not allow verb/resource/namespace | `kubectl auth can-i` with the right context, ServiceAccount, and namespace. |
+| `data` shows Base64 causing misconception of "encrypted" | Base64 is merely byte encoding | Do not treat it as security; review RBAC and encryption at rest. |
+| Secret overwritten after patch | GitOps/operator/ExternalSecret controller is reconciling | Check managing source, field ownership, policy, and sync loop. |
+| Cannot edit Secret with `immutable: true` | Data is locked as immutable | Provision a newly named Secret, update Pod references, and roll out. |
+| Secret too large or quota exceeded | Secret size > limit or namespace quota hit | Use another storage/config system for large files; reduce data footprint. |
 
-### Quy trình khắc phục có kiểm soát
+### Controlled Troubleshooting Workflow
 
-1. **Xác định context và namespace**, không lấy credential ở môi trường khác để thử.
-2. **Xác định consumer**: Pod env, volume, registry pull, Ingress TLS hay controller ngoài.
-3. **Kiểm tra type/key/reference**, tập trung vào cấu trúc, không xuất nội dung nhạy cảm.
-4. **Kiểm tra quyền**: RBAC, ServiceAccount, policy và kết nối tới secret manager/registry.
-5. **Kiểm tra vòng đời**: Secret đã rotate, Pod đã restart/reload, controller có watch và xử lý thay đổi không.
-6. **Kiểm tra lỗi thực**: Events, Pod conditions, log ứng dụng đã redact và metric.
-7. **Phục hồi theo nguồn quản lý**, tránh sửa live nhiều lần trong lúc GitOps/Helm/operator đồng bộ lại.
+1. **Verify context and namespace**; never borrow credentials from another environment to test.
+2. **Identify the consumer**: Pod env, volume, registry pull, Ingress TLS, or external controller.
+3. **Check type/key/reference**, focusing on structure without printing sensitive values.
+4. **Check permissions**: RBAC, ServiceAccount, policies, and connectivity to the secret manager/registry.
+5. **Check lifecycle**: whether the Secret rotated, whether Pods restarted/reloaded, and whether controllers watch and handle updates.
+6. **Inspect real errors**: Events, Pod conditions, redacted application logs, and metrics.
+7. **Remediate at the managing source** rather than repeatedly patching live objects while GitOps/Helm/operators overwrite them.
 
-## 10. Các nguyên tắc lựa chọn và quản trị Secret
+## 10. Principles for Secret Selection and Governance
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-- [ ] Phân loại dữ liệu: thật sự nhạy cảm hay chỉ là cấu hình thông thường.
-- [ ] Chọn `type` đúng hợp đồng tiêu thụ: `Opaque`, `tls`, `dockerconfigjson`, `basic-auth`, `ssh-auth` hoặc cơ chế token chuyên dụng.
-- [ ] Dùng đúng key bắt buộc; kiểm tra certificate, private key, Docker config, token format **tại nguồn**.
-- [ ] Không lưu plaintext credential hoặc Base64 của credential thật trong Git, code, image, ticket và pipeline logs.
-- [ ] Xác định namespace, ServiceAccount và RBAC tối thiểu; kiểm soát cả người có quyền tạo Pod/Deployment.
-- [ ] Kiểm tra encryption at rest, KMS và bảo vệ etcd backup theo chính sách hạ tầng.
-- [ ] Chỉ cấp đúng key cho đúng container, hạn chế `envFrom` không cần thiết.
-- [ ] Biết ứng dụng nhận Secret qua env, volume, image pull hay controller và cách nó nạp lại dữ liệu.
-- [ ] Có kế hoạch rotation và thời điểm thu hồi khóa cũ; kiểm thử trên staging trước khi áp dụng.
-- [ ] Nếu dùng `immutable`, tạo tên Secret có version và có quy trình đổi reference.
-- [ ] Ưu tiên credential ngắn hạn/workload identity khi khả thi.
-- [ ] Có metric/cảnh báo chứng chỉ sắp hết hạn, auth failure, đồng bộ Secret lỗi và Secret không được dùng.
-- [ ] Kiểm soát quyền debug/log và không để credential xuất hiện trong output của lệnh hỗ trợ.
+- [ ] Classify data: genuinely sensitive or just ordinary configuration.
+- [ ] Choose the `type` matching the consumption contract: `Opaque`, `tls`, `dockerconfigjson`, `basic-auth`, `ssh-auth`, or dedicated token mechanisms.
+- [ ] Use required keys accurately; validate certificates, private keys, Docker configs, and token formats **at the source**.
+- [ ] Never store plaintext credentials or Base64 of real credentials in Git, code, images, tickets, or pipeline logs.
+- [ ] Define least-privilege namespaces, ServiceAccounts, and RBAC; also control who can create Pods/Deployments.
+- [ ] Verify encryption at rest, KMS, and etcd backup protection per infrastructure policy.
+- [ ] Supply only the required keys to the right containers; avoid unnecessarily broad `envFrom`.
+- [ ] Know whether the app consumes the Secret via env, volume, image pull, or controller and how it reloads data.
+- [ ] Have a rotation plan and a revocation timeline for old keys; test in staging before applying.
+- [ ] If using `immutable`, use versioned Secret names and a reference-update workflow.
+- [ ] Prefer short-lived credentials / workload identity when feasible.
+- [ ] Maintain metrics/alerts for expiring certificates, auth failures, Secret sync errors, and unused Secrets.
+- [ ] Restrict debug/log access and prevent credentials from appearing in support command outputs.
 
-### So sánh những lựa chọn thường gặp
+### Comparing Common Options
 
-| Hoàn cảnh | Cách ưu tiên |
+| Scenario | Preferred Approach |
 |---|---|
-| Ứng dụng cần một token bí mật tĩnh nhỏ trong cluster lab | `Opaque` với key ứng dụng xác định; chỉ dùng token giả cho học tập. |
-| Production cần credential có rotation tự động | Secret manager và controller/CSI/workload identity phù hợp; kiểm tra ranh giới plaintext. |
-| Pod cần gọi Kubernetes API | ServiceAccount + RBAC tối thiểu + projected token ngắn hạn, không tạo legacy token tĩnh khi không cần. |
-| Private registry pull | Registry auth Secret `dockerconfigjson` hoặc credential provider/identity được hỗ trợ; quyền chỉ đọc. |
-| TLS termination | `kubernetes.io/tls` và controller được cấu hình; thiết lập cấp/renew cert phù hợp. |
-| Giá trị cấu hình công khai | ConfigMap hoặc cấu hình ứng dụng, không tăng Secret vô ích. |
+| App needs a small static secret token in a lab cluster | `Opaque` with application-defined keys; use dummy tokens only for learning. |
+| Production needing credentials with automatic rotation | Secret manager and appropriate controller/CSI/workload identity; verify plaintext boundaries. |
+| Pod needing to call the Kubernetes API | ServiceAccount + least-privilege RBAC + short-lived projected token; avoid creating static legacy tokens unnecessarily. |
+| Private registry pull | `dockerconfigjson` registry auth Secret or supported credential provider/identity; read-only scope. |
+| TLS termination | `kubernetes.io/tls` and configured controller; establish proper cert issuance/renewal. |
+| Public configuration values | ConfigMap or app configuration; do not inflate Secrets unnecessarily. |
 
-**Điểm trọng tâm:** Secret type giải quyết **định dạng và cách nhận biết dữ liệu**, còn bảo mật thực tế cần hệ thống kiểm soát cấp phát, lưu, đọc, rotate và thu hồi.
+**Core takeaway:** Secret types solve **formatting and data identification**, while real security requires systems governing issuance, storage, reading, rotation, and revocation.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Common Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`data` Base64 nghĩa là đã được mã hóa an toàn.” | Base64 chỉ encoding và có thể giải mã không cần khóa. |
-| “Secret an toàn tuyệt đối hơn ConfigMap mà không cần cấu hình thêm.” | Secret cần RBAC, encryption at rest, bảo vệ node và workflow. |
-| “Dùng type TLS là Kubernetes tự bật HTTPS.” | Cần Ingress/controller/ứng dụng tham chiếu và TLS cert hợp lệ. |
-| “`imagePullSecrets` cung cấp token đăng nhập cho app.” | Nó phục vụ image pulling; env/volume là luồng riêng. |
-| “Secret của namespace A có thể mount trực tiếp vào Pod namespace B.” | Pod và Secret thường phải cùng namespace; không có đường dẫn cross-namespace trực tiếp trong Pod spec. |
-| “Đổi Secret là mọi Pod nhận giá trị mới ngay.” | Env cần container restart; volume có độ trễ; ứng dụng/controller phải reload. |
-| “`stringData` nên dùng mặc định trong mọi GitOps server-side apply.” | `stringData` write-only và có hạn chế với SSA; không lưu credential thật trong Git. |
-| “Tạo Secret là đăng nhập registry/TLS chắc chắn thành công.” | Kubelet/controller vẫn cần network, scope, format và hợp đồng tiêu thụ đúng. |
-| “Cứ tạo service-account-token Secret để workload gọi API.” | Ưu tiên projected token/TokenRequest ngắn hạn theo cơ chế hiện đại. |
-| “`immutable: true` giúp credential rotate dễ hơn.” | Dữ liệu bị khóa, thường phải tạo Secret mới và đổi reference. |
-| “Không có `get secret` thì không ai đọc Secret được.” | Chủ thể có quyền tạo Pod/Pod template trong namespace có thể truy cập gián tiếp tùy policy. |
-| “Xóa Secret khỏi cluster cũng thu hồi credential ở nguồn.” | Phải revoke/rotate credential tại hệ thống cấp phát. |
+| "`data` Base64 means it is securely encrypted." | Base64 is only encoding and can be decoded without a key. |
+| "Secrets are completely safer than ConfigMaps without extra config." | Secrets require RBAC, encryption at rest, node protection, and secure workflows. |
+| "Using the TLS type makes Kubernetes automatically enable HTTPS." | An Ingress/controller/app reference and a valid TLS cert are still required. |
+| "`imagePullSecrets` provides login tokens for the app." | It serves image pulling; env/volumes are separate flows. |
+| "A Secret in namespace A can be mounted directly into a Pod in namespace B." | Pods and Secrets normally must be in the same namespace; there is no direct cross-namespace reference in Pod specs. |
+| "Updating a Secret makes all Pods receive the new value right away." | Env requires container restarts; volumes have propagation delays; apps/controllers must reload. |
+| "`stringData` should be used by default in all GitOps server-side apply." | `stringData` is write-only and has limitations with SSA; never store real credentials in Git. |
+| "Creating a Secret guarantees registry/TLS login will succeed." | Kubelet/controllers still need proper networking, scope, formatting, and consumption contracts. |
+| "Just create a `service-account-token` Secret for workloads calling the API." | Prefer modern short-lived projected tokens / TokenRequest. |
+| "`immutable: true` makes credential rotation easier." | Data is locked; typically you must create a new Secret and update references. |
+| "Without `get secret`, nobody can read the Secret." | Principals permitted to create Pods/Pod templates in the namespace may gain indirect access depending on policies. |
+| "Deleting a Secret from the cluster also revokes the credential at the source." | You must revoke/rotate the credential at the issuing system. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Khi nào nên dùng ConfigMap thay Secret, và một URL kết nối database chứa password thuộc loại nào?
-2. Phân biệt `Opaque`, `kubernetes.io/basic-auth` và `kubernetes.io/tls` theo cách consumer hiểu dữ liệu.
-3. Vì sao `ZGVtby1vbmx5` không phải một dạng encryption? Nếu file manifest chứa Base64 của token thật bị lộ, rủi ro là gì?
-4. `stringData` khác `data` thế nào về nhập liệu, lưu trữ và server-side apply?
-5. Với private registry, vì sao `imagePullSecrets` có mục đích khác `env.valueFrom.secretKeyRef`?
-6. Secret có `api-token`; khi nào nên dùng `env` với tên biến `DEMO_TOKEN` thay vì `envFrom`?
-7. Vì sao Kubernetes hiện đại ưu tiên projected ServiceAccount token hơn tạo Secret legacy `kubernetes.io/service-account-token`?
-8. Khi Secret volume thay đổi, vì sao một ứng dụng vẫn có thể dùng giá trị cũ? `subPath` ảnh hưởng thế nào?
-9. Secret bị đánh dấu `immutable: true`; bạn sẽ rotate credential thế nào mà không sửa dữ liệu tại chỗ?
-10. Vì sao chỉ cho phép `get secrets` với nhóm quản trị nhưng cho mọi developer tạo Pod tùy ý trong namespace vẫn có thể là rủi ro?
-11. Secret `kubernetes.io/tls` đã tồn tại nhưng HTTPS không hoạt động. Bạn kiểm tra những thành phần nào trước?
-12. Khi `ImagePullBackOff` xảy ra, bằng chứng nào giúp phân biệt registry credential sai với image/tag sai?
-13. Encryption at rest bảo vệ ranh giới nào, và vì sao nó không thay thế RBAC hoặc bảo vệ log?
-14. Khi rotate một credential production, tại sao không nên thu hồi khóa cũ ngay sau khi cập nhật Secret mà chưa xác nhận tất cả consumer đã nhận giá trị mới?
+1. When should you use a ConfigMap instead of a Secret, and which type does a database connection URL containing a password belong to?
+2. Distinguish `Opaque`, `kubernetes.io/basic-auth`, and `kubernetes.io/tls` by how consumers interpret the data.
+3. Why is `ZGVtby1vbmx5` not a form of encryption? If a manifest file containing Base64 of a real token is leaked, what is the risk?
+4. How does `stringData` differ from `data` regarding input, storage, and server-side apply?
+5. With a private registry, why does `imagePullSecrets` serve a different purpose from `env.valueFrom.secretKeyRef`?
+6. A Secret contains `api-token`; when should you use `env` with variable name `DEMO_TOKEN` instead of `envFrom`?
+7. Why does modern Kubernetes prefer projected ServiceAccount tokens over creating legacy `kubernetes.io/service-account-token` Secrets?
+8. When a Secret volume changes, why might an application still use the old value? How does `subPath` affect this?
+9. A Secret is marked `immutable: true`; how do you rotate the credential without modifying data in place?
+10. Why can granting `get secrets` only to admins while letting every developer create arbitrary Pods in a namespace still pose a risk?
+11. A `kubernetes.io/tls` Secret exists, yet HTTPS is not working. Which components do you check first?
+12. When `ImagePullBackOff` occurs, what evidence distinguishes bad registry credentials from a wrong image/tag?
+13. What boundary does encryption at rest protect, and why does it not replace RBAC or log protection?
+14. When rotating a production credential, why shouldn't you revoke the old key immediately after updating the Secret without confirming every consumer has received the new value?
 
-**Ghi nhớ:** chọn Secret dựa vào **loại credential và hợp đồng tiêu thụ**, không chỉ vì nó là chuỗi trông có vẻ bí mật. Dùng `Opaque` cho dữ liệu tùy ứng dụng, `tls` cho cert/key TLS, `dockerconfigjson` cho registry, các kiểu khác khi đúng mục đích; với service account, ưu tiên token ngắn hạn. Base64 không bảo mật dữ liệu. Sự an toàn đến từ **nguồn cấp phát, RBAC, encryption at rest, cách mount/nạp dữ liệu, rotation, kiểm soát log và thu hồi credential đúng lúc**.
+**Remember:** choose a Secret based on the **credential type and consumption contract**, not merely because a string looks secret. Use `Opaque` for app-specific data, `tls` for TLS certs/keys, `dockerconfigjson` for registries, and other types when appropriate; for service accounts, prefer short-lived tokens. Base64 does not secure data. Real security comes from **provisioning sources, RBAC, encryption at rest, how data is mounted/injected, rotation, log controls, and timely credential revocation**.

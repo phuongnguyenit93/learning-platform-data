@@ -1,39 +1,39 @@
-# Áp dụng tài nguyên Kubernetes theo collection hỗ trợ
+# Applying Kubernetes Resources with Supported Collections
 
-## 1. Tại sao dùng Ansible để quản lý tài nguyên Kubernetes?
+## 1. Why Use Ansible to Manage Kubernetes Resources?
 
-Kubernetes quản lý ứng dụng bằng các tài nguyên khai báo như `Namespace`, `ConfigMap`, `Deployment`, `Service`, `Ingress` và `Secret`. Mỗi tài nguyên có `apiVersion`, `kind`, `metadata` và thường có `spec` mô tả trạng thái mong muốn. Kubernetes liên tục đối chiếu trạng thái thực tế với trạng thái mong muốn để thực hiện các thay đổi tương ứng.
+Kubernetes manages applications via declarative resources such as `Namespace`, `ConfigMap`, `Deployment`, `Service`, `Ingress`, and `Secret`. Each resource has `apiVersion`, `kind`, `metadata`, and usually a `spec` describing desired state. Kubernetes continuously reconciles live state toward desired state to perform corresponding changes.
 
-Ansible có thể trở thành lớp điều phối bên ngoài Kubernetes: chuẩn bị cấu hình theo môi trường, lấy bí mật từ hệ thống được phê duyệt, áp dụng manifests, đợi rollout và xác minh kết quả. Với collection **`kubernetes.core`**, ta dùng `kubernetes.core.k8s` để tạo, cập nhật hoặc xóa tài nguyên và `kubernetes.core.k8s_info` để đọc tài nguyên từ API server.
+Ansible can act as an orchestration layer outside Kubernetes: preparing per-environment configs, pulling secrets from approved stores, applying manifests, waiting for rollouts, and verifying outcomes. Using the **`kubernetes.core`** collection, we use `kubernetes.core.k8s` to create, update, or delete resources and `kubernetes.core.k8s_info` to read resources from the API server.
 
-Ví dụ: nhóm DevOps triển khai ứng dụng web `catalog-demo` lên cluster lab, gồm một `ConfigMap`, một `Deployment` hai replicas và một `Service`. Khi thay đổi image, Ansible cập nhật `Deployment`; Kubernetes thực hiện rollout. Ansible tiếp tục kiểm tra readiness trước khi báo thành công. Quá trình này kết hợp inventory, playbook, biến Jinja2, collections và bước kiểm tra trước khi thay đổi, phù hợp mục tiêu của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`.
+Example: a DevOps team deploys the `catalog-demo` web application to a lab cluster, comprising a `ConfigMap`, a two-replica `Deployment`, and a `Service`. When changing the image, Ansible updates the `Deployment`; Kubernetes executes the rollout. Ansible continues checking readiness before reporting success. This workflow combines inventories, playbooks, Jinja2 variables, collections, and pre-change validation, aligning with module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Chọn đúng collection và phân biệt `kubernetes.core.k8s`, `kubernetes.core.k8s_info` với các module liên quan.
-2. Chuẩn bị Python dependencies, kubeconfig, context và quyền RBAC trên máy chạy Ansible.
-3. Viết playbook khai báo manifests ngay trong YAML hoặc đọc manifests từ tệp/Jinja2.
-4. So sánh `state: present`, `apply: true`, Server-Side Apply và cách xử lý conflict.
-5. Đợi `Deployment` sẵn sàng và xác minh trạng thái thay vì chỉ dựa vào kết quả tạo tài nguyên.
-6. Thực hiện kiểm tra an toàn, giới hạn phạm vi và lập phương án rollback khi có sự cố.
+1. Select the right collection and distinguish `kubernetes.core.k8s`, `kubernetes.core.k8s_info`, and related modules.
+2. Prepare Python dependencies, kubeconfig, context, and RBAC permissions on the Ansible runner machine.
+3. Write playbooks declaring manifests inline in YAML or loading manifests from files/Jinja2 templates.
+4. Compare `state: present`, `apply: true`, Server-Side Apply, and conflict handling.
+5. Wait for `Deployment` readiness and verify status rather than relying solely on resource creation responses.
+6. Run safety checks, restrict scope, and plan rollbacks for incidents.
 
-> **Phân biệt hai bộ điều khiển:** Ansible gửi trạng thái mong muốn đến Kubernetes API. Kubernetes controllers tiếp tục đối chiếu và điều chỉnh tài nguyên sau khi Ansible kết thúc. Một task `k8s` thành công không nhất thiết nghĩa Pod đã Ready hoặc ứng dụng đáp ứng yêu cầu từ người dùng.
+> **Distinguish the two controllers:** Ansible submits desired state to the Kubernetes API. Kubernetes controllers keep reconciling and adjusting resources after Ansible finishes. A successful `k8s` task does not automatically mean Pods are Ready or the application serves user traffic.
 
-## 2. Collection và module cần sử dụng
+## 2. Collection and Modules to Use
 
-`kubernetes.core` là collection dành cho các thao tác Kubernetes trong hệ sinh thái Ansible. Nó **không được bảo đảm có sẵn chỉ vì đã cài `ansible-core`**.
+`kubernetes.core` is the Kubernetes automation collection in the Ansible ecosystem. It is **not guaranteed to be pre-installed simply because `ansible-core` is installed**.
 
-| Module | Mục đích chính | Khi nào chọn? |
+| Module | Primary Purpose | When to Choose? |
 | --- | --- | --- |
-| `kubernetes.core.k8s` | Tạo, cập nhật, patch hoặc xóa tài nguyên qua Kubernetes API | Áp dụng Deployment, Service, ConfigMap, Namespace, CRD/Custom Resource |
-| `kubernetes.core.k8s_info` | Đọc một hoặc nhiều tài nguyên, trả về `resources` | Xác minh namespace, trạng thái Deployment/Pod/Service và điều kiện rollout |
-| `kubernetes.core.k8s_json_patch` | Áp dụng thao tác JSON Patch có chỉ định đường dẫn | Thay đổi chính xác một phần của tài nguyên đã tồn tại; cân nhắc field ownership |
-| `kubernetes.core.helm` | Quản lý bản phát hành Helm chart | Khi đơn vị triển khai và vòng đời ứng dụng được quản lý bằng Helm |
+| `kubernetes.core.k8s` | Create, update, patch, or delete resources via Kubernetes API | Applying Deployment, Service, ConfigMap, Namespace, CRDs/Custom Resources |
+| `kubernetes.core.k8s_info` | Read one or more resources, returning `resources` | Verifying namespaces, Deployment/Pod/Service status, and rollout conditions |
+| `kubernetes.core.k8s_json_patch` | Apply path-specific JSON Patch operations | Precisely modifying part of an existing resource; consider field ownership |
+| `kubernetes.core.helm` | Manage Helm chart releases | When application packaging and lifecycle are managed with Helm |
 
-Ví dụ định danh:
+Identification example:
 
 ```yaml
-- name: Đọc các Deployment trong namespace lab
+- name: Read Deployments in lab namespace
   kubernetes.core.k8s_info:
     api_version: apps/v1
     kind: Deployment
@@ -41,7 +41,7 @@ Ví dụ định danh:
   register: deployments
 ```
 
-Tên `kubernetes.core.k8s_info` là **FQCN** (Fully Qualified Collection Name), giúp chỉ rõ module thuộc collection nào. Tài liệu module trên máy controller cho biết các option và phiên bản thực tế đang sử dụng:
+`kubernetes.core.k8s_info` is an **FQCN** (Fully Qualified Collection Name), explicitly identifying which collection owns the module. Module docs on the controller reveal exact options and the installed version:
 
 ```bash
 ansible --version
@@ -50,26 +50,26 @@ ansible-doc -t module kubernetes.core.k8s
 ansible-doc -t module kubernetes.core.k8s_info
 ```
 
-Không thay module bằng `ansible.builtin.command: kubectl apply ...` chỉ để tránh học API của collection. Gọi CLI đôi khi cần thiết cho tác vụ đặc thù, nhưng dễ bỏ qua các dữ liệu trả về, check mode, quản lý credential và cấu trúc idempotent mà module Ansible cung cấp.
+Do not replace modules with `ansible.builtin.command: kubectl apply ...` just to avoid learning the collection API. Shelling out to the CLI can occasionally fit edge cases, yet loses structured return values, check-mode integration, credential handling, and idempotency semantics provided by Ansible modules.
 
-## 3. Sơ đồ đường đi của một lần áp dụng tài nguyên
+## 3. Flow Diagram of a Resource Apply
 
 ```mermaid
 flowchart TD
-    A["Inventory/vars và manifest đã kiểm tra"] --> B["Playbook Ansible trên controller"]
+    A["Validated inventory/vars and manifests"] --> B["Ansible playbook on controller"]
     B --> C["kubernetes.core.k8s"]
     C --> D["Kubernetes Python client"]
     D --> E{"API server + TLS + RBAC + admission"}
-    E -->|Bị từ chối| X["Dừng: phân tích quyền/schema/conflict"]
-    E -->|Chấp nhận| F["Lưu desired state vào cluster"]
-    F --> G["Deployment controller tạo/cập nhật ReplicaSet"]
-    G --> H["Scheduler / kubelet tạo Pods"]
-    H --> I{"Readiness và rollout đạt?"}
-    I -->|Không| J["Điều tra / rollback"]
-    I -->|Có| K["k8s_info và kiểm tra xác nhận"]
+    E -->|Rejected| X["Stop: analyze permissions/schema/conflicts"]
+    E -->|Accepted| F["Persist desired state in cluster"]
+    F --> G["Deployment controller creates/updates ReplicaSet"]
+    G --> H["Scheduler / kubelet creates Pods"]
+    H --> I{"Readiness and rollout passed?"}
+    I -->|No| J["Investigate / rollback"]
+    I -->|Yes| K["k8s_info and verification checks"]
 ```
 
-`kubernetes.core.k8s` kết nối trực tiếp đến **Kubernetes API server** qua Python client. Module thường chạy ở controller hoặc execution environment, còn Kubernetes nodes thực hiện workload sau khi API server chấp nhận manifests. Vì vậy, ví dụ trong bài dùng:
+`kubernetes.core.k8s` connects directly to the **Kubernetes API server** via the Python client. The module usually runs on the controller or execution environment, while Kubernetes nodes execute workloads once the API server accepts manifests. Hence, examples here use:
 
 ```yaml
 hosts: localhost
@@ -77,19 +77,19 @@ connection: local
 gather_facts: false
 ```
 
-Ta không cần inventory riêng cho từng Kubernetes worker node để tạo một `Deployment`. Inventory/biến của Ansible vẫn hữu ích khi quản lý nhiều **cluster**, **context**, namespace và ứng dụng.
+You do not need an inventory listing every Kubernetes worker node to create a `Deployment`. Ansible inventories/variables remain helpful for managing multiple **clusters**, **contexts**, namespaces, and applications.
 
-## 4. Chuẩn bị môi trường trên controller
+## 4. Preparing the Controller Environment
 
-### 4.1. Cài collection và Python dependencies
+### 4.1. Installing the collection and Python dependencies
 
-Trên môi trường thử nghiệm, cài collection:
+In a test environment, install the collection:
 
 ```bash
 ansible-galaxy collection install kubernetes.core
 ```
 
-Theo tài liệu `kubernetes.core.k8s` hiện hành, Python environment **thực thi module** cần các thư viện như `kubernetes`, `PyYAML` và `jsonpatch`; yêu cầu phiên bản tối thiểu thay đổi theo collection. Ví dụ dùng một virtual environment đã cài `ansible-core`:
+Per current `kubernetes.core.k8s` documentation, the Python environment **executing the module** requires packages such as `kubernetes`, `PyYAML`, and `jsonpatch`; minimum versions vary by collection release. Example using a virtual environment with `ansible-core` installed:
 
 ```bash
 python -m pip install 'kubernetes>=24.2.0' 'PyYAML>=3.11' jsonpatch
@@ -97,24 +97,24 @@ python -m pip show kubernetes PyYAML jsonpatch
 ansible-doc -t module kubernetes.core.k8s
 ```
 
-Các mốc dependency trên chỉ minh họa theo tài liệu collection `kubernetes.core` hiện tại; trong hệ thống thực, cần chọn bộ phiên bản **tương thích và đã kiểm thử**, đồng thời pin chúng trong build environment. Một collection có thể yêu cầu Python cao hơn trên bản mới. Nếu chạy bằng Ansible Automation Platform hoặc containerized execution environment, dependencies phải có **trong image chạy module**, không phải cài ngẫu nhiên vào máy chủ Kubernetes.
+These dependency bounds merely illustrate current `kubernetes.core` collection docs; in production, select a **compatible, tested set of versions** and pin them in your build environment. Newer collection releases may require newer Python versions. When running on Ansible Automation Platform or a containerized execution environment, dependencies must exist **inside the image running the module**, never installed ad-hoc onto Kubernetes hosts.
 
-Một `requirements.yml` của Ansible có thể chỉ định collection:
+An Ansible `requirements.yml` can pin the collection:
 
 ```yaml
 ---
 collections:
   - name: kubernetes.core
-    version: "==6.6.0"  # Ví dụ pin bản đã chọn; xác minh tương thích trước khi dùng
+    version: "==6.6.0"  # Example pin of chosen version; verify compatibility before use
 ```
 
-Phiên bản trong ví dụ thể hiện cách **cố định bản phát hành**, không phải khuyến nghị dùng 6.6.0 cho mọi môi trường. `requirements.yml` không tự pin toàn bộ thư viện Python; hãy ghi nhận cả phiên bản `ansible-core`, Kubernetes Python client và execution environment.
+The version shown illustrates **pinning a release**, not a universal recommendation of 6.6.0 for every environment. `requirements.yml` does not automatically pin Python libraries; track exact versions of `ansible-core`, the Kubernetes Python client, and execution environments together.
 
-### 4.2. Kubeconfig, context và xác thực TLS
+### 4.2. Kubeconfig, context, and TLS verification
 
-Kubernetes `kubeconfig` chứa thông tin cluster, server URL, CA, context và cơ chế xác thực. Mỗi **context** chọn một cặp cluster/user cùng namespace mặc định (nếu có). Việc đổi context có thể làm Ansible áp dụng cùng playbook sang **cluster khác**, vì vậy production nên khai báo context rõ ràng.
+A Kubernetes `kubeconfig` holds cluster info, server URLs, CAs, contexts, and auth mechanisms. Each **context** binds a cluster/user pair with an optional default namespace. Switching contexts can cause Ansible to apply the exact same playbook to a **different cluster**, so production should specify contexts explicitly.
 
-Ví dụ trong terminal dành cho lab:
+Terminal example for a lab:
 
 ```bash
 export KUBECONFIG="$HOME/.kube/lab-config"
@@ -123,23 +123,23 @@ kubectl --kubeconfig "$KUBECONFIG" config current-context
 kubectl --kubeconfig "$KUBECONFIG" cluster-info
 ```
 
-Các lệnh `kubectl` là bước kiểm tra tùy chọn nếu CLI được cài; **modules `kubernetes.core.k8s` và `k8s_info` không yêu cầu phải gọi `kubectl`**. Mẫu chính phía dưới truyền `kubeconfig` và `context` tường minh để tránh phụ thuộc context mặc định.
+`kubectl` commands are optional verification steps if the CLI is installed; **`kubernetes.core.k8s` and `k8s_info` do not require calling `kubectl`**. The main pattern below passes `kubeconfig` and `context` explicitly to avoid relying on ambient default contexts.
 
-Kubeconfig có thể chứa token hoặc tham chiếu tới plugin xác thực (ví dụ exec plugin). Hãy bảo vệ quyền đọc, quản lý thời hạn token và không commit kubeconfig chứa bí mật vào Git. Với TLS, dùng CA chính xác và giữ `validate_certs: true`; không vô hiệu hóa kiểm tra chứng chỉ để vượt qua lỗi.
+Kubeconfig files may contain tokens or references to auth plugins (e.g., exec plugins). Protect read permissions, manage token lifetimes, and never commit kubeconfigs containing secrets to Git. For TLS, use the proper CA and keep `validate_certs: true`; never disable certificate verification to bypass errors.
 
-### 4.3. RBAC và namespace lab
+### 4.3. RBAC and the lab namespace
 
-Trước khi chạy playbook, đội vận hành chuẩn bị namespace `ansible-lab` và cấp cho danh tính dùng trong kubeconfig quyền phù hợp. Ví dụ tạo namespace **một lần** bằng người có quyền quản trị cluster:
+Before running the playbook, operations prepares namespace `ansible-lab` and grants the kubeconfig identity appropriate permissions. Example creating the namespace **once** by a cluster admin:
 
 ```bash
 kubectl --context lab-k8s create namespace ansible-lab
 ```
 
-Đây là bước bootstrap giả định; nếu namespace đã tồn tại thì không cần tạo lại. Với production, namespace thường được quản lý bằng quy trình GitOps/platform riêng, có phê duyệt và kiểm soát chính sách.
+This is an assumed bootstrap step; if the namespace already exists, there is no need to recreate it. In production, namespaces are usually managed through a separate GitOps/platform workflow with approvals and policy controls.
 
-Ứng dụng ví dụ cần các quyền `get`, `list`, `watch`, `create`, `patch` và `update` trên `deployments`, `services`, `configmaps` trong namespace đó. Tránh cấp `cluster-admin` chỉ vì playbook chạy dễ hơn. Nếu cần tạo `Namespace`, `ClusterRole`, CRD hoặc tài nguyên phạm vi cluster, phải đánh giá và cấp thêm quyền **riêng cho thao tác đó**.
+The sample application needs `get`, `list`, `watch`, `create`, `patch`, and `update` on `deployments`, `services`, and `configmaps` inside that namespace. Avoid granting `cluster-admin` just to make a playbook run easily. If creating `Namespace`, `ClusterRole`, CRDs, or cluster-scoped resources is required, evaluate and grant separate permissions **dedicated to that operation**.
 
-Để kiểm tra quyền RBAC cho danh tính hiện tại (chỉ đọc):
+To inspect RBAC permissions for the current identity (read-only):
 
 ```bash
 kubectl --context lab-k8s -n ansible-lab auth can-i create deployments.apps
@@ -147,11 +147,11 @@ kubectl --context lab-k8s -n ansible-lab auth can-i patch deployments.apps
 kubectl --context lab-k8s -n ansible-lab auth can-i get services
 ```
 
-Nếu dùng `ServiceAccount` trong CI, hãy ràng buộc `Role`/`RoleBinding` vào namespace cần quản lý. Tài khoản trong kubeconfig phải đúng chủ thể được cấp quyền; không giả định service account của Pod chạy ứng dụng cũng là tài khoản dùng để triển khai.
+If using a `ServiceAccount` in CI, bind `Role`/`RoleBinding` to the target namespace. Confirm the kubeconfig authenticates as the exact principal granted permissions; do not assume the Pod runtime service account is the deployment account.
 
-## 5. Phân biệt các trường trong manifest Kubernetes
+## 5. Understanding Fields in a Kubernetes Manifest
 
-Một tài nguyên thường có cấu trúc:
+A resource typically has this structure:
 
 ```yaml
 apiVersion: apps/v1
@@ -179,29 +179,29 @@ spec:
               containerPort: 80
 ```
 
-| Trường | Vai trò | Chú ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `apiVersion` | Phiên bản API cho tài nguyên | `Deployment` thường dùng `apps/v1`; không nhầm với phiên bản image |
-| `kind` | Loại tài nguyên | `Deployment`, `Service`, `ConfigMap`, `Secret`... |
-| `metadata.name` | Tên tài nguyên trong phạm vi áp dụng | Kết hợp với `kind`, API group và namespace để định danh |
-| `metadata.namespace` | Namespace của tài nguyên namespaced | `Namespace`, `ClusterRole` và nhiều tài nguyên khác là cluster-scoped, không có trường namespace tương ứng |
-| `metadata.labels` | Gắn nhãn để chọn/lọc tài nguyên | Các `selector` và labels của Pod template phải nhất quán |
-| `spec` | Trạng thái mong muốn do người vận hành khai báo | Controller cập nhật `status` khi xử lý |
-| `status` | Trạng thái quan sát được do Kubernetes trả về | Thường **không** viết `status` trong manifest apply |
+| `apiVersion` | API version for the resource | `Deployment` commonly uses `apps/v1`; do not confuse with image version |
+| `kind` | Resource type | `Deployment`, `Service`, `ConfigMap`, `Secret`, etc. |
+| `metadata.name` | Resource name within its scope | Combined with `kind`, API group, and namespace to uniquely identify the object |
+| `metadata.namespace` | Namespace for namespaced resources | `Namespace`, `ClusterRole`, and others are cluster-scoped and omit namespace |
+| `metadata.labels` | Key/value labels for selection/filtering | Pod template labels and `selector` must align |
+| `spec` | Operator-declared desired state | Controllers update `status` during reconciliation |
+| `status` | Observed state reported by Kubernetes | Generally **omitted** in applied manifests |
 
-Đối với một `Deployment`, `spec.selector.matchLabels` phải khớp với labels của `spec.template.metadata.labels`. Sau khi tạo, nhiều trường selector có giới hạn thay đổi; sửa nhầm có thể làm API từ chối hoặc yêu cầu tạo tài nguyên mới.
+For a `Deployment`, `spec.selector.matchLabels` must match `spec.template.metadata.labels`. Once created, many selector fields are immutable; wrong edits can cause API rejection or require resource replacement.
 
-Nên đặt tên và namespace có chủ đích, ví dụ `catalog-demo` trong `ansible-lab`. Không dùng cùng một biến namespace chung cho mọi play nếu có nguy cơ triển khai nhầm staging và production.
+Name resources and namespaces deliberately, such as `catalog-demo` in `ansible-lab`. Never share a single namespace variable carelessly across plays if staging and production could be mixed up.
 
-## 6. Playbook hoàn chỉnh: tạo ConfigMap, Deployment và Service
+## 6. Complete Playbook: Creating ConfigMap, Deployment, and Service
 
-Ví dụ sử dụng **cluster lab** đã có namespace `ansible-lab` và một kubeconfig có context `lab-k8s`. Ứng dụng minh họa là NGINX trả về trang mặc định qua HTTP/80. Image tag chỉ phục vụ lab; production nên pin image bằng **digest** đã được kiểm chứng và xác nhận khả năng tương thích.
+This example uses a **lab cluster** with an existing `ansible-lab` namespace and a kubeconfig containing context `lab-k8s`. The sample workload is NGINX serving its default page over HTTP/80. The image tag is for lab use only; production should pin images by verified **digest** with confirmed compatibility.
 
-Tạo playbook `deploy-catalog.yml` như sau:
+Create playbook `deploy-catalog.yml`:
 
 ```yaml
 ---
-- name: Áp dụng tài nguyên Kubernetes cho catalog-demo
+- name: Apply Kubernetes resources for catalog-demo
   hosts: localhost
   connection: local
   gather_facts: false
@@ -215,28 +215,28 @@ Tạo playbook `deploy-catalog.yml` như sau:
     app_replicas: 2
 
   pre_tasks:
-    - name: Bắt buộc chỉ rõ kubeconfig và context của lab
+    - name: Require explicit lab kubeconfig and context
       ansible.builtin.assert:
         that:
           - cluster_kubeconfig | length > 0
           - cluster_context == 'lab-k8s'
           - target_namespace == 'ansible-lab'
           - app_replicas | int > 0
-        fail_msg: "Phải chọn kubeconfig, context và namespace lab hợp lệ"
+        fail_msg: "Must select valid lab kubeconfig, context, and namespace"
 
-    - name: Kiểm tra file kubeconfig trên máy chạy Ansible
+    - name: Check kubeconfig file on Ansible runner
       ansible.builtin.stat:
         path: "{{ cluster_kubeconfig }}"
       register: kubeconfig_file
 
-    - name: Không tiếp tục nếu kubeconfig không tồn tại
+    - name: Abort if kubeconfig does not exist
       ansible.builtin.assert:
         that:
           - kubeconfig_file.stat.isreg | default(false)
-        fail_msg: "Kubeconfig không tồn tại hoặc không phải file"
+        fail_msg: "Kubeconfig does not exist or is not a regular file"
 
   tasks:
-    - name: Tạo hoặc cập nhật ConfigMap không chứa bí mật
+    - name: Create or update non-secret ConfigMap
       kubernetes.core.k8s:
         kubeconfig: "{{ cluster_kubeconfig }}"
         context: "{{ cluster_context }}"
@@ -258,7 +258,7 @@ Tạo playbook `deploy-catalog.yml` như sau:
             LOG_LEVEL: info
             FEATURE_FLAG: "false"
 
-    - name: Tạo hoặc cập nhật Deployment và đợi rollout
+    - name: Create or update Deployment and wait for rollout
       kubernetes.core.k8s:
         kubeconfig: "{{ cluster_kubeconfig }}"
         context: "{{ cluster_context }}"
@@ -315,7 +315,7 @@ Tạo playbook `deploy-catalog.yml` như sau:
                         cpu: 250m
                         memory: 128Mi
 
-    - name: Tạo hoặc cập nhật Service cho Deployment
+    - name: Create or update Service for Deployment
       kubernetes.core.k8s:
         kubeconfig: "{{ cluster_kubeconfig }}"
         context: "{{ cluster_context }}"
@@ -340,7 +340,7 @@ Tạo playbook `deploy-catalog.yml` như sau:
                 port: 80
                 targetPort: http
 
-    - name: Đọc lại Deployment sau khi áp dụng
+    - name: Read back Deployment after apply
       kubernetes.core.k8s_info:
         kubeconfig: "{{ cluster_kubeconfig }}"
         context: "{{ cluster_context }}"
@@ -351,13 +351,13 @@ Tạo playbook `deploy-catalog.yml` như sau:
         namespace: "{{ target_namespace }}"
       register: deployed_app
 
-    - name: Xác nhận có đúng một Deployment
+    - name: Confirm exactly one Deployment exists
       ansible.builtin.assert:
         that:
           - deployed_app.resources | length == 1
-        fail_msg: "Không tìm thấy Deployment được yêu cầu"
+        fail_msg: "Requested Deployment not found"
 
-    - name: Kiểm tra generation và số replica sẵn sàng
+    - name: Verify generation and available replicas
       ansible.builtin.assert:
         that:
           - >-
@@ -366,81 +366,81 @@ Tạo playbook `deploy-catalog.yml` như sau:
           - >-
             deployed_app.resources[0].status.availableReplicas | default(0) | int
             >= app_replicas | int
-        fail_msg: "Deployment chưa sẵn sàng theo generation và replicas"
+        fail_msg: "Deployment not ready per generation and replicas"
 
-    - name: Ghi nhận kết quả kiểm tra không nhạy cảm
+    - name: Log non-sensitive verification result
       ansible.builtin.debug:
         msg: >-
-          Deployment {{ app_name }} trên {{ cluster_context }}/{{ target_namespace }}
-          có {{ deployed_app.resources[0].status.availableReplicas | default(0) }}
+          Deployment {{ app_name }} on {{ cluster_context }}/{{ target_namespace }}
+          has {{ deployed_app.resources[0].status.availableReplicas | default(0) }}
           available replicas
 ```
 
-**Giả định của playbook:** Namespace đã tồn tại; kubeconfig là **một file** được chọn tường minh; context thực sự trỏ tới cluster lab; Ansible identity được cấp quyền trong namespace. Controller có thể kết nối API server và tải image từ registry phù hợp với chính sách cluster.
+**Playbook assumptions:** The namespace already exists; `kubeconfig` is **a single file** explicitly selected; context genuinely points to the lab cluster; the Ansible identity holds namespace permissions. The controller can reach the API server and the cluster can pull images per policy.
 
-### 6.1. Diễn giải luồng triển khai
+### 6.1. Explaining the deployment flow
 
-1. **Preflight:** kiểm tra đường dẫn kubeconfig, context và namespace dự kiến. Dừng nếu thiếu điều kiện cơ bản.
-2. **ConfigMap:** tạo hoặc cập nhật dữ liệu cấu hình không nhạy cảm. Trong ví dụ, NGINX không đọc `LOG_LEVEL` hay `FEATURE_FLAG`; ConfigMap chỉ minh họa loại tài nguyên, không tuyên bố nó đã cấu hình NGINX.
-3. **Deployment:** khai báo 2 replicas, probes và giới hạn tài nguyên. `wait: true` giúp chờ Deployment đạt trạng thái mà module nhận biết được, trong giới hạn `wait_timeout`.
-4. **Service:** tạo ClusterIP Service, chọn Pods bằng label `app: catalog-demo`. Nó chỉ truy cập được từ mạng cluster hoặc đường kết nối đã được cấu hình thích hợp.
-5. **Xác minh:** đọc lại tài nguyên bằng `k8s_info`, xác nhận `observedGeneration` và `availableReplicas`, thay vì chỉ dựa vào việc API đã nhận manifest.
+1. **Preflight:** checks kubeconfig path, expected context, and namespace. Fails early if basic conditions are missing.
+2. **ConfigMap:** creates or updates non-sensitive config data. In this example, NGINX does not read `LOG_LEVEL` or `FEATURE_FLAG`; the ConfigMap illustrates the resource type without claiming it configures NGINX.
+3. **Deployment:** declares 2 replicas, probes, and resource limits. `wait: true` waits until the Deployment reaches the module-supported ready condition within `wait_timeout`.
+4. **Service:** creates a ClusterIP Service selecting Pods via label `app: catalog-demo`. It is reachable only inside the cluster network or through an appropriately configured path.
+5. **Verification:** queries back the resource via `k8s_info`, asserting `observedGeneration` and `availableReplicas`, instead of relying solely on API manifest acceptance.
 
-Mỗi lần áp dụng, Kubernetes controllers có thể vẫn đang xử lý, hoặc admission controller có thể thay đổi manifest theo chính sách. Vì vậy cần xem `status`, Events, logs và kiểm tra end-to-end nếu dùng cho production.
+During any apply, Kubernetes controllers may continue reconciling, or admission controllers may mutate manifests per policy. Inspect `status`, Events, logs, and perform end-to-end checks for production workloads.
 
-**Điểm đặc biệt của `Deployment`:** `maxUnavailable: 0` cố gắng giữ replicas sẵn sàng khi rollout, nhưng không bảo đảm zero downtime nếu cluster hết tài nguyên, image lỗi, readinessProbe sai hoặc phụ thuộc bên ngoài gặp sự cố.
+**`Deployment` nuance:** `maxUnavailable: 0` attempts to keep existing replicas available during rollouts, yet cannot guarantee zero downtime if the cluster runs out of capacity, images fail, `readinessProbe` is wrong, or external dependencies fail.
 
-## 7. Chạy thử và quan sát kết quả
+## 7. Testing and Observing Results
 
-Từ máy điều khiển có Ansible và quyền tới cluster lab:
+From the control machine with Ansible and lab cluster permissions:
 
 ```bash
 export KUBECONFIG="$HOME/.kube/lab-config"
 
-# Kiểm tra cú pháp trước khi gọi Kubernetes API.
+# Check syntax before calling Kubernetes API.
 ansible-playbook deploy-catalog.yml --syntax-check
 
-# Xem phạm vi host Ansible sẽ chạy (localhost).
+# Inspect Ansible target host scope (localhost).
 ansible-playbook deploy-catalog.yml --list-hosts
 
-# Thử check/diff ở mức các module hỗ trợ.
+# Preview check/diff within module-supported limits.
 ansible-playbook deploy-catalog.yml --check --diff
 
-# Áp dụng vào cluster lab sau khi đã xác nhận context và quyền.
+# Apply to lab cluster after verifying context and permissions.
 ansible-playbook deploy-catalog.yml
 
-# Đọc lại trạng thái qua Kubernetes CLI nếu đã cài kubectl.
+# Inspect live status via Kubernetes CLI if kubectl is installed.
 kubectl --context lab-k8s -n ansible-lab get deployments,services,configmaps
 kubectl --context lab-k8s -n ansible-lab rollout status deployment/catalog-demo
 ```
 
-**Không nhầm `--syntax-check` với kiểm tra quyền truy cập**: cú pháp hợp lệ không chứng minh API server có thể kết nối, chứng chỉ tin cậy, namespace tồn tại hoặc RBAC cho phép tạo tài nguyên.
+**Do not confuse `--syntax-check` with permission verification**: valid syntax does not prove the API server is reachable, certificates are trusted, the namespace exists, or RBAC allows creation.
 
-**Không xem `--check --diff` là mô phỏng đầy đủ rollout**: module có hỗ trợ check mode, nhưng môi trường check không thực sự tạo Deployment/Pods để đánh giá readiness như khi chạy thật. Một số bước đọc lại tài nguyên sẽ thấy dữ liệu cũ hoặc trống; playbook ví dụ có thể thất bại tại assertion trong check mode khi resource chưa tồn tại. Với nhu cầu preview, có thể chạy riêng các task `k8s` trong check mode và bỏ qua bước xác nhận hậu triển khai bằng tags hoặc một play kiểm tra riêng. Chỉ chạy thực tế trên cluster staging/lab mới chứng minh đường deploy và health checks hoạt động.
+**Do not treat `--check --diff` as a full rollout simulation**: the module supports check mode, yet check mode does not actually spin up Deployments/Pods to evaluate readiness. Subsequent read-back steps may encounter old or empty data; this example playbook can fail assertions in check mode if the resource does not yet exist. For previews, run `k8s` tasks in check mode while skipping post-deploy assertions using tags or a dedicated verification play. Only live runs in staging/lab prove deployment and health checks work end-to-end.
 
-### Tại sao không kiểm tra bằng HTTP Service từ localhost?
+### Why not probe the HTTP Service from localhost?
 
-`Service` loại `ClusterIP` thường chỉ định tuyến được **bên trong mạng cluster**. Trên controller bên ngoài, URL `http://catalog-demo.ansible-lab.svc.cluster.local` có thể không phân giải được DNS hoặc không truy cập được, dù ứng dụng đang chạy ổn. Kiểm tra HTTP end-to-end phải xuất phát từ **một Pod phù hợp bên trong cluster**, từ Ingress/gateway hoặc từ mạng đã được mở hợp lệ; không cố gắng gọi ClusterIP từ máy bất kỳ rồi kết luận Deployment lỗi.
+A `ClusterIP` `Service` is normally routable only **inside the cluster network**. On an external controller, `http://catalog-demo.ansible-lab.svc.cluster.local` will not resolve DNS or connect, even when the app runs fine. End-to-end HTTP checks must originate from **an appropriate Pod inside the cluster**, an Ingress/gateway, or an authorized network path; never probe ClusterIP from an arbitrary external machine and conclude the Deployment failed.
 
-## 8. `state: present`, `apply: true`, patch và Server-Side Apply
+## 8. `state: present`, `apply: true`, Patch, and Server-Side Apply
 
-Đây là phần quyết định liệu playbook chỉ “chạy được” hay còn giúp trạng thái ổn định, có khả năng kiểm soát drift.
+This choice determines whether a playbook merely "runs" or maintains stable state with drift control.
 
-| Cách gọi | Ý nghĩa chính | Điểm cần chú ý |
+| Invocation | Core Behavior | Key Considerations |
 | --- | --- | --- |
-| `state: present`, không đặt `apply` | Tạo tài nguyên nếu thiếu, cập nhật/patch khi thuộc tính được khai báo khác hiện trạng | Việc patch, defaults và lựa chọn kiểu merge ảnh hưởng hành vi |
-| `state: present`, `apply: true` | Apply theo mô tả mong muốn, so sánh với trạng thái đã khai báo trước đó | Chế độ apply mặc định ở client; phải quản lý rõ các fields mình sở hữu |
-| `apply: true` + `server_side_apply` | Kubernetes API server quản lý quyền sở hữu fields theo `field_manager` | Có thể gặp conflict nếu công cụ khác quản lý cùng field |
-| `state: patched` | Patch tài nguyên **nếu nó đã tồn tại** | Nếu tài nguyên không tồn tại, module có thể bỏ qua mà không coi là lỗi |
-| `state: absent` | Xóa tài nguyên được định danh | Dễ ảnh hưởng workload; luôn ghi rõ kind, name, namespace và quy trình phê duyệt |
-| `force: true` với `state: present` | Thay thế resource trong trường hợp cần thiết | Có thể gây thay đổi lớn; không thay cho xử lý conflict bằng kế hoạch rõ ràng |
+| `state: present`, without `apply` | Creates resource if absent; updates/patches declared fields when differing from live state | Patching, defaults, and merge types affect behavior |
+| `state: present`, `apply: true` | Applies desired declaration, tracking against previously applied config | Client-side apply by default; manage owned fields carefully |
+| `apply: true` + `server_side_apply` | Kubernetes API server tracks field ownership per `field_manager` | Can raise conflicts if another tool manages the same field |
+| `state: patched` | Patches resource **only if it already exists** | If absent, module may skip without failing |
+| `state: absent` | Deletes identified resource | High workload impact; specify kind, name, namespace, and require approval |
+| `force: true` with `state: present` | Replaces resource when needed | Can cause disruptive recreation; do not substitute for planned conflict resolution |
 
-`apply` và `merge_type` không được dùng cùng nhau. Với `server_side_apply`, **bắt buộc** đặt `apply: true` để lựa chọn server-side có hiệu lực.
+`apply` and `merge_type` cannot be used together. With `server_side_apply`, **`apply: true` is required** for server-side mode to take effect.
 
-### 8.1. Ví dụ Server-Side Apply (SSA) riêng lẻ
+### 8.1. Standalone Server-Side Apply (SSA) example
 
 ```yaml
-- name: Apply ConfigMap bằng Server-Side Apply
+- name: Apply ConfigMap using Server-Side Apply
   kubernetes.core.k8s:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -459,31 +459,31 @@ kubectl --context lab-k8s -n ansible-lab rollout status deployment/catalog-demo
         LOG_LEVEL: info
 ```
 
-`field_manager` là tên ổn định để Kubernetes ghi nhận **ai quản lý trường nào**. Nên dùng một tên nhất quán theo ứng dụng hoặc controller, tránh đổi ngẫu nhiên qua mỗi pipeline. Nếu một field đã được manager khác sở hữu và Ansible định thay đổi nó, API có thể trả lỗi conflict.
+`field_manager` is a stable name Kubernetes uses to record **who owns which fields**. Use a consistent name per application or controller instead of changing it randomly across pipelines. If another manager already owns a field and Ansible tries to modify it, the API can return a conflict error.
 
-Giá trị `force_conflicts: false` giúp phát hiện xung đột để điều tra. Không vội đổi thành `true` vì tùy chọn này có thể buộc ghi đè quyền sở hữu field của công cụ khác (ví dụ một GitOps controller). Trước khi đổi, cần xác định hệ thống nào có trách nhiệm quản lý tài nguyên và phối hợp chuyển ownership.
+`force_conflicts: false` surfaces conflicts for investigation. Resist immediately setting `true`, as that forcibly overrides another tool's field ownership (such as a GitOps controller). First determine which system owns the resource and coordinate ownership handoff.
 
-### 8.2. Các tình huống dẫn đến drift
+### 8.2. Scenarios causing drift
 
-- Pipeline Ansible đặt `spec.replicas: 2`, nhưng HPA hoặc hệ thống khác thay đổi `replicas`. Nếu Ansible tiếp tục quản lý field này, có thể xảy ra giằng co hoặc conflict; khi HPA chịu trách nhiệm scale, cân nhắc bỏ `replicas` khỏi manifest do Ansible quản lý hoặc thay đổi ownership có kế hoạch.
-- Một quản trị viên dùng `kubectl edit` để sửa trực tiếp image, trong khi Git/playbook vẫn chỉ định image cũ. Lần apply kế tiếp có thể phục hồi image cũ hoặc báo conflict, tùy cơ chế apply/field ownership.
-- Một admission webhook thêm labels, annotations hoặc sidecars. Không nên tự động loại bỏ các fields này nếu chúng thuộc trách nhiệm của controller khác.
+- An Ansible pipeline sets `spec.replicas: 2`, while HPA or another autoscaler alters `replicas`. If Ansible continues declaring that field, tug-of-war or conflicts occur; when HPA handles scaling, omit `replicas` from Ansible manifests or coordinate ownership deliberately.
+- An administrator runs `kubectl edit` to change an image directly, while Git/playbooks still declare the old image. The next apply either reverts the image or reports a conflict, depending on apply/field ownership settings.
+- An admission webhook injects labels, annotations, or sidecars. Do not strip those fields if they belong to another controller.
 
-Với production, cần quyết định **một nguồn sự thật** cho mỗi nhóm fields, ghi rõ quyền quản lý và kiểm tra thay đổi qua Git/CI. Nếu dùng GitOps như Argo CD hoặc Flux, phải tránh để Ansible và GitOps cùng áp đặt manifest giống nhau nhưng giá trị khác nhau.
+In production, establish **one source of truth** per field group, document ownership, and review changes via Git/CI. When running GitOps tools like Argo CD or Flux, avoid having both Ansible and GitOps enforce conflicting manifests on the same resources.
 
-## 9. Tách manifests ra tệp và sử dụng Jinja2
+## 9. Splitting Manifests into Files and Using Jinja2
 
-Khi ứng dụng có nhiều tài nguyên, để toàn bộ `definition` trong một playbook dài sẽ khó bảo trì. Module `kubernetes.core.k8s` hỗ trợ `src`, `definition`/`resource_definition` và `template`.
+When applications span multiple resources, keeping every `definition` inline makes playbooks hard to maintain. `kubernetes.core.k8s` supports `src`, `definition`/`resource_definition`, and `template`.
 
-| Cách cung cấp manifest | Nên dùng khi | Lưu ý |
+| Manifest Supply Method | When to Use | Notes |
 | --- | --- | --- |
-| `definition:` với dict YAML trong playbook | Manifest ngắn, bài học hoặc tài nguyên cần xây từ vars | Dễ đọc nhưng playbook nhanh dài khi có nhiều objects |
-| `src: /path/to/file.yml` | Manifest đã có trên filesystem nơi module thực thi | `src` đọc từ máy **thực thi module**; với `hosts: localhost` là controller |
-| `definition: "{{ lookup('file', ...) | from_yaml }}"` | Muốn đọc file trên controller qua lookup | Phù hợp khi task có thể chạy từ host khác; file lookup chạy trên controller |
-| `template: path/to/resource.yml.j2` | Manifest cần thay các giá trị theo biến Jinja2 | Template phải nằm trên controller; bảo vệ giá trị nhạy cảm |
-| `definition: "{{ lookup('file', ...) | from_yaml_all | list }}"` | Một file chứa nhiều tài nguyên YAML với dấu `---` | Cần kiểm soát thứ tự đối với Namespace/CRD trước dependent resources |
+| `definition:` with inline YAML dict | Short manifests, lessons, or vars-built structures | Readable, but playbooks grow fast with many objects |
+| `src: /path/to/file.yml` | Manifest already sits on the module execution filesystem | `src` reads from the **module execution machine**; on `hosts: localhost`, that is the controller |
+| `definition: "{{ lookup('file', ...) | from_yaml }}"` | Read controller file via lookup | Useful when tasks might run from another host; file lookup runs on the controller |
+| `template: path/to/resource.yml.j2` | Manifests needing Jinja2 variable substitution | Template must reside on the controller; protect sensitive values |
+| `definition: "{{ lookup('file', ...) | from_yaml_all | list }}"` | Multi-document YAML file separated by `---` | Watch ordering for Namespaces/CRDs before dependent resources |
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 k8s-ansible/
@@ -501,10 +501,10 @@ k8s-ansible/
     └── configmap.yml
 ```
 
-Ví dụ task để áp dụng file template:
+Example task applying a template file:
 
 ```yaml
-- name: Áp dụng Deployment từ manifest Jinja2 trên controller
+- name: Apply Deployment from Jinja2 manifest on controller
   kubernetes.core.k8s:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -515,18 +515,18 @@ Ví dụ task để áp dụng file template:
     wait_timeout: 180
 ```
 
-Trong `manifests/deployment.yml.j2` có thể dùng các biến `{{ app_image }}`, `{{ app_name }}` và `{{ target_namespace }}`. Khi biến chứa cấu trúc YAML phức tạp, hãy cân nhắc filters `to_nice_yaml`, `to_json` hoặc truyền dictionary qua `definition` để tránh sinh YAML sai hoặc vô tình biến chuỗi thành kiểu dữ liệu khác.
+Inside `manifests/deployment.yml.j2`, you can use `{{ app_image }}`, `{{ app_name }}`, and `{{ target_namespace }}`. For variables holding complex YAML structures, consider `to_nice_yaml`, `to_json`, or passing dictionaries via `definition` to avoid emitting broken YAML or coercing strings into unexpected types.
 
-**Lưu ý về tệp nhiều tài nguyên:** Kubernetes CRD cần được đăng ký và API discovery nhận biết trước khi áp dụng Custom Resource thuộc CRD đó. Không giả định cùng một lần apply đa tài nguyên sẽ tự động xử lý mọi phụ thuộc bất kể thứ tự. Hãy áp dụng CRD, kiểm tra `Established`, rồi áp dụng Custom Resources ở bước tiếp theo.
+**Note on multi-resource files:** Kubernetes CRDs must be registered and recognized by API discovery before applying Custom Resources of that CRD. Do not assume a single multi-document apply automatically resolves all ordering dependencies. Apply CRDs, wait for `Established`, and then apply Custom Resources in a subsequent step.
 
-## 10. Đọc và lọc tài nguyên với `kubernetes.core.k8s_info`
+## 10. Reading and Filtering Resources with `kubernetes.core.k8s_info`
 
-`k8s_info` dùng các tham số như `api_version`, `kind`, `name`, `namespace` và `label_selectors` để truy vấn API server.
+`k8s_info` uses parameters such as `api_version`, `kind`, `name`, `namespace`, and `label_selectors` to query the API server.
 
-### 10.1. Đọc Deployment theo tên
+### 10.1. Read a specific Deployment by name
 
 ```yaml
-- name: Đọc Deployment cụ thể
+- name: Read specific Deployment
   kubernetes.core.k8s_info:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -536,18 +536,18 @@ Trong `manifests/deployment.yml.j2` có thể dùng các biến `{{ app_image }}
     namespace: ansible-lab
   register: deployment_info
 
-- name: Kiểm tra Deployment tồn tại
+- name: Verify Deployment exists
   ansible.builtin.assert:
     that:
       - deployment_info.resources | length == 1
 ```
 
-Kết quả `resources` là **danh sách**, kể cả khi đã chỉ định `name`. Vì vậy, cần kiểm tra số phần tử trước khi truy cập `resources[0]`. Một kết quả rỗng không tương đương “Deployment đã Ready”.
+`resources` is always a **list**, even when `name` is specified. Check length before indexing `resources[0]`. A non-empty result alone does not mean "Deployment is Ready."
 
-### 10.2. Lọc Pods theo label
+### 10.2. Filter Pods by label
 
 ```yaml
-- name: Liệt kê Pods của ứng dụng
+- name: List application Pods
   kubernetes.core.k8s_info:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -558,19 +558,19 @@ Kết quả `resources` là **danh sách**, kể cả khi đã chỉ định `na
       - app=catalog-demo
   register: app_pods
 
-- name: Hiển thị số Pods được chọn
+- name: Display count of matching Pods
   ansible.builtin.debug:
-    msg: "Tìm thấy {{ app_pods.resources | length }} Pods"
+    msg: "Found {{ app_pods.resources | length }} Pods"
 ```
 
-Khi rollout, có thể tồn tại cả Pods cũ, Pods mới và Pods đang terminating; không nên chỉ đếm `Pods` để kết luận tất cả replicas của phiên bản mới đã sẵn sàng. Nên dựa vào `Deployment.status`, rollout conditions và, nếu cần, kiểm tra image của Pods cụ thể.
+During a rollout, old Pods, new Pods, and terminating Pods can coexist; never count `Pods` alone to conclude all replicas of the new version are ready. Rely on `Deployment.status`, rollout conditions, and, when necessary, verify specific Pod images.
 
-### 10.3. Đợi trạng thái cụ thể
+### 10.3. Waiting for a specific condition
 
-`k8s` và `k8s_info` hỗ trợ tùy chọn `wait` cho một số loại tài nguyên. Ví dụ:
+`k8s` and `k8s_info` support `wait` for certain resource types. Example:
 
 ```yaml
-- name: Chờ Deployment đạt trạng thái mong muốn
+- name: Wait for Deployment to reach desired state
   kubernetes.core.k8s_info:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -584,12 +584,12 @@ Khi rollout, có thể tồn tại cả Pods cũ, Pods mới và Pods đang term
   register: rollout_info
 ```
 
-Theo tài liệu collection, `wait: true` có cơ chế chờ tích hợp cho những kind như `Deployment`, `DaemonSet`, `Pod` ở `state: present` và cho nhiều trường hợp xóa; các kinds khác có thể trả về ngay nếu không khai báo `wait_condition` phù hợp. Không xem `wait: true` là “đợi mọi tài nguyên Kubernetes đều được ứng dụng sẵn sàng”.
+Per collection documentation, `wait: true` has built-in wait logic for kinds like `Deployment`, `DaemonSet`, `Pod` under `state: present`, and many deletions; other kinds may return immediately unless an appropriate `wait_condition` is provided. Never assume `wait: true` automatically waits for application readiness on every Kubernetes object.
 
-Khi quan tâm một condition cụ thể (ví dụ Pod `Ready`), tham số `wait_condition` chỉ hoạt động nếu bật `wait`:
+When waiting on a specific condition (e.g., Pod `Ready`), `wait_condition` only takes effect when `wait` is enabled:
 
 ```yaml
-- name: Chờ Pod trong lab đạt condition Ready
+- name: Wait for lab Pod to reach Ready condition
   kubernetes.core.k8s_info:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -603,52 +603,52 @@ Khi quan tâm một condition cụ thể (ví dụ Pod `Ready`), tham số `wait
     wait_timeout: 180
 ```
 
-Ví dụ `example-pod` là Pod giả định: chỉ sử dụng khi đã biết tên Pod cụ thể. Không nên hardcode tên Pod do Deployment tạo ra trong production, vì tên có thể thay đổi ở lần rollout tiếp theo.
+`example-pod` is a hypothetical Pod: use only when an exact Pod name is known. Never hardcode Deployment-generated Pod names in production, as names change on every rollout.
 
-## 11. Tổ chức nhiều cluster và môi trường
+## 11. Organizing Multiple Clusters and Environments
 
-Ansible inventory không phải inventory các worker nodes trong ví dụ này; nó là một cách tổ chức **cluster targets** và biến triển khai. Cách đơn giản nhất là một playbook chạy trên localhost nhưng nhận giá trị context và namespace từ file vars được kiểm duyệt.
+In this model, Ansible inventory does not list worker nodes; it organizes **cluster targets** and deployment variables. The simplest pattern is a single playbook running on localhost while consuming reviewed per-environment context and namespace variables.
 
-| Môi trường | Kubeconfig | Context | Namespace | Replicas |
+| Environment | Kubeconfig | Context | Namespace | Replicas |
 | --- | --- | --- | --- | ---: |
-| Lab | kubeconfig của lab | `lab-k8s` | `ansible-lab` | 2 |
-| Staging | kubeconfig riêng staging | `staging-k8s` | `catalog-staging` | 2 |
-| Production | kubeconfig riêng production | `prod-k8s` | `catalog-prod` | 4 |
+| Lab | Lab kubeconfig | `lab-k8s` | `ansible-lab` | 2 |
+| Staging | Dedicated staging kubeconfig | `staging-k8s` | `catalog-staging` | 2 |
+| Production | Dedicated production kubeconfig | `prod-k8s` | `catalog-prod` | 4 |
 
-Đây là các tên **minh họa**, không phải cluster có thật. Trong production, không nên cho phép job tự chọn context bằng giá trị tùy ý không qua kiểm soát. Nên quản lý mapping giữa môi trường, kubeconfig, context, namespace và danh tính RBAC ở một nơi được review.
+These are **illustrative names**, not real clusters. In production, jobs must not pick arbitrary unreviewed contexts. Manage mappings between environments, kubeconfigs, contexts, namespaces, and RBAC identities in a single peer-reviewed location.
 
-Ví dụ một lớp biến:
+Example variable layer:
 
 ```yaml
-# Giá trị được truyền theo môi trường khi chạy playbook
+# Values passed per environment when running the playbook
 cluster_context: staging-k8s
 target_namespace: catalog-staging
 app_replicas: 2
-app_image: "registry.example.invalid/catalog@sha256:<digest-da-xac-minh>"
+app_image: "registry.example.invalid/catalog@sha256:<verified-digest>"
 ```
 
-`<digest-da-xac-minh>` là placeholder **không phải image reference có thể dùng ngay**. Khi triển khai thực tế, thay bằng digest SHA-256 đầy đủ được pipeline build và kiểm tra. Pin image theo digest giúp chỉ tới cùng nội dung dù tag trên registry có thể thay đổi.
+`<verified-digest>` is a placeholder, **not a runnable image reference**. For real deployments, substitute the full SHA-256 digest built and verified by your pipeline. Pinning by digest ensures identical contents even if registry tags mutate.
 
-Nếu có nhiều namespaces hoặc clusters trong một lần chạy, có thể dùng `loop` qua danh sách được quản trị, nhưng tuyệt đối không xem `loop` tự cấp quyền hoặc tự giới hạn mức ảnh hưởng. Các tác vụ xóa, sửa RBAC, Secret và cluster-scoped resources nên tách quy trình và có điều kiện phê duyệt riêng.
+When iterating across multiple namespaces or clusters in one run, you can use `loop` over a curated list, but never assume `loop` grants authorization or isolates blast radius. Operations that delete resources or modify RBAC, Secrets, and cluster-scoped objects belong in separate workflows with dedicated approvals.
 
-## 12. Kiểm tra an toàn và rollback
+## 12. Safety Checks and Rollback
 
-### 12.1. Ba vòng xác minh
+### 12.1. Three verification gates
 
-| Vòng | Ví dụ | Chứng minh điều gì? |
+| Gate | Examples | What Does It Prove? |
 | --- | --- | --- |
-| Trước khi apply | `ansible-playbook --syntax-check`, review manifests, kiểm tra kubeconfig/context, RBAC | Cấu trúc và phạm vi khai báo có vẻ phù hợp; chưa chứng minh rollout |
-| Sau khi API chấp nhận | `kubernetes.core.k8s` trả kết quả; `k8s_info` đọc lại `metadata`/`spec` | Resource đã tồn tại và API trả trạng thái; chưa chắc ứng dụng phục vụ được |
-| Sau khi workload chạy | `wait: true`, kiểm tra `availableReplicas`, Pod conditions, kiểm tra HTTP từ đường mạng đúng, metric lỗi/latency | Workload đã sẵn sàng theo các tiêu chí đo được, trong giới hạn probe và phép thử |
+| Before apply | `ansible-playbook --syntax-check`, manifest review, kubeconfig/context check, RBAC | Declared structure and scope appear sound; does not prove rollout |
+| After API acceptance | `kubernetes.core.k8s` returns success; `k8s_info` reads back `metadata`/`spec` | Resource exists and API stored state; does not prove app serves traffic |
+| After workload runs | `wait: true`, `availableReplicas`, Pod conditions, HTTP check via right network path, error/latency metrics | Workload is ready per measurable probes within tested boundaries |
 
-Readiness probe chỉ chứng minh endpoint được thiết kế để đáp ứng tiêu chí sẵn sàng; nó có thể chưa kiểm tra toàn bộ phụ thuộc và đường đi qua Ingress. Với ứng dụng quan trọng, nên thêm smoke test từ điểm truy cập thực, kiểm tra resource limits và giám sát sau rollout.
+A readiness probe only proves the configured endpoint satisfied its probe condition; it may not exercise every downstream dependency or Ingress path. For critical services, add smoke tests from real entry points, review resource limits, and monitor post-rollout metrics.
 
-### 12.2. Khi bản mới không sẵn sàng
+### 12.2. When a new version fails readiness
 
-Giả sử vừa đổi `app_image` sang phiên bản lỗi. Một hướng rollback rõ ràng là **khôi phục manifest phiên bản đã kiểm thử** (image digest cũ và các biến tương ứng), sau đó chạy lại `k8s` với trạng thái mong muốn cũ và chờ Deployment trở lại khỏe. Ví dụ dưới đây yêu cầu tệp `manifests/deployment-previous.yml` đã được lưu và phê duyệt trước đó trong kho release; nội dung phải là **manifest Deployment đầy đủ**, gồm cả `selector`, Pod template, readiness probe và cấu hình quan trọng:
+Suppose `app_image` was updated to a broken version. A clean rollback path is **restoring the previously tested manifest** (prior image digest and matching variables), re-applying with `k8s`, and waiting for Deployment recovery. The example below assumes `manifests/deployment-previous.yml` was archived and approved in release storage and contains a **complete Deployment manifest**, including `selector`, Pod template, readiness probe, and critical settings:
 
 ```yaml
-- name: Đưa Deployment trở lại image đã phê duyệt
+- name: Revert Deployment to approved image
   kubernetes.core.k8s:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -664,16 +664,16 @@ Giả sử vừa đổi `app_image` sang phiên bản lỗi. Một hướng roll
                 'manifests/deployment-previous.yml') | from_yaml }}
 ```
 
-**Lưu ý quan trọng:** File minh họa `manifests/deployment-previous.yml` phải có sẵn trên controller và trỏ đúng context/namespace mục tiêu. Với Server-Side Apply, manifest rollback cần tôn trọng field ownership và những trường do manager đó sở hữu. Nếu chỉ apply một phần spec rồi bỏ các fields từng được manager sở hữu, API có thể xóa hoặc đặt lại defaults cho các fields bị bỏ. **Để rollback production đáng tin cậy, hãy dùng manifest hoàn chỉnh đã duyệt của phiên bản trước**, không suy đoán rằng patch rút gọn luôn an toàn với mọi deployment. Ngoài image, rollback có thể liên quan ConfigMap, Secret, CRD, schema database và sự tương thích giữa các phiên bản đang cùng chạy.
+**Important note:** Illustrative file `manifests/deployment-previous.yml` must exist on the controller and target the exact context/namespace. Under Server-Side Apply, rollback manifests must respect field ownership and fields managed by that manager. Applying a partial spec that omits fields previously owned by the manager may cause the API to delete or reset those fields to defaults. **For reliable production rollbacks, apply the complete approved manifest of the prior version**, rather than assuming a minimal patch is always safe. Beyond images, rollbacks can affect ConfigMaps, Secrets, CRDs, database schemas, and cross-version compatibility during rolling transitions.
 
-Nếu rollout dùng Helm, nên quản lý rollback theo revision Helm và module/quy trình tương ứng, không đồng thời áp lại một phần tài nguyên Helm bằng Ansible mà chưa thống nhất nguồn quản lý.
+If rollouts are managed by Helm, manage rollbacks via Helm revisions and corresponding modules/workflows rather than overwriting parts of Helm-managed objects with raw Ansible `k8s` tasks without unified ownership.
 
-### 12.3. Xóa tài nguyên cụ thể
+### 12.3. Deleting specific resources
 
-Trong một lab đã được xác nhận không còn sử dụng tài nguyên:
+In a lab confirmed to no longer need a resource:
 
 ```yaml
-- name: Xóa ConfigMap demo đã chọn rõ tên
+- name: Delete explicitly named demo ConfigMap
   kubernetes.core.k8s:
     kubeconfig: "{{ cluster_kubeconfig }}"
     context: "{{ cluster_context }}"
@@ -684,90 +684,90 @@ Trong một lab đã được xác nhận không còn sử dụng tài nguyên:
     namespace: ansible-lab
 ```
 
-Không chạy tác vụ xóa trên production chỉ vì muốn “dọn sạch”. Việc xóa ConfigMap/Secret/Service/Deployment có thể làm ứng dụng lỗi hoặc mất khả năng phục hồi. Tránh `delete_all: true` khi chưa có yêu cầu rất rõ, và luôn xác nhận context, namespace, kind, name trước khi xóa.
+Never run deletion tasks in production just to "clean up." Deleting a ConfigMap, Secret, Service, or Deployment can break applications or hinder recovery. Avoid `delete_all: true` without an explicit requirement, and always verify context, namespace, kind, and name before deleting.
 
-## 13. Bảo mật khi Ansible truy cập Kubernetes
+## 13. Security When Ansible Accesses Kubernetes
 
-- **Kubeconfig và token:** giữ trong kho bí mật hoặc đường dẫn được kiểm soát; áp dụng quyền tối thiểu, tránh in nội dung file và không commit token vào Git.
-- **RBAC:** dùng Role/RoleBinding giới hạn namespace và các động từ API cần thiết. Tách tài khoản triển khai ứng dụng khỏi tài khoản tạo CRD/RBAC tài nguyên cluster.
-- **TLS:** xác thực chứng chỉ API server qua CA phù hợp. Không dùng `validate_certs: false` để né cảnh báo trong production.
-- **Secret:** trường `data` trong Kubernetes Secret chỉ dùng mã hóa Base64, **không phải mã hóa bảo mật**. Kết hợp Ansible Vault/secret manager khi lưu manifest, bảo vệ Secret trong cluster bằng quyền RBAC và cơ chế mã hóa ở trạng thái lưu trữ nếu được yêu cầu.
-- **`no_log`:** dùng cho các task có thể lộ token hoặc secret qua tham số/kết quả. Tránh `debug: var=...` đối với tài nguyên Secret hoặc dữ liệu có annotations nhạy cảm.
-- **Truy cập từ CI:** pin versions của `kubernetes.core` và dependencies, sử dụng execution environment được kiểm soát, gắn danh tính theo môi trường và lưu audit trail cho mỗi lần apply.
-- **Admission policies:** Pod Security Admission, policy engines, quota và webhooks có thể từ chối hoặc thay đổi manifest. Khi API báo lỗi, điều tra policy trước khi tăng quyền hoặc vô hiệu hóa cơ chế kiểm soát.
+- **Kubeconfig and tokens:** store in secret stores or access-controlled paths; enforce least privilege, avoid printing file contents, and never commit tokens to Git.
+- **RBAC:** use Roles/RoleBindings scoped to namespaces and required API verbs. Separate app deployment accounts from accounts creating CRDs or cluster-level RBAC.
+- **TLS:** validate API server certificates with the right CA. Never use `validate_certs: false` to bypass warnings in production.
+- **Secrets:** `data` in Kubernetes Secrets uses Base64 encoding, **not cryptographic encryption**. Pair Ansible Vault/secret managers when storing manifests, and protect Secrets in the cluster via RBAC and encryption at rest where required.
+- **`no_log`:** enable on tasks that could leak tokens or secret data in parameters/results. Avoid `debug: var=...` on Secret objects or objects carrying sensitive annotations.
+- **CI access:** pin versions of `kubernetes.core` and dependencies, run inside controlled execution environments, bind per-environment identities, and retain audit trails per apply.
+- **Admission policies:** Pod Security Admission, policy engines, quotas, and webhooks can reject or mutate manifests. When the API rejects a resource, investigate the policy rather than escalating privileges or disabling safeguards.
 
-Một playbook có thể chạy thành công trên lab nhưng thất bại ở production do khác API versions, resources quota, storage class, registry access hoặc RBAC. Đây là đặc tính của môi trường, không nên sửa bằng cách cấp `cluster-admin` cho mọi pipeline.
+A playbook may succeed in lab yet fail in production due to differing API versions, resource quotas, storage classes, registry access, or RBAC. Those are environment properties—do not "fix" them by granting `cluster-admin` to every pipeline.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Remediation |
 | --- | --- | --- |
-| `couldn't resolve module/action 'kubernetes.core.k8s'` | Thiếu collection hoặc dùng execution environment không đúng | Kiểm tra `ansible-galaxy collection list`, `ansible-doc` và image đang chạy |
-| `No module named 'kubernetes'` hoặc `jsonpatch` | Thiếu thư viện Python trong interpreter thực thi module | Xác nhận Python interpreter và pip dependencies trong controller/execution environment |
-| Không tìm thấy kubeconfig hoặc context | Sai đường dẫn, thiếu `KUBECONFIG`, context bị đổi tên | Kiểm tra path, `kubectl config get-contexts`, tham số `context` tường minh |
-| TLS certificate verify failed | Thiếu CA, sai hostname, chứng chỉ hết hạn | Sửa CA chain/kubeconfig, giữ `validate_certs: true` |
-| HTTP 401 Unauthorized | Token sai/hết hạn hoặc cơ chế auth không hoạt động | Làm mới credential, kiểm tra exec auth plugin và quyền đọc secret |
-| HTTP 403 Forbidden | RBAC không cho phép động từ/kind/namespace | `kubectl auth can-i` với đúng danh tính, bổ sung quyền nhỏ nhất |
-| HTTP 404 / no matches for kind | Namespace thiếu, `apiVersion`/`kind` sai, CRD chưa được đăng ký | Kiểm tra API discovery, namespace và thứ tự CRD trước Custom Resource |
-| HTTP 409 conflict khi SSA | Field do manager khác sở hữu | Xem `managedFields` và nguồn điều khiển; thống nhất ownership thay vì ép conflict |
-| HTTP 422 Unprocessable Entity | Manifest không hợp lệ, selector sai, field immutable hoặc schema không hợp lệ | Kiểm tra thông báo API, sửa schema và thử trên lab |
-| Pod `ImagePullBackOff` | Registry sai, image không tồn tại hoặc thiếu imagePullSecret | Xem Pod events, xác minh digest và credential registry |
-| Pod `CrashLoopBackOff` | Container liên tục lỗi, command/config sai | Xem logs và events; kiểm tra ConfigMap, Secrets, probe |
-| Deployment đợi `wait_timeout` rồi fail | Readiness không đạt, thiếu CPU/memory, PVC pending, quota/affinity | Xem Deployment conditions, events, ReplicaSet và Pods |
-| `changed` liên tục qua các lần chạy | Manifest chồng chéo với HPA/GitOps, defaults hoặc mutable fields | Xem field manager, trạng thái live, loại trừ fields do controller khác sở hữu |
-| `--check` báo lỗi assertion dù chưa apply | Resource chưa tồn tại nên các task hậu kiểm tra nhận kết quả rỗng | Tách bước preview khỏi bước xác minh sau deploy; chạy staging thật |
+| `couldn't resolve module/action 'kubernetes.core.k8s'` | Missing collection or wrong execution environment | Check `ansible-galaxy collection list`, `ansible-doc`, and active EE image |
+| `No module named 'kubernetes'` or `jsonpatch` | Python package missing in module's interpreter | Verify Python interpreter and pip dependencies in controller/EE |
+| Kubeconfig or context not found | Wrong path, missing `KUBECONFIG`, renamed context | Check path, `kubectl config get-contexts`, explicit `context` param |
+| TLS certificate verify failed | Missing CA, hostname mismatch, expired cert | Fix CA chain/kubeconfig, keep `validate_certs: true` |
+| HTTP 401 Unauthorized | Invalid/expired token or broken auth mechanism | Refresh credentials, inspect exec auth plugin and secret read access |
+| HTTP 403 Forbidden | RBAC lacks verb/kind/namespace permission | `kubectl auth can-i` as exact identity, add minimal missing permissions |
+| HTTP 404 / no matches for kind | Missing namespace, wrong `apiVersion`/`kind`, unregistered CRD | Verify API discovery, namespace, and apply CRDs before Custom Resources |
+| HTTP 409 conflict on SSA | Field owned by another manager | Inspect `managedFields` and active controllers; align ownership instead of forcing |
+| HTTP 422 Unprocessable Entity | Invalid manifest, mismatched selector, immutable field, or bad schema | Read API error message, fix schema, and test in lab |
+| Pod `ImagePullBackOff` | Wrong registry, nonexistent image, or missing `imagePullSecret` | Inspect Pod events, verify digest and registry credentials |
+| Pod `CrashLoopBackOff` | Container repeatedly exits, bad command/config | Check logs and events; verify ConfigMaps, Secrets, and probes |
+| Deployment hits `wait_timeout` and fails | Readiness unmet, insufficient CPU/memory, pending PVC, quota/affinity | Inspect Deployment conditions, events, ReplicaSet, and Pods |
+| Continuous `changed` across runs | Overlap with HPA/GitOps, defaults, or mutable fields | Check field managers, live state, and exclude externally owned fields |
+| `--check` fails assertions before apply | Resource does not exist yet so post-checks get empty results | Separate preview checks from post-deploy assertions; test in real staging |
 
-Khi điều tra, theo trình tự: **đúng cluster/context → đúng namespace và RBAC → API version/kind → trạng thái resource → Pod/ReplicaSet/events → mạng/Ingress và health check**. Thu thập log một cách có chọn lọc để tránh lộ Secret.
+Investigate in order: **correct cluster/context → correct namespace & RBAC → API version/kind → resource status → Pod/ReplicaSet/events → network/Ingress and health checks**. Collect logs selectively to avoid leaking Secrets.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập 1 — Phân biệt loại module
+### Exercise 1 — Choose the right module
 
-Cho ba yêu cầu: tạo Deployment mới, đọc Service đã tồn tại, thay chính xác một giá trị trong JSON path của ConfigMap. Hãy chọn lần lượt `kubernetes.core.k8s`, `kubernetes.core.k8s_info` hoặc `kubernetes.core.k8s_json_patch`, giải thích lợi ích của mỗi lựa chọn.
+Given three requirements: create a new Deployment, read an existing Service, and update a single value at a JSON path in a ConfigMap. Assign `kubernetes.core.k8s`, `kubernetes.core.k8s_info`, and `kubernetes.core.k8s_json_patch` respectively, and explain the benefit of each choice.
 
-### Bài tập 2 — Chạy trên cluster lab
+### Exercise 2 — Run on a lab cluster
 
-Chuẩn bị namespace `ansible-lab` bằng tài khoản được phép, cấu hình kubeconfig riêng của lab, kiểm tra RBAC, sau đó chạy `deploy-catalog.yml`. Ghi nhận context và tên tài nguyên được tạo, rồi dùng `k8s_info` xác minh `availableReplicas` và `observedGeneration`. Không chạy trên production.
+Prepare namespace `ansible-lab` using an authorized account, configure a dedicated lab kubeconfig, verify RBAC, then run `deploy-catalog.yml`. Record the context and created resource names, and confirm `availableReplicas` and `observedGeneration` via `k8s_info`. Do not run on production.
 
-### Bài tập 3 — Kiểm tra idempotence và drift
+### Exercise 3 — Verify idempotence and drift
 
-Chạy lại playbook khi không đổi manifest, quan sát trạng thái `changed`. Sau đó, trong một lab cô lập, thay image bằng phiên bản khác và xem cách Kubernetes rollout. Thử tạo xung đột sở hữu field với một manager riêng có kiểm soát để quan sát lỗi SSA; **không** dùng `force_conflicts: true` làm biện pháp mặc định.
+Re-run the playbook without changing manifests and observe `changed`. Next, in an isolated lab, change the image to another version and watch Kubernetes roll out. Deliberately trigger a controlled field-ownership conflict with a separate manager to observe the SSA error; **do not** use `force_conflicts: true` as a default workaround.
 
-### Bài tập 4 — Readiness thất bại
+### Exercise 4 — Readiness failure
 
-Trong lab, chỉ định một image bị lỗi hoặc readiness path không tồn tại. Quan sát `wait: true` với `wait_timeout`, dùng `k8s_info` và Events để xác định nguyên nhân. Khôi phục manifest được phê duyệt trước đó và xác minh readiness.
+In the lab, set a broken image or a nonexistent readiness path. Observe `wait: true` with `wait_timeout`, and use `k8s_info` and Events to pinpoint the cause. Restore the previously approved manifest and confirm readiness recovers.
 
-### Bài tập 5 — Chuyển từ YAML inline sang file
+### Exercise 5 — Move from inline YAML to files
 
-Tách Deployment ra `manifests/deployment.yml.j2`, truyền `app_name`, `app_image` và `target_namespace` bằng Jinja2. So sánh cách dùng `definition`, `src` và `template`. Giải thích lúc nào dùng `from_yaml_all | list` và tại sao CRD cần chờ API discovery trước Custom Resources.
+Extract the Deployment to `manifests/deployment.yml.j2`, parameterizing `app_name`, `app_image`, and `target_namespace` with Jinja2. Compare `definition`, `src`, and `template`. Explain when to use `from_yaml_all | list` and why CRDs must wait for API discovery before Custom Resources.
 
-### Bài tập 6 — Thiết kế phân quyền CI
+### Exercise 6 — Design CI authorization
 
-Phác thảo một `Role` và `RoleBinding` cấp cho tài khoản triển khai chỉ quyền cần thiết với `Deployment`, `Service`, `ConfigMap` trong `catalog-staging`. Xác định những thao tác (tạo namespace, CRD, ClusterRole) không được cho phép qua tài khoản này.
+Draft a `Role` and `RoleBinding` granting a deployment account only the required permissions on `Deployment`, `Service`, and `ConfigMap` in `catalog-staging`. List operations (creating namespaces, CRDs, ClusterRoles) that remain denied to that account.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao Ansible chạy `k8s` trên `localhost` mà không cần SSH vào Kubernetes worker nodes?
-2. Vì sao phải truyền `context` và `namespace` rõ ràng ngay cả khi kubeconfig đã có context mặc định?
-3. `state: present` và `apply: true` khác nhau ở hành vi mong muốn như thế nào?
-4. Tại sao `server_side_apply` cần `field_manager`, và lỗi 409 khi nào là tín hiệu quan trọng?
-5. API trả “resource created” có chứng minh Deployment đã có replicas sẵn sàng chưa?
-6. Tại sao không dùng `--check --diff` thay hoàn toàn cho kiểm thử rollout trên staging?
-7. Khi rollback Deployment, vì sao phải xét thêm ConfigMap, Secret, database và các thành phần khác?
+1. Why does Ansible run `k8s` on `localhost` without SSHing into Kubernetes worker nodes?
+2. Why specify `context` and `namespace` explicitly even when kubeconfig has a default context?
+3. How do `state: present` and `apply: true` differ in desired-state behavior?
+4. Why does `server_side_apply` require a `field_manager`, and when is a 409 error an important signal?
+5. Does an API response saying "resource created" prove the Deployment has ready replicas?
+6. Why cannot `--check --diff` completely replace staging rollout testing?
+7. When rolling back a Deployment, why must ConfigMaps, Secrets, databases, and other components also be considered?
 
-## 16. Ghi nhớ khi vận hành
+## 16. Operational Takeaways
 
-Để quản lý Kubernetes bằng Ansible một cách đáng tin cậy, hãy chọn `kubernetes.core.k8s` cho trạng thái mong muốn, `kubernetes.core.k8s_info` cho việc kiểm tra trạng thái, và giữ quyền truy cập API server giới hạn theo namespace. Áp dụng manifest có nguồn gốc, image version và field ownership được xác định rõ; dùng `wait` cùng kiểm tra readiness, không chỉ dựa vào kết quả gửi API. Cố định versions của collection, Python client và môi trường thực thi, thử trên staging trước khi áp dụng production, đồng thời có quy trình rollback và kiểm soát thay đổi ngoài luồng cho CRD/RBAC và hạ tầng quan trọng.
+To manage Kubernetes reliably with Ansible, use `kubernetes.core.k8s` for desired state, `kubernetes.core.k8s_info` for state verification, and keep API server access scoped by namespace. Apply manifests with clear provenance, pinned image versions, and explicit field ownership; combine `wait` with readiness verification rather than trusting API submission responses alone. Pin versions of collections, Python clients, and execution environments, validate in staging before production, and maintain rollback procedures and change controls for CRDs, RBAC, and critical infrastructure.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Ansible: `kubernetes.core.k8s` — quản lý tài nguyên Kubernetes](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html)
-- [Ansible: `kubernetes.core.k8s_info` — truy vấn tài nguyên và wait](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html)
+- [Ansible: `kubernetes.core.k8s` — manage Kubernetes objects](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html)
+- [Ansible: `kubernetes.core.k8s_info` — query resources and wait](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html)
 - [Ansible: `kubernetes.core.k8s_json_patch` — JSON patch](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_json_patch_module.html)
-- [Ansible: `kubernetes.core.helm` — quản lý Helm releases](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/helm_module.html)
+- [Ansible: `kubernetes.core.helm` — manage Helm releases](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/helm_module.html)
 - [Kubernetes: Declarative Object Management](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/)
-- [Kubernetes: Server-Side Apply và field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
-- [Kubernetes: Deployment status và rolling updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+- [Kubernetes: Server-Side Apply and field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
+- [Kubernetes: Deployment status and rolling updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 - [Kubernetes: Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 - [Kubernetes: Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)

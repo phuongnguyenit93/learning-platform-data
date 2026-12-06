@@ -1,33 +1,33 @@
-# Cảnh báo bộ nhớ, dung lượng đĩa và tác động tới publisher trong RabbitMQ
+# Memory and Disk Alarms and Their Impact on Publishers in RabbitMQ
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Order Service dùng RabbitMQ gửi hàng nghìn sự kiện `order.created` mỗi giây. Khi Inventory/Billing tiêu thụ chậm, message tích lũy trong queue. Một node RabbitMQ chạm ngưỡng RAM; node khác gần hết dung lượng đĩa. Publisher thấy `basicPublish(...)` chậm, publisher confirms đến muộn, thậm chí connection báo `blocked`.
+Order Service sends thousands of `order.created` events per second via RabbitMQ. When Inventory/Billing slows down, messages pile up in queues. One RabbitMQ node hits its RAM threshold; another nearly runs out of disk space. Publishers notice `basicPublish(...)` slowing down, publisher confirms arriving late, and connections even reporting `blocked`.
 
-RabbitMQ đang thực hiện **backpressure**, tức giảm hoặc tạm ngừng tốc độ nhận publication để tránh OOM hoặc đầy disk. Đây là cơ chế tự bảo vệ, không phải lỗi do exchange/routing key hay lỗi consumer ACK.
+RabbitMQ is applying **backpressure**—slowing or pausing publication intake to prevent OOM or disk exhaustion. This is self-protection, not an exchange/routing key bug or a consumer ACK error.
 
-Bài thuộc chương **Điều tiết tải** của module RabbitMQ: kết hợp exchange, queue, binding, routing, Java Client hoặc Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLX, quorum queues, giới hạn tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Flow Control** chapter of the RabbitMQ module, integrating exchanges, queues, bindings, routing, Java Client or Spring AMQP, publisher confirms, consumer acknowledgements, retries/DLX, quorum queues, load limits, security, and cluster operations.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **memory alarm**, **disk alarm**, transient `flow` và `blocked`.
-2. Hiểu vì sao một node thiếu tài nguyên có thể chặn publisher trên **cả cluster**.
-3. Biết broker **ngừng đọc publishing connection** chứ không tự gửi NACK cho mọi message còn pending.
-4. Cấu hình `vm_memory_high_watermark` và `disk_free_limit` với ngưỡng có chủ đích.
-5. Theo dõi `connection.blocked`/`connection.unblocked` bằng Java Client và sự kiện Spring AMQP.
-6. Đặt giới hạn publisher in-flight, xử lý timeout/UNKNOWN, giữ message trong durable outbox và chống duplicate.
-7. Quan sát RabbitMQ CLI/Management UI/metrics và thực hành kích hoạt memory alarm **an toàn trên broker lab**.
-8. Chẩn đoán sự cố thực tế mà không làm tình trạng cạn tài nguyên trầm trọng hơn.
+1. Distinguish **memory alarms**, **disk alarms**, transient `flow`, and `blocked`.
+2. Understand why one resource-starved node can block publishers across **the entire cluster**.
+3. Know that the broker **stops reading from publishing connections** rather than auto-sending NACKs for every pending message.
+4. Intentionally configure `vm_memory_high_watermark` and `disk_free_limit` thresholds.
+5. Monitor `connection.blocked`/`connection.unblocked` using Java Client and Spring AMQP events.
+6. Bound in-flight publisher attempts, handle timeouts/`UNKNOWN`, keep messages in a durable outbox, and prevent duplicates.
+7. Inspect RabbitMQ CLI/Management UI/metrics and practice triggering a memory alarm **safely on a lab broker**.
+8. Diagnose real incidents without worsening resource exhaustion.
 
-> **Ý chính:** Alarm là **phanh bảo vệ broker**, không phải giải pháp tăng dung lượng. Publisher vẫn phải chịu trách nhiệm xác nhận publish, lưu sự kiện chưa gửi và kiểm soát tốc độ.
+> **Core point:** Alarms are **broker emergency brakes**, not capacity-expansion tools. Publishers remain responsible for confirming publishes, persisting unsent events, and throttling emission rates.
 
-## 2. Alarm ở đâu trong đường truyền message?
+## 2. Where Do Alarms Sit in the Message Path?
 
 ~~~mermaid
 flowchart LR
     APP["Publisher application"] -->|"AMQP publish"| PC["Publishing connection"]
     PC --> X["Exchange"]
-    X --> Q["Queue classic / quorum"]
+    X --> Q["Classic / quorum queue"]
     Q --> CC["Consumer-only connection"]
     CC --> DB["Downstream DB / API"]
     CC -.->|"ACK delivery"| Q
@@ -35,327 +35,327 @@ flowchart LR
     RES["Broker memory/disk monitors"] -->|"Alarm: pause read"| PC
 ~~~
 
-Có ba dạng kiểm soát khác nhau:
+Three distinct control types exist:
 
-| Loại | Câu hỏi | Cơ chế |
+| Type | Question | Mechanism |
 | --- | --- | --- |
-| **Resource protection** | RAM/disk broker đã tới giới hạn an toàn chưa? | Memory/disk alarms |
-| **Rate adaptation** | Publisher nhanh hơn queue/replicas không? | Transient flow control |
-| **Reliability** | Broker đã chịu trách nhiệm cho message nào? | Publisher confirms, mandatory returns, outbox |
+| **Resource protection** | Have broker RAM/disk hit safety limits? | Memory/disk alarms |
+| **Rate adaptation** | Are publishers outpacing queues/replicas? | Transient flow control |
+| **Reliability** | Which messages did the broker take responsibility for? | Publisher confirms, mandatory returns, outbox |
 
-Một queue có thể tồn tại và routing đúng nhưng broker vẫn không đọc thêm publication vì alarm. Ngược lại, khi không có alarm, publisher vẫn có thể gặp `flow` do một queue đích quá chậm.
+A queue can exist and route validly while the broker refuses to read further publications due to an alarm. Conversely, with zero alarms, publishers can still experience `flow` if a target queue is too slow.
 
-## 3. Memory alarm là gì?
+## 3. What Is a Memory Alarm?
 
-RabbitMQ theo dõi bộ nhớ node và kích hoạt cảnh báo khi memory footprint vượt ngưỡng `vm_memory_high_watermark`.
+RabbitMQ monitors node memory and triggers an alarm when its memory footprint exceeds `vm_memory_high_watermark`.
 
-Theo tài liệu RabbitMQ 4.x hiện hành:
+Per current RabbitMQ 4.x documentation:
 
-- Ngưỡng mặc định khoảng **60% lượng RAM RabbitMQ phát hiện là có sẵn** (`0.6`).
-- Có thể đặt **relative** hoặc **absolute**.
-- Khi alarm có hiệu lực, broker block những connections đang publish.
-- Khi memory pressure giảm đủ để gỡ alarm, publisher có thể được unblock.
-- Watermark **không phải hard cap**: memory footprint vẫn có thể tăng vượt ngưỡng, cần headroom cho Erlang/OS và containers.
+- Default threshold is roughly **60% of RAM detected by RabbitMQ as available** (`0.6`).
+- Can be set as **relative** or **absolute**.
+- While the alarm is active, the broker blocks publishing connections.
+- Once memory pressure drops sufficiently to clear the alarm, publishers can be unblocked.
+- The watermark is **not a hard cap**: memory usage can still rise above it, so leave headroom for Erlang/OS and containers.
 
-### 3.1. Ví dụ cách tính
+### 3.1. Calculation Example
 
-Nếu RabbitMQ phát hiện `8 GiB` RAM và dùng `0.6`:
+If RabbitMQ detects `8 GiB` of RAM and uses `0.6`:
 
 \[
 8 \times 0.6 = 4.8\ \text{GiB}
 \]
 
-Đây là ngưỡng alarm cho footprint của **RabbitMQ node**, không phải dung lượng còn trống của từng queue. Các quy trình ghi disk, replication, các Erlang processes và overhead OS vẫn có thể cần thêm RAM.
+This is the alarm threshold for the **RabbitMQ node's** footprint, not remaining space inside an individual queue. Disk writes, replication, Erlang processes, and OS overhead can still consume additional RAM.
 
-### 3.2. Những nguồn tăng memory
+### 3.2. Sources of Memory Growth
 
-- Queue backlog, message bodies và metadata.
-- Message chưa ACK, consumer prefetch cao.
-- Rất nhiều connections, channels, queues, consumers.
-- Quorum queues và replication metadata.
-- Publisher gửi dữ liệu lớn với tốc độ cao.
-- Slow consumer hoặc database downstream bị nghẽn.
-- Quá nhiều retry/DLQ hoặc tạo queue động không dọn.
+- Queue backlogs, message bodies, and metadata.
+- Unacknowledged messages and high consumer prefetch.
+- Very large numbers of connections, channels, queues, and consumers.
+- Quorum queues and replication metadata.
+- Publishers sending large bodies at high rates.
+- Slow consumers or congested downstream databases.
+- Excessive retries/DLQs or uncleaned dynamic queues.
 
-Ngay cả khi broker đưa messages xuống disk, runtime vẫn cần RAM để hoạt động. Không có cấu hình storage nào làm memory alarm trở nên bất khả thi.
+Even when the broker pages messages to disk, the runtime still requires RAM to operate. No storage configuration makes memory alarms impossible.
 
-### 3.3. Docker và Kubernetes
+### 3.3. Docker and Kubernetes
 
-Khi chạy trong container, việc broker phát hiện giới hạn memory từ cgroups tùy runtime/OS/version. Tài liệu RabbitMQ khuyến nghị **absolute watermark** trong môi trường containerized để dễ dự đoán hơn.
+Inside containers, how the broker detects memory limits from cgroups varies by runtime/OS/version. RabbitMQ documentation recommends **absolute watermarks** in containerized environments for predictability.
 
-Ví dụ một container giới hạn `2 GiB` có thể cần watermark thấp hơn giới hạn đó để chừa overhead; **không copy một tỉ lệ chung** mà không đo peak, page cache và tình trạng OOM thực tế.
+For example, a container capped at `2 GiB` needs a watermark comfortably below that limit to leave room for overhead; **never copy a generic ratio** without measuring peaks, page cache, and actual OOM behavior.
 
-## 4. Disk alarm khác memory alarm thế nào?
+## 4. How Does a Disk Alarm Differ from a Memory Alarm?
 
-Disk alarm được kích hoạt khi **dung lượng trống** trên partition chứa broker data directory thấp hơn `disk_free_limit`.
+A disk alarm triggers when **free space** on the partition holding the broker's data directory drops below `disk_free_limit`.
 
-| Khía cạnh | Memory alarm | Disk alarm |
+| Aspect | Memory Alarm | Disk Alarm |
 | --- | --- | --- |
-| So sánh ngưỡng | Memory **đã dùng** vượt high watermark | Disk **còn trống** dưới low watermark |
-| Thiết lập | `vm_memory_high_watermark` | `disk_free_limit` |
-| Mục đích | Giảm nguy cơ broker OOM-kill | Giảm nguy cơ disk-full và lỗi ghi |
-| Phản ứng broker | Block publisher connections | Block publisher connections |
-| Cách gỡ | Giảm memory pressure hoặc điều chỉnh capacity | Giải phóng/mở rộng disk, xử lý backlog |
-| Phạm vi trong cluster | Cluster-wide | Cluster-wide |
+| Threshold comparison | **Used** memory exceeds high watermark | **Free** disk drops below low watermark |
+| Setting | `vm_memory_high_watermark` | `disk_free_limit` |
+| Purpose | Reduce broker OOM-kill risk | Reduce disk-full and write-failure risk |
+| Broker reaction | Blocks publisher connections | Blocks publisher connections |
+| How to clear | Reduce memory pressure or scale capacity | Free/expand disk space, drain backlog |
+| Cluster scope | Cluster-wide | Cluster-wide |
 
-Theo tài liệu RabbitMQ, **mặc định disk free limit là 50 MB**. Mức này thường quá thấp cho production nhiều message: broker có thể ghi nhanh giữa các đợt kiểm tra dung lượng và vẫn bị full disk trước khi alarm bảo vệ đủ.
+Per RabbitMQ docs, the **default disk free limit is 50 MB**. This is usually far too low for message-heavy production: the broker can write rapidly between disk checks and still hit disk-full before the alarm protects it.
 
-### 4.1. Dự phòng theo lưu lượng ghi
+### 4.1. Sizing Headroom for Write Traffic
 
-Giả sử backlog có thể tăng `200 MiB/s` trong một đợt burst, và hệ thống cần tối thiểu `30 giây` để nhận cảnh báo rồi giảm tải:
+Suppose backlog can grow at `200 MiB/s` during a burst, and the system needs at least `30 seconds` to receive alerts and shed load:
 
 \[
 200\ \text{MiB/s} \times 30\ \text{s} = 6000\ \text{MiB}
 \]
 
-Số `6000 MiB` chỉ minh họa lượng burst, **chưa tính** WAL, compaction, replication, logs, OS overhead hoặc chi phí recovery. Disk free limit cần được chọn từ dữ liệu thật, không chỉ theo default.
+`6000 MiB` illustrates only burst growth, **before** WAL, compaction, replication, logs, OS overhead, or recovery costs. Choose `disk_free_limit` from real metrics, never blindly from the default.
 
-### 4.2. Disk monitor không ngăn được mọi lỗi đầy đĩa
+### 4.2. The Disk Monitor Cannot Prevent Every Disk-Full Failure
 
-RabbitMQ kiểm tra disk định kỳ, tăng tần suất khi gần limit. Nhưng message có thể vẫn đang được đệm hoặc tiến trình khác còn ghi data directory. Alarm **giảm xác suất** node disk-full, không bảo đảm tuyệt đối.
+RabbitMQ checks disk periodically, polling faster near the limit. Yet messages may still be buffered or other processes may write to the data volume. Alarms **reduce the probability** of disk-full, without offering an absolute guarantee.
 
-Hãy quan sát **volume chứa RabbitMQ data**, không chỉ root partition trên container host. Trong Kubernetes, đó thường là PersistentVolume mount cho data directory.
+Monitor the **volume hosting RabbitMQ data**, not just the container host's root partition. In Kubernetes, that is usually the PersistentVolume mounted at the data directory.
 
-### 4.3. Transient message cũng có thể chiếm disk
+### 4.3. Transient Messages Can Also Consume Disk
 
-Không nên nghĩ message transient không bao giờ ghi xuống disk. RabbitMQ có thể paging dữ liệu trong những tình huống nhất định; vì thế broker vẫn cần disk headroom kể cả khi publisher gửi transient messages.
+Never assume transient messages never touch disk. RabbitMQ can page data under memory pressure; thus the broker still needs disk headroom even when publishers emit transient messages.
 
-## 5. Tại sao alarm trên một node chặn cả cluster?
+## 5. Why Does an Alarm on One Node Block the Whole Cluster?
 
 ~~~mermaid
 flowchart TD
     N1["Node A: RAM OK"] --- N2["Node B: disk alarm"]
     N2 --- N3["Node C: RAM OK"]
     N2 --> ALL["Cluster-wide resource alarm"]
-    ALL --> P1["Publishers qua Node A bị chặn"]
-    ALL --> P2["Publishers qua Node B bị chặn"]
-    ALL --> P3["Publishers qua Node C bị chặn"]
-    P1 --> C["Consumer-only connections vẫn có thể drain"]
+    ALL --> P1["Publishers on Node A blocked"]
+    ALL --> P2["Publishers on Node B blocked"]
+    ALL --> P3["Publishers on Node C blocked"]
+    P1 --> C["Consumer-only connections can still drain"]
     P2 --> C
     P3 --> C
 ~~~
 
-Một RabbitMQ node có thể tham gia routing hoặc quorum queue replication ở nhiều nơi. Nếu chỉ chặn publisher kết nối trực tiếp tới node thiếu disk, các publisher có thể chuyển node và tiếp tục gây thêm áp lực lên tài nguyên chung.
+A RabbitMQ node may participate in routing or quorum queue replication across the cluster. Blocking only publishers connected directly to the disk-starved node would let publishers fail over to another node and keep piling pressure onto shared cluster resources.
 
-Do đó **memory/disk alarms được lan truyền ở phạm vi cluster**. Khi một node vi phạm ngưỡng, publishing connections trên những node khác cũng bị ảnh hưởng.
+Therefore **memory/disk alarms propagate cluster-wide**. Once any node breaches its threshold, publishing connections on peer nodes are also affected.
 
-Hệ quả:
+Consequences:
 
-1. Đừng “chuyển publisher sang node khác” để vượt alarm.
-2. Kiểm tra resource state **tất cả nodes**, không chỉ node của connection lỗi.
-3. Khi cả memory lẫn disk alarm cùng tồn tại, phải giải quyết **tất cả** trước khi publisher được unblock.
-4. Cluster có ba nodes không có nghĩa ba lần dung lượng của một classic queue; queue type/replication/storage quyết định tài nguyên tiêu tốn.
-5. Consumer-only connections được phép tiếp tục hoạt động để giảm backlog và giải phóng tài nguyên.
+1. Never "switch publishers to another node" to dodge an alarm.
+2. Inspect resource state on **all nodes**, not merely the node of the failing connection.
+3. If both memory and disk alarms are active, **all** must clear before publishers unblock.
+4. A three-node cluster does not triple the capacity of a single classic queue; queue type, replication, and storage dictate resource usage.
+5. Consumer-only connections remain allowed to work to drain backlog and free resources.
 
-## 6. `flow`, `blocking` và `blocked` không giống nhau
+## 6. `flow`, `blocking`, and `blocked` Are Not the Same
 
-RabbitMQ Management UI, HTTP API và `rabbitmqctl list_connections` có thể hiển thị:
+RabbitMQ Management UI, HTTP API, and `rabbitmqctl list_connections` can show:
 
-| State | Ý nghĩa | Có nhất thiết có alarm? |
+| State | Meaning | Requires an Active Alarm? |
 | --- | --- | --- |
-| `running` | Connection hoạt động bình thường | Không |
-| `flow` | Broker đang giảm tốc độ **tạm thời** do publisher gửi nhanh hơn downstream | **Không** |
-| `blocking` | Alarm tồn tại, connection chưa thử publish nên chưa bị block thực sự | **Có** |
-| `blocked` | Connection đã publish và đang chịu resource alarm/block | **Có** |
-| `closing`/`closed` | Connection lifecycle đang kết thúc | Không tự chứng minh alarm |
+| `running` | Connection operating normally | No |
+| `flow` | Broker **temporarily** throttling because publisher outpaces downstream | **No** |
+| `blocking` | Alarm exists; connection hasn't attempted a publish yet so isn't actively blocked | **Yes** |
+| `blocked` | Connection published and is currently stopped by a resource alarm | **Yes** |
+| `closing`/`closed` | Connection lifecycle terminating | Does not by itself prove an alarm |
 
-### 6.1. Transient flow control
+### 6.1. Transient Flow Control
 
-Khi queue/disk/replication không theo kịp, RabbitMQ tự động áp dụng **transient flow control**. Connection có thể thay đổi state `flow` liên tục; ở client có cảm giác “băng thông mạng thấp” dù mạng không thực sự nghẽn.
+When queues/disk/replication lag, RabbitMQ automatically applies **transient flow control**. Connections can flicker into `flow` repeatedly; clients experience what feels like "low network bandwidth" even when the network isn't congested.
 
-Flow control **không tự động phát `connection.blocked`** chỉ vì state là `flow`. Cần phân biệt:
+Flow control **does not automatically emit `connection.blocked`** just because state is `flow`. Distinguish:
 
-- `flow`: hạn chế tốc độ do downstream pressure.
-- `blocked`: publishing connection bị ngừng đọc do memory/disk alarm.
+- `flow`: rate throttling from downstream pipeline pressure.
+- `blocked`: reads paused on publishing connections due to a memory/disk alarm.
 
-### 6.2. Các dấu hiệu dễ gây nhầm
+### 6.2. Easily Misinterpreted Symptoms
 
-| Triệu chứng | Không nên kết luận ngay |
+| Symptom | Do Not Immediately Conclude |
 | --- | --- |
-| Publish latency tăng | “RabbitMQ disk alarm” — có thể là `flow`, network hoặc quorum latency |
-| `flow` xuất hiện trên UI | “Memory đã vượt watermark” — chưa chắc |
-| `blocked` xuất hiện | “Exchange không tồn tại” — resource alarm khác protocol error |
-| `basicPublish` trả về | “Message đã được broker chấp nhận” — phải chờ confirm |
-| Publisher confirm chưa tới | “Broker chắc chắn từ chối” — kết quả có thể UNKNOWN |
+| Publish latency climbs | "RabbitMQ disk alarm" — could be `flow`, network, or quorum latency |
+| `flow` appears in UI | "Memory crossed watermark" — not necessarily |
+| `blocked` appears | "Exchange missing" — resource alarms differ from protocol errors |
+| `basicPublish` returns | "Broker accepted the message" — must await confirm |
+| Publisher confirm missing | "Broker definitely rejected" — outcome may be `UNKNOWN` |
 
-## 7. Broker thực sự làm gì với publishing connection?
+## 7. What Does the Broker Actually Do to a Publishing Connection?
 
-Trong resource alarm, RabbitMQ **tạm ngừng đọc dữ liệu từ publishing connection**. Đây là TCP backpressure, không phải lệnh AMQP yêu cầu client tự động xóa message.
+During a resource alarm, RabbitMQ **stops reading data from the publishing connection**. This is TCP backpressure, not an AMQP command telling the client to auto-drop messages.
 
 ~~~mermaid
 sequenceDiagram
     participant P as Publisher
     participant B as RabbitMQ broker
     participant C as Consumer-only connection
-    P->>B: basic.publish trước alarm
+    P->>B: basic.publish before alarm
     B-->>P: publisher confirm ACK
-    Note over B: Memory/disk alarm phát sinh
+    Note over B: Memory/disk alarm triggers
     B-->>P: connection.blocked(reason)
-    Note over B,P: Broker tạm dừng đọc publish bytes
+    Note over B,P: Broker pauses reading publish bytes
     B-->>C: basic.deliver
     C->>B: basic.ack
-    Note over B: Backlog/resource pressure giảm
+    Note over B: Backlog/resource pressure drops
     B-->>P: connection.unblocked
-    P->>B: Resume publish có giới hạn
+    P->>B: Resume bounded publishing
 ~~~
 
-TCP client có thể ghi một số bytes vào buffer trước khi bắt đầu thấy block. Do vậy `basicPublish(...)` có thể **không ném lỗi** dù broker chưa xử lý publication đó.
+A TCP client can write some bytes into socket buffers before experiencing the block. Therefore `basicPublish(...)` may **succeed without throwing** even though the broker has not processed that publication yet.
 
-Khi buffer đầy hoặc timeout, publisher có thể bị kẹt ghi, nhận lỗi I/O hoặc quá deadline. Với event quan trọng, chỉ **publisher confirms** mới giúp biết những messages nào đã được broker xử lý.
+Once buffers fill or deadlines expire, the publisher can block on writes, hit I/O errors, or time out. For critical events, only **publisher confirms** tell you which messages the broker actually handled.
 
-### 7.1. Heartbeat trong trạng thái alarm
+### 7.1. Heartbeats During Alarm State
 
-RabbitMQ resource alarm documentation nêu broker có thể **tạm ngừng heartbeat monitoring** đối với các connections bị block để tránh đóng kết nối do chính cơ chế chặn read. Nhưng việc đó **không** bảo đảm network/application luôn sống khỏe.
+RabbitMQ resource alarm docs note the broker may **suspend heartbeat monitoring** on blocked connections to avoid closing them due to read-pausing itself. However, that **does not** guarantee the network/application stays healthy.
 
-Không vì thế mà bỏ các timeout của HTTP request, RabbitTemplate hoặc outbox dispatcher.
+Never remove HTTP request, `RabbitTemplate`, or outbox dispatcher timeouts because of this.
 
 ## 8. `connection.blocked` / `connection.unblocked`
 
-RabbitMQ AMQP 0-9-1 có extension gửi thông báo khi publishing connection bị resource alarm:
+RabbitMQ's AMQP 0-9-1 extension sends notifications when a publishing connection hits a resource alarm:
 
-- `connection.blocked(reason)`: thông báo connection bắt đầu bị chặn.
-- `connection.unblocked`: thông báo connection được gỡ chặn khi các resource alarms liên quan đã hết.
+- `connection.blocked(reason)`: notifies that the connection is now blocked.
+- `connection.unblocked`: notifies that the connection is unblocked once all relevant resource alarms clear.
 
-Java Client và Spring AMQP có cơ chế callback/event cho tính năng này. Khi publisher đã bị block do RAM, nếu sau đó xuất hiện thêm disk alarm, broker thường **không gửi thêm một blocked notification khác**. `unblocked` chỉ tới khi không còn alarm giữ connection bị chặn.
+Java Client and Spring AMQP expose callbacks/events for this feature. If a publisher is already blocked by RAM and a disk alarm also fires afterward, the broker normally **does not send a second blocked notification**. `unblocked` arrives only when zero alarms remain blocking the connection.
 
-### 8.1. Các hành động phù hợp
+### 8.1. Appropriate Reactions
 
-- Đánh dấu publisher connection là blocked và tăng metric.
-- Giảm hoặc dừng tiếp nhận publish mới từ upstream.
-- Giữ event mới ở **durable outbox** nếu đã cam kết tiếp nhận.
-- Giới hạn pending attempts, không tích lũy message bodies vô hạn trong heap.
-- Gửi cảnh báo khi blocked kéo dài hoặc lặp lại.
-- Khi unblocked, tăng tốc từ từ (ramp-up), không xả toàn backlog ngay.
-- Tiếp tục dùng publisher confirms; unblocked **không phải ACK** cho message trước đó.
+- Mark the publisher connection blocked and increment metrics.
+- Slow or halt new publish intake from upstream.
+- Retain new events in a **durable outbox** if already accepted.
+- Cap pending attempts rather than hoarding unbounded message bodies in heap.
+- Alert if `blocked` persists or flaps repeatedly.
+- Upon `unblocked`, ramp up gradually instead of dumping the whole backlog at once.
+- Continue enforcing publisher confirms; `unblocked` is **not an ACK** for prior messages.
 
-**Không** mở vô hạn connections để né alarm, retry ngay trong callback hay thay watermark một cách tùy tiện khi chưa hiểu áp lực.
+**Never** spawn infinite connections to bypass alarms, retry directly inside callbacks, or blindly tweak watermarks without understanding the pressure.
 
-## 9. Tách publisher và consumer connections để tránh tự khóa
+## 9. Separating Publisher and Consumer Connections to Avoid Self-Deadlock
 
-RabbitMQ thiết kế resource alarm nhằm chặn producer nhưng cho **consumer-only connections** tiếp tục nhận và ACK. Nếu cả producer và consumer dùng **cùng connection**, việc broker dừng đọc trên connection có thể cản cả những thao tác consumer cần gửi.
+RabbitMQ designs resource alarms to block producers while letting **consumer-only connections** continue receiving and ACKing. If producer and consumer share **the same connection**, pausing reads on that connection can stall consumer ACKs too.
 
-Đây là một ví dụ về rủi ro thiết kế:
+Example design hazard:
 
 ~~~text
-Một AMQP connection dùng chung:
-  Channel 1: publisher -> broker block do disk alarm
-  Channel 2: consumer -> muốn gửi basic.ack
-  Broker tạm ngừng đọc connection này
-  => ACK có thể bị chậm, backlog khó giảm
+Shared AMQP connection:
+  Channel 1: publisher -> broker blocks on disk alarm
+  Channel 2: consumer -> wants to send basic.ack
+  Broker pauses reading this connection
+  => ACKs can stall, preventing backlog from draining
 ~~~
 
-Nên phân tách khi kiến trúc cho phép:
+Separate them whenever architecture permits:
 
 ~~~text
 Connection A: publisher, confirms, mandatory returns, blocked listener
 Connection B: consumer, basic.deliver, ACK/NACK
 ~~~
 
-Một JVM hoặc một Spring application vẫn có thể sở hữu **hai connections**. Không bắt buộc phải có hai service hay hai RabbitMQ clusters.
+One JVM or Spring app can still hold **two connections**. You do not need two services or two RabbitMQ clusters.
 
-### 9.1. Tách connection không làm consumer “bất tử”
+### 9.1. Separating Connections Does Not Make Consumers "Immortal"
 
-Consumer-only connections tiếp tục được broker phục vụ **trong điều kiện broker còn hoạt động**; nếu node OOM-killed, disk-full nghiêm trọng, queue unavailable hoặc mất quorum, consumer vẫn có thể gặp lỗi. Tách connection là biện pháp giảm deadlock/backpressure coupling, không phải dự phòng thay thế cluster HA.
+Consumer-only connections keep working **as long as the broker stays healthy enough to serve them**; if the node is OOM-killed, critically disk-full, queues become unavailable, or quorum is lost, consumers still fail. Separating connections prevents backpressure coupling/deadlocks—it does not replace cluster HA.
 
-## 10. Publisher confirms dưới resource alarm
+## 10. Publisher Confirms Under Resource Alarms
 
-Ba thời điểm phải được phân biệt:
+Distinguish three moments:
 
 ~~~text
-A. App gọi channel.basicPublish(...)
-B. Client ghi bytes vào socket/buffer
-C. Broker xử lý publication và gửi publisher confirm
+A. App invokes channel.basicPublish(...)
+B. Client writes bytes to socket/buffer
+C. Broker processes publication and sends publisher confirm
 ~~~
 
-Trong alarm, A và B có thể xảy ra **trước** khi broker hoàn tất C.
+During an alarm, A and B can occur **before** the broker completes C.
 
-| Tín hiệu | Điều thực sự biết | Xử lý |
+| Signal | What You Actually Know | Handling |
 | --- | --- | --- |
-| `basicPublish` trả về bình thường | Client đã thực hiện lời gọi, chưa xác nhận broker receipt | Giữ attempt pending |
-| Confirm ACK | Broker chấp nhận publish theo queue semantics | Kiểm tra routing outcome và mark sent |
-| Confirm NACK | Broker không nhận trách nhiệm publish | Retry theo policy |
-| Không có confirm trước deadline | **UNKNOWN** | Giữ outbox, reconcile hoặc idempotent retry |
-| Socket write timeout/IOException | Chưa chắc broker chưa nhận | UNKNOWN nếu không chứng minh failure trước send |
-| `connection.blocked` | Broker đang áp dụng resource pressure | Ngừng admission/rate limit |
-| `connection.unblocked` | Connection có thể tiếp tục traffic | Resume có giới hạn, vẫn đợi confirms |
-| Consumer ACK | Delivery của consumer đã được settle | Không tự hoàn tất publisher attempt |
+| `basicPublish` returns normally | Client executed the call; broker receipt unconfirmed | Keep attempt pending |
+| Confirm ACK | Broker accepted publish per queue semantics | Verify routing outcome and mark sent |
+| Confirm NACK | Broker declined responsibility | Retry per policy |
+| No confirm before deadline | **UNKNOWN** | Keep in outbox, reconcile or idempotent retry |
+| Socket write timeout/IOException | Not guaranteed broker never received it | `UNKNOWN` unless failure proven pre-send |
+| `connection.blocked` | Broker enforcing resource pressure | Halt admission / rate limit |
+| `connection.unblocked` | Connection can resume traffic | Resume throttled, still wait for confirms |
+| Consumer ACK | Consumer delivery settled | Does not auto-complete publisher attempt |
 
-### 10.1. Timeout không đồng nghĩa NACK
+### 10.1. Timeout Does Not Mean NACK
 
-Khi publisher confirm bị chậm, có thể broker đã xử lý message nhưng ACK đang trên đường truyền hoặc connection chưa được đọc lại. Nếu lập tức publish lại với event ID **mới**, consumer có thể xử lý nghiệp vụ hai lần.
+When publisher confirms lag, the broker may already have processed the message while the ACK sits in transit or the connection isn't being read. Immediately republishing with a **new** event ID risks duplicate business execution.
 
-Giải pháp là dùng `UNKNOWN`, stable event ID, durable outbox và consumer idempotency. **Publisher confirms xác nhận broker, không xác nhận business transaction của consumer.**
+Use `UNKNOWN`, a stable event ID, a durable outbox, and consumer idempotency. **Publisher confirms confirm the broker, not the consumer's business transaction.**
 
-### 10.2. Mandatory return vẫn là cơ chế riêng
+### 10.2. Mandatory Return Remains a Separate Mechanism
 
-Một message có thể được publisher confirm ACK nhưng bị `basic.return` vì unroutable. Trong giai đoạn blocked, đừng chỉ nhìn ACK/NACK để bỏ qua lỗi exchange/binding. Khi queue đích bắt buộc, cần mandatory returns hoặc alternate exchange monitoring.
+A message can receive a publisher confirm ACK yet be `basic.return`ed as unroutable. During `blocked` periods, do not assume ACK/NACK covers exchange/binding errors. When a target queue is required, monitor mandatory returns or alternate exchanges.
 
-## 11. Publisher-side backpressure: chặn trước khi broker phải phanh
+## 11. Publisher-Side Backpressure: Brake Before the Broker Has To
 
-Nếu ứng dụng gửi `12.000 msg/s` nhưng broker xác nhận được `5.000 msg/s` trong `30 giây`, chênh lệch số attempts có thể là:
+If an application emits `12,000 msg/s` while the broker confirms `5,000 msg/s` for `30 seconds`, unconfirmed attempts can grow by:
 
 \[
 (12\,000 - 5\,000) \times 30 = 210\,000
 \]
 
-Nếu map pending giữ cả payload lớn, publisher có thể OOM trước khi broker hồi phục.
+If the pending map retains large payloads, the publisher can OOM before the broker recovers.
 
-Cần kết hợp:
+Combine:
 
-- `AtomicBoolean blocked` từ connection.blocked events.
-- Bounded queue hoặc `Semaphore` giới hạn số publish attempts in-flight.
-- Giới hạn **pending bytes** cho payload lớn.
-- Token bucket/rate limiter tránh burst sau unblock.
+- `AtomicBoolean blocked` driven by `connection.blocked` events.
+- Bounded queue or `Semaphore` capping in-flight publish attempts.
+- **Pending bytes** cap for large payloads.
+- Token bucket/rate limiter preventing bursts after unblock.
 - Confirm-latency-based adaptive throttling.
-- HTTP/API 429/503 khi chưa thể tiếp nhận bền vững; hoặc nhận vào durable outbox và phản hồi trạng thái tương ứng.
-- Circuit breaker có reset/backoff, tránh retry storm.
+- HTTP/API 429/503 when unable to ingest durably; or persist to a durable outbox and respond appropriately.
+- Circuit breakers with reset/backoff to avoid retry storms.
 
 ~~~mermaid
 flowchart LR
-    API["API / Outbox"] --> G{"Blocked hoặc inflight full?"}
-    G -->|"Có"| STORE["Giữ durable outbox / phản hồi tạm thời"]
-    G -->|"Không"| PUB["Publisher worker"]
+    API["API / Outbox"] --> G{"Blocked or in-flight full?"}
+    G -->|"Yes"| STORE["Keep in durable outbox / temporary rejection"]
+    G -->|"No"| PUB["Publisher worker"]
     PUB -->|"publish"| BR["RabbitMQ"]
     BR -->|"ACK/NACK"| CB["Confirm callbacks"]
     CB -->|"release credit + outcome"| G
 ~~~
 
-### 11.1. Không giải phóng slot hai lần
+### 11.1. Never Release a Slot Twice
 
-Nếu một callback ACK `multiple=true` xác nhận mười entries, cần giải phóng **mười slots** tương ứng. Timeout scanner không được đồng thời release lại cùng slots. Có thể dùng `ConcurrentSkipListMap`, atomic remove và một durable attempt state machine.
+If a `multiple=true` ACK callback confirms ten entries, release **ten corresponding slots**. A timeout scanner must never double-release those same slots concurrently. Use `ConcurrentSkipListMap`, atomic removal, and a durable attempt state machine.
 
-### 11.2. Map pending trong RAM không phải nguồn event gốc
+### 11.2. An In-RAM Pending Map Is Not the Source of Truth
 
-Nếu JVM crash, pending map và các futures có thể mất. Durable outbox lưu business event để retry khi kết nối hồi phục. Consumer cần inbox unique key vì publication đầu có thể đã được RabbitMQ xác nhận mà callback thất lạc.
+If the JVM crashes, pending maps and futures vanish. A durable outbox retains business events for retry once connectivity returns. Consumers need unique inbox keys because the initial publication may have been accepted by RabbitMQ even if the callback was lost.
 
-## 12. Cấu hình memory/disk thresholds
+## 12. Configuring Memory/Disk Thresholds
 
-### 12.1. `rabbitmq.conf` dùng relative memory threshold
+### 12.1. `rabbitmq.conf` Relative Memory Threshold
 
 ~~~ini
-# Theo default tài liệu RabbitMQ 4.x.
+# Per RabbitMQ 4.x documentation default.
 vm_memory_high_watermark.relative = 0.6
 ~~~
 
-### 12.2. Absolute memory threshold cho container
+### 12.2. Absolute Memory Threshold for Containers
 
 ~~~ini
-# Ví dụ: chỉ dùng khi đã tính resource/cgroup limit.
+# Example: use only after calculating resource/cgroup limits.
 vm_memory_high_watermark.absolute = 1024MiB
 ~~~
 
-RabbitMQ khuyến nghị absolute watermark trong Docker/Kubernetes khi cgroup limit detection có thể khác nhau giữa environments. `1024MiB` là **giá trị minh họa**, không phải default hoặc khuyến nghị cho mọi node.
+RabbitMQ recommends absolute watermarks in Docker/Kubernetes because cgroup limit detection can vary across environments. `1024MiB` is **illustrative**, not a universal default or recommendation.
 
-### 12.3. Absolute disk limit
+### 12.3. Absolute Disk Limit
 
 ~~~ini
-# Ví dụ: data partition của broker cần tối thiểu 4 GB trống.
+# Example: broker data partition needs at least 4 GB free.
 disk_free_limit.absolute = 4GB
 ~~~
 
-Disk alarm so sánh **free disk** với `4GB`, không phải “đã dùng quá 4GB”. Theo RabbitMQ docs, default disk threshold là **50 MB**, thường thấp cho production nhiều write.
+Disk alarms compare **free disk** against `4GB`, not "used over 4GB." Per RabbitMQ docs, the default disk threshold is **50 MB**, typically too low for write-heavy production.
 
-### 12.4. Điều chỉnh runtime — không thay thế cấu hình bền vững
+### 12.4. Runtime Adjustments — Not a Substitute for Persistent Config
 
 ~~~bash
 rabbitmqctl set_vm_memory_high_watermark 0.6
@@ -363,19 +363,19 @@ rabbitmqctl set_vm_memory_high_watermark absolute 1G
 rabbitmqctl set_disk_free_limit 4G
 ~~~
 
-Các lệnh thay đổi ngưỡng runtime của node, **không tự ghi `rabbitmq.conf`**, nên có thể mất khi restart. Nếu dùng IaC/Operator, quản lý cấu hình qua nguồn chuẩn của platform.
+These commands modify the node's runtime thresholds **without writing `rabbitmq.conf`**, so changes disappear on restart. When using IaC/Operators, manage configuration in the platform's source of truth.
 
-Với disk limit, RabbitMQ cũng có kiểu relative **so với tổng RAM**, không phải tỉ lệ dung lượng ổ đĩa. Nếu cấu hình cả absolute và relative, absolute được ưu tiên; nên chọn một kiểu có chủ đích.
+For disk limits, RabbitMQ also supports relative thresholds **against total RAM**, not a percentage of disk size. If both absolute and relative are set, absolute takes precedence; choose one intentionally.
 
-### 12.5. Chọn ngưỡng theo failure budget
+### 12.5. Choosing Thresholds by Failure Budget
 
-Đừng tăng memory watermark sát giới hạn cgroup để “hết alarm” — có thể khiến OS giết process. Đừng giảm disk limit gần 0 để “cho publish tiếp” — có thể khiến broker đầy disk trước lần kiểm tra kế tiếp.
+Do not push the memory watermark right up to the cgroup limit to "silence alarms"—the OS may kill the process. Do not drop the disk limit near 0 to "keep publishing"—the broker can fill the disk before the next check.
 
-Hãy tính margin theo peak enqueue byte rate, disk I/O/compaction, time-to-recover, quorum replication, message sizes, number of connections và hệ số an toàn phù hợp RPO/RTO.
+Compute margins from peak enqueue byte rates, disk I/O/compaction, time-to-recover, quorum replication, message sizes, connection counts, and safety factors aligned with RPO/RTO.
 
-## 13. Java Client: nghe `BlockedListener` trên publisher connection
+## 13. Java Client: Listening to `BlockedListener` on the Publisher Connection
 
-RabbitMQ Java Client hỗ trợ `com.rabbitmq.client.BlockedListener`. Đăng ký listener trên **Connection** của publisher:
+RabbitMQ Java Client provides `com.rabbitmq.client.BlockedListener`. Register it on the publisher's **Connection**:
 
 ~~~java
 import com.rabbitmq.client.BlockedListener;
@@ -383,7 +383,7 @@ import com.rabbitmq.client.Connection;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// Đoạn minh họa: connection đã được tạo trước đó.
+// Illustrative snippet: connection already created earlier.
 AtomicBoolean publisherBlocked = new AtomicBoolean(false);
 
 connection.addBlockedListener(new BlockedListener() {
@@ -401,47 +401,47 @@ connection.addBlockedListener(new BlockedListener() {
 });
 ~~~
 
-### 13.1. Phản ứng trong publisher loop
+### 13.1. Reacting in the Publisher Loop
 
 ~~~java
 if (publisherBlocked.get()) {
-    // Không gửi thêm event ngay.
-    // Giữ event ở outbox hoặc phản hồi "tạm thời chưa thể gửi".
+    // Do not send more events right now.
+    // Keep event in outbox or return "temporarily unable to send".
     return;
 }
 
-// Vẫn cần publisher confirms cho lần gửi tiếp theo.
+// Still require publisher confirms for the upcoming send.
 publishWithConfirmTracking(event);
 ~~~
 
-Đây là **pseudocode Java minh họa**, không phải một class độc lập: `event` và `publishWithConfirmTracking(...)` thuộc ứng dụng.
+This is **illustrative Java pseudocode**, not a standalone class: `event` and `publishWithConfirmTracking(...)` belong to the application.
 
-Kiểm tra flag trước khi publish **không phải atomic guarantee**. Broker có thể phát alarm ngay sau khi application thấy `blocked=false`. Do đó chương trình luôn cần timeout, confirms và nguồn event bền vững.
+Checking the flag before publishing **is not an atomic guarantee**. The broker can trigger an alarm right after the app observes `blocked=false`. Thus the program always needs timeouts, confirms, and durable event sources.
 
-### 13.2. Callback nên làm rất ít việc
+### 13.2. Callbacks Should Do Very Little Work
 
-`handleBlocked(reason)` / `handleUnblocked()` nên cập nhật trạng thái và metrics, không:
+`handleBlocked(reason)` / `handleUnblocked()` should update state and metrics, never:
 
-- Gọi `basicPublish` để thử né alarm.
-- Tạo vô hạn connections mới.
-- Block trên một future publisher confirm đang bị broker chặn.
-- Thực hiện DB/network operation kéo dài.
-- Tự xóa pending map như thể broker đã NACK mọi message.
+- Call `basicPublish` trying to bypass the alarm.
+- Open unbounded new connections.
+- Block on a publisher confirm future stalled by the broker block.
+- Execute long DB/network operations.
+- Clear the pending map as if the broker NACKed every message.
 
-Lưu ý `reason` là text của broker để chẩn đoán, không dùng nó làm giao thức máy-đọc duy nhất cho toàn bộ cơ chế điều tiết tải.
+Note `reason` is a diagnostic broker string; never rely on parsing it as the sole machine-readable contract for load control.
 
-## 14. Java Client: lab tách connection, confirm và điều tiết publisher
+## 14. Java Client: Lab for Connection Splitting, Confirms, and Publisher Throttling
 
-Ví dụ dưới đây phù hợp Java 11+ với dependency `com.rabbitmq:amqp-client` và RabbitMQ lab ở `localhost:5672`. Chương trình:
+The example below works on Java 11+ with `com.rabbitmq:amqp-client` and a lab RabbitMQ at `localhost:5672`. It:
 
-1. Tạo **publisher connection** và **consumer connection** riêng.
-2. Khai báo queue durable có tên riêng cho lab.
-3. Consumer nhận và manual ACK.
-4. Publisher dùng `confirmSelect` + `addConfirmListener`, giữ pending map tối đa 16 entries.
-5. `BlockedListener` đặt flag để publisher tạm ngừng gửi khi broker có alarm.
-6. Giữ process trong khoảng 60 giây để quan sát; không chủ động tạo memory/disk pressure.
+1. Creates separate **publisher connection** and **consumer connection**.
+2. Declares a dedicated durable lab queue.
+3. Consumes and manually ACKs.
+4. Uses `confirmSelect` + `addConfirmListener` on the publisher, capping the pending map at 16 entries.
+5. Uses `BlockedListener` to pause publishing when the broker raises an alarm.
+6. Runs for ~60 seconds for observation without intentionally generating memory/disk pressure.
 
-### 14.1. Chương trình đầy đủ
+### 14.1. Complete Program
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -488,14 +488,14 @@ public final class ResourceAlarmPublisherLab {
              Channel pub = publisherConn.createChannel();
              Channel con = consumerConn.createChannel()) {
 
-            // Chỉ dùng queue lab, không động chạm production.
+            // Use lab queue only; never touch production.
             pub.queueDeclare(QUEUE, true, false, false, null);
 
             con.basicQos(4);
             con.basicConsume(
                 QUEUE, false,
                 (consumerTag, delivery) -> {
-                    // Lab chỉ ACK, không mô phỏng side effect.
+                    // Lab only ACKs without simulating side effects.
                     con.basicAck(
                         delivery.getEnvelope().getDeliveryTag(),
                         false);
@@ -547,7 +547,7 @@ public final class ResourceAlarmPublisherLab {
 
                 String eventId = "flow-event-" + (++eventNo);
                 long seq = pub.getNextPublishSeqNo();
-                pending.put(seq, eventId); // Trước publish.
+                pending.put(seq, eventId); // Before publish.
 
                 try {
                     pub.basicPublish(
@@ -558,11 +558,11 @@ public final class ResourceAlarmPublisherLab {
                     System.err.println(
                         "UNKNOWN attempt seq=" + seq
                         + " eventId=" + eventId);
-                    // Lab dừng vòng gửi. Production: outbox.
+                    // Lab stops the loop. Production: outbox.
                     break;
                 }
 
-                // Tốc độ thấp; không stress broker.
+                // Low rate; do not stress the broker.
                 Thread.sleep(300);
             }
 
@@ -598,9 +598,9 @@ public final class ResourceAlarmPublisherLab {
 }
 ~~~
 
-### 14.2. Kết quả dự kiến
+### 14.2. Expected Output
 
-Trong giai đoạn bình thường:
+During normal operation:
 
 ~~~text
 ACK seq=1 event=flow-event-1
@@ -609,31 +609,31 @@ ACK seq=3 event=flow-event-3
 ...
 ~~~
 
-Nếu broker phát alarm khi chương trình đang kết nối:
+If the broker raises an alarm while connected:
 
 ~~~text
 PUBLISHER BLOCKED: low on memory
-# Các publication mới được tạm ngừng tại application gate.
+# New publications are paused at the application gate.
 PUBLISHER UNBLOCKED
 ACK seq=... event=...
 ~~~
 
-Thông điệp reason thực tế phụ thuộc broker/version. `blocked` và `unblocked` có thể không xuất hiện nếu lab không kích hoạt alarm, hoặc nếu alarm được kích hoạt sau khi chương trình đã thoát.
+The exact reason string depends on broker/version. `blocked` and `unblocked` will not appear unless the lab triggers an alarm while the program is running.
 
-### 14.3. Giới hạn của chương trình
+### 14.3. Program Limitations
 
-- `pending` là map **trong RAM**; crash sẽ mất các event metadata. Production cần durable outbox và một cơ chế UNKNOWN/retry.
-- `MAX_PENDING` ngăn map phình quá nhanh cho **một publisher thread**, không phải semaphore an toàn cho nhiều publisher threads.
-- `pub.basicPublish` vẫn có thể bị TCP backpressure trong khoảng race giữa flag check và broker alarm.
-- Callback chỉ in log; không thực hiện retry hay I/O blocking lâu.
-- Chương trình không tự tạo disk/memory pressure, không cần cấp quyền quản trị RabbitMQ.
-- Consumer code chỉ ACK cho lab. Production phải commit transaction/idempotency **trước ACK**.
-- Không có timeout scanner hay handling hoàn chỉnh của channel recovery; pending sau connection loss phải được xem là UNKNOWN.
-- Queue durable còn lại sau chương trình; dọn lab có chủ đích, không purge queue có message quan trọng.
+- `pending` is an **in-RAM** map; crashing loses event metadata. Production needs a durable outbox and `UNKNOWN`/retry handling.
+- `MAX_PENDING` prevents unbounded map growth for **one publisher thread**, not a thread-safe semaphore across multiple publisher threads.
+- `pub.basicPublish` can still hit TCP backpressure in the race window between the flag check and a broker alarm.
+- Callbacks only print logs; no retries or slow blocking I/O.
+- The program does not generate disk/memory pressure itself and needs no broker admin permissions.
+- Consumer code only ACKs for lab simplicity. Production must commit business transactions/idempotency **before ACKing**.
+- No timeout scanner or full channel-recovery handling; pending items after connection loss must be treated as `UNKNOWN`.
+- The durable queue persists after exit; clean up the lab intentionally without purging queues holding important messages.
 
-## 15. Spring AMQP: `ConnectionBlockedEvent` và `ConnectionUnblockedEvent`
+## 15. Spring AMQP: `ConnectionBlockedEvent` and `ConnectionUnblockedEvent`
 
-Spring AMQP hỗ trợ application events từ `CachingConnectionFactory`. Các event này giúp một Spring service theo dõi broker pressure mà không tự quản lý raw Java Client channels.
+Spring AMQP emits application events from `CachingConnectionFactory`. These let a Spring service monitor broker pressure without manually managing raw Java Client channels.
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionBlockedEvent;
@@ -668,23 +668,23 @@ public class BrokerPressureMonitor {
 }
 ~~~
 
-### 15.1. Cần chú ý nhiều connection trong Spring
+### 15.1. Watch Out for Multiple Connections in Spring
 
-Ví dụ dùng một `AtomicBoolean` **chỉ minh họa** cho một publishing connection được quan sát. Nếu Spring app tạo nhiều factories/connections, một event `unblocked` từ connection A không chứng minh B cũng đã unblocked.
+Using a single `AtomicBoolean` **only illustrates** one observed publishing connection. If a Spring app uses multiple factories/connections, an `unblocked` event on connection A does not prove connection B is unblocked.
 
-Production có thể cần theo dõi theo `event.getConnection()` hoặc một state map riêng cho từng publishing connection. Kết hợp metrics broker alarms cluster-wide để không bỏ sót connection nào.
+Production may need to track by `event.getConnection()` or maintain a per-publishing-connection state map, combined with cluster-wide broker alarm metrics so no connection is missed.
 
-### 15.2. Vì sao một `CachingConnectionFactory` có thể gây bế tắc?
+### 15.2. Why Can One `CachingConnectionFactory` Cause a Deadlock?
 
-Spring AMQP docs cảnh báo: nếu publisher và consumer cùng dùng một `CachingConnectionFactory`/connection bị blocked, consumer có thể không tiếp tục ACK đủ để giải phóng queue pressure.
+Spring AMQP docs warn: if publishers and consumers share a `CachingConnectionFactory`/connection that becomes blocked, consumers may fail to send enough ACKs to relieve queue pressure.
 
-Khi hợp lý, cấu hình một connection riêng cho publisher và một cho listener containers. Spring `RabbitTemplate` có cơ chế sử dụng **publisher connection** riêng ở các phiên bản hỗ trợ; cần kiểm tra cấu hình thực tế của `CachingConnectionFactory` và tránh dùng chung một connection cho cả hai vai trò.
+Where appropriate, configure separate connections for publishers and listener containers. Spring `RabbitTemplate` supports using a separate **publisher connection** in supported versions; verify your `CachingConnectionFactory` settings and avoid sharing one connection for both roles.
 
-Ngoại lệ cần cân nhắc là **transactional publisher** chạy trên consumer thread có yêu cầu dùng lại channel của transaction; không tách connection một cách cơ học làm phá semantics transaction.
+An exception to consider is a **transactional publisher** running on a consumer thread that needs to reuse the transaction's channel; never split connections mechanically if doing so breaks transaction semantics.
 
-## 16. Spring Boot: publisher confirms, returns và admission control
+## 16. Spring Boot: Publisher Confirms, Returns, and Admission Control
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -703,17 +703,17 @@ spring:
         prefetch: 5
 ~~~
 
-Đây là credentials **chỉ dành cho môi trường lab**; production cần secrets, TLS và vhost permissions.
+These credentials are **strictly for lab use**; production needs secrets, TLS, and vhost permissions.
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 | --- | --- |
-| `publisher-confirm-type: correlated` | Theo dõi publisher confirms theo attempt |
-| `publisher-returns: true` | Nhận unroutable mandatory returns |
-| `template.mandatory: true` | Yêu cầu return khi không route được theo điều kiện phù hợp |
-| `acknowledge-mode: auto` | Spring listener ACK theo kết quả xử lý (khác AMQP autoAck=true) |
-| `prefetch: 5` | Giới hạn số delivery unacked theo consumer |
+| `publisher-confirm-type: correlated` | Track publisher confirms per attempt |
+| `publisher-returns: true` | Receive unroutable mandatory returns |
+| `template.mandatory: true` | Request return when unroutable under applicable conditions |
+| `acknowledge-mode: auto` | Spring listener ACKs based on processing outcome (unlike AMQP autoAck=true) |
+| `prefetch: 5` | Limit unacked deliveries per consumer |
 
-### 16.1. Publisher dùng pressure monitor
+### 16.1. Publisher Using the Pressure Monitor
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -735,10 +735,10 @@ public class OutboxPublisher {
     }
 
     public void tryDispatch(String eventId, String json) {
-        // Event phải tồn tại bền vững trong DB outbox
-        // trước khi vào method này.
+        // Event must already be persisted in the DB outbox
+        // before entering this method.
         if (pressure.isBlocked()) {
-            // Giữ nguyên outbox row để retry sau.
+            // Leave outbox row intact for later retry.
             return;
         }
 
@@ -756,12 +756,12 @@ public class OutboxPublisher {
             } else {
                 System.out.println("ACK " + eventId);
             }
-            // Production: giao kết quả sang outbox coordinator
-            // với durable state transition và idempotency.
+            // Production: pass outcome to outbox coordinator
+            // with durable state transition and idempotency.
         });
 
-        // Dùng eventId ổn định trong payload/headers.
-        // Đoạn này chỉ là skeleton kết nối Spring.
+        // Use stable eventId in payload/headers.
+        // This is only a Spring wiring skeleton.
         rabbit.convertAndSend(
             "orders.events", "order.created",
             json, correlation);
@@ -769,77 +769,77 @@ public class OutboxPublisher {
 }
 ~~~
 
-### 16.2. Giới hạn của ví dụ Spring
+### 16.2. Limitations of the Spring Example
 
-- `tryDispatch` chỉ **gửi hoặc bỏ qua tạm thời**, không tự đánh dấu outbox SENT.
-- Future ACK/NACK được xử lý bất đồng bộ; `convertAndSend` trả về **không phải xác nhận broker**.
-- Khi connection blocked **sau** flag check, send vẫn có thể block/timeout; outbox giữ quyền phục hồi.
-- Ví dụ không có bounded executor hay byte budget. Production cần thêm giới hạn in-flight và retry có backoff.
-- `CorrelationData.getReturn()` cho biết returned message nếu có; null không chứng minh subscriber đã xử lý.
-- Với nhiều connections, pressure monitor cần theo dõi đúng publisher connection thay vì boolean chung một cách mù quáng.
-- Nếu publish thất bại do exception trước khi future hoàn tất, cần lưu attempt outcome UNKNOWN khi không chắc broker đã nhận chưa.
-- Không thực hiện DB transaction dài trực tiếp trong future callback, tránh tắc threads điều phối của framework.
+- `tryDispatch` only **sends or skips temporarily**; it does not mark the outbox row `SENT`.
+- Future ACK/NACK runs asynchronously; `convertAndSend` returning **is not broker confirmation**.
+- If the connection blocks **after** the flag check, sending can still block/time out; the outbox preserves recovery.
+- The snippet has no bounded executor or byte budget. Production needs in-flight limits and backoff retries.
+- `CorrelationData.getReturn()` reports a returned message if present; null does not prove subscribers processed it.
+- With multiple connections, the pressure monitor must track the specific publisher connection rather than blindly using one global boolean.
+- If publishing throws before the future completes, record `UNKNOWN` when unsure whether the broker received it.
+- Avoid running long DB transactions directly inside future callbacks so framework dispatch threads don't stall.
 
-## 17. Tại sao `basic.cancel` không sửa resource alarm?
+## 17. Why Doesn't `basic.cancel` Fix a Resource Alarm?
 
-Khi broker cảnh báo RAM/disk, một số người chọn hủy consumer hoặc xóa queue để “giảm tải” nhanh. Phải phân biệt:
+When the broker alerts on RAM/disk, some try cancelling consumers or deleting queues to "relieve load" quickly. Distinguish carefully:
 
-- `basic.cancel(consumerTag)` **ngừng consumer subscription**, nhưng có thể làm backlog tăng nếu publisher vẫn còn nguồn gửi.
-- `basic.ack(deliveryTag)` xác nhận delivery đã xử lý, giúp broker có thể giải phóng dữ liệu theo lifecycle.
-- `basic.nack(..., requeue=true)` đưa message vào queue, có thể tăng áp lực thay vì giải quyết.
-- `basic.nack(..., requeue=false)` dead-letter nếu có DLX, hoặc có thể loại message nếu không có DLX.
-- Purge/delete queue **xóa dữ liệu**, không phải một giải pháp vận hành bình thường cho alarm.
+- `basic.cancel(consumerTag)` **stops the consumer subscription**, potentially increasing backlog if publishers keep sending.
+- `basic.ack(deliveryTag)` confirms a processed delivery, allowing the broker to free data per lifecycle.
+- `basic.nack(..., requeue=true)` returns the message to the queue, potentially worsening pressure instead of helping.
+- `basic.nack(..., requeue=false)` dead-letters if DLX exists, or drops the message if not.
+- Purging/deleting queues **destroys data**, never a normal operational remedy for alarms.
 
-Khi broker resource-constrained, tốt hơn là giữ consumer khỏe, kiểm tra downstream capacity, dừng intake publisher và xử lý backlog có kiểm soát.
+When the broker is resource-constrained, keep healthy consumers running, check downstream capacity, halt publisher intake, and drain backlog safely.
 
-### 17.1. Prefetch và unacked
+### 17.1. Prefetch and Unacked
 
-Consumer prefetch quá cao có thể khiến message bị giữ unacked trên connection, tăng RAM/latency. Nhưng tăng prefetch không đảm bảo consumer nhanh hơn; nếu database/API là bottleneck, có thể chỉ tăng số task đang chờ.
+Excessive consumer prefetch leaves messages sitting unacked on connections, raising RAM/latency. Yet raising prefetch won't speed up slow consumers; if databases/APIs are the bottleneck, it just stacks waiting tasks.
 
-Hãy đo consumer ACK throughput, worker concurrency, handler p95/p99, queue Ready/Unacked và memory trước khi điều chỉnh.
+Measure consumer ACK throughput, worker concurrency, handler p95/p99, queue Ready/Unacked, and memory before tuning.
 
-## 18. Quorum queue: disk replication và memory pressure
+## 18. Quorum Queues: Disk Replication and Memory Pressure
 
-Quorum queue tăng độ an toàn nhờ replication nhưng cũng có chi phí:
+Quorum queues improve safety via replication, yet carry costs:
 
-- Message log/replica storage trên nhiều nodes.
-- Network traffic giữa leader và followers.
-- Disk I/O trên từng replica.
+- Message logs/replica storage across multiple nodes.
+- Network traffic between leader and followers.
+- Disk I/O on every replica.
 - Metadata/heap overhead.
-- Recovery/catch-up khi node quay lại.
+- Recovery/catch-up when a node rejoins.
 
-Một quorum replica thiếu disk có thể kích hoạt cluster-wide disk alarm, ảnh hưởng publisher ngay cả khi publisher kết nối một node khỏe.
+A single quorum replica running low on disk can trigger a cluster-wide disk alarm, blocking publishers even if connected to a healthy node.
 
-### 18.1. Đừng giải quyết bằng cách bỏ replication mù quáng
+### 18.1. Do Not Fix It by Blindly Dropping Replication
 
-Giảm số replica hoặc đổi queue type chỉ để giảm disk footprint có thể phá yêu cầu chịu lỗi của nghiệp vụ. Cần:
+Cutting replica counts or changing queue types merely to shrink disk usage can violate business fault-tolerance rules. Instead:
 
-1. Đánh giá queue backlog và message age.
-2. Tối ưu consumer/downstream và thời gian giữ dữ liệu.
-3. Mở rộng volume/disk IOPS có kế hoạch.
-4. Tối ưu message size hoặc dùng claim-check nếu payload lớn.
-5. Giám sát quorum leader/replica health và disk alerts.
-6. Thiết kế DLQ/TTL/retention phù hợp, không drop công việc chưa xử lý.
+1. Evaluate queue backlog and message age.
+2. Optimize consumers/downstream and retention durations.
+3. Expand volumes/disk IOPS intentionally.
+4. Shrink message sizes or adopt claim-check for big payloads.
+5. Monitor quorum leader/replica health and disk alerts.
+6. Configure sensible DLQs/TTL/retention without dropping unprocessed work.
 
-### 18.2. Publisher confirms có thể chậm ngay cả khi chưa alarm
+### 18.2. Publisher Confirms Can Lag Even Without Alarms
 
-Với quorum queue, confirm latency phản ánh việc broker đạt điều kiện quorum acceptance. Khi disk hoặc network chậm, ACK có thể bị kéo dài trước khi memory/disk alarm được kích hoạt. Đặt threshold application để giảm tải từ trước, nhưng **không coi timeout là chắc chắn NACK**.
+For quorum queues, confirm latency reflects reaching quorum acceptance. When disk or network lags, ACKs stretch out before memory/disk alarms fire. Set application thresholds to throttle proactively, yet **never treat timeouts as guaranteed NACKs**.
 
-## 19. Retry, DLX và duplicate dưới áp lực tài nguyên
+## 19. Retries, DLX, and Duplicates Under Resource Pressure
 
-Một publisher có thể bị block, nhận timeout rồi retry từ outbox. Trong lúc đó publication đầu có thể đã được broker chấp nhận. Consumer có khả năng nhận **hai bản logic** của cùng event.
+A publisher can be blocked, time out, and retry from its outbox—while the first publication had actually succeeded at the broker. Consumers may receive **two logical copies** of the same event.
 
-### 19.1. Cần event ID ổn định
+### 19.1. Need a Stable Event ID
 
 ~~~text
-eventId=evt-1001         # logical event ID, giữ nguyên qua retry
-attemptId=try-001        # publish lần đầu, UNKNOWN
-attemptId=try-002        # publish lại sau unblocked
+eventId=evt-1001         # logical event ID, unchanged across retries
+attemptId=try-001        # initial publish attempt, UNKNOWN
+attemptId=try-002        # republished after unblocked
 ~~~
 
-Consumer dedupe theo `eventId`, không theo attempt ID, delivery tag hoặc cờ `redelivered`.
+Consumers deduplicate by `eventId`, never by attempt ID, delivery tag, or the `redelivered` flag.
 
-### 19.2. Transactional inbox
+### 19.2. Transactional Inbox
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -850,20 +850,20 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong cùng database transaction, consumer insert unique inbox key và business update, commit, rồi ACK RabbitMQ. Nếu một attempt khác mang cùng `eventId` tới sau, không lặp side effect.
+Within the same database transaction, the consumer inserts the unique inbox key alongside business updates, commits, and then ACKs RabbitMQ. If another attempt with the same `eventId` arrives later, duplicate side effects are skipped.
 
-### 19.3. Retry không được làm broker nghẹt hơn
+### 19.3. Retries Must Not Further Congest the Broker
 
-- Retry có exponential backoff/jitter.
-- Giới hạn số attempts/in-flight cùng lúc.
-- Không requeue nóng `basicNack(..., true)` cho poison message vô hạn.
-- Dùng DLX/DLQ với queue retention được tính toán.
-- Kiểm tra DLQ cũng tiêu thụ **disk**, có thể làm disk alarm kéo dài.
-- Không republish trực tiếp từ confirm/blocked callback trên chính connection đang bị block.
+- Retry with exponential backoff and jitter.
+- Cap concurrent attempts/in-flight sends.
+- Never hot-requeue `basicNack(..., true)` infinitely for poison messages.
+- Use DLX/DLQ with calculated retention.
+- Remember DLQs also consume **disk** and can prolong disk alarms.
+- Never republish directly from confirm/blocked callbacks on the blocked connection.
 
-## 20. Transactional outbox: buffer bền vững ngoài broker
+## 20. Transactional Outbox: Durable Buffer Outside the Broker
 
-Khi broker bị resource alarm, publisher cần nơi giữ sự kiện gốc mà không phải tích lũy vô hạn trong RAM. Transactional outbox là một lựa chọn:
+When the broker hits a resource alarm, publishers need somewhere to hold events without piling infinitely into RAM. A transactional outbox is a strong choice:
 
 ~~~text
 HTTP request:
@@ -873,66 +873,66 @@ HTTP request:
     COMMIT
 
 Dispatcher:
-    đọc outbox NEW/RETRYABLE đến hạn
-    nếu broker blocked hoặc inflight đầy: chờ có giới hạn
-    publish persistent vào durable topology
-    theo dõi confirm và mandatory return
-    ACK + routing policy hợp lệ -> mark SENT
+    read due NEW/RETRYABLE outbox rows
+    if broker blocked or in-flight full: wait bounded
+    publish persistent to durable topology
+    track confirm and mandatory return
+    ACK + valid routing -> mark SENT
     NACK/UNKNOWN -> retry/backoff/reconcile
 ~~~
 
-### 20.1. Broker blocked không có nghĩa hủy event
+### 20.1. Broker Blocked Does Not Mean Cancelling Events
 
-Nếu đã cam kết với API caller “đơn hàng đã được tiếp nhận”, xóa event khỏi memory queue vì RabbitMQ blocked có thể làm mất trách nhiệm nghiệp vụ. Outbox giúp tách thời điểm **DB transaction committed** khỏi thời điểm **broker đã nhận publish**.
+Once you promised an API caller "your order was accepted," dropping events from an in-memory queue because RabbitMQ blocked violates business durability. An outbox decouples **DB transaction commit** from **broker publish acceptance**.
 
-Nhưng outbox không phải bộ đệm vô hạn: nó cũng cần capacity/retention và alerts cho số rows, oldest age, retry attempts, disk space của database.
+Still, an outbox is not an infinite buffer: it also needs capacity/retention limits and alerts on row count, oldest age, retry attempts, and database disk space.
 
-### 20.2. Hai cửa sổ không chắc chắn
+### 20.2. Two Uncertainty Windows
 
-| Cửa sổ | Hậu quả có thể | Bảo vệ |
+| Window | Possible Consequence | Protection |
 | --- | --- | --- |
-| Broker đã nhận publish, confirm thất lạc | Publisher retry tạo duplicate logical event | Stable event ID + inbox |
-| Consumer commit nghiệp vụ, consumer ACK thất lạc | Broker redeliver delivery | Idempotency + manual ACK |
+| Broker accepted publish, confirm lost | Publisher retry creates duplicate logical event | Stable event ID + inbox |
+| Consumer committed business work, consumer ACK lost | Broker redelivers delivery | Idempotency + manual ACK |
 
-Chính sách backpressure tại publisher **không thay thế** những bảo đảm giao nhận này.
+Publisher-side backpressure policies **do not replace** these delivery guarantees.
 
-## 21. Monitoring: đo cả broker lẫn ứng dụng
+## 21. Monitoring: Measure Both Broker and Application
 
-| Nhóm | Metric/tín hiệu | Ý nghĩa |
+| Group | Metric / Signal | Meaning |
 | --- | --- | --- |
-| Broker node | Memory used / memory limit | Tiến gần memory watermark? |
-| Broker node | Disk free / disk free limit | Còn bao nhiêu headroom? |
-| Cluster | Alarm flags theo node | Có một node đang làm cả cluster block? |
-| Connections | `running`, `flow`, `blocking`, `blocked` | Tình trạng điều tiết |
-| Queues | `messages_ready`, `messages_unacknowledged` | Backlog và delivery chưa ACK |
-| Queues | Message ingress/egress/ACK rates | Publisher nhanh hơn consumer bao nhiêu? |
-| Queues | Oldest message age, TTL/DLQ | Retention, SLO, message lỗi |
-| Publisher app | `publisher_blocked_seconds` | Thời gian không thể publish |
-| Publisher app | Confirm ACK/NACK/UNKNOWN count | Tỉ lệ publish outcome |
+| Broker node | Memory used / memory limit | Approaching memory watermark? |
+| Broker node | Disk free / disk free limit | How much headroom remains? |
+| Cluster | Per-node alarm flags | Is one node blocking the whole cluster? |
+| Connections | `running`, `flow`, `blocking`, `blocked` | Throttling state |
+| Queues | `messages_ready`, `messages_unacknowledged` | Backlog and unacked deliveries |
+| Queues | Message ingress/egress/ACK rates | How much faster are publishers than consumers? |
+| Queues | Oldest message age, TTL/DLQ | Retention, SLOs, failed messages |
+| Publisher app | `publisher_blocked_seconds` | Duration unable to publish |
+| Publisher app | Confirm ACK/NACK/UNKNOWN counts | Publish outcome ratios |
 | Publisher app | Confirm latency histogram | p95/p99 broker acceptance |
 | Publisher app | Pending count/bytes | Heap/backpressure |
-| Outbox | Oldest unpublished age / rows | Có đang giữ event quá lâu? |
-| Consumer | ACK rate / processing latency | Khả năng drain backlog |
-| OS/storage | Disk IOPS/latency, PVC free/usage | Bottleneck bên dưới RabbitMQ |
+| Outbox | Oldest unpublished age / row count | Events sitting too long? |
+| Consumer | ACK rate / processing latency | Backlog drain capacity |
+| OS/storage | Disk IOPS/latency, PVC free/usage | Underlying RabbitMQ storage bottlenecks |
 
-Một số tên metric ở đây là **gợi ý ứng dụng**, không phải toàn bộ là metric native của RabbitMQ. Nên dùng Prometheus/Grafana hoặc hệ thống monitoring tương đương để theo dõi thời gian dài; Management UI phù hợp quan sát tương tác trong lab.
+Some metric names here are **application suggestions**, not all native RabbitMQ metrics. Use Prometheus/Grafana or an equivalent monitoring stack for time-series tracking; Management UI fits interactive lab inspection.
 
-### 21.1. Thiết kế cảnh báo nhiều tầng
+### 21.1. Multi-Tier Alerting Design
 
-- **Warning** khi memory/disk tiến gần ngưỡng nhưng broker chưa blocked.
-- **Critical** khi memory/disk alarm thực sự phát sinh hoặc publisher blocked kéo dài.
-- Alert khi confirm latency p99 tăng, kể cả chưa alarm.
-- Alert khi outbox oldest age vi phạm SLO.
-- Alert khi Ready và Unacked tăng liên tục, consumer ACK giảm.
-- Alert khi free disk giảm nhanh (time-to-full thấp), không chỉ theo phần trăm hiện tại.
+- **Warning** when memory/disk nears thresholds before the broker blocks.
+- **Critical** when a memory/disk alarm actually fires or publishers remain blocked.
+- Alert when confirm latency p99 spikes, even prior to alarms.
+- Alert when outbox oldest age approaches SLO breaches.
+- Alert when Ready and Unacked rise steadily while consumer ACKs drop.
+- Alert on rapid free-disk drop (low time-to-full), not just current percentage.
 
-Cần có **thời gian chờ/hysteresis** trong hệ thống cảnh báo để tránh paging liên tục khi resource usage dao động quanh watermark.
+Include **hold-down/hysteresis** in alerting to avoid alert flapping when usage hovers near a watermark.
 
-## 22. CLI và Management UI: kiểm tra đúng nguyên nhân
+## 22. CLI and Management UI: Diagnosing the True Cause
 
-### 22.1. Các lệnh chẩn đoán
+### 22.1. Diagnostic Commands
 
-Với Docker Compose service tên `rabbitmq`:
+With Docker Compose service named `rabbitmq`:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmq-diagnostics status
@@ -942,344 +942,344 @@ docker compose exec rabbitmq rabbitmqctl list_connections name state channels
 docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged
 ~~~
 
-Giải thích:
+Explanation:
 
-| Lệnh | Xem gì? |
+| Command | Inspects |
 | --- | --- |
 | `rabbitmq-diagnostics status` | Node status, resource info, thresholds |
-| `rabbitmq-diagnostics alarms` | Resource alarms trên node/cluster |
-| `rabbitmq-diagnostics memory_breakdown` | Phân bố memory usage theo nhóm |
-| `rabbitmqctl list_connections name state channels` | Connections bị `blocked`/`blocking`/`flow` |
-| `rabbitmqctl list_queues ...` | Ready và Unacked backlog |
-| `rabbitmq-diagnostics check_local_alarms` | Health check cho local alarms |
-| `rabbitmq-diagnostics check_alarms` | Health check cho cluster alarms |
+| `rabbitmq-diagnostics alarms` | Node/cluster resource alarms |
+| `rabbitmq-diagnostics memory_breakdown` | Memory footprint breakdown by category |
+| `rabbitmqctl list_connections name state channels` | Connections in `blocked`/`blocking`/`flow` |
+| `rabbitmqctl list_queues ...` | Ready and Unacked backlogs |
+| `rabbitmq-diagnostics check_local_alarms` | Health check for local alarms |
+| `rabbitmq-diagnostics check_alarms` | Health check for cluster alarms |
 
-Tập cột/lệnh có thể khác tùy phiên bản RabbitMQ, xem `rabbitmqctl ... --help` hoặc `rabbitmq-diagnostics help` nếu cần.
+Columns/commands can vary by RabbitMQ version; check `rabbitmqctl ... --help` or `rabbitmq-diagnostics help`.
 
 ### 22.2. Management UI
 
-Nếu RabbitMQ Management Plugin hoạt động tại `http://localhost:15672`:
+With RabbitMQ Management Plugin at `http://localhost:15672`:
 
-1. Mở trang **Overview** hoặc node tương ứng để quan sát RAM/disk và alarms.
-2. Chọn **Connections**; xem connection name và trạng thái `blocked`/`blocking`/`flow`.
-3. Chọn **Queues and Streams**; xem Ready, Unacked, incoming/outgoing rates và queue type.
-4. So sánh node có disk alarm với node mà publisher đang kết nối.
-5. Xem **Channels** và ứng dụng nào đang publish/consume trên cùng connection.
-6. Kiểm tra DLQ/retry queues và các queue chứa nhiều message lớn.
-7. Đối chiếu timestamp alarm với confirm latency và outbox backlog của ứng dụng.
+1. Open **Overview** or individual nodes to inspect RAM/disk and alarms.
+2. Check **Connections** for connection names and `blocked`/`blocking`/`flow` states.
+3. Check **Queues and Streams** for Ready, Unacked, ingress/egress rates, and queue types.
+4. Compare which node has a disk alarm vs. which node publishers connect to.
+5. Check **Channels** to see which apps publish/consume on shared connections.
+6. Check DLQs/retry queues and queues holding large messages.
+7. Correlate alarm timestamps with application confirm latency and outbox backlog.
 
-Không dùng nút **Purge Queue** hoặc **Delete Queue** để “xử lý alarm” nếu chưa có quyết định về data loss. Các thao tác đó khác hoàn toàn với giảm publisher rate hoặc tăng disk capacity.
+Never click **Purge Queue** or **Delete Queue** to "fix an alarm" without an explicit data-loss decision. Those actions are completely different from throttling publishers or adding disk capacity.
 
-### 22.3. Kiểm tra nguyên nhân disk thật sự
+### 22.3. Inspecting Actual Disk Causes
 
-Ngoài số liệu RabbitMQ:
+Beyond RabbitMQ metrics:
 
-- Kiểm tra filesystem/PVC chứa data directory.
-- Xem tốc độ disk usage tăng và available bytes.
-- Xem IO wait, disk latency và failed writes.
-- Kiểm tra logs, backups hoặc ứng dụng khác dùng cùng mount.
-- Kiểm tra DLQ tăng do poison message hoặc retry storm.
-- Đối chiếu with queue persistence/quorum retention/policies.
+- Check the filesystem/PVC backing the data directory.
+- Inspect disk growth rate and available bytes.
+- Check I/O wait, disk latency, and write errors.
+- Check logs, backups, or other apps sharing the mount.
+- Check DLQ growth from poison messages or retry storms.
+- Cross-check queue persistence, quorum retention, and policies.
 
-Nếu disk alarm ở node B khiến publisher qua node A blocked, **không chỉ quan sát filesystem A** rồi kết luận broker thông báo sai.
+If a disk alarm on Node B blocks publishers on Node A, **do not inspect only Node A's filesystem** and conclude the broker is reporting a false alarm.
 
-## 23. Runbook khi production publisher bị blocked
+## 23. Runbook When Production Publishers Are Blocked
 
-Đây là quy trình chẩn đoán ưu tiên **an toàn dữ liệu**.
+This diagnostic procedure prioritizes **data safety**.
 
-### Bước 1 — Xác định mức độ ảnh hưởng
+### Step 1 — Assess Blast Radius
 
-- Có bao nhiêu nodes alarm? Memory hay disk? Cả hai?
-- Có publishers nào blocked lâu? SLA publish bị ảnh hưởng thế nào?
-- Pending confirms/outbox oldest age đang tăng tới mức nào?
-- Consumers ở connections độc lập còn ACK được không?
-- Có dấu hiệu OOM, disk-full, quorum unavailable hoặc network failure khác không?
+- How many nodes are in alarm? Memory, disk, or both?
+- Which publishers are blocked, and for how long? How are publish SLAs impacted?
+- How high are pending confirms and outbox oldest age climbing?
+- Can consumers on separate connections still ACK?
+- Are there OOMs, disk-full errors, unavailable quorums, or network failures?
 
-### Bước 2 — Giảm tải ngay tại nguồn
+### Step 2 — Shed Load Immediately at the Source
 
-- Tạm dừng outbox dispatcher hoặc giảm token-bucket rate.
-- Ngừng tạo thêm retry attempts từ UNKNOWN.
-- Giới hạn in-flight count/bytes, không cache toàn bộ payload lớn.
-- Nếu API chưa có durable outbox, trả lỗi tạm thời theo hợp đồng thay vì âm thầm drop message.
-- Không mở thêm hàng loạt connections; cluster-wide alarm sẽ ảnh hưởng cả chúng.
+- Pause outbox dispatchers or lower token-bucket rates.
+- Stop spawning new retry attempts from `UNKNOWN`.
+- Cap in-flight counts/bytes; avoid caching huge payloads.
+- If APIs lack a durable outbox, return temporary errors per contract instead of silently dropping messages.
+- Never open swarms of new connections; cluster-wide alarms block them too.
 
-### Bước 3 — Giải phóng hoặc bổ sung tài nguyên
+### Step 3 — Free or Expand Resources
 
-**Với memory alarm:**
+**For memory alarms:**
 
-- Kiểm tra memory breakdown để phân biệt queue backlog/connection/metadata.
-- Đảm bảo consumers có thể ACK và giảm backlog; kiểm tra slow downstream.
-- Kiểm tra số queue/channels/connections tăng bất thường.
-- Tối ưu payload/pre-fetch/concurrency theo đo đạc.
-- Tăng RAM node hoặc scale workload khi đã đánh giá resource budget.
+- Inspect memory breakdown to separate queue backlog, connections, and metadata.
+- Ensure consumers can ACK and drain backlog; check slow downstream dependencies.
+- Check for runaway queue/channel/connection counts.
+- Tune payloads/prefetch/concurrency based on measurements.
+- Increase node RAM or scale capacity after validating resource budgets.
 
-**Với disk alarm:**
+**For disk alarms:**
 
-- Kiểm tra volume/partition thật chứa data directory.
-- Đánh giá có thể tăng capacity/IOPS/PVC hay không.
-- Kiểm tra TTL/retention/DLX đang hoạt động đúng policy.
-- Chỉ xóa dữ liệu khi đã có quy trình retention/replay và quyết định phê duyệt.
-- Không chỉ hạ ngưỡng disk_free_limit để che nguồn dữ liệu tăng quá nhanh.
+- Inspect the actual volume/partition hosting the data directory.
+- Evaluate expanding storage capacity/IOPS/PVC.
+- Verify TTL/retention/DLX policies work as intended.
+- Delete data only under approved retention/replay procedures.
+- Never merely lower `disk_free_limit` to mask runaway data growth.
 
-### Bước 4 — Khôi phục publisher có kiểm soát
+### Step 4 — Controlled Publisher Recovery
 
-- Chờ tất cả resource alarms liên quan được gỡ.
-- Quan sát `connection.unblocked` hoặc broker metrics.
-- Cho publisher resume **từng phần**, giữ max in-flight.
-- Theo dõi confirm ACK/NACK/UNKNOWN và returned messages.
-- Retry outbox bằng stable event IDs và backoff/jitter.
-- Đối soát metrics publishers với consumer inbox, không chỉ Ready count.
+- Wait for all relevant resource alarms to clear.
+- Observe `connection.unblocked` or broker metrics.
+- Resume publishers **gradually**, preserving max in-flight caps.
+- Watch confirm ACK/NACK/UNKNOWN and returned messages.
+- Retry outbox rows with stable event IDs and backoff/jitter.
+- Reconcile publisher metrics with consumer inbox records, not just Ready counts.
 
-### Bước 5 — Ngăn tái diễn
+### Step 5 — Prevent Recurrence
 
-- Tính lại capacity/retention theo burst rate, message size, quorum replicas.
-- Đặt alert **trước** broker watermark.
-- Đo time-to-full, confirm p99 và oldest outbox age.
-- Kiểm thử resource alarm trong lab.
-- Phân tách publisher/consumer connections khi phù hợp.
-- Viết postmortem gắn với timeline AMQP, broker và downstream.
+- Recalculate capacity/retention for burst rates, payload sizes, and quorum replicas.
+- Add alerts **ahead** of broker watermarks.
+- Track time-to-full, confirm p99, and oldest outbox age.
+- Rehearse resource alarms in a lab.
+- Separate publisher/consumer connections where appropriate.
+- Write a postmortem linking AMQP, broker, and downstream timelines.
 
-## 24. Bài lab A: kích hoạt memory alarm mà không làm đầy RAM
+## 24. Lab A: Triggering a Memory Alarm Without Exhausting RAM
 
-**Chỉ sử dụng một RabbitMQ node hoặc cluster lab hoàn toàn độc lập và có thể dừng/restart, không có message nghiệp vụ thật.**
+**Use only a standalone disposable RabbitMQ lab node or cluster with zero real business messages.**
 
-### 24.1. Chuẩn bị
+### 24.1. Setup
 
-1. Khởi động RabbitMQ local Docker/Compose.
-2. Bật Management Plugin nếu cần xem UI.
-3. Tạo `RABBITMQ_USER` và `RABBITMQ_PASSWORD` tương ứng với lab user.
-4. Chạy chương trình `ResourceAlarmPublisherLab` ở mục 14.
-5. Chờ xuất hiện vài dòng publisher ACK trước khi kích hoạt alarm.
-6. Ghi lại **watermark hiện tại** từ `rabbitmq-diagnostics status` hoặc cấu hình của node.
+1. Start local Docker/Compose RabbitMQ.
+2. Enable Management Plugin if viewing UI.
+3. Export `RABBITMQ_USER` and `RABBITMQ_PASSWORD` for the lab user.
+4. Run `ResourceAlarmPublisherLab` from Section 14.
+5. Wait for several publisher `ACK` lines before triggering the alarm.
+6. Note the **current watermark** from `rabbitmq-diagnostics status` or node config.
 
-### 24.2. Kích hoạt có kiểm soát
+### 24.2. Controlled Trigger
 
-Trong **một terminal khác**, chỉ trên broker lab:
+In **another terminal**, strictly on the lab broker:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmq-diagnostics status
 
-# Cố ý kích hoạt memory alarm (chặn mọi publisher):
+# Intentionally trigger memory alarm (blocks all publishers):
 docker compose exec rabbitmq rabbitmqctl set_vm_memory_high_watermark 0
 
 docker compose exec rabbitmq rabbitmq-diagnostics -q alarms
 docker compose exec rabbitmq rabbitmqctl list_connections name state channels
 ~~~
 
-Theo tài liệu RabbitMQ, đặt memory watermark về `0` làm alarm kích hoạt gần như ngay lập tức và **chặn tất cả publishing connections**. Đây là cách demo backpressure **không cấp thêm payload để làm broker OOM**.
+Per RabbitMQ documentation, setting the memory watermark to `0` triggers the alarm almost immediately and **blocks all publishing connections**. This demonstrates backpressure **without flooding payloads to cause a broker OOM**.
 
-### 24.3. Khôi phục ngay
+### 24.3. Immediate Recovery
 
-Nếu giá trị ban đầu là default `0.6`:
+If the original setting was default `0.6`:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl set_vm_memory_high_watermark 0.6
 docker compose exec rabbitmq rabbitmq-diagnostics -q alarms
 ~~~
 
-Nếu trước lab watermark là **absolute** hoặc một fraction khác, phải **khôi phục đúng giá trị gốc**. Hãy chuẩn bị sẵn câu lệnh rollback từ trước khi kích hoạt; không để node bị block rồi bỏ dở lab.
+If the prior watermark was **absolute** or another fraction, **restore that exact original value**. Prepare the rollback command before triggering; never leave a node blocked and walk away.
 
-### 24.4. Ghi nhận
+### 24.4. Observations
 
-| Thời điểm | Alarm state | Publisher connection state | Java blocked flag | Pending confirms | Consumer ACK |
+| Point in Time | Alarm State | Publisher Connection State | Java Blocked Flag | Pending Confirms | Consumer ACK |
 | --- | --- | --- | --- | ---: | ---: |
-| Trước khi đổi watermark | … | … | … | … | … |
-| Khi watermark=0 | … | … | … | … | … |
-| Sau khi khôi phục | … | … | … | … | … |
+| Before watermark change | … | … | … | … | … |
+| When watermark=0 | … | … | … | … | … |
+| After restoration | … | … | … | … | … |
 
-Kỳ vọng: publisher bị block, consumer-only vẫn có thể nhận/ACK, sau gỡ alarm publisher có thể resume. Không đảm bảo một lượng pending hay độ trễ cố định vì phụ thuộc timing của callbacks và resource state.
+Expectation: publisher blocks, consumer-only keeps receiving/ACKing, and once cleared the publisher resumes. Exact pending counts or timings are not guaranteed due to callback and resource timing.
 
-**Tuyệt đối không chạy lệnh watermark=0 trên cluster dùng chung.** Lệnh này tạo gián đoạn publish trên toàn cluster; không phải một phương pháp tuning thông thường.
+**Never run `watermark=0` on a shared cluster.** It halts publishing cluster-wide and is not a tuning method.
 
-## 25. Bài lab B: disk alarm an toàn bằng ngưỡng tạm thời
+## 25. Lab B: Safe Disk Alarm via Temporary Threshold
 
-**Không cần và không nên cố ghi đầy ổ đĩa để tái hiện disk alarm.** Thay vào đó, trên một broker lab disposable:
+**You never need or want to fill a real disk to reproduce a disk alarm.** Instead, on a disposable lab broker:
 
-1. Đọc `disk_free_limit` đang hiệu lực và mức free disk thực tế trên data directory.
-2. Chọn một **temporary disk_free_limit** cao hơn free disk đo được, để broker kích hoạt alarm mà không cần tiêu tốn thật dung lượng.
-3. Ghi sẵn **câu lệnh rollback về đúng ngưỡng ban đầu** trước khi thay đổi.
-4. Thực hiện với `rabbitmqctl set_disk_free_limit <mức-đã-chọn>` trên node lab.
-5. Quan sát `rabbitmq-diagnostics alarms`, connection state và app BlockedListener.
-6. Khôi phục ngưỡng ban đầu ngay sau khi xác minh.
-7. Xác minh `alarms` đã clear và publishing connection được unblocked.
+1. Check the active `disk_free_limit` and actual free disk on the data directory.
+2. Pick a **temporary `disk_free_limit`** higher than measured free space so the broker triggers the alarm without consuming real disk.
+3. Write down the **exact rollback command to the original threshold** before changing anything.
+4. Run `rabbitmqctl set_disk_free_limit <chosen-limit>` on the lab node.
+5. Observe `rabbitmq-diagnostics alarms`, connection states, and app `BlockedListener`.
+6. Restore the original threshold immediately after verification.
+7. Confirm `alarms` cleared and publishing connections unblocked.
 
-Ví dụ cấu trúc lệnh (**thay giá trị sau khi đã đo free space, không chạy mù**):
+Command structure example (**substitute measured free-space values; never run blindly**):
 
 ~~~bash
 docker compose exec rabbitmq rabbitmq-diagnostics status
 
-# Chỉ trên lab: dùng giá trị lớn hơn free disk hiện tại.
-# Ví dụ <LAB_LIMIT> là placeholder, không copy nguyên vào shell.
+# Lab only: choose a value larger than current free disk.
+# <LAB_LIMIT> is a placeholder; do not copy verbatim into shell.
 # docker compose exec rabbitmq rabbitmqctl set_disk_free_limit <LAB_LIMIT>
 
 docker compose exec rabbitmq rabbitmq-diagnostics -q alarms
 
-# Restore bằng ngưỡng GỐC đã ghi nhận, không mặc định 50 MB.
+# Restore ORIGINAL recorded threshold, not blindly 50 MB.
 # docker compose exec rabbitmq rabbitmqctl set_disk_free_limit <ORIGINAL_LIMIT>
 ~~~
 
-Đây là **hướng dẫn quy trình**, không là đoạn lệnh hoàn chỉnh có thể copy-run do các ngưỡng được lựa chọn theo hệ thống. Mục tiêu là kiểm chứng cơ chế cảnh báo chứ không phá storage.
+This is a **procedural guide**, not copy-paste commands since thresholds depend on your environment. The goal is verifying alarm behavior without damaging storage.
 
-### 25.1. Những gì phải nhìn
+### 25.1. What You Should Observe
 
-- Disk alarm triggered khi free disk thấp hơn threshold mới.
-- Publishing connection chuyển sang `blocked`/`blocking` theo trạng thái thực.
-- Consumer-only connection vẫn có cơ hội xử lý message.
-- Publisher không tự được confirm tất cả pending chỉ vì alarm vừa clear.
-- `connection.unblocked` chỉ xuất hiện sau khi toàn bộ resource alarms đã được giải quyết.
+- Disk alarm triggers once free space falls below the new threshold.
+- Publishing connections shift to `blocked`/`blocking` per actual state.
+- Consumer-only connections remain able to process messages.
+- Clearing the alarm does not auto-confirm pending publishes.
+- `connection.unblocked` fires only after all resource alarms clear.
 
-Không cần thử “disk full thật”, vì có thể làm hỏng broker metadata, quorum logs và làm kéo dài recovery.
+Never test "real disk full," which can corrupt broker metadata, quorum logs, and prolong recovery.
 
-## 26. Bài lab C: phân biệt transient `flow` với resource alarm
+## 26. Lab C: Distinguishing Transient `flow` from Resource Alarms
 
-Trong môi trường lab riêng, bạn có thể tạo publisher gửi nhanh hơn consumer/queue xử lý bằng workload có giới hạn và theo dõi:
+In a private lab, drive a publisher faster than consumers/queues using a bounded workload and watch:
 
-1. Connection chuyển sang `flow` khi broker tự hạn tốc độ.
-2. `rabbitmq-diagnostics alarms` **có thể rỗng** trong lúc connection ở `flow`.
-3. Publisher confirm latency có thể tăng dù chưa tới RAM/disk alarm.
-4. Sau khi giảm publisher rate hoặc tăng consumer throughput, state `flow` có thể biến mất.
+1. Connection enters `flow` when the broker self-throttles.
+2. `rabbitmq-diagnostics alarms` **can remain empty** while connections show `flow`.
+3. Publisher confirm latency can climb even before hitting RAM/disk alarms.
+4. After lowering publish rate or raising consumer throughput, `flow` disappears.
 
-Không cần cố flood broker tới OOM. Hãy đặt **giới hạn số messages, thời gian và bytes** trước khi bắt đầu, cùng lệnh dừng workload.
+Do not flood the broker to OOM. Set **caps on message count, duration, and bytes** upfront, plus a clean stop command.
 
-| Hiện tượng | `flow` | Resource `blocked` |
+| Phenomenon | `flow` | Resource `blocked` |
 | --- | --- | --- |
-| Broker có alarm bắt buộc? | Không | Có |
-| Có `connection.blocked` event? | Không mặc định | Có với compatible publisher |
-| Cơ chế | Điều tiết tốc độ liên tục | Tạm dừng đọc publishing connection |
-| Cách xử lý | Tuning throughput/backpressure | Giải quyết resource limit + backpressure |
-| Producer cần confirms? | Có | Có |
-| Có thể kéo dài confirm latency? | Có | Có |
+| Requires broker alarm? | No | Yes |
+| Emits `connection.blocked` event? | Not by default | Yes, for compatible publishers |
+| Mechanism | Continuous rate throttling | Pauses reading publishing connection |
+| Remediation | Tune throughput/backpressure | Resolve resource limit + backpressure |
+| Producer needs confirms? | Yes | Yes |
+| Can lengthen confirm latency? | Yes | Yes |
 
-## 27. Bài lab D: publisher timeout, UNKNOWN và xử lý duplicate
+## 27. Lab D: Publisher Timeouts, `UNKNOWN`, and Duplicate Handling
 
-1. Dùng durable queue có tên lab riêng, persistent messages và publisher confirms.
-2. Tạo một logical event với `eventId=evt-alarm-1`, lưu ở outbox test.
-3. Trong lúc node bị block, thử một attempt có deadline hữu hạn; nếu không có confirm, đánh dấu **UNKNOWN**.
-4. Gỡ alarm và tạo một attempt mới **với cùng eventId**.
-5. Consumer dùng unique inbox key `(consumer_name, event_id)` để không lặp business effect.
-6. Đọc log publisher confirms, consumer deliveries và inbox conflict count.
-7. Không coi `redelivered=false` là bằng chứng event chưa xử lý: publication mới có thể có flag false.
-8. Ghi nhận sự khác nhau giữa “broker đã xác nhận attempt” và “business event đã hoàn tất”.
+1. Use a dedicated lab durable queue, persistent messages, and publisher confirms.
+2. Create a logical event with `eventId=evt-alarm-1`, stored in a test outbox.
+3. While the node is blocked, attempt a time-bounded publish; if no confirm arrives, mark **`UNKNOWN`**.
+4. Clear the alarm and send a fresh attempt **with the same `eventId`**.
+5. Have the consumer use unique inbox key `(consumer_name, event_id)` to avoid repeating business effects.
+6. Inspect publisher confirm logs, consumer deliveries, and inbox conflict counts.
+7. Never treat `redelivered=false` as proof an event wasn't processed: a fresh publication carries `redelivered=false`.
+8. Note the gap between "broker confirmed attempt" and "business event completed."
 
-Một lần thử có thể không tái hiện timeout chính xác do timing. Nếu cần test xác định, mock publisher confirms/connection events của outbox state machine, thay vì cố cắt socket đúng mili giây.
+Timing differences may prevent a single manual run from reproducing timeout deterministically. For deterministic tests, mock publisher confirms/connection events in the outbox state machine rather than trying to sever sockets at an exact millisecond.
 
-### 27.1. Phiếu ghi kết quả
+### 27.1. Result Recording Sheet
 
-| Kịch bản | Blocked event | Confirm | Outbox outcome | Consumer duplicate? | Hành động |
+| Scenario | Blocked Event | Confirm | Outbox Outcome | Consumer Duplicate? | Action |
 | --- | --- | --- | --- | --- | --- |
-| Bình thường | Không | ACK | SENT sau routing check | Không | Tiếp tục |
-| Memory alarm | Có | Pending/UNKNOWN | Chờ/reconcile | Có thể | Rate limit |
-| Disk alarm | Có | Pending/UNKNOWN | Chờ/reconcile | Có thể | Restore capacity |
-| Flow control | Không bắt buộc | ACK chậm | PENDING | Không nhất thiết | Tuning throughput |
-| Confirm thất lạc | Có/không | UNKNOWN | Retry giữ eventId | Có thể | Inbox idempotency |
+| Normal | No | ACK | `SENT` after routing check | No | Continue |
+| Memory alarm | Yes | Pending/UNKNOWN | Wait/reconcile | Possible | Rate limit |
+| Disk alarm | Yes | Pending/UNKNOWN | Wait/reconcile | Possible | Restore capacity |
+| Flow control | Optional | Slow ACK | `PENDING` | Not necessarily | Tune throughput |
+| Lost confirm | Yes/No | `UNKNOWN` | Retry keeping `eventId` | Possible | Inbox idempotency |
 
-## 28. Troubleshooting theo triệu chứng
+## 28. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng | Chẩn đoán |
+| Symptom | Likely Cause | Diagnosis |
 | --- | --- | --- |
-| Mọi publishers trong cluster cùng chậm | Memory/disk alarm ở một node | `rabbitmq-diagnostics alarms` trên cluster |
-| Publisher qua node A blocked nhưng A còn RAM/disk | Node B gây cluster-wide alarm | Xem toàn bộ nodes |
-| Connection state `flow`, không có alarms | Transient flow control | Queue/replica/disk I/O rates |
-| `connection.blocked` được gửi một lần dù có hai alarms | Protocol chỉ notify lần block đầu | Kiểm tra memory và disk riêng |
-| Gỡ memory alarm nhưng chưa unblocked | Disk alarm vẫn tồn tại | `alarms`, free disk |
-| `basicPublish` trả về nhưng confirm không tới | TCP buffer/backpressure/connection issue | Pending, channel health, timeout |
-| Consumer ACK bị kẹt khi publisher blocked | Dùng cùng connection cho publish/consume | Tách connections |
-| App JVM OOM khi broker blocked | Pending map/outbound queue không bounded | Pending bytes/count, heap |
-| Publisher retry storm sau unblocked | Xả backlog quá nhanh | Token bucket/backoff/ramp-up |
-| Disk alarm liên tục tái phát | DLQ/backlog/retention, PVC thiếu capacity | Disk growth, queue Ready/DLQ |
-| Memory alarm dù queue ít message | Quá nhiều connections/queues, metadata, runtime overhead | `memory_breakdown` |
-| Broker OOM-killed dù watermark đặt | Watermark không phải hard cap, cgroup limit quá thấp | OS/cgroup limit, memory headroom |
-| Consumer xử lý trùng sau outage | Lost confirms hoặc lost consumer ACK | Outbox/inbox/eventId |
-| Spring events không phản ánh mọi connections | Monitor chỉ có một global boolean | Theo dõi per-connection |
+| All cluster publishers slow down together | Memory/disk alarm on one node | `rabbitmq-diagnostics alarms` across cluster |
+| Publisher on Node A blocked despite spare RAM/disk on A | Node B caused cluster-wide alarm | Inspect all nodes |
+| Connection state `flow`, zero alarms | Transient flow control | Queue/replica/disk I/O rates |
+| Single `connection.blocked` despite two alarms | Protocol notifies on initial block only | Check memory and disk separately |
+| Cleared memory alarm, yet still unblocked | Disk alarm still active | Check `alarms`, free disk |
+| `basicPublish` returns, confirms never arrive | TCP buffers/backpressure/connection issue | Pending map, channel health, timeouts |
+| Consumer ACKs stall when publisher blocked | Shared publish/consume connection | Separate connections |
+| App JVM OOMs while broker blocked | Unbounded pending map/outbound queue | Pending bytes/count, heap |
+| Publisher retry storm after unblocked | Dumping backlog too fast | Token bucket/backoff/ramp-up |
+| Recurring disk alarms | DLQ/backlog/retention, undersized PVC | Disk growth, Ready/DLQ queues |
+| Memory alarm despite few queued messages | Too many connections/queues, metadata, runtime overhead | `memory_breakdown` |
+| Broker OOM-killed despite watermark | Watermark isn't a hard cap; cgroup limit too low | OS/cgroup limit, memory headroom |
+| Consumer duplicates after outage | Lost confirms or lost consumer ACKs | Outbox/inbox/`eventId` |
+| Spring events miss some connections | Monitor uses one global boolean | Track per-connection |
 
-### 28.1. Những anti-pattern cần tránh
+### 28.1. Anti-Patterns to Avoid
 
-- Tăng memory watermark sát memory limit chỉ để “cho publish tiếp”.
-- Hạ disk_free_limit tới gần 0 trên production.
-- Chuyển publisher từ node này sang node khác để né cluster-wide alarm.
-- Purge/delete queue hoặc DLQ khi chưa được phê duyệt data loss.
-- Vừa thấy `unblocked` là xả toàn bộ outbox cùng lúc.
-- Retry mọi timeout bằng event ID **mới**, không có idempotency.
-- Giữ payload lớn trong pending map và không giới hạn queue trong JVM.
-- Tắt publisher confirms để giảm latency khi broker đang có alarm.
-- Dùng cùng connection cho producer và consumer mà bỏ qua nguy cơ ACK bị block.
-- Coi RabbitMQ management UI “không còn alarm” là bằng chứng mọi business message đã được xử lý.
+- Raising memory watermark right to the memory limit just to "keep publishing."
+- Lowering `disk_free_limit` near 0 in production.
+- Failing publishers over to another node to dodge cluster-wide alarms.
+- Purging/deleting queues or DLQs without approved data-loss sign-off.
+- Flushing the entire outbox simultaneously the moment `unblocked` arrives.
+- Retrying timeouts with a **new** event ID and no idempotency.
+- Holding huge payloads in pending maps and unbounded JVM queues.
+- Disabling publisher confirms to cut latency during alarms.
+- Sharing one connection for producers and consumers while ignoring blocked-ACK risks.
+- Treating RabbitMQ Management UI showing "no alarms" as proof all business messages finished.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Memory alarm được kích hoạt khi memory usage cao hơn hay thấp hơn high watermark?
-2. Disk alarm so sánh disk space **đã dùng** hay **còn trống** với giới hạn?
-3. RabbitMQ 4.x dùng default memory threshold khoảng bao nhiêu phần RAM được phát hiện?
-4. Vì sao disk limit mặc định 50 MB có thể không đủ cho production?
-5. Watermark có phải hard cap ngăn RabbitMQ dùng quá giới hạn RAM không?
-6. Tại sao một node thiếu disk có thể làm publisher qua node khác blocked?
-7. State `flow` khác `blocked` thế nào?
-8. Ý nghĩa của `blocking` là gì?
-9. Broker làm gì với TCP read của publishing connection khi alarm?
-10. Connection chỉ consume có được tiếp tục hoạt động trong resource alarm không?
-11. Vì sao nên tách producer và consumer connections?
-12. `connection.blocked` và `connection.unblocked` có được gửi một cặp riêng cho từng resource alarm không?
-13. Nếu memory alarm hết mà disk alarm vẫn còn, khi nào publisher được unblock?
-14. `basicPublish` không exception có chứng minh broker đã nhận message chưa?
-15. Nếu pending confirm timeout trong lúc alarm, trạng thái chính xác là NACK hay UNKNOWN?
-16. Vì sao retry sau UNKNOWN cần stable event ID và consumer inbox?
-17. Publisher-side pending map cần giới hạn số lượng hay bytes hay cả hai?
-18. Trong Spring AMQP, bắt broker blocked/unblocked qua các ApplicationEvent nào?
-19. Vì sao một `AtomicBoolean` có thể không đủ khi app có nhiều publishing connections?
-20. RabbitMQ quorum replicas tiêu tốn disk/memory và ảnh hưởng alarm như thế nào?
-21. Vì sao `basic.cancel` consumer có thể làm backlog nặng thêm?
-22. Dùng cách nào để kích hoạt memory alarm trong lab mà không gây OOM?
-23. Có nên làm đầy disk thật để test disk alarm không? Vì sao?
-24. Mức free disk phải được kiểm tra ở filesystem nào?
-25. Khi publisher unblocked, nên resume ngay với toàn bộ outbox hay tăng tốc dần?
-26. Nếu Management UI không còn alarms nhưng outbox vẫn `UNKNOWN`, cần làm gì?
-27. Làm sao phân biệt thiếu disk thật, IO chậm và flow control transient?
-28. Những metrics nào cần để cảnh báo **trước** khi broker phát resource alarm?
+1. Does a memory alarm trigger when memory usage is above or below the high watermark?
+2. Does a disk alarm compare **used** or **free** disk space against the limit?
+3. Roughly what fraction of detected RAM does RabbitMQ 4.x use as its default memory threshold?
+4. Why can the default 50 MB disk limit be insufficient for production?
+5. Is the watermark a hard cap preventing RabbitMQ from exceeding that RAM limit?
+6. Why can low disk on one node block publishers connected to another node?
+7. How does state `flow` differ from `blocked`?
+8. What does `blocking` mean?
+9. What does the broker do to TCP reads on a publishing connection during an alarm?
+10. Can consumer-only connections keep operating during a resource alarm?
+11. Why should producer and consumer connections be separated?
+12. Are `connection.blocked` and `connection.unblocked` sent as a separate pair for each individual resource alarm?
+13. If a memory alarm clears while a disk alarm persists, when does the publisher unblock?
+14. Does `basicPublish` returning without exceptions prove the broker received the message?
+15. If a pending confirm times out during an alarm, is the accurate state `NACK` or `UNKNOWN`?
+16. Why do retries after `UNKNOWN` need a stable event ID and consumer inbox?
+17. Should a publisher pending map bound count, bytes, or both?
+18. In Spring AMQP, which `ApplicationEvent`s capture broker blocked/unblocked states?
+19. Why can a single `AtomicBoolean` fail when an app manages multiple publishing connections?
+20. How do RabbitMQ quorum replicas consume disk/memory and influence alarms?
+21. Why can `basic.cancel` on consumers worsen backlog?
+22. How do you trigger a memory alarm in a lab without causing an OOM?
+23. Should you fill a real disk to test a disk alarm? Why or why not?
+24. Which filesystem must free disk be checked on?
+25. When a publisher unblocks, should it flush the entire outbox immediately or ramp up gradually?
+26. If Management UI shows zero alarms yet outbox rows remain `UNKNOWN`, what must you do?
+27. How do you distinguish genuine low disk, slow I/O, and transient flow control?
+28. Which metrics alert **before** the broker triggers a resource alarm?
 
-## 30. Checklist trước production
+## 30. Pre-Production Checklist
 
-- [ ] Đã xác định RabbitMQ version và hiểu tài liệu memory/disk alarms của version đó.
-- [ ] Đã chọn memory watermark relative/absolute phù hợp container/cgroups.
-- [ ] Đã tính disk free headroom theo peak bytes/s, PVC/IOPS và thời gian xử lý sự cố.
-- [ ] Không phụ thuộc default 50 MB khi workload lớn.
-- [ ] Có giám sát memory usage/limit và disk free/limit cho **mọi node**.
-- [ ] Có cảnh báo cluster-wide alarms, blocked connection duration và `flow`.
-- [ ] Có đo publisher confirm ACK/NACK/UNKNOWN, latency p95/p99.
-- [ ] Có giới hạn publisher in-flight message count **và bytes**.
-- [ ] Có backoff, jitter, gradual resume sau `unblocked`.
-- [ ] Publisher không đánh dấu SENT chỉ vì `basicPublish` trả về hoặc connection unblocked.
-- [ ] Có durable outbox cho event đã cam kết với nghiệp vụ.
-- [ ] Consumer có manual ACK/Spring AUTO đúng semantics và inbox/idempotency.
-- [ ] Tách producer/consumer connections khi kiến trúc cho phép.
-- [ ] Spring monitor block/unblock theo đúng connection/factory, không bỏ sót connections.
-- [ ] Không retry trực tiếp trong BlockedListener hoặc confirm callback.
-- [ ] Có giám sát Ready, Unacked, DLQ depth, consumer ACK throughput.
-- [ ] Có giới hạn retry loops, TTL/retention, message size và disk budget của DLQ.
-- [ ] Quorum replica health, quorum availability và disk usage được kiểm tra.
-- [ ] Không tăng watermark hoặc hạ disk limit mù quáng khi alarm.
-- [ ] Có runbook cấp cứu, quyền quản trị tối thiểu và audit thay đổi settings.
-- [ ] Đã kiểm thử memory alarm bằng watermark=0 **trên broker lab độc lập**.
-- [ ] Nếu test disk alarm, dùng thay đổi threshold tạm thời, không fill disk thật.
-- [ ] Có quy trình rollback về đúng threshold ban đầu sau lab.
-- [ ] Không log payload chứa PII, tokens, secrets ở callbacks/metrics.
-- [ ] Đã xác định alert SLO cho outbox age và tỉ lệ publication UNKNOWN.
+- [ ] Identified RabbitMQ version and read its memory/disk alarm documentation.
+- [ ] Selected relative/absolute memory watermark suited to containers/cgroups.
+- [ ] Sized free disk headroom for peak bytes/s, PVC/IOPS, and incident response time.
+- [ ] Not relying on the 50 MB default under heavy workloads.
+- [ ] Monitoring memory usage/limits and free disk/limits on **every node**.
+- [ ] Alerting on cluster-wide alarms, blocked connection duration, and `flow`.
+- [ ] Measuring publisher confirm ACK/NACK/UNKNOWN rates and p95/p99 latency.
+- [ ] Bounded publisher in-flight message count **and bytes**.
+- [ ] Backoff, jitter, and gradual resume after `unblocked`.
+- [ ] Publishers never mark `SENT` solely because `basicPublish` returned or connection unblocked.
+- [ ] Durable outbox protects business-committed events.
+- [ ] Consumers use manual ACK / proper Spring AUTO semantics and inbox/idempotency.
+- [ ] Producer/consumer connections separated where architecture permits.
+- [ ] Spring monitors block/unblock per connection/factory without missing connections.
+- [ ] Never retry directly inside `BlockedListener` or confirm callbacks.
+- [ ] Monitoring Ready, Unacked, DLQ depth, and consumer ACK throughput.
+- [ ] Bounded retry loops, TTL/retention, message sizes, and DLQ disk budgets.
+- [ ] Quorum replica health, quorum availability, and disk usage verified.
+- [ ] No blind watermark hikes or disk-limit drops during alarms.
+- [ ] Emergency runbook, least-privilege admin roles, and audited setting changes.
+- [ ] Tested memory alarm via `watermark=0` **on an isolated lab broker**.
+- [ ] If testing disk alarms, used temporary threshold shifts rather than filling real disks.
+- [ ] Verified rollback procedure restoring original thresholds after labs.
+- [ ] Callbacks/metrics never log payloads containing PII, tokens, or secrets.
+- [ ] Defined alert SLOs for outbox age and `UNKNOWN` publication rates.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Cảnh báo RAM và disk là cơ chế tự bảo vệ quan trọng của RabbitMQ**, đặc biệt khi producer chạy nhanh hơn consumer/queue/replicas.
+**RAM and disk alarms are essential RabbitMQ self-protection mechanisms**, especially when producers outrun consumers, queues, or replicas.
 
-1. **Memory alarm**: memory usage vượt `vm_memory_high_watermark`; ngưỡng mặc định RabbitMQ 4.x khoảng 60% RAM được phát hiện.
-2. **Disk alarm**: free disk xuống dưới `disk_free_limit`; mặc định tài liệu khoảng 50 MB, thường cần đặt lớn hơn cho production.
-3. **Cluster-wide**: một node phát alarm có thể chặn publisher trên mọi node.
-4. **Blocked vs flow**: `blocked`/`blocking` thuộc resource alarms; `flow` thường là điều tiết tốc độ tạm thời, chưa chắc có alarm.
-5. **Kết nối publisher**: broker tạm dừng đọc, TCP backpressure làm publish chậm/timeout; `connection.blocked`/`unblocked` giúp ứng dụng quan sát.
-6. **Kết nối consumer**: nên tách riêng để consumer tiếp tục nhận/ACK, giúp broker giải phóng tài nguyên.
-7. **Độ tin cậy**: pending confirms timeout có trạng thái **UNKNOWN**; lưu event trong outbox, retry có backoff và dùng consumer idempotency.
-8. **Vận hành**: cần monitoring trước ngưỡng, capacity planning, quorum/disk health và bài lab an toàn; không nên che alarm bằng cách xóa bỏ ranh giới bảo vệ.
+1. **Memory alarm:** memory usage exceeds `vm_memory_high_watermark`; RabbitMQ 4.x defaults to ~60% of detected RAM.
+2. **Disk alarm:** free disk drops below `disk_free_limit`; docs default is ~50 MB, usually needing much higher settings in production.
+3. **Cluster-wide:** an alarm on one node can block publishers across all nodes.
+4. **Blocked vs. flow:** `blocked`/`blocking` belong to resource alarms; `flow` is typically transient rate throttling without necessarily an alarm.
+5. **Publisher connections:** the broker pauses reading, causing TCP backpressure and slow/timed-out publishes; `connection.blocked`/`unblocked` notify apps.
+6. **Consumer connections:** keep separate so consumers continue receiving/ACKing, helping the broker free resources.
+7. **Reliability:** timed-out pending confirms enter **`UNKNOWN`** state; persist events in an outbox, retry with backoff, and enforce consumer idempotency.
+8. **Operations:** monitor ahead of thresholds, plan capacity, track quorum/disk health, and practice safe labs; never mask alarms by removing safety boundaries.
 
-Một hệ thống RabbitMQ vận hành tốt không chỉ chịu được tải lúc bình thường mà còn **giảm tốc có kiểm soát khi tài nguyên cạn**, không làm mất event nghiệp vụ và có khả năng khôi phục mà không tạo retry storm hoặc side effect trùng.
+A well-operated RabbitMQ system doesn't merely handle steady traffic—it **throttles gracefully when resources run short**, loses zero committed business events, and recovers without retry storms or duplicate side effects.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms)
 - [RabbitMQ — Memory Alarm Threshold](https://www.rabbitmq.com/docs/memory)
@@ -1295,4 +1295,3 @@ Một hệ thống RabbitMQ vận hành tốt không chỉ chịu được tải
 - [RabbitMQ — rabbitmq-diagnostics CLI Reference](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8)
 - [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html)
 - [Spring AMQP — RabbitTemplate and Publisher Confirms](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
-

@@ -1,64 +1,64 @@
-# Transaction manager JDBC, MANAGED và ranh giới quản lý
+# Transaction Manager JDBC, MANAGED, and Management Boundaries
 
-## 1. Cấu hình giao dịch là quyết định về quyền sở hữu
+## 1. Transaction Configuration Is an Ownership Decision
 
-Một luồng nghiệp vụ có thể cần nhiều câu SQL cùng thành công hoặc cùng bị hủy. Để bảo đảm điều đó, ứng dụng phải xác định ai bắt đầu giao dịch, ai quyết định commit/rollback và ai kết thúc việc sử dụng kết nối.
+A business flow may require multiple SQL statements to succeed together or fail together. To guarantee this, the application must define who starts the transaction, who decides commit/rollback, and who ends connection usage.
 
-Trong chương **Cấu hình** của module **MYBATIS**, phần tử `<transactionManager>` chọn cách MyBatis làm việc với giao dịch. Hai alias tích hợp quan trọng là `JDBC` và `MANAGED`.
+In the **Configuration** chapter of the **MYBATIS** module, the `<transactionManager>` element chooses how MyBatis interacts with transactions. The two important built-in aliases are `JDBC` and `MANAGED`.
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL, ánh xạ tham số và kết quả một cách nhất quán. Cấu hình giao dịch đặt những câu SQL đó vào đúng ranh giới nghiệp vụ; SQL và resultMap đúng vẫn có thể tạo dữ liệu dở dang nếu quyền quản lý giao dịch bị chia sai.
+MyBatis allows Java applications to write SQL explicitly and map parameters and results consistently. Transaction configuration places those SQL statements inside the right business boundaries; valid SQL and resultMaps can still leave partial data if transaction management authority is split incorrectly.
 
-Sự khác nhau cốt lõi là:
+The core difference is:
 
-- **JDBC:** MyBatis sử dụng cơ chế giao dịch của JDBC và có thể gọi commit/rollback trên kết nối theo vòng đời phiên.
-- **MANAGED:** MyBatis nhường việc hoàn tất giao dịch cơ sở dữ liệu cho một bên quản lý bên ngoài. Bản triển khai giao dịch MANAGED của MyBatis không tự gọi JDBC commit/rollback.
+- **JDBC:** MyBatis uses JDBC's transaction mechanism and can invoke commit/rollback on the connection according to the session lifecycle.
+- **MANAGED:** MyBatis delegates completing the database transaction to an external manager. MyBatis's MANAGED transaction implementation does not invoke JDBC commit/rollback itself.
 
-Chọn `MANAGED` không tự tạo ra bên quản lý bên ngoài. Nếu không có cơ chế thực sự bắt đầu và kết thúc giao dịch, tên cấu hình này không bảo đảm tính nguyên tử.
+Choosing `MANAGED` does not create an external manager. Without a mechanism that actually begins and ends the transaction, this configuration name does not guarantee atomicity.
 
-## 2. Phân biệt ba tầng thường bị gọi chung là transaction manager
+## 2. Distinguishing Three Layers Often Loosely Called Transaction Manager
 
-| Tầng | Thành phần điển hình | Trách nhiệm |
+| Layer | Typical Components | Responsibility |
 | --- | --- | --- |
-| MyBatis | `TransactionFactory`, `Transaction` | Tạo và sử dụng phần trừu tượng giao dịch của MyBatis |
-| JDBC | `Connection` | Thực hiện các thao tác như auto-commit, commit, rollback, isolation |
-| Framework hoặc container | Spring transaction manager, JTA/container transaction service | Xác lập và điều phối ranh giới giao dịch bên ngoài |
+| MyBatis | `TransactionFactory`, `Transaction` | Creates and uses MyBatis's transaction abstraction |
+| JDBC | `Connection` | Executes operations such as auto-commit, commit, rollback, isolation |
+| Framework or container | Spring transaction manager, JTA/container transaction service | Establishes and coordinates external transaction boundaries |
 
-Trong XML MyBatis:
+In MyBatis XML:
 
 ```xml
 <transactionManager type="JDBC"/>
 ```
 
-`type="JDBC"` là alias cho `JdbcTransactionFactory`, không phải một bean Spring có tên JDBC. Tương tự, `MANAGED` là alias cho `ManagedTransactionFactory`, không phải cách viết ngắn để tự bật JTA hoặc `@Transactional`.
+`type="JDBC"` is an alias for `JdbcTransactionFactory`, not a Spring bean named JDBC. Similarly, `MANAGED` is an alias for `ManagedTransactionFactory`, not a shorthand that automatically enables JTA or `@Transactional`.
 
-Các lớp tương ứng gồm:
+The corresponding classes are:
 
-| Alias | Factory | Đối tượng giao dịch tạo ra |
+| Alias | Factory | Created Transaction Object |
 | --- | --- | --- |
 | `JDBC` | `org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory` | `JdbcTransaction` |
 | `MANAGED` | `org.apache.ibatis.transaction.managed.ManagedTransactionFactory` | `ManagedTransaction` |
 
-Bản thân phần tử `<transactionManager>` chọn cơ chế làm việc với giao dịch; ranh giới nghiệp vụ vẫn phải được biểu diễn bằng mã ứng dụng hoặc cấu hình của framework/container.
+The `<transactionManager>` element itself chooses how MyBatis works with transactions; business boundaries must still be expressed in application code or framework/container configuration.
 
-## 3. So sánh JDBC và MANAGED theo hành vi
+## 3. Comparing JDBC and MANAGED Behavior
 
-| Khía cạnh | JDBC | MANAGED |
+| Aspect | JDBC | MANAGED |
 | --- | --- | --- |
-| Ai quyết định hoàn tất giao dịch trong mô hình dự kiến? | Ứng dụng thông qua phiên MyBatis | Bên quản lý giao dịch bên ngoài |
-| MyBatis có gọi JDBC commit/rollback qua đối tượng giao dịch không? | Có, khi điều kiện thực thi tương ứng được đáp ứng | Không, các thao tác này của `ManagedTransaction` không thực hiện JDBC commit/rollback |
-| Yêu cầu auto-commit khi mở phiên | Được cơ chế JDBC của MyBatis áp dụng khi lấy kết nối thích hợp | Không được `ManagedTransaction` dùng để tự đặt chế độ auto-commit |
-| Cách kết thúc kết nối mặc định | Kết nối được đóng/trả theo cơ chế JDBC và data source | `ManagedTransaction` mặc định vẫn đóng kết nối khi kết thúc |
-| Tùy chọn đáng chú ý | `skipSetAutoCommitOnClose` trong phiên bản hỗ trợ | `closeConnection` |
-| Ngữ cảnh thường gặp | MyBatis thuần với giao dịch cục bộ | Môi trường có container hoặc bên ngoài thực sự quản lý giao dịch |
-| Tự tạo giao dịch phân tán? | Không | Không |
+| Who decides transaction completion in the intended model? | The application via the MyBatis session | An external transaction manager |
+| Does MyBatis call JDBC commit/rollback via the transaction object? | Yes, when the corresponding execution conditions are met | No; these operations on `ManagedTransaction` do not perform JDBC commit/rollback |
+| Auto-commit request when opening a session | Applied by MyBatis's JDBC mechanism when acquiring the connection appropriately | Not used by `ManagedTransaction` to set auto-commit mode itself |
+| Default connection closing behavior | Connection is closed/returned per JDBC and data source mechanism | `ManagedTransaction` still closes the connection by default on completion |
+| Notable option | `skipSetAutoCommitOnClose` in supported versions | `closeConnection` |
+| Typical context | Plain MyBatis with local transactions | Environments with a container or external manager actually managing transactions |
+| Automatically creates distributed transactions? | No | No |
 
-Bảng mô tả trách nhiệm của bản triển khai giao dịch, không có nghĩa toàn bộ lời gọi `SqlSession.commit()` hoặc `SqlSession.rollback()` đều không làm gì khi chọn MANAGED. Các lời gọi ở cấp phiên còn liên quan executor, batch và cache; phần này sẽ được phân tích riêng.
+This table describes the responsibility of the transaction implementation, which does not mean every call to `SqlSession.commit()` or `SqlSession.rollback()` does nothing when `MANAGED` is selected. Session-level calls also involve the executor, batching, and cache; this is analyzed separately.
 
-## 4. JDBC: giao dịch được điều khiển qua phiên MyBatis
+## 4. JDBC: Transactions Controlled Through the MyBatis Session
 
-### 4.1. Cấu hình cơ bản
+### 4.1. Basic Configuration
 
-Ví dụ cấu hình MyBatis thuần dùng H2 trong bộ nhớ:
+Example plain MyBatis configuration using in-memory H2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -85,16 +85,16 @@ Ví dụ cấu hình MyBatis thuần dùng H2 trong bộ nhớ:
 </configuration>
 ```
 
-Các phụ thuộc cần có là MyBatis và JDBC driver H2 do dự án chọn phiên bản. Thông tin đăng nhập rỗng và nguồn dữ liệu không dùng pool trong ví dụ chỉ phục vụ việc học cục bộ.
+Required dependencies are MyBatis and the H2 JDBC driver at project-selected versions. Empty credentials and an unpooled data source in this example are solely for local learning.
 
-Trong cấu hình này, `Environment` kết hợp data source với transaction factory JDBC. Khi phiên cần truy cập dữ liệu, cơ chế giao dịch lấy kết nối và áp dụng các lựa chọn phù hợp, gồm chế độ auto-commit và mức isolation nếu được yêu cầu.
+In this configuration, `Environment` pairs the data source with the JDBC transaction factory. When a session needs data access, the transaction mechanism acquires a connection and applies appropriate options, including auto-commit mode and isolation level if requested.
 
-### 4.2. Tắt auto-commit để gom nhiều câu lệnh
+### 4.2. Disabling Auto-Commit to Group Multiple Statements
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
     try {
-        // Các lời gọi Mapper của cùng đơn vị công việc.
+        // Mapper calls for the same unit of work.
         session.commit();
     } catch (RuntimeException failure) {
         session.rollback();
@@ -103,32 +103,32 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-`false` yêu cầu không dùng auto-commit trong cách mở phiên JDBC này. Các thay đổi được chấp nhận khi công việc hoàn tất và gọi commit theo luồng thích hợp.
+`false` disables auto-commit in this JDBC session-opening call. Changes are committed when work succeeds and `commit` is called along the proper flow.
 
-`factory.openSession()` mặc định cũng mở phiên với auto-commit tắt trong cách dùng factory MyBatis thông thường. Viết `false` tường minh có thể giúp người đọc nhìn rõ ý định của ví dụ.
+`factory.openSession()` by default also opens a session with auto-commit disabled in standard MyBatis factory usage. Writing `false` explicitly helps make the example's intent clear to readers.
 
-Ngược lại, mở `openSession(true)` khiến việc gom nhiều câu ghi thành một giao dịch nguyên tử không còn được bảo đảm theo mô hình trên. Một câu lệnh đã được auto-commit không thể bị thu hồi bằng rollback của công việc sau đó.
+Conversely, opening `openSession(true)` prevents grouping multiple write statements into an atomic transaction under the model above. A statement already auto-committed cannot be undone by a subsequent rollback of the unit of work.
 
-### 4.3. Commit không xảy ra chỉ vì phiên đóng
+### 4.3. Commit Does Not Happen Just Because a Session Closes
 
-`close()` kết thúc việc sử dụng phiên và dọn tài nguyên theo cơ chế đã chọn. Không dùng `close()` thay cho quyết định commit của một công việc ghi dữ liệu.
+`close()` ends session usage and cleans up resources per the chosen mechanism. Do not rely on `close()` in place of an explicit commit decision for a write operation.
 
-Trong cách dùng JDBC chuẩn, MyBatis xử lý việc hủy thay đổi chưa được chấp nhận theo trạng thái phiên khi đóng, nhưng mã nghiệp vụ vẫn nên thể hiện rõ nhánh commit và nhánh rollback. Tránh phụ thuộc vào một đường dọn dẹp ngầm để diễn đạt nghiệp vụ.
+In standard JDBC usage, MyBatis handles discarding uncommitted changes according to session state on close, yet business code should still express commit and rollback branches explicitly. Avoid depending on an implicit cleanup path to express business logic.
 
-Đồng thời, không thực hiện thay đổi tùy ý trực tiếp trên `Connection` rồi cho rằng mọi thao tác đó đều được MyBatis theo dõi giống các lời gọi Mapper. Khi chia quyền quản lý giữa nhiều tầng, việc nhận biết thay đổi và kết thúc giao dịch dễ bị sai.
+At the same time, do not perform arbitrary direct operations on `Connection` assuming MyBatis tracks all of them like Mapper calls. Splitting management authority across layers easily corrupts change tracking and transaction completion.
 
-## 5. Ví dụ JDBC: giảm tồn kho và tạo phiếu giữ hàng
+## 5. JDBC Example: Deducting Inventory and Creating a Reservation
 
-### 5.1. Bất biến cần giữ
+### 5.1. Invariant to Preserve
 
-Một yêu cầu giữ hàng phải thực hiện hai việc:
+A reservation request must perform two actions:
 
-1. Giảm tồn khả dụng của sản phẩm nếu còn đủ.
-2. Ghi phiếu giữ hàng.
+1. Decrement available inventory of the product if sufficient stock remains.
+2. Insert the reservation record.
 
-Nếu ghi phiếu thất bại, tồn kho không được giảm vĩnh viễn. Hai câu SQL phải cùng nằm trong một giao dịch.
+If inserting the reservation fails, inventory must not remain permanently decremented. Both SQL statements must reside within one transaction.
 
-Schema minh họa, được tạo trước trong cơ sở dữ liệu kiểm tra:
+Illustrative schema, created beforehand in the test database:
 
 ```sql
 CREATE TABLE inventory (
@@ -169,7 +169,7 @@ public interface ReservationMapper {
 }
 ```
 
-Tài nguyên `mapper/ReservationMapper.xml`:
+Resource `mapper/ReservationMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -197,9 +197,9 @@ Tài nguyên `mapper/ReservationMapper.xml`:
 </mapper>
 ```
 
-Điều kiện số lượng được kiểm tra ngay trong câu cập nhật. Ứng dụng phải kiểm tra số dòng bị thay đổi để biết thao tác có giữ được hàng hay không.
+The stock condition is checked right inside the update statement. The application must inspect the affected row count to know whether stock was reserved.
 
-### 5.3. Service sở hữu ranh giới giao dịch
+### 5.3. Service Owning the Transaction Boundary
 
 ```java
 package com.example.service;
@@ -220,7 +220,7 @@ public final class ReservationService {
     public void reserve(long reservationId, String sku, int units) {
         Objects.requireNonNull(sku, "sku");
         if (sku.trim().isEmpty() || units <= 0) {
-            throw new IllegalArgumentException("SKU và số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU or unit count");
         }
 
         try (SqlSession session = factory.openSession(ExecutorType.SIMPLE, false)) {
@@ -229,11 +229,11 @@ public final class ReservationService {
                     session.getMapper(ReservationMapper.class);
 
                 if (mapper.decreaseStock(sku, units) != 1) {
-                    throw new IllegalStateException("Không đủ hàng hoặc SKU không tồn tại");
+                    throw new IllegalStateException("Insufficient stock or SKU does not exist");
                 }
 
                 if (mapper.insertReservation(reservationId, sku, units) != 1) {
-                    throw new IllegalStateException("Không tạo được phiếu giữ hàng");
+                    throw new IllegalStateException("Failed to create reservation");
                 }
 
                 session.commit();
@@ -250,17 +250,17 @@ public final class ReservationService {
 }
 ```
 
-Ví dụ chọn `ExecutorType.SIMPLE` để số dòng trả về từ từng lần ghi có thể được kiểm tra trực tiếp. Nếu chuyển sang batch, cần đánh giá kết quả sau khi thực thi batch thay vì giữ nguyên giả định về số dòng trả về tức thời.
+The example selects `ExecutorType.SIMPLE` so row counts returned from each write can be checked directly. If switching to batch, evaluate results after batch execution instead of keeping assumptions about immediate row counts.
 
-Nếu lần đầu giữ hai sản phẩm thành công, tồn khả dụng giảm từ `10` xuống `8`. Nếu một lần gọi khác dùng trùng ID phiếu đã tồn tại, câu insert có thể thất bại sau khi câu giảm tồn đã chạy. Rollback phải đưa tồn khả dụng về mức trước lần gọi thất bại.
+If the first reservation of two units succeeds, available stock drops from `10` to `8`. If another call reuses an existing reservation ID, the insert can fail after the stock decrement has executed. Rollback must restore available stock to its level prior to the failed call.
 
-Các lỗi kết nối ngay lúc commit có thể khiến phía ứng dụng chưa xác định được kết quả cuối cùng ở cơ sở dữ liệu. Với nghiệp vụ có retry, cần quy tắc xử lý định danh phiếu và tính lặp an toàn; không tự gọi lại toàn bộ công việc mà bỏ qua khả năng lần trước đã commit.
+Connection errors right at commit time can leave the application uncertain of the final outcome in the database. For retryable business operations, define rules for reservation IDs and idempotency; do not blindly retry the whole task ignoring the possibility that the prior attempt already committed.
 
-## 6. MANAGED: nhường việc hoàn tất giao dịch cho bên ngoài
+## 6. MANAGED: Delegating Transaction Completion Externally
 
-### 6.1. Cấu hình thể hiện ý định tích hợp
+### 6.1. Configuration Expressing Integration Intent
 
-Ví dụ một environment dùng data source được container cung cấp qua JNDI:
+Example environment using a container-supplied DataSource via JNDI:
 
 ```xml
 <environments default="container">
@@ -276,103 +276,103 @@ Ví dụ một environment dùng data source được container cung cấp qua J
 </environments>
 ```
 
-Đây là phần trích để đặt vào cấu hình hoàn chỉnh, không phải một file XML độc lập. Tên JNDI và chính sách kết nối phải phù hợp container thực tế.
+This is an excerpt to place inside a complete configuration, not a standalone XML file. The JNDI name and connection policy must match the actual container.
 
-Cấu hình này chỉ phù hợp khi một bên bên ngoài thực sự:
+This configuration is suitable only when an external party actually:
 
-- Xác lập giao dịch bao quanh đơn vị công việc.
-- Cung cấp kết nối hoặc proxy kết nối tham gia giao dịch đó.
-- Quyết định commit/rollback khi đơn vị công việc kết thúc.
-- Quản lý kết thúc tài nguyên theo chính sách đã được thiết kế.
+- Establishes a transaction wrapping the unit of work.
+- Provides a connection or connection proxy participating in that transaction.
+- Decides commit/rollback when the unit of work ends.
+- Manages resource termination per its designed policy.
 
-Chỉ đổi `type="JDBC"` thành `type="MANAGED"` trên một data source thông thường không tạo các khả năng trên.
+Simply changing `type="JDBC"` to `type="MANAGED"` on an ordinary data source does not create those capabilities.
 
-### 6.2. Điều gì không được thực hiện bởi ManagedTransaction?
+### 6.2. What Does ManagedTransaction Not Do?
 
-Trong bản triển khai MANAGED tích hợp của MyBatis, các thao tác commit/rollback của đối tượng giao dịch không gọi JDBC commit/rollback.
+In MyBatis's built-in MANAGED implementation, commit/rollback operations on the transaction object do not call JDBC commit/rollback.
 
-Nó cũng không dùng đối số auto-commit của thao tác mở phiên để tự thiết lập lại chế độ auto-commit trên kết nối như cơ chế JDBC. Vì vậy:
+Nor does it use the session-open auto-commit argument to set auto-commit mode on the connection like the JDBC mechanism. Therefore:
 
 ```java
 factory.openSession(false);
 ```
 
-không phải bằng chứng đủ để kết luận rằng một cấu hình MANAGED đã có giao dịch nhiều câu lệnh với auto-commit tắt.
+is not sufficient proof that a MANAGED configuration has a multi-statement transaction with auto-commit disabled.
 
-Nếu data source trả về một kết nối auto-commit thông thường và không có bên quản lý giao dịch bên ngoài, câu giảm tồn kho có thể đã được chấp nhận trước khi câu tạo phiếu thất bại. Gọi rollback qua cơ chế MANAGED sẽ không thu hồi được thay đổi đó.
+If the data source returns a normal auto-commit connection and there is no external transaction manager, the inventory decrement may already be committed before the reservation insert fails. Calling rollback via MANAGED will not undo that change.
 
-### 6.3. Ranh giới nằm ở bên quản lý bên ngoài
+### 6.3. The Boundary Lies in the External Manager
 
-Luồng dự kiến là:
+The intended flow is:
 
 ```mermaid
 sequenceDiagram
-    participant O as Bên quản lý giao dịch
-    participant A as Đơn vị công việc
-    participant M as MyBatis với MANAGED
-    participant D as DataSource hoặc kết nối quản lý
-    O->>A: Bắt đầu phạm vi giao dịch
-    A->>M: Thực thi các Mapper
-    M->>D: Lấy kết nối tham gia phạm vi hiện tại
-    M->>D: Thực thi SQL
-    A-->>O: Kết thúc thành công hoặc lỗi
-    O->>D: Hoàn tất hoặc hủy giao dịch theo cơ chế tích hợp
+    participant O as External transaction manager
+    participant A as Unit of work
+    participant M as MyBatis with MANAGED
+    participant D as DataSource or managed connection
+    O->>A: Begin transaction scope
+    A->>M: Execute Mappers
+    M->>D: Acquire connection participating in current scope
+    M->>D: Execute SQL
+    A-->>O: Finish with success or error
+    O->>D: Commit or roll back transaction via integration mechanism
 ```
 
-Thứ tự dọn các handle phiên và kết nối cụ thể còn phụ thuộc lớp tích hợp. Điều quan trọng là chỉ có một cơ chế rõ ràng sở hữu quyết định hoàn tất giao dịch dữ liệu.
+The exact cleanup sequence of session and connection handles depends on the integration layer. What matters is that one clear mechanism owns the decision to finalize the data transaction.
 
-Bài học không giả lập lời gọi `begin/commit` của một container bằng các phương thức không có thật trong MyBatis. API xác lập giao dịch bên ngoài phải đến từ môi trường tích hợp đang dùng.
+This lesson does not fabricate container `begin/commit` calls using nonexistent MyBatis methods. APIs establishing external transactions must come from the integration environment in use.
 
-## 7. closeConnection quyết định điều gì?
+## 7. What Does closeConnection Control?
 
-`closeConnection` của `ManagedTransactionFactory` điều khiển việc `ManagedTransaction.close()` có đóng kết nối hay không.
+`closeConnection` on `ManagedTransactionFactory` controls whether `ManagedTransaction.close()` closes the connection.
 
-| Giá trị | Hành vi dự kiến của ManagedTransaction khi close | Điều cần xác nhận |
+| Value | Expected ManagedTransaction Behavior on Close | Thing to Confirm |
 | --- | --- | --- |
-| `true` | Gọi close trên kết nối được giữ | Container/data source cho phép ứng dụng đóng handle theo cách đó |
-| `false` | Không tự gọi close trên kết nối đó | Bên ngoài thực sự sở hữu việc kết thúc và giải phóng tài nguyên |
+| `true` | Calls close on the held connection | Container/data source permits the application to close the handle that way |
+| `false` | Does not call close on that connection | External party truly owns closing and releasing resources |
 
-Giá trị mặc định là `true`. Tên MANAGED không đồng nghĩa MyBatis mặc định giữ nguyên mọi handle kết nối cho container đóng sau.
+The default value is `true`. The name MANAGED does not mean MyBatis automatically leaves all connection handles for the container to close later.
 
-Không đặt `false` chỉ để tránh một lỗi đóng kết nối mà chưa hiểu bên nào sẽ dọn tài nguyên. Nếu không có chủ sở hữu thay thế, kết nối có thể bị giữ và pool dần hết tài nguyên.
+Do not set `false` just to silence a connection-closing error without knowing who will clean up resources. Without an alternate owner, connections can stay held and gradually exhaust the pool.
 
-Ngược lại, nhiều môi trường quản lý trả về proxy kết nối và yêu cầu ứng dụng đóng handle sau khi dùng; lời gọi close ở đó không nhất thiết đóng ngay kết nối vật lý hoặc phá giao dịch toàn cục. Vì vậy, chọn giá trị dựa trên hợp đồng của data source/container, không dựa vào tên tùy chọn một cách máy móc.
+Conversely, many managed environments return connection proxies and require the application to close handles after use; calling close there does not necessarily close the physical connection immediately or break the global transaction. Choose the value based on the data source/container contract, not mechanically from the option name.
 
-`closeConnection` không bật/tắt commit, không quyết định isolation và không thay thế cấu hình timeout.
+`closeConnection` does not toggle commit, set isolation, or replace timeout configuration.
 
-## 8. Vì sao SqlSession.commit với MANAGED không thể gọi là hoàn toàn vô tác dụng?
+## 8. Why Can SqlSession.commit with MANAGED Not Be Called Completely No-Op?
 
-Cần phân biệt hai lớp gọi:
+Distinguish two call layers:
 
-1. `SqlSession.commit()` đi qua executor và các thành phần của MyBatis.
-2. Đối tượng `Transaction` thực hiện phần hoàn tất giao dịch ở tầng kết nối.
+1. `SqlSession.commit()` passes through the executor and MyBatis components.
+2. The `Transaction` object handles transaction finalization at the connection layer.
 
-Với MANAGED, phần commit của `ManagedTransaction` không gọi JDBC commit. Nhưng lời gọi commit ở cấp phiên vẫn có thể flush các cập nhật batch và tác động tới trạng thái cache của MyBatis.
+With MANAGED, `ManagedTransaction`'s commit does not call JDBC commit. However, calling commit at the session level can still flush batch updates and affect MyBatis cache state.
 
-Tương tự, rollback ở cấp phiên có thể làm sạch trạng thái hoặc hủy các lệnh chưa gửi trong batch, dù phần rollback vật lý ở `ManagedTransaction` không gọi JDBC rollback.
+Similarly, session-level rollback can clear state or discard unsent batch commands, even though physical rollback in `ManagedTransaction` does not call JDBC rollback.
 
-Hệ quả thực hành:
+Practical implications:
 
-- Không dùng `session.commit()` để thay quyết định commit của container.
-- Không dùng `session.rollback()` làm bằng chứng rằng mọi câu SQL đã gửi xuống cơ sở dữ liệu đều bị hủy trong cấu hình MANAGED.
-- Không tự chèn commit/rollback ở tầng helper trong một luồng do bên ngoài quản lý.
-- Để lớp tích hợp điều phối việc flush, cache và vòng đời phiên phù hợp với giao dịch bên ngoài.
+- Do not use `session.commit()` to replace the container's commit decision.
+- Do not use `session.rollback()` as proof that SQL already sent to the database was rolled back under MANAGED.
+- Do not manually insert commit/rollback calls in helper layers inside an externally managed flow.
+- Let the integration layer coordinate flushing, caching, and session lifecycle aligned with the external transaction.
 
-Nếu có cache cấp hai, càng cần một cơ chế tích hợp đúng để vòng đời cache không bị hiểu nhầm là thời điểm giao dịch cơ sở dữ liệu đã hoàn tất. Không tự bật thêm cache để che hoặc xử lý lỗi ranh giới giao dịch.
+If a second-level cache is present, an accurate integration mechanism is even more critical so cache lifecycle is not mistaken for when the database transaction actually finalized. Do not enable extra caching to mask or work around transaction boundary bugs.
 
-## 9. Đóng kết nối, auto-commit và pool là các khái niệm khác nhau
+## 9. Closing Connections, Auto-Commit, and Pooling Are Distinct Concepts
 
-### 9.1. close thường là trả handle về pool
+### 9.1. close Often Means Returning a Handle to the Pool
 
-Khi dùng data source có pool, gọi `Connection.close()` thường trả kết nối logic về pool. Nó không nhất thiết đóng ngay socket hoặc kết nối vật lý tới máy chủ.
+When using a pooled data source, calling `Connection.close()` usually returns the logical connection to the pool. It does not necessarily close the socket or physical connection to the server immediately.
 
-Vì thế, việc MyBatis đóng kết nối có thể là bước giải phóng tài nguyên cần thiết. Không bỏ close chỉ để “tận dụng lại kết nối”; pool đã chịu trách nhiệm tái sử dụng tài nguyên theo hợp đồng của nó.
+Thus, MyBatis closing the connection can be a necessary resource-release step. Do not omit close trying to "reuse the connection"; the pool is already responsible for reusing resources per its contract.
 
-### 9.2. JDBC có thể khôi phục auto-commit khi đóng
+### 9.2. JDBC May Restore Auto-Commit on Close
 
-Trong luồng `JdbcTransaction`, MyBatis thông thường có bước đưa kết nối về auto-commit khi kết thúc nếu cần, trước khi đóng/trả kết nối. Đây là hành vi dọn trạng thái kết nối, không phải cách thay thế quyết định commit của nghiệp vụ.
+In the `JdbcTransaction` flow, MyBatis normally restores the connection to auto-commit upon completion if needed, before closing/returning the connection. This is connection-state cleanup, not a substitute for business commit decisions.
 
-Ở phiên bản MyBatis có hỗ trợ, tùy chọn sau cho phép bỏ bước đặt lại đó:
+In MyBatis versions that support it, the following option skips that reset step:
 
 ```xml
 <transactionManager type="JDBC">
@@ -380,33 +380,33 @@ Trong luồng `JdbcTransaction`, MyBatis thông thường có bước đưa kế
 </transactionManager>
 ```
 
-Chỉ dùng khi đã hiểu hành vi của driver và pool. Không bật theo thói quen để “nhanh hơn” nếu chưa xác định phần nào chịu trách nhiệm khôi phục trạng thái kết nối trước khi tái sử dụng.
+Use only when you understand your driver and pool behavior. Do not enable out of habit to "go faster" without determining which component is responsible for resetting connection state before reuse.
 
-### 9.3. Truyền Connection có sẵn không tự thay chính sách sở hữu
+### 9.3. Passing an Existing Connection Does Not Automatically Change Ownership Policy
 
-`SqlSessionFactory` có cách mở phiên từ một `Connection` do caller cung cấp. Điều đó không tự chứng minh rằng MyBatis sẽ bỏ qua commit, rollback và close đối với kết nối ấy.
+`SqlSessionFactory` provides ways to open a session from a caller-supplied `Connection`. That does not prove MyBatis will skip commit, rollback, and close on that connection.
 
-Hành vi vẫn phụ thuộc transaction factory và cơ chế tích hợp được dùng. Không lấy kết nối của một giao dịch bên ngoài rồi mở phiên JDBC trên đó chỉ vì muốn “dùng chung”, nếu chưa xác định rõ quyền kết thúc tài nguyên.
+Behavior still depends on the transaction factory and integration mechanism used. Do not grab a connection from an external transaction and open a JDBC session on it just to "share," unless resource-termination ownership is clearly established.
 
-## 10. MyBatis–Spring dùng cơ chế tích hợp riêng
+## 10. MyBatis–Spring Uses Its Own Integration Mechanism
 
-Một nhầm lẫn phổ biến là thấy `@Transactional` rồi đổi XML sang `MANAGED`. MyBatis–Spring có `SpringManagedTransactionFactory`, khác với `ManagedTransactionFactory` tích hợp trong MyBatis core.
+A common mistake is seeing `@Transactional` and switching XML to `MANAGED`. MyBatis–Spring provides `SpringManagedTransactionFactory`, which differs from the `ManagedTransactionFactory` built into MyBatis core.
 
-Trong cấu hình Spring thông thường, `SqlSessionFactoryBean` dựng factory bằng data source và transaction factory của lớp tích hợp. Cấu hình environment hiệu lực được xác định tại đây; không nên suy ra rằng `<transactionManager>` trong XML là nơi quyết định cuối cùng như khi dùng `SqlSessionFactoryBuilder` thuần.
+In standard Spring configuration, `SqlSessionFactoryBean` builds the factory using the Spring-supplied data source and integration transaction factory. Effective environment configuration is determined there; do not infer that `<transactionManager>` in XML has the final say as it does when using plain `SqlSessionFactoryBuilder`.
 
-Các thành phần có vai trò riêng:
+Components have distinct roles:
 
-| Thành phần | Vai trò trong tích hợp Spring thông thường |
+| Component | Role in Standard Spring Integration |
 | --- | --- |
-| `SqlSessionFactoryBean` | Dựng factory với các thành phần Spring cung cấp |
-| `SpringManagedTransactionFactory` | Kết nối vòng đời giao dịch MyBatis với cơ chế Spring |
-| `SqlSessionTemplate` | Điều phối việc sử dụng phiên theo tích hợp Spring |
-| Spring transaction manager | Quản lý giao dịch tương ứng với data source/cơ chế được cấu hình |
-| `@Transactional` | Khai báo ranh giới và thuộc tính giao dịch ở tầng ứng dụng |
+| `SqlSessionFactoryBean` | Builds the factory with Spring-supplied components |
+| `SpringManagedTransactionFactory` | Connects MyBatis transaction lifecycle with Spring's mechanism |
+| `SqlSessionTemplate` | Coordinates session usage according to Spring integration |
+| Spring transaction manager | Manages transactions matching the configured data source/mechanism |
+| `@Transactional` | Declares transaction boundaries and attributes at the application layer |
 
-Với một data source JDBC cục bộ, dự án có thể dùng transaction manager JDBC của Spring như `DataSourceTransactionManager`. Với giao dịch toàn cục do JTA điều phối, cơ chế tích hợp và transaction manager lại phải phù hợp JTA. `MANAGED` của MyBatis core không tự thay thế các lựa chọn đó.
+With a local JDBC data source, projects typically use a Spring JDBC transaction manager such as `DataSourceTransactionManager`. For global transactions coordinated by JTA, the integration mechanism and transaction manager must fit JTA. MyBatis core's `MANAGED` does not replace those choices.
 
-Service sử dụng Mapper do Spring quản lý có thể có dạng:
+A service using a Spring-managed Mapper may look like:
 
 ```java
 @Service
@@ -420,54 +420,54 @@ public class SpringReservationService {
     @Transactional
     public void reserve(long reservationId, String sku, int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Unit count must be positive");
         }
         if (mapper.decreaseStock(sku, units) != 1) {
-            throw new IllegalStateException("Không đủ hàng");
+            throw new IllegalStateException("Insufficient stock");
         }
         if (mapper.insertReservation(reservationId, sku, units) != 1) {
-            throw new IllegalStateException("Không tạo được phiếu");
+            throw new IllegalStateException("Failed to create reservation");
         }
     }
 }
 ```
 
-Đây là phần thân minh họa khi Mapper, data source, transaction manager và executor thích hợp đã được cấu hình. Không gọi `session.commit`, `rollback` hoặc `close` trên `SqlSessionTemplate` trong service này.
+This is an illustrative body assuming Mapper, data source, transaction manager, and appropriate executor are configured. Do not call `session.commit`, `rollback`, or `close` on `SqlSessionTemplate` in this service.
 
-Lời gọi phải đi qua cơ chế giao dịch Spring đã thiết lập. Cần xét trường hợp tự gọi nội bộ, các phương thức không được proxy áp dụng và quy tắc rollback cho từng loại ngoại lệ. Annotation xuất hiện trong mã nguồn chưa đủ chứng minh giao dịch đang hoạt động.
+Calls must pass through the established Spring transaction mechanism. Account for self-invocation, methods not covered by proxies, and rollback rules per exception type. An annotation appearing in source code does not prove transactions are active.
 
-## 11. Những cấu hình tạo cảm giác có giao dịch nhưng thực tế sai
+## 11. Configurations That Feel Transactional but Are Actually Wrong
 
-| Tình huống | Vì sao sai hoặc chưa đủ? | Hướng xác định lại ranh giới |
+| Scenario | Why Wrong or Insufficient? | How to Re-establish Boundaries |
 | --- | --- | --- |
-| Chọn MANAGED với data source thông thường, không có manager bên ngoài | MyBatis không tự commit/rollback JDBC thay cho manager bị thiếu | Dùng JDBC thuần hoặc thiết lập tích hợp bên ngoài hoàn chỉnh |
-| Dùng JDBC nhưng mở auto-commit cho nghiệp vụ hai bước | Câu đầu có thể đã được chấp nhận trước khi câu sau lỗi | Tắt auto-commit và dùng một giao dịch chung |
-| Mỗi repository tự mở và commit phiên riêng | Các thao tác không thuộc cùng một giao dịch | Điều phối phiên tại service hoặc dùng transaction framework |
-| Một helper commit trên phiên caller truyền vào | Chấp nhận sớm cả thay đổi của công việc bao ngoài | Chủ sở hữu đơn vị công việc quyết định commit |
-| Đặt `closeConnection=false` nhưng không ai đóng kết nối | Thiếu chủ sở hữu giải phóng tài nguyên | Kiểm tra hợp đồng vòng đời và nơi đóng thực tế |
-| Tự mở factory/phiên thứ hai trong service Spring | Có thể tách khỏi phiên và giao dịch mà Mapper Spring đang dùng | Dùng cấu hình tích hợp và factory dự kiến |
-| Thấy `@Transactional` rồi cho rằng mọi cơ sở dữ liệu cùng rollback | Nhiều nguồn dữ liệu cần cơ chế điều phối phù hợp | Xác định manager, nguồn dữ liệu và tài nguyên tham gia |
-| Gọi rollback sau lỗi mạng lúc commit rồi kết luận chắc chắn chưa lưu | Kết quả commit có thể chưa xác định từ góc nhìn client | Đối chiếu trạng thái nghiệp vụ và thiết kế retry phù hợp |
+| Choosing MANAGED with a plain data source and no external manager | MyBatis does not invoke JDBC commit/rollback in place of the missing manager | Use plain JDBC or configure complete external integration |
+| Using JDBC with auto-commit enabled for a two-step business flow | The first statement may commit before the second fails | Disable auto-commit and use one shared transaction |
+| Each repository opens and commits its own session | Operations do not belong to the same transaction | Coordinate the session in the service or use a transaction framework |
+| A helper commits on a caller-passed session | Prematurely commits outer work's changes too | Unit-of-work owner decides commit |
+| Setting `closeConnection=false` with nobody closing the connection | Missing resource-release owner | Verify lifecycle contract and actual close location |
+| Opening a second factory/session inside a Spring service | Can detach from the session and transaction used by Spring Mappers | Use the intended integration config and factory |
+| Seeing `@Transactional` and assuming all databases roll back together | Multiple data sources require an appropriate coordination mechanism | Identify managers, data sources, and participating resources |
+| Calling rollback after a network error at commit and assuming nothing saved | Commit outcome may be undetermined from client view | Reconcile business state and design proper retries |
 
-Cơ sở dữ liệu cũng phải hỗ trợ giao dịch cho loại bảng và thao tác đang dùng. Không áp dụng kết luận rollback cho mọi DDL hoặc mọi engine lưu trữ mà chưa kiểm tra quy tắc của hệ quản trị.
+The database must also support transactions for the table types and operations used. Do not assume rollback conclusions apply to all DDL or every storage engine without checking DBMS rules.
 
-## 12. Kiểm chứng giao dịch bằng dữ liệu sau khi kết thúc công việc
+## 12. Verifying Transactions via Post-Completion Data
 
-Không chỉ kiểm tra rằng phương thức `commit()` hoặc `rollback()` được gọi. Điều cần chứng minh là trạng thái dữ liệu quan sát được sau giao dịch.
+Do not merely check that `commit()` or `rollback()` was called. What must be proven is the observable data state after the transaction ends.
 
-Với ví dụ giữ hàng, có thể tổ chức các tình huống:
+For the reservation example, organize these cases:
 
-1. **Thành công:** giảm tồn và tạo phiếu đều được nhìn thấy sau khi công việc hoàn tất.
-2. **Không đủ hàng:** không có phiếu mới và tồn không thay đổi.
-3. **Insert lỗi sau cập nhật:** dùng ID phiếu đã tồn tại để tạo lỗi ràng buộc, rồi xác nhận tồn không bị giảm bởi lần gọi lỗi.
-4. **Hai yêu cầu cạnh tranh:** dùng các phiên/kết nối riêng để kiểm tra không bán vượt số lượng theo cơ chế cập nhật có điều kiện.
-5. **Đường lỗi:** sau nhiều lần thất bại, pool vẫn trả được kết nối cho các công việc mới.
+1. **Success:** both stock decrement and reservation insert are visible after work completes.
+2. **Insufficient stock:** no new reservation exists and stock is unchanged.
+3. **Insert failure after update:** reuse an existing reservation ID to trigger a constraint failure, then confirm stock was not reduced by the failed call.
+4. **Two concurrent requests:** use separate sessions/connections to verify conditional updates prevent overselling.
+5. **Failure path:** after repeated failures, the pool still yields connections to new tasks.
 
-Đọc xác minh từ một phiên mới hoặc phạm vi giao dịch độc lập thích hợp. Không dùng một object đang có trong local cache làm bằng chứng thay đổi đã được commit xuống cơ sở dữ liệu.
+Read verification data from a new session or an appropriately isolated transaction scope. Never use an object sitting in local cache as proof changes committed to the database.
 
-Với MANAGED, kiểm tra phải đi qua manager/container thật: bắt đầu phạm vi bên ngoài, thực hiện Mapper, gây lỗi, để manager kết thúc giao dịch rồi đọc lại dữ liệu ở phạm vi mới. Chỉ dựng một factory MANAGED trong kiểm thử thuần mà không có manager không kiểm tra được cam kết tích hợp.
+With MANAGED, tests must run through the real manager/container: start the outer scope, execute Mappers, trigger an error, let the manager end the transaction, and re-read data in a fresh scope. Spinning up a MANAGED factory in a plain test without a manager does not test the integration guarantee.
 
-Có thể quan sát loại transaction factory hiệu lực:
+You can inspect the effective transaction factory class:
 
 ```java
 String transactionFactoryType = factory.getConfiguration()
@@ -479,70 +479,70 @@ String transactionFactoryType = factory.getConfiguration()
 System.out.println(transactionFactoryType);
 ```
 
-Thông tin này giúp phát hiện đang chạy nhầm cấu hình. Nó không chứng minh một giao dịch bên ngoài đã bắt đầu hoặc kết nối đã được enlist vào giao dịch toàn cục.
+This helps detect misconfiguration. It does not prove an external transaction has started or a connection was enlisted in a global transaction.
 
-## 13. Quy trình chọn cơ chế cho một dự án
+## 13. Process for Choosing a Mechanism in a Project
 
-### Bước 1: Xác định ai sở hữu đơn vị công việc
+### Step 1: Identify Who Owns the Unit of Work
 
-Nếu ứng dụng Java thuần tự mở phiên và muốn tự quyết định commit/rollback cho một cơ sở dữ liệu JDBC, `JDBC` thường là lựa chọn trực tiếp.
+If a plain Java app opens sessions itself and wants to decide commit/rollback for one JDBC database, `JDBC` is usually the direct choice.
 
-Nếu container quản lý giao dịch, xác định API/cơ chế của container và hợp đồng data source trước khi chọn MANAGED hoặc lớp tích hợp tương ứng.
+If a container manages transactions, check the container's API/mechanism and data source contract before choosing MANAGED or the corresponding integration layer.
 
-Nếu dùng Spring, đi theo cơ chế MyBatis–Spring đã được dự án thiết lập và xác nhận transaction manager hiệu lực.
+If using Spring, follow the project's established MyBatis–Spring mechanism and verify the effective transaction manager.
 
-### Bước 2: Xác định ai sở hữu kết nối
+### Step 2: Identify Who Owns the Connection
 
-Ghi rõ nơi lấy kết nối, ý nghĩa close trên handle và bên chịu trách nhiệm giải phóng cuối cùng. Chỉ chọn `closeConnection=false` khi quyền sở hữu thực tế yêu cầu như vậy.
+Document where connections come from, what close means on the handle, and who is responsible for final release. Choose `closeConnection=false` only when actual ownership requires it.
 
-### Bước 3: Xác định phạm vi nguyên tử
+### Step 3: Identify the Atomic Scope
 
-Các Mapper liên quan phải cùng tham gia phạm vi giao dịch dự kiến. Nhiều câu lệnh nằm trong cùng một phương thức Java chưa đủ nếu mỗi câu lại được chạy qua một phiên tự mở riêng.
+Related Mappers must participate in the intended transaction scope. Multiple statements inside the same Java method are not enough if each statement runs in its own separately opened session.
 
-### Bước 4: Kiểm tra đường thất bại
+### Step 4: Test the Failure Path
 
-Tạo một lỗi sau thao tác ghi đầu tiên và xác minh dữ liệu sau khi kết thúc. Bằng chứng này có giá trị hơn việc chỉ thấy log khởi tạo factory thành công.
+Trigger a failure after the first write operation and verify data afterward. That evidence outweighs merely seeing logs that the factory initialized.
 
-### Bước 5: Tách các hệ thống ngoài giao dịch JDBC
+### Step 5: Separate Systems Outside JDBC Transactions
 
-Email, lời gọi HTTP và thông báo ra ngoài không tự bị JDBC rollback. Nếu cần đồng bộ dữ liệu với sự kiện, thiết kế thêm cơ chế phù hợp như outbox, thay vì cho rằng chọn MANAGED sẽ tự giải quyết mọi tác dụng phụ.
+Emails, HTTP calls, and external notifications are not automatically rolled back by JDBC. If data and events must stay consistent, design an appropriate mechanism such as an outbox instead of assuming MANAGED handles all side effects.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Bài tập 1: Đánh giá MANAGED không có container
+### Exercise 1: Evaluating MANAGED Without a Container
 
-Một chương trình console chọn MANAGED, dùng kết nối JDBC auto-commit và không có manager bên ngoài. Sau câu UPDATE thành công, câu INSERT lỗi. Gọi `session.rollback()` có bảo đảm hủy UPDATE không?
+A console program chooses MANAGED, uses an auto-commit JDBC connection, and has no external manager. After an UPDATE succeeds, an INSERT fails. Does calling `session.rollback()` guarantee undoing the UPDATE?
 
-**Gợi ý:** không. ManagedTransaction không gọi JDBC rollback; hơn nữa UPDATE đã có thể auto-commit trước đó.
+**Hint:** no. ManagedTransaction does not call JDBC rollback; moreover, the UPDATE may already have auto-committed.
 
-### Bài tập 2: Phân biệt closeConnection với commit
+### Exercise 2: Distinguishing closeConnection from Commit
 
-Đặt `closeConnection=false` có khiến MANAGED bắt đầu giữ nhiều câu SQL trong một giao dịch không?
+Does setting `closeConnection=false` cause MANAGED to start keeping multiple SQL statements in one transaction?
 
-**Gợi ý:** không. Tùy chọn chỉ ảnh hưởng lời gọi close của ManagedTransaction; ranh giới giao dịch và chế độ kết nối vẫn cần được bên có trách nhiệm quản lý.
+**Hint:** no. The option only affects ManagedTransaction's close call; transaction boundaries and connection mode still must be managed by the responsible party.
 
-### Bài tập 3: Tìm bằng chứng rollback
+### Exercise 3: Finding Rollback Evidence
 
-Trong ví dụ giữ hàng, hãy mô tả một tình huống mà câu giảm tồn đã chạy nhưng câu tạo phiếu lỗi, cùng cách kiểm tra dữ liệu sau đó.
+In the reservation example, describe a scenario where the stock decrement runs but the reservation insert fails, along with how to verify data afterward.
 
-**Gợi ý:** chuẩn bị một ID phiếu đã tồn tại, gọi lại với ID đó, để giao dịch kết thúc theo nhánh lỗi, rồi dùng phiên mới đọc tồn và số phiếu. Tồn phải bằng giá trị trước lần gọi lỗi.
+**Hint:** prepare an existing reservation ID, call again with that ID, let the transaction finish on the error branch, then use a new session to read stock and reservation count. Stock must equal its value before the failed call.
 
-### Bài tập 4: Phân biệt hai lớp MANAGED
+### Exercise 4: Distinguishing the Two MANAGED Classes
 
-`ManagedTransactionFactory` của MyBatis core có phải là `SpringManagedTransactionFactory` không? Có nên đổi XML sang MANAGED để sửa mọi lỗi `@Transactional` không?
+Is MyBatis core's `ManagedTransactionFactory` the same as `SpringManagedTransactionFactory`? Should you switch XML to MANAGED to fix any `@Transactional` bug?
 
-**Gợi ý:** đây là các lớp khác nhau. Phải kiểm tra cấu hình MyBatis–Spring, factory, data source, transaction manager và đường gọi qua proxy trước.
+**Hint:** these are different classes. Inspect MyBatis–Spring configuration, factory, data source, transaction manager, and proxy invocation path first.
 
-### Bài tập 5: Hiểu commit ở cấp phiên
+### Exercise 5: Understanding Session-Level Commit
 
-Với MANAGED và executor batch, `SqlSession.commit()` không gọi JDBC commit. Có thể kết luận lời gọi này không ảnh hưởng gì không?
+With MANAGED and the batch executor, `SqlSession.commit()` does not call JDBC commit. Can you conclude this call has no effect at all?
 
-**Gợi ý:** không. Cấp phiên/executor còn có công việc như flush batch và quản lý cache. Cần để lớp tích hợp điều phối đúng vòng đời thay vì gọi thủ công theo suy đoán.
+**Hint:** no. The session/executor layer still performs work such as flushing batches and managing caches. Let the integration layer coordinate lifecycle properly rather than calling manually by guesswork.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-`JDBC` và `MANAGED` thể hiện hai cách phân chia trách nhiệm. JDBC phù hợp khi MyBatis thuần điều khiển giao dịch cục bộ qua phiên; MANAGED nhường việc hoàn tất giao dịch cơ sở dữ liệu cho một bên quản lý thực sự tồn tại bên ngoài.
+`JDBC` and `MANAGED` express two divisions of responsibility. JDBC fits when plain MyBatis drives local transactions via sessions; MANAGED delegates database transaction completion to an external manager that genuinely exists outside.
 
-Quản lý commit/rollback và quản lý close là hai quyết định liên quan nhưng khác nhau. Luôn xác định chủ sở hữu giao dịch, chủ sở hữu kết nối và phạm vi của các Mapper cùng tham gia công việc.
+Managing commit/rollback and managing close are related but distinct decisions. Always identify the transaction owner, the connection owner, and the scope of Mappers participating together in the work.
 
-Trong ứng dụng có Spring hoặc container, dùng đúng lớp tích hợp và kiểm tra cấu hình hiệu lực. Kết luận cuối cùng phải dựa trên dữ liệu sau đường thành công và đường lỗi, không chỉ dựa vào tên transaction manager trong XML.
+In applications using Spring or a container, use the right integration layer and verify the effective configuration. Final conclusions must rest on data observed after both success and failure paths, not just the transaction manager name in XML.

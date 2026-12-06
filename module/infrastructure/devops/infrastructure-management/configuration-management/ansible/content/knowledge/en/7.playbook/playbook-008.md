@@ -1,21 +1,21 @@
-# Đọc PLAY RECAP và phân biệt thành công với đúng trạng thái mong muốn
+# Reading `PLAY RECAP` and Distinguishing Execution Success from Desired State
 
-## 1. Vì sao PLAY RECAP quan trọng nhưng chưa đủ?
+## 1. Why Is `PLAY RECAP` Important Yet Insufficient?
 
-Ansible giúp tự động hóa cấu hình nhiều máy bằng **inventory**, kết nối, **playbook**, module và biến Jinja2. Người vận hành thường kết thúc một lượt chạy bằng cách nhìn vào phần `PLAY RECAP`. Đây là bản tóm tắt kết quả thực thi trên **từng host**: bao nhiêu tác vụ được ghi nhận là thành công, có thay đổi, bị bỏ qua, thất bại hoặc không thể kết nối.
+Ansible automates multi-machine configuration using **inventory**, connections, **playbooks**, modules, and Jinja2 variables. Operators often finish a run by glancing at `PLAY RECAP`. This summarizes execution outcomes **per host**: how many tasks were recorded as successful, changed, skipped, failed, or unreachable.
 
-Tuy nhiên, có hai câu hỏi khác nhau:
+However, there are two distinct questions:
 
-1. **Playbook đã chạy thành công theo các điều kiện mà Ansible biết chưa?** Câu trả lời đến từ kết quả task, trạng thái lỗi, mã thoát và `PLAY RECAP`.
-2. **Hệ thống thực sự đang ở trạng thái mong muốn và đáp ứng yêu cầu vận hành chưa?** Câu trả lời còn cần kiểm tra tài nguyên, cấu hình, dịch vụ, hành vi ứng dụng và phạm vi máy đã xử lý.
+1. **Did the playbook execute successfully according to the conditions Ansible checked?** The answer comes from task statuses, error states, exit codes, and `PLAY RECAP`.
+2. **Is the system actually in the desired state and meeting operational requirements?** Answering this also requires checking resources, configuration, services, application behavior, and which hosts were targeted.
 
-Một playbook có `failed=0` vẫn có thể cấu hình nhầm môi trường, chạy lệnh không làm được điều người viết mong muốn, hoặc bỏ qua bước kiểm tra sức khỏe ứng dụng. Ngược lại, `changed>0` không tự chứng minh ứng dụng đã sẵn sàng.
+A playbook with `failed=0` can still configure the wrong environment, run a command that fails to achieve the author's intent, or omit application health verification. Conversely, `changed>0` does not prove the application is ready.
 
-**Mục tiêu của bài:** đọc đúng ý nghĩa các chỉ số `PLAY RECAP`, nhận ra những trường hợp chỉ số có thể gây hiểu nhầm, và xây dựng bước **hậu kiểm (post-deployment verification)** để xác nhận hệ thống đạt trạng thái mong muốn. Chủ đề này đặc biệt hữu ích khi chạy cùng một playbook qua nhiều host, tái sử dụng roles/collections, dùng handlers, kiểm tra trước thay đổi và vận hành Ansible trong CI/CD.
+**Lesson goal:** accurately read `PLAY RECAP` metrics, spot scenarios where counters can mislead, and build **post-deployment verification** steps to confirm the system reached the desired state. This is especially valuable when running the same playbook across many hosts, reusing roles/collections, using handlers, previewing changes, and running Ansible in CI/CD.
 
-## 2. Đọc một PLAY RECAP điển hình
+## 2. Reading a Typical `PLAY RECAP`
 
-Giả sử playbook cấu hình Nginx trên hai host. Sau khi chạy, phần cuối màn hình có thể hiển thị:
+Suppose a playbook configures Nginx on two hosts. At the end of the run, the terminal might show:
 
 ~~~text
 PLAY RECAP ***********************************************************
@@ -23,88 +23,88 @@ web01.example.internal : ok=5  changed=2  unreachable=0  failed=0  skipped=1  re
 web02.example.internal : ok=5  changed=0  unreachable=0  failed=0  skipped=1  rescued=0  ignored=0
 ~~~
 
-Đây là **kết quả giả định để học cách đọc**, không phải số liệu thu được từ một playbook đang chạy. Cách trình bày có thể khác theo phiên bản Ansible và callback plugin, nhưng ý nghĩa các bộ đếm thông dụng là:
+These are **hypothetical results for learning how to read recaps**, not data collected from a live playbook. Formatting varies across Ansible versions and callback plugins, yet the standard counters mean:
 
-| Trường | Diễn giải thực tế | Điều không thể tự suy ra |
+| Field | Practical Interpretation | What Cannot Be Inferred Alone |
 |---|---|---|
-| `ok` | Số kết quả tác vụ được Ansible ghi nhận hoàn thành thành công trên host, bao gồm tác vụ có thay đổi | Không có nghĩa mọi yêu cầu nghiệp vụ đã được kiểm chứng |
-| `changed` | Số kết quả tác vụ mà module/điều kiện của task **báo đã thay đổi** | Không phải số file, package, dòng cấu hình hoặc resource đã đổi; cũng không bảo đảm thay đổi đúng |
-| `unreachable` | Số lần host bị ghi nhận không thể truy cập qua connection plugin ở lượt chạy đó | Không có nghĩa host thực sự tắt hoặc toàn bộ mạng gặp lỗi |
-| `failed` | Số kết quả thất bại **chưa được xử lý để tiếp tục như thành công** trong thống kê của lượt chạy | `failed=0` không loại trừ lỗi đã bỏ qua, được cứu bằng `rescue` hay lỗi logic nghiệp vụ |
-| `skipped` | Số kết quả task không được thực hiện do điều kiện, tags, check mode hoặc cơ chế bỏ qua tương ứng | Không có nghĩa task đã đạt trạng thái mong muốn |
-| `rescued` | Số thất bại được xử lý theo khối `block`/`rescue` | Không bảo đảm tình trạng sau khi phục hồi đã đạt yêu cầu |
-| `ignored` | Số lỗi được cho phép bỏ qua, ví dụ task có `ignore_errors: true` | Không có nghĩa thao tác bị lỗi trở thành thành công về nghiệp vụ |
+| `ok` | Count of task outcomes recorded by Ansible as successful on the host, including changed tasks | Does not mean all business requirements were verified |
+| `changed` | Count of task outcomes where the module/task condition **reported a change** | Not the number of files, packages, config lines, or resources modified; does not guarantee changes are correct |
+| `unreachable` | Number of times the host could not be reached via the connection plugin during the run | Does not prove the host is powered off or the entire network is down |
+| `failed` | Count of failure outcomes **not handled as continuing/recovered** in the run summary | `failed=0` does not rule out ignored errors, rescued failures, or business-logic flaws |
+| `skipped` | Count of task outcomes not executed due to conditionals, tags, check mode, or skip mechanisms | Does not mean the task's desired state was met |
+| `rescued` | Count of failures handled by `block`/`rescue` blocks | Does not guarantee post-recovery state meets requirements |
+| `ignored` | Count of errors explicitly ignored, e.g., via `ignore_errors: true` | Does not make a failed operation successful operationally |
 
-Một số điểm dễ nhầm:
+Common points of confusion:
 
-- `ok` và `changed` **không phải hai tập tác vụ loại trừ nhau**. Tác vụ hoàn thành và báo có thay đổi thường được tính trong `ok` **và** `changed`. Vì vậy, không cộng `ok + changed` để tính tổng tác vụ thành công.
-- Bộ đếm theo **host**, không phải tổng số máy của một nhóm hay số lần thay đổi vật lý. Một task có loop, retry hoặc handler có thể tạo thống kê không tương ứng một-một với các dòng YAML mà người học nhìn thấy.
-- `gather_facts`, handlers và các task được đưa vào qua role/import/include có thể xuất hiện trong diễn biến và thống kê, tùy cách chúng thực thi.
-- Một host không có dòng trong recap có thể **chưa được chọn** bởi `hosts:`/`--limit`, chứ không nhất thiết là lỗi kết nối. Phải đối chiếu trước với danh sách host mục tiêu.
+- `ok` and `changed` **are not mutually exclusive task sets**. A task that completes and reports a change is normally counted in both `ok` **and** `changed`. Therefore, never add `ok + changed` to get total successful tasks.
+- Counters are **per host**, not a count of machines in a group or physical modifications. A single task with a loop, retries, or handlers may produce counts that do not map one-to-one to YAML lines visible in the file.
+- `gather_facts`, handlers, and tasks pulled via roles/imports/includes can appear in output and counters depending on how they execute.
+- A host missing from the recap may simply **not have been selected** by `hosts:`/`--limit`, rather than having a connection failure. Always cross-check against the target host list.
 
-Từ ví dụ trên có thể nói: ở lượt chạy minh họa, cả hai host đều không có lỗi kết nối hoặc thất bại chưa xử lý được thống kê; `web01` có hai kết quả báo thay đổi còn `web02` không có kết quả báo thay đổi. **Chưa đủ căn cứ** để khẳng định Nginx phục vụ đúng nội dung, cấu hình an toàn hay ứng dụng phía sau hoạt động.
+From the example above, you can conclude: in that illustrative run, neither host had connection errors or unhandled task failures recorded; `web01` had two changed outcomes while `web02` had none. **There is not enough evidence** to claim Nginx serves the right content, has secure configuration, or has a working backend application.
 
-## 3. Hiểu trình tự PLAY/TASK/RECAP
+## 3. Understanding the `PLAY` / `TASK` / `RECAP` Sequence
 
-Trên đầu một lượt chạy, Ansible thường liệt kê tên play và từng task:
+During a run, Ansible typically prints the play name and each task:
 
 ~~~text
-PLAY [Cấu hình máy web] ***********************************************
+PLAY [Configure web servers] ******************************************
 
 TASK [Gathering Facts] ***********************************************
 ok: [web01.example.internal]
 
-TASK [Cài Nginx] *****************************************************
+TASK [Install Nginx] *************************************************
 changed: [web01.example.internal]
 
-TASK [Bảo đảm Nginx đang chạy] ****************************************
+TASK [Ensure Nginx is running] ***************************************
 ok: [web01.example.internal]
 
 PLAY RECAP ***********************************************************
 web01.example.internal : ok=3  changed=1  unreachable=0  failed=0  skipped=0  rescued=0  ignored=0
 ~~~
 
-Ba nhãn kết quả thường thấy trong log:
+Three common result labels in logs:
 
-- `ok: [host]`: tác vụ thành công, thường không có thay đổi được báo cáo.
-- `changed: [host]`: tác vụ thành công và Ansible ghi nhận `changed=true`; đó cũng là kết quả thuộc nhóm thành công.
-- `fatal: [host]: FAILED!` hoặc `UNREACHABLE!`: tác vụ lỗi hoặc không thể kết nối, cần xem nguyên nhân trước khi kết luận về host đó.
+- `ok: [host]`: task succeeded, typically reporting no change.
+- `changed: [host]`: task succeeded and Ansible recorded `changed=true`; also counted as successful.
+- `fatal: [host]: FAILED!` or `UNREACHABLE!`: task failed or host could not be reached; inspect root cause before drawing conclusions about that host.
 
-`PLAY RECAP` là **thống kê cuối lượt chạy**, không thay thế việc xem lỗi cụ thể ở task. Nếu `failed=1`, hãy quay lên tìm tên task, host, thông tin `msg`, `rc`, `stdout`/`stderr` và điều kiện liên quan. Không nên chỉ nhìn tổng số lỗi rồi phỏng đoán nguyên nhân.
+`PLAY RECAP` is an **end-of-run summary**, not a substitute for inspecting individual task errors. If `failed=1`, scroll up to examine the task name, host, `msg`, `rc`, `stdout`/`stderr`, and relevant conditions. Never look only at the failure count and guess the cause.
 
-## 4. Phân biệt các loại kết quả
+## 4. Distinguishing Result Types
 
-### 4.1. `ok`: câu lệnh được báo là hoàn thành
+### 4.1. `ok`: Task Reported Completion
 
-Giả sử task kiểm tra hostname:
+Consider a task checking the hostname:
 
 ~~~yaml
-- name: Đọc tên máy
+- name: Read machine hostname
   ansible.builtin.command: hostname
   register: host_result
   changed_when: false
 ~~~
 
-`changed_when: false` phù hợp vì mục đích là **đọc** thông tin. Nếu lệnh chạy thành công, task thường được ghi `ok`; điều đó chỉ nói lệnh `hostname` đã hoàn thành theo kiểm tra của Ansible. Nó không chứng minh hostname khớp chuẩn đặt tên, DNS hợp lệ hay máy có đúng vai trò mà inventory mô tả.
+`changed_when: false` is appropriate because the intent is **reading** information. If the command succeeds, the task normally logs `ok`; that only means `hostname` ran cleanly per Ansible's check. It does not prove the hostname matches naming standards, DNS is valid, or the machine fulfills its inventory role.
 
-Muốn xác minh quy tắc mong muốn, phải **so sánh kết quả với điều kiện chấp nhận**:
+To verify desired rules, **compare the output against acceptance criteria**:
 
 ~~~yaml
-- name: Bảo đảm hostname đúng giá trị dự kiến
+- name: Ensure hostname matches expected value
   ansible.builtin.assert:
     that:
       - host_result.stdout == expected_hostname
-    fail_msg: "Hostname trên máy không khớp expected_hostname"
+    fail_msg: "Host hostname does not match expected_hostname"
 ~~~
 
-`expected_hostname` cần có giá trị đúng cho từng host, ví dụ từ inventory/host_vars đã được quản trị. Task `assert` là một kiểm tra có ý nghĩa; nếu điều kiện sai thì playbook báo thất bại thay vì chỉ “đọc được hostname”.
+`expected_hostname` must hold the right value per host, e.g., from managed inventory/`host_vars`. The `assert` task is a meaningful check; if the condition fails, the playbook fails rather than merely "succeeding at reading hostname".
 
-### 4.2. `changed`: Ansible báo đã tác động, chưa khẳng định đúng
+### 4.2. `changed`: Ansible Reports Impact, Not Correctness
 
-Với module trạng thái:
+With a state-declarative module:
 
 ~~~yaml
-- name: Bảo đảm thư mục ứng dụng tồn tại
+- name: Ensure application directory exists
   ansible.builtin.file:
     path: /opt/myapp
     state: directory
@@ -113,131 +113,131 @@ Với module trạng thái:
     mode: "0755"
 ~~~
 
-Nếu thư mục chưa tồn tại hoặc metadata sai, module thường thay đổi để đạt giá trị khai báo và trả `changed=true`. Nếu trạng thái đã đúng, chạy lại thường trả `ok`/`changed=false`. Đây là hành vi **idempotent** của tác vụ trong phạm vi module và điều kiện thực tế.
+If the directory did not exist or metadata differed, the module typically updates it to match the declaration and returns `changed=true`. If already compliant, re-running typically returns `ok`/`changed=false`. This is the **idempotent** behavior of the task within the module's scope and current conditions.
 
-Nhưng với lệnh tùy ý:
+With an arbitrary command:
 
 ~~~yaml
-- name: Hiển thị phiên bản ứng dụng
+- name: Display application version
   ansible.builtin.command: /usr/local/bin/myapp --version
 ~~~
 
-`command` thường báo `changed` khi lệnh được thực thi, dù chỉ in phiên bản. Việc thêm `changed_when: false` giúp thống kê phản ánh bản chất tác vụ đọc:
+`command` typically reports `changed` whenever executed, even if it only prints a version. Adding `changed_when: false` makes statistics reflect the read-only nature:
 
 ~~~yaml
-- name: Hiển thị phiên bản ứng dụng
+- name: Display application version
   ansible.builtin.command: /usr/local/bin/myapp --version
   changed_when: false
 ~~~
 
-Ngược lại, cố tình gắn `changed_when: false` cho một lệnh thực sự sửa file **chỉ che tín hiệu báo cáo**, không làm cho tác vụ trở nên idempotent. Một task có `changed=0` không chứng minh không có bất kỳ tác động bên ngoài nào.
+Conversely, deliberately adding `changed_when: false` to a command that modifies files **only hides the reporting signal**, without making the operation idempotent. A run with `changed=0` does not prove zero external side effects occurred.
 
-### 4.3. `failed` và `unreachable`: hai lớp vấn đề khác nhau
+### 4.3. `failed` and `unreachable`: Two Distinct Problem Layers
 
-`failed` thường phản ánh **task đã tới bước thực thi/đánh giá rồi thất bại**, ví dụ package không tồn tại, lệnh trả mã lỗi, assert sai hoặc service không thể start. `unreachable` thường cho biết Ansible không thể giao tiếp qua connection plugin, ví dụ sai host, cổng, xác thực SSH hoặc host key.
+`failed` generally indicates **the task reached execution/evaluation and failed**, such as a missing package, command returning non-zero, failed assertion, or service failing to start. `unreachable` indicates Ansible could not communicate via the connection plugin, e.g., wrong host, port, SSH authentication, or host key mismatch.
 
-Một trường hợp điển hình:
+Typical case:
 
 ~~~text
 fatal: [web01.example.internal]: UNREACHABLE! => {"msg": "Failed to connect ..."}
 ~~~
 
-Trước khi thử lại cần kiểm tra inventory, DNS/địa chỉ, cổng, SSH host key, SSH user và credential. **Không** tắt xác minh host key chỉ để bỏ qua cảnh báo.
+Before retrying, check inventory, DNS/address, port, SSH host keys, SSH user, and credentials. **Do not** disable host key verification merely to silence warnings.
 
-Ví dụ khác:
+Another case:
 
 ~~~text
 fatal: [web01.example.internal]: FAILED! => {"msg": "Could not find the requested service"}
 ~~~
 
-Trong tình huống này, kết nối đã đi xa hơn bước SSH; cần kiểm tra tên service, công cụ quản lý dịch vụ, gói đã cài và môi trường hệ điều hành. Lỗi một task có thể khiến các task tiếp theo của host đó không chạy, nên máy có thể ở **trạng thái triển khai dở dang**.
+Here, connectivity progressed beyond SSH; check the service name, service manager, installed packages, and OS environment. A single task failure can stop subsequent tasks on that host, leaving the machine in a **partially deployed state**.
 
-### 4.4. `skipped`: không chạy không có nghĩa là đạt chuẩn
+### 4.4. `skipped`: Not Running Does Not Mean Compliant
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Cài Nginx trên Debian/Ubuntu
+- name: Install Nginx on Debian/Ubuntu
   ansible.builtin.apt:
     name: nginx
     state: present
   when: ansible_facts.os_family == "Debian"
 ~~~
 
-Task có thể bị `skipped` trên host không thuộc họ Debian. Điều đó hợp lý nếu role còn nhánh khác quản lý package trên RHEL; nhưng nếu không có nhánh thay thế, một host có thể **không bao giờ được cấu hình**. Muốn kiểm tra đầy đủ, cần đối chiếu điều kiện `when`, tags, danh sách host và yêu cầu hệ điều hành.
+This task can be `skipped` on hosts outside the Debian family. That makes sense if the role has another branch for RHEL packages; if no fallback branch exists, a host could **never get configured**. To verify coverage, cross-check `when` conditions, tags, host lists, and OS requirements.
 
-Ở check mode, một số task không hỗ trợ mô phỏng cũng có thể bị bỏ qua. Nếu chỉ nhìn `failed=0` và `skipped>0` mà không điều tra, sẽ dễ tưởng nhầm mọi yêu cầu đã được đánh giá.
+In check mode, tasks lacking simulation support can also be skipped. Looking solely at `failed=0` and `skipped>0` without investigating can fool you into thinking every requirement was evaluated.
 
-### 4.5. `ignored` và `rescued`: lỗi được xử lý, vẫn phải đánh giá hậu quả
+### 4.5. `ignored` and `rescued`: Handled Errors Still Require Consequence Review
 
-Ví dụ có chủ đích bỏ qua lỗi:
+Example of intentionally ignoring an error:
 
 ~~~yaml
-- name: Kiểm tra công cụ phụ trợ tùy chọn
+- name: Run optional auxiliary diagnostic tool
   ansible.builtin.command: /usr/local/bin/optional-diagnostic
   register: diagnostic_result
   ignore_errors: true
   changed_when: false
 ~~~
 
-Nếu công cụ không tồn tại hoặc trả mã lỗi, task có thể tăng bộ đếm `ignored` và play vẫn chạy tiếp. Phù hợp hay không phụ thuộc nghiệp vụ: có thể bỏ qua bước chẩn đoán phụ, nhưng **không nên bỏ qua** lỗi cài gói quan trọng chỉ để đạt `failed=0`.
+If the tool is missing or exits non-zero, the task increments `ignored` and the play continues. Whether this is acceptable depends on context: ignoring a non-essential diagnostic is fine, whereas **ignoring an essential package installation failure** just to get `failed=0` is not.
 
-Với `block`/`rescue`:
+With `block`/`rescue`:
 
 ~~~yaml
-- name: Thử một thao tác và phục hồi nếu lỗi
+- name: Attempt operation and recover on failure
   block:
-    - name: Thực hiện cập nhật
+    - name: Run update
       ansible.builtin.command: /usr/local/bin/appctl update
   rescue:
-    - name: Chạy thao tác phục hồi đã được thiết kế
+    - name: Run designed rollback operation
       ansible.builtin.command: /usr/local/bin/appctl rollback
 ~~~
 
-Đây là ví dụ ý tưởng; giả định `appctl` có các lệnh `update`/`rollback` và cơ chế rollback đúng. Nếu task trong `block` lỗi nhưng `rescue` chạy thành công, Ansible có thể ghi `rescued` và không xem lỗi đó là thất bại chưa được xử lý ở cuối lượt chạy. **Vẫn cần kiểm tra ứng dụng sau rollback**: việc thực thi `rollback` thành công không tự bảo đảm phiên bản cũ hoạt động hoặc dữ liệu đã nhất quán.
+This is a conceptual example assuming `appctl` supports `update`/`rollback` and reliable rollback logic. If the task in `block` fails yet `rescue` succeeds, Ansible records `rescued` and does not count it as an unhandled failure at the end of the run. **Still verify the application after rollback**: successful `rollback` execution does not guarantee the older version works or data remains consistent.
 
-## 5. Ba câu kết luận khác nhau
+## 5. Three Distinct Conclusions
 
-Để tránh quá tin vào `PLAY RECAP`, phân biệt rõ ba kết luận:
+To avoid over-relying on `PLAY RECAP`, distinguish three conclusions:
 
-| Kết luận | Bằng chứng cần có | Ví dụ phản chứng |
+| Conclusion | Required Evidence | Counterexample |
 |---|---|---|
-| **Lệnh/playbook chạy xong** | Quá trình kết thúc và có mã thoát/recap | Playbook kết thúc nhưng chỉ chọn một host thay vì mười host |
-| **Các task được Ansible xem là thành công** | Không có lỗi chưa xử lý trên các host mục tiêu; đọc kỹ `failed`, `unreachable`, `ignored`, `rescued` và log | Task `command` trả 0 nhưng công cụ không áp dụng thay đổi mong đợi |
-| **Trạng thái mong muốn được đáp ứng** | Kiểm tra rõ package, file, service, cấu hình, endpoint và tiêu chí nghiệp vụ trên **đúng các host/đối tượng cần quản lý** | Nginx chạy nhưng website trả lỗi 503 hoặc vẫn dùng cấu hình cũ |
+| **Command/playbook finished** | Process completed with exit status and recap | Playbook finished but targeted 1 host instead of 10 |
+| **Tasks succeeded per Ansible** | Zero unhandled errors on target hosts; review `failed`, `unreachable`, `ignored`, `rescued`, and logs | `command` task returned 0 yet tool failed to apply intended change |
+| **Desired state is satisfied** | Explicit checks on packages, files, services, configs, endpoints, and business criteria across **the right hosts/targets** | Nginx is running, yet website returns HTTP 503 or serves old config |
 
-Số liệu recap là **bằng chứng về quá trình thực thi**. Để chứng minh trạng thái mong muốn, cần kết hợp với các kiểm tra độc lập hoặc điều kiện chấp nhận đã khai báo.
+Recap numbers are **evidence about the execution process**. Proving desired state requires combining them with independent checks or explicit acceptance assertions.
 
-Ví dụ: `ok=8 changed=0 failed=0 unreachable=0` trên tất cả máy web là dấu hiệu tốt về khả năng chạy lại ổn định, nhưng có thể do các task chỉ đọc, bị đặt `changed_when: false` hoặc cấu hình mong muốn vốn đã sai. Ngược lại, `changed=2` sau một lần triển khai hợp lệ không phải vấn đề nếu hai thay đổi đó được dự kiến.
+For example, `ok=8 changed=0 failed=0 unreachable=0` across all web servers is a good sign of repeatable execution, yet could also happen if tasks were read-only, masked with `changed_when: false`, or declared the wrong desired state. Conversely, `changed=2` after an authorized deployment is completely normal when those two changes were expected.
 
-## 6. Ví dụ hoàn chỉnh: cấu hình Nginx và kiểm tra trạng thái
+## 6. Complete Example: Configuring Nginx and Verifying State
 
-Giả sử inventory có nhóm `web` gồm các máy Ubuntu/Debian, control node kết nối SSH thành công và tài khoản được phép nâng quyền bằng `sudo`. Mục tiêu vận hành là:
+Suppose the inventory has a `web` group of Ubuntu/Debian machines, the control node has working SSH access, and the account can escalate privileges with `sudo`. Operational goals:
 
-- Gói `nginx` phải được cài.
-- Dịch vụ `nginx` phải đang chạy và được bật khi máy khởi động.
-- HTTP tại `http://127.0.0.1/` trên **từng máy web** phải trả mã `200`.
+- The `nginx` package must be installed.
+- The `nginx` service must be running and enabled on boot.
+- HTTP at `http://127.0.0.1/` on **each web host** must return status `200`.
 
 Playbook `nginx-verify.yml`:
 
 ~~~yaml
 ---
-- name: Cấu hình và xác minh Nginx trên các máy web
+- name: Configure and verify Nginx on web servers
   hosts: web
   become: true
   tasks:
-    - name: Bảo đảm Nginx đã được cài
+    - name: Ensure Nginx is installed
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Bảo đảm Nginx đang chạy và được bật lúc khởi động
+    - name: Ensure Nginx is running and enabled on boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Xác minh máy web phục vụ HTTP thành công
+    - name: Verify web server serves HTTP successfully
       ansible.builtin.uri:
         url: http://127.0.0.1/
         method: GET
@@ -250,9 +250,9 @@ Playbook `nginx-verify.yml`:
       until: (http_check.status | default(0)) == 200
 ~~~
 
-Trong ví dụ này, yêu cầu `HTTP 200` chỉ hợp lý nếu ứng dụng/Nginx của hệ thống được thiết kế phục vụ đúng URL đó. Một ứng dụng khác có thể cần kiểm tra `/health`, xác thực TLS, header, nội dung phản hồi hoặc truy cập qua load balancer. `127.0.0.1` là địa chỉ loopback **của mỗi managed node**, vì module `uri` chạy trên host tương ứng (trừ khi playbook cấu hình delegate khác).
+Here, requiring `HTTP 200` makes sense only if your application/Nginx is designed to serve that exact URL. Another app might require checking `/health`, TLS validation, headers, response body, or access through a load balancer. `127.0.0.1` is the loopback address **of each managed node**, because `uri` executes on the target host (unless delegated otherwise).
 
-Giả sử một lần chạy đầu có Nginx chưa được cài. Một kết quả **minh họa có thể xuất hiện**:
+Suppose on the first run Nginx was not installed yet. An **illustrative possible output**:
 
 ~~~text
 PLAY RECAP ***********************************************************
@@ -260,15 +260,15 @@ web01.example.internal : ok=4  changed=2  unreachable=0  failed=0  skipped=0  re
 web02.example.internal : ok=4  changed=1  unreachable=0  failed=0  skipped=0  rescued=0  ignored=0
 ~~~
 
-Tại sao có thể là `ok=4` dù playbook có ba task chính? Mặc định Ansible còn chạy tác vụ `Gathering Facts` trước các task được khai báo, và tác vụ này được tính vào recap khi thành công. Số `changed` phụ thuộc trạng thái thực tế trước khi chạy. Với thay đổi ở package/service, các module tương ứng có thể báo thay đổi; task `uri` được đặt `changed_when: false` vì nó **chỉ kiểm tra HTTP**.
+Why can `ok=4` appear when the playbook lists three main tasks? By default Ansible also runs `Gathering Facts` before declared tasks, and that step is counted in the recap when it succeeds. `changed` counts reflect initial state prior to the run. Package/service updates report changes; the `uri` task sets `changed_when: false` because it **only checks HTTP**.
 
-Trong kết quả này, có thể kết luận:
+From this output, you can conclude:
 
-1. Những module/kiểm tra được liệt kê đều được Ansible ghi nhận thành công trên cả hai host.
-2. Nginx đã được yêu cầu cài/chạy qua module trạng thái; HTTP local trả 200 trong lúc playbook kiểm tra.
-3. Vẫn chưa thể khẳng định người dùng bên ngoài truy cập được website qua DNS, load balancer, firewall hoặc rằng nghiệp vụ hoạt động đúng. Muốn kết luận rộng hơn cần kiểm tra đúng chuỗi truy cập thật của người dùng.
+1. All listed modules/checks were recorded as successful by Ansible on both hosts.
+2. Nginx was requested to be installed/started via state modules; local HTTP returned 200 when checked by the playbook.
+3. You still cannot claim external users can reach the site via DNS, load balancer, or firewall, nor that business logic works properly. Broader claims require testing the real user request path.
 
-Nếu sau khi cấu hình đã ổn định, chạy lại cùng playbook và cùng inventory mà thấy:
+If configuration stabilizes and re-running the same playbook and inventory yields:
 
 ~~~text
 PLAY RECAP ***********************************************************
@@ -276,14 +276,14 @@ web01.example.internal : ok=4  changed=0  unreachable=0  failed=0  skipped=0  re
 web02.example.internal : ok=4  changed=0  unreachable=0  failed=0  skipped=0  rescued=0  ignored=0
 ~~~
 
-đó là một **tín hiệu tốt về khả năng chạy lại ổn định**. Song bằng chứng mạnh hơn đến từ việc các task hậu kiểm vẫn thành công và tiêu chí vận hành thực sự được kiểm chứng.
+that is a **good sign of repeatable convergence**. Even stronger evidence comes from post-verification tasks passing and real operational criteria being validated.
 
-### Bổ sung kiểm tra nội dung khi HTTP 200 chưa đủ
+### Adding Content Validation When HTTP 200 Is Not Enough
 
-Giả sử endpoint `/health` trả JSON có cấu trúc `{"status":"ok"}`. Khi đó có thể kiểm tra cả nội dung:
+Suppose `/health` returns JSON structured as `{"status":"ok"}`. You can validate the payload too:
 
 ~~~yaml
-- name: Gọi endpoint health của ứng dụng
+- name: Call application health endpoint
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -292,76 +292,76 @@ Giả sử endpoint `/health` trả JSON có cấu trúc `{"status":"ok"}`. Khi 
   register: health
   changed_when: false
 
-- name: Xác nhận ứng dụng sẵn sàng
+- name: Confirm application is ready
   ansible.builtin.assert:
     that:
       - health.json is defined
       - health.json.status | default('') == 'ok'
-    fail_msg: "Health endpoint chưa trả trạng thái ok"
+    fail_msg: "Health endpoint did not return status ok"
 ~~~
 
-Đoạn này chỉ áp dụng khi **hợp đồng của ứng dụng thực sự** quy định endpoint, cổng và schema JSON đó. Một mã HTTP 200 trả trang lỗi HTML hoặc thông tin không đúng mong đợi không nên được xem là “đạt yêu cầu” chỉ vì task `uri` không thất bại.
+This snippet applies only when **your application's actual contract** defines that endpoint, port, and JSON schema. An HTTP 200 returning an HTML error page or unexpected payload should not count as passing merely because `uri` did not fail.
 
-## 7. Mã thoát lệnh và kết quả trên CI/CD
+## 7. Exit Codes and Results in CI/CD
 
-Khi chạy:
+When running:
 
 ~~~bash
 ansible-playbook -i inventory.ini nginx-verify.yml \
   --limit 'web01.example.internal'
 ~~~
 
-quy trình CI/CD thường dựa vào **exit status** của `ansible-playbook` để biết bước thực thi thành công hay thất bại. Thông thường mã `0` nghĩa là Ansible kết thúc không có lỗi khiến lệnh thất bại; mã khác `0` cho biết có vấn đề ở cú pháp, chạy task, kết nối hoặc điều kiện khác theo mã mà Ansible trả về.
+CI/CD pipelines commonly rely on the **exit status** of `ansible-playbook` to decide pass/fail. Normally exit code `0` means Ansible finished without run-failing errors; non-zero codes indicate syntax, task, connection, or other error conditions per Ansible's exit codes.
 
-**Mã thoát 0 vẫn không phải bằng chứng đầy đủ rằng hệ thống đúng trạng thái**. Ví dụ:
+**Exit code 0 is still not full proof that the system is in the desired state**. For example:
 
-- `ignore_errors: true` có thể cho phép play tiếp tục sau một task lỗi.
-- `block/rescue` có thể xử lý một thất bại và để run kết thúc thành công.
-- `failed_when: false` có thể khiến một lệnh trả lỗi được đánh giá không thất bại.
-- Task chỉ được áp dụng cho một phần host vì `hosts:`, `--limit`, `when` hoặc tags.
-- Playbook thiếu bước kiểm tra tiêu chí vận hành thực tế.
+- `ignore_errors: true` can let a play continue after a task failure.
+- `block/rescue` can catch a failure and let the run end cleanly.
+- `failed_when: false` can mark a failing command as non-failing.
+- Tasks might only cover a subset of hosts due to `hosts:`, `--limit`, `when`, or tags.
+- The playbook might lack checks for real operational criteria.
 
-Vì vậy, pipeline nên yêu cầu **mã thoát phù hợp + tập host đúng + các assertion/health check cần thiết đạt**, rồi mới coi đợt thay đổi là đáp ứng yêu cầu.
+Therefore, pipelines should require **appropriate exit code + expected host set + passing assertions/health checks** before considering a change successful.
 
-Trong môi trường CI, kết quả sự kiện/task còn có thể được lưu dưới định dạng máy đọc qua callback plugin hoặc công cụ quản lý Ansible. Không nên dựa hoàn toàn vào việc tách chuỗi văn bản của một callback cụ thể, vì định dạng màn hình có thể thay đổi theo cấu hình, plugin và phiên bản.
+In CI environments, task/event outputs can also be saved in machine-readable formats via callback plugins or Ansible orchestration tools. Avoid relying solely on fragile text parsing of a specific console callback, as screen layout can vary across settings, plugins, and versions.
 
-## 8. Khi nào `changed=0` mới là tín hiệu tốt?
+## 8. When Is `changed=0` Truly a Good Signal?
 
-Ansible thường được dùng để diễn đạt trạng thái mong muốn bằng các module hỗ trợ tính **idempotent**. Với cùng tài nguyên và cùng điều kiện, sau một lượt áp dụng thành công, chạy lại thường không cần thay đổi thêm.
+Ansible is designed to express desired state via modules supporting **idempotency**. Given the same resources and conditions, after one successful run, re-running typically requires no further changes.
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo trạng thái mong muốn"] --> B["Chạy playbook trên đúng host"]
-    B --> C["Đọc PLAY RECAP và task output"]
-    C --> D{"Có lỗi hoặc host chưa được xử lý?"}
-    D -->|"Có"| E["Điều tra, khắc phục, chạy lại có kiểm soát"]
-    D -->|"Không"| F["Hậu kiểm cấu hình và hành vi thực"]
-    F --> G{"Đạt tiêu chí chấp nhận?"}
-    G -->|"Không"| H["Sửa yêu cầu/task hoặc điều kiện môi trường"]
-    G -->|"Có"| I["Có thể chạy lại để quan sát idempotence"]
-    I --> J["changed=0 thường là dấu hiệu hội tụ"]
-    J --> K["Tiếp tục giám sát drift và sức khỏe"]
+    A["Declare desired state"] --> B["Run playbook on target hosts"]
+    B --> C["Read PLAY RECAP and task output"]
+    C --> D{"Any errors or missed hosts?"}
+    D -->|"Yes"| E["Investigate, fix, re-run with control"]
+    D -->|"No"| F["Post-verify configuration and live behavior"]
+    F --> G{"Meets acceptance criteria?"}
+    G -->|"No"| H["Fix requirements/tasks or environment"]
+    G -->|"Yes"| I["Re-run to observe idempotence"]
+    I --> J["changed=0 usually signals convergence"]
+    J --> K["Continue monitoring drift and health"]
 ~~~
 
-Muốn dùng `changed=0` làm bằng chứng có ý nghĩa, cần ít nhất các điều kiện:
+To treat `changed=0` as meaningful evidence, at least these conditions must hold:
 
-1. Playbook thực sự chọn **đúng host và tài nguyên** theo kế hoạch.
-2. Các task quản lý trạng thái đã chạy, không bị bỏ qua hoặc bị che lỗi ngoài ý muốn.
-3. Logic `changed_when` phản ánh đúng việc thay đổi; module hỗ trợ phát hiện trạng thái thật.
-4. Lần chạy trước đã áp dụng trạng thái mong muốn, và lần kiểm tra mới không có drift quan trọng.
-5. Các điều kiện chấp nhận được kiểm tra trực tiếp bằng module đọc trạng thái, `assert` hoặc bài kiểm thử ứng dụng thích hợp.
+1. The playbook actually targeted the **intended hosts and resources**.
+2. State-managing tasks ran rather than being skipped or having failures hidden unintentionally.
+3. `changed_when` logic accurately reflects real changes; modules support genuine state detection.
+4. The prior run applied the desired state, and no significant drift occurred before the re-run.
+5. Acceptance criteria are directly verified via state-reading modules, `assert`, or appropriate application tests.
 
-Ví dụ `changed=0` ở một playbook chỉ có `debug` hoặc `command` đã gắn `changed_when: false` **không cho biết gì** về việc cấu hình đã đúng. Ngay cả playbook idempotent vẫn có thể mô tả **một mục tiêu sai**: hội tụ về cấu hình không phù hợp vẫn là “hội tụ”, không phải thành công về nghiệp vụ.
+For example, `changed=0` on a playbook containing only `debug` or `command` tasks with `changed_when: false` **tells you nothing** about whether configuration is right. Even an idempotent playbook can declare the **wrong goal**: converging on an unsuitable config is still "convergence", not operational success.
 
-### Drift sau khi chạy
+### Drift After Execution
 
-Giả sử Ansible đã đặt `state: started` cho Nginx rồi một người khác dừng dịch vụ sau đó. `PLAY RECAP` của lượt chạy trước vẫn giữ `failed=0` và có thể `changed=0`, nhưng **trạng thái hiện tại** của máy đã đổi. Ansible thường chỉ phát hiện/sửa sai lệch trong lần chạy tiếp theo hoặc khi một hệ thống khác kích hoạt playbook.
+Suppose Ansible enforced `state: started` on Nginx and someone later stopped the service. `PLAY RECAP` from the previous run still reads `failed=0` and possibly `changed=0`, yet the machine's **current state** has changed. Ansible normally detects and repairs drift only on the next run or when triggered by another system.
 
-Vì vậy, báo cáo recap là **ảnh chụp của thời điểm thực thi**, không phải một cam kết rằng trạng thái vẫn đúng mãi mãi. Trong môi trường production cần kết hợp giám sát liên tục và lịch chạy cấu hình phù hợp.
+Hence a recap is a **snapshot at execution time**, not a permanent guarantee that state stays valid forever. In production, pair Ansible with continuous monitoring and appropriate configuration schedules.
 
-## 9. Check mode: kết quả dự kiến không phải kết quả áp dụng
+## 9. Check Mode: Predicted Outcomes Are Not Applied Outcomes
 
-Để xem trước thay đổi:
+To preview changes:
 
 ~~~bash
 ansible-playbook -i inventory.ini nginx-verify.yml \
@@ -369,135 +369,135 @@ ansible-playbook -i inventory.ini nginx-verify.yml \
   --check --diff
 ~~~
 
-`--check` yêu cầu các module hỗ trợ chế độ mô phỏng báo **thay đổi dự kiến** mà không thực hiện thao tác thay đổi bình thường; `--diff` hiển thị khác biệt nếu module hỗ trợ. Do đó, trong check mode, `changed=2` có thể nghĩa là **hai task dự đoán cần thay đổi**, chứ không phải hệ thống đã được cập nhật.
+`--check` asks supporting modules to report **predicted changes** without performing normal modifications; `--diff` displays differences where supported. Thus in check mode, `changed=2` means **two tasks predict changes are needed**, not that the system was updated.
 
-Không nên suy luận trực tiếp từ `PLAY RECAP` của check mode:
+Do not over-interpret `PLAY RECAP` from check mode:
 
-| Kết quả trong check mode | Cách hiểu thận trọng |
+| Check-Mode Result | Cautious Interpretation |
 |---|---|
-| `changed>0` | Có tác vụ dự đoán cần thay đổi; chưa có nghĩa đã áp dụng |
-| `changed=0` | Những task có thể dự đoán báo không cần thay đổi; còn khả năng task bị bỏ qua hoặc không hỗ trợ check mode |
-| `skipped>0` | Cần xác định task bị bỏ qua do điều kiện hay do giới hạn check mode |
-| `failed>0` | Có lỗi kiểm tra hoặc giả lập; đôi khi phụ thuộc trạng thái chưa được tạo do check mode |
-| `failed=0` | Chưa chứng minh run thật sẽ thành công hay endpoint vẫn đúng sau triển khai |
+| `changed>0` | Tasks predict changes are required; not yet applied |
+| `changed=0` | Checkable tasks report no changes needed; tasks may still be skipped or lack check-mode support |
+| `skipped>0` | Determine whether tasks skipped due to conditions or check-mode limitations |
+| `failed>0` | Check or simulation error; sometimes caused by missing state from unapplied earlier tasks |
+| `failed=0` | Does not prove a real run will succeed or endpoints remain healthy afterward |
 
-Ví dụ playbook có task tạo file và task kế tiếp đọc file đó. Trong check mode, task đầu có thể chỉ dự đoán tạo file mà không tạo thật, khiến task thứ hai báo lỗi hoặc bị skip. Đây không nhất thiết là một lỗi mà run thật sẽ gặp; ngược lại, check mode cũng không khám phá mọi lỗi phát sinh khi ghi thật.
+Suppose a playbook has one task creating a file and a second task reading it. In check mode, the first task only predicts creating the file without writing it, causing the second task to fail or skip. That is not necessarily a bug a real run would hit; conversely, check mode does not uncover every error that occurs during actual writes.
 
-Do đó, quy trình an toàn là **xem đúng host → syntax/check/diff có nhận thức về giới hạn → chạy thật → xác minh sau chạy → giám sát**. Không dùng kết quả check mode thay cho hậu kiểm production.
+Therefore, follow the safe sequence: **verify target hosts → syntax/check/diff aware of limitations → real run → post-run verification → monitoring**. Never substitute check-mode results for production post-deployment verification.
 
-## 10. Những tình huống PLAY RECAP gây hiểu nhầm
+## 10. Scenarios Where `PLAY RECAP` Can Mislead
 
-| Tình huống | Recap có thể trông thế nào? | Kết luận đúng |
+| Scenario | What Recap May Look Like | Accurate Conclusion |
 |---|---|---|
-| Chạy lệnh `echo` qua `command` mà không đặt `changed_when` | `changed=1 failed=0` | Lệnh chạy và báo changed, chưa có cấu hình nào được xác nhận |
-| Dùng `changed_when: false` cho lệnh ghi dữ liệu | `changed=0 failed=0` | Báo cáo bị làm sai lệch; dữ liệu vẫn có thể đã thay đổi |
-| Bỏ qua lỗi cài package thiết yếu bằng `ignore_errors` | `failed=0 ignored>0` | Đợt chạy có lỗi bị bỏ qua; không được kết luận package đã cài |
-| Task kiểm tra chỉ chạy khi `ansible_facts.os_family == 'Debian'` | `skipped>0 failed=0` trên host khác | Host đó có thể chưa được kiểm tra hoặc chưa được cấu hình |
-| Playbook chọn nhầm nhóm staging thay vì production | Tất cả host được chọn đều `failed=0` | Thực thi thành công trên **sai phạm vi** |
-| Service chạy nhưng ứng dụng trả lỗi 503 | `failed=0` nếu không có HTTP check | Cần kiểm tra hành vi ứng dụng, không chỉ trạng thái service |
-| Chạy `--check` | `changed>0 failed=0` | Đây là dự đoán; thay đổi chưa được áp dụng |
-| Bắt đầu task rollback trong `rescue` và rollback xong | `rescued>0`, có thể không còn failed chưa xử lý | Cần hậu kiểm trạng thái sau phục hồi |
-| Host có `unreachable>0` | Các task chưa thể chạy tại host | Không được xem host đó đã được cấu hình hoặc kiểm tra |
-| Chạy lần hai thấy `changed=0` nhưng cấu hình mong muốn sai | Recap “đẹp” | Hệ thống có thể hội tụ về trạng thái sai; cần tiêu chí chấp nhận độc lập |
+| Running `echo` via `command` without `changed_when` | `changed=1 failed=0` | Command ran and reported changed; no configuration verified |
+| Putting `changed_when: false` on a data-writing command | `changed=0 failed=0` | Reporting is distorted; data may still have changed |
+| Ignoring failure of an essential package install with `ignore_errors` | `failed=0 ignored>0` | Run encountered an ignored error; cannot conclude package is installed |
+| Check task runs only when `ansible_facts.os_family == 'Debian'` | `skipped>0 failed=0` on non-Debian host | That host may remain unchecked or unconfigured |
+| Playbook mistakenly targets staging instead of production | All selected hosts show `failed=0` | Execution succeeded on the **wrong scope** |
+| Service runs yet application returns HTTP 503 | `failed=0` without an HTTP check | Must verify application behavior, not just service status |
+| Running `--check` | `changed>0 failed=0` | Predictions only; changes have not been applied |
+| `block` triggers rollback in `rescue` and rollback succeeds | `rescued>0`, possibly zero unhandled failures | Post-recovery state still requires verification |
+| Host shows `unreachable>0` | Tasks could not run on that host | Never treat that host as configured or verified |
+| Second run shows `changed=0` with wrong desired config | "Clean" recap | System converged to the wrong state; independent acceptance checks needed |
 
-Một điểm quan trọng khi trình bày báo cáo: thay vì ghi “triển khai thành công 100% vì failed=0”, nên ghi rõ **đã xử lý những host nào**, **đã kiểm tra những điều kiện nào**, **có ngoại lệ gì**, và **phần nào chưa được xác minh**.
+A key reporting habit: instead of writing "100% deployment success because failed=0", state explicitly **which hosts were processed**, **which conditions were checked**, **what exceptions occurred**, and **what remains unverified**.
 
-## 11. Quy trình kiểm tra kết quả trước khi kết luận thành công
+## 11. Verification Workflow Before Declaring Success
 
-Khi vận hành một playbook có khả năng tác động đến nhiều máy, có thể thực hiện tuần tự:
+When operating a playbook that can affect multiple machines, proceed in order:
 
-1. **Xác định mục tiêu:** viết tiêu chí có thể kiểm chứng, ví dụ “Nginx chạy, khởi động cùng hệ thống, endpoint /health trả 200 và trạng thái JSON là ok”.
-2. **Xác minh phạm vi:** dùng đúng inventory, nhóm và tham số `--limit`; chạy `ansible-playbook -i inventory.ini nginx-verify.yml --list-hosts` để thấy host của từng play.
-3. **Kiểm tra trước thay đổi:** dùng `--syntax-check`, sau đó `--check --diff` khi các module hỗ trợ và đánh giá những task có thể bị bỏ qua.
-4. **Chạy trên một tập nhỏ:** áp dụng thử một host/canary, xem lỗi ở từng task và kiểm tra sức khỏe ứng dụng.
-5. **Chạy trên phạm vi đã duyệt:** dùng đúng inventory/commit/biến; tránh biến môi trường và đầu vào nhạy cảm không được kiểm soát.
-6. **Đọc đầy đủ recap:** đối chiếu từng host được kỳ vọng với `ok`, `changed`, `failed`, `unreachable`, `skipped`, `rescued`, `ignored` và mã thoát.
-7. **Hậu kiểm từng host và cả dịch vụ:** xác minh file, mode, package, service và endpoint theo tiêu chí; kiểm tra ngoài host qua load balancer nếu bài toán yêu cầu.
-8. **Theo dõi sau triển khai:** xác định ngưỡng giám sát, xử lý drift, ghi nhận các host còn tồn đọng và kế hoạch khắc phục.
+1. **Define the goal:** write verifiable criteria, e.g., "Nginx is running, enabled at boot, `/health` returns 200, and JSON status is ok".
+2. **Confirm scope:** select the right inventory, groups, and `--limit`; run `ansible-playbook -i inventory.ini nginx-verify.yml --list-hosts` to confirm each play's hosts.
+3. **Pre-change checks:** run `--syntax-check`, then `--check --diff` where modules support it, and review tasks that may skip.
+4. **Canary run on a small subset:** apply to one canary host, check per-task errors, and verify application health.
+5. **Run on approved scope:** use the right inventory/commit/variables; guard environment variables and sensitive inputs.
+6. **Read the full recap:** check every expected host against `ok`, `changed`, `failed`, `unreachable`, `skipped`, `rescued`, `ignored`, and exit code.
+7. **Post-verify each host and the service:** verify files, modes, packages, services, and endpoints against criteria; test external traffic through load balancers when required.
+8. **Monitor post-deployment:** watch monitoring thresholds, handle drift, and record any remaining hosts and remediation plans.
 
-Khi có nhiều roles/collections, việc kiểm tra tiêu chí cuối cùng nên được đặt ở ranh giới yêu cầu hệ thống. Không nên chỉ tin rằng mỗi role báo `ok` là toàn bộ dịch vụ ghép từ các role đã hoạt động đúng.
+When combining multiple roles/collections, place final acceptance checks at the system boundary. Do not assume that because each role individually reported `ok`, the integrated service works properly.
 
-### Ví dụ câu lệnh kiểm tra theo đợt
+### Sample Staged Verification Commands
 
 ~~~bash
-# 1. Kiểm tra cú pháp
+# 1. Check syntax
 ansible-playbook -i inventory.ini nginx-verify.yml --syntax-check
 
-# 2. Xác nhận host thực sự thuộc đợt chạy
+# 2. Confirm exact hosts in this rollout wave
 ansible-playbook -i inventory.ini nginx-verify.yml \
   --limit 'web01.example.internal' --list-hosts
 
-# 3. Xem thay đổi dự kiến (nếu module hỗ trợ)
+# 3. Preview predicted changes (if supported by modules)
 ansible-playbook -i inventory.ini nginx-verify.yml \
   --limit 'web01.example.internal' --check --diff
 
-# 4. Áp dụng và thực thi cả bước hậu kiểm
+# 4. Apply changes and run post-verification steps
 ansible-playbook -i inventory.ini nginx-verify.yml \
   --limit 'web01.example.internal'
 ~~~
 
-Lưu ý các lệnh trên dùng inventory/host minh họa. Bước `uri` yêu cầu một endpoint đang hoạt động với hành vi đúng như đã mô tả; bản thân bước kiểm tra cũng có thể thất bại nếu endpoint không tồn tại, dù dịch vụ đã start. Khi xác định tiêu chí hậu kiểm, cần thống nhất chúng với hợp đồng của ứng dụng.
+Note these commands use illustrative inventory/hosts. The `uri` step expects an active endpoint behaving as specified; the check itself will fail if the endpoint does not exist even if the service started. When defining post-verification criteria, align them with the application's contract.
 
-## 12. Tự đánh giá: đọc recap và đưa ra quyết định
+## 12. Self-Assessment: Reading Recaps and Making Decisions
 
-### Tình huống A — Task có thay đổi và không lỗi
+### Scenario A — Tasks Changed with No Errors
 
 ~~~text
 web01 : ok=7 changed=3 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
 ~~~
 
-**Câu hỏi:** Đã có thể kết luận dịch vụ sẵn sàng phục vụ người dùng cuối chưa?
+**Question:** Can you already conclude the service is ready for end users?
 
-**Gợi ý:** Chưa. Chỉ biết Ansible ghi nhận các task hoàn thành trên host và có ba kết quả báo thay đổi. Cần kiểm tra tiêu chí sẵn sàng tương ứng và đường truy cập thật của người dùng.
+**Hint:** Not yet. You only know Ansible recorded task completion on the host with three reported changes. You still need readiness checks and end-to-end user path verification.
 
-### Tình huống B — Không có thay đổi
+### Scenario B — No Changes
 
 ~~~text
 web02 : ok=7 changed=0 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
 ~~~
 
-**Câu hỏi:** Vì sao đây là dấu hiệu tốt đối với một playbook cấu hình idempotent, nhưng chưa đủ bằng chứng?
+**Question:** Why is this a good sign for an idempotent configuration playbook, yet insufficient proof?
 
-**Gợi ý:** Có thể mọi tài nguyên đã ở trạng thái được khai báo. Tuy nhiên, các task có thể chỉ đọc, dùng `changed_when` sai, bị áp dụng lên host sai hoặc khai báo một trạng thái sai với yêu cầu thực.
+**Hint:** Resources may already match declared state. However, tasks might be read-only, misconfigured with `changed_when`, targeted at the wrong host, or declaring an incorrect desired state.
 
-### Tình huống C — Một lỗi bị bỏ qua
+### Scenario C — An Ignored Error
 
 ~~~text
 web03 : ok=6 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=1
 ~~~
 
-**Câu hỏi:** Có thể gộp host này vào nhóm “không có lỗi” chỉ vì `failed=0` không?
+**Question:** Can this host be grouped under "zero errors" solely because `failed=0`?
 
-**Gợi ý:** Không. Cần tìm task đã bị bỏ qua, lý do dùng `ignore_errors` và tác động đến mục tiêu cuối. Nếu lỗi nằm ở bước cài package thiết yếu, cần coi là chưa đạt và xử lý.
+**Hint:** No. Locate the ignored task, why `ignore_errors` was set, and its impact on the final goal. If an essential package step failed, treat it as incomplete and remediate.
 
-### Tình huống D — Một host không kết nối được
+### Scenario D — Unreachable Host
 
 ~~~text
 web04 : ok=0 changed=0 unreachable=1 failed=0 skipped=0 rescued=0 ignored=0
 ~~~
 
-**Câu hỏi:** Host đã được xác minh cấu hình chưa?
+**Question:** Has this host's configuration been verified?
 
-**Gợi ý:** Chưa. Cần kiểm tra host key, DNS/IP, SSH user, quyền truy cập/cổng và kết nối. Không coi `failed=0` là thành công khi `unreachable>0`.
+**Hint:** No. Check host keys, DNS/IP, SSH user, access/ports, and connectivity. Never read `failed=0` as success when `unreachable>0`.
 
-### Tình huống E — Chạy trong check mode
+### Scenario E — Check-Mode Run
 
 ~~~text
 web05 : ok=6 changed=2 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0
 ~~~
 
-**Câu hỏi:** Nếu có `--check` trong lệnh chạy, “changed=2” có nghĩa gì?
+**Question:** If `--check` was passed on the CLI, what does `changed=2` mean?
 
-**Gợi ý:** Có thể là hai thay đổi được **dự đoán** bởi module hỗ trợ check mode; chưa thể kết luận đã có hai thay đổi thực tế. Cần làm rõ task nào bị skipped, chạy thật trong quy trình được duyệt và kiểm tra trạng thái sau đó.
+**Hint:** Likely two **predicted** changes from modules supporting check mode; you cannot conclude two real changes were applied. Clarify why a task skipped, run for real under an approved workflow, and verify state afterward.
 
-### Câu hỏi tổng hợp
+### Synthesis Questions
 
-1. `ok=5` và `changed=2` có nghĩa là có bảy task thành công trên host không? Vì sao?
-2. Một playbook có `failed=0` nhưng `rescued=1`: nên tìm thông tin gì trước khi báo thành công?
-3. Viết hai ví dụ về điều kiện chấp nhận mà `PLAY RECAP` không trực tiếp chứng minh được.
-4. Khi chạy lại playbook cùng cấu hình, `changed=0` hỗ trợ nhận định gì về idempotence? Điều kiện nào làm nhận định đó không còn đáng tin?
-5. Tại sao cần dùng `--list-hosts` trước khi kết luận mọi máy production đã được xử lý?
+1. Does `ok=5` and `changed=2` mean seven tasks succeeded on the host? Why or why not?
+2. A playbook shows `failed=0` but `rescued=1`: what details should you inspect before reporting success?
+3. Give two examples of acceptance criteria that `PLAY RECAP` cannot prove directly.
+4. When re-running a playbook with the same configuration, what does `changed=0` suggest about idempotence? What conditions invalidate that inference?
+5. Why should you run `--list-hosts` before concluding all production machines were processed?
 
-**Gợi ý trả lời ngắn:** (1) Không; kết quả changed thường đã được tính trong ok. (2) Task lỗi ban đầu, hành động phục hồi, kết quả hậu kiểm. (3) Ví dụ endpoint trả 200 với JSON đúng schema và người dùng truy cập được qua load balancer. (4) Hỗ trợ nhận định playbook đã hội tụ với trạng thái khai báo; vô hiệu nếu task bị skip, che changed hoặc trạng thái khai báo sai. (5) Recap chỉ nói về các host đã tham gia lượt chạy, không tự chứng minh danh sách đó trùng tập production mong muốn.
+**Brief Suggested Answers:** (1) No; changed tasks are normally counted within `ok`. (2) Initial failing task, recovery action taken, and post-recovery verification results. (3) E.g., endpoint returning 200 with schema-valid JSON, and user traffic succeeding through the load balancer. (4) Suggests convergence to declared state; invalidated if tasks skipped, masked `changed`, or declared the wrong state. (5) Recap reflects only hosts that participated in the run, not proof that they match the entire intended production fleet.
 
-**Điểm nhớ để vận hành:** `PLAY RECAP` trả lời “Ansible đã ghi nhận điều gì trong lần chạy này?”. Để trả lời “Hệ thống đã đúng trạng thái mong muốn chưa?”, phải kết hợp tập host được chọn, ý nghĩa các task, xử lý ngoại lệ, hậu kiểm và tiêu chí nghiệp vụ cụ thể.
+**Operational Takeaway:** `PLAY RECAP` answers "What did Ansible record during this run?". Answering "Is the system in the desired state?" requires combining target host verification, task intent, exception review, post-deployment checks, and concrete operational criteria.

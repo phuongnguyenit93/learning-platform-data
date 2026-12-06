@@ -1,77 +1,77 @@
-# Phân biệt `run` tạo container dùng một lần với `exec` chạy trong container đang có
+# Distinguishing `run` (Creating One-Off Containers) from `exec` (Running Inside Existing Containers)
 
-> **Chương:** Vòng đời và lệnh CLI  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Khai báo và vận hành stack nhiều container bằng service, network, volume, biến môi trường, phụ thuộc và healthcheck.
+> **Chapter:** CLI and Lifecycle  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Declaring and operating multi-container stacks with services, networks, volumes, environment variables, dependencies, and healthchecks.
 
-Trong môi trường Docker Compose, một nhóm phát triển thường cần mở shell, chạy migration, thực thi test hoặc kiểm tra cấu hình của ứng dụng. Hai lệnh trông gần giống nhau — `docker compose run` và `docker compose exec` — thực tế tác động đến **hai vòng đời khác nhau**:
+In a Docker Compose environment, a development team often needs to open a shell, run migrations, execute tests, or inspect application configuration. Two similar-looking commands — `docker compose run` and `docker compose exec` — actually affect **two different lifecycles**:
 
-- **`run` tạo một container mới** theo cấu hình service để thực thi một tác vụ, thường dùng cho công việc có điểm bắt đầu và kết thúc rõ ràng.
-- **`exec` tạo một tiến trình mới trong container đang chạy**, còn tiến trình chính và danh tính container hiện tại vẫn giữ nguyên.
+- **`run` creates a new container** from a service configuration to execute a task, typically used for jobs with a clear start and end.
+- **`exec` spawns a new process inside an already running container**, leaving the main process and current container identity intact.
 
-Nhầm lẫn giữa hai lệnh có thể khiến migration được thực hiện trên nhầm database, tệp tạm biến mất sau khi xóa container one-off, cổng host bị xung đột hoặc câu lệnh debug không chạy được vì container chính đã dừng. Bài học này giúp bạn chọn đúng lệnh và kiểm chứng hành vi thay vì dựa vào tên service.
+Confusing the two commands can lead to migrations running against the wrong database, temporary files disappearing when a one-off container is removed, host port conflicts, or debug commands failing because the main container has stopped. This lesson helps you choose the right command and verify behavior rather than relying on service names.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **service**, **container chính do `up` tạo**, **container one-off do `run` tạo** và **tiến trình được `exec` khởi chạy**.
-2. Dự đoán ảnh hưởng của mỗi lệnh lên image, môi trường, network, volume, host ports, phụ thuộc và trạng thái tiến trình chính.
-3. Dùng đúng `--rm`, `--no-deps`, `--service-ports`, `-T`, `-e`, `-u`, `-w` và `--index`.
-4. Thực hành quan sát hostname/container ID và chứng minh một named volume có thể được hai container chia sẻ.
-5. Lựa chọn `up`, `run` và `exec` khi chạy test, migration, debug ứng dụng, tác vụ quản trị hoặc tích hợp trong CI.
+1. Distinguish a **service**, the **main container created by `up`**, a **one-off container created by `run`**, and a **process launched by `exec`**.
+2. Predict each command's effect on images, environment, networks, volumes, host ports, dependencies, and main process state.
+3. Correctly use `--rm`, `--no-deps`, `--service-ports`, `-T`, `-e`, `-u`, `-w`, and `--index`.
+4. Practice observing hostnames/container IDs and prove that a named volume can be shared by two containers.
+5. Choose among `up`, `run`, and `exec` when running tests, migrations, app debugging, administrative tasks, or CI integration.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop đang hoạt động và Docker Compose V2 đã cài. Kiểm tra:
+**Prerequisites:** Working Docker Engine or Docker Desktop with Docker Compose V2 installed. Check:
 
 ```bash
 docker compose version
 docker version
 ```
 
-`docker version` cần hiển thị cả **Client** và **Server**. Lần đầu chạy ví dụ có thể cần kết nối mạng để tải image `alpine:3.20`.
+`docker version` must display both **Client** and **Server**. The first run of the examples may require internet access to pull `alpine:3.20`.
 
-## 2. Sơ đồ vòng đời: `up`, `run` và `exec`
+## 2. Lifecycle Diagram: `up`, `run`, and `exec`
 
-Giả sử project có service `api`:
+Suppose a project has an `api` service:
 
 ```text
 compose.yaml
    |
    +-- docker compose up -d api
    |       |
-   |       +-- Container A của service api
-   |               +-- PID 1: ứng dụng chính, chạy dài hạn
-   |               +-- Network / volumes / host ports theo service
+   |       +-- Container A of service api
+   |               +-- PID 1: main application, long-running
+   |               +-- Networks / volumes / host ports per service
    |
    +-- docker compose exec api COMMAND
    |       |
-   |       +-- COMMAND chạy như tiến trình mới trong Container A
-   |           (PID 1 và container A không bị thay thế)
+   |       +-- COMMAND runs as a new process inside Container A
+   |           (PID 1 and Container A are not replaced)
    |
    +-- docker compose run --rm api COMMAND
            |
-           +-- Container B mới (one-off) theo cấu hình api
-                   +-- PID 1: lệnh COMMAND
-                   +-- Network / volumes theo service
-                   +-- Không publish host ports theo mặc định
-                   +-- COMMAND kết thúc -> Container B bị xóa vì --rm
+           +-- New Container B (one-off) from api configuration
+                   +-- PID 1: COMMAND
+                   +-- Networks / volumes per service
+                   +-- Does not publish host ports by default
+                   +-- COMMAND finishes -> Container B is removed due to --rm
 ```
 
-| Tiêu chí | `docker compose run SERVICE COMMAND` | `docker compose exec SERVICE COMMAND` |
+| Criterion | `docker compose run SERVICE COMMAND` | `docker compose exec SERVICE COMMAND` |
 |---|---|---|
-| Đối tượng | **Container mới** cho lần chạy | **Container đang chạy** của service |
-| Điều kiện trước | Chưa cần container chính; cần Docker daemon và image khả dụng | Phải có container service đang hoạt động |
-| Process | `COMMAND` thay command service **cho one-off container** | Khởi chạy **process mới**, không thay PID 1/command gốc |
-| Environment/mounts/network | Lấy từ cấu hình service khi tạo container mới; có thể override một số giá trị | Dùng môi trường, filesystem, mounts/network đã có của container đang chạy |
-| Host ports | Không tự publish các cổng trong `ports` | Không tạo host port mới, chỉ dùng ánh xạ hiện có |
-| Dependency | Có thể khởi động service phụ thuộc; có `--no-deps` để bỏ qua | Không tự khởi động dependency |
-| Khi COMMAND kết thúc | One-off container dừng; có thể tự xóa với `--rm` | Process được thêm kết thúc; container chính vẫn chạy nếu PID 1 còn sống |
-| Dùng điển hình | Test, migration, CLI job, tác vụ một lần | Shell debug, kiểm tra trạng thái và file trong ứng dụng đang chạy |
+| Target | **New container** for this run | **Running container** of the service |
+| Precondition | Main container not required; needs Docker daemon and available image | Must have an active running service container |
+| Process | `COMMAND` overrides service command **for the one-off container** | Starts a **new process**, without replacing PID 1 / original command |
+| Environment/mounts/network | Taken from service configuration upon creating new container; some values can be overridden | Uses existing environment, filesystem, mounts/network of the running container |
+| Host ports | Does not auto-publish ports in `ports` | Creates no new host ports; only uses existing mappings |
+| Dependencies | Can start dependent services; `--no-deps` skips them | Does not automatically start dependencies |
+| When `COMMAND` exits | One-off container stops; can auto-remove with `--rm` | Added process exits; main container keeps running if PID 1 stays alive |
+| Typical use | Tests, migrations, CLI jobs, one-time tasks | Debug shell, inspecting state and files in a running app |
 
-**Phân biệt:** `exec` không “thay thế command” của service. Nó tạo **thêm** một tiến trình trong container hiện hữu. `run` không tự “đi vào” container do `up` tạo chỉ vì bạn nhập cùng tên service.
+**Key distinction:** `exec` does not “replace the command” of a service. It creates an **additional** process inside an existing container. `run` does not automatically “enter” the container created by `up` just because you type the same service name.
 
-### 2.1. Service không đồng nghĩa với tên container
+### 2.1. Service Is Not Synonymous with Container Name
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -80,46 +80,46 @@ services:
     command: ["sleep", "3600"]
 ```
 
-`api` là **tên service**. Compose có thể tạo container có tên tự phát sinh như `project-api-1`; container ID và tên thực tế phụ thuộc project, replica và lần tạo. `docker compose exec api ...` tìm container hoạt động thuộc service `api`. `docker compose run api ...` đọc cùng cấu hình service nhưng tạo **container khác**.
+`api` is the **service name**. Compose can generate a container name like `project-api-1`; the actual container ID and name depend on the project, replica, and creation instance. `docker compose exec api ...` finds an active container belonging to the `api` service. `docker compose run api ...` reads the same service configuration yet creates a **different container**.
 
-Vì thế, khi debug hãy dùng `docker compose ps` hoặc `docker compose ps -q api` để xác định container hiện tại, thay vì suy đoán tên.
+Therefore, when debugging, use `docker compose ps` or `docker compose ps -q api` to identify the current container rather than guessing names.
 
-## 3. `run`: tạo container one-off theo cấu hình service
+## 3. `run`: Create a One-Off Container from Service Configuration
 
-Cú pháp:
+Syntax:
 
 ```text
 docker compose run [OPTIONS] SERVICE [COMMAND] [ARGS...]
 ```
 
-Ví dụ service `api`:
+Example for service `api`:
 
 ```bash
-docker compose run --rm api sh -c 'echo "Bat dau mot tac vu"; exit 0'
+docker compose run --rm api sh -c 'echo "Starting a task"; exit 0'
 ```
 
-Compose dùng image và các cài đặt phù hợp của service, tạo container mới, rồi chạy command được chỉ định. `COMMAND` truyền sau tên service sẽ thay `command` khai báo trong Compose **cho lần chạy one-off**, nhưng `entrypoint` của service vẫn được áp dụng trừ khi bạn override bằng `--entrypoint`. Đây là lý do có image không chấp nhận một command tùy ý khi entrypoint là script có logic riêng.
+Compose uses the service's image and applicable settings, creates a new container, and runs the specified command. `COMMAND` passed after the service name overrides the `command` declared in Compose **for the one-off run**, while the service's `entrypoint` still applies unless overridden via `--entrypoint`. That is why some images reject arbitrary commands when their entrypoint is a script with specific logic.
 
-Nếu không truyền `COMMAND`, container one-off sử dụng `command` của service. Khi command chạy server liên tục, `docker compose run api` cũng có thể chạy lâu. “One-off” là **cách tạo và sử dụng container**, không phải bảo đảm lệnh kết thúc nhanh.
+If no `COMMAND` is passed, the one-off container uses the service's `command`. When that command runs a continuous server, `docker compose run api` can also run indefinitely. “One-off” refers to **how the container is created and used**, not a guarantee that the command finishes quickly.
 
-### 3.1. Những tùy chọn quan trọng của `run`
+### 3.1. Important Options for `run`
 
-| Tùy chọn | Tác dụng | Ví dụ sử dụng |
+| Option | Effect | Example Usage |
 |---|---|---|
-| `--rm` | Xóa container one-off khi thoát, kể cả khi service có restart policy | Job ngắn, migration, test |
-| `--no-deps` | Không khởi động container phụ thuộc | Kiểm tra config khi không cần DB/cache |
-| `-T` hoặc `--no-tty` | Không cấp pseudo-TTY | Script, CI, pipe |
-| `-e KEY=value` | Đặt biến môi trường cho container mới | Tăng log level của job |
-| `-u USER` | Chạy dưới user/UID chỉ định | Debug quyền truy cập file |
-| `-w DIR` | Đặt working directory trong container mới | Chạy script theo đường dẫn tương đối |
-| `--entrypoint EXEC` | Đổi entrypoint cho container one-off | Chạy chương trình thay script khởi tạo image |
-| `--service-ports` | Publish toàn bộ host ports của service | One-off cần truy cập từ host |
-| `-p HOST:CONTAINER` | Publish một host port cụ thể | Cấp cổng khác để tránh trùng |
-| `-d` | Chạy detached, trả container ID | Tác vụ nền cần theo dõi/dọn riêng |
+| `--rm` | Removes the one-off container upon exit, even if the service has a restart policy | Short jobs, migrations, tests |
+| `--no-deps` | Does not start dependent containers | Checking config when DB/cache are unneeded |
+| `-T` or `--no-tty` | Disables pseudo-TTY allocation | Scripts, CI, pipes |
+| `-e KEY=value` | Sets an environment variable for the new container | Increasing job log level |
+| `-u USER` | Runs under the specified user/UID | Debugging file access permissions |
+| `-w DIR` | Sets working directory in the new container | Running scripts with relative paths |
+| `--entrypoint EXEC` | Overrides entrypoint for the one-off container | Running a binary instead of the image init script |
+| `--service-ports` | Publishes all host ports of the service | One-off needing access from host |
+| `-p HOST:CONTAINER` | Publishes a specific host port | Assigning a different port to avoid collision |
+| `-d` | Runs detached, returning container ID | Background task to monitor/clean separately |
 
-### 3.2. Vì sao `run` không publish port theo mặc định?
+### 3.2. Why Doesn't `run` Publish Ports by Default?
 
-Giả sử service khai báo:
+Suppose a service declares:
 
 ```yaml
 services:
@@ -129,23 +129,23 @@ services:
       - "127.0.0.1:18080:80"
 ```
 
-Nếu `docker compose up -d web` đã giữ host port `18080`, một container mới cố giữ cổng đó sẽ gây xung đột. Vì vậy `docker compose run --rm web COMMAND` **không tự công bố** các host port này. Khi thật sự cần, dùng:
+If `docker compose up -d web` already bound host port `18080`, a new container trying to bind that same port would cause a conflict. Thus `docker compose run --rm web COMMAND` **does not automatically publish** these host ports. When truly needed, use:
 
 ```bash
 docker compose run --service-ports web COMMAND
 ```
 
-hoặc chọn ánh xạ riêng:
+or specify a custom mapping:
 
 ```bash
 docker compose run -p 127.0.0.1:18081:80 web COMMAND
 ```
 
-`COMMAND` trong hai dòng trên chỉ là **giữ chỗ để minh họa cú pháp**, phải thay bằng command hợp lệ của image. Lệnh `run --service-ports` vẫn có thể thất bại nếu host port đã bị chiếm. Đối với test/migration không mở HTTP server, thường **không cần** publish bất kỳ cổng nào.
+`COMMAND` in these two lines is merely a **placeholder illustrating syntax** and must be replaced with a valid command for the image. `run --service-ports` can still fail if the host port is already occupied. For tests/migrations that do not open an HTTP server, publishing ports is usually **unnecessary**.
 
-### 3.3. `run` có thể khởi động dependency
+### 3.3. `run` Can Start Dependencies
 
-Ví dụ một API phụ thuộc database:
+Example of an API depending on a database:
 
 ```yaml
 services:
@@ -156,101 +156,101 @@ services:
         condition: service_healthy
   db:
     image: postgres:16
-    # Chỉ là minh họa dependency; còn thiếu thiết lập DB/healthcheck
+    # Dependency illustration only; DB/healthcheck setup omitted
 ```
 
-Khi chạy `docker compose run api ...`, Compose có thể khởi động các service phụ thuộc theo cấu hình của project. Nếu command không cần chúng và muốn tránh khởi động DB/cache:
+When running `docker compose run api ...`, Compose can start dependent services according to project configuration. If the command does not need them and you want to avoid starting DB/cache:
 
 ```bash
-docker compose run --rm --no-deps api sh -c 'echo "Khong goi dependency"'
+docker compose run --rm --no-deps api sh -c 'echo "Skipping dependencies"'
 ```
 
-Tên image `example/api:1.0` chỉ để minh họa. Trích đoạn YAML **không phải stack PostgreSQL hoàn chỉnh để chạy**. `--no-deps` không cung cấp một DB giả; command vẫn thất bại nếu cần kết nối database thật. Với `depends_on.condition: service_healthy`, dependency phải có healthcheck phù hợp, nhưng healthcheck pass không đồng nghĩa mọi nghiệp vụ đã sẵn sàng.
+Image name `example/api:1.0` is illustrative only. This YAML snippet **is not a complete runnable PostgreSQL stack**. `--no-deps` does not supply a mock DB; the command will still fail if it requires a real database connection. With `depends_on.condition: service_healthy`, the dependency must have a proper healthcheck, though a passing healthcheck does not mean every business capability is ready.
 
-### 3.4. `--rm` chỉ xóa container one-off
+### 3.4. `--rm` Only Removes the One-Off Container
 
-Giả sử service có named volume `app_data:/data`. Một command:
+Suppose a service has named volume `app_data:/data`. A command:
 
 ```bash
 docker compose run --rm api sh -c 'echo "finished" >> /data/task.log'
 ```
 
-nếu có quyền ghi, sẽ để lại `/data/task.log` **trong volume**, ngay cả khi container one-off đã bị xóa. Dữ liệu viết vào writable layer riêng của container (không nằm trong volume/bind mount) thường mất cùng container.
+if permitted to write, leaves `/data/task.log` **inside the volume**, even after the one-off container is removed. Data written to the container's own writable layer (outside volumes/bind mounts) is normally lost with the container.
 
-`--rm` không xóa image, volume, database, dữ liệu trên bind mount hoặc thay đổi đã gửi tới một external API. **Không coi `run --rm` là một môi trường không ảnh hưởng dữ liệu**. Các tác vụ migration hoặc xóa cache có thể tác động cùng database đang được ứng dụng phục vụ.
+`--rm` does not delete images, volumes, databases, files on bind mounts, or changes sent to an external API. **Do not treat `run --rm` as a zero-impact sandbox for data.** Migrations or cache flushes can affect the same database serving the application.
 
-## 4. `exec`: mở process bên trong container đang chạy
+## 4. `exec`: Spawn a Process Inside a Running Container
 
-Cú pháp:
+Syntax:
 
 ```text
 docker compose exec [OPTIONS] SERVICE COMMAND [ARGS...]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose up -d api
 docker compose exec api sh
 ```
 
-Lệnh đầu khởi động service. Lệnh thứ hai mở shell **trong container hiện hữu** nếu image chứa `sh`. Khi bạn gõ `exit` để thoát shell, container chính vẫn hoạt động nếu PID 1 còn chạy.
+The first command starts the service. The second opens a shell **inside the existing container** if the image includes `sh`. When you type `exit` to leave the shell, the main container continues running as long as PID 1 stays alive.
 
-**`exec` không tự pull image, không tạo container mới, không thay CMD/ENTRYPOINT**, cũng không tự áp dụng các thay đổi trong `compose.yaml` lên container đã được tạo trước đó. Nó cho bạn quan sát và thao tác trong filesystem/network namespace **của container đang chạy**.
+**`exec` does not pull images, create new containers, or replace CMD/ENTRYPOINT**, nor does it apply edits from `compose.yaml` to a previously created container. It lets you inspect and act inside the filesystem/network namespace **of the running container**.
 
-### 4.1. Chế độ tương tác và chạy trong CI
+### 4.1. Interactive Mode and Running in CI
 
-`docker compose exec` mặc định mở chế độ tương tác và cấp TTY, phù hợp để vào shell:
+`docker compose exec` defaults to interactive mode and allocates a TTY, suited for opening a shell:
 
 ```bash
 docker compose exec api sh
 ```
 
-Trong pipeline hoặc script không có terminal tương tác, dùng:
+In pipelines or scripts without an interactive terminal, use:
 
 ```bash
-docker compose exec -T api sh -c 'echo "Kiem tra trong container"'
+docker compose exec -T api sh -c 'echo "Checking inside container"'
 ```
 
-`-T` vô hiệu pseudo-TTY; nó không dừng container và không thay đổi service command. Khi cần vô hiệu cả input tương tác, Compose còn hỗ trợ `--interactive=false` ở các phiên bản phù hợp. Tránh lệnh hỏi đáp người dùng trong CI nếu không có cơ chế cung cấp input.
+`-T` disables pseudo-TTY; it does not stop the container and does not change the service command. When interactive input also needs disabling, Compose supports `--interactive=false` in applicable versions. Avoid interactive prompts in CI unless input is fed explicitly.
 
-### 4.2. Tùy chọn thường dùng của `exec`
+### 4.2. Common Options for `exec`
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| `-T` | Tắt TTY cho automation |
-| `-e KEY=value` | Đặt biến **cho process exec**, không thay environment của PID 1 |
-| `-u USER` | Chọn user/UID của process mới |
-| `-w DIR` | Chọn working directory cho process mới |
-| `--index N` | Chọn replica thứ N của service đã scale |
-| `-d` | Chạy command trong container ở background |
+| `-T` | Disables TTY for automation |
+| `-e KEY=value` | Sets a variable **for the exec process**, without altering PID 1's environment |
+| `-u USER` | Chooses user/UID for the new process |
+| `-w DIR` | Chooses working directory for the new process |
+| `--index N` | Selects the Nth replica of a scaled service |
+| `-d` | Runs the command inside the container in the background |
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose exec -T -u 0 api id
 ```
 
-`-u 0` chạy lệnh `id` với UID 0 trong container, chỉ nên dùng khi có mục đích quản trị cụ thể. Nó không thay đổi user mặc định của container/image.
+`-u 0` runs `id` with UID 0 inside the container, and should only be used for specific administrative purposes. It does not change the default user of the container/image.
 
-Khi scale:
+When scaled:
 
 ```bash
 docker compose ps
 docker compose exec --index 2 api sh
 ```
 
-Lệnh thứ hai chỉ phù hợp **khi service thực sự có replica 2**. Chọn đúng replica là quan trọng vì writable layer, trạng thái process và dữ liệu trong bộ nhớ của mỗi replica có thể khác nhau.
+The second command only works **when the service actually has replica 2**. Choosing the right replica matters because each replica's writable layer, process state, and in-memory data can differ.
 
-### 4.3. Một phiên exec không thể sống độc lập với container
+### 4.3. An `exec` Session Cannot Outlive the Container
 
-`exec` khởi tạo process bổ sung. Nó không thay PID 1, không sửa `Config.Cmd`/`Config.Entrypoint` và không tự chạy lại nếu container restart. Nếu PID 1 kết thúc, process exec gắn với container đó không thể tiếp tục như một dịch vụ độc lập.
+`exec` spawns an additional process. It does not replace PID 1, does not alter `Config.Cmd`/`Config.Entrypoint`, and does not restart automatically if the container restarts. If PID 1 terminates, the `exec` process tied to that container cannot continue as an independent service.
 
-Một worker hoặc scheduler dài hạn cần mô hình thành **service riêng** với command, restart policy và healthcheck/giám sát phù hợp. Đừng dựa vào `docker compose exec -d` thủ công để tạo thành phần vận hành lâu dài.
+A long-running worker or scheduler must be modeled as a **separate service** with its own command, restart policy, and healthcheck/monitoring. Do not rely on manual `docker compose exec -d` calls to create long-lived operational components.
 
-## 5. Bài thực hành có thể tái tạo: cùng service, hai container khác nhau
+## 5. Reproducible Lab: Same Service, Two Different Containers
 
-Tạo thư mục riêng, ví dụ `compose-run-exec-lab`, và tệp `compose.yaml`:
+Create a dedicated directory, e.g., `compose-run-exec-lab`, and a `compose.yaml` file:
 
 ```yaml
 name: compose-run-exec-lab
@@ -278,9 +278,9 @@ volumes:
   lab_data: {}
 ```
 
-Service `app` giữ container chính chạy bằng `sleep 3600` để tiện quan sát; image Alpine có `sh`, `hostname` và `cat`. Cả container chính và one-off có thể dùng cùng named volume `lab_data`. Healthcheck chỉ kiểm tra thư mục mount `/data` tồn tại, **không đại diện cho độ sẵn sàng của API hoặc database thật**.
+Service `app` keeps the main container running via `sleep 3600` for convenient observation; the Alpine image includes `sh`, `hostname`, and `cat`. Both the main container and one-off containers can use the same named volume `lab_data`. The healthcheck only verifies that the `/data` mount directory exists and **does not represent the readiness of a real API or database**.
 
-### Bước 1 — Kiểm tra cấu hình và khởi động service
+### Step 1 — Validate Config and Start the Service
 
 ```bash
 docker compose config --quiet
@@ -289,9 +289,9 @@ docker compose ps
 docker compose ps -q app
 ```
 
-`docker compose ps -q app` trả về ID của container chính. Lưu lại ID này để đối chiếu; nếu image chưa tải, `up` có thể pull qua registry. Sau hơn một giờ, `sleep` có thể kết thúc và bạn cần `docker compose up -d app` để khởi động lại trước khi `exec`.
+`docker compose ps -q app` returns the main container's ID. Save this ID for comparison; if the image is not cached yet, `up` can pull it from the registry. After more than an hour, `sleep` may finish and you would need `docker compose up -d app` to restart it before `exec`.
 
-### Bước 2 — `exec` trong container chính
+### Step 2 — `exec` Inside the Main Container
 
 ```bash
 docker compose exec -T app hostname
@@ -299,9 +299,9 @@ docker compose exec -T app sh -c 'echo from-exec >> /data/events.log'
 docker compose exec -T app cat /data/events.log
 ```
 
-Kỳ vọng: `hostname` hiển thị danh tính của container chính; `cat` in `from-exec`. Sau các lệnh này, ID từ `docker compose ps -q app` **không đổi**, vì chỉ có các process mới được tạo trong cùng container.
+Expected: `hostname` shows the main container's identity; `cat` prints `from-exec`. After these commands, the ID from `docker compose ps -q app` **remains unchanged**, because only new processes were spawned inside the same container.
 
-### Bước 3 — `run` trong container one-off
+### Step 3 — `run` in a One-Off Container
 
 ```bash
 docker compose run --rm -T app hostname
@@ -309,69 +309,69 @@ docker compose run --rm -T app sh -c 'echo from-run >> /data/events.log'
 docker compose exec -T app cat /data/events.log
 ```
 
-Kỳ vọng:
+Expected:
 
-1. `hostname` từ `run` khác hostname của `exec` trong ví dụ này (không cấu hình hostname chung), bởi `run` tạo một container khác.
-2. Container one-off biến mất sau khi command kết thúc vì có `--rm`.
-3. File `/data/events.log` hiện có cả `from-exec` và `from-run`: dù là hai container, chúng cùng mount named volume của project.
+1. `hostname` from `run` differs from `exec`'s hostname in this example (with no shared hostname configured), because `run` created a different container.
+2. The one-off container disappears after the command exits due to `--rm`.
+3. `/data/events.log` now contains both `from-exec` and `from-run`: even though they were two distinct containers, both mounted the project's named volume.
 
-Bạn vừa chứng minh **danh tính/vòng đời tách biệt** nhưng **dữ liệu mount dùng chung**. Nếu ghi tệp không nằm dưới volume, thay đổi writable layer sẽ nằm riêng trong container thực hiện thao tác.
+You have just proved **separate container identity/lifecycle** alongside **shared mounted data**. If you write a file outside the volume, changes to the writable layer stay isolated in the container that performed the write.
 
-### Bước 4 — Đối chiếu biến môi trường
+### Step 4 — Compare Environment Variables
 
 ```bash
 docker compose exec -T app printenv APP_MODE
 docker compose run --rm -T app printenv APP_MODE
 ```
 
-Cả hai dự kiến in `training`. Nếu sau này sửa `APP_MODE` trong Compose nhưng chưa recreate container chính, `run` mới có thể nhìn thấy giá trị mới trong khi `exec` vào container cũ vẫn dùng cấu hình lúc container được tạo. Đây là khác biệt do **thời điểm tạo container**.
+Both are expected to print `training`. If you later edit `APP_MODE` in Compose without recreating the main container, a new `run` can see the new value while `exec` into the old container still uses the creation-time configuration. This difference stems from **when the container was created**.
 
-### Bước 5 — Dọn tài nguyên thử nghiệm
+### Step 5 — Clean Up Lab Resources
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định dừng/xóa container và network project, nhưng **không tự xóa named volume `lab_data`**. Nếu chạy lại lab, dữ liệu `events.log` có thể vẫn tồn tại; đây là bằng chứng volume có vòng đời riêng. Chỉ xóa volume khi biết chắc dữ liệu có thể bỏ; trên stack PostgreSQL không tùy tiện dùng `down --volumes`.
+By default, `down` stops/removes project containers and networks, but **does not automatically delete the named volume `lab_data`**. If you run the lab again, `events.log` data may still exist, demonstrating that volumes have their own lifecycle. Only delete volumes when you are certain the data can be discarded; on PostgreSQL stacks, do not run `down --volumes` casually.
 
-## 6. Dữ liệu, network và cấu hình: điều gì được dùng chung?
+## 6. Data, Networks, and Configuration: What Is Shared?
 
-### 6.1. Writable layer khác named volume
+### 6.1. Writable Layer vs. Named Volume
 
-**Container writable layer** là phần file thay đổi riêng của từng container: process `exec` sửa writable layer của container đang hoạt động; process `run` sửa writable layer của container one-off. Hai writable layer **không tự đồng bộ** dù dùng cùng image.
+A **container writable layer** holds file modifications private to that container: `exec` processes modify the running container's writable layer; `run` processes modify the one-off container's writable layer. The two writable layers **do not sync automatically** even when sharing the same image.
 
-**Named volume/bind mount** là vùng dữ liệu gắn từ bên ngoài writable layer: cả container chính và container one-off có thể đọc/ghi vùng này. Ví dụ một lệnh backup trong `run --rm` ghi `/tmp/backup.sql` nhưng `/tmp` không mount: file backup có thể mất khi one-off container bị xóa. Cần ghi ra mount hoặc xuất dữ liệu đúng cách và thử đọc lại file.
+A **named volume/bind mount** is storage mounted outside the writable layer: both main and one-off containers can read/write to it. For example, if a backup command in `run --rm` writes `/tmp/backup.sql` while `/tmp` is unmounted, the backup file can be lost when the one-off container is removed. Write to a mount or export data properly and verify the file is readable.
 
-Với database, sự khác nhau còn rõ hơn: `run` một container migration mới vẫn có thể kết nối **đúng database production** qua network và credentials. Xóa container migration không tự đảo ngược schema hoặc dữ liệu đã thay đổi.
+For databases, the distinction is even clearer: running a new migration container with `run` can still connect to the **exact production database** via network and credentials. Deleting the migration container does not undo schema or data changes.
 
-### 6.2. Network và host port
+### 6.2. Networks and Host Ports
 
-Container one-off được gắn vào network theo cấu hình service, vì vậy vẫn có thể gọi `db:5432` từ mạng Compose nếu dependency hoạt động và quyền truy cập cho phép; không cần publish port ra host để container nói chuyện với container.
+A one-off container joins networks per the service configuration, so it can still reach `db:5432` over the Compose network if the dependency is up and permissions allow; publishing ports to the host is unnecessary for container-to-container communication.
 
-`exec` sử dụng network namespace của container hiện hữu. Nó không thêm ánh xạ port vào container đang chạy. Nếu cần thay `ports`, điều chỉnh Compose và dùng quy trình recreate phù hợp (thường `docker compose up -d`), sau khi cân nhắc tác động với kết nối đang phục vụ.
+`exec` uses the existing container's network namespace. It does not add port mappings to a running container. To change `ports`, edit Compose and use an appropriate recreation workflow (typically `docker compose up -d`), after weighing the impact on active connections.
 
-### 6.3. Environment và secrets
+### 6.3. Environment and Secrets
 
-- `run -e KEY=value` đặt biến cho container one-off mới, không đổi biến của container chính.
-- `exec -e KEY=value` đặt biến cho **lệnh exec**, không cập nhật environment của PID 1 hoặc image.
-- Cả hai có thể tiếp cận secrets mount, volumes và network theo cấu hình/đặc quyền của container liên quan.
-- Nếu vừa đổi `environment`, `secrets` hoặc mount trong YAML nhưng container cũ chưa recreate, `exec` vẫn thấy cấu hình hiện có, không tự cập nhật.
+- `run -e KEY=value` sets variables for the new one-off container without changing the main container's variables.
+- `exec -e KEY=value` sets variables for **the `exec` command**, without updating PID 1's or the image's environment.
+- Both can access secret mounts, volumes, and networks per the respective container's configuration/privileges.
+- If `environment`, `secrets`, or mounts were just edited in YAML without recreating the old container, `exec` still sees the existing configuration rather than auto-updating.
 
-Đừng đưa password/token thật lên command line của terminal chia sẻ hoặc CI logs. Dùng secret store hay cơ chế secrets được cấp phép của stack.
+Do not pass real passwords/tokens on the command line of shared terminals or CI logs. Use secret stores or the stack's authorized secrets mechanism.
 
-## 7. Chọn `run` hay `exec` trong các tình huống thực tế
+## 7. Choosing `run` or `exec` in Real-World Scenarios
 
-### 7.1. Migration cơ sở dữ liệu
+### 7.1. Database Migrations
 
-Ví dụ ứng dụng Python có script `manage.py` bên trong image:
+Example of a Python app with a `manage.py` script inside the image:
 
 ```bash
 docker compose run --rm api python manage.py migrate
 ```
 
-`run` tạo container mới theo cấu hình `api` và có thể truy cập **cùng database** của hệ thống. Với môi trường có dữ liệu quan trọng, cần xem lịch triển khai, khóa migration, backup và tính tương thích giữa schema mới với API đang chạy. `--rm` chỉ xóa container migration, không rollback dữ liệu.
+`run` creates a new container using `api`'s config and can access the system's **same database**. In environments with critical data, consider deployment timing, migration locks, backups, and compatibility between the new schema and the running API. `--rm` only removes the migration container; it does not roll back data.
 
-### 7.2. Debug service đang chạy
+### 7.2. Debugging a Running Service
 
 ```bash
 docker compose ps -a
@@ -379,63 +379,63 @@ docker compose logs --tail=100 api
 docker compose exec -T api sh -c 'pwd; ls -la'
 ```
 
-`exec` phù hợp nếu bạn muốn quan sát chính xác filesystem/môi trường của container API đang hoạt động. Nếu image không có shell (một số image tối giản), sử dụng executable hiện có, logs hoặc công cụ debug khác. Nếu service đã `exited`, bạn không thể `exec` vào container đang dừng; trước hết phân tích logs, exit code, dependency và cân nhắc `run` cho tác vụ chẩn đoán không cần tiến trình server.
+`exec` fits when you want to inspect the exact filesystem/environment of the active API container. If the image lacks a shell (some minimal images), use an available executable, logs, or other debugging tools. If the service has `exited`, you cannot `exec` into a stopped container; first analyze logs, exit code, and dependencies, and consider `run` for diagnostic tasks that do not need the server process.
 
-### 7.3. Test tích hợp trong CI
+### 7.3. Integration Testing in CI
 
-Ví dụ pipeline có service `test` đóng gói script test:
+Example pipeline with a `test` service packaging test scripts:
 
 ```bash
 docker compose up -d db
 docker compose run --rm -T test sh -c './run-tests.sh'
 ```
 
-Ví dụ giả định script có trong image và service `db` đã cấu hình hợp lệ. `-T` tránh lỗi terminal ở CI; `--rm` dọn container test sau khi kết thúc. Runner nên có project/database test riêng vì container test có thể thay đổi database hoặc volume dù được xóa.
+This example assumes the script exists in the image and `db` is validly configured. `-T` avoids terminal errors in CI; `--rm` cleans up the test container afterward. Runners should use isolated test projects/databases because test containers can modify databases or volumes even when removed.
 
-**Lưu ý sẵn sàng:** `up -d db` không bảo đảm DB đã nhận được kết nối. Dùng healthcheck/`depends_on.condition: service_healthy` hoặc cơ chế chờ phù hợp trước khi thực thi test. Một job chạy sai sẽ trả exit code lỗi; CI nên để exit code này quyết định pass/fail.
+**Readiness note:** `up -d db` does not guarantee the DB accepts connections yet. Use healthchecks/`depends_on.condition: service_healthy` or appropriate wait logic before executing tests. A failing job returns a non-zero exit code; CI should let that exit code determine pass/fail.
 
-### 7.4. Quản trị production và dữ liệu bền vững
+### 7.4. Production Administration and Persistent Data
 
-`exec` có thể sửa trực tiếp container đang phục vụ traffic. `run` có thể tạo instance thứ hai cùng đọc/ghi database, volume, queue hoặc service bên ngoài. **Cả hai có thể ảnh hưởng hệ thống thực**. Chỉ chạy lệnh quản trị sau khi xác nhận project/context, endpoint DB, trạng thái backup, quyền thay đổi và khả năng rollback nghiệp vụ.
+`exec` can directly alter a container serving live traffic. `run` can spawn a second instance concurrently reading/writing databases, volumes, queues, or external services. **Both can affect live systems.** Run administrative commands only after verifying project/context, DB endpoints, backup state, change authorization, and business rollback options.
 
-Tránh dùng `exec -d` như cách triển khai một worker dài hạn: khi container khởi động lại, process exec không tự được tạo lại. Hãy khai báo worker riêng trong Compose với `command`, healthcheck và restart policy phù hợp.
+Avoid using `exec -d` to deploy a long-lived worker: when the container restarts, the `exec` process is not recreated automatically. Declare a dedicated worker service in Compose with appropriate `command`, healthcheck, and restart policy.
 
-## 8. Chẩn đoán sự cố điển hình
+## 8. Diagnosing Typical Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `service "api" is not running` khi `exec` | Chưa khởi động, PID 1 đã thoát, container crash/restart | `docker compose ps -a`, `docker compose logs api`; chỉ `up` khi phù hợp |
-| `exec: "bash": executable file not found` | Image chỉ có `sh` hoặc không chứa shell | Chọn executable thật có trong image |
-| `run` tạo container khác dù service đang running | Hành vi đúng của `run` | Dùng `exec` nếu mục đích là vào container hiện tại |
-| `run --rm` xong mất file tạm | File ghi vào writable layer của one-off bị xóa | Ghi ra volume/bind mount và kiểm tra đường dẫn |
-| `run --rm` xong database vẫn bị thay đổi | DB/volume nằm ngoài container | Backup, cân nhắc migration và rollback nghiệp vụ |
-| `run --service-ports` báo cổng bị chiếm | `up` hoặc process khác đã publish host port | Không publish khi không cần; hoặc đổi `-p` |
-| `run` tự khởi động DB/cache | Service có dependency | Xem `depends_on`; `--no-deps` nếu task không cần chúng |
-| `exec` thấy biến cũ sau khi sửa YAML | Container chưa recreate | Kiểm tra `docker compose config`; cập nhật/recreate bằng `up -d` khi phù hợp |
-| `exec` lỗi TTY trong CI | Không có terminal tương tác | Thêm `-T` |
-| `exec sh -c '...'` chạy sai | Host shell hoặc container shell xử lý quote khác dự kiến | Kiểm tra đối số, escape; dùng script rõ ràng khi phức tạp |
-| Lệnh `exec -d` mất sau khi restart | Exec process không được restart cùng container | Tạo service/job quản lý vòng đời riêng |
-| Thao tác nhầm replica | Service có nhiều container | `docker compose ps` và `exec --index N` |
+| `service "api" is not running` on `exec` | Never started, PID 1 exited, container crashed/restarting | `docker compose ps -a`, `docker compose logs api`; run `up` only when appropriate |
+| `exec: "bash": executable file not found` | Image only has `sh` or has no shell | Pick an executable actually present in the image |
+| `run` creates a different container even though service is running | Expected behavior of `run` | Use `exec` if the goal is entering the existing container |
+| Temp file vanished after `run --rm` | File written to one-off writable layer was deleted | Write to a volume/bind mount and verify the path |
+| Database changed even after `run --rm` finished | DB/volume lives outside the container | Back up, account for migrations and business rollback |
+| `run --service-ports` reports port occupied | `up` or another process already published host port | Do not publish when unneeded; or change `-p` |
+| `run` starts DB/cache unexpectedly | Service has dependencies | Check `depends_on`; use `--no-deps` if the task does not need them |
+| `exec` sees old variables after YAML edit | Container not recreated yet | Check `docker compose config`; update/recreate with `up -d` when appropriate |
+| `exec` TTY error in CI | No interactive terminal | Add `-T` |
+| `exec sh -c '...'` behaves unexpectedly | Host shell or container shell quotes parsed differently than expected | Check arguments and escaping; use an explicit script when complex |
+| `exec -d` command disappears after restart | Exec process is not restarted with container | Create a dedicated service/job managing its own lifecycle |
+| Acted on wrong replica | Service has multiple containers | `docker compose ps` and `exec --index N` |
 
-### Quy trình chọn hướng xử lý
+### Decision Flow for Choosing an Approach
 
 ```text
-Cần làm việc với service?
+Need to work with a service?
   |
-  +-- Muốn kiểm tra/chỉnh trạng thái container đang chạy?
+  +-- Want to inspect/adjust a running container's state?
   |       |
-  |       +-- Có container running? -- Có --> docker compose exec SERVICE COMMAND
-  |       |                         |
-  |       |                         +-- Không --> ps -a / logs trước, sửa lỗi khởi động
+  |       +-- Container running? -- Yes --> docker compose exec SERVICE COMMAND
+  |       |                       |
+  |       |                       +-- No --> ps -a / logs first, fix startup error
   |
-  +-- Muốn chạy một task riêng (test, migration, shell one-off)?
+  +-- Want to run a separate task (test, migration, one-off shell)?
           |
           +-- docker compose run --rm [-T] SERVICE COMMAND
-          +-- Kiểm tra dependency, dữ liệu dùng chung và quyền
-          +-- Chỉ publish ports khi thật sự cần
+          +-- Check dependencies, shared data, and permissions
+          +-- Publish ports only when truly needed
 ```
 
-Nếu cần mở rộng chẩn đoán, sử dụng:
+To expand diagnostics, use:
 
 ```bash
 docker compose config --quiet
@@ -444,44 +444,44 @@ docker compose logs --tail=100
 docker compose images
 ```
 
-Các lệnh này giúp tách lỗi cấu hình, lỗi container đã dừng, image và runtime. Không dùng `exec` để “cứu” một PID 1 đã chết; nó không tồn tại độc lập với vòng đời container.
+These commands separate configuration errors, stopped container issues, images, and runtime errors. Do not use `exec` to “rescue” a dead PID 1; it cannot exist independently of the container lifecycle.
 
-## 9. So sánh thêm các lệnh quản lý vòng đời
+## 9. Further Comparison of Lifecycle Management Commands
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 |---|---|
-| `docker compose up -d` | Tạo/khởi động service, có thể recreate container khi cấu hình hoặc image thay đổi |
-| `docker compose start` | Chỉ khởi động container đã được tạo nhưng đang dừng |
-| `docker compose stop` | Dừng container, giữ lại để có thể start |
-| `docker compose restart` | Restart container hiện tại; không áp tất cả thay đổi mới trong Compose như môi trường |
-| `docker compose run --rm SERVICE COMMAND` | Tạo one-off container, chạy task, xóa container khi xong |
-| `docker compose exec SERVICE COMMAND` | Tạo thêm process trong container service đang chạy |
-| `docker compose down` | Dừng/xóa container và network project; named volumes giữ lại theo mặc định |
+| `docker compose up -d` | Creates/starts services, can recreate containers when configuration or images change |
+| `docker compose start` | Only starts previously created containers that are currently stopped |
+| `docker compose stop` | Stops containers while keeping them so they can be started again |
+| `docker compose restart` | Restarts current containers; does not apply all new Compose edits like environment variables |
+| `docker compose run --rm SERVICE COMMAND` | Creates a one-off container, runs the task, deletes container when done |
+| `docker compose exec SERVICE COMMAND` | Spawns an additional process inside a running service container |
+| `docker compose down` | Stops/removes containers and project networks; named volumes kept by default |
 
-Trong môi trường dùng chung, lệnh cấp project như `up`/`down` có thể ảnh hưởng nhiều service. Luôn kiểm tra đúng thư mục, tên project và Docker context trước khi thao tác; dùng project riêng cho thí nghiệm để tránh ảnh hưởng stack khác.
+In shared environments, project-level commands like `up`/`down` can affect multiple services. Always verify directory, project name, and Docker context before acting; use dedicated projects for experiments to avoid affecting other stacks.
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-- [ ] Tôi biết service nào và container của service đang ở trạng thái gì (`docker compose ps -a`).
-- [ ] Tôi cần **container mới** cho job (`run`) hay **process trong container đang chạy** (`exec`)?
-- [ ] Với `run`, tôi đã cân nhắc `--rm`, các dependency và host ports.
-- [ ] Với `exec`, container đang running, executable tồn tại và replica được chọn đúng.
-- [ ] Trong CI, tôi dùng `-T` khi không cần TTY và xử lý exit code của job.
-- [ ] Tôi hiểu writable layer khác volume/bind mount/database; không coi `--rm` là xóa mọi thay đổi.
-- [ ] Tôi biết container hiện có không tự nhận các thay đổi `compose.yaml` nếu chưa recreate.
-- [ ] Tôi biết xem `ps`, `logs`, `config` và dọn đúng tài nguyên bài tập.
+- [ ] I know which service and what state its containers are in (`docker compose ps -a`).
+- [ ] Do I need a **new container** for a job (`run`) or a **process inside a running container** (`exec`)?
+- [ ] With `run`, I considered `--rm`, dependencies, and host ports.
+- [ ] With `exec`, the container is running, the executable exists, and the right replica is selected.
+- [ ] In CI, I use `-T` when no TTY is needed and handle job exit codes.
+- [ ] I understand writable layers differ from volumes/bind mounts/databases; I do not treat `--rm` as undoing all changes.
+- [ ] I know existing containers do not auto-adopt `compose.yaml` edits without recreation.
+- [ ] I know how to inspect `ps`, `logs`, `config` and properly clean up lab resources.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Đã có `docker compose up -d api`. Vì sao `docker compose run --rm api python manage.py migrate` không chạy lệnh **bên trong container API đang phục vụ**?
-2. Nếu `api` đã `exited`, `exec` có hoạt động không? Nên kiểm tra bước nào trước khi chạy command chẩn đoán?
-3. Vì sao `run --rm` có thể làm đổi dữ liệu PostgreSQL kể cả khi container one-off đã biến mất?
-4. Vì sao `run --service-ports` có thể gây xung đột cổng trong khi `run` mặc định không publish?
-5. Tại sao `exec` vào container cũ có thể thấy `APP_MODE` cũ sau khi file Compose được sửa?
-6. Vì sao nên thêm `-T` cho `docker compose exec` và `docker compose run` trong script CI?
-7. Một background worker cần chạy liên tục và nhận tín hiệu dừng nên là service Compose riêng hay một lệnh `exec -d` thủ công? Vì sao?
+1. `docker compose up -d api` is already running. Why does `docker compose run --rm api python manage.py migrate` not run **inside the serving API container**?
+2. If `api` has `exited`, does `exec` work? Which step should come before running diagnostic commands?
+3. Why can `run --rm` still modify PostgreSQL data even after the one-off container disappears?
+4. Why can `run --service-ports` cause a port conflict while `run` does not publish by default?
+5. Why might `exec` into an old container still show an old `APP_MODE` after the Compose file was edited?
+6. Why should `-T` be added to `docker compose exec` and `docker compose run` in CI scripts?
+7. Should a background worker that runs continuously and handles stop signals be a separate Compose service or a manual `exec -d` command? Why?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker Compose CLI — run](https://docs.docker.com/reference/cli/docker/compose/run/)
 - [Docker Compose CLI — exec](https://docs.docker.com/reference/cli/docker/compose/exec/)
@@ -489,8 +489,8 @@ Trong môi trường dùng chung, lệnh cấp project như `up`/`down` có th�
 - [Docker Compose CLI — start](https://docs.docker.com/reference/cli/docker/compose/start/)
 - [Docker Compose CLI — down](https://docs.docker.com/reference/cli/docker/compose/down/)
 - [Docker Compose — FAQ: up, run, start](https://docs.docker.com/compose/support-and-feedback/faq/)
-- [Docker Compose — Startup order, depends_on và healthchecks](https://docs.docker.com/compose/how-tos/startup-order/)
+- [Docker Compose — Startup order, depends_on and healthchecks](https://docs.docker.com/compose/how-tos/startup-order/)
 - [Docker Engine CLI — docker container exec](https://docs.docker.com/reference/cli/docker/container/exec/)
 - [Compose file reference — services](https://docs.docker.com/reference/compose-file/services/)
 
-**Điểm cốt lõi:** `run` tạo **container mới** để chạy một tác vụ; `exec` tạo **process mới** trong **container đang chạy**. Khi lựa chọn, hãy xác định container nào đang được dùng, dữ liệu nằm ở đâu và vòng đời nào kết thúc khi command hoàn thành.
+**Core takeaway:** `run` creates a **new container** to run a task; `exec` spawns a **new process** inside a **running container**. When choosing, identify which container is being used, where data resides, and which lifecycle ends when the command completes.

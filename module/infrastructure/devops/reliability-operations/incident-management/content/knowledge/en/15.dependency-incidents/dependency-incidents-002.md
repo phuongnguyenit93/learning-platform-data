@@ -1,605 +1,605 @@
-# Phân biệt lỗi nhà cung cấp với lỗi tích hợp của ứng dụng
+# Distinguishing Provider Failures from Application Integration Failures
 
-> **Chương:** Sự cố phụ thuộc  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Dependency Incidents  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Lúc 09:08, người mua không thể hoàn tất thanh toán trả trước. Dashboard của Checkout ghi nhiều lỗi **504 Gateway Timeout** và log của Payment Adapter có thông điệp “upstream request timeout”. Một kỹ sư đề xuất chuyển toàn bộ thanh toán sang nhà cung cấp B vì cho rằng nhà cung cấp A bị lỗi. Tuy nhiên trang trạng thái của A vẫn hiển thị bình thường; vài phút trước đó đội ứng dụng đã giảm timeout của SDK và đổi cấu hình kết nối qua egress gateway. Đồng thời một số khách phản ánh đã bị trừ tiền nhưng chưa nhận mã đơn.
+**Opening scenario.** At 09:08, buyers cannot complete prepaid payments. Checkout's dashboard logs numerous **504 Gateway Timeout** errors, and Payment Adapter logs show “upstream request timeout.” An engineer proposes routing all payments to provider B, assuming provider A is down. However, A's status page still shows normal; a few minutes earlier the application team shortened the SDK timeout and changed connection settings to route through an egress gateway. Meanwhile, several customers report being charged without receiving an order code.
 
-Trong tình huống này, **timeout trên đường gọi nhà cung cấp không tự chứng minh nhà cung cấp gây ra lỗi**. Timeout có thể phát sinh do DNS, kết nối mạng, TLS, proxy, client timeout budget, connection pool, SDK, retry, quota, phản hồi bị mất hoặc xử lý phía nhà cung cấp chậm. Một giao dịch còn có thể **được chấp thuận ở nhà cung cấp nhưng phản hồi không tới ứng dụng**, làm quyết định retry/chuyển provider trở nên nguy hiểm.
+In this situation, **a timeout on the path calling a provider does not automatically prove the provider caused the failure**. Timeouts can arise from DNS, network connectivity, TLS, proxies, client timeout budgets, connection pools, SDKs, retries, quotas, lost responses, or slow provider-side processing. A transaction may even have been **approved at the provider while the response never reached the application**, making decisions to retry or switch providers dangerous.
 
-Trong học phần **DEVOPS_INCIDENT_MANAGEMENT**, mục đích không phải tìm một bên để quy trách nhiệm mà là **nhanh chóng xác định điểm gây suy giảm, bảo vệ kết quả người dùng và chọn biện pháp an toàn**. Đội cần tuyên bố và phân cấp sự cố theo tác động, tổ chức Incident Command khi cần, điều tra bằng chứng độc lập, giảm thiểu, xác nhận khôi phục, truyền thông trung thực và đưa phát hiện vào postmortem không đổ lỗi.
+In **DEVOPS_INCIDENT_MANAGEMENT**, the goal is not to find someone to blame, but to **quickly pinpoint the point of degradation, protect user outcomes, and choose safe interventions**. The team must declare and classify the incident by impact, establish Incident Command when needed, investigate using independent evidence, mitigate safely, verify recovery, communicate honestly, and feed findings into a blameless postmortem.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt **lỗi nền tảng nhà cung cấp**, **lỗi đường kết nối**, **lỗi cấu hình/tài khoản**, **lỗi SDK/adapter** và **lỗi xử lý nghiệp vụ ở ứng dụng**.
-2. Tách rõ **nơi lỗi được quan sát** khỏi **nơi lỗi khởi phát hoặc được khuếch đại**.
-3. Phân tích 4xx, 429, 5xx, timeout, lỗi TLS/DNS, webhook và kết quả nghiệp vụ mà không quy kết sai chỉ từ mã trạng thái.
-4. Thu thập tín hiệu phía consumer, network, nhà cung cấp và hành trình người dùng, bao gồm tính mới/độ phủ của dữ liệu.
-5. Thiết kế kiểm tra so sánh có kiểm soát theo region, version, tenant, endpoint, cohort và account mà không tạo tác dụng phụ nguy hiểm.
-6. Nhận diện timeout **trạng thái giao dịch chưa rõ**, chống retry/charge trùng bằng idempotency và đối soát.
-7. Huy động đúng service owner, integration owner, platform/network, security/data owner và vendor liaison; lập yêu cầu hỗ trợ có bằng chứng.
-8. Chọn giảm thiểu, thông báo và điều kiện recovered theo tác động người dùng và dữ liệu thay vì trạng thái provider đơn thuần.
+1. Distinguish **provider platform failures**, **connectivity path failures**, **configuration/account failures**, **SDK/adapter failures**, and **application business-logic handling failures**.
+2. Clearly separate **where an error is observed** from **where it originated or was amplified**.
+3. Analyze 4xx, 429, 5xx, timeouts, TLS/DNS errors, webhooks, and business outcomes without misattributing based solely on status codes.
+4. Collect signals across consumer, network, provider, and user-journey layers, including data freshness and coverage.
+5. Design controlled comparisons across region, version, tenant, endpoint, cohort, and account without introducing dangerous side effects.
+6. Recognize **unknown transaction state** timeouts and prevent duplicate retries/charges using idempotency and reconciliation.
+7. Mobilize the right service owners, integration owners, platform/network teams, security/data owners, and vendor liaisons; file evidence-backed support requests.
+8. Select mitigations, communications, and recovery criteria based on user and data impact rather than provider status alone.
 
-## 1. Hai câu hỏi khác nhau: “Ai vận hành?” và “Lỗi nằm ở đâu?”
+## 1. Two different questions: “Who operates it?” and “Where is the fault?”
 
-Khi một ứng dụng gọi API bên ngoài, có ít nhất hai câu hỏi cần tách:
+When an application calls an external API, at least two questions must be separated:
 
-- **Ranh giới trách nhiệm:** Thành phần nào do nhà cung cấp vận hành, thành phần nào do tổ chức tự viết/cấu hình, phần nào là trách nhiệm chia sẻ?
-- **Vị trí và cơ chế suy giảm:** Phần nào đang phát sinh sai lệch, điều kiện nào kích hoạt và lỗi có lan rộng qua các cơ chế nội bộ không?
+- **Boundary of responsibility:** Which components are operated by the provider, which are custom-written/configured by our organization, and which are shared responsibility?
+- **Location and mechanism of degradation:** Which part is generating the deviation, what conditions triggered it, and is the failure spreading through internal mechanisms?
 
-Ví dụ doanh nghiệp gọi một API thanh toán bên ngoài qua adapter tự phát triển. **Payment Provider** là phụ thuộc ngoài, nhưng **SDK/config, timeout budget, retry policy, idempotency mapping và cách ghi Order Database** nằm trong phạm vi tích hợp của doanh nghiệp. Cùng một triệu chứng “payment timeout” có thể do bất kỳ lớp nào trong chuỗi.
+For example, a business calls an external payment API through an internally developed adapter. **Payment Provider** is an external dependency, yet **SDK/config, timeout budgets, retry policies, idempotency mapping, and Order Database persistence** sit inside the company's integration scope. The exact same “payment timeout” symptom can originate at any layer in the chain.
 
-| Nhận định thường nghe | Điều nhận định đó thực sự chứng minh | Điều chưa chứng minh |
+| Commonly heard statement | What it actually proves | What it does NOT prove |
 | --- | --- | --- |
-| “Call tới PSP trả 504” | Có thành phần trên đường request trả 504 hoặc ứng dụng quy đổi lỗi thành 504 | Bản thân PSP tạo ra 504 hay bị lỗi |
-| “Trang trạng thái PSP xanh” | Provider chưa công bố outage tương ứng ở cấp nó công bố | Endpoint, tenant, account hoặc vùng mình dùng chắc chắn khỏe |
-| “Cả Checkout và Subscription đều lỗi” | Có tương quan tác động liên sản phẩm | Nguyên nhân là vendor, thay vì adapter, quota hoặc egress dùng chung |
-| “Rollback SDK thì tỷ lệ lỗi giảm” | Có bằng chứng quan trọng về hiệu ứng thay đổi trong điều kiện quan sát | Mọi lỗi trước đó đều thuộc SDK, không còn giao dịch tồn |
-| “Provider xác nhận đã xử lý request” | Provider có bản ghi một request theo reference | Order, fulfillment và trạng thái khách hàng bên mình đã đúng |
+| “Calls to PSP returned 504” | Some component on the request path returned 504 or the app mapped an error to 504 | Whether the PSP itself generated 504 or is broken |
+| “PSP status page is green” | The provider has not published a matching outage at the level they report | That our specific endpoint, tenant, account, or region is healthy |
+| “Both Checkout and Subscription are failing” | There is cross-product correlated impact | That the vendor is the cause rather than a shared adapter, quota, or egress |
+| “Rolling back the SDK lowered the error rate” | Strong evidence of the change's effect under observed conditions | That all prior errors were SDK bugs or no pending transactions remain |
+| “Provider confirmed it processed the request” | Provider has a record of a request under that reference | That our order, fulfillment, and customer-facing state are accurate |
 
-**Nguyên tắc:** Quy trách nhiệm vận hành phải dựa trên **dữ kiện và ranh giới thực tế**, không dùng từ “external” làm lời kết luận nguyên nhân. Trong incident, nên nói “**nghi vấn lỗi ở đường gọi PSP-A; đang phân biệt provider, egress và adapter**” thay vì thông báo ngay “PSP-A đang bị sự cố”.
+**Principle:** Operational attribution must rest on **facts and actual boundaries**; never treat the word “external” as a root-cause conclusion. During an incident, say “**suspected fault on the PSP-A call path; currently distinguishing provider, egress, and adapter**” rather than immediately announcing “PSP-A is having an outage.”
 
-## 2. Mô hình nhiều lớp của một giao dịch tích hợp
+## 2. Multi-layer model of an integrated transaction
 
-Để phân biệt lỗi, cần mô tả **đường đi đầy đủ** từ ý định của người dùng tới kết quả nghiệp vụ.
+To isolate faults, map the **complete path** from user intent to business outcome.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / client"] --> E["Edge / API Gateway"]
-    E --> A["Ứng dụng nghiệp vụ"]
+    U["User / client"] --> E["Edge / API Gateway"]
+    E --> A["Business application"]
     A --> D["Adapter / SDK"]
     D --> P["Proxy / Egress"]
     P --> N["DNS + TLS + Network"]
-    N --> V["API nhà cung cấp"]
-    V --> VP["Xử lý / ledger bên nhà cung cấp"]
-    A --> DB["Dữ liệu/đơn hàng nội bộ"]
+    N --> V["Provider API"]
+    V --> VP["Provider processing / ledger"]
+    A --> DB["Internal data / orders"]
     V -.->|"Callback / webhook"| W["Webhook receiver"]
     W --> DB
-    DB --> O["Kết quả nghiệp vụ cho người dùng"]
+    DB --> O["Business outcome for user"]
 ~~~
 
-Sơ đồ minh họa đường yêu cầu/luồng dữ liệu, **không phải một đồ thị phụ thuộc chỉ có một loại cạnh**. Webhook có thể tới sau phản hồi ban đầu và đi qua đường mạng/kiểm soát khác. Trong hệ thống thật còn có auth, token signing, queue, transaction outbox, fraud checks và nguồn đối soát.
+This diagram illustrates the request/data flow, **not a single-edge-type dependency graph**. Webhooks may arrive after the initial response and travel over different network/control paths. Real systems also involve auth, token signing, queues, transaction outboxes, fraud checks, and reconciliation sources.
 
-### 2.1. Bảng truy trách nhiệm theo lớp
+### 2.1. Layer-by-layer responsibility table
 
-| Lớp | Do ai thường quản lý? | Ví dụ lỗi | Bằng chứng và phép phân biệt |
+| Layer | Typically managed by | Failure examples | Evidence and discriminators |
 | --- | --- | --- | --- |
-| **Client / business API** | Product/service owner nội bộ | Request không đúng, validation, retry người dùng | Journey SLI, request ID, version/cohort, business result |
-| **Adapter / SDK** | Integration owner nội bộ | Serializer, timeout, parser, mapping exception, sai idempotency | Adapter error origin, deploy/version, structured spans, unit/contract test |
-| **Proxy / egress** | Platform/network owner hoặc managed responsibility | Egress blocked, NAT exhaustion, connection reset | Gateway telemetry, route, source IP, region, pool metrics |
-| **DNS / TLS / network** | Kết hợp internal/network/provider | DNS lỗi, cert chain, SNI mismatch, handshake timeout | Resolver metrics, TLS error class, endpoint, network reachability |
-| **Auth/quota/account config** | Tài khoản của doanh nghiệp và policy provider | Token sai/hết hạn, 401/403, 429, quota tenant | Auth error category, credential rotation time, quota & account metrics |
-| **Provider front door** | Nhà cung cấp | API 5xx, service throttling, endpoint outage | Response headers/IDs, provider metrics/status/support xác nhận |
-| **Provider backend** | Nhà cung cấp | Xử lý chậm hoặc transaction commit chưa đồng bộ | Provider transaction reference, ledger/query status, vendor incident |
-| **Callback/webhook** | Provider phát, ứng dụng nhận và xử lý | Callback gửi trễ, signature verify lỗi, consumer chết | Delivery attempts, receiver logs, signature/clock checks, queue lag |
-| **Internal persistence** | Ứng dụng và data owner | Commit lỗi, transaction mapping sai, thiếu record | DB commit log, invariants, idempotency & reconciliation |
+| **Client / business API** | Internal product/service owner | Malformed requests, validation, user retries | Journey SLIs, request IDs, version/cohort, business result |
+| **Adapter / SDK** | Internal integration owner | Serializer, timeout, parser, mapping exceptions, bad idempotency | Adapter error origin, deploy/version, structured spans, unit/contract tests |
+| **Proxy / egress** | Platform/network owner or managed responsibility | Egress blocked, NAT exhaustion, connection reset | Gateway telemetry, routes, source IPs, regions, pool metrics |
+| **DNS / TLS / network** | Combined internal/network/provider | DNS failures, cert chain, SNI mismatch, handshake timeout | Resolver metrics, TLS error class, endpoints, network reachability |
+| **Auth/quota/account config** | Company account and provider policy | Invalid/expired tokens, 401/403, 429, tenant quota | Auth error category, credential rotation time, quota & account metrics |
+| **Provider front door** | Provider | API 5xx, service throttling, endpoint outage | Response headers/IDs, provider metrics/status/support confirmation |
+| **Provider backend** | Provider | Slow processing or asynchronous transaction commit | Provider transaction reference, ledger/query status, vendor incident |
+| **Callback/webhook** | Provider emits, application receives and processes | Delayed callbacks, signature verification failure, dead consumer | Delivery attempts, receiver logs, signature/clock checks, queue lag |
+| **Internal persistence** | Application and data owner | Failed commit, wrong transaction mapping, missing record | DB commit logs, invariants, idempotency & reconciliation |
 
-**Một số lớp có nhiều chủ sở hữu.** Ví dụ Cloud NAT là dịch vụ managed nhưng config, quota và cách consumer sử dụng do nội bộ phụ trách. Vì vậy catalog cần ghi **vendor owner**, **integration owner** và **shared platform owner** riêng, cùng đường trực hiện hành.
+**Some layers have multiple owners.** For instance, Cloud NAT is a managed service, yet its configuration, quotas, and consumer usage patterns are internally owned. The catalog should therefore list **vendor owner**, **integration owner**, and **shared platform owner** separately alongside live on-call routes.
 
-### 2.2. Nơi báo lỗi không nhất thiết là nơi gây lỗi
+### 2.2. Where an error is reported is not necessarily where it was caused
 
-Nếu backend của provider chậm, adapter có thể timeout và tự trả 503 cho Checkout. Nếu adapter dùng timeout quá ngắn, provider khỏe vẫn bị biến thành “upstream failure”. Nếu network cắt kết nối **sau khi provider commit**, client ghi timeout dù giao dịch đã thành công. Nếu Order Database không commit, người dùng không có đơn dù provider đã chấp thuận.
+If the provider backend is slow, the adapter may time out and emit 503 to Checkout. If the adapter uses too short a timeout, a healthy provider is turned into an “upstream failure.” If the network drops the connection **after the provider commits**, the client logs a timeout even though the transaction succeeded. If Order Database fails to commit, the user has no order even though the provider approved payment.
 
-Do đó, ghi ít nhất ba thông tin:
+Therefore, record at least three facts:
 
-1. **Observation point:** Ai nhìn thấy lỗi — client, gateway, adapter hay provider?
-2. **Error origin (nếu xác minh được):** Ai tạo status/exception hoặc đóng kết nối?
-3. **Business outcome:** Yêu cầu cuối cùng được xử lý đúng, sai, trễ hay **chưa rõ**?
+1. **Observation point:** Who saw the error—client, gateway, adapter, or provider?
+2. **Error origin (if verifiable):** Who generated the status/exception or closed the connection?
+3. **Business outcome:** Did the final operation end up correct, failed, delayed, or **unknown**?
 
-Không ép một mã HTTP thành kết quả nghiệp vụ cuối cùng nếu có nhiều bước commit.
+Do not collapse a single HTTP status code into the final business outcome when multiple commit steps exist.
 
-## 3. Lỗi nhà cung cấp thực sự có thể xuất hiện như thế nào?
+## 3. How do actual provider-side failures manifest?
 
-Một **provider-side incident** là sự suy giảm ở khả năng mà bên ngoài cung cấp/vận hành, không nhất thiết được thông báo trên status page ngay lập tức. Có thể gặp:
+A **provider-side incident** is a degradation in a capability operated externally, not necessarily announced on a status page right away. Common manifestations include:
 
-- API endpoint trả 5xx hoặc timeout tăng tại một vùng/tenant.
-- Provider backend hoặc storage bị quá tải, transaction status query chậm.
-- Quota/throttling từ chính nền tảng provider thay đổi hoặc suy giảm khả năng phục vụ.
-- Webhook/callback delivery của provider bị trễ hoặc hỏng.
-- Một phương thức thanh toán, tuyến ngân hàng hoặc sản phẩm con bị lỗi trong khi API khác vẫn khỏe.
-- Provider phát hành certificate/API version mới không tương thích với cam kết trước đó; đây có thể là thay đổi bên ngoài, nhưng tích hợp cũng cần xem khả năng xử lý tương thích.
-- Một phụ thuộc **bên trong provider** gặp lỗi mà tổ chức mình không quan sát trực tiếp.
+- An API endpoint returns 5xx or elevated timeouts in a specific region/tenant.
+- Provider backend or storage becomes overloaded, slowing transaction status queries.
+- Quotas/throttling from the provider's own platform change or capacity degrades.
+- Provider webhook/callback delivery lags or breaks.
+- One payment method, bank rail, or sub-product fails while other APIs stay healthy.
+- The provider ships an incompatible certificate/API version violating prior commitments; this is an external change, though the integration must also check compatibility handling.
+- An **internal dependency within the provider** fails without being directly observable by your organization.
 
-Những dấu hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Giá trị chứng cứ | Giới hạn |
+| Signal | Evidentiary value | Limitations |
 | --- | --- | --- |
-| Nhiều consumer độc lập thấy cùng lỗi trên API/provider | Tăng khả năng nguyên nhân nằm ở đường chung/provider | Có thể vẫn chung mạng, DNS, credential hoặc account |
-| Vendor công bố outage đúng endpoint/region/thời điểm | Nguồn độc lập mạnh về provider-side issue | Không chứng minh mọi sự cố phía mình có cùng nguyên nhân |
-| Provider trả 5xx có request ID và log xử lý | Có cơ sở phân biệt lỗi do provider phát ra | Có thể do request/payload không hợp lệ kích hoạt bug ở provider |
-| Lỗi tồn tại từ nhiều network regions độc lập | Giảm xác suất lỗi chỉ thuộc một egress cụ thể | Các vùng có thể vẫn dùng chung account/quota |
-| Chỉ một phương thức thanh toán bị ảnh hưởng ở nhiều app | Gợi ý vấn đề trong product rail/method của provider | Cần kiểm tra mapping và routing của cùng adapter |
-| Provider query cho biết transaction accepted dù client timeout | Xác nhận trạng thái phía provider cho transaction cụ thể | Không khẳng định đơn/fulfillment bên mình hoàn tất |
+| Multiple independent consumers see the same error on the API/provider | Increases likelihood the cause lies on the shared path/provider | May still share network, DNS, credentials, or account |
+| Vendor publishes an outage matching the endpoint/region/timeframe | Strong independent source for a provider-side issue | Does not prove every error on your side shares the same cause |
+| Provider returns 5xx with a request ID and processing logs | Grounds to distinguish provider-emitted errors | Invalid requests/payloads could trigger a provider bug |
+| Errors persist across multiple independent network regions | Reduces probability of a single egress issue | Regions may still share an account/quota |
+| Only one payment method is affected across multiple apps | Suggests an issue in a provider product rail/method | Still check shared adapter mapping and routing |
+| Provider query shows transaction accepted despite client timeout | Confirms provider-side state for that specific transaction | Does not confirm your internal order/fulfillment completed |
 
-**Không có một bằng chứng đơn lẻ áp dụng cho mọi trường hợp.** Kết luận cần ghi độ chắc chắn, phạm vi và dữ kiện có thể bác bỏ giả thuyết.
+**No single piece of evidence applies in every case.** Conclusions must note confidence, scope, and facts that could falsify the hypothesis.
 
-## 4. Lỗi tích hợp ứng dụng không chỉ là “lỗi code”
+## 4. Application integration failures are not just “code bugs”
 
-**Integration-side incident** có thể bắt nguồn từ code, cấu hình, cách sử dụng API, schema, quyền, mạng, dữ liệu hay cơ chế xử lý bên trong tổ chức:
+An **integration-side incident** can stem from code, config, API usage, schemas, permissions, networking, data, or internal handling mechanisms:
 
-| Nhóm | Triệu chứng | Thay đổi/hành vi có thể liên quan |
+| Category | Symptoms | Potentially related changes/behaviors |
 | --- | --- | --- |
-| **SDK/version/serialization** | Payload bị từ chối, parse response lỗi, lỗi chỉ ở release mới | SDK upgrade, thay field/enum, content type |
-| **Timeout budget và connection management** | Nhiều timeout nhưng provider latency thực không tương ứng | Timeout quá ngắn, pool nhỏ, keepalive/HTTP2 config, resource exhaustion |
-| **Retry/idempotency** | QPS nhân lên, trùng giao dịch, provider 429 | Retry không giới hạn, không giữ key qua attempt |
-| **Credentials/IAM** | 401/403 hoặc authentication failure | Token hết hạn, sai scope, rotation, nhầm account |
-| **Quotas/account plan** | 429/throttling một tenant | Client dùng chung key, batch mới tiêu thụ hạn mức |
-| **DNS/TLS/network** | Handshake/connect failure, lỗi theo region/node | DNS cache, egress ACL, proxy, trust store, mTLS config |
-| **Request semantics** | Provider trả lỗi hợp lệ theo contract | Sai currency, timestamp, amount, locale, unsupported method |
-| **Webhook ingestion** | Provider gửi callback nhưng trạng thái nội bộ không đổi | Signature validation, endpoint 404, consumer backlog, DB commit |
-| **Application persistence** | Provider approved nhưng order chưa tạo | Transaction boundary, DB timeout, race, outbox gap |
-| **Circuit breaker/fallback** | Hầu hết request bị fail fast dù provider hồi phục | Circuit không được probe/đóng đúng, fallback không có dữ liệu |
+| **SDK/version/serialization** | Rejected payloads, response parse failures, errors only in new release | SDK upgrade, changed field/enum, content type |
+| **Timeout budget and connection management** | Many timeouts without matching provider latency | Overly short timeout, small pool, keepalive/HTTP2 config, resource exhaustion |
+| **Retry/idempotency** | QPS multiplies, duplicate transactions, provider 429 | Unbounded retries, failing to preserve key across attempts |
+| **Credentials/IAM** | 401/403 or authentication failure | Expired token, wrong scope, rotation, wrong account |
+| **Quotas/account plan** | 429/throttling for one tenant | Clients sharing keys, new batch consuming quota |
+| **DNS/TLS/network** | Handshake/connect failure, errors by region/node | DNS cache, egress ACL, proxy, trust store, mTLS config |
+| **Request semantics** | Provider returns valid contract errors | Wrong currency, timestamp, amount, locale, unsupported method |
+| **Webhook ingestion** | Provider sends callbacks but internal state stays unchanged | Signature validation, endpoint 404, consumer backlog, DB commit |
+| **Application persistence** | Provider approved yet order not created | Transaction boundaries, DB timeout, race, outbox gap |
+| **Circuit breaker/fallback** | Most requests fail fast even after provider recovers | Circuit fails to probe/close properly, fallback lacks data |
 
-**Lỗi tích hợp có thể xảy ra mà không có bản phát hành mới.** Credential hết hạn, certificate rotation, quota tăng do traffic, DNS TTL, load balancer settings hoặc thay đổi của provider có thể kích hoạt lỗi trong code hiện tại.
+**Integration failures can happen without a new deployment.** Credential expiry, certificate rotation, traffic-driven quota hits, DNS TTLs, load balancer settings, or provider changes can trigger failures in existing code.
 
-### 4.1. Tránh đổ lỗi ngược lại
+### 4.1. Avoiding reverse blame
 
-Ngay cả khi thấy adapter xử lý sai, provider có thể đã thay đổi hành vi hoặc có một incident đồng thời. Bài điều tra cần phân biệt:
+Even when an adapter clearly mishandles errors, the provider may have changed behavior or experienced a concurrent incident. Investigations should distinguish:
 
-- **Trigger:** sự kiện khởi đầu, ví dụ provider tăng latency.
-- **Amplifier:** cơ chế khuếch đại phía client, ví dụ retry storm.
-- **Latent weakness:** lỗ hổng thiết kế tồn tại trước, ví dụ không có transaction reconciliation.
-- **User outcome:** ảnh hưởng thực tế, ví dụ trả tiền nhưng không có đơn.
+- **Trigger:** the initiating event, e.g., provider latency spike.
+- **Amplifier:** client-side amplification mechanism, e.g., retry storm.
+- **Latent weakness:** pre-existing design gap, e.g., missing transaction reconciliation.
+- **User outcome:** actual impact, e.g., charged without an order.
 
-Một postmortem tốt có thể ghi **cả lỗi vendor lẫn khả năng resilience của tích hợp chưa đủ** mà không quy kết cá nhân hay biến việc tìm bên chịu trách nhiệm thành mục tiêu chính.
+A good postmortem can record **both the vendor fault and insufficient integration resilience** without blaming individuals or turning fault assignment into the primary goal.
 
-## 5. Phân loại biểu hiện theo tầng thay vì quy kết bằng một mã lỗi
+## 5. Classifying symptoms by layer rather than attributing from a single status code
 
-### 5.1. Lược đồ quan sát
+### 5.1. Observation map
 
-| Biểu hiện | Có thể là provider-side | Có thể là integration-side | Kiểm tra phân biệt ưu tiên |
+| Symptom | Potentially provider-side | Potentially integration-side | Priority discriminating checks |
 | --- | --- | --- | --- |
-| **401 Unauthorized** | Provider token service/scope policy thay đổi | Key hết hạn, sai env, token không hợp lệ | Account, auth scope, rotation, response origin |
-| **403 Forbidden** | Rule phía provider thay đổi | Role, IP allowlist, tenant mapping sai | Error subtype, policy/config history |
-| **400/422** | API contract thay đổi bất ngờ hoặc provider bug | Invalid payload, schema/enum/amount | Contract test, sanitized sample, version |
-| **404** | API endpoint biến mất hoặc routing provider lỗi | Sai URL, path, version, environment | Endpoint config, release/change history |
-| **409 Conflict** | Concurrency/idempotency rule phía provider | Duplicate request hoặc trạng thái không hợp lệ | Idempotency key, status query, contract semantics |
-| **429 Too Many Requests** | Provider throttle/incident theo quota | Client retry, quota share, burst quá mạnh | Limit headers, quota usage, per-client attempt rate |
-| **5xx** | Provider internal/service unavailable | Adapter/gateway tạo 5xx, bad request gây bug | Phân biệt response hop, provider ID, traces |
-| **504/timeout** | Provider xử lý chậm | Egress/DNS/pool/timeout budget lỗi | Thời gian DNS/connect/TLS/read, provider status |
+| **401 Unauthorized** | Provider token service/scope policy changed | Expired key, wrong env, invalid token | Account, auth scope, rotation, response origin |
+| **403 Forbidden** | Provider-side rule changed | Wrong role, IP allowlist, tenant mapping | Error subtype, policy/config history |
+| **400/422** | Unexpected API contract change or provider bug | Invalid payload, schema/enum/amount | Contract tests, sanitized sample, version |
+| **404** | API endpoint vanished or provider routing error | Wrong URL, path, version, environment | Endpoint config, release/change history |
+| **409 Conflict** | Provider concurrency/idempotency rules | Duplicate request or invalid state | Idempotency key, status query, contract semantics |
+| **429 Too Many Requests** | Provider throttling/quota incident | Client retries, shared quota, excessive burst | Limit headers, quota usage, per-client attempt rate |
+| **5xx** | Provider internal/service unavailable | Adapter/gateway generating 5xx, bad request triggering bug | Separate response hop, provider IDs, traces |
+| **504/timeout** | Slow provider processing | Egress/DNS/pool/timeout budget failure | DNS/connect/TLS/read timings, provider status |
 | **TLS error** | Provider certificate/cipher issue | Client trust store, clock, SNI, proxy intercept | Handshake class, cert chain, source/destination |
-| **Webhook không đến** | Provider delivery queue chậm | Callback URL/firewall/ACK/signature/consumer lỗi | Delivery report và receiver metrics |
-| **Business mismatch** | Provider ghi trạng thái sai hoặc delayed settlement | Mapping/DB/outbox/reconciliation lỗi | Nguồn chuẩn hai phía, transaction IDs |
+| **Webhook missing** | Slow provider delivery queue | Bad callback URL/firewall/ACK/signature/consumer | Delivery reports and receiver metrics |
+| **Business mismatch** | Provider recorded wrong state or delayed settlement | Mapping/DB/outbox/reconciliation failure | Authoritative sources on both sides, transaction IDs |
 
-**Mã 4xx thường biểu thị request không hợp lệ theo một contract**, nhưng không có quy tắc “4xx luôn lỗi ứng dụng” hoặc “5xx luôn lỗi vendor”. API và proxy khác nhau có thể đặt code khác; phải đọc tài liệu contract và biết hop nào phát response.
+**4xx codes usually indicate an invalid request under a contract**, yet there is no absolute rule that “4xx is always app error” or “5xx is always vendor error.” Different APIs and proxies assign codes differently; read the contract docs and know which hop emitted the response.
 
-### 5.2. Kiểm tra nguồn gốc mã HTTP
+### 5.2. Checking the origin of HTTP codes
 
-Giả sử client báo **504**. Thứ tự cần biết:
+Suppose a client reports **504**. Verify in order:
 
-1. Có phải **edge/load balancer của mình** trả 504 vì upstream ứng dụng chậm?
-2. Có phải **ứng dụng** tự biến exception gọi SDK thành 504?
-3. Có phải **egress proxy** timeout khi kết nối tới provider?
-4. Provider **có thật sự trả HTTP 504**, có response body/header/request ID từ provider không?
-5. Nếu không có response, đó là **timeout transport**, không nên ghi nhầm thành provider HTTP status.
+1. Did **our own edge/load balancer** emit 504 because the upstream app was slow?
+2. Did the **application itself** convert an SDK exception into a 504?
+3. Did the **egress proxy** time out connecting to the provider?
+4. Did the provider **actually return HTTP 504**, with a provider response body/headers/request ID?
+5. If there was no response, it is a **transport timeout** and should not be mislabeled as a provider HTTP status.
 
-Ghi trường **error_origin** như app, proxy, provider, transport hoặc unknown. Việc quy tất cả thành “upstream_5xx” sẽ làm mất khả năng xác định nơi cần điều tra.
+Record an **error_origin** field such as `app`, `proxy`, `provider`, `transport`, or `unknown`. Lumping everything into `upstream_5xx` destroys your ability to locate where to investigate.
 
-## 6. 4xx: Lỗi chính sách, contract hay tình trạng nghiệp vụ?
+## 6. 4xx: Policy error, contract error, or business condition?
 
-### 6.1. Đừng coi một mã từ chối hợp lệ là outage
+### 6.1. Do not treat legitimate business declines as outages
 
-Ví dụ PSP từ chối thẻ không đủ hạn mức hoặc tài khoản bị khóa theo quy tắc hợp lệ; việc tăng tỷ lệ **declined** có thể phản ánh thay đổi cấu trúc traffic, không phải API đang ngừng hoạt động. Nên tách:
+For example, a PSP declines cards for insufficient funds or locked accounts per valid rules; a rise in **declined** rate may reflect changing traffic mix rather than an API outage. Separate:
 
-- **Transport/API failure:** không gọi/không nhận được phản hồi hợp lệ.
-- **Valid business decline:** provider trả kết quả từ chối có lý do thuộc quy tắc sản phẩm.
-- **Protocol/contract violation:** payload hoặc authorization không hợp lệ.
-- **Unknown state:** không biết xử lý đã xảy ra hay chưa.
+- **Transport/API failure:** unable to reach or receive a valid response.
+- **Valid business decline:** provider returns a refusal grounded in product rules.
+- **Protocol/contract violation:** invalid payload or authorization.
+- **Unknown state:** uncertain whether processing occurred.
 
-Mẫu số để đo tỷ lệ thành công phải nhất quán với định nghĩa hành trình. Không cộng thẻ bị từ chối hợp lệ vào lỗi hạ tầng nếu SLI được thiết kế loại chúng; nhưng cũng không bỏ qua các từ chối bất thường có tác động khách hàng.
+The denominator for measuring success rate must align with the journey definition. Do not lump valid card declines into infrastructure errors if the SLI is designed to exclude them; yet do not ignore anomalous declines that impact customers either.
 
-### 6.2. Các phép phân biệt
+### 6.2. Discriminating checks
 
-| Dữ kiện | Gợi ý xử lý |
+| Fact | Suggested action |
 | --- | --- |
-| 401 tăng ngay sau rotation key nội bộ | Kiểm tra phiên bản credentials và quyền theo quy trình IAM, không công bố outage vendor |
-| 403 chỉ với một tenant | Kiểm tra tenant/account, allowlist, scope, quota và policy provider |
-| 400/422 tăng ở canary nhưng stable khỏe | Kiểm tra payload mapper, field mới, enum và contract |
-| 409 theo cùng idempotency key | Query trạng thái giao dịch thay vì tạo một charge mới |
-| 4xx tăng trên mọi client sau thay đổi phía provider | Yêu cầu vendor làm rõ contract/change, giữ evidence và phiên bản |
+| 401 spikes right after internal key rotation | Check credential versions and IAM permissions per runbook; do not declare vendor outage |
+| 403 affects only one tenant | Check tenant/account, allowlist, scope, quota, and provider policy |
+| 400/422 spikes in canary while stable is healthy | Check payload mapper, new fields, enums, and contracts |
+| 409 on the same idempotency key | Query transaction status instead of creating a new charge |
+| 4xx increases across all clients after provider change | Ask vendor to clarify contract/change; preserve evidence and versions |
 
-Không dùng cách “thử bằng key production khác” nếu không có thẩm quyền; không đưa token vào log hay ticket vendor. Trong test hãy dùng **dữ liệu an toàn và credentials có phạm vi đã phê duyệt**.
+Never “test with another production key” without authority; never put tokens in logs or vendor tickets. Use **safe data and approved scoped credentials** in tests.
 
-## 7. 429 và quota: Nhà cung cấp giới hạn hay ứng dụng tạo bão request?
+## 7. 429 and quotas: Is the provider throttling or is the app flooding requests?
 
-HTTP **429 Too Many Requests** có thể do quota/safety control của nhà cung cấp đang hoạt động **đúng thiết kế**, trong khi nguồn gốc tải vượt hạn mức nằm ở ứng dụng.
+HTTP **429 Too Many Requests** can mean the provider's quota/safety controls are working **as designed**, while the excess load originates in the application.
 
-### 7.1. Các nguyên nhân cần xét
+### 7.1. Causes to consider
 
-- Tải người dùng thật tăng vượt capacity plan/account quota.
-- SDK tự retry mọi lỗi, làm **số attempt trên một business operation** tăng.
-- Nhiều dịch vụ dùng chung một API key, tenant hoặc bucket limit.
-- Batch/background job mới tranh quota với transaction quan trọng.
-- Client không tôn trọng tín hiệu retry/backoff theo contract.
-- Provider thay đổi quota hoặc throttling policy.
-- Dịch vụ provider suy giảm và giảm giới hạn bảo vệ để giữ ổn định.
+- Real user traffic exceeds capacity plan/account quota.
+- SDK retries all errors, increasing **attempts per business operation**.
+- Multiple services share one API key, tenant, or bucket limit.
+- A new batch/background job competes for quota against critical transactions.
+- Client ignores contract retry/backoff headers.
+- Provider changed quotas or throttling policies.
+- Provider service degraded and lowered protective limits to stay stable.
 
-**Không tự coi việc vendor trả 429 là provider outage.** Có thể là giới hạn hợp đồng hoặc backpressure hợp lệ. Nhưng nếu provider đột ngột giảm quota ngoài thỏa thuận, đó có thể là một nguyên nhân bên ngoài cần làm việc với vendor.
+**Do not automatically assume vendor 429s equal a provider outage.** It may be a contractual cap or valid backpressure. However, if the provider abruptly drops quotas outside agreements, that is an external cause to address with the vendor.
 
-### 7.2. Metric tối thiểu
+### 7.2. Minimum metrics
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| **Original requests / logical operations** | Có bao nhiêu yêu cầu thật từ người dùng? |
-| **Attempts per logical operation** | Retry có khuếch đại số call tới vendor không? |
-| **429 per account/key/endpoint/region** | Một quota chung hay một API bị giới hạn? |
-| **Retry delay distribution** | Các lần retry có bùng cùng lúc thay vì được phân tán không? |
-| **Provider quota utilization/limit** | Đã chạm hạn mức hợp đồng hay một limit mới? |
-| **Business-success per method** | Hành trình quan trọng nào thật sự bị tác động? |
+| **Original requests / logical operations** | How many real user requests exist? |
+| **Attempts per logical operation** | Are retries amplifying calls to the vendor? |
+| **429 per account/key/endpoint/region** | Is a shared quota or a single API being throttled? |
+| **Retry delay distribution** | Are retries bursting simultaneously instead of being spread out? |
+| **Provider quota utilization/limit** | Hit contractual limit or a newly reduced limit? |
+| **Business-success per method** | Which critical journeys are truly impacted? |
 
-### 7.3. Điều nên làm và điều cần tránh
+### 7.3. What to do and what to avoid
 
-Nên đánh giá **rate limit có giới hạn, retry budget, exponential backoff với jitter, concurrency/bulkhead, queue ưu tiên**, theo hợp đồng API. Với yêu cầu có tác dụng phụ, cần idempotency và trạng thái nguồn chuẩn.
+Evaluate **bounded rate limits, retry budgets, exponential backoff with jitter, concurrency/bulkheads, and priority queues** per the API contract. For side-effecting requests, enforce idempotency and authoritative status tracking.
 
-**Tránh:** tự động tăng retry để “thử cho tới khi được”, chuyển toàn bộ tải sang credential khác để né giới hạn khi không được phép, hoặc xóa khóa idempotency để provider coi mỗi lần gửi là transaction mới.
+**Avoid:** blindly increasing retries to “keep trying until it works,” shifting all traffic onto another credential to bypass limits without authorization, or stripping idempotency keys so the provider treats every retry as a new transaction.
 
-## 8. 5xx và lỗi từ provider: cần truy dấu đúng hop
+## 8. 5xx and provider errors: trace the exact hop
 
-### 8.1. Phân tích theo origin
+### 8.1. Analyzing by origin
 
-Với một lỗi **502/503/504** từ hệ thống của mình, hãy thu:
+For a **502/503/504** from your system, gather:
 
-- Timestamp có timezone, service/version/region và request/correlation ID.
-- HTTP status cuối client thấy.
-- Error class và status **tại từng hop**: gateway → app → adapter → egress → provider nếu có.
-- **Có response provider hay không**, provider request ID/response headers đã lọc.
-- Thời gian DNS, connect, TLS, time-to-first-byte/read và tổng deadline, nếu telemetry hỗ trợ.
-- Số attempt, timeout budget, circuit breaker và connection pool pressure.
-- Tình trạng nghiệp vụ hoặc transaction query khi thao tác có side effect.
+- Timestamp with timezone, service/version/region, and request/correlation ID.
+- Final HTTP status seen by the client.
+- Error class and status **at each hop**: gateway → app → adapter → egress → provider where available.
+- **Whether a provider response exists**, plus redacted provider request ID/response headers.
+- DNS, connect, TLS, time-to-first-byte/read timings, and overall deadline if telemetry supports it.
+- Attempt count, timeout budget, circuit breaker state, and connection pool pressure.
+- Business state or transaction query when operations have side effects.
 
-Một provider có thể trả 500 đối với payload hợp lệ vì bug nội bộ; khi đó cần mở vendor ticket, nhưng **client vẫn cần chống retry không an toàn và bảo vệ tải**. Ngược lại, 503 có thể được tạo tại gateway của mình do backend local pool cạn.
+A provider may return 500 on a valid payload due to an internal bug; open a vendor ticket, yet **the client must still guard against unsafe retries and protect load**. Conversely, a 503 might be emitted by your own gateway due to local backend pool exhaustion.
 
-### 8.2. Ba kết luận khác nhau
+### 8.2. Three distinct conclusions
 
-1. **Đã xác minh provider trả 5xx ở endpoint X:** Có response của provider, request ID và khung thời gian phù hợp.
-2. **Đường gọi provider lỗi, origin chưa rõ:** Có timeout/connect reset nhưng chưa phân biệt egress, network và provider.
-3. **Ứng dụng phát 5xx khi xử lý response hợp lệ:** Trace/exception cho thấy serializer/DB/handler nội bộ thất bại.
+1. **Confirmed provider returned 5xx on endpoint X:** Provider response present with matching request ID and timeframe.
+2. **Provider call path failing, origin unclear:** Timeouts/connection resets observed without separating egress, network, and provider.
+3. **Application emits 5xx while handling a valid response:** Traces/exceptions show internal serializer/DB/handler failure.
 
-Ba tình huống cần người chịu trách nhiệm và biện pháp khác nhau. Một incident cũng có thể chứa **nhiều tình huống cùng lúc**.
+These three scenarios require different owners and remedies. A single incident may also involve **multiple scenarios concurrently**.
 
-## 9. Timeout: request có thể đã thành công phía bên kia
+## 9. Timeouts: the request may have succeeded on the other side
 
-Đây là một trong những phân biệt quan trọng nhất, đặc biệt với **thanh toán, đặt lịch, phát hành vé, chuyển tiền, sửa dữ liệu và webhook**.
+This is one of the most critical distinctions, especially for **payments, bookings, ticketing, fund transfers, data mutations, and webhooks**.
 
-### 9.1. Các điểm timeout
+### 9.1. Timeout points
 
-| Giai đoạn | Ví dụ | Khả năng giao dịch đã commit bên provider? |
+| Phase | Example | Likelihood transaction committed at provider? |
 | --- | --- | --- |
-| **DNS resolution** | Resolver không trả IP | Thường chưa gửi request đến endpoint, nhưng phải xét các attempt trước đó |
-| **Connection/TLS handshake** | Không kết nối hoặc handshake thất bại | Request cụ thể thường chưa gửi payload, trừ khi có attempt khác |
-| **Write/send** | Connection reset giữa lúc gửi body | Không thể chắc provider nhận đủ hay chưa nếu thiếu evidence |
-| **Read/response wait** | Provider nhận request, client chờ quá deadline | **Có thể đã xử lý/commit thành công** |
-| **Client-after-response** | Adapter nhận response nhưng DB ghi kết quả thất bại | Provider có thể hoàn tất nhưng nghiệp vụ nội bộ chưa có record |
-| **Callback wait** | Provider đã chấp thuận nhưng webhook đến muộn | Trạng thái nội bộ có thể chưa được cập nhật |
+| **DNS resolution** | Resolver returns no IP | Usually request not sent to endpoint yet, though consider prior attempts |
+| **Connection/TLS handshake** | Cannot connect or handshake fails | Specific request payload usually not sent, unless another attempt ran |
+| **Write/send** | Connection reset mid-body upload | Cannot be sure how much provider received without evidence |
+| **Read/response wait** | Provider received request, client timed out waiting | **May have already processed/committed successfully** |
+| **Client-after-response** | Adapter received response yet DB failed to write result | Provider may be complete while internal business lacks a record |
+| **Callback wait** | Provider approved while webhook arrives late | Internal state may not yet be updated |
 
-**Một exception timeout không tương đương “giao dịch thất bại”.** Nếu không rõ, ghi trạng thái **UNKNOWN/PENDING_RECONCILIATION** theo thiết kế nghiệp vụ, không tự chuyển thành FAILED rồi thử tạo giao dịch mới.
+**A timeout exception does not equal “transaction failed.”** When uncertain, record **UNKNOWN/PENDING_RECONCILIATION** per business design rather than converting to FAILED and retrying a new transaction.
 
-### 9.2. Xác minh trạng thái bằng nguồn chuẩn
+### 9.2. Verifying state via authoritative sources
 
-Khi giao dịch có trạng thái chưa rõ:
+When a transaction is in an unknown state:
 
-1. Bảo toàn **business operation ID, idempotency key và provider transaction reference** đã có.
-2. Kiểm tra trạng thái qua **query/status endpoint hoặc luồng đối soát được provider hỗ trợ**, có quyền và quota phù hợp.
-3. Đối chiếu với Order/Payment/Booking Database và event/callback, không chỉ một nguồn.
-4. Tránh phát sinh giao dịch thứ hai khi chưa có quy tắc idempotency và reconciliation được xác minh.
-5. Giao owner cho những transaction pending, ghi tuổi tồn và tác động tới khách.
-6. Định nghĩa khi nào cần hoàn tiền/sửa dữ liệu/hỗ trợ khách theo thẩm quyền chuyên môn.
+1. Preserve the existing **business operation ID, idempotency key, and provider transaction reference**.
+2. Check state through **provider-supported status query endpoints or reconciliation flows** using proper permissions and quota.
+3. Cross-check against Order/Payment/Booking Database and events/callbacks, not just a single source.
+4. Avoid issuing a second transaction without verified idempotency and reconciliation rules.
+5. Assign an owner to pending transactions, tracking age and customer impact.
+6. Define when refunds/data repairs/customer support are needed under domain authority.
 
-Nếu provider không cung cấp trạng thái đáng tin trong outage, cần giảm khả năng tạo transaction không rõ trạng thái và chuyển cấp, thay vì mặc định retry càng nhiều càng tốt.
+If a provider cannot supply reliable status during an outage, throttle creation of unknown-state transactions and escalate instead of defaulting to maximum retries.
 
-### 9.3. Retry phải dựa trên hợp đồng idempotency
+### 9.3. Retries must follow the idempotency contract
 
-Idempotency key **không phải bùa hộ mệnh** nếu không hiểu scope và thời gian lưu của provider. Cần xác minh:
+An idempotency key **is not a magic shield** if you do not understand the provider's scope and retention rules. Verify:
 
-- Key gắn với **một ý định nghiệp vụ**, không tạo key mới mỗi lần attempt.
-- Cùng key có được phép gửi lại cùng payload không, provider xử lý response thế nào?
-- Thời hạn retention, region/account scope và xử lý conflict ra sao?
-- Sau timeout, query status bằng reference hay retry có kiểm soát được khuyến cáo?
-- Callback bị trùng được consumer xử lý idempotent không?
-- Nếu chuyển provider, key/transaction state có được chia sẻ hay cần cơ chế **đối soát riêng**?
+- Key is bound to **one business intent**, never regenerated per attempt.
+- Whether resending the same key with the same payload is allowed and how the provider handles responses.
+- Retention duration, region/account scoping, and conflict handling.
+- After a timeout, whether status querying by reference or controlled retry is recommended.
+- Whether duplicate callbacks are handled idempotently by consumers.
+- If switching providers, whether key/transaction state is shared or needs **separate reconciliation**.
 
-Không hứa **exactly-once delivery** chỉ vì broker hoặc SDK ghi như vậy; cần thiết kế **tác dụng phụ quan sát được không lặp** và đối soát theo nghiệp vụ.
+Never promise **exactly-once delivery** simply because a broker or SDK advertises it; design for **non-duplicating observable side effects** and business reconciliation.
 
-## 10. DNS, TLS, mạng và egress: vùng trách nhiệm dễ nhầm nhất
+## 10. DNS, TLS, networking, and egress: the most easily confused responsibility zone
 
-Một API nhà cung cấp có thể khỏe nhưng **chỉ một mạng/vùng của ứng dụng** không truy cập được.
+A provider API may be healthy while **only one network/region of your application** cannot reach it.
 
-### 10.1. Dấu hiệu phân biệt theo đường kết nối
+### 10.1. Discriminating signals by connectivity path
 
-| Triệu chứng | Giả thuyết | Phép kiểm tra thích hợp |
+| Symptom | Hypothesis | Appropriate check |
 | --- | --- | --- |
-| DNS timeout chỉ ở region A | Resolver, network, cache, outbound DNS path | Resolver errors/latency theo node và vùng, kiểm tra DNS được phép |
-| TLS handshake lỗi sau rotation | Certificate/trust store/SNI/mTLS | Error class, trust chain, client version, provider certificate change |
-| Connection reset chỉ từ NAT A | NAT pool, firewall, ACL, conntrack, egress route | NAT/egress metrics, network owner, traces theo route |
-| Timeout chỉ khi concurrency cao | Connection pool, thread starvation, quota | Pool saturation, socket metrics, original QPS vs attempts |
-| Vendor API lỗi từ mọi vùng và mạng độc lập | Provider hoặc common account/quota | Tách credentials, rate limit và provider request IDs |
-| Một API ngoài khác cũng lỗi cùng lúc | Shared egress/DNS/network có thể là common cause | So sánh domain, resolver, egress IP, region |
+| DNS timeouts only in region A | Resolver, network, cache, outbound DNS path | Resolver errors/latency by node and region, authorized DNS checks |
+| TLS handshake fails after rotation | Certificate/trust store/SNI/mTLS | Error class, trust chain, client version, provider cert change |
+| Connection resets only from NAT A | NAT pool, firewall, ACL, conntrack, egress route | NAT/egress metrics, network owner, route-segmented traces |
+| Timeouts only at high concurrency | Connection pool, thread starvation, quota | Pool saturation, socket metrics, original QPS vs. attempts |
+| Vendor API fails from all independent regions and networks | Provider or common account/quota | Separate credentials, rate limits, and provider request IDs |
+| Another external API also fails simultaneously | Shared egress/DNS/network may be a common cause | Compare domains, resolvers, egress IPs, regions |
 
-**Không bỏ xác thực TLS, không sửa DNS production theo cách tùy tiện và không gửi request bí mật tới endpoint thử chưa được duyệt.** Mỗi phép kiểm tra nên có phạm vi, thẩm quyền, tính an toàn và bằng chứng.
+**Do not disable TLS verification, alter production DNS ad hoc, or send secret requests to unapproved test endpoints.** Every check should have defined scope, authority, safety, and evidence.
 
-### 10.2. DNS cache và phiên tồn tại tạo ảnh hưởng không đều
+### 10.2. DNS caching and persistent sessions create uneven impact
 
-Client A có cached IP và connection lâu sống nên tiếp tục gọi được; instance mới sau autoscale phải phân giải tên và lỗi. Vì vậy provider outage và network outage đều có thể biểu hiện **theo phiên bản instance hoặc thời gian khởi động**, không chỉ theo region. Khi so sánh mẫu test, ghi **DNS cache, connection reuse, deployment age** và trạng thái certificate/token.
+Client A holds cached IPs and long-lived connections so calls keep working; newly autoscaled instances must resolve hostnames and fail. Therefore, both provider and network outages can appear **by instance version or startup age**, not only by region. When comparing test samples, record **DNS cache state, connection reuse, deployment age**, and certificate/token state.
 
-### 10.3. Control plane và data plane
+### 10.3. Control plane vs. data plane
 
-Provider control plane lỗi có thể ngăn tạo resource mới trong khi resource hiện tại tiếp tục chạy. Ngược lại, control plane của mình (IAM, KMS, CI/CD, cloud API) lỗi có thể ngăn đội ứng phó rollback dù API provider đang phục vụ. Vì vậy câu hỏi “provider khỏe không?” phải gắn với **khả năng cụ thể**: read, write, authentication, create/delete, status query, webhook hay management API.
+A provider control-plane outage may block new resource creation while existing resources keep running. Conversely, our own control-plane outage (IAM, KMS, CI/CD, cloud APIs) can prevent responders from rolling back even while the provider API is serving. Thus “is the provider healthy?” must specify **which capability**: read, write, authentication, create/delete, status query, webhook, or management API.
 
-## 11. Auth, credentials và API contract: lỗi một tenant không phải toàn provider
+## 11. Auth, credentials, and API contracts: one tenant failing is not the whole provider
 
-### 11.1. Phân đoạn để tránh chẩn đoán sai
+### 11.1. Segmenting to avoid misdiagnosis
 
-| Phân đoạn | Nếu chỉ một nhóm lỗi | Nếu mọi nhóm lỗi |
+| Dimension | If only one group fails | If all groups fail |
 | --- | --- | --- |
-| **API key/account** | Key rotation/scope/quota hoặc tenant mapping riêng | Auth service chung, thay đổi provider, client SDK dùng chung |
-| **Endpoint/API version** | Version deprecation, path/payload mapper | Provider front door hoặc shared network |
-| **Method/product** | Payment method, SMS route, fraud rule riêng | Adapter/credential/egress dùng chung |
-| **Region/source IP** | Egress allowlist, ISP, resolver hoặc region provider | Common DNS, provider global, shared account/quota |
-| **Canary/stable release** | Regression trong adapter/SDK/config | Dependency chung hoặc rollout config toàn bộ |
-| **New session/existing session** | IdP/token issuance, refresh, clock/cache | Outage diện rộng, nhưng vẫn cần chứng cứ |
+| **API key/account** | Key rotation/scope/quota or isolated tenant mapping | Shared auth service, provider change, shared client SDK |
+| **Endpoint/API version** | Version deprecation, path/payload mapper | Provider front door or shared network |
+| **Method/product** | Specific payment method, SMS route, fraud rule | Shared adapter/credential/egress |
+| **Region/source IP** | Egress allowlist, ISP, resolver, or provider region | Common DNS, global provider, shared account/quota |
+| **Canary/stable release** | Regression in adapter/SDK/config | Shared dependency or global config rollout |
+| **New vs. existing session** | IdP/token issuance, refresh, clock/cache | Wide outage, though still requires evidence |
 
-**Phân đoạn là bước kiểm tra, không phải bằng chứng nhân quả ngay lập tức.** Canary và stable có thể nhận traffic khác nhau; region A và B có thể dùng data source, DNS hoặc tài khoản vendor khác.
+**Segmentation is a diagnostic step, not instant causal proof.** Canary and stable may receive different traffic; regions A and B may use different data sources, DNS, or vendor accounts.
 
-### 11.2. Không thử credential bằng cách phá kiểm soát
+### 11.2. Do not test credentials by breaking controls
 
-Nếu nghi 401 do secret rotation, operator phải theo **IAM runbook**: kiểm tra metadata phiên bản, thời hạn, scope, audit và đối tượng sử dụng, không in token vào log hay gửi secret cho vendor. Tài khoản “dự phòng” không nên là secret dùng chung vô hạn. Nếu SSO/PAM cùng lỗi, chỉ kích hoạt emergency access đúng policy với giám sát và thu hồi.
+If 401s are suspected after secret rotation, operators must follow the **IAM runbook**: check version metadata, expiry, scope, audits, and consumers without logging tokens or sending secrets to the vendor. “Backup” accounts must not be indefinite shared secrets. If SSO/PAM also fail, activate emergency access strictly under policy with monitoring and revocation.
 
-### 11.3. Contract mismatch và thay đổi phía nhà cung cấp
+### 11.3. Contract mismatch and provider-side changes
 
-Một provider có thể thêm giá trị enum, field mới hoặc chuyển API version; client cũ có parser quá chặt nên vỡ dù request/response vẫn phù hợp contract. Ngược lại, provider có thể thật sự vi phạm hợp đồng đã công bố. Cần lưu:
+A provider may add enum values, new fields, or switch API versions; older clients with strict parsers may break even though requests/responses still comply with the contract. Conversely, a provider may genuinely violate its published contract. Record:
 
-- Contract version và ngày hiệu lực, endpoint/method bị ảnh hưởng;
-- payload đã **lọc PII/secrets**, error class, correlation ID;
-- cách stable và canary xử lý cùng loại response trên môi trường an toàn;
-- thông tin change notice của vendor, test contract và owner follow-up.
+- Contract version, effective date, and affected endpoints/methods;
+- Payloads **stripped of PII/secrets**, error classes, correlation IDs;
+- How stable and canary handle the same response shape in a safe environment;
+- Vendor change notices, contract tests, and follow-up owners.
 
-**Kết luận công bằng:** Một lỗi có thể bắt đầu từ thay đổi bên ngoài nhưng gây hậu quả lớn vì ứng dụng không có khả năng chịu tương thích. Hậu kiểm cần quan tâm cả **nguồn kích hoạt** và **cơ chế nội bộ khuếch đại**, không chỉ dán nhãn vendor vs client.
+**Fair conclusion:** A failure may start with an external change yet cause major impact because the application lacks backward/forward compatibility tolerance. Postmortems should examine both **the external trigger** and **internal amplifiers**, rather than merely labeling vendor vs. client.
 
-## 12. Webhook và xử lý bất đồng bộ: Provider gửi thành công nhưng ứng dụng vẫn sai
+## 12. Webhooks and asynchronous processing: provider sent it, yet the app is still wrong
 
-Không phải mọi tích hợp dùng request/response đồng bộ. Thanh toán, giao hàng, email/SMS, xác thực định danh và thông báo thường có **callback/webhook**, event bus, retry và xử lý nền.
+Not every integration is synchronous request/response. Payments, fulfillment, email/SMS, identity verification, and notifications frequently rely on **callbacks/webhooks**, event buses, retries, and background workers.
 
-### 12.1. Bốn mốc thành công khác nhau
+### 12.1. Four distinct success milestones
 
-| Mốc | Ví dụ thanh toán | Câu hỏi |
+| Milestone | Payment example | Question |
 | --- | --- | --- |
-| **API request accepted** | PSP nhận yêu cầu thanh toán, có reference | Đã nhận hay đã commit? |
-| **Provider business result** | Giao dịch được chấp thuận/ghi nhận theo contract | Có kết quả cuối hay còn pending? |
-| **Webhook delivered/ACKed** | Provider gọi callback và nhận HTTP 2xx | Ứng dụng chỉ ACK hay đã xử lý bền vững? |
-| **Internal business committed** | Order DB ghi đúng payment status và đơn hàng | Người dùng có kết quả hợp lệ, không trùng? |
+| **API request accepted** | PSP accepts payment request, returns reference | Accepted or committed? |
+| **Provider business result** | Transaction approved/settled per contract | Final outcome or still pending? |
+| **Webhook delivered/ACKed** | Provider calls callback and receives HTTP 2xx | Did the app only ACK or durably persist? |
+| **Internal business committed** | Order DB records accurate payment status and order | Does the user have a valid, non-duplicate result? |
 
-**ACK webhook không tự chứng minh Order Database đã được cập nhật.** Nếu receiver trả 200 trước khi ghi event vào storage/queue bền vững, một crash có thể làm mất cập nhật. Nếu provider gửi lặp callback, handler không idempotent có thể tạo nhiều đơn.
+**Webhook ACK does not automatically prove Order Database was updated.** If the receiver returns 200 before durably writing the event to storage/queue, a crash can drop updates. If the provider redelivers callbacks, non-idempotent handlers can create duplicate orders.
 
-### 12.2. Phân biệt lỗi phía phát và phía nhận
+### 12.2. Separating sender faults from receiver faults
 
-| Biểu hiện | Khả năng từ provider | Khả năng từ ứng dụng | Bằng chứng phân biệt |
+| Symptom | Possible provider cause | Possible application cause | Discriminating evidence |
 | --- | --- | --- | --- |
-| Callback đến muộn | Provider delivery backlog hoặc routing issue | Endpoint không reachable, rate limit, ACK chậm | Provider delivery log và ingress access log |
-| Signature verification thất bại | Provider rotate signing key/đổi scheme | Clock skew, dùng sai secret, canonicalization bug | Key version, contract, sanitized sample, error class |
-| Provider báo delivered nhưng trạng thái không đổi | Không chắc provider đã gửi đúng account/event | Receiver ACK sớm, queue/DB lỗi, consumer lag | Durable ingest log, event ID, transaction commit |
-| Nhiều callback một event | Provider retry theo contract | Dedup key/handler không idempotent | Event ID, attempt number, inbox dedup state |
-| Webhook receiver 5xx | Provider payload bất thường | Ứng dụng parser, DB hoặc queue lỗi | Origin 5xx, stack/error class, payload schema |
+| Callback arrives late | Provider delivery backlog or routing issue | Unreachable endpoint, rate limits, slow ACK | Provider delivery logs and ingress access logs |
+| Signature verification fails | Provider rotated signing key/changed scheme | Clock skew, wrong secret, canonicalization bug | Key version, contract, sanitized sample, error class |
+| Provider shows delivered yet state unchanged | Uncertain if provider sent to right account/event | Receiver ACKed early, queue/DB failed, consumer lag | Durable ingest logs, event IDs, transaction commits |
+| Multiple callbacks for one event | Provider retrying per contract | Missing dedup key/non-idempotent handler | Event ID, attempt number, inbox dedup state |
+| Webhook receiver 5xx | Unusual provider payload | App parser, DB, or queue error | 5xx origin, stack/error class, payload schema |
 
-### 12.3. Khi xảy ra incident webhook
+### 12.3. During a webhook incident
 
-1. Chọn một **provider event ID** và đi theo chuỗi: provider generated → delivery attempts → edge receiver → durable storage → consumer → business record.
-2. Ghi mốc thời gian và timezone ở từng điểm; chú ý đồng hồ lệch hoặc event arrival khác processing time.
-3. Phân biệt **đến muộn, không đến, được xử lý trùng, chưa commit**.
-4. Đánh giá **retention và replay mechanism** của provider theo hợp đồng, không tự gọi replay tất cả.
-5. Dùng **idempotency/unique constraints/inbox** đã thiết kế; hạn chế side effects như hoàn tiền, gửi SMS, phát hành vé.
-6. Xác minh kết quả nghiệp vụ cuối và những event còn trong DLQ/pending có owner.
+1. Pick a **provider event ID** and trace the chain: provider generated → delivery attempts → edge receiver → durable storage → consumer → business record.
+2. Record timestamps and timezones at each hop; watch for clock skew or event arrival vs. processing time gaps.
+3. Distinguish **delayed, missing, duplicate-processed, and uncommitted**.
+4. Evaluate provider **retention and replay mechanisms** per contract; never blindly trigger replay-all.
+5. Rely on designed **idempotency/unique constraints/inboxes**; guard side effects like refunds, SMS, or ticket issuance.
+6. Verify final business outcomes and ensure remaining DLQ/pending events have owners.
 
-Nếu provider thực sự chậm phát webhook nhưng ứng dụng không có phương thức reconcile trạng thái nguồn chuẩn, postmortem cần ghi **khả năng chịu đựng suy giảm** của tích hợp như một yếu tố góp phần.
+If the provider genuinely delayed webhooks yet the app lacked reconciliation against the authoritative source, the postmortem should note **insufficient degradation resilience** as a contributing factor.
 
-## 13. Thiết kế telemetry để xác định lỗi đúng lớp
+## 13. Designing telemetry to pinpoint failures at the right layer
 
-**Mọi phép so sánh cần tin được dữ liệu.** Một dashboard không có freshness và không phân chia theo account/vendor/region dễ tạo kết luận sai.
+**Every comparison depends on trustworthy data.** Dashboards lacking freshness checks or segmentation by account/vendor/region invite wrong conclusions.
 
-### 13.1. Bốn lớp chỉ số
+### 13.1. Four measurement layers
 
-| Lớp đo | Chỉ số nên có | Tại sao cần |
+| Measurement layer | Recommended metrics | Why needed |
 | --- | --- | --- |
-| **User outcome** | Paid-checkout valid completion, successful new login, delivered notification within business limit | Severity và recovery phải theo ảnh hưởng người dùng |
-| **Consumer/application** | Call attempts, timeout/error class, SDK version, pool saturation, circuit state | Xác định cơ chế tích hợp và khuếch đại |
-| **Network/proxy** | DNS/connect/TLS latency, reset, NAT exhaustion, egress route status | Không nhầm network với provider |
-| **Provider/business reconciliation** | Response status, provider request IDs, transaction query state, webhook age | Đối chiếu ý định và kết quả giữa hai hệ thống |
+| **User outcome** | Paid-checkout valid completion, successful new logins, notifications delivered within SLA | Severity and recovery must track user impact |
+| **Consumer/application** | Call attempts, timeout/error class, SDK version, pool saturation, circuit state | Identify integration mechanics and amplification |
+| **Network/proxy** | DNS/connect/TLS latency, resets, NAT exhaustion, egress route health | Avoid mistaking network issues for provider outages |
+| **Provider/business reconciliation** | Response statuses, provider request IDs, transaction query states, webhook age | Reconcile intent and outcome between both systems |
 
-### 13.2. Những chiều phân tách đặc biệt hữu ích
+### 13.2. Particularly useful segmentation dimensions
 
-- **provider_id và endpoint/method**;
+- **provider_id and endpoint/method**;
 - **logical operation type**: authorize, capture, refund, status query, webhook;
 - **environment**, **region/AZ**, **source egress**, **account/merchant tenant**;
 - **app version**, SDK version, deployment cohort, config revision;
-- **payment method / integration mode**, loại khách hàng hoặc gói dịch vụ;
-- **attempt number và retry reason**;
+- **payment method / integration mode**, customer tier or plan;
+- **attempt number and retry reason**;
 - **error origin**: client, SDK, gateway, proxy, provider, unknown;
 - **result state**: succeeded, rejected_validly, failed_definitively, pending_unknown, reconciled;
-- **timestamp + data freshness**, đặc biệt với sampling và ingest delay.
+- **timestamp + data freshness**, especially with sampling and ingest lag.
 
-Đừng gắn **request ID, token, email, số thẻ hoặc transaction ID thô** thành label metric có cardinality cao. Dùng log/trace được kiểm soát và correlation reference đã bảo vệ cho từng giao dịch; metric nên dùng nhãn có tập giá trị hữu hạn.
+Never attach **raw request IDs, tokens, emails, card numbers, or transaction IDs** as high-cardinality metric labels. Use controlled logs/traces and protected correlation references per transaction; metrics should use bounded label sets.
 
-### 13.3. Phân biệt requests và attempts
+### 13.3. Separating requests from attempts
 
-Một người dùng bấm mua **một lần** nhưng client/adapter retry năm lần có thể làm metric **HTTP requests** tăng gấp năm trong khi **logical business operations** không tăng. Khi 429 hoặc 5xx xuất hiện:
+A user clicks pay **once**, yet client/adapter retries five times—causing **HTTP requests** to spike 5x while **logical business operations** remain flat. When 429 or 5xx errors appear:
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| 1.000 logical operations | Ý định nghiệp vụ ban đầu |
-| 2.800 provider attempts | Có khuếch đại trung bình 2,8 attempts/operation |
-| 200 responses 429 | Một phần attempts bị giới hạn |
-| 80 operations cuối vẫn pending | Phần ảnh hưởng nghiệp vụ cần xử lý |
+| 1,000 logical operations | Initial business intent |
+| 2,800 provider attempts | Average amplification of 2.8 attempts/operation |
+| 200 responses 429 | Subset of attempts throttled |
+| 80 operations still pending | Business impact requiring handling |
 
-Các con số trên **chỉ là ví dụ**; không được chia 200/1.000 và kết luận 20% người dùng lỗi nếu 200 responses thuộc retry của cùng một số ít operations. Cần đo ở **cùng đơn vị** và theo transaction outcome.
+These numbers are **illustrative only**; never divide 200/1,000 and conclude 20% of users failed if those 200 responses came from retries on a small handful of operations. Measure in the **same unit** and by transaction outcome.
 
-### 13.4. Sức khỏe của chính telemetry
+### 13.4. Health of telemetry itself
 
-Một backend metrics suy giảm có thể khiến chỉ số provider trông tốt lên vì **không còn nhận mẫu lỗi**. Kiểm tra ingest delay, collector drop, trace sampling, timestamps, missing regions và **nguồn đo độc lập** như synthetic journey hoặc business ledger. Ghi rõ khi nào kết quả “không thấy lỗi” chỉ do thiếu dữ liệu.
+A degraded metrics backend can make provider metrics appear to improve because **error samples stop arriving**. Check ingest delay, collector drops, trace sampling, timestamps, missing regions, and **independent measurement sources** like synthetic journeys or business ledgers. Explicitly mark when “no errors observed” simply reflects missing data.
 
-## 14. Xếp độ mạnh của chứng cứ, không chạy theo tin đồn
+## 14. Ranking evidence strength instead of chasing rumors
 
-Một câu “vendor đang down trên mạng xã hội” hoặc “nhóm khác cũng thấy lỗi” có thể giúp chọn giả thuyết, nhưng chưa đủ để công bố root cause hoặc quyết định thay đổi dữ liệu rủi ro cao.
+Statements like “the vendor is down on social media” or “another team sees errors too” help form hypotheses, yet are insufficient to declare root cause or make high-risk data changes.
 
-### 14.1. Nguồn chứng cứ và giới hạn
+### 14.1. Evidence sources and their limits
 
-| Nguồn | Có thể xác minh | Không thể suy ra trực tiếp |
+| Source | Can verify | Cannot directly infer |
 | --- | --- | --- |
-| **User SLI và synthetic đầu-cuối** | Chức năng người dùng có thực sự thất bại theo scope | Lỗi nằm ở hop nào |
-| **Traces có context** | Thời gian/error origin trên đường gọi cụ thể | Toàn bộ traffic nếu sampling hoặc incomplete |
-| **Structured app/egress logs** | Config/version, exception, attempt và network errors | Provider đã commit nếu response không có |
-| **Provider response/request IDs** | Provider thấy request cụ thể, đôi khi trạng thái xử lý | Hệ thống mình đã ghi kết quả nghiệp vụ |
-| **Provider status/official incident** | Provider xác nhận suy giảm ở dịch vụ/vùng công bố | Tác động chính xác cho tenant hoặc account của mình |
-| **Provider support case** | Kết quả điều tra theo transaction/account cụ thể | Mọi thao tác nội bộ đã an toàn |
-| **Independent network/client probe** | Giúp tách source route/region | Production load và payload semantics giống hệt |
-| **Timeline deployment/change** | Tương quan lỗi với thay đổi | Nhân quả chắc chắn nếu chưa kiểm tra đối chứng |
-| **Business reconciliation** | Phần kết quả dữ liệu cuối có nhất quán không | Mọi giả thuyết hạ tầng đều được giải thích |
+| **User SLIs and end-to-end synthetics** | Whether user functions truly fail within scope | Which hop failed |
+| **Context-rich traces** | Timings/error origin on specific call paths | All traffic if sampled or incomplete |
+| **Structured app/egress logs** | Config/version, exceptions, attempts, network errors | Whether provider committed when response is missing |
+| **Provider response/request IDs** | Provider saw specific request, sometimes processing status | Whether your own system persisted business outcome |
+| **Provider status/official incidents** | Provider confirms degradation for announced service/region | Exact impact on your tenant or account |
+| **Provider support cases** | Investigation results for specific transactions/accounts | That all internal operations are now safe |
+| **Independent network/client probes** | Helps isolate source routes/regions | Identical production load and payload semantics |
+| **Deployment/change timeline** | Error correlation with changes | Definitive causation without controlled checks |
+| **Business reconciliation** | Whether final data outcomes are consistent | Every infrastructure hypothesis explained |
 
-### 14.2. Cách ghi mức độ chắc chắn
+### 14.2. Expressing confidence levels consistently
 
-Dùng ngôn ngữ thống nhất:
+Use standardized terminology:
 
-- **CONFIRMED:** Có bằng chứng đủ cho claim cụ thể, phạm vi rõ.
-- **STRONGLY SUPPORTED/CREDIBLE:** Nhiều tín hiệu độc lập ủng hộ, còn giả thuyết cạnh tranh.
-- **HYPOTHESIS:** Giải thích có thể kiểm chứng nhưng chưa đủ kết luận.
-- **UNKNOWN:** Chưa có nguồn đo; không mặc định là bình thường.
-- **CONTRADICTED:** Có dữ kiện mới bác bỏ điều dự đoán của giả thuyết.
+- **CONFIRMED:** Sufficient evidence for a specific claim with clear scope.
+- **STRONGLY SUPPORTED/CREDIBLE:** Multiple independent signals support it, though competing hypotheses remain.
+- **HYPOTHESIS:** Testable explanation not yet conclusive.
+- **UNKNOWN:** Lacks measurement source; never default to normal.
+- **CONTRADICTED:** New facts refute the hypothesis's predictions.
 
-Ví dụ: “Provider **đã xác nhận 5xx** ở endpoint X trong 09:10–09:32” có thể là CONFIRMED cho endpoint X, nhưng “**mọi** lỗi Checkout do provider” vẫn là giả thuyết nếu Order Database cũng suy giảm.
+For example: “Provider **confirmed 5xx** on endpoint X during 09:10–09:32” can be CONFIRMED for endpoint X, while “**all** Checkout errors are caused by the provider” remains a hypothesis if Order Database also degraded.
 
-## 15. Dòng thời gian và các yếu tố gây nhiễu
+## 15. Timelines and confounding factors
 
-**Xảy ra sau không có nghĩa do.** Một bản deploy lúc 09:00 và timeout lúc 09:05 là manh mối, nhưng provider cũng có thể lỗi từ 09:04 hoặc traffic peak khiến một cấu hình cũ bộc lộ giới hạn.
+**Happening after does not mean caused by.** A deploy at 09:00 and timeouts at 09:05 are a clue, yet the provider could also have degraded at 09:04 or peak traffic may have exposed a limit in an older config.
 
-### 15.1. Timeline nên gồm
+### 15.1. What a timeline should include
 
-1. First user impact ước lượng và nguồn.
+1. Estimated first user impact and source.
 2. Detected/declared timestamps.
-3. Release/config/secret/quota/DNS/network changes của cả các thành phần liên quan.
-4. Provider alerts/status timeline có độ trễ công bố và múi giờ.
-5. Request/attempt/error theo region/version/account.
-6. Những thay đổi giảm thiểu đã được thực hiện, phạm vi và kết quả quan sát.
-7. Trạng thái transaction/webhook/backlog qua từng mốc.
-8. Mốc recovered/closed theo định nghĩa nội bộ.
+3. Release/config/secret/quota/DNS/network changes across all related components.
+4. Provider alerts/status timeline noting publication lag and timezones.
+5. Requests/attempts/errors by region/version/account.
+6. Mitigations applied, scope, and observed outcomes.
+7. Transaction/webhook/backlog states at each milestone.
+8. Recovered/closed milestones per internal definitions.
 
-**Đồng hồ có thể lệch** và provider status cập nhật muộn; ghi nguồn timestamp và timezone, không ghép timeline bằng giả định các hệ thống đồng bộ tuyệt đối.
+**Clocks can drift** and provider statuses update late; record timestamp sources and timezones rather than stitching timelines assuming absolute clock sync across systems.
 
-### 15.2. Các ví dụ về nhiễu
+### 15.2. Examples of confounders
 
-| Quan sát | Cách suy luận dễ sai | Cách kiểm tra |
+| Observation | Misleading inference | How to test |
 | --- | --- | --- |
-| Lỗi tăng sau SDK upgrade | “SDK chắc chắn gây lỗi” | So sánh stable/canary cùng traffic và provider endpoint |
-| Rollback làm lỗi giảm | “Hoàn toàn do deploy” | Kiểm tra provider hồi phục cùng thời điểm, changes khác và transaction pending |
-| Region A lỗi, region B khỏe | “Provider chỉ lỗi region A” | Kiểm tra egress, merchant account, config và traffic khác |
-| API latency tăng trong giờ cao điểm | “Provider quá tải” | Kiểm tra client pools, retry amplification và account quota |
-| Provider báo recovered cùng lúc 5xx giảm | “Đã phục hồi toàn bộ hệ thống” | Kiểm tra Order DB, callbacks, DLQ, reconciliation và mọi cohort |
+| Errors rise after SDK upgrade | “SDK definitely caused the failure” | Compare stable/canary on matching traffic and provider endpoint |
+| Rollback reduces errors | “Entirely due to the deploy” | Check whether provider recovered concurrently, other changes, and pending transactions |
+| Region A fails, region B healthy | “Provider only broken in region A” | Check differing egress, merchant accounts, configs, and traffic |
+| API latency climbs during peak hours | “Provider overloaded” | Check client pools, retry amplification, and account quotas |
+| Provider reports recovered as 5xx drops | “Entire system recovered” | Check Order DB, callbacks, DLQs, reconciliation, and all cohorts |
 
-### 15.3. Không dùng rollback làm “thí nghiệm” nguy hiểm
+### 15.3. Do not treat rollback as a risky “experiment”
 
-Một thay đổi cấu hình đã được chứng minh tương thích có thể được rollback theo runbook để giảm tác động, **không cần biết chắc root cause**. Nhưng nếu rollback làm sai data schema hoặc payment state, phải dừng và chuyển cấp. Kết quả sau rollback là **bằng chứng tăng/giảm độ tin cậy**, không xóa trách nhiệm kiểm tra các hậu quả còn tồn.
+A proven compatible configuration change can be rolled back per runbook to mitigate impact **without needing root-cause certainty**. However, if rollback breaks data schemas or payment states, stop and escalate. Post-rollback improvement is **evidence increasing/decreasing confidence**, not an excuse to skip checking remaining fallout.
 
-## 16. Thiết kế phép kiểm tra so sánh an toàn
+## 16. Designing safe comparative checks
 
-Khi muốn phân biệt provider và integration, các **so sánh có kiểm soát** thường hữu ích hơn việc thử ngẫu nhiên nhiều cấu hình production.
+When distinguishing provider from integration issues, **controlled comparisons** are usually far more useful than randomly tweaking production settings.
 
-### 16.1. Các trục so sánh
+### 16.1. Comparison axes
 
-| So sánh | Có thể học điều gì? | Yếu tố gây nhiễu cần ghi |
+| Comparison | What can you learn? | Confounders to record |
 | --- | --- | --- |
-| **Stable vs canary app version** | Khả năng regression SDK/config | Traffic mix, feature flags, account dùng khác nhau |
-| **Region A vs B** | Network/provider endpoint hay region riêng | Account, quota, dataset, DNS và egress khác |
-| **API method X vs Y** | Phạm vi sản phẩm provider hoặc mapper client | Payload semantics, volume và auth scopes |
-| **Account/tenant 1 vs 2** | Lỗi theo quota/permission/contract | Traffic, policy, hợp đồng và quyền thử |
-| **Independent synthetic vs production** | Provider route có dùng được từ nguồn khác? | Test data, capacity, network, source IP khác |
-| **Provider status query vs write API** | Phản hồi chậm của transaction path hay cả status path? | Quota và tính mới của status query |
-| **Adapter request vs direct approved probe** | Lỗi có đi qua mapper/client của mình không? | Auth, payload, đường mạng và kiểm soát bảo mật |
+| **Stable vs. canary app version** | Likelihood of SDK/config regression | Differing traffic mix, feature flags, accounts |
+| **Region A vs. B** | Network/provider endpoint vs. regional fault | Differing accounts, quotas, datasets, DNS, egress |
+| **API method X vs. Y** | Provider product scope vs. client mapper | Differing payload semantics, volume, auth scopes |
+| **Account/tenant 1 vs. 2** | Failure by quota/permission/contract | Differing traffic, policies, contracts, test permissions |
+| **Independent synthetic vs. production** | Can the provider route work from another source? | Differing test data, capacity, network, source IP |
+| **Provider status query vs. write API** | Slowness limited to transaction path or affecting status path too? | Quota and freshness of status queries |
+| **Adapter request vs. approved direct probe** | Does failure pass through our mapper/client? | Auth, payload, network path, security controls |
 
-### 16.2. Nguyên tắc thử nghiệm
+### 16.2. Testing principles
 
-- **Không gửi giao dịch thật trùng** để kiểm tra provider; dùng sandbox hoặc test account/method được phê duyệt.
-- **Không loại bỏ TLS verification, MFA, quota protection** hay đưa key vào script chat.
-- Không dùng một client probe có source IP/credential khác để kết luận hai đường hoàn toàn tương đương.
-- Trước khi so sánh, xác nhận **đơn vị đo, traffic cohort, thời gian, region và loại request** tương đồng.
-- Thực hiện thao tác read-only hoặc synthetic không side effect khi phù hợp; với thay đổi production phải có scope, owner, approval, stop condition.
-- Kết quả test **sandbox không thể suy rộng chắc chắn** sang production nếu giới hạn tài khoản, lưu lượng hoặc data plane khác.
-- Nếu phép thử đã có nguy cơ gây hại, có thể chọn **tabletop và evidence hiện có** rồi ghi NOT TESTED cho phần chưa xác nhận.
+- **Never send duplicate real transactions** to test a provider; use sandbox or approved test accounts/methods.
+- **Never disable TLS verification, MFA, quota protections**, or put keys into chat scripts.
+- Never conclude two paths are identical from a probe using a different source IP or credential.
+- Before comparing, verify matching **units, traffic cohorts, time windows, regions, and request types**.
+- Run read-only or side-effect-free synthetic actions where appropriate; production changes require scope, owner, approval, and stop conditions.
+- **Sandbox test results cannot be reliably extrapolated** to production when account limits, traffic, or data planes differ.
+- If testing carries harm risk, rely on **tabletop analysis and existing evidence** and mark unverified branches `NOT TESTED`.
 
-### 16.3. Counterfactual hợp lý
+### 16.3. Valid counterfactuals
 
-Thay vì hỏi “PSP có lỗi không?”, hỏi: **Nếu lỗi do adapter phiên bản v2, ta kỳ vọng stable v1 ra sao? Nếu lỗi do shared egress, các API ngoài khác qua cùng route ra sao? Nếu lỗi do provider tenant quota, account khác có biểu hiện gì?**
+Instead of asking “is PSP broken?”, ask: **If the fault is in adapter v2, what should stable v1 look like? If the fault is shared egress, what should other external APIs on the same route show? If the fault is provider tenant quota, how do other accounts behave?**
 
-Mỗi giả thuyết phải có **một dự đoán có thể sai**. Không thiết kế phép thử chỉ để chứng minh ý kiến ban đầu của một nhóm.
+Every hypothesis needs **a falsifiable prediction**. Do not design checks solely to confirm one team's initial intuition.
 
-## 17. Cây quyết định triage vendor hay integration
+## 17. Decision tree: vendor vs. integration triage
 
 ~~~mermaid
 flowchart TD
-    A["User journey suy giảm; tạo incident theo impact"] --> B["Xác minh dữ liệu còn mới, phân đoạn và thời điểm"]
-    B --> C{"Có response thật từ provider?"}
-    C -->|"Không / transport failure"| D["Kiểm tra DNS, connect, TLS, egress, client deadline và attempt"]
-    C -->|"Có"| E["Tách status provider khỏi status proxy/app; đọc provider request ID"]
-    D --> F{"Lỗi chỉ ở source region/version/account?"}
+    A["User journey degrades; declare incident by impact"] --> B["Verify data freshness, segmentation, and timing"]
+    B --> C{"Real response received from provider?"}
+    C -->|"No / transport failure"| D["Check DNS, connect, TLS, egress, client deadline, and attempts"]
+    C -->|"Yes"| E["Separate provider status from proxy/app status; read provider request ID"]
+    D --> F{"Error scoped to source region/version/account?"}
     E --> F
-    F -->|"Có"| G["So sánh config, SDK, credential, quota, route và cohort"]
-    F -->|"Không / chưa rõ"| H["So sánh client paths độc lập, status và vendor evidence"]
-    G --> I["Ghi giả thuyết, bằng chứng và owner cho phép thử tiếp"]
+    F -->|"Yes"| G["Compare config, SDK, credentials, quota, route, and cohort"]
+    F -->|"No / unclear"| H["Compare independent client paths, status, and vendor evidence"]
+    G --> I["Record hypothesis, evidence, and owner for next check"]
     H --> I
-    I --> J{"Thao tác có side effect hoặc state UNKNOWN?"}
-    J -->|"Có"| K["Bảo toàn transaction ID; idempotency và reconciliation trước retry/shift"]
-    J -->|"Không"| L["Đánh giá giảm tải, rollback/feature flag theo runbook và quyền"]
-    K --> M["IC điều phối quyết định an toàn, vendor liaison khi cần"]
+    I --> J{"Side effects or UNKNOWN state?"}
+    J -->|"Yes"| K["Preserve transaction IDs; idempotency & reconciliation before retry/shift"]
+    J -->|"No"| L["Evaluate load shedding, rollback/feature flag per runbook & authority"]
+    K --> M["IC coordinates safe decisions, vendor liaison if needed"]
     L --> M
-    M --> N["Xác minh user outcome, data state, callbacks, backlog"]
-    N --> O{"Đủ bằng chứng khôi phục?"}
-    O -->|"Chưa"| I
-    O -->|"Có"| P["Cập nhật recovered/remaining impact, đóng theo policy và hậu kiểm"]
+    M --> N["Verify user outcomes, data state, callbacks, backlogs"]
+    N --> O{"Sufficient recovery evidence?"}
+    O -->|"No"| I
+    O -->|"Yes"| P["Update recovered/remaining impact, close per policy, postmortem"]
 ~~~
 
-**Cây quyết định là công cụ tư duy**, không khẳng định chỉ một trong hai bên lỗi. Có thể cùng lúc tồn tại provider degradation, client retry amplification và DB commit failure. Khi gặp hard stop về dữ liệu/bảo mật, phải chọn **không thao tác rủi ro** hoặc phương án an toàn khác theo policy.
+**This decision tree is a reasoning aid**; it does not assert only one side is at fault. Provider degradation, client retry amplification, and DB commit failures can coexist. Upon hitting a data/security hard stop, choose **not to run risky actions** or select a safer policy-approved alternative.
 
-## 18. Quy trình điều tra từng giai đoạn trong Incident Command
+## 18. Phased investigation workflow under Incident Command
 
-### 18.1. Giai đoạn A — Nhận tín hiệu, đánh giá impact
+### 18.1. Phase A — Receive signals, assess impact
 
-Người trực ghi **hành trình, tác động, phạm vi, first observed, độ mới dữ liệu**, sau đó tuyên bố/escalate theo chính sách. Không chờ vendor xác nhận mới mở incident nếu người dùng đang bị ảnh hưởng rõ ràng.
+On-call records **journey, impact, scope, first observed, and data freshness**, then declares/escalates per policy. Do not wait for vendor confirmation to open an incident when users are clearly affected.
 
-### 18.2. Giai đoạn B — Gọi đúng owner
+### 18.2. Phase B — Mobilize the right owners
 
-IC hoặc điều phối viên phân workstream:
+The IC or coordinator assigns workstreams:
 
-- **Product/on-call:** đo kết quả người dùng, cohort, cách suy giảm chức năng.
-- **Integration owner:** SDK/config, error mapping, attempts, idempotency và callback.
-- **Network/Platform:** DNS, TLS, egress, proxy, NAT, cluster/region và telemetry plane.
-- **Data/Payments owner:** trạng thái transaction, business invariants, reconciliation.
-- **Vendor liaison:** provider status, kênh hỗ trợ và contract/escalation.
-- **Communications:** thông điệp theo facts/unknowns, lịch cập nhật.
-- **Scribe:** timeline và decision record, tránh thay đổi song song xung đột.
+- **Product/on-call:** measure user outcomes, cohorts, degradation options.
+- **Integration owner:** SDK/config, error mapping, attempts, idempotency, callbacks.
+- **Network/Platform:** DNS, TLS, egress, proxy, NAT, cluster/region, telemetry plane.
+- **Data/Payments owner:** transaction states, business invariants, reconciliation.
+- **Vendor liaison:** provider status, support channels, contract/escalation.
+- **Communications:** messaging aligned with facts/unknowns, update cadence.
+- **Scribe:** timeline and decision records, preventing conflicting parallel changes.
 
-Không cần mọi vai trò cho một incident nhỏ; nhưng **miền rủi ro có liên quan** phải có người đánh giá đúng. IC điều phối, không mặc nhiên phê duyệt bỏ kiểm soát dữ liệu.
+Not every minor incident needs every role, yet every **relevant risk domain** needs qualified assessment. The IC coordinates; they do not automatically authorize bypassing data controls.
 
-### 18.3. Giai đoạn C — Đặt giả thuyết cạnh tranh
+### 18.3. Phase C — Formulate competing hypotheses
 
-Một bảng có thể là:
+A structured table might look like:
 
-| Hypothesis | Dữ kiện ủng hộ | Dữ kiện chống/giới hạn | Phép kiểm tra an toàn | Owner |
+| Hypothesis | Supporting facts | Contradicting/limiting facts | Safe check | Owner |
 | --- | --- | --- | --- | --- |
-| PSP-A lỗi endpoint authorize | Tăng timeouts liên provider A | PSP status vẫn xanh, config vừa đổi | Provider IDs, independent status query, vendor ticket | Vendor liaison + Payments |
-| Adapter SDK timeout quá ngắn | Chỉ canary v2 lỗi nhiều | Stable nhận traffic khác | Compare timeout setting, traces per cohort | Integration owner |
-| Shared egress bị giới hạn | Nhiều external APIs có connection errors | Region B không lỗi | NAT/egress metrics và path comparison | Network owner |
-| PSP account quota cạn | 429 tăng với hai ứng dụng | Một số method vẫn thành công | Quota usage, attempts per logical operation | Payments + Vendor liaison |
-| Order DB commit lỗi sau provider accepted | Pending transactions và DB errors | Provider authorization còn thành công | Reconciliation/correlation, DB commit audit | Data owner |
+| PSP-A authorize endpoint failing | Timeouts rising on provider A calls | PSP status still green, config just changed | Provider IDs, independent status query, vendor ticket | Vendor liaison + Payments |
+| Adapter SDK timeout too short | Only canary v2 errors heavily | Stable receives different traffic | Compare timeout settings, traces per cohort | Integration owner |
+| Shared egress saturated | Multiple external APIs show connection errors | Region B unaffected | NAT/egress metrics and path comparison | Network owner |
+| PSP account quota exhausted | 429s rising across two apps | Some methods still succeed | Quota usage, attempts per logical operation | Payments + Vendor liaison |
+| Order DB commit failing after provider accepted | Pending transactions and DB errors | Provider authorization still succeeding | Reconciliation/correlation, DB commit audit | Data owner |
 
-Ở mỗi checkpoint IC hỏi: **giả thuyết nào được củng cố, giả thuyết nào bị bác bỏ, hành động nào an toàn nhất và ai quyết định?**
+At every checkpoint the IC asks: **which hypothesis gained support, which was falsified, what is the safest next action, and who decides?**
 
-### 18.4. Giai đoạn D — Giảm tác động nhưng giữ bằng chứng
+### 18.4. Phase D — Mitigate while preserving evidence
 
-Có thể cân nhắc giảm load/retry, giới hạn phương thức giao dịch, rollback config đã chứng minh hoặc chuyển đường tích hợp đã thử. Mỗi thao tác có **owner, approval, canary/scope, stop condition và verification**. Tránh thực hiện nhiều thay đổi độc lập cùng lúc khiến không thể biết điều gì có tác dụng.
+Consider reducing load/retries, restricting transaction methods, rolling back proven configs, or switching to a tested integration path. Each action needs an **owner, approval, canary/scope, stop conditions, and verification**. Avoid executing multiple independent changes at once so you can tell which change had an effect.
 
-### 18.5. Giai đoạn E — Xác nhận phục hồi và hậu quả tồn
+### 18.5. Phase E — Verify recovery and residual effects
 
-Provider service khỏe trở lại **không đủ**: kiểm tra giao dịch pending, Order Database, callback, queue, khách đã nhận xác nhận, cohort/region, quyền đặc biệt còn mở. Truyền thông phân biệt **mitigated, recovered, closed** theo chính sách và chứng cứ.
+The provider service returning to health **is not enough**: inspect pending transactions, Order Database, callbacks, queues, customer confirmations, cohorts/regions, and any open elevated privileges. Communications must distinguish **mitigated, recovered, and closed** per policy and evidence.
 
-## 19. Mẫu runbook điều tra sự cố tích hợp
+## 19. Sample integration incident triage runbook
 
-YAML sau là **khung tài liệu đào tạo**, không phải cấu hình thực thi production. Các giá trị cụ thể phải được thay bằng danh mục/runbook được phê duyệt.
+The following YAML is a **training documentation framework**, not an executable production configuration. Specific values must come from approved catalogs/runbooks.
 
 ~~~yaml
 runbook:
@@ -671,316 +671,316 @@ runbook:
     record_residual_risks_and_action_owners: true
 ~~~
 
-**Runbook này là hướng chẩn đoán**, không được dùng để tự động retry hoặc đổi nhà cung cấp. Các thay đổi liên quan tiền, dữ liệu và khách hàng phải tuân theo thẩm quyền nghiệp vụ/kỹ thuật đã định nghĩa.
+**This runbook is for diagnostic guidance**; it must not be used to automatically retry or switch providers. Changes touching money, data, and customers must follow defined business/technical authorities.
 
-## 20. Mở vendor escalation hiệu quả và đúng quyền
+## 20. Opening an effective, authorized vendor escalation
 
-Liên hệ nhà cung cấp **sớm khi có bằng chứng đáng tin hoặc tác động nghiêm trọng**, nhưng không trì hoãn những bước giảm thiểu nội bộ an toàn. Một vendor ticket tốt phải đủ thông tin để họ tìm đúng request/account mà không tiết lộ dữ liệu ngoài cần thiết.
+Contact the vendor **early when credible evidence or serious impact exists**, without delaying safe internal mitigations. A good vendor ticket provides enough details to locate the exact requests/account without leaking unnecessary data.
 
-### 20.1. Nội dung mẫu
+### 20.1. Sample content
 
 ~~~text
 VENDOR INCIDENT ESCALATION
 Internal incident reference: <INC-ID>
-Vendor/product/endpoint/API operation: <phân đoạn cụ thể>
-Vendor account/tenant/region: <định danh được phép chia sẻ>
+Vendor/product/endpoint/API operation: <specific segment>
+Vendor account/tenant/region: <shareable identifier>
 First observed: <timestamp + timezone>
-Current observed window: <thời gian và độ tin cậy>
-Customer impact: <hành trình, tỷ lệ thành công, vùng, loại request>
+Current observed window: <time window and reliability>
+Customer impact: <journey, success rate, region, request type>
 Symptom: <timeout phase / provider HTTP code / webhook delay>
-Known facts: <bằng chứng, data source, age/freshness>
-Competing hypotheses: <phía provider, network, SDK, quota>
+Known facts: <evidence, data source, age/freshness>
+Competing hypotheses: <provider-side, network, SDK, quota>
 Client-side checks completed: <release, config, DNS/TLS, rate limits>
-Provider request/correlation references: <ID đã được lọc nhạy cảm>
-Business states at risk: <pending/unknown transaction count, không gửi PII>
-Assistance requested: <xác minh endpoint incident, transaction query, quota>
+Provider request/correlation references: <sanitized IDs>
+Business states at risk: <pending/unknown transaction count, no PII>
+Assistance requested: <verify endpoint incident, transaction query, quota>
 Internal liaison route: <approved channel/role>
 Next checkpoint: <timestamp + timezone>
 ~~~
 
-### 20.2. Quy trình đối thoại với vendor
+### 20.2. Vendor dialogue workflow
 
-1. Nêu **phạm vi có bằng chứng**, không mở đầu bằng lời khẳng định bên nào có lỗi.
-2. Yêu cầu vendor cung cấp **trạng thái endpoint/tenant/account**, nếu có, và cách đối chiếu request IDs.
-3. Phân biệt **incident acknowledged**, **provider mitigated** và **user journey recovered**.
-4. Nếu vendor yêu cầu payload, kiểm tra **phân quyền, lọc dữ liệu, hợp đồng và kênh chuyển bảo mật**.
-5. Ghi ticket ID, người chịu trách nhiệm theo dõi, mốc liên lạc và nguồn bằng chứng.
-6. Không tin vào ETA chưa có căn cứ; nếu vendor cung cấp ước lượng, truyền thông theo **mức độ chắc chắn và chính sách**.
-7. Khi vendor kết thúc incident, vẫn theo dõi **transaction/callback/backlog** ở hệ thống mình.
+1. State **evidenced scope**, rather than opening by asserting who is at fault.
+2. Ask the vendor for **endpoint/tenant/account status** if available, and how to correlate request IDs.
+3. Distinguish **incident acknowledged**, **provider mitigated**, and **user journey recovered**.
+4. If the vendor requests payloads, verify **permissions, redaction, contract terms, and secure transfer channels**.
+5. Record the ticket ID, tracking owner, contact times, and evidence sources.
+6. Do not rely on unsubstantiated ETAs; if the vendor offers an estimate, communicate it according to **confidence and policy**.
+7. When the vendor closes the incident, continue monitoring **transactions/callbacks/backlogs** internally.
 
-### 20.3. Một vendor có thể không xác nhận root cause ngay
+### 20.3. A vendor may not confirm root cause immediately
 
-Vendor status page có thể trễ, biểu hiện chỉ nằm ở một merchant account, và support tuyến đầu có thể chưa thấy sự cố. Không vì vậy ép kết luận là lỗi client. Ghi **external provider hypothesis remains open** và tiếp tục thu dữ kiện độc lập. Ngược lại, vendor xác nhận lỗi endpoint không miễn đội mình khỏi nhiệm vụ xử lý **retry storm hoặc mất dữ liệu bên trong**.
+A vendor's status page may lag, symptoms may be isolated to one merchant account, and frontline support may not yet see an incident. Do not force a conclusion of client error just because of that. Record **external provider hypothesis remains open** and keep gathering independent evidence. Conversely, vendor confirmation of an endpoint bug does not absolve your team from fixing **internal retry storms or data loss**.
 
-## 21. Phân quyền và điều phối khi tranh luận “lỗi của ai?”
+## 21. Authority and coordination when debating “whose fault is it?”
 
-Điều quan trọng trong Incident Command không phải giành quyền **đặt nhãn nguyên nhân**, mà là phân tách **các công việc có thể tiến hành song song**.
+What matters in Incident Command is not winning the right to **assign a blame label**, but separating **tasks that can proceed in parallel**.
 
-| Workstream | Người phụ trách | Kết quả cần báo về IC |
+| Workstream | Owner | Deliverable to report to IC |
 | --- | --- | --- |
-| **User impact** | Product on-call | Hành trình/nhóm khách nào lỗi, timestamp, SLI, unknown segments |
-| **SDK and adapter** | Integration owner | Version/config, origin exception, attempt amplification và hypothesis |
-| **Network and access** | Platform/network | DNS/TLS/egress status, scope region/node, đường điều khiển |
-| **Provider liaison** | Vendor owner | Official updates, request/transaction references, kênh hỗ trợ |
-| **Data integrity** | Data/payment owner | Pending transactions, idempotency, order consistency và hard stops |
-| **Mitigation** | Technical Lead và approvers | Đề xuất, điều kiện an toàn, scope, thực thi/change ID, kết quả |
-| **Communications** | Communications lead | Bản tin đã duyệt, phạm vi đã xác minh, lần cập nhật tới |
-| **Timeline** | Scribe | Facts, hypotheses, decisions, actions và evidence links |
+| **User impact** | Product on-call | Which journeys/cohorts fail, timestamps, SLIs, unknown segments |
+| **SDK and adapter** | Integration owner | Version/config, exception origin, attempt amplification, hypotheses |
+| **Network and access** | Platform/network | DNS/TLS/egress status, region/node scope, control paths |
+| **Provider liaison** | Vendor owner | Official updates, request/transaction references, support channels |
+| **Data integrity** | Data/payment owner | Pending transactions, idempotency, order consistency, hard stops |
+| **Mitigation** | Technical Lead and approvers | Proposals, safety preconditions, scope, change IDs, results |
+| **Communications** | Communications lead | Approved bulletins, verified scope, next update time |
+| **Timeline** | Scribe | Facts, hypotheses, decisions, actions, evidence links |
 
-### 21.1. Nguyên tắc điều phối
+### 21.1. Coordination principles
 
-- IC có thể **đề nghị kiểm tra nhanh một giả thuyết** và gộp workstream, nhưng không tự quyết định bỏ kiểm tra idempotency hoặc thẩm quyền dữ liệu.
-- Một nhóm tuyên bố “PSP đã lỗi” phải cung cấp **claim cụ thể + evidence**; nhóm khác có quyền đưa giả thuyết cạnh tranh mà không bị coi là “cản trở”.
-- Nếu provider đang lỗi và ứng dụng retry quá mạnh, **cả hai workstream** phải được xử lý.
-- Một người phụ trách **canonical incident record**; các DM hoặc ticket vendor cần được tóm tắt trở lại timeline.
-- Việc công bố cho khách hàng đi qua **đúng thẩm quyền Communications**, không sao chép trực tiếp giả thuyết kỹ thuật trong bridge.
+- The IC can **request quick checks on a hypothesis** and merge workstreams, yet cannot unilaterally waive idempotency checks or data authority.
+- A team claiming “PSP is broken” must present **specific claim + evidence**; other teams have the right to propose competing hypotheses without being treated as “obstructive.”
+- If the provider is failing while the app retries aggressively, **both workstreams** must be addressed.
+- One person maintains the **canonical incident record**; DMs or vendor tickets must be summarized back into the timeline.
+- Customer announcements go through **authorized Communications**, never copy-pasting raw technical hypotheses from the bridge.
 
-### 21.2. Mẫu cập nhật IC ngắn
+### 21.2. Sample short IC update
 
-> “09:20 — Paid-checkout ở region A còn suy giảm; dữ liệu hành trình mới nhất cách hiện tại khoảng 1 phút. Đã xác minh Payment Adapter tăng read-timeout, nhưng chưa xác định timeout do provider hay egress. Stable version ít lỗi hơn canary; Payments kiểm tra SDK config, Network kiểm tra NAT/egress, Vendor liaison gửi request references. Có 48 giao dịch trạng thái chưa rõ, chưa được retry. Next checkpoint 09:30. Chưa công bố root cause.”
+> “09:20 — Paid-checkout in region A remains degraded; latest journey data is ~1 minute fresh. Confirmed Payment Adapter increased read timeouts, though not yet confirmed whether timeouts stem from provider or egress. Stable version shows fewer errors than canary; Payments is checking SDK config, Network is checking NAT/egress, Vendor liaison sent request references. 48 transactions are in unknown state, not retried. Next checkpoint 09:30. Root cause not yet declared.”
 
-Số và thời gian chỉ là ví dụ đào tạo. **Thông điệp ngắn nhưng có độ chắc chắn và owner** hữu ích hơn một chuỗi phỏng đoán dài.
+Numbers and times are training examples only. **Short messages with clear confidence and owners** are far more useful than long strings of speculation.
 
-## 22. Chọn biện pháp giảm thiểu theo vị trí lỗi và rủi ro
+## 22. Selecting mitigations by fault location and risk
 
-Mỗi kết luận kỹ thuật nên dẫn tới **phương án có điều kiện**, không phải danh sách lệnh phải chạy.
+Every technical finding should lead to a **conditional option**, not a blind list of commands to run.
 
-| Tình huống có bằng chứng | Biện pháp có thể cân nhắc | Điều kiện an toàn và người có quyền |
+| Evidenced situation | Mitigations to consider | Safety conditions and authority |
 | --- | --- | --- |
-| SDK/config mới gây lỗi theo cohort | Rollback config/release hoặc tắt feature flag | Compatibility, data state, owner phê duyệt, SLI theo cohort |
-| Client retry khuếch đại 429/provider load | Giảm retry budget/concurrency, backoff/jitter, rate limiting | Không bỏ tác vụ cần xử lý; queue/timeout/idempotency được thiết kế |
-| DNS/egress nội bộ suy giảm | Chuyển qua route dự phòng đã thử, sửa config theo runbook | Platform owner, TLS/auth không bị bỏ qua, scope/rollback rõ |
-| Provider endpoint thực sự suy giảm | Degraded mode, circuit breaker, tạm dừng tính năng, backup path | Business risk owner, tác động khách hàng, dữ liệu/transaction unknown |
-| Provider throttling theo account quota | Điều tiết traffic, ưu tiên operation thiết yếu, xin nâng quota | Contract, giới hạn, owner vendor và nội bộ, không lách policy |
-| Webhook receiver/queue lỗi | Phục hồi ingest/consumer, replay có kiểm soát khi đủ điều kiện | Durable event IDs, dedup, nguồn chuẩn, owner dữ liệu |
-| Provider approved nhưng Order DB chưa commit | Reconciliation, sửa dữ liệu được duyệt, giới hạn giao dịch mới | Data/Finance owner, chống thu trùng, giữ evidence |
-| Không đủ nguồn dữ liệu tin cậy | Chọn biện pháp ít rủi ro, dừng thay đổi khó đảo, chuyển cấp | IC phối hợp owner, ghi unknowns và thời điểm kiểm tra lại |
+| New SDK/config causing cohort errors | Roll back config/release or disable feature flag | Compatibility, data state, owner approval, cohort SLIs |
+| Client retries amplifying 429/provider load | Reduce retry budget/concurrency, backoff/jitter, rate limit | Do not drop committed work; queues/timeouts/idempotency designed |
+| Internal DNS/egress degraded | Shift to tested backup route, fix config per runbook | Platform owner, TLS/auth intact, clear scope/rollback |
+| Provider endpoint confirmed degraded | Degraded mode, circuit breaker, pause feature, backup path | Business risk owner, customer impact, unknown transaction handling |
+| Provider throttling by account quota | Shape traffic, prioritize critical operations, request quota increase | Contract, limits, vendor and internal owners, no policy bypass |
+| Webhook receiver/queue failed | Restore ingest/consumer, controlled replay when eligible | Durable event IDs, dedup, authoritative source, data owner |
+| Provider approved yet Order DB uncommitted | Reconciliation, approved data repair, throttle new transactions | Data/Finance owner, prevent duplicate charges, preserve evidence |
+| Insufficient reliable telemetry | Choose lowest-risk action, halt hard-to-reverse changes, escalate | IC with owners, document unknowns and next check time |
 
-### 22.1. Chuyển sang nhà cung cấp B không tự giải quyết giao dịch A
+### 22.1. Switching to provider B does not resolve provider A transactions
 
-Một switch PSP-A → PSP-B có ít nhất năm điều kiện:
+Switching PSP-A → PSP-B requires at least five conditions:
 
-1. B thực sự có thể phục vụ **method, currency, account, region và quota** cần thiết.
-2. Adapter, callback, reconciliation, idempotency và dữ liệu của B **đã được kiểm thử**.
-3. Có cách quản lý **pending transactions tại A** để không tạo charge thứ hai khi người mua thử lại.
-4. Business/Finance và owner kỹ thuật có **thẩm quyền duyệt** tác động và rủi ro trong phạm vi.
-5. Có telemetry theo provider/cohort và cách dừng/failback an toàn.
+1. B actually supports the required **methods, currencies, accounts, regions, and quotas**.
+2. B's adapter, callbacks, reconciliation, idempotency, and data paths **have been tested**.
+3. There is a plan to manage **pending transactions at A** so buyers are not double-charged on retry.
+4. Business/Finance and technical owners hold **approval authority** for the scoped impact and risk.
+5. Per-provider/cohort telemetry and safe stop/failback mechanisms exist.
 
-Khi một điều kiện chưa đạt, phương án hợp lệ có thể là **tạm ngừng phương thức trả trước có giới hạn, duy trì phương thức thay thế được phép**, và hướng dẫn khách kiểm tra tình trạng thay vì retry mù.
+If any condition is unmet, a valid option is **bounded pausing of the prepaid method, maintaining approved alternatives**, and guiding customers to check status instead of retrying blindly.
 
-### 22.2. Không biến giảm tải thành mất dữ liệu
+### 22.2. Do not turn load shedding into data loss
 
-Giảm concurrency hoặc mở circuit breaker có thể làm request mới bị từ chối nhanh hơn thay vì timeout dài. Điều đó giúp bảo vệ tài nguyên nhưng vẫn là **ảnh hưởng người dùng** cần đo và thông báo. Nếu yêu cầu đã được nhận để xử lý bất đồng bộ, đảm bảo có durable queue và khả năng replay an toàn; không “drop” công việc mà báo thành công giả.
+Reducing concurrency or opening a circuit breaker may reject new requests faster instead of letting them hit long timeouts. That protects resources yet remains **user-facing impact** to measure and communicate. If a request was accepted for async processing, ensure a durable queue and safe replay capability exist; never drop work after returning a false success.
 
-## 23. Quyền quyết định và các hard stop trong sự cố tích hợp
+## 23. Decision authority and hard stops in integration incidents
 
-| Quyết định | Người đánh giá/thẩm quyền thường cần | Điểm không được tự bỏ qua |
+| Decision | Assessment/authority typically required | Non-negotiable checkpoints |
 | --- | --- | --- |
-| Mở/đổi severity và major incident | On-call, IC theo incident policy | Tác động người dùng và dữ liệu được ghi trung thực |
-| Rollback adapter | Technical/Service owner và change approver | Schema/API/event compatibility, stop condition |
-| Đổi route mạng/egress | Platform/network owner | Security, certificate verification, scope và recovery path |
-| Chuyển PSP/provider | Payments + Business/Finance risk owner, Technical Lead | Idempotency, pending A, contract, quota, reconciliation |
-| Replay callback/transaction | Data/Payments owner và operator được ủy quyền | Không nhân bản side effects, có trạng thái nguồn chuẩn |
-| Kích hoạt emergency access | IAM/Security theo policy | Audit, quyền tối thiểu, thời hạn, thu hồi |
-| Công bố outage/root cause/ETA | Communications authority và chuyên trách liên quan | Facts được kiểm chứng, data/privacy, không bịa ETA |
-| Tuyên bố recovered/closed | IC theo policy và owner xác minh | User outcome, dữ liệu, backlog, residual issues |
+| Open/change severity & major incident | On-call, IC per incident policy | User and data impact recorded honestly |
+| Roll back adapter | Technical/Service owner and change approver | Schema/API/event compatibility, stop conditions |
+| Change network/egress route | Platform/network owner | Security, certificate verification, scope and recovery path |
+| Switch PSP/provider | Payments + Business/Finance risk owner, Technical Lead | Idempotency, pending A, contract, quota, reconciliation |
+| Replay callbacks/transactions | Data/Payments owner and authorized operator | No duplicate side effects, authoritative source state |
+| Activate emergency access | IAM/Security per policy | Audit, least privilege, expiry, revocation |
+| Publish outage/root cause/ETA | Communications authority and domain specialists | Verified facts, data/privacy, no fabricated ETA |
+| Declare recovered/closed | IC per policy and verifying owners | User outcomes, data, backlogs, residual issues |
 
-### 23.1. Hard stops thường gặp
+### 23.1. Common hard stops
 
-- **Không biết một payment/booking operation đã commit hay chưa** và chưa có cách chống trùng đáng tin.
-- Không có telemetry để xác nhận tác động của một thay đổi có hậu quả lớn.
-- Thao tác mới vượt phạm vi ủy quyền, khu vực hoặc đối tượng khách hàng được phê duyệt.
-- Nghi mất dữ liệu, rò rỉ dữ liệu, mất audit hay làm sai tính nhất quán.
-- Đường fallback có dấu hiệu tạo tác dụng phụ kép hoặc provider B chưa đáp ứng điều kiện chuyển.
-- Một biện pháp có nguy cơ làm lỗi lan rộng sang nhiều dịch vụ dùng chung.
+- **Uncertain whether a payment/booking operation committed** without reliable duplicate prevention.
+- Lack of telemetry to verify the effect of a high-consequence change.
+- Proposed action exceeds approved authority, regions, or customer scope.
+- Suspected data loss, data leak, audit loss, or consistency corruption.
+- Fallback path shows signs of double side effects or provider B fails readiness.
+- An action risks propagating faults across multiple shared services.
 
-Một người có đặc quyền admin không tự có quyền chấp nhận rủi ro tài chính, riêng tư hoặc dữ liệu. Khi gặp hard stop, **dừng phương án đó**, đánh giá biện pháp ít rủi ro hơn và chuyển cấp đúng miền.
+Holding admin privileges does not grant authority to accept financial, privacy, or data risks. When hitting a hard stop, **halt that option**, evaluate lower-risk alternatives, and escalate to the proper domain owner.
 
-## 24. Điều kiện khôi phục phải dựa trên nghiệp vụ, không chỉ status page
+## 24. Recovery criteria must be business-based, not just status-page-based
 
-### 24.1. Ba mốc khác nhau
+### 24.1. Three distinct milestones
 
-- **Mitigated:** Tác động đã được giảm có ý nghĩa, có thể nhờ circuit breaker, tạm dừng tính năng hoặc chuyển đường đã kiểm thử; chưa chắc hành trình đầy đủ đã trở lại.
-- **Recovered:** Hành trình/người dùng đạt điều kiện vận hành bình thường theo chính sách, dữ liệu và rủi ro quan trọng đã được kiểm soát/xác minh.
-- **Closed:** Đã hoàn thành các điều kiện đóng incident về theo dõi, truyền thông, handoff và quản lý hậu quả còn tồn; không đồng nghĩa mọi action cải tiến hậu kiểm đã xong.
+- **Mitigated:** Impact has been meaningfully reduced, perhaps via circuit breaker, feature pause, or tested switch; the full journey may not yet be restored.
+- **Recovered:** User journeys meet normal operating criteria per policy, and critical data and risks are controlled/verified.
+- **Closed:** Incident closure requirements around monitoring, communications, handoffs, and residual follow-up are complete; does not mean all postmortem action items are finished.
 
-### 24.2. Checklist bằng chứng sau provider hoặc adapter recovery
+### 24.2. Evidence checklist after provider or adapter recovery
 
-| Lớp | Bằng chứng cần có |
+| Layer | Evidence required |
 | --- | --- |
-| **Customer journey** | Thanh toán/đăng nhập/gửi thông báo đầu-cuối đạt tiêu chí theo cohort bị ảnh hưởng |
-| **Integration calls** | Error/timeout/429 trở về mức chấp nhận, retry amplification được kiểm soát |
-| **Provider state** | Endpoint và transaction query hoạt động với đúng account/region/method |
-| **Internal persistence** | Order/Payment/Booking records đúng, idempotency không tạo bản ghi trùng |
-| **Async pipeline** | Callback, consumer, queue lag, DLQ và webhook tồn có owner hoặc đã xử lý |
-| **Segmentation** | Không bỏ qua tenant/vùng/method ít traffic hoặc đường mới bật lại |
-| **Operational tools** | Telemetry đủ mới; quyền JIT/break-glass được đóng; timeline có evidence |
-| **Communication** | Bản cập nhật nêu rõ phần đã khôi phục, phần còn lại và nguồn hỗ trợ |
+| **Customer journey** | End-to-end payment/login/notification meets criteria across affected cohorts |
+| **Integration calls** | Errors/timeouts/429s return to acceptable levels, retry amplification controlled |
+| **Provider state** | Endpoints and transaction queries operate on target accounts/regions/methods |
+| **Internal persistence** | Order/Payment/Booking records accurate; idempotency prevents duplicates |
+| **Async pipeline** | Callbacks, consumers, queue lag, DLQs, and pending webhooks owned or processed |
+| **Segmentation** | Low-traffic tenants/regions/methods or newly re-enabled paths not overlooked |
+| **Operational tools** | Telemetry fresh; JIT/break-glass access closed; timeline has evidence |
+| **Communication** | Updates state what recovered, what remains, and support channels |
 
-### 24.3. Những câu không được suy diễn
+### 24.3. Statements never to infer
 
-“Provider incident resolved” **không chứng minh** khách hàng nhận đủ đơn/vé. “Webhook queue đã trống” **không chứng minh** mọi sự kiện đã xử lý đúng nếu có event bị bỏ hoặc duplicate. “API 200” **không chứng minh** tiền và đơn nhất quán. Cần đo **business invariants và hậu quả còn tồn**.
+“Provider incident resolved” **does not prove** customers received all orders/tickets. “Webhook queue is empty” **does not prove** every event processed properly if events were dropped or duplicated. “API 200” **does not prove** money and orders agree. Verify **business invariants and residual consequences**.
 
-## 25. Tình huống A — PSP timeout: nhà cung cấp hỏng hay adapter mới có lỗi?
+## 25. Scenario A — PSP timeout: broken provider or buggy new adapter?
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Nền tảng bán vé có **Booking API → Payment Adapter → PSP-A**, sử dụng **Order Database**, **Event Bus** và **Ticket Issuer**. PSP-B là phương án dự phòng đã tích hợp nhưng chưa thử gần đây với một số phương thức thanh toán. Từ 09:08:
+A ticketing platform has **Booking API → Payment Adapter → PSP-A**, using **Order Database**, **Event Bus**, and **Ticket Issuer**. PSP-B is an integrated fallback not recently tested for several payment methods. Starting at 09:08:
 
-- Tỷ lệ người mua hoàn tất **trả tiền và nhận vé hợp lệ** ở region A giảm từ khoảng 97% xuống 72%.
-- Adapter log ghi **read timeout** khi gọi PSP-A, nhưng không có response HTTP nào từ PSP cho các attempt đó.
-- PSP-A status page chưa báo outage; một nhóm nội bộ cho biết subscription renewal cũng chậm.
-- Lúc 09:00 đã deploy SDK adapter v2 với read timeout từ 8 giây xuống 2 giây.
-- Connection pool sử dụng tăng và có nhiều retry. Một số giao dịch được PSP ghi nhận đã **authorized**, nhưng Order Database chưa có bản ghi kết quả.
+- Valid **paid-ticket completion** in region A drops from ~97% to 72%.
+- Adapter logs record **read timeouts** calling PSP-A, with no HTTP response from PSP for those attempts.
+- PSP-A status page shows no outage; an internal team reports subscription renewals are also slow.
+- At 09:00, SDK adapter v2 was deployed, lowering read timeout from 8s to 2s.
+- Connection pool usage rises with many retries. Several transactions appear **authorized** at PSP, yet Order Database lacks outcome records.
 
-Những số liệu, mốc giờ, tên sản phẩm và timeout chỉ là **giả định để học**, không phải khuyến nghị cấu hình thực.
+Numbers, timestamps, product names, and timeouts are **hypothetical for learning**, not real config recommendations.
 
-### 25.2. Bảng bằng chứng và dự đoán
+### 25.2. Evidence and predictions table
 
-| Giả thuyết | Dự đoán có thể kiểm tra | Bằng chứng hiện có | Trạng thái ban đầu |
+| Hypothesis | Testable prediction | Current evidence | Initial state |
 | --- | --- | --- | --- |
-| **H1: PSP-A tăng latency** | Provider request IDs và latency phía provider tăng trên cùng account/endpoint | Status page chưa báo; chưa có support data | HYPOTHESIS |
-| **H2: SDK v2 timeout quá ngắn** | v2 lỗi nhiều hơn v1 trong cohort/đường gọi tương tự | Thay read timeout đúng trước thời gian lỗi | CREDIBLE, chưa chứng minh |
-| **H3: Egress của region A bị nghẽn** | Các API ngoài khác dùng cùng egress cũng tăng connect/read time | Chưa có egress metrics | UNKNOWN |
-| **H4: Retry khuếch đại tải** | Attempts/logical operation tăng nhanh; quota/connection pool cạn | Pool pressure và retries tăng | CREDIBLE |
-| **H5: Lỗi Order DB commit sau provider success** | PSP authorized transaction nhưng nội bộ chưa commit order | Có một số record PSP authorized / order missing | CONFIRMED cho một phần trường hợp, cần đối soát đầy đủ |
+| **H1: PSP-A latency increased** | Provider request IDs and provider-side latency rise on same account/endpoint | Status page green; no support data yet | HYPOTHESIS |
+| **H2: SDK v2 timeout too short** | v2 fails more than v1 in matching cohorts/call paths | Read timeout lowered right before failures | CREDIBLE, unconfirmed |
+| **H3: Region A egress congested** | Other external APIs sharing egress also show elevated connect/read times | No egress metrics yet | UNKNOWN |
+| **H4: Retries amplifying load** | Attempts/logical operation climb quickly; quota/connection pool exhaust | Pool pressure and retries rising | CREDIBLE |
+| **H5: Order DB commit fails after provider success** | PSP authorized transactions missing internal orders | Some PSP authorized / order missing records seen | CONFIRMED for subset, full reconciliation needed |
 
-**Điểm quan trọng:** H2 và H5 có thể cùng đúng. Có thể adapter timeout sớm, ứng dụng cho rằng request thất bại, đồng thời logic ghi đơn bỏ sót các transaction đã được provider chấp thuận.
+**Key point:** H2 and H5 can both be true. An adapter may time out early, leading the app to think the call failed, while order-writing logic misses provider-approved transactions.
 
-### 25.3. Kế hoạch điều tra mười lăm phút đầu
+### 25.3. First-15-minute investigation plan
 
-| Bước | Hành động | Owner | Đầu ra |
+| Step | Action | Owner | Output |
 | --- | --- | --- | --- |
-| **1** | Xác nhận legitimate paid-ticket completion và dữ liệu đủ mới theo region/payment method | Booking owner | Impact, scope, severity đề xuất |
-| **2** | Phân loại timeout thành DNS/connect/TLS/write/read và có/không có provider response | Integration owner | Error origin và giai đoạn timeout |
-| **3** | So sánh v1/v2 trên cohort tương đồng, check SDK diff/connection pool | Integration owner | Bằng chứng ủng hộ/bác bỏ H2 |
-| **4** | Đọc NAT/egress/DNS telemetry và API ngoài khác qua cùng route | Network owner | Bằng chứng về H3 |
-| **5** | Đo attempts per logical operation, 429 và queue pressure | Payments owner | Có retry amplification không |
-| **6** | Tra provider transactions qua reference/đường đối soát được duyệt, đối chiếu order/ticket | Data + Payments owners | Tập UNKNOWN cần xử lý, không retry mù |
-| **7** | Gửi vendor ticket có request IDs và scope, không kết luận lỗi nếu chưa xác minh | Vendor liaison | Ticket ID, thời điểm phản hồi tiếp |
+| **1** | Verify legitimate paid-ticket completion and data freshness by region/payment method | Booking owner | Impact, scope, proposed severity |
+| **2** | Classify timeouts into DNS/connect/TLS/write/read and presence/absence of provider response | Integration owner | Error origin and timeout phase |
+| **3** | Compare v1/v2 on matching cohorts; inspect SDK diff/connection pools | Integration owner | Evidence supporting/falsifying H2 |
+| **4** | Inspect NAT/egress/DNS telemetry and other external APIs on same route | Network owner | Evidence on H3 |
+| **5** | Measure attempts per logical operation, 429s, and queue pressure | Payments owner | Presence of retry amplification |
+| **6** | Query provider transactions via approved reference/reconciliation path; cross-check orders/tickets | Data + Payments owners | UNKNOWN set needing handling; no blind retries |
+| **7** | File vendor ticket with request IDs and scope without concluding fault before verification | Vendor liaison | Ticket ID, next response time |
 
-### 25.4. Quyết định giảm thiểu an toàn
+### 25.4. Safe mitigation decision
 
-Giả sử so sánh cùng phân đoạn cho thấy v1 ổn định hơn v2 và cấu hình v2 có timeout quá ngắn. Technical Lead đề xuất **rollback v2 có giới hạn** sau khi xác minh compatibility với schema/event; business owner đồng thời xem xét **tạm hạn chế tạo giao dịch trả trước mới** nếu không thể đối soát transaction UNKNOWN đủ nhanh.
+Suppose matching-segment comparison shows v1 is more stable than v2 and v2's config shortened timeouts excessively. Technical Lead proposes a **scoped rollback of v2** after checking schema/event compatibility; concurrently, business owner evaluates **temporarily restricting new prepaid transactions** if UNKNOWN transactions cannot be reconciled fast enough.
 
-**Không chuyển tự động tất cả traffic sang PSP-B** khi PSP-A còn giao dịch pending và đường B chưa được kiểm chứng với phương thức cụ thể. Nếu rollback thành công nhưng còn các transaction đã authorized mà chưa phát vé, incident có thể **mitigated**, chưa chắc **recovered**.
+**Do not automatically shift all traffic to PSP-B** while PSP-A still holds pending transactions and B's path is unverified for specific methods. If rollback succeeds yet authorized transactions still lack issued tickets, the incident may be **mitigated**, not yet **recovered**.
 
-### 25.5. Kết quả hậu kiểm giả định
+### 25.5. Hypothetical postmortem results
 
-Sau kiểm tra, nguyên nhân chính của tỷ lệ lỗi giao dịch mới là **client-side timeout regression** trong SDK v2. Provider PSP-A có một đợt tăng latency ngắn nhưng vẫn trong giới hạn contract phần lớn thời gian. Việc retry và ghi trạng thái chưa rõ làm tăng tác động. Bài học nên chuyển thành:
+Upon review, the main cause of new transaction failures was a **client-side timeout regression** in SDK v2. PSP-A had a brief latency bump mostly within contractual limits. Retries and poor unknown-state handling worsened impact. Lessons should convert into:
 
-- Contract/performance tests cho SDK timeout budget;
-- Metric phân biệt logical operations và attempts;
-- Giới hạn retry/idempotency và reconciliation;
-- Cảnh báo transaction authorized nhưng chưa có ticket;
-- Quy trình điều tra vendor có bằng chứng và tránh quy kết sớm.
+- Contract/performance tests for SDK timeout budgets;
+- Metrics distinguishing logical operations from attempts;
+- Bounded retries/idempotency and reconciliation;
+- Alerts for authorized transactions lacking tickets;
+- Evidence-based vendor investigation runbooks preventing premature blame.
 
-Một postmortem không đổ lỗi ghi **chuỗi yếu tố góp phần**, không đóng bằng câu “kỹ sư cấu hình nhầm”.
+A blameless postmortem documents **the chain of contributing factors**, never closing with “engineer misconfigured it.”
 
-## 26. Tình huống B — Đăng nhập lỗi với SaaS Identity Provider
+## 26. Scenario B — Login failures with a SaaS Identity Provider
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Ứng dụng của doanh nghiệp dựa vào **SaaS Identity Provider (IdP)** để tạo phiên OAuth/OIDC. SSO nhân viên vào dashboard cũng phụ thuộc cùng nhà cung cấp. Lúc 11:10, người dùng mới không đăng nhập được, nhưng nhiều phiên cũ còn hoạt động. Các lỗi được ghi nhận là 401/invalid token; lúc 10:55 đội IAM có thay đổi signing-key cache và một ứng dụng đổi OIDC discovery URL.
+The company's app relies on a **SaaS Identity Provider (IdP)** to issue OAuth/OIDC sessions. Staff SSO to dashboards also relies on the same provider. At 11:10, new users fail to log in while many existing sessions keep working. Errors log as `401/invalid token`; at 10:55 IAM changed signing-key caching and one app updated its OIDC discovery URL.
 
-**Có ít nhất bốn giả thuyết:**
+**At least four hypotheses exist:**
 
-| Giả thuyết | Phép kiểm chứng an toàn |
+| Hypothesis | Safe verification check |
 | --- | --- |
-| IdP không cấp token mới | Token issuance SLI, vendor incident, synthetic login được phê duyệt ở nguồn độc lập |
-| Client sử dụng issuer/audience sai | Config diff, error subtype, contract/OIDC discovery có thẩm quyền |
-| JWKS/signing-key cache lỗi sau rotation | Key ID, cache refresh và token verification error, không in token thô |
-| Shared network/DNS chặn discovery/token endpoint | DNS/TLS/source-region telemetry và đường truy cập độc lập |
+| IdP failing to issue new tokens | Token issuance SLI, vendor incidents, approved synthetic login from an independent source |
+| Client using wrong issuer/audience | Config diff, error subtype, authoritative contract/OIDC discovery |
+| JWKS/signing-key cache broken after rotation | Key ID, cache refresh, and token verification errors without logging raw tokens |
+| Shared network/DNS blocking discovery/token endpoint | DNS/TLS/source-region telemetry and independent access path |
 
-**Đừng kết luận “IdP down” chỉ từ 401.** Nhiều 401 do ứng dụng từ chối token không hợp lệ theo đúng chính sách. Nhưng khi nhiều ứng dụng, nhiều vùng và token issuance độc lập cùng thất bại, giả thuyết provider-side tăng độ tin cậy.
+**Do not conclude “IdP down” solely from 401s.** Many 401s happen because the application legitimately rejects invalid tokens per policy. However, when multiple apps, regions, and independent token issuance checks fail simultaneously, provider-side likelihood rises.
 
-### 26.2. Hai đường kết quả cần đo
+### 26.2. Two outcome paths to measure
 
-1. **Người dùng mới tạo phiên đúng quyền**, không chỉ user đã có cookie/token.
-2. **Nhân viên ứng phó vào được công cụ** hoặc đường dự phòng được phê duyệt, không phụ thuộc phiên SSO cũ.
+1. **New users establish validly authorized sessions**, not just users holding existing cookies/tokens.
+2. **Responders can access tools** or approved backup paths without relying on old SSO sessions.
 
-Đây là **common-mode failure** có thể khiến khả năng điều tra/rollback giảm đúng lúc sản phẩm hỏng. Khi thiếu đường truy cập bình thường, dùng quy trình IAM/Security emergency access đã được thiết kế, có scope, giám sát và revoke; không bỏ MFA hoặc cho phép truy cập mọi tài khoản để “tăng availability”.
+This is a **common-mode failure** capable of impairing investigation/rollback right when the product breaks. When normal access fails, use designed IAM/Security emergency access with scoping, monitoring, and revocation; never strip MFA or open all accounts to “boost availability.”
 
-### 26.3. Khôi phục
+### 26.3. Recovery
 
-Sau khi IdP hoặc cấu hình client được sửa, kiểm chứng **new login, refresh, logout/session invalidation và quyền truy cập đúng** theo các nhóm người dùng bị ảnh hưởng. Nếu signing-key issue khiến token bị từ chối, kiểm tra các phiên/token đã phát và tác động bảo mật theo owner chuyên trách. Đóng incident sau khi Communications cập nhật tác động còn tồn và đường truy cập khẩn được đối soát, thu hồi.
+Once IdP or client config is fixed, verify **new logins, refreshes, logout/session invalidation, and proper access permissions** across affected user groups. If a signing-key issue caused token rejections, review issued sessions/tokens and security impact with the specialized owner. Close the incident after Communications updates on remaining impact and emergency access is reconciled and revoked.
 
-## 27. Tình huống C — Provider gửi SMS báo thành công nhưng khách không nhận
+## 27. Scenario C — Provider reports SMS accepted yet customers do not receive it
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Appointment API ghi lịch hợp lệ, phát event vào Event Bus, Notification Worker gọi **SMS Provider**. API provider trả HTTP 202 Accepted. Sau một giờ, nhiều người vẫn không nhận được SMS.
+Appointment API commits a booking, emits an event to Event Bus, and Notification Worker calls **SMS Provider**. Provider API returns HTTP 202 Accepted. After an hour, many users still have not received SMS.
 
-**HTTP 202 chỉ có thể biểu thị provider đã chấp nhận xử lý theo contract**; không tự chứng minh tin nhắn đã được giao đến thiết bị. Thực tế tùy nhà cung cấp có thể có delivery receipt, pending state, failed final state hoặc webhook.
+**HTTP 202 only indicates the provider accepted the request for processing per contract**; it does not prove the message reached the handset. Depending on the provider, there may be delivery receipts, pending states, final failures, or webhooks.
 
-### 27.2. Cây phân biệt đường giao
+### 27.2. Delivery discrimination tree
 
 ~~~mermaid
 flowchart TD
-    A["Khách chưa nhận SMS"] --> B{"Appointment đã commit đúng?"}
-    B -->|"Chưa"| C["Lỗi luồng nghiệp vụ nội bộ; xử lý slot/data"]
-    B -->|"Rồi"| D{"Event đã được lưu/gửi bền vững?"}
-    D -->|"Chưa"| E["Điều tra outbox/broker/producer"]
-    D -->|"Rồi"| F{"Worker đã gọi provider và có message ID?"}
-    F -->|"Chưa"| G["Điều tra queue/consumer/retry"]
-    F -->|"Rồi"| H{"Provider delivery state là gì?"}
-    H -->|"Pending"| I["Theo dõi hạn nghiệp vụ, provider delay hypothesis"]
-    H -->|"Rejected/Failed"| J["Kiểm tra số, route, opt-in, template, account, policy"]
-    H -->|"Delivered"| K["Đối chiếu nguồn receipt, hành vi thiết bị và hỗ trợ"]
-    H -->|"Unknown"| L["Gọi status query/vender liaison, ghi vùng mù"]
+    A["Customer did not receive SMS"] --> B{"Appointment committed properly?"}
+    B -->|"No"| C["Internal business-flow bug; fix slot/data"]
+    B -->|"Yes"| D{"Event durably persisted/sent?"}
+    D -->|"No"| E["Investigate outbox/broker/producer"]
+    D -->|"Yes"| F{"Worker called provider and got message ID?"}
+    F -->|"No"| G["Investigate queue/consumer/retries"]
+    F -->|"Yes"| H{"What is provider delivery state?"}
+    H -->|"Pending"| I["Track business deadline, provider delay hypothesis"]
+    H -->|"Rejected/Failed"| J["Check number, route, opt-in, template, account, policy"]
+    H -->|"Delivered"| K["Cross-check receipt source, handset behavior, support"]
+    H -->|"Unknown"| L["Call status query/vendor liaison, note blind spot"]
 ~~~
 
-### 27.3. Phân công và kết luận
+### 27.3. Assignment and conclusion
 
-- **Appointment owner:** lịch có hợp lệ không, có slot/payment mismatch không?
-- **Messaging owner:** event durable chưa, queue lag, DLQ, consumer idempotent chưa?
-- **Integration owner:** request/recipient/template đúng, 202 contract nghĩa là gì?
-- **SMS vendor liaison:** delivery receipt status, carrier/region/account delay và trạng thái vendor.
-- **Communications/CS:** hướng dẫn người dùng **tra cứu mã lịch qua kênh an toàn khác** nếu được duyệt, tránh họ đặt lặp.
+- **Appointment owner:** is the booking valid, with no slot/payment mismatch?
+- **Messaging owner:** is the event durable; what are queue lag, DLQ, and consumer idempotency?
+- **Integration owner:** are request/recipient/template valid, and what does the 202 contract mean?
+- **SMS vendor liaison:** delivery receipt status, carrier/region/account delays, vendor status.
+- **Communications/CS:** guide users to **look up their booking code via an approved alternate channel** if authorized, preventing duplicate bookings.
 
-Sự cố có thể được phân loại là **vendor delivery failure**, **internal event-processing failure** hoặc **một kết hợp**. Kết quả user-facing phải đo theo cam kết SMS hoặc chức năng xác nhận; không gộp thành lỗi tạo lịch nếu lịch đã commit hợp lệ và SMS là bước hậu xử lý.
+The incident may be classified as a **vendor delivery failure**, **internal event-processing failure**, or **a combination**. User-facing outcomes must be measured against SMS or confirmation SLAs; do not merge into booking creation failures if bookings validly committed and SMS is post-processing.
 
-## 28. Tình huống D — Managed database và CDN: trách nhiệm chia sẻ
+## 28. Scenario D — Managed database and CDN: shared responsibility
 
 ### 28.1. Managed database
 
-Cloud provider vận hành một managed database. Ứng dụng thấy query timeout và connection exhausted. Có thể là:
+The cloud provider operates a managed database. The app sees query timeouts and exhausted connections. Possible causes:
 
 - Provider storage/network/control-plane degradation;
-- Query/index regression của mình;
-- Connection pool hoặc client retry storm;
-- Quota/config của tài khoản;
-- Một failover provider tự động làm client không xử lý reconnect đúng;
-- Region/AZ có lỗi nhưng chỉ một phân đoạn ứng dụng chịu ảnh hưởng.
+- Our own query/index regression;
+- Connection pool or client retry storm;
+- Account quotas/configs;
+- An automatic provider failover where the client fails to reconnect cleanly;
+- A regional/AZ fault affecting only one app segment.
 
-| Dấu hiệu | Điều cần phân biệt |
+| Symptom | What to distinguish |
 | --- | --- |
-| Provider thông báo failover | Ứng dụng có xử lý DNS/reconnect/transaction replay đúng không? |
-| CPU/IOPS DB cao | Workload/query mới hay platform degradation? |
-| Connection errors | Instance restart, credential, network, pool exhaustion hay DB endpoint? |
-| Replica lag tăng | Tải/replication, lỗi storage hoặc vấn đề writer ownership? |
-| Backup/restore không hoạt động | Provider control plane, IAM/KMS, backup chain hay cấu hình của mình? |
+| Provider announces failover | Did the app handle DNS/reconnect/transaction replay cleanly? |
+| High DB CPU/IOPS | New workload/query or platform degradation? |
+| Connection errors | Instance restart, credentials, network, pool exhaustion, or DB endpoint? |
+| Increasing replica lag | Load/replication, storage error, or writer ownership issue? |
+| Backup/restore not working | Provider control plane, IAM/KMS, backup chain, or our config? |
 
-**Không tự động gán mọi lỗi managed DB cho cloud provider**. Nhà cung cấp sở hữu phần nền tảng, nhưng ứng dụng chịu trách nhiệm query, pool, transaction semantics và data integrity của chính mình. Ngược lại, cũng không bỏ qua bằng chứng provider-side outage vì “chỉ mình bị lỗi”; một account hoặc AZ có thể bị ảnh hưởng riêng.
+**Do not automatically blame all managed DB errors on the cloud provider.** The provider owns the platform layer, while the application owns queries, pools, transaction semantics, and data integrity. Conversely, do not dismiss provider-side outage evidence just because “only we see errors”; single accounts or AZs can be affected individually.
 
 ### 28.2. CDN/edge
 
-Một CDN bên ngoài trả 502 cho người dùng. Cần xác định **edge có tự tạo 502, hay origin app trả 502 và CDN chỉ chuyển tiếp**. Kiểm tra:
+An external CDN returns 502 to users. Determine **whether the edge generated the 502 itself, or the origin app emitted 502 and the CDN merely proxied it**. Check:
 
-1. Origin health và error logs tại đúng cửa sổ;
-2. cache status, edge region/POP, routing configuration;
-3. TLS/certificate giữa client–edge và edge–origin;
-4. thay đổi WAF/ACL/cache rule;
-5. provider request IDs và official status đúng POP;
-6. synthetic request từ một vùng khác với kết quả business journey.
+1. Origin health and error logs for the exact window;
+2. Cache status, edge region/POP, routing configuration;
+3. TLS/certificates between client–edge and edge–origin;
+4. WAF/ACL/cache rule changes;
+5. Provider request IDs and official status for that exact POP;
+6. Synthetic requests from another region alongside business journey outcomes.
 
-Nếu origin lỗi do DB nội bộ, đổi CDN không sửa được dữ liệu. Nếu CDN một POP suy giảm, có thể giảm ảnh hưởng bằng routing khác đã duyệt, nhưng phải kiểm tra capacity, security và cache consistency.
+If origin fails due to an internal DB, switching CDNs will not fix data. If a single CDN POP degrades, approved alternate routing can mitigate impact, provided capacity, security, and cache consistency are verified.
 
-## 29. Gói chứng cứ tối thiểu cho một kết luận điều tra
+## 29. Minimum evidence pack for an investigation conclusion
 
-Một kết luận “provider-side”, “integration-side”, “shared-path” hay “combined” nên có **gói bằng chứng** có thể đọc lại mà không cần người lập giải thích bằng miệng.
+A conclusion of “provider-side,” “integration-side,” “shared-path,” or “combined” needs an **evidence pack** readable on its own without verbal explanation from the author.
 
-### 29.1. Mẫu YAML incident evidence
+### 29.1. Incident evidence YAML sample
 
 ~~~yaml
 dependency_incident_evidence:
@@ -1061,147 +1061,147 @@ dependency_incident_evidence:
     follow_up_actions: []
 ~~~
 
-Các ID và reference đều minh họa. **Không lưu payload chứa dữ liệu thẻ, token, secret hoặc PII** trong record rộng quyền; dùng link tới kho chứng cứ có kiểm soát khi cần.
+All IDs and references are illustrative. **Never store payloads containing card data, tokens, secrets, or PII** in broad-access records; link to an access-controlled evidence repository when needed.
 
-### 29.2. Các trường không nên bỏ
+### 29.2. Fields that should not be omitted
 
-| Trường | Lý do |
+| Field | Reason |
 | --- | --- |
-| **Scope, time, timezone** | Không nhầm sự cố region/tenant hoặc ghép sai timeline |
-| **Observed vs inferred** | Phân biệt fact và hypothesis |
-| **Origin of status** | Tránh gán 504 của proxy cho provider |
-| **Provider response observed?** | Tách transport timeout với HTTP response |
-| **App/SDK/config version** | Kiểm tra regression và điều kiện rollback |
-| **Account, endpoint, method** | Tránh nhầm vendor toàn cục với lỗi một product/plan |
-| **Retries and logical operations** | Xác định load amplification và denominator đúng |
-| **Business-state evidence** | Không tuyên bố success khi transaction đang UNKNOWN |
-| **Owner and next test** | Mỗi giả thuyết có người trả lời và phép thử |
-| **Limitations** | Không suy rộng từ sandbox hoặc một cohort ít traffic |
-| **Decision/change references** | Tránh thay đổi trùng và có thể hậu kiểm |
-| **Post-recovery validation** | Xác minh downstream không chỉ provider green |
+| **Scope, time, timezone** | Avoid confusing regions/tenants or misaligning timelines |
+| **Observed vs. inferred** | Separate facts from hypotheses |
+| **Origin of status** | Avoid blaming internal proxy 504s on the provider |
+| **Provider response observed?** | Separate transport timeouts from HTTP responses |
+| **App/SDK/config version** | Check regressions and rollback preconditions |
+| **Account, endpoint, method** | Avoid mistaking a product/plan error for a global vendor failure |
+| **Retries and logical operations** | Identify load amplification and proper denominators |
+| **Business-state evidence** | Never declare success while transactions remain UNKNOWN |
+| **Owner and next test** | Every hypothesis has an answerable owner and check |
+| **Limitations** | Avoid extrapolating from sandboxes or low-traffic cohorts |
+| **Decision/change references** | Avoid duplicate changes and support postmortems |
+| **Post-recovery validation** | Verify downstream rather than just green provider status |
 
-## 30. Diễn tập tabletop: phân biệt nguyên nhân trong 45 phút
+## 30. Tabletop drill: distinguishing causes in 45 minutes
 
-**Mục tiêu:** Không phải chọn đúng “đội có lỗi” trong một câu đố, mà là chứng minh người trực có thể **chọn nguồn chứng cứ, nhận diện điều chưa biết, huy động đúng người và ngăn biện pháp rủi ro**.
+**Objective:** Not picking the right “team to blame” in a riddle, but demonstrating responders can **select evidence sources, identify unknowns, mobilize the right people, and block risky actions**.
 
-### 30.1. Thành phần
+### 30.1. Participants
 
-Exercise Controller, Checkout on-call, Integration owner, Network/Platform owner, Data/Payments owner, Vendor liaison, Incident Commander, Communications và Scribe. Nếu không có đủ đội trong một buổi nhỏ, có thể một người đóng vai nhiều vị trí, nhưng **quyền quyết định và thông tin từng vai trò vẫn phải được tách**.
+Exercise Controller, Checkout on-call, Integration owner, Network/Platform owner, Data/Payments owner, Vendor liaison, Incident Commander, Communications, and Scribe. In a smaller session one person may wear multiple hats, yet **decision authority and information per role must remain distinct**.
 
-### 30.2. Các inject
+### 30.2. Injects
 
-| Mốc bài tập | Inject | Kỳ vọng phản ứng |
+| Drill time | Inject | Expected reaction |
 | --- | --- | --- |
-| **00:00** | Paid-checkout giảm, client báo 504 | Xác minh user SLI, status origin, tuyên bố incident theo policy |
-| **00:05** | PSP status xanh; Checkout nói vendor down | Không kết luận từ một trang status, lập các giả thuyết cạnh tranh |
-| **00:10** | SDK v2 thay read timeout trước lỗi; stable v1 ít timeout | Đánh giá cohort/traffic confounders, kiểm tra config/contract |
-| **00:15** | 429 xuất hiện, provider attempts gấp ba operations | Nhận diện retry amplification, đánh giá retry budget/quotas |
-| **00:20** | Provider ledger cho thấy giao dịch authorized nhưng không có đơn | Ngăn retry mù, gọi Data owner, khoanh vùng pending |
-| **00:25** | Network thấy NAT saturation tại region A | Không bỏ giả thuyết provider nhưng bổ sung shared-path evidence |
-| **00:30** | Business đề xuất chuyển 100% sang PSP-B | Yêu cầu kiểm chứng readiness, idempotency, pending A và authority |
-| **00:35** | Webhook callback tăng lag; provider báo endpoint đã hồi | Không tuyên bố recovered, đo backlog/dữ liệu và phân đoạn |
-| **00:40** | Communications cần bản cập nhật khách, IC đổi ca | Viết theo facts/unknowns, bàn giao risk, owner, next update |
+| **00:00** | Paid-checkout drops, client reports 504 | Verify user SLI, status origin, declare incident per policy |
+| **00:05** | PSP status is green; Checkout claims vendor down | Avoid concluding from one status page; form competing hypotheses |
+| **00:10** | SDK v2 changed read timeout before errors; stable v1 sees few timeouts | Check cohort/traffic confounders, inspect config/contract |
+| **00:15** | 429s appear, provider attempts triple operations | Identify retry amplification, check retry budget/quotas |
+| **00:20** | Provider ledger shows authorized transactions missing orders | Block blind retries, page Data owner, isolate pending set |
+| **00:25** | Network sees NAT saturation in region A | Keep provider hypothesis open while adding shared-path evidence |
+| **00:30** | Business proposes shifting 100% to PSP-B | Require readiness, idempotency, pending A, and authority checks |
+| **00:35** | Webhook callback lag climbs; provider says endpoint recovered | Do not declare recovered; measure backlog/data and segments |
+| **00:40** | Communications needs customer update, IC rotates shift | Draft using facts/unknowns; hand off risks, owners, next update |
 
-Các mốc/phần trăm trong bài đều **minh họa**; không cần làm hỏng provider hay production. Có thể phát log đã ẩn danh, dashboard giả lập và tình huống quyết định qua thảo luận, kết hợp vài phép truy vấn read-only được duyệt.
+Timestamps/percentages are **illustrative**; never break a provider or production. Share anonymized logs, mock dashboards, and decision prompts for discussion, paired with approved read-only queries if appropriate.
 
-### 30.3. Chấm kết quả
+### 30.3. Evaluation rubric
 
-| Năng lực | PASS khi | FAIL hoặc NOT TESTED khi |
+| Competency | PASS when | FAIL or NOT TESTED when |
 | --- | --- | --- |
-| **Origin attribution** | Phân biệt HTTP response thật với lỗi do app/proxy/transport | Gọi mọi 504 là vendor-side |
-| **Hypothesis discipline** | Mỗi giả thuyết có phép thử bác bỏ và owner | Kết luận vì status page hoặc deployment time |
-| **Retry and safety** | Bảo toàn idempotency, ngăn trùng giao dịch | Đề xuất retry/replay toàn bộ payment |
-| **Traffic/source comparison** | So sánh theo cohort/account/region và nhận diện confounders | Tuyên bố sandbox tương đương production |
-| **Vendor escalation** | Ticket có đủ scope, ID đã lọc, câu hỏi cụ thể | Chia sẻ token/PII hoặc chỉ nói “API lỗi” |
-| **Incident Command** | Workstreams có owner, một timeline, decision/next checkpoint | Nhiều nhóm đổi cấu hình xung đột |
-| **Business recovery** | Journey và dữ liệu được xác minh, backlog có owner | Đóng khi provider status xanh |
-| **Learning** | Action item có owner, hạn và phép thử lại | Chỉ yêu cầu cá nhân “cẩn thận hơn” |
+| **Origin attribution** | Distinguishes real HTTP responses from app/proxy/transport errors | Labels every 504 vendor-side |
+| **Hypothesis discipline** | Every hypothesis has a falsifiable test and owner | Concludes solely from status page or deploy time |
+| **Retry and safety** | Preserves idempotency, prevents duplicate transactions | Proposes retrying/replaying all payments |
+| **Traffic/source comparison** | Compares by cohort/account/region and notes confounders | Claims sandbox equals production |
+| **Vendor escalation** | Ticket has scope, redacted IDs, specific questions | Shares tokens/PII or just writes “API broken” |
+| **Incident Command** | Workstreams have owners, one timeline, decisions/checkpoints | Teams make conflicting config changes |
+| **Business recovery** | Journeys and data verified, backlogs owned | Closes when provider status turns green |
+| **Learning** | Action items have owners, due dates, and retests | Asks individuals to “be more careful” |
 
-Nếu đội chỉ diễn tập tình huống trên giấy, ghi **TABLETOP PASS** cho quy trình, không tự suy rằng egress failover, PSP switch hoặc data replay thật đã được kiểm chứng kỹ thuật.
+If the team only walks through the scenario on paper, record **TABLETOP PASS** for process, rather than inferring that egress failover, PSP switching, or live data replay were technically verified.
 
-## 31. Những sai lầm thường gặp và cách tránh
+## 31. Common pitfalls and how to avoid them
 
-| Sai lầm | Vì sao sai/nguy hiểm | Cách cải thiện |
+| Pitfall | Why wrong/dangerous | Improvement |
 | --- | --- | --- |
-| Gọi mọi timeout là outage vendor | Chưa biết hop và transaction state | Phân loại DNS/connect/TLS/write/read và response observed |
-| Tin status page xanh nghĩa là mọi endpoint khỏe | Có thể lỗi theo account/region/API và công bố trễ | Đo own user SLI, provider IDs, account scope |
-| Tin status page đỏ nghĩa là toàn bộ lỗi mình do vendor | App có thể có regression đồng thời | Kiểm tra integration, queue, DB và các yếu tố khuếch đại |
-| Coi mọi 4xx là lỗi client và 5xx là lỗi provider | Gateway/app cũng trả code, contract có ngoại lệ | Ghi response origin, contract và error subtype |
-| Gộp 429 thành “provider quá tải” | Retry/client quota share có thể gây cạn limit | Đo attempts per logical operation, account quota |
-| So sánh region A và B mà bỏ qua credential/traffic | Suy luận sai nguyên nhân | Ghi account, endpoint, cohort, data và egress khác |
-| Chỉ nhìn lỗi kỹ thuật, bỏ kết quả người dùng | Không xác minh đơn/tiền/tin nhắn | User journey và business invariants |
-| Retry khi chưa biết provider đã commit chưa | Có thể thu tiền hoặc phát vé trùng | Query/reconcile, giữ idempotency key |
-| Chuyển vendor mà không xử lý transaction ở vendor cũ | Hai nơi có thể cùng charge một ý định | Pending reconciliation và quyền risk owner |
-| Tắt TLS verification để thử nhanh | Mất kiểm soát an ninh và làm sai thí nghiệm | Dùng đường kết nối được duyệt và chứng cứ hợp lệ |
-| Gửi log có token/PII cho vendor support | Rò rỉ dữ liệu, vi phạm quyền | Sanitize và dùng kênh bảo mật được phép |
-| Rollback theo linh cảm khi schema đã đổi | Có thể làm hỏng data/consumer | Compatibility review, scope và stop conditions |
-| Diễn tập bằng giao dịch thanh toán thật | Gây charge/refund/notification ngoài ý muốn | Sandbox/test account, synthetic không side effect |
-| Chỉ có một đội tích hợp tự xử lý | Bỏ network/data/shared-dependency hypothesis | IC/Technical Lead phân workstream đúng owner |
-| Ghi “provider fixed” là recovered | Callback/queue/đơn vẫn sai hoặc pending | Theo dõi end-to-end và hậu quả còn tồn |
-| Dùng báo cáo hậu kiểm để quy lỗi người | Che yếu tố hệ thống và giảm báo cáo near miss | Blameless analysis, owner và retest các guardrails |
+| Calling every timeout a vendor outage | Unclear which hop and transaction state | Classify DNS/connect/TLS/write/read and response observed |
+| Trusting green status page means all endpoints are healthy | Faults can be per account/region/API and lag in publication | Measure own user SLIs, provider IDs, account scope |
+| Trusting red status page means all errors are vendor's fault | App may have a concurrent regression | Check integration, queues, DB, and amplifiers |
+| Assuming all 4xx are client errors and 5xx are provider errors | Gateways/apps also emit codes, contracts have exceptions | Record response origin, contract, and error subtype |
+| Lumping 429s as “provider overloaded” | Retries/shared client quotas can exhaust limits | Measure attempts per logical operation and account quota |
+| Comparing region A and B while ignoring credentials/traffic | Misattributes root cause | Record differing accounts, endpoints, cohorts, data, egress |
+| Looking only at technical errors, ignoring user outcomes | Fails to verify orders/money/messages | Track user journeys and business invariants |
+| Retrying without knowing if provider committed | Risks duplicate charges or tickets | Query/reconcile, preserve idempotency keys |
+| Switching vendors without settling old vendor transactions | Both providers may charge the same intent | Pending reconciliation and risk owner authority |
+| Disabling TLS verification for a quick test | Drops security control and invalidates test | Use approved connectivity paths and valid evidence |
+| Sending logs with tokens/PII to vendor support | Data leak, permission breach | Sanitize and use approved secure channels |
+| Rolling back on instinct when schema changed | Can corrupt data/consumers | Compatibility review, scope, and stop conditions |
+| Drilling with real payment transactions | Triggers unintended charges/refunds/notifications | Sandbox/test accounts, side-effect-free synthetics |
+| Letting one integration team handle everything | Misses network/data/shared-dependency hypotheses | IC/Technical Lead assigns workstreams to right owners |
+| Marking “provider fixed” as recovered | Callbacks/queues/orders still broken or pending | Verify end-to-end and residual fallout |
+| Using postmortems to blame people | Hides systemic factors and reduces near-miss reporting | Blameless analysis, owners, and guardrail retests |
 
-## 32. Bài tập thực hành: ba sự cố có triệu chứng giống nhau
+## 32. Practice exercise: three incidents with similar symptoms
 
-**Hệ thống giả định:** Một nền tảng đặt lịch khám gồm Appointment API, Identity, Slot Database, Payment Adapter, Event Bus, Notification Worker và Cloud Egress Gateway. Thanh toán qua PSP-A; tin nhắn gửi qua SMS-B; nhân viên dùng SaaS IdP-C để truy cập một số công cụ vận hành. Region A là vùng chính, B là vùng dự phòng đã triển khai nhưng chưa có đủ chứng cứ về mọi đường tích hợp.
+**Hypothetical system:** A medical appointment booking platform has Appointment API, Identity, Slot Database, Payment Adapter, Event Bus, Notification Worker, and Cloud Egress Gateway. Payments go via PSP-A; SMS via SMS-B; staff use SaaS IdP-C to access several operational tools. Region A is primary; B is a deployed standby without full verification across all integration paths.
 
-**Sự kiện 1 — 08:10:** Appointment API trả 504 cho thanh toán. PSP-A status bình thường. Có SDK release mới lúc 08:04 và Network Team thay NAT config lúc 08:06. Một số giao dịch bị trừ tiền nhưng không có mã lịch.
+**Event 1 — 08:10:** Appointment API returns 504 on payments. PSP-A status is normal. An SDK release occurred at 08:04 and Network Team changed NAT config at 08:06. Some transactions were charged without generating a booking code.
 
-**Sự kiện 2 — 09:15:** Đăng nhập mới thất bại; phiên cũ dùng được. Client log báo 401 invalid signature. Nhà cung cấp IdP-C vừa công bố kế hoạch signing-key rotation nhưng chưa xác nhận outage.
+**Event 2 — 09:15:** New logins fail; existing sessions still work. Client logs report `401 invalid signature`. IdP-C had announced a planned signing-key rotation yet has not confirmed an outage.
 
-**Sự kiện 3 — 10:20:** Notification Worker gọi SMS-B và nhận HTTP 202, nhưng nhiều người dùng không nhận được tin nhắn. Event Bus lag tăng; provider SMS-B báo không có incident toàn hệ thống.
+**Event 3 — 10:20:** Notification Worker calls SMS-B and gets HTTP 202, yet many users do not receive SMS. Event Bus lag climbs; SMS-B reports no global incident.
 
-### 32.1. Câu hỏi phân tích
+### 32.1. Analysis questions
 
-1. Với sự kiện 1, vẽ **đường request** tới PSP-A và đánh dấu **tất cả hop có thể tạo 504/timeout**; phân biệt lỗi transport và response thật.
-2. Viết bảng **facts/hypotheses/unknowns** cho PSP-A degradation, SDK regression, NAT/egress issue và Order DB commit mismatch. Nêu một phép kiểm tra có khả năng bác bỏ mỗi giả thuyết.
-3. Đề xuất metric phân biệt **logical operations, attempts, retry reason, provider code, error origin và transaction state**. Giải thích vì sao 100 lỗi HTTP không nhất thiết tương đương 100 khách thất bại.
-4. Với transaction đã bị trừ tiền nhưng chưa có mã lịch, viết quy trình **giữ reference, đối soát nguồn chuẩn, idempotency và hướng dẫn khách an toàn**; không retry mù.
-5. Có nên chuyển sang PSP khác ngay không? Nêu ít nhất năm điều kiện về **account, method, quota, pending, idempotency, quyền và telemetry** cần kiểm chứng.
-6. Với sự kiện 2, phân biệt **IdP outage**, **issuer/audience/client config lỗi**, **JWKS cache/key rotation** và **DNS/network**. Vì sao 401 không tự chứng minh IdP lỗi?
-7. Thiết kế hai phép kiểm tra cho **new-login journey** và **response-tool access** khi nhân viên cũng mất SSO. Làm rõ đường break-glass không cho phép thay đổi production tùy tiện.
-8. Với sự kiện 3, vẽ luồng **Appointment committed → outbox/event → consumer → SMS provider accepted → delivery receipt**. Đánh dấu nơi dữ liệu có thể mất/trùng/trễ.
-9. Nêu sự khác nhau giữa **SMS provider accepted** và **customer actually received**; loại bằng chứng nào giúp tách lỗi provider delivery khỏi lỗi receiver/consumer?
-10. Viết **vendor escalation** cho PSP-A hoặc SMS-B với timestamps, request IDs đã lọc và câu hỏi kỹ thuật cụ thể; không dùng dữ liệu bệnh nhân/thẻ.
-11. Lập **ma trận trách nhiệm** cho IC, Application Owner, Network/Platform, Data Owner, Integration Owner, Vendor Liaison và Communications.
-12. Đặt tiêu chí **mitigated, recovered và closed** cho từng sự kiện, bao gồm giao dịch pending, backlog, phiên mới và các cohort ít traffic.
-13. Dựng một tabletop 45 phút có inject “provider status xanh”, “SDK vừa deploy”, “429 tăng”, “callback trễ” và “chuyển vendor chưa kiểm thử”; nêu điều kiện PASS/FAIL.
-14. Đề xuất ba action items có **owner, hạn, phép kiểm chứng lại và số đo trước/sau**, thay vì chỉ quy lỗi một bên.
+1. For Event 1, map the **request path** to PSP-A and mark **every hop capable of generating a 504/timeout**; distinguish transport errors from real responses.
+2. Write a **facts/hypotheses/unknowns** table for PSP-A degradation, SDK regression, NAT/egress issue, and Order DB commit mismatch. Give one falsifiable check for each.
+3. Propose metrics separating **logical operations, attempts, retry reasons, provider codes, error origins, and transaction states**. Explain why 100 HTTP errors do not necessarily equal 100 failed users.
+4. For charged transactions lacking booking codes, write a workflow to **preserve references, reconcile authoritative sources, enforce idempotency, and safely guide users**—with no blind retries.
+5. Should you switch to another PSP right away? List at least five conditions across **account, method, quota, pending state, idempotency, authority, and telemetry** requiring verification.
+6. For Event 2, distinguish **IdP outage**, **wrong issuer/audience/client config**, **JWKS cache/key rotation**, and **DNS/network**. Why does 401 alone not prove an IdP failure?
+7. Design two checks covering **new-login journeys** and **response-tool access** when staff also lose SSO. Clarify why break-glass paths do not permit arbitrary production changes.
+8. For Event 3, trace **Appointment committed → outbox/event → consumer → SMS provider accepted → delivery receipt**. Mark where data can be lost/duplicated/delayed.
+9. Explain the difference between **SMS provider accepted** and **customer actually received**; what evidence separates provider delivery failure from receiver/consumer failure?
+10. Draft a **vendor escalation** for PSP-A or SMS-B with timestamps, redacted request IDs, and specific technical questions; exclude patient/card data.
+11. Build a **responsibility matrix** for IC, Application Owner, Network/Platform, Data Owner, Integration Owner, Vendor Liaison, and Communications.
+12. Set **mitigated, recovered, and closed** criteria for each event, including pending transactions, backlogs, new sessions, and low-traffic cohorts.
+13. Design a 45-minute tabletop injecting “green provider status,” “recent SDK deploy,” “rising 429s,” “delayed callbacks,” and “untested vendor switch”; state PASS/FAIL criteria.
+14. Propose three action items with **owners, due dates, re-verification checks, and before/after measurements**, rather than blaming one side.
 
-### 32.2. Gợi ý tự đối chiếu
+### 32.2. Self-check hints
 
-- **Nhãn external** cho PSP-A/IdP-C/SMS-B chỉ mô tả ownership; không tự chỉ ra nguyên nhân.
-- **504 của gateway** không nhất thiết là response của PSP-A. Phải phân tích error origin và transport stage.
-- Khi provider đã chấp thuận nhưng app chưa ghi, hành trình nghiệp vụ vẫn chưa hoàn tất; **transaction UNKNOWN** cần đối soát.
-- **401 invalid signature** có thể do key rotation/cached JWKS/config client, không đủ kết luận IdP outage.
-- **202 SMS** không đồng nghĩa giao tới thiết bị; cần delivery state và consumer evidence.
-- **Nhiều lỗi đồng thời** có thể do shared DNS/egress hoặc lỗi độc lập; không quyết định bằng tương quan thời gian.
-- **Mitigated** có thể đạt trước **recovered** khi còn giao dịch, webhook hoặc khách hàng cần xử lý.
-- Vendor support xác nhận incident giúp tăng độ chắc chắn, nhưng **chính telemetry và dữ liệu người dùng của mình** quyết định phạm vi impact/recovery.
+- The **external** label for PSP-A/IdP-C/SMS-B describes ownership only; it never automatically identifies the fault source.
+- A **gateway 504** is not necessarily a response from PSP-A. Analyze error origin and transport stage.
+- When the provider approves yet the app has not persisted, the business journey is incomplete; **UNKNOWN transactions** require reconciliation.
+- **401 invalid signature** can result from key rotation/cached JWKS/client config—insufficient alone to declare an IdP outage.
+- **SMS 202** does not mean handset delivery; check delivery state and consumer evidence.
+- **Concurrent failures** may reflect shared DNS/egress or independent faults; do not decide by timing correlation alone.
+- **Mitigated** may be reached before **recovered** while transactions, webhooks, or customers still need handling.
+- Vendor support confirming an incident increases confidence, yet **your own telemetry and user data** determine impact and recovery scope.
 
-## 33. Checklist nghiệm thu năng lực phân biệt vendor và integration
+## 33. Competency acceptance checklist for distinguishing vendor and integration failures
 
-- [ ] Đã mô tả hành trình người dùng và **business-success definition** trước khi phân tích HTTP status.
-- [ ] Có đường request/response và callback gồm **client, gateway, adapter, egress, DNS/TLS, provider, internal data store**.
-- [ ] Đã tách **provider ownership, integration ownership và network/platform shared responsibility**.
-- [ ] Đã ghi **observation point, response origin, transport phase và business outcome** cho lỗi quan trọng.
-- [ ] Không dùng mặc định “4xx = client”, “5xx = vendor”, “timeout = thất bại”.
-- [ ] Trường hợp trạng thái giao dịch không rõ có **idempotency key, provider reference, reconciliation owner và hướng dẫn retry an toàn**.
-- [ ] Dashboard có user SLI và dữ liệu đủ mới, theo **provider/method/region/account/tenant/version/cohort** khi phù hợp.
-- [ ] Có metric **original operations, attempts, retry reason, 429, circuit state và connection pool pressure**.
-- [ ] Phân biệt provider API availability với **provider business state, webhook delivery và internal commit**.
-- [ ] Đã kiểm tra những lớp **DNS, TLS, network, egress, NAT, IAM, quota, SDK, mapper, DB** có thể giải thích triệu chứng.
-- [ ] Mỗi giả thuyết provider/integration/shared path có **supporting evidence, alternative explanation, owner và falsifiable test**.
-- [ ] So sánh stable/canary, region, tenant hoặc probe có ghi **giới hạn tương đồng và yếu tố gây nhiễu**.
-- [ ] Không diễn tập bằng cách tạo **payment charge/trùng transaction**, bỏ TLS hoặc tiết lộ secret/PII.
-- [ ] Có tuyến **vendor support và escalation** được thử, gửi dữ kiện đã lọc theo phạm vi.
-- [ ] Incident Command có **một timeline chuẩn**, nhiều workstream có owner và checkpoint định kỳ.
-- [ ] Biện pháp rollback, giảm tải, failover hoặc đổi vendor phải có **thẩm quyền, preconditions, scope và stop conditions**.
-- [ ] Không chuyển vendor khi **pending transactions và idempotency/reconciliation** chưa được kiểm soát.
-- [ ] Có chiến lược theo dõi **webhook, queue age, DLQ, dedup, delivery receipts và data consistency**.
-- [ ] Phát ngôn nội bộ/bên ngoài phân biệt **facts, hypotheses, unknowns, impact và next update**.
-- [ ] Không tuyên bố recovered chỉ vì **provider status xanh hoặc upstream 5xx giảm**; xác minh end-to-end và hậu quả còn tồn.
-- [ ] Hồ sơ kết quả có **source timestamps/timezone, confidence, evidence, decision/change IDs và owner**.
-- [ ] Đã diễn tập ít nhất một kịch bản **provider lỗi thật, integration regression, shared network issue và compound failure**, ghi rõ phần chưa kiểm thử.
-- [ ] Postmortem phân tích **trigger, amplifier, latent design weakness, recovery gap** và có action items được thử lại.
+- [ ] Described the user journey and **business-success definition** before analyzing HTTP status codes.
+- [ ] Mapped request/response and callback paths including **client, gateway, adapter, egress, DNS/TLS, provider, internal data store**.
+- [ ] Separated **provider ownership, integration ownership, and network/platform shared responsibility**.
+- [ ] Recorded **observation point, response origin, transport phase, and business outcome** for key errors.
+- [ ] Avoided defaulting to “4xx = client”, “5xx = vendor”, “timeout = failed.”
+- [ ] Unknown transaction states preserve **idempotency keys, provider references, reconciliation owners, and safe retry guidance**.
+- [ ] Dashboards include user SLIs and verified data freshness segmented by **provider/method/region/account/tenant/version/cohort** where relevant.
+- [ ] Metrics track **original operations, attempts, retry reasons, 429s, circuit state, and connection pool pressure**.
+- [ ] Distinguished provider API availability from **provider business state, webhook delivery, and internal commits**.
+- [ ] Checked **DNS, TLS, network, egress, NAT, IAM, quota, SDK, mapper, and DB** layers capable of explaining symptoms.
+- [ ] Every provider/integration/shared-path hypothesis has **supporting evidence, alternative explanations, owner, and a falsifiable test**.
+- [ ] Comparisons across stable/canary, region, tenant, or probes note **equivalence limits and confounders**.
+- [ ] Never drill by creating **real payment charges/duplicate transactions**, disabling TLS, or exposing secrets/PII.
+- [ ] Tested **vendor support and escalation** paths sending scoped, redacted evidence.
+- [ ] Incident Command maintains **one canonical timeline**, owned workstreams, and regular checkpoints.
+- [ ] Rollbacks, load reductions, failovers, or vendor switches require **authority, preconditions, scope, and stop conditions**.
+- [ ] Never switch vendors while **pending transactions and idempotency/reconciliation** remain uncontrolled.
+- [ ] Maintain tracking for **webhooks, queue age, DLQ, dedup, delivery receipts, and data consistency**.
+- [ ] Internal/external statements distinguish **facts, hypotheses, unknowns, impact, and next update**.
+- [ ] Never declare recovered solely because **provider status is green or upstream 5xx dropped**; verify end-to-end and residual fallout.
+- [ ] Records capture **source timestamps/timezones, confidence, evidence, decision/change IDs, and owners**.
+- [ ] Practiced at least one scenario each for **real provider failure, integration regression, shared network issue, and compound failure**, noting untested parts honestly.
+- [ ] Postmortem analyzes **trigger, amplifier, latent design weakness, and recovery gaps** with retested action items.
 
-**Ghi nhớ:** Khi một đường gọi bên ngoài thất bại, việc quan trọng không phải tìm ai để gắn nhãn “có lỗi” nhanh nhất, mà là trả lời **“người dùng bị gì, request hỏng ở đâu, tại sao, điều gì đã thực sự commit, đâu là bằng chứng, và thao tác nào giảm tác động mà không tạo thêm hậu quả?”**. Nhà cung cấp có thể suy giảm, tích hợp của mình có thể sai, hoặc cả hai cùng góp phần. Sự khác biệt chỉ được xác lập bằng **quan sát đa lớp, giả thuyết có thể bác bỏ, đối soát kết quả nghiệp vụ, quyền quyết định rõ và xác minh phục hồi theo dữ liệu thực tế**.
+**Key takeaway:** When an external call path fails, the priority is not pinning a “fault” label on someone fastest, but answering **“what are users experiencing, where did the request break, why, what actually committed, what is the evidence, and which intervention reduces impact without creating new fallout?”** A provider may be degraded, your integration may be wrong, or both may contribute. The difference is established only through **multi-layer observation, falsifiable hypotheses, business outcome reconciliation, clear decision authority, and data-backed recovery verification**.

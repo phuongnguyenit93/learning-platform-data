@@ -1,40 +1,40 @@
-# Lưu cấu hình và module đang có hiệu lực để hỗ trợ chẩn đoán
+# Saving Effective Configuration and Modules for Diagnostics
 
-## 1. Vì sao cần lưu cấu hình Jackson thực tế?
+## 1. Why Save the Actual Jackson Configuration?
 
-Một ứng dụng thường không chỉ có một ObjectMapper với cấu hình mặc định. Mapper có thể được tạo từ nhiều nguồn:
+An application often does not have just a single `ObjectMapper` with default settings. A mapper can be constructed from multiple sources:
 
-- Cấu hình do ứng dụng viết trực tiếp.
-- Các module đăng ký thủ công hoặc được tự phát hiện qua ServiceLoader.
-- Các customizer của framework như Spring Boot.
-- Annotation trên DTO, mix-in và naming strategy.
-- Feature serialize/deserialize, coercion và null policy.
-- Cấu hình riêng của JsonFactory, parser và generator.
-- Cấu hình được áp dụng theo từng boundary: REST API, message broker, file import hoặc persistence.
+- Configuration written directly by the application.
+- Modules registered manually or auto-discovered via `ServiceLoader`.
+- Framework customizers such as Spring Boot.
+- Annotations on DTOs, mix-ins, and naming strategies.
+- Serialization/deserialization features, coercion, and null policies.
+- Dedicated configuration for `JsonFactory`, parser, and generator.
+- Configuration applied per boundary: REST API, message broker, file import, or persistence.
 
-Khi một payload bỗng được đọc khác đi sau khi deploy, chỉ nhìn vào DTO hoặc application.yml thường không đủ. Mapper thực tế có thể đã nhận thêm module, thay đổi feature, dùng một JsonFactory khác hoặc được framework tùy biến sau khi bean được tạo.
+When a payload suddenly starts being read differently after a deployment, looking only at the DTO or `application.yml` is usually not enough. The actual mapper may have received additional modules, changed features, used a different `JsonFactory`, or been customized by the framework after the bean was created.
 
-Ví dụ, cùng một field JSON có thể được xử lý khác nhau nếu một mapper:
+For example, the same JSON field can be handled differently if a mapper:
 
-- Bật hoặc tắt FAIL_ON_UNKNOWN_PROPERTIES.
-- Bật ACCEPT_FLOAT_AS_INT.
-- Đăng ký JavaTimeModule.
-- Dùng property naming strategy khác.
-- Thêm mix-in hoặc custom deserializer.
-- Dùng coercion policy hoặc parser constraint khác.
+- Enables or disables `FAIL_ON_UNKNOWN_PROPERTIES`.
+- Enables `ACCEPT_FLOAT_AS_INT`.
+- Registers `JavaTimeModule`.
+- Uses a different property naming strategy.
+- Adds a mix-in or custom deserializer.
+- Uses a different coercion policy or parser constraint.
 
-Vì vậy, mỗi mapper quan trọng nên có một bản ghi chẩn đoán mô tả cấu hình và module thực sự có hiệu lực. Bản ghi này giúp trả lời: mapper nào đã xử lý message, đang dùng format nào, những module nào được đăng ký, feature nào đang bật và cấu hình đến từ đâu.
+Therefore, each critical mapper should have a diagnostic record describing the configuration and modules that are actually in effect. This record helps answer: which mapper processed the message, what format it is using, which modules are registered, which features are enabled, and where the configuration came from.
 
-## 2. Phân biệt cấu hình dự kiến và cấu hình có hiệu lực
+## 2. Distinguishing Declared Configuration from Effective Configuration
 
-Có hai loại thông tin khác nhau:
+There are two different types of information:
 
-- **Cấu hình dự kiến (declared configuration):** những gì đội phát triển định bật trong file cấu hình hoặc code.
-- **Cấu hình có hiệu lực (effective configuration):** trạng thái cuối cùng của mapper sau khi builder, module, framework customizer, mix-in và các bước cấu hình khác đã chạy.
+- **Declared configuration:** what the development team intended to enable in configuration files or code.
+- **Effective configuration:** the final state of the mapper after the builder, modules, framework customizers, mix-ins, and other configuration steps have run.
 
-Ví dụ, file cấu hình có thể đặt FAIL_ON_UNKNOWN_PROPERTIES = false, nhưng một customizer chạy sau đó lại bật feature này. Nếu chỉ lưu file cấu hình, báo cáo sẽ không phản ánh hành vi thực tế.
+For example, a configuration file may set `FAIL_ON_UNKNOWN_PROPERTIES = false`, while a customizer that runs afterward re-enables this feature. If only the configuration file is saved, the report will not reflect actual behavior.
 
-Quy trình nên là:
+The workflow should be:
 
 ~~~text
 Application properties
@@ -52,50 +52,50 @@ Framework customizers
 Application-specific configuration
         |
         v
-Mapper hoàn chỉnh
+Completed mapper
         |
         v
 Capture effective snapshot
 ~~~
 
-Chụp snapshot sau bước cấu hình cuối cùng và trước khi mapper bắt đầu phục vụ request. Nếu hệ thống có nhiều mapper, chụp riêng từng instance và ghi rõ vai trò của chúng.
+Capture the snapshot after the final configuration step and before the mapper starts serving requests. If the system has multiple mappers, capture each instance separately and clearly record its role.
 
-Không nên tạo một mapper mới chỉ để xem cấu hình rồi coi đó là cấu hình production. Bản ghi phải lấy từ chính instance mà request hoặc message consumer đang sử dụng.
+Do not create a new mapper just to inspect its configuration and treat that as the production configuration. The record must come from the exact instance used by the request handler or message consumer.
 
-## 3. Thông tin nào nên được lưu?
+## 3. What Information Should Be Saved?
 
-Một snapshot chẩn đoán hữu ích thường có các nhóm thông tin:
+A useful diagnostic snapshot typically includes the following groups of information:
 
-| Nhóm | Trường thông tin gợi ý | Mục đích |
+| Group | Suggested Fields | Purpose |
 |---|---|---|
-| Nhận diện | mapperId, role, format | Biết mapper nào xử lý dữ liệu nào |
-| Phiên bản | ứng dụng, JDK, Jackson Databind/Core, dataformat module | Phát hiện lệch phiên bản sau deploy |
-| Factory | class của JsonFactory, format name | Biết parser/generator thuộc định dạng nào |
-| Module | tên, class, version, type ID | Xác nhận serializer/deserializer mở rộng |
-| Serialization | SerializationFeature đang bật/tắt | Giải thích JSON/XML/binary đầu ra |
-| Deserialization | DeserializationFeature đang bật/tắt | Giải thích cách mapper đọc input |
-| Mapper behavior | MapperFeature, naming strategy, visibility | Giải thích cách phát hiện property |
-| Annotation | AnnotationIntrospector và mix-in policy | Xác định metadata được áp dụng |
-| Format defaults | inclusion, locale, timezone, date format class | Giải thích null và ngày giờ |
-| Parser safety | max nesting, string length, number length, duplicate policy | Xác nhận giới hạn input |
-| Provenance | config source, customizer names, build ID | Tìm nguồn thay đổi |
-| Thời điểm | capturedAt, environment | So sánh giữa các lần deploy |
+| Identification | `mapperId`, `role`, `format` | Know which mapper handles which data |
+| Versions | application, JDK, Jackson Databind/Core, dataformat module | Detect version drift after deployment |
+| Factory | `JsonFactory` class, format name | Know which format the parser/generator belongs to |
+| Modules | name, class, version, type ID | Confirm extended serializers/deserializers |
+| Serialization | `SerializationFeature` enabled/disabled | Explain JSON/XML/binary output |
+| Deserialization | `DeserializationFeature` enabled/disabled | Explain how the mapper reads input |
+| Mapper behavior | `MapperFeature`, naming strategy, visibility | Explain how properties are discovered |
+| Annotations | `AnnotationIntrospector` and mix-in policy | Identify applied metadata |
+| Format defaults | inclusion, locale, timezone, date format class | Explain nulls and dates/times |
+| Parser safety | max nesting, string length, number length, duplicate policy | Confirm input limits |
+| Provenance | config source, customizer names, build ID | Trace the source of changes |
+| Timestamp | `capturedAt`, `environment` | Compare across deployments |
 
-Không nhất thiết phải ghi mọi chi tiết vào log mỗi request. Snapshot thường được tạo lúc khởi động hoặc khi cấu hình mapper hoàn tất, sau đó có thể xuất qua endpoint quản trị được bảo vệ hoặc lưu thành artifact triển khai.
+It is not necessary to log every detail on every request. The snapshot is typically generated at startup or when mapper configuration finishes, and can then be exposed via a protected management endpoint or saved as a deployment artifact.
 
-## 4. Đặt tên và vai trò riêng cho từng mapper
+## 4. Naming and Assigning Dedicated Roles to Each Mapper
 
-Nhiều hệ thống có nhiều mapper:
+Many systems have multiple mappers:
 
-- api-json-in: đọc request JSON từ REST API.
-- api-json-out: serialize response.
-- event-cbor: đọc/ghi message CBOR.
-- legacy-xml: tích hợp với hệ thống XML cũ.
-- audit-json: ghi sự kiện audit.
+- `api-json-in`: reads JSON requests from the REST API.
+- `api-json-out`: serializes responses.
+- `event-cbor`: reads/writes CBOR messages.
+- `legacy-xml`: integrates with a legacy XML system.
+- `audit-json`: writes audit events.
 
-Không nên lưu một bản ghi chung mang tên jacksonMapper nếu ứng dụng có nhiều mapper với chính sách khác nhau.
+Do not store a single generic record named `jacksonMapper` if the application has multiple mappers with different policies.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~json
 {
@@ -107,20 +107,20 @@ Ví dụ metadata:
 }
 ~~~
 
-mapperId nên ổn định qua các lần deploy và có ý nghĩa trong log/trace. Không dùng object identity hoặc hash code của instance làm ID duy nhất vì chúng không ổn định giữa các tiến trình.
+`mapperId` should be stable across deployments and meaningful in logs/traces. Do not use object identity or instance hash codes as unique IDs because they are not stable across processes.
 
-Nếu input và output dùng cùng một mapper, vẫn có thể ghi role = api-json và direction = READ_WRITE. Tuy nhiên, nếu hai chiều có feature hoặc module khác nhau, tách mapper thường giúp chẩn đoán rõ hơn.
+If input and output share the same mapper, you can still record `role = api-json` and `direction = READ_WRITE`. However, if the two directions have different features or modules, separating the mappers usually makes diagnostics clearer.
 
-## 5. Ghi nhận module khi đăng ký tường minh
+## 5. Recording Modules When Explicitly Registered
 
-Jackson Module có các thông tin có thể dùng để mô tả module:
+Jackson `Module` provides information that can be used to describe the module:
 
-- Tên module qua getModuleName().
-- Version qua version().
-- Type ID qua getTypeId().
-- Tên lớp implementation qua getClass().getName().
+- Module name via `getModuleName()`.
+- Version via `version()`.
+- Type ID via `getTypeId()`.
+- Implementation class name via `getClass().getName()`.
 
-Có thể tạo descriptor:
+You can create a descriptor:
 
 ~~~java
 import com.fasterxml.jackson.databind.Module;
@@ -142,7 +142,7 @@ public record ModuleDescriptor(
 }
 ~~~
 
-Khi đăng ký tường minh, ứng dụng có thể lưu descriptor ngay tại nơi tạo mapper:
+When registering explicitly, the application can record the descriptor right where the mapper is created:
 
 ~~~java
 List<Module> modules = List.of(
@@ -159,13 +159,13 @@ for (Module module : modules) {
 }
 ~~~
 
-Lưu inventory theo đúng thứ tự đăng ký. Thứ tự có thể ảnh hưởng khi nhiều module cùng tùy biến serializer, deserializer hoặc modifier cho một kiểu.
+Store the inventory in the exact registration order. Order can matter when multiple modules customize serializers, deserializers, or modifiers for the same type.
 
-Descriptor chỉ là metadata. Không ghi toàn bộ object module vào log hoặc snapshot; module có thể chứa state, collaborator hoặc đối tượng không thể serialize an toàn.
+The descriptor is metadata only. Do not write the entire module object to logs or snapshots; a module may hold state, collaborators, or objects that cannot be safely serialized.
 
-## 6. Ghi nhận module được tự phát hiện
+## 6. Recording Auto-Discovered Modules
 
-Nếu ứng dụng dùng ServiceLoader để tìm module, có thể lấy danh sách module được phát hiện rồi đăng ký và ghi inventory:
+If the application uses `ServiceLoader` to locate modules, it can retrieve the discovered list, then register them and record the inventory:
 
 ~~~java
 List<Module> discovered = ObjectMapper.findModules();
@@ -179,17 +179,17 @@ for (Module module : discovered) {
 }
 ~~~
 
-Cách này giúp snapshot biết những provider nào được tìm thấy trong runtime classpath/module path.
+This approach lets the snapshot know which providers were found on the runtime classpath/module path.
 
-Nếu dùng findAndRegisterModules() trực tiếp, danh sách module được đăng ký có thể không được ứng dụng ghi lại tại thời điểm đăng ký. Có thể dùng getRegisteredModuleIds() như một tín hiệu bổ sung trong các phiên bản và cấu hình hỗ trợ tracking, nhưng ID đó không nhất thiết là danh sách class/version đầy đủ.
+If `findAndRegisterModules()` is called directly, the list of registered modules might not be recorded by the application at registration time. `getRegisteredModuleIds()` can be used as a supplemental signal in versions and configurations that support tracking, but those IDs do not necessarily provide a complete list of classes and versions.
 
-Đừng giả định mọi module có trên classpath đều được tự động đăng ký. Module cần công bố provider qua ServiceLoader/JPMS và phải được classloader/module layer nhìn thấy. Một số module cũng yêu cầu đăng ký tường minh theo tài liệu riêng.
+Do not assume every module on the classpath is automatically registered. A module must declare its provider via `ServiceLoader`/JPMS and be visible to the classloader/module layer. Some modules also require explicit registration according to their own documentation.
 
-Khi framework tự thêm module, hãy lấy inventory từ cấu hình thực tế của framework hoặc ghi nhận các module qua customizer/registry mà ứng dụng kiểm soát. Đừng chỉ dựa vào danh sách dependency trong build file: dependency có mặt không chứng minh module đã được đăng ký vào mapper.
+When a framework adds modules automatically, obtain the inventory from the framework's actual configuration or record modules through customizers/registries controlled by the application. Do not rely solely on the dependency list in the build file: a dependency being present does not prove the module was registered on the mapper.
 
-## 7. Chụp trạng thái feature serialize và deserialize
+## 7. Capturing Serialization and Deserialization Feature States
 
-ObjectMapper cho phép đọc trạng thái feature qua SerializationConfig và DeserializationConfig. Có thể tạo bản đồ tên feature và trạng thái:
+`ObjectMapper` exposes feature states via `SerializationConfig` and `DeserializationConfig`. You can build a map of feature names and states:
 
 ~~~java
 static Map<String, Boolean> serializationFeatures(
@@ -217,28 +217,28 @@ static Map<String, Boolean> deserializationFeatures(
 }
 ~~~
 
-Các feature thường đáng chú ý khi điều tra:
+Features commonly worth noting during investigations:
 
-| Feature | Ảnh hưởng |
+| Feature | Impact |
 |---|---|
-| FAIL_ON_UNKNOWN_PROPERTIES | Từ chối hay bỏ qua property chưa biết |
-| FAIL_ON_MISSING_CREATOR_PROPERTIES | Xử lý creator parameter bị thiếu |
-| FAIL_ON_NULL_FOR_PRIMITIVES | Xử lý null cho primitive |
-| ACCEPT_FLOAT_AS_INT | Có cho phép decimal vào kiểu integer hay không |
-| USE_BIG_INTEGER_FOR_INTS | Kiểu số nguyên trong dữ liệu untyped |
-| USE_BIG_DECIMAL_FOR_FLOATS | Kiểu decimal trong dữ liệu untyped |
-| READ_UNKNOWN_ENUM_VALUES_AS_NULL | Cách xử lý enum chưa biết |
-| WRITE_DATES_AS_TIMESTAMPS | Cách ghi date/time |
-| INDENT_OUTPUT | Ghi JSON có thụt dòng hay không |
-| WRITE_NULL_MAP_VALUES | Cách ghi giá trị null trong Map, tùy phiên bản |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | Reject or ignore unknown properties |
+| `FAIL_ON_MISSING_CREATOR_PROPERTIES` | Handling of missing creator parameters |
+| `FAIL_ON_NULL_FOR_PRIMITIVES` | Handling of `null` for primitives |
+| `ACCEPT_FLOAT_AS_INT` | Whether decimals are allowed for integer types |
+| `USE_BIG_INTEGER_FOR_INTS` | Integer type in untyped data |
+| `USE_BIG_DECIMAL_FOR_FLOATS` | Decimal type in untyped data |
+| `READ_UNKNOWN_ENUM_VALUES_AS_NULL` | How unknown enum values are handled |
+| `WRITE_DATES_AS_TIMESTAMPS` | How dates/times are written |
+| `INDENT_OUTPUT` | Whether JSON is written with indentation |
+| `WRITE_NULL_MAP_VALUES` | How null values in Maps are written, depending on version |
 
-Danh sách enum feature thay đổi giữa các phiên bản Jackson. Ghi tên feature và trạng thái giúp so sánh snapshot giữa các bản phát hành, nhưng phải đọc cùng Jackson version để hiểu chính xác semantics.
+The list of enum features changes across Jackson versions. Recording feature names and states helps compare snapshots between releases, but they must be read alongside the Jackson version to understand exact semantics.
 
-## 8. Ghi nhận MapperFeature và naming strategy
+## 8. Recording `MapperFeature` and Naming Strategy
 
-MapperFeature điều khiển nhiều hành vi chung như visibility, case-insensitive matching, duplicate module registration tracking hoặc access override.
+`MapperFeature` controls many general behaviors such as visibility, case-insensitive matching, duplicate module registration tracking, or access overrides.
 
-Có thể ghi trạng thái:
+Its state can be recorded as:
 
 ~~~java
 static Map<String, Boolean> mapperFeatures(ObjectMapper mapper) {
@@ -252,7 +252,7 @@ static Map<String, Boolean> mapperFeatures(ObjectMapper mapper) {
 }
 ~~~
 
-Property naming strategy cũng nên được ghi:
+The property naming strategy should also be recorded:
 
 ~~~java
 PropertyNamingStrategy strategy = mapper.getPropertyNamingStrategy();
@@ -262,15 +262,15 @@ String strategyClass = strategy == null
         : strategy.getClass().getName();
 ~~~
 
-Ví dụ, SNAKE_CASE có thể biến Java property displayName thành JSON key display_name. Nếu một môi trường dùng strategy khác, payload có thể không bind như mong đợi.
+For example, `SNAKE_CASE` can turn the Java property `displayName` into the JSON key `display_name`. If an environment uses a different strategy, payloads may fail to bind as expected.
 
-Ngoài tên class, snapshot có thể lưu một nhãn cấu hình do ứng dụng đặt như SNAKE_CASE hoặc CUSTOM_CUSTOMER_STRATEGY. Nhãn dễ hiểu hơn tên implementation nội bộ và giúp phân biệt các instance custom cùng class.
+In addition to the class name, the snapshot can store an application-assigned configuration label such as `SNAKE_CASE` or `CUSTOM_CUSTOMER_STRATEGY`. Labels are easier to understand than internal implementation names and help distinguish custom instances of the same class.
 
-## 9. Ghi nhận annotation introspector, inclusion và locale
+## 9. Recording `AnnotationIntrospector`, Inclusion, and Locale
 
-AnnotationIntrospector quyết định Jackson hiểu metadata annotation trên DTO như thế nào. Một ứng dụng có thể dùng introspector mặc định, kết hợp nhiều introspector hoặc introspector riêng.
+`AnnotationIntrospector` determines how Jackson interprets annotation metadata on DTOs. An application may use the default introspector, a combination of multiple introspectors, or a custom introspector.
 
-Có thể ghi class đang có hiệu lực:
+The effective class can be recorded as:
 
 ~~~java
 String annotationIntrospectorClass = mapper
@@ -280,7 +280,7 @@ String annotationIntrospectorClass = mapper
         .getName();
 ~~~
 
-Các cấu hình khác:
+Other settings:
 
 ~~~java
 SerializationConfig serialization = mapper.getSerializationConfig();
@@ -293,9 +293,9 @@ String locale = serialization.getLocale().toLanguageTag();
 String timeZone = serialization.getTimeZone().getID();
 ~~~
 
-Inclusion policy có thể giải thích vì sao null hoặc empty property biến mất khỏi output. Locale/timezone có thể ảnh hưởng cách format date/time hoặc một số giá trị phụ thuộc locale.
+The inclusion policy can explain why null or empty properties disappear from output. Locale/timezone can affect date/time formatting or certain locale-dependent values.
 
-Ghi class của DateFormat nếu mapper dùng format tùy chỉnh:
+Record the `DateFormat` class if the mapper uses a custom format:
 
 ~~~java
 DateFormat dateFormat = serialization.getDateFormat();
@@ -304,11 +304,11 @@ String dateFormatClass = dateFormat == null
         : dateFormat.getClass().getName();
 ~~~
 
-Nếu cần biết pattern hoặc timezone của DateFormat custom, hãy lưu cấu hình do ứng dụng tạo ra cùng snapshot. Không nên gọi toString() của mọi object cấu hình và giả định nó luôn là định dạng ổn định, an toàn để log.
+If you need to know the pattern or timezone of a custom `DateFormat`, store the application-created configuration alongside the snapshot. Do not call `toString()` on arbitrary configuration objects and assume it is always a stable, log-safe format.
 
-## 10. Ghi nhận format và phiên bản factory
+## 10. Recording Format and Factory Version
 
-Mapper có thể dùng JSON, XML, YAML, Smile, CBOR hoặc CSV. Factory class và format name là thông tin quan trọng:
+A mapper can use JSON, XML, YAML, Smile, CBOR, or CSV. The factory class and format name are important details:
 
 ~~~java
 JsonFactory factory = mapper.getFactory();
@@ -319,7 +319,7 @@ String factoryVersion = factory.version().toFullString();
 String databindVersion = mapper.version().toFullString();
 ~~~
 
-Ví dụ snapshot:
+Example snapshot:
 
 ~~~json
 {
@@ -331,23 +331,23 @@ Ví dụ snapshot:
 }
 ~~~
 
-Version string trong ví dụ chỉ minh họa cấu trúc. Hãy lấy giá trị thực từ runtime, không tự ghi phiên bản theo build file nếu ứng dụng có thể load nhiều phiên bản qua classloader hoặc dependency conflict.
+The version strings in the example only illustrate the structure. Obtain actual values from runtime; do not hardcode versions from the build file if the application might load multiple versions through classloaders or dependency conflicts.
 
-Format name có thể null với một factory tùy chỉnh. Khi đó class name và metadata do ứng dụng cung cấp sẽ là dấu hiệu nhận diện.
+`formatName` can be `null` for a custom factory. In that case, the class name and application-provided metadata serve as the identifying markers.
 
-## 11. Parser constraints và factory features cần được ghi riêng
+## 11. Parser Constraints and Factory Features Need Dedicated Recording
 
-Không phải mọi cài đặt parser/generator đều là DeserializationFeature hoặc SerializationFeature. Một số cấu hình thuộc JsonFactory, JsonParser hoặc JsonGenerator:
+Not all parser/generator settings are `DeserializationFeature` or `SerializationFeature`. Some settings belong to `JsonFactory`, `JsonParser`, or `JsonGenerator`:
 
 - Strict duplicate detection.
-- StreamReadConstraints như max nesting depth, max string length và max number length.
-- Parser feature về comment, trailing comma hoặc single quotes nếu được cho phép.
-- Generator feature về quoting, escaping hoặc output target.
+- `StreamReadConstraints` such as max nesting depth, max string length, and max number length.
+- Parser features for comments, trailing commas, or single quotes if allowed.
+- Generator features for quoting, escaping, or output target.
 - Input/output decorators.
 
-Các giá trị này cần được lưu tại thời điểm tạo factory vì không phải mọi phiên bản Jackson đều cung cấp API introspection đầy đủ cho từng cấu hình.
+These values should be saved at factory creation time because not every Jackson version provides a complete introspection API for every setting.
 
-Ví dụ cấu hình có nguồn gốc rõ:
+Example configuration with clear provenance:
 
 ~~~java
 record ParserPolicy(
@@ -366,13 +366,13 @@ ParserPolicy parserPolicy = new ParserPolicy(
 );
 ~~~
 
-Sau đó dùng cùng policy để xây dựng factory và snapshot. Cách này bảo đảm báo cáo phản ánh các giá trị mà ứng dụng đã truyền vào builder, thay vì cố suy ngược những thông tin không được API công khai.
+Then use that same policy to build both the factory and the snapshot. This ensures the report reflects the values the application actually passed to the builder, rather than trying to reverse-engineer details not exposed by public APIs.
 
-Không ghi các giá trị giới hạn theo giả định hoặc default của phiên bản khác. Nếu ứng dụng không cấu hình một constraint, hãy ghi rõ DEFAULT/UNSPECIFIED và version Jackson tương ứng.
+Do not record assumed limits or defaults from a different version. If the application does not configure a constraint, clearly record `DEFAULT`/`UNSPECIFIED` along with the corresponding Jackson version.
 
-## 12. Xây dựng một snapshot có cấu trúc
+## 12. Building a Structured Snapshot
 
-Có thể dùng record để biểu diễn snapshot:
+A `record` can be used to represent the snapshot:
 
 ~~~java
 public record MapperSnapshot(
@@ -400,22 +400,22 @@ public record MapperSnapshot(
 }
 ~~~
 
-Snapshot nên là dữ liệu bất biến hoặc bản sao độc lập. Không giữ tham chiếu tới ObjectMapper hoặc module instance trong bản ghi chẩn đoán.
+The snapshot should be immutable data or an independent copy. Do not retain references to `ObjectMapper` or module instances inside the diagnostic record.
 
-Khi tạo snapshot, ghi thêm:
+When generating the snapshot, also record:
 
 - Application version/build ID.
-- Environment hoặc deployment ID.
-- Tên bean hoặc config factory tạo mapper.
-- Danh sách customizer đã áp dụng.
-- Module inventory theo thứ tự.
-- Thời điểm capture.
+- Environment or deployment ID.
+- Name of the bean or config factory that created the mapper.
+- List of customizers applied.
+- Ordered module inventory.
+- Capture timestamp.
 
-Không cần ghi mọi thông tin vào một JSON khổng lồ. Có thể tách phần module inventory và feature map thành các trường con để dễ diff.
+There is no need to dump everything into one giant JSON document. You can split the module inventory and feature maps into subfields to make diffing easier.
 
-## 13. Ví dụ chụp snapshot từ mapper thực tế
+## 13. Example of Capturing a Snapshot from a Real Mapper
 
-Ví dụ dưới đây kết hợp các helper đã trình bày:
+The example below combines the helpers presented above:
 
 ~~~java
 static MapperSnapshot snapshot(
@@ -460,11 +460,11 @@ static MapperSnapshot snapshot(
 }
 ~~~
 
-Hàm này nhận module inventory và ParserPolicy từ nơi tạo mapper. Đây là chủ ý: một snapshot đáng tin cậy cần kết hợp phần có thể introspect từ mapper với metadata cấu hình mà ứng dụng kiểm soát.
+This function takes the module inventory and `ParserPolicy` from the place where the mapper is created. This is intentional: a reliable snapshot needs to combine what can be introspected from the mapper with configuration metadata controlled by the application.
 
-## 14. Xuất snapshot thành JSON an toàn
+## 14. Safely Exporting the Snapshot as JSON
 
-Có thể serialize snapshot thành JSON dễ đọc bằng một mapper dành riêng cho diagnostics:
+You can serialize the snapshot into readable JSON using a dedicated diagnostic mapper:
 
 ~~~java
 ObjectMapper diagnosticMapper = new ObjectMapper();
@@ -474,23 +474,23 @@ String json = diagnosticMapper
         .writeValueAsString(snapshot);
 ~~~
 
-Mapper diagnostics nên đơn giản và ổn định, không phụ thuộc mapper đang được kiểm tra. Nếu dùng chính mapper lỗi để serialize báo cáo, việc xuất snapshot cũng có thể thất bại hoặc tạo output theo format đang cần chẩn đoán.
+The diagnostic mapper should be simple and stable, independent of the mapper being inspected. If you use the broken mapper itself to serialize the report, exporting the snapshot could also fail or produce output in the very format being diagnosed.
 
-Có thể ghi JSON snapshot vào:
+The JSON snapshot can be written to:
 
-- Startup log có cấu trúc.
-- File artifact gắn với deployment.
-- Endpoint quản trị yêu cầu xác thực.
-- Hệ thống configuration inventory.
-- Dashboard nội bộ so sánh giữa các môi trường.
+- Structured startup logs.
+- An artifact file attached to the deployment.
+- A management endpoint requiring authentication.
+- A configuration inventory system.
+- An internal dashboard comparing environments.
 
-Không nên công khai toàn bộ snapshot qua endpoint không xác thực. Danh sách module, phiên bản, customizer và cấu hình có thể tiết lộ chi tiết triển khai hữu ích cho người tấn công.
+Do not expose the full snapshot through an unauthenticated endpoint. Lists of modules, versions, customizers, and settings can reveal implementation details useful to an attacker.
 
-## 15. Gắn snapshot với chính ObjectMapper được framework quản lý
+## 15. Attaching the Snapshot to the Actual Framework-Managed `ObjectMapper`
 
-Trong ứng dụng framework-managed, hãy lấy đúng bean được dùng bởi controller hoặc message converter. Không tự new ObjectMapper trong diagnostic service rồi coi đó là mapper production.
+In a framework-managed application, retrieve the exact bean used by controllers or message converters. Do not instantiate a `new ObjectMapper()` inside a diagnostic service and treat it as the production mapper.
 
-Ví dụ với Spring:
+Example with Spring:
 
 ~~~java
 @Component
@@ -515,42 +515,42 @@ public class JacksonDiagnostics {
 }
 ~~~
 
-Đây là ví dụ kiến trúc. recordedModules và parserPolicy cần được cung cấp từ cấu hình thực tế của ứng dụng; không tự suy ra từ danh sách dependency.
+This is an architectural example. `recordedModules` and `parserPolicy` must be supplied from the application's actual configuration; do not infer them from the dependency list.
 
-Nếu framework có nhiều ObjectMapper bean hoặc nhiều HttpMessageConverter, xác định rõ bean nào xử lý endpoint nào. Một ứng dụng có thể vô tình dùng mapper khác với mapper mà nhóm phát triển đang kiểm tra.
+If the framework has multiple `ObjectMapper` beans or multiple `HttpMessageConverter`s, clearly identify which bean handles which endpoint. An application might accidentally use a different mapper from the one the development team is inspecting.
 
-Với Spring Boot, các nguồn có thể gồm spring.jackson properties, Jackson2ObjectMapperBuilderCustomizer, Module bean và cấu hình converter. Ghi tên customizer/configuration class và thứ tự áp dụng nếu điều đó ảnh hưởng hành vi.
+With Spring Boot, sources may include `spring.jackson` properties, `Jackson2ObjectMapperBuilderCustomizer`, `Module` beans, and converter configurations. Record the customizer/configuration class names and application order if that affects behavior.
 
-## 16. Lưu provenance để biết cấu hình đến từ đâu
+## 16. Storing Provenance to Know Where Configuration Came From
 
-Chỉ ghi trạng thái cuối cùng có thể cho biết mapper đang làm gì nhưng chưa giải thích vì sao. Provenance ghi lại nguồn cấu hình:
+Recording only the final state shows what the mapper is doing, but not why. Provenance records the source of configuration:
 
-| Nguồn | Ví dụ metadata |
+| Source | Example Metadata |
 |---|---|
-| Default Jackson | DEFAULT |
-| application.yml | application.yaml: spring.jackson.deserialization |
-| Java configuration | JsonConfiguration.createApiMapper |
-| Module bean | JavaTimeModule bean |
-| ServiceLoader | provider class từ SPI |
-| Framework customizer | CustomerJacksonCustomizer |
-| Environment override | APP_JACKSON_FAIL_UNKNOWN=true |
-| Tenant/route configuration | tenant-specific mapper policy |
+| Default Jackson | `DEFAULT` |
+| `application.yml` | `application.yaml: spring.jackson.deserialization` |
+| Java configuration | `JsonConfiguration.createApiMapper` |
+| Module bean | `JavaTimeModule bean` |
+| `ServiceLoader` | provider class from SPI |
+| Framework customizer | `CustomerJacksonCustomizer` |
+| Environment override | `APP_JACKSON_FAIL_UNKNOWN=true` |
+| Tenant/route configuration | `tenant-specific mapper policy` |
 
-Không cần lưu toàn bộ environment variable hoặc application properties. Chỉ lưu tên nguồn và giá trị cấu hình đã được cho phép công bố.
+There is no need to store all environment variables or application properties. Only store the source name and configuration values approved for disclosure.
 
-Nếu nhiều nguồn cùng đặt một feature, ghi cả giá trị cuối cùng và nguồn được xác định là nguồn ghi đè cuối. Điều này giúp giải thích vì sao cấu hình file không khớp hành vi runtime.
+If multiple sources set the same feature, record both the final value and the source identified as the last override. This helps explain why the config file does not match runtime behavior.
 
-## 17. So sánh snapshot giữa các lần deploy
+## 17. Comparing Snapshots Across Deployments
 
-Snapshot có giá trị nhất khi được so sánh giữa:
+Snapshots are most valuable when compared across:
 
-- Local, staging và production.
-- Phiên bản ứng dụng trước và sau deploy.
-- Producer và consumer.
-- Mapper đọc và mapper ghi.
-- Các instance trong cùng một cluster.
+- Local, staging, and production.
+- Application versions before and after deployment.
+- Producers and consumers.
+- Reader mappers and writer mappers.
+- Instances within the same cluster.
 
-Ví dụ diff:
+Example diff:
 
 ~~~text
 mapperId: api-json-in
@@ -563,13 +563,13 @@ Property naming:
   default -> SnakeCaseStrategy
 ~~~
 
-Một diff nhỏ có thể giải thích thay đổi hành vi lớn. Ví dụ, việc chuyển property naming sang SNAKE_CASE có thể khiến tên JSON được nhận diện khác trước.
+A small diff can explain a large change in behavior. For example, switching property naming to `SNAKE_CASE` can cause JSON names to be recognized differently than before.
 
-Không nên coi mọi diff là lỗi. Một thay đổi có thể là chủ đích. Hãy lưu snapshot cùng release note hoặc cấu hình mong đợi để phân biệt drift ngoài ý muốn với thay đổi đã phê duyệt.
+Do not treat every diff as a bug. A change may be intentional. Store snapshots alongside release notes or expected configurations to distinguish unintended drift from approved changes.
 
-## 18. Tạo test xác nhận cấu hình thực tế
+## 18. Writing Tests to Verify Actual Configuration
 
-Snapshot có thể được dùng trong test cấu hình:
+Snapshots can be used in configuration tests:
 
 ~~~java
 @Test
@@ -593,9 +593,9 @@ void apiMapperHasExpectedConfiguration() {
 }
 ~~~
 
-Tên implementation class trong assertion là ví dụ và có thể khác theo phiên bản hoặc cách cấu hình. Trong test ổn định hơn, có thể kiểm tra hành vi thực tế bằng payload mẫu thay vì phụ thuộc class nội bộ.
+Implementation class names in assertions are examples and may differ by version or configuration method. In more stable tests, you can verify actual behavior using sample payloads instead of relying on internal class names.
 
-Test module:
+Module test:
 
 ~~~java
 @Test
@@ -609,36 +609,36 @@ void mapperRegistersJavaTimeModule() {
 }
 ~~~
 
-Đoạn test trên chỉ phù hợp nếu module type ID được đăng ký là chuỗi tương ứng và mapper đang tracking module IDs. Không phải mọi module đều dùng cùng ID. Cách đáng tin cậy hơn là kiểm tra inventory do ứng dụng ghi lại khi đăng ký và thêm test hành vi serialize/deserialize kiểu JavaTime thực tế.
+The test above is only appropriate if the registered module type ID is that exact string and the mapper is tracking module IDs. Not all modules use the same ID. A more reliable approach is to check the inventory recorded by the application upon registration and add tests for serializing/deserializing actual `JavaTime` types.
 
-## 19. Introspection có giới hạn: không phải mọi thứ đều đọc ngược được
+## 19. Introspection Has Limits: Not Everything Can Be Read Back
 
-ObjectMapper cung cấp nhiều API để đọc trạng thái hiện tại, nhưng không có một API tổng quát đảm bảo tái tạo toàn bộ cấu hình ban đầu hoặc nguồn gốc mọi thay đổi.
+`ObjectMapper` provides many APIs to read current state, but there is no universal API guaranteed to reconstruct the entire original configuration or the provenance of every change.
 
-Một số thông tin khó hoặc không thể suy ngược đầy đủ:
+Some details are difficult or impossible to infer completely:
 
-- Module class/version nếu chỉ còn module ID.
-- Thứ tự customizer đã chạy nếu ứng dụng không ghi lại.
-- Các giá trị parser constraints nếu phiên bản không cung cấp getter phù hợp.
-- Coercion overrides theo từng logical type/property.
-- Mix-in mapping đầy đủ trên toàn bộ kiểu nếu không có registry riêng.
-- Custom serializer/deserializer và dependency bên trong module.
-- Default typing và validator đã được cài ở bước nào.
-- Property-level annotation và mix-in tương tác cho một kiểu cụ thể.
-- Cấu hình được áp dụng qua một mapper wrapper hoặc converter khác.
+- Module class/version if only the module ID remains.
+- Order in which customizers ran if the application did not record it.
+- Parser constraint values if the version does not provide corresponding getters.
+- Coercion overrides per logical type/property.
+- Full mix-in mappings across all types without a dedicated registry.
+- Custom serializers/deserializers and internal dependencies inside a module.
+- Default typing and validators, and the step at which they were installed.
+- Interaction between property-level annotations and mix-ins for a specific type.
+- Configuration applied via another mapper wrapper or converter.
 
-Vì vậy, nên áp dụng hai nguồn:
+Therefore, use two sources together:
 
-1. **Runtime introspection:** đọc trạng thái mà API công khai của mapper/factory cho phép.
-2. **Configuration registry:** ghi lại các module, customizer, coercion policy, parser policy và nguồn cấu hình ngay tại nơi tạo chúng.
+1. **Runtime introspection:** read the state exposed by the mapper/factory public APIs.
+2. **Configuration registry:** record modules, customizers, coercion policies, parser policies, and configuration sources right where they are created.
 
-Không nên dùng reflection để đọc field private nội bộ của Jackson nhằm lấp mọi khoảng trống. Cách đó dễ hỏng khi nâng cấp phiên bản và có thể làm diagnostic code phụ thuộc implementation detail.
+Do not use reflection to read Jackson's private internal fields to fill every gap. That approach easily breaks on version upgrades and couples diagnostic code to implementation details.
 
-## 20. Ghi nhận coercion và null policy
+## 20. Recording Coercion and Null Policies
 
-Coercion có thể thay đổi cách Jackson hiểu cùng một JSON token. Ví dụ, string "12" có thể được chấp nhận cho integer trong một cấu hình nhưng bị từ chối trong cấu hình khác.
+Coercion can change how Jackson interprets the same JSON token. For example, the string `"12"` may be accepted for an integer in one configuration but rejected in another.
 
-Nếu ứng dụng dùng coercionConfigFor(...), hãy lưu policy tại nơi cấu hình:
+If the application uses `coercionConfigFor(...)`, store the policy at the configuration site:
 
 ~~~java
 record CoercionPolicy(
@@ -649,7 +649,7 @@ record CoercionPolicy(
 }
 ~~~
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~json
 [
@@ -666,21 +666,21 @@ Ví dụ metadata:
 ]
 ~~~
 
-Tương tự, ghi lại null policy nếu ứng dụng dùng JsonSetter.Nulls hoặc default setter behavior:
+Similarly, record the null policy if the application uses `JsonSetter.Nulls` or default setter behavior:
 
-- SET: áp dụng null vào property.
-- SKIP: bỏ qua giá trị null.
-- FAIL: từ chối explicit null.
-- AS_EMPTY: dùng giá trị rỗng do deserializer cung cấp.
-- DEFAULT: dùng policy mặc định.
+- `SET`: apply `null` to the property.
+- `SKIP`: skip the `null` value.
+- `FAIL`: reject explicit `null`.
+- `AS_EMPTY`: use the empty value provided by the deserializer.
+- `DEFAULT`: use the default policy.
 
-Các policy có thể được đặt ở cấp class/property, nên snapshot mapper toàn cục không thể thay thế việc kiểm tra annotation và contract test cho DTO cụ thể.
+Policies can be set at the class/property level, so a global mapper snapshot cannot replace inspecting annotations and contract tests for specific DTOs.
 
-## 21. Ghi nhận mix-in và custom serializer/deserializer
+## 21. Recording Mix-ins and Custom Serializers/Deserializers
 
-Mix-in có thể thay đổi annotation mà Jackson áp dụng cho một kiểu bên thứ ba. Custom serializer/deserializer có thể thay đổi hoàn toàn representation hoặc validation.
+Mix-ins can change the annotations Jackson applies to a third-party type. Custom serializers/deserializers can completely alter representation or validation.
 
-Nên ghi registry do ứng dụng quản lý:
+Record an application-managed registry:
 
 ~~~java
 record MappingExtension(
@@ -692,7 +692,7 @@ record MappingExtension(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~json
 [
@@ -711,41 +711,41 @@ Ví dụ:
 ]
 ~~~
 
-Không phải lúc nào cũng có thể liệt kê mọi serializer/deserializer đã được đăng ký sau khi module chạy setupModule(). Registry ở nơi cấu hình giúp lưu được ý định và nguồn gốc. Hãy bổ sung test cho các kiểu quan trọng để xác nhận extension thực sự có hiệu lực.
+It is not always possible to enumerate every registered serializer/deserializer after a module runs `setupModule()`. A registry at the configuration site preserves intent and provenance. Add tests for critical types to verify that the extensions actually take effect.
 
-## 22. Không đưa bí mật hoặc dữ liệu người dùng vào snapshot
+## 22. Do Not Put Secrets or User Data in Snapshots
 
-Snapshot phục vụ chẩn đoán cấu hình, không phải dump trạng thái ứng dụng. Không ghi:
+Snapshots are for configuration diagnostics, not dumping application state. Do not record:
 
-- API key, password, access token hoặc secret.
-- Nội dung payload thực tế.
-- Giá trị field của người dùng.
-- Connection string có credential.
-- Environment variable chứa bí mật.
-- Đối tượng custom serializer có thể giữ dữ liệu nhạy cảm.
+- API keys, passwords, access tokens, or secrets.
+- Actual payload contents.
+- User field values.
+- Connection strings containing credentials.
+- Environment variables containing secrets.
+- Custom serializer objects that may retain sensitive data.
 
-Ghi tên class, tên module, version, feature flag, policy label và nguồn cấu hình đã được cho phép. Nếu cần lưu raw config để điều tra, dùng hệ thống secret/config management có phân quyền và redaction riêng.
+Record class names, module names, versions, feature flags, policy labels, and approved configuration sources. If raw configuration needs to be stored for investigation, use a secret/config management system with separate access controls and redaction.
 
-Endpoint diagnostics nên:
+Diagnostic endpoints should:
 
-- Chỉ cho admin/operator được xác thực truy cập.
-- Không expose trên public ingress.
-- Có audit cho thao tác truy cập.
-- Có thể tắt hoặc giới hạn trong production.
-- Trả dữ liệu đã lọc và không bao gồm payload.
+- Allow access only to authenticated admins/operators.
+- Not be exposed on public ingress.
+- Audit access operations.
+- Be disableable or restricted in production.
+- Return filtered data excluding payloads.
 
-## 23. Theo dõi drift trong cluster
+## 23. Monitoring Drift Across a Cluster
 
-Trong cluster có nhiều instance, mỗi instance có thể vô tình chạy cấu hình khác nhau do:
+In a multi-instance cluster, individual instances can accidentally run different configurations due to:
 
-- Image hoặc dependency khác version.
-- Environment variable không đồng nhất.
-- Một pod chưa được restart sau khi đổi config.
-- Classpath/module path khác nhau.
-- Customizer được kích hoạt theo profile.
-- Feature flag hoặc tenant policy khác nhau.
+- Images or dependencies with different versions.
+- Inconsistent environment variables.
+- A pod not restarted after a config change.
+- Different classpath/module paths.
+- Customizers activated by profile.
+- Different feature flags or tenant policies.
 
-Có thể publish snapshot fingerprint:
+You can publish a snapshot fingerprint:
 
 ~~~text
 mapperId + format + module inventory + feature map + parser policy
@@ -754,32 +754,32 @@ mapperId + format + module inventory + feature map + parser policy
                  Stable fingerprint
 ~~~
 
-Fingerprint giúp phát hiện hai instance cùng role nhưng có cấu hình khác nhau. Cần chuẩn hóa thứ tự key/list trước khi hash để fingerprint ổn định.
+Fingerprints help detect when two instances with the same role have different configurations. Normalize key/list ordering before hashing so the fingerprint is deterministic.
 
-Không hash object mapper trực tiếp hoặc dùng Object.hashCode(). Hãy serialize một representation chuẩn hóa của snapshot rồi hash bytes bằng thuật toán ổn định như SHA-256.
+Do not hash the mapper object directly or use `Object.hashCode()`. Serialize a canonical representation of the snapshot and hash the bytes with a stable algorithm such as SHA-256.
 
-Khi fingerprint khác nhau, hiển thị diff của các trường cấu hình để operator biết khác biệt nằm ở module, feature hay phiên bản.
+When fingerprints differ, display a diff of the configuration fields so operators know whether the difference lies in modules, features, or versions.
 
-## 24. Quy trình chẩn đoán khi hành vi Jackson thay đổi
+## 24. Diagnostic Workflow When Jackson Behavior Changes
 
-Khi một payload bắt đầu serialize hoặc deserialize khác sau deploy:
+When a payload starts serializing or deserializing differently after a deployment:
 
-1. Xác định mapperId và boundary đã xử lý payload.
-2. Lấy snapshot từ đúng instance và đúng environment.
-3. So sánh với snapshot của bản deploy trước.
-4. Kiểm tra Jackson Core/Databind và dataformat module versions.
-5. Kiểm tra module inventory và thứ tự đăng ký.
-6. Kiểm tra feature serialize/deserialize và MapperFeature.
-7. Kiểm tra naming strategy, visibility, annotation introspector và mix-in registry.
-8. Kiểm tra coercion, null policy và parser constraints.
-9. Xác định customizer hoặc config source đã thay đổi.
-10. Tái hiện bằng đúng mapper factory/configuration và fixture payload.
+1. Identify the `mapperId` and boundary that processed the payload.
+2. Retrieve the snapshot from the exact instance and environment.
+3. Compare it against the snapshot from the previous deployment.
+4. Check Jackson Core/Databind and dataformat module versions.
+5. Check the module inventory and registration order.
+6. Check serialization/deserialization features and `MapperFeature`.
+7. Check naming strategy, visibility, annotation introspector, and mix-in registry.
+8. Check coercion, null policy, and parser constraints.
+9. Identify which customizer or config source changed.
+10. Reproduce using the exact mapper factory/configuration and a fixture payload.
 
-Không nên debug bằng một ObjectMapper mới tạo với default configuration rồi kết luận payload production phải có cùng kết quả.
+Do not debug using a newly created `ObjectMapper` with default configuration and conclude that production payloads must produce the same result.
 
-## 25. Ví dụ báo cáo chẩn đoán hoàn chỉnh
+## 25. Example Complete Diagnostic Report
 
-Một snapshot có thể được xuất dưới dạng:
+A snapshot can be exported in the following format:
 
 ~~~json
 {
@@ -817,63 +817,63 @@ Một snapshot có thể được xuất dưới dạng:
 }
 ~~~
 
-Các giá trị runtime-value là chỗ giữ chỗ trong ví dụ; snapshot thực tế phải lấy version từ runtime. Không hardcode chúng trong diagnostic report.
+`runtime-value` entries are placeholders in the example; actual snapshots must obtain versions from runtime. Do not hardcode them in diagnostic reports.
 
-Một báo cáo ngắn có thể lưu tất cả feature map; ví dụ trên chỉ hiển thị các feature quan trọng để dễ đọc.
+A concise report can store full feature maps; the example above shows only key features for readability.
 
-## 26. Những lỗi thường gặp
+## 26. Common Mistakes
 
-### Ghi file cấu hình thay vì trạng thái mapper
+### Saving configuration files instead of mapper state
 
-File cấu hình thể hiện ý định, không nhất thiết phản ánh customizer và module được áp dụng sau đó. Capture mapper sau bước cấu hình cuối.
+Configuration files express intent and do not necessarily reflect customizers and modules applied later. Capture the mapper after the final configuration step.
 
-### Tạo mapper thứ hai để chẩn đoán
+### Creating a second mapper for diagnostics
 
-Mapper mới có thể không giống mapper production. Inject đúng instance đang được sử dụng.
+A new mapper may not match the production mapper. Inject the exact instance in use.
 
-### Chỉ ghi dependency trong build file
+### Recording only dependencies in the build file
 
-Dependency hiện diện không chứng minh module đã được đăng ký. Ghi module inventory tại nơi đăng ký và xác nhận hành vi.
+Dependency presence does not prove a module was registered. Record the module inventory at the registration site and verify behavior.
 
-### Chỉ ghi module ID
+### Recording only module IDs
 
-Module ID có thể không chứa class/version hoặc có thể null/không duy nhất theo cách ứng dụng mong muốn. Lưu descriptor class, name, version và type ID.
+A module ID may not include class/version or may be null/non-unique in the way the application expects. Save the descriptor's class, name, version, and type ID.
 
-### Không ghi thứ tự module
+### Not recording module order
 
-Thứ tự đăng ký có thể ảnh hưởng extension precedence. Lưu danh sách theo thứ tự thực tế.
+Registration order can affect extension precedence. Store the list in actual registration order.
 
-### Dump toàn bộ configuration hoặc environment
+### Dumping the entire configuration or environment
 
-Có thể làm lộ secret và dữ liệu nhạy cảm. Chỉ lưu metadata cần thiết đã được lọc.
+This can expose secrets and sensitive data. Save only filtered, necessary metadata.
 
-### Giả định introspection đọc được mọi cấu hình
+### Assuming introspection can read every setting
 
-Coercion, parser constraints, customizer provenance và extension registry có thể không đọc ngược đầy đủ. Ghi chúng ngay khi cấu hình.
+Coercion, parser constraints, customizer provenance, and extension registries may not be fully readable back. Record them at configuration time.
 
-### Chỉ kiểm tra snapshot, không kiểm tra hành vi
+### Checking only the snapshot without testing behavior
 
-Snapshot cho biết feature/module đã đăng ký nhưng không chứng minh serializer/deserializer cho DTO cụ thể hoạt động như mong đợi. Bổ sung contract tests.
+A snapshot shows which features/modules are registered, but does not prove serializers/deserializers for a specific DTO behave as expected. Add contract tests.
 
-## 27. Checklist thiết kế diagnostics
+## 27. Diagnostics Design Checklist
 
-Trước khi đưa mapper diagnostics vào production:
+Before taking mapper diagnostics to production:
 
-- [ ] Mỗi mapper có mapperId và role ổn định.
-- [ ] Snapshot được chụp sau mọi builder/customizer.
-- [ ] Snapshot lấy từ mapper instance thực tế đang phục vụ request/message.
-- [ ] Jackson Databind, Core và dataformat version được ghi từ runtime.
-- [ ] Module inventory có class, name, version, type ID và thứ tự.
-- [ ] SerializationFeature, DeserializationFeature và MapperFeature được ghi.
-- [ ] Naming strategy, inclusion, locale, timezone và annotation introspector được ghi.
-- [ ] Parser constraints và factory policy được ghi từ nguồn cấu hình.
-- [ ] Coercion, null policy, mix-in và custom extension có registry riêng khi cần.
-- [ ] Configuration provenance và application build ID được lưu.
-- [ ] Snapshot không chứa secret hoặc payload người dùng.
-- [ ] Endpoint/file snapshot có kiểm soát truy cập.
-- [ ] Có test so sánh cấu hình mong đợi và test hành vi thực tế.
-- [ ] Có thể diff snapshot giữa các release và instance trong cluster.
+- [ ] Every mapper has a stable `mapperId` and role.
+- [ ] The snapshot is captured after all builders/customizers.
+- [ ] The snapshot comes from the actual mapper instance serving requests/messages.
+- [ ] Jackson Databind, Core, and dataformat versions are recorded from runtime.
+- [ ] Module inventory includes class, name, version, type ID, and order.
+- [ ] `SerializationFeature`, `DeserializationFeature`, and `MapperFeature` are recorded.
+- [ ] Naming strategy, inclusion, locale, timezone, and annotation introspector are recorded.
+- [ ] Parser constraints and factory policies are recorded from the configuration source.
+- [ ] Coercion, null policy, mix-ins, and custom extensions have dedicated registries when needed.
+- [ ] Configuration provenance and application build ID are saved.
+- [ ] The snapshot contains no secrets or user payloads.
+- [ ] Snapshot endpoints/files have access controls.
+- [ ] Tests compare expected configuration and actual behavior.
+- [ ] Snapshots can be diffed across releases and cluster instances.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Để chẩn đoán Jackson đáng tin cậy, cần lưu trạng thái cuối cùng của mapper sau khi tất cả module và customizer đã chạy. Snapshot nên nhận diện mapper theo vai trò, format và phiên bản; ghi module theo class/name/version/type ID và thứ tự; ghi feature serialize/deserialize, MapperFeature, naming strategy, annotation introspector, inclusion, locale/timezone và parser policy. Runtime introspection không thể khôi phục đầy đủ mọi coercion, mix-in, customizer hoặc parser constraint, nên hãy ghi provenance và registry ngay tại nơi cấu hình. Trong ứng dụng framework-managed, phải capture đúng ObjectMapper bean thực tế. Snapshot cần được lọc để không lộ secret hoặc payload, có thể so sánh giữa release/instance và đi kèm contract tests. Nhờ vậy, khi hành vi serialize hoặc deserialize thay đổi, nhóm vận hành có thể xác định mapper, module, feature và nguồn cấu hình gây khác biệt thay vì phỏng đoán từ file cấu hình.
+For reliable Jackson diagnostics, save the final state of the mapper after all modules and customizers have run. The snapshot should identify the mapper by role, format, and versions; record modules by class/name/version/type ID and order; and capture serialization/deserialization features, `MapperFeature`, naming strategy, annotation introspector, inclusion, locale/timezone, and parser policies. Runtime introspection cannot fully recover every coercion, mix-in, customizer, or parser constraint, so record provenance and registries right where configuration happens. In framework-managed applications, capture the actual `ObjectMapper` bean in use. Snapshots should be filtered to avoid leaking secrets or payloads, comparable across releases and instances, and paired with contract tests. That way, when serialization or deserialization behavior changes, operations teams can pinpoint the mapper, module, feature, and configuration source responsible instead of guessing from config files.

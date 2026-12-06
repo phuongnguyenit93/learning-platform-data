@@ -1,65 +1,65 @@
-# Tối ưu phép ghép, tổng hợp và sắp xếp theo phân bố thực tế
+# Optimizing Joins, Aggregations, and Sorting Based on Actual Data Distribution
 
-Một pipeline dữ liệu có thể sử dụng đúng cùng một phép `join`, `groupBy` và `sort` nhưng hiệu năng chênh lệch rất lớn giữa hai ngày: ngày thường có một triệu giao dịch phân bố đều theo khách hàng, ngày khuyến mãi có 70% giao dịch thuộc một nhóm nhỏ mã sản phẩm. Dù **số bản ghi bằng nhau**, chi phí phân vùng, bộ nhớ, mạng, phép ghép và tổng hợp có thể hoàn toàn khác.
+A data pipeline can use the exact same `join`, `groupBy`, and `sort` operations yet show vastly different performance between two days: an ordinary day has one million transactions distributed evenly across customers, whereas a promotion day sends 70% of transactions to a small set of product codes. Even with the **same record count**, partitioning, memory, network, join, and aggregation costs can differ completely.
 
-Trong mô-đun **DATA_PROCESSING**, người học thiết kế pipeline chuẩn hóa, lọc, biến đổi, ghép (join), gom nhóm và tổng hợp bằng Java Collections/Stream API, rồi mở rộng sang batch, streaming và xử lý phân tán. Bài này thuộc chương **Hiệu năng**: tối ưu phải dựa trên **phân bố dữ liệu thật** (data distribution), **độ chọn lọc** của điều kiện xử lý, **bội số kết quả join** và **số lượng nhóm**, thay vì chỉ nhìn tổng số dòng hay chọn một cấu trúc dữ liệu theo thói quen.
+In the **DATA_PROCESSING** module, learners design pipelines that normalize, filter, transform, join, group, and aggregate data with Java Collections/Stream API, then scale to batch, streaming, and distributed processing. This lesson belongs to the **Performance** chapter: optimization must be driven by **actual data distribution**, filter **selectivity**, **join fan-out**, and **number of groups**, rather than looking solely at total row count or picking a data structure out of habit.
 
-Mục tiêu là trả lời được: khi nào tạo chỉ mục `HashMap`, khi nào sort-merge join hợp lý, khi nào nên tiền tổng hợp, khi nào chỉ cần top-K thay vì sắp xếp toàn bộ, và cách nhận ra hot key gây nghẽn trên một JVM hoặc một cluster.
+The goal is to answer: when to build a `HashMap` index, when a sort-merge join makes sense, when to pre-aggregate, when top-K suffices instead of full sorting, and how to spot a hot key bottlenecking a JVM or cluster.
 
-## 1. Hiệu năng chịu tác động của hình dạng dữ liệu
+## 1. Performance is shaped by data shape
 
-Xét hai nguồn: `orders(orderId, customerId, amount)` gồm N giao dịch và `customers(customerId, tier)` gồm M khách hàng. Pipeline cần ghép hai nguồn, tính doanh thu theo `tier` và lấy 10 nhóm lớn nhất.
+Consider two sources: `orders(orderId, customerId, amount)` with N transactions and `customers(customerId, tier)` with M customers. The pipeline must join both sources, compute revenue by `tier`, and return the top 10 groups.
 
-Các đặc điểm quyết định cách thực thi:
+Characteristics that govern execution:
 
-| Đặc điểm | Câu hỏi đo lường | Hệ quả đối với tối ưu |
+| Characteristic | Diagnostic question | Optimization implication |
 | --- | --- | --- |
-| **Cardinality** | Có bao nhiêu khóa `customerId` khác nhau? | Quyết định kích thước chỉ mục join, số nhóm và lượng state của aggregate. |
-| **Frequency distribution** | Mỗi khóa xuất hiện bao nhiêu lần? Có vài khóa chiếm phần lớn bản ghi không? | Hot key gây lệch tải, partition lớn hoặc state tập trung. |
-| **Join selectivity** | Bao nhiêu bản ghi ghép được? Ghép một-một hay một-nhiều? | Quyết định số dòng trung gian và chi phí shuffle/ghi kết quả. |
-| **Null/missing key** | Bao nhiêu khóa rỗng hoặc không tồn tại ở phía kia? | Ảnh hưởng tính đúng của inner/outer join, số dòng đầu ra và xử lý lỗi. |
-| **Row width** | Một bản ghi mang vài số nguyên hay payload JSON hàng KB? | Quyết định bộ nhớ, serialization và lưu lượng mạng. |
-| **Existing order** | Đầu vào đã được phân cụm/sắp theo khóa chưa? | Có thể tận dụng merge hoặc streaming aggregation thay vì sort lại. |
-| **Number of groups** | Sau `groupBy` còn 10 nhóm hay vài triệu nhóm? | Chọn map trong RAM, spill ra đĩa hoặc xử lý phân tán. |
-| **Top-K ratio** | Chỉ cần 10 kết quả tốt nhất hay phải xuất toàn bộ thứ tự? | Heap kích thước K thường rẻ hơn full sort khi K nhỏ. |
-| **Time dynamics** | Phân bố thay đổi theo giờ/cửa sổ hay ổn định? | Ngưỡng partition/state và kế hoạch thực thi cần quan sát lại. |
+| **Cardinality** | How many distinct `customerId` keys exist? | Dictates join index size, group count, and aggregation state size. |
+| **Frequency distribution** | How often does each key appear? Do a few keys dominate records? | Hot keys cause skewed load, oversized partitions, or concentrated state. |
+| **Join selectivity** | How many records match? Is the join one-to-one or one-to-many? | Determines intermediate row counts and shuffle/write costs. |
+| **Null/missing keys** | How many keys are null or missing on the other side? | Affects inner/outer join accuracy, output row count, and error handling. |
+| **Row width** | Does a record hold a few integers or a multi-KB JSON payload? | Dictates memory, serialization, and network traffic. |
+| **Existing order** | Is the input already clustered/sorted by key? | Can leverage merge joins or streaming aggregation without re-sorting. |
+| **Number of groups** | After `groupBy`, are there 10 groups or millions? | Drives choice of in-memory map, disk spill, or distributed processing. |
+| **Top-K ratio** | Do we only need the top 10 results or the full sorted order? | A size-K heap is typically far cheaper than a full sort when K is small. |
+| **Time dynamics** | Does the distribution shift by hour/window or stay steady? | Partition/state thresholds and execution plans need ongoing monitoring. |
 
-**Ví dụ minh họa**, cùng N = 1.000.000 sự kiện:
+**Illustrative example**, all with N = 1,000,000 events:
 
-| Phân bố | Số khóa duy nhất | Tải lên key nóng nhất | Rủi ro |
+| Distribution | Unique keys | Load on hottest key | Risk |
 | --- | ---: | ---: | --- |
-| Tương đối đều | 100.000 | Khoảng 10–20 sự kiện/key | Nhiều nhóm, tốn bộ nhớ giữ nhiều khóa. |
-| Nghiêng mạnh | 100.000 | 450.000 sự kiện vào một key | Một partition/task có thể thành nút thắt. |
-| Ít nhóm | 20 | Khoảng 50.000 sự kiện/key nếu tương đối đều | Aggregation có thể gọn; join theo key vẫn cần kiểm tra bội số. |
-| Gần như duy nhất | 950.000 | Chủ yếu 1 sự kiện/key | Map/group state lớn, lợi ích tiền tổng hợp thấp. |
+| Roughly uniform | 100,000 | ~10–20 events/key | Many groups, higher memory to retain keys. |
+| Heavily skewed | 100,000 | 450,000 events on one key | A single partition/task can become the bottleneck. |
+| Few groups | 20 | ~50,000 events/key if uniform | Aggregation is compact; key joins still need fan-out checks. |
+| Nearly unique | 950,000 | Mostly 1 event/key | Large map/group state, low benefit from pre-aggregation. |
 
-Đây là số liệu giả định phục vụ diễn giải, không phải benchmark. Hai nguồn có cùng N nhưng khác số khóa và độ lệch thì kế hoạch tối ưu có thể khác hẳn.
+These are hypothetical numbers for illustration, not benchmarks. Two sources with equal N yet different key counts and skew can call for completely different optimization plans.
 
-### Nhìn rộng hơn Big-O
+### Looking beyond Big-O
 
-Độ phức tạp lý thuyết cho biết xu hướng tăng của thuật toán, nhưng chưa phản ánh đầy đủ chi phí thực tế:
+Theoretical complexity shows how an algorithm scales, yet misses key practical costs:
 
-- `HashMap` có thời gian tra cứu kỳ vọng gần O(1), nhưng còn chi phí cấp phát node/bucket, tính hash, collision, GC và cache locality.
-- `sorted()` của Java có chi phí O(N log N) trong trường hợp chung; chi phí comparator và kích thước đối tượng cũng đáng kể.
-- Trên cluster, một phép `groupBy` có thể bị chi phối bởi **shuffle**, serialization và key skew, ngay cả khi phép cộng từng giá trị rất rẻ.
-- Phép join một-nhiều có thể sinh **nhiều kết quả hơn đầu vào**. Tổng chi phí không thể thấp hơn việc tạo/ghi toàn bộ kết quả cần thiết.
+- `HashMap` offers expected near-O(1) lookup, yet pays node/bucket allocation, hashing, collision, GC, and cache-locality costs.
+- Java's `sorted()` costs O(N log N) in general; comparator cost and object size are also significant.
+- On a cluster, a `groupBy` can be dominated by **shuffle**, serialization, and key skew, even when adding numbers is trivial.
+- A one-to-many join can produce **more rows than its input**. Total cost cannot be lower than generating/writing all required outputs.
 
-Do đó, trước khi tối ưu, cần đo số dòng vào/ra của **từng bước**, không chỉ thời gian chạy toàn pipeline.
+Therefore, before optimizing, measure input/output row counts at **each step**, not just end-to-end runtime.
 
-## 2. Đo phân bố thực tế trước khi chọn thuật toán
+## 2. Measure the actual distribution before choosing an algorithm
 
-Một bản khảo sát (profiling) ban đầu nên trả lời:
+An initial profiling pass should answer:
 
-1. **N, M, row size:** số bản ghi mỗi nguồn, dung lượng bytes và độ rộng trung bình/p95.
-2. **Distinct count:** số khóa khác nhau trên từng phía join, số nhóm đầu ra.
-3. **Key frequencies:** top 10–100 khóa nóng nhất, tỷ lệ top 1% khóa chiếm bao nhiêu bản ghi.
-4. **Null/invalid/missing:** khóa null, khóa sai kiểu, khóa không tìm thấy ở nguồn tra cứu.
-5. **Fan-out:** mỗi khóa bên trái khớp bao nhiêu dòng bên phải, nhất là trường hợp one-to-many hoặc many-to-many.
-6. **Selectivity:** tỷ lệ sau filter, số dòng sau join, số dòng sau aggregate.
-7. **Order/partition:** đã sắp theo khóa chưa, partition kích thước lệch ra sao, có sẵn index/bucket không.
-8. **Thời gian:** các thống kê thay đổi thế nào theo giờ, ngày, mùa và batch.
+1. **N, M, row size:** record counts per source, total bytes, and mean/p95 row width.
+2. **Distinct count:** distinct keys on each join side and output group count.
+3. **Key frequencies:** top 10–100 hottest keys and share of records held by the top 1% of keys.
+4. **Null/invalid/missing:** null keys, malformed keys, and keys missing in lookup sources.
+5. **Fan-out:** how many right-side rows match each left key, especially one-to-many or many-to-many.
+6. **Selectivity:** pass-through ratio after filter, row count after join, row count after aggregate.
+7. **Order/partitioning:** whether sorted by key, partition size imbalance, and existing indexes/buckets.
+8. **Time variance:** how these statistics shift by hour, day, season, and batch.
 
-Ví dụ một bản ghi profiling:
+Example profiling record:
 
 ```text
 orders_rows               = 2,000,000
@@ -67,67 +67,67 @@ customers_rows            =   180,000
 distinct_order_customers  =   165,000
 orders_with_null_key      =       500
 orders_without_customer   =    12,000
-hot_key_share             =     23.5%   (minh họa)
+hot_key_share             =     23.5%   (illustrative)
 distinct_tiers_after_join =         4
-estimated_output_rows     = 1,987,500  (nếu customerId là unique)
+estimated_output_rows     = 1,987,500  (if customerId is unique)
 p95_row_size_bytes        =       220
 ```
 
-Không thể kết luận các số đếm đều chính xác hoặc nhất quán nếu chúng lấy ở các thời điểm khác nhau từ nguồn đang thay đổi. Với dữ liệu streaming, hãy thu mẫu trên **cùng cửa sổ thời gian**, tách sự kiện đến muộn, duplicate và dữ liệu đã bị lọc.
+Counts cannot be assumed accurate or consistent if sampled at different times from a mutating source. For streaming data, sample over the **same time window**, separating late events, duplicates, and filtered records.
 
-### Biểu đồ phân bố cho thấy điều mà trung bình che giấu
+### Distribution charts reveal what averages hide
 
-Giả sử mỗi key nhận trung bình 100 sự kiện, nhưng một key nhận 100.000 sự kiện và đa số còn lại nhận 1–5. Trung bình không cho biết một worker có thể bị nghẽn bởi key nóng. Nên quan sát:
+Suppose keys average 100 events each, yet one key gets 100,000 events while most get 1–5. Averages hide the fact that a single worker can choke on that hot key. Observe:
 
-- Phần trăm dữ liệu do top 1, top 10 hoặc top 1% key chiếm.
-- Histogram số sự kiện mỗi key và phân vị p50/p95/p99 theo tần suất.
-- Tỷ lệ `max_partition_rows / median_partition_rows`.
-- Kích thước tối đa của một nhóm sau join/aggregate.
-- Mức tăng state theo thời gian, không chỉ giá trị tại một thời điểm.
+- Percentage of data held by the top 1, top 10, or top 1% of keys.
+- Histogram of events per key and frequency percentiles p50/p95/p99.
+- Ratio `max_partition_rows / median_partition_rows`.
+- Maximum group size after join/aggregate.
+- State growth over time, not just a single snapshot.
 
-Đếm toàn bộ distinct keys trên nguồn khổng lồ có thể tốn bộ nhớ; có thể ước lượng cardinality bằng cơ chế approximate distinct count, lấy mẫu có trọng số hoặc dùng thống kê của engine. **Ước lượng** phải được ghi rõ và không thay thế phép đếm chính xác trong đối soát kết quả.
+Counting exact distinct keys on massive sources can consume too much memory; estimate cardinality via approximate distinct-count sketches, weighted sampling, or engine statistics. **Estimates** must be labeled as such and never replace exact counts in result reconciliation.
 
-Lấy mẫu đều theo dòng có thể bỏ sót hiếm gặp hoặc đợt dữ liệu đột biến; nên kiểm tra cả mẫu theo thời gian, theo nguồn/partition và các key nóng đã biết.
+Uniform row sampling can miss rare keys or sudden bursts; inspect time-windowed samples, per-source/partition samples, and known hot keys too.
 
-## 3. Join: chọn chiến lược theo kích thước và quan hệ khóa
+## 3. Joins: choosing a strategy by size and key relationship
 
-Với N dòng bên trái và M dòng bên phải, có một số cách tổ chức chính:
+Given N rows on the left and M rows on the right, main execution options include:
 
-| Chiến lược | Chi phí khái niệm | Khi phù hợp | Điểm cần kiểm tra |
+| Strategy | Conceptual cost | When suitable | What to verify |
 | --- | --- | --- | --- |
-| **Nested-loop join** | O(N × M) nếu quét toàn bộ phía phải mỗi dòng trái. | Dataset rất nhỏ, điều kiện phức tạp, hoặc có index phía phải giúp rút ngắn tra cứu. | Dễ trở thành nút thắt với N, M lớn. |
-| **Hash join** | Kỳ vọng O(N + M + R), trong đó R là số dòng ghép cần tạo. | Join bằng khóa bằng nhau, một phía/index vừa bộ nhớ. | Bộ nhớ build side, hash collision, duplicate keys, fan-out. |
-| **Sort-merge join** | Nếu phải sort: khoảng O(N log N + M log M + R); nếu đã sắp: quét tuyến tính theo khóa cộng chi phí kết quả. | Hai nguồn lớn, đã sắp/có thể đọc theo khóa hoặc cần tránh giữ toàn bộ hash index. | Chi phí sort/shuffle, nhóm khóa trùng và xử lý many-to-many. |
-| **Index lookup / broadcast join** | Tùy index/lookup và số bản ghi trái; không mặc định O(1) với DB/network. | Bảng chiều nhỏ, lookup có index hoặc được broadcast. | Network round-trip, cache stale, quota API, phiên bản bảng chiều. |
+| **Nested-loop join** | O(N × M) if scanning the entire right side per left row. | Very small datasets, complex predicates, or a right-side index cutting scan cost. | Quickly bottlenecks when N and M grow. |
+| **Hash join** | Expected O(N + M + R), where R is output pairs produced. | Equi-joins where one side/index fits in memory. | Build-side memory, hash collisions, duplicate keys, fan-out. |
+| **Sort-merge join** | If sorting needed: ~O(N log N + M log M + R); if pre-sorted: linear scan plus output cost. | Two large sources already sorted/readable in key order, or avoiding full hash index in RAM. | Sort/shuffle cost, duplicate key groups, many-to-many handling. |
+| **Index lookup / broadcast join** | Depends on index/lookup and left row count; not automatically O(1) over DB/network. | Small dimension table, indexed lookup, or broadcastable table. | Network RTT, stale cache, API quotas, dimension versioning. |
 
-`R` là số cặp khớp thực sự phải xuất. Nếu một khóa xuất hiện A lần bên trái và B lần bên phải, **inner join theo khóa đó tạo A × B kết quả**. Không được xem đây là lỗi hiệu năng có thể sửa bằng tăng số luồng; trước hết phải xác nhận **ngữ nghĩa ghép đúng**.
+`R` is the actual count of matched pairs emitted. If a key appears A times on the left and B times on the right, an **inner join on that key produces A × B rows**. Do not treat this as a performance bug fixable by adding threads; first confirm **join semantics are right**.
 
-### Ví dụ fan-out khiến dữ liệu nở ngoài dự kiến
+### Example of unexpected fan-out expansion
 
 ```text
-orders:       customerId = C1 xuất hiện 10.000 lần
-customerTags: customerId = C1 xuất hiện    200 lần
+orders:       customerId = C1 appears 10,000 times
+customerTags: customerId = C1 appears    200 times
 
-Inner join theo customerId tại C1:
-10.000 × 200 = 2.000.000 dòng kết quả
+Inner join on customerId for C1:
+10,000 × 200 = 2,000,000 output rows
 ```
 
-Nếu bảng `customerTags` vốn dự định chỉ có một dòng mỗi khách hàng, đây là **lỗi dữ liệu/contract** cần xử lý trước. Nếu đúng là quan hệ một-nhiều, cần xét có thực sự cần sinh mọi cặp hay chỉ cần tổng hợp danh sách tag, số tag, hoặc điều kiện `EXISTS`.
+If `customerTags` was supposed to have one row per customer, this is a **data/contract bug** to fix upstream. If one-to-many is genuinely intended, check whether you actually need every pair or just a tag list, tag count, or `EXISTS` check.
 
-### Quy tắc thiết kế
+### Design rules
 
-1. **Filter sớm** các dòng chắc chắn không cần cho phần tiếp theo, nhưng giữ nguyên ý nghĩa null, outer join và điều kiện lọc.
-2. **Chỉ lấy cột cần thiết** để giảm row width, memory và shuffle.
-3. **Xác nhận tính duy nhất** của build side trước khi lập map một-giá-trị-mỗi-key.
-4. Nếu bảng dimension nhỏ và ổn định, xem xét **broadcast/hash lookup**; nếu quá lớn, xem xét sort-merge/partitioned join.
-5. Khi có bội số, đo **output cardinality**. Không tự động `distinct()` kết quả vì thao tác đó có thể che trùng dữ liệu có ý nghĩa hoặc tốn shuffle.
-6. Nếu khóa có phân bố nghiêng, đánh giá partition skew và cách chia lại công việc trước khi tăng parallelism.
+1. **Filter early** on rows guaranteed unnecessary downstream, while preserving null, outer-join, and filter semantics.
+2. **Project only needed columns** to shrink row width, memory, and shuffles.
+3. **Verify uniqueness** on the build side before constructing a single-value-per-key map.
+4. If the dimension table is small and stable, consider **broadcast/hash lookup**; if too large, consider sort-merge or partitioned joins.
+5. When fan-out occurs, measure **output cardinality**. Do not reflexively add `distinct()` on outputs—that can mask meaningful duplicates or trigger costly shuffles.
+6. With skewed keys, assess partition skew and work redistribution before raising parallelism.
 
-Một kiểu join được chọn “nhanh” không có giá trị nếu vô tình đổi inner join thành lookup bỏ sót khóa hoặc làm mất bản ghi trùng hợp lệ.
+A "fast" join choice is worthless if it silently turns an inner join into a lookup that drops keys or loses valid duplicate rows.
 
-## 4. Java 17: dùng chỉ mục hash để ghép và tổng hợp
+## 4. Java 17: using a hash index to join and aggregate
 
-Ví dụ tự chứa sau minh họa dữ liệu dimension có **khóa khách hàng duy nhất**. Mỗi đơn hàng được ghép với nhóm khách hàng, rồi cộng doanh thu theo nhóm. Với khoản tiền nguyên tính theo đơn vị nhỏ nhất, `long` kết hợp `Math.addExact` giúp phát hiện overflow; trong hệ thống tiền tệ thực tế cũng có thể dùng `BigDecimal` và quy ước scale/rounding rõ ràng.
+The self-contained example below assumes dimension data has a **unique customer key**. Each order is joined with its customer tier, then revenue is summed by tier. For integer currency in smallest units, `long` with `Math.addExact` catches overflow; production monetary pipelines can also use `BigDecimal` with explicit scale and rounding rules.
 
 ```java
 import java.util.ArrayList;
@@ -145,7 +145,7 @@ public class JoinAggregateExample {
     static Result aggregate(
             List<Order> orders, List<Customer> customers) {
 
-        // Build index theo phía dimension (unique customerId).
+        // Build index on the dimension side (unique customerId).
         Map<String, Customer> byId = new HashMap<>();
         for (Customer c : customers) {
             if (c.id() == null || c.id().isBlank()) {
@@ -168,7 +168,7 @@ public class JoinAggregateExample {
             Customer customer = byId.get(o.customerId());
             if (customer == null) {
                 missing++;
-                continue; // Inner join: ghi nhận số không khớp để đối soát.
+                continue; // Inner join: count unmatched orders for reconciliation.
             }
             sumByTier.merge(
                     customer.tier(), o.amountCents(), Math::addExact);
@@ -206,81 +206,81 @@ public class JoinAggregateExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [TierTotal[tier=VIP, amountCents=2700], TierTotal[tier=REGULAR, amountCents=400]]
 Unmatched orders: 1
 ```
 
-Chi phí kỳ vọng (trường hợp hash phân bố hợp lý) là khoảng **O(M)** để dựng chỉ mục, **O(N)** để tra cứu và cộng dồn, rồi **O(G log G)** để sắp G nhóm đầu ra, với `G` là số tier. Bộ nhớ bổ sung khoảng O(M + G), không phải O(N × M). So sánh với cách gọi `customers.stream().filter(...)` cho **từng** đơn hàng, vốn có nguy cơ quét M khách hàng N lần.
+Expected cost (assuming reasonable hash distribution) is roughly **O(M)** to build the index, **O(N)** to probe and accumulate, and **O(G log G)** to sort G output groups, where `G` is tier count. Extra memory is around O(M + G), not O(N × M). Compare this with calling `customers.stream().filter(...)` for **every** order, which risks scanning M customers N times.
 
-**Điều kiện của ví dụ:**
+**Assumptions and constraints of this example:**
 
-- `customerId` ở dimension phải duy nhất. Nếu không, code cố ý báo lỗi thay vì âm thầm chọn “bản ghi đầu tiên”.
-- Khi `orders.customerId` không khớp, inner join bỏ đơn hàng đó **nhưng vẫn đếm** để đối soát; nếu nghiệp vụ muốn giữ hàng chưa ghép, phải dùng semantics left join tương ứng.
-- `tier` được giả định khác null; nếu null là dữ liệu hợp lệ, cần định nghĩa nhóm thay thế trước khi dùng `merge`.
-- `Math.addExact` phát sinh `ArithmeticException` nếu tổng vượt `long`; không được lặng lẽ làm tràn số.
-- Code dùng một luồng, không chia sẻ `HashMap` đang ghi giữa nhiều thread. Với Stream API song song, phải chọn collector/combiner phù hợp và kiểm chứng độ đúng.
+- `customerId` in the dimension must be unique. Otherwise the code intentionally fails instead of silently picking the "first record."
+- When `orders.customerId` has no match, the inner join skips that order **while counting it** for reconciliation; if the business requires keeping unmatched rows, implement left-join semantics accordingly.
+- `tier` is assumed non-null; if null is valid input, map it to a fallback group before calling `merge`.
+- `Math.addExact` throws `ArithmeticException` if a sum overflows `long`; never overflow silently.
+- The code is single-threaded and does not share a mutable `HashMap` across threads. With parallel Streams, use proper concurrent collectors/combiners and verify correctness.
 
-### Khi dimension quá lớn
+### When the dimension is too large
 
-Nếu map chứa hàng chục triệu đối tượng làm heap tăng mạnh, có thể:
+If a map holding tens of millions of objects drives heap up sharply, you can:
 
-- Đọc dimension theo partition hoặc dùng external index/database lookup đã tối ưu.
-- Xem xét sort-merge nếu hai nguồn có thể đọc theo khóa mà không cần nạp toàn bộ.
-- Giảm số cột và kích thước khóa trong index.
-- Chuyển sang engine phân tán nếu dữ liệu và SLA đòi hỏi; nhưng vẫn phải đo shuffle và skew.
+- Read the dimension by partition or use an optimized external index/database lookup.
+- Consider sort-merge if both sources can be streamed in key order without loading everything.
+- Strip unused columns and shrink key sizes in the index.
+- Move to a distributed engine if data scale and SLAs demand it—while still measuring shuffle and skew.
 
-Chi phí tạo index phải được tính vào benchmark nếu index chỉ dùng cho một job. Nếu index được tái sử dụng cho nhiều batch thì có thể tách riêng **chi phí chuẩn bị** và **chi phí tra cứu**, nhưng cần ghi rõ cache lifetime và cơ chế cập nhật dimension.
+Index construction time must be included in benchmarks if the index is built per job. If an index is reused across many batches, you can separate **preparation cost** from **lookup cost**, provided cache lifetime and dimension refresh mechanics are documented.
 
-## 5. Tiền tổng hợp trước join: khi nào thực sự giảm dữ liệu?
+## 5. Pre-aggregation before joining: when does it truly cut volume?
 
-Giả sử một triệu giao dịch thuộc 50.000 khách hàng, trong khi mỗi khách hàng có **đúng một** nhóm `tier` và bài toán chỉ cần tổng số tiền theo tier. Một chiến lược có thể là:
+Suppose one million transactions belong to 50,000 customers, each customer has **exactly one** `tier`, and only total revenue by tier is needed. One strategy is:
 
 ```mermaid
 flowchart LR
-    O[1.000.000 orders] --> A[Aggregate theo customerId]
-    A --> C[Khoảng 50.000 tổng theo khách]
-    C --> J[Join với dimension unique]
+    O[1,000,000 orders] --> A[Aggregate by customerId]
+    A --> C[~50,000 customer totals]
+    C --> J[Join with unique dimension]
     D[Customers] --> J
-    J --> T[Aggregate theo tier]
-    T --> R[Doanh thu theo tier]
+    J --> T[Aggregate by tier]
+    T --> R[Revenue by tier]
 ```
 
-So với việc tạo một triệu cặp order–customer, tiền tổng hợp tạo một bản ghi tiền theo khách hàng, sau đó join khoảng 50.000 dòng. Với workload này, lượng dữ liệu qua ranh giới join có thể giảm đáng kể.
+Instead of producing one million order–customer pairs, pre-aggregation yields one total per customer, then joins ~50,000 rows. On this workload, data crossing the join boundary drops substantially.
 
-**Nhưng phép biến đổi chỉ giữ nguyên kết quả khi thỏa điều kiện:**
+**However, this rewrite preserves results only when all conditions hold:**
 
-- Phép tổng hợp có thể kết hợp theo nhóm phù hợp (ví dụ cộng số tiền) và không phụ thuộc thứ tự theo cách làm thay đổi nghiệp vụ.
-- Dimension thực sự một-một theo key hoặc có quy tắc join rõ ràng.
-- Không có filter cần đánh giá **ở mức từng đơn hàng sau join** mà tiền tổng hợp làm mất thông tin.
-- Không cần giữ chi tiết `orderId` ở đầu ra, hoặc chi tiết đã được lưu/đối soát ở nơi khác.
-- Không phải temporal join mà nhóm của khách có thể thay đổi theo thời điểm từng đơn hàng.
+- The aggregation is associative over the relevant grouping (e.g., summing amounts) and order-independent under business rules.
+- The dimension is truly one-to-one per key or follows unambiguous join semantics.
+- No **per-order post-join filter** depends on fields discarded by pre-aggregation.
+- Detailed `orderId` records are not needed in output, or details are stored/reconciled elsewhere.
+- It is not a temporal join where a customer's tier can change over the span of individual orders.
 
-Ví dụ khách hàng C1 từng ở REGULAR rồi chuyển sang VIP. Nếu đơn hàng cũ phải gắn với nhóm tại **thời điểm giao dịch**, tổng hợp hết mọi đơn của C1 rồi join vào trạng thái hiện tại có thể sai. Cần join theo phiên bản/thời gian trước, hoặc tiền tổng hợp theo khóa gồm cả phiên bản thời gian thích hợp.
+For instance, customer C1 moved from REGULAR to VIP. If older orders must attach to the tier at **transaction time**, summing all C1 orders first and joining against current state is wrong. Perform the temporal/versioned join first, or pre-aggregate using keys that include the effective version/time slice.
 
-### Khả năng tiền tổng hợp theo loại phép toán
+### Pre-aggregation feasibility by operation type
 
-| Phép toán | Có thể tiền tổng hợp phân vùng? | Điều kiện |
+| Operation | Can pre-aggregate per partition? | Conditions |
 | --- | --- | --- |
-| `sum`, `count` | Có. | Giữ đúng dữ liệu đầu vào, khóa, độ chính xác số và phép cộng phù hợp. |
-| `min`, `max` | Có. | Tập dữ liệu và quy tắc so sánh nhất quán. |
-| `average` | Có nếu giữ **sum + count**. | Không lấy trung bình của các trung bình không có trọng số. |
-| Exact `distinct count` | Không thể chỉ cộng các count cục bộ nếu phần tử trùng giữa partition. | Cần tập hợp distinct, cơ chế merge tập hoặc một thuật toán phù hợp. |
-| Approximate distinct | Có với sketch hỗ trợ merge. | Kết quả xấp xỉ, phải ghi rõ sai số và phiên bản thuật toán. |
-| Percentile/median chính xác | Không thể chỉ merge median của các partition. | Cần dữ liệu/biểu diễn hỗ trợ merge phù hợp hoặc thuật toán xấp xỉ có kiểm soát. |
-| Top-K toàn cục | Có thể tạo ứng viên cục bộ rồi merge theo comparator tổng và khóa tie-break. | Cần đúng toán tử/đơn vị xếp hạng; không dùng top-K từng partition khi thiếu khả năng kết hợp phù hợp. |
+| `sum`, `count` | Yes. | Preserve exact input rows, keys, numeric precision, and overflow rules. |
+| `min`, `max` | Yes. | Consistent dataset and comparison rules. |
+| `average` | Yes, by keeping **sum + count**. | Never take an unweighted average of averages. |
+| Exact `distinct count` | Cannot simply sum local counts if elements repeat across partitions. | Requires distinct sets, set merging, or a specialized algorithm. |
+| Approximate distinct | Yes, with mergeable sketches. | Approximate result; document error bounds and algorithm version. |
+| Exact percentile/median | Cannot simply merge per-partition medians. | Requires mergeable quantile summaries or controlled approximation algorithms. |
+| Global top-K | Can emit local candidates and merge using total comparator and tie-breakers. | Must rank on the right unit/metric; avoid per-partition top-K when operations are non-mergeable. |
 
-**Cảnh báo về số thực:** Cộng `double` song song có thể tạo khác biệt do thứ tự cộng và sai số dấu phẩy động. Nếu yêu cầu số tiền chính xác, dùng số nguyên đơn vị nhỏ nhất hoặc `BigDecimal`, kiểm tra overflow/scale và chính sách làm tròn.
+**Floating-point warning:** summing `double` values in parallel can introduce differences due to addition order and floating-point rounding. When exact currency math is required, use integer minor units or `BigDecimal` with verified overflow/scale and rounding policies.
 
-## 6. Tối ưu `groupBy` theo số nhóm và skew
+## 6. Optimizing `groupBy` by group count and skew
 
-Gom nhóm thường dùng một bảng `Map<Key, Accumulator>` trong bộ nhớ hoặc một distributed aggregation theo partition. Chi phí khác nhau theo số khóa duy nhất và phân bố tần suất.
+Grouping usually relies on an in-memory `Map<Key, Accumulator>` or partitioned distributed aggregation. Costs differ sharply with distinct key count and frequency skew.
 
-### Trường hợp ít nhóm
+### Few groups
 
-Nếu 10 triệu giao dịch chỉ thuộc bốn vùng, mỗi vùng chỉ cần một bộ cộng, map có thể rất nhỏ. Với phép tổng đơn giản, có thể dùng một vòng `for` hoặc `Collectors.groupingBy(..., summingLong(...))`; đừng tạo `List` chứa toàn bộ giao dịch của từng vùng nếu kết quả chỉ cần tổng.
+If 10 million transactions belong to just four regions, each region needs only one accumulator, keeping the map tiny. For simple sums, use a `for` loop or `Collectors.groupingBy(..., summingLong(...))`; never materialize a `List` of all transactions per region when only the total is needed.
 
 ```java
 Map<String, Long> amountByRegion = orders.stream()
@@ -290,54 +290,54 @@ Map<String, Long> amountByRegion = orders.stream()
                         Order::amountCents)));
 ```
 
-Đoạn mã này **minh họa** trong ứng dụng có kiểu `Order` với `region()` và `amountCents()`; khác với record `Order` ở mục 4. Nếu cần phát hiện overflow thay vì mặc định hành vi cộng `long` trong `summingLong`, dùng phép cộng kiểm soát như `Math.addExact` với collector/accumulator phù hợp.
+This snippet is **illustrative** for an application `Order` type exposing `region()` and `amountCents()` (distinct from the `Order` record in Section 4). If overflow detection is required rather than `summingLong`'s default `long` wraparound, use a checked addition like `Math.addExact` in an explicit collector/accumulator.
 
-### Trường hợp rất nhiều nhóm
+### Very many groups
 
-Nếu hầu như mỗi dòng có một khóa riêng, giữ một entry trong map cho mỗi bản ghi có thể dùng nhiều bộ nhớ hơn dự kiến. Khi đó:
+When nearly every row has its own key, storing a map entry per record can consume far more memory than expected. In that case:
 
-- Ước lượng cardinality và kích thước accumulator trước khi gom hết dữ liệu.
-- Cân nhắc xử lý theo partition, sắp xếp theo khóa rồi aggregate tuần tự, hoặc external merge/spill ra đĩa.
-- Tránh materialize `groupingBy(key)` thành `Map<Key,List<Row>>` nếu chỉ cần count/sum; mỗi list giữ lại các row và tăng áp lực GC.
-- Theo dõi throughput, heap, allocation rate, GC pause và dữ liệu spill.
+- Estimate key cardinality and accumulator footprint before loading everything.
+- Consider partitioned execution, sorting by key followed by streaming aggregation, or external merge/spill to disk.
+- Avoid materializing `groupingBy(key)` into `Map<Key, List<Row>>` when only count/sum is needed; each list pins rows and fuels GC pressure.
+- Monitor throughput, heap, allocation rate, GC pauses, and spilled bytes.
 
-### Trường hợp hot key
+### Hot keys
 
-Nếu 60% dữ liệu thuộc một khóa, bản thân bộ cộng cho khóa đó không nhất thiết tốn nhiều RAM; nút thắt thường là **tất cả bản ghi phải đi qua cùng một partition/task hoặc cùng một đường cập nhật trạng thái**. Đặc biệt trên cluster, hash partition theo khóa sẽ đưa tất cả bản ghi cùng khóa vào một partition logic.
+If 60% of events belong to one key, the accumulator for that key does not necessarily use huge RAM; the bottleneck is usually **all records funneling through one logical partition/task or single state-update path**. Especially on clusters, hash partitioning by key sends every record for that key to a single partition.
 
-Một kỹ thuật có điều kiện là **salt hot key và aggregate hai tầng**:
+One conditional technique is **key salting and two-stage aggregation**:
 
 ```mermaid
 flowchart LR
-    I[Sự kiện key=HOT] --> S[Chia có kiểm soát vào nhiều salt]
-    S --> P1[Tổng HOT#0]
-    S --> P2[Tổng HOT#1]
-    S --> P3[Tổng HOT#2]
-    P1 --> M[Merge các tổng về HOT]
+    I[Event key=HOT] --> S[Distribute across controlled salts]
+    S --> P1[Subtotal HOT#0]
+    S --> P2[Subtotal HOT#1]
+    S --> P3[Subtotal HOT#2]
+    P1 --> M[Merge subtotals for HOT]
     P2 --> M
     P3 --> M
-    M --> O[Tổng chính xác cho HOT]
+    M --> O[Exact total for HOT]
 ```
 
-Kỹ thuật này hợp lý cho các phép merge được như `sum/count/min/max`. Phải đảm bảo mọi sự kiện được đưa **đúng một lần** vào một nhánh salt, bước cuối gộp tất cả salt, và semantics event-time/window/checkpoint không đổi.
+This technique works for mergeable operations like `sum/count/min/max`. Ensure every event enters **exactly one** salt branch, the final stage merges all salts, and event-time/window/checkpoint semantics stay intact.
 
-**Không tùy tiện salt khóa join:** với join thường, chia một phía mà không xử lý phía còn lại có thể làm mất cặp khớp. Với join nóng một-nhiều, có thể cần nhân bản phía dimension nhỏ, phân phối khóa riêng và tính toán lại chiến lược join; điều này phải được chứng minh về tính đúng và chi phí.
+**Never salt join keys blindly:** in normal joins, salting one side without handling the other drops matches. For hot one-to-many joins, you may need to replicate the small dimension side, route hot keys separately, and validate both correctness and cost.
 
-## 7. Sort và top-K: có thực sự cần sắp xếp toàn bộ?
+## 7. Sorting and top-K: do you really need a full sort?
 
-Giả sử sau group-by có G = 3.000.000 nhóm, nhưng giao diện chỉ hiển thị **10 nhóm doanh thu lớn nhất**. Nếu sort toàn bộ G nhóm, chi phí điển hình là O(G log G); trong khi một heap giữ **K phần tử tốt nhất** có chi phí O(G log K) và thêm O(K) bộ nhớ cấu trúc xếp hạng (chưa tính dữ liệu đầu vào hoặc map tổng hợp).
+Suppose `groupBy` leaves G = 3,000,000 groups, yet the UI displays only the **top 10 revenue groups**. Sorting all G groups typically costs O(G log G), whereas a heap keeping the **K best items** costs O(G log K) with O(K) ranking memory (excluding input data or the aggregation map).
 
-| Nhu cầu | Cách làm phù hợp | Chi phí khái niệm |
+| Need | Suitable approach | Conceptual cost |
 | --- | --- | --- |
-| Xuất toàn bộ nhóm theo doanh thu giảm dần | Full sort với comparator nhất quán. | O(G log G). |
-| Chỉ lấy top 10 trên G rất lớn | Min-heap/priority queue có thứ tự “tệ nhất đứng đầu”. | O(G log K), bộ nhớ O(K). |
-| Dữ liệu đầu vào đã sắp theo khóa cần group | Streaming aggregation theo nhóm kế tiếp. | O(N) quét với state nhóm hiện tại, nếu thứ tự đảm bảo. |
-| Chỉ cần median/percentile | Thuật toán selection/sketch phù hợp SLA/sai số. | Không nhất thiết sort toàn bộ. |
-| Cần sắp xếp dữ liệu vượt RAM | External sort / distributed sort. | I/O và shuffle trở thành chi phí chính. |
+| Output every group sorted by descending revenue | Full sort with consistent comparator. | O(G log G). |
+| Pick top 10 out of huge G | Min-heap/priority queue ordered "worst on top." | O(G log K), O(K) memory. |
+| Input already sorted by grouping key | Streaming aggregation across consecutive groups. | O(N) scan with current-group state, if order holds. |
+| Need only median/percentiles | Selection or sketch algorithms matching SLA/error bounds. | No full sort needed. |
+| Must sort data larger than RAM | External sort / distributed sort. | Disk I/O and shuffle dominate cost. |
 
-### Comparator phải xác định kết quả khi bằng điểm
+### Comparators must break ties deterministically
 
-Nếu hai nhóm có cùng tổng, cần quy tắc tie-break: ví dụ tổng giảm dần rồi tên nhóm tăng dần. Nếu không, danh sách top-K tại biên có thể thay đổi theo thứ tự HashMap, số thread hoặc partition, khiến test khó ổn định.
+If two groups share the same total, define a tie-breaker: e.g., descending total followed by ascending group name. Otherwise, boundary items in top-K can shift with `HashMap` order, thread counts, or partitions, causing flaky tests.
 
 ```java
 record GroupTotal(String group, long totalCents) {}
@@ -348,7 +348,7 @@ Comparator<GroupTotal> bestFirst =
                 .thenComparing(GroupTotal::group);
 ```
 
-### Mã Java: top-K bằng `PriorityQueue`
+### Java code: top-K via `PriorityQueue`
 
 ```java
 import java.util.ArrayList;
@@ -372,7 +372,7 @@ public class TopKExample {
                         .reversed()
                         .thenComparing(GroupTotal::group);
 
-        // Comparator ngược giúp phần tử tệ nhất luôn ở đầu heap.
+        // Reversed comparator keeps the worst retained element at the heap head.
         PriorityQueue<GroupTotal> heap =
                 new PriorityQueue<>(bestFirst.reversed());
 
@@ -380,7 +380,7 @@ public class TopKExample {
             if (heap.size() < k) {
                 heap.add(candidate);
             } else if (bestFirst.compare(candidate, heap.peek()) < 0) {
-                // Ứng viên tốt hơn phần tử tệ nhất đang giữ.
+                // Candidate beats the worst item currently kept.
                 heap.poll();
                 heap.add(candidate);
             }
@@ -405,55 +405,55 @@ public class TopKExample {
 }
 ```
 
-Hàm này giả định danh sách đầu vào có một dòng cho **mỗi nhóm đã tổng hợp**. Nếu cùng nhóm xuất hiện nhiều lần thì phải merge tổng trước khi xếp hạng; việc đưa trực tiếp các phần tổng chưa gộp vào top-K sẽ cho kết quả sai.
+This function assumes the input list contains one entry per **already aggregated group**. If the same group appears multiple times, merge totals before ranking; feeding unmerged subtotals directly into top-K gives wrong results.
 
-Nếu đầu vào đã được sắp theo khóa group, một phép **streaming reduce** có thể tính tổng theo nhóm mà chỉ giữ accumulator cho nhóm hiện tại. Nhưng nếu yêu cầu sắp theo **giá trị tổng**, thứ tự theo khóa đầu vào không tự động thay thế bước xếp hạng cuối.
+If input is pre-sorted by group key, a **streaming reduce** can sum per group holding only the current group's accumulator. Yet if ranking must be ordered by **total value**, key order on input does not eliminate the final ranking step.
 
-### Lưu ý về sort trong Java Stream API
+### Notes on sorting in the Java Stream API
 
-- `sorted(comparator)` thường là **stateful operation**: phải quan sát toàn bộ dữ liệu liên quan trước khi có thứ tự kết quả.
-- `stream.sorted().limit(k)` biểu diễn đúng ý định nhưng không nên mặc định engine sẽ biến nó thành thuật toán heap O(N log K). Cần đo execution thực tế.
-- `parallelStream()` không mặc nhiên tăng tốc sort; overhead chia/ghép và chi phí bộ nhớ có thể lớn hơn lợi ích.
-- `HashMap` không bảo đảm thứ tự; nếu yêu cầu đầu ra xác định, luôn chỉ định comparator/tie-break hoặc một cấu trúc có quy tắc thứ tự rõ ràng.
+- `sorted(comparator)` is generally a **stateful operation**: it must observe all relevant elements before emitting sorted results.
+- `stream.sorted().limit(k)` expresses intent cleanly, yet do not assume the engine turns it into an O(N log K) heap algorithm. Measure actual execution.
+- `parallelStream()` does not automatically speed up sorting; split/merge overhead and memory cost can outweigh benefits.
+- `HashMap` does not guarantee iteration order; when deterministic output is required, always specify a comparator/tie-breaker or an ordered structure.
 
-## 8. Join và sort trong streaming: state, cửa sổ và late events
+## 8. Joins and sorting in streaming: state, windows, and late events
 
-Với batch hữu hạn, có thể đọc hết hai nguồn rồi quyết định kết quả cuối. Với streaming vô hạn, giữ tất cả dữ liệu để ghép hoặc sort toàn cục là không khả thi nếu không có ranh giới xử lý.
+In finite batches, you can read both sources completely before finalizing outputs. In unbounded streaming, holding all history for global joins or global sorts is infeasible without processing bounds.
 
-Một pipeline streaming thường có các bước:
+A streaming pipeline typically flows as:
 
 ```mermaid
 flowchart LR
-    A[(Sự kiện liên tục)] --> F[Validate / Filter]
+    A[(Continuous events)] --> F[Validate / Filter]
     F --> K[Partition by key]
-    K --> W[Window theo event time]
+    K --> W[Event-time window]
     W --> G[Aggregate state]
-    G --> T[Top-K theo cửa sổ]
+    G --> T[Windowed Top-K]
     T --> O[(Output / materialized view)]
-    WM[Watermark] -. giới hạn thời gian .-> W
-    CP[Checkpoint] -. khôi phục .-> G
+    WM[Watermark] -. time bound .-> W
+    CP[Checkpoint] -. recovery .-> G
 ```
 
-Các quyết định quan trọng:
+Key design decisions:
 
-- **Window:** tumbling 5 phút, sliding 30 phút hoặc session window. Khóa state cần bao gồm key và thông tin cửa sổ tương ứng.
-- **Watermark và allowed lateness:** xác định khi nào cửa sổ phát kết quả tạm thời/cuối cùng và khi nào dọn state. Late events có thể cập nhật top-K nếu chính sách cho phép.
-- **State TTL:** cần phù hợp với khả năng xuất hiện sự kiện muộn và yêu cầu giữ trạng thái; đặt TTL quá ngắn có thể làm mất dữ liệu cần join, quá dài làm state phình.
-- **Join stream–stream:** cần điều kiện thời gian/khóa và chính sách dọn state. Join hai luồng vô hạn không có giới hạn có thể giữ state không giới hạn.
-- **Top-K liên tục:** thay vì “sort cả stream”, duy trì thứ hạng trong một cửa sổ hoặc bảng trạng thái hữu hạn, hỗ trợ retract/update nếu kết quả cũ thay đổi.
-- **Backpressure:** sink chậm khiến backlog và độ trễ tăng; tối ưu CPU join không đủ nếu output bị giới hạn.
+- **Windowing:** 5-minute tumbling, 30-minute sliding, or session windows. State keys must include both key and window identifier.
+- **Watermarks and allowed lateness:** dictate when windows emit intermediate/final results and purge state. Late events may revise top-K if policy allows.
+- **State TTL:** must align with late-arrival expectations and state retention needs; too short drops needed join partners, too long bloats state.
+- **Stream–stream joins:** require time/key join bounds and state eviction policies. Joining two unbounded streams without bounds grows state infinitely.
+- **Continuous top-K:** instead of "sorting the whole stream," maintain rankings within a bounded window or state table supporting retractions/updates when old ranks change.
+- **Backpressure:** slow sinks inflate backlog and latency; optimizing join CPU does not help if output is throttled.
 
-Một bản ghi đến muộn có thể làm thay đổi tổng của một nhóm và **đảo thứ tự top-K**. Nếu hệ thống đã gửi bảng xếp hạng cho client, cần xác định rõ cách gửi correction/upsert/retraction, không chỉ phát dòng kết quả mới mà bỏ mặc bản cũ.
+A late record can alter a group's sum and **flip the top-K ranking**. If rankings were already pushed to clients, define correction/upsert/retraction semantics rather than emitting a new row while leaving stale rows intact.
 
-Không nên cố dùng `PriorityQueue` đơn giản như mục 7 để thay cho rank state của mọi engine streaming: heap thường phù hợp với dữ liệu hữu hạn, còn truy vấn cập nhật/xóa theo thời gian cần một cấu trúc và cơ chế cập nhật phù hợp.
+Do not try to reuse a plain `PriorityQueue` as in Section 7 to replace stateful ranking in all streaming engines: heaps fit bounded finite inputs, whereas continuous time-based updates/deletes demand dedicated state structures and changelog mechanics.
 
-## 9. Khi mở rộng sang Spark/Flink: phân bố quyết định chi phí shuffle
+## 9. Scaling to Spark/Flink: distribution drives shuffle costs
 
-Cả Apache Spark và Apache Flink có thể chạy các phép join, group-by và aggregate trên cluster. Khi dữ liệu được phân vùng theo khóa, các dòng có cùng khóa thường phải được gom về cùng một phân vùng logic; nếu dữ liệu lệch mạnh, một số task xử lý lâu hơn các task khác.
+Both Apache Spark and Apache Flink execute joins, group-bys, and aggregations across clusters. When data is partitioned by key, rows sharing a key typically move to the same logical partition; when keys are heavily skewed, a few tasks run far longer than others.
 
-### Dấu hiệu phân vùng lệch
+### Signs of skewed partitions
 
-Ví dụ có 100 partition sau shuffle:
+Example across 100 partitions after a shuffle:
 
 ```text
 Median partition:  2.5 million rows
@@ -462,154 +462,153 @@ Max partition:    48.0 million rows
 Hot key share:      19%
 ```
 
-Nếu đa số task đã xong mà một vài task còn chạy lâu, kiểm tra kích thước partition và hot key trước khi tiếp tục tăng số executor. Tăng parallelism không tự chia nhỏ một key được gán cùng partition; đôi khi cần thay chiến lược join hoặc tiền tổng hợp.
+When most tasks finish while a few linger, check partition sizes and hot keys before adding executors. Raising parallelism cannot split a single key mapped to one partition; you may need to change join strategy or pre-aggregate.
 
-### Hướng tối ưu theo engine
+### Engine-level optimization directions
 
-| Vấn đề | Spark (khái niệm) | Flink (khái niệm) |
+| Issue | Spark (conceptual) | Flink (conceptual) |
 | --- | --- | --- |
-| Bảng dimension rất nhỏ | Cân nhắc broadcast join, kiểm tra chi phí build/replicate và chiến lược của Spark SQL. | Xem xét broadcast state hoặc lookup/temporal join tùy semantics và API. |
-| Join hai bảng lớn | Đo physical plan, partition/shuffle, sort-merge/hash join, statistics và khả năng adaptive optimization. | Đo phân vùng nguồn, network exchange, operator parallelism và lựa chọn join được hỗ trợ trong Table/SQL. |
-| Skew ở khóa nóng | Xem khả năng xử lý skew của phiên bản Spark, đổi join strategy hoặc salting/pre-agg khi có chứng minh tính đúng. | Theo dõi backpressure/operator busy và state/partition; dùng chia tải/tiền tổng hợp theo trường hợp. |
-| Tổng hợp theo nhiều khóa | Ưu tiên partial aggregation trước shuffle khi hợp lệ; cân nhắc số nhóm và memory/spill. | Dùng local/global aggregation nếu được planner hỗ trợ; đánh giá state và parallelism. |
-| Order toàn cục | Sort toàn cục có thể tốn shuffle; nếu chỉ cần `LIMIT K` hãy xem physical plan top-K. | Xem execution plan và giới hạn của sort/top-N trong chế độ bounded/unbounded. |
-| Streaming stateful | Đo state store, micro-batch duration, input lag và watermark. | Đo keyed state, checkpoint, watermark, backpressure và thời gian khôi phục. |
+| Very small dimension table | Consider broadcast join; check build/replication cost and Spark SQL planner strategy. | Consider broadcast state or lookup/temporal join depending on semantics and API. |
+| Joining two large tables | Inspect physical plan, partitioning/shuffle, sort-merge/hash join, statistics, and adaptive execution. | Inspect source partitioning, network exchanges, operator parallelism, and supported Table/SQL joins. |
+| Hot-key skew | Check Spark version skew handling, switch join strategy, or apply salting/pre-agg with proven correctness. | Monitor backpressure/busy ratio and per-partition state; apply split-load/pre-agg per case. |
+| High-key-count aggregation | Prefer partial aggregation before shuffle when valid; watch group count and memory/spill. | Use local/global aggregation if planner supports it; assess state size and parallelism. |
+| Global ordering | Global sort causes heavy shuffle; for `LIMIT K`, inspect top-K physical plan. | Check execution plan and sort/top-N limits in bounded vs. unbounded mode. |
+| Stateful streaming | Measure state store, micro-batch duration, input lag, and watermarks. | Measure keyed state, checkpoints, watermarks, backpressure, and recovery time. |
 
-Bảng là định hướng kiến trúc, không cam kết mọi version hoặc connector đều hỗ trợ mọi kiểu tối ưu. Với engine phân tán, cần xem **execution plan thực tế** và metrics của job đang chạy; đừng suy ra từ câu SQL/API rằng planner chắc chắn dùng join hoặc top-K tối ưu.
+This table offers architectural guidance rather than promising every version or connector supports every optimization. With distributed engines, inspect the **actual execution plan** and live job metrics; never assume from SQL/API syntax alone that the planner picked an optimal join or top-K.
 
-### Phân vùng theo khóa có thể khác phân vùng để xuất file
+### Key partitioning may differ from output file partitioning
 
-Dữ liệu được hash-partition theo `customerId` để join chưa chắc phù hợp để ghi Parquet theo `businessDate`. Cần tính chi phí repartition ở mỗi giai đoạn. Ép mọi phép dùng một partition scheme có thể làm tăng shuffle hoặc tạo nhiều tệp nhỏ.
+Data hash-partitioned by `customerId` for a join is unlikely to match partitioning by `businessDate` for Parquet output. Account for repartitioning costs at each stage. Forcing one partition scheme across every stage can trigger extra shuffles or produce many small files.
 
-## 10. Kiểm chứng tính đúng sau khi thay đổi kế hoạch
+## 10. Verifying correctness after changing execution plans
 
-Tối ưu pipeline dữ liệu không chỉ đo latency. Mỗi thay đổi chiến lược phải giữ hợp đồng kết quả.
+Pipeline optimization is not solely about latency. Every strategy shift must uphold the result contract.
 
-| Thay đổi tối ưu | Rủi ro làm sai | Ca kiểm thử bắt buộc |
+| Optimization change | Risk of silent error | Mandatory test cases |
 | --- | --- | --- |
-| Dùng `Map` thay quét dimension | Khóa trùng bị ghi đè, khóa null/không khớp bị bỏ âm thầm. | Duplicate keys, missing keys, inner/left semantics. |
-| Filter trước join | Với outer join có thể thay đổi số dòng hoặc nghĩa của null. | Khóa không khớp và filter trên phía nullable. |
-| Tiền tổng hợp trước join | Làm mất chi tiết đơn hàng, bỏ qua dimension theo thời gian hoặc fan-out. | Temporal join, one-to-many, điều kiện từng dòng. |
-| Chia hot key bằng salt | Trùng/mất bản ghi khi phân phối và merge salt sai. | Tổng sau merge = tổng trước, đúng số sự kiện theo key. |
-| Thay full sort bằng heap top-K | Xử lý tie-break khác, chọn sai phần tử ở biên. | K=0, K>N, bằng tổng, số âm và input đảo thứ tự. |
-| Parallel aggregate | Thứ tự cộng số thực đổi, race condition hoặc accumulator không kết hợp được. | Kết quả đối chiếu theo độ chính xác đã công bố. |
-| Thay state/window strategy | Late event/TTL làm mất cập nhật; checkpoint không tương thích. | Sai thứ tự, đến muộn, restart và đối soát output. |
+| `Map` replacing dimension scan | Duplicate keys overwritten; null/unmatched keys silently dropped. | Duplicate keys, missing keys, inner/left semantics. |
+| Pushing filter before join | On outer joins, alters row counts or null semantics. | Unmatched keys and filters on nullable side. |
+| Pre-aggregation before join | Loses order-level granularity, ignores time-varying dimensions or fan-out. | Temporal joins, one-to-many, per-row predicates. |
+| Salting hot keys | Duplicate or dropped records during salt split and merge. | Post-merge sum = pre-merge sum, exact per-key event counts. |
+| Top-K heap replacing full sort | Altered tie-breaking, wrong boundary items. | K=0, K>N, tied totals, negative values, reversed inputs. |
+| Parallel aggregation | Changed floating-point addition order, race conditions, non-associative combiners. | Outputs reconciled within stated precision tolerance. |
+| Changing state/window strategy | Late events/TTL drop updates; incompatible checkpoints. | Out-of-order, late arrivals, restarts, output reconciliation. |
 
-### Một bộ dữ liệu tham chiếu nhỏ nhưng có chủ đích
+### A small, intentional reference dataset
 
-Nên có fixture bao gồm:
+Include a fixture containing:
 
-- Một khách hàng có nhiều đơn hàng và hai khách hàng cùng tier.
-- Một khóa dimension bị trùng để bảo đảm hệ thống phát hiện vi phạm.
-- Một order có khóa không khớp, một order có `amount = 0` và một giá trị âm theo chính sách.
-- Hai nhóm có tổng bằng nhau để kiểm tra tie-break.
-- Một hot key chiếm phần lớn dữ liệu mô phỏng.
-- Một bản ghi ở đúng ranh giới cửa sổ và một bản ghi đến muộn.
-- Một đơn hàng bị replay để kiểm tra idempotency nếu pipeline có checkpoint/retry.
+- One customer with multiple orders and two customers sharing a tier.
+- A duplicate dimension key to ensure violations are caught.
+- An order with an unmatched key, an order with `amount = 0`, and a negative amount per policy.
+- Two groups with identical totals to verify tie-breaking.
+- A hot key accounting for most simulated traffic.
+- A record right on a window boundary and a late-arriving record.
+- A replayed order to check idempotency if checkpoints/retries exist.
 
-Với dữ liệu lớn, đối soát **count, sum, distinct và hash/checksum có định nghĩa rõ** trước và sau tối ưu; chú ý rằng checksum tùy ý không chứng minh mọi thuộc tính, và phép tổng không phát hiện mọi lỗi hoán đổi/trùng-bỏ bù trừ.
+At large scale, reconcile **counts, sums, distinct counts, and well-defined hashes/checksums** before and after optimizing; note that ad-hoc checksums do not prove every invariant, and sums alone miss offsetting swaps or duplicate-plus-drop errors.
 
-## 11. Benchmark thực tế: đo đúng khối lượng và đúng phạm vi chi phí
+## 11. Realistic benchmarking: right volume and full cost scope
 
-Một kết quả “HashMap nhanh hơn Stream 8 lần” không đủ nếu benchmark không giống workload chạy thật. Cần đo theo ít nhất hai lớp:
+A result claiming "HashMap is 8x faster than Stream" means little if the benchmark mismatches production workloads. Measure on at least two layers:
 
-1. **Microbenchmark:** đo riêng chi phí join lookup, collector, comparator, heap. Với JVM, ưu tiên JMH có warm-up, fork và tiêu thụ kết quả qua `Blackhole`; tránh tự lấy một phép đo `System.nanoTime()` rồi gọi là kết luận.
-2. **End-to-end benchmark:** đo đọc nguồn → filter → join → aggregate → sort/top-K → ghi đích, cùng bộ dữ liệu, SLA và tài nguyên.
+1. **Microbenchmark:** isolates lookup, collector, comparator, or heap cost. On the JVM, prefer JMH with warm-up, forks, and `Blackhole` consumption; avoid taking a single `System.nanoTime()` loop as proof.
+2. **End-to-end benchmark:** measures source read → filter → join → aggregate → sort/top-K → sink write under shared datasets, SLAs, and resource limits.
 
-### Ma trận tải cần có
+### Load matrix to cover
 
-| Trục thử nghiệm | Giá trị minh họa | Mục đích |
+| Test axis | Illustrative values | Purpose |
 | --- | --- | --- |
-| Kích thước | 10.000 / 1.000.000 / 50.000.000 dòng | Nhìn chi phí khi tăng quy mô. |
-| Cardinality nhóm | 10 / 100.000 / gần N | So sánh cost map, state và sort. |
-| Skew | Uniform / 10% / 50% / 90% vào key nóng | Nhận diện bottleneck partition. |
-| Kích thước dimension | 100 / 100.000 / 10.000.000 dòng | Đánh giá build side và memory. |
-| Join fan-out | 1:1 / 1:N / N:M | Phát hiện nở kết quả và sai semantics. |
-| Dữ liệu sắp sẵn | Theo key / ngẫu nhiên | Kiểm chứng lợi ích sort-merge và streaming aggregate. |
-| Kết quả cần xuất | Toàn bộ / top 10 / top 1.000 | Đo full sort và heap. |
-| Row width | Hẹp / JSON hoặc payload lớn | Đo cấp phát và network/shuffle. |
+| Dataset size | 10,000 / 1,000,000 / 50,000,000 rows | Observe scaling behavior. |
+| Group cardinality | 10 / 100,000 / ~N | Compare map, state, and sort costs. |
+| Skew | Uniform / 10% / 50% / 90% on hot key | Expose partition bottlenecks. |
+| Dimension size | 100 / 100,000 / 10,000,000 rows | Evaluate build-side and memory pressure. |
+| Join fan-out | 1:1 / 1:N / N:M | Catch output explosion and semantic bugs. |
+| Pre-sortedness | By key / random | Validate sort-merge and streaming aggregate gains. |
+| Output scope | Full / top 10 / top 1,000 | Compare full sort vs. heap. |
+| Row width | Narrow / large JSON or payloads | Measure allocations and network/shuffle. |
 
-Các số liệu nên ghi:
+Metrics to record:
 
-- Wall-clock duration, throughput và p95/p99 nếu tác vụ được gọi lặp hoặc có SLA theo sự kiện.
-- CPU usage, heap peak, allocation rate, GC pause và số lần spill ra đĩa.
-- Kích thước shuffle, bytes đọc/ghi, số partition, độ lệch thời gian task.
-- Input/output counts, số dòng bị lọc/không match, số nhóm và kết quả đối soát.
-- Chi phí build index và chuẩn bị dữ liệu nếu là một phần của job thật.
-- Mức độ biến thiên giữa nhiều lượt chạy; tránh dựa vào kết quả một lần.
+- Wall-clock duration, throughput, and p95/p99 if tasks repeat or carry per-event SLAs.
+- CPU usage, peak heap, allocation rate, GC pauses, and disk spills.
+- Shuffle volume, bytes read/written, partition counts, and task duration skew.
+- Input/output counts, filtered/unmatched rows, group counts, and reconciliation results.
+- Index build and data preparation costs when part of the real job.
+- Run-to-run variance; avoid relying on a single run.
 
-**So sánh công bằng:** cùng phần cứng, số luồng, dữ liệu, mức cache và semantics kết quả. Nếu thử nghiệm `HashMap` mà loại bỏ chi phí dựng index trong khi cách khác phải dựng từ đầu mỗi lần, kết luận sẽ lệch. Nếu mỗi phương án xuất số dòng khác nhau, trước hết phải sửa tính đúng rồi mới so tốc độ.
+**Fair comparisons:** identical hardware, threads, data, cache warmth, and output semantics. If a `HashMap` test excludes index build time while the alternative builds from scratch every run, the comparison is skewed. If two variants output different row counts, fix correctness first before comparing speed.
 
-## 12. Quy trình tối ưu có thể áp dụng cho pipeline
+## 12. Optimization workflow applicable to pipelines
 
 ```mermaid
 flowchart TD
-    A[Xác định SLA và kết quả đúng] --> B[Profiling phân bố: N, distinct, skew, fan-out]
-    B --> C[Đo baseline từng bước]
-    C --> D{Nút thắt chính?}
-    D -->|Join| J[Kiểm tra key uniqueness, build side, filter, strategy]
-    D -->|Aggregate| G[Giảm row width, partial agg, cardinality, hot key]
+    A[Define SLA and exact output] --> B[Profile distribution: N, distinct, skew, fan-out]
+    B --> C[Measure per-stage baseline]
+    C --> D{Main bottleneck?}
+    D -->|Join| J[Check key uniqueness, build side, filters, strategy]
+    D -->|Aggregate| G[Shrink row width, partial agg, cardinality, hot keys]
     D -->|Sort| S[Top-K, existing order, spill]
-    J --> T[Đổi một yếu tố có kiểm soát]
+    J --> T[Make one controlled change]
     G --> T
     S --> T
-    T --> Q[Kiểm chứng dữ liệu và test edge cases]
-    Q --> M[Benchmark cùng workload]
-    M --> X{Đạt SLA và correctness?}
-    X -->|Chưa| B
-    X -->|Có| Y[Triển khai, quan sát drift và điều chỉnh]
+    T --> Q[Verify data and edge-case tests]
+    Q --> M[Benchmark identical workload]
+    M --> X{Meets SLA and correctness?}
+    X -->|No| B
+    X -->|Yes| Y[Deploy, monitor drift, and tune]
 ```
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định **kết quả nghiệp vụ**: join loại nào, số hàng kỳ vọng, đơn vị tiền, quy tắc null và thứ tự output.
-2. Đo baseline trên dataset tiêu biểu gồm cả đợt cao điểm, ghi số dòng qua từng giai đoạn.
-3. Profiling phân bố key và fan-out, phân biệt vấn đề CPU, memory, network, I/O hay skew.
-4. Chọn một thay đổi phù hợp: hash lookup, đổi build side, filter sớm, pre-aggregation, top-K, repartition hoặc salting.
-5. Chạy test tính đúng trên trường hợp khóa trùng, missing, one-to-many, tie và late event.
-6. Đo lại end-to-end cùng tài nguyên, bao gồm chi phí chuẩn bị và ghi dữ liệu.
-7. Theo dõi production drift; nếu phân bố thay đổi theo ngày hoặc theo chiến dịch, tối ưu cũ có thể không còn phù hợp.
+1. Define the **business output**: join type, expected row behavior, currency unit, null rules, and output ordering.
+2. Measure a baseline on representative datasets including peak spikes, logging row counts across stages.
+3. Profile key distributions and fan-out to distinguish CPU, memory, network, I/O, or skew issues.
+4. Pick one targeted change: hash lookup, swapped build side, early filter, pre-aggregation, top-K, repartitioning, or salting.
+5. Run correctness tests covering duplicate keys, missing keys, one-to-many, ties, and late events.
+6. Re-measure end-to-end with identical resources, including preparation and write costs.
+7. Monitor production drift; if distributions shift daily or by campaign, yesterday's optimal plan may stop fitting.
 
-Đừng bắt đầu bằng tăng số thread hoặc tăng heap khi chưa xác định một hot key, một join fan-out hoặc thao tác sort toàn bộ đang tạo chi phí chính.
+Do not start by adding threads or heap before checking whether one hot key, a join fan-out, or a full sort drives the cost.
 
-## 13. Tình huống vận dụng
+## 13. Applied scenarios
 
-**Tình huống A.** Một batch có 5 triệu order và 5.000 customer, mỗi customer ID duy nhất. Code hiện tại lọc toàn bộ danh sách customer cho mỗi order. Bạn sẽ thay bằng gì?
+**Scenario A.** A batch has 5 million orders and 5,000 customers, each with a unique customer ID. Current code scans the entire customer list for every order. What should replace it?
 
-**Hướng giải:** Tạo hash index ở phía customer rồi lookup O(1) kỳ vọng cho mỗi order; đo chi phí dựng index, xử lý khóa không khớp, kiểm chứng số order và tổng tiền sau join.
+**Solution guide:** Build a hash index on the customer side for expected O(1) lookup per order; measure index build cost, handle unmatched keys, and reconcile order count and total revenue post-join.
 
-**Tình huống B.** Một bảng 1 triệu order join bảng tag có 200 dòng cho một khách hàng duy nhất; đầu ra nở gấp hàng chục lần. Có nên chỉ tăng parallelism không?
+**Scenario B.** A 1-million-order table joins a tag table with 200 rows for a single customer; output expands tenfold. Should we just increase parallelism?
 
-**Hướng giải:** Trước tiên kiểm tra fan-out đúng nghiệp vụ hay lỗi khóa không unique. Nếu chỉ cần “khách có tag X”, có thể thay bằng phép tồn tại/semijoin. Nếu cần mọi cặp, phải tính chi phí và dung lượng output, rồi mới tối ưu phân vùng.
+**Solution guide:** First verify whether fan-out is valid business logic or a non-unique key bug. If you only need "customer has tag X," switch to an existence check/semijoin. If every pair is genuinely required, account for output volume and cost before tuning partitioning.
 
-**Tình huống C.** Sau group-by, có 4 triệu nhóm nhưng UI chỉ cần 20 nhóm lớn nhất. Nên làm gì?
+**Scenario C.** After `groupBy`, there are 4 million groups, yet the UI needs only the top 20. What should be done?
 
-**Hướng giải:** Giữ top 20 bằng heap có comparator và tie-break rõ ràng, O(G log 20) cho bước chọn; nhưng vẫn cần tính đúng tổng của từng nhóm trước đó.
+**Solution guide:** Retain the top 20 via a heap with an explicit comparator and tie-breaker, costing O(G log 20) for selection—while still accurately computing each group's sum beforehand.
 
-**Tình huống D.** Có 40% sự kiện trên Kafka thuộc một `productId`. Tăng số partition từ 16 lên 128 nhưng một task vẫn chậm. Vì sao?
+**Scenario D.** Forty percent of Kafka events carry one `productId`. Increasing partitions from 16 to 128 leaves one task still slow. Why?
 
-**Hướng giải:** Các sự kiện cùng key có thể vẫn hội tụ về một partition logic. Kiểm tra skew, khả năng partial aggregation, key salting hai tầng nếu phép toán hỗ trợ, và chi phí checkpoint/state.
+**Solution guide:** Events sharing the same key still route to one logical partition. Check skew, partial aggregation feasibility, two-stage key salting if the operation allows, and state/checkpoint costs.
 
-**Tình huống E.** Một đội pre-aggregate tổng đơn hàng theo `customerId` rồi join bảng lịch sử thay đổi `tier` theo thời gian. Tổng theo tier bị sai dù chạy nhanh hơn.
+**Scenario E.** A team pre-aggregates order totals by `customerId` and then joins a slow-changing `tier` history table. Tier totals end up wrong despite faster execution.
 
-**Hướng giải:** Phép join có phiên bản thời gian: các đơn của cùng khách có thể thuộc nhiều tier khác nhau theo `eventTime`. Phải giữ thông tin thời gian khi ghép hoặc thay đổi đơn vị tiền tổng hợp theo phiên bản hiệu lực.
+**Solution guide:** This is a versioned/temporal join: a customer's orders can span multiple tiers by `eventTime`. Preserve time context during the join or adjust pre-aggregation granularity to include effective tier versions.
 
-**Tình huống F.** Hai chương trình tính tổng doanh thu bằng `double` trên `parallelStream` cho ra khác nhau vài phần triệu. Có phải lỗi race condition?
+**Scenario F.** Two programs summing revenue with `double` on `parallelStream` differ by a few parts per million. Is that definitely a race condition?
 
-**Hướng giải:** Chưa thể kết luận. Thứ tự cộng số thực không kết hợp tuyệt đối và thay đổi khi song song; kiểm tra collector có thread-safe không và chọn biểu diễn tiền tệ chính xác nếu yêu cầu.
+**Solution guide:** Not necessarily. Floating-point addition is not strictly associative and changes order under parallel execution; check collector thread safety and switch to exact monetary types if required.
 
-## 14. Checklist quyết định tối ưu
+## 14. Optimization decision checklist
 
-- Đã đo N, M, distinct key, hot-key share, fan-out và row width trên dữ liệu đúng mùa cao điểm chưa?
-- Join cần inner, left, semijoin hay temporal join? Có xác nhận uniqueness và null semantics?
-- Có thể filter hoặc bỏ bớt cột **trước** shuffle/join mà vẫn giữ kết quả không?
-- Có thể tiền tổng hợp trước join không? Phép tổng hợp có hỗ trợ merge và giữ đủ khóa/thời gian không?
-- Có cần giữ tất cả dòng của mỗi group hay chỉ cần count/sum?
-- Có bắt buộc full sort hay chỉ cần top-K? Tie-break đã được định nghĩa chưa?
-- Có hot key khiến một partition xử lý quá lâu? Có kế hoạch chia tải đúng tính toán không?
-- Với streaming, window, watermark, TTL, late data và cập nhật top-K đã rõ chưa?
-- Đã đo memory/GC/shuffle/spill, chi phí dựng index và thời gian end-to-end chưa?
-- Đã đối soát số bản ghi và kết quả nghiệp vụ trước/sau tối ưu, rồi theo dõi sự thay đổi phân bố khi chạy thật chưa?
+- Have N, M, distinct keys, hot-key share, fan-out, and row width been measured on peak-season data?
+- Does the join require inner, left, semijoin, or temporal semantics? Are uniqueness and null rules confirmed?
+- Can filters or column projections run **before** shuffle/join without altering results?
+- Is pre-aggregation before join valid? Does the operation merge cleanly and retain needed keys/time bounds?
+- Do you actually need all rows per group or only counts/sums?
+- Is a full sort required or only top-K? Are tie-breakers defined?
+- Does a hot key stall a single partition? Is there a mathematically sound load-splitting plan?
+- For streaming, are windows, watermarks, TTL, late data, and top-K updates clearly defined?
+- Have memory/GC/shuffle/spill, index build cost, and end-to-end duration been measured?
+- Have record counts and business outputs been reconciled before/after optimization, with ongoing drift monitoring?
 
-**Ghi nhớ:** Tối ưu `join`, `aggregate` và `sort` bắt đầu từ **hình dạng dữ liệu thực tế**. Hash join hữu ích khi build side vừa bộ nhớ và khóa phù hợp; sort-merge có giá trị khi hai nguồn lớn hoặc đã có thứ tự; tiền tổng hợp chỉ đúng khi giữ được ngữ nghĩa; top-K tránh chi phí full sort khi chỉ cần một phần nhỏ kết quả. Trong DATA_PROCESSING, hãy kết hợp phân tích cardinality, skew, fan-out, trạng thái streaming và phép đo thực tế với kiểm thử tính đúng để cải thiện hiệu năng mà không làm sai dữ liệu.
-
+**Key takeaway:** Optimizing `join`, `aggregate`, and `sort` starts with the **actual shape of the data**. Hash joins shine when the build side fits in memory and keys cooperate; sort-merge excels when both sources are large or pre-sorted; pre-aggregation is valid only when semantics hold; top-K avoids full-sort cost when only a small slice is needed. In DATA_PROCESSING, combine cardinality, skew, fan-out, and streaming-state analysis with real benchmarks and correctness checks to accelerate pipelines without corrupting data.

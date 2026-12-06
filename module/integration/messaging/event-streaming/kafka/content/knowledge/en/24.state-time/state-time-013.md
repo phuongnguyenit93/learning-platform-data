@@ -1,26 +1,26 @@
-# Kiểm soát kích thước state store và xử lý key lệch
+# Controlling State Store Size and Handling Key Skew
 
-Kafka Streams lưu trạng thái cục bộ để thực hiện các phép aggregate, count, join, window và deduplicate. Khi số lượng key tăng hoặc một vài key nhận phần lớn lưu lượng, state store có thể chiếm nhiều RAM/đĩa, task xử lý chậm và thời gian khôi phục sau rebalance kéo dài.
+Kafka Streams stores local state to execute aggregations, counts, joins, windows, and deduplication. When key counts grow or a handful of keys receive the bulk of traffic, state stores can consume excessive RAM/disk, tasks slow down, and recovery times after rebalances lengthen.
 
-Để vận hành ổn định, cần phân biệt hai vấn đề:
+For stable operations, distinguish two separate problems:
 
-- **State store quá lớn**: có quá nhiều key, cửa sổ lưu quá lâu, value quá nặng hoặc dữ liệu cũ không được dọn.
-- **Key skew (lệch key)**: một vài key nhận lượng record vượt trội, khiến một partition/task trở thành điểm nóng dù tổng state store chưa lớn.
+- **Oversized state store**: too many keys, windows retained too long, bloated values, or unpurged stale data.
+- **Key skew**: a small number of keys receive a disproportionate share of records, turning one partition/task into a hotspot even when total state size is modest.
 
-Hai vấn đề có thể xuất hiện cùng lúc nhưng cách xử lý khác nhau. Giảm retention giúp giới hạn state theo thời gian; salting và aggregate nhiều tầng giúp phân tán tải của hot key. Tăng số partition hoặc worker chỉ hữu ích khi cách phân phối key và topology cho phép tận dụng tài nguyên mới.
+Both issues can occur together, yet their solutions differ. Reducing retention bounds state over time; key salting and multi-stage aggregations spread hot-key load. Adding partitions or workers only helps when key distribution and topology structure allow utilizing those new resources.
 
-## 1. State store trong Kafka Streams
+## 1. State Stores in Kafka Streams
 
-State store là nơi Kafka Streams lưu dữ liệu cần giữ qua nhiều record. Ví dụ:
+State stores are where Kafka Streams holds data across multiple records. Examples:
 
-- count() lưu số lượng record theo key.
-- aggregate() lưu kết quả tổng hợp theo key.
-- reduce() lưu kết quả gộp.
-- Windowed aggregation lưu kết quả theo key và time window.
-- Join có state store để giữ dữ liệu hai phía trong khoảng thời gian cần thiết.
-- Deduplication lưu dấu event đã xử lý để nhận diện bản tin lặp.
+- `count()` stores record counts per key.
+- `aggregate()` stores aggregated results per key.
+- `reduce()` stores combined results.
+- Windowed aggregations store results by key and time window.
+- Joins maintain state stores holding both sides over the required time span.
+- Deduplication stores markers of already-processed events to detect duplicates.
 
-Với topology stateless như filter/map/mapValues, ứng dụng không cần store để nhớ trạng thái giữa các record. Khi chuyển sang aggregate, join hoặc window, Kafka Streams phải duy trì state để tính kết quả tiếp theo.
+For stateless topologies like `filter`/`map`/`mapValues`, applications need no store to remember state between records. When introducing `aggregate`, `join`, or `window`, Kafka Streams must maintain state to compute subsequent results.
 
 ~~~mermaid
 flowchart LR
@@ -32,121 +32,121 @@ flowchart LR
     C --> R["Restore / standby task"]
 ~~~
 
-State store thường được chia theo task và partition. Một instance Kafka Streams có thể chạy nhiều stream thread; mỗi thread chạy một hoặc nhiều task. Task sở hữu partition input và state store tương ứng. Khi partition được chuyển sang instance khác, state của task có thể được khôi phục từ changelog topic.
+State stores are typically divided by task and partition. One Kafka Streams instance can run multiple stream threads; each thread executes one or more tasks. A task owns input partitions and their corresponding state stores. When a partition moves to another instance, the task's state can be restored from the changelog topic.
 
-### Các loại state store thường gặp
+### Common Types of State Stores
 
-| Loại store | Dữ liệu lưu | Ví dụ sử dụng |
+| Store Type | Stored Data | Usage Example |
 |---|---|---|
-| Key-value store | Một giá trị hiện tại cho mỗi key | Count theo customer, trạng thái đơn hàng |
-| Window store | Giá trị theo key và time window | Tổng doanh thu mỗi 5 phút |
-| Session store | Phiên hoạt động theo key và khoảng inactivity | Session người dùng |
-| In-memory store | State nằm trong bộ nhớ tiến trình | State nhỏ, cần độ trễ thấp và có thể tái tạo |
-| Persistent store | State trên local disk, thường dùng RocksDB | State lớn hơn RAM, cần phục hồi qua changelog |
+| Key-value store | One current value per key | Customer counts, order statuses |
+| Window store | Values by key and time window | Total revenue every 5 minutes |
+| Session store | Activity sessions by key and inactivity gap | User sessions |
+| In-memory store | State inside process memory | Small, low-latency rebuildable state |
+| Persistent store | State on local disk, typically RocksDB | State larger than RAM, recoverable via changelog |
 
-Persistent store không có nghĩa dữ liệu chỉ tồn tại trên ổ đĩa local. Kafka Streams thường ghi changelog topic để có thể phục hồi state khi task chuyển máy hoặc local state bị mất. Hãy coi local store là bản làm việc của task và changelog là nguồn phục hồi theo cấu hình.
+A persistent store does not mean data lives solely on local disk. Kafka Streams typically writes to a changelog topic so state can be recovered if tasks migrate hosts or local state is lost. Treat local stores as a task's working copy and the changelog as the configured recovery source.
 
-## 2. State store lớn lên như thế nào?
+## 2. How Do State Stores Grow?
 
-Dung lượng state phụ thuộc vào số key đang hoạt động, kích thước key/value, số window còn hiệu lực, metadata của store và overhead của RocksDB.
+State size depends on active key counts, key/value sizes, active window counts, store metadata, and RocksDB overhead.
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 \[
 S \approx N_k \times (K + V + M) \times W \times F
 \]
 
-Trong đó:
+Where:
 
-- \(N_k\): số key duy nhất đang được giữ.
-- \(K\): kích thước trung bình của serialized key.
-- \(V\): kích thước trung bình của serialized value.
-- \(M\): overhead trung bình cho index, metadata và cấu trúc store.
-- \(W\): số phiên bản/window còn được giữ cho mỗi key; với key-value store không có version/window thì gần 1.
-- \(F\): hệ số dự phòng cho index, compaction, write amplification và dữ liệu tạm.
+- \(N_k\): number of unique retained keys.
+- \(K\): average serialized key size.
+- \(V\): average serialized value size.
+- \(M\): average overhead for indexes, metadata, and store structures.
+- \(W\): number of retained versions/windows per key; close to 1 for non-windowed/non-versioned key-value stores.
+- \(F\): headroom factor for indexes, compaction, write amplification, and temporary files.
 
-Công thức chỉ dùng để lập kế hoạch sơ bộ. RocksDB có thể giữ thêm dữ liệu trong memtable, block cache, SST file và compaction; dung lượng trên đĩa và RAM không bằng nhau.
+This formula is for preliminary planning only. RocksDB also holds data in memtables, block caches, SST files, and compaction; disk usage and RAM usage are not equal.
 
-Ví dụ, 5 triệu customer key, mỗi key/value cùng metadata chiếm trung bình 300 byte:
+For example, 5 million customer keys where each key/value plus metadata averages 300 bytes:
 
 \[
-5{,}000{,}000 \times 300 \approx 1.5\ GB
+5{,}000{,}000 \times 300 \approx 1.5\text{ GB}
 \]
 
-Đây mới là payload ước lượng. Cần cộng overhead của RocksDB, changelog, cache, compaction và phần dự phòng. Nếu cùng key có 12 window còn hiệu lực, state có thể lớn hơn nhiều lần so với một key-value store thông thường.
+This is only raw estimated payload. Add overhead for RocksDB, changelogs, caching, compaction, and safety margins. If the same keys each retain 12 active windows, state can grow many times larger than a plain key-value store.
 
-Khi lập capacity plan, tách riêng ba ngân sách: local state trên từng Kafka Streams instance, changelog topic trên Kafka broker (có nhân theo replication factor), và dung lượng tạm cho restore/compaction. Không cộng chúng thành một con số RAM duy nhất vì chúng nằm ở các tầng lưu trữ khác nhau.
+When capacity planning, budget three separate layers: local state per Kafka Streams instance, changelog topics on Kafka brokers (multiplied by replication factor), and temporary space for restoration/compaction. Never lump them into a single RAM figure because they occupy different storage tiers.
 
-### Những nguyên nhân làm state tăng
+### Causes of State Growth
 
-- Dữ liệu có cardinality cao: mỗi event tạo một key mới.
-- Window retention quá dài so với yêu cầu nghiệp vụ.
-- Grace period lớn khiến window cũ phải chờ thêm thời gian nhận late event.
-- Value chứa payload lớn hoặc lưu field không cần thiết.
-- Deduplication store giữ event ID quá lâu.
-- Session store có quá nhiều session chưa hết hạn.
-- Topic đầu vào có key không ổn định, làm cùng một entity bị phân thành nhiều key.
-- Nhiều state store cùng lưu lại dữ liệu gần giống nhau.
+- High-cardinality data: every event introduces a new key.
+- Window retention set far longer than business requirements.
+- Large grace periods keeping old windows open waiting for late events.
+- Values storing bloated payloads or unnecessary fields.
+- Deduplication stores retaining event IDs for too long.
+- Session stores holding too many unexpired sessions.
+- Input topics with unstable keys splitting one entity into multiple keys.
+- Multiple state stores duplicating nearly identical data.
 
-Không phải state store lớn nào cũng là lỗi. Nếu nghiệp vụ cần lịch sử trong một khoảng thời gian xác định, state cần đủ dung lượng để đáp ứng. Mục tiêu là state có giới hạn và tăng trưởng có thể dự đoán.
+Not every large state store is a bug. If business logic needs history over a defined time range, state must be sized to support it. The goal is bounded, predictable state growth.
 
-## 3. Phân biệt high cardinality và hot key
+## 3. Distinguishing High Cardinality from Hot Keys
 
-Hai kiểu tải lệch thường bị nhầm lẫn:
+Two skewed workload patterns are often confused:
 
-| Đặc điểm | High cardinality | Hot key / key skew |
+| Characteristic | High Cardinality | Hot Key / Key Skew |
 |---|---|---|
-| Dấu hiệu | Rất nhiều key duy nhất | Một vài key nhận phần lớn record |
-| Tác động chính | State store lớn, nhiều entry, nhiều disk I/O | Một task/partition quá tải |
-| Số partition | Có thể phân phối tương đối đều nếu key tốt | Tăng partition không tách một key đơn lẻ |
-| Hướng xử lý | Giảm key cardinality, retention, payload, window | Phân mảnh key, pre-aggregate, xử lý nhiều tầng |
-| Ví dụ | Mỗi request ID tạo một entry dedup | Một customer hoặc merchant phát sinh phần lớn event |
+| Symptom | Huge number of unique keys | A few keys receive most records |
+| Primary impact | Large state store, many entries, heavy disk I/O | One task/partition overloaded |
+| Partition count | Can distribute evenly if keys are well-formed | Adding partitions cannot split a single key |
+| Mitigation | Reduce key cardinality, retention, payloads, windows | Key salting, pre-aggregation, multi-stage processing |
+| Example | Every request ID creates a dedup entry | One customer or merchant generates most events |
 
-Ví dụ:
+Examples:
 
-- Một triệu user, mỗi user gửi 10 event/ngày: cardinality cao nhưng tải có thể phân bố đều.
-- Một merchant nhận 40% toàn bộ event: hot key, dù tổng số merchant chỉ vài nghìn.
+- One million users each sending 10 events/day: high cardinality, yet load can spread evenly.
+- One merchant receiving 40% of all events: hot key, even if total merchants number only a few thousand.
 
-High cardinality chủ yếu làm store lớn. Hot key chủ yếu làm một task xử lý nhiều record hơn các task khác; store của hot key có thể chỉ có một entry nhưng entry đó được cập nhật liên tục.
+High cardinality primarily inflates store size. Hot keys primarily force one task to process far more records than peers; a hot key's store may hold just one entry, yet that entry is updated relentlessly.
 
-## 4. Đo dung lượng và phát hiện store tăng bất thường
+## 4. Measuring Size and Detecting Abnormal Store Growth
 
-Không nên đợi worker hết disk hoặc bị OOM mới xử lý. Hãy theo dõi theo từng instance, thread, task và store:
+Do not wait until workers run out of disk or OOM before acting. Monitor per instance, thread, task, and store:
 
-- Kích thước thư mục state.dir và từng task directory.
-- Dung lượng RocksDB/SST file và block cache.
-- Số entry/key ước lượng trong store.
-- Tốc độ put, get, delete, flush và compaction.
-- Tỷ lệ state restore và thời gian restore.
-- Changelog topic throughput, lag và dung lượng.
-- Số lượng window/session còn hiệu lực.
-- Số partition/task và phân bố record giữa các partition.
+- Directory sizes under `state.dir` and per task directory.
+- RocksDB/SST file sizes and block cache usage.
+- Estimated entry/key counts in stores.
+- Put, get, delete, flush, and compaction rates.
+- State restoration throughput and duration.
+- Changelog topic throughput, lag, and size.
+- Active window/session counts.
+- Partition/task counts and record distribution across partitions.
 
-Kafka Streams xuất metrics qua JMX và metrics recording API. Tên metric cụ thể thay đổi theo phiên bản và loại store; hãy lọc theo scope state-store, stream-thread, task và rocksdb nếu phiên bản cung cấp. Không dựa vào một metric tổng duy nhất để kết luận store đã đầy.
+Kafka Streams exposes metrics via JMX and the metrics recording API. Exact metric names vary by version and store type; filter by `state-store`, `stream-thread`, `task`, and `rocksdb` scopes where available. Never rely on a single aggregate metric to conclude a store is full.
 
-### Phân biệt disk, cache và state logic
+### Distinguishing Disk, Cache, and Logical State
 
-| Số đo | Cho biết điều gì | Không thể kết luận trực tiếp |
+| Measurement | Indicates | Cannot Directly Conclude |
 |---|---|---|
-| Disk usage của state directory | Dung lượng local store và file liên quan | Số key logic chính xác |
-| RocksDB block cache | Block đang được cache trong RAM | Tổng dung lượng store |
-| Changelog topic size | Dữ liệu phục hồi được lưu trên Kafka | Local store size tại một thời điểm |
-| Restore lag/time | Chi phí phục hồi state | Mức độ skew của key hiện tại |
-| Input records per partition | Lưu lượng phân bố theo partition | Số key duy nhất của partition |
+| Disk usage of state directory | Size of local stores and related files | Exact logical key count |
+| RocksDB block cache | Blocks currently cached in RAM | Total store size |
+| Changelog topic size | Recovery data stored in Kafka | Point-in-time local store size |
+| Restore lag/time | Cost of state recovery | Current key skew severity |
+| Input records per partition | Traffic distribution across partitions | Unique key count in a partition |
 
-Để phát hiện hot key, cần histogram theo key hoặc theo nhóm key. Có thể lấy mẫu ở producer, dùng metrics nghiệp vụ theo customer/merchant hoặc chạy một topology phân tích riêng. Tránh log mọi key trong production vì có thể tạo thêm tải và làm lộ dữ liệu nhạy cảm.
+To detect hot keys, collect key or key-group histograms. Sample at producers, use business metrics by customer/merchant, or run a separate profiling topology. Avoid logging every key in production, as that adds overhead and risks exposing sensitive data.
 
-## 5. Giới hạn state bằng window size, grace và retention
+## 5. Bounding State with Window Size, Grace, and Retention
 
-Windowed aggregation thường là nguồn state tăng nhanh nhất. Ba khái niệm cần phân biệt:
+Windowed aggregations are often the fastest-growing source of state. Distinguish three concepts:
 
-- **Window size**: khoảng thời gian dữ liệu được gom vào cùng một window.
-- **Grace period**: thời gian cho phép record đến trễ sau khi window kết thúc.
-- **Retention**: thời gian state store giữ window để truy vấn/khôi phục trước khi có thể dọn.
+- **Window size**: the span over which data is grouped into a window.
+- **Grace period**: how long late-arriving records are allowed after window end.
+- **Retention**: how long the state store retains windows for querying/recovery before they can be purged.
 
-Với time window, retention phải đủ lớn để bao phủ window và grace theo yêu cầu của Kafka Streams. Không đặt retention ngắn hơn khoảng thời gian cần nhận late event hoặc truy vấn kết quả.
+For time windows, retention must cover window plus grace per Kafka Streams requirements. Never set retention shorter than the time needed to accept late events or query results.
 
-Ví dụ đếm số đơn hàng theo customer trong các cửa sổ 5 phút, cho phép event đến trễ 1 phút:
+Example counting orders per customer in 5-minute windows, allowing 1-minute late events:
 
 ~~~java
 KTable<Windowed<String>, Long> orderCounts =
@@ -169,72 +169,72 @@ KTable<Windowed<String>, Long> orderCounts =
         );
 ~~~
 
-Retention 30 phút trong ví dụ là lựa chọn minh họa, lớn hơn window 5 phút cộng grace 1 phút. Giá trị thực tế phải dựa vào thời gian truy vấn kết quả, yêu cầu late event, khả năng phục hồi và chính sách lưu trữ.
+30-minute retention in this snippet is an illustrative choice exceeding the 5-minute window plus 1-minute grace. Actual production values must reflect query durations, late-event requirements, recoverability, and storage policies.
 
-Đoạn code minh họa cần các import tương ứng từ java.time, org.apache.kafka.common.utils.Bytes, org.apache.kafka.streams.kstream và org.apache.kafka.streams.state, cùng orderSerde được định nghĩa trong ứng dụng. Nếu store được query bằng Interactive Queries, retention cũng phải bao phủ thời gian mà API cần trả lời truy vấn.
+This illustrative code requires the corresponding imports from `java.time`, `org.apache.kafka.common.utils.Bytes`, `org.apache.kafka.streams.kstream`, and `org.apache.kafka.streams.state`, along with an application-defined `orderSerde`. If the store is queried via Interactive Queries, retention must also cover the span APIs need to answer queries.
 
-Nếu chỉ cần tổng hợp trong 5 phút gần nhất, giữ window hàng ngày hoặc hàng tuần có thể lãng phí disk. Ngược lại, nếu báo cáo cần truy vấn lại window trong nhiều giờ, retention quá ngắn sẽ làm mất state cần thiết.
+If only the last 5 minutes need aggregation, retaining daily or weekly windows wastes disk. Conversely, if reports query windows going back several hours, overly short retention loses needed state.
 
-### Grace không phải retention
+### Grace Is Not Retention
 
-Grace quyết định khi nào window được coi là đã đóng đối với event-time processing. Retention quyết định state của window được giữ bao lâu trong store. Tăng grace thường làm tăng thời gian một window còn cần được duy trì, nhưng không nên coi hai cấu hình là một.
+Grace determines when a window is considered closed for event-time processing. Retention determines how long window state stays in the store. Raising grace generally increases how long a window must be retained, yet the two settings should not be treated as identical.
 
-Record đến muộn hơn grace có thể bị loại khỏi phép aggregate theo window. Hãy theo dõi dropped late records và xác nhận timestamp extractor đang đọc đúng event time.
+Records arriving later than grace can be dropped from the windowed aggregate. Monitor dropped late records and confirm the timestamp extractor extracts accurate event times.
 
-## 6. Giới hạn state cho key-value store và deduplication
+## 6. Bounding State for Key-Value Stores and Deduplication
 
-Key-value store không tự hết hạn chỉ vì key đã lâu không được cập nhật. Nếu nghiệp vụ cần TTL, phải thiết kế cơ chế xóa/expire:
+Key-value stores do not expire entries automatically just because a key has not been updated recently. If business logic needs TTL, explicitly design an eviction/expiry mechanism:
 
-- Dùng window store nếu dữ liệu có vòng đời theo thời gian.
-- Dùng punctuator hoặc processor API để quét và xóa entry hết hạn.
-- Lưu timestamp hết hạn trong value để xác định entry cần xóa.
-- Dùng tombstone/update phù hợp khi state được phát ra changelog.
+- Use a window store if data follows a time-based lifecycle.
+- Use a punctuator or Processor API to scan and delete expired entries.
+- Store an expiration timestamp inside the value to identify entries for deletion.
+- Emit proper tombstones/updates when state is backed by a changelog.
 
-Ví dụ logic TTL:
+TTL logic example:
 
 ~~~java
 record DedupEntry(long expiresAtMs) {}
 
-// Ý tưởng: khi xử lý event, lưu eventId -> expiresAtMs.
-// Một punctuator định kỳ quét các entry đã hết hạn và xóa khỏi store.
+// Idea: when processing an event, store eventId -> expiresAtMs.
+// A periodic punctuator scans expired entries and deletes them from the store.
 if (entry.expiresAtMs() <= context.currentSystemTimeMs()) {
     store.delete(eventId);
 }
 ~~~
 
-Đây là đoạn logic minh họa, không phải processor hoàn chỉnh. Với store lớn, không quét toàn bộ key mỗi giây vì chi phí scan sẽ tăng theo cardinality. Có thể dùng window store, index theo expiry bucket hoặc chia nhỏ lịch quét theo partition/range.
+This is an illustrative logic snippet, not a complete processor. For large stores, avoid scanning every key every second, since scan cost scales with cardinality. Use window stores, expiry-bucket indexes, or partition/range-chunked scan schedules.
 
-Nếu dùng persistent key-value store cho deduplication, hãy xác định rõ thời gian một event ID cần được nhớ. TTL 7 ngày và TTL 90 ngày có thể tạo khác biệt rất lớn về số entry, disk và changelog traffic.
+When using a persistent key-value store for deduplication, define clearly how long an event ID must be remembered. A 7-day TTL versus a 90-day TTL creates vastly different entry counts, disk sizes, and changelog traffic.
 
-## 7. Giảm kích thước value và số store
+## 7. Shrinking Value Size and Store Count
 
-Một state entry nên chỉ lưu dữ liệu cần thiết cho phép tính hoặc truy vấn.
+State entries should retain only data required for calculations or queries.
 
-Ví dụ không nên lưu toàn bộ Order JSON 20 KB nếu aggregate chỉ cần customer ID và tổng tiền. Có thể lưu một cấu trúc nhỏ:
+For example, do not store an entire 20 KB Order JSON if the aggregate only needs customer ID and total amount. Store a compact structure instead:
 
 ~~~java
 record CustomerTotals(long orderCount, long amountCents) {}
 ~~~
 
-Các hướng giảm footprint:
+Ways to shrink footprint:
 
-- Chỉ giữ field cần cho aggregation/join.
-- Chuẩn hóa key và tránh key có chuỗi dài không cần thiết.
-- Dùng kiểu số phù hợp thay cho decimal/string nếu domain cho phép.
-- Tránh lặp lại metadata lớn trong mọi state value.
-- Hợp nhất các store có cùng lifecycle nếu topology và semantics cho phép.
-- Xóa store/branch không còn được sử dụng khi refactor topology.
-- Chọn Avro/Protobuf hoặc serializer gọn nếu phù hợp schema.
+- Retain only fields needed for aggregations/joins.
+- Normalize keys and avoid needlessly long string keys.
+- Use compact numeric types instead of decimals/strings where domain rules allow.
+- Avoid repeating bulky metadata inside every state value.
+- Consolidate stores sharing the same lifecycle when topology and semantics permit.
+- Remove unused stores/branches when refactoring topologies.
+- Pick compact serializers such as Avro/Protobuf where schemas fit.
 
-Không hy sinh tính đúng đắn chỉ để giảm byte. Ví dụ, bỏ currency code khi tổng hợp nhiều loại tiền có thể làm sai kết quả nghiệp vụ.
+Never sacrifice correctness just to save bytes. For example, dropping currency codes while summing multi-currency amounts corrupts business results.
 
-## 8. Cache state store
+## 8. State Store Caching
 
-Kafka Streams có cache cho state store. Cache có thể gom nhiều lần cập nhật cùng key trước khi flush xuống store/changelog, giảm write amplification và số record changelog. Cache không làm giảm số key logic mà store cần giữ.
+Kafka Streams offers caching for state stores. Caching can coalesce multiple updates to the same key before flushing to the store/changelog, reducing write amplification and changelog records. Caching does not reduce the number of logical keys the store must maintain.
 
-Cấu hình dung lượng cache cần kiểm tra theo phiên bản Kafka Streams đang dùng. Các phiên bản có thể sử dụng tên cấu hình mới statestore.cache.max.bytes; các phiên bản cũ có cấu hình cache.max.bytes.buffering. Không copy tên property giữa các major version mà chưa kiểm tra tài liệu client tương ứng.
+Check cache size configuration against your Kafka Streams version. Newer versions may use `statestore.cache.max.bytes`; older versions used `cache.max.bytes.buffering`. Never copy property names across major versions without checking the corresponding client documentation.
 
-Ví dụ cấu hình theo Kafka Streams phiên bản hỗ trợ statestore.cache.max.bytes:
+Configuration example for Kafka Streams versions supporting `statestore.cache.max.bytes`:
 
 ~~~java
 Properties props = new Properties();
@@ -249,25 +249,25 @@ props.put(
 props.put("statestore.cache.max.bytes", 64L * 1024 * 1024);
 ~~~
 
-Đoạn code cần import java.util.Properties và org.apache.kafka.streams.StreamsConfig.
+This snippet requires importing `java.util.Properties` and `org.apache.kafka.streams.StreamsConfig`.
 
-Cache được chia sẻ theo phạm vi instance theo cơ chế của Kafka Streams; đây không phải ngân sách RAM riêng cho từng store. Khi tăng cache, hãy tính cả heap, RocksDB block cache, thread stack, producer/consumer buffers và ứng dụng chạy cùng JVM.
+Cache memory is shared per instance according to Kafka Streams mechanics; it is not a dedicated RAM budget per store. When increasing cache, account for heap, RocksDB block cache, thread stacks, producer/consumer buffers, and co-located JVM workloads.
 
-Cache quá nhỏ có thể làm tăng flush/changelog write. Cache quá lớn có thể tạo áp lực heap và GC. Đo throughput, latency, heap usage và store write rate trước/sau khi thay đổi.
+Too small a cache increases flushes/changelog writes. Too large a cache adds heap pressure and GC pauses. Measure throughput, latency, heap usage, and store write rates before and after changes.
 
-## 9. RocksDB và local disk
+## 9. RocksDB and Local Disk
 
-Persistent state store mặc định của Kafka Streams thường dùng RocksDB. RocksDB lưu dữ liệu theo log-structured merge tree (LSM): ghi vào memtable, flush thành SST file, sau đó compaction hợp nhất các file.
+Kafka Streams' default persistent state stores typically use RocksDB. RocksDB stores data in a log-structured merge tree (LSM): writes go to memtables, flush to SST files, and compaction merges files.
 
-Đặc điểm cần lưu ý:
+Key characteristics to keep in mind:
 
-- Ghi tuần tự và compaction giúp xử lý state lớn hơn RAM.
-- Đọc có thể cần truy cập nhiều level nếu cache không hiệu quả.
-- Compaction tạo I/O và dung lượng tạm trong lúc hợp nhất file.
-- Disk latency, IOPS và dung lượng trống ảnh hưởng trực tiếp đến task.
-- Nhiều store/task trên một instance cùng cạnh tranh CPU, RAM và disk.
+- Sequential writes and compaction handle state larger than RAM.
+- Reads may check multiple levels if caching is ineffective.
+- Compaction incurs I/O and temporary disk overhead while merging files.
+- Disk latency, IOPS, and free space directly affect tasks.
+- Multiple stores/tasks on one instance contend for CPU, RAM, and disk.
 
-Đặt state.dir trên volume có dung lượng và IOPS phù hợp:
+Place `state.dir` on a volume with adequate capacity and IOPS:
 
 ~~~properties
 state.dir=/var/lib/kafka-streams
@@ -276,11 +276,11 @@ num.standby.replicas=1
 replication.factor=3
 ~~~
 
-Các giá trị trên chỉ là ví dụ. state.dir phải có quyền ghi, đủ dung lượng cho local state, changelog restore và compaction tạm thời. Không đặt state store trên filesystem tạm nếu workload không chấp nhận thời gian restore sau restart.
+These values are examples only. `state.dir` must be writable with sufficient capacity for local state, changelog restoration, and temporary compaction files. Do not place state stores on ephemeral filesystems if workloads cannot tolerate post-restart restore times.
 
-### Tùy chỉnh RocksDB
+### Tuning RocksDB
 
-Kafka Streams cho phép dùng RocksDBConfigSetter qua cấu hình rocksdb.config.setter để điều chỉnh options như write buffer, block cache và table format. Đây là tối ưu cấp thấp; cấu hình sai có thể làm tăng RAM, disk I/O hoặc giảm hiệu năng.
+Kafka Streams allows configuring RocksDB via `RocksDBConfigSetter` using `rocksdb.config.setter` to adjust options like write buffers, block cache, and table formats. This is low-level tuning; misconfiguration can inflate RAM, disk I/O, or degrade performance.
 
 ~~~java
 public final class AppRocksDbConfig implements RocksDBConfigSetter {
@@ -297,46 +297,46 @@ public final class AppRocksDbConfig implements RocksDBConfigSetter {
 
     @Override
     public void close(String storeName, Options options) {
-        // Giải phóng resource do setter tự tạo nếu có.
+        // Release resources created by the setter if any.
     }
 }
 ~~~
 
-Đây là ví dụ tối giản; cần import org.rocksdb.Options, org.apache.kafka.streams.state.RocksDBConfigSetter và java.util.Map cùng cấu hình class đầy đủ. Nếu tạo RocksDB Cache hoặc Filter native, phải quản lý vòng đời và giải phóng đúng cách; không tạo một native cache mới cho mỗi store mà không có ngân sách RAM.
+This is a minimal example; import `org.rocksdb.Options`, `org.apache.kafka.streams.state.RocksDBConfigSetter`, and `java.util.Map` in a full class definition. If allocating native RocksDB `Cache` or `Filter` objects, manage their lifecycle and close them properly; never allocate a separate unbounded native cache per store without a RAM budget.
 
-Khai báo class:
+Register the class:
 
 ~~~properties
 rocksdb.config.setter=com.example.streams.AppRocksDbConfig
 ~~~
 
-Trước khi tùy chỉnh, hãy đo baseline. Không tăng write buffer hoặc block cache theo cảm tính; mỗi task/store có thể tạo nhiều native resource và làm tổng RAM vượt dự kiến.
+Measure baselines before tuning. Never increase write buffers or block caches blindly; each task/store can allocate native resources and push total RAM past expectations.
 
-## 10. Changelog topic, restore và standby replica
+## 10. Changelog Topics, Restoration, and Standby Replicas
 
-State store có thể được khôi phục từ changelog topic. Khi task chuyển sang instance khác, Kafka Streams đọc changelog để tái tạo state local. Store lớn hoặc changelog có nhiều dữ liệu sẽ kéo dài thời gian restore.
+State stores can be recovered from changelog topics. When a task migrates to another instance, Kafka Streams reads the changelog to recreate local state. Large stores or uncompacted changelogs prolong restoration times.
 
-Các cấu hình cần quan tâm:
+Key configurations:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| application.id | Định danh ứng dụng, consumer group và namespace state/internal topics |
-| state.dir | Thư mục local lưu state store |
-| replication.factor | Replication factor cho internal topics do Kafka Streams tạo |
-| num.standby.replicas | Số standby task giữ bản state cập nhật từ changelog |
-| commit.interval.ms | Chu kỳ commit/flush theo semantics và cấu hình ứng dụng |
+| `application.id` | Identifies the application, consumer group, and state/internal topic namespace |
+| `state.dir` | Local directory storing state stores |
+| `replication.factor` | Replication factor for internal topics created by Kafka Streams |
+| `num.standby.replicas` | Number of standby tasks maintaining updated state from changelogs |
+| `commit.interval.ms` | Commit/flush interval per application semantics and config |
 
-Trong production, internal changelog/repartition topic cần replication factor phù hợp với độ bền mong muốn và số broker. Đừng để replication factor thấp chỉ vì môi trường dev dùng một broker.
+In production, internal changelog/repartition topics need replication factors aligned with desired durability and broker counts. Never leave low replication factors just because dev environments use one broker.
 
-num.standby.replicas có thể giảm thời gian failover vì standby task đã duy trì state gần nhất. Đổi lại, standby tiêu tốn CPU, disk và network trên instance khác. Standby replica là bản state của task; nó khác Kafka partition replica và không thay thế replication factor của changelog topic.
+`num.standby.replicas` reduces failover time because standby tasks already keep state nearly current. In return, standbys consume CPU, disk, and network on peer instances. A standby replica is task state; it differs from Kafka partition replicas and does not replace changelog topic replication factors.
 
-Giữ application.id ổn định qua restart của cùng một ứng dụng để Kafka Streams nhận diện đúng group và state. Đổi application ID có thể tạo một ứng dụng mới với internal topics và state namespace khác, dẫn đến đọc lại dữ liệu hoặc tạo thêm state.
+Keep `application.id` stable across restarts of the same application so Kafka Streams recognizes the group and state. Changing `application.id` creates a new application with separate internal topics and state namespaces, leading to reprocessing or extra state creation.
 
-## 11. Nhận diện key skew trong topology
+## 11. Detecting Key Skew in Topologies
 
-Kafka partitioner thường định tuyến record có key dựa trên hash của key. Vì vậy, mọi record có cùng key sẽ đi về cùng partition của topic theo partitioning scheme hiện tại.
+Kafka partitioners typically route keyed records based on a hash of the key. Thus, all records sharing a key route to the same topic partition under the current partitioning scheme.
 
-Ví dụ một topic 12 partition:
+Example 12-partition topic:
 
 ~~~text
 partition 0:  8% records
@@ -353,32 +353,32 @@ partition 10: 8% records
 partition 11: 14% records
 ~~~
 
-Phân bố 14% so với khoảng 8% có thể là chênh lệch nhỏ hoặc đáng điều tra tùy throughput. Nếu một partition nhận 50% record, đây là dấu hiệu skew mạnh.
+A 14% share versus ~8% may be minor variance or worth investigating depending on throughput. If one partition receives 50% of records, that indicates severe skew.
 
-Để chẩn đoán:
+To diagnose:
 
-1. So sánh records/bytes in per partition.
-2. So sánh process latency, task busy time và consumer lag theo task.
-3. Lấy mẫu key có tần suất cao từ producer hoặc pipeline quan sát.
-4. Kiểm tra các key mặc định như UNKNOWN, GLOBAL hoặc ALL vì chúng có thể gom nhiều record vào một partition. Kiểm tra riêng key null: tùy operator, record không có key có thể bị bỏ qua trong phép grouping thay vì trở thành một hot key.
-5. Kiểm tra một customer/merchant có phát sinh lưu lượng bất thường không.
-6. Kiểm tra sau selectKey, map hoặc groupBy key có bị gom về một giá trị chung không.
+1. Compare `records`/`bytes` in per partition.
+2. Compare processing latency, task busy time, and consumer lag per task.
+3. Sample high-frequency keys from producers or observability pipelines.
+4. Inspect default keys like `UNKNOWN`, `GLOBAL`, or `ALL`, which can funnel many records into one partition. Separately check `null` keys: depending on the operator, keyless records may be skipped in grouping rather than forming a hot key.
+5. Check whether one customer/merchant generates abnormal traffic.
+6. Check whether keys collapse to a single common value after `selectKey`, `map`, or `groupBy`.
 
-Đừng chỉ nhìn tổng throughput của toàn ứng dụng. Một instance có thể còn CPU rảnh trong khi task chứa hot partition đã bão hòa.
+Do not inspect only application-wide total throughput. One instance can have idle CPU while the task owning a hot partition is completely saturated.
 
-## 12. Vì sao tăng partition hoặc stream thread không luôn giải quyết được hot key?
+## 12. Why Adding Partitions or Stream Threads Does Not Always Fix Hot Keys
 
-Tăng số partition giúp phân phối nhiều key khác nhau trên nhiều partition hơn. Nhưng nếu một key duy nhất chiếm 40% traffic, tất cả record mang key đó vẫn được định tuyến đến cùng partition theo cùng partitioner.
+Increasing partition count spreads many distinct keys across more partitions. However, if a single key accounts for 40% of traffic, every record carrying that key still routes to the same partition under the same partitioner.
 
-Tương tự, tăng num.stream.threads chỉ tăng khả năng chạy nhiều task song song. Một task xử lý một partition input cụ thể vẫn bị giới hạn bởi một luồng xử lý của task; thêm thread không chia một key nóng thành nhiều task độc lập.
+Similarly, increasing `num.stream.threads` only enables running more tasks in parallel. A task processing a specific input partition remains bound to a single task execution stream; adding threads does not split a single hot key across multiple independent tasks.
 
-Tăng partition có thể còn làm thay đổi mapping key-to-partition đối với record mới, gây thay đổi thứ tự quan sát khi cùng entity chuyển sang partition khác. Cần đánh giá ordering và state migration trước khi tăng partition của topic đang hoạt động.
+Increasing partitions can also alter key-to-partition mappings for new records, disrupting observed ordering when an entity moves to a different partition. Evaluate ordering and state migration before adding partitions to active topics.
 
-Tăng số worker có ích khi có nhiều task chưa được phân phối đủ tài nguyên. Nó không tự chia nhỏ stateful operation của một key duy nhất.
+Adding workers helps when existing tasks lack sufficient resources. It does not automatically parallelize stateful operations on a single key.
 
-## 13. Salting key để phân tán tải
+## 13. Key Salting to Spread Load
 
-Một cách phổ biến để xử lý hot key là thêm salt/bucket vào key. Thay vì gom mọi event của customer customer-7 vào một key, chia thành nhiều key:
+A common way to mitigate hot keys is adding a salt/bucket to the key. Instead of funneling all events for `customer-7` under one key, split them across multiple keys:
 
 ~~~text
 customer-7#0
@@ -388,7 +388,7 @@ customer-7#2
 customer-7#15
 ~~~
 
-Bucket có thể được tính bằng hash của event ID/order ID:
+Buckets can be derived by hashing the event ID or order ID:
 
 ~~~java
 private static int bucketFor(String stableId, int bucketCount) {
@@ -402,11 +402,11 @@ KStream<String, Payment> bucketed =
     );
 ~~~
 
-Các event của cùng customer được phân tán trên tối đa 16 bucket, giúp stage đầu aggregate song song. Dùng ID ổn định để cùng một event replay vẫn đi vào cùng bucket; không dùng random salt nếu cần idempotency.
+Events for the same customer spread across up to 16 buckets, allowing the first aggregation stage to run in parallel. Use a stable ID so replayed events land in the same bucket; never use random salts when idempotency is required.
 
-### Salting thay đổi semantics
+### Salting Changes Semantics
 
-Sau khi salt key, state store không còn một entry cho mỗi customer mà có thể có 16 entry cho mỗi customer. Nếu cần kết quả tổng theo customer, phải có bước tổng hợp tiếp theo.
+After salting keys, the state store no longer holds one entry per customer, instead holding up to 16 entries per customer. If a total per customer is needed, a subsequent merge stage is required.
 
 ~~~mermaid
 flowchart LR
@@ -417,18 +417,18 @@ flowchart LR
     M --> OUT["Total by customer"]
 ~~~
 
-Số bucket phải được chọn theo partition count, throughput và chi phí state. Nếu topic/repartition chỉ có 4 partition thì 16 bucket key không tạo được 16 task song song. Có thể cấu hình số partition cho repartition topic nếu API/phiên bản hỗ trợ.
+Choose the bucket count based on partition count, throughput, and state cost. If the topic/repartition has only 4 partitions, 16 bucket keys will not yield 16 parallel tasks. Configure partition counts on the repartition topic where supported by the API/version.
 
-Salting làm mất thứ tự toàn cục giữa các event của cùng customer vì chúng có thể đi vào các bucket/partition khác nhau. Chỉ áp dụng khi phép tính có thể kết hợp và không cần một chuỗi xử lý tuần tự duy nhất cho customer đó.
+Salting breaks global ordering among events for the same customer because they flow through different buckets/partitions. Apply it only when calculations are associative and do not require strict sequential processing per customer.
 
-## 14. Aggregate hai tầng đúng cách
+## 14. Two-Stage Aggregation Done Right
 
-Ví dụ dưới đây minh họa ý tưởng:
+The example below illustrates the pattern:
 
-1. Tạo key customerId#bucket.
-2. Repartition theo key đã salt.
-3. Đếm payment theo từng bucket.
-4. Gom các partial count về customer.
+1. Create key `customerId#bucket`.
+2. Repartition by salted key.
+3. Count payments per bucket.
+4. Merge partial counts back per customer.
 
 ~~~java
 KStream<String, Payment> bucketed = payments
@@ -474,38 +474,38 @@ KTable<String, Long> totalByCustomer = partialCounts
     );
 ~~~
 
-Đây là mẫu minh họa cho KTable aggregation: khi partial count của một bucket thay đổi, phép aggregate nhóm cần cộng giá trị mới và trừ giá trị cũ. Không chuyển partialCounts.toStream() rồi cộng dồn mọi giá trị như event delta; KTable phát changelog của giá trị hiện tại, không phải chỉ phần chênh lệch.
+This illustrates `KTable` aggregation: when a bucket's partial count changes, the grouped aggregation must add the new value and subtract the old value. Never convert `partialCounts.toStream()` and add every value as if they were event deltas; a `KTable` emits changelogs of current state, not just differences.
 
-customerIdFromBucketKey() phải parse format key có quy tắc rõ ràng, không dùng delimiter có thể xuất hiện trong customer ID nếu không escape. Trong code production nên dùng composite key có SerDe riêng thay cho ghép chuỗi.
+`customerIdFromBucketKey()` must parse keys using unambiguous rules without using delimiters that can appear unescaped in customer IDs. In production code, prefer composite keys with dedicated Serdes over string concatenation.
 
-Đoạn code giả định BUCKET_COUNT, Payment, paymentSerde, customerIdFromBucketKey() và các import Kafka Streams/SerDes đã được định nghĩa. Nếu paymentId có thể lặp do retry/replay, cần deduplicate hoặc dùng event ID idempotent trước khi count để tránh đếm trùng.
+This snippet assumes `BUCKET_COUNT`, `Payment`, `paymentSerde`, `customerIdFromBucketKey()`, and required Kafka Streams/Serde imports are defined. If `paymentId` can duplicate due to retries/replays, deduplicate or enforce idempotent event IDs before counting to prevent double-counting.
 
-Các store Materialized trong ví dụ dùng KeyValueStore; cần import org.apache.kafka.common.utils.Bytes và org.apache.kafka.streams.state.KeyValueStore. Nếu muốn kiểm soát cấu hình changelog, có thể dùng Materialized.withLoggingEnabled(...) với các topic config phù hợp; không tắt logging cho state cần khôi phục sau lỗi nếu chưa có cơ chế rebuild thay thế.
+The `Materialized` stores in this example use `KeyValueStore`; import `org.apache.kafka.common.utils.Bytes` and `org.apache.kafka.streams.state.KeyValueStore`. To customize changelog settings, use `Materialized.withLoggingEnabled(...)` with appropriate topic configs; never disable logging for state needing recovery unless an alternative rebuild mechanism exists.
 
-### Giới hạn của hai tầng
+### Limitations of Two-Stage Aggregation
 
-Stage đầu phân tán việc tính toán và lưu partial state. Stage cuối vẫn gom partial state theo customer, nên customer đó vẫn có một key ở stage cuối. Bản thân KTable count có thể phát một cập nhật partial cho mỗi payment; do đó hai tầng không tự động giảm số update ở stage cuối. Cache có thể gộp nhiều cập nhật cùng key trong một chu kỳ flush, hoặc ứng dụng có thể batch/emit partial theo chu kỳ. Nếu không giảm được tần suất update, stage cuối vẫn có thể nóng; khi đó cân nhắc giữ state theo bucket và tổng hợp khi truy vấn.
+The first stage distributes computation and partial state. The final stage still merges partial state per customer, meaning that customer still maps to one key in the final stage. `KTable` `count` itself can emit a partial update for each payment; thus two stages do not automatically reduce update frequency at the final stage. Caching can coalesce multiple updates for the same key within a flush cycle, or the application can batch/emit partials periodically. If update frequency cannot be lowered, the final stage can still run hot; in that case, consider keeping state sharded by bucket and summing at query time.
 
-Salting không phù hợp nếu nghiệp vụ bắt buộc xử lý tuần tự từng event theo một customer trên một state machine. Trong trường hợp đó, hot key là ràng buộc của mô hình dữ liệu; cần cân nhắc partition theo entity khác, tách workload hoặc chấp nhận một điểm tuần tự hóa.
+Salting is unsuitable when business rules require sequential processing of every event for a customer through a single state machine. In that scenario, the hot key is a constraint of the data model; consider partitioning by another entity, isolating workloads, or accepting a single point of serialization.
 
-## 15. Các chiến lược khác để giảm key skew
+## 15. Other Strategies to Mitigate Key Skew
 
-| Chiến lược | Cách hoạt động | Khi phù hợp | Đánh đổi |
+| Strategy | How It Works | When Appropriate | Trade-off |
 |---|---|---|---|
-| Salting/bucketing | Chia một key nóng thành nhiều key con | Aggregate có thể gộp kết quả | Cần merge stage và state lớn hơn |
-| Pre-aggregation ở producer | Gom nhiều event thành batch/tổng phụ trước khi gửi | Producer có thể gom theo thời gian | Tăng độ trễ và phức tạp retry |
-| Two-stage aggregation | Aggregate song song rồi merge | Count/sum/min/max có tính kết hợp | Stage cuối vẫn có thể nóng |
-| Tách hot key | Đưa nhóm key đặc biệt sang topic/topology riêng | Chỉ vài key bất thường | Tăng số luồng vận hành |
-| Fan-out đọc | Lưu shard state và tổng hợp khi truy vấn | Chấp nhận kết quả tổng hợp ở read path | Query phức tạp hơn |
-| Thay key nghiệp vụ | Phân vùng theo entity độc lập hơn | Có thể đổi semantics | Có thể ảnh hưởng ordering và join |
+| Salting/bucketing | Splits one hot key into multiple sub-keys | Associative aggregations | Requires merge stage and larger state |
+| Producer-side pre-aggregation | Combines multiple events into batches/subtotals before sending | Producers can batch over time | Increases latency and retry complexity |
+| Two-stage aggregation | Aggregates in parallel then merges | Associative count/sum/min/max | Final stage can still run hot |
+| Isolating hot keys | Routes special keys to dedicated topics/topologies | Only a few outlier keys | Increases operational pipelines |
+| Read-time fan-out | Stores sharded state and sums during queries | Aggregating on read path is acceptable | More complex queries |
+| Changing business keys | Partitions by more independent entities | Semantics can change | Affects ordering and joins |
 
-Chỉ chọn chiến lược sau khi xác định phép aggregate có thể chia nhỏ hay không. Sum/count/min/max thường dễ kết hợp; phép tính phụ thuộc thứ tự, state machine hoặc side effect có thể không kết hợp an toàn.
+Choose a strategy only after verifying whether the aggregation can be decomposed. Sum/count/min/max are usually associative; calculations relying on order, state machines, or side effects may not combine safely.
 
-## 16. Kiểm soát cache, suppression và output
+## 16. Controlling Cache, Suppression, and Output
 
-suppress() có thể giữ kết quả cho đến khi window đóng hoặc điều kiện suppression đạt. Nó giúp tránh phát quá nhiều kết quả trung gian, nhưng buffer suppression cũng tiêu thụ tài nguyên và cần cấu hình giới hạn phù hợp.
+`suppress()` can hold results until windows close or suppression conditions are met. It avoids emitting excessive intermediate results, yet suppression buffers also consume resources and require bounded configurations.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 windowedCounts
@@ -518,41 +518,41 @@ windowedCounts
     .to("orders.final-window-counts");
 ~~~
 
-Đoạn code giả định windowedCounts là KTable có window và chỉ phát kết quả cuối khi window đóng. Buffer giới hạn 64 MiB là giá trị minh họa; nếu buffer đầy, hành vi phụ thuộc loại BufferConfig. Strict buffer có thể làm task fail thay vì âm thầm vượt giới hạn; eager buffer có thể phát sớm và thay đổi semantics. Chọn theo yêu cầu nghiệp vụ.
+This snippet assumes `windowedCounts` is a windowed `KTable` emitting only final results when windows close. A 64 MiB buffer limit is illustrative; behavior when full depends on `BufferConfig` type. A strict buffer can fail the task rather than silently exceeding limits; an eager buffer can emit early and alter semantics. Choose per business requirements.
 
-Không dùng suppression để che một state store không được giới hạn. Window retention, grace, key cardinality và buffer size vẫn cần được tính riêng.
+Do not use suppression to hide an unbounded state store. Window retention, grace, key cardinality, and buffer size must still be sized independently.
 
-## 17. Runbook khi state store đầy hoặc task bị hot
+## 17. Runbook When State Stores Fill Up or Tasks Run Hot
 
-Khi disk tăng nhanh hoặc task lag bất thường, thực hiện theo thứ tự:
+When disk grows rapidly or task lag spikes abnormally, follow these steps in order:
 
-1. Xác định instance, thread, task và store đang chiếm tài nguyên.
-2. So sánh disk usage, state-store metrics, RocksDB metrics và changelog size.
-3. So sánh input records/bytes theo partition để phát hiện skew.
-4. Xác định high cardinality hay hot key; kiểm tra key sample và số key duy nhất.
-5. Kiểm tra window size, grace, retention, TTL và payload size.
-6. Kiểm tra cache, RocksDB compaction, disk IOPS và dung lượng trống.
-7. Kiểm tra restore time, standby replica và changelog replication.
-8. Chọn biện pháp: giảm retention/payload, TTL, salting, pre-aggregation hoặc tách workload.
-9. Đo lại store size, task latency, lag và restore time sau thay đổi.
+1. Identify the instance, thread, task, and store consuming resources.
+2. Compare disk usage, state-store metrics, RocksDB metrics, and changelog sizes.
+3. Compare input records/bytes across partitions to detect skew.
+4. Distinguish high cardinality from hot keys; inspect key samples and unique key counts.
+5. Check window size, grace, retention, TTL, and payload sizes.
+6. Check caching, RocksDB compaction, disk IOPS, and free space.
+7. Check restore time, standby replicas, and changelog replication.
+8. Apply mitigations: reduce retention/payloads, add TTL, salt keys, pre-aggregate, or isolate workloads.
+9. Re-measure store size, task latency, lag, and restore time after changes.
 
-Không xóa trực tiếp RocksDB directory khi ứng dụng đang chạy để giải phóng dung lượng. Thao tác đó có thể làm state store không nhất quán; nếu cần xóa local state, dừng ứng dụng và làm theo quy trình reset/restore có kiểm soát, hiểu rõ tác động đến offset và changelog.
+Never delete RocksDB directories directly while an application is running to reclaim disk space. That corrupts state store consistency; to wipe local state, stop the application and follow a controlled reset/restore workflow while understanding offset and changelog impacts.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. State store khác cache ở điểm nào?
-2. Vì sao high cardinality làm state store lớn dù tải mỗi key thấp?
-3. Vì sao một hot key không được chia ra nhiều partition chỉ bằng cách tăng partition count?
-4. Phân biệt window size, grace period và retention.
-5. Vì sao key-value store cần cơ chế TTL riêng nếu key không còn được cập nhật?
-6. Changelog topic giúp khôi phục local state như thế nào?
-7. num.standby.replicas giảm thời gian failover bằng cách nào và tốn tài nguyên gì?
-8. Salting key thay đổi semantics và ordering ra sao?
-9. Vì sao stage merge của KTable phải trừ partial value cũ trước khi cộng value mới?
-10. Vì sao suppress() cũng cần giới hạn buffer?
+1. How does a state store differ from a cache?
+2. Why does high cardinality inflate state stores even when per-key traffic is low?
+3. Why is a hot key not split across multiple partitions merely by increasing partition count?
+4. Distinguish window size, grace period, and retention.
+5. Why do key-value stores require custom TTL logic if keys stop receiving updates?
+6. How do changelog topics help recover local state?
+7. How does `num.standby.replicas` shorten failover time and what resources does it consume?
+8. How does key salting alter semantics and ordering?
+9. Why must the merge stage of a `KTable` subtract the old partial value before adding the new value?
+10. Why does `suppress()` also require buffer bounds?
 
-## Kết luận
+## Conclusion
 
-Kiểm soát state store bắt đầu từ việc hiểu dữ liệu nào cần lưu, có bao nhiêu key, value lớn bao nhiêu và state phải tồn tại trong bao lâu. Window size, grace, retention, TTL, cache, RocksDB, changelog và standby replica tác động đến các phần khác nhau của vòng đời state; không có một cấu hình đơn lẻ giải quyết tất cả.
+Controlling state stores begins with understanding what data must be stored, how many keys exist, how large values are, and how long state must survive. Window size, grace, retention, TTL, caching, RocksDB, changelogs, and standby replicas govern different aspects of the state lifecycle; no single configuration solves all of them.
 
-Key skew cần được đo theo partition/task và key distribution. Tăng partition hoặc stream thread giúp khi có nhiều key độc lập, nhưng không tách một hot key đơn lẻ. Salting, pre-aggregation và aggregate nhiều tầng có thể phân tán tải nếu phép tính có thể kết hợp; đổi lại, state và logic merge phức tạp hơn. Hãy đo trước/sau thay đổi và bảo toàn semantics nghiệp vụ, ordering cùng khả năng phục hồi.
+Key skew must be measured across partitions/tasks and key distributions. Adding partitions or stream threads helps when many independent keys exist, yet cannot split a single hot key. Salting, pre-aggregation, and multi-stage aggregations can distribute load for associative operations at the cost of extra state and merge complexity. Measure before and after changes while preserving business semantics, ordering, and recoverability.

@@ -1,10 +1,10 @@
-# Tải quan hệ có chủ đích bằng JOIN FETCH trong JPA
+# Purposeful Association Loading with JOIN FETCH in JPA
 
-Trong ứng dụng dùng Jakarta Persistence (JPA), một entity thường có các quan hệ như `@ManyToOne`, `@OneToOne`, `@OneToMany` hoặc `@ManyToMany`. Việc truy vấn entity gốc không có nghĩa mọi quan hệ của nó đều được tải bằng cùng một câu SQL. Khi chương trình truy cập association chưa được khởi tạo, provider có thể gửi thêm truy vấn đến database. Nếu điều này lặp lại trong vòng lặp, ứng dụng có thể gặp **N+1 queries**: một truy vấn lấy danh sách ban đầu cộng thêm nhiều truy vấn lấy quan hệ của từng phần tử.
+In an application using Jakarta Persistence (JPA), an entity typically has relationships such as `@ManyToOne`, `@OneToOne`, `@OneToMany`, or `@ManyToMany`. Querying the root entity does not mean all of its relationships are loaded in the same SQL statement. When the program accesses an uninitialized association, the provider can send extra queries to the database. If this repeats inside a loop, the application can encounter **N+1 queries**: one query fetching the initial list plus many queries fetching each element's relationships.
 
-**`JOIN FETCH`** trong JPQL là một cách khai báo **kế hoạch tải có chủ đích cho từng truy vấn**: ngoài entity gốc, yêu cầu JPA tải association được chỉ định ngay trong truy vấn ấy.
+**`JOIN FETCH`** in JPQL is a way to declare a **purposeful fetch plan per query**: in addition to the root entity, instruct JPA to load the specified association right inside that query.
 
-Ví dụ:
+Example:
 
 ```jpql
 select o
@@ -13,64 +13,64 @@ join fetch o.customer
 where o.status = :status
 ```
 
-Câu này trả về các entity `SalesOrder`, đồng thời yêu cầu tải association `o.customer`. Khi service cần hiển thị tên khách hàng của từng đơn, việc chọn fetch plan phù hợp có thể tránh một loạt truy vấn bổ sung.
+This statement returns `SalesOrder` entities while requesting to load the `o.customer` association. When a service needs to display each order's customer name, choosing an appropriate fetch plan can avoid a series of extra queries.
 
-Tuy nhiên, **`JOIN FETCH` không phải mẹo tối ưu luôn đúng**. Nó có thể tăng lượng dữ liệu truyền về, làm nhân bản dòng SQL với collection, khiến phân trang sai/đắt, và tạo vấn đề khi tải nhiều collection cùng lúc. Chọn `JOIN FETCH` cần dựa trên **những quan hệ sẽ thực sự được dùng**, số lượng entity, kích thước collection, transaction boundary và kết quả đo đạc.
+However, **`JOIN FETCH` is not an always-correct optimization trick**. It can increase transferred data volume, duplicate SQL rows with collections, break or slow down pagination, and cause issues when loading multiple collections simultaneously. Choosing `JOIN FETCH` should depend on **which relationships will actually be used**, entity counts, collection sizes, transaction boundaries, and measured results.
 
-Bài học thuộc chương **Kế hoạch tải** của module *Data Persistence Relational Access ORM JPA*. Nội dung giải thích cách dùng `JOIN FETCH` cho quan hệ đơn và collection, phân biệt `JOIN` thông thường, `INNER JOIN FETCH` với `LEFT JOIN FETCH`, phân tích N+1, `DISTINCT`, phân trang hai bước, các giới hạn JPQL portable, Criteria API, EntityGraph và cách kiểm thử truy vấn thực tế.
+This lesson belongs to the **Fetch Plans** chapter of the *Data Persistence Relational Access ORM JPA* module. The content explains how to use `JOIN FETCH` for single-valued and collection relationships, distinguishes regular `JOIN`, `INNER JOIN FETCH`, and `LEFT JOIN FETCH`, analyzes N+1, `DISTINCT`, two-step pagination, portable JPQL limits, the Criteria API, `EntityGraph`, and how to test queries in practice.
 
 ---
 
-## 1. Kế hoạch tải (fetch plan) là gì?
+## 1. What is a fetch plan?
 
-**Fetch plan** là quyết định về **dữ liệu entity và những association nào phải được sẵn sàng trong một thao tác đọc**. Ví dụ API trả trang danh sách đơn hàng chỉ cần:
+A **fetch plan** is a decision about **which entity data and associations must be ready in a read operation**. For example, an API returning an order list page needs only:
 
-- Mã đơn.
-- Tổng tiền.
-- Trạng thái.
-- Tên khách hàng.
+- Order code.
+- Total amount.
+- Status.
+- Customer name.
 
-Nếu màn hình không hiển thị từng dòng hàng, không cần tải toàn bộ `OrderLine` của mọi đơn. Ngược lại, khi mở trang **chi tiết đơn**, ứng dụng có thể cần cả Customer và các OrderLine.
+If the screen does not display individual order lines, there is no need to load every `OrderLine` of every order. Conversely, when opening an **order detail** page, the application may need both Customer and OrderLines.
 
-Hai use case cần hai kế hoạch tải khác nhau:
+Two use cases require two different fetch plans:
 
 ```text
-Use case A: Danh sách đơn
+Use case A: Order list
   SalesOrder
     ├── id
     ├── status
     ├── totalAmount
-    └── customer.name       ← cần
-        lines               ← chưa cần
+    └── customer.name       ← needed
+        lines               ← not needed yet
 
-Use case B: Chi tiết đơn
+Use case B: Order details
   SalesOrder
     ├── id
     ├── status
     ├── totalAmount
-    ├── customer            ← cần
-    └── lines               ← cần
+    ├── customer            ← needed
+    └── lines               ← needed
          ├── productSku
          ├── quantity
          └── unitPrice
 ```
 
-Dùng một fetch plan “tải tất cả” cho cả hai use case thường không hiệu quả.
+Using one "load everything" fetch plan for both use cases is usually inefficient.
 
-### 1.1. Hai cấp quyết định tải
+### 1.1. Two levels of loading decisions
 
-JPA có ít nhất hai nơi ảnh hưởng đến fetch plan:
+JPA has at least two places affecting the fetch plan:
 
-1. **Mapping-level fetch strategy**: ví dụ `@OneToMany(fetch = FetchType.LAZY)` hoặc `@ManyToOne(fetch = FetchType.EAGER)`.
-2. **Query-level fetch plan**: ví dụ JPQL `JOIN FETCH` hoặc EntityGraph để chọn association cần tải trong một thao tác đọc cụ thể.
+1. **Mapping-level fetch strategy**: e.g., `@OneToMany(fetch = FetchType.LAZY)` or `@ManyToOne(fetch = FetchType.EAGER)`.
+2. **Query-level fetch plan**: e.g., JPQL `JOIN FETCH` or `EntityGraph` to choose associations to load in a specific read operation.
 
-`FetchType.EAGER` biểu thị nghĩa vụ tải eager theo contract mapping, nhưng **không đảm bảo provider luôn dùng SQL JOIN**; provider có thể tải bằng các SELECT bổ sung. `FetchType.LAZY` là yêu cầu tải trì hoãn, với mức khả thi còn phụ thuộc mapping/provider, đặc biệt ở một số quan hệ to-one.
+`FetchType.EAGER` indicates an eager-loading obligation under the mapping contract, yet **does not guarantee the provider always uses an SQL JOIN**; the provider may load using additional SELECTs. `FetchType.LAZY` requests deferred loading, with feasibility depending on mapping/provider, especially for certain to-one relationships.
 
-**`JOIN FETCH` là lựa chọn tường minh ở cấp truy vấn**, giúp người viết query diễn đạt trực tiếp use case cần association nào.
+**`JOIN FETCH` is an explicit choice at the query level**, allowing the query author to directly express which associations the use case needs.
 
-### 1.2. Fetch plan khác kết quả SELECT
+### 1.2. Fetch plan differs from SELECT result
 
-Câu:
+The query:
 
 ```jpql
 select o
@@ -78,9 +78,9 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-vẫn có **result type `SalesOrder`**. Nó **không tự trả một phần tử `Object[]` gồm Order và Customer**. `customer` được nạp để dùng thông qua association của Order.
+still has **result type `SalesOrder`**. It **does not return an `Object[]` element containing Order and Customer**. `customer` is loaded to be used through Order's association.
 
-Đây là khác biệt quan trọng so với:
+This is an important difference from:
 
 ```jpql
 select o, c
@@ -88,11 +88,11 @@ from SalesOrder o
 join o.customer c
 ```
 
-Câu sau chọn hai biểu thức: result row thông thường chứa `SalesOrder` và `Customer`, và việc JOIN không tự mang contract fetch như `JOIN FETCH`.
+The latter selects two expressions: a typical result row contains `SalesOrder` and `Customer`, and the JOIN does not carry a fetch contract like `JOIN FETCH`.
 
-## 2. Mô hình ví dụ: Customer, SalesOrder và OrderLine
+## 2. Example model: Customer, SalesOrder, and OrderLine
 
-Giả sử một cửa hàng có ba entity.
+Suppose a shop has three entities.
 
 ```text
           Customer                      SalesOrder
@@ -300,20 +300,20 @@ public class OrderLine {
 }
 ```
 
-Các quan hệ cần hiểu:
+Relationships to understand:
 
-| Quan hệ | Cardinality | Chiến lược được khai báo trong ví dụ |
+| Relationship | Cardinality | Strategy declared in example |
 |---|---|---|
-| `SalesOrder.customer` | N:1, mỗi order một customer | `LAZY` |
-| `SalesOrder.lines` | 1:N, mỗi order nhiều lines | `LAZY` |
-| `Customer.orders` | 1:N, mỗi customer nhiều orders | `LAZY` |
-| `OrderLine.order` | N:1, mỗi line một order | `LAZY` |
+| `SalesOrder.customer` | N:1, one customer per order | `LAZY` |
+| `SalesOrder.lines` | 1:N, many lines per order | `LAZY` |
+| `Customer.orders` | 1:N, many orders per customer | `LAZY` |
+| `OrderLine.order` | N:1, one order per line | `LAZY` |
 
-`@OrderBy("lineNumber ASC")` chỉ định thứ tự collection theo thuộc tính `lineNumber` khi tải collection; nó **không giống** `@OrderColumn` và không tự biến một List thành collection được đánh chỉ số bằng cột quản lý vị trí.
+`@OrderBy("lineNumber ASC")` specifies collection ordering by the `lineNumber` attribute when loading the collection; it is **not the same** as `@OrderColumn` and does not turn a `List` into an indexed collection backed by a position-management column.
 
-### 2.4. Dữ liệu mẫu
+### 2.4. Sample data
 
-Giả sử:
+Suppose:
 
 **Customer**
 
@@ -324,25 +324,25 @@ Giả sử:
 
 **SalesOrder**
 
-| ID | Customer | Status | Số OrderLine |
+| ID | Customer | Status | OrderLine count |
 |---:|---|---|---:|
 | 101 | An | PAID | 2 |
 | 102 | An | NEW | 0 |
 | 103 | Bình | PAID | 3 |
 
-Tập dữ liệu có cả:
+The dataset includes:
 
-- Association to-one luôn tồn tại trong mô hình.
-- Collection có nhiều phần tử.
-- Collection rỗng (Order#102).
-- Hai orders trỏ cùng Customer.
-- Các trạng thái khác nhau.
+- A to-one association that always exists in the model.
+- Collections with multiple elements.
+- An empty collection (Order#102).
+- Two orders pointing to the same Customer.
+- Different statuses.
 
-Dữ liệu như vậy giúp thấy sự khác biệt giữa INNER/LEFT fetch và việc nhân bản SQL rows.
+Such data highlights the difference between INNER/LEFT fetching and SQL row duplication.
 
-## 3. Vấn đề N+1 xảy ra như thế nào?
+## 3. How does the N+1 problem occur?
 
-Một query tải đơn:
+A query loading orders:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -358,7 +358,7 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Sau đó:
+Afterward:
 
 ```java
 for (SalesOrder order : orders) {
@@ -369,7 +369,7 @@ for (SalesOrder order : orders) {
 }
 ```
 
-Nếu `customer` chưa được khởi tạo và provider cần query riêng cho từng Customer chưa có trong persistence context, có thể xuất hiện:
+If `customer` is uninitialized and the provider needs a separate query for each Customer not yet in the persistence context, this can appear:
 
 ```text
 SQL #1: SELECT ... FROM sales_order WHERE tenant_id = ?
@@ -379,24 +379,24 @@ SQL #4: SELECT ... FROM crm_customer WHERE id = ?
 ...
 ```
 
-Trong trường hợp có N orders trỏ N Customers khác nhau và không có cache/batching, tổng số SELECT gần **1 + N**.
+When N orders point to N distinct Customers without caching/batching, total SELECTs approach **1 + N**.
 
-Đó là N+1.
+That is N+1.
 
-### 3.1. Không phải lúc nào đúng bằng 1 + N
+### 3.1. Not always strictly equal to 1 + N
 
-Số SQL thực tế phụ thuộc:
+Actual SQL counts depend on:
 
-- Có bao nhiêu Customer **khác nhau**?
-- Những Customer nào đã có trong first-level persistence context?
-- Second-level cache có được bật/hit hay không?
-- Provider có batch fetching hay không?
-- Mapping EAGER/LAZY và bytecode enhancement.
-- Các truy vấn khác đã tải association trước đó hay chưa.
+- How many **distinct** Customers are there?
+- Which Customers are already in the first-level persistence context?
+- Is the second-level cache enabled/hit?
+- Does the provider have batch fetching?
+- EAGER/LAZY mappings and bytecode enhancement.
+- Whether other queries already loaded the association earlier.
 
-Vì vậy **N+1 là mẫu rủi ro truy vấn**, không phải công thức khẳng định chính xác mọi lần.
+Therefore **N+1 is a query-risk pattern**, not a formula asserting an exact count every time.
 
-### 3.2. N+1 với collection
+### 3.2. N+1 with collections
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -409,17 +409,17 @@ for (SalesOrder order : orders) {
 }
 ```
 
-Nếu mỗi `lines` là lazy collection chưa khởi tạo, provider có thể gửi thêm SELECT cho từng Order. N+1 không chỉ xảy ra với `@ManyToOne`; quan hệ `@OneToMany` thường còn nặng hơn vì mỗi truy vấn con trả nhiều rows.
+If each `lines` is an uninitialized lazy collection, the provider can send an extra SELECT per Order. N+1 happens not only on `@ManyToOne`; `@OneToMany` relationships are often heavier because each child query returns multiple rows.
 
-### 3.3. Mục tiêu không phải “đưa mọi truy vấn về một SQL”
+### 3.3. The goal is not "reduce every query to one SQL statement"
 
-Một SQL với quá nhiều JOIN có thể trả hàng trăm nghìn rows và nhiều cột trùng lặp. Đôi khi **hai hoặc ba SQL có kế hoạch tải hợp lý** lại tốt hơn một câu SQL cực lớn.
+One SQL statement with too many JOINs can return hundreds of thousands of rows and many duplicated columns. Sometimes **two or three SQL statements with a sensible fetch plan** outperform one massive SQL statement.
 
-Mục tiêu thực tế là **giảm tổng chi phí đọc dữ liệu và quản lý entity** trên use case, không phải cực tiểu hóa số câu SQL bằng mọi giá.
+The practical goal is **reducing total data-reading and entity-management cost** for the use case, not minimizing statement count at all costs.
 
-## 4. JOIN FETCH là gì?
+## 4. What is JOIN FETCH?
 
-Cú pháp JPQL thông thường:
+Common JPQL syntax:
 
 ```jpql
 select o
@@ -428,9 +428,9 @@ join fetch o.customer
 where o.status = :status
 ```
 
-`JOIN FETCH` yêu cầu fetch association `customer` cùng với Order được trả về. Đây là một **fetch join**: nó có tính chất JOIN về dữ liệu nguồn nhưng còn điều khiển cách association được tải.
+`JOIN FETCH` requests fetching the `customer` association along with the returned Orders. This is a **fetch join**: it behaves like a JOIN for source data while also controlling how the association is loaded.
 
-Với SQL, provider có thể sinh một truy vấn khái niệm như:
+In SQL, the provider may generate a conceptual query such as:
 
 ```sql
 SELECT
@@ -449,9 +449,9 @@ JOIN crm_customer c
 WHERE o.order_status = ?;
 ```
 
-Đây là **SQL minh họa**, không phải SQL provider bắt buộc phải sinh giống từng cột/alias. JPQL `JOIN FETCH` là yêu cầu về fetch semantics; SQL cụ thể phụ thuộc mapping, provider và dialect.
+This is **illustrative SQL**, not exact SQL every provider must emit column-for-column or alias-for-alias. JPQL `JOIN FETCH` is a fetch-semantics requirement; exact SQL depends on mapping, provider, and dialect.
 
-### 4.1. Giá trị trả về vẫn là root entity
+### 4.1. Return value is still the root entity
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -467,7 +467,7 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Mỗi phần tử của List là **`SalesOrder`**, không phải `Object[]`. Association được truy cập qua:
+Each element of the List is **`SalesOrder`**, not `Object[]`. The association is accessed via:
 
 ```java
 for (SalesOrder order : orders) {
@@ -475,25 +475,25 @@ for (SalesOrder order : orders) {
 }
 ```
 
-Khi query và fetch plan được thực hiện đúng, `Customer` cần cho vòng lặp đã được tải, nên vòng lặp này không còn phải gây một truy vấn riêng cho từng Customer chỉ để lấy tên trong use case đó.
+When the query and fetch plan execute properly, the `Customer` needed by the loop is already loaded, so this loop no longer triggers a separate query per Customer just to read the name in that use case.
 
-### 4.2. JOIN FETCH không sửa metadata lâu dài
+### 4.2. JOIN FETCH does not permanently alter metadata
 
-Việc dùng:
+Using:
 
 ```jpql
 join fetch o.customer
 ```
 
-trong query A **không đổi** annotation của entity thành `FetchType.EAGER` cho mọi query khác. Query B không có fetch join vẫn hoạt động theo kế hoạch tải của chính nó, mapping và provider.
+in query A **does not change** the entity's annotation to `FetchType.EAGER` for all other queries. Query B without a fetch join still runs under its own fetch plan, mapping, and provider.
 
-Đó là lợi ích quan trọng: **tải theo nhu cầu từng thao tác** thay vì bật EAGER trên mapping toàn ứng dụng.
+That is a major benefit: **loading per operation's needs** instead of turning EAGER on across the entire application's mappings.
 
-## 5. JOIN thông thường và JOIN FETCH khác nhau thế nào?
+## 5. How do regular JOIN and JOIN FETCH differ?
 
-So sánh:
+Compare:
 
-**JOIN thông thường để lọc:**
+**Regular JOIN for filtering:**
 
 ```jpql
 select o
@@ -502,7 +502,7 @@ join o.customer c
 where c.email = :email
 ```
 
-**JOIN FETCH để nạp association:**
+**JOIN FETCH for loading the association:**
 
 ```jpql
 select o
@@ -511,17 +511,17 @@ join fetch o.customer
 where o.status = :status
 ```
 
-| Đặc điểm | `JOIN` | `JOIN FETCH` |
+| Characteristic | `JOIN` | `JOIN FETCH` |
 |---|---|---|
-| Mục đích chính | Liên kết dữ liệu để lọc/chọn/sắp xếp | Yêu cầu tải association cùng entity owner |
-| Có biến alias cho relation? | Có, ví dụ `c` | **Không khai báo alias trong JPQL portable** |
-| Có thể tham chiếu field của alias? | Có: `c.email` | Không qua fetch-join alias chuẩn |
-| Có tự bảo đảm association được loaded? | Không | Fetch association được chỉ định |
-| Có thể làm thay đổi tập roots? | Có, tùy INNER/LEFT và WHERE | Có, tương tự tác động cardinality |
-| Dùng trong SELECT count/DTO? | Có, khi query hợp lệ | Không dùng fetch join nếu owner không được trả |
-| Có thể nhân bản dòng từ collection? | Có | Có, và còn hydrate collection |
+| Primary purpose | Link data to filter/select/sort | Request loading the association with the owner entity |
+| Has an alias variable for the relation? | Yes, e.g., `c` | **No alias declared in portable JPQL** |
+| Can reference fields of the alias? | Yes: `c.email` | Not via a standard fetch-join alias |
+| Automatically guarantees association is loaded? | No | Fetches the specified association |
+| Can change the set of roots? | Yes, depending on INNER/LEFT and WHERE | Yes, similar cardinality impact |
+| Used in SELECT count/DTO? | Yes, when query is valid | Do not use fetch join if the owner is not returned |
+| Can duplicate rows from collections? | Yes | Yes, and also hydrates the collection |
 
-Ví dụ JOIN thường:
+Regular JOIN example:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -537,11 +537,11 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Query dùng Customer trong WHERE nhưng **không yêu cầu fetch Customer**. Nếu sau đó service truy cập `order.getCustomer().getName()`, association có thể vẫn cần tải thêm.
+The query uses Customer in `WHERE` yet **does not request fetching Customer**. If the service later accesses `order.getCustomer().getName()`, the association may still need extra loading.
 
-### 5.1. Cùng một query có thể vừa cần lọc vừa cần fetch
+### 5.1. The same query can need both filtering and fetching
 
-Với association đơn, có thể viết query dùng path trong predicate và fetch association:
+For a single-valued association, you can write a query using a path in the predicate and fetch-joining the association:
 
 ```jpql
 select o
@@ -550,15 +550,15 @@ join fetch o.customer
 where o.customer.email = :email
 ```
 
-Đây là cách diễn đạt ý định “lấy Order của Customer có email này và tải Customer” mà không gắn alias vào fetch join.
+This expresses "get Orders of the Customer with this email and load Customer" without attaching an alias to the fetch join.
 
-Provider có thể tạo SQL tối ưu hoặc thêm join tùy cách xử lý implicit path, do đó vẫn nên quan sát SQL thực tế khi query nằm trên hot path.
+Providers may emit optimized SQL or an extra join depending on how they handle implicit paths, so still observe actual SQL when the query sits on a hot path.
 
-Nếu cần alias cho điều kiện phức tạp, một `JOIN` riêng với alias và một `JOIN FETCH` riêng có thể diễn đạt ngữ nghĩa, nhưng có khả năng tạo redundant joins; cân nhắc DTO/EntityGraph hoặc thiết kế truy vấn thay thế.
+If an alias is needed for complex conditions, a separate `JOIN` with an alias plus a `JOIN FETCH` can express the semantics, though it risks redundant joins; consider DTOs/EntityGraphs or alternative query designs.
 
-## 6. INNER JOIN FETCH: chỉ giữ root có association tương ứng
+## 6. INNER JOIN FETCH: keeping only roots with matching associations
 
-Cú pháp:
+Syntax:
 
 ```jpql
 select o
@@ -566,9 +566,9 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-`JOIN FETCH` không ghi loại join thường có ý nghĩa như **INNER JOIN FETCH**.
+`JOIN FETCH` without specifying join kind normally means **INNER JOIN FETCH**.
 
-Viết đầy đủ:
+Written explicitly:
 
 ```jpql
 select o
@@ -576,11 +576,11 @@ from SalesOrder o
 inner join fetch o.customer
 ```
 
-Với association `SalesOrder.customer` được khai báo `optional = false` và dữ liệu hợp lệ, mọi Order đều có Customer. INNER FETCH phù hợp nếu nghiệp vụ chắc chắn muốn những Order có relation tương ứng.
+With `SalesOrder.customer` declared `optional = false` and valid data, every Order has a Customer. INNER FETCH fits when business logic definitely wants only Orders with a matching relation.
 
-Nếu relation **có thể NULL**, INNER FETCH loại những root không có match.
+If the relation **can be NULL**, INNER FETCH drops roots that have no match.
 
-Ví dụ một mô hình `Ticket.assignee` optional:
+For example, in an optional `Ticket.assignee` model:
 
 ```jpql
 select t
@@ -588,20 +588,20 @@ from Ticket t
 join fetch t.assignee
 ```
 
-Nếu Ticket#50 chưa được phân công, nó không xuất hiện trong kết quả query này. Đó là hệ quả của INNER JOIN, **không phải lỗi JPA**.
+If Ticket#50 is unassigned, it does not appear in this query's results. That is a consequence of INNER JOIN, **not a JPA bug**.
 
-### 6.1. Khi nào chọn INNER FETCH?
+### 6.1. When to choose INNER FETCH?
 
-- Association bắt buộc theo schema và business rule.
-- Chỉ quan tâm roots thực sự có relation.
-- Muốn loại bỏ roots không có child trong collection fetch (nếu đó là ý định).
-- Có bằng chứng INNER cho query plan tốt hơn và đáp ứng semantics.
+- The association is mandatory by schema and business rules.
+- Only roots that truly have the relation are wanted.
+- You want to exclude childless roots in a collection fetch (if intended).
+- Evidence shows INNER yields a better query plan and satisfies semantics.
 
-Không dùng INNER FETCH chỉ vì viết ngắn hơn LEFT. Với association optional hoặc collection rỗng, nó có thể âm thầm loại dữ liệu mà API cần trả.
+Do not use INNER FETCH merely because it is shorter to type than LEFT. With optional associations or empty collections, it can silently drop data the API needs to return.
 
-## 7. LEFT JOIN FETCH: giữ root dù association rỗng/không tồn tại
+## 7. LEFT JOIN FETCH: keeping roots even when the association is empty/missing
 
-Cú pháp:
+Syntax:
 
 ```jpql
 select o
@@ -609,42 +609,42 @@ from SalesOrder o
 left join fetch o.lines
 ```
 
-`LEFT JOIN FETCH` giữ SalesOrder kể cả khi `o.lines` rỗng. Với dữ liệu mẫu, Order#102 vẫn có trong kết quả, và collection `lines` được tải là rỗng.
+`LEFT JOIN FETCH` retains SalesOrder even when `o.lines` is empty. With our sample data, Order#102 remains in the result, and its `lines` collection is loaded as empty.
 
-So sánh:
+Compare:
 
 ```jpql
--- Chỉ những Order có ít nhất một Line:
+-- Only Orders with at least one Line:
 select distinct o
 from SalesOrder o
 join fetch o.lines
 ```
 
 ```jpql
--- Mọi Order, kể cả không có Line:
+-- All Orders, including those with zero Lines:
 select distinct o
 from SalesOrder o
 left join fetch o.lines
 ```
 
-### 7.1. Số roots khác nhau
+### 7.1. Different root counts
 
-Theo fixture:
+Per the fixture:
 
-| SalesOrder | Số lines | INNER JOIN FETCH | LEFT JOIN FETCH |
+| SalesOrder | Line count | INNER JOIN FETCH | LEFT JOIN FETCH |
 |---:|---:|---|---|
-| 101 | 2 | Có | Có |
-| 102 | 0 | Không | Có |
-| 103 | 3 | Có | Có |
+| 101 | 2 | Yes | Yes |
+| 102 | 0 | No | Yes |
+| 103 | 3 | Yes | Yes |
 
-Sau khi xét distinct entity roots:
+After accounting for distinct entity roots:
 
-- INNER: **2 SalesOrder** (101, 103).
-- LEFT: **3 SalesOrder** (101, 102, 103).
+- INNER: **2 SalesOrders** (101, 103).
+- LEFT: **3 SalesOrders** (101, 102, 103).
 
-### 7.2. LEFT không bảo đảm mọi root sau WHERE
+### 7.2. LEFT does not guarantee every root survives WHERE
 
-Nếu WHERE có điều kiện về child:
+If WHERE has a condition on children:
 
 ```jpql
 select distinct o
@@ -653,11 +653,11 @@ left join fetch o.lines
 where o.lines is not empty
 ```
 
-thì vẫn loại root có collection rỗng do predicate. Với điều kiện dựa trên JOIN alias của child, việc lọc child cũng có thể làm LEFT JOIN mang hiệu ứng INNER. Phần về **lọc collection khi fetch** sẽ giải thích vì sao cần tránh những query tạo collection tải một phần.
+roots with empty collections are still excluded by the predicate. With conditions on a child JOIN alias, filtering children can also turn a LEFT JOIN effectively into an INNER join. The section on **filtering collections while fetching** explains why queries producing partially loaded collections must be avoided.
 
 ### 7.3. LEFT OUTER JOIN FETCH
 
-JPQL có thể viết:
+JPQL allows writing:
 
 ```jpql
 select o
@@ -665,11 +665,11 @@ from SalesOrder o
 left outer join fetch o.lines
 ```
 
-Từ `OUTER` thể hiện rõ loại join nhưng không đổi ý nghĩa so với `LEFT JOIN FETCH`.
+The word `OUTER` states the join type explicitly without changing semantics compared to `LEFT JOIN FETCH`.
 
-## 8. Tải quan hệ @ManyToOne có chủ đích
+## 8. Purposeful loading of @ManyToOne relationships
 
-Dùng `JOIN FETCH` với to-one thường là trường hợp đơn giản và hiệu quả nhất.
+Using `JOIN FETCH` for to-one is usually the simplest and most effective case.
 
 ```java
 public List<SalesOrder> findPaidOrdersWithCustomer(
@@ -693,30 +693,30 @@ public List<SalesOrder> findPaidOrdersWithCustomer(
 }
 ```
 
-Sau query, service có thể xử lý:
+After the query, the service can process:
 
 ```java
 for (SalesOrder order : orders) {
     String name = order.getCustomer().getName();
 
-    // Dùng order ID, status, total và name cho response.
+    // Use order ID, status, total, and name for response.
 }
 ```
 
-### 8.1. Vì sao to-one thường ít nguy cơ nhân bản roots?
+### 8.1. Why does to-one usually carry low risk of duplicating roots?
 
-Với `@ManyToOne`, mỗi Order có tối đa một Customer được tham chiếu, nên JOIN tới Customer không biến một Order thành nhiều rows vì **chính quan hệ này**. Dĩ nhiên nếu query còn JOIN các collection khác, vẫn có thể phát sinh row multiplication.
+With `@ManyToOne`, each Order references at most one Customer, so JOINing Customer does not turn one Order into multiple rows because of **this relationship itself**. Of course, if the query also JOINs collections, row multiplication can still occur.
 
-Với `@OneToOne`, mức độ tương tự: join một relation tối đa một đối tượng thường không tự nhân bản parent.
+With `@OneToOne`, it is similar: joining a relation with at most one target object normally does not duplicate the parent on its own.
 
-### 8.2. Nên dùng INNER hay LEFT cho to-one?
+### 8.2. Should you use INNER or LEFT for to-one?
 
-- `@ManyToOne(optional = false)` với FK hợp lệ: INNER thường đúng ngữ nghĩa.
-- Quan hệ optional: LEFT nếu muốn giữ parent có association NULL.
-- Muốn chỉ những parent có association: INNER có chủ đích.
-- Muốn lấy dữ liệu bất kể association có hay không: LEFT.
+- `@ManyToOne(optional = false)` with valid FK: INNER usually matches semantics.
+- Optional relationship: LEFT if you want to keep parents with NULL associations.
+- Want only parents having the association: intentional INNER.
+- Want data regardless of whether the association exists: LEFT.
 
-Ví dụ đơn hàng có một `coupon` optional (giả định entity được bổ sung thuộc tính coupon):
+For example, an order with an optional `coupon` (assuming the entity adds a `coupon` attribute):
 
 ```jpql
 select o
@@ -725,11 +725,11 @@ left join fetch o.coupon
 where o.tenantId = :tenant
 ```
 
-Không dùng JOIN thông thường nếu use case cần `coupon` đã được tải, và không dùng INNER khi API phải trả cả đơn không có coupon.
+Do not use regular JOIN if the use case needs `coupon` loaded, and do not use INNER when the API must also return orders without coupons.
 
-### 8.3. Một số quan hệ to-one khác nhau trong cùng query
+### 8.3. Multiple distinct to-one relationships in the same query
 
-Nếu entity có nhiều association to-one cần hiển thị:
+If an entity has multiple to-one associations to display:
 
 ```jpql
 select o
@@ -740,13 +740,13 @@ left join fetch o.paymentMethod
 where o.tenantId = :tenant
 ```
 
-Đây là ví dụ khái niệm **chỉ áp dụng nếu các thuộc tính đó thực sự tồn tại trong entity model**. Fetch nhiều to-one thường ít tạo tích số dòng hơn fetch nhiều to-many, nhưng vẫn tăng độ rộng ResultSet, chi phí JOIN và dữ liệu hydrate.
+This is a conceptual example **applicable only if those attributes actually exist in the entity model**. Fetching multiple to-one relations usually creates far less row multiplication than fetching multiple to-many collections, though it still increases ResultSet width, JOIN cost, and hydrated data.
 
-Chỉ fetch những association thực sự dùng.
+Fetch only associations actually used.
 
-## 9. Tải @OneToMany bằng JOIN FETCH
+## 9. Loading @OneToMany with JOIN FETCH
 
-Truy vấn chi tiết đơn cần OrderLine:
+An order detail query needing OrderLines:
 
 ```java
 SalesOrder order = em.createQuery(
@@ -764,11 +764,11 @@ SalesOrder order = em.createQuery(
 .getSingleResult();
 ```
 
-Với Order#101 có hai OrderLine, SQL join sẽ thường tạo **hai dòng vật lý** mang dữ liệu Order#101, mỗi dòng đi với một OrderLine khác nhau.
+For Order#101 with two OrderLines, the SQL join typically produces **two physical rows** carrying Order#101's data, each paired with a different OrderLine.
 
-JPA dùng mapping và identity để dựng một managed SalesOrder và collection OrderLine tương ứng. `DISTINCT` trong JPQL diễn đạt yêu cầu **trả root entity không trùng lặp**.
+JPA uses mapping and identity to build one managed SalesOrder and its corresponding OrderLine collection. `DISTINCT` in JPQL expresses the requirement to **return non-duplicate root entities**.
 
-### 9.1. SQL minh họa
+### 9.1. Illustrative SQL
 
 ```sql
 SELECT
@@ -785,7 +785,7 @@ LEFT JOIN order_line l
 WHERE o.id = ?;
 ```
 
-ResultSet giả định:
+Hypothetical ResultSet:
 
 ```text
 order_id | status | line_id | product_sku
@@ -794,24 +794,24 @@ order_id | status | line_id | product_sku
 101      | PAID   | 7002    | PEN-02
 ```
 
-Từ **hai SQL rows**, provider hydrate một Order entity có hai Line entities trong collection. Cơ chế mapping exact columns/aliases của SQL do provider tạo từ JPQL không nhất thiết giống mẫu minh họa.
+From **two SQL rows**, the provider hydrates one Order entity holding two Line entities in its collection. Exact column/alias mechanics of SQL generated by a provider from JPQL do not necessarily match this illustrative snippet.
 
-### 9.2. Đúng dữ liệu nhưng có thể đắt
+### 9.2. Right data, yet potentially expensive
 
-Một Order có 1.000 lines sẽ khiến một fetch join collection trả khoảng 1.000 SQL rows cho Order ấy (trong trường hợp chỉ join collection này). Các cột của Order có thể bị lặp trên mỗi row, làm tăng:
+An Order with 1,000 lines causes a collection fetch join to return roughly 1,000 SQL rows for that Order alone (when joining only this collection). Order columns repeat on every row, increasing:
 
 - Network bytes.
-- Thời gian xử lý ResultSet.
-- Bộ nhớ quản lý OrderLine instances.
-- Chi phí de-duplication.
-- Thời gian lock/transaction nếu query nặng.
-- Độ trễ API nếu UI chỉ cần 10 dòng đầu.
+- ResultSet processing time.
+- Memory holding OrderLine instances.
+- Deduplication overhead.
+- Lock/transaction duration if the query is heavy.
+- API latency if the UI needs only the first 10 lines.
 
-**JOIN FETCH có thể giảm round trips nhưng tăng kích thước ResultSet.** Cần chọn theo lượng dữ liệu thực.
+**JOIN FETCH can cut round-trips while enlarging ResultSet size.** Choose based on actual data volume.
 
-## 10. DISTINCT và hiện tượng root trùng khi fetch collection
+## 10. DISTINCT and duplicate roots when fetching collections
 
-Ví dụ:
+Example:
 
 ```jpql
 select o
@@ -819,11 +819,11 @@ from SalesOrder o
 left join fetch o.lines
 ```
 
-Nếu Order#101 có hai lines, Order#103 có ba lines, joined SQL rows chứa nhiều lần cùng Order root.
+If Order#101 has two lines and Order#103 has three lines, joined SQL rows contain the same root Order multiple times.
 
-Tùy phiên bản/provider, result list của một query fetch collection có thể chứa lặp reference tới cùng root hoặc provider có cơ chế de-duplicate tự động.
+Depending on version/provider, the result list of a collection fetch query may contain duplicate references to the same root, or the provider may have an automatic deduplication mechanism.
 
-Để biểu đạt **ngữ nghĩa không lặp root entity** rõ ràng trong JPQL portable, thường viết:
+To express **non-repeating root entity semantics** clearly in portable JPQL, usually write:
 
 ```jpql
 select distinct o
@@ -831,72 +831,72 @@ from SalesOrder o
 left join fetch o.lines
 ```
 
-### 10.1. DISTINCT không làm mất dòng OrderLine hợp lệ
+### 10.1. DISTINCT does not drop valid OrderLine rows
 
-`DISTINCT` của JPQL nhằm loại bỏ **kết quả root duplicate** theo biểu thức SELECT. Provider vẫn cần các SQL rows tương ứng để hydrate collection đầy đủ. Không nên hiểu rằng DISTINCT có thể cắt bỏ các dòng OrderLine hợp lệ rồi vẫn tạo đủ collection một cách thần kỳ.
+JPQL `DISTINCT` targets eliminating **duplicate root results** per the SELECT expression. The provider still needs the corresponding SQL rows to hydrate the complete collection. Do not think DISTINCT magically drops valid OrderLine rows while still building the full collection.
 
-Chi tiết cách provider đẩy DISTINCT xuống SQL và de-dup ở Java có thể khác nhau. Một số bản Hibernate hiện đại tự loại trùng các root trong kết quả fetch join, nhưng **không dùng chi tiết triển khai đó làm cơ sở áp đặt cho mọi JPA provider/version**.
+Details of how providers push DISTINCT to SQL vs. deduplicate in Java can vary. Certain modern Hibernate versions deduplicate roots in fetch-join results automatically, yet **do not treat that implementation detail as a rule imposed on every JPA provider/version**.
 
-### 10.2. DISTINCT không khắc phục tích số dòng của nhiều collection
+### 10.2. DISTINCT does not eliminate multi-collection row products
 
-Nếu query join hai collection có lần lượt 10 và 5 phần tử, SQL có thể tạo tới **10 × 5 = 50** dòng cho một root. `DISTINCT` có thể giúp kết quả root List không lặp nhưng không nhất thiết loại bỏ chi phí DB/network của 50 tổ hợp đó.
+If a query joins two collections of 10 and 5 elements respectively, SQL can produce up to **10 × 5 = 50** rows for one root. `DISTINCT` can keep the root List deduplicated, yet does not eliminate the DB/network cost of those 50 combinations.
 
-### 10.3. Đừng suy ra có bao nhiêu SQL rows từ result.size()
+### 10.3. Do not deduce SQL row counts from `result.size()`
 
-`List<SalesOrder>.size()` sau DISTINCT thể hiện số roots được trả về, **không phải số SQL rows đã truyền** và không phải số entity instances mọi loại được hydrate.
+`List<SalesOrder>.size()` after DISTINCT reflects the number of returned roots, **not the number of SQL rows transferred** and not the total entity instances of all types hydrated.
 
-Muốn đánh giá chi phí, quan sát SQL/row counts/execution plan hoặc metrics thích hợp, không chỉ nhìn `orders.size()`.
+To assess cost, inspect SQL/row counts/execution plans or appropriate metrics, not just `orders.size()`.
 
-## 11. Kích thước ResultSet: cách ước lượng rủi ro
+## 11. ResultSet size: how to estimate risk
 
-Giả sử tải 100 SalesOrder:
+Suppose loading 100 SalesOrders:
 
-- Mỗi Order có trung bình 8 OrderLine.
-- Câu query chỉ fetch `o.lines`.
-- Mỗi Order giữ nhiều cột có tổng độ rộng đáng kể.
+- Each Order averages 8 OrderLines.
+- The query fetches only `o.lines`.
+- Each Order holds many columns of substantial total width.
 
-Số joined rows có thể vào khoảng **800** nếu mọi Order có 8 lines. Các cột SalesOrder lặp lại 8 lần mỗi Order. Điều này có thể chấp nhận được hoặc quá lớn, tùy kích thước và use case.
+Joined rows will be around **800** if every Order has 8 lines. SalesOrder columns repeat 8 times per Order. This may be acceptable or too large depending on size and use case.
 
-So sánh hai kế hoạch:
+Compare two plans:
 
-**Kế hoạch A — một JOIN FETCH collection:**
+**Plan A — single collection JOIN FETCH:**
 
 ```text
 1 SQL
 ~800 joined rows
-Order columns lặp nhiều lần
+Order columns repeated many times
 Hydrate 100 Orders + 800 Lines
 ```
 
-**Kế hoạch B — hai truy vấn theo batch:**
+**Plan B — two batched queries:**
 
 ```text
 SQL #1: 100 Order rows
-SQL #2: 800 OrderLine rows với order_id IN (...)
-Order columns không bị lặp ở mỗi Line row
-Assembly/association handling bổ sung
+SQL #2: 800 OrderLine rows with order_id IN (...)
+Order columns not repeated on every Line row
+Additional assembly/association handling
 ```
 
-Hai câu SQL không nhất thiết chậm hơn một câu. Quyết định dựa trên:
+Two SQL statements are not necessarily slower than one. The decision depends on:
 
-- RTT tới database.
+- RTT to the database.
 - Row width.
-- Số children trung bình và cực đại.
-- Bộ nhớ heap và persistence context.
-- Filter/sort ở database.
-- Index và execution plan.
-- Khả năng provider batch fetch.
+- Average and maximum child counts.
+- Heap memory and persistence context.
+- Database filtering/sorting.
+- Indexes and execution plans.
+- Provider batch-fetch capabilities.
 
-Đó là lý do **kế hoạch tải** quan trọng hơn khẩu hiệu “càng ít câu SQL càng tốt”.
+That is why **fetch planning** matters more than slogans like "the fewer SQL statements, the better."
 
-## 12. Tải nhiều collection cùng lúc: Cartesian explosion
+## 12. Loading multiple collections at once: Cartesian explosion
 
-Giả sử SalesOrder có:
+Suppose SalesOrder has:
 
-- `lines` gồm 10 phần tử.
-- `comments` gồm 5 phần tử.
+- `lines` with 10 elements.
+- `comments` with 5 elements.
 
-Query giả định:
+Hypothetical query:
 
 ```jpql
 select distinct o
@@ -906,53 +906,53 @@ left join fetch o.comments
 where o.id = :id
 ```
 
-Nếu các association tồn tại trong entity, hai LEFT JOIN collections có thể tạo **10 × 5 = 50** SQL rows cho chỉ một Order.
+If both associations exist on the entity, two LEFT JOINed collections can generate **10 × 5 = 50** SQL rows for a single Order.
 
-Dù hai collections sau cùng có đúng 10 và 5 phần tử, provider vẫn phải đọc nhiều tổ hợp rows, loại trùng và dựng object graph.
+Even though the two collections end up with exactly 10 and 5 elements, the provider must read many row combinations, deduplicate, and assemble the object graph.
 
-### 12.1. Không chỉ là lỗi duplicate ở Java
+### 12.1. Not just a Java duplicate issue
 
-`DISTINCT` không làm mất chi phí:
+`DISTINCT` does not remove the cost:
 
 ```text
 SalesOrder
    |
-   +-- 10 OrderLine
+   +-- 10 OrderLines
    |
-   +-- 5 Comment
+   +-- 5 Comments
 
-JOIN cả hai collection
+JOIN both collections
    |
    v
-50 tổ hợp joined rows
+50 combined joined rows
    |
    v
-Hydrate collections + de-duplicate
+Hydrate collections + deduplicate
 ```
 
-Khi số lượng là 1.000 lines và 200 comments, tích số có thể rất lớn. Đây là một **chi phí kiến trúc**, không chỉ là vấn đề định dạng result list.
+When counts are 1,000 lines and 200 comments, the product becomes huge. This is an **architectural cost**, not merely a result-list formatting issue.
 
 ### 12.2. Hibernate MultipleBagFetchException
 
-Trong một số tình huống, Hibernate không cho fetch đồng thời nhiều **bag-valued associations** và có thể ném `MultipleBagFetchException`.
+In certain situations, Hibernate disallows concurrently fetching multiple **bag-valued associations** and can throw `MultipleBagFetchException`.
 
-Đây là **hành vi/exception của Hibernate**, không phải exception chung được mọi JPA provider yêu cầu. Nó xuất hiện do semantics của các bag collections và khả năng dựng collections chính xác từ joined rows.
+This is **Hibernate behavior/exception**, not a general exception required across all JPA providers. It stems from bag collection semantics and the ability to reconstruct collections accurately from joined rows.
 
-Không sửa bằng cách đổi `List` sang `Set` một cách máy móc chỉ để exception biến mất; cách đó có thể làm thay đổi domain semantics và **không giải quyết chi phí Cartesian product**.
+Do not mechanically fix it by changing `List` to `Set` just to make the exception vanish; that can alter domain semantics and **does not solve the Cartesian product cost**.
 
-### 12.3. Phương án tốt hơn
+### 12.3. Better alternatives
 
-- Fetch một collection quan trọng nhất bằng JOIN FETCH.
-- Tải collection khác bằng query riêng.
-- Dùng batch fetching hoặc `@Fetch(FetchMode.SUBSELECT)` nếu provider hỗ trợ và đã đo.
-- Dùng DTO với query phù hợp cho màn hình thay vì luôn xây cả entity graph.
-- Xem lại liệu UI có thực sự cần tất cả collections cùng lúc không.
+- Fetch the single most important collection with JOIN FETCH.
+- Load the other collection via a separate query.
+- Use batch fetching or `@Fetch(FetchMode.SUBSELECT)` if supported by the provider and measured.
+- Use DTOs with tailored queries for the screen instead of always constructing the entire entity graph.
+- Re-evaluate whether the UI truly needs all collections at the same time.
 
-Nếu một API muốn hiển thị **tổng số comments**, không cần fetch toàn bộ Comment entities; có thể SELECT một aggregate `COUNT` vào DTO.
+If an API wants to display the **total comment count**, there is no need to fetch all Comment entities; SELECT an aggregate `COUNT` into a DTO.
 
-## 13. Phân trang và collection JOIN FETCH: bẫy quan trọng
+## 13. Pagination and collection JOIN FETCH: a critical trap
 
-Một API danh sách 20 đơn mỗi trang:
+A list API returning 20 orders per page:
 
 ```java
 List<SalesOrder> page = em.createQuery(
@@ -971,39 +971,39 @@ List<SalesOrder> page = em.createQuery(
 .getResultList();
 ```
 
-Truy vấn này **có rủi ro cao**.
+This query **is high risk**.
 
-### 13.1. Tại sao?
+### 13.1. Why?
 
-SQL JOIN tạo nhiều rows trên một Order. Nếu database áp `LIMIT 20` trực tiếp lên joined rows:
+The SQL JOIN generates multiple rows per Order. If the database applies `LIMIT 20` directly to the joined rows:
 
-- Một Order có 30 lines có thể chiếm phần lớn trang.
-- Collection của Order có thể chỉ được lấy một phần.
-- Số Order duy nhất trên trang có thể nhỏ hơn 20.
+- One Order with 30 lines could consume most of the page.
+- An Order's collection might be fetched only partially.
+- The number of distinct Orders on the page could be fewer than 20.
 
-JPA provider không được coi một collection nạp dở là kết quả fetch hoàn chỉnh hợp lệ theo ý định. Một số provider có thể **phân trang trong memory** sau khi đọc nhiều rows, cảnh báo hoặc từ chối tùy cấu hình.
+A JPA provider must not treat a partially loaded collection as a valid complete fetch result as intended. Some providers may **paginate in memory** after reading many rows, log a warning, or reject it depending on configuration.
 
-**Không mặc định `setMaxResults(20)` + collection JOIN FETCH đồng nghĩa 20 root entities với graph đầy đủ được giới hạn hiệu quả tại database.**
+**Do not assume `setMaxResults(20)` + collection JOIN FETCH means 20 root entities with full graphs are efficiently limited at the database.**
 
-### 13.2. Hậu quả thực tế
+### 13.2. Practical consequences
 
-- Query kéo lượng dữ liệu lớn về app.
-- Performance tăng nhanh khi số OrderLine lớn.
-- Phân trang sai kỳ vọng hoặc bị chặn.
-- Sorting/pagination khó dự đoán khi JOIN nhiều collections.
-- Count query của framework có thể bị lỗi nếu vô tình mang `FETCH` vào.
+- Queries pull massive data into the app.
+- Performance degrades rapidly as OrderLine counts grow.
+- Pagination yields unexpected results or gets blocked.
+- Sorting/pagination becomes unpredictable when JOINing multiple collections.
+- Framework count queries can fail if `FETCH` is accidentally carried over.
 
-### 13.3. Giải pháp phổ biến: hai bước
+### 13.3. Common solution: two steps
 
-**Bước 1:** Lấy trang **ID của root entity** theo điều kiện và sort ổn định, không fetch collection.
+**Step 1:** Fetch a page of **root entity IDs** using stable filters and sorting, without fetching collections.
 
-**Bước 2:** Lấy những root entities đã chọn và collection bằng JOIN FETCH, chỉ cho tập IDs của trang.
+**Step 2:** Fetch those selected root entities and their collection with JOIN FETCH, strictly for the page's ID set.
 
-Chi tiết ở phần tiếp theo.
+Details follow in the next section.
 
-## 14. Phân trang hai bước: IDs trước, fetch sau
+## 14. Two-step pagination: IDs first, fetch afterward
 
-Một ví dụ đầy đủ:
+A complete example:
 
 ```java
 public List<SalesOrder> findOrderPageWithLines(
@@ -1016,7 +1016,7 @@ public List<SalesOrder> findOrderPageWithLines(
     int safeOffset = Math.max(offset, 0);
     int safeSize = Math.min(Math.max(pageSize, 1), 100);
 
-    // Bước 1: Phân trang root IDs, chưa fetch collection.
+    // Step 1: Paginate root IDs without fetching collections.
     List<Long> ids = em.createQuery(
         """
         select o.id
@@ -1037,7 +1037,7 @@ public List<SalesOrder> findOrderPageWithLines(
         return List.of();
     }
 
-    // Bước 2: Fetch đầy đủ collection cho roots thuộc trang.
+    // Step 2: Fetch full collection for roots on the page.
     List<SalesOrder> fetched = em.createQuery(
         """
         select distinct o
@@ -1054,7 +1054,7 @@ public List<SalesOrder> findOrderPageWithLines(
     .setParameter("status", status)
     .getResultList();
 
-    // IN (...) không bảo đảm cùng thứ tự với List ids.
+    // IN (...) does not guarantee the same order as the ids List.
     Map<Long, SalesOrder> byId = fetched.stream()
         .collect(Collectors.toMap(
             SalesOrder::getId,
@@ -1068,7 +1068,7 @@ public List<SalesOrder> findOrderPageWithLines(
 }
 ```
 
-Các imports Java ngoài JPA:
+Java imports beyond JPA:
 
 ```java
 import java.util.List;
@@ -1078,23 +1078,23 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 ```
 
-Đây là mô hình phân trang theo **root entity**, không phải theo joined SQL rows.
+This pattern paginates by **root entity**, not by joined SQL rows.
 
-### 14.1. Vì sao bước 2 có thể trả thứ tự khác?
+### 14.1. Why can step 2 return a different order?
 
-`WHERE o.id IN :ids` chỉ giới hạn tập Order, không cam kết thứ tự bằng danh sách ID đầu vào. Ngay cả khi `ids` là `[103, 101, 102]`, database có thể trả `[101, 102, 103]`.
+`WHERE o.id IN :ids` only restricts the set of Orders; it does not promise ordering matching the input ID list. Even if `ids` is `[103, 101, 102]`, the database may return `[101, 102, 103]`.
 
-Dùng `Map` và sắp lại theo `ids` giúp giữ đúng thứ tự trang đã xác định ở bước 1.
+Using a `Map` and re-sorting by `ids` preserves the exact page order determined in step 1.
 
-### 14.2. Cần xử lý trạng thái thay đổi giữa hai bước
+### 14.2. Handling state changes between the two steps
 
-Nếu một Order đổi status hoặc bị xóa sau bước 1 nhưng trước bước 2, tập `fetched` có thể thiếu phần tử. Mẫu trên chọn lọc theo cả tenant và status ở bước 2, bảo vệ scope nhưng có thể trả trang thiếu phần tử.
+If an Order changes status or is deleted after step 1 but before step 2, `fetched` may have fewer elements. The pattern above filters by both tenant and status in step 2, protecting scope yet potentially returning an incomplete page.
 
-Nếu cần **snapshot nhất quán** giữa hai query, phải xác định transaction isolation/locking phù hợp. Không coi hai query liên tiếp mặc định nhìn thấy cùng một snapshot trên mọi database.
+If a **consistent snapshot** across both queries is required, specify suitable transaction isolation/locking. Do not assume two consecutive queries see the exact same snapshot by default across every database.
 
-### 14.3. Thêm Customer nếu use case cần
+### 14.3. Adding Customer if the use case needs it
 
-Có thể kết hợp fetch một to-one và một collection:
+You can combine fetching one to-one and one collection:
 
 ```jpql
 select distinct o
@@ -1105,11 +1105,11 @@ where o.id in :ids
   and o.tenantId = :tenant
 ```
 
-Cách này vẫn có row multiplication theo `lines`, nhưng chỉ cho root IDs của trang. Nên thử trên dữ liệu có collection lớn vì pageSize nhỏ không bảo đảm số joined rows nhỏ nếu mỗi Order có rất nhiều Lines.
+This still multiplies rows by `lines`, yet only for the page's root IDs. Test on data with large collections because a small `pageSize` does not guarantee small joined rows if each Order has huge numbers of Lines.
 
-### 14.4. Không chỉ cần query trang mà còn cần query total count
+### 14.4. Besides the page query, you also need a total count query
 
-Một API `Page<SalesOrder>` thường cần tổng số Orders phù hợp:
+A `Page<SalesOrder>` API usually needs the total count of matching Orders:
 
 ```jpql
 select count(o)
@@ -1118,11 +1118,11 @@ where o.tenantId = :tenant
   and o.status = :status
 ```
 
-Count query **không chứa JOIN FETCH**. Việc ghép `JOIN FETCH` vào count query là lỗi phổ biến vì owner entity không được select.
+The count query **must not contain JOIN FETCH**. Putting `JOIN FETCH` into a count query is a common error because the owner entity is not selected.
 
-## 15. Truy vấn COUNT không dùng JOIN FETCH
+## 15. COUNT queries must not use JOIN FETCH
 
-Sai về ý định:
+Incorrect intent:
 
 ```jpql
 select count(o)
@@ -1130,9 +1130,9 @@ from SalesOrder o
 left join fetch o.lines
 ```
 
-`COUNT(o)` trả scalar `Long`, không trả `SalesOrder` owner của fetch association. Theo JPQL portable, fetch join không được sử dụng khi **entity owner không xuất hiện trong result**.
+`COUNT(o)` returns a scalar `Long`, not the `SalesOrder` owner of the fetched association. Under portable JPQL, fetch joins cannot be used when **the owner entity does not appear in the result**.
 
-Đúng:
+Correct:
 
 ```jpql
 select count(o)
@@ -1140,7 +1140,7 @@ from SalesOrder o
 where o.tenantId = :tenant
 ```
 
-Nếu query có điều kiện child:
+If the query has child conditions:
 
 ```jpql
 select count(distinct o)
@@ -1150,7 +1150,7 @@ where l.productSku = :sku
   and o.tenantId = :tenant
 ```
 
-hoặc dùng EXISTS:
+or using EXISTS:
 
 ```jpql
 select count(o)
@@ -1164,17 +1164,17 @@ where o.tenantId = :tenant
   )
 ```
 
-Cách `EXISTS` tránh nhân bản root trong nguồn tính COUNT khi một Order có nhiều lines trùng SKU.
+`EXISTS` avoids duplicating the root in the COUNT input when an Order has multiple lines with the same SKU.
 
-### 15.1. Đừng tính page count theo số joined rows
+### 15.1. Do not compute page counts from joined row counts
 
-`COUNT(o)` sau `JOIN o.lines l` có thể đếm mỗi Order nhiều lần nếu nó có nhiều lines. Nếu muốn đếm Orders duy nhất, dùng `COUNT(DISTINCT o)` hoặc `EXISTS` tùy ngữ nghĩa.
+`COUNT(o)` after `JOIN o.lines l` can count each Order multiple times if it has multiple lines. To count unique Orders, use `COUNT(DISTINCT o)` or `EXISTS` per semantics.
 
-### 15.2. Với Spring Data Pageable
+### 15.2. With Spring Data Pageable
 
-Spring Data JPA có thể tự xây count query từ repository `@Query`. Nếu query chính chứa `JOIN FETCH`, việc tạo count query tự động có thể không phù hợp hoặc gây lỗi.
+Spring Data JPA can automatically derive a count query from a repository `@Query`. If the main query contains `JOIN FETCH`, auto-generating the count query may be inappropriate or fail.
 
-Có thể khai báo count query riêng:
+You can declare a separate `countQuery`:
 
 ```java
 @Query(
@@ -1197,15 +1197,15 @@ Page<SalesOrder> findOrdersWithCustomer(
 );
 ```
 
-Mẫu trên dùng **to-one fetch** (`customer`), không fetch collection; dễ kết hợp phân trang hơn. `@Query`, `Page`, `Pageable` thuộc Spring Data, không phải API Jakarta Persistence chuẩn.
+This pattern uses a **to-one fetch** (`customer`), not a collection fetch; it combines cleanly with pagination. `@Query`, `Page`, and `Pageable` belong to Spring Data, not the standard Jakarta Persistence API.
 
-**Không tự áp dụng mẫu repository pageable này cho collection JOIN FETCH** mà không giải quyết vấn đề joined rows/phân trang đã phân tích ở trên.
+**Do not blindly apply this pageable repository pattern to a collection JOIN FETCH** without solving the joined-rows/pagination issues analyzed earlier.
 
-## 16. Owner phải được chọn: giới hạn quan trọng của JPQL fetch join
+## 16. The owner must be selected: a key JPQL fetch-join limit
 
-Trong JPQL portable, association được fetch phải thuộc về entity có mặt trong kết quả SELECT.
+In portable JPQL, the fetched association must belong to an entity present in the SELECT result.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```jpql
 select o
@@ -1213,7 +1213,7 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-Ví dụ không phù hợp:
+Invalid/unsuitable example:
 
 ```jpql
 select o.id
@@ -1221,9 +1221,9 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-Ở ví dụ sau, SELECT chỉ trả `Long` ID, **không trả Order entity owner**. Không có Order instance trong result để dùng association được fetch theo đúng nghĩa.
+In the latter example, SELECT returns only the `Long` ID, **not the Order owner entity**. There is no Order instance in the result to hold the fetched association meaningfully.
 
-Tương tự, không nên:
+Similarly, avoid:
 
 ```jpql
 select new com.example.shop.dto.OrderRow(
@@ -1233,11 +1233,11 @@ from SalesOrder o
 join fetch o.lines
 ```
 
-vì SELECT trả DTO, không trả owner `SalesOrder`.
+because SELECT returns a DTO, not the `SalesOrder` owner.
 
-### 16.1. DTO thì JOIN thông thường, không JOIN FETCH
+### 16.1. For DTOs, use regular JOIN, not JOIN FETCH
 
-Nếu DTO cần tên Customer:
+If the DTO needs Customer name:
 
 ```java
 public record OrderRow(
@@ -1260,15 +1260,15 @@ join o.customer c
 where o.tenantId = :tenant
 ```
 
-DTO projection chọn đúng fields, không cần JPA hydrate Customer association vào Order managed. Đây thường là giải pháp rất phù hợp cho bảng danh sách chỉ đọc.
+DTO projections select the exact fields needed without requiring JPA to hydrate the Customer association into a managed Order. This is often an ideal fit for read-only list tables.
 
-### 16.2. Không dùng fetch join để chuyển một entity thành tuple
+### 16.2. Do not use fetch join to turn an entity into a tuple
 
-`JOIN FETCH` không có nhiệm vụ trả row dạng `[Order, Customer]`. Nếu cần tuple/DTO có hai đối tượng hoặc fields, viết SELECT và JOIN bình thường với kiểu kết quả tương ứng.
+`JOIN FETCH` is not meant to return `[Order, Customer]` rows. If you need a tuple/DTO containing two objects or fields, write a normal SELECT and regular JOIN with the corresponding return type.
 
-## 17. Fetch join không có alias trong JPQL chuẩn
+## 17. Fetch joins have no alias in standard JPQL
 
-JOIN thường có alias:
+Regular JOINs have aliases:
 
 ```jpql
 select o
@@ -1277,7 +1277,7 @@ join o.lines l
 where l.productSku = :sku
 ```
 
-Nhưng với fetch join portable:
+Yet with portable fetch joins:
 
 ```jpql
 select distinct o
@@ -1285,40 +1285,40 @@ from SalesOrder o
 left join fetch o.lines
 ```
 
-**Không gắn identification variable cho association được fetch** theo ngữ pháp JPQL chuẩn. Một số provider (như Hibernate trong các ngữ cảnh/version nhất định) cho phép biến thể:
+**Do not assign an identification variable to the fetched association** under standard JPQL grammar. Some providers (such as Hibernate in certain contexts/versions) allow variants like:
 
 ```jpql
--- Provider extension, không nên coi là JPQL portable.
+-- Provider extension; do not treat as portable JPQL.
 select distinct o
 from SalesOrder o
 left join fetch o.lines l
 where l.productSku = :sku
 ```
 
-Ngay cả khi parser cho phép alias, query này còn có vấn đề **lọc collection được fetch** mà phần sau sẽ giải thích.
+Even when the parser permits an alias, this query still has the **filtering a fetched collection** problem explained next.
 
-### 17.1. Vì sao hạn chế alias có ý nghĩa?
+### 17.1. Why does restricting aliases make sense?
 
-Fetch join có mục đích **tải association**, không tạo một nguồn dữ liệu có thể tùy ý định danh để lọc ra một tập con rồi gán tập con ấy cho collection managed. Việc dùng alias vào WHERE có thể làm collection trông như đã được tải đủ trong khi thực tế chỉ có những children thỏa filter.
+A fetch join's purpose is **loading the association**, not creating an arbitrarily addressable data source to filter down to a subset and attach that subset to a managed collection. Using an alias in `WHERE` can make the collection look fully loaded when in fact only children matching the filter were fetched.
 
-### 17.2. Không dùng ON với fetch join theo JPQL portable
+### 17.2. Do not use ON with fetch joins in portable JPQL
 
-Ví dụ:
+Example:
 
 ```jpql
--- Không coi đây là JPQL portable:
+-- Do not treat this as portable JPQL:
 select distinct o
 from SalesOrder o
 left join fetch o.lines l on l.productSku = :sku
 ```
 
-Fetch join chuẩn không khai báo identification variable hoặc join condition tùy ý như JOIN thường. Một số provider có cú pháp extension, nhưng dễ dẫn đến **partial collection** hoặc hành vi không được JPA bảo đảm.
+Standard fetch joins do not declare identification variables or arbitrary join conditions like regular JOINs. Some providers offer extension syntax, which easily leads to **partial collections** or behavior unguaranteed by JPA.
 
-Nếu cần chỉ tải children thỏa predicate, hãy dùng projection/association query riêng thay vì cố “lọc fetch” theo cú pháp không chuẩn.
+If you only need to load children matching a predicate, use a separate projection/association query instead of trying to "filter-fetch" with non-standard syntax.
 
-## 18. Không fetch collection một phần bằng WHERE một cách vô thức
+## 18. Do not unwittingly fetch a partial collection with WHERE
 
-Giả sử Order#101 có hai lines:
+Suppose Order#101 has two lines:
 
 ```text
 Order#101
@@ -1326,9 +1326,9 @@ Order#101
   └── PEN-02
 ```
 
-Nghiệp vụ muốn **tìm những Orders có ít nhất một line SKU BOOK-01**, rồi vẫn hiển thị **tất cả lines** của mỗi Order.
+Business logic wants to **find Orders containing at least one line with SKU BOOK-01**, and still display **all lines** of each Order.
 
-Một cách viết nguy hiểm (dựa vào alias fetch join extension):
+A dangerous query (relying on a fetch-join alias extension):
 
 ```jpql
 select distinct o
@@ -1337,21 +1337,21 @@ join fetch o.lines l
 where l.productSku = :sku
 ```
 
-Nếu provider chấp nhận, ResultSet có thể chỉ chứa BOOK-01. Khi ấy `o.lines` có nguy cơ bị coi là collection đã được nạp nhưng **thiếu PEN-02**.
+If the provider accepts it, the ResultSet may contain only BOOK-01. Then `o.lines` risks being treated as an initialized collection that is **missing PEN-02**.
 
-Hậu quả có thể rất nghiêm trọng:
+Consequences can be severe:
 
-- UI hiển thị thiếu dòng hàng.
-- Tính tổng số lượng/số tiền từ collection sai.
-- Code nghiệp vụ tin collection đã đầy đủ.
-- Persistence context có trạng thái collection không phản ánh toàn bộ association.
-- Việc thay đổi collection sau đó có thể gây tác động không mong muốn tùy mapping/provider.
+- UI displays missing order lines.
+- Totals of quantities/amounts computed from the collection are wrong.
+- Business code assumes the collection is complete.
+- The persistence context holds collection state that does not reflect the full association.
+- Subsequent mutations to the collection can cause unintended side effects depending on mapping/provider.
 
-**Đừng dùng fetched association như một collection bị lọc** nếu mục tiêu là quản lý entity graph đầy đủ.
+**Do not use a fetched association as a filtered collection** when the goal is managing the full entity graph.
 
-### 18.1. Giải pháp: EXISTS lọc root, FETCH toàn bộ collection
+### 18.1. Solution: EXISTS filters the root, FETCH loads the full collection
 
-JPQL portable:
+Portable JPQL:
 
 ```jpql
 select distinct o
@@ -1366,17 +1366,17 @@ where o.tenantId = :tenant
   )
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Subquery `EXISTS` quyết định **Order nào đủ điều kiện**.
-2. `LEFT JOIN FETCH o.lines` tải **toàn bộ OrderLine association** của từng Order được chọn.
-3. Không dùng filter `productSku` trực tiếp lên fetched rows.
+1. The `EXISTS` subquery decides **which Orders qualify**.
+2. `LEFT JOIN FETCH o.lines` loads the **complete OrderLine association** for each selected Order.
+3. No `productSku` filter is applied directly to the fetched rows.
 
-Nếu Order có ba lines trong đó hai lines cùng SKU BOOK-01, EXISTS vẫn chỉ quyết định Order có match, không nhân bản root theo số lines matching bên trong subquery.
+If an Order has three lines where two share SKU BOOK-01, `EXISTS` still only checks whether the Order matches, without multiplying roots by matching lines inside the subquery.
 
-### 18.2. Nếu chỉ cần những lines khớp SKU
+### 18.2. If only the lines matching the SKU are needed
 
-Khi use case thực sự cần **danh sách các OrderLine khớp điều kiện**, truy vấn trực tiếp `OrderLine`:
+When the use case genuinely needs the **list of matching OrderLines**, query `OrderLine` directly:
 
 ```jpql
 select l
@@ -1385,13 +1385,13 @@ join fetch l.order
 where l.productSku = :sku
 ```
 
-Hoặc dùng DTO projection từ `OrderLine` với fields cần hiển thị.
+Or use a DTO projection from `OrderLine` with the fields to display.
 
-Không ép collection `SalesOrder.lines` managed trở thành tập con “đã fetch đầy đủ” chỉ để phục vụ một màn hình tìm kiếm.
+Do not force a managed `SalesOrder.lines` collection to become a "fully fetched" subset just to serve a search screen.
 
-### 18.3. Nếu chỉ cần biết có SKU đó
+### 18.3. If you only need to know whether that SKU exists
 
-Không cần fetch bất kỳ collection nào:
+No collection fetch is needed at all:
 
 ```jpql
 select o
@@ -1404,11 +1404,11 @@ where exists (
 )
 ```
 
-Use case không đọc `lines` thì fetch thêm toàn bộ lines chỉ làm tăng chi phí.
+If the use case never reads `lines`, fetching all lines only adds cost.
 
-## 19. N+1 và thời điểm truy cập Lazy association
+## 19. N+1 and when lazy associations are accessed
 
-Ví dụ service:
+Service example:
 
 ```java
 @Transactional(readOnly = true)
@@ -1432,37 +1432,37 @@ public List<OrderDetailDto> getOrderDetails(String tenantId) {
 }
 ```
 
-Ở đây `@Transactional(readOnly = true)` là Spring annotation; nó giữ transaction/persistence context phù hợp cho use case đọc và ánh xạ DTO bên trong service. Class `OrderDetailDto` là DTO do dự án định nghĩa.
+Here `@Transactional(readOnly = true)` is a Spring annotation; it keeps an appropriate transaction/persistence context for the read use case and DTO mapping inside the service. Class `OrderDetailDto` is a project-defined DTO.
 
-### 19.1. Vì sao chuyển DTO ngay trong service thường hữu ích?
+### 19.1. Why is converting to a DTO inside the service usually beneficial?
 
-Nếu service trả entity trực tiếp ra REST controller và JSON serializer tự động duyệt association:
+If the service returns entities directly to a REST controller and the JSON serializer automatically traverses associations:
 
-- Serializer có thể truy cập lazy collection ngoài transaction.
-- Có thể gặp `LazyInitializationException` trong Hibernate hoặc lỗi truy cập association đã detached theo provider.
-- Nếu session còn mở, serializer có thể vô tình phát sinh N+1.
-- Entity graph sâu có thể làm serialization đệ quy/vòng lặp.
-- Không kiểm soát được trường nào bị lộ ra ngoài API.
+- The serializer may access lazy collections outside the transaction.
+- You may hit `LazyInitializationException` in Hibernate or detached association access errors depending on provider.
+- If the session stays open, the serializer can accidentally trigger N+1.
+- Deep entity graphs can cause recursive/cyclic serialization.
+- There is no control over which fields leak outside the API.
 
-Đổi sang DTO có các fields được phép, được xây trong transaction, giúp xác định rõ dữ liệu cần fetch và ranh giới serialization.
+Converting to a DTO containing allowed fields, constructed inside the transaction, clarifies what data must be fetched and enforces the serialization boundary.
 
-### 19.2. JOIN FETCH không phải lý do mở session xuyên suốt request
+### 19.2. JOIN FETCH is not a reason to keep sessions open across requests
 
-Một số ứng dụng dùng Open Session in View (OSIV) để lazy load trong view layer. OSIV có thể che N+1 vì query bổ sung chạy khi serializer/render view truy cập association.
+Some applications use Open Session in View (OSIV) to lazy-load in the view layer. OSIV can hide N+1 because extra queries fire when the serializer/view renderer touches associations.
 
-Nên thiết kế **fetch plan ở service/repository theo use case** thay vì dựa vào OSIV để “đụng đâu tải đó”. Nếu dự án có OSIV, cần đo query ở cả giai đoạn view serialization.
+Design **per-use-case fetch plans in the service/repository** instead of relying on OSIV to "load whatever gets touched." If a project uses OSIV, measure queries during view serialization too.
 
-### 19.3. Tải association trước khi detach
+### 19.3. Loading associations before detaching
 
-Sau khi EntityManager đóng, một entity detached không thể giả định sẽ lazy load những association chưa khởi tạo. `JOIN FETCH` giúp những association **được yêu cầu fetch và thực sự đã tải** có dữ liệu sẵn cho việc đọc phù hợp, nhưng không đảm bảo mọi quan hệ sâu hơn đã được tải.
+Once the EntityManager closes, a detached entity cannot be expected to lazy-load uninitialized associations. `JOIN FETCH` ensures associations **requested to be fetched and actually loaded** have data available for appropriate reads, yet does not guarantee deeper relationships are loaded.
 
-Ví dụ fetch `o.customer` không tự đảm bảo `o.customer.orders` cũng sẵn sàng.
+For example, fetching `o.customer` does not automatically make `o.customer.orders` ready.
 
-## 20. Persistence context và identity map khi JOIN FETCH
+## 20. Persistence context and identity map with JOIN FETCH
 
-`JOIN FETCH` vẫn làm việc trong hệ thống quản lý entity của JPA.
+`JOIN FETCH` still operates inside JPA's entity management system.
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder first = em.find(SalesOrder.class, orderId);
@@ -1480,50 +1480,50 @@ SalesOrder second = em.createQuery(
 .getSingleResult();
 ```
 
-Nếu cùng EntityManager/persistence context quản lý cùng persistent identity, `first` và `second` thông thường tham chiếu tới **cùng một managed SalesOrder instance**. `JOIN FETCH` không tạo một bản snapshot detached độc lập chỉ vì query có JOIN.
+If the same EntityManager/persistence context manages the same persistent identity, `first` and `second` normally reference the **exact same managed `SalesOrder` instance**. `JOIN FETCH` does not create an independent detached snapshot just because the query has a JOIN.
 
-### 20.1. JOIN FETCH không tự refresh toàn bộ state đã loaded
+### 20.1. JOIN FETCH does not automatically refresh already-loaded state
 
-Nếu SalesOrder/Customer đã được quản lý trong context với state cũ, một query mới không mặc định ghi đè mọi thuộc tính đã có như lệnh `EntityManager.refresh`.
+If `SalesOrder`/`Customer` is already managed in the context with older state, a new query does not by default overwrite already-loaded attributes like `EntityManager.refresh` does.
 
-Khi cần dữ liệu mới tuyệt đối theo transaction semantics:
+When strictly fresh data per transaction semantics is required:
 
-- Xem mức isolation.
-- Xác định có pending local changes không.
-- Cân nhắc `refresh` nếu thật sự muốn overwrite state bằng dữ liệu database.
-- Hoặc dùng context/transaction mới khi phù hợp.
-- Không dùng `clear` tùy tiện khi còn thay đổi chưa flush.
+- Check isolation level.
+- Check whether pending local changes exist.
+- Consider `refresh` if you truly want to overwrite state with database data.
+- Or use a fresh context/transaction when appropriate.
+- Do not call `clear` casually when unflushed changes exist.
 
-**Fetch plan và data freshness là hai vấn đề khác nhau.**
+**Fetch plans and data freshness are two separate concerns.**
 
-### 20.2. Fetch join không làm entity read-only tự động
+### 20.2. Fetch joins do not make entities automatically read-only
 
-Entity được load từ JPQL fetch join vẫn là managed entity theo persistence context. Nếu thay đổi persistent attributes trong transaction ghi, JPA có thể dirty-check và flush như bình thường.
+An entity loaded by a JPQL fetch join remains a managed entity in the persistence context. If persistent attributes are modified in a write transaction, JPA can dirty-check and flush as usual.
 
-Nếu use case chỉ hiển thị dữ liệu, DTO projection hoặc chính sách read-only/transaction rõ ràng giúp giới hạn side effects.
+If the use case is display-only, DTO projections or clear read-only/transaction policies help limit side effects.
 
-### 20.3. First-level và second-level cache
+### 20.3. First-level and second-level caches
 
-Một query JOIN FETCH thường liên quan SQL để lấy associations, nhưng số truy vấn cụ thể có thể ảnh hưởng bởi cache, provider và context. Không suy diễn rằng cứ có JOIN FETCH thì **đúng một SQL** trong mọi trường hợp, đặc biệt khi graph còn những association EAGER khác hoặc provider thực hiện query bổ sung.
+A `JOIN FETCH` query typically involves SQL to load associations, yet exact query counts can be influenced by caching, provider, and context. Do not deduce that having `JOIN FETCH` guarantees **strictly one SQL statement** in all cases, especially when the graph has other EAGER relations or the provider runs extra queries.
 
-Quan sát SQL thực tế với dữ liệu/hệ thống đang chạy.
+Observe actual SQL against live data/systems.
 
-## 21. FetchType.LAZY/EAGER và JOIN FETCH: không phải hai khái niệm đối lập
+## 21. FetchType.LAZY/EAGER and JOIN FETCH: not opposing concepts
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
-> Đã có `fetch = FetchType.LAZY` thì không thể JOIN FETCH.
+> Once `fetch = FetchType.LAZY` is set, you cannot use JOIN FETCH.
 
-**Sai.** Mapping LAZY là chiến lược mặc định cho association; query JOIN FETCH thể hiện rằng **trong use case cụ thể này** cần nạp association.
+**False.** A LAZY mapping is the default strategy for the association; a `JOIN FETCH` query declares that **in this specific use case**, loading the association is needed.
 
-Ví dụ:
+For example:
 
 ```java
 @OneToMany(fetch = FetchType.LAZY, mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-và:
+and:
 
 ```jpql
 select distinct o
@@ -1532,40 +1532,40 @@ left join fetch o.lines
 where o.id = :id
 ```
 
-là một kết hợp hợp lý.
+form a sound combination.
 
-### 21.1. Vì sao không bật EAGER khắp nơi?
+### 21.1. Why not enable EAGER everywhere?
 
-Nếu cấu hình:
+If configured as:
 
 ```java
 @OneToMany(fetch = FetchType.EAGER, mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-mọi thao tác tải SalesOrder có thể phải đảm bảo lines được tải theo eager semantics, ngay cả khi use case chỉ cần ID/status. Provider có thể dùng JOIN hoặc SELECT bổ sung.
+every operation loading SalesOrder may have to ensure `lines` are loaded per eager semantics, even when the use case needs only ID/status. The provider may use JOINs or additional SELECTs.
 
-Hệ quả tiềm ẩn:
+Potential consequences:
 
-- Fetch thừa dữ liệu.
-- Tăng số SQL statements hoặc tăng row width.
-- N+1 với eager to-one/to-many được provider xử lý bằng secondary selects trong một số truy vấn.
-- Khó tối ưu truy vấn theo từng màn hình.
-- Pagination/filter phức tạp.
+- Over-fetching unused data.
+- More SQL statements or wider rows.
+- N+1 on eager to-one/to-many handled by the provider via secondary selects in certain queries.
+- Hard to optimize queries per screen.
+- Complex pagination/filtering.
 
-Đặt LAZY ở các association thích hợp rồi dùng query-specific fetch plan thường cho quyền kiểm soát tốt hơn.
+Putting LAZY on appropriate associations and using query-specific fetch plans generally gives much better control.
 
-### 21.2. EAGER mặc định ở to-one
+### 21.2. Default EAGER on to-one
 
-JPA mặc định `FetchType.EAGER` cho `@ManyToOne` và `@OneToOne` nếu không khai báo. Vì vậy, để thiết kế to-one tải khi cần, nên cân nhắc cấu hình LAZY tường minh nếu mô hình/provider đáp ứng nhu cầu.
+JPA defaults `@ManyToOne` and `@OneToOne` to `FetchType.EAGER` when omitted. Thus, to design to-one relationships to load on demand, consider explicitly configuring LAZY if the model and provider support your needs.
 
-`FetchType.LAZY` có thể chỉ là hint trong một số ngữ cảnh/provider, đặc biệt với một số cấu trúc `@OneToOne`. Việc mọi to-one đều lazy chính xác không phải điều có thể đảm bảo chỉ bằng annotation trong mọi stack; cần kiểm tra thực tế.
+`FetchType.LAZY` may only be a hint in some contexts/providers, especially with certain `@OneToOne` structures. Precise laziness on every to-one cannot be guaranteed by annotations alone across every stack; verify empirically.
 
-## 22. EntityGraph là giải pháp thay thế cho query-specific fetch plan
+## 22. EntityGraph as an alternative for query-specific fetch plans
 
-JPA có **EntityGraph** để khai báo association cần tải mà không nhất thiết viết `JOIN FETCH` trong JPQL.
+JPA provides **`EntityGraph`** to declare associations needing loading without necessarily writing `JOIN FETCH` inside JPQL.
 
-Ví dụ dynamic graph:
+Dynamic graph example:
 
 ```java
 EntityGraph<SalesOrder> graph =
@@ -1586,30 +1586,30 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-EntityGraph cho phép tách một phần **fetch shape** khỏi JPQL predicate.
+`EntityGraph` lets you separate part of the **fetch shape** from the JPQL predicate.
 
-### 22.1. EntityGraph không đồng nghĩa SQL JOIN
+### 22.1. EntityGraph does not equal SQL JOIN
 
-**Quan trọng:** EntityGraph là chỉ dẫn về những attributes cần tải; provider có thể dùng:
+**Important:** `EntityGraph` is a directive on which attributes need loading; the provider can use:
 
 - SQL joins.
 - Secondary selects.
 - Batch fetching.
-- Các chiến lược riêng khác đáp ứng yêu cầu fetch semantics.
+- Other proprietary strategies satisfying fetch semantics.
 
-Không nên nhận xét rằng “`@EntityGraph` luôn tương đương một `JOIN FETCH` trong SQL”.
+Do not state that "`@EntityGraph` is always equivalent to an SQL `JOIN FETCH`."
 
-### 22.2. Khi nào EntityGraph hữu ích?
+### 22.2. When is EntityGraph useful?
 
-- Một query JPQL có nhiều biến thể fetch plan.
-- Service cần fetch associations theo use case mà không muốn sửa cú pháp JPQL.
-- Cần khai báo graph tái sử dụng bằng named entity graph.
-- Repository framework hỗ trợ EntityGraph thuận tiện.
-- Muốn fetch subgraph có cấu trúc rõ.
+- One JPQL query has multiple fetch-plan variants.
+- A service needs to fetch associations per use case without rewriting JPQL syntax.
+- You need reusable graphs declared as named entity graphs.
+- Repository frameworks provide convenient EntityGraph support.
+- You want to fetch structured subgraphs cleanly.
 
 ### 22.3. Named entity graph
 
-Có thể khai báo trên entity:
+Can be declared on the entity:
 
 ```java
 @NamedEntityGraph(
@@ -1624,7 +1624,7 @@ public class SalesOrder {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 EntityGraph<?> graph =
@@ -1643,24 +1643,24 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Đoạn annotation là minh họa **thêm vào entity SalesOrder đã có**, không tạo thêm một class trùng tên trong source thực tế.
+The annotation snippet illustrates **adding to the existing `SalesOrder` entity**, not creating a second identically named class in real source code.
 
-### 22.4. fetchgraph và loadgraph
+### 22.4. fetchgraph and loadgraph
 
-JPA có hai hints phổ biến:
+JPA has two common hints:
 
 - `jakarta.persistence.fetchgraph`.
 - `jakarta.persistence.loadgraph`.
 
-Chúng ảnh hưởng cách provider diễn giải graph và những attributes không được chỉ định, theo semantics của Jakarta Persistence và provider. Tuy nhiên, **đừng mặc định một graph nhỏ loại bỏ mọi truy vấn khác**: mapping EAGER, provider behavior, entity inheritance và association được truy cập sau đó vẫn cần quan sát.
+They affect how the provider interprets the graph and unspecified attributes per Jakarta Persistence and provider semantics. However, **do not assume a small graph eliminates every other query**: EAGER mappings, provider behavior, entity inheritance, and subsequent association accesses still need observation.
 
-### 22.5. EntityGraph không tự giải quyết collection pagination
+### 22.5. EntityGraph does not solve collection pagination on its own
 
-Nếu graph yêu cầu fetch collection cho một query pageable, provider có thể vẫn gặp vấn đề row multiplication và phân trang. Đừng dùng EntityGraph như cách “lách” vấn đề pagination của collection JOIN FETCH mà không đo trên provider/dialect thực tế.
+If a graph requests fetching a collection on a pageable query, the provider can still hit row multiplication and pagination issues. Do not use `EntityGraph` to "work around" collection `JOIN FETCH` pagination problems without measuring on the target provider/dialect.
 
-## 23. Criteria API: Root.fetch thay cho JPQL JOIN FETCH
+## 23. Criteria API: Root.fetch instead of JPQL JOIN FETCH
 
-Criteria API cũng có fetch join:
+The Criteria API also has fetch joins:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1684,37 +1684,37 @@ List<SalesOrder> orders =
     em.createQuery(cq).getResultList();
 ```
 
-Các imports:
+Imports:
 
 ```java
 import jakarta.persistence.criteria.*;
 ```
 
-### 23.1. Fetch và Join có vai trò khác nhau
+### 23.1. Fetch and Join have different roles
 
-Trong Criteria:
+In Criteria:
 
 ```java
 Join<SalesOrder, Customer> join =
     order.join("customer", JoinType.INNER);
 ```
 
-và:
+and:
 
 ```java
 Fetch<SalesOrder, Customer> fetch =
     order.fetch("customer", JoinType.INNER);
 ```
 
-không trả về cùng interface type:
+do not return the same interface type:
 
-- `Join` dùng để điều hướng/đặt predicate hoặc điều khiển JOIN query.
-- `Fetch` mô tả việc fetch association.
-- `Fetch` không có contract `get(...)` giống `Path`/`Join`.
+- `Join` is used to navigate/place predicates or control query JOINs.
+- `Fetch` describes association fetching.
+- `Fetch` does not have a `get(...)` contract like `Path`/`Join`.
 
-**Không ép kiểu Fetch sang Join** chỉ để lọc thuộc tính liên quan; cách cast có thể là extension provider và không portable.
+**Do not cast `Fetch` to `Join`** just to filter related attributes; casting can be a non-portable provider extension.
 
-### 23.2. Fetch collection với Criteria
+### 23.2. Fetching collections with Criteria
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1734,11 +1734,11 @@ List<SalesOrder> result =
     em.createQuery(cq).getResultList();
 ```
 
-Ở đây `distinct(true)` diễn đạt mong muốn không lặp root trong result. Các giới hạn về collection size, nhiều collections, filtering và pagination **vẫn như JPQL JOIN FETCH**.
+Here `distinct(true)` expresses the desire not to duplicate roots in the result. Limits around collection size, multiple collections, filtering, and pagination **remain the same as JPQL JOIN FETCH**.
 
 ### 23.3. Static metamodel
 
-Nếu annotation processor đã sinh `SalesOrder_`:
+If an annotation processor generated `SalesOrder_`:
 
 ```java
 o.fetch(SalesOrder_.lines, JoinType.LEFT);
@@ -1749,15 +1749,15 @@ cq.where(
 );
 ```
 
-Các metadata có kiểu giúp giảm lỗi tên thuộc tính khi refactor, nhưng **không tự giảm SQL rows** hoặc tránh N+1 ở association chưa được fetch.
+Typed metadata reduces attribute-name typos during refactoring, yet **does not reduce SQL rows** or prevent N+1 on unfetched associations.
 
-### 23.4. Criteria COUNT cần một query riêng không fetch
+### 23.4. Criteria COUNT needs a separate query without fetch
 
-Không tái sử dụng cùng root/fetch structure để xây count query rồi chỉ thay SELECT bằng `cb.count(o)`. Hãy tạo một `CriteriaQuery<Long>` và Root riêng, có predicates tương đương nhưng **không thêm collection fetch**.
+Do not reuse the same root/fetch structure to build a count query merely replacing SELECT with `cb.count(o)`. Create a separate `CriteriaQuery<Long>` and Root with equivalent predicates **without adding collection fetches**.
 
-## 24. Spring Data JPA và @EntityGraph
+## 24. Spring Data JPA and @EntityGraph
 
-Trong Spring Data JPA, có thể khai báo:
+In Spring Data JPA, you can declare:
 
 ```java
 public interface SalesOrderRepository
@@ -1776,9 +1776,9 @@ public interface SalesOrderRepository
 }
 ```
 
-`@EntityGraph` và `@Query` trong đoạn này thuộc Spring Data, **không phải annotation JPA chuẩn**. Fetch semantics được truyền tới provider, còn SQL cụ thể vẫn cần kiểm chứng.
+`@EntityGraph` and `@Query` here belong to Spring Data, **not standard JPA annotations**. Fetch semantics are passed to the provider, while exact SQL still needs verification.
 
-### 24.1. Dùng JOIN FETCH trực tiếp trong @Query
+### 24.1. Using JOIN FETCH directly in @Query
 
 ```java
 @Query("""
@@ -1792,12 +1792,12 @@ List<SalesOrder> findOrdersWithCustomer(
 );
 ```
 
-Với to-one association, cả `@EntityGraph` và JPQL JOIN FETCH đều có thể phù hợp. Chọn cách dễ duy trì theo repository/khả năng mở rộng use case.
+For to-one associations, both `@EntityGraph` and JPQL JOIN FETCH can fit. Pick whichever is easier to maintain across your repository and evolving use cases.
 
-### 24.2. Cẩn thận với collection fetch và Pageable
+### 24.2. Beware collection fetch with Pageable
 
 ```java
-// Dễ gây vấn đề hiệu năng/phân trang:
+// Likely to cause performance/pagination issues:
 @Query("""
     select distinct o
     from SalesOrder o
@@ -1810,24 +1810,24 @@ Page<SalesOrder> findOrdersWithLines(
 );
 ```
 
-Không mặc định framework có thể phân trang root đúng và rẻ. Nên dùng **query IDs theo Page**, sau đó fetch associations cho tập IDs của trang, hoặc trả DTO.
+Do not assume the framework can paginate roots accurately and cheaply. Prefer **querying IDs per Page**, then fetching associations for the page's ID set, or returning DTOs.
 
-### 24.3. Không để repository quyết định thay domain use case
+### 24.3. Do not let repositories decide instead of domain use cases
 
-Repository có thể cung cấp các phương thức:
+A repository can expose methods such as:
 
-- `findOrderSummaryPage(...)`: DTO, không fetch lines.
-- `findDetailByIdWithCustomerAndLines(...)`: fetch to-one + one collection.
-- `findOrdersForExport(...)`: xử lý theo batch, tránh tải toàn bộ graph.
-- `findOrdersForBackgroundJob(...)`: chọn fields/IDs cần xử lý.
+- `findOrderSummaryPage(...)`: DTO, does not fetch lines.
+- `findDetailByIdWithCustomerAndLines(...)`: fetches to-one + one collection.
+- `findOrdersForExport(...)`: processes in batches, avoiding loading the full graph.
+- `findOrdersForBackgroundJob(...)`: selects needed fields/IDs.
 
-Dùng tên phương thức thể hiện **fetch contract** để người gọi không vô tình sử dụng query nặng trong một use case nhẹ.
+Use method names that communicate the **fetch contract** so callers do not accidentally invoke a heavy query for a lightweight use case.
 
-## 25. Batch fetching và subselect fetching: khi JOIN FETCH quá nặng
+## 25. Batch fetching and subselect fetching: when JOIN FETCH is too heavy
 
-Khi cần đọc nhiều parent và thường xuyên truy cập collections, nhưng JOIN FETCH tạo quá nhiều SQL rows, cân nhắc **batch fetching**.
+When reading many parents and frequently accessing collections, yet JOIN FETCH produces too many SQL rows, consider **batch fetching**.
 
-Thay vì:
+Instead of:
 
 ```text
 SELECT Orders
@@ -1837,7 +1837,7 @@ SELECT Lines WHERE order_id = 103
 ...
 ```
 
-Provider có thể gom nhiều order IDs:
+the provider can bundle multiple order IDs:
 
 ```sql
 SELECT ...
@@ -1845,9 +1845,9 @@ FROM order_line
 WHERE order_id IN (?, ?, ?, ...);
 ```
 
-### 25.1. Hibernate @BatchSize là extension
+### 25.1. Hibernate @BatchSize is an extension
 
-Ví dụ Hibernate-specific:
+Hibernate-specific example:
 
 ```java
 @org.hibernate.annotations.BatchSize(size = 32)
@@ -1855,13 +1855,13 @@ Ví dụ Hibernate-specific:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Đây là annotation Hibernate, **không thuộc Jakarta Persistence chuẩn**. Tùy provider/version, có thể dùng cấu hình batch fetch tương ứng như `hibernate.default_batch_fetch_size`.
+This is a Hibernate annotation, **not part of standard Jakarta Persistence**. Depending on provider/version, corresponding batch fetch settings like `hibernate.default_batch_fetch_size` may be used.
 
-Batch fetching có thể giảm N+1 mà không làm lặp Order columns trong cùng SQL ResultSet với mọi Line.
+Batch fetching can reduce N+1 without repeating Order columns across every Line in the same SQL ResultSet.
 
 ### 25.2. Hibernate SUBSELECT fetching
 
-Một số phiên bản Hibernate có chiến lược:
+Some Hibernate versions have the strategy:
 
 ```java
 @org.hibernate.annotations.Fetch(
@@ -1871,17 +1871,17 @@ Một số phiên bản Hibernate có chiến lược:
 private List<OrderLine> lines;
 ```
 
-Khi kích hoạt, provider có thể tải collections của tập parent bằng subselect dựa trên query gốc/managed state. Đây là **provider-specific optimization**, cần kiểm tra SQL thật và tác động lên bộ nhớ.
+When triggered, the provider can load collections for the parent set using a subselect based on the original query/managed state. This is a **provider-specific optimization**; inspect actual SQL and memory impact.
 
-### 25.3. Batch fetching không tự luôn tốt hơn JOIN FETCH
+### 25.3. Batch fetching is not automatically better than JOIN FETCH
 
-Nếu use case chỉ có một SalesOrder và năm lines, một `LEFT JOIN FETCH` có thể rất hợp lý. Nếu 5.000 SalesOrder, mỗi đơn có nhiều lines, batch fetch hoặc truy vấn hai bước có thể phù hợp hơn.
+If a use case has only one SalesOrder and five lines, a single `LEFT JOIN FETCH` can be very sensible. If there are 5,000 SalesOrders each with many lines, batch fetching or two-step queries may fit better.
 
-Chọn theo cardinality và số liệu đo.
+Choose based on cardinality and measured metrics.
 
-## 26. DTO projection: không cần fetch entity graph khi chỉ đọc dữ liệu
+## 26. DTO projection: no need to fetch an entity graph when only reading data
 
-Giả sử bảng danh sách chỉ cần:
+Suppose a list table needs only:
 
 - Order ID.
 - Status.
@@ -1926,30 +1926,30 @@ List<OrderSummaryDto> rows = em.createQuery(
 .getResultList();
 ```
 
-Không dùng `JOIN FETCH` vì kết quả là DTO, không phải SalesOrder entity owner. `JOIN` thường đủ để chọn thuộc tính Customer.
+Do not use `JOIN FETCH` because the result is a DTO, not a `SalesOrder` owner entity. Regular `JOIN` suffices to select Customer attributes.
 
-### 26.1. Lợi ích
+### 26.1. Benefits
 
-- Không tạo cả entity graph chỉ để đọc một vài fields.
-- Giảm kích thước mỗi result row.
-- Không gây lazy loading khi serialize DTO.
-- Dễ kiểm soát fields được công khai.
-- Phân trang root/scalar thường đơn giản hơn.
-- Không đặt thêm managed entities vào persistence context nếu chỉ projection scalar.
+- Avoids constructing an entire entity graph just to read a few fields.
+- Shrinks each result row.
+- Avoids lazy loading during DTO serialization.
+- Easy control over exposed fields.
+- Root/scalar pagination is usually simpler.
+- Avoids adding managed entities to the persistence context when projecting scalars.
 
-### 26.2. Khi nào nên giữ entity + JOIN FETCH?
+### 26.2. When to keep entities + JOIN FETCH?
 
-- Use case thực sự thao tác với entity graph.
-- Domain logic cần duyệt/kiểm tra relations.
-- Service cần sửa managed entity trong transaction.
-- Chi tiết một Order có kích thước collection hợp lý.
-- ORM association mappings mang lại lợi ích về identity/lifecycle.
+- The use case actually operates on the entity graph.
+- Domain logic needs to traverse/validate relations.
+- The service needs to modify managed entities in a transaction.
+- Details of a single Order with a reasonable collection size.
+- ORM association mappings provide identity/lifecycle benefits.
 
-Chọn DTO không phải lời kêu gọi loại bỏ entity; đó là **read model phù hợp từng nhu cầu**.
+Choosing DTOs is not a call to abolish entities; it is a **read model matched to each need**.
 
-## 27. Có cần fetch mọi tầng quan hệ không?
+## 27. Should every relationship level be fetched?
 
-Một graph có thể sâu:
+A graph can be deep:
 
 ```text
 SalesOrder
@@ -1960,20 +1960,20 @@ SalesOrder
             └── category
 ```
 
-Không nên mặc định tải tất cả vì API cần một Order.
+Do not load everything by default just because the API needs an Order.
 
-Mỗi tầng:
+Each level:
 
-- Có thể thêm JOIN.
-- Có thể thêm collection và tăng rows.
-- Có thể kích hoạt thêm tải qua EAGER mappings.
-- Có thể tăng nguy cơ vòng lặp khi serialize.
-- Có thể kéo dữ liệu không được phép công bố.
-- Có thể làm rõ ràng ranh giới transaction khó hơn.
+- May add JOINs.
+- May add collections and multiply rows.
+- May trigger additional loads via EAGER mappings.
+- May increase serialization cycle risks.
+- May pull data that should not be exposed.
+- May blur transaction boundaries.
 
-### 27.1. Xác định dữ liệu theo use case
+### 27.1. Specify data by use case
 
-Ví dụ detail response cần:
+For example, a detail response needs:
 
 ```text
 Order id, status, total
@@ -1981,21 +1981,21 @@ Customer name
 Lines: product SKU, quantity, unit price
 ```
 
-Không cần tự động tải `Customer.orders`, `Product.category` hoặc `Product.reviews`. Hãy mô tả DTO response trước, rồi thiết kế fetch plan theo fields đó.
+There is no need to automatically load `Customer.orders`, `Product.category`, or `Product.reviews`. Define the response DTO first, then design the fetch plan around those fields.
 
-### 27.2. EAGER graph có thể làm N+1 lan sang quan hệ khác
+### 27.2. An EAGER graph can spread N+1 to other relationships
 
-Giảm N+1 ở `SalesOrder.customer` không có nghĩa toàn query không còn N+1 nếu Customer có EAGER associations hoặc service sau đó duyệt sâu. Cần quan sát **tổng số SQL statements của toàn use case**, không chỉ khẳng định một query chính có JOIN FETCH.
+Eliminating N+1 on `SalesOrder.customer` does not mean the overall query is free of N+1 if `Customer` has EAGER associations or the service traverses deeper afterward. Observe **total SQL statements across the entire use case**, not just whether one main query uses `JOIN FETCH`.
 
-### 27.3. Nested fetch joins và portability
+### 27.3. Nested fetch joins and portability
 
-Một số provider hỗ trợ các biến thể nested fetch joins hoặc fetch aliases cho phép điều hướng sâu. Tuy nhiên mức hỗ trợ alias và điều kiện trên fetched associations không hoàn toàn giống JPQL chuẩn. Khi cần graph sâu, cân nhắc EntityGraph với subgraphs, nhiều query riêng hoặc DTO. Đừng phụ thuộc vào cú pháp extension mà không ghi rõ provider.
+Some providers support variants of nested fetch joins or fetch aliases permitting deep navigation. However, support for aliases and conditions on fetched associations is not identical to standard JPQL. When a deep graph is needed, consider `EntityGraph` with subgraphs, multiple separate queries, or DTOs. Do not depend on extension syntax without documenting the provider.
 
-## 28. ORDER BY collection và thứ tự phần tử
+## 28. ORDER BY on collections and element ordering
 
-Khi fetch collection kiểu List, thứ tự là một yêu cầu nghiệp vụ riêng.
+When fetching a `List` collection, ordering is a separate business requirement.
 
-Trong entity mẫu:
+In the sample entity:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -2003,34 +2003,34 @@ Trong entity mẫu:
 private List<OrderLine> lines;
 ```
 
-`@OrderBy` nói rằng khi collection được truy cập, các phần tử được sắp theo thuộc tính `lineNumber`. Nó không cần alias cho fetch join.
+`@OrderBy` states that when the collection is accessed, elements are sorted by the `lineNumber` attribute. It needs no fetch-join alias.
 
-Tránh dựa trên:
+Avoid relying on:
 
 ```jpql
--- Không portable: alias fetched association để ORDER BY child.
+-- Non-portable: aliasing fetched association to ORDER BY child.
 select distinct o
 from SalesOrder o
 left join fetch o.lines l
 order by l.lineNumber
 ```
 
-nếu mục tiêu là chuẩn JPQL, vì alias của fetch join không được khai báo như JOIN thông thường.
+when targeting standard JPQL, since fetch-join aliases are not declared like regular JOINs.
 
-### 28.1. @OrderBy và @OrderColumn khác nhau
+### 28.1. @OrderBy differs from @OrderColumn
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 |---|---|
-| `@OrderBy("lineNumber ASC")` | Sắp xếp theo thuộc tính persistent của element |
-| `@OrderColumn(name="position")` | Lưu vị trí List do JPA quản lý ở cột thứ tự |
-| `ORDER BY o.createdAt` trong JPQL | Sắp xếp root query results |
-| `ORDER BY child...` trong query JOIN thường | Sắp xếp joined rows, không mặc nhiên định nghĩa persistent List order |
+| `@OrderBy("lineNumber ASC")` | Sorts by a persistent attribute of the element |
+| `@OrderColumn(name="position")` | Persists JPA-managed List index in an order column |
+| `ORDER BY o.createdAt` in JPQL | Sorts root query results |
+| `ORDER BY child...` in regular JOIN query | Sorts joined rows; does not implicitly define persistent List order |
 
-Nếu thứ tự dòng hàng là phần quan trọng của domain, chọn mapping phù hợp và có integration test. Không giả định thứ tự tự nhiên của rows trong database sẽ được giữ nếu không có quy tắc rõ.
+If line order is an important domain invariant, pick the right mapping and write integration tests. Do not assume natural database row order is preserved without an explicit rule.
 
-## 29. JOIN FETCH và các phép aggregate
+## 29. JOIN FETCH and aggregate operations
 
-Một số người muốn lấy Order và số lines bằng:
+Some developers try to fetch an Order and its line count using:
 
 ```jpql
 select o, count(l)
@@ -2039,14 +2039,14 @@ left join fetch o.lines l
 group by o
 ```
 
-Đây không phải cách portable để dùng fetch join. Nó trộn:
+This is not a portable way to use fetch joins. It mixes:
 
-- Fetch toàn bộ collection.
-- Chọn aggregate scalar.
-- Alias cho fetched collection không chuẩn.
-- GROUP BY entity có nhiều mapped attributes.
+- Fetching the whole collection.
+- Selecting an aggregate scalar.
+- Non-standard aliasing on a fetched collection.
+- `GROUP BY` on an entity with many mapped attributes.
 
-Nếu mục tiêu là **đếm số lines**, dùng aggregate riêng:
+If the goal is **counting lines**, use a dedicated aggregate:
 
 ```jpql
 select o.id, count(l)
@@ -2056,9 +2056,9 @@ where o.tenantId = :tenant
 group by o.id
 ```
 
-Hoặc DTO projection có cấu trúc phù hợp.
+Or an appropriately structured DTO projection.
 
-Nếu mục tiêu là tải Order và toàn bộ lines, dùng fetch join không GROUP BY:
+If the goal is loading Order and all its lines, use a fetch join without `GROUP BY`:
 
 ```jpql
 select distinct o
@@ -2067,11 +2067,11 @@ left join fetch o.lines
 where o.tenantId = :tenant
 ```
 
-Đừng cố gom một query giải quyết mọi nhu cầu nếu chi phí/semantics không rõ.
+Do not try to cram every requirement into one query when cost/semantics become unclear.
 
-## 30. JOIN FETCH có làm mất dữ liệu do bộ lọc tenant không?
+## 30. Does JOIN FETCH bypass tenant filtering?
 
-Fetch join không phải cơ chế phân quyền. Nếu query:
+Fetch joins are not an authorization mechanism. If a query runs:
 
 ```jpql
 select o
@@ -2079,9 +2079,9 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-trong hệ thống nhiều tenant, câu này có thể đọc orders của **nhiều tenant** nếu mapping/database không áp chính sách tách dữ liệu thích hợp.
+in a multi-tenant system, it can read orders across **multiple tenants** unless mappings/databases enforce proper data isolation policies.
 
-Cần:
+You need:
 
 ```jpql
 select o
@@ -2090,94 +2090,94 @@ join fetch o.customer
 where o.tenantId = :authorizedTenantId
 ```
 
-với `authorizedTenantId` từ security context đáng tin.
+with `authorizedTenantId` from a trusted security context.
 
-### 30.1. Quan hệ cũng cần đảm bảo ranh giới tenant
+### 30.1. Relationships must also respect tenant boundaries
 
-Nếu cùng bảng chứa nhiều tenant, FK/unique constraints và domain rules phải bảo đảm SalesOrder của shop-a không trỏ tới Customer của shop-b. `JOIN FETCH` có thể hiển thị association theo FK đã lưu; bản thân nó không kiểm chứng ownership giữa hai entity.
+If the same table holds multiple tenants, FK/unique constraints and domain rules must ensure a `SalesOrder` of `shop-a` cannot point to a `Customer` of `shop-b`. `JOIN FETCH` surfaces associations following stored FKs; it does not itself verify cross-entity ownership.
 
-### 30.2. Soft delete và provider filters
+### 30.2. Soft deletes and provider filters
 
-Một số dự án có soft-delete/tenant filter ở mức provider extension. Không giả định mọi SQL, fetch strategy, native query hoặc bulk DML đều được lọc giống nhau. Cần test data isolation và trạng thái soft-delete khi chuyển fetch plan.
+Some projects use soft-delete/tenant filters as provider extensions. Do not assume all SQL, fetch strategies, native queries, or bulk DML apply filters identically. Test data isolation and soft-delete states when changing fetch plans.
 
-### 30.3. N+1 không biện minh cho việc lộ dữ liệu
+### 30.3. N+1 never justifies exposing unauthorized data
 
-Không fetch `Customer.orders` của toàn bộ khách chỉ để tránh một N+1 trong màn hình hiển thị tên Customer. Đó là tập dữ liệu khác và có thể chứa thông tin không được phép trả cho user hiện tại.
+Do not fetch `Customer.orders` for every customer just to avoid an N+1 on a screen displaying customer names. That is a different dataset and may contain data the current user is not authorized to see.
 
-## 31. Đọc query plan và SQL để đánh giá hiệu quả
+## 31. Reading query plans and SQL to evaluate effectiveness
 
-Trước khi tối ưu, hãy xác định query nào gây N+1.
+Before optimizing, identify which query causes N+1.
 
-Một chuỗi chẩn đoán:
+Diagnostic flow:
 
 ```text
-API chậm
+Slow API
    |
    v
-Ghi số SQL statements cho một request/use case
+Record SQL statement count for one request/use case
    |
-   +-- 1 SELECT root + N SELECT association?
+   +-- 1 root SELECT + N association SELECTs?
    |       |
    |       v
    |    N+1 candidate
    |       |
    |       v
-   |    Xem association có thực sự cần trong use case?
+   |    Is the association actually needed in this use case?
    |       |
-   |       +-- Không -> tránh truy cập/tạo DTO
+   |       +-- No  -> avoid access / build DTO
    |       |
-   |       +-- Có    -> JOIN FETCH / EntityGraph / batch
+   |       +-- Yes -> JOIN FETCH / EntityGraph / batch
    |
-   +-- Ít SQL nhưng rows lớn?
+   +-- Few SQLs yet huge rows?
            |
            v
-        Xem JOIN collection, row width,
+        Inspect collection JOIN, row width,
         Cartesian product, indexes, pagination
 ```
 
-### 31.1. Những chỉ số nên xem
+### 31.1. Metrics to watch
 
-- Số SELECT mỗi request.
-- Latency p50/p95 của repository/service.
-- Số joined rows.
-- Số entity/collection elements được hydrate.
-- Kích thước response DTO.
-- Network bytes giữa app và DB.
-- Heap/memory và GC pressure.
-- Query plan, index usage, sort/hash operations.
+- SELECT count per request.
+- Repository/service p50/p95 latency.
+- Joined row count.
+- Hydrated entity/collection element count.
+- Response DTO size.
+- Network bytes between app and DB.
+- Heap/memory and GC pressure.
+- Query plans, index usage, sort/hash operations.
 - Transaction duration.
-- Tốc độ biến đổi khi số roots và children tăng.
+- Scaling rate as roots and children grow.
 
-### 31.2. Quan sát SQL
+### 31.2. Observing SQL
 
-Với Hibernate, có thể bật SQL logging và statistics trong môi trường test/dev theo cấu hình phù hợp. Các thuộc tính/công cụ logging cụ thể phụ thuộc phiên bản Hibernate và framework. Không bật log toàn bộ bind params chứa dữ liệu nhạy cảm ở production.
+With Hibernate, enable SQL logging and statistics in test/dev per appropriate config. Specific logging properties/tools depend on Hibernate and framework versions. Do not enable logging all bind parameters containing sensitive data in production.
 
-Một số người thấy chỉ **một SELECT** sau JOIN FETCH rồi kết luận tối ưu thành công. Cần xem SQL đó trả **bao nhiêu rows và cột**, đặc biệt với nhiều collection.
+Some see only **one SELECT** after `JOIN FETCH` and declare optimization complete. Check **how many rows and columns** that SQL returns, especially with multiple collections.
 
-### 31.3. Index foreign key
+### 31.3. Indexing foreign keys
 
-Với schema minh họa, index trên `order_line.order_id` thường có thể giúp tải collection theo Order:
+In the illustrative schema, an index on `order_line.order_id` typically helps loading collections per Order:
 
 ```sql
 CREATE INDEX ix_order_line_order_id
 ON order_line(order_id);
 ```
 
-Nhưng đây chỉ là một gợi ý, không phải mệnh lệnh tạo index trong mọi môi trường. Hãy đo query plan, chỉ số selectivity và chi phí ghi/index maintenance theo database thật.
+This is only a suggestion, not a blanket command to index every environment. Measure query plans, selectivity, and write/index maintenance costs on your real database.
 
-## 32. Kiểm thử fetch plan: không chỉ kiểm tra dữ liệu đúng
+## 32. Testing fetch plans: do not test only data correctness
 
-Một query có thể trả dữ liệu đúng nhưng tạo N+1. Vì vậy nên kết hợp:
+A query can return accurate data while causing N+1. Therefore combine:
 
-1. **Kiểm thử ngữ nghĩa**: entity và association có đúng phần tử không?
-2. **Kiểm thử số truy vấn/độ lớn**: có tránh N+1 hoặc Cartesian explosion không?
-3. **Kiểm thử transaction boundary**: dữ liệu cần dùng có sẵn khi DTO mapping diễn ra không?
-4. **Kiểm thử phân trang**: số roots/thứ tự/total count đúng không?
-5. **Kiểm thử bảo mật**: tenant và soft-delete filter đúng không?
+1. **Semantic tests**: do entities and associations contain the right elements?
+2. **Query-count/scale tests**: do we avoid N+1 or Cartesian explosion?
+3. **Transaction boundary tests**: is required data available when DTO mapping occurs?
+4. **Pagination tests**: are root counts/ordering/total counts accurate?
+5. **Security tests**: do tenant and soft-delete filters hold?
 
-### 32.1. Fixture cho INNER/LEFT
+### 32.1. Fixture for INNER/LEFT
 
-Tạo:
+Seed:
 
 ```text
 Order#101: 2 lines
@@ -2194,18 +2194,18 @@ left join fetch o.lines
 order by o.id
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Có ba Order.
-- Order#101 có hai lines.
-- Order#102 có collection rỗng.
-- Order#103 có ba lines.
+- Three Orders returned.
+- Order#101 has two lines.
+- Order#102 has an empty collection.
+- Order#103 has three lines.
 
-Query INNER JOIN FETCH sẽ không trả Order#102.
+An `INNER JOIN FETCH` query would not return Order#102.
 
-### 32.2. Kiểm tra dữ liệu trong collection
+### 32.2. Checking collection data
 
-Ví dụ integration test phác thảo:
+Sketch of an integration test:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -2231,11 +2231,11 @@ SalesOrder empty = orders.stream()
 assertTrue(empty.getLines().isEmpty());
 ```
 
-Ví dụ dùng assertions theo phong cách JUnit; dự án thực cần setup fixture, imports và transaction/persistence context thích hợp.
+This uses JUnit-style assertions; real projects need fixture setup, imports, and appropriate transaction/persistence contexts.
 
-### 32.3. Đo N+1 bằng instrumentation
+### 32.3. Measuring N+1 with instrumentation
 
-Tạo N Orders trỏ tới N Customer khác nhau, với context sạch, rồi so sánh:
+Create N Orders pointing to N distinct Customers in a clean context, then compare:
 
 **Query A:**
 
@@ -2249,163 +2249,163 @@ select o from SalesOrder o
 select o from SalesOrder o join fetch o.customer
 ```
 
-Trong cả hai case, sau query đều duyệt `order.getCustomer().getName()`.
+In both cases, iterate `order.getCustomer().getName()` after the query.
 
-Dùng SQL statement counter hoặc Hibernate Statistics (nếu dự án chọn Hibernate) để quan sát số SQL thực tế. Không khẳng định một số cố định nếu cache/batch/mapping chưa được kiểm soát.
+Use an SQL statement counter or Hibernate Statistics (if the project uses Hibernate) to observe actual SQL counts. Do not assert a fixed number unless caches/batching/mappings are controlled.
 
-### 32.4. Tách EntityManager giữa các test
+### 32.4. Isolate EntityManagers between tests
 
-Nếu test A đã tải Customer vào first-level cache, test B không fetch join vẫn có thể ít SQL hơn mong đợi. Để đo công bằng:
+If test A already loaded Customer into the first-level cache, test B without a fetch join may still issue fewer SQLs than expected. For fair measurement:
 
-- Dùng EntityManager/transaction độc lập.
-- Kiểm soát second-level cache hoặc ghi nhận trạng thái của cache.
-- Dùng dữ liệu với các association identities rõ.
-- Warm-up thống nhất khi benchmark.
-- Không so sánh số SQL từ hai test có context state khác nhau.
+- Use independent EntityManagers/transactions.
+- Control the second-level cache or record cache state.
+- Use fixtures with clear association identities.
+- Warm up consistently when benchmarking.
+- Do not compare SQL counts from two tests with different context states.
 
-### 32.5. Test phân trang hai bước
+### 32.5. Testing two-step pagination
 
-- Tạo Orders có số lines khác nhau.
-- Query bước 1 có `ORDER BY createdAt DESC, id DESC`.
-- Kiểm tra IDs trang đúng và không lặp.
-- Query bước 2 có đủ lines.
-- Bảo đảm trả về đúng **thứ tự từ IDs**.
-- Kiểm tra case IDs rỗng.
-- Kiểm tra dữ liệu đổi giữa hai bước theo isolation contract.
+- Seed Orders with varying line counts.
+- Step 1 query uses `ORDER BY createdAt DESC, id DESC`.
+- Verify page IDs are accurate with no duplicates.
+- Step 2 query loads complete lines.
+- Ensure returned items match the **exact ID ordering**.
+- Test the empty IDs case.
+- Check concurrent data changes between steps per isolation contract.
 
-### 32.6. Test association lọc theo SKU
+### 32.6. Testing SKU-filtered associations
 
-Tạo Order#101 có BOOK-01 và PEN-02. Dùng `EXISTS` để chọn Order có BOOK-01, đồng thời fetch collection.
+Create Order#101 with BOOK-01 and PEN-02. Use `EXISTS` to select Orders having BOOK-01 while fetching the collection.
 
 Assert:
 
-- Query có Order#101.
-- `order.getLines()` vẫn chứa **cả BOOK-01 và PEN-02**.
-- Không chỉ chứa BOOK-01.
+- Query includes Order#101.
+- `order.getLines()` still contains **both BOOK-01 and PEN-02**.
+- Not only BOOK-01.
 
-### 32.7. Test hiệu năng tăng theo dữ liệu
+### 32.7. Testing performance scaling with data volume
 
-Khi số Orders tăng từ 10 lên 1.000, một query LAZY truy cập từng Customer có thể tăng gần tuyến tính theo số SELECT nếu không có batching/cache. Một query JOIN FETCH to-one có thể giữ số round trips thấp hơn, nhưng số rows/bytes vẫn tăng theo số Orders.
+When Orders grow from 10 to 1,000, a LAZY query accessing each Customer can scale nearly linearly in SELECTs without batching/caching. A to-one `JOIN FETCH` query keeps round-trips lower, yet rows/bytes still grow with Order count.
 
-Đo cả truy vấn lẫn memory/latency để không đổi N+1 lấy một vấn đề khác.
+Measure both queries and memory/latency so you do not trade N+1 for another problem.
 
-## 33. Những lỗi thường gặp khi dùng JOIN FETCH
+## 33. Common mistakes when using JOIN FETCH
 
-### 33.1. “JOIN nào cũng tự fetch association”
+### 33.1. "Every JOIN automatically fetches the association"
 
-**Sai.** `JOIN` thường giúp truy vấn điều kiện hoặc chọn dữ liệu; `JOIN FETCH` mới thể hiện yêu cầu nạp association cùng owner.
+**False.** `JOIN` normally helps query conditions or select data; `JOIN FETCH` expresses the requirement to load the association along with its owner.
 
-### 33.2. “JOIN FETCH trả Object[] gồm root và child”
+### 33.2. "JOIN FETCH returns `Object[]` of root and child"
 
-**Sai.** `select o ... join fetch o.customer` vẫn trả `SalesOrder`, association được tải trong graph.
+**False.** `select o ... join fetch o.customer` still returns `SalesOrder`, with the association loaded in the graph.
 
-### 33.3. “Không thể JOIN FETCH quan hệ LAZY”
+### 33.3. "You cannot JOIN FETCH a LAZY relationship"
 
-**Sai.** Query-level fetch là cách ghi đè kế hoạch tải mặc định cho use case cụ thể.
+**False.** Query-level fetching is how you override default fetch plans for specific use cases.
 
-### 33.4. “JOIN FETCH làm mọi quan hệ từ đây về sau EAGER”
+### 33.4. "JOIN FETCH makes the relationship EAGER from then on"
 
-**Sai.** Nó không thay đổi annotation/mapping globally.
+**False.** It does not alter annotations/mappings globally.
 
-### 33.5. “JOIN FETCH lúc nào cũng đúng một SQL”
+### 33.5. "JOIN FETCH always runs strictly one SQL statement"
 
-**Không đảm bảo.** Graph và các EAGER relations khác, provider/cache/inheritance có thể gây thêm SQL; cần quan sát thực tế.
+**Not guaranteed.** Other EAGER relations in the graph, provider/cache/inheritance behavior can trigger additional SQL; verify empirically.
 
-### 33.6. “INNER và LEFT FETCH luôn cho cùng roots”
+### 33.6. "INNER and LEFT FETCH always return the same roots"
 
-**Sai.** INNER loại roots không có association match; LEFT giữ roots đó theo semantics join trước WHERE.
+**False.** INNER excludes roots without matching associations; LEFT keeps those roots per join semantics before WHERE.
 
-### 33.7. “JOIN FETCH collection không bao giờ trùng root”
+### 33.7. "Collection JOIN FETCH never duplicates roots"
 
-**Không nên giả định portable.** SQL rows bị nhân bản theo children; dùng `SELECT DISTINCT root` khi cần root uniqueness và hiểu provider/version behavior.
+**Do not assume portable.** SQL rows are duplicated by children; use `SELECT DISTINCT root` when root uniqueness is needed and understand provider/version behavior.
 
-### 33.8. “DISTINCT khắc phục mọi chi phí của nhiều collection”
+### 33.8. "DISTINCT fixes all costs of multiple collections"
 
-**Sai.** Cartesian product vẫn có thể khiến database gửi lượng dữ liệu lớn.
+**False.** Cartesian products can still force the database to send huge amounts of data.
 
-### 33.9. “Fetch hai bags cùng lúc luôn được”
+### 33.9. "Fetching two bags simultaneously always works"
 
-**Không đúng trên một số provider/mapping.** Hibernate có thể ném `MultipleBagFetchException`. Dù không ném, Cartesian explosion vẫn tồn tại.
+**False on certain providers/mappings.** Hibernate may throw `MultipleBagFetchException`. Even without throwing, Cartesian explosion remains.
 
-### 33.10. “Đổi List thành Set luôn chữa được fetch performance”
+### 33.10. "Changing List to Set always fixes fetch performance"
 
-**Sai.** Có thể đổi domain semantics, vẫn không giảm số tổ hợp SQL rows.
+**False.** It can alter domain semantics without reducing SQL row combinations.
 
-### 33.11. “JOIN FETCH collection + setMaxResults an toàn”
+### 33.11. "Collection JOIN FETCH + setMaxResults is safe"
 
-**Sai ở khía cạnh hiệu năng và ngữ nghĩa pagination nếu chưa thiết kế phù hợp.** Có thể phân trang trong memory hoặc gây lỗi. Ưu tiên IDs trước, fetch sau.
+**False for pagination performance and semantics unless properly designed.** It can paginate in memory or fail. Prefer IDs first, fetch afterward.
 
-### 33.12. “Count query cũng phải JOIN FETCH”
+### 33.12. "Count queries also need JOIN FETCH"
 
-**Sai.** Count trả scalar, owner của fetched association không được select. Viết count query riêng.
+**False.** Count returns a scalar, and the fetched association's owner is not selected. Write a separate count query.
 
-### 33.13. “Có thể select DTO và JOIN FETCH owner không nằm trong SELECT”
+### 33.13. "You can select a DTO and JOIN FETCH an owner not in SELECT"
 
-**Không portable.** Dùng JOIN thường và DTO projection.
+**Not portable.** Use a regular JOIN and DTO projection.
 
-### 33.14. “Alias fetched collection là JPQL chuẩn”
+### 33.14. "Aliasing a fetched collection is standard JPQL"
 
-**Không.** JPQL portable không đặt identification variable cho fetched association; một số provider có extensions.
+**No.** Portable JPQL does not assign identification variables to fetched associations; some providers have extensions.
 
-### 33.15. “JOIN FETCH ... ON child condition là portable”
+### 33.15. "JOIN FETCH ... ON child condition is portable"
 
-**Không theo ngữ pháp fetch join chuẩn.** Dùng `EXISTS` lọc root và fetch collection toàn bộ, hoặc projection riêng.
+**Not valid standard fetch-join syntax.** Use `EXISTS` to filter roots and fetch the full collection, or use a separate projection.
 
-### 33.16. “Lọc fetched child trong WHERE luôn cho collection đầy đủ”
+### 33.16. "Filtering fetched children in WHERE always yields a complete collection"
 
-**Nguy hiểm.** Có thể làm collection được hydrate một phần. Tách điều kiện chọn root khỏi việc fetch children.
+**Dangerous.** It can produce a partially hydrated collection. Separate root selection criteria from fetching children.
 
-### 33.17. “Fetch graph càng sâu càng tốt”
+### 33.17. "The deeper the fetch graph, the better"
 
-**Sai.** Thêm association làm tăng chi phí và có thể kéo dữ liệu không cần thiết.
+**False.** Extra associations increase cost and can pull unneeded data.
 
-### 33.18. “@EntityGraph luôn tạo một JOIN SQL”
+### 33.18. "`@EntityGraph` always creates one SQL JOIN"
 
-**Sai.** Provider chọn cách tải phù hợp; graph không cam kết một statement.
+**False.** The provider chooses how to load; a graph does not guarantee one statement.
 
-### 33.19. “@BatchSize là annotation JPA chuẩn”
+### 33.19. "`@BatchSize` is a standard JPA annotation"
 
-**Sai.** Đây là extension Hibernate (trong ví dụ), cần quản lý phụ thuộc provider.
+**False.** It is a Hibernate extension (in the example); manage provider dependencies carefully.
 
-### 33.20. “Fetch join làm entity detached”
+### 33.20. "Fetch joins make entities detached"
 
-**Sai.** Entity query results thường được quản lý trong persistence context, theo identity map.
+**False.** Entity query results remain managed in the persistence context per the identity map.
 
-### 33.21. “JOIN FETCH tự refresh state đã managed”
+### 33.21. "JOIN FETCH automatically refreshes already-managed state"
 
-**Không nên giả định.** Fetch semantics khác data freshness/refresh semantics.
+**Do not assume this.** Fetch semantics differ from data freshness/refresh semantics.
 
-### 33.22. “LAZY sau khi đóng EntityManager vẫn luôn tải được”
+### 33.22. "LAZY after closing the EntityManager still always loads"
 
-**Sai.** Association chưa được khởi tạo thường không thể lazy-load ngoài persistence context phù hợp.
+**False.** Uninitialized associations generally cannot lazy-load outside an appropriate persistence context.
 
-### 33.23. “OSIV là cách tốt nhất để tránh N+1”
+### 33.23. "OSIV is the best way to avoid N+1"
 
-**Sai.** OSIV có thể làm N+1 diễn ra muộn ở view/serializer. Thiết kế fetch plan theo use case.
+**False.** OSIV can cause N+1 to occur late in views/serializers. Design use-case-specific fetch plans.
 
-### 33.24. “Fetch join không liên quan bảo mật”
+### 33.24. "Fetch joins have nothing to do with security"
 
-**Sai.** Tải thêm relations có thể kéo dữ liệu nhạy cảm; phải bảo đảm tenant/authorization và DTO fields.
+**False.** Loading extra relations can pull in sensitive data; enforce tenant/authorization scoping and DTO fields.
 
-### 33.25. “Một SQL trả nhiều rows nghĩa sẽ tạo nhiều root Java objects cùng ID”
+### 33.25. "One SQL returning multiple rows creates multiple Java root objects with the same ID"
 
-**Không đúng trong cùng persistence context.** Identity map quản lý entity identity; result list row multiplicity và instance identity là hai khái niệm khác nhau.
+**False within the same persistence context.** The identity map maintains entity identity; result-list row multiplicity and instance identity are separate concepts.
 
-### 33.26. “ORDER BY root sẽ luôn sắp từng phần tử của collection”
+### 33.26. "ORDER BY root always orders every collection element"
 
-**Sai.** Root ordering không thay thế `@OrderBy` hoặc `@OrderColumn` cho persistent List.
+**False.** Root ordering does not replace `@OrderBy` or `@OrderColumn` for persistent Lists.
 
-### 33.27. “Fetch join vừa là công cụ aggregate vừa là công cụ pagination”
+### 33.27. "Fetch joins work as both an aggregate tool and a pagination tool"
 
-**Không phù hợp.** Aggregate và pagination cần grain/result contract riêng; dùng JOIN thường/COUNT/DTO và phân trang IDs khi cần.
+**Unsuitable.** Aggregates and pagination need their own grain/result contracts; use regular JOIN/COUNT/DTO and paginate IDs when needed.
 
-### 33.28. “Không có N+1 là chắc chắn nhanh”
+### 33.28. "Zero N+1 means guaranteed fast"
 
-**Sai.** Một query fetch 10.000 Orders × 1.000 Lines có thể rất nặng dù số SQL thấp.
+**False.** A single query fetching 10,000 Orders × 1,000 Lines can be extremely heavy despite a low SQL count.
 
-## 34. Bài tập thực hành có hướng dẫn
+## 34. Guided practice exercises
 
-### Bài 1: Nhận diện N+1
+### Exercise 1: Identify N+1
 
 Code:
 
@@ -2419,13 +2419,13 @@ for (SalesOrder o : orders) {
 }
 ```
 
-**Câu hỏi:** Vì sao có thể xuất hiện N+1?
+**Question:** Why can N+1 appear?
 
-**Gợi ý:** `customer` là LAZY, mỗi Customer chưa có trong context/cache có thể cần SELECT riêng.
+**Hint:** `customer` is LAZY; each Customer not yet in the context/cache may require a separate SELECT.
 
-### Bài 2: JOIN FETCH Customer
+### Exercise 2: JOIN FETCH Customer
 
-**Yêu cầu:** Viết JPQL trả Order và tải Customer để hiển thị tên.
+**Task:** Write JPQL returning Orders and loading Customer to display names.
 
 ```jpql
 select o
@@ -2434,11 +2434,11 @@ join fetch o.customer
 where o.tenantId = :tenant
 ```
 
-**Gợi ý:** Query vẫn trả `SalesOrder`.
+**Hint:** The query still returns `SalesOrder`.
 
-### Bài 3: INNER và LEFT
+### Exercise 3: INNER vs. LEFT
 
-Order#102 không có OrderLine. Hai truy vấn:
+Order#102 has no OrderLines. Two queries:
 
 ```jpql
 select distinct o from SalesOrder o join fetch o.lines
@@ -2448,31 +2448,31 @@ select distinct o from SalesOrder o join fetch o.lines
 select distinct o from SalesOrder o left join fetch o.lines
 ```
 
-**Câu hỏi:** Query nào trả Order#102?
+**Question:** Which query returns Order#102?
 
-**Đáp án:** Query LEFT.
+**Answer:** The `LEFT` query.
 
-### Bài 4: Tại sao DISTINCT?
+### Exercise 4: Why DISTINCT?
 
-Một Order có ba Lines.
+One Order has three Lines.
 
-**Gợi ý:** JOIN collection tạo ba SQL rows chứa cùng root; SELECT DISTINCT yêu cầu root result không lặp.
+**Hint:** Joining the collection creates three SQL rows containing the same root; `SELECT DISTINCT` requests deduplicated root results.
 
-### Bài 5: JOIN thường hay JOIN FETCH?
+### Exercise 5: Regular JOIN or JOIN FETCH?
 
-Chỉ cần lọc Order theo email Customer, DTO không cần entity Customer.
+Only need to filter Orders by Customer email; the DTO does not need the Customer entity.
 
-**Gợi ý:** JOIN thường với alias để đọc email/fields, không cần JOIN FETCH nếu không cần loaded association.
+**Hint:** Regular `JOIN` with an alias to read email/fields; no `JOIN FETCH` needed if a loaded association is not required.
 
-### Bài 6: Trang danh sách đơn
+### Exercise 6: Order list page
 
-Cần 50 Order IDs, trạng thái, tổng tiền, tên Customer.
+Need 50 Order IDs, status, total amount, Customer name.
 
-**Gợi ý:** Dùng DTO projection thay vì fetch toàn bộ lines.
+**Hint:** Use a DTO projection instead of fetching all lines.
 
-### Bài 7: Chi tiết một đơn
+### Exercise 7: Single order details
 
-Cần SalesOrder, Customer và tất cả Lines.
+Need SalesOrder, Customer, and all Lines.
 
 ```jpql
 select distinct o
@@ -2483,19 +2483,19 @@ where o.id = :id
   and o.tenantId = :tenant
 ```
 
-**Gợi ý:** Theo dõi số Lines; đây là một root nên fetch collection có thể phù hợp khi collection không quá lớn.
+**Hint:** Watch the number of Lines; since this is a single root, fetching the collection can fit when the collection is not overly large.
 
-### Bài 8: MultipleBagFetchException
+### Exercise 8: MultipleBagFetchException
 
-Hibernate báo lỗi khi fetch hai bag collections.
+Hibernate reports an error when fetching two bag collections.
 
-**Câu hỏi:** Có nên chỉ đổi mọi List thành Set?
+**Question:** Should you simply change every `List` to `Set`?
 
-**Gợi ý:** Không. Giải quyết thiết kế fetch plan và Cartesian product, cân nhắc một collection fetch + query/batch khác.
+**Hint:** No. Address the fetch plan design and Cartesian product; consider fetching one collection + another query/batch.
 
-### Bài 9: Đếm Orders cho pagination
+### Exercise 9: Counting Orders for pagination
 
-**Yêu cầu:** Viết count query cho list Orders theo tenant mà không có JOIN FETCH.
+**Task:** Write a count query for listing Orders by tenant without `JOIN FETCH`.
 
 ```jpql
 select count(o)
@@ -2503,35 +2503,35 @@ from SalesOrder o
 where o.tenantId = :tenant
 ```
 
-### Bài 10: Pagination theo root
+### Exercise 10: Pagination by root
 
-**Yêu cầu:** Lấy trang 20 Orders với Lines đầy đủ.
+**Task:** Fetch a page of 20 Orders with complete Lines.
 
-**Gợi ý:** Query ID page trước, query `select distinct o ... left join fetch o.lines where o.id in :ids` sau; khôi phục thứ tự IDs.
+**Hint:** Query page IDs first, then `select distinct o ... left join fetch o.lines where o.id in :ids`; restore ID ordering.
 
-### Bài 11: IN không giữ thứ tự
+### Exercise 11: IN does not preserve order
 
-`ids = [103,101,102]`; query fetch `WHERE o.id IN :ids` có thể trả `[101,102,103]`.
+`ids = [103,101,102]`; fetch query `WHERE o.id IN :ids` may return `[101,102,103]`.
 
-**Gợi ý:** Dùng Map keyed by ID rồi map theo danh sách IDs của trang.
+**Hint:** Use a Map keyed by ID and map back in the page ID list's order.
 
-### Bài 12: Truy vấn lọc một SKU nhưng vẫn fetch toàn collection
+### Exercise 12: Query filtering one SKU yet fetching the entire collection
 
-Order#101 chứa BOOK-01 và PEN-02.
+Order#101 contains BOOK-01 and PEN-02.
 
-**Yêu cầu:** Lọc Order có BOOK-01 và vẫn tải cả hai Lines.
+**Task:** Filter Orders having BOOK-01 and still load both Lines.
 
-**Gợi ý:** `WHERE EXISTS (...)` trên OrderLine, kết hợp `LEFT JOIN FETCH o.lines` không filter fetched children.
+**Hint:** `WHERE EXISTS (...)` on `OrderLine`, combined with `LEFT JOIN FETCH o.lines` without filtering fetched children.
 
-### Bài 13: Partial collection
+### Exercise 13: Partial collection
 
-Một query dùng alias fetch join và `WHERE l.productSku=:sku`.
+A query uses a fetch-join alias and `WHERE l.productSku=:sku`.
 
-**Câu hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Gợi ý:** Collection có thể chỉ chứa matched lines nhưng được coi là đã tải; không portable và không đúng khi cần graph đầy đủ.
+**Hint:** The collection may contain only matching lines yet be treated as fully loaded; non-portable and wrong when the full graph is needed.
 
-### Bài 14: Fetch join và DTO
+### Exercise 14: Fetch join and DTO
 
 ```jpql
 select new com.example.shop.dto.OrderRow(o.id)
@@ -2539,13 +2539,13 @@ from SalesOrder o
 join fetch o.customer
 ```
 
-**Câu hỏi:** Sai điều gì?
+**Question:** What is wrong?
 
-**Gợi ý:** Entity owner không nằm trong SELECT result. JOIN thường/DTO là phù hợp.
+**Hint:** The owner entity is not in the SELECT result. Regular JOIN/DTO is appropriate.
 
-### Bài 15: Criteria fetch
+### Exercise 15: Criteria fetch
 
-**Yêu cầu:** Sử dụng Criteria API fetch `o.customer`.
+**Task:** Use Criteria API to fetch `o.customer`.
 
 ```java
 Root<SalesOrder> o = cq.from(SalesOrder.class);
@@ -2553,191 +2553,191 @@ o.fetch("customer", JoinType.INNER);
 cq.select(o);
 ```
 
-### Bài 16: Join hay Fetch trong Criteria?
+### Exercise 16: Join or Fetch in Criteria?
 
-**Câu hỏi:** Có nên cast `Fetch` thành `Join` để gọi `get("email")`?
+**Question:** Should `Fetch` be cast to `Join` to call `get("email")`?
 
-**Gợi ý:** Không portable; dùng JOIN riêng/đường dẫn phù hợp cho predicates hoặc chuyển cách thiết kế.
+**Hint:** Not portable; use a separate JOIN/appropriate path for predicates or adjust the design.
 
-### Bài 17: EntityGraph
+### Exercise 17: EntityGraph
 
-**Yêu cầu:** Tải `customer` khi query Order bằng graph.
+**Task:** Load `customer` when querying Orders via a graph.
 
-**Gợi ý:** `EntityGraph<SalesOrder> graph = em.createEntityGraph(SalesOrder.class)`, `graph.addAttributeNodes("customer")`, đặt hint `jakarta.persistence.fetchgraph`.
+**Hint:** `EntityGraph<SalesOrder> graph = em.createEntityGraph(SalesOrder.class)`, `graph.addAttributeNodes("customer")`, set hint `jakarta.persistence.fetchgraph`.
 
-### Bài 18: EntityGraph có bảo đảm JOIN SQL không?
+### Exercise 18: Does EntityGraph guarantee an SQL JOIN?
 
-**Đáp án:** Không. Graph yêu cầu attributes được fetch, provider có thể chọn SQL strategy.
+**Answer:** No. The graph requests attributes to be fetched; the provider picks the SQL strategy.
 
-### Bài 19: Batch fetching
+### Exercise 19: Batch fetching
 
-Tải 1.000 Orders, mỗi Order có 100 Lines. JOIN FETCH quá nặng.
+Loading 1,000 Orders, each with 100 Lines. `JOIN FETCH` is too heavy.
 
-**Gợi ý:** Đo batch fetching/secondary queries và so sánh network bytes + heap, không chỉ SQL count.
+**Hint:** Measure batch fetching/secondary queries and compare network bytes + heap, not just SQL counts.
 
-### Bài 20: Tải sâu nhiều tầng
+### Exercise 20: Deep multi-level loading
 
-Một màn hình chỉ cần Customer name; có nên fetch Customer.orders và Product.reviews không?
+A screen needs only Customer name; should `Customer.orders` and `Product.reviews` be fetched?
 
-**Gợi ý:** Không nếu use case không dùng. Xác định response fields trước.
+**Hint:** No if the use case does not use them. Define response fields first.
 
-### Bài 21: Lazy loading ngoài transaction
+### Exercise 21: Lazy loading outside a transaction
 
-Service trả SalesOrder entity chưa fetch lines, controller serialize sau khi context đóng.
+A service returns a `SalesOrder` entity without fetching lines; the controller serializes after the context closes.
 
-**Gợi ý:** Có thể lỗi lazy initialization. Dùng fetch plan/DTO mapping trong transaction.
+**Hint:** May fail with lazy initialization error. Use fetch plans/DTO mapping inside the transaction.
 
-### Bài 22: N+1 trong serializer
+### Exercise 22: N+1 in serializer
 
-OSIV bật, service query không fetch Customer, JSON serializer truy cập Customer name từng Order.
+OSIV is enabled, service query omits fetching Customer, JSON serializer reads Customer name for each Order.
 
-**Gợi ý:** SQL có thể phát sinh ở serialization. Đo toàn request và dùng DTO/fetch plan có chủ đích.
+**Hint:** SQL can fire during serialization. Measure the entire request and use intentional DTOs/fetch plans.
 
-### Bài 23: @OrderBy
+### Exercise 23: @OrderBy
 
-`@OrderBy("lineNumber ASC")` có ý nghĩa gì?
+What does `@OrderBy("lineNumber ASC")` mean?
 
-**Gợi ý:** Sắp collection khi load theo thuộc tính; không đồng nghĩa persistent list index `@OrderColumn`.
+**Hint:** Sorts the collection by the attribute upon loading; not the same as persistent list index `@OrderColumn`.
 
-### Bài 24: First-level cache
+### Exercise 24: First-level cache
 
-Cùng persistence context, `em.find` và `JOIN FETCH` trả Order cùng ID.
+Within the same persistence context, `em.find` and `JOIN FETCH` return an Order with the same ID.
 
-**Câu hỏi:** Có tạo hai managed Order instances khác nhau không?
+**Question:** Are two different managed Order instances created?
 
-**Gợi ý:** Identity map giữ một managed instance theo persistent identity.
+**Hint:** The identity map keeps one managed instance per persistent identity.
 
-### Bài 25: Dữ liệu cũ trong managed entity
+### Exercise 25: Stale data in a managed entity
 
-Query JOIN FETCH chạy lại sau transaction khác thay Customer name.
+A `JOIN FETCH` query re-runs after another transaction changed Customer name.
 
-**Câu hỏi:** Có đảm bảo làm mới mọi field đã loaded không?
+**Question:** Is it guaranteed to refresh all already-loaded fields?
 
-**Gợi ý:** Không. Fetch plan khác refresh; xem isolation/refresh/context boundary.
+**Hint:** No. Fetch plans differ from refresh; examine isolation/refresh/context boundaries.
 
-### Bài 26: Bảo mật tenant
+### Exercise 26: Tenant security
 
-Query fetch Customer của mọi Orders nhưng quên `WHERE tenantId`.
+A query fetches Customers of all Orders yet forgets `WHERE tenantId`.
 
-**Gợi ý:** JOIN FETCH không tự xác thực tenant. Cần scope authorization ở query/DB theo policy.
+**Hint:** `JOIN FETCH` does not validate tenants automatically. Scope authorization at query/DB level per policy.
 
-### Bài 27: Kiểm thử N+1
+### Exercise 27: Testing N+1
 
-**Yêu cầu:** Lập test chứng minh query có JOIN FETCH giảm các SELECT phụ khi duyệt customer name.
+**Task:** Write a test proving a `JOIN FETCH` query reduces secondary SELECTs when iterating customer names.
 
-**Gợi ý:** Dùng EntityManager sạch, dữ liệu nhiều Customer khác nhau và SQL statement instrumentation, đo cả toàn use case.
+**Hint:** Use a clean EntityManager, data with multiple distinct Customers, and SQL statement instrumentation, measuring the entire use case.
 
-### Bài 28: Không chỉ tối ưu số SQL
+### Exercise 28: Do not optimize only SQL count
 
-Một SQL fetch 5.000 Orders và 500.000 Lines.
+One SQL statement fetches 5,000 Orders and 500,000 Lines.
 
-**Câu hỏi:** Vì sao có thể chậm hơn hai query theo batch?
+**Question:** Why can it be slower than two batched queries?
 
-**Gợi ý:** Row width, lặp cột parent, network, hydration, memory và GC.
+**Hint:** Row width, repeated parent columns, network, hydration, memory, and GC.
 
-## 35. Bảng quyết định nhanh
+## 35. Quick decision table
 
-| Nhu cầu | Cách tải nên cân nhắc | Lý do |
+| Need | Approach to consider | Why |
 |---|---|---|
-| Trang danh sách có Customer name | JOIN FETCH to-one hoặc DTO projection | Giảm N+1, tránh lines không cần |
-| Chi tiết một Order có ít Lines | `JOIN FETCH` Customer + `LEFT JOIN FETCH` Lines | Fetch graph đúng use case |
-| Order có thể không có Lines | `LEFT JOIN FETCH o.lines` | Giữ roots rỗng |
-| Chỉ Orders có ít nhất một Line | INNER JOIN FETCH nếu cần tải lines, hoặc EXISTS | Đúng semantics chọn root |
-| Chỉ đếm Orders | `COUNT(o)`, không JOIN FETCH | Scalar result |
-| Chỉ đọc ít fields để gửi API | DTO projection, JOIN thường | Không cần managed graph |
-| Query pageable có collection | Page IDs rồi fetch association theo IDs | Phân trang đúng root |
-| Nhiều collections lớn | Batch/secondary queries/DTO | Tránh Cartesian explosion |
-| Cần fetch graph tùy use case | EntityGraph | Tách fetch description khỏi JPQL |
-| Query động Criteria | `Root.fetch(...)` | Thể hiện fetch query-level |
-| Lọc Order có line SKU nhưng cần mọi Lines | `EXISTS` lọc root + JOIN FETCH collection | Tránh partial collection |
-| Dữ liệu cần fresh từ database | Refresh/context/isolation strategy | JOIN FETCH không phải refresh |
-| Xuất báo cáo hàng triệu rows | Chunk/stream/DTO phù hợp | Tránh context/graph phình to |
-| Truy cập association sau transaction | Map DTO hoặc fetch trước boundary | Tránh lazy access detached |
-| API multi-tenant | Scope tenant/authorization rõ | Fetch không phải security filter |
+| List page with Customer name | To-one JOIN FETCH or DTO projection | Reduces N+1, avoids unneeded lines |
+| Single Order detail with few Lines | `JOIN FETCH` Customer + `LEFT JOIN FETCH` Lines | Fetch graph matches use case |
+| Order may have zero Lines | `LEFT JOIN FETCH o.lines` | Preserves empty roots |
+| Only Orders with at least one Line | INNER JOIN FETCH if lines needed, or EXISTS | Correct root selection semantics |
+| Only counting Orders | `COUNT(o)`, no JOIN FETCH | Scalar result |
+| Reading a few fields for API | DTO projection, regular JOIN | No managed graph needed |
+| Pageable query with collections | Page IDs then fetch associations by IDs | Accurate root pagination |
+| Multiple large collections | Batch/secondary queries/DTO | Avoids Cartesian explosion |
+| Use-case-dependent fetch graph | EntityGraph | Separates fetch description from JPQL |
+| Dynamic Criteria query | `Root.fetch(...)` | Expresses query-level fetch |
+| Filter Orders with line SKU yet keep all Lines | `EXISTS` filters roots + JOIN FETCH collection | Avoids partial collections |
+| Need fresh data from database | Refresh/context/isolation strategy | JOIN FETCH is not refresh |
+| Exporting multi-million-row reports | Chunk/stream/appropriate DTO | Avoids context/graph bloat |
+| Accessing associations after transaction | Map DTO or fetch before boundary | Avoids detached lazy access |
+| Multi-tenant API | Explicit tenant/authorization scope | Fetch is not a security filter |
 
-## 36. Quy trình thiết kế kế hoạch tải trong dự án
+## 36. Process for designing fetch plans in a project
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. **Xác định response/use case.** Liệt kê fields thực sự cần, không chọn graph theo thói quen.
-2. **Vẽ association graph.** Phân biệt to-one và to-many, optional hay required.
-3. **Xác định cardinality.** Một root có bao nhiêu children ở mức trung bình và lớn nhất?
-4. **Bắt đầu từ JPQL/DTO đơn giản.** Không thêm fetch join khi chưa cần.
-5. **Phát hiện N+1.** Theo dõi SQL statements trong toàn bộ service/serialization.
-6. **Thử fetch to-one.** Nếu UI đọc Customer của mỗi Order, `JOIN FETCH o.customer` thường là lựa chọn rõ ràng.
-7. **Thử fetch đúng một collection khi cần.** Dùng `LEFT` nếu phải giữ roots có collection rỗng.
-8. **Thêm DISTINCT cho root result khi thích hợp.** Hiểu SQL rows có thể vẫn nhiều.
-9. **Không fetch nhiều collection lớn bằng một query.** Cân nhắc query riêng hoặc batch.
-10. **Nếu có pagination, tách ID page và collection fetch.** Đừng phụ thuộc memory pagination.
-11. **Nếu filter trên child, tách điều kiện chọn root khỏi collection được fetch.** Dùng `EXISTS` khi phù hợp.
-12. **Giữ transaction boundary rõ.** Map DTO khi context còn hợp lệ, không để serializer vô tình kích lazy loads.
-13. **Kiểm tra count query và sorting.** Không mang fetch join vào SELECT COUNT.
-14. **Kiểm tra tenant/security scope.** Đảm bảo fetched associations không vượt quyền.
-15. **Đo SQL rows, latency và memory.** Không chỉ SQL statement count.
-16. **Test với fixture có collection rỗng, nhiều children và nhiều associations.**
+1. **Define response/use case.** List fields actually needed; do not pick graphs by habit.
+2. **Draw the association graph.** Distinguish to-one vs. to-many, optional vs. required.
+3. **Determine cardinality.** How many children does one root have on average and at maximum?
+4. **Start from simple JPQL/DTO.** Do not add fetch joins before needed.
+5. **Detect N+1.** Monitor SQL statements across the entire service/serialization.
+6. **Try fetching to-one.** If the UI reads Customer of each Order, `JOIN FETCH o.customer` is usually a clear choice.
+7. **Try fetching strictly one collection when needed.** Use `LEFT` if roots with empty collections must stay.
+8. **Add DISTINCT for root results when appropriate.** Understand SQL rows may still be numerous.
+9. **Do not fetch multiple large collections in one query.** Consider separate queries or batching.
+10. **If paginated, separate ID paging and collection fetching.** Do not rely on memory pagination.
+11. **If filtering on children, separate root selection criteria from the fetched collection.** Use `EXISTS` when appropriate.
+12. **Keep transaction boundaries clear.** Map DTOs while context is valid; do not let serializers trigger lazy loads unintentionally.
+13. **Check count queries and sorting.** Never put fetch joins into `SELECT COUNT`.
+14. **Check tenant/security scoping.** Ensure fetched associations do not exceed permissions.
+15. **Measure SQL rows, latency, and memory.** Not just SQL statement count.
+16. **Test with fixtures having empty collections, many children, and multiple associations.**
 
-Sơ đồ:
+Diagram:
 
 ```text
-                 Cần dữ liệu từ relation?
+                 Need data from relation?
                            |
                  +---------+---------+
                  |                   |
-                Không                 Có
+                No                  Yes
                  |                   |
                  v                   v
-           Không JOIN FETCH   Cần entity graph hay DTO?
-                                      |
-                           +----------+----------+
-                           |                     |
-                          DTO                 Entity graph
-                           |                     |
-                           v                     v
-                    JOIN/projection        To-one hay to-many?
-                                             /         \
-                                          To-one       To-many
-                                             |            |
-                                             v            v
-                                         JOIN FETCH    Có pagination?
-                                            |           /      \
-                                            |         Có        Không
-                                            |          |           |
-                                            |          v           v
-                                            |      Page IDs,   Collection nhỏ?
-                                            |      fetch sau    /        \
-                                            |                  Có        Không
-                                            |                   |           |
-                                            |                   v           v
-                                            |             LEFT/INNER   Batch/query
-                                            |             JOIN FETCH   riêng/DTO
-                                            |                   |           |
-                                            +-------------------+-----------+
-                                                                |
-                                                                v
-                                                    Test + đo SQL rows
-                                                    + latency + memory
+           No JOIN FETCH    Need entity graph or DTO?
+                                     |
+                          +----------+----------+
+                          |                     |
+                         DTO               Entity graph
+                          |                     |
+                          v                     v
+                   JOIN/projection      To-one or to-many?
+                                            /         \
+                                         To-one       To-many
+                                            |            |
+                                            v            v
+                                        JOIN FETCH    Paginated?
+                                            |          /      \
+                                            |        Yes       No
+                                            |         |         |
+                                            |         v         v
+                                            |     Page IDs,   Small collection?
+                                            |    fetch later   /        \
+                                            |                Yes         No
+                                            |                 |           |
+                                            |                 v           v
+                                            |           LEFT/INNER   Batch/separate
+                                            |           JOIN FETCH    query/DTO
+                                            |                 |           |
+                                            +-----------------+-----------+
+                                                              |
+                                                              v
+                                                  Test + measure SQL rows
+                                                  + latency + memory
 ```
 
-## 37. Tổng kết
+## 37. Summary
 
-Những điều quan trọng nhất cần nhớ:
+Key takeaways to remember:
 
-1. **`JOIN FETCH` là công cụ thiết kế fetch plan ở cấp truy vấn**, không phải cách thay đổi mapping toàn hệ thống.
-2. **N+1** xuất hiện khi code truy cập nhiều associations chưa tải; `JOIN FETCH` là một cách giảm N+1 khi dữ liệu liên quan thực sự cần dùng.
-3. **JOIN thường khác JOIN FETCH**: JOIN phục vụ liên kết/lọc/chọn, còn fetch join yêu cầu nạp association cùng entity owner.
-4. **Kết quả `select o ... join fetch o.customer` vẫn là `SalesOrder`**, không tự là `Object[]`.
-5. **INNER JOIN FETCH** loại roots không có association match; **LEFT JOIN FETCH** giữ roots không có child/relation theo semantics join.
-6. **To-one fetch thường ít nhân bản roots**, còn **to-many fetch có thể tạo nhiều joined SQL rows** trên mỗi root.
-7. **`SELECT DISTINCT root`** giúp biểu đạt result không trùng khi fetch collection, nhưng không làm mất chi phí Cartesian product.
-8. **Fetch nhiều collections** có thể gây tích số dòng lớn; một số provider còn có hạn chế như Hibernate `MultipleBagFetchException`.
-9. **Pagination + collection JOIN FETCH là tổ hợp nguy hiểm**; thường nên page root IDs trước rồi fetch collections theo tập IDs.
-10. **Không dùng JOIN FETCH trong count/DTO projection** khi owner entity không được trả về trong SELECT.
-11. **Fetch join không có alias hoặc ON tùy ý trong JPQL portable**; tránh dựa vào provider extensions ngoài ý muốn.
-12. **Không lọc collection được fetch thành tập con mà vẫn coi nó đầy đủ**; dùng `EXISTS` lọc root rồi fetch toàn association nếu cần.
-13. **Criteria `Root.fetch(...)` và EntityGraph** là các cách khai báo fetch plan khác; chúng vẫn cần quan sát SQL và cardinality.
-14. **Batch fetching hoặc nhiều truy vấn có chủ đích đôi khi tốt hơn một fetch join cực lớn**.
-15. **JOIN FETCH không tự làm entity read-only, refresh hay bypass persistence context**.
-16. **Kế hoạch tải phải đặt trong transaction, authorization và API serialization boundary**; tránh lazy loading ngoài context và dữ liệu thừa.
-17. **Đo toàn use case**, gồm số SELECT, số rows, thời gian, bộ nhớ và response size, trước khi kết luận fetch plan tối ưu.
+1. **`JOIN FETCH` is a query-level fetch-plan tool**, not a way to alter mappings system-wide.
+2. **N+1** appears when code accesses multiple unloaded associations; `JOIN FETCH` is one way to reduce N+1 when related data is genuinely needed.
+3. **Regular JOIN differs from JOIN FETCH**: JOIN serves linking/filtering/selecting, whereas fetch join requests loading the association together with its owner entity.
+4. **The result of `select o ... join fetch o.customer` is still `SalesOrder`**, not `Object[]`.
+5. **INNER JOIN FETCH** drops roots lacking matching associations; **LEFT JOIN FETCH** keeps roots without children/relations per join semantics.
+6. **To-one fetching rarely duplicates roots**, whereas **to-many fetching can produce many joined SQL rows** per root.
+7. **`SELECT DISTINCT root`** expresses deduplicated results when fetching collections, yet does not eliminate Cartesian product costs.
+8. **Fetching multiple collections** can cause huge row products; some providers also enforce limits like Hibernate's `MultipleBagFetchException`.
+9. **Pagination + collection JOIN FETCH is a hazardous combination**; usually page root IDs first, then fetch collections for those IDs.
+10. **Do not use JOIN FETCH in count/DTO projections** when the owner entity is not returned in SELECT.
+11. **Fetch joins have no arbitrary alias or ON clause in portable JPQL**; avoid relying unintentionally on provider extensions.
+12. **Do not filter a fetched collection down to a subset and still treat it as complete**; use `EXISTS` to filter roots and fetch the full association when needed.
+13. **Criteria `Root.fetch(...)` and `EntityGraph`** are alternative ways to declare fetch plans; they still require observing SQL and cardinality.
+14. **Batch fetching or multiple purposeful queries sometimes outperform one giant fetch join**.
+15. **JOIN FETCH does not automatically make entities read-only, refresh them, or bypass the persistence context**.
+16. **Fetch plans must sit inside transaction, authorization, and API serialization boundaries**; avoid out-of-context lazy loading and excess data.
+17. **Measure the whole use case**—including SELECT count, row count, time, memory, and response size—before concluding a fetch plan is optimal.
 
-**Kết luận:** `JOIN FETCH` hiệu quả nhất khi dùng **có chủ đích**: chọn đúng association mà use case thực sự cần, phân biệt to-one với to-many, giữ đầy đủ collection, không trộn fetch join với count/projection không phù hợp và tránh phân trang trực tiếp trên joined collection rows. Khi hiểu cả lợi ích lẫn chi phí, bạn có thể kết hợp JOIN FETCH, EntityGraph, batch loading và DTO projection để tạo những **kế hoạch tải JPA đúng dữ liệu, rõ ranh giới và có hiệu năng kiểm chứng được**.
+**Conclusion:** `JOIN FETCH` is most effective when used **purposefully**: pick the exact associations the use case truly needs, distinguish to-one from to-many, keep collections complete, do not mix fetch joins with incompatible count/projection queries, and avoid paginating directly over joined collection rows. Understanding both benefits and costs lets you combine `JOIN FETCH`, `EntityGraph`, batch loading, and DTO projections into **JPA fetch plans with accurate data, clear boundaries, and verifiable performance**.

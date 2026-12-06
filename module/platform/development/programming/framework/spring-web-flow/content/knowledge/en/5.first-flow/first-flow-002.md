@@ -1,98 +1,98 @@
-# Sơ đồ trạng thái trước khi viết định nghĩa Spring Web Flow
+# State Diagrams Before Writing a Spring Web Flow Definition
 
-Ở chương **Flow đầu tiên**, mục tiêu của bài này là thiết kế một hành trình web nhiều bước bằng **sơ đồ trạng thái** trước khi viết XML hoặc cấu hình Spring Web Flow. Làm rõ state, event và transition ngay từ đầu giúp ứng dụng xử lý nhất quán việc nhập dữ liệu, quay lại chỉnh sửa, xác nhận, hủy, hết phiên và phục hồi sau lỗi. Đây là cách sử dụng Spring Web Flow để tập trung logic điều hướng tại một nơi, thay vì để mỗi controller quyết định một phần đường đi.
+In the **First Flow** chapter, the goal of this lesson is to design a multi-step web journey using a **state diagram** before writing XML or Spring Web Flow configuration. Clarifying states, events, and transitions upfront helps the application consistently handle data entry, going back to edit, confirmation, cancellation, session expiration, and error recovery. This is how you use Spring Web Flow to centralize navigation logic in one place, rather than letting each controller decide part of the path.
 
-**Kết quả mong đợi:** từ mô tả nghiệp vụ bằng lời, người học lập được sơ đồ có tên state rõ ràng, liệt kê được event và transition hợp lệ, chỉ ra thời điểm binding/validation và thao tác có tác dụng ghi dữ liệu, rồi chuyển sơ đồ thành khung định nghĩa flow có thể kiểm thử.
+**Expected outcome:** from a verbal business description, learners can produce a diagram with clear state names, list valid events and transitions, pinpoint when binding/validation and data-writing operations occur, and translate the diagram into a testable flow definition skeleton.
 
-## 1. Vì sao phải vẽ sơ đồ trước?
+## 1. Why draw the diagram first?
 
-Giả sử hệ thống cho khách hàng **đổi lịch hẹn dịch vụ**. Người dùng chọn khung giờ mới, xem lại thông tin, xác nhận đổi lịch và nhận kết quả. Khung giờ có thể vừa bị người khác đặt, dữ liệu nhập có thể sai, hoặc thao tác ghi dữ liệu có thể lỗi tạm thời.
+Suppose the system lets customers **reschedule a service appointment**. The user selects a new time slot, reviews the details, confirms the reschedule, and receives the result. The slot might have just been booked by someone else, the entered data might be invalid, or the write operation might fail temporarily.
 
-Nếu lập trình ngay từ các URL như `/appointment/edit`, `/appointment/preview` và `/appointment/save`, người phát triển dễ bỏ sót những câu hỏi nghiệp vụ:
+If you start coding directly from URLs like `/appointment/edit`, `/appointment/preview`, and `/appointment/save`, developers easily miss key business questions:
 
-- Người dùng từ màn xem lại có được quay về sửa lựa chọn không?
-- Nhấn «Hủy» khi form chưa hợp lệ có phải qua validation không?
-- Dữ liệu xem lại lấy từ đâu để tránh bị chỉnh sửa trái phép trên trình duyệt?
-- Hết chỗ tại thời điểm kiểm tra thì quay lại bước nào?
-- Lỗi ghi dữ liệu khác với lỗi validation như thế nào?
-- Refresh hay gửi lại yêu cầu xác nhận có thể tạo thay đổi hai lần không?
-- Khi một flow execution hết hạn, người dùng có được tiếp tục từ URL cũ không?
+- Can the user return from the review screen to edit their selection?
+- Does clicking "Cancel" when the form is invalid have to pass validation?
+- Where does the review screen read data from so it cannot be tampered with in the browser?
+- If the slot is full at check time, which step does the user return to?
+- How do persistence errors differ from validation errors?
+- Could refreshing or resending the confirmation request apply the change twice?
+- When a flow execution expires, is the user allowed to resume from the old URL?
 
-Sơ đồ trạng thái buộc nhóm thiết kế trả lời các câu hỏi này trước khi cấu hình controller hoặc view. Sơ đồ đồng thời là đầu vào để viết các kịch bản test đường đi và rà soát các nhánh chưa có điểm kết thúc.
+A state diagram forces the design team to answer these questions before configuring controllers or views. The diagram also serves as input for writing path test scenarios and spotting branches without an exit.
 
-## 2. Tách state, event, transition, guard và action
+## 2. Separating state, event, transition, guard, and action
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ trong đổi lịch |
+| Concept | Question to answer | Example in rescheduling |
 | --- | --- | --- |
-| **State** | Flow đang chờ người dùng hoặc hệ thống làm gì? | `editRequest`, `review`, `checkSlot`, `reserve`, `completed` |
-| **Event** | Điều gì vừa xảy ra để flow tiếp tục? | `next`, `edit`, `submit`, `cancel`, `retry` |
-| **Transition** | Event hoặc kết quả đánh giá dẫn đến state nào? | Từ `review`, event `submit` dẫn đến `checkSlot` |
-| **Guard / condition** | Điều kiện nào phải đúng để đi theo một nhánh? | Khung giờ được chọn vẫn còn trống |
-| **Action** | Flow cần gọi nghiệp vụ hoặc xử lý gì? | Giữ chỗ và cập nhật lịch hẹn trong transaction |
-| **Scope** | Dữ liệu tồn tại trong bao lâu? | Bản nháp trong `flowScope` đến khi flow kết thúc |
+| **State** | What is the flow waiting for the user or system to do? | `editRequest`, `review`, `checkSlot`, `reserve`, `completed` |
+| **Event** | What just happened for the flow to proceed? | `next`, `edit`, `submit`, `cancel`, `retry` |
+| **Transition** | Which state does an event or evaluation result lead to? | From `review`, the `submit` event leads to `checkSlot` |
+| **Guard / condition** | Which condition must hold to follow a branch? | The selected time slot is still available |
+| **Action** | What business or processing logic must the flow invoke? | Reserve the slot and update the appointment in a transaction |
+| **Scope** | How long does the data live? | The draft in `flowScope` until the flow ends |
 
-Một **state** biểu diễn thời điểm điều khiển trong hành trình; nó không nhất thiết là một trang HTML. Trong Spring Web Flow, các loại state thường gặp là:
+A **state** represents a point of control in the journey; it is not necessarily an HTML page. In Spring Web Flow, common state types are:
 
-- `view-state`: chờ tương tác của người dùng hoặc hiển thị một màn hình.
-- `action-state`: chạy logic ứng dụng rồi phát event kết quả để chuyển tiếp.
-- `decision-state`: chọn nhánh dựa trên biểu thức điều kiện, không cần người dùng nhấn nút.
-- `subflow-state`: gọi một flow con rồi xử lý kết quả trả về.
-- `end-state`: đóng một flow execution với một kết quả được định nghĩa.
+- `view-state`: waits for user interaction or renders a screen.
+- `action-state`: runs application logic and emits a result event to transition.
+- `decision-state`: chooses a branch based on a conditional expression without waiting for a button click.
+- `subflow-state`: invokes a child flow and processes its returned outcome.
+- `end-state`: closes a flow execution with a defined outcome.
 
-**Chú ý:** trạng thái của flow («đang xem lại», «đang ghi dữ liệu») khác trạng thái bản ghi nghiệp vụ («lịch hẹn đã được đổi», «yêu cầu bị từ chối»). Không nên dùng số lượng URL hoặc số lượng bảng cơ sở dữ liệu để suy ra số state.
+**Note:** flow state ("reviewing", "saving data") is different from business record status ("appointment rescheduled", "request rejected"). Do not infer the number of states from the number of URLs or database tables.
 
-Ví dụ, `checkSlot` và `reserve` là hai state riêng mặc dù chúng không có trang giao diện. Ngược lại, một view có thể hiển thị nhiều trường và thông báo lỗi mà không cần tạo state mới cho từng trường.
+For example, `checkSlot` and `reserve` are two separate states even though neither has a UI page. Conversely, a single view can display multiple fields and error messages without creating a new state for each field.
 
-## 3. Chuyển yêu cầu nghiệp vụ thành tập state
+## 3. Turning business requirements into a state set
 
-Trước khi vẽ mũi tên, ghi lại ba nhóm thông tin.
+Before drawing arrows, write down three groups of information.
 
-### 3.1. Điểm bắt đầu và điểm kết thúc
+### 3.1. Start and end points
 
-**Bắt đầu:** người dùng đã đăng nhập, có quyền thay đổi lịch hẹn hiện tại, mở hành trình đổi lịch. Flow tạo một bản nháp yêu cầu đổi lịch.
+**Start:** an authenticated user with permission to modify the current appointment opens the reschedule journey. The flow creates a reschedule request draft.
 
-**Kết thúc thành công:** lịch hẹn được cập nhật một lần và hệ thống cung cấp trang kết quả.
+**Successful end:** the appointment is updated once and the system presents a result page.
 
-**Kết thúc do hủy:** không thay đổi lịch hẹn, giải phóng dữ liệu tạm của flow.
+**Cancelled end:** the appointment is unchanged and temporary flow data is released.
 
-Hai điểm kết thúc này là các kết quả khác nhau, dù cả hai đều đóng flow. Nếu nghiệp vụ cần giữ vết yêu cầu bị hủy, thao tác ghi audit phải được thiết kế riêng và không được ngầm thay đổi lịch hẹn.
+These two endpoints are distinct outcomes, even though both close the flow. If the business requires keeping a trace of cancelled requests, audit logging must be designed separately and must not silently alter the appointment.
 
-### 3.2. State có giao diện
+### 3.2. View-bearing states
 
-| ID state | Mục đích | Sự kiện người dùng có thể phát |
+| State ID | Purpose | Events the user can emit |
 | --- | --- | --- |
-| `editRequest` | Chọn khung giờ mới, nhập lý do | `next`, `cancel` |
-| `review` | Đọc lại nội dung trước khi xác nhận | `edit`, `submit`, `cancel` |
-| `slotUnavailable` | Thông báo khung giờ không còn trống | `changeSlot`, `cancel` |
-| `retryView` | Giải thích lỗi tạm thời khi lưu | `retry`, `edit`, `cancel` |
+| `editRequest` | Choose a new time slot, enter a reason | `next`, `cancel` |
+| `review` | Review details before confirming | `edit`, `submit`, `cancel` |
+| `slotUnavailable` | Inform that the time slot is no longer available | `changeSlot`, `cancel` |
+| `retryView` | Explain a temporary error while saving | `retry`, `edit`, `cancel` |
 
-Đặt tên state bằng ý nghĩa nghiệp vụ hoặc hành động, ví dụ `review` hoặc `slotUnavailable`. Tên như `page2` và `step3` dễ gây nhầm khi bổ sung bước mới.
+Name states by their business meaning or action, such as `review` or `slotUnavailable`. Names like `page2` and `step3` easily cause confusion when new steps are added.
 
-### 3.3. State không có giao diện
+### 3.3. Non-view states
 
-| ID state | Loại | Công việc |
+| State ID | Type | Responsibility |
 | --- | --- | --- |
-| `checkSlot` | `decision-state` | Kiểm tra khung giờ còn khả dụng tại lúc xác nhận |
-| `reserve` | `action-state` | Gọi service cập nhật lịch hẹn và trả về event kết quả |
-| `completed` | `end-state` | Kết thúc thành công |
-| `cancelled` | `end-state` | Kết thúc do người dùng hủy |
+| `checkSlot` | `decision-state` | Check whether the slot is still available at confirmation time |
+| `reserve` | `action-state` | Call the service to update the appointment and return a result event |
+| `completed` | `end-state` | End successfully |
+| `cancelled` | `end-state` | End due to user cancellation |
 
-Ở bước phác thảo, chưa cần chọn cú pháp XML hay tên phương thức Java cụ thể. Hãy thống nhất ý nghĩa state và ai chịu trách nhiệm cho mỗi kết quả.
+At the sketching stage, you do not need to pick specific XML syntax or Java method names yet. Agree on what each state means and who is responsible for each outcome.
 
-## 4. Vẽ sơ đồ trạng thái đầy đủ
+## 4. Drawing the complete state diagram
 
-Sơ đồ Mermaid dưới đây mô tả một flow đủ nhánh thành công, quay lại sửa, hủy và lỗi có thể phục hồi:
+The Mermaid diagram below models a flow covering the success path, back-to-edit, cancel, and recoverable error branches:
 
 ```mermaid
 stateDiagram-v2
     [*] --> editRequest
-    editRequest --> review: next [dữ liệu hợp lệ]
+    editRequest --> review: next [valid data]
     editRequest --> cancelled: cancel
     review --> editRequest: edit
     review --> checkSlot: submit
     review --> cancelled: cancel
-    checkSlot --> reserve: còn chỗ
-    checkSlot --> slotUnavailable: hết chỗ
+    checkSlot --> reserve: slot available
+    checkSlot --> slotUnavailable: slot full
     reserve --> completed: success
     reserve --> slotUnavailable: conflict
     reserve --> retryView: temporaryError
@@ -105,97 +105,97 @@ stateDiagram-v2
     cancelled --> [*]
 
     note right of editRequest
-        next không hợp lệ:
-        binding/validation lỗi,
-        ở lại form và hiển thị lỗi
+        invalid next:
+        binding/validation error,
+        stay on form and display errors
     end note
 ```
 
-Đọc sơ đồ từ trái sang phải theo một kịch bản:
+Read the diagram from left to right along a scenario:
 
-1. Bắt đầu tại `editRequest` và hiển thị form.
-2. Khi phát `next`, form được binding và validation. Nếu không hợp lệ, flow ở lại `editRequest` để hiển thị lỗi.
-3. Khi hợp lệ, chuyển sang `review`; ở đây chưa có cập nhật lịch hẹn.
-4. `submit` chuyển sang `checkSlot` để đánh giá tình trạng khung giờ.
-5. Nếu còn chỗ, flow đến `reserve` để gọi service ghi dữ liệu. Nếu hết chỗ, flow đến `slotUnavailable`.
-6. Kết quả action `success` dẫn đến `completed`. `conflict` dẫn đến `slotUnavailable`; `temporaryError` dẫn đến `retryView`.
-7. Từ màn lỗi, người dùng có thể chọn phương án phục hồi phù hợp; các event `cancel` đi đến `cancelled`.
+1. Start at `editRequest` and render the form.
+2. When `next` is emitted, the form is bound and validated. If invalid, the flow stays in `editRequest` to display errors.
+3. When valid, transition to `review`; no appointment update occurs here yet.
+4. `submit` transitions to `checkSlot` to evaluate time slot availability.
+5. If seats/slots remain, the flow moves to `reserve` to invoke the write service. If full, it moves to `slotUnavailable`.
+6. Action outcome `success` leads to `completed`. `conflict` leads to `slotUnavailable`; `temporaryError` leads to `retryView`.
+7. From an error screen, the user can choose an appropriate recovery option; `cancel` events go to `cancelled`.
 
-**Phân biệt lỗi validation với transition:** chú thích «`next` không hợp lệ» trên sơ đồ biểu đạt hành vi *ở lại form* khi binding/validation thất bại. Nó không buộc phải là một transition `editRequest → editRequest` trong XML. Spring Web Flow có thể giữ nguyên view-state khi phát hiện lỗi validation.
+**Distinguishing validation errors from transitions:** the note "invalid `next`" on the diagram represents the *stay on form* behavior when binding/validation fails. It does not have to be an explicit `editRequest → editRequest` transition in XML. Spring Web Flow can remain in the current view-state when validation errors are detected.
 
-## 5. Lập bảng chuyển tiếp trước khi viết XML
+## 5. Building a transition table before writing XML
 
-Sơ đồ giúp quan sát tổng thể; bảng chuyển tiếp làm rõ chi tiết từng điều kiện và tác dụng phụ, tránh nhầm một mũi tên với một thao tác nghiệp vụ.
+A diagram gives the big picture; a transition table clarifies every condition and side effect, preventing an arrow from being confused with a business operation.
 
-| Từ state | Event / kết quả | Điều kiện / xử lý | Đến state |
+| From state | Event / outcome | Condition / handling | To state |
 | --- | --- | --- | --- |
-| `editRequest` | `next` | Bind và validate bản nháp thành công | `review` |
-| `editRequest` | `next` | Bind/validation lỗi; hiển thị lỗi | Giữ `editRequest` |
-| `editRequest` | `cancel` | Bỏ qua bind/validation | `cancelled` |
-| `review` | `edit` | Giữ nguyên bản nháp | `editRequest` |
-| `review` | `submit` | Bắt đầu quy trình xác nhận | `checkSlot` |
-| `review` | `cancel` | Không lưu lịch hẹn | `cancelled` |
-| `checkSlot` | biểu thức đúng | Giờ còn khả dụng tại thời điểm kiểm tra | `reserve` |
-| `checkSlot` | biểu thức sai | Giờ không còn khả dụng | `slotUnavailable` |
-| `reserve` | `success` | Service ghi dữ liệu thành công | `completed` |
-| `reserve` | `conflict` | Service phát hiện tranh chấp/giờ đã hết | `slotUnavailable` |
-| `reserve` | `temporaryError` | Lỗi phục hồi được | `retryView` |
-| `slotUnavailable` | `changeSlot` | Giữ dữ liệu khác trong bản nháp | `editRequest` |
-| `retryView` | `retry` | Kiểm tra lại khả dụng trước khi ghi | `checkSlot` |
-| `retryView` | `edit` | Quay về sửa lựa chọn | `editRequest` |
-| `slotUnavailable` / `retryView` | `cancel` | Dừng flow | `cancelled` |
+| `editRequest` | `next` | Bind and validate draft successfully | `review` |
+| `editRequest` | `next` | Bind/validation failed; display errors | Stay in `editRequest` |
+| `editRequest` | `cancel` | Skip bind/validation | `cancelled` |
+| `review` | `edit` | Keep the draft intact | `editRequest` |
+| `review` | `submit` | Start the confirmation process | `checkSlot` |
+| `review` | `cancel` | Do not save the appointment | `cancelled` |
+| `checkSlot` | expression true | Slot is still available at check time | `reserve` |
+| `checkSlot` | expression false | Slot is no longer available | `slotUnavailable` |
+| `reserve` | `success` | Service persists the data successfully | `completed` |
+| `reserve` | `conflict` | Service detects contention/slot already taken | `slotUnavailable` |
+| `reserve` | `temporaryError` | Recoverable error | `retryView` |
+| `slotUnavailable` | `changeSlot` | Keep other data in the draft | `editRequest` |
+| `retryView` | `retry` | Re-check availability before writing | `checkSlot` |
+| `retryView` | `edit` | Go back to modify selection | `editRequest` |
+| `slotUnavailable` / `retryView` | `cancel` | Stop the flow | `cancelled` |
 
-Bảng này giúp đưa ra những quyết định quan trọng:
+This table drives important design decisions:
 
-- Mọi đường ghi dữ liệu đều phải qua `reserve`.
-- `review` chỉ hiển thị thông tin và phát event; không ghi cơ sở dữ liệu.
-- Sau lỗi tạm thời, `retry` quay về `checkSlot` vì khả dụng của khung giờ có thể đã thay đổi.
-- Mỗi state có tập event riêng. Ví dụ `completed` không chấp nhận `submit` thêm lần nữa.
-- Nhánh `conflict` vẫn cần thiết dù đã có `checkSlot`: giữa lần kiểm tra và lần ghi, người khác có thể chiếm chỗ.
+- Every write path must pass through `reserve`.
+- `review` only displays information and emits events; it never writes to the database.
+- After a temporary error, `retry` goes back to `checkSlot` because slot availability may have changed.
+- Each state has its own set of valid events. For example, `completed` does not accept another `submit`.
+- The `conflict` branch is still necessary despite `checkSlot`: between checking and writing, someone else may claim the slot.
 
-**Một quy tắc để kiểm sơ đồ:** với mỗi mũi tên, hãy xác nhận điểm xuất phát, trigger hoặc guard, đích đến và hành vi quan sát được. Với state không phải kết thúc, hãy chắc rằng tồn tại ít nhất một đường hợp lệ dẫn tới một end-state hoặc có chính sách timeout/khôi phục rõ ràng.
+**A rule for auditing the diagram:** for every arrow, verify its origin, trigger or guard, destination, and observable behavior. For every non-terminal state, make sure there is at least one valid path leading to an end-state or a clear timeout/recovery policy.
 
-## 6. Định nghĩa các bất biến trước khi gán logic
+## 6. Defining invariants before assigning logic
 
-*Bất biến* (invariant) là điều phải đúng với mọi đường đi mà flow cho phép. Tạo danh sách bất biến giúp reviewer phát hiện lỗi ngay cả khi sơ đồ có vẻ hợp lý.
+An *invariant* is something that must hold across every path the flow permits. Creating a list of invariants helps reviewers catch flaws even when the diagram looks reasonable.
 
-| Bất biến | Ý nghĩa kiểm thử |
+| Invariant | Testing implication |
 | --- | --- |
-| Chỉ `reserve` được đổi lịch hẹn | Không phát sinh thay đổi khi `next`, `edit`, `cancel` hoặc render view |
-| Bản nháp còn khi quay lại | Người dùng sửa giờ không phải nhập lại các trường khác |
-| `review` chỉ hiển thị dữ liệu hợp lệ | Không thể đi đến xem lại bằng `next` sai dữ liệu |
-| Server kiểm tra quyền sửa lịch hẹn | Không tin ID hoặc thông tin phân quyền do form gửi |
-| Kiểm tra giờ trống trong transaction ghi | Hai yêu cầu cạnh tranh không cùng giữ một suất |
-| Cùng một yêu cầu xác nhận chỉ được xử lý một lần | Retry mạng hoặc refresh không tạo cập nhật trùng |
-| Kết thúc flow là kết thúc quyền tiếp tục execution đó | Event gửi bằng execution key cũ không tạo lần lưu khác |
+| Only `reserve` may modify the appointment | No changes occur on `next`, `edit`, `cancel`, or view rendering |
+| Draft survives going back | Users changing the time slot do not have to re-enter other fields |
+| `review` only displays valid data | Cannot reach review via `next` with invalid data |
+| Server verifies permission to edit the appointment | Do not trust IDs or authorization info sent from the form |
+| Slot availability is checked inside the write transaction | Two competing requests cannot reserve the same slot |
+| A single confirmation request is processed at most once | Network retries or refreshes do not produce duplicate updates |
+| Ending the flow ends the right to continue that execution | Events sent with an old execution key do not trigger another save |
 
-Bất biến cuối liên quan đến cơ chế **flow execution**. Mỗi lần chạy flow có context riêng, thường được xác định qua execution key do Web Flow quản lý. Một execution hết hạn hoặc đã hoàn tất không nên được coi là lời mời tự động tạo giao dịch mới.
+The last invariant relates to the **flow execution** mechanism. Each flow run has its own context, typically identified by a Web Flow-managed execution key. An expired or completed execution must not be treated as an invitation to silently create a new transaction.
 
-### Kiểm tra điều kiện là chưa đủ để tránh race condition
+### Checking a condition is not enough to prevent race conditions
 
-Bước `checkSlot` tốt cho trải nghiệm người dùng, nhưng kết quả có thể lỗi thời trong vài mili giây. Service ở `reserve` vẫn phải kiểm tra và cập nhật dưới một transaction hoặc cơ chế đồng bộ phù hợp. Khi có tranh chấp, trả về kết quả `conflict` để flow hiển thị `slotUnavailable`.
+The `checkSlot` step is good for user experience, but its result can become stale within milliseconds. The service in `reserve` must still check and update under a transaction or suitable concurrency control. On contention, return the `conflict` outcome so the flow shows `slotUnavailable`.
 
-Nếu thao tác commit thành công nhưng response bị mất, event `retry` có thể dẫn người dùng tới một lần gọi service nữa. Dùng khóa yêu cầu do server tạo và quy tắc idempotency trong tầng lưu trữ để bảo đảm một yêu cầu logic không bị xử lý lặp.
+If the commit succeeded but the response was lost, the `retry` event can lead the user to another service call. Use a server-generated request key and idempotency rules in the storage layer to ensure one logical request is not processed twice.
 
-## 7. Xác định dữ liệu nào thuộc scope nào
+## 7. Deciding which data belongs in which scope
 
-Đừng chờ đến lúc viết Java mới quyết định nơi giữ dữ liệu. Mỗi state cần biết dữ liệu nào được đọc, viết và giữ qua transition.
+Do not wait until writing Java code to decide where data lives. Each state needs to know what data is read, written, and retained across transitions.
 
-| Dữ liệu | Vị trí gợi ý | Lý do |
+| Data | Suggested location | Reason |
 | --- | --- | --- |
-| `RescheduleDraft`: khung giờ, lý do, ID yêu cầu do server tạo | `flowScope` | Dùng xuyên các state của cùng một execution |
-| Lỗi bind/validation của form | Cơ chế message/binding cho view-state | Chỉ phục vụ render lỗi tại bước nhập |
-| Thông báo lỗi tạm thời chi tiết ngắn hạn | `flashScope` hoặc model dành riêng cho view | Không cần tồn tại suốt toàn bộ flow |
-| Thông tin người dùng đã xác thực | Security context của ứng dụng | Không lấy từ trường ẩn do trình duyệt gửi |
-| Lịch hẹn đã xác nhận | Database/service | Phải bền vững ngoài vòng đời flow |
+| `RescheduleDraft`: time slot, reason, server-generated request ID | `flowScope` | Used across states of the same execution |
+| Form binding/validation errors | Message/binding mechanism for the view-state | Only needed to render errors at the input step |
+| Short-lived temporary error details | `flashScope` or a view-specific model | Does not need to live for the entire flow |
+| Authenticated user identity | Application security context | Never read from hidden fields sent by the browser |
+| Confirmed appointment | Database/service | Must persist beyond the flow lifecycle |
 
-Flow scope phù hợp với bản nháp vì người dùng có thể từ `review` quay về `editRequest` mà vẫn thấy lựa chọn cũ. **Không đặt bản nháp chung vào một thuộc tính session có tên cố định**, vì hai tab hoặc hai flow execution khác nhau có thể ghi đè nhau.
+Flow scope fits the draft because the user can return from `review` to `editRequest` and still see their previous selection. **Do not store a shared draft in a fixed-name session attribute**, because two tabs or two separate flow executions can overwrite each other.
 
-Nếu dữ liệu cần tồn tại lâu hơn vòng đời flow, ví dụ người dùng rời trang rồi quay lại ngày hôm sau, hãy lưu một bản nháp bền vững có định danh trong cơ sở dữ liệu. Flow chỉ giữ khóa tham chiếu và nạp lại dữ liệu theo quyền của người dùng khi cần. Với subflow, cân nhắc có thực sự cần `conversationScope` hay chỉ cần truyền input/output rõ ràng.
+If data must outlive the flow lifecycle—for example, the user leaves and returns the next day—save an identified durable draft in the database. The flow only keeps the reference key and reloads data under the user's permissions when needed. For subflows, consider whether `conversationScope` is truly necessary or whether explicit input/output passing suffices.
 
-## 8. Chuyển sơ đồ thành khung định nghĩa flow
+## 8. Translating the diagram into a flow definition skeleton
 
-Sau khi đã chốt tên state, event, guard và đường lỗi, có thể chuyển gần như trực tiếp sang XML Spring Web Flow. Ví dụ dưới đây là **khung định nghĩa minh họa**, giả định các class Java, bean service/action, view resolver và validation đã được cấu hình trong ứng dụng. Đây không phải một ứng dụng chạy độc lập.
+Once state names, events, guards, and error paths are settled, you can translate almost directly into Spring Web Flow XML. The example below is an **illustrative definition skeleton**, assuming the Java classes, service/action beans, view resolver, and validation are already configured in the application. This is not a standalone runnable application.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -205,10 +205,10 @@ Sau khi đã chốt tên state, event, guard và đường lỗi, có thể chuy
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Bản nháp riêng cho flow execution hiện tại -->
+    <!-- Draft isolated to the current flow execution -->
     <var name="reschedule" class="com.example.flow.RescheduleDraft"/>
 
-    <!-- State đầu tiên: nhập dữ liệu -->
+    <!-- First state: data entry -->
     <view-state id="editRequest"
                 view="reschedule/edit"
                 model="reschedule">
@@ -224,21 +224,21 @@ Sau khi đã chốt tên state, event, guard và đường lỗi, có thể chuy
                     bind="false" validate="false"/>
     </view-state>
 
-    <!-- View chỉ xem lại: chưa có thao tác ghi -->
+    <!-- Review-only view: no write operation yet -->
     <view-state id="review" view="reschedule/review">
         <transition on="edit" to="editRequest"/>
         <transition on="submit" to="checkSlot"/>
         <transition on="cancel" to="cancelled"/>
     </view-state>
 
-    <!-- Guard: chọn nhánh theo tình trạng khung giờ -->
+    <!-- Guard: branch based on slot availability -->
     <decision-state id="checkSlot">
         <if test="slotService.isAvailable(reschedule.slotId)"
             then="reserve"
             else="slotUnavailable"/>
     </decision-state>
 
-    <!-- Service thực hiện ghi và trả event kết quả -->
+    <!-- Service performs the write and returns a result event -->
     <action-state id="reserve">
         <evaluate expression="rescheduleAction.reserve(reschedule)"/>
         <transition on="success" to="completed"/>
@@ -263,51 +263,51 @@ Sau khi đã chốt tên state, event, guard và đường lỗi, có thể chuy
 </flow>
 ```
 
-### Những phần có thể đối chiếu trực tiếp với sơ đồ
+### Parts that map directly to the diagram
 
-1. Mỗi ô state xuất hiện thành một phần tử `view-state`, `decision-state`, `action-state` hoặc `end-state` với ID tương ứng.
-2. Mũi tên gắn event trên view trở thành `<transition on="..." to="..."/>`.
-3. Hai nhánh điều kiện của `checkSlot` trở thành `<if test="..." then="..." else="..."/>` trong decision-state.
-4. Các kết quả nghiệp vụ từ `reserve` trở thành event `success`, `conflict` và `temporaryError`. Action Java phải thật sự phát các event đó.
-5. Sơ đồ chỉ đặt việc lưu tại `reserve`; XML cũng chỉ gọi phương thức ghi trong `action-state` đó.
-6. Transition `cancel` của màn nhập khai báo `bind="false" validate="false"` để người dùng có thể hủy dù form có dữ liệu không hợp lệ.
+1. Each state box becomes a `view-state`, `decision-state`, `action-state`, or `end-state` element with the matching ID.
+2. Event-labeled arrows on views become `<transition on="..." to="..."/>`.
+3. The two conditional branches of `checkSlot` become `<if test="..." then="..." else="..."/>` in the decision-state.
+4. Business outcomes from `reserve` become the `success`, `conflict`, and `temporaryError` events. The Java action must actually emit those events.
+5. The diagram places persistence only in `reserve`; the XML likewise invokes the write method only inside that `action-state`.
+6. The input screen's `cancel` transition declares `bind="false" validate="false"` so the user can cancel even if the form holds invalid data.
 
-### Các giả định cần có khi tích hợp thật
+### Assumptions required for real integration
 
-- `RescheduleDraft` là JavaBean có getter/setter cho `slotId`, `reason`; khóa idempotency và ID lịch hẹn cần được lấy hoặc tạo ở phía server, không bind tùy tiện từ request.
-- `slotService` và `rescheduleAction` là bean có thể được flow expression truy cập. Các tên method và class trong XML là ví dụ, không thuộc API có sẵn của Spring Web Flow.
-- `rescheduleAction.reserve(...)` trả về event đúng tên; những lỗi hạ tầng không thuộc nhóm phục hồi cần theo đường xử lý exception chung của ứng dụng.
-- Lớp validation phải được đăng ký phù hợp để transition `next` có thể chặn dữ liệu sai; `validate="true"` không thể tự thay cho việc cung cấp validator hợp lệ.
-- Các view `reschedule/edit`, `reschedule/review`, `reschedule/slotUnavailable`, `reschedule/retry` và view kết thúc phải được resolve bởi cấu hình Spring MVC.
-- Service cập nhật phải xác thực quyền sửa lịch hẹn, kiểm tra giờ trống trong giao dịch và thực hiện idempotency. Biểu thức `isAvailable(...)` trong decision-state chỉ là kiểm tra sớm phục vụ điều hướng.
+- `RescheduleDraft` is a JavaBean with getters/setters for `slotId` and `reason`; the idempotency key and appointment ID must be obtained or generated server-side, never bound arbitrarily from the request.
+- `slotService` and `rescheduleAction` are beans accessible by flow expressions. The method and class names in the XML are illustrative examples, not built-in Spring Web Flow APIs.
+- `rescheduleAction.reserve(...)` returns events with matching names; non-recoverable infrastructure failures should follow the application's general exception-handling path.
+- The validation layer must be registered properly so the `next` transition can block invalid data; `validate="true"` alone cannot substitute for providing a valid validator.
+- The views `reschedule/edit`, `reschedule/review`, `reschedule/slotUnavailable`, `reschedule/retry`, and the end views must be resolved by the Spring MVC configuration.
+- The update service must authorize the appointment change, check slot availability within the transaction, and enforce idempotency. The `isAvailable(...)` expression in the decision-state is only an early routing check.
 
-Nếu cần tích hợp vào Spring MVC, định nghĩa flow được đăng ký trong `FlowDefinitionRegistry` và thực thi bởi `FlowExecutor`; `FlowHandlerMapping` và `FlowHandlerAdapter` định tuyến các request liên quan. Trình duyệt phát event qua URL của flow execution (thường được cung cấp cho view bằng `flowExecutionUrl`). Tên nút submit như `_eventId_next` hoặc `_eventId_submit` biểu diễn đúng event trên sơ đồ.
+When integrating with Spring MVC, the flow definition is registered in `FlowDefinitionRegistry` and executed by `FlowExecutor`; `FlowHandlerMapping` and `FlowHandlerAdapter` route related requests. The browser emits events via the flow execution URL (typically exposed to views as `flowExecutionUrl`). Submit button names such as `_eventId_next` or `_eventId_submit` correspond directly to the events on the diagram.
 
-## 9. Đọc sơ đồ bằng các đường đi kiểm thử
+## 9. Reading the diagram through test paths
 
-Để tránh test chỉ kiểm tra trang đầu và trang cuối, hãy xem **mỗi transition quan trọng** là một ứng viên kiểm thử. Bảng dưới dùng cùng ID state và event trong sơ đồ:
+To avoid tests that only check the first and last pages, treat **every important transition** as a test candidate. The table below uses the same state and event IDs from the diagram:
 
-| Tình huống | Đường đi / hành động | Kỳ vọng |
+| Scenario | Path / action | Expectation |
 | --- | --- | --- |
-| Thành công | `editRequest → review → checkSlot → reserve → completed` | Cập nhật đúng một lịch hẹn |
-| Nhập sai | `editRequest` + `next` với `slotId` rỗng/sai | Ở lại form, hiển thị lỗi, service không được gọi |
-| Quay lại | `editRequest → review → editRequest` | Bản nháp giữ lại khung giờ/lý do cũ |
-| Hủy khi form sai | `editRequest` + `cancel` | `cancelled`; không ghi, không bắt validation |
-| Hủy ở màn xem lại | `review` + `cancel` | `cancelled`; không ghi |
-| Khung giờ vừa hết | `review → checkSlot → slotUnavailable` | Cho chọn giờ mới, không ghi |
-| Xung đột khi commit | `checkSlot → reserve` trả `conflict` | `slotUnavailable`; không tạo lịch hẹn lỗi |
-| Lỗi tạm thời | `reserve` trả `temporaryError` | `retryView`; giữ bản nháp |
-| Thử lại sau lỗi | `retryView → checkSlot → reserve` | Kiểm tra lại giờ trống, dùng cùng khóa idempotency |
-| Bấm event không hợp lệ | Từ `review` gửi `_eventId_next` | Không tự ý chuyển state hoặc thực hiện lưu |
-| Flow hết hạn | Gửi event bằng execution key đã hết hạn | Xử lý hết phiên theo chính sách; không tạo giao dịch mới |
+| Success | `editRequest → review → checkSlot → reserve → completed` | Appointment updated exactly once |
+| Invalid input | `editRequest` + `next` with empty/invalid `slotId` | Stays on form, displays error, service not called |
+| Go back | `editRequest → review → editRequest` | Draft preserves previous slot/reason |
+| Cancel with invalid form | `editRequest` + `cancel` | `cancelled`; no write, no validation enforced |
+| Cancel on review screen | `review` + `cancel` | `cancelled`; no write |
+| Slot just filled | `review → checkSlot → slotUnavailable` | Allows choosing a new slot, no write |
+| Conflict on commit | `checkSlot → reserve` returns `conflict` | `slotUnavailable`; no faulty appointment created |
+| Temporary error | `reserve` returns `temporaryError` | `retryView`; draft preserved |
+| Retry after error | `retryView → checkSlot → reserve` | Re-checks slot availability, uses same idempotency key |
+| Invalid event submitted | From `review` send `_eventId_next` | Does not arbitrarily switch state or execute save |
+| Expired flow | Send event with an expired execution key | Handle expired session per policy; do not create a new transaction |
 
-Có thể viết mã giả để thiết kế test trước khi chọn framework test:
+You can write pseudocode to design tests before choosing a test framework:
 
 ```text
 startFlow("reschedule")
   -> currentState == "editRequest"
 
-submitEvent("next", slotId="SLOT_A", reason="Đổi lịch")
+submitEvent("next", slotId="SLOT_A", reason="Reschedule")
   -> currentState == "review"
   -> reserveAction.called == false
 
@@ -323,75 +323,75 @@ submitEvent("submit")
   -> bookingStore.updatedExactlyOnce == true
 ```
 
-Mã giả trên dùng để diễn tả tiêu chí; khi triển khai có thể dùng hỗ trợ kiểm thử flow của Spring Web Flow, mock các service và assert state hiện tại, scope, event và số lần gọi action. Với tranh chấp dữ liệu, cần thêm kiểm thử tích hợp transaction/idempotency ở tầng service vì mock flow không chứng minh được an toàn đồng thời.
+The pseudocode above expresses test criteria; during implementation you can use Spring Web Flow's flow testing support, mock services, and assert the current state, scope, events, and action invocation counts. For data contention, add transaction/idempotency integration tests at the service layer because flow mocks do not prove concurrency safety.
 
-### Đọc sơ đồ để tìm nhánh thiếu
+### Reading the diagram to find missing branches
 
-Một kỹ thuật thực dụng là bắt đầu ở mỗi state chưa kết thúc và thử đặt câu hỏi «Nếu hành động này thất bại thì sao?». Ví dụ:
+A practical technique is to start at each non-terminal state and ask "What if this operation fails?". For example:
 
-- `checkSlot`: nếu service kiểm tra trạng thái gặp lỗi hệ thống thì flow có cơ chế xử lý exception thích hợp chưa?
-- `reserve`: nếu ghi đã thành công nhưng response bị mất thì retry xử lý thế nào?
-- `retryView`: nếu người dùng bỏ trang nhiều giờ rồi quay lại thì execution còn tồn tại không?
-- `slotUnavailable`: nếu khách muốn hủy thì có đường đi trực tiếp đến `cancelled` không?
+- `checkSlot`: if the availability service encounters a system error, does the flow have an appropriate exception-handling mechanism?
+- `reserve`: if the write succeeded but the response was lost, how does retry handle it?
+- `retryView`: if the user leaves the page for hours and comes back, does the execution still exist?
+- `slotUnavailable`: if the customer wants to cancel, is there a direct path to `cancelled`?
 
-Không cần vẽ mọi lỗi hạ tầng thành một state riêng. Có thể xử lý lỗi ngoài đường nghiệp vụ ở tầng exception handler hoặc trang lỗi chung, miễn là không nhầm một exception chưa được xử lý với event `temporaryError` hay `conflict`.
+You do not need to draw every infrastructure error as a separate state. Off-path failures can be handled by an exception handler layer or a generic error page, as long as unhandled exceptions are not confused with `temporaryError` or `conflict` events.
 
-## 10. Khi nào nên tách subflow?
+## 10. When should you extract a subflow?
 
-Sơ đồ ban đầu nên đủ nhỏ để có thể hiểu toàn bộ một lần. Chỉ tách **subflow** khi một phần hành trình có ý nghĩa nghiệp vụ độc lập, có input/output rõ ràng hoặc được tái sử dụng.
+The initial diagram should be small enough to grasp all at once. Only extract a **subflow** when part of the journey has independent business meaning, clear inputs/outputs, or is reused.
 
-Ví dụ, nhiều luồng «đặt lịch mới», «đổi lịch hẹn», «đăng ký tư vấn» cùng cần bước chọn khung giờ. Có thể mô hình hóa chức năng này thành `chooseSlot` subflow:
+For example, multiple flows—"new booking", "reschedule appointment", "schedule consultation"—all need a time slot selection step. You can model that capability as a `chooseSlot` subflow:
 
 ```mermaid
 flowchart LR
-    A["Flow đổi lịch"] --> B["Subflow chọn giờ"]
-    B --> C{"Kết quả"}
-    C -->|selected(slotId)| D["Xem lại yêu cầu"]
-    C -->|cancelled| E["Quay lại flow cha"]
+    A["Reschedule flow"] --> B["Choose slot subflow"]
+    B --> C{"Outcome"}
+    C -->|selected(slotId)| D["Review request"]
+    C -->|cancelled| E["Return to parent flow"]
 ```
 
-Khi thiết kế subflow, phải quyết định dữ liệu truyền **vào** (ví dụ danh sách dịch vụ và ngày mong muốn), dữ liệu trả **ra** (ví dụ `slotId`) và kết quả hủy. Flow cha quản lý ý nghĩa của các event đầu ra. Không nên đặt biến tùy tiện vào session để flow cha và flow con «tự nhìn thấy» dữ liệu của nhau.
+When designing a subflow, you must decide what data goes **in** (e.g., list of services and desired date), what data comes **out** (e.g., `slotId`), and the cancel outcome. The parent flow manages the meaning of output events. Avoid dumping variables into session so parent and child flows "implicitly see" each other's data.
 
-Với bài đổi lịch đơn giản, toàn bộ quá trình có thể nằm trong một flow. Đặt một subflow chỉ để thay tên một màn hình sẽ làm tăng cấu hình và phức tạp hóa việc kiểm thử.
+For a simple rescheduling task, the entire process can live in a single flow. Introducing a subflow just to rename one screen increases configuration overhead and complicates testing.
 
-## 11. Những lỗi thường xuất hiện khi bỏ qua bước thiết kế
+## 11. Common mistakes when skipping the design step
 
-**Nhầm URL với state.** Một state có thể gọi action hoặc ra quyết định mà không hiển thị trang; một URL có thể tham gia nhiều phần của cơ chế flow execution. Suy sơ đồ từ URL hiện có thường bỏ sót action-state và decision-state.
+**Confusing URLs with states.** A state can invoke an action or make a decision without rendering a page; a single URL can participate in multiple parts of the flow execution mechanism. Deducing a diagram from existing URLs often misses action-states and decision-states.
 
-**Đặt side effect trong view hoặc nút «Xem lại».** Render lại trang hoặc quay về sửa có thể tạo thay đổi không mong muốn. Hãy xác định một state có chủ đích ghi dữ liệu và buộc mọi nhánh xác nhận đi qua nó.
+**Putting side effects in views or the "Review" button.** Re-rendering a page or going back to edit can trigger unintended mutations. Designate one state responsible for writing data and force every confirmation path through it.
 
-**Quên nhánh lỗi.** Vẽ chỉ `nhập → xem lại → xong` khiến hệ thống thiếu lối quay lại, hủy và xử lý cạnh tranh dữ liệu. Khi diagram có error event, cần chỉ rõ state xử lý.
+**Forgetting error branches.** Drawing only `input → review → done` leaves the system without back paths, cancellation, and concurrency handling. Whenever a diagram has an error event, specify the handling state.
 
-**Dùng cùng một event ở mọi state mà không kiểm soát.** Event `submit` chỉ nên có ý nghĩa được định nghĩa từ state phù hợp. Người dùng không được vượt qua bước review bằng cách gửi một tham số event bất kỳ.
+**Using the same event everywhere without control.** The `submit` event should only have defined meaning from the appropriate state. Users must not be able to bypass the review step by sending an arbitrary event parameter.
 
-**Dùng guard như biện pháp bảo vệ duy nhất.** Một lần kiểm tra «còn chỗ» trước khi ghi không bảo đảm tính nhất quán khi có nhiều request đồng thời. Tầng service cần xác thực quyền và transaction phù hợp.
+**Relying on a guard as the sole protection.** A single "slot available" check before writing does not guarantee consistency under concurrent requests. The service layer must enforce authorization and proper transactions.
 
-**Lạm dụng session scope.** Dữ liệu của một execution nên có phạm vi tương ứng; session cố định khiến các tab hoặc yêu cầu song song dễ ảnh hưởng nhau.
+**Misusing session scope.** An execution's data should be scoped accordingly; a fixed session key lets tabs or parallel requests interfere with one another.
 
-**Thiếu tiêu chí đóng flow.** Flow tồn tại mãi hoặc end-state không có đường đến làm khó khôi phục, cleanup và xử lý phiên hết hạn.
+**Lacking flow termination criteria.** Long-lived flows or unreachable end-states complicate recovery, cleanup, and expired-session handling.
 
-## 12. Bài thực hành: từ mô tả lời nói đến sơ đồ
+## 12. Exercise: from verbal description to diagram
 
-Hãy thử thiết kế flow **yêu cầu hoàn tiền** với các yêu cầu sau:
+Try designing a **refund request** flow with the following requirements:
 
-1. Người dùng nhập mã đơn và lý do.
-2. Hệ thống kiểm tra dữ liệu form, sau đó cho người dùng xem lại.
-3. Khi xác nhận, hệ thống quyết định đơn có đủ điều kiện hoàn tiền hay không.
-4. Nếu đủ điều kiện, ghi nhận yêu cầu; nếu không, hiển thị lý do và cho quay lại sửa.
-5. Khi lưu thất bại tạm thời, cho thử lại mà không tạo yêu cầu trùng.
-6. Người dùng có thể hủy từ màn nhập và màn xem lại.
+1. The user enters an order code and a reason.
+2. The system validates the form data, then lets the user review it.
+3. Upon confirmation, the system decides whether the order is eligible for a refund.
+4. If eligible, record the request; if not, show the reason and allow going back to edit.
+5. On a temporary persistence failure, allow retrying without creating duplicate requests.
+6. The user can cancel from both the input screen and the review screen.
 
-Đầu ra cần có: một sơ đồ Mermaid, bảng transition chứa event/guard, danh sách bất biến, lựa chọn scope cho bản nháp, và ít nhất sáu kịch bản test bao gồm cả đường lỗi.
+Expected deliverables: a Mermaid diagram, a transition table containing events/guards, a list of invariants, scope choices for the draft, and at least six test scenarios including error paths.
 
-Trước khi chuyển sang XML, đối chiếu sơ đồ với các câu hỏi kiểm tra:
+Before moving to XML, check the diagram against these review questions:
 
-- Có state bắt đầu và tất cả kết quả kết thúc rõ ràng chưa?
-- Mỗi event có transition hợp lệ từ state phát ra nó chưa?
-- Đã phân biệt validation của form, guard nghiệp vụ và action ghi dữ liệu chưa?
-- Có một vị trí cụ thể chịu trách nhiệm cho side effect chưa?
-- Người dùng có thể quay lại, hủy và phục hồi sau lỗi có thể xử lý chưa?
-- Scope được chọn có giữ đúng dữ liệu khi đi qua các bước, kể cả nhiều tab không?
-- Các nhánh retry/concurrency có cơ chế idempotency và transaction tương ứng chưa?
-- Mỗi nhánh quan trọng có thể viết thành test mà không cần suy luận lại nghiệp vụ chưa?
+- Are the start state and all end outcomes clearly defined?
+- Does every event have a valid transition from the state that emits it?
+- Have form validation, business guards, and data-writing actions been separated?
+- Is there a single designated place responsible for side effects?
+- Can the user go back, cancel, and recover from handleable errors?
+- Does the chosen scope preserve data properly across steps, even across multiple tabs?
+- Do retry/concurrency branches have matching idempotency and transaction mechanisms?
+- Can every important branch be turned into a test without re-deriving business rules?
 
-Khi trả lời được các câu hỏi này, sơ đồ đã đủ chính xác để chuyển thành flow definition Spring Web Flow. Việc viết XML khi đó trở thành bước hiện thực một thiết kế đã được thống nhất, thay vì vừa lập trình vừa tự phát quyết định người dùng được phép đi đâu.
+Once you can answer these questions, the diagram is precise enough to translate into a Spring Web Flow definition. Writing XML then becomes implementing an agreed-upon design, rather than making ad-hoc decisions about where users are allowed to go while coding.

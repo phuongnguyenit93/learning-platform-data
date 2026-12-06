@@ -1,29 +1,29 @@
-# Cấu hình controller listener và kết nối giữa các nút
+# Configuring Controller Listeners and Inter-Node Connectivity
 
-Trong Kafka chạy ở chế độ KRaft, các nút phải trao đổi với nhau qua những listener có vai trò rõ ràng. Client kết nối vào broker để ghi và đọc record; broker kết nối với broker khác để replication; broker và controller trao đổi metadata qua controller listener; các controller duy trì metadata quorum với nhau.
+In Kafka running in KRaft mode, nodes must communicate over listeners with clear responsibilities. Clients connect to brokers to write and read records; brokers connect to other brokers for replication; brokers and controllers exchange metadata via the controller listener; and controllers maintain the metadata quorum with one another.
 
-Nếu cấu hình nhầm listener, cluster có thể khởi động nhưng client không truy cập được broker được quảng bá, broker không liên lạc được với controller, hoặc quorum không hình thành. Bài này giải thích các loại listener, cách cấu hình node KRaft, cách công bố địa chỉ đúng trong Docker và môi trường nhiều mạng, cùng quy trình kiểm tra kết nối.
+If listeners are misconfigured, the cluster might start up while clients cannot reach advertised brokers, brokers cannot contact controllers, or the quorum fails to form. This lesson explains the listener types, how to configure KRaft nodes, how to advertise addresses properly in Docker and multi-network environments, and how to verify connectivity.
 
-## 1. Phân biệt các đường kết nối trong KRaft
+## 1. Distinguishing Connection Paths in KRaft
 
-Một cluster KRaft có hai nhóm vai trò chính:
+A KRaft cluster has two primary role groups:
 
-- **Broker:** nhận yêu cầu produce/fetch từ client, lưu partition log và replication dữ liệu topic.
-- **Controller:** quản lý metadata cluster, trạng thái broker, topic, partition và quá trình bầu chọn leader.
+- **Broker:** receives produce/fetch requests from clients, stores partition logs, and replicates topic data.
+- **Controller:** manages cluster metadata, broker status, topics, partitions, and leader election.
 
-Một node có thể chạy vai trò broker, controller hoặc cả hai. Khi broker và controller được tách riêng, chúng vẫn cần kết nối mạng với nhau để broker nhận metadata và controller quản lý cluster.
+A single node can run the broker role, controller role, or both. When brokers and controllers are separated, they still need network connectivity so brokers receive metadata and controllers manage the cluster.
 
-Các listener thường được phân biệt như sau:
+Listeners are typically distinguished as follows:
 
-| Listener | Ai kết nối? | Dùng cho việc gì? | Có quảng bá cho client không? |
+| Listener | Who connects? | Used for? | Advertised to clients? |
 |---|---|---|---|
-| Client listener | Ứng dụng producer/consumer, công cụ quản trị | Produce, fetch, metadata API và các API broker khác | Có, thông qua **advertised.listeners** |
-| Inter-broker listener | Broker với broker | Replication partition và giao tiếp broker-to-broker | Có thể được quảng bá theo cấu hình broker |
-| Controller listener | Broker với controller và controller với controller | Gửi yêu cầu metadata, quản lý controller quorum và điều phối cluster | Không quảng bá như listener client thông thường |
+| Client listener | Producer/consumer apps, admin tools | Produce, fetch, metadata API, and other broker APIs | Yes, via **advertised.listeners** |
+| Inter-broker listener | Broker to broker | Partition replication and broker-to-broker traffic | Can be advertised per broker configuration |
+| Controller listener | Broker to controller and controller to controller | Metadata requests, controller quorum management, and cluster coordination | Not advertised as a regular client listener |
 
-Một listener có thể dùng chung cho client và inter-broker nếu kiến trúc cho phép, nhưng tách riêng thường giúp kiểm soát mạng và bảo mật dễ hơn. Controller listener nên được giữ riêng để tránh client thông thường truy cập vào mặt phẳng điều khiển của cluster.
+One listener can be shared by clients and inter-broker traffic if architecture permits, though separating them generally makes network and security controls easier. The controller listener should remain separate to prevent regular clients from accessing the cluster's control plane.
 
-Sơ đồ kết nối:
+Connectivity diagram:
 
 ~~~mermaid
 flowchart TB
@@ -37,71 +37,71 @@ flowchart TB
     C2 <-->|"Controller quorum traffic"| C3
 ~~~
 
-Trong mô hình kết hợp, cùng một tiến trình có thể vừa là broker vừa là controller. Khi đó node vẫn cần phân biệt listener nào nhận client traffic, listener nào nhận controller traffic và listener nào dùng cho inter-broker traffic.
+In combined mode, the same process acts as both broker and controller. Even then, the node must still distinguish which listener handles client traffic, which handles controller traffic, and which handles inter-broker traffic.
 
-## 2. Listener, advertised.listeners và địa chỉ kết nối
+## 2. Listeners, advertised.listeners, and Connection Addresses
 
-Kafka có hai khái niệm dễ nhầm:
+Kafka has two easily confused concepts:
 
-- **listeners**: địa chỉ và cổng mà tiến trình broker bind để lắng nghe kết nối.
-- **advertised.listeners**: địa chỉ mà broker trả về cho client trong metadata để client kết nối tiếp đến broker đó.
+- **listeners**: the addresses and ports the process binds to listen for incoming connections.
+- **advertised.listeners**: the addresses the broker returns to clients in metadata so clients can connect further to that broker.
 
-Ví dụ:
+For example:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
 advertised.listeners=INTERNAL://kafka-1:9092
 ~~~
 
-**0.0.0.0** phù hợp làm địa chỉ bind để tiến trình nhận kết nối trên các interface. Nó không phải địa chỉ mà client nên dùng để kết nối. Địa chỉ quảng bá cần là hostname hoặc IP mà bên kết nối thực sự phân giải và truy cập được.
+**0.0.0.0** is appropriate as a bind address so the process accepts connections across interfaces. It is not an address clients should use to connect. Advertised addresses must be hostnames or IPs that connecting peers can actually resolve and reach.
 
-Khi client bootstrap vào một broker, broker trả metadata gồm địa chỉ của các broker. Client sau đó có thể mở kết nối trực tiếp đến leader của từng partition. Do đó, bootstrap có thể thành công nhưng thao tác produce/fetch vẫn thất bại nếu địa chỉ được quảng bá sai.
+When a client bootstraps against one broker, the broker returns metadata listing the addresses of all brokers. The client can then open direct connections to each partition's leader. Consequently, bootstrapping can succeed while produce/fetch operations fail if advertised addresses are wrong.
 
-Ví dụ một cluster có ba broker trong Docker network:
+Example of a three-broker cluster in a Docker network:
 
-| Broker | Listener nội bộ được quảng bá |
+| Broker | Advertised internal listener |
 |---|---|
 | kafka-1 | **kafka-1:9092** |
 | kafka-2 | **kafka-2:9092** |
 | kafka-3 | **kafka-3:9092** |
 
-Các container trên cùng Docker network có thể phân giải service name của nhau. Một ứng dụng chạy trên host Windows không nhất thiết phân giải được **kafka-2**; nó cần listener external được quảng bá bằng địa chỉ host và port mapping tương ứng.
+Containers on the same Docker network can resolve each other's service names. An application running on a Windows host cannot necessarily resolve **kafka-2**; it needs an external listener advertised with a host address and matching port mapping.
 
-**Không đưa controller listener vào advertised.listeners cho client thông thường.** advertised.listeners công bố các endpoint broker mà client dùng. Controller listener được khai báo riêng bằng **controller.listener.names** và địa chỉ quorum tương ứng.
+**Do not put the controller listener into advertised.listeners for regular clients.** advertised.listeners publishes broker endpoints for clients. The controller listener is declared separately via **controller.listener.names** and the corresponding quorum addresses.
 
-## 3. Các thuộc tính KRaft quan trọng
+## 3. Key KRaft Properties
 
-Một node KRaft thường cần các thuộc tính sau:
+A KRaft node typically requires the following properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| **process.roles** | Chỉ định node là broker, controller hay cả hai |
-| **node.id** | ID duy nhất của node trong cluster |
-| **listeners** | Các listener mà tiến trình bind |
-| **advertised.listeners** | Endpoint broker công bố cho client |
-| **listener.security.protocol.map** | Ánh xạ tên listener sang PLAINTEXT, SSL, SASL_PLAINTEXT hoặc SASL_SSL |
-| **controller.listener.names** | Tên listener dùng cho giao tiếp controller |
-| **inter.broker.listener.name** | Listener broker dùng để giao tiếp với broker khác |
-| **controller.quorum.voters** | Danh sách controller tĩnh trong static quorum |
-| **controller.quorum.bootstrap.servers** | Điểm bootstrap controller trong dynamic quorum ở các phiên bản hỗ trợ |
-| **log.dirs** | Thư mục lưu partition log và, nếu không đặt riêng, metadata log của KRaft |
-| **metadata.log.dir** | Thư mục metadata log riêng nếu được cấu hình |
+| **process.roles** | Specifies whether the node is broker, controller, or both |
+| **node.id** | Unique ID of the node in the cluster |
+| **listeners** | Listeners the process binds |
+| **advertised.listeners** | Broker endpoints published to clients |
+| **listener.security.protocol.map** | Maps listener names to PLAINTEXT, SSL, SASL_PLAINTEXT, or SASL_SSL |
+| **controller.listener.names** | Listener name(s) used for controller communication |
+| **inter.broker.listener.name** | Listener brokers use to communicate with other brokers |
+| **controller.quorum.voters** | Static controller list in static quorum |
+| **controller.quorum.bootstrap.servers** | Controller bootstrap endpoints in dynamic quorum on supported versions |
+| **log.dirs** | Directory storing partition logs and, if not set separately, KRaft metadata log |
+| **metadata.log.dir** | Separate directory for the metadata log if configured |
 
-Tên listener là nhãn do người vận hành đặt, ví dụ **INTERNAL**, **EXTERNAL**, **CONTROLLER**. Tên đó phải được khai báo nhất quán trong các thuộc tính liên quan và trong **listener.security.protocol.map**.
+Listener names are operator-defined labels, such as **INTERNAL**, **EXTERNAL**, **CONTROLLER**. Those names must be declared consistently across related properties and in **listener.security.protocol.map**.
 
-Ví dụ:
+For example:
 
 ~~~properties
 listener.security.protocol.map=INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
 ~~~
 
-Trong môi trường production, thường không nên dùng PLAINTEXT cho các đường kết nối qua mạng không tin cậy. Phần bảo mật ở mục 8 sẽ trình bày các điểm cần cấu hình.
+In production environments, PLAINTEXT should generally not be used over untrusted networks. Section 8 covers security configuration considerations.
 
-## 4. Cấu hình static controller quorum cho cluster KRaft
+## 4. Configuring a Static Controller Quorum for a KRaft Cluster
 
-Phần ví dụ này dùng **static quorum**, phù hợp với các phiên bản Kafka hỗ trợ cấu hình **controller.quorum.voters**. Cần đối chiếu tài liệu đúng phiên bản Kafka đang triển khai. Các phiên bản hỗ trợ dynamic quorum dùng cấu hình bootstrap khác, được giải thích ở mục 5; không cấu hình hai cơ chế quorum cùng lúc.
+This example section uses **static quorum**, suitable for Kafka versions supporting **controller.quorum.voters**. Consult documentation for your exact deployed Kafka version. Versions supporting dynamic quorum use a different bootstrap configuration, explained in Section 5; do not configure both quorum mechanisms at the same time.
 
-Giả sử có ba node KRaft kết hợp broker và controller:
+Suppose there are three combined broker/controller KRaft nodes:
 
 | Node | node.id | Internal broker listener | Controller listener |
 |---|---:|---|---|
@@ -109,7 +109,7 @@ Giả sử có ba node KRaft kết hợp broker và controller:
 | kafka-2 | 2 | **kafka-2:9092** | **kafka-2:9093** |
 | kafka-3 | 3 | **kafka-3:9092** | **kafka-3:9093** |
 
-Ba node có cấu hình quorum chung:
+All three nodes share common quorum settings:
 
 ~~~properties
 process.roles=broker,controller
@@ -121,7 +121,7 @@ listener.security.protocol.map=INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
 controller.quorum.voters=1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
 ~~~
 
-Mỗi node có **node.id** riêng và địa chỉ listener riêng. Ví dụ cấu hình cho kafka-1:
+Each node has its own **node.id** and listener addresses. Example configuration for `kafka-1`:
 
 ~~~properties
 process.roles=broker,controller
@@ -139,47 +139,47 @@ controller.quorum.voters=1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
 log.dirs=/var/lib/kafka/data
 ~~~
 
-Trên kafka-2, thay **node.id=2** và **advertised.listeners=INTERNAL://kafka-2:9092**; trên kafka-3 dùng **node.id=3** và **INTERNAL://kafka-3:9092**. Danh sách **controller.quorum.voters** giống nhau trên các node và chứa đúng các controller member cùng node ID và địa chỉ controller listener của chúng.
+On `kafka-2`, change to **node.id=2** and **advertised.listeners=INTERNAL://kafka-2:9092**; on `kafka-3`, use **node.id=3** and **INTERNAL://kafka-3:9092**. The **controller.quorum.voters** list is identical across nodes and includes all controller members with their node IDs and controller listener addresses.
 
-Trong static quorum:
+In a static quorum:
 
-- Mỗi controller voter phải có node ID duy nhất.
-- Node ID trong **controller.quorum.voters** phải khớp **node.id** của controller tương ứng.
-- Hostname và port controller phải phân giải và truy cập được từ mọi thành viên quorum.
-- Các node cần cùng nhận diện một cluster và được format storage theo cùng cluster ID.
-- Không tự ý đổi node ID hoặc địa chỉ controller sau khi cluster đã có metadata mà không có kế hoạch di trú.
+- Each controller voter must have a unique node ID.
+- Node IDs in **controller.quorum.voters** must match each controller's **node.id**.
+- Controller hostnames and ports must resolve and be reachable from every quorum member.
+- Nodes must recognize the same cluster and have storage formatted with the same cluster ID.
+- Never arbitrarily change a node ID or controller address after the cluster holds metadata without a proper migration plan.
 
-Với ba voter, quorum cần đa số, tức ít nhất hai controller còn hoạt động và liên lạc được. Nếu chỉ còn một controller, quorum không thể tiếp tục chấp nhận thay đổi metadata theo cơ chế bình thường.
+With three voters, the quorum requires a majority—at least two active, reachable controllers. If only one controller remains, the quorum cannot continue accepting metadata changes under normal operation.
 
-## 5. Controller quorum tĩnh và dynamic quorum
+## 5. Static vs. Dynamic Controller Quorum
 
-Kafka có hai cách cấu hình thành viên controller quorum, tùy phiên bản và cách khởi tạo cluster:
+Kafka has two ways to configure controller quorum membership, depending on version and cluster initialization:
 
-| Cơ chế | Thuộc tính chính | Đặc điểm |
+| Mechanism | Primary property | Characteristics |
 |---|---|---|
-| Static quorum | **controller.quorum.voters** | Danh sách controller voter được khai báo tĩnh trong cấu hình |
-| Dynamic quorum | **controller.quorum.bootstrap.servers** | Dùng các địa chỉ bootstrap để tìm quorum; membership được quản lý động theo cơ chế của phiên bản hỗ trợ |
+| Static quorum | **controller.quorum.voters** | Controller voter list declared statically in configuration |
+| Dynamic quorum | **controller.quorum.bootstrap.servers** | Uses bootstrap addresses to locate the quorum; membership is managed dynamically per supported version mechanics |
 
-Với dynamic quorum, ví dụ khai báo điểm bootstrap:
+With dynamic quorum, example bootstrap configuration:
 
 ~~~properties
 controller.quorum.bootstrap.servers=kafka-1:9093,kafka-2:9093,kafka-3:9093
 controller.listener.names=CONTROLLER
 ~~~
 
-Các node vẫn phải có **node.id**, controller listener và cấu hình bảo mật tương ứng. Danh sách bootstrap giúp node tìm controller quorum; nó không có nghĩa mọi địa chỉ trong danh sách đều là voter hiện tại. Thành viên quorum thực tế được quản lý theo quy trình dynamic quorum.
+Nodes still require **node.id**, controller listeners, and corresponding security settings. The bootstrap list helps nodes discover the controller quorum; it does not imply every address listed is currently a voter. Actual quorum membership is managed via dynamic quorum workflows.
 
-Không chuyển một cluster đang chạy từ static sang dynamic chỉ bằng cách thay tên thuộc tính. Quá trình khởi tạo storage, cluster ID, metadata quorum và membership phụ thuộc phiên bản Kafka và trạng thái cluster. Hãy theo hướng dẫn migration/upgrade chính thức của đúng phiên bản, có backup và kế hoạch phục hồi trước khi thực hiện.
+Do not convert a running cluster from static to dynamic merely by changing property names. Storage initialization, cluster ID, metadata quorum, and membership depend on Kafka version and cluster state. Follow official upgrade/migration documentation for your exact version, with backups and a recovery plan before proceeding.
 
-Không cấu hình đồng thời **controller.quorum.voters** và **controller.quorum.bootstrap.servers** cho cùng một node. Chọn cơ chế mà phiên bản Kafka và cluster đã khởi tạo hỗ trợ.
+Never configure both **controller.quorum.voters** and **controller.quorum.bootstrap.servers** on the same node. Choose the mechanism supported by your Kafka version and cluster initialization.
 
-## 6. Tách riêng broker và controller
+## 6. Separating Brokers and Controllers
 
-Với cluster production lớn, có thể chạy các controller chuyên dụng và broker chuyên dụng. Tách vai trò giúp controller tập trung xử lý metadata, giảm cạnh tranh tài nguyên với lưu lượng produce/fetch. Nó cũng tăng số thành phần cần triển khai, giám sát và vận hành.
+For large production clusters, dedicated controllers and dedicated brokers can be deployed. Role separation lets controllers focus on metadata processing and reduces resource contention with produce/fetch traffic. It also increases the number of components to deploy, monitor, and operate.
 
-Ví dụ minh họa cho static quorum với ba controller và broker-only nodes.
+Illustrative example for static quorum with three controllers and broker-only nodes.
 
-**Controller-only node** (ví dụ controller-1):
+**Controller-only node** (e.g., `controller-1`):
 
 ~~~properties
 process.roles=controller
@@ -194,7 +194,7 @@ controller.quorum.voters=101@controller-1:9093,102@controller-2:9093,103@control
 log.dirs=/var/lib/kafka/controller
 ~~~
 
-**Broker-only node** (ví dụ broker-1):
+**Broker-only node** (e.g., `broker-1`):
 
 ~~~properties
 process.roles=broker
@@ -212,23 +212,23 @@ controller.quorum.voters=101@controller-1:9093,102@controller-2:9093,103@control
 log.dirs=/var/lib/kafka/broker-data
 ~~~
 
-Trong cấu hình broker-only, controller listener name vẫn xác định endpoint/protocol dùng để broker kết nối tới controller, nhưng broker-only node không cần bind controller listener như một controller member. Broker cần kết nối được tới các controller voter theo danh sách quorum. Controller-only node không cần client listener hay inter-broker listener để nhận traffic dữ liệu topic.
+In a broker-only config, the controller listener name still defines the endpoint/protocol brokers use to reach controllers, but a broker-only node does not need to bind a controller listener as a controller member. Brokers must be able to reach controller voters listed in the quorum configuration. Controller-only nodes do not need client or inter-broker listeners for topic data traffic.
 
-Trong kiến trúc tách vai trò:
+In a role-separated architecture:
 
-- Controller nodes nên dùng số lượng lẻ, thường là 3 hoặc 5, để có đa số quorum.
-- Broker nodes có node ID riêng, không trùng với controller nodes.
-- Controller listener phải được bảo vệ và chỉ cho phép các node cần thiết truy cập.
-- Inter-broker listener phải kết nối được giữa các broker để replication.
-- Client listener chỉ nên mở cho các ứng dụng và công cụ được cấp quyền.
+- Controller nodes should use an odd count, typically 3 or 5, for quorum majority.
+- Broker nodes have unique node IDs that do not overlap with controller nodes.
+- The controller listener must be protected and accessible only to required nodes.
+- The inter-broker listener must be reachable between brokers for replication.
+- The client listener should only be opened to authorized applications and tools.
 
-Không nên tách controller và broker chỉ vì muốn có nhiều container hơn trong lab. Với bài thực hành nhỏ, node kết hợp **broker,controller** thường dễ thiết lập; production cần quyết định theo tải, khả năng chịu lỗi và năng lực vận hành.
+Do not separate controllers and brokers just to have more containers in a lab. For small exercises, combined **broker,controller** nodes are easier to set up; production decisions should be based on workload, fault tolerance, and operational capacity.
 
-## 7. Kết nối giữa các node trong Docker Compose
+## 7. Node Connectivity in Docker Compose
 
-Trong Docker Compose, các service trên cùng network có thể dùng service name làm hostname. Không nên dùng **localhost** để một container kết nối đến container khác, vì **localhost** bên trong container trỏ về chính container đó.
+In Docker Compose, services on the same network can use service names as hostnames. Never use **localhost** for one container to call another container, because **localhost** inside a container points to that container itself.
 
-Ví dụ phần network và service rút gọn:
+Abbreviated network and service example:
 
 ~~~yaml
 services:
@@ -255,17 +255,17 @@ networks:
     driver: bridge
 ~~~
 
-Đây chỉ là phần minh họa network và port mapping; mỗi service vẫn cần image, volume, environment, node ID, listener và quorum config phù hợp. Với client bên trong network, dùng các địa chỉ như **kafka-1:9092**, **kafka-2:9092**, **kafka-3:9092**.
+This illustrates only the network and port mapping portion; each service still requires appropriate image, volumes, environment variables, node ID, listeners, and quorum config. Clients inside the network use addresses like **kafka-1:9092**, **kafka-2:9092**, **kafka-3:9092**.
 
-Nếu client chạy trên host, mỗi broker cần một endpoint external riêng. Ví dụ:
+If clients run on the host, each broker needs its own external endpoint. For example:
 
-| Broker | Port host | External endpoint được quảng bá |
+| Broker | Host port | Advertised external endpoint |
 |---|---:|---|
 | kafka-1 | 29092 | **localhost:29092** |
 | kafka-2 | 39092 | **localhost:39092** |
 | kafka-3 | 49092 | **localhost:49092** |
 
-Trên từng broker, khai báo listener external bind vào port trong container (ví dụ 29092) và quảng bá port host tương ứng. Ví dụ riêng cho kafka-1:
+On each broker, declare an external listener bound to the container port (e.g., 29092) and advertise the corresponding host port. Example specifically for `kafka-1`:
 
 ~~~properties
 listeners=INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092
@@ -275,43 +275,43 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ~~~
 
-Với kafka-2, endpoint external phải là **localhost:39092**; kafka-3 là **localhost:49092**. Các địa chỉ external được quảng bá phải khớp với port mapping và phải truy cập được từ nơi ứng dụng chạy.
+For `kafka-2`, the external endpoint must be **localhost:39092**; for `kafka-3`, **localhost:49092**. Advertised external addresses must match the port mappings and be reachable from where the application runs.
 
-Nếu ứng dụng chạy trên một máy khác, không dùng **localhost** trong advertised endpoint. Hãy dùng DNS hoặc IP có thể truy cập từ máy đó. Một cluster có nhiều nhóm client ở nhiều mạng có thể cần listener riêng cho từng vùng mạng và DNS phù hợp.
+If the application runs on a different machine, do not use **localhost** in advertised endpoints. Use a DNS name or IP reachable from that machine. A cluster serving multiple client groups across multiple networks may need dedicated listeners per network zone and appropriate DNS.
 
-## 8. Bảo mật kết nối listener
+## 8. Securing Listener Connections
 
-Trong lab cục bộ, PLAINTEXT có thể giúp người học tập trung vào luồng kết nối. Trong môi trường thật, cần xác định bảo mật riêng cho client, inter-broker và controller listener.
+In a local lab, PLAINTEXT can help learners focus on connection flows. In real environments, security must be configured specifically for client, inter-broker, and controller listeners.
 
 ### 8.1. TLS
 
-TLS mã hóa dữ liệu trên đường truyền và cho phép xác thực chứng thư của endpoint. Với mutual TLS, hai phía có thể xác thực chứng thư của nhau. Cần chuẩn bị truststore/keystore, CA, SAN trong certificate khớp hostname được dùng để kết nối và thời hạn chứng thư.
+TLS encrypts data in transit and authenticates endpoint certificates. With mutual TLS, both sides verify each other's certificates. You must prepare truststores/keystores, CAs, certificate SANs matching connection hostnames, and certificate expiration management.
 
-Nếu client kết nối **kafka-1.internal.example** nhưng certificate chỉ có SAN **localhost**, xác minh hostname có thể thất bại dù TCP port mở.
+If a client connects to **kafka-1.internal.example** while the certificate only lists **localhost** in SAN, hostname verification can fail even though the TCP port is open.
 
 ### 8.2. SASL
 
-SASL xác thực client hoặc node bằng cơ chế được cấu hình, chẳng hạn SCRAM hoặc GSSAPI/Kerberos. Khi dùng SASL, cần khai báo đúng protocol map, cơ chế và credential cho từng loại listener.
+SASL authenticates clients or nodes using configured mechanisms such as SCRAM or GSSAPI/Kerberos. When using SASL, declare the right protocol map, mechanisms, and credentials for each listener type.
 
-Không đặt mật khẩu hoặc secret trực tiếp trong file cấu hình được commit vào Git. Dùng secret manager, Docker secrets hoặc cơ chế cấp phát bí mật phù hợp với môi trường.
+Never commit plaintext passwords or secrets into Git-tracked config files. Use a secret manager, Docker secrets, or environment-appropriate secret injection.
 
-### 8.3. Tách quyền theo listener
+### 8.3. Separating Permissions by Listener
 
-Có thể dùng cùng cơ chế TLS/SASL nhưng chính sách ACL và firewall khác nhau:
+You can use the same TLS/SASL mechanism with different ACLs and firewall policies:
 
-- Client listener: chỉ cho phép ứng dụng và công cụ cần truy cập.
-- Inter-broker listener: chỉ cho phép broker nodes trao đổi dữ liệu và replication.
-- Controller listener: chỉ cho phép broker/controller nodes cần giao tiếp quản trị quorum.
+- Client listener: allow only authorized applications and tools.
+- Inter-broker listener: allow only broker nodes exchanging data and replication.
+- Controller listener: allow only broker/controller nodes performing quorum administration.
 
-Controller listener không nên được mở công khai trên Internet. Ngoài xác thực, hãy giới hạn network path và quyền truy cập để giảm bề mặt tấn công.
+The controller listener should never be exposed publicly on the Internet. Beyond authentication, restrict network paths and access rights to reduce the attack surface.
 
-## 9. Kiểm tra controller quorum và kết nối broker
+## 9. Verifying the Controller Quorum and Broker Connectivity
 
-Kiểm tra cần đi từ mạng đến giao thức Kafka. TCP port mở chỉ chứng minh có thể thiết lập kết nối ở tầng mạng; nó chưa chứng minh node ID, quorum hoặc metadata đã đúng.
+Verification should progress from network layer up to Kafka protocol layer. An open TCP port only proves a network connection can be established; it does not prove node IDs, quorum, or metadata are valid.
 
-### 9.1. Kiểm tra DNS và TCP
+### 9.1. Checking DNS and TCP
 
-Từ một node hoặc container cần kết nối đến controller:
+From a node or container that needs to reach controllers:
 
 ~~~bash
 getent hosts kafka-1
@@ -320,7 +320,7 @@ nc -vz kafka-2 9093
 nc -vz kafka-3 9093
 ~~~
 
-Trên Windows host có thể dùng:
+On a Windows host you can use:
 
 ~~~powershell
 Test-NetConnection localhost -Port 29092
@@ -328,125 +328,125 @@ Test-NetConnection localhost -Port 39092
 Test-NetConnection localhost -Port 49092
 ~~~
 
-Chạy kiểm tra từ đúng network namespace. Kiểm tra từ host không chứng minh rằng container broker cũng phân giải và truy cập được hostname đó.
+Run checks from the exact network namespace in use. Testing from the host does not prove a broker container can resolve and reach that hostname.
 
-### 9.2. Kiểm tra metadata và listener broker
+### 9.2. Checking Metadata and Broker Listeners
 
-Dùng công cụ Kafka client để yêu cầu metadata:
+Use a Kafka client tool to request metadata:
 
 ~~~bash
 kafka-broker-api-versions.sh --bootstrap-server kafka-1:9092
 ~~~
 
-Nếu có **kcat**, có thể xem broker metadata và địa chỉ được quảng bá:
+If **kcat** is available, inspect broker metadata and advertised addresses:
 
 ~~~bash
 kcat -b kafka-1:9092 -L
 ~~~
 
-Kiểm tra output có đúng hostname, port, broker ID và partition leader mà client cần truy cập không. Nếu metadata trả về địa chỉ không thể phân giải từ client, sửa **advertised.listeners** và DNS/port mapping.
+Verify whether the output lists the exact hostnames, ports, broker IDs, and partition leaders clients need to reach. If metadata returns addresses unresolvable by clients, fix **advertised.listeners**, DNS, or port mappings.
 
-### 9.3. Kiểm tra metadata quorum
+### 9.3. Checking the Metadata Quorum
 
-Với phiên bản Kafka hỗ trợ tùy chọn bootstrap controller, có thể xem trạng thái quorum bằng:
+On Kafka versions supporting controller bootstrapping, inspect quorum status using:
 
 ~~~bash
 kafka-metadata-quorum.sh --bootstrap-controller kafka-1:9093 describe --status
 ~~~
 
-Lệnh này cho biết trạng thái leader, epoch, high watermark và thông tin quorum theo phiên bản. Một số phiên bản hoặc công cụ đóng gói có cú pháp khác; kiểm tra **--help** của binary đang dùng.
+This command shows leader status, epoch, high watermark, and quorum info per version. Some versions or packaged tools use different flags; check **--help** on your binary.
 
-Khi cần xem replication của metadata quorum, dùng lệnh **describe --replication** nếu phiên bản hỗ trợ:
+To inspect metadata quorum replication, run **describe --replication** if supported:
 
 ~~~bash
 kafka-metadata-quorum.sh --bootstrap-controller kafka-1:9093 describe --replication
 ~~~
 
-### 9.4. Kiểm tra log của từng node
+### 9.4. Inspecting Logs on Every Node
 
-Tìm các dấu hiệu:
+Look for these signs:
 
-- Node không kết nối được tới controller listener.
-- Không tìm thấy quorum leader hoặc quorum không đạt đa số.
-- Node ID trùng hoặc không khớp cấu hình voter.
-- Broker không đăng ký thành công với controller.
-- Lỗi TLS handshake, SASL authentication hoặc hostname verification.
-- Lỗi bind port hoặc hostname không phân giải được.
-- Cluster ID hoặc metadata storage không tương thích.
+- Node unable to connect to the controller listener.
+- No quorum leader found or quorum failing to achieve majority.
+- Duplicate node IDs or mismatch with voter configuration.
+- Broker failing to register with the controller.
+- TLS handshake, SASL authentication, or hostname verification errors.
+- Port bind failures or unresolvable hostnames.
+- Incompatible cluster ID or metadata storage.
 
-Không chỉ kiểm tra log của một node. Một controller có thể ghi nhận lỗi kết nối từ broker, trong khi broker ghi lỗi không thể tìm controller; đối chiếu log và thời điểm giữa các node giúp tìm ra phía khởi phát lỗi.
+Never inspect only one node's logs. A controller might log a connection error from a broker while the broker logs an inability to locate the controller; correlating logs and timestamps across nodes pinpoints the root cause.
 
-## 10. Các lỗi cấu hình thường gặp
+## 10. Common Misconfiguration Errors
 
-### 10.1. Bootstrap thành công nhưng client không fetch/produce được
+### 10.1. Bootstrap Succeeds but Clients Cannot Fetch/Produce
 
-Nguyên nhân phổ biến là **advertised.listeners** trả về hostname hoặc port mà client không truy cập được. Kiểm tra metadata bằng **kcat -L**, sau đó thử DNS và TCP đến từng broker endpoint được quảng bá.
+A common cause is **advertised.listeners** returning a hostname or port unreachable by clients. Check metadata with **kcat -L**, then test DNS and TCP to every advertised broker endpoint.
 
-### 10.2. Broker không kết nối được controller
+### 10.2. Broker Cannot Connect to Controller
 
-Kiểm tra:
+Verify:
 
-- **controller.listener.names** có khớp tên listener và protocol map không?
-- Địa chỉ controller trong quorum config có đúng hostname và port không?
-- Controller listener có bind trên interface phù hợp không?
-- Firewall, Docker network và DNS có cho phép broker kết nối controller không?
-- TLS/SASL có cùng trust, certificate và cơ chế xác thực không?
+- Does **controller.listener.names** match the listener name and protocol map?
+- Are controller hostnames and ports in quorum config accurate?
+- Is the controller listener bound to the right interface?
+- Do firewalls, Docker networks, and DNS allow brokers to connect to controllers?
+- Do TLS/SASL settings share compatible trust, certificates, and authentication mechanisms?
 
-### 10.3. Controller quorum không có leader
+### 10.3. Controller Quorum Has No Leader
 
-Kiểm tra đa số voter có hoạt động và liên lạc được không. Với ba voter, cần ít nhất hai thành viên để hình thành quorum. Kiểm tra node ID, địa chỉ voter, storage metadata và log của tất cả controller. Không format lại storage chỉ để thử khởi động quorum; thao tác đó có thể làm mất metadata hiện tại.
+Check whether a majority of voters are running and reachable. With three voters, at least two members are needed to form a quorum. Check node IDs, voter addresses, storage metadata, and logs across all controllers. Never reformat storage just to test starting the quorum; doing so can destroy existing metadata.
 
-### 10.4. Port đã mở nhưng Kafka vẫn báo lỗi
+### 10.4. Port Is Open Yet Kafka Reports Errors
 
-Một port TCP có thể mở nhưng listener dùng protocol hoặc TLS/SASL không tương thích. Kiểm tra **listener.security.protocol.map**, client security config, certificate, credential và đúng loại listener đang được sử dụng.
+A TCP port can be open while the listener uses an incompatible protocol or TLS/SASL config. Check **listener.security.protocol.map**, client security settings, certificates, credentials, and whether the right listener type is being targeted.
 
-### 10.5. Container dùng localhost để gọi broker khác
+### 10.5. Containers Use localhost to Reach Other Brokers
 
-Trong container, **localhost** trỏ về container hiện tại. Hãy dùng service DNS name trong cùng Docker network, ví dụ **kafka-2:9092**. Chỉ dùng **localhost** khi client và broker thực sự chạy trong cùng network namespace hoặc khi truy cập port đã publish trên host.
+Inside a container, **localhost** points to that container. Use service DNS names on the shared Docker network, such as **kafka-2:9092**. Only use **localhost** when client and broker truly share a network namespace or when targeting published host ports.
 
-### 10.6. Controller listener xuất hiện trong advertised.listeners
+### 10.6. Controller Listener Appears in advertised.listeners
 
-Controller listener không phải endpoint client thông thường. Bỏ controller listener khỏi **advertised.listeners**; giữ nó trong **listeners** của controller và trong **controller.listener.names**. Broker-only node cần cấu hình đường kết nối đến controller nhưng không cần quảng bá controller endpoint cho producer/consumer.
+The controller listener is not a normal client endpoint. Remove the controller listener from **advertised.listeners**; keep it in controller **listeners** and **controller.listener.names**. Broker-only nodes configure paths to reach controllers without advertising controller endpoints to producers/consumers.
 
-### 10.7. Hai node dùng cùng node.id hoặc cùng storage directory
+### 10.7. Two Nodes Share the Same node.id or Storage Directory
 
-Mỗi node phải có node ID riêng. Không cho hai broker cùng ghi vào một thư mục log hoặc volume. Nếu dùng static quorum, voter ID phải khớp node ID của controller. Nếu cấu hình storage đã format, không tự ý đổi node ID hoặc tái sử dụng volume cho node khác.
+Every node must have its own node ID. Never let two brokers write to the same log directory or volume. With static quorum, voter IDs must match controller node IDs. Once storage is formatted, do not arbitrarily change `node.id` or reuse volumes for another node.
 
-## 11. Quy trình cấu hình và đưa node vào cluster
+## 11. Configuration and Cluster Onboarding Workflow
 
-Có thể triển khai theo thứ tự sau:
+Deploy in the following order:
 
-1. **Chọn topology:** quyết định dùng node kết hợp broker/controller cho lab hay tách controller chuyên dụng cho môi trường lớn.
-2. **Chọn quorum mode:** xác định static hay dynamic theo phiên bản Kafka và cách khởi tạo cluster.
-3. **Phân bổ node ID:** mỗi node một ID duy nhất; ghi lại vai trò của từng node.
-4. **Thiết kế địa chỉ:** chọn hostname, port, DNS và network path cho client, inter-broker và controller.
-5. **Khai báo listener:** cấu hình **listeners**, **advertised.listeners**, **listener.security.protocol.map**, **inter.broker.listener.name** và **controller.listener.names**.
-6. **Khai báo quorum:** dùng danh sách voter static hoặc bootstrap servers dynamic đúng với phiên bản, không trộn hai cách.
-7. **Chuẩn bị storage:** mỗi node có thư mục dữ liệu riêng; format storage theo quy trình khởi tạo cluster và cluster ID tương ứng.
-8. **Khởi động controller/quorum:** kiểm tra quorum có leader và đạt đa số trước khi tiếp tục.
-9. **Khởi động broker:** kiểm tra broker đăng ký được với controller và metadata cluster ổn định.
-10. **Kiểm tra client:** dùng listener đúng mạng, yêu cầu metadata và thử produce/fetch trên topic thử nghiệm.
-11. **Bật bảo mật:** triển khai TLS/SASL, ACL và firewall theo từng listener trước khi đưa vào môi trường chia sẻ.
-12. **Giám sát:** theo dõi quorum state, controller log, broker registration, request errors và tình trạng replication.
+1. **Choose topology:** decide between combined broker/controller nodes for labs or dedicated controllers for larger environments.
+2. **Choose quorum mode:** determine static vs. dynamic based on Kafka version and cluster initialization.
+3. **Allocate node IDs:** assign a unique ID per node and record each node's role.
+4. **Design addressing:** choose hostnames, ports, DNS, and network paths for client, inter-broker, and controller traffic.
+5. **Declare listeners:** configure **listeners**, **advertised.listeners**, **listener.security.protocol.map**, **inter.broker.listener.name**, and **controller.listener.names**.
+6. **Declare quorum:** use static voter lists or dynamic bootstrap servers matching your version—never mix both.
+7. **Prepare storage:** give each node its own data directory; format storage per cluster initialization and cluster ID.
+8. **Start controllers/quorum:** verify quorum has a leader and majority before proceeding.
+9. **Start brokers:** confirm brokers register with controllers and cluster metadata stabilizes.
+10. **Verify clients:** use the appropriate network listener, fetch metadata, and test produce/fetch on a test topic.
+11. **Enable security:** configure TLS/SASL, ACLs, and firewalls per listener before opening to shared environments.
+12. **Monitor:** track quorum state, controller logs, broker registrations, request errors, and replication health.
 
-Lệnh format storage chỉ dùng trong bước khởi tạo hoặc quy trình phục hồi đã được lập kế hoạch. Không chạy lại lệnh format mỗi lần restart container hoặc broker.
+Storage formatting is only for initial provisioning or planned recovery workflows. Never re-run format on every container or broker restart.
 
-## 12. Checklist trước khi đưa KRaft cluster vào sử dụng
+## 12. Pre-Production KRaft Cluster Checklist
 
-- [ ] Đã xác định node nào là broker, controller hay kết hợp cả hai.
-- [ ] Mỗi node có **node.id** duy nhất và ổn định.
-- [ ] Controller listener có tên và port thống nhất.
-- [ ] Controller quorum addresses phân giải và truy cập được từ các thành viên cần thiết.
-- [ ] Quorum mode phù hợp phiên bản Kafka; không cấu hình lẫn static và dynamic.
-- [ ] **inter.broker.listener.name** trỏ đến listener broker-to-broker hợp lệ.
-- [ ] **advertised.listeners** chỉ công bố endpoint broker mà client truy cập được.
-- [ ] Controller listener không bị quảng bá như endpoint client thông thường.
-- [ ] Hostname và port mapping đúng cho Docker network, host và client bên ngoài.
-- [ ] TLS/SASL và ACL được cấu hình phù hợp với từng listener.
-- [ ] Storage của từng node riêng biệt và đã được khởi tạo theo đúng cluster ID.
-- [ ] Quorum đạt đa số và có leader ổn định.
-- [ ] Broker đăng ký thành công và client lấy metadata được.
-- [ ] Đã thử produce/fetch qua đúng listener của từng nhóm client.
-- [ ] Đã kiểm tra log, DNS, TCP, TLS và quorum state.
+- [ ] Broker, controller, or combined roles are clearly assigned per node.
+- [ ] Every node has a unique and stable **node.id**.
+- [ ] Controller listener names and ports are consistent.
+- [ ] Controller quorum addresses resolve and are reachable by required members.
+- [ ] Quorum mode matches Kafka version; static and dynamic settings are not mixed.
+- [ ] **inter.broker.listener.name** points to a valid broker-to-broker listener.
+- [ ] **advertised.listeners** publishes only broker endpoints reachable by clients.
+- [ ] Controller listener is not advertised as a regular client endpoint.
+- [ ] Hostnames and port mappings are accurate for Docker networks, hosts, and external clients.
+- [ ] TLS/SASL and ACLs are configured appropriately per listener.
+- [ ] Storage per node is isolated and initialized with the exact cluster ID.
+- [ ] Quorum achieves majority and maintains a stable leader.
+- [ ] Brokers register successfully and clients can fetch metadata.
+- [ ] Produce/fetch verified through each client group's intended listener.
+- [ ] Logs, DNS, TCP, TLS, and quorum state have been verified.
 
-KRaft tách mặt phẳng điều khiển metadata khỏi mặt phẳng dữ liệu của broker. Cấu hình listener đúng giúp controller, broker và client giao tiếp qua đúng đường, đúng địa chỉ và đúng chính sách bảo mật. Khi có sự cố, hãy kiểm tra metadata quảng bá, DNS/port, vai trò node, quorum membership và protocol của từng listener theo từng chặng; đừng chỉ dựa vào việc một cổng TCP đang mở.
+KRaft separates the metadata control plane from the broker data plane. Proper listener configuration ensures controllers, brokers, and clients communicate over the right paths, addresses, and security policies. When troubleshooting, verify advertised metadata, DNS/ports, node roles, quorum membership, and per-listener protocols hop by hop rather than relying solely on whether a TCP port is open.

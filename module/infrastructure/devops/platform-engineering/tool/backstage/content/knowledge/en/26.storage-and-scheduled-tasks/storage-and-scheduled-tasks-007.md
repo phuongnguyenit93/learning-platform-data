@@ -1,25 +1,25 @@
-# Phối hợp lịch tác vụ khi backend có nhiều replica
+# Coordinating Scheduled Tasks Across Multiple Backend Replicas
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao mỗi backend replica không nên tự chạy một bản sao của cùng một tác vụ dùng chung.
-- Phân biệt Scheduler Service của Backstage với cron trong từng process và Kubernetes CronJob.
-- Chọn `scope: global` hoặc `scope: local` theo phạm vi công việc.
-- Cấu hình task ID, frequency, initialDelay và timeout phù hợp khi scale backend.
-- Hiểu cách các replica phối hợp thông qua tài nguyên dùng chung, đặc biệt là database.
-- Thiết kế tác vụ idempotent để xử lý retry, timeout, crash và deploy rolling.
-- Theo dõi, trigger, cancel và kiểm thử scheduled task.
-- Áp dụng các nguyên tắc này cho Catalog sync, Search indexing và Runbooks plugin của DEVOPS_BACKSTAGE.
+- Explain why each backend replica should not independently run a copy of the same shared task.
+- Distinguish Backstage's Scheduler Service from per-process cron timers and Kubernetes CronJobs.
+- Choose `scope: global` or `scope: local` based on workload scope.
+- Configure task IDs, frequencies, `initialDelay`, and `timeout` appropriately when scaling the backend.
+- Understand how replicas coordinate through shared resources, especially the database.
+- Design idempotent tasks to handle retries, timeouts, crashes, and rolling deployments.
+- Monitor, trigger, cancel, and test scheduled tasks.
+- Apply these principles to Catalog sync, Search indexing, and the Runbooks plugin in DEVOPS_BACKSTAGE.
 
-## 1. Vấn đề khi backend chạy nhiều replica
+## 1. The Problem When the Backend Runs Multiple Replicas
 
-Khi DEVOPS_BACKSTAGE chỉ có một backend process, một đoạn code chạy định kỳ có thể hoạt động như mong đợi. Ví dụ, plugin Runbooks tải index tài liệu mỗi 15 phút; plugin Catalog đồng bộ entity; Search rebuild index; một tác vụ khác gửi thông báo hoặc dọn dữ liệu cũ.
+When DEVOPS_BACKSTAGE runs a single backend process, periodic code executes as expected. For example, a Runbooks plugin fetches a documentation index every 15 minutes; Catalog syncs entities; Search rebuilds indexes; another job sends notifications or cleans up stale data.
 
-Khi triển khai backend với nhiều replica sau load balancer, mỗi replica đều chạy cùng code. Nếu mỗi process tự dùng `setInterval` hoặc một cron timer cục bộ, cùng một tác vụ có thể chạy đồng thời trên tất cả replica.
+When deploying the backend with multiple replicas behind a load balancer, every replica runs the exact same code. If each process uses its own `setInterval` or local cron timer, the same task can run concurrently across all replicas.
 
-Giả sử triển khai ba replica:
+Suppose three replicas are deployed:
 
 ```mermaid
 flowchart TD
@@ -34,21 +34,21 @@ flowchart TD
     T3 --> R
 ```
 
-Nếu mỗi replica chạy một lần mỗi 15 phút, hệ thống có thể tạo ba lượt đồng bộ thay vì một. Hậu quả tùy loại công việc:
+If each replica runs once every 15 minutes, the system may generate three sync runs instead of one. The consequences depend on the workload:
 
-- Gọi API GitHub/GitLab nhiều lần, tiêu tốn rate limit.
-- Cùng ghi vào database hoặc search index, gây tranh chấp và tải tăng.
-- Gửi cùng một email hoặc notification nhiều lần.
-- Cùng tạo resource hoặc trigger deployment, dẫn đến side effect trùng lặp.
-- Các lượt xử lý cạnh tranh có thể ghi đè kết quả mới bằng kết quả cũ.
+- Repeatedly calling GitHub/GitLab APIs, exhausting rate limits.
+- Concurrently writing to the database or search index, causing contention and extra load.
+- Sending the same email or notification multiple times.
+- Concurrently creating resources or triggering deployments, resulting in duplicate side effects.
+- Competing runs overwriting newer results with stale results.
 
-Tăng số replica nhằm tăng khả năng phục vụ request và chịu lỗi. Nó không có nghĩa mọi batch job phải tăng số lần chạy theo replica count.
+Increasing replica count is meant to increase request capacity and fault tolerance. It does not mean every batch job should multiply its execution count by the replica count.
 
-## 2. Scheduler Service phối hợp công việc như thế nào?
+## 2. How Does Scheduler Service Coordinate Work?
 
-Backstage cung cấp Scheduler Service cho các tác vụ chạy theo lịch và cần phối hợp giữa nhiều instance của backend plugin. Scheduler được scope theo plugin và hỗ trợ điều phối việc thực thi giữa các worker.
+Backstage provides Scheduler Service for scheduled tasks requiring coordination across multiple instances of a backend plugin. The Scheduler is scoped per plugin and coordinates execution across workers.
 
-Trong một triển khai ngang, các replica Backstage chia sẻ database bên ngoài. Backend plugins dùng database chung để chia sẻ trạng thái và phối hợp công việc. Scheduler dùng cơ chế điều phối của nền tảng để chọn worker thực hiện task theo scope đã cấu hình.
+In a horizontally scaled deployment, Backstage replicas share an external database. Backend plugins use this shared database to share state and coordinate work. The Scheduler uses the platform's coordination mechanism to select a worker to run a task according to its configured scope.
 
 ```mermaid
 flowchart TD
@@ -56,43 +56,43 @@ flowchart TD
     B[Backend replica 2] --> S
     C[Backend replica 3] --> S
     S <--> DB[(Shared database)]
-    S --> W[Worker được chọn trên một replica]
+    S --> W[Selected worker on one replica]
     W --> JOB[Task function]
     JOB --> EXT[Shared resource / external API]
 ```
 
-Sơ đồ biểu diễn ý tưởng phối hợp. Mỗi replica có scheduler worker riêng, nhưng task global được điều phối để chỉ một worker thực hiện tại một thời điểm trong điều kiện hoạt động bình thường. Worker có thể thay đổi giữa các lần chạy; không có yêu cầu một pod cố định luôn giữ vai trò leader.
+The diagram illustrates the coordination concept. Each replica runs its own scheduler worker, yet global tasks are coordinated so only one worker executes at a time under normal operating conditions. Which worker runs may change between invocations; no single fixed pod is required to stay the leader.
 
-### 2.1. Điều kiện hạ tầng khi scale ngang
+### 2.1. Infrastructure Requirements for Horizontal Scaling
 
-Với mô hình nhiều replica giống nhau, cần bảo đảm:
+With identical multiple replicas, ensure:
 
-- Tất cả replica kết nối tới cùng database bên ngoài hoặc database cluster dùng chung.
-- Database có độ sẵn sàng và connection capacity phù hợp với số replica.
-- Các replica chạy cùng cấu hình scheduler và cùng phiên bản ứng dụng trong giới hạn của quy trình rolling deployment.
-- Mọi replica có quyền truy cập cùng nguồn dữ liệu, secret và dịch vụ mà task cần.
-- Cache/search service bên ngoài được dùng chung nếu plugin cần trạng thái nhất quán.
+- All replicas connect to the same external database or shared database cluster.
+- The database has availability and connection capacity sized for the replica count.
+- Replicas run the same scheduler configuration and application version within rolling deployment bounds.
+- Every replica has access to the same data sources, secrets, and services required by tasks.
+- External cache/search services are shared when plugins require consistent state.
 
-Không dùng SQLite hoặc database file riêng trong từng container cho một triển khai cần phối hợp task giữa nhiều replica. Mỗi replica sẽ có state riêng và không thể phối hợp qua cùng một database.
+Do not use SQLite or per-container local database files in a deployment needing task coordination across multiple replicas. Each replica would have isolated state and could not coordinate through the same database.
 
-### 2.2. Scheduler không phải leader election cho cả ứng dụng
+### 2.2. Scheduler Is Not Application-Wide Leader Election
 
-Scheduler điều phối từng task theo ID và scope. Nó không bầu một leader duy nhất cho toàn bộ Backstage deployment để mọi plugin phải chạy trên node đó.
+The Scheduler coordinates individual tasks by ID and scope. It does not elect a single leader for the entire Backstage deployment forcing all plugins to execute on that node.
 
-Với task global, worker có thể là replica 1 ở lần chạy này và replica 3 ở lần tiếp theo. Với task local, mỗi replica có thể chạy một lượt riêng. Vì vậy, hãy chọn scope cho từng công việc thay vì xây dựng giả định về một pod leader cố định.
+For a `global` task, the worker might be replica 1 on one run and replica 3 on the next. For a `local` task, every replica can execute its own run. Choose `scope` per job rather than building assumptions around a fixed leader pod.
 
-## 3. Chọn scope: global hay local
+## 3. Choosing Scope: `global` or `local`
 
-Trường `scope` điều khiển phạm vi concurrency control/locking của một task.
+The `scope` field controls the concurrency control/locking boundary of a task.
 
-| Scope | Cách chạy | Phù hợp với |
+| Scope | Execution Behavior | Suitable For |
 | --- | --- | --- |
-| `global` | Scheduler cố gắng bảo đảm chỉ một worker trên toàn cluster chạy task tại một thời điểm theo cadence. Đây là mặc định. | Đồng bộ Catalog, refresh Runbooks vào database chung, gọi API ngoài có side effect, dọn dữ liệu dùng chung. Search indexing chỉ dùng global khi index được chia sẻ giữa các replica. |
-| `local` | Mỗi worker chạy task theo cadence của riêng nó; không phối hợp giữa các host, nhưng tránh overlap trong cùng worker. | Làm mới cache trong bộ nhớ của từng replica, kiểm tra trạng thái cục bộ hoặc công việc cần thực hiện riêng trên từng node. |
+| `global` | Scheduler attempts to ensure only one worker cluster-wide runs the task at a time per cadence. This is the default. | Syncing Catalog, refreshing Runbooks into shared DB, calling external APIs with side effects, cleaning shared data. Search indexing uses `global` only when the index is shared across replicas. |
+| `local` | Each worker runs the task on its own cadence; no coordination across hosts, though overlap within the same worker is prevented. | Refreshing each replica's in-memory cache, local health checks, or work that must run separately on each node. |
 
-### 3.1. Dùng global cho công việc dùng chung
+### 3.1. Using `global` for Shared Work
 
-Ví dụ Runbooks plugin đọc repository và ghi kết quả vào một bảng chung. Nếu cả ba replica cùng đồng bộ, chúng sẽ tải và ghi lặp cùng dữ liệu. Đặt scope global để chỉ một worker thực hiện một lượt:
+Suppose the Runbooks plugin reads a repository and writes results to a shared table. If all three replicas synced concurrently, they would fetch and write duplicate data. Set `scope` to `global` so only one worker executes each pass:
 
 ```ts
 await scheduler.scheduleTask({
@@ -107,11 +107,11 @@ await scheduler.scheduleTask({
 });
 ```
 
-Mặc dù global là mặc định, khai báo tường minh giúp reviewer hiểu rằng công việc được thiết kế để chạy một lần trên toàn deployment.
+Although `global` is the default, declaring it explicitly signals to reviewers that the job is designed to run once across the deployment.
 
-### 3.2. Dùng local khi mỗi replica cần làm việc riêng
+### 3.2. Using `local` When Each Replica Needs Its Own Work
 
-Ví dụ mỗi replica duy trì cache trong bộ nhớ riêng và cần làm mới cache đó. Nếu chỉ một replica chạy task global, hai replica còn lại có thể không cập nhật cache local của chúng. Khi đó, scope local là phù hợp:
+Suppose each replica maintains its own in-memory cache and needs to refresh it. If only one replica ran a `global` task, the other two replicas would not update their local caches. Here, `local` scope is appropriate:
 
 ```ts
 await scheduler.scheduleTask({
@@ -125,21 +125,21 @@ await scheduler.scheduleTask({
 });
 ```
 
-Task ID vẫn phải ổn định và duy nhất trong plugin. Cần hiểu rằng với ba replica, task local có thể tạo ba lượt gọi tới nguồn dữ liệu trong mỗi chu kỳ.
+Task IDs must remain stable and unique within the plugin. Recognize that with three replicas, a `local` task can generate three calls to the data source per cycle.
 
-### 3.3. Không chọn scope theo số replica
+### 3.3. Do Not Choose Scope by Replica Count
 
-Không có quy tắc kiểu “ít replica thì local, nhiều replica thì global”. Scope phụ thuộc ý nghĩa của công việc:
+There is no rule like "few replicas use local, many replicas use global." Scope depends on the semantics of the work:
 
-- Một lần trên tài nguyên dùng chung: global.
-- Một lần trên mỗi process/host vì state nằm trong bộ nhớ riêng: local.
-- Nếu task xử lý queue mà nhiều worker phải chia nhau từng item, hãy dùng queue/consumer pattern có cơ chế claim message; không dùng một task global duy nhất để giả lập hệ thống worker phân tán.
+- Once against a shared resource: `global`.
+- Once per process/host because state resides in local memory: `local`.
+- If a task processes a queue where multiple workers must share individual items, use a queue/consumer pattern with message claiming; do not use a single `global` task to simulate a distributed worker pool.
 
-## 4. Đăng ký scheduled task trong backend plugin
+## 4. Registering Scheduled Tasks in a Backend Plugin
 
-### 4.1. Inject Scheduler Service
+### 4.1. Injecting Scheduler Service
 
-Trong New Backend System, khai báo core service trong dependency của plugin:
+In the New Backend System, declare the core service in the plugin's dependencies:
 
 ```ts
 import {
@@ -163,11 +163,11 @@ export const runbooksPlugin = createBackendPlugin({
 });
 ```
 
-Scheduler Service được cung cấp bởi backend framework. Không tạo một timer riêng trong mỗi request handler hoặc tự mở kết nối database để triển khai distributed lock khi Scheduler Service đã đáp ứng yêu cầu.
+Scheduler Service is provided by the backend framework. Do not create separate timers inside request handlers or manually open database connections to build custom distributed locks when Scheduler Service meets the requirement.
 
-### 4.2. scheduleTask: đăng ký và thực thi trong một lời gọi
+### 4.2. `scheduleTask`: Register and Execute in One Call
 
-Phương thức `scheduleTask` nhận schedule definition, task ID và hàm `fn`:
+`scheduleTask` takes the schedule definition, task ID, and function `fn`:
 
 ```ts
 await scheduler.scheduleTask({
@@ -182,11 +182,11 @@ await scheduler.scheduleTask({
 });
 ```
 
-Task ID phải duy nhất trong phạm vi plugin. Mọi replica của cùng plugin cần đăng ký cùng một ID và schedule tương thích để scheduler nhận diện cùng một công việc.
+Task IDs must be unique within the plugin. Every replica of the same plugin must register the same ID and compatible schedule so the scheduler recognizes it as the same job.
 
-### 4.3. createScheduledTaskRunner: tách lịch khỏi phần thực thi
+### 4.3. `createScheduledTaskRunner`: Separating Schedule from Execution
 
-Khi một API khác nhận schedule runner, dùng `createScheduledTaskRunner` để tạo runner rồi truyền cho thành phần đó. Ví dụ Search IndexBuilder nhận runner cho mỗi collator:
+When another API accepts a schedule runner, use `createScheduledTaskRunner` to create a runner and pass it to that component. For example, Search `IndexBuilder` takes a runner per collator:
 
 ```ts
 const runbooksSchedule = scheduler.createScheduledTaskRunner({
@@ -202,53 +202,53 @@ indexBuilder.addCollator({
 });
 ```
 
-Runner được tạo ở trạng thái dormant và được thành phần nhận nó khởi chạy khi cần. Cách này tách việc định nghĩa lịch ở lớp ngoài khỏi logic thực thi của lớp trong.
+The runner is created dormant and started by the receiving component when needed. This decouples outer schedule definition from inner execution logic.
 
-### 4.4. Các thành phần của schedule definition
+### 4.4. Schedule Definition Fields
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Property | Meaning | Notes |
 | --- | --- | --- |
-| `id` | Định danh task trong plugin. | Ổn định và duy nhất trong plugin. |
-| `frequency` | Khoảng chạy hoặc cron expression. | Scheduler cố gắng tuân thủ cadence; đây là best effort. |
-| `timeout` | Thời gian tối đa cho một invocation trước khi được xem là timed out và có thể được worker khác nhận. | Phải lớn hơn thời gian chạy bình thường có biên an toàn. |
-| `initialDelay` | Độ trễ trước lần chạy đầu trên từng worker. | Không phải cơ chế pause toàn cluster. |
-| `scope` | Phạm vi điều phối concurrency. | Global hoặc local. |
-| `fn` | Hàm thực hiện task. | Có thể nhận AbortSignal để dừng công việc khi bị cancel/shutdown. |
+| `id` | Task identifier within the plugin. | Stable and unique within the plugin. |
+| `frequency` | Interval or cron expression. | Scheduler attempts to follow cadence; best effort. |
+| `timeout` | Maximum duration for one invocation before it is marked timed out and eligible for another worker to pick up. | Must exceed normal runtime with a safety margin. |
+| `initialDelay` | Delay before the first run on each worker. | Not a cluster-wide pause mechanism. |
+| `scope` | Concurrency coordination scope. | `global` or `local`. |
+| `fn` | Task execution function. | Can accept `AbortSignal` to stop work on cancel/shutdown. |
 
-### 4.5. Các kiểu frequency
+### 4.5. Frequency Types
 
-Scheduler hỗ trợ:
+The Scheduler supports:
 
-- Duration như `{ minutes: 15 }` hoặc `{ hours: 1 }`.
-- Cron expression qua `{ cron: '0 */15 * * * *' }`.
-- Chạy thủ công qua `{ trigger: 'manual' }`.
+- Durations like `{ minutes: 15 }` or `{ hours: 1 }`.
+- Cron expressions via `{ cron: '0 */15 * * * *' }`.
+- Manual triggers via `{ trigger: 'manual' }`.
 
-Cron expression có thể có trường giây tùy định dạng được hỗ trợ. Không giả định scheduler là bộ định thời chính xác đến từng giây; tải database, thời gian task và trạng thái worker có thể làm invocation trễ.
+Cron expressions may include a seconds field depending on supported formats. Do not assume the scheduler is an exact-second timer; database load, task runtime, and worker state can delay invocations.
 
-## 5. Timeout, cadence và xử lý khi worker gặp sự cố
+## 5. Timeouts, Cadence, and Handling Worker Failures
 
-### 5.1. Frequency là best effort
+### 5.1. Frequency Is Best Effort
 
-Frequency biểu thị tần suất mong muốn, không phải cam kết thời điểm thực thi chính xác. Nếu một task chạy lâu hơn frequency và timeout chưa bị vượt, invocation tiếp theo có thể bị trì hoãn tới khi lượt trước kết thúc.
+Frequency expresses desired cadence, not a strict execution timestamp guarantee. If a task runs longer than `frequency` without exceeding `timeout`, the next invocation may be delayed until the prior run ends.
 
-Ví dụ task có frequency 5 phút nhưng thực tế chạy 8 phút. Scheduler không cần tạo một lượt chạy chồng lên lượt trước chỉ vì mốc 5 phút đã đến. Task sẽ tiếp tục theo cadence khi lượt hiện tại hoàn tất và worker có thể nhận lượt kế tiếp.
+For instance, a task has a 5-minute frequency but runs for 8 minutes. The Scheduler does not spawn an overlapping run just because the 5-minute mark arrived. The task resumes its cadence once the current run finishes and a worker can claim the next turn.
 
-Vì vậy:
+Therefore:
 
-- Đo thời gian chạy thực tế trước khi chọn frequency.
-- Chọn timeout đủ lớn cho các lần chạy bình thường, kể cả lúc nguồn chậm.
-- Không đặt frequency thấp hơn nhiều so với thời gian chạy mà không có lý do.
-- Nếu task cần xử lý khối lượng lớn, chia batch và checkpoint thay vì kéo dài một invocation vô hạn.
+- Measure actual runtime before choosing `frequency`.
+- Choose a `timeout` large enough for normal runs, including when upstream sources are slow.
+- Do not set `frequency` much shorter than runtime without good reason.
+- If a task processes large volumes, split into batches with checkpoints rather than running one unbounded invocation.
 
-### 5.2. Timeout không phải rollback
+### 5.2. Timeout Is Not a Rollback
 
-Timeout xác định thời gian tối đa mà một invocation được phép giữ trạng thái chạy trước khi scheduler xem nó là timed out và giải phóng để một worker khác có thể nhận task. Nó không thể hoàn tác email đã gửi, API call đã hoàn tất hoặc transaction đã commit.
+Timeout defines the maximum time an invocation can remain running before the scheduler treats it as timed out and releases it for another worker to claim. It cannot undo sent emails, completed API calls, or committed transactions.
 
-Nếu worker cũ bị treo hoặc mất kết nối nhưng một request bên ngoài vẫn đang xử lý, lượt mới có thể lặp lại một phần công việc. Không xây dựng logic dựa trên giả định rằng task global luôn có đúng một lần thực thi trong mọi tình huống.
+If an old worker hangs or loses connectivity while an external request is still in flight, the new run may repeat part of the work. Never build logic assuming a `global` task executes strictly once under every failure mode.
 
-### 5.3. Hỗ trợ AbortSignal
+### 5.3. Supporting `AbortSignal`
 
-Hàm task có thể nhận AbortSignal. Khi scheduler hủy task hoặc backend shutdown, task nên dừng công việc và trả về càng sớm càng tốt:
+Task functions can accept an `AbortSignal`. When the scheduler cancels a task or the backend shuts down, the task should halt work and return promptly:
 
 ```ts
 await scheduler.scheduleTask({
@@ -262,7 +262,7 @@ await scheduler.scheduleTask({
 });
 ```
 
-Truyền signal xuống HTTP request, stream hoặc vòng lặp xử lý:
+Propagate the signal down to HTTP requests, streams, or processing loops:
 
 ```ts
 async function syncRunbookIndex(options: { signal: AbortSignal }) {
@@ -279,31 +279,31 @@ async function syncRunbookIndex(options: { signal: AbortSignal }) {
 }
 ```
 
-Nếu một thư viện không hỗ trợ AbortSignal, cần đặt timeout riêng hoặc kiểm tra signal giữa các bước. Việc scheduler phát tín hiệu không tự động dừng một hàm đồng bộ hoặc một thư viện bỏ qua signal.
+If a library does not support `AbortSignal`, set separate timeouts or check `signal` between steps. Signaling by the scheduler does not automatically terminate a synchronous function or a library that ignores signals.
 
-### 5.4. initialDelay là theo từng worker
+### 5.4. `initialDelay` Is Per-Worker
 
-initialDelay hữu ích để mỗi replica có thời gian ổn định sau khi khởi động trước khi bắt đầu các batch job nặng. Tuy nhiên, đây là độ trễ của từng worker.
+`initialDelay` helps give each replica time to stabilize after startup before beginning heavy batch jobs. However, it is a per-worker delay.
 
-Ví dụ replica 1 vừa deploy và đang chờ initialDelay, trong khi replica 2 đã chạy lâu và vẫn có thể nhận task global. Vì vậy, initialDelay không phải nút pause task trên toàn cluster trong lúc rollout.
+For example, replica 1 just deployed and is waiting in `initialDelay`, while replica 2 has been running longer and can still claim the `global` task. Hence, `initialDelay` is not a cluster-wide pause button during rollouts.
 
-Nếu cần tạm dừng một công việc toàn hệ thống, dùng cơ chế vận hành có chủ đích như tắt task qua cấu hình feature flag được tất cả replica đọc giống nhau, hoặc dừng task theo API scheduler và xác minh trạng thái. Không dựa vào initialDelay để làm việc đó.
+To pause a job system-wide, use an intentional operational mechanism such as disabling the task via a feature-flag config read identically by all replicas, or stopping the task via scheduler APIs and verifying state. Do not rely on `initialDelay` for that.
 
-## 6. Thiết kế task an toàn khi chạy lại
+## 6. Designing Tasks Safe for Reruns
 
-Scheduler phối hợp worker, nhưng plugin vẫn phải xử lý được trường hợp task chạy lại. Đây là yêu cầu quan trọng khi có timeout, crash, deploy hoặc lỗi kết nối.
+The Scheduler coordinates workers, but plugins must still handle task reruns. This is essential when timeouts, crashes, deployments, or connection drops occur.
 
 ### 6.1. Idempotency
 
-Một thao tác idempotent có thể được thực hiện nhiều lần mà kết quả cuối vẫn như nhau. Ví dụ:
+An idempotent operation can be executed multiple times with the same final outcome. For example:
 
-- Dùng upsert theo ID ổn định thay vì insert một bản ghi mới mỗi lần.
-- Đặt unique constraint cho khóa nghiệp vụ.
-- Lưu checkpoint để biết đã xử lý tới cursor nào.
-- Gửi idempotency key khi API ngoài hỗ trợ.
-- Chỉ cập nhật state khi version nguồn mới hơn version đang lưu.
+- Use upserts by stable ID instead of inserting a fresh record every time.
+- Define unique constraints on business keys.
+- Persist checkpoints to track which cursor has been processed.
+- Send idempotency keys when external APIs support them.
+- Update state only when the source version is newer than the stored version.
 
-Ví dụ đồng bộ runbook dùng upsert:
+Example runbook sync using upsert:
 
 ```ts
 for (const runbook of runbooks) {
@@ -321,42 +321,42 @@ for (const runbook of runbooks) {
 }
 ```
 
-Ví dụ minh họa nguyên tắc; API database cụ thể phụ thuộc database client của plugin. Cột source_id cần có unique constraint để nhiều lần đồng bộ không tạo duplicate row.
+This example illustrates the principle; exact database APIs depend on the plugin's database client. The `source_id` column needs a unique constraint so multiple sync passes do not create duplicate rows.
 
-### 6.2. Side effect bên ngoài
+### 6.2. External Side Effects
 
-Với thao tác như gửi email, tạo incident hoặc trigger deployment, upsert trong database không đủ để ngăn lặp side effect. Có thể:
+For operations like sending emails, creating incidents, or triggering deployments, database upserts alone are not enough to prevent repeated side effects. You can:
 
-- Tạo idempotency key ổn định từ business operation ID.
-- Ghi một outbox record với unique key trong cùng transaction với state thay đổi.
-- Một worker riêng gửi outbox record và đánh dấu delivered sau khi provider xác nhận.
-- Nếu provider hỗ trợ idempotency key, truyền cùng key cho mọi lần retry của cùng thao tác.
+- Derive a deterministic idempotency key from the business operation ID.
+- Write an outbox record with a unique key in the same transaction as the state change.
+- Have a dedicated worker dispatch outbox records and mark them delivered once confirmed by the provider.
+- Pass the exact same idempotency key across every retry of the same operation if the provider supports it.
 
-Không tạo key ngẫu nhiên mới cho mỗi lần retry, vì như vậy provider sẽ xem mỗi request là một thao tác khác.
+Do not generate a fresh random key on every retry, or the provider will treat each request as a distinct operation.
 
-### 6.3. Checkpoint và batch
+### 6.3. Checkpoints and Batches
 
-Với tác vụ xử lý nhiều entity hoặc file:
+For tasks processing many entities or files:
 
-1. Chia dữ liệu thành batch có giới hạn.
-2. Xử lý batch.
-3. Commit kết quả và checkpoint sau khi batch hoàn tất.
-4. Khi chạy lại, bắt đầu từ checkpoint đã commit.
-5. Dùng khóa ổn định để xử lý an toàn nếu một batch bị lặp.
+1. Split data into bounded batches.
+2. Process a batch.
+3. Commit results and the checkpoint once the batch completes.
+4. On rerun, resume from the committed checkpoint.
+5. Use stable keys to handle repeated batches safely.
 
-Không giữ một database transaction mở trong suốt thời gian gọi nhiều API mạng. Thay vào đó, dùng transaction ngắn cho mỗi batch và ghi lại trạng thái tiến độ.
+Do not hold a database transaction open across multiple network API calls. Instead, use short transactions per batch and persist progress state.
 
-### 6.4. Chọn timeout có cơ sở
+### 6.4. Choosing Grounded Timeouts
 
-Đo p50/p95/p99 runtime trong điều kiện tải thực tế. Chọn timeout lớn hơn thời gian chạy bình thường ở percentile cao, có thêm biên cho biến động của API và database. Nếu timeout quá ngắn, worker khác có thể nhận task trong khi thao tác cũ chưa dừng; nếu quá dài, failover sau khi worker chết sẽ chậm.
+Measure p50/p95/p99 runtimes under realistic load. Choose a timeout above normal high-percentile execution time, leaving room for API and database variance. Too short a timeout allows another worker to claim the task while prior work is still running; too long delays failover after a worker crash.
 
-Timeout không thay thế timeout của HTTP client hoặc database query. Đặt giới hạn cho từng I/O để task có thể kết thúc trước scheduler timeout.
+Timeouts do not replace HTTP client or database query timeouts. Set limits on every I/O call so the task can finish before the scheduler timeout.
 
-## 7. Triển khai nhiều replica trên Kubernetes
+## 7. Multi-Replica Deployment on Kubernetes
 
-### 7.1. Chia sẻ database giữa các replica
+### 7.1. Sharing the Database Across Replicas
 
-Một Deployment có thể tăng replica count:
+A Deployment can scale replica counts:
 
 ```yaml
 apiVersion: apps/v1
@@ -384,74 +384,74 @@ spec:
                   key: host
 ```
 
-Manifest chỉ minh họa số replica và cách lấy cấu hình database từ Secret; phần container config còn lại phụ thuộc cách build/deploy Backstage của tổ chức. Cả ba replica phải dùng cùng database endpoint và logical database.
+This manifest illustrates only the replica count and sourcing database configuration from a Secret; remaining container config depends on your organization's Backstage build/deployment setup. All three replicas must use the same database endpoint and logical database.
 
-### 7.2. Không chạy cron timer thủ công trong mỗi pod
+### 7.2. Do Not Run Manual Cron Timers in Every Pod
 
-Nếu mỗi pod tự khởi tạo cron timer riêng, tăng replica count từ 2 lên 5 sẽ tăng số lượt chạy theo hệ số tương ứng. Với task dùng chung, dùng Scheduler Service scope global.
+If every pod starts its own cron timer, scaling replicas from 2 to 5 multiplies run count accordingly. For shared tasks, use Scheduler Service with `global` scope.
 
-Kubernetes CronJob vẫn có thể phù hợp nếu công việc là một workload độc lập với Backstage, cần container riêng, tài nguyên riêng hoặc lịch vận hành do Kubernetes quản lý. Trong trường hợp đó, cấu hình concurrency policy và idempotency ở workload; không đồng thời đăng ký cùng một công việc trong Backstage Scheduler.
+A Kubernetes CronJob can still fit if the job is an independent workload outside Backstage needing its own container, dedicated resources, or Kubernetes-managed schedules. In that case, configure concurrency policy and idempotency on the workload; do not simultaneously register the same job in the Backstage Scheduler.
 
-### 7.3. Rolling deployment
+### 7.3. Rolling Deployments
 
-Trong rolling deployment, replica cũ và mới có thể cùng tồn tại một khoảng thời gian. Để scheduler phối hợp ổn định:
+During a rolling deployment, old and new replicas coexist temporarily. To keep scheduler coordination stable:
 
-- Giữ task ID không đổi giữa các phiên bản nếu đây là cùng một công việc.
-- Giữ schedule và ý nghĩa task tương thích trong thời gian rollout.
-- Không để phiên bản cũ và mới hiểu cùng một task ID theo hai cách không tương thích.
-- Khi thay đổi schema dữ liệu, dùng migration tương thích ngược/tiến trong giai đoạn chuyển tiếp.
-- Bảo đảm task có thể tiếp tục hoặc chạy lại sau khi một pod bị terminate.
+- Keep task IDs unchanged across versions if it represents the same job.
+- Keep schedules and task semantics compatible during the rollout window.
+- Never let old and new versions interpret the same task ID incompatibly.
+- When changing data schemas, use backward/forward-compatible migrations during transition.
+- Ensure tasks can resume or rerun safely after a pod terminates.
 
-Nếu cần thay đổi lớn contract của task, lên kế hoạch chuyển tiếp rõ ràng: có thể tạo task ID mới, dừng task cũ sau khi đã xác minh không còn worker thực thi, rồi mới xóa logic cũ.
+If a major contract change is needed, plan an explicit transition: introduce a new task ID, retire the old task after verifying no workers remain on it, and only then remove legacy logic.
 
-### 7.4. Khi tách backend thành nhiều deployment
+### 7.4. When Splitting the Backend into Multiple Deployments
 
-Một kiến trúc nâng cao có thể chạy Catalog, Scaffolder và các plugin khác trên những backend service riêng. Khi đó, routing ingress và internal traffic phải chọn đúng backend theo plugin ID; Discovery Service cần được cấu hình phù hợp. Đây là mô hình tách backend, khác với việc chạy nhiều replica giống hệt nhau phía sau một load balancer.
+Advanced architectures may run Catalog, Scaffolder, and other plugins on separate backend services. In that setup, ingress routing and internal traffic must direct requests to the right backend by plugin ID; Discovery Service must be configured accordingly. This is a split-backend topology, distinct from running identical replicas behind one load balancer.
 
-Không cấu hình nhiều deployment độc lập cùng đăng ký cùng task ID và cùng truy cập một logical scheduler namespace nếu chúng không được thiết kế để cùng tham gia một cluster. Hãy xác định rõ deployment nào sở hữu plugin/task đó.
+Do not configure multiple independent deployments to register the same task ID against the same logical scheduler namespace unless they are designed to participate in one cluster. Explicitly define which deployment owns each plugin/task.
 
-### 7.5. Lưu ý riêng với Backstage Search và Lunr in-memory
+### 7.5. Special Note on Backstage Search and In-Memory Lunr
 
-Không phải mọi search engine đều chia sẻ index giữa các backend replica. Lunr mặc định giữ index trong bộ nhớ của từng process. Nếu có ba Search backend replica, mỗi replica có thể phục vụ query từ index riêng của nó.
+Not all search engines share indexes across backend replicas. Lunr defaults to keeping its index in each process's memory. With three Search backend replicas, each replica serves queries from its own index.
 
-Trong trường hợp đó, dùng một task global để chỉ rebuild index trên một replica có thể khiến hai replica còn lại giữ index cũ hoặc chưa có dữ liệu mới. Tài liệu Backstage Search khuyến nghị dùng non-distributed SchedulerServiceTaskRunner cho Lunr khi có nhiều Search backend node, hoặc cấu hình một search storage không phân tán như SQLite theo mô hình triển khai phù hợp.
+In that setup, using a `global` task to rebuild the index on only one replica leaves the other two replicas with stale or empty indexes. Backstage Search documentation recommends using a non-distributed `SchedulerServiceTaskRunner` for Lunr when running multiple Search backend nodes, or configuring a non-distributed search storage like SQLite matching your deployment model.
 
-Nếu Search dùng một engine/index được chia sẻ như Elasticsearch, OpenSearch hoặc storage dùng chung phù hợp, task rebuild có thể được điều phối global để tránh nhiều node cùng rebuild một index. Luôn xác định vị trí lưu index trước khi chọn scope:
+If Search uses a shared engine/index like Elasticsearch, OpenSearch, or suitable shared storage, rebuild tasks can be coordinated globally to prevent multiple nodes from rebuilding the same index concurrently. Always check where the index lives before choosing `scope`:
 
-| Search storage | Scheduler phù hợp |
+| Search Storage | Appropriate Scheduler |
 | --- | --- |
-| Lunr in-memory, mỗi process có index riêng | Mỗi node cần refresh index local; dùng non-distributed runner theo hướng dẫn Search. |
-| Search index dùng chung giữa các replica | Global để tránh nhiều replica cùng rebuild index chung. |
-| Search backend triển khai riêng, chỉ có một replica | Scheduler theo topology của Search backend đó. |
+| In-memory Lunr, per-process index | Every node must refresh its local index; use a non-distributed runner per Search docs. |
+| Search index shared across replicas | `global` to avoid multiple replicas rebuilding the shared index concurrently. |
+| Dedicated Search backend with a single replica | Schedule according to that Search backend's topology. |
 
-Đây là ví dụ cho thấy scope phụ thuộc cả nơi lưu state của plugin, không chỉ số replica của toàn Backstage.
+This example demonstrates that `scope` depends on where plugin state lives, not just total Backstage replica count.
 
-## 8. Quan sát, trigger và cancel task
+## 8. Observing, Triggering, and Cancelling Tasks
 
-### 8.1. Liệt kê trạng thái task
+### 8.1. Listing Task Statuses
 
-Scheduler cung cấp REST API trên base URL của từng plugin:
+The Scheduler exposes a REST API under each plugin's base URL:
 
 ```http
 GET /api/runbooks/.backstage/scheduler/v1/tasks
 ```
 
-Response gồm danh sách task được plugin đăng ký và trạng thái hiện tại. Các field thường dùng:
+The response lists tasks registered by the plugin and their current states. Common fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `taskId` | ID duy nhất trong plugin. |
-| `pluginId` | Plugin sở hữu task. |
-| `scope` | `global` hoặc `local`. |
-| `settings.cadence` | Frequency đã serialize, ví dụ ISO duration, cron hoặc manual. |
-| `settings.timeoutAfterDuration` | Timeout đã cấu hình. |
-| `taskState.status` | Trạng thái task, thường là running hoặc idle. |
-| `taskState.startsAt` | Thời điểm dự kiến chạy tiếp khi task idle và có lịch. |
-| `taskState.lastRunEndedAt` | Thời điểm lần chạy gần nhất kết thúc. |
-| `taskState.lastRunError` | Lỗi của lần chạy gần nhất nếu có. |
-| `workerState.status` | Trạng thái worker: initial-wait, running hoặc idle. |
+| `taskId` | Unique ID within the plugin. |
+| `pluginId` | Plugin owning the task. |
+| `scope` | `global` or `local`. |
+| `settings.cadence` | Serialized frequency, e.g., ISO duration, cron, or manual. |
+| `settings.timeoutAfterDuration` | Configured timeout. |
+| `taskState.status` | Task status, typically `running` or `idle`. |
+| `taskState.startsAt` | Expected next run time when idle and scheduled. |
+| `taskState.lastRunEndedAt` | Timestamp when the latest run ended. |
+| `taskState.lastRunError` | Error from the latest run if any. |
+| `workerState.status` | Worker status: `initial-wait`, `running`, or `idle`. |
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ```json
 {
@@ -473,65 +473,65 @@ Ví dụ response rút gọn:
 }
 ```
 
-Response thực tế còn có settings và có thể có lastRunError. Không dùng giá trị minh họa này để kết luận task đang chạy trên replica cụ thể nào; endpoint cung cấp trạng thái task/worker của scheduler, không phải danh sách pod sở hữu task.
+Actual responses also include `settings` and potentially `lastRunError`. Do not infer from this illustrative output which specific replica pod is running a task; the endpoint exposes scheduler task/worker state, not a pod assignment list.
 
-Nếu gọi SchedulerService.getScheduledTasks trong code, kết quả chỉ gồm các task đã được khởi tạo trong scheduler instance hiện tại. Khi cần quan sát trạng thái của deployment nhiều replica, dùng endpoint Scheduler REST API và đối chiếu log của các backend node.
+Calling `SchedulerService.getScheduledTasks` in code returns only tasks initialized in the current scheduler instance. To observe a multi-replica deployment's state, query the Scheduler REST API endpoint and correlate with backend node logs.
 
-### 8.2. Trigger task thủ công
+### 8.2. Triggering a Task Manually
 
-Muốn yêu cầu task chạy ngay, gửi POST:
+To request an immediate run, send a `POST`:
 
 ```bash
 curl -X POST \
   "https://backstage.acme.example.com/api/runbooks/.backstage/scheduler/v1/tasks/sync-runbook-index/trigger"
 ```
 
-Phản hồi:
+Responses:
 
-- `200 OK`: yêu cầu trigger thành công.
-- `404 Not Found`: plugin không đăng ký task ID đó.
-- `409 Conflict`: task đang chạy.
+- `200 OK`: trigger request accepted.
+- `404 Not Found`: plugin has not registered that task ID.
+- `409 Conflict`: task is currently running.
 
-Worker có thể nhận yêu cầu sau một độ trễ ngắn khi phát hiện task đến hạn. Trigger thủ công không bỏ qua scope; task global vẫn được điều phối giữa các replica.
+A worker may pick up the request after a short polling delay upon detecting the task is due. Manual triggers do not bypass `scope`; `global` tasks remain coordinated across replicas.
 
-### 8.3. Cancel task đang chạy
+### 8.3. Cancelling a Running Task
 
-Có thể cancel qua REST API:
+You can cancel via REST API:
 
 ```bash
 curl -X POST \
   "https://backstage.acme.example.com/api/runbooks/.backstage/scheduler/v1/tasks/sync-runbook-index/cancel"
 ```
 
-Hoặc dùng Scheduler Service:
+Or via Scheduler Service:
 
 ```ts
 await scheduler.cancelTask('sync-runbook-index');
 ```
 
-Cancel không nhất thiết dừng hàm đồng bộ ngay tại thời điểm nhận request. Worker cần thời gian nhận tín hiệu; task implementation phải xử lý AbortSignal và dừng các thao tác có thể hủy. Nếu task không hỗ trợ signal, việc cancel có thể không dừng được I/O đang chạy.
+Cancellation does not necessarily stop synchronous work the instant the request arrives. Workers need time to receive the signal; the task implementation must process `AbortSignal` and halt cancellable operations. If a task ignores the signal, cancelling may not stop in-flight I/O.
 
-Cancel trả `409 Conflict` nếu task không ở trạng thái running và `404 Not Found` nếu task ID không tồn tại.
+Cancel returns `409 Conflict` if the task is not `running` and `404 Not Found` if the task ID does not exist.
 
-### 8.4. Log và cảnh báo vận hành
+### 8.4. Operational Logging and Alerting
 
-Mỗi task nên ghi log có cấu trúc với:
+Each task should emit structured logs containing:
 
-- task ID và plugin ID.
-- thời điểm bắt đầu/kết thúc và duration.
-- số record đọc, tạo, cập nhật, bỏ qua và thất bại.
-- cursor/checkpoint hoặc source revision nếu cần truy vết.
-- error code và nguồn lỗi mà không để lộ secret.
+- task ID and plugin ID.
+- start/end timestamps and duration.
+- counts of records read, created, updated, skipped, and failed.
+- cursor/checkpoint or source revision if needed for tracing.
+- error codes and origins without leaking secrets.
 
-Đặt cảnh báo khi task không hoàn tất trong nhiều chu kỳ, lastRunError liên tục xuất hiện, thời gian chạy tăng bất thường hoặc task bị timeout. Không chỉ theo dõi trạng thái pod; một backend replica healthy không đồng nghĩa batch task đã thành công.
+Configure alerts when tasks fail to complete across multiple cycles, `lastRunError` appears persistently, runtime spikes abnormally, or tasks time out. Do not monitor pod health alone; a healthy backend replica does not guarantee batch tasks succeeded.
 
-## 9. Kiểm thử scheduler trong backend plugin
+## 9. Testing Scheduler in Backend Plugins
 
-### 9.1. Dùng mockServices.scheduler
+### 9.1. Using `mockServices.scheduler`
 
-Package `@backstage/backend-test-utils` cung cấp `mockServices.scheduler`. Mock scheduler được dùng mặc định trong `startTestBackend` và có thể chạy ngay task đã đăng ký nếu task không dùng manual trigger hoặc initialDelay.
+`@backstage/backend-test-utils` provides `mockServices.scheduler`. The mock scheduler is used by default in `startTestBackend` and may run registered tasks immediately unless they use manual triggers or `initialDelay`.
 
-Ví dụ kiểm thử:
+Testing example:
 
 ```ts
 import {
@@ -555,166 +555,166 @@ it('triggers the runbook synchronization task', async () => {
 });
 ```
 
-Ví dụ giả định test đã inject mock cho runbookRepository. Với task không nên tự chạy khi khởi tạo test, dùng manual frequency hoặc initialDelay rồi gọi triggerTask rõ ràng.
+This example assumes the test injected a mock for `runbookRepository`. For tasks that should not auto-run at test startup, use `manual` frequency or `initialDelay` and call `triggerTask` explicitly.
 
-### 9.2. Kiểm thử các trường hợp phân tán
+### 9.2. Testing Distributed Scenarios
 
-Test đơn vị với mock scheduler không mô phỏng đầy đủ database coordination giữa nhiều process. Cần bổ sung integration test hoặc staging test với các tình huống:
+Unit tests with the mock scheduler do not simulate full multi-process database coordination. Supplement them with integration or staging tests covering:
 
-- Khởi chạy ít nhất hai backend replica dùng cùng database.
-- Đăng ký cùng task ID với scope global và xác minh chỉ một invocation hoạt động tại một thời điểm.
-- Đăng ký task local và xác minh mỗi replica có thể chạy lượt riêng.
-- Dừng replica đang chạy task và quan sát worker khác tiếp tục ở lượt kế tiếp.
-- Cố ý kéo dài task qua timeout và xác minh logic không tạo duplicate side effect.
-- Trigger thủ công khi task đang chạy và kiểm tra phản hồi conflict.
-- Rolling deploy trong khi task đang chạy.
+- Booting at least two backend replicas sharing the same database.
+- Registering the same task ID with `global` scope and verifying only one invocation runs at a time.
+- Registering a `local` task and verifying each replica executes its own run.
+- Terminating a replica mid-task and observing another worker pick up the next run.
+- Intentionally delaying a task past `timeout` and verifying logic creates no duplicate side effects.
+- Triggering manually while running and verifying Conflict responses.
+- Performing a rolling deploy while tasks are running.
 
-Không nên chỉ dựa vào log của một pod để xác minh global coordination. Cần quan sát cả các replica và trạng thái shared database/scheduler API.
+Do not rely solely on one pod's logs to confirm global coordination. Inspect all replicas plus shared database/scheduler API states.
 
-### 9.3. Kiểm tra task có idempotent không
+### 9.3. Verifying Task Idempotency
 
-Chạy cùng một task hai lần với cùng dữ liệu đầu vào. Kết quả mong đợi:
+Run the same task twice against the same input data. Expected outcomes:
 
-- Không tạo bản ghi trùng.
-- Không gửi hai thông báo cho cùng business operation.
-- Không ghi đè dữ liệu mới bằng dữ liệu cũ.
-- Checkpoint không bị lùi.
-- Lần chạy thứ hai có thể hoàn tất mà không làm hỏng state.
+- No duplicate records created.
+- No duplicate notifications sent for the same business operation.
+- Newer data is not overwritten by stale data.
+- Checkpoints do not move backward.
+- The second run completes cleanly without corrupting state.
 
 ## 10. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mỗi replica đều chạy task | Task dùng scope local hoặc dùng setInterval/cron cục bộ. | Dùng Scheduler Service với scope global cho công việc dùng chung. |
-| Task không chạy trên bất kỳ replica nào | Plugin chưa đăng ký task hoặc scheduler service chưa được inject. | Kiểm tra plugin init, coreServices.scheduler và log khởi động. |
-| Task chạy nhiều lần sau deploy | Task ID hoặc cấu hình khác nhau giữa các phiên bản đang cùng chạy. | Giữ task ID ổn định và triển khai schedule tương thích trong rollout. |
-| Task global không chạy đều theo frequency | Task trước chạy lâu, timeout chưa tới hoặc worker đang bận. | Đo runtime, tăng timeout hợp lý hoặc chia batch. |
-| Task thường xuyên timeout | Timeout quá ngắn, API/database chậm hoặc batch quá lớn. | Đo p95/p99, đặt I/O timeout và chia batch. |
-| Task bị lặp side effect sau crash | Logic không idempotent hoặc không có idempotency key. | Dùng upsert, unique key, outbox hoặc idempotency key của provider. |
-| Task local không cập nhật cache trên tất cả pod | Scope global chỉ chọn một worker. | Chuyển sang local nếu cache thực sự nằm riêng trong từng replica. |
-| Task global bị xử lý trên pod khác sau rollout | Worker được chọn thay đổi theo thời gian. | Thiết kế task độc lập với danh tính pod; không phụ thuộc local file/cache. |
-| Không thấy task trong scheduler REST API | Plugin chưa đăng ký task hoặc đang truy vấn sai plugin base URL. | Gọi endpoint của đúng plugin và kiểm tra task ID. |
-| Trigger trả 404 | Task ID chưa được đăng ký trong plugin. | Kiểm tra ID chính xác và plugin đã khởi tạo. |
-| Trigger trả 409 | Task đang chạy. | Kiểm tra task state; không gửi trigger lặp liên tục. |
-| Cancel gửi thành công nhưng tác vụ vẫn chạy | Task không xử lý AbortSignal hoặc thư viện I/O không hỗ trợ hủy. | Truyền signal xuống fetch/stream và kiểm tra signal giữa các bước. |
-| Replica không phối hợp trạng thái | Mỗi replica dùng database riêng hoặc cấu hình database không đồng nhất. | Dùng cùng database bên ngoài và xác minh connection string/secret. |
-| Database connection pool quá tải | Số replica tăng nhưng pool/DB capacity không tăng tương ứng. | Tính tổng connection của mọi replica và điều chỉnh pool/database. |
-| Task cũ và mới ghi đè nhau | Rolling deploy thay đổi logic/schema không tương thích. | Dùng migration tương thích, giữ task contract ổn định và lập kế hoạch chuyển task ID. |
-| initialDelay không ngăn task chạy trên cluster | initialDelay áp dụng riêng từng worker. | Dùng cơ chế pause/feature flag có hiệu lực toàn cluster nếu cần dừng toàn cục. |
+| Every replica runs the task | Task uses `local` scope or local `setInterval`/cron | Use Scheduler Service with `global` scope for shared tasks |
+| Task does not run on any replica | Plugin did not register task or scheduler service not injected | Check plugin init, `coreServices.scheduler`, and startup logs |
+| Task runs multiple times post-deploy | Task ID or config differs across coexisting versions | Keep task ID stable and deploy compatible schedules during rollouts |
+| Global task misses regular cadence | Prior run took long, timeout unreached, or workers busy | Measure runtime, set reasonable timeout, or batch work |
+| Task repeatedly times out | Timeout too short, slow API/database, or oversized batches | Measure p95/p99, set I/O timeouts, and split into batches |
+| Task repeats side effects after crash | Non-idempotent logic or missing idempotency key | Use upserts, unique keys, outbox, or provider idempotency keys |
+| Local task fails to refresh caches across pods | `global` scope selects only one worker | Switch to `local` if caches truly reside per replica |
+| Global task moves to another pod post-rollout | Selected worker changes over time | Make tasks pod-independent; avoid local files/caches |
+| Task missing from scheduler REST API | Plugin hasn't registered task or querying wrong plugin base URL | Query the right plugin's endpoint and check task ID |
+| Trigger returns 404 | Task ID not registered in plugin | Check exact ID and confirm plugin initialized |
+| Trigger returns 409 | Task is currently running | Check task state; avoid repeated triggers |
+| Cancel succeeds yet task keeps running | Task ignores `AbortSignal` or I/O library lacks cancellation | Pass signal to fetch/streams and check between steps |
+| Replicas fail to coordinate state | Replicas use separate databases or inconsistent DB config | Share the same external database and verify connection strings/secrets |
+| Database connection pool overloaded | Replicas scaled up without scaling pool/DB capacity | Calculate combined connections across replicas and adjust pools/DB |
+| Old and new tasks overwrite each other | Rolling deploy changed logic/schema incompatibly | Use compatible migrations, keep task contract stable, plan task ID transitions |
+| `initialDelay` does not pause cluster-wide | `initialDelay` applies per worker | Use a cluster-wide pause/feature flag if global pause is needed |
 
-## 11. Bài thực hành: đồng bộ Runbooks khi có ba backend replica
+## 11. Practice Lab: Syncing Runbooks Across Three Backend Replicas
 
-### Đề bài
+### Problem Statement
 
-DEVOPS_BACKSTAGE chạy ba backend replica. Plugin Runbooks đọc index từ Git repository mỗi 15 phút và ghi metadata vào database dùng chung. Hãy cấu hình một task global để tránh ba replica cùng đồng bộ, đồng thời bảo đảm task có thể chạy lại an toàn sau sự cố.
+DEVOPS_BACKSTAGE runs three backend replicas. The Runbooks plugin reads an index from a Git repository every 15 minutes and writes metadata to a shared database. Configure a `global` task to prevent all three replicas from syncing simultaneously, while ensuring the task can rerun safely after failures.
 
-### Bước 1. Xác định phạm vi công việc
+### Step 1. Determine Work Scope
 
-- Dữ liệu kết quả nằm trong database dùng chung.
-- Mỗi chu kỳ chỉ cần một lượt đồng bộ.
-- Task ID là sync-runbook-index.
-- Dùng scope global.
+- Output data lives in the shared database.
+- Only one sync run is needed per cycle.
+- Task ID is `sync-runbook-index`.
+- Use `global` scope.
 
-### Bước 2. Đăng ký task
+### Step 2. Register the Task
 
-- Inject coreServices.scheduler.
-- Gọi scheduleTask trong plugin init.
-- Cấu hình frequency 15 phút.
-- Đặt timeout 5 phút sau khi đã đo runtime.
-- Đặt initialDelay ngắn để replica mới có thời gian ổn định.
+- Inject `coreServices.scheduler`.
+- Call `scheduleTask` in plugin `init`.
+- Configure a 15-minute `frequency`.
+- Set a 5-minute `timeout` after measuring runtime.
+- Set a short `initialDelay` so new replicas have time to stabilize.
 
-### Bước 3. Làm cho task idempotent
+### Step 3. Make the Task Idempotent
 
-- Dùng runbook source ID làm unique key.
-- Upsert thay vì insert không kiểm soát.
-- Lưu source revision hoặc ETag.
-- Chỉ cập nhật checkpoint sau khi batch hoàn tất.
-- Không gửi notification trùng khi task được chạy lại.
+- Use the runbook source ID as a unique key.
+- Upsert instead of blind inserts.
+- Store source revision or ETag.
+- Update checkpoints only after batch completion.
+- Do not send duplicate notifications when the task reruns.
 
-### Bước 4. Triển khai ba replica
+### Step 4. Deploy Three Replicas
 
-- Dùng cùng image/version trong một rollout.
-- Cấp cùng database endpoint qua secret.
-- Đăng ký cùng task ID và schedule trên cả ba replica.
-- Quan sát scheduler task state và log của cả ba pod.
+- Use the same image/version within a single rollout.
+- Provide the same database endpoint via secrets.
+- Register the same task ID and schedule across all three replicas.
+- Observe scheduler task state and logs on all three pods.
 
-### Bước 5. Kiểm tra failover
+### Step 5. Test Failover
 
-- Chờ một lượt đồng bộ bắt đầu.
-- Dừng replica đang thực hiện task.
-- Quan sát worker khác nhận task ở lượt phù hợp.
-- Kiểm tra dữ liệu không bị trùng hoặc hỏng.
-- Thực hiện trigger thủ công và kiểm tra conflict khi task đang chạy.
+- Wait for a sync cycle to begin.
+- Terminate the replica currently executing the task.
+- Observe another worker pick up the task on the appropriate turn.
+- Verify no duplicate or corrupted records exist.
+- Perform a manual trigger and verify Conflict while the task is running.
 
-### Bước 6. So sánh scope local
+### Step 6. Compare `local` Scope
 
-Tạo một task thử nghiệm refresh cache trong bộ nhớ và đặt scope local. Quan sát mỗi replica thực hiện một lượt. Giải thích vì sao task cache này cần local trong khi task đồng bộ database cần global.
+Create an experimental task refreshing an in-memory cache and set `scope` to `local`. Observe each replica executing its own run. Explain why this cache task needs `local` while the database sync task needs `global`.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Ba replica dùng chung database.
-- [ ] Task sync-runbook-index được đăng ký trên mỗi replica với cùng ID.
-- [ ] Scope global được khai báo rõ ràng.
-- [ ] Một lượt đồng bộ không tạo ba side effect trùng nhau.
-- [ ] Timeout dựa trên runtime đo được.
-- [ ] Task xử lý AbortSignal và I/O timeout.
-- [ ] Dữ liệu có unique key/upsert hoặc cơ chế idempotency tương đương.
-- [ ] Scheduler REST API hiển thị task state và lastRunError.
-- [ ] Có thể trigger/cancel task và hiểu các phản hồi 200/404/409.
-- [ ] Task local được dùng cho công việc thật sự cần chạy trên mỗi replica.
+- [ ] All three replicas share the same database.
+- [ ] Task `sync-runbook-index` is registered on every replica with the same ID.
+- [ ] `global` scope is explicitly declared.
+- [ ] One sync cycle does not produce three duplicate side effects.
+- [ ] `timeout` is grounded in measured runtime.
+- [ ] Task handles `AbortSignal` and I/O timeouts.
+- [ ] Data uses unique keys/upserts or equivalent idempotency mechanisms.
+- [ ] Scheduler REST API displays task state and `lastRunError`.
+- [ ] Can trigger/cancel tasks and understand 200/404/409 responses.
+- [ ] `local` tasks are reserved for work that truly must run per replica.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao setInterval trong mỗi backend replica gây vấn đề?**
+**1. Why does `setInterval` inside each backend replica cause problems?**
 
-Vì mỗi process tạo timer riêng, nên số lần chạy tăng theo số replica và có thể tạo side effect trùng lặp.
+Because each process creates its own timer, execution count scales with replica count and can cause duplicate side effects.
 
-**2. Scope global có ý nghĩa gì?**
+**2. What does `global` scope mean?**
 
-Scheduler cố gắng điều phối để chỉ một worker trên toàn cluster chạy task tại một thời điểm theo cadence. Đây là scope mặc định.
+The Scheduler attempts to coordinate so only one worker cluster-wide executes the task at a time per cadence. This is the default scope.
 
-**3. Scope local phù hợp khi nào?**
+**3. When is `local` scope appropriate?**
 
-Khi mỗi replica cần thực hiện công việc riêng, chẳng hạn làm mới cache chỉ tồn tại trong bộ nhớ của replica đó.
+When each replica must perform its own work, such as refreshing a cache that lives solely in that replica's memory.
 
-**4. Vì sao các replica phải chia sẻ database?**
+**4. Why must replicas share a database?**
 
-Backend plugins phối hợp trạng thái và công việc thông qua tài nguyên bên ngoài dùng chung, đặc biệt là database. Database riêng cho từng pod làm mất khả năng phối hợp.
+Backend plugins coordinate state and work via shared external resources, especially the database. Per-pod databases eliminate coordination.
 
-**5. initialDelay có pause task trên toàn cluster không?**
+**5. Does `initialDelay` pause a task cluster-wide?**
 
-Không. Đây là delay theo từng worker; worker khác đã chạy lâu vẫn có thể nhận task global.
+No. It is a per-worker delay; longer-running workers can still pick up the `global` task.
 
-**6. Timeout có bảo đảm task cũ đã dừng không?**
+**6. Does `timeout` guarantee the old task has stopped?**
 
-Không thể giả định mọi I/O hoặc side effect đã dừng/rollback. Timeout giải phóng task để worker khác có thể nhận; task phải có I/O timeout, cancellation và idempotency.
+You cannot assume every I/O operation or side effect stopped or rolled back. Timeout releases the task so another worker can claim it; tasks must have I/O timeouts, cancellation, and idempotency.
 
-**7. Vì sao global không đồng nghĩa exactly-once?**
+**7. Why does `global` not mean exactly-once?**
 
-Worker có thể chết sau khi side effect đã xảy ra nhưng trước khi ghi nhận hoàn tất. Lượt sau có thể lặp lại công việc; cần idempotency key, upsert hoặc outbox.
+A worker can crash after side effects occur but before recording completion. The next run may repeat work; idempotency keys, upserts, or an outbox are required.
 
-**8. Scheduler có cố định một pod làm leader không?**
+**8. Does the Scheduler pin a single pod as leader?**
 
-Không. Worker có thể thay đổi giữa các lần chạy. Plugin không nên phụ thuộc vào danh tính một replica cụ thể.
+No. Workers can vary across runs. Plugins should not rely on a specific replica's identity.
 
-**9. createScheduledTaskRunner khác scheduleTask thế nào?**
+**9. How does `createScheduledTaskRunner` differ from `scheduleTask`?**
 
-scheduleTask vừa đăng ký schedule vừa gắn hàm thực thi. createScheduledTaskRunner tạo runner dormant để truyền cho thành phần khác quản lý việc khởi chạy, như Search IndexBuilder.
+`scheduleTask` both registers the schedule and attaches the execution function. `createScheduledTaskRunner` creates a dormant runner to hand off to another component managing startup, such as Search `IndexBuilder`.
 
-**10. Có thể kiểm tra trạng thái scheduled task ở đâu?**
+**10. Where can scheduled task statuses be inspected?**
 
-Qua GET /api/<pluginId>/.backstage/scheduler/v1/tasks hoặc SchedulerService.getScheduledTasks trong phạm vi scheduler instance.
+Via `GET /api/<pluginId>/.backstage/scheduler/v1/tasks` or `SchedulerService.getScheduledTasks` within a scheduler instance.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/): đăng ký task, scope, trạng thái, trigger/cancel và testing.
-- [Backstage — SchedulerServiceTaskScheduleDefinition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html): frequency, initialDelay, scope và timeout.
-- [Backstage — SchedulerService API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerService.html): scheduleTask, createScheduledTaskRunner, triggerTask, cancelTask và getScheduledTasks.
-- [Backstage — Scaling Deployments](https://backstage.io/docs/deployment/scaling/): triển khai nhiều replica, chia sẻ database và phối hợp backend plugins.
-- [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/): core services và dependency injection.
-- [Backstage — Search Getting Started](https://backstage.io/docs/features/search/getting-started/): sử dụng SchedulerServiceTaskRunner với Search collators và lưu ý về Lunr in-memory khi có nhiều backend node.
-- [Backstage — Scheduler Task Invocation Definition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskInvocationDefinition.html): task ID và AbortSignal.
+- [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/): task registration, scope, state, trigger/cancel, and testing.
+- [Backstage — SchedulerServiceTaskScheduleDefinition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html): `frequency`, `initialDelay`, `scope`, and `timeout`.
+- [Backstage — SchedulerService API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerService.html): `scheduleTask`, `createScheduledTaskRunner`, `triggerTask`, `cancelTask`, and `getScheduledTasks`.
+- [Backstage — Scaling Deployments](https://backstage.io/docs/deployment/scaling/): multi-replica deployments, database sharing, and backend plugin coordination.
+- [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/): core services and dependency injection.
+- [Backstage — Search Getting Started](https://backstage.io/docs/features/search/getting-started/): using `SchedulerServiceTaskRunner` with Search collators and notes on in-memory Lunr across multiple backend nodes.
+- [Backstage — Scheduler Task Invocation Definition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskInvocationDefinition.html): task ID and `AbortSignal`.
 
-## Kết luận
+## Conclusion
 
-Khi Backstage chạy nhiều backend replica, Scheduler Service giúp phối hợp scheduled task thay vì để mỗi process tự tạo cron timer. Scope global phù hợp với công việc trên tài nguyên dùng chung; scope local phù hợp với công việc cần thực hiện trên từng replica. Mọi replica cần chia sẻ database và đăng ký task ID/schedule tương thích. Với Search, phải xét nơi lưu index: Lunr in-memory cần refresh riêng trên từng node, trong khi index dùng chung có thể được rebuild bằng task global. Vì timeout, crash và rolling deployment vẫn có thể khiến công việc được chạy lại, task cần idempotent, có checkpoint, I/O timeout và xử lý AbortSignal. Với DEVOPS_BACKSTAGE, cách thiết kế này giúp Catalog sync, Search indexing và Runbooks refresh phù hợp với topology triển khai.
+When Backstage runs multiple backend replicas, Scheduler Service coordinates scheduled tasks instead of letting every process run its own cron timer. `global` scope suits jobs operating on shared resources; `local` scope suits jobs that must execute on every replica. All replicas must share a database and register compatible task IDs and schedules. For Search, consider where the index is stored: in-memory Lunr must refresh independently on each node, whereas shared indexes can be rebuilt via a `global` task. Because timeouts, crashes, and rolling deployments can still trigger reruns, tasks need idempotency, checkpoints, I/O timeouts, and `AbortSignal` handling. In DEVOPS_BACKSTAGE, this design aligns Catalog sync, Search indexing, and Runbooks refresh with your deployment topology.

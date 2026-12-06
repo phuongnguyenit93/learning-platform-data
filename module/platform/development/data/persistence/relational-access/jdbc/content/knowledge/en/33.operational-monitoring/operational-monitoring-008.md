@@ -1,47 +1,47 @@
-# Thu thập cảnh báo và mã lỗi phục vụ điều tra
+# Collecting Warnings and Error Codes for Investigation
 
-Một ứng dụng Java dùng **JDBC** có thể thực thi đúng câu SQL nhưng vẫn nhận cảnh báo về cách driver hoặc hệ quản trị xử lý dữ liệu. Khi truy vấn thất bại, `SQLException` không chỉ cung cấp một thông điệp: nó còn mang **SQLState**, **vendor error code**, các ngoại lệ SQL nối tiếp, nguyên nhân (cause) và đôi khi các lỗi phát sinh lúc rollback hoặc đóng tài nguyên. Nếu ứng dụng chỉ log `e.getMessage()`, thông tin chẩn đoán có thể thiếu; nếu log toàn bộ `PreparedStatement` và exception, SQL/giá trị bind hoặc dữ liệu cá nhân lại có thể bị lộ.
+A Java application using **JDBC** may execute a valid SQL statement yet still receive warnings about how the driver or DBMS handled the data. When a query fails, `SQLException` provides far more than a message string: it carries **SQLState**, **vendor error codes**, chained SQL exceptions, root causes, and sometimes secondary errors raised during rollback or resource cleanup. Logging only `e.getMessage()` omits vital diagnostic facts; conversely, logging full `PreparedStatement` details and exceptions can leak SQL, bind values, or personal data.
 
-Trong chương **Giám sát vận hành** của module **JDBC**, bài học này tập trung vào cách **thu thập cảnh báo và mã lỗi phục vụ điều tra** mà không làm sai hành vi nghiệp vụ. Ta sẽ quan sát `SQLWarning` ở `Connection`, `Statement` và `ResultSet`; phân tích `SQLException`, `SQLState` và mã vendor; xử lý chuỗi `getNextException()`, `cause`, `suppressed` và `BatchUpdateException`; thiết kế sự kiện log/metric/trace có cấu trúc; xây dựng mẫu Java dùng `DataSource`, `PreparedStatement` và `ResultSet`; rồi kiểm thử cả đường thành công, đường lỗi và đường cleanup.
+In the **Operational Monitoring** chapter of the **JDBC** module, this lesson focuses on **collecting warnings and error codes for investigation** without distorting business behavior. We inspect `SQLWarning` across `Connection`, `Statement`, and `ResultSet`; analyze `SQLException`, `SQLState`, and vendor codes; traverse `getNextException()`, `cause`, `suppressed`, and `BatchUpdateException`; design structured log/metric/trace events; build Java examples using `DataSource`, `PreparedStatement`, and `ResultSet`; and test success, failure, and cleanup paths.
 
-Mục tiêu không phải ghi càng nhiều càng tốt. **Chẩn đoán vận hành tốt = thông tin kỹ thuật đủ để tìm nguyên nhân, được gắn ngữ cảnh và không phát tán dữ liệu nhạy cảm**. `SQLWarning` không tự biến thành lỗi nghiệp vụ; ngược lại, một `SQLException` nghiêm trọng không được nuốt chỉ vì đã ghi log.
+The goal is not logging as much as possible. **Effective operational diagnostics = sufficient technical detail to pinpoint causes, tied to context, without leaking sensitive data.** A `SQLWarning` does not automatically become a business error; conversely, a serious `SQLException` must never be swallowed merely because it was logged.
 
-## 1. Cảnh báo, lỗi và sự kiện giám sát khác nhau thế nào?
+## 1. How Do Warnings, Errors, and Monitoring Events Differ?
 
-| Dấu hiệu | API JDBC điển hình | Ý nghĩa | Hành động thông thường |
+| Signal | Typical JDBC API | Meaning | Normal action |
 | --- | --- | --- | --- |
-| **SQL warning** | `SQLWarning`, `getWarnings()` | Driver/DB thông báo điều kiện không nhất thiết ngăn kết quả được trả | Thu thập đúng thời điểm, phân loại và kiểm tra tác động |
-| **SQL failure** | `SQLException` từ `executeQuery()`/`executeUpdate()` | Thao tác JDBC không hoàn thành bình thường | Giữ lỗi, quyết định rollback/retry/fallback tại đúng tầng |
-| **Lỗi liên quan bổ sung** | `SQLException.getNextException()` | Nhiều tình huống SQL đi kèm một thao tác | Duyệt có giới hạn và liên kết cùng sự kiện |
-| **Lỗi gốc hay dọn dẹp** | `getCause()`, `getSuppressed()` | Lỗi bên dưới driver hoặc lúc đóng tài nguyên/rollback | Giữ quan hệ lỗi, không để lỗi close che lỗi chính |
-| **Số đếm batch chưa chắc chắn** | `BatchUpdateException` | Một hoặc nhiều phần tử batch có thể thất bại | Kiểm tra update counts, transaction và trạng thái commit |
-| **Dấu hiệu từ hệ thống** | Pool metrics, query duration, DB server logs | Tải, timeout, kết nối, query chậm | Kết hợp để điều tra, không suy đoán chỉ từ một mã lỗi |
+| **SQL warning** | `SQLWarning`, `getWarnings()` | Driver/DB reports a condition that does not necessarily stop results | Collect promptly, classify, and assess impact |
+| **SQL failure** | `SQLException` from `executeQuery()`/`executeUpdate()` | JDBC operation did not complete normally | Preserve error; handle rollback/retry/fallback at the right layer |
+| **Additional chained errors** | `SQLException.getNextException()` | Multiple SQL conditions accompanying one operation | Traverse with bounds and link to the same event |
+| **Root or cleanup errors** | `getCause()`, `getSuppressed()` | Underlying driver/network error or failure during close/rollback | Preserve relationships; never let close errors mask primary failure |
+| **Uncertain batch counts** | `BatchUpdateException` | One or more batch entries may have failed | Inspect update counts, transaction, and commit status |
+| **System signals** | Pool metrics, query duration, DB server logs | Load, timeouts, connectivity, slow queries | Correlate for triage; never guess from one error code alone |
 
-Không phải mọi cảnh báo đều phải hiện mức `ERROR` trong log. Ví dụ một cảnh báo được driver phát sinh khi tính năng không được hỗ trợ đầy đủ cần kiểm tra **kết quả thực tế** và hợp đồng ứng dụng. Ngược lại, một lỗi `SQLState` thuộc lớp kết nối có thể đòi cách xử lý khác hẳn lỗi dữ liệu đầu vào.
+Not every warning belongs at `ERROR` log level. For example, a driver warning about an unsupported optional feature warrants verifying **actual behavior** and the application contract. Conversely, a connection-class `SQLState` failure demands a completely different response than invalid user input.
 
-Khi phục vụ API, cần phân biệt **thao tác không có hàng** với **truy vấn lỗi** và **truy vấn thành công nhưng có warning**. `ResultSet.next() == false` không đồng nghĩa `SQLException`; việc có `SQLWarning` cũng không mặc định làm kết quả SQL không hợp lệ.
+For APIs, distinguish **zero rows returned** from **a failed query** and **a successful query with warnings**. `ResultSet.next() == false` is not `SQLException`; having a `SQLWarning` does not by default invalidate SQL results.
 
-## 2. Những nơi có thể xuất hiện SQLWarning
+## 2. Where Can SQLWarning Appear?
 
-JDBC công bố cơ chế đọc warning ở ba phạm vi:
+JDBC exposes warning inspection at three scopes:
 
-| Nơi phát sinh | Phương thức đọc | Ví dụ ngữ cảnh |
+| Origin | Getter method | Example context |
 | --- | --- | --- |
-| `Connection` | `Connection.getWarnings()` | Cảnh báo liên quan kết nối/session |
-| `Statement` / `PreparedStatement` | `Statement.getWarnings()` | Cảnh báo khi thực thi SQL, cấu hình statement hoặc thao tác do driver báo |
-| `ResultSet` | `ResultSet.getWarnings()` | Cảnh báo trong lúc đọc/di chuyển cursor hoặc chuyển đổi dữ liệu |
+| `Connection` | `Connection.getWarnings()` | Session- or connection-level warnings |
+| `Statement` / `PreparedStatement` | `Statement.getWarnings()` | Warnings during SQL execution, statement config, or driver operations |
+| `ResultSet` | `ResultSet.getWarnings()` | Warnings while reading/advancing cursor or converting data |
 
-`SQLWarning` là một lớp con của `SQLException` nhưng có vai trò **cảnh báo**, và phần lớn không được ứng dụng nhận bằng `catch` như một truy vấn lỗi. Thay vào đó, ứng dụng cần chủ động gọi `getWarnings()` trên đối tượng đang mở. Một driver có thể không phát warning cho một trường hợp nào đó, hoặc trả warning ở phạm vi khác tùy cách triển khai.
+`SQLWarning` is a subclass of `SQLException`, yet plays a **warning** role and is rarely caught via `catch` as a failed query. Instead, the application must actively call `getWarnings()` on the open resource. Drivers may omit warnings for certain cases or attach them at a different scope depending on implementation.
 
-Các điểm quan trọng:
+Key points:
 
-- `getWarnings()` có thể trả `null` nếu không có cảnh báo.
-- Một đối tượng có thể chứa **chuỗi** warning; phải duyệt tiếp, không chỉ đọc phần tử đầu tiên.
-- Warning không phải lịch sử vĩnh viễn. JDBC có `clearWarnings()`; nhiều thao tác và driver có quy tắc tự xóa warning khi thực thi lệnh mới hoặc khi di chuyển cursor. **Thu thập gần thời điểm phát sinh**, trước khi đóng tài nguyên hoặc gọi các thao tác có thể làm thay đổi chuỗi.
-- Không lưu `SQLWarning`/`Statement`/`ResultSet` làm “bản ghi telemetry” để xử lý bất đồng bộ sau khi resource đã đóng. **Trích xuất thông tin an toàn thành giá trị Java thuần** trong scope JDBC.
-- `getWarnings()` tự nó có thể ném `SQLException`. Nếu thu thập telemetry theo kiểu best effort, phải ghi nhận lỗi quan sát riêng, không vô tình biến một truy vấn thành công thành lỗi chỉ vì bộ thu cảnh báo.
+- `getWarnings()` returns `null` when no warning exists.
+- One object can hold a **chain** of warnings; traverse the chain rather than reading only the head element.
+- Warnings are not permanent history. JDBC defines `clearWarnings()`, and many operations/drivers automatically clear warnings when executing new commands or advancing cursors. **Collect near the point of occurrence**, before closing resources or issuing state-changing calls.
+- Never retain `SQLWarning`/`Statement`/`ResultSet` references as “telemetry records” to inspect asynchronously after resources close. **Extract safe fields into plain Java values** inside the JDBC scope.
+- `getWarnings()` itself can throw `SQLException`. If telemetry collection is best-effort, record observation errors separately instead of turning a successful query into a failure solely because warning inspection failed.
 
-Ví dụ phạm vi:
+Scope example:
 
 ```java
 try (Connection con = dataSource.getConnection();
@@ -51,76 +51,76 @@ try (Connection con = dataSource.getConnection();
     ps.setString(1, "ACTIVE");
     try (ResultSet rs = ps.executeQuery()) {
         SQLWarning statementWarning = ps.getWarnings();
-        // Đọc/cô đọng warning ngay lúc statement vẫn còn mở.
+        // Read/extract warnings while statement remains open.
 
         while (rs.next()) {
             long id = rs.getLong("id");
             String name = rs.getString("full_name");
-            // Xử lý hàng; không log PII theo mặc định.
+            // Process row; do not log PII by default.
 
             SQLWarning rowWarning = rs.getWarnings();
-            // Thu thập sớm nếu loại warning này cần quan sát.
+            // Collect early if row-level warnings require tracking.
         }
     }
     SQLWarning connectionWarning = con.getWarnings();
 }
 ```
 
-Đoạn code minh họa cần import `java.sql.Connection`, `PreparedStatement`, `ResultSet`, `SQLWarning` và có một `DataSource dataSource` đã cấu hình. Nó **chưa log warning**; phần tiếp theo hướng dẫn trích xuất thông tin phù hợp. Không giữ warning reference sau scope với giả định nó cung cấp một lịch sử đáng tin cậy.
+This illustrative snippet requires importing `java.sql.Connection`, `PreparedStatement`, `ResultSet`, `SQLWarning`, and an initialized `DataSource dataSource`. It **does not log warnings yet**; the following sections show safe extraction. Never retain warning references beyond scope assuming they represent durable history.
 
-## 3. Các thuộc tính cần lấy từ SQLWarning
+## 3. Properties to Extract from SQLWarning
 
-Một `SQLWarning` có thể cung cấp:
+A `SQLWarning` can provide:
 
-- `getSQLState()`: mã trạng thái SQL năm ký tự nếu driver báo đúng quy ước; có thể `null` hoặc không chuẩn ở một số driver.
-- `getErrorCode()`: mã lỗi/cảnh báo vendor, là `int` và phụ thuộc DB/driver; giá trị 0 không nhất thiết có nghĩa “không có vấn đề”.
-- `getMessage()`: mô tả bằng văn bản **không có bảo đảm an toàn để log**.
-- `getNextWarning()` hoặc chuỗi `getNextException()`: cảnh báo tiếp theo và các phần tử SQL liên quan.
+- `getSQLState()`: five-character SQL state code if reported per convention; may be `null` or non-standard on some drivers.
+- `getErrorCode()`: vendor warning/error `int` specific to DB/driver; `0` does not always mean “no problem”.
+- `getMessage()`: textual description **with no safety guarantee for logging**.
+- `getNextWarning()` or `getNextException()` chain: subsequent warnings and chained SQL items.
 
-Khi cần thu thập an toàn, ghi các trường như `query_id`, `source=statement`, `sql_state`, `vendor_code`, `warning_index` và thời gian. Không mặc định log `getMessage()`: driver có thể đưa câu SQL, giá trị vi phạm ràng buộc hoặc dữ liệu từ DB vào message.
+For safe collection, log fields such as `query_id`, `source=statement`, `sql_state`, `vendor_code`, `warning_index`, and duration. Never log `getMessage()` by default: drivers can embed SQL text, constraint-violating values, or database contents inside messages.
 
-Lưu ý kỹ thuật: `SQLWarning.getNextWarning()` được thiết kế để theo chuỗi các `SQLWarning`. Nếu chuỗi bất thường chứa một `SQLException` không phải warning, phương thức này có thể báo lỗi kiểu `Error` theo đặc tả API. Một bộ thu điều tra cần chịu được dữ liệu lỗi không đúng kỳ vọng có thể duyệt qua `getNextException()`, kiểm tra kiểu từng phần tử, giới hạn số phần tử và phát tín hiệu bất thường, thay vì tin mọi node trong chain đều là warning.
+Technical note: `SQLWarning.getNextWarning()` is specified to walk chained `SQLWarning` instances. If an unexpected non-warning `SQLException` appears in the chain, `getNextWarning()` may throw an `Error` per API spec. A resilient diagnostic collector can walk via `getNextException()`, check each element's runtime type, bound iteration count, and flag anomalies rather than assuming every node in the chain is a warning.
 
-## 4. Hiểu SQLState: hai ký tự đầu và ba ký tự sau
+## 4. Understanding SQLState: Two-Character Class and Three-Character Subclass
 
-`SQLException.getSQLState()` thường trả mã **năm ký tự**. Hai ký tự đầu là **class**; ba ký tự tiếp theo mô tả loại điều kiện cụ thể. Chuẩn và khả năng hỗ trợ của driver ảnh hưởng ý nghĩa chi tiết. Có thể hỏi `DatabaseMetaData.getSQLStateType()` để biết driver công bố quy ước SQLState kiểu X/Open hay SQL chuẩn; điều này không bảo đảm mọi mã vendor tuân theo đầy đủ.
+`SQLException.getSQLState()` typically returns a **five-character** code. The first two characters denote the **class**; the next three specify the condition. Standards conformance and driver support govern exact meanings. You can query `DatabaseMetaData.getSQLStateType()` to check whether the driver reports X/Open or SQL-standard conventions, though this does not guarantee universal adherence across every vendor code.
 
-| SQLState class | Nhóm ý nghĩa thường gặp | Hướng điều tra |
+| SQLState class | Common meaning | Investigation direction |
 | --- | --- | --- |
-| `01` | Cảnh báo (warning) | Kiểm tra thời điểm, driver, cấu hình và nội dung đã bị rút gọn theo chính sách |
-| `02` | Không có dữ liệu theo quy ước SQLState | Xem thao tác thực tế; không tự xem mọi `02` là exception nghiêm trọng |
-| `08` | Lỗi kết nối | Mạng, DB server, pool, session, credential/availability |
-| `21` | Lỗi cardinality | Số hàng không phù hợp kỳ vọng của thao tác |
-| `22` | Ngoại lệ dữ liệu | Chuyển kiểu, giá trị sai miền, chia cho 0 hoặc dữ liệu quá kích thước |
-| `23` | Vi phạm ràng buộc toàn vẹn | PK, UNIQUE, FK, CHECK, NOT NULL |
-| `24` | Trạng thái cursor không hợp lệ | Kết quả đã đóng, vị trí cursor, thao tác sau close |
-| `25` | Trạng thái transaction không hợp lệ | Transaction/commit/rollback và auto-commit |
-| `28` | Vấn đề xác thực/ủy quyền theo quy ước SQL | User/role/credential và cấu hình DB |
-| `40` | Transaction rollback | Deadlock, serialization failure, rollback do DB yêu cầu |
-| `42` | Lỗi cú pháp hoặc quyền truy cập theo SQLState | SQL/DDL/schema/privilege; xem mã vendor |
+| `01` | Warning | Check timing, driver, config, and policy-approved truncation/downgrades |
+| `02` | No data per SQLState convention | Check actual operation; do not treat every `02` as a severe exception |
+| `08` | Connection exception | Network, DB server, pool, session, credentials/availability |
+| `21` | Cardinality violation | Row count did not match operation expectations |
+| `22` | Data exception | Type conversion, out-of-range value, division by zero, or overflow |
+| `23` | Integrity constraint violation | PK, UNIQUE, FK, CHECK, NOT NULL |
+| `24` | Invalid cursor state | Closed result set, cursor position, post-close access |
+| `25` | Invalid transaction state | Transaction/commit/rollback and auto-commit state |
+| `28` | Authorization/authentication issue per SQL convention | User/role/credentials and DB auth config |
+| `40` | Transaction rollback | Deadlock, serialization failure, DB-initiated rollback |
+| `42` | Syntax error or access rule violation per SQLState | SQL/DDL/schema/privileges; inspect vendor code |
 
-Ví dụ **PostgreSQL** có `23505` cho vi phạm `unique_violation` và `40001` cho `serialization_failure`. Đây là các mã hữu ích khi driver PostgreSQL trả đúng SQLState tương ứng, **không phải cam kết mọi DB đều dùng đúng mã con đó**. `08` thường gợi ý connection đang lỗi, nhưng không được tự động retry mọi thao tác ghi chỉ vì thấy lớp `08`.
+For example, **PostgreSQL** uses `23505` for `unique_violation` and `40001` for `serialization_failure`. These are useful when the PostgreSQL driver emits matching SQLStates, **not a guarantee every DBMS uses those exact subcodes**. Class `08` points to connection faults, yet never authorize blind retries of write operations solely because class `08` appeared.
 
-Quy tắc phân tích:
+Analysis rules:
 
-1. Giữ **mã đầy đủ** nếu hợp lệ để phân biệt loại lỗi chi tiết.
-2. Dùng **class hai ký tự** cho dashboard và alert tổng hợp, nhưng không bỏ mất mã đầy đủ ở sự kiện điều tra khi được phép.
-3. Gắn `db_alias`/driver/phiên bản và `query_id` ổn định; cùng một mã vendor có thể có nghĩa khác nhau giữa DB.
-4. Không tự quyết định retry chỉ theo `startsWith("40")`: xem operation có idempotent không, transaction đã commit chưa và lỗi cụ thể thuộc loại gì.
-5. Nếu mã `null` hoặc sai định dạng, ghi `UNKNOWN`, không ném lỗi trong lúc quan sát.
+1. Retain the **full code** when valid to distinguish detailed error types.
+2. Use the **two-character class** for aggregate dashboards and alerts without losing the full code in restricted investigation events.
+3. Attach `db_alias`/driver/version and a stable `query_id`; the same vendor code can mean different things across DBs.
+4. Never decide retries solely from `startsWith("40")`: check idempotency, whether the transaction already committed, and the specific fault.
+5. When `null` or malformed, record `UNKNOWN`—never throw during observation.
 
-**SQLState không phải ngôn ngữ nghiệp vụ.** Tầng JDBC có thể phân loại lỗi storage; tầng application quyết định trả mã API nào hoặc có thể yêu cầu khách hàng sửa gì. Đừng đặt việc kiểm tra SQLState vendor vào domain entity.
+**SQLState is not a business domain language.** The JDBC layer classifies storage failures; the application layer decides which API codes to return or what users can fix. Never leak vendor SQLState checks into domain entities.
 
-## 5. Vendor error code: mã bổ trợ, không phải khóa phân loại toàn cục
+## 5. Vendor Error Codes: Supporting Clues, Not Global Keys
 
-`SQLException.getErrorCode()` trả về một số nguyên đặc thù hệ quản trị. Khi kết hợp với `SQLState`, nó giúp phân biệt những tình huống mà SQLState có vẻ chung chung. Nhưng:
+`SQLException.getErrorCode()` returns a DBMS-specific integer. Paired with `SQLState`, it separates cases where SQLState is coarse. However:
 
-- Không so sánh mã vendor của Oracle, PostgreSQL, SQL Server, MySQL như thể dùng chung một bảng mã.
-- Không dùng `getErrorCode() == 0` để bỏ qua exception.
-- Không dựa vào tên driver do người dùng cung cấp như một trường tự do trong metric; dùng **alias cấu hình sẵn**.
-- Không gắn nguyên `getMessage()` vào event chỉ vì error code không đủ chi tiết.
+- Never compare vendor codes from Oracle, PostgreSQL, SQL Server, and MySQL as if they shared one numbering table.
+- Never use `getErrorCode() == 0` to ignore an exception.
+- Never allow user-supplied driver names as free-form metric fields; use **preconfigured aliases**.
+- Never attach raw `getMessage()` to events just because the error code seems sparse.
 
-Một sự kiện điều tra nên có dạng:
+An investigation event should look like:
 
 ```text
 event=jdbc.error
@@ -133,50 +133,50 @@ vendor_code=0
 trace_id=6dd694a7-96e1-4858-96e7-ccf2f3f6d608
 ```
 
-Giá trị trên chỉ minh họa schema, **không khẳng định `23505` sẽ xuất hiện từ chính truy vấn giữ tồn kho**. `query_id`, `db_alias`, `phase` là những giá trị allowlist do ứng dụng định nghĩa, không được lấy nguyên văn từ input của người gọi.
+These values illustrate the schema only—**not a claim that `23505` specifically fires on inventory reservation**. `query_id`, `db_alias`, and `phase` are application-controlled allowlist values, never taken verbatim from caller input.
 
-## 6. Phân biệt các nhánh SQLException
+## 6. Distinguishing SQLException Branches
 
-JDBC có các loại exception giúp gợi ý cách xử lý:
+JDBC defines exception subclasses hinting at recovery behavior:
 
-| Lớp | Ý nghĩa định hướng | Điều cần tránh |
+| Class | Directional meaning | What to avoid |
 | --- | --- | --- |
-| `SQLTransientException` | Một điều kiện có thể thành công ở lần thử sau khi nguyên nhân tạm thời hết | Không retry vô hạn hoặc retry sau commit mơ hồ |
-| `SQLNonTransientException` | Thường không thành công nếu chỉ retry ngay cùng thao tác khi nguyên nhân chưa sửa | Không biến mọi lỗi thành “mất kết nối tạm thời” |
-| `SQLRecoverableException` | Cần thực hiện bước khôi phục, thường bao gồm lấy connection mới | Không tiếp tục dùng connection cũ như thể còn lành |
-| `SQLTransientConnectionException` | Nhánh lỗi kết nối có tính tạm thời | Phải xem pool/network và trạng thái transaction |
-| `SQLNonTransientConnectionException` | Nhánh lỗi kết nối không tạm thời | Kiểm tra cấu hình/credential/DB |
-| `SQLTransactionRollbackException` | Driver báo transaction đã bị rollback do điều kiện liên quan | Retry nếu nghiệp vụ hỗ trợ và toàn transaction an toàn |
-| `SQLIntegrityConstraintViolationException` | Vi phạm ràng buộc theo phân loại JDBC | Điều tra input/schema; có thể là xung đột nghiệp vụ dự kiến |
-| `SQLTimeoutException` | Timeout do driver/JDBC báo | Không suy luận `commit()` chắc chắn chưa xảy ra |
-| `SQLFeatureNotSupportedException` | API/tính năng không được driver hỗ trợ | Cần fallback hoặc đổi cấu hình |
-| `BatchUpdateException` | Batch có lỗi, cung cấp update counts | Không đoán tất cả phần tử đã rollback |
+| `SQLTransientException` | Operation might succeed on retry once a transient condition clears | Never retry endlessly or replay ambiguous commits |
+| `SQLNonTransientException` | Unlikely to succeed on immediate retry without fixing the cause | Never treat every failure as “brief disconnect” |
+| `SQLRecoverableException` | Requires recovery steps, typically obtaining a new connection | Never keep using the broken connection as if healthy |
+| `SQLTransientConnectionException` | Transient connection failure branch | Still inspect pool/network and transaction state |
+| `SQLNonTransientConnectionException` | Non-transient connection failure branch | Check config/credentials/DB |
+| `SQLTransactionRollbackException` | Driver reports transaction rolled back under conflict | Retry only if business logic supports it and full tx is safe |
+| `SQLIntegrityConstraintViolationException` | Constraint violation per JDBC classification | Check input/schema; may be expected business conflict |
+| `SQLTimeoutException` | Driver/JDBC-reported timeout | Never assume `commit()` definitely did not happen |
+| `SQLFeatureNotSupportedException` | API/feature unsupported by driver | Implement fallback or adjust configuration |
+| `BatchUpdateException` | Batch failed; provides update counts | Never assume all items rolled back |
 
-Các lớp này không tạo một cây phân cấp “retry hay không retry” hoàn chỉnh. Ví dụ `SQLTransientConnectionException` vẫn có thể làm connection hiện tại không dùng được; một `SQLRecoverableException` đòi phục hồi connection nhưng chưa tự nói thao tác nghiệp vụ có an toàn để phát lại hay không.
+These classes do not form a complete “retry vs. don't retry” decision tree. For instance, `SQLTransientConnectionException` can still invalidate the current connection; `SQLRecoverableException` demands connection recovery without telling you whether the business write is safe to replay.
 
-**Một chiến lược đúng phải trả lời hai câu hỏi khác nhau:**
+**A sound strategy answers two separate questions:**
 
-1. *Nguồn lỗi có thể được phục hồi hay không?* — dựa vào class, SQLState, vendor code, pool và tình trạng DB.
-2. *Đơn vị công việc có thể chạy lại an toàn hay không?* — dựa vào idempotency, transaction boundary, trạng thái commit và side effects.
+1. *Is the failure source recoverable?* — based on class, SQLState, vendor code, pool, and DB health.
+2. *Is the unit of work safe to re-execute?* — based on idempotency, transaction boundaries, commit state, and side effects.
 
-Không để bộ thu telemetry tự thực hiện retry. Telemetry chỉ cung cấp tín hiệu; application/transaction runner quyết định hành động.
+Never let the telemetry collector initiate retries itself. Telemetry emits signals; the application/transaction runner owns control flow.
 
-## 7. Đừng bỏ qua getNextException(), cause và suppressed
+## 7. Do Not Ignore getNextException(), Cause, and Suppressed
 
-`SQLException` có nhiều đường liên kết lỗi:
+`SQLException` carries multiple error links:
 
 ```text
-SQLException A (lỗi chính tại executeBatch)
-  ├─ getNextException() ---> SQLException B (lỗi phần tử batch)
+SQLException A (primary failure in executeBatch)
+  ├─ getNextException() ---> SQLException B (batch item error)
   │                             └─ getNextException() ---> SQLException C
-  ├─ getCause() ---------> Throwable D (lỗi driver/network nền)
-  └─ getSuppressed() ----> SQLException E (lỗi ResultSet.close)
-                          SQLException F (lỗi Connection.close)
+  ├─ getCause() ---------> Throwable D (underlying driver/network error)
+  └─ getSuppressed() ----> SQLException E (ResultSet.close error)
+                          SQLException F (Connection.close error)
 ```
 
-`getNextException()` **không đồng nghĩa** `getCause()`. Lỗi SQL nối tiếp thường có ý nghĩa vận hành riêng, đặc biệt khi chạy batch. `getSuppressed()` xuất hiện nhiều khi `try-with-resources` đã có lỗi chính và việc đóng `ResultSet`, `PreparedStatement` hoặc `Connection` lại thất bại.
+`getNextException()` **is not the same as** `getCause()`. Chained SQL exceptions often carry distinct operational meaning, especially in batching. `getSuppressed()` commonly appears when `try-with-resources` encounters a primary exception and closing `ResultSet`, `PreparedStatement`, or `Connection` also fails.
 
-Ví dụ:
+Example:
 
 ```java
 SQLException queryFailure = new SQLException("Query failed", "08006", 100);
@@ -184,55 +184,55 @@ SQLException cleanupFailure =
         new SQLException("Connection close failed", "08003", 101);
 queryFailure.addSuppressed(cleanupFailure);
 
-// Không log getMessage() trong production nếu có thể chứa dữ liệu nhạy cảm.
+// Never log getMessage() in production if it may contain sensitive data.
 System.out.println(queryFailure.getSQLState());
 System.out.println(queryFailure.getErrorCode());
 System.out.println(queryFailure.getSuppressed().length);
 ```
 
-Khi xử lý lỗi, **đừng thay thế exception chính chỉ vì muốn log nhanh**:
+When handling errors, **never replace the primary exception just to log quickly**:
 
 ```java
 try (Connection con = dataSource.getConnection();
      PreparedStatement ps = con.prepareStatement(sql)) {
     // ...
 } catch (SQLException failure) {
-    diagnosticCollector.record(failure);  // Không ném lỗi thay thế.
-    throw failure;                        // Bảo toàn root, next và suppressed.
+    diagnosticCollector.record(failure);  // Do not throw a replacement error.
+    throw failure;                        // Preserve root, next, and suppressed.
 }
 ```
 
-Đây là mảnh code minh họa; `diagnosticCollector` và `sql` do lớp ứng dụng định nghĩa. Khi ghi log một exception đã bọc thành loại khác, phải giữ nguyên `cause` nếu không sẽ mất SQLState và các mối liên kết chẩn đoán. Một số driver còn cung cấp `SQLException.iterator()` để duyệt các exception liên quan; trong ví dụ dưới đây ta duyệt tường minh để **giới hạn và xác định nguồn** từng liên kết.
+This is an illustrative snippet; `diagnosticCollector` and `sql` are defined by the application. When wrapping an exception into another type, preserve `cause` so SQLState and diagnostic links are not lost. Some drivers also implement `SQLException.iterator()` to walk linked exceptions; the example below traverses explicitly to **bound depth and identify link edges**.
 
-**Không traversal vô hạn:** code telemetry phải có giới hạn số node, phát hiện đối tượng lặp và chịu được chuỗi cause/next/suppressed dài bất thường. Đồng thời không để chính bộ thu lỗi ném exception mới làm che lỗi SQL ban đầu.
+**No unbounded traversal:** telemetry code must cap visited nodes, detect cycles, and tolerate abnormally deep cause/next/suppressed graphs. Likewise, never let the collector itself throw a new exception that masks the original SQL error.
 
-## 8. Thiết kế schema sự kiện có cấu trúc
+## 8. Designing a Structured Event Schema
 
-Thay vì ghi một câu `logger.error("SQL failed: " + ps + e)`, hãy định nghĩa các trường cố định:
+Instead of writing `logger.error("SQL failed: " + ps + e)`, define fixed fields:
 
-| Trường | Giá trị minh họa | Nguồn/phạm vi |
+| Field | Illustrative value | Origin/scope |
 | --- | --- | --- |
-| `event` | `jdbc.warning`, `jdbc.error`, `jdbc.query.completed` | Hằng số trong code |
-| `query_id` | `customers.lookup.v1` | ID query tĩnh, không phải raw SQL |
-| `db_alias` | `customer-primary` | Alias cấu hình, không phải JDBC URL chứa secret |
-| `phase` | `borrow`, `prepare`, `execute`, `fetch`, `commit`, `close` | Tập giá trị allowlist |
-| `origin` | `connection`, `statement`, `result_set` | Phạm vi warning |
-| `sql_state` | `08006`, `23505` hoặc `UNKNOWN` | Đã kiểm tra định dạng |
-| `sql_class` | `08`, `23` hoặc `UNKNOWN` | Dùng cho tổng hợp |
-| `vendor_code` | Số nguyên | Không đưa vào metric label quá rộng |
-| `exception_family` | `TRANSIENT`, `RECOVERABLE`, `OTHER` | Phân loại ổn định |
-| `warning_index` | `0`, `1`, `2` | Vị trí trong chuỗi warning |
-| `trace_id` | UUID do hệ thống sinh | Liên kết các event cùng request |
-| `duration_ms` | `82` | Thời lượng `System.nanoTime()` |
-| `outcome` | `success`, `failure` | Kết quả đã xác nhận theo phạm vi đo |
+| `event` | `jdbc.warning`, `jdbc.error`, `jdbc.query.completed` | Constant in code |
+| `query_id` | `customers.lookup.v1` | Static query ID, never raw SQL |
+| `db_alias` | `customer-primary` | Configured alias, never credentialed JDBC URL |
+| `phase` | `borrow`, `prepare`, `execute`, `fetch`, `commit`, `close` | Allowlisted set |
+| `origin` | `connection`, `statement`, `result_set` | Warning scope |
+| `sql_state` | `08006`, `23505`, or `UNKNOWN` | Format-validated |
+| `sql_class` | `08`, `23`, or `UNKNOWN` | Used for aggregation |
+| `vendor_code` | Integer | Avoid putting into overly broad metric labels |
+| `exception_family` | `TRANSIENT`, `RECOVERABLE`, `OTHER` | Stable classification |
+| `warning_index` | `0`, `1`, `2` | Position in warning chain |
+| `trace_id` | System-generated UUID | Link events of the same request |
+| `duration_ms` | `82` | `System.nanoTime()` elapsed duration |
+| `outcome` | `success`, `failure` | Confirmed outcome for the measured scope |
 
-Những trường **không đưa vào log mặc định**: bind parameters, mật khẩu, token, email, request body, `ResultSet`, `PreparedStatement.toString()`, JDBC URL thô, thông điệp exception có chứa dữ liệu và SQL đã ghép literal.
+Fields **excluded from default logs**: bind parameters, passwords, tokens, emails, request bodies, `ResultSet` contents, `PreparedStatement.toString()`, raw JDBC URLs, data-bearing exception messages, and literal-interpolated SQL.
 
-Với tracing/metric, số lượng giá trị khác nhau (**cardinality**) cũng rất quan trọng: `query_id` nên đến từ catalog nhỏ, `sql_class` có tập giá trị hạn chế, còn `trace_id` chỉ nên có trong **log/span**, không dùng làm label metric. Tham số như `customer_id` hoặc email càng không nên là metric label.
+For tracing and metrics, **cardinality** matters just as much: `query_id` should come from a small catalog, `sql_class` stays small, and `trace_id` belongs only in **logs/spans**, never as a metric label. Parameters like `customer_id` or emails definitely must not become metric labels.
 
-## 9. Ví dụ Java: bộ thu warning và error không log dữ liệu nhạy cảm
+## 9. Java Example: Warning and Error Collector Without Sensitive Data Logging
 
-Ví dụ dùng **Java 17+** và `java.util.logging`, không cần thư viện logging ngoài. Để giữ an toàn, bộ thu chỉ ghi các mã đã chuẩn hóa và nhãn do code đặt; **không gọi `getMessage()`**, không serialize throwable và không ghi SQL/bind values.
+This example uses **Java 17+** and `java.util.logging`, requiring no external logging dependencies. To stay safe, the collector logs only normalized codes and code-defined labels; it **never calls `getMessage()`**, never serializes throwables, and never writes SQL or bind values.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -297,7 +297,7 @@ public final class JdbcSafeDiagnostics {
         return "SQL_EXCEPTION";
     }
 
-    // Chỉ truyền queryId và origin lấy từ tập hằng số cho phép.
+    // Pass only queryId and origin from approved constant sets.
     public static void warnings(
             Logger log, String queryId, String origin, SQLWarning head) {
 
@@ -330,7 +330,7 @@ public final class JdbcSafeDiagnostics {
         }
     }
 
-    // Duyệt next, cause, suppressed nhưng không log message/stack trace.
+    // Traverse next, cause, suppressed without logging messages/stack traces.
     public static void error(
             Logger log, String queryId, String phase, SQLException root) {
 
@@ -387,21 +387,21 @@ public final class JdbcSafeDiagnostics {
 }
 ```
 
-### Giới hạn và quyết định thiết kế
+### Design Decisions and Limitations
 
-- `Collections.newSetFromMap(new IdentityHashMap<>())` ghi nhận **đối tượng Throwable cụ thể**, ngăn lặp nếu chain có vòng. `MAX_NODES` hạn chế lượng log nếu một lỗi chứa chuỗi rất dài.
-- Bộ thu giữ `SQLState` hợp lệ theo mẫu 5 ký tự chữ/số; nếu không đạt ghi `UNKNOWN`. `getErrorCode()` được ghi dạng số, không suy nghĩa từ số khi chưa biết vendor.
-- `getNextException()`, `getCause()`, `getSuppressed()` được phân biệt qua `edge` nhưng **không** tự in `getMessage()` của bất kỳ node nào.
-- `family()` chỉ tạo nhãn thuộc một tập hữu hạn. Những lớp exception không nhận ra được gắn `SQL_EXCEPTION`, không dùng tên class tùy ý làm metric label.
-- Bộ thu warning sử dụng `getNextException()` để không giả định tất cả phần tử chain đều là `SQLWarning`; phần tử không phải warning được đánh dấu `CHAINED_EXCEPTION`.
-- Đầu vào `queryId`, `origin`, `phase` **phải là hằng số/enum từ ứng dụng**, không phải giá trị raw của request. Nếu cần nhận giá trị bên ngoài, hãy ánh xạ về allowlist trước khi gọi logger.
-- Để quan sát hệ thống thực, giới hạn log theo tần suất và nguồn (rate limiting/aggregation), tránh một warning lặp hàng triệu lần gây tràn bộ lưu log.
+- `Collections.newSetFromMap(new IdentityHashMap<>())` tracks **exact `Throwable` object identities**, preventing infinite loops on cyclic chains. `MAX_NODES` bounds log volume if an exception carries an unusually long chain.
+- `SQLState` is validated to match 5 alphanumeric characters, falling back to `UNKNOWN` otherwise. `getErrorCode()` is logged numerically without interpreting vendor meaning out of context.
+- `getNextException()`, `getCause()`, and `getSuppressed()` are distinguished via `edge` while **never** printing `getMessage()` on any node.
+- `family()` produces labels from a finite set. Unrecognized exception classes map to `SQL_EXCEPTION` rather than using arbitrary class names as metric labels.
+- Warning collection uses `getNextException()` so it never assumes every node is a `SQLWarning`; non-warning nodes are flagged `CHAINED_EXCEPTION`.
+- Inputs `queryId`, `origin`, and `phase` **must be application constants/enums**, never raw request inputs. If mapping external values, validate against an allowlist before logging.
+- In real deployments, apply rate limiting or aggregation by frequency and source so a warning repeating millions of times cannot flood log storage.
 
-**Bộ thu này không được phép thay đổi hành vi SQL.** Nếu logger có appender lỗi hoặc bị ngắt, quyết định hệ thống có tiếp tục hay fail-closed là một chính sách vận hành riêng. Trong ví dụ bình thường, nên tách lỗi telemetry khỏi lỗi nghiệp vụ và không cho lỗi ghi log che `SQLException` chính.
+**This collector must never alter SQL behavior.** If a logger appender fails or stalls, whether to continue or fail-closed is a separate operational policy. Normally, isolate telemetry errors from business outcomes and never let logging exceptions mask the primary `SQLException`.
 
-## 10. Tích hợp với DataSource, PreparedStatement và ResultSet
+## 10. Integrating with DataSource, PreparedStatement, and ResultSet
 
-Một repository có thể gọi bộ thu sau `executeQuery()`, trong lúc đọc kết quả và ở nhánh lỗi. Để `getWarnings()` thất bại không làm hỏng kết quả nghiệp vụ, ta dùng helper best effort cho riêng thao tác **đọc warning**.
+A repository can invoke the collector after `executeQuery()`, during result reads, and on error paths. To prevent a failing `getWarnings()` from breaking business results, wrap **warning inspection** in a best-effort helper.
 
 ```java
 import java.sql.Connection;
@@ -441,17 +441,17 @@ public final class CustomerLookup {
             JdbcSafeDiagnostics.warnings(
                     log, QUERY_ID, origin, reader.read());
         } catch (SQLException inspectionFailure) {
-            // Không thay kết quả query chỉ vì warning inspection lỗi.
+            // Do not alter query outcome just because warning inspection failed.
             try {
                 JdbcSafeDiagnostics.error(
                         log, QUERY_ID, "warning_inspection", inspectionFailure);
             } catch (RuntimeException loggingFailure) {
                 inspectionFailure.addSuppressed(loggingFailure);
-                // Không có sink log dự phòng được bảo đảm hoạt động.
+                // No fallback log sink guaranteed to work.
             }
         } catch (RuntimeException loggingFailure) {
-            // Lỗi tầng quan sát không được thay đổi dữ liệu truy vấn.
-            // Sức khỏe logging/collector phải được giám sát độc lập.
+            // Observation layer errors must not alter query results.
+            // Logging/collector health should be monitored independently.
         }
     }
 
@@ -463,9 +463,9 @@ public final class CustomerLookup {
         try (Connection con = source.getConnection();
              PreparedStatement ps = con.prepareStatement(SQL)) {
 
-            ps.setString(1, email);       // Không ghi email vào log.
+            ps.setString(1, email);       // Never log email.
             ps.setString(2, "ACTIVE");
-            ps.setQueryTimeout(10);       // Driver áp dụng theo hỗ trợ.
+            ps.setQueryTimeout(10);       // Applied per driver support.
 
             try (ResultSet rs = ps.executeQuery()) {
                 inspectWarnings("statement", ps::getWarnings);
@@ -473,7 +473,7 @@ public final class CustomerLookup {
                 if (rs.next()) {
                     long id = rs.getLong("id");
                     if (rs.wasNull()) {
-                        throw new SQLException("customers.id bất ngờ NULL");
+                        throw new SQLException("Unexpected NULL customers.id");
                     }
                     result = Optional.of(id);
                 } else {
@@ -491,7 +491,7 @@ public final class CustomerLookup {
             } catch (RuntimeException loggingFailure) {
                 failure.addSuppressed(loggingFailure);
             }
-            throw failure; // Giữ nguyên lỗi cho tầng transaction/application.
+            throw failure; // Propagate failure to transaction/app layer.
         }
 
         long durationMs = TimeUnit.NANOSECONDS.toMillis(
@@ -501,36 +501,36 @@ public final class CustomerLookup {
                     "event=jdbc.query.completed query_id={0} duration_ms={1}",
                     new Object[] {QUERY_ID, durationMs});
         } catch (RuntimeException loggingFailure) {
-            // Query đã đóng tài nguyên thành công; lỗi log không đảo kết quả.
+            // Query and resource close already succeeded; log error does not invert result.
         }
         return result;
     }
 }
 ```
 
-Ví dụ dùng Java 17+, giả định bảng `customers(id, email, status)` và tài khoản DB có quyền `SELECT`. `CustomerLookup` không đặt nội dung `ResultSet` hay email vào event; lỗi `SQLException` vẫn được ném lại, không biến lỗi DB thành `Optional.empty()`. `try-with-resources` đóng `ResultSet → PreparedStatement → Connection` khi hoàn tất hoặc lỗi.
+This Java 17+ example assumes table `customers(id, email, status)` and a DB account with `SELECT` privileges. `CustomerLookup` puts neither `ResultSet` values nor `email` into events, and rethrows `SQLException` rather than turning DB errors into `Optional.empty()`. `try-with-resources` closes `ResultSet → PreparedStatement → Connection` on completion or error.
 
-**Cần hiểu rõ phạm vi của ví dụ:**
+**Be clear on the scope of this example:**
 
-1. `inspectWarnings("statement", ...)` đọc warning sau thực thi; `inspectWarnings("result_set", ...)` đọc sau khi đã lấy hàng. Nếu ứng dụng cần bắt warning **trên từng lần `rs.next()`**, phải gọi ở điểm thích hợp trước khi warning bị xóa bởi lần đọc hàng tiếp theo.
-2. Việc đọc `Connection.getWarnings()` diễn ra khi connection còn mở, không phải sau `close()`. Nếu connection đã phát warning sớm rồi tự xóa nó qua thao tác khác, không thể tái tạo từ lời gọi cuối.
-3. `WarningReader` tách thao tác quan sát khỏi xử lý nghiệp vụ. Nếu `getWarnings()` lỗi, hệ thống ghi event an toàn riêng nhưng vẫn giữ kết quả query; với ứng dụng đòi cảnh báo là điều kiện bắt buộc, phải định nghĩa chính sách khác rõ ràng.
-4. Biến `result` chỉ trả sau khi toàn bộ scope đóng thành công. Nếu `close()` ném `SQLException`, phương thức không log “completed” rồi trả thành công giả.
-5. SQL trả nhiều hàng cho cùng email/status nếu DB không ràng buộc uniqueness. Nếu hợp đồng đòi đúng một hàng, cần constraint/query và test phù hợp; ví dụ chỉ trình bày cách lấy hàng đầu tiên.
-6. Không có `trace_id` trong code vì cần được cấp từ application/request context an toàn; không tự lấy email làm correlation ID.
+1. `inspectWarnings("statement", ...)` checks warnings after execution; `inspectWarnings("result_set", ...)` checks after reading the row. If your app must capture warnings **per `rs.next()` step**, call it inside the loop before the next cursor move clears prior warnings.
+2. `Connection.getWarnings()` runs while the connection is still open, not after `close()`. If the connection emitted an early warning that was cleared by a later call, the final read cannot reconstruct it.
+3. `WarningReader` decouples observation from business logic. If `getWarnings()` fails, the code logs a safe diagnostic event while preserving the query result; if an application treats warnings as mandatory failures, define an explicit policy instead.
+4. `result` is returned only after the entire `try-with-resources` block closes cleanly. If `close()` throws `SQLException`, the method does not log “completed” and return false success.
+5. Without a uniqueness constraint in the DB, SQL could match multiple rows for the same email/status. If the contract demands exactly one row, enforce constraints/queries and tests accordingly; this example illustrates reading the first row.
+6. `trace_id` is omitted here because it must arrive from a safe application/request context; never derive correlation IDs from `email`.
 
-## 11. BatchUpdateException: chẩn đoán từng phần tử mà không lộ payload
+## 11. BatchUpdateException: Diagnosing Individual Entries Without Leaking Payloads
 
-Khi `PreparedStatement.executeBatch()` hoặc `executeLargeBatch()` lỗi, JDBC có thể ném `BatchUpdateException`. Ngoài `SQLState` và mã vendor, exception này còn cung cấp **update counts**:
+When `PreparedStatement.executeBatch()` or `executeLargeBatch()` fails, JDBC throws `BatchUpdateException`. Beyond `SQLState` and vendor codes, it exposes **update counts**:
 
-| Giá trị | Ý nghĩa | Cách ghi nhận |
+| Value | Meaning | How to record |
 | --- | --- | --- |
-| Số `>= 0` | Số hàng mà driver báo đã bị tác động bởi phần tử tương ứng | Tổng hợp nếu phù hợp, không dùng làm bằng chứng đã commit |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Phần tử được thực thi nhưng không có số hàng đáng tin cậy | Đếm thành một loại riêng |
-| `Statement.EXECUTE_FAILED` (`-3`) | Phần tử được báo thất bại khi driver tiếp tục xử lý batch | Đếm thành một loại riêng |
-| Không có phần tử tương ứng trong mảng | Có thể driver dừng ở lỗi đầu hoặc chỉ báo một phần | Đánh dấu kết quả **chưa rõ**, không tự coi phần còn lại thành công |
+| Number `>= 0` | Affected rows reported by driver for that entry | Aggregate if appropriate; never treat as proof of commit |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Entry executed without reliable row count | Count in a separate bucket |
+| `Statement.EXECUTE_FAILED` (`-3`) | Entry reported failed while driver continued processing | Count in a separate bucket |
+| No corresponding array entry | Driver may have stopped on first error or reported partially | Mark remainder **unknown**; never assume success |
 
-Ví dụ trích xuất thống kê an toàn:
+Safe statistics extraction example:
 
 ```java
 import java.sql.BatchUpdateException;
@@ -550,7 +550,7 @@ public final class BatchDiagnostics {
     public static BatchSummary summarizeBatch(
             BatchUpdateException error, int submitted) {
         if (submitted < 0) {
-            throw new IllegalArgumentException("submitted không được âm");
+            throw new IllegalArgumentException("submitted must be non-negative");
         }
         long[] counts = error.getLargeUpdateCounts();
         if (counts == null) {
@@ -573,7 +573,7 @@ public final class BatchDiagnostics {
             }
         }
 
-        // Chưa báo count không đồng nghĩa phần tử chắc chắn thất bại.
+        // Unreported count does not mean entry definitely failed.
         int notReported = Math.max(0, submitted - counts.length);
         return new BatchSummary(counts.length,
                 success, noInfo, failed, unrecognized, notReported);
@@ -581,66 +581,66 @@ public final class BatchDiagnostics {
 }
 ```
 
-`BatchDiagnostics` là lớp minh họa độc lập; `getLargeUpdateCounts()` thuộc JDBC hiện đại. Nếu ứng dụng dùng `executeBatch()` trên driver cũ, kiểm tra khả năng hỗ trợ và có thể dùng `getUpdateCounts()` với `int[]`. Mã chưa nhận ra ở `unrecognizedCodes` và phần tử chưa được báo ở `notReported` cần được điều tra, **không được diễn giải thành thành công hoặc thất bại chắc chắn**. Cần chú ý số hàng tác động lớn, trường hợp driver cung cấp `SUCCESS_NO_INFO` và cách driver dừng/tiếp tục xử lý batch.
+`BatchDiagnostics` is a standalone illustrative class; `getLargeUpdateCounts()` comes from modern JDBC. When using `executeBatch()` on older drivers, verify support or fall back to `getUpdateCounts()` with `int[]`. Unrecognized values in `unrecognizedCodes` and omitted items in `notReported` require investigation—**never classify them as certain success or failure**. Watch out for large row counts, drivers returning `SUCCESS_NO_INFO`, and whether a driver stops or continues on batch errors.
 
-**Không log** mảng tham số đã bind, danh sách email/ID khách hàng, `PreparedStatement.toString()` hoặc các `SQLException.getMessage()` của từng hàng. Chỉ log `batch_id` tĩnh, số phần tử, số count được báo, số phần tử failed/no-info và mã lỗi. Các count có thể mang thông tin nhạy cảm tùy nghiệp vụ; cân nhắc chỉ tổng hợp ở cấp công việc.
+**Never log** bound parameter arrays, customer email/ID lists, `PreparedStatement.toString()`, or per-row `SQLException.getMessage()`. Log only static `batch_id`, submitted size, reported count length, failed/no-info counts, and error codes. Even counts can be business-sensitive depending on context; consider job-level aggregation only.
 
-**Ranh giới quan trọng:** phần tử “thực thi thành công” trong update counts **không chứng minh transaction đã commit**. Khi một batch nằm trong transaction và xử lý lỗi bằng rollback, các thao tác đã thực thi có thể bị hoàn tác. Nếu `commit()` sau đó mất phản hồi, cần idempotency/đối soát, không dựa vào `updateCounts` để kết luận.
+**Critical boundary:** items marked “executed successfully” in update counts **do not prove the transaction committed**. If the batch sits inside a transaction that rolls back on error, executed statements are undone. If `commit()` later drops connectivity, apply idempotency/reconciliation rather than drawing conclusions from `updateCounts`.
 
-## 12. Transaction, trạng thái connection và khả năng retry
+## 12. Transactions, Connection State, and Retryability
 
-Khi phân tích exception, đừng tách nó khỏi trạng thái giao dịch:
+When analyzing an exception, never separate it from transaction state:
 
 ```text
-execute DML thành công
+execute DML succeeds
   |
-  +-- commit trả thành công   -> ghi nhận transaction hoàn tất
+  +-- commit returns success  -> record transaction completed
   |
-  +-- commit ném lỗi mạng    -> kết quả commit có thể không xác định
+  +-- commit throws net error -> commit outcome may be unknown
   |
-  +-- rollback thành công    -> transaction đã được yêu cầu hoàn tác
+  +-- rollback succeeds       -> rollback requested on transaction
   |
-  +-- rollback cũng ném lỗi -> không thể xác nhận trạng thái từ client
+  +-- rollback also throws    -> state cannot be confirmed from client
 ```
 
-Nếu `SQLException` xuất hiện **trước** khi transaction được bắt đầu, code cần biết có connection hợp lệ hay không để cleanup. Nếu lỗi xuất hiện giữa transaction, tầng application/transaction owner thường quyết định rollback, giữ nguyên lỗi và chỉ reset trạng thái connection khi transaction đã kết thúc an toàn.
+If `SQLException` happens **before** a transaction starts, code only needs to handle connection validity and cleanup. If an error happens mid-transaction, the application/transaction owner normally rolls back, preserves the failure, and restores connection state only once the transaction has safely ended.
 
-Các dấu hiệu vận hành cần liên kết:
+Operational signals to connect:
 
-- `SQLState class 08` hoặc `SQLRecoverableException`: kiểm tra sức khỏe connection; không mặc định tái sử dụng connection cũ hoặc retry một thao tác ghi có kết quả mơ hồ.
-- `SQLTransactionRollbackException` hoặc mã `40`: phân loại rollback/deadlock/serialization; kiểm tra **toàn transaction** có thể retry, không chỉ chạy lại statement cuối.
-- `SQLIntegrityConstraintViolationException` hoặc mã `23`: có thể là input/business conflict dự kiến, cũng có thể báo regression schema hoặc race; xem `query_id` và tần suất.
-- `SQLTimeoutException`: query timeout và network timeout có phạm vi khác nhau; nếu xảy ra lúc commit, phải đối soát.
-- Lỗi `rollback()` hoặc `close()`: lưu dưới dạng suppressed nếu có lỗi chính, đồng thời đưa connection nghi ngờ tới cơ chế invalidate của pool/driver theo hợp đồng provider.
+- `SQLState class 08` or `SQLRecoverableException`: check connection health; never blindly reuse the old connection or replay a write with an ambiguous outcome.
+- `SQLTransactionRollbackException` or class `40`: classify rollback/deadlock/serialization; verify whether the **entire transaction** can retry, never just the final statement.
+- `SQLIntegrityConstraintViolationException` or class `23`: may be expected input/business conflict, or a schema regression or race; check `query_id` and rate.
+- `SQLTimeoutException`: query timeout and network timeout have different scopes; if raised at commit, reconcile.
+- `rollback()` or `close()` errors: attach as suppressed if a primary error exists, and route suspect connections to the pool/driver invalidation mechanism per provider contract.
 
-Telemetry nên ghi **phase=execute/commit/rollback/close** thay vì chỉ ghi “SQL error”. Cùng một `08006` ở lúc mượn connection và ở lúc commit mang rủi ro nghiệp vụ khác nhau.
+Telemetry should emit **`phase=execute/commit/rollback/close`** instead of a flat “SQL error”. The exact same `08006` during borrow versus during commit carries drastically different business risk.
 
-**Không tự động đóng toàn bộ pool vì một query lỗi**. Connection pool có cơ chế kiểm tra/evict connection riêng. Repo/service chỉ đóng logical connection của nó và thông báo lỗi; lifecycle owner mới đóng cả pool khi ứng dụng dừng.
+**Never shut down the entire pool because one query threw an exception.** Connection pools manage validation and eviction internally. Repositories/services simply close their logical handles and propagate errors; only the lifecycle owner closes the pool on app shutdown.
 
-## 13. Phân biệt lỗi được kỳ vọng và lỗi cần cảnh báo vận hành
+## 13. Distinguishing Expected Errors from Actionable Operational Alerts
 
-Không phải mọi `SQLException` đều cần page on-call. Một yêu cầu nhập dữ liệu vi phạm ràng buộc có thể là lỗi nghiệp vụ thường gặp, còn nhiều lỗi kết nối liên tiếp có thể báo sự cố DB.
+Not every `SQLException` merits paging on-call. Constraint violations from bad user inputs may be routine business errors, whereas consecutive connection failures signal a DB outage.
 
-| Tín hiệu | Có thể là hành vi bình thường? | Điều tra hoặc cảnh báo khi |
+| Signal | Can it be normal behavior? | Investigate or alert when |
 | --- | --- | --- |
-| `23` / `23505` | Người dùng tạo bản ghi trùng được xử lý theo hợp đồng | Tần suất tăng bất thường sau release, xung đột không dự kiến |
-| `22` | Input sai kiểu/giới hạn trong trường hợp lỗi đầu vào chưa được chặn | Tăng đột biến, hệ thống sinh dữ liệu sai |
-| `40` | Retry transaction đã được dự kiến trong một hệ thống có cạnh tranh ghi | Deadlock/serialization failure tăng và retry hết hạn |
-| `08` | Lỗi mạng thoáng qua hiếm gặp | Nhiều instance cùng lỗi, pool cạn, DB không sẵn sàng |
-| `28` | Sai credential/role khi cấu hình triển khai | Sau rollout, các connection mới không xác thực được |
-| `42` | SQL/schema/permission thay đổi | Ngay sau migration/deploy, một query ID bắt đầu lỗi |
-| `01` / SQLWarning | Một warning đã hiểu và được chấp nhận | Xuất hiện dạng mới, lặp liên tục, biểu hiện data truncation/driver downgrade |
-| Timeout | Có thể đến từ client hủy/giới hạn được cấu hình | Tăng kèm latency p95/p99, connection wait, DB active queries |
+| `23` / `23505` | Duplicate record creation handled per contract | Unusual spike post-release or unexpected conflicts |
+| `22` | Bad input types/ranges before validation | Sudden spike or system generating corrupt data |
+| `40` | Expected transaction retries under write contention | Deadlocks/serialization errors climb and retries exhaust |
+| `08` | Rare transient network glitch | Multiple instances failing, pool saturating, DB unavailable |
+| `28` | Misconfigured credentials/roles | Post-rollout failure to authenticate new connections |
+| `42` | SQL/schema/permission drift | Immediately after migration/deploy, a `query_id` starts failing |
+| `01` / SQLWarning | Known and accepted warning | New warning type appears, repeats endlessly, or indicates truncation/downgrade |
+| Timeout | Client-configured cancellation/limit | Rises alongside p95/p99 latency, connection waits, DB active queries |
 
-**Cảnh báo phải dựa trên tín hiệu được đo và mục tiêu dịch vụ**, không tạo một ngưỡng tuyệt đối áp dụng cho mọi hệ thống. Ví dụ một dịch vụ xử lý hàng triệu truy vấn có thể có vài lỗi constraint mỗi phút mà vẫn bình thường, trong khi một job chạy mỗi giờ chỉ cần một lỗi là đáng chú ý.
+**Alerts must reflect measured signals and service objectives**, never one rigid threshold applied across all systems. A service handling millions of queries may see a few constraint errors per minute normally, while an hourly job warrants attention on a single error.
 
-Không đánh đồng **warning count** với **số truy vấn warning**: một query có thể phát nhiều warning và một driver có thể báo lại warning theo nhiều thời điểm. Nếu cần tỉ lệ “truy vấn có warning”, cần đếm theo request/operation ID và tránh tính trùng.
+Do not equate **warning count** with **queries having warnings**: a single query can emit multiple warnings, and drivers may surface warnings across multiple calls. To compute the percentage of “queries with warnings”, deduplicate by request/operation ID.
 
-## 14. Metrics phục vụ phát hiện xu hướng
+## 14. Metrics for Trend Detection
 
-Các metric có ích:
+Useful metrics:
 
-| Metric đề xuất | Kiểu | Nhãn nên có |
+| Suggested metric | Type | Recommended labels |
 | --- | --- | --- |
 | `jdbc_query_total` | Counter | `query_id`, `outcome`, `db_alias` |
 | `jdbc_query_duration_seconds` | Histogram | `query_id`, `db_alias` |
@@ -648,36 +648,36 @@ Các metric có ích:
 | `jdbc_sql_error_total` | Counter | `query_id`, `phase`, `sql_class` |
 | `jdbc_batch_failure_total` | Counter | `batch_id`, `sql_class` |
 | `jdbc_transaction_rollback_total` | Counter | `db_alias`, `reason_family` |
-| `jdbc_pool_active_connections` | Gauge (pool cung cấp) | `pool_alias` |
+| `jdbc_pool_active_connections` | Gauge (pool-provided) | `pool_alias` |
 | `jdbc_pool_pending_requests` | Gauge | `pool_alias` |
 | `jdbc_pool_connection_wait_seconds` | Histogram | `pool_alias` |
 
-Các tên metric chỉ là ví dụ thiết kế; HikariCP, Micrometer, OpenTelemetry hoặc framework khác có tên và convention riêng. **Không gửi email, khóa tài khoản, query text động, SQL message, trace ID hoặc vendor message làm label**, vì chúng vừa làm lộ dữ liệu vừa tạo cardinality cao.
+Metric names are design examples only; HikariCP, Micrometer, OpenTelemetry, and other frameworks follow their own conventions. **Never put emails, account keys, dynamic query text, SQL messages, trace IDs, or vendor messages into labels**, as they leak data and explode cardinality.
 
-Khi cần chi tiết vendor code, ưu tiên **event log an toàn có trace ID**, hoặc nhóm một danh sách code nhỏ đã kiểm duyệt. Mọi error code vendor là giá trị nguyên nhưng không nhất thiết là tập nhỏ trên mọi DB. Dashboard tổng hợp thường chỉ cần `sql_class`, `family` và `phase`.
+When vendor-code detail is needed, rely on **safe event logs carrying `trace_id`**, or map a small curated code list. Vendor error codes are integers and not necessarily bounded across every DBMS. Aggregate dashboards typically need only `sql_class`, `family`, and `phase`.
 
-**Không dùng metric thành “bản sao dữ liệu truy vấn”.** Ví dụ `rows_affected` của một thao tác riêng lẻ có thể tiết lộ tình trạng một tài khoản nếu gắn với ID; nên dùng histogram/tổng hợp theo query ID hoặc không ghi nếu không phục vụ mục đích vận hành.
+**Never turn metrics into a “copy of query data”.** For instance, per-operation `rows_affected` paired with an ID could reveal an account's state; stick to per-query histograms/aggregates or omit if not operationally needed.
 
-## 15. Tracing: gắn cùng ngữ cảnh, không nhân bản dữ liệu nhạy cảm
+## 15. Tracing: Propagate Context Without Duplicating Sensitive Data
 
-Distributed tracing giúp nối HTTP request → service → repository → JDBC → DB. Một span JDBC nên mang:
+Distributed tracing connects HTTP request → service → repository → JDBC → DB. A JDBC span should carry:
 
-- Tên thao tác cố định như `jdbc.customers.lookup-active.v1`.
-- Alias DB/pool đã phê duyệt; không phải JDBC URL có password.
-- Thời lượng và trạng thái thành công/thất bại.
-- `SQLState` đã chuẩn hóa hoặc error family khi phù hợp.
-- Trace/span ID kỹ thuật do hệ thống sinh, không suy ra từ dữ liệu khách hàng.
+- Fixed operation name like `jdbc.customers.lookup-active.v1`.
+- Approved DB/pool alias—not a password-bearing JDBC URL.
+- Duration and success/failure status.
+- Normalized `SQLState` or error family where appropriate.
+- System-generated technical trace/span IDs, never derived from customer data.
 
-Tránh gắn:
+Avoid attaching:
 
 - `PreparedStatement.toString()`.
-- SQL có giá trị literal, bind parameters, BLOB/CLOB, email/địa chỉ/số điện thoại.
-- `SQLException.getMessage()` hoặc stack trace nguyên vẹn nếu hệ thống trace không bảo đảm kiểm soát dữ liệu.
-- Giá trị request/response tùy ý trong baggage được truyền xuyên dịch vụ.
+- SQL with literals, bind parameters, BLOB/CLOB, or emails/addresses/phone numbers.
+- Raw `SQLException.getMessage()` or full stack traces if trace storage lacks strict data controls.
+- Arbitrary request/response values inside cross-service baggage.
 
-**Auto-instrumentation có thể thu thập khác với code DAO.** Cần kiểm tra cấu hình JDBC agent, SQL proxy, APM collector và database server. Việc DAO chỉ ghi error code không bảo đảm một agent khác không ghi lại bind values.
+**Auto-instrumentation may capture differently than your DAO code.** Audit JDBC agents, SQL proxies, APM collectors, and database server configurations. A DAO logging only error codes does not prevent an external agent from capturing bind values.
 
-Một trace hữu ích để điều tra có thể cho biết:
+A clean, actionable diagnostic trace looks like:
 
 ```text
 trace_id=<generated>
@@ -688,49 +688,49 @@ trace_id=<generated>
         phase=commit
 ```
 
-Ví dụ cho thấy **đường đi** và **giai đoạn** lỗi mà không cần công khai product ID, customer ID hay SQL parameters. Mã `40` ở phase `commit` là điểm cần kiểm tra transaction semantics và log DB, không phải lời khuyên tự động retry.
+This reveals the **execution path** and **failure stage** without exposing product IDs, customer IDs, or SQL parameters. Class `40` at `phase=commit` signals checking transaction semantics and DB logs—not an invitation to auto-retry blindly.
 
-## 16. Liên kết với log của connection pool và database
+## 16. Correlating with Connection Pool and Database Logs
 
-Một mã lỗi hiếm khi đủ để kết luận nguyên nhân. Nên đối chiếu các nguồn:
+A lone error code rarely pinpoints a root cause. Cross-check multiple sources:
 
 ```mermaid
 flowchart LR
     App[JDBC DAO: query_id, SQLState, phase] --> Obs[Observability]
-    Pool[Pool: active, idle, pending, timeout] --> Obs
-    Driver[Driver: kết nối, timeout, phiên bản] --> Obs
+    Pool[Pool: active, idle, pending, timeouts] --> Obs
+    Driver[Driver: connectivity, timeouts, version] --> Obs
     DB[Database: sessions, locks, errors] --> Obs
-    Obs --> Triage[Điều tra theo trace và thời điểm]
+    Obs --> Triage[Triage by trace and timestamp]
 ```
 
-Một vài tình huống:
+Typical scenarios:
 
-1. **`08` tăng, pool pending cũng tăng:** kiểm tra DB availability, network, số connection và thời gian borrow.
-2. **`40` tăng, latency transaction tăng:** kiểm tra deadlock, lock contention, isolation và thứ tự cập nhật bảng.
-3. **`42` tăng ngay sau deploy:** kiểm tra migration và quyền của role DB; xác định query ID nào đang dùng schema không tương thích.
-4. **`23` tăng trong batch import:** kiểm tra dữ liệu nguồn và constraint tương ứng; không log bản ghi chứa PII khi điều tra.
-5. **Warning về khả năng driver tăng sau nâng cấp:** kiểm tra driver, kiểu result set, cách bind và API thực tế; đừng chỉ tắt cảnh báo.
+1. **`08` rising alongside pool pending:** check DB availability, network, connection count, and borrow time.
+2. **`40` rising alongside transaction latency:** check deadlocks, lock contention, isolation, and table update ordering.
+3. **`42` spiking right after deploy:** check migrations and DB role privileges; find which `query_id` mismatches the schema.
+4. **`23` rising during batch import:** inspect source data and constraints without logging PII records during triage.
+5. **Driver capability warnings rising after upgrade:** inspect driver behavior, result set types, bind types, and API usage rather than silencing warnings.
 
-Hệ thống có thể có nhiều pool/DB khác nhau. Dùng `db_alias` hoặc `pool_alias` **được đặt từ cấu hình**, không lấy hostname đầy đủ hoặc connection string chứa secret làm nhãn.
+Systems often have multiple pools and DBs. Use **configured** `db_alias` or `pool_alias` values, not raw hostnames or secret-bearing connection strings as labels.
 
-## 17. Runbook điều tra một đợt SQLException
+## 17. Runbook for Investigating an SQLException Spike
 
-Khi hệ thống phát hiện lỗi JDBC bất thường, quy trình tối thiểu:
+When the system detects abnormal JDBC errors, follow a minimum workflow:
 
-1. **Xác định phạm vi:** dịch vụ, phiên bản deploy, khoảng thời gian, DB alias/pool, query IDs và số request bị ảnh hưởng.
-2. **Đọc mã lỗi:** SQLState class, SQLState đầy đủ (nếu hợp lệ), vendor code, exception family và phase xảy ra.
-3. **Đối chiếu cảnh báo:** có SQLWarning trước lỗi hay không? Cảnh báo có phải loại mới xuất hiện?
-4. **Đối chiếu pool/DB:** active/pending/idle, connection wait, query latency, deadlocks, DB uptime và các lỗi phía server.
-5. **Phân biệt nghiệp vụ:** một ràng buộc UNIQUE hợp lệ có khác với outage hay regression schema không?
-6. **Kiểm tra transaction:** lỗi xảy ra trước `execute`, trong `execute`, sau khi `commit`, hay lúc `close`? Có rủi ro kết quả commit mơ hồ không?
-7. **Quyết định khôi phục:** retry có giới hạn khi an toàn, vô hiệu hóa đường lỗi, rollback/đối soát, khôi phục DB hoặc sửa cấu hình.
-8. **Ghi nhận và phòng tái diễn:** root cause, điều kiện kích hoạt, test hồi quy, cảnh báo/metric cần thêm và cách không lộ dữ liệu trong quá trình điều tra.
+1. **Determine scope:** service, deploy version, time window, DB alias/pool, `query_id`s, and affected request counts.
+2. **Read error codes:** SQLState class, full SQLState (if valid), vendor code, exception family, and failure phase.
+3. **Check warnings:** did `SQLWarning` precede the error? Are new warning types appearing?
+4. **Correlate pool/DB:** active/pending/idle, connection wait, query latency, deadlocks, DB uptime, and server errors.
+5. **Separate business conflicts:** distinguish an expected `UNIQUE` constraint rejection from an outage or schema regression.
+6. **Check transaction boundary:** did failure happen before `execute`, during `execute`, after `commit`, or at `close`? Is there risk of an ambiguous commit outcome?
+7. **Execute recovery:** bounded safe retries, disable failing path, rollback/reconcile, restore DB, or fix configuration.
+8. **Document and prevent recurrence:** root cause, trigger conditions, regression tests, needed alerts/metrics, and ensuring no sensitive data leaks during investigation.
 
-Nếu cần chi tiết exception message để điều tra một lỗi vendor đặc biệt, phải có **quy trình chẩn đoán có phân quyền, phạm vi nhỏ, thời gian hữu hạn và dữ liệu đã được kiểm soát**. Không bật raw SQL/bind logging toàn bộ production chỉ để xem một request.
+If raw exception messages are genuinely required to diagnose an obscure vendor error, use an **authorized, narrow-scoped, time-bounded, data-controlled diagnostic procedure**. Never turn on raw SQL/bind logging across all of production to inspect one request.
 
-## 18. Unit test bộ thu và xử lý chuỗi lỗi
+## 18. Unit Testing Error Collectors and Chain Traversal
 
-Để kiểm tra collector, dùng JUnit 5 và một `java.util.logging.Handler` trong bộ nhớ. Test không yêu cầu DB thật, nhưng cần xác nhận **chuỗi cảnh báo/lỗi được duyệt có giới hạn, SQLState không hợp lệ thành UNKNOWN, bí mật trong message không xuất hiện**.
+To test the collector, use JUnit 5 with an in-memory `java.util.logging.Handler`. Tests require no real DB yet must confirm **warning/error traversal is bounded, invalid SQLStates normalize to UNKNOWN, and secrets inside messages never appear**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -831,32 +831,32 @@ class JdbcSafeDiagnosticsTest {
 }
 ```
 
-Trong test thật, cần kiểm tra cả `LogRecord.getParameters()` vì formatter có thể ghép các tham số này vào message khi xuất log. Test ở trên kiểm tra cả message và tham số của event lỗi; nhánh warning chứa **mã và nhãn đã xác định**, không đưa warning message vào tham số.
+In real tests, inspect `LogRecord.getParameters()` as well, because formatters interpolate those arguments into final log lines. Above, the error test inspects both message and parameters; the warning branch passes only **validated codes and labels**, never warning message strings.
 
-**Giới hạn của unit test:** xác nhận collector không log dữ liệu từ `getMessage()`, nhưng không chứng minh JDBC driver/proxy/APM/DB server không có kênh log riêng. Phần sau cần integration test với cấu hình giống môi trường triển khai.
+**Unit test limitation:** this proves the collector never logs `getMessage()`, not that JDBC drivers, proxies, APMs, or DB servers lack separate logging channels. Integration tests matching your production setup are required next.
 
-## 19. Integration test: driver, pool và cơ sở dữ liệu thật
+## 19. Integration Testing: Real Drivers, Pools, and Databases
 
-Một bộ kiểm thử tích hợp nên dùng driver, hệ quản trị và connection pool đại diện cho production. Có thể dùng Testcontainers để khởi tạo PostgreSQL/MySQL phù hợp, cùng JUnit 5; không cần cố tình làm hỏng DB production.
+An integration suite should use production-representative drivers, DBMSs, and connection pools. Tools like Testcontainers with JUnit 5 can spin up PostgreSQL or MySQL cleanly without harming production databases.
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Truy vấn thành công không có warning | `getWarnings()` có thể trả null; không phát event giả |
-| Tình huống driver thực sự phát warning | Warning được thu thập trước khi bị clear, đúng origin và mã |
-| Gọi `Statement.clearWarnings()` | Chuỗi warning được xóa theo hợp đồng driver |
-| Constraint violation đã biết (ví dụ PostgreSQL unique) | Nhận SQLState và vendor code đúng driver, không log dữ liệu trùng |
-| SQL syntax error | Có mã class `42`/mã vendor thực tế, thông tin query ID đúng |
-| Invalid connection hoặc DB tạm ngắt | Phân loại nguồn lỗi, connection được pool xử lý, không leak |
-| Timeout query/fetch | SQLState/class và exception type thực tế; kết nối được giải phóng |
-| Batch có phần tử thất bại | `BatchUpdateException` và counts được đọc đúng; rollback kiểm chứng bằng dữ liệu DB |
-| Lỗi trong `ResultSet.next()`, sau đó `close()` cũng lỗi (mock hoặc proxy) | Lỗi đọc chính, lỗi dọn dẹp suppressed |
-| Commit timeout/mất kết nối | Không giả định rollback; có đối soát bằng request ID |
-| Driver và connection pool nâng cấp | Metric/log không thay tên vô hạn, cảnh báo được giữ hoặc thay đổi có kiểm soát |
-| SQL proxy/APM/DB slow query logs | Canary PII/token giả không xuất hiện ở sink ngoài phạm vi cho phép |
+| Clean query with no warnings | `getWarnings()` may return null; no spurious warning events emitted |
+| Driver actually raises a warning | Warning captured before being cleared, with accurate origin and code |
+| Calling `Statement.clearWarnings()` | Warning chain clears per driver contract |
+| Known constraint violation (e.g. PostgreSQL unique) | Driver-accurate SQLState and vendor code; no duplicate data logged |
+| SQL syntax error | Actual class `42`/vendor code recorded with accurate `query_id` |
+| Invalid connection or brief DB disconnect | Error origin classified, broken connection evicted by pool, zero leaks |
+| Query/fetch timeout | Actual SQLState/class and exception subclass; connections released |
+| Failing batch entries | `BatchUpdateException` and counts read cleanly; rollback verified in DB |
+| Error in `ResultSet.next()` plus `close()` error (mock/proxy) | Primary read error preserved, cleanup error attached as suppressed |
+| Commit timeout/disconnect | Never assumes rollback; supports reconciliation by request ID |
+| Driver and pool upgrades | Metric/log names stay bounded; warnings preserved or deliberately updated |
+| SQL proxy/APM/DB slow logs | Synthetic canary PII/tokens never appear in unauthorized sinks |
 
-**Cảnh báo thường phụ thuộc DB/driver và session settings.** Không viết test “mọi driver phải trả warning X cho cùng một SQL” nếu không có tài liệu vendor và điều kiện tái hiện rõ. Có thể unit test `SQLWarning` tự tạo để xác minh logic collector, sau đó integration test chỉ những loại warning mà môi trường thật đã công bố hỗ trợ.
+**Warnings often depend on DB, driver, and session settings.** Never assert “every driver must emit warning X for the same SQL” without vendor documentation and reproducible conditions. Unit-test synthetic `SQLWarning`s to verify collector mechanics, then integration-test warnings explicitly supported by your target environment.
 
-Một phép kiểm tra chẩn đoán đơn giản trên PostgreSQL test:
+A simple diagnostic check on test PostgreSQL:
 
 ```sql
 CREATE TABLE users_for_test (
@@ -866,69 +866,69 @@ CREATE TABLE users_for_test (
 
 INSERT INTO users_for_test VALUES (1, 'test@example.invalid');
 INSERT INTO users_for_test VALUES (2, 'test@example.invalid');
--- Truy vấn thứ hai vi phạm UNIQUE trên DB PostgreSQL,
--- SQLState điển hình là 23505. Không log email trong production.
+-- Second insert violates UNIQUE in PostgreSQL,
+-- typically SQLState 23505. Never log the email in production.
 ```
 
-Không dựa vào ví dụ SQL này để tạo warning: nó tạo **exception**. Nếu test thông qua `PreparedStatement` có transaction `autoCommit=false`, cần rollback sau lỗi trước khi thực hiện lệnh tiếp trong PostgreSQL.
+Do not expect this SQL snippet to emit a warning: it throws an **exception**. When testing via `PreparedStatement` with `autoCommit=false`, roll back after the error before issuing further statements in PostgreSQL.
 
-## 20. Các phản mẫu thường gặp
+## 20. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Chỉ log `SQLException.getMessage()` | Thiếu SQLState/next/suppressed, có thể lộ PII | Ghi mã lỗi, query ID và phase |
-| Chỉ đọc warning đầu tiên | Bỏ sót nhiều cảnh báo cùng một thao tác | Duyệt warning chain có giới hạn |
-| Đọc warning sau khi statement đã đóng | Thông tin không còn truy cập được | Thu thập trong vòng đời statement/result set |
-| Đợi cuối request mới gọi `ResultSet.getWarnings()` | Warning có thể bị xóa khi fetch tiếp | Thu thập đúng thời điểm |
-| Coi `SQLWarning` là SQL exception thất bại | Báo lỗi giả hoặc phá kết quả đã thành công | Phân loại warning riêng |
-| Coi không có warning là DB hoàn hảo | Driver có thể không hỗ trợ hoặc không phát cảnh báo | Kết hợp test/metric DB khác |
-| Bỏ qua `getNextException()` trong batch | Mất lỗi phần tử hoặc ngữ cảnh | Duyệt next/cause/suppressed |
-| Gọi `logger.error("failed", exception)` ở mọi nơi | Có thể lộ giá trị từ message/cause/suppressed | Logger theo schema an toàn |
-| Đưa `PreparedStatement.toString()` vào trace | Driver có thể render bind values | Query ID cố định |
-| Dùng `trace_id` hoặc email làm metric label | Cardinality cao, rò rỉ thông tin | Label chỉ với giá trị ít biến thể |
-| Dựa vào `getErrorCode() == 0` để xem lỗi là vô hại | Vendor code 0 vẫn có thể đi cùng lỗi nghiêm trọng | Kết hợp SQLState, phase, type |
-| Coi lớp `08` chứng minh retry ghi an toàn | Có thể đã commit | Idempotency/đối soát |
-| Coi update counts là trạng thái commit | Batch counts không xác nhận transaction outcome | Kiểm tra commit/rollback riêng |
-| Đóng pool vì một connection gặp SQLException | Làm hỏng các request khác | Để pool/driver quản lý connection hỏng |
-| Alert mọi lỗi `23` với cùng mức độ cao | Báo động giả, nhiễu người vận hành | Dựa tỉ lệ/baseline và query ID |
-| Để telemetry throw che lỗi query | Mất nguyên nhân chính | Thu thập best effort và giữ failure |
-| Lưu nguyên exception graph không giới hạn | Rò rỉ dữ liệu, tốn bộ nhớ và log volume | Bounded traversal và allowlist fields |
+| Logging only `SQLException.getMessage()` | Loses SQLState/next/suppressed; can leak PII | Log error codes, `query_id`, and phase |
+| Reading only the first warning | Misses subsequent warnings on the same operation | Traverse warning chain with bounds |
+| Reading warnings after closing the statement | Information is no longer accessible | Collect within statement/result set scope |
+| Waiting until end of request for `ResultSet.getWarnings()` | Warnings may clear during subsequent fetches | Collect promptly at the right checkpoints |
+| Treating `SQLWarning` as a failed SQL exception | False errors or discarding valid results | Classify warnings separately |
+| Treating zero warnings as proof of DB perfection | Driver may not emit or support that warning | Combine with tests and DB metrics |
+| Ignoring `getNextException()` in batches | Loses per-item errors and context | Traverse next/cause/suppressed |
+| Calling `logger.error("failed", exception)` everywhere | Can expose sensitive values in message/cause/suppressed | Log via schema-safe collector |
+| Putting `PreparedStatement.toString()` in traces | Drivers may render bind values | Use fixed `query_id` |
+| Using `trace_id` or email as metric labels | High cardinality and data exposure | Use bounded labels only |
+| Treating `getErrorCode() == 0` as harmless | Vendor code 0 can accompany serious failures | Combine SQLState, phase, and exception type |
+| Assuming class `08` makes write retries safe | Write may already have committed | Idempotency and reconciliation |
+| Treating update counts as commit confirmation | Batch counts do not prove transaction outcome | Verify commit/rollback independently |
+| Closing the entire pool on one `SQLException` | Breaks all concurrent requests | Let the pool/driver evict broken connections |
+| Alerting on every `23` error at high severity | Alert fatigue and operator noise | Alert on baseline deviations and `query_id` |
+| Letting telemetry throws mask query errors | Loses the primary failure cause | Best-effort collection preserving original failure |
+| Dumping unbounded exception graphs | Data leaks, memory pressure, bloated logs | Bounded traversal with allowlisted fields |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — Thu thập warning:** Viết phương thức lấy warning từ `Connection`, `PreparedStatement` và `ResultSet` sau một truy vấn. Nếu driver không báo warning, thử một fake `SQLWarning` trong unit test để xác nhận chuỗi có nhiều phần tử được đọc đủ.
+**Exercise 1 — Collecting Warnings:** Write a method reading warnings from `Connection`, `PreparedStatement`, and `ResultSet` after a query. If the driver emits none, pass a fake multi-item `SQLWarning` chain in a unit test to confirm every element is captured.
 
-**Bài 2 — Phân loại SQLState:** Cho `01004`, `08006`, `22001`, `23505`, `40001`, `42000` và `null`. Viết hàm chuẩn hóa SQLState và trả class hai ký tự hoặc `UNKNOWN`. Giải thích vì sao mã cụ thể có thể khác giữa DB.
+**Exercise 2 — Classifying SQLState:** Given `01004`, `08006`, `22001`, `23505`, `40001`, `42000`, and `null`, write a function normalizing SQLState and returning its two-character class or `UNKNOWN`. Explain why subcodes vary across DBs.
 
-**Bài 3 — SQLException graph:** Tạo một `SQLException A` có `nextException B`, `cause C` và hai `suppressed D/E`. Dùng collector ở mục 9 để ghi các node không có raw message. Kiểm thử giới hạn traversal, vòng lặp và không log canary email/token.
+**Exercise 3 — SQLException Graph:** Build an `SQLException A` with `nextException B`, `cause C`, and two `suppressed D/E`. Run the collector from section 9 to record all nodes without raw messages. Test traversal bounds, cycles, and zero logging of canary emails/tokens.
 
-**Bài 4 — Lỗi batch:** Mô phỏng `BatchUpdateException` với `getLargeUpdateCounts()` gồm số hàng, `SUCCESS_NO_INFO` và `EXECUTE_FAILED`. Tạo `BatchSummary`, giải thích phần tử nào chưa rõ và vì sao không suy ra trạng thái commit.
+**Exercise 4 — Batch Failures:** Simulate a `BatchUpdateException` whose `getLargeUpdateCounts()` mixes row counts, `SUCCESS_NO_INFO`, and `EXECUTE_FAILED`. Generate `BatchSummary` and explain which entries remain unknown and why commit state cannot be inferred.
 
-**Bài 5 — Dashboard:** Thiết kế counter theo `query_id`, `sql_class`, `phase` và histogram thời gian. Tính tỉ lệ lỗi lớp `08` trong một cửa sổ thời gian và đề xuất điều kiện cảnh báo dựa trên mức nền của ứng dụng, không đặt ngưỡng tùy tiện cho mọi dịch vụ.
+**Exercise 5 — Dashboard:** Design counters by `query_id`, `sql_class`, and `phase`, plus latency histograms. Compute class `08` error rate over a time window and propose alert criteria grounded in an application's baseline rather than arbitrary global thresholds.
 
-**Bài 6 — Incident response:** Sau deploy, các query ID bắt đầu trả `42`, đồng thời pool pending tăng. Hãy trình bày cách tách sự cố SQL/schema/privilege khỏi sự cố kết nối, dữ liệu cần thu thập từ log ứng dụng và DB server, và cách tránh lộ bind values.
+**Exercise 6 — Incident Response:** Post-deploy, multiple `query_id`s begin returning `42` while pool pending rises. Outline how to separate SQL/schema/privilege breakage from connectivity issues, which data to pull from app and DB logs, and how to avoid exposing bind values.
 
-**Bài 7 — Timeout commit:** Mô phỏng `commit()` ném `SQLException` lớp `08` sau khi server có thể đã commit. Thiết kế event có `phase=commit` và cơ chế đối soát bằng request ID trước khi retry.
+**Exercise 7 — Commit Timeout:** Simulate `commit()` throwing class `08` `SQLException` after the server may have committed. Design an event carrying `phase=commit` and a request-ID reconciliation check prior to any retry.
 
-**Bài 8 — Canary log:** Dùng email và token **giả**, cố ý đặt chúng trong `SQLException.getMessage()` và một `SQLWarning`. Kiểm tra app log, proxy, APM và DB logs để bảo đảm bí mật không nằm trong những sink không được phép.
+**Exercise 8 — Canary Log Audit:** Plant **synthetic** emails and tokens inside `SQLException.getMessage()` and a `SQLWarning`. Audit app logs, proxies, APMs, and DB logs to confirm secrets never enter unauthorized sinks.
 
-## 22. Checklist vận hành và triển khai
+## 22. Operational and Implementation Checklist
 
-- [ ] Có thu thập `SQLWarning` đúng lúc từ `Connection`, `Statement` và `ResultSet` khi cần?
-- [ ] Có duyệt warning chain/`getNextException()` với giới hạn số phần tử và chống vòng lặp?
-- [ ] Có phân biệt warning, SQL exception, cause và suppressed, không gộp tất cả thành một message?
-- [ ] Có ghi `SQLState` đầy đủ đã chuẩn hóa, class hai ký tự và vendor code khi phù hợp?
-- [ ] Có gắn query ID, DB alias, phase, origin, trace ID kỹ thuật và duration để điều tra?
-- [ ] Không log raw SQL bind values, `PreparedStatement.toString()`, JDBC URL có credential, PII và raw exception messages?
-- [ ] Bộ thu telemetry không che `SQLException` ban đầu, không tự retry hoặc thay đổi transaction?
-- [ ] Với `BatchUpdateException`, đã kiểm tra counts và phân biệt kết quả thực thi với commit?
-- [ ] Với lỗi commit/rollback hoặc connection `08`, đã nhận diện tình huống chưa rõ kết quả?
-- [ ] Có metric tập giá trị hạn chế theo query ID/error class/phase, không có nhãn tùy biến theo request?
-- [ ] Có dashboard đối chiếu mã lỗi JDBC với connection pool, DB server, latency và phiên bản triển khai?
-- [ ] Có phân biệt lỗi nghiệp vụ dự kiến (`23`) với lỗi vận hành cần báo động (`08`, `28`, `42` tăng đột biến)?
-- [ ] Có runbook xác định tác động, nguồn lỗi, trạng thái transaction và cách khôi phục an toàn?
-- [ ] Có unit test cảnh báo/chuỗi lỗi/suppressed và integration test với DB/driver/pool thực?
-- [ ] Có kiểm tra các sink SQL proxy, driver logging, APM và database logs bằng dữ liệu canary giả?
-- [ ] Có kiểm soát retention, quyền truy cập, rate limiting và bảo vệ hệ thống observability khỏi khối lượng warning quá lớn?
+- [ ] Collect `SQLWarning` promptly from `Connection`, `Statement`, and `ResultSet` when needed?
+- [ ] Traverse warning/`getNextException()` chains with element limits and cycle protection?
+- [ ] Distinguish warnings, SQL exceptions, causes, and suppressed errors instead of flattening into one message?
+- [ ] Record normalized full `SQLState`, two-character class, and vendor code where appropriate?
+- [ ] Attach `query_id`, DB alias, phase, origin, technical trace ID, and duration for triage?
+- [ ] Exclude raw SQL bind values, `PreparedStatement.toString()`, credentialed JDBC URLs, PII, and raw exception messages?
+- [ ] Ensure telemetry collectors never mask the original `SQLException`, trigger retries, or alter transactions?
+- [ ] Inspect `BatchUpdateException` counts while distinguishing execution counts from commit outcomes?
+- [ ] Flag indeterminate outcomes on commit/rollback failures or class `08` connection losses?
+- [ ] Keep metric labels bounded by `query_id`/error class/phase with zero per-request labels?
+- [ ] Correlate JDBC error codes with pool state, DB server health, latency, and deployment version on dashboards?
+- [ ] Separate expected business errors (`23`) from operational incidents (`08`, `28`, `42` spikes)?
+- [ ] Maintain runbooks covering impact assessment, error origin, transaction state, and safe recovery?
+- [ ] Maintain unit tests for warnings/chains/suppressed errors and integration tests against real DB/driver/pool?
+- [ ] Verify SQL proxies, driver logs, APMs, and DB logs using synthetic canary values?
+- [ ] Enforce retention, access controls, rate limiting, and protection against warning-storm log floods?
 
-Trong **JDBC**, khả năng điều tra đáng tin cậy đến từ việc **giữ ngữ cảnh kỹ thuật**: warning xuất hiện ở đâu và khi nào, SQLState và mã vendor nào được trả, exception nào là nguyên nhân chính, lỗi nào đi theo chuỗi hoặc phát sinh lúc cleanup, transaction đang ở giai đoạn nào. Kết hợp các mã đó với query ID cố định, metrics pool/DB và trace an toàn giúp tìm lỗi nhanh mà không phải log dữ liệu nhạy cảm. Quan trọng hơn, **thu thập cảnh báo và mã lỗi là hoạt động quan sát**, không thay thế việc xử lý ngoại lệ, rollback, quản lý kết nối và idempotency của ứng dụng.
+In **JDBC**, reliable investigation stems from **preserving technical context**: where and when a warning surfaced, which SQLState and vendor code returned, which exception was primary, which errors chained or occurred during cleanup, and which transaction phase was active. Pairing those codes with fixed query IDs, pool/DB metrics, and safe traces accelerates root-cause analysis without logging sensitive data. Above all, **collecting warnings and error codes is an observational activity**—it never replaces proper exception handling, rollbacks, connection management, and idempotency in application code.

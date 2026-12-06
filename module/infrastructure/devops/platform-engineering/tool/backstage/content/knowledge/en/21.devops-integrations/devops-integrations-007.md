@@ -1,90 +1,90 @@
-# Tích hợp quản lý chất lượng, bảo mật hoặc chi phí khi có nhu cầu
+# Integrating Quality, Security, or Cost Management When Needed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tích hợp DevOps** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson from the **DevOps Integrations** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Xác định vấn đề cần giải quyết trước khi chọn plugin chất lượng, bảo mật hoặc FinOps.
-2. Phân biệt tính năng cốt lõi của Backstage với plugin bên thứ ba và integration do tổ chức tự xây dựng.
-3. Chọn plugin theo nguồn dữ liệu, khả năng tương thích phiên bản, mô hình frontend/backend và mức độ bảo trì.
-4. Liên kết kết quả SonarQube với Component trong Software Catalog.
-5. Hiển thị cảnh báo GitHub code scanning và Dependabot bằng Security Insights.
-6. Đưa dữ liệu billing vào Cost Insights qua CostInsightsApi.
-7. Quản lý credential, quyền truy cập, annotation và cấu hình theo môi trường.
-8. Kiểm thử tính đúng đắn, độ mới và khả năng truy vết của dữ liệu hiển thị trong Backstage.
-9. Xây dựng quy trình vận hành để kết quả tích hợp dẫn tới hành động cải thiện cụ thể.
+1. Identify the specific problem to solve before selecting a code quality, security, or FinOps plugin.
+2. Distinguish Backstage core capabilities from third-party plugins and organization-built integrations.
+3. Select plugins based on data source, version compatibility, frontend/backend model, and maintenance health.
+4. Link SonarQube results to Components in the Software Catalog.
+5. Display GitHub code scanning and Dependabot alerts using Security Insights.
+6. Bring billing data into Cost Insights via `CostInsightsApi`.
+7. Manage credentials, access permissions, annotations, and per-environment configuration.
+8. Test the accuracy, freshness, and traceability of data displayed in Backstage.
+9. Establish an operational workflow so integration results lead to concrete remediation actions.
 
-## 1. Vì sao không phải Component nào cũng cần mọi tích hợp?
+## 1. Why Doesn't Every Component Need Every Integration?
 
-Backstage là developer portal có thể kết nối nhiều công cụ trong chuỗi DevOps. Tuy nhiên, một trang entity chỉ nên hiển thị thông tin phục vụ quyết định của người dùng. Nếu mọi Component đều có hàng chục tab và widget, developer khó nhận ra việc gì cần xử lý trước.
+Backstage is a developer portal capable of connecting many tools across the DevOps toolchain. However, an entity page should only display information that helps users make decisions. If every Component has dozens of tabs and widgets, developers struggle to tell what needs attention first.
 
-Trước khi thêm tích hợp, hãy xác định câu hỏi mà nhóm muốn trả lời:
+Before adding an integration, define the question the team needs answered:
 
-- **Chất lượng mã:** Component có lỗi chất lượng, technical debt hoặc quality gate chưa đạt không?
-- **Bảo mật:** Repository có vulnerability, code scanning alert hoặc dependency alert cần xử lý không?
-- **Chi phí:** Nhóm nào đang tiêu thụ cloud cost, chi phí tăng ở đâu và thay đổi nào có thể giảm chi phí?
+- **Code quality:** Does the Component have quality defects, technical debt, or a failing quality gate?
+- **Security:** Does the repository have vulnerabilities, code scanning alerts, or dependency alerts that require action?
+- **Cost:** Which team is incurring cloud costs, where is spend rising, and what changes can reduce costs?
 
-Mỗi câu hỏi cần một nguồn dữ liệu có thẩm quyền, một cách liên kết dữ liệu với Catalog entity và một người chịu trách nhiệm xử lý kết quả.
+Each question requires an authoritative data source, a way to map that data to a Catalog entity, and an owner responsible for acting on the findings.
 
-Ví dụ với hệ thống Payments:
+For example, in the Payments system:
 
-- SonarQube cung cấp quality metrics của repository payments-api.
-- GitHub Security/Dependabot cung cấp các cảnh báo bảo mật của repository.
-- Hệ thống billing cung cấp chi phí theo team, project hoặc resource; Cost Insights trình bày số liệu theo cách gắn với Catalog entities.
+- SonarQube supplies code quality metrics for the `payments-api` repository.
+- GitHub Security/Dependabot supplies security alerts for the repository.
+- The billing system supplies costs by team, project, or resource; Cost Insights presents those figures tied to Catalog entities.
 
-Các tích hợp này bổ sung dữ liệu cho developer portal. Chúng không thay thế scanner, billing platform, policy engine hoặc quy trình remediation ở hệ thống gốc.
+These integrations surface data inside the developer portal. They do not replace the underlying scanners, billing platforms, policy engines, or remediation workflows in the source systems.
 
-## 2. Chọn đúng loại tích hợp
+## 2. Selecting the Right Integration Type
 
-Có thể bắt đầu từ ba nhóm nhu cầu:
+You can start from three categories of needs:
 
-| Nhu cầu | Dữ liệu cần xem | Ví dụ công cụ/plugin | Vị trí hiển thị thường gặp |
+| Need | Data to inspect | Example tools/plugins | Typical display location |
 | --- | --- | --- | --- |
-| Chất lượng | Bugs, vulnerabilities, code smells, coverage, technical debt, quality gate | SonarQube / SonarCloud | Entity card hoặc Code Quality tab |
-| Bảo mật | Code scanning alerts, dependency vulnerabilities, severity, trạng thái xử lý | GitHub Security Insights, Dependabot, Snyk, Dependency-Track | Security tab hoặc entity overview |
-| Chi phí | Daily cost, trend, phân bổ theo team/service, anomaly, saving opportunities | Cost Insights và billing data client | Cost Insights page, team view hoặc entity card tùy plugin |
+| Quality | Bugs, vulnerabilities, code smells, coverage, technical debt, quality gate | SonarQube / SonarCloud | Entity card or Code Quality tab |
+| Security | Code scanning alerts, dependency vulnerabilities, severity, resolution status | GitHub Security Insights, Dependabot, Snyk, Dependency-Track | Security tab or entity overview |
+| Cost | Daily spend, trends, team/service allocation, anomalies, savings opportunities | Cost Insights and billing data client | Cost Insights page, team view, or entity card depending on plugin |
 
-Không nên chọn plugin chỉ vì tên sản phẩm quen thuộc. Hãy kiểm tra:
+Do not pick a plugin merely because of a familiar product name. Verify:
 
-1. Plugin lấy dữ liệu từ đúng sản phẩm và edition mà tổ chức đang dùng không?
-2. Plugin hỗ trợ phiên bản Backstage và frontend system hiện tại không?
-3. Plugin cần frontend package, backend package hay cả hai?
-4. Dữ liệu được lấy bằng backend service token hay danh tính của người dùng?
-5. Plugin có yêu cầu annotation hoặc metadata trên Catalog entity không?
-6. Dữ liệu được cập nhật theo lịch, theo lần mở trang hay theo webhook?
-7. Plugin có được duy trì và có hướng dẫn nâng cấp không?
-8. Có thể kiểm thử và hỗ trợ khi nguồn dữ liệu ngừng hoạt động không?
+1. Does the plugin pull data from the exact product and edition your organization runs?
+2. Does the plugin support your current Backstage version and frontend system?
+3. Does the plugin require a frontend package, backend package, or both?
+4. Is data fetched with a backend service token or the signed-in user's identity?
+5. Does the plugin require specific annotations or metadata on Catalog entities?
+6. Is data updated on a schedule, on page load, or via webhooks?
+7. Is the plugin actively maintained with upgrade guidance?
+8. Can it be tested and supported if the upstream data source goes down?
 
-Backstage Plugin Directory có các nhóm Code Quality, Security và FinOps để tìm giải pháp. Danh sách plugin cộng đồng rất đa dạng nhưng không có nghĩa tất cả plugin đều được core Backstage kiểm duyệt. Cần đọc README, changelog, package metadata, issue và license trước khi đưa vào production.
+The Backstage Plugin Directory groups solutions under Code Quality, Security, and FinOps. The community plugin ecosystem is broad, but not every plugin is vetted by core Backstage maintainers. Review the README, changelog, package metadata, issues, and license before adopting one in production.
 
-## 3. Kiến trúc tích hợp chung
+## 3. General Integration Architecture
 
-Một tích hợp thường có bốn phần: nguồn dữ liệu, cơ chế xác thực, liên kết với Catalog entity và giao diện hiển thị.
+An integration typically consists of four parts: data source, authentication mechanism, Catalog entity mapping, and UI presentation.
 
 ~~~mermaid
 flowchart LR
-    SRC["Công cụ DevOps<br/>Quality / Security / Billing"] --> AUTH["API hoặc connector<br/>Token / OAuth / Service identity"]
-    AUTH --> MAP["Mapping với Catalog entity<br/>Annotation / Repo URL / Owner"]
-    MAP --> API["Backend hoặc frontend API client"]
+    SRC["DevOps Tool<br/>Quality / Security / Billing"] --> AUTH["API or connector<br/>Token / OAuth / Service identity"]
+    AUTH --> MAP["Catalog entity mapping<br/>Annotation / Repo URL / Owner"]
+    MAP --> API["Backend or frontend API client"]
     API --> UI["Entity card / Tab / Dashboard"]
-    UI --> ACT["Owner xử lý finding<br/>Remediation / Optimization"]
+    UI --> ACT["Owner acts on finding<br/>Remediation / Optimization"]
     CAT["Software Catalog"] --> MAP
 ~~~
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Question to answer |
 | --- | --- |
-| Nguồn dữ liệu | Số liệu nào là source of truth? |
-| Credential | Token thuộc service account hay người dùng? |
-| Entity mapping | Dữ liệu của công cụ tương ứng với Component/API/System nào? |
-| Frontend | Kết quả xuất hiện ở đâu và ai nhìn thấy? |
-| Ownership | Ai chịu trách nhiệm xử lý finding hoặc chi phí bất thường? |
-| Freshness | Dữ liệu được cập nhật khi nào và hiển thị timestamp ở đâu? |
+| Data source | Which system is the source of truth for the metrics? |
+| Credentials | Does the token belong to a service account or the end user? |
+| Entity mapping | Which Component, API, or System corresponds to the tool's data? |
+| Frontend | Where do results appear and who is allowed to see them? |
+| Ownership | Who is responsible for resolving findings or cost anomalies? |
+| Freshness | When was the data last updated and where is the timestamp displayed? |
 
-### 3.1. Dùng Catalog entity làm điểm nối
+### 3.1. Using the Catalog Entity as the Anchor
 
-Software Catalog cung cấp định danh ổn định cho Component, API, System, Resource, Group và User. Tích hợp nên dùng metadata hoặc annotation để liên kết dữ liệu công cụ với entity.
+The Software Catalog provides stable identifiers for Components, APIs, Systems, Resources, Groups, and Users. Integrations should use metadata or annotations to bind tool data to entities.
 
-Ví dụ một Component:
+Example Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -93,7 +93,7 @@ metadata:
   name: payments-api
   namespace: default
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: API for payment transaction processing
   annotations:
     github.com/project-slug: acme/payments-api
     sonarqube.org/project-key: payments-platform/payments-api
@@ -104,35 +104,35 @@ spec:
   system: system:default/payments-platform
 ~~~
 
-Mỗi annotation phải theo đúng hợp đồng của plugin. Không tự đặt tên annotation theo suy đoán vì plugin chỉ đọc key mà nó được thiết kế để hỗ trợ.
+Each annotation must follow the plugin's exact contract. Do not guess annotation names because plugins only read the specific keys they were built to support.
 
-### 3.2. Frontend và backend có trách nhiệm khác nhau
+### 3.2. Frontend and Backend Have Distinct Responsibilities
 
-Frontend plugin hiển thị card, tab, page hoặc dashboard. Backend plugin có thể giữ credential, gọi API công cụ và chuẩn hóa dữ liệu. Một số tích hợp dùng OAuth/SCM auth của người dùng ngay trên frontend; số khác dùng service credential phía backend.
+Frontend plugins render cards, tabs, pages, or dashboards. Backend plugins can hold credentials, call tool APIs, and normalize data. Some integrations use the user's OAuth/SCM auth directly from the frontend; others use backend service credentials.
 
-Không chuyển token backend vào Catalog annotation, query string, frontend bundle hoặc source code. Annotation chỉ nên chứa identifier không nhạy cảm như project key, repository slug hoặc resource ID.
+Never pass backend tokens into Catalog annotations, query strings, frontend bundles, or source code. Annotations should only hold non-sensitive identifiers such as project keys, repository slugs, or resource IDs.
 
-## 4. Tích hợp chất lượng mã với SonarQube
+## 4. Integrating Code Quality with SonarQube
 
-SonarQube và SonarCloud phân tích mã nguồn, sau đó cung cấp số liệu như bugs, vulnerabilities, code smells, coverage và technical debt. Backstage SonarQube plugin hiển thị code statistics của project liên kết với Component.
+SonarQube and SonarCloud analyze source code and report metrics such as bugs, vulnerabilities, code smells, coverage, and technical debt. The Backstage SonarQube plugin displays code statistics for the project linked to a Component.
 
-Trong community plugin hiện hành, các package thường dùng là:
+In the current community plugin, common packages are:
 
-- @backstage-community/plugin-sonarqube: frontend UI.
-- @backstage-community/plugin-sonarqube-react: helpers và entity predicates.
-- @backstage-community/plugin-sonarqube-backend: backend API integration.
+- `@backstage-community/plugin-sonarqube`: frontend UI.
+- `@backstage-community/plugin-sonarqube-react`: helpers and entity predicates.
+- `@backstage-community/plugin-sonarqube-backend`: backend API integration.
 
-Đây là plugin cộng đồng. Hãy xác minh phiên bản package và hướng dẫn tương thích với Backstage release của ứng dụng.
+This is a community plugin. Verify package versions and compatibility guidance against your app's Backstage release.
 
-### 4.1. Cài frontend packages
+### 4.1. Installing Frontend Packages
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ~~~bash
 yarn --cwd packages/app add @backstage-community/plugin-sonarqube @backstage-community/plugin-sonarqube-react
 ~~~
 
-Plugin có thể cung cấp EntitySonarQubeCard để hiển thị trên trang Component. Ví dụ với EntityPage kiểu legacy:
+The plugin provides `EntitySonarQubeCard` for Component pages. Example with a legacy `EntityPage`:
 
 ~~~tsx
 import { EntitySonarQubeCard } from '@backstage-community/plugin-sonarqube';
@@ -155,15 +155,15 @@ const overviewContent = (
 );
 ~~~
 
-EntitySwitch chỉ hiển thị card khi entity có dữ liệu/annotation mà plugin cần. Điều này giúp các Component không được phân tích SonarQube không xuất hiện một card trống.
+`EntitySwitch` renders the card only when the entity has the data/annotation the plugin requires. This prevents Components not analyzed by SonarQube from displaying an empty card.
 
-### 4.2. Cài và đăng ký backend module
+### 4.2. Installing and Registering the Backend Module
 
 ~~~bash
 yarn --cwd packages/backend add @backstage-community/plugin-sonarqube-backend
 ~~~
 
-Với backend system mới:
+With the new backend system:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -175,11 +175,11 @@ backend.add(import('@backstage-community/plugin-sonarqube-backend'));
 backend.start();
 ~~~
 
-Nếu backend đang dùng hệ thống cũ, hãy làm theo hướng dẫn backend của đúng package version. Không trộn cách đăng ký module mới với cấu hình plugin legacy.
+If your backend still uses the legacy system, follow the backend instructions for your exact package version. Do not mix new backend module registration with legacy plugin setup.
 
-### 4.3. Cấu hình SonarQube instance
+### 4.3. Configuring SonarQube Instances
 
-Ví dụ cấu hình một instance:
+Example single-instance configuration:
 
 ~~~yaml
 sonarqube:
@@ -188,11 +188,11 @@ sonarqube:
   authType: Bearer
 ~~~
 
-Backend module hỗ trợ authType Basic hoặc Bearer; tài liệu plugin ghi Basic là mặc định, vì vậy hãy khai báo rõ Bearer nếu token của instance yêu cầu.
+The backend module supports `Basic` or `Bearer` `authType`; plugin docs note `Basic` is the default, so explicitly set `Bearer` if your instance's token requires it.
 
-Token nên được lưu trong secret manager hoặc biến môi trường của backend. Không đặt API key trong catalog-info.yaml hoặc frontend config.
+Tokens should be stored in a secret manager or backend environment variables. Never put API keys in `catalog-info.yaml` or frontend config.
 
-Nếu dùng nhiều instance, có thể cấu hình danh sách instances có tên:
+For multiple instances, you can configure a named `instances` list:
 
 ~~~yaml
 sonarqube:
@@ -207,11 +207,11 @@ sonarqube:
       authType: Bearer
 ~~~
 
-Tên instance trong annotation sẽ giúp chọn đúng cấu hình.
+The instance name in the annotation selects the corresponding configuration.
 
-### 4.4. Liên kết Component với project key
+### 4.4. Linking a Component with a Project Key
 
-Thêm annotation vào catalog-info.yaml của repository:
+Add the annotation to the repository's `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -226,9 +226,9 @@ spec:
   owner: group:default/payments
 ~~~
 
-Giá trị phải là project key của SonarQube/SonarCloud, không phải tên hiển thị của project.
+The value must be the SonarQube/SonarCloud project key, not the project's display name.
 
-Nếu dùng nhiều instance:
+When using multiple instances:
 
 ~~~yaml
 metadata:
@@ -236,46 +236,46 @@ metadata:
     sonarqube.org/project-key: cloud/payments-api
 ~~~
 
-Trong ví dụ này, cloud là instance name và payments-api là project key. Phần instance prefix có thể bỏ qua để dùng instance mặc định.
+In this example, `cloud` is the instance name and `payments-api` is the project key. The instance prefix can be omitted to use the default instance.
 
-### 4.5. Đọc số liệu theo đúng ngữ cảnh
+### 4.5. Interpreting Metrics in Context
 
-SonarQube card có thể hiển thị quality metrics và technical debt. Technical debt được trình bày dưới dạng thời lượng; nếu instance dùng số giờ làm việc trong ngày khác mặc định, cần đồng bộ cấu hình hiển thị để số liệu không lệch với SonarQube.
+The SonarQube card displays quality metrics and technical debt. Technical debt is shown as a duration; if your instance uses a non-default number of working hours per day, align display configuration so numbers match SonarQube.
 
-Không diễn giải một metric đơn lẻ thành kết luận toàn diện về chất lượng. Ví dụ coverage cao không đồng nghĩa code không có bug; số code smells thấp không chứng minh hệ thống đáp ứng mọi yêu cầu vận hành.
+Never interpret a single metric as a complete measure of software quality. High coverage does not guarantee bug-free code, and low code smells do not prove a system meets operational requirements.
 
-Một quality gate thất bại nên dẫn tới việc xem chi tiết trong SonarQube và tạo công việc remediation có owner, deadline và mức ưu tiên.
+A failing quality gate should prompt inspecting details in SonarQube and creating remediation work with an owner, deadline, and priority.
 
-## 5. Tích hợp phát hiện bảo mật với Security Insights
+## 5. Integrating Security Findings with Security Insights
 
-Security Insights của Roadie đưa GitHub security findings vào trang Component, gồm code scanning alerts và Dependabot alerts. Plugin hỗ trợ bảng cảnh báo, tìm kiếm/lọc, severity và liên kết về GitHub để xử lý chi tiết.
+Roadie's Security Insights brings GitHub security findings onto the Component page, including code scanning alerts and Dependabot alerts. The plugin provides alert tables, search/filtering, severity levels, and links back to GitHub for detailed triage.
 
-Package hiện hành trong hướng dẫn Roadie:
+Current package in Roadie's documentation:
 
 ~~~bash
 yarn --cwd packages/app add @roadiehq/backstage-plugin-security-insights
 ~~~
 
-Plugin này dùng GitHub sign-in và SCM auth của Backstage để gọi dữ liệu theo phiên người dùng.
+This plugin relies on GitHub sign-in and Backstage SCM auth to fetch data using the user's session.
 
-### 5.1. Cấu hình SCM authentication
+### 5.1. Configuring SCM Authentication
 
-Trong app APIs:
+In app APIs:
 
 ~~~ts
 import { ScmAuth } from '@backstage/integration-react';
 
 export const apis = [
-  // Các API factory hiện có của ứng dụng
+  // Existing app API factories
   ScmAuth.createDefaultApiFactory(),
 ];
 ~~~
 
-Ứng dụng cần bật GitHub auth provider và cho phép người dùng đăng nhập bằng danh tính có quyền xem repository/security alerts tương ứng.
+The app must enable the GitHub auth provider and allow users to sign in with an identity authorized to view the repository's security alerts.
 
-### 5.2. Thêm tab Security Insights và Dependabot
+### 5.2. Adding Security Insights and Dependabot Tabs
 
-Với EntityPage kiểu legacy, có thể thêm nội dung plugin vào EntityLayout:
+With a legacy `EntityPage`, add the plugin content inside `EntityLayout`:
 
 ~~~tsx
 import {
@@ -301,41 +301,41 @@ import {
 </EntityLayout.Route>
 ~~~
 
-Guard isSecurityInsightsAvailable giúp ẩn tab nếu entity chưa có thông tin repository phù hợp. Plugin sử dụng repository location từ entity; entity được ingest từ GitHub thường có managed-by location annotation do Catalog tạo.
+The `isSecurityInsightsAvailable` guard hides the tabs if the entity lacks repository information. The plugin uses the repository location from the entity; entities ingested from GitHub usually carry the Catalog-generated managed-by location annotation.
 
-### 5.3. Điều kiện dữ liệu và license
+### 5.3. Data Prerequisites and Licensing
 
-Security Insights gọi GitHub Security API. Code scanning cần tính năng GitHub Advanced Security được bật cho repository. Theo hướng dẫn plugin, code scanning cho repository private cần license Advanced Security phù hợp; không giả định chỉ cần cài Backstage plugin là có toàn bộ dữ liệu.
+Security Insights calls the GitHub Security API. Code scanning requires GitHub Advanced Security to be enabled on the repository. Per plugin documentation, code scanning on private repositories requires an appropriate Advanced Security license; do not assume installing the Backstage plugin alone provides all data.
 
-Nếu tổ chức chỉ muốn hiển thị Dependabot, cần xác minh phần đó được cấu hình và cấp quyền riêng. Các tab có thể được bật/ẩn theo nhu cầu và khả năng của GitHub organization.
+If an organization only wants to display Dependabot alerts, verify that Dependabot is configured and authorized separately. Tabs can be enabled or hidden based on organizational needs and GitHub organization capabilities.
 
-### 5.4. Phân biệt service token và user token
+### 5.4. Distinguishing Service Tokens from User Tokens
 
-Security Insights sử dụng GitHub sign-in của người dùng. Đây là mô hình khác với SonarQube backend dùng API key của service account.
+Security Insights uses the user's GitHub sign-in. This differs from the SonarQube backend model that uses a service account API key.
 
-Ưu điểm là dữ liệu được đọc theo quyền của người đang đăng nhập. Nhược điểm là người dùng cần quyền GitHub tương ứng và dữ liệu có thể khác nhau giữa hai user.
+The advantage is that data is fetched according to the logged-in user's permissions. The trade-off is that users need corresponding GitHub access and two users may see different data.
 
-Không tự thay mô hình này bằng token quản trị dùng chung nếu plugin không được thiết kế cho cách đó. Việc dùng token quá rộng có thể khiến người dùng nhìn thấy thông tin mà họ không được phép xem trực tiếp trên GitHub.
+Do not swap this model for a shared admin token if the plugin was not designed for it. Using an overly broad token could expose security findings to users who are not authorized to view them directly on GitHub.
 
-### 5.5. Các lựa chọn bảo mật khác
+### 5.5. Other Security Options
 
-Tùy hệ thống đang dùng, Plugin Directory còn có các tích hợp như Snyk, Dependency-Track, Sysdig, Wiz hoặc Advanced Cluster Security. Chọn một nguồn phù hợp với quy trình AppSec hiện có và tránh đưa cùng một finding từ nhiều scanner vào một màn hình mà không có cách phân biệt nguồn, trạng thái và mức độ ưu tiên.
+Depending on your tooling, the Plugin Directory also lists integrations such as Snyk, Dependency-Track, Sysdig, Wiz, or Advanced Cluster Security. Pick one source aligned with your existing AppSec workflow and avoid dumping findings from multiple scanners into one view without distinguishing source, status, and priority.
 
-Một vulnerability có thể xuất hiện ở dependency scanner, container scanner và code scanner. Hãy giữ ID/source link của finding để owner biết nơi xử lý và tránh đếm trùng.
+A single vulnerability can appear across a dependency scanner, container scanner, and code scanner. Preserve finding IDs and source links so owners know where to remediate and avoid double counting.
 
-## 6. Tích hợp chi phí với Cost Insights
+## 6. Integrating Cost Visibility with Cost Insights
 
-Cost Insights giúp developer xem chi phí cloud theo ngữ cảnh team và Catalog entities, theo dõi trend, so sánh với business metrics và nhận khuyến nghị tiết kiệm.
+Cost Insights helps developers view cloud spending in the context of teams and Catalog entities, track trends, compare spend against business metrics, and receive cost-saving recommendations.
 
-Package hiện hành trong Backstage Community Plugins:
+Current package in Backstage Community Plugins:
 
 ~~~bash
 yarn --cwd packages/app add @backstage-community/plugin-cost-insights
 ~~~
 
-Khác với SonarQube và Security Insights, Cost Insights yêu cầu tổ chức cung cấp dữ liệu qua một client triển khai interface CostInsightsApi. Chỉ cài frontend package không tự động kết nối AWS, Azure, GCP hoặc hệ thống billing.
+Unlike SonarQube and Security Insights, Cost Insights requires your organization to supply data through a client implementing the `CostInsightsApi` interface. Installing the frontend package alone does not automatically connect AWS, Azure, GCP, or any billing system.
 
-### 6.1. Kiến trúc dữ liệu chi phí
+### 6.1. Cost Data Architecture
 
 ~~~mermaid
 flowchart LR
@@ -343,28 +343,28 @@ flowchart LR
     ETL --> MAP["Map project/resource<br/>to Catalog Group or Entity"]
     MAP --> CLIENT["CostInsightsApi client"]
     CLIENT --> CI["Cost Insights UI"]
-    CI --> TEAM["Team xem trend và action items"]
+    CI --> TEAM["Team reviews trends and action items"]
 ~~~
 
-Nguồn billing có thể được xuất từ cloud provider, tổng hợp qua data warehouse hoặc cung cấp bởi FinOps platform. Cost Insights client chuyển dữ liệu đó thành mô hình mà UI hiểu.
+Billing data can be exported from cloud providers, aggregated in a data warehouse, or supplied by a FinOps platform. The Cost Insights client transforms that data into the model expected by the UI.
 
-### 6.2. Tạo CostInsightsApi client
+### 6.2. Creating a `CostInsightsApi` Client
 
-README của plugin yêu cầu tạo client implement CostInsightsApi. Có thể bắt đầu bằng ví dụ mock client để dựng UI, sau đó thay bằng adapter đọc dữ liệu billing thật.
+The plugin README requires creating a client implementing `CostInsightsApi`. You can start with a mock client example to stand up the UI, then replace it with an adapter reading real billing data.
 
 ~~~ts
 import { CostInsightsApi } from '@backstage-community/plugin-cost-insights';
 
 export class CompanyCostInsightsClient implements CostInsightsApi {
-  // Implement các method bắt buộc theo interface
-  // của phiên bản plugin đang được cài.
-  // Đọc dữ liệu từ billing API hoặc data warehouse.
+  // Implement the required methods per the interface
+  // of the installed plugin version.
+  // Fetch data from your billing API or data warehouse.
 }
 ~~~
 
-Không tự đoán tên method theo một phiên bản README cũ. Hãy mở type definition của package đã cài để triển khai đúng interface hiện tại.
+Do not guess method names from an older README version. Inspect the type definitions of the installed package to implement the exact current interface.
 
-Đăng ký client bằng API factory:
+Register the client using an API factory:
 
 ~~~ts
 import { createApiFactory } from '@backstage/core-plugin-api';
@@ -380,11 +380,11 @@ export const apis = [
 ];
 ~~~
 
-Trong client thực tế, cần xác định dữ liệu theo Group/owner và khoảng thời gian, chuẩn hóa currency, xử lý thiếu dữ liệu và không trả số liệu của một team cho người không có quyền.
+In a production client, scope data by Group/owner and time window, normalize currencies, handle missing data gracefully, and never return one team's spend to unauthorized viewers.
 
-### 6.3. Cấu hình Cost Insights
+### 6.3. Configuring Cost Insights
 
-Ví dụ:
+Example:
 
 ~~~yaml
 costInsights:
@@ -404,23 +404,23 @@ costInsights:
       name: Transactions
 ~~~
 
-engineerCost là cấu hình bắt buộc theo README hiện hành và biểu diễn chi phí trung bình hằng năm của một engineer, gồm benefits theo quy ước dữ liệu của tổ chức.
+`engineerCost` is required according to the current README and represents the average annual cost of an engineer, including benefits per your organization's data conventions.
 
-products và metrics là tùy chọn. Product key dùng camelCase; mỗi product cần tên hiển thị. Metric cho phép so sánh chi phí với business metric như daily active users hoặc số transaction.
+`products` and `metrics` are optional. Product keys use camelCase; each product requires a display name. Metrics allow comparing costs against business metrics such as daily active users or transaction volume.
 
-Không dùng số engineer cost mẫu như một con số tài chính thật. Finance/FinOps phải thống nhất currency, thời gian, overhead và cách phân bổ trước khi hiển thị dữ liệu.
+Never use the sample `engineerCost` number as real financial data. Finance/FinOps must agree on currency, timeframe, overhead, and allocation rules before publishing numbers.
 
-### 6.4. Hiển thị Cost Insights page
+### 6.4. Displaying the Cost Insights Page
 
-Với frontend system mới, plugin cung cấp page và nav extensions; nếu bật feature discovery, package có thể được tự động phát hiện theo cấu hình app.
+In the new frontend system, the plugin provides page and nav extensions; if feature discovery is enabled, the package can be discovered automatically per app configuration.
 
-Với app legacy, thêm CostInsightsPage vào route:
+In legacy apps, add `CostInsightsPage` to routes:
 
 ~~~tsx
 import { CostInsightsPage } from '@backstage-community/plugin-cost-insights';
 
 <FlatRoutes>
-  {/* Các route hiện có */}
+  {/* Existing routes */}
   <Route
     path="/cost-insights"
     element={<CostInsightsPage />}
@@ -428,60 +428,60 @@ import { CostInsightsPage } from '@backstage-community/plugin-cost-insights';
 </FlatRoutes>
 ~~~
 
-Đưa route vào navigation theo cấu trúc sidebar hiện tại. Đối với frontend system mới, kiểm tra extensions của plugin thay vì thêm route legacy vào app mới.
+Add the route to navigation matching your current sidebar structure. For the new frontend system, inspect the plugin's extensions rather than adding legacy routes into a new app.
 
-### 6.5. Action items và cảnh báo chi phí
+### 6.5. Action Items and Cost Alerts
 
-CostInsightsApi có thể trả về alerts hoặc recommendations thông qua getAlerts. Có thể dùng các alert có sẵn hoặc viết alert riêng cho chính sách công ty, chẳng hạn:
+`CostInsightsApi` can return alerts or recommendations via `getAlerts`. You can use built-in alerts or write custom alerts enforcing company policies, such as:
 
-- Chi phí project tăng mạnh so với 30 ngày trước.
-- Resource không có owner hoặc cost center.
-- Mức tiêu thụ tăng nhưng business metric không tăng tương ứng.
-- Một migration có khả năng giảm chi phí.
-- Dữ liệu billing chưa được gắn nhãn đầy đủ.
+- Project costs spiking compared to the prior 30 days.
+- Resources lacking an owner or cost center.
+- Usage rising without a corresponding increase in business metrics.
+- A migration offering potential cost savings.
+- Billing data with incomplete tagging.
 
-Alert cần có thời gian, nguồn, nhóm chịu trách nhiệm và hành động gợi ý. Tránh đưa ra kết luận tiết kiệm chi phí khi chưa xác định nguyên nhân và tác động tới reliability/performance.
+Alerts should include timeframe, source, responsible team, and suggested action. Avoid drawing cost-cutting conclusions before understanding root causes and impacts on reliability or performance.
 
-## 7. Cài plugin theo frontend system của Backstage
+## 7. Installing Plugins According to Backstage's Frontend System
 
-Backstage hiện có frontend system mới và các ứng dụng legacy. Cách cài plugin phụ thuộc app đang dùng.
+Backstage currently has the new frontend system alongside legacy apps. Plugin installation depends on which system your app uses.
 
-### 7.1. Frontend system mới
+### 7.1. New Frontend System
 
-Thông thường, frontend plugin được thêm vào dependencies của packages/app. Nếu app bật feature discovery bằng:
+Typically, frontend plugins are added to `packages/app` dependencies. If the app enables feature discovery via:
 
 ~~~yaml
 app:
   packages: all
 ~~~
 
-plugin tương thích sẽ được tự động phát hiện và cài đặt. Một số plugin bên thứ ba chưa hỗ trợ frontend system mới; khi đó cần kiểm tra hướng dẫn tương thích hoặc conversion utility trước khi sử dụng.
+compatible plugins are discovered and installed automatically. Some third-party plugins do not yet support the new frontend system; check compatibility guides or conversion utilities before using them.
 
-### 7.2. Frontend system legacy
+### 7.2. Legacy Frontend System
 
-Ứng dụng legacy thường cần:
+Legacy apps typically require:
 
-- Cài package vào packages/app.
-- Import plugin/API factory.
-- Thêm component vào EntityPage hoặc route.
-- Cập nhật navigation nếu plugin có page độc lập.
-- Kiểm tra route và card không trùng với extension khác.
+- Adding the package to `packages/app`.
+- Importing the plugin/API factory.
+- Adding components to `EntityPage` or routes.
+- Updating sidebar navigation if the plugin adds a standalone page.
+- Verifying routes and cards do not collide with other extensions.
 
-Không trộn cú pháp app.extensions của frontend system mới với EntityLayout.Route của app legacy trong cùng một cấu hình.
+Do not mix `app.extensions` syntax from the new frontend system with `EntityLayout.Route` from legacy apps in the same configuration.
 
-### 7.3. Backend plugin
+### 7.3. Backend Plugins
 
-Nếu plugin có backend package, cài package vào packages/backend và đăng ký module theo backend system hiện tại. Kiểm tra README của đúng package vì không phải mọi plugin đều cần backend riêng.
+If a plugin includes a backend package, add it to `packages/backend` and register the module according to your current backend system. Check the package's README because not every plugin needs a dedicated backend.
 
-Các giá trị như API key, base URL nội bộ, client credential và service account token phải ở backend config/secret store. Frontend chỉ nhận dữ liệu đã được backend cho phép trả về.
+Values such as API keys, internal base URLs, client credentials, and service account tokens must live in backend config/secret stores. The frontend should receive only data the backend authorizes it to return.
 
-## 8. Liên kết dữ liệu với Software Catalog
+## 8. Linking Data to the Software Catalog
 
-Một tích hợp hữu ích phải trả lời được "dữ liệu này thuộc Component nào?" Nếu không có mapping, developer phải tìm project trong công cụ gốc rồi tự đối chiếu với Catalog.
+A useful integration must answer: "Which Component does this data belong to?" Without mapping, developers have to locate projects in the source tool and cross-reference the Catalog manually.
 
-### 8.1. Dùng annotation khi plugin yêu cầu
+### 8.1. Using Annotations When Required by Plugins
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -490,285 +490,285 @@ metadata:
     github.com/project-slug: acme/payments-api
 ~~~
 
-Project key và repository slug là identifier không bí mật. Không đặt token hoặc password trong annotation.
+Project keys and repository slugs are non-secret identifiers. Never store tokens or passwords in annotations.
 
-### 8.2. Dùng entity relation và owner
+### 8.2. Using Entity Relations and Owners
 
-Catalog entity có owner, system, domain và relation. Dữ liệu chi phí hoặc quality có thể được tổng hợp theo các nhóm này nếu adapter có mapping phù hợp.
+Catalog entities carry `owner`, `system`, `domain`, and relations. Cost or quality data can be aggregated along these dimensions if your adapter maintains proper mappings.
 
-Ví dụ:
+For example:
 
-- SonarQube project key map tới Component.
-- GitHub repository map tới Component qua source location hoặc project-slug annotation.
-- Cost center hoặc cloud project map tới Group/System/Component qua mapping table trong FinOps client.
+- SonarQube project keys map to Components.
+- GitHub repositories map to Components via source location or `project-slug` annotation.
+- Cost centers or cloud projects map to Groups/Systems/Components via a mapping table in the FinOps client.
 
-Đừng suy luận owner từ tên repository nếu có thể lấy từ Catalog. Catalog là nơi quản lý ownership; công cụ bên ngoài là nơi quản lý finding/metrics.
+Do not guess owners from repository names when they are available in the Catalog. The Catalog manages ownership; external tools manage findings and metrics.
 
-### 8.3. Xử lý Component chưa có mapping
+### 8.3. Handling Unmapped Components
 
-Nếu plugin không tìm được project key hoặc repository:
+If a plugin cannot find a project key or repository:
 
-- Hiển thị trạng thái thiếu annotation/mapping.
-- Hướng dẫn owner bổ sung identifier.
-- Không gán dữ liệu của project gần giống theo tên.
-- Theo dõi tỷ lệ Component chưa liên kết để cải thiện onboarding.
+- Display a clear missing-annotation/mapping state.
+- Guide the owner to add the identifier.
+- Never attach data from a similarly named project by guessing.
+- Track the rate of unlinked Components to improve onboarding.
 
-Một mapping sai nguy hiểm hơn một mapping còn thiếu vì nó có thể hiển thị vulnerability hoặc chi phí của service khác.
+An incorrect mapping is worse than a missing mapping because it can display another service's vulnerabilities or costs.
 
-## 9. Quản lý credential và quyền truy cập
+## 9. Managing Credentials and Access Control
 
-Các tích hợp chất lượng, bảo mật và chi phí thường chứa dữ liệu nội bộ. Hãy thiết kế quyền truy cập ngay từ đầu.
+Quality, security, and cost integrations often expose sensitive internal data. Design access controls from the outset.
 
-### 9.1. Credential tối thiểu
+### 9.1. Least-Privilege Credentials
 
-| Tích hợp | Credential thường dùng | Nguyên tắc |
+| Integration | Typical credential | Principle |
 | --- | --- | --- |
-| SonarQube backend | API token của service account | Chỉ quyền đọc project metrics cần thiết |
-| Security Insights | GitHub OAuth/SCM auth của user | Dữ liệu tuân theo quyền GitHub của người đăng nhập |
-| Cost Insights | Backend billing adapter/API credential | Chỉ đọc dữ liệu cost được phép; phân quyền theo team/cost center |
+| SonarQube backend | Service account API token | Read-only access to required project metrics |
+| Security Insights | User's GitHub OAuth/SCM auth | Data follows the signed-in user's GitHub permissions |
+| Cost Insights | Backend billing adapter/API credential | Read only authorized cost data; scope by team/cost center |
 
-Không dùng token quản trị chung nếu plugin chỉ cần quyền đọc. Không đưa credential vào frontend bundle, catalog-info.yaml, Scaffolder output hoặc log.
+Never use a broad admin token when a plugin only needs read access. Never put credentials into frontend bundles, `catalog-info.yaml`, Scaffolder outputs, or logs.
 
-### 9.2. Không dựa vào việc ẩn tab để bảo mật dữ liệu
+### 9.2. Do Not Rely on Hiding Tabs to Secure Data
 
-Ẩn entity tab chỉ là hành vi giao diện. Nếu backend endpoint vẫn trả dữ liệu cho mọi user, dữ liệu vẫn có thể bị truy cập trực tiếp.
+Hiding an entity tab is purely a UI behavior. If the backend endpoint still serves data to any caller, the data remains directly accessible.
 
-Cần kiểm tra:
+Verify:
 
-- Backend endpoint có xác thực không?
-- Có permission policy hoặc authorization phù hợp không?
-- Client có lọc dữ liệu theo user/group không?
-- Service token có thể đọc dữ liệu rộng hơn quyền của người dùng không?
-- Search index hoặc cache có lưu nội dung nhạy cảm không?
-- Error message có chứa token hoặc URL có credential không?
+- Is the backend endpoint authenticated?
+- Is there an appropriate permission policy or authorization check?
+- Does the client filter data by user/group?
+- Could a service token read data broader than the user's own permissions?
+- Do search indexes or caches store sensitive content?
+- Do error messages leak tokens or URLs containing credentials?
 
-### 9.3. Cost data cần phân quyền riêng
+### 9.3. Cost Data Requires Dedicated Authorization
 
-Cloud cost thường là dữ liệu nhạy cảm với tài chính và chiến lược. Có thể chỉ cho Group owner xem chi phí của team, còn Platform/FinOps xem toàn bộ tổ chức.
+Cloud spending is often financially and strategically sensitive. You may restrict Group owners to their own team's spend while allowing Platform/FinOps to view organization-wide data.
 
-CostInsightsApi client cần áp dụng access control ở backend/data source nếu dữ liệu được truy cập qua server. Nếu client gọi API từ frontend, cần xác minh API nguồn đã thực hiện authorization cho user hiện tại.
+The `CostInsightsApi` client should enforce access control on the backend/data source when accessed through a server. If the client calls an API from the frontend, verify the upstream API enforces authorization for the current user.
 
-## 10. Đưa kết quả tích hợp vào quy trình hành động
+## 10. Turning Integration Findings into Actionable Workflows
 
-Một widget chỉ hiển thị số liệu không tự cải thiện chất lượng phần mềm. Cần kết nối kết quả với owner và workflow.
+A widget that merely displays numbers does not improve software quality on its own. Connect findings to owners and workflows.
 
-| Kết quả | Hành động gợi ý | Chủ sở hữu |
+| Finding | Suggested action | Owner |
 | --- | --- | --- |
-| SonarQube quality gate fail | Mở project report, tạo remediation issue, theo dõi quality gate | Component owner |
-| Code scanning alert critical | Xác minh finding, đánh giá exploitability và tạo security fix | Service owner / AppSec |
-| Dependabot update cần xử lý | Review dependency update và chạy test | Repository owner |
-| Cost tăng bất thường | Phân tích resource, traffic và billing labels | Service owner / FinOps |
-| Cost allocation thiếu owner | Bổ sung tag/cost center và Catalog mapping | Platform / Finance |
-| Dữ liệu cũ hoặc không đồng bộ | Kiểm tra connector, token và lịch ingest | Integration owner |
+| SonarQube quality gate failure | Open project report, create remediation issue, track quality gate | Component owner |
+| Critical code scanning alert | Triage finding, assess exploitability, and ship security fix | Service owner / AppSec |
+| Pending Dependabot update | Review dependency update and run tests | Repository owner |
+| Abnormal cost spike | Inspect resources, traffic, and billing labels | Service owner / FinOps |
+| Cost allocation missing owner | Add tags/cost center and Catalog mapping | Platform / Finance |
+| Stale or out-of-sync data | Check connector, token, and ingestion schedule | Integration owner |
 
-Nếu có Scaffolder actions hoặc issue-management plugin, có thể mở remediation task từ finding. Nhưng phải kiểm tra quyền và xác nhận hành động trước khi tự động sửa repository, dependency hoặc hạ tầng.
+If Scaffolder actions or an issue-management plugin are available, you can launch remediation tasks from findings. Always enforce permissions and confirmation before automating edits to repositories, dependencies, or infrastructure.
 
-## 11. Kiểm thử tích hợp trước production
+## 11. Testing Integrations Before Production
 
-### 11.1. Kiểm thử kết nối
+### 11.1. Connectivity Testing
 
-- Backend truy cập được host nguồn.
-- TLS certificate hợp lệ.
-- Token có quyền đọc cần thiết.
-- API response phù hợp schema mong đợi.
-- Rate limit và timeout được xử lý.
-- Không ghi token hoặc dữ liệu nhạy cảm vào log.
+- Backend reaches the source host.
+- TLS certificates are valid.
+- Token holds required read scopes.
+- API responses match expected schemas.
+- Rate limits and timeouts are handled cleanly.
+- Logs do not contain tokens or sensitive data.
 
-### 11.2. Kiểm thử entity mapping
+### 11.2. Entity Mapping Testing
 
-Tạo một Component sandbox có project key/repository mapping đã biết. So sánh dữ liệu hiển thị trong Backstage với công cụ gốc.
+Create a sandbox Component with a known project key/repository mapping. Compare data shown in Backstage against the source tool.
 
-Kiểm tra thêm trường hợp:
+Test edge cases as well:
 
-- Thiếu annotation.
-- Project key không tồn tại.
-- Repository đã archive.
-- Component được chuyển owner.
-- Hai entity vô tình dùng cùng identifier.
-- Entity có namespace khác default.
+- Missing annotation.
+- Nonexistent project key.
+- Archived repository.
+- Component transferred to a new owner.
+- Two entities accidentally sharing the same identifier.
+- Entity in a non-default namespace.
 
-### 11.3. Kiểm thử quyền
+### 11.3. Permission Testing
 
-Dùng ít nhất hai danh tính:
+Test with at least two identities:
 
-- User được phép xem project/finding/cost center.
-- User không được phép xem dữ liệu đó.
+- A user authorized to view the project/findings/cost center.
+- A user unauthorized to view that data.
 
-Xác minh API và UI đều tuân thủ quyền. Đừng chỉ kiểm tra bằng tài khoản administrator.
+Verify both API and UI enforce permissions. Never test solely with an administrator account.
 
-### 11.4. Kiểm thử độ mới dữ liệu
+### 11.4. Data Freshness Testing
 
-Hiển thị timestamp hoặc thời điểm cập nhật gần nhất nếu plugin hỗ trợ. So sánh với thời điểm dữ liệu được cập nhật ở công cụ gốc.
+Display timestamps or last-updated times if supported by the plugin. Compare against when data was updated in the source tool.
 
-Nếu dữ liệu được cache, ghi rõ cache TTL và cách refresh. Với Cost Insights, xác minh kỳ billing đã hoàn tất hay vẫn là số liệu tạm tính.
+If data is cached, document cache TTL and refresh mechanisms. For Cost Insights, clarify whether a billing period is finalized or still estimated.
 
-### 11.5. Kiểm thử lỗi và khả năng phục hồi
+### 11.5. Failure and Resilience Testing
 
-Thử các trường hợp:
+Test these scenarios:
 
-- Token hết hạn.
-- API nguồn trả 429 hoặc 5xx.
-- Project bị xóa hoặc đổi key.
-- Billing export chưa đến.
+- Expired token.
+- Source API returning 429 or 5xx.
+- Deleted or renamed project key.
+- Delayed billing export.
 - Backend plugin restart.
-- Frontend không tải được card.
-- Mapping Catalog bị thiếu.
+- Frontend failing to load a card.
+- Missing Catalog mapping.
 
-Tích hợp nên hiển thị lỗi có thể hiểu và có đường dẫn tới nguồn xử lý. Không làm toàn bộ trang Catalog thất bại chỉ vì một công cụ ngoài tạm ngừng.
+The integration should display clear error states and links to the source system when possible. Never allow an outage in one external tool to break the entire Catalog page.
 
-## 12. Vận hành và đo hiệu quả
+## 12. Operations and Measuring Effectiveness
 
-Theo dõi mỗi tích hợp bằng các chỉ số phù hợp:
+Track each integration with appropriate metrics:
 
-| Nhóm | Chỉ số vận hành |
+| Category | Operational metrics |
 | --- | --- |
-| Chất lượng | Tỷ lệ Component có SonarQube mapping, quality gate status, thời điểm phân tích gần nhất |
-| Bảo mật | Số finding theo severity, tuổi finding, tỷ lệ remediation, số repo chưa bật scanning |
-| Chi phí | Daily/monthly cost, allocation coverage, untagged spend, anomaly count |
-| Connector | API latency, error rate, token expiry, rate limit, cache age |
-| Catalog mapping | Entity thiếu annotation, mapping sai, owner chưa xác định |
+| Quality | Percentage of Components with SonarQube mapping, quality gate status, last analysis timestamp |
+| Security | Findings by severity, finding age, remediation rate, repositories missing scanning |
+| Cost | Daily/monthly spend, allocation coverage, untagged spend, anomaly count |
+| Connector | API latency, error rate, token expiry, rate limits, cache age |
+| Catalog mapping | Entities missing annotations, broken mappings, unresolved owners |
 
-Không biến số lượng cảnh báo thành mục tiêu duy nhất. Một team có nhiều finding được phát hiện có thể đang cải thiện coverage của scanner. Hãy theo dõi thêm thời gian xử lý, mức độ nghiêm trọng, tuổi finding và tỷ lệ false positive.
+Do not make raw alert counts the sole goal. A team discovering more findings may simply be improving scanner coverage. Also track time to remediate, severity distribution, finding age, and false-positive rates.
 
-### 12.1. Data freshness
+### 12.1. Data Freshness
 
-Chất lượng tích hợp phụ thuộc vào độ mới của dữ liệu:
+Integration usefulness depends on data freshness:
 
-- SonarQube metrics thay đổi sau lần analysis mới.
-- Security alerts thay đổi khi GitHub scan/dependency update hoàn tất.
-- Cost data có thể trễ do chu kỳ billing/export.
-- Catalog mapping thay đổi khi entity metadata được cập nhật.
+- SonarQube metrics change after a new analysis run.
+- Security alerts change when GitHub scans or dependency updates complete.
+- Cost data can lag due to billing/export cycles.
+- Catalog mappings update when entity metadata is revised.
 
-Nếu một widget hiển thị số liệu cũ, cần chỉ rõ lần cập nhật gần nhất để developer không nhầm dữ liệu stale với trạng thái hiện tại.
+If a widget displays older figures, clearly indicate the last updated timestamp so developers do not mistake stale data for current state.
 
-### 12.2. Nâng cấp plugin
+### 12.2. Upgrading Plugins
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Kiểm tra release notes và peer dependencies.
-2. Kiểm tra tương thích với phiên bản Backstage.
-3. Xác minh frontend system support.
-4. Kiểm tra thay đổi API, annotation và config schema.
-5. Chạy build/typecheck và integration tests.
-6. Thử trong môi trường staging.
-7. Có kế hoạch rollback nếu plugin làm lỗi EntityPage hoặc backend startup.
+1. Review release notes and peer dependencies.
+2. Verify compatibility with your Backstage version.
+3. Check frontend system support.
+4. Inspect API, annotation, and config schema changes.
+5. Run build/typecheck and integration tests.
+6. Validate in staging.
+7. Maintain a rollback plan in case a plugin breaks `EntityPage` or backend startup.
 
-Plugin cộng đồng có thể thay đổi package name, API hoặc trạng thái bảo trì. Ghi lại owner nội bộ chịu trách nhiệm theo dõi dependency.
+Community plugins may change package names, APIs, or maintenance status. Record an internal owner responsible for tracking dependencies.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| SonarQube card không xuất hiện | Thiếu project-key annotation hoặc plugin frontend chưa cài | Kiểm tra annotation và EntitySwitch predicate |
-| SonarQube trả 401/403 | API key sai hoặc thiếu quyền đọc | Kiểm tra backend secret, authType và service account |
-| SonarQube không tìm thấy project | Dùng project name thay project key | Lấy project key từ SonarQube project settings |
-| Sai SonarQube instance | Annotation thiếu hoặc sai instance prefix | Đối chiếu instance name với config |
-| Security Insights tab trống | Entity không map được GitHub repository hoặc user chưa đăng nhập | Kiểm tra source location, GitHub auth và quyền repo |
-| Không thấy code scanning alerts | GitHub Advanced Security chưa bật hoặc không đủ quyền/license | Kiểm tra repository security settings |
-| Dependabot không có dữ liệu | Không có alert hoặc quyền đọc dependency alerts thiếu | Kiểm tra GitHub repository và user permission |
-| Cost Insights không mở | Thiếu CostInsightsApi client hoặc route/extension chưa đăng ký | Kiểm tra API factory và frontend setup |
-| Cost Insights báo thiếu engineerCost | Cấu hình bắt buộc chưa có | Thêm engineerCost theo quy ước Finance |
-| Cost data không khớp team | Billing project chưa map đúng Catalog Group/Entity | Kiểm tra mapping table và owner |
-| Cost data cũ | Billing export hoặc ETL chưa hoàn tất | Kiểm tra ingestion timestamp và lịch cập nhật |
-| Plugin không tương thích frontend | Package chưa hỗ trợ frontend system hiện tại | Dùng hướng dẫn tương thích hoặc chọn plugin khác |
-| Backend không khởi động | Module/package/config sai | Kiểm tra dependency, backend registration và schema config |
-| Một user thấy dữ liệu user khác không thấy | Tích hợp dùng user-scoped auth hoặc policy khác nhau | Kiểm tra identity và quyền tại nguồn |
-| Trang Catalog tải chậm | Plugin gọi API đồng bộ hoặc không cache hợp lý | Kiểm tra latency, timeout và backend cache |
+| SonarQube card missing | Missing `project-key` annotation or frontend plugin not installed | Check annotation and `EntitySwitch` predicate |
+| SonarQube returns 401/403 | Wrong API key or missing read permissions | Check backend secret, `authType`, and service account |
+| SonarQube cannot find project | Project name used instead of project key | Copy project key from SonarQube project settings |
+| Wrong SonarQube instance | Missing or wrong instance prefix in annotation | Match instance name against config |
+| Security Insights tab empty | Entity cannot map to GitHub repo or user not signed in | Check source location, GitHub auth, and repo permissions |
+| No code scanning alerts visible | GitHub Advanced Security disabled or lacking permissions/license | Check repository security settings |
+| Dependabot shows no data | No alerts exist or missing permission to read dependency alerts | Check GitHub repository and user permissions |
+| Cost Insights fails to open | Missing `CostInsightsApi` client or route/extension unregistered | Check API factory and frontend setup |
+| Cost Insights reports missing `engineerCost` | Required config omitted | Add `engineerCost` per Finance conventions |
+| Cost data mismatches team | Billing project mapped to wrong Catalog Group/Entity | Check mapping table and owner |
+| Stale cost data | Billing export or ETL incomplete | Check ingestion timestamp and update schedule |
+| Plugin incompatible with frontend | Package does not support current frontend system | Follow compatibility guide or choose another plugin |
+| Backend fails to start | Bad module/package/config | Check dependencies, backend registration, and config schema |
+| One user sees data another cannot | Integration uses user-scoped auth or differing policies | Check identities and permissions at the source |
+| Catalog page loads slowly | Plugin makes synchronous API calls or lacks caching | Check latency, timeouts, and backend cache |
 
-### 13.1. Phân biệt lỗi mapping và lỗi nguồn
+### 13.1. Distinguishing Mapping Errors from Source Errors
 
-Nếu card không hiển thị, kiểm tra mapping trước:
+If a card fails to appear, verify mapping first:
 
-1. Entity có annotation/repository location cần thiết không?
-2. Identifier có đúng project/repository không?
-3. Entity kind có nằm trong predicate của card không?
-4. Backend/frontend plugin có được đăng ký không?
+1. Does the entity have the required annotation or repository location?
+2. Does the identifier match the exact project or repository?
+3. Is the entity kind included in the card's predicate?
+4. Are the backend and frontend plugins registered?
 
-Nếu mapping đúng, kiểm tra credential, endpoint, API quota và log. Không xoay token liên tục khi nguyên nhân thực tế là project key sai.
+If mapping is correct, inspect credentials, endpoints, API quotas, and logs. Do not repeatedly rotate tokens when the real cause is a wrong project key.
 
-### 13.2. Xử lý khi nguồn dữ liệu ngừng hoạt động
+### 13.2. Handling Source Outages
 
-Plugin bên ngoài không nên làm mất khả năng sử dụng Catalog. Dùng timeout, cache hoặc trạng thái lỗi phù hợp. Nếu card không thể tải, hiển thị thông báo và link tới hệ thống gốc khi có thể.
+External plugins must never render the Catalog unusable. Use timeouts, caching, or graceful error states. If a card cannot load, show a helpful message and a link to the source system when possible.
 
-Với dữ liệu security/cost, không hiển thị số liệu cũ như thể vừa được cập nhật. Hãy thể hiện timestamp hoặc trạng thái stale để owner biết cần xác minh.
+For security and cost data, never present stale numbers as freshly updated. Surface timestamps or a stale indicator so owners know to verify.
 
-## 14. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 14. Hands-On Exercise for DEVOPS_BACKSTAGE
 
-Team Platform muốn bổ sung ba loại thông tin cho Component payments-api:
+The Platform team wants to add three data views to Component `payments-api`:
 
-- Chất lượng mã từ SonarQube.
-- Vulnerability từ GitHub Security/Dependabot.
-- Chi phí cloud theo team Payments.
+- Code quality from SonarQube.
+- Vulnerabilities from GitHub Security/Dependabot.
+- Cloud costs for the Payments team.
 
-Hãy thiết kế và triển khai một tích hợp thử nghiệm:
+Design and implement a test integration:
 
-1. Chọn plugin cho từng nhu cầu và xác minh package còn được duy trì.
-2. Cài SonarQube frontend/backend packages và cấu hình instance staging.
-3. Thêm sonarqube.org/project-key vào Component descriptor.
-4. Cài Security Insights và bật GitHub SCM auth.
-5. Xác minh repository có code scanning/Dependabot data và user có quyền đọc.
-6. Tạo CostInsightsApi client dùng dữ liệu billing giả lập.
-7. Cấu hình engineerCost, products và metrics.
-8. Thêm các card/tab/page phù hợp với frontend system hiện tại.
-9. Kiểm tra hai Component: một có mapping hợp lệ và một thiếu mapping.
-10. Kiểm thử bằng user có quyền và user không có quyền.
-11. So sánh số liệu Backstage với hệ thống nguồn.
-12. Thêm timestamp và cách xử lý khi nguồn không truy cập được.
-13. Định nghĩa owner và hành động tiếp theo cho quality gate fail, critical vulnerability và cost anomaly.
+1. Select a plugin for each need and verify packages are actively maintained.
+2. Install SonarQube frontend/backend packages and configure a staging instance.
+3. Add `sonarqube.org/project-key` to the Component descriptor.
+4. Install Security Insights and enable GitHub SCM auth.
+5. Verify the repository has code scanning/Dependabot data and the user has read permission.
+6. Build a `CostInsightsApi` client using mock billing data.
+7. Configure `engineerCost`, `products`, and `metrics`.
+8. Wire the appropriate cards, tabs, and pages for your current frontend system.
+9. Test two Components: one with valid mappings and one missing mappings.
+10. Test using both an authorized user and an unauthorized user.
+11. Cross-check Backstage figures against the source systems.
+12. Add timestamps and error handling when sources are unreachable.
+13. Define owners and next steps for a failing quality gate, critical vulnerability, and cost anomaly.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- SonarQube project key là identifier, không phải project display name.
-- Security Insights sử dụng GitHub sign-in/SCM auth và quyền của người dùng.
-- GitHub code scanning phụ thuộc tính năng Advanced Security và cấu hình repository.
-- Cost Insights cần CostInsightsApi client; plugin không tự ingest mọi cloud billing source.
-- Catalog owner giúp xác định nhóm xử lý, không thay thế authorization ở công cụ gốc.
-- Thử nghiệm với dữ liệu staging/mock trước khi dùng token production.
+- The SonarQube project key is an identifier, not the project display name.
+- Security Insights relies on GitHub sign-in/SCM auth and the user's permissions.
+- GitHub code scanning depends on Advanced Security and repository settings.
+- Cost Insights requires a `CostInsightsApi` client; the plugin does not automatically ingest cloud billing sources.
+- Catalog owners identify remediation teams; they do not replace authorization in source tools.
+- Test with staging/mock data before using production tokens.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Có câu hỏi nghiệp vụ rõ ràng cho mỗi tích hợp.
-- [ ] Plugin được chọn tương thích phiên bản Backstage và frontend system.
-- [ ] Đã kiểm tra license, changelog, dependency và tình trạng bảo trì.
-- [ ] Có owner nội bộ chịu trách nhiệm cho plugin và connector.
-- [ ] Nguồn dữ liệu là source of truth đã được xác định.
-- [ ] Catalog annotation/identifier map đúng entity.
-- [ ] Credential có quyền tối thiểu và được lưu an toàn.
-- [ ] Không đưa token vào annotation, frontend bundle hoặc log.
-- [ ] Quyền xem dữ liệu tuân theo user/group policy.
-- [ ] Dữ liệu có timestamp hoặc chính sách freshness rõ ràng.
-- [ ] Có timeout, cache và xử lý lỗi nguồn.
-- [ ] Thiếu mapping được hiển thị rõ, không tự ghép theo tên gần giống.
-- [ ] Có kiểm thử bằng user có quyền và không có quyền.
-- [ ] Số liệu được đối chiếu với công cụ gốc.
-- [ ] Finding/cost anomaly có owner và hành động tiếp theo.
-- [ ] Có quy trình nâng cấp và rollback plugin.
-- [ ] Không để một plugin ngoài làm hỏng toàn bộ Catalog page.
+- [ ] Clear business question defined for every integration.
+- [ ] Selected plugins are compatible with your Backstage version and frontend system.
+- [ ] Licenses, changelogs, dependencies, and maintenance status reviewed.
+- [ ] Internal owner assigned for plugins and connectors.
+- [ ] Source-of-truth data system identified.
+- [ ] Catalog annotations/identifiers map accurately to entities.
+- [ ] Credentials have least-privilege access and are stored securely.
+- [ ] Tokens are never placed in annotations, frontend bundles, or logs.
+- [ ] Data visibility enforces user/group policies.
+- [ ] Data has timestamps or clear freshness policies.
+- [ ] Timeouts, caching, and source error handling implemented.
+- [ ] Missing mappings display clearly rather than fuzzy-matching similar names.
+- [ ] Tested with both authorized and unauthorized users.
+- [ ] Metrics cross-checked against source tools.
+- [ ] Findings and cost anomalies have assigned owners and follow-up actions.
+- [ ] Upgrade and rollback procedures documented for plugins.
+- [ ] External plugin failures cannot break the entire Catalog page.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Chỉ tích hợp chất lượng, bảo mật hoặc chi phí khi có câu hỏi nghiệp vụ và hành động tiếp theo rõ ràng.
-- Plugin Directory giúp khám phá lựa chọn, nhưng cần tự đánh giá bảo trì, license, bảo mật và khả năng tương thích.
-- SonarQube plugin liên kết Component qua sonarqube.org/project-key và có thể dùng backend API key.
-- Security Insights hiển thị GitHub code scanning/Dependabot findings và dùng SCM auth của người đăng nhập.
-- Code scanning cần GitHub Advanced Security được bật và quyền phù hợp.
-- Cost Insights cần CostInsightsApi client kết nối dữ liệu billing; engineerCost là cấu hình bắt buộc.
-- Annotation là identifier, không phải nơi lưu credential.
-- Catalog owner hỗ trợ ownership và routing remediation, không cấp quyền runtime.
-- Kiểm tra quyền dữ liệu ở backend/API, không chỉ ẩn tab trên frontend.
-- Luôn theo dõi mapping, data freshness, lỗi connector và owner của finding.
-- Tích hợp tốt phải giúp developer hiểu kết quả và biết bước tiếp theo.
+- Integrate code quality, security, or cost tools only when there is a clear business question and actionable workflow.
+- The Plugin Directory helps explore options, but you must evaluate maintenance, licensing, security, and compatibility.
+- The SonarQube plugin links Components via `sonarqube.org/project-key` and can use a backend API key.
+- Security Insights displays GitHub code scanning/Dependabot findings using the signed-in user's SCM auth.
+- Code scanning requires GitHub Advanced Security to be enabled along with appropriate permissions.
+- Cost Insights requires a `CostInsightsApi` client connected to billing data; `engineerCost` is a required setting.
+- Annotations are identifiers, not secret storage.
+- Catalog owners guide ownership and remediation routing, not runtime authorization.
+- Enforce data access at the backend/API level rather than merely hiding frontend tabs.
+- Continuously monitor mappings, data freshness, connector errors, and finding ownership.
+- A good integration helps developers understand results and know what step to take next.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Plugin Directory](https://backstage.io/plugins/) — khám phá plugin theo nhóm Code Quality, Security, FinOps và các lĩnh vực khác; lưu ý plugin cộng đồng cần được đánh giá riêng.
-2. [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/) — cài frontend plugin và feature discovery.
-3. [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/) — cách thêm plugin, kiểm tra feature discovery và cấu hình extension.
-4. [Backstage Community — SonarQube Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/sonarqube/plugins/sonarqube) — package frontend, EntitySonarQubeCard và annotation project key.
-5. [Backstage Community — SonarQube Backend](https://github.com/backstage/community-plugins/tree/main/workspaces/sonarqube/plugins/sonarqube-backend) — backend module, baseUrl, apiKey, authType và multi-instance config.
-6. [Backstage Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — annotation sonarqube.org/project-key.
-7. [Roadie — Security Insights Plugin](https://roadie.io/backstage/plugins/security-insights/) — GitHub code scanning, Dependabot, SCM auth và entity page setup.
-8. [Backstage Community — Cost Insights](https://github.com/backstage/community-plugins/tree/main/workspaces/cost-insights/plugins/cost-insights) — CostInsightsApi client, engineerCost, products, metrics, page và alerts.
-9. [Backstage Plugin Directory — Security and FinOps](https://backstage.io/plugins/) — các lựa chọn bảo mật và chi phí khác để đánh giá theo hệ thống nguồn.
-10. [GitHub — About code scanning](https://docs.github.com/en/code-security/code-scanning/introduction-to-code-scanning/about-code-scanning) — khái niệm và điều kiện sử dụng GitHub code scanning.
-11. [GitHub — About Dependabot alerts](https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts) — cảnh báo dependency vulnerability và cách xử lý.
+1. [Backstage — Plugin Directory](https://backstage.io/plugins/) — explore plugins across Code Quality, Security, FinOps, and other categories; note that community plugins require independent evaluation.
+2. [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/) — installing frontend plugins and feature discovery.
+3. [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/) — adding plugins, verifying feature discovery, and configuring extensions.
+4. [Backstage Community — SonarQube Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/sonarqube/plugins/sonarqube) — frontend package, `EntitySonarQubeCard`, and project key annotation.
+5. [Backstage Community — SonarQube Backend](https://github.com/backstage/community-plugins/tree/main/workspaces/sonarqube/plugins/sonarqube-backend) — backend module, `baseUrl`, `apiKey`, `authType`, and multi-instance config.
+6. [Backstage Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — `sonarqube.org/project-key` annotation.
+7. [Roadie — Security Insights Plugin](https://roadie.io/backstage/plugins/security-insights/) — GitHub code scanning, Dependabot, SCM auth, and entity page setup.
+8. [Backstage Community — Cost Insights](https://github.com/backstage/community-plugins/tree/main/workspaces/cost-insights/plugins/cost-insights) — `CostInsightsApi` client, `engineerCost`, `products`, `metrics`, page, and alerts.
+9. [Backstage Plugin Directory — Security and FinOps](https://backstage.io/plugins/) — additional security and cost options to evaluate by source system.
+10. [GitHub — About code scanning](https://docs.github.com/en/code-security/code-scanning/introduction-to-code-scanning/about-code-scanning) — concepts and prerequisites for GitHub code scanning.
+11. [GitHub — About Dependabot alerts](https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts) — dependency vulnerability alerts and remediation.

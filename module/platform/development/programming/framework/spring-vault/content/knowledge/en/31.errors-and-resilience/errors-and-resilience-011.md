@@ -1,94 +1,94 @@
-# Phân loại dữ liệu bắt buộc khi khởi động và dữ liệu có thể chờ
+# Classifying Startup-Required Data vs. Deferrable Data
 
-## 1. Vì sao phải phân loại trước khi tích hợp Vault?
+## 1. Why Classify Before Integrating Vault?
 
-Một ứng dụng Java dùng **Spring Vault** có thể cần đến nhiều loại dữ liệu từ HashiCorp Vault: khóa hoặc thông tin xác thực dịch vụ, cấu hình KV, thông tin kết nối database, dynamic credentials có lease, kết quả Transit encryption, chứng thư PKI và token dùng để truy cập Vault. Không phải dữ liệu nào cũng cần xuất hiện tại cùng một thời điểm.
+A Java application using **Spring Vault** may require several kinds of data from HashiCorp Vault: service keys or credentials, KV configurations, database connection details, dynamic credentials with leases, Transit encryption results, PKI certificates, and tokens for accessing Vault itself. Not every piece of data needs to be present at the exact same moment.
 
-Ví dụ, một dịch vụ `orders-api` nhận lệnh có chữ ký HMAC **không được nhận lệnh** nếu chưa có khóa xác minh đúng môi trường. Nhưng việc gửi webhook thông báo phụ có thể tạm ngưng trong vài phút, ghi sự kiện vào outbox và gửi sau khi Vault hoạt động trở lại. Nếu áp cùng một chính sách cho cả hai, hệ thống hoặc khởi động bất chấp rủi ro bảo mật, hoặc ngừng mọi chức năng chỉ vì thành phần phụ đang gián đoạn.
+For example, an `orders-api` service accepting HMAC-signed orders **must not accept orders** without the right environment's verification key. Yet sending secondary notification webhooks can pause for a few minutes, persist events to an outbox, and deliver once Vault returns. Applying one blanket policy to both forces the system either to boot with security risks or to halt completely whenever an auxiliary component blips.
 
-Trong chương **Lỗi và khả năng phục hồi** của module **SPRING_VAULT**, bài này hướng dẫn phân loại dữ liệu và lựa chọn hành vi **fail-fast ở startup**, **nạp khi cần**, **giảm chức năng có kiểm soát**, **retry** và **readiness**. Các nguyên tắc áp dụng đồng thời khi sử dụng `VaultTemplate`/`VaultOperations`, Spring Cloud Vault Config Data, xác thực theo workload, KV secrets, token/lease, Transit, PKI, giám sát và kiểm thử tích hợp.
+Within the **Errors and Resilience** chapter of the **SPRING_VAULT** module, this lesson covers classifying data and choosing between **fail-fast startup**, **on-demand loading**, **controlled degradation**, **retries**, and **readiness**. These principles apply together across `VaultTemplate`/`VaultOperations`, Spring Cloud Vault Config Data, workload authentication, KV secrets, tokens/leases, Transit, PKI, monitoring, and integration testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định dữ liệu nào **bắt buộc trước khi ứng dụng nhận traffic**, dữ liệu nào **có thể nạp muộn** và dữ liệu nào **chỉ bắt buộc với một tính năng**.
-- Biểu diễn quyết định này thành một hợp đồng có owner, chính sách lỗi, TTL và mức sẵn sàng rõ ràng.
-- Tổ chức Spring Cloud Vault Config Data chỉ nạp những context cần cho khởi động; đọc dữ liệu còn lại khi cần qua Spring Vault.
-- Phân biệt lỗi Vault có thể retry với lỗi cấu hình, ACL hoặc dữ liệu không hợp lệ.
-- Quản lý readiness, fallback, cache, token và lease để tránh tiếp tục dùng thông tin đã hết hạn/thu hồi.
-- Viết ca kiểm thử chứng minh hành vi startup và degraded mode thực tế.
+- Identify which data is **mandatory before serving traffic**, which data can be **loaded lazily**, and which is **required only for a single feature**.
+- Express those decisions as a contract with clear ownership, failure policy, TTL, and availability tiers.
+- Configure Spring Cloud Vault Config Data to load only startup-required contexts, reading remaining data on demand via Spring Vault.
+- Distinguish retryable Vault errors from configuration, ACL, or invalid-data errors.
+- Manage readiness, fallbacks, caches, tokens, and leases to avoid continuing with expired or revoked data.
+- Write test cases proving actual startup and degraded-mode behavior.
 
-## 2. Quy tắc phân loại: dữ liệu đó đang bảo vệ điều gì?
+## 2. Classification Rule: What Does That Data Protect?
 
-Điểm bắt đầu là **hợp đồng nghiệp vụ và an toàn**, sau đó mới chọn thư viện. Không quyết định một secret có thể chờ chỉ dựa trên việc API trả về `404` hay `503`.
+Start from the **business and security contract**, then pick the library mechanism. Never decide whether a secret can wait based merely on whether an API returned `404` or `503`.
 
-| Nhóm | Câu hỏi quyết định | Hành vi đề nghị |
+| Group | Decision Question | Recommended Behavior |
 | --- | --- | --- |
-| **A — Bắt buộc để khởi động an toàn** | Thiếu hoặc sai dữ liệu, ứng dụng có thể xác thực sai, làm hỏng dữ liệu hoặc thực hiện nghiệp vụ cốt lõi không? | Nạp và kiểm tra trước khi **READY**; lỗi thì fail startup hoặc giữ readiness không chấp nhận traffic. |
-| **B — Bắt buộc cho một tính năng cụ thể** | Chỉ một endpoint/job cần dữ liệu, các chức năng khác vẫn hoạt động an toàn? | Cho ứng dụng khởi động; tính năng liên quan báo `UNAVAILABLE`/deferred, không lặng lẽ bỏ bước bảo mật. |
-| **C — Tùy chọn hoặc cải thiện chất lượng** | Thiếu dữ liệu có thể tạm tắt tính năng mà không vi phạm yêu cầu chính? | Lazy load hoặc nạp theo lịch; chuyển sang degraded mode được thiết kế, có metric và hướng khôi phục. |
+| **A — Required for safe startup** | If missing or invalid, could the app authenticate wrongly, corrupt data, or fail core business logic? | Load and validate before **READY**; fail startup or keep readiness unready on error. |
+| **B — Required for a specific feature** | Does only one endpoint/job need the data while other features remain safe? | Allow app startup; the affected feature reports `UNAVAILABLE`/deferred without silently skipping security checks. |
+| **C — Optional or quality-enhancing** | Can the feature pause cleanly when missing without breaching primary requirements? | Lazy-load or schedule refresh; enter a designed degraded mode with metrics and recovery. |
 
-Một dữ liệu có thể chuyển nhóm theo **vai trò triển khai**. Chứng thư mTLS dùng để xác thực máy chủ trên ingress chính là nhóm A nếu server phải phục vụ mTLS ngay khi nhận lưu lượng. Chứng thư để kết nối với hệ thống báo cáo phụ có thể thuộc nhóm B. Tương tự, database credentials là bắt buộc với service chỉ làm CRUD, nhưng một dịch vụ phục vụ API tra cứu cache độc lập có thể tạm hoãn kết nối database nếu đặc tả nghiệp vụ cho phép.
+One item can shift groups depending on **deployment role**. An mTLS certificate for server authentication on primary ingress belongs in Group A if the server must serve mTLS immediately upon accepting traffic. A certificate for calling a secondary reporting system can belong in Group B. Likewise, database credentials are mandatory for a CRUD-only service, whereas a service serving an independent cache-lookup API might defer database connections if business specifications allow.
 
-### 2.1. Ví dụ áp dụng cho Spring Vault
+### 2.1. Applying Classification to Spring Vault
 
-| Dữ liệu/khả năng | Phân loại ví dụ | Lý do và cách xử lý |
+| Data / Capability | Example Group | Rationale and Handling |
 | --- | --- | --- |
-| Vault URI, CA trust, workload identity dùng để tải Config Data bắt buộc | A | Không có thì không thể xác thực hoặc tin cậy Vault để lấy cấu hình quan trọng. |
-| Secret dùng xác minh chữ ký yêu cầu ghi đơn hàng | A | Thiếu khóa không được phép chuyển sang “bỏ qua xác minh”. |
-| Metadata role/key Transit phục vụ lệnh mã hóa bắt buộc | A hoặc B | Nếu mọi request cần mã hóa trước khi ghi, phải chặn đường ghi cho tới khi khả năng Transit sẵn sàng. |
-| Dynamic database credentials cho dịch vụ CRUD chính | A khi mở traffic; sau đó có vòng đời riêng | Khi hết lease cần rotate/renew hoặc từ chối giao dịch; không dùng credential hết hạn. |
-| Webhook token để gửi thông báo không làm thay đổi kết quả đặt hàng | C | Có thể giữ sự kiện trong outbox và gửi sau, nếu nghiệp vụ cho phép. |
-| KV cấu hình tính năng quảng bá tùy chọn | C | Tắt tính năng/giữ trạng thái mặc định được phê duyệt khi chưa có config. |
-| Chứng thư PKI cho kết nối tới hệ thống đối tác phụ | B | Chặn riêng luồng gọi đối tác; endpoint khác không chịu ảnh hưởng. |
-| Secret tạo theo từng request, ví dụ Transit encrypt/decrypt | Theo chức năng tại thời điểm request | Đây là **runtime operation**; không thể lấy trước và coi là cấu hình startup. |
+| Vault URI, CA trust, workload identity for mandatory Config Data | A | Without these, the app cannot authenticate or trust Vault to fetch critical config. |
+| Secret used to verify request signatures for order writes | A | Missing key must never fall back to "skip verification". |
+| Transit role/key metadata for mandatory write encryption | A or B | If every write must encrypt first, block the write path until Transit is ready. |
+| Dynamic database credentials for core CRUD service | A when opening traffic; independent lifecycle afterward | When lease expires, rotate/renew or reject transactions; never use expired credentials. |
+| Webhook token for non-blocking notifications that do not alter order outcome | C | Hold events in an outbox and send later if business logic permits. |
+| KV configuring an optional promotional feature | C | Disable feature or hold approved default state while config is absent. |
+| PKI certificate for calling a secondary partner system | B | Block only the partner call flow; other endpoints stay unaffected. |
+| Per-request operations such as Transit encrypt/decrypt | Per-request feature requirement | These are **runtime operations**; they cannot be pre-fetched as startup config. |
 
-**Nguyên tắc bất biến:** dữ liệu bảo vệ **xác thực, phân quyền, tính toàn vẹn hoặc mã hóa bắt buộc** không được tự động hạ cấp sang nhóm C chỉ để ứng dụng khởi động thành công.
+**Invariant rule:** data protecting **authentication, authorization, integrity, or mandatory encryption** must never be silently downgraded to Group C merely so the application starts cleanly.
 
-## 3. Lập một hợp đồng dữ liệu trước khi viết code
+## 3. Draft a Data Contract Before Writing Code
 
-Với mỗi đầu vào từ Vault, nên ghi lại những thuộc tính tối thiểu:
+For every Vault-sourced input, document at least these attributes:
 
-| Thuộc tính | Câu hỏi phải trả lời | Ví dụ |
+| Attribute | Question to Answer | Example |
 | --- | --- | --- |
-| **Tên/mục đích** | Dùng cho luồng nào? | `orders.auth.hmac-key` để kiểm tra chữ ký nhận đơn. |
-| **Nguồn/đường dẫn** | KV context hoặc engine endpoint nào? | `secret/orders-api/bootstrap`. |
-| **Nhóm** | A, B hay C? | A cho khóa xác minh; C cho webhook phụ. |
-| **Điểm kiểm tra** | Startup, trước READY hay tại lần dùng đầu? | Binding và validation trước khi nhận traffic. |
-| **Hành vi thiếu/lỗi** | Stop, refuse traffic, degrade, queue hay retry? | HMAC key thiếu → từ chối khởi động. |
-| **Quyền Vault** | Workload được `read`, `update` hay quyền nào? | KV v2: `read` tại `secret/data/orders-api/bootstrap`. |
-| **TTL/vòng đời** | Static KV, client token, lease hay cert? | KV cập nhật theo version; token có session TTL riêng. |
-| **Owner/giám sát** | Ai xử lý sự cố và đo bằng chỉ số nào? | Đội bảo mật; metric `startup_required_secret_failure`. |
+| **Name / Purpose** | Which flow uses it? | `orders.auth.hmac-key` for verifying incoming order signatures. |
+| **Source / Path** | Which KV context or engine endpoint? | `secret/orders-api/bootstrap`. |
+| **Group** | A, B, or C? | A for verification key; C for secondary webhook. |
+| **Check Point** | Startup, pre-READY, or first use? | Binding and validation before accepting traffic. |
+| **Missing / Failure Behavior** | Stop, refuse traffic, degrade, queue, or retry? | Missing HMAC key → refuse startup. |
+| **Vault Permission** | Does workload need `read`, `update`, or other capability? | KV v2: `read` on `secret/data/orders-api/bootstrap`. |
+| **TTL / Lifecycle** | Static KV, client token, lease, or cert? | KV updates by version; token has its own session TTL. |
+| **Owner / Monitoring** | Who handles incidents and which metric tracks it? | Security team; metric `startup_required_secret_failure`. |
 
-Hợp đồng làm rõ khác biệt giữa **khả năng nạp cấu hình** và **khả năng tiếp tục vận hành**. Ví dụ key KV đã được nạp từ lâu không có nghĩa một dynamic lease còn hiệu lực, hoặc Vault hiện còn khả năng mã hóa trên đường ghi.
+The contract clarifies the difference between **config-loading capability** and **ongoing operational capability**. A KV key loaded long ago does not mean a dynamic lease is still valid, nor that Vault can currently perform encryption on the write path.
 
-### 3.1. Ma trận quyết định nhanh
+### 3.1. Quick Decision Matrix
 
 ```mermaid
 flowchart TD
-    A["Một dữ liệu hoặc thao tác Vault"] --> B{"Thiếu nó có thể gây lỗi bảo mật, mất dữ liệu hoặc vi phạm nghiệp vụ cốt lõi?"}
-    B -->|Có| C["Nhóm A: bắt buộc trước khi READY"]
-    B -->|Không| D{"Chỉ tính năng riêng cần?"}
-    D -->|Có| E["Nhóm B: chặn tính năng đó khi thiếu"]
-    D -->|Không| F["Nhóm C: có thể chờ / giảm chức năng"]
-    C --> G["Kiểm tra cấu hình + xác thực + dữ liệu hợp lệ"]
-    E --> H["Nạp khi dùng, trả unavailable/deferred rõ ràng"]
-    F --> I["Nạp muộn, retry có giới hạn, quan sát"]
+    A["A Vault datum or operation"] --> B{"Can its absence cause security flaws, data loss, or core business breaches?"}
+    B -->|Yes| C["Group A: mandatory before READY"]
+    B -->|No| D{"Needed only by a specific feature?"}
+    D -->|Yes| E["Group B: block that feature when missing"]
+    D -->|No| F["Group C: deferrable / degradable"]
+    C --> G["Verify config + auth + valid data"]
+    E --> H["Load on demand, return explicit unavailable/deferred"]
+    F --> I["Lazy load, bounded retry, monitor"]
 ```
 
-**Một câu hỏi bổ sung:** nếu chuyển sang fallback, hệ thống có đang dùng khóa cũ đã bị thu hồi, chứng thư hết hạn hay dữ liệu nhạy cảm không còn được phép dùng? Nếu có, fallback đó không an toàn dù dữ liệu ban đầu thuộc nhóm B/C.
+**One extra check:** if falling back, would the system use an old revoked key, an expired certificate, or sensitive data no longer permitted for use? If yes, that fallback is unsafe even if the datum originally belonged to Group B or C.
 
-## 4. Khởi động với dữ liệu nhóm A: fail closed
+## 4. Startup with Group A Data: Fail Closed
 
-Dữ liệu nhóm A phải được lấy, xác thực định dạng và kiểm tra điều kiện sử dụng **trước khi ứng dụng được xem là phục vụ tốt**. Có hai cách thường dùng:
+Group A data must be fetched, format-validated, and verified for usability **before the application is considered healthy to serve**. Two common patterns exist:
 
-1. **Fail startup**: không thể tạo Spring context nếu dữ liệu bắt buộc không có hoặc không hợp lệ.
-2. **Khởi động tiến trình nhưng chưa READY**: dùng khi muốn process còn sống để quan sát/khắc phục, song ingress không gửi traffic cho đến khi điều kiện an toàn đạt. Cần lập cơ chế chuyển trạng thái rõ ràng; đừng mặc định Spring Boot tự biết mọi phụ thuộc bắt buộc.
+1. **Fail startup**: refuse to create the Spring context if mandatory data is missing or invalid.
+2. **Start process, stay unready (not READY)**: useful when keeping the process alive for inspection/remediation while ingress sends no traffic until safety conditions pass. Define state transitions explicitly; never assume Spring Boot automatically knows every mandatory dependency.
 
-Không nên chỉ kiểm tra một lần “Vault có phản hồi HTTP 200 hay không”. Cần xác minh **đúng secret, đúng môi trường, đúng format, đúng chính sách**. Ví dụ key HMAC không được rỗng và phải đáp ứng tiêu chuẩn về độ dài/chất lượng khóa của hệ thống; kết nối TLS phải xác minh CA/hostname; role Vault phải cấp quyền cần thiết.
+Do not merely check once whether "Vault returns HTTP 200". Verify **the right secret, right environment, right format, and right policy**. For instance, an HMAC key must be non-blank and meet system key-length/quality standards; TLS must verify CA/hostname; Vault roles must grant required permissions.
 
-### 4.1. Tách đường dẫn Config Data bắt buộc
+### 4.1. Separating Mandatory Config Data Paths
 
-Với Spring Boot hiện đại và starter `spring-cloud-starter-vault-config`, có thể dùng Config Data để nạp KV bắt buộc. Ví dụ này chọn **context cụ thể** để tránh tải nhầm dữ liệu tùy chọn khi startup.
+With modern Spring Boot and `spring-cloud-starter-vault-config`, Config Data can load mandatory KV values. This example selects a **specific context** to avoid pulling optional data accidentally at startup.
 
 ```yaml
 spring:
@@ -113,22 +113,22 @@ spring:
       fail-fast: true
 ```
 
-Ở đây `vault:///secret/orders-api/bootstrap` là **contextual Config Data location**; path cần điều chỉnh theo mount, tên ứng dụng và phiên bản Spring Cloud Vault đang chạy. Khi KV backend là v2, API vật lý sẽ sử dụng segment `data/`, nhưng không tự chèn `data/` vào tên mount hay location logic.
+Here `vault:///secret/orders-api/bootstrap` is a **contextual Config Data location**; adjust the path to match your mount, application name, and Spring Cloud Vault version. When the KV backend is v2, the physical API uses the `data/` segment—do not insert `data/` into the mount name or logical location manually.
 
-Nếu dự án dùng `spring.config.import: "vault://"` (default location), Spring Cloud Vault có thể nạp các secret backends/context đã được enable theo quy tắc của nó. Để phân biệt bắt buộc và tùy chọn, không nên gộp mọi đường dẫn vào default import rồi giả định một secret thiếu sẽ không ảnh hưởng khởi động. **Kiểm tra thứ tự context, profile và precedence** theo phiên bản thư viện đang dùng.
+If a project uses `spring.config.import: "vault://"` (the default location), Spring Cloud Vault loads enabled secret backends/contexts per its own rules. To keep mandatory and optional separated, avoid dumping every path into the default import assuming a missing secret will not affect startup. **Check context ordering, profiles, and precedence** for your library version.
 
-Cấu hình `fail-fast: true` hỗ trợ phát hiện lỗi kết nối hoặc truy xuất theo cơ chế của Spring Cloud Vault, nhưng **không thay thế validation nội dung**. Có tình huống thiếu context hoặc key trả về kết quả rỗng/không chứa field bắt buộc; ứng dụng phải tự kiểm tra giá trị cần dùng.
+Setting `fail-fast: true` helps surface connection or retrieval errors via Spring Cloud Vault's mechanism, yet **does not replace content validation**. A missing context or key can still yield empty results or omit required fields; the application must validate required values itself.
 
-### 4.2. Gắn dữ liệu KV bắt buộc vào bean có validation
+### 4.2. Binding Mandatory KV Data to a Validated Bean
 
-Giả sử Vault KV v2 tại `secret/orders-api/bootstrap` lưu hai thuộc tính (giá trị bên dưới chỉ là placeholder lab, không phải khóa thật):
+Assume Vault KV v2 at `secret/orders-api/bootstrap` stores two properties (the values below are lab placeholders, not real keys):
 
 ```properties
 orders.auth.hmac-key=LAB_ONLY_NOT_A_REAL_SECRET
 orders.auth.issuer=orders-api
 ```
 
-Cần có `spring-boot-starter-validation` để sử dụng `@NotBlank`. Ví dụ Spring Boot 3/Java 17+:
+`spring-boot-starter-validation` is required to use `@NotBlank`. Spring Boot 3 / Java 17+ example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -149,13 +149,13 @@ public record OrdersAuthProperties(
 }
 ```
 
-Ứng dụng đăng ký `@ConfigurationPropertiesScan` trên `@SpringBootApplication` hoặc `@EnableConfigurationProperties(OrdersAuthProperties.class)`. Khi binding thiếu key, validation ngăn tạo bean trong lúc khởi động. **`@NotBlank` chỉ kiểm tra hiện diện cơ bản**; ở production cần bổ sung validation thuật toán, độ dài khóa và quy tắc issuer. Không viết test khẳng định placeholder lab đủ mạnh cho HMAC thực tế.
+Register via `@ConfigurationPropertiesScan` on `@SpringBootApplication` or `@EnableConfigurationProperties(OrdersAuthProperties.class)`. When a key is missing during binding, validation prevents bean creation at startup. **`@NotBlank` checks only basic presence**; in production, add validation for algorithm, key length, and issuer rules. Never write tests asserting a lab placeholder is strong enough for real HMAC.
 
-Không log `Environment`, toàn bộ properties hoặc giá trị `hmacKey`. Dù record đã ẩn `toString()`, bí mật vẫn nằm trong bộ nhớ JVM và có thể xuất hiện qua dump, Actuator hoặc lỗi ứng dụng nếu các thành phần đó không được bảo vệ.
+Never log `Environment`, all properties, or `hmacKey`. Even with `toString()` redacted, secrets remain in JVM memory and can surface through heap dumps, Actuator, or application errors if those channels are left unprotected.
 
-### 4.3. KV v2 policy cho các loại dữ liệu
+### 4.3. KV v2 Policies Across Data Categories
 
-Giả sử Vault đã có KV v2 mount `secret/`, policy workload có thể tách quyền đọc context startup và context tùy chọn như sau:
+Assuming Vault has KV v2 mounted at `secret/`, workload policies can separate startup-context reads from optional-context reads:
 
 ```hcl
 path "secret/data/orders-api/bootstrap" {
@@ -167,21 +167,21 @@ path "secret/data/orders-api/integrations/webhook" {
 }
 ```
 
-Mỗi path chỉ nên cấp cho đúng service account/workload. Nếu dữ liệu nhóm C do service khác đọc, tách policy/identity riêng. Với KV v2, `secret/data/...` là path ACL cho thao tác đọc secret, còn `secret/metadata/...` có chức năng khác; không tự cấp quyền liệt kê toàn bộ metadata nếu không cần.
+Each path should be granted only to the matching service account/workload. If Group C data is read by a separate service, isolate its policy/identity. For KV v2, `secret/data/...` is the ACL path for reading secrets, while `secret/metadata/...` serves a different purpose; never grant broad metadata listing permissions unnecessarily.
 
-Nếu dữ liệu nhóm A cũng phụ thuộc **Transit** hoặc **PKI**, cần kiểm tra khả năng truy cập endpoint quan trọng bằng thao tác phù hợp và không tạo side effect không cần thiết. Ví dụ không nên cấp một chứng thư production hoặc tạo một token mới mỗi lần liveness probe chạy.
+If Group A data also depends on **Transit** or **PKI**, check reachability of critical endpoints via appropriate non-destructive operations without creating unwanted side effects. For instance, never issue a production certificate or mint a new token every time a liveness probe runs.
 
-## 5. Dữ liệu nhóm B/C: nạp muộn và suy giảm có kiểm soát
+## 5. Group B/C Data: Lazy Loading and Controlled Degradation
 
-Đối với webhook thông báo phụ, ứng dụng có thể nhận đơn hàng và lưu sự kiện để phát sau, trong khi việc lấy `webhook.token` từ Vault sẽ được thực hiện khi worker gửi thông báo. Điều này khác hẳn việc đọc secret trong constructor hoặc `@PostConstruct` của một bean bắt buộc: các lời gọi đó dễ biến dữ liệu tùy chọn thành **điều kiện startup**.
+For secondary notification webhooks, the application can accept orders and store an event for later delivery, while reading `webhook.token` from Vault only when the worker delivers notifications. This differs completely from reading secrets in a constructor or `@PostConstruct` of a mandatory bean, which accidentally turns optional data into a **startup prerequisite**.
 
-Một mô hình đúng là:
+A sound pattern:
 
-1. Không import context webhook vào Config Data bắt buộc.
-2. Khi worker cần webhook, đọc KV thông qua `VaultOperations`/`VaultKeyValueOperations` hoặc nguồn bí mật có cơ chế refresh riêng.
-3. Nếu thiếu/không dùng được token, ghi nhận **trạng thái deferred**, giữ sự kiện chưa gửi trong outbox, không giả vờ “đã gửi thành công”.
-4. Sau khoảng chờ có giới hạn hoặc khi khả năng Vault được khôi phục, nạp lại dữ liệu rồi tiếp tục từ outbox.
-5. Cấp giới hạn retry và chống gửi trùng bằng idempotency key nếu API webhook hỗ trợ.
+1. Do not import the webhook context into mandatory Config Data.
+2. When the worker needs the webhook, read KV via `VaultOperations`/`VaultKeyValueOperations` or a secret source with its own refresh mechanism.
+3. If the token is missing or unusable, record a **deferred state**, keep the unsent event in the outbox, and never pretend it was "sent successfully".
+4. After a bounded wait or once Vault capability recovers, reload the secret and resume from the outbox.
+5. Enforce retry limits and duplicate protection via idempotency keys if the webhook API supports them.
 
 ```mermaid
 sequenceDiagram
@@ -191,25 +191,25 @@ sequenceDiagram
     participant V as Vault KV
     participant Remote as Webhook endpoint
 
-    App->>Out: Lưu đơn hàng + sự kiện cần gửi
-    App-->>App: Trả kết quả đơn hàng hợp lệ
-    Worker->>V: Đọc token khi sẵn sàng gửi
-    alt Token hợp lệ
-        V-->>Worker: Token trong phạm vi được phép
-        Worker->>Remote: Gửi với idempotency key
-        Remote-->>Worker: Thành công
-        Worker->>Out: Đánh dấu đã gửi
-    else Token thiếu hoặc Vault tạm lỗi
-        V-->>Worker: Thiếu / không truy cập được
-        Worker->>Out: Giữ sự kiện PENDING, ghi metric
+    App->>Out: Save order + outbound event
+    App-->>App: Return valid order result
+    Worker->>V: Read token when ready to send
+    alt Valid token
+        V-->>Worker: Scoped token
+        Worker->>Remote: Send with idempotency key
+        Remote-->>Worker: Success
+        Worker->>Out: Mark sent
+    else Token missing or Vault transient error
+        V-->>Worker: Missing / unreachable
+        Worker->>Out: Keep event PENDING, emit metric
     end
 ```
 
-Không nên làm sai lệch kết quả nghiệp vụ: nếu gửi webhook là yêu cầu **bắt buộc** để giao dịch được coi là hoàn thành, nó thuộc nhóm A/B theo hợp đồng giao dịch, không thể âm thầm chuyển sang nhóm C.
+Never distort business outcomes: if sending the webhook is **mandatory** for a transaction to count as complete, it belongs in Group A/B per the transaction contract and must not be silently demoted to Group C.
 
-### 5.1. Ví dụ nạp KV v2 qua Spring Vault khi có nhu cầu
+### 5.1. Example: Loading KV v2 on Demand via Spring Vault
 
-Ví dụ Spring service nhận `VaultOperations` đã được cấu hình auth/TLS. `VaultKeyValueOperations` xử lý chi tiết `data/` của KV v2, tránh tự giải mã cấu trúc HTTP lồng nhau:
+Example Spring service injected with an auth/TLS-configured `VaultOperations`. `VaultKeyValueOperations` handles KV v2's `data/` layer, avoiding manual unwrapping of nested HTTP JSON:
 
 ```java
 import java.util.Optional;
@@ -228,7 +228,7 @@ public class OptionalWebhookSecretSource {
         this.kv = vault.opsForKeyValue("secret", KeyValueBackend.KV_2);
     }
 
-    // Chỉ gọi từ worker webhook hoặc đường đi riêng của tính năng.
+    // Call only from the webhook worker or dedicated feature path.
     public Optional<String> readTokenWhenNeeded() {
         VaultResponse response =
                 kv.get("orders-api/integrations/webhook");
@@ -246,57 +246,57 @@ public class OptionalWebhookSecretSource {
 }
 ```
 
-Service **không bắt lỗi kết nối Vault và trả `Optional.empty()` cho mọi ngoại lệ**, vì như vậy sẽ trộn lẫn trường hợp không có secret, token thiếu ACL, TLS bị lỗi và Vault timeout. Lớp điều phối webhook cần phân loại `VaultException`/lỗi HTTP/TLS/network của phiên bản client đang dùng, ghi cảnh báo phù hợp, áp timeout và trả kết quả `DEFERRED`. Với lỗi `403`/sai auth hoặc role, cần cảnh báo cấu hình/quyền và tránh retry liên tục; với `429`/timeout/`5xx`, có thể retry có giới hạn và backoff.
+This service **must not catch Vault connection errors and return `Optional.empty()` for every exception**, as that mixes missing secrets, missing ACLs, TLS errors, and Vault timeouts. The webhook coordinator must classify `VaultException`/HTTP/TLS/network errors for its client version, log appropriate warnings, enforce timeouts, and return `DEFERRED`. For `403`/auth/role errors, alert on config/permissions and avoid continuous retries; for `429`/timeout/`5xx`, apply bounded retries with backoff.
 
-Secret có thể được giữ trong cache **chỉ khi hợp đồng cho phép**. Cache phải có TTL giới hạn, quy tắc xóa khi lỗi/thu hồi, không ghi ra log/disk tùy tiện và phải xem xét việc Vault KV version thay đổi. Nếu mất Vault, việc sử dụng “last-known-good secret” vô thời hạn có thể vô hiệu hóa ý nghĩa của thao tác thu hồi. Đặc biệt **không tiếp tục dùng token hoặc chứng thư đã hết hạn**.
+Secrets may be cached **only if the contract allows**. Caches must have bounded TTLs, invalidation rules on errors/revocations, zero arbitrary logging/disk writes, and account for KV version changes. During a Vault outage, using a "last-known-good secret" indefinitely can defeat revocation. Most importantly, **never keep using expired tokens or certificates**.
 
-### 5.2. Kết quả trả về cho từng luồng
+### 5.2. Expected Responses per Flow
 
-Khi Vault chưa sẵn sàng, phân biệt rõ:
+When Vault is unavailable, distinguish clearly:
 
-| Luồng | Kết quả đúng | Kết quả nguy hiểm |
+| Flow | Safe Outcome | Dangerous Outcome |
 | --- | --- | --- |
-| API nhận đơn bắt buộc xác minh HMAC | Chưa có khóa thì không nhận lưu lượng; nếu mất khả năng xác minh ở runtime thì từ chối request. | Bỏ qua bước xác minh hoặc dùng khóa demo. |
-| Webhook thông báo phụ | Outbox giữ sự kiện, worker trạng thái `DEFERRED`, có retry và cảnh báo. | Trả “đã gửi” rồi bỏ mất sự kiện. |
-| API đọc báo cáo phụ | Trả lỗi riêng hoặc hiển thị dữ liệu cũ có nhãn thời gian theo chính sách. | Hiển thị dữ liệu cũ như dữ liệu thời gian thực. |
-| Lệnh cần Transit encrypt trước khi lưu | Chặn thao tác ghi khi Transit không sẵn sàng. | Lưu plaintext để đợi mã hóa sau mà không có bảo vệ tương đương. |
-| Job cấp lại PKI cert | Retry có kiểm soát trước hạn; không thay cert đang dùng bằng dữ liệu rỗng. | Vô hiệu hóa kiểm tra TLS hoặc tiếp tục dùng cert đã hết hạn. |
+| Order API requiring HMAC verification | Refuse traffic without key; if runtime verification fails, reject requests. | Skip verification or use a demo key. |
+| Secondary notification webhook | Outbox holds event, worker enters `DEFERRED`, retries and alerts. | Return "sent" and drop the event. |
+| Secondary reporting read API | Return dedicated error or show cached data timestamped per policy. | Present stale data as live real-time data. |
+| Command requiring Transit encrypt before save | Block write path when Transit is unavailable. | Persist plaintext to encrypt later without equivalent protection. |
+| Job renewing PKI cert | Controlled retry before expiry; never replace active cert with empty data. | Disable TLS checks or keep using an expired cert. |
 
-## 6. Phân biệt các loại lỗi Vault trước khi retry
+## 6. Distinguish Vault Error Types Before Retrying
 
-Một chiến lược phục hồi bắt đầu bằng **phân loại lỗi**. Dùng cùng một retry loop cho mọi lỗi làm startup chậm, gây quá tải Vault và che giấu sai cấu hình.
+A sound resilience strategy starts with **error classification**. Using one retry loop for every failure slows startup, overloads Vault, and hides misconfigurations.
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical Cause | Handling |
 | --- | --- | --- |
-| `400` / lỗi schema | Tên path, field, định dạng Base64/JSON, cấu hình engine hoặc input không hợp lệ. | Sửa hợp đồng request/config; thường không retry nguyên yêu cầu. |
-| `401` / xác thực thất bại | Client token hết hạn, role/JWT AppRole/Kubernetes Auth sai hoặc phiên đăng nhập hỏng. | Kiểm tra auth lifecycle, re-auth qua session manager nếu phù hợp; không lặp vô hạn. |
-| `403` / permission denied | ACL không cho phép path, namespace sai hoặc role chưa có quyền. | Chặn chức năng liên quan; báo lỗi cấu hình/quyền, không chuyển sang secret khác thiếu kiểm soát. |
-| `404` / context không tồn tại | KV key hoặc backend không có, hoặc đường dẫn/phiên bản sai. | Nhóm A → thiếu cấu hình bắt buộc; nhóm B/C → trạng thái `NOT_CONFIGURED` theo hợp đồng. |
-| `429` / quá giới hạn | Vault/gateway yêu cầu giảm tải. | Retry có backoff/jitter, giới hạn tổng thời gian và số lần. |
-| `5xx` / Vault unsealed, standby chưa phục vụ, backend lỗi | Hạ tầng/tích hợp tạm không sẵn sàng. | Retry có ngân sách với route retry phù hợp, theo dõi sức khỏe Vault. |
-| Timeout / DNS / TLS | Hệ thống mạng, truststore hoặc kết nối lỗi. | Timeout có giới hạn; TLS trust sai thường cần sửa cấu hình, không phải retry. |
-| Secret hết lease, chứng thư hết hạn | Dữ liệu đang dùng đã hết hiệu lực. | Rotate/renew/cấp mới đúng quy trình; không cache vô thời hạn. |
+| `400` / schema error | Invalid path, field, Base64/JSON format, engine config, or input. | Fix request/config contract; usually do not retry unchanged. |
+| `401` / authentication failure | Expired client token, wrong AppRole/Kubernetes role/JWT, or broken login session. | Inspect auth lifecycle, re-auth via session manager if eligible; no infinite loops. |
+| `403` / permission denied | ACL disallows path, wrong namespace, or role lacks permissions. | Block affected feature; alert config/permission error; never fall back to an uncontrolled secret. |
+| `404` / missing context | Missing KV key or backend, or wrong path/version. | Group A → missing mandatory config; Group B/C → `NOT_CONFIGURED` per contract. |
+| `429` / rate limited | Vault/gateway throttling requests. | Retry with backoff/jitter, capping total duration and attempts. |
+| `5xx` / sealed Vault, unready standby, backend error | Infrastructure/integration temporarily unavailable. | Budgeted retry on eligible routes; monitor Vault health. |
+| Timeout / DNS / TLS | Network, truststore, or connectivity failure. | Bounded timeouts; TLS trust mismatches require config fixes, not retries. |
+| Expired secret lease, expired cert | Active data exceeded validity. | Rotate/renew/re-issue via proper workflow; never cache indefinitely. |
 
-**Bảo đảm idempotency:** Retry đọc KV khi gặp timeout thường ít rủi ro hơn retry một thao tác tạo dynamic credential, cấp token, ký CSR hoặc cập nhật secret. Sau timeout của thao tác **có side effect**, server có thể đã thực thi dù client chưa nhận phản hồi. Phải thiết kế retry theo semantics endpoint, định danh yêu cầu và khả năng đối soát; không tự lặp mọi `VaultOperations.write()`.
+**Preserve idempotency:** retrying a KV read after timeout is far less risky than retrying dynamic credential generation, token creation, CSR signing, or secret updates. After a timeout on a **side-effecting** call, the server may already have executed even without returning a response. Design retries around endpoint semantics, request IDs, and reconciliation; never blindly repeat every `VaultOperations.write()`.
 
-### 6.1. Ngân sách retry
+### 6.1. Retry Budget
 
-Ví dụ để chọn chính sách (không phải cấu hình chung bắt buộc):
+Example policy parameters (not a mandatory universal configuration):
 
-- Timeout kết nối Vault 1–3 giây và timeout đọc phù hợp SLO endpoint.
-- Tối đa một số lần retry nhỏ (ví dụ 2–3 lần) với exponential backoff và jitter.
-- Circuit breaker mở khi lỗi liên tục; không khiến mọi request đồng loạt gọi Vault trong lúc sự cố.
-- Giới hạn concurrency/bulkhead với tính năng tùy chọn, tránh webhook worker làm cạn thread pool chính.
-- Với nhóm A ở startup, thời gian chờ tối đa được xác định; quá hạn thì fail startup hoặc giữ `REFUSING_TRAFFIC`.
-- Với nhóm C, đẩy việc chờ vào hàng đợi/lịch nền; không bắt request chính đợi tới khi Vault phục hồi.
+- Vault connect timeout of 1–3 seconds and read timeout aligned with endpoint SLO.
+- Small retry cap (e.g., 2–3 retries) with exponential backoff and jitter.
+- Circuit breaker opening on sustained failures so requests do not flood Vault during an outage.
+- Concurrency/bulkhead limits for optional features so webhook workers cannot exhaust the main thread pool.
+- For Group A at startup, define a hard max wait; on exhaustion, fail startup or stay `REFUSING_TRAFFIC`.
+- For Group C, offload waiting to queues/background schedules; never block primary user requests waiting for Vault recovery.
 
-Cần cân bằng: fail-fast có thể khiến rollout bị chặn khi Vault ngắn hạn không sẵn sàng, nhưng chạy mà thiếu điều kiện an toàn còn nghiêm trọng hơn. Nên giải quyết tính sẵn sàng của Vault qua HA, readiness gating và quy trình triển khai, thay vì tự ý bỏ kiểm tra bí mật.
+Strike the right balance: fail-fast can stall rollouts during brief Vault blips, yet running without mandatory security invariants is far worse. Solve Vault availability through HA, readiness gating, and deployment practices rather than stripping secret checks.
 
-## 7. Spring Cloud Vault Config Data: đừng nhầm optional với fallback an toàn
+## 7. Spring Cloud Vault Config Data: Do Not Confuse `optional:` with Safe Fallback
 
-Spring Cloud Vault có hỗ trợ location `vault://` và `optional:vault://` trong `spring.config.import`. Từ “optional” là ngữ nghĩa về **vị trí cấu hình**, không phải lời hứa rằng mọi lỗi `401`, `403`, TLS hoặc Vault không sẵn sàng sẽ được bỏ qua. Cách xử lý cụ thể tùy phiên bản Spring Boot/Spring Cloud Vault, trạng thái `spring.cloud.vault.enabled`, `fail-fast` và loại lỗi; phải kiểm thử theo đúng bộ phiên bản dự án.
+Spring Cloud Vault supports `vault://` and `optional:vault://` in `spring.config.import`. The word "optional" describes **config-location optionality**, not a promise that `401`, `403`, TLS errors, or Vault unavailability will be ignored. Exact behavior depends on Spring Boot/Spring Cloud Vault version, `spring.cloud.vault.enabled`, `fail-fast`, and error type; always test against your exact dependency versions.
 
-Một cấu hình test chủ động không cần Vault có thể dùng:
+An explicit test configuration without Vault might use:
 
 ```yaml
 spring:
@@ -308,119 +308,119 @@ spring:
       enabled: false
 ```
 
-Đối với **production** có secret bắt buộc, dùng location thực, bật chính sách fail-fast phù hợp và kiểm tra binding. Không dùng `optional:vault://` như cơ chế bỏ qua secret bắt buộc hoặc mặc định gán khóa demo. Khi muốn hỗ trợ ứng dụng chạy không cần Vault ở local/test, đặt profile riêng với **giá trị thử nghiệm** và đảm bảo profile production không thể kích hoạt fallback đó.
+For **production** with mandatory secrets, use explicit locations, enable appropriate fail-fast policies, and validate property binding. Never use `optional:vault://` to skip mandatory secrets or fall back to demo keys. To support running without Vault in local/test setups, define dedicated profiles with **test-only values** and guarantee production profiles cannot activate that fallback.
 
-**Không import đường dẫn tùy chọn vào luồng khởi động bắt buộc** chỉ vì tên của nó là optional. Lấy những path nhóm B/C qua runtime API khi thực sự cần hoặc qua worker được thiết kế.
+**Do not import optional paths into mandatory startup** merely because the word "optional" appears. Read Group B/C paths via runtime APIs when needed or through dedicated workers.
 
-## 8. Readiness, liveness và khả năng suy giảm
+## 8. Readiness, Liveness, and Degradation Capability
 
-Mục tiêu không chỉ là process Java còn chạy. Ứng dụng có thể **UP về mặt JVM** nhưng chưa đủ điều kiện nhận lưu lượng. Spring Boot Actuator hỗ trợ availability/readiness/liveness; cần gắn điều kiện Vault đúng mức độ quan trọng của từng chức năng.
+Keeping a Java process running is not the whole goal. An application can be **JVM-UP** while unfit to serve traffic. Spring Boot Actuator supports availability/readiness/liveness probes; tie Vault checks accurately to each feature's criticality.
 
-| Kiểm tra | Nên phản ánh | Không nên làm |
+| Check | What It Should Reflect | What It Must Avoid |
 | --- | --- | --- |
-| **Liveness** | Tiến trình còn chạy, không rơi vào trạng thái phải restart vì lỗi nội bộ nghiêm trọng. | Phụ thuộc trực tiếp Vault mỗi lần probe, khiến mọi pod restart khi Vault có sự cố chung. |
-| **Readiness** | Ứng dụng có thể phục vụ **chức năng lõi** theo hợp đồng bảo mật và dữ liệu. | Đánh dấu mọi pod `NOT_READY` chỉ vì webhook tùy chọn đang lỗi. |
-| **Feature health** | Tình trạng webhook, report, máy chủ đối tác, cache hoặc phụ thuộc không bắt buộc. | Coi feature optional lỗi là lý do hạ toàn bộ dịch vụ mà không có quy tắc rõ ràng. |
-| **Vault health** | Vault endpoint/auth khả dụng, độ trễ và mã lỗi theo cách vận hành. | Coi Vault health OK là bằng chứng secret cụ thể tồn tại và hợp lệ. |
+| **Liveness** | Process is alive and not wedged in an unrecoverable internal failure. | Probing Vault directly on every probe, restarting all pods during a shared Vault outage. |
+| **Readiness** | Application can serve **core functionality** under security and data contracts. | Marking every pod `NOT_READY` merely because an optional webhook failed. |
+| **Feature health** | Status of webhooks, reports, partner servers, caches, or non-mandatory dependencies. | Treating an optional feature failure as reason to take down the entire service without clear rules. |
+| **Vault health** | Vault endpoint/auth reachability, latency, and operational status codes. | Treating Vault health OK as proof that a specific secret exists and is valid. |
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTING
-    STARTING --> READY: Secret bắt buộc được nạp và xác thực
-    STARTING --> STOPPED: Secret bắt buộc lỗi, fail startup
-    READY --> DEGRADED: Tính năng tùy chọn mất dữ liệu
-    DEGRADED --> READY: Tính năng tùy chọn được khôi phục
-    READY --> NOT_READY: Phụ thuộc bắt buộc ở runtime mất hiệu lực
-    DEGRADED --> NOT_READY: Phụ thuộc bắt buộc ở runtime mất hiệu lực
-    NOT_READY --> READY: Khả năng bắt buộc phục hồi an toàn
+    STARTING --> READY: Required secrets loaded and validated
+    STARTING --> STOPPED: Required secret failed, startup aborted
+    READY --> DEGRADED: Optional feature lost data
+    DEGRADED --> READY: Optional feature recovered
+    READY --> NOT_READY: Runtime required dependency became invalid
+    DEGRADED --> NOT_READY: Runtime required dependency became invalid
+    NOT_READY --> READY: Required capability safely restored
     STOPPED --> [*]
 ```
 
-Có thể dùng `AvailabilityChangeEvent` để chuyển `ReadinessState` khi điều kiện bắt buộc thay đổi, nhưng logic cần **tránh dao động liên tục** khi phụ thuộc có lỗi thoáng qua. Một số workload có thể lựa chọn trả lỗi ở endpoint cụ thể mà vẫn READY nếu còn đáp ứng hợp đồng chung; quyết định này cần được mô tả và kiểm thử theo SLO nghiệp vụ.
+You can emit `AvailabilityChangeEvent` to transition `ReadinessState` when mandatory conditions change, taking care to **avoid rapid flapping** on brief dependency blips. Some workloads may return endpoint-specific errors while staying READY if they still meet their core contract; document and test that decision against business SLOs.
 
-Cần kiểm tra cả tình huống **mất Vault sau khi Config Data đã được nạp**. KV static đã nằm trong `Environment` vẫn có thể giúp những chức năng không cần Vault ở runtime hoạt động, trong khi tính năng Transit/PKI/dynamic lease bắt buộc có thể không hoạt động. Readiness phải phản ánh **khả năng phục vụ hiện tại**, không đơn thuần là khả năng gọi Vault lúc khởi động.
+Also test **losing Vault after Config Data has loaded**. Static KV values already in `Environment` may keep non-Vault runtime flows working, while mandatory Transit/PKI/dynamic-lease features will stop working. Readiness must reflect **current serving capability**, not merely whether Vault succeeded at boot.
 
-## 9. Token, lease và chứng thư: không dùng dữ liệu đã hết hiệu lực
+## 9. Tokens, Leases, and Certificates: Never Use Expired Data
 
-Phân loại A/B/C không xóa bỏ nghĩa vụ quản lý vòng đời của từng loại credential.
+Classifying into A/B/C does not remove lifecycle obligations for each credential type.
 
-| Đối tượng | Điều kiện quan trọng | Phục hồi đúng |
+| Object | Critical Conditions | Proper Recovery |
 | --- | --- | --- |
-| **Vault client token** | TTL, quyền, auth method, quan hệ token cha/con. | Session manager renew/re-auth theo workload; 403 do policy sai phải được xử lý cấu hình. |
-| **Dynamic database secret** | Lease ID, TTL, renewable, revocation. | Dùng lease lifecycle/rotation phù hợp, đổi datasource/connection pool thực sự. |
-| **Transit key** | Phân quyền thao tác, key version, sự sẵn sàng của engine. | Ngăn thao tác bảo mật bắt buộc khi Vault không thể thực hiện; không giữ plaintext chưa mã hóa. |
-| **PKI certificate** | Not Before/Not After, CA chain, SAN, private key và cơ chế cấp lại. | Cấp mới đúng hạn, xác minh cert trước khi thay, không dùng cert hết hạn. |
-| **KV secret** | KV version, chính sách rotate/revoke và quyền đọc. | Refresh/restart/lazy reload có kiểm soát, không dùng bản cũ quá cửa sổ chấp nhận. |
+| **Vault client token** | TTL, permissions, auth method, parent/child token relationship. | Session manager renews/re-auths per workload; `403` from bad policy requires config fix. |
+| **Dynamic database secret** | Lease ID, TTL, renewable, revocation. | Use proper lease lifecycle/rotation and actually swap datasource/connection pools. |
+| **Transit key** | Operation ACLs, key version, engine availability. | Block mandatory cryptographic writes when Vault cannot execute; never leave sensitive plaintext unencrypted. |
+| **PKI certificate** | Not Before / Not After, CA chain, SANs, private key, re-issuance flow. | Re-issue on schedule, validate cert before swapping, never use expired certs. |
+| **KV secret** | KV version, rotation/revocation policy, read permissions. | Controlled refresh/restart/lazy reload; never use stale values past accepted windows. |
 
-Đối với dynamic credentials, **Spring Vault `SecretLeaseContainer`** có thể theo dõi lease, renew hoặc yêu cầu rotation; ứng dụng vẫn phải nhận sự kiện và cập nhật tài nguyên đang sử dụng. Đối với KV static, **Config Data** không tự động hot-reload mọi bean. Đừng coi cơ chế refresh của Spring Environment là cơ chế gia hạn lease.
+For dynamic credentials, **Spring Vault `SecretLeaseContainer`** tracks leases, renews, or requests rotation; the application must still consume events and update underlying pools/resources. For static KV, **Config Data** does not automatically hot-reload every bean. Never treat Spring Environment refresh as lease renewal.
 
-Đặc biệt, một cached secret đã **bị thu hồi** không còn là fallback hợp lệ. Nếu hệ thống không thể kiểm tra việc thu hồi theo chính sách, hãy từ chối hoạt động nhạy cảm thay vì cố “giữ service xanh”.
+In particular, a cached secret that was **revoked** is no longer a valid fallback. If the system cannot verify revocation per policy, reject sensitive actions rather than forcing the service to "stay green".
 
-## 10. Thiết kế kiểm thử cho startup và deferred loading
+## 10. Designing Tests for Startup and Deferred Loading
 
-Kiểm thử cần chứng minh cả sự khác biệt **nhóm A so với nhóm C**, thay vì chỉ kiểm tra `VaultTemplate` được gọi đúng phương thức. Có thể dùng Vault dev/Testcontainers cho KV và các API cơ bản; những engine có điều kiện cấp phép phải dùng môi trường test phù hợp, không mặc định Vault Community có mọi chức năng.
+Tests must prove the contrast between **Group A and Group C**, not merely assert `VaultTemplate` method calls. Use Vault dev/Testcontainers for KV and baseline APIs; engines requiring special licensing must use matching test environments—never assume Vault Community includes every enterprise feature.
 
-| Ca thử | Thiết lập | Kết quả cần kiểm tra |
+| Test Case | Setup | Verification Target |
 | --- | --- | --- |
-| A1 — Required KV hợp lệ | Vault có `secret/orders-api/bootstrap`, role đọc được, key hợp lệ. | Spring context tạo thành công và ứng dụng có thể READY. |
-| A2 — Required KV thiếu | Xóa context hoặc field `orders.auth.hmac-key`. | Startup/binding thất bại hoặc readiness bị chặn; không dùng default secret. |
-| A3 — Required KV sai môi trường | Identity prod chỉ đọc được path dev hoặc ngược lại. | ACL/validation ngăn ứng dụng chấp nhận sai cấu hình. |
-| A4 — Required KV sai kiểu | Secret trống, issuer thiếu hoặc độ dài khóa dưới quy tắc. | Validator từ chối, lỗi đã lọc không in secret. |
-| A5 — Vault mất kết nối lúc startup | Chặn endpoint/tạo timeout trước khi load Config Data. | Theo chính sách fail-fast/timeout đã cấu hình; không treo vô hạn. |
-| C1 — Optional webhook secret thiếu | Context webhook không tồn tại. | Ứng dụng READY; webhook báo deferred, outbox giữ sự kiện. |
-| C2 — Vault mất kết nối khi webhook chạy | Khởi động trước, sau đó chặn Vault trước khi worker đọc. | API lõi tiếp tục đúng hợp đồng, retry webhook có giới hạn. |
-| C3 — Webhook secret phục hồi | Tạo lại context/cấp lại token, khôi phục Vault. | Worker đọc lại, gửi đúng một lần theo idempotency và cập nhật trạng thái. |
-| ACL — Thiếu quyền | Token không có read ở path cần thiết. | 403 được ghi nhận là lỗi quyền; không lùi sang token admin hay key demo. |
-| Lease — Dynamic credential hết hạn | Lease bị revoke/expiry ngoài luồng. | Connection pool không tiếp tục giả định credential cũ hợp lệ; thực hiện rotate/recovery. |
-| Readiness — Optional lỗi | Gây lỗi cho chỉ webhook khi core vẫn hoạt động. | Readiness lõi giữ đúng; metric feature degraded tăng. |
-| Security — Không log secret | Gây lỗi có stack trace và HTTP response. | Log/health/metric không chứa token, API key, response body nhạy cảm. |
+| A1 — Valid required KV | Vault has `secret/orders-api/bootstrap`, readable by role, valid key. | Spring context starts cleanly and app reaches READY. |
+| A2 — Missing required KV | Remove context or `orders.auth.hmac-key` field. | Startup/binding fails or readiness stays blocked; no default secret used. |
+| A3 — Wrong-env required KV | Prod identity can read only dev path or vice versa. | ACL/validation prevents accepting wrong-environment config. |
+| A4 — Malformed required KV | Blank secret, missing issuer, or key length below rule. | Validator rejects; sanitized errors never print secrets. |
+| A5 — Vault unreachable at startup | Block endpoint/induce timeout before loading Config Data. | Follows configured fail-fast/timeout policy; never hangs forever. |
+| C1 — Missing optional webhook secret | Webhook context does not exist. | App reaches READY; webhook marks deferred, outbox retains event. |
+| C2 — Vault disconnects while webhook runs | Start app first, then block Vault before worker reads. | Core API continues per contract; webhook retries boundedly. |
+| C3 — Webhook secret recovers | Create context/re-issue token, restore Vault. | Worker reloads, delivers once per idempotency, updates outbox status. |
+| ACL — Insufficient permission | Token lacks `read` on required path. | `403` recorded as permission error; never falls back to admin token or demo key. |
+| Lease — Dynamic credential expires | Lease revoked/expired out-of-band. | Connection pool stops assuming old credentials remain valid; rotates/recovers. |
+| Readiness — Optional failure | Fail only webhook while core works. | Core readiness stays true; feature-degraded metric increments. |
+| Security — Zero secret logging | Trigger errors with stack traces and HTTP responses. | Logs/health/metrics contain no tokens, API keys, or sensitive response bodies. |
 
-### 10.1. Kiểm thử một tình huống quan trọng
+### 10.1. Testing a Key Scenario
 
-Giả sử `orders-api` phải kiểm tra HMAC khi nhận đơn, còn thông báo webhook có thể chờ. Kịch bản:
+Suppose `orders-api` must verify HMAC on incoming orders while notification webhooks can wait. Scenario:
 
-1. Tạo KV `bootstrap` với khóa xác minh test hợp lệ; để trống KV `integrations/webhook`.
-2. Khởi động ứng dụng. Kiểm tra `OrdersAuthProperties` được bind và validate; API chính READY.
-3. Gửi lệnh test có chữ ký hợp lệ. Xác minh lệnh được xử lý và sự kiện webhook được lưu PENDING.
-4. Worker cố đọc webhook token; vì chưa có secret, worker chuyển sang `DEFERRED`, không đánh dấu đã gửi.
-5. Bổ sung token test ở Vault. Worker retry theo lịch và gửi thông báo; outbox đánh dấu hoàn tất.
-6. Xóa khóa HMAC bắt buộc rồi khởi động lại một instance khác. Instance mới phải không nhận traffic và không tự lấy khóa demo.
-7. Trong instance đang chạy, mô phỏng khóa HMAC bị thu hồi/rotate theo cơ chế thực tế. Kiểm tra cách ứng dụng xử lý đổi khóa; việc nạp KV một lần từ startup không tự bảo đảm hỗ trợ rotation.
+1. Create KV `bootstrap` with a valid test verification key; leave KV `integrations/webhook` absent.
+2. Start the application. Verify `OrdersAuthProperties` binds and validates; core API is READY.
+3. Submit a validly signed test order. Verify the order processes and the webhook event is stored as PENDING.
+4. Worker attempts to read the webhook token; finding no secret, worker enters `DEFERRED` without marking sent.
+5. Add the test token in Vault. Worker retries on schedule and sends the notification; outbox marks complete.
+6. Delete the mandatory HMAC key and start a second instance. The new instance must refuse traffic and never substitute a demo key.
+7. In the running instance, simulate HMAC key revocation/rotation via real mechanisms. Observe how the app handles key changes; one-time KV loading at startup does not automatically provide rotation support.
 
-**Kết quả mong đợi:** ứng dụng không coi mọi lỗi Vault là thảm họa toàn cục, nhưng cũng không âm thầm hạ yêu cầu bảo mật chỉ để giữ trạng thái READY.
+**Expected outcome:** the application neither treats every Vault glitch as a total outage nor silently weakens security checks just to stay READY.
 
-## 11. Chỉ số giám sát và runbook khôi phục
+## 11. Monitoring Metrics and Recovery Runbook
 
-Các metric và log hữu ích:
+Useful metrics and logs:
 
-- `vault_config_load_failures_total` theo application, profile, path logic (không ghi giá trị secret).
-- `vault_request_failures_total` theo endpoint category, HTTP status và loại lỗi kết nối.
-- `required_dependency_ready` hoặc readiness status cho khả năng bắt buộc.
-- `optional_feature_degraded` và tuổi sự kiện cũ nhất trong outbox webhook.
-- Số lần retry, thời gian backoff, latency và số lần circuit breaker mở.
-- Lease expiry/rotation failures, token re-auth failures và tuổi certificate so với `Not After`.
+- `vault_config_load_failures_total` by application, profile, and logical path (without secret values).
+- `vault_request_failures_total` by endpoint category, HTTP status, and connection error type.
+- `required_dependency_ready` or readiness status for mandatory capabilities.
+- `optional_feature_degraded` and age of the oldest event in the webhook outbox.
+- Retry counts, backoff durations, latency, and circuit-breaker openings.
+- Lease expiry/rotation failures, token re-auth failures, and certificate age relative to `Not After`.
 
-Runbook nên trả lời: **dịch vụ nào đang bị chặn, dữ liệu thuộc nhóm nào, ai sở hữu secret/path, lỗi là 403 hay sự cố hạ tầng, có retry được không, có cần rotate/thu hồi credential không, khi nào READY trở lại**. Nếu dữ liệu bắt buộc bị thiếu, người vận hành cần khôi phục đúng secret/identity/ACL theo quy trình được quản trị, không sửa code để chấp nhận giá trị rỗng.
+Runbooks should answer: **which service is blocked, which group the data belongs to, who owns the secret/path, whether the failure is 403 or infrastructure, whether retrying is permitted, whether credentials must be rotated/revoked, and when READY returns**. When mandatory data is missing, operators must restore the exact secret/identity/ACL through governed workflows—never patch code to accept empty values.
 
-Với lỗi Vault cấp cluster, kiểm tra health và connectivity mà không mở rộng quyền của application token. Với lỗi 403, kiểm tra workload role, namespace, secret path và Vault ACL. Với dữ liệu hết lease hoặc cert hết hạn, thực hiện rotation/cấp mới; việc Vault trở lại HTTP 200 **không tự làm credential cũ hợp lệ**.
+For cluster-wide Vault outages, inspect health and connectivity without broadening application token privileges. For `403`s, inspect workload role, namespace, secret path, and Vault ACLs. For expired leases or certificates, rotate/re-issue; Vault returning HTTP 200 again **does not automatically revalidate old credentials**.
 
-## 12. Checklist thiết kế trước khi triển khai
+## 12. Pre-Deployment Design Checklist
 
-- [ ] Từng dữ liệu Vault có owner, loại A/B/C, path, mục đích sử dụng và thời điểm cần thiết.
-- [ ] Dữ liệu bảo mật bắt buộc không có default/demo secret trong production.
-- [ ] Spring Cloud Vault chỉ import context bắt buộc khi startup và có validation của key/format.
-- [ ] Thông tin kết nối Vault (URI, CA trust, workload auth) có sẵn trước khi tải Config Data.
-- [ ] Dữ liệu tùy chọn nạp qua luồng riêng, không tạo bean startup phụ thuộc một cách vô ý.
-- [ ] Retry có timeout, backoff, giới hạn; lỗi ACL/schema không bị che thành “Vault tạm lỗi”.
-- [ ] Fallback được định nghĩa rõ: có trạng thái `DEFERRED`/outbox/cache TTL, không bỏ qua kiểm tra bảo mật.
-- [ ] Readiness phản ánh khả năng phục vụ lõi; optional feature có health/metric riêng.
-- [ ] Token, lease, KV version và cert được quản lý theo đúng vòng đời; không dùng dữ liệu đã thu hồi/hết hạn.
-- [ ] Kiểm thử có Vault thực đối với startup, missing data, 403, timeout, delayed secret và recovery.
-- [ ] Log, trace, health endpoint và exception không tiết lộ secret/token.
+- [ ] Every Vault input has an owner, A/B/C group, path, usage purpose, and required timing.
+- [ ] Mandatory security data has no default/demo fallback in production.
+- [ ] Spring Cloud Vault imports only mandatory startup contexts and validates keys/formats.
+- [ ] Vault connection details (URI, CA trust, workload auth) are ready before Config Data loads.
+- [ ] Optional data loads through dedicated paths without creating unintended startup bean dependencies.
+- [ ] Retries enforce timeouts, backoff, and caps; ACL/schema errors are never masked as "Vault temporarily unavailable".
+- [ ] Fallbacks are explicitly defined (`DEFERRED` states, outboxes, TTL caches) without skipping security checks.
+- [ ] Readiness reflects core serving capability; optional features have separate health/metrics.
+- [ ] Tokens, leases, KV versions, and certificates follow proper lifecycles; revoked/expired data is never reused.
+- [ ] Tested against real Vault for startup, missing data, 403, timeouts, delayed secrets, and recovery.
+- [ ] Logs, traces, health endpoints, and exceptions never expose secrets or tokens.
 
-**Ghi nhớ:** **Bắt buộc khi khởi động** là những dữ liệu hoặc khả năng mà thiếu chúng ứng dụng không thể cung cấp chức năng lõi một cách an toàn. **Có thể chờ** nghĩa là hệ thống đã thiết kế rõ khả năng suy giảm, trạng thái tạm hoãn và cơ chế phục hồi mà không làm sai lệch kết quả nghiệp vụ. Spring Cloud Vault Config Data phù hợp để nạp cấu hình startup, còn Spring Vault `VaultOperations` và các cơ chế lease/token lifecycle phù hợp cho dữ liệu cần xử lý trong runtime. Phân loại đúng quyết định một ứng dụng thực sự có khả năng phục hồi hay chỉ che giấu lỗi.
+**Remember:** **Startup-required** means data or capabilities without which the application cannot deliver core functionality safely. **Deferrable** means the system explicitly designs degradation, deferred states, and recovery without distorting business outcomes. Spring Cloud Vault Config Data fits startup configuration loading, while Spring Vault `VaultOperations` and lease/token lifecycle components fit runtime secret operations. Accurate classification determines whether an application is truly resilient or merely hiding failures.
 
-### Tài liệu tham khảo
+### References
 
 - Spring Cloud Vault — Config Data API: https://docs.spring.io/spring-cloud-vault/reference/config-data.html
 - Spring Vault — Reference Documentation: https://docs.spring.io/spring-vault/reference/

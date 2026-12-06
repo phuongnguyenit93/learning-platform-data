@@ -1,8 +1,8 @@
-# Cấu hình reverse proxy và load balancer cho kết nối dài hạn
+# Configuring Reverse Proxies and Load Balancers for Long-Lived Connections
 
-RSocket thường duy trì một kết nối hai chiều trong thời gian dài. Trên một kết nối đó, client và server có thể ghép nhiều luồng request-response, request-stream, request-channel hoặc fire-and-forget. Vì vậy, cấu hình reverse proxy và load balancer cần tính đến vòng đời của cả kết nối, lưu lượng hai chiều và khả năng phục hồi khi một node ngừng phục vụ.
+RSocket typically maintains a bidirectional connection for a long duration. Over that single connection, the client and server can multiplex multiple request-response, request-stream, request-channel, or fire-and-forget streams. Therefore, reverse proxy and load balancer configurations must account for the entire connection lifecycle, bidirectional traffic, and recovery when a node stops serving.
 
-Điểm đầu tiên cần xác định là transport mà ứng dụng sử dụng. RSocket chạy trực tiếp trên TCP và RSocket chạy trên WebSocket có cách proxy khác nhau. TCP cần một proxy ở tầng kết nối; WebSocket bắt đầu bằng một HTTP handshake rồi chuyển thành kênh hai chiều lâu dài. Dùng nhầm cấu hình HTTP cho TCP hoặc bỏ sót các header Upgrade của WebSocket thường khiến kết nối không thể thiết lập.
+The first thing to determine is the transport used by the application. RSocket running directly over TCP and RSocket running over WebSocket are proxied differently. TCP requires a connection-layer proxy; WebSocket starts with an HTTP handshake and then transitions into a long-lived bidirectional channel. Misapplying an HTTP configuration to TCP or omitting WebSocket Upgrade headers typically prevents the connection from being established.
 
 ~~~mermaid
 flowchart LR
@@ -19,19 +19,19 @@ flowchart LR
     L7 --> A2
 ~~~
 
-## 1. Phân biệt TCP và WebSocket trước khi cấu hình
+## 1. Distinguishing TCP and WebSocket Before Configuration
 
-| Đặc điểm | RSocket qua TCP | RSocket qua WebSocket |
+| Characteristic | RSocket over TCP | RSocket over WebSocket |
 |---|---|---|
-| Kết nối ban đầu | Mở socket TCP, sau đó trao đổi RSocket Setup | HTTP handshake, sau đó chuyển sang WebSocket |
-| Proxy phù hợp | L4 TCP proxy, TCP mode của load balancer hoặc proxy hiểu RSocket | HTTP reverse proxy có hỗ trợ WebSocket Upgrade |
-| Header HTTP Upgrade | Không sử dụng | Cần chuyển tiếp đúng |
-| Dữ liệu sau khi kết nối | RSocket frames trên TCP | RSocket frames nằm trong WebSocket binary frames |
-| TLS | Có thể TLS pass-through hoặc terminate rồi mã hóa lại tới backend | WSS thường được terminate ở edge hoặc chuyển tiếp TLS tới backend |
+| Initial connection | Opens TCP socket, then exchanges RSocket Setup | HTTP handshake, then transitions to WebSocket |
+| Suitable proxy | L4 TCP proxy, load balancer TCP mode, or RSocket-aware proxy | HTTP reverse proxy supporting WebSocket Upgrade |
+| HTTP Upgrade headers | Not used | Must be forwarded properly |
+| Post-connection data | RSocket frames over TCP | RSocket frames inside WebSocket binary frames |
+| TLS | Can use TLS pass-through or terminate and re-encrypt to backend | WSS is typically terminated at edge or forwarded with TLS to backend |
 
-Với TCP thuần, proxy phải chuyển tiếp byte của socket tới một backend. Không thể đặt một HTTP location thông thường trước cổng TCP RSocket rồi mong proxy hiểu giao thức. Nếu muốn terminate TLS ở load balancer, listener và upstream đều phải được cấu hình theo chế độ TCP/TLS tương ứng.
+With raw TCP, the proxy must forward socket bytes to a backend. You cannot place a standard HTTP location block in front of an RSocket TCP port and expect the proxy to understand the protocol. If you want to terminate TLS at the load balancer, both the listener and upstream must be configured in the corresponding TCP/TLS mode.
 
-Với WebSocket, client gửi một HTTP request có các header như:
+With WebSocket, the client sends an HTTP request with headers such as:
 
 ~~~http
 GET /rsocket HTTP/1.1
@@ -43,105 +43,105 @@ Sec-WebSocket-Key: <random-key>
 Origin: https://app.example.com
 ~~~
 
-Server chấp nhận handshake bằng HTTP 101 Switching Protocols. Sau đó, kết nối trở thành WebSocket hai chiều; các frame RSocket được truyền bên trong WebSocket. Proxy phải dùng HTTP/1.1 cho kiểu handshake này và chuyển tiếp cả hai header Upgrade và Connection. Đây là các header hop-by-hop nên proxy HTTP có thể loại bỏ chúng nếu cấu hình không yêu cầu chuyển tiếp rõ ràng.
+The server accepts the handshake with HTTP 101 Switching Protocols. Afterward, the connection becomes a bidirectional WebSocket; RSocket frames are transmitted inside WebSocket. The proxy must use HTTP/1.1 for this handshake style and forward both the Upgrade and Connection headers. These are hop-by-hop headers, so an HTTP proxy may strip them unless explicitly configured to forward them.
 
-Một số hạ tầng hỗ trợ WebSocket qua HTTP/2 bằng cơ chế Extended CONNECT. Chỉ sử dụng cơ chế đó khi client, proxy và server đều hỗ trợ; cấu hình HTTP/1.1 Upgrade ở ví dụ dưới đây là lựa chọn tương thích phổ biến.
+Some infrastructure supports WebSocket over HTTP/2 via the Extended CONNECT mechanism. Use that mechanism only when the client, proxy, and server all support it; the HTTP/1.1 Upgrade configuration in the example below is the widely compatible choice.
 
-## 2. Thiết lập timeout phù hợp với kết nối dài hạn
+## 2. Setting Appropriate Timeouts for Long-Lived Connections
 
-Timeout ngắn thường là nguyên nhân khiến kết nối đang hoạt động bị ngắt sau một khoảng thời gian cố định. Cần kiểm tra timeout ở mọi lớp: client, reverse proxy, load balancer, firewall, NAT và server. Chỉ cần một lớp có idle timeout ngắn hơn các lớp còn lại là kết nối có thể bị đóng.
+Short timeouts are often the reason active connections get dropped after a fixed interval. Timeouts must be checked at every layer: client, reverse proxy, load balancer, firewall, NAT, and server. If just one layer has an idle timeout shorter than the others, the connection can be closed.
 
-Phân biệt các loại timeout trước khi đặt giá trị:
+Distinguish timeout types before setting values:
 
-| Loại timeout | Ý nghĩa | Cách chọn |
+| Timeout Type | Meaning | How to Choose |
 |---|---|---|
-| Connect timeout | Thời gian cho phép thiết lập kết nối tới backend | Đặt ngắn, phù hợp với thời gian mở TCP/TLS trong mạng nội bộ |
-| Handshake timeout | Thời gian hoàn tất HTTP/WebSocket handshake hoặc RSocket Setup | Đủ cho xác thực và khởi tạo nhưng có giới hạn để loại bỏ kết nối treo |
-| Idle timeout | Thời gian không có dữ liệu trước khi đóng kết nối | Lớn hơn chu kỳ keepalive cộng thêm biên dự phòng |
-| Read/send timeout | Thời gian giữa các lần đọc hoặc ghi dữ liệu theo cách định nghĩa của proxy | Kiểm tra đúng ngữ nghĩa của sản phẩm proxy; không mặc định đây là tổng thời lượng request |
-| Drain timeout | Thời gian cho phép kết nối hiện hữu kết thúc khi node ngừng nhận kết nối mới | Dựa trên thời lượng phiên thực tế và chính sách reconnect |
+| Connect timeout | Time allowed to establish a connection to the backend | Set short, suited to opening TCP/TLS in the internal network |
+| Handshake timeout | Time to complete HTTP/WebSocket handshake or RSocket Setup | Sufficient for auth and initialization, yet bounded to drop hung connections |
+| Idle timeout | Period with no data before closing the connection | Greater than the keepalive interval plus safety margin |
+| Read/send timeout | Time between read or write operations as defined by the proxy | Check exact semantics of the proxy product; do not assume it is total request duration |
+| Drain timeout | Time allowed for existing connections to finish when a node stops accepting new ones | Based on actual session duration and reconnect policy |
 
-RSocket có cơ chế KEEPALIVE ở tầng giao thức. Hai phía có thể gửi keepalive frame để xác nhận peer còn hoạt động; Setup mang thông tin về chu kỳ keepalive và thời gian tối đa chờ keepalive. Ví dụ, ứng dụng có thể bắt đầu thử nghiệm với chu kỳ 20 giây và thời gian sống 90 giây, sau đó điều chỉnh dựa trên độ trễ mạng và chính sách của hạ tầng.
+RSocket has a protocol-level KEEPALIVE mechanism. Both sides can send keepalive frames to confirm the peer is still alive; Setup carries information about the keepalive interval and max lifetime. For example, an application might start testing with a 20-second interval and a 90-second max lifetime, then tune based on network latency and infrastructure policy.
 
-Idle timeout của proxy phải dài hơn khoảng cách giữa các keepalive frame lớn nhất có thể quan sát được, cộng thêm biên cho jitter, tải cao và độ trễ. Không sao chép một con số cố định cho mọi môi trường: cần kiểm chứng proxy tính idle theo dữ liệu ở một hay cả hai chiều và keepalive có thực sự đi qua đường truyền đó hay không.
+The proxy idle timeout must be longer than the largest observable gap between keepalive frames, plus margin for jitter, high load, and latency. Do not copy a fixed number across every environment: verify whether the proxy measures idle time on one or both directions and whether keepalives actually traverse that path.
 
-TCP keepalive của hệ điều hành và RSocket KEEPALIVE là hai cơ chế khác nhau. TCP keepalive thường được điều khiển ở tầng socket và có thể có chu kỳ mặc định rất dài. RSocket KEEPALIVE hoạt động ở tầng giao thức và có thể phát hiện peer không phản hồi theo thời gian ứng dụng đã chọn. Khi dùng WebSocket, cần đảm bảo các frame WebSocket ping/pong và RSocket keepalive không bị nhầm lẫn; chúng thuộc hai lớp giao thức khác nhau.
+OS-level TCP keepalive and RSocket KEEPALIVE are two different mechanisms. TCP keepalive is usually controlled at the socket layer and may have a very long default interval. RSocket KEEPALIVE operates at the protocol layer and can detect an unresponsive peer within the application-chosen timeframe. When using WebSocket, make sure WebSocket ping/pong frames and RSocket keepalives are not confused; they belong to two different protocol layers.
 
-Không nên đặt mọi timeout thành vô hạn. Kết nối chết có thể giữ file descriptor, bộ nhớ và slot ở load balancer trong thời gian dài. Hãy chọn timeout có chủ đích, bật keepalive phù hợp và đo tỷ lệ disconnect trước khi tăng giới hạn.
+Do not set every timeout to infinity. Dead connections can hold file descriptors, memory, and load balancer slots for a long time. Choose intentional timeouts, enable appropriate keepalives, and measure disconnect rates before raising limits.
 
-## 3. Xử lý buffering và backpressure
+## 3. Handling Buffering and Backpressure
 
-Kết nối RSocket có thể mang dữ liệu liên tục theo cả hai chiều. Buffering quá mức ở proxy làm tăng độ trễ, tiêu thụ bộ nhớ và che giấu tình trạng consumer xử lý chậm. Với HTTP reverse proxy, tắt response buffering và request buffering trên route WebSocket nếu sản phẩm proxy áp dụng các tùy chọn đó cho đường truyền này. Sau khi WebSocket Upgrade thành công, nhiều proxy chuyển sang chế độ tunnel; hãy xác minh hành vi thực tế theo phiên bản proxy.
+An RSocket connection can carry data continuously in both directions. Excessive buffering at the proxy increases latency, consumes memory, and hides slow consumers. For HTTP reverse proxies, disable response buffering and request buffering on the WebSocket route if the proxy product applies those options to this path. Once WebSocket Upgrade succeeds, many proxies switch to tunnel mode; verify actual behavior for your proxy version.
 
-Không dùng proxy buffer như một hàng đợi không giới hạn. Giới hạn kích thước frame/payload, số kết nối, bộ nhớ đệm và tốc độ nhận dữ liệu. Ở tầng ứng dụng, dùng cơ chế request-N/backpressure của RSocket và Reactor để consumer yêu cầu lượng dữ liệu phù hợp với khả năng xử lý. Backpressure của RSocket không tự động bảo vệ một proxy được cấu hình để buffer vô hạn.
+Do not use proxy buffers as unbounded queues. Limit frame/payload sizes, connection counts, buffer memory, and data ingestion rates. At the application layer, use RSocket and Reactor request-N/backpressure so consumers request an amount of data matching their processing capacity. RSocket backpressure does not automatically protect a proxy configured to buffer unboundedly.
 
-Khi kiểm thử, cần có trường hợp consumer chậm, payload lớn, stream kéo dài và kết nối bị ngắt giữa lúc truyền. Quan sát độ trễ, bộ nhớ, số phần tử đang chờ và hành vi hủy subscription. Với request-channel, kiểm tra cả chiều client gửi lên và chiều server gửi xuống.
+During testing, include cases with slow consumers, large payloads, long-lived streams, and mid-transfer disconnections. Observe latency, memory, queued items, and subscription cancellation behavior. For request-channel, test both the client-to-server and server-to-client directions.
 
-## 4. Cân bằng tải và affinity
+## 4. Load Balancing and Affinity
 
-Load balancer thông thường chọn backend khi một kết nối vật lý được thiết lập. Sau khi TCP socket hoặc WebSocket Upgrade đã gắn với một node, toàn bộ các stream RSocket trên kết nối đó tiếp tục đi tới node ấy. Load balancer tầng mạng không nhìn thấy từng request-response hay từng phần tử trong request-stream để phân phối chúng sang node khác.
+A typical load balancer selects a backend when a physical connection is established. Once a TCP socket or WebSocket Upgrade is bound to a node, all RSocket streams over that connection continue going to that node. Network-layer load balancers do not see individual request-responses or items in a request-stream to distribute them to other nodes.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-1. Thuật toán round-robin hoặc least-connections cân bằng số kết nối, không nhất thiết cân bằng số stream, số message hay CPU. Một kết nối có thể mang nhiều stream nặng trong khi kết nối khác gần như nhàn rỗi.
-2. Một client chỉ mở một kết nối dài hạn sẽ không tự phân phối tải qua tất cả backend. Nếu cần tăng mức song song, cân nhắc connection pool có giới hạn ở client và đo tác động tới tài nguyên.
-3. Khi client reconnect, load balancer có thể chọn node khác. Nếu trạng thái phiên RSocket chỉ nằm trong bộ nhớ của node cũ, tính năng RESUME hoặc trạng thái ứng dụng gắn với phiên có thể không khôi phục được.
+1. Round-robin or least-connections algorithms balance the number of connections, not necessarily the number of streams, messages, or CPU usage. One connection may carry many heavy streams while another sits nearly idle.
+2. A client opening only a single long-lived connection will not automatically distribute load across all backends. If higher parallelism is needed, consider a bounded client connection pool and measure resource impact.
+3. When a client reconnects, the load balancer may select a different node. If RSocket session state only lives in memory on the old node, RESUME or session-bound application state may fail to recover.
 
-Không phải hệ thống nào cũng cần sticky session. Nếu server không giữ trạng thái phiên cần thiết giữa các kết nối độc lập, phân phối kết nối mới bằng least-connections hoặc round-robin thường đủ. Nếu cần resume dựa trên trạng thái cục bộ, hãy dùng affinity theo một khóa ổn định hoặc thiết kế kho trạng thái dùng chung tương thích với cơ chế resume đang triển khai. Affinity không cứu được phiên khi node cũ bị mất hoàn toàn và trạng thái chỉ tồn tại trên node đó.
+Not every system needs sticky sessions. If the server does not keep session state required across independent connections, distributing new connections via least-connections or round-robin is usually enough. If resume relying on local state is needed, use affinity based on a stable key or design a shared state store compatible with the deployed resume mechanism. Affinity cannot save a session if the old node is completely lost and state only existed on that node.
 
-Với nhiều kết nối từ cùng một client, có thể dùng consistent hashing theo tenant hoặc client key nếu yêu cầu nghiệp vụ cần các kết nối đó về cùng node. Khóa phải được xác thực và không được lấy trực tiếp từ header tùy ý do client gửi. Kiểm thử phân phối với nhiều client và nhiều kết nối; một bài thử chỉ dùng một kết nối không thể đánh giá thuật toán cân bằng tải.
+With multiple connections from the same client, consistent hashing by tenant or client key can be used if business requirements dictate routing those connections to the same node. The key must be authenticated and must not be taken directly from an arbitrary client-supplied header. Test distribution with multiple clients and multiple connections; a test using a single connection cannot evaluate a load balancing algorithm.
 
-## 5. Health check và graceful connection draining
+## 5. Health Checks and Graceful Connection Draining
 
-Health check cần trả lời đúng câu hỏi mà load balancer đang cần:
+Health checks must answer the exact question the load balancer needs:
 
-- TCP connect check xác nhận cổng có thể nhận kết nối, nhưng không chứng minh ứng dụng hoàn tất RSocket Setup hay xử lý request được.
-- HTTP readiness endpoint có thể kiểm tra trạng thái ứng dụng và các dependency cần thiết để nhận phiên mới. Ví dụ, dùng endpoint readiness của Spring Boot Actuator nếu ứng dụng đã tích hợp và bảo vệ endpoint đúng cách.
-- WebSocket handshake check xác nhận route và Upgrade hoạt động. Một handshake thành công vẫn chưa chứng minh RSocket Setup, xác thực metadata hay request handler đều hoạt động.
-- Liveness check trả lời tiến trình còn sống hay không; không nên dùng liveness thay cho readiness.
+- A TCP connect check confirms the port accepts connections, but does not prove the application completes RSocket Setup or can handle requests.
+- An HTTP readiness endpoint can check application status and dependencies needed to accept new sessions. For example, use the Spring Boot Actuator readiness endpoint if the application integrates and properly secures it.
+- A WebSocket handshake check confirms the route and Upgrade work. A successful handshake still does not prove RSocket Setup, metadata authentication, or request handlers work.
+- A liveness check answers whether the process is alive; liveness should not be used in place of readiness.
 
-Khi triển khai phiên bản mới hoặc tắt một node, thực hiện draining theo thứ tự:
+When deploying a new version or shutting down a node, perform draining in order:
 
-1. Đánh dấu node không còn ready để load balancer ngừng đưa kết nối mới tới node đó.
-2. Giữ các kết nối hiện hữu trong thời gian drain đã định. Theo dõi số kết nối còn hoạt động và thời lượng phiên.
-3. Nếu nghiệp vụ yêu cầu, gửi tín hiệu bảo trì ở tầng ứng dụng để client chuẩn bị reconnect. Với WebSocket có thể thực hiện close handshake với mã phù hợp như 1001 (Going Away); với TCP thuần, đóng transport theo cách graceful mà client hiểu được. RSocket không cung cấp một frame GOAWAY chung để thay thế toàn bộ quy trình drain.
-4. Hết thời gian drain, đóng các kết nối còn lại, dừng server và để client reconnect theo exponential backoff có jitter.
-5. Nếu bật RSocket RESUME, kiểm tra riêng trường hợp node được chọn lại và trường hợp node cũ đã mất. Chỉ coi resume thành công khi trạng thái phiên cần thiết vẫn có thể truy cập.
+1. Mark the node not ready so the load balancer stops sending new connections to that node.
+2. Keep existing connections open for the configured drain window. Monitor active connection counts and session durations.
+3. If business logic requires it, send an application-level maintenance signal so clients prepare to reconnect. With WebSocket, a close handshake with an appropriate code such as 1001 (Going Away) can be performed; with raw TCP, close the transport gracefully in a way the client understands. RSocket does not provide a universal GOAWAY frame to replace the entire drain workflow.
+4. Once the drain window expires, close remaining connections, stop the server, and let clients reconnect using exponential backoff with jitter.
+5. If RSocket RESUME is enabled, test both the case where the same node is selected again and the case where the old node is gone. Consider resume successful only when required session state remains accessible.
 
-Trong Kubernetes, readiness có thể loại pod khỏi Service endpoints trước khi tiến trình kết thúc. Kết hợp readiness, preStop và terminationGracePeriodSeconds sao cho thời gian chờ thực tế đủ cho chính sách drain. Không mặc định rằng việc xóa pod khỏi endpoint sẽ tự đóng các kết nối đã được proxy chuyển tới pod đó.
+In Kubernetes, readiness can remove a pod from Service endpoints before the process terminates. Combine readiness, `preStop`, and `terminationGracePeriodSeconds` so the effective wait time suffices for the drain policy. Do not assume that removing a pod from endpoints automatically closes connections already forwarded to that pod by a proxy.
 
-## 6. Giới hạn tài nguyên và bảo vệ hệ thống
+## 6. Resource Limits and System Protection
 
-Kết nối dài hạn tiêu thụ tài nguyên ngay cả khi không có message. Xác định giới hạn ở cả edge proxy và RSocket server:
+Long-lived connections consume resources even when no messages flow. Define limits at both the edge proxy and the RSocket server:
 
-| Giới hạn | Lý do cần kiểm soát |
+| Limit | Reason to Control |
 |---|---|
-| Tổng kết nối và kết nối tối đa trên mỗi IP/tenant | Tránh cạn file descriptor, socket và bộ nhớ |
-| Tốc độ tạo kết nối và số handshake đồng thời | Giảm tác động của reconnect storm hoặc client lỗi |
-| Thời gian hoàn tất handshake và xác thực | Loại bỏ kết nối mở dở hoặc gửi metadata chậm |
-| Số stream/interaction đồng thời | Giới hạn công việc mà một kết nối có thể tạo ra |
-| Kích thước frame và payload tối đa | Tránh cấp phát bộ nhớ quá lớn |
-| Buffer, queue và tốc độ message | Bảo vệ consumer chậm và tránh tích tụ bộ nhớ |
-| Thời gian sống tối đa nếu có yêu cầu nghiệp vụ | Hạn chế phiên tồn tại vô thời hạn và hỗ trợ luân chuyển node |
+| Total connections and max connections per IP/tenant | Prevent exhausting file descriptors, sockets, and memory |
+| Connection creation rate and concurrent handshakes | Reduce impact of reconnect storms or misbehaving clients |
+| Time to complete handshake and authentication | Drop half-open connections or slow metadata senders |
+| Concurrent streams/interactions | Limit the work a single connection can generate |
+| Max frame and payload size | Prevent oversized memory allocations |
+| Buffers, queues, and message rates | Protect slow consumers and prevent memory accumulation |
+| Max connection lifetime if required by business policy | Prevent indefinite sessions and assist node rotation |
 
-Giới hạn theo IP cần tính đến NAT, proxy phía trước và mạng doanh nghiệp: nhiều người dùng có thể cùng xuất hiện dưới một địa chỉ IP. Ưu tiên quota theo danh tính đã xác thực hoặc tenant khi có thể. Đặt giới hạn đồng thời ở edge và ứng dụng để một lớp bị cấu hình sai không khiến lớp còn lại mất khả năng bảo vệ.
+Per-IP limits must account for NAT, upstream proxies, and corporate networks: many users may appear behind a single IP address. Prefer quotas by authenticated identity or tenant where possible. Enforce concurrent limits at both the edge and the application so a misconfiguration at one layer does not leave the other unprotected.
 
-Không nên retry mọi lỗi với tốc độ cao. Client cần exponential backoff, jitter và giới hạn số lần thử. Với thao tác không idempotent như một số lệnh fire-and-forget hoặc message trong channel, thiết kế idempotency key hay cơ chế xác nhận ở tầng nghiệp vụ trước khi tự động gửi lại, tránh xử lý trùng sau reconnect.
+Do not retry every error at high speed. Clients need exponential backoff, jitter, and retry limits. For non-idempotent operations such as certain fire-and-forget commands or channel messages, design idempotency keys or application-level acknowledgements before retrying automatically, avoiding duplicate processing after reconnect.
 
-## 7. Bảo mật khi đặt proxy trước RSocket
+## 7. Security When Placing a Proxy in Front of RSocket
 
-- Dùng TLS cho kết nối bên ngoài. Với RSocket TCP, chọn TLS pass-through hoặc terminate ở proxy rồi mã hóa lại tới backend theo yêu cầu bảo mật nội bộ. Với WebSocket, dùng WSS và chỉ chuyển tiếp tới backend qua mạng tin cậy hoặc TLS nội bộ.
-- Nếu cần xác thực service-to-service, cân nhắc mutual TLS giữa proxy và backend. Quản lý chứng thư, xoay vòng và kiểm tra hostname/SNI ở đúng lớp terminate TLS.
-- Với WebSocket, kiểm tra Origin theo danh sách cho phép khi mô hình client cần bảo vệ khỏi trang web không được phép mở kết nối. Origin không thay thế xác thực người dùng.
-- Xác thực ở handshake và/hoặc metadata RSocket theo thiết kế. Proxy HTTP chỉ nhìn thấy header của handshake; nếu TLS đã được mã hóa end-to-end, proxy không thể đọc metadata hoặc payload RSocket bên trong.
-- Chỉ tin X-Forwarded-For và X-Forwarded-Proto từ proxy tin cậy. Xóa hoặc ghi đè giá trị do client tự gửi ở edge. Với TCP pass-through, dùng PROXY protocol chỉ khi cả proxy và backend được cấu hình hỗ trợ; không gửi PROXY protocol tới server không hiểu định dạng này.
-- Không ghi log payload hoặc token nhạy cảm. Ghi nhận connection ID, tenant đã xác thực, địa chỉ peer đã chuẩn hóa và mã lỗi cần thiết để điều tra.
+- Use TLS for external connections. For RSocket TCP, choose TLS pass-through or terminate at the proxy and re-encrypt to the backend according to internal security requirements. For WebSocket, use WSS and forward to the backend only over a trusted network or internal TLS.
+- If service-to-service authentication is needed, consider mutual TLS between the proxy and backend. Manage certificates, rotation, and hostname/SNI checks at the exact TLS termination layer.
+- For WebSocket, validate Origin against an allowlist when the client model requires protection against unauthorized websites opening connections. Origin does not replace user authentication.
+- Authenticate at handshake and/or RSocket metadata per design. An HTTP proxy only sees handshake headers; if TLS is encrypted end-to-end, the proxy cannot inspect internal RSocket metadata or payloads.
+- Only trust X-Forwarded-For and X-Forwarded-Proto from trusted proxies. Strip or overwrite client-supplied values at the edge. With TCP pass-through, use PROXY protocol only when both proxy and backend are configured to support it; do not send PROXY protocol to a server that does not understand it.
+- Do not log sensitive payloads or tokens. Record connection ID, authenticated tenant, normalized peer address, and error codes needed for investigation.
 
-## 8. Ví dụ cấu hình Nginx
+## 8. Nginx Configuration Examples
 
-Các đoạn sau là mẫu tham khảo. Đặt block stream và http ở context cấp cao nhất của nginx.conf; cần cài Nginx có module stream nếu proxy TCP. Thay địa chỉ backend, chứng thư TLS, đường dẫn và timeout theo môi trường thật.
+The following snippets are reference templates. Place `stream` and `http` blocks at the top-level context of `nginx.conf`; Nginx must have the `stream` module installed if proxying TCP. Replace backend addresses, TLS certificates, paths, and timeouts for your real environment.
 
-### 8.1. Proxy RSocket TCP ở tầng stream
+### 8.1. Proxying RSocket TCP at the Stream Layer
 
 ~~~nginx
 stream {
@@ -160,9 +160,9 @@ stream {
 }
 ~~~
 
-Đoạn này chuyển tiếp TCP tới một backend được chọn khi kết nối bắt đầu. Nếu client dùng TLS, cấu hình trên có thể chuyển tiếp luồng TLS nguyên vẹn khi backend thực hiện TLS termination. Nếu muốn Nginx terminate TLS, cần cấu hình listener stream có SSL và chứng thư phù hợp, đồng thời quyết định có mã hóa lại kết nối upstream hay không. Timeout một giờ chỉ là giá trị minh họa; keepalive phải phát sinh thường xuyên hơn idle timeout này.
+This snippet forwards TCP to a backend chosen when the connection starts. If clients use TLS, the configuration above can forward the TLS stream intact when the backend performs TLS termination. If you want Nginx to terminate TLS, configure a stream listener with SSL and appropriate certificates, and decide whether to re-encrypt the upstream connection. The one-hour timeout is illustrative only; keepalives must occur more frequently than this idle timeout.
 
-### 8.2. Reverse proxy cho RSocket qua WebSocket
+### 8.2. Reverse Proxy for RSocket over WebSocket
 
 ~~~nginx
 http {
@@ -181,7 +181,7 @@ http {
         listen 443 ssl;
         server_name rsocket.example.com;
 
-        # Khai báo ssl_certificate và ssl_certificate_key tại đây.
+        # Declare ssl_certificate and ssl_certificate_key here.
 
         location /rsocket {
             proxy_pass http://rsocket_ws_nodes;
@@ -204,54 +204,54 @@ http {
 }
 ~~~
 
-Trong ví dụ này, Nginx nhận WSS ở cổng 443, chuyển tiếp HTTP/1.1 handshake tới backend và giữ đường truyền sau khi Upgrade thành công. Giá trị proxy_read_timeout và proxy_send_timeout cần lớn hơn khoảng không hoạt động dự kiến giữa các frame, có xét đến RSocket keepalive. Nếu route này dùng để phục vụ WebSocket, kiểm tra URL mapping ở server phải khớp chính xác với /rsocket.
+In this example, Nginx receives WSS on port 443, forwards the HTTP/1.1 handshake to the backend, and keeps the channel open after Upgrade succeeds. `proxy_read_timeout` and `proxy_send_timeout` must exceed the expected inactivity gap between frames, accounting for RSocket keepalives. If this route serves WebSocket, verify the server's URL mapping matches `/rsocket` exactly.
 
-Nếu dùng HAProxy cho TCP, frontend/backend cần ở mode tcp, chọn thuật toán như leastconn và bật health check TCP phù hợp. Với WebSocket, HAProxy thường xử lý Upgrade ở mode http và cần timeout tunnel đủ dài. Dù dùng sản phẩm nào, cần xác minh hành vi timeout, health check, drain và giới hạn kết nối bằng phiên bản đang triển khai; tên directive giữa các proxy không tương đương hoàn toàn.
+If using HAProxy for TCP, frontend/backend must be in `mode tcp`, with an algorithm like `leastconn` and appropriate TCP health checks enabled. For WebSocket, HAProxy typically handles Upgrade in `mode http` and needs a sufficiently long tunnel timeout. Regardless of the product used, verify timeout, health check, drain, and connection limit behavior on the deployed version; directive names are not strictly equivalent across proxies.
 
-## 9. Kiểm thử trước khi đưa vào production
+## 9. Pre-Production Testing
 
-Thực hiện kiểm thử từ phía client qua đúng hostname và load balancer sẽ được sử dụng thực tế:
+Perform testing from the client side through the exact hostname and load balancer that will be used in production:
 
-1. Kiểm tra TCP reachability tới cổng RSocket. Công cụ như nc chỉ chứng minh socket có thể mở; nó không chứng minh RSocket Setup thành công.
-2. Nếu TLS được bật, kiểm tra chứng thư, hostname/SNI và chuỗi tin cậy. Ví dụ, openssl s_client có thể kiểm tra TLS handshake nhưng không kiểm tra request RSocket.
-3. Với WebSocket, xác nhận handshake trả về HTTP 101, route đúng và các header Upgrade/Connection được chuyển tiếp. Công cụ kiểm tra WebSocket thông thường chỉ chứng minh handshake; cần RSocket client thật để kiểm tra Setup và frame RSocket.
-4. Dùng RSocket client thật để chạy request-response, request-stream, request-channel và fire-and-forget qua proxy. Xác minh metadata, xác thực và lỗi được truyền đúng.
-5. Giữ kết nối lâu hơn idle timeout dự kiến, để client/server gửi keepalive và kiểm tra kết nối không bị proxy đóng ngoài ý muốn. Lặp lại với mạng có độ trễ hoặc packet loss trong giới hạn kiểm thử.
-6. Tạo consumer chậm và payload lớn để quan sát backpressure, buffer, memory và giới hạn frame/payload.
-7. Mở nhiều kết nối độc lập để đánh giá phân phối backend. Một kết nối dài hạn duy nhất không đủ để đánh giá cân bằng tải.
-8. Đánh dấu một node unready rồi triển khai phiên bản mới. Xác nhận kết nối mới đi tới node khỏe, kết nối cũ được drain theo chính sách và client reconnect có backoff.
-9. Dừng đột ngột một node để kiểm tra tình huống lỗi thật. Phân biệt reconnect thông thường với RESUME; kiểm tra trạng thái phiên và tính idempotent của thao tác được gửi lại.
-10. Kiểm tra Origin, TLS/mTLS, token hết hạn, giới hạn kết nối, giới hạn payload và hành vi khi vượt quota.
+1. Verify TCP reachability to the RSocket port. Tools like `nc` only prove a socket can open; they do not prove RSocket Setup succeeds.
+2. If TLS is enabled, verify certificates, hostname/SNI, and trust chain. For instance, `openssl s_client` can test TLS handshake but does not test RSocket requests.
+3. For WebSocket, verify the handshake returns HTTP 101, the route is correct, and Upgrade/Connection headers are forwarded. Generic WebSocket tools only prove the handshake; a real RSocket client is required to verify Setup and RSocket frames.
+4. Use a real RSocket client to run request-response, request-stream, request-channel, and fire-and-forget through the proxy. Verify metadata, authentication, and errors propagate properly.
+5. Keep connections open longer than the expected idle timeout, let client/server send keepalives, and verify the proxy does not close connections unexpectedly. Repeat under network latency or packet loss within test bounds.
+6. Simulate slow consumers and large payloads to observe backpressure, buffers, memory, and frame/payload limits.
+7. Open multiple independent connections to evaluate backend distribution. A single long-lived connection is insufficient to evaluate load balancing.
+8. Mark one node unready and deploy a new version. Confirm new connections go to healthy nodes, old connections drain per policy, and clients reconnect with backoff.
+9. Abruptly stop a node to test real failure conditions. Distinguish normal reconnect from RESUME; verify session state and idempotency of resent operations.
+10. Test Origin, TLS/mTLS, expired tokens, connection limits, payload limits, and quota-exceeded behavior.
 
-## 10. Theo dõi và xử lý sự cố
+## 10. Monitoring and Troubleshooting
 
-Theo dõi đồng thời số liệu ở proxy và ứng dụng. Những chỉ số hữu ích gồm số kết nối đang mở theo node, số kết nối mới và reconnect, thời lượng kết nối, handshake thành công/thất bại, timeout, reset, TLS error, số stream đang chạy, request latency, số lần cancel/error, tốc độ message, kích thước payload, buffer/queue, CPU, heap và file descriptor. Với WebSocket, ghi nhận tỷ lệ handshake 101 và các phản hồi lỗi trước khi Upgrade.
+Monitor metrics at both the proxy and the application simultaneously. Useful indicators include open connections per node, new connections and reconnects, connection duration, handshake successes/failures, timeouts, resets, TLS errors, active streams, request latency, cancel/error counts, message rates, payload sizes, buffers/queues, CPU, heap, and file descriptors. For WebSocket, record the HTTP 101 handshake rate and error responses prior to Upgrade.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| WebSocket trả 400/426 hoặc không có 101 | Thiếu Upgrade/Connection, proxy dùng sai HTTP version, route hoặc backend không bật WebSocket |
-| WebSocket trả 404 | Mapping path ở proxy và server không khớp |
-| TCP mở được nhưng RSocket Setup thất bại | Sai transport, TLS mode, protocol hoặc xác thực |
-| Kết nối rớt sau một khoảng thời gian gần như cố định | Idle timeout ở proxy, LB, firewall hoặc NAT; keepalive không đi qua được |
-| Kết nối chỉ rớt khi server triển khai | Readiness/drain chưa đúng, termination grace period quá ngắn hoặc node bị đóng sớm |
-| Một node chịu tải cao dù least-connections đang bật | Số kết nối ít, tải mỗi kết nối khác nhau hoặc client chỉ giữ một kết nối lâu dài |
-| Reconnect thành công nhưng resume thất bại | Client tới node khác hoặc trạng thái resume không được chia sẻ/khôi phục |
-| Stream bị trễ và bộ nhớ tăng | Buffering, queue không giới hạn, consumer chậm hoặc backpressure không được áp dụng |
-| Nhiều kết nối mới thất bại cùng lúc | Reconnect storm, giới hạn connection/handshake, cạn file descriptor hoặc backend quá tải |
+| WebSocket returns 400/426 or no 101 | Missing Upgrade/Connection, proxy using wrong HTTP version, route or backend lacks WebSocket enabled |
+| WebSocket returns 404 | Path mapping mismatch between proxy and server |
+| TCP opens but RSocket Setup fails | Transport mismatch, TLS mode mismatch, protocol or authentication error |
+| Connections drop after an almost fixed interval | Idle timeout at proxy, LB, firewall, or NAT; keepalives not getting through |
+| Connections only drop during server deployments | Incorrect readiness/draining, termination grace period too short, or node closed early |
+| One node takes high load despite least-connections enabled | Few connections, varying load per connection, or client holding a single long-lived connection |
+| Reconnect succeeds but resume fails | Client landed on a different node or resume state not shared/restored |
+| Streams lag and memory grows | Buffering, unbounded queues, slow consumer, or backpressure not applied |
+| Many new connections fail simultaneously | Reconnect storm, connection/handshake limits, file descriptor exhaustion, or overloaded backend |
 
-Khi điều tra một lần disconnect, đối chiếu timestamp và connection ID ở client, proxy và server. Ghi rõ node đã nhận kết nối, lý do đóng, thời gian kể từ frame cuối cùng và timeout hiệu lực ở từng lớp. Tránh kết luận rằng server lỗi chỉ từ một mã 502/504 ở proxy; cần kiểm tra log upstream và trạng thái node cùng thời điểm.
+When investigating a disconnect, correlate timestamps and connection IDs across client, proxy, and server. Note which node received the connection, close reason, elapsed time since the last frame, and effective timeouts at each layer. Avoid concluding the server failed solely from a 502/504 code at the proxy; inspect upstream logs and node status at the same timestamp.
 
-## 11. Checklist cấu hình vận hành
+## 11. Operational Configuration Checklist
 
-- [ ] Đã xác định transport là TCP hay WebSocket và chọn đúng loại proxy.
-- [ ] WebSocket handshake có HTTP/1.1 Upgrade và chuyển tiếp đúng Upgrade/Connection.
-- [ ] Idle/read/send timeout ở mọi lớp tương thích với chu kỳ RSocket keepalive và có biên dự phòng.
-- [ ] Buffer, frame/payload, số kết nối, số stream và tốc độ handshake có giới hạn.
-- [ ] Backpressure được kiểm tra với consumer chậm và stream dài.
-- [ ] Thuật toán cân bằng tải được đánh giá ở cấp kết nối; affinity chỉ bật khi trạng thái phiên yêu cầu.
-- [ ] Readiness, health check và graceful draining đã được thử trong một lần triển khai thực tế.
-- [ ] Client reconnect có backoff/jitter; thao tác có thể gửi lại được bảo vệ khỏi xử lý trùng.
-- [ ] TLS, Origin, xác thực, forwarded headers và log dữ liệu nhạy cảm đã được rà soát.
-- [ ] Dashboard và cảnh báo bao gồm connection count, disconnect reason, timeout, handshake failure và tài nguyên node.
+- [ ] Determined whether transport is TCP or WebSocket and selected the matching proxy type.
+- [ ] WebSocket handshake uses HTTP/1.1 Upgrade and forwards Upgrade/Connection properly.
+- [ ] Idle/read/send timeouts at all layers are compatible with the RSocket keepalive interval plus safety margin.
+- [ ] Buffers, frame/payload sizes, connection counts, stream counts, and handshake rates are bounded.
+- [ ] Backpressure is tested with slow consumers and long-lived streams.
+- [ ] Load balancing algorithm is evaluated at the connection level; affinity is enabled only when session state requires it.
+- [ ] Readiness, health checks, and graceful draining are tested in an actual deployment.
+- [ ] Client reconnect uses backoff/jitter; retryable operations are protected against duplicate processing.
+- [ ] TLS, Origin, authentication, forwarded headers, and sensitive data logging are reviewed.
+- [ ] Dashboards and alerts cover connection count, disconnect reason, timeouts, handshake failures, and node resources.
 
-Một cấu hình proxy tốt giữ kết nối ổn định, phân phối kết nối mới có chủ đích và cho phép node rời hệ thống mà không làm gián đoạn mọi phiên đang hoạt động. Các giá trị timeout, giới hạn và chính sách affinity cần được xác nhận bằng tải thực tế, kiểm thử reconnect và quy trình triển khai của chính hệ thống.
+A solid proxy configuration keeps connections stable, distributes new connections intentionally, and allows nodes to leave the system without disrupting active sessions. Timeout values, limits, and affinity policies must be validated under realistic load, reconnect testing, and the system's own deployment workflow.

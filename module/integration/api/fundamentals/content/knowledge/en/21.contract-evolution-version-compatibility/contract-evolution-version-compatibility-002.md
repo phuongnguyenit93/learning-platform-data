@@ -1,10 +1,10 @@
-# Đánh giá thay đổi theo góc nhìn từng loại bên tiêu thụ
+# Evaluating Changes from the Perspective of Each Consumer Type
 
-## 1. Bài toán: cùng một thay đổi API, nhiều kết quả tương thích khác nhau
+## 1. Problem: one API change, many different compatibility outcomes
 
-Một nền tảng bán hàng cung cấp `GET /v1/orders/{orderId}` cho nhiều bên: giao diện web, ứng dụng di động, đối tác vận chuyển, một SDK Java được sinh từ OpenAPI, tiến trình báo cáo hàng đêm và bộ nhận webhook.
+An e-commerce platform provides `GET /v1/orders/{orderId}` to multiple consumers: a web UI, a mobile app, a shipping partner, a Java SDK generated from OpenAPI, a nightly reporting job, and a webhook receiver.
 
-Ban đầu response có dạng:
+Initially, the response looks like:
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -25,7 +25,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nhóm API bổ sung hai thông tin mới:
+The API team adds two new fields:
 
 ~~~json
 {
@@ -38,105 +38,105 @@ Nhóm API bổ sung hai thông tin mới:
 }
 ~~~
 
-Từ góc nhìn server, đây có vẻ là thay đổi **chỉ thêm field** và không xóa thông tin cũ. Nhưng tác động không giống nhau:
+From the server's perspective, this looks like an **additive-only** change that removes no old data. Yet the impact varies greatly:
 
-- **Web client** chỉ đọc `id` và `status`, bỏ qua field khác: có thể tiếp tục hoạt động.
-- **SDK sinh mã** dùng parser cấu hình từ chối thuộc tính không khai báo: có thể không deserialize được response.
-- **Batch ETL** dùng schema cứng và nạp nguyên JSON vào kho bảng: có thể bị lỗi schema evolution hoặc bị đổi thứ tự/cấu trúc cột.
-- **Ứng dụng di động cũ** có logic đòi `deliveryWindow` luôn là object nếu field tồn tại: việc thêm giá trị `null` có thể gây lỗi.
-- **Đối tác vận chuyển** coi `fulfillmentMode` là enum đóng và không hỗ trợ giá trị mới: có thể dừng luồng xử lý.
+- **Web client** only reads `id` and `status`, ignoring other fields: it may continue working.
+- **Generated SDK** uses a parser configured to reject undeclared properties: it may fail to deserialize the response.
+- **Batch ETL** uses a rigid schema and loads raw JSON into a tabular warehouse: it may hit schema evolution errors or column order/structure changes.
+- **Old mobile app** has logic expecting `deliveryWindow` to always be an object if the field exists: adding a `null` value may crash it.
+- **Shipping partner** treats `fulfillmentMode` as a closed enum and does not support the new value: it may halt processing.
 
-Vì vậy câu hỏi **“Thay đổi này có backward compatible không?”** chưa đủ nếu chưa hỏi:
+Therefore, asking **"Is this change backward compatible?"** is insufficient without asking:
 
-> **Tương thích với ai, ở phiên bản client nào, trên operation nào, với hành vi thực tế và cam kết nào?**
+> **Compatible with whom, on which client version, on which operation, under what actual behavior and commitments?**
 
-Bài này thuộc chương **“Tiến hóa hợp đồng, phiên bản và khả năng tương thích”** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu của module là xem API như **hợp đồng giao tiếp giữa các hệ thống**: từ request-response, HTTP và dữ liệu đến lỗi, bảo mật, độ tin cậy, hiệu năng và lựa chọn thiết kế tích hợp.
+This lesson belongs to the chapter **"Contract Evolution, Versioning, and Compatibility"** of the **INTEGRATION_API_FUNDAMENTALS** module. The module aims to treat an API as a **communication contract between systems**: from request-response, HTTP, and data to errors, security, reliability, performance, and integration design choices.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại **các nhóm bên tiêu thụ API** và nhận diện giới hạn của từng nhóm.
-2. Phân biệt **wire compatibility, schema compatibility, behavioral compatibility và operational compatibility**.
-3. Đánh giá tác động theo **request, response, error, auth, phân trang, cache, webhook và mức tải**.
-4. Giải thích vì sao “thêm field optional” hoặc “thêm enum” **không luôn an toàn**.
-5. Xây **consumer impact matrix** và kiểm thử hợp đồng theo hành vi của consumer thực tế.
-6. Lập kế hoạch rollout, giao tiếp thay đổi, hỗ trợ client cũ và deprecation.
-7. Đưa ra quyết định **giữ một phiên bản, thêm khả năng thương lượng, hoặc tạo phiên bản mới** có căn cứ.
+1. Classify **API consumer groups** and identify the constraints of each group.
+2. Distinguish **wire compatibility, schema compatibility, behavioral compatibility, and operational compatibility**.
+3. Evaluate impact across **requests, responses, errors, auth, pagination, caching, webhooks, and load levels**.
+4. Explain why "adding an optional field" or "adding an enum value" is **not always safe**.
+5. Build a **consumer impact matrix** and run contract tests aligned with real consumer behavior.
+6. Plan rollouts, change communication, support for old clients, and deprecation.
+7. Make well-founded decisions on **keeping a single version, adding negotiation capabilities, or creating a new version**.
 
-## 2. Trước hết phải biết ai đang tiêu thụ API
+## 2. First, know who is consuming the API
 
-Một endpoint công khai có thể được gọi bởi nhiều loại client hơn nhóm phát triển dự tính. Cần kiểm kê **principal/client ID, owner, runtime, cách triển khai, chu kỳ nâng cấp và hợp đồng mà họ đang sử dụng**.
+A public endpoint may be called by more types of clients than the development team expects. You should inventory **principal/client IDs, owners, runtimes, deployment methods, upgrade cycles, and the contracts they use**.
 
-| Loại consumer | Đặc tính thường gặp | Nguy cơ nổi bật khi API đổi |
+| Consumer type | Common characteristics | Key risks when the API changes |
 | --- | --- | --- |
-| **Web SPA / frontend** | Deploy khá nhanh, JS linh hoạt nhưng có code chạy trong tab cũ | UI phụ thuộc tên field, cache và logic trạng thái |
-| **Ứng dụng di động** | Phiên bản cũ vẫn tồn tại trên thiết bị, offline/cache lâu | Không ép toàn bộ người dùng cập nhật ngay |
-| **SDK sinh từ OpenAPI** | Kiểu dữ liệu mạnh, mã deserialize được sinh | Unknown field/enum, nullability, đổi kiểu gây lỗi |
-| **Đối tác B2B server-to-server** | Deploy theo lịch riêng, vận hành không cùng tổ chức | Thay đổi phá quy trình, retry, đối soát, SLA |
-| **Script/batch/ETL** | Chạy không thường xuyên, nhiều khi dùng schema/CSV cứng | Lỗi chỉ lộ lúc cuối ngày/tháng, mất dữ liệu âm thầm |
-| **Webhook receiver** | Nhận POST do provider chủ động gửi, có retry/replay | Event type mới, signature, thứ tự, duplicate |
-| **Gateway/proxy/CDN** | Đọc URI, headers, cache key, status | Thay route, headers, cache policy làm sai request |
-| **Hệ thống nội bộ khác** | Có thể cùng repo hoặc khác chu kỳ deploy | Tưởng “nội bộ” là nâng cấp đồng thời được |
-| **Human-driven integration** | Công cụ low-code, bảng tính, kịch bản vận hành thủ công | Thay tên trường, thông điệp lỗi hoặc format làm gián đoạn thao tác |
+| **Web SPA / frontend** | Fairly fast deployment, flexible JS, though old code can run in stale tabs | UI depends on field names, caching, and state logic |
+| **Mobile app** | Old versions remain on devices, long offline/cache lifetimes | Cannot force all users to update immediately |
+| **OpenAPI-generated SDK** | Strongly typed, generated deserialization code | Unknown fields/enums, nullability, type changes cause failures |
+| **B2B server-to-server partner** | Deploys on its own schedule, operated by another organization | Changes break workflows, retries, reconciliation, SLAs |
+| **Script/batch/ETL** | Runs infrequently, often uses rigid schemas/CSVs | Failures surface only at month/day end, silent data loss |
+| **Webhook receiver** | Receives provider-initiated POSTs with retries/replays | New event types, signatures, ordering, duplicates |
+| **Gateway/proxy/CDN** | Inspects URIs, headers, cache keys, statuses | Route, header, or cache policy changes break requests |
+| **Other internal systems** | May share a repo or have separate deploy cycles | Assuming "internal" means simultaneous upgrades |
+| **Human-driven integration** | Low-code tools, spreadsheets, manual operational scripts | Changing field names, error messages, or formats disrupts workflows |
 
-**Các nhóm là dạng thường gặp, không phải định luật.** Một web app có thể tồn tại offline, còn một B2B client có thể deploy hằng ngày. Đánh giá phải dựa vào **thực trạng đã xác minh**, không dựa nhãn “web” hay “enterprise”.
+**These groups are common patterns, not laws.** A web app can run offline, and a B2B client can deploy daily. Assessment must rest on **verified reality**, not labels like "web" or "enterprise".
 
-### 2.1. Một bên tiêu thụ không nhất thiết tương ứng một tổ chức
+### 2.1. One consumer does not necessarily equal one organization
 
-Cùng một đối tác có thể có:
+A single partner may operate:
 
-- Một service tạo đơn phiên bản mới.
-- Một job nightly đối soát chạy SDK rất cũ.
-- Một hệ thống nhận webhook thuộc nhóm vận hành khác.
-- Một dashboard phân tích copy dữ liệu từ access logs.
+- A service creating orders on a new version.
+- A nightly reconciliation job running a very old SDK.
+- A webhook receiver operated by a different team.
+- An analytics dashboard copying data from access logs.
 
-Nếu chỉ hỏi một người đại diện “đối tác đã nâng cấp chưa?”, có thể bỏ sót các đường sử dụng khác.
+Asking a single representative "has the partner upgraded?" can miss other usage paths.
 
-### 2.2. Client không hiện trên dashboard vẫn có thể tồn tại
+### 2.2. Clients absent from recent dashboards can still exist
 
-Một consumer gọi API mỗi tháng một lần không xuất hiện trong log một tuần gần nhất. Một số client còn dùng caching hoặc hoạt động theo mùa. **Không có traffic gần đây không chứng minh không còn phụ thuộc**.
+A consumer calling the API once a month will not appear in the past week's logs. Some clients also use caching or operate seasonally. **Lack of recent traffic does not prove there is no remaining dependency.**
 
-Cần kết hợp inventory, hợp đồng, registry, telemetry đủ thời gian, owner xác nhận và các kỳ nghiệp vụ đặc biệt.
+You must combine inventories, contracts, registries, sufficiently long telemetry windows, owner confirmations, and special business cycles.
 
-## 3. API contract không chỉ là danh sách trường JSON
+## 3. An API contract is more than a list of JSON fields
 
-Một consumer có thể phụ thuộc vào nhiều bề mặt:
+A consumer can depend on many surfaces:
 
-| Bề mặt hợp đồng | Ví dụ | Tác động có thể thấy |
+| Contract surface | Example | Observable impact |
 | --- | --- | --- |
-| **URI và method** | `GET /v1/orders/{id}` | Client route cũ nhận 404/405 |
-| **Request schema** | `customerId`, `limit`, `If-Match` | Request cũ bị 400/422/428 |
-| **Response schema** | `totalAmount`, `status` | Parser lỗi hoặc UI diễn giải sai |
-| **Giá trị và ngữ nghĩa** | `PAID` nghĩa đã ghi nhận thanh toán | Quyết định nghiệp vụ sai dù parse được |
-| **HTTP status/error** | `409`, `429`, mã lỗi `RATE_LIMITED` | Retry hoặc cảnh báo sai |
-| **Headers và caching** | `ETag`, `Cache-Control`, `Location` | Bản stale, lost update, tải không cần |
-| **Auth/security** | OAuth scope, audience, tenant | Client hợp lệ trước đây bị từ chối hoặc có dữ liệu ngoài quyền |
-| **Pagination/filter/sort** | `cursor`, thứ tự bản ghi | Job bỏ sót/đọc trùng bản ghi |
-| **Giới hạn vận hành** | rate limit, payload size, timeout | Batch chạy thành công trước đây bị quá tải |
-| **Async/webhook** | 202, operationId, event type, retry | Mất notification, tác dụng phụ trùng |
-| **Độ chính xác dữ liệu** | tiền là integer đơn vị nhỏ nhất, timestamp UTC | Tính sai tiền hoặc ngày |
-| **Thời điểm và consistency** | Read-after-write, snapshot, eventual consistency | Consumer thấy kết quả cũ hoặc suy luận sai |
+| **URI and method** | `GET /v1/orders/{id}` | Old client routes receive 404/405 |
+| **Request schema** | `customerId`, `limit`, `If-Match` | Old requests fail with 400/422/428 |
+| **Response schema** | `totalAmount`, `status` | Parser fails or UI misinterprets data |
+| **Values and semantics** | `PAID` means payment recorded | Wrong business decision despite parsing |
+| **HTTP status/error** | `409`, `429`, error code `RATE_LIMITED` | Wrong retry or alerting behavior |
+| **Headers and caching** | `ETag`, `Cache-Control`, `Location` | Stale reads, lost updates, unnecessary load |
+| **Auth/security** | OAuth scopes, audience, tenant | Previously valid clients denied or unauthorized data exposed |
+| **Pagination/filter/sort** | `cursor`, record ordering | Jobs skip or double-read records |
+| **Operational limits** | rate limits, payload size, timeouts | Previously succeeding batches overload |
+| **Async/webhooks** | 202, operationId, event types, retries | Missed notifications, duplicate side effects |
+| **Data precision** | money as minor-unit integer, UTC timestamps | Wrong monetary or date calculations |
+| **Timing and consistency** | Read-after-write, snapshots, eventual consistency | Consumers see stale data or draw wrong conclusions |
 
-Một OpenAPI diff chỉ ra thay đổi về schema rất hữu ích nhưng **không tự phát hiện thay đổi hành vi ẩn** như “lọc đơn hiện chỉ trả đơn gần 90 ngày” hoặc “webhook nay được gửi trước khi read replica cập nhật”.
+An OpenAPI diff highlighting schema changes is very useful, but **cannot automatically detect hidden behavioral changes** such as "order filtering now returns only the last 90 days" or "webhooks are now sent before the read replica updates".
 
 ### 3.1. Wire compatibility vs behavioral compatibility
 
-- **Wire compatibility:** message còn parse được theo protocol/serialization cũ.
-- **Schema compatibility:** dữ liệu phù hợp schema và validation mà consumer đang dùng.
-- **Behavioral compatibility:** request/response còn mang ý nghĩa và tác dụng phụ mà consumer kỳ vọng.
-- **Operational compatibility:** tốc độ, tải, giới hạn, thời gian và khả năng phục hồi còn trong phạm vi mà consumer có thể vận hành.
+- **Wire compatibility:** messages can still be parsed using the old protocol/serialization.
+- **Schema compatibility:** data matches the schema and validation used by the consumer.
+- **Behavioral compatibility:** requests/responses preserve the meanings and side effects expected by the consumer.
+- **Operational compatibility:** speed, load, limits, timing, and resilience remain within the range the consumer can operate under.
 
-Ví dụ: `status` vẫn là chuỗi và JSON parse được, nhưng đổi ý nghĩa `PAID` từ “thanh toán đã xác nhận” thành “đang chờ cổng thanh toán” là **behavioral breaking change** dù wire/schema không đổi.
+For example: `status` is still a string and JSON parses fine, but changing `PAID` from "payment confirmed" to "awaiting payment gateway" is a **behavioral breaking change** even though wire/schema did not change.
 
-## 4. Tương thích luôn có hướng: provider mới với client cũ hay ngược lại?
+## 4. Compatibility always has a direction: new provider with old client or vice versa?
 
-Có ít nhất hai kịch bản:
+There are at least two scenarios:
 
-1. **Provider upgrade trước:** Server triển khai hợp đồng mới nhưng các client cũ vẫn tiếp tục gửi request và nhận response.
-2. **Consumer upgrade trước:** Client mới có thể bắt đầu dùng một khả năng mà server chưa triển khai ở mọi vùng/instance.
+1. **Provider upgrades first:** The server deploys the new contract while old clients keep sending requests and receiving responses.
+2. **Consumer upgrades first:** A new client may start using a capability that the server has not yet deployed across all regions/instances.
 
-Trong trường hợp (1), ưu tiên **backward compatibility của provider đối với consumers đã tồn tại**. Trong trường hợp (2), cần cân nhắc **forward compatibility, feature detection và rollout phối hợp**.
+In case (1), prioritize **backward compatibility of the provider toward existing consumers**. In case (2), consider **forward compatibility, feature detection, and coordinated rollout**.
 
 ~~~text
                     API provider version
@@ -145,56 +145,56 @@ Consumer old    baseline             must assess backward compatibility
 Consumer new    may need fallback    intended target
 ~~~
 
-### 4.1. Reader và writer có thể có chính sách khác nhau
+### 4.1. Readers and writers may have different policies
 
-- **Request:** consumer là **writer**, API là **reader**.
-- **Response:** API là **writer**, consumer là **reader**.
-- **Webhook:** API provider là **writer**, webhook receiver là **reader**.
-- **SDK generated models:** có thể vừa serialize request vừa deserialize response, mỗi chiều có rủi ro riêng.
+- **Request:** consumer is **writer**, API is **reader**.
+- **Response:** API is **writer**, consumer is **reader**.
+- **Webhook:** API provider is **writer**, webhook receiver is **reader**.
+- **Generated SDK models:** may both serialize requests and deserialize responses, with separate risks in each direction.
 
-Điều này giải thích vì sao **thêm field bắt buộc vào request** khác hoàn toàn với **thêm field tùy chọn vào response**.
+This explains why **adding a required field to a request** is completely different from **adding an optional field to a response**.
 
-### 4.2. “Tolerant reader” có giới hạn
+### 4.2. "Tolerant reader" has limits
 
-Một client chỉ đọc các field cần thiết và bỏ qua unknown properties có thể chịu được additive response fields. Nhưng không nên **bỏ qua mọi thứ không hiểu** khi đó là trạng thái bảo mật, quyết định thanh toán hoặc enum quan trọng.
+A client that reads only needed fields and ignores unknown properties can tolerate additive response fields. However, it should not **ignore everything it does not understand** when dealing with security states, payment decisions, or critical enums.
 
-Mức độ nghiêm ngặt nên phụ thuộc **ngữ nghĩa trường**: có field có thể bỏ qua, có field buộc fail-safe/unknown-state handling.
+Strictness should depend on **field semantics**: some fields can be ignored, while others require fail-safe/unknown-state handling.
 
-## 5. Consumer impact matrix: công cụ ra quyết định
+## 5. Consumer impact matrix: a decision-making tool
 
-Tạo ma trận **mỗi thay đổi × mỗi loại consumer**, không chỉ nhãn “breaking/non-breaking”.
+Build a matrix of **each change × each consumer type**, not just a "breaking/non-breaking" label.
 
-| Thay đổi dự kiến | Web linh hoạt | Mobile cũ | SDK typed strict | B2B batch | Webhook receiver |
+| Planned change | Flexible web | Old mobile | Strict typed SDK | B2B batch | Webhook receiver |
 | --- | --- | --- | --- | --- | --- |
-| Thêm field optional vào response | Thường thấp | Tùy parser | Có thể cao | Tùy schema import | Tùy decoder |
-| Thêm giá trị enum `RETURNING` | Tùy UI state | Có thể crash/sai nhánh | Thường rủi ro cao | Có thể báo sai | Có thể không xử lý event |
-| Bắt buộc request field mới | Cao nếu chưa gửi | Cao | Cao | Cao | Không áp dụng trực tiếp |
-| Đổi mã 200 sang 202 | Cao | Cao | Cao | Cao | Không áp dụng nếu không gọi endpoint |
-| Thay cursor pagination | Trung bình/cao | Trung bình | Tùy SDK | Cao nếu ETL duyệt trang | Thường không trực tiếp |
-| Tăng yêu cầu scope OAuth | Cao khi chưa cấp quyền | Cao | Cao | Cao | Tùy bước fetch theo event |
-| Thêm event type webhook | Không trực tiếp | Không trực tiếp | Tùy consumer | Không trực tiếp | Tùy dispatcher |
-| Giảm rate limit | Tùy request rate | Tùy đồng bộ | Tùy retry | Cao ở batch cao điểm | Có thể ảnh hưởng replay |
+| Add optional field to response | Usually low | Depends on parser | Can be high | Depends on schema import | Depends on decoder |
+| Add enum value `RETURNING` | Depends on UI state | May crash/misbranch | Often high risk | May misreport | May fail to process event |
+| Require new request field | High if not sent yet | High | High | High | Not directly applicable |
+| Change status 200 to 202 | High | High | High | High | Not applicable unless calling endpoint |
+| Change cursor pagination | Medium/high | Medium | Depends on SDK | High if ETL pages through | Usually indirect |
+| Increase OAuth scope requirement | High if not granted yet | High | High | High | Depends on fetch-on-event step |
+| Add webhook event type | Not direct | Not direct | Depends on consumer | Not direct | Depends on dispatcher |
+| Lower rate limit | Depends on request rate | Depends on sync | Depends on retries | High during peak batch | May affect replays |
 
-Bảng là **gợi ý đánh giá**, không phải kết quả kiểm thử. Ô “thường thấp” chỉ có nghĩa đáng ưu tiên kiểm tra thấp hơn trong một bối cảnh điển hình, **không phải cam kết tương thích**.
+The table is an **assessment prompt**, not test results. A "usually low" cell only means lower testing priority in a typical context, **not a guarantee of compatibility**.
 
-### 5.1. Ghi kết luận theo bằng chứng
+### 5.1. Record conclusions with evidence
 
-Mỗi ô nên có:
+Each cell should list:
 
-- Consumer và **version triển khai**.
-- Contract/endpoint được dùng.
-- Hành vi đã xác minh: parser, unknown fields, null/default, retry...
-- Kịch bản ảnh hưởng, tần suất và mức độ quan trọng.
-- Test hoặc telemetry chứng minh.
-- Phương án tương thích/migration.
-- Owner xác nhận.
-- Độ tin cậy kết luận: verified, likely, unknown.
+- Consumer and **deployed version**.
+- Contract/endpoint used.
+- Verified behavior: parser, unknown fields, null/defaults, retries...
+- Impact scenario, frequency, and criticality.
+- Proving tests or telemetry.
+- Compatibility/migration plan.
+- Confirming owner.
+- Conclusion confidence: verified, likely, unknown.
 
-**Unknown không được tự quy thành compatible**.
+**Unknown must never be treated as compatible by default.**
 
-## 6. Thêm field vào response: “additive” không đồng nghĩa “an toàn tuyệt đối”
+## 6. Adding fields to responses: "additive" does not mean "absolutely safe"
 
-Provider thêm `deliveryWindow` vào response:
+The provider adds `deliveryWindow` to the response:
 
 ~~~json
 {
@@ -207,7 +207,7 @@ Provider thêm `deliveryWindow` vào response:
 }
 ~~~
 
-Một client linh hoạt:
+A flexible client:
 
 ~~~javascript
 function orderLabel(order) {
@@ -215,9 +215,9 @@ function orderLabel(order) {
 }
 ~~~
 
-không phụ thuộc `deliveryWindow`, nên có thể hoạt động như trước.
+does not depend on `deliveryWindow`, so it can keep working as before.
 
-Nhưng consumer validate chính xác danh sách field:
+However, a consumer validating the exact list of fields:
 
 ~~~json
 {
@@ -231,27 +231,27 @@ Nhưng consumer validate chính xác danh sách field:
 }
 ~~~
 
-có thể **từ chối** field mới. Nhiều SDK sinh mã mặc định bỏ qua unknown fields, nhưng cũng có SDK hoặc cấu hình parser nghiêm ngặt; phải thử bản SDK thật.
+may **reject** the new field. Many generated SDKs ignore unknown fields by default, while others or strict parser configs fail; you must test the real SDK version.
 
-### 6.1. Nếu thêm field trùng tên với extension tùy biến
+### 6.1. What if the added field collides with a custom extension?
 
-Một consumer có thể tự lưu metadata nội bộ tên `deliveryWindow` khi chuyển đổi response. Provider thêm field cùng tên nhưng ý nghĩa khác có thể gây **collision** dù không phá JSON schema cũ.
+A consumer may store internal metadata named `deliveryWindow` when transforming responses. Adding a field with the same name but different meaning can cause a **collision** even without breaking the old JSON schema.
 
-### 6.2. Mở rộng schema nhưng thay đổi size/performance
+### 6.2. Expanding schema while changing size/performance
 
-Thêm một mảng `items` lớn vào mỗi response có thể tăng băng thông, memory và chi phí parse. Một mobile client có giới hạn mạng/thiết bị có thể bị ảnh hưởng dù cho phép unknown fields.
+Adding a large `items` array to every response can increase bandwidth, memory, and parsing cost. A mobile client on constrained networks/devices can be impacted even if it allows unknown fields.
 
-### 6.3. Biện pháp giảm rủi ro
+### 6.3. Risk mitigation measures
 
-- Giữ response default gọn và thêm field theo opt-in `fields`/`include` khi phù hợp.
-- Thử parser thực tế của các client quan trọng.
-- Kiểm tra schema strict và các pipeline downstream.
-- Không dùng additive fields để che một thay đổi ngữ nghĩa.
-- Đánh giá tác động hiệu năng và quyền riêng tư trước khi trả field mới.
+- Keep default responses compact and add fields via opt-in `fields`/`include` when appropriate.
+- Test actual parsers of key clients.
+- Check strict schemas and downstream pipelines.
+- Do not use additive fields to mask a semantic change.
+- Evaluate performance and privacy impact before returning new fields.
 
-## 7. Request: thêm trường required thường phá client hiện hữu
+## 7. Requests: adding a required field usually breaks existing clients
 
-Giả sử request tạo đơn cũ:
+Suppose the old order creation request is:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -263,7 +263,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phiên bản server mới bất ngờ bắt buộc `salesChannel`:
+The new server suddenly requires `salesChannel`:
 
 ~~~json
 {
@@ -273,29 +273,29 @@ Phiên bản server mới bất ngờ bắt buộc `salesChannel`:
 }
 ~~~
 
-Client cũ vẫn gửi payload trước, nên nhận 422/400 dù thao tác từng hoạt động.
+Old clients still send the previous payload, receiving 422/400 for an operation that used to work.
 
-### 7.1. Cách tiến hóa ít rủi ro hơn
+### 7.1. Lower-risk evolution paths
 
-Một số lựa chọn:
+Some options:
 
-1. **Giữ optional** và có giá trị mặc định mang ngữ nghĩa rõ.
-2. Suy ra giá trị từ **authenticated client configuration** nếu an toàn và hợp đồng cho phép.
-3. Mở một endpoint/version/feature opt-in mới trước khi bắt buộc.
-4. Thông báo migration, đo usage và chỉ bật rule mới khi client cũ đã nâng cấp.
-5. Nếu giá trị mới liên quan an toàn hoặc tuân thủ, đặt **kế hoạch cưỡng chế và ngoại lệ có hạn**, không tự dùng một default nguy hiểm.
+1. **Keep it optional** with a semantically clear default.
+2. Infer the value from **authenticated client configuration** if safe and permitted by the contract.
+3. Open a new opt-in endpoint/version/feature before enforcing it.
+4. Announce migration, measure usage, and enable the new rule only after old clients upgrade.
+5. If the new value involves safety or compliance, establish an **enforcement plan and time-bound exceptions** rather than silently applying a risky default.
 
-### 7.2. Optional trong OpenAPI không nghĩa server được tùy ý suy đoán
+### 7.2. Optional in OpenAPI does not mean the server can guess arbitrarily
 
-`required: false` chỉ nói không bắt buộc có key trong request theo schema. Nó **không tự định nghĩa** ý nghĩa của thiếu field, null, empty string hay default nghiệp vụ. Những điều này phải được mô tả.
+`required: false` only states the key is not required in the request per schema. It **does not automatically define** the meaning of field absence, null, empty string, or business defaults. These must be documented.
 
-### 7.3. Làm request strict hơn có thể phá client không chính thức
+### 7.3. Tightening request strictness can break unofficial clients
 
-Server thay từ “bỏ qua unknown properties” thành `additionalProperties: false` có thể bắt đầu từ chối payload của consumer đang gửi trường thừa, dù public schema chưa thay đổi. Cần quyết định **chính sách nhận dữ liệu ngoài hợp đồng** và cách khắc phục; không xem hành vi vốn sai contract là một cam kết vô hạn, nhưng cũng không bỏ qua nguy cơ gián đoạn.
+Changing the server from "ignore unknown properties" to `additionalProperties: false` may start rejecting payloads from consumers sending extra fields, even if the public schema did not change. You need a **policy for out-of-contract input** and remediation; do not treat buggy usage as an eternal promise, nor ignore the risk of disruption.
 
-## 8. Absent, null, empty và default: khác nhau với từng consumer
+## 8. Absent, null, empty, and default: different across consumers
 
-Các payload này không tương đương:
+These payloads are not equivalent:
 
 ~~~json
 {}
@@ -310,23 +310,23 @@ Các payload này không tương đương:
 ~~~
 
 ~~~json
-{ "deliveryNote": "Gọi trước khi giao" }
+{ "deliveryNote": "Call before delivery" }
 ~~~
 
-Consumer có thể xử lý:
+Consumers may handle them as:
 
-- **Absent:** không biết/trường chưa được gửi/không đổi khi dùng patch phù hợp.
-- **Null:** không có giá trị, hoặc yêu cầu xóa trong một số patch formats.
-- **Empty string:** giá trị chuỗi rỗng có ý nghĩa riêng.
-- **Non-empty:** dữ liệu thực.
+- **Absent:** unknown / field not sent / unchanged when using an appropriate patch.
+- **Null:** no value, or a delete instruction in some patch formats.
+- **Empty string:** an empty string value with its own meaning.
+- **Non-empty:** actual data.
 
-### 8.1. Response chuyển từ absent sang null
+### 8.1. Response changing from absent to null
 
-Một SDK typed định nghĩa `deliveryNote?: string` có thể không chấp nhận `null` nếu runtime parser phân biệt `undefined` và `null`. Một client khác coi null như thiếu field. **Đây là rủi ro thật của thay đổi “chỉ trả thêm null”.**
+A typed SDK defining `deliveryNote?: string` may not accept `null` if the runtime parser distinguishes `undefined` and `null`. Another client treats null as an absent field. **This is a real risk of "just returning null as well".**
 
-### 8.2. Nullable không đồng nghĩa optional
+### 8.2. Nullable does not mean optional
 
-Trong JSON Schema/OpenAPI 3.1, schema cho phép `null` khi định nghĩa type phù hợp, ví dụ:
+In JSON Schema/OpenAPI 3.1, a schema allows `null` when defined with an appropriate type, for example:
 
 ~~~yaml
 type: object
@@ -337,19 +337,19 @@ required:
   - deliveryNote
 ~~~
 
-Field ở đây **bắt buộc có mặt** nhưng có thể mang `null`. Nếu bỏ khỏi `required`, nó mới được phép **vắng mặt** theo schema.
+Here, the field is **required to be present** but can hold `null`. Only when removed from `required` is it allowed to be **absent** per schema.
 
-### 8.3. PATCH lại có ngữ nghĩa riêng
+### 8.3. PATCH has its own semantics
 
-Trong JSON Merge Patch, `"deliveryNote": null` biểu thị **xóa member** theo thuật toán RFC 7386, không tự đồng nghĩa với “đặt field thành null”. Với JSON Patch, các operation `remove` và `replace` diễn tả ý định khác. Thay đổi patch media type là thay đổi hợp đồng đáng kể đối với consumer.
+In JSON Merge Patch, `"deliveryNote": null` denotes **removing the member** per the RFC 7386 algorithm, not necessarily "setting the field to null" in all cases. In JSON Patch, `remove` and `replace` operations express different intents. Changing the patch media type is a significant contract change for consumers.
 
-### 8.4. Default có thể làm sai nghiệp vụ
+### 8.4. Defaults can break business logic
 
-Đổi default `includeArchived=false` thành `true` có thể làm tăng dữ liệu, lộ quyền truy cập hoặc sai báo cáo ngay cả khi request schema không đổi. **Default là một phần của behavior contract**.
+Changing the default of `includeArchived=false` to `true` can inflate data, leak access, or skew reports even when the request schema stays unchanged. **Defaults are part of the behavior contract.**
 
-## 9. Enum mới: rủi ro đặc biệt với consumer typed và state machine
+## 9. New enums: special risk for typed consumers and state machines
 
-Ban đầu trạng thái đơn:
+Initial order statuses:
 
 ~~~yaml
 status:
@@ -357,7 +357,7 @@ status:
   enum: [DRAFT, PAID, SHIPPED, CANCELLED]
 ~~~
 
-Provider thêm `RETURNING`:
+Provider adds `RETURNING`:
 
 ~~~yaml
 status:
@@ -365,66 +365,66 @@ status:
   enum: [DRAFT, PAID, SHIPPED, RETURNING, CANCELLED]
 ~~~
 
-Đây thường là thay đổi **mở rộng tập giá trị output**, nhưng không mặc định tương thích.
+This is generally an **output value-set expansion**, yet not compatible by default.
 
-### 9.1. Client switch không có nhánh unknown
+### 9.1. Client switch without an unknown branch
 
 ~~~typescript
 function renderStatus(status: "DRAFT" | "PAID" | "SHIPPED" | "CANCELLED"): string {
   switch (status) {
-    case "DRAFT": return "Chưa xác nhận";
-    case "PAID": return "Đã thanh toán";
-    case "SHIPPED": return "Đã giao cho vận chuyển";
-    case "CANCELLED": return "Đã hủy";
+    case "DRAFT": return "Draft";
+    case "PAID": return "Paid";
+    case "SHIPPED": return "Handed to carrier";
+    case "CANCELLED": return "Cancelled";
   }
 }
 ~~~
 
-Trong JS runtime, giá trị `RETURNING` đến từ mạng **không bị kiểu TypeScript loại bỏ tự động**. Hàm có thể trả `undefined`, khiến UI sai. Một SDK khác có thể throw lỗi deserialize.
+At JS runtime, the `RETURNING` value arriving from the network is **not automatically blocked by TypeScript types**. The function may return `undefined`, breaking the UI. Another SDK may throw a deserialization error.
 
-### 9.2. Fallback phải đúng về an toàn và nghiệp vụ
+### 9.2. Fallbacks must be safe for security and business logic
 
-Một consumer có thể xử lý trạng thái không hiểu bằng:
+A consumer can handle unrecognized statuses with:
 
 ~~~typescript
 function renderStatusSafe(status: string): string {
   switch (status) {
-    case "DRAFT": return "Chưa xác nhận";
-    case "PAID": return "Đã thanh toán";
-    case "SHIPPED": return "Đang giao";
-    case "CANCELLED": return "Đã hủy";
-    default: return "Trạng thái chưa được hỗ trợ";
+    case "DRAFT": return "Draft";
+    case "PAID": return "Paid";
+    case "SHIPPED": return "In transit";
+    case "CANCELLED": return "Cancelled";
+    default: return "Unsupported status";
   }
 }
 ~~~
 
-Nhưng **không được tự coi trạng thái unknown là SHIPPED/PAID**, nhất là khi nó quyết định giao hàng, thu tiền hoặc xuất kho.
+However, **an unknown status must never be treated as SHIPPED/PAID**, especially when it governs shipping, charging, or inventory release.
 
-### 9.3. Tách enum request và response
+### 9.3. Separating request and response enums
 
-- **Response enum:** server mới có thể phát giá trị mới khiến reader cũ lỗi.
-- **Request enum:** server mới chấp nhận thêm giá trị không nhất thiết phá client cũ; nhưng một client mới gửi giá trị đó tới **server cũ** có thể nhận 422.
+- **Response enum:** a new server may emit a new value that breaks an old reader.
+- **Request enum:** a new server accepting an additional value does not necessarily break old clients; however, a new client sending that value to an **old server** may receive 422.
 
-Việc rollout phải xét **hướng dữ liệu và phiên bản mỗi bên**, không gọi chung “enum additive”.
+Rollout must consider **data direction and each side's version**, rather than calling enums generically "additive".
 
-## 10. Đổi kiểu, định dạng, đơn vị và độ chính xác
+## 10. Changing types, formats, units, and precision
 
-Một số thay đổi nhìn vô hại trên JSON nhưng gây sai dữ liệu:
+Some changes look harmless in JSON yet corrupt data:
 
-| Thay đổi | Consumer có thể bị ảnh hưởng |
+| Change | Potentially affected consumers |
 | --- | --- |
-| `totalAmount` integer → decimal | SDK dùng integer, rounding logic, báo cáo |
-| Integer → string | Parser typed, so sánh/sắp xếp dữ liệu |
-| Cent/smallest-unit → đơn vị tiền chính | Mọi phép tính tiền, đối soát |
-| `timestamp` UTC → local time không offset | Mobile, batch, lịch giao nhận |
-| ISO 8601 string → Unix epoch number | Serializer, UI, ETL |
-| `id` numeric → opaque string | DB schema, URL construction, SDK |
-| `boolean` → string `"true"` | Deserialization và logic điều kiện |
-| Array object → map object | Batch parser, code generated models |
-| Trường hợp chữ hoa/thường của enum | Branch và validation |
-| Number có thể vượt JavaScript safe integer | Web JS mất độ chính xác |
+| `totalAmount` integer → decimal | Integer-based SDKs, rounding logic, reports |
+| Integer → string | Typed parsers, data comparison/sorting |
+| Cent/smallest-unit → major currency unit | All monetary math, reconciliation |
+| `timestamp` UTC → local time without offset | Mobile, batches, delivery schedules |
+| ISO 8601 string → Unix epoch number | Serializers, UI, ETL |
+| `id` numeric → opaque string | DB schemas, URL construction, SDKs |
+| `boolean` → string `"true"` | Deserialization and conditional logic |
+| Array of objects → object map | Batch parsers, code-generated models |
+| Enum casing changes | Branching and validation |
+| Number exceeding JavaScript safe integer | Web JS loses precision |
 
-### 10.1. Ví dụ tiền
+### 10.1. Money example
 
 ~~~json
 {
@@ -433,29 +433,29 @@ Một số thay đổi nhìn vô hại trên JSON nhưng gây sai dữ liệu:
 }
 ~~~
 
-Nếu hôm sau số `150000` đổi nghĩa từ **VND** sang **số đơn vị nhỏ hơn** mà vẫn giữ tên field, client không thể tự suy ra. Nên **định nghĩa rõ đơn vị** trong hợp đồng và cân nhắc trường mới có tên biểu đạt như `totalMinorUnits` khi tiến hóa. Không thay đổi cách biểu diễn âm thầm.
+If tomorrow `150000` changes meaning from **VND** to **smaller subunits** while keeping the same field name, clients cannot infer this on their own. You should **explicitly define the unit** in the contract and consider a new descriptive field like `totalMinorUnits` when evolving. Do not change representation silently.
 
-### 10.2. Ví dụ thời điểm
+### 10.2. Timestamp example
 
 ~~~json
 { "createdAt": "2026-11-27T10:15:00Z" }
 ~~~
 
-Khác với:
+differs from:
 
 ~~~json
 { "createdAt": "2026-11-27T10:15:00" }
 ~~~
 
-Chuỗi thứ hai thiếu offset. Một client có thể diễn giải theo múi giờ cục bộ, gây sai lệch. **Format đúng về cú pháp không đảm bảo còn cùng ngữ nghĩa thời điểm**.
+The second string lacks an offset. A client may interpret it in local time, causing drift. **Syntactically valid formatting does not guarantee the same temporal semantics.**
 
-### 10.3. Thay đổi precision và nullability
+### 10.3. Precision and nullability changes
 
-Tăng precision decimal hoặc số lớn hơn giới hạn kiểu `int32` có thể gây overflow. Mở rộng phạm vi dữ liệu trong response là thay đổi cần test **giá trị biên**, không chỉ test shape JSON.
+Increasing decimal precision or exceeding `int32` bounds can cause overflow. Expanding the value range in responses is a change requiring **boundary value** testing, not just JSON shape tests.
 
-## 11. HTTP status và error contract là giao diện của consumer
+## 11. HTTP statuses and error contracts are consumer interfaces
 
-Client thường dựa vào status để retry:
+Clients often rely on status codes to retry:
 
 ~~~text
 if status == 409:
@@ -466,21 +466,21 @@ else if status >= 500:
     retryIfSafe()
 ~~~
 
-Nếu provider đổi `409 Conflict` (trạng thái nghiệp vụ) thành `503 Service Unavailable` cho cùng trường hợp mà không có lý do phù hợp, client có thể **retry vô hạn thao tác không thể thành công**, tăng tải và side effects.
+If the provider changes `409 Conflict` (business state) to `503 Service Unavailable` for the same scenario without proper cause, clients may **infinitely retry an operation that cannot succeed**, increasing load and side effects.
 
-### 11.1. Những thay đổi cần đánh giá
+### 11.1. Changes that require evaluation
 
-- Đổi từ **201 Created** sang **202 Accepted**: client phải chờ job, không thể coi đã có tài nguyên cuối.
-- Đổi **404** sang **403**: có thể lộ thêm tín hiệu về sự tồn tại tài nguyên và thay cách UI xử lý.
-- Đổi **409** sang **412**: SDK có thể phải xử lý precondition, GET ETag mới và hợp nhất.
-- Bổ sung **429**: client phải hiểu Retry-After, backoff, quota, không retry storm.
-- Chuyển error body từ `{"error":"..." }` sang **Problem Details** `application/problem+json`: parser và branch theo code có thể đổi.
-- Đổi `error.code` hoặc biến mã ổn định thành message tự do: automation có thể phân nhánh sai.
-- Bỏ `Retry-After` trên 503/429: client có thể mất chỉ dẫn cần để phục hồi.
+- Changing from **201 Created** to **202 Accepted**: clients must wait for a job and cannot assume the final resource exists.
+- Changing **404** to **403**: may leak signals about resource existence and change UI handling.
+- Changing **409** to **412**: SDKs may have to handle preconditions, fetch a new ETag, and merge.
+- Adding **429**: clients must understand Retry-After, backoff, and quotas, avoiding retry storms.
+- Switching error bodies from `{"error":"..." }` to **Problem Details** `application/problem+json`: parsers and code-based branching may break.
+- Changing `error.code` or turning stable codes into free-form messages: automation may branch wrongly.
+- Dropping `Retry-After` on 503/429: clients may lose recovery guidance.
 
-### 11.2. Một thay đổi “chuẩn hóa lỗi” vẫn có thể breaking
+### 11.2. Even an "error standardization" change can be breaking
 
-Trước:
+Before:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -489,7 +489,7 @@ Content-Type: application/json
 { "error": "OUT_OF_STOCK" }
 ~~~
 
-Sau:
+After:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -497,122 +497,122 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.net/problems/out-of-stock",
-  "title": "Không đủ tồn kho",
+  "title": "Insufficient stock",
   "status": 409,
   "code": "OUT_OF_STOCK"
 }
 ~~~
 
-Phiên bản sau có thể diễn đạt tốt hơn nhưng **client cũ chỉ đọc `error` dưới 400 sẽ không hiểu**. Cần có kế hoạch tương thích, hỗ trợ parser cũ hoặc migration có version.
+The latter may express the error better, but **old clients only reading `error` under 400 will not understand it**. A compatibility plan, legacy parser support, or versioned migration is needed.
 
-### 11.3. Retry không chỉ phụ thuộc status
+### 11.3. Retries do not depend solely on status codes
 
-Ngay cả 503/504 hoặc timeout cũng không chứng minh thao tác POST có tác dụng phụ chưa commit. Consumer B2B thanh toán/đặt hàng cần idempotency và đối soát, đặc biệt nếu provider thay đổi timeout hoặc retry semantics.
+Even 503/504 or a timeout does not prove a POST operation's side effects did not commit. B2B payment/ordering consumers need idempotency and reconciliation, especially if the provider changes timeouts or retry semantics.
 
-## 12. Authentication, authorization và quyền dữ liệu là thay đổi hợp đồng
+## 12. Authentication, authorization, and data permissions are contract changes
 
-Những thay đổi bảo mật có thể cần thiết, nhưng không được đánh giá như một thay đổi schema thuần túy.
+Security changes may be necessary, yet must not be evaluated as pure schema changes.
 
-| Thay đổi | Rủi ro consumer | Quyết định triển khai |
+| Change | Consumer risk | Implementation decision |
 | --- | --- | --- |
-| Bắt buộc OAuth scope mới | Token cũ không đủ scope | Công bố trước, provision lại quyền |
-| Đổi token audience/issuer | SDK hoặc service-to-service call thất bại | Migration credential, kiểm chứng auth flow |
-| Bỏ API key cũ | Script/batch không gọi được | Thời gian chuyển đổi, hạn chế rủi ro key |
-| Thêm field-level authorization | Một số response thiếu trường so với trước | Test từng role/tenant và privacy |
-| Hạn chế truy vấn chéo tenant | Client từng dựa vào bug sẽ bị chặn | Sửa tích hợp, không duy trì lỗ hổng |
-| Đổi thời hạn access token | SDK refresh logic cũ bị lỗi | Kiểm tra refresh/retry, clock skew |
-| Thắt cache policy trên dữ liệu riêng | Client offline/edge cache thay đổi | Đánh giá hiệu năng và chức năng |
+| Require new OAuth scope | Old tokens lack scope | Pre-announce, re-provision permissions |
+| Change token audience/issuer | SDK or service-to-service calls fail | Credential migration, verify auth flow |
+| Retire old API keys | Scripts/batches cannot call | Transition window, mitigate key risk |
+| Add field-level authorization | Some responses omit previously present fields | Test per role/tenant and privacy |
+| Restrict cross-tenant queries | Clients relying on bug get blocked | Fix integrations, do not retain vulnerability |
+| Change access token lifetime | Old SDK refresh logic fails | Test refresh/retry, clock skew |
+| Tighten cache policy on private data | Offline/edge client caching changes | Assess performance and functionality |
 
-### 12.1. Tương thích không được đánh đổi an toàn
+### 12.1. Compatibility must not trade off security
 
-Nếu API từng vô tình trả dữ liệu tenant khác, **không thể coi việc duy trì lỗ hổng là nghĩa vụ backward compatibility**. Cần sửa bảo mật, đồng thời có kế hoạch thông báo, hướng dẫn client chuyển sang endpoint/quyền hợp lệ và theo dõi tác động.
+If an API accidentally returned another tenant's data, **maintaining the vulnerability cannot be treated as a backward-compatibility obligation**. Fix the security issue while planning notifications, guiding clients to valid endpoints/permissions, and monitoring impact.
 
-### 12.2. Phân biệt yêu cầu cấp quyền và thay đổi dữ liệu
+### 12.2. Distinguish authorization requirements from data changes
 
-Một consumer có thể vẫn xác thực thành công nhưng response bị lọc một số field do chính sách mới. Test chỉ kiểm tra status 200 sẽ **không phát hiện khác biệt nội dung theo role**.
+A consumer may still authenticate successfully while responses strip certain fields due to a new policy. Tests checking only status 200 will **fail to detect content differences by role**.
 
-## 13. Pagination, filtering, ordering và tính nhất quán
+## 13. Pagination, filtering, ordering, and consistency
 
-Danh sách là điểm nhạy cảm của nhiều batch và đối tác đồng bộ.
+Lists are sensitive points for many batches and sync partners.
 
-Ban đầu:
+Initially:
 
 ~~~http
 GET /v1/orders?limit=50&offset=0&sort=createdAt HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Provider chuyển sang cursor:
+The provider switches to cursors:
 
 ~~~http
 GET /v1/orders?limit=50&cursor=eyJ... HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu xóa `offset` mà không hỗ trợ migration, client cũ không thể duyệt danh sách. Ngay cả khi giữ `offset`, thay thứ tự mặc định cũng có thể làm **mất bản ghi hoặc đọc trùng** khi dữ liệu thay đổi giữa các trang.
+Removing `offset` without migration support stops old clients from paging through lists. Even when keeping `offset`, changing the default ordering can cause **missing records or duplicate reads** when data changes between pages.
 
-### 13.1. Các cam kết thường bị phụ thuộc
+### 13.1. Commonly relied-upon commitments
 
-- **Default limit** và maximum limit.
-- **Sort mặc định**, khóa phụ ổn định khi nhiều bản ghi cùng timestamp.
-- **Cách áp dụng filter**: OR vs AND, phân biệt hoa/thường, null.
-- **Ý nghĩa totalCount/hasNext**: trước hay sau phân quyền, exact hay approximate.
-- **Cursor lifetime**, định dạng opaque, tính gắn với bộ lọc và tenant.
-- **Consistency**: snapshot, eventual, read-your-writes, thay đổi trong lúc phân trang.
-- **Delete/archived**: có xuất hiện trong list hay không.
-- **Thời gian dữ liệu**: mặc định lấy 30 ngày hay toàn bộ lịch sử.
+- **Default limit** and maximum limit.
+- **Default sort**, stable secondary key when records share timestamps.
+- **Filter application**: OR vs AND, case sensitivity, nulls.
+- **Meaning of totalCount/hasNext**: before or after authorization, exact or approximate.
+- **Cursor lifetime**, opaque format, binding to filters and tenant.
+- **Consistency**: snapshot, eventual, read-your-writes, mutations during pagination.
+- **Deleted/archived records**: whether they appear in lists.
+- **Data time window**: default last 30 days or full history.
 
-### 13.2. Cursor opaque không phải field để client giải mã
+### 13.2. Opaque cursors are not fields for clients to decode
 
-Client không nên tự parse và sửa cursor do server cấp, nhưng nếu nhiều consumer đã làm vậy thì **thay đổi cursor format có thể gây sự cố thực tế**. Phải phân biệt *hành vi ngoài hợp đồng* với *tác động cần xử lý khi rollout*. Hướng dẫn chuyển sang dùng cursor như chuỗi opaque.
+Clients should not parse and modify server-issued cursors, yet if many consumers already do so, **changing cursor formats can cause real incidents**. Distinguish *out-of-contract behavior* from *impact to manage during rollout*. Guide clients toward treating cursors as opaque strings.
 
-### 13.3. Batch và ETL khác UI về rủi ro
+### 13.3. Batch and ETL differ from UI in risk
 
-Một UI bỏ sót một bản ghi trong trang thứ hai có thể khó nhận ra nhưng nhanh được người dùng phát hiện. Một ETL bỏ sót một ngàn đơn có thể ảnh hưởng báo cáo tháng hoặc đối soát tiền và chỉ được phát hiện lâu sau. **Cùng thay đổi pagination, mức độ nghiêm trọng khác nhau theo consumer**.
+A UI missing one item on page two may be hard to notice at first yet quickly reported by a user. An ETL missing a thousand orders can skew monthly reports or financial reconciliation and go undetected for a long time. **The same pagination change carries different severity depending on the consumer.**
 
-## 14. URI, method, headers và caching cũng ảnh hưởng tương thích
+## 14. URIs, methods, headers, and caching also affect compatibility
 
-### 14.1. Đổi URI hoặc method
+### 14.1. Changing URI or method
 
-Thay `GET /v1/orders/{id}` bằng `POST /v1/orders/lookup` có thể hợp lý cho truy vấn nhạy cảm hoặc phức tạp, nhưng là **thay đổi giao diện**: client, proxy cache, firewall rules, SDK methods và monitoring đều cần cập nhật.
+Replacing `GET /v1/orders/{id}` with `POST /v1/orders/lookup` may make sense for sensitive or complex queries, yet it is an **interface change**: clients, proxy caches, firewall rules, SDK methods, and monitoring all need updating.
 
-### 14.2. Đổi ETag / If-Match
+### 14.2. Changing ETag / If-Match
 
-Nếu một API cập nhật trước đây không yêu cầu precondition nhưng nay bắt `If-Match`, client cũ có thể nhận **428 Precondition Required**. Đây có thể là thay đổi cần thiết để tránh lost update, nhưng phải công bố cách GET ETag, cập nhật SDK và xử lý **412 Precondition Failed**.
+If an update API previously did not require a precondition and now enforces `If-Match`, old clients may receive **428 Precondition Required**. This may be necessary to prevent lost updates, but requires publishing how to GET ETags, updating SDKs, and handling **412 Precondition Failed**.
 
-### 14.3. Đổi cache policy
+### 14.3. Changing cache policies
 
-- Chuyển response từ `public, max-age=300` sang `private, no-store` có thể tăng tải và làm ứng dụng offline mất khả năng dùng cache.
-- Ngược lại, cache nhầm dữ liệu riêng tư có thể làm lộ thông tin người dùng.
-- Đổi `Vary` hoặc format cache key có thể ảnh hưởng CDN và proxy.
-- Consumer có thể phụ thuộc `ETag`/conditional GET `If-None-Match` để tiết kiệm băng thông.
+- Switching a response from `public, max-age=300` to `private, no-store` can increase load and break offline app caching.
+- Conversely, caching private data by mistake can leak user information.
+- Changing `Vary` or cache key formats can affect CDNs and proxies.
+- Consumers may depend on `ETag`/conditional GET `If-None-Match` to save bandwidth.
 
-### 14.4. Đổi Content-Type hoặc charset
+### 14.4. Changing Content-Type or charset
 
-API chuyển từ JSON sang CBOR hoặc thay `application/json` thành một media type khác có thể phá parser. Dù body trông giống JSON, SDK/intermediary có thể nhánh theo Content-Type. Cần dùng content negotiation hoặc versioning phù hợp.
+Switching an API from JSON to CBOR or changing `application/json` to another media type can break parsers. Even if the body looks like JSON, SDKs/intermediaries may branch on Content-Type. Use proper content negotiation or versioning.
 
-## 15. Webhook và event consumers có trục thời gian riêng
+## 15. Webhooks and event consumers have their own timeline
 
-Provider có thể đổi webhook `order.paid` bằng `order.payment_confirmed`, thêm payload field hoặc tăng số lần retry. Những thay đổi này không ảnh hưởng trực tiếp GET client, nhưng có thể phá **webhook receiver**:
+A provider may replace webhook `order.paid` with `order.payment_confirmed`, add payload fields, or increase retry counts. These changes do not directly affect GET clients, yet can break **webhook receivers**:
 
-- Dispatcher cũ chỉ đăng ký `order.paid`, bỏ qua event mới.
-- Receiver parse enum đóng và throw khi gặp type mới.
-- Event payload đổi từ snapshot sang delta mà consumer không biết.
-- Retry nhiều hơn làm lộ lỗi **không chống trùng theo eventId**.
-- Delivery đến sai thứ tự làm state cũ ghi đè state mới.
-- Thay signature HMAC scheme khiến tất cả event bị 401.
-- Callback chuyển từ `2xx` là ack sang yêu cầu đúng `204` gây retry ngoài ý muốn.
-- Đổi retry horizon/retention làm mất cơ hội replay.
+- Old dispatchers only subscribed to `order.paid` ignore the new event.
+- Receivers parse closed enums and throw on new types.
+- Event payloads change from snapshot to delta without consumer awareness.
+- More retries expose **missing deduplication by eventId**.
+- Out-of-order deliveries overwrite newer state with older state.
+- Changing the HMAC signature scheme causes all events to fail with 401.
+- Callback expectations shift from `2xx` ack to requiring exact `204`, triggering unintended retries.
+- Changing retry horizon/retention loses replay opportunities.
 
-### 15.1. Thêm event mới không giống thay event cũ
+### 15.1. Adding a new event is not the same as replacing an old event
 
-**Thêm `order.returning`** trong một subscription opt-in có thể tương đối an toàn nếu receiver bỏ qua unknown events đúng hợp đồng. Nhưng **đổi tên `order.paid` và ngừng phát tên cũ** là breaking với receiver chỉ hiểu tên cũ.
+**Adding `order.returning`** in an opt-in subscription can be relatively safe if receivers ignore unknown events per contract. However, **renaming `order.paid` and stopping emission of the old name** breaks receivers that only understand the old name.
 
-### 15.2. Chiều dữ liệu đảo ngược
+### 15.2. Reversed data direction
 
-Webhook **provider là writer và consumer là reader**. Đánh giá tương thích response schema cho GET là cần, nhưng **không đủ** để đánh giá webhook. Đôi khi webhook được xử lý bởi đội ngũ/SDK hoàn toàn khác.
+With webhooks, **the provider is the writer and the consumer is the reader**. Evaluating response schema compatibility for GET is necessary, but **insufficient** for evaluating webhooks. Webhooks are often handled by entirely different teams/SDKs.
 
-### 15.3. Mô hình event version
+### 15.3. Event version model
 
 ~~~json
 {
@@ -629,114 +629,114 @@ Webhook **provider là writer và consumer là reader**. Đánh giá tương th�
 }
 ~~~
 
-Đây là **event envelope minh họa**, không tự biến JSON thành CloudEvents chuẩn. Khi dùng tiêu chuẩn sự kiện phải thực thi specification thực tế.
+This is an **illustrative event envelope**, which does not automatically make the JSON compliant with CloudEvents. When adopting an event standard, follow its actual specification.
 
-### 15.4. Retention, replay và deprecation phải đồng bộ
+### 15.4. Retention, replay, and deprecation must be synchronized
 
-Một provider có thể duy trì event cũ trong 30 ngày để replay, trong khi consumer mới chỉ hiểu event v2. Nếu hệ thống hỗ trợ replay dài hạn, cần biết **định dạng của sự kiện lịch sử** có thay đổi không và receiver có thể chấp nhận cả hai dạng trong giai đoạn chuyển tiếp.
+A provider may retain old events for 30 days for replay while a new consumer only understands v2 events. If the system supports long-term replay, you must know whether **historical event formats** change and whether receivers can accept both formats during transition.
 
-## 16. Operational compatibility: không đổi schema vẫn có thể làm hỏng tích hợp
+## 16. Operational compatibility: integrations can break without schema changes
 
-Các thay đổi vận hành thường khó phát hiện qua OpenAPI:
+Operational changes are often hard to detect via OpenAPI:
 
-| Thay đổi | Rủi ro | Consumer nhạy cảm |
+| Change | Risk | Sensitive consumers |
 | --- | --- | --- |
-| Giảm rate limit 1000 → 100 req/min | 429, backlog tăng | Batch/ETL, SDK có retry |
-| Tăng latency p99 | Read timeout, retry storm | B2B, web/mobile mạng yếu |
-| Rút kết quả export retention 7 → 1 ngày | Batch tải không kịp | ETL định kỳ |
-| Đổi kết quả đọc từ strong sang eventual consistency | GET sau POST chưa thấy dữ liệu | Đối soát, payment workflow |
-| Giảm max page size 500 → 50 | Nhiều request hơn, job chạy lâu | Bulk sync |
-| Rút TTL cursor hoặc signed URL | File tải không kịp, pagination lỗi | Mobile offline, batch |
-| Bỏ hỗ trợ TLS cũ | Client runtime cũ không kết nối | Legacy B2B |
-| Đổi deadline job | Tác vụ trước đây thành FAILED | Báo cáo lớn |
-| Tăng số webhook retries | Hành vi duplicate tăng | Receiver không idempotent |
-| Bật timeout ngắn cho mutation | Outcome không xác định | Đặt đơn và thanh toán |
+| Reduce rate limit 1000 → 100 req/min | 429s, growing backlog | Batch/ETL, retrying SDKs |
+| Increase p99 latency | Read timeouts, retry storms | B2B, weak-network web/mobile |
+| Shorten export result retention 7 → 1 day | Batches fail to download in time | Periodic ETL |
+| Change reads from strong to eventual consistency | GET after POST misses new data | Reconciliation, payment workflows |
+| Reduce max page size 500 → 50 | More requests, longer job runs | Bulk sync |
+| Shorten cursor or signed URL TTL | Files expire mid-download, pagination errors | Offline mobile, batches |
+| Drop old TLS support | Old client runtimes cannot connect | Legacy B2B |
+| Change job deadlines | Previously succeeding tasks become FAILED | Large reports |
+| Increase webhook retries | More duplicate deliveries | Non-idempotent receivers |
+| Enable short timeouts for mutations | Indeterminate outcomes | Order placement and payments |
 
-### 16.1. Hiệu năng là một phần kỳ vọng của consumer
+### 16.1. Performance is part of consumer expectations
 
-Một client đặt timeout 4 giây dựa trên latency trước đây p99 1 giây có thể thất bại hàng loạt khi provider đổi thuật toán khiến p99 tăng lên 8 giây, dù response không đổi. **Performance regression có thể là compatibility regression**.
+A client setting a 4-second timeout based on historical 1-second p99 latency may fail en masse when the provider changes algorithms and p99 rises to 8 seconds, even with unchanged responses. **A performance regression can be a compatibility regression.**
 
-### 16.2. Hạn mức có nhiều chiều
+### 16.2. Quotas have multiple dimensions
 
-Rate, quota, concurrency, request body size, query cost, số phần tử batch, webhook retry và tính sẵn sàng từng vùng đều có thể nằm trong hợp đồng vận hành. Khi thay đổi cần công bố, đo theo client class và cho thời gian migration nếu phù hợp.
+Rates, quotas, concurrency, request body size, query cost, batch element counts, webhook retries, and regional availability can all be part of the operational contract. When changing them, announce ahead, measure by client class, and provide a migration window where appropriate.
 
-### 16.3. SLO/SLA không thể tự suy từ status 200
+### 16.3. SLOs/SLAs cannot be inferred from status 200
 
-Một request cuối cùng trả 200 nhưng sau 90 giây có thể đã bị SDK timeout từ giây thứ 10. Tương thích phải nhìn theo **đường đi thực tế của consumer**, không chỉ kết quả backend khi test thủ công.
+A request that eventually returns 200 after 90 seconds may have timed out in the SDK at second 10. Compatibility must be viewed along the **consumer's actual execution path**, not just manual backend test results.
 
-## 17. Phát hiện consumer thật trước khi đánh giá tác động
+## 17. Discovering real consumers before assessing impact
 
-Đánh giá chỉ chính xác khi biết **ai đang sử dụng operation nào**, không dựa vào cảm giác rằng “chắc không ai gọi nữa”.
+Assessments are accurate only when you know **who uses which operations**, rather than guessing "probably nobody calls this anymore".
 
-### 17.1. Các nguồn bằng chứng
+### 17.1. Sources of evidence
 
-- **API gateway telemetry**: endpoint, client ID, status, phiên bản API, thời điểm gọi, response size và latency.
-- **Credential/tenant registry**: ứng dụng nào được cấp quyền, ai là owner, có ngày hết hạn không.
-- **SDK/package telemetry** (khi hợp pháp và được phép): phiên bản SDK hoặc `User-Agent` tự khai, kết hợp với dữ liệu khác.
-- **Consumer contract tests** do các bên giao nộp và duy trì.
-- **Webhook subscriptions**: callback URL, event types đăng ký, phiên bản payload và trạng thái giao.
-- **Batch schedule/ETL catalog**: tác vụ cuối tháng, lịch đối soát, retry và điểm xuất báo cáo.
-- **Support tickets, runbooks và lịch nâng cấp** của các đối tác.
-- **Báo cáo owner**: xác nhận client chưa bị xóa hoặc tạm ngừng theo mùa.
+- **API gateway telemetry**: endpoints, client IDs, statuses, API versions, call times, response sizes, and latencies.
+- **Credential/tenant registry**: which applications hold permissions, who owns them, and expiration dates.
+- **SDK/package telemetry** (where lawful and permitted): SDK version or self-reported `User-Agent`, combined with other data.
+- **Consumer contract tests** submitted and maintained by consumers.
+- **Webhook subscriptions**: callback URLs, subscribed event types, payload versions, and delivery statuses.
+- **Batch schedule/ETL catalog**: month-end tasks, reconciliation schedules, retries, and report export points.
+- **Support tickets, runbooks, and partner upgrade schedules**.
+- **Owner reports**: confirmation that clients are not deleted or seasonally paused.
 
-**Telemetry không phải chân lý tuyệt đối.** `User-Agent` có thể bị bỏ trống/giả, một API key dùng bởi nhiều chương trình, còn endpoint ít khi gọi có thể không xuất hiện trong cửa sổ quan sát ngắn.
+**Telemetry is not absolute truth.** `User-Agent` can be omitted/spoofed, one API key may be shared by multiple programs, and rarely called endpoints may not appear in a short observation window.
 
-### 17.2. Inventory theo tuyến sử dụng, không chỉ tên app
+### 17.2. Inventory by usage path, not just app name
 
-| Consumer ID | Owner | Operation | Version SDK | Tần suất | Mức độ quan trọng |
+| Consumer ID | Owner | Operation | SDK version | Frequency | Criticality |
 | --- | --- | --- | --- | --- | --- |
-| `partner-a-order-sync` | Đối tác A | POST orders, GET status | Java SDK 2.x | Hằng ngày | Cao |
-| `partner-a-monthly-etl` | Nhóm dữ liệu A | GET orders collection | Python script cũ | Cuối tháng | Rất cao |
-| `mobile-app-legacy` | Nhóm ứng dụng | GET order details | App 3.x | Liên tục | Trung bình/cao |
-| `warehouse-webhook` | Nhóm kho | Nhận `order.paid` | Receiver riêng | Theo event | Rất cao |
-| `admin-console` | Nội bộ | PATCH orders | Web mới | Liên tục | Cao |
+| `partner-a-order-sync` | Partner A | POST orders, GET status | Java SDK 2.x | Daily | High |
+| `partner-a-monthly-etl` | Partner A data team | GET orders collection | Old Python script | Month-end | Very high |
+| `mobile-app-legacy` | App team | GET order details | App 3.x | Continuous | Medium/high |
+| `warehouse-webhook` | Warehouse team | Receive `order.paid` | Custom receiver | Event-driven | Very high |
+| `admin-console` | Internal | PATCH orders | New web | Continuous | High |
 
-Dữ liệu chỉ minh họa. Một consumer có thể xuất hiện nhiều dòng vì dùng nhiều operation với mức nhạy cảm khác nhau.
+This data is illustrative only. A single consumer may appear on multiple rows because it uses several operations with different sensitivities.
 
-### 17.3. Độ phủ quan sát và điểm mù
+### 17.3. Observation coverage and blind spots
 
-Nếu thời gian quan sát ngắn hơn chu kỳ sử dụng dài nhất, kết luận “không còn traffic” có thể sai. Với endpoint tạo báo cáo năm/quý, cần xét thời gian đủ dài hoặc nhận xác nhận từ owner.
+If the observation window is shorter than the longest usage cycle, concluding "no remaining traffic" can be wrong. For annual/quarterly reporting endpoints, observe over a long enough period or get owner confirmation.
 
-Một số hợp đồng B2B có thể còn hiệu lực dù không có request trong sáu tháng. **Ngừng hỗ trợ phải dựa trên cả hợp đồng và nghiệp vụ**, không chỉ số request.
+Some B2B contracts may remain active even without requests for six months. **Retiring support must consider both contracts and business needs**, not request counts alone.
 
-## 18. Chấm mức ảnh hưởng theo consumer và khả năng khôi phục
+## 18. Scoring impact by consumer and recoverability
 
-Không phải tất cả failures có mức ưu tiên như nhau. Một trường hiển thị sai màu trên UI khác việc gửi thanh toán hai lần hoặc mất đơn trong batch.
+Not all failures carry the same priority. A miscolored UI field differs from double-charging payments or dropping orders in a batch.
 
-### 18.1. Bốn trục hữu ích
+### 18.1. Four useful axes
 
-1. **Khả năng xảy ra:** Consumer có đang sử dụng field/operation bị đổi không? Có bằng chứng test không?
-2. **Mức độ hậu quả:** Lỗi UI, ngừng dịch vụ, mất dữ liệu, giao dịch trùng, lộ quyền hay tiền?
-3. **Khả năng phát hiện:** Có alert/contract test, hay lỗi chỉ được biết sau đối soát tháng?
-4. **Khả năng phục hồi:** Client có thể deploy nhanh, dùng fallback, retry an toàn hoặc cần phát hành app store?
+1. **Likelihood:** Does the consumer actually use the changed field/operation? Is there test evidence?
+2. **Severity of consequence:** UI glitch, outage, data loss, duplicate transaction, permission leak, or financial error?
+3. **Detectability:** Are there alerts/contract tests, or does the bug only surface after monthly reconciliation?
+4. **Recoverability:** Can the client deploy quickly, use a fallback, retry safely, or require an app store release?
 
-Một bảng ghi nhận:
+A recording table:
 
-| Consumer | Thay đổi | Impact | Bằng chứng | Cách giảm rủi ro |
+| Consumer | Change | Impact | Evidence | Risk mitigation |
 | --- | --- | --- | --- | --- |
-| Web hiện tại | Thêm response field | Thấp có điều kiện | Test decoder | Canary và error metrics |
-| Mobile 3.x | Enum RETURNING | Cao | App switch thiếu nhánh default | Không phát giá trị mới trước khi có fallback |
-| Java SDK 2.x | Unknown field | Chưa rõ | Parser setting chưa kiểm tra | Chạy contract tests với SDK 2.x |
-| ETL cuối tháng | Mặc định sort đổi | Rất cao | Cursor/checkpoint phụ thuộc thứ tự | Giữ sort cũ hoặc chuyển có migration |
-| Kho | Event type đổi tên | Rất cao | Receiver chỉ subscribe tên cũ | Gửi song song trong giai đoạn chuyển tiếp và dedup |
+| Current web | Add response field | Conditionally low | Decoder tests | Canary and error metrics |
+| Mobile 3.x | Enum RETURNING | High | App switch lacks default branch | Do not emit new value before fallback exists |
+| Java SDK 2.x | Unknown field | Unknown | Parser setting unchecked | Run contract tests with SDK 2.x |
+| Month-end ETL | Default sort changed | Very high | Cursor/checkpoint depends on order | Keep old sort or migrate properly |
+| Warehouse | Event type renamed | Very high | Receiver subscribes only to old name | Dual-emit during transition with deduplication |
 
-**Không nên cộng điểm rủi ro rồi xem đó là một phép tính khoa học chính xác.** Ma trận giúp ưu tiên điều tra và phê duyệt, không thay kiểm thử và trách nhiệm owner.
+**Do not add up risk scores and treat the sum as exact science.** The matrix helps prioritize investigation and sign-offs, not replace testing and owner accountability.
 
-### 18.2. Thay đổi “không thấy lỗi ngay” có thể nghiêm trọng hơn 500
+### 18.2. "Silent" changes can be worse than 500s
 
-Một parser thất bại trả 500 dễ phát hiện. Một thay đổi làm ETL **âm thầm bỏ sót 5% đơn** nhưng vẫn trả 200 có thể gây thiệt hại hơn. Đánh giá phải kiểm tra **độ đúng của kết quả cuối**, không chỉ availability.
+A parser failure returning 500 is easy to spot. A change causing an ETL to **silently miss 5% of orders** while still returning 200 can cause greater damage. Evaluation must check **correctness of final outcomes**, not just availability.
 
-### 18.3. Định nghĩa mức chấp nhận theo nghiệp vụ
+### 18.3. Define acceptance criteria by business domain
 
-Với API truy vấn catalog công khai, có thể chấp nhận UI tạm hiển thị “Trạng thái chưa biết”. Với API xác nhận chuyển tiền, **không thể tự suy đoán trạng thái unknown là PAID** chỉ để giữ UI hoạt động.
+For a public catalog query API, temporarily displaying "Unknown status" in the UI may be acceptable. For a payment confirmation API, **you must never guess an unknown status as PAID** just to keep the UI running.
 
-## 19. Consumer-driven contract testing: kiểm tra điều từng consumer thật sự cần
+## 19. Consumer-driven contract testing: verifying what each consumer truly needs
 
-**Consumer-driven contract (CDC)** là cách bên tiêu thụ mô tả các request/response/tương tác mà họ kỳ vọng, sau đó dùng chúng kiểm tra provider. Đây là một cách tăng chất lượng đánh giá tương thích, nhưng **không thay toàn bộ integration/e2e test**.
+**Consumer-driven contract (CDC)** testing lets consumers describe the requests, responses, and interactions they expect, which are then used to verify the provider. It raises compatibility quality, though it **does not replace full integration/e2e tests**.
 
-### 19.1. Ví dụ expectation của consumer
+### 19.1. Consumer expectation example
 
-Một client chỉ cần:
+One client only needs:
 
 ~~~json
 {
@@ -746,77 +746,77 @@ Một client chỉ cần:
 }
 ~~~
 
-Nó có thể công bố rằng:
+It can declare that:
 
-- `id` phải là string không rỗng.
-- `status` là trạng thái được xử lý theo một chính sách có fallback.
-- `totalAmount` là integer đơn vị VND, không âm.
-- Những field khác **được bỏ qua** nếu không làm thay đổi ngữ nghĩa.
+- `id` must be a non-empty string.
+- `status` is handled under a policy with a fallback.
+- `totalAmount` is a non-negative integer in VND.
+- Other fields **are ignored** if they do not alter semantics.
 
-Một consumer khác có thể yêu cầu mạnh hơn:
+Another consumer may require stricter guarantees:
 
 ~~~text
 When GET /v1/orders/ord-501:
-  - status HTTP 200
+  - HTTP status 200
   - Content-Type application/json
   - status ∈ {PAID, SHIPPED, CANCELLED}
-  - totalAmount là integer trong phạm vi an toàn
-  - GET phải có read-after-write consistency theo contract
+  - totalAmount is an integer within safe bounds
+  - GET must have read-after-write consistency per contract
 ~~~
 
-Expectation thứ hai sẽ báo lỗi khi server bắt đầu trả `RETURNING`; đây là tín hiệu cần **mở rộng consumer hoặc giữ compatible behavior**, không phải cứ xóa test.
+The second expectation will fail when the server starts returning `RETURNING`; this signals the need to **extend the consumer or keep compatible behavior**, not simply delete the test.
 
-### 19.2. Điều gì nên thử?
+### 19.2. What should be tested?
 
-- **Happy path** và các trạng thái hiếm.
-- Null, absent, empty, unknown fields, unknown enum values.
-- 4xx/5xx, error schema, retry headers.
-- Pagination boundary, empty list, giá trị lớn và Unicode.
-- Authorization theo role và tenant.
-- Job 202/FAILED, webhook duplicate/out-of-order.
-- Điều kiện concurrency, idempotency và timeout.
-- Độ trễ, payload size, quota và tác động tải.
+- **Happy paths** and rare states.
+- Null, absent, empty, unknown fields, and unknown enum values.
+- 4xx/5xx, error schemas, retry headers.
+- Pagination boundaries, empty lists, large values, and Unicode.
+- Role-based and tenant-based authorization.
+- 202/FAILED jobs, duplicate/out-of-order webhooks.
+- Concurrency, idempotency, and timeout conditions.
+- Latency, payload size, quotas, and load impact.
 
-### 19.3. Contract tests cần bản consumer đang triển khai
+### 19.3. Contract tests need deployed consumer versions
 
-Test chống lại **SDK mới nhất** không chứng minh app mobile cũ hoạt động. Cần bộ mẫu có version **thực sự còn được hỗ trợ hoặc được dùng quan trọng**.
+Testing against the **latest SDK** does not prove old mobile apps work. You need test suites matching versions that are **actually still supported or critically used**.
 
-### 19.4. Kiểm thử chỉ phủ hành vi đã khai báo
+### 19.4. Tests only cover declared behavior
 
-Nếu consumer contract không kiểm tra error code, provider có thể thay lỗi làm hỏng client mà CI vẫn xanh. CDC là công cụ **thu thập kỳ vọng và biến thành test**, không phải bằng chứng tuyệt đối về mọi hành vi không được mô tả.
+If a consumer contract does not check error codes, the provider can change an error and break the client while CI stays green. CDC is a tool to **capture expectations and turn them into tests**, not absolute proof of every undocumented behavior.
 
-## 20. Kết hợp OpenAPI diff, test thực tế và canary
+## 20. Combining OpenAPI diff, real tests, and canary rollouts
 
-Một quy trình đánh giá có thể có bốn lớp:
+An evaluation workflow can have four layers:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi"] --> B["Diff OpenAPI và schema"]
-    B --> C["Đối chiếu consumer inventory/impact matrix"]
-    C --> D["Chạy consumer contract + integration tests"]
-    D --> E{"Có regression chưa giải quyết?"}
-    E -->|"Có"| F["Thiết kế tương thích hoặc migration"]
+    A["Proposed change"] --> B["OpenAPI and schema diff"]
+    B --> C["Cross-check consumer inventory/impact matrix"]
+    C --> D["Run consumer contract + integration tests"]
+    D --> E{"Unresolved regressions?"}
+    E -->|"Yes"| F["Design compatibility or migration"]
     F --> D
-    E -->|"Không"| G["Canary/opt-in theo client"]
-    G --> H["Quan sát 4xx, parse errors, latency và business outcomes"]
-    H --> I{"Có tác động thực tế?"}
-    I -->|"Có"| J["Rollback/disable feature và xử lý"]
-    I -->|"Không"| K["Mở rộng rollout, cập nhật contract"]
+    E -->|"No"| G["Canary/opt-in by client"]
+    G --> H["Observe 4xx, parse errors, latency, and business outcomes"]
+    H --> I{"Actual impact detected?"}
+    I -->|"Yes"| J["Rollback/disable feature and remediate"]
+    I -->|"No"| K["Expand rollout, update contract"]
 ~~~
 
-### 20.1. Static diff phát hiện được gì?
+### 20.1. What can static diffs detect?
 
-- Field thêm/xóa/đổi kiểu/required/nullability.
+- Added/removed/retyped/required/nullable fields.
 - Enum values.
-- Path/method/parameter/status được mô tả.
-- Security schemes/scopes và media types.
-- Một số breaking changes ở schema/request/response.
+- Documented paths/methods/parameters/statuses.
+- Security schemes/scopes and media types.
+- Certain schema/request/response breaking changes.
 
-Nó **không tự chứng minh** rằng consumer xử lý giá trị mới, hoặc rằng latency/semantics không đổi. Công cụ có thể phân loại một thay đổi là “non-breaking” dựa trên quy tắc chung nhưng không biết decoder strict hay state machine của partner.
+It **cannot automatically prove** that consumers handle new values, or that latency/semantics stayed unchanged. A tool may label a change "non-breaking" using generic rules while knowing nothing about a partner's strict decoder or state machine.
 
-### 20.2. Test thực tế phải dựng client có cấu hình thật
+### 20.2. Real tests must instantiate clients with real configs
 
-Ví dụ một test kỹ thuật:
+A technical test example:
 
 ~~~typescript
 type OldOrder = {
@@ -826,10 +826,10 @@ type OldOrder = {
 
 function renderOldClient(order: OldOrder): string {
   switch (order.status) {
-    case "DRAFT": return "Nháp";
-    case "PAID": return "Đã thanh toán";
-    case "SHIPPED": return "Đang giao";
-    case "CANCELLED": return "Đã hủy";
+    case "DRAFT": return "Draft";
+    case "PAID": return "Paid";
+    case "SHIPPED": return "In transit";
+    case "CANCELLED": return "Cancelled";
   }
 }
 
@@ -838,149 +838,149 @@ const eventFromNewProvider = {
   status: "RETURNING"
 };
 
-// Runtime JSON không được TypeScript type tự bảo vệ.
-// Phải dùng decoder validation + unknown-state policy trước khi gọi render.
+// Runtime JSON is not automatically protected by TypeScript types.
+// Must apply decoder validation + unknown-state policy before calling render.
 ~~~
 
-Một test chỉ dựa vào compile-time TypeScript sẽ bỏ qua trường hợp dữ liệu runtime không thuộc union.
+A test relying only on compile-time TypeScript misses runtime data outside the union.
 
-### 20.3. Canary theo consumer thay vì chỉ chia ngẫu nhiên traffic
+### 20.3. Canary by consumer rather than random traffic splitting alone
 
-Một canary 1% tổng request có thể không chạm vào batch cuối tháng hoặc webhook receiver quan trọng. Nên lập canary theo **đường sử dụng và loại consumer**, gồm request hiếm và critical operations; có cơ chế opt-in/feature flag phù hợp.
+A 1% overall traffic canary may miss a month-end batch or critical webhook receiver. Design canaries by **usage path and consumer type**, including rare requests and critical operations, with proper opt-in/feature flag mechanisms.
 
-### 20.4. Chỉ đo HTTP 2xx là chưa đủ
+### 20.4. Measuring only HTTP 2xx is not enough
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ 400/401/403/409/412/422/429/5xx.
+- 400/401/403/409/412/422/429/5xx rates.
 - SDK deserialization errors.
-- Retry volume, timeout, latency p95/p99.
+- Retry volume, timeouts, p95/p99 latency.
 - Pagination duplicates/missing items.
-- Tỷ lệ job tạo thành công và hoàn tất.
-- Webhook delivery, DLQ, consumer lag.
-- Business outcomes: đơn được xác nhận, thanh toán được đối soát, dữ liệu batch đầy đủ.
+- Job creation and completion rates.
+- Webhook deliveries, DLQ, consumer lag.
+- Business outcomes: confirmed orders, reconciled payments, complete batch datasets.
 
-## 21. Thử nghiệm phản ví dụ: không chỉ kiểm thử consumer “ngoan”
+## 21. Counterexample testing: do not test only "cooperative" consumers
 
-Một thay đổi hay được coi an toàn khi chỉ test client vừa nâng cấp. Cần cố tình chạy các trường hợp trái kỳ vọng của provider:
+Changes are often declared safe after testing only recently upgraded clients. Intentionally exercise cases violating provider assumptions:
 
-| Kịch bản | Mục tiêu |
+| Scenario | Goal |
 | --- | --- |
-| Parser reject unknown property | Phát hiện additive field breaking |
-| Closed enum không có default | Phát hiện status mới làm crash/sai nhánh |
-| Absent thay null | Kiểm tra nullability/optional handling |
-| Timestamp không offset hoặc DST edge | Phát hiện logic thời gian |
-| ID > JavaScript safe integer | Phát hiện mất độ chính xác |
-| GET danh sách khi có insert/delete giữa các trang | Phát hiện bỏ sót/đọc trùng |
-| POST đã commit nhưng response timeout | Phát hiện retry tạo side effect trùng |
-| 202 thay 201 | Client có biết poll status không |
-| 429 kèm Retry-After | Client có backoff và deadline không |
-| Auth scope đổi | Token cũ/mới có được cấp đúng không |
-| User đúng tenant nhưng field không được phép | Phát hiện thiếu field-level authorization |
-| Webhook sự kiện mới | Dispatcher unknown event có fail-safe không |
-| Webhook gửi lặp/sai thứ tự | Receiver có dedup/version không |
-| SDK 2.x vs SDK 3.x | Kiểm tra hỗ trợ cả bản đang triển khai |
-| Batch offline 30 ngày | Kiểm tra cursor/retention/replay lâu dài |
-| CDN cache phiên bản cũ | Tránh stale hoặc trả response sai phân vùng |
+| Parser rejects unknown property | Detect additive field breakage |
+| Closed enum without default | Detect new status causing crashes/wrong branches |
+| Absent instead of null | Check nullability/optional handling |
+| Timestamp without offset or DST edge | Catch time logic bugs |
+| ID > JavaScript safe integer | Catch precision loss |
+| List GET with concurrent inserts/deletes | Catch skipped/duplicate reads |
+| POST committed but response timed out | Catch retries creating duplicate side effects |
+| 202 instead of 201 | Check whether client polls status |
+| 429 with Retry-After | Check client backoff and deadlines |
+| Auth scope changed | Verify old/new token provisioning |
+| Valid tenant user with unauthorized field | Catch missing field-level authorization |
+| Webhook new event | Check fail-safe handling of unknown events |
+| Duplicate/out-of-order webhooks | Check receiver dedup/versioning |
+| SDK 2.x vs SDK 3.x | Verify support for all deployed versions |
+| Offline batch after 30 days | Check long-lived cursor/retention/replay |
+| CDN caches old version | Prevent stale reads or cross-partition leaks |
 
-### 21.1. Consumer simulator cần phản ánh cách tiêu thụ thật
+### 21.1. Consumer simulators must mirror real consumption
 
-Nếu production SDK dùng Jackson/Gson/System.Text.Json với tùy chọn strict, test nên dùng cùng parser/config. Một mock HTTP chỉ kiểm tra status 200 không phát hiện lỗi deserialize ở client thật.
+If production SDKs use Jackson/Gson/System.Text.Json with strict options, tests should use the same parser/config. A mock HTTP test checking only status 200 will miss deserialization failures in real clients.
 
-### 21.2. Hạn chế dùng dữ liệu thật trong kiểm thử
+### 21.2. Avoid using real production data in tests
 
-Tạo dữ liệu synthetic với các giá trị biên, không đưa access token, dữ liệu khách hàng hoặc giao dịch thật vào log/test fixtures. Quyền riêng tư của consumer và môi trường thử nghiệm cũng là một phần của thay đổi API.
+Generate synthetic boundary data; do not put access tokens, real customer records, or live transactions into logs/test fixtures. Consumer privacy and test environments are also part of API change management.
 
-## 22. Chiến lược triển khai: mở rộng trước, chuyển đổi, rồi thu hẹp
+## 22. Rollout strategy: expand first, migrate, then contract
 
-Một chiến lược phổ biến là **expand–migrate–contract**:
+A common strategy is **expand–migrate–contract**:
 
 ~~~text
-Giai đoạn A: Expand
-  Server hỗ trợ hợp đồng cũ + capability mới dạng opt-in
+Phase A: Expand
+  Server supports old contract + opt-in new capability
 
-Giai đoạn B: Migrate
-  Consumer được thông báo, nâng SDK, đổi hành vi, có test/telemetry
+Phase B: Migrate
+  Consumers are notified, upgrade SDKs, update behavior, with tests/telemetry
 
-Giai đoạn C: Contract
-  Loại bỏ behavior cũ khi hết nghĩa vụ hỗ trợ và đủ bằng chứng
+Phase C: Contract
+  Remove old behavior when support obligations end and evidence is sufficient
 ~~~
 
 ### 22.1. Expand
 
-- Thêm endpoint hoặc parameter opt-in, giữ default behavior cũ.
-- Phát event type mới theo subscription chọn phiên bản.
-- Trả field mới theo `include` nếu cần, không bắt consumer cũ nhận ngay.
-- Chuẩn bị server chấp nhận cả request format cũ/mới có thời hạn.
-- Có feature flags theo tenant/client để triển khai có kiểm soát.
+- Add opt-in endpoints or parameters while keeping old default behavior.
+- Emit new event types per versioned subscriptions.
+- Return new fields via `include` if needed instead of forcing them on old consumers immediately.
+- Prepare the server to accept both old and new request formats for a limited window.
+- Use tenant/client feature flags for controlled rollout.
 
 ### 22.2. Migrate
 
-- Cung cấp tài liệu trước/sau, ví dụ payload và guide theo từng SDK.
-- Đối tác có thể deploy rồi xác nhận version.
-- Theo dõi traffic từ client cũ, lỗi và kết quả nghiệp vụ.
-- Có rollback để tắt khả năng mới khi phát sinh regression.
-- Kiểm tra client ít hoạt động theo chu kỳ nghiệp vụ.
+- Provide before/after docs, payload examples, and per-SDK guides.
+- Partners can deploy and verify versions.
+- Monitor traffic from old clients, errors, and business outcomes.
+- Maintain a rollback mechanism to disable new capabilities if regressions arise.
+- Check infrequently active clients across business cycles.
 
 ### 22.3. Contract
 
-- Ngừng hỗ trợ giao diện cũ theo policy/deprecation window.
-- Cập nhật error/status hợp đồng khi client đã chuyển hoặc cần bắt buộc.
-- Dừng phát event cũ khi receiver đã xác nhận hỗ trợ mới.
-- Loại bỏ code compatibility sau khi có evidence thay vì chỉ theo lịch đoán.
+- End support for old interfaces per policy/deprecation window.
+- Update error/status contracts once clients have migrated or enforcement is required.
+- Stop emitting old events once receivers confirm support for the new ones.
+- Remove compatibility code based on evidence rather than guesswork schedules.
 
-**Không được giữ hai cách hiểu cùng một field vô thời hạn**, vì nguy cơ ambiguity và chi phí bảo trì tăng. Nhưng cũng không nên cắt đột ngột chỉ vì code mới đã deploy.
+**Never maintain two meanings for the same field indefinitely**, as ambiguity and maintenance costs grow. Equally, do not cut off old behavior abruptly just because new code is deployed.
 
-### 22.4. Dual-write/dual-event cũng có rủi ro
+### 22.4. Dual-write/dual-event also carries risks
 
-Nếu phát cả `order.paid` và `order.payment_confirmed` cho cùng sự kiện, một receiver subscribe cả hai có thể **xử lý side effect hai lần**. Cần event identity/correlation, version subscriptions hoặc cơ chế mapping đủ rõ để tránh trùng nghiệp vụ.
+If both `order.paid` and `order.payment_confirmed` are emitted for the same occurrence, a receiver subscribed to both may **execute side effects twice**. You need event identity/correlation, versioned subscriptions, or clear mapping to prevent duplicate business actions.
 
-## 23. Khi nào cần phiên bản API mới?
+## 23. When is a new API version needed?
 
-**Versioning** là công cụ quản lý hợp đồng, không phải điều kiện duy nhất để có tương thích. Một thay đổi được phân loại “major/minor/patch” trong kho mã không tự đảm bảo cách client hoạt động.
+**Versioning** is a contract management tool, not the sole condition for compatibility. A "major/minor/patch" label in a code repository does not automatically guarantee how clients behave.
 
-### 23.1. Ba lựa chọn thường gặp
+### 23.1. Three common options
 
-| Lựa chọn | Ví dụ | Phù hợp khi |
+| Option | Example | Appropriate when |
 | --- | --- | --- |
-| **Giữ phiên bản, thay đổi tương thích** | Thêm opt-in optional projection | Consumer cũ không bị ảnh hưởng |
-| **Feature negotiation/capability flag** | `Prefer` hoặc parameter đã công bố để chọn chế độ mới | Muốn triển khai dần mà không nhân endpoint |
-| **API version mới** | `/v2/orders`, media type versioned | Đổi semantics/schema lớn không thể giữ default cũ an toàn |
+| **Keep version, compatible change** | Add opt-in optional projection | Old consumers are unaffected |
+| **Feature negotiation/capability flag** | `Prefer` or published parameter to opt into new mode | Gradual rollout without multiplying endpoints |
+| **New API version** | `/v2/orders`, versioned media type | Major semantics/schema change cannot safely keep old defaults |
 
-Version có thể đặt ở path, header hoặc media type theo kiến trúc. **Đừng giả định có một cách versioning đúng duy nhất** cho mọi sản phẩm.
+Versions can live in the path, header, or media type depending on architecture. **Do not assume a single universal versioning method** fits every product.
 
-### 23.2. Thêm field có cần tăng major không?
+### 23.2. Does adding a field require bumping major?
 
-Không thể trả lời chỉ bằng quy tắc chung. Nếu field tùy chọn được tất cả consumer hỗ trợ thì có thể là một thay đổi tương thích trong cùng phiên bản. Nếu consumer quan trọng có strict parser hoặc field làm sai nghiệp vụ, cần giải pháp khác: opt-in, hỗ trợ parser cũ, rollout phối hợp hoặc version.
+Not answerable by a blanket rule. If all consumers support optional fields, it can be a compatible change within the same version. If critical consumers use strict parsers or the field alters business semantics, you need another solution: opt-in, legacy parser support, coordinated rollout, or versioning.
 
-### 23.3. Đổi bảo mật khẩn cấp có thể không chờ migration thông thường
+### 23.3. Urgent security changes may not wait for normal migration
 
-Một vulnerability đang cho phép truy cập trái quyền không nên bị duy trì chỉ vì client cũ trông chờ hành vi đó. Có thể cần chặn ngay, sau đó hỗ trợ consumer chuyển sang cách hợp lệ; thông tin về tác động vẫn cần rõ ràng.
+A vulnerability permitting unauthorized access must not be preserved simply because old clients expect it. Immediate blocking may be needed, followed by helping consumers move to legitimate access; impact communication must still be clear.
 
-### 23.4. Version number không cứu semantic ambiguity
+### 23.4. Version numbers do not fix semantic ambiguity
 
-Nếu `v2` vẫn dùng `totalAmount` nhưng không công bố đơn vị, client mới vẫn có thể hiểu sai. API version phải đi cùng **schema, quy tắc dữ liệu, errors, auth, retry và hành vi** được mô tả chính xác.
+If `v2` still uses `totalAmount` without publishing the unit, new clients can still misinterpret it. An API version must come with accurately documented **schemas, data rules, errors, auth, retries, and behavior**.
 
-## 24. Deprecation, Sunset và kế hoạch ngừng hỗ trợ
+## 24. Deprecation, Sunset, and end-of-support planning
 
-Khi loại bỏ một operation hoặc behavior, cần phân biệt:
+When retiring an operation or behavior, distinguish:
 
-- **Deprecated:** provider không khuyến khích sử dụng và công bố kế hoạch chuyển đổi; **chưa đồng nghĩa đã ngừng hoạt động**.
-- **Sunset:** thời điểm dự kiến tài nguyên/phiên bản hoặc khả năng được ngừng cung cấp theo chính sách.
-- **Removal:** thực tế không còn hỗ trợ hoặc endpoint đã chuyển trạng thái theo hợp đồng.
+- **Deprecated:** the provider discourages use and announces a transition plan; **not yet shut down**.
+- **Sunset:** the expected time when the resource/version or capability stops being provided per policy.
+- **Removal:** the old interface is actually no longer supported or the endpoint transitions per contract.
 
-### 24.1. Thông báo nhiều kênh
+### 24.1. Multi-channel communication
 
-- Changelog và migration guide.
-- Email/portal cho owner của từng consumer.
-- Dashboard riêng cho phiên bản client đang dùng.
-- Headers thông báo deprecation/sunset khi phù hợp.
-- Tài liệu OpenAPI/SDK và thử nghiệm môi trường sandbox.
-- Nhắc lại trước hạn và hỗ trợ đối tác có chu kỳ deploy chậm.
+- Changelog and migration guide.
+- Email/portal notices to each consumer's owner.
+- Dedicated dashboard showing active client versions.
+- Deprecation/sunset response headers when appropriate.
+- OpenAPI/SDK docs and sandbox environment testing.
+- Reminders before deadlines and support for partners with slow deployment cycles.
 
-Một HTTP header không đảm bảo chủ sở hữu batch job cuối tháng đã đọc được thông báo.
+An HTTP header alone does not guarantee that the owner of a month-end batch job saw the notice.
 
-### 24.2. Ví dụ thông báo ở response
+### 24.2. Example notice in response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -995,41 +995,41 @@ Link: <https://docs.example.net/migrations/orders-v2>; rel="deprecation"
 }
 ~~~
 
-Đây là **minh họa cú pháp**. `Deprecation` sử dụng structured field date theo RFC 9745, `Sunset` có định dạng HTTP-date theo RFC 8594. Hai mốc phải được chốt thống nhất trong chính sách thực tế; timestamp/date ở ví dụ không phải lịch phát hành cụ thể. Header có thể bị client/intermediary bỏ qua, nên không dùng chúng làm phương thức thông báo duy nhất.
+This is a **syntax illustration**. `Deprecation` uses an RFC 9745 structured field date, and `Sunset` uses an RFC 8594 HTTP-date. Both milestones must be aligned in actual policy; the timestamps/dates shown are not a specific release schedule. Headers can be ignored by clients/intermediaries, so do not use them as the sole notification method.
 
-### 24.3. Một migration guide tối thiểu
+### 24.3. Minimum contents of a migration guide
 
-| Nội dung | Câu trả lời cần có |
+| Topic | Question to answer |
 | --- | --- |
-| Cái gì sẽ thay đổi? | Operation/field/event/status/semantics cụ thể |
-| Ai bị ảnh hưởng? | SDK, mobile, batch, B2B, webhook subscriptions nào |
-| Vì sao thay? | Lý do nghiệp vụ, độ tin cậy, bảo mật hay hiệu năng |
-| Cần làm gì? | Code sample before/after, schema mới |
-| Deadline? | Mốc opt-in, bắt buộc, sunset, rollback window |
-| Cách tự kiểm tra? | Contract tests, sandbox, version endpoint |
-| Khi có lỗi? | Hỗ trợ, error code, cơ chế rollback/đối soát |
+| What is changing? | Specific operation/field/event/status/semantics |
+| Who is affected? | Which SDKs, mobile apps, batches, B2B clients, webhook subscriptions |
+| Why change? | Business, reliability, security, or performance reason |
+| What must be done? | Before/after code samples, new schemas |
+| Deadlines? | Opt-in, mandatory, sunset, and rollback windows |
+| How to self-verify? | Contract tests, sandbox, versioned endpoints |
+| What if errors happen? | Support, error codes, rollback/reconciliation mechanisms |
 
-### 24.4. Nghĩa vụ hỗ trợ khác nhau theo hợp đồng
+### 24.4. Support obligations vary by contract
 
-Consumer nội bộ có thể phối hợp release nhanh, trong khi đối tác bên ngoài hoặc ứng dụng di động có nghĩa vụ hỗ trợ bản cũ lâu hơn. Chính sách versioning nên tính **thời gian nâng cấp thực tế**, không dựa kỳ vọng nhà cung cấp.
+Internal consumers can coordinate fast releases, whereas external partners or mobile apps require longer legacy support windows. Versioning policies should reflect **realistic upgrade timelines**, not provider wishful thinking.
 
-## 25. Ứng dụng di động, offline clients và SDK cũ: thử thách tồn tại phiên bản
+## 25. Mobile apps, offline clients, and old SDKs: the long-tail version challenge
 
-### 25.1. Mobile có “đuôi phiên bản” dài
+### 25.1. Mobile apps have a long "version tail"
 
-Một ứng dụng phát hành bản mới trên app store không đồng nghĩa mọi thiết bị chạy bản đó. Người dùng có thể:
+Publishing a new app version to an app store does not mean all devices run it. Users may:
 
-- Tắt cập nhật tự động.
-- Ở lâu trong mạng yếu/offline.
-- Dùng thiết bị không được hỗ trợ bản mới.
-- Mở app cũ sau nhiều tuần, đồng bộ một loạt thao tác.
-- Giữ cache/token và dữ liệu được tạo theo schema cũ.
+- Disable automatic updates.
+- Stay in weak-network/offline environments for long periods.
+- Use older devices unsupported by the latest release.
+- Reopen an old app after weeks and sync a batch of queued actions.
+- Retain cached tokens and locally stored data in the old schema.
 
-Đổi request required field hoặc xóa endpoint có thể khiến app cũ **mất khả năng gửi dữ liệu**, kể cả khi bản mới đã phát hành.
+Changing required request fields or deleting endpoints can leave old apps **unable to submit data**, even after the new version ships.
 
 ### 25.2. Capability negotiation
 
-Nếu client có thể gửi capability identifier:
+If clients can send a published capability identifier:
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -1038,29 +1038,29 @@ Accept: application/json
 X-Client-Capabilities: order-status-v2
 ~~~
 
-Server có thể chọn representation/behavior theo contract. Đây là **header tùy biến minh họa**, không phải header chuẩn HTTP; nếu chọn cách này cần định nghĩa bảo mật, cache partitioning, version support và cách chống client giả khai.
+The server can choose representations/behaviors per contract. This is an **illustrative custom header**, not a standard HTTP header; adopting this pattern requires defining security, cache partitioning, version support, and protection against client spoofing.
 
-### 25.3. Không chỉ kiểm tra nhãn phiên bản client
+### 25.3. Do not check only the client version label
 
-Một client tự khai `X-App-Version: 4.0` có thể không thực sự hỗ trợ tính năng đó. **Không dùng dữ liệu tự khai làm cơ sở cấp thêm quyền hoặc bỏ kiểm tra bảo mật**. Feature negotiation giúp tương thích, không thay authz.
+A client self-reporting `X-App-Version: 4.0` may not actually support that feature. **Never use self-reported headers to grant extra permissions or bypass security checks.** Feature negotiation aids compatibility, not authorization.
 
-### 25.4. SDK generated code cần test phiên bản thư viện và runtime
+### 25.4. Generated SDKs need library and runtime testing
 
-Một schema diff có thể sinh:
+A schema diff can produce:
 
-- Phương thức SDK đổi tên hoặc signature.
-- Kiểu `string?` thành `string`, gây lỗi compile.
-- Enum union thay đổi, phát sinh exhaustive-switch error.
-- Generic type và serialization setting khác.
-- HTTP client retry/deadline thay đổi mặc định.
+- Renamed SDK methods or altered signatures.
+- `string?` becoming `string`, causing compile errors.
+- Enum union changes triggering exhaustive-switch errors.
+- Changed generic types and serialization settings.
+- Changed HTTP client retry/deadline defaults.
 
-Phát hành SDK mới nên có **changelog và migration guide**, đồng thời provider phải nhớ rằng nhiều consumer vẫn đang chạy binary SDK cũ.
+New SDK releases should include a **changelog and migration guide**, and providers must remember many consumers still run older SDK binaries.
 
-## 26. Tình huống xuyên suốt: mở rộng API giao hàng cho đối tác
+## 26. End-to-end scenario: extending a shipping API for partners
 
-Nền tảng A cung cấp `GET /v1/shipments/{id}`, `POST /v1/shipments` và webhook `shipment.updated` cho nhiều consumer.
+Platform A provides `GET /v1/shipments/{id}`, `POST /v1/shipments`, and webhook `shipment.updated` to multiple consumers.
 
-### 26.1. Hợp đồng hiện hành
+### 26.1. Current contract
 
 ~~~http
 GET /v1/shipments/shp-501 HTTP/1.1
@@ -1079,46 +1079,46 @@ Content-Type: application/json
 }
 ~~~
 
-Các bên tiêu thụ:
+Consumers:
 
-- **Client M:** mobile 3.x hiển thị tình trạng vận chuyển.
-- **Client J:** Java SDK 2.x của đối tác kho, decode enum strict.
-- **Client D:** batch ETL cuối tháng lưu trạng thái giao hàng vào bảng phân tích.
-- **Client W:** webhook receiver tạo ticket hỗ trợ nếu shipment giao thất bại.
+- **Client M:** mobile 3.x displaying shipping status.
+- **Client J:** warehouse partner's Java SDK 2.x, strict enum decoding.
+- **Client D:** month-end batch ETL storing shipment statuses in an analytics table.
+- **Client W:** webhook receiver opening support tickets on delivery failure.
 
-Provider dự định:
+The provider plans to:
 
-1. Thêm field `deliveryWindow`.
-2. Thêm trạng thái `RETURNING`.
-3. Chuyển một số lệnh tạo shipment sang **202 + operation ID** khi cần xử lý chậm.
-4. Gửi webhook `shipment.returning` khi có chuyển hoàn.
+1. Add a `deliveryWindow` field.
+2. Add a `RETURNING` status.
+3. Switch some shipment creations to **202 + operation ID** when slow processing is needed.
+4. Emit webhook `shipment.returning` on returns.
 
-### 26.2. Đánh giá từng thay đổi
+### 26.2. Evaluating each change
 
-| Thay đổi | Client M | Client J | Client D | Client W |
+| Change | Client M | Client J | Client D | Client W |
 | --- | --- | --- | --- | --- |
-| Thêm `deliveryWindow` | Có thể bỏ qua | Parser có strict không? | Schema ETL có thêm cột không? | Không trực tiếp nếu event không đổi |
-| Enum `RETURNING` | UI cần fallback | Có thể parse lỗi | Mapping dimension cần hỗ trợ | Receiver có logic event mới không? |
-| POST đôi lúc trả 202 | App phải poll job | SDK kỳ vọng 201 có thể lỗi | Có thể không gọi POST | Không trực tiếp |
-| Webhook `shipment.returning` | Không trực tiếp | Không trực tiếp | Nếu ETL dùng event thì có | Cần subscription/handler mới |
+| Add `deliveryWindow` | Likely ignored | Is parser strict? | Does ETL schema add column? | Indirect unless event changes |
+| Enum `RETURNING` | UI needs fallback | May fail parsing | Dimension mapping needs update | Does receiver handle new event logic? |
+| POST sometimes returns 202 | App must poll job | SDK expecting 201 may fail | May not call POST | Indirect |
+| Webhook `shipment.returning` | Indirect | Indirect | Affected if ETL consumes events | Needs new subscription/handler |
 
-**Kết luận không được ghi chung “tất cả additive, an toàn”.** Rủi ro lớn nhất là SDK J không hiểu RETURNING, client M hiểu nhầm status và lệnh tạo shipment bị coi thành công trước khi job hoàn thành.
+**Never summarize this as "all additive, safe".** The biggest risks are SDK J failing on RETURNING, client M misinterpreting the status, and shipment creation being treated as complete before the job finishes.
 
-### 26.3. Kế hoạch mở rộng an toàn
+### 26.3. Safe expansion plan
 
-**Giai đoạn 1:** Provider thêm `deliveryWindow` theo opt-in hoặc đảm bảo parser của consumer quan trọng chấp nhận field; duy trì semantics cũ.
+**Phase 1:** Provider adds `deliveryWindow` as opt-in or verifies key consumer parsers accept the field; keeps old semantics intact.
 
-**Giai đoạn 2:** SDK J thêm `UNKNOWN` handling và trạng thái RETURNING; mobile M cập nhật UI với fallback an toàn; ETL D cập nhật dimension/schema.
+**Phase 2:** SDK J adds `UNKNOWN` handling and `RETURNING`; mobile M updates UI with a safe fallback; ETL D updates dimensions/schemas.
 
-**Giai đoạn 3:** Tạo capability để client chủ động chọn chế độ async hoặc endpoint mới rõ nghĩa. Các client chỉ biết 201 tiếp tục dùng behavior cũ trong giai đoạn hỗ trợ.
+**Phase 3:** Introduce a capability for clients to opt into async mode or a clearly named new endpoint. Clients expecting 201 retain old behavior during the support window.
 
-**Giai đoạn 4:** Webhook W đăng ký event mới, thử duplicate, ordering, signature và replay. Không ngừng phát notification cũ nếu còn hợp đồng hoặc consumer quan trọng chưa chuyển.
+**Phase 4:** Webhook W subscribes to the new event and tests duplicates, ordering, signatures, and replays. Do not stop emitting old notifications while contracts or key consumers have not migrated.
 
-**Giai đoạn 5:** Canary theo từng client, đo 4xx, parse errors, job completion và webhook failures. Mở dần sau khi owner xác nhận và có rollback path.
+**Phase 5:** Canary per client, monitor 4xx, parse errors, job completions, and webhook failures. Expand gradually after owner confirmation and with a rollback path.
 
-### 26.4. Đối chiếu response cũ/mới
+### 26.4. Comparing old/new responses
 
-Với API response mới:
+With the new API response:
 
 ~~~json
 {
@@ -1129,33 +1129,33 @@ Với API response mới:
 }
 ~~~
 
-Cần test:
+Test:
 
-- Mobile xử lý `RETURNING` và `eta=null` ra sao.
-- SDK strict có deserialize được không.
-- ETL có ghi nhận `RETURNING` hay gán nhầm DELIVERED.
-- Khách chỉ có quyền xem shipment của tenant mình có thấy field mới hay dữ liệu thừa không.
+- How mobile handles `RETURNING` and `eta=null`.
+- Whether strict SDKs deserialize cleanly.
+- Whether ETL records `RETURNING` properly instead of misclassifying as DELIVERED.
+- Whether callers authorized only for their tenant's shipments see new fields or unintended extra data.
 
-### 26.5. Đừng dùng compatibility để che lỗi phân quyền
+### 26.5. Do not use compatibility to hide authorization bugs
 
-Nếu field mới `returnReasonInternal` chứa ghi chú nhạy cảm, không thêm vào response công khai chỉ vì “SDK cũ bỏ qua unknown fields”. **Đảm bảo dữ liệu tối thiểu và field-level authorization là điều kiện bắt buộc**, song song với tương thích.
+If a new field `returnReasonInternal` contains sensitive notes, do not add it to public responses simply because "old SDKs ignore unknown fields". **Data minimization and field-level authorization are mandatory**, alongside compatibility.
 
-### 26.6. Tiêu chí “đã sẵn sàng” của từng consumer
+### 26.6. Readiness criteria per consumer
 
-| Consumer | Bằng chứng chấp nhận |
+| Consumer | Acceptance evidence |
 | --- | --- |
-| M | Test app 3.x/4.x, UI hiển thị unknown và trạng thái chuyển hoàn đúng |
-| J | Test SDK 2.x/3.x với fixtures field/enum mới |
-| D | Chạy mô phỏng batch cuối tháng, đối chiếu số lượng và trạng thái |
-| W | Test event mới, retry, signature, duplicate, ordering và DLQ |
+| M | Tested app 3.x/4.x; UI displays unknown and returning statuses properly |
+| J | Tested SDK 2.x/3.x with new field/enum fixtures |
+| D | Ran simulated month-end batch; reconciled counts and statuses |
+| W | Tested new event, retries, signatures, duplicates, ordering, and DLQ |
 
-Đừng đánh dấu toàn bộ đối tác là “migrated” nếu chỉ một trong bốn đường sử dụng đã nâng cấp.
+Do not mark the entire partner as "migrated" if only one of the four usage paths has upgraded.
 
-## 27. Giao tiếp và quản trị thay đổi theo vòng đời
+## 27. Communicating and governing lifecycle changes
 
-Một thay đổi API nên có thông tin đủ rõ để người sở hữu consumer quyết định.
+An API change should carry clear enough details for consumer owners to decide.
 
-### 27.1. Phiếu thay đổi gợi ý
+### 27.1. Suggested change record
 
 ~~~yaml
 changeId: CHANGE-2026-124
@@ -1184,145 +1184,144 @@ validation:
   - endToEndBusinessChecks
 ~~~
 
-Đây là **mẫu quản trị nội bộ minh họa**, không phải schema OpenAPI chuẩn. Trong thực tế có thể bổ sung owner, mức độ quan trọng, lịch và bằng chứng test.
+This is an **illustrative internal governance template**, not a standard OpenAPI schema. In practice, add owners, criticality, schedules, and test evidence.
 
-### 27.2. Những câu hỏi cần người chịu trách nhiệm trả lời
+### 27.2. Questions accountable owners must answer
 
-1. Consumer nào còn được hỗ trợ?
-2. Có client không kiểm soát được phiên bản?
-3. Thay đổi có tác động dữ liệu, bảo mật, pháp lý hoặc tài chính?
-4. Có thể rollout bằng opt-in hoặc chạy song song không?
-5. Có cần migration cho dữ liệu/ETL lịch sử?
-6. Có sandbox/mock, SDK và test fixtures trước rollout không?
-7. Có thể rollback mà không làm sai state mới đã commit không?
-8. Ai theo dõi dashboard/cảnh báo?
-9. Khi nào có thể ngừng hỗ trợ behavior cũ?
-10. Làm sao chứng minh migration đã thành công, không chỉ deploy xong?
+1. Which consumers are still supported?
+2. Are there clients whose versions cannot be controlled?
+3. Does the change have data, security, legal, or financial impact?
+4. Can rollout use opt-in or parallel execution?
+5. Is migration needed for historical data/ETL?
+6. Are sandbox/mocks, SDKs, and test fixtures ready before rollout?
+7. Can we roll back without corrupting newly committed state?
+8. Who monitors dashboards/alerts?
+9. When can old behavior be retired?
+10. How will migration success be proven beyond "deployment finished"?
 
-### 27.3. Rollback cũng cần được đánh giá tương thích
+### 27.3. Rollback must also be assessed for compatibility
 
-Nếu provider bắt đầu tạo trạng thái `RETURNING`, sau đó tắt việc phát trạng thái mới, **các tài nguyên đã ở RETURNING vẫn tồn tại**. Rollback code không tự biến dữ liệu về trạng thái cũ. Cần kế hoạch xử lý **data đã ghi theo schema/semantics mới**, tránh rollback làm hệ thống không đọc được dữ liệu của chính mình.
+If the provider starts producing `RETURNING` and then stops emitting it, **resources already in `RETURNING` still exist**. Code rollback does not automatically revert data to old statuses. Plan for **data already written under new schemas/semantics** so rollback does not leave the system unable to read its own data.
 
-### 27.4. Dữ liệu lịch sử có tuổi thọ khác client
+### 27.4. Historical data outlives clients
 
-Một webhook cũ có thể còn trong DLQ để replay, một báo cáo cũ có thể chứa enum từ hai năm trước, còn bản ghi trong data lake có thể dùng field đã ngừng. Tiến hóa hợp đồng cần tính **lịch sử dữ liệu và khả năng đọc lại**, không chỉ traffic trực tuyến.
+An old webhook may sit in a DLQ awaiting manual replay, an old report may contain two-year-old enums, and records in a data lake may use retired fields. Contract evolution must account for **data history and readability**, not only live traffic.
 
-## 28. Những ngộ nhận cần tránh
+## 28. Misconceptions to avoid
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | More accurate view |
 | --- | --- |
-| “Thêm field JSON là luôn backward compatible.” | Parser strict, ETL schema, nullability và hiệu năng có thể bị ảnh hưởng |
-| “Optional nghĩa là có thể trả null.” | Optional và nullable là hai tính chất khác nhau |
-| “Enum mới chỉ là thêm giá trị.” | Closed enum/switch có thể crash hoặc sai nghiệp vụ |
-| “TypeScript union sẽ tự loại JSON sai tại runtime.” | Type system không tự validate dữ liệu từ mạng |
-| “API không đổi path là không breaking.” | Semantics, status, auth, timeout và pagination có thể đổi |
-| “OpenAPI diff xanh nghĩa client chắc chắn an toàn.” | Công cụ không biết mọi hành vi thực tế/operational contract |
-| “SDK mới test pass là tất cả client test pass.” | Binary/SDK cũ vẫn tồn tại |
-| “Web app luôn deploy cùng provider.” | Tabs/cache/offline và môi trường khác có thể giữ bản cũ |
-| “Mobile user sẽ cập nhật ngay.” | Phiên bản cũ có thể tồn tại lâu |
-| “Đối tác A là một consumer.” | Một đối tác có nhiều app, batch và receiver khác nhau |
-| “Không có traffic một tuần là không còn sử dụng.” | Job tháng/quý có thể chưa chạy |
-| “Giữ JSON shape là giữ behavior.” | Ý nghĩa status, đơn vị, default, ordering vẫn có thể đổi |
-| “Chỉ cần quan tâm success responses.” | Error codes, Retry-After và timeout quyết định cách phục hồi |
-| “Mọi client nên bỏ qua unknown enum như đã thành công.” | Trạng thái nhạy cảm phải fail-safe |
-| “Thay 201 bằng 202 không phá gì.” | Client phải theo dõi operation, không thể coi đã hoàn tất |
-| “Webhook mới không tác động consumer REST.” | Có thể có consumer dùng cả REST và webhook |
-| “Giảm rate limit không liên quan tương thích.” | Batch và retry có thể ngừng hoạt động |
-| “Version v2 giải quyết mọi thứ.” | V2 vẫn cần schema, semantics, migration và kiểm thử |
-| “Deprecated nghĩa endpoint đã tắt.” | Deprecation là cảnh báo/hướng chuyển, không mặc định removal |
-| “Sunset header đủ để mọi đối tác biết.” | Cần nhiều kênh thông báo và xác nhận |
-| “Tương thích nghĩa phải giữ lỗ hổng bảo mật cũ.” | Security fix có thể bắt buộc; phải hỗ trợ migration hợp lệ |
-| “Rollback code sẽ hoàn tác dữ liệu mới.” | Data đã commit có thể cần migration hoặc backward reader |
-| “HTTP 200 nghĩa batch không mất dữ liệu.” | Có thể mất/trùng bản ghi mà không có lỗi HTTP |
+| "Adding a JSON field is always backward compatible." | Strict parsers, ETL schemas, nullability, and performance can be affected |
+| "Optional means it can return null." | Optional and nullable are two distinct properties |
+| "A new enum is just adding a value." | Closed enums/switches can crash or misbehave |
+| "TypeScript unions filter invalid JSON at runtime." | Type systems do not validate network data at runtime |
+| "Unchanged API path means non-breaking." | Semantics, statuses, auth, timeouts, and pagination can change |
+| "Green OpenAPI diff means clients are safe." | Tools do not know all runtime/operational contracts |
+| "New SDK tests passing means all clients pass." | Old binaries/SDKs still exist |
+| "Web apps always deploy alongside providers." | Stale tabs/caches/offline and other environments persist |
+| "Mobile users update immediately." | Old versions linger for long periods |
+| "Partner A is a single consumer." | One partner may run multiple apps, batches, and receivers |
+| "No traffic for a week means unused." | Monthly/quarterly jobs may not have run yet |
+| "Same JSON shape preserves behavior." | Status meanings, units, defaults, and ordering can still change |
+| "Only success responses matter." | Error codes, Retry-After, and timeouts govern recovery |
+| "Clients should treat unknown enums as success." | Sensitive states must fail safe |
+| "Changing 201 to 202 breaks nothing." | Clients must track operations rather than assuming completion |
+| "New webhooks do not affect REST consumers." | Consumers may rely on both REST and webhooks |
+| "Lowering rate limits is unrelated to compatibility." | Batches and retries can stall |
+| "Version v2 solves everything." | V2 still needs schemas, semantics, migration, and testing |
+| "Deprecated means the endpoint is shut off." | Deprecation is a warning/transition notice, not removal |
+| "A Sunset header suffices to inform partners." | Multi-channel notices and confirmations are required |
+| "Compatibility requires keeping security holes." | Security fixes may be mandatory; support legitimate migration |
+| "Code rollback reverts new data." | Committed data may need migration or backward readers |
+| "HTTP 200 means batches lost no data." | Records can be dropped or duplicated without HTTP errors |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**Câu 1.** API thêm `deliveryWindow` tùy chọn vào response. Đã có thể kết luận tương thích chưa?
+**Question 1.** An API adds optional `deliveryWindow` to the response. Can we conclude it is compatible yet?
 
-**Trả lời:** Chưa. Phải kiểm tra strict parser, schema ETL, nullability, response size và nhóm consumer thực sự đọc response.
+**Answer:** No. Must check strict parsers, ETL schemas, nullability, response sizes, and the actual consumers reading the response.
 
-**Câu 2.** Vì sao thêm giá trị enum `RETURNING` có thể nguy hiểm hơn thêm một string field mới?
+**Question 2.** Why can adding enum value `RETURNING` be riskier than adding a new string field?
 
-**Trả lời:** Client có thể dùng closed enum hoặc switch exhaustive và không có nhánh unknown; có thể crash hoặc quyết định sai trong workflow.
+**Answer:** Clients may use closed enums or exhaustive switches with no unknown branch, causing crashes or wrong workflow decisions.
 
-**Câu 3.** Provider thêm request field `salesChannel` bắt buộc. Client cũ bị gì?
+**Question 3.** Provider adds required request field `salesChannel`. What happens to old clients?
 
-**Trả lời:** Client không gửi field đó sẽ nhận lỗi validation. Cần optional/default an toàn, migration hoặc phiên bản mới trước khi bắt buộc.
+**Answer:** Clients omitting that field receive validation errors. Safe optional/default handling, migration, or a new version is needed before making it required.
 
-**Câu 4.** Vì sao chuyển POST từ 201 sang 202 có thể breaking dù vẫn cùng URL?
+**Question 4.** Why can changing POST from 201 to 202 be breaking even with the same URL?
 
-**Trả lời:** 201 thường mô tả tài nguyên được tạo thành công, còn 202 chỉ tiếp nhận job; client phải hiểu operation ID và theo dõi kết quả cuối.
+**Answer:** 201 usually denotes the resource was created successfully, whereas 202 only accepts a job; clients must understand operation IDs and track the final result.
 
-**Câu 5.** Một batch chỉ chạy cuối tháng. Telemetry một tuần không có request. Có thể ngừng endpoint không?
+**Question 5.** A batch runs only at month-end. One week of telemetry shows zero requests. Can the endpoint be retired?
 
-**Trả lời:** Không đủ bằng chứng. Cần xem chu kỳ nghiệp vụ, owner, hợp đồng, lịch job và dữ liệu lịch sử.
+**Answer:** Insufficient evidence. Must check business cycles, owners, contracts, job schedules, and historical data.
 
-**Câu 6.** Consumer-driven contract tests có thay hoàn toàn E2E tests không?
+**Question 6.** Do consumer-driven contract tests completely replace E2E tests?
 
-**Trả lời:** Không. Chúng xác nhận kỳ vọng đã mô tả; vẫn cần kiểm thử behavior, hiệu năng, phân quyền, retry, dữ liệu thực tế và end-to-end outcomes.
+**Answer:** No. They verify documented expectations; you still need to test behavior, performance, authorization, retries, real data, and end-to-end outcomes.
 
-**Câu 7.** Một SDK typed parser từ chối unknown JSON property, nhưng web JS bỏ qua. API có tương thích không?
+**Question 7.** A typed SDK parser rejects unknown JSON properties, while web JS ignores them. Is the API compatible?
 
-**Trả lời:** Chỉ có thể nói tương thích với **web JS trong kịch bản đã kiểm tra**; chưa tương thích với SDK strict.
+**Answer:** It can only be called compatible with **web JS in the tested scenario**; it is not compatible with the strict SDK.
 
-**Câu 8.** Đổi default sort của collection có thể làm batch sai thế nào?
+**Question 8.** How can changing a collection's default sort break a batch job?
 
-**Trả lời:** Kết hợp phân trang và dữ liệu thay đổi có thể khiến batch bỏ sót hoặc đọc trùng bản ghi; cần stable sort, cursor/snapshot contract và kiểm thử.
+**Answer:** Combined with pagination and changing data, it can cause the batch to skip or double-read records; stable sorting, cursor/snapshot contracts, and tests are needed.
 
-**Câu 9.** Vì sao đổi auth scope là thay đổi hợp đồng dù request/response JSON không đổi?
+**Question 9.** Why is changing an auth scope a contract change even if request/response JSON is unchanged?
 
-**Trả lời:** Token trước đây hợp lệ có thể nhận 403; owner phải cấp mới scope và cập nhật flow.
+**Answer:** Previously valid tokens may receive 403; owners must provision new scopes and update flows.
 
-**Câu 10.** Có nên giữ hành vi lộ dữ liệu ngoài tenant để tránh làm hỏng client cũ?
+**Question 10.** Should cross-tenant data leakage be kept to avoid breaking old clients?
 
-**Trả lời:** Không. Cần sửa quyền và bảo mật; hỗ trợ consumer chuyển sang truy cập hợp pháp thay vì giữ lỗ hổng.
+**Answer:** No. Fix permissions and security; help consumers migrate to legitimate access instead of preserving vulnerabilities.
 
-**Câu 11.** Provider đã rollout status mới và muốn rollback. Có rủi ro gì?
+**Question 11.** The provider rolled out a new status and wants to roll back. What is the risk?
 
-**Trả lời:** Dữ liệu đã có status mới có thể không đọc được bởi code cũ. Rollback cần xử lý cả dữ liệu và reader.
+**Answer:** Data already storing the new status may be unreadable by old code. Rollback must account for both data and readers.
 
-**Câu 12.** Vì sao một client xử lý unknown status bằng `PAID` là nguy hiểm?
+**Question 12.** Why is treating an unknown status as `PAID` in a client dangerous?
 
-**Trả lời:** Nó có thể làm giao hàng, đối soát hoặc thu tiền sai. Unknown phải được xử lý an toàn, không tự đồng nhất với trạng thái thành công.
+**Answer:** It can trigger incorrect shipping, reconciliation, or payment collection. Unknown states must be handled safely, never equated with success states.
 
-## 30. Checklist đánh giá thay đổi theo từng bên tiêu thụ
+## 30. Checklist for evaluating changes by consumer type
 
-- [ ] Đã liệt kê **consumer IDs, owner, version, operation và tần suất** thực tế.
-- [ ] Có xem xét client offline, mobile cũ, batch tháng/quý và webhook receiver.
-- [ ] Thay đổi được phân loại theo **request/response/error/auth/pagination/webhook/operational semantics**.
-- [ ] Đánh giá **provider mới với client cũ** và **client mới với server cũ** khi rollout lệch phiên bản.
-- [ ] Không coi “additive response field” là chắc chắn tương thích.
-- [ ] Kiểm tra strict parser, unknown fields, generated SDK và nullability.
-- [ ] Phân biệt **absent, null, empty, default** theo schema và nghiệp vụ.
-- [ ] Test enum mới bằng client cũ với chính sách unknown/fail-safe.
-- [ ] Kiểm tra type/precision, đơn vị tiền, timestamp, timezone và ID lớn.
-- [ ] HTTP status, error code, Content-Type, Retry-After và retry semantics còn phù hợp.
-- [ ] Đổi 201 → 202 chỉ khi client đã hiểu operation status và kết quả async.
-- [ ] OAuth scopes, audience, tenant và field-level authorization được đánh giá.
-- [ ] Pagination, sort/filter, totalCount, cursor TTL và consistency được test.
-- [ ] URI, method, headers, cache, ETag/If-Match và content negotiation được xem xét.
-- [ ] Webhook schema, event types, signature, ordering, retry và replay có migration plan.
-- [ ] Độ trễ, payload size, rate limit, quota, concurrency và retention không làm gián đoạn consumer.
-- [ ] Có **consumer impact matrix** với bằng chứng và owner, không chỉ đánh nhãn breaking.
-- [ ] Chạy static OpenAPI diff **và** contract/integration/e2e tests với SDK đang dùng.
-- [ ] Bao phủ kịch bản hiếm, error, concurrency, timeout và dữ liệu biên.
-- [ ] Có canary/opt-in theo **loại consumer**, không chỉ phần trăm traffic chung.
-- [ ] Có metrics HTTP, parse errors, business outcomes, webhook failures và dữ liệu bị bỏ sót.
-- [ ] Nếu cần migration, có **expand–migrate–contract**, versioning hoặc feature negotiation phù hợp.
-- [ ] Deprecation/Sunset có lịch, guide, thông báo nhiều kênh và hỗ trợ chủ sở hữu.
-- [ ] Không giữ hành vi mất an toàn chỉ vì tương thích.
-- [ ] Kế hoạch rollback tính đến **dữ liệu đã ghi theo schema/semantics mới**.
-- [ ] Đã xác nhận readiness của từng client/SDK/job/receiver, không chỉ một đối tác chung.
-- [ ] Có hướng xử lý khi consumer không nâng cấp đúng hạn hoặc không thể liên lạc.
-- [ ] Quyết định cuối được ghi thành **hợp đồng và bằng chứng kiểm thử** có thể tra cứu.
+- [ ] Listed actual **consumer IDs, owners, versions, operations, and frequencies**.
+- [ ] Accounted for offline clients, old mobile apps, monthly/quarterly batches, and webhook receivers.
+- [ ] Classified changes across **request/response/error/auth/pagination/webhook/operational semantics**.
+- [ ] Evaluated **new provider with old client** and **new client with old server** during mixed-version rollouts.
+- [ ] Did not assume "additive response field" is guaranteed compatible.
+- [ ] Checked strict parsers, unknown fields, generated SDKs, and nullability.
+- [ ] Distinguished **absent, null, empty, default** in schema and business logic.
+- [ ] Tested new enums against old clients with unknown/fail-safe policies.
+- [ ] Checked type/precision, currency units, timestamps, timezones, and large IDs.
+- [ ] Verified HTTP statuses, error codes, Content-Type, Retry-After, and retry semantics remain appropriate.
+- [ ] Switched 201 → 202 only when clients understand operation statuses and async outcomes.
+- [ ] Evaluated OAuth scopes, audience, tenant, and field-level authorization.
+- [ ] Tested pagination, sort/filter, totalCount, cursor TTL, and consistency.
+- [ ] Reviewed URIs, methods, headers, caching, ETag/If-Match, and content negotiation.
+- [ ] Prepared migration plans for webhook schemas, event types, signatures, ordering, retries, and replays.
+- [ ] Verified latency, payload size, rate limits, quotas, concurrency, and retention do not disrupt consumers.
+- [ ] Built a **consumer impact matrix** with evidence and owners, not just a breaking label.
+- [ ] Ran static OpenAPI diffs **and** contract/integration/e2e tests with in-use SDKs.
+- [ ] Covered rare scenarios, errors, concurrency, timeouts, and boundary data.
+- [ ] Planned canary/opt-in by **consumer type**, not just overall traffic percentage.
+- [ ] Set up metrics for HTTP statuses, parse errors, business outcomes, webhook failures, and missing records.
+- [ ] Used **expand–migrate–contract**, versioning, or feature negotiation when migration is needed.
+- [ ] Planned Deprecation/Sunset schedules, guides, multi-channel notices, and owner support.
+- [ ] Refused to retain insecure behavior solely for compatibility.
+- [ ] Accounted for **data written under new schemas/semantics** in the rollback plan.
+- [ ] Confirmed readiness for each client/SDK/job/receiver, not just one partner overall.
+- [ ] Defined a plan for consumers who fail to upgrade on time or cannot be reached.
+- [ ] Recorded final decisions as traceable **contracts and test evidence**.
 
-## 31. Kết luận và tài liệu tham khảo
+## 31. Conclusion and references
 
-**Tương thích API là một quan hệ giữa thay đổi của provider và hành vi cụ thể của từng consumer**, không phải một thuộc tính có thể khẳng định tuyệt đối chỉ từ diff schema. Một JSON field mới có thể an toàn với frontend linh hoạt nhưng phá SDK parser strict. Một enum mới có thể khiến app mobile cũ hiểu sai trạng thái. Một thay đổi không đụng JSON như giảm rate limit, đổi HTTP status, quyền hoặc thời hạn webhook cũng có thể làm hỏng tích hợp.
+**API compatibility is a relationship between a provider's change and each specific consumer's behavior**, not an absolute property established by a schema diff alone. A new JSON field may be safe for a flexible frontend yet break a strict SDK parser. A new enum may cause an old mobile app to misinterpret state. A non-JSON change such as lowering rate limits, altering HTTP statuses, permissions, or webhook retention can also break integrations.
 
-Khi đánh giá, hãy **lập inventory consumer**, phân tích chiều request/response, thu thập kỳ vọng qua contract tests, kiểm thử các phiên bản thực tế, thiết kế **ma trận ảnh hưởng**, triển khai từng bước và quan sát kết quả nghiệp vụ. Nếu không thể bảo toàn behavior cũ, cần kế hoạch **opt-in, version mới, migration, deprecation/sunset** với mốc và trách nhiệm rõ.
+When evaluating changes, **inventory consumers**, analyze request/response directions, capture expectations via contract tests, test real versions, build an **impact matrix**, roll out incrementally, and monitor business outcomes. When old behavior cannot be preserved, establish clear **opt-in, new versions, migrations, and deprecation/sunset** plans with explicit milestones and ownership.
 
-Điều quan trọng nhất là đặt câu hỏi **“Bên tiêu thụ này sẽ diễn giải và hành động thế nào với dữ liệu/kết quả mới?”**. Từ đó, hợp đồng API có thể tiến hóa có trách nhiệm mà vẫn giữ tính đáng tin cậy, bảo mật và khả năng tích hợp của các hệ thống phụ thuộc.
+Most importantly, ask **"How will this consumer interpret and act on the new data/outcome?"** That allows API contracts to evolve responsibly while preserving reliability, security, and integrability across dependent systems.
 
-**Tài liệu tham khảo định hướng:** OpenAPI Specification 3.1; JSON Schema 2020-12; RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 8594 (*The Sunset HTTP Header Field*); RFC 9745 (*The Deprecation HTTP Response Header Field*); RFC 7386 (*JSON Merge Patch*); CloudEvents Specification 1.0 (khi sử dụng event envelope chuẩn); các phương pháp consumer-driven contract testing và expand–migrate–contract. Các URI, dữ liệu, SDK versions, lịch nâng cấp, giới hạn và chính sách trong bài là ví dụ học tập, cần xác minh theo hợp đồng và môi trường thực tế.
-
+**Guiding references:** OpenAPI Specification 3.1; JSON Schema 2020-12; RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 8594 (*The Sunset HTTP Header Field*); RFC 9745 (*The Deprecation HTTP Response Header Field*); RFC 7386 (*JSON Merge Patch*); CloudEvents Specification 1.0 (when using standard event envelopes); consumer-driven contract testing and expand–migrate–contract practices. All URIs, data, SDK versions, upgrade schedules, limits, and policies in this lesson are learning examples and must be verified against real contracts and environments.

@@ -1,102 +1,102 @@
-# flashScope và thời điểm dữ liệu được xóa sau render
+# `flashScope` and When Data Is Cleared After Rendering
 
-Trong **Spring Web Flow**, một hành trình web thường đi qua nhiều `view-state`, `action-state`, event và transition. Sau khi người dùng gửi form, flow có thể xử lý nghiệp vụ rồi điều hướng sang một màn hình mới. Có những dữ liệu chỉ cần tồn tại để hiển thị một lần ở màn hình kế tiếp, chẳng hạn thông báo “Đặt chỗ thành công”, mã xác nhận hoặc lời nhắc người dùng kiểm tra email. Nếu lưu các dữ liệu ngắn hạn này trong `flowScope`, chúng có thể tồn tại lâu hơn cần thiết; nếu lưu trong `requestScope`, chúng có thể biến mất trước khi view tiếp theo được render.
+In **Spring Web Flow**, a web journey typically passes through multiple `view-state`s, `action-state`s, events, and transitions. After the user submits a form, the flow may run business logic and navigate to a new screen. Some data only needs to exist to be displayed once on the next screen, such as a "Booking confirmed" message, a confirmation code, or a reminder to check email. Storing such short-lived data in `flowScope` keeps it alive longer than necessary; storing it in `requestScope` can make it vanish before the next view renders.
 
-`flashScope` được thiết kế cho khoảng thời gian trung gian đó. **Flash scope tồn tại cho đến sau lần render view kế tiếp**, rồi được xóa. Đây là điểm quan trọng nhất của bài học: thời điểm dữ liệu được xóa gắn với **view render**, không đơn giản là “sang request tiếp theo” hay “kết thúc redirect”.
+`flashScope` is designed for that middle ground. **Flash scope lives until after the next view render**, then is cleared. That is the central point of this lesson: when data gets cleared is tied to **view rendering**, not simply "the next request" or "the end of a redirect".
 
-Bài học thuộc chương **Dữ liệu và scope**, tập trung vào vòng đời của `flashScope`, cách truyền thông báo qua chuỗi action và redirect, cách phân biệt nó với `requestScope`, `viewScope`, `flowScope`, `conversationScope` và Spring MVC Flash Attributes, cùng các kiểm thử chứng minh dữ liệu chỉ xuất hiện trong đúng lần render dự kiến.
+This lesson belongs to the **Data and Scopes** chapter, focusing on the lifecycle of `flashScope`, passing messages across action chains and redirects, distinguishing it from `requestScope`, `viewScope`, `flowScope`, `conversationScope`, and Spring MVC Flash Attributes, along with tests proving data appears only on the intended render.
 
-## 1. flashScope giải quyết tình huống nào?
+## 1. What Scenario Does `flashScope` Solve?
 
-Giả sử flow đặt phòng có các bước:
+Suppose a room booking flow has these steps:
 
-1. Người dùng nhập thông tin ở `enterBooking`.
-2. Gửi event `confirm`.
-3. Action gọi dịch vụ tạo đặt phòng.
-4. Flow chuyển tới `bookingConfirmed`.
-5. Màn hình xác nhận hiển thị thông báo và mã đặt phòng.
+1. The user enters details in `enterBooking`.
+2. Submits the `confirm` event.
+3. An action calls the booking service to create the reservation.
+4. The flow transitions to `bookingConfirmed`.
+5. The confirmation screen displays a message and the booking code.
 
-Thông báo thành công là dữ liệu **tạm thời dành cho màn hình sắp được hiển thị**. Nó không cần sống đến khi toàn bộ flow kết thúc, cũng không phải dữ liệu nghiệp vụ cốt lõi để các state sau tiếp tục xử lý.
+The success message is **temporary data meant for the upcoming screen**. It does not need to live until the entire flow ends, nor is it core business data for subsequent states to process.
 
-`flashScope` phù hợp cho:
+`flashScope` fits:
 
-- Thông báo thành công sau một thao tác.
-- Lời nhắc một lần sau redirect.
-- Mã hoặc nhãn trạng thái cần hiển thị ngay ở view kế tiếp.
-- Thông tin tạm được tạo trong transition/action và cần có mặt trong lần render tiếp theo.
+- Success messages after an action.
+- One-time reminders after a redirect.
+- Status codes or labels displayed immediately on the next view.
+- Temporary information generated during a transition/action that must be available on the next render.
 
-Không nên dùng flash scope để lưu:
+Do not use flash scope to store:
 
-- Model đơn hàng, booking hoặc dữ liệu cần dùng ở nhiều state.
-- Dữ liệu biểu mẫu cần giữ khi người dùng quay lại chỉnh sửa.
-- Danh sách kết quả cần hiển thị qua nhiều lần phân trang.
-- Thông tin xác thực, token bí mật hoặc dữ liệu nhạy cảm.
-- Cache lớn hoặc đối tượng cần tồn tại xuyên suốt flow.
+- Order models, bookings, or data needed across multiple states.
+- Form data that must persist when the user navigates back to edit.
+- Result lists displayed across multiple pagination requests.
+- Credentials, secret tokens, or sensitive data.
+- Large caches or objects meant to live throughout the flow.
 
-**Flash scope là vùng nhớ có thời hạn theo lần render.** Khi dữ liệu cần tồn tại lâu hơn, chọn scope khác dựa trên vòng đời nghiệp vụ.
+**Flash scope is render-scoped temporary storage.** Whenever data must live longer, choose another scope based on its business lifecycle.
 
-## 2. Quy tắc vòng đời: xóa sau mỗi lần view render
+## 2. Lifecycle Rule: Cleared After Every View Render
 
-Theo tài liệu Spring Web Flow, flash scope được cấp phát khi flow bắt đầu, **được xóa sau mỗi lần render view**, và bị hủy khi flow kết thúc. Với cách lưu flow execution mặc định, đối tượng đặt trong các scope cần đáp ứng yêu cầu serialization của cơ chế lưu trạng thái; vì vậy nên ưu tiên giá trị nhỏ, đơn giản như chuỗi thông báo hoặc DTO nhỏ có thể serialize.
+According to the Spring Web Flow documentation, flash scope is allocated when the flow starts, **cleared after every view render**, and destroyed when the flow ends. With default flow execution storage, objects placed in scopes must satisfy the serialization requirements of the state repository; therefore, prefer small, simple values such as message strings or small serializable DTOs.
 
-| Mốc vòng đời | Trạng thái của flash scope |
+| Lifecycle milestone | State of flash scope |
 | --- | --- |
-| Flow bắt đầu | Flash scope được cấp phát |
-| Một action/transition ghi `flashScope.notice` | Giá trị được lưu để lần render tiếp theo có thể đọc |
-| Flow tiếp tục qua action-state nhưng chưa render view | Giá trị vẫn còn |
-| View kế tiếp được render | View có thể đọc giá trị trong lúc render |
-| Render hoàn tất | Flash scope được xóa |
-| Flow kết thúc | Flash scope bị hủy cùng flow |
+| Flow starts | Flash scope is allocated |
+| An action/transition writes `flashScope.notice` | Value is stored so the next render can read it |
+| Flow passes through action-states without rendering a view | Value remains |
+| Next view renders | View can read the value during rendering |
+| Render completes | Flash scope is cleared |
+| Flow ends | Flash scope is destroyed along with the flow |
 
-Điểm cần nhớ: **giá trị không bị xóa ngay khi request kết thúc nếu việc render view vẫn chưa hoàn tất**. Thời gian tồn tại bao gồm request hiện tại và cả redirect cần thiết để hoàn tất việc render view.
+Key point: **a value is not cleared when a request finishes if view rendering has not completed yet**. Its lifetime spans the current request as well as any redirect needed to complete rendering the view.
 
 ```mermaid
 flowchart TD
-    A["Flow đang chạy"] --> B["Action/transition<br/>ghi flashScope.notice"]
-    B --> C{"Có render view ngay?"}
-    C -->|"Chưa"| D["Giá trị vẫn được giữ"]
+    A["Flow running"] --> B["Action/transition<br/>writes flashScope.notice"]
+    B --> C{"Render a view right away?"}
+    C -->|"Not yet"| D["Value is retained"]
     D --> C
-    C -->|"Có"| E["View đọc flashScope.notice"]
-    E --> F["Render hoàn tất"]
-    F --> G["flashScope được xóa"]
-    G --> H["Lần render tiếp theo<br/>không còn notice cũ"]
+    C -->|"Yes"| E["View reads flashScope.notice"]
+    E --> F["Render completes"]
+    F --> G["flashScope is cleared"]
+    G --> H["Next render<br/>no longer sees old notice"]
 ```
 
-Nếu flow thực hiện nhiều action-state liên tiếp mà chưa đi tới view-state, giá trị flash vẫn có thể tồn tại. Khi view được render, dữ liệu được tiêu thụ theo vòng đời này.
+If a flow executes multiple consecutive `action-state`s before reaching a `view-state`, flash values can remain intact. Once a view renders, the data is consumed according to this lifecycle.
 
-## 3. Không đồng nhất flashScope với “request tiếp theo”
+## 3. Do Not Equate `flashScope` with "The Next Request"
 
-Một cách diễn đạt thường gặp là “flash message tồn tại trong request kế tiếp”. Cách nói đó chỉ gần đúng trong một số luồng đơn giản. Trong Spring Web Flow, quy tắc chính xác hơn là **tồn tại cho đến sau khi view được render**.
+A common phrasing is "a flash message lives for the next request." That wording is only approximate in simple flows. In Spring Web Flow, the accurate rule is **it lives until after the view has been rendered**.
 
-Ví dụ:
+Example:
 
 ```text
 Request A:
   POST event confirm
-  → action tạo booking
-  → ghi flashScope.notice
-  → flow chuyển sang view-state bookingConfirmed
-  → Web Flow thực hiện redirect theo cơ chế render mặc định
+  → action creates booking
+  → writes flashScope.notice
+  → flow moves to view-state bookingConfirmed
+  → Web Flow performs default redirect per render mechanism
 
 Request B:
-  GET URL tiếp tục execution
-  → view bookingConfirmed được render
-  → template đọc flashScope.notice
-  → render hoàn tất
-  → flashScope được xóa
+  GET flow continuation URL
+  → view bookingConfirmed renders
+  → template reads flashScope.notice
+  → render completes
+  → flashScope is cleared
 
 Request C:
-  refresh hoặc request tiếp theo
-  → không còn notice cũ trong flashScope
+  refresh or next request
+  → old notice is no longer in flashScope
 ```
 
-Ở đây redirect không làm mất thông báo. Dữ liệu vẫn còn trong thời gian Web Flow cần để hoàn thành render view. Sau khi render hoàn tất, dữ liệu bị xóa; refresh sau đó không nên hiển thị lại cùng một flash message.
+Here, the redirect does not erase the message. The data survives long enough for Web Flow to finish rendering the view. Once rendering finishes, the data is cleared; a subsequent refresh should not display the same flash message again.
 
-**Nếu flow chưa render view, đừng kết luận flash scope đã bị xóa chỉ vì đã qua một request.** Ngược lại, nếu view đã render xong, đừng mong flash message tiếp tục tồn tại ở request kế tiếp.
+**If the flow has not rendered a view yet, do not assume flash scope was cleared merely because a request ended.** Conversely, once a view has finished rendering, do not expect the flash message to survive into the next request.
 
-## 4. Ví dụ cơ bản: đặt thông báo trong transition
+## 4. Basic Example: Setting a Message in a Transition
 
-Flow có thể ghi một thông báo trong transition thành công rồi chuyển tới màn hình xác nhận:
+A flow can set a message on the success transition before moving to the confirmation screen:
 
 ```xml
 <action-state id="saveBooking">
@@ -104,7 +104,7 @@ Flow có thể ghi một thông báo trong transition thành công rồi chuyể
 
     <transition on="success" to="bookingConfirmed">
         <set name="flashScope.notice"
-             value="'Đặt chỗ đã được lưu thành công.'" />
+             value="'Your booking has been saved successfully.'" />
     </transition>
 
     <transition on="unavailable" to="bookingUnavailable" />
@@ -117,18 +117,18 @@ Flow có thể ghi một thông báo trong transition thành công rồi chuyể
             view="booking/unavailable" />
 ```
 
-Thứ tự xử lý:
+Execution order:
 
-1. `bookingAction.save(...)` trả event `success`.
-2. Transition `on="success"` được chọn.
-3. Action `<set>` đặt `flashScope.notice`.
-4. Flow đi tới `bookingConfirmed`.
-5. View `booking/confirmed` đọc thông báo.
-6. Sau khi view render hoàn tất, flash scope được xóa.
+1. `bookingAction.save(...)` returns the `success` event.
+2. The `on="success"` transition is selected.
+3. The `<set>` action sets `flashScope.notice`.
+4. The flow transitions to `bookingConfirmed`.
+5. View `booking/confirmed` reads the message.
+6. After view rendering completes, flash scope is cleared.
 
-Nếu action trả `unavailable`, transition thành công không chạy; thông báo thành công không được tạo. Đây là lý do nên đặt flash message ở đúng nhánh kết quả thay vì ghi trước khi biết action có thành công hay không.
+If the action returns `unavailable`, the success transition does not execute; no success notice is created. That is why flash messages belong on the specific outcome branch rather than being written before knowing whether the action succeeded.
 
-### Hiển thị trong JSP
+### Displaying in JSP
 
 ```jsp
 <c:if test="${not empty flashScope.notice}">
@@ -138,11 +138,11 @@ Nếu action trả `unavailable`, transition thành công không chạy; thông 
 </c:if>
 ```
 
-Template cần khai báo JSTL core taglib nếu dùng `<c:if>` và `<c:out>`. Với Thymeleaf hoặc công nghệ view khác, cách truy cập model có thể khác; điều quan trọng là view đọc giá trị khi flash scope còn hiệu lực và không tự sao chép nó sang một vùng lưu lâu dài.
+Templates must declare the JSTL core taglib when using `<c:if>` and `<c:out>`. With Thymeleaf or other view technologies, model access syntax may vary; what matters is that the view reads the value while flash scope is live and does not copy it into long-lived storage.
 
-## 5. Ghi flash message từ Java action
+## 5. Writing a Flash Message from a Java Action
 
-Khi cần quyết định nội dung thông báo trong Java, action có thể truy cập `RequestContext` và ghi vào flash scope:
+When message content needs to be determined in Java, an action can access `RequestContext` and write to flash scope:
 
 ```java
 package com.example.booking;
@@ -170,14 +170,14 @@ public class BookingAction extends MultiAction {
 
         context.getFlowScope().put("confirmation", confirmation);
         context.getFlashScope().put(
-            "notice", "Đặt chỗ đã được lưu thành công.");
+            "notice", "Your booking has been saved successfully.");
 
         return success();
     }
 }
 ```
 
-Ví dụ dùng `MultiAction` để method trả về `Event`. Khi cấu hình expression, có thể gọi action method theo cơ chế Web Flow hỗ trợ:
+This example uses `MultiAction` so the method returns an `Event`. In flow configuration, you can invoke the action method through Web Flow's supported expression mechanism:
 
 ```xml
 <action-state id="saveBooking">
@@ -186,13 +186,13 @@ Ví dụ dùng `MultiAction` để method trả về `Event`. Khi cấu hình ex
 </action-state>
 ```
 
-`success()` ở đây là helper của `MultiAction`. Nếu dùng POJO action thông thường, có thể nhận `RequestContext` và trả chuỗi event ID; hãy chọn đúng hợp đồng action theo kiểu implementation thực tế.
+`success()` here is a `MultiAction` helper. With a plain POJO action, a method can accept `RequestContext` and return an event ID string; choose the action contract matching your implementation style.
 
-Lưu ý trong ví dụ: `confirmation` được đặt trong `flowScope` vì mã xác nhận có thể cần dùng ở nhiều state hoặc trả về như output. `notice` được đặt trong `flashScope` vì chỉ cần hiển thị ở lần render kế tiếp. Không nên đưa cả object booking vào flash scope chỉ để view hiển thị một câu thông báo.
+Note in this example: `confirmation` is placed in `flowScope` because the confirmation code may be needed across states or returned as output. `notice` is placed in `flashScope` because it only needs to display on the next render. Avoid putting the entire booking object in flash scope just so a view can display a single banner sentence.
 
-## 6. Thời điểm đặt dữ liệu so với on-render
+## 6. Timing of Setting Data vs. `on-render`
 
-`on-render` chạy các action trước khi view được render. Điều này hữu ích để nạp dữ liệu phục vụ view:
+`on-render` runs actions before the view is rendered. This is useful for loading display data for the view:
 
 ```xml
 <view-state id="bookingConfirmed"
@@ -205,49 +205,49 @@ Lưu ý trong ví dụ: `confirmation` được đặt trong `flowScope` vì mã
 </view-state>
 ```
 
-Có thể đặt một flash message trong `on-render`, nhưng cần hiểu rằng **mỗi lần render lại view, on-render có thể chạy lại**:
+You can set a flash message in `on-render`, but understand that **every time the view re-renders, `on-render` can run again**:
 
 ```xml
 <view-state id="bookingConfirmed"
             view="booking/confirmed">
     <on-render>
         <set name="flashScope.notice"
-             value="'Đặt chỗ đã được lưu thành công.'" />
+             value="'Your booking has been saved successfully.'" />
     </on-render>
 </view-state>
 ```
 
-Ví dụ này sẽ tạo lại thông báo trước mỗi lần view được render. Vì vậy nó không còn mang ý nghĩa “thông báo chỉ phát sinh một lần sau hành động”; refresh hoặc render lại có thể làm thông báo xuất hiện lại. Với thông báo một lần gắn với kết quả action, nên ghi ở transition/action trước khi đi tới view. Dùng `on-render` cho dữ liệu cần chuẩn bị để hiển thị ở mỗi lần render, hoặc chỉ ghi flash khi có một điều kiện rõ ràng bảo đảm không tái tạo ngoài ý muốn.
+This example recreates the message before every render of the view. Therefore it no longer behaves as a "one-time message after an action"; refreshing or re-rendering can make the notice reappear. For one-time messages tied to an action outcome, write them in the transition/action prior to entering the view. Use `on-render` for display data needed before every render, or write to flash scope only under an explicit guard preventing unwanted recreation.
 
-## 7. So sánh các scope trong Spring Web Flow
+## 7. Comparing Scopes in Spring Web Flow
 
-Chọn scope dựa trên **thời gian dữ liệu cần tồn tại**, không dựa trên việc biến đó được tạo ở Java hay XML.
+Choose a scope based on **how long the data must exist**, not whether the variable is created in Java or XML.
 
-| Scope | Bắt đầu | Kết thúc | Dùng cho |
+| Scope | Starts | Ends | Used for |
 | --- | --- | --- | --- |
-| `requestScope` | Khi flow được gọi để xử lý request | Khi lần gọi flow/request đó trả về | Giá trị tạm trong một lượt xử lý |
-| `flashScope` | Khi flow bắt đầu | Sau mỗi lần view render; bị hủy khi flow kết thúc | Thông báo hoặc dữ liệu một lần cho view kế tiếp |
-| `viewScope` | Khi vào `view-state` | Khi rời `view-state` | Model riêng của một màn hình, có thể qua nhiều request trong cùng state |
-| `flowScope` | Khi flow bắt đầu | Khi flow kết thúc | Dữ liệu nghiệp vụ cần dùng qua nhiều state trong flow |
-| `conversationScope` | Khi top-level flow bắt đầu | Khi top-level flow kết thúc | Dữ liệu chia sẻ giữa top-level flow và các subflow |
+| `requestScope` | When the flow is called to process a request | When that flow/request invocation returns | Temporary values within one processing turn |
+| `flashScope` | When the flow starts | After each view render; destroyed when flow ends | One-time messages or data for the next view |
+| `viewScope` | When entering a `view-state` | When leaving the `view-state` | Screen-specific model, surviving multiple requests in the same state |
+| `flowScope` | When the flow starts | When the flow ends | Business data needed across multiple states in a flow |
+| `conversationScope` | When the top-level flow starts | When the top-level flow ends | Data shared between top-level flow and subflows |
 
-Ví dụ lựa chọn:
+Selection examples:
 
-- `requestScope.searchTerm`: chỉ cần trong lần xử lý request hiện tại.
-- `flashScope.notice`: hiển thị một lần sau thao tác.
-- `viewScope.page`: trang hiện tại của danh sách trong một màn hình có Ajax phân trang.
-- `flowScope.booking`: booking được dùng từ lúc nhập đến khi xác nhận.
-- `conversationScope.currentCustomer`: dữ liệu dùng chung giữa flow cha và subflow trong cùng conversation, nếu thực sự cần chia sẻ.
+- `requestScope.searchTerm`: needed only during the current request processing turn.
+- `flashScope.notice`: shown once after an action.
+- `viewScope.page`: current page of a list on a screen with Ajax pagination.
+- `flowScope.booking`: booking kept from entry through confirmation.
+- `conversationScope.currentCustomer`: data shared between parent flow and subflows within the same conversation, if genuinely needed.
 
-### Flash scope không thay thế view scope
+### Flash Scope Does Not Replace View Scope
 
-Một bảng kết quả có thể được người dùng sắp xếp hoặc chuyển trang qua nhiều request nhưng vẫn ở cùng `view-state`. Dữ liệu phục vụ bảng nên đặt trong `viewScope`; nếu đặt trong `flashScope`, nó có thể bị xóa ngay sau lần render đầu tiên và không còn cho lần cập nhật tiếp theo.
+A results table may be sorted or paginated across multiple requests while staying in the same `view-state`. Data serving that table belongs in `viewScope`; if placed in `flashScope`, it may be cleared right after the first render and disappear on the next update.
 
-Ngược lại, một thông báo “Đã lưu” không cần sống suốt thời gian người dùng ở màn hình xác nhận. Đặt nó trong `viewScope` sẽ khiến thời hạn tồn tại phụ thuộc lúc state thoát, có thể dài hơn mong muốn.
+Conversely, a "Saved" notice does not need to live for the entire time the user stays on the confirmation screen. Placing it in `viewScope` ties its lifetime to exiting the state, which can be longer than intended.
 
-## 8. Flash scope và POST-REDIRECT-GET
+## 8. Flash Scope and POST-REDIRECT-GET
 
-Spring Web Flow thường thực hiện client-side redirect khi đi vào view-state để hỗ trợ mô hình **POST-REDIRECT-GET (PRG)**. Sau khi xử lý form POST, trình duyệt được chuyển tới URL tiếp tục flow và view được render bằng request GET. Flash scope giữ dữ liệu đủ lâu để thông báo được hiển thị trong quá trình này.
+Spring Web Flow commonly performs a client-side redirect upon entering a view-state to support **POST-REDIRECT-GET (PRG)**. After handling a form POST, the browser redirects to the flow continuation URL and the view renders on a GET request. Flash scope holds data long enough for the message to be displayed across this cycle.
 
 ```mermaid
 sequenceDiagram
@@ -258,33 +258,33 @@ sequenceDiagram
     Browser->>Flow: POST event confirm
     Flow->>Action: save booking
     Action-->>Flow: success + flashScope.notice
-    Flow-->>Browser: Redirect tới URL tiếp tục flow
-    Browser->>Flow: GET URL tiếp tục
+    Flow-->>Browser: Redirect to flow continuation URL
+    Browser->>Flow: GET continuation URL
     Flow->>View: Render booking/confirmed
-    View->>Flow: Đọc flashScope.notice
-    Flow-->>Browser: HTML có thông báo
-    Note over Flow: Render hoàn tất, flashScope được xóa
+    View->>Flow: Read flashScope.notice
+    Flow-->>Browser: HTML with message
+    Note over Flow: Render completes, flashScope is cleared
 ```
 
-Không cần tự chuyển `flashScope.notice` sang `flowScope` chỉ để vượt qua redirect. Vòng đời flash scope đã bao gồm khoảng thời gian cần thiết để hoàn thành render. Nếu thông báo vẫn mất, hãy kiểm tra xem giá trị được ghi trước hay sau điểm render, request có thực sự tiếp tục cùng execution và view có đọc đúng model không.
+There is no need to move `flashScope.notice` into `flowScope` just to survive the redirect. Flash scope's lifecycle already spans the time needed to finish rendering. If a message still disappears, check whether the value was written before or after the render point, whether the request actually resumed the same execution, and whether the view reads the right model.
 
-## 9. Phân biệt Web Flow flashScope với Spring MVC Flash Attributes
+## 9. Distinguishing Web Flow `flashScope` from Spring MVC Flash Attributes
 
-Hai cơ chế có tên gần giống nhau nhưng thuộc hai lớp khác nhau:
+These two mechanisms share similar names but live in different layers:
 
-| Đặc điểm | Spring Web Flow `flashScope` | Spring MVC Flash Attributes |
+| Aspect | Spring Web Flow `flashScope` | Spring MVC Flash Attributes |
 | --- | --- | --- |
-| Chủ sở hữu | Flow execution | Cơ chế redirect của Spring MVC |
-| Cách ghi | `flashScope.notice`, `RequestContext.getFlashScope()` | `RedirectAttributes.addFlashAttribute(...)` hoặc `FlashMap` |
-| Vòng đời | Tới sau lần view render kế tiếp của flow | Được chuyển qua redirect và tiêu thụ ở request đích phù hợp |
-| Mục đích | Dữ liệu tạm giữa các bước/render trong flow | Truyền dữ liệu qua redirect MVC |
-| Phạm vi | Gắn với flow đang chạy | Gắn với request/redirect của MVC |
+| Owner | Flow execution | Spring MVC redirect mechanism |
+| How written | `flashScope.notice`, `RequestContext.getFlashScope()` | `RedirectAttributes.addFlashAttribute(...)` or `FlashMap` |
+| Lifecycle | Until after the next flow view render | Carried across a redirect and consumed by the matching target request |
+| Purpose | Temporary data between steps/renders inside a flow | Passing data across an MVC redirect |
+| Scope | Tied to the running flow | Tied to MVC request/redirect |
 
-Không nên gọi `RedirectAttributes` rồi cho rằng nó chính là `flashScope` của Web Flow. Tương tự, việc đặt dữ liệu trong flash scope của flow không có nghĩa controller MVC bên ngoài flow tự động nhìn thấy nó.
+Do not call `RedirectAttributes` and assume it is Web Flow's `flashScope`. Likewise, putting data in a flow's flash scope does not mean an MVC controller outside the flow will automatically see it.
 
-### Flow output sang MVC Flash Scope
+### Flow Output to MVC Flash Scope
 
-Spring Web Flow có tùy chọn riêng trên `FlowHandlerAdapter` để lưu output của flow vào MVC flash scope khi end-state thực hiện internal redirect. Tính năng này **tắt mặc định** để giữ tương thích ngược; nếu cần, cấu hình:
+Spring Web Flow provides a dedicated option on `FlowHandlerAdapter` to save flow outputs into MVC flash scope when an end-state performs an internal redirect. This feature is **disabled by default** for backward compatibility; if needed, configure:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerAdapter">
@@ -293,7 +293,7 @@ Spring Web Flow có tùy chọn riêng trên `FlowHandlerAdapter` để lưu out
 </bean>
 ```
 
-Ví dụ end-state trả output:
+Example end-state returning output:
 
 ```xml
 <end-state id="finish" view="externalRedirect:summary">
@@ -302,187 +302,187 @@ Ví dụ end-state trả output:
 </end-state>
 ```
 
-Đây là **cầu nối từ flow output sang MVC flash scope**, không phải thay đổi quy tắc xóa của `flashScope` nội bộ Web Flow. Chỉ bật khi có nhu cầu chuyển output sang một màn hình MVC đích; nếu màn hình tiếp theo vẫn là view-state trong flow, dùng flow scope/flash scope đúng mục đích.
+This is a **bridge from flow output to MVC flash scope**, not a change to how Web Flow's internal `flashScope` clears after render. Enable it only when forwarding outputs to a target MVC screen; if the next screen is still a view-state inside the flow, use flow scope or flash scope as appropriate.
 
-## 10. Dữ liệu trong flashScope cần nhỏ và an toàn
+## 10. Keep Data in `flashScope` Small and Safe
 
-Với cơ chế lưu flow execution mặc định, các object đặt trong flash scope cần đáp ứng khả năng serialization. Thực hành tốt:
+With default flow execution storage, objects stored in flash scope must support serialization. Best practices:
 
-- Lưu chuỗi thông báo, mã kết quả hoặc một DTO nhỏ.
-- Tránh đặt Hibernate entity còn proxy lazy, stream, file handle, servlet request/response hoặc đối tượng không serialize được.
-- Không lưu toàn bộ danh sách kết quả lớn chỉ để hiển thị một lần.
-- Không lưu password, access token, số thẻ hoặc dữ liệu bí mật trong scope được đưa ra view.
-- Escape/encode nội dung khi hiển thị; flash scope không tự bảo vệ chống XSS.
-- Không tin dữ liệu trong flash scope như bằng chứng phân quyền. Kiểm tra quyền tại service theo người dùng hiện tại.
+- Store message strings, status codes, or small DTOs.
+- Avoid Hibernate entities with lazy proxies, streams, file handles, servlet requests/responses, or non-serializable objects.
+- Never store an entire large result list just to display it once.
+- Never put passwords, access tokens, card numbers, or secrets in a scope exposed to views.
+- Escape/encode output when rendering; flash scope does not automatically prevent XSS.
+- Never trust data in flash scope as authorization proof. Enforce permissions in the service for the current user.
 
-Ví dụ tốt:
+Good example:
 
 ```xml
 <set name="flashScope.notice"
-     value="'Mã xác nhận: ' + flowScope.confirmation.number" />
+     value="'Confirmation code: ' + flowScope.confirmation.number" />
 ```
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```xml
-<!-- Không nên lưu toàn bộ entity graph hoặc dữ liệu nhạy cảm -->
+<!-- Avoid storing an entire entity graph or sensitive data -->
 <set name="flashScope.booking"
      value="flowScope.booking" />
 ```
 
-Nếu view cần thông tin booking, hãy lấy từ `flowScope` hoặc một model view phù hợp; flash scope chỉ nên chứa phần thông báo cần hiển thị một lần.
+If the view needs booking details, read them from `flowScope` or an appropriate view model; flash scope should hold only the one-time notification message.
 
-## 11. Nhiều view-state liên tiếp và điểm tiêu thụ dữ liệu
+## 11. Multiple Consecutive View-States and the Point of Consumption
 
-Flash scope được xóa sau **mỗi lần render**, không phải chỉ sau khi flow kết thúc. Vì vậy cần theo dõi chuỗi state:
+Flash scope is cleared after **every render**, not just when the flow ends. So track the state sequence carefully:
 
 ```text
 action-state save
   → set flashScope.notice
   → view-state confirmation
-  → render confirmation: notice có mặt
-  → render hoàn tất: notice bị xóa
+  → render confirmation: notice is present
+  → render finishes: notice is cleared
   → view-state nextStep
-  → render nextStep: notice không còn
+  → render nextStep: notice is gone
 ```
 
-Nếu flow đi qua một action-state trung gian trước khi render:
+If the flow passes through an intermediate action-state before rendering:
 
 ```text
 action-state save
   → set flashScope.notice
   → action-state calculateSummary
   → view-state confirmation
-  → render confirmation: notice có mặt
+  → render confirmation: notice is present
   → clear
 ```
 
-Thông báo vẫn còn vì chưa có view render nào tiêu thụ nó.
+The message survives because no view render has consumed it yet.
 
-Nếu flow render một view trung gian trước màn hình mong muốn:
+If the flow renders an intermediate view before the intended screen:
 
 ```text
 action-state save
   → set flashScope.notice
   → view-state intermediate
-  → render intermediate: notice được tiêu thụ và xóa
+  → render intermediate: notice is consumed and cleared
   → view-state confirmation
-  → render confirmation: notice không còn
+  → render confirmation: notice is gone
 ```
 
-Khi thiết kế, hãy đặt thao tác ghi flash gần nhất có thể với **view thực sự cần hiển thị**. Nếu cần mang thông tin qua nhiều view-state, hãy chuyển sang `flowScope` hoặc output mapping thay vì cố giữ flash sau render.
+When designing flows, place the flash write as close as possible to **the view that actually needs to display it**. If information must travel across multiple view-states, switch to `flowScope` or output mapping rather than trying to keep flash values past a render.
 
-## 12. Ajax, render lại và thông báo một lần
+## 12. Ajax, Re-renders, and One-Time Messages
 
-Một `view-state` có thể được render nhiều lần, ví dụ khi phân trang, sắp xếp hoặc cập nhật fragment. `on-render` cũng chạy trước các lần render tương ứng. Vì flash scope được xóa sau render, cần kiểm thử hành vi trong đúng chế độ view/Ajax mà ứng dụng dùng.
+A `view-state` can be rendered multiple times—for example during pagination, sorting, or fragment updates. `on-render` also runs before matching renders. Because flash scope clears after rendering, test behavior under the exact view/Ajax mode your application uses.
 
-Các quy tắc thiết kế:
+Design rules:
 
-1. Không đặt model phân trang trong flash scope.
-2. Không kỳ vọng một flash message còn tồn tại sau khi view đã render xong.
-3. Nếu một transition chỉ cập nhật fragment và render lại cùng view, hãy xác nhận thời điểm clear trong integration test với view technology và chế độ Ajax thực tế.
-4. Nếu cần hiển thị thông báo trong nhiều lần cập nhật fragment, dùng message/state riêng có quy tắc xóa rõ ràng hoặc để client xử lý thông báo theo response.
-5. Tránh đặt lệnh ghi flash vô điều kiện trong `on-render`, vì mỗi lần render có thể tạo lại thông báo.
+1. Never put a pagination model in flash scope.
+2. Never expect a flash message to remain after a view has finished rendering.
+3. If a transition updates only a fragment and re-renders the same view, verify the clear timing in an integration test with your actual view technology and Ajax mode.
+4. If a banner must stay visible across multiple fragment updates, use dedicated state/messaging with explicit clearing rules or let the client handle response messages.
+5. Avoid unconditional flash writes in `on-render`, as every render can recreate the message.
 
-Đối với validation form, dùng `messageContext`/cơ chế lỗi của Web Flow thay vì flash scope. Lỗi field cần gắn với form và có thể được render lại khi người dùng sửa; flash message có vòng đời một lần sau render nên không phù hợp để giữ lỗi nhập liệu qua nhiều lần submit.
+For form validation, use `messageContext`/Web Flow's error mechanism instead of flash scope. Field errors belong to the form and must survive re-renders while the user fixes input; flash messages clear after one render and are ill-suited to holding input errors across repeated submissions.
 
-## 13. Kiểm thử thời điểm clear
+## 13. Testing Clear Timing
 
-Unit test cho một action chỉ chứng minh action có gọi `put("notice", ...)`; nó chưa chứng minh view nhìn thấy thông báo hoặc dữ liệu được xóa đúng lúc. Nên kiểm thử bằng flow execution test và một số integration test MVC.
+A unit test on an action only proves the action called `put("notice", ...)`; it does not prove the view saw the message or that data cleared at the right moment. Test with flow execution tests and MVC integration tests.
 
-### Ma trận kiểm thử vòng đời
+### Lifecycle Test Matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Action ghi `flashScope.notice`, sau đó đi vào view-state | View kế tiếp đọc được thông báo |
-| Action ghi flash rồi đi qua action-state khác, chưa render | Giá trị vẫn còn |
-| View render hoàn tất | Giá trị bị xóa |
-| Flow render view thứ hai | Không còn thông báo của lần trước |
-| Flow kết thúc trước khi có view render | Flash scope bị hủy cùng flow |
-| `on-render` ghi flash | View hiện tại đọc được; sau render giá trị bị xóa |
-| `on-render` chạy lại do refresh/render lại | Có thể tạo lại message nếu action ghi vô điều kiện |
-| Người dùng gửi form sai và view render lại | Lỗi validation nên đến từ message context, không dựa vào flash |
-| POST thành công rồi PRG redirect | Flash tồn tại tới khi view đích render |
-| Dùng MVC `RedirectAttributes` | Kiểm tra riêng MVC FlashMap, không nhầm với flow flash scope |
-| Flow có subflow | Không giả định flash scope của cha/con là cùng một vùng; dùng input/output rõ ràng |
+| Action writes `flashScope.notice`, then enters view-state | Next view reads the message |
+| Action writes flash then passes through another action-state without rendering | Value remains |
+| View render completes | Value is cleared |
+| Flow renders a second view | Previous message is gone |
+| Flow ends before any view renders | Flash scope is destroyed with the flow |
+| `on-render` writes flash | Current view reads it; cleared after render |
+| `on-render` runs again on refresh/re-render | Can recreate the message if written unconditionally |
+| User submits invalid form and view re-renders | Validation errors come from message context, not flash |
+| POST succeeds followed by PRG redirect | Flash survives until target view renders |
+| Using MVC `RedirectAttributes` | Test MVC `FlashMap` separately; do not confuse with flow flash scope |
+| Flow contains subflows | Do not assume parent/child flash scopes share storage; use explicit input/output |
 
-### Kiểm thử theo Given–When–Then
+### Testing with Given–When–Then
 
 ```text
 Given:
-  flow booking đang ở reviewBooking
-  bookingAction.save trả success
+  booking flow is at reviewBooking
+  bookingAction.save returns success
 
 When:
-  gửi event confirm
-  transition ghi flashScope.notice
-  flow chuyển tới bookingConfirmed
-  view bookingConfirmed được render
+  send event confirm
+  transition writes flashScope.notice
+  flow transitions to bookingConfirmed
+  view bookingConfirmed renders
 
 Then:
-  nội dung render có "Đặt chỗ đã được lưu thành công."
-  sau khi render hoàn tất, flashScope không còn notice
+  rendered output contains "Your booking has been saved successfully."
+  after render completes, flashScope no longer contains notice
 
 When:
-  tiếp tục request và render view kế tiếp
+  continue request and render the next view
 
 Then:
-  thông báo cũ không xuất hiện lại
+  old message does not reappear
 ```
 
-Một test riêng nên cho flow đi qua action-state mà chưa render để chứng minh flash vẫn tồn tại trong khoảng đó. Test này phân biệt chính xác quy tắc “clear sau render” với giả định sai “clear cuối request”.
+A dedicated test should pass the flow through an intermediate `action-state` without rendering to prove flash data remains across that interval. This test cleanly distinguishes the "clear after render" rule from the false assumption "clear at end of request".
 
-### Kiểm thử HTTP qua Spring MVC
+### HTTP Testing via Spring MVC
 
-Với MockMvc hoặc servlet container:
+With MockMvc or a servlet container:
 
-1. GET URL khởi động flow, giữ session/cookie và execution URL.
-2. POST event xác nhận bằng URL tiếp tục hiện hành.
-3. Kiểm tra redirect/response theo cấu hình Web Flow.
-4. GET URL đích và kiểm tra HTML có thông báo.
-5. Gửi refresh hoặc request tiếp theo và kiểm tra thông báo không còn.
+1. GET the flow launch URL, retaining session/cookies and execution URL.
+2. POST the confirm event to the active continuation URL.
+3. Verify the redirect/response according to Web Flow configuration.
+4. GET the target URL and assert the HTML contains the message.
+5. Send a refresh or next request and assert the message is gone.
 
-MockMvc có thể kiểm tra mapping, redirect và response của MVC; nếu cần xác minh HTML được render bởi JSP engine thật, hãy chạy thêm test với servlet container phù hợp.
+MockMvc can verify MVC mappings, redirects, and responses; when you need to verify HTML rendered by a real JSP engine, run tests with an appropriate servlet container.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Mistakes and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Diagnostic steps |
 | --- | --- | --- |
-| View kế tiếp không thấy message | Ghi flash sau khi render đã bắt đầu hoặc ghi vào sai scope | Kiểm tra action/transition thực thi trước view render và tên scope |
-| Message mất sau một action-state | Có một view render trung gian đã tiêu thụ flash | Lần theo các state có render giữa điểm ghi và view đích |
-| Message biến mất sau redirect | Request tiếp tục không cùng execution/session hoặc flow render đã hoàn tất ở nơi khác | Kiểm tra execution URL, session và thứ tự redirect/render |
-| Message xuất hiện lại sau refresh | `on-render` ghi lại flash mỗi lần render hoặc message được lưu thêm ở scope khác | Bỏ thao tác ghi vô điều kiện, kiểm tra flow/view model |
-| Message vẫn tồn tại qua nhiều màn hình | Đã sao chép sang flow/view/conversation scope hoặc view chưa render | Tìm nơi ghi dữ liệu và xác định lần render thực tế |
-| Dữ liệu phân trang mất sau render đầu | Đặt model dài hạn trong flash scope | Chuyển sang viewScope |
-| Lỗi validation mất khi render lại | Dùng flash thay cho message context | Gắn lỗi vào binding/validation context |
-| MVC controller không đọc được flash của flow | Nhầm flow flash scope với MVC FlashMap | Dùng flow output và cấu hình adapter nếu cần truyền qua redirect MVC |
-| Lỗi serialization khi lưu execution | Đặt object không serialize được trong flash scope | Dùng chuỗi/DTO nhỏ, kiểm tra đối tượng trong scope |
-| Thông báo bị lặp | Ghi lại ở `on-render` hoặc cả action lẫn controller | Chọn một nơi chịu trách nhiệm tạo message |
+| Next view does not see the message | Flash written after rendering started or written to wrong scope | Check actions/transitions running before view render and verify scope name |
+| Message disappears after an action-state | An intermediate view render consumed flash scope | Trace any rendering states between the write point and target view |
+| Message vanishes after redirect | Continuation request lost execution/session or rendering already completed elsewhere | Check execution URL, session, and redirect/render order |
+| Message reappears after refresh | `on-render` rewrites flash on every render or message was also stored in another scope | Remove unconditional writes, inspect flow/view models |
+| Message persists across multiple screens | Copied into flow/view/conversation scope or no view rendered yet | Locate where data is written and verify actual render events |
+| Pagination data disappears after first render | Long-lived model placed in flash scope | Move to `viewScope` |
+| Validation errors disappear on re-render | Used flash instead of message context | Attach errors to binding/validation context |
+| MVC controller cannot read flow flash data | Confused flow flash scope with MVC `FlashMap` | Use flow output and configure adapter when bridging across an MVC redirect |
+| Serialization error when saving execution | Placed non-serializable object in flash scope | Use short strings/small DTOs, audit scoped objects |
+| Duplicate messages | Written in both `on-render` and action/controller | Pick a single place responsible for creating the message |
 
-## 15. Bài thực hành: thông báo xác nhận chỉ xuất hiện một lần
+## 15. Hands-On Exercise: A Confirmation Message Appearing Only Once
 
-Tạo flow `booking` với các state `enterDetails`, `reviewBooking`, `saveBooking`, `bookingConfirmed` và `nextStep`.
+Create a `booking` flow with states `enterDetails`, `reviewBooking`, `saveBooking`, `bookingConfirmed`, and `nextStep`.
 
-Yêu cầu:
+Requirements:
 
-1. Người dùng nhập thông tin và gửi event `confirm`.
-2. Action `bookingAction.save` lưu booking và trả event `success`.
-3. Transition thành công ghi `flashScope.notice` với thông báo tiếng Việt.
-4. Flow chuyển tới `bookingConfirmed`; view đọc và hiển thị thông báo.
-5. Sau render hoàn tất, xác nhận flash scope đã được xóa.
-6. Chuyển sang `nextStep`, render lần nữa và xác nhận thông báo cũ không xuất hiện.
-7. Thêm một action-state trung gian trước `bookingConfirmed` nhưng không render; xác nhận flash vẫn còn tới view đích.
-8. Thử ghi message trong `on-render`, refresh view và quan sát message được tạo lại; sau đó bỏ ghi vô điều kiện.
-9. Tạo một test form validation thất bại và dùng message context để hiển thị lỗi field.
-10. Nếu flow kết thúc rồi redirect sang MVC summary controller, thử output mapping cùng `saveOutputToFlashScopeOnRedirect`; xác nhận đây là cơ chế MVC flash attributes riêng.
+1. The user enters details and sends the `confirm` event.
+2. `bookingAction.save` saves the booking and returns the `success` event.
+3. The success transition writes `flashScope.notice` with a confirmation message.
+4. The flow transitions to `bookingConfirmed`; the view reads and displays the message.
+5. After rendering finishes, verify flash scope has been cleared.
+6. Transition to `nextStep`, render again, and verify the old message does not appear.
+7. Add an intermediate `action-state` before `bookingConfirmed` without rendering; verify flash data survives to the target view.
+8. Experiment with setting the message in `on-render`, refreshing the view, and observing message recreation; then remove the unconditional write.
+9. Create a failing form validation test and use message context to display field errors.
+10. If the flow ends and redirects to an MVC summary controller, test output mapping with `saveOutputToFlashScopeOnRedirect`; confirm this is a separate MVC flash attributes mechanism.
 
-Tiêu chí hoàn thành: thông báo được tạo đúng nhánh thành công, hiển thị ở đúng lần render đầu tiên sau khi được ghi, bị xóa sau render và không làm mất dữ liệu nghiệp vụ cần giữ ở `flowScope`.
+Completion criteria: the message is created only on the success branch, displays on the first render after being written, clears after rendering, and does not cause business data in `flowScope` to be lost or kept improperly.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Web Flow 2.5.1 Reference Guide — Variable Scopes](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): vòng đời `flashScope`, các scope còn lại và yêu cầu serialization.
-- [Spring Web Flow 2.5.x Reference Guide — Defining Flows](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html): mô hình flow, state, transition, action và variable scopes.
-- [Spring Web Flow 2.5.x API — ScopeType](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/ScopeType.html): mô tả thời gian tồn tại của các scope; flash tồn tại tới sau lần view rendering kế tiếp.
-- [Spring Web Flow 2.5.1 Reference Guide — Saving Flow Output to MVC Flash Scope](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): tùy chọn chuyển flow output sang MVC flash scope khi end-state redirect.
+- [Spring Web Flow 2.5.1 Reference Guide — Variable Scopes](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): lifecycle of `flashScope`, remaining scopes, and serialization requirements.
+- [Spring Web Flow 2.5.x Reference Guide — Defining Flows](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html): flow model, states, transitions, actions, and variable scopes.
+- [Spring Web Flow 2.5.x API — ScopeType](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/ScopeType.html): description of scope lifetimes; flash lives until after the next view rendering.
+- [Spring Web Flow 2.5.1 Reference Guide — Saving Flow Output to MVC Flash Scope](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): option to transfer flow output to MVC flash scope on end-state redirect.
 
-`flashScope` là nơi giữ dữ liệu ngắn hạn cho **lần view render kế tiếp** trong một flow. Giá trị có thể đi qua redirect và các action-state chưa render, nhưng sẽ bị xóa sau khi view render hoàn tất. Khi phân biệt đúng vòng đời đó với request, view, flow, conversation scope và MVC Flash Attributes, thông báo một lần sẽ xuất hiện đúng thời điểm mà không làm dữ liệu nghiệp vụ bị mất hoặc tồn tại quá lâu.
+`flashScope` is the place to keep short-lived data for **the next view render** in a flow. Values can survive redirects and non-rendering action-states, but are cleared once view rendering completes. By properly distinguishing this lifecycle from request, view, flow, conversation scopes, and MVC Flash Attributes, one-time messages appear right on cue without losing business data or retaining temporary messages too long.

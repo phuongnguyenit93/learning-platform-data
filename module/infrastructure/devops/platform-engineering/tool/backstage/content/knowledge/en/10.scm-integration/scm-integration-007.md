@@ -1,28 +1,28 @@
-# Thiết lập discovery hoặc đồng bộ tổ chức bằng module tương ứng
+# Setting up repository discovery or organization sync with the appropriate module
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học thuộc chương **Tích hợp SCM**, bạn có thể:
+After this lesson in the **SCM Integration** chapter, you can:
 
-1. Phân biệt repository discovery với organization sync trong Software Catalog.
-2. Chọn đúng backend module cho GitHub, GitLab hoặc Azure DevOps.
-3. Cấu hình SCM integration, entity provider, đường dẫn descriptor, bộ lọc và lịch quét.
-4. Bổ sung webhook/event để cập nhật nhanh khi repository hoặc membership thay đổi.
-5. Đồng bộ User/Group từ GitHub hoặc GitLab khi SCM là nguồn có thẩm quyền cho nhóm kỹ thuật.
-6. Kiểm tra entity được phát hiện, xử lý lỗi xác thực, giới hạn API và xung đột nguồn dữ liệu.
+1. Distinguish repository discovery from organization sync in the Software Catalog.
+2. Select the right backend module for GitHub, GitLab, or Azure DevOps.
+3. Configure SCM integrations, entity providers, descriptor paths, filters, and scan schedules.
+4. Add webhooks/events for fast updates when repositories or memberships change.
+5. Sync Users/Groups from GitHub or GitLab when the SCM is the authoritative source for engineering teams.
+6. Verify discovered entities, troubleshoot auth errors, API rate limits, and data source conflicts.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Catalog cần đọc metadata phần mềm từ các hệ thống SCM và có thể dùng dữ liệu tổ chức của SCM để xây dựng quan hệ owner. Backstage cung cấp các module tích hợp theo từng nền tảng. Bài học này hướng dẫn cách chọn và cấu hình module phù hợp, đồng thời làm rõ hai luồng có mục đích khác nhau: **repository discovery** tìm descriptor phần mềm trong repository; **organization sync** đưa User và Group vào Catalog.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog needs to read software metadata from SCM systems and may use SCM organizational data to build ownership relations. Backstage provides platform-specific integration modules. This lesson guides selecting and configuring the right modules while clarifying two distinct flows: **repository discovery** finds software descriptors in repositories; **organization sync** brings Users and Groups into the Catalog.
 
-## 1. Repository discovery và organization sync
+## 1. Repository discovery vs. organization sync
 
-Hai tính năng có thể cùng sử dụng một hệ thống SCM nhưng tạo ra các loại entity khác nhau:
+Both features can connect to the same SCM system yet produce different entity kinds:
 
-| Luồng | Đầu vào | Kết quả trong Catalog | Dùng khi |
+| Flow | Input | Output in Catalog | When to use |
 | --- | --- | --- | --- |
-| **Repository discovery** | Danh sách repository, branch và đường dẫn descriptor như `catalog-info.yaml` | Location được phát hiện; Catalog tiếp tục ingest và xử lý Component, API, Resource hoặc entity khác trong descriptor | Muốn tự động tìm phần mềm trong nhiều repository |
-| **Organization sync** | Tổ chức, team, thành viên và cấu trúc nhóm trên SCM | Entity User, Group và relations về membership | SCM là nguồn quản lý team kỹ thuật và membership |
+| **Repository discovery** | List of repositories, branches, and descriptor paths like `catalog-info.yaml` | Locations are discovered; Catalog ingests and processes Components, APIs, Resources, or other entities in descriptors | Automatically finding software across many repositories |
+| **Organization sync** | Organizations, teams, members, and group hierarchies in the SCM | User and Group entities and membership relations | When the SCM is the source of truth for engineering teams and memberships |
 
-Ví dụ: GitHub Discovery tìm catalog-info.yaml trong các repository của tổ chức example-org. Catalog xử lý những descriptor được tìm thấy và tạo Component. GitHub Org Provider đọc organization/team membership và tạo User/Group. Một Component có thể khai báo spec.owner trỏ tới group:default/team-billing; relation ownership chỉ có ý nghĩa điều hướng đầy đủ khi Group tương ứng đã được đăng ký.
+For example: GitHub Discovery searches for `catalog-info.yaml` across repositories in the `example-org` organization. Catalog processes discovered descriptors and creates Components. GitHub Org Provider reads organization/team memberships and creates Users/Groups. A Component can declare `spec.owner` pointing to `group:default/team-billing`; ownership navigation works completely only once the corresponding Group is registered.
 
 ```mermaid
 flowchart TB
@@ -44,44 +44,44 @@ flowchart TB
   PEOPLE --> PORTAL
 ```
 
-Không cần bật cả hai luồng nếu tổ chức chỉ có một nhu cầu. Nếu danh tính và membership được quản lý bởi Entra ID hoặc LDAP, hãy để nguồn đó làm chủ quản User/Group; không import thêm các team SCM có ý nghĩa khác vào cùng namespace như thể chúng là một nhóm tổ chức.
+You do not need to enable both flows if your organization only has one need. If identities and memberships are managed by Entra ID or LDAP, keep that system as the authority for Users/Groups; do not also import SCM teams with different semantics into the same namespace as if they were organizational groups.
 
-## 2. Chuẩn bị trước khi cài module
+## 2. Preparing before installing modules
 
-Trước khi cấu hình provider, hãy thống nhất:
+Before configuring providers, align on:
 
-- **Nguồn SCM:** GitHub.com, GitHub Enterprise, GitLab.com, GitLab self-managed hay Azure DevOps Services/Server.
-- **Phạm vi discovery:** tổ chức, project, group, repository, branch và path được phép quét.
-- **Descriptor convention:** tên file catalog-info.yaml hoặc tên khác, vị trí và branch chuẩn.
-- **Credential:** GitHub App, token hoặc service identity có quyền tối thiểu cần thiết.
-- **Provider ID:** định danh ổn định cho từng tập repository hoặc organization provider.
-- **Lịch đồng bộ:** tần suất quét phù hợp với số repository, giới hạn API và yêu cầu độ mới.
-- **Quy trình loại bỏ:** cách xử lý repository archive, xóa file descriptor, chuyển owner hoặc repository chuyển tổ chức.
+- **SCM source:** GitHub.com, GitHub Enterprise, GitLab.com, self-managed GitLab, or Azure DevOps Services/Server.
+- **Discovery scope:** permitted organizations, projects, groups, repositories, branches, and paths.
+- **Descriptor convention:** `catalog-info.yaml` or another filename, standard location, and branch.
+- **Credentials:** GitHub App, token, or service identity with minimum required permissions.
+- **Provider ID:** stable identifier for each repository set or organization provider.
+- **Sync schedule:** scan frequency matching repository count, API rate limits, and freshness requirements.
+- **Cleanup policy:** how to handle archived repositories, deleted descriptor files, owner changes, or transferred repositories.
 
-Các entity provider của SCM thường không được cài sẵn trong backend mới. Cần thêm package tương ứng và đăng ký module trong backend initialization. Những ví dụ bên dưới sử dụng backend system mới với backend.add(import(...)); nếu ứng dụng đang dùng backend legacy hoặc phiên bản khác, hãy đối chiếu cách đăng ký module của phiên bản đó.
+SCM entity providers are generally not pre-installed in the new backend system. You must add the corresponding package and register the module during backend initialization. Examples below use the new backend system with `backend.add(import(...))`; if your application uses the legacy backend or another version, match that version's module registration pattern.
 
 ## 3. GitHub repository discovery
 
-GitHub Discovery quét organization hoặc GitHub App, tìm file descriptor theo catalogPath rồi đăng ký location cho Catalog xử lý. Tài liệu Backstage khuyến nghị discovery provider như một cách ingest entity thay cho việc duy trì static locations thủ công.
+GitHub Discovery scans an organization or GitHub App installation, finds descriptor files matching `catalogPath`, and registers locations for Catalog processing. Backstage documentation recommends discovery providers over manually maintaining static locations.
 
-### Cài package và đăng ký backend module
+### Installing the package and registering the backend module
 
-Từ thư mục gốc ứng dụng Backstage:
+From the Backstage app root directory:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github
 ```
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 ```
 
-### Cấu hình GitHub integration
+### Configuring GitHub integration
 
-Thêm credential ở root app-config.yaml hoặc file cấu hình riêng của môi trường:
+Add credentials in root `app-config.yaml` or an environment-specific config file:
 
 ```yaml
 integrations:
@@ -90,13 +90,13 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-GitHub Enterprise cần một entry riêng với host và các URL API/raw tương ứng với instance. Credential phải được cấp qua secret manager hoặc biến môi trường; không commit token vào repository.
+GitHub Enterprise requires a separate entry with the host and API/raw URLs matching the instance. Credentials must come from a secret manager or environment variables; never commit tokens to repositories.
 
-GitHub Discovery hỗ trợ Personal Access Token hoặc GitHub App. Theo tài liệu Backstage, PAT cần ít nhất scope repo để đọc component; GitHub App cần quyền Contents: Read-only cho thao tác đọc descriptor. Với tổ chức production, GitHub App thường giúp giới hạn quyền theo repository và quản lý installation tốt hơn.
+GitHub Discovery supports Personal Access Tokens or GitHub Apps. Per Backstage docs, a PAT needs at least the `repo` scope to read components; a GitHub App needs `Contents: Read-only` to read descriptors. For production organizations, a GitHub App generally offers better per-repository permission scoping and installation management.
 
-### Cấu hình discovery provider
+### Configuring the discovery provider
 
-Ví dụ quét repository có tên bất kỳ trong organization example-org, đọc descriptor ở root branch main:
+Example scanning repositories of any name in the `example-org` organization, reading descriptors at root on branch `main`:
 
 ```yaml
 catalog:
@@ -113,48 +113,48 @@ catalog:
           timeout: { minutes: 5 }
 ```
 
-engineering là provider ID; hãy giữ ổn định ID này qua các lần triển khai. Các tùy chọn quan trọng:
+`engineering` is the provider ID; keep this ID stable across deployments. Key options:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| organization | Organization cần quét; dùng app thay cho organization khi cấu hình discovery theo GitHub App |
-| catalogPath | Đường dẫn descriptor trong repository; mặc định là /catalog-info.yaml, có thể dùng glob như /services/**/*.yaml |
-| filters.branch | Branch được quét; nếu bỏ qua, provider dùng default branch của repository |
-| filters.repository | Regex lọc tên repository |
-| filters.topic.include / exclude | Lọc repository theo GitHub topics |
-| filters.visibility | Lọc public, internal hoặc private |
-| filters.allowArchived | Cho phép đưa repository archived vào discovery; mặc định không bao gồm |
-| validateLocationsExist | Kiểm tra location có tồn tại trước khi phát; không kết hợp với wildcard catalogPath |
-| schedule | Lịch quét và thời gian tối đa cho một lượt chạy |
+| `organization` | Organization to scan; use `app` instead of `organization` when configuring discovery by GitHub App |
+| `catalogPath` | Descriptor path in repository; defaults to `/catalog-info.yaml`, supports globs like `/services/**/*.yaml` |
+| `filters.branch` | Branch to scan; if omitted, provider uses the repository's default branch |
+| `filters.repository` | Regex filtering repository names |
+| `filters.topic.include` / `exclude` | Filter repositories by GitHub topics |
+| `filters.visibility` | Filter `public`, `internal`, or `private` |
+| `filters.allowArchived` | Include archived repositories in discovery; excluded by default |
+| `validateLocationsExist` | Verify location exists before emitting; cannot be combined with wildcard `catalogPath` |
+| `schedule` | Scan frequency and maximum duration per run |
 
-Provider ID khác nhau cho phép cấu hình nhiều organization, host, branch hoặc path. Không nên tạo một provider quét toàn bộ mọi repository ngay từ đầu; hãy giới hạn bằng organization, repository regex, topic hoặc visibility để kiểm soát phạm vi.
+Distinct provider IDs allow configuring multiple organizations, hosts, branches, or paths. Avoid creating a single provider scanning every repository from day one; constrain scope using organization, repository regex, topics, or visibility.
 
-### Giới hạn API và lịch quét
+### API limits and scan schedule
 
-Mỗi lần discovery có thể tạo nhiều request tới GitHub; sau khi phát location, Catalog còn phải đọc descriptor để xử lý entity. GitHub có rate limit API, vì vậy tăng tần suất quét không phải lúc nào cũng làm dữ liệu mới nhanh hơn. Theo dõi rate limit và điều chỉnh schedule.frequency, timeout hoặc pageSizes.repositories khi gặp lỗi giới hạn truy vấn.
+Each discovery pass can generate many requests to GitHub; after emitting locations, Catalog also fetches descriptors to process entities. GitHub enforces API rate limits, so increasing scan frequency does not always make data fresher. Monitor rate limits and adjust `schedule.frequency`, `timeout`, or `pageSizes.repositories` when hitting query limits.
 
-Nếu repository có nhiều descriptor, dùng catalogPath với glob có kiểm soát. Tránh glob quá rộng khiến provider tạo lượng lớn location không cần thiết. Khi dùng wildcard, không bật validateLocationsExist vì API có giới hạn đối với cách xác minh đường dẫn.
+If a repository contains multiple descriptors, use a controlled glob in `catalogPath`. Avoid overly broad globs that cause the provider to emit huge numbers of unnecessary locations. When using wildcards, do not enable `validateLocationsExist` due to API limitations around path verification.
 
-Tài liệu: [GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/).
+Reference: [GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/).
 
 ## 4. GitLab repository discovery
 
-GitLab Discovery dùng entity provider để quét GitLab instance, group hoặc subgroup và tìm file descriptor. Provider không được cài mặc định trong backend.
+GitLab Discovery uses an entity provider to scan a GitLab instance, group, or subgroup and locate descriptor files. The provider is not installed by default in the backend.
 
-### Cài package và đăng ký module
+### Installing the package and registering the module
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-gitlab
 ```
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-gitlab'));
 ```
 
-### Cấu hình GitLab integration
+### Configuring GitLab integration
 
 ```yaml
 integrations:
@@ -163,11 +163,11 @@ integrations:
       token: ${GITLAB_TOKEN}
 ```
 
-Với GitLab self-managed, thay host bằng hostname của instance; có thể cần khai báo apiBaseUrl nếu endpoint API không theo mặc định. Tài liệu GitLab Locations hiện mô tả token integration với các scope api, read_repository và write_repository; hãy đối chiếu yêu cầu của phiên bản đang dùng và tách credential đọc/ghi theo khả năng của các workflow thay vì dùng một token rộng quyền cho mọi tác vụ.
+For self-managed GitLab, replace `host` with your instance hostname; you may need `apiBaseUrl` if the API endpoint is non-default. Current GitLab Locations documentation describes integration tokens with `api`, `read_repository`, and `write_repository` scopes; cross-reference your version's requirements and separate read/write credentials across workflows rather than using one broad token for everything.
 
-### Cấu hình provider
+### Configuring the provider
 
-Ví dụ chỉ quét group platform/services, branch main, file catalog-info.yaml:
+Example scanning only the `platform/services` group, branch `main`, file `catalog-info.yaml`:
 
 ```yaml
 catalog:
@@ -188,48 +188,48 @@ catalog:
           timeout: { minutes: 5 }
 ```
 
-platformServices là provider ID. Các trường thường dùng:
+`platformServices` is the provider ID. Common fields:
 
-- host: phải khớp host đã khai báo dưới integrations.gitlab.
-- group: group/subgroup được quét; nếu bỏ qua, provider có thể quét phạm vi rộng của instance. Nên giới hạn group khi có thể.
-- branch: branch được dùng để tìm descriptor; fallbackBranch hỗ trợ trường hợp không có default branch được cấu hình.
-- entityFilename: tên file cần tìm, mặc định là catalog-info.yaml.
-- skipForkedRepos và includeArchivedRepos: kiểm soát repository fork hoặc archived.
-- groupPattern, projectPattern, excludeRepos: lọc group và project.
-- useSearch: dùng Group Search API để tìm file; tài liệu hiện hành nêu tính năng này cần GitLab Premium hoặc Ultimate.
-- schedule: cần cấu hình cho provider theo scheduler của Backstage.
+- `host`: must match the host declared under `integrations.gitlab`.
+- `group`: group/subgroup to scan; if omitted, the provider can scan a broad instance scope. Restrict `group` whenever possible.
+- `branch`: branch used to look up descriptors; `fallbackBranch` handles cases where no default branch is set.
+- `entityFilename`: filename to search for, defaulting to `catalog-info.yaml`.
+- `skipForkedRepos` and `includeArchivedRepos`: control forked or archived repositories.
+- `groupPattern`, `projectPattern`, `excludeRepos`: filter groups and projects.
+- `useSearch`: uses the Group Search API to find files; current docs note this requires GitLab Premium or Ultimate.
+- `schedule`: must be configured for the provider using Backstage's scheduler.
 
-GitLab Discovery có thể nhận webhook push để cập nhật theo sự kiện. Khi chưa cấu hình Events, provider vẫn có thể chạy theo lịch; thay đổi sẽ xuất hiện sau lượt quét tiếp theo.
+GitLab Discovery can receive push webhooks for event-driven updates. Without Events configured, the provider still runs on schedule; changes appear after the next scan pass.
 
-Tài liệu: [GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) và [GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/).
+Reference: [GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) and [GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/).
 
 ## 5. Azure DevOps repository discovery
 
-Azure DevOps Discovery tìm descriptor trong các repository thuộc organization/project. Provider dựa trên **Code Search** của Azure DevOps, vì vậy tính năng này cần được bật và lập chỉ mục trước khi discovery hoạt động.
+Azure DevOps Discovery searches for descriptors in repositories within an organization/project. The provider relies on Azure DevOps **Code Search**, so this feature must be enabled and indexed before discovery works.
 
-### Kiểm tra điều kiện tiên quyết
+### Checking prerequisites
 
-- Với Azure DevOps Services, kiểm tra Code Search extension trong Organization Settings.
-- Với Azure DevOps Server, kiểm tra extension trong Collection Settings.
-- Nếu chưa có, cài Code Search từ Visual Studio Marketplace.
-- Nếu chỉ định branch, bảo đảm branch đã nằm trong danh sách Searchable branches của repository; sau khi thêm branch, cần chờ chỉ mục hoàn tất.
+- For Azure DevOps Services, verify the Code Search extension in Organization Settings.
+- For Azure DevOps Server, verify the extension in Collection Settings.
+- If missing, install Code Search from Visual Studio Marketplace.
+- If specifying a branch, ensure the branch is listed under the repository's Searchable branches; after adding a branch, wait for indexing to complete.
 
-### Cài package và đăng ký module
+### Installing the package and registering the module
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-azure
 ```
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-azure'));
 ```
 
-### Cấu hình Azure integration
+### Configuring Azure integration
 
-Với Azure DevOps Services, Backstage hỗ trợ PAT, service principal và managed identity. Ví dụ PAT:
+For Azure DevOps Services, Backstage supports PATs, service principals, and managed identities. PAT example:
 
 ```yaml
 integrations:
@@ -239,9 +239,9 @@ integrations:
         - personalAccessToken: ${AZURE_DEVOPS_TOKEN}
 ```
 
-Nếu chạy trên Azure resource hỗ trợ Managed Identity, cân nhắc dùng workload identity thay cho secret dài hạn. Service principal/managed identity chỉ phù hợp với Azure DevOps organization được hỗ trợ bởi Microsoft Entra ID; Azure DevOps Server on-premises cần phương thức xác thực khác theo tài liệu tích hợp.
+If running on an Azure resource supporting Managed Identity, consider using workload identity instead of long-lived secrets. Service principals/managed identities apply only to Azure DevOps organizations backed by Microsoft Entra ID; on-premises Azure DevOps Server requires other authentication methods per integration docs.
 
-### Cấu hình discovery provider
+### Configuring the discovery provider
 
 ```yaml
 catalog:
@@ -257,40 +257,40 @@ catalog:
           timeout: { minutes: 5 }
 ```
 
-Các trường chính:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| organization | Organization slug hoặc collection |
-| project | Project cần tìm; hỗ trợ wildcard * |
-| repository | Repository name hoặc pattern; nếu bỏ qua có thể tìm toàn bộ repository |
-| path | Đường dẫn descriptor; mặc định /catalog-info.yaml, hỗ trợ pattern |
-| branch | Branch cần tìm; phải được thêm vào Searchable branches |
-| host | Dùng cho Azure DevOps Server hoặc domain legacy; mặc định cloud là dev.azure.com |
-| schedule | Lịch quét; nên đặt rõ để kiểm soát tải |
+| `organization` | Organization slug or collection |
+| `project` | Project to search; supports `*` wildcard |
+| `repository` | Repository name or pattern; if omitted, searches all repositories |
+| `path` | Descriptor path; defaults to `/catalog-info.yaml`, supports patterns |
+| `branch` | Branch to search; must be added to Searchable branches |
+| `host` | Used for Azure DevOps Server or legacy domains; cloud defaults to `dev.azure.com` |
+| `schedule` | Scan schedule; set explicitly to control load |
 
-Provider ID billingServices nhận diện dataset được quản lý. Giữ ID ổn định khi đổi bộ lọc hoặc lịch quét.
+Provider ID `billingServices` identifies the managed dataset. Keep the ID stable when updating filters or scan schedules.
 
-Tài liệu: [Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) và [Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/).
+Reference: [Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) and [Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/).
 
-## 6. Đồng bộ organization data từ GitHub
+## 6. Syncing organization data from GitHub
 
-Nếu GitHub là nguồn có thẩm quyền cho team kỹ thuật và membership, dùng GitHub Org provider để tạo User/Group entities.
+If GitHub is the authoritative source for engineering teams and memberships, use the GitHub Org provider to create User/Group entities.
 
-### Cài module
+### Installing the module
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github-org
 ```
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github-org'));
 ```
 
-### Cấu hình
+### Configuration
 
 ```yaml
 catalog:
@@ -306,30 +306,30 @@ catalog:
           timeout: { minutes: 50 }
 ```
 
-Provider ID githubEngineering phải ổn định. Thay đổi ID có thể khiến entity cũ bị orphan hoặc phát sinh xung đột nguồn. Khi chỉ có một organization, Group entities được tạo trong namespace default; khi cấu hình nhiều organization, namespace Group có thể dùng tên organization.
+Provider ID `githubEngineering` must stay stable. Changing the ID can orphan previously ingested entities or create source conflicts. With a single organization, Group entities are created in the `default` namespace; when multiple organizations are configured, Group namespaces may use the organization name.
 
-Provider tạo User và Group, nhưng **không cung cấp đăng nhập**. Vẫn cần cấu hình Auth provider và sign-in resolver riêng để liên kết tài khoản đăng nhập với User entity. Quyền GitHub App/PAT phải đủ đọc organization, teams và membership. GitHub App có thể hỗ trợ đồng bộ theo event khi EventsService nhận webhook organization, team, membership và installation.
+The provider creates Users and Groups, but **does not provide sign-in**. You must still configure an Auth provider and sign-in resolver separately to link login accounts to User entities. GitHub App/PAT permissions must suffice to read organizations, teams, and memberships. A GitHub App can support event-driven sync when `EventsService` receives `organization`, `team`, `membership`, and `installation` webhooks.
 
-Tài liệu: [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/).
+Reference: [GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/).
 
-## 7. Đồng bộ organization data từ GitLab
+## 7. Syncing organization data from GitLab
 
-GitLab có organization provider để nhập User và Group từ GitLab instance. Cấu hình và package cần được đối chiếu với phiên bản Backstage đang dùng; tài liệu GitLab Org hiện hành được công bố ở nhánh Next, vì vậy không nên sao chép nguyên cấu hình nếu release đang triển khai chưa hỗ trợ cùng schema.
+GitLab has an organization provider to import Users and Groups from a GitLab instance. Configuration and packages must be verified against your Backstage version; current GitLab Org documentation is published under the Next branch, so do not copy the config verbatim if your deployed release does not support the same schema.
 
-Ở những phiên bản có GitLab Org provider, các package liên quan gồm:
+In versions with the GitLab Org provider, related packages include:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-gitlab @backstage/plugin-catalog-backend-module-gitlab-org
 ```
 
-Module provider tổ chức được đăng ký trong backend:
+The organization provider module is registered in the backend:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-gitlab-org'));
 ```
 
-Ví dụ cấu hình provider theo group:
+Example group-based provider configuration:
 
 ```yaml
 catalog:
@@ -347,43 +347,43 @@ catalog:
           timeout: { minutes: 5 }
 ```
 
-GitLab Org provider cần GitLab integration có token; tài liệu hiện hành nêu scope read_api. Với GitLab.com, khi bật orgEnabled: true, trường group là bắt buộc để giới hạn cây group được import. relations có thể chọn:
+The GitLab Org provider requires a GitLab integration with a token; current documentation specifies the `read_api` scope. On GitLab.com, when `orgEnabled: true` is set, the `group` field is required to bound the imported group tree. `relations` can include:
 
-- INHERITED: đưa thành viên từ group cha vào group con theo mô hình membership của GitLab.
-- DESCENDANTS: tính thành viên từ subgroup vào group cha.
-- SHARED_FROM_GROUPS: tính thành viên của group được mời/chia sẻ vào group hiện tại.
+- `INHERITED`: pulls members from parent groups into child groups per GitLab's membership model.
+- `DESCENDANTS`: computes members from subgroups into parent groups.
+- `SHARED_FROM_GROUPS`: includes members of invited/shared groups into the current group.
 
-Chỉ bật các quan hệ phù hợp với cách tổ chức muốn thể hiện trong Catalog. Không tự suy diễn quyền GitLab từ relation membership trong Catalog.
+Enable only relations matching how your organization wants structure represented in the Catalog. Never infer GitLab permissions directly from Catalog membership relations.
 
-Tài liệu: [GitLab Organizational Data](https://backstage.io/docs/next/integrations/gitlab/org/).
+Reference: [GitLab Organizational Data](https://backstage.io/docs/next/integrations/gitlab/org/).
 
-## 8. Cập nhật theo lịch và theo webhook
+## 8. Scheduled vs. webhook-driven updates
 
-Discovery provider và organization provider thường hỗ trợ lịch đồng bộ. Một số provider còn nhận event để cập nhật nhanh hơn khi repository, team hoặc membership thay đổi.
+Discovery providers and organization providers typically support sync schedules. Some providers also consume events to update faster when repositories, teams, or memberships change.
 
-| Provider | Event thường dùng | Mục đích |
+| Provider | Common events | Purpose |
 | --- | --- | --- |
-| GitHub Discovery | push, repository | Descriptor thay đổi, repository được tạo/đổi/xóa/chuyển |
-| GitHub Org | organization, team, membership, installation | Tổ chức hoặc membership thay đổi |
-| GitLab Discovery | push | Descriptor trong repository thay đổi |
-| GitLab Org | group_create, group_destroy, group_rename, user_create, user_destroy, user_add_to_group, user_remove_from_group | Group/User và membership thay đổi |
+| GitHub Discovery | `push`, `repository` | Descriptor changed, repository created/renamed/deleted/transferred |
+| GitHub Org | `organization`, `team`, `membership`, `installation` | Organization or membership changed |
+| GitLab Discovery | `push` | Descriptor in repository changed |
+| GitLab Org | `group_create`, `group_destroy`, `group_rename`, `user_create`, `user_destroy`, `user_add_to_group`, `user_remove_from_group` | Groups/Users and memberships changed |
 
-### Ví dụ Events cho GitHub
+### GitHub Events example
 
-Cài event backend và router:
+Install the events backend and router:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-events-backend @backstage/plugin-events-backend-module-github
 ```
 
-Đăng ký trong backend:
+Register in the backend:
 
 ```ts
 backend.add(import('@backstage/plugin-events-backend'));
 backend.add(import('@backstage/plugin-events-backend-module-github'));
 ```
 
-Cấu hình endpoint HTTP và webhook secret:
+Configure the HTTP endpoint and webhook secret:
 
 ```yaml
 events:
@@ -395,17 +395,17 @@ events:
       webhookSecret: ${GITHUB_WEBHOOK_SECRET}
 ```
 
-Trong GitHub, cấu hình webhook gửi đến:
+In GitHub, configure the webhook to deliver to:
 
 ```text
 https://backstage.example.com/api/events/http/github
 ```
 
-Đăng ký event push và repository cho discovery. Nếu dùng organization provider, thêm event organization, team và membership. Webhook secret phải khớp với GITHUB_WEBHOOK_SECRET; kiểm tra Recent Deliveries sau khi lưu để xác nhận Backstage nhận được event.
+Subscribe to `push` and `repository` events for discovery. If using the organization provider, add `organization`, `team`, and `membership` events. The webhook secret must match `GITHUB_WEBHOOK_SECRET`; inspect Recent Deliveries after saving to confirm Backstage receives events.
 
-### Ví dụ Events cho GitLab
+### GitLab Events example
 
-GitLab Discovery nhận topic gitlab.push; GitLab Org provider có các topic thay đổi group/user/membership. Cài @backstage/plugin-events-backend và @backstage/plugin-events-backend-module-gitlab, sau đó cấu hình webhook secret:
+GitLab Discovery subscribes to the `gitlab.push` topic; GitLab Org provider subscribes to group/user/membership change topics. Install `@backstage/plugin-events-backend` and `@backstage/plugin-events-backend-module-gitlab`, then configure the webhook secret:
 
 ```yaml
 events:
@@ -417,117 +417,117 @@ events:
       webhookSecret: ${GITLAB_WEBHOOK_SECRET}
 ```
 
-Endpoint HTTP:
+HTTP endpoint:
 
 ```text
 https://backstage.example.com/api/events/http/gitlab
 ```
 
-Với discovery, webhook cần phát push. Với organization sync, cấu hình system hook cho các event group/user/membership tương ứng. GitLab event router cần được bật để phân loại event tổng quát thành các topic chi tiết mà provider tiêu thụ. Chi tiết module/router có thể thay đổi theo phiên bản; đối chiếu tài liệu GitLab Events của release đang chạy.
+For discovery, webhooks must emit `push`. For organization sync, configure system hooks for the corresponding group/user/membership events. The GitLab event router must be enabled to dispatch generic events into specific topics consumed by providers. Module/router details may vary by version; consult GitLab Events docs for your running release.
 
-Webhook/event là tối ưu độ mới, không thay thế việc cấu hình provider và lịch đồng bộ dự phòng. Nếu sự kiện bị mất hoặc endpoint tạm thời không truy cập được, lịch quét tiếp theo vẫn cần có khả năng khôi phục trạng thái.
+Webhooks/events optimize freshness and do not replace configuring providers and fallback sync schedules. If events are dropped or the endpoint is temporarily unreachable, the next scheduled scan still needs to reconcile state.
 
-## 9. Quy tắc bảo mật và quản trị nguồn
+## 9. Security and source governance rules
 
-1. **Credential tối thiểu:** chỉ cấp quyền đọc repository/organization cần thiết; tách credential ghi của Scaffolder khỏi credential discovery khi có thể.
-2. **Giữ secret ở backend:** token SCM, webhook secret và client secret chỉ được cấp qua secret manager hoặc biến môi trường.
-3. **Giới hạn phạm vi:** không quét mọi repository nếu chỉ cần một nhóm dự án; loại repository sandbox, fork hoặc archived theo chính sách.
-4. **Provider ID ổn định:** không đổi ID tùy tiện; ID gắn với nguồn quản lý entity và có thể ảnh hưởng orphaning.
-5. **Một nguồn có thẩm quyền cho mỗi entity:** không để nhiều provider cùng phát một entity ref User/Group hoặc Component.
-6. **Kiểm soát location:** discovery chỉ nên tin những SCM organization/project và branch đã được phê duyệt. Không cho phép repository bất kỳ đưa nội dung tùy ý vào Catalog nếu không có chính sách kiểm soát.
-7. **Theo dõi rate limit:** điều chỉnh lịch, page size và phạm vi quét dựa trên số lượng repository và phản hồi API.
-8. **Xử lý xóa an toàn:** phân biệt repository bị xóa thật với API timeout, thiếu quyền hoặc một lần scan thất bại. Không coi kết quả rỗng do lỗi truy cập là yêu cầu xóa toàn bộ entity.
-9. **Không nhầm membership với authorization:** User thuộc Group trong Catalog không mặc nhiên có quyền ghi repository, chạy deployment hoặc đọc secret.
+1. **Minimum credentials:** grant only necessary repository/organization read permissions; separate Scaffolder write credentials from discovery credentials whenever possible.
+2. **Keep secrets in the backend:** SCM tokens, webhook secrets, and client secrets must be supplied solely via a secret manager or environment variables.
+3. **Restrict scope:** do not scan every repository if only a subset of projects is needed; exclude sandbox, forked, or archived repositories per policy.
+4. **Stable Provider IDs:** do not rename IDs arbitrarily; IDs tie to entity management provenance and can impact orphaning.
+5. **Single authoritative source per entity:** do not let multiple providers emit the same User/Group or Component entity ref.
+6. **Control locations:** discovery should trust only approved SCM organizations/projects and branches. Do not let arbitrary repositories inject uncontrolled content into the Catalog without governance.
+7. **Monitor rate limits:** tune schedules, page sizes, and scan scopes based on repository counts and API responses.
+8. **Handle deletions safely:** distinguish genuinely deleted repositories from API timeouts, missing permissions, or failed scans. Never treat an empty result caused by an access error as a signal to delete all entities.
+9. **Do not confuse membership with authorization:** a User belonging to a Group in the Catalog does not automatically hold permissions to write repositories, run deployments, or read secrets.
 
-## 10. Kiểm tra kết quả sau khi cấu hình
+## 10. Verifying results after configuration
 
-Sau khi backend khởi động lại, hãy kiểm tra theo thứ tự:
+After restarting the backend, verify in sequence:
 
-### Kiểm tra SCM integration
+### Verify SCM integration
 
-- Backend đọc được cấu hình integrations.github, integrations.gitlab hoặc integrations.azure.
-- Credential hợp lệ và có thể đọc organization/project/repository mục tiêu.
-- Với GitHub Enterprise hoặc GitLab self-managed, host và API base URL khớp instance.
-- Log không lộ token hoặc webhook secret.
+- Backend loads `integrations.github`, `integrations.gitlab`, or `integrations.azure` configs cleanly.
+- Credentials are valid and can read target organizations/projects/repositories.
+- For GitHub Enterprise or self-managed GitLab, host and API base URL match the instance.
+- Logs do not leak tokens or webhook secrets.
 
-### Kiểm tra provider
+### Verify providers
 
-- Module đã được cài và đăng ký trong backend.
-- Provider ID xuất hiện trong log/scheduler với lần chạy thành công.
-- Phạm vi organization, group, project, repository, branch và path đúng.
-- Lượt chạy không bị rate limit, timeout hoặc thiếu permission.
-- Provider không tạo location trùng hoặc quét nhầm repository ngoài phạm vi.
+- Modules are installed and registered in the backend.
+- Provider IDs appear in logs/scheduler with successful runs.
+- Scopes for organization, group, project, repository, branch, and path are accurate.
+- Runs finish without rate limits, timeouts, or missing permissions.
+- Providers do not emit duplicate locations or scan out-of-scope repositories.
 
-### Kiểm tra Catalog entity
+### Verify Catalog entities
 
-Với repository discovery:
+For repository discovery:
 
-1. Mở Catalog và tìm Component dự kiến.
-2. Kiểm tra entity ref, owner, lifecycle, repository annotation và TechDocs reference.
-3. Xác nhận descriptor trong branch/path đã cấu hình.
-4. Kiểm tra processing errors nếu location có nhưng entity không xuất hiện.
+1. Open the Catalog and search for expected Components.
+2. Inspect entity refs, owners, lifecycles, repository annotations, and TechDocs references.
+3. Confirm descriptors on the configured branch/path.
+4. Check processing errors if a location exists but the entity fails to appear.
 
-Với organization sync:
+For organization sync:
 
-1. Truy vấn User/Group bằng Catalog API.
-2. Kiểm tra spec.profile, spec.memberOf, spec.parent, spec.children hoặc spec.members tùy provider.
-3. Xác nhận relations trỏ tới entity ref tồn tại.
-4. Kiểm tra provider không tạo entity trùng từ nguồn khác.
-5. Thử sign-in resolver riêng nếu muốn liên kết đăng nhập; provider tổ chức không tự cấu hình authentication.
+1. Query Users/Groups via the Catalog API.
+2. Inspect `spec.profile`, `spec.memberOf`, `spec.parent`, `spec.children`, or `spec.members` depending on the provider.
+3. Confirm relations point to existing entity refs.
+4. Verify the provider does not duplicate entities from another source.
+5. Test sign-in resolvers separately if linking login accounts; organization providers do not configure authentication automatically.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Troubleshooting common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Provider không xuất hiện sau khi cấu hình | Chưa cài package hoặc chưa đăng ký backend module | Kiểm tra dependency và backend initialization |
-| GitHub discovery không tìm thấy descriptor | Sai organization, branch, catalogPath hoặc quyền Contents | Kiểm tra filters, branch mặc định, file path và GitHub App/PAT permissions |
-| GitLab discovery không thấy project | Token/host/group sai, project pattern loại bỏ repository | Kiểm tra integration, group path, entityFilename, projectPattern và excludeRepos |
-| Azure discovery không tìm thấy file | Code Search chưa bật hoặc branch chưa searchable | Cài/bật Code Search, thêm branch vào Searchable branches và chờ index |
-| Provider chạy chậm hoặc bị throttling | Quét quá rộng hoặc lịch quá dày | Thu hẹp phạm vi, điều chỉnh schedule/page size và credential phù hợp |
-| GitHub Org có User nhưng không có Group | Quyền đọc teams hoặc cấu hình organization chưa đúng | Kiểm tra GitHub App/PAT permissions và organization slug |
-| GitLab Org import sai membership | Quan hệ inherited/descendants/shared chưa được cấu hình đúng | Rà soát relations và mô hình group/subgroup |
-| Webhook nhận 401/không có event | Secret, endpoint, event type hoặc event router sai | Kiểm tra webhook delivery, secret, Events module và topic routing |
-| Entity cũ vẫn còn sau khi repo biến mất | Provider chưa chạy lại hoặc nguồn khác vẫn phát entity | Kiểm tra provider ownership, lần chạy gần nhất và các location trùng |
+| Provider missing after config | Package not installed or backend module not registered | Check dependencies and backend initialization |
+| GitHub discovery finds no descriptors | Wrong organization, branch, `catalogPath`, or Contents permission | Check filters, default branch, file path, and GitHub App/PAT permissions |
+| GitLab discovery finds no projects | Wrong token/host/group or `projectPattern` excludes repos | Check integration, group path, `entityFilename`, `projectPattern`, and `excludeRepos` |
+| Azure discovery finds no files | Code Search not enabled or branch not searchable | Install/enable Code Search, add branch to Searchable branches, and wait for indexing |
+| Provider runs slowly or is throttled | Overly broad scan or overly frequent schedule | Narrow scope, adjust schedule/page sizes, and use appropriate credentials |
+| GitHub Org has Users but no Groups | Missing team read permissions or wrong organization config | Check GitHub App/PAT permissions and organization slug |
+| GitLab Org imports wrong memberships | `inherited`/`descendants`/`shared` relations misconfigured | Review `relations` and group/subgroup hierarchy |
+| Webhook returns 401 / receives no events | Wrong secret, endpoint, event type, or event router | Check webhook deliveries, secret, Events module, and topic routing |
+| Old entity remains after repo disappears | Provider has not rerun or another source still emits entity | Check provider ownership, last run, and duplicate locations |
 
-## 12. Bài thực hành
+## 12. Practice exercise
 
-**Bối cảnh:** công ty có GitHub Organization example-org với nhiều repository chứa catalog-info.yaml. Một số repository có Component; nhóm kỹ thuật và membership được quản lý trực tiếp trong GitHub. Backstage cần tự động phát hiện phần mềm và hiển thị owner.
+**Context:** A company has a GitHub Organization `example-org` with multiple repositories containing `catalog-info.yaml`. Some repositories define Components; engineering teams and memberships are managed directly in GitHub. Backstage needs to automatically discover software and display owners.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Cài @backstage/plugin-catalog-backend-module-github và đăng ký GitHub discovery provider.
-2. Cấu hình integrations.github bằng GitHub App hoặc PAT có quyền đọc phù hợp.
-3. Thiết lập provider ID, organization, catalogPath, branch, repository filter và schedule.
-4. Cài GitHub Org provider, cấu hình organization và lịch đồng bộ User/Group.
-5. Bổ sung webhook/event cho push, repository và membership nếu cần cập nhật nhanh.
-6. Kiểm tra một Component, một User và một Group trong Catalog; xác nhận relation owner và membership.
-7. Thử loại một repository khỏi phạm vi và mô tả cách kiểm tra entity được quản lý bởi provider.
-8. Đề xuất cách tách quyền đọc discovery khỏi quyền ghi repository của Scaffolder.
+1. Install `@backstage/plugin-catalog-backend-module-github` and register the GitHub discovery provider.
+2. Configure `integrations.github` with a GitHub App or PAT holding appropriate read permissions.
+3. Set up provider ID, organization, `catalogPath`, branch, repository filters, and schedule.
+4. Install the GitHub Org provider, and configure the organization and User/Group sync schedule.
+5. Add webhooks/events for `push`, `repository`, and `membership` if rapid updates are needed.
+6. Inspect one Component, one User, and one Group in the Catalog; verify owner and membership relations.
+7. Test excluding one repository from scope and describe how to inspect entities managed by the provider.
+8. Propose how to separate discovery read permissions from Scaffolder repository write permissions.
 
-**Tiêu chí hoàn thành:** repository discovery tạo location và entity đúng; organization provider tạo User/Group đúng; owner ref trỏ tới Group tồn tại; lịch quét có giới hạn; webhook được xác thực; lỗi rate limit hoặc timeout không làm mất hàng loạt entity.
+**Completion criteria:** repository discovery creates accurate locations and entities; the organization provider creates accurate Users/Groups; owner refs point to existing Groups; scan schedules are bounded; webhooks are authenticated; rate limits or timeouts do not wipe out entities en masse.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Repository discovery khác organization sync ở đầu vào và loại entity được tạo như thế nào?
-2. Vì sao GitHub Discovery và GitHub Org provider là hai package riêng?
-3. catalogPath và filters.branch ảnh hưởng đến phạm vi GitHub discovery ra sao?
-4. Vì sao GitLab Discovery cần cấu hình schedule và group scope?
-5. Điều kiện Code Search ảnh hưởng thế nào tới Azure DevOps discovery?
-6. Vì sao provider ID cần ổn định qua các lần triển khai?
-7. Webhook thay thế hay bổ sung cho lịch đồng bộ?
-8. Vì sao User/Group xuất hiện trong Catalog không đồng nghĩa người dùng đã đăng nhập được?
+1. How does repository discovery differ from organization sync in inputs and generated entity kinds?
+2. Why are GitHub Discovery and GitHub Org provider separate packages?
+3. How do `catalogPath` and `filters.branch` affect GitHub discovery scope?
+4. Why does GitLab Discovery require configuring `schedule` and `group` scope?
+5. How does the Code Search prerequisite affect Azure DevOps discovery?
+6. Why must provider IDs stay stable across deployments?
+7. Do webhooks replace or complement sync schedules?
+8. Why does having Users/Groups in the Catalog not automatically mean users can sign in?
 
-**Gợi ý:** discovery tìm descriptor và phát location; organization sync tạo User/Group; module discovery và org sync có trách nhiệm riêng; path/branch/filter quyết định repository được quét; Azure cần Code Search và searchable branch; provider ID gắn với nguồn quản lý entity; webhook giúp cập nhật nhanh còn schedule là cơ chế đồng bộ dự phòng; authentication và sign-in resolver là luồng riêng.
+**Hint:** discovery finds descriptors and emits locations; organization sync creates Users/Groups; discovery and org sync modules hold distinct responsibilities; path/branch/filters determine scanned repositories; Azure relies on Code Search and searchable branches; provider IDs tie to entity management provenance; webhooks provide rapid updates while schedules serve as fallback reconciliation; authentication and sign-in resolvers are separate flows.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Integrations Overview](https://backstage.io/docs/integrations/) — cấu hình tích hợp SCM ở root app-config.yaml.
-- [Backstage – GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/) — provider, filter, schedule, GitHub App/PAT và webhook.
-- [Backstage – GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/) — đồng bộ User/Group từ GitHub Organization.
-- [Backstage – GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) — GitLab provider, group/project filter và webhook.
-- [Backstage – GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/) — cấu hình host, API URL và token.
-- [Backstage – GitLab Organizational Data](https://backstage.io/docs/next/integrations/gitlab/org/) — provider User/Group, membership và event topics; cần kiểm tra phiên bản hỗ trợ.
-- [Backstage – Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) — Code Search, provider config và branch indexing.
-- [Backstage – Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/) — xác thực bằng PAT, service principal và managed identity.
+- [Backstage – Integrations Overview](https://backstage.io/docs/integrations/) — configuring SCM integrations at root `app-config.yaml`.
+- [Backstage – GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/) — providers, filters, schedules, GitHub Apps/PATs, and webhooks.
+- [Backstage – GitHub Organizational Data](https://backstage.io/docs/integrations/github/org/) — syncing Users/Groups from a GitHub Organization.
+- [Backstage – GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) — GitLab provider, group/project filters, and webhooks.
+- [Backstage – GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/) — configuring host, API URL, and token.
+- [Backstage – GitLab Organizational Data](https://backstage.io/docs/next/integrations/gitlab/org/) — User/Group provider, memberships, and event topics; check version support.
+- [Backstage – Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) — Code Search, provider config, and branch indexing.
+- [Backstage – Azure DevOps Locations](https://backstage.io/docs/integrations/azure/locations/) — authenticating with PATs, service principals, and managed identities.
 
-Ví dụ trong bài là cấu hình tham khảo. Package, schema provider, permission và event support có thể thay đổi theo phiên bản Backstage; hãy đối chiếu tài liệu đúng release cùng chính sách SCM của tổ chức trước khi triển khai.
+Examples in this lesson are reference configurations. Packages, provider schemas, permissions, and event support may vary by Backstage version; consult documentation for your exact release alongside organizational SCM policies before deployment.

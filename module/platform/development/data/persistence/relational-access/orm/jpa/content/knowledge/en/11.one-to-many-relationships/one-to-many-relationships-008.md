@@ -1,17 +1,17 @@
-# Đánh giá thứ tự cập nhật và ràng buộc khóa ngoại trong quan hệ một-nhiều JPA
+# Evaluating Update Order and Foreign Key Constraints in JPA One-to-Many Relationships
 
-Trong **Jakarta Persistence (JPA)**, quan hệ **một-nhiều (one-to-many)** thường xuất hiện khi một đơn hàng chứa nhiều dòng hàng, một phòng ban có nhiều nhân viên, hoặc một khách hàng có nhiều địa chỉ giao dịch. Ở mô hình Java, thao tác có thể rất đơn giản: thêm phần tử vào `List`, chuyển một child sang parent khác, hoặc xóa phần tử khỏi collection. Nhưng trong cơ sở dữ liệu quan hệ, mỗi thao tác phải được biến thành những lệnh **`INSERT`, `UPDATE`, `DELETE`** tuân thủ **PRIMARY KEY**, **FOREIGN KEY**, `NOT NULL` và đôi khi cả `UNIQUE`.
+In **Jakarta Persistence (JPA)**, **one-to-many** relationships frequently appear when an order contains many order lines, a department has many employees, or a customer has many shipping addresses. In the Java model, operations look straightforward: adding an element to a `List`, moving a child to another parent, or removing an item from a collection. Yet in a relational database, every operation must translate into **`INSERT`, `UPDATE`, and `DELETE`** statements obeying **PRIMARY KEY**, **FOREIGN KEY**, `NOT NULL`, and sometimes `UNIQUE` constraints.
 
-Hai vấn đề cần đánh giá cùng nhau:
+Two questions must be evaluated together:
 
-1. **Ai sở hữu quan hệ trong JPA?** Đó là phía quyết định giá trị khóa ngoại được ghi xuống DB.
-2. **SQL phải được thực thi theo thứ tự nào để giữ ràng buộc hợp lệ?** Thứ tự code gọi `persist`/`remove` không nhất thiết là thứ tự các câu SQL được provider phát ra.
+1. **Who owns the relationship in JPA?** That is the side determining the foreign key value written to the DB.
+2. **In what order must SQL execute to keep constraints valid?** The order in which code calls `persist`/`remove` is not necessarily the order in which SQL statements are emitted by the provider.
 
-Ví dụ trung tâm là quan hệ `PurchaseOrder` 1–N `OrderLine`, với cột `order_lines.order_id` là khóa ngoại **`NOT NULL`** tới `purchase_orders.id`.
+The central example is `PurchaseOrder` 1–N `OrderLine`, where `order_lines.order_id` is a **`NOT NULL`** foreign key referencing `purchase_orders.id`.
 
-## 1. Quan hệ object khác với ràng buộc trong database
+## 1. Object Relationships Differ from Database Constraints
 
-Trong Java:
+In Java:
 
 ~~~text
 PurchaseOrder #1001
@@ -23,7 +23,7 @@ PurchaseOrder #1001
           +-- OrderLine #503
 ~~~
 
-Trong database:
+In the database:
 
 ~~~text
 purchase_orders                       order_lines
@@ -33,7 +33,7 @@ purchase_orders                       order_lines
 +----------------+           +---------------------------------+
 ~~~
 
-SQL mô phỏng:
+Simulated SQL:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -56,20 +56,20 @@ CREATE INDEX idx_order_lines_order_id
     ON order_lines (order_id);
 ~~~
 
-Ràng buộc của schema có ý nghĩa:
+Schema constraints mean:
 
-- Không được chèn một dòng `order_lines` tham chiếu `order_id` chưa tồn tại trong `purchase_orders`.
-- Không được gán `order_id = NULL` vì cột `NOT NULL`.
-- Không được xóa một đơn hàng đang được các dòng tham chiếu nếu chưa xử lý những dòng đó và FK không khai báo hành vi xóa phù hợp.
-- `order_lines.id` là khóa riêng của child; nó khác với khóa ngoại `order_id`.
+- You cannot insert an `order_lines` row referencing an `order_id` that does not yet exist in `purchase_orders`.
+- You cannot set `order_id = NULL` because the column is `NOT NULL`.
+- You cannot delete an order still referenced by lines without handling those lines first unless the FK defines appropriate delete behavior.
+- `order_lines.id` is the child's own key; it differs from the `order_id` foreign key.
 
-**Mô hình Java mô tả tham chiếu và collection; database bảo vệ tính toàn vẹn bằng các ràng buộc.** JPA provider phải kết nối hai phía này khi flush.
+**The Java model describes references and collections; the database protects integrity with constraints.** The JPA provider must bridge both sides on flush.
 
-## 2. Mô hình ánh xạ hai chiều khuyến nghị
+## 2. Recommended Bidirectional Mapping Model
 
-Đối với bảng child có FK, cách thông dụng là **child sở hữu quan hệ** qua `@ManyToOne` và `@JoinColumn`. Parent có `@OneToMany(mappedBy = "...")` để truy cập danh sách từ chiều ngược lại.
+For a child table holding an FK, the common approach is **the child owns the relationship** via `@ManyToOne` and `@JoinColumn`. The parent uses `@OneToMany(mappedBy = "...")` to access the list from the reverse direction.
 
-### 2.1. Parent: PurchaseOrder
+### 2.1. Parent: `PurchaseOrder`
 
 ~~~java
 package com.example.shop.domain;
@@ -136,7 +136,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 2.2. Child: OrderLine
+### 2.2. Child: `OrderLine`
 
 ~~~java
 package com.example.shop.domain;
@@ -200,23 +200,23 @@ public class OrderLine {
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
-| Thành phần | Vai trò | Tác động lên FK |
+| Component | Role | Impact on FK |
 | --- | --- | --- |
-| `OrderLine.order` | **Owning side** của quan hệ hai chiều | Quyết định giá trị `order_lines.order_id` |
-| `PurchaseOrder.lines` | **Inverse side**, có `mappedBy = "order"` | Phản ánh danh sách phía Java; bản thân collection không sở hữu FK |
-| `CascadeType.PERSIST` | Truyền thao tác persist từ parent tới child | Không đồng nghĩa database có `ON DELETE CASCADE` |
-| `orphanRemoval = true` | Child rời khỏi quan hệ sở hữu được xem là orphan cần xóa | Thường dẫn tới `DELETE` child khi flush phù hợp |
-| `optional = false` và `nullable = false` | Định hướng mapping về quan hệ bắt buộc | Cần phối hợp với `NOT NULL` thực tế của database |
+| `OrderLine.order` | **Owning side** of the bidirectional relationship | Determines `order_lines.order_id` value |
+| `PurchaseOrder.lines` | **Inverse side**, with `mappedBy = "order"` | Reflects Java-side list; collection itself does not own FK |
+| `CascadeType.PERSIST` | Propagates persist operation from parent to child | Not synonymous with database `ON DELETE CASCADE` |
+| `orphanRemoval = true` | Child leaving owning relationship is treated as orphan to delete | Typically leads to child `DELETE` on matching flush |
+| `optional = false` and `nullable = false` | Directs mapping toward required relationship | Must pair with actual database `NOT NULL` |
 
-**Giữ đồng bộ hai phía của quan hệ**: nếu chỉ thêm child vào `lines` mà không đặt `line.order = parent`, owning side vẫn không có giá trị khóa ngoại. Phương thức `addLine` giúp tránh tình huống collection hiển thị một quan hệ nhưng SQL không thể ghi FK đúng.
+**Keep both sides synchronized**: if you only add the child to `lines` without setting `line.order = parent`, the owning side still lacks a foreign key value. `addLine` helps avoid situations where the collection displays a relationship yet SQL cannot write the right FK.
 
-Ví dụ cố ý chọn `orphanRemoval = true` vì `OrderLine` là thành phần phụ thuộc vào `PurchaseOrder`; khi bỏ dòng khỏi đơn thì dòng phải bị xóa. Với quan hệ cho phép chuyển child giữa nhiều parent, thiết kế khác ở mục 7 sẽ không dùng orphan removal.
+The example intentionally picks `orphanRemoval = true` because `OrderLine` is a dependent component of `PurchaseOrder`; removing a line from an order should delete the line. For relationships allowing children to move across parents, the alternate design in Section 7 omits orphan removal.
 
-## 3. Thứ tự INSERT: parent phải tồn tại trước khi child tham chiếu
+## 3. `INSERT` Order: Parent Must Exist Before Child References It
 
-Tạo một đơn hàng kèm hai dòng:
+Creating an order with two lines:
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder();
@@ -229,14 +229,14 @@ em.persist(order);
 em.getTransaction().commit();
 ~~~
 
-Đoạn mã giả định `em` là application-managed `EntityManager` dùng transaction `RESOURCE_LOCAL`; trong Jakarta EE hoặc Spring, transaction thường được container/framework quản lý.
+The snippet assumes `em` is an application-managed `EntityManager` using `RESOURCE_LOCAL` transactions; in Jakarta EE or Spring, transactions are typically container/framework-managed.
 
-Với `cascade = PERSIST`, provider có thể đưa cả parent và child vào trạng thái managed. Để đáp ứng FK `NOT NULL` và tham chiếu tới khóa chính, SQL cần tạo ra các dòng parent/child hợp lệ; thứ tự logic thường là:
+With `cascade = PERSIST`, the provider can bring both parent and children into the managed state. To satisfy the `NOT NULL` FK and reference the primary key, SQL must create valid parent/child rows; the logical order is typically:
 
 ~~~sql
 INSERT INTO purchase_orders (status)
 VALUES ('DRAFT');
--- Database sinh id = 1001.
+-- Database generates id = 1001.
 
 INSERT INTO order_lines (order_id, sku, quantity)
 VALUES (1001, 'BOOK-01', 2);
@@ -245,61 +245,61 @@ INSERT INTO order_lines (order_id, sku, quantity)
 VALUES (1001, 'PEN-02', 5);
 ~~~
 
-Provider có thể điều chỉnh thời điểm chạy SQL và thứ tự một số thao tác, nhưng không thể thành công với lệnh chèn child tham chiếu parent chưa tồn tại nếu DB kiểm tra FK ngay.
+The provider can adjust SQL timing and order of certain operations, yet cannot succeed with inserting a child referencing a non-existent parent if the DB checks FKs immediately.
 
-### 3.1. Thứ tự gọi persist không quyết định trực tiếp thứ tự SQL
+### 3.1. `persist` Call Order Does Not Directly Dictate SQL Order
 
-Hai câu lệnh Java:
+Two Java statements:
 
 ~~~java
 em.persist(order);
 em.persist(line);
 ~~~
 
-không bảo đảm chính xác thứ tự SQL sẽ được thực thi giống thứ tự dòng code. Provider có **action queue/unit of work** để gom và đồng bộ thay đổi tại các thời điểm phù hợp.
+do not guarantee the exact SQL execution order will match the lines of code. The provider has an **action queue / unit of work** to batch and synchronize changes at appropriate points.
 
-Thời điểm tạo ID cũng ảnh hưởng:
+Key generation timing also affects this:
 
-- Với `GenerationType.IDENTITY`, provider thường phải thực hiện INSERT để nhận ID từ database, có thể sớm hơn kỳ vọng.
-- Với `SEQUENCE` hoặc ID ứng dụng tự cấp, provider có thể biết ID trước và trì hoãn INSERT tới flush.
-- Batching, sắp xếp INSERT và tối ưu hóa SQL có thể thay đổi thứ tự SQL quan sát được, miễn thỏa ràng buộc dữ liệu và hợp đồng của provider.
+- With `GenerationType.IDENTITY`, the provider often must execute the `INSERT` to get the ID from the database, potentially earlier than expected.
+- With `SEQUENCE` or application-assigned IDs, the provider can know the ID beforehand and defer the `INSERT` until flush.
+- Batching, INSERT ordering, and SQL optimizations can alter observed SQL order as long as data constraints and provider contracts are respected.
 
-Không nên viết nghiệp vụ dựa vào giả định “lệnh `persist()` thứ nhất luôn tạo SQL INSERT đầu tiên”.
+Do not write business logic assuming "the first `persist()` call always emits the first SQL `INSERT`."
 
-### 3.2. Lỗi khi child chưa có parent
+### 3.2. Error When a Child Lacks a Parent
 
-Ví dụ không nhất quán:
+Inconsistent example:
 
 ~~~java
 OrderLine line = new OrderLine("BOOK-01", 2);
 
-// Không gán line.order, cũng không gắn line vào PurchaseOrder.
+// Neither assigns line.order nor attaches line to PurchaseOrder.
 em.persist(line);
 ~~~
 
-Cột `order_id` thiếu giá trị. Kết quả có thể là lỗi phía ORM trước khi SQL chạy hoặc vi phạm `NOT NULL` khi flush/commit.
+The `order_id` column lacks a value. The result may be an ORM-level error before SQL executes, or a `NOT NULL` violation at flush/commit.
 
-Lỗi kiểu:
+An error such as:
 
 ~~~text
 null value in column "order_id" violates not-null constraint
 ~~~
 
-có thể xuất hiện khi một child được đưa vào context mà owning side vẫn null.
+can occur when a child enters the context with its owning side still null.
 
-Cách xử lý là thiết lập **quan hệ hợp lệ trong Java** trước khi persist, chẳng hạn `order.addLine(line)`, và bảo đảm parent được persist theo cascade hoặc thao tác tường minh.
+The fix is establishing a **valid Java relationship** before persisting, such as `order.addLine(line)`, and ensuring the parent is persisted via cascade or an explicit call.
 
-## 4. Thứ tự DELETE: child và ràng buộc khóa ngoại
+## 4. `DELETE` Order: Children and Foreign Key Constraints
 
-Đối với schema trên, nếu đơn hàng `1001` vẫn có child:
+For the schema above, if order `1001` still has children:
 
 ~~~sql
 DELETE FROM purchase_orders WHERE id = 1001;
 ~~~
 
-thì database mặc định thường **từ chối** nếu còn `order_lines.order_id = 1001`, vì FK đang tham chiếu parent.
+then by default the database **rejects** it while `order_lines.order_id = 1001` remains, because the FK references the parent.
 
-Trình tự SQL logic để xóa toàn bộ aggregate với FK không có `ON DELETE CASCADE`:
+Logical SQL sequence to delete the whole aggregate when the FK has no `ON DELETE CASCADE`:
 
 ~~~sql
 DELETE FROM order_lines WHERE order_id = 1001;
@@ -307,7 +307,7 @@ DELETE FROM order_lines WHERE order_id = 1001;
 DELETE FROM purchase_orders WHERE id = 1001;
 ~~~
 
-Trong JPA, nếu muốn xóa parent kéo theo child, cần khai báo rõ cascade remove phù hợp với mô hình vòng đời:
+In JPA, if deleting the parent should also delete children, explicitly declare remove cascade aligned with the lifecycle model:
 
 ~~~java
 @OneToMany(
@@ -318,7 +318,7 @@ Trong JPA, nếu muốn xóa parent kéo theo child, cần khai báo rõ cascade
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 em.getTransaction().begin();
@@ -331,23 +331,23 @@ if (managed != null) {
 em.getTransaction().commit();
 ~~~
 
-Provider chịu trách nhiệm biến các thao tác remove đã được cascade thành các lệnh phù hợp. Khi DB kiểm tra FK ngay, child cần được xử lý trước khi parent bị xóa; **không nên tự giả định mọi provider sẽ luôn phát SQL đúng một thứ tự cố định trên mọi mapping**. Chọn mapping vòng đời rõ ràng và kiểm tra SQL theo provider thực tế nếu nghiệp vụ phụ thuộc vào hành vi xóa.
+The provider is responsible for turning cascaded remove operations into appropriate commands. When the DB checks FKs immediately, children must be handled before the parent is deleted; **do not assume every provider will emit SQL in one fixed order across all mappings**. Pick a clear lifecycle mapping and inspect actual provider SQL if business logic relies on delete behavior.
 
-### 4.1. CascadeType.REMOVE, orphanRemoval và ON DELETE CASCADE là ba cơ chế khác nhau
+### 4.1. `CascadeType.REMOVE`, `orphanRemoval`, and `ON DELETE CASCADE` Are Three Different Mechanisms
 
-| Cơ chế | Nơi khai báo | Khi nào được kích hoạt | Ai thực hiện hành động chính? |
+| Mechanism | Where Declared | When Triggered | Who Performs the Main Action? |
 | --- | --- | --- | --- |
-| `CascadeType.REMOVE` | Mapping JPA | Gọi `remove(parent)` và cascade tới child | JPA provider |
-| `orphanRemoval = true` | Mapping quan hệ JPA | Child không còn thuộc quan hệ sở hữu tương ứng | JPA provider |
-| `ON DELETE CASCADE` | Ràng buộc FK của DB | SQL DELETE parent làm database xóa child tham chiếu | Database |
+| `CascadeType.REMOVE` | JPA mapping | Calling `remove(parent)` and cascading to children | JPA provider |
+| `orphanRemoval = true` | JPA relationship mapping | Child no longer belongs to corresponding owning relationship | JPA provider |
+| `ON DELETE CASCADE` | DB FK constraint | SQL `DELETE` on parent causes DB to delete referencing children | Database |
 
-Không thể suy luận rằng `cascade = CascadeType.ALL` sẽ tự thêm `ON DELETE CASCADE` vào schema đã tồn tại. Ngược lại, database có `ON DELETE CASCADE` không tự khiến JPA gọi callback `@PreRemove` trên mọi child bị database xóa ngầm.
+You cannot infer that `cascade = CascadeType.ALL` automatically adds `ON DELETE CASCADE` to an existing schema. Conversely, having `ON DELETE CASCADE` in the database does not make JPA invoke `@PreRemove` callbacks on children silently deleted by the database.
 
-Nếu trộn cơ chế xóa của provider và database, cần đánh giá tương tác với persistence context, entity callbacks, second-level cache và trạng thái các entity đã được nạp. Một child bị DB xóa ngầm có thể vẫn tồn tại dưới dạng managed object trong context nếu provider không được thông báo.
+If mixing provider and database deletion mechanisms, evaluate interactions with the persistence context, entity callbacks, second-level cache, and loaded entity states. A child silently deleted by the DB may still linger as a managed object in the context if the provider is not informed.
 
-### 4.2. Xóa child khỏi danh sách bằng orphanRemoval
+### 4.2. Deleting a Child from the List via `orphanRemoval`
 
-Với mapping chính `orphanRemoval = true`:
+With the main `orphanRemoval = true` mapping:
 
 ~~~java
 em.getTransaction().begin();
@@ -360,23 +360,23 @@ order.removeLine(removedLine);
 em.getTransaction().commit();
 ~~~
 
-Ý định nghiệp vụ là xóa dòng đã bị bỏ khỏi đơn. Provider có thể phát SQL tương đương:
+The business intent is deleting the line removed from the order. The provider can emit SQL equivalent to:
 
 ~~~sql
 DELETE FROM order_lines WHERE id = ?;
 ~~~
 
-Trong quá trình thao tác Java, helper đặt `removedLine.order` về null để đồng bộ object graph. Đó là **trạng thái trung gian của object**, không có nghĩa phải có một `UPDATE order_lines SET order_id = NULL` được commit. Với child là orphan và mapping `orphanRemoval`, provider xử lý việc xóa theo lifecycle phù hợp.
+During Java manipulation, the helper sets `removedLine.order` to null to synchronize the object graph. That is an **intermediate object state**, not a statement that an `UPDATE order_lines SET order_id = NULL` must be committed. With an orphaned child and `orphanRemoval`, the provider handles deletion according to the lifecycle.
 
-**Không dùng orphanRemoval để “chuyển” cùng một child sang parent khác.** Khi đã bị xóa khỏi quan hệ sở hữu, child có thể được lên lịch remove; thêm nó vào collection mới trong cùng transaction không bảo đảm JPA sẽ hiểu đây là thao tác đổi owner an toàn.
+**Do not use `orphanRemoval` to "move" the same child to another parent.** Once removed from the owning relationship, the child may be scheduled for removal; adding it to a new collection in the same transaction does not guarantee JPA treats it as a safe owner change.
 
-## 5. Flush và commit: lúc nào ràng buộc được kiểm tra?
+## 5. Flush and Commit: When Are Constraints Checked?
 
-Ba khái niệm thường bị nhầm:
+Three concepts often confused:
 
-- **Thay đổi object:** gọi `order.addLine(...)`, `order.removeLine(...)` hay sửa `line.order` trong bộ nhớ.
-- **Flush:** JPA provider đồng bộ trạng thái đang managed thành SQL, thực thi những lệnh cần thiết trong transaction.
-- **Commit:** transaction được hoàn tất; database quyết định các thay đổi có được ghi bền vững hay rollback.
+- **Object mutation:** calling `order.addLine(...)`, `order.removeLine(...)`, or modifying `line.order` in memory.
+- **Flush:** the JPA provider synchronizes managed state into SQL, executing necessary statements inside the transaction.
+- **Commit:** the transaction finishes; the database decides whether changes become durable or roll back.
 
 ~~~text
 begin transaction
@@ -388,39 +388,39 @@ begin transaction
      v
   flush / SQL execution
      |
-     +--> DB có thể kiểm tra NOT NULL, FK, UNIQUE
+     +--> DB may check NOT NULL, FK, UNIQUE
      |
      v
   commit
      |
-     +--> DB hoàn tất các ràng buộc được trì hoãn (nếu có)
-     +--> commit thành công hoặc transaction thất bại
+     +--> DB finalizes deferred constraints (if any)
+     +--> commit succeeds or transaction fails
 ~~~
 
-SQL có thể được thực thi tại:
+SQL can be executed at:
 
-1. `em.flush()` được gọi tường minh.
-2. Trước hoặc trong một truy vấn khi provider cần bảo đảm kết quả đúng theo flush mode.
-3. `commit()` nếu còn thay đổi chờ đồng bộ.
-4. Thời điểm khác do chiến lược sinh khóa hoặc hành vi provider yêu cầu.
+1. Explicit `em.flush()` calls.
+2. Before or during a query when the provider must ensure accurate results per flush mode.
+3. `commit()` if pending changes remain.
+4. Other points required by key generation strategies or provider behavior.
 
-Vì thế, **không phải lỗi FK nào cũng xuất hiện ngay tại dòng `em.persist(...)`**. Một lỗi có thể chỉ xuất hiện tại `flush()`, một truy vấn phía sau hoặc lúc `commit()`.
+Therefore, **not every FK error surfaces on the `em.persist(...)` line**. An error may only appear at `flush()`, a subsequent query, or `commit()`.
 
-### 5.1. Flush không tự sửa mọi thứ tự nghiệp vụ sai
+### 5.1. Flush Does Not Fix Broken Business Ordering
 
-Nếu application giữ `line.order = null` và cột `order_id NOT NULL`, gọi:
+If the application leaves `line.order = null` while `order_id` is `NOT NULL`, calling:
 
 ~~~java
 em.flush();
 ~~~
 
-không tự đoán được child thực sự thuộc đơn hàng nào. Provider chỉ có thể đồng bộ quan hệ dựa trên mapping và trạng thái object.
+cannot guess which order the child actually belongs to. The provider can only synchronize relationships based on mappings and object state.
 
-Nếu một quy trình đòi hỏi **thứ tự thao tác tách biệt** để thỏa unique constraint hoặc quan hệ vòng, đôi khi cần chia thành các giai đoạn thao tác có flush có chủ đích. Tuy nhiên `flush()` không phải `commit()` và cũng không là công cụ bảo đảm SQL action queue sẽ sắp xếp theo thứ tự tùy ý của người viết code.
+If a workflow requires **separate operation phases** to satisfy a unique constraint or circular relationship, sometimes you need phased operations with deliberate flushes. Still, `flush()` is neither `commit()` nor a guarantee that the SQL action queue will sort operations in any arbitrary developer-expected order.
 
-### 5.2. Ràng buộc kiểm tra ngay và kiểm tra trì hoãn
+### 5.2. Immediate vs. Deferred Constraint Checking
 
-Nhiều database kiểm tra FK/NOT NULL ngay khi SQL statement được thực thi. Một số database, ví dụ PostgreSQL, hỗ trợ **DEFERRABLE foreign key** cho phép hoãn việc kiểm tra tới cuối transaction trong phạm vi được cấu hình:
+Many databases check FK/`NOT NULL` immediately when a SQL statement executes. Some databases, like PostgreSQL, support **DEFERRABLE foreign keys** allowing checks to be postponed until transaction end within configured limits:
 
 ~~~sql
 ALTER TABLE order_lines
@@ -430,24 +430,24 @@ REFERENCES purchase_orders(id)
 DEFERRABLE INITIALLY DEFERRED;
 ~~~
 
-Đây là **một phương án cấu hình riêng** của schema: nếu dùng đoạn SQL này, phải bỏ/thay thế constraint FK cũ để tránh khai báo trùng. Không phải mọi DB/dialect có cú pháp hoặc hành vi giống nhau.
+This is **a specific schema configuration choice**: if using this SQL, drop/replace the old FK constraint to avoid duplicate declarations. Not all DBs/dialects share identical syntax or behavior.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- FK deferrable có thể cho phép một trạng thái **tạm thời** chưa thỏa tham chiếu trong transaction, nếu kết quả cuối transaction hợp lệ.
-- `NOT NULL` vẫn có thể được kiểm tra ngay; không thể dựa vào deferrable FK để chèn `NULL` vào cột NOT NULL.
-- Deferred constraint không thay thế thiết kế association và lifecycle đúng trong JPA.
-- Lỗi vi phạm ràng buộc hoãn có thể chỉ xuất hiện ở **commit**, dù flush trước đó không báo lỗi.
+- A deferrable FK can allow a **temporarily** unsatisfied reference within a transaction, provided the transaction's end state is valid.
+- `NOT NULL` may still be checked immediately; do not rely on deferrable FKs to insert `NULL` into a `NOT NULL` column.
+- Deferred constraints do not replace proper association and lifecycle design in JPA.
+- Violations of deferred constraints may only surface at **commit**, even if an earlier flush succeeded.
 
-Trong ứng dụng thông thường, cách tốt nhất vẫn là xây dựng **thứ tự nghiệp vụ và mapping hợp lệ** mà không dựa vào deferred constraints, trừ khi quy trình/migration thực sự cần chúng.
+In normal applications, the best approach remains building **valid business ordering and mappings** without relying on deferred constraints, unless a workflow or migration truly requires them.
 
-## 6. Thao tác UPDATE FK khi đổi owner
+## 6. `UPDATE` FK Operations When Changing Owners
 
-Khóa ngoại có thể thay đổi khi child được chuyển từ parent A sang parent B. Tuy nhiên trước hết phải quyết định **child có được chuyển owner hay không**.
+A foreign key can change when a child moves from parent A to parent B. First, decide **whether the child is allowed to switch owners**.
 
-Nếu `OrderLine` là thành phần của đơn hàng và bật `orphanRemoval = true`, việc chuyển một dòng từ đơn A sang đơn B thường không phù hợp mô hình nghiệp vụ: dòng là thành phần được xóa khi rời A. Muốn **chuyển** một đối tượng độc lập giữa các parent, nên dùng quan hệ một-nhiều **không orphan removal**.
+If `OrderLine` is part of an order with `orphanRemoval = true`, moving a line from order A to order B usually conflicts with the business model: the line is meant to be deleted when leaving A. To **transfer** an independent object between parents, use a one-to-many relationship **without orphan removal**.
 
-Ví dụ khác: `Department` 1–N `Employee`. Nhân viên có thể chuyển phòng ban, và `employee.department_id` bắt buộc có giá trị.
+Another example: `Department` 1–N `Employee`. An employee can transfer departments, and `employee.department_id` is mandatory.
 
 ~~~java
 @Entity
@@ -460,7 +460,7 @@ public class Department {
     @OneToMany(mappedBy = "department")
     private List<Employee> employees = new ArrayList<>();
 
-    // Constructor và API nghiệp vụ...
+    // Constructors and business methods...
 }
 ~~~
 
@@ -476,11 +476,11 @@ public class Employee {
     @JoinColumn(name = "department_id", nullable = false)
     private Department department;
 
-    // Constructor và API nghiệp vụ...
+    // Constructors and business methods...
 }
 ~~~
 
-Trong transaction, thay đổi quan hệ bằng **owning side**:
+Inside a transaction, change the relationship via the **owning side**:
 
 ~~~java
 Department oldDepartment =
@@ -491,15 +491,15 @@ Department newDepartment =
 
 Employee employee = em.find(Employee.class, employeeId);
 
-// Cả hai Department phải tồn tại và được phép nhận nhân viên.
+// Both Departments must exist and be eligible for the employee.
 oldDepartment.getEmployees().remove(employee);
 employee.changeDepartment(newDepartment);
 newDepartment.getEmployees().add(employee);
 ~~~
 
-Đây là **đoạn minh họa thao tác**, giả định collection có API phù hợp và `Employee.changeDepartment(...)` gán trường `department`. Trong model thực tế, nên dùng các helper method nhất quán để giữ cả hai collection và owning side, thay vì để tầng service sửa trực tiếp collection nội bộ.
+This is an **illustrative operation snippet**, assuming collections have suitable APIs and `Employee.changeDepartment(...)` assigns `department`. In a real model, use consistent helper methods to maintain both collections and the owning side rather than letting services mutate internal collections directly.
 
-Provider có thể thực thi:
+The provider can execute:
 
 ~~~sql
 UPDATE employees
@@ -507,19 +507,19 @@ SET department_id = :newDepartmentId
 WHERE id = :employeeId;
 ~~~
 
-Vì FK không null, chuyển trực tiếp từ ID A sang ID B thường tránh trạng thái SQL `department_id = NULL` tạm thời. **Không cần xóa nhân viên rồi chèn lại** nếu identity và lifecycle của nhân viên độc lập với phòng ban.
+Because the FK is non-null, switching directly from ID A to ID B avoids a temporary SQL `department_id = NULL` state. **No need to delete and re-insert the employee** when the employee's identity and lifecycle are independent of the department.
 
-Nếu viết `oldDepartment.employees.remove(employee)` mà không cập nhật `employee.department`, owning side có thể vẫn giữ phòng ban cũ; bảng DB có thể không nhận đúng thay đổi mong muốn. Hai phía của quan hệ phải được đồng bộ trong object model.
+If you write `oldDepartment.employees.remove(employee)` without updating `employee.department`, the owning side may retain the old department; the DB table might not receive the intended change. Both sides of the relationship must be kept synchronized in the object model.
 
-### 6.1. Chú ý chuyển owner với unique constraint hoặc khóa ghép
+### 6.1. Watch Owner Transfers with Unique Constraints or Composite Keys
 
-Nếu child có khóa chính được dẫn xuất từ parent bằng `@MapsId`, việc đổi parent có thể làm thay đổi **primary key** của child. Đây không còn là UPDATE FK thông thường; khóa entity không nên bị sửa trong trạng thái managed. Khi đó, cần thiết kế quy trình xóa/tạo hoặc xem lại việc gắn identity child với parent.
+If the child has a primary key derived from the parent via `@MapsId`, changing parents can change the child's **primary key**. That is no longer a simple FK `UPDATE`; an entity's key must not be mutated while managed. In that case, design a delete/recreate workflow or reconsider tying child identity to parent identity.
 
-Nếu database có ràng buộc `UNIQUE(parent_id, position)` cho thứ tự item trong từng parent, chuyển child có thể va chạm vị trí ở parent đích; cần bố trí thứ tự và thao tác phù hợp, không chỉ đổi FK.
+If the database has a `UNIQUE(parent_id, position)` constraint for item ordering within each parent, moving a child can collide with positions in the target parent; manage positions and operations appropriately rather than just swapping the FK.
 
-## 7. @OneToMany một chiều dùng @JoinColumn có thể phát sinh thêm UPDATE
+## 7. Unidirectional `@OneToMany` with `@JoinColumn` Can Emit Extra `UPDATE`s
 
-Không phải mọi mapping one-to-many đều có `@ManyToOne` ở child. Một cách khác là khai báo **unidirectional one-to-many** từ parent:
+Not every one-to-many mapping has `@ManyToOne` on the child. An alternative is declaring **unidirectional one-to-many** from the parent:
 
 ~~~java
 @Entity
@@ -534,66 +534,66 @@ public class PurchaseOrder {
     @JoinColumn(name = "order_id")
     private List<OrderLine> lines = new ArrayList<>();
 
-    // Constructors và methods...
+    // Constructors and methods...
 }
 ~~~
 
-Trong biến thể này, `OrderLine` **không có** thuộc tính `order`. Quan hệ được quản lý qua collection của parent; `@JoinColumn(name="order_id")` ánh xạ FK tại bảng child.
+In this variant, `OrderLine` **has no** `order` attribute. The relationship is managed via the parent's collection; `@JoinColumn(name="order_id")` maps the FK on the child table.
 
-Một số provider/cấu hình có thể thực hiện:
+Some providers/configurations may execute:
 
 ~~~sql
-INSERT INTO purchase_orders (...);   -- Tạo parent
-INSERT INTO order_lines (...);       -- Tạo child
+INSERT INTO purchase_orders (...);   -- Create parent
+INSERT INTO order_lines (...);       -- Create child
 UPDATE order_lines
 SET order_id = ?
-WHERE id = ?;                        -- Thiết lập FK sau
+WHERE id = ?;                        -- Set FK afterward
 ~~~
 
-Nếu child được INSERT với `order_id = NULL` trong khi schema có `order_id NOT NULL`, database có thể từ chối INSERT **trước khi** provider kịp UPDATE FK.
+If the child is inserted with `order_id = NULL` while the schema defines `order_id NOT NULL`, the database can reject the `INSERT` **before** the provider issues the FK `UPDATE`.
 
-Không thể khẳng định mọi provider sẽ phát sinh chính xác chuỗi SQL trên; hành vi tùy ORM, kiểu ID, mapping, cascade và phiên bản. Nhưng đây là tình huống quan trọng khi **đánh giá thứ tự cập nhật**: việc nhìn thấy một collection trong Java không bảo đảm provider sẽ chèn ngay child với FK hợp lệ.
+We cannot claim every provider emits that exact SQL sequence; behavior varies by ORM, ID strategy, mapping, cascade, and version. Still, it is a critical scenario when **evaluating update ordering**: seeing a collection in Java does not guarantee the provider inserts children immediately with a valid FK.
 
-| Tiêu chí | Hai chiều `@ManyToOne` + `mappedBy` | Một chiều `@OneToMany @JoinColumn` |
+| Criterion | Bidirectional `@ManyToOne` + `mappedBy` | Unidirectional `@OneToMany @JoinColumn` |
 | --- | --- | --- |
-| Phía quản lý FK | Field `child.parent` | Collection `parent.children` |
-| Có reference từ child tới parent? | Có | Không |
-| Có thể gán FK khi INSERT child? | Mapping owning side có thông tin parent trực tiếp | Tùy provider/cách thực thi, có thể cần UPDATE |
-| Rủi ro với FK `NOT NULL` | Chủ yếu khi code không gán parent hoặc cascade sai | Có thể gặp INSERT rồi UPDATE FK theo provider |
-| Phù hợp | Mô hình có mối liên hệ hai chiều rõ, FK bắt buộc | Khi không muốn child tham chiếu parent trong object model và đã đánh giá SQL |
+| Side managing FK | Field `child.parent` | Collection `parent.children` |
+| Reference from child to parent? | Yes | No |
+| Can set FK when inserting child? | Owning-side mapping has direct parent info | Provider/execution dependent; may require `UPDATE` |
+| Risk with `NOT NULL` FK | Mainly if code leaves parent unset or bad cascade | May hit `INSERT` then `UPDATE` FK depending on provider |
+| Best suited for | Models with clear bidirectional link and mandatory FK | When child shouldn't reference parent in object model and SQL is verified |
 
-Trong hệ thống có FK bắt buộc và cần kiểm soát hành vi INSERT, ánh xạ **`@ManyToOne` phía child + `@OneToMany(mappedBy)` phía parent** thường thể hiện cấu trúc relational rõ hơn.
+In systems with mandatory FKs needing tight control over `INSERT` behavior, mapping **`@ManyToOne` on child + `@OneToMany(mappedBy)` on parent** usually expresses the relational structure more cleanly.
 
-### 7.1. Một chiều không khai báo @JoinColumn
+### 7.1. Unidirectional Without `@JoinColumn`
 
-Nếu chỉ viết:
+If you write only:
 
 ~~~java
 @OneToMany
 private List<OrderLine> lines;
 ~~~
 
-JPA có thể sử dụng **join table** theo quy tắc mapping mặc định:
+JPA may use a **join table** per default mapping rules:
 
 ~~~text
 purchase_orders      purchase_order_lines       order_lines
       id ---------> order_id | line_id <--------- id
 ~~~
 
-Khi đó, quan hệ được biểu diễn bởi các hàng trong join table, không phải cột `order_lines.order_id` của ví dụ đầu bài. Thứ tự thao tác có thể gồm INSERT vào parent, INSERT vào child và **INSERT vào join table**. Ràng buộc FK nằm ở bảng liên kết; cách xóa/reorder cũng khác.
+Here, the relationship is represented by rows in the join table, not the `order_lines.order_id` column from earlier. The operation sequence may include inserting into parent, inserting into child, and **inserting into the join table**. FK constraints sit on the link table; deletion and reordering behave differently too.
 
-Cần biết **mapping thực tế có FK ở bảng child hay join table** trước khi suy ra SQL và vị trí constraint cần xử lý.
+Know whether **the actual mapping uses an FK in the child table or a join table** before deducing SQL and where constraints must be handled.
 
-## 8. @OrderBy và @OrderColumn ảnh hưởng thứ tự UPDATE khác nhau
+## 8. `@OrderBy` and `@OrderColumn` Affect `UPDATE` Order Differently
 
-Tên “thứ tự” trong JPA có ít nhất hai nghĩa:
+The word "order" in JPA has at least two meanings:
 
-1. **Thứ tự các câu SQL chạy khi flush**: do dependency, provider và ràng buộc DB ảnh hưởng.
-2. **Thứ tự phần tử trong collection**: do `@OrderBy` hoặc `@OrderColumn` quy định.
+1. **Order of SQL statements executed on flush**: governed by dependencies, provider, and DB constraints.
+2. **Order of elements in a collection**: governed by `@OrderBy` or `@OrderColumn`.
 
-Hai nghĩa này không đồng nhất.
+These two meanings are not the same.
 
-### 8.1. @OrderBy: sắp kết quả truy vấn
+### 8.1. `@OrderBy`: Sorting Query Results
 
 ~~~java
 @OneToMany(mappedBy = "order")
@@ -601,9 +601,9 @@ Hai nghĩa này không đồng nhất.
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-`@OrderBy` yêu cầu thứ tự khi truy xuất collection theo thuộc tính của entity. Nó **không tự thêm cột vị trí** để ghi lại thứ tự phần tử theo thao tác kéo thả ở UI.
+`@OrderBy` requests ordering when fetching the collection by an entity attribute. It **does not add a position column** to record user drag-and-drop order.
 
-### 8.2. @OrderColumn: lưu thứ tự thành dữ liệu
+### 8.2. `@OrderColumn`: Persisting Order as Data
 
 ~~~java
 @OneToMany(mappedBy = "order")
@@ -611,7 +611,7 @@ private List<OrderLine> lines = new ArrayList<>();
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Với `@OrderColumn`, hệ thống có thể lưu một chỉ số vị trí trong bảng child:
+With `@OrderColumn`, the system can persist a positional index in the child table:
 
 ~~~text
 id   order_id   position_index   sku
@@ -620,27 +620,27 @@ id   order_id   position_index   sku
 503     1001          2          BAG-03
 ~~~
 
-Khi chèn hoặc xóa một phần tử ở giữa `List`, provider có thể cần cập nhật vị trí của **nhiều dòng khác**, ví dụ:
+When inserting or removing an element in the middle of the `List`, the provider may need to update positions of **multiple other rows**, such as:
 
 ~~~sql
 UPDATE order_lines SET position_index = 1 WHERE id = 503;
 UPDATE order_lines SET position_index = 2 WHERE id = 502;
 ~~~
 
-Các câu trên chỉ minh họa việc thay đổi chỉ số, không đại diện cho thứ tự SQL cố định của Hibernate hay provider bất kỳ.
+These statements illustrate index shifting, not a fixed SQL sequence guaranteed by Hibernate or any provider.
 
-Nếu áp dụng constraint `UNIQUE(order_id, position_index)`, các bước đổi vị trí có thể **tạm trùng chỉ số**, ngay cả khi trạng thái cuối cùng là một hoán vị hợp lệ. Provider có thể sử dụng chiến lược cập nhật khác nhau, nhưng application vẫn cần cân nhắc ràng buộc:
+If a `UNIQUE(order_id, position_index)` constraint is present, intermediate position updates can **temporarily collide**, even when the final state is a valid permutation. Providers may use different update strategies, yet the application must consider constraints:
 
-- Khi swap hai vị trí, liệu DB kiểm tra unique ngay ở từng UPDATE?
-- Có cần đặt giá trị vị trí tạm, chia bước flush hoặc dùng ràng buộc deferrable khi DB hỗ trợ?
-- Khi nhiều người sửa thứ tự đồng thời, có cần `@Version` hoặc cơ chế khóa phù hợp?
-- Có nên dùng một trường `sortOrder` do nghiệp vụ quản lý thay cho `@OrderColumn`?
+- When swapping two positions, does the DB check uniqueness on every single `UPDATE`?
+- Do we need temporary placeholder indices, phased flushes, or deferrable constraints where supported?
+- When multiple users reorder concurrently, is `@Version` or locking needed?
+- Should a domain-managed `sortOrder` field be used instead of `@OrderColumn`?
 
-**`@OrderColumn` có thể làm số lượng UPDATE tăng mạnh khi reorder.** Không chọn annotation này chỉ vì muốn danh sách hiển thị theo một tiêu chí cố định; `@OrderBy` thường đủ nếu không cần lưu thứ tự vị trí riêng.
+**`@OrderColumn` can sharply multiply `UPDATE` statements on reorder.** Do not pick this annotation merely to display a list sorted by a fixed field; `@OrderBy` usually suffices if explicit positional storage is not needed.
 
-## 9. Sắp xếp và batching SQL của provider
+## 9. Provider SQL Ordering and Batching
 
-Một số provider có các tùy chọn tối ưu thứ tự INSERT/UPDATE hoặc JDBC batching. Ví dụ với Hibernate, các thuộc tính như:
+Some providers offer options to optimize `INSERT`/`UPDATE` ordering or JDBC batching. For example, in Hibernate, properties like:
 
 ~~~properties
 hibernate.order_inserts=true
@@ -648,17 +648,17 @@ hibernate.order_updates=true
 hibernate.jdbc.batch_size=30
 ~~~
 
-có thể giúp gom những thao tác tương tự để giảm số lần round-trip, tùy phiên bản Hibernate, dialect, chiến lược ID và mapping thực tế.
+can help group similar statements to cut round-trips, depending on Hibernate version, dialect, ID strategy, and actual mapping.
 
-Các tùy chọn này **không biến code gọi `persist()` thành SQL chạy đúng thứ tự mong muốn**, và không sửa được mapping FK sai.
+These options **do not turn `persist()` call order into arbitrary developer-chosen SQL order**, nor do they fix broken FK mappings.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Thứ tự nghiệp vụ**: thao tác nào được phép xảy ra theo luật domain, ví dụ không xóa đơn hàng trước khi xử lý các dòng tham chiếu.
-- **Thứ tự SQL của provider**: do action queue, dependency, flush và tối ưu hóa thực hiện.
-- **Thứ tự khóa/ràng buộc database**: khi nào DB cho phép INSERT/UPDATE/DELETE với FK, unique, NOT NULL.
+- **Business order**: which operations domain rules permit, e.g., not deleting an order before handling referencing lines.
+- **Provider SQL order**: determined by the action queue, dependencies, flushes, and optimizations.
+- **Database lock/constraint order**: when the DB allows `INSERT`/`UPDATE`/`DELETE` under FK, unique, and `NOT NULL` rules.
 
-Có thể dùng SQL logging trong môi trường phát triển để quan sát:
+You can use SQL logging in development to observe:
 
 ~~~text
 BEGIN
@@ -669,63 +669,63 @@ DELETE order_lines ...
 COMMIT
 ~~~
 
-Đây là sơ đồ quan sát, không phải khẳng định thứ tự thực tế. Để đánh giá chính xác, cần xem câu SQL provider phát ra, giá trị tham số và schema đang chạy; không dựa vào thứ tự các dòng code Java để kết luận.
+This is an observation sketch, not a promise of real ordering. To diagnose accurately, inspect the provider's actual SQL, bound parameters, and active schema, rather than guessing from Java line order.
 
-## 10. Quan hệ vòng và hai FK bắt buộc
+## 10. Circular Relationships and Two Mandatory FKs
 
-Một tình huống khó hơn là hai bảng tham chiếu bắt buộc lẫn nhau:
+A trickier case is two tables mandatorily referencing each other:
 
 ~~~text
 Table A: b_id NOT NULL -> B.id
 Table B: a_id NOT NULL -> A.id
 ~~~
 
-Khi cả hai bảng chưa có hàng nào, câu hỏi xuất hiện: phải INSERT A hay INSERT B trước? Với FK được kiểm tra ngay và cả hai cột đều NOT NULL, **không có thứ tự chèn đơn giản nào hợp lệ** nếu cả hai ID đều phải tham chiếu hàng đã tồn tại.
+When both tables are empty, a dilemma arises: insert A or insert B first? With immediately checked FKs and both columns `NOT NULL`, **no simple insertion order is valid** if both IDs must point to already existing rows.
 
-Đây không chỉ là vấn đề chọn lệnh `persist` đầu tiên. Có thể cần:
+This is not just choosing which `persist` comes first. It may require:
 
-1. **Thiết kế lại quan hệ**, ví dụ bỏ FK dư thừa, chỉ giữ một owning side thực sự cần thiết.
-2. **Cho phép một liên kết tạm null** trong lúc tạo dữ liệu, rồi UPDATE khi cả hai hàng đã tồn tại (nếu nghiệp vụ cho phép).
-3. **Dùng ràng buộc FK deferrable** trên DB hỗ trợ, kết hợp giá trị khóa đã biết và quy trình transaction được kiểm soát.
-4. **Tách quy trình tạo dữ liệu** thành những trạng thái nghiệp vụ hợp lệ.
+1. **Redesigning the relationship**, e.g., dropping a redundant FK and keeping only one truly needed owning side.
+2. **Allowing one link to be temporarily null** during creation, then updating once both rows exist (if business rules permit).
+3. **Using deferrable FK constraints** on DBs that support them, combined with pre-known keys and controlled transaction workflows.
+4. **Splitting the creation workflow** into valid intermediate business states.
 
-Đặc biệt, việc đặt `cascade = ALL` ở cả hai chiều không tự giải quyết một chu trình phụ thuộc SQL không thể thỏa về mặt ràng buộc.
+In particular, putting `cascade = ALL` on both directions does not resolve a SQL dependency cycle that is unsatisfiable under immediate constraints.
 
-## 11. Gỡ liên kết khác với xóa child
+## 11. Unlinking vs. Deleting Children
 
-Xét hai mô hình:
+Consider two models:
 
-**A. Child phụ thuộc parent**, ví dụ dòng đơn hàng:
+**A. Dependent child**, such as order lines:
 
 ~~~java
 @OneToMany(mappedBy = "order", orphanRemoval = true)
 private List<OrderLine> lines;
 ~~~
 
-Khi bỏ một dòng khỏi collection, ý định là **xóa dòng**. Không có trạng thái nghiệp vụ “dòng hàng tồn tại nhưng không thuộc đơn hàng” vì FK `NOT NULL`.
+When removing a line from the collection, the intent is **deleting the line**. There is no business state "order line existing without an order" because the FK is `NOT NULL`.
 
-**B. Child độc lập có thể đổi owner**, ví dụ nhân viên chuyển phòng ban:
+**B. Independent child able to switch owners**, such as employees transferring departments:
 
 ~~~java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ~~~
 
-Khi employee chuyển từ phòng ban A sang B, ý định là **UPDATE FK** chứ không xóa employee. Với `department_id NOT NULL`, chỉ “gỡ khỏi A” mà không gắn vào B sẽ tạo trạng thái không hợp lệ.
+When an employee transfers from department A to B, the intent is **`UPDATE` FK**, not deleting the employee. With `department_id NOT NULL`, merely "removing from A" without attaching to B creates an invalid state.
 
-| Nghiệp vụ | Mapping nên cân nhắc | Thao tác SQL logic |
+| Business Case | Mapping to Consider | Logical SQL Operation |
 | --- | --- | --- |
-| Bỏ dòng hàng khỏi đơn | `orphanRemoval = true` nếu child thuộc vòng đời parent | DELETE child |
-| Chuyển nhân viên sang phòng khác | Không orphanRemoval; cập nhật owning side | UPDATE child.department_id |
-| Xóa đơn và toàn bộ dòng hàng | Cascade REMOVE hoặc xóa child có kiểm soát | DELETE child trước parent, hoặc DB cascade |
-| Xóa đơn nhưng giữ dòng không có parent | Chỉ phù hợp nếu schema và domain cho phép nullable FK | UPDATE child.order_id = NULL rồi DELETE parent |
-| Di chuyển child có PK chứa parent ID | Cần thiết kế lại identity/procedure | Thường không phải UPDATE FK đơn giản |
+| Remove line from order | `orphanRemoval = true` if child belongs to parent lifecycle | `DELETE` child |
+| Transfer employee to another department | No `orphanRemoval`; update owning side | `UPDATE child.department_id` |
+| Delete order and all lines | Remove cascade or controlled child deletion | `DELETE` children before parent, or DB cascade |
+| Delete order while keeping parentless lines | Valid only if schema and domain allow nullable FK | `UPDATE child.order_id = NULL` then `DELETE` parent |
+| Move child whose PK contains parent ID | Redesign identity/procedure | Usually not a simple FK `UPDATE` |
 
-Nhìn vào **vòng đời thực sự của child** trước khi chọn cascade và nullable. Chỉ sửa mapping để hết lỗi constraint mà không xác định đúng nghiệp vụ sẽ tạo ra nhiều lỗi khó hơn sau này.
+Look at the **child's real lifecycle** before choosing cascade and nullability. Tweaking mappings just to silence constraint errors without modeling the business properly creates harder bugs later.
 
-## 12. Bulk JPQL UPDATE/DELETE và trạng thái persistence context
+## 12. Bulk JPQL `UPDATE`/`DELETE` and Persistence Context State
 
-JPA hỗ trợ bulk operations, ví dụ:
+JPA supports bulk operations, such as:
 
 ~~~java
 int deleted = em.createQuery(
@@ -737,16 +737,16 @@ int deleted = em.createQuery(
  .executeUpdate();
 ~~~
 
-Bulk JPQL tác động trực tiếp tới dữ liệu tương ứng và **không vận hành giống cách gọi `remove()` trên từng managed entity**. Chúng có thể bỏ qua cascade entity, orphan removal và lifecycle callback theo cơ chế thao tác entity thông thường; managed instances đã được tải trước đó cũng có thể giữ trạng thái cũ trong persistence context.
+Bulk JPQL operates directly on the corresponding data and **does not behave like calling `remove()` on each managed entity**. It can bypass entity cascades, orphan removal, and lifecycle callbacks of normal entity operations; previously loaded managed instances may also retain stale state in the persistence context.
 
-Nếu sau bulk DELETE tiếp tục gọi `em.remove(parent)`, có thể cần `flush()`/`clear()` hoặc thay đổi thứ tự thao tác và ngữ cảnh để bảo đảm provider không giữ child stale trong bộ nhớ. Không xóa/clear bừa khi còn các thay đổi khác chưa flush, vì `clear()` detach toàn bộ entity và có thể làm mất những cập nhật đang chờ.
+If you subsequently call `em.remove(parent)` after a bulk `DELETE`, you may need `flush()`/`clear()` or adjusted operation ordering and context boundaries so the provider does not hold stale children in memory. Do not `clear()` recklessly while other unflushed changes exist, since `clear()` detaches all entities and can discard pending updates.
 
-Một ví dụ transaction có kiểm soát:
+A controlled transaction example:
 
 ~~~java
 em.getTransaction().begin();
 
-// Không giữ trước đó một graph OrderLine đang managed.
+// No OrderLine graph is held managed beforehand.
 em.createQuery(
     "DELETE FROM OrderLine l WHERE l.order.id = :orderId"
 ).setParameter("orderId", 1001L)
@@ -762,11 +762,11 @@ if (parent != null) {
 em.getTransaction().commit();
 ~~~
 
-Kịch bản trên phù hợp để minh họa **bulk delete child trước parent** khi không có child đang managed từ trước. Nếu provider/lifecycle sử dụng collection đã nạp hoặc second-level cache, cần thiết kế và xác nhận cách phối hợp riêng; bulk operation không phải giải pháp thay thế chung cho cascade và entity lifecycle.
+This scenario illustrates **bulk-deleting children before parent** when no managed children were loaded beforehand. If the provider/lifecycle relies on loaded collections or second-level caches, design and verify coordination explicitly; bulk operations are not a general substitute for cascades and entity lifecycles.
 
-## 13. Concurrency: tại sao thứ tự đúng vẫn có thể gặp lỗi?
+## 13. Concurrency: Why Can Proper Ordering Still Fail?
 
-Giả sử T1 chuẩn bị xóa đơn hàng, trong khi T2 đang thêm một `OrderLine` cho cùng đơn:
+Suppose T1 prepares to delete an order while T2 inserts a new `OrderLine` for the same order:
 
 ~~~text
 T1                                  T2
@@ -777,141 +777,141 @@ DELETE purchase_orders              COMMIT?
 COMMIT?
 ~~~
 
-Thứ tự hợp lệ trong một transaction **không tự ngăn transaction khác chèn thêm child** vào giữa các bước. Database có thể khóa, đợi hoặc báo lỗi FK/serialization tùy isolation level và thứ tự transaction; application cần xử lý tình huống cạnh tranh hợp lý.
+Valid ordering within a single transaction **does not stop another transaction from inserting a new child** between steps. The database may lock, block, or throw FK/serialization errors depending on isolation level and transaction interleaving; the application must handle concurrency appropriately.
 
-Các lựa chọn tùy bài toán:
+Options depending on the problem:
 
-- Thực hiện thay đổi trạng thái đơn hàng trong transaction và ngăn thao tác thêm dòng sau khi đơn bị hủy.
-- Dùng optimistic locking với `@Version` để phát hiện cập nhật cạnh tranh trên entity phù hợp; lưu ý thay đổi tập child không phải lúc nào cũng tự tăng version parent trong mọi mapping/provider.
-- Khi cần đồng bộ chặt, cân nhắc pessimistic lock theo đặc điểm DB và mức cô lập transaction.
-- Dựa vào FK, CHECK, UNIQUE và các ràng buộc database như tuyến phòng vệ cuối.
-- Xử lý ngoại lệ transaction bằng rollback, thông báo nghiệp vụ và retry có kiểm soát nếu thao tác thực sự an toàn để thử lại.
+- Transition order status within a transaction and block adding lines once cancelled.
+- Use optimistic locking with `@Version` to detect concurrent updates on appropriate entities; note that modifying child sets does not always increment the parent's version across all mappings/providers.
+- When strict synchronization is needed, consider pessimistic locking suited to DB characteristics and isolation level.
+- Rely on FK, `CHECK`, `UNIQUE`, and database constraints as the last line of defense.
+- Handle transaction exceptions via rollback, clear business errors, and controlled retries when the operation is genuinely safe to retry.
 
-Không nên “giải quyết” lỗi khóa ngoại bằng cách tắt constraint trong production. Khóa ngoại đang cung cấp bảo vệ mà object model không thể thay thế khi có nhiều transaction và nhiều ứng dụng cùng truy cập database.
+Do not "solve" foreign key errors by disabling constraints in production. Foreign keys provide protection that the object model cannot replace when multiple transactions and applications access the database concurrently.
 
-## 14. Quan sát thứ tự SQL khi điều tra lỗi thực tế
+## 14. Inspecting SQL Order When Investigating Real Failures
 
-Một quy trình phân tích thủ công có thể bắt đầu từ **schema**, sau đó tới **mapping**, cuối cùng mới xem các lệnh SQL:
+A manual troubleshooting flow can start from the **schema**, move to **mapping**, and finally inspect SQL statements:
 
-| Cần kiểm tra | Câu hỏi |
+| What to Check | Question |
 | --- | --- |
-| `FOREIGN KEY` | Cột nào tham chiếu bảng nào? Có `ON DELETE CASCADE`/`SET NULL` không? |
-| `NOT NULL` | FK có được phép null ở bất cứ bước trung gian nào không? |
-| `UNIQUE` | Có ràng buộc cặp `(parent_id, position)` hoặc thứ tự khác không? |
-| Owning side | `@ManyToOne` nào ghi cột FK? Hay collection `@OneToMany @JoinColumn` sở hữu FK? |
-| Cascade | Có truyền `PERSIST`/`REMOVE` theo vòng đời nghiệp vụ không? |
-| Orphan removal | Gỡ child khỏi collection có được hiểu là DELETE không? |
-| ID generation | Parent ID có ngay hay phải INSERT để lấy ID? |
-| Flush point | Lỗi xảy ra ở `persist`, `flush`, truy vấn hay `commit`? |
-| Provider | Có batching, ordering, bytecode enhancement, API riêng ảnh hưởng hành vi không? |
-| Concurrency | Có giao dịch khác đồng thời thêm/xóa/chuyển child không? |
+| `FOREIGN KEY` | Which column references which table? Is `ON DELETE CASCADE`/`SET NULL` configured? |
+| `NOT NULL` | Can the FK be null at any intermediate step? |
+| `UNIQUE` | Is there a `(parent_id, position)` or other ordering constraint? |
+| Owning side | Which `@ManyToOne` writes the FK column? Or does `@OneToMany @JoinColumn` own it? |
+| Cascade | Does `PERSIST`/`REMOVE` propagate per business lifecycle? |
+| Orphan removal | Is removing a child from the collection treated as `DELETE`? |
+| ID generation | Is the parent ID known upfront or must an `INSERT` run to obtain it? |
+| Flush point | Did the failure happen at `persist`, `flush`, a query, or `commit`? |
+| Provider | Do batching, ordering, bytecode enhancement, or provider APIs affect behavior? |
+| Concurrency | Is another transaction concurrently adding/deleting/moving children? |
 
-Ví dụ thấy SQL:
+For example, seeing SQL:
 
 ~~~text
 INSERT INTO order_lines (id, order_id, ...) VALUES (..., NULL, ...)
 ERROR: order_id violates NOT NULL
 ~~~
 
-Điều cần tìm là **vì sao phía sở hữu FK chưa có parent** hoặc mapping buộc provider thực hiện insert rồi update; không phải chỉ đổi thứ tự hai dòng `persist` trong source code.
+What to look for is **why the FK-owning side lacked a parent** or why the mapping forced the provider to insert then update—not just swapping two `persist` lines in source code.
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~text
 DELETE FROM purchase_orders WHERE id = 1001
 ERROR: foreign key violation on order_lines.order_id
 ~~~
 
-Điều cần xem là **child đã được xóa chưa**, có cascade remove/orphan removal đúng mục đích không và database có chính sách xóa phù hợp hay không.
+What to check is **whether children were deleted**, whether remove cascade/orphan removal is properly configured, and whether the database has a matching deletion policy.
 
-Ví dụ thứ ba:
+Third example:
 
 ~~~text
 UPDATE order_lines SET position_index = 1 WHERE id = 503
 ERROR: duplicate key for (order_id, position_index)
 ~~~
 
-Ở đây nguyên nhân là **UNIQUE trong quá trình reorder**; đánh giá `@OrderColumn` và từng giai đoạn cập nhật thay vì chỉ nhìn FK.
+Here the cause is **`UNIQUE` during reordering**; evaluate `@OrderColumn` and update phases rather than looking only at FKs.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercises
 
-### Bài 1. Persist hai entity mới nhưng chưa gán owning side
+### Exercise 1. Persisting Two New Entities Without Setting the Owning Side
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder();
 OrderLine line = new OrderLine("PEN-01", 3);
 
-// Chỉ thêm vào collection, không set line.order.
+// Only adds to collection, never sets line.order.
 order.getInternalLines().add(line);
 
 em.persist(order);
 ~~~
 
-**Hỏi:** Nếu `order_id NOT NULL`, rủi ro chính là gì?
+**Question:** If `order_id` is `NOT NULL`, what is the primary risk?
 
-**Giải thích:** Nếu owning side `line.order` vẫn null, provider không có association hợp lệ để ghi `order_id`. Có thể gặp lỗi mapping/lifecycle hoặc vi phạm `NOT NULL`. Dùng helper thống nhất hai phía, ví dụ `order.addLine(line)`, và cascade persist theo mô hình.
+**Explanation:** If the owning side `line.order` remains null, the provider has no valid association to populate `order_id`. It may throw a mapping/lifecycle error or violate `NOT NULL`. Use a helper synchronizing both sides, such as `order.addLine(line)`, along with model-appropriate persist cascade.
 
-Đoạn `getInternalLines()` chỉ biểu diễn hành vi thêm trực tiếp vào collection để minh họa lỗi; class `PurchaseOrder` chính ở mục 2 không cung cấp API này nhằm tránh thao tác không nhất quán.
+`getInternalLines()` merely depicts direct collection insertion to illustrate the bug; the main `PurchaseOrder` class in Section 2 intentionally omits this API to prevent inconsistent mutations.
 
-### Bài 2. Xóa parent khi còn child
+### Exercise 2. Deleting a Parent While Children Remain
 
-Schema: `order_lines.order_id NOT NULL` có FK tới `purchase_orders.id`, không có `ON DELETE CASCADE`. Code gọi `em.remove(order)` nhưng mapping không cascade REMOVE và không xóa child.
+Schema: `order_lines.order_id NOT NULL` has an FK to `purchase_orders.id`, without `ON DELETE CASCADE`. Code calls `em.remove(order)` while mapping lacks `REMOVE` cascade and children are not deleted.
 
-**Hỏi:** Điều gì có thể xảy ra?
+**Question:** What can happen?
 
-**Giải thích:** Database từ chối DELETE parent vì vẫn còn child tham chiếu. Cần xóa child trước, hoặc cấu hình cascade remove đúng với vòng đời dữ liệu, hoặc chính sách cascade ở database nếu đó là thiết kế được lựa chọn.
+**Explanation:** The database rejects `DELETE` on the parent because referencing children still exist. You must delete children first, configure `REMOVE` cascade aligned with data lifecycle, or use a database cascade policy if chosen by design.
 
-### Bài 3. Chuyển nhân viên giữa hai phòng ban
+### Exercise 3. Transferring an Employee Between Two Departments
 
-`Employee.department_id NOT NULL`; Employee là entity độc lập, không dùng orphan removal.
+`Employee.department_id NOT NULL`; Employee is an independent entity without orphan removal.
 
-**Hỏi:** Nên xóa rồi insert Employee hay update FK?
+**Question:** Should you delete and re-insert Employee, or update the FK?
 
-**Giải thích:** Thông thường cập nhật owning side `employee.department = newDepartment` trong transaction để provider tạo `UPDATE employees SET department_id = ...`. Đồng bộ collection của hai Department để object graph nhất quán, tránh giai đoạn ghi FK null.
+**Explanation:** Normally update the owning side `employee.department = newDepartment` inside a transaction so the provider emits `UPDATE employees SET department_id = ...`. Sync both Departments' collections for a consistent object graph, avoiding any step writing a null FK.
 
-### Bài 4. Chèn giữa danh sách có @OrderColumn
+### Exercise 4. Inserting Mid-List with `@OrderColumn`
 
-Danh sách có vị trí `0, 1, 2`. Người dùng chèn phần tử mới vào index 1 và database có `UNIQUE(order_id, position_index)`.
+A list has positions `0, 1, 2`. A user inserts a new item at index 1 and the database has `UNIQUE(order_id, position_index)`.
 
-**Hỏi:** Vì sao có thể cần nhiều UPDATE và có thể gặp lỗi unique?
+**Question:** Why might multiple `UPDATE`s be needed and why can a unique error occur?
 
-**Giải thích:** Cần dời các phần tử cũ để nhường vị trí. Trong quá trình cập nhật, các dòng có thể tạm thời cùng `position_index`; unique constraint kiểm tra trước khi toàn bộ hoán vị hoàn tất. Cần cân nhắc cơ chế reorder và ràng buộc tương ứng.
+**Explanation:** Existing elements must shift to make room. During updates, rows can temporarily share the same `position_index`; the unique constraint checks before the full permutation finishes. Evaluate reordering strategies and corresponding constraints.
 
-### Bài 5. Có @OneToMany nhưng không có @ManyToOne
+### Exercise 5. Having `@OneToMany` Without `@ManyToOne`
 
-Parent dùng `@OneToMany @JoinColumn(name="order_id")`, child không có field parent.
+Parent uses `@OneToMany @JoinColumn(name="order_id")`; child has no parent field.
 
-**Hỏi:** Có thể kết luận một câu INSERT child luôn chứa `order_id` không?
+**Question:** Can you assume a child `INSERT` always includes `order_id`?
 
-**Giải thích:** Không. Một số provider có thể INSERT child trước rồi UPDATE FK qua collection mapping; điều này dễ xung đột với FK NOT NULL. Phải quan sát SQL thực tế và cân nhắc mapping owning side ở child nếu cần.
+**Explanation:** No. Some providers may `INSERT` the child first and then `UPDATE` the FK via the collection mapping; this easily conflicts with a `NOT NULL` FK. Inspect actual SQL and consider mapping the owning side on the child if needed.
 
-### Bài 6. Lỗi chỉ xuất hiện ở commit
+### Exercise 6. Error Only Appears on Commit
 
-Transaction đã gọi `em.flush()` nhưng không gặp lỗi FK; `commit()` báo vi phạm khóa ngoại.
+A transaction called `em.flush()` with no FK error; `commit()` reported a foreign key violation.
 
-**Hỏi:** Có phải chắc chắn JPA không flush gì không?
+**Question:** Can we conclude JPA flushed nothing?
 
-**Giải thích:** Không thể kết luận. Nếu FK là constraint **deferrable** và được trì hoãn tới commit, SQL ở flush vẫn có thể đã chạy. Cần xem cấu hình ràng buộc của DB và log transaction.
+**Explanation:** No. If the FK is a **deferrable** constraint deferred until commit, flush SQL may still have executed. Check DB constraint settings and transaction logs.
 
-### Bài 7. Dùng cascade REMOVE và ON DELETE CASCADE cùng lúc
+### Exercise 7. Using Both `REMOVE` Cascade and `ON DELETE CASCADE`
 
-Hệ thống có `CascadeType.REMOVE` trong JPA và FK `ON DELETE CASCADE` trong DB.
+A system has `CascadeType.REMOVE` in JPA and `ON DELETE CASCADE` FK in the DB.
 
-**Hỏi:** Có nên mặc định DB cascade sẽ gọi `@PreRemove` trên từng child?
+**Question:** Should you assume DB cascade calls `@PreRemove` on every child?
 
-**Giải thích:** Không. DB cascade thực thi ở database; lifecycle callback của JPA phụ thuộc thao tác remove được provider quản lý. Cần hiểu rõ ai thực hiện việc xóa và hiệu ứng với managed context/caches.
+**Explanation:** No. DB cascade executes inside the database; JPA lifecycle callbacks depend on provider-managed remove operations. Understand who executes the delete and how it affects managed contexts and caches.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Quan hệ **1–N ở Java** được lưu bằng **FK ở bảng child** hoặc join table, tùy mapping.
-- Trong mapping hai chiều phổ biến, **`@ManyToOne` ở child sở hữu FK**, còn `@OneToMany(mappedBy)` là phía inverse.
-- **Thứ tự gọi các lệnh JPA không bảo đảm trùng thứ tự SQL** vì provider có cơ chế flush, action queue, sinh ID và batching.
-- Khi FK được kiểm tra ngay, **parent phải tồn tại trước child tham chiếu**; khi xóa parent, phải xử lý child đang tham chiếu hoặc có chính sách xóa phù hợp.
-- **`CascadeType.REMOVE`, `orphanRemoval` và `ON DELETE CASCADE`** có vai trò, thời điểm và chủ thể thực thi khác nhau.
-- Với child có **FK NOT NULL**, tháo association mà không xóa hoặc chuyển sang parent hợp lệ sẽ tạo dữ liệu không hợp lệ.
-- **`@OneToMany @JoinColumn` một chiều** có thể dẫn đến INSERT rồi UPDATE FK ở một số provider, cần cân nhắc khi FK NOT NULL.
-- **`@OrderColumn`** quản lý vị trí phần tử, có thể gây thêm UPDATE và va chạm UNIQUE; nó không phải quy tắc thứ tự SQL action.
-- **Flush không phải commit**; một số constraint được kiểm tra tại SQL statement, một số có thể được hoãn tới commit tùy database.
-- Muốn phân tích đúng một lỗi, cần xem đồng thời **schema constraint, owning side, lifecycle/cascade, điểm flush và SQL thực tế**.
+- A **1–N relationship in Java** is persisted via an **FK in the child table** or a join table, depending on mapping.
+- In common bidirectional mappings, **`@ManyToOne` on the child owns the FK**, while `@OneToMany(mappedBy)` is the inverse side.
+- **JPA method call order does not guarantee matching SQL order** because providers use flushes, action queues, ID generation, and batching.
+- When FKs are checked immediately, **the parent must exist before referencing children**; when deleting a parent, referencing children must be handled or covered by an appropriate deletion policy.
+- **`CascadeType.REMOVE`, `orphanRemoval`, and `ON DELETE CASCADE`** differ in role, timing, and executor.
+- For children with a **`NOT NULL` FK**, removing an association without deleting or transferring to a valid parent produces invalid data.
+- **Unidirectional `@OneToMany @JoinColumn`** can lead to `INSERT` followed by FK `UPDATE` on some providers, requiring care with `NOT NULL` FKs.
+- **`@OrderColumn`** manages element positions, potentially adding `UPDATE`s and `UNIQUE` collisions; it is not an SQL action ordering rule.
+- **Flush is not commit**; some constraints check at SQL statement execution, while others may defer until commit depending on the database.
+- Properly diagnosing a bug requires examining **schema constraints, owning side, lifecycle/cascade, flush points, and real SQL** together.
 
-Cách đặt câu hỏi hữu ích nhất là: **“Khi dòng SQL này chạy, parent đã tồn tại chưa, FK có giá trị hợp lệ chưa và child có đang được xử lý đúng vòng đời hay không?”** Từ đó mới lựa chọn mapping, transaction boundary và thao tác dữ liệu phù hợp, thay vì dựa vào thứ tự các dòng Java để suy ra an toàn ràng buộc.
+The most useful question to ask is: **"When this SQL statement runs, does the parent already exist, does the FK hold a valid value, and is the child following the right lifecycle?"** Choose mappings, transaction boundaries, and data operations from that answer, rather than inferring constraint safety from Java line order.

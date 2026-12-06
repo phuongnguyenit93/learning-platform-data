@@ -1,112 +1,112 @@
-# Xử lý replay, retry và tác vụ bị gián đoạn theo nguyên tắc an toàn
+# Safely Handling Replays, Retries, and Interrupted Tasks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **replay**, **retry**, **redrive**, **resume** và **compensation**; chọn đúng thao tác theo trạng thái công việc và side effect đã xảy ra.
-- Giải thích delivery semantics at-most-once, at-least-once và giới hạn của exactly-once; thiết kế xử lý logical operation có thể nhận message nhiều lần nhưng không tạo tác động nghiệp vụ trùng.
-- Lập **replay manifest** có phạm vi cố định, snapshot, danh sách loại trừ, dry-run, giới hạn tốc độ, phê duyệt và audit; tránh replay hàng loạt từ một truy vấn động.
-- Khôi phục tác vụ bị gián đoạn bằng checkpoint, lease, fencing token và kiểm tra trạng thái durable; không tiếp tục từ checkpoint cũ khi worker cũ còn có thể ghi dữ liệu.
-- Phân loại lỗi retryable/permanent/unknown, dùng retry budget, backoff, jitter, deadline và circuit breaker để ngăn retry storm.
-- Xử lý timeout sau side effect bằng idempotency key, operation ledger và reconciliation; phân biệt “không có response” với “chưa thực hiện”.
-- Bảo vệ ordering, schema compatibility, DLQ, poison message, Saga và compensation khi redrive.
-- Điều phối replay/retry trong **Incident Command**, ghi nhận bằng chứng, xác nhận kết quả và cải tiến runbook/postmortem cho **DEVOPS_INCIDENT_MANAGEMENT**.
+- Distinguish **replay**, **retry**, **redrive**, **resume**, and **compensation**; choose the right action based on task state and already-applied side effects.
+- Explain at-most-once, at-least-once, and the limits of exactly-once delivery semantics; design logical-operation handlers that absorb duplicate deliveries without duplicating business effects.
+- Build a **replay manifest** with fixed scope, snapshots, exclusion lists, dry-runs, rate caps, approvals, and audits; avoid bulk replays driven by live dynamic queries.
+- Resume interrupted tasks using checkpoints, leases, fencing tokens, and durable state verification; prevent stale workers from writing after losing ownership.
+- Classify retryable, permanent, and unknown errors, applying retry budgets, backoff, jitter, deadlines, and circuit breakers to prevent retry storms.
+- Handle timeouts after side effects using idempotency keys, operation ledgers, and reconciliation; distinguish "no response" from "not executed."
+- Protect ordering, schema compatibility, DLQs, poison messages, Sagas, and compensations during redrives.
+- Coordinate replays/retries in **Incident Command**, log evidence, verify results, and improve runbooks/postmortems for **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao replay và retry có thể làm incident nặng hơn?
+## 1. Why Can Replays and Retries Worsen an Incident?
 
-Một hệ thống thanh toán gửi lệnh thu tiền tới provider. Worker gọi provider thành công nhưng bị timeout trước khi ghi ACK về broker. Message được giao lại. Nếu worker tạo idempotency key mới cho lần thử thứ hai, provider có thể thu tiền lần nữa.
+A payment service sends a capture request to its provider. The worker succeeds at the provider, yet times out before ACKing the broker. The message redelivers. If the worker generates a fresh idempotency key on the second try, the provider may charge the customer twice.
 
-Một tình huống khác: tác vụ xuất dữ liệu xử lý 10.000 bản ghi rồi worker bị dừng ở bản ghi 7.500. Khi khởi động lại, nếu chạy lại từ đầu mà không có checkpoint/idempotency, 7.500 bản ghi đầu có thể được gửi, ghi hoặc thông báo nhiều lần. Nếu tiếp tục từ 7.501 trong khi checkpoint 7.500 chưa được commit bền vững, có thể bỏ sót hoặc ghi sai dữ liệu.
+Another scenario: an export job processes 10,000 records before its worker crashes at record 7,500. Restarting from the beginning without checkpoints/idempotency re-sends or duplicates the first 7,500 records. Resuming blindly from 7,501 when record 7,500's checkpoint never committed durably risks skipping or corrupting data.
 
-Các thao tác phục hồi thường gặp:
+Common recovery operations:
 
-- **Replay:** phát lại một tập event/message hoặc tái thực thi một logical operation đã có trước đó.
-- **Retry:** thử lại một operation thất bại hoặc chưa rõ kết quả sau khi phân loại lỗi.
-- **Redrive:** đưa message từ DLQ/quarantine trở lại luồng xử lý sau khi nguyên nhân được khắc phục và có phê duyệt.
-- **Resume:** tiếp tục một tác vụ dài từ checkpoint đã commit và được xác minh.
-- **Compensation:** thực hiện một hành động nghiệp vụ bù để xử lý side effect đã xảy ra; đây không phải replay ngược.
+- **Replay:** re-emitting a set of historical events/messages or re-executing prior logical operations.
+- **Retry:** re-attempting a failed or uncertain operation after classifying the error.
+- **Redrive:** moving messages from a DLQ/quarantine back into processing after fixing root causes and getting approval.
+- **Resume:** continuing a long-running task from a verified, durably committed checkpoint.
+- **Compensation:** executing a business-level offsetting action to undo or balance an existing side effect—not a reverse replay.
 
-Những thao tác này có thể tạo lại tác động lên database, payment provider, inventory, email, webhook hoặc quyền truy cập. Vì vậy, **message có thể được giao lại nhiều lần; side effect nghiệp vụ phải được kiểm soát bằng operation identity, idempotency và đối soát**.
+Each action can mutate databases, payment providers, inventory, emails, webhooks, or access rights. Therefore, **messages may be delivered multiple times; business side effects must be governed by operation identity, idempotency, and reconciliation**.
 
-Trong chương **Phục hồi dịch vụ**, mục tiêu không phải làm queue trống hoặc làm job chuyển sang trạng thái xanh. Mục tiêu là đưa mỗi logical operation tới một kết quả nghiệp vụ xác minh được, không bỏ sót, không nhân đôi, không phá thứ tự và không tạo tải vượt khả năng hệ thống.
+In the **Service Recovery** chapter, the goal is not emptying queues or turning job indicators green. The goal is driving every logical operation to a verifiable business outcome without omissions, duplications, ordering bugs, or system overload.
 
-> **Nguyên tắc:** Trước khi retry/replay, trả lời ba câu hỏi: operation nào đang được xử lý, side effect nào có thể đã xảy ra, và bằng chứng nào cho phép thử lại an toàn?
+> **Principle:** Before retrying or replaying, answer three questions: which operation is being processed, which side effects may already have occurred, and what evidence makes retrying safe?
 
-### 1.1. Replay không đồng nghĩa với retry
+### 1.1. Replay Is Not Synonymous with Retry
 
-| Thao tác | Điểm bắt đầu | Mục tiêu | Kiểm tra chính |
+| Action | Starting Point | Goal | Key Checks |
 | --- | --- | --- | --- |
-| **Retry** | Một operation thất bại/tạm lỗi/unknown | Thử lại có giới hạn | Loại lỗi, idempotency, deadline, retry budget |
-| **Replay** | Một tập event hoặc operation lịch sử | Tái xử lý theo scope đã duyệt | Manifest, ordering, duplicate, schema và side effect |
-| **Redrive** | Message đang ở DLQ/quarantine | Đưa message đã xử lý nguyên nhân về luồng chính | Poison root cause, owner, batch và audit |
-| **Resume** | Tác vụ dài có checkpoint | Tiếp tục từ tiến độ durable | Checkpoint, lease, fencing, input snapshot |
-| **Compensation** | Side effect đã xảy ra và cần bù | Đưa trạng thái nghiệp vụ về kết quả được chấp thuận | Business authorization, saga state, idempotency |
+| **Retry** | Failed / transient-error / unknown operation | Bounded re-attempt | Error class, idempotency, deadline, retry budget |
+| **Replay** | Historical set of events or operations | Scoped reprocessing | Manifest, ordering, duplicates, schema, side effects |
+| **Redrive** | Messages sitting in DLQ/quarantine | Return fixed items to main flow | Poison root cause, owner, batching, audit |
+| **Resume** | Long task with checkpoint | Continue from durable progress | Checkpoint, lease, fencing, input snapshot |
+| **Compensation** | Committed side effect needing offset | Move business state to approved resolution | Business authorization, saga state, idempotency |
 
-Ví dụ, webhook timeout có thể cần **reconciliation rồi retry**. Một projection bị sai do consumer bug có thể cần **replay event** vào projection mới. Một báo cáo lớn bị dừng có thể cần **resume từ checkpoint**. Một khoản thu đã hoàn tất nhưng đơn bị hủy có thể cần **refund/compensation**, không phải replay lệnh thu tiền.
+For example, webhook timeouts need **reconciliation then retry**. A corrupted projection from a consumer bug needs **event replay** into a fresh projection. A stalled large export needs **resume from checkpoint**. A captured payment on a canceled order needs a **refund/compensation**, not replaying the capture.
 
-### 1.2. Những kiểu “thành công giả”
+### 1.2. Patterns of "False Success"
 
-- Broker ACK thành công nhưng database transaction chưa commit.
-- Worker trả HTTP 200 cho handler nhưng downstream chưa xác nhận side effect.
-- Job biến mất khỏi queue vì chuyển sang DLQ.
-- Retry attempt trả success nhưng logical operation vẫn ở UNKNOWN.
-- Checkpoint tăng trước khi output được ghi bền vững.
-- Replay hoàn tất nhưng chạy sai tenant, sai version hoặc sai thứ tự.
-- Dashboard đếm attempts thay vì logical operations.
+- Broker ACK succeeded while the database transaction never committed.
+- Worker handler returned HTTP 200 before downstream confirmed the side effect.
+- Job vanished from the active queue because it moved to the DLQ.
+- A retry attempt returned success while the logical operation stayed UNKNOWN.
+- Checkpoint advanced before output committed durably.
+- Replay finished, yet ran against the wrong tenant, version, or order.
+- Dashboards counted raw attempts instead of logical operations.
 
-Không dùng một trạng thái kỹ thuật đơn lẻ thay cho business outcome. Mỗi loại operation cần định nghĩa **điểm commit**, trạng thái cuối và nguồn đối soát có thẩm quyền.
+Never rely on one technical status as a substitute for business outcome. Every operation class must define its **commit point**, final state, and authoritative reconciliation source.
 
-## 2. Delivery semantics và giới hạn của exactly-once
+## 2. Delivery Semantics and the Limits of Exactly-Once
 
-### 2.1. At-most-once
+### 2.1. At-Most-Once
 
-Message được xử lý tối đa một lần theo semantics của hệ thống. Nếu consumer crash sau khi message bị ACK nhưng trước khi side effect commit, operation có thể bị mất. Cách này giảm duplicate delivery nhưng cần chấp nhận hoặc xử lý rủi ro mất việc.
+Messages execute at most once under system semantics. If a consumer crashes after ACKing but before committing side effects, the operation is lost. This avoids duplicate deliveries at the cost of potential job loss.
 
-Phù hợp với một số telemetry/best-effort signals có thể bỏ qua; không mặc định phù hợp với payment, inventory, entitlement hoặc công việc cần bảo đảm.
+Suitable for droppable telemetry or best-effort signals; unsuitable by default for payments, inventory, entitlements, or guaranteed workflows.
 
-### 2.2. At-least-once
+### 2.2. At-Least-Once
 
-Message được giao lại cho tới khi được ACK hoặc đạt chính sách retry/DLQ. Điều này giảm khả năng mất message nhưng một logical operation có thể được giao nhiều lần.
+Messages redeliver until ACKed or moved per retry/DLQ policy. This prevents message loss, meaning one logical operation may arrive multiple times.
 
-Consumer phải:
-- Dùng stable logical operation ID.
-- Xác định idempotency key theo side effect.
-- Lưu trạng thái xử lý bền vững.
-- Xử lý timeout/duplicate delivery.
-- Đối soát khi không biết downstream đã commit hay chưa.
+Consumers must:
+- Use stable logical operation IDs.
+- Scope idempotency keys per side effect.
+- Persist durable processing states.
+- Handle timeouts and duplicate deliveries.
+- Reconcile whenever downstream commit status is uncertain.
 
-Đây là semantics phổ biến trong queue/event processing. **At-least-once delivery không tự đảm bảo exactly-once business effect.**
+This is the standard semantics of most queues and event streams. **At-least-once delivery does not guarantee exactly-once business effects.**
 
-### 2.3. Exactly-once: phải nói rõ phạm vi
+### 2.3. Exactly-Once: Always Specify Scope
 
-“Exactly once” có thể chỉ:
-- Một lần xử lý trong transaction của một broker.
-- Một lần ghi vào một database có transaction/idempotency.
-- Một lần cập nhật projection trong một consumer group.
-- Một lần side effect xuyên database, payment provider, email và webhook.
+"Exactly once" may mean only:
+- Once within a single broker transaction.
+- Once when writing to a single transactional/idempotent DB.
+- Once per consumer group updating a projection.
+- Once across databases, payment providers, emails, and webhooks combined.
 
-Phạm vi cuối cùng khó đảm bảo chỉ bằng broker. Nếu database commit nhưng response bị mất, consumer có thể không biết commit đã xảy ra. Nếu provider không hỗ trợ idempotency hoặc query theo operation reference, ứng dụng cần reconciliation hoặc manual review.
+That final cross-system scope cannot be guaranteed by a broker alone. If the DB commits and the response drops, the consumer cannot tell. If a provider lacks idempotency or lookup by operation reference, applications require reconciliation or manual review.
 
-Cách diễn đạt chính xác là **effectively-once trong phạm vi được xác định**: delivery có thể lặp, nhưng operation ledger, idempotency key, transaction boundary và reconciliation bảo đảm side effect không bị nhân đôi trong các điều kiện đã kiểm thử.
+More accurately, target **effectively-once within defined scope**: deliveries may repeat, yet operation ledgers, idempotency keys, transaction boundaries, and reconciliation prevent duplicate side effects under tested conditions.
 
-### 2.4. Phân biệt các identity
+### 2.4. Distinguishing Identities
 
-| Identity | Dùng để | Có nên thay đổi khi retry? |
+| Identity | Purpose | Should It Change on Retry? |
 | --- | --- | --- |
-| Event ID | Nhận diện event gốc | Không |
-| Logical operation ID | Nhận diện ý định nghiệp vụ | Không |
-| Idempotency key | Khử trùng một side effect trong scope | Không, nếu vẫn cùng operation/effect |
-| Attempt ID | Nhận diện một lần thực thi | Có, mỗi attempt khác nhau |
-| Replay run ID | Nhận diện một đợt replay | Có, mỗi đợt khác nhau |
-| Correlation/causation ID | Theo dõi quan hệ giữa event và action | Giữ liên kết tới operation gốc |
-| Compensation operation ID | Nhận diện hành động bù | Tạo riêng, liên kết operation gốc |
+| Event ID | Identifies original event | No |
+| Logical operation ID | Identifies business intent | No |
+| Idempotency key | Deduplicates one side effect in scope | No, for the same operation/effect |
+| Attempt ID | Identifies one execution attempt | Yes, unique per attempt |
+| Replay run ID | Identifies one replay execution batch | Yes, unique per batch |
+| Correlation / causation ID | Links events and actions | Retain link to original operation |
+| Compensation operation ID | Identifies offsetting action | Generated separately, linked to original |
 
-Không dùng Attempt ID làm idempotency key; làm vậy mỗi lần retry sẽ trở thành một operation mới đối với downstream.
+Never use Attempt ID as an idempotency key; doing so turns every retry into a brand-new operation downstream.
 
-## 3. Mô hình trạng thái của operation và attempt
+## 3. Operation and Attempt State Model
 
-### 3.1. State machine tham khảo
+### 3.1. Reference State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -130,648 +130,648 @@ stateDiagram-v2
     COMPENSATION_PENDING --> COMPENSATED
 ```
 
-Đây là state model khái niệm. Một hệ thống có thể có trạng thái khác, nhưng cần bảo đảm trạng thái không mâu thuẫn và chuyển đổi có audit.
+This is a conceptual state model. Actual systems may use different names, provided states stay consistent and transitions are audited.
 
-### 3.2. Trạng thái operation khác trạng thái attempt
+### 3.2. Operation State Differs from Attempt State
 
-Một logical operation có thể có nhiều attempts:
-- Operation `op-123` vẫn RUNNING/UNKNOWN.
-- Attempt `a-1` kết thúc TIMEOUT.
-- Attempt `a-2` đang chạy.
-- Replay run `replay-2026-04` chọn operation đó.
-- Side effect provider có thể đã thành công từ `a-1`.
+One logical operation can span multiple attempts:
+- Operation `op-123` stays RUNNING/UNKNOWN.
+- Attempt `a-1` ends in TIMEOUT.
+- Attempt `a-2` starts running.
+- Replay run `replay-2026-04` selects that operation.
+- Provider side effects may already have succeeded during `a-1`.
 
-Không đánh dấu operation FAILED chỉ vì một attempt timeout. Cũng không đánh dấu operation SUCCEEDED chỉ vì một attempt trả 200 nếu chưa xác minh durable outcome.
+Never mark an operation FAILED simply because one attempt timed out. Equally, never mark an operation SUCCEEDED just because one attempt returned 200 without verifying durable outcome.
 
-### 3.3. Các invariant cần giữ
+### 3.3. Invariants to Preserve
 
-1. Một logical operation có một stable ID xuyên suốt retry/replay.
-2. Một side effect trong cùng scope có stable idempotency key.
-3. Attempt mới không xóa lịch sử attempt cũ.
-4. UNKNOWN không tự chuyển thành FAILED chỉ do hết timeout.
-5. Checkpoint chỉ tiến sau khi bước tương ứng đã commit hoặc có cơ chế idempotent để phục hồi.
-6. Worker mất lease không được phép commit kết quả sau worker mới.
-7. Compensation là operation riêng, có authorization và liên kết causation.
-8. Một operation chỉ có final outcome khi evidence đủ theo contract.
+1. Each logical operation keeps one stable ID across retries and replays.
+2. Each side effect within scope keeps a stable idempotency key.
+3. New attempts never erase prior attempt history.
+4. UNKNOWN never automatically turns into FAILED merely on timeout.
+5. Checkpoints advance only after corresponding steps commit or support idempotent recovery.
+6. Workers losing leases cannot commit results after a newer worker takes over.
+7. Compensations are distinct operations with authorization and causation links.
+8. Operations reach final states only when evidence satisfies contract rules.
 
-## 4. Lập replay manifest có phạm vi cố định
+## 4. Building a Fixed-Scope Replay Manifest
 
-### 4.1. Không replay bằng một truy vấn động không có snapshot
+### 4.1. Never Replay from Unsnapshotted Dynamic Queries
 
-Một truy vấn kiểu “lấy tất cả events lỗi trong 30 ngày rồi replay” có thể:
-- Chọn lại events đã được sửa và đã chạy thành công.
-- Bỏ sót events đến sau lúc query.
-- Chọn nhiều tenant hoặc loại operation ngoài scope.
-- Chạy event schema không tương thích.
-- Lặp lại side effects đã commit.
-- Làm thay đổi tập dữ liệu khi query chạy nhiều lần.
+Running "grab all failed events from the last 30 days and replay" can:
+- Re-select events already fixed and succeeded.
+- Miss events arriving after query execution.
+- Pull in unintended tenants or operation types.
+- Feed incompatible event schemas.
+- Re-execute committed side effects.
+- Shift targets across repeated runs.
 
-Trước replay, tạo **manifest bất biến** để định nghĩa chính xác tập operation.
+Before replaying, generate an **immutable manifest** pinning the exact operation set.
 
-### 4.2. Manifest cần có gì?
+### 4.2. What Belongs in a Manifest?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Replay run ID | Nhận diện đợt replay |
-| Service/environment | Scope dịch vụ và môi trường |
-| Source/topic/table | Nguồn event/operation |
-| Selection criteria | Thời gian, event type, schema, tenant tier, partition |
-| Snapshot/watermark | Giới hạn tập dữ liệu tại thời điểm tạo |
-| Operation/event IDs | Tập ID cụ thể được chọn |
-| Input checksum/count | Phát hiện manifest bị thay đổi |
-| Included/excluded counts | Giải thích vì sao operation được chọn hoặc loại |
+| Replay run ID | Identifies the replay run |
+| Service / environment | Scopes target service and env |
+| Source / topic / table | Origin of events/operations |
+| Selection criteria | Timeframe, event type, schema, tenant tier, partition |
+| Snapshot / watermark | Freezes dataset at creation time |
+| Operation / event IDs | Exact list of selected IDs |
+| Input checksum / count | Detects manifest tampering or drift |
+| Included / excluded counts | Explains why items were kept or skipped |
 | Eligibility status | SAFE_TO_REPLAY, ALREADY_DONE, UNKNOWN, BLOCKED |
-| Idempotency scope | Xác định key và side effect |
-| Ordering contract | Partition/aggregate sequence |
-| Rate/concurrency limits | Giới hạn tải |
-| Approver/owner | Người duyệt và người thực hiện |
-| Dry-run evidence | Số liệu và cảnh báo trước khi chạy |
-| Start/end and audit | Timeline và kết quả thực tế |
+| Idempotency scope | Key structure and target side effect |
+| Ordering contract | Partition/aggregate sequence requirements |
+| Rate / concurrency limits | Load caps |
+| Approver / owner | Who approved and who executes |
+| Dry-run evidence | Pre-run counts and warnings |
+| Start / end and audit | Actual execution timeline and results |
 
-Manifest có thể lưu trong hệ thống audit/run ledger đã được phê duyệt. Không cần đưa payload nhạy cảm vào manifest nếu operation ID và secure reference là đủ.
+Store manifests in an approved audit/run ledger. Omit sensitive payloads when operation IDs and secure references suffice.
 
-### 4.3. Phân loại trước khi chạy
+### 4.3. Pre-Run Classification
 
-Mỗi operation nên được gán một trong các nhóm:
+Assign every operation one status:
 
-- **ALREADY_DONE:** final effect đã được xác minh; không replay.
-- **SAFE_TO_REPLAY:** chưa có side effect hoặc side effect có idempotency đã xác minh.
-- **UNKNOWN:** không rõ side effect; reconciliation trước.
-- **BLOCKED:** schema, authorization, dependency hoặc business condition chưa đạt.
-- **EXPIRED/CANCELLED:** chỉ loại khỏi replay khi policy và audit cho phép.
-- **DUPLICATE_SOURCE:** nhiều event đại diện cùng logical operation; dedupe theo contract.
-- **MANUAL_REVIEW:** rủi ro/giá trị cao, không thể tự quyết định.
+- **ALREADY_DONE:** final effect verified; skip replay.
+- **SAFE_TO_REPLAY:** zero side effects yet, or idempotent side effects verified.
+- **UNKNOWN:** side-effect state unclear; reconcile first.
+- **BLOCKED:** schema, authorization, dependency, or business condition unmet.
+- **EXPIRED / CANCELLED:** excluded only when policy and audits permit.
+- **DUPLICATE_SOURCE:** multiple events represent one logical operation; dedupe per contract.
+- **MANUAL_REVIEW:** high risk/value; cannot auto-decide.
 
-Không gộp UNKNOWN vào SAFE_TO_REPLAY. Đó là một trong những nguyên nhân phổ biến gây double charge, duplicate shipment hoặc gửi thông báo nhiều lần.
+Never lump UNKNOWN into SAFE_TO_REPLAY. That is one of the most frequent causes of double charges, duplicate shipments, and repeated notifications.
 
-### 4.4. Dry-run và phê duyệt
+### 4.4. Dry-Run and Approval
 
-Dry-run không gọi side effect. Nó cần:
-1. Đếm operation IDs và kiểm tra uniqueness.
-2. So với operation ledger và downstream references.
-3. Xác minh schema/version/consumer compatibility.
-4. Xác định ordering/partition.
-5. Ước lượng work/capacity và dependency calls.
-6. Tách ALREADY_DONE, SAFE, UNKNOWN, BLOCKED, EXPIRED.
-7. Kiểm tra sample payload và audit access.
-8. Tạo manifest checksum và xin approval theo policy.
+Dry-runs trigger zero side effects. They must:
+1. Count operation IDs and check uniqueness.
+2. Cross-check operation ledgers and downstream references.
+3. Verify schema/version/consumer compatibility.
+4. Identify ordering/partition constraints.
+5. Estimate work/capacity and downstream calls.
+6. Separate ALREADY_DONE, SAFE, UNKNOWN, BLOCKED, and EXPIRED.
+7. Inspect sample payloads and audit access.
+8. Generate a manifest checksum and obtain policy-compliant approval.
 
-Một dry-run “0 errors” không chứng minh replay an toàn nếu operation ledger thiếu coverage hoặc provider không thể tra cứu side effect.
+A dry-run showing "0 errors" does not prove safety if the operation ledger lacks coverage or downstream side effects cannot be queried.
 
-### 4.5. Giữ nguyên identity và thời gian gốc
+### 4.5. Preserve Original Identities and Timestamps
 
-Khi replay:
-- Giữ event ID và logical operation ID gốc.
-- Tạo attempt ID và replay run ID mới.
-- Ghi cả event_created_at, original_attempt_at và replayed_at.
-- Không ghi đè timestamp nghiệp vụ gốc bằng thời gian replay.
-- Giữ tenant, aggregate key, causation và correlation.
-- Không sửa payload lịch sử để “vừa” consumer mới; dùng migration/version adapter có audit.
+During replay:
+- Keep original event IDs and logical operation IDs.
+- Generate new attempt IDs and replay run IDs.
+- Preserve `event_created_at`, `original_attempt_at`, and `replayed_at`.
+- Never overwrite original business timestamps with replay time.
+- Preserve tenant, aggregate key, causation, and correlation IDs.
+- Never mutate historical payloads just to fit new consumers; use audited migration/version adapters.
 
-Điều này giúp phân biệt **thời điểm sự kiện xảy ra** với **thời điểm đội khôi phục xử lý lại**.
+This keeps **when the event occurred** cleanly separated from **when recovery reprocessed it**.
 
-## 5. Khôi phục tác vụ bị gián đoạn bằng checkpoint và resume
+## 5. Resuming Interrupted Tasks via Checkpoints and Leases
 
-### 5.1. Tác vụ dài cần checkpoint bền vững
+### 5.1. Long-Running Tasks Need Durable Checkpoints
 
-Ví dụ export 1 triệu bản ghi, batch reconciliation, migration, media processing hoặc replay projection. Nếu tác vụ bị dừng, cần biết:
-- Input snapshot nào đang được xử lý?
-- Đã commit tới cursor/sequence nào?
-- Output của bước cuối đã durable chưa?
-- Có side effect ngoài hệ thống không?
-- Worker cũ có còn khả năng ghi không?
-- Có thể resume cùng version/code/schema không?
+Examples: 1-million-row exports, batch reconciliations, migrations, media processing, or projection replays. After interruption, establish:
+- Which input snapshot was running?
+- Which cursor/sequence committed last?
+- Is the last step's output durable?
+- Were external side effects emitted?
+- Can an old worker still write?
+- Can we resume under current code/schema versions?
 
-Checkpoint có thể lưu:
-- Job ID và run ID.
+Checkpoints typically record:
+- Job ID and run ID.
 - Input snapshot/version/watermark.
-- Cursor/offset/partition và last committed sequence.
+- Cursor/offset/partition and last committed sequence.
 - Output reference/checksum.
-- Completed stage và pending stage.
-- Worker lease/fencing token.
+- Completed stage and pending stage.
+- Worker lease / fencing token.
 - Code/schema version.
-- Checkpoint timestamp và audit.
+- Checkpoint timestamp and audit.
 
-### 5.2. Không ghi checkpoint trước khi output bền vững
+### 5.2. Never Advance Checkpoints Before Output Is Durable
 
-Hai thứ tự sai thường gặp:
+Two classic ordering bugs:
 
-**Sai A – checkpoint trước side effect**
+**Bug A – Checkpoint before side effect**
 
-1. Ghi cursor = 500.
-2. Worker crash trước khi ghi output cho record 500.
-3. Resume từ 501.
-4. Record 500 bị bỏ sót.
+1. Persist cursor = 500.
+2. Worker crashes before writing record 500 output.
+3. Resume starts at 501.
+4. Record 500 is silently lost.
 
-**Sai B – side effect trước checkpoint nhưng không idempotent**
+**Bug B – Non-idempotent side effect before checkpoint**
 
-1. Gửi webhook cho record 500.
-2. Partner nhận webhook.
-3. Worker crash trước khi checkpoint.
-4. Resume từ 500.
-5. Webhook được gửi lần nữa.
+1. Send webhook for record 500.
+2. Partner receives webhook.
+3. Worker crashes before updating checkpoint.
+4. Resume restarts at 500.
+5. Webhook sends twice.
 
-Giải pháp:
-- Gộp output và checkpoint trong cùng transaction nếu cùng database/transaction boundary.
-- Dùng transactional outbox cho side effect được phát sau commit.
-- Dùng stable idempotency key khi gọi downstream.
-- Lưu per-item operation ledger nếu job có nhiều side effects.
-- Khi không thể bảo đảm atomicity, đánh dấu UNKNOWN và reconcile trước resume.
+Remedies:
+- Commit output and checkpoint in the same transaction when sharing a DB/transaction boundary.
+- Use a transactional outbox for post-commit side effects.
+- Supply stable idempotency keys on downstream calls.
+- Maintain per-item operation ledgers for multi-effect jobs.
+- Where atomicity is impossible, mark UNKNOWN and reconcile before resuming.
 
-### 5.3. Checkpoint theo chunk và progress watermark
+### 5.3. Chunk Checkpoints and Progress Watermarks
 
-Với job theo lô:
-- Chia thành chunk có kích thước và thời gian xử lý giới hạn.
-- Ghi nhận chunk start/end, input version và checksum.
-- Chỉ advance watermark sau khi mọi side effect trong chunk có durable outcome.
-- Lưu lỗi/unknown riêng, không đánh dấu chunk hoàn tất nếu còn item chưa giải quyết.
-- Có thể retry chunk nếu mọi item idempotent; nếu không, phải reconcile từng item.
+For batch jobs:
+- Split into chunks bounded by size and runtime.
+- Record chunk start/end, input version, and checksums.
+- Advance watermarks only once every side effect in the chunk has a durable outcome.
+- Track failures/unknowns separately; never mark a chunk complete with unresolved items.
+- Retry chunks only when all items are idempotent; otherwise reconcile item by item.
 
-Watermark phải đại diện **điểm commit**, không phải item cuối cùng worker đã đọc.
+Watermarks must reflect **commit points**, not the last item read by a worker.
 
-### 5.4. Lease và fencing token chống worker cũ
+### 5.4. Leases and Fencing Tokens Block Stale Workers
 
-Worker có thể bị pause, mất network hoặc GC lâu rồi tiếp tục chạy sau khi lease hết hạn. Một worker mới nhận job và bắt đầu resume. Nếu worker cũ vẫn được phép ghi, hai worker có thể cùng commit.
+An older worker can pause during a network partition or long GC, lose its lease, then wake up and resume writing just as a new worker claims the job. Without fencing, both write concurrently.
 
-Cơ chế tham khảo:
-- Lease có thời hạn và heartbeat.
-- Mỗi lần claim tạo **monotonically increasing fencing token**.
-- Mọi write/checkpoint phải kiểm tra token hiện tại.
-- Worker cũ có token thấp hơn bị từ chối.
-- Worker mới chỉ resume sau khi kiểm tra durable checkpoint và operation ledger.
+Reference defense:
+- Time-bounded leases with heartbeats.
+- Every claim issues a **monotonically increasing fencing token**.
+- Every state write/checkpoint validates the current token.
+- Writes carrying older tokens are rejected.
+- New workers resume only after checking durable checkpoints and operation ledgers.
 
-Lease timeout một mình không đủ: worker cũ có thể chưa biết mình đã mất lease. Fencing token phải được enforce tại nơi ghi state.
+Lease timeouts alone are insufficient because paused workers do not know they lost their lease. Fencing tokens must be enforced at the storage write boundary.
 
-### 5.5. Resume khác với restart
+### 5.5. Resuming Differs from Restarting
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Checkpoint durable, output xác minh | Resume từ checkpoint kế tiếp |
-| Checkpoint cũ hơn output đã commit | Reconcile ledger/output rồi advance checkpoint |
-| Checkpoint mới hơn output | Dừng, điều tra invariant; không bỏ qua đoạn |
-| Worker cũ còn lease/fence hợp lệ | Chưa cho worker mới cùng ghi |
-| Schema/input snapshot đã thay đổi | Re-plan hoặc tạo run mới có migration |
-| Side effect UNKNOWN | Reconcile trước khi resume |
-| Checkpoint hỏng/checksum mismatch | Quarantine, khôi phục từ bản bền vững/backup theo policy |
+| Durable checkpoint, verified output | Resume from next checkpoint |
+| Checkpoint trails committed output | Reconcile ledger/output, then advance checkpoint |
+| Checkpoint leads actual output | Stop, investigate invariant; never skip the gap |
+| Old worker still holds valid lease/fence | Block concurrent writes from new worker |
+| Schema/input snapshot changed | Re-plan or launch new run with migration |
+| UNKNOWN side effects present | Reconcile before resuming |
+| Corrupted checkpoint / checksum mismatch | Quarantine; restore from durable backup per policy |
 
-Không “chỉ restart container” nếu tác vụ có side effects hoặc checkpoint semantics không rõ.
+Never "just restart the container" when tasks hold side effects or unclear checkpoint semantics.
 
-## 6. Idempotency và deduplication cho replay an toàn
+## 6. Idempotency and Deduplication for Safe Replays
 
-### 6.1. Idempotency key phải đại diện cùng một ý định
+### 6.1. Idempotency Keys Must Represent One Intent
 
-Ví dụ:
+Examples:
 - `capture:order-123:payment-1`
 - `send-webhook:partner-A:event-987`
 - `reserve-stock:warehouse-2:order-123:line-4`
 
-Một retry của cùng side effect phải sử dụng lại key đó. Không dùng:
-- Timestamp của attempt.
-- Random UUID mới cho mỗi retry.
-- Worker ID.
-- Replay run ID thay cho operation ID.
+Retries of the same side effect must reuse the exact key. Never embed:
+- Attempt timestamps.
+- Fresh random UUIDs per retry.
+- Worker IDs.
+- Replay run IDs in place of operation IDs.
 
-Nếu cùng một event có thể tạo nhiều side effects hợp lệ, key cần phân biệt effect và scope; không dùng một key chung cho mọi bước.
+If one event triggers multiple distinct valid side effects, keys must distinguish effect and scope—never share one key across unrelated actions.
 
-### 6.2. Operation ledger
+### 6.2. Operation Ledger
 
-Một ledger tối thiểu có thể lưu:
+A minimal ledger tracks:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| logical_operation_id | ID nghiệp vụ ổn định |
-| effect_name/scope | Side effect đang kiểm soát |
-| idempotency_key | Key đã gửi tới downstream |
-| status | PENDING/RUNNING/SUCCEEDED/UNKNOWN/FAILED_FINAL |
-| attempt_count | Số lần thực thi |
-| downstream_reference | Provider/DB reference |
-| response_hash/status | Bằng chứng kết quả, không nhất thiết lưu payload nhạy cảm |
-| last_attempt_at | Timeline |
-| replay_run_id | Đợt replay liên quan |
-| fencing_token | Quyền ghi hiện tại |
+| `logical_operation_id` | Stable business ID |
+| `effect_name / scope` | Controlled side effect |
+| `idempotency_key` | Key sent downstream |
+| `status` | PENDING/RUNNING/SUCCEEDED/UNKNOWN/FAILED_FINAL |
+| `attempt_count` | Execution count |
+| `downstream_reference` | Provider/DB reference |
+| `response_hash / status` | Result evidence without necessarily storing sensitive payloads |
+| `last_attempt_at` | Timeline tracking |
+| `replay_run_id` | Associated replay run |
+| `fencing_token` | Current write authority |
 
-Ledger cần unique constraint trên key theo scope phù hợp và được ghi trong transaction thích hợp. Chỉ thêm trường idempotency vào code mà không có durable storage/uniqueness chưa đủ.
+Ledgers require unique constraints on keys within scope and transactional persistence. Putting an idempotency field in code without durable uniqueness constraints is insufficient.
 
-### 6.3. Idempotency retention phải dài hơn cửa sổ replay
+### 6.3. Idempotency Retention Must Outlast Replay Windows
 
-Nếu provider chỉ giữ key 24 giờ nhưng DLQ có thể redrive sau 7 ngày, cùng key có thể bị coi là mới khi replay muộn. Cần hiểu:
-- Provider retention và phạm vi uniqueness.
-- Retry/replay window tối đa.
-- DLQ retention và manual replay window.
+If a provider retains keys for 24 hours while DLQ redrives occur 7 days later, reusing the same key looks brand-new to the provider. Track:
+- Provider key retention and uniqueness scope.
+- Max retry/replay window.
+- DLQ retention and manual replay window.
 - Local ledger retention.
-- Event archive/backfill policy.
+- Event archive/backfill policies.
 
-Khi key downstream đã hết hạn, **không mặc định retry an toàn**. Dùng provider reference/ledger reconciliation hoặc manual review.
+Once downstream keys expire, **never assume retries are safe**. Use provider references, ledger reconciliation, or manual review.
 
-### 6.4. Deduplication không thay thế kiểm tra business state
+### 6.4. Deduplication Does Not Replace Business State Checks
 
-Một key có thể được ghi nhận SUCCEEDED trong ledger nhưng dữ liệu nghiệp vụ đã bị sửa/compensate sau đó. Trước replay, xem current business state và saga status. Dedup record ngăn lặp effect cũ; nó không tự xác định operation còn hợp lệ.
+A key might read SUCCEEDED in the ledger while later business actions canceled or compensated the order. Always inspect current business and saga state prior to replay. Dedupe records block repeating old effects; they do not confirm whether the operation remains valid.
 
-## 7. Xử lý timeout và side effect chưa rõ kết quả
+## 7. Handling Timeouts and Uncertain Side Effects
 
-### 7.1. Timeout không đồng nghĩa với thất bại
+### 7.1. Timeout Does Not Equal Failure
 
-Một request có thể:
-1. Không rời khỏi client.
-2. Đến gateway nhưng chưa tới provider.
-3. Provider nhận nhưng chưa commit.
-4. Provider commit, response bị mất.
-5. Provider trả response, client crash trước khi ghi ledger.
+A timed-out request could have:
+1. Never left the client.
+2. Reached the gateway without reaching the provider.
+3. Reached the provider without committing.
+4. Committed at the provider while the response dropped.
+5. Returned a response right as the client crashed before updating the ledger.
 
-Chỉ từ timeout, worker không thể biết trạng thái nào đã xảy ra.
+From a timeout alone, a worker cannot distinguish these five states.
 
-### 7.2. Quy trình UNKNOWN → reconcile
+### 7.2. UNKNOWN → Reconcile Workflow
 
-1. Ghi operation ID, idempotency key, attempt ID, timestamp và downstream reference.
-2. Đặt operation ở UNKNOWN; không tạo key mới.
-3. Query provider/ledger bằng reference/idempotency key theo API và quyền được duyệt.
-4. Nếu side effect đã commit: ghi nhận final success, cập nhật local state bằng transaction.
-5. Nếu downstream xác nhận chưa thực hiện: retry cùng key theo contract.
-6. Nếu không thể xác định: giữ UNKNOWN, chuyển manual review/escalation.
-7. Lưu bằng chứng và thời điểm đối soát.
+1. Log operation ID, idempotency key, attempt ID, timestamp, and downstream reference.
+2. Set operation to UNKNOWN; never generate a new key.
+3. Query provider/ledger via reference/idempotency key using authorized APIs.
+4. If committed: record final success and update local state transactionally.
+5. If downstream confirms never executed: retry with the same key per contract.
+6. If indeterminable: keep UNKNOWN and escalate to manual review per policy.
+7. Save reconciliation evidence and timestamps.
 
-Nếu provider không có API query, cần contract, settlement report, callback hoặc quy trình reconciliation chính thức. Không đoán theo HTTP timeout.
+If the provider lacks query APIs, use settlement reports, callbacks, or formal reconciliation contracts—never guess from HTTP timeouts.
 
-### 7.3. Late response sau khi retry đã bắt đầu
+### 7.3. Late Responses After Retries Have Started
 
-Một attempt cũ có thể trả kết quả sau khi attempt mới bắt đầu. Hệ thống phải:
-- Gắn response với attempt và operation ID.
-- Chỉ cho phép một final state hợp lệ theo state machine.
-- Dùng compare-and-set/version để ngăn response cũ ghi đè kết quả mới.
-- Reconcile side effects nếu cả hai downstream calls có thể đã commit.
-- Không bỏ response muộn chỉ vì attempt hiện tại đã kết thúc.
+An older attempt may respond after a retry already launched. Systems must:
+- Tie responses to both attempt ID and operation ID.
+- Allow only one valid final state per state machine rules.
+- Use compare-and-set/versioning so stale responses cannot overwrite newer state.
+- Reconcile side effects if two downstream calls could have committed.
+- Never drop late responses blindly just because the active attempt moved on.
 
-## 8. Retry policy: phân loại, budget và backoff
+## 8. Retry Policies: Classification, Budgets, and Backoff
 
-### 8.1. Chỉ retry lỗi có khả năng hồi phục
+### 8.1. Retry Only Recoverable Errors
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error Class | Example | Action |
 | --- | --- | --- |
-| Transient network | Connection reset, DNS timeout | Retry có giới hạn và backoff |
-| Throttling | HTTP 429, quota exceeded | Tuân Retry-After, giảm rate |
-| Transient dependency | 502/503, failover đang diễn ra | Circuit breaker và retry budget |
-| Permanent validation | Payload/schema sai | Không retry; quarantine/DLQ |
-| Business rejection | Order cancelled, limit exceeded | Final disposition theo contract |
-| Authorization | Permission denied | Sửa quyền qua quy trình; không retry bằng quyền cao hơn |
-| Unknown outcome | Timeout sau side effect | Reconcile trước |
-| Resource saturation | DB pool exhausted, queue full | Backpressure, giảm concurrency; retry ngay sẽ nặng hơn |
+| Transient network | Connection reset, DNS timeout | Bounded retry with backoff |
+| Throttling | HTTP 429, quota exceeded | Honor `Retry-After`, cut rate |
+| Transient dependency | 502/503, active failover | Circuit breaker and retry budget |
+| Permanent validation | Bad payload/schema | Do not retry; quarantine/DLQ |
+| Business rejection | Order canceled, limit exceeded | Final disposition per contract |
+| Authorization | Permission denied | Fix permissions properly; never retry with elevated rights |
+| Unknown outcome | Post-side-effect timeout | Reconcile first |
+| Resource saturation | DB pool exhausted, queue full | Backpressure, lower concurrency; instant retries worsen load |
 
-Không retry lỗi vĩnh viễn và không retry liên tục một dependency đang quá tải.
+Never retry permanent failures or hammer an overloaded dependency.
 
-### 8.2. Exponential backoff và jitter
+### 8.2. Exponential Backoff and Jitter
 
-Một policy minh họa:
+Illustrative policy:
 
 ```text
 delay = random(0, min(cap, base * 2^attempt))
 next_attempt_at = now + delay
 ```
 
-Full jitter làm các workers không retry đồng loạt. Một số hệ thống dùng equal/decorrelated jitter; chọn cách đã kiểm thử. Nếu provider trả Retry-After, tuân thời gian tối thiểu theo contract và không cộng thêm tải trước thời điểm đó.
+Full jitter stops synchronized retry waves across workers. Equal or decorrelated jitter also works when tested. Whenever providers return `Retry-After`, honor that minimum delay per contract without adding load early.
 
-### 8.3. Retry budget và deadline
+### 8.3. Retry Budgets and Deadlines
 
-Retry policy nên giới hạn:
-- Attempts tối đa cho một logical operation.
-- Tổng elapsed time.
-- Số retry tối đa trên dependency trong cửa sổ.
-- Retry ratio so với original operations.
-- Tổng scheduled retries/backlog.
-- Deadline nghiệp vụ và expiry.
-- Mức concurrency/rate trong thời gian retry.
+Retry policies should bound:
+- Max attempts per logical operation.
+- Total elapsed time.
+- Max retries hitting a dependency per window.
+- Retry ratio relative to original operations.
+- Total scheduled retries / backlog depth.
+- Business deadlines and expiry.
+- Concurrency/rates during retries.
 
-Retry budget có thể được đặt theo service, dependency, tenant hoặc job class. Khi budget cạn, pause/circuit-break hoặc chuyển DLQ/manual review theo policy.
+Scope retry budgets by service, dependency, tenant, or job class. When budgets exhaust, pause/trip circuit breakers or route to DLQ/manual review per policy.
 
-### 8.4. Tránh retry lồng nhau
+### 8.4. Prevent Nested Retries Across Layers
 
-Nếu HTTP client retry 3 lần, gateway retry 3 lần và worker retry 3 lần, một logical operation có thể tạo tới 27 downstream attempts trong trường hợp xấu. Cần một **retry owner/budget xuyên các lớp**, truyền deadline và attempt context, phân biệt lỗi đã được retry ở hop trước.
+If HTTP client retries 3×, gateway retries 3×, and worker retries 3×, one logical operation can trigger up to 27 downstream attempts in the worst case. Enforce a **cross-layer retry owner/budget**, propagating deadlines and attempt contexts while tracking prior-hop retries.
 
-### 8.5. Không retry trong lúc dependency chưa phục hồi
+### 8.5. Never Retry While Dependencies Remain Unhealthy
 
-Circuit breaker có thể ngăn call khi dependency đang lỗi. Half-open probe cần giới hạn và chọn operation an toàn. Không dùng replay batch lớn làm health check cho provider. Chỉ mở lại traffic/retry sau khi:
-- Provider/DB health được xác minh.
-- Quota và latency có headroom.
-- Retry queue không tạo burst.
-- Idempotency/operation ledger còn hiệu lực.
+Circuit breakers block calls to failing dependencies. Keep half-open probes bounded and choose safe operations. Never use large replay batches as provider health checks. Resume traffic/retries only once:
+- Provider/DB health is verified.
+- Quotas and latency show headroom.
+- Retry queues will not burst.
+- Idempotency/operation ledgers remain valid.
 
-## 9. DLQ, poison messages và redrive
+## 9. DLQs, Poison Messages, and Redrives
 
-### 9.1. DLQ là khu cách ly có trách nhiệm
+### 9.1. DLQs Are Accountable Quarantine Zones
 
-Một message vào DLQ cần có:
-- Logical operation/event ID.
-- Original topic/partition/offset.
-- Payload/schema version hoặc secure reference.
-- Lỗi cuối và attempt history.
-- Side effect status: NOT_STARTED/SUCCEEDED/UNKNOWN.
-- Tenant/business scope.
-- Thời điểm và tuổi.
-- Owner, reason, disposition deadline.
+Every DLQ entry needs:
+- Logical operation / event ID.
+- Original topic / partition / offset.
+- Payload / schema version or secure reference.
+- Last error and attempt history.
+- Side-effect status: NOT_STARTED / SUCCEEDED / UNKNOWN.
+- Tenant / business scope.
+- Entry timestamp and age.
+- Owner, reason, and disposition deadline.
 
-DLQ không phải trạng thái final của nghiệp vụ. Một message chỉ được coi là xử lý xong khi có disposition cuối được duyệt và audit.
+DLQs are not terminal business states. Messages resolve only upon approved final disposition and audit.
 
-### 9.2. Quy trình redrive
+### 9.2. Redrive Procedure
 
-1. Nhóm message theo root cause/schema/dependency.
-2. Xác minh lỗi gốc đã được sửa và regression test đạt.
-3. Kiểm tra current business state, idempotency và duplicate.
-4. Tạo manifest batch với IDs cố định.
-5. Dry-run và xác nhận số lượng/loại trừ.
-6. Redrive batch nhỏ, giới hạn rate/concurrency.
-7. Theo dõi outcome, retry, DLQ recurrence, dependency và user impact.
-8. Đối soát unknown/side effect.
-9. Chỉ mở rộng khi gates đạt; lưu audit và owner.
+1. Group messages by root cause, schema, and dependency.
+2. Confirm the original bug is fixed and regression tests pass.
+3. Check current business state, idempotency, and duplicates.
+4. Build a fixed-ID batch manifest.
+5. Dry-run and verify counts/exclusions.
+6. Redrive a small batch under tight rate/concurrency caps.
+7. Watch outcomes, retries, DLQ recurrence, dependencies, and user impact.
+8. Reconcile unknowns/side effects.
+9. Expand only when gates pass; log audits and owners.
 
-Không redrive toàn bộ DLQ chỉ vì tỷ lệ lỗi hiện tại giảm. Message cũ có thể chứa payload sai, schema không tương thích hoặc business operation đã hết hiệu lực.
+Never redrive an entire DLQ merely because live error rates dropped. Older messages may carry bad payloads, stale schemas, or expired business intents.
 
-### 9.3. Poison message
+### 9.3. Poison Messages
 
-Poison message luôn làm handler thất bại do payload, schema, invariant hoặc bug. Cách xử lý:
-- Giới hạn attempts và quarantine.
-- Giữ payload/evidence theo retention/security policy.
-- Sửa parser/consumer hoặc migration adapter.
-- Test với fixture đại diện.
-- Xác định có cần backfill/transform hay không.
-- Redrive sample nhỏ và xác minh.
-- Nếu không thể xử lý, business owner duyệt skip/compensation/manual disposition.
+Poison messages consistently break handlers due to payloads, schemas, invariants, or bugs. Handle by:
+- Capping attempts and quarantining.
+- Preserving payloads/evidence per retention/security policy.
+- Fixing parsers/consumers or adding migration adapters.
+- Testing against representative fixtures.
+- Determining whether backfills/transforms are needed.
+- Redriving a small sample and verifying.
+- If unrecoverable, getting business-owner approval for skip, compensation, or manual disposition.
 
-Không bỏ message quan trọng khỏi partition chỉ để consumer chạy tiếp mà không ghi nhận khoảng trống nghiệp vụ.
+Never drop critical events from partitions just to unblock consumers without logging the business gap.
 
-## 10. Ordering, partition và concurrency khi replay
+## 10. Ordering, Partitions, and Concurrency During Replays
 
-### 10.1. Replay có thể phá thứ tự lịch sử
+### 10.1. Replays Can Break Historical Ordering
 
-Một event cũ có thể tới sau event mới nếu replay chạy trên queue khác hoặc consumer song song. Ví dụ:
-- Order version 12 bị replay sau version 13.
-- Payment captured bị xử lý sau refund.
-- Inventory reserve chạy sau release.
-- Entitlement revoke chạy sau grant mới.
+Replaying onto separate queues or parallel consumers can deliver older events after newer ones:
+- Order version 12 replays after version 13.
+- Payment captured arrives after refund.
+- Inventory reserve executes after release.
+- Entitlement revoke arrives after a newer grant.
 
-Cần biết thứ tự có bắt buộc không và ở phạm vi nào: global, partition, aggregate, account, order hay không cần ordering.
+Establish whether ordering is required and at what scope: global, partition, aggregate, account, order, or unordered.
 
-### 10.2. Version guard và sequence
+### 10.2. Version Guards and Sequences
 
-Consumer có thể kiểm tra:
-- Aggregate version hiện tại.
-- Event sequence/offset.
-- Causation/parent event.
-- Expected previous state.
-- Timestamp chỉ dùng khi contract cho phép; không thay thế sequence đáng tin.
+Consumers check:
+- Current aggregate version.
+- Event sequence / offset.
+- Causation / parent event.
+- Expected prior state.
+- Timestamps only if contracted; never substitute them for reliable sequences.
 
-Nếu event cũ, có thể skip idempotently, rebuild projection từ snapshot/offset hoặc đưa vào manual review. Không ghi đè state mới bằng payload cũ.
+Outdated events can be idempotently skipped, handled via projection rebuilds from snapshots/offsets, or sent to manual review—never overwrite newer state with older payloads.
 
-### 10.3. Replay song song
+### 10.3. Parallel Replays
 
-Tăng concurrency làm replay nhanh hơn nhưng có thể:
-- Vi phạm ordering trong cùng aggregate.
-- Tăng DB lock/connection pressure.
-- Tạo race condition trong dedup ledger.
-- Vượt provider quota.
-- Làm một tenant chiếm tài nguyên.
-- Tăng retry amplification khi nhiều event cùng chạm dependency.
+Higher concurrency speeds replays, yet risks:
+- Breaking per-aggregate ordering.
+- Increasing DB lock/connection contention.
+- Race conditions in dedupe ledgers.
+- Exceeding provider quotas.
+- Allowing one tenant to monopolize resources.
+- Raising retry amplification on shared dependencies.
 
-Dùng per-partition/per-aggregate serial execution khi cần, giới hạn concurrency toàn cục và per dependency, và tăng theo từng nấc.
+Use per-partition/per-aggregate serial execution where needed, enforce global and per-dependency concurrency caps, and scale in steps.
 
-## 11. Replay event, rebuild projection và compensation
+## 11. Event Replays, Projection Rebuilds, and Compensations
 
-### 11.1. Rebuild projection khác tái thực hiện side effect
+### 11.1. Projection Rebuilds Differ from Re-Executing Side Effects
 
-Replay event vào read model/projection có thể an toàn nếu:
-- Projection là derived state có thể rebuild.
-- Consumer deterministic và versioned.
-- Target projection tách biệt hoặc có cơ chế reset/checkpoint rõ.
-- Không gửi email, thu tiền, tạo shipment hay gọi webhook trong quá trình rebuild.
+Replaying events to rebuild read models/projections can be safe when:
+- Projections are rebuildable derived state.
+- Consumers are deterministic and versioned.
+- Target projections are isolated or have clean reset/checkpoint logic.
+- Rebuilds emit zero emails, charges, shipments, or external webhooks.
 
-Nếu cùng event handler vừa cập nhật projection vừa gọi provider, replay projection có thể vô tình thực hiện lại side effect. Tách event consumer thuần projection khỏi side-effect handler, hoặc có replay mode được kiểm soát và kiểm tra chặt.
+If one handler updates projections and calls providers simultaneously, rebuilding projections triggers live side effects. Decouple pure projection consumers from side-effect handlers, or use strictly guarded replay modes.
 
-### 11.2. Compensation không phải inverse tự động
+### 11.2. Compensation Is Not Automatic Inversion
 
-Trong Saga, một chuỗi side effects có thể cần compensation:
+In Sagas, committed side effects may need compensation:
 - Payment captured → refund.
 - Inventory reserved → release reservation.
-- Shipment created → cancel shipment nếu carrier cho phép.
+- Shipment created → cancel shipment if carrier allows.
 - Access granted → revoke entitlement.
 
-Compensation không nhất thiết đưa hệ thống về đúng trạng thái cũ: refund có phí/thời gian; shipment có thể đã rời kho; email đã gửi không thể “thu hồi”. Cần business authorization, audit và idempotency riêng.
+Compensations rarely restore exact prior state: refunds involve fees/delays; shipments may have left warehouses; sent emails cannot be unsent. Require dedicated business authorization, audits, and idempotency.
 
-### 11.3. Không replay operation gốc sau khi đã compensate
+### 11.3. Never Replay Original Operations After Compensation
 
-Nếu payment đã captured rồi refund, replay capture có thể thu tiền lại. Trước replay phải đọc saga/operation state, compensation history và business intent hiện tại. Compensation operation có ID riêng và causation link tới operation gốc.
+If a payment was captured and later refunded, replaying the capture event risks charging the customer again. Always inspect saga/operation states, compensation history, and current business intent before replaying. Compensations hold their own IDs linked via causation to original operations.
 
-## 12. Điều phối replay/retry/resume trong Incident Command
+## 12. Coordinating Replay / Retry / Resume in Incident Command
 
-### Bước 1. Chốt mục tiêu và loại thao tác
+### Step 1. Lock Goal and Operation Type
 
-IC xác định đang cần retry một operation, replay một tập event, redrive DLQ, resume task hay compensation. Nêu rõ business outcome mong muốn và tác động nếu thao tác lặp.
+The IC clarifies whether the team is retrying an operation, replaying events, redriving a DLQ, resuming a task, or compensating. State expected business outcomes and duplication impact.
 
-### Bước 2. Xác định scope bất biến
+### Step 2. Define an Immutable Scope
 
-Ghi service, environment, tenant, event/job type, time range, partition, schema version, operation IDs và watermark. Tạo manifest; không dùng query động không snapshot.
+Record service, environment, tenant, event/job type, time range, partition, schema version, operation IDs, and watermarks. Build a manifest; never rely on live dynamic queries.
 
-### Bước 3. Kiểm tra trạng thái và side effects
+### Step 3. Audit States and Side Effects
 
-Đối chiếu operation ledger, downstream references, business state, idempotency retention, saga/compensation và checkpoint. Tách ALREADY_DONE, SAFE, UNKNOWN, BLOCKED, EXPIRED.
+Cross-check operation ledgers, downstream references, business states, idempotency retention, sagas/compensations, and checkpoints. Separate ALREADY_DONE, SAFE, UNKNOWN, BLOCKED, and EXPIRED.
 
-### Bước 4. Chọn owner và approver
+### Step 4. Assign Owners and Approvers
 
-IC điều phối. Service/DB/queue SME kiểm tra technical path. Business/data/payment/security owner duyệt tác động nghiệp vụ tương ứng. Executor và observer được chỉ định rõ; rủi ro cao cần observer độc lập.
+The IC coordinates. Service/DB/queue SMEs verify technical paths. Business/data/payment/security owners approve domain impacts. Name executors and observers; high-risk replays require independent observers.
 
-### Bước 5. Dry-run và phê duyệt
+### Step 5. Dry-Run and Approve
 
-Đọc manifest counts, sample, duplicate/unknown, schema compatibility, ordering, work estimate và dependency rate. Ghi approval, checksum và rollback/stop conditions.
+Inspect manifest counts, samples, duplicates/unknowns, schema compatibility, ordering, work estimates, and dependency rates. Record approvals, checksums, and stop/rollback conditions.
 
-### Bước 6. Chạy batch nhỏ
+### Step 6. Execute a Small Batch
 
-Dùng stable operation IDs/idempotency keys, attempt IDs mới, replay run ID riêng, rate/concurrency thấp và audit. Với task dài, kiểm tra checkpoint, lease/fencing trước resume.
+Use stable operation IDs/idempotency keys, fresh attempt IDs, dedicated replay run IDs, low rates/concurrency, and audits. For long tasks, verify checkpoints, leases, and fencing before resuming.
 
-### Bước 7. Theo dõi leading signals và business outcomes
+### Step 7. Monitor Leading Signals and Business Outcomes
 
-Quan sát attempts/logical operation, terminal outcome, unknown, duplicate prevented, DLQ recurrence, queue age, checkpoint lag, stale worker/fence rejection, dependency saturation và user SLI.
+Watch attempts/logical operation, terminal outcomes, unknowns, duplicates prevented, DLQ recurrence, queue age, checkpoint lag, stale worker/fence rejections, dependency saturation, and user SLIs.
 
-### Bước 8. Quyết định ADVANCE/HOLD/STOP/ROLLBACK
+### Step 8. Decide ADVANCE / HOLD / STOP / ROLLBACK
 
-- **ADVANCE:** sample outcomes và safety gates đạt; tăng một nấc.
-- **HOLD:** thiếu bằng chứng, telemetry stale hoặc unknown chưa được giải quyết.
-- **STOP:** hard safety breach, duplicate, wrong tenant, ordering corruption hoặc dependency saturation.
-- **ROLLBACK:** dừng batch/consumer và quay về trạng thái vận hành an toàn nếu có thể; rollback không tự đảo side effect đã commit.
-- **RE-PLAN:** sửa manifest, consumer, schema hoặc policy; phê duyệt lại nếu scope thay đổi.
+- **ADVANCE:** sample outcomes and safety gates pass; increase one step.
+- **HOLD:** missing evidence, stale telemetry, or unresolved unknowns.
+- **STOP:** hard safety breach, duplicates, wrong tenant, ordering corruption, or dependency saturation.
+- **ROLLBACK:** halt batch/consumers and return to safe operating state where possible; note rollback does not undo already-committed external side effects.
+- **RE-PLAN:** fix manifest, consumer, schema, or policy; re-approve if scope changes.
 
-### Bước 9. Reconcile và đóng operation
+### Step 9. Reconcile and Close Operations
 
-Đối chiếu local ledger với downstream/provider và business state. Mọi UNKNOWN, duplicate, compensation và DLQ cần final disposition, owner và audit. Không tính “attempt succeeded” làm operation success nếu chưa có durable evidence.
+Reconcile local ledgers against downstream/providers and business states. Every UNKNOWN, duplicate, compensation, and DLQ needs final disposition, an owner, and audit trails. Never mark "attempt succeeded" as operation success without durable evidence.
 
-### Bước 10. Handoff và truyền thông
+### Step 10. Hand Off and Communicate
 
-IC ghi số operation đã xác minh, đã skip, unknown, blocked, DLQ, residual owner, thời hạn và điều kiện tái mở. Phân biệt “replay batch completed” với “business outcomes reconciled”.
+The IC logs verified counts, skipped counts, unknowns, blocked, DLQs, residual owners, deadlines, and reopen triggers. Distinguish "replay batch completed" from "business outcomes reconciled."
 
 ```mermaid
 flowchart TD
-    A[Incident cần xử lý operation/event cũ] --> B{Chọn thao tác}
+    A[Incident requires processing old operations/events] --> B{Select operation}
     B --> C[Retry operation]
     B --> D[Replay manifest]
     B --> E[Redrive DLQ]
     B --> F[Resume checkpoint]
-    B --> G[Compensation được duyệt]
-    C --> H[Kiểm tra identity, attempts, error, idempotency]
+    B --> G[Approved compensation]
+    C --> H[Check identity, attempts, errors, idempotency]
     D --> I[Snapshot scope, IDs, checksum, dry-run]
-    E --> J[Root cause, schema, side effect, owner]
-    F --> K[Checkpoint durable, lease và fencing]
-    G --> L[Business authorization, saga state, compensation key]
-    H --> M[Phân loại SAFE / DONE / UNKNOWN / BLOCKED]
+    E --> J[Root cause, schema, side effects, owner]
+    F --> K[Durable checkpoint, lease, fencing]
+    G --> L[Business auth, saga state, compensation key]
+    H --> M[Classify SAFE / DONE / UNKNOWN / BLOCKED]
     I --> M
     J --> M
     K --> M
-    L --> N[Thực hiện action bù riêng]
-    M --> O{Có UNKNOWN hoặc hard gate?}
-    O -- Có --> P[HOLD, reconcile hoặc manual review]
-    O -- Không --> Q[Batch nhỏ với rate/concurrency giới hạn]
+    L --> N[Execute separate offsetting action]
+    M --> O{UNKNOWN or hard gate?}
+    O -- Yes --> P[HOLD, reconcile or manual review]
+    O -- No --> Q[Small batch with bounded rate/concurrency]
     P --> M
-    Q --> R[Theo dõi business outcome và dependency]
-    R --> S{Gates đạt?}
-    S -- Chưa --> T[STOP/ROLLBACK và điều tra]
+    Q --> R[Monitor business outcomes and dependencies]
+    R --> S{Gates pass?}
+    S -- No --> T[STOP/ROLLBACK and investigate]
     T --> P
-    S -- Đạt --> U{Còn operation đủ điều kiện?}
-    U -- Có --> Q
-    U -- Không --> V[Reconcile, audit, IC handoff]
+    S -- Yes --> U{Eligible operations remain?}
+    U -- Yes --> Q
+    U -- No --> V[Reconcile, audit, IC handoff]
     N --> V
 ```
 
-## 13. Case study giả định: replay 2.400 payment operations an toàn
+## 13. Hypothetical Case Study: Safely Replaying 2,400 Payment Operations
 
-> **Tên hệ thống, số liệu, thời gian, ngưỡng và quyết định trong case này là giả định đào tạo.** Không coi là cấu hình production hoặc policy mặc định.
+> **All system names, numbers, timestamps, thresholds, and decisions in this case are hypothetical for training.** Do not treat them as production configurations or default policies.
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một consumer xử lý payment status bị dừng trong lúc provider có latency cao. Broker giao lại một tập event gồm **2.400 logical payment operations**. Một số lần gọi provider có thể đã commit nhưng response không về consumer. Đội cần khôi phục trạng thái thanh toán và order mà không thu tiền trùng.
+A payment status consumer stalled during elevated provider latency. The broker redelivered a set of **2,400 logical payment operations**. Some provider calls may have committed before responses dropped. The team must restore payment and order states without double-charging customers.
 
-Business invariant:
-- Một logical payment capture chỉ được thực hiện một lần theo operation key.
-- Một operation đã được provider xác nhận không được gửi lại như một capture mới.
-- UNKNOWN phải được reconciliation trước khi retry.
-- Payment và order state được cập nhật có audit/causation.
-- Không replay event cũ ghi đè payment state mới hơn.
+Business invariants:
+- Each logical payment capture executes at most once per operation key.
+- Operations already confirmed by the provider must never resend as new captures.
+- UNKNOWNs must reconcile prior to retrying.
+- Payment and order states update with full audits/causation.
+- Older replayed events must never overwrite newer payment states.
 
-### 13.2. Dry-run và manifest
+### 13.2. Dry-Run and Manifest
 
-Manifest snapshot được tạo lúc 09:00 giả định:
+Manifest snapshot taken at hypothetical 09:00:
 
-| Phân loại | Số operations | Quyết định |
+| Classification | Operations | Decision |
 | --- | ---: | --- |
-| ALREADY_DONE, provider + ledger xác nhận | 1.100 | Skip, không replay |
-| UNKNOWN, provider outcome chưa rõ | 450 | HOLD, reconciliation |
-| SAFE_TO_REPLAY, chưa có side effect | 850 | Đưa vào replay batch |
-| **Tổng** | **2.400** | Manifest bất biến |
+| ALREADY_DONE, confirmed by provider + ledger | 1,100 | Skip, do not replay |
+| UNKNOWN, provider outcome unclear | 450 | HOLD, reconcile |
+| SAFE_TO_REPLAY, zero side effects yet | 850 | Include in replay batch |
+| **Total** | **2,400** | Immutable manifest |
 
-Trong 450 UNKNOWN, reconciliation theo provider reference/idempotency key cho thấy:
-- 320 operations đã được provider chấp nhận và capture; cập nhật local ledger/order state, không gọi capture lại.
-- 130 operations không tìm thấy side effect và provider xác nhận có thể thử lại theo cùng idempotency contract.
+Across the 450 UNKNOWNs, reconciling by provider reference/idempotency key showed:
+- 320 operations were already accepted and captured by the provider; updated local ledger/order state without re-capturing.
+- 130 operations showed zero side effects, and provider confirmed safe retry under the original idempotency contract.
 
-Vì vậy replay-eligible cuối cùng là:
+Final replay-eligible set:
 
 ```text
 850 + 130 = 980 operations
 ```
 
-1.100 ALREADY_DONE và 320 UNKNOWN đã được xác nhận thành công được giữ nguyên; 130 UNKNOWN đã đối soát thành NOT_FOUND mới được chuyển sang SAFE_TO_REPLAY.
+The 1,100 ALREADY_DONE and 320 confirmed UNKNOWNs remained untouched; only the 130 NOT_FOUND UNKNOWNs moved to SAFE_TO_REPLAY.
 
-### 13.3. Lập manifest và kiểm tra trước khi chạy
+### 13.3. Manifest Contents and Pre-Run Checks
 
-Manifest có:
+The manifest recorded:
 - Replay run ID `payment-recovery-01`.
-- 2.400 logical operation IDs và checksum.
-- Provider reference/idempotency key gốc.
-- Schema version, tenant scope và original event time.
-- Trạng thái ALREADY_DONE/UNKNOWN/SAFE_TO_REPLAY.
-- Exclusion list và lý do.
-- Rate limit 20 operations/phút cho batch đầu.
-- Max in-flight 10 và một partition/aggregate không chạy song song nếu cần ordering.
-- IC approver, payment SME, executor, observer và scribe.
-- Stop conditions: duplicate capture, wrong payment/order link, provider 429 vượt budget, ledger mismatch, unknown không đối soát được.
+- 2,400 logical operation IDs and checksum.
+- Original provider references/idempotency keys.
+- Schema versions, tenant scopes, and original event times.
+- ALREADY_DONE/UNKNOWN/SAFE_TO_REPLAY statuses.
+- Exclusion list and rationale.
+- Rate limit of 20 operations/min for the initial batch.
+- Max in-flight 10, serialized per partition/aggregate where ordering applied.
+- Named IC approver, payment SME, executor, observer, and scribe.
+- Stop conditions: duplicate capture, broken payment/order links, provider 429s over budget, ledger mismatches, or unreconcilable unknowns.
 
-Dry-run kiểm tra uniqueness của 2.400 IDs, sample payload, key retention, payment ledger, provider reference và consumer version. Không phát side effect trong dry-run.
+Dry-run checked uniqueness of all 2,400 IDs, sample payloads, key retention, payment ledgers, provider references, and consumer versions—emitting zero side effects.
 
-### 13.4. Replay sample nhỏ
+### 13.4. Small Sample Replay
 
-Đội chọn 100 trong 980 SAFE_TO_REPLAY làm sample:
-- 98 operations được provider chấp nhận, local ledger ghi SUCCEEDED.
-- 2 operations timeout; state chuyển UNKNOWN, không tạo key mới.
-- Reconciliation xác nhận cả 2 đã được provider chấp nhận; ledger cập nhật SUCCEEDED.
-- Không có duplicate capture; idempotency key gốc được giữ nguyên.
+The team selected 100 out of the 980 SAFE_TO_REPLAY items as a sample:
+- 98 accepted by provider; local ledger recorded SUCCEEDED.
+- 2 timed out; moved to UNKNOWN without creating new keys.
+- Reconciliation confirmed both were accepted by provider; ledger updated to SUCCEEDED.
+- Zero duplicate captures; original idempotency keys preserved.
 
-Sau khi sample đạt, IC duyệt phần còn lại 880 operations. Với rate 20 operations/phút, thời gian lý thuyết cho batch còn lại là 44 phút nếu provider/ledger ổn định; thực tế có thể lâu hơn do retry, hold và reconciliation.
+Once the sample passed, the IC approved the remaining 880 operations. At 20 operations/min, theoretical runtime for the rest is 44 minutes assuming stable provider/ledger; actual runtime can lengthen due to retries, holds, and reconciliation.
 
-### 13.5. Batch còn lại và kết quả
+### 13.5. Remaining Batch and Outcomes
 
-Trong 880 operations còn lại:
-- 876 operations được provider chấp nhận và ledger ghi thành công.
-- 4 operations timeout, chuyển UNKNOWN.
-- Reconciliation theo cùng key/reference xác nhận cả 4 đã được provider chấp nhận; không gửi capture mới.
+Across the remaining 880 operations:
+- 876 accepted by provider and logged successful in ledger.
+- 4 timed out and moved to UNKNOWN.
+- Reconciliation via the exact same key/reference confirmed all 4 were accepted; zero new captures sent.
 
-Kết quả replay-eligible:
+Replay-eligible summary:
 
 ```text
 98 + 2 + 876 + 4 = 980
 ```
 
-Tổng 2.400 operations:
+All 2,400 operations:
 
-| Nhóm ban đầu | Kết quả cuối | Số lượng |
+| Initial Group | Final Result | Count |
 | --- | --- | ---: |
-| ALREADY_DONE | Giữ trạng thái đã xác minh | 1.100 |
-| UNKNOWN ban đầu | 320 confirmed + 130 replay-eligible | 450 |
-| SAFE_TO_REPLAY ban đầu | 850 replay-eligible | 850 |
-| **Tổng logical operations** | **Đều có final outcome đã đối soát** | **2.400** |
+| ALREADY_DONE | Preserved verified status | 1,100 |
+| Initial UNKNOWN | 320 confirmed + 130 replay-eligible | 450 |
+| Initial SAFE_TO_REPLAY | 850 replay-eligible | 850 |
+| **Total logical operations** | **All holding reconciled final outcomes** | **2,400** |
 
-Trong 980 replay-eligible, 974 được provider xác nhận ngay trong attempt response và 6 có response timeout nhưng được reconciliation xác nhận đã commit. Không phát sinh capture mới cho 1.100 operations đã hoàn tất trước đó; không tạo key mới cho 6 UNKNOWN.
+Among the 980 replay-eligible items, 974 confirmed directly in attempt responses and 6 timed out before reconciling as committed. Zero new captures ran for the 1,100 previously completed items; zero new keys were generated for the 6 UNKNOWNs.
 
-### 13.6. Timeline giả định
+### 13.6. Hypothetical Timeline
 
-| Giờ | Hành động | Bằng chứng/điều kiện |
+| Time | Action | Evidence / Condition |
 | --- | --- | --- |
-| 09:00 | Chụp manifest 2.400 operations | Snapshot, checksum và scope cố định |
-| 09:05 | Dry-run và phân loại | 1.100 done, 450 unknown, 850 safe |
-| 09:15 | Reconcile 450 unknown | 320 accepted, 130 not found |
-| 09:25 | IC duyệt batch sample 100 | Idempotency và key retention đạt |
-| 09:30 | Sample kết thúc | 98 response success, 2 unknown |
-| 09:35 | Reconcile 2 unknown | Cả 2 đã accepted |
-| 09:40 | IC duyệt batch 880 | Sample và gates đạt |
-| 10:24 | Batch 880 hoàn tất theo rate dự kiến | 876 success response, 4 unknown |
-| 10:35 | Reconcile 4 unknown | Cả 4 đã accepted |
-| 10:45 | Đối chiếu ledger, provider và order | 2.400/2.400 final outcomes |
-| 10:50 | IC xác nhận replay scope hoàn tất | Không còn unknown trong manifest |
+| 09:00 | Snapshot manifest of 2,400 operations | Fixed snapshot, checksum, and scope |
+| 09:05 | Dry-run and classification | 1,100 done, 450 unknown, 850 safe |
+| 09:15 | Reconcile 450 unknowns | 320 accepted, 130 not found |
+| 09:25 | IC approves sample batch of 100 | Idempotency and key retention verified |
+| 09:30 | Sample finishes | 98 success responses, 2 unknowns |
+| 09:35 | Reconcile 2 unknowns | Both confirmed accepted |
+| 09:40 | IC approves remaining 880 batch | Sample and gates pass |
+| 10:24 | 880 batch completes on schedule | 876 success responses, 4 unknowns |
+| 10:35 | Reconcile 4 unknowns | All 4 confirmed accepted |
+| 10:45 | Reconcile ledger, provider, and orders | 2,400/2,400 final outcomes |
+| 10:50 | IC confirms replay scope complete | Zero unknowns left in manifest |
 
-Timeline giả định không phải SLA. Nếu provider reconciliation chậm, không được tự rút ngắn cửa sổ hoặc chuyển UNKNOWN thành FAILED để kịp thời gian.
+This hypothetical timeline is not an SLA. If provider reconciliation lags, never shorten windows or mark UNKNOWNs as FAILED just to hit a clock target.
 
-### 13.7. Tác vụ bị gián đoạn: resume export riêng
+### 13.7. Interrupted Task: Resuming the Export Separately
 
-Trong cùng incident, một export job xử lý 10.000 records bị worker restart. Checkpoint ghi last committed sequence = 7.499; output manifest xác nhận records 1–7.499 đã durable. Record 7.500 có attempt timeout sau khi ghi vào object store nhưng chưa cập nhật checkpoint.
+During the same incident, a 10,000-record export job suffered a worker restart. The checkpoint showed last committed sequence = 7,499; output manifest confirmed records 1–7,499 were durable. Record 7,500 had timed out after writing to object storage before updating the checkpoint.
 
-Đội không resume ngay từ 7.500:
-1. Giữ job ở UNKNOWN tại chunk 7.500.
-2. Query object metadata/checksum và output ledger theo stable chunk key.
-3. Xác nhận chunk 7.500 đã được ghi đầy đủ.
-4. Commit checkpoint 7.500 bằng transaction/compare-and-set với fencing token mới.
-5. Worker mới resume từ 7.501.
-6. Worker cũ có token cũ bị từ chối nếu quay lại và cố ghi.
-7. Kiểm tra record count/checksum và output manifest cuối.
+The team did not blindly resume at 7,500:
+1. Kept job UNKNOWN at chunk 7,500.
+2. Queried object metadata/checksums and output ledger by stable chunk key.
+3. Verified chunk 7,500 was written completely.
+4. Committed checkpoint 7,500 via transaction/compare-and-set under a new fencing token.
+5. New worker resumed from 7,501.
+6. Old worker holding stale token gets rejected if it wakes up and attempts writes.
+7. Verified final record counts, checksums, and output manifest.
 
-Nếu chunk 7.500 chưa có output, worker xử lý lại cùng chunk key. Nếu output tồn tại nhưng checksum khác, quarantine và điều tra; không overwrite mù.
+Had chunk 7,500 lacked output, the worker would have reprocessed using the same chunk key. If output existed with a mismatched checksum, it would quarantine and investigate rather than overwriting blindly.
 
-### 13.8. Quyết định và bài học
+### 13.8. Decisions and Takeaways
 
-- **Replay completed** chỉ sau khi 2.400 operations trong manifest có final outcomes đã đối soát.
-- UNKNOWN không được retry trước khi provider query.
-- Idempotency key phải ổn định xuyên attempt/replay.
-- Replay scope cần snapshot và checksum; selection không chạy lại bằng query động.
-- Resume cần checkpoint durable, output verification và fencing.
-- Side effect payment và object storage có reconciliation path riêng.
-- Mọi operation ngoài manifest hoặc residual chưa rõ phải có owner; không được tuyên bố đã hoàn tất toàn bộ hệ thống chỉ dựa trên manifest.
+- **Replay completed** only after all 2,400 manifest operations held reconciled final outcomes.
+- UNKNOWNs must never retry prior to provider queries.
+- Idempotency keys must stay stable across attempts and replays.
+- Replay scopes require snapshots and checksums; never re-run dynamic selection queries.
+- Resumes need durable checkpoints, output checks, and fencing.
+- Payment and object storage side effects require dedicated reconciliation paths.
+- Anything outside the manifest or still unclear requires an owner; never declare the whole system finished from one manifest.
 
-## 14. Truy vấn và chỉ số minh họa
+## 14. Illustrative Queries and Metrics
 
-Các metric/table dưới đây là ví dụ giả định. Trước khi dùng cần xác minh semantics, units, cardinality, retention, audit coverage và chi phí truy vấn. Không chạy truy vấn nặng trên database đang suy giảm.
+Metrics/tables below are hypothetical examples. Verify semantics, units, cardinality, retention, audit coverage, and query cost first. Never run heavy queries against degraded databases.
 
-### 14.1. Replay manifest theo trạng thái
+### 14.1. Replay Manifest by Status
 
 ```sql
 -- PostgreSQL-like pseudocode; bind :run_id and approved scope.
@@ -784,9 +784,9 @@ GROUP BY eligibility_status
 ORDER BY eligibility_status;
 ```
 
-Manifest item phải là một row/logical operation trong run, có unique constraint thích hợp. Nếu một operation có nhiều effect, manifest cần phân biệt effect scope hoặc lưu child items riêng.
+Manifest items must hold one row per logical operation per run with proper uniqueness constraints. Where one operation emits multiple effects, distinguish effect scope or track child items separately.
 
-### 14.2. Tìm UNKNOWN chưa được đối soát
+### 14.2. Finding Unreconciled UNKNOWNs
 
 ```sql
 SELECT
@@ -803,9 +803,9 @@ ORDER BY last_attempt_at
 LIMIT :bounded_limit;
 ```
 
-Query có scope/index và giới hạn. Không log/hiển thị key hoặc provider reference nhạy cảm cho người không có quyền.
+Keep queries scoped, indexed, and bounded. Never expose sensitive keys or provider references to unauthorized personnel.
 
-### 14.3. Retry amplification
+### 14.3. Retry Amplification
 
 ```promql
 sum by (dependency, job_class) (
@@ -820,9 +820,9 @@ clamp_min(
 )
 ```
 
-Numerator và denominator phải cùng cohort, dependency và logical operation semantics. Attempts của một dependency không chia cho mọi jobs nếu chỉ một phần jobs gọi dependency đó.
+Numerator and denominator must match cohorts, dependencies, and logical operation semantics. Never divide attempts for one dependency by all jobs if only a subset call it.
 
-### 14.4. UNKNOWN, duplicate và fencing
+### 14.4. UNKNOWNs, Duplicates, and Fencing
 
 ```promql
 sum by (service, effect) (
@@ -842,9 +842,9 @@ sum by (service, worker_pool) (
 )
 ```
 
-Duplicate prevented tăng có thể cho thấy delivery lặp đang xảy ra; đó không phải lúc nào cũng là lỗi nếu idempotency hoạt động đúng, nhưng cần theo dõi nguồn phát sinh. Stale fencing rejection cho biết worker cũ cố ghi sau khi mất lease; kiểm tra mức độ và recovery path.
+Rising `duplicate_prevented` shows duplicate deliveries are occurring; that is not necessarily a bug when idempotency works, yet warrants checking the source. Stale fencing rejections mean an old worker attempted writes post-lease loss; inspect severity and recovery paths.
 
-### 14.5. Checkpoint age và task progress
+### 14.5. Checkpoint Age and Task Progress
 
 ```promql
 max by (job_type, worker_pool) (
@@ -852,11 +852,11 @@ max by (job_type, worker_pool) (
 )
 ```
 
-Metric timestamp cần được export đúng và không bị stale. Checkpoint cũ có thể do job không chạy, exporter mất hoặc task bị kẹt; đối chiếu worker heartbeat, lease và job state.
+Timestamp metrics must export reliably without going stale. Rising checkpoint age could mean idle jobs, dead exporters, or hung tasks; check worker heartbeats, leases, and job states.
 
-## 15. Mẫu runbook replay/retry/resume
+## 15. Replay / Retry / Resume Runbook Template
 
-Mẫu YAML chỉ phục vụ đào tạo, không phải cấu hình production:
+This YAML is for training only, not production config:
 
 ```yaml
 service: payment-processing
@@ -906,7 +906,7 @@ audit:
   residual_owner: "required"
 ```
 
-### 15.1. Mẫu replay manifest
+### 15.1. Replay Manifest Template
 
 ```text
 Replay run ID:
@@ -926,7 +926,7 @@ T_apply / T_effective / end time:
 Final outcomes / reconciliation / residual owner:
 ```
 
-### 15.2. Mẫu resume checkpoint
+### 15.2. Resume Checkpoint Template
 
 ```text
 Task ID / run ID / input snapshot version:
@@ -942,203 +942,202 @@ Resume cursor / T_apply / T_effective:
 Final count / checksum / residual:
 ```
 
-## 16. Truyền thông và handoff
+## 16. Communication and Handoff
 
-### 16.1. Khi replay đang được kiểm soát
+### 16.1. During Controlled Replay
 
-> Đội đang xử lý lại một tập operations đã được xác định và kiểm tra trước. Các operation đã hoàn tất được loại khỏi batch; những trường hợp chưa rõ kết quả đang được đối soát trước khi thử lại. Việc xử lý được giới hạn theo năng lực của hệ thống và đối tác để tránh tạo giao dịch trùng.
+> The team is reprocessing a defined, pre-verified set of operations. Previously completed operations have been excluded; uncertain items are being reconciled prior to retrying. Processing rates are throttled within system and partner limits to prevent duplicate transactions.
 
-### 16.2. Khi phải HOLD do UNKNOWN
+### 16.2. When Holding Due to UNKNOWNs
 
-> Một số yêu cầu trước đó không nhận được phản hồi xác nhận, nên hiện chưa thể kết luận tác động đã xảy ra hay chưa. Đội đang đối chiếu mã tham chiếu và trạng thái từ hệ thống liên quan; các trường hợp này được giữ riêng trong lúc xác minh để tránh thực hiện lặp.
+> Several earlier requests did not receive confirmation responses, so we cannot yet determine whether their effects occurred. The team is reconciling references and states across relevant systems; these cases are held separately during verification to prevent duplicate execution.
 
-### 16.3. Khi resume tác vụ dài
+### 16.3. When Resuming a Long Task
 
-> Tác vụ xử lý dữ liệu đã được tiếp tục từ điểm hoàn tất bền vững đã xác minh. Đội đang kiểm tra số lượng bản ghi, checksum và kết quả đầu ra trước khi xác nhận hoàn tất.
+> Data processing has resumed from a verified durable checkpoint. The team is checking record counts, checksums, and outputs before confirming completion.
 
-### 16.4. Khi batch hoàn tất nhưng còn residual
+### 16.4. When a Batch Completes with Residuals
 
-> Batch replay trong phạm vi đã phê duyệt đã có kết quả được đối soát. Một số operation ngoài phạm vi hoặc cần xử lý thủ công vẫn có owner và thời hạn riêng; việc hoàn tất batch không đồng nghĩa mọi tác vụ liên quan của dịch vụ đã được đóng.
+> The approved replay batch has reached reconciled outcomes. Certain out-of-scope or manual-review operations retain separate owners and deadlines; completing this batch does not mean all service tasks are closed.
 
-Không công bố operation IDs, payment references, idempotency keys, tenant identifiers hoặc payload nhạy cảm ra kênh không được phép.
+Never publish operation IDs, payment references, idempotency keys, tenant identifiers, or sensitive payloads to unauthorized channels.
 
-## 17. Postmortem không đổ lỗi và game day
+## 17. Blameless Postmortems and Game Days
 
-### 17.1. Câu hỏi hồi cứu
+### 17.1. Postmortem Questions
 
-- Vì sao message được giao lại và worker không biết side effect đã commit?
-- ACK, transaction và checkpoint có cùng boundary hay không?
-- Idempotency key có ổn định xuyên retry/replay và còn hiệu lực ở downstream?
-- Operation ledger có thể tra cứu UNKNOWN không?
-- Replay selection có manifest snapshot/checksum và exclusion reasons không?
-- Consumer mới có tương thích schema/event version lịch sử?
-- Replay có phá ordering hoặc chạy side effect ngoài ý muốn?
-- Worker cũ có thể ghi sau khi lease hết hạn không?
-- Retry lồng nhau có khuếch đại attempts?
-- DLQ có owner, retention và redrive policy?
-- Compensation có bị nhầm với replay?
-- Có residual UNKNOWN/EXPIRED/BLOCKED không owner?
-- Alert có phân biệt attempts, logical outcomes, duplicate prevented, unknown và stale checkpoint?
+- Why did messages redeliver while workers could not tell whether side effects committed?
+- Did ACKs, transactions, and checkpoints share clear boundaries?
+- Were idempotency keys stable across retries/replays and still valid downstream?
+- Could operation ledgers query UNKNOWNs reliably?
+- Did replay selections use manifest snapshots, checksums, and exclusion reasons?
+- Were new consumers compatible with historical schemas/event versions?
+- Did replays break ordering or trigger unintended side effects?
+- Could stale workers keep writing after lease expiration?
+- Did nested retries multiply attempt counts?
+- Did DLQs have owners, retention, and redrive policies?
+- Was compensation confused with replay?
+- Were any UNKNOWN/EXPIRED/BLOCKED residuals left unowned?
+- Did alerts separate attempts, logical outcomes, duplicates prevented, unknowns, and stale checkpoints?
 
-Không kết luận đơn giản “worker crash gây duplicate”. Hãy xác định vì sao transaction boundary, operation identity, idempotency, fencing hoặc reconciliation chưa bảo vệ được hệ thống. Mục tiêu là cải thiện thiết kế và quy trình để lỗi tương tự không tạo cùng hậu quả.
+Never conclude merely "worker crash caused duplicates." Diagnose why transaction boundaries, operation identities, idempotency, fencing, or reconciliation failed to protect the system. Target design and process improvements so similar failures cannot produce the same fallout.
 
-### 17.2. Hành động cải tiến có thể kiểm định
+### 17.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| Timeout sau provider commit gây UNKNOWN | Operation ledger + reconciliation API/reference | Fault test timeout-after-commit, không duplicate |
-| Retry tạo key mới | Stable idempotency key theo effect/scope | Retry cùng operation nhiều lần, một side effect |
-| Replay query động | Manifest snapshot, checksum, exclusions | Chạy dry-run lặp lại, cùng tập IDs |
-| Checkpoint advance quá sớm | Atomic checkpoint/output hoặc idempotent chunk ledger | Crash trước/sau commit và resume |
-| Worker cũ tiếp tục ghi | Lease + fencing token ở write boundary | Pause worker cũ, claim mới, stale write bị từ chối |
-| Poison message retry vô hạn | Bounded attempts và quarantine | Replay fixture lỗi, DLQ đúng |
-| Schema lịch sử không tương thích | Contract tests/version adapters | Replay nhiều schema versions trong staging |
-| Replay phá ordering | Aggregate sequence/version guard | Inject out-of-order events |
-| Retry lồng nhau | Retry owner/budget và deadline propagation | Fault injection, đo attempts/logical operation |
-| Compensation bị replay lại | Saga ledger và compensation ID riêng | Replay operation sau refund/revoke, không lặp effect |
+| Post-commit timeout leaves UNKNOWN | Operation ledger + reconciliation API/reference | Timeout-after-commit fault test yields zero duplicates |
+| Retries create new keys | Stable idempotency key per effect/scope | Multi-retry operation produces single side effect |
+| Dynamic replay queries drift | Manifest snapshot, checksum, exclusions | Repeated dry-runs yield identical ID sets |
+| Checkpoint advances too early | Atomic checkpoint/output or idempotent chunk ledger | Crash pre/post-commit and resume cleanly |
+| Stale worker keeps writing | Lease + fencing token at write boundary | Pause old worker, claim new, stale write rejected |
+| Poison message retries forever | Bounded attempts and quarantine | Replay faulty fixture; lands cleanly in DLQ |
+| Historical schema breaks consumer | Contract tests / version adapters | Replay multiple schema versions in staging |
+| Replay breaks ordering | Aggregate sequence/version guards | Inject out-of-order events |
+| Nested retries multiply load | Shared retry owner/budget and deadline propagation | Fault injection measuring attempts/logical operation |
+| Replaying compensated actions | Saga ledger and separate compensation IDs | Replay original operation post-refund with zero repeat effect |
 
-### 17.3. Game day replay và resume an toàn
+### 17.3. Safe Replay and Resume Game Day
 
-Trong sandbox/staging hoặc phạm vi được phê duyệt:
+In sandbox/staging or an approved scope:
 
-1. Tạo tập event có trạng thái ALREADY_DONE, SAFE, UNKNOWN, BLOCKED và poison.
-2. Mô phỏng provider commit nhưng response timeout.
-3. Yêu cầu đội tạo manifest snapshot, dry-run và checksum.
-4. Replay sample nhỏ; kiểm tra idempotency key không đổi và attempt ID thay đổi.
-5. Tạo một duplicate delivery; xác nhận duplicate được ngăn và audit tăng.
-6. Dừng worker giữa side effect và checkpoint; buộc đội phân loại UNKNOWN.
-7. Làm lease hết hạn, khởi động worker mới với fencing token tăng; worker cũ thử ghi phải bị từ chối.
-8. Thay đổi schema version và redrive poison sau khi sửa consumer.
-9. Tạo provider 429 và nested retries; đội phải giảm rate, tôn trọng Retry-After và budget.
-10. Mô phỏng compensation đã hoàn tất rồi replay operation gốc; đội phải nhận diện nguy cơ lặp side effect.
-11. Reconcile ledger/provider/output, ghi residual và postmortem.
+1. Create an event batch spanning ALREADY_DONE, SAFE, UNKNOWN, BLOCKED, and poison states.
+2. Simulate provider commit followed by response timeout.
+3. Require the team to produce a manifest snapshot, dry-run, and checksum.
+4. Replay a small sample; verify unchanged idempotency keys and fresh attempt IDs.
+5. Inject a duplicate delivery; confirm deduplication blocks it and audits increment.
+6. Kill a worker between side effect and checkpoint; require UNKNOWN classification.
+7. Expire a lease and start a new worker with a higher fencing token; stale writes from the old worker must fail.
+8. Introduce a schema change and redrive poison messages post-consumer fix.
+9. Inject provider 429s and nested retries; team must throttle, honor `Retry-After`, and respect budgets.
+10. Simulate a completed compensation followed by replaying the original operation; team must catch the duplication risk.
+11. Reconcile ledgers/providers/outputs; record residuals and postmortem.
 
-Không replay payment thật, gửi webhook thật hoặc tạo tác động khách hàng production trong game day nếu chưa có authorization, scope, stop conditions và rollback được duyệt.
+Never replay real payments, fire real webhooks, or touch live production customers in game days without explicit authorization, scope, stop conditions, and approved rollback.
 
-## 18. Checklist trực on-call
+## 18. On-Call Checklist
 
-- [ ] Xác định rõ thao tác là retry, replay, redrive, resume hay compensation.
-- [ ] Mục tiêu nghiệp vụ và phạm vi operation được IC ghi rõ.
-- [ ] Stable logical operation ID, event ID và idempotency key được xác minh.
-- [ ] Attempt ID và replay run ID được tạo riêng, không thay operation identity.
-- [ ] Manifest có snapshot/watermark, IDs, checksum, included/excluded counts và owner.
-- [ ] Dry-run không gọi side effect và có sample evidence.
-- [ ] ALREADY_DONE được skip; UNKNOWN được giữ riêng; BLOCKED/EXPIRED có disposition.
-- [ ] Provider/downstream idempotency retention còn hiệu lực hoặc có reconciliation.
-- [ ] Operation ledger và business state nhất quán.
-- [ ] Schema/consumer compatibility và ordering/partition contract đạt.
-- [ ] Checkpoint gắn với input snapshot, output durable và code/schema version.
-- [ ] Lease/fencing token ngăn worker cũ ghi sau resume.
-- [ ] Retry policy phân loại lỗi, có max attempts, deadline, budget và jitter.
-- [ ] Retry-After, circuit breaker và backpressure được tôn trọng.
-- [ ] Không retry lồng nhau ngoài budget đã thống nhất.
-- [ ] DLQ/poison có root cause, owner và batch redrive được duyệt.
-- [ ] Compensation được coi là operation riêng, không tự replay cùng operation gốc.
-- [ ] Batch đầu nhỏ, rate/concurrency có giới hạn và có stop conditions.
-- [ ] Theo dõi logical outcomes, attempts, unknown, duplicate, dependency và user SLI.
-- [ ] Mọi UNKNOWN được reconcile hoặc handoff owner; không biến thành success/failure giả.
-- [ ] Final outcomes có audit và IC xác nhận đúng phạm vi.
-- [ ] Residual, ETA, owner và re-escalation được truyền đạt rõ.
+- [ ] Clearly identified whether the action is retry, replay, redrive, resume, or compensation.
+- [ ] IC documented business goals and operation scope.
+- [ ] Verified stable logical operation IDs, event IDs, and idempotency keys.
+- [ ] Generated separate attempt IDs and replay run IDs without altering operation identity.
+- [ ] Manifest includes snapshot/watermark, IDs, checksum, included/excluded counts, and owners.
+- [ ] Dry-run triggered zero side effects and produced sample evidence.
+- [ ] Skipped ALREADY_DONE; held UNKNOWN separately; dispositioned BLOCKED/EXPIRED.
+- [ ] Provider/downstream idempotency retention remains active or reconciliation path exists.
+- [ ] Operation ledger aligns with business state.
+- [ ] Schema/consumer compatibility and ordering/partition contracts satisfied.
+- [ ] Checkpoints tie to input snapshots, durable outputs, and code/schema versions.
+- [ ] Leases/fencing tokens block stale worker writes post-resume.
+- [ ] Retry policy classifies errors with max attempts, deadlines, budgets, and jitter.
+- [ ] `Retry-After`, circuit breakers, and backpressure honored.
+- [ ] No uncoordinated nested retries exceeding agreed budgets.
+- [ ] DLQ/poison items have root cause, owner, and approved redrive batches.
+- [ ] Compensations treated as separate operations, never blindly replayed alongside originals.
+- [ ] Initial batches are small, rate/concurrency-bounded, with clear stop conditions.
+- [ ] Monitored logical outcomes, attempts, unknowns, duplicates, dependencies, and user SLIs.
+- [ ] Every UNKNOWN reconciled or handed off with an owner; never faked as success/failure.
+- [ ] Final outcomes audited and IC confirmed within exact scope.
+- [ ] Residuals, ETAs, owners, and re-escalation conditions clearly communicated.
 
-## 19. Bài tập tự kiểm tra và gợi ý đáp án
+## 19. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Timeout sau capture.** Payment provider timeout nhưng có thể đã capture. Có nên retry bằng idempotency key mới?
+**Exercise 1 – Timeout after capture.** Payment provider timed out yet may have captured funds. Should you retry with a new idempotency key?
 
-**Gợi ý:** Không. Giữ UNKNOWN, tra provider/ledger bằng operation reference hoặc key gốc. Key mới có thể tạo capture thứ hai.
+**Hint:** No. Keep UNKNOWN and query provider/ledger using operation reference or original key. A new key risks a second capture.
 
-**Bài 2 – At-least-once.** Broker giao cùng message ba lần. Consumer phải bảo đảm điều gì?
+**Exercise 2 – At-least-once.** Broker delivers the same message three times. What must the consumer guarantee?
 
-**Gợi ý:** Cùng logical operation ID và side-effect key; duplicate delivery không tạo duplicate business effect. Attempt IDs khác nhau và audit đầy đủ.
+**Hint:** Same logical operation ID and side-effect key; duplicate deliveries produce zero duplicate business effects. Attempt IDs differ and audits remain complete.
 
-**Bài 3 – Replay selection.** Một query chọn “mọi event lỗi trong 7 ngày” được chạy hai lần. Vì sao tập replay có thể khác?
+**Exercise 3 – Replay selection.** A query picking "all failed events in 7 days" runs twice. Why might the replay set differ?
 
-**Gợi ý:** Dữ liệu thay đổi giữa hai lần query; event mới đến, status được sửa hoặc retry đã thành công. Cần snapshot/watermark và immutable manifest.
+**Hint:** Data mutates between runs: new events arrive, statuses update, or retries succeed. Use snapshots/watermarks and immutable manifests.
 
-**Bài 4 – Checkpoint trước output.** Worker ghi cursor 500 rồi crash trước khi lưu output record 500. Resume từ 501 có an toàn?
+**Exercise 4 – Checkpoint before output.** Worker writes cursor 500 then crashes before saving record 500 output. Is resuming from 501 safe?
 
-**Gợi ý:** Không. Record 500 bị bỏ sót. Checkpoint chỉ tiến sau durable output hoặc có cách phục hồi idempotent.
+**Hint:** No. Record 500 is skipped. Advance checkpoints only after durable output or via idempotent recovery.
 
-**Bài 5 – Output trước checkpoint.** Worker gửi webhook thành công rồi crash trước khi ghi checkpoint. Cách resume?
+**Exercise 5 – Output before checkpoint.** Worker sends a webhook cleanly then crashes before saving its checkpoint. How should it resume?
 
-**Gợi ý:** Dùng cùng idempotency key và query/reconcile downstream trước khi gửi lại. Không tạo operation key mới.
+**Hint:** Reuse the exact idempotency key and query/reconcile downstream before resending. Never mint a new operation key.
 
-**Bài 6 – Lease hết hạn.** Worker cũ pause lâu, worker mới claim job và resume. Làm sao ngăn worker cũ ghi sau khi tỉnh lại?
+**Exercise 6 – Expired lease.** An old worker pauses long enough for a new worker to claim and resume the job. How do you block the old worker from writing when it wakes?
 
-**Gợi ý:** Monotonic fencing token được kiểm tra ở write boundary; lease timeout đơn thuần chưa đủ.
+**Hint:** Enforce monotonic fencing tokens at the write boundary; lease timeouts alone are insufficient.
 
-**Bài 7 – Retry lồng nhau.** Client, gateway và worker mỗi lớp retry tối đa 3 lần. Số downstream attempts có thể lên tới bao nhiêu?
+**Exercise 7 – Nested retries.** Client, gateway, and worker each retry up to 3 times. How many downstream attempts could occur?
 
-**Gợi ý:** Trong mô hình xấu nhất 3 × 3 × 3 = **27 attempts** cho một logical operation. Cần retry owner/budget và deadline xuyên lớp.
+**Hint:** Worst case `3 × 3 × 3 =` **27 attempts** for one logical operation. Enforce cross-layer retry budgets and deadlines.
 
-**Bài 8 – HTTP 429.** Provider trả Retry-After 60 giây. Worker có nên retry sau 5 giây vì batch đang chậm?
+**Exercise 8 – HTTP 429.** Provider returns `Retry-After: 60s`. Should workers retry after 5s because the batch is behind?
 
-**Gợi ý:** Không. Tuân Retry-After/contract, giảm concurrency và bảo vệ quota. Retry sớm sẽ làm throttling nặng hơn.
+**Hint:** No. Honor `Retry-After`/contracts, lower concurrency, and protect quotas. Early retries worsen throttling.
 
-**Bài 9 – Permanent error.** Message luôn lỗi parse vì schema version không hỗ trợ. Có nên retry mỗi phút?
+**Exercise 9 – Permanent error.** Messages always fail parsing due to an unsupported schema version. Should you retry every minute?
 
-**Gợi ý:** Không. Quarantine/DLQ, sửa consumer hoặc version adapter, contract test rồi redrive batch nhỏ.
+**Hint:** No. Quarantine/DLQ, fix the consumer or add a version adapter, contract-test, then redrive a small batch.
 
-**Bài 10 – UNKNOWN không tra được.** Provider không có API query, callback chưa tới và local ledger không đủ bằng chứng. Hành động?
+**Exercise 10 – Unqueryable UNKNOWN.** Provider lacks a query API, callbacks haven't arrived, and local ledgers lack proof. Action?
 
-**Gợi ý:** Giữ UNKNOWN, tìm reconciliation path chính thức/settlement report hoặc manual review. Không đoán rồi retry.
+**Hint:** Keep UNKNOWN and use formal reconciliation paths/settlement reports or manual review. Never guess and retry.
 
-**Bài 11 – Replay projection.** Event replay để rebuild read model nhưng handler còn gửi email. Nguy cơ?
+**Exercise 11 – Projection replay.** Replaying events to rebuild a read model when the handler also sends emails. Risk?
 
-**Gợi ý:** Replay sẽ gửi email lặp. Tách projection consumer khỏi side-effect handler hoặc dùng replay mode có guardrail và kiểm tra.
+**Hint:** Replays will re-send duplicate emails. Separate projection consumers from side-effect handlers or run inside guarded, verified replay modes.
 
-**Bài 12 – Event cũ.** Version 12 được replay sau version 13. Làm sao tránh ghi đè state?
+**Exercise 12 – Old events.** Version 12 replays after version 13. How do you prevent overwriting state?
 
-**Gợi ý:** Aggregate version/sequence guard, ordering contract và stale-event disposition; không chỉ dựa timestamp.
+**Hint:** Aggregate version/sequence guards, ordering contracts, and stale-event handling; never rely solely on wall-clock timestamps.
 
-**Bài 13 – DLQ redrive.** Một poison payload đã được sửa parser nhưng 10.000 message cùng schema đang nằm DLQ. Có nên redrive tất cả ngay?
+**Exercise 13 – DLQ redrive.** Parser fixed for a poison payload, with 10,000 messages sitting in DLQ. Redrive all immediately?
 
-**Gợi ý:** Không. Test fixture, manifest snapshot, sample batch, rate limit và kiểm tra duplicate/side effects trước khi mở rộng.
+**Hint:** No. Test fixtures, create a manifest snapshot, run a small sample batch, rate-limit, and check duplicates/side effects before scaling up.
 
-**Bài 14 – Idempotency retention.** Provider giữ key 24 giờ, DLQ có thể redrive sau 7 ngày. Có thể mặc định cùng key vẫn ngăn duplicate?
+**Exercise 14 – Idempotency retention.** Provider retains keys 24 hours; DLQ redrives may happen 7 days later. Can you assume reusing the key blocks duplicates?
 
-**Gợi ý:** Không. Cần local ledger/provider reference/reconciliation hoặc manual review; downstream key có thể đã hết retention.
+**Hint:** No. Check local ledgers, provider references, reconciliation, or manual review; downstream keys may have expired.
 
-**Bài 15 – Compensation.** Payment đã capture rồi refund. Replay event capture cũ có an toàn?
+**Exercise 15 – Compensation.** Payment captured then refunded. Is replaying the old capture event safe?
 
-**Gợi ý:** Không. Đọc saga/compensation state; capture replay có thể thu tiền lại. Compensation là operation riêng, liên kết causation.
+**Hint:** No. Check saga/compensation states; replaying capture risks charging again. Compensations are distinct operations linked by causation.
 
-**Bài 16 – Manifest count.** Manifest có 2.400 operations: 1.100 ALREADY_DONE, 450 UNKNOWN, 850 SAFE. Sau reconcile, 320 UNKNOWN accepted và 130 NOT_FOUND. Số eligible để replay là bao nhiêu?
+**Exercise 16 – Manifest math.** Manifest has 2,400 operations: 1,100 ALREADY_DONE, 450 UNKNOWN, 850 SAFE. Post-reconcile, 320 UNKNOWNs were accepted and 130 NOT_FOUND. How many are replay-eligible?
 
-**Gợi ý:** 850 + 130 = **980 operations**. 1.100 và 320 được giữ là đã hoàn tất; không replay.
+**Hint:** 850 + 130 = **980 operations**. The 1,100 and 320 remain marked done; never replay them.
 
-**Bài 17 – Batch sample.** Trong 100 operations replay, 98 success response và 2 timeout. Có thể kết luận 98 thành công, 2 thất bại?
+**Exercise 17 – Sample batch.** Out of 100 replayed operations, 98 returned success and 2 timed out. Can you conclude 98 succeeded and 2 failed?
 
-**Gợi ý:** 98 đã có response success nếu durable ledger xác nhận; 2 là UNKNOWN cho đến reconciliation. Timeout không đồng nghĩa failure.
+**Hint:** 98 succeeded if durable ledgers confirm; the 2 are UNKNOWN pending reconciliation. Timeouts do not equal failures.
 
-**Bài 18 – Resume checksum.** Checkpoint báo chunk 7.500 đã hoàn tất nhưng output checksum không khớp. Có nên resume từ 7.501?
+**Exercise 18 – Resume checksum.** Checkpoint says chunk 7,500 finished, yet output checksum mismatches. Resume from 7,501?
 
-**Gợi ý:** Không. Quarantine chunk/job, đối chiếu input/output và ledger; không bỏ qua sai lệch checksum.
+**Hint:** No. Quarantine the chunk/job, reconcile inputs/outputs and ledgers; never ignore checksum mismatches.
 
-**Bài 19 – Duplicate prevented tăng.** Metric duplicate-prevented tăng trong replay. Có phải replay đã tạo duplicate side effect?
+**Exercise 19 – Rising duplicate-prevented.** The `duplicate_prevented` metric climbs during replay. Did the replay create duplicate side effects?
 
-**Gợi ý:** Không nhất thiết. Nó có thể cho thấy duplicate delivery được idempotency ngăn. Điều tra nguồn lặp, kiểm tra downstream effects và ledger.
+**Hint:** Not necessarily. It likely shows idempotency blocking duplicate deliveries. Investigate the duplicate source and verify downstream ledgers.
 
-**Bài 20 – Tác vụ hoàn tất.** Batch replay hoàn tất nhưng 12 operations UNKNOWN chưa có provider reconciliation. Có thể báo incident scope hoàn tất?
+**Exercise 20 – Task completion.** Replay batch finishes, yet 12 UNKNOWNs lack provider reconciliation. Can the incident scope be marked complete?
 
-**Gợi ý:** Không. Ghi batch execution completed nhưng business outcome vẫn chưa reconciled; giữ owner, deadline và re-escalation.
+**Hint:** No. Log batch execution completed while business reconciliation remains open; retain owners, deadlines, and re-escalation rules.
 
-**Bài 21 – Rate/concurrency.** Replay batch làm DB pool wait và provider 429 vượt gate. Quyết định?
+**Exercise 21 – Rate / concurrency.** Replay batch pushes DB pool wait and provider 429s past gates. Decision?
 
-**Gợi ý:** STOP/HOLD, giảm rate/concurrency hoặc pause dependency lane; không tiếp tục chỉ vì batch đang chạy.
+**Hint:** STOP/HOLD, lower rate/concurrency, or pause the dependency lane; never push forward just because a batch is underway.
 
-**Bài 22 – Event ID và operation ID.** Một event tạo hai side effects hợp lệ: reserve inventory và send notification. Có nên dùng cùng một idempotency key cho cả hai?
+**Exercise 22 – Event ID vs. operation ID.** One event validly triggers two side effects: reserve inventory and send notification. Should both share one idempotency key?
 
-**Gợi ý:** Key phải phân biệt operation/effect/scope, ví dụ reserve và notification có key riêng nhưng cùng logical operation/causation. Dùng một key có thể khiến một effect bị bỏ nhầm.
+**Hint:** Keys must distinguish operation/effect/scope—e.g., separate keys for reserve and notification sharing the same logical operation/causation. Reusing one key risks dropping the second effect.
 
-**Bài 23 – Fencing.** Worker cũ có token 41; worker mới nhận token 42. Worker cũ cố commit checkpoint với token 41. Kết quả đúng?
+**Exercise 23 – Fencing.** Stale worker holds token 41; new worker gets token 42. Stale worker tries committing checkpoint with token 41. Right outcome?
 
-**Gợi ý:** Write bị từ chối tại storage/write boundary vì token cũ hơn token hiện hành. Ghi audit và reconcile phần side effect trước đó nếu có.
+**Hint:** Write rejected at storage boundary because token is stale. Log audit and reconcile any prior side effects if applicable.
 
-**Bài 24 – Viết thông báo.** Hãy viết một thông báo ngắn khi một số operation timeout và đội đang đối soát trước retry.
+**Exercise 24 – Communication.** Draft a short update when operations time out and the team is reconciling prior to retrying.
 
-**Gợi ý:** “Một số yêu cầu trước đó chưa nhận được phản hồi xác nhận nên hiện chưa thể kết luận tác động đã xảy ra hay chưa. Đội đang đối chiếu mã tham chiếu với hệ thống liên quan; các trường hợp này được giữ riêng trong lúc xác minh để tránh thực hiện lặp.”
+**Hint:** "Several earlier requests did not receive confirmation responses, so we cannot yet conclude whether their effects occurred. The team is reconciling reference IDs across related systems; these items are held separately during verification to avoid duplicate execution."
 
 ---
 
-**Ghi nhớ:** **Xử lý replay, retry và tác vụ bị gián đoạn theo nguyên tắc an toàn** bắt đầu từ identity và trạng thái thật của logical operation. Replay cần manifest bất biến và dry-run; retry cần phân loại lỗi, budget, deadline và backoff; resume cần checkpoint durable, lease và fencing; UNKNOWN cần reconciliation; redrive cần root cause và owner; compensation cần business approval riêng. Giữ stable idempotency key xuyên các attempts, bảo vệ ordering và giới hạn rate/concurrency. Incident Commander chỉ xác nhận các outcome có bằng chứng, ghi rõ residual và bàn giao theo owner/deadline để tránh biến một lần phục hồi thành side effect trùng hoặc incident mới.
-
+**Key Takeaway:** **Safely handling replays, retries, and interrupted tasks** begins with the identity and true state of each logical operation. Replays require immutable manifests and dry-runs; retries require error classification, budgets, deadlines, and backoff; resumes require durable checkpoints, leases, and fencing; UNKNOWNs require reconciliation; redrives require root-cause fixes and owners; compensations require dedicated business approval. Keep idempotency keys stable across attempts, protect ordering, and cap rates/concurrency. The Incident Commander confirms only evidence-backed outcomes, logs residuals, and hands off with clear owners and deadlines so recovery never causes duplicate side effects or another incident.

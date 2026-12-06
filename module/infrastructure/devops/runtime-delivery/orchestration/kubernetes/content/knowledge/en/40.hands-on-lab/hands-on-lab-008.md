@@ -1,39 +1,39 @@
-# Thực hiện rolling update, theo dõi rollout và xử lý phiên bản lỗi
+# Performing Rolling Updates, Monitoring Rollouts, and Handling Faulty Releases
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Target Outcomes
 
-Kubernetes Deployment quản lý các Pod qua ReplicaSet để đưa workload về **trạng thái mong muốn**. Khi thay đổi Pod template — thường là image của ứng dụng — Deployment có thể thực hiện **RollingUpdate**: bổ sung Pod phiên bản mới, đợi Pod đủ điều kiện phục vụ rồi giảm dần Pod phiên bản cũ. Tuy nhiên, rollout có thể mắc kẹt do thiếu tài nguyên, lỗi image, readiness probe, cấu hình hoặc dependency. Khi đó người vận hành cần đọc được tín hiệu, giới hạn ảnh hưởng và đưa workload về phiên bản an toàn.
+Kubernetes Deployments manage Pods through ReplicaSets to drive workloads toward **desired state**. When the Pod template changes — typically the application image — a Deployment can perform a **RollingUpdate**: bringing up new-version Pods, waiting until they are eligible to serve, and gradually scaling down old-version Pods. However, rollouts can stall due to capacity shortages, bad images, readiness probes, configuration errors, or broken dependencies. When that happens, operators must interpret the signals, contain the blast radius, and return the workload to a safe version.
 
-Trong bài thực hành tổng hợp này, bạn sẽ:
+In this hands-on lab, you will:
 
-1. Tạo một Deployment gồm **4 replicas** và một Service trong namespace cô lập.
-2. Cấu hình `maxSurge: 1`, `maxUnavailable: 0`, readiness probe và thời hạn phát hiện rollout không tiến triển.
-3. Triển khai image NGINX ban đầu, quan sát ReplicaSet, Pod, EndpointSlice và trạng thái available.
-4. Cập nhật thành công sang image khác bằng `kubectl set image`, theo dõi chuyển đổi giữa ReplicaSet cũ và mới.
-5. Cố ý phát hành một image tag không tồn tại, quan sát `ImagePullBackOff` hoặc `ErrImagePull` và trạng thái rollout bị chặn.
-6. Điều tra nguyên nhân bằng `describe`, events, thông tin ReplicaSet và `rollout status`.
-7. Dùng `kubectl rollout undo` để quay về template tốt gần nhất; kiểm tra kết quả thực tế và dọn môi trường lab.
+1. Create a Deployment with **4 replicas** and a Service in an isolated namespace.
+2. Configure `maxSurge: 1`, `maxUnavailable: 0`, readiness probes, and a deadline to detect stalled rollouts.
+3. Deploy an initial NGINX image, observing ReplicaSets, Pods, EndpointSlices, and availability status.
+4. Perform a successful image update using `kubectl set image`, watching the transition between old and new ReplicaSets.
+5. Intentionally deploy a non-existent image tag, observing `ImagePullBackOff` or `ErrImagePull` and a blocked rollout.
+6. Investigate root cause via `describe`, events, ReplicaSet details, and `rollout status`.
+7. Use `kubectl rollout undo` to revert to the latest good template, verify the live result, and clean up the lab.
 
-**Đầu ra mong muốn:** không chỉ thấy `rollout status` báo thành công, mà còn giải thích được tại sao số Pod thay đổi, readiness quyết định lúc nào Pod mới được phục vụ, vì sao cấu hình rolling update không tự rollback và cách xác minh sau khi khôi phục.
+**Expected outcome:** beyond merely seeing `rollout status` report success, you will be able to explain why Pod counts fluctuate, how readiness gates when new Pods serve traffic, why rolling update settings do not auto-rollback, and how to verify recovery afterward.
 
-Bài dùng image NGINX công khai để không cần xây dựng ứng dụng Java trước. Với workload Java/Spring Boot thực tế, các nguyên tắc giữ nguyên; chỉ cần thay image, cổng và health endpoint phù hợp.
+This lab uses public NGINX images so you do not need to build a Java application first. For real Java/Spring Boot workloads, the same principles hold; simply substitute your application image, port, and health endpoints.
 
-## 2. Phạm vi, điều kiện và an toàn thực hành
+## 2. Scope, Prerequisites, and Lab Safety
 
-**Chỉ thực hiện trên cluster thực hành hoặc namespace được phép thay đổi.** Ví dụ tạo namespace `rollout-lab` rồi xóa namespace đó ở bước cuối. Không chạy các lệnh thay image sai, rollback hoặc xóa namespace trên cluster production.
+**Run this only on a lab cluster or a namespace you are permitted to modify.** For example, create namespace `rollout-lab` and delete it at the end. Never run bad-image tests, rollbacks, or namespace deletions on a production cluster.
 
-Điều kiện tối thiểu:
+Minimum prerequisites:
 
-| Yêu cầu | Cách kiểm tra | Ý nghĩa |
+| Requirement | How to verify | Meaning |
 | --- | --- | --- |
-| Có `kubectl` truy cập được API server | `kubectl version` và `kubectl cluster-info` | Client và server liên lạc được. |
-| Có quyền tạo namespace hoặc được cấp namespace lab sẵn | `kubectl auth can-i create namespaces` | Không tự xin `cluster-admin` nếu thiếu quyền. |
-| Có quyền quản lý Deployment/Service trong namespace lab | `kubectl auth can-i create deployments.apps -n rollout-lab` | Các lệnh ghi cần RBAC tương ứng. |
-| Node có thể tải image từ registry | Kiểm tra môi trường mạng/registry theo quy định lab | Nếu image ban đầu không pull được thì không thể phân biệt lỗi thực hành và lỗi môi trường. |
-| Có dung lượng chạy thêm Pod khi rolling update | `kubectl get nodes -o wide`, tài nguyên thực tế | `maxSurge: 1` cần vị trí cho Pod mới trước khi hạ Pod cũ. |
-| Có shell hỗ trợ các lệnh mẫu | Bash, zsh hoặc shell tương đương | Lệnh trong bài minh họa cú pháp Unix-like shell. |
+| `kubectl` can reach API server | `kubectl version` and `kubectl cluster-info` | Client and server communicate cleanly. |
+| Permission to create a namespace or assigned lab namespace | `kubectl auth can-i create namespaces` | Do not ask for `cluster-admin` if lacking rights. |
+| Permission to manage Deployments/Services in lab namespace | `kubectl auth can-i create deployments.apps -n rollout-lab` | Write commands require matching RBAC. |
+| Nodes can pull images from registry | Verify network/registry access per lab rules | If the baseline image cannot pull, lab faults and env faults blur together. |
+| Headroom to run an extra Pod during rolling update | `kubectl get nodes -o wide`, real capacity | `maxSurge: 1` needs room for a new Pod before removing an old one. |
+| Shell supporting sample commands | Bash, zsh, or equivalent shell | Commands use Unix-like shell syntax. |
 
-Kiểm tra context và trạng thái cluster **trước bất kỳ thao tác ghi nào**:
+Check context and cluster health **before any write operation**:
 
 ~~~bash
 kubectl config current-context
@@ -43,59 +43,59 @@ kubectl get nodes -o wide
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu cluster có nhiều context, hãy đối chiếu context và endpoint với môi trường lab đã được phê duyệt. Nếu dùng cluster managed hoặc namespace đã cấp sẵn, có thể bỏ bước tạo namespace và thay `rollout-lab` trong toàn bộ bài bằng namespace được phép.
+If your kubeconfig holds multiple contexts, double-check the context and API endpoint against your approved lab environment. On managed clusters or pre-provisioned namespaces, skip namespace creation and replace `rollout-lab` throughout the lab with your assigned namespace.
 
-**Giả định chính:** cluster cho phép chạy NGINX với image được chỉ định. Nếu Pod Security Admission hoặc admission policy từ chối manifest, hãy dùng image và `securityContext` tuân thủ chính sách tổ chức, không tắt policy bảo mật chỉ để hoàn thành bài.
+**Key assumption:** the cluster allows running NGINX with the specified images. If Pod Security Admission or another admission policy rejects the manifest, adapt the image and `securityContext` to comply with organizational policy rather than disabling security policies to finish the lab.
 
-### 2.1. Phân bổ tài nguyên dự kiến
+### 2.1. Expected Resource Allocation
 
-Deployment đặt `replicas: 4`, CPU request `50m` và memory request `64Mi` cho mỗi Pod.
+The Deployment sets `replicas: 4`, CPU request `50m`, and memory request `64Mi` per Pod.
 
-| Thời điểm | Số Pod NGINX tối đa dự kiến trong rollout thông thường | Tổng CPU requests | Tổng memory requests |
+| Stage | Max expected NGINX Pods in normal rollout | Total CPU requests | Total memory requests |
 | --- | ---: | ---: | ---: |
-| Trạng thái ổn định | 4 | 200m | 256Mi |
-| Khi dùng `maxSurge: 1` | 5 | 250m | 320Mi |
+| Steady state | 4 | 200m | 256Mi |
+| With `maxSurge: 1` | 5 | 250m | 320Mi |
 
-Đây là **requests của container NGINX**, chưa tính kube-system, daemonset, overhead, resource quota hoặc các Pod đang `Terminating`. Nếu cluster không đủ sức chứa Pod thứ năm, rollout có thể đứng ở `Pending` dù image và probes hoàn toàn đúng.
+These cover **only the NGINX containers**, excluding `kube-system`, DaemonSets, node overhead, ResourceQuotas, or `Terminating` Pods. If the cluster lacks headroom for the fifth Pod, the rollout may stall in `Pending` even when images and probes are completely valid.
 
-## 3. RollingUpdate hoạt động như thế nào?
+## 3. How Does RollingUpdate Work?
 
-Deployment tạo ReplicaSet cho từng phiên bản **Pod template**. Khi template thay đổi, controller tăng số replicas ở ReplicaSet mới và giảm số replicas của ReplicaSet cũ theo chiến lược.
+A Deployment creates a ReplicaSet per **Pod template** revision. When the template changes, the controller scales up the new ReplicaSet and scales down the old ReplicaSet according to its rollout strategy.
 
 ~~~mermaid
 flowchart LR
-    A["Deployment: desired 4"] --> B["ReplicaSet v1: Pods cũ"]
-    A --> C["ReplicaSet v2: Pods mới"]
+    A["Deployment: desired 4"] --> B["ReplicaSet v1: old Pods"]
+    A --> C["ReplicaSet v2: new Pods"]
     C --> D["Startup/readiness probes"]
-    D -->|"Ready và đủ minReadySeconds"| E["Pod được tính Available"]
-    E --> F["Controller giảm replicas cũ"]
+    D -->|"Ready and minReadySeconds met"| E["Pod counted as Available"]
+    E --> F["Controller scales down old replicas"]
     B --> G["Service Endpoints"]
     C --> G
 ~~~
 
-Các trường chính:
+Key fields:
 
-| Trường | Ý nghĩa ở bài lab | Giới hạn |
+| Field | Role in this lab | Boundary |
 | --- | --- | --- |
-| `replicas: 4` | Mong muốn có 4 bản sao khi ổn định. | HPA có thể thay đổi `spec.replicas` nếu được cài; bài này không sử dụng HPA. |
-| `maxSurge: 1` | Có thể tạo tối đa 1 Pod bổ sung vượt số replicas mong muốn trong rollout. | Cần node capacity; Pod đang kết thúc có thể vẫn tạm tiêu thụ tài nguyên. |
-| `maxUnavailable: 0` | Không chủ động giảm số Pod available dưới số mong muốn do chiến lược rollout. | Không bảo đảm zero downtime nếu node mất, Pod cũ hỏng hoặc dependency bên ngoài lỗi. |
-| `minReadySeconds: 5` | Pod mới phải sẵn sàng liên tục ít nhất 5 giây trước khi được tính Available. | Readiness phải thực sự phản ánh khả năng xử lý request. |
-| `progressDeadlineSeconds: 120` | Nếu Deployment không có tiến triển trong thời hạn, điều kiện `Progressing` có thể thành `False` với reason `ProgressDeadlineExceeded`. | **Không tự động rollback** hoặc dừng mọi hoạt động nền. |
-| `revisionHistoryLimit: 5` | Giữ một số ReplicaSet cũ hỗ trợ xem lịch sử/rollback. | Nếu revision cần thiết đã bị dọn, không thể `undo` về revision đó. |
+| `replicas: 4` | Desires 4 copies in steady state. | HPA may mutate `spec.replicas` if configured; this lab does not use HPA. |
+| `maxSurge: 1` | Allows creating up to 1 extra Pod above desired replicas during rollout. | Needs node capacity; terminating Pods may temporarily still consume resources. |
+| `maxUnavailable: 0` | Prohibits intentionally reducing Available Pods below desired count via rollout strategy. | Does not guarantee zero downtime if a node dies, old Pods crash, or external dependencies fail. |
+| `minReadySeconds: 5` | New Pods must stay continuously ready for at least 5 seconds before counting as Available. | Readiness must genuinely reflect ability to serve requests. |
+| `progressDeadlineSeconds: 120` | If the Deployment makes no progress within the window, `Progressing` becomes `False` with reason `ProgressDeadlineExceeded`. | **Does not auto-rollback** or halt background reconciliation. |
+| `revisionHistoryLimit: 5` | Retains older ReplicaSets to inspect history/rollback. | If a needed revision was pruned, you cannot `undo` back to it. |
 
-Ví dụ trình tự thuận lợi với 4 replicas:
+Typical progression with 4 replicas:
 
-1. Trước nâng cấp: **4 Pod v1** available.
-2. Tạo thêm **1 Pod v2**; trong khi Pod v2 chưa Ready, **4 Pod v1** tiếp tục phục vụ.
-3. Pod v2 Ready và đủ `minReadySeconds`; controller có thể giảm **1 Pod v1**.
-4. Tiếp tục theo từng đợt cho đến khi **4 Pod v2** available, ReplicaSet cũ giảm về 0.
+1. Before upgrade: **4 v1 Pods** available.
+2. Create **1 v2 Pod**; while v2 is not yet Ready, **4 v1 Pods** continue serving.
+3. v2 Pod becomes Ready and satisfies `minReadySeconds`; controller scales down **1 v1 Pod**.
+4. Repeat in waves until **4 v2 Pods** are available and the old ReplicaSet reaches 0.
 
-Không giả định luôn nhìn thấy đúng năm Pod tại mọi thời điểm. Controller, scheduler, kubelet, readiness, Pod termination và event timing chạy bất đồng bộ. Số Pod quan sát ở một thời điểm có thể khác nhau; điều cần theo dõi là **desired / updated / ready / available**, cùng nguyên nhân nếu tiến trình dừng.
+Never assume you will observe exactly five Pods at every moment. Controllers, scheduler, kubelet, readiness checks, Pod termination, and events run asynchronously. Instantaneous Pod counts vary; track **desired / updated / ready / available**, plus failure reasons if progress stalls.
 
-## 4. Tạo Deployment và Service ban đầu
+## 4. Creating the Initial Deployment and Service
 
-### 4.1. Tạo namespace cô lập
+### 4.1. Create an Isolated Namespace
 
 ~~~bash
 kubectl create namespace rollout-lab
@@ -106,11 +106,11 @@ kubectl -n rollout-lab auth can-i patch deployments.apps
 kubectl -n rollout-lab auth can-i get deployments.apps
 ~~~
 
-Nếu namespace đã tồn tại, **không tự xóa hoặc dùng lại** khi không rõ ai sở hữu. Trong lab mới, tạo một namespace có tên khác rồi thay đồng nhất trong các lệnh và manifest. Kết quả `auth can-i` là `yes/no`; các quyền ghi phải được cho phép mới tiếp tục.
+If the namespace already exists, **do not delete or reuse it** unless you know who owns it. For a fresh lab, pick another namespace name and update all manifests and commands consistently. `auth can-i` returns `yes/no`; required write permissions must pass before proceeding.
 
-### 4.2. Lưu manifest
+### 4.2. Save the Manifest
 
-Lưu toàn bộ YAML sau vào file **`rollout-demo.yaml` trên máy thực hành**. Bài chỉ yêu cầu người học tạo file ở môi trường của mình; không cần tải một repository mẫu.
+Save the entire YAML below to **`rollout-demo.yaml` on your workstation**. This lab expects you to create the file locally rather than cloning a sample repo.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -191,17 +191,17 @@ spec:
       protocol: TCP
 ~~~
 
-**Giải thích manifest:**
+**Manifest notes:**
 
-- `Deployment.spec.selector.matchLabels` trùng với nhãn ở `spec.template.metadata.labels`, nên controller quản lý đúng Pod.
-- `Service.spec.selector` chọn Pod có `app: rollout-demo`, bất kể Pod thuộc ReplicaSet v1 hay v2. Readiness ảnh hưởng tới việc Pod được coi là endpoint sẵn sàng.
-- `startupProbe` cho container thời gian khởi động; `readinessProbe` quyết định Pod có đủ điều kiện nhận lưu lượng Service; `livenessProbe` giúp kubelet phát hiện container cần khởi động lại.
-- `minReadySeconds` tránh coi Pod mới vừa vượt qua readiness tức thì là Available. Với ứng dụng Java thật, dùng đường health phù hợp như Spring Boot Actuator readiness và thời gian warm-up đủ.
-- `kubernetes.io/change-cause` là annotation nhằm giúp diễn giải lịch sử thay đổi; không bắt buộc cho thuật toán rollout.
+- `Deployment.spec.selector.matchLabels` matches `spec.template.metadata.labels`, so the controller owns its Pods properly.
+- `Service.spec.selector` selects Pods labeled `app: rollout-demo`, regardless of whether they belong to ReplicaSet v1 or v2. Readiness decides whether a Pod counts as an eligible Ready endpoint.
+- `startupProbe` gives the container startup time; `readinessProbe` decides whether the Pod receives Service traffic; `livenessProbe` lets kubelet detect containers needing restart.
+- `minReadySeconds` prevents newly started Pods from instantly counting as Available upon passing readiness once. In real Java apps, use a proper health path such as Spring Boot Actuator readiness and adequate warm-up time.
+- `kubernetes.io/change-cause` is an annotation aiding rollout history readability; it is not required by the rollout algorithm.
 
-Hai tag `nginx:1.27.5-alpine` và `nginx:1.28.0-alpine` được dùng như **image ví dụ cho lab**, không phải khuyến nghị chạy production. Trong môi trường có private registry, mirror hoặc giới hạn truy cập Docker Hub, hãy thay bằng **hai image/digest hợp lệ đã kiểm chứng** và nhất quán khi theo dõi. Không dùng image đã biết có lỗ hổng trong ứng dụng thật chỉ để giữ giống bài lab.
+The tags `nginx:1.27.5-alpine` and `nginx:1.28.0-alpine` are **lab examples**, not production recommendations. In environments with private registries, mirrors, or Docker Hub rate limits, replace them with **two verified, valid images/digests** and track them consistently. Never run images with known vulnerabilities in real applications simply to mirror a lab example.
 
-### 4.3. Áp cấu hình và xác nhận trạng thái ban đầu
+### 4.3. Apply and Confirm Initial State
 
 ~~~bash
 kubectl apply --dry-run=server -f rollout-demo.yaml
@@ -216,9 +216,9 @@ kubectl -n rollout-lab get endpointslices \
   -l kubernetes.io/service-name=rollout-demo
 ~~~
 
-**Kết quả mong đợi:** Deployment có `READY 4/4`, `AVAILABLE 4`; có một ReplicaSet active với bốn Pod; Pod mang image v1; Service tồn tại và có endpoint phù hợp khi Pod Ready.
+**Expected result:** Deployment shows `READY 4/4` and `AVAILABLE 4`; one active ReplicaSet manages four v1 Pods; Service exists and populates Ready endpoints.
 
-Lệnh kiểm tra các số liệu chính:
+Inspect key metrics:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo \
@@ -230,7 +230,7 @@ kubectl -n rollout-lab get deployment rollout-demo \
 kubectl -n rollout-lab rollout history deployment/rollout-demo
 ~~~
 
-Nếu rollout ban đầu **chưa hoàn thành**, không tiếp tục gây lỗi có chủ đích. Kiểm tra Pod và events:
+If the initial rollout **has not completed**, do not proceed to injecting faults. Inspect Pods and events:
 
 ~~~bash
 kubectl -n rollout-lab describe deployment rollout-demo
@@ -238,66 +238,66 @@ kubectl -n rollout-lab get pods -l app=rollout-demo -o wide
 kubectl -n rollout-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Một số nguyên nhân có thể là registry không truy cập được, chính sách bảo mật không cho Pod chạy, quota thấp, hoặc không đủ CPU/memory. Giải quyết môi trường cơ sở trước khi thử nâng cấp.
+Possible causes include unreachable registries, security policies blocking Pods, low quotas, or insufficient CPU/memory. Fix baseline environment issues before attempting upgrades.
 
-## 5. Kiểm tra đường phục vụ của Service trước rollout
+## 5. Verifying the Service Path Before Rollout
 
-Mở terminal thứ hai và chạy:
+Open a second terminal and run:
 
 ~~~bash
 kubectl -n rollout-lab port-forward \
   service/rollout-demo 8080:80
 ~~~
 
-Từ terminal khác:
+From another terminal:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/
 ~~~
 
-Bạn sẽ thấy HTML trang mặc định của NGINX nếu Pod được chọn đang khỏe. Giữ cửa sổ port-forward mở để thử trong quá trình nâng cấp; có thể phải kết nối lại nếu Pod mà port-forward đang gắn bị thay thế.
+You should receive the default NGINX HTML page if the chosen Pod is healthy. Leave port-forward open to test during the upgrade; you may need to reconnect if the Pod backing the tunnel gets replaced.
 
-**Điểm giới hạn của phép thử:** `kubectl port-forward service/...` lựa chọn một Pod phía sau Service để thiết lập đường chuyển tiếp, **không phải bài test load balancing hoặc traffic thực của người dùng**. Để đánh giá đúng khả dụng production, cần thêm request từ một client trong cluster hoặc qua Ingress/Gateway với metric lỗi và latency, kiểm tra EndpointSlice và retry khi Pod thay đổi.
+**Test limitation:** `kubectl port-forward service/...` picks one backing Pod for a debug tunnel; **it does not test load balancing or real user traffic**. For production availability evaluation, test from an in-cluster client or Ingress/Gateway while monitoring error rates, latency, EndpointSlices, and retries across Pod replacements.
 
-Ghi nhận baseline:
+Record baseline:
 
-| Chỉ số | Giá trị kỳ vọng ban đầu |
+| Metric | Initial expected value |
 | --- | --- |
 | Deployment desired | 4 |
 | Deployment updated | 4 |
 | Deployment available | 4 |
-| Image | `nginx:1.27.5-alpine` (hoặc v1 bạn đã chọn) |
-| Rollout revision | Thường là revision 1 ở lần tạo đầu |
-| Service | ClusterIP và endpoints của Pod Ready |
-| HTTP | Trả nội dung trang NGINX qua port-forward |
+| Image | `nginx:1.27.5-alpine` (or your chosen v1) |
+| Rollout revision | Typically revision 1 on initial creation |
+| Service | ClusterIP with Ready Pod endpoints |
+| HTTP | Returns NGINX welcome HTML via port-forward |
 
-## 6. Thực hiện rolling update thành công
+## 6. Performing a Successful Rolling Update
 
-### 6.1. Mở cửa sổ quan sát
+### 6.1. Open Monitoring Terminals
 
-Trong terminal riêng, có thể chạy một trong các lệnh dưới để theo dõi liên tục, bấm `Ctrl+C` để dừng:
+In a dedicated terminal, watch continuously (press `Ctrl+C` to stop):
 
 ~~~bash
 kubectl -n rollout-lab get pods \
   -l app=rollout-demo -w
 ~~~
 
-Hoặc theo dõi ReplicaSet:
+Or watch ReplicaSets:
 
 ~~~bash
 kubectl -n rollout-lab get replicasets \
   -l app=rollout-demo -w
 ~~~
 
-Theo dõi thêm Deployment:
+Also watch the Deployment:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo -w
 ~~~
 
-### 6.2. Phát hành image hợp lệ v2
+### 6.2. Release Valid Image v2
 
-Trong terminal điều khiển, ghi nhận release và đổi image container `web`:
+In your control terminal, record the release cause and update the `web` container image:
 
 ~~~bash
 kubectl -n rollout-lab annotate deployment/rollout-demo \
@@ -311,16 +311,16 @@ kubectl -n rollout-lab rollout status \
   deployment/rollout-demo --timeout=180s
 ~~~
 
-Nếu dùng registry/image nội bộ, phải thay tag trên theo image v2 hợp lệ có thể pull được. Lệnh `annotate` thay **metadata của Deployment** và không tự bắt đầu rollout; `set image` thay **Pod template**, tạo revision và ReplicaSet mới.
+If using an internal registry/image, substitute a valid pullable v2 tag. `annotate` modifies **Deployment metadata** and does not trigger a rollout; `set image` updates the **Pod template**, creating a new revision and ReplicaSet.
 
-**Quan sát kỳ vọng:**
+**Expected observations:**
 
-1. ReplicaSet v2 xuất hiện và bắt đầu có Pod mới.
-2. Pod v2 lần lượt đi qua Pending → ContainerCreating → Running; sau startup/readiness thành công, Pod được tính Ready và sau `minReadySeconds` được tính Available.
-3. ReplicaSet v1 giảm dần, v2 tăng dần.
-4. Deployment đạt `UPDATED 4` và `AVAILABLE 4`; `rollout status` thoát thành công.
+1. ReplicaSet v2 appears and starts creating new Pods.
+2. v2 Pods progress through Pending → ContainerCreating → Running; after passing startup/readiness, Pods become Ready and after `minReadySeconds` count as Available.
+3. ReplicaSet v1 scales down while v2 scales up.
+4. Deployment reaches `UPDATED 4` and `AVAILABLE 4`; `rollout status` exits cleanly.
 
-Có thể chụp “ảnh” trạng thái sau rollout:
+Capture a post-rollout snapshot:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo -o wide
@@ -331,9 +331,9 @@ kubectl -n rollout-lab get deployment rollout-demo \
   -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 ~~~
 
-Giá trị image phải là v2 vừa phát hành. Nếu trang NGINX mặc định vẫn giống v1, **đó không phải lỗi quan sát**: nội dung HTTP mẫu của hai bản có thể không khác nhau. Sử dụng thông tin image trong Deployment/Pod/ReplicaSet và số version ở log hoặc metric ứng dụng thật để xác nhận phiên bản.
+The image field must show the newly released v2. Seeing the same default NGINX HTML as v1 **is not an observation failure**: default welcome pages across versions may look identical. Use image tags/digests in Deployment/Pod/ReplicaSet specs and version info in real app logs or metrics to confirm the running version.
 
-### 6.3. Đọc điều kiện Deployment
+### 6.3. Inspect Deployment Conditions
 
 ~~~bash
 kubectl -n rollout-lab describe deployment rollout-demo
@@ -342,19 +342,19 @@ kubectl -n rollout-lab get deployment rollout-demo \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" reason="}{.reason}{" message="}{.message}{"\n"}{end}'
 ~~~
 
-Các condition thường gặp:
+Common conditions:
 
-- `Available=True`: Deployment đạt ngưỡng available theo chiến lược, không tự chứng minh toàn bộ nghiệp vụ khỏe.
-- `Progressing=True` với reason như `NewReplicaSetAvailable`: ReplicaSet mới đã sẵn sàng hoặc rollout có tiến triển.
-- `ReplicaFailure=True` khi lỗi tạo Pod xảy ra: xem nguyên nhân cụ thể trong events.
+- `Available=True`: Deployment meets its availability threshold per strategy, not automatic proof all business functionality is healthy.
+- `Progressing=True` with reason like `NewReplicaSetAvailable`: the new ReplicaSet is available or the rollout is making progress.
+- `ReplicaFailure=True` when Pod creation fails: check events for details.
 
-Đừng suy ra Deployment mới thành công chỉ vì **một** Pod v2 Running. Điều kiện hoàn tất cần số replicas updated/available phù hợp, Pod sẵn sàng và request thật hoạt động.
+Never conclude a new Deployment succeeded just because **one** v2 Pod is Running. Completion requires matching updated/available replica counts, Ready Pods, and working real requests.
 
-## 7. Cố tình tạo phiên bản lỗi để kiểm tra phản ứng
+## 7. Intentionally Injecting a Faulty Release to Observe Behavior
 
-Đây là bước **fault injection chỉ dùng trong lab**. Giả định Deployment đang khỏe ở v2.
+This is a **lab-only fault injection** step. Assume the Deployment is healthy on v2.
 
-### 7.1. Đổi sang image tag không tồn tại
+### 7.1. Switch to a Non-Existent Image Tag
 
 ~~~bash
 kubectl -n rollout-lab annotate deployment/rollout-demo \
@@ -368,15 +368,15 @@ kubectl -n rollout-lab rollout status \
   deployment/rollout-demo --timeout=180s
 ~~~
 
-Tag `nginx:rollout-lab-image-does-not-exist-9999` được chọn để thể hiện lỗi image không tồn tại; không có image hợp lệ cho tag này là **tiền đề của thử nghiệm**. Khi môi trường có registry mirror đặc biệt, dùng một tag chắc chắn không tồn tại trong registry thử nghiệm của bạn.
+The tag `nginx:rollout-lab-image-does-not-exist-9999` is chosen to simulate a missing image; the absence of a valid image at this tag is a **premise of the experiment**. If your environment uses a special registry mirror, pick a tag guaranteed not to exist in your test registry.
 
-**Kết quả kỳ vọng:** lệnh `set image` thành công vì API server đã chấp nhận Pod template mới. Tuy nhiên, kubelet không thể pull image, Pod mới thường ở `ErrImagePull` rồi `ImagePullBackOff`. Do `maxUnavailable: 0`, Deployment cố giữ Pod v2 cũ available trong khi Pod v3 không thể trở thành Ready. Rollout cuối cùng không hoàn thành; `kubectl rollout status` có thể báo `ProgressDeadlineExceeded` khi vượt deadline hoặc thoát do timeout của lệnh.
+**Expected result:** `set image` succeeds because the API server accepted the updated Pod template. However, kubelet fails to pull the image, leaving new Pods in `ErrImagePull` and then `ImagePullBackOff`. Because `maxUnavailable: 0`, the Deployment keeps the 4 older v2 Pods available while the v3 Pods fail to become Ready. Ultimately the rollout stalls; `kubectl rollout status` either reports `ProgressDeadlineExceeded` once the deadline expires or exits via command timeout.
 
-**Quan trọng:** API chấp nhận Deployment **không đồng nghĩa** image có thật hoặc Pod đã chạy được. `progressDeadlineSeconds` chỉ giúp nhận biết rollout dừng tiến triển, **không tự rollback**. Bốn Pod cũ có thể vẫn phục vụ, nhưng đừng khẳng định zero downtime tuyệt đối: node, workload, routing hoặc tài nguyên bên ngoài có thể hỏng độc lập.
+**Critical takeaway:** API acceptance of a Deployment **does not mean** the image exists or Pods can run. `progressDeadlineSeconds` only flags a stalled rollout—it **does not auto-rollback**. Four older Pods may keep serving, yet never claim guaranteed zero downtime: nodes, workloads, routing, or external dependencies can still fail independently.
 
-### 7.2. Điều tra như khi trực ca
+### 7.2. Investigate Like an On-Call Engineer
 
-Chạy theo thứ tự, ưu tiên thao tác chỉ đọc:
+Follow this sequence, starting with read-only checks:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo -o wide
@@ -392,15 +392,15 @@ kubectl -n rollout-lab describe deployment rollout-demo
 kubectl -n rollout-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Chọn một Pod mới bị lỗi (thay tên thật):
+Select one failing new Pod (substitute real name):
 
 ~~~bash
-kubectl -n rollout-lab describe pod <ten-pod-bi-loi>
+kubectl -n rollout-lab describe pod <failing-pod-name>
 ~~~
 
-Lưu ý: khi image **chưa được pull**, container có thể chưa khởi động nên `kubectl logs` không có log ứng dụng hữu ích. `describe pod` và events của kubelet thường có thông tin chính xác hơn, ví dụ `Failed to pull image` hoặc `manifest unknown`.
+Note: when an image **has not been pulled**, the container has never started, so `kubectl logs` yields no useful app logs. `describe pod` and kubelet events carry the actionable evidence, such as `Failed to pull image` or `manifest unknown`.
 
-Đọc condition và generation:
+Inspect conditions and generation:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo \
@@ -410,24 +410,24 @@ kubectl -n rollout-lab get deployment rollout-demo \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" reason="}{.reason}{"\n"}{end}'
 ~~~
 
-Nếu `metadata.generation` lớn hơn `status.observedGeneration`, Deployment controller có thể chưa xử lý hết spec mới; chưa nên quy mọi lỗi cho image. Khi condition `Progressing=False` và reason `ProgressDeadlineExceeded`, nghĩa là rollout không đạt tiến triển trong khoảng đã cấu hình, **không có nghĩa Kubernetes đã quay về bản cũ**.
+If `metadata.generation` exceeds `status.observedGeneration`, the Deployment controller has not finished processing the latest spec yet; wait before blaming the image. `Progressing=False` with `ProgressDeadlineExceeded` means the rollout failed to progress within the configured window—**it does not mean Kubernetes reverted to the old version**.
 
-### 7.3. Bảng phân biệt lỗi
+### 7.3. Failure Differentiation Matrix
 
-| Triệu chứng | Lớp có khả năng liên quan | Bằng chứng cần tìm | Hướng sửa |
+| Symptom | Likely layer | Evidence to look for | Remediation path |
 | --- | --- | --- | --- |
-| `ErrImagePull` / `ImagePullBackOff` | Image registry, tag/digest, quyền hoặc mạng | Pod events và image reference | Khôi phục image hợp lệ, registry credentials/route nếu cần. |
-| `Pending`, `FailedScheduling` | Thiếu CPU/memory hoặc taint/affinity/quota | `describe pod`, scheduler events, node capacity | Bổ sung capacity hoặc điều chỉnh requests/constraint phù hợp. |
-| Container Running nhưng `0/1 Ready` | Readiness/startup, cổng, đường health, dependency | Pod conditions/probe events/log | Sửa probe hoặc ứng dụng, không xóa probe tùy tiện. |
-| `CrashLoopBackOff` | Tiến trình ứng dụng crash, config/Secret/runtime | `kubectl logs --previous`, exit code, events | Điều tra crash và cấu hình của phiên bản mới. |
-| `ProgressDeadlineExceeded` | Rollout không đủ tiến triển | Deployment conditions và Pod/ReplicaSet events | Tìm **nguyên nhân gốc**, lựa chọn sửa-forward hoặc rollback. |
-| Pod v2/v3 Ready nhưng lỗi HTTP thực | Ứng dụng, Service selector, Ingress, dependency | EndpointSlice, request test, 5xx/latency | Dừng phát hành; kiểm tra routing và SLO. |
+| `ErrImagePull` / `ImagePullBackOff` | Image registry, tag/digest, auth, or network | Pod events and image reference | Restore valid image, registry credentials, or connectivity as needed. |
+| `Pending`, `FailedScheduling` | Insufficient CPU/memory, taints, affinity, quota | `describe pod`, scheduler events, node capacity | Add capacity or adjust requests/constraints appropriately. |
+| Container Running yet `0/1 Ready` | Readiness/startup, port, health path, dependency | Pod conditions/probe events/logs | Fix probe or app; never blindly remove probes. |
+| `CrashLoopBackOff` | App crash, config/Secret/runtime error | `kubectl logs --previous`, exit code, events | Investigate crash and new version's config. |
+| `ProgressDeadlineExceeded` | Rollout stalled without progress | Deployment conditions and Pod/ReplicaSet events | Identify **root cause**, choose fix-forward vs. rollback. |
+| v2/v3 Pods Ready yet real HTTP errors | Application, Service selector, Ingress, dependency | EndpointSlice, request tests, 5xx/latency | Halt rollout; check routing and SLOs. |
 
-**Không sửa chữa bằng cách xóa thủ công tất cả Pod cũ**. Với `maxUnavailable: 0`, chính Pod cũ đang giúp giữ khả dụng khi phiên bản mới không đủ Ready. Xóa chúng có thể gây gián đoạn không đáng có.
+**Never try to "fix" this by manually deleting all old Pods.** Under `maxUnavailable: 0`, those older Pods are what maintain availability while the new release is unready. Deleting them causes unnecessary outages.
 
-## 8. Rollback về phiên bản tốt gần nhất
+## 8. Rolling Back to the Latest Good Version
 
-Sau khi chụp log/events và biết v3 lỗi do tag, thực hiện:
+After capturing logs/events and confirming v3 failed due to a bad tag, execute:
 
 ~~~bash
 kubectl -n rollout-lab rollout history \
@@ -440,14 +440,14 @@ kubectl -n rollout-lab rollout status \
   deployment/rollout-demo --timeout=180s
 ~~~
 
-Với trình tự của bài:
+Following our sequence:
 
-- **Revision ban đầu**: image v1.
-- **Revision thành công tiếp theo**: image v2.
-- **Revision lỗi**: image v3 không tồn tại.
-- `rollout undo` quay lại **Pod template ở revision trước**, tức v2 trong ví dụ, và Kubernetes có thể ghi một revision lịch sử mới cho thao tác rollback.
+- **Initial revision**: v1 image.
+- **Next successful revision**: v2 image.
+- **Faulty revision**: non-existent v3 image.
+- `rollout undo` reverts to the **previous revision's Pod template** (v2 here), and Kubernetes records a new revision number for the rollback action.
 
-Xác minh bằng chứng, không chỉ đọc dòng `rolled back`:
+Verify with evidence rather than trusting the `rolled back` message alone:
 
 ~~~bash
 kubectl -n rollout-lab get deployment rollout-demo -o wide
@@ -467,25 +467,25 @@ kubectl -n rollout-lab get endpointslices \
   -l kubernetes.io/service-name=rollout-demo
 ~~~
 
-Image mong đợi là `nginx:1.28.0-alpine` (hoặc v2 hợp lệ bạn đã chọn). Sau khi ổn định, Deployment thường đạt `READY 4/4` và `AVAILABLE 4`; không còn Pod dùng image lỗi đang được mong muốn trong ReplicaSet active.
+Expect the image to be `nginx:1.28.0-alpine` (or your chosen valid v2). Once stabilized, the Deployment shows `READY 4/4` and `AVAILABLE 4`, with zero desired Pods remaining on the broken image's ReplicaSet.
 
-**Nếu trước khi thử lỗi đã có nhiều revision**, đừng giả định `undo` luôn quay về bản bạn muốn. Kiểm tra `rollout history` và manifest/đường release đã chốt. Có thể dùng `kubectl rollout undo deployment/rollout-demo --to-revision=<so-revision>` khi lịch sử còn lưu và bạn đã xác minh revision đó là bản an toàn.
+**If multiple revisions existed prior to the fault**, never assume `undo` automatically targets the release you want. Inspect `rollout history` and release manifests/tags first. You can run `kubectl rollout undo deployment/rollout-demo --to-revision=<revision-number>` when history retains that revision and you verified it is safe.
 
-### 8.1. Khi nào sửa-forward thay vì rollback?
+### 8.1. When to Fix-Forward Instead of Rolling Back?
 
-| Tình huống | Lựa chọn thường hợp lý | Cân nhắc |
+| Scenario | Typical sound choice | Consideration |
 | --- | --- | --- |
-| Tag image bị gõ sai, biết digest đúng | Sửa image sang digest hợp lệ hoặc undo. | Giữ lịch sử có thể kiểm toán và xác minh Pod mới. |
-| ConfigMap/Secret khiến Pod mới crash | Khôi phục cấu hình hoặc rollback Pod template theo runbook. | Rollback Deployment không nhất thiết hoàn tác ConfigMap/Secret được sửa ngoài Pod template. |
-| Readiness endpoint đổi trong phiên bản mới | Sửa probe theo API mới hoặc rollback. | Đừng tắt readiness chỉ để báo xanh nếu ứng dụng chưa phục vụ được. |
-| Migration schema đã chạy và không tương thích bản cũ | Cần phương án phát hành đã chuẩn bị, có thể fix-forward. | `rollout undo` **không hoàn nguyên database schema/data**. |
-| GitOps vẫn trỏ vào v3 lỗi | Sửa/revert revision trong Git rồi cho controller sync. | Rollback thủ công có thể bị GitOps ghi đè ở lần reconcile sau. |
+| Image tag typo when valid digest is known | Patch to valid digest or undo. | Maintain auditable history and verify new Pods. |
+| ConfigMap/Secret causes new Pods to crash | Restore config or roll back Pod template per runbook. | Deployment rollback does not revert ConfigMaps/Secrets edited outside the Pod template. |
+| Readiness endpoint changed in new version | Align probe with new API or roll back. | Never disable readiness just to turn Pods green if unready to serve. |
+| Schema migration ran and broke backward compatibility | Requires planned release strategy, possibly fix-forward. | `rollout undo` **does not revert database schemas or data**. |
+| GitOps still points to broken v3 | Fix/revert revision in Git and let controller sync. | Manual rollbacks can be overwritten on the next GitOps reconcile. |
 
-**Quy tắc:** rollback phải trả workload về trạng thái **đủ an toàn và tương thích với dữ liệu, cấu hình, Service và dependency hiện tại**, không chỉ thay lại nhãn image.
+**Rule:** a rollback must return the workload to a state **safe and compatible with current data, config, Services, and dependencies**—not merely swap back an image label.
 
-## 9. Bài thử mở rộng: lỗi readiness thay vì image pull
+## 9. Extension Experiment: Readiness Failure Instead of Image Pull Error
 
-Để hiểu vì sao Pod Running chưa chắc available, có thể thử trên lab **sau khi rollback v2 đã khỏe**. Kịch bản này không cần image mới: chỉ thay readiness probe của container NGINX sang đường trả HTTP 404.
+To see why a `Running` Pod is not automatically `Available`, try this **once v2 is healthy after rollback**. No new image is needed: simply patch the NGINX container's readiness probe to a path returning HTTP 404.
 
 ~~~bash
 kubectl -n rollout-lab annotate deployment/rollout-demo \
@@ -500,9 +500,9 @@ kubectl -n rollout-lab rollout status \
   deployment/rollout-demo --timeout=180s
 ~~~
 
-**Dự kiến:** image vẫn kéo được, container NGINX chạy, nhưng readiness probe nhận 404; Pod mới chưa Ready. ReplicaSet mới không đạt số available cần thiết và rollout đứng lại. Bài thực hành cho thấy chỉ kiểm tra `status.phase=Running` là thiếu.
+**Expected:** the image pulls cleanly and the NGINX container runs, yet the readiness probe gets 404 so new Pods stay unready. The new ReplicaSet never meets its availability target and the rollout stalls. This illustrates why checking `status.phase=Running` alone is insufficient.
 
-Điều tra:
+Investigate:
 
 ~~~bash
 kubectl -n rollout-lab get pods -l app=rollout-demo
@@ -510,7 +510,7 @@ kubectl -n rollout-lab describe deployment rollout-demo
 kubectl -n rollout-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Chọn một Pod v3 của revision readiness lỗi và xem `describe pod` để thấy `Readiness probe failed`. Kết thúc thử nghiệm bằng:
+Pick one Pod from the faulty readiness revision and run `describe pod` to observe `Readiness probe failed`. End the experiment with:
 
 ~~~bash
 kubectl -n rollout-lab rollout undo deployment/rollout-demo
@@ -518,22 +518,22 @@ kubectl -n rollout-lab rollout status \
   deployment/rollout-demo --timeout=180s
 ~~~
 
-**Không** dùng `kubectl patch` có đường probe sai ở môi trường khác. Nếu bản cũ cũng bị thay cấu hình global hoặc Service selector, rollback image/Pod template có thể chưa đủ; phải xác minh nguyên nhân cụ thể.
+**Never** apply a broken probe path via `kubectl patch` in other environments. If shared configuration or Service selectors were also altered, rolling back the image/Pod template alone may be insufficient; verify the exact root cause.
 
-## 10. Cách áp dụng vào Spring Boot hoặc dịch vụ Java thật
+## 10. Applying This to Spring Boot or Real Java Services
 
-Đối với ứng dụng Java, lộ trình rolling update tương tự nhưng thường có thêm startup lâu, JIT warm-up, connection pool và dependency như database/message broker. Một Deployment thực tế nên cân nhắc:
+For Java applications, the rolling update lifecycle is similar, with added factors like longer startup, JIT warm-up, connection pools, and dependencies such as databases or message brokers. Real-world Deployments should consider:
 
-- **Startup probe:** ngăn liveness giết container quá sớm trong thời gian JVM khởi động.
-- **Readiness probe:** chỉ trả Ready khi instance có thể nhận request; không nên dùng một check quá rộng khiến sự cố phụ thuộc ngắn hạn loại bỏ mọi instance khỏi Service đồng thời.
-- **Liveness probe:** phát hiện ứng dụng không hồi phục được bằng cơ chế khác; tránh lạm dụng liveness làm check dependency bên ngoài.
-- **`minReadySeconds`:** giảm nguy cơ Pod được coi là available quá sớm sau lúc mở HTTP port.
-- **SIGTERM/graceful shutdown:** dừng nhận request mới, hoàn tất in-flight work và đóng connection; phối hợp `terminationGracePeriodSeconds` với proxy/Ingress và thời gian xử lý thực tế.
-- **Resource requests/limits:** tính cho JVM heap, non-heap, native memory, sidecar và surge capacity; tránh OOMKilled trong lúc rollout.
-- **Tương thích schema:** nếu migration đã chạy, phải kiểm tra bản cũ còn tương thích trước khi undo. Rolling update có khoảng cũ/mới chạy đồng thời.
-- **PDB và disruption:** PodDisruptionBudget điều phối một số voluntary eviction qua Eviction API; **không phải ràng buộc thay thế** cho `maxUnavailable` của Deployment rolling update.
+- **Startup probe:** prevents liveness from killing the container prematurely during JVM startup.
+- **Readiness probe:** returns Ready only when the instance can serve requests; avoid overly broad checks where a brief dependency hiccup ejects all instances from the Service simultaneously.
+- **Liveness probe:** detects an unrecoverable app process; avoid abusing liveness as an external dependency check.
+- **`minReadySeconds`:** reduces the chance of marking a Pod Available prematurely right after opening its HTTP port.
+- **SIGTERM / graceful shutdown:** stop accepting new requests, finish in-flight work, and close connections cleanly; align `terminationGracePeriodSeconds` with proxy/Ingress draining and real request durations.
+- **Resource requests/limits:** size for JVM heap, non-heap, native memory, sidecars, and surge capacity to avoid OOMKilled mid-rollout.
+- **Schema compatibility:** if migrations ran, confirm the old version stays compatible before running `undo`. Rolling updates run old and new versions side by side.
+- **PDB and disruptions:** PodDisruptionBudgets govern certain voluntary evictions via the Eviction API; they do **not** replace `maxUnavailable` in Deployment rolling updates.
 
-Ví dụ probe nếu ứng dụng Spring Boot đã bật đúng Actuator readiness/liveness endpoint:
+Example probes when a Spring Boot app properly enables Actuator readiness/liveness endpoints:
 
 ~~~yaml
 startupProbe:
@@ -556,70 +556,70 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Các URL trên là ví dụ phụ thuộc **Spring Boot Actuator và cấu hình exposure/probe**. Không sao chép nguyên mà chưa xác minh port, HTTP status, bảo mật của endpoint và logic health của ứng dụng.
+These URLs depend on **Spring Boot Actuator and its exposure/probe configuration**. Never copy them verbatim without verifying ports, HTTP statuses, endpoint security, and health indicator logic.
 
-## 11. Checklist xử lý rollout trong quy trình CI/CD
+## 11. Rollout Checklist in CI/CD Pipelines
 
-Một pipeline triển khai hợp lý nên làm tuần tự:
+A sound deployment pipeline proceeds in stages:
 
 ~~~mermaid
 flowchart TD
-    A["Build/test và khóa image digest"] --> B["Validate manifest + quyền deploy"]
+    A["Build/test and pin image digest"] --> B["Validate manifests + deploy permissions"]
     B --> C["Server dry-run / diff"]
-    C --> D["Apply bản mới"]
-    D --> E["Theo dõi rollout và metrics"]
-    E --> F{"Pod Ready, Available và smoke test đạt?"}
-    F -->|"Đạt"| G["Ghi release: commit, digest, revision"]
-    F -->|"Không"| H["Thu thập events/logs + xác định nguyên nhân"]
-    H --> I{"Rollback tương thích và an toàn?"}
-    I -->|"Có"| J["Undo hoặc revert revision nguồn"]
-    I -->|"Không"| K["Dừng và fix-forward theo runbook"]
+    C --> D["Apply new release"]
+    D --> E["Monitor rollout and metrics"]
+    E --> F{"Pods Ready, Available, and smoke tests pass?"}
+    F -->|"Pass"| G["Record release: commit, digest, revision"]
+    F -->|"Fail"| H["Collect events/logs + identify root cause"]
+    H --> I{"Rollback safe and compatible?"}
+    I -->|"Yes"| J["Undo or revert source revision"]
+    I -->|"No"| K["Halt and fix-forward per runbook"]
 ~~~
 
-Kiểm tra cốt lõi:
+Core verification gates:
 
-| Bước | Bằng chứng |
+| Stage | Evidence |
 | --- | --- |
-| Trước rollout | Context/namespace đúng, quyền RBAC tối thiểu, image/digest đã có, headroom cho surge. |
-| Áp cấu hình | API chấp nhận manifest, revision mới được tạo, không lỗi admission. |
-| Trong rollout | ReplicaSet cũ/mới thay đổi hợp lý, Pod v2 Ready, events không báo lỗi kéo dài. |
-| Hoàn tất | `updatedReplicas=4`, `availableReplicas=4`, rollout status exit 0, smoke test/metrics đạt. |
-| Khi lỗi | Job/pipeline dừng, lưu events/conditions/logs, có quyết định sửa-forward hay rollback. |
-| Sau khôi phục | Image/config đúng revision an toàn, request thực hoạt động, GitOps/source of truth nhất quán. |
+| Pre-rollout | Right context/namespace, least-privilege RBAC, image/digest available, surge headroom. |
+| Apply | API accepts manifest, new revision created, no admission errors. |
+| Mid-rollout | Old/new ReplicaSets transition properly, v2 Pods Ready, no persistent error events. |
+| Completion | `updatedReplicas=4`, `availableReplicas=4`, `rollout status` exits 0, smoke tests/metrics pass. |
+| On failure | Job/pipeline halts, saves events/conditions/logs, chooses fix-forward vs. rollback. |
+| Post-recovery | Image/config on safe revision, real requests succeed, GitOps/source of truth synced. |
 
-**Lưu ý:** `kubectl apply` hoặc `kubectl set image` có exit code 0 chỉ nói API **đã nhận thay đổi**, không có nghĩa rollout hoàn tất. `kubectl rollout status` giúp chờ điều kiện Deployment, nhưng vẫn cần smoke test, lỗi HTTP, latency và dữ liệu nghiệp vụ.
+**Note:** `kubectl apply` or `kubectl set image` returning exit code 0 only means the API **accepted the change**, not that the rollout succeeded. `kubectl rollout status` waits on Deployment conditions, yet you still need smoke tests, HTTP error checks, latency monitoring, and business data validation.
 
-## 12. Bảng lỗi nhanh để trực ca
+## 12. Quick On-Call Troubleshooting Table
 
-| Hiện tượng | Lệnh nên dùng đầu tiên | Câu hỏi cần trả lời |
+| Symptom | First command to run | Question to answer |
 | --- | --- | --- |
-| Rollout đứng, Pod mới Pending | `kubectl describe pod` | Thiếu capacity, quota hay constraint? |
-| Pod mới không pull được image | `kubectl describe pod`, events | Tag/digest, registry, credentials hay mạng? |
-| Pod Running nhưng không Ready | `kubectl describe pod`, `kubectl logs` | Probe sai hay ứng dụng/dependency chưa khỏe? |
-| Deployment Progressing=False | `kubectl describe deployment` | Lỗi gốc làm controller không có tiến triển là gì? |
-| ReplicaSet cũ vẫn còn Pod | `kubectl get rs` và `get pods` | Có phải controller đang bảo vệ availability theo `maxUnavailable`? |
-| Service không có endpoint Ready | `kubectl get endpointslices` | Selector, readiness hoặc mạng Pod có lỗi? |
-| Undo xong nhưng release lỗi quay lại | Kiểm tra GitOps revision và audit | Có controller/pipeline khác đang đồng bộ bản lỗi? |
-| Undo xong nhưng app vẫn lỗi | App logs, ConfigMap/Secret, DB schema | Rollback template có tương thích dependency còn lại? |
+| Rollout stuck, new Pods Pending | `kubectl describe pod` | Missing capacity, quota, or placement constraint? |
+| New Pods fail to pull image | `kubectl describe pod`, events | Bad tag/digest, registry, credentials, or network? |
+| Pods Running yet not Ready | `kubectl describe pod`, `kubectl logs` | Misconfigured probe or unhealthy app/dependency? |
+| Deployment `Progressing=False` | `kubectl describe deployment` | What root error prevents controller progress? |
+| Old ReplicaSet still holds Pods | `kubectl get rs` and `get pods` | Is the controller protecting availability per `maxUnavailable`? |
+| Service has no Ready endpoints | `kubectl get endpointslices` | Broken selector, readiness, or Pod networking? |
+| Faulty release returns after undo | Inspect GitOps revision and audit | Is another controller/pipeline syncing the bad revision? |
+| App still broken after undo | App logs, ConfigMap/Secret, DB schema | Is the rolled-back template incompatible with remaining dependencies? |
 
-Khi xử lý sự cố trong production, luôn ghi lại **thời điểm, deployment revision, image digest, số replica và events** trước khi sửa. Tránh dùng `kubectl delete pod --all` hoặc tự giảm replicas về 0 như phản xạ vì có thể làm mất khả dụng của chính phiên bản đang khỏe.
+During production incidents, always record **timestamps, deployment revision, image digest, replica counts, and events** before mutating state. Avoid reflexive `kubectl delete pod --all` or scaling replicas to 0, which can destroy availability of the remaining healthy version.
 
-## 13. Câu hỏi tự kiểm tra sau thực hành
+## 13. Post-Lab Self-Check Questions
 
-1. Với `replicas=4`, `maxSurge=1` và `maxUnavailable=0`, tại sao Deployment có thể tạo Pod thứ năm trong lúc cập nhật?
-2. Nếu Pod mới có trạng thái `Running` nhưng readiness trả 404, Deployment có thể coi Pod đó là `Available` không? Vì sao?
-3. Nếu image tag v3 không tồn tại, tại sao `kubectl set image` vẫn trả thành công?
-4. `ProgressDeadlineExceeded` có tự động rollback không? Làm sao xác minh revision đã quay về image tốt?
-5. Vì sao vẫn có thể gián đoạn khi đặt `maxUnavailable=0`?
-6. Nếu sau rollback Deployment khỏe nhưng ứng dụng Java vẫn lỗi schema, thành phần nào ngoài Deployment cần kiểm tra?
-7. Nếu cụm không đủ capacity cho surge, dấu hiệu khác gì với lỗi image pull?
-8. Khi GitOps quản lý Deployment, vì sao `kubectl rollout undo` không đủ để khôi phục bền vững?
+1. With `replicas=4`, `maxSurge=1`, and `maxUnavailable=0`, why can a Deployment create a fifth Pod during an update?
+2. If a new Pod is `Running` yet readiness returns 404, can the Deployment count it as `Available`? Why or why not?
+3. When image tag v3 does not exist, why does `kubectl set image` still return success?
+4. Does `ProgressDeadlineExceeded` trigger an automatic rollback? How do you verify the revision actually returned to a healthy image?
+5. Why can downtime still happen even with `maxUnavailable=0`?
+6. If the Deployment looks healthy after rollback yet the Java app fails with schema errors, what components outside the Deployment need checking?
+7. How do symptoms differ when the cluster lacks surge capacity vs. when an image pull fails?
+8. When GitOps manages a Deployment, why is `kubectl rollout undo` alone insufficient for durable recovery?
 
-**Gợi ý đáp án ngắn:** (1) Pod surge duy trì số replica available khi đưa bản mới vào; (2) không, readiness và thời gian `minReadySeconds` quyết định available; (3) API chỉ lưu Pod template, kubelet mới pull image; (4) không, phải dùng undo/revert và kiểm tra image/revision/status; (5) lỗi node/app/network và Pod termination độc lập rollout; (6) schema, migration, Secret/ConfigMap và dependency; (7) `FailedScheduling/Pending` so với `ErrImagePull/ImagePullBackOff`; (8) GitOps tiếp tục áp revision trong Git nếu chưa sửa source.
+**Brief answer hints:** (1) The surge Pod maintains available replicas while introducing the new version; (2) no, readiness and `minReadySeconds` govern availability; (3) the API only stores the Pod template while kubelet pulls the image later; (4) no, you must undo/revert and verify image/revision/status; (5) node/app/network failures and Pod termination happen independently of rollout math; (6) schemas, migrations, Secrets/ConfigMaps, and dependencies; (7) `FailedScheduling/Pending` vs. `ErrImagePull/ImagePullBackOff`; (8) GitOps will re-apply the revision from Git unless the source repo is reverted.
 
-## 14. Thu dọn môi trường và nghiệm thu
+## 14. Environment Cleanup and Lab Acceptance
 
-Chỉ xóa namespace khi **chắc chắn chính bạn đã tạo namespace này cho bài lab và không có tài nguyên của người khác**:
+Delete the namespace only when **certain you created it specifically for this lab and it contains no one else's resources**:
 
 ~~~bash
 kubectl get namespace rollout-lab
@@ -627,25 +627,25 @@ kubectl -n rollout-lab get all
 kubectl delete namespace rollout-lab
 ~~~
 
-Nếu dùng namespace do người khác cung cấp, **không xóa namespace**; chỉ xóa Deployment và Service của riêng lab theo quy trình được phép:
+If using a shared/provided namespace, **do not delete the namespace**; delete only your lab's Deployment and Service per approved procedures:
 
 ~~~bash
 kubectl -n rollout-lab delete deployment rollout-demo
 kubectl -n rollout-lab delete service rollout-demo
 ~~~
 
-Các lệnh `delete` là thao tác ghi có thể gây gián đoạn; phải kiểm tra context/namespace trước khi chạy. Đóng cửa sổ port-forward bằng `Ctrl+C`.
+`delete` commands are destructive write operations; verify context and namespace before running them. Close any port-forward terminal with `Ctrl+C`.
 
-Bài thực hành đạt yêu cầu khi có đủ bằng chứng sau:
+The lab meets acceptance criteria when you have evidence for all items below:
 
-- [ ] Deployment ban đầu lên `4/4` Ready, Service có endpoint phù hợp.
-- [ ] Đã thấy ReplicaSet mới được tạo và ReplicaSet cũ giảm dần khi cập nhật v1 → v2.
-- [ ] Đã đọc được các trường desired/updated/available, events và điều kiện Deployment.
-- [ ] Đã tái hiện image pull lỗi bằng một Pod mới, phân biệt lỗi với `Pending` hoặc readiness.
-- [ ] Đã quan sát `rollout status` không thành công và biết `progressDeadlineSeconds` không tự rollback.
-- [ ] Đã `rollout undo`, xác minh image v2 trở lại, Pod available, Service phục vụ và lịch sử revision hợp lý.
-- [ ] Nếu làm bài mở rộng, đã tái hiện probe trả 404 và khôi phục bằng rollback.
-- [ ] Đã nêu các giới hạn của rolling update: capacity, dependency, schema migration, GitOps và ảnh hưởng ngoài Kubernetes.
-- [ ] Đã thu dọn an toàn, không xóa resource ngoài phạm vi lab.
+- [ ] Initial Deployment reached `4/4` Ready and Service had matching endpoints.
+- [ ] Observed the new ReplicaSet scale up while the old ReplicaSet scaled down during v1 → v2.
+- [ ] Inspected desired/updated/available counts, events, and Deployment conditions.
+- [ ] Reproduced an image pull failure on a new Pod and distinguished it from `Pending` or readiness failures.
+- [ ] Observed `rollout status` failing and confirmed `progressDeadlineSeconds` does not auto-rollback.
+- [ ] Ran `rollout undo`, verified the v2 image returned, Pods became available, Service served traffic, and rollout history made sense.
+- [ ] If completing the extension, reproduced a 404 readiness failure and recovered via rollback.
+- [ ] Articulated rolling update limits: capacity, dependencies, schema migrations, GitOps, and external impacts.
+- [ ] Cleaned up safely without deleting resources outside the lab scope.
 
-**Ghi nhớ:** rolling update không phải thao tác đổi image một lần, mà là vòng điều phối giữa Deployment, ReplicaSet, Pod readiness và Service. Hãy **quan sát tiến triển, xác định nguyên nhân gốc khi rollout lỗi, giữ bản cũ sẵn sàng và chỉ rollback khi biết bản cũ còn tương thích**. Thành công được xác nhận bằng **available replicas và hoạt động thực tế của ứng dụng**, không chỉ bằng việc API server chấp nhận manifest.
+**Remember:** a rolling update is not a one-shot image swap, but a coordination loop across Deployment, ReplicaSet, Pod readiness, and Service. Always **monitor progression, pinpoint root causes when rollouts stall, protect the healthy old version, and roll back only when compatibility is confirmed**. Success is confirmed by **available replicas and working real application traffic**, not merely API acceptance of a manifest.

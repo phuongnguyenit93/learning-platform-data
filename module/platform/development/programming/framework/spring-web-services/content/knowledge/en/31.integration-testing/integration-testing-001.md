@@ -1,26 +1,26 @@
-# Khởi động máy chủ và client với HTTP transport thực tế
+# Starting the Server and Client with a Real HTTP Transport
 
-> **Chương:** Kiểm thử tích hợp  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP theo hướng contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong tích hợp doanh nghiệp.
+> **Chapter:** Integration Testing  
+> **Module:** SPRING_WEB_SERVICES — contract-first SOAP service development with Spring Web Services, XSD/WSDL design, JAXB mapping, endpoints and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing in enterprise integration.
 
-## 1. Vì sao cần kiểm thử với HTTP transport thật?
+## 1. Why Test with a Real HTTP Transport?
 
-Unit test endpoint và MockWebServiceServer rất hữu ích, nhưng chúng không chứng minh toàn bộ SOAP application hoạt động qua HTTP. Endpoint có thể pass khi gọi trực tiếp nhưng server chưa đăng ký đúng MessageDispatcherServlet; client mock có thể marshal payload đúng nhưng HTTP message sender gửi Content-Type sai; WSDL có thể tồn tại trong classpath nhưng URL công bố không truy cập được.
+Endpoint unit tests and `MockWebServiceServer` are very useful, but they do not prove that the entire SOAP application works over HTTP. An endpoint might pass when called directly while the server has not properly registered `MessageDispatcherServlet`; a mocked client might marshal payloads correctly while the HTTP message sender sends the wrong `Content-Type`; the WSDL might exist on the classpath while the published URL is unreachable.
 
-Integration test với HTTP transport thực tế khởi động Spring application context, tạo SOAP servlet và gửi request qua socket HTTP tới server đang chạy. Nhờ đó, test bao phủ:
+Integration tests with a real HTTP transport start the Spring application context, create the SOAP servlet, and send requests over an HTTP socket to the running server. As a result, the tests cover:
 
-- Server startup, servlet mapping và endpoint discovery.
-- WSDL/XSD publication và URL truy cập.
-- HTTP request/response, SOAP version, Content-Type và SOAPAction.
-- MessageFactory, JAXB marshalling/unmarshalling và interceptors.
-- Request validation, response serialization và SOAP Fault mapping.
-- Error handling và business side effects khi request sai.
+- Server startup, servlet mapping, and endpoint discovery.
+- WSDL/XSD publication and accessible URLs.
+- HTTP request/response, SOAP version, `Content-Type`, and `SOAPAction`.
+- `MessageFactory`, JAXB marshalling/unmarshalling, and interceptors.
+- Request validation, response serialization, and SOAP Fault mapping.
+- Error handling and business side effects when requests are invalid.
 
-Sau bài này, bạn có thể khởi động Spring-WS server trên random port, tạo WebServiceTemplate dùng HTTP sender thật, kiểm tra WSDL và SOAP messages qua HTTP, test Fault/validation/transport errors, và phân biệt mock tests với end-to-end integration tests.
+After this lesson, you will be able to start a Spring-WS server on a random port, create a `WebServiceTemplate` using a real HTTP sender, inspect WSDL and SOAP messages over HTTP, test Fault/validation/transport errors, and distinguish mock tests from end-to-end integration tests.
 
-**Nguyên tắc:** Test chỉ là HTTP integration test khi request đi qua HTTP stack thật tới server được khởi động cho test. Gọi endpoint method trực tiếp hoặc dùng MockWebServiceServer không đáp ứng mục tiêu này.
+**Principle:** A test is only an HTTP integration test when the request goes through a real HTTP stack to a server started for the test. Calling endpoint methods directly or using `MockWebServiceServer` does not meet this goal.
 
-## 2. Kiến trúc kiểm thử end-to-end
+## 2. End-to-End Testing Architecture
 
 ~~~mermaid
 flowchart LR
@@ -39,24 +39,24 @@ flowchart LR
     C --> T
 ~~~
 
-Đây là server thật trong cùng JVM/process test, không phải production server hay remote vendor. Client mở kết nối TCP loopback tới port do container cấp. Test bao phủ servlet/filter/HTTP/message sender behavior của application, nhưng có thể chưa bao gồm reverse proxy, gateway, production TLS termination hoặc network policies.
+This is a real server within the same test JVM/process, not a production server or remote vendor. The client opens a TCP loopback connection to the port assigned by the container. The test covers the application's servlet/filter/HTTP/message sender behavior, though it may not include a reverse proxy, gateway, production TLS termination, or network policies.
 
-| Thành phần | Được kiểm tra? |
+| Component | Tested? |
 |---|---|
-| Spring application context và bean wiring | Có |
-| Embedded servlet container và HTTP socket | Có |
-| MessageDispatcherServlet mapping | Có |
-| Endpoint mapping/interceptors | Có |
-| HTTP message sender thật của client | Có |
-| SOAP parsing và marshalling | Có |
-| HTTP headers/status/content type | Có |
-| Proxy/load balancer bên ngoài | Không, trừ khi đưa vào test environment |
-| TLS/mTLS production topology | Không tự động |
-| SOAP implementation độc lập của vendor | Không, cần cross-vendor test riêng |
+| Spring application context and bean wiring | Yes |
+| Embedded servlet container and HTTP socket | Yes |
+| `MessageDispatcherServlet` mapping | Yes |
+| Endpoint mapping/interceptors | Yes |
+| Client's real HTTP message sender | Yes |
+| SOAP parsing and marshalling | Yes |
+| HTTP headers/status/content type | Yes |
+| External proxy/load balancer | No, unless included in the test environment |
+| Production TLS/mTLS topology | Not automatically |
+| Independent vendor SOAP implementation | No, requires separate cross-vendor testing |
 
-## 3. Cấu trúc server contract-first
+## 3. Contract-First Server Structure
 
-Một server Spring-WS contract-first thường gồm XSD, WSDL, MessageDispatcherServlet, endpoint mappings, JAXB/OXM binding, interceptors và business service.
+A contract-first Spring-WS server typically consists of XSD, WSDL, `MessageDispatcherServlet`, endpoint mappings, JAXB/OXM binding, interceptors, and business services.
 
 ~~~text
 src/main/resources/
@@ -72,11 +72,11 @@ src/main/java/
     OrderService.java
 ~~~
 
-Integration test nên dùng đúng schema/WSDL mà server phát hành. Không tạo một schema khác chỉ dành cho test vì test sẽ không còn chứng minh contract production được đóng gói đúng.
+Integration tests should use the exact same schema/WSDL that the server publishes. Do not create a separate schema just for tests, because the tests would no longer prove that the production contract is packaged properly.
 
-## 4. Cấu hình MessageDispatcherServlet và WSDL
+## 4. Configuring MessageDispatcherServlet and WSDL
 
-### 4.1. Đăng ký servlet
+### 4.1. Registering the Servlet
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -123,15 +123,15 @@ public class SoapWebServiceConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa phổ biến; method signatures và servlet registration cần khớp Spring Boot/Spring-WS version của dự án. WSDL có thể được công bố ở đường dẫn như /ws/orders.wsdl; hãy xác minh URL thực tế do application tạo ra.
+This is a common illustrative configuration; method signatures and servlet registration must match the project's Spring Boot/Spring-WS version. The WSDL may be published at a path such as `/ws/orders.wsdl`; verify the actual URL generated by the application.
 
-### 4.2. Vì sao cần tải WSDL qua HTTP?
+### 4.2. Why Fetch the WSDL over HTTP?
 
-Đọc XSD từ classpath chỉ chứng minh file tồn tại trong artifact. GET WSDL qua URL server mới kiểm tra servlet mapping, WSDL transformation, soap:address, imports/includes và HTTP publication.
+Reading the XSD from the classpath only proves that the file exists in the artifact. Performing an HTTP GET on the WSDL via the server URL tests servlet mapping, WSDL transformation, `soap:address`, imports/includes, and HTTP publication.
 
-Không hardcode port 8080. Port đó có thể đang bị process khác dùng hoặc làm tests song song xung đột.
+Do not hardcode port `8080`. That port might be in use by another process or cause parallel tests to conflict.
 
-## 5. Endpoint và business service
+## 5. Endpoint and Business Service
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -157,11 +157,11 @@ public class OrdersEndpoint {
 }
 ~~~
 
-DTOs là JAXB-generated/application classes. Dùng Spring-managed endpoint và business service thật để kiểm tra wiring, endpoint mapping và marshalling. Database có thể là test database hoặc repository fake tùy mục tiêu.
+DTOs are JAXB-generated/application classes. Use the real Spring-managed endpoint and business service to test wiring, endpoint mapping, and marshalling. The database can be a test database or a fake repository depending on the goal.
 
-Với operation ghi dữ liệu, assert thành công tạo đúng một record/event; payload XSD-invalid không ghi record; security-invalid không gọi protected service; business-invalid không ghi trạng thái thành công. HTTP 500 không chứng minh transaction đã rollback.
+For write operations, assert that success creates exactly one record/event; an XSD-invalid payload writes no record; a security-invalid request does not invoke the protected service; and a business-invalid request does not write a success state. HTTP 500 does not prove that the transaction rolled back.
 
-## 6. WebServiceTemplate dùng HTTP transport thật
+## 6. WebServiceTemplate Using a Real HTTP Transport
 
 Client adapter:
 
@@ -182,7 +182,7 @@ public class OrdersSoapClient {
 }
 ~~~
 
-Cấu hình JAXB:
+JAXB configuration:
 
 ~~~java
 @Bean
@@ -193,7 +193,7 @@ Jaxb2Marshaller ordersMarshaller() {
 }
 ~~~
 
-Tạo template trong test:
+Creating the template in a test:
 
 ~~~java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
@@ -204,11 +204,11 @@ WebServiceTemplate template = new WebServiceTemplate(marshaller);
 template.setDefaultUri(endpointUrl);
 ~~~
 
-Dùng HTTP message sender thật của ứng dụng/Spring-WS version; không thay bằng mock và không bind MockWebServiceServer. Nếu cần connect/read timeout hoặc connection pooling, cấu hình sender tương ứng dependency version rồi giữ cấu hình đó trong integration tests.
+Use the application/Spring-WS version's real HTTP message sender; do not replace it with a mock and do not bind `MockWebServiceServer`. If connect/read timeouts or connection pooling are needed, configure the sender according to the dependency version and keep that configuration in integration tests.
 
-Để kiểm tra adapter production, nên inject đúng WebServiceTemplate bean mà adapter sử dụng. Tránh tạo template test riêng rồi kết luận production client được cấu hình tương tự.
+To test the production adapter, inject the exact `WebServiceTemplate` bean that the adapter uses. Avoid creating a separate test template and concluding that the production client is configured the same way.
 
-## 7. Spring Boot test với random port
+## 7. Spring Boot Test with Random Port
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -244,13 +244,13 @@ class SoapHttpIntegrationTest {
 }
 ~~~
 
-Chọn đúng package LocalServerPort theo Spring Boot version; các version khác nhau có thể dùng package annotation khác. Ví dụ này kiểm tra WSDL HTTP publication, không thay contract parser tests để resolve toàn bộ imports/includes.
+Choose the right `LocalServerPort` package for your Spring Boot version; different versions may use different annotation packages. This example tests WSDL HTTP publication and does not replace contract parser tests that resolve all imports/includes.
 
-RANDOM_PORT tránh port conflict và cho phép test lấy URL runtime. Spring TestContext có thể cache application context; không assume mỗi test method luôn khởi động server mới.
+`RANDOM_PORT` avoids port conflicts and lets the test obtain the runtime URL. Spring TestContext may cache the application context; do not assume every test method always starts a new server.
 
-## 8. Gọi SOAP endpoint đang chạy
+## 8. Calling the Running SOAP Endpoint
 
-Một helper có thể tạo WebServiceTemplate dùng endpoint HTTP thật:
+A helper can create a `WebServiceTemplate` using the real HTTP endpoint:
 
 ~~~java
 private WebServiceTemplate createHttpSoapTemplate()
@@ -267,7 +267,7 @@ private WebServiceTemplate createHttpSoapTemplate()
 }
 ~~~
 
-Test request/response:
+Testing request/response:
 
 ~~~java
 @Test
@@ -286,52 +286,52 @@ void callsRunningSoapEndpointOverHttp() throws Exception {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong dự án thực tế, dùng adapter production với endpoint URI được override qua test property/constructor để kiểm cả callback, interceptors, marshaller và error mapping đang được triển khai.
+This is a simplified example. In a real project, use the production adapter with the endpoint URI overridden via a test property/constructor to test the callbacks, interceptors, marshaller, and error mapping actually deployed.
 
-## 9. Kiểm tra HTTP và SOAP wire behavior
+## 9. Inspecting HTTP and SOAP Wire Behavior
 
-Capture hoặc quan sát request tại server test để assert HTTP method POST, path đúng servlet mapping, Content-Type đúng SOAP version, charset, SOAPAction/action parameter, Envelope namespace, Header/Body QNames, HTTP status và response Content-Type.
+Capture or observe requests at the test server to assert HTTP method `POST`, the path matching the servlet mapping, `Content-Type` matching the SOAP version, charset, `SOAPAction`/action parameter, Envelope namespace, Header/Body QNames, HTTP status, and response `Content-Type`.
 
-Nếu dùng test-only servlet filter/interceptor để ghi nhận headers, chỉ lưu metadata an toàn. Redact credentials, WS-Security token, signature values, PII và payload nhạy cảm.
+If using a test-only servlet filter/interceptor to record headers, store only safe metadata. Redact credentials, WS-Security tokens, signature values, PII, and sensitive payloads.
 
-SOAP 1.1 và SOAP 1.2 có Envelope namespace, HTTP media type, action convention và Fault model khác nhau. Nếu hỗ trợ cả hai, có test profile riêng. Không chỉ đổi Content-Type của SOAP 1.1 request để giả thành SOAP 1.2.
+SOAP 1.1 and SOAP 1.2 have different Envelope namespaces, HTTP media types, action conventions, and Fault models. If both are supported, have separate test profiles. Do not simply change the `Content-Type` of a SOAP 1.1 request to pretend it is SOAP 1.2.
 
-SOAPAction là routing/binding metadata, không phải authentication hoặc authorization.
+`SOAPAction` is routing/binding metadata, not authentication or authorization.
 
-## 10. Request validation và payload không hợp lệ
+## 10. Request Validation and Invalid Payloads
 
-Dùng raw fixtures qua HTTP để kiểm:
-- Payload đúng XSD.
-- Thiếu element required.
-- Sai sequence.
-- Datatype không hợp lệ.
-- Facets/range vi phạm.
-- Vượt maxOccurs.
-- Sai QName/namespace.
-- Nil khi không nillable.
-- Unknown element khi schema không cho extension.
+Use raw fixtures over HTTP to check:
+- Payload valid against the XSD.
+- Missing required element.
+- Wrong sequence.
+- Invalid datatype.
+- Violated facets/range.
+- Exceeding `maxOccurs`.
+- Wrong QName/namespace.
+- `nil` when not `nillable`.
+- Unknown element when the schema does not allow extensions.
 
-Assertion quan trọng: payload không hợp XSD bị từ chối trước khi business service tạo side effects. Kiểm cả Fault/status theo contract và không echo raw XML.
+Important assertion: an XSD-invalid payload is rejected before the business service creates side effects. Check both the Fault/status according to the contract and verify raw XML is not echoed back.
 
 ~~~java
 @Test
 void rejectsPayloadThatViolatesSchema() {
-    // Gửi raw SOAP XML qua HTTP client.
-    // Assert rejection/Fault và business invocation count = 0.
+    // Send raw SOAP XML via HTTP client.
+    // Assert rejection/Fault and business invocation count = 0.
 }
 ~~~
 
-Đây là skeleton. Khi dùng JAXB, object invalid có thể bị marshaller ngăn trước khi request tới server; để test server-side validator, gửi raw SOAP XML bằng HTTP client.
+This is a skeleton. When using JAXB, invalid objects may be prevented by the marshaller before the request reaches the server; to test the server-side validator, send raw SOAP XML using an HTTP client.
 
-## 11. SOAP Fault qua HTTP thật
+## 11. SOAP Faults over Real HTTP
 
-Kiểm cả SOAP Body Fault structure và HTTP status/headers. Tạo test cho modeled business fault, sender/client fault, receiver/server fault, security fault, validation fault và response serialization failure.
+Check both the SOAP Body Fault structure and HTTP status/headers. Create tests for modeled business faults, sender/client faults, receiver/server faults, security faults, validation faults, and response serialization failures.
 
-Không hardcode mọi Fault thành HTTP 500 nếu SOAP binding/framework configuration có behavior khác; nhưng phải bảo đảm không trả success body giả. Assert client nhận đúng exception/domain error và Fault detail không lộ stack trace hoặc secret.
+Do not hardcode every Fault to HTTP 500 if the SOAP binding/framework configuration has different behavior; however, ensure no fake success body is returned. Assert that the client receives the expected exception/domain error and that Fault details do not leak stack traces or secrets.
 
-## 12. Raw HTTP client cho payload chính xác
+## 12. Raw HTTP Client for Exact Payloads
 
-Với malformed XML hoặc XSD-invalid request, java.net.http.HttpClient giúp gửi đúng bytes:
+For malformed XML or XSD-invalid requests, `java.net.http.HttpClient` helps send exact bytes:
 
 ~~~java
 HttpClient httpClient = HttpClient.newHttpClient();
@@ -347,202 +347,202 @@ HttpResponse<String> response = httpClient.send(
     request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-Import java.net.http và java.net. Content-Type/SOAPAction phải phù hợp SOAP version/binding. Raw client phù hợp malformed XML, wrong Envelope namespace hoặc XSD-invalid payload; WebServiceTemplate phù hợp workflow JAXB của client.
+Import `java.net.http` and `java.net`. `Content-Type`/`SOAPAction` must match the SOAP version/binding. A raw client is suitable for malformed XML, wrong Envelope namespaces, or XSD-invalid payloads; `WebServiceTemplate` is suitable for the client's JAXB workflow.
 
-## 13. Timeout, connection errors và retries
+## 13. Timeouts, Connection Errors, and Retries
 
-HTTP integration tests có thể kiểm connection refused, endpoint sai path, SOAP Fault, response chậm, timeout và connection close. Đặt timeout hữu hạn trên sender, dùng endpoint test có delay được kiểm soát và giới hạn test duration.
+HTTP integration tests can verify connection refused, wrong endpoint path, SOAP Faults, slow responses, timeouts, and connection closes. Set finite timeouts on the sender, use a test endpoint with a controlled delay, and bound test duration.
 
-Không dùng sleep tùy tiện hoặc dựa tốc độ CI. Retry policy phải phân biệt transport error tạm thời với business Fault không retryable. Với operation có side effects, timeout không chứng minh server chưa commit; dùng idempotency key và reconciliation để tránh duplicate.
+Do not use arbitrary sleeps or rely on CI speed. The retry policy must distinguish transient transport errors from non-retryable business Faults. For operations with side effects, a timeout does not prove the server did not commit; use an idempotency key and reconciliation to prevent duplicates.
 
-MockWebServiceServer phù hợp test retry logic nhanh; HTTP integration test kiểm transport thật. Không tạo retries vào remote production endpoint trong test.
+`MockWebServiceServer` is suitable for fast retry logic tests; HTTP integration tests verify the real transport. Do not trigger retries against a remote production endpoint in tests.
 
-## 14. TLS và mTLS
+## 14. TLS and mTLS
 
-HTTP loopback cơ bản thường dùng plain HTTP. Nếu production dùng HTTPS:
-- Khởi động test server HTTPS với test certificate.
-- Client truststore chỉ chứa CA/test server certificate cần thiết.
-- Kiểm hostname/SAN.
-- Với mTLS, server yêu cầu client certificate.
-- Test certificate hợp lệ, thiếu certificate và sai CA.
-- Kiểm certificate-to-principal mapping nếu dùng Spring Security X.509.
-- Không trust-all hoặc disable hostname verification để test pass.
+Basic HTTP loopback typically uses plain HTTP. If production uses HTTPS:
+- Start the HTTPS test server with a test certificate.
+- The client truststore contains only the necessary CA/test server certificate.
+- Verify hostname/SAN.
+- For mTLS, the server requires a client certificate.
+- Test valid certificate, missing certificate, and wrong CA.
+- Verify certificate-to-principal mapping if using Spring Security X.509.
+- Do not use trust-all or disable hostname verification just to make tests pass.
 
-TLS test dùng random HTTPS port và test keys. Không dùng private keys production. TLS handshake chỉ kiểm transport identity; WS-Security signature vẫn cần tests riêng nếu policy yêu cầu.
+TLS tests use a random HTTPS port and test keys. Do not use production private keys. The TLS handshake only verifies transport identity; WS-Security signatures still require separate tests if required by policy.
 
-## 15. WS-Security và interceptors
+## 15. WS-Security and Interceptors
 
-Nếu endpoint yêu cầu WS-Security, dùng WSS4J client interceptor thật để ký/mã hóa request theo policy; server chạy inbound validation thật. Test signer tin cậy, signature sai, thiếu required header, Timestamp hết hạn và Body không được ký đúng. Assert request invalid không gọi business method.
+If the endpoint requires WS-Security, use a real WSS4J client interceptor to sign/encrypt requests per policy; the server runs real inbound validation. Test trusted signer, invalid signature, missing required header, expired Timestamp, and Body not properly signed. Assert that invalid requests do not invoke the business method.
 
-Kiểm response signing/encryption nếu contract yêu cầu. Dùng test keystore/truststore riêng. Không mock WSS4J thành công rồi kết luận cryptographic interoperability; khi cần, kiểm bằng implementation/tool độc lập. Redact SOAP Security Header khỏi logs.
+Test response signing/encryption if required by the contract. Use separate test keystores/truststores. Do not mock WSS4J success and conclude cryptographic interoperability; when needed, verify with an independent implementation/tool. Redact the SOAP Security Header from logs.
 
-## 16. Test data, database và lifecycle
+## 16. Test Data, Database, and Lifecycle
 
-Dùng H2/testcontainers hoặc repository doubles tùy mục tiêu. Nếu cần kiểm transaction/locking/database dialect, chọn DB gần production hơn.
+Use H2/Testcontainers or repository doubles depending on the goal. If you need to test transactions/locking/database dialect, choose a DB closer to production.
 
-Mỗi test nên seed data xác định, gọi SOAP qua HTTP, assert response và database state, rồi cleanup hoặc dùng unique IDs/database reset.
+Each test should seed deterministic data, call SOAP over HTTP, assert the response and database state, and then clean up or use unique IDs/database reset.
 
-Lưu ý test transaction trên JUnit thread không nhất thiết rollback writes do HTTP request xử lý trên server thread khác. Không giả định @Transactional test bao trùm server request. Dùng cleanup explicit, unique IDs hoặc database reset strategy.
+Note that a test transaction on the JUnit thread does not necessarily roll back writes executed by an HTTP request on a different server thread. Do not assume `@Transactional` on a test covers the server request. Use explicit cleanup, unique IDs, or a database reset strategy.
 
-## 17. Tránh flaky tests và rò rỉ tài nguyên
+## 17. Avoiding Flaky Tests and Resource Leaks
 
-- Dùng random port.
-- Không chia sẻ mutable test data giữa tests chạy song song.
-- Đặt connect/read timeout hữu hạn.
-- Để embedded server đóng theo Spring context lifecycle.
-- Đóng HTTP clients/connection pools khi API yêu cầu.
-- Dựa vào application test lifecycle để chờ readiness, không dùng sleep.
-- Không gọi remote production endpoint.
-- Không phụ thuộc thứ tự test.
-- Dùng unique IDs và dọn database.
-- Thu logs/captures đã redaction.
+- Use a random port.
+- Do not share mutable test data between tests running in parallel.
+- Set finite connect/read timeouts.
+- Let the embedded server close according to the Spring context lifecycle.
+- Close HTTP clients/connection pools when required by the API.
+- Rely on the application test lifecycle to wait for readiness; do not use sleep.
+- Do not call remote production endpoints.
+- Do not depend on test order.
+- Use unique IDs and clean up the database.
+- Collect redacted logs/captures.
 
-Chỉ dùng @DirtiesContext khi thực sự cần vì nó làm tăng chi phí startup. Reuse Spring TestContext có thể nhanh nếu state được cô lập đúng.
+Only use `@DirtiesContext` when truly necessary because it increases startup cost. Reusing the Spring TestContext can be fast if state is properly isolated.
 
-## 18. Ma trận kiểm thử tích hợp
+## 18. Integration Testing Matrix
 
-| Kịch bản | Transport | Kỳ vọng |
+| Scenario | Transport | Expected Outcome |
 |---|---|---|
-| GET WSDL | HTTP GET | 200, WSDL truy cập được |
-| SOAP valid request | HTTP POST | Response đúng |
+| GET WSDL | HTTP GET | 200, WSDL accessible |
+| SOAP valid request | HTTP POST | Correct response |
 | Wrong path | HTTP | Routing rejection |
-| Wrong Content-Type | HTTP | Reject theo protocol |
+| Wrong Content-Type | HTTP | Protocol-level rejection |
 | Invalid Envelope | HTTP | SOAP protocol rejection |
-| XSD-invalid payload | HTTP SOAP | Reject trước side effect |
+| XSD-invalid payload | HTTP SOAP | Rejected before side effects |
 | Business-invalid request | HTTP SOAP | Modeled business Fault |
 | Unknown operation/QName | HTTP SOAP | Dispatch rejection |
-| Response serialization fail | HTTP SOAP | Fault/error, không success giả |
-| SOAP 1.2 request | HTTP | Pass nếu endpoint hỗ trợ |
+| Response serialization fail | HTTP SOAP | Fault/error, no fake success |
+| SOAP 1.2 request | HTTP | Passes if endpoint supports it |
 | WS-Security invalid | HTTP SOAP | Security rejection |
-| Client certificate absent | HTTPS mTLS | Denial theo TLS config |
-| Timeout/connection close | HTTP | Client error/retry đúng |
+| Client certificate absent | HTTPS mTLS | Denial per TLS config |
+| Timeout/connection close | HTTP | Proper client error/retry |
 
-## 19. Quy trình xây dựng integration test đáng tin
+## 19. Process for Building Reliable Integration Tests
 
-1. Chọn contract/WSDL version và endpoint.
-2. Khởi động Spring Boot server trên random port.
-3. Tải WSDL/XSD qua HTTP.
-4. Tạo WebServiceTemplate HTTP-backed và marshaller phù hợp.
-5. Gọi operation bằng adapter production.
-6. Capture request/response khi cần.
-7. Assert SOAP response/Fault và business state.
-8. Gửi negative fixtures qua raw HTTP client.
-9. Chạy TLS/WS-Security profile riêng nếu production yêu cầu.
-10. Cleanup database/test resources và lưu diagnostics redacted.
+1. Select the contract/WSDL version and endpoint.
+2. Start the Spring Boot server on a random port.
+3. Fetch the WSDL/XSD over HTTP.
+4. Create an HTTP-backed `WebServiceTemplate` and matching marshaller.
+5. Invoke the operation using the production adapter.
+6. Capture request/response when needed.
+7. Assert the SOAP response/Fault and business state.
+8. Send negative fixtures via a raw HTTP client.
+9. Run separate TLS/WS-Security profiles if required in production.
+10. Clean up database/test resources and save redacted diagnostics.
 
-Mỗi test chứng minh một rủi ro cụ thể. Không thay đổi SOAP version, schema, authentication và database state cùng lúc trong một test lớn vì khó khoanh vùng lỗi.
+Each test proves a specific risk. Do not change the SOAP version, schema, authentication, and database state all at once in one large test because it makes isolating failures difficult.
 
-## 20. Case study: client mock pass nhưng HTTP endpoint không hoạt động
+## 20. Case Study: Mock Client Passes but HTTP Endpoint Fails
 
-### 20.1. Triệu chứng
+### 20.1. Symptoms
 
-MockWebServiceServer test của client pass; DTO marshal thành XML mong đợi và response giả unmarshal thành công. Khi gọi server thực, client nhận HTTP 404 hoặc 415.
+The client's `MockWebServiceServer` test passes; DTOs marshal to the expected XML and fake responses unmarshal successfully. When calling the real server, the client receives HTTP 404 or 415.
 
-### 20.2. Nguyên nhân có thể
+### 20.2. Possible Causes
 
-- MessageDispatcherServlet chưa đăng ký hoặc mapping sai.
-- Client dùng URI khác server mapping.
-- WSDL soap:address sai sau deploy.
-- Content-Type không khớp SOAP 1.1/1.2.
-- SOAPAction hoặc Body QName sai.
-- Endpoint bean tồn tại nhưng mapping/config chưa hoạt động.
-- Client gọi sai port.
-- Reverse proxy/context path production khác local.
+- `MessageDispatcherServlet` is not registered or is mapped incorrectly.
+- The client uses a different URI than the server mapping.
+- WSDL `soap:address` is wrong after deployment.
+- `Content-Type` does not match SOAP 1.1/1.2.
+- `SOAPAction` or Body QName is wrong.
+- The endpoint bean exists, but mapping/config is not active.
+- The client calls the wrong port.
+- Production reverse proxy/context path differs from local.
 
-### 20.3. Điều tra
+### 20.3. Investigation
 
 ~~~mermaid
 flowchart TD
- A["Mock client pass, HTTP call fail"] --> B["GET WSDL từ random port"]
- B --> C{"WSDL truy cập được?"}
- C -->|Không| D["Kiểm servlet mapping/context"]
- C -->|Có| E["Kiểm address và binding"]
+ A["Mock client passes, HTTP call fails"] --> B["GET WSDL from random port"]
+ B --> C{"WSDL accessible?"}
+ C -->|No| D["Check servlet mapping/context"]
+ C -->|Yes| E["Check address and binding"]
  E --> F["Capture HTTP request"]
- F --> G["Kiểm path/content-type/action"]
- G --> H["Kiểm Envelope và Body QName"]
- H --> I["Kiểm endpoint mapping/interceptor"]
- I --> J["Assert business call và server logs"]
+ F --> G["Check path/content-type/action"]
+ G --> H["Check Envelope and Body QName"]
+ H --> I["Check endpoint mapping/interceptor"]
+ I --> J["Assert business call and server logs"]
 ~~~
 
-### 20.4. Tiêu chí đóng
+### 20.4. Closure Criteria
 
-WSDL tải qua HTTP, imports resolve; client gọi đúng random port/path; content type, action, namespace và payload phù hợp; server dispatch đúng endpoint; response/Fault parse được; business side effect đúng số lần; regression test chạy trong CI.
+WSDL loads over HTTP and imports resolve; the client calls the right random port/path; content type, action, namespace, and payload match; the server dispatches to the right endpoint; response/Fault is parseable; business side effects occur the expected number of times; the regression test runs in CI.
 
-## 21. Bài tập tự luyện
+## 21. Practice Exercises
 
-**Bài 1 — Mock pass:** MockWebServiceServer pass có chứng minh servlet mapping đúng?
+**Exercise 1 — Mock passes:** Does a passing `MockWebServiceServer` test prove the servlet mapping is correct?
 
-**Đáp án:** Không. Cần khởi động HTTP server và gọi qua port thật.
+**Answer:** No. You need to start the HTTP server and call it over a real port.
 
-**Bài 2 — Port cố định:** Vì sao dùng RANDOM_PORT?
+**Exercise 2 — Fixed port:** Why use `RANDOM_PORT`?
 
-**Đáp án:** Tránh conflict và tests song song; URL phải lấy port runtime.
+**Answer:** To avoid conflicts and allow parallel tests; URLs must obtain the port at runtime.
 
-**Bài 3 — WSDL classpath:** Đọc WSDL từ classpath có chứng minh consumer tải được?
+**Exercise 3 — Classpath WSDL:** Does reading the WSDL from the classpath prove consumers can download it?
 
-**Đáp án:** Không. GET WSDL qua HTTP kiểm servlet/publication/address.
+**Answer:** No. Performing an HTTP GET on the WSDL tests servlet/publication/address.
 
-**Bài 4 — DTO invalid:** JAXB ngăn object invalid trước khi gửi. Đã test server-side validation?
+**Exercise 4 — Invalid DTO:** JAXB prevents invalid objects before sending. Has server-side validation been tested?
 
-**Đáp án:** Chưa. Gửi raw SOAP XML qua HTTP.
+**Answer:** Not yet. Send raw SOAP XML over HTTP.
 
-**Bài 5 — HTTP 415:** Nguyên nhân thường gặp?
+**Exercise 5 — HTTP 415:** What is a common cause?
 
-**Đáp án:** Content-Type/SOAP version không khớp; kiểm request capture và WSDL binding.
+**Answer:** `Content-Type`/SOAP version mismatch; inspect the request capture and WSDL binding.
 
-**Bài 6 — Test transaction:** Vì sao @Transactional JUnit test không chắc rollback server write?
+**Exercise 6 — Test transaction:** Why might a `@Transactional` JUnit test not roll back server writes?
 
-**Đáp án:** HTTP request có thể chạy ở server thread/transaction khác; dùng cleanup/unique IDs/DB reset.
+**Answer:** The HTTP request may run on a different server thread/transaction; use cleanup/unique IDs/DB reset.
 
-**Bài 7 — Timeout:** Client timeout nghĩa server không xử lý?
+**Exercise 7 — Timeout:** Does a client timeout mean the server did not process the request?
 
-**Đáp án:** Không. Server có thể commit trước khi response mất; cần idempotency/reconciliation.
+**Answer:** No. The server may have committed before the response was lost; idempotency/reconciliation is needed.
 
-**Bài 8 — TLS:** HTTP test thành công chứng minh mTLS production?
+**Exercise 8 — TLS:** Does a successful plain HTTP test prove production mTLS works?
 
-**Đáp án:** Không nếu test dùng plain HTTP; cần HTTPS server/client với test certificates.
+**Answer:** No, if the test uses plain HTTP; you need an HTTPS server/client with test certificates.
 
-**Bài 9 — WS-Security:** TLS pass có thay SOAP signature verification?
+**Exercise 9 — WS-Security:** Does passing TLS replace SOAP signature verification?
 
-**Đáp án:** Không; đó là hai lớp khác nhau.
+**Answer:** No; those are two different layers.
 
-**Bài 10 — Side effects:** XSD-invalid request trả Fault. Assertion quan trọng?
+**Exercise 10 — Side effects:** An XSD-invalid request returns a Fault. What is the key assertion?
 
-**Đáp án:** Business method không được gọi và database/event side effects bằng zero.
+**Answer:** The business method was not called and database/event side effects are zero.
 
-## 22. Checklist nghiệm thu
+## 22. Acceptance Checklist
 
-### Server và publication
-- [ ] Spring context khởi động SOAP servlet.
-- [ ] MessageDispatcherServlet mapping đúng.
-- [ ] Endpoint beans/mappings được phát hiện.
-- [ ] WSDL/XSD tải được qua HTTP runtime port.
-- [ ] WSDL service address đúng port/context path.
-- [ ] Imports/includes resolve từ consumer boundary.
+### Server and Publication
+- [ ] Spring context starts the SOAP servlet.
+- [ ] `MessageDispatcherServlet` mapping is correct.
+- [ ] Endpoint beans/mappings are discovered.
+- [ ] WSDL/XSD is downloadable over the HTTP runtime port.
+- [ ] WSDL service address has the right port/context path.
+- [ ] Imports/includes resolve from the consumer boundary.
 
-### HTTP client thực
-- [ ] WebServiceTemplate dùng HTTP sender thật, không gắn MockWebServiceServer.
-- [ ] Adapter production sử dụng template/config được kiểm thử.
-- [ ] URL lấy từ random port, không hardcode.
-- [ ] Content-Type, SOAP version, SOAPAction và path đúng.
-- [ ] Request/response QName, namespace và validation đúng.
-- [ ] Connect/read timeout hữu hạn.
+### Real HTTP Client
+- [ ] `WebServiceTemplate` uses a real HTTP sender, not bound to `MockWebServiceServer`.
+- [ ] Production adapter uses the tested template/config.
+- [ ] URL comes from the random port, not hardcoded.
+- [ ] `Content-Type`, SOAP version, `SOAPAction`, and path are correct.
+- [ ] Request/response QName, namespace, and validation are correct.
+- [ ] Connect/read timeouts are finite.
 
-### Response và side effects
-- [ ] Happy path response đúng contract.
-- [ ] SOAP Fault/business fault được xử lý đúng.
-- [ ] XSD-invalid request bị từ chối trước side effects.
-- [ ] Business-invalid được phân loại riêng.
-- [ ] Database/event state đúng số lần.
-- [ ] Timeout/retry có idempotency và duplicate protection.
+### Responses and Side Effects
+- [ ] Happy path response matches the contract.
+- [ ] SOAP Fault/business faults are handled properly.
+- [ ] XSD-invalid requests are rejected before side effects.
+- [ ] Business-invalid cases are classified separately.
+- [ ] Database/event state reflects the exact expected count.
+- [ ] Timeout/retry has idempotency and duplicate protection.
 
-### Security và vận hành
-- [ ] TLS/mTLS được test riêng nếu production yêu cầu.
-- [ ] WS-Security signing/encryption test bằng cấu hình thật.
-- [ ] Invalid security message không gọi protected business method.
-- [ ] XML parser hardening/XXE và size limits được test.
-- [ ] Không log credentials, tokens, private keys hoặc raw PII.
-- [ ] Test data, server lifecycle và DB cleanup được cô lập.
-- [ ] HTTP integration tests chạy trong CI với captures redacted.
+### Security and Operations
+- [ ] TLS/mTLS is tested separately if required by production.
+- [ ] WS-Security signing/encryption is tested with real configuration.
+- [ ] Invalid security messages do not invoke protected business methods.
+- [ ] XML parser hardening/XXE and size limits are tested.
+- [ ] No logging of credentials, tokens, private keys, or raw PII.
+- [ ] Test data, server lifecycle, and DB cleanup are isolated.
+- [ ] HTTP integration tests run in CI with redacted captures.
 
-**Ghi nhớ:** HTTP integration test của Spring Web Services phải khởi động server trong test lifecycle và gọi qua HTTP socket bằng WebServiceTemplate/message sender thật. Kiểm tra WSDL publication, servlet mapping, SOAP version, Content-Type, SOAPAction, QName, validation, Fault và business side effects. MockWebServiceServer vẫn hữu ích ở tầng client unit test, nhưng không thay thế việc chứng minh server và client trao đổi qua transport. TLS/mTLS, WS-Security, proxy và interoperability liên vendor cần được kiểm tra bằng cấu hình tương ứng, với test credentials và evidence có thể tái lập.
+**Remember:** A Spring Web Services HTTP integration test must start the server within the test lifecycle and call it over an HTTP socket using a real `WebServiceTemplate`/message sender. Verify WSDL publication, servlet mapping, SOAP version, `Content-Type`, `SOAPAction`, QName, validation, Faults, and business side effects. `MockWebServiceServer` remains useful at the client unit test layer, but it does not replace proving that the server and client communicate over the transport. TLS/mTLS, WS-Security, proxies, and cross-vendor interoperability must be tested with their corresponding configurations, using test credentials and reproducible evidence.

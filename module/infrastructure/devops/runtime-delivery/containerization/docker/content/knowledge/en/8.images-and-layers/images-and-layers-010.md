@@ -1,127 +1,127 @@
-# Phân biệt docker save/load với docker export/import
+# Distinguishing `docker save/load` from `docker export/import`
 
-Bạn cần chuyển một Docker image từ máy build sang máy chủ không có kết nối Internet. Đồng nghiệp đề xuất dùng `docker export` vì lệnh này cũng tạo ra tệp `.tar`. Sau khi đưa tệp sang máy khác và dùng `docker import`, image mới có thể chứa các tệp ứng dụng nhưng mất lệnh khởi động mặc định, cấu hình môi trường và lịch sử layer. Kết quả khác hẳn việc dùng `docker save` và `docker load`.
+You need to transfer a Docker image from a build machine to an air-gapped server without Internet access. A colleague suggests using `docker export` because it also creates a `.tar` file. After transferring the file to the other machine and running `docker import`, the new image may contain the application files yet lose its default startup command, environment settings, and layer history. The outcome is completely different from using `docker save` and `docker load`.
 
-Hai cặp lệnh đều có thể trao đổi dữ liệu qua tệp tar, nhưng **chúng xử lý hai đối tượng khác nhau**:
+Both command pairs exchange data via tar files, yet **they operate on two different objects**:
 
-- **`docker image save` / `docker image load`:** đóng gói và khôi phục **image**, gồm các lớp filesystem và metadata cần thiết để tái tạo image theo định dạng Docker archive.
-- **`docker container export` / `docker image import`:** xuất **góc nhìn filesystem của một container** rồi tạo **image mới từ một root filesystem đã được làm phẳng**. Quá trình này không tái tạo đầy đủ cấu trúc và cấu hình của image nguồn.
+- **`docker image save` / `docker image load`:** packages and restores **images**, including filesystem layers and metadata needed to reconstruct the image in Docker archive format.
+- **`docker container export` / `docker image import`:** exports **the filesystem view of a container** and creates a **new image from a flattened root filesystem**. This process does not fully recreate the structure and configuration of the source image.
 
-Sự khác biệt liên quan trực tiếp đến cách Docker lưu image/layer, build bằng Dockerfile/BuildKit, quản lý dữ liệu container, chuyển giao bản phát hành và kiểm chứng hiện vật trong chuỗi cung ứng phần mềm.
+This distinction connects directly to how Docker stores images/layers, builds with Dockerfile/BuildKit, manages container data, transfers releases, and verifies artifacts in the software supply chain.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng `save/load` khi cần sao lưu hoặc chuyển giao một hoặc nhiều image giữa các Docker daemon.
-2. Chọn `export/import` khi cần lấy trạng thái filesystem của một container làm đầu vào tạo image mới, đồng thời hiểu các giới hạn của phương pháp này.
-3. Phân biệt dữ liệu được giữ hoặc mất: **layer, history, tag, cấu hình `CMD`/`ENTRYPOINT`, biến môi trường, layer ghi của container, volume và log**.
-4. Thực hiện thí nghiệm tạo hai tệp tar và chứng minh chúng không thể thay thế chức năng cho nhau.
-5. Kiểm tra image sau khi nạp, xác định kiến trúc CPU/OS, quyền truy cập và những rủi ro trước khi triển khai.
+1. Choose `save/load` correctly when backing up or transferring one or more images between Docker daemons.
+2. Choose `export/import` when capturing a container's filesystem state as input to create a new image, while understanding the method's limitations.
+3. Distinguish preserved vs. lost data: **layers, history, tags, `CMD`/`ENTRYPOINT` config, environment variables, container writable layer, volumes, and logs**.
+4. Perform an experiment producing both tar files and prove they are not functionally interchangeable.
+5. Inspect an image after loading, verify CPU/OS architecture, permissions, and risks before deployment.
 
-## 1. Ôn lại ba đối tượng: image, container và root filesystem
+## 1. Reviewing Three Objects: Image, Container, and Root Filesystem
 
-Một **Docker image** chứa cấu hình chạy cùng tập các lớp filesystem chỉ đọc. Các lớp image có thể dùng chung giữa nhiều image và nhiều container. Image được nhận diện bằng ID/digest; tag là tên tham chiếu có thể được thay đổi.
+A **Docker image** contains runtime configuration alongside a set of read-only filesystem layers. Image layers can be shared across multiple images and containers. Images are identified by ID/digest; tags are mutable reference names.
 
-Khi tạo một **container**, Docker sử dụng image đó làm nền, thêm một **lớp ghi riêng** (*writable container layer*) và các cấu hình lúc tạo như network, mount, biến môi trường và lệnh chạy. Tiến trình trong container thường nhìn thấy một **root filesystem hợp nhất**: file ở image và thay đổi riêng của container xuất hiện dưới cùng cây thư mục.
+When creating a **container**, Docker uses that image as a base, adding a **writable container layer** and creation-time settings such as networks, mounts, environment variables, and run command. Processes inside the container typically see a **merged root filesystem**: image files and container-specific changes appear under the same directory tree.
 
 ```mermaid
 flowchart TB
-    D["Dockerfile + BuildKit"] --> I["Image: cấu hình + các layer chỉ đọc"]
+    D["Dockerfile + BuildKit"] --> I["Image: config + read-only layers"]
     I --> A["Container A: image + writable layer A"]
     I --> B["Container B: image + writable layer B"]
     I --> S["docker image save"]
     S --> T["Docker image archive (.tar)"]
     T --> L["docker image load"]
-    L --> IR["Image được khôi phục"]
+    L --> IR["Restored image"]
     A --> E["docker container export"]
     E --> F["Root filesystem archive (.tar)"]
     F --> M["docker image import"]
-    M --> NI["Image mới: filesystem làm phẳng"]
+    M --> NI["New image: flattened filesystem"]
 ```
 
-**Điểm mấu chốt:** `save` đi từ **image** sang **image archive**. `export` đi từ **container** sang **filesystem archive**. Hai tệp cùng có phần mở rộng `.tar` không có nghĩa nội dung và metadata bên trong giống nhau.
+**Key takeaway:** `save` goes from **image** to **image archive**. `export` goes from **container** to **filesystem archive**. Two files sharing the `.tar` extension do not have identical internal structure and metadata.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Tiêu chí | `docker save` → `docker load` | `docker export` → `docker import` |
+| Criterion | `docker save` → `docker load` | `docker export` → `docker import` |
 | --- | --- | --- |
-| Đối tượng đầu vào | Một hoặc nhiều **image** | Một **container** đã tồn tại |
-| Đầu ra trung gian | Docker image archive dạng tar | Tar của root filesystem mà container nhìn thấy |
-| Đầu ra sau khi nhập | Image được nạp lại cùng các layer và cấu hình image | **Image mới** từ trạng thái filesystem đã xuất |
-| Giữ cấu trúc layer gốc | **Có** | **Không**; dữ liệu được làm phẳng vào filesystem import |
-| Giữ metadata mặc định của image (`CMD`, `ENTRYPOINT`, `ENV`, `WORKDIR`, v.v.) | **Có** | **Không mặc định**; phải cấp lại metadata cần thiết bằng `--change` hoặc cách build khác |
-| Giữ tag có trong archive | **Có**, nếu archive chứa tag tương ứng | Chỉ có tag mới được đặt khi import; tag image nguồn không tự giữ |
-| Gồm thay đổi trong writable layer của container | **Không** | **Có**, trong filesystem được export, nếu không thuộc vùng mount bị loại trừ |
-| Gồm dữ liệu named volume hoặc bind mount | **Không** | **Không** |
-| Gồm lịch sử lệnh Dockerfile/layer của image gốc | Metadata/layer của image được giữ | Không khôi phục lịch sử build ban đầu |
-| Gồm port publish, network attachment, restart policy lúc chạy | **Không** | **Không** |
-| Gồm log, tiến trình đang chạy, bộ nhớ RAM | **Không** | **Không** |
-| Mục đích phù hợp | Chuyển image offline, lưu image, phát hành qua máy khác | Lấy snapshot filesystem để thí nghiệm, chuyển một rootfs thành image |
+| Input object | One or more **images** | One existing **container** |
+| Intermediate output | Docker image archive in tar format | Tar of the root filesystem seen by the container |
+| Output after import/load | Restored image with layers and image configuration | **New image** from the exported filesystem state |
+| Preserves original layer structure | **Yes** | **No**; data is flattened into the imported filesystem |
+| Preserves default image metadata (`CMD`, `ENTRYPOINT`, `ENV`, `WORKDIR`, etc.) | **Yes** | **Not by default**; required metadata must be re-supplied via `--change` or another build method |
+| Preserves tags in the archive | **Yes**, if the archive contains matching tags | Only gets the new tag specified at import; source image tags are not kept automatically |
+| Includes changes in container's writable layer | **No** | **Yes**, in the exported filesystem, unless inside excluded mounts |
+| Includes named volume or bind mount data | **No** | **No** |
+| Includes original image Dockerfile/layer history | Image metadata/layers are preserved | Does not restore original build history |
+| Includes runtime port publishing, network attachments, restart policies | **No** | **No** |
+| Includes logs, running processes, RAM state | **No** | **No** |
+| Appropriate purpose | Offline image transfer, saving images, distributing to other machines | Taking a filesystem snapshot for experiments, turning a rootfs into an image |
 
-Cả hai **không phải bản sao lưu đầy đủ** của một ứng dụng đang chạy cùng database, dữ liệu trong volume, secret, network và cấu hình Compose.
+Neither is a **complete backup** of a running application alongside its database, volume data, secrets, networks, and Compose configuration.
 
-## 3. `docker save`: xuất hiện vật image cùng layer và metadata
+## 3. `docker save`: Exporting Image Artifacts with Layers and Metadata
 
-Cú pháp chính:
+Primary syntax:
 
 ```bash
 docker image save [OPTIONS] IMAGE [IMAGE...]
 ```
 
-Ví dụ tải một image nhỏ rồi lưu thành tệp:
+Example pulling a small image and saving it to a file:
 
 ```bash
 docker pull alpine:3.21
 docker image save --output alpine-image.tar alpine:3.21
 ```
 
-Lệnh đầy đủ `docker image save` tương đương dạng quen thuộc `docker save`. Tùy chọn `-o` hoặc `--output` ghi archive ra tệp. Nếu không chỉ định đầu ra, Docker ghi dữ liệu tar vào **stdout**.
+The full command `docker image save` is equivalent to the familiar `docker save`. `-o` or `--output` writes the archive to a file. If no output is specified, Docker writes tar data to **stdout**.
 
-Archive được tạo chứa các thông tin cần thiết để Docker nạp lại image, gồm các layer của image, cấu hình image và các tag được đưa vào archive. Docker có thể giữ nhiều image/tag trong một tệp:
+The created archive contains the information Docker needs to reload the image, including image layers, image configuration, and tags included in the archive. Docker can store multiple images/tags in a single file:
 
 ```bash
 docker image save -o release-bundle.tar \
   team/api:1.0 team/worker:1.0
 ```
 
-Lệnh minh họa trên chỉ chạy được khi hai image/tag đã tồn tại trong Docker daemon hiện hành. Điều này hữu ích khi chuyển nhiều service sang một môi trường kín mạng.
+This illustrative command works only when both images/tags already exist in the active Docker daemon. This is useful when moving multiple services into a restricted network environment.
 
-### Những thứ `save` không lấy theo
+### What `save` Does Not Take Along
 
-`docker save` đọc **image**, nên nó không tự đóng gói:
+`docker save` reads **images**, so it does not package:
 
-- File bạn đã chỉnh sửa trong writable layer của một container đang chạy hoặc đã dừng.
-- Dữ liệu trong named volume, bind mount hoặc database ngoài container.
-- Container ID, runtime network, port mapping, restart policy, trạng thái tiến trình và Docker logs.
-- Nội dung build cache riêng chưa trở thành phần của image được lưu.
+- Files you edited in the writable layer of a running or stopped container.
+- Data in named volumes, bind mounts, or external databases.
+- Container IDs, runtime networks, port mappings, restart policies, process state, and Docker logs.
+- Separate build cache contents that have not become part of the saved image.
 
-Nếu ứng dụng được đóng gói bằng Dockerfile, việc sửa mã nguồn hoặc chạy lệnh `docker exec` để thay file trong một container **không cập nhật image**. Vì vậy lần `docker save` sau vẫn ghi nội dung image cũ cho tới khi bạn build một image mới hoặc tạo hiện vật mới theo quy trình khác.
+If an application is packaged via Dockerfile, modifying source files or running `docker exec` to change files inside a container **does not update the image**. Therefore, a subsequent `docker save` still writes the old image contents until you build a new image or produce a new artifact through another workflow.
 
-### Kiến trúc CPU và image đa nền tảng
+### CPU Architecture and Multi-Platform Images
 
-Một tag có thể trỏ đến image đa nền tảng, trong khi daemon local chỉ có biến thể đã tải về, tùy image store và cấu hình. `docker save` chỉ có thể lưu những biến thể nền tảng thực sự có sẵn trong kho image mà lệnh truy cập.
+A tag can point to a multi-platform image while the local daemon holds only the pulled variant, depending on image store and configuration. `docker save` can only save platform variants actually available in the image store accessed by the command.
 
-Các phiên bản Docker Engine mới hỗ trợ tùy chọn `--platform` cho `docker image save` và `docker image load` để chọn biến thể cụ thể; mức hỗ trợ phụ thuộc phiên bản Docker API và image store. Không giả định tar tạo trên laptop ARM64 đương nhiên có image chạy được trên server AMD64.
+Recent Docker Engine versions support the `--platform` option on `docker image save` and `docker image load` to select a specific variant; support depends on Docker API version and image store. Never assume a tar created on an ARM64 laptop automatically contains an image runnable on an AMD64 server.
 
-Kiểm tra nền tảng của image local:
+Check the platform of a local image:
 
 ```bash
 docker image inspect alpine:3.21 \
   --format '{{.Os}}/{{.Architecture}}'
 ```
 
-Khi dùng cơ chế build đa kiến trúc bằng Buildx, cần kiểm tra manifest/image thực sự được tạo và phân phối trước khi chọn chiến lược export offline.
+When using Buildx for multi-architecture builds, verify which manifests/images are actually produced and distributed before choosing an offline export strategy.
 
-## 4. `docker load`: nạp lại image archive
+## 4. `docker load`: Reloading an Image Archive
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker image load [OPTIONS]
 ```
 
-Nạp một tệp đã tạo bằng `save`:
+Load a file created by `save`:
 
 ```bash
 docker image load --input alpine-image.tar
@@ -129,60 +129,60 @@ docker image ls alpine
 docker image inspect alpine:3.21
 ```
 
-Dạng viết tắt:
+Short form:
 
 ```bash
 docker load -i alpine-image.tar
 ```
 
-Khi archive hợp lệ, Docker nạp các layer, cấu hình và tag nằm trong archive. Nếu image/layer đã tồn tại, Docker có thể dùng lại nội dung thay vì tạo một bản sao độc lập cho từng lần load.
+When the archive is valid, Docker loads the layers, configuration, and tags inside the archive. If an image/layer already exists, Docker can reuse existing content instead of creating an independent copy on every load.
 
-Việc `docker load` **không tạo ra một container đang chạy**: muốn chạy phải thực hiện `docker run` hoặc khai báo service bằng Compose. Tương tự, load không tự phục hồi volume, network hay biến môi trường được truyền khi tạo container trước đó.
+Running `docker load` **does not create a running container**: to run it, execute `docker run` or declare services with Compose. Likewise, `load` does not restore volumes, networks, or environment variables passed when previous containers were created.
 
-### Chuyển giao image sang máy không có Internet
+### Transferring Images to an Offline Machine
 
-Một quy trình đơn giản:
+A simple workflow:
 
-1. Trên máy có quyền truy cập registry, chọn **image/tag chính xác**, kéo về và kiểm tra nền tảng.
-2. Dùng `docker image save -o release.tar IMAGE`.
-3. Chuyển tệp qua kênh được phép, kiểm tra checksum và nguồn tạo tệp.
-4. Trên máy nhận, xác nhận Docker daemon đang dùng, sau đó `docker image load -i release.tar`.
-5. Kiểm tra image sau khi load bằng `docker image inspect`, rồi tạo container với cấu hình chạy thích hợp.
+1. On a machine with registry access, select the **exact image/tag**, pull it, and verify its platform.
+2. Run `docker image save -o release.tar IMAGE`.
+3. Transfer the file via an authorized channel, verifying checksum and file origin.
+4. On the receiving machine, confirm the active Docker daemon, then run `docker image load -i release.tar`.
+5. Inspect the image after loading with `docker image inspect`, then create containers with appropriate runtime configuration.
 
-Có thể tính checksum của tệp bằng công cụ sẵn có trên hệ điều hành, ví dụ trong môi trường Bash/Linux:
+You can compute a file checksum using built-in OS tools, for example in Bash/Linux:
 
 ```bash
 sha256sum release.tar
 ```
 
-Checksum ở đây xác minh **tệp tar nhận được có cùng byte với tệp đã gửi**, không tự chứng minh image không có mã độc hoặc nguồn build đáng tin cậy. Nên gắn archive với thông tin commit, image digest, kết quả kiểm thử và chính sách xác minh hiện vật.
+Here the checksum verifies that **the received tar file has the exact same bytes as the sent file**; it does not prove the image is free of malware or comes from a trusted build source. Pair the archive with commit info, image digest, test results, and artifact verification policies.
 
-> **Lưu ý tag/digest:** khi load, Docker có thể phục hồi image ID, layer và tag từ archive. Đừng mặc định metadata `RepoDigests` của registry luôn xuất hiện giống hệt trước khi save hoặc thay checksum tệp tar cho digest manifest của registry. Hai loại checksum mô tả những đối tượng khác nhau.
+> **Tag/digest note:** on load, Docker can restore image ID, layers, and tags from the archive. Do not assume registry `RepoDigests` metadata always appears identically as before saving, or confuse the tar file's checksum with the registry manifest digest. The two checksums describe different objects.
 
-### Nén tệp khi chuyển qua mạng
+### Compressing Files for Network Transfer
 
-Image archive có thể lớn. Với Bash/WSL và công cụ nén, bạn có thể dùng luồng nhị phân:
+Image archives can be large. In Bash/WSL with compression tools, you can use binary streams:
 
 ```bash
 docker image save alpine:3.21 | gzip > alpine-image.tar.gz
 gzip -dc alpine-image.tar.gz | docker image load
 ```
 
-Docker Engine hiện hành cũng có thể hỗ trợ đọc trực tiếp một số định dạng archive nén thông qua `docker image load -i`. Để tương thích với môi trường cũ, cách giải nén ra luồng tar như ví dụ giúp làm rõ định dạng được nạp.
+Modern Docker Engine versions can also read several compressed archive formats directly via `docker image load -i`. For compatibility with older environments, decompressing into a tar stream as shown clarifies the format being loaded.
 
-**Trên Windows PowerShell 5.1**, đường ống văn bản có thể không giữ nguyên luồng byte nhị phân; ưu tiên `docker image save -o file.tar` và `docker image load -i file.tar` hoặc dùng công cụ có khả năng bảo toàn binary stream. Không truyền tar nhị phân qua một pipeline vốn chuyển thành chuỗi văn bản.
+**On Windows PowerShell 5.1**, text pipelines may not preserve binary byte streams intact; prefer `docker image save -o file.tar` and `docker image load -i file.tar` or tools capable of preserving binary streams. Never pipe binary tar data through a pipeline that converts output into text strings.
 
-## 5. `docker export`: xuất filesystem của **container**
+## 5. `docker export`: Exporting a **Container's** Filesystem
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker container export [OPTIONS] CONTAINER
 ```
 
-Khác `save`, tham số bắt buộc là **tên hoặc ID container**. Container có thể đang chạy hoặc đã dừng; trong tình huống cần snapshot dữ liệu nhất quán, nên dừng hoặc đưa ứng dụng vào trạng thái phù hợp trước khi export.
+Unlike `save`, the required argument is a **container name or ID**. The container can be running or stopped; when needing a consistent data snapshot, stop or quiesce the application appropriately before exporting.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --name rootfs-demo alpine:3.21 \
@@ -191,50 +191,50 @@ docker run --name rootfs-demo alpine:3.21 \
 docker container export --output rootfs-demo.tar rootfs-demo
 ```
 
-Container `rootfs-demo` đã kết thúc sau khi ghi file. Tar xuất ra chứa filesystem mà container nhìn thấy, gồm file tạo ở lớp ghi `/opt/demo/note.txt` (nếu đường dẫn này không bị mount dữ liệu bên ngoài).
+Container `rootfs-demo` exited after writing the file. The exported tar contains the filesystem seen by the container, including `/opt/demo/note.txt` created in the writable layer (provided that path is not obscured by an external mount).
 
-Dạng viết tắt:
+Short form:
 
 ```bash
 docker export -o rootfs-demo.tar rootfs-demo
 ```
 
-### Vì sao `export` được gọi là làm phẳng filesystem?
+### Why Is `export` Called Flattening the Filesystem?
 
-Khi một file đến từ base image và một file khác đến từ writable layer, `docker export` biểu diễn chúng như **những file trong một cây thư mục thống nhất**. Nó không lưu lại mối quan hệ lower layer / upper layer, lịch sử lệnh Dockerfile hay metadata image theo định dạng `docker save`.
+When one file comes from the base image and another comes from the writable layer, `docker export` represents them as **files in a single unified directory tree**. It does not preserve lower-layer/upper-layer relationships, Dockerfile instruction history, or image metadata in `docker save` format.
 
-Giả sử image có file `/etc/app.conf` chứa `mode=default` và container sửa thành `mode=debug`. Archive rootfs sẽ mang góc nhìn cuối cùng `mode=debug` tại đường dẫn đó. Nó không cung cấp thông tin về lớp image gốc nào đã tạo `mode=default`.
+Suppose an image has `/etc/app.conf` containing `mode=default` and a container edits it to `mode=debug`. The rootfs archive carries only the final view `mode=debug` at that path. It provides no information about which underlying image layer created `mode=default`.
 
-Tương tự, nếu container đã xóa một file từ image, archive rootfs thường không chứa file đã bị ẩn trong góc nhìn cuối. Điều này khác `docker save`: image archive vẫn có các layer gốc, kể cả nội dung từng xuất hiện ở layer trước rồi bị xóa ở layer sau.
+Similarly, if a container deleted a file from the image, the rootfs archive normally excludes the file hidden in the final view. This differs from `docker save`: an image archive still keeps original layers, including content that appeared in an earlier layer and was deleted in a later layer.
 
-**Không dùng export/import như phương pháp tin cậy để “xóa sạch dấu vết secret”**. Root filesystem được xuất vẫn có thể chứa secret ở các file còn hiển thị; cấu hình và log của hệ thống build, backup, volume hoặc các hiện vật khác có thể có dữ liệu nhạy cảm. Cần kiểm soát secret ngay từ quy trình build và chạy.
+**Never use `export/import` as a trusted method to "scrub traces of secrets."** An exported root filesystem can still contain secrets in remaining visible files; configurations and logs of build systems, backups, volumes, or other artifacts can hold sensitive data. Control secrets from the build and runtime processes onward.
 
-### Export không lấy dữ liệu volume/bind mount
+### Export Does Not Include Volume / Bind Mount Data
 
-Đây là giới hạn rất dễ gây mất dữ liệu nếu hiểu sai. `docker export` **không xuất dữ liệu của các volume được gắn vào container**. Nếu có volume gắn đè lên một đường dẫn chứa file có sẵn ở image, export có thể lấy nội dung filesystem **bên dưới mount**, thay vì nội dung đang nằm trong volume.
+This is a major limitation that easily causes data loss if misunderstood. `docker export` **does not export data from volumes attached to the container**. If a volume is mounted over a path containing files in the image, export may capture the filesystem content **underneath the mount**, rather than the contents residing inside the volume.
 
-Ví dụ một database ghi vào `/var/lib/postgresql/data` thông qua named volume: việc export container database **không tạo bản backup database**. Dữ liệu cần được backup bằng cơ chế phù hợp với DB hoặc volume, bảo đảm nhất quán giao dịch và kiểm tra khôi phục.
+For example, if a database writes to `/var/lib/postgresql/data` via a named volume, exporting the database container **does not create a database backup**. Data must be backed up using DB- or volume-appropriate mechanisms ensuring transactional consistency and tested recovery.
 
-Các thông tin khác **không nằm trong rootfs tar** gồm:
+Other information **absent from a rootfs tar** includes:
 
-| Thông tin | Vì sao export không mang theo? |
+| Information | Why Export Does Not Carry It |
 | --- | --- |
-| `CMD`, `ENTRYPOINT`, `HEALTHCHECK`, `EXPOSE`, `WORKDIR` mặc định | Chúng là image/container configuration, không phải nội dung file gốc |
-| Env truyền ở lúc `docker run -e` | Biến môi trường của tiến trình không tự thành tệp trong rootfs |
-| Network, IP, port publish, DNS | Thuộc cấu hình runtime của container |
-| Named volume và bind mount | Nằm ngoài writable layer/rootfs được export |
-| Log Docker và trạng thái tiến trình | Không thuộc một snapshot filesystem |
-| History và các lớp image nguồn | Export làm phẳng góc nhìn filesystem |
+| Default `CMD`, `ENTRYPOINT`, `HEALTHCHECK`, `EXPOSE`, `WORKDIR` | They are image/container configuration, not raw file contents |
+| Env passed via `docker run -e` | Process environment variables do not automatically become files in rootfs |
+| Networks, IPs, published ports, DNS | Belong to container runtime configuration |
+| Named volumes and bind mounts | Reside outside the exported writable layer/rootfs |
+| Docker logs and process state | Not part of a filesystem snapshot |
+| Source image history and layers | Export flattens the filesystem view |
 
-## 6. `docker import`: tạo **image mới** từ root filesystem tar
+## 6. `docker import`: Creating a **New Image** from a Root Filesystem Tar
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker image import [OPTIONS] FILE|URL|- [REPOSITORY[:TAG]]
 ```
 
-Dùng kết quả export ở mục trên:
+Using the export output from the section above:
 
 ```bash
 docker image import rootfs-demo.tar rootfs-demo:imported
@@ -242,33 +242,33 @@ docker image ls rootfs-demo
 docker image history rootfs-demo:imported
 ```
 
-Docker đọc rootfs tar và tạo **image mới**, thường có cấu trúc filesystem làm phẳng so với các layer gốc. Vì archive không chứa cấu hình image Docker đầy đủ, các thiết lập chạy của image nguồn **không tự xuất hiện** trong image mới.
+Docker reads the rootfs tar and creates a **new image**, typically with a flattened filesystem structure compared to the original layers. Because the archive lacks full Docker image configuration, runtime settings from the source image **do not automatically appear** in the new image.
 
-Chạy bằng cách chỉ rõ lệnh:
+Run by specifying the command explicitly:
 
 ```bash
 docker run --rm rootfs-demo:imported \
   /bin/sh -c 'cat /opt/demo/note.txt'
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 saved-at-runtime
 ```
 
-Bây giờ thử xem lệnh chạy mặc định của image:
+Now inspect the image's default run command:
 
 ```bash
 docker image inspect rootfs-demo:imported \
   --format '{{json .Config.Cmd}}'
 ```
 
-Image import từ rootfs thuần thường không có `CMD` mặc định hữu ích. Nếu không chỉ định lệnh khi `docker run`, Docker có thể báo rằng không có command được cấu hình. **Có file thực thi trong filesystem không đồng nghĩa image đã biết phải chạy file đó bằng lệnh nào.**
+An image imported from a raw rootfs typically lacks a useful default `CMD`. If no command is specified on `docker run`, Docker may report that no command is configured. **Having executable files in the filesystem does not mean the image knows which command to run.**
 
-### Dùng `--change` để thêm lại cấu hình quan trọng
+### Using `--change` to Re-Add Key Configuration
 
-`docker image import --change` hỗ trợ một tập chỉ dẫn metadata tương thích với Dockerfile, chẳng hạn `CMD`, `ENTRYPOINT`, `ENV`, `WORKDIR`, `USER` và `EXPOSE`. Ví dụ tạo một image import có lệnh mặc định:
+`docker image import --change` supports a subset of Dockerfile-compatible metadata instructions, such as `CMD`, `ENTRYPOINT`, `ENV`, `WORKDIR`, `USER`, and `EXPOSE`. Example creating an imported image with a default command:
 
 ```bash
 docker image import \
@@ -279,33 +279,33 @@ docker run --rm rootfs-demo:with-cmd \
   /bin/sh -c 'cat /opt/demo/note.txt'
 ```
 
-Để kiểm chứng metadata vừa thêm:
+To verify the newly added metadata:
 
 ```bash
 docker image inspect rootfs-demo:with-cmd \
   --format '{{json .Config.Cmd}}'
 ```
 
-Trong Bash, dấu nháy đơn giữ nguyên chuỗi JSON của `CMD`; khi dùng PowerShell hoặc shell khác, cú pháp quote có thể khác. Không sao chép một tập `--change` dài chỉ để đoán lại cấu hình bị mất: với ứng dụng production, tái tạo từ **Dockerfile và quy trình build đáng tin cậy** thường dễ kiểm chứng hơn.
+In Bash, single quotes preserve the JSON string of `CMD` verbatim; in PowerShell or other shells, quoting rules may differ. Do not chain a long list of `--change` flags just to guess lost settings: for production applications, rebuilding from a **Dockerfile and trusted build process** is far easier to verify.
 
-### Import không tái tạo lịch sử build
+### Import Does Not Reconstruct Build History
 
-Dù đặt `--change`, image mới vẫn không khôi phục được chuỗi layer/historical command gốc từ `docker export`. Một file tar rootfs không chứa thông tin trước đó về:
+Even with `--change`, the new image still does not restore the original layer chain or command history from `docker export`. A rootfs tar file contains no prior information about:
 
-- Layer nào đến từ base image.
-- Bước `RUN`/`COPY` nào tạo ra từng file.
-- Các layer cũ có từng chứa file bị xóa hay không.
-- Cache build và provenance của lần build ban đầu.
+- Which layers came from the base image.
+- Which `RUN`/`COPY` step created each file.
+- Whether earlier layers ever held deleted files.
+- Build cache and provenance from the original build.
 
-Vì vậy `docker import` phù hợp với việc biến một cây rootfs thành image hoặc làm bài lab, nhưng không phải một cách giữ nguyên danh tính, history và chuỗi cung ứng của image đã kiểm thử.
+Thus `docker import` suits turning a rootfs tree into an image or running labs, but is not a way to preserve identity, history, and supply-chain provenance of a tested image.
 
-## 7. Thực hành đối chiếu hai tệp tar trên cùng môi trường
+## 7. Hands-On: Comparing Both Tar Files in the Same Environment
 
-Thí nghiệm dưới đây thực hiện trên Docker Engine hoặc Docker Desktop chạy Linux container, dùng image `alpine:3.21`. Các lệnh dùng cú pháp Bash/WSL. Nếu trên PowerShell, đặt các lệnh dài lên một dòng hoặc điều chỉnh ký tự xuống dòng.
+This experiment runs on Docker Engine or Docker Desktop using Linux containers and `alpine:3.21`. Commands use Bash/WSL syntax. In PowerShell, place long commands on one line or adjust line-continuation characters.
 
-**Lưu ý:** dùng những tên `rootfs-demo`, `rootfs-demo:imported` và `rootfs-demo:with-cmd` dành riêng cho bài lab. Nếu máy đã có tài nguyên trùng tên cần giữ, đổi tên trước khi thực hiện.
+**Note:** use `rootfs-demo`, `rootfs-demo:imported`, and `rootfs-demo:with-cmd` strictly for this lab. If your machine already has identically named resources to keep, rename them before proceeding.
 
-### Bước 1 – Lưu image gốc
+### Step 1 – Save the Original Image
 
 ```bash
 docker pull alpine:3.21
@@ -314,9 +314,9 @@ docker image inspect alpine:3.21 \
   --format 'image={{.Id}} cmd={{json .Config.Cmd}}'
 ```
 
-`alpine-save.tar` có thể dùng với `docker image load` trên một Docker daemon khác. Nó chứa image gốc, không chứa tệp ứng dụng bạn sắp tạo ở runtime.
+`alpine-save.tar` can be used with `docker image load` on another Docker daemon. It contains the original image, not the runtime file you are about to create.
 
-### Bước 2 – Tạo container và thay đổi filesystem
+### Step 2 – Create a Container and Modify the Filesystem
 
 ```bash
 docker run --name rootfs-demo alpine:3.21 \
@@ -326,9 +326,9 @@ docker diff rootfs-demo
 docker container export -o rootfs-demo.tar rootfs-demo
 ```
 
-`docker diff` cho biết những đường dẫn được thêm/sửa/xóa trong filesystem container so với image. `rootfs-demo.tar` là ảnh chụp logic của root filesystem hiện tại, không phải một Docker image archive.
+`docker diff` shows paths added/changed/deleted in the container filesystem relative to the image. `rootfs-demo.tar` is a logical snapshot of the current root filesystem, not a Docker image archive.
 
-### Bước 3 – Import rootfs thành image mới
+### Step 3 – Import the Rootfs into a New Image
 
 ```bash
 docker image import rootfs-demo.tar rootfs-demo:imported
@@ -340,9 +340,9 @@ docker run --rm rootfs-demo:imported \
   cat /opt/demo/note.txt
 ```
 
-Kết quả đọc file phải là `saved-at-runtime`: thay đổi ở lớp ghi đã đi vào filesystem được export rồi được import thành image mới.
+Reading the file must return `saved-at-runtime`: the change in the writable layer entered the exported filesystem and was then imported into the new image.
 
-### Bước 4 – Nạp lại image archive gốc
+### Step 4 – Reload the Original Image Archive
 
 ```bash
 docker image load -i alpine-save.tar
@@ -351,9 +351,9 @@ docker run --rm alpine:3.21 \
   sh -c 'if [ -e /opt/demo/note.txt ]; then echo found; else echo absent; fi'
 ```
 
-Kết quả dự kiến là `absent`. Bạn đang chạy từ image Alpine gốc, vốn không chứa thay đổi của container `rootfs-demo`. Vì `alpine:3.21` đã có trên daemon, việc load lại ở đây chủ yếu minh họa cú pháp; để kiểm chứng việc chuyển qua máy khác, dùng một Docker daemon/context khác có quyền nhận image.
+Expected output is `absent`. You are running from the original Alpine image, which does not contain changes from the `rootfs-demo` container. Since `alpine:3.21` already exists on the daemon, reloading here mainly illustrates syntax; to verify cross-machine transfer, use another authorized Docker daemon/context.
 
-### Bước 5 – So sánh cấu trúc image
+### Step 5 – Compare Image Structure
 
 ```bash
 docker image history alpine:3.21
@@ -366,124 +366,124 @@ docker image inspect rootfs-demo:imported \
   --format '{{json .RootFS.Layers}}'
 ```
 
-Image import là hiện vật mới được tạo từ rootfs làm phẳng. Đầu ra history/layers có thể khác nhau tùy Docker Engine, base image và cách quản lý image store. Điều cần chứng minh là **save/load giữ image**, còn **export/import tạo lại filesystem thành image khác**.
+The imported image is a new artifact created from a flattened rootfs. History/layer outputs can vary by Docker Engine, base image, and image store management. What must be demonstrated is that **`save/load` preserves the image**, while **`export/import` turns a filesystem into a different image**.
 
-### Bước 6 – Dọn tài nguyên của bài lab
+### Step 6 – Clean Up Lab Resources
 
-Sau khi chắc chắn không cần container thí nghiệm:
+Once certain you no longer need the experimental container:
 
 ```bash
 docker rm rootfs-demo
 ```
 
-Có thể xóa các image thử nghiệm do import:
+You can remove the imported test images:
 
 ```bash
 docker image rm rootfs-demo:imported rootfs-demo:with-cmd
 ```
 
-Nếu `rootfs-demo:with-cmd` chưa từng được tạo, bỏ tên đó khỏi lệnh. Tệp `alpine-save.tar` và `rootfs-demo.tar` nằm tại thư mục bạn chạy lệnh; chỉ xóa chúng khi không cần giữ kết quả. Không xóa image Alpine đang phục vụ các container hoặc dự án khác chỉ để hoàn thành bài thực hành.
+If `rootfs-demo:with-cmd` was never created, omit it from the command. `alpine-save.tar` and `rootfs-demo.tar` reside in the directory where you ran the commands; delete them only when you no longer need the results. Never remove the Alpine image serving other containers or projects just to finish this lab.
 
-## 8. Hai tệp đều là tar: vì sao không thể đổi lệnh cho nhau?
+## 8. Both Files Are Tars: Why Can't the Commands Be Swapped?
 
-Một tệp Docker image archive từ `docker save` có cấu trúc nhằm mô tả image, cấu hình và các layer. Một tệp rootfs tar từ `docker export` chỉ mô tả các file và thư mục của filesystem đã được làm phẳng.
+A Docker image archive from `docker save` is structured to describe images, configuration, and layers. A rootfs tar from `docker export` describes only files and directories of a flattened filesystem.
 
-Do đó:
+Consequently:
 
-- `docker image load -i rootfs-demo.tar` có thể lỗi vì không tìm được cấu trúc manifest/config mà Docker image loader mong đợi.
-- `docker image import alpine-save.tar image:wrong` có thể tạo image mà filesystem gốc lại chứa **các file metadata và archive layer** của định dạng Docker save, thay vì filesystem ứng dụng mà bạn muốn chạy. Đây là thao tác **sai ngữ nghĩa** dù import có thể nhận tệp tar.
-- `docker save rootfs-demo` là sai đối tượng nếu `rootfs-demo` chỉ là tên container; `save` cần một image. Tương tự, `docker export alpine:3.21` là sai nếu `alpine:3.21` chỉ là tên image.
+- `docker image load -i rootfs-demo.tar` can fail because it cannot find the manifest/config structure expected by the Docker image loader.
+- `docker image import alpine-save.tar image:wrong` can create an image whose root filesystem contains **Docker save metadata and layer archives** rather than the runnable application filesystem you want. This is **semantically wrong** even though `import` accepts a tar file.
+- `docker save rootfs-demo` targets the wrong object if `rootfs-demo` is only a container name; `save` expects an image. Similarly, `docker export alpine:3.21` is wrong if `alpine:3.21` is only an image name.
 
-Đừng chọn lệnh chỉ dựa vào đuôi `.tar`. Hãy luôn trả lời hai câu hỏi trước: **Đầu vào là image hay container? Đầu ra cần giữ nguyên image hay chỉ lấy root filesystem?**
+Never choose commands solely by the `.tar` extension. Always answer two questions first: **Is the input an image or a container? Should the output preserve the original image or just capture the root filesystem?**
 
-## 9. Tình huống lựa chọn trong phát triển và vận hành
+## 9. Selection Scenarios in Development and Operations
 
-| Nhu cầu | Cách phù hợp | Giải thích |
+| Need | Appropriate Approach | Explanation |
 | --- | --- | --- |
-| Chuyển image đã build/kiểm thử sang máy chủ offline | **`save/load`** | Giữ các layer và cấu hình image cần thiết để chạy lại |
-| Mang nhiều image của dự án qua môi trường lab kín mạng | **`save/load`** với nhiều image/tag | Có thể đóng gói nhiều hiện vật trong cùng archive |
-| Lấy file đã được tạo bên trong container để kiểm tra | `docker cp` hoặc mount phù hợp | Không nhất thiết export toàn bộ rootfs khi chỉ cần một file |
-| Đưa cả root filesystem hiện tại của container thành một image thí nghiệm | **`export/import`** | Chấp nhận mất layer history/metadata mặc định |
-| Chuyển dữ liệu PostgreSQL đang nằm trong named volume | **Backup/restore dữ liệu hoặc volume**, không dùng hai cặp lệnh này | Volume không nằm trong rootfs export hoặc image save |
-| Chuyển cấu hình Compose, network và secret runtime | Lưu manifest/cấu hình và quản lý secret theo quy trình riêng | Tar image/rootfs không phải snapshot môi trường triển khai |
-| Tạo image production có thể tái lập và audit | **Dockerfile + BuildKit + registry** (hoặc save/load nếu phải offline) | Quản lý đầu vào build, cache, provenance và kết quả kiểm thử |
-| Muốn lưu thay đổi đã làm thủ công trong container để điều tra | Cân nhắc `docker commit` hoặc export filesystem cho mục đích cụ thể | `commit` tạo image mới; volume vẫn phải xử lý riêng |
+| Move a built/tested image to an offline server | **`save/load`** | Preserves layers and image config needed to run again |
+| Bring multiple project images into an air-gapped lab | **`save/load`** with multiple images/tags | Can package multiple artifacts in one archive |
+| Grab a file generated inside a container for inspection | `docker cp` or an appropriate mount | No need to export the entire rootfs when only one file is needed |
+| Turn a container's current root filesystem into an experimental image | **`export/import`** | Accepts loss of layer history and default metadata |
+| Move PostgreSQL data residing in a named volume | **Data or volume backup/restore**, not either command pair | Volumes are absent from both rootfs export and image save |
+| Move Compose config, networks, and runtime secrets | Store manifests/configs and manage secrets via separate workflows | Image/rootfs tars are not deployment environment snapshots |
+| Build reproducible, auditable production images | **Dockerfile + BuildKit + registry** (or `save/load` if offline is mandatory) | Manages build inputs, cache, provenance, and test results |
+| Save manual changes made inside a container for investigation | Consider `docker commit` or filesystem export for specific cases | `commit` creates a new image; volumes still require separate handling |
 
-### `docker commit` khác gì `export/import`?
+### How Does `docker commit` Differ from `export/import`?
 
-`docker commit CONTAINER REPOSITORY:TAG` tạo image mới từ thay đổi của filesystem container và cấu hình liên quan theo khả năng của lệnh, thay vì yêu cầu xuất rootfs tar rồi import. Nó vẫn **không đưa dữ liệu trong mounted volume vào image**.
+`docker commit CONTAINER REPOSITORY:TAG` creates a new image from a container's filesystem changes and related configuration per command capabilities, without requiring exporting a rootfs tar and re-importing. It still **does not put mounted volume data into the image**.
 
-`docker commit` có thể hữu ích trong thí nghiệm hoặc chụp hiện trạng phục vụ điều tra. Với sản phẩm phát hành, quy trình build từ Dockerfile thường minh bạch, dễ kiểm soát nguồn gốc, dễ tái lập và kiểm thử hơn việc lưu các thao tác thủ công.
+`docker commit` can be useful in experiments or capturing current state for investigation. For production releases, a Dockerfile build workflow is generally more transparent, traceable, reproducible, and testable than saving manual edits.
 
-### Image không phải backup ứng dụng đang chạy
+### An Image Is Not a Backup of a Running Application
 
-Ngay cả khi dùng `save/load` đúng cách, để di chuyển một service stateful bạn còn phải chuẩn bị:
+Even when using `save/load` properly, migrating a stateful service still requires preparing:
 
-1. **Dữ liệu và tính nhất quán:** backup/restore database, volume, object storage và kiểm thử khôi phục.
-2. **Cấu hình runtime:** env, secret, port, network, healthcheck, CPU/memory limits.
-3. **Khả năng tương thích:** kiến trúc CPU, kernel, hệ điều hành, phụ thuộc ngoài và schema dữ liệu.
-4. **Danh tính hiện vật:** image digest, tag, manifest triển khai, quyền truy cập và xác minh nguồn.
+1. **Data and consistency:** database/volume/object-storage backups and tested restores.
+2. **Runtime configuration:** env, secrets, ports, networks, healthchecks, CPU/memory limits.
+3. **Compatibility:** CPU architecture, kernel, operating system, external dependencies, and data schemas.
+4. **Artifact identity:** image digest, tag, deployment manifest, access permissions, and source verification.
 
-Một tệp tar đầy đủ các layer của image vẫn không thể thay thế các bước vận hành đó.
+A tar file containing all image layers still cannot substitute for those operational steps.
 
-## 10. Bảo mật và tính toàn vẹn khi vận chuyển archive
+## 10. Security and Integrity When Transporting Archives
 
-Tar image và tar rootfs là dữ liệu có thể chứa mã thực thi, cấu hình và thông tin nhạy cảm. Một số nguyên tắc cần áp dụng khi dùng chúng ngoài môi trường thí nghiệm:
+Image tars and rootfs tars can carry executables, configurations, and sensitive data. Apply these principles outside lab environments:
 
-**Xác định nguồn gốc.** Lưu image digest, commit, thông tin build, kết quả kiểm thử và danh sách thành phần phần mềm (SBOM) nếu quy trình yêu cầu. `docker load` thành công chỉ có nghĩa Docker đọc được định dạng archive, không xác thực rằng nội dung có nguồn gốc đáng tin cậy.
+**Establish provenance.** Record image digest, commit, build details, test results, and Software Bill of Materials (SBOM) if required by policy. A successful `docker load` only means Docker could parse the archive format, not that its contents come from a trusted origin.
 
-**Kiểm tra file trước khi chuyển.** Sử dụng checksum và kênh truyền được kiểm soát để phát hiện tệp bị hỏng hoặc thay đổi. Nếu cần bảo đảm nguồn phát hành, áp dụng cơ chế chữ ký và xác minh hiện vật theo quy trình của tổ chức, không chỉ dựa vào tên tệp `release.tar`.
+**Verify files before transfer.** Use checksums and controlled transport channels to detect corrupted or tampered files. When publisher assurance is required, apply organizational artifact signing and verification mechanisms rather than relying merely on a filename like `release.tar`.
 
-**Nhớ các layer cũ có thể chứa secret.** Image được `save` mang theo cả layer của image. Nếu một secret từng được `COPY` ở layer trước rồi `RUN rm` ở layer sau, nó vẫn có thể bị khôi phục từ layer cũ. Cần loại secret khỏi build context và dùng BuildKit secret mount khi cần truy cập secret lúc build.
+**Remember old layers can contain secrets.** A `save`-d image carries all image layers. If a secret was `COPY`-ed in an earlier layer and `RUN rm`-ed in a later layer, it can still be recovered from the earlier layer. Exclude secrets from the build context and use BuildKit secret mounts when build-time secret access is needed.
 
-**Không tin cậy tar rootfs không rõ nguồn.** Một image từ `import` có thể chứa binary độc hại, file hệ thống bất thường hoặc tài khoản/cấu hình rủi ro. Kiểm tra nội dung và hạn chế quyền chạy. Không khởi chạy image lạ bằng quyền đặc biệt, mount Docker socket hoặc cấp secret thật khi chưa kiểm chứng.
+**Do not trust rootfs tars from unknown sources.** An `import`-ed image can contain malicious binaries, abnormal system files, or risky accounts/configs. Inspect contents and restrict runtime privileges. Never start unfamiliar images with elevated privileges, Docker socket mounts, or real secrets before verification.
 
-**Không coi flatten là chứng cứ của tính sạch.** `export/import` bỏ lịch sử layer nhưng cũng làm mất bối cảnh kiểm toán. Nó không chứng minh rằng filesystem mới không có lỗ hổng, không có secret hoặc được build bằng quy trình an toàn.
+**Do not treat flattening as proof of cleanliness.** `export/import` strips layer history, yet also erases audit context. It does not prove the new filesystem is vulnerability-free, secret-free, or built via a secure process.
 
-## 11. Lỗi thường gặp và hướng kiểm tra
+## 11. Common Errors and Troubleshooting Checks
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `docker save` báo không tìm thấy image | Đã truyền tên container hoặc image/tag không có trong daemon hiện hành | `docker image ls`, `docker context show`, xác nhận tag |
-| `docker export` báo không tìm thấy container | Đã truyền tên image hoặc container bị xóa | `docker ps -a`, xác nhận container ID |
-| `docker load` không đọc được tar | Tệp không phải Docker image archive, bị lỗi hoặc truyền sai đường dẫn | Kiểm tra nguồn tạo tar, checksum, định dạng nén |
-| Image sau `docker import` chạy lỗi “no command specified” | Rootfs tar không mang theo `CMD`/`ENTRYPOINT` | Chỉ rõ lệnh chạy, thêm `--change` hoặc build lại đúng Dockerfile |
-| Image import có file ứng dụng nhưng thiếu ENV/WORKDIR | Metadata image nguồn đã mất khi export | Bổ sung metadata cần thiết và kiểm chứng, ưu tiên Dockerfile |
-| Export container database nhưng mất dữ liệu | Dữ liệu nằm trong volume/bind mount | Backup/restore volume hoặc DB bằng công cụ phù hợp |
-| Nạp image trên máy đích nhưng chạy sai nền tảng | Archive không có biến thể OS/CPU phù hợp | Kiểm tra `.Os`/`.Architecture`; build/save đúng nền tảng |
-| `load` thành công nhưng Compose không chạy được | Thiếu runtime env, secret, network, volume hoặc sai tag | Kiểm tra Compose config và tài nguyên phụ thuộc |
-| Image lưu quá lớn | Archive giữ nhiều layer, gồm tệp dư đã xuất hiện ở layer trước | Tối ưu Dockerfile, multi-stage build, loại secret/tệp không cần |
-| `docker run` ra nội dung cũ dù đã chỉnh file trong container khác | `save` chỉ lấy image, không lấy writable layer của container | Build image mới hoặc dùng phương pháp chuyển dữ liệu đúng mục đích |
+| `docker save` reports image not found | Passed a container name or image/tag missing in active daemon | `docker image ls`, `docker context show`, confirm tag |
+| `docker export` reports container not found | Passed an image name or container was removed | `docker ps -a`, confirm container ID |
+| `docker load` cannot read tar | File is not a Docker image archive, corrupted, or wrong path | Check tar origin, checksum, compression format |
+| Imported image fails with "no command specified" | Rootfs tar does not carry `CMD`/`ENTRYPOINT` | Specify run command, add `--change`, or rebuild properly via Dockerfile |
+| Imported image has app files yet misses `ENV`/`WORKDIR` | Source image metadata was lost on export | Re-add needed metadata and verify, preferring Dockerfile |
+| Exported database container yet data is missing | Data lives in a volume/bind mount | Back up/restore volume or DB with proper tools |
+| Loaded image on target machine yet wrong platform | Archive lacks matching OS/CPU variant | Check `.Os`/`.Architecture`; build/save for the right platform |
+| `load` succeeds yet Compose fails to start | Missing runtime env, secrets, networks, volumes, or wrong tag | Check Compose config and dependent resources |
+| Saved image archive is huge | Archive preserves many layers, including redundant files from earlier layers | Optimize Dockerfile, multi-stage builds, remove secrets/unneeded files |
+| `docker run` shows old content despite editing files in another container | `save` only captures the image, not container writable layers | Build a new image or use the proper data transfer method |
 
-Trước khi thay đổi hoặc xóa bất kỳ image/container nào, xác định daemon đích bằng `docker context show`. Một Docker CLI có thể đang điều khiển Docker Engine từ xa hoặc môi trường Docker Desktop khác với dự kiến.
+Before modifying or deleting any image/container, verify the target daemon with `docker context show`. A Docker CLI session may be controlling a remote Docker Engine or a different Docker Desktop environment than expected.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 – Chuyển image offline.** Một nhóm đã kiểm thử `company/api:2.0` trên máy CI và muốn chuyển chính hiện vật đó sang server không truy cập registry. Bạn sẽ chọn cặp lệnh nào? Cần chuyển thêm những thông tin gì để vận hành chính xác?
+**Exercise 1 – Offline image transfer.** A team tested `company/api:2.0` on a CI machine and wants to move that exact artifact to a server without registry access. Which command pair would you pick? What else must be transferred to run it properly?
 
-**Bài 2 – File tạo khi chạy.** Một container được tạo từ `alpine:3.21`, sau đó có file `/opt/report.txt` được tạo bằng `docker exec`. Nếu dùng `docker save alpine:3.21` rồi `docker load` trên máy khác, file có xuất hiện không? Nếu dùng `docker export CONTAINER` rồi import thì sao?
+**Exercise 2 – Runtime-created file.** A container is created from `alpine:3.21`, and then `/opt/report.txt` is created using `docker exec`. If you run `docker save alpine:3.21` and `docker load` on another machine, will the file appear? What if you run `docker export CONTAINER` and then import?
 
-**Bài 3 – Metadata bị mất.** Image ban đầu có `ENTRYPOINT ["node", "server.js"]`, `WORKDIR /app`, `ENV NODE_ENV=production`. Sau export/import, image mới chứa `server.js` nhưng chạy không đúng. Hãy giải thích nguyên nhân và đề xuất cách khắc phục.
+**Exercise 3 – Lost metadata.** The original image has `ENTRYPOINT ["node", "server.js"]`, `WORKDIR /app`, `ENV NODE_ENV=production`. After export/import, the new image contains `server.js` yet fails to run properly. Explain the cause and propose a fix.
 
-**Bài 4 – Volume.** Container Postgres ghi dữ liệu vào named volume `pgdata`. Bạn tạo `postgres-rootfs.tar` bằng `docker export`. Nó có phải backup database đầy đủ không? Vì sao?
+**Exercise 4 – Volumes.** A Postgres container writes data to the named volume `pgdata`. You create `postgres-rootfs.tar` using `docker export`. Is this a complete database backup? Why or why not?
 
-**Bài 5 – Layer và bảo mật.** Dockerfile `COPY` một credential vào image rồi `RUN rm` ở bước tiếp theo. Giữa `save/load` và `export/import`, phương pháp nào giữ lịch sử layer của image nguồn? Có thể dựa vào flatten để tuyên bố image đã an toàn không?
+**Exercise 5 – Layers and security.** A Dockerfile `COPY`s a credential into an image and runs `RUN rm` in the next step. Between `save/load` and `export/import`, which method preserves the source image's layer history? Can flattening be used to declare the image safe?
 
-### Đáp án định hướng
+### Guided Answers
 
-1. **Bài 1:** Dùng `docker image save` trên CI và `docker image load` trên máy đích; kiểm tra nền tảng image, checksum, image digest, cấu hình runtime, secret, network, volume và quyền vận hành.
-2. **Bài 2:** `save/load` không lấy writable layer của container. `export/import` có thể mang file này vào rootfs image mới nếu nó không nằm trong một mount bị loại trừ.
-3. **Bài 3:** Export chỉ mang filesystem, không giữ metadata image theo định dạng archive; cấp lại cấu hình qua `--change` hoặc tạo image đúng bằng Dockerfile/BuildKit.
-4. **Bài 4:** Không. `docker export` loại trừ dữ liệu trong mounted volume; phải backup/restore bằng cơ chế dữ liệu phù hợp với PostgreSQL.
-5. **Bài 5:** `save/load` giữ các layer gốc. Flatten không bảo đảm loại bỏ mọi secret và làm mất thông tin provenance; phải ngăn secret đi vào image ngay từ build.
+1. **Exercise 1:** Use `docker image save` on CI and `docker image load` on the target machine; verify image platform, checksum, image digest, runtime configuration, secrets, networks, volumes, and operational permissions.
+2. **Exercise 2:** `save/load` does not capture a container's writable layer. `export/import` can carry this file into the new rootfs image if it is not inside an excluded mount.
+3. **Exercise 3:** Export carries only the filesystem and does not preserve image metadata in archive format; re-supply configuration via `--change` or build properly with Dockerfile/BuildKit.
+4. **Exercise 4:** No. `docker export` excludes data in mounted volumes; back up/restore using PostgreSQL-appropriate data mechanisms.
+5. **Exercise 5:** `save/load` preserves original layers. Flattening does not guarantee removing all secrets and strips provenance; prevent secrets from entering the image from build time onward.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`docker save/load` bảo toàn image; `docker export/import` làm phẳng root filesystem của một container rồi tạo image mới.** Hai định dạng tar được tạo ra phục vụ mục đích khác nhau và không nên hoán đổi.
+**`docker save/load` preserves images; `docker export/import` flattens a container's root filesystem into a new image.** The resulting tar formats serve different purposes and are not interchangeable.
 
-- Nếu mục tiêu là **đưa image đã build và kiểm thử sang nơi khác**, dùng `save/load` hoặc phân phối qua registry theo quy trình phát hành.
-- Nếu mục tiêu là **lấy trạng thái file hiện thấy trong một container**, có thể cân nhắc `export/import` sau khi hiểu các metadata/layer bị mất.
-- Với **dữ liệu bền vững**, thực hiện backup/restore volume hoặc database riêng.
-- Với **ứng dụng production**, quản lý Dockerfile/BuildKit, image digest, nền tảng, kiểm thử và nguồn gốc hiện vật thay vì phụ thuộc vào snapshot thủ công.
+- If the goal is **moving a built and tested image elsewhere**, use `save/load` or distribute via a registry under release procedures.
+- If the goal is **capturing the current file state seen inside a container**, consider `export/import` after accounting for lost metadata/layers.
+- For **persistent data**, perform separate volume or database backups/restores.
+- For **production applications**, manage Dockerfile/BuildKit, image digests, platforms, testing, and artifact provenance rather than relying on manual snapshots.
 
-Phân biệt đúng bốn lệnh này giúp tránh mất lệnh khởi động, sai phiên bản image, bỏ sót dữ liệu và làm suy giảm khả năng truy vết khi triển khai hoặc khôi phục hệ thống.
+Distinguishing these four commands clearly helps prevent missing startup commands, wrong image versions, overlooked data, and broken traceability during deployment or system recovery.

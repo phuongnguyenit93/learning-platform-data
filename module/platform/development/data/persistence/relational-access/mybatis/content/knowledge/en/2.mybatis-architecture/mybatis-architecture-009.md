@@ -1,68 +1,68 @@
-# StatementHandler, ParameterHandler và ResultSetHandler
+# StatementHandler, ParameterHandler, and ResultSetHandler
 
-## 1. Ba trách nhiệm ở ranh giới giữa MyBatis và JDBC
+## 1. Three Responsibilities at the Boundary Between MyBatis and JDBC
 
-Trong module **MYBATIS**, lập trình viên chủ động viết SQL, còn MyBatis tổ chức việc đưa tham số Java xuống JDBC và chuyển kết quả về đối tượng. Bài học thuộc chương **Kiến trúc**, tập trung vào ba thành phần trực tiếp tham gia quá trình đó:
+In the **MYBATIS** module, developers write SQL explicitly, while MyBatis organizes passing Java parameters down to JDBC and converting results back into objects. This lesson belongs to the **Architecture** chapter and focuses on the three components directly involved in that process:
 
-- **StatementHandler** chuẩn bị và điều phối thực thi JDBC statement.
-- **ParameterHandler** gán giá trị tham số vào statement phù hợp, thường là `PreparedStatement`.
-- **ResultSetHandler** xử lý kết quả JDBC và ánh xạ chúng theo cấu hình MyBatis.
+- **StatementHandler** prepares and coordinates execution of the JDBC statement.
+- **ParameterHandler** assigns parameter values to the appropriate statement, usually a `PreparedStatement`.
+- **ResultSetHandler** processes JDBC results and maps them according to MyBatis configuration.
 
-Ba handler này là các điểm mở rộng và cũng là các mốc hữu ích khi chẩn đoán lỗi. Hiểu chúng giúp phân biệt lỗi tạo SQL, lỗi bind tham số, lỗi thực thi ở cơ sở dữ liệu và lỗi ánh xạ kết quả.
+These three handlers are extension points as well as useful checkpoints during error diagnosis. Understanding them helps distinguish SQL generation errors, parameter binding errors, database execution errors, and result mapping errors.
 
-Chúng không thay thế `Mapper` hay `Executor`. Mapper cung cấp API Java cho ứng dụng; Executor điều phối thực thi, giao dịch, cache và các chiến lược như tái sử dụng statement hoặc batch. Các handler thực hiện những phần công việc cụ thể gần JDBC hơn.
+They do not replace `Mapper` or `Executor`. Mapper provides the Java API for the application; Executor coordinates execution, transactions, caching, and strategies such as statement reuse or batching. The handlers perform concrete parts of the work closer to JDBC.
 
-Sau bài học, bạn cần giải thích được một lời gọi Mapper đi qua ba trách nhiệm này như thế nào, chọn đúng nơi xử lý lỗi và nhận biết giới hạn khi đo hoặc can thiệp bằng interceptor.
+After this lesson, you should be able to explain how a Mapper call passes through these three responsibilities, choose the right place to handle errors, and recognize limits when measuring or intervening with interceptors.
 
-## 2. Bản đồ luồng thực thi thông thường
+## 2. Map of the Typical Execution Flow
 
-Sơ đồ dưới đây mô tả một truy vấn dùng `PreparedStatement` khi cần thực sự truy cập cơ sở dữ liệu:
+The diagram below depicts a query using `PreparedStatement` when actually accessing the database is required:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng / Mapper
+    participant A as Application / Mapper
     participant E as Executor
     participant S as StatementHandler
     participant P as ParameterHandler
     participant J as JDBC
     participant R as ResultSetHandler
 
-    A->>E: Yêu cầu thực thi mapped statement
-    E->>S: Chuẩn bị statement nếu cần
-    S->>J: Tạo PreparedStatement
+    A->>E: Request execution of mapped statement
+    E->>S: Prepare statement if needed
+    S->>J: Create PreparedStatement
     E->>S: parameterize(statement)
     S->>P: setParameters(preparedStatement)
-    P->>J: Gán giá trị theo vị trí
+    P->>J: Assign values by position
     E->>S: query(statement, resultHandler)
-    S->>J: Thực thi SQL
+    S->>J: Execute SQL
     S->>R: handleResultSets(statement)
-    R->>J: Đọc ResultSet
-    R-->>S: Danh sách kết quả đã ánh xạ
-    S-->>E: Kết quả
-    E-->>A: Giá trị cho lời gọi Mapper
+    R->>J: Read ResultSet
+    R-->>S: List of mapped results
+    S-->>E: Result
+    E-->>A: Value for Mapper call
 ```
 
-Sơ đồ là luồng điển hình, không phải cam kết rằng mọi lời gọi Mapper đều tạo statement mới hoặc luôn đi qua toàn bộ các mốc:
+The diagram shows a typical flow, not a promise that every Mapper call creates a new statement or always passes through all checkpoints:
 
-- Cache có thể cung cấp kết quả mà không chạy SQL.
-- Executor kiểu `REUSE` có thể dùng lại statement đã chuẩn bị.
-- Executor kiểu `BATCH` có thể tích lũy thao tác ghi và thực thi tại thời điểm flush.
-- Cursor đọc kết quả theo cách khác với việc tạo ngay một `List` đầy đủ.
-- Stored procedure có thể trả nhiều tập kết quả và tham số đầu ra.
+- Caching may supply results without running SQL.
+- A `REUSE` Executor may reuse an already-prepared statement.
+- A `BATCH` Executor may accumulate write operations and execute at flush time.
+- A Cursor reads results differently from immediately materializing a complete `List`.
+- A stored procedure can return multiple result sets and output parameters.
 
-Khi đọc log hoặc đếm số lần interceptor được gọi, phải đặt số liệu trong các điều kiện này.
+When reading logs or counting how many times an interceptor was called, interpret the numbers under these conditions.
 
-## 3. Các đối tượng đầu vào quan trọng
+## 3. Important Input Objects
 
-Trước khi xét từng handler, cần phân biệt ba loại thông tin:
+Before examining each handler, distinguish three kinds of information:
 
-| Đối tượng | Chứa hoặc mô tả điều gì? | Không nên hiểu thành |
+| Object | What Does It Hold or Describe? | Should Not Be Misunderstood As |
 | --- | --- | --- |
-| `MappedStatement` | Một thao tác đã đăng ký: SQL source, loại câu lệnh, ánh xạ tham số/kết quả và thiết lập liên quan | Một lần thực thi cụ thể với toàn bộ giá trị hiện tại |
-| `BoundSql` | SQL sau khi xử lý phần động cho lần gọi, danh sách parameter mapping và ngữ cảnh tham số liên quan | Chuỗi SQL đã nối trực tiếp tất cả giá trị người dùng |
-| `ParameterMapping` | Thông tin cho một vị trí tham số: property, kiểu, mode, TypeHandler và thiết lập liên quan | Bản thân giá trị thực tế cần gán |
+| `MappedStatement` | A registered operation: SQL source, statement type, parameter/result mappings, and related settings | One concrete execution with all current values |
+| `BoundSql` | SQL after dynamic processing for the call, parameter mapping list, and related parameter context | A SQL string with all user values directly concatenated |
+| `ParameterMapping` | Metadata for one parameter position: property, type, mode, TypeHandler, and related settings | The actual runtime value to bind |
 
-Ví dụ Mapper XML:
+Mapper XML example:
 
 ```xml
 <select id="findNames" resultType="string">
@@ -76,7 +76,7 @@ Ví dụ Mapper XML:
 </select>
 ```
 
-Nếu `minPrice` có giá trị, SQL JDBC điển hình có dạng:
+If `minPrice` has a value, the typical JDBC SQL looks like:
 
 ```sql
 SELECT name
@@ -86,100 +86,100 @@ WHERE category_id = ?
 ORDER BY id
 ```
 
-Hai parameter mapping tương ứng với `categoryId` và `minPrice`. Giá trị cụ thể được gán sau đó qua cơ chế bind của JDBC. Nếu `minPrice` là `null`, nhánh `<if>` không sinh ra và SQL chỉ còn một vị trí tham số.
+Two parameter mappings correspond to `categoryId` and `minPrice`. Concrete values are assigned afterward through JDBC's binding mechanism. If `minPrice` is `null`, the `<if>` branch is omitted and the SQL has only one parameter position.
 
-SQL động được giải quyết để có `BoundSql` trước bước bind; ParameterHandler không tự quyết định có thêm điều kiện giá hay không.
+Dynamic SQL is resolved to obtain `BoundSql` before the binding step; ParameterHandler does not decide whether to include the price condition.
 
-## 4. StatementHandler — chuẩn bị và điều phối statement
+## 4. StatementHandler — Preparing and Coordinating Statements
 
-### 4.1. Trách nhiệm chính
+### 4.1. Main Responsibilities
 
-`StatementHandler` là cầu nối giữa chiến lược của Executor và các thao tác JDBC trên statement. Các phương thức tiêu biểu gồm:
+`StatementHandler` is the bridge between the Executor's strategy and JDBC operations on statements. Representative methods include:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `prepare(Connection, Integer)` | Chuẩn bị statement trên connection, xét thông tin timeout giao dịch được truyền vào |
-| `parameterize(Statement)` | Thực hiện bước thiết lập tham số theo loại statement |
-| `query(Statement, ResultHandler)` | Thực thi truy vấn và xử lý kết quả theo luồng danh sách thông thường |
-| `update(Statement)` | Thực thi thao tác ghi và xử lý phần liên quan như số dòng tác động |
-| `batch(Statement)` | Đưa thao tác vào batch theo cơ chế của loại statement |
-| `queryCursor(Statement)` | Tạo kết quả truy vấn theo dạng Cursor |
-| `getBoundSql()` | Truy cập SQL cùng thông tin tham số đã được chuẩn bị cho lần gọi |
+| `prepare(Connection, Integer)` | Prepares the statement on the connection, considering the passed transaction timeout |
+| `parameterize(Statement)` | Executes the parameter-setting step per statement type |
+| `query(Statement, ResultHandler)` | Executes a query and processes results via the standard list flow |
+| `update(Statement)` | Executes a write operation and handles related aspects such as affected row count |
+| `batch(Statement)` | Adds the operation to a batch per the statement type's mechanism |
+| `queryCursor(Statement)` | Produces query results as a Cursor |
+| `getBoundSql()` | Accesses the SQL and parameter info prepared for the call |
 
-`StatementHandler` thường điều phối công việc của ParameterHandler và ResultSetHandler thay vì tự thực hiện toàn bộ chi tiết bind và ánh xạ.
+`StatementHandler` normally coordinates the work of ParameterHandler and ResultSetHandler rather than performing all binding and mapping details itself.
 
-### 4.2. Các biến thể theo loại statement
+### 4.2. Variants by Statement Type
 
-MyBatis có cơ chế điều phối theo `statementType`:
+MyBatis dispatches according to `statementType`:
 
-| `statementType` | Handler chuyên trách thường gặp | JDBC API tương ứng |
+| `statementType` | Typical Specialized Handler | Corresponding JDBC API |
 | --- | --- | --- |
 | `STATEMENT` | `SimpleStatementHandler` | `Statement` |
 | `PREPARED` | `PreparedStatementHandler` | `PreparedStatement` |
 | `CALLABLE` | `CallableStatementHandler` | `CallableStatement` |
 
-`RoutingStatementHandler` lựa chọn thành phần phù hợp. Với mapped statement thông thường, `PREPARED` là lựa chọn mặc định.
+`RoutingStatementHandler` selects the appropriate component. For ordinary mapped statements, `PREPARED` is the default choice.
 
-`STATEMENT` không có cơ chế bind vị trí giống `PreparedStatement`. Đổi sang `STATEMENT` rồi đưa dữ liệu người dùng vào SQL bằng `${...}` không phải cách sửa lỗi tham số; nó có thể tạo lỗ hổng SQL injection.
+`STATEMENT` lacks positional binding like `PreparedStatement`. Switching to `STATEMENT` and putting user data into SQL with `${...}` is not a way to fix parameter errors; it can introduce SQL injection vulnerabilities.
 
-### 4.3. Một số thiết lập được đưa xuống JDBC
+### 4.3. Settings Passed Down to JDBC
 
-Tùy loại statement và cấu hình, bước chuẩn bị có thể liên quan đến:
+Depending on statement type and configuration, the preparation step can involve:
 
-- SQL sẽ được gửi cho driver.
-- Timeout câu lệnh và giới hạn từ ngữ cảnh giao dịch.
-- Fetch size như một gợi ý/cấu hình cho driver.
-- Loại ResultSet.
-- Yêu cầu lấy khóa tự sinh trong một số thao tác ghi.
+- SQL to be sent to the driver.
+- Statement timeout and limits from transaction context.
+- Fetch size as a hint/setting for the driver.
+- ResultSet type.
+- Requesting auto-generated keys on certain write operations.
 
-Không nên suy ra chỉ từ việc đặt fetch size rằng mọi driver đều stream dữ liệu giống nhau. Hành vi thực tế còn phụ thuộc driver, chế độ kết nối và cơ sở dữ liệu.
+Do not conclude solely from setting a fetch size that every driver streams data identically. Actual behavior still depends on the driver, connection mode, and database.
 
-### 4.4. Ranh giới với Executor
+### 4.4. Boundary with Executor
 
-StatementHandler không quyết định một giao dịch nghiệp vụ bắt đầu hoặc kết thúc ở đâu. Nó cũng không tự thay Executor lựa chọn cache, phạm vi phiên hay việc commit từng lô.
+StatementHandler does not decide where a business transaction starts or ends. Nor does it replace Executor in choosing caching, session scope, or per-batch commits.
 
-Nếu hai Mapper mở hai phiên riêng rồi tự commit, can thiệp vào StatementHandler không khiến chúng trở thành một giao dịch nguyên tử. Vấn đề đó thuộc thiết kế phiên và giao dịch.
+If two Mappers open two separate sessions and commit independently, intervening in StatementHandler will not turn them into an atomic transaction. That issue belongs to session and transaction design.
 
-## 5. ParameterHandler — đưa giá trị Java vào vị trí JDBC
+## 5. ParameterHandler — Putting Java Values into JDBC Positions
 
-### 5.1. Hợp đồng cơ bản
+### 5.1. Basic Contract
 
-Hai phương thức cốt lõi của `ParameterHandler` là:
+The two core methods of `ParameterHandler` are:
 
 ```java
 Object getParameterObject();
 void setParameters(PreparedStatement statement) throws SQLException;
 ```
 
-Trong cơ chế mặc định, handler dùng thông tin từ mapped statement, đối tượng tham số và BoundSql để tìm giá trị tương ứng cho từng parameter mapping, sau đó giao việc chuyển kiểu cho TypeHandler phù hợp.
+In the default mechanism, the handler uses information from the mapped statement, parameter object, and BoundSql to locate the value for each parameter mapping, and then delegates type conversion to the appropriate TypeHandler.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-parameter mapping theo thứ tự
-    → tìm giá trị trong ngữ cảnh tham số
-    → xác định TypeHandler và thông tin JDBC liên quan
-    → setParameter(statement, vị trí, giá trị, jdbcType)
-    → JDBC nhận giá trị
+parameter mappings in order
+    → look up value in parameter context
+    → determine TypeHandler and related JDBC info
+    → setParameter(statement, position, value, jdbcType)
+    → JDBC receives value
 ```
 
-Vị trí tham số JDBC bắt đầu từ `1`. Thứ tự bind phải theo thứ tự placeholder trong SQL cuối cùng, không theo thứ tự các field trong lớp Java hoặc thứ tự duyệt tùy ý của một `Map`.
+JDBC parameter positions start at `1`. Binding order must follow placeholder order in the final SQL, not field declaration order in a Java class or an arbitrary iteration order of a `Map`.
 
-### 5.2. Đối tượng tham số không luôn là một JavaBean
+### 5.2. The Parameter Object Is Not Always a JavaBean
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Cách khai báo Mapper | Ngữ cảnh mà MyBatis có thể dùng để tìm giá trị |
+| Mapper Declaration | Context MyBatis Can Use to Look Up Values |
 | --- | --- |
-| Một tham số đơn giản như `long` | Giá trị đơn được xử lý bằng TypeHandler phù hợp |
-| Một đối tượng yêu cầu | Các property của đối tượng, có thể gồm đường dẫn lồng nhau |
-| Nhiều tham số có `@Param` | Cấu trúc tham số chứa các tên đã khai báo |
-| Danh sách dùng trong `foreach` | Ngữ cảnh tập hợp và các tham số bổ sung được tạo khi xử lý SQL động |
-| Giá trị tạo bằng `<bind>` | Tham số bổ sung trong BoundSql |
+| A single simple parameter like `long` | Single value handled by an appropriate TypeHandler |
+| A request object | Properties of the object, potentially including nested paths |
+| Multiple parameters with `@Param` | Parameter structure containing the declared names |
+| Collection used in `foreach` | Collection context and additional parameters created during dynamic SQL processing |
+| Value created via `<bind>` | Additional parameter in BoundSql |
 
-Trong xử lý mặc định, các tham số bổ sung có vai trò quan trọng khi giải quyết những giá trị do SQL động tạo ra. Vì vậy, một interceptor chỉ nhìn vào các field của parameter object có thể không thấy đầy đủ giá trị thực sự cần bind.
+In default processing, additional parameters play an important role in resolving values created by dynamic SQL. Therefore, an interceptor inspecting only fields of the parameter object may not see all values that actually need binding.
 
-### 5.3. Ví dụ nhiều tham số có tên
+### 5.3. Example with Multiple Named Parameters
 
 ```java
 package example.mybatis;
@@ -195,55 +195,55 @@ public interface ProductNameMapper {
 }
 ```
 
-Mapper XML ở phần trước phải được đặt trong namespace `example.mybatis.ProductNameMapper` và đăng ký với MyBatis. Dùng `@Param` giúp tên tham số trong SQL tường minh, dễ đối chiếu khi chẩn đoán.
+The Mapper XML from earlier must be placed in namespace `example.mybatis.ProductNameMapper` and registered with MyBatis. Using `@Param` keeps parameter names explicit in SQL and easy to cross-check during diagnostics.
 
-Với `categoryId = 7` và `minPrice = 100000`, các bước bind về mặt ý nghĩa là:
+With `categoryId = 7` and `minPrice = 100000`, the binding steps semantically are:
 
 ```text
-vị trí 1 ← categoryId = 7
-vị trí 2 ← minPrice = BigDecimal("100000")
+position 1 ← categoryId = 7
+position 2 ← minPrice = BigDecimal("100000")
 ```
 
-Đây không phải việc tạo một chuỗi SQL mới chứa `7` và `100000`. Driver nhận SQL và giá trị tham số theo cơ chế của JDBC.
+This is not constructing a new SQL string containing `7` and `100000`. The driver receives the SQL and parameter values per the JDBC mechanism.
 
-### 5.4. Vai trò của TypeHandler
+### 5.4. Role of TypeHandler
 
-ParameterHandler tìm giá trị và tổ chức bind; TypeHandler phụ trách chuyển đổi cụ thể giữa Java và JDBC.
+ParameterHandler finds values and organizes binding; TypeHandler handles concrete conversion between Java and JDBC.
 
-Ví dụ:
+For example:
 
-- `BigDecimal` được đưa xuống kiểu số phù hợp.
-- Một enum nghiệp vụ được chuyển thành mã lưu trữ ổn định nếu dự án có handler tương ứng.
-- Giá trị thời gian được xử lý theo kiểu Java, kiểu JDBC và hợp đồng dữ liệu đã chọn.
+- `BigDecimal` is passed down to the appropriate numeric type.
+- A business enum is converted into a stable storage code if the project has a corresponding handler.
+- Temporal values are handled according to Java type, JDBC type, and the chosen data contract.
 
-Nếu enum phải lưu thành `N`, `P`, `C`, việc chuyển đổi này thường thuộc TypeHandler, không nên rải thành nhiều đoạn sửa chuỗi SQL trong StatementHandler.
+If an enum must be stored as `N`, `P`, `C`, this conversion normally belongs in a TypeHandler rather than scattering SQL string-rewriting snippets inside StatementHandler.
 
-### 5.5. Giá trị null và jdbcType
+### 5.5. Null Values and jdbcType
 
-Khi giá trị cần bind là `null`, JDBC vẫn có thể cần thông tin kiểu SQL. MyBatis có cấu hình và cơ chế chọn kiểu cho trường hợp này, nhưng mức độ chấp nhận của driver có thể khác nhau.
+When the value to bind is `null`, JDBC may still require SQL type information. MyBatis has configuration and selection mechanisms for this case, though driver tolerance can vary.
 
-Một khai báo tường minh khi cần:
+An explicit declaration when needed:
 
 ```xml
 #{description,jdbcType=VARCHAR}
 ```
 
-Chỉ rõ `jdbcType` phải phù hợp với cột và driver. Không thêm một kiểu bất kỳ chỉ để làm mất thông báo lỗi.
+Specifying `jdbcType` must match the column and driver. Do not add an arbitrary type just to make an error message disappear.
 
-### 5.6. Những việc ParameterHandler không làm
+### 5.6. Things ParameterHandler Does Not Do
 
-- Không kiểm tra toàn bộ quy tắc nghiệp vụ, chẳng hạn giá phải không âm.
-- Không quyết định nhánh `<if>` nào được sinh ra.
-- Không tự bảo vệ dữ liệu đã bị nối vào SQL bằng `${...}`.
-- Không tự thêm điều kiện tenant hoặc phân quyền nếu thiết kế truy vấn chưa có điều kiện đó.
+- Does not validate all business rules, such as ensuring prices are non-negative.
+- Does not decide which `<if>` branch is generated.
+- Does not protect data already interpolated into SQL via `${...}`.
+- Does not automatically inject tenant or authorization conditions if the query design omits them.
 
-Prepared statement bảo vệ phần giá trị được bind, không hợp thức hóa mọi cú pháp SQL do ứng dụng tự ghép.
+Prepared statements protect bound parameter values, not arbitrary SQL syntax concatenated by the application.
 
-## 6. ResultSetHandler — đọc kết quả và tạo đối tượng
+## 6. ResultSetHandler — Reading Results and Creating Objects
 
-### 6.1. Hợp đồng xử lý kết quả
+### 6.1. Result-Handling Contract
 
-Các phương thức tiêu biểu của `ResultSetHandler` gồm:
+Representative methods of `ResultSetHandler` include:
 
 ```java
 <E> List<E> handleResultSets(Statement statement) throws SQLException;
@@ -251,13 +251,13 @@ Các phương thức tiêu biểu của `ResultSetHandler` gồm:
 void handleOutputParameters(CallableStatement statement) throws SQLException;
 ```
 
-`Cursor` trong ví dụ thuộc `org.apache.ibatis.cursor`. Ba phương thức thể hiện rằng kết quả không chỉ có một danh sách đối tượng: còn có đọc qua Cursor và tham số đầu ra của stored procedure.
+`Cursor` in the example belongs to `org.apache.ibatis.cursor`. The three methods reflect that results are not limited to a list of objects: there are also Cursor reads and stored procedure output parameters.
 
-Trong luồng danh sách thông thường, handler lấy ResultSet từ statement, đọc các dòng, chuyển kiểu và xây dựng kết quả theo cấu hình ánh xạ.
+In the ordinary list flow, the handler obtains the ResultSet from the statement, reads rows, converts types, and builds results according to the mapping configuration.
 
-### 6.2. Ánh xạ tường minh bằng resultMap
+### 6.2. Explicit Mapping with resultMap
 
-Giả sử lớp Java có cấu trúc sau:
+Suppose a Java class has the following structure:
 
 ```java
 package example.mybatis;
@@ -295,7 +295,7 @@ public class ProductView {
 }
 ```
 
-Một Mapper XML độc lập cho kiểu kết quả này:
+A standalone Mapper XML for this result type:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -320,7 +320,7 @@ Một Mapper XML độc lập cho kiểu kết quả này:
 </mapper>
 ```
 
-Interface tương ứng:
+Corresponding interface:
 
 ```java
 package example.mybatis;
@@ -334,117 +334,117 @@ public interface ProductViewMapper {
 }
 ```
 
-ResultSetHandler dùng result map để biết cột `unit_price` đi vào property `price`, đồng thời sử dụng cơ chế chuyển kiểu thích hợp để lấy dữ liệu JDBC về Java.
+ResultSetHandler uses the result map to know column `unit_price` goes into property `price`, while using the appropriate type-conversion mechanism to pull JDBC data into Java.
 
-### 6.3. resultType vẫn có ánh xạ
+### 6.3. resultType Still Performs Mapping
 
-Khi dùng `resultType`, MyBatis vẫn cần chuyển dữ liệu từ ResultSet về kiểu Java và có thể áp dụng auto-mapping theo cấu hình. Không viết `resultMap` tường minh không có nghĩa ResultSetHandler bị bỏ qua.
+When using `resultType`, MyBatis still has to convert data from the ResultSet into Java types and may apply auto-mapping per configuration. Not writing an explicit `resultMap` does not mean ResultSetHandler is skipped.
 
-Khi truy vấn JOIN, alias rõ ràng giúp tránh nhầm các cột cùng tên. Với một-một và một-nhiều, thông tin `association`, `collection`, khóa nhận diện và chiến lược tải có ảnh hưởng trực tiếp đến kết quả.
+In JOIN queries, clear aliases prevent confusing columns with the same name. With one-to-one and one-to-many relationships, `association`, `collection`, identity keys, and loading strategies directly impact the outcome.
 
-Một dòng SQL không luôn tương ứng với một đối tượng gốc: nhiều dòng sau JOIN có thể được ghép thành một đối tượng cha chứa collection con. Việc khai báo đúng các cột nhận diện giúp MyBatis nhận biết các đối tượng trong ánh xạ lồng nhau.
+One SQL row does not always correspond to one root object: multiple rows from a JOIN may be folded into one parent object containing a child collection. Declaring identity columns properly helps MyBatis recognize distinct objects in nested mappings.
 
-### 6.4. ResultSetHandler và ResultHandler khác nhau
+### 6.4. ResultSetHandler and ResultHandler Are Different
 
-Hai tên này dễ gây nhầm:
+These two names are easy to confuse:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ResultSetHandler` | Thành phần nội bộ tổ chức đọc và ánh xạ kết quả JDBC |
-| `ResultHandler` | Callback mà caller có thể cung cấp để nhận và xử lý từng kết quả theo API phù hợp |
+| `ResultSetHandler` | Internal component that organizes reading and mapping JDBC results |
+| `ResultHandler` | Callback a caller can provide to receive and process each result per the corresponding API |
 
-Có callback `ResultHandler` không làm biến mất trách nhiệm chuyển một dòng hoặc nhóm dòng JDBC thành kết quả Java. Với ánh xạ lồng nhau, cần hiểu các giới hạn của cách xử lý từng kết quả và thứ tự dữ liệu, thay vì giả định callback luôn nhận một đồ thị đối tượng hoàn chỉnh trong mọi cấu hình.
+Having a `ResultHandler` callback does not eliminate the responsibility of converting JDBC rows or row groups into Java results. With nested mappings, understand the limits of per-result handling and data ordering rather than assuming the callback always receives a complete object graph in every configuration.
 
-### 6.5. Cursor và vòng đời tài nguyên
+### 6.5. Cursor and Resource Lifecycle
 
-Với Cursor, kết quả được đọc dần. Chi phí ánh xạ và việc đọc dữ liệu không nhất thiết hoàn tất tại thời điểm phương thức tạo Cursor trả về.
+With a Cursor, results are read incrementally. Mapping cost and data reading do not necessarily finish when the method creating the Cursor returns.
 
-Vì vậy, một bộ đo chỉ bao quanh `handleResultSets(...)` không bao quát nhánh Cursor. Ngay cả đo `handleCursorResultSets(...)` cũng không đồng nghĩa đã đo toàn bộ quá trình duyệt Cursor.
+Therefore, an instrument wrapping only `handleResultSets(...)` misses the Cursor branch. Even measuring `handleCursorResultSets(...)` does not mean measuring the entire Cursor iteration process.
 
-Caller cần giữ đúng phạm vi phiên và tài nguyên trong lúc tiêu thụ Cursor, rồi đóng tài nguyên theo API sử dụng. Trả Cursor ra khỏi một hàm đã đóng SqlSession có thể khiến caller không còn đọc được dữ liệu.
+The caller must keep the session and resources within a valid scope while consuming the Cursor, then close resources per the usage API. Returning a Cursor out of a function that already closed SqlSession can prevent the caller from reading data.
 
-## 7. Theo dõi một lần gọi từ đầu đến cuối
+## 7. Tracing One Call End to End
 
-Xét lời gọi:
+Consider the call:
 
 ```java
 List<ProductView> products = mapper.findByCategory(7L);
 ```
 
-Giả định đây là truy vấn thông thường, không được đáp ứng từ cache và không có plugin thay đổi luồng:
+Assuming this is an ordinary query, not served from cache and without plugins altering the flow:
 
-1. Mapper xác định mapped statement tương ứng với `findByCategory`.
-2. Executor nhận yêu cầu cùng parameter object.
-3. MyBatis lấy BoundSql, trong đó có SQL chứa `?` và thông tin mapping cho `categoryId`.
-4. StatementHandler được tạo theo loại statement; với `PREPARED`, nó chuẩn bị `PreparedStatement` khi cần.
-5. Bước `parameterize(...)` chuyển trách nhiệm bind cho ParameterHandler.
-6. ParameterHandler tìm giá trị `7`, chọn TypeHandler tương ứng và gán vào vị trí JDBC thứ nhất.
-7. StatementHandler thực thi truy vấn qua driver.
-8. ResultSetHandler đọc các dòng, lấy `product_id`, `product_name`, `unit_price` và tạo các `ProductView`.
-9. Kết quả quay về Executor rồi về lời gọi Mapper.
-10. Phiên và giao dịch kết thúc theo cách quản lý của ứng dụng hoặc framework tích hợp.
+1. Mapper determines the mapped statement matching `findByCategory`.
+2. Executor receives the request along with the parameter object.
+3. MyBatis obtains BoundSql, containing SQL with `?` and mapping info for `categoryId`.
+4. StatementHandler is created per statement type; for `PREPARED`, it prepares `PreparedStatement` when needed.
+5. `parameterize(...)` delegates binding to ParameterHandler.
+6. ParameterHandler looks up value `7`, picks the corresponding TypeHandler, and sets JDBC position 1.
+7. StatementHandler executes the query via the driver.
+8. ResultSetHandler reads rows, extracts `product_id`, `product_name`, `unit_price`, and creates `ProductView` instances.
+9. Results return to Executor and then to the Mapper call.
+10. The session and transaction conclude as managed by the application or integration framework.
 
-Nếu bước 6 lỗi vì tên tham số không đúng, sửa SQL chạy chậm không giải quyết vấn đề. Nếu bước 8 lỗi do alias hoặc kiểu Java, việc đổi kích thước connection pool cũng không xử lý được nguyên nhân.
+If step 6 fails because of a wrong parameter name, tuning slow SQL will not solve the problem. If step 8 fails due to an alias or Java type mismatch, changing the connection pool size will not fix the cause either.
 
-## 8. Những biến thể làm thay đổi luồng quan sát
+## 8. Variants That Alter the Observed Flow
 
-### 8.1. Cache hit
+### 8.1. Cache Hit
 
-Executor có thể lấy kết quả từ local cache hoặc cache cấp hai đủ điều kiện. Khi đó, không cần chạy lại toàn bộ đường prepare, bind, execute và đọc ResultSet cho lần gọi đó.
+The Executor may retrieve results from an eligible local cache or second-level cache. In that case, there is no need to re-run the entire prepare, bind, execute, and ResultSet-reading path for that call.
 
-Do vậy, số lần gọi Mapper có thể lớn hơn số lần ParameterHandler được gọi. Đây chưa phải bằng chứng rằng interceptor bị hỏng.
+Consequently, Mapper call counts can exceed ParameterHandler call counts. This is not yet evidence that an interceptor is broken.
 
-Cache cũng có thể ảnh hưởng việc kiểm thử ánh xạ: gọi lại cùng truy vấn trong cùng phiên không luôn tạo một lần đọc ResultSet mới. Khi cần kiểm chứng SQL thực thi lại, phải kiểm soát phạm vi cache và phiên.
+Caching can also affect mapping tests: repeating the same query in the same session does not always create a new ResultSet read. When verifying re-executed SQL, control cache and session scopes.
 
-### 8.2. Executor REUSE
+### 8.2. REUSE Executor
 
-Một statement phù hợp có thể được dùng lại trong phạm vi executor. Giá trị tham số của lần gọi tiếp theo vẫn cần được thiết lập đúng, nhưng bước chuẩn bị statement mới có thể không lặp lại.
+An eligible statement can be reused within executor scope. Parameter values for the next call still must be set properly, yet the step of preparing a new statement may not repeat.
 
-Đếm `prepare(...)` vì vậy không đồng nghĩa đếm mọi lần thực thi SQL.
+Counting `prepare(...)` therefore does not equate to counting every SQL execution.
 
-### 8.3. Executor BATCH
+### 8.3. BATCH Executor
 
-Trong batch, handler có thể bind tham số rồi thêm thao tác vào batch. Việc gửi batch để thực thi và việc báo lỗi có thể diễn ra tại thời điểm flush hoặc commit, không ngay tại lần gọi Mapper ban đầu.
+In batching, handlers may bind parameters and append the operation to a batch. Sending the batch for execution and reporting errors may happen at flush or commit time, rather than on the initial Mapper call.
 
-Số dòng trả về ở thời điểm gọi Mapper trong chế độ batch không nên được diễn giải như kết quả update đồng bộ thông thường. Muốn biết kết quả thực thi, phải xét kết quả batch và hành vi driver.
+The row count returned at Mapper call time in batch mode must not be interpreted as a normal synchronous update result. To know execution outcomes, check batch results and driver behavior.
 
-Đo riêng thời gian bind hoặc thêm vào batch không đo được toàn bộ chi phí ghi dữ liệu xuống cơ sở dữ liệu.
+Measuring parameter binding or batch queuing alone does not measure the full cost of writing data to the database.
 
-### 8.4. Stored procedure
+### 8.4. Stored Procedures
 
-Với `CALLABLE`, có thể cần đăng ký tham số OUT/INOUT, đọc nhiều tập kết quả và lấy giá trị đầu ra sau thực thi. Trách nhiệm đăng ký, bind, thực thi và đọc đầu ra được phối hợp giữa các handler theo đường callable.
+With `CALLABLE`, registering OUT/INOUT parameters, reading multiple result sets, and retrieving output values after execution may be required. Registration, binding, execution, and output reading are coordinated across handlers along the callable path.
 
-Không thể suy luận toàn bộ hành vi stored procedure từ một sơ đồ chỉ có `PreparedStatement` và một ResultSet.
+You cannot deduce all stored procedure behavior from a diagram containing only `PreparedStatement` and a single ResultSet.
 
-### 8.5. Khóa tự sinh
+### 8.5. Auto-Generated Keys
 
-Khóa của thao tác INSERT có thể được lấy qua cơ chế generated keys hoặc một chiến lược lấy khóa riêng, chẳng hạn một truy vấn đi kèm. Việc gán khóa về đối tượng không nên được quy giản thành “mọi khóa đều do resultMap của truy vấn SELECT chính tạo ra”.
+Keys from an INSERT can be retrieved via JDBC generated keys or a separate key-retrieval strategy, such as an accompanying query. Assigning keys back onto objects should not be oversimplified as "every key is created by the main SELECT's resultMap."
 
-Khi đếm SQL hoặc đo thời gian, cần tính cả các thao tác lấy khóa theo cấu hình của statement.
+When counting SQL statements or measuring timing, account for key-retrieval operations configured on the statement.
 
-## 9. Chọn đúng điểm mở rộng
+## 9. Choosing the Right Extension Point
 
-Không phải mọi nhu cầu đều cần interceptor. Ưu tiên cơ chế có phạm vi rõ nhất:
+Not every need requires an interceptor. Prefer the mechanism with the clearest scope:
 
-| Nhu cầu | Điểm xử lý thường phù hợp |
+| Need | Usually Appropriate Handling Point |
 | --- | --- |
-| Viết điều kiện lọc hoặc JOIN | SQL trong Mapper |
-| Chọn nhánh điều kiện tùy đầu vào | SQL động |
-| Chuyển enum sang mã cơ sở dữ liệu | TypeHandler |
-| Ánh xạ cột và quan hệ | resultMap, alias và mô hình kết quả |
-| Xác định giao dịch nghiệp vụ | Service và cơ chế giao dịch |
-| Đo một giai đoạn gần JDBC | Interceptor tại phương thức handler phù hợp |
-| Theo dõi toàn bộ lời gọi, cache hoặc batch flush | Cần xem thêm lớp Executor và các điểm quan sát khác |
+| Writing filter conditions or JOINs | SQL in Mapper |
+| Choosing conditional branches based on input | Dynamic SQL |
+| Converting enums to database codes | TypeHandler |
+| Mapping columns and relationships | resultMap, aliases, and result models |
+| Defining business transactions | Services and transaction mechanisms |
+| Timing a stage close to JDBC | Interceptor at the appropriate handler method |
+| Tracking full calls, caching, or batch flushes | Also consider the Executor layer and other observation points |
 
-Ví dụ, nếu `unit_price` đang ánh xạ sai vào `price`, sửa result map hoặc kiểu dữ liệu là lựa chọn trực tiếp. Viết plugin sửa đối tượng sau mọi truy vấn làm phạm vi ảnh hưởng lớn hơn và che khuất hợp đồng dữ liệu.
+For instance, if `unit_price` maps incorrectly to `price`, fixing the result map or data type is the direct choice. Writing a plugin to patch objects after every query widens impact and obscures the data contract.
 
-## 10. Ví dụ interceptor đo ba giai đoạn
+## 10. Example Interceptor Timing Three Stages
 
-MyBatis cho phép interceptor tác động vào một số phương thức của các interface được hỗ trợ. Ví dụ sau chỉ đo:
+MyBatis allows interceptors to intercept certain methods of supported interfaces. The following example only measures:
 
-- Chuẩn bị statement.
-- Bind tham số.
-- Xử lý ResultSet theo luồng danh sách thông thường.
+- Statement preparation.
+- Parameter binding.
+- ResultSet handling in the standard list flow.
 
 ```java
 package example.mybatis;
@@ -504,12 +504,12 @@ public final class SqlStageTimingInterceptor implements Interceptor {
 
     @Override
     public void setProperties(Properties properties) {
-        // Ví dụ này không cần thuộc tính cấu hình riêng.
+        // This example needs no custom configuration properties.
     }
 }
 ```
 
-Có thể đăng ký trong phần `<plugins>` của cấu hình MyBatis, ở vị trí hợp lệ theo thứ tự phần tử cấu hình:
+It can be registered in the `<plugins>` section of MyBatis configuration, in a valid position according to configuration element order:
 
 ```xml
 <plugins>
@@ -517,122 +517,122 @@ Có thể đăng ký trong phần `<plugins>` của cấu hình MyBatis, ở v�
 </plugins>
 ```
 
-Trong Spring, dùng cơ chế đăng ký interceptor của cấu hình tích hợp đang áp dụng, tránh đăng ký trùng cùng plugin bằng nhiều đường. Logger cần bật mức phù hợp nếu muốn thấy bản ghi `FINE` của ví dụ.
+In Spring, use the active integration configuration's interceptor registration mechanism and avoid registering the same plugin twice through multiple paths. The Logger needs an appropriate level enabled to see the example's `FINE` records.
 
-### Những điều ví dụ cố ý thể hiện
+### What the Example Intentionally Demonstrates
 
-Biến `startedAt` là biến cục bộ theo lần gọi. Không đặt thời điểm bắt đầu của request vào field có thể bị nhiều luồng ghi đè.
+The `startedAt` variable is local per invocation. Do not place request start times into fields that multiple threads can overwrite.
 
-`invocation.proceed()` được gọi đúng một lần và kết quả được trả nguyên về caller. Plugin ghi thời gian trong `finally`, bao gồm trường hợp có lỗi, đồng thời không chủ động nuốt ngoại lệ.
+`invocation.proceed()` is called exactly once and its result is returned intact to the caller. The plugin records timing in `finally`, including error cases, without swallowing exceptions.
 
-Ví dụ không ghi giá trị tham số, mật khẩu hoặc toàn bộ dữ liệu khách hàng vào log. Đo thời gian không đòi hỏi phải phơi bày nội dung dữ liệu nghiệp vụ.
+The example does not log parameter values, passwords, or full customer payloads. Timing measurement does not require exposing business data contents.
 
-### Những điều số đo không chứng minh
+### What the Measurements Do Not Prove
 
-- `prepare` không phải tổng thời gian truy vấn.
-- `setParameters` không bao gồm toàn bộ thực thi SQL ở cơ sở dữ liệu.
-- `handleResultSets` có thể bao gồm chờ driver cung cấp thêm dòng, chuyển kiểu và tạo đối tượng; không phải chỉ chi phí gán field.
-- Luồng Cursor, tham số OUT và batch flush chưa được bao quát bởi ba chữ ký này.
-- Một lỗi trước khi tới điểm intercept sẽ không xuất hiện như một lần gọi của điểm đó.
+- `prepare` is not total query duration.
+- `setParameters` does not include full SQL execution on the database.
+- `handleResultSets` can include waiting for the driver to fetch more rows, type conversion, and object creation; it is not solely field-assignment cost.
+- Cursor flows, OUT parameters, and batch flushes are not covered by these three signatures.
+- An error occurring before reaching an interception point will not appear as an invocation of that point.
 
-Nếu đo thêm `StatementHandler.query(...)`, thời gian của nó thường bao gồm cả phần xử lý kết quả mà nó gọi bên trong. Không cộng cơ học thời gian `query` với thời gian `handleResultSets`, vì hai khoảng có thể lồng nhau.
+If also timing `StatementHandler.query(...)`, its duration typically includes result handling invoked inside it. Do not mechanically add `query` duration to `handleResultSets` duration, since the two intervals can overlap.
 
-## 11. Giới hạn khi can thiệp vào SQL và tham số
+## 11. Limits When Intervening in SQL and Parameters
 
-Sửa SQL trong interceptor là công việc có phạm vi ảnh hưởng lớn. Nếu thêm một placeholder `?` nhưng không bổ sung parameter mapping và giá trị tương ứng, bước bind có thể thất bại hoặc gán sai vị trí.
+Modifying SQL inside an interceptor has wide-reaching impact. If you add a `?` placeholder without adding the corresponding parameter mapping and value, the binding step may fail or bind into wrong positions.
 
-Tương tự, nếu một plugin thay đổi điều kiện SQL quá muộn so với thời điểm tạo cache key, có thể làm thông tin dùng để nhận diện truy vấn không còn khớp SQL thực tế. Tính đúng đắn phải được xem xét trên toàn đường Executor, cache, BoundSql và bind, không chỉ một chuỗi SQL.
+Similarly, if a plugin changes SQL conditions too late relative to when the cache key is built, the information used to identify the query may no longer match the actual SQL. Correctness must be evaluated across Executor, cache, BoundSql, and binding—not just a SQL string.
 
-Các nguyên tắc cần giữ:
+Principles to keep:
 
-1. Không dùng `String.replace` ngây thơ để chèn điều kiện vào mọi SQL; câu lệnh có thể chứa truy vấn con, alias, chuỗi literal hoặc cú pháp riêng của cơ sở dữ liệu.
-2. Không nối giá trị người dùng vào SQL để tránh phải cập nhật parameter mapping.
-3. Không tự thay đổi result map toàn cục trong lúc nhiều truy vấn đang chạy.
-4. Không thực thi thêm lệnh SQL từ interceptor mà chưa xem xét giao dịch, vòng lặp gọi plugin và chi phí phát sinh.
-5. Kiểm tra tương tác giữa các interceptor, đặc biệt khi một plugin thay SQL hoặc thay đối tượng trả về.
+1. Do not use naive `String.replace` to inject conditions into every SQL; statements can contain subqueries, aliases, string literals, or database-specific syntax.
+2. Do not concatenate user values into SQL to avoid updating parameter mappings.
+3. Do not mutate global result maps while multiple queries are running.
+4. Do not execute extra SQL commands from an interceptor without considering transactions, recursive plugin invocation, and added overhead.
+5. Check interactions among multiple interceptors, especially when one plugin alters SQL or return objects.
 
-Các handler được bọc bằng cơ chế plugin ở các điểm tạo và gọi phù hợp. Không giả định mọi lời gọi nội bộ hoặc tự gọi phương thức bên trong implementation đều đi qua proxy. Chữ ký intercept phải khớp interface và kiểu tham số, không chỉ khớp tên phương thức.
+Handlers are wrapped by the plugin mechanism at appropriate creation and invocation sites. Do not assume internal or self-invoked methods inside an implementation pass through the proxy. Intercept signatures must match the interface and parameter types, not just the method name.
 
-## 12. Chẩn đoán theo giai đoạn
+## 12. Diagnosing by Stage
 
-| Triệu chứng | Giai đoạn cần xem trước | Hướng kiểm tra |
+| Symptom | Stage to Check First | What to Inspect |
 | --- | --- | --- |
-| Không tìm thấy tên tham số | Chuẩn bị ngữ cảnh tham số hoặc bind | Tên `@Param`, đường dẫn property, tên trong XML |
-| Số lượng tham số không phù hợp | SQL cuối cùng và bind | SQL động, placeholder, parameter mapping, plugin sửa SQL |
-| Driver báo không chấp nhận kiểu hoặc null | Bind | TypeHandler, `jdbcType`, kiểu cột và driver |
-| SQL sai cú pháp | Chuẩn bị hoặc thực thi tùy driver | BoundSql cuối cùng, nhánh động, cú pháp cơ sở dữ liệu |
-| Truy vấn chạy nhưng field bị null | Ánh xạ kết quả | Alias, resultMap, property, auto-mapping, dữ liệu thực tế |
-| Đối tượng cha hoặc collection sai | Ánh xạ lồng nhau | Khóa nhận diện, JOIN, cột trùng tên, cấu hình association/collection |
-| Đọc rất chậm sau khi SQL bắt đầu trả dữ liệu | Đọc và ánh xạ | Số dòng, số cột, driver, nested query, chi phí tạo đối tượng |
-| Không thấy log bind ở lần gọi tiếp theo | Đường Executor/cache | Cache hit, nhánh thực thi hoặc điểm đăng ký plugin |
-| Lỗi ghi chỉ xuất hiện khi commit | Batch hoặc ranh giới giao dịch | Flush, kết quả batch, lỗi driver, ràng buộc cơ sở dữ liệu |
+| Parameter name not found | Parameter context prep or binding | `@Param` names, property paths, names in XML |
+| Parameter count mismatch | Final SQL and binding | Dynamic SQL, placeholders, parameter mappings, SQL-modifying plugins |
+| Driver rejects type or null | Binding | TypeHandler, `jdbcType`, column type, and driver |
+| SQL syntax error | Preparation or execution depending on driver | Final BoundSql, dynamic branches, database syntax |
+| Query runs but fields are null | Result mapping | Aliases, resultMap, properties, auto-mapping, actual data |
+| Wrong parent object or collection | Nested mapping | Identity keys, JOINs, duplicate column names, association/collection config |
+| Very slow reading after SQL starts returning data | Reading and mapping | Row count, column count, driver, nested queries, object creation cost |
+| No bind logs on subsequent call | Executor/cache path | Cache hit, execution branch, or plugin registration site |
+| Write error only appears on commit | Batch or transaction boundary | Flush, batch results, driver error, database constraints |
 
-Giai đoạn báo lỗi là điểm bắt đầu điều tra, không luôn là nơi gây lỗi ban đầu. Một SQL bị plugin sửa sai có thể chỉ lộ ra lúc bind; một result map kích hoạt nested query có thể khiến chậm xuất hiện trong quá trình ánh xạ.
+The stage where an error is reported is the starting point for investigation, not always the original root cause. SQL corrupted by a plugin may only surface at binding; a result map triggering nested queries may make slowness appear during mapping.
 
-## 13. Liên hệ với giao dịch và Spring Boot
+## 13. Relationship to Transactions and Spring Boot
 
-Trong Java thuần, các handler thực hiện công việc bên trong SqlSession đang dùng. Ứng dụng vẫn phải mở, đóng phiên và xác định commit/rollback phù hợp.
+In standalone Java, handlers do their work inside the active SqlSession. The application must still open and close the session and decide commit/rollback appropriately.
 
-Khi tích hợp Spring Boot thông qua MyBatis-Spring, phiên và giao dịch được phối hợp bởi cấu hình tích hợp. Các handler vẫn có vai trò thực thi và ánh xạ, nhưng service nên xác định ranh giới giao dịch bằng cơ chế Spring thay vì cố commit trong interceptor.
+When integrating Spring Boot via MyBatis-Spring, sessions and transactions are coordinated by the integration configuration. Handlers still perform execution and mapping, while services should establish transaction boundaries via Spring mechanisms instead of attempting to commit inside an interceptor.
 
-Một interceptor có thể được chia sẻ giữa nhiều phiên và nhiều request. Vì vậy:
+An interceptor can be shared across many sessions and many requests. Therefore:
 
-- Giữ cấu hình plugin ổn định sau khởi tạo.
-- Không lưu parameter object, statement hoặc ResultSet của request vào field dùng chung.
-- Không tự đóng statement hoặc ResultSet mà luồng MyBatis hiện tại còn cần sử dụng.
-- Nếu bổ sung ngữ cảnh truy vết, quản lý vòng đời ngữ cảnh theo cơ chế phù hợp của ứng dụng.
+- Keep plugin configuration stable after initialization.
+- Do not store a request's parameter object, statement, or ResultSet in shared fields.
+- Do not close statements or ResultSets that the active MyBatis flow still needs.
+- If attaching tracing context, manage context lifecycle via the application's appropriate mechanism.
 
-Factory, phiên và các handler nằm ở những phạm vi khác nhau. Biết các handler hoạt động gần JDBC không có nghĩa chúng là nơi phù hợp để đặt mọi quy tắc nghiệp vụ hay mọi xử lý giao dịch.
+Factories, sessions, and handlers live in different scopes. Knowing handlers operate close to JDBC does not mean they are the right place for business rules or transaction handling.
 
-## 14. Thực hành để nhận diện đúng trách nhiệm
+## 14. Practice to Recognize Responsibilities Accurately
 
-### Thực hành 1: SQL động làm thay đổi số tham số
+### Practice 1: Dynamic SQL Changes Parameter Count
 
-Gọi `findNames` hai lần trong điều kiện kiểm soát được cache:
+Call `findNames` twice under cache-controlled conditions:
 
-1. Có `categoryId`, không có `minPrice`.
-2. Có cả `categoryId` và `minPrice`.
+1. With `categoryId` and without `minPrice`.
+2. With both `categoryId` and `minPrice`.
 
-Đối chiếu SQL cuối cùng, số placeholder và thứ tự bind. Kết quả cần giải thích được là nhánh động làm thay đổi BoundSql trước khi ParameterHandler gán giá trị.
+Compare final SQL, placeholder counts, and binding order. The result should explain that dynamic branching modifies BoundSql before ParameterHandler assigns values.
 
-### Thực hành 2: tạo lỗi bind có chủ đích
+### Practice 2: Intentional Binding Error
 
-Trong dự án thử riêng, đổi tên tham số trong XML thành một tên không tồn tại. Quan sát lỗi rồi khôi phục tên đúng.
+In a separate test project, rename a parameter in XML to a non-existent name. Observe the error, then restore the correct name.
 
-Cần xác định lỗi thuộc hợp đồng tên tham số, không phải result map hoặc dữ liệu trả về. Không sửa bằng cách chuyển sang `${...}`.
+Identify that the error belongs to the parameter-name contract, not result maps or returned data. Do not fix it by switching to `${...}`.
 
-### Thực hành 3: tạo lỗi ánh xạ
+### Practice 3: Mapping Error
 
-Đổi alias của `unit_price` trong SELECT mà giữ result map cũ, rồi đọc lại dữ liệu bằng một lần truy cập cơ sở dữ liệu mới.
+Change the alias of `unit_price` in the SELECT while keeping the old result map, then re-read data using a fresh database access.
 
-Quan sát kết quả hoặc ngoại lệ theo cấu hình đang dùng. Sau đó sửa alias/result map và kiểm tra giá trị `price` cụ thể. Bài thực hành cần khẳng định dữ liệu đúng, không chỉ “truy vấn không lỗi”.
+Observe the result or exception under your active configuration. Then fix the alias/result map and check the concrete `price` value. The exercise should confirm the data is right, not just that "the query did not error."
 
-### Thực hành 4: so sánh các mốc thời gian
+### Practice 4: Comparing Timing Checkpoints
 
-Dùng tập dữ liệu đủ lớn để thấy khác biệt giữa prepare, bind và xử lý kết quả. Ghi rõ số dòng cùng điều kiện chạy.
+Use a dataset large enough to show differences among prepare, bind, and result processing. Record row counts and run conditions.
 
-Không cộng các khoảng thời gian lồng nhau và không lấy một lần chạy duy nhất để kết luận hiệu năng. Nếu so sánh cache hit với cache miss, ghi rõ hai đường thực thi có thể không đi qua cùng các handler.
+Do not add overlapping intervals together and do not rely on a single run for performance conclusions. If comparing a cache hit against a cache miss, note that the two paths may not go through the same handlers.
 
-### Thực hành 5: kiểm tra nhánh batch hoặc Cursor
+### Practice 5: Checking Batch or Cursor Branches
 
-Chọn một nhánh nâng cao:
+Pick an advanced branch:
 
-- Với batch, phân biệt thời điểm gọi Mapper, thêm batch, flush và commit.
-- Với Cursor, phân biệt thời điểm tạo Cursor và thời điểm duyệt hết kết quả trong phạm vi tài nguyên hợp lệ.
+- With batch, distinguish the moments of calling the Mapper, adding to batch, flushing, and committing.
+- With Cursor, distinguish the moment of creating the Cursor from iterating through all results within valid resource scope.
 
-Mục tiêu là chỉ ra vì sao sơ đồ truy vấn danh sách thông thường chưa đủ để giải thích mọi cách sử dụng MyBatis.
+The objective is to demonstrate why an ordinary list-query diagram is insufficient to explain every way MyBatis is used.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Ai quyết định nhánh `<if>` được sinh ra, và ParameterHandler nhận phần thông tin nào sau đó?
-2. Vì sao thứ tự property của JavaBean không quyết định thứ tự bind?
-3. Khi một TypeHandler chuyển enum thành mã dữ liệu, trách nhiệm đó khác StatementHandler như thế nào?
-4. Dùng `resultType` có bỏ qua ResultSetHandler không?
-5. Vì sao một lời gọi Mapper có thể không tạo ra sự kiện prepare hoặc bind?
-6. Tại sao số lần prepare không luôn bằng số lần thực thi SQL?
-7. Đo `handleResultSets` có đo được toàn bộ thời gian tiêu thụ Cursor không?
-8. Vì sao thêm `?` vào SQL trong plugin đòi hỏi xem xét cả parameter mapping và cache key?
-9. ResultHandler khác ResultSetHandler ở điểm nào?
-10. Vì sao commit giao dịch nghiệp vụ không nên được đặt vào một interceptor đo thời gian handler?
+1. Who decides whether an `<if>` branch is generated, and what information does ParameterHandler receive afterward?
+2. Why does JavaBean property order not determine binding order?
+3. When a TypeHandler converts an enum into a data code, how does that responsibility differ from StatementHandler?
+4. Does using `resultType` bypass ResultSetHandler?
+5. Why might a Mapper call not produce a prepare or bind event?
+6. Why does prepare count not always equal SQL execution count?
+7. Does timing `handleResultSets` measure the entire Cursor consumption duration?
+8. Why does adding a `?` to SQL inside a plugin require considering both parameter mappings and cache keys?
+9. How does ResultHandler differ from ResultSetHandler?
+10. Why should business transaction commits not be placed inside a handler-timing interceptor?
 
-Mô hình cần giữ là: Executor điều phối đường thực thi; StatementHandler chuẩn bị và thực thi statement; ParameterHandler đưa giá trị vào JDBC; ResultSetHandler đọc và ánh xạ đầu ra. Kết hợp mô hình này với phạm vi SqlSession và giao dịch giúp bạn kiểm thử, tối ưu và chẩn đoán MyBatis dựa trên đúng giai đoạn đang có vấn đề.
+The model to keep is: Executor coordinates the execution path; StatementHandler prepares and executes statements; ParameterHandler pushes values into JDBC; ResultSetHandler reads and maps output. Combining this model with SqlSession scope and transactions lets you test, tune, and diagnose MyBatis based on the exact stage having an issue.

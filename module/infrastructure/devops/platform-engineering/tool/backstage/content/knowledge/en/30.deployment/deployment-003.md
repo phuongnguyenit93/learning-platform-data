@@ -1,69 +1,69 @@
-# Cấp cấu hình production và bí mật lúc khởi động
+# Supplying Production Configuration and Secrets at Startup
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Một Backstage portal thường kết nối tới PostgreSQL, nhà cung cấp đăng nhập, GitHub/GitLab, hệ thống CI/CD, Kubernetes, cloud provider và kho tài liệu. Những thành phần này cần endpoint, client ID, token, mật khẩu, private key hoặc webhook secret. Khi triển khai production, các giá trị phải được cấp đúng môi trường, đúng thời điểm và đúng tiến trình có quyền sử dụng.
+A Backstage portal typically connects to PostgreSQL, login providers, GitHub/GitLab, CI/CD systems, Kubernetes, cloud providers, and documentation storage. These components require endpoints, client IDs, tokens, passwords, private keys, or webhook secrets. In production deployments, values must be supplied for the right environment, at the right time, and only to processes authorized to use them.
 
-Backstage dùng hệ thống cấu hình tĩnh dựa trên YAML. Cấu hình được ghép từ nhiều file, biến môi trường và dữ liệu được nạp từ file. Các package/plugin đóng góp schema; config loader đọc cấu hình khi ứng dụng khởi động và plugin lấy giá trị qua config service. Vì vậy, thiết kế cấu hình production cần quan tâm đến thứ tự ưu tiên, schema, visibility, nguồn secret, cách khởi động container và quy trình xoay vòng credential.
+Backstage uses a static YAML-based configuration system. Configuration is assembled from multiple files, environment variables, and file-loaded data. Packages and plugins contribute schemas; the config loader reads configuration at application startup, and plugins retrieve values via the config service. Therefore, production configuration design must account for precedence, schema, visibility, secret sources, container startup, and credential rotation procedures.
 
-Bài học thuộc chương **Triển khai** của module **DEVOPS_BACKSTAGE**. Module xây dựng Developer Portal với Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; các plugin CI/CD, SCM, authentication và TechDocs cần kết nối tới hệ thống thật khi portal chạy production. Sau bài này, bạn có thể:
+This lesson belongs to the **Deployment** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a Developer Portal combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; CI/CD, SCM, authentication, and TechDocs plugins need to connect to real systems when the portal runs in production. After this lesson, you can:
 
-- Phân biệt cấu hình dùng chung, cấu hình theo môi trường và secret runtime.
-- Tổ chức `app-config.yaml`, `app-config.production.yaml` và file local override.
-- Giải thích thứ tự nạp file với `BACKSTAGE_ENV` và `--config`.
-- Hiểu cách object, array, `null` và environment override được hợp nhất.
-- Sử dụng `${VAR}`, `$env`, `$file` và `$include` để nạp giá trị từ bên ngoài.
-- Dùng `APP_CONFIG_` để override một số config key khi cần.
-- Khai báo schema và visibility để secret không đi xuống frontend.
-- Cấp database password, OAuth client secret, SCM token và private key lúc khởi động.
-- Triển khai cấu hình bằng Kubernetes Secret, mounted file và external secret manager.
-- Tránh đưa secret vào Docker image, Git, build argument hoặc frontend bundle.
-- Kiểm tra biến bắt buộc và kết nối dependency trước khi nhận traffic.
-- Xoay vòng secret và khởi động lại workload an toàn.
-- Chẩn đoán lỗi thiếu biến môi trường, sai thứ tự config, secret file và quyền truy cập.
+- Distinguish shared configuration, environment-specific configuration, and runtime secrets.
+- Organize `app-config.yaml`, `app-config.production.yaml`, and local override files.
+- Explain file loading order with `BACKSTAGE_ENV` and `--config`.
+- Understand how objects, arrays, `null`, and environment overrides are merged.
+- Use `${VAR}`, `$env`, `$file`, and `$include` to load external values.
+- Use `APP_CONFIG_` to override specific config keys when needed.
+- Declare schemas and visibility so secrets never leak to the frontend.
+- Supply database passwords, OAuth client secrets, SCM tokens, and private keys at startup.
+- Deploy configuration using Kubernetes Secrets, mounted files, and external secret managers.
+- Avoid placing secrets into Docker images, Git, build arguments, or frontend bundles.
+- Validate required variables and dependency connectivity before accepting traffic.
+- Rotate secrets and restart workloads safely.
+- Diagnose missing environment variables, wrong config ordering, secret file issues, and permission errors.
 
-## 2. Mô hình cấu hình production
+## 2. Production configuration model
 
-### 2.1. Ba nhóm dữ liệu
+### 2.1. Three data groups
 
-Cấu hình production nên được chia thành ba nhóm:
+Production configuration should be divided into three groups:
 
-| Nhóm | Ví dụ | Nơi quản lý |
+| Group | Examples | Where managed |
 | --- | --- | --- |
-| Cấu hình chung, không bí mật | Tên portal, public URL, CORS origin, tên organization | `app-config.yaml` trong source control |
-| Cấu hình theo môi trường | Database host, callback URL, publisher bucket, endpoint production | `app-config.production.yaml` hoặc environment overlay |
-| Secret runtime | Database password, OAuth client secret, SCM token, private key | Secret manager, Kubernetes Secret, mounted secret file hoặc runtime environment |
+| Shared non-secret configuration | Portal title, public URL, CORS origin, organization name | `app-config.yaml` in source control |
+| Environment-specific configuration | Database host, callback URL, publisher bucket, production endpoints | `app-config.production.yaml` or environment overlays |
+| Runtime secrets | Database password, OAuth client secret, SCM token, private key | Secret manager, Kubernetes Secret, mounted secret file, or runtime environment |
 
-Các file YAML trong repository nên chứa những giá trị cần review và có thể chia sẻ giữa developer. Secret nên được lưu trong hệ thống quản lý bí mật và được inject vào process lúc triển khai.
+YAML files in the repository should hold reviewable values that can be shared among developers. Secrets should be stored in a secret management system and injected into the process at deployment time.
 
-Không xem file production config là secret store. `app-config.production.yaml` có thể được commit nếu chỉ chứa URL, tên môi trường và các giá trị không nhạy cảm. Nếu file có token hoặc private key, nó đã trở thành secret file và phải được quản lý theo chính sách secret của tổ chức.
+Do not treat production config files as secret stores. `app-config.production.yaml` can be committed if it only contains URLs, environment names, and non-sensitive values. If the file contains tokens or private keys, it becomes a secret file and must be governed under the organization's secret policy.
 
-### 2.2. Luồng cấp cấu hình và secret
+### 2.2. Configuration and secret delivery flow
 
 ```mermaid
 flowchart TD
-    A[Source control: config không bí mật] --> D[Container / Backstage process]
-    B[Secret manager hoặc platform secret store] --> C[Runtime inject env / mount file]
+    A[Source control: non-secret config] --> D[Container / Backstage process]
+    B[Secret manager or platform secret store] --> C[Runtime inject env / mount file]
     C --> D
     D --> E[Backstage config loader]
-    E --> F[Merge file và resolve env/file includes]
-    F --> G[Validate schema và required values]
-    G --> H[Khởi tạo database, auth và plugin]
-    H --> I[Readiness thành công]
-    I --> J[Nhận traffic]
+    E --> F[Merge files and resolve env/file includes]
+    F --> G[Validate schema and required values]
+    G --> H[Initialize database, auth, and plugins]
+    H --> I[Readiness succeeds]
+    I --> J[Accept traffic]
 ```
 
-Quy trình triển khai cần đảm bảo secret đã có mặt trước khi process khởi động. Config loader đọc các include và environment substitution lúc startup; thay đổi giá trị trong environment hoặc file sau đó không tự cập nhật config object đang chạy. Khi xoay vòng secret, cần có kế hoạch restart hoặc rollout workload để ứng dụng nạp giá trị mới.
+The deployment process must ensure secrets are present before the process starts. The config loader resolves includes and environment substitutions at startup; changing values in the environment or files afterward does not automatically update the running config object. When rotating secrets, plan a workload restart or rollout so the application loads the new values.
 
-### 2.3. Cấu hình không phải cơ chế phân quyền
+### 2.3. Configuration is not an access control mechanism
 
-Config visibility quyết định field nào được gửi tới frontend. Nó không thay thế IAM, Kubernetes RBAC, database grants hoặc quyền của GitHub App. Ví dụ, `integrations.github.token` cần được giữ ở backend; GitHub token cũng cần giới hạn organization/repository theo nhu cầu của plugin.
+Config visibility determines which fields are sent to the frontend. It does not replace IAM, Kubernetes RBAC, database grants, or GitHub App permissions. For example, `integrations.github.token` must stay on the backend; the GitHub token also needs to be scoped to the organizations/repositories required by the plugins.
 
-## 3. Tổ chức file cấu hình
+## 3. Organizing configuration files
 
-### 3.1. File nền tảng
+### 3.1. Base file
 
-`app-config.yaml` thường chứa các giá trị dùng chung giữa môi trường và không chứa secret:
+`app-config.yaml` usually holds values shared across environments without secrets:
 
 ```yaml
 app:
@@ -79,11 +79,11 @@ backend:
     port: 7007
 ```
 
-File này thường được commit cùng ứng dụng. Trong production, `app.baseUrl`, `backend.baseUrl`, CORS origin và database endpoint có thể được ghi đè bởi file production hoặc runtime environment.
+This file is typically committed alongside the application. In production, `app.baseUrl`, `backend.baseUrl`, CORS origins, and database endpoints can be overridden by the production file or runtime environment.
 
-### 3.2. File theo môi trường
+### 3.2. Environment-specific file
 
-Tạo `app-config.production.yaml` cho các giá trị chỉ đúng trong production:
+Create `app-config.production.yaml` for values valid only in production:
 
 ```yaml
 app:
@@ -106,50 +106,50 @@ backend:
     credentials: true
 ```
 
-Các giá trị trên là ví dụ cho một portal được public qua cùng một domain và reverse proxy. Nếu backend dùng subdomain hoặc path riêng, hãy đặt `app.baseUrl`, `backend.baseUrl`, CORS origin, auth callback URL và ingress route theo kiến trúc thật. Không dùng `localhost` cho public URL của production.
+These values illustrate a portal exposed through a single domain and reverse proxy. If the backend uses a separate subdomain or path, set `app.baseUrl`, `backend.baseUrl`, CORS origin, auth callback URL, and ingress routes according to the real architecture. Do not use `localhost` for production public URLs.
 
-### 3.3. File local override
+### 3.3. Local override file
 
-`app-config.local.yaml` thường được `.gitignore` trong app scaffold. File này phù hợp cho cấu hình developer local như endpoint mock hoặc secret dùng khi chạy máy cá nhân.
+`app-config.local.yaml` is typically listed in `.gitignore` in the app scaffold. This file is suited for local developer settings such as mock endpoints or credentials used on personal machines.
 
-Không copy file local vào Docker image production. Kiểm tra `.dockerignore` loại `*.local.yaml` và pipeline không upload file này như artifact. Không dùng file local để truyền secret giữa các môi trường hoặc chia sẻ credential qua chat/repository.
+Do not copy local files into production Docker images. Verify `.dockerignore` excludes `*.local.yaml` and that pipelines do not upload this file as an artifact. Do not use local files to pass secrets between environments or share credentials via chat/repositories.
 
-### 3.4. Chọn file bằng BACKSTAGE_ENV
+### 3.4. Selecting files with BACKSTAGE_ENV
 
-Có thể đặt `BACKSTAGE_ENV` để config loader tự chọn environment overlay. Ví dụ:
+You can set `BACKSTAGE_ENV` so the config loader automatically picks environment overlays. For example:
 
 ```bash
 BACKSTAGE_ENV=production
 ```
 
-Với cấu hình môi trường `production`, hệ thống nạp file nền tảng rồi file môi trường production; các file local override tương ứng có ưu tiên cao hơn nếu tồn tại. `BACKSTAGE_ENV` cũng nhận danh sách môi trường phân tách bằng dấu phẩy. Ví dụ `BACKSTAGE_ENV=e2e-test,production` ghép base, `app-config.e2e-test.yaml`, `app-config.production.yaml`, sau đó các file local tương ứng.
+With the `production` environment setting, the system loads the base file followed by the production environment file; corresponding local override files take higher precedence if present. `BACKSTAGE_ENV` also accepts a comma-separated list of environments. For instance, `BACKSTAGE_ENV=e2e-test,production` merges the base file, `app-config.e2e-test.yaml`, `app-config.production.yaml`, and then their respective local files.
 
-Không đặt một biến `BACKSTAGE_ENV` tùy ý mà không có file tương ứng và không kiểm tra kết quả merge. File môi trường không tồn tại thường được bỏ qua; file base `app-config.yaml` là file mặc định bắt buộc.
+Do not set an arbitrary `BACKSTAGE_ENV` without matching files and without verifying the merged result. Missing environment files are typically ignored; the base `app-config.yaml` file is mandatory by default.
 
-### 3.5. Chọn file bằng --config
+### 3.5. Selecting files with --config
 
-Có thể truyền trực tiếp file cấu hình khi khởi động backend:
+You can pass configuration files directly when starting the backend:
 
 ```bash
 node packages/backend --config app-config.yaml --config app-config.production.yaml
 ```
 
-Các file được nạp theo thứ tự truyền vào; file sau có ưu tiên cao hơn file trước. **Khi đã truyền một hoặc nhiều `--config`, các file mặc định không tự động được nạp.** Vì vậy, phải chỉ rõ cả file nền tảng nếu muốn dùng nó cùng file production.
+Files are loaded in the order passed; later files have higher precedence than earlier ones. **When one or more `--config` flags are passed, default files are no longer loaded automatically.** Therefore, you must explicitly specify the base file if you want to use it alongside the production file.
 
-Đường dẫn `--config` được phân giải theo working directory của process. Nếu backend chạy từ `packages/backend`, đường dẫn tới file ở root repository cần được tính tương ứng. Cần kiểm tra command thực tế trong Dockerfile, Helm chart hoặc process manager để tránh dùng nhầm working directory.
+`--config` paths are resolved relative to the process working directory. If the backend runs from `packages/backend`, paths to files at the repository root must be calculated accordingly. Check the actual command in the Dockerfile, Helm chart, or process manager to avoid using the wrong working directory.
 
-### 3.6. Quy tắc merge
+### 3.6. Merge rules
 
-Backstage merge nhiều nguồn cấu hình theo các quy tắc:
+Backstage merges multiple configuration sources using these rules:
 
-- Object được merge sâu theo từng key.
-- Primitive như string, number và boolean được thay thế hoàn toàn bởi giá trị có ưu tiên cao hơn.
-- Array được thay thế toàn bộ; không nối thêm phần tử giữa các file.
-- `null` biểu thị giá trị không có cấu hình và không làm fallback về giá trị thấp hơn.
-- Environment override `APP_CONFIG_` có ưu tiên cao hơn file.
-- Với các file truyền qua `--config`, file cuối có ưu tiên cao nhất.
+- Objects are deep-merged key by key.
+- Primitives such as strings, numbers, and booleans are completely replaced by higher-precedence values.
+- Arrays are replaced entirely; elements are not concatenated across files.
+- `null` represents an unset value and does not fall back to a lower-precedence value.
+- `APP_CONFIG_` environment overrides have higher precedence than files.
+- For files passed via `--config`, the last file has the highest precedence.
 
-Ví dụ file nền tảng:
+Example base file:
 
 ```yaml
 catalog:
@@ -162,7 +162,7 @@ catalog:
       target: https://github.com/example/platform/blob/main/catalog-info.yaml
 ```
 
-File production:
+Production file:
 
 ```yaml
 catalog:
@@ -173,13 +173,13 @@ catalog:
         - Template
 ```
 
-Sau merge, `catalog.rules` của production thay toàn bộ array ở file nền tảng. `catalog.locations` vẫn được giữ vì hai file merge sâu theo object và production không khai báo key này. Nếu muốn giữ phần tử cũ trong array, cần khai báo đầy đủ danh sách trong file có ưu tiên cao hơn.
+After merging, production's `catalog.rules` replaces the entire array in the base file. `catalog.locations` is preserved because the two files deep-merge at the object level and production does not declare that key. If you want to retain old array items, list the full set in the higher-precedence file.
 
-## 4. Nạp biến môi trường và file secret
+## 4. Loading environment variables and secret files
 
 ### 4.1. Environment variable substitution
 
-Cấu hình YAML hỗ trợ cú pháp `${VAR}`:
+YAML configuration supports `${VAR}` syntax:
 
 ```yaml
 backend:
@@ -191,20 +191,20 @@ backend:
       password: ${POSTGRES_PASSWORD}
 ```
 
-Biến môi trường phải tồn tại khi config được load. Nếu biến không có, giá trị cấu hình có thể trở thành `undefined`, và plugin sẽ thất bại khi đọc field bắt buộc. Không dùng substitution cho giá trị có thể để trống nếu plugin không hỗ trợ trường hợp đó.
+The environment variable must exist when the config is loaded. If missing, the config value can become `undefined`, and plugins will fail when reading required fields. Do not use substitution for potentially empty values unless the plugin supports that case.
 
-Có thể khai báo fallback cho giá trị không nhạy cảm:
+You can declare fallbacks for non-sensitive values:
 
 ```yaml
 app:
   baseUrl: https://${BACKSTAGE_HOST:-localhost:3000}
 ```
 
-Không đặt default password, token hoặc private key trong cấu hình. Default cho secret có thể khiến production vô tình chạy bằng credential yếu hoặc không đúng môi trường.
+Do not put default passwords, tokens, or private keys in configuration. Defaults for secrets can cause production to accidentally run with weak or wrong-environment credentials.
 
-### 4.2. Dùng $env để đọc biến môi trường
+### 4.2. Using $env to read environment variables
 
-Ngoài substitution, config loader hỗ trợ include `$env`:
+In addition to substitution, the config loader supports the `$env` include:
 
 ```yaml
 integrations:
@@ -214,11 +214,11 @@ integrations:
         $env: GITHUB_TOKEN
 ```
 
-`$env` đọc toàn bộ giá trị của biến môi trường thành string. Cách này hữu ích khi muốn biểu diễn rõ một field được lấy từ environment. Với cấu hình đơn giản, `${GITHUB_TOKEN}` cũng có thể được dùng.
+`$env` reads the full value of an environment variable as a string. This is useful when you want to explicitly show that a field comes from the environment. For simple configs, `${GITHUB_TOKEN}` can also be used.
 
-### 4.3. Dùng $file cho secret được mount
+### 4.3. Using $file for mounted secrets
 
-Nếu secret manager hoặc orchestrator mount private key thành file, có thể dùng `$file` để đọc nội dung file:
+If a secret manager or orchestrator mounts a private key as a file, you can use `$file` to read the file contents:
 
 ```yaml
 integrations:
@@ -233,13 +233,13 @@ integrations:
           webhookSecret: ${GITHUB_WEBHOOK_SECRET}
 ```
 
-`$file` đọc nội dung của file text thành string. Đường dẫn tương đối được phân giải theo file config nguồn; dùng đường dẫn tuyệt đối khi secret được mount tại một vị trí ổn định trong container.
+`$file` reads the contents of a text file as a string. Relative paths resolve against the source config file; use absolute paths when secrets are mounted at a stable location inside the container.
 
-Không copy private key vào source tree hoặc Docker build context. Cấp quyền đọc file chỉ cho user chạy Backstage, mount read-only và không ghi nội dung file vào log.
+Do not copy private keys into the source tree or Docker build context. Grant file read permissions only to the user running Backstage, mount read-only, and never write file contents to logs.
 
-### 4.4. Dùng $include cho file cấu hình tách riêng
+### 4.4. Using $include for separate config files
 
-`$include` nạp và parse file JSON/YAML rồi chèn dữ liệu tại vị trí khai báo:
+`$include` loads and parses a JSON/YAML file and inserts the data at the declared position:
 
 ```yaml
 integrations:
@@ -249,57 +249,57 @@ integrations:
         - $include: /var/run/backstage-secrets/github-app.yaml
 ```
 
-Cách này phù hợp khi secret manager cung cấp một file cấu hình có cấu trúc. File include có thể chứa nhiều giá trị nhạy cảm; quản lý toàn bộ file như secret và kiểm soát quyền đọc. Đường dẫn include phải tồn tại trong container tại thời điểm startup.
+This works well when a secret manager provides a structured configuration file. The included file may contain multiple sensitive values; govern the entire file as a secret and control read permissions. The include path must exist inside the container at startup.
 
-### 4.5. Chọn env hay file mount?
+### 4.5. Choosing between env and file mount
 
-| Cách cấp | Phù hợp với | Điểm cần kiểm soát |
+| Delivery method | Suited for | Points to control |
 | --- | --- | --- |
-| Environment variable | Token ngắn, password, client secret | Process environment, quyền đọc metadata/process và log |
-| Mounted secret file | Private key, certificate, cấu hình nhiều dòng | File permission, mount read-only, path và restart |
-| Secret manager SDK/agent | Credential cần rotation/lease hoặc audit tập trung | Identity workload, quyền secret, agent availability |
-| Runtime config service | Cấu hình cần quản lý tập trung | Authentication, integrity, availability và cache |
+| Environment variable | Short tokens, passwords, client secrets | Process environment, metadata/process read access, and logs |
+| Mounted secret file | Private keys, certificates, multi-line configs | File permissions, read-only mounts, paths, and restarts |
+| Secret manager SDK/agent | Credentials needing rotation/leases or central auditing | Workload identity, secret permissions, agent availability |
+| Runtime config service | Centrally managed configuration | Authentication, integrity, availability, and caching |
 
-Backstage config loader hỗ trợ environment và file includes. Nó không tự động biến mọi Vault/KMS/secret manager thành config provider; thường platform agent, CSI driver, external secrets controller hoặc entrypoint sẽ cấp giá trị vào environment/file trước khi Backstage khởi động.
+The Backstage config loader supports environment and file includes. It does not automatically turn every Vault/KMS/secret manager into a config provider; typically a platform agent, CSI driver, external secrets controller, or entrypoint supplies values into the environment/files before Backstage starts.
 
-## 5. Environment override bằng APP_CONFIG_
+## 5. Environment overrides via APP_CONFIG_
 
-### 5.1. Cú pháp override
+### 5.1. Override syntax
 
-Có thể override một config key bằng biến có prefix `APP_CONFIG_`. Phần sau prefix được chuyển thành config path, dấu gạch dưới được đổi thành dấu chấm.
+You can override a config key using variables prefixed with `APP_CONFIG_`. The part after the prefix is converted into a config path, with underscores converted to dots.
 
-Ví dụ:
+Example:
 
 ```bash
 APP_CONFIG_app_baseUrl=https://backstage.example.com
 APP_CONFIG_backend_listen_port=7007
 ```
 
-Giá trị environment được parse như JSON; nếu không parse được thì được hiểu là string. Vì vậy, khi muốn truyền string có nội dung giống boolean/number hoặc một JSON string, cần chú ý cách quote. Ví dụ string `"false"` phải được truyền dưới dạng JSON string có dấu nháy.
+Environment values are parsed as JSON; if unparseable as JSON, they are treated as strings. Therefore, when passing strings that look like booleans/numbers or a JSON string, pay attention to quoting. For instance, the string `"false"` must be passed as a quoted JSON string.
 
-### 5.2. Dùng APP_CONFIG_ có chọn lọc
+### 5.2. Selective use of APP_CONFIG_
 
-`APP_CONFIG_` có ưu tiên cao nhất và có thể override cả cấu hình frontend. Nên dùng nó cho một số giá trị runtime cần tái sử dụng cùng image giữa staging và production, không dùng để thay thế toàn bộ cấu hình YAML.
+`APP_CONFIG_` has the highest precedence and can override frontend configuration as well. Use it selectively for a few runtime values needed to reuse the same image between staging and production, not as a replacement for YAML configuration.
 
-Không truyền secret bằng một biến `APP_CONFIG_` nếu có thể dùng `$env`/`$file` và secret manager rõ ràng hơn. Nếu bắt buộc dùng, phải bảo đảm schema đánh dấu field là `backend` hoặc `secret`, không bị expose ở frontend và không bị in trong diagnostic output.
+Do not pass secrets via `APP_CONFIG_` variables if `$env`/`$file` and a secret manager are clearer. If forced to use it, ensure the schema marks the field as `backend` or `secret`, that it is not exposed on the frontend, and that it is not printed in diagnostic outputs.
 
-## 6. Schema và visibility của secret
+## 6. Schema and secret visibility
 
-### 6.1. Ba mức visibility
+### 6.1. Three visibility levels
 
-Config schema Backstage có các mức visibility:
+Backstage config schemas support these visibility levels:
 
-| Visibility | Có thể đọc ở đâu? | Ví dụ |
+| Visibility | Where readable? | Examples |
 | --- | --- | --- |
-| `frontend` | Frontend và backend | Portal title, public base URL |
-| `backend` | Chỉ backend; mặc định | Database host, provider endpoint |
-| `secret` | Chỉ backend, được xử lý thận trọng hơn trong một số ngữ cảnh | Token, password, private key |
+| `frontend` | Frontend and backend | Portal title, public base URL |
+| `backend` | Backend only; default | Database host, provider endpoint |
+| `secret` | Backend only, handled more carefully in certain contexts | Tokens, passwords, private keys |
 
-`secret` không phải secret manager và không tự mã hóa giá trị khi lưu. Nó đánh dấu dữ liệu nhạy cảm để không được đưa xuống frontend và có thể được loại khỏi một số log context.
+`secret` is not a secret manager and does not encrypt values at rest. It marks sensitive data so it is not sent to the frontend and can be omitted from certain log contexts.
 
-### 6.2. Khai báo Config interface
+### 6.2. Declaring a Config interface
 
-Ví dụ package nội bộ có namespace riêng để lưu cấu hình integration. Đây chỉ là ví dụ về visibility; với `integrations.github` của Backstage, hãy dùng schema do package `@backstage/integration` công bố và không khai báo lại namespace đó trong package khác:
+Example of an internal package with its own namespace for integration settings. This is only a visibility example; for Backstage's `integrations.github`, use the schema published by `@backstage/integration` and do not redeclare that namespace in another package:
 
 ```ts
 export interface Config {
@@ -321,13 +321,13 @@ export interface Config {
 }
 ```
 
-Với plugin bên thứ ba, dùng schema do package đó công bố và chỉ mở rộng nếu plugin cho phép. Không tạo schema trùng lặp hoặc xung đột với package sở hữu config key.
+For third-party plugins, use the schema published by that package and extend it only if the plugin allows it. Do not create duplicate or conflicting schemas with the package owning the config key.
 
-### 6.3. Đặt visibility ở đúng field
+### 6.3. Setting visibility on the right fields
 
-Chỉ đánh dấu leaf field chứa secret là `secret`. Không đánh dấu toàn bộ object chứa cả dữ liệu cần hiển thị ở frontend bằng `@deepVisibility frontend`.
+Mark only leaf fields containing secrets as `secret`. Do not mark an entire object containing data needed by the frontend with `@deepVisibility frontend`.
 
-Ví dụ:
+Example:
 
 ```ts
 export interface Config {
@@ -348,19 +348,19 @@ export interface Config {
 }
 ```
 
-`displayName` có thể được hiển thị trong UI; `token` chỉ được dùng ở backend. Kiểm tra schema bằng `config:check` và xem config frontend bằng `config:print --frontend` trong môi trường an toàn. Không dùng `--with-secrets` trong CI log.
+`displayName` can be displayed in the UI; `token` is used solely on the backend. Validate schemas with `config:check` and inspect frontend config with `config:print --frontend` in a safe environment. Never use `--with-secrets` in CI logs.
 
-### 6.4. Public entry point và cấu hình frontend
+### 6.4. Public entry point and frontend configuration
 
-Một số app có public entry point cho người dùng chưa đăng nhập. Nếu cần giới hạn cấu hình gửi cho public entry point, có thể cấu hình `app.publicConfig.allowedConfig` và `allowedExtensions` theo tài liệu Backstage. Cơ chế này lọc payload config được inject cho public entry point; các rule visibility vẫn áp dụng.
+Some apps have a public entry point for unauthenticated users. If you need to restrict config sent to the public entry point, you can configure `app.publicConfig.allowedConfig` and `allowedExtensions` per Backstage documentation. This filters the config payload injected for the public entry point; visibility rules still apply.
 
-Không coi allow-list public config là cách bảo vệ secret đã đánh dấu sai visibility. Cần khai báo schema đúng trước, sau đó mới giới hạn public entry point. Nếu frontend được build và serve riêng, cần xem lại cách frontend config được inject vì không còn dùng app backend để cấp runtime config như mô hình bundled frontend.
+Do not treat the public config allow-list as a defense for mislabeled secret visibility. Fix the schema declarations first, then restrict the public entry point. If the frontend is built and served separately, review how frontend config is injected because App Backend is no longer supplying runtime config as in the bundled frontend model.
 
-## 7. Cấu hình production cho PostgreSQL và integration
+## 7. Production configuration for PostgreSQL and integrations
 
-### 7.1. Ví dụ app-config.production.yaml
+### 7.1. Example app-config.production.yaml
 
-File production có thể chứa endpoint và tên database, trong khi password được đọc từ environment:
+The production file can contain endpoints and database names, while passwords are read from the environment:
 
 ```yaml
 app:
@@ -401,28 +401,28 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ```
 
-Resolver này cần User entity trong Catalog có annotation `github.com/user-id` tương ứng với GitHub user ID. Cấu hình client secret chỉ hoàn tất OAuth provider; nó không tự tạo danh tính người dùng trong Catalog.
+This resolver requires a `User` entity in the Catalog with a `github.com/user-id` annotation matching the GitHub user ID. Configuring the client secret only completes the OAuth provider setup; it does not automatically create user identities in the Catalog.
 
-Đây là ví dụ cấu hình, không phải config hoàn chỉnh cho mọi Backstage version. Cấu trúc auth provider, integration, database SSL và plugin-specific keys cần khớp schema của package thực tế. Với PostgreSQL production, dùng TLS theo chính sách database provider và giới hạn database user vào database/schema cần thiết.
+This is a configuration example, not a complete config for every Backstage version. Auth providers, integrations, database SSL, and plugin-specific keys must match the actual packages' schemas. For production PostgreSQL, enable TLS per your database provider's policy and scope the database user to required databases/schemas.
 
-### 7.2. Secret cần có trước startup
+### 7.2. Secrets needed before startup
 
-Trước khi process chạy, platform phải cấp tối thiểu các biến được cấu hình:
+Before the process starts, the platform must supply at minimum the configured variables:
 
 - `POSTGRES_HOST`
 - `POSTGRES_USER`
 - `POSTGRES_PASSWORD`
 - `GITHUB_TOKEN`
-- `GITHUB_AUTH_CLIENT_ID` nếu dùng GitHub sign-in
-- `GITHUB_AUTH_CLIENT_SECRET` nếu dùng GitHub sign-in
-- `GITHUB_APP_CLIENT_SECRET` và `GITHUB_WEBHOOK_SECRET` nếu dùng GitHub App integration
-- Client secret của auth provider đang sử dụng
+- `GITHUB_AUTH_CLIENT_ID` if using GitHub sign-in
+- `GITHUB_AUTH_CLIENT_SECRET` if using GitHub sign-in
+- `GITHUB_APP_CLIENT_SECRET` and `GITHUB_WEBHOOK_SECRET` if using GitHub App integration
+- Client secrets for any active auth providers
 
-Không cần mọi biến đều là secret. Host và port thường không nhạy cảm; password và token là secret. Đừng đặt một credential giả trong file production để làm cho app khởi động được.
+Not every variable needs to be a secret. Host and port are usually non-sensitive; passwords and tokens are secrets. Never put dummy credentials in production files just to make the app start.
 
-### 7.3. Kiểm tra schema và cấu hình trước deploy
+### 7.3. Validating schemas and configuration before deployment
 
-Trong CI, có thể kiểm tra cấu hình bằng placeholder environment variables:
+In CI, you can validate configuration using placeholder environment variables:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -430,29 +430,29 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-`--lax` cho phép các environment variable chưa được resolve trong CI, còn `--strict` vẫn kiểm tra cấu trúc theo schema. Bước này không chứng minh secret production đã được cấp hoặc có quyền đúng. Deployment cần kiểm tra riêng biến bắt buộc và kết nối tới dependency.
+`--lax` permits unresolved environment variables in CI, while `--strict` still validates structure against schemas. This step does not prove production secrets have been provisioned or have the right permissions. Deployments must separately verify required variables and connectivity to dependencies.
 
-Khi chạy kiểm tra ở môi trường có đầy đủ secrets, có thể chạy config check nghiêm ngặt mà không dùng `--lax`. Không in config đã resolve có secret vào CI artifact.
+When running checks in an environment with full secrets available, you can run strict config check without `--lax`. Do not print resolved configs containing secrets into CI artifacts.
 
-## 8. Cấp secret khi chạy Docker
+## 8. Supplying secrets when running Docker
 
-### 8.1. Không bake secret vào image
+### 8.1. Do not bake secrets into images
 
-Docker image cần chứa code, production dependencies và cấu hình không bí mật. Không đặt secret trong:
+Docker images should contain code, production dependencies, and non-secret configuration. Never place secrets in:
 
-- `ARG` hoặc `ENV` của Dockerfile.
-- `RUN echo ...` trong Docker build.
-- File `.env` hoặc `app-config.local.yaml` được COPY vào image.
-- Build log, build cache hoặc layer.
-- Static frontend bundle.
+- Dockerfile `ARG` or `ENV` instructions.
+- `RUN echo ...` commands during Docker build.
+- `.env` or `app-config.local.yaml` files copied into the image.
+- Build logs, build caches, or layers.
+- Static frontend bundles.
 
-Secret được cấp khi container chạy thông qua orchestrator, Docker secret hoặc secret file mount. Cùng một image có thể được dùng ở staging và production nếu runtime config và secret được inject theo môi trường.
+Secrets are supplied at container runtime through an orchestrator, Docker secrets, or secret file mounts. The same image can be used in staging and production when runtime config and secrets are injected per environment.
 
-### 8.2. Build và chạy image
+### 8.2. Building and running the image
 
-Backstage Dockerfile mặc định nằm ở `packages/backend/Dockerfile`, nhưng build context thường là root repository để truy cập `yarn.lock`, root `package.json`, `.yarn` và backend bundle.
+Backstage's default Dockerfile lives at `packages/backend/Dockerfile`, though the build context is usually the repository root to access `yarn.lock`, root `package.json`, `.yarn`, and the backend bundle.
 
-Ví dụ build:
+Build example:
 
 ```bash
 yarn install --immutable
@@ -464,11 +464,11 @@ docker image build . \
   --tag backstage:release
 ```
 
-Host build cần dùng cùng Node.js version với base image để tránh lỗi native dependency lúc runtime. Dockerfile mẫu chạy backend bằng user ít quyền `node`; không đổi sang root nếu không có yêu cầu cụ thể. `.dockerignore` nên loại `.git`, `node_modules`, `*.local.yaml` và các file secret local.
+The host build must match the base image's Node.js version to avoid native dependency errors at runtime. The sample Dockerfile runs the backend as the low-privilege `node` user; do not switch to root without a specific requirement. `.dockerignore` should exclude `.git`, `node_modules`, `*.local.yaml`, and local secret files.
 
-### 8.3. Chạy container với runtime environment
+### 8.3. Running containers with runtime environment
 
-Ví dụ chạy minh họa với các biến đã được cấp bởi runtime:
+Illustrative run command with variables provided by runtime:
 
 ```bash
 docker run --rm \
@@ -481,25 +481,25 @@ docker run --rm \
   backstage:release
 ```
 
-Đoạn lệnh giả định shell hiện tại đã nhận secret từ một secret manager an toàn. Không dùng giá trị thật trong command history, ticket hoặc tài liệu. Với Docker Compose/Swarm, ưu tiên secret mount thay vì đặt credential dạng literal trong file compose được commit.
+This snippet assumes the current shell received secrets from a secure secret manager. Do not use real values in command history, tickets, or documentation. With Docker Compose/Swarm, prefer secret mounts over literal credentials in committed compose files.
 
-### 8.4. Config files trong Docker image
+### 8.4. Config files inside the Docker image
 
-Dockerfile host-build của Backstage thường copy `app-config*.yaml` vào image và chạy backend với `app-config.yaml` cùng `app-config.production.yaml`. Điều đó cho phép đóng gói config không bí mật vào image.
+Backstage's host-build Dockerfile typically copies `app-config*.yaml` into the image and starts the backend with `app-config.yaml` and `app-config.production.yaml`. This allows packaging non-secret config into the image.
 
-Nếu command khởi động có `--config`, hãy truyền rõ cả file base và production. Nếu dùng `BACKSTAGE_ENV=production`, xác minh file `app-config.production.yaml` có trong image và runtime config loader đang dùng cơ chế environment-based config tương ứng.
+If the startup command includes `--config`, explicitly pass both the base and production files. If using `BACKSTAGE_ENV=production`, verify `app-config.production.yaml` exists in the image and the runtime config loader uses the corresponding environment-based config mechanism.
 
-## 9. Cấp secret lúc khởi động trên Kubernetes
+## 9. Supplying secrets at startup on Kubernetes
 
-### 9.1. Secret phải được tạo bởi kênh tin cậy
+### 9.1. Secrets must be created through trusted channels
 
-Kubernetes Secret có thể được tạo bởi pipeline bảo mật, External Secrets Operator, Secrets Store CSI Driver hoặc quy trình quản trị cluster. Manifest Deployment chỉ tham chiếu tên Secret; không chứa giá trị thật.
+Kubernetes Secrets can be created by secure pipelines, External Secrets Operator, Secrets Store CSI Driver, or cluster administration processes. Deployment manifests should only reference Secret names; never include real values.
 
-Dữ liệu `data` trong Kubernetes Secret được base64-encode, nhưng base64 không phải mã hóa. Cần bật encryption at rest cho cluster, giới hạn RBAC đọc Secret, hạn chế quyền list/watch, dùng namespace phù hợp và không commit manifest có giá trị secret dạng plaintext hoặc base64 vào Git.
+`data` entries in Kubernetes Secrets are base64-encoded, and base64 is not encryption. Enable encryption at rest for the cluster, restrict RBAC access to read Secrets, limit `list`/`watch` permissions, use appropriate namespaces, and never commit manifests with plaintext or base64-encoded secret values into Git.
 
-### 9.2. Inject biến môi trường bằng secretKeyRef
+### 9.2. Injecting environment variables with secretKeyRef
 
-Ví dụ Deployment tham chiếu Secret đã tồn tại:
+Example Deployment referencing an existing Secret:
 
 ```yaml
 apiVersion: apps/v1
@@ -564,11 +564,11 @@ spec:
               containerPort: 7007
 ```
 
-Các giá trị nhạy cảm được lấy từ Secret object `backstage-runtime` do platform tạo trước. Dùng `secretKeyRef` cho từng biến giúp nhìn rõ key nào được đưa vào container. `envFrom.secretRef` cũng có thể dùng khi Secret được thiết kế với key names an toàn và không gây trùng tên environment variable.
+Sensitive values are pulled from the `backstage-runtime` Secret object pre-created by the platform. Using `secretKeyRef` per variable makes it clear which keys are passed into the container. `envFrom.secretRef` can also be used when the Secret is designed with safe key names that will not collide with unintended environment variables.
 
-### 9.3. Mount private key thành file
+### 9.3. Mounting private keys as files
 
-Với private key hoặc certificate nhiều dòng, mount Secret thành volume:
+For private keys or multi-line certificates, mount the Secret as a volume:
 
 ```yaml
 spec:
@@ -585,7 +585,7 @@ spec:
         defaultMode: 0440
 ```
 
-Config production tham chiếu file:
+Production config referencing the file:
 
 ```yaml
 integrations:
@@ -599,21 +599,21 @@ integrations:
           clientSecret: ${GITHUB_APP_CLIENT_SECRET}
 ```
 
-Chỉ mount secret vào container cần dùng. Không mount toàn bộ secret của namespace vào mọi pod. Kiểm tra UID/GID của process `node` có thể đọc file và không có quyền ghi vào mount.
+Mount secrets only into containers that need them. Do not mount all namespace secrets into every pod. Verify the UID/GID of the `node` process can read the file and has no write access to the mount.
 
-### 9.4. Readiness và startup probe
+### 9.4. Readiness and startup probes
 
-Không để ingress gửi traffic khi Backstage chưa nạp cấu hình, chưa kết nối database hoặc chưa khởi tạo các service bắt buộc. Cấu hình startup/readiness probe theo health endpoint thật mà ứng dụng đã bật, ví dụ endpoint từ observability plugin hoặc health check route nội bộ.
+Do not let ingress send traffic before Backstage has loaded configuration, connected to the database, or initialized required services. Configure startup/readiness probes targeting real health endpoints enabled by your application, such as endpoints from an observability plugin or internal health check route.
 
-Không giả định mọi Backstage app đều có `/healthcheck` mặc định. Xác minh route đã được đăng ký, response code phản ánh trạng thái cần thiết và probe không yêu cầu thông tin xác thực từ public ingress.
+Do not assume every Backstage app has `/healthcheck` by default. Verify the route is registered, response codes reflect the required state, and probes do not require authentication from public ingress.
 
-Readiness cần phản ánh app có thể phục vụ request. Liveness chỉ nên kiểm tra process có còn hoạt động; không dùng lỗi tạm thời từ một provider ngoài để khiến Kubernetes restart liên tục nếu app vẫn có thể phục vụ các chức năng khác.
+Readiness should reflect whether the app can serve requests. Liveness should only check whether the process is alive; do not let transient errors from an external provider cause Kubernetes to restart continuously if the app can still serve other functions.
 
-## 10. Kiểm tra bắt buộc trước khi nhận traffic
+## 10. Mandatory checks before accepting traffic
 
-### 10.1. Fail fast khi thiếu biến
+### 10.1. Failing fast on missing variables
 
-Trong ví dụ này Deployment đã đặt `BACKSTAGE_ENV=production`, vì vậy startup wrapper để config loader tự chọn file môi trường và không truyền thêm `--config`. Có thể dùng wrapper kiểm tra biến bắt buộc mà không in giá trị:
+In this example, the Deployment sets `BACKSTAGE_ENV=production`, so the startup wrapper lets the config loader pick environment files automatically without passing `--config`. You can use a wrapper to verify required variables without printing their values:
 
 ```bash
 #!/usr/bin/env sh
@@ -632,169 +632,169 @@ test -r /var/run/backstage-secrets/github-app-private-key.pem
 exec node packages/backend
 ```
 
-Wrapper chỉ kiểm tra biến tồn tại và không rỗng. Không dùng `set -x`, `env`, `printenv` hoặc lệnh debug có thể in secret. Nếu plugin không bắt buộc GitHub integration trong một deployment, đừng bắt buộc `GITHUB_TOKEN`; hãy phân loại theo feature được bật.
+The wrapper only checks that variables exist and are non-empty. Do not use `set -x`, `env`, `printenv`, or debug commands that can print secrets. If a plugin does not require GitHub integration in a deployment, do not enforce `GITHUB_TOKEN`; categorize checks by enabled features.
 
 ### 10.2. Schema validation
 
-Schema giúp xác định kiểu và field bắt buộc. Plugin backend nên đọc config bằng `getString`, `getNumber`, `getBoolean` hoặc `getConfig` tương ứng để lỗi thiếu cấu hình xuất hiện ngay khi init.
+Schemas define types and required fields. Backend plugins should read config using `getString`, `getNumber`, `getBoolean`, or `getConfig` appropriately so missing config errors surface immediately during initialization.
 
-Trong CI, dùng `config:check --lax --strict` để xác minh schema khi không có secret production. Ở deployment, kiểm tra secret injection và thực hiện startup preflight. Nếu chạy `config:check` ở runtime, cần bảo đảm CLI có mặt trong image và command dùng đúng bộ file config; thông thường schema validation chính được thực hiện ở CI.
+In CI, use `config:check --lax --strict` to verify schemas without production secrets. At deployment time, verify secret injection and perform startup preflight checks. If running `config:check` at runtime, ensure the CLI is present in the image and the command uses the exact set of config files; typically primary schema validation runs in CI.
 
-### 10.3. Kiểm tra dependency
+### 10.3. Dependency checks
 
-Trước khi đánh dấu pod Ready, kiểm tra các dependency thực sự bắt buộc:
+Before marking a pod Ready, verify truly mandatory dependencies:
 
-- Database DNS, TCP/TLS và credential có thể kết nối.
-- Database user có quyền migration và query cần thiết.
-- Auth provider có client ID/secret và callback URL đúng.
-- SCM integration token còn hiệu lực và có scope cần thiết.
-- Object storage/TechDocs publisher có thể truy cập.
-- Secret file tồn tại và process đọc được.
-- Public URL, CORS và ingress route khớp nhau.
+- Database DNS, TCP/TLS, and credentials can connect.
+- Database user has migration and required query permissions.
+- Auth provider has valid client ID/secret and callback URL.
+- SCM integration token is valid and has required scopes.
+- Object storage/TechDocs publisher is reachable.
+- Secret files exist and are readable by the process.
+- Public URLs, CORS, and ingress routes align.
 
-Không nhất thiết phải fail startup khi một integration tùy chọn tạm thời không truy cập được. Phân loại dependency bắt buộc và tùy chọn; log lỗi theo plugin/provider và cung cấp health/metric phù hợp.
+Startup does not necessarily need to fail if an optional integration is temporarily unreachable. Distinguish mandatory from optional dependencies; log errors per plugin/provider and expose appropriate health/metrics.
 
-## 11. Xoay vòng secret và cập nhật cấu hình
+## 11. Rotating secrets and updating configuration
 
-### 11.1. Quy trình rotation
+### 11.1. Rotation workflow
 
-Một quy trình rotation an toàn thường gồm:
+A safe rotation workflow typically consists of:
 
-1. Tạo credential mới trong provider hoặc secret manager.
-2. Cấp quyền tối thiểu cho credential mới.
-3. Cập nhật secret object hoặc mounted file ở môi trường đích.
-4. Kiểm tra workload có thể đọc phiên bản secret mới.
-5. Rollout restart Backstage để config loader nạp giá trị mới.
-6. Xác minh database/auth/SCM/TechDocs hoạt động.
-7. Thu hồi credential cũ sau khi các replica đã chạy ổn định.
-8. Ghi lại thời điểm rotation và owner chịu trách nhiệm.
+1. Create a new credential in the provider or secret manager.
+2. Grant least-privilege permissions to the new credential.
+3. Update the secret object or mounted file in the target environment.
+4. Verify the workload can read the new secret version.
+5. Rollout restart Backstage so the config loader picks up the new value.
+6. Verify database/auth/SCM/TechDocs operation.
+7. Revoke the old credential once replicas are running stably.
+8. Record the rotation timestamp and accountable owner.
 
-Nếu provider hỗ trợ hai credential đồng thời, duy trì một khoảng overlap để rollout không làm gián đoạn các replica cũ.
+If the provider supports two simultaneous credentials, maintain an overlap window so the rollout does not disrupt old replicas.
 
-### 11.2. Vì sao cần restart?
+### 11.2. Why is a restart needed?
 
-Config include `$env` và `$file` được resolve khi Backstage khởi động. Thay đổi environment variable trong Secret không sửa environment của container đang chạy. Secret volume có thể được Kubernetes cập nhật file theo cơ chế projection, nhưng config object của Backstage không tự reload nội dung file đã đọc.
+Config includes `$env` and `$file` are resolved when Backstage starts up. Changing environment variables in a Secret does not modify the environment of running containers. Secret volumes may be updated on disk by Kubernetes projection, but Backstage's config object does not automatically reload file contents already read.
 
-Vì vậy, sau khi thay secret cần rollout restart hoặc cơ chế reload được plugin hỗ trợ rõ ràng. Không chỉ cập nhật Secret object rồi giả định process đã dùng credential mới.
+Therefore, after changing a secret, perform a rollout restart or use a reload mechanism explicitly supported by the plugin. Do not merely update the Secret object and assume the running process is already using the new credential.
 
-### 11.3. Rolling update và nhiều replica
+### 11.3. Rolling updates and multiple replicas
 
-Khi chạy nhiều replica:
+When running multiple replicas:
 
-- Dùng readiness probe để chỉ chuyển traffic tới replica đã nạp config mới.
-- Chọn `maxUnavailable`/`maxSurge` phù hợp để vẫn còn replica phục vụ.
-- Đảm bảo database migration tương thích giữa phiên bản cũ và mới trong giai đoạn rollout.
-- Nếu credential cũ bị thu hồi trước khi replica mới sẵn sàng, request đang chạy có thể thất bại.
-- Theo dõi lỗi auth/provider trong toàn bộ thời gian rollout.
+- Use readiness probes to direct traffic only to replicas that have loaded the new config.
+- Set `maxUnavailable`/`maxSurge` appropriately so healthy replicas remain available.
+- Ensure database migrations are compatible between old and new versions during rollout.
+- If old credentials are revoked before new replicas are ready, in-flight requests may fail.
+- Monitor auth/provider errors throughout the rollout.
 
-Không xoay vòng database password mà không kiểm tra connection pool và các replica cũ. Với PostgreSQL, có thể tạo role/password mới hoặc cơ chế chuyển tiếp phù hợp trước khi thu hồi credential cũ.
+Do not rotate database passwords without checking connection pools and old replicas. With PostgreSQL, you can create a new role/password or use a transition mechanism before revoking old credentials.
 
-## 12. Chẩn đoán lỗi cấu hình production
+## 12. Troubleshooting production configuration issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Backend báo missing config | Environment variable chưa được inject hoặc sai tên | Kiểm tra key trong Deployment/secretRef; không in giá trị |
-| Config có giá trị cũ | File override không được nạp hoặc thứ tự ưu tiên sai | Kiểm tra `BACKSTAGE_ENV` và toàn bộ `--config` |
-| Production vẫn dùng localhost | File production không có trong image hoặc command không load file | Kiểm tra Docker COPY và startup command |
-| Config key không được nhận diện | Plugin/schema bị thiếu hoặc sai phiên bản | Chạy `config:check --strict`, kiểm tra package schema |
-| Secret không được frontend đọc | Field visibility là backend/secret | Chỉ đưa giá trị public cần thiết vào field frontend |
-| Secret xuất hiện ở browser | Schema đánh dấu nhầm frontend hoặc frontend build/config sai | Sửa visibility, kiểm tra bundle và config injection |
-| `$file` báo ENOENT | Secret volume chưa mount hoặc path sai | Kiểm tra mountPath, file key và startup order |
-| Permission denied khi đọc key | UID/GID hoặc file mode không cho process node đọc | Điều chỉnh owner/mode theo least privilege |
-| Database connection refused | Host, port, network policy hoặc service chưa sẵn sàng | Kiểm tra DNS, Service, NetworkPolicy và database status |
-| Authentication callback lỗi | Public URL, proxy header hoặc callback URL lệch | Đồng bộ app/backend baseUrl, ingress và provider settings |
-| Token hết hạn sau rotation | Replica vẫn giữ config cũ | Rollout restart và xác minh từng pod |
-| CI pass nhưng production fail | `--lax` cho phép biến chưa resolve | Kiểm tra secret preflight và runtime startup logs |
-| Secret có trong log | Debug config hoặc serialize object nhạy cảm | Loại bỏ log, rotate credential đã lộ và kiểm tra quyền log |
+| Backend reports missing config | Environment variable not injected or misspelled | Check key in Deployment/`secretRef`; do not print value |
+| Config has stale value | Override file not loaded or wrong precedence | Check `BACKSTAGE_ENV` and all `--config` flags |
+| Production still uses localhost | Production file missing from image or command doesn't load it | Check Docker `COPY` and startup command |
+| Unrecognized config key | Missing plugin/schema or version mismatch | Run `config:check --strict`, check package schemas |
+| Secret unreadable by frontend | Field visibility is `backend`/`secret` | Only put needed public values in `frontend` fields |
+| Secret appears in browser | Schema mislabeled `frontend` or wrong frontend build/config | Fix visibility, check bundle and config injection |
+| `$file` reports ENOENT | Secret volume not mounted or wrong path | Check `mountPath`, file key, and startup order |
+| Permission denied reading key | UID/GID or file mode prevents `node` process from reading | Adjust owner/mode per least privilege |
+| Database connection refused | Host, port, network policy, or service not ready | Check DNS, Service, NetworkPolicy, and database status |
+| Authentication callback error | Public URL, proxy header, or callback URL mismatch | Align app/backend `baseUrl`, ingress, and provider settings |
+| Token expired after rotation | Replicas still hold old config | Rollout restart and verify each pod |
+| CI passes but production fails | `--lax` permitted unresolved variables | Check secret preflight and runtime startup logs |
+| Secret appears in logs | Config debugging or sensitive object serialization | Remove logs, rotate exposed credentials, check log access |
 
-## 13. Bài thực hành: cấp cấu hình production cho Developer Portal
+## 13. Hands-on exercise: supplying production config for a Developer Portal
 
-### Bối cảnh
+### Scenario
 
-Portal Backstage chạy trong Kubernetes, dùng PostgreSQL managed service, GitHub App để truy cập repository và OIDC provider cho đăng nhập. Docker image được build một lần và promote qua staging tới production. Nhóm Platform muốn cấu hình public URL theo môi trường, cấp secret lúc startup và có thể rotation mà không phải build lại image.
+A Backstage portal runs in Kubernetes using a managed PostgreSQL service, a GitHub App for repository access, and an OIDC provider for login. A Docker image is built once and promoted through staging to production. The Platform team wants environment-specific public URLs, startup secret injection, and secret rotation without rebuilding images.
 
-### Các bước thực hiện
+### Execution steps
 
-1. Tạo `app-config.yaml` cho cấu hình chung không bí mật.
-2. Tạo `app-config.production.yaml` với public URL, backend URL, CORS origin và endpoint production.
-3. Không đưa password, token, private key hoặc client secret vào hai file đã commit.
-4. Khai báo config schema của package nội bộ và kiểm tra visibility của từng field.
-5. Đánh dấu token/private key/client secret là `secret`; chỉ đánh dấu field thực sự public là `frontend`.
-6. Chọn `BACKSTAGE_ENV=production` hoặc truyền tường minh hai file qua `--config`.
-7. Kiểm tra command khởi động không vô tình bỏ qua `app-config.yaml` khi có `--config`.
-8. Tạo secret trong secret manager hoặc External Secrets/CSI integration của cluster.
-9. Cấp `POSTGRES_USER`, `POSTGRES_PASSWORD`, `GITHUB_TOKEN` và OIDC client secret cho đúng workload.
-10. Mount GitHub App private key read-only tại `/var/run/backstage-secrets`.
-11. Dùng ${VAR}` hoặc `$env` cho environment và `$file` cho private key.
-12. Thêm pre-start validation cho các biến bắt buộc, không in giá trị.
-13. Chạy `config:check --lax --strict` trong CI với base và production config.
-14. Chạy frontend config check và xác nhận không có secret nào được gửi tới browser.
-15. Build Docker image không chứa `.local.yaml`, `.env` hoặc secret file.
-16. Deploy vào staging với cùng image và secret staging.
-17. Xác minh database, OIDC, GitHub App, Catalog, Scaffolder và TechDocs.
-18. Promote cùng image digest sang production và cấp secret production.
-19. Chờ readiness thành công trước khi nhận traffic.
-20. Thực hành rotation GitHub token: cập nhật secret, rollout restart, kiểm tra API call rồi thu hồi token cũ.
-21. Kiểm tra log, audit và metric không chứa secret.
-22. Ghi lại config owner, secret owner, rotation schedule và rollback procedure.
+1. Create `app-config.yaml` for shared non-secret configuration.
+2. Create `app-config.production.yaml` with public URLs, backend URL, CORS origin, and production endpoints.
+3. Ensure no passwords, tokens, private keys, or client secrets are placed in those two committed files.
+4. Declare config schemas for internal packages and check visibility of each field.
+5. Mark tokens/private keys/client secrets as `secret`; mark only truly public fields as `frontend`.
+6. Choose `BACKSTAGE_ENV=production` or explicitly pass both files via `--config`.
+7. Ensure the startup command does not accidentally omit `app-config.yaml` when `--config` is used.
+8. Create secrets in the secret manager or cluster External Secrets/CSI integration.
+9. Supply `POSTGRES_USER`, `POSTGRES_PASSWORD`, `GITHUB_TOKEN`, and OIDC client secret to the right workloads.
+10. Mount the GitHub App private key read-only at `/var/run/backstage-secrets`.
+11. Use `${VAR}` or `$env` for environment variables and `$file` for the private key.
+12. Add pre-start validation for required variables without printing values.
+13. Run `config:check --lax --strict` in CI with base and production configs.
+14. Run frontend config checks and confirm no secrets are sent to the browser.
+15. Build a Docker image containing no `.local.yaml`, `.env`, or secret files.
+16. Deploy to staging with the same image and staging secrets.
+17. Verify database, OIDC, GitHub App, Catalog, Scaffolder, and TechDocs.
+18. Promote the same image digest to production and supply production secrets.
+19. Wait for readiness to succeed before accepting traffic.
+20. Practice GitHub token rotation: update secret, rollout restart, verify API calls, then revoke old token.
+21. Verify logs, audits, and metrics contain no secrets.
+22. Document config owners, secret owners, rotation schedules, and rollback procedures.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Cấu hình không bí mật được lưu trong file có thể review.
-- Secret được cấp từ secret manager hoặc platform secret store lúc runtime.
-- `BACKSTAGE_ENV` hoặc `--config` chọn đúng bộ file.
-- Không bỏ sót file base khi dùng explicit `--config`.
-- Merge priority và array replacement được hiểu đúng.
-- Environment variable/file includes được resolve khi startup.
-- Secret field không xuất hiện ở frontend.
-- Docker image không chứa secret hoặc file local.
-- Kubernetes Deployment tham chiếu Secret object, không chứa secret value.
-- Startup fail fast khi thiếu biến bắt buộc.
-- Readiness chỉ thành công khi ứng dụng sẵn sàng.
-- Rotation có rollout/restart và xác minh credential mới.
-- Có quy trình thu hồi credential cũ và điều tra lỗi.
+- Non-secret configuration is stored in reviewable files.
+- Secrets are supplied from a secret manager or platform secret store at runtime.
+- `BACKSTAGE_ENV` or `--config` selects the right set of files.
+- Base file is not omitted when using explicit `--config`.
+- Merge priority and array replacement are correctly understood.
+- Environment variable/file includes resolve at startup.
+- Secret fields do not appear in the frontend.
+- Docker images contain no secrets or local files.
+- Kubernetes Deployments reference Secret objects, not literal secret values.
+- Startup fails fast when required variables are missing.
+- Readiness succeeds only when the application is ready.
+- Rotation includes rollout/restart and verification of new credentials.
+- Procedures exist for revoking old credentials and investigating failures.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Khác nhau giữa `app-config.yaml` và `app-config.production.yaml` là gì?
-2. `BACKSTAGE_ENV=production` ảnh hưởng việc chọn file cấu hình như thế nào?
-3. Khi dùng `--config`, vì sao phải chỉ rõ file base?
-4. Object và array được merge khác nhau như thế nào?
-5. ${VAR}` khác `$env` ở cách khai báo ra sao?
-6. Khi nào nên dùng `$file` thay cho environment variable?
-7. Vì sao config include không tự reload sau khi secret file thay đổi?
-8. `APP_CONFIG_` có thứ tự ưu tiên thế nào và cần dùng thận trọng vì sao?
-9. `visibility: secret` khác việc lưu secret trong Vault/Kubernetes Secret như thế nào?
-10. Vì sao không được dùng `@deepVisibility frontend` cho object chứa token?
-11. Vì sao base64 trong Kubernetes Secret không được xem là encryption?
-12. Vì sao Docker build không nên nhận credential production?
-13. Readiness probe khác liveness probe như thế nào?
-14. Vì sao phải rollout restart sau khi rotation environment-based secret?
-15. Làm thế nào để rotation không làm gián đoạn các replica đang phục vụ?
+1. What is the difference between `app-config.yaml` and `app-config.production.yaml`?
+2. How does `BACKSTAGE_ENV=production` affect configuration file selection?
+3. When using `--config`, why must the base file be specified explicitly?
+4. How do objects and arrays merge differently?
+5. How does `${VAR}` differ from `$env` in declaration syntax?
+6. When should `$file` be used instead of an environment variable?
+7. Why do config includes not automatically reload when a secret file changes?
+8. What precedence does `APP_CONFIG_` have, and why should it be used cautiously?
+9. How does `visibility: secret` differ from storing secrets in Vault/Kubernetes Secrets?
+10. Why must `@deepVisibility frontend` not be used on an object containing a token?
+11. Why is base64 in Kubernetes Secrets not considered encryption?
+12. Why should Docker builds not receive production credentials?
+13. How does a readiness probe differ from a liveness probe?
+14. Why is a rollout restart required after rotating environment-based secrets?
+15. How can rotation be performed without disrupting serving replicas?
 
-## 14. Nguyên tắc cấp cấu hình production và secret
+## 14. Principles for supplying production config and secrets
 
-- Giữ cấu hình chung và cấu hình môi trường trong YAML; lưu secret ở secret manager hoặc runtime secret store.
-- Dùng `BACKSTAGE_ENV` hoặc explicit `--config` có chủ đích và kiểm tra thứ tự file.
-- Nhớ rằng explicit `--config` làm mất việc tự nạp file mặc định.
-- Hiểu object merge sâu, array replacement và ưu tiên environment override.
-- Dùng ${VAR}`, `$env`, `$file` và `$include` đúng mục đích.
-- Chỉ dùng `APP_CONFIG_` cho một số runtime override cần thiết.
-- Khai báo schema visibility chính xác; không đưa credential xuống frontend.
-- Không commit secret, không bake secret vào Docker image và không in secret vào log.
-- Cấp secret trước startup và kiểm tra biến bắt buộc mà không tiết lộ giá trị.
-- Dùng Kubernetes Secret với encryption at rest, RBAC và namespace phù hợp.
-- Mount private key read-only và giới hạn process có thể đọc.
-- Phân loại dependency bắt buộc và tùy chọn để startup có hành vi phù hợp.
-- Dùng readiness để điều khiển traffic và rollout.
-- Rotation phải cập nhật secret, restart workload, xác minh rồi mới thu hồi credential cũ.
-- Lưu lại owner, thời hạn, rotation schedule và bằng chứng vận hành.
+- Keep shared and environment configurations in YAML; store secrets in a secret manager or runtime secret store.
+- Use `BACKSTAGE_ENV` or explicit `--config` intentionally and verify file ordering.
+- Remember that explicit `--config` disables automatic loading of default files.
+- Understand deep object merging, array replacement, and environment override precedence.
+- Use `${VAR}`, `$env`, `$file`, and `$include` for their intended purposes.
+- Use `APP_CONFIG_` only for necessary runtime overrides.
+- Declare schema visibility accurately; never leak credentials to the frontend.
+- Never commit secrets, bake secrets into Docker images, or print secrets to logs.
+- Supply secrets before startup and check required variables without exposing values.
+- Use Kubernetes Secrets with encryption at rest, proper RBAC, and appropriate namespaces.
+- Mount private keys read-only and restrict which processes can read them.
+- Classify mandatory vs. optional dependencies so startup behaves appropriately.
+- Use readiness to control traffic and rollouts.
+- Rotation must update secrets, restart workloads, verify, and only then revoke old credentials.
+- Record owners, expiration dates, rotation schedules, and operational evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Static Configuration](https://backstage.io/docs/conf/): file cấu hình, `BACKSTAGE_ENV`, schema và cách cung cấp config.
-- [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): file merge, environment override, `$env`, `$file`, `$include` và variable substitution.
-- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): config schema, `frontend`, `backend`, `secret` visibility.
-- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Kubernetes Secret, environment injection, PostgreSQL và Deployment.
-- [Backstage — Building a Docker Image](https://backstage.io/docs/deployment/docker/): host build, backend bundle, Dockerfile và runtime config files.
-- [Backstage — Deploying Backstage to Production](https://backstage.io/docs/golden-path/deployment/): Docker image, production database, authentication, deployment và observability.
+- [Backstage — Static Configuration](https://backstage.io/docs/conf/): configuration files, `BACKSTAGE_ENV`, schemas, and providing config.
+- [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): file merging, environment overrides, `$env`, `$file`, `$include`, and variable substitution.
+- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): config schemas, `frontend`, `backend`, `secret` visibility.
+- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Kubernetes Secrets, environment injection, PostgreSQL, and Deployments.
+- [Backstage — Building a Docker Image](https://backstage.io/docs/deployment/docker/): host build, backend bundle, Dockerfile, and runtime config files.
+- [Backstage — Deploying Backstage to Production](https://backstage.io/docs/golden-path/deployment/): Docker images, production databases, authentication, deployment, and observability.

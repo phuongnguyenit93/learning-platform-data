@@ -1,77 +1,77 @@
-# Phân biệt kết quả nghiệp vụ thất bại với lỗi kỹ thuật trong Spring Web Flow
+# Distinguishing Business Failures from Technical Errors in Spring Web Flow
 
-Một hành trình web nhiều bước thường có cả **kết quả nghiệp vụ không được chấp nhận** và **lỗi kỹ thuật làm hệ thống chưa thể xử lý yêu cầu**. Hai tình huống có thể đều khiến người dùng chưa đạt mục tiêu, nhưng cách thể hiện trong **Spring Web Flow** rất khác nhau.
+A multi-step web journey often involves both **unaccepted business outcomes** and **technical errors that prevent the system from processing the request**. Both situations can prevent the user from achieving their goal, yet how they are represented in **Spring Web Flow** is very different.
 
-Ví dụ với flow đăng ký workshop:
+Take a workshop registration flow as an example:
 
-- Người dùng chọn 3 chỗ, nhưng workshop chỉ còn 1 chỗ. Hệ thống đang hoạt động đúng; kết quả hợp lệ của nghiệp vụ là **không đủ chỗ**. Flow cần hiển thị lựa chọn khác hoặc cho quay lại sửa.
-- Người dùng chọn 1 chỗ còn trống, nhưng kết nối cơ sở dữ liệu bị gián đoạn. Hệ thống **chưa xác định được** việc ghi yêu cầu có thành công hay không. Flow cần xử lý lỗi kỹ thuật an toàn, có thể cho thử lại khi phù hợp.
-- Phương thức Java ném `NullPointerException` vì lỗi lập trình. Đây là lỗi kỹ thuật ngoài dự kiến; không nên biến nó thành thông báo “đã hết chỗ”.
+- The user selects 3 seats, but the workshop only has 1 seat left. The system is functioning properly; the valid business outcome is **insufficient seats**. The flow needs to display other options or allow the user to go back and edit.
+- The user selects 1 available seat, but the database connection is interrupted. The system **cannot determine** whether saving the request succeeded or not. The flow needs to handle the technical error safely, possibly allowing a retry when appropriate.
+- A Java method throws a `NullPointerException` due to a programming bug. This is an unexpected technical error; it should not be turned into a "sold out" message.
 
-Bài học thuộc chương **Ngoại lệ và phục hồi** của module **SPRING_WEB_FLOW**. Mục tiêu là đặt ra tiêu chí phân loại, thiết kế state/event/transition cho từng trường hợp, tách kết quả nghiệp vụ khỏi exception hạ tầng, giữ đúng scope khi phục hồi và kiểm thử cả hành trình lỗi.
+This lesson belongs to the **Exceptions and Recovery** chapter of the **SPRING_WEB_FLOW** module. The goal is to establish classification criteria, design states/events/transitions for each case, separate business outcomes from infrastructure exceptions, preserve the right scope during recovery, and test the entire error journey.
 
-## 1. Hai câu hỏi khác nhau: “yêu cầu có hợp lệ không?” và “hệ thống đã xử lý được chưa?”
+## 1. Two Different Questions: "Is the Request Valid?" and "Was the System Able to Process It?"
 
-**Kết quả nghiệp vụ thất bại** (*business rejection / negative business outcome*) nghĩa là ứng dụng đã kiểm tra yêu cầu và đưa ra kết luận theo quy tắc đã định nghĩa. Ví dụ: hết chỗ, quá hạn đăng ký, đơn hàng không đủ điều kiện đổi trả, hoặc một người không thể đăng ký lần thứ hai bằng yêu cầu độc lập.
+A **business failure** (*business rejection / negative business outcome*) means the application checked the request and reached a conclusion according to defined rules. Examples include sold out, registration deadline passed, an order not eligible for return, or a person unable to register a second time with an independent request.
 
-**Lỗi kỹ thuật** (*technical failure*) nghĩa là phần mềm hoặc hạ tầng không hoàn thành được việc xử lý bình thường. Ví dụ: database không phản hồi, service ngoài timeout, lỗi chuyển đổi dữ liệu ngoài dự kiến, cấu hình bean sai hoặc lỗi lập trình.
+A **technical failure** (*technical failure*) means the software or infrastructure could not complete normal processing. Examples include an unresponsive database, external service timeout, unexpected data conversion error, misconfigured bean, or a programming bug.
 
-| Tiêu chí | Kết quả nghiệp vụ không được chấp nhận | Lỗi kỹ thuật |
+| Criterion | Unaccepted Business Outcome | Technical Error |
 | --- | --- | --- |
-| Ý nghĩa | Hệ thống đã đưa ra một kết luận nghiệp vụ hợp lệ | Hệ thống gặp sự cố trong quá trình đưa ra hoặc lưu kết quả |
-| Nguyên nhân thường gặp | Hết chỗ, hết hạn, vi phạm điều kiện đăng ký | Timeout, mất kết nối, lỗi cấu hình, bug |
-| Có phải trạng thái dự kiến? | Thường có, được liệt kê trong yêu cầu | Có thể dự kiến ở mức rủi ro, nhưng không phải kết luận nghiệp vụ |
-| Biểu diễn trong flow | Event có tên rõ nghĩa và transition tới state nghiệp vụ | Event kỹ thuật đã phân loại **hoặc** ngoại lệ chuyển tới cơ chế xử lý lỗi |
-| Có nên thử lại nguyên request? | Thường không hiệu quả nếu điều kiện nghiệp vụ chưa thay đổi | Chỉ khi an toàn, có kiểm soát và đủ thông tin để retry |
-| Thông báo cho người dùng | Giải thích chính xác điều kiện bị từ chối và cách xử lý | Thông báo gián đoạn/phục hồi, tránh khẳng định sai trạng thái giao dịch |
-| Ghi nhận vận hành | Chỉ số sản phẩm/nghiệp vụ | Log, metrics, trace, alert nếu cần |
+| Meaning | The system reached a valid business conclusion | The system encountered a failure while producing or saving the result |
+| Common causes | Sold out, expired, violated registration condition | Timeout, lost connection, configuration error, bug |
+| Is it an expected state? | Usually yes, listed in requirements | May be anticipated as a risk, but not a business conclusion |
+| Representation in the flow | Event with a clear name and transition to a business state | Classified technical event **or** exception routed to an error-handling mechanism |
+| Should the same request be retried? | Usually ineffective if business conditions have not changed | Only when safe, controlled, and enough information exists to retry |
+| User message | Explain the exact rejection condition and how to proceed | Disruption/recovery message, avoiding false claims about transaction state |
+| Operational logging | Product/business metrics | Logs, metrics, traces, alerts if needed |
 
-Điều quan trọng: **“Không thành công” không tự động đồng nghĩa “đã có exception”**. Một service có thể thực thi hoàn toàn bình thường và trả về kết quả `SOLD_OUT`. Ngược lại, exception không được xử lý có thể khiến engine không nhận được event nào để đi tiếp.
+Importantly: **"Unsuccessful" does not automatically mean "an exception occurred."** A service can execute completely normally and return a `SOLD_OUT` outcome. Conversely, an unhandled exception can prevent the engine from receiving any event to proceed.
 
-Trong Spring Web Flow, event là **kết quả điều khiển** mà flow engine dùng để chọn transition. Exception là **sự cố hoặc tín hiệu lỗi** trong lúc thực thi code. Có thể chuyển một số exception đã biết thành event một cách có chủ đích, nhưng không được coi mọi exception là một nhánh nghiệp vụ.
+In Spring Web Flow, an event is a **control outcome** that the flow engine uses to select a transition. An exception is a **failure or error signal** during code execution. Known exceptions can be intentionally converted into events, but not every exception should be treated as a business branch.
 
-## 2. Trước tiên tách ba lớp thất bại
+## 2. Separate the Three Failure Layers First
 
-Không nên gom mọi vấn đề vào một trang `error`. Trong một flow có form nhập, tối thiểu cần phân biệt ba lớp:
+You should not lump every issue onto a single `error` page. In a form-based flow, you must distinguish at least three layers:
 
-1. **Sai dữ liệu đầu vào:** email sai định dạng, số lượng chỗ bằng 0, trường bắt buộc trống. Xử lý qua **binding/validation** tại `view-state`; người dùng thường ở lại form để sửa.
-2. **Bị từ chối theo quy tắc nghiệp vụ:** dữ liệu đúng kiểu và hợp lệ, nhưng không đủ chỗ hoặc hết hạn. Service trả về **kết quả nghiệp vụ**; flow chuyển sang một state giải thích lý do.
-3. **Không xử lý được vì lỗi kỹ thuật:** truy vấn timeout, hệ thống ngoài không trả lời, exception bất ngờ. Action hoặc tầng xử lý lỗi quyết định việc hiển thị trang tạm lỗi, thử lại hoặc báo lỗi chung.
+1. **Invalid input data:** malformed email, seat count of 0, empty required field. Handled via **binding/validation** at `view-state`; the user usually stays on the form to fix it.
+2. **Rejected by business rules:** data is well-typed and valid, but seats are insufficient or the deadline has passed. The service returns a **business outcome**; the flow transitions to a state explaining the reason.
+3. **Unprocessable due to technical error:** query timeout, external system unresponsive, unexpected exception. The action or error-handling layer decides whether to show a temporary error page, retry, or report a general error.
 
-Có thêm lớp thứ tư cần phân biệt với cả ba: **lỗi quyền truy cập và bảo mật**. Chẳng hạn người dùng cố đăng ký hoặc sửa tài nguyên mà họ không được phép thao tác. Quyết định xác thực/phân quyền phải do thành phần bảo mật và service thực thi, không dựa vào việc trình duyệt có thể gửi một event. Một lỗi bảo mật không được âm thầm chuyển thành `soldOut` hoặc `retryableFailure`.
+There is a fourth layer to distinguish from all three: **access control and security errors**. For instance, a user attempts to register or modify a resource they are not permitted to act upon. Authentication/authorization decisions must be enforced by security components and services, not by whether the browser can send an event. A security error must never be silently turned into `soldOut` or `retryableFailure`.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Phân loại | Trách nhiệm chính |
+| Situation | Classification | Primary Responsibility |
 | --- | --- | --- |
 | `seats = -2` | Input validation | Bean validation / validator |
-| `email = "khong-phai-email"` | Input validation | Binding / validation |
-| Chọn 4 chỗ nhưng chỉ còn 2 | Kết quả nghiệp vụ | Reservation service |
-| Workshop đã đóng đăng ký | Kết quả nghiệp vụ | Reservation service |
-| Email đã đăng ký trước đó bằng yêu cầu khác | Kết quả nghiệp vụ, tùy quy tắc trùng | Reservation service |
-| DB timeout trong lúc lưu | Lỗi kỹ thuật có thể tạm thời | Service / action / transaction |
-| Lệnh ghi đã commit nhưng response timeout | Lỗi kỹ thuật, **trạng thái ghi chưa rõ** | Service và cơ chế idempotency |
-| Bean action không tồn tại hoặc code ném `NullPointerException` | Lỗi kỹ thuật ngoài dự kiến | Handler lỗi, logging, điều tra |
-| Flow execution key đã hết hạn | Lỗi vòng đời execution/phiên | Cơ chế xử lý hết hạn của ứng dụng |
+| `email = "not-an-email"` | Input validation | Binding / validation |
+| Selected 4 seats but only 2 remain | Business outcome | Reservation service |
+| Workshop registration closed | Business outcome | Reservation service |
+| Email already registered via another request | Business outcome, depending on duplicate rules | Reservation service |
+| DB timeout during save | Potentially transient technical error | Service / action / transaction |
+| Write committed but response timed out | Technical error, **write state unknown** | Service and idempotency mechanism |
+| Action bean missing or code throws `NullPointerException` | Unexpected technical error | Error handler, logging, investigation |
+| Flow execution key expired | Execution/session lifecycle error | Application expiration handling mechanism |
 
-Một business outcome chỉ đáng tin cậy khi được trả về **sau phép kiểm tra nghiệp vụ hợp lệ**. Ví dụ, timeout khi lấy số chỗ trống **không thể** được diễn giải thành “đã hết chỗ”.
+A business outcome is only trustworthy when returned **after a valid business check**. For example, a timeout when fetching available seat count **cannot** be interpreted as "sold out."
 
-## 3. Thiết kế đường đi trước khi viết mã
+## 3. Design the Paths Before Writing Code
 
-Xét hành trình:
+Consider the journey:
 
-- `enterDetails`: nhập email, workshop và số chỗ.
-- `review`: xem lại dữ liệu.
-- `submitReservation`: gọi service đặt chỗ.
-- `completed`: kết thúc thành công.
-- `soldOut` và `alreadyRegistered`: giải thích hai kết quả nghiệp vụ.
-- `technicalRetry`: sự cố tạm thời đã được phân loại, có phương án phục hồi.
-- `cancelled`: kết thúc do người dùng hủy.
+- `enterDetails`: enter email, workshop, and seat count.
+- `review`: review the data.
+- `submitReservation`: invoke the reservation service.
+- `completed`: end successfully.
+- `soldOut` and `alreadyRegistered`: explain the two business outcomes.
+- `technicalRetry`: a classified transient issue with a recovery option.
+- `cancelled`: end due to user cancellation.
 
 ```mermaid
 stateDiagram-v2
     [*] --> enterDetails
-    enterDetails --> review: next [form hợp lệ]
+    enterDetails --> review: next [form valid]
     enterDetails --> cancelled: cancel
     review --> enterDetails: edit
     review --> submitReservation: confirm
@@ -91,26 +91,26 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Sơ đồ mô tả **những kết quả mà action chủ động trả thành event**. Nó không khẳng định mọi lỗi lập trình hoặc mất kết nối đều biến thành `retryableFailure`. Một exception chưa được xử lý có thể đi ra ngoài action-state, tới cơ chế xử lý exception của Web Flow hoặc tầng web, tùy cấu hình.
+The diagram describes **the outcomes that the action proactively returns as events**. It does not assert that every programming bug or connection drop turns into `retryableFailure`. An unhandled exception can escape the action-state and reach Web Flow's exception handling mechanism or the web layer, depending on configuration.
 
-Bảng event chỉ rõ nguồn gốc:
+The event table clarifies the origins:
 
-| State phát sinh | Event | Nguồn | Đích |
+| Source State | Event | Origin | Target |
 | --- | --- | --- | --- |
-| `enterDetails` | `next` | Người dùng, sau bind/validate thành công | `review` |
-| `review` | `confirm` | Người dùng | `submitReservation` |
-| `submitReservation` | `success` | Service xử lý và xác nhận thành công | `completed` |
-| `submitReservation` | `soldOut` | Service xác nhận không đủ chỗ | `soldOut` |
-| `submitReservation` | `alreadyRegistered` | Service xác nhận trùng theo quy tắc nghiệp vụ | `alreadyRegistered` |
-| `submitReservation` | `retryableFailure` | Action nhận diện lỗi kỹ thuật tạm thời thuộc chính sách retry | `technicalRetry` |
-| `technicalRetry` | `retry` | Người dùng xác nhận thử lại | `submitReservation` |
-| Bất kỳ action phù hợp | Exception ngoài dự kiến | Code/hạ tầng, **không có event** | Handler ngoại lệ của hệ thống |
+| `enterDetails` | `next` | User, after successful bind/validate | `review` |
+| `review` | `confirm` | User | `submitReservation` |
+| `submitReservation` | `success` | Service processed and confirmed success | `completed` |
+| `submitReservation` | `soldOut` | Service confirmed insufficient seats | `soldOut` |
+| `submitReservation` | `alreadyRegistered` | Service confirmed duplicate per business rules | `alreadyRegistered` |
+| `submitReservation` | `retryableFailure` | Action recognized a transient technical error within retry policy | `technicalRetry` |
+| `technicalRetry` | `retry` | User confirms retry | `submitReservation` |
+| Any applicable action | Unexpected exception | Code/infrastructure, **no event** | System exception handler |
 
-Tên `success`, `soldOut`, `retryableFailure` chỉ là tên event do ứng dụng định nghĩa; Spring Web Flow không tự động hiểu `soldOut` như một loại exception đặc biệt.
+Names like `success`, `soldOut`, and `retryableFailure` are simply application-defined event names; Spring Web Flow does not automatically understand `soldOut` as a special exception type.
 
-## 4. Định nghĩa flow XML có đường từ chối và phục hồi riêng
+## 4. Define Flow XML with Separate Rejection and Recovery Paths
 
-File XML sau là một **khung triển khai minh họa**. Nó giả định ứng dụng đã đăng ký flow, bean `reservationAction`, các view và validator; các class nghiệp vụ không phải API dựng sẵn của Spring Web Flow.
+The following XML file is an **illustrative implementation skeleton**. It assumes the application has registered the flow, the `reservationAction` bean, views, and validators; the business classes are not built-in Spring Web Flow APIs.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -174,24 +174,24 @@ File XML sau là một **khung triển khai minh họa**. Nó giả định ứn
 </flow>
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `<view-state model="reservationDraft">` chịu trách nhiệm bind dữ liệu của form. Nếu input sai, validation có thể giữ flow tại `enterDetails` và đưa lỗi tới view.
-- `<binder>` cho phép bind ba property nhập liệu. Khóa yêu cầu do server sinh sẽ không được bind từ trình duyệt.
-- `<action-state>` gọi đúng một action điều phối, sau đó chọn transition theo event được trả về.
-- `soldOut` và `alreadyRegistered` là **view-state nghiệp vụ**: hiển thị lý do cụ thể và hướng giải quyết.
-- `technicalRetry` là **view-state phục hồi**: không thể hiện yêu cầu đã bị từ chối theo nghiệp vụ.
-- `cancel` tại form bỏ qua binding và validation, vì dữ liệu sai không được ngăn người dùng hủy.
-- `completed` chỉ được đi tới sau khi service xác nhận hoàn thành.
-- XML chưa khai báo một transition bắt mọi exception. Các lỗi bất ngờ cần được xử lý bằng cơ chế ngoại lệ ở cấp ứng dụng/flow execution theo cấu hình thực tế.
+- `<view-state model="reservationDraft">` is responsible for binding form data. If input is invalid, validation can keep the flow at `enterDetails` and pass errors to the view.
+- `<binder>` allows binding the three input properties. The server-generated request key will not be bound from the browser.
+- `<action-state>` invokes a single orchestration action, then selects a transition based on the returned event.
+- `soldOut` and `alreadyRegistered` are **business view-states**: they display the specific reason and resolution path.
+- `technicalRetry` is a **recovery view-state**: it does not represent that the request was rejected on business grounds.
+- `cancel` on the form skips binding and validation, because invalid data must not prevent the user from cancelling.
+- `completed` is reached only after the service confirms completion.
+- The XML does not declare a catch-all exception transition. Unexpected errors should be handled by application/flow-execution exception mechanisms according to the actual configuration.
 
-Việc viết XML không tự động cấu hình Bean Validation, bảo mật, CSRF, transaction hoặc idempotency. Các thành phần đó phải được thiết kế và tích hợp tương thích với phiên bản Spring MVC/Spring Web Flow của ứng dụng.
+Writing XML does not automatically configure Bean Validation, security, CSRF, transactions, or idempotency. Those components must be designed and integrated compatibly with the application's Spring MVC/Spring Web Flow version.
 
-## 5. Xây dựng hợp đồng kết quả nghiệp vụ tường minh
+## 5. Build an Explicit Business Outcome Contract
 
-Action của flow không nên phải đoán “hết chỗ” từ một chuỗi exception SQL. Service nghiệp vụ nên phát biểu kết quả bằng một kiểu có ý nghĩa.
+The flow action should not have to guess "sold out" from a SQL exception string. The business service should express its result using a meaningful type.
 
-Một hợp đồng tối giản:
+A minimal contract:
 
 ```java
 package com.example.booking;
@@ -217,9 +217,9 @@ public interface ReservationService {
 }
 ```
 
-Trong một hệ thống thật, `reserveOnce` phải được hiện thực tại tầng service với transaction và quy tắc chống xử lý trùng. Tên `requestId` thể hiện **khóa idempotency của yêu cầu logic**, không phải khóa phiên Web Flow.
+In a real system, `reserveOnce` must be implemented in the service layer with transactions and deduplication rules. The name `requestId` represents the **logical request's idempotency key**, not the Web Flow session key.
 
-Ví dụ bản nháp cho form:
+Example form draft:
 
 ```java
 package com.example.booking;
@@ -234,7 +234,7 @@ public class ReservationDraft implements Serializable {
     private String email;
     private int seats = 1;
 
-    // Sinh ở server, không đưa vào danh sách field cho form binding.
+    // Generated on the server; excluded from the form binding field list.
     private final String requestId = UUID.randomUUID().toString();
 
     public String getWorkshopId() {
@@ -264,21 +264,21 @@ public class ReservationDraft implements Serializable {
 }
 ```
 
-Để validation hoạt động, có thể bổ sung `@NotBlank`, `@Email`, `@Min` và `@Max` vào các field thích hợp, đồng thời cấu hình Bean Validation/validator cho flow. Chọn namespace `javax.validation` hoặc `jakarta.validation` theo thế hệ framework đang sử dụng.
+For validation to work, you can add `@NotBlank`, `@Email`, `@Min`, and `@Max` to appropriate fields, and configure Bean Validation/validator for the flow. Choose the `javax.validation` or `jakarta.validation` namespace according to the framework generation in use.
 
-Hợp đồng `ReservationOutcome` có ba giá trị:
+The `ReservationOutcome` contract has three values:
 
-- `CONFIRMED`: yêu cầu đã được ghi hoặc đã được ghi **trước đó bằng cùng requestId** và service đã xác minh kết quả.
-- `SOLD_OUT`: yêu cầu đã được xử lý nhưng điều kiện chỗ không thỏa mãn.
-- `ALREADY_REGISTERED`: quy tắc không cho một người đăng ký hai lần bằng **hai yêu cầu logic khác nhau**.
+- `CONFIRMED`: the request has been recorded, or was recorded **previously with the same requestId** and the service verified the result.
+- `SOLD_OUT`: the request was processed, but the seat availability condition was not met.
+- `ALREADY_REGISTERED`: the rule forbids one person from registering twice with **two distinct logical requests**.
 
-Đừng trả `ALREADY_REGISTERED` chỉ vì retry lại **cùng** `requestId` sau một HTTP timeout. Retry cùng yêu cầu nên có khả năng trả lại kết quả `CONFIRMED` của giao dịch ban đầu.
+Do not return `ALREADY_REGISTERED` simply because the **same** `requestId` was retried after an HTTP timeout. Retrying the same request should be able to return the `CONFIRMED` result of the original transaction.
 
-Trong các hệ thống cần nhiều thông tin hơn một enum, có thể dùng kiểu kết quả chứa `status`, mã lý do, số chỗ còn lại hoặc thông tin hướng dẫn. Chỉ đưa các thông tin an toàn và cần thiết ra view; không trả lỗi SQL, ID nội bộ nhạy cảm hay stack trace.
+In systems needing more information than an enum, you can use a result type containing `status`, reason code, remaining seats, or guidance details. Pass only safe and necessary information to the view; do not expose SQL errors, sensitive internal IDs, or stack traces.
 
-## 6. Chuyển kết quả nghiệp vụ thành event; phân loại lỗi kỹ thuật ở action
+## 6. Convert Business Outcomes to Events; Classify Technical Errors in the Action
 
-Ví dụ một action sử dụng đúng hợp đồng service:
+Example of an action using the service contract properly:
 
 ```java
 package com.example.booking;
@@ -323,7 +323,7 @@ public class ReservationAction {
                     );
             }
         } catch (TransientDataAccessException ex) {
-            // Chỉ chuyển loại lỗi đã được phân loại trong chính sách.
+            // Only convert error types already classified in the policy.
             log.warn("Temporary booking failure for requestId={}",
                      draft.getRequestId(), ex);
             return new Event(this, "retryableFailure");
@@ -332,157 +332,157 @@ public class ReservationAction {
 }
 ```
 
-**Điều kiện tiên quyết:** ví dụ giả định `ReservationService.reserveOnce` được cài đặt với transaction và idempotency phù hợp, đồng thời ứng dụng đã chấp nhận `TransientDataAccessException` là nhóm sự cố có thể đi tới màn phục hồi. Một số lỗi timeout có kết quả commit chưa xác định; màn phục hồi phải xử lý khả năng đó, không hứa rằng giao dịch chắc chắn chưa được lưu.
+**Prerequisite:** the example assumes `ReservationService.reserveOnce` is implemented with proper transactions and idempotency, and the application accepts `TransientDataAccessException` as an issue group allowed to reach the recovery screen. Some timeout errors have an indeterminate commit outcome; the recovery screen must account for that possibility and not promise that the transaction definitely was not saved.
 
-Action cố ý **không** bắt `Exception` hoặc `RuntimeException` một cách tổng quát. Nếu có bug, lỗi cấu hình bean, `NullPointerException` hay lỗi toàn vẹn dữ liệu chưa được nhận diện, hệ thống cần log và đi theo cơ chế xử lý ngoại lệ chung. Biến mọi exception thành `soldOut` hoặc `retryableFailure` sẽ che lỗi và có thể làm người dùng gửi lại giao dịch không an toàn.
+The action intentionally **does not** catch `Exception` or `RuntimeException` generically. If there is a bug, bean configuration error, `NullPointerException`, or unrecognized data integrity error, the system needs to log it and follow the general exception-handling mechanism. Turning every exception into `soldOut` or `retryableFailure` masks bugs and can cause users to resubmit transactions unsafely.
 
-Có thể chọn mô hình khác: service ném exception nghiệp vụ có kiểu rõ ràng, ví dụ `WorkshopSoldOutException`, và action bắt nó để trả `soldOut`. Tuy nhiên khi trường hợp đó là **kết quả dự kiến thường xuyên**, enum/typed result giúp API dễ đọc, tránh dùng exception làm luồng điều khiển thông thường. Dù chọn cách nào, quy tắc phân loại phải nhất quán giữa service và flow.
+You can choose an alternative model: the service throws a clearly typed business exception, such as `WorkshopSoldOutException`, and the action catches it to return `soldOut`. However, when that case is a **frequent expected outcome**, an enum/typed result keeps the API readable and avoids using exceptions for routine control flow. Whichever approach you choose, the classification rules must stay consistent between service and flow.
 
-### Không được suy luận nghiệp vụ từ mọi lỗi database
+### Do Not Infer Business Meaning from Every Database Error
 
-Một lỗi `DataIntegrityViolationException` có thể là vi phạm unique key đúng quy tắc “đã đăng ký”, nhưng cũng có thể là khóa ngoại thiếu, dữ liệu hỏng hoặc migration sai. Chỉ ánh xạ thành `ALREADY_REGISTERED` khi service biết **chính xác ràng buộc nào** bị vi phạm và đã xác minh ý nghĩa nghiệp vụ. Một catch chung trên tất cả lỗi ràng buộc là không đủ an toàn.
+A `DataIntegrityViolationException` might be a unique key violation matching the "already registered" rule, but it could also be a missing foreign key, corrupted data, or a bad migration. Only map to `ALREADY_REGISTERED` when the service knows **exactly which constraint** was violated and has verified its business meaning. A blanket catch on all constraint errors is not safe enough.
 
-## 7. Exception chưa được xử lý không tương đương một event `error`
+## 7. An Unhandled Exception Is Not Equivalent to an `error` Event
 
-Một hiểu nhầm thường gặp khi viết Spring Web Flow:
+A common misconception when writing Spring Web Flow:
 
-> “Nếu action-state ném exception, engine sẽ tự phát event `error` và chạy transition `on="error"`.”
+> "If an action-state throws an exception, the engine automatically emits an `error` event and takes the `on="error"` transition."
 
-Cách hiểu này không đúng nếu ứng dụng chưa cấu hình hành vi tương ứng. Trong Web Flow, transition từ action-state thường được lựa chọn từ **event** do action trả ra. Một exception chưa được xử lý có thể khiến flow execution thất bại, được xử lý bởi cơ chế ngoại lệ của Web Flow hoặc tầng Spring MVC/web container theo cấu hình.
+This understanding is incorrect unless the application has configured corresponding behavior. In Web Flow, transitions from an action-state are normally chosen from the **event** returned by the action. An unhandled exception can cause the flow execution to fail, handled by Web Flow's exception mechanism or the Spring MVC/web container layer depending on configuration.
 
-Cần tách hai đường:
+Two paths must be separated:
 
 ```mermaid
 flowchart TD
-    A["action-state: submitReservation"] --> B["Gọi ReservationService"]
-    B --> C{"Có kết quả bình thường?"}
-    C -->|Có| D["ReservationOutcome"]
-    D --> E["Action tạo Event"]
-    E --> F["Flow transition theo event"]
-    C -->|Không| G{"Lỗi đã được phân loại và có chính sách?"}
-    G -->|Có, retry an toàn| H["Action tạo retryableFailure"]
+    A["action-state: submitReservation"] --> B["Call ReservationService"]
+    B --> C{"Normal result?"}
+    C -->|Yes| D["ReservationOutcome"]
+    D --> E["Action creates Event"]
+    E --> F["Flow transitions by event"]
+    C -->|No| G{"Error classified with policy?"}
+    G -->|Yes, safe retry| H["Action creates retryableFailure"]
     H --> F
-    G -->|Không| I["Ngoại lệ lan ra"]
+    G -->|No| I["Exception propagates"]
     I --> J["Flow/application exception handling"]
 ```
 
-Với lỗi bất ngờ, giải pháp có thể bao gồm `FlowExecutionExceptionHandler` hoặc cơ chế xử lý lỗi toàn cục, tùy phiên bản và cách đăng ký của dự án. Tránh thêm một đoạn XML “bắt mọi ngoại lệ” khi chưa xác minh contract của thư viện và chính sách bảo mật của ứng dụng.
+For unexpected errors, solutions may include `FlowExecutionExceptionHandler` or a global error-handling mechanism, depending on the project's version and registration style. Avoid adding an XML snippet that "catches all exceptions" without verifying the library contract and the application's security policy.
 
-**Nguyên tắc vận hành:** trang báo lỗi kỹ thuật nên dùng thông báo trung tính (ví dụ “Chúng tôi chưa xác nhận được kết quả, vui lòng kiểm tra trạng thái hoặc thử lại theo hướng dẫn”). Log nội bộ giữ exception và correlation ID; trang của người dùng không hiện stack trace, JDBC URL, tên bảng hoặc thông tin nhạy cảm.
+**Operational principle:** technical error pages should use neutral messaging (for example, "We could not confirm the result yet; please check the status or try again as instructed"). Internal logs retain the exception and correlation ID; the user-facing page does not display stack traces, JDBC URLs, table names, or sensitive details.
 
-## 8. Lỗi tạm thời, lỗi vĩnh viễn và kết quả ghi chưa xác định
+## 8. Transient Errors, Permanent Errors, and Indeterminate Write Outcomes
 
-Ngay trong nhóm kỹ thuật, cũng không nên đặt mọi lỗi vào cùng chính sách retry.
+Even within the technical group, you should not put every error under the same retry policy.
 
-| Nhóm lỗi kỹ thuật | Ví dụ | Ứng xử phù hợp |
+| Technical Error Group | Examples | Appropriate Handling |
 | --- | --- | --- |
-| Tạm thời và có thể retry | Kết nối bị gián đoạn ngắn, deadlock được nhận diện | Retry có kiểm soát, giới hạn số lần và có idempotency |
-| Không thể phục hồi bằng retry tức thì | Cấu hình bean sai, SQL schema sai, sai serialization | Ghi log và báo lỗi hệ thống; cần sửa code/cấu hình |
-| Kết quả ghi không xác định | Timeout sau khi gửi lệnh commit hoặc gọi dịch vụ thanh toán | Tra cứu trạng thái yêu cầu trước; retry bằng **cùng khóa** nếu được bảo đảm |
-| Lỗi xác thực hoặc phân quyền | Token hết hạn, người dùng không đủ quyền | Luồng xác thực/phân quyền riêng, không lặp thao tác ghi |
-| Flow execution hết hạn | Execution key đã bị loại khỏi repository | Hướng dẫn khởi động lại hoặc khôi phục bản nháp an toàn |
+| Transient and retryable | Brief connection drop, recognized deadlock | Controlled retry, capped attempts, with idempotency |
+| Unrecoverable by immediate retry | Misconfigured bean, invalid SQL schema, serialization bug | Log and report system error; requires code/config fix |
+| Indeterminate write outcome | Timeout after sending commit or calling payment service | Query request status first; retry using **same key** if guaranteed |
+| Authentication or authorization error | Expired token, insufficient user permissions | Separate auth/authz flow; do not repeat write operation |
+| Flow execution expired | Execution key evicted from repository | Guide user to restart or safely recover draft |
 
-### Vì sao timeout không đồng nghĩa “thất bại”?
+### Why Does a Timeout Not Mean "Failure"?
 
-Xét chuỗi sự kiện:
+Consider the sequence of events:
 
-1. Client nhấn **Xác nhận**.
-2. Service ghi đặt chỗ vào database.
-3. Transaction commit thành công.
-4. Kết nối tới client bị ngắt trước khi server gửi kết quả.
+1. Client clicks **Confirm**.
+2. Service writes the reservation to the database.
+3. Transaction commits successfully.
+4. Connection to the client drops before the server sends the response.
 
-Client nhận timeout nhưng bản ghi **đã tồn tại**. Nếu nhấn lại và hệ thống tạo một requestId khác, có thể xuất hiện hai giao dịch. Vì vậy:
+The client receives a timeout, yet the record **already exists**. If the user clicks again and the system generates a new requestId, two transactions could appear. Therefore:
 
-- `requestId` phải được tạo ở server trước lần xác nhận và giữ ổn định trong lần chạy flow.
-- Service kiểm tra kết quả hiện có theo `requestId` trước khi tạo bản ghi.
-- Database có ràng buộc duy nhất hoặc cơ chế idempotency tương đương.
-- Khi retry, service dùng lại **cùng requestId**.
-- Nếu đã có kết quả, service trả lại kết quả trước đó.
-- Nếu không thể xác định trạng thái, UI phải mô tả trạng thái là **chưa xác nhận**, không khẳng định “chưa tạo”.
+- `requestId` must be generated on the server before confirmation and kept stable throughout the flow run.
+- The service checks for an existing result by `requestId` before creating a record.
+- The database has a unique constraint or equivalent idempotency mechanism.
+- On retry, the service reuses the **same requestId**.
+- If a result already exists, the service returns the previous outcome.
+- If the status cannot be determined, the UI must describe the state as **unconfirmed**, not claim "not created."
 
-Một màn `technicalRetry` thích hợp có thể hiển thị: “Chúng tôi chưa thể xác nhận kết quả đăng ký. Bạn có thể kiểm tra trạng thái hoặc thử lại.” Hệ thống thật nên ưu tiên **tra cứu trạng thái hiện tại** trước khi cho gửi lại lệnh ghi.
+An appropriate `technicalRetry` screen might display: "We could not confirm your registration result yet. You can check the status or try again." Real systems should prioritize **querying the current status** before allowing a write command to be re-sent.
 
-### Không lặp vô hạn
+### Avoid Infinite Loops
 
-Retry tự động vô hạn trong flow là nguy hiểm: tạo tải lên dịch vụ đang lỗi và khiến người dùng mắc trong vòng lặp. Có thể giới hạn số lần retry, áp dụng backoff trong tầng service/client phù hợp, sau đó chuyển sang hướng dẫn kiểm tra trạng thái hoặc liên hệ hỗ trợ. Không dùng sleep chặn luồng HTTP lâu để mô phỏng backoff.
+Infinite automatic retries inside a flow are dangerous: they put load on a failing service and trap the user in a loop. You can cap retry attempts, apply backoff in an appropriate service/client layer, and then transition to instructions for checking status or contacting support. Do not use long HTTP-thread-blocking sleeps to simulate backoff.
 
-## 9. Scope và phiên: giữ dữ liệu đúng nhưng không giữ lỗi sai
+## 9. Scope and Session: Keep the Right Data Without Keeping Wrong Errors
 
-Một lần thực thi flow chứa thông tin cần đi qua nhiều state. Quyết định scope có ảnh hưởng trực tiếp tới khả năng phục hồi:
+A flow execution holds information that needs to span multiple states. Scope decisions directly affect recoverability:
 
-| Dữ liệu | Nơi nên quản lý | Lý do |
+| Data | Where to Manage | Reason |
 | --- | --- | --- |
-| `reservationDraft` | `flowScope` | Giữ form khi người dùng xem lại, sửa hoặc retry |
-| `requestId` | Bên trong bản nháp do server quản lý và lưu bền vững khi cần | Giữ danh tính yêu cầu logic giữa các lần thử |
-| Lỗi binding/validation | Message context của view hiện tại | Hiển thị lỗi cạnh field, không biến thành lỗi toàn flow |
-| Lý do nghiệp vụ `soldOut` | Outcome rõ nghĩa hoặc view model | Cung cấp hướng dẫn thay đổi lựa chọn |
-| Correlation ID | Context vận hành, log/trace | Liên kết request và lỗi, không lộ dữ liệu nhạy cảm |
-| Bản ghi đăng ký đã commit | Database | Tồn tại ngoài vòng đời flow |
+| `reservationDraft` | `flowScope` | Preserves form data when the user reviews, edits, or retries |
+| `requestId` | Inside the server-managed draft and persisted when needed | Preserves logical request identity across attempts |
+| Binding/validation errors | Current view's message context | Shows errors next to fields without turning into a flow-wide error |
+| `soldOut` business reason | Meaningful outcome or view model | Provides guidance to change selection |
+| Correlation ID | Operational context, logs/traces | Links requests and errors without exposing sensitive data |
+| Committed registration record | Database | Persists beyond the flow lifecycle |
 
-Trong XML, khai báo `<var name="reservationDraft" .../>` cho phép sử dụng một bản nháp trong phạm vi flow. Nếu người dùng từ `soldOut` quay lại `enterDetails`, các trường khác không cần nhập lại. Khi sang `technicalRetry`, cùng bản nháp/cùng `requestId` được dùng cho nhánh retry.
+In XML, declaring `<var name="reservationDraft" .../>` makes a draft available at flow scope. If the user returns from `soldOut` to `enterDetails`, the other fields do not need to be re-entered. When moving to `technicalRetry`, the same draft and `requestId` are used for the retry branch.
 
-**Không** ghi bản nháp vào một thuộc tính session cố định dùng chung cho mọi lần thực thi, vì hai tab có thể ghi đè nhau. Cũng không coi flow scope như nơi lưu bền vững: execution có thể hết hạn hoặc bị loại khỏi repository.
+**Do not** store the draft in a fixed session attribute shared across all executions, because two tabs can overwrite each other. Nor should you treat flow scope as durable storage: an execution can expire or be evicted from the repository.
 
-Trường hợp người dùng rời khỏi flow lâu rồi quay lại, ứng dụng có thể cần bản nháp ở database và quy trình khôi phục riêng. Khi khởi tạo flow mới từ bản nháp, phải kiểm tra lại quyền truy cập, validation và điều kiện nghiệp vụ; không dựa vào event key cũ để thực hiện lệnh ghi.
+If a user leaves the flow for a long time and returns, the application may need a database-backed draft and a dedicated recovery process. When starting a new flow from a draft, you must re-check access permissions, validation, and business conditions; do not rely on an old event key to perform a write command.
 
-### Kết thúc flow khi trạng thái ghi chưa rõ
+### Ending the Flow When the Write Status Is Unknown
 
-Nếu hệ thống cho phép `cancel` từ màn `technicalRetry`, “hủy” ở đây chỉ nên được hiểu là **ngừng tương tác với flow**. Khi kết quả commit chưa xác định, không được tuyên bố rằng giao dịch chắc chắn đã bị hủy. Nếu nghiệp vụ yêu cầu đảo giao dịch đã commit, đó là một thao tác bù trừ riêng với xác thực và điều kiện hợp lệ.
+If the system allows `cancel` from the `technicalRetry` screen, "cancel" here should only be understood as **stopping interaction with the flow**. When the commit outcome is indeterminate, you must not claim that the transaction was definitely cancelled. If the business requires reversing a committed transaction, that is a separate compensating operation with proper authentication and valid conditions.
 
-## 10. Thiết kế giao diện lỗi có thể hành động
+## 10. Design Actionable Error Interfaces
 
-Thông điệp cần phù hợp với điều đã biết.
+Messaging needs to match what is actually known.
 
-| State | Thông điệp gợi ý | Hành động |
+| State | Suggested Message | Action |
 | --- | --- | --- |
-| `enterDetails` và form sai | “Email chưa đúng định dạng.” | Sửa field và gửi lại |
-| `soldOut` | “Khung giờ/workshop này không còn đủ chỗ.” | Chọn lựa chọn khác |
-| `alreadyRegistered` | “Thông tin này đã được đăng ký theo yêu cầu trước đó.” | Xem lại hoặc dùng yêu cầu khác theo quy tắc |
-| `technicalRetry` | “Chưa thể xác nhận kết quả do gián đoạn hệ thống.” | Kiểm tra trạng thái, thử lại an toàn |
-| Lỗi kỹ thuật không phục hồi được | “Không thể hoàn tất thao tác lúc này.” | Dùng đường hỗ trợ/khởi động lại khi phù hợp |
-| Flow hết hạn | “Phiên thao tác đã hết hạn.” | Bắt đầu flow mới hoặc mở bản nháp đã lưu |
+| `enterDetails` with invalid form | "Email format is invalid." | Fix field and resubmit |
+| `soldOut` | "This time slot/workshop does not have enough seats remaining." | Choose another option |
+| `alreadyRegistered` | "These details were already registered in a previous request." | Review or use another request per rules |
+| `technicalRetry` | "Could not confirm the result yet due to a system interruption." | Check status, safely retry |
+| Unrecoverable technical error | "Unable to complete the operation right now." | Use support/restart path as appropriate |
+| Flow expired | "Your session has expired." | Start a new flow or open saved draft |
 
-View không tự quyết định kết luận nghiệp vụ từ chuỗi exception. Lý do được cung cấp qua outcome an toàn hoặc một view model do server kiểm soát.
+The view does not decide business conclusions from an exception string. The reason is supplied through a safe outcome or a server-controlled view model.
 
-Form của view-state gửi event tới URL thực thi flow do Web Flow cung cấp. Ví dụ các nút có thể dùng tên `_eventId_changeSelection`, `_eventId_retry`, `_eventId_cancel` đúng với transition. Các nút gửi lệnh ghi cần dùng POST và CSRF protection theo cấu hình Spring Security. Không thực hiện việc đặt chỗ trong lúc render một view, vì refresh trang có thể gây side effect ngoài ý muốn.
+A view-state form submits events to the flow execution URL provided by Web Flow. For example, buttons can use names `_eventId_changeSelection`, `_eventId_retry`, `_eventId_cancel` matching the transitions. Buttons submitting write commands must use POST and CSRF protection per Spring Security configuration. Do not perform the reservation while rendering a view, because refreshing the page could cause unintended side effects.
 
-Nếu cùng một lỗi xuất hiện liên tục, UI có thể cung cấp mã tham chiếu hỗ trợ. Mã này chỉ nên là correlation ID không tiết lộ dữ liệu riêng tư; log phải được kiểm soát truy cập và có chính sách lưu giữ phù hợp.
+If the same error recurs repeatedly, the UI can provide a support reference code. This code should only be a correlation ID that reveals no private data; logs must have access controls and an appropriate retention policy.
 
-## 11. Quan sát và phân tích lỗi để không nhầm số liệu
+## 11. Observe and Analyze Errors Without Skewing Metrics
 
-Nếu hệ thống đếm mọi `soldOut` như HTTP 500 hoặc incident kỹ thuật, biểu đồ vận hành sẽ báo sai. Ngược lại, nếu mọi timeout đều được chuyển sang view `soldOut`, nhóm vận hành sẽ không thấy lỗi thật.
+If the system counts every `soldOut` as an HTTP 500 or technical incident, operational dashboards will report false alarms. Conversely, if every timeout routes to the `soldOut` view, the operations team will miss real outages.
 
-Có thể tách các số liệu:
+Metrics can be separated:
 
-- `booking_business_rejected_total{reason="sold_out"}`: người dùng bị từ chối hợp lệ.
-- `booking_business_rejected_total{reason="already_registered"}`: trùng theo quy tắc.
-- `booking_technical_failure_total{type="transient_data_access"}`: lỗi kỹ thuật được phân loại.
-- `booking_retry_total{outcome="confirmed"}`: lần retry sau đó xác nhận thành công.
-- `booking_unhandled_exception_total`: lỗi không dự kiến cần điều tra.
+- `booking_business_rejected_total{reason="sold_out"}`: user validly rejected.
+- `booking_business_rejected_total{reason="already_registered"}`: duplicate per business rules.
+- `booking_technical_failure_total{type="transient_data_access"}`: classified technical error.
+- `booking_retry_total{outcome="confirmed"}`: retry attempt that subsequently confirmed success.
+- `booking_unhandled_exception_total`: unexpected error needing investigation.
 
-Tên metric là ví dụ ứng dụng, không phải metric mặc định do Spring Web Flow xuất ra. Tránh nhãn có độ đa dạng cao như email, fullName, requestId hoặc exception message; các dữ liệu này gây lộ thông tin và làm hệ thống metrics quá tải.
+Metric names are application examples, not default metrics emitted by Spring Web Flow. Avoid high-cardinality labels like email, fullName, requestId, or exception message; these leak information and overload the metrics system.
 
-Log của lỗi kỹ thuật nên mang requestId/correlation ID, state hiện tại, event trước đó, loại exception và kết quả xử lý. Không log nguyên form nếu chứa dữ liệu cá nhân. Với lỗi nghiệp vụ, log mức phù hợp để phân tích sản phẩm; không cần tạo stack trace cho mỗi lần hết chỗ.
+Technical error logs should include requestId/correlation ID, current state, previous event, exception type, and handling outcome. Do not log the entire form if it contains personal data. For business rejections, log at an appropriate level for product analytics; there is no need to generate a stack trace for every sold-out event.
 
-## 12. Kiểm thử phải chứng minh được ba nhóm hành vi
+## 12. Tests Must Prove All Three Behavioral Groups
 
-Mỗi nhóm thất bại cần có test độc lập. Một test chỉ assert đã chuyển tới “trang lỗi” là chưa đủ.
+Each failure group needs independent tests. A test that only asserts navigation to an "error page" is not enough.
 
-| Kịch bản | Input/service outcome | Kỳ vọng flow | Kỳ vọng lưu dữ liệu |
+| Scenario | Input/Service Outcome | Flow Expectation | Data Persistence Expectation |
 | --- | --- | --- | --- |
-| Form thiếu email | `next` với email trống | Ở `enterDetails`, hiện lỗi validation | Không gọi `reserveOnce` |
-| Form hợp lệ | `next` | Tới `review` | Chưa gọi `reserveOnce` |
-| Đã hết chỗ | `reserveOnce` trả `SOLD_OUT` | Tới `soldOut` | Không tạo đăng ký |
-| Đã đăng ký bằng yêu cầu khác | Trả `ALREADY_REGISTERED` | Tới `alreadyRegistered` | Không tạo thêm đăng ký |
-| Xác nhận thành công | Trả `CONFIRMED` | Tới `completed` | Tạo/khôi phục đúng một kết quả |
-| Lỗi DB tạm thời | Ném `TransientDataAccessException` | Tới `technicalRetry` | Chưa được phép kết luận trạng thái ghi |
-| Retry cùng yêu cầu | Lặp lại event `retry` | Tới kết quả phù hợp | Cùng `requestId`, không ghi trùng |
-| Exception ngoài dự kiến | Ném `NullPointerException` từ code | Đi theo handler lỗi, không giả thành `soldOut` | Không che lỗi bằng business outcome |
-| Hủy khi form sai | `cancel` | `cancelled` | Không gọi service |
-| Thay đổi lựa chọn | `soldOut` phát `changeSelection` | Về `enterDetails`, giữ bản nháp | Chưa ghi |
-| Execution hết hạn | Event với execution key cũ | Xử lý hết hạn an toàn | Không tạo giao dịch mới |
+| Form missing email | `next` with blank email | Stay at `enterDetails`, show validation error | `reserveOnce` not called |
+| Valid form | `next` | Move to `review` | `reserveOnce` not yet called |
+| Sold out | `reserveOnce` returns `SOLD_OUT` | Move to `soldOut` | No registration created |
+| Already registered by another request | Returns `ALREADY_REGISTERED` | Move to `alreadyRegistered` | No extra registration created |
+| Confirmed success | Returns `CONFIRMED` | Move to `completed` | Exactly one result created/restored |
+| Transient DB error | Throws `TransientDataAccessException` | Move to `technicalRetry` | Not permitted to conclude write status |
+| Retry same request | Repeat `retry` event | Reach appropriate outcome | Same `requestId`, no duplicate write |
+| Unexpected exception | Throws `NullPointerException` from code | Follow error handler, do not fake `soldOut` | Do not mask error with business outcome |
+| Cancel while form invalid | `cancel` | `cancelled` | Service not called |
+| Change selection | `soldOut` emits `changeSelection` | Return to `enterDetails`, preserve draft | Nothing saved yet |
+| Execution expired | Event with stale execution key | Safe expiration handling | No new transaction created |
 
-Ví dụ mã giả mô tả các assertion:
+Pseudocode example describing the assertions:
 
 ```text
 startFlow("booking")
@@ -503,7 +503,7 @@ signal("changeSelection")
   -> draft.workshopId == "WS-01"
   -> draft.requestId == originalRequestId
 
-// Một kịch bản khác: hành trình mới
+// Another scenario: fresh journey
 mockServiceThrows(TransientDataAccessException)
 signal("confirm")
   -> currentState == "technicalRetry"
@@ -515,54 +515,54 @@ signal("retry")
   -> bookingRecord.countFor(requestId) == 1
 ```
 
-Đây là pseudocode để xác định tiêu chí kiểm thử, không phải API chạy trực tiếp. Khi triển khai có thể dùng hỗ trợ test flow của Spring Web Flow, mock service ở tầng action và assert flow scope/state. **Idempotency và transaction phải có kiểm thử tích hợp riêng** với ràng buộc database thật hoặc môi trường tương đương: chỉ test state không chứng minh tránh được race condition.
+This is pseudocode to define test criteria, not directly runnable APIs. When implementing, you can use Spring Web Flow's flow testing support, mock the service at the action layer, and assert flow scope/state. **Idempotency and transactions must have separate integration tests** against real database constraints or an equivalent environment: state tests alone do not prove race conditions are prevented.
 
-Đặc biệt cần test kịch bản **commit thành công rồi mất response**. Khi chạy lại với cùng khóa, service phải trả kết quả đã tồn tại; nếu vẫn tạo hai bản ghi, logic flow đúng cũng không cứu được tính nhất quán dữ liệu.
+In particular, test the scenario where **commit succeeds and then the response is lost**. When re-run with the same key, the service must return the existing result; if two records are still created, correct flow logic alone cannot save data consistency.
 
-## 13. Các sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-### Biến mọi kết quả âm thành exception
+### Turning Every Negative Outcome into an Exception
 
-Ví dụ service dùng `throw new RuntimeException("sold out")` rồi action bắt `RuntimeException` để phát event `error`. Cách làm này khiến lỗi lập trình, lỗi database và hết chỗ không thể phân biệt. Hãy sử dụng kiểu kết quả hoặc exception nghiệp vụ chuyên biệt và chỉ bắt đúng trường hợp cần xử lý.
+For example, a service executes `throw new RuntimeException("sold out")` and the action catches `RuntimeException` to emit an `error` event. This approach makes programming bugs, database failures, and sold-out conditions indistinguishable. Use a dedicated result type or business exception and catch only the exact cases to be handled.
 
-### Bắt mọi exception rồi thông báo “vui lòng thử lại”
+### Catching Every Exception and Showing "Please Try Again"
 
-Không phải lỗi nào cũng phục hồi bằng retry. Lỗi cấu hình, câu SQL sai hay state không còn hợp lệ có thể lặp lại mãi. Hãy phân loại lỗi, log thông tin cần thiết và đặt giới hạn phục hồi.
+Not every error recovers on retry. Configuration errors, malformed SQL, or invalid states will repeat forever. Classify errors, log necessary details, and set recovery limits.
 
-### Tin rằng có transition `on="error"` là đã bắt được exception
+### Assuming Having an `on="error"` Transition Catches Exceptions
 
-Transition nhận **event**; exception lan ra engine theo cơ chế khác. Nếu muốn event `retryableFailure`, action phải tạo event khi đã phân loại được trường hợp đó, hoặc phải có handler chuyên biệt được cấu hình đúng.
+Transitions receive **events**; exceptions propagate out to the engine via a different mechanism. If you want a `retryableFailure` event, the action must produce that event after classifying the case, or a dedicated handler must be properly configured.
 
-### Dùng retry tạo requestId mới
+### Generating a New requestId on Retry
 
-Điều này biến một yêu cầu logic thành hai giao dịch khác nhau. Giữ nguyên idempotency key; service có trách nhiệm ghi nhận và trả lại kết quả của lần trước.
+This turns one logical request into two distinct transactions. Preserve the idempotency key; the service is responsible for recording and returning the result from the prior attempt.
 
-### Hiển thị “không thành công” khi outcome chưa rõ
+### Showing "Failed" When the Outcome Is Unknown
 
-Timeout xảy ra sau commit là ví dụ điển hình. Dùng thông điệp “chưa xác nhận được” và cung cấp khả năng tra cứu trạng thái.
+A timeout occurring after commit is a classic example. Use an "unconfirmed" message and provide the ability to look up the status.
 
-### Dùng session chung làm nguồn dữ liệu
+### Using a Shared Session Attribute as the Data Source
 
-Hai tab có thể ghi đè nhau và mang theo lỗi/thông báo cũ. Dùng `flowScope` cho bản nháp của execution, lưu dữ liệu bền vững ở database khi có yêu cầu khôi phục dài hạn.
+Two tabs can overwrite each other and carry over stale errors/messages. Use `flowScope` for the execution's draft, and persist data to a database when long-term recovery is required.
 
-### Cho phép lỗi kỹ thuật vượt qua xác thực quyền
+### Allowing Technical Errors to Bypass Permission Checks
 
-Việc truy vấn lần đầu lỗi không phải lý do để bỏ kiểm tra quyền ở lần retry. Mọi lần gọi service ghi phải tiếp tục áp dụng xác thực, phân quyền, điều kiện nghiệp vụ và transaction thích hợp.
+A failed initial query is no reason to skip authorization checks on retry. Every write service call must continue to enforce authentication, authorization, business conditions, and appropriate transactions.
 
-## 14. Bài thực hành: bổ sung từ chối nghiệp vụ và lỗi kỹ thuật vào flow đổi lịch
+## 14. Practice Exercise: Add Business Rejections and Technical Errors to a Rescheduling Flow
 
-Hãy xây dựng flow **đổi lịch khám** với các yêu cầu:
+Build an **appointment rescheduling** flow with the following requirements:
 
-1. Người dùng chọn lịch mới, xem lại và xác nhận.
-2. Nếu lịch mới vừa kín, service trả `SLOT_UNAVAILABLE`; flow hiển thị state nghiệp vụ cho phép chọn lại.
-3. Nếu lịch không thuộc phạm vi được phép đổi, service từ chối bằng một outcome rõ nghĩa hoặc cơ chế phân quyền phù hợp.
-4. Nếu database timeout, action chỉ tạo event retry khi lỗi đã được phân loại và tầng lưu có cơ chế chống ghi trùng.
-5. Nếu exception chưa nhận diện xuất hiện, hệ thống đi theo handler ngoại lệ thay vì giả định lịch đã kín.
-6. Bản nháp và khóa yêu cầu được giữ khi quay về sửa hoặc thử lại.
-7. Nếu response bị mất sau commit, retry cùng khóa phải trả kết quả của lần đầu.
+1. The user selects a new time slot, reviews, and confirms.
+2. If the new slot just filled up, the service returns `SLOT_UNAVAILABLE`; the flow displays a business state allowing re-selection.
+3. If the appointment is not eligible for rescheduling, the service rejects it with a clear outcome or an appropriate authorization mechanism.
+4. If the database times out, the action creates a retry event only when the error is classified and the persistence layer has duplicate-write protection.
+5. If an unrecognized exception occurs, the system follows the exception handler instead of assuming the slot is full.
+6. The draft and request key are preserved when going back to edit or retrying.
+7. If the response is lost after commit, retrying with the same key must return the first attempt's result.
 
-Đầu ra mong đợi gồm sơ đồ Mermaid, bảng event/transition, XML flow tối thiểu, interface service có outcome nghiệp vụ, action chuyển outcome thành event, và bộ test bao phủ các nhánh kể trên.
+Expected outputs include a Mermaid diagram, event/transition table, minimal flow XML, service interface with business outcomes, action converting outcomes to events, and a test suite covering the branches above.
 
-Khi tự đánh giá, hãy trả lời: **(a)** dữ liệu sai được xử lý ở validation hay service; **(b)** hệ thống đã biết kết luận nghiệp vụ hay chưa; **(c)** exception nào đủ điều kiện chuyển thành event phục hồi; **(d)** retry có thể tạo side effect lặp không; **(e)** flow đã hết hạn thì giao dịch được xác minh ra sao; **(f)** người dùng thấy thông báo đúng với mức chắc chắn của hệ thống hay chưa.
+When self-evaluating, answer: **(a)** is invalid data handled in validation or the service; **(b)** does the system already know the business conclusion or not; **(c)** which exceptions qualify to become recovery events; **(d)** could a retry create duplicate side effects; **(e)** if the flow expired, how is the transaction verified; **(f)** does the user see messages matching the system's level of certainty?
 
-Khi phân biệt rõ kết quả nghiệp vụ thất bại với lỗi kỹ thuật, mô hình state/event/transition của Spring Web Flow phản ánh đúng điều hệ thống thực sự biết. Người dùng nhận được hướng xử lý phù hợp, service giữ được tính toàn vẹn giao dịch và nhóm phát triển có đủ tín hiệu để kiểm thử, giám sát và phục hồi sự cố.
+When business failures are clearly distinguished from technical errors, Spring Web Flow's state/event/transition model accurately reflects what the system actually knows. Users receive appropriate next steps, services maintain transactional integrity, and development teams gain clear signals for testing, monitoring, and incident recovery.

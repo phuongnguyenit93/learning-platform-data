@@ -1,14 +1,14 @@
-# Phân biệt RSocket trực tiếp với broker trong lưu trữ và phát lại
+# Distinguishing Direct RSocket from Brokers for Storage and Replay
 
-RSocket và message broker đều giúp các thành phần trong hệ thống trao đổi dữ liệu bất đồng bộ, nhưng chúng giải quyết hai bài toán khác nhau. **RSocket trực tiếp** thiết lập một phiên giao tiếp giữa hai peer để gửi request, stream hoặc channel với độ trễ thấp và flow control. **Message broker** nhận message từ producer, lưu hoặc xếp hàng theo cấu hình, rồi phân phối cho consumer theo chính sách retention, acknowledgement và replay của broker.
+RSocket and message brokers both help system components exchange data asynchronously, yet they solve two different problems. **Direct RSocket** establishes a communication session between two peers to send requests, streams, or channels with low latency and flow control. A **message broker** receives messages from producers, stores or queues them according to configuration, and distributes them to consumers according to the broker's retention, acknowledgement, and replay policies.
 
-Điểm cần nhớ là RSocket là giao thức giao tiếp; nó không tự trở thành một kho message bền vững. Một kết nối RSocket có thể đang hoạt động và truyền dữ liệu rất hiệu quả, nhưng nếu peer offline hoặc phiên bị mất thì ứng dụng không có lịch sử để phát lại trừ khi tự lưu dữ liệu hoặc chuyển nó vào một hệ thống lưu trữ/broker. Broker được thiết kế để tách thời điểm producer gửi khỏi thời điểm consumer xử lý, đồng thời cung cấp khả năng lưu giữ và đọc lại message theo mô hình của từng sản phẩm.
+The key point to remember is that RSocket is a communication protocol; it does not automatically become a durable message store. An RSocket connection may be active and transmit data very efficiently, but if a peer goes offline or the session is lost, the application has no history to replay unless it stores the data itself or forwards it into a storage system or broker. Brokers are designed to decouple when a producer sends from when a consumer processes, while providing message retention and replay according to each product's model.
 
-## 1. Hai mô hình giải quyết hai nhu cầu khác nhau
+## 1. Two Models Solving Two Different Needs
 
-### RSocket trực tiếp
+### Direct RSocket
 
-Client mở kết nối TCP hoặc WebSocket tới server RSocket. Hai peer có thể trao đổi request-response, fire-and-forget, request-stream hoặc request-channel trên phiên đó. Một kết nối có thể multiplex nhiều stream và dùng backpressure để điều tiết lượng payload đang truyền.
+A client opens a TCP or WebSocket connection to an RSocket server. Both peers can exchange request-response, fire-and-forget, request-stream, or request-channel interactions over that session. A single connection can multiplex many streams and use backpressure to regulate the volume of in-flight payloads.
 
 ```text
 Client  ───── RSocket connection ───── Server
@@ -16,11 +16,11 @@ Client  ───── RSocket connection ───── Server
           stream / channel
 ```
 
-Mô hình này phù hợp khi hai bên cần giao tiếp trực tiếp, tương tác ngay và thường cùng online. Server có thể xử lý request, trả response hoặc phát dữ liệu realtime. Nếu muốn giữ message sau khi phiên kết thúc, ứng dụng phải lưu message vào database, log hoặc broker riêng.
+This model fits when both sides need direct communication, immediate interaction, and are typically online together. The server can process requests, return responses, or emit real-time data. If messages must survive after the session ends, the application must separately persist them to a database, log, or broker.
 
-### Message broker
+### Message Broker
 
-Producer gửi message tới broker. Broker nhận trách nhiệm lưu hoặc xếp hàng theo cấu hình, sau đó consumer đọc message độc lập với thời điểm producer gửi.
+A producer sends messages to a broker. The broker takes responsibility for storing or queuing them per configuration, and consumers then read messages independently of when the producer sent them.
 
 ```text
 Producer ─────> Broker ─────> Consumer A
@@ -30,41 +30,41 @@ Producer ─────> Broker ─────> Consumer A
                   └─────────> Consumer C
 ```
 
-Consumer có thể offline trong một khoảng thời gian rồi đọc lại message còn trong retention/queue. Broker cũng có thể phân phối message cho nhiều consumer, cân bằng tải theo consumer group hoặc queue subscription. Khả năng lưu bền vững và replay phụ thuộc loại broker, cấu hình replication, retention, acknowledgement và cách consumer quản lý offset.
+Consumers can go offline for a period of time and later read messages still within retention or the queue. A broker can also distribute messages to multiple consumers, load-balancing across consumer groups or queue subscriptions. Durability and replay capabilities depend on the broker type, replication configuration, retention, acknowledgements, and how consumers manage offsets.
 
-## 2. So sánh RSocket trực tiếp và broker
+## 2. Comparing Direct RSocket and Brokers
 
-| Tiêu chí | RSocket trực tiếp | Message broker |
+| Criterion | Direct RSocket | Message Broker |
 |---|---|---|
-| Mục tiêu chính | Giao tiếp hai chiều, realtime, request và stream | Lưu giữ, đệm và phân phối message giữa các thành phần |
-| Kết nối | Peer giữ phiên TCP/WebSocket | Producer/consumer kết nối tới broker độc lập |
-| Độ trễ | Thường thấp khi kết nối đã mở | Có thêm hop và chi phí ghi/đọc broker; đổi lại producer không cần chờ consumer online |
-| Lưu trữ mặc định | Không có durable message log do giao thức cung cấp | Có thể lưu queue hoặc log theo cấu hình broker |
-| Consumer offline | Không tự lưu message để consumer đọc sau | Message có thể chờ trong queue/log trong thời hạn lưu giữ |
-| Replay | Không có replay nghiệp vụ tùy ý; Resumption chỉ khôi phục phiên theo giới hạn session | Có thể đọc lại theo offset, replay log hoặc requeue tùy broker |
-| Fan-out | Server phải quản lý subscription và phát tới peer đang kết nối | Broker hỗ trợ routing, topic, queue hoặc consumer group |
-| Flow control | Reactive Streams và RSocket `REQUEST_N` cho stream/channel | Broker có prefetch, credit, consumer lag hoặc cơ chế flow control riêng |
-| Acknowledgement | Tùy interaction và hợp đồng ứng dụng | ACK/offset/commit theo semantics của broker |
-| Thứ tự | Theo stream và cách ứng dụng xử lý trên phiên | Theo partition, queue hoặc ordering guarantee của broker |
-| Phục hồi | Reconnect/Resumption, rồi ứng dụng quyết định tiếp tục từ đâu | Consumer có thể đọc lại message chưa ack hoặc từ offset đã lưu |
-| Phù hợp | Tương tác trực tiếp, UI realtime, command-response, live session | Job nền, tích hợp nhiều hệ thống, event fan-out, consumer offline, replay |
+| Primary goal | Bidirectional, real-time communication, requests, and streams | Storing, buffering, and distributing messages across components |
+| Connection | Peers hold a TCP/WebSocket session | Producers/consumers connect to the broker independently |
+| Latency | Usually low once the connection is open | Adds a hop and broker read/write cost; in return, producers need not wait for consumers to be online |
+| Default storage | No durable message log provided by the protocol | Can persist queues or logs per broker configuration |
+| Offline consumer | Does not automatically store messages for later reading | Messages can wait in a queue/log within the retention window |
+| Replay | No arbitrary business replay; Resumption only recovers a session within session limits | Can re-read by offset, replay logs, or requeue depending on the broker |
+| Fan-out | Server must manage subscriptions and emit to connected peers | Broker supports routing, topics, queues, or consumer groups |
+| Flow control | Reactive Streams and RSocket `REQUEST_N` for streams/channels | Brokers have prefetch, credits, consumer lag, or their own flow control mechanisms |
+| Acknowledgement | Depends on interaction and application contract | ACK/offset/commit per broker semantics |
+| Ordering | Per stream and application session handling | Per partition, queue, or broker ordering guarantee |
+| Recovery | Reconnect/Resumption, after which the application decides where to continue | Consumers can re-read unacked messages or resume from a saved offset |
+| Best fit | Direct interaction, real-time UI, command-response, live sessions | Background jobs, multi-system integration, event fan-out, offline consumers, replay |
 
-Không có lựa chọn nào tốt hơn trong mọi tình huống. Hãy chọn theo yêu cầu về độ trễ, khả năng chịu mất kết nối, lưu giữ, số consumer và cách xác nhận xử lý.
+Neither choice is superior in every scenario. Choose based on latency requirements, disconnect tolerance, retention, consumer count, and processing acknowledgement needs.
 
-## 3. RSocket không tự lưu message để phát lại
+## 3. RSocket Does Not Automatically Persist Messages for Replay
 
-RSocket truyền payload qua một kết nối và cung cấp các interaction model khác nhau. Giao thức không yêu cầu server ghi mọi payload vào database hoặc log bền vững. Khi connection bị đóng, stream có thể kết thúc và message chưa được ứng dụng lưu có thể không còn cách nào lấy lại.
+RSocket transmits payloads over a connection and provides various interaction models. The protocol does not require the server to write every payload to a database or durable log. When a connection closes, streams may terminate, and messages not saved by the application may be unrecoverable.
 
-Các kiểu tương tác có semantics khác nhau:
+Interaction models have different semantics:
 
-| Interaction | Điều gì được xác nhận? | Điều gì không được bảo đảm tự động? |
+| Interaction | What is confirmed? | What is not automatically guaranteed? |
 |---|---|---|
-| Request-response | Client nhận một payload phản hồi hoặc lỗi | Không tự bảo đảm response chỉ được gửi sau khi transaction nghiệp vụ đã commit; ứng dụng phải thiết kế điểm ACK |
-| Fire-and-forget | Requester gửi payload mà không chờ response nghiệp vụ | Không có xác nhận rằng responder đã lưu hoặc xử lý thành công |
-| Request-stream | Responder phát nhiều payload theo demand của requester | Không tự lưu lịch sử stream để consumer mới đọc lại từ đầu |
-| Request-channel | Hai bên gửi nhiều payload trên cùng tương tác | Không tự lưu input/output để phát lại sau khi phiên mất |
+| Request-response | Client receives one response payload or an error | Does not automatically guarantee the response was sent only after a business transaction committed; the application must design the ACK point |
+| Fire-and-forget | Requester sends a payload without waiting for a business response | No confirmation that the responder saved or processed it successfully |
+| Request-stream | Responder emits multiple payloads per requester demand | Does not automatically save stream history for new consumers to read from the start |
+| Request-channel | Both sides send multiple payloads in the same interaction | Does not automatically save input/output for replay after session loss |
 
-Ví dụ client gửi fire-and-forget:
+Example client sending fire-and-forget:
 
 ```java
 Mono<Void> sent = requester
@@ -73,11 +73,11 @@ Mono<Void> sent = requester
     .send();
 ```
 
-`send()` hoàn tất theo contract gửi của API, không phải acknowledgement nghiệp vụ rằng server đã ghi metric vào kho bền vững. Nếu metric bắt buộc không được mất, cần chuyển nó qua một đường ghi bền vững và có cơ chế xác nhận phù hợp.
+`send()` completes per the API's send contract, not as a business acknowledgement that the server persisted the metric to durable storage. If the metric must not be lost, route it through a durable write path with an appropriate confirmation mechanism.
 
-## 4. Request-response có thể trả ACK nghiệp vụ, nhưng phải định nghĩa rõ
+## 4. Request-Response Can Return a Business ACK, But Must Define It Clearly
 
-Với request-response, server có thể trả một DTO xác nhận:
+With request-response, the server can return an acknowledgement DTO:
 
 ```java
 public record PublishEventRequest(
@@ -110,17 +110,17 @@ class EventController {
 }
 ```
 
-Trong ví dụ, `PERSISTED` chỉ nên được trả sau khi `eventService.persist(...)` hoàn tất theo semantics bền vững mà hệ thống cam kết. Nếu handler trả `ACCEPTED` ngay sau khi đưa vào queue trong bộ nhớ, client không được hiểu đó là đã lưu bền vững. Tên trạng thái ACK phải nói chính xác điều đã xảy ra.
+In this example, `PERSISTED` should only be returned after `eventService.persist(...)` completes with the durability semantics promised by the system. If the handler returned `ACCEPTED` immediately after placing it in an in-memory queue, the client must not interpret that as durably persisted. The ACK status name must state precisely what occurred.
 
-Ngay cả khi server commit rồi nhưng response bị mất, client vẫn có thể không biết kết quả. Vì vậy, request ghi quan trọng nên có `eventId`/idempotency key và route tra cứu trạng thái hoặc cơ chế dedup khi gửi lại.
+Even when the server commits and the response is lost, the client still may not know the outcome. Therefore, important write requests should include an `eventId`/idempotency key and a status lookup route or deduplication mechanism on resend.
 
-## 5. Broker cung cấp retention và replay theo mô hình riêng
+## 5. Brokers Provide Retention and Replay Under Their Own Models
 
-Broker không phải tất cả đều lưu và phát lại theo cùng một cách. Cần phân biệt hai nhóm phổ biến:
+Not all brokers store and replay messages the same way. Distinguish two common groups:
 
-### Log-based broker
+### Log-Based Broker
 
-Một broker dạng log như Apache Kafka ghi record vào partition theo thứ tự append. Record được giữ theo retention time/size hoặc chính sách compact. Consumer group đọc từ offset và lưu vị trí đã commit. Consumer có thể reset offset hoặc tạo consumer group mới để đọc lại record còn trong retention.
+A log-based broker like Apache Kafka appends records sequentially into partitions. Records are retained by retention time/size or compaction policy. A consumer group reads by offset and stores its committed position. Consumers can reset offsets or create a new consumer group to re-read records still within retention.
 
 ```text
 Partition log:
@@ -132,52 +132,52 @@ offset 3 ── event D
        consumer offset = 2
 ```
 
-Consumer có thể tiếp tục từ offset đã commit hoặc đọc lại từ offset trước đó nếu chính sách cho phép. Replay không có nghĩa broker sẽ tự chạy lại tác dụng phụ an toàn; consumer cần idempotency vì record có thể được xử lý lại.
+Consumers can resume from the committed offset or re-read from an earlier offset if policy permits. Replay does not mean the broker automatically makes re-running side effects safe; consumers need idempotency because records may be processed again.
 
-### Queue-based broker
+### Queue-Based Broker
 
-Một broker kiểu queue như RabbitMQ thường giữ message trong queue tới khi consumer ACK hoặc message được xử lý theo chính sách queue. Nếu consumer mất kết nối trước ACK, message có thể được requeue và giao lại. Dead-letter exchange/queue có thể nhận message bị reject hoặc hết hạn theo cấu hình.
+A queue-based broker like RabbitMQ typically holds messages in a queue until a consumer ACKs or the message is handled per queue policy. If a consumer disconnects before ACKing, the message can be requeued and redelivered. A dead-letter exchange/queue can receive rejected or expired messages per configuration.
 
-Queue-based delivery thường phục vụ competing consumers: một message được giao cho một consumer trong nhóm tại một thời điểm theo cơ chế queue. Muốn nhiều hệ thống cùng nhận một sự kiện, cần fan-out qua exchange/topic và các queue/subscription tương ứng.
+Queue-based delivery usually serves competing consumers: one message is delivered to one consumer in the group at a time per queue semantics. To deliver one event to multiple systems simultaneously, fan out via exchanges/topics and corresponding queues/subscriptions.
 
-### Kiểm tra cấu hình thực tế
+### Check Actual Configuration
 
-Khả năng replay phụ thuộc ít nhất vào:
+Replay capability depends at least on:
 
-- Message có được ghi bền vững hay chỉ nằm trong bộ nhớ.
-- Replication và mức xác nhận ghi.
-- Retention time/size hoặc TTL của queue.
-- Chính sách ACK, offset commit, requeue và dead-letter.
-- Consumer group/subscription có giữ trạng thái đọc riêng hay không.
-- Broker có bị xóa message sau ACK hay vẫn giữ trong log.
+- Whether messages are persisted to disk or held only in memory.
+- Replication and write acknowledgement levels.
+- Retention time/size or queue TTL.
+- ACK, offset commit, requeue, and dead-letter policies.
+- Whether consumer groups/subscriptions maintain independent read states.
+- Whether the broker deletes messages after ACK or retains them in a log.
 
-Không nên nói “dùng broker là chắc chắn không mất message”. Broker chỉ cung cấp các bảo đảm đã được cấu hình; ứng dụng phải xác định mức bền vững, replication, acknowledgement và retention phù hợp.
+Do not say “using a broker guarantees zero message loss.” A broker only provides the guarantees that have been configured; the application must define appropriate durability, replication, acknowledgement, and retention levels.
 
-## 6. Replay khác retry và khác RSocket Resumption
+## 6. Replay Differs from Retry and RSocket Resumption
 
-Ba khái niệm này giải quyết các vấn đề khác nhau:
+These three concepts solve different problems:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Retry | Gửi lại một thao tác/request sau lỗi; cần phân loại lỗi và idempotency để tránh side effect trùng |
-| Replay | Đọc lại message/event đã được lưu từ một log, queue hoặc kho lịch sử theo cursor/offset |
-| RSocket Resumption | Tiếp tục một phiên RSocket bị gián đoạn bằng trạng thái phiên và buffer frame còn được giữ trong giới hạn cấu hình |
+| Retry | Re-sending an operation/request after an error; requires error classification and idempotency to avoid duplicate side effects |
+| Replay | Re-reading stored messages/events from a log, queue, or history store by cursor/offset |
+| RSocket Resumption | Continuing an interrupted RSocket session using session state and frame buffers still retained within configured limits |
 
-RSocket Resumption không phải durable event log. Nó có thể giúp một peer tiếp tục phiên và nhận các frame còn nằm trong resume state, nhưng không cung cấp retention tùy ý, consumer group độc lập hoặc khả năng cho một consumer mới đọc lịch sử nghiệp vụ. Nếu session state hoặc resume buffer không còn, ứng dụng vẫn cần reconnect và khôi phục từ cursor/dữ liệu bền vững của chính nó.
+RSocket Resumption is not a durable event log. It can help a peer resume a session and receive frames still held in the resume state, but it does not provide arbitrary retention, independent consumer groups, or the ability for a new consumer to read business history. If session state or the resume buffer is gone, the application still needs to reconnect and recover from its own durable cursor/store.
 
-Broker replay cũng không phải retry một request RPC. Replay thường phát lại event đã lưu cho consumer; retry gọi lại thao tác có thể tạo side effect mới nếu không idempotent.
+Broker replay is also not retrying an RPC request. Replay generally re-emits stored events to consumers; retrying invokes an operation again and can produce new side effects if not idempotent.
 
-## 7. Khi nào nên dùng RSocket trực tiếp?
+## 7. When Should You Use Direct RSocket?
 
-Chọn RSocket trực tiếp khi hai peer cần trao đổi ngay và kết quả phụ thuộc vào phiên giao tiếp đang hoạt động:
+Choose direct RSocket when two peers need immediate exchange and the outcome depends on an active communication session:
 
-- UI cần request-response tới backend với độ trễ thấp.
-- Server phát trạng thái realtime cho client đang kết nối.
-- Hai dịch vụ cần request-channel để trao đổi dữ liệu hai chiều liên tục.
-- Một phiên làm việc có trạng thái tạm thời, ví dụ điều khiển thiết bị hoặc phối hợp tác vụ trực tiếp.
-- Client cần backpressure theo nhu cầu thay vì polling liên tục.
+- A UI needs low-latency request-response calls to the backend.
+- The server pushes real-time status to connected clients.
+- Two services need a request-channel for continuous bidirectional data exchange.
+- A working session carries transient state, such as device control or live task coordination.
+- The client needs demand-based backpressure instead of continuous polling.
 
-Ví dụ client đọc một đơn hàng trực tiếp:
+Example client reading an order directly:
 
 ```java
 Mono<OrderView> order = requester
@@ -186,7 +186,7 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ```
 
-Server có thể cung cấp stream trạng thái:
+The server can expose a status stream:
 
 ```java
 @MessageMapping("orders.{orderId}.watch")
@@ -195,30 +195,30 @@ Flux<OrderEvent> watch(@DestinationVariable String orderId) {
 }
 ```
 
-Nếu client disconnect, subscription của phiên đó kết thúc hoặc cần được phục hồi theo chính sách ứng dụng. Nếu client phải nhận đủ mọi event kể cả khi offline, chỉ dùng stream trực tiếp là chưa đủ; hãy lưu event và cho client tiếp tục từ cursor hoặc dùng broker.
+If the client disconnects, that session's subscription ends or must be recovered according to application policy. If the client must receive every event even while offline, a direct stream alone is insufficient; persist events and let the client resume from a cursor or use a broker.
 
-## 8. Khi nào nên dùng broker?
+## 8. When Should You Use a Broker?
 
-Chọn broker khi producer và consumer không cần online cùng lúc, hoặc hệ thống cần lưu message để xử lý sau:
+Choose a broker when producers and consumers do not need to be online at the same time, or when the system must store messages for later processing:
 
-- Job nền có thể chạy sau vài giây hoặc vài phút.
-- Tích hợp nhiều hệ thống mà không muốn producer biết từng consumer.
-- Nhiều consumer độc lập cần nhận cùng một event.
-- Consumer có thể dừng để triển khai hoặc bảo trì.
-- Cần replay event để tái dựng projection, chạy lại pipeline hoặc điều tra sự cố.
-- Cần đệm lưu lượng khi producer tạm thời nhanh hơn consumer.
-- Cần retry, dead-letter và quản lý poison message ở tầng message delivery.
+- Background jobs that can run seconds or minutes later.
+- Integrating multiple systems without coupling the producer to every consumer.
+- Multiple independent consumers needing the same event.
+- Consumers that may stop for deployments or maintenance.
+- Needing event replay to rebuild projections, rerun pipelines, or investigate incidents.
+- Buffering traffic spikes when producers temporarily outpace consumers.
+- Needing retries, dead-lettering, and poison-message management at the message delivery layer.
 
-Ví dụ: dịch vụ đơn hàng phát `OrderCreated`; hệ thống kho, hóa đơn và thông báo xử lý độc lập. Broker giữ event theo chính sách retention/queue để mỗi consumer xử lý theo tiến độ riêng. Dịch vụ đơn hàng không cần mở một RSocket stream trực tiếp tới từng hệ thống nhận.
+For example: the order service emits `OrderCreated`; warehouse, invoicing, and notification systems process it independently. The broker retains the event per retention/queue policy so each consumer progresses at its own pace. The order service does not need to open a direct RSocket stream to every receiving system.
 
-## 9. Kiến trúc kết hợp RSocket và broker
+## 9. Combining RSocket and Brokers in One Architecture
 
-Trong nhiều hệ thống, giải pháp phù hợp là dùng cả hai:
+In many systems, the right solution is to use both:
 
-- RSocket phục vụ tương tác realtime giữa client và edge/application service.
-- Database/outbox hoặc broker lưu các event cần xử lý bền vững.
-- Broker phân phối event tới các hệ thống downstream.
-- RSocket trả ACK hoặc phát trạng thái trực tiếp cho client đang online.
+- RSocket serves real-time interactions between clients and edge/application services.
+- A database/outbox or broker stores events requiring durable processing.
+- The broker distributes events to downstream systems.
+- RSocket returns ACKs or streams live status directly to online clients.
 
 ```mermaid
 flowchart LR
@@ -231,19 +231,19 @@ flowchart LR
     E -->|RSocket response / live update| C
 ```
 
-Ví dụ, client gửi yêu cầu đặt hàng qua RSocket. Server xác thực, kiểm tra request, ghi đơn hàng và outbox record trong cùng transaction. Khi transaction commit, relay gửi `OrderCreated` tới broker. Server có thể trả `PERSISTED` cho client sau commit. Kho, hóa đơn và thông báo tiêu thụ event độc lập; nếu một consumer offline, broker giữ event theo retention/queue policy.
+For example, a client submits an order request via RSocket. The server authenticates, validates the request, and writes the order and an outbox record in the same transaction. Once the transaction commits, a relay sends `OrderCreated` to the broker. The server can return `PERSISTED` to the client after commit. Warehouse, invoicing, and notification consume the event independently; if one consumer is offline, the broker holds the event per retention/queue policy.
 
-Thiết kế này tránh việc server vừa commit database vừa trực tiếp gọi nhiều hệ thống ngoài trong cùng request rồi phải tự xử lý hàng loạt timeout không xác định.
+This design avoids committing the database and directly calling multiple external systems in the same request, only to deal with cascading ambiguous timeouts.
 
-## 10. Transactional Outbox nối database với broker
+## 10. Transactional Outbox Connecting Database and Broker
 
-Nếu ứng dụng ghi database rồi gửi broker bằng hai thao tác độc lập, có một cửa sổ lỗi:
+If an application writes to the database and sends to a broker in two independent operations, a failure window exists:
 
-1. Database commit thành công.
-2. Ứng dụng crash trước khi publish broker.
-3. Trạng thái nghiệp vụ đã tồn tại nhưng event không được phát.
+1. The database transaction commits.
+2. The application crashes before publishing to the broker.
+3. The business state exists, yet the event was never emitted.
 
-Transactional Outbox giải quyết khoảng trống dual-write bằng cách lưu thay đổi nghiệp vụ và outbox record trong cùng transaction:
+Transactional Outbox closes this dual-write gap by saving the business change and the outbox record in the same transaction:
 
 ```sql
 BEGIN;
@@ -257,13 +257,13 @@ VALUES ('EVT-9001', 'ORD-1001', 'OrderCreated', '{...}', CURRENT_TIMESTAMP);
 COMMIT;
 ```
 
-Relay đọc outbox chưa được publish, gửi event tới broker và đánh dấu trạng thái gửi theo acknowledgement. Nếu relay crash sau khi broker nhận event nhưng trước khi đánh dấu, event có thể được gửi lại. Do đó consumer vẫn cần dedup theo `event_id`.
+A relay reads unpublished outbox rows, sends events to the broker, and marks delivery status upon acknowledgement. If the relay crashes after the broker receives the event but before marking the row, the event may be resent. Hence consumers still need deduplication by `event_id`.
 
-Outbox bảo đảm thay đổi nghiệp vụ và ý định phát event được commit cùng nhau; nó không tự tạo exactly-once delivery xuyên database và broker.
+Outbox guarantees that the business change and the intent to publish commit together; it does not automatically create exactly-once delivery across the database and broker.
 
-## 11. Inbox/dedup ở consumer khi broker giao lại
+## 11. Consumer Inbox/Dedup on Broker Redelivery
 
-Broker thường có thể giao lại message khi consumer crash trước khi ACK/commit offset. Consumer nên dùng inbox hoặc bảng dedup:
+Brokers can often redeliver messages when a consumer crashes before ACKing or committing an offset. Consumers should use an inbox or deduplication table:
 
 ```sql
 BEGIN;
@@ -282,118 +282,118 @@ WHERE order_id = 'ORD-1001'
 COMMIT;
 ```
 
-Ví dụ dùng cú pháp PostgreSQL. CTE `claimed` chỉ trả về hàng khi event ID chưa được xử lý; projection chỉ cập nhật khi insert thành công. Inbox record và thay đổi projection nằm trong cùng transaction để crash không tạo trạng thái “đã đánh dấu xử lý nhưng projection chưa cập nhật” hoặc ngược lại. Sau commit, consumer mới ACK message hoặc commit offset theo semantics broker.
+The example uses PostgreSQL syntax. The `claimed` CTE returns a row only when the event ID has not been processed yet; the projection updates only if the insert succeeded. The inbox record and projection update live in the same transaction so a crash cannot leave “marked processed without updating projection” or vice versa. Only after commit does the consumer ACK the message or commit the offset per broker semantics.
 
-Trong code consumer thực tế, hãy kiểm tra số hàng projection được cập nhật. Nếu aggregate không tồn tại hoặc điều kiện cập nhật không thỏa mãn, rollback transaction hoặc đưa event vào quy trình xử lý lỗi; không commit inbox record như thể event đã được áp dụng thành công.
+In real consumer code, check the number of updated projection rows. If the aggregate does not exist or the update condition is unmet, roll back the transaction or route the event to error handling; never commit the inbox record as if the event were applied successfully.
 
-Dedup retention phải dài hơn khoảng thời gian broker có thể replay message và thời gian vận hành cho phép chạy lại. Nếu xóa inbox record quá sớm, một replay cũ có thể tạo side effect lần nữa.
+Dedup retention must outlast how long the broker can replay messages and the operational replay window. Deleting inbox records too early allows an old replay to trigger side effects again.
 
-## 12. Phân biệt ACK của RSocket và ACK của broker
+## 12. Distinguishing RSocket ACKs from Broker ACKs
 
-ACK có ý nghĩa theo tầng nơi nó được phát:
+An ACK carries meaning specific to the layer that emitted it:
 
-| ACK | Điều nó có thể xác nhận | Không nên suy diễn |
+| ACK | What it can confirm | What should not be inferred |
 |---|---|---|
-| RSocket request-response | Responder đã tạo response theo contract ứng dụng | Không mặc định database đã commit nếu handler trả response quá sớm |
-| RSocket `send()`/FNF hoàn tất | Requester hoàn tất thao tác gửi theo API | Không có nghĩa responder đã xử lý hoặc lưu bền vững |
-| Application ACK `PERSISTED` | Server cam kết dữ liệu đã được lưu theo định nghĩa ứng dụng | Không có nghĩa tất cả consumer downstream đã xử lý |
-| Broker producer ACK | Broker xác nhận message theo cấu hình durability/replication | Không có nghĩa consumer đã xử lý |
-| Consumer ACK/offset commit | Broker được phép coi message/offset đã được consumer xác nhận | Không có nghĩa side effect bên ngoài broker đã hoàn tất trừ khi consumer commit sau side effect |
+| RSocket request-response | Responder produced a response per the application contract | Do not assume the database committed if the handler returns too early |
+| RSocket `send()`/FNF completion | Requester completed the send operation per the API | Does not mean the responder processed or durably stored it |
+| Application ACK `PERSISTED` | Server guarantees data was persisted per application definition | Does not mean all downstream consumers have processed it |
+| Broker producer ACK | Broker acknowledged the message per durability/replication settings | Does not mean consumers have processed it |
+| Consumer ACK/offset commit | Broker may treat the message/offset as confirmed by the consumer | Does not mean external side effects finished unless the consumer commits after side effects |
 
-Đặt tên ACK cụ thể như `RECEIVED`, `ACCEPTED`, `PERSISTED`, `PUBLISHED` hoặc `PROCESSED`. Tài liệu hóa chính xác thời điểm phát ACK và điều kiện bền vững tương ứng.
+Use specific ACK names such as `RECEIVED`, `ACCEPTED`, `PERSISTED`, `PUBLISHED`, or `PROCESSED`. Document the exact moment each ACK is emitted and its corresponding durability condition.
 
-## 13. Fan-out, competing consumers và replay
+## 13. Fan-Out, Competing Consumers, and Replay
 
-Broker hỗ trợ nhiều mô hình phân phối:
+Brokers support multiple distribution models:
 
-- **Competing consumers**: nhiều instance cùng tiêu thụ một queue/group để chia tải; một message được một consumer trong nhóm xử lý theo semantics của broker.
-- **Fan-out/pub-sub**: nhiều subscription hoặc queue độc lập nhận cùng một event.
-- **Log consumers**: nhiều consumer group đọc cùng log nhưng giữ offset riêng, vì vậy mỗi nhóm có thể xử lý lịch sử độc lập.
+- **Competing consumers**: multiple instances consume one queue/group to share load; each message is processed by one consumer in the group per broker semantics.
+- **Fan-out/pub-sub**: multiple independent subscriptions or queues receive the same event.
+- **Log consumers**: multiple consumer groups read the same log while maintaining separate offsets, so each group can process history independently.
 
-RSocket trực tiếp cũng có thể fan-out tới nhiều client đang online bằng cách server giữ các subscription và phát dữ liệu cho từng peer. Nhưng server phải tự quản lý danh sách subscriber, backpressure, buffer, lifecycle và hành vi khi một subscriber offline. RSocket không tự tạo durable queue riêng cho mỗi client.
+Direct RSocket can also fan out to multiple online clients by having the server maintain subscriptions and emit data to each peer. However, the server must manually manage the subscriber list, backpressure, buffers, lifecycle, and offline-subscriber behavior. RSocket does not automatically create a durable queue per client.
 
-Nếu cần client offline nhận lại event sau khi đăng nhập, hãy cấp cursor/offset hoặc subscription ID gắn với kho/broker bền vững. Không giữ một `Flux` trong bộ nhớ rồi coi nó là lịch sử phát lại.
+If offline clients must catch up on events after logging back in, provide a cursor/offset or subscription ID backed by a durable store/broker. Never hold an in-memory `Flux` and treat it as replayable history.
 
-## 14. Backpressure không thay thế persistence
+## 14. Backpressure Does Not Replace Persistence
 
-RSocket `REQUEST_N` điều tiết số payload mà responder được phép phát theo demand của requester. Điều đó giúp slow consumer không bị đẩy dữ liệu vô hạn nếu nguồn hỗ trợ backpressure. Tuy nhiên:
+RSocket `REQUEST_N` throttles how many payloads a responder may emit based on requester demand. That prevents slow consumers from being flooded indefinitely if the source supports backpressure. However:
 
-- Backpressure không ghi message xuống đĩa.
-- Backpressure không giữ message khi client offline.
-- Backpressure không cung cấp replay sau khi session mất.
-- Backpressure không tự cân bằng tải hoặc lưu message cho consumer khác.
+- Backpressure does not write messages to disk.
+- Backpressure does not retain messages while a client is offline.
+- Backpressure does not provide replay after session loss.
+- Backpressure does not balance load or buffer messages for other consumers.
 
-Broker cũng có flow control riêng, ví dụ prefetch ở queue broker hoặc consumer lag/partition fetch ở log broker. Flow control giới hạn lượng message đang được giao/đọc; retention và persistence là cơ chế riêng.
+Brokers also have their own flow control, such as prefetch in queue brokers or consumer lag/partition fetch in log brokers. Flow control limits how many messages are in flight or read at once; retention and persistence are separate mechanisms.
 
-Nếu producer nhanh hơn consumer, broker có thể tích lũy backlog trong giới hạn dung lượng và retention. Hệ thống cần theo dõi queue depth/consumer lag và có cảnh báo khi backlog tăng quá lâu.
+If producers outpace consumers, a broker can accumulate a backlog within its storage and retention limits. Systems must monitor queue depth/consumer lag and alert when backlogs grow for too long.
 
-## 15. Thứ tự và partition khi replay
+## 15. Ordering and Partitions During Replay
 
-RSocket stream giữ thứ tự phát trong một stream theo giao thức, nhưng nếu ứng dụng xử lý song song bằng `flatMap`, thứ tự hoàn thành nghiệp vụ có thể khác thứ tự đầu vào. Với broker, ordering thường được bảo đảm trong phạm vi queue hoặc partition, không nhất thiết trên toàn topic.
+An RSocket stream preserves emission order within a single stream at the protocol level, yet if the application processes concurrently with `flatMap`, business completion order can differ from input order. With brokers, ordering is usually guaranteed within a queue or partition, not necessarily across an entire topic.
 
-Nếu cần thứ tự theo một aggregate, ví dụ tất cả event của một đơn hàng, hãy dùng `orderId` làm partition key hoặc routing key phù hợp. Khi consumer chạy song song, các event của cùng aggregate phải đi qua cùng một luồng tuần tự hoặc có sequence/version để phát hiện event đến sai thứ tự.
+If ordering per aggregate is required—such as all events for one order—use `orderId` as the partition key or appropriate routing key. When consumers run concurrently, events for the same aggregate must pass through a sequential pipeline or carry sequence/version numbers to detect out-of-order arrivals.
 
-Replay có thể đưa event cũ trở lại sau event mới nếu consumer reset offset hoặc nhiều partition được xử lý đồng thời. Handler nên kiểm tra sequence/version và chỉ áp dụng chuyển trạng thái hợp lệ.
+Replays can reintroduce older events after newer ones if a consumer resets offsets or processes multiple partitions concurrently. Handlers should check sequence/version and apply only valid state transitions.
 
-## 16. Xử lý poison message, retry và dead-letter
+## 16. Handling Poison Messages, Retries, and Dead Letters
 
-Broker giúp tách việc gửi khỏi xử lý, nhưng một message lỗi vĩnh viễn có thể được giao lại nhiều lần và chặn queue hoặc partition. Nên phân loại lỗi consumer:
+A broker decouples sending from processing, but a permanently failing message can be redelivered repeatedly and block a queue or partition. Classify consumer errors:
 
-- Lỗi tạm thời: retry có backoff, giới hạn attempts và không giữ message vô thời hạn.
-- Lỗi dữ liệu/schema vĩnh viễn: đưa vào dead-letter queue/topic kèm nguyên nhân.
-- Lỗi phụ thuộc: pause/limit consumer hoặc retry có kiểm soát.
-- Lỗi kết quả không xác định sau side effect: dùng idempotency/inbox và tra cứu trạng thái.
+- Transient errors: retry with backoff, cap attempts, and do not hold the message indefinitely.
+- Permanent data/schema errors: route to a dead-letter queue/topic along with the failure reason.
+- Dependency errors: pause/throttle the consumer or retry in a controlled manner.
+- Unknown-outcome errors after side effects: use idempotency/inbox and status lookups.
 
-Dead-letter không phải nơi để bỏ quên message. Cần có quy trình quan sát, sửa dữ liệu, replay có chọn lọc và audit ai đã thực hiện replay. Trước khi replay, consumer phải có dedup để side effect cũ không xảy ra lần nữa.
+A dead-letter queue is not a place to forget messages. Maintain observability, data repair procedures, selective replay, and audit trails of who triggered replays. Before replaying, ensure consumers deduplicate so old side effects do not recur.
 
-RSocket trực tiếp không có DLQ tích hợp ở tầng giao thức. Nếu muốn giữ request lỗi để xử lý sau, server phải ghi request/error vào kho hoặc broker và cung cấp workflow quản trị tương ứng.
+Direct RSocket has no built-in protocol-level DLQ. If failed requests must be retained for later processing, the server must write the request/error to a store or broker and provide the corresponding administrative workflow.
 
-## 17. Ví dụ chọn kiến trúc theo yêu cầu
+## 17. Example Architecture Choices by Requirement
 
-| Yêu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Typical Fit | Rationale |
 |---|---|---|
-| UI cần xem trạng thái đơn hàng đang thay đổi | RSocket request-stream | Client đang online và cần cập nhật trực tiếp |
-| Tạo đơn hàng và cần biết đã commit hay chưa | RSocket request-response + idempotency | Trả application ACK sau commit; retry an toàn bằng key |
-| Phát `OrderCreated` cho kho, hóa đơn và thông báo | Outbox + broker | Nhiều consumer độc lập, cần lưu và phân phối lại |
-| Consumer có thể offline vài giờ | Broker có retention/queue phù hợp | Message chờ trong thời gian consumer offline |
-| Thiết bị gửi telemetry tốc độ cao, dashboard chỉ cần trạng thái mới nhất | RSocket stream hoặc channel + sampling/aggregation; lưu raw nếu cần | Tối ưu realtime; lịch sử đầy đủ phải lưu riêng |
-| Cần tái dựng projection từ lịch sử event | Log broker hoặc event store | Có cursor/offset và replay lịch sử |
-| Lệnh điều khiển thiết bị cần xác nhận thực thi | RSocket request-response với operation ID, hoặc broker command workflow | Cần ACK nghiệp vụ, status lookup và dedup |
-| Một dịch vụ cần gọi một dịch vụ khác ngay để lấy dữ liệu | RSocket request-response hoặc HTTP/gRPC tùy hệ thống | Không cần thêm broker nếu không có nhu cầu lưu/đệm/replay |
+| UI needs to watch live order status changes | RSocket request-stream | Client is online and needs live updates |
+| Create an order and know whether it committed | RSocket request-response + idempotency | Return application ACK after commit; retry safely with key |
+| Emit `OrderCreated` to warehouse, invoicing, and notifications | Outbox + broker | Multiple independent consumers needing persistence and distribution |
+| Consumer may be offline for several hours | Broker with suitable retention/queue | Messages wait while the consumer is offline |
+| Devices send high-rate telemetry; dashboard only needs latest state | RSocket stream or channel + sampling/aggregation; persist raw separately if needed | Optimizes real-time delivery; full history must be stored separately |
+| Need to rebuild projections from event history | Log broker or event store | Provides cursors/offsets and historical replay |
+| Device control command needing execution confirmation | RSocket request-response with operation ID, or broker command workflow | Needs business ACK, status lookup, and dedup |
+| One service needs to call another immediately for data | RSocket request-response or HTTP/gRPC depending on system | No need to add a broker without storage/buffering/replay requirements |
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi RSocket connection là message queue | Message mất khi peer offline hoặc session hết hạn | Persist vào database/broker nếu cần giao sau |
-| Coi `send()` là server đã xử lý | Client không biết event đã được lưu chưa | Dùng application ACK hoặc broker producer acknowledgement phù hợp |
-| Coi Resumption là replay lịch sử | Không khôi phục được dữ liệu ngoài resume session/buffer | Dùng cursor/offset và durable store |
-| Dùng broker nhưng không bật durability/replication phù hợp | Broker có thể mất dữ liệu khi lỗi máy hoặc cấu hình | Xác định durability SLA và kiểm tra cấu hình thật |
-| Commit offset trước side effect | Crash có thể làm mất tác dụng phụ dù message đã bị coi là xử lý | Commit side effect và inbox atomically, sau đó ACK/commit offset |
-| Retry consumer mà không dedup | Side effect xảy ra nhiều lần | Inbox/event ID/idempotency key |
-| Dùng một queue cho nhiều consumer nhưng mong mọi consumer nhận một bản | Chỉ một consumer trong nhóm có thể nhận mỗi message | Dùng fan-out subscription/queue hoặc consumer group độc lập |
-| Dùng RSocket stream cho consumer offline dài hạn | Không có durable backlog cho client | Broker/event log hoặc database cursor |
-| Replay toàn bộ log vào hệ thống production mà không kiểm soát | Tải đột biến và side effect trùng | Replay vào consumer riêng, throttle và dedup |
+| Treating an RSocket connection as a message queue | Messages are lost when peers go offline or sessions expire | Persist to database/broker if deferred delivery is required |
+| Treating `send()` as server-processed | Client does not know if the event was saved | Use an appropriate application ACK or broker producer acknowledgement |
+| Treating Resumption as history replay | Cannot recover data outside the resume session/buffer | Use cursors/offsets and a durable store |
+| Using a broker without enabling proper durability/replication | Broker can lose data on machine failure or misconfiguration | Define durability SLA and verify actual configuration |
+| Committing offsets before side effects | Crashes can lose side effects even though the message is marked processed | Atomically commit side effects and inbox, then ACK/commit offset |
+| Retrying consumers without dedup | Side effects happen multiple times | Inbox/event ID/idempotency key |
+| Using one queue for many consumers expecting every consumer to get a copy | Only one consumer in the group receives each message | Use fan-out subscriptions/queues or independent consumer groups |
+| Using an RSocket stream for long-term offline consumers | No durable backlog for the client | Broker/event log or database cursor |
+| Replaying the entire log into production uncontrollably | Traffic spikes and duplicate side effects | Replay into a dedicated consumer, throttle, and deduplicate |
 
-## 19. Checklist lựa chọn và vận hành
+## 19. Selection and Operations Checklist
 
-- [ ] Xác định consumer có phải online cùng thời điểm với producer hay không.
-- [ ] Xác định message có cần lưu sau khi connection/session kết thúc không.
-- [ ] Xác định retention, replay, fan-out và consumer group có phải yêu cầu bắt buộc không.
-- [ ] Phân biệt request-response/FNF/stream/channel với queue/log delivery.
-- [ ] Định nghĩa application ACK theo đúng mốc `ACCEPTED`, `PERSISTED` hoặc `PROCESSED`.
-- [ ] Nếu dùng broker, cấu hình persistence, replication, retention/TTL, ACK và dead-letter phù hợp.
-- [ ] Dùng outbox để nối transaction database với publish broker khi cần tránh dual-write.
-- [ ] Dùng inbox/dedup/idempotency để xử lý giao lại hoặc replay.
-- [ ] Chọn partition/routing key theo yêu cầu ordering.
-- [ ] Theo dõi consumer lag, queue depth, oldest message age, retry và DLQ.
-- [ ] Giới hạn backlog, tốc độ replay và concurrency của consumer.
-- [ ] Không nhầm RSocket Resumption với durable replay.
-- [ ] Kiểm thử producer/consumer offline, crash sau side effect trước ACK và replay trùng.
+- [ ] Determine whether consumers must be online at the same time as producers.
+- [ ] Determine whether messages must survive after the connection/session ends.
+- [ ] Determine whether retention, replay, fan-out, and consumer groups are mandatory requirements.
+- [ ] Distinguish request-response/FNF/stream/channel from queue/log delivery.
+- [ ] Define application ACKs precisely at `ACCEPTED`, `PERSISTED`, or `PROCESSED`.
+- [ ] If using a broker, configure persistence, replication, retention/TTL, ACKs, and dead-lettering appropriately.
+- [ ] Use an outbox to bridge database transactions with broker publishing when avoiding dual-writes.
+- [ ] Use inbox/dedup/idempotency to handle redeliveries or replays.
+- [ ] Choose partition/routing keys according to ordering requirements.
+- [ ] Monitor consumer lag, queue depth, oldest message age, retries, and DLQs.
+- [ ] Bound backlogs, replay rates, and consumer concurrency.
+- [ ] Never confuse RSocket Resumption with durable replay.
+- [ ] Test producer/consumer downtime, crashes after side effects before ACK, and duplicate replays.
 
-RSocket trực tiếp phù hợp với giao tiếp realtime giữa các peer đang hoạt động; broker phù hợp với message cần lưu, phân phối độc lập và phát lại sau này. RSocket Resumption giúp phục hồi một phiên trong phạm vi trạng thái phiên còn được giữ, còn broker replay dựa trên message được lưu theo retention/queue policy. Trong kiến trúc tích hợp thực tế, kết hợp RSocket cho tương tác trực tiếp với outbox và broker cho công việc bền vững thường tạo ra ranh giới rõ ràng giữa trải nghiệm realtime và xử lý nền đáng tin cậy.
+Direct RSocket fits real-time communication between active peers; brokers fit messages that must be stored, distributed independently, and replayed later. RSocket Resumption recovers a session within the bounds of retained session state, whereas broker replay relies on messages persisted per retention/queue policies. In practical integration architectures, combining RSocket for direct interaction with an outbox and broker for durable work establishes a clean boundary between real-time experiences and reliable background processing.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Interaction Models and Resumption](https://rsocket.io/about/protocol/)
 - [RSocket — Protocol Overview](https://rsocket.io/)

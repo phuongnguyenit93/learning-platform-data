@@ -1,97 +1,97 @@
-# Lưu chuyển image bằng archive khi không truy cập được registry
+# Transferring Images via Archives When a Registry Is Unreachable
 
-Trong chương **Registry và phân phối image có kiểm soát**, registry là cách phổ biến để lưu trữ và phân phối container image. Tuy nhiên, có những môi trường không thể truy cập registry do mạng bị cô lập, chính sách bảo mật, kết nối gián đoạn hoặc hệ thống triển khai nằm trong vùng mạng riêng. Khi đó, có thể đóng gói image thành archive, chuyển file qua một kênh được phép rồi nạp archive vào image store ở máy đích.
+In the **Controlled Image Registries and Distribution** chapter, registries are the standard way to store and distribute container images. However, some environments cannot access a registry due to air-gapped networks, security policies, intermittent connectivity, or deployment systems inside isolated network zones. In those situations, you can package an image into an archive, transfer the file through an authorized channel, and load the archive into the image store on the target host.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào quy trình lưu image bằng archive, chuyển giao offline, nạp image ở môi trường đích và xác minh tính toàn vẹn trước khi triển khai.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on saving images as archives, offline handoff, loading images in the target environment, and verifying integrity prior to deployment.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích khi nào cần chuyển image bằng archive thay vì pull/push registry.
-- Dùng **docker image save** để đóng gói image và các layer cần thiết.
-- Dùng **docker image load** để nạp archive vào Docker image store.
-- Nén, truyền và kiểm tra checksum của archive.
-- Phân biệt image archive với container filesystem export.
-- Nhận biết giới hạn về kiến trúc CPU, tag, digest, metadata và dữ liệu volume.
-- Bảo vệ archive và xác minh nguồn gốc image trong quy trình chuyển giao.
+- Explain when to transfer images via archives instead of pushing/pulling via a registry.
+- Use **docker image save** to package an image and its required layers.
+- Use **docker image load** to import an archive into the Docker image store.
+- Compress, transfer, and verify archive checksums.
+- Distinguish an image archive from a container filesystem export.
+- Recognize constraints involving CPU architecture, tags, digests, metadata, and volume data.
+- Protect archives and verify image provenance during handoff workflows.
 
-## 1. Khi nào cần lưu chuyển image bằng archive?
+## 1. When Should You Transfer Images via Archives?
 
-Thông thường, máy build đẩy image lên registry và máy triển khai tải image xuống:
-
-~~~text
-Máy build -> Registry -> Máy triển khai
-~~~
-
-Quy trình này thuận tiện khi hai phía có thể kết nối tới registry và có cơ chế xác thực phù hợp. Archive hữu ích trong các trường hợp:
-
-- Môi trường production không có kết nối Internet.
-- Data center hoặc mạng OT/edge được cô lập.
-- Máy đích chỉ nhận file qua phương tiện chuyển giao được kiểm soát.
-- Kết nối tới registry không ổn định hoặc bị chặn bởi firewall.
-- Cần chuyển một phiên bản image đã được phê duyệt vào vùng mạng kín.
-- Cần lưu snapshot image để phục vụ triển khai hoặc khôi phục trong tương lai.
-
-Quy trình archive có dạng:
+Normally, a build machine pushes an image to a registry and a deployment machine pulls it down:
 
 ~~~text
-Máy có image -> Archive -> Kênh chuyển file -> Máy đích -> Image store
+Build host -> Registry -> Deployment host
 ~~~
 
-Archive thay thế bước pull/push qua registry trong lần chuyển giao đó. Nó không thay thế hoàn toàn registry như một hệ thống quản lý phiên bản, phân quyền, retention, replication và audit. Khi số lượng image hoặc tần suất phát hành tăng, cần cân nhắc registry nội bộ hoặc cơ chế phân phối artifact có kiểm soát.
+This workflow is convenient when both sides can connect to a registry with proper authentication. Archives are useful when:
 
-## 2. Image archive chứa những gì?
+- Production environments have no Internet access.
+- Data centers or OT/edge networks are isolated.
+- Target hosts only accept files over controlled transfer media.
+- Registry connectivity is unstable or blocked by firewalls.
+- An approved image version must be carried into an air-gapped network zone.
+- Image snapshots must be preserved for future deployment or recovery.
 
-Container image được tạo từ cấu hình image và các layer filesystem. Khi lưu image thành archive, Docker đóng gói các thành phần cần để nạp lại image, bao gồm:
+The archive workflow looks like:
 
-- Manifest mô tả image và các layer được tham chiếu.
-- Cấu hình image, ví dụ entrypoint, command, environment, user và working directory.
-- Các layer filesystem.
-- Thông tin tag được lưu trong archive.
+~~~text
+Host with image -> Archive -> File transfer channel -> Target host -> Image store
+~~~
 
-Lệnh **docker image save** lưu image cùng các layer cha cần thiết. Vì vậy, máy đích không cần tải lại những layer đó từ registry khi nạp archive.
+Archives substitute for the registry pull/push step in that specific handoff. They do not fully replace a registry as a system for version governance, access control, retention, replication, and auditing. As image counts or release frequency grow, consider an internal registry or controlled artifact distribution system.
 
-Archive image không phải bản sao toàn bộ trạng thái của một container đang chạy. Nó không tự bao gồm:
+## 2. What Does an Image Archive Contain?
 
-- Writable layer phát sinh từ các thay đổi sau khi container được tạo.
-- Nội dung volume hoặc bind mount.
-- Network, port mapping hoặc cấu hình runtime của container.
-- Tiến trình, memory, socket và trạng thái đang chạy.
-- Secret được cấp riêng lúc triển khai.
-- Log do container tạo ra nếu log không nằm trong image.
+A container image consists of image configuration and filesystem layers. When saving an image into an archive, Docker packages the components required to restore the image, including:
 
-Nếu ứng dụng lưu dữ liệu trong named volume, cần sao lưu volume theo quy trình riêng. Không thể dùng **docker image save** để sao lưu dữ liệu nghiệp vụ trong volume.
+- Manifests describing the image and referenced layers.
+- Image configuration such as entrypoint, command, environment, user, and working directory.
+- Filesystem layers.
+- Tag information stored inside the archive.
 
-## 3. Lưu image bằng docker image save
+**docker image save** saves the image along with all required parent layers. Thus, the target machine does not need to download those layers from a registry when loading the archive.
 
-Giả sử máy build đã có image:
+An image archive is not a full snapshot of a running container's state. It does not automatically include:
+
+- The writable layer created from changes after container creation.
+- Volume or bind mount contents.
+- Network settings, port mappings, or container runtime configuration.
+- Processes, memory, sockets, and live execution state.
+- Secrets injected separately at deployment time.
+- Logs produced by the container if those logs are not inside the image.
+
+If an application stores data in a named volume, back up that volume through its own procedure. You cannot use **docker image save** to back up business data inside volumes.
+
+## 3. Saving Images with `docker image save`
+
+Suppose the build machine already has the image:
 
 ~~~bash
 docker image ls
 ~~~
 
-Đặt tag rõ ràng trước khi lưu:
+Apply an explicit tag before saving:
 
 ~~~bash
 docker image tag myapp:build-42 registry.internal.example/team/myapp:1.4.2
 ~~~
 
-Tag này giúp máy đích nhận được tên image nhất quán với cách triển khai. Nếu không cần registry reference, có thể dùng một tag nội bộ như **myapp:1.4.2**.
+This tag ensures the target machine receives an image name consistent with deployment configs. If no registry reference is needed, use an internal tag such as **myapp:1.4.2**.
 
-Lưu một image thành archive:
+Save one image to an archive:
 
 ~~~bash
 docker image save --output myapp-1.4.2.tar registry.internal.example/team/myapp:1.4.2
 ~~~
 
-Hoặc dùng dạng rút gọn:
+Or use the shorthand form:
 
 ~~~bash
 docker save -o myapp-1.4.2.tar myapp:1.4.2
 ~~~
 
-Hai lệnh đều tạo archive image ở định dạng Docker archive để dùng với **docker image load**. Archive là file tar; nó chứa image và các layer cần thiết, không phải một file root filesystem phẳng.
+Both commands produce an image archive in Docker archive format for use with **docker image load**. The archive is a tar file containing the image and its required layers, not a flattened root filesystem.
 
-Có thể lưu nhiều image trong cùng một archive:
+You can save multiple images in a single archive:
 
 ~~~bash
 docker image save -o release-bundle.tar \
@@ -100,28 +100,28 @@ docker image save -o release-bundle.tar \
   redis:7.4
 ~~~
 
-Việc gộp nhiều image có thể giảm số lần chuyển file khi máy đích cần một bộ image cho cùng đợt triển khai. Tuy nhiên, archive lớn sẽ khó truyền lại từng phần khi chỉ một image thay đổi. Hãy chọn cách đóng gói phù hợp với quy mô release.
+Bundling multiple images reduces the number of file transfers when the target host needs a set of images for the same release. However, large archives are harder to resend incrementally when only one image changes. Choose packaging granularity matching release scale.
 
-Kiểm tra archive đã tạo:
+Inspect the generated archive:
 
 ~~~bash
 ls -lh myapp-1.4.2.tar
 sha256sum myapp-1.4.2.tar
 ~~~
 
-Lệnh đầu xem kích thước file; lệnh thứ hai tạo checksum SHA-256 để đối chiếu sau khi chuyển. Checksum cần được truyền qua một kênh tin cậy hoặc được ký để có thể xác minh nguồn gốc.
+The first command checks file size; the second generates a SHA-256 checksum for comparison after transfer. Checksums must be transmitted over a trusted channel or signed to establish provenance.
 
-## 4. Nén archive để giảm dung lượng truyền
+## 4. Compressing Archives to Reduce Transfer Size
 
-Archive tar có thể lớn. Có thể nén bằng gzip:
+Tar archives can be large. You can compress with gzip:
 
 ~~~bash
 docker image save myapp:1.4.2 | gzip -c > myapp-1.4.2.tar.gz
 ~~~
 
-Lệnh trên truyền dữ liệu từ stdout của **docker image save** qua gzip rồi ghi file nén. Nó không cần tạo một file tar trung gian chưa nén.
+This streams stdout from **docker image save** into gzip and writes the compressed file, avoiding an uncompressed intermediate tar file.
 
-Kiểm tra kích thước:
+Verify size and integrity:
 
 ~~~bash
 ls -lh myapp-1.4.2.tar.gz
@@ -129,81 +129,81 @@ gzip -t myapp-1.4.2.tar.gz
 sha256sum myapp-1.4.2.tar.gz
 ~~~
 
-**gzip -t** kiểm tra cấu trúc luồng nén có hợp lệ hay không. Nó không xác minh image có đúng nguồn phát hành hay không.
+**gzip -t** validates the compressed stream structure. It does not verify whether the image came from a valid publisher.
 
-Khi máy đích nhận archive gzip, có thể giải nén thành luồng rồi nạp trực tiếp:
+When the target machine receives a gzipped archive, you can decompress to a stream and load directly:
 
 ~~~bash
 gzip -dc myapp-1.4.2.tar.gz | docker image load
 ~~~
 
-Hoặc giải nén thành file tar trước:
+Or extract to a tar file first:
 
 ~~~bash
 gzip -dc myapp-1.4.2.tar.gz > myapp-1.4.2.tar
 docker image load --input myapp-1.4.2.tar
 ~~~
 
-Giải nén thành file trung gian cần thêm dung lượng lưu trữ. Nạp trực tiếp qua pipe phù hợp khi máy đích có đủ khả năng xử lý luồng và không cần giữ file tar chưa nén.
+Extracting an intermediate file requires extra disk space. Streaming via pipe works well when the target machine handles streaming cleanly and does not need to keep the uncompressed tar file.
 
-## 5. Chuyển archive sang máy đích
+## 5. Transferring Archives to the Target Host
 
-Archive có thể được chuyển qua phương tiện hoặc giao thức truyền file được tổ chức cho phép:
+Archives can be transferred via media or file-transfer protocols permitted by the organization:
 
-- Ổ lưu trữ rời đã được kiểm soát và quét theo chính sách.
-- SFTP hoặc SCP qua kênh SSH được xác thực.
-- Máy trung gian trong vùng mạng được phê duyệt.
-- Kho artifact nội bộ có hỗ trợ file lớn.
-- Quy trình chuyển file một chiều vào mạng cô lập.
+- Controlled and scanned removable storage media per policy.
+- SFTP or SCP over an authenticated SSH channel.
+- Bastion or staging host inside an approved network zone.
+- Internal artifact repository supporting large files.
+- Unidirectional file-transfer workflows into isolated networks.
 
-Ví dụ dùng SCP:
+Example using SCP:
 
 ~~~bash
 scp myapp-1.4.2.tar.gz deploy@node-offline:/srv/image-import/
 ~~~
 
-Ví dụ này dùng kết nối SSH tới máy đích; nó không yêu cầu registry. Nếu môi trường hoàn toàn không có kết nối mạng, hãy dùng phương tiện chuyển file offline đã được phê duyệt.
+This example uses SSH to the target host; it requires no registry. In completely disconnected environments, use approved offline transfer media.
 
-Khi chuyển file, cần bảo đảm:
+When transferring files, ensure:
 
-1. Máy nhận có đủ dung lượng cho archive và image sau khi nạp.
-2. File được đặt trong thư mục chỉ người có quyền triển khai mới truy cập.
-3. Kênh chuyển file bảo vệ tính toàn vẹn và tính bí mật khi cần.
-4. Checksum được đối chiếu sau khi nhận.
-5. Có thông tin release, tag, digest hoặc mã phiên bản đi cùng archive.
+1. The receiving machine has enough disk space for both the archive and the loaded image.
+2. Files are placed in a directory accessible only to authorized deployers.
+3. The transfer channel protects integrity and confidentiality when needed.
+4. Checksums are verified upon receipt.
+5. Release details, tags, digests, or version identifiers accompany the archive.
 
-Không nên chỉ dựa vào tên file như **myapp-latest.tar.gz** để xác định phiên bản. Tên file có thể bị đổi hoặc trùng; cần đối chiếu metadata và checksum.
+Never rely solely on a filename like **myapp-latest.tar.gz** to identify a version. Filenames can be renamed or collide; always cross-check metadata and checksums.
 
-## 6. Nạp archive bằng docker image load
+## 6. Loading Archives with `docker image load`
 
-Trên máy đích, nạp archive tar:
+On the target machine, load the tar archive:
 
 ~~~bash
 docker image load --input myapp-1.4.2.tar
 ~~~
 
-Hoặc dùng stdin:
+Or via stdin:
 
 ~~~bash
 cat myapp-1.4.2.tar | docker image load
 ~~~
 
-Với archive gzip, cách tương thích rõ ràng là giải nén qua pipe:
+For gzipped archives, a clean compatible approach is decompressing via pipe:
 
 ~~~bash
 gzip -dc myapp-1.4.2.tar.gz | docker image load
 ~~~
 
-Docker đọc archive, khôi phục image cùng tag có trong archive vào image store cục bộ. Lệnh **load** không khởi chạy container và không tạo volume hay network.
+Docker reads the archive and restores the image along with its stored tags into the local image store. The **load** command does not start containers and creates neither volumes nor networks.
 
-Kiểm tra image đã nạp:
+Inspect the loaded image:
 
 ~~~bash
 docker image ls
 docker image inspect myapp:1.4.2
 ~~~
 
-Xem ID, hệ điều hành và kiến trúc:
+View ID, operating system, and architecture:
 
 ~~~bash
 docker image inspect \
@@ -211,53 +211,53 @@ docker image inspect \
   myapp:1.4.2
 ~~~
 
-Nếu archive có nhiều image, kiểm tra từng tag cần dùng. Nếu tag mong muốn không xuất hiện, xem lại các reference đã đưa vào lệnh save và danh sách tag có trong archive.
+If the archive holds multiple images, inspect every required tag. If an expected tag is missing, review which references were passed to `save` and which tags are present in the archive.
 
-## 7. Xác minh tính toàn vẹn và đúng image sau khi chuyển
+## 7. Verifying Integrity and Correct Image After Transfer
 
-Có nhiều lớp xác minh khác nhau. Không nên xem một phép kiểm tra là đủ cho mọi mục tiêu.
+Verification involves multiple layers. Do not treat a single check as sufficient for every goal.
 
-### Kiểm tra checksum của file archive
+### Checking the Archive File Checksum
 
-Trên máy nguồn:
-
-~~~bash
-sha256sum myapp-1.4.2.tar.gz
-~~~
-
-Trên máy đích:
+On the source machine:
 
 ~~~bash
 sha256sum myapp-1.4.2.tar.gz
 ~~~
 
-Hai giá trị phải giống nhau. Có thể tạo file checksum:
+On the target machine:
+
+~~~bash
+sha256sum myapp-1.4.2.tar.gz
+~~~
+
+Both values must match. You can generate a checksum file:
 
 ~~~bash
 sha256sum myapp-1.4.2.tar.gz > myapp-1.4.2.tar.gz.sha256
 ~~~
 
-Sau khi chuyển cả archive và file checksum qua kênh tin cậy:
+After transferring both the archive and checksum file via a trusted channel:
 
 ~~~bash
 sha256sum -c myapp-1.4.2.tar.gz.sha256
 ~~~
 
-Checksum xác nhận file nhận được trùng với file được dùng để tạo checksum. Nếu kẻ tấn công có thể thay cả archive và checksum, checksum không chứng minh được nguồn phát hành. Với yêu cầu xác thực nguồn gốc, cần chữ ký số hoặc một kênh phân phối metadata đáng tin cậy.
+A checksum confirms the received file matches the file used to compute that checksum. If an attacker could swap both the archive and checksum, the checksum does not prove publisher authenticity. When provenance verification is required, use digital signatures or a trusted metadata distribution channel.
 
-### So sánh image ID
+### Comparing Image IDs
 
-Có thể lấy image ID ở máy nguồn và máy đích:
+Capture the image ID on both source and target hosts:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' myapp:1.4.2
 ~~~
 
-Nếu cùng một image được lưu và nạp mà không thay đổi, image ID thường giữ nguyên vì ID được tính từ cấu hình image. So sánh image ID giúp phát hiện việc nạp nhầm image hoặc tag trỏ tới nội dung khác.
+When the exact same image is saved and loaded unaltered, the image ID normally stays identical because IDs derive from image configuration. Comparing image IDs catches loading the wrong image or tags pointing to different content.
 
-Image ID là digest của cấu hình image, không đồng nghĩa với digest của manifest trong registry. Không nên gọi hai giá trị này là một loại digest.
+An image ID is the digest of the image configuration, not synonymous with a registry manifest digest. Never treat these two values as the same type of digest.
 
-### Kiểm tra nền tảng và chạy thử
+### Checking Platform and Running a Smoke Test
 
 ~~~bash
 docker image inspect \
@@ -267,77 +267,77 @@ docker image inspect \
 docker run --rm --pull=never myapp:1.4.2 --version
 ~~~
 
-Lệnh đầu kiểm tra hệ điều hành và kiến trúc được ghi trong image. Lệnh sau yêu cầu Docker không pull image từ registry trên những phiên bản hỗ trợ tùy chọn này; nó chạy thử command của image với tham số bổ sung. Điều chỉnh command theo ứng dụng thực tế.
+The first command inspects the recorded OS and architecture. The second instructs Docker not to pull from a registry on versions supporting this flag, running the image command with an extra argument. Adjust the command to fit the actual application.
 
-Image load thành công chưa bảo đảm ứng dụng chạy được trên host đích. Cần kiểm tra kiến trúc CPU, runtime, cấu hình, secret, volume, network và dependency bên ngoài trước khi triển khai.
+A successful image load does not guarantee the application will run on the target host. Verify CPU architecture, runtime, configuration, secrets, volumes, networking, and external dependencies before deploying.
 
-## 8. Phân biệt docker image save/load với docker export/import
+## 8. Distinguishing `docker image save/load` from `docker export/import`
 
-Hai cặp lệnh có mục tiêu khác nhau:
+These two pairs of commands serve different purposes:
 
-| Lệnh | Đầu vào/đầu ra | Nội dung chính |
+| Command | Input/output | Primary contents |
 |---|---|---|
-| **docker image save** | Image -> archive | Đóng gói image, cấu hình, manifest, layer và tag |
-| **docker image load** | Archive -> image store | Khôi phục image từ archive |
-| **docker container export** | Container -> tar filesystem | Xuất filesystem của container thành một cây file phẳng |
-| **docker image import** | Tar filesystem -> image mới | Tạo image mới từ filesystem archive |
+| **docker image save** | Image -> archive | Packages image, config, manifest, layers, and tags |
+| **docker image load** | Archive -> image store | Restores image from an archive |
+| **docker container export** | Container -> tar filesystem | Exports a container's filesystem as a flat file tree |
+| **docker image import** | Tar filesystem -> new image | Creates a new image from a filesystem archive |
 
-Ví dụ **docker container export**:
+Example of **docker container export**:
 
 ~~~bash
 docker container export --output container-rootfs.tar my-running-container
 ~~~
 
-Lệnh này xuất filesystem của container, không giữ nguyên lịch sử layer, cấu hình image, tag và các metadata build như image archive. Nó cũng không bao gồm nội dung của volume được mount vào container.
+This exports the container's filesystem without preserving layer history, image configuration, tags, or build metadata like an image archive does. It also excludes contents of volumes mounted into the container.
 
-Tạo image từ filesystem export:
+Creating an image from a filesystem export:
 
 ~~~bash
 docker image import container-rootfs.tar imported-app:1.0
 ~~~
 
-Image được import là image mới từ filesystem. Các thông tin như ENTRYPOINT, CMD, USER, ENV và lịch sử build không tự khôi phục đầy đủ như khi dùng save/load; cần cấu hình lại nếu muốn.
+The imported image is a fresh image built from a filesystem. Metadata such as `ENTRYPOINT`, `CMD`, `USER`, `ENV`, and build history are not automatically restored as with save/load; reconfigure them if needed.
 
-Nếu mục tiêu là chuyển một image đã build để triển khai ở máy khác, dùng **save/load**. Chỉ dùng **export/import** khi chủ đích là xuất filesystem container và chấp nhận tạo image mới với metadata khác.
+If the goal is transferring a built image to deploy on another machine, use **save/load**. Only use **export/import** when intentionally exporting a container filesystem and accepting a new image with altered metadata.
 
-## 9. Archive image không phải bản sao lưu container và volume
+## 9. Image Archives Are Not Container and Volume Backups
 
-Một image là mẫu bất biến để tạo container. Container có thể có writable layer riêng và mount các nguồn dữ liệu bên ngoài. Các thành phần này có vòng đời khác nhau.
+An image is an immutable template used to create containers. A container may have its own writable layer and mount external data sources. These components have separate lifecycles.
 
-Ví dụ:
+Example:
 
 ~~~text
 Image myapp:1.4.2
-  ├── filesystem và metadata của image
-  └── dùng để tạo container
+  ├── image filesystem and metadata
+  └── used to create containers
 
 Container app-01
-  ├── writable layer riêng
+  ├── container-specific writable layer
   ├── volume app-data
   ├── bind mount /etc/myapp
-  └── network và runtime configuration
+  └── network and runtime configuration
 ~~~
 
-Lệnh save chỉ đóng gói image. Nếu cần chuyển cả ứng dụng có trạng thái, phải lập kế hoạch riêng:
+The `save` command only packages the image. If migrating an entire stateful application, plan separately:
 
-- Lưu image bằng save/load.
-- Sao lưu volume bằng công cụ phù hợp với loại dữ liệu.
-- Lưu cấu hình triển khai, network, port mapping và biến môi trường không nhạy cảm.
-- Cấp lại secret qua secret manager hoặc kênh an toàn ở máy đích.
-- Bảo đảm dữ liệu nhất quán trước khi sao lưu, nhất là với database đang ghi.
+- Save the image with save/load.
+- Back up volumes using tools suited to the data type.
+- Export deployment configs, networks, port mappings, and non-sensitive environment variables.
+- Re-provision secrets through a secret manager or secure channel on the target host.
+- Ensure data consistency before backing up, especially for active databases.
 
-Không nên coi một archive image là bản backup hoàn chỉnh của hệ thống đang chạy.
+Never treat an image archive as a complete backup of a running system.
 
-## 10. Chú ý kiến trúc CPU và image đa nền tảng
+## 10. Attention to CPU Architecture and Multi-Platform Images
 
-Container image có metadata nền tảng như OS và architecture. Ví dụ phổ biến:
+Container images contain platform metadata such as OS and architecture. Common examples:
 
-- **linux/amd64** cho hệ thống x86-64.
-- **linux/arm64** cho hệ thống ARM 64-bit.
+- **linux/amd64** for x86-64 systems.
+- **linux/arm64** for 64-bit ARM systems.
 
-Một image chạy trên máy build amd64 chưa chắc chạy được trên máy đích arm64. Trước khi lưu archive, cần xác định nền tảng đích và bảo đảm image tương ứng đã được build hoặc tải về.
+An image running on an amd64 build host may not run on an arm64 target host. Before saving an archive, confirm the target platform and verify the corresponding image was built or pulled.
 
-Kiểm tra image cục bộ:
+Check the local image:
 
 ~~~bash
 docker image inspect \
@@ -345,17 +345,17 @@ docker image inspect \
   myapp:1.4.2
 ~~~
 
-Với image đa nền tảng, một tag trong registry có thể tham chiếu tới manifest list hoặc OCI index chứa nhiều platform. Khả năng save/load và cách image store biểu diễn nhiều platform phụ thuộc phiên bản Docker Engine, image store và công cụ build. Không nên giả định một lệnh save trên mọi môi trường luôn mang theo mọi biến thể kiến trúc.
+For multi-platform images, a registry tag can point to a manifest list or OCI index holding multiple platforms. Whether save/load preserves and how the image store represents multiple platforms depends on Docker Engine version, image store implementation, and build tooling. Never assume a single `save` command in every environment automatically carries all architecture variants.
 
-Nếu cần chuyển nhiều platform offline:
+When transferring multiple platforms offline:
 
-1. Xác định các platform đích.
-2. Dùng builder hoặc công cụ image hỗ trợ xuất multi-platform, chẳng hạn OCI archive.
-3. Xác minh archive thực sự chứa các manifest/platform cần thiết.
-4. Kiểm tra công cụ ở máy đích hỗ trợ định dạng và multi-platform index đó.
-5. Thử nạp và chạy từng platform trong môi trường tương ứng.
+1. Identify all target platforms.
+2. Use a builder or image tool capable of exporting multi-platform archives, such as OCI archives.
+3. Verify the archive actually contains the required manifests/platforms.
+4. Confirm tools on the target machine support that format and multi-platform index.
+5. Test loading and running each platform in its matching environment.
 
-Buildx có thể xuất image theo định dạng OCI:
+Buildx can export images in OCI format:
 
 ~~~bash
 docker buildx build \
@@ -364,73 +364,73 @@ docker buildx build \
   .
 ~~~
 
-Đây là OCI image archive, khác với Docker archive được tạo bằng **docker image save**. Không mặc định rằng mọi công cụ **docker load** hoặc image store cũ đều xử lý giống nhau; hãy chọn công cụ nhập phù hợp và kiểm thử trước khi dùng trong quy trình phát hành.
+This produces an OCI image archive, distinct from a Docker archive created by **docker image save**. Do not assume every **docker load** tool or older image store handles both identically; pick compatible import tooling and test before adopting in a release workflow.
 
-## 11. Định dạng Docker archive và OCI archive
+## 11. Docker Archive Format vs. OCI Archive Format
 
-Hai định dạng có liên quan nhưng không nên xem là đồng nhất:
+These two formats are related yet should not be treated as identical:
 
-- **Docker image archive** thường được tạo bằng **docker image save** và nạp bằng **docker image load**.
-- **OCI image layout/archive** tuân theo cấu trúc của Open Container Initiative, gồm layout metadata, index, manifest, config và blob.
+- **Docker image archive:** typically created with **docker image save** and loaded with **docker image load**.
+- **OCI image layout/archive:** follows the Open Container Initiative specification, containing layout metadata, index, manifest, config, and blobs.
 
-Một số công cụ có thể chuyển đổi giữa các định dạng. Ví dụ, Skopeo hỗ trợ sao chép image giữa registry, Docker archive và OCI archive nếu phiên bản cùng transport tương ứng được cài đặt:
+Some tools convert between formats. For example, Skopeo supports copying images among registries, Docker archives, and OCI archives when installed with the required transports:
 
 ~~~bash
 skopeo copy docker://registry.example.com/team/myapp:1.4.2 \
   oci-archive:myapp-1.4.2.oci.tar:myapp:1.4.2
 ~~~
 
-Ở máy đích, có thể dùng Skopeo để đưa image từ OCI archive vào Docker daemon theo cú pháp transport được hỗ trợ:
+On the target machine, Skopeo can load an image from an OCI archive into the Docker daemon using supported transport syntax:
 
 ~~~bash
 skopeo copy oci-archive:myapp-1.4.2.oci.tar:myapp:1.4.2 \
   docker-daemon:myapp:1.4.2
 ~~~
 
-Các transport và khả năng giữ multi-platform index phụ thuộc phiên bản công cụ. Hãy đọc trợ giúp của phiên bản đang dùng và thử nghiệm trên môi trường tương thích. Khi chỉ cần chuyển một image cục bộ giữa hai Docker Engine, save/load thường là con đường đơn giản nhất.
+Available transports and multi-platform index preservation depend on tool version. Read the help documentation for your installed version and test in a compatible environment. When simply moving one local image between two Docker Engines, save/load is typically the simplest path.
 
-## 12. Bảo mật archive trong quá trình chuyển giao
+## 12. Securing Archives During Handoff
 
-Archive có thể chứa toàn bộ filesystem của image, bao gồm file cấu hình, binary, package và bất kỳ dữ liệu nào vô tình được đưa vào layer. Nếu build từng ghi token hoặc private key vào layer rồi xóa ở layer sau, archive vẫn có thể chứa dữ liệu nhạy cảm đó.
+An archive can contain the entire image filesystem, including config files, binaries, packages, and any data accidentally added to a layer. If a build wrote a token or private key into one layer and deleted it in a later layer, the archive can still contain that sensitive data.
 
-Trước khi phân phối:
+Before distributing:
 
-- Kiểm tra Dockerfile và lịch sử layer để phát hiện credential bị đưa vào image.
-- Quét image theo quy trình bảo mật của tổ chức.
-- Không đưa file secret vào build context nếu không cần.
-- Giới hạn quyền đọc archive ở máy nguồn, kho trung gian và máy đích.
-- Dùng kênh truyền được xác thực và mã hóa khi archive chứa tài sản nội bộ.
-- Xác minh checksum và chữ ký hoặc provenance nếu quy trình yêu cầu.
-- Đặt thời hạn lưu trữ và dọn archive sau khi hết nhu cầu.
+- Review the Dockerfile and layer history to catch credentials baked into images.
+- Scan images per organizational security procedures.
+- Exclude secret files from the build context when unnecessary.
+- Restrict read permissions on archives across source hosts, staging storage, and target hosts.
+- Use authenticated, encrypted transfer channels when archives contain internal assets.
+- Verify checksums and signatures or provenance when required by policy.
+- Set retention periods and clean up archives once no longer needed.
 
-Checksum SHA-256 chỉ phát hiện thay đổi so với checksum đã tin cậy. Nó không chứng minh ai đã tạo image hoặc image có an toàn hay không. Để xác minh nguồn gốc, cần metadata release, chữ ký artifact hoặc cơ chế attestations phù hợp.
+A SHA-256 checksum only detects changes relative to a trusted checksum. It does not prove who built the image or whether the image is safe. Proving provenance requires release metadata, artifact signatures, or proper attestations.
 
-Một Docker archive cũng không nhất thiết chứa mọi chữ ký, SBOM, provenance hoặc OCI referrer gắn với image trong registry. Nếu tổ chức dùng các bằng chứng này để phê duyệt release, hãy xuất và chuyển chúng riêng theo quy trình, sau đó xác minh ở môi trường đích.
+A Docker archive also does not automatically carry every signature, SBOM, provenance record, or OCI referrer attached to an image in a registry. If your organization relies on such evidence for release approval, export and transfer them separately per workflow and verify them in the target environment.
 
-## 13. Quy trình chuyển image offline có kiểm soát
+## 13. Controlled Offline Image Transfer Workflow
 
-Có thể chuẩn hóa quy trình thành các bước sau:
+A workflow can be standardized into these steps:
 
-1. **Chọn image:** xác định repository, tag, digest hoặc image ID đã được phê duyệt.
-2. **Kiểm tra nguồn:** xác minh image đã build và quét theo quy trình của tổ chức.
-3. **Chuẩn bị tag:** đặt tag phát hành ổn định, tránh dùng tên mơ hồ như latest.
-4. **Lưu archive:** dùng docker image save hoặc công cụ xuất OCI phù hợp.
-5. **Nén và checksum:** tạo file nén nếu cần, tính SHA-256 cho đúng file sẽ chuyển.
-6. **Đóng gói metadata:** kèm mã release, platform, checksum và chữ ký/provenance nếu có.
-7. **Chuyển giao:** dùng phương tiện hoặc kênh truyền đã được phê duyệt.
-8. **Xác minh ở máy đích:** đối chiếu checksum trước khi nạp.
-9. **Nạp image:** dùng docker image load hoặc công cụ tương thích định dạng.
-10. **Kiểm tra image:** xác minh tag, image ID, OS/architecture và cấu hình.
-11. **Kiểm tra triển khai:** bảo đảm secret, volume, network và cấu hình runtime được cấp riêng.
-12. **Ghi nhận:** lưu lại người chuyển, thời điểm, checksum và phiên bản đã nạp.
+1. **Select image:** confirm approved repository, tag, digest, or image ID.
+2. **Verify origin:** confirm the image was built and scanned per organizational workflow.
+3. **Prepare tags:** apply a stable release tag, avoiding ambiguous names like `latest`.
+4. **Save archive:** run `docker image save` or an appropriate OCI export tool.
+5. **Compress and checksum:** compress if needed and compute SHA-256 on the exact file being transferred.
+6. **Package metadata:** include release identifier, platform, checksum, and signatures/provenance if available.
+7. **Transfer:** use approved transfer media or channels.
+8. **Verify on target:** validate checksums before loading.
+9. **Load image:** run `docker image load` or format-compatible import tool.
+10. **Inspect image:** confirm tag, image ID, OS/architecture, and configuration.
+11. **Check deployment readiness:** ensure secrets, volumes, networks, and runtime configs are supplied separately.
+12. **Record handoff:** log operator, timestamp, checksum, and loaded version.
 
-Quy trình này giúp tách bạch tính toàn vẹn của file, tính xác thực nguồn phát hành và tính sẵn sàng của ứng dụng. Ba mục tiêu cần các phép kiểm tra khác nhau.
+This workflow separates file integrity, publisher authenticity, and application readiness—three goals requiring distinct checks.
 
-## 14. Thực hành: chuyển một image qua archive
+## 14. Hands-On: Transferring an Image via Archive
 
-Giả sử máy **build-node** có image **catalog-api:2.3.1** và máy **deploy-node** không thể truy cập registry. Hai máy có thể trao đổi file qua một phương tiện được phê duyệt.
+Suppose **build-node** holds **catalog-api:2.3.1** and **deploy-node** cannot access a registry. Both machines can exchange files via an approved medium.
 
-### Bước 1: Kiểm tra image ở máy nguồn
+### Step 1: Inspect the Image on the Source Host
 
 ~~~bash
 docker image inspect \
@@ -438,9 +438,9 @@ docker image inspect \
   catalog-api:2.3.1
 ~~~
 
-Ghi lại image ID và platform để đối chiếu ở máy đích.
+Record the image ID and platform for comparison on the target host.
 
-### Bước 2: Lưu và nén image
+### Step 2: Save and Compress the Image
 
 ~~~bash
 docker image save catalog-api:2.3.1 | gzip -c > catalog-api-2.3.1.tar.gz
@@ -448,20 +448,20 @@ sha256sum catalog-api-2.3.1.tar.gz > catalog-api-2.3.1.tar.gz.sha256
 gzip -t catalog-api-2.3.1.tar.gz
 ~~~
 
-### Bước 3: Chuyển file
+### Step 3: Transfer Files
 
-Chuyển cả archive và file checksum sang thư mục nhận trên **deploy-node** bằng kênh được phép. Nếu dùng phương tiện offline, bảo vệ thiết bị và file theo chính sách dữ liệu nội bộ.
+Transfer both the archive and checksum file to the staging directory on **deploy-node** over an authorized channel. If using offline media, protect devices and files per internal data policies.
 
-### Bước 4: Xác minh và nạp ở máy đích
+### Step 4: Verify and Load on the Target Host
 
 ~~~bash
 sha256sum -c catalog-api-2.3.1.tar.gz.sha256
 gzip -dc catalog-api-2.3.1.tar.gz | docker image load
 ~~~
 
-Không nạp archive nếu checksum không khớp. Hãy yêu cầu chuyển lại từ nguồn đáng tin cậy và điều tra nguyên nhân sai lệch.
+Never load an archive if checksum verification fails. Request re-transmission from a trusted source and investigate the discrepancy.
 
-### Bước 5: Đối chiếu image
+### Step 5: Cross-Check the Image
 
 ~~~bash
 docker image inspect \
@@ -470,54 +470,54 @@ docker image inspect \
 docker image ls catalog-api
 ~~~
 
-So sánh image ID và platform với thông tin ghi ở máy nguồn. Nếu tag không có hoặc ID khác, dừng triển khai và kiểm tra lại archive cùng nguồn phát hành.
+Compare image ID and platform against the values recorded on the source host. If the tag is missing or the ID differs, halt deployment and inspect the archive and publishing source.
 
-### Bước 6: Chạy thử không pull
+### Step 6: Run a Non-Pull Smoke Test
 
 ~~~bash
 docker run --rm --pull=never catalog-api:2.3.1 --version
 ~~~
 
-Điều chỉnh tham số theo ứng dụng. Nếu ứng dụng cần cấu hình hoặc dependency bên ngoài, cung cấp chúng bằng cơ chế triển khai đã được phê duyệt. Lệnh chạy thử chỉ xác nhận command được chọn hoạt động trong môi trường đó, không thay thế kiểm thử tích hợp.
+Adjust flags for the specific application. If the application requires external configuration or dependencies, supply them via an approved deployment mechanism. This smoke test only checks that the chosen command runs in that environment and does not replace integration testing.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“docker image save là bản sao lưu container đang chạy.”** Save đóng gói image. Writable layer, volume, network và trạng thái tiến trình không được sao lưu cùng.
+**"docker image save backs up a running container."** `save` packages the image. Writable layers, volumes, networks, and process state are not backed up with it.
 
-**“docker image load khởi chạy ứng dụng.”** Load chỉ nạp image vào image store. Cần tạo container bằng docker run hoặc hệ thống điều phối.
+**"docker image load starts the application."** `load` only imports the image into the image store. You still create containers via `docker run` or an orchestrator.
 
-**“docker export tương đương docker save.”** Export tạo archive filesystem container đã flatten; save giữ cấu trúc image, layer và metadata cần để load lại image.
+**"docker export is equivalent to docker save."** `export` writes a flattened container filesystem archive; `save` preserves image structure, layers, and metadata needed to reload the image.
 
-**“Đổi tên file archive là đổi tag image.”** Tên file archive không quyết định tag. Tag được lưu trong metadata của image archive và có thể kiểm tra sau khi load.
+**"Renaming an archive file renames the image tag."** The archive filename does not determine the tag. Tags live in the image archive's metadata and can be inspected after loading.
 
-**“Checksum đúng chứng minh image đến từ nhà phát hành tin cậy.”** Checksum chỉ xác nhận file trùng với checksum đã nhận. Muốn xác thực nguồn, cần checksum qua kênh tin cậy hoặc chữ ký số/provenance.
+**"A matching checksum proves the image came from a trusted publisher."** A checksum only confirms the file matches the received checksum. Proving origin requires obtaining the checksum via a trusted channel or verifying digital signatures/provenance.
 
-**“Một archive luôn chạy được trên mọi kiến trúc.”** Image có OS và architecture cụ thể. Phải kiểm tra platform của image với máy đích và cách archive lưu nhiều platform.
+**"One archive always runs on every architecture."** Images specify concrete OS and architecture metadata. Verify image platform against target hosts and check how multi-platform archives are packaged.
 
-**“Archive image chứa cả secret và dữ liệu volume theo runtime.”** Archive có thể chứa file đã bị đóng gói vào layer, kể cả secret vô tình bị ghi. Volume và secret runtime được quản lý riêng; save không sao lưu volume.
+**"An image archive contains runtime secrets and volume data."** An archive may hold files baked into layers, including leaked secrets. Runtime volumes and secrets are managed separately; `save` does not back up volumes.
 
-**“OCI archive và Docker archive luôn thay thế cho nhau.”** Hai định dạng có cấu trúc khác nhau. Cần dùng công cụ nhập/xuất tương thích và xác minh kết quả.
+**"OCI archives and Docker archives are always interchangeable."** These two formats differ structurally. Use compatible import/export tools and verify results.
 
-## 16. Kiểm tra mức độ hiểu bài
+## 16. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Máy build và máy production không thể truy cập chung registry. Hãy mô tả các bước lưu image, nén, chuyển file, kiểm tra checksum và nạp image.
-2. Vì sao cần truyền file checksum qua một kênh tin cậy? Điều gì xảy ra nếu archive và checksum cùng bị thay thế?
-3. Một container có volume chứa dữ liệu nghiệp vụ. Vì sao docker image save không đủ để di chuyển toàn bộ ứng dụng sang máy khác?
-4. Khi nào nên dùng docker export/import thay vì docker save/load? Những metadata nào có thể bị mất khi export/import?
-5. Một image được lưu trên máy amd64 cần chạy trên máy arm64. Cần kiểm tra hoặc chuẩn bị những gì trước khi chuyển?
-6. Vì sao image ID không phải cùng loại digest với manifest digest của registry?
-7. Một image đã được phê duyệt có SBOM và chữ ký trong registry. Vì sao không nên giả định docker save tự mang theo mọi attestation liên quan?
-8. Một archive có checksum đúng nhưng chứa private key trong layer cũ. Có thể xem image là an toàn không? Cần xử lý credential như thế nào?
+1. A build host and production host share no registry access. Describe the steps to save an image, compress it, transfer it, verify checksums, and load it.
+2. Why must a checksum file travel via a trusted channel? What happens if both the archive and checksum are replaced?
+3. A container uses a volume holding business data. Why is `docker image save` insufficient to migrate the entire application to another host?
+4. When should you use `docker export/import` instead of `docker save/load`? Which metadata can be lost on export/import?
+5. An image saved on an amd64 host must run on an arm64 host. What must be verified or prepared prior to transfer?
+6. Why is an image ID not the same type of digest as a registry manifest digest?
+7. An approved image has an SBOM and signature in the registry. Why should you not assume `docker save` automatically carries all related attestations?
+8. An archive passes checksum verification yet contains a private key in an earlier layer. Can the image be considered safe? How must the credential be handled?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Dùng **docker image save** để đóng gói image và các layer cần thiết; dùng **docker image load** để nạp archive vào image store.
-- Archive hỗ trợ chuyển image qua mạng riêng, phương tiện offline hoặc môi trường không truy cập registry.
-- Có thể nén archive bằng gzip, tính SHA-256 và đối chiếu checksum trước khi load.
-- Checksum bảo vệ tính toàn vẹn của file so với giá trị tin cậy; chữ ký hoặc provenance mới hỗ trợ xác minh nguồn phát hành.
-- **save/load** giữ image và metadata phù hợp cho việc phân phối; **export/import** làm việc với filesystem container và tạo image mới.
-- Image archive không bao gồm writable layer, volume, network hoặc runtime state của container.
-- Luôn kiểm tra tag, image ID, OS/architecture và yêu cầu triển khai ở máy đích.
-- Bảo vệ archive như một artifact nội bộ vì layer có thể còn chứa dữ liệu nhạy cảm từng được đưa vào image.
+- Use **docker image save** to package an image and required layers; use **docker image load** to import archives into the image store.
+- Archives support moving images across private networks, offline media, or registry-isolated environments.
+- Compress archives with gzip, compute SHA-256, and verify checksums before loading.
+- Checksums verify file integrity against a trusted value; signatures or provenance verify publisher authenticity.
+- **save/load** preserves images and metadata suited for distribution; **export/import** operates on container filesystems and creates new images.
+- Image archives exclude container writable layers, volumes, networks, and runtime state.
+- Always check tags, image ID, OS/architecture, and deployment requirements on the target host.
+- Safeguard archives as internal artifacts because layers can still hold sensitive data once written into the image.

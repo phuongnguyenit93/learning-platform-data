@@ -1,25 +1,25 @@
-# Vai trò MyBatis khi ứng dụng chủ động quản lý SQL
+# The Role of MyBatis When Applications Actively Manage SQL
 
-## 1. Khi nào Java cần một công cụ ánh xạ SQL thay vì ORM đầy đủ?
+## 1. When Does Java Need a SQL Mapping Tool Instead of a Full ORM?
 
-Một ứng dụng Java có thể cần truy vấn PostgreSQL để hiển thị danh sách đơn hàng, giảm tồn kho hoặc tạo báo cáo. Lập trình viên có thể dùng JDBC trực tiếp, sử dụng ORM như JPA/Hibernate, hoặc chọn **MyBatis** để giữ quyền thiết kế câu SQL nhưng giảm công việc chuyển đổi giữa kết quả truy vấn và đối tượng Java.
+A Java application may need to query PostgreSQL to display order lists, deduct inventory, or generate reports. Developers can use JDBC directly, use an ORM like JPA/Hibernate, or choose **MyBatis** to retain control over SQL query design while cutting down the work of converting between query results and Java objects.
 
-Với MyBatis, ứng dụng chủ động định nghĩa **câu SQL nào được chạy**, **tham số nào được truyền** và **kết quả được ánh xạ vào kiểu Java nào**. Framework giúp quản lý mapper, gắn tham số, chuyển đổi kết quả và tích hợp với giao dịch; nó không cố che giấu SQL đằng sau mô hình entity được tự động theo dõi trạng thái.
+With MyBatis, the application explicitly defines **which SQL runs**, **which parameters are passed**, and **which Java types receive the mapped results**. The framework manages mappers, parameter binding, result mapping, and transaction integration; it does not attempt to hide SQL behind an entity model with automatic state tracking.
 
-Bài học thuộc chương **Hệ sinh thái Java** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Khi thiết kế persistence boundary, người học cần hiểu cách MyBatis liên kết mã Java với lược đồ dữ liệu, truy vấn/chỉ mục, transaction, bảo mật, tài nguyên kết nối, kiểm soát đồng thời, schema migration và hiệu năng.
+This lesson belongs to the **Java Ecosystem** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. When designing a persistence boundary, learners must understand how MyBatis connects Java code with data schemas, queries/indexes, transactions, security, connection resources, concurrency control, schema migrations, and performance.
 
-> **Ý chính:** MyBatis là một **SQL mapper**. SQL vẫn do lập trình viên thiết kế và chịu trách nhiệm; MyBatis cung cấp hạ tầng ánh xạ và thực thi thuận tiện hơn so với việc tự viết toàn bộ JDBC boilerplate.
+> **Key takeaway:** MyBatis is a **SQL mapper**. SQL remains designed and owned by developers; MyBatis provides mapping and execution infrastructure that is more convenient than hand-writing all JDBC boilerplate.
 
-## 2. MyBatis nằm ở đâu trong luồng xử lý?
+## 2. Where Does MyBatis Sit in the Request Flow?
 
-Trong một hệ thống phân lớp, use case điều phối nghiệp vụ và transaction; mapper thực hiện SQL đã được khai báo; database bảo vệ tính toàn vẹn cuối cùng.
+In a layered system, the use case coordinates business logic and transactions; the mapper executes declared SQL; and the database protects final data integrity.
 
 ```mermaid
 flowchart LR
     C["REST Controller"] --> U["Application use case"]
     U --> P["Repository/Mapper interface"]
     P --> M["MyBatis Mapper Proxy"]
-    M --> S["SQL XML hoặc annotation"]
+    M --> S["SQL XML or annotation"]
     S --> J["JDBC / DataSource"]
     J --> D[("Relational Database")]
     D --> J
@@ -28,59 +28,59 @@ flowchart LR
     U --> O["Response DTO"]
 ```
 
-Một ví dụ thực tế là endpoint đặt giữ 2 sản phẩm:
+A practical example is an endpoint reserving 2 items:
 
-1. Controller nhận request DTO `{quantity: 2}`, lấy `tenantId` từ ngữ cảnh xác thực.
-2. Use case bắt đầu transaction, kiểm tra yêu cầu và gọi mapper.
-3. Mapper chạy `UPDATE inventory SET available = available - ? WHERE ... AND available >= ?`.
-4. Database khóa/điều phối việc cập nhật hàng theo engine, thực thi constraint và trả về số dòng đã cập nhật.
-5. Use case ghi thêm phiếu đặt giữ rồi commit **cùng transaction**, hoặc rollback nếu có lỗi.
-6. Mapper có thể đọc lại hàng tồn kho và ánh xạ thành một Java object cho response.
+1. The controller receives a request DTO `{quantity: 2}` and extracts `tenantId` from the authentication context.
+2. The use case starts a transaction, validates the request, and invokes the mapper.
+3. The mapper runs `UPDATE inventory SET available = available - ? WHERE ... AND available >= ?`.
+4. The database locks/coordinates the row update per its engine rules, enforces constraints, and returns the updated row count.
+5. The use case inserts the reservation record and commits the **same transaction**, or rolls back on error.
+6. The mapper may re-read inventory and map it into a Java object for the response.
 
-Không nên gọi MyBatis là công cụ “tự bảo đảm tính đúng đắn nghiệp vụ”. Nó thực thi các câu SQL được cung cấp; việc đặt constraint, dùng transaction, chọn mức cô lập và xử lý retry đúng vẫn là trách nhiệm thiết kế ứng dụng và hệ lưu trữ.
+MyBatis should not be called a tool that "automatically guarantees business correctness". It executes the SQL you supply; setting constraints, wrapping in transactions, choosing isolation levels, and handling retries properly remain the responsibility of application and storage design.
 
-## 3. So sánh JDBC thuần, MyBatis và JPA/Hibernate
+## 3. Comparing Plain JDBC, MyBatis, and JPA/Hibernate
 
-| Tiêu chí | JDBC trực tiếp | MyBatis | JPA/Hibernate |
+| Criterion | Direct JDBC | MyBatis | JPA/Hibernate |
 | --- | --- | --- | --- |
-| Ai chủ động viết SQL? | Lập trình viên | **Lập trình viên**; XML, annotation hoặc SQL builder | ORM có thể tự sinh SQL; vẫn hỗ trợ native SQL và JPQL |
-| Binding tham số | `PreparedStatement` thủ công | `#{...}` được chuyển thành tham số của prepared statement | Query parameters hoặc các thao tác entity |
-| Mapping kết quả | Tự lấy `ResultSet` và xây object | `resultType`, `resultMap`, `TypeHandler` | Entity mapping và persistence context |
-| Theo dõi entity thay đổi | Không | **Không có dirty checking tự động kiểu JPA** | Có dirty checking đối với managed entity |
-| Quan hệ và lazy loading | Thủ công | Có cơ chế nested mapping/select, lazy loading tùy cấu hình; cần kiểm soát truy vấn | Mapping quan hệ, fetch và cascade phong phú |
-| Tối ưu câu SQL cụ thể | Trực tiếp | **Trực tiếp**, thuận tiện với SQL phức tạp | Tùy query ORM/native SQL và cách fetch |
-| Chi phí bảo trì | Nhiều mã JDBC lặp | Cần bảo trì SQL và mapping | Cần hiểu mô hình ORM, SQL sinh ra và vòng đời entity |
-| Schema migration | Công cụ riêng | **Công cụ riêng**, MyBatis không phải migration tool | Cũng nên quản lý schema production bằng migration rõ ràng |
+| Who writes the SQL? | Developer | **Developer**; XML, annotations, or SQL builder | ORM can generate SQL; also supports native SQL and JPQL |
+| Parameter binding | Manual `PreparedStatement` | `#{...}` turned into prepared statement parameters | Query parameters or entity operations |
+| Result mapping | Read `ResultSet` and build objects manually | `resultType`, `resultMap`, `TypeHandler` | Entity mapping and persistence context |
+| Tracking entity mutations | None | **No automatic JPA-style dirty checking** | Dirty checking for managed entities |
+| Associations and lazy loading | Manual | Nested mapping/selects and optional lazy loading; requires query control | Rich relationship mapping, fetching, and cascades |
+| Tuning specific SQL | Direct | **Direct**, well suited for complex SQL | Depends on ORM/native queries and fetch plans |
+| Maintenance cost | Heavy repetitive JDBC code | Requires maintaining SQL and mappings | Requires understanding ORM model, generated SQL, and entity lifecycles |
+| Schema migration | Separate tool | **Separate tool**; MyBatis is not a migration tool | Production schemas should also use explicit migrations |
 
-Lựa chọn không chỉ là “framework nào nhanh hơn”. Với báo cáo phức tạp, truy vấn theo SQL đặc thù, truy vấn nhiều bảng hoặc database đã có schema rõ ràng, MyBatis giúp giữ truy vấn dễ thấy và đo được. Với mô hình aggregate giàu quan hệ và nhu cầu quản lý vòng đời entity, JPA có thể giúp giảm một số thao tác SQL thủ công. JDBC thuần vẫn hợp lý cho adapter nhỏ, rất ít câu truy vấn hoặc khi cần quyền kiểm soát ở mức thấp.
+The choice is not merely "which framework is faster". For complex reporting, dialect-specific SQL, multi-table queries, or databases with well-established schemas, MyBatis keeps queries visible and measurable. For rich aggregate graphs needing entity lifecycle management, JPA can reduce manual SQL work. Plain JDBC remains sensible for small adapters with few queries or when low-level control is required.
 
-Đôi khi một ứng dụng dùng MyBatis cho read model phức tạp và một công cụ khác cho các luồng ghi. Khi đó phải **thiết kế nhất quán về datasource, giao dịch và ownership dữ liệu**, tránh giả định hai công nghệ tự tham gia cùng một transaction chỉ vì chúng chạy trong cùng process.
+Sometimes an application uses MyBatis for complex read models and another tool for write paths. In that case, **datasource, transaction, and data ownership boundaries must be designed consistently**, never assuming two technologies join the same transaction simply by running in the same process.
 
-## 4. Những thành phần cốt lõi của MyBatis
+## 4. Core Components of MyBatis
 
-| Thành phần | Vai trò | Lưu ý thiết kế |
+| Component | Role | Design Notes |
 | --- | --- | --- |
-| `SqlSessionFactory` | Tạo `SqlSession`, chứa cấu hình đã dựng | Thường khởi tạo dùng chung cho một cấu hình dữ liệu |
-| `SqlSession` | Ranh giới thực thi các statement và tương tác transaction ở MyBatis core | Không chia sẻ một session giữa các thread; phải đóng sau sử dụng |
-| Mapper interface | Khai báo phương thức Java cho từng truy vấn/thao tác | Tên phương thức khớp statement ID, namespace phải đúng |
-| Mapper XML / annotations | Định nghĩa `SELECT`, `INSERT`, `UPDATE`, `DELETE` và SQL động | SQL do đội phát triển chịu trách nhiệm |
-| `#{parameter}` | Gắn **giá trị** làm tham số JDBC | Mặc định an toàn hơn ghép chuỗi trực tiếp cho dữ liệu không tin cậy |
-| `resultMap` / `resultType` | Ánh xạ kết quả sang Java object | Với tên cột lệch tên trường, ưu tiên mapping tường minh |
-| `TypeHandler` | Chuyển đổi giữa giá trị JDBC và kiểu Java | Cần thiết với kiểu đặc thù như enum, JSON, UUID tùy driver |
-| Executor, cache, interceptors | Cơ chế thực thi, tối ưu hoặc mở rộng | Phải hiểu phạm vi cache và ảnh hưởng tới transaction |
+| `SqlSessionFactory` | Creates `SqlSession`, holds built configuration | Typically initialized once and shared per data configuration |
+| `SqlSession` | Execution and transaction boundary in core MyBatis | Not thread-safe across threads; must be closed after use |
+| Mapper interface | Declares Java methods for each query/command | Method names match statement IDs; namespace must match |
+| Mapper XML / annotations | Defines `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and dynamic SQL | Development team owns the SQL |
+| `#{parameter}` | Binds a **value** as a JDBC parameter | Default safer alternative to string concatenation for untrusted input |
+| `resultMap` / `resultType` | Maps results to Java objects | Prefer explicit mapping when column names differ from field names |
+| `TypeHandler` | Converts between JDBC values and Java types | Needed for custom types such as enums, JSON, or UUID depending on driver |
+| Executor, cache, interceptors | Execution, caching, or extension mechanisms | Must understand cache scope and transaction interactions |
 
-Khi dùng **MyBatis-Spring**, Mapper bean thường được cung cấp thông qua `SqlSessionTemplate` và được đồng bộ với transaction của Spring. Ứng dụng không cần tự mở/đóng `SqlSession` mỗi lần gọi mapper; đó là một khác biệt quan trọng so với MyBatis core.
+When using **MyBatis-Spring**, mapper beans are normally backed by `SqlSessionTemplate` and synchronized with Spring transactions. The application does not open/close `SqlSession` on every mapper call; that is an important difference from standalone core MyBatis.
 
-## 5. Bài toán xuyên suốt: giữ tồn kho không âm
+## 5. End-to-End Problem: Keeping Inventory Non-Negative
 
-Ta cần một thao tác tạo phiếu đặt giữ hàng. Ràng buộc nghiệp vụ:
+We need an operation that creates a stock reservation. Business constraints:
 
-- `quantity` phải dương.
-- Một mặt hàng được nhận diện theo cặp `tenant_id` và `sku`.
-- Số lượng khả dụng `available` không được âm, kể cả khi nhiều request đến đồng thời.
-- Việc giảm tồn kho và lưu phiếu đặt giữ phải **cùng commit hoặc cùng rollback**.
+- `quantity` must be positive.
+- An item is identified by `(tenant_id, sku)`.
+- Available stock `available` must never go negative, even under concurrent requests.
+- Deducting inventory and inserting the reservation must **commit or roll back together**.
 
-Ví dụ schema **PostgreSQL** dùng trong các đoạn mã sau:
+Example **PostgreSQL** schema used in the code below:
 
 ```sql
 CREATE TABLE inventory (
@@ -103,13 +103,13 @@ CREATE TABLE stock_reservations (
 );
 ```
 
-`UNIQUE (tenant_id, sku)` giúp định danh đúng mặt hàng và làm khóa được tham chiếu bởi phiếu đặt giữ. `CHECK (available >= 0)` bảo vệ dữ liệu nếu một đường ghi khác bỏ qua kiểm tra ở Java. Cột `version` là **một khả năng** cho optimistic locking; MyBatis không tự động áp dụng `@Version` kiểu JPA — SQL cập nhật phải tự xét phiên bản nếu muốn dùng cơ chế này.
+`UNIQUE (tenant_id, sku)` uniquely identifies an item and serves as the target for the reservation foreign key. `CHECK (available >= 0)` protects data even if another write path bypasses Java checks. The `version` column provides **one option** for optimistic locking; MyBatis does not apply JPA-style `@Version` automatically — update SQL must check and increment version explicitly if you want that mechanism.
 
-Hai thao tác ghi cùng một transaction sẽ được thực hiện theo thứ tự: **cập nhật tồn kho có điều kiện**, sau đó **chèn phiếu đặt giữ**. Nếu bước chèn thất bại vì trùng `reservation_id` hoặc lỗi constraint, transaction phải rollback cả việc giảm tồn kho.
+Both writes in the same transaction run in order: **conditional inventory update**, then **insert reservation**. If the insert fails due to a duplicate `reservation_id` or constraint error, the transaction must roll back the inventory deduction as well.
 
-## 6. Lớp Java để nhận kết quả từ MyBatis
+## 6. Java Classes for Receiving Results from MyBatis
 
-Trong ví dụ này, một **POJO ánh xạ lưu trữ** và một **DTO kết quả** giữ vai trò tách biệt. POJO phục vụ dữ liệu đọc từ bảng; DTO là hình dạng kết quả use case công bố ra ngoài.
+In this example, a **storage-mapping POJO** and a **result DTO** have separate roles. The POJO holds row data read from the table; the DTO shapes the output published by the use case.
 
 ```java
 package com.example.persistence;
@@ -142,9 +142,9 @@ public class InventoryRow {
 }
 ```
 
-Một dữ liệu miền như `StockItem` có thể có phương thức `reserve(quantity)` và kiểm tra bất biến. Với trường hợp giảm một bộ đếm tồn kho, việc **đặt điều kiện trực tiếp trong câu UPDATE** thường là điểm ghi nguyên tử tốt hơn việc đọc trạng thái rồi tự ghi một giá trị tuyệt đối. Sự lựa chọn đó không làm biến mất trách nhiệm của tầng miền/use case: nó vẫn phải quyết định ý nghĩa của số lượng, lý do từ chối và kết quả trả về.
+A domain model like `StockItem` might expose a `reserve(quantity)` method enforcing invariants. For decrementing a stock counter, **placing the predicate directly inside the UPDATE statement** is often a cleaner atomic write point than reading state and writing an absolute value. That choice does not erase the domain/use-case layer's responsibilities: it still decides quantity semantics, rejection reasons, and return payloads.
 
-DTO của use case:
+Use-case DTO:
 
 ```java
 package com.example.application;
@@ -157,11 +157,11 @@ public record ReserveReceipt(
         int remainingAvailable) {}
 ```
 
-Không nên để client tự truyền `tenantId` rồi tin tưởng giá trị đó. Trong ví dụ, `tenantId` được cung cấp từ ngữ cảnh xác thực đáng tin cậy ở tầng ứng dụng.
+Never let clients pass an arbitrary `tenantId` and trust it blindly. Here, `tenantId` comes from a trusted authentication context at the application layer.
 
-## 7. Mapper interface: API Java cho các câu SQL
+## 7. Mapper Interface: Java API for SQL Statements
 
-Một mapper interface khai báo các thao tác ứng dụng cần:
+A mapper interface declares the operations the application needs:
 
 ```java
 package com.example.persistence;
@@ -195,13 +195,13 @@ public interface InventoryMapper {
 }
 ```
 
-`@Mapper` dùng khi mapper được quét/đăng ký bằng cơ chế tương thích của MyBatis-Spring. `@Param` đặt tên tường minh cho các tham số để XML tham chiếu qua `#{tenantId}`, `#{sku}` và `#{quantity}`; tránh phụ thuộc vào việc compiler có giữ tên tham số hay không.
+`@Mapper` marks the interface for scanning/registration with MyBatis-Spring. `@Param` assigns explicit parameter names so XML references `#{tenantId}`, `#{sku}`, and `#{quantity}` without relying on compiler parameter-name retention.
 
-Mapper **không phải** một JPA repository tự suy ra SQL từ tên phương thức: mỗi phương thức được nối với statement ID tương ứng trong XML (hoặc một annotation truy vấn). Ví dụ `decreaseAvailable` sẽ chạy chính câu `UPDATE` do ta viết, không được MyBatis tự sinh từ tên hàm.
+A mapper **is not** a JPA repository deriving SQL from method names: every method maps to its corresponding statement ID in XML (or a query annotation). For example, `decreaseAvailable` executes the exact `UPDATE` we wrote, never SQL auto-generated from the method name.
 
-## 8. Mapper XML: nơi ứng dụng chủ động quản lý SQL
+## 8. Mapper XML: Where Applications Actively Manage SQL
 
-Tạo tài nguyên XML và cấu hình để MyBatis nạp mapper; `namespace` phải trùng **tên đầy đủ của interface Java**. Trong ứng dụng Spring, vị trí XML thường được cấu hình bằng `mapper-locations` hoặc cơ chế tương đương của starter.
+Create the XML resource and configure MyBatis to load mappers; `namespace` must match the **fully qualified Java interface name**. In Spring applications, XML locations are typically set via `mapper-locations` or the starter's equivalent setting.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -257,13 +257,13 @@ Tạo tài nguyên XML và cấu hình để MyBatis nạp mapper; `namespace` p
 </mapper>
 ```
 
-Mỗi `id` phải khớp tên phương thức interface. `resultMap` chỉ rõ cột `tenant_id` đi vào thuộc tính `tenantId`; điều này giúp tránh phụ thuộc vào quy tắc tự động chuyển underscore/camelCase. Khi driver hoặc kiểu dữ liệu yêu cầu, cấu hình thêm `jdbcType`/`javaType` hoặc `TypeHandler` thay vì ép kiểu tùy tiện trong code nghiệp vụ.
+Each `id` must match an interface method name. `resultMap` explicitly maps column `tenant_id` to property `tenantId`, avoiding reliance on automatic underscore-to-camelCase rules. When drivers or data types require it, configure `jdbcType`/`javaType` or a `TypeHandler` instead of ad-hoc casting in business code.
 
-### Vì sao UPDATE có điều kiện quan trọng?
+### Why Does Conditional UPDATE Matter?
 
-Giả sử hai request cùng đặt 1 sản phẩm khi `available = 1`. Nếu ứng dụng chỉ đọc 1 rồi cả hai ghi `available = 0`, nó có thể ghi nhận hai phiếu đặt giữ trong khi chỉ trừ tồn kho một lần về mặt dữ liệu.
+Suppose two requests concurrently reserve 1 unit when `available = 1`. If the application reads 1 and both write `available = 0`, it may record two reservations while only deducting stock once in effect.
 
-Ở đây, lệnh:
+Here, the command:
 
 ```sql
 UPDATE inventory
@@ -274,21 +274,21 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ```
 
-để database quyết định tại **điểm cập nhật** xem còn đủ hàng không. Khi câu SQL được thực thi trong một transaction thích hợp, chỉ những lần cập nhật thỏa điều kiện mới đổi được số lượng. Phương thức mapper trả về **số hàng được cập nhật**:
+lets the database decide at the **point of update** whether enough stock remains. Executed within a proper transaction, only updates meeting the predicate alter the quantity. The mapper method returns the **updated row count**:
 
-- `1`: hàng tồn kho tương ứng đã được giảm trong transaction hiện tại.
-- `0`: không có hàng phù hợp hoặc điều kiện đủ số lượng không còn thỏa.
-- Khác kỳ vọng: cần xem lại lược đồ, điều kiện truy vấn hoặc lỗi hệ thống.
+- `1`: the matching inventory row was decremented in the current transaction.
+- `0`: no matching row existed or sufficient stock was no longer available.
+- Unexpected count: inspect the schema, predicates, or system error.
 
-Một số dòng được cập nhật là **kết quả của statement**, chưa có nghĩa transaction cuối cùng chắc chắn commit. Nếu bước sau lỗi và transaction rollback, thay đổi tồn kho cũng được hoàn tác.
+An updated row count is the **result of the statement**, not a guarantee that the transaction ultimately commits. If a later step fails and rolls back, the inventory deduction is undone too.
 
-## 9. Dynamic SQL: linh hoạt nhưng phải giữ kiểm soát
+## 9. Dynamic SQL: Flexible Yet Must Remain Controlled
 
-MyBatis hỗ trợ các thẻ như `<if>`, `<choose>`, `<where>`, `<set>` và `<foreach>` để dựng SQL từ điều kiện. Đây là **khả năng tạo cấu trúc truy vấn**, không phải lý do chuyển mọi đầu vào của client thành chuỗi SQL.
+MyBatis supports tags like `<if>`, `<choose>`, `<where>`, `<set>`, and `<foreach>` to assemble SQL conditionally. This is **query-structure generation**, not a license to pass raw client text into SQL strings.
 
-Trong `findPage`, `skuPrefix` có thể rỗng; khi có giá trị, MyBatis thêm điều kiện `LIKE CONCAT(#{skuPrefix}, '%')`. Phần `#{skuPrefix}` là giá trị gắn bằng prepared statement. Tuy nhiên nếu muốn tìm **tiền tố theo nghĩa ký tự**, dấu `%` hoặc `_` do người dùng nhập cần được escape theo quy tắc `LIKE`; parameter binding ngăn ghép SQL tùy tiện nhưng không tự thay đổi ý nghĩa wildcard.
+In `findPage`, `skuPrefix` may be empty; when non-empty, MyBatis adds `LIKE CONCAT(#{skuPrefix}, '%')`. Here `#{skuPrefix}` is bound as a prepared statement parameter. However, to match a **literal prefix**, user-entered `%` or `_` characters must be escaped per `LIKE` rules; parameter binding prevents SQL syntax injection but does not change wildcard semantics.
 
-Ví dụ truy vấn nhiều ID bằng `<foreach>`:
+Example querying multiple IDs with `<foreach>`:
 
 ```xml
 <select id="findByIds" resultMap="inventoryMap">
@@ -304,21 +304,21 @@ Ví dụ truy vấn nhiều ID bằng `<foreach>`:
 </select>
 ```
 
-Đoạn XML này là **một phần bổ sung**, không phải statement trong mapper hoàn chỉnh ở trên. Khi dùng thật, phải khai báo thêm phương thức `findByIds` trong interface, và **kiểm tra danh sách `ids` không rỗng** trước khi dựng `IN (...)` vì truy vấn `IN` với danh sách rỗng có thể không hợp lệ hoặc mang hành vi khác theo phiên bản/cấu hình.
+This XML snippet is an **additional fragment**, not part of the complete mapper above. In real use, declare `findByIds` on the interface and **verify `ids` is non-empty** before generating `IN (...)`, since an empty `IN` list can be invalid SQL or behave differently across versions/configs.
 
-Với danh sách rất dài, không nên luôn tạo `IN` hàng chục nghìn tham số; cân nhắc chia batch, temporary table, table-valued parameter hoặc phương thức theo DBMS. Tối ưu phụ thuộc execution plan và giới hạn driver/database.
+For very large lists, avoid generating `IN` clauses with tens of thousands of parameters; consider batching, temporary tables, table-valued parameters, or DBMS-specific techniques. Optimization depends on execution plans and driver/database limits.
 
-### `#{...}` và `${...}` khác nhau như thế nào?
+### How Do `#{...}` and `${...}` Differ?
 
-| Cú pháp | Ý nghĩa | An toàn khi nhận input người dùng? |
+| Syntax | Meaning | Safe for User Input? |
 | --- | --- | --- |
-| `#{value}` | Đặt dấu `?` JDBC và bind một **giá trị** | Dùng cho các giá trị như ID, số lượng, chuỗi |
-| `${expression}` | Thay trực tiếp một **đoạn text SQL** vào câu lệnh | **Không** với input không tin cậy; có nguy cơ SQL injection |
+| `#{value}` | Emits a JDBC `?` placeholder and binds a **value** | Yes for values such as IDs, quantities, and strings |
+| `${expression}` | Substitutes a **raw SQL text fragment** directly into the statement | **No** for untrusted input; risks SQL injection |
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```xml
-<!-- KHÔNG làm: sortColumn nhận trực tiếp từ request -->
+<!-- DO NOT do this: sortColumn comes directly from request -->
 <select id="findAllUnsafe" resultMap="inventoryMap">
   SELECT id, tenant_id, sku, available, version
   FROM inventory
@@ -326,7 +326,7 @@ Ví dụ không an toàn:
 </select>
 ```
 
-Giá trị cột, bảng và hướng `ORDER BY` không thể bind như dữ liệu bình thường bằng `#{...}`. Để chọn cột sắp xếp, dùng **allowlist cố định**, chẳng hạn một enum trong Java, hoặc MyBatis `<choose>` với những nhánh SQL cố định:
+Column names, table names, and `ORDER BY` directions cannot be bound as data values via `#{...}`. To select a sort column, use a **fixed allowlist** such as a Java enum, or MyBatis `<choose>` with fixed SQL branches:
 
 ```xml
 <choose>
@@ -339,11 +339,11 @@ Giá trị cột, bảng và hướng `ORDER BY` không thể bind như dữ li�
 </choose>
 ```
 
-Các thẻ trên là đoạn minh họa để chèn vào statement thực tế. Client có thể đề nghị một giá trị logic như `AVAILABLE`, nhưng server quyết định cú pháp SQL được phép. Không đưa tên bảng hoặc cột được client cung cấp trực tiếp vào `${...}` rồi dựa vào MyBatis để “tự bảo vệ”.
+These tags are illustrative fragments for insertion into an actual statement. The client may request a logical key like `AVAILABLE`, while the server dictates the allowed SQL syntax. Never pass client-supplied table or column names straight into `${...}` expecting MyBatis to "protect itself".
 
-## 10. Transaction với MyBatis-Spring: ranh giới nằm ở use case
+## 10. Transactions with MyBatis-Spring: Boundaries Belong at the Use Case
 
-Với Spring, mapper thường được inject như bean, còn transaction manager chịu trách nhiệm commit và rollback. Ví dụ use case:
+With Spring, mappers are typically injected as beans while the transaction manager handles commits and rollbacks. Example use case:
 
 ```java
 package com.example.application;
@@ -398,20 +398,20 @@ public final class ReserveStockService {
 }
 ```
 
-Với **một DataSource và transaction manager được cấu hình đúng**, các lệnh `decreaseAvailable`, `insertReservation` và `findBySku` do các mapper tham gia vào cùng transaction. Nếu `insertReservation` vi phạm khóa duy nhất hoặc một lỗi runtime khác xảy ra, Spring mặc định rollback transaction đối với unchecked exception.
+With **a properly configured DataSource and transaction manager**, `decreaseAvailable`, `insertReservation`, and `findBySku` join the same transaction. If `insertReservation` violates a unique constraint or throws another runtime error, Spring rolls back the transaction by default for unchecked exceptions.
 
-Điều kiện để kết luận đó là một transaction duy nhất:
+Conditions required for this to be a single transaction:
 
-1. MyBatis-Spring dùng `SqlSessionFactory` và mapper bean liên kết với **cùng datasource** mà transaction manager quản lý.
-2. Lời gọi service thực sự đi qua cơ chế transaction interception của Spring. Trong cấu hình proxy thông thường, **self-invocation** không kích hoạt annotation `@Transactional` theo cách mong đợi.
-3. Không tự mở một `SqlSession` ngoài luồng bằng `openSession()` rồi nghĩ nó tự tham gia transaction đang được Spring quản lý.
-4. Toàn bộ lệnh ghi nằm trong **cùng database** hoặc trong một giao thức transaction được thiết kế riêng. Một annotation không biến việc ghi vào hai datasource độc lập thành một distributed transaction.
+1. MyBatis-Spring uses a `SqlSessionFactory` and mapper beans bound to the **same datasource** managed by the transaction manager.
+2. The service call passes through Spring's transaction interception. Under standard proxy setups, **self-invocation** does not trigger `@Transactional` as expected.
+3. Code does not manually open an out-of-band `SqlSession` with `openSession()` expecting it to join Spring's managed transaction.
+4. All writes target the **same database** or a dedicated transaction protocol. An annotation does not turn writes across two independent datasources into a distributed transaction.
 
-**Lưu ý về thời điểm commit:** bên trong `reserve(...)`, mã Java tạo ra `ReserveReceipt` trước khi Spring transaction interceptor commit. Caller thông thường chỉ nhận kết quả sau khi interceptor hoàn tất; nếu DB từ chối ở commit, lời gọi có thể ném exception thay vì trả response thành công.
+**Note on commit timing:** inside `reserve(...)`, Java constructs `ReserveReceipt` before the Spring transaction interceptor commits. Callers normally receive the result only after the interceptor finishes; if the DB rejects the commit, the call throws an exception instead of returning a success response.
 
-### Khi dùng MyBatis core mà không có Spring
+### Using Core MyBatis Without Spring
 
-Với MyBatis core, code tự quản lý `SqlSession` và boundary transaction:
+With standalone MyBatis, code manages `SqlSession` and transaction boundaries directly:
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -436,15 +436,15 @@ public void reserveWithCoreMyBatis(
 }
 ```
 
-Đây là ví dụ về `openSession()` mặc định (không bật auto-commit). `SqlSession` **không thread-safe** và phải đóng; không lưu nó thành singleton hay chia sẻ giữa request. Trong ứng dụng đã dùng MyBatis-Spring, nên chọn cách quản lý qua transaction manager và mapper bean, **không trộn tùy tiện hai kiểu quản lý transaction**.
+This uses default `openSession()` (auto-commit disabled). `SqlSession` is **not thread-safe** and must be closed; never store it as a singleton or share across requests. In applications already using MyBatis-Spring, stick to the transaction manager and mapper beans — **never mix two transaction management styles carelessly**.
 
-## 11. Độ cô lập và kiểm soát đồng thời không do MyBatis tự tạo
+## 11. Isolation and Concurrency Control Are Not Created Automatically by MyBatis
 
-MyBatis có thể thực thi SQL ở nhiều isolation level; mức cô lập thực tế đến từ driver, datasource/transaction manager và DBMS. Các vấn đề cần chủ động thiết kế:
+MyBatis can execute SQL under various isolation levels; actual isolation comes from the driver, datasource/transaction manager, and DBMS. Problems to design for explicitly:
 
-**Lost update:** hai request đọc một giá trị rồi ghi một giá trị tuyệt đối tính từ snapshot cũ. MyBatis không tự phát hiện xung đột đó nếu SQL không có điều kiện.
+**Lost updates:** two requests read a value and write an absolute value computed from a stale snapshot. MyBatis does not detect that conflict automatically without conditional SQL.
 
-**Optimistic locking:** nếu cần, thêm điều kiện phiên bản:
+**Optimistic locking:** when needed, add a version predicate:
 
 ```sql
 UPDATE inventory
@@ -455,187 +455,187 @@ WHERE tenant_id = :tenant_id
   AND version = :version_read;
 ```
 
-Mapper trả 0 nếu hàng không còn ở phiên bản đã đọc. Use case phải tải lại trạng thái và quyết định lại; không nên cứ lặp `UPDATE` với giá trị cũ. Cột `version` không phát huy tác dụng chỉ nhờ tồn tại trong bảng.
+The mapper returns 0 if the row is no longer at the read version. The use case must reload state and re-evaluate; never blindly repeat the `UPDATE` with old values. A `version` column does nothing merely by existing on the table.
 
-**Write skew:** hai transaction sửa những hàng khác nhau dựa trên một điều kiện tổng hợp có thể vẫn gây sai bất biến ở một số isolation level. Khi bất biến thuộc nhiều dòng, phải cân nhắc constraint, khóa, cập nhật có điều kiện hoặc `SERIALIZABLE` với retry toàn transaction.
+**Write skew:** two transactions updating distinct rows based on a combined condition can still violate invariants under certain isolation levels. When invariants span multiple rows, consider constraints, locking, conditional updates, or `SERIALIZABLE` with full-transaction retries.
 
-**Idempotency:** hai lần gọi với cùng ý định có thể làm hai phiếu đặt giữ nếu dùng hai `reservationId` khác nhau, dù mỗi transaction cập nhật tồn kho đúng. Muốn chống retry tạo tác động lặp, cần định danh thao tác ổn định, business key/unique constraint và lưu kết quả giao dịch. Trùng `reservationId` trong ví dụ sẽ làm transaction sau rollback, **chưa** tự tạo cơ chế trả lại response cũ.
+**Idempotency:** two calls with the same intent can create two reservations if given two different `reservationId`s, even if each transaction updates stock properly. To prevent retries from duplicating effects, require a stable operation identifier, business key/unique constraint, and stored outcome. A duplicate `reservationId` in the example rolls back the later transaction, which **does not** by itself return the prior response.
 
-**Commit chưa rõ:** nếu kết nối đứt sau khi gửi `COMMIT`, caller không luôn biết transaction đã commit chưa. Thử lại bằng một định danh nghiệp vụ mới có thể tạo dữ liệu trùng. MyBatis không tự giải quyết bài toán distributed retry; ứng dụng phải thiết kế operation ID và cơ chế tra cứu/đối soát.
+**Ambiguous commits:** if the connection drops after sending `COMMIT`, the caller does not always know whether the transaction committed. Retrying with a fresh business key can create duplicate data. MyBatis does not solve distributed retries; the application must design operation IDs and lookup/reconciliation flows.
 
-## 12. Mapping kết quả, quan hệ và TypeHandler
+## 12. Result Mapping, Associations, and TypeHandlers
 
-### `resultType` hay `resultMap`?
+### `resultType` or `resultMap`?
 
-Khi tên cột trùng tên property và mapping đơn giản, `resultType` có thể đủ. Với tên `tenant_id`/`tenantId`, quan hệ phức tạp, nhiều nguồn dữ liệu hoặc cần kiểm soát chính xác, `resultMap` tường minh giúp kết quả ổn định khi schema phát triển.
+When column names match property names and mapping is simple, `resultType` may suffice. With `tenant_id`/`tenantId`, complex joins, multiple sources, or strict control, explicit `resultMap` keeps mappings stable as schemas evolve.
 
-MyBatis có thể ánh xạ kết quả join qua `<association>` và `<collection>`. Tuy nhiên việc ghép đối tượng từ nhiều dòng SQL cần định danh từng object bằng `<id>` thích hợp; nếu mapping không đúng có thể tạo object lặp, thiếu hoặc tăng chi phí bộ nhớ.
+MyBatis maps joined results using `<association>` and `<collection>`. Combining rows into objects requires identifying each entity with an appropriate `<id>`; misconfiguration can produce duplicate objects, missing items, or excessive memory use.
 
-Nếu dùng nested `select` cho mỗi quan hệ, rất dễ gặp **N+1 queries**:
+Using nested `select`s per association easily leads to **N+1 queries**:
 
 ```text
 SELECT * FROM orders WHERE tenant_id = ?;      -- 1 query
 SELECT * FROM order_lines WHERE order_id = ?;   -- N queries
-...                                            -- tổng 1 + N
+...                                            -- total 1 + N
 ```
 
-MyBatis không tự suy ra cách fetch tối ưu cho mọi use case. Nên cân nhắc một câu join với resultMap phù hợp, query projection, batch fetch hoặc nhiều truy vấn gom dữ liệu theo ID. Đo số câu SQL thực tế trước khi lựa chọn.
+MyBatis does not automatically infer the optimal fetch plan for every use case. Consider a single join with a proper `resultMap`, query projections, batch fetching, or batched ID-based queries. Measure actual SQL counts before deciding.
 
-### Khi nào cần TypeHandler?
+### When Is a TypeHandler Needed?
 
-JDBC driver không nhất thiết biểu diễn mọi kiểu DB theo đúng kiểu domain mong muốn. Có thể cần `TypeHandler` để chuyển đổi:
+JDBC drivers do not always expose DB types in the exact domain type you want. A `TypeHandler` can bridge conversions such as:
 
-- Enum Java ↔ mã chuỗi/cột số, với chính sách rõ khi gặp giá trị mới.
-- `UUID` ↔ kiểu UUID DBMS hoặc chuỗi, tùy driver.
-- JSON/JSONB ↔ kiểu Java thích hợp, với cách serialize/deserialize được kiểm soát.
-- Các kiểu thời gian và múi giờ, tránh ngầm đổi giữa `Instant`, `LocalDateTime` và kiểu SQL khác ý nghĩa.
+- Java enums ↔ string codes/numeric columns, with clear handling for unknown values.
+- `UUID` ↔ DBMS UUID type or string, depending on the driver.
+- JSON/JSONB ↔ appropriate Java types with controlled serialization/deserialization.
+- Temporal and timezone types, avoiding implicit mismatches among `Instant`, `LocalDateTime`, and distinct SQL types.
 
-Không nên lạm dụng TypeHandler để giấu quy tắc nghiệp vụ phức tạp. Handler phù hợp cho **chuyển đổi dữ liệu** ở boundary; validation và quyết định nghiệp vụ nên ở miền/use case.
+Never abuse TypeHandlers to hide complex business rules. Handlers suit **data conversion** at the boundary; validation and business decisions belong in the domain/use case.
 
-## 13. Cache, session và tài nguyên kết nối
+## 13. Caching, Sessions, and Connection Resources
 
-MyBatis có cơ chế cache, nhưng cần biết rõ phạm vi và tương tác với dữ liệu vừa ghi:
+MyBatis includes caching features, so you must understand their scope and interactions with recent writes:
 
-| Cơ chế | Đặc điểm | Cảnh báo |
+| Mechanism | Characteristics | Warnings |
 | --- | --- | --- |
-| Local cache cấp `SqlSession` | MyBatis có cache cục bộ cho kết quả một số truy vấn trong session | Không xem đó là cache toàn ứng dụng; đọc lại trong cùng session có thể dùng dữ liệu cached theo cấu hình |
-| Cache cấp namespace/mapper | Có thể cấu hình bật cache cấp hai, ví dụ `<cache/>` | Cache cần chính sách invalidation, dữ liệu có thể stale so với ghi từ ứng dụng khác |
-| Cache ngoài như Redis | Tách khỏi MyBatis hoặc tích hợp theo thiết kế riêng | Phải định nghĩa TTL/invalidation và tình huống commit/rollback |
+| `SqlSession`-level local cache | MyBatis caches certain query results within a session | Not an app-wide cache; repeated reads in one session may return cached data per config |
+| Namespace/mapper-level cache | Second-level cache configurable via e.g. `<cache/>` | Needs invalidation policies; data can go stale relative to external writers |
+| External cache like Redis | Separate from MyBatis or custom-integrated | Must define TTL/invalidation and commit/rollback coordination |
 
-Một query report có thể được hưởng lợi từ cache, nhưng dữ liệu số dư hoặc quyền truy cập vừa thay đổi có thể **không chịu được độ trễ cập nhật**. Khi dùng nhiều instance, cache trong process không tự đồng bộ với các instance khác. Nên kiểm tra hiệu lực cache đối với transaction và các đường ghi ngoài MyBatis.
+A reporting query may benefit from caching, whereas balances or access permissions just updated may **not tolerate stale reads**. Across multiple app instances, in-process caches do not sync automatically. Verify cache behavior against transactions and non-MyBatis write paths.
 
-Để vận hành an toàn:
+For safe operations:
 
-- `SqlSessionFactory` có thể dùng chung; một `SqlSession` không nên chia sẻ đồng thời giữa thread.
-- Dùng pool DataSource phù hợp, đo active/idle/pending connections, timeout lấy connection, thời gian giữ connection và khả năng leak.
-- Không trả streaming `Cursor` hoặc kết quả lazy ra khỏi ranh giới đã đóng `SqlSession`/transaction; tài nguyên JDBC có thể đã bị giải phóng.
-- Cân nhắc `fetchSize`, phân trang, batch và giới hạn timeout tùy driver/DBMS, tránh kéo hàng triệu dòng vào memory.
-- Không giữ transaction mở trong khi chờ HTTP call hoặc tác vụ lâu; điều đó kéo dài thời gian giữ connection/lock và tăng rủi ro nghẽn.
+- `SqlSessionFactory` can be shared; a single `SqlSession` must not be shared concurrently across threads.
+- Use an appropriate pooled DataSource and monitor active/idle/pending connections, acquire timeouts, hold durations, and leaks.
+- Never return a streaming `Cursor` or lazy results past the boundary where `SqlSession`/transaction has closed; underlying JDBC resources may already be released.
+- Configure `fetchSize`, pagination, batching, and timeouts per driver/DBMS, avoiding loading millions of rows into memory.
+- Never hold transactions open across HTTP calls or long tasks; doing so prolongs connection/lock holds and increases contention risk.
 
-## 14. Bảo mật: nhìn thấy SQL không đồng nghĩa SQL an toàn
+## 14. Security: Seeing the SQL Does Not Mean the SQL Is Safe
 
-MyBatis cho phép xem SQL rõ hơn ORM, nhưng cũng trao trách nhiệm bảo mật cho đội phát triển.
+MyBatis makes SQL clearer than an ORM, yet also places security responsibility on the development team.
 
-**Parameter binding:** sử dụng `#{...}` cho giá trị từ người dùng. Không ghép trực tiếp input thành cú pháp SQL, nhất là tên bảng, cột, `ORDER BY` và biểu thức điều kiện.
+**Parameter binding:** use `#{...}` for user-supplied values. Never concatenate untrusted input into SQL syntax, especially table names, column names, `ORDER BY`, or filter expressions.
 
-**Phạm vi tenant:** mọi câu SQL đọc/ghi theo tenant phải có điều kiện scope đúng. Lọc tenant chỉ ở API mà bỏ quên điều kiện trong một mapper khác có thể gây lộ dữ liệu chéo tenant. Tenant phải đến từ định danh đã xác thực; có thể bổ sung RLS hoặc cơ chế phân quyền ở DB nếu phù hợp.
+**Tenant scoping:** every tenant-scoped read/write SQL statement must include proper scope filters. Filtering tenant only at the API while forgetting it in another mapper leaks cross-tenant data. Tenant identity must come from authenticated context; add DB Row-Level Security or permissions where appropriate.
 
-**Quyền DB:** tài khoản ứng dụng chỉ có các quyền cần thiết; không cho service thông thường dùng role có quyền sửa cấu trúc schema. MyBatis không tự thực thi authorization của người dùng cuối.
+**DB privileges:** application accounts should hold only necessary permissions; never run normal services under roles able to alter schemas. MyBatis does not enforce end-user authorization.
 
-**Logging:** SQL và tham số có thể chứa PII, token hoặc bí mật. Cần định nghĩa mức log, redaction, retention và kiểm soát quyền truy cập; không bật log toàn bộ tham số trong production mà không đánh giá.
+**Logging:** SQL statements and bound parameters may contain PII, tokens, or secrets. Define log levels, redaction, retention, and access controls; never log full parameters in production without review.
 
-**Validation:** giới hạn độ dài `skuPrefix`, `limit`, ID list, độ lớn payload và giá trị `quantity`; SQL injection không phải rủi ro duy nhất của các truy vấn nhận dữ liệu từ client.
+**Validation:** bound `skuPrefix` length, `limit`, ID list sizes, payload sizes, and `quantity` values; SQL injection is not the only risk for client-driven queries.
 
-## 15. Schema migration và kiểm thử tính tương thích
+## 15. Schema Migrations and Compatibility Testing
 
-Vì mapper gắn khá trực tiếp với SQL và tên cột, một thay đổi schema có thể khiến truy vấn thất bại ngay khi chạy:
+Because mappers bind closely to SQL and column names, schema changes can break queries immediately at runtime:
 
-- Đổi tên cột `available` thành `available_to_sell` mà chưa sửa XML có thể làm DB trả lỗi “undefined column”.
-- Đổi kiểu `tenant_id` hoặc `sku` có thể ảnh hưởng binding, TypeHandler hoặc chỉ mục.
-- Thêm cột `NOT NULL` mới không có default có thể làm `INSERT` hiện tại thất bại.
-- Thay đổi chỉ mục hoặc phân hoạch có thể làm execution plan và latency biến động dù SQL vẫn chạy đúng.
+- Renaming `available` to `available_to_sell` without updating XML triggers "undefined column" errors from the DB.
+- Changing the type of `tenant_id` or `sku` can affect binding, TypeHandlers, or indexes.
+- Adding a new `NOT NULL` column without a default breaks existing `INSERT`s.
+- Altering indexes or partitioning can shift execution plans and latency even when SQL still runs.
 
-MyBatis **không phải công cụ migration schema**. Dùng migration theo phiên bản (ví dụ Flyway hoặc Liquibase) và quy trình triển khai tương thích:
+MyBatis **is not a schema migration tool**. Use versioned migrations (such as Flyway or Liquibase) and a compatible rollout workflow:
 
-1. **Expand:** thêm cột/bảng/chỉ mục mới mà chưa xóa cấu trúc cũ.
-2. **Backfill:** chuyển và kiểm tra dữ liệu cũ.
-3. **Switch:** triển khai SQL mapper mới tương thích, quan sát query và lỗi.
-4. **Contract:** chỉ xóa cấu trúc cũ sau khi chắc chắn không còn phiên bản ứng dụng phụ thuộc.
+1. **Expand:** add new columns/tables/indexes without removing old structures.
+2. **Backfill:** migrate and verify existing data.
+3. **Switch:** deploy compatible new mapper SQL, observing queries and errors.
+4. **Contract:** drop old structures only once no running application version depends on them.
 
-Thử nghiệm không nên chỉ dùng database giả lập có cú pháp “gần giống”. Với cú pháp riêng như `RETURNING`, JSONB, locking, `ON CONFLICT` hoặc quy tắc transaction, nên kiểm tra integration với **DBMS mục tiêu**. Có thể dùng database thử nghiệm cô lập hoặc Testcontainers trong CI, nhưng phải quản lý lifecycle và dữ liệu seed rõ ràng.
+Testing should not rely solely on an in-memory mock DB with "similar" syntax. For dialect features like `RETURNING`, JSONB, locking, `ON CONFLICT`, or transaction semantics, run integration tests against the **target DBMS**. Isolated test databases or Testcontainers in CI work well when lifecycle and seed data are managed cleanly.
 
-## 16. Hiệu năng: SQL chủ động, trách nhiệm đo cũng chủ động
+## 16. Performance: Active SQL Ownership Means Active Measurement
 
-MyBatis giảm boilerplate JDBC, nhưng hiệu năng chủ yếu đến từ **câu truy vấn và cách truy cập dữ liệu**, không tự động tốt chỉ vì chọn framework:
+MyBatis cuts JDBC boilerplate, yet performance still depends primarily on **queries and data access patterns**, never automatically improving just from choosing the framework:
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | Diagnostic Step |
 | --- | --- | --- |
-| Query lọc theo `tenant_id`/`sku` chậm | Thiếu hoặc dùng sai index | `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL với dữ liệu thử phù hợp |
-| Danh sách đơn có nhiều SQL nhỏ | N+1 từ nested select | Log query count, cân nhắc batch hoặc projection |
-| Trả hàng trăm nghìn dòng làm tăng memory | Truy xuất quá nhiều, mapping tất cả kết quả vào List | Phân trang, streaming với session lifecycle rõ |
-| Transaction giữ connection lâu | Lệnh khác trong use case quá chậm, khóa cạnh tranh | Đo transaction duration, lock wait, pool pending |
-| Batch ghi chậm | Mỗi câu riêng lẻ qua mạng, flush quá thường xuyên | Batch executor hoặc multi-row insert theo quy tắc và DBMS |
-| Sau deploy chỉ một truy vấn báo cáo chậm | SQL và execution plan đổi theo schema/index/stats | So query plan, số dòng ước lượng và thực tế |
+| Queries filtering by `tenant_id`/`sku` are slow | Missing or unused index | `EXPLAIN (ANALYZE, BUFFERS)` on PostgreSQL with realistic test data |
+| Order lists run many small SQLs | N+1 from nested selects | Log query counts; consider batching or projections |
+| Returning hundreds of thousands of rows spikes memory | Over-fetching, mapping everything into a `List` | Paginate, or stream with explicit session lifecycle |
+| Transactions hold connections long | Slow non-DB steps in use case, lock contention | Measure transaction duration, lock waits, pool pending |
+| Batch writes are slow | Per-statement network round trips, frequent flushes | Batch executor or multi-row inserts per rules and DBMS |
+| One report query degrades after deploy | SQL plan shifted with schema/indexes/stats | Compare query plans, estimated vs. actual rows |
 
-### Index gắn với truy vấn như thế nào?
+### How Do Indexes Connect to Queries?
 
-Trong schema mẫu, `UNIQUE(tenant_id, sku)` tạo một chỉ mục hỗ trợ phép tìm theo cặp. Câu `WHERE tenant_id = ? AND sku = ?` có điều kiện phù hợp với thứ tự khóa này. Khi bổ sung lọc theo trạng thái, thời gian hoặc sắp xếp, có thể cần chỉ mục khác tùy workload. **Không tạo index chỉ vì có một cột trong DTO**; cần dựa trên truy vấn thật và chi phí ghi/không gian lưu trữ.
+In the sample schema, `UNIQUE(tenant_id, sku)` creates an index supporting lookups on that pair. `WHERE tenant_id = ? AND sku = ?` matches that key order. Adding filters on status, timestamps, or sorting may warrant different indexes depending on workload. **Never create indexes merely because columns appear in a DTO**; base them on real queries and write/storage costs.
 
-### Batch không phải chỉ bật một cờ
+### Batching Is More Than Flipping a Flag
 
-MyBatis hỗ trợ executor theo kiểu batch trong cấu hình phù hợp. Tuy nhiên kết quả batch có thể chỉ được gửi hoặc hoàn tất ở lúc flush; lỗi constraint cũng có thể xuất hiện muộn. Cần quản lý ranh giới transaction, số lượng statement mỗi batch, bộ nhớ giữ tham số và cách ánh xạ kết quả lỗi. Không suy ra “batch thành công” chỉ vì từng lời gọi mapper chưa ném lỗi.
+MyBatis supports a batch executor when properly configured. However, batched statements may only be flushed or completed later, meaning constraint errors can surface late as well. Manage transaction boundaries, statements per batch, memory holding parameters, and error mapping. Never assume "batch succeeded" merely because individual mapper calls haven't thrown yet.
 
-## 17. Một chiến lược kiểm thử có ý nghĩa
+## 17. A Meaningful Testing Strategy
 
-**Mapper integration test:** chạy `findBySku` trên dữ liệu đã seed, assert `tenant_id` → `tenantId`, `UUID` và kiểu số được ánh xạ đúng; thử không tìm thấy, nhiều tenant cùng một SKU và giới hạn kết quả `findPage`.
+**Mapper integration tests:** run `findBySku` against seeded data, asserting `tenant_id` → `tenantId`, `UUID`, and numeric types map accurately; test not-found, same SKU across multiple tenants, and `findPage` limits.
 
-**SQL update test:** bắt đầu với `available = 1`, gọi `decreaseAvailable(..., quantity=2)` → 0 dòng; dữ liệu không đổi. Gọi với `quantity=1` → 1 dòng; dữ liệu giảm đúng một đơn vị.
+**SQL update tests:** starting with `available = 1`, call `decreaseAvailable(..., quantity=2)` → 0 rows; data unchanged. Call with `quantity=1` → 1 row; stock decreases by exactly one.
 
-**Transaction rollback test:** cố insert một `reservation_id` trùng sau khi `decreaseAvailable` đã tác động, xác nhận transaction rollback **cả hai bước** và tồn kho trở về trạng thái trước request.
+**Transaction rollback tests:** force a duplicate `reservation_id` insert after `decreaseAvailable` runs, verifying the transaction rolls back **both steps** and inventory returns to its pre-request state.
 
-**Concurrency test:** dùng hai transaction trên hai connection cùng đặt giữ món hàng còn 1; kết quả cuối phải có **tối đa một phiếu mới được commit**, tồn kho không âm. Chạy trên DBMS thật vì khóa và isolation khác nhau giữa các engine.
+**Concurrency tests:** run two transactions on separate connections concurrently reserving an item with 1 unit left; at most **one new reservation commits**, and inventory stays non-negative. Test against the real DBMS because locking and isolation vary across engines.
 
-**Dynamic SQL/security test:** truyền `skuPrefix` có ký tự nhạy cảm/đặc biệt, kiểm tra không thể biến thành cấu trúc SQL mới; kiểm tra wildcard theo hợp đồng, sort allowlist, tenant scoping và phân trang.
+**Dynamic SQL/security tests:** pass `skuPrefix` with special/sensitive characters verifying SQL structure cannot be altered; test wildcard contract, sort allowlist, tenant scoping, and pagination.
 
-**Schema compatibility test:** chạy migration và mapper phiên bản mới trong một môi trường gần production; kiểm tra cột, type handler, constraint và execution plan. Với triển khai rolling, kiểm tra cả phiên bản ứng dụng cũ và mới trên schema trung gian.
+**Schema compatibility tests:** apply migrations and run new mappers in a production-like environment; verify columns, type handlers, constraints, and query plans. For rolling deploys, test both old and new app versions against the intermediate schema.
 
-**Timeout/commit test:** giả lập lỗi lấy connection, deadlock/serialization failure và lỗi trong lúc commit; phân biệt khi nào toàn transaction có thể retry với **operation ID ổn định** và khi nào cần xác minh kết quả đã commit trước.
+**Timeout/commit tests:** simulate pool acquisition failures, deadlocks/serialization failures, and failures during commit; distinguish when the entire transaction may retry with a **stable operation ID** versus when prior commit status must be reconciled first.
 
-### Checklist review một mapper
+### Mapper Review Checklist
 
-- Có truy vấn nào bỏ `tenant_id` hoặc scope truy cập không?
-- Có sử dụng `${...}` với dữ liệu không tin cậy không?
-- Tên cột và tên property Java đã được ánh xạ chính xác chưa?
-- Có xử lý `UPDATE` trả 0 dòng và lỗi unique/foreign key không?
-- Các lệnh ghi liên quan có chung transaction thực tế không?
-- Query có phù hợp index, phân trang và giới hạn memory không?
-- Có thể thay schema mà không làm hỏng phiên bản cũ đang chạy không?
-- Có integration test dùng DBMS thật, nhất là với câu SQL đặc thù không?
+- Does any query omit `tenant_id` or access scoping?
+- Is `${...}` used with untrusted input anywhere?
+- Are column names and Java properties mapped accurately?
+- Are `UPDATE` returning 0 rows and unique/foreign-key errors handled?
+- Do related writes actually share the same transaction?
+- Are queries aligned with indexes, pagination, and memory bounds?
+- Can schemas evolve without breaking running older versions?
+- Are there integration tests on a real DBMS, especially for dialect-specific SQL?
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-1. **“MyBatis là JPA với cú pháp khác.”** Không. MyBatis thiên về SQL mapper, không tự tạo persistence context và dirty checking kiểu JPA.
-2. **“Mapper interface tự viết SQL.”** Không. SQL phải được định nghĩa rõ qua XML/annotation/provider/builder.
-3. **“Dùng `${...}` giống `#{...}`.”** Không. `${...}` là thay text trực tiếp; nếu lấy từ input không tin cậy có thể SQL injection.
-4. **“Một câu `SELECT` kiểm tra tồn kho trước là đủ.”** Không. Hai transaction có thể đều thấy còn hàng rồi ghi cạnh tranh; cần điều kiện tại điểm UPDATE hoặc cơ chế tương đương.
-5. **“Cột `version` tự chống lost update.”** Không. MyBatis phải có điều kiện version trong SQL hoặc chiến lược khóa thích hợp.
-6. **“Đặt `@Transactional` ở đâu cũng bao hết các connection.”** Không. Hiệu lực phụ thuộc transaction manager, datasource và đường gọi.
-7. **“Mapper chạy thành công nghĩa là commit đã xong.”** Không. Statement thành công nhưng transaction có thể rollback hoặc commit chưa được xác nhận.
-8. **“MyBatis tối ưu SQL thay lập trình viên.”** Không. Query plan, index, N+1 và batch vẫn cần đo và thiết kế.
-9. **“Bật cache luôn làm kết quả nhanh và đúng hơn.”** Không. Cache có thể stale, nhất là khi có nhiều nơi ghi dữ liệu.
-10. **“Không cần migration vì có mapper XML.”** Không. SQL mapper không tự tiến hóa schema.
+1. **"MyBatis is just JPA with different syntax."** No. MyBatis is a SQL mapper without JPA-style persistence contexts and automatic dirty checking.
+2. **"Mapper interfaces generate SQL automatically."** No. SQL must be defined explicitly via XML, annotations, providers, or builders.
+3. **"`${...}` works just like `#{...}`."** No. `${...}` performs raw text substitution and opens SQL injection if fed untrusted input.
+4. **"A pre-check `SELECT` on inventory is enough."** No. Two transactions can both see available stock and race on writes; enforce conditions at the UPDATE or equivalent lock.
+5. **"A `version` column prevents lost updates on its own."** No. MyBatis SQL must include the version predicate or use an appropriate locking strategy.
+6. **"Putting `@Transactional` anywhere covers all connections."** No. Effectiveness depends on transaction manager, datasource, and invocation path.
+7. **"Mapper execution succeeding means commit is done."** No. A statement succeeded, yet the transaction may still roll back or commit confirmation may be lost.
+8. **"MyBatis optimizes SQL for the developer."** No. Query plans, indexes, N+1, and batching still require measurement and design.
+9. **"Enabling caching always makes results faster and right."** No. Caches can go stale, especially with multiple writers.
+10. **"You don't need migrations because you have mapper XML."** No. A SQL mapper does not evolve database schemas.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Tình huống 1.** Một nhóm chọn MyBatis vì muốn tối ưu câu SQL báo cáo có nhiều join, CTE và điều kiện động. Nhóm có phải từ bỏ repository interface và domain model không?
+**Scenario 1.** A team chooses MyBatis to optimize reporting SQL with multiple joins, CTEs, and dynamic filters. Must they abandon repository interfaces and domain models?
 
-**Tình huống 2.** Endpoint nhận tên cột sắp xếp từ client. Developer dùng `ORDER BY ${sortColumn}`. Rủi ro gì xuất hiện và nên sửa ra sao?
+**Scenario 2.** An endpoint accepts a sort column name from clients. A developer writes `ORDER BY ${sortColumn}`. What risk arises and how should it be fixed?
 
-**Tình huống 3.** Hai request cùng đọc tồn kho = 1 rồi mỗi request ghi `available = 0` và tạo phiếu đặt giữ. Chuyển sang MyBatis có tự giải quyết không? Câu SQL nào phù hợp hơn?
+**Scenario 3.** Two requests concurrently read stock = 1, then both write `available = 0` and insert reservations. Does switching to MyBatis solve this automatically? What SQL is better?
 
-**Tình huống 4.** Một use case gọi hai mapper ghi hai bảng. Mapper thứ hai lỗi, nhưng thay đổi của mapper đầu vẫn tồn tại. Cần kiểm tra cấu hình nào?
+**Scenario 4.** A use case invokes two mappers writing two tables. The second mapper fails, yet the first mapper's changes persist. Which settings should you inspect?
 
-**Tình huống 5.** Bảng có cột `version`, mapper đọc ra rồi gọi `UPDATE inventory SET available = ? WHERE id = ?`. Điều đó đã bảo vệ optimistic locking chưa?
+**Scenario 5.** A table has a `version` column; the mapper reads it and then runs `UPDATE inventory SET available = ? WHERE id = ?`. Does that enforce optimistic locking?
 
-**Tình huống 6.** Một mapper dùng nested select để tải 500 đơn và các dòng hàng, tạo hơn 500 câu SQL. Vấn đề gì xảy ra và các hướng tối ưu là gì?
+**Scenario 6.** A mapper uses nested selects to load 500 orders and their line items, emitting over 500 SQL queries. What problem occurred and what are the optimization paths?
 
-**Tình huống 7.** Sau migration đổi tên cột, một mapper báo lỗi “column does not exist”, còn service Java vẫn build thành công. Vì sao compile không phát hiện và nên bổ sung loại test nào?
+**Scenario 7.** After a migration renames a column, a mapper throws "column does not exist" while the Java service still builds cleanly. Why didn't compilation catch it, and what test type should be added?
 
-**Tình huống 8.** JDBC/MyBatis ném lỗi kết nối ngay sau khi gửi `COMMIT`. Có thể tạo `reservationId` mới và retry ngay không?
+**Scenario 8.** JDBC/MyBatis throws a connection error right after sending `COMMIT`. Can you generate a new `reservationId` and retry immediately?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Không. MyBatis là một adapter SQL; application use case, domain model và repository port vẫn có thể tách biệt rõ ràng.
-2. `${...}` đưa text trực tiếp vào SQL, có rủi ro injection. Dùng allowlist cột/hướng sắp xếp hoặc `<choose>` với nhánh cố định.
-3. Không. Dùng `UPDATE ... SET available = available - ? WHERE ... AND available >= ?` trong transaction cùng phiếu đặt giữ, kết hợp constraint.
-4. Kiểm tra `@Transactional` có hiệu lực thực không, mapper cùng `SqlSessionFactory`/DataSource/transaction manager hay không, và có code tự mở/commit session ngoài transaction không.
-5. Chưa. Phải có `WHERE version = :expectedVersion` và cập nhật version, xử lý số dòng cập nhật = 0.
-6. N+1 queries. Cân nhắc join với resultMap phù hợp, batch fetch, projection hoặc truy vấn gom dòng hàng theo danh sách ID.
-7. SQL trong XML thường được database kiểm tra khi statement chạy, không phải compiler Java. Cần integration/contract test trên schema sau migration, bao gồm rolling upgrade.
-8. Không retry mù vì commit có thể đã thành công. Dùng operation ID ổn định, tra cứu trạng thái trên nguồn có thẩm quyền và retry idempotent sau khi xác định hợp đồng lỗi.
+1. No. MyBatis is a SQL adapter; application use cases, domain models, and repository ports can remain cleanly separated.
+2. `${...}` injects raw text into SQL, creating an injection vulnerability. Use a column/direction allowlist or `<choose>` with fixed branches.
+3. No. Use `UPDATE ... SET available = available - ? WHERE ... AND available >= ?` in a transaction alongside the reservation insert and DB constraints.
+4. Verify `@Transactional` is actually active, mappers share the same `SqlSessionFactory`/DataSource/transaction manager, and no code manually opens/commits sessions outside the transaction.
+5. Not yet. The SQL must include `WHERE version = :expectedVersion`, increment version, and handle 0 updated rows.
+6. N+1 queries. Consider joins with a proper `resultMap`, batch fetching, projections, or querying line items in bulk by a list of IDs.
+7. XML SQL is typically checked by the database at execution time, not by the Java compiler. Add integration/contract tests against migrated schemas, including rolling upgrade scenarios.
+8. Never retry blindly because the commit may have succeeded. Use a stable operation ID, query authoritative state, and retry idempotently once the failure contract is resolved.
 
-## Kết luận
+## Conclusion
 
-**MyBatis phù hợp khi ứng dụng muốn chủ động sở hữu SQL** nhưng không muốn viết lại mọi công việc binding tham số và mapping kết quả bằng JDBC thủ công. Mapper interface/XML, `resultMap`, `TypeHandler`, SQL động và tích hợp MyBatis-Spring giúp xây dựng một persistence adapter rõ ràng, dễ kiểm soát những truy vấn và cập nhật quan trọng.
+**MyBatis fits when an application wants active ownership of SQL** without rewriting every parameter binding and result mapping by hand in JDBC. Mapper interfaces/XML, `resultMap`, `TypeHandler`, dynamic SQL, and MyBatis-Spring integration build a clean persistence adapter that keeps critical queries and updates transparent.
 
-Đổi lại, nhóm phát triển phải chủ động chịu trách nhiệm cho **bảo mật SQL, khóa và constraint, transaction, kiểm soát đồng thời, schema migration, cache, tài nguyên kết nối và hiệu năng truy vấn**. Khi kết hợp SQL có điều kiện, transaction đúng boundary và kiểm thử trên DBMS thật, MyBatis trở thành một lựa chọn thực dụng cho Java persistence mà không cần đánh đổi tính đúng đắn dữ liệu lấy sự thuận tiện của framework.
+In return, the development team actively owns **SQL security, locks and constraints, transactions, concurrency control, schema migrations, caching, connection resources, and query performance**. When paired with conditional SQL, proper transaction boundaries, and real-DBMS testing, MyBatis becomes a pragmatic choice for Java persistence without trading data correctness for framework convenience.

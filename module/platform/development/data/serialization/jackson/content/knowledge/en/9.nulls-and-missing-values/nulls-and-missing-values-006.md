@@ -1,18 +1,18 @@
-# Phân biệt bỏ qua null và ghi đè giá trị hiện có bằng null
+# Distinguishing Skipping Null and Overwriting Existing Values with Null
 
-Khi cập nhật một object Java từ JSON, cần phân biệt hai trường hợp: property không xuất hiện trong JSON và property xuất hiện với giá trị null. Hai trường hợp này không đồng nghĩa.
+When updating a Java object from JSON, two cases must be distinguished: a property absent from the JSON and a property present with a `null` value. These two cases are not synonymous.
 
-- **Missing property**: client không gửi khóa đó. Khi cập nhật object hiện có, property thường không bị thay đổi.
-- **Explicit null**: client gửi khóa và giá trị null. Theo chính sách mặc định thông thường của Jackson đối với property reference, giá trị cũ có thể bị ghi đè thành null.
-- **Giá trị thực**: client gửi string, number, boolean, array hoặc object. Giá trị này được ánh xạ theo kiểu Java đích.
+- **Missing property**: the client did not send that key. When updating an existing object, the property is normally left unchanged.
+- **Explicit null**: the client sent the key and a `null` value. Under Jackson's typical default policy for reference properties, the old value may be overwritten with `null`.
+- **Concrete value**: the client sent a string, number, boolean, array, or object. This value is mapped according to the target Java type.
 
-Jackson cung cấp cơ chế điều khiển null như @JsonSetter với Nulls.SET, Nulls.SKIP, Nulls.FAIL và Nulls.AS_EMPTY. Bài học này tập trung vào cách các lựa chọn đó ảnh hưởng đến việc cập nhật dữ liệu.
+Jackson provides null-control mechanisms such as `@JsonSetter` with `Nulls.SET`, `Nulls.SKIP`, `Nulls.FAIL`, and `Nulls.AS_EMPTY`. This lesson focuses on how those choices affect data updates.
 
-## 1. Ba trạng thái JSON khác nhau
+## 1. Three Distinct JSON States
 
-Giả sử ứng dụng quản lý hồ sơ với property nickname.
+Suppose the application manages a profile with a `nickname` property.
 
-**Không có property:**
+**Property absent:**
 
 ~~~json
 {
@@ -20,7 +20,7 @@ Giả sử ứng dụng quản lý hồ sơ với property nickname.
 }
 ~~~
 
-**Property có giá trị null:**
+**Property with null value:**
 
 ~~~json
 {
@@ -29,7 +29,7 @@ Giả sử ứng dụng quản lý hồ sơ với property nickname.
 }
 ~~~
 
-**Property có string rỗng:**
+**Property with empty string:**
 
 ~~~json
 {
@@ -38,22 +38,22 @@ Giả sử ứng dụng quản lý hồ sơ với property nickname.
 }
 ~~~
 
-Ba trạng thái có ý nghĩa khác nhau:
+The three states have different meanings:
 
-| JSON | Ý nghĩa |
+| JSON | Meaning |
 |---|---|
-| Không có khóa | Không gửi property |
-| nickname là null | Gửi null tường minh |
-| nickname là chuỗi rỗng | Gửi một string có độ dài bằng 0 |
-| tags là [] | Gửi collection rỗng |
-| tags là null | Gửi null cho cả collection |
-| tags là ["java"] | Gửi collection có phần tử |
+| Key absent | Property not sent |
+| `nickname` is `null` | Explicit `null` sent |
+| `nickname` is empty string | A string of length 0 sent |
+| `tags` is `[]` | Empty collection sent |
+| `tags` is `null` | `null` sent for the entire collection |
+| `tags` is `["java"]` | Collection with elements sent |
 
-Ứng dụng cần định nghĩa ý nghĩa cập nhật của từng trạng thái trong hợp đồng API.
+The application must define the update meaning of each state in the API contract.
 
-## 2. Khác biệt khi tạo object mới và cập nhật object hiện có
+## 2. Differences Between Creating a New Object and Updating an Existing Object
 
-### 2.1. Tạo object mới
+### 2.1. Creating a new object
 
 ~~~java
 public class Profile {
@@ -81,7 +81,7 @@ public class Profile {
 }
 ~~~
 
-Nếu JSON không có nickname:
+If the JSON does not contain `nickname`:
 
 ~~~java
 Profile profile = mapper.readValue(
@@ -92,9 +92,9 @@ Profile profile = mapper.readValue(
 );
 ~~~
 
-Jackson tạo object mới. Vì JSON không có nickname nên property không nhận giá trị từ JSON; giá trị khởi tạo trong class có thể vẫn là "New user".
+Jackson creates a new object. Because the JSON has no `nickname`, the property does not receive a value from JSON; the initializer value in the class may remain `"New user"`.
 
-Nếu JSON gửi nickname null:
+If the JSON sends `nickname` as `null`:
 
 ~~~java
 Profile profile = mapper.readValue(
@@ -105,11 +105,11 @@ Profile profile = mapper.readValue(
 );
 ~~~
 
-Với cách xử lý null mặc định thông thường đối với property reference, Jackson gán null cho nickname. Giá trị khởi tạo "New user" bị thay thế.
+With typical default null handling for reference properties, Jackson assigns `null` to `nickname`. The initial value `"New user"` is replaced.
 
-### 2.2. Cập nhật object hiện có bằng readerForUpdating
+### 2.2. Updating an existing object with readerForUpdating
 
-Jackson cung cấp readerForUpdating để đọc JSON và áp dụng dữ liệu lên một instance đã tồn tại:
+Jackson provides `readerForUpdating` to read JSON and apply data onto an existing instance:
 
 ~~~java
 Profile profile = new Profile();
@@ -125,9 +125,9 @@ String json = """
 mapper.readerForUpdating(profile).readValue(json);
 ~~~
 
-Sau thao tác này, displayName thành "New name", còn nickname vẫn là "Old nickname" vì property không xuất hiện trong JSON.
+After this operation, `displayName` becomes `"New name"`, while `nickname` stays `"Old nickname"` because the property does not appear in the JSON.
 
-Nếu JSON gửi null:
+If the JSON sends `null`:
 
 ~~~java
 String json = """
@@ -140,20 +140,20 @@ String json = """
 mapper.readerForUpdating(profile).readValue(json);
 ~~~
 
-Theo null policy mặc định thông thường, nickname cũ bị ghi đè thành null.
+Under the typical default null policy, the old `nickname` is overwritten with `null`.
 
-| Giá trị ban đầu | JSON đầu vào | Kết quả thông thường |
+| Initial value | Input JSON | Typical result |
 |---|---|---|
-| "Old" | Property không xuất hiện | Giữ "Old" |
-| "Old" | Property là null | Thành null |
-| "Old" | Property là "New" | Thành "New" |
-| "Old" | Property là chuỗi rỗng | Thành chuỗi rỗng |
+| "Old" | Property absent | Keeps "Old" |
+| "Old" | Property is `null` | Becomes `null` |
+| "Old" | Property is `"New"` | Becomes `"New"` |
+| "Old" | Property is empty string | Becomes empty string |
 
-Đây là khác biệt cốt lõi: missing thường có nghĩa không cập nhật property; explicit null là một giá trị đầu vào và có thể có nghĩa xóa giá trị hiện có.
+This is the core difference: missing usually means do not update the property; explicit `null` is an input value and can mean clear the existing value.
 
 ### 2.3. updateValue
 
-ObjectMapper còn có updateValue cho trường hợp áp dụng dữ liệu từ một object Java khác, chẳng hạn Map, lên target:
+`ObjectMapper` also has `updateValue` for applying data from another Java object, such as a `Map`, onto a target:
 
 ~~~java
 Profile existing = new Profile();
@@ -164,23 +164,23 @@ updates.put("displayName", "Updated");
 mapper.updateValue(existing, updates);
 ~~~
 
-Khi cần thể hiện rõ việc đọc một JSON document lên instance hiện có, readerForUpdating thường làm ý định dễ nhận biết hơn. Hành vi chi tiết của updateValue phụ thuộc kiểu nguồn, kiểu đích và phiên bản Jackson; hãy kiểm tra tài liệu API khi dùng cho hợp đồng cập nhật quan trọng.
+When you need to clearly express reading a JSON document onto an existing instance, `readerForUpdating` usually makes the intent easier to recognize. Detailed behavior of `updateValue` depends on the source type, target type, and Jackson version; check the API documentation when using it for critical update contracts.
 
-## 3. Điều khiển null bằng @JsonSetter
+## 3. Controlling Null with @JsonSetter
 
-Jackson 2.x cung cấp annotation JsonSetter với thuộc tính nulls để chỉ định hành vi khi property nhận JSON null.
+Jackson 2.x provides the `JsonSetter` annotation with the `nulls` attribute to specify behavior when a property receives JSON `null`.
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 |---|---|
-| Nulls.SET | Gán null theo cơ chế setter/property |
-| Nulls.SKIP | Bỏ qua việc gán; giữ giá trị hiện có |
-| Nulls.FAIL | Từ chối null bằng exception |
-| Nulls.AS_EMPTY | Dùng empty value do deserializer của kiểu đích cung cấp |
-| Nulls.DEFAULT | Dùng chính sách mặc định của mapper/property |
+| Nulls.SET | Assigns `null` via the setter/property mechanism |
+| Nulls.SKIP | Skips assignment; keeps the existing value |
+| Nulls.FAIL | Rejects `null` with an exception |
+| Nulls.AS_EMPTY | Uses the empty value provided by the target type's deserializer |
+| Nulls.DEFAULT | Uses the default policy of the mapper/property |
 
-### 3.1. Nulls.SET: ghi đè bằng null
+### 3.1. Nulls.SET: overwrite with null
 
-SET là cách xử lý thông thường đối với property reference khi nhận null. Có thể khai báo tường minh:
+`SET` is the normal handling for reference properties when receiving `null`. It can be declared explicitly:
 
 ~~~java
 public class Profile {
@@ -197,7 +197,7 @@ public class Profile {
 }
 ~~~
 
-Khi JSON có:
+When JSON contains:
 
 ~~~json
 {
@@ -205,13 +205,13 @@ Khi JSON có:
 }
 ~~~
 
-setter nhận null và giá trị cũ được thay bằng null. SET phù hợp khi hợp đồng API quy định null có nghĩa là xóa giá trị.
+the setter receives `null` and the old value is replaced with `null`. `SET` is suitable when the API contract specifies that `null` means clearing the value.
 
-Với primitive như int, Java không thể lưu null. Hành vi cụ thể phụ thuộc null-handling và feature của Jackson; có thể dùng FAIL_ON_NULL_FOR_PRIMITIVES để từ chối null thay vì nhận giá trị mặc định.
+With primitives such as `int`, Java cannot store `null`. Specific behavior depends on Jackson's null-handling and features; `FAIL_ON_NULL_FOR_PRIMITIVES` can be used to reject `null` instead of receiving a default value.
 
-### 3.2. Nulls.SKIP: bỏ qua việc gán null
+### 3.2. Nulls.SKIP: skip assigning null
 
-Nếu muốn giữ giá trị cũ khi JSON gửi null, dùng SKIP:
+If you want to keep the old value when JSON sends `null`, use `SKIP`:
 
 ~~~java
 public class Profile {
@@ -228,7 +228,7 @@ public class Profile {
 }
 ~~~
 
-Giả sử object đã có nickname:
+Suppose the object already has `nickname`:
 
 ~~~java
 Profile profile = new Profile();
@@ -241,13 +241,13 @@ String json = """
 mapper.readerForUpdating(profile).readValue(json);
 ~~~
 
-Với SKIP, thao tác gán null bị bỏ qua. nickname vẫn là "Old nickname".
+With `SKIP`, the `null` assignment is skipped. `nickname` remains `"Old nickname"`.
 
-SKIP chỉ bỏ qua việc gán property khi nhận null. Nó không bỏ qua string rỗng, số 0, false hoặc collection rỗng vì những giá trị đó không phải JSON null.
+`SKIP` only skips property assignment when `null` is received. It does not skip empty strings, `0`, `false`, or empty collections because those values are not JSON `null`.
 
-### 3.3. Nulls.FAIL: từ chối null
+### 3.3. Nulls.FAIL: reject null
 
-Nếu property không được nhận null ngay trong quá trình ánh xạ:
+If the property must not accept `null` during mapping:
 
 ~~~java
 public class Profile {
@@ -264,19 +264,19 @@ public class Profile {
 }
 ~~~
 
-Với JSON:
+With JSON:
 
 ~~~json
 {"nickname":null}
 ~~~
 
-Jackson từ chối null và ném exception trong quá trình deserialization.
+Jackson rejects `null` and throws an exception during deserialization.
 
-FAIL phù hợp khi null không được chấp nhận ngay tại ranh giới ánh xạ. Nếu muốn thu thập nhiều lỗi dữ liệu và trả về danh sách validation violations, Jakarta Bean Validation thường phù hợp hơn. Lựa chọn phụ thuộc việc ứng dụng muốn từ chối ngay lúc mapping hay tạo object rồi kiểm tra constraint.
+`FAIL` is appropriate when `null` is unacceptable right at the mapping boundary. If you want to collect multiple data errors and return a list of validation violations, Jakarta Bean Validation is usually more suitable. The choice depends on whether the application wants to reject immediately during mapping or construct the object and then check constraints.
 
-### 3.4. Nulls.AS_EMPTY: thay null bằng giá trị rỗng
+### 3.4. Nulls.AS_EMPTY: replace null with an empty value
 
-AS_EMPTY yêu cầu deserializer tạo empty value phù hợp với kiểu đích thay vì gán null.
+`AS_EMPTY` instructs the deserializer to create an empty value suitable for the target type instead of assigning `null`.
 
 ~~~java
 public class Profile {
@@ -301,19 +301,19 @@ JSON:
 }
 ~~~
 
-Có thể được ánh xạ thành collection rỗng theo empty value mà deserializer của kiểu đó cung cấp. Với String, empty value thường là chuỗi rỗng; với collection, thường là collection rỗng. Với kiểu tùy chỉnh, kết quả phụ thuộc deserializer.
+Can be mapped to an empty collection per the empty value provided by that type's deserializer. For `String`, the empty value is typically an empty string; for collections, typically an empty collection. For custom types, the result depends on the deserializer.
 
-AS_EMPTY không có nghĩa mọi kiểu đều nhận cùng một giá trị mặc định. Hãy kiểm tra empty value của kiểu đích nếu quy tắc này quan trọng.
+`AS_EMPTY` does not mean every type receives the same default value. Check the target type's empty value if this rule matters.
 
-### 3.5. Nulls.DEFAULT: dùng chính sách mặc định
+### 3.5. Nulls.DEFAULT: use the default policy
 
-DEFAULT yêu cầu Jackson dùng null policy mặc định đang áp dụng cho property hoặc mapper. Nếu ứng dụng đặt default setter info ở cấp mapper, hành vi DEFAULT có thể chịu ảnh hưởng từ cấu hình đó.
+`DEFAULT` asks Jackson to use the default null policy currently applied to the property or mapper. If the application sets default setter info at the mapper level, `DEFAULT` behavior can be affected by that configuration.
 
-Với property quan trọng của hợp đồng API, khai báo lựa chọn cụ thể giúp ý định dễ đọc và ít phụ thuộc vào thay đổi cấu hình toàn cục.
+For important properties in an API contract, declaring a specific option makes the intent easier to read and less dependent on global configuration changes.
 
-## 4. Đặt @JsonSetter trên property
+## 4. Placing @JsonSetter on a Property
 
-Có thể đặt annotation trên setter:
+The annotation can be placed on a setter:
 
 ~~~java
 @JsonSetter(nulls = Nulls.SKIP)
@@ -322,7 +322,7 @@ public void setNickname(String nickname) {
 }
 ~~~
 
-Hoặc trên field mà Jackson nhận diện:
+Or on a field recognized by Jackson:
 
 ~~~java
 public class Profile {
@@ -340,18 +340,18 @@ public class Profile {
 }
 ~~~
 
-Đặt annotation gần property giúp người đọc thấy chính sách null ngay tại nơi khai báo dữ liệu. Nếu annotation xuất hiện trên nhiều accessor của cùng logical property, cần tránh metadata mâu thuẫn và kiểm tra cách Jackson hợp nhất property.
+Placing the annotation near the property helps readers see the null policy right where the data is declared. If annotations appear on multiple accessors of the same logical property, avoid conflicting metadata and verify how Jackson merges properties.
 
-Đối với immutable object hoặc creator property, quy trình khác JavaBean setter thông thường. Hãy xác nhận annotation và null handling được hỗ trợ đúng vị trí trong phiên bản Jackson đang dùng.
+For immutable objects or creator properties, the flow differs from ordinary JavaBean setters. Confirm that annotations and null handling are supported at that location in the Jackson version in use.
 
-## 5. Phân biệt null của collection và null của phần tử
+## 5. Distinguishing Collection Null from Element Null
 
-Một property có thể là collection hoặc map. Khi đó có hai lớp null:
+A property can be a collection or map. Then there are two levels of `null`:
 
-1. Bản thân collection là null.
-2. Một phần tử bên trong collection là null.
+1. The collection itself is `null`.
+2. An element inside the collection is `null`.
 
-Property null:
+Null property:
 
 ~~~json
 {
@@ -359,7 +359,7 @@ Property null:
 }
 ~~~
 
-Collection có phần tử null:
+Collection with a null element:
 
 ~~~json
 {
@@ -367,9 +367,9 @@ Collection có phần tử null:
 }
 ~~~
 
-Jackson cho phép cấu hình riêng bằng nulls và contentNulls.
+Jackson allows separate configuration using `nulls` and `contentNulls`.
 
-### 5.1. Null của cả property
+### 5.1. Null of the entire property
 
 ~~~java
 public class Profile {
@@ -386,9 +386,9 @@ public class Profile {
 }
 ~~~
 
-Nếu JSON có tags null, Jackson bỏ qua việc gán property. Khi update instance hiện có, collection cũ được giữ lại.
+If JSON has `tags` as `null`, Jackson skips assigning the property. When updating an existing instance, the old collection is preserved.
 
-### 5.2. Null của phần tử
+### 5.2. Null of elements
 
 ~~~java
 public class Profile {
@@ -405,9 +405,9 @@ public class Profile {
 }
 ~~~
 
-Nếu JSON có array chứa phần tử null, null element có thể bị bỏ qua trong quá trình tạo collection, trong khi property tags vẫn được xử lý như một collection bình thường.
+If JSON has an array containing `null` elements, `null` elements can be skipped while building the collection, whereas the `tags` property itself is still processed as a normal collection.
 
-Có thể kết hợp:
+They can be combined:
 
 ~~~java
 @JsonSetter(
@@ -419,34 +419,34 @@ public void setTags(List<String> tags) {
 }
 ~~~
 
-Khi đó:
-- tags là null: bỏ qua việc gán cả property.
-- tags là array có phần tử null: bỏ qua các phần tử null.
-- tags là array rỗng: gán collection rỗng vì [] là một giá trị thực.
+Then:
+- `tags` is `null`: skips assigning the entire property.
+- `tags` is an array with `null` elements: skips the `null` elements.
+- `tags` is an empty array: assigns an empty collection because `[]` is a concrete value.
 
-Quy tắc tương tự áp dụng cho Map: null của toàn bộ map khác null của từng value.
+The same rule applies to `Map`: `null` of the entire map differs from `null` of each value.
 
-## 6. @JsonMerge và cập nhật object lồng nhau
+## 6. @JsonMerge and Updating Nested Objects
 
-Một trường hợp khác là cập nhật property object lồng nhau.
+Another case is updating a nested object property.
 
 ~~~java
 public class UserSettings {
     private String theme;
     private NotificationSettings notifications;
 
-    // Getter, setter và constructor.
+    // Getters, setters, and constructors.
 }
 
 public class NotificationSettings {
     private boolean emailEnabled;
     private boolean smsEnabled;
 
-    // Getter, setter và constructor.
+    // Getters, setters, and constructors.
 }
 ~~~
 
-Khi cập nhật object đã có bằng JSON:
+When updating an existing object with JSON:
 
 ~~~json
 {
@@ -456,9 +456,9 @@ Khi cập nhật object đã có bằng JSON:
 }
 ~~~
 
-Nếu không cấu hình merge, property notifications có thể được thay bằng object mới tạo từ phần JSON gửi lên. Giá trị smsEnabled cũ có thể không được giữ như mong đợi.
+Without merge configuration, the `notifications` property can be replaced by a newly created object from the submitted JSON fragment. The old `smsEnabled` value might not be preserved as expected.
 
-Jackson cung cấp @JsonMerge để yêu cầu merge nội dung vào giá trị hiện có đối với những kiểu được hỗ trợ:
+Jackson provides `@JsonMerge` to request merging content into the existing value for supported types:
 
 ~~~java
 public class UserSettings {
@@ -467,22 +467,22 @@ public class UserSettings {
     @JsonMerge
     private NotificationSettings notifications;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Khi dùng update reader, @JsonMerge cho phép Jackson cập nhật object lồng nhau theo ngữ nghĩa merge của kiểu đó thay vì thay toàn bộ property bằng giá trị mới.
+When using an update reader, `@JsonMerge` allows Jackson to update the nested object using that type's merge semantics instead of replacing the entire property with a new value.
 
-Cần phân biệt ba cơ chế:
-- @JsonMerge điều khiển cách cập nhật nội dung của property có cấu trúc.
-- @JsonSetter(nulls = ...) điều khiển null của property.
-- contentNulls điều khiển null trong phần tử collection hoặc value của map.
+Three mechanisms must be distinguished:
+- `@JsonMerge` controls how the content of a structured property is updated.
+- `@JsonSetter(nulls = ...)` controls `null` of the property.
+- `contentNulls` controls `null` in collection elements or map values.
 
-@JsonMerge không tự động có nghĩa null luôn bị bỏ qua. Nếu JSON gửi notifications null, hãy xác định null policy của property và kiểm thử hành vi cụ thể.
+`@JsonMerge` does not automatically mean `null` is always skipped. If JSON sends `notifications` as `null`, specify the property's null policy and test the exact behavior.
 
-## 7. Phân biệt missing và explicit null bằng JsonNode
+## 7. Distinguishing Missing and Explicit Null with JsonNode
 
-Nếu ứng dụng cần tự quyết định property có được gửi hay không, tree model giúp phân biệt hai trạng thái trước khi cập nhật DTO hoặc domain object.
+If the application needs to decide for itself whether a property was sent, the tree model helps distinguish the two states before updating a DTO or domain object.
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -496,43 +496,43 @@ if (!root.has("nickname")) {
 }
 ~~~
 
-Các method cần nhớ:
+Methods to remember:
 
-| Method | Property thiếu | Property có null | Có giá trị khác null |
+| Method | Missing property | Property with null | Non-null value |
 |---|---|---|---|
 | has(name) | false | true | true |
 | hasNonNull(name) | false | false | true |
-| get(name) | Java null | NullNode | Node tương ứng |
-| path(name) | MissingNode | NullNode | Node tương ứng |
+| get(name) | Java `null` | `NullNode` | Corresponding node |
+| path(name) | `MissingNode` | `NullNode` | Corresponding node |
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonNode nicknameNode = root.get("nickname");
 
 if (nicknameNode == null) {
-    // Không có khóa nickname.
+    // Missing nickname key.
 } else if (nicknameNode.isNull()) {
-    // Có khóa nickname với JSON null.
+    // Has nickname key with JSON null.
 } else {
     String nickname = nicknameNode.asText();
-    // Có giá trị thực.
+    // Has a concrete value.
 }
 ~~~
 
-Không nên chỉ dùng asText() hoặc asInt() rồi kết luận property có được gửi hay không, vì các method chuyển đổi tiện ích có thể trả về giá trị mặc định khi node thiếu hoặc không phù hợp.
+Do not rely solely on `asText()` or `asInt()` to conclude whether a property was sent, because convenience conversion methods may return default values when a node is missing or incompatible.
 
-## 8. Áp dụng cho API cập nhật từng phần
+## 8. Applying to Partial Update APIs
 
-### 8.1. Ý nghĩa của missing và null trong PATCH
+### 8.1. Meaning of missing and null in PATCH
 
-Một hợp đồng PATCH thường cần phân biệt:
+A `PATCH` contract typically needs to distinguish:
 
-- Missing: giữ nguyên giá trị hiện tại.
-- Null: xóa giá trị hiện tại nếu property cho phép xóa.
-- Value: thay bằng giá trị mới.
+- Missing: keep current value.
+- Null: clear current value if the property allows clearing.
+- Value: replace with new value.
 
-Giả sử hồ sơ hiện tại:
+Suppose the current profile is:
 
 ~~~json
 {
@@ -542,7 +542,7 @@ Giả sử hồ sơ hiện tại:
 }
 ~~~
 
-Request chỉ đổi displayName:
+A request changing only `displayName`:
 
 ~~~json
 {
@@ -550,7 +550,7 @@ Request chỉ đổi displayName:
 }
 ~~~
 
-Kết quả mong muốn:
+Expected result:
 
 ~~~json
 {
@@ -560,7 +560,7 @@ Kết quả mong muốn:
 }
 ~~~
 
-Request khác gửi null để xóa bio:
+Another request sending `null` to clear `bio`:
 
 ~~~json
 {
@@ -568,7 +568,7 @@ Request khác gửi null để xóa bio:
 }
 ~~~
 
-Kết quả mong muốn theo hợp đồng này:
+Expected result under this contract:
 
 ~~~json
 {
@@ -578,13 +578,13 @@ Kết quả mong muốn theo hợp đồng này:
 }
 ~~~
 
-Không thể dùng một chính sách SKIP toàn cục cho mọi property nếu một số property cần cho phép null để xóa. Cần xác định chính sách riêng theo property hoặc xử lý patch document bằng logic tường minh.
+You cannot use a global `SKIP` policy for every property if some properties must allow `null` for clearing. Specify policies per property or handle the patch document with explicit logic.
 
-### 8.2. @JsonSetter(nulls = Nulls.SKIP) không tự giữ giá trị database
+### 8.2. @JsonSetter(nulls = Nulls.SKIP) does not automatically preserve database values
 
-Nếu DTO update là object mới, việc Jackson bỏ qua null chỉ có nghĩa setter không được gọi. Property trên DTO mới vẫn có thể là null nếu không có giá trị khởi tạo.
+If an update DTO is a new object, Jackson skipping `null` merely means the setter is not called. The property on the new DTO may still be `null` if there is no initializer.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProfileUpdateRequest {
@@ -601,13 +601,13 @@ public class ProfileUpdateRequest {
 }
 ~~~
 
-Đoạn khai báo này không tự tìm profile hiện có trong database để giữ nickname cũ. Muốn giữ dữ liệu, ứng dụng phải:
-- Cập nhật trực tiếp instance hiện có bằng readerForUpdating với null policy phù hợp; hoặc
-- Giữ trạng thái presence trong patch model rồi để application service quyết định giữ, xóa hay thay thế property.
+This declaration does not automatically look up the existing profile in the database to keep the old `nickname`. To keep data, the application must:
+- Update the existing instance directly via `readerForUpdating` with an appropriate null policy; or
+- Preserve presence state in a patch model and let the application service decide whether to keep, clear, or replace the property.
 
-Đây là khác biệt quan trọng giữa xử lý null khi mapping và logic cập nhật dữ liệu đang lưu.
+This is an important difference between null handling during mapping and update logic for stored data.
 
-### 8.3. Dùng readerForUpdating với null policy
+### 8.3. Using readerForUpdating with a null policy
 
 ~~~java
 public class Profile {
@@ -648,25 +648,25 @@ String patchJson = """
 mapper.readerForUpdating(profile).readValue(patchJson);
 ~~~
 
-Sau khi đọc:
-- displayName thành "Binh".
-- nickname vẫn là "An Nguyen" vì việc gán null bị bỏ qua.
+After reading:
+- `displayName` becomes `"Binh"`.
+- `nickname` remains `"An Nguyen"` because the `null` assignment was skipped.
 
-Nếu nickname cần được xóa khi nhận null, hãy dùng SET hoặc chính sách mặc định tương ứng. Quy tắc phải xuất phát từ hợp đồng API.
+If `nickname` needs to be cleared when receiving `null`, use `SET` or the corresponding default policy. Rules must come from the API contract.
 
-## 9. Jackson update không tự động triển khai JSON Merge Patch
+## 9. Jackson Update Does Not Automatically Implement JSON Merge Patch
 
-JSON Merge Patch được mô tả trong RFC 7396. Trong định dạng này, null trong object patch có ý nghĩa loại bỏ member tương ứng khỏi target document; object con có thể được merge đệ quy, còn array thường được thay thế như một giá trị.
+JSON Merge Patch is described in RFC 7396. In this format, `null` in a patch object means removing the corresponding member from the target document; child objects may be merged recursively, while arrays are usually replaced as a single value.
 
-Jackson có API update object và annotation @JsonMerge, nhưng chỉ dùng readerForUpdating hoặc @JsonMerge không có nghĩa ứng dụng đã triển khai đầy đủ giao thức JSON Merge Patch.
+Jackson has object update APIs and the `@JsonMerge` annotation, but simply using `readerForUpdating` or `@JsonMerge` does not mean the application fully implements the JSON Merge Patch protocol.
 
-Nếu endpoint nhận media type application/merge-patch+json, ứng dụng cần xử lý đúng semantics của RFC 7396 hoặc dùng thư viện hỗ trợ. JSON Patch theo RFC 6902 lại dùng danh sách operation như add, remove, replace và test; nó có semantics khác với Merge Patch.
+If an endpoint accepts the `application/merge-patch+json` media type, the application must properly handle RFC 7396 semantics or use a supporting library. JSON Patch per RFC 6902 uses a list of operations such as `add`, `remove`, `replace`, and `test`; it has different semantics from Merge Patch.
 
-## 10. Kiểm thử hành vi null khi cập nhật
+## 10. Testing Null Behavior During Updates
 
-Null handling nên được kiểm thử trên object đã có giá trị. Test chỉ deserialize object mới có thể không phát hiện việc ghi đè dữ liệu cũ.
+Null handling should be tested on an object that already has values. Tests that only deserialize new objects might fail to catch overwriting old data.
 
-Missing property giữ giá trị:
+Missing property keeps value:
 
 ~~~java
 @Test
@@ -681,7 +681,7 @@ void missingPropertyKeepsExistingValue() throws Exception {
 }
 ~~~
 
-Explicit null xóa giá trị với chính sách mặc định SET:
+Explicit `null` clears value under default `SET` policy:
 
 ~~~java
 @Test
@@ -696,7 +696,7 @@ void explicitNullClearsExistingValue() throws Exception {
 }
 ~~~
 
-Explicit null được bỏ qua với SKIP:
+Explicit `null` is skipped with `SKIP`:
 
 ~~~java
 @Test
@@ -711,62 +711,62 @@ void explicitNullCanBeSkippedForSelectedProperty() throws Exception {
 }
 ~~~
 
-Test thứ ba phải dùng class có setter hoặc property đã khai báo @JsonSetter(nulls = Nulls.SKIP). Nếu dùng class mặc định SET, kết quả mong đợi sẽ khác.
+The third test must use a class whose setter or property declares `@JsonSetter(nulls = Nulls.SKIP)`. Using a class with default `SET` will yield a different expected result.
 
-Một bộ test nên bao gồm:
-- Property bị thiếu.
-- Property null tường minh.
-- Property có string rỗng.
-- Property có giá trị bình thường.
-- Collection bị null.
-- Collection rỗng.
-- Phần tử collection null nếu hợp đồng cho phép hoặc từ chối trường hợp đó.
+A test suite should include:
+- Missing property.
+- Explicit `null` property.
+- Property with an empty string.
+- Property with a normal value.
+- `null` collection.
+- Empty collection.
+- `null` collection elements if the contract allows or rejects that case.
 
-## 11. Validation sau khi cập nhật
+## 11. Validation After Updating
 
-Với cập nhật từng phần, validation trên từng field riêng lẻ chưa chắc đủ. Một patch có thể hợp lệ ở cấp property nhưng khiến object cuối cùng vi phạm invariant khi kết hợp với dữ liệu cũ.
+With partial updates, validating individual fields in isolation may not be sufficient. A patch may be valid at the property level yet cause the resulting object to violate invariants when combined with old data.
 
-Ví dụ object có startDate và endDate:
-- Request chỉ đổi startDate.
-- endDate được giữ từ dữ liệu cũ.
-- Sau khi merge, startDate có thể lớn hơn endDate.
+For example, an object has `startDate` and `endDate`:
+- The request only changes `startDate`.
+- `endDate` is preserved from old data.
+- After merging, `startDate` may be greater than `endDate`.
 
-Vì vậy, quy trình phù hợp thường là:
+Therefore, an appropriate workflow is usually:
 
-1. Đọc patch và xác định property được gửi.
-2. Áp dụng thay đổi vào trạng thái hiện tại theo null policy.
-3. Kiểm tra constraint và invariant trên object sau khi merge.
-4. Lưu thay đổi trong transaction nếu cần.
+1. Read the patch and identify which properties were sent.
+2. Apply changes to the current state according to the null policy.
+3. Check constraints and invariants on the merged object.
+4. Persist changes inside a transaction if needed.
 
-Validation trên DTO patch mới không thể thay thế kiểm tra trạng thái cuối cùng nếu quy tắc phụ thuộc dữ liệu đang lưu.
+Validation on a fresh patch DTO cannot replace validating the final state if rules depend on stored data.
 
-## 12. Cách chọn chính sách cho từng trường hợp
+## 12. Choosing a Policy per Use Case
 
-| Yêu cầu cập nhật | Chính sách phù hợp |
+| Update requirement | Suitable policy |
 |---|---|
-| Missing giữ giá trị cũ | Không có property trong JSON; update reader không gán property đó |
-| Null xóa giá trị cũ | Nulls.SET hoặc chính sách mặc định phù hợp cho reference |
-| Null không được phép | Nulls.FAIL hoặc Bean Validation tùy thời điểm cần từ chối |
-| Null chuyển thành giá trị rỗng | Nulls.AS_EMPTY |
-| Null giữ nguyên giá trị cũ | Nulls.SKIP khi cập nhật instance hiện có |
-| Bỏ qua null trong phần tử collection | contentNulls = Nulls.SKIP |
-| Merge object lồng nhau | @JsonMerge kết hợp update API phù hợp |
-| Cần phân biệt missing/null trong logic phức tạp | JsonNode hoặc patch model có trạng thái presence |
+| Missing keeps old value | Property absent from JSON; update reader does not assign that property |
+| Null clears old value | `Nulls.SET` or appropriate default policy for reference types |
+| Null is disallowed | `Nulls.FAIL` or Bean Validation depending on when rejection is needed |
+| Null converted to empty value | `Nulls.AS_EMPTY` |
+| Null keeps old value | `Nulls.SKIP` when updating an existing instance |
+| Skip `null` in collection elements | `contentNulls = Nulls.SKIP` |
+| Merge nested objects | `@JsonMerge` combined with an appropriate update API |
+| Need to distinguish missing/null in complex logic | `JsonNode` or a patch model with presence state |
 
-Không có một chính sách duy nhất phù hợp cho mọi property. Nickname có thể cho phép null để xóa; danh sách roles có thể yêu cầu không bao giờ nhận null; một field ghi chú có thể chuyển null thành chuỗi rỗng. Hợp đồng API cần mô tả rõ từng trường.
+No single policy suits every property. `nickname` may allow `null` to clear; a `roles` list may require never receiving `null`; a notes field may convert `null` to an empty string. The API contract must describe each field clearly.
 
-## 13. Trình tự xử lý khi cập nhật một object
+## 13. Processing Sequence When Updating an Object
 
-Khi nhận JSON dùng để cập nhật object hiện có, hãy xác định:
+When receiving JSON used to update an existing object, determine:
 
-1. JSON có cú pháp hợp lệ không?
-2. Property nào thực sự xuất hiện?
-3. Property xuất hiện có giá trị null, rỗng hay một giá trị cụ thể?
-4. Jackson sẽ cập nhật object hiện tại hay tạo object mới?
-5. Null policy của từng property là SET, SKIP, FAIL, AS_EMPTY hay DEFAULT?
-6. Nếu property là collection/map, null policy của container và content có khác nhau không?
-7. Object lồng nhau có cần merge bằng @JsonMerge không?
-8. Sau khi cập nhật, object có còn thỏa validation và domain invariant không?
-9. API có đang triển khai PUT, PATCH, JSON Merge Patch hay JSON Patch đúng semantics đã công bố không?
+1. Is the JSON syntactically valid?
+2. Which properties actually appear?
+3. Do present properties have `null`, empty, or concrete values?
+4. Will Jackson update an existing object or create a new object?
+5. Is each property's null policy `SET`, `SKIP`, `FAIL`, `AS_EMPTY`, or `DEFAULT`?
+6. If a property is a collection/map, do the container and content null policies differ?
+7. Do nested objects need merging via `@JsonMerge`?
+8. After updating, does the object still satisfy validation and domain invariants?
+9. Does the API implement `PUT`, `PATCH`, JSON Merge Patch, or JSON Patch matching its published semantics?
 
-Phân biệt bỏ qua null và ghi đè giá trị hiện có bằng null giúp tránh vô tình xóa dữ liệu khi cập nhật. Missing property thường biểu thị không có thay đổi cho property đó; explicit null là một đầu vào có ý nghĩa riêng. Jackson cung cấp các công cụ để điều khiển việc gán, còn ứng dụng phải quyết định semantics cập nhật và xác nhận trạng thái cuối cùng có hợp lệ hay không.
+Distinguishing skipping `null` from overwriting existing values with `null` helps prevent accidentally deleting data during updates. A missing property typically signals no change for that property; an explicit `null` is an input with its own meaning. Jackson provides the tools to control assignment, while the application must decide the update semantics and verify that the final state is valid.

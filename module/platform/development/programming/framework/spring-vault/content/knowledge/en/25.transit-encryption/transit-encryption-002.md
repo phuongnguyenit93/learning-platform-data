@@ -1,47 +1,47 @@
-# VaultTransitOperations và mount path tương ứng
+# VaultTransitOperations and Its Corresponding Mount Path
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong Spring Vault, `VaultTransitOperations` là giao diện Java dành cho các thao tác mật mã của **Transit secrets engine** trong HashiCorp Vault. Ứng dụng gửi dữ liệu cần mã hóa/giải mã đến Vault thông qua `VaultTemplate` hoặc giao diện chung `VaultOperations`; Vault thực hiện phép toán bằng khóa do Vault quản lý và trả kết quả về ứng dụng. Khóa mã hóa không cần rời khỏi Vault.
+In Spring Vault, `VaultTransitOperations` is the Java interface for cryptographic operations of the **Transit secrets engine** in HashiCorp Vault. The application sends data to be encrypted/decrypted to Vault through `VaultTemplate` or the general `VaultOperations` interface; Vault performs the operation using a key it manages and returns the result to the application. The encryption key never needs to leave Vault.
 
-Bài này tập trung vào một quyết định cấu hình dễ gây lỗi: **một `VaultTransitOperations` luôn gắn với một mount path cụ thể**. Mount path quyết định instance Transit nào nhận yêu cầu. Tên khóa lại xác định khóa *bên trong* instance đó. Hai giá trị không thay thế cho nhau.
+This lesson focuses on a configuration decision that easily causes errors: **a `VaultTransitOperations` instance is always bound to a specific mount path**. The mount path determines which Transit instance receives the request. The key name identifies the key *inside* that instance. The two values are not interchangeable.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **engine type**, **mount path**, **key name**, đường dẫn HTTP API và Vault Namespace.
-- Chọn đúng `vaultOperations.opsForTransit()` hoặc `vaultOperations.opsForTransit(path)`.
-- Kết nối ứng dụng Spring đến Transit mount tùy chỉnh, mã hóa/giải mã chuỗi UTF-8 và lưu ciphertext.
-- Viết policy giới hạn quyền truy cập đúng mount và đúng khóa.
-- Xử lý trường hợp sai mount, thiếu quyền, luân phiên phiên bản khóa và kiểm thử tích hợp.
+- Distinguish **engine type**, **mount path**, **key name**, HTTP API path, and Vault Namespace.
+- Choose correctly between `vaultOperations.opsForTransit()` and `vaultOperations.opsForTransit(path)`.
+- Connect a Spring application to a custom Transit mount, encrypt/decrypt UTF-8 strings, and store ciphertext.
+- Write policies restricting access to the exact mount and exact key.
+- Handle mismatched mounts, missing permissions, key version rotation, and integration testing.
 
-**Giới hạn trách nhiệm:** Transit xử lý phép toán mật mã, không lưu nội dung nghiệp vụ để ứng dụng truy vấn lại sau này. Ứng dụng vẫn phải lưu ciphertext vào cơ sở dữ liệu hoặc kho riêng; phải bảo vệ đường truyền tới Vault bằng TLS, xác thực workload và quản lý vòng đời token phù hợp. KV secrets engine là dịch vụ lưu secrets, không đồng nghĩa Transit.
+**Scope of responsibility:** Transit handles cryptographic operations; it does not store business content for the application to query later. The application still must store ciphertext in a database or dedicated store; it must protect the transport to Vault with TLS, authenticate the workload, and manage the token lifecycle properly. The KV secrets engine is a secret storage service, not synonymous with Transit.
 
-## 2. Mô hình: một mount path, nhiều khóa
+## 2. The Model: One Mount Path, Many Keys
 
-Giả sử đội vận hành bật Transit ở đường dẫn `payments-transit/`, sau đó tạo khóa `customer-pii` trong engine này:
+Suppose the operations team enables Transit at the path `payments-transit/`, then creates the `customer-pii` key inside this engine:
 
 ~~~bash
-# Thao tác cấp quyền quản trị, thực hiện một lần trong môi trường cần thiết.
+# Administrative operation, performed once in the target environment.
 vault secrets enable -path=payments-transit transit
 vault write -f payments-transit/keys/customer-pii
 vault secrets list
 ~~~
 
-Lệnh đầu bật **secrets engine type** `transit` tại **mount path** `payments-transit/`. Lệnh thứ hai tạo **key name** `customer-pii` bên trong mount đó. Nếu Transit đã được bật tại mount ấy, không chạy lại lệnh enable.
+The first command enables the `transit` **secrets engine type** at the `payments-transit/` **mount path**. The second command creates the `customer-pii` **key name** inside that mount. If Transit is already enabled at that mount, do not run the enable command again.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Engine type | `transit` | Loại secrets engine Vault dùng để thực hiện phép toán mật mã. |
-| Mount path | `payments-transit` | Vị trí engine được mount trong Vault; có thể đặt khác `transit`. |
-| Key name | `customer-pii` | Khóa logic nằm trong engine tại mount đã chọn. |
-| Encrypt endpoint | `payments-transit/encrypt/customer-pii` | API Vault thực thi thao tác mã hóa với khóa tương ứng. |
-| Decrypt endpoint | `payments-transit/decrypt/customer-pii` | API Vault giải mã ciphertext bằng khóa tương ứng. |
-| HTTP API đầy đủ | `/v1/payments-transit/encrypt/customer-pii` | URL phía Vault server; tiền tố `/v1/` do HTTP API đảm nhiệm. |
+| Engine type | `transit` | Type of Vault secrets engine used to perform cryptographic operations. |
+| Mount path | `payments-transit` | Location where the engine is mounted in Vault; can be named differently from `transit`. |
+| Key name | `customer-pii` | Logical key residing inside the engine at the chosen mount. |
+| Encrypt endpoint | `payments-transit/encrypt/customer-pii` | Vault API executing the encryption operation with the corresponding key. |
+| Decrypt endpoint | `payments-transit/decrypt/customer-pii` | Vault API decrypting ciphertext using the corresponding key. |
+| Full HTTP API | `/v1/payments-transit/encrypt/customer-pii` | Server-side Vault URL; the `/v1/` prefix is handled by the HTTP API. |
 
-Lời gọi Java ↔ endpoint tương ứng:
+Java calls ↔ corresponding endpoints:
 
 ~~~text
-Ứng dụng Spring                        Vault
+Spring Application                     Vault
 ───────────────────                    ──────────────────────────────────
 VaultOperations                        mount: payments-transit/ (transit)
   .opsForTransit("payments-transit")       ├── keys/customer-pii
@@ -51,41 +51,41 @@ VaultOperations                        mount: payments-transit/ (transit)
        └── rewrap("customer-pii", ...) ────▶└── rewrap/customer-pii
 ~~~
 
-Một Vault server có thể mount nhiều Transit engine, ví dụ `transit/` và `payments-transit/`, mỗi engine có namespace khóa, cấu hình và policy riêng. **Hai khóa cùng tên ở hai mount không phải cùng một khóa mật mã.** Ciphertext tạo với `payments-transit/customer-pii` không thể tự động giải mã nhờ khóa tên `customer-pii` của mount `transit/`.
+One Vault server can mount multiple Transit engines, such as `transit/` and `payments-transit/`, each with its own key namespace, configuration, and policies. **Two keys with the same name on two different mounts are not the same cryptographic key.** Ciphertext created with `payments-transit/customer-pii` cannot be automatically decrypted using a key named `customer-pii` on the `transit/` mount.
 
-### 2.1. Hai cách lấy VaultTransitOperations
+### 2.1. Two Ways to Obtain VaultTransitOperations
 
-`VaultOperations` và `VaultTemplate` hỗ trợ hai overload:
+`VaultOperations` and `VaultTemplate` support two overloads:
 
 ~~~java
-// Mount mặc định: transit/
+// Default mount: transit/
 VaultTransitOperations defaultTransit = vaultOperations.opsForTransit();
 
-// Mount tùy chỉnh: payments-transit/
+// Custom mount: payments-transit/
 VaultTransitOperations paymentTransit =
         vaultOperations.opsForTransit("payments-transit");
 ~~~
 
-- `opsForTransit()` tương đương lựa chọn mount mặc định `transit`.
-- `opsForTransit("payments-transit")` hướng tất cả thao tác của object này đến mount `payments-transit`.
-- Đối số `path` chỉ là **mount path**: không phải key name, đường dẫn `/v1/...`, hoặc endpoint `.../encrypt/...`.
-- Key name được truyền vào từng lời gọi như `encrypt("customer-pii", ...)`, `decrypt("customer-pii", ...)`.
+- `opsForTransit()` is equivalent to selecting the default `transit` mount.
+- `opsForTransit("payments-transit")` routes all operations of this object to the `payments-transit` mount.
+- The `path` argument is only the **mount path**: not the key name, `/v1/...` path, or `.../encrypt/...` endpoint.
+- The key name is passed into each call such as `encrypt("customer-pii", ...)` or `decrypt("customer-pii", ...)`.
 
-Ví dụ **sai**:
+**Incorrect** examples:
 
 ~~~java
-vaultOperations.opsForTransit("payments-transit/keys/customer-pii"); // Sai: path quá sâu
-vaultOperations.opsForTransit("v1/payments-transit");                  // Sai: gồm tiền tố API
-vaultOperations.opsForTransit("customer-pii");                         // Sai: dùng tên khóa làm mount
+vaultOperations.opsForTransit("payments-transit/keys/customer-pii"); // Wrong: path too deep
+vaultOperations.opsForTransit("v1/payments-transit");                  // Wrong: includes API prefix
+vaultOperations.opsForTransit("customer-pii");                         // Wrong: uses key name as mount
 ~~~
 
-Chọn giá trị mount thống nhất với kết quả `vault secrets list` và lưu giá trị đó trong cấu hình của môi trường triển khai. Khi tổ chức dùng **Vault Enterprise Namespace**, namespace là phạm vi truy cập Vault riêng, do cấu hình kết nối/header namespace quản lý; không ghép namespace một cách tùy tiện vào tham số mount path.
+Choose a mount value consistent with `vault secrets list` output and store that value in deployment environment configuration. When an organization uses **Vault Enterprise Namespace**, the namespace is a separate Vault access scope managed by connection/namespace header configuration; do not arbitrarily concatenate the namespace into the mount path parameter.
 
-## 3. Luồng mã hóa và giải mã trong Spring
+## 3. Encryption and Decryption Flow in Spring
 
-Ví dụ giả định Spring đã khởi tạo bean `VaultOperations` với địa chỉ Vault và cơ chế xác thực workload đang dùng (chẳng hạn Kubernetes auth hoặc AppRole). Đây là trách nhiệm cấu hình kết nối của Spring Vault/Spring Cloud Vault; lựa chọn mount Transit là bước tiếp theo.
+The example assumes Spring has already initialized a `VaultOperations` bean with the Vault address and the workload authentication mechanism in use (such as Kubernetes auth or AppRole). That is the connection configuration responsibility of Spring Vault/Spring Cloud Vault; choosing the Transit mount is the next step.
 
-Cấu hình ứng dụng:
+Application configuration:
 
 ~~~yaml
 app:
@@ -94,7 +94,7 @@ app:
     key: customer-pii
 ~~~
 
-Service sau sử dụng mount và key đọc từ cấu hình. `Plaintext` và `Ciphertext` là value object của Spring Vault; dùng `StandardCharsets.UTF_8` để không phụ thuộc charset mặc định của máy chạy Java.
+The following service uses the mount and key read from configuration. `Plaintext` and `Ciphertext` are Spring Vault value objects; use `StandardCharsets.UTF_8` so it does not depend on the JVM's default charset.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -121,14 +121,14 @@ public class CustomerPiiCryptoService {
         this.keyName = keyName;
     }
 
-    /** Trả về ciphertext để ứng dụng lưu vào database. */
+    /** Returns ciphertext for the application to store in the database. */
     public String encrypt(String input) {
         Plaintext inputBytes = Plaintext.of(input, StandardCharsets.UTF_8);
         Ciphertext encrypted = transit.encrypt(keyName, inputBytes);
         return encrypted.getCiphertext();
     }
 
-    /** Chỉ giải mã khi nghiệp vụ thực sự được phép đọc dữ liệu rõ. */
+    /** Decrypt only when the business logic is actually permitted to read plaintext. */
     public String decrypt(String storedCiphertext) {
         Ciphertext encrypted = Ciphertext.of(storedCiphertext);
         Plaintext decrypted = transit.decrypt(keyName, encrypted);
@@ -137,39 +137,39 @@ public class CustomerPiiCryptoService {
 }
 ~~~
 
-Sử dụng minh họa:
+Example usage:
 
 ~~~java
-String ciphertext = cryptoService.encrypt("Khách hàng Nguyễn Văn A");
-repository.saveCiphertext(ciphertext);  // Kho ứng dụng giữ ciphertext.
+String ciphertext = cryptoService.encrypt("Customer Nguyen Van A");
+repository.saveCiphertext(ciphertext);  // Application store holds ciphertext.
 
 String restored = cryptoService.decrypt(repository.loadCiphertext());
 ~~~
 
-Giá trị `ciphertext` thường có tiền tố dạng `vault:v1:...`, trong đó `v1` là phiên bản khóa; phần còn lại là dữ liệu đã mã hóa. **Đừng cắt bỏ tiền tố này**, vì Vault cần thông tin phiên bản khóa để giải mã dữ liệu cũ sau khi luân phiên khóa. Không ghi plaintext, ciphertext nhạy cảm hoặc token Vault vào log, exception message, trace hay metric label.
+The `ciphertext` value usually has a prefix like `vault:v1:...`, where `v1` is the key version and the rest is the encrypted data. **Do not strip this prefix**, because Vault needs the key version information to decrypt old data after key rotation. Never write plaintext, sensitive ciphertext, or Vault tokens to logs, exception messages, traces, or metric labels.
 
-Với dữ liệu văn bản đơn giản, Spring Vault còn có overload thuận tiện:
+For simple text data, Spring Vault also provides convenient overloads:
 
 ~~~java
 String encrypted = transit.encrypt("customer-pii", "hello");
 String decrypted = transit.decrypt("customer-pii", encrypted);
 ~~~
 
-Hai overload chuỗi này dùng **charset mặc định** để chuyển đổi byte, nên với dữ liệu cần tính nhất quán giữa các máy và môi trường, nên chọn cặp `Plaintext.of(value, UTF_8)` / `asString(UTF_8)` ở ví dụ service. Với file, ảnh, dữ liệu nén hoặc payload nhị phân, sử dụng `Plaintext.of(byte[])` và đọc `getPlaintext()` của kết quả giải mã để giữ nguyên byte.
+These two string overloads use the **default charset** to convert bytes, so for data requiring consistency across machines and environments, prefer the `Plaintext.of(value, UTF_8)` / `asString(UTF_8)` pair from the service example. For files, images, compressed data, or binary payloads, use `Plaintext.of(byte[])` and read `getPlaintext()` from the decrypted result to preserve raw bytes.
 
-### 3.1. Ai chịu trách nhiệm tạo key?
+### 3.1. Who Is Responsible for Creating Keys?
 
-`VaultTransitOperations` có những phương thức như `createKey`, `getKey`, `rotate`, `rewrap` và `deleteKey`, nhưng sự tồn tại của API Java **không có nghĩa** ứng dụng runtime nên được cấp quyền quản trị khóa. Mô hình thường dùng:
+`VaultTransitOperations` has methods such as `createKey`, `getKey`, `rotate`, `rewrap`, and `deleteKey`, but the existence of a Java API **does not mean** the runtime application should be granted key administration permissions. The usual model:
 
-1. Nhóm vận hành/IaC tạo Transit mount, tạo key, đặt chính sách khóa và cấu hình quyền cho workload.
-2. Ứng dụng runtime lấy `VaultTransitOperations` từ mount đã cấu hình, chỉ gọi endpoint được policy cho phép.
-3. Khi cần luân phiên khóa, quản trị viên hoặc job vận hành có quyền riêng thực hiện rotation; ứng dụng tiếp tục giải mã ciphertext cũ khi phiên bản cũ còn được cho phép.
+1. Operations/IaC teams create the Transit mount, create keys, set key policies, and configure permissions for workloads.
+2. The runtime application obtains `VaultTransitOperations` for the configured mount and only calls endpoints allowed by policy.
+3. When key rotation is needed, an administrator or dedicated operations job performs rotation; the application continues decrypting old ciphertexts while older versions remain allowed.
 
-Một số cấu hình Vault có thể tự tạo khóa trong lời gọi encrypt khi token được cấp capability `create`. Để kiểm soát vòng đời khóa, cấp cho ứng dụng quyền `update` trên endpoint encrypt của khóa **đã được tạo trước**, và không cấp `create` nếu không cần.
+Some Vault configurations can auto-create a key on an encrypt call if the token is granted the `create` capability. To control the key lifecycle, grant the application only the `update` permission on the encrypt endpoint of a **pre-created** key, and do not grant `create` unless required.
 
-## 4. Policy gắn với mount và key
+## 4. Policies Bound to Mount and Key
 
-Quyền của Vault được kiểm tra trên **đường dẫn thực tế**. Nếu ứng dụng dùng `opsForTransit("payments-transit")` thì policy chứa `transit/encrypt/customer-pii` sẽ không khớp. Ví dụ policy chỉ cho phép mã hóa và giải mã một khóa:
+Vault permissions are checked against the **actual path**. If the application uses `opsForTransit("payments-transit")`, a policy containing `transit/encrypt/customer-pii` will not match. Example policy allowing only encryption and decryption for one key:
 
 ~~~hcl
 # policy: customer-pii-runtime.hcl
@@ -182,26 +182,26 @@ path "payments-transit/decrypt/customer-pii" {
 }
 ~~~
 
-Endpoint encrypt/decrypt dùng phương thức HTTP POST, do đó capability thường dùng là `update`. Quyền `read` trên `payments-transit/keys/customer-pii` không bắt buộc cho hai thao tác trên. Nếu workload chỉ được phép ghi dữ liệu đã mã hóa, bỏ rule decrypt để giảm phạm vi lộ dữ liệu rõ.
+The encrypt/decrypt endpoints use HTTP POST, so the usual capability is `update`. `read` permission on `payments-transit/keys/customer-pii` is not required for those two operations. If a workload is only allowed to write encrypted data, omit the decrypt rule to reduce plaintext exposure scope.
 
-Chỉ thêm quyền cần thiết khi có nghiệp vụ tương ứng:
+Only add necessary permissions when there is a corresponding business need:
 
-| Nhu cầu | Path trong policy | Capability thường dùng |
+| Need | Policy Path | Common Capability |
 | --- | --- | --- |
-| Mã hóa | `payments-transit/encrypt/customer-pii` | `update` |
-| Giải mã | `payments-transit/decrypt/customer-pii` | `update` |
+| Encrypt | `payments-transit/encrypt/customer-pii` | `update` |
+| Decrypt | `payments-transit/decrypt/customer-pii` | `update` |
 | Rewrap ciphertext | `payments-transit/rewrap/customer-pii` | `update` |
-| Xem metadata khóa | `payments-transit/keys/customer-pii` | `read` |
-| Rotate key | `payments-transit/keys/customer-pii/rotate` | `update`, dành cho vai trò vận hành |
-| Tạo/xóa/cấu hình/export key | Các endpoint quản trị thuộc `payments-transit/keys/...` | Chỉ cấp theo tác vụ quản trị riêng |
+| Read key metadata | `payments-transit/keys/customer-pii` | `read` |
+| Rotate key | `payments-transit/keys/customer-pii/rotate` | `update`, reserved for operations roles |
+| Create/delete/configure/export key | Admin endpoints under `payments-transit/keys/...` | Grant only per dedicated admin task |
 
-Quyền giải mã là quyền nhạy cảm: người sở hữu token với `update` trên endpoint decrypt có thể yêu cầu Vault trả plaintext. Không đưa quyền này cho mọi dịch vụ chỉ vì các dịch vụ cùng dùng một mount. Dùng một key hoặc nhiều key riêng theo ranh giới dữ liệu và trách nhiệm truy cập; giới hạn đúng key cụ thể thay vì wildcard toàn mount.
+Decrypt permission is sensitive: anyone holding a token with `update` on the decrypt endpoint can ask Vault to return plaintext. Do not give this permission to every service simply because services share a mount. Use one or more separate keys aligned with data boundaries and access responsibilities; scope strictly to specific keys instead of wildcarding the entire mount.
 
-Token Vault phải được cấp từ phương thức xác thực dành cho workload, có TTL/renewal phù hợp và được rút quyền khi workload ngừng hoạt động. Mọi policy trên chỉ phát huy tác dụng nếu ứng dụng thực sự gửi request bằng identity/token có policy tương ứng.
+Vault tokens must be issued by a workload authentication method, have appropriate TTL/renewal, and be revoked when the workload stops operating. All of the above policies only take effect if the application actually sends requests using an identity/token attached to the corresponding policy.
 
-## 5. Khi có nhiều Transit mount
+## 5. When There Are Multiple Transit Mounts
 
-Một dịch vụ có thể cần dùng nhiều miền bảo mật. Chẳng hạn:
+A service may need to use multiple security domains. For example:
 
 ~~~java
 VaultTransitOperations paymentTransit =
@@ -217,69 +217,69 @@ String auditCiphertext =
         auditTransit.encrypt("audit-record", "audit event");
 ~~~
 
-Những khác biệt cần giữ rõ:
+Distinctions to keep clear:
 
-- `payments-transit` và `audit-transit` là hai **mount paths**; cấu hình/khóa của chúng độc lập.
-- `customer-pii` và `audit-record` là hai **key names** theo từng mount.
-- Policy phải tham chiếu đúng cặp mount–key; quyền một cặp không tự cấp quyền cho cặp còn lại.
-- Không giải mã ciphertext ở mount khác dù vô tình có key trùng tên.
-- Nếu thay đổi mount khi triển khai sang môi trường khác, phải xác định cách bảo toàn/migrate key và dữ liệu đã mã hóa. Chỉ thay một chuỗi cấu hình không chuyển dữ liệu khóa giữa các mount.
+- `payments-transit` and `audit-transit` are two **mount paths**; their configurations and keys are independent.
+- `customer-pii` and `audit-record` are two **key names** within their respective mounts.
+- Policies must reference the exact mount–key pair; permission on one pair does not automatically grant permission on the other.
+- Do not decrypt ciphertext under a different mount even if a key happens to share the same name.
+- If changing the mount when deploying to another environment, define how to preserve/migrate keys and encrypted data. Simply changing a configuration string does not move key material between mounts.
 
-Nên cấu hình mount qua biến môi trường hoặc hệ thống cấu hình theo deployment, kiểm tra startup để phát hiện tên mount rỗng/sai và quy định rõ ai sở hữu key. Nếu tổ chức muốn tách quyền vận hành, nhiều mount là một công cụ; không phải lúc nào cũng cần mỗi microservice một mount. Tách key và policy trong cùng mount có thể đáp ứng yêu cầu phân quyền đơn giản hơn.
+Mount names should be configured via environment variables or deployment-specific configuration, checked at startup to catch empty/wrong mount names, and have clear key ownership defined. If an organization wants to separate operational control, multiple mounts are one tool; you do not always need one mount per microservice. Separating keys and policies within the same mount can satisfy authorization requirements more simply.
 
-## 6. Luân phiên phiên bản khóa và rewrap
+## 6. Key Version Rotation and Rewrap
 
-Key trong Transit có thể có nhiều **phiên bản**. `rotate(keyName)` tạo phiên bản khóa mới; các lần encrypt tiếp theo dùng phiên bản mới. Ciphertext cũ thường vẫn giải mã được với phiên bản cũ còn tồn tại và được policy/cấu hình cho phép. `rewrap` nhận ciphertext cũ và trả về ciphertext dùng phiên bản mới, **không trả plaintext cho caller**.
+A key in Transit can have multiple **versions**. `rotate(keyName)` creates a new key version; subsequent encryptions use the new version. Old ciphertexts usually remain decryptable while old versions still exist and are allowed by policy/configuration. `rewrap` takes old ciphertext and returns ciphertext using the new version, **without returning plaintext to the caller**.
 
 ~~~java
 VaultTransitOperations adminTransit =
         vaultOperations.opsForTransit("payments-transit");
 
-// Chạy bởi vai trò vận hành có quyền rotate; không phải token runtime mặc định.
+// Run by an operations role with rotate permission; not the default runtime token.
 adminTransit.rotate("customer-pii");
 
-// Job migration có quyền rewrap, đọc ciphertext từ kho ứng dụng
-// và lưu lại kết quả. Không phải gọi decrypt() trong ứng dụng.
+// Migration job with rewrap permission reads ciphertext from application storage
+// and saves the result back. Does not need to call decrypt() in the application.
 String upgradedCiphertext =
         adminTransit.rewrap("customer-pii", oldCiphertext);
 ~~~
 
-Trình tự vận hành thường là: rotate → tiếp tục encrypt với key version mới → rewrap dữ liệu cũ theo từng đợt khi cần → xác minh đọc được dữ liệu trước khi áp dụng ngưỡng `min_decryption_version`. Rewrap thay giá trị ciphertext nên cần cập nhật cơ sở dữ liệu một cách an toàn, có khả năng chạy lại. Nếu nâng ngưỡng decryption quá sớm, ciphertext chưa rewrap có thể không đọc được.
+The typical operational sequence is: rotate → continue encrypting with the new key version → rewrap old data in batches as needed → verify data readability before applying a `min_decryption_version` threshold. Rewrap changes the ciphertext value, so database updates must be performed safely and idempotently. Raising the decryption threshold too early can render un-rewrapped ciphertexts unreadable.
 
-Với key **derived** hoặc convergent encryption, encrypt/decrypt/rewrap có thể yêu cầu cùng `VaultTransitContext`; `Plaintext` và `Ciphertext` hỗ trợ gắn context. Đây là cấu hình mật mã chuyên biệt, cần thiết kế dữ liệu context nhất quán và thử nghiệm riêng. Không tự bật convergent encryption chỉ để tạo ciphertext ổn định, vì việc để lộ quan hệ bằng nhau giữa các bản rõ có thể ảnh hưởng tính riêng tư.
+For **derived** keys or convergent encryption, encrypt/decrypt/rewrap may require the same `VaultTransitContext`; `Plaintext` and `Ciphertext` support attaching context. This is a specialized cryptographic configuration requiring consistent context data design and separate testing. Do not casually enable convergent encryption just to produce deterministic ciphertexts, because leaking equality relationships between plaintexts can compromise privacy.
 
-## 7. Lỗi thường gặp và cách chẩn đoán
+## 7. Common Errors and Diagnostics
 
-| Biểu hiện | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible Cause | How to Verify and Resolve |
 | --- | --- | --- |
-| HTTP 404 / endpoint không tồn tại | Chọn nhầm mount, engine chưa enable hoặc đường dẫn API sai. | So sánh `opsForTransit(path)` với `vault secrets list`; xác nhận engine type là Transit. |
-| HTTP 403 / permission denied | Token không có policy trên đúng `mount/operation/key` hoặc không thuộc namespace/identity mong đợi. | Kiểm tra quyền của workload đối với path thật sự, nhất là `encrypt/...` và `decrypt/...`; kiểm tra token/role. |
-| Không tìm thấy key, thao tác encrypt thất bại | Key chưa tạo, gọi sai key name, hoặc policy chỉ có `update` và không cho upsert. | Tạo khóa bằng vai trò vận hành; xác nhận chính xác tên key và mount. |
-| Decrypt thất bại với ciphertext hợp lệ ở nơi khác | Ciphertext thuộc key/mount khác, context khác, hoặc phiên bản khóa không còn được phép giải mã. | Đối chiếu nguồn ciphertext, cặp mount–key, context, phiên bản và cấu hình `min_decryption_version`. |
-| Chuỗi tiếng Việt bị lỗi mã hóa ký tự | Trộn charset khác nhau giữa lúc tạo và lúc đọc plaintext. | Dùng `Plaintext.of(input, UTF_8)` và `asString(UTF_8)`. |
-| Lỗi timeout / 5xx / token hết hạn | Vault hoặc mạng gặp sự cố; lifecycle của Vault session/token chưa phù hợp. | Kiểm tra kết nối TLS, xác thực, renew token, audit log và metric Vault; retry có giới hạn khi phù hợp. |
+| HTTP 404 / endpoint does not exist | Wrong mount selected, engine not enabled, or wrong API path. | Compare `opsForTransit(path)` with `vault secrets list`; verify engine type is Transit. |
+| HTTP 403 / permission denied | Token lacks policy on the exact `mount/operation/key` or does not belong to the expected namespace/identity. | Check the workload's permissions against the actual path, especially `encrypt/...` and `decrypt/...`; verify token/role. |
+| Key not found, encrypt fails | Key not created yet, wrong key name called, or policy only has `update` and disallows upsert. | Create the key with an operations role; confirm exact key name and mount. |
+| Decrypt fails on ciphertext valid elsewhere | Ciphertext belongs to a different key/mount, different context, or a disallowed key version. | Cross-check ciphertext source, mount–key pair, context, version, and `min_decryption_version` setting. |
+| Vietnamese string has garbled characters | Mismatched charsets between creating and reading plaintext. | Use `Plaintext.of(input, UTF_8)` and `asString(UTF_8)`. |
+| Timeout / 5xx / expired token errors | Vault or network outage; inappropriate Vault session/token lifecycle. | Inspect TLS connectivity, authentication, token renewal, audit logs, and Vault metrics; apply bounded retries where appropriate. |
 
-Phân biệt 403 và 404 bằng log server và tình trạng cấu hình, vì chính sách, namespace và cách Vault xử lý quyền có thể ảnh hưởng phản hồi quan sát được. Không giả định mọi 404 chắc chắn là key không tồn tại.
+Distinguish 403 and 404 using server logs and configuration state, as policies, namespaces, and Vault's permission handling can affect the observed response. Do not assume every 404 strictly means the key does not exist.
 
-**Nguyên tắc vận hành:** Chỉ ghi log tên thao tác, mount/key đã cho phép quan sát, mã lỗi, thời gian phản hồi, correlation ID và kết quả kiểm tra; không ghi plaintext, ciphertext toàn bộ hay Vault token. Chỉ retry khi lỗi có tính tạm thời, đặt timeout và circuit breaker hợp lý, tránh retry vô hạn ở đường đọc dữ liệu nhạy cảm.
+**Operational principle:** Only log operation names, observable mount/key names, error codes, response latency, correlation IDs, and check results; never log plaintext, full ciphertext, or Vault tokens. Only retry transient errors, configure sensible timeouts and circuit breakers, and avoid infinite retries on sensitive data read paths.
 
-## 8. Kịch bản thực hành và kiểm tra tích hợp
+## 8. Hands-on Scenario and Integration Verification
 
-Thực hiện trên Vault development/test riêng có cấu hình và quyền phù hợp:
+Perform on an isolated development/test Vault with appropriate configuration and permissions:
 
-1. Bật Transit tại `payments-transit`, tạo key `customer-pii` bằng CLI quản trị; kiểm tra `vault secrets list` có mount ấy.
-2. Gắn policy `update` cho encrypt/decrypt của key này vào identity của ứng dụng test.
-3. Cấu hình `app.transit.mount=payments-transit`, `app.transit.key=customer-pii`, kết nối Spring Vault qua cơ chế auth của workload.
-4. Gọi `encrypt("Khách hàng Nguyễn Văn A")`, lưu ciphertext; xác minh ciphertext khác plaintext và thường có tiền tố `vault:v...`.
-5. Gọi `decrypt(ciphertext)`, so sánh chính xác với chuỗi gốc (gồm dấu tiếng Việt); gọi lại với bản ghi đã lưu để kiểm tra serialization.
-6. Thử bỏ quyền decrypt khỏi policy bằng một identity test khác: encrypt vẫn hoạt động, decrypt bị từ chối. Thử cấu hình mount sai trên identity test: xác minh ứng dụng báo lỗi có kiểm soát và không tiết lộ dữ liệu.
-7. Với một vai trò quản trị test riêng, rotate key rồi encrypt dữ liệu mới; xác nhận cả ciphertext cũ và mới vẫn giải mã được khi cấu hình cho phép. Kiểm tra rewrap có thể đổi phiên bản ciphertext mà không trả plaintext cho caller.
-8. Kiểm tra log/metrics không lộ plaintext, token hay ciphertext đầy đủ; kiểm tra xử lý sự cố Vault không khả dụng.
+1. Enable Transit at `payments-transit` and create key `customer-pii` via the admin CLI; verify `vault secrets list` shows the mount.
+2. Attach a policy with `update` for encrypt/decrypt on this key to the test application's identity.
+3. Configure `app.transit.mount=payments-transit`, `app.transit.key=customer-pii`, and connect Spring Vault via the workload auth mechanism.
+4. Call `encrypt("Customer Nguyen Van A")` and store the ciphertext; verify the ciphertext differs from plaintext and typically starts with `vault:v...`.
+5. Call `decrypt(ciphertext)` and compare strictly with the original string (including Vietnamese diacritics); call again from the persisted record to verify serialization.
+6. Test removing decrypt permission from the policy with another test identity: encrypt still works, decrypt is denied. Test a wrong mount configuration on a test identity: verify the application reports controlled errors without leaking data.
+7. Using a separate test admin role, rotate the key and encrypt new data; confirm both old and new ciphertexts decrypt while configuration allows. Verify rewrap can upgrade ciphertext version without returning plaintext to the caller.
+8. Verify logs/metrics do not expose plaintext, tokens, or full ciphertexts; verify handling when Vault is unavailable.
 
-Phần assertions cốt lõi:
+Core assertions:
 
 ~~~java
-String original = "Mã hóa tiếng Việt: Đặng, Nguyễn, Trần";
+String original = "Vietnamese encryption: Đặng, Nguyễn, Trần";
 String encrypted = cryptoService.encrypt(original);
 
 assertNotEquals(original, encrypted);
@@ -287,28 +287,28 @@ assertTrue(encrypted.startsWith("vault:"));
 assertEquals(original, cryptoService.decrypt(encrypted));
 ~~~
 
-Đây là **integration test** khi `cryptoService` gọi đến Vault thật trong môi trường test; mock `VaultTransitOperations` chỉ xác minh code gọi đúng method, không chứng minh cấu hình mount, policy, thuật toán hay vòng đời khóa hoạt động. Nếu tự động hóa, cô lập dữ liệu test, tạo/dọn key test theo quyền quản trị của fixture và không dùng token production.
+This is an **integration test** when `cryptoService` calls a real Vault in the test environment; mocking `VaultTransitOperations` only verifies that code calls the right method, not that mount configuration, policies, algorithms, or key lifecycles work. When automating, isolate test data, create/clean up test keys with the fixture's admin permissions, and never use production tokens.
 
-## 9. Ghi nhớ và câu hỏi tự đánh giá
+## 9. Key Takeaways and Self-Assessment Questions
 
-- `opsForTransit()` dùng engine tại `transit`; `opsForTransit("payments-transit")` dùng engine tại `payments-transit`.
-- Mount path định vị engine; key name định vị khóa **trong** engine; `/v1` và `encrypt`/`decrypt` là thành phần endpoint HTTP, không phải mount path.
-- Ciphertext phải đi kèm đúng mount, key và context (nếu được dùng); phiên bản khóa trong ciphertext hỗ trợ luân phiên khóa.
-- Policy vận hành phải bám đúng đường dẫn `mount/operation/key` và cấp quyền tối thiểu cho từng workload.
-- Ứng dụng lưu ciphertext, Vault giữ khóa; tách vai trò runtime với vai trò quản trị key.
+- `opsForTransit()` targets the engine at `transit`; `opsForTransit("payments-transit")` targets the engine at `payments-transit`.
+- The mount path locates the engine; the key name locates the key **inside** the engine; `/v1` and `encrypt`/`decrypt` are HTTP endpoint components, not the mount path.
+- Ciphertext must be paired with the exact mount, key, and context (if used); the key version in ciphertext supports key rotation.
+- Operational policies must match the exact `mount/operation/key` path and grant least privilege per workload.
+- The application stores ciphertext, Vault holds keys; separate runtime roles from key administration roles.
 
-Tự trả lời trước khi chuyển bài:
+Answer before moving to the next lesson:
 
-1. Nếu CLI mount Transit tại `finance-crypto/`, code Spring cần gọi phương thức nào và tên khóa được truyền ở đâu?
-2. Vì sao đổi `opsForTransit("finance-crypto")` sang `opsForTransit()` có thể làm giải mã dữ liệu cũ thất bại dù key name không đổi?
-3. Một workload chỉ được mã hóa có cần capability `update` ở `decrypt/...` hay `keys/.../rotate` không?
-4. Luân phiên key version khác gì với thay mount path? Khi nào cần `rewrap`?
-5. Cần kiểm tra gì trong integration test để phát hiện lỗi policy và lỗi charset, ngoài việc mock lời gọi API?
+1. If the CLI mounts Transit at `finance-crypto/`, which method must the Spring code call and where is the key name passed?
+2. Why can changing `opsForTransit("finance-crypto")` to `opsForTransit()` cause decryption of old data to fail even when the key name is unchanged?
+3. Does an encrypt-only workload need the `update` capability on `decrypt/...` or `keys/.../rotate`?
+4. How does key version rotation differ from changing the mount path? When is `rewrap` needed?
+5. What should be verified in an integration test to catch policy errors and charset bugs, beyond mocking API calls?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Vault secrets engines và ví dụ Transit](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
-- [Spring Vault — VaultOperations API, hai overload opsForTransit](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)
+- [Spring Vault — Vault secrets engines and Transit examples](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — VaultOperations API, two opsForTransit overloads](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)
 - [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html)
 - [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit)
-- [HashiCorp Vault — Transit HTTP API và endpoint permissions](https://developer.hashicorp.com/vault/api-docs/secret/transit)
+- [HashiCorp Vault — Transit HTTP API and endpoint permissions](https://developer.hashicorp.com/vault/api-docs/secret/transit)

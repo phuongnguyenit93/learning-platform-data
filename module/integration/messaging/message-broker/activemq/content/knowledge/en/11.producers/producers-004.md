@@ -1,30 +1,30 @@
-# Ranh giới giữa send thành công và nghiệp vụ phía consumer hoàn tất
+# The Boundary Between a Successful Send and Completed Consumer Business Processing
 
-> **Chương:** Producer  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue/topic, định tuyến, JMS; thực hành producer/consumer, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi bài:** Làm rõ chính xác **producer đã hoàn thành thao tác nào** khi `send()` trả về hoặc giao dịch JMS commit, và **chưa thể khẳng định điều gì** về consumer hay tác dụng nghiệp vụ. Ví dụ chạy trên Artemis với `jakarta.jms`; các nguyên tắc được đối chiếu với ActiveMQ Classic khi cần.
+> **Chapter:** Producer  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous messaging with queues/topics, routing, and JMS; hands-on producer/consumer, acknowledgment, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Lesson scope:** Clarify precisely **what operation the producer has completed** when `send()` returns or a JMS transaction commits, and **what cannot yet be claimed** about the consumer or business side effects. Examples run on Artemis with `jakarta.jms`; principles are compared with ActiveMQ Classic where needed.
 
-## 1. Một lệnh `send()` thành công nói lên điều gì?
+## 1. What does a successful `send()` call tell you?
 
-Một API nhận yêu cầu tạo vận đơn, gửi message `shipping.create` vào ActiveMQ rồi trả kết quả:
+An API receives a shipment creation request, sends a `shipping.create` message to ActiveMQ, and returns a result:
 
 ~~~java
 producer.send(queue, message);
-return "Đã tạo vận đơn"; // Phát biểu quá mức
+return "Shipment created"; // Overstated claim
 ~~~
 
-Lỗi thiết kế ở đây là **đánh đồng hai sự kiện**:
+The design flaw here is **equating two different events**:
 
-- **Sự kiện A — gửi/ghi nhận yêu cầu:** phần mềm phía producer hoàn thành thao tác publish theo contract của JMS provider, hoặc đã commit transaction gửi message.
-- **Sự kiện B — hoàn tất nghiệp vụ:** một consumer đã nhận được yêu cầu, áp dụng thay đổi vào hệ thống nghiệp vụ, và hệ thống có thể chứng minh kết quả đó.
+- **Event A — request sent/accepted:** producer software completes the publish operation per the JMS provider's contract, or commits the message-sending transaction.
+- **Event B — business completion:** a consumer has received the request, applied the change to the business system, and the system can prove that outcome.
 
-A không kéo theo B. Consumer có thể đang offline, queue có backlog, message chưa tới consumer, callback lỗi, message hết hạn, bị chuyển DLQ, hoặc nghiệp vụ đã commit nhưng ACK JMS vẫn chưa được xác nhận.
+A does not imply B. The consumer may be offline, the queue may have a backlog, the message may not have reached the consumer yet, a callback may fail, the message may expire, move to a DLQ, or business state may commit while the JMS ACK remains unconfirmed.
 
-Ví dụ: trong ngày cao điểm, API tạo yêu cầu shipping và broker nhận message trong 15 ms; worker phải chờ 30 phút do hãng vận chuyển bị giới hạn tốc độ. `send()` có thể trả thành công từ lâu nhưng vận đơn chưa tồn tại. Nếu frontend hiển thị **"Đã tạo vận đơn"** ngay, trạng thái cung cấp cho khách không phản ánh thực tế.
+For example: during peak traffic, the API creates a shipping request and the broker accepts the message in 15 ms; the worker waits 30 minutes because the carrier API is rate-limited. `send()` returned successfully long ago, yet the shipment does not exist. If the frontend immediately shows **"Shipment created,"** the state shown to the customer does not reflect reality.
 
-**Hợp đồng phản hồi hợp lý:** `202 Accepted` hoặc trạng thái `PENDING` khi chỉ mới ghi nhận yêu cầu; chỉ công bố `COMPLETED` sau khi có bằng chứng nghiệp vụ thực sự hoàn tất. Nếu một HTTP API trả `201 Created`, phải nói rõ **đã tạo resource nào** (ví dụ bản ghi yêu cầu) chứ không ngầm hứa tác vụ nền đã hoàn tất.
+**Sound response contract:** `202 Accepted` or status `PENDING` when only the request has been recorded; announce `COMPLETED` only after evidence of actual business completion exists. If an HTTP API returns `201 Created`, make clear **which resource was created** (such as the request record) rather than implicitly promising the background task is finished.
 
-## 2. Các mốc xác nhận trên một đường đi
+## 2. Confirmation milestones along the path
 
 ~~~mermaid
 sequenceDiagram
@@ -34,137 +34,137 @@ sequenceDiagram
     participant DB as Business DB
 
     API->>B: send shipping.create (eventId=E42)
-    Note over API,B: Mốc P: send/producer transaction thành công
-    B-->>API: Xác nhận theo client/protocol/transaction
-    Note over API,W: Consumer có thể chưa online
+    Note over API,B: Milestone P: send/producer transaction succeeded
+    B-->>API: Confirmation per client/protocol/transaction
+    Note over API,W: Consumer may still be offline
     B->>W: Deliver E42
-    Note over B,W: Mốc D: message được giao, chưa chứng minh đã xử lý
-    W->>DB: Ghi vận đơn + eventId trong DB transaction
-    DB-->>W: DB commit thành công
-    Note over W,DB: Mốc B: tác dụng nghiệp vụ đã được DB commit
+    Note over B,W: Milestone D: message delivered, not yet proven processed
+    W->>DB: Write shipment + eventId in DB transaction
+    DB-->>W: DB commit succeeded
+    Note over W,DB: Milestone B: business side effect DB-committed
     W->>B: JMS ACK/commit
-    Note over W,B: Mốc A: broker ghi nhận việc hoàn tất delivery
-    W-->>API: Không có phản hồi tự động qua JMS send
+    Note over W,B: Milestone A: broker records delivery completion
+    W-->>API: No automatic reply via JMS send
 ~~~
 
-| Mốc | Bằng chứng quan sát | Có thể khẳng định | Chưa thể khẳng định |
+| Milestone | Observable evidence | What can be claimed | What cannot yet be claimed |
 |---|---|---|---|
-| **P0 — producer gọi `send`** | Hàm được gọi | Ứng dụng đã thử publish | Broker đã nhận hay chưa |
-| **P1 — `send` trả bình thường** | Không có exception từ thao tác send | Thao tác gửi hoàn tất theo semantics của client/provider tại thời điểm đó | Message đã được worker nhận hoặc xử lý |
-| **P2 — producer JMS transaction commit trả thành công** | `session.commit()` / `JMSContext.commit()` thành công | Giao dịch JMS phía producer được provider xác nhận commit | Consumer đã hoàn tất, DB của consumer đã commit |
-| **Q — message đã vào queue phù hợp** | Queue/binding, enqueue count hoặc message trong queue | Broker đã route/lưu message vào destination theo cấu hình | Có consumer nào đang nhận hoặc xử lý thành công |
-| **D — broker giao message** | Message delivery/in-flight hoặc `receive()` / `onMessage()` | Consumer nhận một delivery | Nghiệp vụ đã commit |
-| **B — business commit** | DB transaction commit + trạng thái nghiệp vụ được đọc xác nhận | Tác dụng nghiệp vụ thuộc transaction đó đã hoàn thành | Broker đã nhận ACK; side effect bên ngoài DB luôn hoàn tất |
-| **A — JMS ACK/commit hoàn thành** | Commit/ACK phía consumer và broker state | Broker có thể đánh dấu delivery đã được xử lý theo JMS | Mọi hệ thống bên ngoài đều đạt trạng thái mong muốn |
+| **P0 — producer calls `send`** | Method invoked | Application attempted to publish | Whether the broker received it |
+| **P1 — `send` returns normally** | No exception from send operation | Send completed per client/provider semantics at that moment | Message was received or processed by a worker |
+| **P2 — producer JMS transaction commit returns successfully** | `session.commit()` / `JMSContext.commit()` succeeds | Producer-side JMS transaction was confirmed committed by provider | Consumer completed, consumer DB committed |
+| **Q — message entered the right queue** | Queue/binding, enqueue count, or message present in queue | Broker routed/stored the message in the configured destination | Any consumer is receiving or successfully processing it |
+| **D — broker delivers message** | Message delivery/in-flight or `receive()` / `onMessage()` | Consumer received a delivery | Business state committed |
+| **B — business commit** | DB transaction commit + verified business state read | Business effect in that transaction completed | Broker received ACK; non-DB side effects all completed |
+| **A — JMS ACK/commit completes** | Consumer-side commit/ACK and broker state | Broker can mark the delivery processed under JMS | All external systems reached desired state |
 
-**Thứ tự giữa B và A cần được thiết kế:** khi dùng DB transaction và JMS transaction tách rời, thường **DB commit trước, JMS ACK commit sau**. Khoảng cách giữa hai mốc tạo khả năng redelivery. Nếu đảo lại và ACK trước DB commit, process crash có thể làm mất yêu cầu dù nghiệp vụ chưa hoàn tất.
+**The ordering between B and A must be deliberate:** when using separate DB and JMS transactions, normally **commit DB first, then commit JMS ACK**. The gap between these two milestones creates a window for redelivery. If reversed to ACK before DB commit, a process crash can lose the request even though business work never completed.
 
-Một message không nhất thiết đi hết đường này: nó có thể bị expire, không được route tới queue, bị rollback nhiều lần rồi vào DLQ, hoặc chờ rất lâu khi consumer offline. Vì vậy số `sent` không thể dùng làm số `business completed`.
+A message does not necessarily traverse this entire path: it can expire, fail to route to a queue, roll back repeatedly into a DLQ, or sit for a long time while consumers are offline. Hence `sent` counts cannot serve as `business completed` counts.
 
-### 2.1. `send()` trả về không phải ACK nghiệp vụ
+### 2.1. Returning from `send()` is not a business ACK
 
-Một số thư viện hoặc cấu hình client có cơ chế xác nhận gửi đồng bộ với broker; cơ chế khác có thể buffer/asynchronous send, hay hoãn kết quả bền vững cho tới transaction commit. Mức khẳng định **phụ thuộc vào**:
+Some libraries or client configurations perform synchronous broker send confirmation; others buffer/send asynchronously or defer durability until transaction commit. What can be claimed **depends on**:
 
-- Sync/async send và chính sách chờ response của client/provider.
-- `DeliveryMode.PERSISTENT` hay `NON_PERSISTENT`.
-- Session có transaction hay không, và thao tác **commit** đã xảy ra chưa.
-- Chính sách persistence, journal, sync, replication, HA và trạng thái broker.
-- Việc address/queue tồn tại, routing, security, expiry và chính sách khi không route được.
+- Sync/async send and client/provider response-waiting policies.
+- `DeliveryMode.PERSISTENT` vs. `NON_PERSISTENT`.
+- Whether the session is transacted, and whether **commit** has executed.
+- Persistence, journal, sync, replication, HA policies, and broker health.
+- Existence of the address/queue, routing, security, expiry, and unroutable-message policy.
 
-Không suy từ chữ “success” ra “đã ghi ổn định trên nhiều broker và worker hoàn thành”. Cần nêu rõ **success của thao tác nào**, ở **mức bảo đảm nào**.
+Do not jump from the word "success" to "durably written across multiple brokers and completed by a worker." Always state **success of which operation**, at **what guarantee level**.
 
-## 3. Ba lớp transaction độc lập cần phân biệt
+## 3. Three independent transaction layers to distinguish
 
 ### 3.1. Producer-side JMS transaction
 
-Trong một session JMS transacted:
+In a transacted JMS session:
 
 ~~~java
-producer.send(queue, message); // Đưa thao tác send vào JMS transaction
-session.commit();              // Commit transaction gửi
+producer.send(queue, message); // Enlists send in JMS transaction
+session.commit();              // Commits the send transaction
 ~~~
 
-`send()` trả bình thường **trước** `commit()` không đủ để kết luận message đã được publish như một giao dịch hoàn tất. Nếu `rollback()`, send trong transaction chưa commit sẽ bị hủy theo JMS contract. Nếu mạng lỗi tại thời điểm commit, client có thể không biết chắc broker đã commit hay chưa; retry có thể tạo bản message thứ hai.
+`send()` returning normally **before** `commit()` is insufficient to claim the message was published as a completed transaction. On `rollback()`, uncommitted sends in that transaction are canceled per the JMS contract. If the network fails at commit time, the client may not know whether the broker committed; retrying can create a second message.
 
 ### 3.2. Business database transaction
 
-Transaction DB của Order API lưu đơn hàng; transaction DB của Shipping worker tạo vận đơn. Hai transaction này **không tự nằm trong cùng giao dịch với JMS transaction**, dù cùng chạy trong một phương thức Java.
+Order API's DB transaction saves the order; Shipping worker's DB transaction creates the shipment. These two transactions **do not automatically belong to the same transaction as the JMS transaction**, even if executed in the same Java method.
 
-Ví dụ:
+For example:
 
 ~~~text
 Order API DB COMMIT ----> Producer JMS COMMIT
         ^                         ^
         |                         |
-       DB riêng             Broker/JMS riêng
+   Separate DB             Separate Broker/JMS
 ~~~
 
-Sau DB commit, trước JMS commit, ứng dụng có thể chết. Đơn hàng tồn tại nhưng chưa có request shipping. Ngược lại, nếu publish trước DB commit rồi DB rollback, worker có thể nhận một `orderId` không hợp lệ. Đây là bài toán **dual write**; giải pháp thông dụng là **transactional outbox**.
+After DB commit and before JMS commit, the application can crash: the order exists with no shipping request. Conversely, if you publish before DB commit and the DB rolls back, the worker may receive an invalid `orderId`. This is the **dual-write** problem; the standard solution is the **transactional outbox**.
 
 ### 3.3. Consumer-side JMS transaction
 
-Consumer nhận message, chạy business handler, rồi ACK trong session transacted:
+The consumer receives the message, runs its business handler, and then ACKs in a transacted session:
 
 ~~~text
 Consumer RECEIVE -> Business DB COMMIT -> JMS ACK COMMIT
                              |                 |
-                       tác dụng nghiệp vụ     trạng thái delivery
+                       business effect    delivery state
 ~~~
 
-Nếu chết sau DB commit nhưng trước JMS ACK commit, broker có thể redeliver. Vì vậy cần **idempotent consumer** dựa vào một `eventId` ổn định đã được lưu/kiểm tra trong cùng DB transaction với tác dụng nghiệp vụ.
+If it crashes after DB commit but before JMS ACK commit, the broker can redeliver. Hence you need an **idempotent consumer** keyed on a stable `eventId` stored/checked inside the same DB transaction as the business effect.
 
-**Không có một transaction JMS đơn lẻ nào tự bao phủ DB + broker + API hãng vận chuyển.** XA có thể phối hợp một số resource tương thích nhưng tăng yêu cầu tích hợp và vận hành; không nên hứa exactly-once cho các side effect ngoài phạm vi transaction.
+**No single JMS transaction automatically spans DB + broker + carrier API.** XA can coordinate certain compatible resources, but raises integration and operational complexity; never promise exactly-once for side effects outside transactional scope.
 
-## 4. Delivery mode, timeout và sự mơ hồ sau sự cố
+## 4. Delivery mode, timeouts, and post-failure ambiguity
 
-### 4.1. `PERSISTENT` là yêu cầu lưu bền, không phải bằng chứng nghiệp vụ
+### 4.1. `PERSISTENT` is a durable-storage request, not business proof
 
-Với JMS:
+In JMS:
 
 ~~~java
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.send(message);
 ~~~
 
-`PERSISTENT` yêu cầu provider xử lý message theo chế độ bền vững. Giá trị này có ích khi broker restart, nhưng **không cho biết** worker đã làm gì và cũng không thay thế cấu hình broker storage/replication. Một queue không bền vững, chính sách expiry, thiếu routing hoặc sự cố mất cả storage đều ảnh hưởng đến kết quả.
+`PERSISTENT` asks the provider to handle the message durably. This helps across broker restarts, yet **reveals nothing** about what a worker did and does not replace broker storage/replication configuration. A non-durable queue, expiry policy, missing route, or total storage loss all affect the outcome.
 
-Muốn xác minh độ bền của broker phải có bài test **broker restart và recovery**, gắn với cấu hình storage cụ thể. Muốn xác minh nghiệp vụ đã hoàn tất phải kiểm tra **business state**.
+Verifying broker durability requires **broker restart and recovery tests** tied to specific storage settings. Verifying business completion requires checking **business state**.
 
-### 4.2. “Exception khi gửi” không đồng nghĩa chắc chắn chưa nhận
+### 4.2. "Send exception" does not guarantee the broker never received it
 
 ~~~text
 Producer                       Broker
    |  send(E42)                  |
    |---------------------------->|
    |                             | Accept/commit E42
-   |    phản hồi commit OK       |
-   X<----------------------------| mạng đứt trước khi client thấy phản hồi
+   |    commit OK response       |
+   X<----------------------------| network drops before client sees reply
    |
-   | retry E42 ---> có thể xuất hiện thêm một delivery
+   | retry E42 ---> another delivery may occur
 ~~~
 
-Nếu client nhận timeout hoặc exception tại ranh giới network, kết quả có thể **không xác định**: broker có thể đã commit, có thể chưa. Vì thế:
+If the client hits a timeout or exception at a network boundary, the outcome can be **unknown**: the broker may have committed, or it may not have. Therefore:
 
-- Không tạo **eventId mới** mỗi lần retry cùng một yêu cầu nghiệp vụ.
-- Bên nhận phải dedup theo eventId hoặc khóa nghiệp vụ ổn định.
-- Producer nên có trạng thái trung gian như `UNKNOWN` / `RETRY_PENDING` khi thiếu bằng chứng, thay vì ghi cứng “gửi thất bại và chắc chắn chưa tới broker”.
-- Nếu cần chứng minh kết quả đầu cuối, tạo cơ chế theo dõi trạng thái nghiệp vụ độc lập.
+- Do not generate a **new `eventId`** on each retry of the same business request.
+- The receiver must deduplicate by `eventId` or a stable business key.
+- The producer should use an intermediate state like `UNKNOWN` / `RETRY_PENDING` when evidence is missing, instead of hard-recording "send failed and definitely never reached broker."
+- If end-to-end completion proof is needed, build an independent business-state tracking mechanism.
 
-### 4.3. Gửi bất đồng bộ có nhiều loại “completion”
+### 4.3. Asynchronous send has multiple kinds of "completion"
 
-JMS 2.0+ có API asynchronous send qua `JMSProducer.setAsync(CompletionListener)`. Callback `onCompletion` cho biết **thao tác send** đã hoàn tất theo JMS provider, còn `onException` báo lỗi thao tác đó. Nó **không** cho biết consumer chạy xong, không thay thế commit transaction và không phải ACK nghiệp vụ.
+JMS 2.0+ provides an asynchronous send API via `JMSProducer.setAsync(CompletionListener)`. The `onCompletion` callback indicates that the **send operation** finished according to the JMS provider, while `onException` reports a failure of that operation. It does **not** indicate the consumer finished, replace transaction commit, or act as a business ACK.
 
-Đặc biệt với session transacted, cần phân biệt callback hoàn tất send với **transaction commit** và tránh điều khiển transaction/session sai luồng từ callback. Trong bài lab ta dùng **transacted send đồng bộ** để các mốc rõ ràng hơn.
+Especially with transacted sessions, distinguish send completion callbacks from **transaction commit**, and avoid manipulating transactions/sessions on the wrong thread from within a callback. In the lab below we use **synchronous transacted sends** so milestones remain clearer.
 
-Với **ActiveMQ Classic 5.x**, các tùy chọn client như `useAsyncSend` hoặc `alwaysSyncSend` cũng ảnh hưởng thời điểm producer chờ broker. Những tùy chọn là chi tiết của Classic client, **không phải chuẩn JMS**, và dù đặt `alwaysSyncSend=true` cũng **không đồng nghĩa consumer đã hoàn thành**. Không bê nguyên tùy chọn Classic sang client Artemis.
+With **ActiveMQ Classic 5.x**, client options such as `useAsyncSend` or `alwaysSyncSend` also affect when the producer waits on the broker. Those options are Classic client details, **not JMS standard**, and even setting `alwaysSyncSend=true` **does not mean the consumer has finished**. Do not blindly carry Classic options over to the Artemis client.
 
-## 5. Thực hành: thấy producer thành công trước khi consumer chạy
+## 5. Hands-on: observing producer success before the consumer runs
 
-Bài lab dùng **Artemis 2.40.0**, **JDK 17**, API **Jakarta Messaging 3.1**, queue `shipping.commands` kiểu ANYCAST. Cần một broker Artemis đang chạy, endpoint `tcp://127.0.0.1:61616` hỗ trợ client Artemis native, và user có quyền `send` / `consume`.
+The lab uses **Artemis 2.40.0**, **JDK 17**, **Jakarta Messaging 3.1** API, and an ANYCAST queue `shipping.commands`. You need a running Artemis broker, endpoint `tcp://127.0.0.1:61616` supporting the native Artemis client, and a user with `send` / `consume` permissions.
 
-### 5.1. Cấu hình broker: route vào đúng queue
+### 5.1. Broker configuration: route to the right queue
 
-Trích đoạn **đặt bên trong `<addresses>` hiện hữu** của Artemis `broker.xml`:
+Snippet **placed inside the existing `<addresses>`** of Artemis `broker.xml`:
 
 ~~~xml
 <address name="shipping.commands">
@@ -179,9 +179,9 @@ Trích đoạn **đặt bên trong `<addresses>` hiện hữu** của Artemis `b
 </address>
 ~~~
 
-Nếu đã có address/queue, kiểm tra binding thay vì thêm trùng. Với Artemis, producer gửi tới **address** và queue chịu quyết định routing; trong ví dụ JMS queue tên `shipping.commands` ánh xạ đến address/queue cùng tên.
+If the address/queue already exists, check its binding instead of adding duplicates. In Artemis, producers send to an **address** and queues receive routed messages; in this example, JMS queue name `shipping.commands` maps to the address/queue of the same name.
 
-Trích đoạn **đặt trong `<address-settings>` hiện hữu** và hợp nhất với rule cùng `match` nếu có:
+Snippet **placed inside the existing `<address-settings>`** and merged with any matching rule if present:
 
 ~~~xml
 <address-setting match="shipping.#">
@@ -191,11 +191,11 @@ Trích đoạn **đặt trong `<address-settings>` hiện hữu** và hợp nh�
 </address-setting>
 ~~~
 
-Cấu hình này cho phép quan sát: sau khi consumer rollback nhiều lần, message có thể chuyển DLQ. Phải có queue/binding DLQ phù hợp và chính sách được nạp. **Đừng nhầm DLQ với gửi thất bại:** producer có thể đã commit JMS rất sớm, còn DLQ xuất hiện sau hàng loạt lỗi xử lý về sau.
+This configuration lets you observe that after repeated consumer rollbacks, a message can move to the DLQ. A valid DLQ queue/binding must exist and the policy must be loaded. **Do not confuse DLQ with send failure:** the producer may have committed JMS very early, while DLQ entry happens later after repeated processing failures.
 
 ### 5.2. Maven
 
-Cấu trúc:
+Structure:
 
 ~~~text
 producer-boundary-lab/
@@ -247,11 +247,11 @@ producer-boundary-lab/
 </project>
 ~~~
 
-API và package ở đây là **`jakarta.jms`**. Với Classic 5.x thường dùng `org.apache.activemq:activemq-client` và `javax.jms`; phải chọn client theo broker và phiên bản thực tế, không trộn hai namespace trong cùng ví dụ.
+The API and package here are **`jakarta.jms`**. Classic 5.x typically uses `org.apache.activemq:activemq-client` and `javax.jms`; pick the client matching your actual broker and version, and never mix the two namespaces in the same example.
 
-### 5.3. Java gửi/nhận có các mốc log riêng
+### 5.3. Java send/receive with separate milestone logs
 
-Tạo `src/main/java/lab/BoundaryLab.java`:
+Create `src/main/java/lab/BoundaryLab.java`:
 
 ~~~java
 package lab;
@@ -273,7 +273,7 @@ public final class BoundaryLab {
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
             throw new IllegalArgumentException(
-                    "Dùng: send <eventId> <orderId> | receive");
+                    "Usage: send <eventId> <orderId> | receive");
         }
 
         String user = requiredEnv("BROKER_USER");
@@ -286,19 +286,19 @@ public final class BoundaryLab {
             case "send" -> {
                 if (args.length != 3) {
                     throw new IllegalArgumentException(
-                            "send cần <eventId> <orderId>");
+                            "send requires <eventId> <orderId>");
                 }
                 send(factory, user, password, args[1], args[2]);
             }
             case "receive" -> receive(factory, user, password);
-            default -> throw new IllegalArgumentException("Mode không hợp lệ");
+            default -> throw new IllegalArgumentException("Invalid mode");
         }
     }
 
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu " + key);
+            throw new IllegalArgumentException("Missing " + key);
         }
         return value;
     }
@@ -322,13 +322,13 @@ public final class BoundaryLab {
                    .send(queue, message);
 
             System.out.println("SEND_CALLED eventId=" + eventId);
-            // Send nằm trong JMS transaction; đây mới là mốc commit.
+            // Send is inside a JMS transaction; this is the commit milestone.
             context.commit();
 
             System.out.println("PRODUCER_JMS_COMMITTED eventId=" + eventId);
             System.out.println("JMSMessageID=" + message.getJMSMessageID());
             System.out.println(
-                    "CHUA_BIET: consumer da hoan tat nghiep vu hay chua");
+                    "UNKNOWN: whether consumer has completed business work");
         }
     }
 
@@ -352,7 +352,7 @@ public final class BoundaryLab {
                 String eventId = message.getStringProperty("eventId");
                 String orderId = message.getBody(String.class);
                 if (eventId == null || eventId.isBlank()) {
-                    throw new IllegalArgumentException("Thiếu eventId");
+                    throw new IllegalArgumentException("Missing eventId");
                 }
 
                 System.out.println("DELIVERED eventId=" + eventId
@@ -360,11 +360,11 @@ public final class BoundaryLab {
 
                 if (orderId.startsWith("FAIL:")) {
                     throw new IllegalStateException(
-                            "Mô phỏng business handler lỗi");
+                            "Simulated business handler failure");
                 }
 
-                // LAB: chỉ mô phỏng xử lý, KHÔNG ghi business database.
-                // Production: thay bằng DB transaction + idempotency.
+                // LAB: simulation only, NO business database write.
+                // Production: replace with DB transaction + idempotency.
                 System.out.println("BUSINESS_SIMULATED eventId=" + eventId);
 
                 context.commit(); // Consumer JMS ACK commit.
@@ -372,7 +372,7 @@ public final class BoundaryLab {
 
             } catch (Exception failure) {
                 System.err.println("BUSINESS_ERROR " + failure.getMessage());
-                context.rollback(); // Để broker redeliver theo policy.
+                context.rollback(); // Let broker redeliver per policy.
                 throw failure;
             }
         }
@@ -380,52 +380,52 @@ public final class BoundaryLab {
 }
 ~~~
 
-**Diễn giải trung thực kết quả:**
+**Interpreting results honestly:**
 
-- `PRODUCER_JMS_COMMITTED`: thao tác transaction gửi phía JMS đã được provider xác nhận. **Không có thông báo tự động ngược về producer khi consumer hoàn thành.**
-- `DELIVERED`: consumer nhận message. Đây chỉ là mốc giao nhận.
-- `BUSINESS_SIMULATED`: code ví dụ **không có DB**. Không được dùng dòng log này làm bằng chứng tạo vận đơn production.
-- `CONSUMER_JMS_COMMITTED`: consumer đã commit transaction JMS tương ứng với ACK. Trong production, phải hoàn thành DB transaction trước mốc này và xử lý trùng.
-- `JMSMessageID` do provider sinh không thay thế `eventId` được tạo từ nghiệp vụ và được giữ ổn định qua retry.
-- `JMSContext` ở simplified API được auto-start mặc định theo JMS; consumer ở đây không cần gọi `Connection.start()` như dạng classic API.
+- `PRODUCER_JMS_COMMITTED`: the JMS-side send transaction was confirmed by the provider. **There is no automatic notification back to the producer when the consumer completes.**
+- `DELIVERED`: the consumer received the message. This is only the delivery milestone.
+- `BUSINESS_SIMULATED`: the example code **has no DB**. Never use this log line as proof of production shipment creation.
+- `CONSUMER_JMS_COMMITTED`: the consumer committed the JMS transaction corresponding to ACK. In production, complete the DB transaction before this milestone and handle duplicates.
+- Provider-generated `JMSMessageID` does not replace a business-generated `eventId` kept stable across retries.
+- `JMSContext` in the simplified API auto-starts by default under JMS; the consumer here does not need an explicit `Connection.start()` call as in the classic API.
 
-### 5.4. Chạy và quan sát ranh giới
+### 5.4. Running and observing the boundary
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 $env:BROKER_USER = "lab"
-$env:BROKER_PASSWORD = "mat-khau-cua-lab"
+$env:BROKER_PASSWORD = "lab-password"
 mvn -q -DskipTests package
 ~~~
 
-Từ thư mục Maven:
+From the Maven directory:
 
-**Bước A — chỉ chạy producer, không chạy consumer:**
+**Step A — run only the producer, without running the consumer:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.BoundaryLab" "-Dexec.args=send evt-042 order-042"
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
 SEND_CALLED eventId=evt-042
 PRODUCER_JMS_COMMITTED eventId=evt-042
 JMSMessageID=ID:...
-CHUA_BIET: consumer da hoan tat nghiep vu hay chua
+UNKNOWN: whether consumer has completed business work
 ~~~
 
-Mở management console và kiểm tra queue `shipping.commands`. Nếu không có consumer khác, broker cho phép route, và message chưa expired, nó đang chờ trong queue. **Producer đã xong nhưng nghiệp vụ chưa được thử xử lý**.
+Open the management console and inspect queue `shipping.commands`. If there are no other consumers, the broker allows routing, and the message has not expired, it is waiting in the queue. **The producer is done, yet business processing has not even been attempted.**
 
-**Bước B — chạy consumer:**
+**Step B — run the consumer:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.BoundaryLab" "-Dexec.args=receive"
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
 DELIVERED eventId=evt-042 orderId=order-042
@@ -433,24 +433,24 @@ BUSINESS_SIMULATED eventId=evt-042
 CONSUMER_JMS_COMMITTED eventId=evt-042
 ~~~
 
-Queue depth có thể về 0 sau khi ACK, nhưng **đó vẫn chưa phải bằng chứng DB shipping được cập nhật** vì bài lab chỉ mô phỏng.
+Queue depth may return to 0 after ACK, yet **that still does not prove the shipping DB was updated** because the lab only simulates it.
 
-**Bước C — lỗi consumer sau send thành công:**
+**Step C — consumer failure after a successful send:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.BoundaryLab" "-Dexec.args=send evt-043 FAIL:simulated"
 mvn -q exec:java "-Dexec.mainClass=lab.BoundaryLab" "-Dexec.args=receive"
 ~~~
 
-Producer vẫn có thể in `PRODUCER_JMS_COMMITTED`. Consumer sẽ log lỗi, gọi `rollback()`, và chương trình thoát với exception. Nếu tiếp tục nhận và policy broker có hiệu lực, message có thể được redeliver, rồi chuyển DLQ sau giới hạn số lần. **Một mốc send success cùng tồn tại với business failure** là kết quả muốn quan sát.
+The producer still prints `PRODUCER_JMS_COMMITTED`. The consumer logs an error, calls `rollback()`, and exits with an exception. If you keep receiving and the broker policy is active, the message can be redelivered and then moved to the DLQ after the attempt limit. **Coexistence of send success and business failure** is precisely the outcome to observe.
 
-Nếu queue trước đó còn message, việc chạy `receive` không bảo đảm sẽ nhận đúng `evt-043`; cần dùng queue lab sạch hoặc đối chiếu event ID và trạng thái trên console. Không sửa trực tiếp dữ liệu queue đang phục vụ người dùng chỉ để tái hiện demo.
+If prior messages remain in the queue, running `receive` is not guaranteed to pick up `evt-043`; use a clean lab queue or match the event ID and status in the console. Never directly edit user-serving queue data just to reproduce a demo.
 
-## 6. Giao thức phản hồi trạng thái nghiệp vụ: làm sao producer thực sự biết hoàn tất?
+## 6. Business-status feedback protocols: how does a producer actually learn completion?
 
-JMS `send()` không có cơ chế mặc định thông báo “consumer đã commit business DB”. Để producer, API hoặc frontend biết được, **phải thiết kế một hợp đồng ứng dụng riêng**.
+JMS `send()` has no built-in mechanism announcing "consumer committed the business DB." For the producer, API, or frontend to know, **you must design an explicit application contract**.
 
-### 6.1. Phương án 1 — API trả requestId, client hỏi trạng thái
+### 6.1. Option 1 — API returns requestId; client polls status
 
 ~~~mermaid
 sequenceDiagram
@@ -461,49 +461,49 @@ sequenceDiagram
     participant W as Worker
 
     U->>A: POST /shipping-requests
-    A->>DB: Tạo request PENDING
+    A->>DB: Create PENDING request
     A-->>U: 202 Accepted + requestId
-    A->>MQ: Publish qua outbox relay
-    MQ->>W: Giao command
-    W->>DB: Thực hiện nghiệp vụ, ghi COMPLETED
-    W->>MQ: ACK sau DB commit
+    A->>MQ: Publish via outbox relay
+    MQ->>W: Deliver command
+    W->>DB: Execute business logic, write COMPLETED
+    W->>MQ: ACK after DB commit
     U->>A: GET /shipping-requests/{requestId}
-    A->>DB: Đọc trạng thái
+    A->>DB: Read status
     A-->>U: COMPLETED / FAILED / PENDING
 ~~~
 
-Trạng thái ví dụ:
+Example statuses:
 
-| Trạng thái | Ý nghĩa | Cần bằng chứng gì? |
+| Status | Meaning | Required evidence |
 |---|---|---|
-| `PENDING` | Đã ghi nhận yêu cầu, chưa có kết quả nghiệp vụ | DB transaction tạo request đã commit |
-| `QUEUED` (tùy chọn) | Relay có bằng chứng publish theo hợp đồng đã chọn | JMS send/commit và quy trình cập nhật outbox |
-| `PROCESSING` (tùy chọn) | Worker đã bắt đầu, nhưng có thể chết/retry | Lease/timestamp có thời hạn; cần reconciliation |
-| `COMPLETED` | Kết quả nghiệp vụ được commit, có thể truy vấn | Dữ liệu nghiệp vụ và status nhất quán trong DB transaction |
-| `FAILED` | Hệ thống chốt lỗi nghiệp vụ theo policy | Lỗi được phân loại, có nguyên nhân/nhật ký và cơ chế re-drive phù hợp |
+| `PENDING` | Request recorded, no business result yet | DB transaction creating the request has committed |
+| `QUEUED` (optional) | Relay has publish evidence per chosen contract | JMS send/commit and outbox update procedure |
+| `PROCESSING` (optional) | Worker started, though it could crash/retry | Time-bounded lease/timestamp; requires reconciliation |
+| `COMPLETED` | Business result committed and queryable | Business data and status consistent in DB transaction |
+| `FAILED` | System finalized business failure per policy | Error classified, cause/log recorded, appropriate re-drive flow |
 
-`QUEUED` và `PROCESSING` không phải trạng thái bắt buộc. Nếu dùng, phải giải thích ai cập nhật và làm sao xử lý stale state. Nhiều hệ thống chỉ cần `PENDING`, `COMPLETED`, `FAILED` và một `requestId` có thể truy vấn.
+`QUEUED` and `PROCESSING` are not mandatory statuses. If used, clarify who updates them and how stale states are handled. Many systems only need `PENDING`, `COMPLETED`, `FAILED`, and a queryable `requestId`.
 
-**Đây là cách thường hợp lý cho HTTP API:** trả `202 Accepted` có `requestId`/đường dẫn trạng thái, không chờ một consumer có thể xử lý sau vài phút.
+**This is usually the right pattern for HTTP APIs:** return `202 Accepted` with a `requestId`/status URL instead of blocking on a consumer that may run minutes later.
 
-### 6.2. Phương án 2 — consumer phát kết quả hoàn thành riêng
+### 6.2. Option 2 — consumer publishes a separate completion event
 
-Consumer có thể phát event `shipping.completed` hoặc `shipping.failed` sau khi ghi nghiệp vụ. Bên quan tâm subscribe event này, đối chiếu theo `correlationId` hoặc `requestId`.
+The consumer can publish a `shipping.completed` or `shipping.failed` event after writing business state. Interested parties subscribe to this event and match on `correlationId` or `requestId`.
 
-Tuy nhiên publish kết quả cũng gặp **dual write** với việc cập nhật business DB. Vì thế nên ghi **kết quả nghiệp vụ và outbox event kết quả trong cùng DB transaction**, sau đó relay phát event kết quả. Event phản hồi cũng có thể bị trùng/đến muộn; consumer phía nhận kết quả cần idempotency.
+However, publishing the result also faces a **dual write** with updating the business DB. Therefore, write **the business result and the result outbox event in the same DB transaction**, then let a relay publish the result event. Result events can also arrive duplicated or late; consumers receiving results must be idempotent.
 
-### 6.3. `JMSReplyTo` và `JMSCorrelationID` có tự giải quyết được không?
+### 6.3. Do `JMSReplyTo` and `JMSCorrelationID` solve this automatically?
 
-Không. Hai trường này giúp **định tuyến reply và liên hệ request–reply**:
+No. These two fields help **route replies and correlate request–reply**:
 
-- `JMSReplyTo`: destination mà consumer có thể gửi reply về.
-- `JMSCorrelationID`: ID để client ghép reply với request.
+- `JMSReplyTo`: destination where the consumer can send a reply.
+- `JMSCorrelationID`: ID allowing the client to match a reply to its request.
 
-Chúng **không ép consumer gửi reply** và **không bảo đảm reply được gửi sau khi DB commit**. Nếu dùng request–reply cho nghiệp vụ lâu, vẫn cần timeout, correlation, trạng thái bền vững, idempotency và xử lý reply mất/trùng/đến muộn. Với tác vụ kéo dài, polling status hoặc event completion thường rõ nghĩa hơn chờ một JMS reply tức thì.
+They **do not force the consumer to reply** and **do not guarantee the reply is sent after DB commit**. If using request–reply for long-running business work, you still need timeouts, correlation, persistent state, idempotency, and handling for lost/duplicate/late replies. For long-running tasks, status polling or completion events are usually clearer than waiting on an immediate JMS reply.
 
-## 7. Transactional outbox: đóng khoảng trống giữa producer DB và JMS
+## 7. Transactional outbox: closing the gap between producer DB and JMS
 
-Ví dụ Order API phải vừa lưu đơn, vừa phát `shipping.create`. Nếu thực hiện:
+Suppose Order API must both save an order and emit `shipping.create`. If implemented as:
 
 ~~~text
 BEGIN DB
@@ -512,21 +512,21 @@ COMMIT DB
 JMS SEND
 ~~~
 
-Process chết sau `COMMIT DB` nhưng trước `JMS SEND` → đơn hàng đã tạo, không có command shipping. Đảo thứ tự cũng không giải quyết được: JMS publish thành công nhưng DB rollback có thể tạo command không còn căn cứ.
+If the process dies after `COMMIT DB` but before `JMS SEND` → the order is created without a shipping command. Reversing the order does not solve it either: JMS publish succeeds, then DB rollback leaves an ungrounded command.
 
-**Transactional outbox** đổi hợp đồng: API commit **order + outbox row** trong một DB transaction. Một relay riêng gửi từ outbox sang broker.
+**Transactional outbox** changes the contract: the API commits **order + outbox row** in one DB transaction. A separate relay sends from the outbox to the broker.
 
 ~~~mermaid
 flowchart LR
-    API["Order API"] -->|"Một DB transaction"| DB[("orders + outbox")]
+    API["Order API"] -->|"Single DB transaction"| DB[("orders + outbox")]
     DB -->|"outbox PENDING"| R["Outbox relay"]
     R -->|"JMS send + commit"| Q[("shipping.commands")]
     Q --> W["Shipping consumer"]
     W -->|"idempotent DB transaction"| S[("shipping + processed_events")]
-    S -->|"JMS ACK/commit sau DB"| Q
+    S -->|"JMS ACK/commit after DB"| Q
 ~~~
 
-### 7.1. Ví dụ schema PostgreSQL tối thiểu
+### 7.1. Minimal PostgreSQL schema example
 
 ~~~sql
 CREATE TABLE orders (
@@ -549,7 +549,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong một **DB transaction** của Order API:
+Inside one **DB transaction** of Order API:
 
 ~~~sql
 BEGIN;
@@ -563,25 +563,25 @@ VALUES ('evt-042', 'order-042', 'shipping.create', 'order-042');
 COMMIT;
 ~~~
 
-Relay lấy các bản ghi `published_at IS NULL`, gửi message mang **chính `event_id` đã lưu** qua JMS persistent/transaction, rồi cập nhật `published_at`. Để chạy nhiều relay, cần cơ chế claim/lease hoặc khóa phù hợp (ví dụ `FOR UPDATE SKIP LOCKED` với chiến lược transaction rõ ràng); không để hai relay tự do lấy cùng hàng.
+The relay fetches rows with `published_at IS NULL`, sends a message carrying the **exact persisted `event_id`** via JMS persistent/transacted delivery, and then updates `published_at`. To run multiple relays, use a claim/lease mechanism or proper locking (e.g., `FOR UPDATE SKIP LOCKED` with a clear transaction strategy); never let two relays freely pick up the same row.
 
-### 7.2. Sau JMS commit, relay chết trước khi đánh dấu published
+### 7.2. After JMS commit, the relay crashes before marking published
 
 ~~~text
-Relay lấy evt-042
-   -> JMS send + commit thành công
-   -> Process crash
-   -> published_at vẫn NULL
-   -> Relay restart và gửi lại evt-042
+Relay picks evt-042
+   -> JMS send + commit succeeds
+   -> Process crashes
+   -> published_at is still NULL
+   -> Relay restarts and resends evt-042
 ~~~
 
-Outbox giải quyết **mất sự kiện do dual write**, nhưng **không tự bảo đảm không có bản gửi trùng**. Vì vậy người nhận phải dedup theo `eventId`. Việc dùng `JMSMessageID` làm khóa dedup là thiếu ổn định trong trường hợp retry tạo message mới; dùng khóa nghiệp vụ persisted ở outbox.
+Outbox solves **lost events from dual writes**, yet **does not automatically prevent duplicate sends**. Hence the receiver must deduplicate by `eventId`. Using `JMSMessageID` as a deduplication key is unstable when retries create new messages; use the business key persisted in the outbox.
 
-**Lưu ý:** chỉ đánh dấu `published_at` sau khi có kết quả publish/commit theo hợp đồng producer. Nếu broker trả timeout hoặc trạng thái không chắc chắn, không vội đánh dấu đã gửi chắc chắn; phát lại phải chịu được duplicate.
+**Note:** mark `published_at` only after receiving publish/commit results per the producer contract. If the broker times out or returns an uncertain state, do not prematurely mark it definitively sent; re-publishing must tolerate duplicates.
 
-## 8. Consumer idempotent: hoàn tất tác dụng nghiệp vụ trước ACK
+## 8. Idempotent consumer: complete business effects before ACK
 
-Trong DB shipping, `processed_events(event_id)` và thay đổi trạng thái shipping nên được commit **cùng một transaction**. Một đoạn Java/JDBC mô phỏng cách áp dụng, giả sử đã có `DataSource` được cấu hình:
+In the shipping DB, `processed_events(event_id)` and the shipping status update should commit in **the same transaction**. A Java/JDBC snippet illustrates how to apply this, assuming a configured `DataSource`:
 
 ~~~java
 import java.sql.Connection;
@@ -618,12 +618,12 @@ public final class ShippingHandler {
                         statement.setString(1, orderId);
                         if (statement.executeUpdate() != 1) {
                             throw new SQLException(
-                                    "Không tìm thấy order " + orderId);
+                                    "Order not found " + orderId);
                         }
                     }
                 }
 
-                // Nếu inserted == 0: eventId đã xử lý; không làm lại.
+                // If inserted == 0: eventId already processed; do not repeat.
                 connection.commit();
             } catch (SQLException | RuntimeException failure) {
                 connection.rollback();
@@ -634,9 +634,9 @@ public final class ShippingHandler {
 }
 ~~~
 
-Đoạn này minh họa **idempotency trong cùng PostgreSQL database** với `orders`. Nó không tạo vận đơn thực qua API ngoài, và giả định `order_id` duy nhất, cập nhật `shipping_state='READY'` là hành vi nghiệp vụ đúng. Với dữ liệu đa database hoặc side effect ngoài DB, cần workflow/idempotency key/outbox đối ứng và đối soát riêng.
+This snippet illustrates **idempotency within the same PostgreSQL database** as `orders`. It does not create an actual shipment via an external API, and assumes `order_id` is unique and updating `shipping_state='READY'` is the intended business behavior. For multi-database data or external non-DB side effects, you need workflows/idempotency keys/counterpart outboxes and separate reconciliation.
 
-Trong consumer transacted:
+In the transacted consumer:
 
 ~~~java
 Message message = consumer.receive(5000);
@@ -647,11 +647,11 @@ if (message != null) {
 
         if (eventId == null || eventId.isBlank()
                 || orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("Message thiếu định danh");
+            throw new IllegalArgumentException("Message missing identifiers");
         }
 
-        handler.handleIdempotently(eventId, orderId); // DB COMMIT bên trong
-        context.commit();                             // JMS ACK COMMIT sau
+        handler.handleIdempotently(eventId, orderId); // DB COMMIT inside
+        context.commit();                             // JMS ACK COMMIT after
     } catch (Exception failure) {
         context.rollback();
         throw failure;
@@ -659,54 +659,54 @@ if (message != null) {
 }
 ~~~
 
-Nếu consumer chết **sau** DB commit nhưng **trước** JMS ACK, lần giao lại thấy `eventId` đã tồn tại và không cập nhật shipping lần thứ hai; sau đó vẫn commit JMS để gỡ message khỏi queue. Đây là cách tạo **tác dụng nghiệp vụ một lần** trong phạm vi transaction DB cụ thể dù delivery có thể at-least-once.
+If the consumer dies **after** DB commit but **before** JMS ACK, redelivery sees that `eventId` already exists and skips updating shipping a second time, then still commits JMS to remove the message from the queue. This achieves **single business effect** within that specific DB transaction even when delivery is at-least-once.
 
-**Một cảnh báo về thứ tự:** nếu quy trình cập nhật trạng thái nghiệp vụ dựa trên nhiều event theo cùng `orderId`, idempotency theo eventId chưa đủ chống **event cũ ghi đè trạng thái mới**. Khi đó cần version/sequence và điều kiện cập nhật theo aggregate, hoặc xử lý tuần tự phù hợp.
+**An ordering caveat:** if business state transitions rely on multiple events for the same `orderId`, `eventId` idempotency alone does not prevent an **older event from overwriting a newer state**. In that case you need aggregate versions/sequences with conditional updates, or appropriate sequential processing.
 
-## 9. Bảng lỗi tại từng thời điểm: producer thấy gì, nghiệp vụ có thể ra sao?
+## 9. Failure table across milestones: what does the producer see, and what might business state be?
 
-| Thời điểm xảy ra lỗi | Producer/relay có thể thấy | Broker/consumer có thể đang ở đâu | Biện pháp |
+| When failure occurs | What producer/relay may see | Where broker/consumer may be | Countermeasure |
 |---|---|---|---|
-| API DB commit xong, chưa JMS send | API đã trả ghi nhận order | Chưa có command trên broker | Transactional outbox |
-| JMS send trong transacted session, chưa commit | `send()` đã trả | Transaction gửi chưa commit, consumer chưa được bảo đảm nhận | Chỉ coi thành công gửi khi JMS commit hoàn thành |
-| Broker commit nhưng response mất | Timeout/exception, kết quả không rõ | Message có thể đã nằm trong queue | Giữ eventId, retry có kiểm soát, consumer dedup |
-| JMS commit thành công, chưa có consumer | Producer thấy commit OK | Message chờ nếu đã route/lưu và chưa expired | Theo dõi queue age, consumer count, SLA |
-| Broker giao message, worker chưa xử lý | Producer không nhận update tự động | Message có thể in-flight | Theo dõi processing status/metric |
-| Worker xử lý DB thất bại | Producer send vẫn có thể thành công | Consumer rollback, redelivery hoặc DLQ | Retry/DLQ, phân loại lỗi |
-| Worker DB commit, JMS ACK chưa commit | Producer send thành công | Message có thể được giao lại | Idempotent consumer |
-| Worker ACK sớm, DB thất bại sau đó | Producer send thành công | Broker có thể đã gỡ message, mất việc | Commit nghiệp vụ trước ACK |
-| Worker xử lý xong, reply completion bị mất | Producer không thấy reply | Business DB có thể đã COMPLETED | Truy vấn status canonical, reply event outbox |
-| Message hết TTL hoặc không route | Producer tùy contract có thể không thấy lỗi nghiệp vụ | Worker không nhận | Routing/expiry/DLQ, monitor, kiểm thử cấu hình |
+| API DB commits, before JMS send | API already returned order accepted | No command on broker yet | Transactional outbox |
+| JMS send in transacted session, before commit | `send()` returned | Send transaction uncommitted; consumer not guaranteed delivery | Treat send as successful only after JMS commit completes |
+| Broker commits, response lost | Timeout/exception, unknown outcome | Message may already be in queue | Keep `eventId`, controlled retry, consumer dedup |
+| JMS commit succeeds, no consumer | Producer sees commit OK | Message waiting if routed/stored and unexpired | Monitor queue age, consumer count, SLA |
+| Broker delivers message, worker not yet finished | Producer gets no automatic update | Message may be in-flight | Track processing status/metrics |
+| Worker DB processing fails | Producer send still succeeded | Consumer rollback, redelivery, or DLQ | Retry/DLQ, error classification |
+| Worker DB commits, JMS ACK uncommitted | Producer send succeeded | Message may be redelivered | Idempotent consumer |
+| Worker ACKs early, DB fails afterward | Producer send succeeded | Broker may have removed message, work lost | Commit business work before ACK |
+| Worker finishes, completion reply lost | Producer sees no reply | Business DB may already be `COMPLETED` | Query canonical status, outbox for reply events |
+| Message exceeds TTL or unrouted | Producer may see no business error depending on contract | Worker never receives | Routing/expiry/DLQ, monitoring, config tests |
 
-Một thiết kế **an toàn quan sát** không dùng mỗi biến boolean `sent=true`. Nên có các mốc được định nghĩa rõ và timestamp/ID cho từng bước.
+An **observability-safe** design never relies on a single boolean `sent=true`. Clearly defined milestones with timestamps and IDs per step should exist.
 
-## 10. Đặt tên trạng thái, log và metric để tránh nhầm lẫn
+## 10. Naming statuses, logs, and metrics to prevent confusion
 
-Không nên đặt tên metric như `shipping_success` ngay khi producer send. Phân tách:
+Do not name a metric `shipping_success` right when the producer sends. Separate them:
 
-| Metric hoặc log | Sự kiện được đếm | Không đại diện cho |
+| Metric or log | Event counted | Does NOT represent |
 |---|---|---|
-| `outbox_created_total` | DB commit ra một bản ghi outbox | Broker đã nhận |
-| `jms_publish_committed_total` | Transaction publish phía producer thành công | Consumer đã xử lý |
-| `jms_publish_unknown_total` | Kết quả gửi/commit không chắc chắn do timeout | Broker chắc chắn không nhận |
-| `queue_depth` / `oldest_message_age` | Backlog hiện tại từ broker | Tổng kết quả nghiệp vụ |
-| `consumer_delivery_total` | Consumer được giao message | Nghiệp vụ commit thành công |
-| `business_committed_total` | DB transaction nghiệp vụ commit | Broker đã ACK |
-| `jms_consumer_commit_total` | Consumer JMS ACK/transaction commit | Hệ thống ngoài DB đã đồng bộ hết |
-| `redelivery_total` | Delivery bị lặp do rollback/lỗi/khôi phục | Toàn bộ message là độc hại |
-| `dlq_message_count` | Message chờ xử lý tại DLQ | Producer gửi thất bại |
+| `outbox_created_total` | DB committed an outbox record | Broker received it |
+| `jms_publish_committed_total` | Producer-side publish transaction succeeded | Consumer processed it |
+| `jms_publish_unknown_total` | Uncertain send/commit outcome due to timeout | Broker definitely never received it |
+| `queue_depth` / `oldest_message_age` | Current backlog on broker | Overall business outcome |
+| `consumer_delivery_total` | Consumer received message delivery | Business commit succeeded |
+| `business_committed_total` | Business DB transaction committed | Broker received ACK |
+| `jms_consumer_commit_total` | Consumer JMS ACK/transaction commit | All external non-DB systems are in sync |
+| `redelivery_total` | Repeated deliveries due to rollback/error/recovery | All messages are poison messages |
+| `dlq_message_count` | Messages awaiting handling in DLQ | Producer send failed |
 
-### 10.1. Correlation ID là xương sống cho điều tra
+### 10.1. Correlation IDs are the backbone of investigation
 
-Mỗi yêu cầu nên có:
+Each request should carry:
 
-- `requestId`: ID public cho người dùng truy vấn trạng thái.
-- `eventId`: ID nghiệp vụ bất biến của command/event, được giữ lại khi retry.
-- `orderId`: khóa aggregate hoặc tài nguyên.
-- `JMSMessageID`: ID do JMS provider gán cho một message gửi cụ thể, hữu ích để đối chiếu broker log.
-- `traceId`: ID trace cho log/observability nếu có tracing.
+- `requestId`: public ID for users to query status.
+- `eventId`: immutable business ID of the command/event, preserved across retries.
+- `orderId`: aggregate or resource key.
+- `JMSMessageID`: ID assigned by the JMS provider to a specific sent message, useful for correlating broker logs.
+- `traceId`: trace ID for logs/observability if distributed tracing is used.
 
-Mẫu log có ý nghĩa:
+Meaningful log pattern:
 
 ~~~text
 2026-11-17T07:00:00Z requestId=req-42 eventId=evt-042 stage=OUTBOX_COMMITTED
@@ -716,84 +716,84 @@ Mẫu log có ý nghĩa:
 2026-11-17T07:00:03Z requestId=req-42 eventId=evt-042 stage=JMS_ACK_COMMITTED
 ~~~
 
-Các timestamp chỉ minh họa. Không log toàn bộ payload nếu chứa dữ liệu nhạy cảm. Khi truy vết sự cố, **khoảng thời gian giữa outbox commit, publish commit, business commit và ACK commit** cho biết tắc nghẽn đang ở đâu. Nếu `business_committed` tăng mà `jms_ack` giảm hoặc redelivery tăng, cần điều tra lỗi ACK/reconnect thay vì kết luận business handler chưa chạy.
+Timestamps are illustrative. Do not log full payloads if they contain sensitive data. When tracing incidents, **the elapsed intervals between outbox commit, publish commit, business commit, and ACK commit** reveal where the bottleneck sits. If `business_committed` rises while `jms_ack` drops or redeliveries spike, investigate ACK/reconnect errors rather than assuming the business handler did not run.
 
-### 10.2. SLA dành cho producer khác SLA nghiệp vụ
+### 10.2. Producer SLA differs from business SLA
 
-Ví dụ hai SLO độc lập:
+Example of two independent SLOs:
 
-- **SLO ghi nhận yêu cầu:** 99,9% request được DB chấp nhận và lưu outbox trong tối đa X ms.
-- **SLO hoàn thành shipping:** 99% yêu cầu đạt `COMPLETED` trong tối đa Y phút tính từ lúc nhận yêu cầu.
+- **Request intake SLO:** 99.9% of requests are accepted by the DB and stored in the outbox within X ms.
+- **Shipping completion SLO:** 99% of requests reach `COMPLETED` within Y minutes from request receipt.
 
-Một broker có độ trễ send thấp không đủ chứng minh SLO shipping. Nếu Y bị vi phạm, cần xem queue age, consumer capacity, downstream rate limit, retry, DLQ, lỗi payload và trạng thái đối tác.
+Low broker send latency does not prove the shipping SLO is met. If Y is breached, examine queue age, consumer capacity, downstream rate limits, retries, DLQ, payload errors, and partner status.
 
-## 11. Kiểm thử ranh giới bằng fault injection
+## 11. Testing the boundary with fault injection
 
-Các phép thử dưới đây dùng **môi trường lab**, không ngắt broker phục vụ production. Đừng chỉ assert `send() == success`; cần kiểm tra trạng thái theo từng bước.
+The tests below use a **lab environment**; never shut down a production-serving broker. Do not merely assert `send() == success`; check state at every stage.
 
-### Test A — Producer gửi khi consumer chưa chạy
+### Test A — Producer sends while consumer is not running
 
-1. Dừng mọi consumer của queue lab.
-2. Gửi durable message trong JMS transacted session và commit.
-3. Kiểm tra queue có message chờ, `business_state` chưa đổi.
-4. Khởi động consumer, đợi DB commit, xác minh trạng thái chuyển `COMPLETED`/giá trị kỳ vọng.
-5. Đối chiếu ACK commit và queue depth.
+1. Stop all consumers of the lab queue.
+2. Send a durable message in a transacted JMS session and commit.
+3. Verify the queue holds the waiting message while `business_state` is unchanged.
+4. Start the consumer, wait for DB commit, and verify status transitions to `COMPLETED`/expected value.
+5. Reconcile ACK commit and queue depth.
 
-**Kết quả:** producer thành công xảy ra trước business completion.
+**Result:** producer success occurs before business completion.
 
-### Test B — Relay chết sau JMS commit
+### Test B — Relay crashes after JMS commit
 
-1. Tạo outbox `evt-201`.
-2. Cho relay publish và commit JMS rồi mô phỏng crash **trước khi cập nhật `published_at`**.
-3. Khởi động lại relay; nó gửi lại cùng `evt-201`.
-4. Xác minh consumer có thể nhận trùng nhưng DB chỉ áp dụng nghiệp vụ **một lần**.
+1. Create outbox `evt-201`.
+2. Let the relay publish and commit JMS, then simulate a crash **before updating `published_at`**.
+3. Restart the relay; it resends the same `evt-201`.
+4. Verify the consumer may receive duplicates while the DB applies the business effect **once**.
 
-**Kết quả:** outbox cần idempotent consumer; `publish_committed_total` có thể lớn hơn số event nghiệp vụ duy nhất.
+**Result:** an outbox requires an idempotent consumer; `publish_committed_total` can exceed the count of unique business events.
 
-### Test C — Consumer chết giữa DB commit và JMS ACK
+### Test C — Consumer crashes between DB commit and JMS ACK
 
-1. Gửi `evt-202`.
-2. Cho consumer ghi `processed_events` và cập nhật DB, commit.
-3. Dừng process trước `context.commit()` của JMS.
-4. Khởi động lại consumer, quan sát redelivery.
-5. Xác minh handler bỏ qua tác dụng phụ lần hai và vẫn ACK message.
+1. Send `evt-202`.
+2. Let the consumer write `processed_events`, update the DB, and commit.
+3. Kill the process before JMS `context.commit()`.
+4. Restart the consumer and observe redelivery.
+5. Verify the handler skips repeating side effects and still ACKs the message.
 
-**Kết quả:** business commit không đồng nghĩa broker ACK; duplicate delivery là tình huống cần xử lý có chủ đích.
+**Result:** business commit does not mean broker ACK; duplicate delivery must be handled intentionally.
 
-### Test D — Poison message chuyển DLQ
+### Test D — Poison message moves to DLQ
 
-1. Gửi một message có schema lỗi cố định.
-2. Consumer validate, rollback.
-3. Để broker thử lại theo giới hạn delay/attempts.
-4. Kiểm tra DLQ và nguyên nhân lỗi, bảo toàn payload/id để điều tra.
-5. Chỉ re-drive sau khi có quy trình sửa dữ liệu và đảm bảo idempotency.
+1. Send a message with a permanent schema error.
+2. Consumer validates and rolls back.
+3. Let the broker retry according to delay/attempt limits.
+4. Inspect the DLQ and failure reason, preserving payload/ID for investigation.
+5. Re-drive only after a data-repair procedure and idempotency checks are in place.
 
-**Kết quả:** producer có thể gửi thành công nhưng business **không bao giờ hoàn tất** nếu không có can thiệp thích hợp.
+**Result:** the producer can send successfully while business processing **never completes** without proper intervention.
 
-### Test E — Không có queue/binding phù hợp
+### Test E — No matching queue/binding
 
-1. Trong broker lab riêng, đổi tên address/queue cho không khớp hoặc tắt tự tạo theo chính sách.
-2. Thử gửi tới address không có routing phù hợp.
-3. Quan sát **exception/response theo client/provider** và trạng thái message thực tế ở broker.
-4. Bật lại binding hợp lệ rồi thử lại.
+1. In an isolated lab broker, mismatch the address/queue name or disable auto-create per policy.
+2. Attempt sending to an address with no matching routing.
+3. Observe the **client/provider exception/response** and actual broker message state.
+4. Re-enable a valid binding and retry.
 
-**Kết quả:** hãy kiểm tra broker routing và chính sách no-route, không chỉ đọc log producer. Cách xử lý message không route được có thể khác giữa Artemis/Classic và tùy cấu hình.
+**Result:** verify broker routing and no-route policies, not just producer logs. Handling of unroutable messages differs between Artemis/Classic and depends on configuration.
 
-## 12. Câu hỏi cần trả lời khi review một producer
+## 12. Questions to answer when reviewing a producer
 
-1. **`send()` thành công nghĩa là mốc nào?** Non-transacted send hoàn tất, transacted JMS commit, broker durable acknowledgment, hay chỉ enqueue nội bộ phía client? Nêu đúng API và cấu hình.
-2. **Message đã tới queue nào?** Address, routing type, destination, selector/expiry và chính sách no-route có khớp không?
-3. **Producer có dữ liệu DB phải commit không?** Nếu có, có outbox hoặc phương án phối hợp transaction đủ tin cậy chưa?
-4. **Nếu timeout sau send/commit, retry thế nào?** Có eventId ổn định và consumer dedup chưa?
-5. **Ai sở hữu trạng thái `COMPLETED`?** Có bản ghi business DB, status endpoint hoặc completion event thật hay chỉ log producer?
-6. **Consumer ACK khi nào?** Có nguy cơ ACK trước DB commit, hoặc tạo side effect trùng khi redelivery không?
-7. **Nếu consumer offline 30 phút thì sao?** TTL, persistence, queue capacity, backlog SLA, retry policy và DLQ đã được kiểm tra?
-8. **Có biết công việc thất bại vĩnh viễn không?** Từ DLQ/cảnh báo/status thay vì lặng lẽ để yêu cầu `PENDING` mãi.
-9. **Có phân biệt Classic và Artemis không?** Tên chính sách redelivery, semantics client sync/async, XML configuration, JMS namespace và protocol có đúng dòng broker không?
-10. **Đã thử các điểm crash quan trọng chưa?** Trước send, sau broker commit, sau business DB commit và trước ACK.
+1. **Which milestone does `send()` success mean?** Non-transacted send completion, transacted JMS commit, broker durable acknowledgment, or just client-side internal buffering? Name the exact API and configuration.
+2. **Which queue did the message reach?** Do address, routing type, destination, selectors/expiry, and no-route policies align?
+3. **Does the producer have DB data to commit?** If so, is there an outbox or sufficiently reliable transaction coordination?
+4. **If a timeout occurs after send/commit, how are retries handled?** Are a stable `eventId` and consumer deduplication in place?
+5. **Who owns `COMPLETED` status?** Is there a real business DB record, status endpoint, or completion event, or just a producer log?
+6. **When does the consumer ACK?** Is there any risk of ACKing before DB commit or causing duplicate side effects on redelivery?
+7. **What if consumers are offline for 30 minutes?** Have TTL, persistence, queue capacity, backlog SLA, retry policies, and DLQ been verified?
+8. **Are permanently failed jobs visible?** Through DLQ/alerts/status rather than leaving requests silently stuck in `PENDING`.
+9. **Are Classic and Artemis distinguished?** Do redelivery policy names, client sync/async semantics, XML config, JMS namespace, and protocol match the actual broker?
+10. **Have critical crash points been tested?** Before send, after broker commit, after business DB commit, and before ACK.
 
-## 13. Kết luận theo phạm vi producer
+## 13. Conclusions within producer scope
 
-**Producer send thành công chỉ xác nhận một bước ở phía gửi theo hợp đồng JMS provider/broker cụ thể.** Nếu send ở trong JMS transaction, cần xét cả **producer commit**; nếu gửi persistent, cần hiểu cấu hình độ bền; nếu gặp timeout, phải chấp nhận trạng thái không chắc chắn.
+**A successful producer send confirms only a sending-side step per the specific JMS provider/broker contract.** If sending inside a JMS transaction, **producer commit** must also be checked; if sending persistent messages, durability configuration must be understood; if encountering timeouts, uncertain outcomes must be accepted.
 
-**Consumer hoàn tất nghiệp vụ là một mốc khác**, cần được xác nhận bằng DB/business state và báo ngược qua cơ chế của ứng dụng, không suy từ `send()`, `JMSMessageID`, queue depth hay ACK đơn lẻ. Thiết kế đáng tin cậy kết hợp **transactional outbox ở producer, eventId ổn định, consumer idempotent, commit nghiệp vụ trước JMS ACK, redelivery/DLQ có kiểm soát và trạng thái có thể truy vấn**.
+**Completed consumer business processing is a separate milestone**, which must be confirmed via DB/business state and reported back through an application-level mechanism—not inferred from `send()`, `JMSMessageID`, queue depth, or ACK alone. A reliable design combines **a producer transactional outbox, stable `eventId`, an idempotent consumer, business commit before JMS ACK, controlled redelivery/DLQ, and queryable status**.

@@ -1,55 +1,55 @@
-# Tự động tạo kênh, tài liệu và mẫu cập nhật theo chính sách
+# Policy-Driven Provisioning of Channels, Documents, and Update Templates
 
-Khi incident được khai báo, người ứng cứu cần một nơi phối hợp, một hồ sơ chung và nhịp cập nhật rõ ràng. Nếu phải tạo channel, mời đúng người, sao chép template, dựng timeline và viết status update bằng tay trong lúc outage đang diễn ra, nhóm dễ bỏ sót vai trò, dùng nhầm audience hoặc để thông tin giữa các công cụ lệch nhau. Tự động hóa có thể chuẩn bị những thành phần này ngay khi incident được tạo, dựa trên severity, service, môi trường, phạm vi ảnh hưởng và giai đoạn xử lý.
+When an incident is declared, responders need a coordination space, a shared record, and a clear update cadence. Having to create channels, invite the right people, copy templates, build timelines, and write status updates manually during an ongoing outage makes it easy to miss roles, pick the wrong audience, or let information drift across tools. Automation can prepare these elements as soon as an incident is created, based on severity, service, environment, impact scope, and response phase.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn thiết kế automation để tạo incident channel/bridge, thiết lập membership và quyền, tạo incident document từ template, chuẩn bị các mẫu cập nhật theo audience, duy trì cadence, ghi timeline và lưu trữ sau incident. Trọng tâm là policy-driven provisioning, lifecycle, idempotency, access control, approval, privacy, audit, retry/fallback và kiểm thử.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides how to design automation that creates incident channels/bridges, sets up membership and permissions, generates incident documents from templates, prepares audience-specific update templates, maintains cadence, records timelines, and archives artifacts post-incident. The focus is on policy-driven provisioning, lifecycle, idempotency, access control, approval, privacy, auditing, retry/fallback, and testing.
 
-> **Nguyên tắc:** Tạo kênh và tài liệu phải giúp Incident Commander điều phối nhanh, giữ một nguồn thông tin có thẩm quyền và bảo vệ đúng audience. Automation có thể tạo cấu trúc, điền dữ liệu đã xác minh và chuẩn bị bản nháp; quyền mở rộng audience, phát thông báo nhạy cảm, thay đổi severity và tuyên bố khôi phục phải tuân theo policy và thẩm quyền được giao.
+> **Principle:** Channel and document provisioning must help the Incident Commander coordinate quickly, preserve a single authoritative source of truth, and protect the right audiences. Automation can create structures, populate verified facts, and prepare drafts; expanding audiences, publishing sensitive notices, changing severity, and declaring recovery must follow policy and delegated authority.
 
-Tên công cụ, channel, severity, thời gian và policy trong bài là ví dụ đào tạo. Slack, Microsoft Teams, Google Chat, Zoom, incident platforms và document systems có API, quyền và retention khác nhau. Không áp dụng cấu hình mẫu vào production nếu chưa xác minh schema, connector, identity, approval và chính sách của tổ chức.
+Tool names, channels, severities, durations, and policies in this lesson are training examples. Slack, Microsoft Teams, Google Chat, Zoom, incident platforms, and document systems have different APIs, permissions, and retention models. Do not apply sample configurations to production without verifying your organization's schemas, connectors, identities, approvals, and policies.
 
-## 1. Ba đầu ra cần được tạo tự động
+## 1. Three Outputs to Provision Automatically
 
-Một incident workflow có thể tạo ba loại tài nguyên:
+An incident workflow can provision three types of resources:
 
-| Đầu ra | Mục đích | Nội dung chính |
+| Output | Purpose | Core contents |
 |---|---|---|
-| **Incident channel/bridge** | Điều phối người ứng cứu theo vai trò | Incident ID, severity, commander, service, bridge links, pinned instructions |
-| **Incident document** | Lưu hồ sơ chung và timeline | Impact, known/unknown, decisions, actions, evidence, handoff, resolution |
-| **Status update templates** | Duy trì thông tin nhất quán theo audience | Internal responders, leadership, support, customers/partners nếu được phép |
+| **Incident channel/bridge** | Coordinate responders by role | Incident ID, severity, commander, service, bridge links, pinned instructions |
+| **Incident document** | Store shared record and timeline | Impact, knowns/unknowns, decisions, actions, evidence, handoff, resolution |
+| **Status update templates** | Maintain consistent communications by audience | Internal responders, leadership, support, customers/partners if permitted |
 
-Ba đầu ra cần tham chiếu cùng incident ID và policy version. Channel không phải hồ sơ chính thức duy nhất; chat có thể bị chỉnh sửa, retention ngắn hoặc có nhiều luồng song song. Document cũng không thay thế live coordination. Status update không phải bản sao toàn bộ timeline.
+All three outputs must reference the same incident ID and policy version. A chat channel is not the sole official record; chat messages can be edited, retention may be short, and parallel threads often emerge. Likewise, a document does not replace live coordination, and a status update is not a copy of the entire timeline.
 
-## 2. Trigger theo severity và lifecycle
+## 2. Severity- and Lifecycle-Based Triggers
 
-### 2.1. Không tạo mọi thứ cho mọi alert
+### 2.1. Do Not Provision Everything for Every Alert
 
-Một warning có thể chỉ cần ticket hoặc dashboard. Việc tạo channel/bridge và incident document thường gắn với điều kiện khai báo incident, severity hoặc yêu cầu điều phối.
+A warning may only require a ticket or dashboard. Provisioning a channel/bridge and incident document is usually tied to incident declaration conditions, severity, or coordination needs.
 
 | Trigger | Channel | Document | Status templates |
 |---|---|---|---|
-| Alert informational | Không | Alert record/ticket | Không |
-| SEV3, xử lý trong giờ | Theo team policy | Lightweight incident record nếu declared | Internal team |
-| SEV2 | Incident channel | Incident document đầy đủ | Internal + leadership draft |
-| SEV1 | Channel/bridge khẩn cấp | Incident document ưu tiên | Internal + leadership + support/customer draft theo approval |
-| Security/data incident | Restricted channel | Restricted evidence/document template | Audience theo security/privacy policy |
+| Informational alert | None | Alert record/ticket | None |
+| SEV3, business hours handling | Per team policy | Lightweight incident record if declared | Internal team |
+| SEV2 | Incident channel | Full incident document | Internal + leadership draft |
+| SEV1 | Urgent channel/bridge | Priority incident document | Internal + leadership + support/customer draft per approval |
+| Security/data incident | Restricted channel | Restricted evidence/document template | Audience per security/privacy policy |
 
-Severity matrix thực tế do tổ chức định nghĩa. Không dùng ví dụ trên làm mặc định cho production.
+Actual severity matrices are defined by your organization. Do not use the above examples as production defaults.
 
-### 2.2. Trigger theo lifecycle
+### 2.2. Lifecycle Triggers
 
-- **Declared:** tạo channel, document, incident links và role placeholders;
-- **Commander assigned:** cập nhật pinned summary, owner và contact;
-- **Impact expanded:** thêm service/region context và đánh giá membership;
-- **Mitigating:** mở action log, decision log và status cadence;
-- **Monitoring:** chuyển template sang validation/recovery status;
-- **Resolved:** tạo resolution section, handoff và post-incident review task;
-- **Reopened:** tái kích hoạt coordination theo policy, giữ lịch sử cũ;
-- **Closed/archived:** khóa hoặc archive tài nguyên theo retention/access policy.
+- **Declared:** create channel, document, incident links, and role placeholders;
+- **Commander assigned:** update pinned summary, owner, and contact;
+- **Impact expanded:** add service/region context and reassess membership;
+- **Mitigating:** open action log, decision log, and status cadence;
+- **Monitoring:** switch templates to validation/recovery status;
+- **Resolved:** create resolution section, handoff, and post-incident review task;
+- **Reopened:** reactivate coordination per policy while preserving previous history;
+- **Closed/archived:** lock or archive resources per retention/access policy.
 
-Một lifecycle event có thể đến trùng hoặc sai thứ tự; workflow cần kiểm tra trạng thái hiện tại trước khi áp dụng transition.
+Lifecycle events can arrive duplicated or out of order; workflows must inspect the current state before applying transitions.
 
-## 3. Kiến trúc provisioning tổng thể
+## 3. Overall Provisioning Architecture
 
 ```mermaid
 flowchart TD
@@ -68,27 +68,27 @@ flowchart TD
     K --> L["Lifecycle updates, archive, review"]
 ```
 
-Provisioning thường chạy bất đồng bộ sau khi incident được tạo để không chặn paging. Nếu document service hoặc chat API unavailable, incident vẫn phải được khai báo và page theo critical path; trạng thái provisioning phải hiển thị là pending/failed với owner và retry.
+Provisioning typically runs asynchronously after incident creation so it does not block paging. If the document service or chat API is unavailable, the incident must still be declared and paged on the critical path; provisioning status must show `pending`/`failed` with an owner and retry mechanism.
 
-### 3.1. Một policy engine, nhiều adapter
+### 3.1. One Policy Engine, Multiple Adapters
 
-Policy engine quyết định loại tài nguyên, template, audience, role, retention và approval. Adapter riêng thực hiện thao tác trên chat, video bridge, document system, incident platform và notification service. Tránh nhúng business policy rải rác trong từng webhook.
+The policy engine decides resource types, templates, audiences, roles, retention, and approvals. Dedicated adapters perform operations against chat, video bridges, document systems, incident platforms, and notification services. Avoid scattering business policy across individual webhooks.
 
-### 3.2. Correlation xuyên suốt
+### 3.2. End-to-End Correlation
 
-Giữ incident ID, provisioning job ID, resource ID, policy version, template version, source event ID và idempotency key. Những ID này giúp retry mà không tạo channel/document trùng.
+Preserve incident ID, provisioning job ID, resource ID, policy version, template version, source event ID, and idempotency key. These IDs enable retries without creating duplicate channels or documents.
 
-## 4. Thiết kế policy theo severity, service và classification
+## 4. Designing Policies by Severity, Service, and Classification
 
-### 4.1. Các thuộc tính đầu vào
+### 4.1. Input Attributes
 
-Policy có thể dựa trên severity và incident type; service ID, service tier và owner team; environment, region và tenant scope; security/privacy/data classification; internal/external audience; incident lifecycle state; business hours và communication cadence; legal/customer notification requirements; retention class và access policy.
+Policies can depend on: severity and incident type; service ID, service tier, and owner team; environment, region, and tenant scope; security/privacy/data classification; internal/external audience; incident lifecycle state; business hours and communication cadence; legal/customer notification requirements; and retention class and access policy.
 
-Không để alert source tự quyết định toàn bộ membership hoặc audience. Dữ liệu từ service catalog, incident system và policy registry phải có authority rõ.
+Do not let the alert source unilaterally decide total membership or audience. Data from the service catalog, incident system, and policy registry must have clear authority.
 
-### 4.2. Policy precedence
+### 4.2. Policy Precedence
 
-Một ví dụ thứ tự ưu tiên:
+An example precedence order:
 
 1. Security/privacy restricted policy;
 2. Legal/regulatory/customer notification requirements;
@@ -96,99 +96,99 @@ Một ví dụ thứ tự ưu tiên:
 4. Service/domain-specific policy;
 5. General defaults.
 
-Nếu hai rule mâu thuẫn, fail closed với audience hạn chế hơn và yêu cầu owner xử lý. Không tự mở rộng quyền để thuận tiện.
+If two rules conflict, fail closed toward the more restrictive audience and require owner resolution. Never auto-expand permissions for convenience.
 
-### 4.3. Version và approval
+### 4.3. Versioning and Approval
 
-Mỗi policy cần version, owner, approver, effective date, change reference và test cases. Incident record lưu policy version đã áp dụng để postmortem có thể giải thích vì sao channel/template/audience được chọn.
+Each policy needs a version, owner, approver, effective date, change reference, and test cases. The incident record saves the applied policy version so a postmortem can explain why a specific channel, template, or audience was chosen.
 
-## 5. Tạo incident channel hoặc bridge
+## 5. Creating the Incident Channel or Bridge
 
-### 5.1. Naming convention
+### 5.1. Naming Conventions
 
-Tên channel nên ngắn, duy nhất, dễ tìm và không để lộ dữ liệu nhạy cảm. Ví dụ:
+Channel names should be short, unique, easy to find, and free of sensitive data. Examples:
 
 ```text
 inc-2026-042-checkout-sev2
 inc-2026-043-data-recovery-sev1
 ```
 
-Tránh đưa tên khách hàng, email, payment reference hoặc thông tin security nhạy cảm vào tên channel.
+Avoid placing customer names, emails, payment references, or sensitive security details in channel names.
 
-### 5.2. Nội dung khởi tạo
+### 5.2. Initial Content
 
-Tin nhắn/pinned summary ban đầu nên có incident ID và link hồ sơ; severity hiện tại và thời điểm khai báo; service/environment/region; Incident Commander hoặc trạng thái chờ bổ nhiệm; primary technical lead và communications/scribe; known impact và unknowns; link dashboard/runbook/evidence; bridge/conference link nếu được tạo; quy tắc cập nhật và yêu cầu không đưa secrets/PII vào chat.
+The initial pinned summary/message should include: incident ID and record link; current severity and declaration timestamp; service/environment/region; Incident Commander or pending assignment status; primary technical lead and communications/scribe; known impact and unknowns; dashboard/runbook/evidence links; bridge/conference link if provisioned; update rules; and a reminder not to post secrets/PII in chat.
 
-Không tự gán một người làm IC chỉ vì họ là người tạo channel. Nếu chưa có commander, hiển thị rõ trạng thái pending_assignment và kích hoạt quy trình bổ nhiệm.
+Never assign someone as IC simply because they triggered channel creation. If no commander exists yet, clearly show `pending_assignment` and trigger the assignment workflow.
 
-### 5.3. Channel riêng tư và audience
+### 5.3. Private Channels and Audiences
 
-Incident channel thường cần restricted membership. Chỉ thêm responder, owner và stakeholder có nhu cầu công việc. Leadership, support, vendor và customer communication có thể cần channel hoặc bản tin riêng với nội dung phù hợp.
+Incident channels often require restricted membership. Add only responders, owners, and stakeholders with a working need. Leadership, support, vendors, and customer communications may require separate channels or bulletins with tailored content.
 
-Không thêm toàn bộ công ty vào channel SEV1 theo mặc định. Audience rộng làm tăng nguy cơ lộ dữ liệu và nhiễu điều phối.
+Do not add the entire company to a SEV1 channel by default. Broad audiences increase data exposure risks and coordination noise.
 
-## 6. Membership và role provisioning
+## 6. Membership and Role Provisioning
 
-### 6.1. Membership theo vai trò
+### 6.1. Role-Based Membership
 
-| Role | Quyền/nhu cầu |
+| Role | Permissions/needs |
 |---|---|
-| Incident Commander | Điều phối, ghim quyết định và phân công |
-| Technical/Operations Lead | Cập nhật điều tra và mitigation |
-| Scribe | Duy trì timeline, decision/action log |
-| Communications Lead | Chuẩn bị và phát thông tin theo audience được phép |
-| Service/Data/Security Owner | Xem và đóng góp theo phạm vi chuyên môn |
-| Leadership observer | Nhận status summary phù hợp |
-| Support liaison | Nhận hướng dẫn phục vụ khách hàng |
-| External partner | Chỉ truy cập phần được chia sẻ có kiểm soát |
+| Incident Commander | Coordinates, pins decisions, and delegates |
+| Technical/Operations Lead | Updates investigation and mitigation |
+| Scribe | Maintains timeline, decision/action logs |
+| Communications Lead | Prepares and publishes updates to permitted audiences |
+| Service/Data/Security Owner | Views and contributes within domain scope |
+| Leadership observer | Receives appropriate status summaries |
+| Support liaison | Receives approved customer-handling guidance |
+| External partner | Accesses only controlled shared portions |
 
-Tên role phụ thuộc tổ chức. Tách quyền đọc, viết, mời thành viên, export và quản trị channel nếu nền tảng hỗ trợ.
+Role names depend on the organization. Separate read, write, invite, export, and channel-admin permissions if the platform supports them.
 
-### 6.2. Thêm thành viên có điều kiện
+### 6.2. Conditional Member Addition
 
-Membership nên được tính từ ownership/schedule đã xác minh. Nếu service owner hoặc on-call schedule không resolve được, route tới fallback coordinator; không tự thêm người dựa trên email hoặc tên suy đoán.
+Membership should be computed from verified ownership/on-call schedules. If a service owner or on-call schedule cannot be resolved, route to a fallback coordinator; do not auto-add people by guessing emails or names.
 
-### 6.3. Thu hồi và cập nhật quyền
+### 6.3. Revoking and Updating Permissions
 
-Khi responder rời incident, chuyển vai trò hoặc incident đóng, cập nhật membership theo policy. Không xóa audit hoặc quyết định cũ khi thành viên bị remove. Break-glass access cần lý do, expiry và audit.
+When a responder leaves an incident, changes roles, or the incident closes, update membership per policy. Do not delete audit logs or past decisions when removing members. Break-glass access requires a reason, expiry, and auditing.
 
-## 7. Tạo incident document từ template
+## 7. Generating Incident Documents from Templates
 
-### 7.1. Vì sao cần document riêng?
+### 7.1. Why a Separate Document Is Needed
 
-Document là hồ sơ bền vững hơn chat và có thể chứa executive summary; impact, scope và severity history; timeline; known facts và unknowns; hypotheses và evidence; decisions và approvals; actions, owners và deadlines; communications log; recovery validation; residual risks và handoff; resolution và postmortem references.
+A document is a more durable record than chat and can hold: executive summary; impact, scope, and severity history; timeline; known facts and unknowns; hypotheses and evidence; decisions and approvals; actions, owners, and deadlines; communications log; recovery validation; residual risks and handoff; and resolution and postmortem references.
 
-### 7.2. Template theo incident type
+### 7.2. Templates by Incident Type
 
-Có thể có template chuyên biệt cho service availability/performance; data integrity/recovery; security/privacy; dependency/provider outage; deployment/configuration regression; customer-impacting business incident.
+Dedicated templates can exist for: service availability/performance; data integrity/recovery; security/privacy; dependency/provider outage; deployment/configuration regression; and customer-impacting business incidents.
 
-Template chung cung cấp cấu trúc; template chuyên biệt bổ sung field cần thiết. Không đưa mọi field nhạy cảm vào template dùng chung.
+A general template provides core structure; specialized templates add required fields. Do not put every sensitive field into a shared generic template.
 
-### 7.3. Nội dung khởi tạo phải phân biệt fact và unknown
+### 7.3. Initial Content Must Separate Facts from Unknowns
 
-Tự động điền dữ liệu có nguồn: incident ID, severity hint/confirmed severity, service, timestamps, alert references, owner và runbook. Các trường chưa xác minh phải mang trạng thái unknown hoặc pending, không điền suy đoán.
+Auto-populate sourced data: incident ID, severity hint/confirmed severity, service, timestamps, alert references, owner, and runbook. Unverified fields must remain `unknown` or `pending`—never prefill guesses.
 
-### 7.4. Template không nên đóng khung kết luận
+### 7.4. Templates Must Not Frame Conclusions Prematurely
 
-Đặt section cho hypotheses, evidence supporting/refuting và confidence. Tránh câu mặc định như “nguyên nhân là deployment gần nhất” hoặc “khách hàng không bị ảnh hưởng” trước khi điều tra.
+Include sections for hypotheses, supporting/refuting evidence, and confidence. Avoid default boilerplate such as "root cause is the latest deployment" or "no customers were impacted" prior to investigation.
 
-## 8. Mẫu incident document
+## 8. Sample Incident Document
 
 ```markdown
 # Incident INC-2026-042 — Checkout API
 
-## Trạng thái
+## Status
 - Severity: SEV2 (confirmed by IC)
 - State: Investigating
 - Commander: Pending assignment
 - Last updated: 10:25 UTC
 
-## Tóm tắt
-- Symptom: Checkout 5xx tăng trên production
-- Known impact: Đang xác minh theo region và journey
+## Summary
+- Symptom: Checkout 5xx elevated in production
+- Known impact: Under assessment across regions and journeys
 - Unknowns: Tenant count, payment outcome, causal change
 
-## Phạm vi
+## Scope
 - Service/environment/region:
 - Affected journeys:
 - Start/end time:
@@ -229,17 +229,17 @@ Tự động điền dữ liệu có nguồn: incident ID, severity hint/confirm
 - Postmortem reference:
 ```
 
-Đây là template huấn luyện. Các hệ thống có thể dùng document sections, custom fields hoặc forms; giữ cùng ý nghĩa dù cấu trúc lưu khác nhau.
+This is a training template. Systems may use document sections, custom fields, or forms; preserve the same semantics regardless of storage structure.
 
-## 9. Sinh status update theo audience
+## 9. Generating Status Updates by Audience
 
-### 9.1. Một nguồn facts, nhiều bản diễn đạt
+### 9.1. One Source of Facts, Multiple Renderings
 
-Internal responder update cần chi tiết kỹ thuật, owner và next action. Leadership update cần impact, severity, business risk, mitigation và quyết định cần hỗ trợ. Support update cần triệu chứng người dùng có thể gặp và hướng dẫn đã được duyệt. Customer/partner update cần thông tin xác nhận, tác động, hành động của khách hàng nếu có và thời điểm cập nhật tiếp.
+Internal responder updates require technical details, owners, and next actions. Leadership updates need impact, severity, business risk, mitigation, and decisions requiring support. Support updates need user-visible symptoms and approved guidance. Customer/partner updates need verified facts, impact, customer actions if any, and the next update time.
 
-Không gửi cùng một bản raw timeline cho mọi audience. Giữ facts nhất quán, điều chỉnh mức chi tiết và ngôn ngữ theo người nhận.
+Never send the exact same raw timeline to every audience. Keep facts consistent while tailoring detail level and language to the recipient.
 
-### 9.2. Mẫu nội bộ
+### 9.2. Internal Template
 
 ```text
 [10:30 UTC] INC-2026-042 | SEV2 | INVESTIGATING
@@ -262,7 +262,7 @@ Known unknowns:
 - Final customer impact.
 ```
 
-### 9.3. Mẫu leadership
+### 9.3. Leadership Template
 
 ```text
 Incident: INC-2026-042 | Severity: SEV2
@@ -280,7 +280,7 @@ No additional decision is requested at this time.
 Next update: 10:45 UTC.
 ```
 
-### 9.4. Mẫu support/customer
+### 9.4. Support/Customer Template
 
 ```text
 We are investigating an issue affecting checkout for some users in a limited region.
@@ -290,156 +290,156 @@ Our team is working to restore normal service. If a payment attempt timed out, p
 We will provide another update by the stated update time.
 ```
 
-Chỉ dùng mẫu customer-facing sau khi communications/legal/business approver cho phép. Không yêu cầu khách hàng retry payment nếu trạng thái giao dịch chưa được xác minh.
+Only use customer-facing templates after authorization from communications/legal/business approvers. Never instruct customers to retry payments if transaction states have not been verified.
 
-## 10. Trường dữ liệu bắt buộc trong status update
+## 10. Required Fields in a Status Update
 
-Một update tốt cần incident ID, severity và state; timestamp/timezone và update sequence; audience/classification; confirmed impact và phạm vi; mitigation đang thực hiện; known unknowns; next action và owner; next update time; approval state và approver nếu cần; source facts/version hoặc snapshot reference.
+A good update requires: incident ID, severity, and state; timestamp/timezone and update sequence; audience/classification; confirmed impact and scope; ongoing mitigation; known unknowns; next action and owner; next update time; approval state and approver if required; and source facts/version or snapshot reference.
 
-Không tự điền “no customer impact”, “fully recovered” hoặc “root cause confirmed” khi chưa có evidence và approval tương ứng.
+Do not auto-populate "no customer impact", "fully recovered", or "root cause confirmed" without corresponding evidence and approval.
 
-## 11. Cadence và trigger cập nhật
+## 11. Update Cadence and Triggers
 
-### 11.1. Cadence theo policy
+### 11.1. Policy-Defined Cadence
 
-Cadence có thể phụ thuộc severity, incident type, business impact và audience. SEV1 thường cần nhịp cập nhật dày hơn SEV3; customer notice có thể theo mốc riêng. Các khoảng thời gian phải được định nghĩa trong policy nội bộ, không sao chép một con số chung.
+Cadence can depend on severity, incident type, business impact, and audience. SEV1 typically requires a tighter cadence than SEV3; customer notices may follow a separate schedule. Intervals must be defined in internal policy rather than copying a single generic number.
 
-### 11.2. Event-driven updates
+### 11.2. Event-Driven Updates
 
-Ngoài cadence định kỳ, tạo bản nháp khi severity/scope thay đổi; mitigation bắt đầu hoặc thất bại; data/security impact được xác nhận; customer journey phục hồi; residual risk xuất hiện; decision/approval cần leadership; monitoring window hoàn tất; incident resolved hoặc reopened.
+In addition to periodic cadences, generate drafts when: severity/scope changes; mitigation starts or fails; data/security impact is confirmed; a customer journey recovers; residual risk emerges; leadership decisions/approvals are needed; the monitoring window completes; or the incident is resolved or reopened.
 
-Không gửi update cho mọi metric fluctuation. Dùng materiality rule để tránh spam.
+Do not send updates for every metric fluctuation. Apply materiality rules to prevent spam.
 
-### 11.3. Missed update detection
+### 11.3. Missed Update Detection
 
-Theo dõi trường next_update_due. Nếu quá hạn, nhắc communications lead/IC và ghi overdue event. Không tự phát một thông điệp cũ hoặc suy đoán trạng thái hiện tại chỉ để lấp cadence.
+Monitor the `next_update_due` field. If overdue, remind the communications lead/IC and log an overdue event. Do not auto-publish an old message or guess current status just to satisfy cadence.
 
-## 12. Approval workflow và quyền phát hành
+## 12. Approval Workflows and Publishing Rights
 
-### 12.1. Phân loại nội dung
+### 12.1. Content Classification
 
-| Nội dung | Cách xử lý |
+| Content | Handling |
 |---|---|
-| Internal technical notes | Responder/role được phép cập nhật |
-| Leadership status | Communications lead/IC review theo policy |
-| Support guidance | Support owner và communications approval |
-| Customer/public statement | Người có thẩm quyền business/legal/comms duyệt |
+| Internal technical notes | Updated by authorized responders/roles |
+| Leadership status | Reviewed by Communications Lead/IC per policy |
+| Support guidance | Support owner and communications approval |
+| Customer/public statement | Approved by authorized business/legal/comms roles |
 | Security/privacy notification | Security/privacy/legal process |
-| Regulatory notification | Theo quy trình pháp lý và compliance |
+| Regulatory notification | Legal and compliance process |
 
-### 12.2. Draft không phải published
+### 12.2. Draft Does Not Equal Published
 
-Automation có thể tạo draft, lưu version và yêu cầu approval. Trạng thái cần phân biệt DRAFT, PENDING_APPROVAL, APPROVED, PUBLISHED, REJECTED và SUPERSEDED.
+Automation can create drafts, store versions, and request approvals. States must distinguish `DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `PUBLISHED`, `REJECTED`, and `SUPERSEDED`.
 
-Không đánh dấu approved chỉ vì document được tạo hoặc webhook thành công. Lưu approver, timestamp, version và nội dung đã duyệt.
+Do not mark a message as approved merely because a document was created or a webhook succeeded. Store approver, timestamp, version, and approved content.
 
-### 12.3. Chống phát hành nhầm audience
+### 12.3. Preventing Wrong-Audience Publishing
 
-Trước publish, kiểm tra audience, channel/list, classification, redaction, incident state, freshness và approval reference. Một internal update không được tự động forward sang customer channel.
+Before publishing, verify audience, channel/list, classification, redaction, incident state, freshness, and approval reference. An internal update must never be automatically forwarded to a customer channel.
 
-## 13. Tạo tài nguyên idempotent và xử lý race conditions
+## 13. Idempotent Provisioning and Handling Race Conditions
 
-### 13.1. Vì sao cần idempotency?
+### 13.1. Why Idempotency Is Essential
 
-Lifecycle webhook có thể gửi lại; API timeout sau khi tạo channel; hai worker có thể xử lý cùng event; incident có thể được declare/reopen gần như đồng thời. Không có idempotency, workflow tạo nhiều channel, document hoặc status draft.
+Lifecycle webhooks can be resent; APIs can time out after channel creation; two workers can process the same event; an incident can be declared and reopened nearly simultaneously. Without idempotency, workflows create multiple channels, documents, or status drafts.
 
-Dùng key theo incident ID + resource type + lifecycle generation, ví dụ một channel chính và một incident document cho mỗi incident generation. Với reopened incident, policy quyết định dùng lại tài nguyên hay tạo generation mới; không tự tạo channel mới mỗi lần state đổi.
+Use a key combining `incident ID + resource type + lifecycle generation`—for example, one primary channel and one incident document per incident generation. For reopened incidents, policy decides whether to reuse resources or create a new generation; do not create a new channel on every state change.
 
-### 13.2. Lock và compare-and-set
+### 13.2. Locks and Compare-and-Set
 
-Nếu nhiều worker cùng provision, dùng distributed lock/lease hoặc unique constraint theo idempotency key. Trước khi tạo mới, kiểm tra incident resource registry. Khi cập nhật lifecycle, so version/state hiện tại để tránh áp event cũ.
+If multiple workers provision concurrently, use a distributed lock/lease or unique constraint on the idempotency key. Before creating a new resource, check the incident resource registry. When applying lifecycle updates, compare current version/state to avoid applying stale events.
 
-### 13.3. Partial success
+### 13.3. Partial Success
 
-Channel có thể tạo thành công nhưng document thất bại. Ghi riêng trạng thái từng resource: channel ready, document pending, templates ready. Retry chỉ phần thất bại; không tạo lại tài nguyên đã có.
+A channel might succeed while the document fails. Track per-resource state: `channel ready`, `document pending`, `templates ready`. Retry only the failed portion; do not recreate resources that already exist.
 
-## 14. Tự động cập nhật channel và document
+## 14. Automated Channel and Document Updates
 
-### 14.1. Nội dung có thể tự đồng bộ
+### 14.1. Content Safe for Auto-Sync
 
-Severity/state snapshot; commander/role assignment; service/region/impact đã xác nhận; dashboard/runbook/evidence links; timeline event; next update due; work item/action references; resolution/handoff status.
+Severity/state snapshots; commander/role assignments; confirmed service/region/impact; dashboard/runbook/evidence links; timeline events; `next_update_due`; work item/action references; and resolution/handoff status.
 
-### 14.2. Nội dung cần bảo vệ khỏi overwrite
+### 14.2. Content Protected from Overwrite
 
-Không ghi đè thủ công các quyết định IC, hypotheses đã được ghi nhận, resolution summary đã duyệt, communications đã publish hoặc note do owner cập nhật. Dùng append-only timeline, field ownership và version history.
+Never overwrite manual IC decisions, recorded hypotheses, approved resolution summaries, published communications, or owner-updated notes. Use append-only timelines, field ownership, and version history.
 
-### 14.3. Chống channel noise
+### 14.3. Preventing Channel Noise
 
-Pin summary và links quan trọng; gộp các update không trọng yếu; không post từng metric sample. Ghi nguồn automation và event ID để responder phân biệt bot update với quyết định của con người.
+Pin summaries and key links; batch minor updates; do not post individual metric samples. Tag the automation source and event ID so responders can distinguish bot updates from human decisions.
 
-## 15. Retention, archival và lifecycle sau incident
+## 15. Retention, Archival, and Post-Incident Lifecycle
 
-### 15.1. Khi incident resolved
+### 15.1. When the Incident Is Resolved
 
-Có thể cập nhật channel topic/pinned summary, ghi resolution time và monitoring result, tạo postmortem/work items, nhắc owner nhận residual tasks và đặt archive schedule theo policy.
+Update the channel topic/pinned summary, record resolution time and monitoring results, create postmortem/work items, remind owners of residual tasks, and schedule archival per policy.
 
-Không archive ngay nếu monitoring window chưa kết thúc hoặc action/handoff chưa hoàn tất.
+Do not archive immediately if the monitoring window has not ended or actions/handoffs are incomplete.
 
-### 15.2. Retention theo classification
+### 15.2. Classification-Based Retention
 
-Security, privacy, customer data và regulatory incident có thể có retention/legal hold khác incident vận hành thông thường. Channel deletion, document archive và evidence retention phải theo policy; không tự xóa để làm sạch workspace.
+Security, privacy, customer-data, and regulatory incidents may have different retention/legal holds than routine operational incidents. Channel deletion, document archival, and evidence retention must follow policy; never auto-delete just to tidy up the workspace.
 
-### 15.3. Reopened incident
+### 15.3. Reopened Incidents
 
-Giữ timeline trước đó và ghi rõ reopen reason, generation, state transition và owner. Nếu tái sử dụng channel/document, tạo section mới cho lần ứng cứu tiếp theo; nếu tạo tài nguyên mới, liên kết với incident gốc.
+Preserve the prior timeline and record reopen reason, generation, state transition, and owner. If reusing the channel/document, create a new section for the next response; if provisioning new resources, link back to the original incident.
 
-## 16. Security, privacy và access control
+## 16. Security, Privacy, and Access Control
 
-### 16.1. Least privilege
+### 16.1. Least Privilege
 
-Dùng integration identity riêng cho channel provisioning, document creation và notification. Chỉ cấp quyền tạo tài nguyên, mời đúng nhóm, ghi template sections và append timeline cần thiết. Không cấp workspace admin chỉ để tạo channel.
+Use separate integration identities for channel provisioning, document creation, and notifications. Grant only the permissions needed to create resources, invite the right groups, write template sections, and append timelines. Do not grant workspace admin rights just to create channels.
 
-### 16.2. Sensitive incidents
+### 16.2. Sensitive Incidents
 
-Security/privacy/data incidents có thể cần restricted channel, document classification, membership approval, hạn chế export và break-glass access. Không sao chép raw evidence hoặc customer payload sang channel thường.
+Security/privacy/data incidents may require restricted channels, document classification, membership approval, export restrictions, and break-glass access. Never copy raw evidence or customer payloads into standard channels.
 
-### 16.3. Secrets và personal data
+### 16.3. Secrets and Personal Data
 
-Không đưa token, password, cookie, payment data hoặc PII vào channel name, document title, pinned summary hay status update. Dùng evidence reference có access control; redaction trước khi publish.
+Never put tokens, passwords, cookies, payment data, or PII in channel names, document titles, pinned summaries, or status updates. Use access-controlled evidence references; redact before publishing.
 
-### 16.4. Audit
+### 16.4. Auditing
 
-Ghi actor/system identity, resource ID, policy/template version, membership changes, approval, publish, archive/delete và kết quả API. Audit phải đủ để xác định ai đã thêm ai, gửi gì, vào lúc nào và theo quyền nào.
+Log actor/system identity, resource ID, policy/template version, membership changes, approvals, publications, archives/deletions, and API results. Audit logs must show who added whom, sent what, when, and under which authority.
 
-## 17. Failure handling và manual fallback
+## 17. Failure Handling and Manual Fallbacks
 
-| Failure | Hậu quả | Xử lý |
+| Failure | Consequence | Handling |
 |---|---|---|
-| Chat API unavailable | Không tạo channel | Retry bền vững, fallback bridge đã duyệt, ghi pending |
-| Document API unavailable | Thiếu hồ sơ chung | Dùng incident record fallback, retry document creation |
-| Membership lookup lỗi | Có nguy cơ thêm sai người | Fail closed, route owner/coordinator |
-| Template version missing | Tài liệu sai cấu trúc | Quarantine provisioning, dùng fallback template được duyệt |
-| Status generator thiếu facts | Draft không đáng tin | Đánh dấu unknown, yêu cầu human review |
-| Approval service unavailable | Không phát hành được thông báo | Giữ draft pending, dùng manual approval path |
-| Duplicate lifecycle event | Tạo resource trùng | Idempotency key/resource registry |
-| Partial provisioning | Một số tài nguyên chưa tạo | Retry riêng phần lỗi, hiển thị trạng thái từng resource |
-| Permission revoked | Bot không thể cập nhật | Credential alert, owner và controlled rotation |
-| Audit sink unavailable | Không truy vết được | Durable spool; hạn chế mutation nhạy cảm |
+| Chat API unavailable | Cannot create channel | Durable retry, approved fallback bridge, log pending |
+| Document API unavailable | Missing shared record | Use incident record fallback, retry document creation |
+| Membership lookup fails | Risk of adding wrong people | Fail closed, route to owner/coordinator |
+| Template version missing | Malformed document | Quarantine provisioning, use approved fallback template |
+| Status generator lacks facts | Unreliable draft | Mark `unknown`, require human review |
+| Approval service unavailable | Cannot publish notice | Hold draft as pending, use manual approval path |
+| Duplicate lifecycle event | Duplicate resources created | Idempotency key/resource registry |
+| Partial provisioning | Some resources missing | Retry only failed parts, show per-resource state |
+| Permission revoked | Bot cannot update | Credential alert, owner, and controlled rotation |
+| Audit sink unavailable | Untraceable actions | Durable spool; restrict sensitive mutations |
 
-Manual fallback cần template và nơi lưu được phê duyệt trước. Ghi resource ID, actor, timestamp và sync status để reconcile sau khi automation phục hồi.
+Manual fallbacks require pre-approved templates and storage locations. Record resource ID, actor, timestamp, and sync status to reconcile once automation recovers.
 
-## 18. Runbook vận hành provisioning
+## 18. Provisioning Operations Runbook
 
-1. Xác nhận incident ID, severity, lifecycle generation và policy version.
-2. Kiểm tra provisioning job/resource registry để tránh tạo trùng.
-3. Resolve service owner, on-call, audience và classification.
-4. Tạo channel/bridge theo naming, privacy và membership policy.
-5. Tạo incident document từ template phù hợp.
-6. Gắn incident ID, dashboard/runbook/evidence và timeline seed.
-7. Tạo status drafts theo audience và cadence.
-8. Đánh dấu draft/pending approval; không publish nếu thiếu approval.
-9. Ghi resource IDs, result, errors và next update due vào incident record.
-10. Kiểm tra quyền, link và membership; thông báo IC/communications lead.
-11. Khi lifecycle thay đổi, cập nhật đúng field và giữ version/history.
-12. Khi resolved/closed, handoff residual work và archive theo policy.
+1. Confirm incident ID, severity, lifecycle generation, and policy version.
+2. Check the provisioning job/resource registry to prevent duplicate creation.
+3. Resolve service owner, on-call, audience, and classification.
+4. Create channel/bridge per naming, privacy, and membership policies.
+5. Create incident document from the appropriate template.
+6. Attach incident ID, dashboard/runbook/evidence, and timeline seed.
+7. Generate status drafts per audience and cadence.
+8. Mark `draft`/`pending_approval`; do not publish without approval.
+9. Record resource IDs, results, errors, and `next_update_due` in the incident record.
+10. Verify permissions, links, and membership; notify IC/communications lead.
+11. As lifecycle evolves, update only permitted fields and preserve version/history.
+12. Upon resolution/closure, hand off residual work and archive per policy.
 
-### 18.1. Stop conditions
+### 18.1. Stop Conditions
 
-Pause provisioning hoặc publish khi incident identity không xác thực; service/audience classification mâu thuẫn; membership không resolve; template/policy hết hiệu lực; document chứa secrets/PII; approval thiếu; duplicate resource mutation tăng; audit không ghi được; lifecycle event cũ hơn state hiện tại.
+Pause provisioning or publishing when: incident identity is unauthenticated; service/audience classification conflicts; membership fails to resolve; template/policy is expired; document contains secrets/PII; approval is missing; duplicate resource mutations rise; audit cannot be written; or lifecycle event is older than current state.
 
-## 19. Ví dụ policy cấu hình
+## 19. Example Configuration Policy
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 policy_version: incident-comms-provisioning-v1
@@ -501,11 +501,11 @@ controls:
   archive_by_retention_policy: true
 ```
 
-Policy thực cần schema validation, precedence, owner/approver, version pinning, effective date, environment separation và test cases. Ví dụ không quy định cadence hay quyền production cụ thể.
+Real policies require schema validation, precedence, owners/approvers, version pinning, effective dates, environment separation, and test cases. Examples do not prescribe specific production cadences or permissions.
 
-## 20. Mẫu status update có cấu trúc
+## 20. Sample Structured Status Update
 
-JSON minh họa một bản nháp:
+Illustrative JSON of a draft:
 
 ```json
 {
@@ -542,9 +542,9 @@ JSON minh họa một bản nháp:
 }
 ```
 
-Status update thật phải lấy facts từ nguồn có thẩm quyền, ghi rõ as-of time và không phát hành khi approval còn pending.
+Real status updates must pull facts from authoritative sources, specify the `as_of` timestamp, and never publish while approval remains pending.
 
-## 21. Mã giả provisioning
+## 21. Provisioning Pseudocode
 
 ```text
 event = receive_incident_lifecycle_event()
@@ -578,146 +578,146 @@ record_resource_ids_and_partial_status(incident, channel, document, drafts)
 audit_every_mutation_and_notify_incident_commander()
 ```
 
-Mã giả mô tả logic, không phải code production. Mỗi connector cần timeout, retry, idempotency, permission check, audit, rate limit và fallback.
+The pseudocode illustrates logic, not production code. Each connector needs timeouts, retries, idempotency, permission checks, auditing, rate limits, and fallbacks.
 
-## 22. Kiểm thử trước production
+## 22. Pre-Production Testing
 
-### 22.1. Policy/template tests
+### 22.1. Policy/Template Tests
 
-Kiểm tra severity và incident type chọn đúng template; security/privacy classification giới hạn audience; unknown service/team không thêm thành viên ngẫu nhiên; template version cũ bị từ chối hoặc migrate có kiểm soát; status generator không tự điền fact chưa xác minh; approval bắt buộc với audience tương ứng.
+Verify: severity and incident type pick the right template; security/privacy classification restricts audiences; unknown services/teams do not add random members; deprecated template versions are rejected or migrated safely; status generators do not auto-fill unverified facts; and approvals are mandatory for the respective audiences.
 
-### 22.2. Integration tests
+### 22.2. Integration Tests
 
-Dùng sandbox/test workspace để xác minh một incident chỉ tạo đúng channel/document theo generation; duplicate webhook không tạo resource trùng; membership đúng role và quyền; channel/document links được ghi về incident; lifecycle update thay đúng field và giữ history; status draft đúng audience, sequence và as-of time; pending approval không được publish; API timeout sau partial success được reconcile; archive không xảy ra trước monitoring/handoff gate; audit ghi actor, policy/template version và result.
+Use a sandbox/test workspace to verify: one incident creates exactly one channel/document per generation; duplicate webhooks do not create duplicate resources; membership matches roles and permissions; channel/document links are written back to the incident; lifecycle updates modify only permitted fields and preserve history; status drafts match audience, sequence, and `as_of` time; pending approvals are never published; API timeouts after partial success are reconciled; archival does not occur before monitoring/handoff gates; and audits log actor, policy/template version, and result.
 
-### 22.3. Failure injection
+### 22.3. Failure Injection
 
-Thử chat API 429/500, document API timeout sau khi tạo, membership lookup rỗng, approval service unavailable, audit sink outage, template bị xóa, event đến sai thứ tự, reopen generation và rate limit. Đảm bảo paging/incident declaration không bị chặn bởi provisioning.
+Test chat API 429/500, document API timeout after creation, empty membership lookup, unavailable approval service, audit sink outage, deleted template, out-of-order events, reopen generations, and rate limits. Ensure paging/incident declaration is never blocked by provisioning.
 
-## 23. Metrics đánh giá automation
+## 23. Automation Evaluation Metrics
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| **Provisioning latency** | Từ incident declared tới resource ready | Tách channel/document/drafts |
-| **Provisioning success rate** | Tỷ lệ resource tạo đúng | Không tính chỉ HTTP success |
-| **Duplicate resource rate** | Channel/document trùng | Đo theo incident generation |
-| **Membership accuracy** | Thành viên đúng role/audience | Theo security classification |
-| **Template completeness** | Các field bắt buộc được tạo đúng | Unknown phải thể hiện rõ |
-| **Draft freshness** | Độ tuổi của status draft so với facts | Không phát hành bản cũ |
-| **Approval latency** | Thời gian chờ duyệt | Phân theo audience/severity |
-| **Update cadence adherence** | Tỷ lệ update đúng hạn | Đo overdue, không khuyến khích spam |
-| **Access violations** | Thêm sai người hoặc lộ dữ liệu | Theo dõi security events |
-| **Archive/retention compliance** | Tài nguyên được lưu/xóa đúng policy | Có legal hold handling |
+| **Provisioning latency** | From incident declared to resource ready | Track channel/document/drafts separately |
+| **Provisioning success rate** | Percentage of resources created properly | Do not count HTTP success alone |
+| **Duplicate resource rate** | Duplicate channels/documents | Measure per incident generation |
+| **Membership accuracy** | Members match roles/audiences | By security classification |
+| **Template completeness** | Required fields populated accurately | Unknowns must be clearly shown |
+| **Draft freshness** | Age of status draft relative to facts | Do not publish stale drafts |
+| **Approval latency** | Time awaiting approval | Segment by audience/severity |
+| **Update cadence adherence** | Percentage of updates on time | Measure overdue items, not spam volume |
+| **Access violations** | Wrong person added or data leaked | Track security events |
+| **Archive/retention compliance** | Resources stored/deleted per policy | Account for legal hold handling |
 
-Không tối ưu số lượng update. Mục tiêu là đúng người, đúng thông tin, đúng thời điểm và có thể truy vết.
+Do not optimize update volume. The goal is right people, right information, right time, and full traceability.
 
-## 24. Tám tình huống luyện tập
+## 24. Eight Practice Scenarios
 
-### Tình huống A — SEV1 được khai báo nhưng channel API timeout
+### Scenario A — SEV1 Declared but Channel API Times Out
 
-**Quan sát:** Incident đã tạo và primary on-call đã được page; chat API không phản hồi.
+**Observation:** Incident is created and primary on-call is paged; chat API does not respond.
 
-**Xử lý:** Không retry tạo mù; kiểm tra resource registry/idempotency, dùng bridge fallback được duyệt, ghi provisioning pending và tiếp tục ứng cứu.
+**Handling:** Do not retry blindly; check resource registry/idempotency, use approved fallback bridge, mark provisioning `pending`, and continue response.
 
-### Tình huống B — Security incident bị thêm người ngoài scope
+### Scenario B — Non-Scope Users Added to Security Incident
 
-**Quan sát:** Service catalog trả về team rộng, trong khi classification yêu cầu restricted access.
+**Observation:** Service catalog returns a broad team, while classification requires restricted access.
 
-**Xử lý:** Fail closed, giới hạn membership, báo security owner, audit access và đánh giá exposure theo policy.
+**Handling:** Fail closed, restrict membership, alert security owner, audit access, and assess exposure per policy.
 
-### Tình huống C — Template điền impact chưa xác minh
+### Scenario C — Template Populates Unverified Impact
 
-**Quan sát:** Generator lấy alert count làm số khách hàng bị ảnh hưởng.
+**Observation:** Generator uses alert count as the number of affected customers.
 
-**Xử lý:** Chuyển thành unknown/estimate có nhãn, chỉ dùng confirmed impact sau khi owner xác minh.
+**Handling:** Convert to `unknown`/labeled estimate; use confirmed impact only after owner verification.
 
-### Tình huống D — Customer update được tạo nhưng chưa duyệt
+### Scenario D — Customer Update Generated but Unapproved
 
-**Quan sát:** Draft có nội dung hợp lý nhưng communications approver chưa phản hồi.
+**Observation:** Draft reads reasonably, but the communications approver has not responded.
 
-**Xử lý:** Giữ PENDING_APPROVAL, không publish; nhắc approver theo cadence/escalation policy.
+**Handling:** Keep in `PENDING_APPROVAL`, do not publish; remind approver per cadence/escalation policy.
 
-### Tình huống E — Duplicate lifecycle event tạo hai document
+### Scenario E — Duplicate Lifecycle Event Creates Two Documents
 
-**Quan sát:** Webhook retry sau timeout tạo tài liệu thứ hai.
+**Observation:** Webhook retry after timeout creates a second document.
 
-**Xử lý:** Tìm theo idempotency key, xác định canonical document, giữ audit, cập nhật registry và xử lý duplicate theo quyền.
+**Handling:** Look up by idempotency key, identify canonical document, keep audit logs, update registry, and handle duplicate per permissions.
 
-### Tình huống F — Incident reopened sau archive
+### Scenario F — Incident Reopened After Archival
 
-**Quan sát:** Service tái lỗi sau khi channel đã archive.
+**Observation:** Service fails again after the channel was archived.
 
-**Xử lý:** Tạo generation/reopen section theo policy, giữ liên kết và lịch sử trước đó, khôi phục đúng membership.
+**Handling:** Create a new generation/reopen section per policy, preserve prior links and history, and restore proper membership.
 
-### Tình huống G — Status update quá hạn nhưng facts đã cũ
+### Scenario G — Status Update Overdue with Stale Facts
 
-**Quan sát:** Scheduler phát hiện next_update_due đã qua, nhưng service lead chưa cập nhật.
+**Observation:** Scheduler detects `next_update_due` has passed, but the service lead has not updated facts.
 
-**Xử lý:** Nhắc IC/communications lead và đánh dấu update overdue; không tự phát nội dung stale.
+**Handling:** Remind IC/communications lead and mark update overdue; do not auto-publish stale content.
 
-### Tình huống H — Document service unavailable
+### Scenario H — Document Service Unavailable
 
-**Quan sát:** Channel đã sẵn sàng nhưng document API lỗi kéo dài.
+**Observation:** Channel is ready, but document API experiences prolonged errors.
 
-**Xử lý:** Dùng incident record/fallback document được phê duyệt, lưu timeline tối thiểu, retry riêng document và reconcile sau.
+**Handling:** Use approved incident record/fallback document, save minimal timeline, retry document creation separately, and reconcile later.
 
-## 25. Diễn tập và postmortem
+## 25. Drills and Postmortems
 
-### 25.1. Sáu bài tabletop
+### 25.1. Six Tabletop Exercises
 
-**Bài tập A — Provisioning SEV1.** Nhóm kiểm tra channel, document, role, pinned context và status drafts trong thời gian mục tiêu của policy.
+**Exercise A — SEV1 provisioning.** The team checks channel, document, roles, pinned context, and status drafts against policy target times.
 
-**Bài tập B — Restricted security incident.** Nhóm xác định audience, access approval, evidence classification và audit.
+**Exercise B — Restricted security incident.** The team determines audience, access approval, evidence classification, and auditing.
 
-**Bài tập C — Leadership/customer updates.** Nhóm tạo hai bản khác nhau từ cùng facts, xác định approval và next update time.
+**Exercise C — Leadership/customer updates.** The team creates two distinct versions from the same facts, defining approvals and next update times.
 
-**Bài tập D — Partial provisioning.** Channel tạo thành công nhưng document lỗi; nhóm retry riêng phần thất bại và giữ idempotency.
+**Exercise D — Partial provisioning.** Channel succeeds while document fails; the team retries only the failed part while preserving idempotency.
 
-**Bài tập E — Incident reopened.** Nhóm quản lý generation, channel/document history, membership và cadence.
+**Exercise E — Incident reopened.** The team manages generations, channel/document history, membership, and cadence.
 
-**Bài tập F — Status facts chưa chắc chắn.** Nhóm phân biệt confirmed/unknown, chống stale update và không tự tuyên bố recovery.
+**Exercise F — Uncertain status facts.** The team separates confirmed/unknown, prevents stale updates, and refrains from auto-declaring recovery.
 
-### 25.2. Câu hỏi postmortem
+### 25.2. Postmortem Questions
 
-- Policy có chọn đúng resource/template/audience theo severity và classification?
-- Channel membership có đúng owner và least privilege?
-- Incident document có tách fact, hypothesis và unknown?
-- Status update có audience, as-of time, next update và approval?
-- Automation có tạo resource trùng khi webhook retry hoặc incident reopen?
-- Partial success có được ghi và retry riêng?
-- Provisioning có làm chậm paging/incident declaration?
-- Chat/document/approval/audit outage có fallback?
-- Retention/archive có tuân thủ legal/security hold?
-- Responder có biết ai là IC, technical lead, scribe và communications lead?
-- Có metrics về provisioning, membership, draft freshness và cadence?
-- Template/policy có owner, version và test coverage?
+- Did the policy select the right resources/templates/audiences for severity and classification?
+- Did channel membership reflect true owners and least privilege?
+- Did the incident document separate facts, hypotheses, and unknowns?
+- Did status updates have audience, `as_of` time, next update, and approval?
+- Did automation create duplicate resources on webhook retries or incident reopens?
+- Were partial successes logged and retried individually?
+- Did provisioning delay paging/incident declaration?
+- Were fallbacks available for chat/document/approval/audit outages?
+- Did retention/archival respect legal/security holds?
+- Did responders know who the IC, technical lead, scribe, and communications lead were?
+- Were metrics tracking provisioning, membership, draft freshness, and cadence?
+- Did templates/policies have owners, versions, and test coverage?
 
-Hành động cải tiến cần owner, deadline và acceptance criteria: policy registry, service catalog, role mapping, template governance, idempotency/resource registry, approval workflow, audit, retention, manual fallback và tabletop định kỳ. Tập trung vào cải tiến hệ thống, không quy lỗi cho cá nhân.
+Improvement actions require owners, deadlines, and acceptance criteria: policy registry, service catalog, role mapping, template governance, idempotency/resource registry, approval workflows, auditing, retention, manual fallbacks, and periodic tabletops. Focus on system improvements, not blaming individuals.
 
-## 26. Checklist triển khai
+## 26. Implementation Checklist
 
-- [ ] Trigger tạo channel/document/status drafts được định nghĩa theo severity, incident type và lifecycle.
-- [ ] Policy có owner, approver, version, precedence và effective date.
-- [ ] Security/privacy classification có quyền ưu tiên và fail-closed.
-- [ ] Channel naming không chứa PII/secrets; resource được tạo idempotent.
-- [ ] Membership dựa trên service ownership/on-call và role đã xác minh.
-- [ ] Commander, technical lead, scribe và communications role được thể hiện rõ.
-- [ ] Incident document có impact, timeline, facts, unknowns, decisions, actions, evidence và handoff.
-- [ ] Template không tự suy diễn impact, cause hoặc recovery.
-- [ ] Status update có audience, sequence, as-of time, known/unknown, next action và next update.
-- [ ] Internal, leadership, support và customer templates tách riêng.
-- [ ] Draft, pending approval, approved và published là các trạng thái khác nhau.
-- [ ] Customer/security/regulatory messages có đúng approval workflow.
-- [ ] Cadence và event-driven triggers có materiality rule, missed-update alert.
-- [ ] Duplicate/out-of-order lifecycle events không tạo resource trùng hoặc ghi đè.
-- [ ] Partial provisioning có trạng thái riêng và retry riêng.
-- [ ] Channel/document updates giữ history và audit.
-- [ ] Membership/access được cập nhật và thu hồi theo policy.
-- [ ] Retention, archive, reopen và legal hold được định nghĩa.
-- [ ] Automation có least privilege, secret handling, privacy/redaction và audit.
-- [ ] Failure có durable retry, fallback và owner; không chặn paging.
-- [ ] Metrics đo provisioning, membership, freshness, approval và cadence.
-- [ ] Có policy tests, integration tests, failure injection và tabletop.
-- [ ] Postmortem action có owner, deadline và tiêu chí nghiệm thu.
+- [ ] Triggers for channels/documents/status drafts are defined by severity, incident type, and lifecycle.
+- [ ] Policies have owners, approvers, versions, precedence, and effective dates.
+- [ ] Security/privacy classification takes precedence and fails closed.
+- [ ] Channel naming avoids PII/secrets; resources are created idempotently.
+- [ ] Membership relies on verified service ownership/on-call schedules and roles.
+- [ ] Commander, technical lead, scribe, and communications roles are clearly represented.
+- [ ] Incident document contains impact, timeline, facts, unknowns, decisions, actions, evidence, and handoff.
+- [ ] Templates do not infer impact, cause, or recovery.
+- [ ] Status updates include audience, sequence, `as_of` time, known/unknown, next action, and next update.
+- [ ] Internal, leadership, support, and customer templates are separated.
+- [ ] Draft, pending approval, approved, and published are distinct states.
+- [ ] Customer/security/regulatory messages follow proper approval workflows.
+- [ ] Cadence and event-driven triggers have materiality rules and missed-update alerts.
+- [ ] Duplicate/out-of-order lifecycle events do not create duplicate resources or overwrite state.
+- [ ] Partial provisioning tracks per-resource status and retries individually.
+- [ ] Channel/document updates preserve history and audits.
+- [ ] Membership/access is updated and revoked per policy.
+- [ ] Retention, archival, reopen, and legal holds are defined.
+- [ ] Automation enforces least privilege, secret handling, privacy/redaction, and auditing.
+- [ ] Failures have durable retries, fallbacks, and owners; paging is never blocked.
+- [ ] Metrics measure provisioning, membership, freshness, approvals, and cadence.
+- [ ] Policy tests, integration tests, failure injection, and tabletops exist.
+- [ ] Postmortem actions have owners, deadlines, and acceptance criteria.
 
-**Ghi nhớ:** Tự động tạo kênh, tài liệu và status update giúp incident response bắt đầu có tổ chức ngay khi sự cố được khai báo. Chọn đúng tài nguyên theo policy, thiết lập đúng người và quyền, điền facts có nguồn, tách draft khỏi published, giữ cadence và audit. Khi provisioning hoặc approval lỗi, trạng thái phải hiển thị rõ và có fallback để nhóm tiếp tục ứng cứu an toàn.
+**Remember:** Automated provisioning of channels, documents, and status updates allows incident response to start in an organized way the moment an incident is declared. Select the right resources by policy, assign the right people and permissions, populate sourced facts, separate drafts from published updates, and maintain cadence and audits. When provisioning or approvals fail, status must remain clearly visible with fallbacks so the team can continue responding safely.

@@ -1,115 +1,115 @@
-# Phạm vi interceptor bảo mật phải nhất quán với cơ chế định tuyến
+# Security Interceptor Scope Must Align with Routing Mechanisms
 
-Trong Spring Web Services (**Spring-WS**), một SOAP message không nhất thiết được tìm đến endpoint chỉ bằng một cách. Server có thể định tuyến theo **QName của phần tử gốc trong SOAP Body** bằng `@PayloadRoot`, **SOAPAction** bằng `@SoapAction`, **WS-Addressing Action** bằng `@Action`, hoặc sử dụng `EndpointMapping` tự viết. Nếu một đường đi kiểm tra WS-Security nghiêm ngặt nhưng đường khác lại tới cùng logic nghiệp vụ mà **không đi qua interceptor bảo mật tương đương**, attacker có thể chọn đường định tuyến yếu hơn để tránh xác thực hoặc chữ ký.
+In Spring Web Services (**Spring-WS**), a SOAP message does not necessarily reach an endpoint through only one mechanism. A server may route by the **QName of the root element in the SOAP Body** using `@PayloadRoot`, by **SOAPAction** using `@SoapAction`, by **WS-Addressing Action** using `@Action`, or by using a custom `EndpointMapping`. If one path strictly enforces WS-Security while another path reaches the same business logic **without going through an equivalent security interceptor**, an attacker can choose the weaker routing path to bypass authentication or signature verification.
 
-Vì thế, phạm vi của `Wss4jSecurityInterceptor`, các `EndpointInterceptor` liên quan, servlet/filter, gateway và chính sách phân quyền phải **phủ toàn bộ những đường có thể dẫn đến nghiệp vụ được bảo vệ**. Điều này không chỉ là câu chuyện “đăng ký một bean bảo mật”; đó là bài toán nối **điểm vào → cách chọn endpoint → chuỗi interceptor → dữ liệu đã xác minh → authorization → application service** một cách nhất quán.
+Therefore, the scope of `Wss4jSecurityInterceptor`, related `EndpointInterceptor`s, servlets/filters, gateways, and authorization policies must **cover every path that can lead to the protected business logic**. This is not merely a matter of "registering a security bean"; it is the problem of connecting **entrypoint → endpoint selection → interceptor chain → verified data → authorization → application service** consistently.
 
-Bài thuộc chương **WS-Security** trong module `SPRING_WEB_SERVICES`, theo hướng phát triển dịch vụ SOAP **contract-first** với XSD/WSDL, JAXB, endpoint, SOAP client, SOAP Fault, XML security, WS-Security và chứng chỉ. Các ví dụ minh họa nguyên tắc an toàn; khi sử dụng thực tế cần đối chiếu API của phiên bản Spring-WS/WSS4J, WSDL/WS-Policy và topology triển khai.
+This lesson belongs to the **WS-Security** chapter in the `SPRING_WEB_SERVICES` module, following a **contract-first** SOAP service approach with XSD/WSDL, JAXB, endpoints, SOAP clients, SOAP Faults, XML security, WS-Security, and certificates. The examples illustrate security principles; in real-world usage, always verify against the API of your Spring-WS/WSS4J version, WSDL/WS-Policy, and deployment topology.
 
-> **Nguyên tắc cốt lõi:** **Không để cách chọn endpoint quyết định có được bỏ qua an ninh hay không**, trừ khi đó là phân vùng chính sách đã được thiết kế, công bố và kiểm thử. **Một route chưa được kiểm tra phải bị từ chối**, không tự động rơi về profile bảo mật yếu hơn.
+> **Core principle:** **Never let endpoint selection determine whether security is bypassed**, unless it is an explicitly designed, published, and tested policy partition. **An unchecked route must be rejected**, never automatically falling back to a weaker security profile.
 
-## 1. Bài toán thực tế: cùng nghiệp vụ có hai lối vào
+## 1. Real-world problem: two entry paths to the same business logic
 
-Giả sử dịch vụ đơn hàng có operation `CancelOrder` yêu cầu SOAP Body được ký bởi certificate của đối tác, Timestamp hợp lệ và principal được phép hủy đơn trong tenant tương ứng.
+Suppose an orders service has a `CancelOrder` operation requiring the SOAP Body to be signed by a partner certificate, a valid Timestamp, and a principal authorized to cancel orders in the corresponding tenant.
 
-Client hợp lệ gửi:
+A legitimate client sends:
 
 - SOAP Body `{https://example.com/orders/v1}CancelOrderRequest`.
 - HTTP SOAPAction `urn:example:orders:v1:CancelOrder`.
-- `wsa:Action` cùng action theo profile WS-Addressing nếu dùng.
-- `wsse:Security` chứa Timestamp và XML Signature đúng signed-parts policy.
+- `wsa:Action` with the corresponding action under the WS-Addressing profile if used.
+- `wsse:Security` containing a Timestamp and an XML Signature matching the signed-parts policy.
 
-Server dùng `@PayloadRoot` cho endpoint A, nhưng một bean/endpoint mapping khác lại cho phép gọi cùng nghiệp vụ qua SOAPAction. Nếu chỉ endpoint A được gắn security interceptor, request **không có chữ ký** vẫn có thể tới business service qua mapping thứ hai.
+The server uses `@PayloadRoot` for endpoint A, but another bean/endpoint mapping allows invoking the same business logic via SOAPAction. If only endpoint A has the security interceptor attached, an **unsigned** request can still reach the business service via the second mapping.
 
 ```mermaid
 flowchart TD
-    A["SOAP request từ đối tác"] --> B["MessageDispatcherServlet"]
-    B --> C{"EndpointMapping chọn route"}
+    A["SOAP request from partner"] --> B["MessageDispatcherServlet"]
+    B --> C{"EndpointMapping selects route"}
     C -->|"PayloadRoot"| D["Route A: security interceptor"]
-    C -->|"SOAPAction"| E["Route B: thiếu security interceptor"]
-    D --> F{"Chữ ký / token hợp lệ?"}
-    F -->|"Không"| G["Reject trước nghiệp vụ"]
-    F -->|"Có"| H["Authorization"]
-    E --> I["Endpoint khác nhưng gọi cùng business service"]
+    C -->|"SOAPAction"| E["Route B: missing security interceptor"]
+    D --> F{"Valid signature / token?"}
+    F -->|"No"| G["Reject before business logic"]
+    F -->|"Yes"| H["Authorization"]
+    E --> I["Different endpoint calling same business service"]
     H --> J["Cancel order"]
     I -. "BYPASS" .-> J
 ```
 
-**Điểm nguy hiểm không phải có nhiều cách mapping.** Nguy hiểm là có **ít nhất một đường đến tác dụng nghiệp vụ** không đáp ứng yêu cầu bảo mật tương ứng. Do đó, cần kiểm tra **tập tất cả routes hiệu lực**, bao gồm các route mới được thêm khi nâng cấp hoặc refactor.
+**The danger is not having multiple mapping mechanisms.** The danger is having **at least one path to a business effect** that does not satisfy the corresponding security requirements. Therefore, you must inspect the **set of all effective routes**, including new routes added during upgrades or refactoring.
 
-## 2. Pipeline Spring-WS và vị trí của interceptor
+## 2. The Spring-WS pipeline and interceptor placement
 
-Một request SOAP HTTP thường đi qua các thành phần sau, nhưng thứ tự chi tiết của parser, security/validation và endpoint adapter phụ thuộc cấu hình thực tế:
+An HTTP SOAP request typically passes through the following components, though the exact ordering of parsing, security/validation, and endpoint adapters depends on the actual configuration:
 
 ```mermaid
 flowchart TD
     A["TLS / Gateway / Servlet Filter"] --> B["MessageDispatcherServlet"]
     B --> C["SOAP MessageFactory / XML parser"]
-    C --> D["EndpointMapping xác định endpoint"]
-    D --> E["Interceptor chain được áp dụng"]
+    C --> D["EndpointMapping resolves endpoint"]
+    D --> E["Interceptor chain is applied"]
     E --> F{"WS-Security verification / policy"}
-    F -->|"Fail"| G["SOAP Fault hoặc lỗi phù hợp"]
+    F -->|"Fail"| G["SOAP Fault or appropriate error"]
     F -->|"Pass"| H["@RequestPayload / JAXB argument resolution"]
-    H --> I["Authorization nghiệp vụ"]
-    I --> J{"Được phép?"}
-    J -->|"Không"| K["Access denied Fault"]
-    J -->|"Có"| L["Endpoint gọi application service"]
+    H --> I["Business authorization"]
+    I --> J{"Authorized?"}
+    J -->|"No"| K["Access denied Fault"]
+    J -->|"Yes"| L["Endpoint invokes application service"]
     L --> M["Response / outbound security"]
 ```
 
-**Ranh giới quan trọng:** Với các endpoint interceptor gắn vào chuỗi của endpoint mapping, **endpoint thường đã được chọn trước khi `handleRequest` chạy**. Điều đó dẫn tới hai kết luận:
+**Critical boundary:** For endpoint interceptors attached to an endpoint mapping's chain, **the endpoint has usually already been selected before `handleRequest` runs**. That leads to two conclusions:
 
-1. Interceptor **có thể từ chối request trước khi endpoint thực thi**, nhưng không thể giả định nó bảo vệ bước đã diễn ra trước đó như TLS handshake, HTTP parse, XML parser và một số quyết định mapping.
-2. Nếu **không tìm thấy endpoint**, nếu request bị lỗi trước dispatch hoặc nếu request đi qua dispatcher/transport khác, interceptor của endpoint **có thể không được gọi**.
+1. An interceptor **can reject a request before the endpoint executes**, but it cannot be assumed to protect earlier steps such as TLS handshake, HTTP parsing, XML parsing, and certain mapping decisions.
+2. If **no endpoint is found**, if the request fails before dispatch, or if the request goes through another dispatcher/transport, the endpoint's interceptor **may never be invoked**.
 
-Một `Wss4jSecurityInterceptor` chỉ chặn những request **thực sự đi qua interceptor chain chứa nó**. Định nghĩa bean trong application context không tự bảo đảm rằng mọi SOAP route, mọi servlet hay mọi transport đều được bảo vệ.
+A `Wss4jSecurityInterceptor` only intercepts requests that **actually traverse the interceptor chain containing it**. Defining a bean in the application context does not guarantee on its own that every SOAP route, every servlet, or every transport is protected.
 
-### Điểm dừng khác nhau
+### Different failure stopping points
 
-| Giai đoạn | Ví dụ lỗi | Cơ chế bắt lỗi chính |
+| Stage | Error example | Primary handling mechanism |
 | --- | --- | --- |
-| Trước TLS/HTTP | Client certificate không tin cậy | TLS endpoint/gateway, có thể không có SOAP Fault |
-| HTTP filter | Giới hạn kích thước, rate limit, authentication | Servlet filter/gateway, có thể trả HTTP error |
-| SOAP message factory | XML malformed, XXE/DTD bị chặn, sai SOAP version | Parser/message factory và quy tắc giao thức |
-| Endpoint mapping | Không khớp `@PayloadRoot`/`@SoapAction` | Mapping/dispatcher; không mặc định là WS-Security fault |
-| Security interceptor | Sai signature, timestamp, token | WS-Security Fault theo profile/cấu hình |
-| Authorization | Đúng chữ ký nhưng không có quyền tenant/order | Access-denied/business fault |
-| Endpoint + application | Business rule, database, downstream | Business fault hoặc server fault |
+| Before TLS/HTTP | Untrusted client certificate | TLS endpoint/gateway; there may be no SOAP Fault |
+| HTTP filter | Size limit, rate limit, authentication | Servlet filter/gateway; may return an HTTP error |
+| SOAP message factory | Malformed XML, blocked XXE/DTD, wrong SOAP version | Parser/message factory and protocol rules |
+| Endpoint mapping | No `@PayloadRoot`/`@SoapAction` match | Mapping/dispatcher; not a WS-Security fault by default |
+| Security interceptor | Invalid signature, timestamp, token | WS-Security Fault per profile/configuration |
+| Authorization | Valid signature but lacks tenant/order permission | Access-denied/business fault |
+| Endpoint + application | Business rule, database, downstream | Business fault or server fault |
 
-**Không dùng security interceptor để “vá” một parser trước đó**. Parser đầu tiên phải được harden, giới hạn byte/depth và external XML access độc lập.
+**Do not use a security interceptor to "patch" an earlier parser.** The initial parser must be hardened independently with byte/depth limits and disabled external XML access.
 
-## 3. Ba cơ chế định tuyến dễ bị nhầm
+## 3. Three routing mechanisms commonly confused
 
-Spring-WS hỗ trợ các phương án endpoint mapping theo thông tin của SOAP message. Tên lớp/annotation dưới đây là những API tiêu biểu; cấu hình thực tế và thứ tự mapping phải được xác nhận theo phiên bản đang dùng.
+Spring-WS supports endpoint mapping options based on information in the SOAP message. The class/annotation names below are representative APIs; actual configuration and mapping order must be verified against the version in use.
 
-| Cơ chế | Nguồn quyết định | Ví dụ | Điều kiện bảo mật còn thiếu |
+| Mechanism | Decision source | Example | Missing security condition |
 | --- | --- | --- | --- |
-| **PayloadRoot** | QName phần tử gốc SOAP Body | `@PayloadRoot(namespace=..., localPart=...)` | QName không xác thực người gửi |
-| **SOAPAction** | Giá trị SOAPAction theo SOAP binding | `@SoapAction("urn:...:CancelOrder")` | Header/action có thể do client tự khai |
-| **WS-Addressing** | `wsa:Action` trong SOAP Header | `@Action("urn:...:CancelOrder")` | WS-A Header không mặc định được ký |
-| **Custom EndpointMapping** | Logic tự định nghĩa, có thể theo tenant/path/header | Mapping bean ứng dụng | Policy phải ràng buộc chính xác đường đi |
-| **Transport/servlet route** | HTTP path, gateway route, JMS destination | `/soap/orders`, `/soap/admin` | Có thể bypass hoàn toàn một dispatcher/chain |
+| **PayloadRoot** | QName of SOAP Body root element | `@PayloadRoot(namespace=..., localPart=...)` | QName does not authenticate the sender |
+| **SOAPAction** | SOAPAction value per SOAP binding | `@SoapAction("urn:...:CancelOrder")` | Header/action can be self-asserted by the client |
+| **WS-Addressing** | `wsa:Action` in SOAP Header | `@Action("urn:...:CancelOrder")` | WS-A Header is not signed by default |
+| **Custom EndpointMapping** | Custom logic, possibly by tenant/path/header | Application mapping bean | Policy must bind strictly to the path |
+| **Transport/servlet route** | HTTP path, gateway route, JMS destination | `/soap/orders`, `/soap/admin` | Can bypass an entire dispatcher/chain |
 
-`@PayloadRoot`, `@SoapAction` và `@Action` **không phải annotation bảo mật**. Chúng là metadata để tìm endpoint. Một chuỗi mang tên `CancelOrder` hợp lệ về cú pháp không chứng minh token hợp lệ hay người gọi được phép hủy một order.
+`@PayloadRoot`, `@SoapAction`, and `@Action` **are not security annotations**. They are metadata for locating an endpoint. A syntactically valid string named `CancelOrder` does not prove a valid token or that the caller is authorized to cancel an order.
 
-### SOAPAction và WS-Addressing Action khác nhau
+### SOAPAction and WS-Addressing Action differ
 
-- SOAP 1.1 có HTTP `SOAPAction`; SOAP 1.2 dùng media type `application/soap+xml` và các cơ chế action của binding.
-- WS-Addressing dùng SOAP Header `wsa:Action` với namespace/profile riêng.
-- SOAP Body root QName nhận diện request payload theo XSD.
-- `WebServiceTemplate` có callback `SoapActionCallback` dành cho SOAPAction và `ActionCallback` dành cho WS-Addressing trong những phiên bản hỗ trợ.
+- SOAP 1.1 has the HTTP `SOAPAction` header; SOAP 1.2 uses the `application/soap+xml` media type and binding action mechanisms.
+- WS-Addressing uses the `wsa:Action` SOAP Header with its own namespace/profile.
+- The SOAP Body root QName identifies the request payload according to XSD.
+- `WebServiceTemplate` provides `SoapActionCallback` for SOAPAction and `ActionCallback` for WS-Addressing in supported versions.
 
-**Không giả định ba giá trị phải luôn có cùng cú pháp**, nhưng nếu **hợp đồng của operation yêu cầu chúng tương thích**, hãy kiểm tra nhất quán ở một bước validation/policy đáng tin. Không được coi việc endpoint đã được chọn bằng một giá trị là bằng chứng các giá trị khác đã được xác minh.
+**Do not assume the three values must always have identical syntax**, but if **the operation contract requires them to be compatible**, enforce consistency in a trusted validation/policy step. Never treat endpoint selection by one value as proof that the other values have been verified.
 
-## 4. Mẫu hợp đồng contract-first: operation cần ký SOAP Body
+## 4. Contract-first example: an operation requiring a signed SOAP Body
 
-Ví dụ namespace dịch vụ đơn hàng:
+Example orders service namespace:
 
 ```text
 https://example.com/orders/v1
 ```
 
-Một XSD rút gọn:
+An abbreviated XSD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -139,10 +139,10 @@ Một XSD rút gọn:
 </xs:schema>
 ```
 
-WSDL 1.1 có thể mô tả binding/action của operation, và WS-Policy/SecurityPolicy hoặc thỏa thuận tích hợp nêu yêu cầu **ký Body + Timestamp + certificate hợp lệ**. Fragment sau chỉ minh họa action trong SOAP 1.1:
+WSDL 1.1 can describe the operation's binding/action, and WS-Policy/SecurityPolicy or an integration agreement specifies **signing the Body + Timestamp + valid certificate**. The fragment below only illustrates the action in SOAP 1.1:
 
 ```xml
-<!-- Fragment trong một wsdl:binding có namespace đã khai báo -->
+<!-- Fragment inside a wsdl:binding with declared namespaces -->
 <wsdl:operation name="CancelOrder">
     <soap:operation
         soapAction="urn:example:orders:v1:CancelOrder"/>
@@ -151,9 +151,9 @@ WSDL 1.1 có thể mô tả binding/action của operation, và WS-Policy/Securi
 </wsdl:operation>
 ```
 
-**XSD chỉ ràng buộc hình dạng XML**, WSDL định nghĩa operation/binding, còn **WS-SecurityPolicy/runtime policy** phải quy định và thực thi những phần được ký/kiểm tra. Chỉ vì `CancelOrderRequest` đúng XSD không có nghĩa sender đã ký hoặc có quyền.
+**XSD only constrains XML shape**, WSDL defines operations/bindings, while **WS-SecurityPolicy/runtime policy** must specify and enforce which parts are signed/verified. Just because `CancelOrderRequest` conforms to the XSD does not mean the sender signed it or is authorized.
 
-### Minh họa SOAP request chưa có chữ ký
+### Illustration of an unsigned SOAP request
 
 ```xml
 <soap:Envelope
@@ -168,26 +168,26 @@ WSDL 1.1 có thể mô tả binding/action của operation, và WS-Policy/Securi
 </soap:Envelope>
 ```
 
-Request trên **well-formed và có thể đúng XSD**, nhưng phải bị từ chối nếu operation yêu cầu WS-Security signature. Không dùng việc đã route thành công để bỏ qua kiểm tra chữ ký.
+The request above is **well-formed and may be XSD-valid**, but it must be rejected if the operation requires a WS-Security signature. Do not use successful routing as a reason to skip signature verification.
 
-## 5. Mô hình an toàn: Route × Policy × Business effect
+## 5. Security model: Route × Policy × Business effect
 
-Nên xây bảng kiểm kê dưới dạng:
+You should build an inventory table in the following form:
 
-| Route hiệu lực | Mapping đưa đến đâu? | Policy tối thiểu | Business effect |
+| Effective route | Where does the mapping lead? | Minimum policy | Business effect |
 | --- | --- | --- | --- |
-| `/soap/orders` + QName `CancelOrderRequest` | `OrdersEndpoint.cancel` | Signature + Timestamp + authorization | Hủy đơn, có thể hoàn tiền |
-| `/soap/orders` + SOAPAction CancelOrder | Endpoint tương ứng, nếu có | **Cùng policy** | Hủy đơn |
-| `/soap/orders` + WS-A Action CancelOrder | Endpoint tương ứng, nếu có | **Cùng policy** | Hủy đơn |
-| `/soap/orders` + QName `GetOrderRequest` | `OrdersEndpoint.get` | Authentication/authorization theo contract | Đọc dữ liệu |
-| `/soap/admin` + operation cấp quyền cao | Administrative endpoint | Strong identity + signed parts + admin authorization | Thay đổi dữ liệu nhạy cảm |
-| `/soap/public` + Health/ping được thiết kế công khai | Public diagnostics endpoint riêng | Giới hạn public policy rõ, không tiết lộ bí mật | Không gây side effect |
+| `/soap/orders` + QName `CancelOrderRequest` | `OrdersEndpoint.cancel` | Signature + Timestamp + authorization | Cancel order, possibly refund |
+| `/soap/orders` + SOAPAction CancelOrder | Corresponding endpoint, if any | **Same policy** | Cancel order |
+| `/soap/orders` + WS-A Action CancelOrder | Corresponding endpoint, if any | **Same policy** | Cancel order |
+| `/soap/orders` + QName `GetOrderRequest` | `OrdersEndpoint.get` | Authentication/authorization per contract | Read data |
+| `/soap/admin` + privileged operation | Administrative endpoint | Strong identity + signed parts + admin authorization | Modify sensitive data |
+| `/soap/public` + publicly designed Health/ping | Dedicated public diagnostics endpoint | Clear public policy limits, no secret disclosure | No side effects |
 
-**Một operation không nên nhận policy yếu hơn chỉ vì route chọn nó thay đổi.** Nếu business effect là “CancelOrder”, việc đổi `SOAPAction` hoặc namespace alias không được biến nghiệp vụ đó thành anonymous operation.
+**An operation should not receive a weaker policy simply because the route selecting it changes.** If the business effect is "CancelOrder", changing `SOAPAction` or a namespace alias must not turn that business action into an anonymous operation.
 
-### Bất biến bảo mật cần diễn đạt như một công thức
+### Expressing the security invariant as a formula
 
-Gọi `R` là tập routes có thể đưa request vào operation `O`, `P(r)` là các kiểm tra bảo mật thực tế trên route `r` và `Required(O)` là chính sách cần có cho operation đó:
+Let `R` be the set of routes that can dispatch a request into operation `O`, `P(r)` be the actual security checks enforced on route `r`, and `Required(O)` be the required policy for that operation:
 
 ```text
 For every route r that can invoke operation O:
@@ -196,13 +196,13 @@ For every route r that can invoke operation O:
     AND the application consumes the verified payload
 ```
 
-Chỉ kiểm tra `P(route chính)` là chưa đủ. Test phải duyệt cả `R`, bao gồm mapping tùy chỉnh, alias, đường servlet phụ và route gateway sau các thay đổi deploy.
+Testing only `P(primary route)` is insufficient. Tests must cover all of `R`, including custom mappings, aliases, secondary servlet paths, and gateway routes after deployment changes.
 
-## 6. `WsConfigurer#addInterceptors`: một điểm đăng ký thông dụng
+## 6. `WsConfigurer#addInterceptors`: a common registration point
 
-Với cấu hình annotation-based của Spring-WS, `@EnableWs` và `WsConfigurer` cho phép đăng ký `EndpointInterceptor` vào infrastructure do cấu hình Spring-WS quản lý.
+With annotation-based Spring-WS configuration, `@EnableWs` and `WsConfigurer` allow registering `EndpointInterceptor` instances into the infrastructure managed by Spring-WS configuration.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -230,19 +230,19 @@ public class SoapInterceptorConfiguration implements WsConfigurer {
 }
 ```
 
-Điều này thiết lập một **điểm cấu hình tập trung**. Nhưng **đừng suy ra chỉ từ đoạn code** rằng:
+This establishes a **centralized configuration point**. However, **do not infer from this snippet alone** that:
 
-- Mọi `MessageDispatcherServlet` trong hệ đều dùng cùng application context.
-- Một `EndpointMapping` tự định nghĩa, khác cấu hình mặc định, chắc chắn kế thừa interceptor chain.
-- Một HTTP controller hoặc JMS listener không thuộc dispatcher vẫn được bảo vệ.
-- Message lỗi trước khi mapping cũng chạy interceptor.
-- Interceptor dùng chính sách ký đúng cho **mọi operation** có mức bảo mật khác nhau.
+- Every `MessageDispatcherServlet` in the system uses the same application context.
+- A custom `EndpointMapping` that differs from the default configuration automatically inherits the interceptor chain.
+- An HTTP controller or JMS listener outside the dispatcher is still protected.
+- Messages failing before mapping also run the interceptor.
+- The interceptor enforces the right signing policy for **all operations** with varying security levels.
 
-**Phải kiểm tra cấu hình hiệu lực và kiểm thử runtime**. Nếu có nhiều dispatcher, mapping, version SOAP hoặc transport, hãy audit từng đường. Đây là điểm cốt yếu của “phạm vi interceptor nhất quán với định tuyến”.
+**You must inspect the effective configuration and run runtime tests.** If there are multiple dispatchers, mappings, SOAP versions, or transports, audit every path. That is the essence of "interceptor scope aligned with routing."
 
-## 7. Cấu hình `Wss4jSecurityInterceptor` phía server
+## 7. Server-side `Wss4jSecurityInterceptor` configuration
 
-Ở những phiên bản Spring-WS có integration Apache WSS4J package `wss4j2`, một cấu hình inbound điển hình có thể khai báo yêu cầu Timestamp và Signature:
+In Spring-WS versions providing the Apache WSS4J `wss4j2` integration package, a typical inbound configuration might declare Timestamp and Signature requirements:
 
 ```java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -269,11 +269,11 @@ public class OrdersSecurityBeans {
 }
 ```
 
-`trustedPartnerVerificationCrypto` phải được cấu hình từ trust material đã duyệt; code mẫu không tạo truststore hay thiết lập mọi signed-parts/algorithm assertions. **`setValidationActions` chưa phải bằng chứng đầy đủ rằng SOAP Body, Timestamp và headers yêu cầu đều được ký bởi một đối tác được phép.** Cần enforcement của signed-parts/algorithm/token policy ở cấu hình phiên bản thực tế và test node-level.
+`trustedPartnerVerificationCrypto` must be configured from approved trust material; the sample snippet does not construct a truststore or set all signed-parts/algorithm assertions. **`setValidationActions` is not by itself sufficient proof that the SOAP Body, Timestamp, and required headers are all signed by an authorized partner.** You need signed-parts/algorithm/token policy enforcement in your actual version's configuration and node-level tests.
 
-**Đặc biệt:** Interceptor xác minh chữ ký không thay cho **authorization**. Một certificate đúng có thể thuộc partner A nhưng request lại muốn hủy đơn của partner B.
+**Specifically:** An interceptor that verifies signatures does not replace **authorization**. A valid certificate may belong to partner A while the request attempts to cancel partner B's order.
 
-### Lỗi khi chỉ đăng ký bean
+### Pitfall of merely registering a bean
 
 ```java
 @Bean
@@ -282,46 +282,46 @@ public Wss4jSecurityInterceptor security() {
 }
 ```
 
-Bean như trên còn thiếu validation policy và chưa chứng minh interceptor nằm trong chain được thực thi. Nếu endpoint vẫn trả success khi request thiếu `wsse:Security`, cần kiểm tra **cả hai khả năng**: bean không chạy, hoặc policy/cấu hình không yêu cầu những thành phần bắt buộc.
+A bean like the one above lacks a validation policy and does not prove the interceptor is in the executed chain. If the endpoint still returns success when a request omits `wsse:Security`, check **both possibilities**: the bean is not running, or the policy/configuration does not require the mandatory elements.
 
-## 8. EndpointMapping tự viết: xem interceptor chain là một phần của contract
+## 8. Custom EndpointMapping: treat the interceptor chain as part of the contract
 
-Khi dùng custom `EndpointMapping`, có thể tạo đường định tuyến ưu tiên cao hoặc xử lý một phần thông điệp theo cách không được default mappings bao phủ. Nếu mapping đó có interceptor chain riêng, không được bỏ qua security interceptor.
+When using a custom `EndpointMapping`, you may create a high-priority routing path or handle part of a message in a way not covered by default mappings. If that mapping has its own interceptor chain, the security interceptor must not be omitted.
 
-Checklist khi thêm mapping:
+Checklist when adding a mapping:
 
-1. **Mapping nào được gọi trước?** Kiểm tra `Ordered`/`order` và cạnh tranh giữa các mapping.
-2. **Mapping chọn endpoint dựa vào gì?** Payload QName, action, Header, transport URI, tenant, message source?
-3. **Route được bảo vệ bằng interceptor chain nào?** Dùng introspection/test của mapping đang chạy, không chỉ kiểm tra bean tồn tại.
-4. **Có đường fallback?** Chẳng hạn mapping chưa có signature vẫn chọn endpoint default.
-5. **Endpoint cuối gọi service gì?** Hai endpoint khác nhau có thể dùng **cùng** application service thay đổi dữ liệu.
-6. **Interceptor có bị giới hạn bằng path/header/endpoint matcher không?** Điều kiện giới hạn có thể bỏ sót alias hoặc endpoint mới.
-7. **Mapping mới nằm trong application context nào?** Tránh servlet khác lách security chain.
-8. **Request lỗi trước mapping** bị chặn ở lớp parser/gateway/filter nào?
+1. **Which mapping is called first?** Check `Ordered`/`order` and competition among mappings.
+2. **What does the mapping use to select an endpoint?** Payload QName, action, Header, transport URI, tenant, message source?
+3. **Which interceptor chain protects the route?** Verify using runtime introspection/testing of the active mapping, not just checking that a bean exists.
+4. **Is there a fallback path?** For example, an unsigned mapping still selecting a default endpoint.
+5. **Which service does the target endpoint call?** Two different endpoints might call the **same** state-mutating application service.
+6. **Is the interceptor restricted by a path/header/endpoint matcher?** Matcher conditions can omit aliases or new endpoints.
+7. **Which application context hosts the new mapping?** Avoid another servlet bypassing the security chain.
+8. **Which parser/gateway/filter layer blocks requests failing before mapping?**
 
-Không đưa một custom mapping “cực nhanh” vào production khi chưa xác minh **cùng bảo mật với đường chính**, đặc biệt với operation ghi dữ liệu hoặc trả dữ liệu nhạy cảm.
+Never ship a "quick" custom mapping to production before verifying **equivalent security to the primary path**, especially for operations that write data or return sensitive data.
 
-## 9. `EndpointInterceptor` chạy khi nào và dừng nghiệp vụ ra sao?
+## 9. When does `EndpointInterceptor` run and how does it stop business execution?
 
-Interface `EndpointInterceptor` thường có các callback:
+The `EndpointInterceptor` interface typically provides these callbacks:
 
-| Callback | Mục đích | Ý nghĩa trong security flow |
+| Callback | Purpose | Meaning in the security flow |
 | --- | --- | --- |
-| `handleRequest(context, endpoint)` | Trước khi endpoint xử lý | Có thể xác minh/đánh chặn request, return `false` khi từ chối |
-| `handleResponse(context, endpoint)` | Sau response thường | Không dùng thay verification inbound |
-| `handleFault(context, endpoint)` | Khi response là SOAP Fault | Quan sát/áp outbound policy khi phù hợp |
-| `afterCompletion(context, endpoint, ex)` | Sau chu trình xử lý tương ứng | Dọn context/tài nguyên theo contract callback |
+| `handleRequest(context, endpoint)` | Before endpoint processing | Can verify/intercept the request, returning `false` when rejecting |
+| `handleResponse(context, endpoint)` | After normal response | Do not use as a substitute for inbound verification |
+| `handleFault(context, endpoint)` | When the response is a SOAP Fault | Observe/apply outbound policy when appropriate |
+| `afterCompletion(context, endpoint, ex)` | After the corresponding processing lifecycle | Clean up context/resources per callback contract |
 
-**Security enforcement inbound nên xảy ra trước business effect**. Trong Spring-WS, một `handleRequest` trả `false` có thể dừng xử lý endpoint theo semantics interceptor chain. Tuy nhiên:
+**Inbound security enforcement should happen before any business effect.** In Spring-WS, returning `false` from `handleRequest` can halt endpoint execution according to interceptor chain semantics. However:
 
-- Trả `false` **không tự động tạo SOAP Fault chuẩn**; interceptor/handler phải tạo response/fault phù hợp.
-- Nếu security validation ném exception, phải kiểm tra resolver và fault policy thực sự áp dụng.
-- Nếu application có side effect trong interceptor đứng **trước** security interceptor, request xấu vẫn có thể gây tác dụng.
-- Callback sau response/fault không thể “hoàn tác” tác dụng nghiệp vụ đã commit khi inbound authorization bị bỏ qua.
+- Returning `false` **does not automatically generate a standard SOAP Fault**; the interceptor/handler must create an appropriate response/fault.
+- If security validation throws an exception, inspect the resolver and fault policy actually applied.
+- If the application has side effects in an interceptor ordered **before** the security interceptor, a bad request can still cause effects.
+- Response/fault callbacks cannot "undo" committed business effects when inbound authorization was skipped.
 
-### Thứ tự interceptor: bảo mật và validation
+### Interceptor ordering: security and validation
 
-Một pipeline ví dụ về mặt khái niệm:
+A conceptual pipeline example:
 
 ```mermaid
 flowchart TD
@@ -334,48 +334,48 @@ flowchart TD
     D --> E["JAXB endpoint / business service"]
 ```
 
-**Không phải một thứ tự duy nhất đúng cho mọi SOAP profile.** Nếu Body đã mã hóa, có thể phải giải mã trước schema validation; nếu có XML Signature cần xác minh node, không được để một transformer tùy ý sửa dữ liệu đã ký. Điều bất biến là: **không được thực thi nghiệp vụ trước khi các kiểm tra bắt buộc cho operation hoàn tất**.
+**No single order is right for every SOAP profile.** If the Body is encrypted, it may need to be decrypted before schema validation; if there is an XML Signature requiring node verification, no arbitrary transformer may modify signed data. The invariant is: **never execute business logic before all mandatory checks for the operation have completed**.
 
-## 10. `SmartEndpointInterceptor` và giới hạn theo endpoint
+## 10. `SmartEndpointInterceptor` and endpoint-scoped filtering
 
-Spring-WS có abstraction `SmartEndpointInterceptor` cho phép quyết định interceptor có áp cho một endpoint/message cụ thể hay không, qua logic `shouldIntercept(...)` trong những cấu hình hỗ trợ.
+Spring-WS provides the `SmartEndpointInterceptor` abstraction to decide whether an interceptor applies to a specific endpoint/message via `shouldIntercept(...)` logic in supported configurations.
 
-Giới hạn theo endpoint có thể hữu ích, nhưng **một predicate sai tạo bypass**:
+Scoping by endpoint can be useful, but **a flawed predicate creates a bypass**:
 
 ```text
 shouldIntercept(request, endpoint) = false
-    nếu endpoint thuộc package *.public.*
+    if endpoint is in package *.public.*
 ```
 
-Nếu team sau đó chuyển một operation nhạy cảm vào package `public`, hoặc endpoint được proxy/wrap khiến so class không đúng, route sẽ không còn bị kiểm tra.
+If a team later moves a sensitive operation into a `public` package, or the endpoint gets proxied/wrapped causing the class comparison to fail, the route will no longer be checked.
 
-Một cách an toàn hơn là:
+A safer approach is to:
 
-- Dùng **default-deny** cho mọi endpoint trên dispatcher nhạy cảm.
-- Chỉ exempt những operation **được đánh giá công khai rõ ràng** và không có tác dụng riêng tư.
-- Kiểm tra allowlist miễn trừ theo **định danh operation ổn định**, không theo substring/header do client tự gửi.
-- Phân loại operation bằng metadata do server quản lý; không cho request tự chọn profile bằng `SecurityLevel=NONE`.
-- Test từ mỗi mapping và mỗi đường servlet để chắc chắn exemption không mở rộng ngoài dự kiến.
+- Use **default-deny** for every endpoint on a sensitive dispatcher.
+- Exempt only operations **explicitly reviewed as public** with no private effects.
+- Check the exemption allowlist by **stable operation identifier**, not by client-supplied substrings/headers.
+- Classify operations using server-managed metadata; never let a request choose its profile via `SecurityLevel=NONE`.
+- Test from every mapping and every servlet path to verify exemptions do not expand unexpectedly.
 
-**Chú ý đặc biệt:** `shouldIntercept` được đánh giá trong ngữ cảnh endpoint đã được mapping chọn. Nếu endpoint mapping chọn sai vì header/action do client tự khai, predicate dựa trên endpoint phải được thiết kế cẩn trọng; **không lấy lựa chọn route làm bằng chứng authorization**.
+**Pay special attention:** `shouldIntercept` is evaluated with the endpoint already chosen by mapping. If endpoint mapping chose wrongly due to a client-asserted header/action, endpoint-based predicates must be designed carefully; **never treat route selection as proof of authorization**.
 
-## 11. Tách hai loại policy: xác minh danh tính và authorization
+## 11. Separating two policy types: identity verification and authorization
 
-Một deployment có thể định nghĩa các loại operation:
+A deployment may define these operation categories:
 
-| Nhóm operation | Authentication/integrity | Authorization |
+| Operation group | Authentication/integrity | Authorization |
 | --- | --- | --- |
-| `GetOrder` | Xác minh token/chữ ký theo profile | Caller được đọc đúng order/tenant |
-| `CancelOrder` | Chữ ký và Timestamp bắt buộc | Caller được hủy order đang thuộc quyền |
-| `SubmitPayment` | Chữ ký/mã hóa các phần nhạy cảm theo contract | Caller được dùng payment account/merchant cụ thể |
-| `HealthProbe` công khai | Có thể không yêu cầu WS-Security nếu được thiết kế riêng | Không được trả dữ liệu nhạy cảm |
-| Administrative operation | Chính sách mạnh được công bố | Quyền admin cụ thể, tách role không do client tự khai |
+| `GetOrder` | Verify token/signature per profile | Caller is authorized to read that specific order/tenant |
+| `CancelOrder` | Mandatory signature and Timestamp | Caller is authorized to cancel that owned order |
+| `SubmitPayment` | Sign/encrypt sensitive parts per contract | Caller is authorized to use that payment account/merchant |
+| Public `HealthProbe` | May not require WS-Security if separately designed | Must not return sensitive data |
+| Administrative operation | Published strong policy | Specific admin privilege, not self-asserted roles |
 
-**Một signature hợp lệ không tự cho quyền**. Signed Body chứng minh nội dung được ký bởi một key theo trust policy; application vẫn phải đối chiếu verified principal với operation, tenant và resource.
+**A valid signature does not grant permission by itself.** A signed Body proves the content was signed by a key under the trust policy; the application must still check the verified principal against the operation, tenant, and resource.
 
-### Vì sao security profile không được chọn bởi request?
+### Why must security profiles not be selected by the request?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 if SOAP Header SecurityLevel == "PUBLIC":
@@ -384,13 +384,13 @@ else:
     require signature
 ```
 
-Header đó do attacker có thể tạo và thường chưa được ký khi ta quyết định có cần verify hay không. Đây là **cơ chế downgrade do request điều khiển**.
+An attacker can craft that header, and it is typically unsigned at the moment you decide whether verification is needed. This is a **request-driven downgrade mechanism**.
 
-Thay vào đó, định nghĩa profile **server-side** theo path/operation/contract và chứng minh mọi đường đến operation đều enforce profile đó. Nếu có operation public, nó phải **độc lập và bị giới hạn** để không gọi business effect nhạy cảm.
+Instead, define profiles **server-side** by path/operation/contract and prove every route to the operation enforces that profile. If a public operation exists, it must be **isolated and constrained** so it cannot invoke sensitive business effects.
 
-## 12. Cặp annotation không có nghĩa là yêu cầu AND
+## 12. Multiple annotations do not mean an AND requirement
 
-Một endpoint method có thể được mô tả bằng các metadata như:
+An endpoint method might be annotated with metadata such as:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "CancelOrderRequest")
@@ -402,20 +402,20 @@ public CancelOrderResponse cancel(
 }
 ```
 
-Đoạn code là fragment: `NS`, JAXB classes và `application` là dependencies ứng dụng phải định nghĩa; imports annotation của Spring-WS cũng chưa hiển thị.
+This snippet is a fragment: `NS`, JAXB classes, and `application` are application-defined dependencies; Spring-WS annotation imports are also omitted.
 
-**Không được suy rằng framework bắt buộc đồng thời PayloadRoot và SOAPAction cùng khớp chỉ vì method có cả hai annotation.** Các `EndpointMapping` khác nhau có thể lựa chọn method theo từng tiêu chí và thứ tự ưu tiên. Khi hợp đồng yêu cầu consistency:
+**Never infer that the framework requires both PayloadRoot and SOAPAction to match simultaneously just because a method carries both annotations.** Different `EndpointMapping` beans may select the method by individual criteria and priority order. When the contract requires consistency:
 
-1. Mapping có thể dùng một tiêu chí để tìm endpoint.
-2. Một **consistency validator** chạy trước nghiệp vụ so sánh payload QName, SOAPAction và WS-Addressing Action theo hợp đồng.
-3. WS-Security xác minh **những dữ liệu cần bảo vệ đã thực sự được ký**; nếu action header là đầu vào quyết định quyền, cần chính sách bảo vệ thích hợp.
-4. Authorization xác minh principal được quyền thực hiện **business operation đã xác định**.
+1. A mapping may use one criterion to locate the endpoint.
+2. A **consistency validator** running before business logic compares the payload QName, SOAPAction, and WS-Addressing Action against the contract.
+3. WS-Security verifies that **the data needing protection was actually signed**; if an action header is an input to authorization decisions, apply an appropriate protection policy.
+4. Authorization verifies that the principal is permitted to perform **the resolved business operation**.
 
-Lặp lại hai annotation không thay cho bất kỳ bước nào ở trên.
+Putting two annotations on a method does not replace any of the steps above.
 
-## 13. Không lấy action hoặc header làm bằng chứng identity
+## 13. Do not treat action or headers as proof of identity
 
-Một request SOAP 1.1:
+A SOAP 1.1 request:
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -424,9 +424,9 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1:CancelOrder"
 ```
 
-Nếu một layer dùng SOAPAction để chọn `CancelOrder`, điều đó chỉ cho biết **client đã khai giá trị action**. Không chứng minh nó được ký hoặc caller có quyền với order 42.
+If a layer uses SOAPAction to select `CancelOrder`, that only tells you **the client claimed that action value**. It does not prove it was signed or that the caller has permission on order 42.
 
-Tương tự, WS-Addressing Header:
+Similarly, a WS-Addressing Header:
 
 ```xml
 <wsa:Action
@@ -435,61 +435,62 @@ Tương tự, WS-Addressing Header:
 </wsa:Action>
 ```
 
-không thể được coi là chứng cứ xác thực. Nếu profile yêu cầu `wsa:Action` nằm trong **signed parts**, phải xác minh reference của XML Signature trên đúng Header đó, đồng thời kiểm tra consistency với operation.
+cannot be treated as authentication evidence. If the profile requires `wsa:Action` to be in **signed parts**, you must verify the XML Signature reference covers that exact Header, along with checking consistency with the operation.
 
-**HTTP SOAPAction thường không phải phần tử XML trong SOAP Envelope**, nên chữ ký XML trên SOAP Body **không tự bảo vệ HTTP header SOAPAction**. Việc so action với Body đã được xác minh và kiểm tra phiên bản/binding cần làm rõ trong policy.
+**HTTP SOAPAction is typically not an XML element inside the SOAP Envelope**, so an XML Signature on the SOAP Body **does not protect the HTTP SOAPAction header**. Comparing the action against the verified Body and checking version/binding must be stated explicitly in policy.
 
-## 14. Kết quả xác minh phải gắn với **node được sử dụng**
+## 14. Verification results must bind to the **node actually consumed**
 
-Một rủi ro đáng chú ý là **XML Signature Wrapping**:
+A notable risk is **XML Signature Wrapping**:
 
-- SOAP Body A có `wsu:Id="body-1"` và được ký đúng.
-- Attacker thêm/chèn một vùng XML B cùng local name hoặc cấu trúc mà code endpoint đọc.
-- Security processor xác minh A, nhưng endpoint đọc B.
+- SOAP Body A has `wsu:Id="body-1"` and is properly signed.
+- An attacker adds/injects an XML region B with the same local name or structure that the endpoint code reads.
+- The security processor verifies A, but the endpoint reads B.
 
-Dù interceptor được đăng ký đúng ở mọi mapping, ứng dụng vẫn **không an toàn** nếu “signature verified” bị áp sai cho node không được ký.
+Even if the interceptor is properly registered on every mapping, the application remains **insecure** if "signature verified" is wrongly applied to an unsigned node.
 
-Các yêu cầu tối thiểu:
+Minimum requirements:
 
-1. Xác minh đúng XML Signature reference URI, ID, transforms và trust/algorithm policy.
-2. Kiểm tra **Body/Header bắt buộc** thực sự nằm trong signed parts.
-3. Từ chối duplicate ID, cấu trúc SOAP mơ hồ và các biến thể trái policy.
-4. Đảm bảo node được endpoint/JAXB sử dụng là node mà security processor đã xác minh.
-5. Không biến XML thành string, log/transform rồi parse lại theo cách làm mất tương quan node/ID mà vẫn giữ cờ “verified”.
-6. Kiểm thử namespace giả, multiple Body-like nodes, Header trùng, reference tới node khác operation Body.
+1. Properly verify XML Signature reference URIs, IDs, transforms, and trust/algorithm policies.
+2. Verify that **mandatory Body/Headers** are actually in signed parts.
+3. Reject duplicate IDs, ambiguous SOAP structures, and policy-violating variants.
+4. Ensure the node consumed by the endpoint/JAXB is the node verified by the security processor.
+5. Do not serialize XML to a string, log/transform, and re-parse in a way that loses node/ID correlation while keeping a "verified" flag.
+6. Test forged namespaces, multiple Body-like nodes, duplicate Headers, and references pointing to a node other than the operation Body.
 
-**Interceptor có chạy không?** và **đã verify đúng dữ liệu không?** là hai câu hỏi riêng phải được chứng minh bằng test.
-## 15. Một entrypoint chưa bảo vệ có thể nằm **ngoài** SOAP dispatcher
+**Did the interceptor run?** and **was the right data verified?** are two separate questions that must both be proven by tests.
 
-Đường đến cùng application service có thể không chỉ gồm các Spring-WS endpoint:
+## 15. An unprotected entrypoint can exist **outside** the SOAP dispatcher
+
+Paths to the same application service may include more than Spring-WS endpoints:
 
 ```mermaid
 flowchart LR
-    A["Đối tác gửi request"] --> B{"Gateway route"}
+    A["Partner sends request"] --> B{"Gateway route"}
     B --> C["/soap/orders → MessageDispatcherServlet"]
     B --> D["/legacy/orders → DispatcherServlet/Controller"]
     B --> E["JMS receiver"]
     C --> F["WS-Security interceptor"]
     F --> G["Application service: cancel order"]
-    D -. "Có policy tương đương?" .-> G
-    E -. "Có policy tương đương?" .-> G
+    D -. "Equivalent policy?" .-> G
+    E -. "Equivalent policy?" .-> G
 ```
 
-Một interceptor của Spring-WS **không tự áp dụng** cho REST controller, gRPC endpoint, scheduled job, JMS listener hoặc một SOAP servlet khác không cùng mapping. Nếu các kênh đó có thể kích hoạt **cùng tác dụng nghiệp vụ**, phải có kiểm soát tương đương theo **trust boundary của mỗi kênh**.
+A Spring-WS interceptor **does not automatically apply** to a REST controller, gRPC endpoint, scheduled job, JMS listener, or another SOAP servlet with a different mapping. If those channels can trigger **the same business effect**, equivalent controls must exist according to **each channel's trust boundary**.
 
-Ví dụ:
+Examples:
 
-- Legacy SOAP adapter có thể dùng message parser/security riêng.
-- Gateway route cũ vẫn trỏ tới servlet khác sau khi chuyển dịch vụ.
-- Một JMS listener nội bộ có quyền thực thi `CancelOrder` nhưng broker ACL quá rộng.
-- Internal controller dùng `X-User` từ HTTP Header thay vì verified principal.
-- Health/status endpoint vô tình gọi lại hàm nghiệp vụ qua shortcut.
+- A legacy SOAP adapter may use a separate message parser/security layer.
+- An old gateway route still points to a different servlet after a service migration.
+- An internal JMS listener has permission to execute `CancelOrder`, but broker ACLs are overly broad.
+- An internal controller trusts `X-User` from an HTTP Header instead of a verified principal.
+- A health/status endpoint accidentally invokes a business method via a shortcut.
 
-**Không nhất thiết gắn WSS4J vào mọi entrypoint phi SOAP.** Điều bắt buộc là mọi đường đến business effect đều **xác thực, ủy quyền và bảo vệ dữ liệu tương đương với chính sách của route đó**. WS-Security có ý nghĩa trên SOAP message; entrypoint khác có thể dùng mTLS/OAuth2/JMS ACL, nhưng không được mặc định đường “nội bộ” là đáng tin.
+**You do not necessarily attach WSS4J to every non-SOAP entrypoint.** What is mandatory is that every path to a business effect performs **authentication, authorization, and data protection equivalent to that route's policy**. WS-Security makes sense on SOAP messages; other entrypoints may use mTLS/OAuth2/JMS ACLs, provided an "internal" path is never implicitly trusted.
 
-## 16. Nhiều `MessageDispatcherServlet` và nhiều application context
+## 16. Multiple `MessageDispatcherServlet` instances and multiple application contexts
 
-Một ứng dụng có thể có các servlet mappings:
+An application may have servlet mappings such as:
 
 ```text
 /soap/orders/*    → MessageDispatcherServlet A
@@ -497,27 +498,27 @@ Một ứng dụng có thể có các servlet mappings:
 /legacy/soap/*    → MessageDispatcherServlet C
 ```
 
-Nếu A dùng Spring-WS config có `WsConfigurer#addInterceptors`, còn C tải một context khác hoặc dùng `EndpointMapping` tùy chỉnh, C không chắc đã được bảo vệ. Tương tự, servlet B có thể dùng SOAP version/message factory khác.
+If A uses Spring-WS config with `WsConfigurer#addInterceptors`, while C loads a different context or uses a custom `EndpointMapping`, C is not guaranteed to be protected. Likewise, servlet B might use a different SOAP version/message factory.
 
-Cần kiểm tra:
+You should check:
 
-1. **Đường HTTP thực tế** sau proxy rewrite, context-path và servlet mapping.
-2. Bean `MessageDispatcherServlet` nào xử lý request.
-3. Application context nào chứa `EndpointMapping` và interceptor.
-4. Mapping nào thắng khi có nhiều mapping tương thích.
-5. Operation/endpoint nào được chọn và chain thực sự nào chạy.
-6. Transport khác (ví dụ JMS) có đi qua dispatcher này hay không.
-7. Policy của response/fault có được áp dụng cho mọi path hay không.
+1. **The actual HTTP path** after proxy rewrites, context-path, and servlet mapping.
+2. Which `MessageDispatcherServlet` bean processes the request.
+3. Which application context contains the `EndpointMapping` and interceptors.
+4. Which mapping wins when multiple mappings match.
+5. Which operation/endpoint is selected and which chain actually runs.
+6. Whether other transports (e.g., JMS) go through this dispatcher.
+7. Whether response/fault policy is enforced across every path.
 
-**Đừng suy từ số bean `Wss4jSecurityInterceptor` là số entrypoint đã được bảo vệ.** Thay vào đó, phải có bằng chứng runtime cho **tất cả đường vào khả dĩ**.
+**Do not infer the number of protected entrypoints from the count of `Wss4jSecurityInterceptor` beans.** Instead, obtain runtime evidence for **all possible entry paths**.
 
-### Đường nội bộ cũng là boundary
+### Internal paths are also boundaries
 
-Một request từ cluster nội bộ không tự động an toàn chỉ vì không ra Internet. Network policy, mTLS, service identity, gateway header propagation và authorization phải được xác định. Kẻ xâm nhập một service bên trong hoặc cấu hình sai proxy có thể dùng đường nội bộ yếu hơn để gọi nghiệp vụ bảo vệ.
+A request from an internal cluster is not automatically safe just because it stays off the Internet. Network policy, mTLS, service identity, gateway header propagation, and authorization must be defined. Compromising one internal service or misconfiguring a proxy can exploit a weaker internal path to invoke protected business logic.
 
-## 17. Nhiều SOAP version và namespace: không cho phép downgrade
+## 17. Multiple SOAP versions and namespaces: disallow downgrades
 
-Một hệ có thể hỗ trợ SOAP 1.1 và SOAP 1.2 hoặc nhiều version business contract:
+A system may support SOAP 1.1 and SOAP 1.2 or multiple business contract versions:
 
 ```text
 SOAP 1.1 + orders/v1 + SOAPAction
@@ -525,36 +526,36 @@ SOAP 1.2 + orders/v2 + action parameter / WS-A Action
 Legacy partner + orders/v0 + custom mapping
 ```
 
-Từng tổ hợp có thể cần **profile WS-Security khác nhau**. Điều nguy hiểm là “v2 yêu cầu chữ ký, nhưng v1 còn route không ký mà cùng xử lý CancelOrder với quyền rộng”.
+Each combination may require a **different WS-Security profile**. The danger is "v2 requires signatures, yet v1 still has an unsigned route handling CancelOrder with broad permissions."
 
-| Trường hợp | Rủi ro | Phòng ngừa |
+| Scenario | Risk | Prevention |
 | --- | --- | --- |
-| SOAP 1.1 route và SOAP 1.2 route cùng nghiệp vụ | Một version vô tình không áp policy | Test cả version và message factory |
-| QName `CancelOrderRequest` ở `orders/v1`, `orders/v2` | Version cũ có rule yếu hơn | Contract/version migration có chính sách rõ |
-| Legacy SOAPAction còn được chấp nhận | Bypass qua endpoint mapping ưu tiên cao | Audit route alias và chính sách theo business operation |
-| WS-A Action namespace/phiên bản cũ | Mapping đi tới handler không mong muốn | Profile version pinning/validation |
-| Client gửi Body v2 với Action v1 | “Chắp vá” metadata để chọn route yếu hơn | Kiểm tra consistency theo binding đã công bố |
-| Fallback mapping khi không tìm thấy route | Request lạ tới handler mặc định | Fail closed, không dispatch tới nghiệp vụ nhạy cảm |
+| SOAP 1.1 route and SOAP 1.2 route for same business logic | One version accidentally omits the policy | Test both versions and message factories |
+| `CancelOrderRequest` QName in `orders/v1`, `orders/v2` | Older version has weaker rules | Contract/version migration with explicit policy |
+| Legacy SOAPAction still accepted | Bypass via high-priority endpoint mapping | Audit route aliases and policies per business operation |
+| Older WS-A Action namespace/version | Mapping routes to an unintended handler | Profile version pinning/validation |
+| Client sends v2 Body with v1 Action | "Mix-and-match" metadata to pick a weaker route | Check consistency per published binding |
+| Fallback mapping when no route matches | Strange requests reach a default handler | Fail closed, never dispatch to sensitive business logic |
 
-**Không tự xóa v1 chỉ vì không thích legacy**; nếu hợp đồng cần tương thích, hãy xác định chính sách tối thiểu phù hợp và thời gian sunset. Nhưng **không để compatibility trở thành con đường lách xác thực/ủy quyền**.
+**Do not delete v1 arbitrarily just because legacy is disliked**; if the contract requires compatibility, define an appropriate minimum policy and sunset schedule. Never **let compatibility become an authentication/authorization bypass**.
 
-## 18. WS-Security Signed Parts và định tuyến theo SOAPAction/WS-A
+## 18. WS-Security Signed Parts and routing via SOAPAction/WS-A
 
-Một chính sách ký SOAP Body thường cần thêm các trường liên quan định tuyến khi chúng có ý nghĩa an ninh:
+A SOAP Body signing policy often needs to include routing-related fields when they carry security significance:
 
-| Thông tin | Nằm ở đâu? | Nếu bị sửa có ảnh hưởng gì? |
+| Information | Where does it live? | Impact if tampered with? |
 | --- | --- | --- |
-| Payload QName | SOAP Body root | Có thể đổi operation được mapping chọn |
-| `wsa:Action` | SOAP Header | Có thể đổi routing/semantics của request |
-| `wsa:To` | SOAP Header | Có thể đổi đích logic, tenant/service |
-| `wsa:ReplyTo`/`FaultTo` | SOAP Header | Có thể đưa response/Fault tới đích ngoài ý muốn |
-| Tenant/resource hint | Header hoặc Body | Có thể đổi phạm vi dữ liệu mục tiêu |
-| HTTP SOAPAction | HTTP metadata | Có thể đổi mapping nếu server chỉ dựa vào header |
-| `wsu:Timestamp` | SOAP Security Header | Ảnh hưởng cửa sổ thời gian, replay policy |
+| Payload QName | SOAP Body root | Can alter the operation selected by mapping |
+| `wsa:Action` | SOAP Header | Can alter request routing/semantics |
+| `wsa:To` | SOAP Header | Can alter logical destination, tenant/service |
+| `wsa:ReplyTo`/`FaultTo` | SOAP Header | Can redirect response/Fault to an unintended target |
+| Tenant/resource hint | Header or Body | Can alter target data scope |
+| HTTP SOAPAction | HTTP metadata | Can alter mapping if the server relies only on headers |
+| `wsu:Timestamp` | SOAP Security Header | Affects time window and replay policy |
 
-**Khác biệt quan trọng:** HTTP `SOAPAction` không phải một XML element có thể được bảo vệ bằng XML Signature thông thường. Khi SOAPAction được dùng để định tuyến, phải có **consistency check** với thông tin trong SOAP Body/Header đã verify theo profile, hoặc policy khác bảo vệ tính toàn vẹn tương đương trong trust boundary.
+**Key distinction:** HTTP `SOAPAction` is not an XML element that can be protected by a standard XML Signature. When SOAPAction is used for routing, there must be a **consistency check** against verified information in the SOAP Body/Header per profile, or another policy protecting equivalent integrity within the trust boundary.
 
-Ví dụ một rule nghiệp vụ:
+Example business rule:
 
 ```text
 Effective operation = CancelOrder
@@ -565,28 +566,28 @@ AND signed parts include required Body and WS-A headers
 AND principal authorized to cancel referenced order
 ```
 
-Nếu chỉ một điều kiện sai, server cần từ chối theo loại lỗi thích hợp; **không fallback sang một operation có security policy nhẹ hơn**.
+If even one condition fails, the server must reject with the appropriate error type; **never fall back to an operation with a lighter security policy**.
 
-### Signature hợp lệ có đủ khi route được chọn trước khi verify?
+### Is a valid signature enough when the route is chosen before verification?
 
-Mapping dựa trên action/Body untrusted có thể chọn một candidate endpoint **trước** verification; đó là bình thường trong kiến trúc dispatcher. Nhưng khi operation cần security mạnh, candidate đó **không được thực thi** đến khi security processor và authorization đã xác nhận thông điệp phù hợp. Route được chọn chỉ là **ứng viên xử lý**, không phải phán quyết tin cậy.
+Mapping based on an untrusted action/Body may select a candidate endpoint **before** verification; that is normal in dispatcher architectures. However, when an operation requires strong security, that candidate **must not execute** until the security processor and authorization have validated the message. The selected route is only a **processing candidate**, not a trust verdict.
 
-## 19. Multi-tenant routing và rủi ro “confused deputy”
+## 19. Multi-tenant routing and the "confused deputy" risk
 
-Giả sử backend có service credential cho tất cả tenants; client chỉ có quyền tenant A. Nếu server dùng SOAP Header `TenantId=B` để chọn database/schema hoặc endpoint mapping trước khi xác thực, nó có thể trở thành **confused deputy**.
+Suppose the backend holds service credentials for all tenants; the client only has access to tenant A. If the server uses a SOAP Header `TenantId=B` to pick a database/schema or endpoint mapping before authentication, it can become a **confused deputy**.
 
-Mẫu sai:
+Wrong pattern:
 
 ```java
-// Anti-pattern: header do client tự khai trở thành quyền truy cập.
+// Anti-pattern: client-asserted header becomes access scope.
 String tenant = soapHeader.readText("TenantId");
 ordersApplication.cancelOrder(tenant, request.getOrderId());
 ```
 
-Mẫu xử lý an toàn hơn ở mức ý tưởng:
+Safer conceptual pattern:
 
 ```java
-// Types bên dưới là abstraction ứng dụng cần tự định nghĩa.
+// Types below are abstractions the application must define.
 VerifiedActor actor = securityContext.requireVerifiedActor();
 RequestedTenant tenant = requestContext.requestedTenant();
 AuthorizedScope scope =
@@ -596,83 +597,83 @@ ordersApplication.cancelOrder(
         scope.tenantId(), request.getOrderId());
 ```
 
-Bốn điều phải tách:
+Four concerns must be separated:
 
-1. **Routing hint** có thể được lấy từ header/request để tìm một nhóm endpoint.
-2. **Verified identity** đến từ token/chữ ký/mTLS policy đã xác thực.
-3. **Authorization** đối chiếu identity với operation/tenant/resource.
-4. **Business effect** sử dụng phạm vi đã được phép, không dùng lại header untrusted.
+1. A **routing hint** may be read from a header/request to locate an endpoint group.
+2. **Verified identity** comes from an authenticated token/signature/mTLS policy.
+3. **Authorization** checks the identity against operation/tenant/resource.
+4. **Business effect** uses the authorized scope, never reusing the untrusted header directly.
 
-Nếu tenant header là **nguồn quyết định route bảo mật**, profile có thể yêu cầu nó nằm trong signed parts; dù đã ký, tenant vẫn phải được ủy quyền. **Signed claim không tự trở thành authorized claim**.
+If a tenant header is a **security-routing decision source**, the profile may require it in signed parts; even when signed, the tenant must still be authorized. **A signed claim does not automatically become an authorized claim.**
 
-## 20. Thiết kế profile theo operation mà không tạo đường “public” giả
+## 20. Designing per-operation profiles without creating fake "public" paths
 
-Có những dịch vụ thực sự có cả operation public và private. Cách thiết kế rõ nhất thường là **tách endpoint/dispatcher hoặc transport path** theo chính sách và không chia sẻ business effect nhạy cảm vào nhóm public.
+Some services genuinely expose both public and private operations. The clearest design is usually to **separate endpoints/dispatchers or transport paths** by policy and never expose sensitive business effects to the public group.
 
-Ví dụ:
+Example:
 
 ```text
-/soap/public/health      → Không cần WS-Security; response tối giản
+/soap/public/health      → No WS-Security required; minimal response
 /soap/partner/orders     → Signature + Timestamp + partner authorization
 /soap/admin/billing      → Strong authentication + signed/encrypted parts
 ```
 
-Đây là **phân vùng kiến trúc minh họa**, không phải khuyến nghị rằng URL path tự cung cấp security. Phải có:
+This is an **illustrative architectural partition**, not a recommendation that URL paths alone provide security. You must have:
 
-- Route mapping/policy do **server quản lý**, không do client Header lựa chọn.
-- Endpoint public không gọi được internal service thay đổi dữ liệu vượt scope.
-- Không có fallback từ private sang public khi thiếu signature.
-- Separate servlet filter/gateway limits và security interceptors áp đúng chain.
-- Unit/integration tests bảo đảm URL/Action/QName không bị phối hợp để chạy nhầm endpoint.
-- WSDL và security policy công bố nhất quán với endpoint thực.
+- **Server-managed** route mapping/policy, not chosen by client Headers.
+- Public endpoints incapable of calling internal state-changing services out of scope.
+- No fallback from private to public when a signature is missing.
+- Separate servlet filter/gateway limits and security interceptors on the right chains.
+- Unit/integration tests ensuring URL/Action/QName cannot be combined to hit the wrong endpoint.
+- Published WSDL and security policy consistent with actual endpoints.
 
 ### Security decision table
 
-| Group | Signed Body? | Authentication? | Authorization? | Fallback khi không match? |
+| Group | Signed Body? | Authentication? | Authorization? | Fallback on mismatch? |
 | --- | --- | --- | --- | --- |
-| Public status có giới hạn | Theo policy public | Có thể không | Chỉ đọc dữ liệu công khai | **Không** đến private operation |
-| Partner read | Theo hợp đồng | Bắt buộc | Theo order/tenant | Fail closed |
-| Partner write | Thường bắt buộc ký theo policy | Bắt buộc | Theo operation/resource | Fail closed |
-| Administrative | Policy mạnh riêng | Bắt buộc | Quyền admin + audit | Fail closed |
+| Constrained public status | Per public policy | Optional | Public data only | **Never** to private operation |
+| Partner read | Per contract | Required | Per order/tenant | Fail closed |
+| Partner write | Usually signed per policy | Required | Per operation/resource | Fail closed |
+| Administrative | Dedicated strong policy | Required | Admin permission + audit | Fail closed |
 
-Một cách an toàn là mọi private operation đều chịu **điều kiện tối thiểu giống nhau ở ingress**, sau đó những operation đặc biệt có thể yêu cầu **thêm** signed parts, encryption hoặc role. Không tự hạ mức bảo mật dựa trên action do client chọn.
+A safe practice is for all private operations to share **the same minimum ingress requirements**, after which specific operations can require **additional** signed parts, encryption, or roles. Never downgrade security based on a client-chosen action.
 
-## 21. SOAP Fault và hành vi khi request bị từ chối
+## 21. SOAP Faults and behavior when a request is rejected
 
-Một security control tốt phải không chỉ từ chối, mà còn **từ chối trước tác dụng nghiệp vụ** và phản hồi đúng tầng.
+A good security control must not only reject, but **reject before business effects** and respond at the right layer.
 
-| Lỗi | Phát hiện ở đâu? | Định hướng phản hồi |
+| Failure | Where detected? | Response direction |
 | --- | --- | --- |
-| TLS handshake/mTLS certificate fail | Transport/gateway | Có thể không có SOAP Envelope; thường lỗi kết nối/HTTP |
-| XML không well-formed hoặc DTD bị chặn | SOAP parser | Parser/protocol rejection; có thể không tạo được Fault |
-| Không tìm được endpoint mapping | Dispatcher | Routing/protocol failure, không mặc định là security Fault |
-| Action/Body QName không tương thích contract | Consistency validation | Request/contract Fault theo SOAP version |
-| Thiếu `wsse:Security` khi policy bắt buộc | WS-Security interceptor | Security Fault, không chạy endpoint |
-| Signature không hợp lệ, sai certificate | WS-Security processor | Security Fault, không tiết lộ key/trust internals |
-| Chữ ký hợp lệ nhưng signed parts thiếu | Policy check | Security Fault/policy rejection |
-| Chữ ký hợp lệ nhưng thiếu quyền tenant | Application authorization | Access-denied business Fault |
-| Business rule không cho hủy | Application service | Business Fault đã công bố |
-| Lỗi marshal response/outbound signature | Server | Server/Receiver Fault hoặc transport error tùy giai đoạn |
+| TLS handshake/mTLS certificate fail | Transport/gateway | May have no SOAP Envelope; usually connection/HTTP error |
+| Non-well-formed XML or blocked DTD | SOAP parser | Parser/protocol rejection; may not produce a Fault |
+| No endpoint mapping found | Dispatcher | Routing/protocol failure; not a security Fault by default |
+| Action/Body QName incompatible with contract | Consistency validation | Request/contract Fault per SOAP version |
+| Missing `wsse:Security` when required by policy | WS-Security interceptor | Security Fault; endpoint does not run |
+| Invalid signature, wrong certificate | WS-Security processor | Security Fault without leaking key/trust internals |
+| Valid signature but missing signed parts | Policy check | Security Fault/policy rejection |
+| Valid signature but missing tenant permission | Application authorization | Access-denied business Fault |
+| Business rule forbids cancellation | Application service | Published business Fault |
+| Response marshal/outbound signature error | Server | Server/Receiver Fault or transport error depending on stage |
 
-SOAP 1.1 thường dùng `Client/Server`; SOAP 1.2 dùng `Sender/Receiver`, và các WS-Security profiles có thể bổ sung fault code/subcode riêng. Không chỉ map mọi lỗi thành `Server` rồi khiến client không phân loại được.
+SOAP 1.1 typically uses `Client/Server`; SOAP 1.2 uses `Sender/Receiver`, and WS-Security profiles may add specific fault codes/subcodes. Do not map every error to `Server` and prevent clients from classifying failures.
 
-**Lưu ý:** Một Fault do security interceptor tạo ra có thể **không đi qua cùng chu trình outbound interceptor như response thành công** trong mọi cấu hình. Nếu chính sách yêu cầu ký SOAP Fault, phải **kiểm thử thực sự** các lỗi trước endpoint và lỗi từ exception resolver. Không giả định chỉ vì response thường được ký thì mọi Fault cũng được ký.
+**Note:** A Fault generated by a security interceptor may **not pass through the same outbound interceptor lifecycle as a normal response** in all configurations. If policy requires signing SOAP Faults, **actually test** pre-endpoint failures and exception-resolver errors. Never assume that because normal responses are signed, all Faults are signed too.
 
-### Không để Fault tiết lộ kiểm tra nào đã thành công
+### Never let Faults reveal which checks succeeded
 
-Thông điệp ngoài nên tuân security profile và tránh tiết lộ private key alias, truststore path, stack trace, SQL, user/tenant tồn tại hay không hoặc giá trị token. Internal trace ID giúp nhóm vận hành điều tra mà không cần đưa chi tiết nhạy cảm vào `faultstring`/`Reason`.
+External messages should conform to the security profile and avoid exposing private key aliases, truststore paths, stack traces, SQL, user/tenant existence, or token values. An internal trace ID helps operations investigate without putting sensitive details in `faultstring`/`Reason`.
 
-## 22. Client Spring-WS cũng phải nhất quán theo destination
+## 22. Spring-WS clients must also align by destination
 
-Server routing không phải nơi duy nhất có thể mất bảo mật. Phía client, `WebServiceTemplate` có thể dùng URI mặc định hoặc overload nhận URI cho từng call. Nếu cùng template gắn WSS4J outbound interceptor ký request bằng certificate của đối tác A, nhưng code chuyển URI sang đối tác B, có thể:
+Server routing is not the only place where security can break down. On the client side, `WebServiceTemplate` can use a default URI or per-call URI overloads. If the same template attaches a WSS4J outbound interceptor signing requests with partner A's certificate, yet code switches the URI to partner B, you risk:
 
-- Gửi thông tin định danh/token tới endpoint ngoài phạm vi cho phép.
-- Ký Body bằng key sai profile, đối tác B từ chối.
-- Dùng recipient encryption certificate sai, đối tác B không giải mã được.
-- Dùng SOAPAction/WS-A Action của version cũ ở URL mới.
-- Tạo request hợp lệ về XSD nhưng sai security policy tại nơi nhận.
+- Sending identity/tokens to an unauthorized endpoint.
+- Signing the Body with a profile-incompatible key, causing partner B to reject it.
+- Using the wrong recipient encryption certificate so partner B cannot decrypt.
+- Sending a legacy SOAPAction/WS-A Action to a new URL.
+- Producing an XSD-valid request that violates the receiver's security policy.
 
-Ví dụ code client:
+Client code example:
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -687,8 +688,8 @@ public final class OrdersPartnerClient {
 
     public Object cancel(
             CancelOrderRequest request) {
-        // URI mặc định, JAXB và WS-Security interceptors
-        // đã được cấu hình đồng bộ cho đối tác.
+        // Default URI, JAXB, and WS-Security interceptors
+        // are configured consistently for this partner.
         return ordersTemplate.marshalSendAndReceive(
             request,
             new SoapActionCallback(
@@ -697,28 +698,28 @@ public final class OrdersPartnerClient {
 }
 ```
 
-`CancelOrderRequest` được giả định sinh từ XSD; bean template phải thực sự có marshaller/unmarshaller, URI, sender và security interceptors đúng đối tác. Code này **không tự tạo chữ ký**.
+`CancelOrderRequest` is assumed to be generated from XSD; the template bean must actually have the marshaller/unmarshaller, URI, sender, and security interceptors configured for the partner. This code **does not generate signatures on its own**.
 
-**Cách tổ chức:** Nếu các đích có chính sách TLS/mTLS, truststore, signing key, WS-Security actions hoặc SOAP version khác nhau, nên dùng **template/gateway riêng theo security profile** hoặc một policy/credential resolver server-side được thiết kế rõ. Không dùng `template.setDefaultUri(...)` mutable theo mỗi request trên singleton và mong security interceptor tự chọn đúng certificate.
+**How to organize:** If targets differ in TLS/mTLS policy, truststores, signing keys, WS-Security actions, or SOAP versions, use **separate templates/gateways per security profile** or a well-designed server-side policy/credential resolver. Never mutate `template.setDefaultUri(...)` per request on a singleton expecting the security interceptor to pick the right certificate automatically.
 
-## 23. Kiểm thử coverage: bắt đầu từ bảng routes thật
+## 23. Coverage testing: start from the real route table
 
-Để chứng minh không có đường bypass, cần xây **ma trận route × policy** dựa trên:
+To prove there are no bypasses, build a **route × policy matrix** based on:
 
-1. HTTP path, servlet mapping và gateway route.
+1. HTTP path, servlet mapping, and gateway route.
 2. SOAP version/Content-Type.
 3. SOAP Body QName (namespace URI + local name).
 4. HTTP SOAPAction.
-5. WS-Addressing Action và các header phục vụ route nếu có.
-6. `EndpointMapping` được chọn và thứ tự của mapping.
-7. `EndpointInterceptor` chain thực tế.
-8. Signed parts và actor identity được verify.
-9. Business authorization và side effect.
+5. WS-Addressing Action and any routing headers, if used.
+6. Selected `EndpointMapping` and mapping order.
+7. Actual `EndpointInterceptor` chain.
+8. Verified signed parts and actor identity.
+9. Business authorization and side effects.
 10. Fault/response behavior.
 
-Từng entry trong bảng phải có **kiểm thử có/chưa có security**. Không chỉ kiểm tra case happy-path với chữ ký đúng.
+Every entry in the table must have **both with-security and without-security tests**. Do not test only happy paths with valid signatures.
 
-### Test nên quan sát ba kết quả độc lập
+### Tests should observe three independent outcomes
 
 ```text
 1. Effective route:
@@ -732,183 +733,183 @@ Từng entry trong bảng phải có **kiểm thử có/chưa có security**. Kh
    Was the application service invoked or side effect committed?
 ```
 
-Request thiếu signature nhận HTTP 500 **chưa chứng minh** không có side effect: có thể endpoint vẫn hủy đơn rồi sau đó một outbound interceptor phát sinh lỗi. Test phải assert repository/application service **không chạy** hoặc không có committed effect trái policy.
+An unsigned request receiving HTTP 500 **does not prove** there were no side effects: the endpoint might still have canceled the order before an outbound interceptor threw an error. Tests must assert that the repository/application service **did not execute** or no policy-violating effect was committed.
 
-### Tạo request test thế nào?
+### How to construct test requests?
 
-- Sinh JAXB request đúng XSD theo WSDL và marshal qua client được cấu hình.
-- Với negative tests, tạo SOAP Envelope fixture với Header/Body/QName/action có chủ đích.
-- Dùng `MockWebServiceClient` để kiểm tra endpoint/mapping/interceptor khi bộ mock chạy cùng context.
-- Dùng `MockWebServiceServer` để kiểm tra outbound `WebServiceTemplate` và SOAP Action/headers khi cần.
-- Có **HTTP/TLS integration test thật** để kiểm tra servlet mapping, proxy rewrite, certificate, Content-Type và các lỗi trước interceptor.
-- Với WSS4J, dùng test certificate/private key **không phải production**, ký message theo đúng profile để so positive và negative signatures.
+- Generate XSD-valid JAXB requests per WSDL and marshal through a configured client.
+- For negative tests, construct SOAP Envelope fixtures with deliberate Headers/Body/QName/actions.
+- Use `MockWebServiceClient` to verify endpoints/mappings/interceptors when the mock runs the same context.
+- Use `MockWebServiceServer` to verify outbound `WebServiceTemplate` and SOAP Action/headers as needed.
+- Include **real HTTP/TLS integration tests** to verify servlet mappings, proxy rewrites, certificates, Content-Type, and pre-interceptor failures.
+- For WSS4J, use **non-production** test certificates/private keys, signing messages per profile to compare positive and negative signatures.
 
-**Không dùng XML string có phần tử `<ds:Signature>` giả rồi kết luận đã thử chữ ký hợp lệ.** Phải dùng WS-Security signer thực sự, chọn key/trust và signed references được kiểm tra.
+**Never embed a fake `<ds:Signature>` XML string and conclude you have tested valid signatures.** Use an actual WS-Security signer with tested key/trust selection and signed references.
 
-## 24. Ma trận 48 ca kiểm thử security coverage và routing
+## 24. Matrix of 48 security coverage and routing test cases
 
-| Mã | Tình huống | Điều phải chứng minh |
+| ID | Scenario | What must be proven |
 | --- | --- | --- |
-| C01 | `@PayloadRoot` CancelOrder + chữ ký/Token hợp lệ | Endpoint đúng; interceptor verify; được phép mới chạy nghiệp vụ |
-| C02 | `@PayloadRoot` CancelOrder thiếu Security Header | Từ chối trước application service |
-| C03 | `@PayloadRoot` CancelOrder có chữ ký sai | Không chạy nghiệp vụ |
-| C04 | SOAPAction CancelOrder route khác nhưng thiếu chữ ký | Không bypass bằng SOAPAction mapping |
-| C05 | SOAPAction CancelOrder với chữ ký đúng | Cùng policy và quyền như PayloadRoot |
-| C06 | WS-A Action CancelOrder nhưng thiếu chữ ký | Không bypass bằng WS-A mapping |
-| C07 | WS-A Action CancelOrder với chữ ký đúng | Đúng signed parts và authorization |
-| C08 | SOAPAction CancelOrder, Body QName GetOrder | Consistency check từ chối theo contract |
-| C09 | WS-A Action CancelOrder, Body QName GetOrder | Không chọn route được phép yếu hơn |
-| C10 | HTTP SOAPAction khác WS-A Action | Từ chối nếu binding/policy yêu cầu nhất quán |
-| C11 | SOAPAction bị sửa trên đường truyền còn Body vẫn ký | Không tin action như signed claim |
-| C12 | WS-A Action bị sửa nhưng không nằm trong signed parts | Không coi Action đã được verify |
-| C13 | SOAP 1.1 và SOAP 1.2 cùng operation | Mỗi binding áp đủ security policy |
-| C14 | SOAP Envelope version sai | Từ chối protocol trước business |
-| C15 | QName đúng local name nhưng sai namespace | Không route vào endpoint hợp lệ |
-| C16 | QName version cũ `orders/v1` có legacy mapping | Không bypass policy của nghiệp vụ hiện hành |
-| C17 | Mapping `order` tùy chỉnh ưu tiên cao | Không được bỏ qua interceptor chain |
-| C18 | Mapping fallback cho mọi action | Không route tới operation nhạy cảm khi không match |
-| C19 | `SmartEndpointInterceptor` bỏ qua public health | Chỉ health được miễn, không miễn endpoint nhạy cảm |
-| C20 | Endpoint sensitive được chuyển package/class | Policy vẫn bảo vệ, không dựa tên package dễ thay |
-| C21 | Endpoint alias có cùng business method | Tất cả alias có policy tương đương |
-| C22 | Custom `EndpointMapping` trong context phụ | Có security chain hoặc fail closed |
-| C23 | Dispatcher servlet khác dưới `/legacy/*` | Không có đường bypass |
-| C24 | REST adapter gọi cùng service hủy đơn | Có authentication/authorization tương đương |
-| C25 | JMS listener gọi cùng service hủy đơn | Broker identity/ACL và business policy được enforce |
-| C26 | HTTP public path trỏ nhầm private endpoint | Không xử lý operation được bảo vệ |
-| C27 | Client mTLS fail tại gateway | Không có nghiệp vụ; có thể không có SOAP Fault |
-| C28 | Gateway header `X-Authenticated-User` giả | Không nâng thành verified principal |
-| C29 | TLS terminate ở gateway, backend HTTP không được phép | Từ chối topology sai chính sách |
-| C30 | Timestamp thiếu/hết hạn | Security reject trước endpoint |
-| C31 | Certificate không được trust | Signature verification/trust từ chối |
-| C32 | Chữ ký hợp lệ nhưng chỉ ký Timestamp | Signed Body policy từ chối |
-| C33 | Chữ ký hợp lệ trên Body, header TenantId bị thay | Header không nâng thành trusted/authorized |
-| C34 | Duplicate `wsu:Id`/wrapping node | Từ chối ambiguity hoặc dùng đúng verified node |
-| C35 | Certificate partner A, request tenant B | Authorization từ chối nếu không được cấp quyền |
-| C36 | Body đúng XSD nhưng order không thuộc caller | Từ chối, không đọc dữ liệu chéo tenant |
-| C37 | Có Security Header giả không có proof | Không coi là đã authenticated |
-| C38 | SOAP message có DTD/XXE | Parser đầu tiên chặn external entity |
-| C39 | Payload vượt byte/depth limit | Chặn tài nguyên trước nghiệp vụ |
-| C40 | Schema validator đọc Source one-shot | Endpoint vẫn đọc đúng Body hoặc fail an toàn |
-| C41 | Fault sinh từ security interceptor | Không lộ secret, đúng SOAP version/profile |
-| C42 | Business Fault sau endpoint | Không tiết lộ dữ liệu trái quyền; outbound policy đúng |
-| C43 | SOAP response thiếu chữ ký khi policy bắt buộc | Client từ chối hoặc test phát hiện vi phạm |
-| C44 | WS-Security ký response nhưng không ký Fault | Test tìm gap outbound Fault |
-| C45 | Client đổi URI sang partner khác | Credential/trust/key/policy không rò sang host sai |
-| C46 | Client SOAPAction đúng nhưng ký bằng key sai | Partner reject; không tự bỏ yêu cầu ký |
-| C47 | Concurrent requests nhiều tenants/mappings | Không lẫn principal, signed metadata, authorization |
-| C48 | Client Java/.NET sinh từ WSDL/WS-Policy | Security action/mapping/Fault interoperable |
+| C01 | `@PayloadRoot` CancelOrder + valid signature/Token | Right endpoint; interceptor verifies; business logic runs only if authorized |
+| C02 | `@PayloadRoot` CancelOrder missing Security Header | Rejected before application service |
+| C03 | `@PayloadRoot` CancelOrder with invalid signature | Business logic does not run |
+| C04 | SOAPAction CancelOrder on another route without signature | No bypass via SOAPAction mapping |
+| C05 | SOAPAction CancelOrder with valid signature | Same policy and permissions as PayloadRoot |
+| C06 | WS-A Action CancelOrder without signature | No bypass via WS-A mapping |
+| C07 | WS-A Action CancelOrder with valid signature | Correct signed parts and authorization |
+| C08 | SOAPAction CancelOrder, Body QName GetOrder | Consistency check rejects per contract |
+| C09 | WS-A Action CancelOrder, Body QName GetOrder | Does not select a weaker permitted route |
+| C10 | HTTP SOAPAction differs from WS-A Action | Rejected if binding/policy requires consistency |
+| C11 | SOAPAction tampered in transit while Body stays signed | Action not trusted as a signed claim |
+| C12 | WS-A Action modified when omitted from signed parts | Action not treated as verified |
+| C13 | SOAP 1.1 and SOAP 1.2 for the same operation | Each binding enforces full security policy |
+| C14 | Wrong SOAP Envelope version | Protocol rejection before business logic |
+| C15 | Matching local name QName but wrong namespace | Does not route to a valid endpoint |
+| C16 | Legacy `orders/v1` QName with legacy mapping | Does not bypass current business operation policy |
+| C17 | High-priority custom `order` mapping | Does not skip the interceptor chain |
+| C18 | Fallback mapping for any action | Does not route unmatched requests to sensitive operations |
+| C19 | `SmartEndpointInterceptor` skips public health | Only health is exempted, never sensitive endpoints |
+| C20 | Sensitive endpoint moved across packages/classes | Policy still protects it, not fragile package matching |
+| C21 | Endpoint aliases sharing a business method | All aliases share equivalent policy |
+| C22 | Custom `EndpointMapping` in secondary context | Has security chain or fails closed |
+| C23 | Separate dispatcher servlet under `/legacy/*` | No bypass path exists |
+| C24 | REST adapter calling same cancel-order service | Equivalent authentication/authorization |
+| C25 | JMS listener calling same cancel-order service | Broker identity/ACLs and business policy enforced |
+| C26 | Public HTTP path accidentally pointing to private endpoint | Protected operation is not handled |
+| C27 | Client mTLS fails at gateway | No business execution; possibly no SOAP Fault |
+| C28 | Forged gateway `X-Authenticated-User` header | Not promoted to a verified principal |
+| C29 | TLS terminated at gateway, backend HTTP disallowed | Misconfigured topology rejected per policy |
+| C30 | Missing/expired Timestamp | Security rejects before endpoint |
+| C31 | Untrusted certificate | Signature verification/trust rejects |
+| C32 | Valid signature covering only Timestamp | Signed Body policy rejects |
+| C33 | Valid Body signature, tampered TenantId header | Header not promoted to trusted/authorized |
+| C34 | Duplicate `wsu:Id`/wrapping node | Ambiguity rejected or verified node strictly used |
+| C35 | Partner A certificate, tenant B request | Authorization denies unless explicitly granted |
+| C36 | XSD-valid Body for order outside caller's tenant | Denied, no cross-tenant data read |
+| C37 | Fake Security Header without proof | Not treated as authenticated |
+| C38 | SOAP message with DTD/XXE | First XML parser blocks external entities |
+| C39 | Payload exceeding byte/depth limits | Resource limits reject before business logic |
+| C40 | Schema validator reading one-shot Source | Endpoint still reads Body properly or fails safely |
+| C41 | Fault generated by security interceptor | No secret leakage, proper SOAP version/profile |
+| C42 | Business Fault after endpoint | No unauthorized data leak; correct outbound policy |
+| C43 | SOAP response missing signature when policy requires | Client rejects or test detects violation |
+| C44 | WS-Security signs response but not Fault | Test detects outbound Fault gap |
+| C45 | Client switches URI to another partner | Credentials/trust/keys/policy do not leak to wrong host |
+| C46 | Client sends right SOAPAction but signs with wrong key | Partner rejects; signing requirement not dropped |
+| C47 | Concurrent requests across tenants/mappings | No cross-contamination of principal, signed metadata, or authorization |
+| C48 | Java/.NET client generated from WSDL/WS-Policy | Interoperable security actions/mapping/Faults |
 
-Ma trận không nhằm tuyên bố framework đã tự thực hiện mọi policy. Nó chỉ ra **những hành vi cần xác minh trên một deployment cụ thể**. Ca C17–C26 kiểm tra **phạm vi interceptor so với route**, C32–C35 kiểm tra **phần XML thật sự được bảo vệ**, C41–C44 kiểm tra **đường lỗi/response**, còn C45–C48 kiểm tra **khả năng tích hợp và trạng thái dùng chung**.
+This matrix does not claim the framework enforces every policy automatically. It identifies **behaviors that must be verified on a specific deployment**. Cases C17–C26 check **interceptor scope versus routing**, C32–C35 check **which XML parts are actually protected**, C41–C44 check **response/error paths**, and C45–C48 check **interoperability and shared state**.
 
-## 25. Trình tự kiểm tra khi nghi có security bypass
+## 25. Investigation sequence when suspecting a security bypass
 
-Một sự cố có thể được phát hiện qua log “request không có signature nhưng vẫn hủy được đơn”. Đừng chỉ tìm lỗi trong hàm WSS4J; trước tiên cần xác định **đường đi thực tế**.
+An incident may surface via logs showing "unsigned request still canceled an order." Do not look solely inside WSS4J code; first determine **the actual execution path**.
 
-| Dấu hiệu | Giả thuyết | Cần kiểm tra |
+| Symptom | Hypothesis | What to inspect |
 | --- | --- | --- |
-| Request không ký vẫn thành công ở một URL | Servlet/mapping khác không có chain | Path, dispatcher, endpoint mappings |
-| Chỉ SOAPAction route không ký thành công | Mapping theo action không áp security | Mapping order/interceptor binding |
-| Thêm custom mapping thì security ngừng chạy | Không kế thừa/interceptor bị bỏ qua | Cấu hình mapping thực tế |
-| Có bean WSS4J nhưng endpoint vẫn chạy | Chưa đăng ký hoặc actions chưa enforce | Interceptor chain và negative test |
-| Signature PASS nhưng order tenant khác bị đọc | Thiếu authorization | Principal → tenant/resource permission |
-| Signature PASS nhưng Body đã bị thay | XML Signature Wrapping/signed parts yếu | Reference/ID/node identity |
-| SOAPAction và `wsa:Action` mâu thuẫn | Thiếu consistency check | Binding/profile mapping |
-| Legacy namespace vào handler v2 | Alias/fallback route | WSDL/XSD version và endpoint map |
-| Fault không được ký | Fault path qua outbound chain khác | Exception resolver/WS-Security outbound |
-| SOAP client đổi URI rồi lộ token | Template/sender dùng chung credentials | Destination allowlist và per-target profile |
-| Gateway báo authenticated nhưng backend tin header giả | Identity header spoofing | Proxy strip/rewrite, mutual trust |
-| Request XML khổng lồ làm server quá tải trước WSS4J | Parser/transport limits thiếu | Body size, DTD, XML parser đầu tiên |
+| Unsigned request succeeds at one URL | Another servlet/mapping lacks the chain | Paths, dispatchers, endpoint mappings |
+| Only unsigned SOAPAction route succeeds | Action mapping skips security | Mapping order/interceptor bindings |
+| Adding custom mapping stops security checks | Not inherited/interceptor bypassed | Actual mapping configuration |
+| WSS4J bean exists yet endpoint still runs | Unregistered or actions not enforced | Interceptor chain and negative tests |
+| Signature PASSES yet another tenant's order is read | Missing authorization | Principal → tenant/resource permission |
+| Signature PASSES yet Body was tampered | XML Signature Wrapping/weak signed parts | References/IDs/node identity |
+| SOAPAction and `wsa:Action` conflict | Missing consistency check | Binding/profile mapping |
+| Legacy namespace reaches v2 handler | Alias/fallback route | WSDL/XSD versions and endpoint map |
+| Fault is unsigned | Fault path traverses a different outbound chain | Exception resolver/WS-Security outbound |
+| SOAP client switches URI and leaks token | Shared template/sender credentials | Destination allowlist and per-target profiles |
+| Gateway reports authenticated yet backend trusts spoofed header | Identity header spoofing | Proxy strip/rewrite, mutual trust |
+| Huge XML request overloads server before WSS4J | Missing parser/transport limits | Body size, DTD, initial XML parser |
 
-### Quy trình điều tra 9 bước
+### 9-step investigation workflow
 
-1. Xác định **HTTP/JMS entrypoint** và môi trường (gateway route, servlet, message receiver).
-2. Ghi SOAP version, root QName, SOAPAction và WS-Addressing Action của request dưới dạng metadata đã lọc.
-3. Xác định chính xác **EndpointMapping nào chọn handler** và thứ tự các mappings.
-4. Xác minh **interceptor chain thật sự** áp cho endpoint đó, không chỉ tồn tại bean.
-5. Kiểm tra WS-Security actions, trust material, signed parts, encryption và Timestamp policy.
-6. Kiểm tra **principal** được xác minh rồi authorization theo operation–tenant–resource.
-7. Kiểm tra endpoint/application đã chạy hay có transaction commit trước khi bị từ chối.
-8. Kiểm tra Fault/response không tiết lộ dữ liệu và có outbound security tương ứng.
-9. Thêm regression test qua **chính đường đã bypass**, bao gồm request không có chữ ký và request ký sai.
+1. Identify the **HTTP/JMS entrypoint** and environment (gateway route, servlet, message receiver).
+2. Record the request's SOAP version, root QName, SOAPAction, and WS-Addressing Action as sanitized metadata.
+3. Determine exactly **which EndpointMapping selected the handler** and the mapping order.
+4. Verify the **actual interceptor chain** applied to that endpoint, not just bean existence.
+5. Check WS-Security actions, trust material, signed parts, encryption, and Timestamp policy.
+6. Check the verified **principal** and authorization by operation–tenant–resource.
+7. Verify whether the endpoint/application ran or committed a transaction before rejection.
+8. Verify that Faults/responses leak no data and apply appropriate outbound security.
+9. Add a regression test along **the exact bypassed path**, including unsigned and invalid-signature requests.
 
-**Nhật ký điều tra** không nên chứa raw SOAP Body, UsernameToken password, private key, certificate secret, full SAML token hoặc thông tin khách hàng nhạy cảm. Dùng internal trace ID và thống kê status/route/policy thay vì dữ liệu bí mật.
+**Investigation logs** should not capture raw SOAP Bodies, UsernameToken passwords, private keys, certificate secrets, full SAML tokens, or sensitive customer data. Use internal trace IDs and status/route/policy telemetry instead of secrets.
 
-## 26. Case study: nâng cấp SOAPAction mapping làm mất bảo mật
+## 26. Case study: upgrading SOAPAction mapping breaks security
 
-**Bối cảnh:** Hệ thống đơn hàng dùng `@PayloadRoot` cho `CancelOrderRequest` với `Wss4jSecurityInterceptor`. Đối tác cũ chỉ gửi SOAPAction nên team thêm `SoapActionAnnotationMethodEndpointMapping` được cấu hình riêng. Lúc đầu các request SOAPAction hoạt động tốt, nhưng sau một thời gian phát hiện một số request **không có Security Header** vẫn hủy đơn.
+**Context:** An orders system used `@PayloadRoot` for `CancelOrderRequest` with `Wss4jSecurityInterceptor`. A legacy partner only sent SOAPAction, so the team added a separately configured `SoapActionAnnotationMethodEndpointMapping`. Initially SOAPAction requests worked fine, but later it was discovered that requests **with no Security Header** could still cancel orders.
 
-**Nguyên nhân cấu trúc có thể xảy ra:**
+**Likely structural causes:**
 
-1. Mapping mới có độ ưu tiên cao hơn và **không dùng interceptor chain an toàn**.
-2. Endpoint method mới gọi thẳng `OrderApplication.cancel` mà thiếu authorization riêng.
-3. SOAPAction route chấp nhận Body QName/namespace không đúng contract.
-4. Có đường servlet legacy được gateway public expose mà team không kiểm kê.
-5. Negative tests trước đó chỉ chạy **PayloadRoot route** và không đo business side effect.
+1. The new mapping had higher priority and **did not share the secure interceptor chain**.
+2. The new endpoint method called `OrderApplication.cancel` directly without separate authorization.
+3. The SOAPAction route accepted Body QNames/namespaces violating the contract.
+4. A legacy servlet path was publicly exposed by the gateway without being inventoried.
+5. Previous negative tests only exercised the **PayloadRoot route** and never measured business side effects.
 
-**Hướng sửa theo nguyên tắc:**
+**Principled remediation:**
 
-- Kiểm kê mọi endpoint mapping/servlet, xác định route nào chọn operation hủy đơn.
-- Đặt yêu cầu bảo mật **ở mọi đường dẫn vào operation**, không chỉ ở annotation.
-- Nếu mapping cần riêng, cấu hình interceptor chain phù hợp hoặc đưa nó vào cơ sở hạ tầng chung có coverage được chứng minh.
-- Thêm consistency check SOAPAction/Body QName theo WSDL; xác minh chính xác signed Body/signed headers yêu cầu.
-- Bắt buộc authorization trong application service bằng verified principal và order/tenant scope.
-- Đảm bảo SOAP Fault được tạo trước side effect; chặn retry không có idempotency.
-- Kiểm thử không signature, signature sai, action mismatch, XML wrapping và redirect sang legacy path.
-- Quan sát các kết quả: route được chọn, security executed, domain service not invoked khi reject.
+- Inventory every endpoint mapping/servlet and identify all routes selecting the cancel operation.
+- Place security requirements **on every path leading to the operation**, not only on one annotation.
+- If a separate mapping is required, configure an appropriate interceptor chain or move it into shared infrastructure with proven coverage.
+- Add SOAPAction/Body QName consistency checks per WSDL; verify exact required signed Body/signed headers.
+- Enforce authorization in the application service using the verified principal and order/tenant scope.
+- Ensure SOAP Faults are produced before side effects; prevent un-idempotent retries.
+- Test missing signature, invalid signature, action mismatch, XML wrapping, and redirects to legacy paths.
+- Observe all outcomes: route selected, security executed, domain service not invoked on rejection.
 
-**Điểm học tập:** Cách vá an toàn không phải “tắt SOAPAction mapping” trong mọi trường hợp, mà là **khôi phục bất biến security coverage của tất cả routes** và ngăn implementation mới tự phá bất biến đó.
+**Key takeaway:** The safe fix is not always "disable SOAPAction mapping", but rather **restoring the security coverage invariant across all routes** and preventing new implementations from breaking it.
 
-## 27. Bài tập: xây bảng policy cho ba operation
+## 27. Exercise: build a policy table for three operations
 
-**Đầu bài:** Một SOAP application có `GetPublicStatus`, `GetOrder` và `CancelOrder`. Server cho phép routing theo `@PayloadRoot` và SOAPAction; một số clients gửi thêm WS-Addressing. Yêu cầu:
+**Prompt:** A SOAP application has `GetPublicStatus`, `GetOrder`, and `CancelOrder`. The server supports routing by `@PayloadRoot` and SOAPAction; some clients also send WS-Addressing. Requirements:
 
-- `GetPublicStatus` có thể được gọi không cần WS-Security, nhưng không truy cập dữ liệu riêng.
-- `GetOrder` yêu cầu certificate/token đối tác hợp lệ và quyền trên order cụ thể.
-- `CancelOrder` yêu cầu ký SOAP Body + Timestamp và quyền hủy order.
-- Một custom mapping `LegacyCancelOrder` gọi cùng application service với `CancelOrder`.
+- `GetPublicStatus` may be called without WS-Security, but must not access private data.
+- `GetOrder` requires a valid partner certificate/token and permission for that specific order.
+- `CancelOrder` requires signing the SOAP Body + Timestamp plus permission to cancel the order.
+- A custom mapping `LegacyCancelOrder` invokes the same application service as `CancelOrder`.
 
-Hãy hoàn thành bảng:
+Complete the table:
 
-| Operation / route | Authentication | Signed parts | Authorization | Kết quả nếu không đạt |
+| Operation / route | Authentication | Signed parts | Authorization | Outcome on failure |
 | --- | --- | --- | --- | --- |
-| `GetPublicStatus` / QName | Public profile theo thiết kế | Theo profile public | Không đọc tài nguyên riêng | Không truy cập business private |
-| `GetOrder` / QName | Bắt buộc | Theo WSDL/policy | Principal được đọc order/tenant | Access/contract/security rejection |
-| `GetOrder` / SOAPAction | **Giống operation GetOrder** | **Giống operation GetOrder** | **Giống operation GetOrder** | Không bypass |
-| `CancelOrder` / QName | Bắt buộc | Body + Timestamp, và Header bắt buộc theo policy | Principal được hủy order | Security/access/business Fault |
-| `CancelOrder` / SOAPAction | **Giống operation CancelOrder** | **Giống operation CancelOrder** | **Giống operation CancelOrder** | Không bypass |
-| `LegacyCancelOrder` / custom | Bắt buộc | Tối thiểu đáp ứng CancelOrder | **Không yếu hơn CancelOrder** | Reject nếu không đáp ứng |
-| `CancelOrder` / WS-A Action | Bắt buộc | Signed parts theo profile | **Không yếu hơn CancelOrder** | Không bypass |
+| `GetPublicStatus` / QName | Public profile per design | Per public profile | No private resource reads | No private business access |
+| `GetOrder` / QName | Required | Per WSDL/policy | Principal authorized to read order/tenant | Access/contract/security rejection |
+| `GetOrder` / SOAPAction | **Same as GetOrder operation** | **Same as GetOrder operation** | **Same as GetOrder operation** | No bypass |
+| `CancelOrder` / QName | Required | Body + Timestamp, and required Headers per policy | Principal authorized to cancel order | Security/access/business Fault |
+| `CancelOrder` / SOAPAction | **Same as CancelOrder operation** | **Same as CancelOrder operation** | **Same as CancelOrder operation** | No bypass |
+| `LegacyCancelOrder` / custom | Required | At minimum satisfies CancelOrder | **No weaker than CancelOrder** | Reject if unsatisfied |
+| `CancelOrder` / WS-A Action | Required | Signed parts per profile | **No weaker than CancelOrder** | No bypass |
 
-**Yêu cầu thực hành:** thiết kế các tests so sánh thành công/thất bại trên **cùng payload** nhưng đổi cách mapping, không chỉ đổi method Java. Với negative tests, assert **không có đơn nào bị hủy**. Với positive tests, assert certificate/actor được phép và chỉ resource thuộc quyền bị thay đổi. Thử thêm SOAP 1.1/1.2, namespace cũ, SOAPAction/WS-A Action mâu thuẫn và WS-Security signature chỉ ký Timestamp.
+**Practice requirement:** design tests comparing pass/fail on the **same payload** while varying the mapping mechanism, not merely changing Java methods. For negative tests, assert **no order was canceled**. For positive tests, assert the certificate/actor was authorized and only owned resources changed. Also test SOAP 1.1/1.2, legacy namespaces, conflicting SOAPAction/WS-A Action, and a WS-Security signature covering only the Timestamp.
 
-**Lời giải cốt lõi:** Nhóm public được **cô lập và giới hạn nghiệp vụ**; mọi route đến private operation phải có **security requirements tối thiểu như nhau**; và application service phải tự kiểm tra quyền để không phụ thuộc một routing convention đơn lẻ.
+**Core solution:** The public group is **isolated and functionally bounded**; every route to a private operation must share **at least the same minimum security requirements**; and the application service must enforce authorization itself so security never depends on a single routing convention.
 
-## 28. Checklist khi phát hành hoặc nâng cấp SOAP endpoint
+## 28. Checklist when releasing or upgrading a SOAP endpoint
 
-1. **Liệt kê tất cả entrypoints**: gateway URLs, `MessageDispatcherServlet`, các context/dispatcher khác và transport không phải HTTP.
-2. **Liệt kê tất cả `EndpointMapping` có hiệu lực**, kể cả custom, order/priority và fallback.
-3. **Xác định mọi alias của cùng business operation**, kể cả SOAPAction/WS-A Action/legacy QName.
-4. **Gán security policy theo operation và trust boundary**, không chọn theo Header do client có thể tự tạo.
-5. **Cấu hình `WsConfigurer#addInterceptors`** và audit custom mappings để biết interceptor chain thực sự.
-6. **Thử request thiếu/sai WS-Security trên từng route**, assert business service không chạy.
-7. **Kiểm tra các Signed Parts bắt buộc**, không chỉ verify một chữ ký bất kỳ.
-8. **Ràng buộc Body/Header được verify với dữ liệu endpoint đọc**, chống XML Signature Wrapping.
-9. **Kiểm tra SOAPAction, Payload QName và WS-A Action consistency** theo WSDL/binding.
-10. **Không tin HTTP SOAPAction như signed SOAP Header**, dùng consistency/policy đúng ranh giới.
-11. **Không lấy tenant/role/action do client tự khai làm quyền**, luôn dùng verified principal + authorization.
-12. **Bảo vệ operation cùng tác dụng qua REST/JMS/legacy entrypoints**, không chỉ SOAP dispatcher.
-13. **Kiểm thử SOAP 1.1/1.2 và schema/namespace versions riêng**, tránh policy downgrade qua v1/legacy.
-14. **Harden parser đầu tiên**, request size/depth, DTD/XXE và resource limits trước interceptor.
-15. **Bảo đảm outbound security cho response và Fault** theo contract, nhất là security faults.
-16. **Tách SOAP Fault, parser error và TLS/HTTP rejection**, không kỳ vọng mọi lỗi là XML Fault.
-17. **Thiết kế cấu hình chứng chỉ/truststore theo đối tác**, không chuyển credential sang URI khác ngoài policy.
-18. **Kiểm soát callback/ReplyTo/redirect** bằng allowlist/authorization/egress để ngăn SSRF.
-19. **Không dùng `SmartEndpointInterceptor` exemption rộng** theo class name, prefix hoặc Header chưa xác thực.
-20. **Đo route, policy và business outcome**, hạn chế log raw SOAP/token/private data.
-21. **Có integration test qua gateway và dispatcher thật**, vì mock không chứng minh TLS/routing phía ngoài.
-22. **Thêm test hồi quy khi thay @Endpoint/EndpointMapping/interceptor**, không chỉ sau thay business method.
-23. **Giữ contract-first XSD/WSDL/WS-Policy nhất quán** với SOAP client và server security runtime.
-24. **Không suy security từ HTTP 200/500**: phải chứng minh validation và authorization hoàn tất trước tác dụng.
-25. **Với operation thay đổi trạng thái, thêm idempotency/reconciliation**, vì bảo mật không ngăn duplicate effects khi timeout.
+1. **List all entrypoints**: gateway URLs, `MessageDispatcherServlet`, other contexts/dispatchers, and non-HTTP transports.
+2. **List all effective `EndpointMapping` beans**, including custom ones, order/priority, and fallbacks.
+3. **Identify all aliases of the same business operation**, including SOAPAction/WS-A Action/legacy QNames.
+4. **Assign security policies by operation and trust boundary**, never choosing via client-craftable Headers.
+5. **Configure `WsConfigurer#addInterceptors`** and audit custom mappings to verify the actual interceptor chain.
+6. **Test missing/invalid WS-Security on every route**, asserting the business service does not execute.
+7. **Verify required Signed Parts**, not merely any arbitrary signature.
+8. **Bind the verified Body/Header to the data read by the endpoint**, preventing XML Signature Wrapping.
+9. **Validate SOAPAction, Payload QName, and WS-A Action consistency** per WSDL/binding.
+10. **Do not trust HTTP SOAPAction as a signed SOAP Header**; apply consistency/policy at the right boundary.
+11. **Never treat client-asserted tenant/role/action as permission**; always use verified principal + authorization.
+12. **Protect operations with the same side effect via REST/JMS/legacy entrypoints**, not only the SOAP dispatcher.
+13. **Test SOAP 1.1/1.2 and distinct schema/namespace versions**, avoiding policy downgrades via v1/legacy.
+14. **Harden the initial parser**, enforcing request size/depth, DTD/XXE blocks, and resource limits before interceptors.
+15. **Ensure outbound security for responses and Faults** per contract, especially security faults.
+16. **Separate SOAP Faults, parser errors, and TLS/HTTP rejections**; do not expect every error to be an XML Fault.
+17. **Organize partner certificate/truststore configs per target**, never redirecting credentials to out-of-policy URIs.
+18. **Control callbacks/ReplyTo/redirects** with allowlists/authorization/egress rules to prevent SSRF.
+19. **Avoid broad `SmartEndpointInterceptor` exemptions** by class name, prefix, or unverified Headers.
+20. **Measure route, policy, and business outcomes**, avoiding raw SOAP/token/private data in logs.
+21. **Run integration tests through the real gateway and dispatcher**, since mocks do not verify external TLS/routing.
+22. **Add regression tests whenever modifying `@Endpoint`/`EndpointMapping`/interceptors**, not just business methods.
+23. **Keep contract-first XSD/WSDL/WS-Policy aligned** with SOAP client and server runtime security.
+24. **Never infer security from HTTP 200/500**: prove validation and authorization complete before side effects.
+25. **For state-changing operations, add idempotency/reconciliation**, as security alone does not prevent duplicate effects on timeouts.
 
-**Kết luận:** **Phạm vi `Wss4jSecurityInterceptor` không được hẹp hơn tập các đường định tuyến có thể kích hoạt operation cần bảo vệ**. Trong Spring-WS, `@PayloadRoot`, `@SoapAction`, `@Action` và `EndpointMapping` tùy chỉnh có thể chọn cùng nghiệp vụ theo những tín hiệu khác nhau; chúng **không tự xác thực** người gửi. Hệ thống an toàn cần kiểm kê toàn bộ routes, bảo đảm interceptor chain và signed-parts policy được enforce nhất quán, liên kết dữ liệu đã verify với dữ liệu endpoint đọc, rồi kiểm tra quyền theo principal–operation–tenant–resource. Tất cả những điều đó phải được chứng minh bằng **negative tests trên từng entrypoint**, bao gồm URL/namespace legacy, WS-Addressing, SOAPAction và đường lỗi/Fault. Khi đó, thay đổi routing sẽ không vô tình trở thành thay đổi chính sách bảo mật.
+**Conclusion:** **The scope of `Wss4jSecurityInterceptor` must never be narrower than the set of routing paths that can trigger a protected operation.** In Spring-WS, `@PayloadRoot`, `@SoapAction`, `@Action`, and custom `EndpointMapping` beans can select the same business logic using different signals; they **do not authenticate** the sender on their own. A secure system must inventory every route, ensure interceptor chains and signed-parts policies are enforced consistently, bind verified data to the data the endpoint reads, and enforce authorization by principal–operation–tenant–resource. All of this must be proven with **negative tests on every entrypoint**, including legacy URLs/namespaces, WS-Addressing, SOAPAction, and error/Fault paths. Only then will routing changes never inadvertently become security policy changes.

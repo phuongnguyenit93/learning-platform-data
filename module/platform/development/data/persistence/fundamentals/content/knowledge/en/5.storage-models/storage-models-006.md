@@ -1,63 +1,63 @@
-# Phân biệt wide-column với lưu trữ phân tích theo cột
+# Distinguishing Wide-Column from Columnar Analytical Storage
 
-Hai thuật ngữ **wide-column store** và **columnar storage** đều chứa từ *column* (cột), nhưng chỉ hai cách tổ chức dữ liệu phục vụ những mục tiêu khác nhau. Wide-column thường được dùng để đáp ứng các truy vấn có khóa xác định, lượng ghi lớn và khả năng phân tán trên nhiều nút. Lưu trữ phân tích theo cột chủ yếu giúp đọc và tổng hợp một số cột trên rất nhiều bản ghi. Nhầm lẫn hai khái niệm dễ dẫn đến lựa chọn sai mô hình dữ liệu, thiết kế khóa không phù hợp hoặc buộc hệ thống vận hành xử lý các truy vấn phân tích quá nặng.
+The two terms **wide-column store** and **columnar storage** both contain the word *column*, yet they refer to two distinct data organization approaches serving different goals. Wide-column stores are typically used for key-addressed operational queries, high write throughput, and horizontal distribution across nodes. Columnar analytical storage primarily optimizes reading and aggregating a subset of columns across huge numbers of records. Confusing the two often leads to choosing the wrong data model, misdesigning keys, or overloading an operational store with heavy analytical queries.
 
-Bài này nằm trong chương **Mô hình lưu trữ** của `DATA_PERSISTENCE_FUNDAMENTALS`. Góc nhìn xuyên suốt là thiết kế persistence cho ứng dụng Java: dữ liệu được đặt ở đâu, truy vấn gì cần nhanh, giới hạn nhất quán đến đâu, xử lý lỗi thế nào và tối ưu chi phí lưu trữ, chỉ mục, sao lưu, vận hành ra sao.
+This lesson belongs to the **Storage Models** chapter of `DATA_PERSISTENCE_FUNDAMENTALS`. The overarching lens is Java application persistence design: where data resides, which queries must be fast, how far consistency stretches, how failures are handled, and how storage, indexing, backups, and operations are optimized.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **mô hình dữ liệu wide-column/column-family** với **cách bố trí vật lý dạng cột cho OLAP**.
-- Giải thích `partition key`, `clustering key`, column family, column chunk, row group và column pruning theo ngữ cảnh thích hợp.
-- Chọn khóa và giới hạn kích thước partition cho truy vấn vận hành trên Cassandra hoặc một hệ wide-column tương tự.
-- Giải thích vì sao lưu trữ theo cột, nén và xử lý theo lô phù hợp với truy vấn thống kê nhiều hàng.
-- Thiết kế luồng từ dữ liệu vận hành sang kho phân tích, xác định rủi ro về đồng bộ, tính đúng đắn, độ trễ và bảo mật.
+- Distinguish **wide-column/column-family data models** from **columnar physical layouts for OLAP**.
+- Explain `partition key`, `clustering key`, column family, column chunk, row group, and column pruning in their proper contexts.
+- Select keys and bound partition sizes for operational queries in Cassandra or a similar wide-column system.
+- Explain why columnar layout, compression, and batch processing fit multi-row statistical queries.
+- Design pipelines from operational data to analytical stores while identifying sync, correctness, latency, and security risks.
 
-## 1. Cùng chữ “cột”, khác câu hỏi cần trả lời
+## 1. Same Word "Column", Different Questions to Answer
 
-Hãy hình dung ứng dụng nhận hàng triệu sự kiện cảm biến. Hai nhu cầu thường gặp là:
+Imagine an application ingesting millions of sensor events. Two common needs arise:
 
-1. **Vận hành:** “Cho tôi 100 sự kiện mới nhất của thiết bị `sensor-17` trong ngày 21/11.”
-2. **Phân tích:** “Trong tuần vừa qua, nhiệt độ trung bình theo từng giờ của *tất cả* thiết bị là bao nhiêu?”
+1. **Operational:** "Give me the 100 latest events for device `sensor-17` on November 21."
+2. **Analytical:** "Over the past week, what was the hourly average temperature across *all* devices?"
 
-Truy vấn thứ nhất xác định rõ **một thiết bị, một khoảng thời gian ngắn** và cần kết quả nhanh. Truy vấn thứ hai đọc số lượng lớn sự kiện nhưng chỉ cần vài trường như thời gian, loại phép đo và giá trị. Mỗi cách lưu trữ tối ưu một mẫu truy cập khác nhau.
+The first query specifies **one device and a short time window** and needs fast responses. The second reads massive event volumes while needing only a few fields such as timestamp, metric type, and value. Each storage layout optimizes a different access pattern.
 
-| Tiêu chí | Wide-column / column-family | Lưu trữ phân tích theo cột (columnar / OLAP) |
+| Criterion | Wide-Column / Column-Family | Columnar Analytical Storage (Columnar / OLAP) |
 |---|---|---|
-| Trọng tâm | Tìm và ghi dữ liệu theo khóa, mở rộng theo partition | Quét, lọc, tổng hợp nhiều hàng, đọc ít cột |
-| Tổ chức logic | Bảng gồm các partition; dữ liệu trong partition thường có trật tự theo khóa gom cụm hoặc cơ chế tương đương | Bảng dữ liệu logic vẫn gồm hàng và cột; cách **lưu vật lý** gom các giá trị cùng cột |
-| Đơn vị truy cập điển hình | Một hoặc một số partition/hàng có khóa cụ thể | Nhiều hàng, một tập cột được chọn |
-| Mẫu truy vấn thuận lợi | Tra cứu theo khóa, chuỗi thời gian của một thực thể, cập nhật theo định danh | `SUM`, `AVG`, `COUNT`, `GROUP BY`, lọc nhiều dữ liệu, báo cáo |
-| Ghi dữ liệu | Thường phù hợp ghi dồn dập và phân tán, tùy hệ quản trị | Thường tối ưu cho quét phân tích; hỗ trợ ghi theo lô hoặc trực tuyến tùy engine |
-| Chỉ mục/đường dẫn dữ liệu | Khóa phân vùng, khóa sắp xếp và các cấu trúc index theo engine | Metadata min/max, dictionary, zone map, partition pruning, data skipping; tùy engine |
-| Hệ tiêu biểu | Apache Cassandra, Apache HBase, Google Cloud Bigtable | Apache Parquet, Apache ORC (định dạng); ClickHouse, DuckDB, các kho OLAP (engine) |
-| Cần tránh suy luận | Không tự động phù hợp mọi phép `GROUP BY` trên toàn dữ liệu | Không tự động tốt cho mọi ghi từng hàng hoặc tra cứu bằng khóa |
+| Primary focus | Key-based lookups and writes, partition-based scaling | Scanning, filtering, and aggregating many rows across few columns |
+| Logical organization | Tables composed of partitions; rows within a partition ordered by clustering key or equivalent | Logical table still has rows and columns; **physical storage** groups values of the same column |
+| Typical access unit | One or a few partitions/rows with known keys | Many rows, a selected subset of columns |
+| Favorable query patterns | Key lookups, per-entity time series, ID-based updates | `SUM`, `AVG`, `COUNT`, `GROUP BY`, wide scans, reporting |
+| Data writes | Generally suited for intense, distributed writes depending on engine | Typically optimized for analytical scans; batch or streaming ingest depending on engine |
+| Indexes / data paths | Partition keys, sort keys, and engine-specific indexes | Min/max metadata, dictionaries, zone maps, partition pruning, data skipping; engine-dependent |
+| Representative systems | Apache Cassandra, Apache HBase, Google Cloud Bigtable | Apache Parquet, Apache ORC (formats); ClickHouse, DuckDB, OLAP warehouses (engines) |
+| What not to assume | Not automatically fast for arbitrary full-dataset `GROUP BY` | Not automatically ideal for frequent single-row writes or key lookups |
 
-**Điểm phân biệt cốt lõi:** *wide-column* mô tả một họ mô hình lưu trữ và truy cập phân tán theo khóa; *columnar* mô tả cách nhóm dữ liệu cùng cột để giảm chi phí truy vấn phân tích. Parquet và ORC là **định dạng file**, còn Cassandra, HBase, ClickHouse và DuckDB là **hệ thống hoặc engine**; không nên so sánh chúng như những sản phẩm hoàn toàn cùng tầng kiến trúc.
+**Core distinction:** *wide-column* describes a family of distributed key-addressed storage and access models; *columnar* describes grouping values by column to cut analytical query costs. Parquet and ORC are **file formats**, whereas Cassandra, HBase, ClickHouse, and DuckDB are **systems or engines**; do not compare them as products sitting at the exact same architectural layer.
 
-## 2. Wide-column là gì?
+## 2. What Is Wide-Column?
 
-Các hệ wide-column thường dùng một định danh hàng/partition để tìm đúng vùng dữ liệu, cho phép các hàng có số lượng hoặc sự hiện diện của các thuộc tính khác nhau, và cung cấp cách nhóm các cột hoặc sắp thứ tự dữ liệu theo khóa.
+Wide-column systems generally use a row/partition identifier to locate a storage region, allow rows to vary in the presence or count of attributes, and provide mechanisms to group columns or sort records by key.
 
-Khái niệm cần phân biệt theo từng họ hệ quản trị:
+Concepts differ slightly across families:
 
-- **Apache Cassandra:** bảng CQL có cấu trúc cột được khai báo rõ; `partition key` quyết định phân phối dữ liệu, còn `clustering columns` quyết định thứ tự dữ liệu bên trong một partition. Các giá trị cột có thể không hiện diện hoặc là `null` theo quy tắc lưu trữ của Cassandra. Cassandra không có bộ truy vấn quan hệ/phân tích tổng quát như một kho OLAP.
-- **Apache HBase và Bigtable:** các hàng được nhận diện bằng row key; cột được nhóm trong *column families*, với các qualifier và phiên bản theo thời gian tùy hệ thống. Một hàng có thể có các qualifier khác hàng khác; điều này tạo cảm giác “rộng” và thưa (*sparse*).
+- **Apache Cassandra:** CQL tables declare explicit columns; `partition key` governs data distribution and `clustering columns` define sort order inside a partition. Column values may be absent or `null` per Cassandra's storage rules. Cassandra lacks a general-purpose relational/analytical query engine like an OLAP warehouse.
+- **Apache HBase and Bigtable:** rows are addressed by row key; columns are grouped into *column families* with qualifiers and optional timestamps/versions. Different rows can carry different qualifiers, creating a "wide" and *sparse* appearance.
 
-Tên gọi *column-family* **không có nghĩa** mọi sản phẩm này lưu các vector giá trị của từng cột theo cách Parquet dùng cho phân tích. Chẳng hạn, HBase duy trì lưu trữ theo column family; còn mô hình đọc của Cassandra tập trung mạnh vào partition và clustering key. Chi tiết SSTable, cấu trúc bộ nhớ và compaction khác nhau theo sản phẩm/phiên bản. Không nên áp đặt một sơ đồ vật lý duy nhất cho toàn bộ họ wide-column.
+The name *column-family* **does not mean** these products store column value vectors like Parquet does for analytics. For example, HBase groups storage by column family, while Cassandra's read model centers on partition and clustering keys. SSTable internals, memory structures, and compaction vary by product and version. Do not impose a single physical diagram across the entire wide-column family.
 
-### Khóa đóng vai trò gì?
+### What Roles Do Keys Play?
 
-Với Cassandra, hai loại khóa có nhiệm vụ rõ ràng:
+In Cassandra, two key types have clear duties:
 
-| Khái niệm | Vai trò | Hệ quả khi chọn sai |
+| Concept | Role | Consequence of Poor Choice |
 |---|---|---|
-| `partition key` | Xác định partition để phân phối và định vị dữ liệu | Phân phối lệch, partition quá lớn hoặc truy vấn phải chạm nhiều partition |
-| `clustering key` | Xác định thứ tự/định danh hàng trong một partition | Khó lấy các sự kiện gần nhất hoặc quét đúng khoảng thời gian |
-| Primary key hoàn chỉnh | Kết hợp partition key và clustering columns để nhận diện hàng | Ghi lặp có thể cập nhật cùng hàng hoặc tạo hàng mới ngoài ý muốn |
+| `partition key` | Identifies partition for distribution and routing | Skewed load, oversized partitions, or queries touching too many partitions |
+| `clustering key` | Defines row order/identity inside a partition | Hard to retrieve latest events or scan exact time ranges |
+| Full primary key | Combines partition key and clustering columns to identify a row | Repeated writes may overwrite the same row or create unintended extra rows |
 
-Hình dung theo dữ liệu sự kiện:
+Visualizing event data:
 
 ```text
 Partition (device_id = sensor-17, event_day = 2026-11-21)
@@ -70,11 +70,11 @@ Partition (device_id = sensor-18, event_day = 2026-11-21)
   └─ 08:11:57Z · event-201 · humidity    · 69.0
 ```
 
-Đây là sơ đồ **logic** minh họa truy cập theo thiết bị và ngày; không khẳng định từng byte được xếp trên ổ đĩa đúng theo hình. Truy vấn một thiết bị/ngày có thể định vị partition, sau đó lấy vùng thời gian mong muốn theo thứ tự clustering. Truy vấn nhiệt độ của *tất cả* thiết bị trong nhiều tháng có thể phải tìm qua rất nhiều partition, không còn phù hợp với đường truy cập tối ưu này.
+This **logical** view illustrates access by device and day; it does not assert exact byte placement on disk. Querying one device/day locates the partition and scans the desired time window in clustering order. Querying temperatures across *all* devices over months touches vast numbers of partitions, diverging from this optimal path.
 
-## 3. Ví dụ thiết kế wide-column bằng Cassandra CQL
+## 3. Wide-Column Design Example with Cassandra CQL
 
-Giả định mỗi sự kiện có `deviceId`, `recordedAt` theo UTC, `eventId`, `metricType`, `value` và `unit`. Màn hình nghiệp vụ ưu tiên truy vấn: **một thiết bị, trong một ngày UTC, theo thời gian mới nhất**.
+Assume each event has `deviceId`, UTC `recordedAt`, `eventId`, `metricType`, `value`, and `unit`. The operational UI prioritizes: **one device, within one UTC day, newest first**.
 
 ```sql
 CREATE TABLE telemetry_by_device_day (
@@ -89,10 +89,10 @@ CREATE TABLE telemetry_by_device_day (
 ) WITH CLUSTERING ORDER BY (recorded_at DESC, event_id ASC);
 ```
 
-Ở đây `((device_id, event_day))` là **composite partition key**. Hai trường `recorded_at`, `event_id` tạo **clustering key**; `event_id` giúp các sự kiện có cùng thời điểm không đè lên cùng một hàng, miễn là ID được duy trì ổn định khi gửi lại sự kiện.
+Here `((device_id, event_day))` is the **composite partition key**. `recorded_at` and `event_id` form the **clustering key**; `event_id` ensures events sharing the same timestamp do not overwrite the same row, provided IDs remain stable across retries.
 
 ```sql
--- Mỗi thiết bị/ngày là một vùng dữ liệu được định vị bằng khóa.
+-- Each device/day is a region located directly by key.
 SELECT recorded_at, event_id, metric_type, value, unit
 FROM telemetry_by_device_day
 WHERE device_id = 'sensor-17'
@@ -102,33 +102,33 @@ WHERE device_id = 'sensor-17'
 LIMIT 100;
 ```
 
-Điều kiện cung cấp đầy đủ partition key và giới hạn khoảng clustering key, tương ứng mẫu đọc đã thiết kế. Vì `recorded_at` giảm dần, truy vấn lấy sự kiện gần nhất trước trong vùng lọc, miễn là không có `ORDER BY` khác thay đổi ý định. Lệnh CQL trên dùng literal để học cách đọc; ứng dụng Java nên dùng **prepared statement** và tham số để tránh ghép chuỗi đầu vào người dùng.
+The predicates supply the full partition key and bound the clustering range, matching the designed read pattern. Because `recorded_at` is ordered descending, the query retrieves recent events first within the filter unless overridden. The CQL snippet uses literals for readability; Java code should use a **prepared statement** with bound parameters to avoid concatenating user input.
 
-### Vì sao không đặt mỗi thiết bị vào một partition duy nhất?
+### Why Not Put Each Device in a Single Partition?
 
-Nếu khóa phân vùng chỉ là `device_id`, thiết bị chạy nhiều năm sẽ tích lũy quá nhiều hàng trong cùng partition. Partition lớn gây khó khăn cho compaction, repair, đọc và phân phối tải. Thêm `event_day` tạo **time bucket** theo ngày, giúp giới hạn kích thước partition và hỗ trợ chính sách lưu giữ; song đây chỉ là lựa chọn ban đầu. Thiết bị gửi hàng triệu sự kiện mỗi giờ vẫn có thể làm một partition/ngày quá lớn. Lúc đó cần đánh giá bucket theo giờ, loại phép đo hoặc shard có kiểm soát, đồng thời chấp nhận rằng truy vấn nhiều bucket sẽ cần nhiều lượt đọc và gộp kết quả.
+If the partition key were just `device_id`, a device running for years would pile rows into one partition. Huge partitions strain compaction, repair, reads, and load balancing. Adding `event_day` creates a daily **time bucket**, capping partition size and aiding retention; yet this is only an initial choice. A device emitting millions of events per hour can still bloat a daily partition. In that case, evaluate hourly buckets, metric type splitting, or controlled sharding—accepting that multi-bucket queries will require multiple reads and result merging.
 
-Hãy ước lượng trước khi chọn bucket. Ví dụ giả định một thiết bị gửi **10 sự kiện/giây** thì một ngày có `10 × 86.400 = 864.000` sự kiện. Kích thước dữ liệu thực phụ thuộc schema, metadata, bộ mã hóa, nén và hệ quản trị; không suy dung lượng partition chỉ bằng số dòng mà không đo trên dữ liệu thật. Cần tính thêm số thiết bị, sự phân bố tải theo giờ, thời gian giữ dữ liệu và mức đọc đồng thời.
+Estimate before picking buckets. For example, **10 events/second** produces `10 × 86,400 = 864,000` events/day. Actual disk size depends on schema, metadata, encoding, compression, and engine; do not estimate partition bytes purely from row counts without measuring real data. Also factor in device count, hourly load peaks, retention window, and read concurrency.
 
-### Truy vấn ngoài khóa phải được thiết kế riêng
+### Non-Key Queries Must Be Designed Separately
 
-Yêu cầu “tìm tất cả sự kiện có `metric_type = 'temperature'` trong tuần” không khớp với partition key `device_id, event_day`. Thêm `ALLOW FILTERING` để ép chạy một truy vấn lớn có thể làm độ trễ và lượng đọc tăng đột biến; đây không phải cách giải quyết mặc định cho production. Tùy quy mô, có thể xây **bảng truy cập khác** theo `metric_type`/thời gian hoặc chuyển nghiệp vụ tổng hợp sang hệ phân tích. Mỗi bảng dẫn xuất tạo thêm chi phí ghi, đồng bộ và kiểm soát tính nhất quán.
+Asking "find all `temperature` events this week" does not match `(device_id, event_day)`. Adding `ALLOW FILTERING` to force a broad query spikes latency and read amplification; it is not a default production solution. Depending on scale, build a **separate read table** keyed by `metric_type`/time or offload aggregations to an analytical engine. Each derived table adds write, sync, and consistency overhead.
 
-Thiết kế wide-column thường bắt đầu từ **danh sách truy vấn cần phục vụ** rồi mới chọn khóa. Nó có thể cố ý nhân bản dữ liệu để tối ưu những đường đọc quan trọng, nhưng phải xác định nguồn dữ liệu đúng, cách cập nhật bản sao và hành vi khi một lần ghi chỉ thành công một phần.
+Wide-column design starts with **the list of queries to serve** before choosing keys. It may intentionally duplicate data to optimize critical reads, while clearly defining the source of truth, replica updates, and partial-write handling.
 
-## 4. Lưu trữ phân tích theo cột là gì?
+## 4. What Is Columnar Analytical Storage?
 
-Giả sử tập dữ liệu có một triệu hàng, mỗi hàng gồm 20 trường, nhưng báo cáo chỉ cần ba trường `recorded_at`, `metric_type` và `value`. Cách lưu theo cột bố trí các **giá trị thuộc cùng một cột** gần nhau trong những nhóm hàng nhất định, để công cụ đọc phần cần thiết mà không phải luôn giải mã 17 cột còn lại.
+Suppose a dataset has one million rows with 20 fields each, while a report only needs `recorded_at`, `metric_type`, and `value`. Columnar storage places **values of the same column** contiguously within row groups so engines read only needed columns without decoding the other 17.
 
 ```text
-Dữ liệu logic (các hàng):
+Logical data (rows):
 
 event_id   recorded_at  device_id   metric_type  value
 e101       08:11:59     sensor-17   humidity     72.0
 e102       08:12:05     sensor-17   temperature  28.1
 e201       08:11:57     sensor-18   humidity     69.0
 
-Một nhóm hàng trong file columnar (mô phỏng):
+One row group in a columnar file (conceptual):
 
 column event_id:    [e101, e102, e201]
 column recorded_at: [08:11:59, 08:12:05, 08:11:57]
@@ -136,25 +136,25 @@ column device_id:   [sensor-17, sensor-17, sensor-18]
 column metric_type: [humidity, temperature, humidity]
 column value:       [72.0, 28.1, 69.0]
 
-Truy vấn AVG(value) WHERE metric_type = 'temperature'
-  → chủ yếu đọc metric_type và value trong các nhóm hàng phù hợp.
+Query AVG(value) WHERE metric_type = 'temperature'
+  → primarily reads metric_type and value across qualifying row groups.
 ```
 
-Hình trên chỉ minh họa cách đọc. Trong Parquet, dữ liệu được chia thành **row groups**, và mỗi row group chứa các **column chunks** của từng cột. Các chunk dùng encoding, compression và metadata tương ứng. Với cột lồng nhau, cách mã hóa còn dùng các cấp định nghĩa/lặp (*definition/repetition levels*), nên cấu trúc thật phong phú hơn năm mảng đơn giản.
+The illustration shows the reading concept. In Parquet, data is split into **row groups**, each holding **column chunks** per column with dedicated encoding, compression, and metadata. Nested columns also use definition/repetition levels, making the real format richer than five flat arrays.
 
-Những cơ chế thường giúp OLAP đọc nhanh:
+Mechanisms that accelerate OLAP reads:
 
-- **Column pruning:** bỏ qua các cột không nằm trong phép lọc, tính toán hoặc đầu ra.
-- **Predicate pushdown, row-group/file skipping:** dùng điều kiện và metadata (ví dụ min/max, thống kê) để bỏ qua vùng không thể chứa kết quả khi engine và dữ liệu hỗ trợ.
-- **Nén và encoding:** giá trị cùng cột thường có kiểu và phân bố tương tự, thuận lợi cho dictionary, run-length hoặc các kiểu mã hóa khác.
-- **Vectorized execution:** engine xử lý nhiều giá trị cùng lúc thay vì gọi một phép toán cho mỗi đối tượng hàng.
-- **Phân vùng dữ liệu phân tích:** tổ chức file theo ngày/tháng hoặc thuộc tính lọc thường gặp để tránh mở mọi file.
+- **Column pruning:** skips columns absent from filters, computations, or output.
+- **Predicate pushdown and row-group/file skipping:** leverages predicates and statistics (e.g., min/max) to skip regions that cannot match when supported by file and engine.
+- **Compression and encoding:** values in a column share types and distributions, suiting dictionary, run-length, or specialized encodings.
+- **Vectorized execution:** processes batches of values at once instead of invoking per-row object operations.
+- **Analytical partitioning:** organizes files by day/month or common filter attributes to avoid opening every file.
 
-Không phải engine nào cũng triển khai đầy đủ các cơ chế trên, và không phải truy vấn nào cũng hưởng lợi như nhau. Nếu muốn lấy **một hàng duy nhất theo ID** nhưng không có index/đường dẫn thích hợp, kho phân tích có thể phải đọc nhiều dữ liệu. Ngược lại, một số engine columnar hiện đại còn hỗ trợ ingest liên tục, truy vấn thời gian thực và tìm kiếm theo khóa; không nên quy mọi columnar database thành hệ chỉ đọc file theo lô.
+Not every engine implements every optimization, and not every query benefits equally. Fetching **a single row by ID** without an index/lookup path may force a columnar store to read substantial data. Conversely, some modern columnar engines support streaming ingest, real-time queries, and key lookups; do not stereotype every columnar database as batch-only files.
 
-## 5. Ví dụ phân tích cùng dữ liệu bằng Parquet và DuckDB
+## 5. Analytical Example on the Same Data with Parquet and DuckDB
 
-Giả sử luồng dữ liệu cảm biến đã được chuyển thành các file Parquet có schema nhất quán: `recorded_at`, `device_id`, `event_id`, `metric_type`, `value`, `unit`. Với ví dụ này, thời gian đã được chuẩn hóa về UTC; khi triển khai cần chọn rõ `TIMESTAMP` hay `TIMESTAMPTZ` và quy tắc timezone theo engine.
+Assume sensor events are written as Parquet files with a consistent schema: `recorded_at`, `device_id`, `event_id`, `metric_type`, `value`, `unit`. Timestamps here are normalized to UTC; in implementation, explicitly choose `TIMESTAMP` vs. `TIMESTAMPTZ` and engine timezone rules.
 
 ```sql
 SELECT
@@ -170,64 +170,64 @@ GROUP BY metric_type, hour_utc
 ORDER BY hour_utc;
 ```
 
-Đây là **SQL minh họa trên DuckDB**, không phải cú pháp CQL. Báo cáo chỉ cần đọc cột loại phép đo, thời gian và giá trị; nếu file và engine hỗ trợ thống kê hữu ích, một số vùng dữ liệu còn có thể được bỏ qua. Truy vấn không phụ thuộc việc biết trước `device_id` nào, vì nhiệm vụ là tổng hợp trên toàn bộ tập dữ liệu.
+This is **illustrative DuckDB SQL**, not CQL syntax. The report reads only metric type, timestamp, and value; if files and engine support useful stats, irrelevant chunks can be skipped. The query requires no prior knowledge of `device_id` because it aggregates across the full dataset.
 
-Để tập dữ liệu nhiều ngày hoạt động tốt, cần tổ chức các file hợp lý, chẳng hạn phân vùng theo ngày hoặc tháng và bảo đảm bộ máy truy vấn nhận biết partition. Chọn partition quá chi tiết như từng `event_id` sẽ tạo vô số file nhỏ, tăng overhead đọc metadata; chọn partition quá rộng có thể làm quét thừa. Phải cân đối kích thước file, khả năng gộp file, thời điểm dữ liệu đến muộn và bộ lọc của truy vấn.
+For multi-day datasets to perform well, organize files sensibly—such as partitioning by day or month and ensuring the query engine recognizes partitions. Partitioning too finely (e.g., per `event_id`) creates millions of tiny files and metadata overhead; partitioning too coarsely causes unnecessary scans. Balance file sizes, compaction, late-arriving data, and query filters.
 
-### Phân biệt ba cấp “cột” dễ nhầm lẫn
+### Distinguishing Three Easily Confused Levels of "Column"
 
-| Tên gọi | Mô tả đúng | Không suy ra |
+| Term | Accurate Description | Do Not Infer |
 |---|---|---|
-| Cột trong bảng CQL | Trường của một hàng, gắn với khóa partition/clustering | Mọi giá trị cột được đóng thành vector tối ưu `AVG` |
-| Column family trong HBase/Bigtable | Nhóm cột/qualifier để tổ chức và quản trị dữ liệu ở họ wide-column | Giống column chunk trong file Parquet |
-| Column chunk trong Parquet | Phần dữ liệu của một cột bên trong row group, kèm mã hóa/nén/metadata | Có thể truy cập từng hàng bằng khóa nghiệp vụ như Cassandra |
+| Column in a CQL table | Field of a row tied to partition/clustering keys | All column values packed into vectors optimized for `AVG` |
+| Column family in HBase/Bigtable | Grouping of columns/qualifiers for wide-column storage and administration | Equivalent to a Parquet column chunk |
+| Column chunk in Parquet | Data for one column inside a row group with encoding/compression/metadata | Row-level business-key access like Cassandra |
 
-Một bảng có **rất nhiều cột** trong RDBMS vẫn không mặc nhiên là *wide-column database*. Ngược lại, việc một hệ wide-column hỗ trợ một ít truy vấn tổng hợp không biến nó thành kho phân tích theo cột.
+An RDBMS table with **many columns** does not automatically make it a *wide-column database*. Conversely, a wide-column system supporting basic aggregates does not turn it into a columnar analytical warehouse.
 
-## 6. So sánh bằng hai truy vấn và một quyết định thiết kế
+## 6. Comparing Two Queries and One Design Choice
 
-Giả sử ứng dụng cần đáp ứng đồng thời hai use case:
+Suppose the application serves two use cases simultaneously:
 
-| Use case | Truy vấn | Lựa chọn khởi đầu phù hợp | Lý do |
+| Use Case | Query | Appropriate Starting Choice | Rationale |
 |---|---|---|---|
-| Màn hình vận hành | 100 sự kiện mới nhất của `sensor-17` trong ngày | Cassandra với khóa `(device_id, event_day)` và clustering thời gian | Định vị đúng partition và quét một đoạn có giới hạn |
-| Thống kê toàn đội thiết bị | `AVG(value)` theo giờ/loại đo trong tuần | File Parquet + engine OLAP, hoặc kho columnar tương đương | Đọc vài cột, lọc dữ liệu thời gian và gộp nhiều hàng |
-| Tìm một sự kiện theo `event_id` | Tra cứu chính xác, tần suất cao | Cần bảng/index truy cập phù hợp trong hệ vận hành | Bảng Cassandra đã thiết kế không hỗ trợ tra cứu trực tiếp chỉ bằng `event_id` |
-| Dashboard tổng hợp gần thời gian thực | Thống kê theo cửa sổ thời gian với độ trễ giới hạn | Engine phân tích hỗ trợ ingest streaming hoặc bảng tổng hợp cập nhật liên tục | Yêu cầu thời gian tươi mới và khả năng aggregate, phải đo theo SLA |
+| Operational dashboard | Latest 100 events of `sensor-17` today | Cassandra keyed by `(device_id, event_day)` with time clustering | Routes directly to partition and scans a bounded slice |
+| Fleet-wide analytics | Hourly `AVG(value)` by metric over a week | Parquet files + OLAP engine, or equivalent columnar store | Reads few columns, filters time ranges, aggregates many rows |
+| Find one event by `event_id` | Exact high-frequency lookup | Needs dedicated operational table/index | Existing Cassandra table cannot look up directly by `event_id` alone |
+| Near-real-time aggregate dashboard | Time-window stats with bounded latency | Streaming-capable analytical engine or continuously updated summary tables | Freshness and aggregation needs must be measured against SLA |
 
-**Không có lựa chọn thắng tuyệt đối.** Hệ thống có thể dùng wide-column làm nguồn phục vụ API và một bộ lưu trữ theo cột cho thống kê. Nhưng nếu workload thực chỉ có vài nghìn sự kiện/ngày, một cơ sở dữ liệu quan hệ có chỉ mục phù hợp đôi khi đơn giản hơn cả hai. Cần cân nhắc khối lượng, truy vấn, tính nhất quán, khả năng vận hành và chi phí trước khi thêm công nghệ.
+**There is no universal winner.** A system can use wide-column for serving APIs and columnar storage for analytics. Yet if actual traffic is only a few thousand events per day, a well-indexed relational database is often simpler than both. Weigh volume, queries, consistency, operations, and cost before adding extra engines.
 
-## 7. Đường đi từ dữ liệu vận hành sang dữ liệu phân tích
+## 7. Data Pipeline from Operational to Analytical Storage
 
-Trong ứng dụng Java có cả màn hình theo thiết bị lẫn báo cáo toàn hệ thống, luồng dữ liệu có thể được thiết kế như sau:
+In a Java application serving both per-device views and system-wide reporting, data flow can be structured as:
 
 ```mermaid
 flowchart LR
-    A[Thiết bị / API Java] --> B[Kiểm tra sự kiện và ID]
-    B --> C[(Wide-column: truy vấn vận hành)]
-    B --> D[Luồng sự kiện bền vững]
-    D --> E[Biến đổi, chuẩn hóa, khử trùng lặp]
-    E --> F[(Parquet / kho columnar)]
+    A[Device / Java API] --> B[Validate event and ID]
+    B --> C[(Wide-column: operational queries)]
+    B --> D[Durable event stream]
+    D --> E[Transform, normalize, deduplicate]
+    E --> F[(Parquet / columnar store)]
     F --> G[SQL / OLAP / Dashboard]
 ```
 
-Sơ đồ là **kiến trúc tham khảo**, chưa phải bảo đảm rằng ghi vào `C` và `D` sẽ cùng thành công. Nếu ứng dụng ghi hai nơi trực tiếp rồi gặp lỗi giữa chừng, dữ liệu phục vụ API và báo cáo có thể khác nhau. Có thể dùng nguồn sự kiện bền vững làm điểm nhận chung, hoặc cơ chế CDC/outbox tương thích với hệ lưu trữ đã chọn, để tạo lại luồng downstream và theo dõi sự kiện bị thiếu. Với mỗi kiến trúc cần chỉ rõ **nguồn sự thật**, cách xử lý lỗi và cách phát lại khi cần.
+This diagram is a **reference architecture**, not a guarantee that writes to `C` and `D` succeed together. Dual-writing directly to two stores risks partial failures causing API and report divergence. Use a durable event stream as the single ingestion entry point—or CDC/outbox mechanisms suited to the chosen store—to rebuild downstream datasets and detect missing events. Every architecture must specify its **source of truth**, error handling, and replay path.
 
-Một số vấn đề phải giải quyết rõ ràng:
+Issues to address explicitly:
 
-1. **Định danh/idempotency:** mỗi sự kiện giữ nguyên `eventId` qua các lần retry. Không tạo ID mới khi phát lại một sự kiện đã được nhận; ở downstream cần khóa khử trùng lặp hoặc quy tắc upsert đúng với nghiệp vụ.
-2. **Thời gian:** phân biệt `recordedAt` (thiết bị đo), `receivedAt` (server nhận) và thời gian pipeline xử lý. Dữ liệu có thể đến muộn hoặc sai đồng hồ; định nghĩa rõ cửa sổ thống kê và chính sách cập nhật kết quả cũ.
-3. **Schema:** phiên bản thông điệp cần hỗ trợ chuyển đổi; đổi `value` từ số sang chuỗi hoặc đổi đơn vị đo mà không chuẩn hóa sẽ làm báo cáo sai.
-4. **Đối soát:** đo số sự kiện theo thời gian, số bản ghi bị từ chối, độ trễ pipeline và chênh lệch giữa dữ liệu nguồn với dữ liệu phân tích. Dashboard có thể trễ vài phút ngay cả khi API đã hiển thị sự kiện.
-5. **Xóa dữ liệu:** chính sách retention, yêu cầu xóa và thay đổi quyền truy cập phải đi qua cả nguồn vận hành, hàng đợi và tập dữ liệu phân tích/backup theo chính sách áp dụng.
+1. **Identity/idempotency:** preserve the same `eventId` across retries. Never mint a new ID when replaying an already-accepted event; downstream needs deduplication keys or business-correct upsert rules.
+2. **Time:** distinguish `recordedAt` (device clock), `receivedAt` (server receipt), and pipeline processing time. Data can arrive late or with skewed clocks; define aggregation windows and backfill rules clearly.
+3. **Schema:** versioned messages must handle evolution; changing `value` from numeric to string or altering units without normalization corrupts reports.
+4. **Reconciliation:** track event counts over time, rejected records, pipeline lag, and discrepancies between source and analytical stores. Dashboards may lag by minutes even when operational APIs show events immediately.
+5. **Data deletion:** retention policies, deletion requests, and access changes must propagate across operational stores, queues, and analytical datasets/backups per applicable policy.
 
-### Khi nào chấp nhận độ trễ?
+### When Is Latency Acceptable?
 
-Màn hình một thiết bị thường cần dữ liệu rất mới, trong khi báo cáo tuần có thể chấp nhận vài phút hoặc vài giờ chậm. Hãy định nghĩa **freshness SLA** và hiển thị thời điểm dữ liệu được cập nhật. Không nên để người dùng hiểu “số liệu thời gian thực” khi pipeline đang chạy theo đợt mỗi ngày. Nếu kết quả báo cáo tham gia quyết định nghiệp vụ quan trọng, cần xác định mức độ hoàn tất dữ liệu, cách làm tròn, dữ liệu đến muộn và khả năng tính lại.
+Single-device operational screens usually need very fresh data, whereas weekly reports can tolerate minutes or hours of delay. Define a **freshness SLA** and surface the "data as of" timestamp. Never imply "real-time numbers" if pipelines run daily batches. When reports drive critical business decisions, define data completeness, rounding rules, late-data handling, and recomputation procedures.
 
-## 8. Góc nhìn ứng dụng Java: repository và hợp đồng truy cập
+## 8. Java Application View: Repositories and Access Contracts
 
-Mã nghiệp vụ Java không nên phải biết cả cú pháp CQL lẫn định dạng Parquet. Một thiết kế thực dụng tách hai cổng đọc/ghi theo yêu cầu:
+Java business logic should stay decoupled from both CQL syntax and Parquet formats. A practical design separates two read/write ports by access requirement:
 
 ```java
 import java.time.Instant;
@@ -267,9 +267,9 @@ interface SensorAnalyticsQuery {
 }
 ```
 
-`SensorEventRepository` diễn đạt truy cập **theo thiết bị/ngày**, phù hợp khóa wide-column. `SensorAnalyticsQuery` diễn đạt truy vấn **theo tập dữ liệu và khoảng thời gian**, có thể triển khai bằng một dịch vụ SQL/OLAP hoặc một API phục vụ kết quả đã tổng hợp. Sự tách biệt bảo vệ domain trước khác biệt về nguồn dữ liệu và đặc tính độ trễ.
+`SensorEventRepository` expresses **per-device/day** access suited to wide-column keys. `SensorAnalyticsQuery` expresses **dataset-wide time-window** queries, implementable via SQL/OLAP or an aggregated-metrics API. This separation shields the domain from differences in underlying stores and latency profiles.
 
-Ví dụ phần ghi cho Cassandra Java Driver 4.x, giả sử `CqlSession` được quản lý và cấu hình kết nối ở lớp hạ tầng:
+Example write implementation using Cassandra Java Driver 4.x, assuming `CqlSession` is lifecycle-managed in infrastructure:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -290,7 +290,7 @@ final class CassandraSensorWriter {
     }
 
     void save(SensorEvent e) {
-        // eventDayUtc phải được tính nhất quán từ recordedAt theo UTC.
+        // eventDayUtc must be derived consistently from recordedAt in UTC.
         session.execute(insert.bind(
             e.deviceId(), e.eventDayUtc(), e.recordedAt(),
             e.eventId(), e.metricType(), e.value(), e.unit()
@@ -299,82 +299,82 @@ final class CassandraSensorWriter {
 }
 ```
 
-`PreparedStatement` tránh ghép câu truy vấn từ chuỗi đầu vào và giúp tái sử dụng câu lệnh. Đoạn mã minh họa **đường ghi**, không thay thế validation, timeout, chiến lược retry, kiểm tra quyền hoặc cơ chế xử lý backpressure. Trong Java, `LocalDate` biểu diễn ngày UTC của bucket, còn `Instant` biểu diễn thời điểm; nếu dùng múi giờ mặc định của máy để tính `eventDayUtc`, dữ liệu có thể được ghi sai partition tại ranh giới ngày.
+`PreparedStatement` avoids string concatenation and enables statement reuse. This snippet illustrates **the write path**, not validation, timeouts, retry policies, authorization, or backpressure. In Java, `LocalDate` represents the UTC bucket date while `Instant` represents the timestamp; deriving `eventDayUtc` using the JVM default timezone can route events to the wrong partition around midnight.
 
-`double` là ví dụ cho giá trị cảm biến, không nên dùng cho khoản tiền cần tính chính xác thập phân. Với dữ liệu thực tế, cần kiểm tra `NaN`, `Infinity`, đơn vị đo và dải hợp lệ trước khi chấp nhận sự kiện; cơ sở dữ liệu không biết mọi quy tắc vật lý hay nghiệp vụ của cảm biến.
+`double` illustrates a sensor measurement—never use it for monetary amounts needing decimal accuracy. In production, reject `NaN`, `Infinity`, invalid units, and out-of-range measurements before accepting events; databases do not enforce physical or domain sensor rules automatically.
 
-### Tránh hiểu sai về kiểm soát đồng thời
+### Avoid Misunderstandings About Concurrency Control
 
-Ghi cùng primary key trong Cassandra thường có ngữ nghĩa **upsert**; một bản ghi đến muộn hoặc một retry với nội dung khác có thể ảnh hưởng dữ liệu tùy timestamp và quy tắc giải quyết xung đột. `eventId` ổn định hỗ trợ idempotency nhưng **không đủ** nếu hệ thống sinh lại payload khác với cùng ID. Những thao tác cần điều kiện như `IF NOT EXISTS` có thể dùng cơ chế lightweight transaction của Cassandra khi thích hợp, đổi lại chi phí đồng bộ lớn hơn. Mức nhất quán của đọc/ghi còn phụ thuộc consistency level, replication và tình trạng cụm; không thể mặc định rằng mọi lần ghi đều có giao dịch ACID đa hàng.
+Writing to the same primary key in Cassandra typically has **upsert** semantics; a late record or a retry carrying different content can affect state depending on timestamps and conflict-resolution rules. A stable `eventId` helps idempotency, **but is insufficient** if the system regenerates different payloads under the same ID. Conditional operations like `IF NOT EXISTS` can use Cassandra lightweight transactions when needed, trading off higher coordination latency. Read/write consistency also depends on consistency levels, replication, and cluster health; never assume every write provides multi-row ACID transactions.
 
-Ở kho phân tích, việc đọc trên dữ liệu đang nạp có thể cho kết quả khác giữa hai lần chạy vì batch hoặc streaming ingestion chưa hoàn tất. Nếu báo cáo phải lặp lại chính xác, chọn **snapshot/version** hoặc mốc dữ liệu hoàn tất, tùy khả năng của engine.
+In analytical stores, querying data mid-ingestion can yield different results across consecutive runs as batch or streaming loads progress. When reports must be strictly reproducible, query against a fixed **snapshot/version** or completed watermark, depending on engine support.
 
-## 9. Thiết kế chỉ mục, lưu giữ và vận hành
+## 9. Indexing, Retention, and Operations
 
-| Mặt vận hành | Wide-column | Columnar analytics |
+| Operational Aspect | Wide-Column | Columnar Analytics |
 |---|---|---|
-| Thiết kế dữ liệu | Xác định truy vấn trước rồi chọn partition/clustering key; tránh hot partition | Chọn schema, cột cần đọc, sắp xếp/partition dữ liệu theo bộ lọc thường gặp |
-| Đọc | Giới hạn số partition, số hàng và khoảng thời gian; theo dõi tail latency | Đo lượng dữ liệu quét, tỷ lệ bỏ qua file/row group, hiệu quả nén và thời gian tổng hợp |
-| Ghi | Kiểm soát idempotency, write amplification, compaction, tombstone | Tránh file quá nhỏ, thiết kế batch/stream ingestion, gộp file và xử lý dữ liệu trễ |
-| Chỉ mục | Khóa chính là đường truy cập ưu tiên; secondary index tùy hệ và workload | Metadata thống kê, sorting/data skipping, index chuyên dụng tùy engine |
-| Lưu giữ | TTL/retention ảnh hưởng tombstone, compaction, khả năng repair | Partition lifecycle, xóa/cập nhật file hoặc table format hỗ trợ mutation |
-| Khôi phục | Snapshot/backup, replication, repair, kiểm thử restore theo sản phẩm | Snapshot/version của dataset, catalog/metadata, backup và kiểm thử restore |
+| Data modeling | Define queries first, pick partition/clustering keys; avoid hot partitions | Pick schema, target columns, sort/partition layout matching common filters |
+| Reads | Bound partition count, rows, and time range; monitor tail latency | Track bytes scanned, file/row-group skipping ratio, compression efficiency, aggregation time |
+| Writes | Control idempotency, write amplification, compaction, tombstones | Avoid tiny files, design batch/stream ingest, compact files, handle late data |
+| Indexing | Primary key is the primary path; secondary indexes depend on engine and load | Statistical metadata, sorting/data skipping, specialized indexes per engine |
+| Retention | TTL/retention impacts tombstones, compaction, and repair | Partition lifecycle, file deletion/rewrites, or mutation-capable table formats |
+| Recovery | Snapshots/backups, replication, repair, product-specific restore drills | Dataset snapshots/versions, catalog/metadata backups, tested restores |
 
-### Một số rủi ro cụ thể của wide-column
+### Specific Risks of Wide-Column
 
-- **Hot partition:** một khóa tập trung phần lớn truy cập, làm một số nút chịu tải cao hơn các nút khác.
-- **Partition quá lớn:** số hàng hoặc dung lượng trong partition tăng không kiểm soát, kéo theo chi phí compaction và truy vấn.
-- **Tombstone:** xóa hoặc TTL tạo dấu vết xóa trong nhiều cơ chế LSM; nhiều tombstone có thể làm truy vấn chậm và làm công tác compaction/repair khó hơn.
-- **Thiết kế sai khóa:** truy vấn phổ biến không lọc được partition, buộc quét diện rộng hoặc nhân bản dữ liệu quá mức.
+- **Hot partition:** one key absorbs disproportionate traffic, overloading specific nodes.
+- **Oversized partition:** unbounded rows/bytes in one partition bloat compaction and query costs.
+- **Tombstones:** deletes or TTLs create deletion markers in LSM engines; excessive tombstones slow queries and burden compaction/repair.
+- **Misaligned keys:** common queries cannot restrict partitions, forcing wide scans or excessive table duplication.
 
-Ví dụ Cassandra có thể dùng chiến lược compaction theo cửa sổ thời gian (*TimeWindowCompactionStrategy*) cho một số workload chuỗi thời gian có TTL và đặc tính gần như append-only. Không nên mặc định một cấu hình compaction sẽ tốt cho mọi loại bảng hoặc thay đổi mà không đo hiệu năng và tính đến điều kiện dữ liệu đến muộn.
+For example, Cassandra offers `TimeWindowCompactionStrategy` for certain time-series workloads with TTLs and mostly append-only writes. Never assume one compaction strategy fits every table or switch strategies without benchmarking and accounting for late-arriving data.
 
-### Một số rủi ro cụ thể của columnar analytics
+### Specific Risks of Columnar Analytics
 
-- **Too many small files:** nhiều file nhỏ khiến chi phí mở file, metadata và lập kế hoạch truy vấn lớn.
-- **Partition không khớp truy vấn:** quét nhiều ngày/tháng dù báo cáo chỉ cần phạm vi hẹp.
-- **Dữ liệu không cùng đơn vị hoặc schema:** cùng tên `value` nhưng đơn vị khác, làm kết quả trung bình vô nghĩa.
-- **Cập nhật/xóa từng dòng nhiều lần:** tùy định dạng file và table format, việc thay đổi bản ghi có thể phải ghi lại dữ liệu hoặc dùng delta/delete file trước khi compaction.
+- **Too many small files:** file-open, metadata, and query-planning costs soar.
+- **Partitions misaligned with queries:** scanning days/months when reports need narrow slices.
+- **Inconsistent units or schemas:** columns sharing the name `value` with mixed units invalidate averages.
+- **Frequent row-level updates/deletes:** depending on file and table format, mutations may require rewriting data or writing delta/delete files prior to compaction.
 
-Parquet đơn thuần là định dạng file và không tự cung cấp khóa chính duy nhất, giao dịch nhiều người ghi hay quyền truy cập. Khi xây lakehouse, các khả năng commit, snapshot, schema evolution, delete/update cần một **table format/catalog hoặc dịch vụ quản trị** phù hợp (ví dụ Apache Iceberg, Delta Lake hoặc cơ chế tương đương), và phải kiểm tra tính năng thực tế theo phiên bản đang dùng.
+Parquet by itself is just a file format and does not provide unique primary keys, multi-writer transactions, or access control. In lakehouse architectures, commits, snapshots, schema evolution, and updates/deletes require a suitable **table format/catalog or governance layer** (e.g., Apache Iceberg, Delta Lake, or equivalent), verifying actual capabilities in your version.
 
-### Tính bền vững và bảo mật
+### Durability and Security
 
-Với cả hai mô hình, **replication không thay thế backup**. Đặt mục tiêu mất dữ liệu cho phép (RPO), thời gian phục hồi (RTO), diễn tập restore và kiểm tra tính toàn vẹn sau phục hồi. Hệ phục vụ API cần chính sách timeout, retry có giới hạn và phát hiện lần ghi đã thành công nhưng client mất phản hồi. Kho phân tích cần bảo đảm có thể dựng lại từ dữ liệu gốc hoặc khôi phục được cùng schema, partition metadata và các phiên bản dataset cần thiết.
+In both models, **replication does not replace backups**. Set RPO and RTO targets, rehearse restores, and verify post-restore integrity. Operational APIs need timeouts, bounded retries, and detection of writes that succeeded despite lost client responses. Analytical stores must be rebuildable from raw sources or restorable alongside schemas, partition metadata, and dataset versions.
 
-Dữ liệu cảm biến có thể gắn với người dùng, địa điểm hoặc hoạt động của một cá nhân. Giới hạn cột xuất sang phân tích, phân quyền truy cập ở API và kho dữ liệu, mã hóa khi truyền/lưu theo yêu cầu, đặt thời hạn giữ dữ liệu và kiểm soát truy vết truy cập. Khi phát sinh yêu cầu xóa, phải xác định các bản sao, file cũ, snapshot và backup được xử lý theo chính sách nào.
+Sensor data can link to individuals, locations, or personal activity. Restrict columns exported to analytics, enforce API and warehouse authorization, encrypt in transit/at rest per policy, set retention expirations, and audit access. When deletion requests arrive, define how copies, old files, snapshots, and backups are handled under policy.
 
-## 10. Quy trình chọn mô hình theo workload
+## 10. Workload-Based Model Selection Workflow
 
-Trước khi quyết định, hãy trả lời các câu hỏi theo thứ tự:
+Before deciding, answer these questions in order:
 
-1. **Truy vấn chính là gì?** Lấy vài hàng theo khóa hay tổng hợp trên hàng triệu hàng? Liệt kê truy vấn cụ thể, trường lọc, thứ tự sắp xếp, giới hạn kết quả và tần suất.
-2. **Dữ liệu lớn lên ra sao?** Số bản ghi mỗi thiết bị, độ lệch giữa các thiết bị, kích thước bản ghi và thời gian giữ dữ liệu. Phân phối không đều quan trọng hơn chỉ nhìn tổng số hàng.
-3. **Độ trễ và tính mới đến mức nào?** API cần phản hồi trong mili giây hay báo cáo chấp nhận dữ liệu chậm vài phút? Cần kết quả chính xác tại snapshot hay tổng hợp gần đúng?
-4. **Dữ liệu được thay đổi thế nào?** Ghi thêm sự kiện, cập nhật từng bản ghi hay cập nhật/xóa hàng loạt? Có yêu cầu giao dịch xuyên nhiều bản ghi không?
-5. **Ai vận hành?** Đội ngũ có thể quản lý cụm wide-column, pipeline và kho OLAP không? Có yêu cầu backup, audit, đa vùng và chi phí lưu trữ/truy vấn rõ ràng chưa?
+1. **What is the primary query?** Fetching a few rows by key, or aggregating across millions of rows? List concrete queries, filter fields, sort orders, limits, and frequencies.
+2. **How does data grow?** Records per device, skew across devices, record sizes, and retention period. Skewed distributions matter more than averages.
+3. **What latency and freshness are needed?** Millisecond API responses, or reports tolerating minutes of lag? Snapshot-exact figures or approximate rollups?
+4. **How does data mutate?** Appending events, updating single records, or bulk updates/deletes? Are multi-record transactions required?
+5. **Who operates it?** Can the team manage a wide-column cluster, ingestion pipelines, and an OLAP store? Are backup, audit, multi-region, and storage/query cost models clear?
 
-Sau đó **đo thử** với dữ liệu gần thực tế: p95/p99 latency của truy vấn khóa trên wide-column; lượng byte quét, thời gian `GROUP BY`, chi phí ingest và độ trễ của pipeline trên columnar. Đánh giá lại khi kiểu truy vấn hoặc tỷ lệ dữ liệu thay đổi. Đừng chọn công nghệ chỉ theo tên gọi có chữ “cột”.
+Then **benchmark** on realistic data: p95/p99 key-lookup latency on wide-column; bytes scanned, `GROUP BY` time, ingest cost, and pipeline lag on columnar. Re-evaluate when query shapes or data ratios change. Never pick technology merely because its name includes "column".
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một nền tảng quản lý 50.000 thiết bị. Mỗi thiết bị gửi trung bình 2 sự kiện/giây, nhưng 1% thiết bị gửi tới 100 sự kiện/giây vào giờ cao điểm. Hệ thống cần:
+A platform manages 50,000 devices. Each emits 2 events/second on average, while 1% of devices emit up to 100 events/second during peak hours. The system must:
 
-- Hiển thị 200 sự kiện gần nhất của một thiết bị trong ngày, ưu tiên phản hồi nhanh.
-- Tính tỷ lệ lỗi theo khu vực và theo giờ trong 90 ngày, phục vụ dashboard.
-- Giữ dữ liệu vận hành 30 ngày và dữ liệu tổng hợp 12 tháng.
-- Hỗ trợ sự kiện gửi trễ tối đa 24 giờ, không đếm trùng khi client retry.
+- Display a device's 200 most recent events for the day with fast response times.
+- Compute hourly error rates by region over 90 days for dashboards.
+- Retain operational data for 30 days and aggregated data for 12 months.
+- Accept late events up to 24 hours late without double-counting client retries.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Đề xuất partition key và clustering key cho bảng sự kiện vận hành. Ước lượng số sự kiện mỗi partition của thiết bị thường và thiết bị cao điểm; cân nhắc bucket theo ngày hoặc giờ.
-2. Đề xuất schema báo cáo với `region`, `metricType`, `recordedAt` và `value`. Nêu cách phân vùng hoặc tổ chức file để tính tỷ lệ lỗi theo khu vực/giờ.
-3. Vẽ luồng nạp dữ liệu vào kho phân tích, xác định nguồn sự thật và cơ chế chống đếm trùng theo `eventId`.
-4. Xác định xử lý dữ liệu đến muộn, cơ chế tính lại cửa sổ thống kê, thời gian tươi mới của dashboard và cách đối soát số lượng sự kiện.
-5. Đưa ra hai phép đo chứng minh thiết kế vận hành nhanh và hai phép đo chứng minh kho phân tích hiệu quả; nêu cách khôi phục khi một bước pipeline thất bại.
+1. Propose partition and clustering keys for the operational events table. Estimate events per partition for typical vs. peak devices; evaluate daily vs. hourly buckets.
+2. Propose a reporting schema with `region`, `metricType`, `recordedAt`, and `value`. Explain how to partition or organize files for regional/hourly error rates.
+3. Sketch the ingestion pipeline into the analytical store, identifying the source of truth and deduplication by `eventId`.
+4. Specify late-data handling, window recomputation, dashboard freshness, and event count reconciliation.
+5. List two metrics proving the operational design is fast and two proving the analytical store is efficient; explain recovery if a pipeline stage fails.
 
-**Gợi ý kiểm tra:** thiết bị trung bình phát `2 × 86.400 = 172.800` sự kiện/ngày; thiết bị ở mức cao điểm 100 sự kiện/giây *nếu duy trì cả ngày* sẽ tạo `8.640.000` sự kiện/ngày. Không được dùng số trung bình để mặc định mọi partition đều an toàn. Cần đo kích thước byte thực tế, tần suất cao điểm và phân bố tải rồi mới chốt bucket.
+**Sanity check hint:** an average device emits `2 × 86,400 = 172,800` events/day; a peak device at 100 events/second *if sustained all day* produces `8,640,000` events/day. Never assume averages prove every partition is safe. Measure real byte sizes, peak durations, and load skew before finalizing buckets.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Wide-column** phù hợp khi ứng dụng cần đọc/ghi có định hướng theo khóa, đặc biệt với dữ liệu phân tán và truy vấn đã biết trước. **Lưu trữ phân tích theo cột** phát huy hiệu quả khi phải đọc ít cột trên rất nhiều hàng để lọc, gom nhóm và tính toán. Từ “column” chỉ là tên gọi chung, không đồng nghĩa tổ chức lưu trữ giống nhau. Trong persistence cho Java, quyết định nên bắt đầu từ **mẫu truy cập, ranh giới nhất quán, khối lượng, độ tươi dữ liệu và khả năng vận hành**; nếu cần cả hai nhóm nhu cầu, hãy thiết kế rõ cách chuyển dữ liệu và bảo đảm tính đúng đắn giữa hệ vận hành và hệ phân tích.
+**Wide-column** fits applications needing key-directed reads/writes, especially with distributed data and known queries. **Columnar analytical storage** excels when reading a few columns across vast numbers of rows for filtering, grouping, and aggregation. The shared word "column" does not imply identical physical layouts. In Java persistence, base decisions on **access patterns, consistency boundaries, scale, data freshness, and operational capability**; if both workloads are needed, clearly engineer data pipelines and correctness guarantees between operational and analytical systems.

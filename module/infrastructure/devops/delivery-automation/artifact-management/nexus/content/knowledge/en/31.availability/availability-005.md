@@ -1,166 +1,166 @@
-# Đánh giá proxy vùng, sao chép và dự phòng theo tính năng sẵn có
+# Evaluating Regional Proxies, Replication, and Failover by Available Features
 
-Trong một chuỗi build và phát hành phân tán, Nexus Repository có thể trở thành điểm nghẽn khi nhóm ở xa phải tải artifact qua đường truyền liên vùng, khi kho upstream tạm ngừng hoạt động hoặc khi cả một vùng triển khai gặp sự cố. Một kiến trúc phù hợp cần trả lời ba câu hỏi riêng: người dùng ở mỗi vùng lấy artifact nhanh đến đâu, artifact cần thiết đã có sẵn ở vùng đó hay chưa, và dịch vụ có thể phục hồi thế nào khi một node hoặc một vùng bị mất.
+In a distributed build and release pipeline, Nexus Repository can become a bottleneck when remote teams must download artifacts across inter-region links, when an upstream repository suffers a temporary outage, or when an entire deployment region experiences an incident. A sound architecture must answer three distinct questions: how fast users in each region can fetch artifacts, whether required artifacts are already present in that region, and how the service recovers when a node or region is lost.
 
-Các câu hỏi này tương ứng với những cơ chế khác nhau của Sonatype Nexus Repository: proxy repository để cache theo nhu cầu, Content Replication để chủ động đưa artifact đến một instance khác, High Availability (HA) để duy trì dịch vụ khi node lỗi, và Disaster Recovery (DR) để khôi phục ở địa điểm dự phòng. Không nên xem các cơ chế này là những tên gọi khác nhau của cùng một kiểu sao chép. Chúng bảo vệ các lớp khác nhau và có điều kiện triển khai khác nhau.
+These questions map to distinct Sonatype Nexus Repository mechanisms: proxy repositories for on-demand caching, Content Replication to proactively push artifacts to another instance, High Availability (HA) to sustain service when a node fails, and Disaster Recovery (DR) to recover at a standby location. Do not treat these mechanisms as different names for the same kind of copying. They protect different layers and carry different deployment prerequisites.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt cache vùng, content replication, HA và DR theo mục tiêu, luồng dữ liệu và giới hạn.
-- Chọn mô hình phân phối artifact cho một hoặc nhiều vùng triển khai.
-- Đánh giá ảnh hưởng của cache TTL, cache âm, băng thông và dung lượng lưu trữ.
-- Đối chiếu yêu cầu với edition, phiên bản Nexus Repository và hạ tầng dữ liệu đang sử dụng.
-- Xây dựng kịch bản kiểm thử, failover và phục hồi có RPO/RTO đo được.
+- Distinguish regional caching, content replication, HA, and DR by objective, data flow, and limitations.
+- Choose an artifact distribution model for single- or multi-region deployments.
+- Evaluate the impact of cache TTL, negative caching, bandwidth, and storage capacity.
+- Cross-check requirements against edition, Nexus Repository version, and underlying data infrastructure.
+- Build test, failover, and recovery scenarios with measurable RPO/RTO.
 
-## 1. Phân biệt các lớp sẵn sàng
+## 1. Distinguishing Availability Layers
 
-Trước khi chọn kiến trúc, cần xác định chính xác thành phần nào phải tiếp tục hoạt động khi có sự cố.
+Before choosing an architecture, pinpoint exactly which components must keep operating during an incident.
 
-| Cơ chế | Mục tiêu chính | Cách dữ liệu đến nơi phục vụ | Phạm vi bảo vệ | Giới hạn quan trọng |
+| Mechanism | Primary objective | How data reaches the serving location | Protection scope | Key limitations |
 |---|---|---|---|---|
-| Proxy repository vùng | Giảm độ trễ và tải đọc liên vùng | Tải artifact khi client yêu cầu; lưu cache tại instance vùng | Đường đọc artifact, nhất là dependency đã được cache | Cache lạnh hoặc artifact chưa có vẫn cần upstream; không sao chép toàn bộ cơ sở dữ liệu và cấu hình |
-| Content Replication | Làm artifact có sẵn trước tại instance đích | Instance đích chủ động lấy artifact từ repository hosted nguồn theo lịch | Phân phối trước các artifact được chọn giữa nhiều instance | Cần Nexus Repository Pro, PostgreSQL ở cả hai đầu và mạng đủ băng thông; không phải cơ chế DR |
-| High Availability (HA) | Duy trì endpoint khi một node ứng dụng lỗi | Nhiều node hoạt động với cơ sở dữ liệu và blob store dùng chung | Lỗi node trong một cụm HA | HA của Nexus Repository được thiết kế trong cùng data center/region; không kéo một cụm qua nhiều region |
-| Disaster Recovery (DR) | Khôi phục sau sự cố lớn ở site hoặc region chính | Backup/restore hoặc sao chép dữ liệu sang site dự phòng, sau đó chuyển dịch vụ | Mất site, region, dữ liệu hoặc hạ tầng chính | Cần runbook, đồng bộ database và blob store, cùng kiểm thử failover/failback |
+| Regional proxy repository | Reduce latency and cross-region read load | Downloads artifacts when clients request them; caches at the regional instance | Artifact read path, especially cached dependencies | Cold caches or unrequested artifacts still require upstream; does not replicate the entire database and config |
+| Content Replication | Make artifacts available ahead of time at the target instance | Target instance proactively pulls artifacts from a source hosted repository on a schedule | Pre-distribution of selected artifacts across multiple instances | Requires Nexus Repository Pro, PostgreSQL on both ends, and high-bandwidth networking; not a DR mechanism |
+| High Availability (HA) | Maintain endpoint availability when an application node fails | Multiple active nodes sharing a database and blob store | Node failures within an HA cluster | Nexus Repository HA is designed within a single data center/region; do not stretch a cluster across multiple regions |
+| Disaster Recovery (DR) | Recover from major incidents at the primary site or region | Backup/restore or data replication to a standby site, followed by service cutover | Loss of site, region, data, or primary infrastructure | Requires runbooks, database/blob store synchronization, and failover/failback testing |
 
-Một proxy cache có thể giúp người dùng tiếp tục tải những artifact đã có trong cache khi upstream gặp vấn đề, tùy trạng thái cache và chính sách kiểm tra tính mới. Điều đó không chứng minh instance đã được dự phòng đầy đủ: artifact chưa từng được tải, metadata đã hết hạn, thao tác publish hoặc dữ liệu quản trị có thể vẫn phụ thuộc hệ thống chính. Tương tự, HA xử lý lỗi node trong phạm vi cụm nhưng không thay thế bản sao lưu chống xóa nhầm hay DR khi cả region mất.
+A proxy cache can allow users to continue downloading already-cached artifacts during an upstream outage, depending on cache state and freshness policies. That does not prove the instance is fully backed up: never-downloaded artifacts, expired metadata, publish operations, or administrative data may still depend on the primary system. Similarly, HA handles node failures within the cluster but cannot replace backups against accidental deletion or DR when a whole region is lost.
 
-## 2. Mô hình hub-and-spoke với proxy vùng
+## 2. Hub-and-Spoke Model with Regional Proxies
 
-Khi một tổ chức có một Nexus Repository trung tâm và nhiều nhóm ở các địa điểm khác nhau, mô hình star (hub-and-spoke) thường là điểm bắt đầu hợp lý. Vùng trung tâm là nơi quản lý nguồn artifact có thẩm quyền và thực hiện thao tác ghi. Mỗi vùng từ xa có một Nexus Repository instance chủ yếu làm proxy đến repository hoặc group repository ở trung tâm.
+When an organization operates a central Nexus Repository alongside teams in multiple locations, the star (hub-and-spoke) pattern is often a sensible starting point. The central region serves as the authoritative artifact source where write operations occur. Each remote region runs a Nexus Repository instance acting primarily as a proxy to the central repositories or group repositories.
 
 ```mermaid
 flowchart LR
-  subgraph A[Region A - vùng trung tâm]
-    CI_A[CI/CD và nhóm phát hành]
-    HOST_A[Hosted repositories\nartifact nội bộ]
-    EXT_A[Proxy repositories\nnguồn bên ngoài]
-    GROUP_A[Group repositories\nendpoint đọc chung]
+  subgraph A[Region A - central region]
+    CI_A[CI/CD and release teams]
+    HOST_A[Hosted repositories\ninternal artifacts]
+    EXT_A[Proxy repositories\nexternal sources]
+    GROUP_A[Group repositories\nshared read endpoints]
     CI_A --> HOST_A
     HOST_A --> GROUP_A
     EXT_A --> GROUP_A
   end
 
-  subgraph B[Region B - vùng người dùng]
-    CI_B[Build agents và developer]
-    PROXY_B[Proxy repository\ntrỏ về group Region A]
-    GROUP_B[Group repository cục bộ]
+  subgraph B[Region B - user region]
+    CI_B[Build agents and developers]
+    PROXY_B[Proxy repository\npointing to Region A group]
+    GROUP_B[Local group repository]
     CI_B --> GROUP_B
     GROUP_B --> PROXY_B
   end
 
-  subgraph C[Region C - vùng người dùng]
-    CI_C[Build agents và runtime]
-    PROXY_C[Proxy repository\ntrỏ về group Region A]
-    GROUP_C[Group repository cục bộ]
+  subgraph C[Region C - user region]
+    CI_C[Build agents and runtime]
+    PROXY_C[Proxy repository\npointing to Region A group]
+    GROUP_C[Local group repository]
     CI_C --> GROUP_C
     GROUP_C --> PROXY_C
   end
 
-  PROXY_B -->|cache miss hoặc cần làm mới| GROUP_A
-  PROXY_C -->|cache miss hoặc cần làm mới| GROUP_A
+  PROXY_B -->|cache miss or refresh needed| GROUP_A
+  PROXY_C -->|cache miss or refresh needed| GROUP_A
 ```
 
-Trong mô hình này, client ở Region B truy cập endpoint cục bộ. Nếu artifact đã có trong cache của proxy B và còn được xem là hợp lệ theo chính sách cache, Nexus trả nội dung từ vùng B. Nếu chưa có, proxy B gửi request đến group ở Region A, lấy artifact rồi lưu cache để phục vụ các lần tải sau. Region C hoạt động tương tự. Group repository giúp client dùng một endpoint theo định dạng, trong khi các repository hosted và proxy thành viên được quản trị ở phía sau.
+In this model, clients in Region B access their local endpoint. If the artifact is already in Proxy B's cache and remains valid per cache policy, Nexus serves content from Region B. If absent, Proxy B sends a request to Region A's group, retrieves the artifact, and caches it for future downloads. Region C works identically. Group repositories give clients a single format-specific endpoint while hosted and proxy member repositories are managed underneath.
 
-Ví dụ, Region A có thể công bố các endpoint `maven-public`, `npm-public` và `docker-public`. Region B tạo proxy tương ứng trỏ đến các endpoint này, sau đó tạo group cục bộ để client chỉ cần biết URL của Region B. Maven, npm và Docker vẫn cần repository đúng định dạng; một group Maven không thể thay thế group npm hoặc Docker.
+For example, Region A might expose `maven-public`, `npm-public`, and `docker-public` endpoints. Region B creates matching proxies pointing to these endpoints, then wraps them in local groups so clients only need Region B URLs. Maven, npm, and Docker still require format-matched repositories; a Maven group cannot substitute for an npm or Docker group.
 
-### 2.1. Khi nào proxy vùng phù hợp?
+### 2.1. When Are Regional Proxies Appropriate?
 
-Proxy vùng phù hợp khi phần lớn lưu lượng là đọc, nhiều nhóm tải lặp lại cùng dependency, hoặc đường truyền từ vùng xa đến kho trung tâm có độ trễ cao. Mô hình này giảm số lượt tải lặp qua liên vùng, phân tán tải đọc và giữ một nguồn phát hành có thẩm quyền tại trung tâm. Nó cũng hữu ích cho môi trường triển khai hạn chế truy cập Internet: workload chỉ cần truy cập Nexus cục bộ đã được kiểm soát.
+Regional proxies fit when traffic is predominantly reads, many teams repeatedly download the same dependencies, or network paths from remote regions to the central repository suffer high latency. This model reduces repeated cross-region downloads, distributes read load, and preserves a single authoritative release source at the hub. It also benefits deployments with restricted internet access: workloads only need to reach a controlled local Nexus.
 
-Tài liệu Sonatype mô tả star pattern như một máy chủ trung tâm và các máy chủ vùng lấy artifact từ máy chủ đó. Với proxy nodes dùng để mở rộng tải đọc trong cùng một data center hoặc availability zone, Sonatype khuyến nghị đặt các proxy gần primary node để giảm độ trễ. Đây là hai cách áp dụng proxy cho hai nhu cầu khác nhau: phân phối liên vùng và mở rộng lớp đọc trong cùng vùng.
+Sonatype documentation describes the star pattern as a central server with regional servers pulling artifacts from it. For proxy nodes used to scale read load within the same data center or availability zone, Sonatype recommends placing proxy nodes near the primary node to minimize latency. These are two ways to apply proxies for two different needs: cross-region distribution and intra-region read scaling.
 
-### 2.2. Giới hạn của cache
+### 2.2. Limitations of Caching
 
-Proxy repository là cache theo nhu cầu, không phải bản sao đầy đủ được tạo ngay khi cấu hình. Một artifact chỉ được cache sau khi có request hoặc được đưa đến instance bằng một cơ chế chủ động khác. Vì vậy cần đánh giá hai trạng thái:
+A proxy repository is an on-demand cache, not a full replica created immediately upon configuration. An artifact is only cached after a request or when proactively brought to the instance by another mechanism. Therefore, evaluate two states:
 
-- **Cache nóng (warm cache):** artifact thường dùng đã được tải và còn được giữ lại. Các request tiếp theo có thể được phục vụ tại vùng gần client.
-- **Cache lạnh (cold cache):** instance mới, cache vừa bị dọn hoặc artifact chưa từng được yêu cầu. Request đầu tiên phải đi qua upstream; nếu upstream không truy cập được thì artifact đó không thể được lấy chỉ nhờ proxy.
+- **Warm cache:** frequently used artifacts have been downloaded and retained. Subsequent requests can be served near clients.
+- **Cold cache:** a new instance, recently purged cache, or never-requested artifact. The first request must traverse upstream; if upstream is unreachable, that artifact cannot be retrieved via the proxy alone.
 
-Cache của các proxy node độc lập không tự động dùng chung. Nếu load balancer phân phối request sang một node có cache lạnh, node đó có thể phải tải artifact từ primary dù một node khác trong cùng pool đã có bản cache. Khi nhân bản hoặc thêm proxy node, cần tính đến thời gian làm nóng cache, phân bố request và dung lượng ổ đĩa. Sonatype mô tả việc clone một proxy node đã có cache bằng backup/restore hoặc snapshot hạ tầng như một cách giảm thời gian làm nóng; cần thử nghiệm quy trình này với phiên bản và nền tảng đang chạy.
+Caches on independent proxy nodes are not automatically shared. If a load balancer routes a request to a node with a cold cache, that node must download the artifact from the primary even if another node in the pool already holds a cached copy. When scaling out or adding proxy nodes, account for cache warm-up time, request distribution, and disk capacity. Sonatype describes cloning a pre-warmed proxy node via backup/restore or infrastructure snapshots as a way to reduce warm-up time; test this procedure against your active version and platform.
 
-Proxy node trong kiến trúc scaling cần độc lập với primary và các proxy peer. Không dùng chung blob storage, application folder hoặc external database giữa các proxy node theo mô hình này. Mỗi proxy cần có cấu hình repository tương ứng với endpoint người dùng được phép truy cập ở primary. Nếu primary thay đổi repository, các proxy cần được cập nhật đồng bộ; có thể dùng Repositories REST API để tự động hóa việc thêm, sửa và xóa cấu hình.
+Proxy nodes in a scaling architecture must remain independent of the primary and peer proxies. Do not share blob storage, application folders, or external databases across proxy nodes in this model. Each proxy needs repository configurations matching the endpoints users are permitted to access on the primary. If the primary modifies repositories, proxies must be updated in sync; the Repositories REST API can be used to automate adding, editing, and deleting configurations.
 
-### 2.3. Điều chỉnh cache age và negative cache
+### 2.3. Tuning Cache Age and Negative Caching
 
-Ba thiết lập cache cần được hiểu trước khi đặt TTL:
+Three cache settings must be understood before configuring TTLs:
 
-| Thiết lập | Ý nghĩa | Hệ quả khi đặt quá dài | Hệ quả khi đặt quá ngắn |
+| Setting | Meaning | Consequence when set too long | Consequence when set too short |
 |---|---|---|---|
-| Maximum Component Age | Khoảng thời gian Nexus có thể dùng component đã cache trước khi kiểm tra lại remote | Thay đổi ở upstream có thể được nhận biết muộn | Tăng request kiểm tra upstream và phụ thuộc mạng |
-| Maximum Metadata Age | Thời gian dùng metadata đã cache, ví dụ danh sách version hoặc chỉ mục package | Version mới có thể chưa xuất hiện ở client | Metadata được hỏi lại thường xuyên, tăng tải và độ trễ |
-| Not Found Cache / Negative Cache TTL | Thời gian lưu kết quả không tìm thấy artifact (HTTP 404) | Artifact vừa được publish có thể tiếp tục bị xem là không tồn tại đến khi cache hết hạn hoặc bị invalidate | Nhiều request lặp cho artifact không tồn tại có thể đi lên upstream |
+| Maximum Component Age | Duration Nexus can reuse a cached component before rechecking remote | Upstream changes may be noticed late | Increases upstream check requests and network dependency |
+| Maximum Metadata Age | Duration to reuse cached metadata, such as version lists or package indices | Newly published versions may not yet appear to clients | Metadata is re-queried frequently, increasing load and latency |
+| Not Found Cache / Negative Cache TTL | Duration to cache artifact-not-found results (HTTP 404) | Recently published artifacts may keep appearing missing until cache expires or is invalidated | Repeated requests for nonexistent artifacts reach upstream |
 
-Không có một TTL tối ưu cho mọi repository. Dependency bên thứ ba ít thay đổi có thể chấp nhận thời gian metadata dài hơn. Repository phát hành nội bộ, nơi version mới xuất hiện thường xuyên, cần metadata được làm mới nhanh hơn. Nếu một pipeline vừa publish một version nhưng build khác vẫn nhận 404, hãy kiểm tra negative cache và metadata age trước khi kết luận artifact bị mất.
+No single TTL fits every repository. Rarely changing third-party dependencies can tolerate longer metadata lifetimes. Internal release repositories, where new versions appear frequently, require faster metadata refresh. If a pipeline just published a version but another build still receives a 404, check negative caching and metadata age before concluding the artifact was lost.
 
-Trong kiến trúc proxy nodes mà Sonatype mô tả, negative cache thường được giữ ở giá trị mặc định; khi publish version mới thường xuyên, có thể giảm Maximum Metadata Age hoặc đặt bằng 0 để proxy kiểm tra primary thường xuyên hơn. Sau khi thay đổi TTL, hãy đo request outbound, cache hit/miss, độ trễ và tỷ lệ lỗi để xác nhận tác động. Không nên đặt mọi TTL về 0 theo thói quen vì điều đó có thể biến cache thành lớp chuyển tiếp tạo thêm request đến upstream.
+In the proxy nodes architecture described by Sonatype, negative caching is typically left at default values; when new versions are published frequently, Maximum Metadata Age can be lowered or set to 0 so proxies check the primary more often. After changing TTLs, measure outbound requests, cache hit/miss ratios, latency, and error rates to verify the effect. Never set all TTLs to 0 out of habit, as doing so turns the cache into a pass-through generating extra upstream requests.
 
-### 2.4. Cleanup và tính sẵn sàng khi upstream lỗi
+### 2.4. Cleanup and Availability During Upstream Outages
 
-Proxy vùng thường không phải system of record cho artifact. Vì vậy có thể áp dụng cleanup policy tích cực hơn ở proxy so với hosted repository trung tâm. Tuy nhiên, nếu mục tiêu là duy trì khả năng tải trong một khoảng gián đoạn upstream, cleanup không được xóa các dependency quan trọng trước khi chúng được thay thế hoặc có kế hoạch phân phối khác.
+Regional proxies are typically not the system of record for artifacts. Consequently, more aggressive cleanup policies can be applied to proxies than to central hosted repositories. However, if the goal is maintaining download capability during an upstream outage, cleanup must not delete critical dependencies before they are replaced or covered by another distribution plan.
 
-Hãy xác định tập artifact cần sẵn sàng trong sự cố: dependency của các nhánh đang phát hành, image nền của workload production, plugin build và công cụ triển khai. Có thể dùng lịch build đại diện để làm nóng cache, hoặc cân nhắc Content Replication khi cần chủ động đưa một tập artifact được chọn đến vùng đích. Kiểm thử cả trường hợp cache nóng và cache lạnh; không suy ra rằng proxy sẽ luôn trả mọi nội dung cũ khi remote mất kết nối. Cách xử lý artifact đã quá hạn cần được xác nhận trên phiên bản đang sử dụng.
+Identify the artifact set that must stay available during incidents: dependencies of active release branches, base images for production workloads, build plugins, and deployment tools. You can use representative build schedules to warm caches, or consider Content Replication when proactively delivering a selected artifact set to a target region. Test both warm-cache and cold-cache cases; never assume a proxy will always serve stale content when remote connectivity drops. Handling of expired artifacts must be verified on your running version.
 
-## 3. Content Replication: đưa artifact đến trước
+## 3. Content Replication: Delivering Artifacts Ahead of Time
 
-Proxy cache thông thường chỉ lấy artifact khi có request. Content Replication giải quyết tình huống một artifact cần có sẵn tại vùng đích trước khi build hoặc triển khai bắt đầu. Theo mô hình Sonatype, artifact mới được publish ở repository hosted nguồn; task replication trên instance đích chạy theo lịch, phát hiện asset mới và gửi proxy request để kéo asset về trước. Client tại vùng đích sau đó đọc artifact từ repository cục bộ.
+Standard proxy caches only fetch artifacts upon request. Content Replication solves the scenario where an artifact must already exist in a target region before builds or deployments begin. Under Sonatype's model, new artifacts are published to a source hosted repository; a scheduled replication task on the target instance detects new assets and sends proxy requests to pre-pull them. Clients in the target region then read artifacts from their local repository.
 
 ```mermaid
 sequenceDiagram
   participant CI as CI/CD Region A
-  participant S as Hosted repository nguồn
-  participant T as Proxy repository đích Region B
+  participant S as Source hosted repository
+  participant T as Target proxy repository Region B
   participant B as Build/Deploy Region B
-  CI->>S: Publish artifact đã được kiểm tra
-  Note over T: Replication task chạy theo lịch
-  T->>S: Request các asset mới cần sao chép
-  S-->>T: Trả artifact qua HTTP
-  T->>T: Lưu artifact vào cache cục bộ
-  B->>T: Pull dependency hoặc image
-  T-->>B: Trả artifact tại Region B
+  CI->>S: Publish verified artifact
+  Note over T: Scheduled replication task runs
+  T->>S: Request new assets needing replication
+  S-->>T: Return artifact over HTTP
+  T->>T: Store artifact in local cache
+  B->>T: Pull dependency or image
+  T-->>B: Serve artifact in Region B
 ```
 
-Content Replication đặc biệt hữu ích cho artifact phát hành nội bộ có kích thước lớn, image container được triển khai đồng loạt hoặc bộ dependency cần sẵn sàng trước một đợt release. Nó giảm khả năng build/deploy ở vùng xa phải chờ một lượt tải lớn qua liên vùng đúng thời điểm cao tải.
+Content Replication is especially useful for large internal release artifacts, container images deployed concurrently at scale, or dependency bundles needed ahead of a release window. It reduces the risk of remote builds/deployments waiting on large cross-region transfers during peak load.
 
-### 3.1. Điều kiện và giới hạn
+### 3.1. Prerequisites and Limitations
 
-Theo tài liệu Content Replication Pattern của Sonatype, cần kiểm tra các điều kiện sau trước khi thiết kế:
+Per Sonatype's Content Replication Pattern documentation, verify these conditions before designing:
 
-- Tính năng yêu cầu Nexus Repository Pro; edition Pro+ và Enterprise cũng liệt kê khả năng Pro tương ứng.
-- Cả instance nguồn và đích đều phải dùng PostgreSQL.
-- Hai instance phải chạy cùng phiên bản Nexus Repository.
-- Repository nguồn phải là hosted repository và không được là writable member của group repository.
-- Repository đích phải là proxy repository.
-- Kết nối mạng giữa hai instance cần băng thông cao; phải chọn lọc repository cần replication vì dữ liệu lớn có thể tiêu thụ đáng kể băng thông.
+- The feature requires Nexus Repository Pro; Pro+ and Enterprise editions also include equivalent Pro capabilities.
+- Both source and target instances must use PostgreSQL.
+- Both instances must run the same Nexus Repository version.
+- The source repository must be a hosted repository and must not be a writable member of a group repository.
+- The target repository must be a proxy repository.
+- Network connectivity between the two instances requires high bandwidth; selectively choose repositories for replication because large datasets can consume substantial bandwidth.
 
-Tài liệu tính năng mô tả task đích chạy định kỳ (ví dụ chu kỳ mỗi phút) để tìm asset mới. Đây là phân phối chủ động theo lịch, không có nghĩa mọi thay đổi ở nguồn lập tức xuất hiện ở đích. Khi cần triển khai ngay sau publish, pipeline phải xác nhận artifact đã có ở đích hoặc chờ task hoàn tất trước khi chuyển bước.
+Feature documentation describes the target task running periodically (for example, every minute) to discover new assets. This is scheduled proactive distribution, meaning changes at the source do not appear instantaneously at the target. When deployments must run immediately after publishing, pipelines must verify the artifact has arrived at the target or wait for the task to complete before proceeding.
 
-Content Replication không phải DR. Nó không thay thế bản sao database, cấu hình, quyền truy cập, trạng thái repository hay quy trình khôi phục toàn bộ Nexus. Tài liệu Sonatype cũng nêu rõ pattern này không phù hợp cho disaster recovery. Nếu mục tiêu là phục hồi sau mất region, cần một thiết kế DR riêng cho database và blob store.
+Content Replication is not DR. It does not replace database backups, configurations, permissions, repository states, or full Nexus recovery procedures. Sonatype documentation explicitly states this pattern is unsuitable for disaster recovery. If the goal is recovering from region loss, a dedicated DR design for the database and blob store is required.
 
-### 3.2. Phân biệt các loại sao chép
+### 3.2. Distinguishing Types of Replication
 
-Từ “replication” có thể chỉ nhiều luồng dữ liệu khác nhau. Cần ghi rõ đối tượng được sao chép và mục tiêu của nó trong tài liệu vận hành.
+The word "replication" can refer to several distinct data flows. Explicitly specify what is being replicated and its objective in operational documentation.
 
-| Loại | Dữ liệu được sao chép | Dùng để | Không tự giải quyết |
+| Type | Data replicated | Used for | Does not automatically solve |
 |---|---|---|---|
-| Proxy cache | Artifact được request từ upstream | Giảm lượt tải lặp và độ trễ đọc | Đưa trước mọi artifact chưa được yêu cầu |
-| Content Replication | Asset được chọn từ hosted repository nguồn sang proxy repository đích | Chuẩn bị artifact cho nhóm ở vùng khác | Khôi phục database, cấu hình, identity hoặc toàn bộ site |
-| Blob/object storage replication | Object/blob ở lớp lưu trữ, ví dụ S3 bucket | Có bản dữ liệu lưu trữ ở vùng khác | Đồng bộ metadata trong PostgreSQL hoặc tự chuyển endpoint ứng dụng |
-| PostgreSQL replication | Metadata và trạng thái database | Chuẩn bị database replica cho DR | Đảm bảo blob store đã đồng bộ cùng thời điểm |
-| HA cluster | Các node cùng truy cập database và blob store dùng chung | Chuyển request khỏi node ứng dụng bị lỗi | Chống mất toàn bộ region hoặc lỗi logic/xóa nhầm |
+| Proxy cache | Artifacts requested from upstream | Reducing repeated downloads and read latency | Pre-staging unrequested artifacts |
+| Content Replication | Selected assets from a source hosted repository to a target proxy repository | Preparing artifacts for teams in another region | Recovering the database, configuration, identity, or an entire site |
+| Blob/object storage replication | Objects/blobs at the storage layer, e.g., S3 buckets | Having a stored data copy in another region | Syncing PostgreSQL metadata or automatically switching application endpoints |
+| PostgreSQL replication | Metadata and database state | Preparing a database replica for DR | Guaranteeing the blob store is synchronized to the exact same point in time |
+| HA cluster | Nodes accessing a shared database and shared blob store | Shifting requests away from a failed application node | Protecting against full-region loss or logic errors/accidental deletion |
 
-Một DR liên vùng cần database và blob store cùng đạt trạng thái nhất quán đủ để khởi động dịch vụ. Có thể có blob được sao chép nhưng database chưa cập nhật, hoặc database đã ghi nhận asset mà blob tương ứng chưa đến vùng đích. Đây là lý do cần theo dõi replication lag và chạy bước kiểm tra/repair consistency theo hướng dẫn của Sonatype sau khi failover.
+Cross-region DR requires both the database and blob store to reach a sufficiently consistent state to start the service. Blobs may be replicated before the database updates, or the database may record an asset whose corresponding blob has not yet arrived in the target region. That is why replication lag must be monitored and consistency check/repair tasks executed per Sonatype guidance after failover.
 
-## 4. High Availability trong phạm vi một vùng
+## 4. High Availability Within a Single Region
 
-HA giúp Nexus tiếp tục nhận request khi một node ứng dụng bị lỗi. Mô hình triển khai HA hiện hành dùng nhiều Nexus Repository node, load balancer, external PostgreSQL và blob store mà các node đang hoạt động cùng truy cập. Các node phải đáp ứng yêu cầu tài nguyên, chạy cùng phiên bản và có cấu hình tương thích. Khi một node ngừng hoạt động, load balancer chuyển traffic sang các node còn khỏe.
+HA keeps Nexus accepting requests when an application node fails. The current HA deployment model uses multiple Nexus Repository nodes, a load balancer, external PostgreSQL, and a blob store accessed by all active nodes. Nodes must meet resource requirements, run the same version, and carry compatible configurations. When a node goes down, the load balancer shifts traffic to healthy nodes.
 
 ```mermaid
 flowchart TB
   CLIENT[CI/CD, developers, runtime]
   LB[Load balancer]
-  subgraph DC[Region / data center duy nhất]
+  subgraph DC[Single region / data center]
     N1[Nexus node 1]
     N2[Nexus node 2]
     N3[Nexus node 3]
@@ -179,79 +179,79 @@ flowchart TB
   LB --> N3
 ```
 
-Theo yêu cầu HA do Sonatype công bố, HA deployment cần Nexus Repository Pro, load balancer, external PostgreSQL và blob store có thể truy cập từ các node. Các node được triển khai trên các máy chủ riêng. HA được giới hạn trong một data center; triển khai các node của cùng cụm qua nhiều region có thể tạo độ trễ database lớn và rủi ro mất dữ liệu. Để phục vụ region khác, dùng mô hình phân phối vùng, federation hoặc kiến trúc DR phù hợp thay vì kéo cụm HA qua khoảng cách địa lý.
+Per Sonatype's published HA requirements, an HA deployment needs Nexus Repository Pro, a load balancer, external PostgreSQL, and a blob store accessible from all nodes. Nodes are deployed on separate servers. HA is restricted to a single data center; deploying nodes of the same cluster across multiple regions can introduce severe database latency and risk of data loss. To serve other regions, use regional distribution models, federation, or appropriate DR architectures rather than stretching an HA cluster across geographic distance.
 
-HA giảm gián đoạn khi node ứng dụng lỗi, nhưng database, blob store, network và load balancer vẫn là các thành phần cần thiết kế dự phòng. Nếu database hoặc storage dùng chung bị lỗi, nhiều node ứng dụng có thể cùng mất khả năng phục vụ. Cũng cần backup riêng vì HA có thể đồng bộ cả thao tác xóa nhầm hoặc dữ liệu đã hỏng đến mọi node.
+HA reduces outage impact when application nodes fail, yet the database, blob store, network, and load balancer remain components requiring redundancy design. If the shared database or storage fails, multiple application nodes can lose serving capability together. Separate backups are also required because HA can propagate accidental deletions or corrupted data to every node.
 
-## 5. Disaster Recovery giữa các site hoặc region
+## 5. Disaster Recovery Across Sites or Regions
 
-DR xử lý sự cố vượt quá phạm vi một node hoặc một cụm, chẳng hạn mất data center, mất region cloud, hỏng database hoặc mất blob store. Hai chỉ số cần thống nhất với chủ dịch vụ trước khi chọn giải pháp:
+DR addresses incidents exceeding the scope of a single node or cluster, such as losing a data center, losing a cloud region, database corruption, or blob store loss. Two metrics must be agreed upon with the service owner before selecting a solution:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường đo bằng khoảng thời gian kể từ điểm dữ liệu phục hồi gần nhất.
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để khôi phục dịch vụ đến trạng thái có thể sử dụng, có thể bao gồm giai đoạn chỉ đọc trước khi khôi phục đầy đủ.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, typically measured as the time since the most recent recoverable data point.
+- **RTO (Recovery Time Objective):** target duration to restore the service to a usable state, which may include a read-only phase before full restoration.
 
-Ví dụ, nếu pipeline phát hành artifact liên tục và RPO là 5 phút, backup mỗi ngày không đáp ứng yêu cầu. Nếu RTO là 15 phút, quy trình khôi phục thủ công một máy chủ đơn lẻ có thể không đạt mục tiêu. RPO/RTO phải được dùng để quyết định tần suất backup, độ trễ replication chấp nhận được, mức tự động hóa và chi phí hạ tầng.
+For example, if pipelines publish artifacts continuously and RPO is 5 minutes, daily backups will not meet the requirement. If RTO is 15 minutes, a manual single-server recovery procedure may fall short of the target. RPO/RTO must drive backup frequency, acceptable replication lag, automation level, and infrastructure cost.
 
-### 5.1. Backup và restore
+### 5.1. Backup and Restore
 
-Nexus Repository lưu nội dung artifact trong blob store và lưu metadata/cấu hình trong database. Backup chỉ database hoặc chỉ blob store đều không đủ. Hai phần cần được bảo vệ tại các thời điểm gần nhau để khi restore, metadata không trỏ đến blob không tồn tại và blob không bị thiếu metadata tương ứng.
+Nexus Repository stores artifact content in the blob store and metadata/configuration in the database. Backing up only the database or only the blob store is insufficient. Both must be protected at close points in time so upon restore, metadata does not reference missing blobs and blobs do not lack matching metadata.
 
-Kế hoạch backup nên bao gồm:
+A backup plan should include:
 
-1. Database đang sử dụng, theo quy trình backup tương ứng với PostgreSQL hoặc H2.
-2. Blob store chứa artifact, gồm file storage hoặc object storage theo hạ tầng triển khai.
-3. Cấu hình Nexus, thông tin triển khai, chứng thư, secret và các thành phần phụ trợ cần thiết để dựng lại dịch vụ.
-4. Bản backup ở vị trí tách biệt với site chính, có kiểm soát quyền truy cập và thời hạn lưu giữ.
-5. Lịch restore thử nghiệm để đo RTO thực tế và kiểm tra khả năng đọc artifact sau phục hồi.
+1. The active database, following the backup procedure appropriate for PostgreSQL or H2.
+2. Blob stores holding artifacts, covering file storage or object storage depending on deployment infrastructure.
+3. Nexus configuration, deployment details, certificates, secrets, and auxiliary components required to rebuild the service.
+4. Backup copies stored separately from the primary site, with access controls and retention periods.
+5. Scheduled restore tests to measure actual RTO and verify artifact readability post-recovery.
 
-Với PostgreSQL, dùng công cụ backup/restore native của PostgreSQL hoặc dịch vụ cloud tương ứng. Với H2, tuân thủ quy trình backup được hỗ trợ; một số thao tác cần dừng Nexus hoặc tạm ngưng ghi. Khi backup blob store riêng, cần tránh backup trùng dữ liệu nếu thư mục blob đã được loại trừ khỏi bản backup data directory tổng thể.
+For PostgreSQL, use native PostgreSQL backup/restore tools or the corresponding cloud service. For H2, follow supported backup procedures; some operations require stopping Nexus or pausing writes. When backing up blob stores separately, avoid duplicate backups if the blob directory is already excluded from overall data directory backups.
 
-### 5.2. Site dự phòng dạng cold standby
+### 5.2. Cold Standby Site
 
-Mô hình DR site có một node standby ở data center hoặc cloud region khác. Khi site chính gặp sự cố, đội vận hành dựng hoặc khởi động Nexus ở site dự phòng, phục hồi database và blob store phù hợp rồi chuyển traffic sang endpoint mới. Mô hình này dễ hiểu và có thể kiểm soát chi phí, nhưng RTO có thể dài vì nhiều bước phải thực hiện khi sự cố đã xảy ra. Tài liệu Sonatype nêu external PostgreSQL là điều kiện tiên quyết cho pattern DR site được mô tả và yêu cầu phải kiểm thử trước khi dùng trong production.
+The DR site pattern maintains a standby node in another data center or cloud region. When the primary site fails, operations provisions or starts Nexus at the standby site, restores the appropriate database and blob store, and shifts traffic to the new endpoint. This model is straightforward and cost-controllable, though RTO can be lengthy because many steps occur after the incident strikes. Sonatype documentation cites external PostgreSQL as a prerequisite for the described DR site pattern and requires testing before production use.
 
-### 5.3. Cross-region DR với PostgreSQL và object storage
+### 5.3. Cross-Region DR with PostgreSQL and Object Storage
 
-Một ví dụ cụ thể trong tài liệu Sonatype sử dụng AWS: region chính chạy active Nexus cluster với RDS PostgreSQL; region phụ có cluster ở trạng thái passive, PostgreSQL read replica và bucket S3 tương ứng. S3 replication và PostgreSQL replication duy trì bản dữ liệu ở region phụ. Khi chuyển vùng, runbook cần xác nhận database replication đã bắt kịp, xác nhận S3 không còn object ở trạng thái pending, dừng hệ thống chính để tránh hai phía cùng ghi, promote database replica rồi mới khởi động Nexus ở region phụ.
+A concrete example in Sonatype documentation uses AWS: the primary region runs an active Nexus cluster with RDS PostgreSQL; the secondary region holds a passive cluster, a PostgreSQL read replica, and a corresponding S3 bucket. S3 replication and PostgreSQL replication maintain data copies in the secondary region. During failover, the runbook must verify database replication has caught up, confirm S3 has no pending objects, stop the primary system to prevent split-brain writes, promote the database replica, and only then start Nexus in the secondary region.
 
-Sau khi khởi động, trạng thái database và blob store vẫn cần được kiểm tra. Sonatype hướng dẫn chạy tác vụ Verify and Repair Data Consistency để so sánh database với blob store trong khoảng thời gian sự cố và lập kế hoạch sửa chênh lệch. Sau bước đồng bộ, có thể cần chạy tác vụ rebuild browse/search hoặc reconcile metadata của định dạng như npm và Yum. Tên tác vụ có thể thay đổi theo phiên bản; từ Nexus Repository 3.84.0, Sonatype đổi tên một số tác vụ data repair, vì vậy phải đối chiếu giao diện và tài liệu đúng phiên bản.
+After startup, database and blob store state still need verification. Sonatype instructs running the Verify and Repair Data Consistency task to compare the database against the blob store across the incident window and plan discrepancy repairs. After synchronization, you may need to run browse/search rebuild tasks or reconcile metadata for formats such as npm and Yum. Task names can vary across versions; starting in Nexus Repository 3.84.0, Sonatype renamed several data repair tasks, so cross-check the UI and documentation for your exact version.
 
-Kiến trúc AWS này là một ví dụ triển khai dùng dịch vụ hạ tầng cụ thể, không phải cấu hình DR tự động áp dụng nguyên xi cho mọi cloud hoặc on-premises. Với nhà cung cấp khác, cần thiết kế tương đương cho PostgreSQL, object storage, network, secrets, DNS và quy trình promote/failback. Nếu dùng S3 replication hai chiều, phải kiểm tra versioning, replication metrics và delete-marker replication; nếu bỏ sót delete marker, bucket dự phòng có thể giữ lại object đã bị xóa ở nguồn.
+This AWS architecture is an implementation example using specific infrastructure services, not an automatic DR configuration applicable verbatim to every cloud or on-premises setup. For other providers, design equivalents for PostgreSQL, object storage, networking, secrets, DNS, and promote/failback workflows. If using bidirectional S3 replication, verify versioning, replication metrics, and delete-marker replication; omitting delete markers can leave deleted objects behind in the standby bucket.
 
-## 6. Chọn mô hình theo nhu cầu và edition
+## 6. Choosing a Model by Need and Edition
 
-Không có một kiến trúc duy nhất tối ưu cho mọi tổ chức. Hãy bắt đầu từ phạm vi sự cố cần chịu được và luồng dữ liệu cần phục vụ.
+No single architecture is optimal for every organization. Start from the failure scope to survive and the data flows to serve.
 
-| Nhu cầu | Mô hình nên đánh giá | Điều cần xác nhận |
+| Need | Model to evaluate | What to verify |
 |---|---|---|
-| Nhóm ở xa thường xuyên tải cùng dependency | Star pattern với proxy repository vùng | Cache hit rate, độ trễ đến primary, cache cold và cleanup policy |
-| Một đợt release cần artifact có sẵn tại nhiều vùng trước giờ triển khai | Content Replication | Pro, PostgreSQL ở cả hai đầu, cùng phiên bản, source hosted, target proxy, băng thông và độ trễ task |
-| Một node Nexus lỗi nhưng dịch vụ trong cùng data center phải tiếp tục chạy | HA cluster | Pro, external PostgreSQL, shared blob store, load balancer, năng lực và kiểm thử failover |
-| Mất toàn bộ data center hoặc cloud region | DR site hoặc cross-region DR | RPO/RTO, database và blob replication, runbook failover/failback, data repair |
-| Nhiều vùng cùng phát hành và cần chia sẻ một phần artifact | Bi-directional proxying hoặc federated repositories | Quyền ghi, namespace, cấu trúc repository, cleanup và phục hồi độc lập từng vùng |
+| Remote teams frequently download the same dependencies | Star pattern with regional proxy repositories | Cache hit rate, latency to primary, cold caches, and cleanup policies |
+| A release requires artifacts pre-staged across multiple regions before rollout | Content Replication | Pro, PostgreSQL on both ends, matching versions, source hosted, target proxy, bandwidth, and task lag |
+| One Nexus node fails but service in the same data center must continue | HA cluster | Pro, external PostgreSQL, shared blob store, load balancer, capacity, and failover testing |
+| Loss of an entire data center or cloud region | DR site or cross-region DR | RPO/RTO, database and blob replication, failover/failback runbooks, data repair |
+| Multiple regions publish and need to share a subset of artifacts | Bi-directional proxying or federated repositories | Write permissions, namespaces, repository structure, cleanup, and independent per-region recovery |
 
-Edition và phiên bản ảnh hưởng trực tiếp đến khả năng triển khai. Ma trận Sonatype hiện hành liệt kê HA/clustering và Disaster Recovery Replication ở Pro, Pro+ và Enterprise; Community Edition không có hai khả năng này. Content Replication được Sonatype mô tả là tính năng Pro. Proxy repository là chức năng nền tảng để tạo cache; tài liệu ma trận không liệt kê “regional proxy” như một entitlement riêng. Dù vậy, cần kiểm tra loại repository, phiên bản và giới hạn sử dụng của bản cài đặt thực tế trước khi chốt thiết kế.
+Edition and version directly govern deployment capabilities. Sonatype's current matrix lists HA/clustering and Disaster Recovery Replication under Pro, Pro+, and Enterprise; Community Edition lacks both capabilities. Content Replication is described by Sonatype as a Pro feature. Proxy repositories are a core caching function; the feature matrix does not list "regional proxy" as a separate entitlement. Even so, verify repository types, versions, and usage limits of your actual installation before finalizing a design.
 
-| Khả năng | Community Edition | Pro | Pro+ / Enterprise |
+| Capability | Community Edition | Pro | Pro+ / Enterprise |
 |---|---|---|---|
-| Proxy repository và mô hình cache vùng | Có thể xây dựng từ repository proxy cơ bản; kiểm tra format/version | Có | Có |
-| Content Replication | Không | Có | Có |
-| HA và clustering | Không | Có | Có |
-| Disaster Recovery Replication theo ma trận edition | Không | Có | Có |
+| Proxy repositories and regional caching model | Can be built from basic proxy repositories; check format/version | Yes | Yes |
+| Content Replication | No | Yes | Yes |
+| HA and clustering | No | Yes | Yes |
+| Disaster Recovery Replication per edition matrix | No | Yes | Yes |
 
-Không nên đánh giá chỉ dựa vào tên gói license. Cần ghi lại edition, phiên bản chính xác, loại database, loại blob store và mô hình triển khai. Tài liệu tính năng được Sonatype cập nhật theo thời gian; ma trận hiện hành trong tài liệu tham khảo ở cuối bài có ngày sửa đổi 05-11-2026. Khi nâng cấp hoặc chuyển edition, hãy đối chiếu release notes và feature matrix tại thời điểm triển khai.
+Do not evaluate based solely on license tier names. Record the exact edition, version, database type, blob store type, and deployment model. Feature documentation is updated by Sonatype over time; the current matrix referenced at the end of this lesson bears a modified date of 2026-11-05. When upgrading or changing editions, cross-check release notes and the feature matrix at deployment time.
 
-Nếu nhiều nhóm ở các region khác nhau cùng publish, star pattern một chiều có thể không đáp ứng. Bi-directional proxying hoặc federated repositories cho phép các site lấy nội dung từ nhau theo nhu cầu và chia sẻ một phần artifact. Mô hình federation đòi hỏi cấu trúc repository tương ứng giữa các site, quản lý quyền và user token riêng, cleanup độc lập, và tăng độ phức tạp khi có nhiều định dạng hoặc nhiều vùng. Mỗi region vẫn cần kế hoạch resiliency và recovery riêng.
+If multiple teams across different regions publish concurrently, a one-way star pattern may not suffice. Bi-directional proxying or federated repositories allow sites to pull content from each other on demand and share selected artifacts. Federation models require matching repository structures across sites, separate permission and user token management, independent cleanup, and increased complexity across multiple formats or regions. Each region still needs its own resiliency and recovery plan.
 
-## 7. Ví dụ thiết kế cho chuỗi CI/CD nhiều vùng
+## 7. Design Example for a Multi-Region CI/CD Pipeline
 
-Giả sử tổ chức có một vùng phát hành trung tâm và hai vùng build/deploy. Nexus trung tâm quản lý artifact nội bộ Maven, package npm và image Docker; đồng thời proxy các nguồn public đã được cho phép. Hai vùng từ xa có nhu cầu đọc cao nhưng chỉ vùng trung tâm được quyền publish release chính thức.
+Suppose an organization has one central release region and two build/deploy regions. The central Nexus manages internal Maven artifacts, npm packages, and Docker images while proxying approved public sources. The two remote regions have high read demand, while only the central region holds permission to publish official releases.
 
-Một thiết kế có thể triển khai theo các bước sau:
+A design can be implemented through these steps:
 
-1. **Chuẩn hóa endpoint tại trung tâm.** Tạo hosted repository cho artifact nội bộ theo từng format; tạo proxy repository cho nguồn public; gom các repository được phép đọc vào group endpoint theo format. Đặt routing rule và quyền truy cập phù hợp để kiểm soát namespace và nguồn tải.
-2. **Tạo proxy tại mỗi vùng.** Tạo proxy repository tương ứng trỏ đến group endpoint ở trung tâm. Nếu cần endpoint đơn giản cho client, tạo group cục bộ theo format. Cấu hình DNS/TLS và firewall để client chỉ truy cập endpoint vùng.
-3. **Cấu hình client theo vùng.** Maven, npm và Docker dùng URL vùng gần nhất. Ví dụ Maven có thể dùng mirror trong `settings.xml`:
+1. **Standardize endpoints at the hub.** Create hosted repositories for internal artifacts per format; create proxy repositories for public sources; aggregate readable repositories into format-specific group endpoints. Configure routing rules and permissions to control namespaces and download sources.
+2. **Create proxies in each region.** Create corresponding proxy repositories pointing to the central group endpoints. If clients need a simplified endpoint, wrap them in local format-specific groups. Configure DNS/TLS and firewalls so clients only hit regional endpoints.
+3. **Configure clients by region.** Maven, npm, and Docker point to the nearest regional URL. For example, Maven can configure a mirror in `settings.xml`:
 
    ```xml
    <settings>
@@ -265,84 +265,84 @@ Một thiết kế có thể triển khai theo các bước sau:
    </settings>
    ```
 
-   Cấu hình thực tế cần tính đến repository plugin, repository nội bộ và chính sách mirror của dự án; không sao chép nguyên ví dụ vào mọi build mà chưa kiểm tra.
-4. **Chọn artifact cần đưa trước.** Nếu một image hoặc release artifact phải có mặt tại vùng B trước rollout, đánh giá Content Replication với source là hosted repository và target là proxy repository. Chỉ chọn các repository và artifact có nhu cầu rõ ràng để tránh sao chép toàn bộ nội dung không cần thiết.
-5. **Tách yêu cầu HA và DR.** Nếu Nexus trung tâm là dịch vụ trọng yếu, đánh giá HA trong cùng region và DR sang region thứ hai. Proxy vùng giúp đọc nhanh hơn, nhưng không thay thế endpoint DR khi vùng trung tâm mất hoàn toàn.
-6. **Đo trước khi mở rộng.** Thu thập cache hit/miss, request inbound/outbound, thời gian tải p50/p95, tỷ lệ lỗi, dung lượng blob store, độ trễ database và replication lag. Dùng dữ liệu này để quyết định số proxy node, dung lượng cache, TTL và tần suất replication.
+   Actual configurations must account for plugin repositories, internal repositories, and project mirror policies; do not copy this example blindly into every build without checking.
+4. **Select artifacts to pre-stage.** If an image or release artifact must be present in Region B prior to rollout, evaluate Content Replication with a hosted source repository and proxy target repository. Select only repositories and artifacts with clear demand to avoid replicating unnecessary content.
+5. **Separate HA and DR requirements.** If central Nexus is a critical service, evaluate HA within the same region and DR to a second region. Regional proxies speed up reads, but do not replace a DR endpoint if the central region goes completely offline.
+6. **Measure before scaling.** Collect cache hits/misses, inbound/outbound requests, p50/p95 download times, error rates, blob store capacity, database latency, and replication lag. Use this data to decide proxy node count, cache capacity, TTLs, and replication frequency.
 
-Với Docker, cần kiểm thử cả manifest và các layer của image; một manifest đã cache không đảm bảo tất cả layer cần thiết đều có ở vùng đích. Với Maven và npm, kiểm tra metadata/version list cùng artifact file. Build thành công trên cache nóng nhưng thất bại trên cache lạnh là dấu hiệu cần xem lại phụ thuộc upstream hoặc kế hoạch prefetch.
+For Docker, test both image manifests and layers; a cached manifest does not guarantee all required layers exist in the target region. For Maven and npm, inspect metadata/version lists alongside artifact files. A build passing on a warm cache yet failing on a cold cache signals a need to review upstream dependencies or prefetch plans.
 
-## 8. Kiểm thử failover và vận hành
+## 8. Failover and Operational Testing
 
-Một kiến trúc chỉ được xem là đáp ứng yêu cầu khi có thể chứng minh bằng kiểm thử. Mỗi bài test nên ghi lại thời điểm bắt đầu, phạm vi sự cố, hành động, thời gian phục hồi, dữ liệu có thể bị mất và kết quả xác minh artifact.
+An architecture is only considered compliant once proven through testing. Every test should record start time, failure scope, actions taken, recovery time, potential data loss, and artifact verification results.
 
-| Kịch bản | Cách kiểm thử | Kết quả cần quan sát |
+| Scenario | How to test | Observations required |
 |---|---|---|
-| Proxy vùng mới, cache lạnh | Tạo proxy test hoặc dọn cache trong môi trường thử nghiệm, sau đó chạy build đại diện | Request đầu tiên đi upstream; ghi nhận thời gian tải và lỗi khi upstream không sẵn sàng |
-| Proxy vùng, cache nóng | Tải trước dependency/image rồi tạm chặn upstream trong môi trường thử nghiệm | Xác định artifact nào vẫn đọc được, artifact nào bị lỗi do cache age hoặc thiếu metadata |
-| Một proxy node bị lỗi | Dừng một node trong pool và tiếp tục tải artifact | Load balancer loại node lỗi; đo gián đoạn và tỷ lệ cache miss ở node còn lại |
-| Primary repository gián đoạn | Chặn kết nối từ proxy vùng đến primary | Xác nhận giới hạn thực tế của cache và khả năng build; không giả định mọi artifact đều còn khả dụng |
-| Content Replication bị trễ | Tạo artifact mới ở source và quan sát target trước/sau task | Đo thời gian từ publish đến khi artifact có thể tải tại target; kiểm tra cảnh báo khi quá ngưỡng |
-| Một node trong HA cluster lỗi | Dừng một node theo quy trình thử nghiệm | Load balancer chuyển traffic; các thao tác đọc/ghi hợp lệ tiếp tục sau thời gian gián đoạn mục tiêu |
-| Mất region chính | Thực hiện DR game day theo runbook đã duyệt | Đo RPO/RTO, xác nhận database/blob store, quyền truy cập, TLS, endpoint và pipeline hoạt động tại site phụ |
-| Restore từ backup | Khôi phục vào môi trường cô lập | Kiểm tra tính toàn vẹn database/blob, tìm kiếm, browse, download và metadata theo định dạng |
+| New regional proxy, cold cache | Create a test proxy or clear cache in a test environment, then run a representative build | First request traverses upstream; record download duration and errors when upstream is unavailable |
+| Regional proxy, warm cache | Pre-download dependencies/images then temporarily block upstream in a test environment | Identify which artifacts remain readable and which fail due to cache age or missing metadata |
+| Single proxy node failure | Stop one node in the pool and continue downloading artifacts | Load balancer removes failed node; measure disruption and cache miss rate on remaining nodes |
+| Primary repository outage | Block connectivity from regional proxy to primary | Confirm actual cache limits and build capability; do not assume all artifacts stay available |
+| Content Replication lag | Create a new artifact at source and observe target before/after task run | Measure time from publish until downloadable at target; check alerts when exceeding threshold |
+| Single HA cluster node failure | Stop one node per test procedure | Load balancer shifts traffic; valid read/write operations resume within target outage window |
+| Primary region loss | Run a DR game day following the approved runbook | Measure RPO/RTO, verify database/blob store, permissions, TLS, endpoints, and pipelines work at standby site |
+| Restore from backup | Restore into an isolated environment | Check database/blob integrity, search, browse, download, and format-specific metadata |
 
-### 8.1. Các chỉ số cần theo dõi
+### 8.1. Metrics to Monitor
 
-- **Tính sẵn sàng endpoint:** tỷ lệ health check thành công, thời gian phản hồi và số lần failover.
-- **Hiệu quả cache:** cache hit/miss, request inbound so với outbound, dung lượng sử dụng và tốc độ tăng trưởng cache. Sonatype mô tả cách tính cache hit/miss từ dữ liệu tại metrics endpoint `./service/metrics/data`.
-- **Chất lượng kết nối:** độ trễ giữa client và proxy vùng, giữa proxy vùng và primary, số timeout, HTTP 4xx/5xx và lỗi DNS/TLS.
-- **Database và storage:** trạng thái PostgreSQL, connection pool, dung lượng blob store, lỗi I/O, object replication pending và database replica lag.
-- **Độ trễ phân phối:** thời gian từ publish ở source đến khi artifact sẵn sàng ở target; số artifact quan trọng còn thiếu tại vùng đích.
-- **Mức đáp ứng mục tiêu:** RPO/RTO đo được trong lần kiểm thử gần nhất và thời điểm lần kiểm thử tiếp theo.
+- **Endpoint availability:** health check success rate, response times, and failover count.
+- **Cache efficiency:** cache hits/misses, inbound versus outbound requests, capacity used, and cache growth rate. Sonatype describes calculating cache hit/miss rates from data at the metrics endpoint `./service/metrics/data`.
+- **Connectivity quality:** latency between clients and regional proxies, between regional proxies and primary, timeouts, HTTP 4xx/5xx, and DNS/TLS errors.
+- **Database and storage:** PostgreSQL status, connection pools, blob store capacity, I/O errors, pending object replication, and database replica lag.
+- **Distribution lag:** time from publish at source until availability at target; count of critical artifacts missing in target regions.
+- **Target compliance:** RPO/RTO measured during the latest drill and scheduled date of the next drill.
 
-### 8.2. Runbook xử lý sự cố
+### 8.2. Incident Response Runbook
 
-Khi build hoặc deploy không tải được artifact, trước tiên xác định lỗi nằm ở client, proxy vùng, primary, nguồn remote hay lớp database/storage. Kiểm tra DNS, TLS, quyền truy cập, health endpoint, log và request ID trước khi chuyển traffic. Nếu proxy vùng lỗi, chuyển client sang proxy khỏe khác hoặc endpoint trung tâm theo quy trình đã định; cần tính đến cache lạnh và tải phát sinh lên primary.
+When builds or deploys fail to download artifacts, first determine whether the fault lies in the client, regional proxy, primary, remote source, or database/storage layer. Inspect DNS, TLS, permissions, health endpoints, logs, and request IDs before shifting traffic. If a regional proxy fails, redirect clients to another healthy proxy or the central endpoint per established procedure; account for cold caches and induced load on the primary.
 
-Nếu primary mất kết nối, xác định artifact nào đã có trong cache và liệu metadata còn hợp lệ. Không thay đổi TTL hàng loạt trong lúc sự cố nếu chưa hiểu tác động, vì thao tác đó có thể tạo đợt request dồn lên upstream. Với artifact quan trọng còn thiếu, dùng quy trình phát hành dự phòng đã được kiểm chứng hoặc chờ khôi phục nguồn có thẩm quyền.
+If the primary loses connectivity, identify which artifacts are already cached and whether metadata remains valid. Avoid bulk TTL changes during an incident without understanding the impact, as doing so can trigger a surge of requests hitting upstream. For missing critical artifacts, use a verified fallback release procedure or await restoration of the authoritative source.
 
-Nếu phải chuyển sang DR region, tuân thủ trình tự dừng ghi ở site chính, xác nhận replication đã đạt ngưỡng, promote database, xác nhận blob store, khởi động Nexus, chạy data consistency repair và chuyển endpoint. Trước failback, đồng bộ dữ liệu theo chiều ngược lại và xác nhận không còn writer hoạt động ở site phụ. Chỉ chuyển traffic về site chính sau khi database và blob store đã nhất quán và các kiểm tra đọc/ghi đạt yêu cầu.
+If failing over to a DR region, follow the exact order: halt writes at the primary site, confirm replication meets thresholds, promote the database, verify the blob store, start Nexus, run data consistency repair, and switch endpoints. Before failback, synchronize data in the reverse direction and ensure no active writers remain at the secondary site. Only route traffic back to the primary site once the database and blob store are consistent and read/write checks pass.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-1. **Coi cache proxy là bản sao dự phòng đầy đủ.** Cache chỉ chứa những gì đã được tải hoặc được đưa đến; nó không bao gồm đầy đủ database, cấu hình và quyền truy cập của Nexus.
-2. **Dùng Content Replication thay cho DR.** Content Replication phục vụ phân phối artifact; nó không khôi phục trạng thái toàn hệ thống và được Sonatype nêu rõ là không phù hợp cho DR.
-3. **Triển khai HA cluster xuyên region.** HA của Nexus Repository yêu cầu các node trong cùng data center do phụ thuộc database độ trễ thấp. Dùng proxy/federation cho phân phối vùng và thiết kế DR riêng cho sự cố liên vùng.
-4. **Chỉ backup database hoặc blob store.** Hai phần có liên kết metadata; cần backup gần cùng thời điểm và thử restore thực tế.
-5. **Đặt TTL giống nhau cho mọi repository.** Metadata của dependency ổn định và metadata của repository phát hành liên tục có yêu cầu khác nhau.
-6. **Dọn cache mà không tính đến outage window.** Cleanup quá mạnh có thể xóa artifact cần thiết đúng lúc upstream không truy cập được.
-7. **Bật replication cho toàn bộ repository.** Điều này làm tăng băng thông, thời gian đồng bộ và chi phí lưu trữ. Chọn tập artifact theo nhu cầu triển khai.
-8. **Bỏ qua nhất quán database/blob store sau failover.** Replication ở hai lớp có thể có độ trễ khác nhau; cần chạy bước data repair và kiểm tra metadata sau phục hồi.
-9. **Không kiểm tra quyền và cấu hình giữa các site.** Proxy node hoặc region mới có thể thiếu role, privilege, content selector, user token, chứng thư hoặc cấu hình repository tương ứng.
-10. **Chỉ kiểm thử node failure.** Cần kiểm thử cả mất upstream, mất primary, mất region, database lỗi, storage lỗi, restore và failback.
+1. **Treating a proxy cache as a full backup.** Caches only hold what has been downloaded or pushed; they exclude the full Nexus database, configurations, and permissions.
+2. **Using Content Replication instead of DR.** Content Replication serves artifact distribution; it does not restore full system state and is explicitly noted by Sonatype as unsuitable for DR.
+3. **Deploying an HA cluster across regions.** Nexus Repository HA requires nodes in the same data center due to low-latency database dependencies. Use proxies/federation for regional distribution and separate DR designs for cross-region outages.
+4. **Backing up only the database or only the blob store.** The two share metadata links; back them up close together in time and perform real restore tests.
+5. **Setting identical TTLs across all repositories.** Stable dependency metadata and continuously publishing repository metadata have different requirements.
+6. **Purging caches without considering outage windows.** Overly aggressive cleanup can delete needed artifacts right when upstream becomes unreachable.
+7. **Enabling replication for every repository.** This increases bandwidth usage, sync duration, and storage cost. Select artifact sets based on deployment need.
+8. **Skipping database/blob store consistency after failover.** Replication across the two layers can have different lag; run data repair and metadata checks post-recovery.
+9. **Failing to check permissions and configs across sites.** A new proxy node or region may lack matching roles, privileges, content selectors, user tokens, certificates, or repository configs.
+10. **Testing only node failures.** Also test upstream loss, primary loss, region loss, database failure, storage failure, restore, and failback.
 
-## 10. Quy trình ra quyết định
+## 10. Decision-Making Workflow
 
-Khi đánh giá một đề xuất proxy vùng, replication hoặc dự phòng, hãy đi theo trình tự sau:
+When evaluating a proposal for regional proxies, replication, or failover, follow this sequence:
 
-1. Xác định đối tượng cần bảo vệ: artifact read path, publish path, node ứng dụng, database, blob store hay toàn bộ region.
-2. Chốt RPO/RTO cho từng lớp dịch vụ và xác định thời gian gián đoạn tối đa mà pipeline có thể chấp nhận.
-3. Xác định mô hình ghi: một vùng trung tâm là system of record, hay nhiều vùng cùng publish và chia sẻ artifact.
-4. Chọn proxy vùng nếu mục tiêu là tăng tốc đọc; chọn Content Replication nếu cần prefetch artifact; chọn HA cho lỗi node trong một region; chọn DR cho sự cố site/region.
-5. Kiểm tra edition, phiên bản Nexus, PostgreSQL, blob store, băng thông, DNS, TLS, IAM và yêu cầu hạ tầng.
-6. Thiết kế cache/cleanup/replication scope và ghi rõ artifact nào phải có sẵn trong từng vùng.
-7. Viết runbook failover, failback và data repair; chỉ định người chịu trách nhiệm và tiêu chí chuyển traffic.
-8. Chạy game day, đo RPO/RTO, kiểm tra build/deploy với Maven, npm và Docker, sau đó cập nhật thiết kế theo kết quả.
+1. Identify what needs protection: artifact read path, publish path, application node, database, blob store, or entire region.
+2. Lock in RPO/RTO per service tier and define maximum tolerable pipeline downtime.
+3. Determine the write model: one central region as system of record, or multiple regions publishing and sharing artifacts.
+4. Choose regional proxies to accelerate reads; Content Replication to prefetch artifacts; HA for intra-region node failures; DR for site/region disasters.
+5. Check edition, Nexus version, PostgreSQL, blob store, bandwidth, DNS, TLS, IAM, and infrastructure requirements.
+6. Design cache/cleanup/replication scope and document which artifacts must be available in each region.
+7. Write failover, failback, and data repair runbooks; assign owners and traffic cutover criteria.
+8. Run a game day, measure RPO/RTO, test builds/deploys with Maven, npm, and Docker, and then update the design based on findings.
 
-Một quyết định tốt cần nói rõ kiến trúc bảo vệ được sự cố nào, artifact nào vẫn có thể truy cập, thao tác publish có còn hoạt động không, và điều kiện nào buộc phải chuyển sang DR. Khi những câu trả lời này được ghi thành tiêu chí đo được, nhóm vận hành có thể cân bằng tốc độ phân phối, mức sẵn sàng, độ phức tạp và chi phí dựa trên nhu cầu thật của chuỗi build và phát hành.
+A solid decision clearly states which outages the architecture protects against, which artifacts remain accessible, whether publish operations keep working, and what conditions trigger DR failover. When these answers are captured as measurable criteria, operations can balance delivery speed, availability, complexity, and cost against the real needs of the build and release pipeline.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): cách hoạt động của hosted, proxy và group repository.
-- [Sonatype - Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): vị trí proxy node, tính độc lập, cache, load balancer và giới hạn tìm kiếm.
-- [Sonatype - Star Pattern](https://help.sonatype.com/en/star-pattern.html): mô hình hub-and-spoke cho các vùng địa lý.
-- [Sonatype - Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Maximum Component Age, Maximum Metadata Age và negative cache.
-- [Sonatype - Content Replication Pattern](https://help.sonatype.com/en/content-replication-pattern.html): điều kiện, mục tiêu và giới hạn của Content Replication.
-- [Sonatype - Nexus Repository Professional Features](https://help.sonatype.com/en/nexus-repository-pro-features.html): mô tả tính năng Content Replication và HA trong Pro.
-- [Sonatype - Requirements for High Availability](https://help.sonatype.com/en/system-requirements-for-high-availability-deployments.html): điều kiện license, database, storage, load balancer và phạm vi data center của HA.
-- [Sonatype - Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): ma trận khả năng theo edition; trang được cập nhật ngày 05-11-2026.
-- [Sonatype - Resiliency](https://help.sonatype.com/en/resiliency-and-high-availability.html): RPO, RTO, HA, backup, monitoring và failure scenarios.
-- [Sonatype - Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) và [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): phạm vi backup database và blob store.
-- [Sonatype - Cross-Region Disaster Recovery](https://help.sonatype.com/en/cross-region-disaster-recovery.html): ví dụ DR liên vùng dùng PostgreSQL và S3 trên AWS.
-- [Sonatype - Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): kiểm tra và sửa chênh lệch giữa database và blob store.
+- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): how hosted, proxy, and group repositories work.
+- [Sonatype - Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): proxy node placement, independence, caching, load balancers, and search limits.
+- [Sonatype - Star Pattern](https://help.sonatype.com/en/star-pattern.html): hub-and-spoke model across geographic regions.
+- [Sonatype - Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Maximum Component Age, Maximum Metadata Age, and negative cache.
+- [Sonatype - Content Replication Pattern](https://help.sonatype.com/en/content-replication-pattern.html): prerequisites, objectives, and limits of Content Replication.
+- [Sonatype - Nexus Repository Professional Features](https://help.sonatype.com/en/nexus-repository-pro-features.html): descriptions of Content Replication and HA in Pro.
+- [Sonatype - Requirements for High Availability](https://help.sonatype.com/en/system-requirements-for-high-availability-deployments.html): licensing, database, storage, load balancer, and data center scope for HA.
+- [Sonatype - Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): capability matrix by edition; page updated 2026-11-05.
+- [Sonatype - Resiliency](https://help.sonatype.com/en/resiliency-and-high-availability.html): RPO, RTO, HA, backups, monitoring, and failure scenarios.
+- [Sonatype - Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) and [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): database and blob store backup scope.
+- [Sonatype - Cross-Region Disaster Recovery](https://help.sonatype.com/en/cross-region-disaster-recovery.html): cross-region DR example using PostgreSQL and S3 on AWS.
+- [Sonatype - Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): verifying and repairing discrepancies between the database and blob store.

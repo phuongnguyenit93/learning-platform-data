@@ -1,34 +1,34 @@
-# Đọc thông tin kiểu dữ liệu và giới hạn được công bố trong JDBC
+# Reading Advertised Data Types and Limits in JDBC
 
-Trong chương **Siêu dữ liệu**, ứng dụng JDBC không chỉ cần đọc dữ liệu của bảng mà còn cần biết **cơ sở dữ liệu nhận những kiểu SQL nào, cột đang có kiểu gì và hệ quản trị công bố các giới hạn nào**. Những thông tin này hữu ích khi xây công cụ quản trị, nhập dữ liệu động, kiểm tra lược đồ, sinh biểu mẫu, viết trình kiểm thử tương thích nhiều DBMS hoặc đánh giá khả năng của một driver.
+In the **Metadata** chapter, a JDBC application needs not only to read table data, but also to know **which SQL types the database accepts, what type a column currently has, and what limits the DBMS advertises**. This information is useful when building admin tools, dynamic data importers, schema validators, form generators, multi-DBMS compatibility test suites, or evaluating a driver's capabilities.
 
-JDBC cung cấp các API chuẩn để Java truy cập cơ sở dữ liệu quan hệ qua driver và `DataSource`. Ngoài `PreparedStatement`, `ResultSet` và các thao tác CRUD, hai nhóm metadata đặc biệt quan trọng là:
+JDBC provides standard APIs for Java to access relational databases via drivers and `DataSource`. Beyond `PreparedStatement`, `ResultSet`, and CRUD operations, two metadata groups are especially important:
 
-- **`DatabaseMetaData`**: mô tả khả năng, các kiểu dữ liệu SQL, cấu trúc bảng/cột và giới hạn do DBMS/driver công bố.
-- **`ResultSetMetaData`**: mô tả các cột của **một kết quả truy vấn cụ thể**, kể cả nhãn cột và kiểu của biểu thức trong `SELECT`.
+- **`DatabaseMetaData`**: describes capabilities, SQL data types, table/column structures, and limits advertised by the DBMS/driver.
+- **`ResultSetMetaData`**: describes the columns of **a specific query result**, including column labels and types of expressions in `SELECT`.
 
-Bài học tập trung vào cách đọc và **diễn giải đúng** những thông tin đó. Metadata là thông tin mà driver/DBMS cung cấp tại thời điểm truy vấn; nó **không phải cam kết tuyệt đối** rằng mọi cấu hình, bảng, quyền truy cập hoặc truy vấn đều có đúng cùng giới hạn.
+This lesson focuses on reading and **interpreting** that information accurately. Metadata is information provided by the driver/DBMS at query time; it is **not an absolute guarantee** that every configuration, table, privilege set, or query shares the exact same limits.
 
-## 1. Chọn đúng nguồn metadata
+## 1. Choosing the Right Metadata Source
 
-Một câu hỏi có thể cần một API khác nhau:
+Different questions require different APIs:
 
-| Bạn muốn biết | API phù hợp | Ví dụ |
+| What You Want to Know | Appropriate API | Example |
 | --- | --- | --- |
-| DBMS/driver công bố những kiểu SQL nào? | `DatabaseMetaData.getTypeInfo()` | Có kiểu tên `DECIMAL`, `VARCHAR`, mã JDBC tương ứng không? |
-| Cột thực tế trong bảng có kiểu, độ dài và nullable ra sao? | `DatabaseMetaData.getColumns(...)` | `catalog_items.title` là `VARCHAR(120) NOT NULL`? |
-| Các cột kết quả của một câu `SELECT` có kiểu và nhãn gì? | `ResultSet.getMetaData()` | `SELECT price * quantity AS total` trả cột nhãn `total` với kiểu gì? |
-| DBMS/driver công bố độ dài tên bảng hoặc giới hạn số cột thế nào? | Các phương thức `DatabaseMetaData.getMax...()` | Số cột tối đa trong bảng là bao nhiêu? |
-| DBMS hỗ trợ tính năng nhất định không? | Các phương thức `supports...()` | Có hỗ trợ transaction, batch, savepoint không? |
-| Driver mô tả tham số `?` của câu SQL ra sao? | `PreparedStatement.getParameterMetaData()` | Tham số thứ nhất có kiểu JDBC nào? |
+| Which SQL types does the DBMS/driver advertise? | `DatabaseMetaData.getTypeInfo()` | Are types named `DECIMAL`, `VARCHAR`, and their corresponding JDBC codes present? |
+| What are the actual type, length, and nullability of a table column? | `DatabaseMetaData.getColumns(...)` | Is `catalog_items.title` `VARCHAR(120) NOT NULL`? |
+| What types and labels do the columns of a `SELECT` result have? | `ResultSet.getMetaData()` | What column label and type does `SELECT price * quantity AS total` return? |
+| What limits does the DBMS/driver advertise for table name length or column count? | `DatabaseMetaData.getMax...()` methods | What is the maximum number of columns in a table? |
+| Does the DBMS support a particular feature? | `supports...()` methods | Are transactions, batching, or savepoints supported? |
+| How does the driver describe the `?` parameters of a SQL statement? | `PreparedStatement.getParameterMetaData()` | What JDBC type does the first parameter have? |
 
-**Không nên thay thế các nguồn cho nhau.** `getTypeInfo()` liệt kê **loại SQL mà hệ thống tuyên bố hỗ trợ**, nhưng không nói cột `title` đang khai báo bao nhiêu ký tự. `getColumns()` mô tả **cột bảng**, nhưng không mô tả chính xác kiểu của biểu thức tính toán `price * quantity` trong kết quả một câu `SELECT`. Với biểu thức truy vấn, dùng `ResultSetMetaData`.
+**Do not substitute one source for another.** `getTypeInfo()` lists **SQL types the system claims to support**, but does not tell you how many characters column `title` is declared with. `getColumns()` describes **table columns**, but does not accurately describe the type of a computed expression `price * quantity` in a `SELECT` result. For query expressions, use `ResultSetMetaData`.
 
-`ParameterMetaData` là API bổ trợ, nhưng mức độ hỗ trợ và độ chính xác của thông tin tham số `?` phụ thuộc driver và cú pháp truy vấn; không nên dùng nó làm nguồn duy nhất để kiểm tra dữ liệu đầu vào.
+`ParameterMetaData` is a supplementary API, but the level of support and accuracy of `?` parameter info depends on the driver and query syntax; do not use it as the sole source for validating input data.
 
-## 2. Lấy `DatabaseMetaData` từ một `Connection`
+## 2. Obtaining `DatabaseMetaData` from a `Connection`
 
-Mẫu mở đầu:
+Starter pattern:
 
 ~~~java
 import javax.sql.DataSource;
@@ -55,33 +55,33 @@ public final class MetadataIntro {
 }
 ~~~
 
-`Connection.getMetaData()` trả về metadata gắn với **kết nối hiện tại**. Một số thuộc tính phản ánh cả môi trường server, driver và cấu hình kết nối; vì thế hai phiên bản driver hoặc hai máy chủ có thể cung cấp kết quả khác nhau.
+`Connection.getMetaData()` returns metadata tied to the **current connection**. Several properties reflect the server environment, driver, and connection configuration; therefore, two driver versions or two servers can return different results.
 
-Dùng `try-with-resources` để đóng/trả kết nối đúng lúc. Các phương thức metadata có thể truy vấn hệ thống catalog và phát sinh I/O, vì vậy không nên gọi hàng nghìn lần cho mỗi bản ghi. Với các công cụ khám phá lược đồ, có thể cache metadata theo **đúng DBMS, schema, phiên bản và thời điểm cần làm mới**, đồng thời làm mất hiệu lực cache khi cấu trúc bảng thay đổi.
+Use `try-with-resources` to close/return the connection promptly. Metadata methods can query system catalogs and incur I/O, so do not call them thousands of times per record. For schema discovery tools, metadata can be cached per **specific DBMS, schema, version, and refresh point**, invalidating the cache whenever table structures change.
 
-> Nhiều lời gọi metadata chỉ đọc thông tin và không cần transaction cập nhật dữ liệu. Tuy nhiên, việc quan sát catalog vẫn phụ thuộc quyền truy cập, độ nhất quán của DBMS và hành vi driver. Không cần vô hiệu auto-commit chỉ để chạy một vài lời gọi metadata.
+> Many metadata calls are read-only and do not require a data-modifying transaction. However, catalog visibility still depends on access privileges, DBMS consistency, and driver behavior. There is no need to disable auto-commit just to run a few metadata calls.
 
-## 3. Đọc danh sách kiểu dữ liệu qua `getTypeInfo()`
+## 3. Reading the Data Type List via `getTypeInfo()`
 
-`DatabaseMetaData.getTypeInfo()` trả một `ResultSet`. Mỗi hàng mô tả **một kiểu SQL** mà driver/DBMS công bố. Những cột thường dùng gồm:
+`DatabaseMetaData.getTypeInfo()` returns a `ResultSet`. Each row describes **one SQL type** advertised by the driver/DBMS. Commonly used columns include:
 
-| Tên trường trong `ResultSet` | Ý nghĩa |
+| Field Name in `ResultSet` | Meaning |
 | --- | --- |
-| `TYPE_NAME` | Tên kiểu SQL do DBMS/driver công bố, ví dụ `VARCHAR`, `DECIMAL`, `TIMESTAMP` |
-| `DATA_TYPE` | Mã kiểu JDBC, thường là hằng từ `java.sql.Types` |
-| `PRECISION` | Độ chính xác tối đa hoặc quy mô kiểu do driver công bố; cách hiểu cụ thể tùy họ kiểu |
-| `LITERAL_PREFIX`, `LITERAL_SUFFIX` | Ký tự bao quanh literal SQL nếu có, chẳng hạn dấu nháy |
-| `CREATE_PARAMS` | Các tham số được khai báo khi tạo kiểu, ví dụ `length` hoặc `precision,scale` |
-| `NULLABLE` | Kiểu có cho phép `NULL` theo metadata không |
-| `CASE_SENSITIVE` | Kiểu có phân biệt chữ hoa/thường khi so sánh không |
-| `SEARCHABLE` | Mức hỗ trợ sử dụng kiểu trong điều kiện tìm kiếm |
-| `UNSIGNED_ATTRIBUTE` | Có phải kiểu không dấu hay không; giá trị có thể chưa xác định |
-| `FIXED_PREC_SCALE` | Kiểu có số chữ số thập phân cố định, theo định nghĩa metadata |
-| `AUTO_INCREMENT` | Kiểu có thể dùng cho cột tự tăng hay không |
-| `MINIMUM_SCALE`, `MAXIMUM_SCALE` | Khoảng scale được công bố cho kiểu |
-| `NUM_PREC_RADIX` | Cơ số của giá trị precision, thường gặp 10 hoặc 2 |
+| `TYPE_NAME` | SQL type name advertised by DBMS/driver, e.g., `VARCHAR`, `DECIMAL`, `TIMESTAMP` |
+| `DATA_TYPE` | JDBC type code, typically a constant from `java.sql.Types` |
+| `PRECISION` | Maximum precision or size advertised by the driver; specific interpretation depends on the type family |
+| `LITERAL_PREFIX`, `LITERAL_SUFFIX` | Characters surrounding SQL literals if any, such as quotes |
+| `CREATE_PARAMS` | Parameters declared when creating the type, e.g., `length` or `precision,scale` |
+| `NULLABLE` | Whether the type allows `NULL` per metadata |
+| `CASE_SENSITIVE` | Whether the type is case-sensitive in comparisons |
+| `SEARCHABLE` | Level of support for using the type in search conditions |
+| `UNSIGNED_ATTRIBUTE` | Whether it is an unsigned type; value may be undetermined |
+| `FIXED_PREC_SCALE` | Whether the type has fixed decimal digits, per metadata definition |
+| `AUTO_INCREMENT` | Whether the type can be used for auto-increment columns |
+| `MINIMUM_SCALE`, `MAXIMUM_SCALE` | Advertised scale range for the type |
+| `NUM_PREC_RADIX` | Radix of the precision value, commonly 10 or 2 |
 
-### Ví dụ in các kiểu dữ liệu được công bố
+### Example: Printing Advertised Data Types
 
 ~~~java
 import java.sql.Connection;
@@ -100,7 +100,7 @@ static void listSupportedTypes(Connection conn) throws SQLException {
 
             int precision = rs.getInt("PRECISION");
             String precisionText = rs.wasNull()
-                ? "không công bố" : Integer.toString(precision);
+                ? "not advertised" : Integer.toString(precision);
 
             int nullableFlag = rs.getInt("NULLABLE");
             String nullable = switch (nullableFlag) {
@@ -119,13 +119,13 @@ static void listSupportedTypes(Connection conn) throws SQLException {
 }
 ~~~
 
-`ResultSet` trả về từ metadata cũng là một tài nguyên JDBC cần đóng. Các tên trường như `TYPE_NAME` và `DATA_TYPE` là tên cột được chuẩn hóa cho kết quả của `getTypeInfo()`, **không phải tên cột trong bảng nghiệp vụ**.
+The `ResultSet` returned from metadata is also a JDBC resource that must be closed. Field names like `TYPE_NAME` and `DATA_TYPE` are standardized column names for `getTypeInfo()` results, **not column names of a business table**.
 
-### Các giá trị có thể là SQL `NULL`
+### Values That Can Be SQL `NULL`
 
-Một số trường metadata không có giá trị cụ thể. Với `ResultSet.getInt(...)`, SQL `NULL` được chuyển thành `0`, nên cần gọi `wasNull()` ngay sau khi đọc giá trị để phân biệt. Với `getBoolean(...)`, SQL `NULL` có thể được trả về như `false` và cũng phải kiểm tra `wasNull()`.
+Some metadata fields lack a concrete value. With `ResultSet.getInt(...)`, SQL `NULL` is converted to `0`, so call `wasNull()` immediately after reading the value to distinguish them. With `getBoolean(...)`, SQL `NULL` can be returned as `false` and must likewise be checked with `wasNull()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean unsigned = rs.getBoolean("UNSIGNED_ATTRIBUTE");
@@ -134,28 +134,28 @@ String unsignedText = rs.wasNull()
     : Boolean.toString(unsigned);
 ~~~
 
-Đừng hiển thị `UNKNOWN` thành `NO`: “không có thông tin” không tương đương “chắc chắn không hỗ trợ”.
+Do not display `UNKNOWN` as `NO`: "no information" does not mean "definitely unsupported".
 
-### `getTypeInfo()` không phải câu lệnh tạo bảng
+### `getTypeInfo()` Is Not a Table Creation Statement
 
-Ví dụ metadata cho thấy có `DECIMAL` với `CREATE_PARAMS = "precision,scale"`. Điều đó gợi ý có thể khai báo kiểu như:
+For instance, metadata may show `DECIMAL` with `CREATE_PARAMS = "precision,scale"`. That suggests you might declare a type like:
 
 ~~~sql
 unit_price DECIMAL(12, 2)
 ~~~
 
-Tuy nhiên:
+However:
 
-- `TYPE_NAME` có thể là **tên riêng của DBMS**, kiểu đồng nghĩa hoặc kiểu có hành vi đặc biệt.
-- Việc driver công bố một kiểu **không xác nhận** mọi biến thể `CREATE TABLE` đều hợp lệ với mọi precision/scale.
-- Mỗi DBMS có thể hỗ trợ các giới hạn giá trị, scale, collation, unsigned hoặc auto-increment khác nhau.
-- Kiểu dữ liệu có thể chỉ khả dụng ở một phiên bản hoặc khi bật extension/tính năng cụ thể.
+- `TYPE_NAME` may be a **DBMS-specific name**, an alias, or a type with special behavior.
+- A driver advertising a type **does not confirm** that every `CREATE TABLE` variant is valid for any precision/scale.
+- Each DBMS may support different value limits, scales, collations, unsigned attributes, or auto-increment behavior.
+- A data type may only be available in a specific version or when a particular extension/feature is enabled.
 
-Khi sinh DDL, hãy xác minh quy tắc của DBMS đích, không ghép tên kiểu bất kỳ do người dùng cung cấp vào SQL.
+When generating DDL, verify the target DBMS's rules and never concatenate arbitrary user-provided type names into SQL.
 
-## 4. Đọc kiểu và thuộc tính của cột thật bằng `getColumns()`
+## 4. Reading Real Column Types and Properties with `getColumns()`
 
-Cho bảng minh họa:
+Given the illustrative table:
 
 ~~~sql
 CREATE TABLE catalog_items (
@@ -166,61 +166,61 @@ CREATE TABLE catalog_items (
 );
 ~~~
 
-Tùy DBMS, `getColumns(...)` có thể trả metadata với những giá trị tương đương:
+Depending on the DBMS, `getColumns(...)` may return metadata with equivalent values such as:
 
-| Cột | Kiểu SQL khai báo | `COLUMN_SIZE` dự kiến | `DECIMAL_DIGITS` | Nullable |
+| Column | Declared SQL Type | Expected `COLUMN_SIZE` | `DECIMAL_DIGITS` | Nullable |
 | --- | --- | ---: | ---: | --- |
-| `id` | `BIGINT` | Phụ thuộc cách driver mô tả precision | Thường 0 | NO |
-| `title` | `VARCHAR(120)` | 120 ký tự | Thường không áp dụng | NO |
-| `unit_price` | `DECIMAL(12,2)` | 12 chữ số precision | 2 chữ số scale | NO |
-| `note` | `VARCHAR(500)` | 500 ký tự | Thường không áp dụng | YES |
+| `id` | `BIGINT` | Depends on how driver describes precision | Usually 0 | NO |
+| `title` | `VARCHAR(120)` | 120 characters | Usually not applicable | NO |
+| `unit_price` | `DECIMAL(12,2)` | 12 precision digits | 2 scale digits | NO |
+| `note` | `VARCHAR(500)` | 500 characters | Usually not applicable | YES |
 
-Bảng minh họa ý nghĩa các trường; **không khẳng định driver nào cũng xuất ra cùng giá trị**, đặc biệt đối với giá trị không áp dụng/không biết, kiểu số và kiểu đặc thù DBMS.
+The table illustrates field meanings; **it does not claim every driver outputs identical values**, especially for not-applicable/unknown values, numeric types, and DBMS-specific types.
 
-### Các tham số của `getColumns()`
+### Parameters of `getColumns()`
 
 ~~~java
 ResultSet columns = meta.getColumns(
-    catalog,           // catalog, null nghĩa là không lọc
-    schemaPattern,     // mẫu schema
-    tableNamePattern,  // mẫu tên bảng
-    columnNamePattern  // mẫu tên cột
+    catalog,           // catalog, null means no filter
+    schemaPattern,     // schema pattern
+    tableNamePattern,  // table name pattern
+    columnNamePattern  // column name pattern
 );
 ~~~
 
-`schemaPattern`, `tableNamePattern`, `columnNamePattern` là **search patterns**, không đơn thuần là chuỗi tên chính xác. Thông thường:
+`schemaPattern`, `tableNamePattern`, and `columnNamePattern` are **search patterns**, not merely exact name strings. Typically:
 
-- `%` đại diện cho nhiều ký tự.
-- `_` đại diện cho một ký tự.
-- Dùng `DatabaseMetaData.getSearchStringEscape()` để escape hai wildcard khi chúng là **một phần của tên thật**.
-- Catalog/schema và quy tắc chuyển chữ hoa/thường của identifier khác nhau theo DBMS.
-- Giá trị `null` cho tham số lọc phù hợp nghĩa “không dùng tiêu chí này để thu hẹp kết quả” theo hợp đồng JDBC.
+- `%` represents zero or more characters.
+- `_` represents a single character.
+- Use `DatabaseMetaData.getSearchStringEscape()` to escape both wildcards when they are **part of a real name**.
+- Catalog/schema and identifier case-folding rules vary by DBMS.
+- `null` for a qualifying filter parameter means "do not use this criterion to narrow results" per the JDBC contract.
 
-Nếu bảng tên `order_items`, truyền trực tiếp chuỗi này làm pattern có thể khớp cả tên khác vì dấu gạch dưới `_` là wildcard. Nên escape nó hoặc xác minh chính xác `TABLE_NAME` trong dữ liệu trả về.
+If a table is named `order_items`, passing this string directly as a pattern can match other names because the underscore `_` is a wildcard. Escape it or verify the exact `TABLE_NAME` in the returned data.
 
-### Trường metadata của cột cần biết
+### Column Metadata Fields to Know
 
-| Tên trường | Ý nghĩa |
+| Field Name | Meaning |
 | --- | --- |
-| `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME`, `COLUMN_NAME` | Định danh bảng/cột |
-| `DATA_TYPE` | Kiểu JDBC dưới dạng mã số `java.sql.Types` |
-| `TYPE_NAME` | Tên kiểu SQL của DBMS |
-| `COLUMN_SIZE` | Độ dài/precision theo họ kiểu; thường số ký tự cho kiểu chuỗi, precision cho kiểu số |
-| `DECIMAL_DIGITS` | Số chữ số phần thập phân hoặc scale đối với kiểu thích hợp |
-| `NUM_PREC_RADIX` | Cơ số precision đối với kiểu số |
-| `NULLABLE`, `IS_NULLABLE` | Khả năng nhận `NULL`: dạng mã số và dạng chuỗi |
-| `COLUMN_DEF` | Giá trị mặc định nếu được công bố; SQL `NULL` có thể mang nghĩa không có thông tin |
-| `CHAR_OCTET_LENGTH` | Độ dài tối đa theo **byte** cho kiểu ký tự, khi có thông tin |
-| `ORDINAL_POSITION` | Vị trí cột trong bảng, bắt đầu từ 1 |
-| `IS_AUTOINCREMENT` | Có phải cột tự tăng theo metadata; có thể là `YES`, `NO` hoặc chưa rõ |
-| `IS_GENERATEDCOLUMN` | Có phải cột tính toán/sinh theo metadata; có thể chưa rõ |
-| `REMARKS` | Mô tả/comment nếu driver công bố |
+| `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME`, `COLUMN_NAME` | Table/column identifiers |
+| `DATA_TYPE` | JDBC type as a `java.sql.Types` integer code |
+| `TYPE_NAME` | DBMS SQL type name |
+| `COLUMN_SIZE` | Length/precision by type family; typically character count for string types, precision for numeric types |
+| `DECIMAL_DIGITS` | Number of fractional digits or scale for applicable types |
+| `NUM_PREC_RADIX` | Precision radix for numeric types |
+| `NULLABLE`, `IS_NULLABLE` | `NULL` allowance: numeric code and string form |
+| `COLUMN_DEF` | Default value if advertised; SQL `NULL` may mean no info available |
+| `CHAR_OCTET_LENGTH` | Maximum length in **bytes** for character types, when available |
+| `ORDINAL_POSITION` | Column position in the table, starting at 1 |
+| `IS_AUTOINCREMENT` | Whether the column is auto-increment per metadata; may be `YES`, `NO`, or unknown |
+| `IS_GENERATEDCOLUMN` | Whether the column is computed/generated per metadata; may be unknown |
+| `REMARKS` | Description/comment if advertised by the driver |
 
-**Không nhầm `COLUMN_SIZE` và `CHAR_OCTET_LENGTH`.** Với chuỗi Unicode, số ký tự tối đa và số byte lưu trữ tối đa có thể khác. `VARCHAR(120)` không phải cam kết rằng mọi chuỗi Unicode chỉ cần tối đa 120 byte. Khi kiểm tra giới hạn lưu trữ hoặc truyền dữ liệu, cần kết hợp encoding, collation, kiểu cột và quy tắc DBMS.
+**Do not confuse `COLUMN_SIZE` and `CHAR_OCTET_LENGTH`.** With Unicode strings, maximum character count and maximum storage byte count can differ. `VARCHAR(120)` is not a promise that every 120-character Unicode string fits in 120 bytes. When checking storage or transmission limits, combine encoding, collation, column type, and DBMS rules.
 
-Với `DECIMAL(12,2)`, precision 12 nghĩa là tổng số chữ số có nghĩa, scale 2 liên quan số chữ số phần thập phân; **không** có nghĩa được lưu 12 byte. Các họ kiểu thời gian, nhị phân hoặc LOB cần diễn giải `COLUMN_SIZE` theo quy tắc của driver/DBMS.
+With `DECIMAL(12,2)`, precision 12 means total significant digits and scale 2 relates to fractional digits; it does **not** mean 12 bytes of storage. Temporal, binary, or LOB type families require interpreting `COLUMN_SIZE` according to driver/DBMS rules.
 
-### Ví dụ Java đọc cột bảng
+### Java Example Reading Table Columns
 
 ~~~java
 import java.sql.Connection;
@@ -233,7 +233,7 @@ static void inspectTable(
 ) throws SQLException {
     DatabaseMetaData meta = conn.getMetaData();
 
-    // Escape wildcard khi tên schema/table có % hoặc _.
+    // Escape wildcards when schema/table names contain % or _.
     String escape = meta.getSearchStringEscape();
     String schemaPattern = schema == null
         ? null : asLiteralPattern(schema, escape);
@@ -245,7 +245,7 @@ static void inspectTable(
         while (rs.next()) {
             String actualTable = rs.getString("TABLE_NAME");
             if (!table.equalsIgnoreCase(actualTable)) {
-                // Phòng trường hợp driver không escape pattern như mong đợi.
+                // Guard in case the driver does not escape patterns as expected.
                 continue;
             }
 
@@ -278,11 +278,11 @@ static void inspectTable(
 
 static String asLiteralPattern(String identifier, String escape) {
     if (identifier == null) {
-        throw new IllegalArgumentException("Tên không được null");
+        throw new IllegalArgumentException("Name must not be null");
     }
     if (escape == null || escape.isEmpty()) {
-        // Nếu driver không công bố escape, cần kiểm tra
-        // kết quả bằng định danh thực tế sau khi tra metadata.
+        // If driver advertises no escape, verify results
+        // against the actual identifier after querying metadata.
         return identifier;
     }
     return identifier
@@ -292,7 +292,7 @@ static String asLiteralPattern(String identifier, String escape) {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 try (Connection conn = dataSource.getConnection()) {
@@ -300,32 +300,32 @@ try (Connection conn = dataSource.getConnection()) {
 }
 ~~~
 
-`public` là ví dụ về schema trong PostgreSQL; **không** phải tên schema mặc định của mọi DBMS. Nếu DBMS không sử dụng schema theo cách này, truyền `null` hoặc lựa chọn catalog/schema thích hợp.
+`public` is an example schema in PostgreSQL; it is **not** the default schema name in every DBMS. If the DBMS does not use schemas this way, pass `null` or choose the appropriate catalog/schema.
 
-Trong thực tế, cần lưu ý thêm:
+In practice, also keep in mind:
 
-1. Nếu driver trả tên identifier đã được chuẩn hóa chữ hoa/chữ thường, việc tìm metadata có thể cần tên **đúng như trong catalog**; có thể dùng `storesUpperCaseIdentifiers()`, `storesLowerCaseIdentifiers()` hoặc kiểm tra `getTables(...)` khi thiết kế công cụ tương thích.
-2. `equalsIgnoreCase` ở trên chỉ nhằm minh họa việc tránh khớp bảng sai do wildcard; nó **không phải bộ so sánh identifier chuẩn cho mọi DBMS**, nhất là tên được đặt trong dấu nháy phân biệt hoa/thường. Công cụ thực tế nên thực hiện so sánh theo quy tắc định danh của DBMS.
-3. Quyền truy cập có thể giới hạn những schema hoặc bảng được nhìn thấy; một kết quả rỗng **không luôn chứng minh bảng không tồn tại**.
-4. Metadata có thể bị thay đổi bởi migration đang chạy; đừng giả định lược đồ không đổi xuyên suốt thời gian cache dài.
+1. If the driver returns case-normalized identifiers, metadata lookups may require the name **as stored in the catalog**; you can check `storesUpperCaseIdentifiers()`, `storesLowerCaseIdentifiers()`, or inspect `getTables(...)` when designing portable tools.
+2. `equalsIgnoreCase` above only illustrates avoiding false table matches caused by wildcards; it is **not a standard identifier comparator for every DBMS**, especially for case-sensitive quoted names. Production tools should compare according to the DBMS's identifier rules.
+3. Access privileges can restrict which schemas or tables are visible; an empty result **does not always prove a table does not exist**.
+4. Metadata can be altered by running migrations; do not assume the schema stays immutable across long-lived caches.
 
-## 5. `java.sql.Types` và tên kiểu SQL của DBMS
+## 5. `java.sql.Types` and DBMS SQL Type Names
 
-Trường `DATA_TYPE` thường chứa **mã JDBC**, ví dụ:
+The `DATA_TYPE` field typically holds a **JDBC code**, for example:
 
-| Kiểu logic | Mã JDBC tiêu biểu | Lưu ý |
+| Logical Type | Typical JDBC Code | Notes |
 | --- | --- | --- |
-| Chuỗi ngắn | `Types.VARCHAR`, `Types.NVARCHAR` | Encoding/collation và giới hạn cụ thể tùy DBMS |
-| Số nguyên | `Types.INTEGER`, `Types.BIGINT` | Miền giá trị và khả năng unsigned có thể khác |
-| Số thập phân | `Types.DECIMAL`, `Types.NUMERIC` | Chú ý precision/scale |
-| Nhị phân | `Types.VARBINARY`, `Types.BLOB` | Giới hạn byte và cơ chế streaming |
-| Ngày | `Types.DATE` | Thường tương ứng phần ngày, không đồng nghĩa timestamp |
-| Thời gian | `Types.TIME`, `Types.TIME_WITH_TIMEZONE` | Hỗ trợ kiểu có múi giờ phụ thuộc DBMS/driver |
-| Mốc thời gian | `Types.TIMESTAMP`, `Types.TIMESTAMP_WITH_TIMEZONE` | Cần chọn API Java time đúng ngữ nghĩa |
-| Boolean | `Types.BOOLEAN`, `Types.BIT` | Một số DBMS ánh xạ qua kiểu khác |
-| Kiểu mở rộng | `Types.OTHER` | Thường phải đọc thêm `TYPE_NAME` và tài liệu driver |
+| Short string | `Types.VARCHAR`, `Types.NVARCHAR` | Encoding/collation and exact limits vary by DBMS |
+| Integer | `Types.INTEGER`, `Types.BIGINT` | Value range and unsigned support may differ |
+| Decimal | `Types.DECIMAL`, `Types.NUMERIC` | Pay attention to precision/scale |
+| Binary | `Types.VARBINARY`, `Types.BLOB` | Byte limits and streaming mechanisms |
+| Date | `Types.DATE` | Typically calendar date, not synonymous with timestamp |
+| Time | `Types.TIME`, `Types.TIME_WITH_TIMEZONE` | Timezone type support depends on DBMS/driver |
+| Timestamp | `Types.TIMESTAMP`, `Types.TIMESTAMP_WITH_TIMEZONE` | Choose Java time APIs with matching semantics |
+| Boolean | `Types.BOOLEAN`, `Types.BIT` | Some DBMSs map via other types |
+| Extended types | `Types.OTHER` | Usually requires reading `TYPE_NAME` and driver docs |
 
-Có thể chuyển mã sang tên để log hoặc quyết định cách ràng buộc giá trị:
+You can map codes to names for logging or deciding how to bind values:
 
 ~~~java
 import java.sql.Types;
@@ -347,20 +347,20 @@ static String jdbcTypeName(int type) {
 }
 ~~~
 
-**`DATA_TYPE` không chứa độ dài khai báo.** Hai cột `VARCHAR(50)` và `VARCHAR(500)` có thể cùng mã `Types.VARCHAR`; để phân biệt, phải đọc `COLUMN_SIZE` từ metadata cột.
+**`DATA_TYPE` does not contain declared length.** Two columns `VARCHAR(50)` and `VARCHAR(500)` can share the same code `Types.VARCHAR`; to tell them apart, read `COLUMN_SIZE` from column metadata.
 
-**`TYPE_NAME` không phải kiểu Java.** Một tên kiểu SQL có thể ánh xạ tới nhiều kiểu đối tượng Java tùy driver, cấu hình và phương thức lấy dữ liệu. Với dữ liệu thời gian, ví dụ có thể dùng `ResultSet.getObject(index, LocalDate.class)` hoặc `LocalDateTime.class` khi driver hỗ trợ; cần kiểm tra kiểu SQL thực tế và ngữ nghĩa múi giờ trước khi chọn.
+**`TYPE_NAME` is not a Java type.** One SQL type name can map to different Java object types depending on the driver, configuration, and retrieval method. For temporal data, you might use `ResultSet.getObject(index, LocalDate.class)` or `LocalDateTime.class` when supported by the driver; inspect the actual SQL type and timezone semantics before choosing.
 
-## 6. Đọc metadata của kết quả truy vấn bằng `ResultSetMetaData`
+## 6. Reading Query Result Metadata with `ResultSetMetaData`
 
-`DatabaseMetaData.getColumns(...)` mô tả cấu trúc bảng, còn `ResultSetMetaData` mô tả **các cột mà câu SELECT thực sự trả về**. Nó hữu ích khi:
+`DatabaseMetaData.getColumns(...)` describes table structure, whereas `ResultSetMetaData` describes **the columns actually returned by a SELECT query**. It is useful when:
 
-- Viết trình hiển thị bảng kết quả động.
-- Xử lý câu SQL có alias, join hoặc biểu thức tính toán.
-- Sinh schema cho định dạng xuất dữ liệu.
-- Kiểm tra kiểu cột trước khi gọi `ResultSet.getObject(...)`.
+- Building a dynamic result table viewer.
+- Handling SQL queries with aliases, joins, or computed expressions.
+- Generating schemas for data export formats.
+- Inspecting column types before calling `ResultSet.getObject(...)`.
 
-Ví dụ với bảng `catalog_items` ở trên:
+Example using the `catalog_items` table above:
 
 ~~~java
 import java.sql.Connection;
@@ -402,55 +402,55 @@ static void inspectQuery(Connection conn) throws SQLException {
 }
 ~~~
 
-Ở ví dụ trên, `id = -1` có thể không khớp bản ghi nào, nhưng metadata vẫn mô tả **các cột của kết quả truy vấn**, không đòi phải đọc được một hàng dữ liệu thật.
+In the example above, `id = -1` may match no records, yet metadata still describes **the columns of the query result**, without requiring a real data row to be read.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- **Chỉ số cột của `ResultSetMetaData` bắt đầu từ 1**, không bắt đầu từ 0.
-- `getColumnLabel(i)` là nhãn hiển thị, thường phản ánh alias như `item_name` hoặc `double_price`. `getColumnName(i)` là tên cột theo metadata; với biểu thức, cách trả về có thể phụ thuộc driver.
-- `getColumnType(i)` trả mã kiểu JDBC, còn `getColumnTypeName(i)` trả tên kiểu SQL mà driver công bố.
-- `getPrecision(i)` và `getScale(i)` phải được diễn giải theo loại dữ liệu; không có nghĩa giống nhau với mọi kiểu.
-- `getColumnClassName(i)` là tên lớp Java được dùng khi giá trị được lấy qua `getObject(i)` theo cách ánh xạ của driver; **không đảm bảo** cùng kiểu với một lời gọi `getObject(i, SomeClass.class)` cụ thể.
-- `isNullable(i)` trả `columnNoNulls`, `columnNullable` hoặc `columnNullableUnknown`. Với biểu thức tính toán, JDBC có thể không xác định được chắc chắn khả năng `NULL`.
+- **`ResultSetMetaData` column indexes start at 1**, not 0.
+- `getColumnLabel(i)` is the display label, typically reflecting aliases like `item_name` or `double_price`. `getColumnName(i)` is the column name per metadata; for expressions, return values vary by driver.
+- `getColumnType(i)` returns the JDBC type code, while `getColumnTypeName(i)` returns the SQL type name advertised by the driver.
+- `getPrecision(i)` and `getScale(i)` must be interpreted according to the data type; they do not mean the same thing for all types.
+- `getColumnClassName(i)` is the Java class name used when fetching the value via `getObject(i)` under the driver's mapping; it **does not guarantee** the same type as a targeted `getObject(i, SomeClass.class)` call.
+- `isNullable(i)` returns `columnNoNulls`, `columnNullable`, or `columnNullableUnknown`. For computed expressions, JDBC may be unable to determine `NULL` allowance with certainty.
 
-Nếu một trình xuất dữ liệu dùng `getColumnLabel(i)` làm tên cột trong JSON/CSV, cần xử lý các alias trùng nhau và định dạng nhất quán; không giả định nhãn là duy nhất.
+If an exporter uses `getColumnLabel(i)` as JSON/CSV column names, handle duplicate aliases and format consistently; do not assume labels are unique.
 
-## 7. Đọc các giới hạn qua `DatabaseMetaData.getMax...()`
+## 7. Reading Limits via `DatabaseMetaData.getMax...()`
 
-Ngoài kiểu dữ liệu, `DatabaseMetaData` còn có nhiều phương thức cung cấp **giới hạn do DBMS/driver công bố**.
+In addition to data types, `DatabaseMetaData` has many methods reporting **limits advertised by the DBMS/driver**.
 
-| API | Thông tin được công bố | Ứng dụng thường dùng để |
+| API | Advertised Information | Commonly Used By Apps To |
 | --- | --- | --- |
-| `getMaxColumnNameLength()` | Độ dài tối đa tên cột | Cảnh báo khi sinh tên cột từ schema |
-| `getMaxTableNameLength()` | Độ dài tối đa tên bảng | Kiểm tra tên được tạo tự động |
-| `getMaxColumnsInTable()` | Số cột tối đa trong một bảng | Kiểm tra giới hạn công cụ sinh bảng |
-| `getMaxColumnsInSelect()` | Số cột tối đa trong danh sách SELECT | Tối ưu bộ dựng truy vấn |
-| `getMaxColumnsInIndex()` | Số cột tối đa trong chỉ mục | Kiểm tra thiết kế chỉ mục nhiều cột |
-| `getMaxTablesInSelect()` | Số bảng tối đa có thể tham gia SELECT | Cảnh báo truy vấn join rất lớn |
-| `getMaxStatementLength()` | Độ dài tối đa câu SQL, thường tính theo ký tự theo hợp đồng JDBC | Đánh giá việc tạo SQL động quá dài |
-| `getMaxCharLiteralLength()` | Độ dài tối đa literal ký tự | Tránh sinh literal quá dài trong SQL |
-| `getMaxBinaryLiteralLength()` | Độ dài tối đa literal nhị phân | Cảnh báo việc nhúng nhị phân trực tiếp vào SQL |
-| `getMaxRowSize()` | Kích thước hàng tối đa do DBMS công bố, tính bằng byte | Đánh giá thiết kế hàng rộng |
-| `doesMaxRowSizeIncludeBlobs()` | Quy tắc tính BLOB trong kích thước hàng được báo | Diễn giải `getMaxRowSize()` |
-| `getMaxConnections()` | Số kết nối hoạt động tối đa theo thông tin công bố | Lập kế hoạch sơ bộ về tài nguyên |
-| `getMaxStatements()` | Số statement có thể mở đồng thời theo thông tin công bố | Quan sát giới hạn tài nguyên statement |
+| `getMaxColumnNameLength()` | Maximum column name length | Warn when generating column names from schemas |
+| `getMaxTableNameLength()` | Maximum table name length | Validate auto-generated names |
+| `getMaxColumnsInTable()` | Maximum columns in a table | Check table generator limits |
+| `getMaxColumnsInSelect()` | Maximum columns in a SELECT list | Optimize query builders |
+| `getMaxColumnsInIndex()` | Maximum columns in an index | Check multi-column index designs |
+| `getMaxTablesInSelect()` | Maximum tables participating in a SELECT | Warn on very large join queries |
+| `getMaxStatementLength()` | Maximum SQL statement length, typically in characters per JDBC contract | Assess overly long dynamic SQL generation |
+| `getMaxCharLiteralLength()` | Maximum character literal length | Avoid generating overly long literals in SQL |
+| `getMaxBinaryLiteralLength()` | Maximum binary literal length | Warn against embedding raw binary directly in SQL |
+| `getMaxRowSize()` | Maximum row size advertised by DBMS, in bytes | Evaluate wide row designs |
+| `doesMaxRowSizeIncludeBlobs()` | Rule for counting BLOBs in the reported row size | Interpret `getMaxRowSize()` |
+| `getMaxConnections()` | Maximum active connections as advertised | Perform preliminary resource planning |
+| `getMaxStatements()` | Maximum statements open concurrently as advertised | Observe statement resource limits |
 
-### Ví dụ đọc và trình bày giới hạn
+### Example: Reading and Presenting Limits
 
 ~~~java
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 
 static void printLimits(DatabaseMetaData meta) throws SQLException {
-    printLimit("Tên cột", meta.getMaxColumnNameLength());
-    printLimit("Tên bảng", meta.getMaxTableNameLength());
-    printLimit("Cột trong bảng", meta.getMaxColumnsInTable());
-    printLimit("Cột trong SELECT", meta.getMaxColumnsInSelect());
-    printLimit("Bảng trong SELECT", meta.getMaxTablesInSelect());
-    printLimit("Độ dài câu SQL", meta.getMaxStatementLength());
-    printLimit("Kết nối", meta.getMaxConnections());
-    printLimit("Statement mở", meta.getMaxStatements());
-    printLimit("Kích thước hàng (byte)", meta.getMaxRowSize());
+    printLimit("Column name", meta.getMaxColumnNameLength());
+    printLimit("Table name", meta.getMaxTableNameLength());
+    printLimit("Columns in table", meta.getMaxColumnsInTable());
+    printLimit("Columns in SELECT", meta.getMaxColumnsInSelect());
+    printLimit("Tables in SELECT", meta.getMaxTablesInSelect());
+    printLimit("SQL statement length", meta.getMaxStatementLength());
+    printLimit("Connections", meta.getMaxConnections());
+    printLimit("Open statements", meta.getMaxStatements());
+    printLimit("Row size (bytes)", meta.getMaxRowSize());
 
     System.out.println(
         "Max row size includes BLOBs: "
@@ -459,45 +459,45 @@ static void printLimits(DatabaseMetaData meta) throws SQLException {
 }
 
 static void printLimit(String label, int value) {
-    // Theo hợp đồng của nhiều API getMax...:
-    // 0 nghĩa là không có giới hạn hoặc chưa xác định.
+    // Per the contract of many getMax... APIs:
+    // 0 means unlimited or unknown.
     String text = value == 0
-        ? "không giới hạn hoặc không rõ"
+        ? "unlimited or unknown"
         : Integer.toString(value);
     System.out.printf("%s: %s%n", label, text);
 }
 ~~~
 
-### Vì sao `0` không có nghĩa giới hạn bằng 0?
+### Why `0` Does Not Mean a Limit of Zero
 
-Với nhiều phương thức `getMax...()` của `DatabaseMetaData`, giá trị **0** nghĩa là **không có giới hạn được công bố hoặc giới hạn chưa xác định**. Vì vậy:
+For many `DatabaseMetaData.getMax...()` methods, a value of **0** means **no advertised limit or the limit is unknown**. Therefore:
 
 ~~~text
 getMaxColumnsInTable() = 0
 
-SAI:  "Không được tạo bất kỳ cột nào."
-ĐÚNG: "Metadata không đưa ra một giới hạn dương cụ thể;
-       có thể không giới hạn hoặc không biết."
+WRONG: "No columns may be created at all."
+RIGHT: "Metadata does not specify a positive concrete limit;
+        it may be unlimited or unknown."
 ~~~
 
-Đừng dùng điều kiện như `if (columnCount > maxColumns)` khi `maxColumns == 0`; nó có thể từ chối mọi trường hợp hợp lệ. Hãy xử lý 0 như **không đủ thông tin để áp đặt ngưỡng**.
+Do not write conditions such as `if (columnCount > maxColumns)` when `maxColumns == 0`; it could reject every valid case. Treat `0` as **insufficient information to enforce a threshold**.
 
-Khi metadata trả giá trị dương, nó cũng không đảm bảo một bảng sát ngưỡng chắc chắn tạo được: có thể còn ràng buộc bởi kiểu cột, kích thước dữ liệu, encoding, row format, index, cấu hình máy chủ, quyền truy cập hoặc giới hạn tài nguyên.
+When metadata returns a positive value, that still does not guarantee a table right at that threshold can be created: further constraints may come from column types, data size, encoding, row format, indexes, server configuration, privileges, or resource limits.
 
-### Đơn vị đo và ngữ nghĩa rất quan trọng
+### Units and Semantics Matter Greatly
 
-- Độ dài **identifier** không luôn được DBMS đo giống độ dài chuỗi hiển thị; Unicode hoặc cách xử lý ký tự đặc biệt có thể khác.
-- `getMaxRowSize()` tính theo byte trong hợp đồng JDBC, nhưng cần xem quy tắc đối với BLOB/LOB và cách lưu trữ của DBMS.
-- `getMaxStatementLength()` là thông tin giới hạn cho câu SQL được công bố, **không phải** một công thức xác định kích thước batch tối ưu.
-- `getMaxConnections()` không phải số connection hiện còn trống trong pool, cũng không bảo đảm ứng dụng được mở tới mức đó trong cấu hình server hiện tại.
-- `getMaxStatements()` không có nghĩa số `PreparedStatement` được cache tự động hoặc số truy vấn trong một transaction.
-- `getMaxCharLiteralLength()` mô tả literal **nhúng trong SQL**; với `PreparedStatement`, giá trị truyền qua tham số có thể có giới hạn truyền và kiểu SQL riêng.
+- **Identifier** length is not always measured by the DBMS the same way as display string length; Unicode or special character handling can differ.
+- `getMaxRowSize()` is measured in bytes in the JDBC contract, but you must check rules for BLOBs/LOBs and the DBMS's storage layout.
+- `getMaxStatementLength()` is the advertised limit on SQL statement length, **not** a formula for optimal batch size.
+- `getMaxConnections()` is not the number of connections currently free in the pool, nor does it guarantee the application can open that many under the current server configuration.
+- `getMaxStatements()` does not mean the number of `PreparedStatement`s cached automatically or the number of queries in one transaction.
+- `getMaxCharLiteralLength()` describes literals **embedded in SQL**; with `PreparedStatement`, values passed via parameters can have separate transport limits and SQL types.
 
-Nên dùng metadata giới hạn như **tín hiệu lập kế hoạch hoặc cảnh báo**, sau đó xác minh với tài liệu, cấu hình thực tế và kiểm thử có kiểm soát của DBMS đích.
+Treat limit metadata as **planning signals or warnings**, then verify against documentation, actual configuration, and controlled testing on the target DBMS.
 
-## 8. Hỏi khả năng hỗ trợ có thể quan trọng hơn giới hạn số
+## 8. Asking About Capability Support Can Matter More Than Numeric Limits
 
-Nếu ứng dụng cần dùng transaction, batch hoặc savepoint, trước hết kiểm tra khả năng hỗ trợ:
+If an application needs transactions, batching, or savepoints, check capability support first:
 
 ~~~java
 import java.sql.Connection;
@@ -528,38 +528,38 @@ static void printCapabilities(Connection conn) throws SQLException {
 }
 ~~~
 
-Những phương thức `supports...()` mô tả **khả năng được công bố**, không bảo đảm mọi bảng hay mọi SQL cụ thể đều dùng được tính năng. Ví dụ:
+`supports...()` methods describe **advertised capabilities**, not guarantees that every table or specific SQL statement supports the feature. For example:
 
-- DBMS/driver báo hỗ trợ transaction, nhưng một bảng dùng storage engine không hỗ trợ rollback thì rollback có thể không có tác dụng như dự kiến.
-- DBMS báo hỗ trợ batch, nhưng mức tối ưu hoặc hỗ trợ generated keys khi batch có thể khác nhau.
-- `supportsSavepoints()` không cho biết **mọi loại lỗi** đều phục hồi được đến savepoint; deadlock có thể làm giao dịch bị DBMS hủy.
-- Driver báo hỗ trợ `TRANSACTION_SERIALIZABLE` nhưng cách triển khai và xung đột thực tế có thể khác DBMS khác.
+- The DBMS/driver reports transaction support, yet a table using a storage engine without rollback support may not roll back as expected.
+- The DBMS reports batch support, yet optimization level or generated-key retrieval during batches can vary.
+- `supportsSavepoints()` does not tell you **every kind of error** can recover to a savepoint; deadlocks can cause the DBMS to abort the entire transaction.
+- A driver reports `TRANSACTION_SERIALIZABLE` support, yet actual implementation and conflict behavior can differ from another DBMS.
 
-Cũng không nên thay đổi mức cô lập hay auto-commit giữa một transaction đang diễn ra chỉ để “thử” tính năng, vì có thể làm thay đổi ranh giới transaction.
+Also avoid changing the isolation level or auto-commit in the middle of an active transaction just to "probe" a feature, as that can alter transaction boundaries.
 
-## 9. Ứng dụng thực tế: kiểm tra lược đồ nhập dữ liệu động
+## 9. Practical Application: Schema Validation for Dynamic Data Imports
 
-Giả sử ứng dụng nhận tệp CSV với ba cột:
+Suppose an application receives a CSV file with three columns:
 
 ~~~text
 title,unit_price,note
-Bàn phím,890000.00,Bản có dây
-Chuột,240000.00,
+Keyboard,890000.00,Wired edition
+Mouse,240000.00,
 ~~~
 
-Yêu cầu: nhập vào bảng `catalog_items` mà không vượt giới hạn kiểu và không vi phạm `NOT NULL`.
+Requirement: import into table `catalog_items` without exceeding type limits or violating `NOT NULL`.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. **Khám phá lược đồ** qua `getColumns(...)`, lấy `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS`, `NULLABLE`.
-2. **Ánh xạ cột** CSV vào danh sách tên cột được phép nhập; không lấy tên cột tùy ý từ người dùng ghép thẳng vào SQL.
-3. **Kiểm tra trước** dữ liệu bắt buộc: `title` không rỗng, `unit_price` có số thập phân hợp lệ, `note` có thể `NULL`.
-4. **Đo độ dài theo ngữ nghĩa cột** và encoding/DBMS phù hợp. Không mặc định `String.length()` của Java bằng số ký tự người dùng nhìn thấy hoặc số byte lưu trữ.
-5. **Tham số hóa** giá trị bằng `PreparedStatement`, ví dụ `setString`, `setBigDecimal`, `setNull` với `java.sql.Types` phù hợp.
-6. **Thực thi trong transaction** theo yêu cầu nghiệp vụ; dùng `executeBatch()` nếu cần nhưng kiểm tra update counts và rollback khi có lỗi bắt buộc.
-7. **Để DBMS thực thi ràng buộc cuối cùng**. Metadata và validation ở Java giúp báo lỗi rõ, nhưng không thay thế `NOT NULL`, `CHECK`, `UNIQUE`, khóa ngoại hay kiểm tra trên server.
+1. **Discover schema** via `getColumns(...)`, reading `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS`, `NULLABLE`.
+2. **Map CSV columns** to an allowlist of importable column names; never take arbitrary user-supplied column names and concatenate them directly into SQL.
+3. **Pre-validate** required inputs: `title` is non-empty, `unit_price` is a valid decimal number, `note` may be `NULL`.
+4. **Measure length according to column semantics** and appropriate encoding/DBMS rules. Do not assume Java `String.length()` equals visible user characters or storage bytes.
+5. **Parameterize** values using `PreparedStatement`, e.g., `setString`, `setBigDecimal`, `setNull` with the matching `java.sql.Types`.
+6. **Execute within a transaction** per business requirements; use `executeBatch()` if needed, but verify update counts and roll back on mandatory errors.
+7. **Let the DBMS enforce final constraints**. Metadata and Java validation provide clear error reporting, but do not replace `NOT NULL`, `CHECK`, `UNIQUE`, foreign keys, or server-side checks.
 
-Ví dụ ánh xạ giá trị:
+Value-binding example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -586,77 +586,77 @@ static void bindCatalogItem(
 }
 ~~~
 
-Mẫu SQL tương ứng:
+Corresponding SQL template:
 
 ~~~sql
 INSERT INTO catalog_items (id, title, unit_price, note)
 VALUES (?, ?, ?, ?);
 ~~~
 
-**Không suy ra toàn bộ validation chỉ từ metadata.** Ví dụ `COLUMN_SIZE = 120` đối với chuỗi không nói chính xác cách đếm grapheme hay giới hạn byte mà DBMS áp dụng. Trường giá mặc định hay độ chính xác tiền tệ cũng cần quy tắc nghiệp vụ riêng.
+**Do not derive all validation solely from metadata.** For instance, `COLUMN_SIZE = 120` on a string does not specify exactly how graphemes are counted or what byte limit the DBMS enforces. Default price fields or monetary precision also require domain-specific business rules.
 
-Nếu schema có thể thay đổi trong lúc import, cần chiến lược đồng bộ migration, kiểm tra version lược đồ hoặc quản lý thời điểm chạy import. Metadata đọc trước đó có thể đã cũ tại lúc `INSERT` được thực thi.
+If the schema can change during import, you need a migration synchronization strategy, schema version check, or scheduled import window. Metadata read earlier may already be stale by the time `INSERT` executes.
 
-## 10. Những sai lầm dễ gặp
+## 10. Common Pitfalls
 
-| Cách hiểu sai | Vì sao sai | Cách xử lý |
+| Misconception | Why It Is Wrong | How to Handle |
 | --- | --- | --- |
-| `getTypeInfo()` cho biết chính xác kiểu và độ dài **mọi cột hiện có** | Nó mô tả các kiểu DBMS công bố | Dùng `getColumns()` cho cột bảng |
-| `DATA_TYPE` chính là tên SQL như `VARCHAR` | Đây là mã JDBC | Đọc thêm `TYPE_NAME`; dùng `java.sql.Types` |
-| `COLUMN_SIZE` luôn là byte | Với kiểu ký tự thường là số ký tự; với số là precision | Diễn giải theo họ kiểu và dùng `CHAR_OCTET_LENGTH` khi thích hợp |
-| `DECIMAL_DIGITS` có nghĩa chung cho mọi kiểu | Nhiều kiểu không áp dụng hoặc nghĩa khác | Kiểm tra JDBC type và `wasNull()` |
-| `NULLABLE = 0` nghĩa là unknown | Với `getColumns()`, 0 là `columnNoNulls` | Dùng hằng `DatabaseMetaData.column...` |
-| `getMax...() == 0` nghĩa là DBMS không hỗ trợ | Nhiều phương thức dùng 0 cho không giới hạn/không rõ | Không áp ngưỡng bằng 0 |
-| Giới hạn metadata dương là khả năng chắc chắn ở mọi bảng | Cấu hình, engine, encoding và tài nguyên có thể hạn chế thêm | Kiểm thử trên môi trường đích |
-| `ResultSetMetaData.getColumnName()` luôn bằng alias trong SELECT | Alias thường nằm ở column label | Dùng `getColumnLabel()` khi hiển thị |
-| Metadata không cần đóng | `getTypeInfo()` và `getColumns()` trả `ResultSet` | Đóng bằng `try-with-resources` |
-| Tên bảng đưa vào `getColumns()` là tên chính xác | Đây là pattern; `_` và `%` là wildcard | Escape pattern và xác minh tên thực |
-| Driver hỗ trợ batch nên toàn bộ batch được commit nguyên tử | Batch và transaction là hai cơ chế khác | Quản lý `autoCommit`, `commit()`, `rollback()` |
-| Metadata đủ để bảo vệ dữ liệu khỏi SQL injection | Metadata chỉ mô tả, không bảo vệ câu SQL động | Whitelist identifier, tham số hóa giá trị |
+| `getTypeInfo()` tells the exact type and length of **every existing column** | It describes SQL types advertised by the DBMS | Use `getColumns()` for table columns |
+| `DATA_TYPE` is the SQL name like `VARCHAR` | It is a JDBC integer code | Read `TYPE_NAME` as well; use `java.sql.Types` |
+| `COLUMN_SIZE` is always in bytes | For character types it is usually characters; for numbers, precision | Interpret by type family and use `CHAR_OCTET_LENGTH` when appropriate |
+| `DECIMAL_DIGITS` has a uniform meaning across all types | Not applicable to many types or means something else | Check JDBC type and `wasNull()` |
+| `NULLABLE = 0` means unknown | In `getColumns()`, 0 is `columnNoNulls` | Use `DatabaseMetaData.column...` constants |
+| `getMax...() == 0` means the DBMS does not support it | Many methods use 0 for unlimited/unknown | Do not enforce a zero threshold |
+| Positive metadata limits guarantee capability on every table | Configuration, engine, encoding, and resources can impose further limits | Test in the target environment |
+| `ResultSetMetaData.getColumnName()` always equals the SELECT alias | Aliases usually appear in column label | Use `getColumnLabel()` for display |
+| Metadata does not need closing | `getTypeInfo()` and `getColumns()` return a `ResultSet` | Close with `try-with-resources` |
+| Table name passed to `getColumns()` is an exact name | It is a pattern; `_` and `%` are wildcards | Escape patterns and verify the actual name |
+| Driver supports batch so the whole batch commits atomically | Batching and transactions are separate mechanisms | Manage `autoCommit`, `commit()`, `rollback()` |
+| Metadata is enough to protect data from SQL injection | Metadata only describes, it does not protect dynamic SQL | Whitelist identifiers, parameterize values |
 
-## 11. Thực hành và câu hỏi tự kiểm tra
+## 11. Practice and Self-Check Questions
 
-**Tình huống A.** Bạn nhận `DATA_TYPE = Types.VARCHAR` ở hai cột nhưng một cột dài 50, một cột dài 500. Làm sao phân biệt?
+**Scenario A.** You receive `DATA_TYPE = Types.VARCHAR` for two columns, one length 50 and one length 500. How do you distinguish them?
 
-**Đáp án:** Đọc `COLUMN_SIZE` của từng cột bằng `DatabaseMetaData.getColumns(...)`. `DATA_TYPE` không mang thông tin độ dài khai báo.
+**Answer:** Read `COLUMN_SIZE` for each column using `DatabaseMetaData.getColumns(...)`. `DATA_TYPE` carries no declared length information.
 
-**Tình huống B.** `getMaxColumnsInTable()` trả `0`. Có được từ chối bảng có một cột không?
+**Scenario B.** `getMaxColumnsInTable()` returns `0`. Should a one-column table be rejected?
 
-**Đáp án:** Không. Giá trị `0` trong trường hợp này có thể nghĩa là không giới hạn hoặc không biết; không phải giới hạn bằng không. Cần kiểm tra tài liệu hoặc thử trên DBMS khi cần xác định ngưỡng.
+**Answer:** No. A value of `0` here can mean unlimited or unknown, not a limit of zero. Check documentation or test on the DBMS if a threshold must be known.
 
-**Tình huống C.** Câu `SELECT unit_price * 2 AS double_price` cần sinh cột JSON tên `double_price`. Nên lấy tên ở đâu?
+**Scenario C.** `SELECT unit_price * 2 AS double_price` needs to emit a JSON column named `double_price`. Where should the name come from?
 
-**Đáp án:** `ResultSetMetaData.getColumnLabel(i)` phản ánh nhãn/alias. `getColumnName(i)` có thể khác với biểu thức truy vấn.
+**Answer:** `ResultSetMetaData.getColumnLabel(i)` reflects the label/alias. `getColumnName(i)` may differ for query expressions.
 
-**Tình huống D.** Kiểu `VARCHAR(120)` cho `COLUMN_SIZE = 120`. Có chắc luôn lưu được chuỗi dài 120 ký tự Unicode bất kỳ trong đúng 120 byte không?
+**Scenario D.** `VARCHAR(120)` reports `COLUMN_SIZE = 120`. Is it guaranteed to store any 120-character Unicode string in 120 bytes?
 
-**Đáp án:** Không. Kích thước theo ký tự và byte khác nhau. Cần xét encoding và quy tắc DBMS; `CHAR_OCTET_LENGTH` có thể cung cấp thêm thông tin khi driver công bố.
+**Answer:** No. Character size and byte size differ. Consider encoding and DBMS rules; `CHAR_OCTET_LENGTH` can provide extra information when advertised by the driver.
 
-**Tình huống E.** `getColumns(null, null, "user_data", "%")` trả cả bảng `userXdata`. Nguyên nhân có thể là gì?
+**Scenario E.** `getColumns(null, null, "user_data", "%")` returns table `userXdata` as well. What is the likely cause?
 
-**Đáp án:** `_` trong tableNamePattern là wildcard một ký tự. Dùng `getSearchStringEscape()` để escape nếu muốn tra tên có dấu gạch dưới thật, rồi xác minh `TABLE_NAME`.
+**Answer:** `_` in `tableNamePattern` is a single-character wildcard. Use `getSearchStringEscape()` to escape it when looking up a literal underscore, then verify `TABLE_NAME`.
 
-**Tình huống F.** Driver trả SQL `NULL` ở trường `DECIMAL_DIGITS`. Bạn gọi `getInt()` và nhận 0. Có được kết luận scale chắc chắn bằng 0 không?
+**Scenario F.** The driver returns SQL `NULL` in `DECIMAL_DIGITS`. You call `getInt()` and get 0. Can you conclude the scale is definitely 0?
 
-**Đáp án:** Không. Phải kiểm tra `wasNull()` ngay sau `getInt()` để phân biệt SQL `NULL` với giá trị số 0 thật.
+**Answer:** No. You must call `wasNull()` immediately after `getInt()` to distinguish SQL `NULL` from an actual numeric 0.
 
-**Tình huống G.** `getTypeInfo()` trả kiểu tên `NUMERIC`, có thể sinh câu lệnh `CREATE TABLE ... NUMERIC(10000, 5000)` ngay không?
+**Scenario G.** `getTypeInfo()` returns type name `NUMERIC`. Can you immediately generate `CREATE TABLE ... NUMERIC(10000, 5000)`?
 
-**Đáp án:** Không. Metadata công bố kiểu và tham số tạo kiểu, nhưng giới hạn precision/scale và cú pháp cụ thể phụ thuộc DBMS. Phải xác minh giới hạn được hỗ trợ và kiểm tra SQL trên hệ đích.
+**Answer:** No. Metadata advertises the type and creation parameters, but precision/scale limits and exact syntax depend on the DBMS. Verify supported limits and test the SQL on the target system.
 
-**Tình huống H.** DBMS báo `supportsBatchUpdates() = true`. Có được bỏ `commit()` khi muốn cả 1.000 dòng cùng nguyên tử?
+**Scenario H.** The DBMS reports `supportsBatchUpdates() = true`. Can you omit `commit()` when you want all 1,000 rows to be atomic?
 
-**Đáp án:** Không. Batch hỗ trợ thực thi theo lô, còn transaction xác định đơn vị commit/rollback. Với yêu cầu nguyên tử, dùng connection hỗ trợ transaction và quản lý `autoCommit = false`.
+**Answer:** No. Batching supports batched execution, whereas transactions define the commit/rollback unit. For atomicity, use a transaction-capable connection and manage `autoCommit = false`.
 
-**Tình huống I.** `getColumns(...)` không trả bảng cần tra. Có thể khẳng định bảng không tồn tại không?
+**Scenario I.** `getColumns(...)` does not return the requested table. Can you conclude the table does not exist?
 
-**Đáp án:** Chưa chắc. Có thể do catalog/schema sai, quy tắc hoa/thường của identifier, wildcard pattern hoặc quyền truy cập metadata. Cần kiểm tra cách tra tên và môi trường trước khi kết luận.
+**Answer:** Not necessarily. It could be due to wrong catalog/schema, identifier casing rules, wildcard patterns, or metadata access permissions. Check lookup parameters and environment before concluding.
 
-## Ghi nhớ
+## Summary
 
-- **`DatabaseMetaData.getTypeInfo()`** cho biết các kiểu dữ liệu SQL được công bố; **`getColumns()`** cho biết kiểu, kích thước và thuộc tính của cột trong bảng.
-- **`ResultSetMetaData`** mô tả cấu trúc đầu ra của `SELECT`, kể cả alias và biểu thức tính toán; dùng `getColumnLabel()` cho nhãn hiển thị.
-- **`DATA_TYPE` là mã `java.sql.Types`**, còn `TYPE_NAME` là tên kiểu SQL theo DBMS. Luôn kết hợp với `COLUMN_SIZE`, `DECIMAL_DIGITS` và thông tin nullable khi cần.
-- **`COLUMN_SIZE` không mặc nhiên là byte**. Với dữ liệu chuỗi và Unicode, cần xem thêm encoding và `CHAR_OCTET_LENGTH` khi có thông tin.
-- **Nhiều `getMax...()` trả 0 khi giới hạn không có hoặc chưa rõ**; đừng hiểu là cấm sử dụng. Giới hạn dương được công bố vẫn cần đối chiếu cấu hình DBMS đích.
-- **Metadata chỉ hỗ trợ khám phá và kiểm tra trước**. Ràng buộc của DBMS, SQL tham số hóa, transaction và kiểm thử thực tế vẫn quyết định độ an toàn của thao tác CRUD.
+- **`DatabaseMetaData.getTypeInfo()`** reports advertised SQL data types; **`getColumns()`** reports the type, size, and properties of table columns.
+- **`ResultSetMetaData`** describes the output structure of a `SELECT`, including aliases and computed expressions; use `getColumnLabel()` for display labels.
+- **`DATA_TYPE` is a `java.sql.Types` code**, while `TYPE_NAME` is the DBMS SQL type name. Always pair with `COLUMN_SIZE`, `DECIMAL_DIGITS`, and nullability info when needed.
+- **`COLUMN_SIZE` is not implicitly bytes**. For strings and Unicode, also inspect encoding and `CHAR_OCTET_LENGTH` when available.
+- **Many `getMax...()` methods return 0 when no limit exists or it is unknown**; do not treat that as disallowing usage. Positive advertised limits still need checking against the target DBMS configuration.
+- **Metadata only assists with discovery and pre-checks**. DBMS constraints, parameterized SQL, transactions, and real testing still determine the safety of CRUD operations.

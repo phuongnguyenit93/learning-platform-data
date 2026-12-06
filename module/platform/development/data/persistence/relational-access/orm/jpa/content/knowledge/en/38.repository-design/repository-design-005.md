@@ -1,21 +1,21 @@
-# Thiết kế phương thức cập nhật dựa trên entity đang được quản lý
+# Designing Update Methods Based on Managed Entities
 
-Trong ứng dụng sử dụng **JPA (Jakarta Persistence)**, một cách cập nhật dữ liệu quan trọng là **tải entity vào persistence context, thay đổi trạng thái của chính đối tượng đó và để JPA đồng bộ thay đổi xuống cơ sở dữ liệu khi flush/commit**. Kỹ thuật này thường được gọi là *managed-entity update*; cơ chế phát hiện thay đổi thường được gọi là *dirty checking*.
+In an application using **JPA (Jakarta Persistence)**, an important way to update data is to **load an entity into the persistence context, mutate the state of that object itself, and let JPA synchronize the changes to the database upon flush/commit**. This technique is commonly called *managed-entity update*; the change detection mechanism is commonly called *dirty checking*.
 
-Khi thiết kế Repository, cần hiểu rằng Repository chủ yếu đảm nhiệm việc **truy xuất aggregate/entity cần sửa**. Nghiệp vụ cập nhật diễn ra trên entity trong một **transaction ghi** do lớp service quản lý. Nếu entity đang được quản lý, thông thường không cần gọi `save()` sau mỗi thay đổi.
+When designing a Repository, you should understand that the Repository is primarily responsible for **retrieving the aggregate/entity to be modified**. The update business logic takes place on the entity inside a **write transaction** managed by the service layer. If the entity is already managed, it is normally unnecessary to call `save()` after every change.
 
-## 1. Entity được quản lý là gì?
+## 1. What Is a Managed Entity?
 
-**Persistence context** là phạm vi JPA theo dõi các entity đã tải hoặc được đưa vào quản lý. Trong cùng một persistence context, một bản ghi có khóa chính xác định thường tương ứng với một đối tượng entity được quản lý. `EntityManager.find(...)`, truy vấn JPQL trả về entity hoặc `JpaRepository.findById(...)` có thể đưa entity vào trạng thái này.
+The **persistence context** is the scope in which JPA tracks loaded or newly persisted entities. Within the same persistence context, a record with a given primary key usually corresponds to a single managed entity instance. `EntityManager.find(...)`, JPQL queries returning entities, or `JpaRepository.findById(...)` can place an entity into this state.
 
-| Trạng thái | Ý nghĩa | Hệ quả khi thay đổi thuộc tính |
+| State | Meaning | Consequence of modifying attributes |
 | --- | --- | --- |
-| **New / transient** | Đối tượng mới tạo bằng `new`, chưa được quản lý | JPA chưa tự ghi; cần `persist` hoặc cơ chế lưu tương ứng |
-| **Managed / persistent** | Đối tượng thuộc persistence context hiện hành | JPA có thể phát hiện thay đổi và phát SQL khi flush |
-| **Detached** | Đối tượng từng được quản lý nhưng không còn thuộc persistence context hiện hành | Thay đổi trực tiếp không tự đồng bộ xuống DB |
-| **Removed** | Đối tượng đã được đánh dấu xóa trong persistence context | JPA xử lý xóa khi đồng bộ, theo các quy tắc vòng đời |
+| **New / transient** | Newly created object with `new`, not yet managed | JPA does not automatically persist it; requires `persist` or an equivalent save mechanism |
+| **Managed / persistent** | Object belongs to the current persistence context | JPA can detect changes and issue SQL on flush |
+| **Detached** | Object was previously managed but no longer belongs to the current persistence context | Direct changes are not automatically synchronized to the DB |
+| **Removed** | Object has been marked for deletion in the persistence context | JPA handles deletion during synchronization according to lifecycle rules |
 
-Ví dụ với `EntityManager` thuần JPA:
+Example with plain JPA `EntityManager`:
 
 ```java
 @Transactional
@@ -25,25 +25,25 @@ public void renameProduct(Long id, String newName) {
         throw new ProductNotFoundException(id);
     }
 
-    // product đang được quản lý trong transaction hiện tại.
+    // product is managed in the current transaction.
     product.rename(newName);
 
-    // Không cần entityManager.merge(product) hoặc persist(product).
-    // JPA đồng bộ thay đổi tại flush/commit.
+    // No need for entityManager.merge(product) or persist(product).
+    // JPA synchronizes changes at flush/commit.
 }
 ```
 
-Từ góc nhìn SQL, quá trình thường có dạng:
+From a SQL perspective, the process typically looks like this:
 
 ```text
 BEGIN TRANSACTION
 SELECT id, name, price, version, ... FROM products WHERE id = ?
--- Ứng dụng gọi product.rename(...), chưa nhất thiết có SQL UPDATE ngay.
+-- The application calls product.rename(...), not necessarily executing SQL UPDATE immediately.
 UPDATE products SET name = ?, ..., version = ? WHERE id = ? AND version = ?
 COMMIT
 ```
 
-Đây chỉ là SQL minh họa. **Dirty checking quyết định có thay đổi cần đồng bộ hay không; danh sách cột trong câu `UPDATE` phụ thuộc JPA provider và cấu hình.** Chẳng hạn, Hibernate có thể cập nhật nhiều cột dù chỉ một thuộc tính bị sửa; tối ưu hóa bằng `@DynamicUpdate` là tính năng riêng của Hibernate, không phải quy định bắt buộc của JPA.
+This is illustrative SQL only. **Dirty checking determines whether there are changes to synchronize; the column list in the `UPDATE` statement depends on the JPA provider and configuration.** For example, Hibernate may update multiple columns even if only one attribute was modified; optimizing with `@DynamicUpdate` is a Hibernate-specific feature, not a mandatory JPA specification requirement.
 
 ```mermaid
 sequenceDiagram
@@ -53,33 +53,33 @@ sequenceDiagram
     participant PC as Persistence context
     participant DB as Database
     Client->>Service: update(id, request)
-    Note over Service: Bắt đầu transaction ghi
+    Note over Service: Start write transaction
     Service->>Repo: findById(id)
     Repo->>DB: SELECT
-    DB-->>Repo: Dữ liệu hàng
-    Repo-->>PC: Entity được quản lý
+    DB-->>Repo: Row data
+    Repo-->>PC: Managed entity
     Repo-->>Service: Product
     Service->>PC: product.rename(), changePrice()
-    Note over PC: Theo dõi trạng thái đã đổi
-    PC->>DB: UPDATE khi flush/commit
-    DB-->>Service: Thành công hoặc lỗi
-    Note over Service: Commit hoặc rollback
-    Service-->>Client: Kết quả
+    Note over PC: Track modified state
+    PC->>DB: UPDATE on flush/commit
+    DB-->>Service: Success or failure
+    Note over Service: Commit or rollback
+    Service-->>Client: Result
 ```
 
-## 2. Phân chia trách nhiệm Repository, Service và Entity
+## 2. Separating Responsibilities Across Repository, Service, and Entity
 
-Một thiết kế dễ duy trì có ba lớp trách nhiệm:
+A maintainable design has three layers of responsibility:
 
-1. **Repository** định nghĩa cách tìm entity cần cập nhật: theo `id`, theo điều kiện nghiệp vụ hoặc với quan hệ cần tải trước.
-2. **Service** mở transaction, xác minh sự tồn tại và quyền thao tác, điều phối quy tắc nghiệp vụ; xử lý lỗi ở ranh giới ứng dụng.
-3. **Entity** cung cấp phương thức diễn đạt thay đổi có chủ đích, ví dụ `rename`, `changePrice`, `deactivate`, thay vì cho mọi caller sửa trực tiếp toàn bộ field.
+1. **Repository** defines how to find the entity to update: by `id`, by business criteria, or with associations that need to be preloaded.
+2. **Service** opens the transaction, verifies existence and permissions, coordinates business rules, and handles errors at the application boundary.
+3. **Entity** provides methods that express intentional changes, such as `rename`, `changePrice`, `deactivate`, instead of allowing every caller to mutate all fields directly.
 
-Lợi ích của phương thức entity có tên rõ nghĩa là tập trung quy tắc bất biến, chống các trạng thái không hợp lệ và cho thấy *ý định nghiệp vụ*. Việc dùng setter không sai về mặt JPA, nhưng những thao tác có quy tắc nên được đóng gói trong entity hoặc domain service phù hợp.
+The benefit of well-named entity methods is centralizing invariant rules, preventing invalid states, and revealing *business intent*. Using setters is not wrong from a JPA perspective, but operations governed by rules should be encapsulated in the entity or an appropriate domain service.
 
-### 2.1. Định nghĩa entity với quy tắc cập nhật
+### 2.1. Defining an Entity with Update Rules
 
-Ví dụ sử dụng Java 17+, Spring Data JPA và `jakarta.persistence`:
+Example using Java 17+, Spring Data JPA, and `jakarta.persistence`:
 
 ```java
 import jakarta.persistence.*;
@@ -104,7 +104,7 @@ public class Product {
     @Column(nullable = false)
     private boolean active = true;
 
-    protected Product() { // Constructor cho JPA
+    protected Product() { // Constructor for JPA
     }
 
     public Product(String name, BigDecimal price) {
@@ -114,18 +114,18 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không được trống");
+            throw new IllegalArgumentException("Product name must not be blank");
         }
         String normalized = newName.strip();
         if (normalized.length() > 120) {
-            throw new IllegalArgumentException("Tên sản phẩm quá 120 ký tự");
+            throw new IllegalArgumentException("Product name exceeds 120 characters");
         }
         this.name = normalized;
     }
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() <= 0) {
-            throw new IllegalArgumentException("Giá phải lớn hơn 0");
+            throw new IllegalArgumentException("Price must be greater than 0");
         }
         this.price = newPrice;
     }
@@ -142,22 +142,22 @@ public class Product {
 }
 ```
 
-`@Version` hỗ trợ **optimistic locking** khi có cập nhật đồng thời (phần 6). Các phương thức thay đổi không tự lưu DB: chúng chỉ điều chỉnh trạng thái object. JPA thực hiện đồng bộ vì object đó *đang managed*.
+`@Version` supports **optimistic locking** under concurrent updates (section 6). Mutation methods do not save directly to the DB: they only adjust object state. JPA performs synchronization because the object is *managed*.
 
-### 2.2. Repository tập trung vào truy vấn
+### 2.2. Focusing the Repository on Queries
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ProductRepository extends JpaRepository<Product, Long> {
-    // Có sẵn findById, findAll, save, ...
-    // Có thể thêm truy vấn tìm theo tiêu chí nghiệp vụ khi cần.
+    // Provides findById, findAll, save, ...
+    // Queries by business criteria can be added as needed.
 }
 ```
 
-Không nhất thiết phải định nghĩa `updateName(...)`, `updatePrice(...)` ở Repository cho mọi tình huống. Với thao tác thay đổi một aggregate có nhiều quy tắc, Repository chỉ cần trả về entity managed để service gọi các phương thức trên entity.
+It is not strictly necessary to define `updateName(...)` or `updatePrice(...)` in the Repository for every situation. For operations changing an aggregate with multiple rules, the Repository only needs to return a managed entity so the service can invoke methods on the entity.
 
-### 2.3. Transaction bao trùm cả tải và sửa
+### 2.3. Wrapping Both Loading and Modifying in a Transaction
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -198,7 +198,7 @@ public class ProductService {
         product.rename(request.name());
         product.changePrice(request.price());
 
-        // Không cần products.save(product) khi product đang managed.
+        // No need for products.save(product) when product is managed.
         return ProductView.from(product);
     }
 
@@ -214,28 +214,28 @@ public class ProductService {
 ```java
 public class ProductNotFoundException extends RuntimeException {
     public ProductNotFoundException(Long id) {
-        super("Không tìm thấy sản phẩm: " + id);
+        super("Product not found: " + id);
     }
 }
 ```
 
-Trong API HTTP, controller có thể gọi `productService.replace(id, request)` từ một `@PutMapping("/{id}")`, dùng `@Valid @RequestBody UpdateProductRequest` để xác thực dữ liệu đầu vào. Lớp xử lý ngoại lệ có thể ánh xạ `ProductNotFoundException` thành **404**, lỗi validation thành **400**, và xung đột phiên bản thành **409**. Đây là trách nhiệm HTTP/application, không cần cài vào chính Repository.
+In an HTTP API, the controller can call `productService.replace(id, request)` from a `@PutMapping("/{id}")`, using `@Valid @RequestBody UpdateProductRequest` to validate input data. An exception handler can map `ProductNotFoundException` to **404**, validation errors to **400**, and version conflicts to **409**. This is an HTTP/application responsibility and does not need to be placed in the Repository itself.
 
-**Điểm then chốt:** `@Transactional` nằm ở phương thức service công khai được gọi qua Spring proxy. Nếu dùng `@Transactional` trên phương thức `private` hoặc tự gọi phương thức trong cùng object (*self-invocation*), cơ chế proxy thông thường không tạo transaction mới như mong đợi. Transaction phải còn hiệu lực trong lúc **tải và sửa** entity.
+**Key point:** `@Transactional` resides on the public service method invoked through the Spring proxy. If `@Transactional` is placed on a `private` method or invoked within the same object (*self-invocation*), the standard proxy mechanism does not create a new transaction as expected. The transaction must remain active while **loading and modifying** the entity.
 
-## 3. Cơ chế dirty checking, flush và commit
+## 3. Dirty Checking, Flush, and Commit Mechanisms
 
-Sau `findById`, JPA provider đưa entity vào persistence context. Khi entity thay đổi, provider ghi nhận sai khác so với trạng thái đã tải (cách triển khai có thể là snapshot hoặc bytecode enhancement). SQL được thực hiện vào thời điểm **flush** thích hợp; commit thường kích hoạt flush nếu chưa đồng bộ.
+After `findById`, the JPA provider places the entity into the persistence context. When the entity changes, the provider detects differences compared to the loaded state (the implementation may use snapshots or bytecode enhancement). SQL is executed at an appropriate **flush** point; commit typically triggers a flush if changes are not yet synchronized.
 
-Phân biệt các mốc:
+Distinguishing the milestones:
 
-| Thao tác | Vai trò |
+| Operation | Role |
 | --- | --- |
-| `product.rename(...)` | Thay đổi bộ nhớ của đối tượng managed; chưa bảo đảm SQL chạy tức thì |
-| `EntityManager.flush()` | Yêu cầu đồng bộ các thay đổi đang chờ với DB; **chưa commit** transaction |
-| `Transaction commit` | Kết thúc transaction thành công; các thay đổi được commit |
-| `Transaction rollback` | Hủy thay đổi DB trong transaction, kể cả SQL đã gửi khi flush |
-| `EntityManager.clear()` / đóng context | Các entity đang managed trở thành detached; thay đổi tiếp theo không được theo dõi bởi context cũ |
+| `product.rename(...)` | Mutates in-memory state of the managed object; does not guarantee immediate SQL execution |
+| `EntityManager.flush()` | Requests synchronization of pending changes to the DB; **does not commit** the transaction |
+| `Transaction commit` | Completes the transaction successfully; changes are committed |
+| `Transaction rollback` | Undoes DB changes within the transaction, including SQL already sent during flush |
+| `EntityManager.clear()` / closing context | Managed entities become detached; subsequent changes are not tracked by the old context |
 
 ```java
 @Transactional
@@ -244,23 +244,23 @@ public void changeAndValidate(Long id, BigDecimal price) {
         .orElseThrow(() -> new ProductNotFoundException(id));
 
     product.changePrice(price);
-    entityManager.flush(); // Dùng khi cần kiểm tra lỗi DB ngay tại đây.
+    entityManager.flush(); // Used when DB constraint errors need to be detected right here.
 
-    // Transaction vẫn đang mở. Có lỗi tiếp theo thì vẫn có thể rollback.
+    // Transaction is still open. If a subsequent error occurs, it can still roll back.
 }
 ```
 
-Chỉ gọi `flush()` khi có nhu cầu rõ ràng như phát hiện lỗi ràng buộc cơ sở dữ liệu trước bước kế tiếp, phối hợp truy vấn phụ thuộc dữ liệu mới hoặc cần giá trị version đã được cập nhật. Flush nhiều lần làm tăng chi phí. Nếu không có lý do đặc biệt, để transaction tự flush/commit là lựa chọn bình thường.
+Only call `flush()` when there is a clear need, such as detecting database constraint errors before the next step, coordinating queries that depend on new data, or needing an updated version value. Frequent flushing increases overhead. Unless there is a specific reason, letting the transaction flush/commit automatically is the normal choice.
 
-Một entity được tải rồi gán lại đúng giá trị cũ thường không cần SQL `UPDATE` nếu provider xác định không có thay đổi; tuy nhiên không nên suy luận số lượng câu SQL chỉ từ số setter. Kiểm tra SQL thực tế nếu đang tối ưu hiệu năng.
+An entity that is loaded and reassigned the exact same old value usually does not require a SQL `UPDATE` if the provider determines there is no change; however, you should not infer the number of SQL statements solely from the number of setters called. Inspect the actual SQL if optimizing performance.
 
-## 4. Thiết kế thao tác cập nhật toàn phần và cập nhật một phần
+## 4. Designing Full Updates and Partial Updates
 
-**Thay thế toàn phần** (thường gắn với HTTP `PUT`) có thể yêu cầu mọi trường cập nhật phải được cung cấp. Trong ví dụ `replace(...)`, `name` và `price` là bắt buộc; `active`, `id` và `version` không được client trực tiếp sửa qua DTO này.
+**Full replacement** (usually associated with HTTP `PUT`) may require all updatable fields to be provided. In the `replace(...)` example, `name` and `price` are mandatory; `active`, `id`, and `version` cannot be directly modified by the client through this DTO.
 
-**Cập nhật một phần** (thường gắn với HTTP `PATCH`) chỉ sửa thuộc tính được chỉ định. Cần phân biệt ba trạng thái của mỗi trường: không gửi, gửi giá trị và gửi `null` để xóa giá trị nếu nghiệp vụ cho phép.
+**Partial update** (usually associated with HTTP `PATCH`) modifies only the specified attributes. You must distinguish three states for each field: omitted, value provided, and `null` provided to clear the value if the business rules allow it.
 
-Đối với các trường **không cho phép null** như `name` và `price`, một DTO đơn giản có thể quy ước `null` là *không cập nhật*:
+For **non-nullable** fields such as `name` and `price`, a simple DTO can establish the convention that `null` means *do not update*:
 
 ```java
 public record PatchProductRequest(String name, BigDecimal price) {}
@@ -280,9 +280,9 @@ public ProductView patch(Long id, PatchProductRequest request) {
 }
 ```
 
-Ví dụ trên **không phân biệt một trường bị bỏ qua với trường được gửi giá trị JSON `null`**, nên chỉ thích hợp khi quy ước API cho phép như vậy. Nếu entity có `description` nullable và client cần chủ động xóa mô tả bằng `null`, hãy dùng mô hình dữ liệu nhận biết *field presence* (chẳng hạn một wrapper ba trạng thái hoặc kiểm tra sự tồn tại của key bằng JSON tree), đồng thời validation từng nhánh. Không nên dùng `BeanUtils.copyProperties`, mapper cập nhật hàng loạt hoặc gán toàn bộ DTO mà không kiểm soát field nào được phép thay đổi.
+The example above **does not distinguish an omitted field from a field sent with JSON `null`**, so it is only appropriate when API conventions permit this. If an entity has a nullable `description` and the client needs to explicitly clear the description with `null`, use a data model that recognizes *field presence* (such as a tri-state wrapper or checking key presence via a JSON tree), and validate each branch. Avoid using `BeanUtils.copyProperties`, bulk-update mappers, or binding the entire DTO without controlling which fields are allowed to change.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -290,57 +290,57 @@ Ví dụ payload:
 }
 ```
 
-Yêu cầu trên chỉ đổi giá. `name` vẫn giữ giá trị trong entity managed đang tải từ DB; không có chuyện phải dựng một `Product` khác với tất cả thuộc tính cũ để truyền vào `save()`.
+The request above changes only the price. `name` retains its value in the managed entity loaded from the DB; there is no need to construct another `Product` with all old attributes to pass to `save()`.
 
-## 5. Vì sao không cập nhật bằng entity tự dựng từ request?
+## 5. Why Not Update Using an Entity Constructed from the Request?
 
-Một lỗi thiết kế thường thấy:
+A common design mistake:
 
 ```java
-// KHÔNG NÊN dùng cho yêu cầu cập nhật một phần.
+// DO NOT use for partial update requests.
 Product product = new Product(request.name(), request.price());
-// Gán id cũ vào object mới (nếu có cách làm điều đó).
+// Assign the old id to the new object (if there is a way to do so).
 products.save(product);
 ```
 
-Object mới không phải entity đã được tải và quản lý. Việc dùng `save()` trên entity có ID sẵn có thường dẫn tới `merge` theo cơ chế của Spring Data JPA, tùy chiến lược nhận diện entity mới. `merge` **sao chép trạng thái** từ object detached vào một instance managed và trả về instance đó; object đầu vào không tự trở thành managed. Nếu object chỉ chứa một phần dữ liệu, các field thiếu, `null`, collection hoặc quan hệ có thể bị ghi đè ngoài ý muốn.
+The new object is not the loaded, managed entity. Calling `save()` on an entity with an existing ID typically results in a `merge` under Spring Data JPA's mechanism, depending on the new-entity detection strategy. `merge` **copies state** from the detached object into a managed instance and returns that instance; the input object does not become managed itself. If the object only contains partial data, missing fields, `null`s, collections, or associations may be overwritten unintentionally.
 
-Khi thực sự cần xử lý detached entity:
+When you genuinely need to handle a detached entity:
 
 ```java
 Product managedCopy = entityManager.merge(detachedProduct);
-// managedCopy mới là instance managed; detachedProduct vẫn detached.
+// managedCopy is the managed instance; detachedProduct remains detached.
 ```
 
-`merge` có trường hợp sử dụng chính đáng, nhưng không phải API cập nhật mặc định cho request CRUD thông thường. Mẫu **load → kiểm tra → mutate** giúp kiểm soát quyền thay đổi, thực thi logic nghiệp vụ trên dữ liệu hiện tại và giảm nguy cơ mất trường. Đối với entity đã managed, `products.save(product)` thường dư thừa, dù nó có thể vẫn chạy được.
+`merge` has legitimate use cases, but it is not the default update API for standard CRUD requests. The **load → validate → mutate** pattern helps control modification permissions, execute business logic against current data, and reduce the risk of losing fields. For an already managed entity, `products.save(product)` is usually redundant, even though it may still work.
 
-### 5.1. Nhận biết object managed
+### 5.1. Identifying a Managed Object
 
 ```java
 Product product = entityManager.find(Product.class, id);
-boolean managed = entityManager.contains(product); // true nếu tìm thấy và còn trong context
+boolean managed = entityManager.contains(product); // true if found and still in context
 
 entityManager.detach(product);
 boolean stillManaged = entityManager.contains(product); // false
 ```
 
-`contains(null)` trả về `false`; cần kiểm tra null trước khi gọi các phương thức trên entity. Khi persistence context kết thúc, entity đã lấy ra có thể được dùng để hiển thị nhưng các thay đổi sau đó không tự được lưu. Tránh cập nhật entity ở controller rồi kỳ vọng một repository call trước đó đã đủ mở transaction ghi.
+`contains(null)` returns `false`; check for null before invoking methods on the entity. When the persistence context ends, the retrieved entity can be used for display, but subsequent changes will not be saved automatically. Avoid mutating entities in the controller while expecting a prior repository call to have kept a write transaction open.
 
-## 6. Cập nhật đồng thời và optimistic locking
+## 6. Concurrent Updates and Optimistic Locking
 
-Giả sử hai request đọc cùng sản phẩm với `version = 7`:
+Suppose two requests read the same product with `version = 7`:
 
-1. Request A tải giá 100 và muốn đổi thành 110.
-2. Request B cũng tải version 7 và muốn đổi thành 120.
-3. A flush/commit thành công, version tăng lên 8.
-4. B cố cập nhật dựa trên version 7; thao tác cập nhật không còn khớp version và JPA báo lỗi optimistic locking.
+1. Request A loads price 100 and wants to change it to 110.
+2. Request B also loads version 7 and wants to change it to 120.
+3. A flushes/commits successfully, incrementing version to 8.
+4. B attempts to update based on version 7; the update condition no longer matches the version and JPA throws an optimistic locking error.
 
 ```java
 @Version
 private Long version;
 ```
 
-Với version column, câu lệnh cập nhật có điều kiện về phiên bản, về ý tưởng:
+With a version column, the update statement includes a condition on the version, conceptually:
 
 ```sql
 UPDATE products
@@ -348,15 +348,15 @@ SET price = ?, version = 8
 WHERE id = ? AND version = 7;
 ```
 
-Nếu số hàng cập nhật không phù hợp, provider báo lỗi; Spring có thể chuyển thành `ObjectOptimisticLockingFailureException` hoặc ngoại lệ liên quan. Xử lý xung đột cần phù hợp nghiệp vụ: báo **HTTP 409 Conflict**, yêu cầu client tải dữ liệu mới, hoặc áp dụng chiến lược thử lại có giới hạn nếu thao tác an toàn và có thể chạy lại.
+If the number of updated rows does not match, the provider raises an error; Spring may translate this into `ObjectOptimisticLockingFailureException` or a related exception. Conflict handling must match business requirements: return **HTTP 409 Conflict**, ask the client to reload fresh data, or apply a bounded retry strategy if the operation is safe and idempotent to rerun.
 
-**Không tự động retry một cập nhật dựa trên ý định cũ của người dùng** nếu lần tải mới có thể thay đổi quyết định nghiệp vụ. Với API cần phòng ngừa stale update từ client đã đọc lâu trước đó, có thể dùng ETag/`If-Match` hoặc version trong request, kiểm tra giá trị client gửi với version hiện tại *trước khi sửa*; chỉ `@Version` ở DB chưa thay thế hoàn toàn kiểm tra này nếu request mới tải lại entity rồi ghi đè thay đổi mà client chưa thấy.
+**Do not automatically retry an update based on stale user intent** if a fresh load might alter the business decision. For APIs that need to prevent stale updates from a client that read data long ago, you can use ETag/`If-Match` or a version field in the request, checking the client-supplied value against the current version *before modifying*; `@Version` at the DB alone does not fully replace this check if a new request reloads the entity and overwrites changes the client has not seen.
 
-Lưu ý thêm: optimistic locking bảo vệ các entity có `@Version` tham gia cập nhật; nó không tự giải quyết mọi xung đột khi cập nhật entity con hoặc nhiều aggregate khác nhau. Nếu tác vụ sửa cả parent và children, thiết kế ranh giới consistency và version tương ứng.
+Additionally, optimistic locking protects entities with `@Version` participating in the update; it does not automatically resolve every conflict when updating child entities or multiple separate aggregates. If an operation modifies both parent and children, design consistency boundaries and versioning accordingly.
 
-## 7. Cập nhật quan hệ trong aggregate
+## 7. Updating Relationships Within an Aggregate
 
-Đối với entity có quan hệ, cần thay đổi **đúng phía sở hữu (owning side)** và duy trì hai chiều quan hệ trong bộ nhớ nếu mapping là bidirectional.
+For entities with relationships, you must modify the **owning side** and maintain both sides of the relationship in memory if the mapping is bidirectional.
 
 ```java
 @Entity
@@ -369,7 +369,7 @@ public class PurchaseOrder {
 
     public void addItem(OrderItem item) {
         items.add(item);
-        item.assignTo(this); // Gán @ManyToOne owning side.
+        item.assignTo(this); // Set @ManyToOne owning side.
     }
 
     public void removeItem(OrderItem item) {
@@ -394,13 +394,13 @@ public class OrderItem {
 }
 ```
 
-*Các class rút gọn ở trên cần bổ sung constructor JPA, import và các thuộc tính nghiệp vụ khi sử dụng thật.* Khi một `PurchaseOrder` đã managed, gọi `order.addItem(...)` hoặc `order.removeItem(...)` trong transaction giúp JPA phát hiện thay đổi quan hệ theo mapping. Với `orphanRemoval = true`, bỏ item khỏi quan hệ có thể dẫn tới **xóa bản ghi con** khi flush. Chỉ bật tùy chọn đó nếu đúng ý nghĩa nghiệp vụ.
+*The abbreviated classes above require a JPA constructor, imports, and business attributes for real-world use.* When a `PurchaseOrder` is managed, calling `order.addItem(...)` or `order.removeItem(...)` inside a transaction allows JPA to detect relationship changes according to the mapping. With `orphanRemoval = true`, removing an item from the relationship can lead to **deleting the child record** upon flush. Only enable that option if it matches the business semantics.
 
-Không tùy tiện thay toàn bộ collection bằng một list mới đã map từ request: cách đó có thể làm mất metadata persistence collection, khiến JPA phải xử lý thay đổi quan hệ không mong muốn hoặc tạo/xóa các dòng ngoài dự định. Thay vào đó, so sánh ID hiện có, tìm phần tử cần thêm/sửa/xóa và gọi phương thức của aggregate. Với quan hệ lớn, đánh giá chi phí nạp collection và cân nhắc thiết kế riêng phù hợp.
+Do not arbitrarily replace the entire collection with a new list mapped from the request: doing so can lose persistent collection metadata, causing JPA to process unintended relationship changes or insert/delete rows unexpectedly. Instead, compare existing IDs, locate elements to add/update/remove, and invoke aggregate methods. For large associations, evaluate the cost of loading the collection and consider a dedicated design as appropriate.
 
-## 8. Khi nào dùng `@Modifying` bulk update?
+## 8. When to Use `@Modifying` Bulk Updates?
 
-Cập nhật entity managed phù hợp khi cần đọc trạng thái hiện tại, kiểm tra invariant, chạy domain methods, callback hoặc concurrency control qua `@Version`. Trái lại, **bulk update** phù hợp cho thao tác đơn giản trên rất nhiều dòng mà không cần gọi nghiệp vụ riêng cho từng entity.
+Managed-entity updates are suitable when you need to read current state, verify invariants, execute domain methods, callbacks, or concurrency control via `@Version`. Conversely, **bulk updates** are suitable for simple operations across many rows without needing per-entity business logic.
 
 ```java
 public interface ProductRepository extends JpaRepository<Product, Long> {
@@ -410,57 +410,57 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 }
 ```
 
-Phương thức này cần được gọi trong transaction ghi, ví dụ từ service `@Transactional`. Nó có thể giảm số lượng round trip so với tải từng entity, nhưng **JPQL bulk update đi thẳng vào DB, bỏ qua cơ chế dirty checking của các instance đang managed, không tự kích hoạt entity callbacks và không tự tăng `@Version`**. Vì vậy những instance đã tải trong persistence context có thể cũ sau bulk update.
+This method must be called within a write transaction, for example from a `@Transactional` service. It can reduce the number of round trips compared to loading each entity individually, but **JPQL bulk updates go directly to the DB, bypassing dirty checking of managed instances, not automatically triggering entity callbacks, and not automatically incrementing `@Version`**. Consequently, instances already loaded in the persistence context may become stale after a bulk update.
 
-`flushAutomatically = true` yêu cầu flush thay đổi đang chờ trước khi chạy query; `clearAutomatically = true` làm sạch persistence context sau query để giảm rủi ro đọc dữ liệu stale, đồng thời biến các entity đang giữ thành detached. Cần hiểu hậu quả này trước khi phối hợp bulk update với nhiều thao tác khác trong cùng transaction. Muốn bảo vệ version trong bulk update thì phải thiết kế điều kiện và việc tăng version một cách tường minh, hoặc quay lại phương pháp entity managed.
+`flushAutomatically = true` requests flushing pending changes before executing the query; `clearAutomatically = true` clears the persistence context after the query to reduce the risk of reading stale data, while also turning currently held entities into detached ones. You must understand these consequences before combining bulk updates with other operations in the same transaction. If version protection is required in a bulk update, you must explicitly design the version condition and increment, or return to the managed-entity approach.
 
-| Trường hợp | Hướng ưu tiên | Lý do |
+| Case | Preferred approach | Reason |
 | --- | --- | --- |
-| Cập nhật một sản phẩm có kiểm tra nghiệp vụ | Tải managed entity rồi gọi domain method | Dễ bảo đảm invariant và quyền thao tác |
-| Sửa một phần thuộc tính, giữ nguyên trường khác | Tải managed entity rồi patch có kiểm soát | Tránh mất dữ liệu do field bị bỏ trống |
-| Cập nhật aggregate có quan hệ con | Sửa entity và helper quan hệ trong transaction | Duy trì đồng bộ hai phía và lifecycle |
-| Thay một cờ đơn giản của hàng nghìn sản phẩm | Xem xét bulk update | Tránh tải hàng nghìn entity nếu không cần nghiệp vụ từng dòng |
-| Đồng bộ object detached có đầy đủ trạng thái được kiểm soát | Xem xét `merge` có chủ ý | Phải hiểu việc sao chép trạng thái và instance trả về |
+| Updating a product with business validation | Load managed entity and call domain method | Easy to enforce invariants and permissions |
+| Editing a subset of attributes, preserving others | Load managed entity and apply controlled patch | Prevents data loss from omitted fields |
+| Updating an aggregate with child relationships | Modify entity and relationship helpers inside transaction | Maintains bidirectional sync and lifecycle |
+| Flipping a simple flag on thousands of products | Consider bulk update | Avoids loading thousands of entities when per-row logic is unneeded |
+| Synchronizing a detached object with full controlled state | Consider intentional `merge` | Must understand state copying and the returned instance |
 
-## 9. Các lỗi triển khai thường gặp
+## 9. Common Implementation Mistakes
 
-**Thiếu transaction ghi.** Gọi `findById` riêng lẻ rồi chỉnh object ở nơi khác có thể khiến entity đã detached. Đưa toàn bộ quá trình tìm và sửa vào phương thức service `@Transactional` được gọi qua proxy. Không dựa vào Open Session in View để duy trì hành vi ghi dữ liệu.
+**Missing write transaction.** Calling `findById` separately and modifying the object elsewhere can leave the entity detached. Put the entire find-and-modify workflow inside a `@Transactional` service method invoked via proxy. Do not rely on Open Session in View to sustain write behavior.
 
-**Dùng `@Transactional(readOnly = true)` cho cập nhật.** Đây là ý định transaction đọc; tùy provider và Spring integration, flush có thể bị tối ưu hoặc tắt. Dùng transaction ghi cho thao tác có cập nhật.
+**Using `@Transactional(readOnly = true)` for updates.** This signals a read transaction intent; depending on the provider and Spring integration, flushing may be optimized away or disabled. Use a write transaction for operations that update data.
 
-**Gọi `save()` để “bắt buộc cập nhật” entity managed.** Trong mô hình managed, thay đổi được flush theo transaction. Nếu không thấy SQL, cần kiểm tra transaction, trạng thái managed, dữ liệu thực sự có thay đổi và cấu hình flush trước khi thêm `save()`.
+**Calling `save()` to "force update" a managed entity.** In the managed model, changes are flushed with the transaction. If no SQL is emitted, check the transaction, managed status, whether data actually changed, and flush configuration before adding `save()`.
 
-**Map toàn bộ request lên entity, kể cả ID, version và quan hệ.** DTO đầu vào phải có whitelist thuộc tính được phép chỉnh. ID và `@Version` không nên được gán trực tiếp từ request như một field thông thường; `@Version` do JPA quản lý.
+**Mapping the entire request onto the entity, including ID, version, and relationships.** Input DTOs must whitelist editable attributes. ID and `@Version` should not be assigned directly from the request like regular fields; `@Version` is managed by JPA.
 
-**Quên ranh giới tải lazy association.** Việc cập nhật quan hệ nên được thực hiện trong transaction; nếu cần nhiều liên kết, thiết kế truy vấn fetch phù hợp để tránh N+1, nhưng không mặc định fetch toàn bộ graph.
+**Forgetting lazy association loading boundaries.** Relationship updates should occur inside a transaction; if multiple associations are needed, design an appropriate fetch query to avoid N+1, rather than fetching the entire graph by default.
 
-**Không xử lý dữ liệu đồng thời.** Khi có nhiều người dùng ghi cùng một bản ghi, cân nhắc `@Version`, chính sách xung đột và precondition HTTP. Transaction chỉ bảo đảm atomicity cho riêng thao tác, không tự ngăn mọi tình huống lost update.
+**Not handling concurrent data.** When multiple users write to the same record, consider `@Version`, conflict policies, and HTTP preconditions. A transaction only guarantees atomicity for its own operation; it does not automatically prevent all lost-update scenarios.
 
-**Nhầm `flush()` với `commit()`.** `flush()` gửi SQL nhưng transaction vẫn có thể rollback. Không công bố tác vụ đã bền vững chỉ vì vừa flush thành công.
+**Confusing `flush()` with `commit()`.** `flush()` sends SQL, but the transaction can still roll back. Do not announce a task as durable simply because a flush succeeded.
 
-**Bulk update trộn với entity managed đang mở.** Cùng bản ghi có thể tồn tại trạng thái stale trong bộ nhớ; cân nhắc flush/clear hoặc tách transaction theo ranh giới nghiệp vụ.
+**Mixing bulk updates with open managed entities.** The same record may hold stale state in memory; consider flush/clear or separating transactions along business boundaries.
 
-## 10. Cách kiểm chứng hành vi cập nhật
+## 10. How to Verify Update Behavior
 
-Trong kiểm thử tích hợp, có thể tạo sản phẩm, gọi service trong transaction phù hợp rồi **flush, clear và tải lại từ DB** để xác nhận dữ liệu thực sự được ghi; nếu chỉ kiểm tra lại chính object đang managed, kết quả có thể phản ánh bộ nhớ thay vì DB.
+In integration tests, you can create a product, invoke the service within an appropriate transaction, and then **flush, clear, and reload from the DB** to verify the data was actually persisted; if you only inspect the managed object itself, the result may reflect memory rather than the DB.
 
 ```java
-// Minh họa phần kiểm chứng bên trong một integration test có transaction.
-Product created = products.save(new Product("Bút", new BigDecimal("10000")));
+// Illustrates verification inside a transactional integration test.
+Product created = products.save(new Product("Pen", new BigDecimal("10000")));
 Long id = created.getId();
 entityManager.flush();
 entityManager.clear();
 
-service.replace(id, new UpdateProductRequest("Bút bi", new BigDecimal("12000")));
+service.replace(id, new UpdateProductRequest("Ballpoint pen", new BigDecimal("12000")));
 
 entityManager.flush();
 entityManager.clear();
 
 Product reloaded = products.findById(id).orElseThrow();
-assertEquals("Bút bi", reloaded.getName());
+assertEquals("Ballpoint pen", reloaded.getName());
 assertEquals(0, new BigDecimal("12000").compareTo(reloaded.getPrice()));
 ```
 
-Nếu service dùng transaction độc lập trong test không có transaction ngoài, sau khi service trả về thường đã commit. Nếu test sử dụng `@Transactional`, service có thể tham gia chính transaction của test; vì vậy mẫu trên chủ động flush/clear và hiểu rollback mặc định của framework test. Một bài kiểm thử concurrency riêng nên dùng **hai transaction/persistence context độc lập** để xác nhận rằng cập nhật trên version cũ bị từ chối.
+If the service uses an independent transaction in a test without an outer transaction, it has typically committed once the service returns. If the test uses `@Transactional`, the service may participate in the test's own transaction; therefore, the pattern above explicitly flushes/clears and accounts for the test framework's default rollback. A separate concurrency test should use **two independent transactions/persistence contexts** to verify that updates on a stale version are rejected.
 
-Với cập nhật managed entity, tiêu chí thiết kế cốt lõi là: **truy xuất đúng đối tượng trong transaction ghi, thay đổi qua API nghiệp vụ có kiểm soát, để persistence context đồng bộ, và chủ động xử lý đồng thời cùng vòng đời entity**. Khi hiểu rõ bốn điểm này, các phương thức cập nhật trong service và Repository sẽ gọn, giữ được invariant và tránh phần lớn lỗi ghi đè dữ liệu do thao tác trên entity detached.
+With managed-entity updates, the core design criteria are: **retrieve the right object in a write transaction, mutate through controlled business APIs, let the persistence context synchronize, and proactively handle concurrency and entity lifecycle**. Understanding these four points keeps update methods in services and Repositories concise, preserves invariants, and avoids most data-overwrite bugs caused by operating on detached entities.

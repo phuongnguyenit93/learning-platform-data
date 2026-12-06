@@ -1,24 +1,24 @@
-# Kiểm thử định danh, khóa ghép và quan hệ có vòng đời phụ thuộc
+# Testing Identifiers, Composite Keys, and Dependent Lifecycle Relationships
 
-Trong Hibernate/JPA, nhiều lỗi chỉ xuất hiện khi một entity được gắn với một định danh cụ thể, khi khóa chính gồm nhiều cột, hoặc khi vòng đời của entity con phụ thuộc vào entity cha. Một test chỉ gọi `persist()` rồi kiểm tra object trong bộ nhớ có thể bỏ sót các lỗi quan trọng: khóa được sinh sai thời điểm, hai object có `equals()` không nhất quán với primary key, foreign key ghép trỏ nhầm tenant, cascade không chạy như mong đợi, `orphanRemoval` xóa nhầm child, hoặc transaction rollback sau khi SQL đã được thực thi.
+In Hibernate/JPA, many bugs only appear when an entity is bound to a specific identifier, when a primary key spans multiple columns, or when a child entity's lifecycle depends on its parent. A test that merely calls `persist()` and inspects the in-memory object can miss critical flaws: keys generated at the wrong time, two objects with `equals()` inconsistent with the primary key, composite foreign keys pointing to the wrong tenant, cascades not firing as expected, `orphanRemoval` deleting the wrong child, or a transaction rolling back after SQL has executed.
 
-Để kiểm thử đúng, cần xác định **đơn vị định danh**, **nguồn tạo ID**, **quy tắc sở hữu quan hệ**, **điều kiện tồn tại của parent/child** và **ranh giới transaction**. Các test phải kiểm tra cả trạng thái object lẫn dữ liệu trong database sau flush/commit/rollback, tốt nhất bằng một persistence context mới và DBMS tương đương production.
+To test properly, identify the **unit of identity**, **ID generation source**, **relationship ownership rules**, **parent/child existence conditions**, and **transaction boundaries**. Tests must check both object state and database rows after flush/commit/rollback, ideally using a fresh persistence context and a production-equivalent DBMS.
 
-Bài học tập trung vào các tình huống:
+This lesson focuses on scenarios involving:
 
-- ID được cấp bởi database, sequence hoặc ứng dụng.
-- Khóa ghép bằng `@EmbeddedId` và `@IdClass`.
-- Khóa dẫn xuất từ entity cha bằng `@MapsId`.
-- Composite foreign keys và ràng buộc tenant.
-- `CascadeType`, owning side, `orphanRemoval` và thứ tự ghi/xóa.
-- Optimistic locking, concurrent updates và rollback.
-- Cách tổ chức unit/integration tests với JUnit, Spring Data JPA và Testcontainers.
+- IDs issued by the database, a sequence, or the application.
+- Composite keys with `@EmbeddedId` and `@IdClass`.
+- Derived keys from a parent entity via `@MapsId`.
+- Composite foreign keys and tenant boundaries.
+- `CascadeType`, owning side, `orphanRemoval`, and write/delete ordering.
+- Optimistic locking, concurrent updates, and rollbacks.
+- Organizing unit/integration tests with JUnit, Spring Data JPA, and Testcontainers.
 
 ---
 
-## 1. Bắt đầu từ mô hình dữ liệu và invariant
+## 1. Start from the Data Model and Invariants
 
-Giả sử một đơn hàng có nhiều dòng chi tiết. Mỗi dòng được nhận diện bởi mã đơn hàng và số thứ tự dòng:
+Suppose a purchase order has multiple line items. Each line is identified by the order ID and a line sequence number:
 
 ```text
 PurchaseOrder
@@ -34,33 +34,33 @@ PurchaseOrder
            quantity
 ```
 
-Invariant của mô hình:
+Model invariants:
 
-1. Mỗi đơn hàng có một `id` duy nhất.
-2. Trong cùng một đơn hàng, `lineNumber` không trùng.
-3. Một `OrderLine` luôn thuộc đúng một `PurchaseOrder`.
-4. ID của `OrderLine` được tạo từ `orderId + lineNumber`.
-5. Khi thêm child, cả hai phía của quan hệ Java phải được đồng bộ.
-6. Khi xóa một child khỏi aggregate, child được xóa theo chính sách `orphanRemoval`.
-7. Không thể tạo một child trỏ tới parent không tồn tại.
-8. Một transaction thất bại không để lại parent/child đã commit một phần.
+1. Each order has a unique `id`.
+2. Within the same order, `lineNumber` cannot duplicate.
+3. An `OrderLine` always belongs to exactly one `PurchaseOrder`.
+4. The `OrderLine` ID is formed from `orderId + lineNumber`.
+5. When adding a child, both sides of the Java relationship must stay synchronized.
+6. When removing a child from the aggregate, the child is deleted according to the `orphanRemoval` policy.
+7. A child pointing to a non-existent parent cannot be created.
+8. A failed transaction leaves no partially committed parent/child rows.
 
-Các invariant này phải được kiểm chứng ở nhiều lớp:
+These invariants must be verified across multiple layers:
 
-| Lớp | Điều cần kiểm tra |
+| Layer | What to verify |
 | --- | --- |
-| Java/domain | Constructor, method thêm/xóa child, equality |
+| Java/domain | Constructors, add/remove child methods, equality |
 | ORM mapping | ID strategy, `@MapsId`, owning side, cascade |
 | Database | PK, UNIQUE, FK, NOT NULL, CHECK |
 | Transaction | Flush, commit, rollback, optimistic locking |
-| API/service | Tenant scope, authorization, lỗi nghiệp vụ |
-| Vận hành | Migrations, DBMS thật, concurrency |
+| API/service | Tenant scope, authorization, business errors |
+| Operations | Migrations, real DBMS, concurrency |
 
-Một test tốt xác nhận invariant ở lớp có thể thực thi nó. Ví dụ, Java validation có thể đưa ra lỗi sớm, nhưng chỉ database constraint mới bảo vệ được khi có hai transactions đồng thời hoặc một writer ngoài Hibernate.
+A good test confirms each invariant at the layer capable of enforcing it. For example, Java validation can raise an early error, yet only a database constraint protects against two concurrent transactions or a non-Hibernate writer.
 
-## 2. Chọn ID strategy: generated, sequence hay assigned?
+## 2. Choosing an ID Strategy: Generated, Sequence, or Assigned?
 
-JPA cung cấp các chiến lược phổ biến:
+JPA provides common strategies:
 
 ```java
 @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -69,21 +69,21 @@ JPA cung cấp các chiến lược phổ biến:
 @GeneratedValue(strategy = GenerationType.AUTO)
 ```
 
-Ứng dụng cũng có thể tự gán ID mà không dùng `@GeneratedValue`.
+Applications can also assign IDs themselves without `@GeneratedValue`.
 
-| Chiến lược | Nguồn ID | Điều cần test |
+| Strategy | ID Source | What to test |
 | --- | --- | --- |
-| `IDENTITY` | Cột identity/auto-increment của DB | Thời điểm INSERT, generated key, batching |
-| `SEQUENCE` | Database sequence | Cấp ID, allocation size, gaps, concurrency |
-| `TABLE` | Bảng generator | Locking/throughput và generator row |
-| `AUTO` | Provider chọn chiến lược | Chiến lược thực tế trên Hibernate/dialect |
-| Assigned ID | Ứng dụng tạo ID | Duplicate, format, uniqueness, retry |
+| `IDENTITY` | DB identity/auto-increment column | INSERT timing, generated key, batching |
+| `SEQUENCE` | Database sequence | ID allocation, allocation size, gaps, concurrency |
+| `TABLE` | Generator table | Locking/throughput and generator row |
+| `AUTO` | Provider selects strategy | Actual strategy chosen by Hibernate/dialect |
+| Assigned ID | Application generates ID | Duplicates, format, uniqueness, retries |
 
-Không viết test phụ thuộc vào việc một chiến lược luôn phát SQL ở đúng một dòng Java. Thời điểm cấp ID và INSERT có thể khác giữa generator, Hibernate version và DBMS.
+Do not write tests assuming a strategy always emits SQL on a specific Java line. ID allocation and INSERT timing can differ across generators, Hibernate versions, and DBMSs.
 
-### 2.1. Test IDENTITY
+### 2.1. Testing IDENTITY
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -145,9 +145,9 @@ void identityIdIsAvailableAfterFlush() {
 }
 ```
 
-Điểm kiểm tra chính là ID tồn tại sau flush và row được đọc lại sau commit. Với IDENTITY, Hibernate thường cần INSERT sớm để lấy generated key, nhưng test không nên dùng thứ tự SQL log làm contract.
+The main check is that the ID exists after flush and the row is readable after commit. With IDENTITY, Hibernate often must INSERT early to fetch the generated key, yet tests should not treat SQL log ordering as a contract.
 
-### 2.2. Test SEQUENCE
+### 2.2. Testing SEQUENCE
 
 ```java
 @Id
@@ -163,18 +163,18 @@ void identityIdIsAvailableAfterFlush() {
 private Long id;
 ```
 
-Một test có thể kiểm tra:
-- ID được gán sau khi persist theo behavior của generator/version.
-- ID khác nhau giữa nhiều entities.
-- Sau flush, rows có đúng IDs.
-- Restart EntityManagerFactory không làm generator cấp lại ID đã dùng.
-- Nhiều transactions đồng thời không nhận cùng ID.
+A test can verify:
+- ID is assigned after persist per generator/version behavior.
+- IDs differ across multiple entities.
+- After flush, rows carry the expected IDs.
+- Restarting EntityManagerFactory does not cause the generator to reissue used IDs.
+- Concurrent transactions never receive the same ID.
 
-Không assert ID phải liên tiếp `1, 2, 3`. Sequence/pooled allocation và rollback có thể tạo khoảng trống. **Uniqueness và tính hợp lệ quan trọng hơn tính liên tục.**
+Do not assert IDs must be consecutive `1, 2, 3`. Sequence/pooled allocation and rollbacks can leave gaps. **Uniqueness and validity matter more than continuity.**
 
-### 2.3. Test assigned ID
+### 2.3. Testing Assigned IDs
 
-Nếu ứng dụng dùng UUID hoặc mã nghiệp vụ:
+If the application uses UUIDs or business codes:
 
 ```java
 @Entity
@@ -192,15 +192,15 @@ public class ExternalDocument {
 ```
 
 Test:
-- Constructor từ chối null nếu ID bắt buộc.
-- Hai object dùng cùng ID bị database chặn.
-- Retry cùng request ID không tạo duplicate business record.
-- ID được tạo trước hay sau transaction theo contract của application.
-- UUID/string normalization nhất quán giữa API, Java và DB.
+- Constructor rejects null if the ID is mandatory.
+- Two objects using the same ID are blocked by the database.
+- Retrying the same request ID does not create a duplicate business record.
+- Whether the ID is created before or after the transaction matches the application contract.
+- UUID/string normalization is consistent across API, Java, and DB.
 
-## 3. ID được cấp không có nghĩa row đã commit
+## 3. An Allocated ID Does Not Mean the Row Committed
 
-Với `SEQUENCE`, Hibernate có thể lấy ID trước khi INSERT. Với `IDENTITY`, INSERT thường được thực thi sớm để đọc generated key. Trong cả hai trường hợp, transaction vẫn có thể rollback.
+With `SEQUENCE`, Hibernate can fetch the ID before INSERT. With `IDENTITY`, INSERT often executes early to read the generated key. In both cases, the transaction can still roll back.
 
 ```text
 BEGIN
@@ -210,36 +210,36 @@ BEGIN
 ROLLBACK
 ```
 
-ID đã cấp có thể không được tái sử dụng. Test phải phân biệt:
-- Object có ID.
-- SQL đã chạy.
-- Row còn trong transaction hiện tại.
-- Row tồn tại sau commit trong một transaction mới.
+Allocated IDs may never be reused. Tests must distinguish:
+- Object has an ID.
+- SQL ran.
+- Row exists inside the current transaction.
+- Row exists after commit in a new transaction.
 
-Không viết test kiểu:
+Do not write tests like:
 
 ```java
 em.persist(customer);
 assertNotNull(customer.getId());
-// Kết luận customer đã lưu bền vững.
+// Concluding customer is durably saved.
 ```
 
-Đó mới là assertion về identifier assignment. Muốn kiểm chứng persistence, phải flush, commit và đọc lại qua context/transaction khác.
+That only asserts identifier assignment. To prove persistence, flush, commit, and reload through another context/transaction.
 
-## 4. Test primary key và unique constraint ở database
+## 4. Testing Primary Keys and Unique Constraints in the Database
 
-Giả sử `email` phải unique:
+Suppose `email` must be unique:
 
 ```sql
 ALTER TABLE customers
 ADD CONSTRAINT uk_customers_email UNIQUE (email);
 ```
 
-Một service có thể kiểm tra email đã tồn tại trước khi persist, nhưng hai transactions có thể cùng vượt qua pre-check rồi cùng INSERT. Constraint database mới là lớp bảo vệ cuối.
+A service may check whether an email exists before persisting, yet two transactions can both pass the pre-check and both INSERT. The database constraint is the final safeguard.
 
-Test nên có hai nhóm:
+Tests should cover two groups:
 
-**Validation sớm**
+**Early validation**
 
 ```java
 assertThrows(
@@ -250,19 +250,19 @@ assertThrows(
 
 **Database integrity**
 
-Tạo duplicate bằng hai persistence operations hoặc native SQL trong fixture, flush và xác nhận constraint violation theo DBMS/exception translation.
+Create duplicates via two persistence operations or native SQL in a fixture, flush, and confirm a constraint violation per DBMS/exception translation.
 
-Sau khi flush lỗi, rollback transaction và đóng/discard persistence context. Đừng tiếp tục dùng một EntityManager đã gặp persistence exception như thể nó còn ở trạng thái bình thường.
+After a flush failure, roll back the transaction and close/discard the persistence context. Never keep using an EntityManager that encountered a persistence exception as if it remained healthy.
 
-## 5. Khóa ghép là gì?
+## 5. What Is a Composite Key?
 
-Một khóa ghép (composite primary key) gồm nhiều cột. Ví dụ enrollment được nhận diện bằng:
+A composite primary key consists of multiple columns. For example, an enrollment is identified by:
 
 ```text
 student_id + course_id
 ```
 
-Không có một ID riêng cho enrollment; cặp hai ID xác định duy nhất một quan hệ đăng ký.
+There is no separate surrogate ID for enrollment; the pair of IDs uniquely identifies one registration relationship.
 
 ```sql
 CREATE TABLE enrollments (
@@ -273,19 +273,19 @@ CREATE TABLE enrollments (
 );
 ```
 
-Dùng khóa ghép khi các thành phần có ý nghĩa định danh tự nhiên và ổn định. Không chọn composite key chỉ để tiết kiệm một cột surrogate ID; nó ảnh hưởng tới foreign keys, joins, caches, equals/hashCode, repository APIs và index width.
+Use composite keys when the components carry natural, stable identifying meaning. Do not choose a composite key merely to save one surrogate ID column; it impacts foreign keys, joins, caches, `equals`/`hashCode`, repository APIs, and index width.
 
-## 6. Hai cách mapping composite ID: `@EmbeddedId` và `@IdClass`
+## 6. Two Ways to Map Composite IDs: `@EmbeddedId` and `@IdClass`
 
-| Tiêu chí | `@EmbeddedId` | `@IdClass` |
+| Criterion | `@EmbeddedId` | `@IdClass` |
 | --- | --- | --- |
-| Khóa nằm ở đâu? | Trong một `@Embeddable` object | Các `@Id` nằm trực tiếp trên entity |
-| Truy cập ID | `entity.getId().get...()` | `entity.get...()` |
-| Mapping ID | Tập trung trong key class | Tên và kiểu phải khớp entity attributes |
-| Phù hợp | Key là một value object | Muốn giữ các ID fields trực tiếp |
-| Rủi ro | Key object mutable | Mapping trùng tên/kiểu dễ sai |
+| Where is the key? | Inside an `@Embeddable` object | `@Id` fields sit directly on the entity |
+| Accessing ID | `entity.getId().get...()` | `entity.get...()` |
+| ID mapping | Centralized in key class | Names and types must match entity attributes |
+| Suitable for | Key as a value object | Wanting ID fields directly on entity |
+| Risks | Mutable key object | Mismatched name/type mappings easy to get wrong |
 
-Cả hai đều cần equality semantics đúng. Đừng trộn hai kiểu mapping trên cùng một entity.
+Both require correct equality semantics. Do not mix both mapping styles on the same entity.
 
 ## 7. Mapping `@EmbeddedId`
 
@@ -353,7 +353,7 @@ public class Enrollment {
 }
 ```
 
-Test equality:
+Equality test:
 
 ```java
 @Test
@@ -368,11 +368,11 @@ void embeddedIdUsesBothKeyParts() {
 }
 ```
 
-Test này không cần database; nó kiểm tra contract của value object.
+This test requires no database; it checks the value object contract.
 
-### 7.1. `equals()` và `hashCode()` phải dùng tất cả thành phần khóa
+### 7.1. `equals()` and `hashCode()` Must Use All Key Components
 
-Lỗi:
+Bug:
 
 ```java
 @Override
@@ -382,23 +382,23 @@ public boolean equals(Object other) {
 }
 ```
 
-sẽ coi enrollment của cùng student ở hai courses khác nhau là một ID. Một phần của composite key bị bỏ qua, dẫn tới:
-- Set loại nhầm phần tử.
-- Map ghi đè value.
-- Cache/entity identity bị nhầm.
-- Test pass sai nếu fixture không có cùng student ở nhiều course.
+treats enrollments of the same student across two different courses as one ID. Part of the composite key is ignored, causing:
+- Sets to drop elements erroneously.
+- Maps to overwrite values.
+- Cache/entity identity confusion.
+- Tests to pass falsely if fixtures lack the same student in multiple courses.
 
-Hãy test từng thành phần độc lập và test cặp bằng nhau.
+Test each component independently as well as matching pairs.
 
-### 7.2. Key class nên immutable sau khi dùng
+### 7.2. Key Classes Should Be Immutable Once Used
 
-Thay đổi một field của ID sau khi entity đã managed hoặc đã được dùng làm key trong `HashMap`/`HashSet` làm equality/hashCode thay đổi. Điều này phá lookup và không phù hợp với primary key semantics.
+Mutating an ID field after an entity is managed or placed as a key in a `HashMap`/`HashSet` changes equality/hashCode. This breaks lookups and violates primary key semantics.
 
-Thiết kế ID class không cung cấp setter công khai nếu không cần. Nếu ORM cần constructor no-arg hoặc field access, giữ constructor theo yêu cầu persistence nhưng tránh mutating API trong domain.
+Design ID classes without public setters unless necessary. If the ORM needs a no-arg constructor or field access, retain the constructor for persistence while avoiding mutating APIs in the domain.
 
 ## 8. Mapping `@IdClass`
 
-Ví dụ enrollment:
+Enrollment example:
 
 ```java
 public class EnrollmentKey implements Serializable {
@@ -449,24 +449,24 @@ public class Enrollment {
 }
 ```
 
-Trong `@IdClass`, tên và kiểu các ID attributes trong key class phải tương ứng với các persistent ID attributes của entity theo Jakarta Persistence rules. Đừng viết key class với `student` nếu entity field tên `studentId`, hoặc dùng `Student` trong key class khi entity ID attribute thực tế là `Long studentId`.
+In `@IdClass`, the names and types of ID attributes in the key class must correspond to the entity's persistent ID attributes per Jakarta Persistence rules. Do not name a key class field `student` if the entity field is `studentId`, or use `Student` in the key class when the entity ID attribute is actually `Long studentId`.
 
-### 8.1. Những lỗi mapping cần bắt ngay khi bootstrap
+### 8.1. Mapping Errors to Catch Immediately at Bootstrap
 
-- Key class thiếu constructor no-arg theo yêu cầu provider/spec.
-- Thiếu `equals()`/`hashCode()`.
-- Field name/type không khớp entity.
-- Một thành phần `@Id` bị thiếu `@Column` mapping.
-- DB PK order/column names không khớp migration.
-- Entity dùng `@EmbeddedId` đồng thời khai báo các `@Id` riêng không hợp lệ.
-- Composite key có null component khi persist.
-- Key field bị thay đổi sau khi entity đã persistent.
+- Key class missing no-arg constructor required by provider/spec.
+- Missing `equals()`/`hashCode()`.
+- Field name/type mismatch with entity.
+- An `@Id` component missing `@Column` mapping.
+- DB PK order/column names mismatching migration.
+- Entity combining `@EmbeddedId` alongside separate `@Id` fields illegally.
+- Composite key having a null component at persist time.
+- Key field mutated after the entity is persistent.
 
-Một integration test khởi động EntityManagerFactory và persist/read một row thật sẽ bắt nhiều lỗi mapping sớm hơn chỉ unit test key class.
+An integration test booting `EntityManagerFactory` and persisting/reading a real row catches many mapping errors sooner than key-class unit tests alone.
 
-## 9. Test composite key trong repository
+## 9. Testing Composite Keys in Repositories
 
-Spring Data JPA repository dùng kiểu ID của entity:
+Spring Data JPA repositories use the entity's ID type:
 
 ```java
 public interface EnrollmentRepository
@@ -491,21 +491,21 @@ Enrollment loaded = repository.findById(id).orElseThrow();
 assertEquals(id, loaded.getId());
 ```
 
-Với `@IdClass`, repository ID type là `EnrollmentKey`; cách truy cập key từ entity có thể khác vì các thành phần ID nằm trực tiếp trên entity.
+With `@IdClass`, the repository ID type is `EnrollmentKey`; accessing the key from the entity differs because ID components live directly on the entity.
 
-Test thêm:
-- `findById()` với cả hai components đúng.
-- Cùng student, course khác.
-- Student khác, cùng course.
-- Xóa theo composite key.
-- Duplicate cùng cặp bị database chặn.
-- Một component null bị từ chối theo mapping/constraint.
+Additional tests:
+- `findById()` with both components matching.
+- Same student, different course.
+- Different student, same course.
+- Delete by composite key.
+- Duplicate pair blocked by database.
+- One null component rejected per mapping/constraint.
 
-## 10. Kiểm thử khóa ghép không chỉ bằng equality
+## 10. Testing Composite Keys Beyond Equality
 
-Một key class có `equals()` đúng nhưng database migration lại khai báo PK sai vẫn có thể gây lỗi production.
+A key class with valid `equals()` can still fail in production if the database migration declared the wrong PK.
 
-Đối chiếu ba lớp:
+Verify across three layers:
 
 ```text
 Java EnrollmentId(studentId, courseId)
@@ -517,24 +517,24 @@ Hibernate @EmbeddedId / @IdClass
 Database PRIMARY KEY(student_id, course_id)
 ```
 
-Test tích hợp phải chứng minh:
-1. Hai thành phần được ghi đúng columns.
-2. Đọc lại tạo key object có giá trị đúng.
-3. Composite PK ngăn duplicate pair.
-4. Foreign keys tham chiếu đúng thứ tự/cặp columns.
-5. Query bằng key không nhầm tenant hoặc entity khác.
+Integration tests must prove:
+1. Both components are written to the right columns.
+2. Reloading reconstructs a key object with exact values.
+3. Composite PK prevents duplicate pairs.
+4. Foreign keys reference the right column pair/order.
+5. Querying by key does not confuse tenants or other entities.
 
-Dùng `ddl-auto=validate` với schema do Flyway/Liquibase quản lý để phát hiện một số khác biệt mapping/schema, nhưng vẫn cần test constraints bằng dữ liệu thực.
+Use `ddl-auto=validate` with Flyway/Liquibase-managed schemas to catch some mapping/schema discrepancies, while still testing constraints with real data.
 
-## 11. Composite foreign key và tenant boundary
+## 11. Composite Foreign Keys and Tenant Boundaries
 
-Một bảng Customer có khóa:
+A Customer table has key:
 
 ```text
 (tenant_id, customer_no)
 ```
 
-Order phải tham chiếu đúng cặp này. DDL:
+Order must reference that exact pair. DDL:
 
 ```sql
 CREATE TABLE customers (
@@ -554,7 +554,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Composite FK ngăn order tenant A tham chiếu customer tenant B chỉ bằng cách trùng `customer_no`.
+The composite FK prevents a tenant A order from referencing a tenant B customer solely by matching `customer_no`.
 
 ### 11.1. Mapping `@JoinColumns`
 
@@ -573,25 +573,25 @@ Composite FK ngăn order tenant A tham chiếu customer tenant B chỉ bằng c�
 private Customer customer;
 ```
 
-Đây là mẫu mapping khi các columns của association thuộc owning side và không bị map trùng với basic attributes khác. Nếu `tenantId` cũng là một persistent property riêng trên `PurchaseOrder`, cần thiết kế duplicate column mapping bằng `insertable=false, updatable=false` ở một trong các mappings, hoặc chọn một mô hình sở hữu cột rõ ràng. Không để hai properties cùng ghi một column.
+This mapping pattern applies when the association columns belong to the owning side and are not mapped redundantly with other writable basic attributes. If `tenantId` is also a separate persistent property on `PurchaseOrder`, handle the duplicate column mapping with `insertable=false, updatable=false` on one of the mappings, or pick a single clear column ownership model. Never let two properties both write to the same column.
 
-### 11.2. Test tenant isolation ở database
+### 11.2. Testing Tenant Isolation at the Database
 
-Test phải tạo:
+Tests should create:
 - Tenant 1, Customer#7.
 - Tenant 2, Customer#7.
-- Order của tenant 1 tham chiếu Customer#7 tenant 1.
-- Thử insert order tenant 1 tham chiếu cặp `(tenant 2, 7)`.
+- A tenant 1 Order referencing Tenant 1's Customer#7.
+- Attempt inserting a tenant 1 Order referencing the pair `(tenant 2, 7)`.
 
-Database composite FK phải từ chối cặp sai. Test chỉ kiểm tra service `if (customer.tenantId != order.tenantId)` chưa chứng minh DB bảo vệ được raw SQL hoặc concurrent writes.
+The database composite FK must reject the mismatched pair. A test only checking `if (customer.tenantId != order.tenantId)` in a service does not prove the DB guards raw SQL or concurrent writes.
 
-## 12. Derived identity: khóa của child phụ thuộc parent
+## 12. Derived Identity: Child Keys Depending on Parent
 
-Một `OrderLine` có khóa ghép `(order_id, line_number)`. `order_id` lấy từ ID của PurchaseOrder; `line_number` do ứng dụng cấp trong đơn hàng.
+An `OrderLine` has composite key `(order_id, line_number)`. `order_id` comes from PurchaseOrder's ID; `line_number` is assigned by the application within the order.
 
-Đây là **derived identity**: một phần hoặc toàn bộ identity của dependent entity được dẫn xuất từ parent.
+This is **derived identity**: part or all of a dependent entity's identity is derived from its parent.
 
-JPA hỗ trợ mô hình này qua `@MapsId`.
+JPA supports this via `@MapsId`.
 
 Key:
 
@@ -626,7 +626,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity child:
+Child entity:
 
 ```java
 @Entity
@@ -695,7 +695,7 @@ public class PurchaseOrder {
 
     public void removeLine(OrderLine line) {
         if (lines.remove(line)) {
-            // orphanRemoval sẽ xử lý child khi flush
+            // orphanRemoval handles child deletion on flush
         }
     }
 
@@ -704,17 +704,17 @@ public class PurchaseOrder {
 }
 ```
 
-Đoạn code tập trung vào quan hệ derived identity; entity thực tế cần các fields, constructors và imports khác theo schema. `order_id` được ánh xạ bởi `@MapsId("orderId")`, còn `lineNumber` là phần ID được gán từ ứng dụng.
+The snippet focuses on the derived identity relationship; real entities need additional fields, constructors, and imports per schema. `order_id` is mapped via `@MapsId("orderId")`, while `lineNumber` is the application-assigned part of the ID.
 
-### 12.1. Tại sao dùng `@MapsId`?
+### 12.1. Why Use `@MapsId`?
 
-Nó nói với persistence provider rằng association `order` cung cấp giá trị cho thành phần `orderId` của embedded ID. Nhờ vậy mapping tránh phải tự quản lý hai nguồn giá trị cho cùng một FK/ID column.
+It tells the persistence provider that the `order` association supplies the value for the `orderId` component of the embedded ID. Mapping thereby avoids managing two competing value sources for the same FK/ID column.
 
-Không map `order_id` vừa như một scalar writable property vừa như association writable mà không có chiến lược rõ; nếu trùng column mapping, phải chỉ định ownership/insertable/updatable đúng.
+Do not map `order_id` simultaneously as a writable scalar property and a writable association without an explicit strategy; when column mappings overlap, configure ownership/`insertable`/`updatable` properly.
 
-## 13. Test `@MapsId` khi parent dùng generated ID
+## 13. Testing `@MapsId` When Parent Uses a Generated ID
 
-Đây là test trọng tâm của derived identity:
+This is the core test for derived identity:
 
 ```java
 @Test
@@ -761,30 +761,30 @@ void childKeyUsesGeneratedParentId() {
 }
 ```
 
-Test này xác nhận:
-- Parent được persist.
-- Generated parent ID được áp vào child key.
-- Composite key của child có đúng parent ID.
-- FK/PK thực sự được lưu.
-- Persistence context mới dựng lại quan hệ.
+This test confirms:
+- The parent is persisted.
+- The generated parent ID is populated into the child key.
+- The child's composite key holds the exact parent ID.
+- The FK/PK are physically saved.
+- A fresh persistence context reconstructs the relationship.
 
-Với derived identity, đừng chỉ assert `line.getOrder() == order` trước flush; đó mới là reference trong bộ nhớ, chưa chứng minh khóa dẫn xuất đã ghi đúng.
+With derived identity, do not only assert `line.getOrder() == order` before flush; that is only an in-memory reference, not proof the derived key was saved.
 
-### 13.1. Không đưa key mutable vào HashSet trước khi ID hoàn chỉnh
+### 13.1. Do Not Put Mutable Keys in a HashSet Before IDs Are Complete
 
-Trong ví dụ, `orderId` có thể chưa có trước khi parent được persist. Nếu `OrderLineId.hashCode()` thay đổi sau khi `@MapsId` điền parent ID, một `OrderLine` đã được đặt vào `HashSet` theo hash cũ có thể không còn tìm thấy được.
+In the example, `orderId` may be null until the parent is persisted. If `OrderLineId.hashCode()` changes after `@MapsId` fills in the parent ID, an `OrderLine` already placed into a `HashSet` under the old hash may become unreachable.
 
-Các cách giảm rủi ro:
-- Dùng `List` cho children khi phù hợp.
-- Không thay đổi key sau khi object đã làm key của hash-based collection.
-- Cân nhắc assigned parent ID nếu domain cho phép.
-- Thiết kế equality cho entity có generated/derived IDs theo lifecycle rõ ràng.
+Ways to mitigate:
+- Use `List` for children when appropriate.
+- Do not mutate keys after an object becomes a key in a hash-based collection.
+- Consider assigned parent IDs if the domain permits.
+- Design entity equality for generated/derived IDs with explicit lifecycle awareness.
 
-Không sửa `equals()` tùy tiện để bỏ qua một phần primary key; điều đó tạo identity semantics sai.
+Never arbitrarily hack `equals()` to omit part of a primary key; that produces broken identity semantics.
 
-## 14. `@MapsId` với parent có composite ID
+## 14. `@MapsId` with a Composite-ID Parent
 
-Nếu parent có `@EmbeddedId`:
+If the parent has an `@EmbeddedId`:
 
 ```java
 @Embeddable
@@ -795,7 +795,7 @@ public class TenantCustomerId implements Serializable {
 }
 ```
 
-và child ID chứa cả hai phần:
+and the child ID includes both parts:
 
 ```java
 @Embeddable
@@ -807,7 +807,7 @@ public class CustomerDocumentId implements Serializable {
 }
 ```
 
-Mapping có thể dùng:
+Mapping can use:
 
 ```java
 @EmbeddedId
@@ -822,17 +822,17 @@ private CustomerDocumentId id;
 private Customer customer;
 ```
 
-Trong ví dụ này, `CustomerDocumentId` cần một embedded attribute tên `customerId` có kiểu `TenantCustomerId`; chuỗi `"customerId"` trong `@MapsId` phải trỏ đúng attribute đó. Các nested embedded mappings cần cấu hình `@AttributeOverrides`/column names phù hợp.
+In this mapping, `CustomerDocumentId` needs an embedded attribute named `customerId` of type `TenantCustomerId`; the string `"customerId"` in `@MapsId` must point directly to that attribute. Nested embedded mappings must configure `@AttributeOverrides`/column names accordingly.
 
-Điều quan trọng là:
-- `@MapsId` value là **tên attribute trong embedded ID**, không phải tên database column.
-- Join columns phải khớp thứ tự và tên referenced columns.
-- Composite PK/FK trong migrations phải tương ứng mapping.
-- Test hai tenants có cùng `customerNo` để phát hiện association nhầm.
+Key points:
+- `@MapsId` value is the **attribute name inside the embedded ID**, not the database column name.
+- Join columns must match the order and names of referenced columns.
+- Composite PK/FK in migrations must match the mappings.
+- Test two tenants with the same `customerNo` to catch mixed-up associations.
 
-## 15. Derived identity không phải lúc nào cũng cần composite PK
+## 15. Derived Identity Does Not Always Need a Composite PK
 
-Nếu child có surrogate ID:
+If the child has a surrogate ID:
 
 ```text
 order_lines
@@ -842,23 +842,23 @@ order_lines
   UNIQUE(order_id, line_number)
 ```
 
-thì có thể giữ `id` đơn giản và thêm unique constraint cho `(order_id, line_number)`.
+you can keep a simple `id` and add a unique constraint for `(order_id, line_number)`.
 
-Ưu điểm:
-- Entity ID không phụ thuộc parent ID.
-- Reparenting (nếu nghiệp vụ cho phép) đơn giản hơn.
-- Foreign keys từ bảng khác ngắn hơn.
-- Entity equality có thể dễ quản lý hơn khi ID immutable.
+Pros:
+- Child entity ID does not depend on parent ID.
+- Reparenting (if allowed by business rules) is simpler.
+- Foreign keys from other tables are shorter.
+- Entity equality can be easier to manage with immutable IDs.
 
-Đánh đổi:
-- Có thêm surrogate key.
-- Vẫn phải bảo vệ uniqueness của line number trong order.
+Trade-offs:
+- Extra surrogate key column.
+- Still must enforce uniqueness of line numbers within an order.
 
-Chọn derived composite identity khi chính cặp `(parent, local number)` là identity nghiệp vụ ổn định; chọn surrogate ID khi child cần identity độc lập. Test nên phản ánh domain decision, không chỉ một cách mapping ORM.
+Choose derived composite identity when `(parent, local number)` itself is a stable business identity; choose a surrogate ID when the child needs independent identity. Tests should reflect the domain decision, not just one ORM mapping style.
 
-## 16. Owning side quyết định FK được ghi
+## 16. The Owning Side Determines Which FK Gets Written
 
-Mapping hai chiều:
+Bidirectional mapping:
 
 ```java
 // Parent
@@ -871,9 +871,9 @@ private List<OrderLine> lines;
 private PurchaseOrder order;
 ```
 
-`OrderLine.order` là owning side vì nó ánh xạ FK `order_id`. `PurchaseOrder.lines` là inverse side.
+`OrderLine.order` is the owning side because it maps the `order_id` FK. `PurchaseOrder.lines` is the inverse side.
 
-Method domain phải cập nhật owning side:
+Domain methods should update the owning side:
 
 ```java
 public void addLine(OrderLine line) {
@@ -882,15 +882,15 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Test phải xác nhận cả hai:
-- Parent collection có child.
-- Child FK trỏ đúng parent sau flush/reload.
+Tests must confirm both:
+- Parent collection contains the child.
+- Child FK points to the right parent after flush/reload.
 
-Nếu chỉ thêm vào inverse collection, object graph có thể trông đúng trong memory nhưng FK không được ghi như mong muốn.
+If you only add to the inverse collection, the in-memory object graph may look right yet the FK is not written as expected.
 
-## 17. Cascade PERSIST và thứ tự lưu parent/child
+## 17. Cascade PERSIST and Parent/Child Save Ordering
 
-`CascadeType.PERSIST` lan truyền thao tác persist từ parent sang child:
+`CascadeType.PERSIST` propagates persist operations from parent to child:
 
 ```java
 @OneToMany(
@@ -901,42 +901,42 @@ private List<OrderLine> lines;
 ```
 
 Test:
-1. Tạo parent transient.
-2. Tạo child transient.
-3. Gọi `parent.addLine(child)`.
-4. Chỉ gọi `em.persist(parent)`.
+1. Create a transient parent.
+2. Create a transient child.
+3. Call `parent.addLine(child)`.
+4. Call `em.persist(parent)` only.
 5. Flush.
-6. Xác nhận cả parent và child rows tồn tại sau commit.
+6. Confirm both parent and child rows exist after commit.
 
-Nếu không có cascade PERSIST, child transient chưa được persist có thể gây lỗi khi flush do unsaved transient association, tùy mapping/provider. Test nên xác nhận behavior dự kiến thay vì thêm `CascadeType.ALL` để che lỗi.
+Without cascade PERSIST, an unpersisted transient child can cause an unsaved transient association error on flush, depending on mapping/provider. Tests should verify intended behavior rather than adding `CascadeType.ALL` to hide errors.
 
-### 17.1. Cascade không phải foreign key
+### 17.1. Cascade Is Not a Foreign Key
 
-Cascade JPA/Hibernate điều khiển ORM lifecycle. Foreign key database bảo vệ tính toàn vẹn dữ liệu ở DB.
+JPA/Hibernate cascade governs ORM lifecycle. Database foreign keys protect data integrity in the DB.
 
-- ORM cascade có thể persist child khi parent được persist.
-- DB FK không tự tạo child.
-- DB `ON DELETE CASCADE` là hành vi database khác với `CascadeType.REMOVE`.
-- Native SQL không tự kích hoạt JPA cascade.
+- ORM cascade can persist children when the parent is persisted.
+- DB FKs do not automatically create children.
+- DB `ON DELETE CASCADE` is a database behavior distinct from `CascadeType.REMOVE`.
+- Native SQL does not automatically trigger JPA cascades.
 
-Cần kiểm tra cả mapping và DDL.
+Verify both mappings and DDL.
 
-## 18. Phân biệt PERSIST, MERGE, REMOVE và ALL
+## 18. Distinguishing PERSIST, MERGE, REMOVE, and ALL
 
-| Cascade | Ý nghĩa khi thao tác parent | Test cần có |
+| Cascade | Meaning when acting on parent | Required tests |
 | --- | --- | --- |
-| `PERSIST` | Persist transient children | Parent + child mới |
-| `MERGE` | Merge state sang associated entities theo cascade | Detached graph |
-| `REMOVE` | Remove children theo cascade khi remove parent | Delete parent |
-| `REFRESH` | Refresh children khi refresh parent | DB state thay đổi ngoài context |
-| `DETACH` | Detach children cùng parent | Persistence context lifecycle |
-| `ALL` | Bao gồm các cascade types trên | Phải hiểu toàn bộ tác động |
+| `PERSIST` | Persist transient children | New parent + new child |
+| `MERGE` | Cascade merge state to associated entities | Detached graph |
+| `REMOVE` | Cascade remove to children when removing parent | Delete parent |
+| `REFRESH` | Refresh children when refreshing parent | DB state changed outside context |
+| `DETACH` | Detach children alongside parent | Persistence context lifecycle |
+| `ALL` | Includes all cascade types above | Must understand full impact |
 
-Không dùng `CascadeType.ALL` mặc định cho mọi association. Với shared reference như `Product`, `Customer` hoặc `Category`, cascade REMOVE có thể xóa một entity được nhiều aggregates dùng chung.
+Do not use `CascadeType.ALL` by default on every association. On shared references like `Product`, `Customer`, or `Category`, cascade REMOVE can delete an entity shared by many aggregates.
 
-Test nên mô phỏng parent/child/reference ownership thật để bắt việc cascade quá rộng.
+Tests should simulate real parent/child/shared-reference ownership to catch overly broad cascades.
 
-## 19. `orphanRemoval=true`: child bị loại khỏi aggregate
+## 19. `orphanRemoval=true`: Child Removed from Aggregate
 
 Mapping:
 
@@ -949,34 +949,34 @@ Mapping:
 private List<OrderLine> lines;
 ```
 
-Khi child bị loại khỏi quan hệ private ownership, provider sẽ lên lịch xóa child theo orphan-removal semantics tại flush.
+When a child is removed from a private-ownership relationship, the provider schedules deletion of the child per orphan-removal semantics at flush.
 
 ```java
 order.removeLine(line);
 em.flush();
 ```
 
-Test phải:
-1. Tạo parent và hai lines, commit.
-2. Mở EntityManager mới.
-3. Remove một line bằng domain method.
+Tests must:
+1. Create parent and two lines, commit.
+2. Open a new EntityManager.
+3. Remove one line via domain method.
 4. Flush/commit.
-5. Mở context khác và kiểm tra line bị xóa.
-6. Kiểm tra line còn lại vẫn thuộc parent.
+5. Open another context and confirm the line is deleted.
+6. Confirm the remaining line still belongs to the parent.
 
-### 19.1. Orphan removal không phải soft delete
+### 19.1. Orphan Removal Is Not Soft Delete
 
-`orphanRemoval=true` có semantics remove entity. Nếu child entity dùng Hibernate `@SoftDelete`, kết quả SQL có thể là soft delete theo mapping của child. Nếu không, thường là DELETE vật lý. Test trên đúng Hibernate mapping/DB schema.
+`orphanRemoval=true` has entity-removal semantics. If the child entity uses Hibernate `@SoftDelete`, the resulting SQL may be a soft delete per the child's mapping. Otherwise, it is normally a physical DELETE. Test against the real Hibernate mapping/DB schema.
 
-Đừng dùng từ “orphan” để suy ra child bị đánh dấu inactive; phải xác định delete strategy của child.
+Never assume from the word "orphan" that the child is merely marked inactive; verify the child's delete strategy explicitly.
 
-### 19.2. Không tái sử dụng orphan đã bị remove
+### 19.2. Do Not Reuse a Removed Orphan
 
-JPA orphan removal dành cho child có quan hệ sở hữu riêng. Đừng xóa child khỏi parent A rồi chuyển ngay sang parent B trong cùng unit of work và kỳ vọng provider portable sẽ xử lý như reparenting bình thường. Nếu domain cho phép chuyển, hãy mô hình hóa explicit move với mapping/cascade phù hợp, không dùng orphanRemoval như một cách chuyển ownership.
+JPA orphan removal is meant for privately owned children. Do not remove a child from parent A and immediately attach it to parent B in the same unit of work expecting portable providers to treat it as normal reparenting. If the domain permits transfers, model an explicit move with suitable mapping/cascade rather than relying on `orphanRemoval` to transfer ownership.
 
-## 20. Test xóa parent và cascade REMOVE
+## 20. Testing Parent Deletion and Cascade REMOVE
 
-Với:
+With:
 
 ```java
 @OneToMany(
@@ -987,16 +987,16 @@ private List<OrderLine> lines;
 ```
 
 Test:
-- Persist parent và child.
+- Persist parent and child.
 - Commit.
 - Remove parent.
 - Flush/commit.
-- Kiểm tra parent và children theo đúng cascade.
-- Kiểm tra các references dùng chung không bị xóa ngoài ý muốn.
+- Verify parent and children per cascade rules.
+- Verify shared references were not deleted inadvertently.
 
-Nếu parent/child có composite FK, SQL delete order phải tôn trọng constraints và thứ tự. ORM có thể phát child deletes trước parent delete; database cascade có thể thay đổi SQL shape. Không assert một thứ tự SQL cứng nếu không phải contract của hệ thống; assert committed state và constraints.
+If parent/child have composite FKs, SQL delete order must respect constraints and ordering. The ORM may emit child deletes before parent delete; database cascades may change SQL shape. Do not assert rigid SQL ordering unless it is a system contract; assert committed state and constraints.
 
-## 21. DB cascade và ORM cascade là hai đường khác nhau
+## 21. DB Cascade and ORM Cascade Are Two Separate Paths
 
 DDL:
 
@@ -1006,19 +1006,19 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-có thể xóa children khi parent bị DELETE trực tiếp ở database.
+can delete children when the parent is DELETEd directly in the database.
 
-`CascadeType.REMOVE` làm Hibernate phát remove operations cho associated entities theo ORM mapping.
+`CascadeType.REMOVE` causes Hibernate to issue remove operations for associated entities per ORM mapping.
 
-Khác biệt quan trọng:
-- Native SQL DELETE có thể kích hoạt DB cascade nhưng không gọi entity callbacks cho từng child.
-- Hibernate cascade có thể tải/đánh dấu children và phát các lifecycle events.
-- Soft delete parent bằng UPDATE flag không kích hoạt `ON DELETE CASCADE`.
-- DB cascade không đồng nghĩa Envers nhận đủ child lifecycle events.
+Important differences:
+- Native SQL DELETE can trigger DB cascade without invoking entity callbacks per child.
+- Hibernate cascade loads/marks children and fires lifecycle events.
+- Soft-deleting a parent via an UPDATE flag does not trigger `ON DELETE CASCADE`.
+- DB cascade does not mean Envers receives full child lifecycle events.
 
-Test từng đường đi nếu hệ thống hỗ trợ cả ORM và direct SQL writers.
+Test each path if the system supports both ORM and direct SQL writers.
 
-## 22. Kiểm thử NOT NULL và FK khi child phụ thuộc parent
+## 22. Testing NOT NULL and FK When Child Depends on Parent
 
 Schema:
 
@@ -1032,19 +1032,19 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các trường hợp test:
-- Persist child không có parent.
-- Persist child với parent transient nhưng không cascade PERSIST.
-- Persist child với parent ID không tồn tại qua native SQL.
-- Đặt `order_id = null`.
-- Xóa parent khi child còn tồn tại và không có cascade.
-- Thay đổi FK sang parent khác theo quy tắc domain.
+Test cases:
+- Persist child without parent.
+- Persist child with transient parent and no cascade PERSIST.
+- Persist child with non-existent parent ID via native SQL.
+- Set `order_id = null`.
+- Delete parent while child still exists without cascade.
+- Reassign FK to another parent per domain rules.
 
-Đừng chỉ assert Java exception ở constructor. Flush/DB constraint test xác nhận database bảo vệ invariant ngay cả khi data đi qua một đường khác.
+Do not only assert Java exceptions in constructors. Flush/DB constraint tests confirm the database enforces invariants even via alternate paths.
 
-## 23. Thứ tự SQL không phải thứ tự gọi method
+## 23. SQL Order Is Not Method Call Order
 
-Ví dụ:
+Example:
 
 ```java
 em.persist(parent);
@@ -1052,18 +1052,18 @@ em.persist(child);
 em.flush();
 ```
 
-Hibernate quản lý ActionQueue và dependency ordering. Thứ tự SQL cuối có thể không đúng thứ tự dòng Java, đặc biệt khi có cascade, generated identifiers, secondary tables và FK dependencies.
+Hibernate manages an ActionQueue and dependency ordering. Final SQL order may not match Java line order, especially with cascades, generated identifiers, secondary tables, and FK dependencies.
 
-Test không nên mặc định:
-- Parent INSERT luôn là câu SQL đầu tiên trong mọi mapping.
-- Child DELETE luôn xuất hiện đúng sau một method call.
-- Một lần `persist()` tương ứng một INSERT ngay lập tức.
+Tests should not assume:
+- Parent INSERT is always the first SQL statement across every mapping.
+- Child DELETE always runs right after one method call.
+- Every `persist()` corresponds to an immediate INSERT.
 
-Nếu cần bảo đảm một dependency, hãy khai báo mapping/cascade/FK đúng và test kết quả sau flush/commit. Chỉ assert SQL order khi hệ thống có một contract thực sự phụ thuộc vào nó.
+To guarantee a dependency, declare mappings/cascades/FKs properly and test outcomes after flush/commit. Only assert SQL order when the system genuinely depends on it as a contract.
 
-## 24. Flush để phát hiện lỗi constraint tại đúng ranh giới
+## 24. Flush to Catch Constraint Errors at the Right Boundary
 
-Một test:
+A test:
 
 ```java
 tx.begin();
@@ -1072,36 +1072,36 @@ em.persist(child);
 em.flush();
 ```
 
-Flush giúp phát SQL và phát hiện nhiều lỗi mapping/constraint trước khi test tiếp tục. Nhưng:
-- Deferred constraints có thể chỉ lỗi tại commit.
-- Transaction vẫn có thể rollback sau flush.
-- Sau persistence exception, rollback và bỏ EntityManager.
-- Không assert “flush pass = commit pass”.
+Flushing emits SQL and catches many mapping/constraint errors before the test proceeds. However:
+- Deferred constraints may only fail at commit.
+- The transaction can still roll back after flush.
+- After a persistence exception, roll back and discard the EntityManager.
+- Do not assert "flush passed = commit passed."
 
-Với DB constraints không deferred, flush thường là điểm tốt để xác nhận lỗi uniqueness/FK xuất hiện. Test commit riêng nếu semantics cần được xác minh.
+For non-deferred DB constraints, flush is usually the right place to confirm uniqueness/FK failures occur. Test commit separately when deferred semantics matter.
 
-## 25. Composite key và child equality trong collection
+## 25. Composite Keys and Child Equality in Collections
 
-Nếu `OrderLine` dùng `@EmbeddedId`, `equals()`/`hashCode()` trên entity cần thận trọng vì:
-- ID có thể chưa đầy đủ trước persist khi dùng `@MapsId`.
-- Proxy subclass có thể ảnh hưởng `getClass()` comparison.
-- Lazy association không nên bị truy cập trong equality.
-- Hash code dựa vào ID mutable có thể thay đổi trong lifecycle.
+If `OrderLine` uses `@EmbeddedId`, `equals()`/`hashCode()` on the entity requires care because:
+- The ID may be incomplete before persist when using `@MapsId`.
+- Proxy subclasses can affect `getClass()` comparisons.
+- Lazy associations must not be accessed inside equality.
+- Hash codes based on mutable IDs can change during the lifecycle.
 
-Một lựa chọn là dùng `List` và quản lý child bằng domain identity (`lineNumber`) trong parent, thay vì đưa entity generated/derived ID vào `HashSet` trước khi key hoàn chỉnh.
+One option is using a `List` and managing children by domain identity (`lineNumber`) inside the parent, instead of placing entities with generated/derived IDs into a `HashSet` before the key is finalized.
 
-Nếu dùng `Set`, hãy định nghĩa equality có chủ đích và test:
-- Hai transient children.
-- Hai managed children cùng ID.
-- Entity proxy và entity đã load.
-- Hash lookup trước/sau persist.
+If using a `Set`, define equality deliberately and test:
+- Two transient children.
+- Two managed children with the same ID.
+- Entity proxy and loaded entity.
+- Hash lookups before/after persist.
 - Detached/merged instances.
 
-Không sao chép một `equals()` implementation chung cho mọi entity; entity identity có semantics khác value object ID.
+Do not copy a one-size-fits-all `equals()` implementation across every entity; entity identity has different semantics from value object IDs.
 
-## 26. Test composite key trùng và transaction rollback
+## 26. Testing Duplicate Composite Keys and Transaction Rollback
 
-Ví dụ test duplicate pair:
+Duplicate pair test example:
 
 ```java
 @Test
@@ -1130,63 +1130,63 @@ void duplicateEnrollmentKeyIsRejectedByDatabase() {
 }
 ```
 
-Trong test production-quality, bắt exception cụ thể theo Hibernate/Spring/DBMS, và tách duplicate insertion thành test riêng. Sau lỗi flush, không tiếp tục thao tác trên cùng persistence context; rollback và đóng nó.
+In production-quality tests, catch specific exceptions per Hibernate/Spring/DBMS, and isolate duplicate insertion into its own test. After a flush error, do not continue operating on the same persistence context; roll back and close it.
 
-Có thể kiểm tra duplicate bằng native SQL trong transaction riêng để xác nhận constraint DB, nhưng phải tránh phụ thuộc thứ tự ID generator.
+Duplicates can also be tested via native SQL in a separate transaction to confirm DB constraints, avoiding reliance on ID generator ordering.
 
-## 27. `@MapsId` và thay đổi parent
+## 27. `@MapsId` and Changing Parent
 
-Với child ID chứa `orderId`, việc đổi `OrderLine.order` từ Order A sang Order B cũng có nghĩa **thay đổi primary key**.
+Because the child ID contains `orderId`, changing `OrderLine.order` from Order A to Order B also means **changing the primary key**.
 
-Primary key của entity persistent không được thay đổi như một field thông thường. Nếu domain yêu cầu chuyển line sang order khác:
-- Có thể xóa child cũ và tạo child mới dưới parent mới.
-- Hoặc dùng surrogate child ID và chỉ cập nhật FK nếu reparenting được cho phép.
-- Có thể dùng một model assignment/version mới thay vì mutate identity.
+A persistent entity's primary key must not be mutated like an ordinary field. If the domain requires moving a line to another order:
+- Delete the old child and create a new child under the new parent.
+- Or use a surrogate child ID and update only the FK if reparenting is permitted.
+- Or use a new assignment/version model instead of mutating identity.
 
-Test cần khẳng định hành vi khi cố đổi parent:
-- Application từ chối.
-- Hoặc workflow tạo entity mới/xóa entity cũ.
-- Không để một entity managed có primary key thay đổi giữa transaction.
+Tests should confirm behavior when attempting to change parent:
+- The application rejects it.
+- Or the workflow creates a new entity/deletes the old entity.
+- Never allow a managed entity's primary key to change mid-transaction.
 
-## 28. Test vòng đời child độc lập và child phụ thuộc
+## 28. Testing Independent Child Lifecycles vs. Dependent Children
 
-Không phải mọi quan hệ `@OneToMany` đều có ownership như nhau.
+Not every `@OneToMany` relationship has the same ownership model.
 
-| Child type | Có thể tồn tại độc lập? | Parent remove | `orphanRemoval` |
+| Child type | Can exist independently? | Parent remove | `orphanRemoval` |
 | --- | --- | --- | --- |
-| OrderLine thuộc riêng Order | Thường không | Thường remove cùng parent | Thường phù hợp |
-| Comment dùng chung cho nhiều contexts | Có thể | Không nên xóa tùy tiện | Thường không |
-| Product reference | Có | Không xóa Product khi Order xóa | Không |
-| Membership entity (UserRole) | Bản thân membership là quan hệ | Có thể xóa membership | Có thể phù hợp |
-| Attachment record | Tùy retention/file policy | Cần workflow riêng | Không mặc định |
+| `OrderLine` owned exclusively by Order | Usually no | Usually removed with parent | Usually suitable |
+| `Comment` shared across contexts | Possibly yes | Should not delete arbitrarily | Usually no |
+| `Product` reference | Yes | Never delete Product when Order deletes | No |
+| `Membership` entity (`UserRole`) | Membership itself is the relation | Can remove membership | May be suitable |
+| `Attachment` record | Depends on retention/file policy | Needs dedicated workflow | Not by default |
 
-Test phải mô phỏng các use cases thực tế, đặc biệt shared references và child có retention độc lập.
+Tests must model real use cases, especially shared references and children with independent retention.
 
-## 29. Optimistic locking trên parent và child
+## 29. Optimistic Locking on Parent and Child
 
-Entity có:
+Entity with:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate sử dụng version để phát hiện concurrent updates cho entity đó. Nếu parent và child đều có `@Version`, mỗi entity có version riêng.
+Hibernate uses the version to detect concurrent updates for that entity. If both parent and child have `@Version`, each entity tracks its own version.
 
-Ví dụ:
-- T1 load Order version 4.
-- T2 load Order version 4.
-- T1 update và commit version 5.
-- T2 update với version 4.
-- T2 gặp optimistic locking failure khi flush/commit.
+Example:
+- T1 loads Order version 4.
+- T2 loads Order version 4.
+- T1 updates and commits version 5.
+- T2 updates with version 4.
+- T2 hits an optimistic locking failure on flush/commit.
 
-### 29.1. Collection change có luôn tăng parent version không?
+### 29.1. Does Modifying a Collection Always Increment Parent Version?
 
-Không nên mặc định mọi thay đổi collection đều tăng version của parent theo cùng cách ở mọi mapping/provider. Version behavior phụ thuộc collection ownership, dirty state và mapping semantics. Nếu domain cần parent aggregate version thay đổi khi child thay đổi, hãy xác định rõ cách mapping/aggregate update và kiểm thử.
+Do not assume every collection change bumps the parent's version the same way across all mappings/providers. Version behavior depends on collection ownership, dirty state, and mapping semantics. If the domain requires the parent aggregate version to change whenever a child changes, explicitly design and test that mapping/aggregate update.
 
-Một lựa chọn là chủ động cập nhật một aggregate version/state field ở parent trong domain method, hoặc dùng locking strategy phù hợp. Không dựa vào một test đơn lẻ để suy mọi child mutations đều bump parent version.
+One option is explicitly updating a parent aggregate version/state field inside domain methods, or choosing an appropriate locking strategy. Do not extrapolate from one isolated test that every child mutation bumps the parent version.
 
-## 30. Test concurrent updates bằng hai EntityManagers
+## 30. Testing Concurrent Updates with Two EntityManagers
 
 Pseudo-flow:
 
@@ -1197,34 +1197,34 @@ T1: change status, flush, commit -> version=5
 T2: change status, flush/commit -> optimistic lock failure
 ```
 
-Trong test:
-- Dùng hai EntityManagers/connections riêng.
-- Không dùng cùng một persistence context cho cả hai transactions.
-- Đồng bộ thời điểm đọc trước khi update bằng latches/barriers nếu chạy threads.
-- Xác nhận một transaction thành công và transaction còn lại thất bại.
-- Mở context mới để đọc committed state cuối.
+In tests:
+- Use two separate EntityManagers/connections.
+- Never share the same persistence context across both transactions.
+- Synchronize reads before updates with latches/barriers when using threads.
+- Verify one transaction succeeds and the other fails.
+- Open a fresh context to read the final committed state.
 
-Không chỉ assert exception class; kiểm tra row/version cuối để chứng minh không có lost update.
+Do not just assert the exception class; inspect the final row/version to prove no lost update occurred.
 
-## 31. Cascade và rollback phải được test cùng nhau
+## 31. Cascade and Rollback Must Be Tested Together
 
-Ví dụ:
-1. Tạo parent và hai children.
-2. Persist parent với cascade PERSIST.
-3. Flush để SQL được thực thi.
-4. Ném exception và rollback.
-5. Mở EntityManager mới.
-6. Xác nhận parent và cả hai children đều không tồn tại.
+Example:
+1. Create parent and two children.
+2. Persist parent with cascade PERSIST.
+3. Flush so SQL executes.
+4. Throw an exception and roll back.
+5. Open a new EntityManager.
+6. Confirm neither the parent nor either child exists.
 
-Nếu chỉ kiểm tra rollback trước flush, test chưa chứng minh database có thể undo các SQL đã thực thi.
+Testing rollback only before flush does not prove the database can undo executed SQL.
 
-Nếu có `REQUIRES_NEW` hoặc child service dùng transaction riêng, kết quả có thể khác. Test cần kiểm tra đúng propagation contract.
+With `REQUIRES_NEW` or child services using separate transactions, outcomes can differ. Tests must verify the exact propagation contract.
 
-## 32. Transactional test trong Spring thường tự rollback
+## 32. Transactional Tests in Spring Often Auto-Rollback
 
-`@DataJpaTest` và test transaction của Spring thường chạy mỗi test trong transaction được rollback sau test theo mặc định.
+`@DataJpaTest` and Spring test transactions normally run each test in a transaction that rolls back after the test by default.
 
-Ví dụ:
+Example:
 
 ```java
 @DataJpaTest
@@ -1243,21 +1243,21 @@ class OrderRepositoryTest {
 }
 ```
 
-Test này hữu ích cho mapping và flush, nhưng không chứng minh commit đã xảy ra.
+This test is useful for mappings and flush, but does not prove commit occurred.
 
-Nếu cần kiểm tra commit:
-- Dùng `TestTransaction.flagForCommit()` và `TestTransaction.end()` khi phù hợp.
-- Hoặc chạy test không nằm trong test-managed transaction và dùng `TransactionTemplate`.
-- Mở transaction/persistence context mới để verify.
-- Đảm bảo dữ liệu test được dọn sạch.
+When verifying commits:
+- Use `TestTransaction.flagForCommit()` and `TestTransaction.end()` where appropriate.
+- Or run a test without a test-managed transaction and use `TransactionTemplate`.
+- Open a new transaction/persistence context to verify.
+- Ensure test data is cleaned up.
 
-Không tắt rollback toàn bộ test suite chỉ để một test quan sát commit.
+Do not disable rollback across the entire test suite just for one test to observe commits.
 
-## 33. `TestEntityManager` và `EntityManager` mới
+## 33. `TestEntityManager` vs. a Fresh `EntityManager`
 
-Spring Boot `TestEntityManager` hỗ trợ `persist`, `flush`, `clear`, `find`, `remove` tiện cho `@DataJpaTest`.
+Spring Boot's `TestEntityManager` provides convenient `persist`, `flush`, `clear`, `find`, and `remove` helpers for `@DataJpaTest`.
 
-Ví dụ:
+Example:
 
 ```java
 entityManager.persist(order);
@@ -1268,21 +1268,21 @@ PurchaseOrder loaded =
     entityManager.find(PurchaseOrder.class, order.getId());
 ```
 
-`clear()` làm detached các entities trong cùng Persistence Context, giúp lần find không chỉ trả cùng object đang managed.
+`clear()` detaches entities in the same Persistence Context, ensuring `find` does not simply return the already-managed object.
 
-Nhưng `clear()` **không commit transaction** và không tạo một physical connection mới. Nếu cần kiểm tra transaction visibility hoặc commit/rollback, phải mở context/transaction khác.
+However, `clear()` **does not commit the transaction** and does not open a new physical connection. To verify transaction visibility or commit/rollback, open another context/transaction.
 
-## 34. Kiểm thử database constraint thay vì chỉ mock repository
+## 34. Testing Database Constraints Instead of Only Mocking Repositories
 
-Một unit test:
+A unit test:
 
 ```java
 when(repository.save(any())).thenReturn(order);
 ```
 
-không thể xác nhận:
-- Composite primary key thật.
-- FK thật.
+cannot verify:
+- Real composite primary keys.
+- Real FKs.
 - Unique constraints.
 - Generated key timing.
 - SQL ordering.
@@ -1290,13 +1290,13 @@ không thể xác nhận:
 - Deferred constraints.
 - DB dialect behavior.
 
-Mock repository hữu ích cho service orchestration, nhưng mapping và relational invariants cần integration tests với DB.
+Mocking repositories is helpful for service orchestration, yet mapping and relational invariants need DB integration tests.
 
-Một test repository có giá trị phải chạy Hibernate thật, schema thật và transaction thật.
+A valuable repository test runs real Hibernate, real schema, and real transactions.
 
-## 35. Testcontainers với PostgreSQL
+## 35. Testcontainers with PostgreSQL
 
-Nếu production sử dụng PostgreSQL, một cấu hình Testcontainers:
+If production uses PostgreSQL, a Testcontainers configuration:
 
 ```java
 @Testcontainers
@@ -1319,49 +1319,49 @@ class CompositeIdentityIntegrationTest {
 }
 ```
 
-Đây là test skeleton; cần imports, dependencies JUnit 5/Testcontainers/Spring Boot, migration files và entity mappings của dự án.
+This is a test skeleton; you need imports, JUnit 5/Testcontainers/Spring Boot dependencies, migration files, and the project's entity mappings.
 
-Testcontainers giúp xác nhận:
-- Composite PK/FK trên đúng DBMS.
+Testcontainers helps verify:
+- Composite PK/FK on the exact DBMS.
 - Sequence/identity behavior.
-- Unique violations và SQLSTATE.
+- Unique violations and SQLSTATE.
 - `ON DELETE` semantics.
-- Transaction isolation và locking.
-- Migrations tương thích Hibernate `ddl-auto=validate`.
+- Transaction isolation and locking.
+- Migrations compatible with Hibernate `ddl-auto=validate`.
 
-Không dùng H2 để kết luận PostgreSQL composite index, sequence pooling, deferred constraints hay locking giống nhau.
+Do not use H2 to conclude PostgreSQL composite indexes, sequence pooling, deferred constraints, or locking behave identically.
 
-## 36. Migration là một phần của test định danh
+## 36. Migrations Are Part of Identity Testing
 
-Một entity mapping đúng nhưng migration tạo sai PK vẫn là lỗi production.
+A valid entity mapping paired with a migration creating the wrong PK is still a production bug.
 
-CI nên:
-1. Khởi động DB trống.
-2. Chạy Flyway/Liquibase migrations từ đầu.
-3. Bootstrap EntityManagerFactory với `ddl-auto=validate`.
-4. Persist/read entity với ID đơn.
-5. Persist/read entity với composite ID.
-6. Kiểm tra FK/unique constraints.
-7. Chạy tests cascade/orphanRemoval.
-8. Chạy tests rollback/concurrency.
-9. Có thể nâng từ schema version cũ để kiểm tra migration path.
+CI should:
+1. Start an empty DB.
+2. Run Flyway/Liquibase migrations from scratch.
+3. Bootstrap EntityManagerFactory with `ddl-auto=validate`.
+4. Persist/read entities with single IDs.
+5. Persist/read entities with composite IDs.
+6. Check FK/unique constraints.
+7. Run cascade/orphanRemoval tests.
+8. Run rollback/concurrency tests.
+9. Optionally upgrade from an older schema version to verify the migration path.
 
-Không để Hibernate `create`/`update` tự tạo schema trong test rồi kết luận migration production đúng; test phải dùng đúng migration scripts được deploy.
+Do not let Hibernate `create`/`update` generate the schema in tests and conclude production migrations are right; tests must run the exact migration scripts deployed.
 
-## 37. Property-based tests cho composite keys
+## 37. Property-Based Tests for Composite Keys
 
-Composite ID thường có nhiều trường hợp equality hơn một ví dụ cố định.
+Composite IDs often have more equality edge cases than one fixed example covers.
 
-Có thể sinh các cặp `(studentId, courseId)` ngẫu nhiên và xác nhận:
+You can generate random `(studentId, courseId)` pairs and confirm:
 
-- Hai key có cùng components thì equal.
-- Đổi một component thì không equal.
-- `equals()` có tính phản xạ, đối xứng, bắc cầu.
-- Nếu equal thì hashCode bằng nhau.
-- HashMap lookup bằng instance tương đương hoạt động.
-- Serialization/deserialization (nếu ứng dụng dùng) giữ equality.
+- Two keys with equal components are equal.
+- Changing one component makes them unequal.
+- `equals()` is reflexive, symmetric, and transitive.
+- Equal keys have equal hashCodes.
+- HashMap lookups with an equivalent instance succeed.
+- Serialization/deserialization (if used by the app) preserves equality.
 
-Ví dụ pseudo-code với property-based testing library:
+Pseudocode example with a property-based testing library:
 
 ```java
 @Property
@@ -1379,70 +1379,70 @@ void equalKeysHaveEqualHashCode(
 }
 ```
 
-Tên annotations và dependency tùy thư viện được chọn. Property-based test bổ sung cho integration test; nó không thay database constraint test.
+Annotation names and dependencies depend on the chosen library. Property-based tests complement integration tests; they do not replace database constraint tests.
 
-## 38. Kiểm thử thứ tự lifecycle và callbacks
+## 38. Testing Lifecycle Ordering and Callbacks
 
-Có thể dùng một test observer hoặc JPA lifecycle listener để ghi lại:
+A test observer or JPA lifecycle listener can record:
 - `@PrePersist`
 - `@PostPersist`
 - `@PreRemove`
 - `@PostRemove`
-- Flush/commit boundaries ở service/test harness.
+- Flush/commit boundaries in the service/test harness.
 
-Nhưng không nên đóng đinh thứ tự callback nội bộ của Hibernate ngoài contract Jakarta Persistence hoặc version-specific behavior mà ứng dụng thật sự phụ thuộc.
+However, avoid hard-coding internal Hibernate callback ordering beyond the Jakarta Persistence contract or version-specific behavior the application truly relies on.
 
-Các câu hỏi cần kiểm tra:
-- Cascade PERSIST có tạo child trước/sau parent SQL?
-- Generated ID đã có lúc callback nào?
-- `@PreRemove` có chạy cho child khi ORM cascade REMOVE?
-- DB `ON DELETE CASCADE` có gọi callback child không? Không, vì DB không gọi Java lifecycle.
-- Rollback có hoàn tác side effects ngoài DB của callback không? Không.
+Questions to verify:
+- Does cascade PERSIST emit child SQL before/after parent SQL?
+- At which callback is a generated ID present?
+- Does `@PreRemove` run for children during ORM cascade REMOVE?
+- Does DB `ON DELETE CASCADE` invoke child callbacks? No, because the DB does not call Java lifecycle hooks.
+- Does rollback undo external side effects of callbacks? No.
 
-Nếu listener ghi metrics/email, test rollback phải xác nhận side effects không bị nhầm với committed state.
+If a listener emits metrics/emails, rollback tests must confirm side effects are not mistaken for committed state.
 
-## 39. Composite foreign key và chống cross-tenant references
+## 39. Composite Foreign Keys and Preventing Cross-Tenant References
 
-Một integration test nên:
-1. Tạo Customer `(tenant=1, customerNo=7)`.
-2. Tạo Customer `(tenant=2, customerNo=7)`.
-3. Tạo Order tenant 1 tham chiếu đúng cặp `(1,7)`.
-4. Thử tạo Order tenant 1 tham chiếu `(2,7)`.
+An integration test should:
+1. Create Customer `(tenant=1, customerNo=7)`.
+2. Create Customer `(tenant=2, customerNo=7)`.
+3. Create a tenant 1 Order referencing `(1,7)`.
+4. Attempt creating a tenant 1 Order referencing `(2,7)`.
 5. Flush.
-6. Xác nhận DB từ chối FK hoặc service từ chối trước và DB vẫn bảo vệ raw SQL path.
+6. Confirm the DB rejects the FK, or the service rejects earlier while the DB still guards the raw SQL path.
 
-Nếu chỉ có FK `customer_no` mà không bao gồm `tenant_id`, DB có thể cho phép liên kết chéo tenant khi customer numbers trùng. Test fixture với IDs trùng giữa tenants là cách tốt để phát hiện thiếu thành phần composite FK.
+If only a `customer_no` FK exists without `tenant_id`, the DB can permit cross-tenant links when customer numbers collide. Test fixtures with colliding IDs across tenants are ideal for exposing missing composite FK components.
 
-## 40. Lifecycle phụ thuộc khi parent bị xóa
+## 40. Dependent Lifecycle When Parent Is Deleted
 
-Cần xác định một trong các semantics:
-- Child bị xóa cùng parent.
-- Child bị soft-delete cùng parent.
-- Child được giữ nhưng không còn truy cập qua parent.
-- Parent không thể xóa khi còn child.
-- Child được chuyển sang owner khác trước khi parent bị xóa.
+Choose one explicit policy:
+- Child is deleted alongside parent.
+- Child is soft-deleted alongside parent.
+- Child is kept but no longer accessed through parent.
+- Parent cannot be deleted while children exist.
+- Child is transferred to another owner before parent deletion.
 
-Test phải chứng minh chính sách đã chọn. Ví dụ với `orphanRemoval=true`, remove parent và kiểm tra child rows sau commit. Với DB `ON DELETE RESTRICT`, thử xóa parent bằng native SQL khi child tồn tại và xác nhận DB chặn.
+Tests must prove the chosen policy. For instance, with `orphanRemoval=true`, remove the parent and verify child rows after commit. With DB `ON DELETE RESTRICT`, attempt deleting the parent via native SQL while children exist and confirm the DB blocks it.
 
-Không giả định `CascadeType.REMOVE` và `ON DELETE CASCADE` có cùng behavior cho Envers, callbacks hoặc native SQL.
+Do not assume `CascadeType.REMOVE` and `ON DELETE CASCADE` behave identically for Envers, callbacks, or native SQL.
 
-## 41. Test reparenting và giới hạn identity
+## 41. Testing Reparenting and Identity Limits
 
-Nếu child có surrogate ID và domain cho phép chuyển parent:
+If a child has a surrogate ID and the domain allows changing parents:
 - Load child.
-- Thay owning-side reference.
+- Change owning-side reference.
 - Flush/commit.
-- Kiểm tra FK mới.
-- Kiểm tra collection cũ và mới sau reload.
-- Kiểm tra optimistic locking.
+- Check new FK.
+- Check old and new collections after reload.
+- Check optimistic locking.
 
-Nếu child dùng derived ID `@MapsId`, parent ID là một phần PK. Reparenting đồng nghĩa đổi identity, thường nên được mô hình hóa thành delete/create hoặc bị cấm.
+If a child uses a derived `@MapsId`, the parent ID is part of the PK. Reparenting means changing identity, which should usually be modeled as delete/create or prohibited.
 
-Test cần assert business rule, không chỉ assert SQL UPDATE chạy.
+Tests must assert the business rule, not just that SQL UPDATE executed.
 
-## 42. Kiểm thử thứ tự thao tác trong aggregate
+## 42. Testing Aggregate Operation Ordering
 
-Domain methods nên giữ hai phía của association nhất quán:
+Domain methods should keep both sides of an association consistent:
 
 ```java
 public void addLine(OrderLine line) {
@@ -1467,18 +1467,18 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Unit tests không cần DB để kiểm tra:
-- Add cùng child hai lần có duplicate không?
-- Remove child không thuộc aggregate có làm gì không?
-- Reparent có được cho phép không?
-- Child đã bị remove có thể add lại không?
-- Line number có unique trong parent không?
+Unit tests need no DB to check:
+- Does adding the same child twice create duplicates?
+- Does removing a child outside the aggregate do nothing?
+- Is reparenting allowed?
+- Can a removed child be re-added?
+- Is line number unique within the parent?
 
-Integration tests sau đó xác nhận mapping persist đúng những invariant đã kiểm tra trong domain.
+Integration tests then verify mappings persist the exact invariants verified in the domain.
 
-## 43. Kiểm thử duplicate line number dưới concurrency
+## 43. Testing Duplicate Line Numbers Under Concurrency
 
-Một check Java:
+A Java check:
 
 ```java
 if (lines.stream().anyMatch(
@@ -1488,59 +1488,59 @@ if (lines.stream().anyMatch(
 }
 ```
 
-không đủ khi hai transactions đồng thời thêm cùng `lineNumber`.
+is insufficient when two transactions concurrently add the same `lineNumber`.
 
-Database cần:
+The database needs:
 
 ```sql
 PRIMARY KEY (order_id, line_number)
 ```
 
-hoặc:
+or:
 
 ```sql
 UNIQUE (order_id, line_number)
 ```
 
 Concurrency test:
-1. T1 và T2 cùng đọc parent state.
-2. Cả hai cùng thêm line number 3.
-3. Cả hai flush/commit.
-4. Một transaction thành công, transaction còn lại gặp constraint/optimistic conflict.
-5. DB chỉ có một line number 3.
+1. T1 and T2 read parent state together.
+2. Both add line number 3.
+3. Both flush/commit.
+4. One transaction succeeds; the other hits a constraint/optimistic conflict.
+5. The DB contains only one line number 3.
 
-Dùng hai EntityManagers và synchronization barrier để tạo race có chủ đích. Không dùng một transaction test duy nhất rồi kết luận concurrency được bảo vệ.
+Use two EntityManagers and a synchronization barrier to force the race deliberately. Never run a single-transaction test and conclude concurrency is protected.
 
-## 44. Test delete/restore và lifecycle state
+## 44. Testing Delete/Restore and Lifecycle State
 
-Nếu child/parent có soft-delete hoặc status:
-- Xóa mềm parent có làm child ẩn theo policy không?
-- Restore parent có phục hồi child bị xóa độc lập không?
-- Unique keys có conflict khi restore không?
-- Child FK có giữ nguyên?
-- Envers có audit state theo Hibernate lifecycle không?
-- Native bulk updates có bypass callbacks không?
+If child/parent have soft delete or statuses:
+- Does soft-deleting the parent hide children per policy?
+- Does restoring the parent restore independently deleted children?
+- Do unique keys conflict on restore?
+- Are child FKs preserved?
+- Does Envers audit state per Hibernate lifecycle?
+- Do native bulk updates bypass callbacks?
 
-Đây là test matrix khác với physical delete. Đừng kết luận `orphanRemoval` sẽ đặt soft-delete marker trừ khi child mapping hỗ trợ và integration test xác nhận.
+This is a different test matrix from physical delete. Do not assume `orphanRemoval` sets a soft-delete marker unless child mappings support it and integration tests verify it.
 
-## 45. Kiểm thử query theo composite ID và association
+## 45. Testing Queries by Composite ID and Association
 
-Các query cần test:
+Queries to test:
 - `findById(embeddedId)`.
-- Derived query theo một thành phần.
-- Join qua composite FK.
-- Pagination/count khi composite key.
+- Derived query on one component.
+- Join via composite FK.
+- Pagination/count with composite keys.
 - Tenant scope.
 - Delete/exists.
-- Query native SQL với đầy đủ columns.
+- Native SQL queries with all columns.
 
-Ví dụ:
+Example:
 
 ```java
 List<Enrollment> findByIdStudentId(Long studentId);
 ```
 
-Spring Data property path cho embedded ID có thể phụ thuộc naming/entity model; khai báo query rõ khi cần:
+Spring Data property paths for embedded IDs can depend on naming/entity model; write an explicit query when needed:
 
 ```java
 @Query("""
@@ -1551,214 +1551,214 @@ Spring Data property path cho embedded ID có thể phụ thuộc naming/entity 
 List<Enrollment> findForStudent(Long studentId);
 ```
 
-Test cả query JPQL và raw SQL nếu ứng dụng dùng cả hai.
+Test both JPQL and raw SQL queries if the application uses both.
 
-## 46. Những lỗi thường gặp và cách xử lý
+## 46. Common Pitfalls and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| ID null sau persist | Generator/flush timing hoặc mapping sai | Kiểm tra ID strategy, flush và SQL |
-| ID đã có nhưng row không tồn tại | Transaction rollback | Verify bằng EntityManager mới sau commit |
-| Sequence có gaps | Allocation, rollback hoặc concurrency | Không yêu cầu ID liên tục |
-| Hai key khác course bị coi equal | `equals()` bỏ sót component | Dùng toàn bộ PK fields |
-| HashSet không tìm thấy child sau persist | Hash code đổi khi derived ID hoàn thiện | Tránh mutable key trong hash collection |
-| `@IdClass` bootstrap lỗi | Tên/kiểu key class không khớp | Đối chiếu entity attributes và ID class |
-| Duplicate composite row được ghi | DB PK/unique migration thiếu | Tạo constraint thật và test |
-| FK composite liên kết sai tenant | Thiếu tenant column trong FK | Dùng composite FK đầy đủ |
-| Child transient gây flush error | Thiếu cascade PERSIST hoặc persist child | Thiết kế cascade rõ |
-| Parent collection có child nhưng FK null | Chỉ sửa inverse side | Cập nhật owning side |
-| Remove child không xóa row | `orphanRemoval`/owning side không đúng | Kiểm tra mapping và flush |
-| Xóa parent không xóa child | Thiếu ORM cascade hoặc DB cascade | Chọn một lifecycle policy rõ |
-| DB cascade xóa child nhưng callback không chạy | DB tự thực hiện cascade | Không dựa callback ORM cho raw DB action |
-| `@MapsId` key không được điền | Sai attribute name hoặc join mapping | Kiểm tra `@MapsId` trỏ đúng ID attribute |
-| Reparent gây lỗi PK | Parent ID là một phần derived identity | Không đổi primary key; delete/create hoặc surrogate ID |
-| Duplicate line number khi concurrent | Chỉ check ở Java | Composite PK/UNIQUE ở DB |
-| Test pass nhưng production fail | H2 khác DBMS | Testcontainers đúng DB |
-| Flush pass, commit fail | Deferred constraints/transaction error | Test commit boundary |
-| Test không thấy dữ liệu sau method | Test transaction rollback mặc định | Commit thật và verify context mới |
-| Optimistic lock không bắt conflict | Thiếu `@Version` hoặc native SQL bỏ version predicate | Thêm version semantics và concurrency test |
-| Test callback thứ tự flaky | Dựa vào internal ordering không portable | Assert contract cần thiết, pin version |
-| `clear()` không chứng minh commit | Vẫn cùng transaction | Dùng transaction mới/commit thật |
-| Child còn stale trong L1 | Persistence Context đã cache entity | Clear/close và reload |
-| Parent version không đổi khi child đổi | Collection semantics/mapping | Xác định aggregate version contract |
-| Repeated test bị duplicate key | Fixture data không cô lập | Transaction cleanup/schema reset/unique test IDs |
+| ID null after persist | Generator/flush timing or bad mapping | Check ID strategy, flush, and SQL |
+| ID exists yet row missing | Transaction rolled back | Verify in a new EntityManager after commit |
+| Sequence has gaps | Allocation, rollback, or concurrency | Do not require consecutive IDs |
+| Keys for different courses equal | `equals()` omitted a component | Include all PK fields |
+| HashSet misses child after persist | Hash code changed when derived ID completed | Avoid mutable keys in hash collections |
+| `@IdClass` bootstrap error | Key class name/type mismatch | Match entity attributes and ID class |
+| Duplicate composite row written | Missing DB PK/unique migration | Add real constraint and test |
+| Composite FK links wrong tenant | Missing tenant column in FK | Use complete composite FK |
+| Transient child causes flush error | Missing cascade PERSIST or unpersisted child | Design cascades explicitly |
+| Parent collection has child yet FK null | Only inverse side updated | Update owning side |
+| Removing child does not delete row | Wrong `orphanRemoval`/owning side | Check mapping and flush |
+| Deleting parent leaves children | Missing ORM cascade or DB cascade | Choose one explicit lifecycle policy |
+| DB cascade deletes child yet callback skipped | DB handles cascade directly | Do not rely on ORM callbacks for raw DB actions |
+| `@MapsId` key not populated | Wrong attribute name or join mapping | Verify `@MapsId` points to exact ID attribute |
+| Reparenting causes PK error | Parent ID is part of derived identity | Do not mutate PK; delete/create or use surrogate ID |
+| Duplicate line number under concurrency | Java-only check | Composite PK/UNIQUE in DB |
+| Test passes yet production fails | H2 differs from DBMS | Testcontainers matching DB |
+| Flush passes, commit fails | Deferred constraints/transaction error | Test commit boundary |
+| Data missing after test method | Default test transaction rollback | Really commit and verify in new context |
+| Optimistic lock misses conflict | Missing `@Version` or native SQL omits version predicate | Add version semantics and concurrency test |
+| Callback order test flaky | Relies on non-portable internal ordering | Assert required contract, pin versions |
+| `clear()` does not prove commit | Still same transaction | Use new transaction/real commit |
+| Child stale in L1 | Persistence Context cached entity | Clear/close and reload |
+| Parent version unchanged when child changes | Collection semantics/mapping | Define aggregate version contract |
+| Repeated test hits duplicate key | Unisolated fixture data | Transaction cleanup/schema reset/unique test IDs |
 
-## 47. Quy trình thiết kế test cho ID và dependent relationships
+## 47. Design Workflow for Testing IDs and Dependent Relationships
 
-**Bước 1 — Xác định identity.** ID generated, assigned, composite hay derived từ parent?
+**Step 1 — Identify identity.** Is the ID generated, assigned, composite, or derived from parent?
 
-**Bước 2 — Kiểm tra key class.** Constructor, component nullability, equals/hashCode, immutability.
+**Step 2 — Check key class.** Constructor, component nullability, `equals`/`hashCode`, immutability.
 
-**Bước 3 — Kiểm tra mapping.** `@EmbeddedId`/`@IdClass`, `@MapsId`, `@JoinColumns`, owning side.
+**Step 3 — Check mapping.** `@EmbeddedId`/`@IdClass`, `@MapsId`, `@JoinColumns`, owning side.
 
-**Bước 4 — Kiểm tra schema.** PK, unique, FK, NOT NULL, composite indexes và migration.
+**Step 4 — Check schema.** PK, unique, FK, NOT NULL, composite indexes, and migrations.
 
-**Bước 5 — Test persistence cơ bản.** Persist, flush, commit, reload trong context mới.
+**Step 5 — Test basic persistence.** Persist, flush, commit, reload in a new context.
 
-**Bước 6 — Test duplicate và invalid references.** Dựa vào database constraints, không chỉ service pre-check.
+**Step 6 — Test duplicates and invalid references.** Rely on database constraints, not just service pre-checks.
 
-**Bước 7 — Test cascade.** PERSIST, MERGE, REMOVE theo đúng ownership.
+**Step 7 — Test cascades.** PERSIST, MERGE, REMOVE matching ownership.
 
-**Bước 8 — Test orphanRemoval.** Xóa child, reload, kiểm tra child state và parent collection.
+**Step 8 — Test orphanRemoval.** Remove child, reload, check child state and parent collection.
 
-**Bước 9 — Test derived identity.** Parent generated ID được áp vào child key và FK.
+**Step 9 — Test derived identity.** Parent generated ID populates child key and FK.
 
-**Bước 10 — Test transaction failure.** Flush rồi rollback; xác nhận không có parent/child committed.
+**Step 10 — Test transaction failures.** Flush then roll back; confirm no parent/child committed.
 
-**Bước 11 — Test concurrency.** Hai EntityManagers, unique collision và optimistic locking.
+**Step 11 — Test concurrency.** Two EntityManagers, unique collisions, and optimistic locking.
 
-**Bước 12 — Test tenant isolation.** Cùng business key ở hai tenants nhưng composite FK không cho liên kết chéo.
+**Step 12 — Test tenant isolation.** Same business key in two tenants with composite FK blocking cross-links.
 
-**Bước 13 — Test DBMS thật.** Testcontainers với migrations production.
+**Step 13 — Test real DBMS.** Testcontainers with production migrations.
 
-**Bước 14 — Test đường ngoài ORM.** Native SQL, DB cascade và batch operations nếu ứng dụng hỗ trợ.
+**Step 14 — Test non-ORM paths.** Native SQL, DB cascades, and batch operations if supported.
 
-## 48. Bài tập tình huống
+## 48. Scenario Exercises
 
-### Bài 1 — Generated ID
+### Exercise 1 — Generated ID
 
-Sau `em.persist(customer)`, ID đã khác null. Có thể kết luận row đã commit không?
+After `em.persist(customer)`, the ID is non-null. Can you conclude the row committed?
 
-**Đáp án:** Không. ID có thể được cấp trước hoặc trong INSERT; transaction vẫn có thể rollback.
+**Answer:** No. The ID may be assigned before or during INSERT; the transaction can still roll back.
 
-### Bài 2 — Sequence gap
+### Exercise 2 — Sequence Gaps
 
-Test kỳ vọng IDs `1, 2, 3`, nhưng sau rollback ID tiếp theo là `52`. Có phải lỗi không?
+A test expects IDs `1, 2, 3`, yet after a rollback the next ID is `52`. Is this a bug?
 
-**Đáp án:** Không nhất thiết. Sequence allocation/rollback có thể tạo gaps. Chỉ yêu cầu uniqueness và generator correctness.
+**Answer:** Not necessarily. Sequence allocation/rollbacks can create gaps. Only require uniqueness and generator correctness.
 
-### Bài 3 — Composite equality
+### Exercise 3 — Composite Equality
 
-Hai Enrollment có cùng `studentId` nhưng khác `courseId`. `equals()` trả true. Lỗi nằm ở đâu?
+Two Enrollments share `studentId` yet have different `courseId`. `equals()` returns true. Where is the bug?
 
-**Đáp án:** Key class bỏ sót một thành phần primary key trong equals/hashCode.
+**Answer:** The key class omitted a primary key component in `equals`/`hashCode`.
 
-### Bài 4 — EmbeddedId
+### Exercise 4 — EmbeddedId
 
-Entity dùng `@EmbeddedId`, nhưng key class không có equals/hashCode. Rủi ro?
+An entity uses `@EmbeddedId`, yet the key class lacks `equals`/`hashCode`. Risk?
 
-**Đáp án:** Entity identity trong Java collections/repository/cache có thể sai; mapping composite ID không có value semantics đúng.
+**Answer:** Entity identity in Java collections/repositories/caches can break; the composite ID mapping lacks valid value semantics.
 
-### Bài 5 — IdClass
+### Exercise 5 — IdClass
 
-Entity có `studentId` và `courseId`, nhưng `EnrollmentKey` dùng tên `student` và `course`. Có vấn đề gì?
+An entity has `studentId` and `courseId`, yet `EnrollmentKey` uses `student` and `course`. What is the issue?
 
-**Đáp án:** Tên/kiểu các ID attributes không tương ứng entity mapping; bootstrap/persistence có thể lỗi.
+**Answer:** ID attribute names/types do not match entity mapping; bootstrap/persistence may fail.
 
-### Bài 6 — Derived identity
+### Exercise 6 — Derived Identity
 
-OrderLine ID là `(orderId, lineNumber)`. Parent ID được sinh lúc persist. Annotation nào biểu diễn association cung cấp phần ID?
+OrderLine ID is `(orderId, lineNumber)`. Parent ID is generated on persist. Which annotation indicates the association provides part of the ID?
 
-**Đáp án:** `@MapsId("orderId")` trên association tới parent.
+**Answer:** `@MapsId("orderId")` on the association to the parent.
 
-### Bài 7 — Parent ID trong HashSet
+### Exercise 7 — Parent ID in HashSet
 
-OrderLine được đưa vào HashSet trước khi `orderId` được gán; hashCode dựa vào cả hai ID fields. Sau persist, lookup thất bại. Vì sao?
+An OrderLine is put into a HashSet before `orderId` is assigned; `hashCode` uses both ID fields. After persist, lookup fails. Why?
 
-**Đáp án:** Hash code thay đổi khi derived ID hoàn thiện, phần tử nằm ở bucket cũ.
+**Answer:** The hash code changed when the derived ID completed, leaving the element in the old bucket.
 
-### Bài 8 — Owning side
+### Exercise 8 — Owning Side
 
-`order.getLines().add(line)` nhưng không set `line.order`. Vì sao FK có thể không được ghi?
+`order.getLines().add(line)` without setting `line.order`. Why might the FK not be written?
 
-**Đáp án:** Child `ManyToOne` là owning side; inverse collection không điều khiển FK.
+**Answer:** The child's `ManyToOne` is the owning side; the inverse collection does not control the FK.
 
-### Bài 9 — Cascade PERSIST
+### Exercise 9 — Cascade PERSIST
 
-Persist parent với transient child, không có cascade PERSIST và không persist child riêng. Điều gì có thể xảy ra khi flush?
+Persisting a parent with a transient child, without cascade PERSIST and without persisting the child separately. What happens on flush?
 
-**Đáp án:** Hibernate có thể báo transient object/unsaved association; phải khai báo cascade hoặc persist child.
+**Answer:** Hibernate may report a transient object/unsaved association error; configure cascade or persist the child.
 
-### Bài 10 — Orphan removal
+### Exercise 10 — Orphan Removal
 
-Remove child khỏi collection có `orphanRemoval=true`, commit. Cần kiểm tra điều gì?
+Removing a child from a collection with `orphanRemoval=true` and committing. What must be verified?
 
-**Đáp án:** Child row bị remove theo mapping, các child còn lại vẫn thuộc parent và collection reload chính xác.
+**Answer:** The child row is removed per mapping, remaining children still belong to the parent, and the collection reloads accurately.
 
-### Bài 11 — Shared reference
+### Exercise 11 — Shared References
 
-Order có `ManyToOne Product`; parent remove cascade REMOVE tới Product. Rủi ro?
+Order has `ManyToOne Product`; deleting parent cascades REMOVE to Product. Risk?
 
-**Đáp án:** Có thể xóa Product được nhiều orders dùng chung. Không cascade REMOVE tới shared reference tùy tiện.
+**Answer:** It can delete a Product shared by many orders. Never cascade REMOVE onto shared references casually.
 
-### Bài 12 — DB cascade
+### Exercise 12 — DB Cascade
 
-DB `ON DELETE CASCADE` xóa children khi native SQL xóa parent. `@PreRemove` của từng child có chạy không?
+DB `ON DELETE CASCADE` deletes children when native SQL deletes the parent. Does `@PreRemove` run for each child?
 
-**Đáp án:** Không. Database cascade không gọi Java lifecycle callbacks của Hibernate.
+**Answer:** No. Database cascades do not invoke Hibernate's Java lifecycle callbacks.
 
-### Bài 13 — Composite tenant FK
+### Exercise 13 — Composite Tenant FK
 
-Hai tenants đều có `customerNo=7`. FK chỉ tham chiếu `customer_no`. Có bảo vệ tenant boundary không?
+Two tenants both have `customerNo=7`. The FK only references `customer_no`. Does it protect the tenant boundary?
 
-**Đáp án:** Không. FK phải bao gồm tenant_id và customer_no.
+**Answer:** No. The FK must include both `tenant_id` and `customer_no`.
 
-### Bài 14 — Duplicate line number
+### Exercise 14 — Duplicate Line Numbers
 
-Hai transactions cùng thêm line 3. Service check trước đều pass. Bảo vệ cuối là gì?
+Two transactions both add line 3. Both pass the service pre-check. What is the final guard?
 
-**Đáp án:** Composite PK hoặc UNIQUE `(order_id, line_number)` trong database; một transaction sẽ bị từ chối.
+**Answer:** Composite PK or UNIQUE `(order_id, line_number)` in the database; one transaction will be rejected.
 
-### Bài 15 — Reparent derived ID
+### Exercise 15 — Reparenting Derived ID
 
-OrderLine ID chứa orderId. Có thể chuyển line sang Order khác bằng setter không?
+OrderLine ID includes `orderId`. Can a line be moved to another Order via a setter?
 
-**Đáp án:** Không nên thay primary key của entity persistent. Dùng delete/create hoặc thiết kế surrogate ID nếu reparenting là use case.
+**Answer:** Do not change a persistent entity's primary key. Use delete/create or design a surrogate ID if reparenting is a use case.
 
-### Bài 16 — Flush và rollback
+### Exercise 16 — Flush and Rollback
 
-Parent/child đã flush, sau đó transaction rollback. Context mới có tìm thấy rows không?
+Parent/child flushed, then the transaction rolls back. Will a new context find the rows?
 
-**Đáp án:** Không nếu rollback thành công; SQL đã chạy nhưng không được commit.
+**Answer:** No if rollback succeeded; SQL executed yet did not commit.
 
-### Bài 17 — Spring test rollback
+### Exercise 17 — Spring Test Rollback
 
-`@DataJpaTest` persistAndFlush pass, nhưng sau test DB không có row. Có lỗi Hibernate không?
+`@DataJpaTest` `persistAndFlush` passes, yet after the test the DB has no row. Is Hibernate broken?
 
-**Đáp án:** Không nhất thiết. Test transaction thường rollback sau test.
+**Answer:** Not necessarily. Test transactions usually roll back after each test.
 
-### Bài 18 — Optimistic lock
+### Exercise 18 — Optimistic Lock
 
-Hai EntityManagers đọc cùng version; một update commit, update thứ hai thất bại. Annotation nào hỗ trợ?
+Two EntityManagers read the same version; one update commits, the second fails. Which annotation enables this?
 
-**Đáp án:** `@Version`, kết hợp update predicate theo version.
+**Answer:** `@Version`, combined with a version-checked update predicate.
 
-### Bài 19 — Parent version
+### Exercise 19 — Parent Version
 
-Child collection đổi nhưng parent version không tăng như mong đợi. Có nên giả định Hibernate luôn bump parent version?
+A child collection changes yet parent version does not increment as expected. Should you assume Hibernate always bumps the parent version?
 
-**Đáp án:** Không. Xác định aggregate version contract và test theo mapping/version; có thể cần cập nhật parent state rõ ràng.
+**Answer:** No. Define the aggregate version contract and test per mapping/version; updating parent state explicitly may be required.
 
-### Bài 20 — H2 vs PostgreSQL
+### Exercise 20 — H2 vs. PostgreSQL
 
-Test composite FK và sequence pass trên H2 nhưng fail PostgreSQL. Hướng xử lý?
+Composite FK and sequence tests pass on H2 yet fail on PostgreSQL. Action?
 
-**Đáp án:** Chạy integration test trên PostgreSQL Testcontainers với migrations production và mapping thật.
+**Answer:** Run integration tests on PostgreSQL Testcontainers with production migrations and real mappings.
 
-## 49. Tài liệu tham khảo chính thức
+## 49. Official References
 
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): primary keys, composite key classes, `@EmbeddedId`, `@IdClass`, derived identities, `@MapsId`, relationship ownership, cascades và orphan removal.
-- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers): generated identifiers, sequence, identity và custom generators.
-- [Hibernate ORM User Guide — Composite identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers-composite): composite key mappings và provider-specific considerations.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): primary keys, composite key classes, `@EmbeddedId`, `@IdClass`, derived identities, `@MapsId`, relationship ownership, cascades, and orphan removal.
+- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers): generated identifiers, sequences, identity, and custom generators.
+- [Hibernate ORM User Guide — Composite identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers-composite): composite key mappings and provider-specific considerations.
 - [Hibernate ORM User Guide — Associations](https://docs.hibernate.org/orm/7.2/userguide/html_single/#associations): owning/inverse sides, one-to-many, many-to-one, one-to-one, many-to-many.
-- [Hibernate ORM User Guide — Cascading](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc-cascade): cascade operations, orphan removal và lifecycle.
-- [Hibernate ORM User Guide — Transactions and concurrency](https://docs.hibernate.org/orm/7.2/userguide/html_single/#transactions): transaction boundaries, optimistic locking và versioning.
+- [Hibernate ORM User Guide — Cascading](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc-cascade): cascade operations, orphan removal, and lifecycle.
+- [Hibernate ORM User Guide — Transactions and concurrency](https://docs.hibernate.org/orm/7.2/userguide/html_single/#transactions): transaction boundaries, optimistic locking, and versioning.
 - [Hibernate ORM Javadocs — `MapsId`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/mapsid): mapping derived identity.
 - [Jakarta Persistence Javadocs — `EmbeddedId`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/embeddedid): embedded primary key.
 - [Jakarta Persistence Javadocs — `IdClass`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/idclass): composite ID class.
 - [Jakarta Persistence Javadocs — `Version`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/version): optimistic locking version attribute.
-- [Spring Data JPA Reference — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist`, `merge` và entity new-state detection.
-- [Spring Framework Testing — TestContext transaction management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): transactional tests, rollback và commit controls.
+- [Spring Data JPA Reference — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist`, `merge`, and new-state entity detection.
+- [Spring Framework Testing — TestContext transaction management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): transactional tests, rollback, and commit controls.
 - [Testcontainers Java — PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL integration tests.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary key, unique, foreign key, composite constraints và referential integrity.
-- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshot visibility và concurrent transactions.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary key, unique, foreign key, composite constraints, and referential integrity.
+- [PostgreSQL Documentation — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshot visibility and concurrent transactions.
 
-**Ghi chú phiên bản:** Các ví dụ dùng Jakarta Persistence và Hibernate hiện đại. Generated ID timing, composite mapping details, SQL ordering, cascade implementation và TestEntityManager/Spring transaction behavior phụ thuộc Hibernate, Spring Data, JDBC driver và DBMS version. Composite key classes phải tuân thủ contract của Jakarta Persistence đang dùng; các derived-identity mappings cần test bằng schema thật. SQL DDL/constraint behavior trong ví dụ cần được điều chỉnh cho DBMS khác PostgreSQL.
+**Version note:** Examples use modern Jakarta Persistence and Hibernate. Generated ID timing, composite mapping details, SQL ordering, cascade implementation, and TestEntityManager/Spring transaction behavior depend on Hibernate, Spring Data, JDBC driver, and DBMS versions. Composite key classes must satisfy the Jakarta Persistence contract in use; derived-identity mappings must be tested against real schemas. SQL DDL/constraint behavior in examples must be adapted for DBMSs other than PostgreSQL.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử định danh và quan hệ phụ thuộc cần đi xa hơn việc xác nhận một object đã nhận ID. Với generated IDs, hãy phân biệt thời điểm cấp ID, flush và commit. Với composite IDs, xác nhận tất cả key components, equality, database primary key và foreign keys. Với derived identity, kiểm tra `@MapsId` thực sự lấy đúng ID từ parent và không cho phép thay đổi primary key trong vòng đời entity.
+Testing identifiers and dependent relationships must go beyond checking that an object received an ID. For generated IDs, distinguish allocation timing, flush, and commit. For composite IDs, verify all key components, equality, database primary keys, and foreign keys. For derived identities, check that `@MapsId` actually pulls the right ID from the parent and disallow mutating primary keys during the entity lifecycle.
 
-Với quan hệ parent-child, test phải phản ánh đúng owning side, cascade, `orphanRemoval`, shared references và database constraints. Hãy kiểm tra cả hai chiều object graph sau reload, cả committed state sau transaction mới, lẫn rollback sau khi SQL đã flush. Khi có concurrency, dùng nhiều EntityManagers/transactions và dựa vào `@Version`, UNIQUE/FK constraints để chứng minh database ngăn lost updates và liên kết sai.
+For parent-child relationships, tests must faithfully reflect owning sides, cascades, `orphanRemoval`, shared references, and database constraints. Verify both sides of the object graph after reload, committed state in a fresh transaction, and rollbacks after SQL has flushed. Under concurrency, use multiple EntityManagers/transactions and rely on `@Version` and UNIQUE/FK constraints to prove the database prevents lost updates and invalid links.
 
-Cuối cùng, chạy integration tests trên DBMS tương đương production với migrations thật. Một mapping có thể trông đúng trong Java và pass khi dùng H2, nhưng vẫn sai ở composite FK, sequence, constraint hoặc transaction behavior trên database triển khai thực tế.
+Finally, run integration tests against a production-equivalent DBMS with real migrations. A mapping can look right in Java and pass on H2 while still failing on composite FKs, sequences, constraints, or transaction behavior in the deployed database.

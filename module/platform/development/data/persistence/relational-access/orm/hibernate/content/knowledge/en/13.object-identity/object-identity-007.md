@@ -1,26 +1,26 @@
-# So sánh các đối tượng thuộc nhiều Session khác nhau
+# Comparing Objects Across Different Sessions
 
-Trong Hibernate ORM, hai biến Java có thể trỏ tới **hai object khác nhau** nhưng lại đại diện cho **cùng một hàng trong database**. Tình huống này xuất hiện thường xuyên khi mỗi request, transaction hoặc tác vụ nền sử dụng một `Session` riêng. Nếu dùng `==` hoặc triển khai `equals()/hashCode()` thiếu nhất quán, ứng dụng có thể gặp các lỗi khó nhận thấy: trùng phần tử trong `Set`, không tìm thấy object đã thêm vào collection, cập nhật nhầm một detached entity, hoặc hiểu sai một xung đột ghi đồng thời.
+In Hibernate ORM, two Java variables can point to **two different objects** yet represent **the same row in the database**. This situation occurs regularly when each request, transaction, or background task uses its own `Session`. Using `==` or implementing `equals()/hashCode()` inconsistently can cause subtle bugs in the application: duplicate elements in a `Set`, failing to find an object already added to a collection, updating the wrong detached entity, or misinterpreting a concurrent write conflict.
 
-Muốn so sánh entity đúng, cần tách **ba loại danh tính**:
+To compare entities properly, separate **three kinds of identity**:
 
-1. **Java reference identity:** hai biến có cùng trỏ đến đúng một object trong bộ nhớ hay không — dùng `==`.
-2. **Hibernate persistence-context identity:** trong **một** `Session`, Hibernate bảo đảm quản lý nhất quán một entity instance theo khóa định danh của nó.
-3. **Persistent/database identity:** hai entity có đại diện cho cùng bản ghi logic hay không — thường xét **loại entity và giá trị `@Id`**, đồng thời cần biết phạm vi database/tenant nếu ứng dụng có nhiều nguồn dữ liệu.
+1. **Java reference identity:** whether two variables point to the exact same object in memory — checked with `==`.
+2. **Hibernate persistence-context identity:** within **one** `Session`, Hibernate guarantees consistent management of a single entity instance per identifier key.
+3. **Persistent/database identity:** whether two entities represent the same logical record — typically considering **entity type and `@Id` value**, while also needing to know the database/tenant scope if the application has multiple data sources.
 
-`equals()` là một hợp đồng **do lập trình viên định nghĩa** ở Java. Hibernate không tự thay thế phương thức này bằng phép so sánh primary key trên mọi entity.
+`equals()` is a **developer-defined** contract in Java. Hibernate does not automatically replace this method with primary-key comparison on every entity.
 
-Bài học giải thích sự khác nhau bằng ví dụ Java/Hibernate, trình bày các lựa chọn thiết kế equality, lưu ý về proxy/lazy loading, vòng đời đối tượng, cache và giao dịch, đồng thời đưa ra cách kiểm thử những tình huống liên quan nhiều Session.
+This lesson explains the differences using Java/Hibernate examples, presents equality design options, notes proxy/lazy loading caveats, object lifecycle, caching, and transactions, and provides ways to test scenarios involving multiple Sessions.
 
-## 1. Một hàng database, nhiều object Java
+## 1. One Database Row, Multiple Java Objects
 
-Giả sử bảng `customers` có dữ liệu:
+Suppose the `customers` table contains:
 
 | id | customer_code | name | version |
 |---:|---|---|---:|
 | 42 | `CUS-0042` | Nguyễn An | 3 |
 
-Có hai request độc lập cùng đọc khách hàng có `id = 42`:
+Two independent requests both read the customer with `id = 42`:
 
 ```java
 Customer fromFirstSession;
@@ -36,14 +36,14 @@ try (Session session2 = sessionFactory.openSession()) {
 }
 ```
 
-Nếu hàng tồn tại và không có cơ chế đặc biệt làm thay đổi ví dụ, ta thường có:
+Assuming the row exists and no special mechanism alters the example, we typically get:
 
 ```java
 fromFirstSession == fromSecondSession
-// false: hai Java object khác nhau.
+// false: two different Java objects.
 ```
 
-Nhưng cả hai vẫn đại diện cho cùng một hàng `customers.id = 42`, trong cùng database và cùng tenant.
+Yet both still represent the same row `customers.id = 42`, in the same database and the same tenant.
 
 ```text
 Database
@@ -55,30 +55,30 @@ Customer object A   Customer object B
    @id=42              @id=42
    Java ref A           Java ref B
 
-A != B bằng ==
-Cùng persistent identity nếu cùng entity type, DB/tenant và ID
+A != B via ==
+Same persistent identity if same entity type, DB/tenant, and ID
 ```
 
-**Đây không phải lỗi của Hibernate.** Nó phản ánh chính xác việc persistence context của hai Session là độc lập.
+**This is not a Hibernate bug.** It accurately reflects that the persistence contexts of the two Sessions are independent.
 
-## 2. Vai trò của Session và first-level cache
+## 2. Role of the Session and the First-Level Cache
 
-Mỗi Hibernate `Session` thường gắn với một **persistence context** riêng. Persistence context quản lý các entity đang ở trạng thái `managed`. Hibernate duy trì identity map để các đường truy vấn khác nhau tới cùng entity identifier trong **cùng persistence context** quy về một managed instance.
+Each Hibernate `Session` is normally attached to its own **persistence context**. The persistence context manages entities in the `managed` state. Hibernate maintains an identity map so that different query paths to the same entity identifier within **the same persistence context** resolve to a single managed instance.
 
-Ví dụ:
+Example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Customer a = session.find(Customer.class, 42L);
     Customer b = session.find(Customer.class, 42L);
 
-    System.out.println(a == b); // true, nếu hàng tồn tại
+    System.out.println(a == b); // true, if the row exists
 }
 ```
 
-Không phải mỗi lần gọi `find` đều tạo một object mới. Sau khi entity được quản lý, Hibernate có thể trả lại cùng instance từ first-level cache.
+Not every `find` call creates a new object. Once an entity is managed, Hibernate can return the same instance from the first-level cache.
 
-Một HQL query cũng có thể trả chính managed instance:
+An HQL query can also return that same managed instance:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -92,15 +92,15 @@ try (Session session = sessionFactory.openSession()) {
         .setParameter("code", "CUS-0042")
         .getSingleResult();
 
-    System.out.println(byId == byCode); // true nếu cùng một hàng
+    System.out.println(byId == byCode); // true if the same row
 }
 ```
 
-Hibernate có thể thực thi SQL cho HQL, nhưng kết quả entity được giải quyết qua persistence context. Khi một instance có cùng entity key đã được quản lý, Hibernate không cần tạo một object managed thứ hai cho cùng entity identity.
+Hibernate may execute SQL for the HQL query, yet entity results are resolved through the persistence context. When an instance with the same entity key is already managed, Hibernate does not need to create a second managed object for the same entity identity.
 
-### Ranh giới của bảo đảm này
+### Boundary of This Guarantee
 
-Bảo đảm “một entity identity tương ứng một managed instance” áp dụng **trong một persistence context**, không xuyên mọi Session.
+The guarantee of "one entity identity corresponds to one managed instance" applies **within one persistence context**, not across all Sessions.
 
 ```mermaid
 flowchart TB
@@ -115,50 +115,50 @@ flowchart TB
     S2 --> Y
 ```
 
-Không có một “first-level cache toàn cục” buộc Session A và Session B phải trả cùng một Java reference. `SessionFactory` là hạ tầng dùng chung, nhưng **không phải một persistence context dùng chung cho các giao dịch**.
+There is no "global first-level cache" forcing Session A and Session B to return the same Java reference. `SessionFactory` is shared infrastructure, **not a shared persistence context across transactions**.
 
-### Session và transaction không đồng nghĩa
+### Session and Transaction Are Not Synonymous
 
-`Session` là ngữ cảnh quản lý entity; transaction là ranh giới commit/rollback của các thao tác dữ liệu. Nhiều ứng dụng sử dụng một Session gắn với một transaction, nhưng hai khái niệm không hoàn toàn trùng nhau. Với Spring `@Transactional`, persistence context thường được framework quản lý theo phạm vi giao dịch và cấu hình. Vì vậy, câu nói “cùng request sẽ nhận cùng object” chỉ đáng tin khi biết **có thật sự cùng persistence context** hay không.
+A `Session` is an entity management context; a transaction is the commit/rollback boundary of data operations. Many applications tie one Session to one transaction, yet the two concepts are not identical. With Spring `@Transactional`, the persistence context is typically managed by the framework per transaction scope and configuration. Therefore, saying "the same request receives the same object" is reliable only when you know **whether it truly shares the same persistence context**.
 
-## 3. Ba phép so sánh cần phân biệt
+## 3. Three Comparisons to Distinguish
 
-Xét hai object:
+Consider two objects:
 
 ```java
-Customer a = ...; // đọc từ Session 1
-Customer b = ...; // đọc từ Session 2
+Customer a = ...; // read from Session 1
+Customer b = ...; // read from Session 2
 ```
 
-Ba phép kiểm tra trả lời ba câu hỏi khác nhau:
+Three checks answer three different questions:
 
-| Phép kiểm tra | Câu hỏi | Bảo đảm gì? |
+| Check | Question | What does it guarantee? |
 |---|---|---|
-| `a == b` | Có phải cùng một object Java? | Reference identity |
-| `a.equals(b)` | Hai object “bằng nhau” theo hợp đồng của class? | Tùy implementation `equals` |
-| `a.getId().equals(b.getId())` | Có cùng giá trị primary key? | Chỉ so sánh ID, chưa xét type/database/tenant |
+| `a == b` | Is it the same Java object? | Reference identity |
+| `a.equals(b)` | Are the two objects "equal" per the class's contract? | Depends on `equals` implementation |
+| `a.getId().equals(b.getId())` | Do they have the same primary key value? | Compares only ID; does not check type/database/tenant |
 
-Nếu entity không override `equals()`, class kế thừa `Object.equals()`, mà mặc định tương đương reference identity. Khi đó:
-
-```java
-a == b        // false
-a.equals(b)   // false nếu không override equals()
-```
-
-Dù cả hai cùng `id = 42`, mặc định Java không tự biết rằng chúng đại diện cùng database row.
-
-Ngược lại, nếu entity có `equals` so sánh ID hợp lệ thì:
+If the entity does not override `equals()`, the class inherits `Object.equals()`, which defaults to reference identity. Then:
 
 ```java
 a == b        // false
-a.equals(b)   // có thể true
+a.equals(b)   // false if equals() is not overridden
 ```
 
-**Không có một kết quả `equals` chung cho mọi Hibernate entity.** Câu trả lời phụ thuộc thiết kế của class, trạng thái entity và cách xử lý proxy/inheritance.
+Even though both have `id = 42`, Java does not automatically know they represent the same database row.
 
-## 4. Một entity mẫu có định danh kỹ thuật và khóa nghiệp vụ
+Conversely, if the entity has a valid ID-comparing `equals`, then:
 
-Hãy dùng entity sau làm nền:
+```java
+a == b        // false
+a.equals(b)   // may be true
+```
+
+**There is no single `equals` result common to all Hibernate entities.** The answer depends on the class's design, entity state, and how proxies/inheritance are handled.
+
+## 4. A Sample Entity With a Technical Identifier and a Business Key
+
+Let us use the following entity as a baseline:
 
 ```java
 package com.example.crm;
@@ -207,7 +207,7 @@ public class Customer {
 }
 ```
 
-Bảng tương ứng có thể được hình dung:
+The corresponding table can be visualized as:
 
 ```sql
 create table customers (
@@ -219,76 +219,76 @@ create table customers (
 );
 ```
 
-DDL chỉ là minh họa; identity syntax và naming tùy DBMS/dialect. Trong ví dụ:
+The DDL is illustrative; identity syntax and naming depend on the DBMS/dialect. In this example:
 
-- `id` là primary key do database sinh.
-- `customerCode` là mã nghiệp vụ được đặt unique trong schema.
-- `name` là thuộc tính có thể thay đổi.
-- `version` hỗ trợ optimistic locking khi hai giao dịch cập nhật cùng một hàng.
+- `id` is the database-generated primary key.
+- `customerCode` is a business code declared unique in the schema.
+- `name` is a mutable attribute.
+- `version` supports optimistic locking when two transactions update the same row.
 
-Ta sẽ cân nhắc cách định nghĩa equality dựa trên `id` hoặc khóa nghiệp vụ; mỗi cách có trade-off riêng.
+We will weigh defining equality based on `id` vs. a business key; each approach has its own trade-offs.
 
-## 5. Trạng thái entity ảnh hưởng tới so sánh
+## 5. Entity State Affects Comparison
 
-Hibernate thường phân biệt các trạng thái:
+Hibernate typically distinguishes these states:
 
-| Trạng thái | Ý nghĩa | Đặc điểm về identity |
+| State | Meaning | Identity Characteristics |
 |---|---|---|
-| **Transient/new** | Object mới tạo bằng `new`, chưa được quản lý/persist | ID sinh bởi DB có thể còn `null` |
-| **Managed/persistent** | Object thuộc persistence context của Session đang mở | Có identity map bảo đảm một managed instance cho entity key |
-| **Detached** | Object từng được managed nhưng đã rời persistence context | Mang dữ liệu và thường có ID, nhưng không còn tự dirty-check/flush |
-| **Removed** | Entity được đánh dấu xóa trong persistence context | Vẫn cần hiểu lifecycle/flush trước khi dùng nó |
+| **Transient/new** | Newly instantiated with `new`, not yet managed/persisted | DB-generated ID may still be `null` |
+| **Managed/persistent** | Belongs to the persistence context of an open Session | Has an identity map guaranteeing one managed instance per entity key |
+| **Detached** | Previously managed, now left the persistence context | Carries data and usually an ID, but is no longer automatically dirty-checked/flushed |
+| **Removed** | Marked for deletion in the persistence context | Still requires understanding lifecycle/flush before using it |
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = new Customer("CUS-0042", "Nguyễn An");
-// Transient: chưa thuộc Session nào.
+// Transient: not attached to any Session yet.
 
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
     session.persist(customer);
-    // Managed trong Session này.
+    // Managed in this Session.
     tx.commit();
 }
-// Sau close(): customer trở thành detached.
+// After close(): customer becomes detached.
 ```
 
-Trạng thái **transient → managed → detached** không tự làm biến Java đổi reference:
+The **transient → managed → detached** transitions do not change the Java variable's reference:
 
 ```java
 Customer sameReference = customer;
 System.out.println(customer == sameReference); // true
 ```
 
-Nhưng việc Hibernate còn theo dõi và tự đồng bộ thay đổi hay không **đã thay đổi**.
+However, whether Hibernate still tracks and automatically synchronizes changes **has changed**.
 
-### Có ID chưa chắc đang managed
+### Having an ID Does Not Mean Managed
 
 ```java
-Customer detached = ...; // Có id 42 nhưng Session đã đóng.
+Customer detached = ...; // Has id 42, but Session is closed.
 ```
 
-`detached.getId() != null` không có nghĩa `detached` đang managed. Muốn kiểm tra trong Session hiện tại:
+`detached.getId() != null` does not mean `detached` is managed. To check within the current Session:
 
 ```java
 boolean managed = session.contains(detached);
 ```
 
-`session.contains(detached)` kiểm tra **chính object instance đó** có thuộc persistence context hay không, không đơn giản kiểm tra database có hàng cùng ID.
+`session.contains(detached)` checks whether **that exact object instance** belongs to the persistence context, not merely whether the database has a row with the same ID.
 
-Một detached object và managed object có thể cùng ID nhưng:
+A detached object and a managed object can share the same ID yet:
 
 ```java
 session.contains(detached) // false
 session.contains(managed)  // true
 ```
 
-Đây là khác biệt cốt lõi khi so sánh entity giữa nhiều Session.
+This is a core distinction when comparing entities across multiple Sessions.
 
-## 6. Ví dụ hai Session cùng đọc một hàng
+## 6. Example: Two Sessions Reading the Same Row
 
-Giả sử database đã có Customer ID 42.
+Suppose the database already has Customer ID 42.
 
 ```java
 Customer first;
@@ -303,7 +303,7 @@ try (Session s2 = sessionFactory.openSession()) {
 }
 
 if (first == null || second == null) {
-    throw new IllegalStateException("Thiếu dữ liệu test");
+    throw new IllegalStateException("Missing test data");
 }
 
 System.out.println(first == second);            // false
@@ -314,11 +314,11 @@ System.out.println(
 );                                             // true
 ```
 
-Không có bước nào buộc hai Session phải chia sẻ object Java. Chúng chỉ chia sẻ **dữ liệu lưu trữ**.
+Nothing forces two Sessions to share Java objects. They share only **persisted data**.
 
-Kết quả `first.equals(second)` chưa thể khẳng định nếu chưa biết code `equals`. Nếu không override, nó sẽ là `false` vì hai reference khác nhau.
+The result of `first.equals(second)` cannot be stated without knowing the `equals` code. If not overridden, it will be `false` because the two references differ.
 
-### Khi hai Session tồn tại đồng thời
+### When Two Sessions Exist Simultaneously
 
 ```java
 try (
@@ -328,65 +328,65 @@ try (
     Customer first = s1.find(Customer.class, 42L);
     Customer second = s2.find(Customer.class, 42L);
 
-    // Hai persistence context độc lập dù cùng SessionFactory.
+    // Two independent persistence contexts despite the same SessionFactory.
 }
 ```
 
-Việc chúng mở cùng lúc hay nối tiếp không thay đổi nguyên tắc identity map theo Session. Tuy nhiên, nếu mỗi Session còn thực hiện UPDATE, sẽ xuất hiện các vấn đề **staleness, transaction isolation và concurrency**, được phân tích ở phần sau.
+Whether they are open simultaneously or sequentially does not change the per-Session identity map rule. However, if each Session also performs an UPDATE, **staleness, transaction isolation, and concurrency** issues arise, as analyzed later.
 
-## 7. Không nên dùng `==` làm phép so sánh entity xuyên Session
+## 7. Do Not Use `==` to Compare Entities Across Sessions
 
-`==` phù hợp khi bạn thực sự muốn kiểm tra **cùng một object Java**.
+`==` is appropriate when you truly want to check **the same Java object**.
 
-Ví dụ:
+Example:
 
 ```java
 Customer a = session.find(Customer.class, 42L);
 Customer b = session.find(Customer.class, 42L);
 
-assert a == b; // Trong cùng Session và cùng entity key.
+assert a == b; // Within the same Session and same entity key.
 ```
 
-Nhưng nếu biến được chuyển qua các request hoặc trả về từ repository khác nhau, phép so sánh reference có thể trả `false` dù persistent identity giống nhau.
+However, if variables are passed across requests or returned from different repositories, reference comparison can return `false` even when the persistent identity is the same.
 
-Một lỗi thường thấy:
+A common mistake:
 
 ```java
 boolean isOwner(Customer candidate, Customer owner) {
-    return candidate == owner; // Sai nếu ý nghĩa là cùng row.
+    return candidate == owner; // Wrong if the intent is same row.
 }
 ```
 
-Nếu `candidate` và `owner` được load từ hai Session, kết quả có thể sai dù cùng ID. Nhưng thay bằng `candidate.equals(owner)` cũng chỉ đúng khi class đã có equality contract phù hợp.
+If `candidate` and `owner` were loaded from two Sessions, the result can be wrong even when IDs match. Yet replacing it with `candidate.equals(owner)` is also right only when the class already has an appropriate equality contract.
 
-Với logic kiểm tra quyền, không chỉ so sánh ID mà còn phải xác nhận tenant/authorization context phù hợp. So sánh entity identity **không tự thay thế kiểm soát truy cập**.
+For authorization logic, do not just compare IDs—also verify the appropriate tenant/authorization context. Entity identity comparison **does not replace access control**.
 
-## 8. Có thể so sánh theo primary key không?
+## 8. Can You Compare by Primary Key?
 
-Khi muốn biết hai object đại diện cho cùng persisted entity, việc so sánh ID thường là điểm bắt đầu:
+When you want to know whether two objects represent the same persisted entity, comparing IDs is usually the starting point:
 
 ```java
 boolean sameId =
     java.util.Objects.equals(a.getId(), b.getId());
 ```
 
-Nhưng code này có hai vấn đề:
+Yet this code has two problems:
 
-1. **Hai transient entities chưa có ID** thường đều trả `null`, khiến `Objects.equals(null, null)` trả `true` dù chúng là hai object hoàn toàn khác nhau.
-2. **ID có thể trùng ở hai entity type hoặc hai database/tenant**. Ví dụ `Customer#42` và `Invoice#42` không phải cùng entity; `Customer#42` ở tenant A và tenant B có thể là hai khách hàng khác nhau.
+1. **Two transient entities without IDs yet** usually both return `null`, making `Objects.equals(null, null)` return `true` even though they are two completely different objects.
+2. **IDs can overlap across two entity types or two databases/tenants**. For example, `Customer#42` and `Invoice#42` are not the same entity; `Customer#42` in tenant A and tenant B can be two different customers.
 
-Vì vậy, một phép so sánh persisted identity thường cần:
+Therefore, a persisted identity check typically requires:
 
 ```text
-Cùng persistence namespace (database/tenant phù hợp)
-+ Cùng loại entity trong hệ phân cấp mapping
-+ ID không null
-+ Giá trị ID bằng nhau
+Same persistence namespace (appropriate database/tenant)
++ Same entity type within the mapping hierarchy
++ Non-null ID
++ Equal ID values
 ```
 
-Trong nhiều domain, các điều kiện namespace/type được đảm bảo sẵn vì hai tham số method đều là `Customer` trong cùng một persistence unit và cùng tenant. Khi đó so sánh ID không null là cách đơn giản, rõ ràng.
+In many domains, the namespace/type conditions are already guaranteed because both method parameters are `Customer` within the same persistence unit and same tenant. In that case, comparing non-null IDs is simple and clear.
 
-Ví dụ utility giới hạn chỉ cho `Customer`:
+Example utility scoped strictly to `Customer`:
 
 ```java
 public static boolean sameStoredCustomer(Customer a, Customer b) {
@@ -404,40 +404,40 @@ public static boolean sameStoredCustomer(Customer a, Customer b) {
 }
 ```
 
-Utility này giả định **hai object cùng thuộc database/tenant và cùng entity type đã xác định**. Nếu không biết nguồn dữ liệu, cần bổ sung namespace vào contract, không thể dựa hoàn toàn vào hai số ID.
+This utility assumes **both objects belong to the same database/tenant and a known entity type**. If the data source is unknown, namespace must be added to the contract; you cannot rely entirely on two numeric IDs.
 
-### Vì sao kiểm tra `a == b` trước?
+### Why Check `a == b` First?
 
-Nếu hai biến trỏ cùng một transient object, chúng vẫn là **cùng object Java**, dù ID chưa được sinh. Một số domain muốn coi trường hợp đó là bằng nhau. Nếu hai transient object khác nhau đều có ID null, utility không coi chúng là cùng persisted identity.
+If two variables point to the same transient object, they are still **the same Java object**, even though an ID has not been generated yet. Some domains want to treat that case as equal. If two different transient objects both have null IDs, the utility does not treat them as the same persisted identity.
 
-Đây là một cách thiết kế chấp nhận được, nhưng cần xác định rõ mục tiêu của method: **same Java instance**, **same persisted entity** hay **same business key**. Đừng dùng một tên method “isSame” quá mơ hồ.
+This is an acceptable design, provided the method's intent is clear: **same Java instance**, **same persisted entity**, or **same business key**. Avoid vague method names like `isSame`.
 
-## 9. `equals()` và `hashCode()` là hợp đồng Java
+## 9. `equals()` and `hashCode()` Are a Java Contract
 
-Theo Java, `equals()` nên có các thuộc tính:
+In Java, `equals()` must satisfy these properties:
 
-- **Reflexive:** `x.equals(x)` là true.
-- **Symmetric:** nếu `x.equals(y)` thì `y.equals(x)`.
-- **Transitive:** nếu x bằng y và y bằng z thì x bằng z.
-- **Consistent:** khi không thay đổi các giá trị tham gia so sánh, nhiều lần gọi có kết quả như nhau.
-- `x.equals(null)` là false.
+- **Reflexive:** `x.equals(x)` is true.
+- **Symmetric:** if `x.equals(y)` then `y.equals(x)`.
+- **Transitive:** if x equals y and y equals z then x equals z.
+- **Consistent:** while the compared values do not change, repeated calls return the same result.
+- `x.equals(null)` is false.
 
-Nếu override `equals()`, phải override `hashCode()` nhất quán:
+If you override `equals()`, you must override `hashCode()` consistently:
 
 ```java
 a.equals(b) == true
     => a.hashCode() == b.hashCode()
 ```
 
-Chiều ngược lại không bắt buộc: hai object khác nhau có thể trùng hash code.
+The reverse is not required: two unequal objects can share the same hash code.
 
-**Hibernate không tự override `equals()/hashCode()` cho entity bạn viết.** Việc chọn field nào tham gia equality là quyết định của domain model, ảnh hưởng cả khi entity chưa được lưu và khi đang ở trạng thái detached.
+**Hibernate does not automatically override `equals()/hashCode()` on the entities you write.** Choosing which fields participate in equality is a domain-model decision affecting entities both before saving and while detached.
 
-## 10. Cách tiếp cận thứ nhất: equality dựa trên khóa nghiệp vụ bất biến
+## 10. First Approach: Equality Based on an Immutable Business Key
 
-Nếu entity có một **natural key** duy nhất, được gán ngay khi tạo và không bao giờ đổi, có thể dùng key ấy cho `equals()/hashCode()`.
+If an entity has a unique **natural key** assigned at creation that never changes, that key can be used for `equals()/hashCode()`.
 
-Ví dụ một danh mục sản phẩm theo mã SKU bất biến:
+Example of a product catalog by immutable SKU:
 
 ```java
 import jakarta.persistence.*;
@@ -488,36 +488,36 @@ public class Product {
 }
 ```
 
-Đây là mẫu minh họa cho **entity không có hierarchy subtype có semantics equality khác**. Contract của class phải bảo đảm `sku` **không null** với mọi object tham gia collection/equality và **không được đổi** sau khi object được tạo.
+This is an illustrative pattern for an **entity without subtype hierarchies having different equality semantics**. The class contract must guarantee `sku` is **non-null** on every object entering collections/equality and **never changes** after object creation.
 
-Tính hữu ích:
+Benefits:
 
-- Hai `Product` từ hai Session cùng SKU có thể bằng nhau.
-- ID chưa được database sinh không ảnh hưởng equality.
-- Hash code ổn định khi persist/flush/commit.
-- Phù hợp với `HashSet` hoặc `HashMap` nếu SKU không đổi.
+- Two `Product`s from two Sessions with the same SKU can be equal.
+- An ungenerated database ID does not affect equality.
+- Hash code stays stable across persist/flush/commit.
+- Works well with `HashSet` or `HashMap` as long as SKU does not change.
 
-### Các điều kiện bắt buộc
+### Mandatory Conditions
 
-**Duy nhất ở phạm vi domain.** Nếu SKU chỉ duy nhất trong mỗi cửa hàng, chỉ dùng `sku` sẽ khiến hai sản phẩm khác cửa hàng bị coi là bằng nhau. Khi ấy business key phải gồm cả `storeCode` và `sku`.
+**Unique within domain scope.** If SKU is unique only per store, using `sku` alone will treat two products from different stores as equal. In that case the business key must include both `storeCode` and `sku`.
 
-**Bất biến thật sự.** Chỉ `@Column(updatable = false)` không bảo đảm field Java không thể bị sửa qua reflection/method khác. Cần thiết kế domain API và schema/migration phù hợp.
+**Truly immutable.** `@Column(updatable = false)` alone does not guarantee the Java field cannot be modified via reflection/other methods. Appropriate domain APIs and schema/migrations are needed.
 
-**Chuẩn hóa thống nhất.** Nếu nghiệp vụ coi `abc` và `ABC` là một SKU, cần chuẩn hóa trước khi tạo object và bảo đảm uniqueness tương ứng trong DB. `String.equals` phân biệt chữ hoa/thường; Hibernate không tự chuẩn hóa.
+**Consistent normalization.** If the business treats `abc` and `ABC` as the same SKU, normalize before object construction and enforce matching uniqueness in the DB. `String.equals` is case-sensitive; Hibernate does not normalize automatically.
 
-**Không dùng property lazy hoặc collection làm key.** Đọc field lazy trong `equals` có thể kích hoạt SQL hoặc `LazyInitializationException` nếu entity detached. Association mutable có thể dẫn đến recursion hoặc hash code không ổn định.
+**Do not use lazy properties or collections as keys.** Reading lazy fields inside `equals` can trigger SQL or `LazyInitializationException` if the entity is detached. Mutable associations can lead to recursion or unstable hash codes.
 
-### Khóa nghiệp vụ có thể đổi thì sao?
+### What If the Business Key Can Change?
 
-Email, username và số điện thoại thường có thể đổi. Nếu dùng một trong những field mutable ấy trong `hashCode` rồi đặt object trong `HashSet`, thay đổi sau đó có thể khiến lookup không tìm thấy chính object ban đầu.
+Email, username, and phone number can often change. If one of these mutable fields is used in `hashCode` and the object is placed in a `HashSet`, a subsequent change can cause lookups to miss the original object.
 
-Vì vậy, **business key chỉ là ứng viên tốt cho equality khi nó thực sự immutable trong vòng đời mà collection và domain sử dụng**.
+Therefore, **a business key is a good candidate for equality only when it is truly immutable over the lifecycle in which collections and the domain use it**.
 
-## 11. Cách tiếp cận thứ hai: equality dựa trên `@Id` đã được sinh
+## 11. Second Approach: Equality Based on a Generated `@Id`
 
-Một lựa chọn phổ biến là so sánh **primary key không null**, vì DB identity là điều bất biến sau khi entity đã được persist.
+A common option is comparing **non-null primary keys**, since DB identity is immutable once the entity is persisted.
 
-Ví dụ một class `Customer` không dùng hierarchy inheritance:
+Example `Customer` class without an inheritance hierarchy:
 
 ```java
 @Entity
@@ -544,68 +544,68 @@ public class Customer {
             return false;
         }
 
-        // Hai transient entities khác nhau không bằng nhau
-        // chỉ vì cả hai chưa có ID.
+        // Two different transient entities are not equal
+        // merely because neither has an ID yet.
         return this.getId() != null
             && this.getId().equals(that.getId());
     }
 
     @Override
     public int hashCode() {
-        // Không dùng id.hashCode(): ID sẽ đổi từ null → giá trị.
+        // Do not use id.hashCode(): ID will change from null -> value.
         return Customer.class.hashCode();
     }
 }
 ```
 
-Tại sao `hashCode()` trả một hằng gắn với class?
+Why does `hashCode()` return a class-bound constant?
 
-Giả sử dùng `id.hashCode()`:
+Suppose you used `id.hashCode()`:
 
 ```java
 Customer customer = new Customer(...);
 Set<Customer> customers = new HashSet<>();
 
-customers.add(customer); // ID đang null.
+customers.add(customer); // ID is currently null.
 
-session.persist(customer); // ID có thể được sinh sau đó.
+session.persist(customer); // ID may be generated later.
 
-// Hash code có thể đã thay đổi!
-customers.contains(customer); // Có thể false.
+// Hash code may have changed!
+customers.contains(customer); // May be false.
 ```
 
-`HashSet` dựa vào bucket được chọn từ hash code **tại thời điểm thêm vào**. Nếu hash code thay đổi trong khi object đang nằm trong set, collection có thể hoạt động sai.
+`HashSet` relies on the bucket chosen from the hash code **at insertion time**. If the hash code changes while the object sits in the set, the collection can fail.
 
-Với hash code hằng theo class:
+With a class-based constant hash code:
 
-- Hai transient object khác nhau có thể cùng hash code nhưng `equals` vẫn false: hợp lệ.
-- Sau persist, `equals` có thể nhận diện hai bản sao cùng ID.
-- Hash code của object không đổi chỉ vì ID chuyển từ null sang giá trị.
+- Two different transient objects can share the same hash code while `equals` remains false: valid.
+- After persist, `equals` can recognize two copies with the same ID.
+- The object's hash code does not change simply because the ID transitions from null to a value.
 
-Đánh đổi là nhiều object cùng class có cùng hash code, có thể giảm hiệu năng hash collection lớn. Với nhiều business workloads, điều quan trọng là correctness và tính ổn định; nếu cần chứa số lượng cực lớn trong hash collections, hãy đo và cân nhắc một thiết kế khác.
+The trade-off is that many objects of the same class share the same hash code, which can reduce performance in large hash collections. For many business workloads, correctness and stability are paramount; if you need to store huge counts in hash collections, benchmark and consider a different design.
 
-### Không xem đây là “công thức đúng tuyệt đối”
+### Do Not Treat This as an "Absolute Formula"
 
-Đoạn code dùng `instanceof Customer` phù hợp khi `Customer` là một entity type không có subclass với identity semantics riêng. Trong một hierarchy thực thể, `instanceof` có thể coi hai subtype khác nhau là bằng nhau chỉ vì ID trùng, trong khi identity của chúng khác. Ngược lại, dùng `getClass()` trực tiếp có thể gây vấn đề với **Hibernate proxy**, vốn có thể là subclass được runtime tạo ra.
+The snippet uses `instanceof Customer`, which fits when `Customer` is an entity type without subclasses having separate identity semantics. In an entity hierarchy, `instanceof` can treat two different subtypes as equal solely because of overlapping IDs when their identities differ. Conversely, using `getClass()` directly can cause issues with **Hibernate proxies**, which may be runtime-generated subclasses.
 
-Vì vậy, với entity inheritance hoặc proxy mapping phức tạp, cần một chiến lược xác định **effective entity type** nhất quán. Nên giới hạn ví dụ equality vào class/hierarchy có contract đã thiết kế thay vì copy máy móc sang mọi entity.
+Therefore, for entity inheritance or complex proxy mappings, you need a consistent strategy for determining **effective entity type**. Limit equality examples to classes/hierarchies with an intentionally designed contract rather than copying mechanically to every entity.
 
-## 12. Proxy ảnh hưởng phép so sánh như thế nào?
+## 12. How Do Proxies Affect Comparisons?
 
-Hibernate có thể dùng proxy để biểu diễn association lazy hoặc reference tới entity chưa được khởi tạo đầy đủ.
+Hibernate can use proxies to represent lazy associations or references to entities not yet fully initialized.
 
-Ví dụ:
+Example:
 
 ```java
 Customer ref = session.getReference(Customer.class, 42L);
 Customer loaded = session.find(Customer.class, 42L);
 ```
 
-`getReference` có thể cung cấp reference dựa trên ID mà chưa SELECT toàn bộ row ngay lúc gọi. Proxy runtime có thể là một subclass hoặc được hiện thực qua bytecode enhancement tùy phiên bản/cấu hình.
+`getReference` can provide an ID-based reference without immediately SELECTing the full row on invocation. The runtime proxy can be a subclass or implemented via bytecode enhancement depending on version/configuration.
 
-### Vấn đề của `getClass()`
+### The Problem With `getClass()`
 
-Một implementation:
+An implementation:
 
 ```java
 @Override
@@ -613,25 +613,25 @@ public boolean equals(Object other) {
     if (other == null || getClass() != other.getClass()) {
         return false;
     }
-    // So sánh ID...
+    // Compare IDs...
 }
 ```
 
-có thể đánh giá một entity class và proxy subclass của chính entity đó là **hai class khác nhau** dù chúng đại diện cùng một hàng.
+can evaluate a real entity class and a proxy subclass of that exact entity as **two different classes** even though they represent the same row.
 
-### Vấn đề của `instanceof`
+### The Problem With `instanceof`
 
-`instanceof` thường tương thích hơn với subclass-based proxies:
+`instanceof` is usually more compatible with subclass-based proxies:
 
 ```java
 other instanceof Customer
 ```
 
-nhưng nếu bạn có hierarchy `PremiumCustomer extends Customer` và định danh của hai subtype cần phân biệt, `instanceof Customer` không tự giải quyết bài toán “cùng type” một cách hoàn chỉnh.
+but if you have a hierarchy `PremiumCustomer extends Customer` and the identities of the two subtypes must be distinguished, `instanceof Customer` does not solve the "same type" problem cleanly on its own.
 
-### Cách tiếp cận cho hierarchy cần strict type equality
+### Approach for Hierarchies Requiring Strict Type Equality
 
-Hibernate có API để lấy thông tin proxy/entity type; ví dụ interface `org.hibernate.proxy.HibernateProxy` cho phép xem thông tin lazy initializer.
+Hibernate provides APIs to inspect proxy/entity types; for instance, the `org.hibernate.proxy.HibernateProxy` interface exposes the lazy initializer.
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -645,29 +645,29 @@ static Class<?> effectivePersistentClass(Object entity) {
 }
 ```
 
-Đây là **gợi ý triển khai cho cơ chế subclass proxy của Hibernate**, không phải một API portable của Jakarta Persistence và không tự bao phủ mọi kiểu enhancement/inheritance mapping. Cần xác minh rằng metadata entity class nhận được tương ứng với concrete subtype mong muốn trong hierarchy của dự án.
+This is an **implementation suggestion for Hibernate's subclass proxy mechanism**, not a portable Jakarta Persistence API, and does not automatically cover every enhancement/inheritance mapping. Verify that the retrieved entity class metadata matches the expected concrete subtype in your project's hierarchy.
 
-Hơn nữa, một số cách gọi `Hibernate.getClass(entity)` có thể dẫn đến khởi tạo proxy hoặc có side effect truy cập database theo phiên bản/API. Vì vậy, **không nên vô thức gọi nó trong `equals/hashCode` của mọi entity** nếu chưa kiểm tra hành vi thực.
+Moreover, certain calls to `Hibernate.getClass(entity)` can trigger proxy initialization or have database-access side effects depending on version/API. Therefore, **do not blindly invoke it inside `equals/hashCode` on every entity** without verifying actual behavior.
 
-### Phép so sánh nên hạn chế việc truy cập field lazy
+### Comparisons Should Avoid Accessing Lazy Fields
 
-Có thể cần lấy ID từ proxy mà không initialize toàn bộ object, tùy access strategy và provider:
+It may be possible to obtain the ID from a proxy without initializing the whole object, depending on access strategy and provider:
 
 ```java
 Long id = customer.getId();
 ```
 
-Nhưng một `equals` đọc `name`, `address` hoặc collection lazy có thể phát sinh SELECT, thậm chí ném `LazyInitializationException` nếu object đã detached.
+Yet an `equals` reading `name`, `address`, or lazy collections can emit SELECTs or even throw `LazyInitializationException` if the object is already detached.
 
-Nguyên tắc: **equality phải dựa trên thông tin định danh ổn định, không đòi tải toàn bộ graph**.
+Rule: **equality must rely on stable identifying information, without requiring loading the whole graph**.
 
-## 13. Proxy khác Java object copy
+## 13. Proxies Differ From Java Object Copies
 
-Hai tình huống cần tách:
+Two situations to separate:
 
-**Tình huống A: cùng một Session, cùng entity key.** Hibernate có identity map và cơ chế proxy resolution để duy trì identity của managed entity. Các cách tải khác nhau thường quy về cùng managed instance hoặc proxy đại diện theo cơ chế phiên bản.
+**Situation A: same Session, same entity key.** Hibernate has an identity map and proxy resolution mechanism to maintain managed entity identity. Different ways of loading typically resolve to the same managed instance or representative proxy per the version's behavior.
 
-**Tình huống B: hai Session khác nhau.** Session A có proxy của Customer#42; Session B có fully initialized Customer#42. Java reference khác nhau, nhưng persisted identity vẫn có thể giống nhau.
+**Situation B: two different Sessions.** Session A holds a proxy of Customer#42; Session B holds a fully initialized Customer#42. Java references differ, yet persisted identity can still match.
 
 ```text
 Session A                       Session B
@@ -677,9 +677,9 @@ Customer proxy #42             Customer entity #42
                   customers.id=42
 ```
 
-Nếu `equals` phụ thuộc vào concrete runtime class hoặc đọc lazy state, so sánh giữa hai object có thể khác mong đợi.
+If `equals` depends on concrete runtime class or reads lazy state, comparing the two objects may diverge from expectations.
 
-### Một ví dụ minh họa có chủ đích
+### An Intentional Illustrative Example
 
 ```java
 Customer fromA;
@@ -693,24 +693,24 @@ try (Session b = sessionFactory.openSession()) {
     fromB = b.find(Customer.class, 42L);
 }
 
-// Không mặc định kỳ vọng fromA == fromB.
-// equals/hashCode phải được thiết kế để xử lý proxy,
-// hoặc so sánh persistent identity bằng utility rõ contract.
+// Do not assume fromA == fromB.
+// equals/hashCode must be designed to handle proxies,
+// or compare persistent identity via a clear-contract utility.
 ```
 
-Trong ví dụ, sau khi Session A đóng, proxy `fromA` có thể chưa được initialized. Truy cập một thuộc tính lazy của nó có thể gây lỗi. Test cụ thể phải được thiết kế có chủ đích và chạy trên Hibernate version đang dùng.
+In this example, after Session A closes, the `fromA` proxy may still be uninitialized. Accessing a lazy attribute on it can fail. Concrete tests should be designed intentionally and executed on the Hibernate version in use.
 
-## 14. Detached entity và `merge()`: vì sao “gộp” không giữ cùng reference?
+## 14. Detached Entities and `merge()`: Why Does "Merging" Not Keep the Same Reference?
 
-Một lỗi hiểu sai rất phổ biến là nghĩ rằng:
+A very common misconception is thinking that:
 
 ```java
 session.merge(detached);
 ```
 
-sẽ biến chính object `detached` thành managed. Thực tế, với Hibernate/JPA, `merge` **sao chép state từ detached object vào managed instance tương ứng** (hoặc tạo managed instance phù hợp nếu cần) và **trả về managed instance**. Object truyền vào **vẫn detached**.
+turns the `detached` object itself into a managed one. In fact, in Hibernate/JPA, `merge` **copies state from the detached object into the corresponding managed instance** (or creates an appropriate managed instance if needed) and **returns that managed instance**. The passed-in object **remains detached**.
 
-Ví dụ:
+Example:
 
 ```java
 Customer detached;
@@ -728,7 +728,7 @@ try (Session second = sessionFactory.openSession()) {
         Customer managed = second.merge(detached);
 
         System.out.println(managed == detached);
-        // Thông thường false: hai Java instances khác nhau.
+        // Usually false: two different Java instances.
 
         System.out.println(second.contains(managed));
         // true
@@ -746,44 +746,44 @@ try (Session second = sessionFactory.openSession()) {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `merge` không phải “gắn lại reference detached bằng phép màu”.
-- Dùng **giá trị trả về** từ `merge` nếu cần tiếp tục thao tác entity managed.
-- Nếu trong Session thứ hai đã có Customer#42 managed, Hibernate có thể sao chép state của detached object vào **managed instance hiện có**.
-- Cascade merge có thể tác động tới association theo mapping, cần tránh ghi đè state ngoài ý muốn từ graph cũ.
-- Khi session đóng, managed instance trả về cũng trở thành detached.
-- Với `@Version`, cập nhật state cũ có thể phát sinh optimistic locking conflict.
+- `merge` is not "magically reattaching the detached reference."
+- Use the **return value** from `merge` if you need to continue working on the managed entity.
+- If the second Session already manages `Customer#42`, Hibernate can copy the detached object's state into **that existing managed instance**.
+- Cascade merge can affect associations per mapping; avoid unintentionally overwriting state from stale graphs.
+- When the session closes, the returned managed instance also becomes detached.
+- With `@Version`, updating stale state can raise an optimistic locking conflict.
 
-### So sánh trước và sau merge
+### Comparing Before and After Merge
 
 ```java
 Customer managed = session.merge(detached);
 
-boolean sameRef = managed == detached; // Thường false.
+boolean sameRef = managed == detached; // Usually false.
 boolean sameId = java.util.Objects.equals(
     managed.getId(), detached.getId()
-); // Thường true nếu cùng persisted entity.
+); // Usually true if same persisted entity.
 ```
 
-`sameRef == false` không có nghĩa merge thất bại. Nó chỉ phản ánh managed object mới thuộc persistence context của Session thứ hai.
+`sameRef == false` does not mean merge failed. It simply reflects the managed object belonging to the second Session's persistence context.
 
-## 15. `merge` không giống `persist`, `update` hay `lock`
+## 15. `merge` Differs From `persist`, `update`, and `lock`
 
-Các thao tác lifecycle có những mục đích khác nhau:
+Lifecycle operations serve different purposes:
 
-| Thao tác | Mục tiêu | Tác động tới object truyền vào |
+| Operation | Purpose | Effect on Passed-In Object |
 |---|---|---|
-| `persist(newEntity)` | Đưa entity mới vào persistence context để INSERT | Entity đó trở thành managed |
-| `merge(detached)` | Sao chép state vào managed instance cùng identity | Detached input không tự chuyển thành managed; trả managed result |
-| `remove(managed)` | Đánh dấu entity managed cần DELETE | Entity chuyển sang removed state |
-| `session.contains(entity)` | Kiểm tra object instance có managed trong Session | Chỉ kiểm tra, không thay state |
-| `detach(entity)` / `evict(entity)` | Loại entity khỏi persistence context | Object mất managed state |
-| `clear()` | Detach tất cả managed entities trong Session | Identity map bị làm trống |
+| `persist(newEntity)` | Puts a new entity into the persistence context for INSERT | That entity becomes managed |
+| `merge(detached)` | Copies state into a managed instance with the same identity | Detached input stays detached; returns managed result |
+| `remove(managed)` | Marks a managed entity for DELETE | Entity transitions to removed state |
+| `session.contains(entity)` | Checks if the object instance is managed in the Session | Inspection only; does not alter state |
+| `detach(entity)` / `evict(entity)` | Removes an entity from the persistence context | Object loses managed state |
+| `clear()` | Detaches all managed entities in the Session | Identity map is cleared |
 
-Hibernate native có các API reattachment khác trong một số phiên bản, như `Session.update`, nhưng availability và behavior thay đổi qua các phiên bản. Không nên mặc định `update` hoạt động như `merge`; nếu Session đã quản lý một instance có cùng ID, một thao tác reattachment kiểu update có thể dẫn đến xung đột instance như `NonUniqueObjectException`. Với JPA-centric code, `merge` có contract rõ ràng hơn cho việc sao chép detached state.
+Native Hibernate has other reattachment APIs in some versions, such as `Session.update`, though availability and behavior vary across versions. Do not assume `update` works like `merge`; if the Session already manages an instance with the same ID, an update-style reattachment can trigger an instance conflict such as `NonUniqueObjectException`. In JPA-centric code, `merge` provides a clearer contract for copying detached state.
 
-### Khi Session đang có instance cùng ID
+### When the Session Already Holds an Instance With the Same ID
 
 ```java
 Customer managed = session.find(Customer.class, 42L);
@@ -791,15 +791,15 @@ Customer detached = obtainDetachedCustomer42();
 
 Customer result = session.merge(detached);
 
-// result có thể chính là managed instance đã tồn tại.
-// detached vẫn không trở thành cùng reference với managed.
+// result may be the exact existing managed instance.
+// detached still does not become the same reference as managed.
 ```
 
-Nếu `detached` chứa `name` cũ, merge có thể **ghi đè** thay đổi mới hơn trên managed instance, tùy state/version/timing. Vì vậy đừng xem merge như một cơ chế “hợp nhất có giải quyết xung đột thông minh”. Nó thực hiện state copying theo mapping và lifecycle; business conflict resolution phải được thiết kế riêng.
+If `detached` holds an old `name`, merge can **overwrite** newer changes on the managed instance depending on state/version/timing. So do not treat merge as a "smart conflict-resolving merge." It performs state copying per mapping and lifecycle; business conflict resolution must be designed separately.
 
-## 16. Khi nào nên tránh đưa detached entity qua nhiều tầng?
+## 16. When Should You Avoid Passing Detached Entities Across Many Layers?
 
-Nhiều hệ thống dùng mô hình:
+Many systems use this pattern:
 
 ```text
 Request A:
@@ -809,16 +809,16 @@ Request B:
   deserialize Entity → Session B.merge(entity) → commit
 ```
 
-Cách này dễ tạo ra:
+This easily creates:
 
-- Detached graph có association không đầy đủ.
-- Lazy-loading lỗi khi serialize.
-- Over-posting: client gửi field không được phép sửa.
-- Stale state ghi đè thay đổi vừa được transaction khác thực hiện.
-- Nhầm lẫn giữa entity identity và object equality.
-- Merge cascade ngoài ý muốn vào các child chưa được quản lý.
+- Detached graphs with incomplete associations.
+- Lazy-loading failures during serialization.
+- Over-posting: clients sending fields they are not allowed to edit.
+- Stale state overwriting changes just committed by another transaction.
+- Confusion between entity identity and object equality.
+- Unintended cascade merges into unmanaged children.
 
-Một hướng an toàn hơn cho nhiều use case là dùng DTO chứa **ID và những field được phép sửa**:
+A safer approach for many use cases is a DTO containing **the ID and only the fields allowed to be edited**:
 
 ```java
 public record RenameCustomerRequest(
@@ -827,7 +827,7 @@ public record RenameCustomerRequest(
 ) {}
 ```
 
-Trong transaction service:
+Inside a transactional service:
 
 ```java
 @Transactional
@@ -838,37 +838,37 @@ public void renameCustomer(RenameCustomerRequest request) {
     );
 
     if (customer == null) {
-        throw new IllegalArgumentException("Customer không tồn tại");
+        throw new IllegalArgumentException("Customer not found");
     }
 
     customer.rename(request.newName());
-    // Dirty checking flush khi transaction hoàn tất.
+    // Dirty checking flushes when transaction completes.
 }
 ```
 
-Ví dụ giả định Spring/JPA transaction integration và `EntityManager` được inject. Entity managed được tải trong transaction mới, thay đổi có kiểm soát, và không cần ghép một detached object nguyên vẹn từ client.
+This example assumes Spring/JPA transaction integration and an injected `EntityManager`. The managed entity is loaded in a new transaction, mutated in a controlled way, and avoids merging an intact detached object straight from the client.
 
-Điều này không có nghĩa `merge` luôn sai. Nó hữu ích trong những quy trình thực sự cần merge detached graph, nhưng cần biết rõ ý nghĩa và phạm vi state được copy.
+This does not mean `merge` is always wrong. It is useful in workflows that genuinely need to merge detached graphs, provided you clearly understand the semantics and scope of copied state.
 
-## 17. Hai Session cùng có ID nhưng state có thể khác
+## 17. Two Sessions Share an ID, Yet State Can Differ
 
-`same persisted identity` **không đồng nghĩa** `same current values`.
+`same persisted identity` **does not mean** `same current values`.
 
-Giả sử:
+Suppose:
 
 ```text
-Tại t0:
+At t0:
 Customer#42 name="An", version=3
 ```
 
-Session A tải entity:
+Session A loads the entity:
 
 ```java
 Customer a = sessionA.find(Customer.class, 42L);
 // a.name = "An", a.version = 3
 ```
 
-Session B tải entity tương tự rồi cập nhật và commit:
+Session B loads the same entity, updates it, and commits:
 
 ```java
 Customer b = sessionB.find(Customer.class, 42L);
@@ -876,53 +876,53 @@ b.rename("An Nguyen");
 sessionB.getTransaction().commit();
 ```
 
-Session A có thể vẫn giữ:
+Session A may still hold:
 
 ```text
 a.name = "An"
 b.name = "An Nguyen"
 ```
 
-Hai object vẫn cùng ID 42, nhưng field `name` khác do một Session đang giữ snapshot cũ.
+Both objects still share ID 42, yet `name` differs because one Session holds an older snapshot.
 
-### Identity và dữ liệu mới nhất là hai vấn đề độc lập
+### Identity and Freshness of Data Are Two Independent Concerns
 
-- `equals` dựa trên ID có thể trả `true`.
-- `a.getName().equals(b.getName())` có thể là `false`.
-- `a == b` vẫn là `false`.
-- Nếu chưa refresh/clear/close và query lại, Session A thường không tự thay thế managed instance chỉ vì Session B commit.
-- Transaction isolation và cache settings ảnh hưởng khả năng thấy dữ liệu mới từ database.
+- ID-based `equals` may return `true`.
+- `a.getName().equals(b.getName())` may be `false`.
+- `a == b` remains `false`.
+- Unless refreshed or cleared/closed and re-queried, Session A generally does not replace its managed instance just because Session B committed.
+- Transaction isolation and cache settings affect visibility of new data from the database.
 
-Đây là lý do không nên đưa mutable business fields như `name` hoặc `status` vào entity equality nếu ý nghĩa của equality là **cùng database row**.
+This is why mutable business fields like `name` or `status` should not be placed into entity equality if equality means **same database row**.
 
-## 18. Concurrency và `@Version`: cùng ID nhưng update xung đột
+## 18. Concurrency and `@Version`: Same ID, Conflicting Updates
 
-Hai Session độc lập có thể cập nhật cùng một hàng. Nếu không có cơ chế concurrency control, một giao dịch có thể ghi đè thay đổi của giao dịch kia.
+Two independent Sessions can update the same row. Without concurrency control, one transaction can overwrite the other's changes.
 
-Ví dụ entity có:
+Example entity with:
 
 ```java
 @Version
 private long version;
 ```
 
-Một luồng ý tưởng:
+Conceptual flow:
 
 ```text
 DB: Customer#42, version=3
 
-Session A đọc version=3
-Session B đọc version=3
+Session A reads version=3
+Session B reads version=3
 
-Session A sửa name, UPDATE ... WHERE id=42 AND version=3
-  → thành công, version=4
+Session A edits name, UPDATE ... WHERE id=42 AND version=3
+  → succeeds, version=4
 
-Session B sửa name, UPDATE ... WHERE id=42 AND version=3
-  → không có hàng hợp lệ vì version đã là 4
+Session B edits name, UPDATE ... WHERE id=42 AND version=3
+  → 0 matching rows because version is already 4
   → optimistic locking conflict
 ```
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 update customers
@@ -930,33 +930,33 @@ set name = ?, version = 4
 where id = 42 and version = 3;
 ```
 
-Hibernate/JPA có thể ném `OptimisticLockException`, `StaleObjectStateException` hoặc exception được wrapper bởi transaction/framework tùy runtime.
+Hibernate/JPA may throw `OptimisticLockException`, `StaleObjectStateException`, or a transaction/framework-wrapped exception depending on runtime.
 
-**So sánh ID không phát hiện stale state.** Hai entity cùng identity chỉ nói chúng đại diện một row; `@Version` giúp phát hiện state đã thay đổi từ lúc đọc trước khi UPDATE.
+**Comparing IDs does not detect stale state.** Two entities sharing an identity only say they represent one row; `@Version` detects whether state changed between reading and UPDATE.
 
-### Có nên merge và bỏ qua version không?
+### Should You Merge and Ignore Version?
 
-Không nên vô hiệu hóa concurrency checks chỉ để merge dữ liệu cũ thành công. Nếu domain cho phép “last write wins”, cần thiết kế điều đó có chủ đích; còn nếu cần tránh lost update, giữ version checking và trả phản hồi conflict cho người dùng.
+Do not disable concurrency checks just to make stale merges succeed. If the domain permits "last write wins," design that intentionally; if lost updates must be prevented, keep version checking and return a conflict response to the user.
 
-### Một cảnh báo về timestamp
+### A Warning About Timestamps
 
-Không nên dùng `updatedAt` làm equality key hoặc surrogate cho locking nếu nó được phép đổi. Timestamp hữu ích để hiển thị/audit và đôi khi dùng cho concurrency strategy nhưng semantics có thể phụ thuộc precision/timezone/DBMS. Với Hibernate, `@Version` là cơ chế thường được ưu tiên cho optimistic locking.
+Do not use `updatedAt` as an equality key or locking surrogate if it is mutable. Timestamps are useful for display/auditing and occasionally concurrency strategies, yet semantics can depend on precision/timezone/DBMS. With Hibernate, `@Version` is generally preferred for optimistic locking.
 
-## 19. First-level cache và second-level cache có cho cùng reference không?
+## 19. Do First-Level and Second-Level Caches Share the Same Reference?
 
-Hibernate có nhiều tầng cache:
+Hibernate has multiple cache layers:
 
-| Cơ chế | Phạm vi | Có chia sẻ cùng Java entity instance giữa các Session? |
+| Mechanism | Scope | Shares the same Java entity instance across Sessions? |
 |---|---|---|
-| Persistence context / first-level cache | Một Session | Identity instance được giữ trong Session đó |
-| Second-level entity cache | Thường theo SessionFactory/cache provider | Không biến nhiều Session thành một persistence context |
-| Query cache | Cache thông tin kết quả truy vấn theo cấu hình | Không thay thế Session identity map |
-| Natural-ID cache | Hỗ trợ resolve natural ID sang PK | Không đồng nghĩa cache một Java reference chung |
+| Persistence context / first-level cache | One Session | Identity instance is kept within that Session |
+| Second-level entity cache | Typically per SessionFactory/cache provider | Does not turn multiple Sessions into one persistence context |
+| Query cache | Caches query result metadata per configuration | Does not replace the Session identity map |
+| Natural-ID cache | Helps resolve natural IDs to PKs | Does not mean sharing a common Java reference |
 
-Nếu second-level cache bật, Session B có thể không cần SQL để lấy một entity đã có state trong cache. Nhưng Hibernate vẫn quản lý **instance riêng theo persistence context**. Cache thường chia sẻ dữ liệu/trạng thái, không chia sẻ một managed Java object duy nhất giữa mọi Session.
+If the second-level cache is enabled, Session B may avoid SQL to fetch an entity whose state is already cached. However, Hibernate still manages **separate instances per persistence context**. Caches normally share data/state, not a single managed Java object across all Sessions.
 
 ```text
-       Second-level cache (có thể có)
+       Second-level cache (if enabled)
                    |
             Entity state #42
               /          \
@@ -965,15 +965,15 @@ Nếu second-level cache bật, Session B có thể không cần SQL để lấy
       Customer A         Customer B
 ```
 
-Vì vậy, bật L2 cache **không làm `a == b` thành true** giữa hai Session độc lập.
+Therefore, enabling L2 cache **does not make `a == b` true** across two independent Sessions.
 
-### Cache và stale equality
+### Cache and Stale Equality
 
-Nếu equality dựa trên ID, hai object khác nhau do stale cached state vẫn có thể bằng nhau theo identity. Nếu equality dựa trên mutable fields, kết quả có thể khác giữa các Session chỉ vì một cache entry hoặc snapshot chưa cập nhật. Đây là một lý do mạnh để không gắn object equality vào mọi thuộc tính dữ liệu.
+If equality is based on ID, two objects with differing stale cached states can still compare equal by identity. If equality relies on mutable fields, results can differ between Sessions solely due to an unrefreshed cache entry or snapshot. This is a strong reason not to tie object equality to all data attributes.
 
-## 20. `HashSet` và những lỗi khó phát hiện
+## 20. `HashSet` and Subtle Bugs
 
-Một số người chỉ quan tâm `equals` vì dùng code:
+Some developers care about `equals` only because of code like:
 
 ```java
 Set<Customer> customers = new HashSet<>();
@@ -981,30 +981,30 @@ customers.add(a);
 customers.add(b);
 ```
 
-Nếu `a` và `b` từ hai Session cùng row, số phần tử tùy equality contract:
+If `a` and `b` come from two Sessions for the same row, the element count depends on the equality contract:
 
-- Mặc định `Object.equals`: có thể là **2** vì reference khác.
-- Equality theo non-null ID: có thể là **1**.
-- Equality theo immutable business key: có thể là **1** nếu key bằng nhau.
-- Equality theo mutable `name`: kết quả không đáng tin và có thể sai nghiệp vụ.
+- Default `Object.equals`: likely **2** because references differ.
+- Non-null ID equality: likely **1**.
+- Immutable business-key equality: likely **1** if keys match.
+- Mutable `name` equality: unreliable and potentially wrong for the business.
 
-### Sai lầm 1: `equals` theo ID nhưng `hashCode` theo name
+### Mistake 1: `equals` by ID, `hashCode` by Name
 
 ```java
 @Override
 public boolean equals(Object other) {
-    // So sánh ID.
+    // Compares ID.
 }
 
 @Override
 public int hashCode() {
-    return name.hashCode(); // Vi phạm contract nếu cùng ID, name khác.
+    return name.hashCode(); // Violates contract if same ID, different name.
 }
 ```
 
-Hai object cùng ID nhưng state khác nhau có thể bằng nhau theo `equals` và có hash khác nhau, vi phạm contract HashSet/HashMap.
+Two objects with the same ID yet different states can be equal per `equals` while having different hashes, breaking the `HashSet`/`HashMap` contract.
 
-### Sai lầm 2: ID null được coi là bằng nhau
+### Mistake 2: Null IDs Treated as Equal
 
 ```java
 @Override
@@ -1016,9 +1016,9 @@ public boolean equals(Object other) {
 }
 ```
 
-Hai customer mới đều `id=null` sẽ bị coi bằng nhau. Nếu thêm cả hai vào `HashSet` trước `persist`, set có thể mất một object dù chúng là hai khách hàng khác nhau.
+Two new customers both with `id=null` will be treated as equal. Adding both to a `HashSet` before `persist` may drop one object even though they are two distinct customers.
 
-### Sai lầm 3: hashCode thay đổi sau khi persist
+### Mistake 3: `hashCode` Changes After `persist`
 
 ```java
 @Override
@@ -1027,9 +1027,9 @@ public int hashCode() {
 }
 ```
 
-ID sinh ở database có thể chuyển từ null sang 42, làm hash code đổi trong khi object đang nằm trong `HashSet`. Ngay cả khi `equals` kiểm tra ID không null đúng, collection vẫn có thể gặp lỗi.
+A database-generated ID can change from null to 42, changing the hash code while the object sits in a `HashSet`. Even if `equals` checks non-null IDs properly, the collection can still break.
 
-### Sai lầm 4: dùng mutable association
+### Mistake 4: Using Mutable Associations
 
 ```java
 @Override
@@ -1038,13 +1038,13 @@ public int hashCode() {
 }
 ```
 
-Nếu `items` là collection lazy, thao tác hash có thể tải dữ liệu lớn, đệ quy vòng qua các quan hệ hai chiều hoặc thay đổi hash khi thêm/xóa item. Đây là lựa chọn rất nguy hiểm cho entity.
+If `items` is a lazy collection, hashing can load huge amounts of data, recurse circularly across bidirectional relationships, or change the hash when items are added/removed. This is a very dangerous choice for entities.
 
-**Quy tắc:** Nếu định dùng entity làm key của `Map` hoặc phần tử `Set`, phải kiểm tra invariant của `equals/hashCode` xuyên các trạng thái transient, managed, detached, merged và proxied.
+**Rule:** if you plan to use an entity as a `Map` key or `Set` element, verify `equals/hashCode` invariants across transient, managed, detached, merged, and proxied states.
 
-## 21. Lombok `@Data` trên entity có thể gây tác dụng phụ
+## 21. Lombok `@Data` on Entities Can Cause Side Effects
 
-Trong một số dự án, Lombok được dùng để sinh boilerplate:
+In some projects, Lombok is used to reduce boilerplate:
 
 ```java
 @Data
@@ -1055,21 +1055,21 @@ public class Order {
 }
 ```
 
-`@Data` thường sinh `equals`, `hashCode` và `toString` dựa trên các field (trừ khi cấu hình khác). Với entity chứa lazy association hoặc graph hai chiều, code sinh tự động có thể:
+`@Data` typically generates `equals`, `hashCode`, and `toString` from fields (unless configured otherwise). On entities containing lazy associations or bidirectional graphs, auto-generated code can:
 
-- Truy cập collection lazy ngoài Session, gây `LazyInitializationException`.
-- Tạo vòng lặp vô hạn trong `toString`/equality.
-- So sánh mutable state không ổn định.
-- Khiến `HashSet` hoặc `HashMap` hoạt động sai sau persist/update.
-- Vô tình kéo theo nhiều SQL chỉ để log entity.
+- Access lazy collections outside a Session, throwing `LazyInitializationException`.
+- Cause infinite loops in `toString`/equality.
+- Compare unstable mutable state.
+- Make `HashSet` or `HashMap` misbehave after persist/update.
+- Accidentally trigger extra SQL just to log an entity.
 
-Nếu dùng Lombok, nên chỉ định rõ thành phần được đưa vào equals/hashCode hoặc tự viết hợp đồng equality có chủ đích. Không để toàn bộ entity fields tự động tham gia mà không kiểm tra vòng đời ORM.
+If using Lombok, explicitly specify which components go into `equals/hashCode` or write the equality contract intentionally. Do not let all entity fields participate automatically without checking the ORM lifecycle.
 
-## 22. Khóa chính ghép: định danh gồm nhiều thuộc tính
+## 22. Composite Primary Keys: Identity Across Multiple Attributes
 
-Không phải mọi entity có `Long id` đơn. Có entity dùng composite key, ví dụ mỗi sản phẩm chỉ duy nhất theo `tenantId` và `productCode`.
+Not every entity has a single `Long id`. Some entities use composite keys, e.g., each product is unique per `tenantId` and `productCode`.
 
-Một identifier class:
+An identifier class:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -1137,19 +1137,19 @@ public class Product {
 }
 ```
 
-`ProductKey` phải có `equals/hashCode` nhất quán vì giá trị định danh ghép cần được dùng như một value object. **Các thành phần khóa không nên đổi trong vòng đời entity persisted**.
+`ProductKey` must have consistent `equals/hashCode` because a composite identifier must behave as a value object. **Key components should not change during the persisted entity's lifecycle**.
 
-Khi so sánh hai `Product` từ các Session khác nhau, có thể so sánh `ProductKey` nếu cùng persistence namespace và cùng entity type:
+When comparing two `Product`s from different Sessions, you can compare `ProductKey` if they share the same persistence namespace and entity type:
 
 ```java
 boolean sameId = a.getId().equals(b.getId());
 ```
 
-Lưu ý: so sánh `EmbeddedId` là so sánh một **value object**; việc entity `equals` có dùng `EmbeddedId` làm căn cứ hay không vẫn là quyết định độc lập của class.
+Note: comparing `EmbeddedId` compares a **value object**; whether entity `equals` itself uses `EmbeddedId` remains an independent design decision for the class.
 
-## 23. Multi-tenancy và nhiều database: ID bằng nhau chưa đủ
+## 23. Multi-Tenancy and Multiple Databases: Equal IDs Are Not Enough
 
-Giả sử hai tenant đều có row `customers.id = 42`:
+Suppose two tenants both have a row `customers.id = 42`:
 
 ```text
 Tenant HCM:
@@ -1159,18 +1159,18 @@ Tenant HN:
   customers.id=42, customer_code="CUS-HN-42"
 ```
 
-Nếu ứng dụng dùng schema-per-tenant hoặc database-per-tenant, `id = 42` chỉ duy nhất trong **phạm vi tenant**. Hai object này không phải cùng khách hàng.
+If the application uses schema-per-tenant or database-per-tenant, `id = 42` is unique only **within a tenant**. These two objects are not the same customer.
 
-Cần xác định namespace identity:
+Define the identity namespace:
 
 ```text
-Entity identity trong từng persistence scope
+Entity identity within each persistence scope
 = (Entity type, Tenant/Database scope, Primary key)
 ```
 
-Trong một Hibernate Session gắn tenant, context chứa thông tin tenant theo cấu hình multi-tenancy. Nhưng một utility `sameCustomerById(a, b)` chỉ nhận hai entity object có thể **không tự biết tenant mà mỗi object đến từ**.
+In a tenant-bound Hibernate Session, the context holds tenant information per multi-tenancy configuration. However, a utility `sameCustomerById(a, b)` accepting only two entity objects may **not automatically know which tenant each object came from**.
 
-Một DTO mang định danh toàn cục có thể thiết kế:
+A DTO carrying a global identifier can be designed as:
 
 ```java
 public record CustomerRef(
@@ -1179,23 +1179,23 @@ public record CustomerRef(
 ) {}
 ```
 
-`record` tự có value equality theo hai thành phần. Khi truyền định danh qua service, message hay API, kiểu tham chiếu rõ namespace giúp tránh đồng nhất nhầm các hàng có cùng numeric ID.
+`record` inherently provides value equality over both components. When passing identifiers across services, messages, or APIs, a namespace-explicit reference avoids mistaking rows with the same numeric ID.
 
-Nếu nghiệp vụ có global UUID được cấp duy nhất trên mọi tenant, có thể dùng nó làm business reference xuyên tenant, nhưng vẫn phải xác định domain contract và bảo vệ quyền truy cập.
+If the business has a global UUID unique across all tenants, it can be used as a cross-tenant business reference, though domain contracts and access controls must still be enforced.
 
-## 24. Entity type và hierarchy: cùng ID nhưng khác loại
+## 24. Entity Type and Hierarchy: Same ID, Different Type
 
-Giả sử có `Invoice` ID 42 và `Customer` ID 42. Chúng là hai entity khác nhau:
+Suppose there is an `Invoice` with ID 42 and a `Customer` with ID 42. They are two different entities:
 
 ```text
 (Customer, 42) != (Invoice, 42)
 ```
 
-Với inheritance hierarchy, một ID có thể cần được xem trong phạm vi root entity mapping hoặc concrete subtype tùy inheritance strategy. Vì vậy, equality implementation phải phù hợp mapping của hierarchy, proxy behavior và cách ORM định nghĩa entity key.
+With an inheritance hierarchy, an ID may need to be scoped to the root entity mapping or concrete subtype depending on the inheritance strategy. Thus, the equality implementation must align with hierarchy mapping, proxy behavior, and how the ORM defines entity keys.
 
-Một nguyên tắc an toàn: **không áp dụng method so sánh entity “mọi loại” bằng mỗi `getId()`**.
+A safe rule: **never write a "universal" entity comparison method using only `getId()`**.
 
-Ví dụ không nên viết helper chung:
+An example helper not to write:
 
 ```java
 boolean sameEntity(Object a, Object b) {
@@ -1203,21 +1203,21 @@ boolean sameEntity(Object a, Object b) {
 }
 ```
 
-Thiếu kiểm tra null, type, tenant và identifier extraction hợp lệ, helper này có thể gộp những entity không liên quan.
+Lacking null, type, tenant, and proper identifier extraction checks, this helper can conflate unrelated entities.
 
-### Nên chọn equality ở đâu?
+### Where Should Equality Live?
 
-Có ba nơi có thể đặt phép so sánh:
+There are three places to put comparisons:
 
-1. **Trong entity `equals/hashCode`:** khi domain có contract ổn định và entity thường đi qua Set/Map.
-2. **Trong một value object reference/ID:** ví dụ `CustomerRef(tenantId, customerId)`; thường phù hợp khi chuyển giữa service hoặc request.
-3. **Trong service method có điều kiện rõ:** ví dụ `sameCustomerInCurrentTenant(a,b)`.
+1. **In entity `equals/hashCode`:** when the domain has a stable contract and entities frequently pass through Sets/Maps.
+2. **In a reference/ID value object:** such as `CustomerRef(tenantId, customerId)`; often fits passing between services or requests.
+3. **In a service method with explicit conditions:** such as `sameCustomerInCurrentTenant(a, b)`.
 
-Không bắt buộc mọi entity phải override `equals()`. Nếu một application không dùng entity xuyên các collection đòi value equality, và chỉ thao tác trong một Session, reference equality mặc định có thể là lựa chọn đơn giản hơn. Điều quan trọng là hiểu hệ quả khi đưa object qua Session khác.
+Not every entity has to override `equals()`. If an application does not use entities across collections requiring value equality and operates only within one Session, default reference equality can be simpler. What matters is understanding the consequences when passing objects across Sessions.
 
-## 25. Truy vấn và so sánh entity không thay thế việc kiểm soát quyền
+## 25. Querying and Comparing Entities Does Not Replace Access Control
 
-Giả sử request gửi `customerId = 42`. Code sau:
+Suppose a request sends `customerId = 42`. The code:
 
 ```java
 Customer requested = session.find(Customer.class, 42L);
@@ -1227,19 +1227,19 @@ if (requested.equals(currentCustomer)) {
 }
 ```
 
-chỉ có ý nghĩa sau khi xác định:
+is meaningful only after verifying:
 
-- `currentCustomer` được tải từ nguồn nào?
-- Hai entity có cùng tenant/database không?
-- Request có quyền xem hoặc sửa Customer#42 không?
-- Equality contract có thực sự kiểm tra identity không?
-- Một trong hai object có thể là transient/detached/proxy không?
+- Where was `currentCustomer` loaded from?
+- Do both entities belong to the same tenant/database?
+- Is the request authorized to view or edit Customer#42?
+- Does the equality contract actually verify identity?
+- Could either object be transient/detached/proxy?
 
-Truy vấn bằng ID dễ bị sử dụng sai nếu ứng dụng bỏ qua tenant restriction hoặc authorization. Hai object cùng persistent identity không có nghĩa mọi người dùng đều được phép thao tác với nó. Equality phục vụ **mô hình danh tính**, không thay thế **security policy**.
+Lookups by ID are easily misused if the application omits tenant restrictions or authorization. Two objects having the same persistent identity does not mean every user is allowed to act on it. Equality serves the **identity model**, not **security policy**.
 
-## 26. So sánh entity với DTO hay record
+## 26. Comparing Entities With DTOs or Records
 
-Một DTO record thường có value semantics khác entity:
+A DTO record typically has value semantics distinct from entities:
 
 ```java
 public record CustomerView(
@@ -1248,7 +1248,7 @@ public record CustomerView(
 ) {}
 ```
 
-Hai record được coi bằng nhau nếu các component bằng nhau:
+Two records are considered equal if their components are equal:
 
 ```java
 CustomerView a = new CustomerView(42L, "Nguyễn An");
@@ -1257,7 +1257,7 @@ CustomerView b = new CustomerView(42L, "Nguyễn An");
 System.out.println(a.equals(b)); // true
 ```
 
-Nếu tên khác:
+If the name differs:
 
 ```java
 CustomerView c = new CustomerView(42L, "Nguyễn An mới");
@@ -1265,41 +1265,41 @@ CustomerView c = new CustomerView(42L, "Nguyễn An mới");
 System.out.println(a.equals(c)); // false
 ```
 
-Dù hai view cùng ID 42, record equality còn xét `name`. Đây là **value equality của snapshot DTO**, không phải persistent identity của entity.
+Even though both views share ID 42, record equality also checks `name`. That is **DTO snapshot value equality**, not entity persistent identity.
 
-Nếu muốn DTO chỉ biểu diễn định danh, dùng một record reference:
+If you want a DTO representing only identity, use a reference record:
 
 ```java
 public record CustomerId(Long value) {}
 ```
 
-hoặc `CustomerRef` có tenant ID như phần trước. Như vậy, bạn có thể sử dụng value equality rõ ràng mà không cần tùy biến `equals()` của mọi entity.
+or `CustomerRef` with a tenant ID as shown earlier. This lets you use clear value equality without customizing `equals()` on every entity.
 
-### Vì sao nên chuyển sang DTO trước khi đóng Session?
+### Why Convert to a DTO Before Closing the Session?
 
-DTO tránh việc serialize một entity chứa lazy proxies, collection chưa tải và managed state. Nó cũng giúp định nghĩa rõ contract dữ liệu gửi giữa request/service. Khi nhận DTO ở transaction mới, service tải entity managed theo ID và áp dụng thay đổi được phép.
+DTOs avoid serializing entities containing lazy proxies, unloaded collections, and managed state. They also clearly define the data contract sent between requests/services. When receiving a DTO in a new transaction, the service loads the managed entity by ID and applies permitted changes.
 
-## 27. Những API hữu ích khi xử lý nhiều Session
+## 27. Useful APIs When Working Across Multiple Sessions
 
-| API | Vai trò | Lưu ý |
+| API | Role | Notes |
 |---|---|---|
-| `session.find(Entity.class, id)` | Tải managed entity theo ID | Trả null nếu không tìm thấy; có thể dùng first-level cache |
-| `session.getReference(Entity.class, id)` | Lấy reference/proxy theo ID | Có thể chưa SELECT; lỗi nếu entity không tồn tại có thể xuất hiện lúc dùng |
-| `session.contains(entity)` | Kiểm tra chính object có managed trong Session | Không đồng nghĩa “DB có hàng cùng ID” |
-| `session.persist(entity)` | Đưa entity mới vào managed state | Không dùng như merge detached graph |
-| `session.merge(detached)` | Sao chép state vào managed instance | Dùng object trả về |
-| `session.detach(entity)` / `session.evict(entity)` | Bỏ quản lý một entity | Không xóa hàng DB |
-| `session.clear()` | Detach toàn bộ entities trong Session | Các tham chiếu Java bên ngoài vẫn tồn tại |
-| `session.refresh(entity)` | Yêu cầu làm mới state managed từ DB theo contract | Cần entity managed và transaction/context phù hợp |
-| `sessionFactory.getCache()` | Truy cập cơ chế cache cấp SessionFactory | Không biến nhiều Session thành cùng persistence context |
+| `session.find(Entity.class, id)` | Loads a managed entity by ID | Returns null if not found; may use first-level cache |
+| `session.getReference(Entity.class, id)` | Obtains a reference/proxy by ID | May skip SELECT initially; missing-entity error can surface on use |
+| `session.contains(entity)` | Checks if this exact object is managed in the Session | Not synonymous with "DB has a row with this ID" |
+| `session.persist(entity)` | Places a new entity into managed state | Do not use like merge on detached graphs |
+| `session.merge(detached)` | Copies state into a managed instance | Use the returned object |
+| `session.detach(entity)` / `session.evict(entity)` | Stops managing an entity | Does not delete the DB row |
+| `session.clear()` | Detaches all entities in the Session | External Java references still remain |
+| `session.refresh(entity)` | Requests refreshing managed state from DB per contract | Requires a managed entity and appropriate transaction/context |
+| `sessionFactory.getCache()` | Accesses SessionFactory-level cache mechanisms | Does not turn multiple Sessions into one persistence context |
 
-Các API cụ thể có thể khác chút theo Hibernate/Jakarta Persistence version. Bảng diễn đạt semantics chung trong trường hợp sử dụng phổ biến.
+Specific APIs may vary slightly by Hibernate/Jakarta Persistence version. The table expresses general semantics in common usage.
 
-## 28. Kiểm thử trường hợp một Session và nhiều Session
+## 28. Testing Single-Session and Multi-Session Cases
 
-Để hiểu rõ identity, nên dùng integration tests với database thật và Hibernate SessionFactory đang cấu hình.
+To understand identity thoroughly, use integration tests with a real database and your configured Hibernate `SessionFactory`.
 
-### 28.1. Test cùng Session
+### 28.1. Same-Session Test
 
 ```java
 @Test
@@ -1314,9 +1314,9 @@ void sameSessionReturnsSameManagedInstance() {
 }
 ```
 
-`assertSame` kiểm tra Java reference, không gọi `equals`. Test này cho biết first-level cache và identity map hoạt động theo kỳ vọng.
+`assertSame` checks Java reference identity without calling `equals`. This test shows the first-level cache and identity map working as expected.
 
-### 28.2. Test hai Session độc lập
+### 28.2. Two Independent Sessions Test
 
 ```java
 @Test
@@ -1339,9 +1339,9 @@ void differentSessionsCanHoldDifferentInstancesOfSameRow() {
 }
 ```
 
-Test này **cố ý không assert `a.equals(b)`**, vì kết quả phải theo equality contract thực tế của entity.
+This test **intentionally does not assert `a.equals(b)`**, because that outcome must match the entity's actual equality contract.
 
-### 28.3. Test hai transient entities
+### 28.3. Two Transient Entities Test
 
 ```java
 @Test
@@ -1352,14 +1352,14 @@ void differentNewCustomersDoNotEqualByNullId() {
     assertNull(a.getId());
     assertNull(b.getId());
 
-    // Khi dùng equality theo ID non-null:
+    // When using non-null ID equality:
     assertNotEquals(a, b);
 }
 ```
 
-Nếu entity không override `equals`, assertion cũng đúng vì khác reference. Nếu entity so sánh bằng immutable business key, nó đúng vì hai mã khác. Test quan trọng là **không coi null ID của hai object mới là bằng nhau**.
+If the entity does not override `equals`, the assertion also passes because references differ. If the entity compares by an immutable business key, it passes because the two codes differ. The key check is **not treating null IDs on two new objects as equal**.
 
-### 28.4. Test ổn định trong HashSet trước/sau persist
+### 28.4. `HashSet` Stability Before/After `persist` Test
 
 ```java
 @Test
@@ -1380,9 +1380,9 @@ void entityShouldRemainFindableInHashSetAfterPersist() {
 }
 ```
 
-Nếu `hashCode` dựa vào generated ID, test có thể phơi bày lỗi bucket. Đây là lý do cần thử vòng đời transient → managed → detached trong Java collections.
+If `hashCode` depends on a generated ID, the test can expose the bucket bug. That is why you should test the transient → managed → detached lifecycle inside Java collections.
 
-### 28.5. Test `merge` trả về managed instance khác
+### 28.5. `merge` Returns a Different Managed Instance Test
 
 ```java
 @Test
@@ -1408,11 +1408,11 @@ void mergeReturnsManagedCopy() {
 }
 ```
 
-Các snippet giả định JUnit 5 assertions/imports, dữ liệu Customer#42 được setup và test database được cô lập. Test không phải chạy trong STEP 4; đây chỉ là ví dụ giáo trình minh họa cách kiểm chứng.
+These snippets assume JUnit 5 assertions/imports, `Customer#42` test data set up, and an isolated test database. These examples are curriculum illustrations showing how to verify behavior.
 
-### 28.6. Test proxy
+### 28.6. Proxy Test
 
-Với một entity hỗ trợ lazy proxy:
+For an entity supporting lazy proxies:
 
 ```java
 Customer proxy;
@@ -1426,24 +1426,24 @@ try (Session s2 = sessionFactory.openSession()) {
     loaded = s2.find(Customer.class, 42L);
 }
 
-// Đảm bảo phép equality được chọn không buộc
-// đọc lazy field của proxy đã detached.
+// Ensure the chosen equality does not force
+// reading lazy fields on an already-detached proxy.
 ```
 
-Nếu `equals` dựa trên getter ID, hãy xác minh nó không gây truy cập DB ngoài ý muốn trong version Hibernate đang dùng. Nếu implementation dùng runtime class, test proxy càng cần thiết.
+If `equals` relies on the ID getter, verify it does not trigger unintended DB access on the Hibernate version in use. If the implementation uses runtime class, proxy testing is all the more critical.
 
-## 29. Kiểm thử optimistic locking với hai Session
+## 29. Testing Optimistic Locking With Two Sessions
 
-Một test concurrency có thể thiết kế:
+A concurrency test can be structured as:
 
-1. Mở Session A, bắt đầu transaction A, đọc Customer#42.
-2. Mở Session B, bắt đầu transaction B, đọc Customer#42.
-3. B sửa name và commit, khiến version tăng.
-4. A sửa name theo state cũ rồi flush/commit.
-5. Xác nhận transaction A nhận optimistic locking failure nếu versioned update được áp dụng đúng.
-6. Rollback A, mở Session mới và xác nhận dữ liệu cuối cùng là thay đổi từ B.
+1. Open Session A, start transaction A, read Customer#42.
+2. Open Session B, start transaction B, read Customer#42.
+3. B modifies `name` and commits, incrementing `version`.
+4. A modifies `name` on its stale state and flushes/commits.
+5. Verify transaction A receives an optimistic locking failure when versioned updates are properly applied.
+6. Roll back A, open a fresh Session, and confirm the final data reflects B's change.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Session a = sessionFactory.openSession();
@@ -1460,7 +1460,7 @@ try {
     txB.commit();
 
     ca.rename("Tên từ A");
-    // Với @Version, flush/commit A có thể báo conflict.
+    // With @Version, flushing/committing A may report a conflict.
     txA.commit();
 } finally {
     if (txA.isActive()) txA.rollback();
@@ -1470,25 +1470,25 @@ try {
 }
 ```
 
-Mức isolation/locking của database và test infrastructure có thể khiến các bước này cần sắp xếp lại để tránh lock wait hoặc deadlock. Trong integration test thật, nên dùng cơ chế transaction choreography/threads phù hợp, exception assertion rõ ràng và timeout có kiểm soát.
+Database isolation/locking levels and test infrastructure may require ordering these steps carefully to avoid lock waits or deadlocks. In real integration tests, use proper transaction choreography/threads, explicit exception assertions, and controlled timeouts.
 
-Bài học muốn nhấn mạnh: **cùng persistent identity không đồng nghĩa hai transaction có state hợp lệ đồng thời để ghi**. `@Version` giúp bảo vệ thay đổi theo phiên bản, không liên quan đến kết quả `==`.
+The lesson emphasizes: **sharing persistent identity does not mean two transactions hold valid concurrent state to write**. `@Version` protects versioned changes and has nothing to do with `==` results.
 
-## 30. Khi nào `refresh()` và `clear()` hữu ích?
+## 30. When Are `refresh()` and `clear()` Useful?
 
-Giả sử Session A đã tải Customer, sau đó Session B commit thay đổi. Session A đang giữ snapshot cũ:
+Suppose Session A loaded Customer, and later Session B committed an update. Session A still holds the stale snapshot:
 
 ```java
 Customer a = sessionA.find(Customer.class, 42L);
 
-// Session B update cùng row và commit...
+// Session B updates the same row and commits...
 
 sessionA.refresh(a);
 ```
 
-`refresh` yêu cầu Hibernate làm mới state của managed object từ database theo contract và isolation hiện hành. Nếu transaction isolation giữ snapshot cũ, cần hiểu quy tắc hiển thị của DBMS; không đảm bảo mọi trường hợp refresh ở transaction đang chạy đều vượt qua isolation semantics.
+`refresh` asks Hibernate to refresh the managed object's state from the database per contract and current isolation. If transaction isolation retains an older snapshot, understand your DBMS visibility rules; refreshing inside a running transaction is not guaranteed to bypass isolation semantics in every case.
 
-Nếu muốn Hibernate không dùng managed instance cũ khi truy vấn lần sau:
+If you want Hibernate not to reuse the old managed instance on the next query:
 
 ```java
 sessionA.clear();
@@ -1496,13 +1496,13 @@ sessionA.clear();
 Customer reloaded = sessionA.find(Customer.class, 42L);
 ```
 
-`clear()` detach tất cả managed entities, rồi lần `find` sau có thể tạo managed instance mới. Bản `a` cũ vẫn tồn tại như một detached object; nó không biến mất khỏi Java heap chỉ vì Session đã clear.
+`clear()` detaches all managed entities, so a subsequent `find` can create a new managed instance. The old `a` still exists as a detached object; it does not vanish from the Java heap just because the Session was cleared.
 
-`refresh` và `clear` là thao tác quản lý state, **không sửa hợp đồng `equals/hashCode`**. Nếu equality dựa trên mutable fields, refresh vẫn có thể làm giá trị tham gia equality thay đổi và gây vấn đề với hash collections.
+`refresh` and `clear` are state-management operations; **they do not fix a broken `equals/hashCode` contract**. If equality depends on mutable fields, `refresh` can still change values participating in equality and break hash collections.
 
-## 31. Xử lý collection quan hệ giữa nhiều Session
+## 31. Handling Relationship Collections Across Multiple Sessions
 
-Giả sử một `Order` có nhiều `OrderLine` và code làm:
+Suppose an `Order` has multiple `OrderLine`s and code writes:
 
 ```java
 Set<OrderLine> lines = new HashSet<>();
@@ -1510,19 +1510,19 @@ lines.add(lineFromSessionA);
 lines.add(lineFromSessionB);
 ```
 
-Nếu hai line từ các Session khác nhau cùng database row, collection có thể chứa trùng theo reference mặc định. Điều này có thể biểu hiện thành:
+If two lines from different Sessions represent the same database row, the collection can hold duplicates under default reference equality. This can manifest as:
 
-- Hiển thị trùng item.
-- Cố thêm một child trùng vào relationship.
-- Không xóa được item khỏi Set khi dùng object detached được load lại.
-- Hibernate phát hiện xung đột persistence identity khi cascade/flush.
-- Unique constraint tại DB bị vi phạm.
+- Duplicate items displayed.
+- Attempting to add a duplicate child to a relationship.
+- Failing to remove an item from a Set when using a reloaded detached object.
+- Hibernate detecting a persistence-identity conflict during cascade/flush.
+- Database unique constraint violations.
 
-Với association `Set`, Java equality contract ảnh hưởng trực tiếp cách collection nhận diện phần tử. Nhưng đổi entity `equals` không phải cách chữa mọi sai lệch relationship mapping: cần thiết kế owning side, cascade, orphan removal, unique constraints và thứ tự thao tác đúng.
+For `Set` associations, the Java equality contract directly affects how the collection identifies elements. Yet changing entity `equals` is not a fix for every relationship mapping mistake: you still need proper owning side, cascades, orphan removal, unique constraints, and operation ordering.
 
-### Một mẫu an toàn hơn khi xử lý ID từ nhiều request
+### A Safer Pattern When Processing IDs Across Requests
 
-Thay vì giữ các detached entity trong Set:
+Instead of keeping detached entities in a Set:
 
 ```java
 Set<Long> selectedLineIds = new HashSet<>();
@@ -1530,21 +1530,21 @@ selectedLineIds.add(lineIdA);
 selectedLineIds.add(lineIdB);
 ```
 
-Sau đó trong transaction mới, tải những child cần thiết theo ID và xác minh tất cả đều thuộc đúng Order/tenant. Với dữ liệu có nhiều loại entity hoặc multi-tenancy, dùng kiểu reference gồm type/tenant/id.
+Then inside a new transaction, load the needed children by ID and verify they all belong to the right Order/tenant. For data spanning multiple entity types or multi-tenancy, use a reference type containing type/tenant/id.
 
-Đây là cách giảm sự phụ thuộc vào entity equality khi trao đổi dữ liệu giữa các ranh giới giao dịch.
+This reduces reliance on entity equality when passing data across transaction boundaries.
 
-## 32. Tránh so sánh mọi field của entity
+## 32. Avoid Comparing Every Field of an Entity
 
-Một entity thường có:
+An entity typically contains:
 
-- Dữ liệu thay đổi (`name`, `status`, `updatedAt`).
-- Association lazy (`orders`, `address`).
-- Version cho optimistic locking (`version`).
-- ID do database sinh.
-- Field dùng cho audit hoặc cache.
+- Mutable data (`name`, `status`, `updatedAt`).
+- Lazy associations (`orders`, `address`).
+- Version for optimistic locking (`version`).
+- Database-generated ID.
+- Audit or caching fields.
 
-Nếu `equals` so sánh tất cả:
+If `equals` compares all of them:
 
 ```java
 return Objects.equals(id, other.id)
@@ -1553,11 +1553,11 @@ return Objects.equals(id, other.id)
     && Objects.equals(orders, other.orders);
 ```
 
-thì cùng một hàng DB có thể trở thành “không bằng nhau” chỉ vì hai Session đang giữ state khác nhau; hơn nữa, equality có thể kích hoạt load collection và đệ quy vô hạn ở graph hai chiều.
+then the same DB row can become "unequal" simply because two Sessions hold different states; moreover, equality can trigger collection loading and infinite recursion in bidirectional graphs.
 
-**Entity identity** không phải **deep object graph equality**. Nếu nghiệp vụ cần so sánh nội dung thay đổi, hãy tạo một snapshot/value object riêng hoặc một comparator chuyên biệt, có danh sách field rõ ràng.
+**Entity identity** is not **deep object graph equality**. If business logic needs to compare changed contents, create a dedicated snapshot/value object or specialized comparator with an explicit field list.
 
-Ví dụ:
+Example:
 
 ```java
 public record CustomerSnapshot(
@@ -1565,11 +1565,11 @@ public record CustomerSnapshot(
 ) {}
 ```
 
-Hai `CustomerSnapshot` có thể được so sánh theo giá trị đầy đủ, giúp xác định nội dung khác nhau. Điều này khác với hỏi “hai entity có cùng ID không?”.
+Two `CustomerSnapshot`s can be compared by full values, helping determine content differences. This is different from asking "do two entities have the same ID?"
 
-## 33. Phân biệt các mục tiêu so sánh trong code review
+## 33. Distinguishing Comparison Goals in Code Reviews
 
-Khi thấy code:
+When reviewing code like:
 
 ```java
 if (a.equals(b)) {
@@ -1577,135 +1577,135 @@ if (a.equals(b)) {
 }
 ```
 
-cần xác định chính xác **ý định**:
+determine the exact **intent**:
 
-| Ý định | Phương pháp thường phù hợp |
+| Intent | Usually Appropriate Method |
 |---|---|
-| Kiểm tra hai biến là cùng Java object | `a == b` |
-| Kiểm tra cùng managed instance trong một Session | `a == b` kết hợp kiểm soát persistence context |
-| Kiểm tra cùng persisted row trong cùng namespace | Entity type + non-null ID |
-| Kiểm tra cùng mã nghiệp vụ bất biến | So sánh immutable natural/business key theo contract |
-| Kiểm tra nội dung DTO bằng nhau | Record/value-object equality |
-| Kiểm tra entity có đang thuộc Session | `session.contains(entity)` |
-| Kiểm tra dữ liệu còn mới khi UPDATE | `@Version`/optimistic lock, không phải `equals` |
-| Kiểm tra quyền truy cập | Authorization/tenant policy, không chỉ identity |
-| Kiểm tra graph object đã thay đổi chỗ nào | Snapshot/comparator/diff chuyên biệt |
+| Checking if two variables are the same Java object | `a == b` |
+| Checking if it is the same managed instance in one Session | `a == b` combined with persistence context control |
+| Checking if it is the same persisted row in the same namespace | Entity type + non-null ID |
+| Checking if it has the same immutable business code | Compare immutable natural/business key per contract |
+| Checking if DTO contents match | Record/value-object equality |
+| Checking if an entity currently belongs to a Session | `session.contains(entity)` |
+| Checking if data is still fresh on UPDATE | `@Version`/optimistic lock, not `equals` |
+| Checking access permission | Authorization/tenant policy, not identity alone |
+| Checking where an object graph changed | Dedicated snapshot/comparator/diff |
 
-Một method có tên `sameCustomer` nên ghi rõ contract: cùng reference, cùng ID trong tenant hay cùng business code? Tên và kiểu tham số rõ sẽ giảm lỗi khi nhiều developer sử dụng.
+A method named `sameCustomer` should document its contract clearly: same reference, same ID within tenant, or same business code? Clear naming and parameter types reduce bugs when multiple developers use it.
 
-## 34. Các lỗi thường gặp và cách khắc phục
+## 34. Common Mistakes and How to Fix Them
 
-### Lỗi 1: “Hai Session tải cùng ID nhưng `equals` trả false”
+### Mistake 1: "Two Sessions load the same ID, yet `equals` returns false"
 
-Nguyên nhân thường là entity giữ `Object.equals` mặc định. Nếu nghiệp vụ cần value-based persistent identity, xây dựng contract equality phù hợp hoặc so sánh ID/type ở service. Không xem việc khác reference là lỗi first-level cache.
+The usual cause is the entity keeping default `Object.equals`. If the business needs value-based persistent identity, establish an appropriate equality contract or compare ID/type in the service. Do not treat different references as a first-level cache bug.
 
-### Lỗi 2: “Hai entity mới chưa persist bị coi bằng nhau”
+### Mistake 2: "Two new unpersisted entities are treated as equal"
 
-Nguyên nhân có thể là `Objects.equals(id, other.id)` với cả hai ID null. Sửa bằng cách yêu cầu ID khác null khi so sánh persisted identity, hoặc dùng immutable business key duy nhất đã biết trước persist.
+The cause may be `Objects.equals(id, other.id)` with both IDs null. Fix by requiring non-null IDs when comparing persisted identity, or using a unique immutable business key already known before persisting.
 
-### Lỗi 3: “Không tìm thấy entity trong `HashSet` sau khi persist”
+### Mistake 3: "Entity cannot be found in `HashSet` after persisting"
 
-Nguyên nhân thường do hash code thay đổi khi ID được sinh. Tránh dùng generated ID trực tiếp trong `hashCode` khi object có thể được đưa vào hash-based collection trước persist.
+The usual cause is the hash code changing when the ID is generated. Avoid using a generated ID directly in `hashCode` when the object can enter a hash-based collection before persisting.
 
-### Lỗi 4: “Proxy và entity thật cùng ID nhưng `equals` sai”
+### Mistake 4: "Proxy and real entity share the same ID, yet `equals` fails"
 
-Nguyên nhân có thể là `getClass()` so sánh runtime proxy subclass với entity class; hoặc `equals` đọc lazy fields. Cần chọn chiến lược proxy-aware, kiểm thử trên Hibernate version thực tế.
+The cause may be `getClass()` comparing the runtime proxy subclass against the entity class, or `equals` reading lazy fields. Choose a proxy-aware strategy and test on your actual Hibernate version.
 
-### Lỗi 5: “`merge` đã chạy nhưng object truyền vào vẫn detached”
+### Mistake 5: "`merge` ran, yet the passed-in object is still detached"
 
-Đây là hành vi đúng. Sử dụng entity mà `merge` trả về để thao tác managed state. Không mặc định input object đổi reference hoặc tự gia nhập persistence context.
+This is expected behavior. Use the entity returned by `merge` to operate on managed state. Do not assume the input object changes reference or joins the persistence context.
 
-### Lỗi 6: “Tải lại entity sau khi Session B commit mà Session A vẫn có tên cũ”
+### Mistake 6: "Reloaded the entity after Session B committed, yet Session A still has the old name"
 
-Persistence context A giữ managed snapshot cũ. Xác định transaction isolation, cache và quy trình refresh/clear/reopen Session phù hợp. ID equality không giải quyết độ mới dữ liệu.
+Persistence context A retains its old managed snapshot. Review transaction isolation, caching, and appropriate refresh/clear/reopen Session workflows. ID equality does not solve data freshness.
 
-### Lỗi 7: “`merge` của entity cũ ghi đè dữ liệu mới”
+### Mistake 7: "`merge` of a stale entity overwrote fresh data"
 
-Cần quản lý optimistic locking và kiểm soát field được cập nhật. Ưu tiên DTO + load managed entity trong transaction mới nếu chỉ sửa một vài thuộc tính được phép.
+Manage optimistic locking and control which fields are updated. Prefer a DTO + loading the managed entity in a fresh transaction when only specific permitted attributes are edited.
 
-### Lỗi 8: “Hai ID 42 ở hai tenant bị coi là một”
+### Mistake 8: "Two IDs 42 across two tenants are treated as one"
 
-Chỉ so sánh ID mà bỏ namespace. Bổ sung tenant/database scope trong reference hoặc contract của service.
+Comparing IDs without namespace. Include tenant/database scope in the reference or service contract.
 
-### Lỗi 9: “Lombok entity gây LazyInitializationException khi log”
+### Mistake 9: "Lombok entity throws `LazyInitializationException` when logging"
 
-`toString`/`equals/hashCode` sinh tự động có thể đọc association lazy. Cấu hình rõ field được tham gia hoặc tự viết method an toàn.
+Auto-generated `toString`/`equals/hashCode` may read lazy associations. Explicitly configure participating fields or write safe methods manually.
 
-### Lỗi 10: “Session báo đã có object cùng ID”
+### Mistake 10: "Session reports an object with the same ID already exists"
 
-Trong một Session, Hibernate không quản lý hai instance khác nhau của cùng entity key. Một thao tác reattachment không đúng, ví dụ kiểu `update` với object detached khi Session đã load một instance cùng ID, có thể gây conflict. Dùng `merge` khi muốn copy state, hoặc thao tác trên managed instance hiện có.
+Within one Session, Hibernate does not manage two different instances of the same entity key. An improper reattachment operation, such as calling `update` on a detached object when the Session already loaded an instance with the same ID, can cause a conflict. Use `merge` when you want to copy state, or operate on the existing managed instance.
 
-## 35. Quy trình chọn equality cho một entity mới
+## 35. Process for Choosing Equality on a New Entity
 
-Một quy trình đơn giản nhưng hiệu quả:
+A simple yet effective workflow:
 
-**Bước 1 — Entity có được dùng làm phần tử `Set` hoặc key của `Map` không?** Nếu không, cân nhắc có thực sự cần override equality hay không.
+**Step 1 — Will the entity be used as a `Set` element or `Map` key?** If not, weigh whether overriding equality is truly necessary.
 
-**Bước 2 — Có một business key bất biến, duy nhất, gán ngay khi tạo không?** Nếu có, cân nhắc natural-key equality. Cần bảo đảm uniqueness/normalization toàn domain.
+**Step 2 — Is there an immutable, unique business key assigned at creation?** If so, consider natural-key equality. Ensure uniqueness/normalization across the entire domain.
 
-**Bước 3 — Nếu dùng generated primary key, lúc transient ID có null không?** Nếu có, `equals` cần tránh coi hai null ID là cùng persisted identity và `hashCode` cần giữ ổn định qua persist.
+**Step 3 — If using a generated primary key, is the ID null while transient?** If so, `equals` must avoid treating two null IDs as the same persisted identity, and `hashCode` must remain stable across persist.
 
-**Bước 4 — Entity có inheritance/proxy không?** Nếu có, thiết kế type equality tương thích proxy/hierarchy, không chỉ copy `getClass()==other.getClass()`.
+**Step 4 — Does the entity have inheritance/proxies?** If so, design type equality compatible with proxies/hierarchy rather than blindly copying `getClass()==other.getClass()`.
 
-**Bước 5 — Có multi-tenancy/nhiều DB không?** Nếu có, xác định namespace identity ở service/reference; đừng so sánh số ID trần xuyên scope.
+**Step 5 — Is there multi-tenancy or multiple DBs?** If so, define the identity namespace in services/references; do not compare bare numeric IDs across scopes.
 
-**Bước 6 — Có dùng detached entity/merge trong API không?** Nếu có, kiểm thử detached-versus-managed equality, xử lý stale state, và nhớ merge trả managed instance khác.
+**Step 6 — Are detached entities/`merge` used in APIs?** If so, test detached-versus-managed equality, handle stale state, and remember `merge` returns a different managed instance.
 
-**Bước 7 — Entity có lazy association/mutable collection không?** Tránh đưa chúng vào `equals/hashCode`.
+**Step 7 — Does the entity have lazy associations/mutable collections?** Keep them out of `equals/hashCode`.
 
-**Bước 8 — Kiểm thử vòng đời.** Transient, managed trong một Session, detached từ nhiều Session, merge, proxy, HashSet, inheritance và concurrency.
+**Step 8 — Test the lifecycle.** Transient, managed in one Session, detached across multiple Sessions, merge, proxies, `HashSet`, inheritance, and concurrency.
 
 ```mermaid
 flowchart TD
-    A["Cần so sánh entity?"] --> B{"Mục tiêu là cùng reference?"}
-    B -->|Có| R["Dùng =="]
-    B -->|Không| C{"So sánh persisted identity?"}
-    C -->|Có| D["Kiểm tra type + non-null ID + namespace"]
-    C -->|Không| E{"Có immutable business key?"}
-    E -->|Có| F["Cân nhắc equality theo business key"]
-    E -->|Không| G["Dùng value object/DTO comparator theo use case"]
-    D --> H["Kiểm thử transient, proxy,\nSession khác và HashSet"]
+    A["Need to compare entities?"] --> B{"Is the goal the same reference?"}
+    B -->|Yes| R["Use =="]
+    B -->|No| C{"Comparing persisted identity?"}
+    C -->|Yes| D["Check type + non-null ID + namespace"]
+    C -->|No| E{"Is there an immutable business key?"}
+    E -->|Yes| F["Consider business-key equality"]
+    E -->|No| G["Use a value object/DTO comparator per use case"]
+    D --> H["Test transient, proxies,\ndifferent Sessions, and HashSet"]
     F --> H
 ```
 
-## 36. Tổng kết: “cùng entity” có nhiều nghĩa
+## 36. Summary: "Same Entity" Has Multiple Meanings
 
-Xét hai object:
+Consider two objects:
 
 ```java
 Customer a = loadFromSessionA(42L);
 Customer b = loadFromSessionB(42L);
 ```
 
-Chúng có thể thỏa:
+They can satisfy:
 
 ```text
 a == b                           → false
 a.getId().equals(b.getId())      → true
-a.equals(b)                      → tùy contract equals()
-a.getName().equals(b.getName())  → tùy state/cập nhật ở mỗi Session
+a.equals(b)                      → depends on equals() contract
+a.getName().equals(b.getName())  → depends on state/updates in each Session
 ```
 
-Còn một managed instance trong cùng Session có thể thỏa:
+Meanwhile, a managed instance within the same Session can satisfy:
 
 ```java
 Customer x = session.find(Customer.class, 42L);
 Customer y = session.find(Customer.class, 42L);
 
-x == y // true, nếu row tồn tại.
+x == y // true, if the row exists.
 ```
 
-Các nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **First-level cache gắn với từng Session**, nên bảo đảm cùng Java reference chỉ nằm trong persistence context tương ứng.
-2. **Hai Session khác nhau có thể giữ hai Java object đại diện cùng database row.**
-3. **`==` kiểm tra reference**, không kiểm tra persisted identity xuyên Session.
-4. **`equals/hashCode` do domain thiết kế**, không mặc định so sánh ID; chúng phải nhất quán và ổn định, nhất là với `HashSet`.
-5. **Generated ID thay đổi từ null sang giá trị**, nên cần xử lý trạng thái transient đúng.
-6. **Proxy và inheritance làm việc xác định “cùng entity type” phức tạp hơn**; tránh equality đọc lazy fields.
-7. **`merge` trả về managed instance; object detached truyền vào vẫn detached.**
-8. **Cùng ID không có nghĩa cùng state mới nhất**; dùng transaction isolation, refresh và `@Version` khi cần xử lý concurrency.
-9. **ID có phạm vi**: entity type, database và tenant; không so sánh hai số ID một cách mù quáng.
-10. **DTO/reference value object thường tốt hơn để chuyển định danh qua các ranh giới request/service**, trong khi entity managed nên được thao tác trong transaction rõ ràng.
+1. **The first-level cache is tied to each Session**, so the same Java reference guarantee applies only within the corresponding persistence context.
+2. **Two different Sessions can hold two Java objects representing the same database row.**
+3. **`==` checks reference identity**, not persisted identity across Sessions.
+4. **`equals/hashCode` is designed by the domain**, not ID comparison by default; it must be consistent and stable, especially with `HashSet`.
+5. **Generated IDs change from null to a value**, so transient state must be handled properly.
+6. **Proxies and inheritance complicate determining "same entity type"**; avoid equality that reads lazy fields.
+7. **`merge` returns a managed instance; the detached object passed in remains detached.**
+8. **Same ID does not mean same latest state**; use transaction isolation, `refresh`, and `@Version` when handling concurrency.
+9. **IDs have scope**: entity type, database, and tenant; do not blindly compare two numeric IDs.
+10. **DTOs/reference value objects are usually better for transferring identifiers across request/service boundaries**, while managed entities should be operated on within clear transactions.
 
-Trong Hibernate, hiểu được ranh giới giữa **danh tính Java, danh tính trong Session và danh tính lưu trữ** là nền tảng để so sánh entity chính xác. Một thiết kế tốt sẽ nói rõ “bằng nhau” nghĩa là gì ở mỗi use case, thay vì để `==`, `equals` và `@Id` vô tình bị xem là ba cách viết của cùng một phép so sánh.
+In Hibernate, understanding the boundaries between **Java identity, in-Session identity, and persistence identity** is the foundation for comparing entities accurately. A sound design explicitly states what "equal" means in each use case, rather than letting `==`, `equals`, and `@Id` accidentally be treated as three ways of writing the same check.

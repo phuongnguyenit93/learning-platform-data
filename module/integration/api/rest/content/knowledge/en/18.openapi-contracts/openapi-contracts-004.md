@@ -1,43 +1,43 @@
-# paths, operations, parameters và requestBody
+# paths, operations, parameters, and requestBody
 
-> **Chương:** Hợp đồng OpenAPI  
-> **Module:** `INTEGRATION_API_REST` — học thiết kế REST API theo tài nguyên, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu rõ ràng; thực hành xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** OpenAPI Contracts  
+> **Module:** `INTEGRATION_API_REST` — learn to design REST APIs around resources, URIs, HTTP methods and status codes, and clear data contracts; practice authentication, authorization, error handling, and testing with Java/Spring or equivalent technology.
 
-OpenAPI giúp mô tả **client được phép gọi API như thế nào** mà không cần đọc mã nguồn server. Nhưng một tài liệu OpenAPI có thể parse hợp lệ vẫn khiến client gửi sai URI, đặt JSON vào query string, hiểu nhầm một header bắt buộc hoặc tưởng `required: true` tự bảo đảm server đã validate dữ liệu.
+OpenAPI helps describe **how clients are allowed to call an API** without reading server source code. Yet an OpenAPI document that parses cleanly can still lead clients to send wrong URIs, put JSON into query strings, misunderstand a required header, or assume `required: true` automatically guarantees server-side validation.
 
-Bài này tập trung vào bốn khối gắn chặt với một HTTP request: **`paths`** định danh các điểm truy cập; **operation** nói phương thức nào được thực hiện; **`parameters`** mô tả dữ liệu ở path/query/header/cookie; **`requestBody`** mô tả nội dung của thông điệp gửi lên. Ta dùng **OpenAPI 3.1** và ví dụ REST API quản lý đơn hàng, rồi đối chiếu với controller Spring Boot và các kiểm thử contract.
+This lesson focuses on four blocks tightly coupled to an HTTP request: **`paths`** identify access points; **operations** state which method is performed; **`parameters`** describe data in path/query/header/cookie; and **`requestBody`** describes the payload content sent up. We use **OpenAPI 3.1** and an order-management REST API example, then map it to Spring Boot controllers and contract tests.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Paths Object`, `Path Item Object` và `Operation Object`, tránh nhầm URL với HTTP method.
-2. Khai báo đúng `in: path`, `query`, `header`, `cookie`, bao gồm `required`, kiểu dữ liệu, định dạng và serialization.
-3. Định nghĩa `requestBody` với media type, JSON Schema, ví dụ và các quy tắc `required` khác nhau.
-4. Biết chọn nơi đặt input giữa URI parameters và body theo ngữ nghĩa HTTP.
-5. Ánh xạ tài liệu sang Spring MVC `@GetMapping`, `@PostMapping`, `@PatchMapping`, `@PathVariable`, `@RequestParam`, `@RequestHeader` và `@RequestBody`.
-6. Kiểm thử tính nhất quán giữa OpenAPI, response lỗi, xác thực/phân quyền và hành vi chạy thực tế.
-7. Tránh các lỗi phổ biến của client generation, component reuse và thay đổi hợp đồng.
+1. Distinguish `Paths Object`, `Path Item Object`, and `Operation Object`, avoiding confusion between URLs and HTTP methods.
+2. Properly declare `in: path`, `query`, `header`, and `cookie`, including `required`, data types, formats, and serialization.
+3. Define `requestBody` with media types, JSON Schemas, examples, and the different `required` rules.
+4. Choose where to place inputs between URI parameters and the body according to HTTP semantics.
+5. Map the specification to Spring MVC `@GetMapping`, `@PostMapping`, `@PatchMapping`, `@PathVariable`, `@RequestParam`, `@RequestHeader`, and `@RequestBody`.
+6. Test consistency across OpenAPI, error responses, authentication/authorization, and actual runtime behavior.
+7. Avoid common pitfalls in client generation, component reuse, and contract changes.
 
-## 1. Bốn tầng trong một lời gọi API
+## 1. Four Layers in an API Call
 
-Ví dụ: `POST /api/orders` nhận body JSON và header `Idempotency-Key`. Trong OpenAPI, các trách nhiệm được tách rõ:
+Example: `POST /api/orders` accepts a JSON body and an `Idempotency-Key` header. In OpenAPI, responsibilities are clearly separated:
 
-| Phần | Định nghĩa |
+| Section | Definition |
 | --- | --- |
-| `servers` | Base URL, ví dụ `https://api.example.test/api`. |
-| `paths` / Path Item | `/orders` — URI của resource; chứa các method `get`, `post`. |
-| **Operation** | `post` mô tả tạo đơn; `get` mô tả đọc collection. |
-| `parameters` | Query, path, header hoặc cookie; ví dụ `Idempotency-Key` ở header. |
-| `requestBody` | Body với media type `application/json` và schema. |
-| `responses` | Mã/status, headers và body phản hồi, ví dụ `201` và `Location`. |
-| `components` | Schemas, parameters, security schemes dùng lại qua `$ref`. |
+| `servers` | Base URL, e.g., `https://api.example.test/api`. |
+| `paths` / Path Item | `/orders` — URI of the resource; holds methods such as `get`, `post`. |
+| **Operation** | `post` describes order creation; `get` describes reading the collection. |
+| `parameters` | Query, path, header, or cookie inputs; e.g., `Idempotency-Key` in header. |
+| `requestBody` | Body with media type `application/json` and schema. |
+| `responses` | Status codes, headers, and response bodies, e.g., `201` and `Location`. |
+| `components` | Schemas, parameters, and security schemes reused via `$ref`. |
 
-`servers.url` đã có `/api` thì `paths./orders` tương ứng URI công khai `/api/orders`; đừng lặp `/api` vào path chỉ vì controller Spring có tiền tố ấy.
+If `servers.url` already contains `/api`, then `paths./orders` corresponds to the public URI `/api/orders`; do not repeat `/api` in the path merely because the Spring controller uses that prefix.
 
-## 2. Paths Object và Path Item: mô hình hóa resource
+## 2. Paths Object and Path Item: Modeling Resources
 
-Một cấu trúc tối thiểu:
+A minimal structure:
 
 ```yaml
 openapi: 3.1.0
@@ -71,18 +71,18 @@ paths:
           description: Order found
 ```
 
-Những quy tắc quan trọng:
+Key rules:
 
-- Khóa `paths` là **đường dẫn bắt đầu bằng `/`**; các phần `{orderId}` là **template expression**.
-- `/orders` là resource tập hợp; `/orders/{orderId}` mô tả một resource cụ thể. Chúng không tự quy định method; `get` và `post` mới là operation.
-- Mọi biến template dùng trong đường dẫn phải có **path parameter tương ứng**, ở Path Item hoặc Operation; path parameter **luôn** `required: true`.
-- Không tạo hai path template có hình dạng tương đương chỉ khác tên biến, ví dụ `/orders/{id}` và `/orders/{orderId}`, rồi mong router phân biệt được chúng như hai đường dẫn khác nhau.
-- Tránh những URI gây nhập nhằng với route cụ thể như `/orders/search` và `/orders/{orderId}` nếu routing, type và độ ưu tiên không được kiểm soát; phải thử trên framework thực tế.
-- Query string **không thuộc khóa path**. Viết `/orders` cùng `parameters: in: query`, không tạo path `/orders?page=1`.
+- `paths` keys are **paths starting with `/`**; segments like `{orderId}` are **template expressions**.
+- `/orders` is a collection resource; `/orders/{orderId}` describes a specific resource. They do not dictate methods by themselves; `get` and `post` are the operations.
+- Every template variable used in a path must have a **corresponding path parameter**, at either the Path Item or Operation level; path parameters are **always** `required: true`.
+- Do not create two equivalently shaped path templates differing only in variable names, such as `/orders/{id}` and `/orders/{orderId}`, expecting routers to treat them as distinct paths.
+- Avoid ambiguous URIs alongside concrete routes like `/orders/search` and `/orders/{orderId}` unless routing, types, and precedence are controlled and tested on the actual framework.
+- Query strings **do not belong in path keys**. Write `/orders` with `parameters: in: query`, never a path `/orders?page=1`.
 
-### Parameter chung ở Path Item
+### Shared Parameters on a Path Item
 
-Nếu cả GET và PATCH cùng dùng `orderId`, ta có thể đặt parameter ở Path Item:
+If both GET and PATCH use `orderId`, we can place the parameter on the Path Item:
 
 ```yaml
 paths:
@@ -103,13 +103,13 @@ paths:
         '204': { description: Updated }
 ```
 
-Operation có thể **ghi đè** một parameter chung theo cùng cặp (`name`, `in`), nhưng không thể dùng override để xóa parameter đã khai báo ở cấp Path Item. Một danh sách parameters không được chứa hai phần tử trùng (`name`, `in`).
+An Operation can **override** a shared parameter by the same `(name, in)` pair, but an override cannot delete a parameter declared at the Path Item level. A parameter list cannot contain two entries with duplicate `(name, in)`.
 
-**Đặt cùng một parameter ở đâu?** Đặt ở Path Item khi các operation thực sự cùng dùng một định nghĩa; đặt tại operation nếu parameter chỉ phục vụ method đó (ví dụ `Idempotency-Key` cho POST hay `If-Match` cho PATCH).
+**Where to place a shared parameter?** Put it on the Path Item when operations truly share the exact same definition; put it on the Operation if the parameter serves only that method (such as `Idempotency-Key` for POST or `If-Match` for PATCH).
 
-## 3. Operation Object: hành vi của một phương thức
+## 3. Operation Object: Behavior of a Method
 
-Một Operation Object nằm dưới `get`, `post`, `put`, `patch`, `delete`… của một Path Item. Nó có `operationId` **duy nhất trong toàn spec** (quan trọng với SDK), `summary`/`description`, `tags`, `parameters`, `requestBody`, `responses`, `security` và có thể `deprecated`. **`responses` là trường bắt buộc**; `requestBody` chỉ nên dùng khi HTTP method có ngữ nghĩa body đã được xác định.
+An Operation Object sits under `get`, `post`, `put`, `patch`, `delete`, etc. of a Path Item. It includes an **`operationId` unique across the entire spec** (important for SDKs), `summary`/`description`, `tags`, `parameters`, `requestBody`, `responses`, `security`, and optionally `deprecated`. **`responses` is a required field**; `requestBody` should only be used when the HTTP method has well-defined body semantics.
 
 ```yaml
 post:
@@ -121,20 +121,20 @@ post:
     '409': { description: Business conflict }
 ```
 
-Method quyết định HTTP semantics; `operationId` chỉ là định danh tài liệu, **không phải** idempotency key. Thay `operationId` hoặc thay media type/required parameters có thể phá client đã được sinh mã.
+The HTTP method determines protocol semantics; `operationId` is only a documentation identifier, **not** an idempotency key. Changing `operationId`, media types, or required parameters can break generated clients.
 
-## 4. Parameters: bốn vị trí, bốn kiểu ràng buộc
+## 4. Parameters: Four Locations, Four Constraint Types
 
-OpenAPI 3.x khai báo một Parameter Object với `name`, `in`, `required`, và thường có `schema`. Bốn giá trị `in` là:
+OpenAPI 3.x declares a Parameter Object with `name`, `in`, `required`, and typically `schema`. The four values of `in` are:
 
-| `in` | Vị trí thực | Ví dụ | Trường hợp điển hình |
+| `in` | Actual Location | Example | Typical Use Cases |
 | --- | --- | --- | --- |
-| `path` | Một thành phần của URI path. | `/orders/{orderId}` | Định danh tài nguyên; **bắt buộc** `required: true`. |
-| `query` | Query string phía sau `?`. | `?page=2&size=20` | Filter, sort, pagination, search. |
-| `header` | HTTP request header. | `If-Match: "v3"` | Conditional request, idempotency/correlation theo hợp đồng. |
-| `cookie` | Cookie được gửi cùng request. | `Cookie: preference=compact` | Trường hợp cần state cookie; cân nhắc CSRF và bảo mật. |
+| `path` | A segment of the URI path. | `/orders/{orderId}` | Resource identification; **must have** `required: true`. |
+| `query` | Query string after `?`. | `?page=2&size=20` | Filtering, sorting, pagination, searching. |
+| `header` | HTTP request header. | `If-Match: "v3"` | Conditional requests, idempotency/correlation per contract. |
+| `cookie` | Cookie sent with the request. | `Cookie: preference=compact` | Cases needing cookie state; evaluate CSRF and security. |
 
-Ví dụ đầy đủ cho query:
+Full query example:
 
 ```yaml
 parameters:
@@ -162,9 +162,9 @@ parameters:
       enum: [NEW, PAID, CANCELLED]
 ```
 
-`default: 20` mô tả giá trị mặc định **theo contract**, chứ không làm framework Spring tự dùng 20 khi client bỏ tham số. Controller phải thực thi mặc định đó. Ngược lại, `required: false` không có nghĩa chuỗi rỗng hay giá trị ngoài miền sẽ được tự động chấp nhận.
+`default: 20` documents the default value **per contract** rather than making Spring automatically inject 20 when a client omits the parameter. The controller must enforce that default. Conversely, `required: false` does not mean an empty string or out-of-range value will be accepted automatically.
 
-### Path: phải khớp tên và kiểu
+### Path: Must Match Name and Type
 
 ```yaml
 - name: orderId
@@ -173,9 +173,9 @@ parameters:
   schema: { type: integer, format: int64, minimum: 1 }
 ```
 
-Path expression `{orderId}` phải khớp với `name: orderId`; không đặt `in: query` rồi kỳ vọng route `/orders/{orderId}` được mô tả chính xác. Nếu path thực nhận UUID, schema phải phản ánh kiểu ấy; OpenAPI không tự chuyển ID của database sang schema mong muốn.
+Path expression `{orderId}` must match `name: orderId`; do not set `in: query` and expect `/orders/{orderId}` to be described accurately. If the real path expects a UUID, the schema must reflect that type; OpenAPI does not convert database IDs into your desired schema.
 
-### Header: giá trị không đồng nghĩa với quyền
+### Header: Presence Does Not Equal Permission
 
 ```yaml
 - name: If-Match
@@ -186,21 +186,21 @@ Path expression `{orderId}` phải khớp với `name: orderId`; không đặt `
   example: '"order-42-v3"'
 ```
 
-Dù OpenAPI đánh dấu bắt buộc, Spring/API gateway vẫn phải kiểm tra việc có header và **đánh giá HTTP precondition**. Đối với endpoint yêu cầu strong ETag cụ thể, thiếu header có thể trả `428 Precondition Required` theo contract; validator đã gửi nhưng không còn khớp có thể trả `412 Precondition Failed`.
+Even though OpenAPI marks it required, Spring/API gateways must still check for the header's presence and **evaluate the HTTP precondition**. For an endpoint requiring a specific strong ETag, a missing header can return `428 Precondition Required` per contract; a supplied validator that no longer matches can return `412 Precondition Failed`.
 
-Các header HTTP chuẩn như **`Authorization`, `Content-Type` và `Accept` không nên được mô tả bằng Parameter Object có `in: header`**; theo OpenAPI, định nghĩa header parameter mang các tên này bị bỏ qua. Thay vào đó:
+Standard HTTP headers such as **`Authorization`, `Content-Type`, and `Accept` should not be described as `in: header` Parameter Objects**; per OpenAPI, header parameter definitions with these names are ignored. Instead:
 
-- `Authorization`: khai báo `components.securitySchemes` và `security`.
-- `Content-Type`: suy từ key trong `requestBody.content`.
-- `Accept`: các media type mà `responses[*].content` hỗ trợ.
+- `Authorization`: declare `components.securitySchemes` and `security`.
+- `Content-Type`: derived from keys in `requestBody.content`.
+- `Accept`: media types supported under `responses[*].content`.
 
-Header nghiệp vụ như `Idempotency-Key` hoặc `If-Match` có thể là parameter đúng nghĩa.
+Business headers such as `Idempotency-Key` or `If-Match` are proper parameters.
 
-## 5. Serialization: cùng một mảng có thể có nhiều hình thức URL
+## 5. Serialization: One Array Can Have Multiple URL Forms
 
-Schema định nghĩa **giá trị logic**, nhưng client còn cần biết serialize thành query string như thế nào. Hai thuộc tính quan trọng là `style` và `explode`.
+The schema defines the **logical value**, while clients also need to know how to serialize it into a query string. Two key properties are `style` and `explode`.
 
-Ví dụ filter nhiều trạng thái:
+Multi-status filter example:
 
 ```yaml
 - name: status
@@ -215,33 +215,33 @@ Ví dụ filter nhiều trạng thái:
       enum: [NEW, PAID, CANCELLED]
 ```
 
-Theo kiểu `form` và `explode: true`, client gửi:
+With `style: form` and `explode: true`, the client sends:
 
 ```http
 GET /api/orders?status=NEW&status=PAID HTTP/1.1
 ```
 
-Nếu dùng `explode: false` với `style: form`, biểu diễn điển hình là:
+If using `explode: false` with `style: form`, the typical representation is:
 
 ```http
 GET /api/orders?status=NEW,PAID HTTP/1.1
 ```
 
-Hai dạng này **không thể coi như tương đương** nếu server chỉ hỗ trợ một dạng. Spring binding/query parser, gateway và client SDK phải được kiểm thử với cấu hình serialization đã công bố.
+These two forms **cannot be treated as equivalent** if the server only supports one. Spring binding/query parsers, gateways, and client SDKs must be tested against the published serialization configuration.
 
-Một vài quy tắc hữu ích:
+Useful rules:
 
-- Query parameter mặc định thường dùng `style: form`; default `explode` phụ thuộc style, với `form` thường là `true`.
-- Path/header có kiểu serialization khác, chẳng hạn `simple`; không mặc định áp quy tắc của query cho mọi vị trí.
-- `deepObject` có thể mô tả một **query object phẳng**, ví dụ `filter[status]=PAID`; hành vi cho object lồng nhiều cấp không được chuẩn hóa đủ để tự suy ra từ mọi SDK.
-- Percent-encoding và ký tự dành riêng trong URI phải được xử lý đúng. `allowReserved` không có nghĩa có thể bỏ toàn bộ encoding hay cho phép injection.
-- Parameter identity là (`name`, `in`). Tên của header không phân biệt hoa/thường theo HTTP; API không nên tạo những header parameter chỉ khác chữ hoa.
+- Query parameters typically default to `style: form`; default `explode` depends on the style, usually `true` for `form`.
+- Path/header parameters use different serialization styles, such as `simple`; do not assume query rules apply everywhere.
+- `deepObject` can describe a **flat query object**, e.g., `filter[status]=PAID`; deeply nested object behavior is not standardized reliably across all SDKs.
+- Percent-encoding and reserved characters in URIs must be handled properly. `allowReserved` does not mean skipping all encoding or permitting injection.
+- Parameter identity is `(name, in)`. HTTP header names are case-insensitive; an API should not create header parameters differing only in casing.
 
-**Không nối chuỗi SQL từ `sort` hay filter** chỉ vì đầu vào đã được khai báo trong OpenAPI. `schema` giúp tài liệu hóa và tạo client, còn runtime vẫn cần validation/allowlist và parameterized query.
+**Never concatenate SQL strings from `sort` or filters** just because the inputs are declared in OpenAPI. `schema` provides documentation and client generation, while runtime still needs validation/allowlists and parameterized queries.
 
-## 6. requestBody: nội dung HTTP khác parameters
+## 6. `requestBody`: HTTP Content Differs from `parameters`
 
-Một `requestBody` có dạng:
+A `requestBody` looks like:
 
 ```yaml
 requestBody:
@@ -253,13 +253,13 @@ requestBody:
         $ref: '#/components/schemas/CreateOrderRequest'
 ```
 
-Ba cấp `required` cần phân biệt:
+Three levels of `required` to distinguish:
 
-1. **`requestBody.required: true`**: theo contract, operation yêu cầu **có request body**; mặc định của thuộc tính này là `false`.
-2. **`schema.required: [productId, quantity]`**: trong JSON object, các **property này phải xuất hiện**. Nó không quy định HTTP body tự có.
-3. **`nullable`/kiểu chấp nhận `null`**: giá trị property có được phép là `null` không. Trong **OpenAPI 3.1**, dựa trên JSON Schema, có thể viết `type: ["string", "null"]`; `required` chỉ liên quan đến hiện diện property, không tự cấm null.
+1. **`requestBody.required: true`**: by contract, the operation requires **a request body to be present**; this property defaults to `false`.
+2. **`schema.required: [productId, quantity]`**: inside the JSON object, **these properties must appear**. It does not govern whether the HTTP body itself exists.
+3. **`nullable`/types allowing `null`**: whether a property's value may be `null`. In **OpenAPI 3.1**, based on JSON Schema, you can write `type: ["string", "null"]`; `required` only controls property presence and does not forbid null.
 
-Ví dụ schema:
+Schema example:
 
 ```yaml
 components:
@@ -282,23 +282,23 @@ components:
           maxLength: 500
 ```
 
-Giả sử body hợp lệ:
+Valid body:
 
 ```json
 {"productId":15,"quantity":2,"note":null}
 ```
 
-Body không hợp lệ:
+Invalid body:
 
 ```json
 {"productId":15,"quantity":0}
 ```
 
-Ở ví dụ thứ hai, JSON **đúng cú pháp** nhưng vi phạm ràng buộc `minimum: 1`. API có thể trả `400` hoặc `422 Unprocessable Content` theo chính sách validation đã công bố; việc file OpenAPI có ràng buộc không tự chọn status thay server.
+In the second example, the JSON is **syntactically valid** but violates `minimum: 1`. The API may return `400` or `422 Unprocessable Content` per its published validation policy; putting constraints in OpenAPI does not choose the status code for the server.
 
-### Media type thuộc requestBody.content
+### Media Types Under `requestBody.content`
 
-Một operation có thể chấp nhận một hoặc nhiều media type:
+An operation can accept one or more media types:
 
 ```yaml
 requestBody:
@@ -313,23 +313,23 @@ requestBody:
           value: { productId: 15, quantity: 2 }
 ```
 
-`application/json` là nội dung `Content-Type` mà client phải gửi; `Accept` dùng để thương lượng media type **response**. Nếu endpoint chỉ nhận JSON và client gửi `text/plain`, HTTP status phù hợp thường là **`415 Unsupported Media Type`**, không phải lỗi “thiếu query parameter”.
+`application/json` is the `Content-Type` the client must send; `Accept` negotiates the **response** media type. If an endpoint only accepts JSON and the client sends `text/plain`, the appropriate HTTP status is usually **`415 Unsupported Media Type`**, not a "missing query parameter" error.
 
-Các nội dung khác cần mô tả bằng media type chính xác:
+Other content types must be described with accurate media types:
 
-| Media type | Dùng khi | Lưu ý |
+| Media Type | Use When | Notes |
 | --- | --- | --- |
-| `application/json` | Tạo/cập nhật resource bằng JSON. | Kiểm tra required fields, enums và schema. |
-| `application/merge-patch+json` | PATCH theo JSON Merge Patch. | `null` có ngữ nghĩa xóa member trong patch; không coi như JSON bất kỳ. |
-| `application/json-patch+json` | PATCH theo danh sách JSON Patch operations. | Schema là danh sách lệnh `op/path/value` phù hợp. |
-| `multipart/form-data` | Nhiều part, có thể chứa file cùng metadata. | Schema object mô tả các part; `encoding` có thể bổ sung media type từng property. |
-| `application/x-www-form-urlencoded` | Dữ liệu form encoded trong body. | Vẫn nằm trong `requestBody`, không chuyển thành `parameters: query`. |
+| `application/json` | Creating/updating a resource with JSON. | Check required fields, enums, and schema. |
+| `application/merge-patch+json` | PATCH using JSON Merge Patch. | `null` means removing the member in the patch; do not treat it as arbitrary JSON. |
+| `application/json-patch+json` | PATCH using a list of JSON Patch operations. | Schema is an array of `op/path/value` instructions. |
+| `multipart/form-data` | Multiple parts, possibly combining files and metadata. | Object schema describes parts; `encoding` can specify per-property media types. |
+| `application/x-www-form-urlencoded` | Form-encoded data in the body. | Still belongs in `requestBody`, not moved to `parameters: query`. |
 
-**Không lạm dụng body của GET.** HTTP không định nghĩa ngữ nghĩa chung cho nội dung của GET, và nhiều client/proxy/toolchain không hỗ trợ đáng tin cậy. Để truy vấn collection, ưu tiên query parameters đã khai báo; nếu query phức tạp cần body, thiết kế một operation phù hợp (ví dụ POST search) với semantics và cache policy được giải thích rõ.
+**Do not abuse GET request bodies.** HTTP defines no general semantics for GET bodies, and many clients/proxies/toolchains do not handle them reliably. For querying collections, prefer declared query parameters; if complex queries require a body, design an appropriate operation (such as POST search) with clearly documented semantics and cache policy.
 
-## 7. Ví dụ OpenAPI 3.1 hoàn chỉnh ở mức bài học
+## 7. Lesson-Complete OpenAPI 3.1 Example
 
-Đoạn sau là một hợp đồng tối thiểu có thể dùng để thực hành `paths`, operations, parameters, requestBody và security. `servers.url` đã có hậu tố `/api` nên keys chỉ dùng `/orders`. Đây là bản minh họa cho một sản phẩm giả định; production cần bổ sung policy idempotency/authorization chi tiết và các response khác nếu có.
+The following is a minimal contract suitable for practicing `paths`, operations, parameters, `requestBody`, and security. `servers.url` already ends with `/api`, so path keys only use `/orders`. This illustrates a fictional product; production needs detailed idempotency/authorization policies and additional responses if applicable.
 
 ```yaml
 openapi: 3.1.0
@@ -496,23 +496,23 @@ components:
         hasNext: { type: boolean }
 ```
 
-**Hai điểm cần chủ ý hoàn thiện khi triển khai:**
+**Two points to deliberately complete during implementation:**
 
-- `GET /orders/{orderId}` phải **thực sự phát** `ETag` mạnh đúng với representation như `responses.'200'.headers.ETag` mô tả. Test phải kiểm tra header này; đừng để PATCH đòi validator mà API không có đường lấy.
-- `OrderNotePatch` dùng JSON Merge Patch, trong đó `note: null` mang nghĩa **xóa member** theo RFC 7396; server phải định nghĩa rõ liệu xóa ghi chú là hợp lệ. Việc khai báo nullable một cách máy móc không thay thế ngữ nghĩa patch.
+- `GET /orders/{orderId}` must **actually emit** a strong `ETag` matching the representation as described in `responses.'200'.headers.ETag`. Tests must assert this header; never let PATCH require a validator while the API offers no way to fetch it.
+- `OrderNotePatch` uses JSON Merge Patch, where `note: null` means **delete the member** per RFC 7396; the server must explicitly define whether deleting the note is valid. Mechanically declaring nullable does not replace patch semantics.
 
-## 8. Ánh xạ sang Java/Spring MVC
+## 8. Mapping to Java/Spring MVC
 
-| OpenAPI | Spring MVC | Điều phải thực thi |
+| OpenAPI | Spring MVC | What Must Be Enforced |
 | --- | --- | --- |
-| `paths./orders.get` | `@GetMapping` | Query filters, giới hạn pagination, quyền xem. |
-| `in: path` | `@PathVariable` | Đúng tên và kiểu `orderId`. |
-| `in: query` | `@RequestParam` | Default, min/max, giá trị enum và serialization. |
-| `in: header` | `@RequestHeader` | Có mặt **và** hợp lệ, ví dụ idempotency key. |
-| `requestBody.content` | `@RequestBody`, `consumes` | Media type, parse JSON, Bean Validation. |
-| `responses.'201'` | `ResponseEntity.created(...)` | Tạo resource và `Location` chính xác. |
+| `paths./orders.get` | `@GetMapping` | Query filters, pagination bounds, read permissions. |
+| `in: path` | `@PathVariable` | Exact name and type of `orderId`. |
+| `in: query` | `@RequestParam` | Defaults, min/max, enum values, and serialization. |
+| `in: header` | `@RequestHeader` | Presence **and** validity, e.g., idempotency key. |
+| `requestBody.content` | `@RequestBody`, `consumes` | Media type, JSON parsing, Bean Validation. |
+| `responses.'201'` | `ResponseEntity.created(...)` | Resource creation and accurate `Location`. |
 
-Ví dụ skeleton Spring Boot 3 (đã rút gọn phần persistence/security):
+Spring Boot 3 skeleton example (persistence/security omitted for brevity):
 
 ```java
 record CreateOrderRequest(
@@ -555,11 +555,11 @@ class OrderController {
 }
 ```
 
-Các import cho MVC/Bean Validation và `OrderService` cần được bổ sung trong dự án. `@Validated` và `@Valid` chưa tự đảm bảo mọi quy tắc: kiểm tra `status` theo enum, giới hạn `Idempotency-Key`, khóa chống tạo trùng, authz theo tenant và validation DTO/JSON tùy cấu hình. `additionalProperties: false` trong schema cũng cần cấu hình Jackson hoặc runtime validator tương ứng để từ chối field lạ.
+MVC/Bean Validation imports and `OrderService` must be supplied in the project. `@Validated` and `@Valid` alone do not guarantee every rule: checking `status` against the enum, `Idempotency-Key` length/bounds, duplicate-creation locking, tenant authorization, and DTO/JSON validation all depend on configuration. `additionalProperties: false` in the schema also requires configuring Jackson or an equivalent runtime validator to reject unknown fields.
 
-Đối với `GET /orders/{orderId}`, hãy phát strong `ETag` nếu `PATCH` yêu cầu `If-Match`; service phải kiểm tra version bằng cập nhật nguyên tử, không chỉ kiểm tra chuỗi ở controller. Mô tả OpenAPI và code phải nhất quán về `415` khi sai `Content-Type` và `400/422` khi input sai.
+For `GET /orders/{orderId}`, emit a strong `ETag` if `PATCH` requires `If-Match`; the service must check versions via atomic updates rather than merely comparing strings in the controller. OpenAPI descriptions and code must agree on `415` for wrong `Content-Type` and `400/422` for invalid input.
 
-## 9. Dùng lại parameter/schema bằng components
+## 9. Reusing Parameters/Schemas via `components`
 
 ```yaml
 components:
@@ -577,9 +577,9 @@ paths:
         '200': { description: Product page }
 ```
 
-`components.schemas` dùng cho JSON schemas, `components.parameters` cho Parameter Objects, `components.requestBodies` cho Request Body Objects; `$ref` phải trỏ đúng loại và giải được. Chỉ reuse khi ý nghĩa contract giống nhau. OpenAPI **3.1** dùng JSON Schema gần chuẩn hơn so với 3.0; lưu ý khác biệt về nullable/union types và khả năng hỗ trợ của linter, SDK generator trước khi chuyển phiên bản.
+`components.schemas` holds JSON schemas, `components.parameters` holds Parameter Objects, and `components.requestBodies` holds Request Body Objects; `$ref` must point to the right object kind and resolve cleanly. Only reuse when contract semantics match. OpenAPI **3.1** uses JSON Schema closer to the standard than 3.0; verify nullable/union differences and linter/SDK generator support before switching versions.
 
-## 10. Authentication, authorization và lỗi
+## 10. Authentication, Authorization, and Errors
 
 ```yaml
 components:
@@ -592,28 +592,28 @@ security:
   - bearerAuth: []
 ```
 
-Đây là **mô tả cơ chế**, không tự xác minh JWT hoặc chứng minh user có quyền với order. Server cần kiểm tra quyền ở mỗi operation; `401` cho thiếu xác thực hợp lệ, `403` cho hành động bị từ chối, hoặc `404` khi chính sách yêu cầu che giấu tài nguyên. Một operation có `security: []` có thể ghi đè chính sách bảo mật thừa kế: kiểm tra kỹ trước phát hành.
+This is a **mechanism description**; it does not verify JWTs or prove a user has access to an order. The server must check permissions on every operation: `401` for missing valid authentication, `403` for denied actions, or `404` when policy requires hiding resource existence. An operation with `security: []` overrides inherited security policies: review carefully before release.
 
-Ghi các mã lỗi có ý nghĩa như `400`, `401/403`, `404`, `409`, `412/428`, `415`, `422` và `429` nếu được API sử dụng. Phản hồi nên định nghĩa `application/problem+json` với `type`, `title`, `status`, `detail` và `code` ổn định; đừng xuất SQL/stack trace/secret ra public response. `bearerFormat: JWT` chỉ là hint định dạng token.
+Document meaningful error codes such as `400`, `401/403`, `404`, `409`, `412/428`, `415`, `422`, and `429` if used by the API. Error responses should define `application/problem+json` with `type`, `title`, `status`, `detail`, and a stable `code`; never expose SQL, stack traces, or secrets in public responses. `bearerFormat: JWT` is only a token format hint.
 
-## 11. Kiểm thử contract và drift
+## 11. Contract and Drift Testing
 
-Đừng chỉ validate rằng YAML parse được. Cần kiểm tra **cấu trúc**, **HTTP runtime** và **quyền/tính đúng đắn**.
+Do not stop at validating that YAML parses. Verify **structure**, **HTTP runtime**, and **permissions/correctness**.
 
-| Test | Yêu cầu | Kỳ vọng |
+| Test | Request/Condition | Expectation |
 | --- | --- | --- |
-| Path/query | `GET /orders?page=0`, `size=101` | 4xx đúng contract, không truy vấn vô hạn. |
-| Query serialization | `?status=NEW&status=PAID` | Server nhận hai giá trị theo `form/explode=true`. |
-| Path binding | `GET /orders/abc` khi ID là số | Lỗi kiểu/path rõ; không lấy sai đơn. |
-| Media type | POST body `text/plain` | `415` khi chỉ cho phép JSON. |
-| Required body/fields | POST không body, thiếu `quantity`, `quantity=0` | Lỗi theo contract; không tạo resource. |
-| Header/created | POST thiếu key hoặc POST hợp lệ | Header bị từ chối đúng; thành công `201` + `Location` đúng. |
-| Authz | User B đọc order A | `403/404` theo chính sách, không tiết lộ dữ liệu. |
-| Conditional patch | Thiếu `If-Match` hoặc tag cũ | `428/412`; không mất cập nhật. |
-| Idempotency | Retry POST cùng key/payload | Không tạo hai đơn logic. |
-| Evolution | Thay `operationId`, media type, required field | CI phát hiện breaking change ngoài chủ ý. |
+| Path/query | `GET /orders?page=0`, `size=101` | 4xx matching contract, no unbounded query. |
+| Query serialization | `?status=NEW&status=PAID` | Server receives both values per `form/explode=true`. |
+| Path binding | `GET /orders/abc` when ID is numeric | Clear type/path error; never fetches wrong order. |
+| Media type | POST body `text/plain` | `415` when only JSON is allowed. |
+| Required body/fields | POST with no body, missing `quantity`, `quantity=0` | Error per contract; no resource created. |
+| Header/created | POST missing key or valid POST | Missing key rejected properly; success returns `201` + accurate `Location`. |
+| Authz | User B reads order A | `403/404` per policy, no data disclosed. |
+| Conditional patch | Missing `If-Match` or stale tag | `428/412`; no lost updates. |
+| Idempotency | Retry POST with same key/payload | Does not create two logical orders. |
+| Evolution | Changing `operationId`, media type, required field | CI catches unintentional breaking changes. |
 
-MockMvc có thể xác nhận HTTP contract của POST:
+MockMvc can verify the HTTP contract of POST:
 
 ```java
 @Test
@@ -631,31 +631,31 @@ void createdResponseIncludesLocation() throws Exception {
 }
 ```
 
-Đây là **test skeleton** (cần MockMvc, security-test, Mockito và service mock). Nó không chứng minh idempotency hay authorization nếu service được mock; bổ sung integration tests với DB thật, nhiều requests cạnh tranh và principal khác nhau.
+This is a **test skeleton** (requiring MockMvc, security-test, Mockito, and a service mock). It does not prove idempotency or authorization when the service is mocked; supplement with integration tests using a real DB, concurrent requests, and different principals.
 
-CI nên đi qua: **parse OAS 3.1 → lint/resolve `$ref` → kiểm tra compatibility → HTTP contract tests → security/concurrency tests**. Dù dùng contract-first hay springdoc/code-first, phải kiểm tra drift giữa spec và runtime.
+CI should flow through: **parse OAS 3.1 → lint/resolve `$ref` → check compatibility → HTTP contract tests → security/concurrency tests**. Whether using contract-first or springdoc/code-first, always check for drift between spec and runtime.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Sai | Đúng |
+| Wrong | Right |
 | --- | --- |
-| `paths: /orders?page=1` | `paths: /orders`, `page` là query parameter. |
-| `/orders/{id}` thiếu `in: path, required: true` | Khai báo parameter trùng tên template. |
-| JSON body đặt vào `parameters` | Dùng `requestBody.content.application/json`. |
-| `Authorization` hoặc `Content-Type` là header parameter | Dùng security scheme và media type ở requestBody. |
-| Nhầm `requestBody.required` với `schema.required` | Kiểm tra riêng có body và có property. |
-| `operationId` trùng hoặc đổi tùy tiện | ID duy nhất, ổn định cho SDK. |
-| Schema đúng nhưng runtime không validate | Dùng Bean Validation, config JSON, integration tests. |
-| Chỉ mô tả `200` dù trả `201/204/409` | Mô tả status/headers/errors thực tế. |
-| Dùng Swagger UI chạy thử và coi là contract QA | Có lint, CI contract tests và security tests. |
+| `paths: /orders?page=1` | `paths: /orders`, `page` is a query parameter. |
+| `/orders/{id}` missing `in: path, required: true` | Declare parameter matching the template variable name. |
+| Putting JSON body into `parameters` | Use `requestBody.content.application/json`. |
+| `Authorization` or `Content-Type` as header parameters | Use security schemes and `requestBody` media types. |
+| Confusing `requestBody.required` with `schema.required` | Check body presence and property presence separately. |
+| Duplicate or arbitrarily changed `operationId` | Unique, stable IDs for SDKs. |
+| Valid schema but runtime skips validation | Use Bean Validation, JSON config, and integration tests. |
+| Documenting only `200` even when returning `201/204/409` | Document actual statuses/headers/errors. |
+| Trying Swagger UI manually and calling it contract QA | Run lint, CI contract tests, and security tests. |
 
-## 13. Bài thực hành: OpenAPI cho phiếu hỗ trợ
+## 13. Practice Exercise: OpenAPI for Support Tickets
 
-Thiết kế `GET /api/tickets` (filter `status` nhiều giá trị, `page` 1-based, `size` tối đa 50), `POST /api/tickets` (JSON `subject`, `description`, bắt buộc `Idempotency-Key`), `GET /api/tickets/{ticketId}` và `PATCH /api/tickets/{ticketId}` (Merge Patch, `If-Match`).
+Design `GET /api/tickets` (multi-value `status` filter, 1-based `page`, max `size` 50), `POST /api/tickets` (JSON `subject`, `description`, required `Idempotency-Key`), `GET /api/tickets/{ticketId}`, and `PATCH /api/tickets/{ticketId}` (Merge Patch, `If-Match`).
 
-**Yêu cầu:** khai báo hai Path Items và bốn Operations với `operationId` duy nhất; `ticketId` trong path, `page/size/status` trong query, key và ETag trong header; schemas `CreateTicketRequest`, `Ticket`, `TicketPatch`; `201` với `Location`, `204` khi patch thành công, `401/403/404/409/412/415/428` khi phù hợp; Bearer security và Problem Details. Viết thêm controller skeleton và tối thiểu sáu tests gồm serialization, validation, media type, quyền, stale ETag và retry POST.
+**Requirements:** declare two Path Items and four Operations with unique `operationId`; `ticketId` in path, `page/size/status` in query, key and ETag in headers; schemas `CreateTicketRequest`, `Ticket`, `TicketPatch`; `201` with `Location`, `204` on successful patch, `401/403/404/409/412/415/428` where appropriate; Bearer security and Problem Details. Also write a controller skeleton and at least six tests covering serialization, validation, media type, permissions, stale ETag, and POST retries.
 
-Ví dụ request cần mô tả đúng:
+Example requests to model accurately:
 
 ```http
 GET /api/tickets?status=OPEN&status=PENDING&page=2&size=10 HTTP/1.1
@@ -667,18 +667,18 @@ PATCH /api/tickets/101 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "ticket-101-v2"
 
-{"subject":"Cần hỗ trợ đăng nhập"}
+{"subject":"Need login assistance"}
 ```
 
-**Tự kiểm:** GET dùng query parameters; POST/PATCH dùng requestBody, header không nằm trong JSON; path template buộc có path parameter; `If-Match` không khớp trả `412` theo ngữ nghĩa HTTP, thiếu điều kiện bắt buộc có thể `428`. Kiểm tra quyền ngoài schema.
+**Self-check:** GET uses query parameters; POST/PATCH use `requestBody`, and headers stay out of JSON; path templates require path parameters; mismatched `If-Match` returns `412` per HTTP semantics, while missing required preconditions can return `428`. Enforce authorization outside schemas.
 
-## 14. Checklist xuất bản
+## 14. Publishing Checklist
 
-- [ ] `paths` và `servers` tạo đúng URI; mọi path template có parameter bắt buộc.
-- [ ] Mỗi operation có `operationId` duy nhất, `responses` và HTTP semantics rõ.
-- [ ] Query/path/header/cookie parameters có schema và serialization đúng.
-- [ ] Body dùng `requestBody.content` đúng media type; phân biệt body-required/property-required.
-- [ ] Authentication, authorization, lỗi và response headers được mô tả/kiểm thử.
-- [ ] `$ref` giải được, schema và Spring runtime nhất quán, CI kiểm tra compatibility.
+- [ ] `paths` and `servers` form accurate URIs; every path template has a required parameter.
+- [ ] Every operation has a unique `operationId`, `responses`, and clear HTTP semantics.
+- [ ] Query/path/header/cookie parameters have accurate schemas and serialization.
+- [ ] Bodies use `requestBody.content` with right media types; body-required vs. property-required distinguished.
+- [ ] Authentication, authorization, errors, and response headers are documented and tested.
+- [ ] `$ref` resolves cleanly, schemas and Spring runtime are consistent, and CI checks compatibility.
 
-**Kết luận:** `paths` định nghĩa **tài nguyên ở đâu**, operation định nghĩa **phương thức và hành vi**, `parameters` định nghĩa **dữ liệu URI/header/cookie**, còn `requestBody` định nghĩa **nội dung HTTP body**. Một hợp đồng OpenAPI chỉ đáng tin khi hành vi runtime, client SDK và kiểm thử đều tuân theo nó.
+**Conclusion:** `paths` define **where resources live**, operations define **methods and behaviors**, `parameters` define **URI/header/cookie inputs**, and `requestBody` defines **HTTP body content**. An OpenAPI contract is only trustworthy when runtime behavior, client SDKs, and tests all adhere to it.

@@ -1,39 +1,39 @@
-# Cấu trúc request, response, header và nội dung
+# Request, Response, Header, and Content Structure
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này hướng dẫn đọc một request và một response: phần nào xác định đích, phần nào diễn đạt thao tác, phần nào là metadata và phần nào là nội dung trao đổi.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson explains how to read a request and a response: which part identifies the target, which part expresses the operation, which part is metadata, and which part is the exchanged content.
 
-Module tập trung vào thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu rõ ràng. Hiểu cấu trúc thông điệp là nền tảng để học tiếp phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API bằng Java/Spring hoặc công nghệ tương đương.
+The module focuses on REST API design based on resources, URIs, HTTP methods, and HTTP status codes, along with clear data contracts. Understanding message structure is the foundation for studying pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing with Java/Spring or equivalent technologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách request line hoặc status line, header section và body trong ví dụ HTTP/1.1.
-- Phân biệt URI đích, query parameter, header và field trong JSON.
-- Giải thích `Content-Type`, `Accept`, `Content-Length` và mã trạng thái.
-- Nhận biết trường hợp không có response body, cũng như khác biệt giữa cấu trúc minh họa và cách truyền của HTTP/2 hoặc HTTP/3.
-- Ánh xạ một hợp đồng HTTP sang request Java và controller Spring mà không nhầm dữ liệu nghiệp vụ với metadata giao thức.
+- Separate the request line or status line, header section, and body in an HTTP/1.1 example.
+- Distinguish target URI, query parameters, headers, and fields inside JSON.
+- Explain `Content-Type`, `Accept`, `Content-Length`, and status codes.
+- Recognize cases without a response body, as well as differences between illustrative structure and how HTTP/2 or HTTP/3 transmit messages.
+- Map an HTTP contract to a Java request and a Spring controller without confusing business data with protocol metadata.
 
-## 1. HTTP là trao đổi thông điệp theo yêu cầu và phản hồi
+## 1. HTTP Is a Request-and-Response Message Exchange
 
-Trong một tương tác HTTP thông thường, client gửi **request** để yêu cầu server xử lý, rồi nhận một **response cuối cùng** thể hiện kết quả. Có thể có response thông tin `1xx` trước response cuối cùng; vì vậy không nên coi mọi response đều là kết quả kết thúc request.
+In a typical HTTP interaction, a client sends a **request** asking the server to process it, and then receives a **final response** representing the result. One or more `1xx` informational responses may arrive before the final response; therefore, not every response should be treated as the final outcome of the request.
 
-Client có thể là ứng dụng Java, trình duyệt, ứng dụng di động hoặc một service khác. Server mà client kết nối có thể là origin server, reverse proxy hoặc gateway; các lớp trung gian có thể chuyển tiếp request và response.
+A client can be a Java application, browser, mobile app, or another service. The server the client connects to may be an origin server, a reverse proxy, or a gateway; intermediary layers can forward requests and responses.
 
 ```text
 Client  -- request -->  Gateway/proxy  -- request -->  Origin
 Client  <-- response -- Gateway/proxy  <-- response -- Origin
 ```
 
-Cấu trúc thông điệp và ngữ nghĩa HTTP không phụ thuộc vào việc phía server có dùng Java hay không. Một API trả JSON cũng không tự trở thành RESTful chỉ vì nó đi qua HTTP.
+HTTP message structure and semantics do not depend on whether the server uses Java. Likewise, an API that returns JSON does not automatically become RESTful just because it runs over HTTP.
 
-HTTPS dùng HTTP qua một kênh được bảo vệ bằng TLS. Các khái niệm phương thức, URI, header, status và nội dung vẫn được sử dụng; HTTPS không biến JSON thành một loại thông điệp HTTP khác.
+HTTPS uses HTTP over a channel protected by TLS. The concepts of methods, URIs, headers, statuses, and content still apply; HTTPS does not turn JSON into a different kind of HTTP message.
 
-## 2. Nhìn toàn bộ một request và response
+## 2. Looking at a Full Request and Response
 
-Các ví dụ dạng văn bản trong bài dùng cú pháp **HTTP/1.1** để dễ đọc. Với các ví dụ có `Content-Length`, body JSON là đúng chuỗi một dòng hiển thị, không có ký tự xuống dòng ở cuối body.
+The textual examples in this lesson use **HTTP/1.1** syntax for readability. For examples that include `Content-Length`, the JSON body is the exact single-line string shown, with no trailing newline character at the end of the body.
 
-### 2.1. Request tạo đơn hàng
+### 2.1. Order Creation Request
 
 ```http
 POST /orders HTTP/1.1
@@ -45,21 +45,21 @@ Content-Length: 47
 {"items":[{"productId":"prd-10","quantity":2}]}
 ```
 
-Request được chia thành các phần:
+The request is divided into parts:
 
-| Phần | Giá trị trong ví dụ | Vai trò |
+| Part | Value in Example | Role |
 | --- | --- | --- |
-| Request line | `POST /orders HTTP/1.1` | Phương thức, đích request và phiên bản HTTP |
-| Header `Host` | `api.example.test` | Authority đích trong request HTTP/1.1 |
-| Header `Content-Type` | `application/json` | Mô tả định dạng nội dung request |
-| Header `Accept` | `application/json` | Nêu media type client mong nhận trong response |
-| Header `Content-Length` | `47` | Số byte của nội dung request trong ví dụ |
-| Dòng trống | Giữa header cuối và JSON | Kết thúc header section |
-| Body | JSON chứa `items` | Dữ liệu đầu vào theo hợp đồng tạo đơn |
+| Request line | `POST /orders HTTP/1.1` | Method, request target, and HTTP version |
+| `Host` header | `api.example.test` | Target authority in an HTTP/1.1 request |
+| `Content-Type` header | `application/json` | Describes the format of the request content |
+| `Accept` header | `application/json` | States the media type the client expects to receive in the response |
+| `Content-Length` header | `47` | Number of bytes in the request content in the example |
+| Blank line | Between the last header and the JSON | Terminates the header section |
+| Body | JSON containing `items` | Input data according to the order creation contract |
 
-Tên `items`, `productId` và `quantity` do hợp đồng API định nghĩa. HTTP không biết `quantity` phải dương hoặc `productId` có tồn tại trong kho hay không.
+The field names `items`, `productId`, and `quantity` are defined by the API contract. HTTP does not know whether `quantity` must be positive or whether `productId` exists in inventory.
 
-### 2.2. Response khi tài nguyên đã được tạo
+### 2.2. Response When the Resource Has Been Created
 
 ```http
 HTTP/1.1 201 Created
@@ -70,112 +70,112 @@ Content-Length: 35
 {"id":"ord-123","status":"PENDING"}
 ```
 
-| Phần | Giá trị trong ví dụ | Vai trò |
+| Part | Value in Example | Role |
 | --- | --- | --- |
-| Status line | `HTTP/1.1 201 Created` | Phiên bản HTTP, status code và reason phrase |
-| Header `Location` | `/orders/ord-123` | Tham chiếu tới tài nguyên mới trong ví dụ |
-| Header `Content-Type` | `application/json` | Mô tả định dạng nội dung response |
-| Header `Content-Length` | `35` | Số byte của nội dung response |
-| Body | JSON chứa `id`, `status` | Biểu diễn đơn hàng vừa tạo |
+| Status line | `HTTP/1.1 201 Created` | HTTP version, status code, and reason phrase |
+| `Location` header | `/orders/ord-123` | Reference to the newly created resource in the example |
+| `Content-Type` header | `application/json` | Describes the format of the response content |
+| `Content-Length` header | `35` | Number of bytes in the response content |
+| Body | JSON containing `id`, `status` | Representation of the newly created order |
 
-`201` nói tài nguyên đã được tạo. `PENDING` là trạng thái nghiệp vụ của đơn hàng. Hai giá trị nằm ở hai tầng ý nghĩa khác nhau: tạo đơn thành công không có nghĩa mọi bước thanh toán hoặc giao hàng đã hoàn tất.
+`201` indicates that the resource has been created. `PENDING` is the business status of the order. These two values belong to two different layers of meaning: successfully creating an order does not mean payment or delivery steps have all completed.
 
-`Location` có thể là một URI reference tương đối như ví dụ. Client phân giải nó theo URI liên quan của response; không nên mặc định mọi `Location` đều là URL tuyệt đối hoặc đều có cùng mục đích trong mọi mã trạng thái.
+`Location` can be a relative URI reference as shown in the example. The client resolves it against the relevant URI of the response; you should not assume every `Location` is an absolute URL or serves the same purpose across all status codes.
 
-## 3. Request line: phương thức, request target và phiên bản
+## 3. Request Line: Method, Request Target, and Version
 
-### 3.1. Cú pháp dễ gặp của HTTP/1.1
+### 3.1. Common HTTP/1.1 Syntax
 
 ```text
 METHOD SP request-target SP HTTP-version CRLF
 ```
 
-`SP` là dấu cách. `CRLF` là cặp ký tự kết thúc dòng `\r\n` trong cú pháp HTTP/1.1; các code block chỉ hiển thị dòng để thuận tiện quan sát.
+`SP` is a space character. `CRLF` is the `\r\n` line-ending pair in HTTP/1.1 syntax; code blocks only display line breaks for readability.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/ord-123?include=items HTTP/1.1
 Host: api.example.test
 ```
 
-- `GET`: phương thức.
+- `GET`: method.
 - `/orders/ord-123?include=items`: request target.
-- `HTTP/1.1`: phiên bản được dùng trong thông điệp minh họa.
+- `HTTP/1.1`: version used in this illustrative message.
 
-Không nên parse thủ công bằng cách cắt chuỗi sơ sài trong ứng dụng nghiệp vụ. HTTP server và framework chịu trách nhiệm đọc cú pháp giao thức; ứng dụng nhận các thành phần đã được xử lý qua API tương ứng.
+You should not parse this manually with naive string splitting in business application code. The HTTP server and framework are responsible for reading protocol syntax; the application receives already-parsed components through the corresponding APIs.
 
-### 3.2. Phương thức không phải tên hàm Java
+### 3.2. Methods Are Not Java Method Names
 
-| Phương thức | Ngữ nghĩa khái quát |
+| Method | General Semantics |
 | --- | --- |
-| `GET` | Yêu cầu một biểu diễn của tài nguyên đích |
-| `HEAD` | Yêu cầu metadata như khi đọc bằng `GET`, nhưng response không chứa nội dung |
-| `POST` | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa của nó; thường dùng cho tạo mới hoặc gửi một thao tác |
-| `PUT` | Tạo hoặc thay thế trạng thái của tài nguyên tại URI đích theo hợp đồng |
-| `PATCH` | Áp dụng một tập thay đổi theo định dạng patch được quy định |
-| `DELETE` | Yêu cầu loại bỏ mối liên hệ của URI đích với chức năng hiện tại của tài nguyên |
+| `GET` | Requests a representation of the target resource |
+| `HEAD` | Requests metadata as when reading with `GET`, but the response contains no content |
+| `POST` | Requests the target resource to process the enclosed content according to its own semantics; commonly used for creating resources or submitting an action |
+| `PUT` | Creates or replaces the state of the resource at the target URI according to the contract |
+| `PATCH` | Applies a set of changes according to a specified patch format |
+| `DELETE` | Requests removal of the association between the target URI and the current functionality of the resource |
 
-Bảng chỉ định hướng cách đọc request. Chi tiết an toàn, idempotency và lựa chọn phương thức cần được xem cùng hợp đồng nghiệp vụ.
+This table only guides how to read a request. Details regarding safety, idempotency, and method selection must be considered together with the business contract.
 
-Một method Java tên `getOrder` không tự khiến endpoint dùng `GET`. Ngược lại, `@PostMapping` sẽ ánh xạ request `POST` dù method Java mang tên khác.
+A Java method named `getOrder` does not automatically make an endpoint use `GET`. Conversely, `@PostMapping` maps `POST` requests even if the Java method has a different name.
 
-### 3.3. URL ở client và request target trên đường truyền
+### 3.3. Client-Side URL and On-the-Wire Request Target
 
-Giả sử client sử dụng URL:
+Suppose the client uses the URL:
 
 ```text
 https://api.example.test:8443/orders/ord-123?include=items#debug
 ```
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 | --- | --- | --- |
-| Scheme | `https` | Cách truy cập gắn với HTTP qua TLS |
-| Host và port | `api.example.test:8443` | Authority đích |
-| Path | `/orders/ord-123` | Đường dẫn tài nguyên |
-| Query | `include=items` | Phần query của URI |
-| Fragment | `debug` | Thông tin fragment; không được gửi trong request target HTTP |
+| Scheme | `https` | Access mechanism tied to HTTP over TLS |
+| Host and port | `api.example.test:8443` | Target authority |
+| Path | `/orders/ord-123` | Resource path |
+| Query | `include=items` | Query portion of the URI |
+| Fragment | `debug` | Fragment information; not sent in the HTTP request target |
 
-Khi client gửi trực tiếp theo dạng request target thông thường của HTTP/1.1:
+When the client sends directly using the standard origin-form request target of HTTP/1.1:
 
 ```http
 GET /orders/ord-123?include=items HTTP/1.1
 Host: api.example.test:8443
 ```
 
-Scheme không xuất hiện trong request line này, còn fragment không được gửi đi. Một số tình huống như gửi qua forward proxy hoặc dùng `CONNECT` có dạng request target khác; không nên coi dạng path và query là dạng duy nhất của mọi request HTTP/1.1.
+The scheme does not appear in this request line, and the fragment is not sent. Some situations, such as sending through a forward proxy or using `CONNECT`, use different request-target forms; you should not treat path-and-query as the only form for every HTTP/1.1 request.
 
-HTTP/1.1 yêu cầu thông tin `Host` hợp lệ. Một server có thể phục vụ nhiều tên miền trên cùng hạ tầng, nên chỉ biết địa chỉ kết nối chưa đủ phân biệt mọi đích ứng dụng.
+HTTP/1.1 requires valid `Host` information. A single server may serve multiple domain names on the same infrastructure, so knowing the connection address alone is not enough to distinguish every application target.
 
-### 3.4. Path parameter và query parameter
+### 3.4. Path Parameters and Query Parameters
 
-Trong tài liệu API, mẫu `/orders/{orderId}` diễn đạt một vị trí biến. Request thực tế dùng `/orders/ord-123`, không gửi nguyên `{orderId}` như một placeholder.
+In API documentation, the template `/orders/{orderId}` expresses a variable placeholder. An actual request uses `/orders/ord-123`, not the literal `{orderId}` placeholder.
 
-Một query thường gặp:
+A common query:
 
 ```text
 /orders?status=PENDING&page=1&size=20
 ```
 
-Theo quy ước của hợp đồng này:
+Under this contract's conventions:
 
-- `status` là bộ lọc.
-- `page` và `size` là tham số phân trang.
-- Giá trị đến qua URI dưới dạng văn bản; việc chuyển thành số và kiểm tra miền giá trị thuộc server.
+- `status` is a filter.
+- `page` and `size` are pagination parameters.
+- Values arrive via the URI as text; converting them to numbers and validating value ranges belong to the server.
 
-HTTP không quy định mọi API phải có `page`, đánh số trang từ 0 hay từ 1, hoặc luôn dùng `&` và `=` theo cùng một mô hình dữ liệu. Hợp đồng và thư viện mã hóa query phải thống nhất cách diễn giải.
+HTTP does not mandate that every API have `page`, number pages starting from 0 or 1, or always use `&` and `=` under the same data model. The API contract and query-encoding library must agree on how parameters are interpreted.
 
-Không tự nối dữ liệu người dùng vào URI mà bỏ qua encoding. Các ký tự như dấu cách, `&` hoặc `/` có thể cần mã hóa tùy vị trí và mục đích; thư viện URI builder giúp giữ đúng ranh giới thành phần. Dấu `+` cũng không có nghĩa “dấu cách” trong mọi thành phần URI và mọi cách mã hóa.
+Do not concatenate user data directly into a URI without proper encoding. Characters such as space, `&`, or `/` may require encoding depending on position and purpose; a URI builder library helps preserve component boundaries. The `+` character also does not mean "space" in every URI component or every encoding scheme.
 
-## 4. Header: metadata có quy tắc riêng
+## 4. Headers: Metadata with Its Own Rules
 
-### 4.1. Cấu trúc một field trong HTTP/1.1
+### 4.1. Structure of a Field in HTTP/1.1
 
 ```text
 Field-Name: field-value
 ```
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: application/json
@@ -183,78 +183,78 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Tên header không phân biệt hoa thường: `Content-Type` và `content-type` là cùng một tên field. Tuy nhiên, không được vì thế mà tùy tiện chuyển mọi giá trị thành chữ thường. Token, định danh và các giá trị khác có quy tắc so sánh riêng; access token chẳng hạn không phải một chuỗi được phép tự biến đổi.
+Header names are case-insensitive: `Content-Type` and `content-type` are the same field name. However, you must not arbitrarily lowercase all header values because of that. Tokens, identifiers, and other values have their own comparison rules; an access token, for example, is not a string you are free to transform.
 
-Dấu hai chấm phân cách tên và giá trị; sender không thêm khoảng trắng trước dấu hai chấm. Framework chịu trách nhiệm tạo cú pháp hợp lệ. Header không phải một JSON object và không có quy tắc escape giống chuỗi JSON.
+A colon separates the name and value; senders do not add whitespace before the colon. Frameworks are responsible for generating valid syntax. Headers are not a JSON object and do not follow JSON string escaping rules.
 
-### 4.2. Header request, response và header xuất hiện ở cả hai
+### 4.2. Request Headers, Response Headers, and Shared Headers
 
-| Header | Nơi thường dùng | Ý nghĩa |
+| Header | Typical Placement | Meaning |
 | --- | --- | --- |
-| `Host` | Request HTTP/1.1 | Authority đích |
-| `Accept` | Request | Media type client có thể chấp nhận cho response |
-| `Authorization` | Request | Thông tin xác thực theo một cơ chế đã định nghĩa |
-| `If-None-Match` | Request | Điều kiện so sánh validator, thường dùng khi xác minh cache |
-| `Location` | Response | URI reference có ý nghĩa theo status và hợp đồng |
-| `ETag` | Response | Validator của biểu diễn |
-| `WWW-Authenticate` | Response | Thông tin challenge của cơ chế xác thực |
-| `Set-Cookie` | Response | Yêu cầu user agent lưu cookie theo các thuộc tính quy định |
-| `Content-Type` | Cả hai | Media type của nội dung đang gửi |
-| `Content-Length` | Cả hai, khi được phép | Độ dài nội dung tính bằng byte |
-| `Cache-Control` | Cả hai | Chỉ thị cache; ý nghĩa cụ thể phụ thuộc request hay response |
+| `Host` | HTTP/1.1 Request | Target authority |
+| `Accept` | Request | Media types the client can accept for the response |
+| `Authorization` | Request | Authentication credentials according to a defined scheme |
+| `If-None-Match` | Request | Validator comparison condition, commonly used for cache validation |
+| `Location` | Response | URI reference with meaning defined by status and contract |
+| `ETag` | Response | Representation validator |
+| `WWW-Authenticate` | Response | Authentication challenge information |
+| `Set-Cookie` | Response | Instructs the user agent to store a cookie with specified attributes |
+| `Content-Type` | Both | Media type of the content being sent |
+| `Content-Length` | Both, when permitted | Content length in bytes |
+| `Cache-Control` | Both | Caching directives; exact meaning depends on request vs. response |
 
-Đây là bảng để đọc thông điệp, không phải danh sách đầy đủ. Cùng một tên header ở request và response không có nghĩa hai phía luôn dùng nó với cùng vai trò.
+This table is a guide for reading messages, not an exhaustive list. Seeing the same header name in both requests and responses does not mean both sides always use it with the same role.
 
-### 4.3. Content-Type và Accept trả lời hai câu hỏi khác nhau
+### 4.3. Content-Type and Accept Answer Different Questions
 
 ```http
 Content-Type: application/json
 Accept: application/json
 ```
 
-Trong một request tạo đơn:
+In an order creation request:
 
-- `Content-Type` trả lời: **body tôi đang gửi có định dạng gì?**
-- `Accept` trả lời: **tôi có thể nhận những định dạng response nào?**
+- `Content-Type` answers: **What format is the body I am sending?**
+- `Accept` answers: **What response formats can I receive?**
 
-Client gửi JSON nhưng muốn nhận một định dạng khác là điều có thể, nếu server hỗ trợ hợp đồng đó. Đặt `Accept: application/json` không làm một body XML hoặc văn bản tự trở thành JSON.
+A client sending JSON while requesting a different response format is valid if the server supports that contract. Setting `Accept: application/json` does not automatically turn an XML or plain-text body into JSON.
 
-Nếu media type của request không được hỗ trợ, server có thể trả `415 Unsupported Media Type`. Nếu không thể cung cấp biểu diễn đáp ứng yêu cầu negotiation theo chính sách của endpoint, server có thể trả `406 Not Acceptable`. Cần phân biệt hai lỗi này với JSON sai cú pháp hoặc dữ liệu nghiệp vụ không hợp lệ.
+If the request's media type is unsupported, the server can return `415 Unsupported Media Type`. If it cannot provide a representation matching negotiation requirements under the endpoint's policy, the server can return `406 Not Acceptable`. Distinguish these two errors from malformed JSON or invalid business data.
 
-Nếu không có `Accept`, không thể suy ra client chỉ chấp nhận JSON. Hợp đồng và quy tắc negotiation của server xác định biểu diễn được trả.
+If `Accept` is absent, you cannot infer that the client only accepts JSON. The contract and the server's negotiation rules determine the returned representation.
 
-### 4.4. Một header có thể có nhiều giá trị nhưng không ghép tùy ý
+### 4.4. A Header Can Have Multiple Values, but Cannot Be Joined Arbitrarily
 
-Một số header có cú pháp danh sách, chẳng hạn:
+Some headers use list syntax, such as:
 
 ```http
 Accept: application/json, application/problem+json
 ```
 
-Một số field có thể xuất hiện nhiều lần và được xử lý theo quy tắc riêng. Đặc biệt, không gộp các dòng `Set-Cookie` thành một chuỗi phân cách bằng dấu phẩy như thể đó là một danh sách thông thường.
+Some fields may appear multiple times and are handled according to specific rules. In particular, never merge multiple `Set-Cookie` lines into a single comma-separated string as if it were an ordinary list.
 
-Ứng dụng nên dùng API đọc header của thư viện thay vì giả định mỗi tên luôn ánh xạ đúng một chuỗi đơn. Khi triển khai gateway, cũng cần giữ đúng quy tắc chuyển tiếp và không làm mất metadata của các lớp khác.
+Applications should use their library's header-reading APIs rather than assuming every name always maps to a single string. When deploying a gateway, you must also preserve forwarding rules and avoid losing metadata from other layers.
 
-## 5. Body: nội dung không tự mô tả hết hợp đồng
+## 5. Body: Content Does Not Self-Describe the Entire Contract
 
-### 5.1. Body có thể là nhiều loại dữ liệu
+### 5.1. Bodies Can Carry Many Data Types
 
-Body có thể là JSON, XML, văn bản, tệp nhị phân, dữ liệu form hoặc các phần của một nội dung multipart. HTTP không bắt buộc body phải là JSON.
+A body can be JSON, XML, plain text, binary files, form data, or parts of a multipart payload. HTTP does not require bodies to be JSON.
 
-Ví dụ các media type:
+Example media types:
 
-| Content-Type | Nội dung thường gặp |
+| Content-Type | Typical Content |
 | --- | --- |
-| `application/json` | Dữ liệu JSON |
-| `application/problem+json` | Một biểu diễn problem details bằng JSON |
-| `text/plain; charset=utf-8` | Văn bản theo mã hóa đã nêu |
-| `application/pdf` | Tài liệu PDF |
-| `application/octet-stream` | Dữ liệu nhị phân tổng quát |
-| `multipart/form-data; boundary=example-boundary` | Nhiều phần dữ liệu, thường dùng cho form hoặc upload |
+| `application/json` | JSON data |
+| `application/problem+json` | A JSON representation of problem details |
+| `text/plain; charset=utf-8` | Plain text in the stated character encoding |
+| `application/pdf` | PDF document |
+| `application/octet-stream` | Generic binary data |
+| `multipart/form-data; boundary=example-boundary` | Multiple data parts, commonly used for forms or uploads |
 
-Với multipart, `boundary` là thông tin quan trọng để tách các phần; không chỉ đặt `Content-Type: multipart/form-data` rồi gửi một body tùy ý. Thư viện tạo multipart thường chịu trách nhiệm sinh boundary và body tương ứng.
+With multipart, `boundary` is essential for separating parts; you cannot simply set `Content-Type: multipart/form-data` and send an arbitrary body. The multipart library is usually responsible for generating both the boundary and the matching body.
 
-### 5.2. Cú pháp JSON và quy tắc nghiệp vụ là hai lớp
+### 5.2. JSON Syntax and Business Rules Are Two Layers
 
 ```json
 {
@@ -264,19 +264,19 @@ Với multipart, `boundary` là thông tin quan trọng để tách các phần;
 }
 ```
 
-JSON hợp lệ chỉ cho biết cấu trúc có thể được phân tích theo cú pháp JSON. Hợp đồng còn phải định nghĩa:
+Valid JSON only tells you that the structure can be parsed according to JSON syntax. The contract must also define:
 
-- `items` bắt buộc hay tùy chọn, có được rỗng không.
-- `productId` là một chuỗi định danh theo quy tắc nào.
-- `quantity` là số nguyên và nằm trong phạm vi nào.
-- Field không được khai báo bị bỏ qua hay bị từ chối.
-- `null`, thiếu field và chuỗi rỗng có ý nghĩa gì.
+- Whether `items` is required or optional, and whether it may be empty.
+- What identifier rules `productId` follows.
+- Whether `quantity` is an integer and what range is allowed.
+- Whether undeclared fields are ignored or rejected.
+- What `null`, missing fields, and empty strings mean.
 
-`{"quantity":2}` và `{"quantity":"2"}` khác kiểu dữ liệu. Không nên dựa vào khả năng tự chuyển kiểu của một thư viện để thay cho hợp đồng được công bố.
+`{"quantity":2}` and `{"quantity":"2"}` have different data types. You should not rely on a library's automatic type coercion as a substitute for a published contract.
 
-### 5.3. Request không bắt buộc phải có body
+### 5.3. Requests Do Not Have to Have a Body
 
-Một request đọc thường chỉ cần URI và header:
+A read request typically needs only a URI and headers:
 
 ```http
 GET /orders/ord-123 HTTP/1.1
@@ -284,17 +284,17 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Không cần thêm `{}` chỉ để request “đủ cấu trúc”. Trong HTTP/1.1, request không có `Content-Length` hoặc `Transfer-Encoding` được xác định là không có message body theo quy tắc framing.
+Do not add `{}` just to make the request "structurally complete." In HTTP/1.1, a request with neither `Content-Length` nor `Transfer-Encoding` is defined as having no message body under framing rules.
 
-Nội dung trong request `GET` không có ngữ nghĩa được định nghĩa chung và có thể bị các thành phần từ chối hoặc xử lý khác nhau. Với API thông thường, hãy diễn đạt điều kiện đọc qua URI hoặc thiết kế một operation tìm kiếm riêng có hợp đồng phù hợp, thay vì mặc định mọi client và proxy sẽ hiểu body của `GET`.
+Content inside a `GET` request has no universally defined semantics and may be rejected or handled differently across components. For ordinary APIs, express read conditions through the URI or design a dedicated search operation with an appropriate contract, rather than assuming every client and proxy will understand a `GET` body.
 
-Tương tự, sự có mặt của body không tự quyết định phương thức. Một `POST` không có body hoặc một `PUT` có body phải được đánh giá theo ngữ nghĩa và hợp đồng, không chỉ theo hình dạng thông điệp.
+Similarly, the presence of a body does not determine the HTTP method. A `POST` without a body or a `PUT` with a body must be evaluated by semantics and contract, not solely by message shape.
 
-## 6. Phân định nội dung và độ dài theo byte
+## 6. Content Delimitation and Byte Length
 
-### 6.1. Dòng trống phân tách header và body
+### 6.1. The Blank Line Separates Headers and Body
 
-Với thông điệp HTTP/1.1 dạng văn bản:
+For textual HTTP/1.1 messages:
 
 ```text
 start-line CRLF
@@ -304,25 +304,25 @@ CRLF
 [message-body]
 ```
 
-Dòng trống kết thúc header section. Không thể tiếp tục gửi một dòng `Authorization: ...` sau dòng trống rồi mong server hiểu đó vẫn là header ban đầu; lúc đó các byte đã thuộc phần tiếp theo của thông điệp theo quy tắc framing.
+The blank line terminates the header section. You cannot keep sending an `Authorization: ...` line after the blank line and expect the server to treat it as part of the original headers; at that point, those bytes belong to the next section of the message under framing rules.
 
-Trong một kết nối có thể truyền nhiều thông điệp liên tiếp. Bên nhận cần biết nội dung kết thúc ở đâu để không nhầm byte của thông điệp sau thành body của thông điệp trước.
+A single connection may carry multiple consecutive messages. The receiver needs to know where content ends so it does not mistake bytes of the next message for the body of the previous one.
 
-### 6.2. Content-Length đếm byte
+### 6.2. Content-Length Counts Bytes
 
 ```http
 Content-Length: 11
 ```
 
-có thể mô tả body ASCII:
+can describe the ASCII body:
 
 ```json
 {"ok":true}
 ```
 
-Số `11` không gồm request line, status line, header hoặc dòng trống phân cách. Nó cũng không phải số field hay số ký tự theo cách đếm của ngôn ngữ lập trình.
+The number `11` does not include the request line, status line, headers, or separating blank line. Nor is it the number of fields or the number of characters as counted by a programming language.
 
-Trong Java:
+In Java:
 
 ```java
 String json = "{\"name\":\"Bàn phím\"}";
@@ -330,21 +330,21 @@ int utf16Units = json.length();
 int utf8Bytes = json.getBytes(StandardCharsets.UTF_8).length;
 ```
 
-`String.length()` đếm đơn vị mã UTF-16; đó không phải số byte của chuỗi khi gửi bằng UTF-8. Các ký tự có dấu trong ví dụ làm hai kết quả khác nhau. `StandardCharsets` thuộc `java.nio.charset`.
+`String.length()` counts UTF-16 code units; that is not the number of bytes when sent as UTF-8. The accented characters in the example make the two results differ. `StandardCharsets` is in `java.nio.charset`.
 
-Nếu nội dung được nén bằng một content coding, `Content-Length` khi được gửi phải mô tả độ dài nội dung đã mã hóa đó, không phải độ dài JSON trước nén. Framing của giao thức không được tính vào giá trị này.
+If the content is compressed using a content coding, `Content-Length` when sent must describe the length of that encoded content, not the length of the uncompressed JSON. Protocol framing is not included in this value.
 
-Trong ứng dụng thông thường, hãy để HTTP client hoặc server tính và phát header độ dài phù hợp với các byte thực sự gửi, thay vì tự đếm chuỗi rồi đặt header bằng tay.
+In normal applications, let the HTTP client or server calculate and emit the length header matching the actual bytes sent, rather than counting strings manually and setting the header by hand.
 
-### 6.3. Transfer-Encoding và Content-Encoding khác nhau
+### 6.3. Transfer-Encoding and Content-Encoding Are Different
 
-| Header | Ví dụ | Mô tả điều gì? |
+| Header | Example | What Does It Describe? |
 | --- | --- | --- |
-| `Content-Type` | `application/json` | Cách diễn giải kiểu nội dung sau các bước giải mã liên quan |
-| `Content-Encoding` | `gzip` | Content coding áp dụng lên nội dung biểu diễn |
-| `Transfer-Encoding` trong HTTP/1.1 | `chunked` | Cách mã hóa truyền thông điệp trên chặng kết nối đó |
+| `Content-Type` | `application/json` | How to interpret the content type after relevant decoding steps |
+| `Content-Encoding` | `gzip` | Content coding applied to the representation content |
+| `Transfer-Encoding` in HTTP/1.1 | `chunked` | How the message is encoded for transfer over that connection hop |
 
-Một response HTTP/1.1 có thể truyền body theo chunk khi không công bố độ dài trước:
+An HTTP/1.1 response can stream its body in chunks when the total length is not announced upfront:
 
 ```http
 HTTP/1.1 200 OK
@@ -357,64 +357,64 @@ B
 
 ```
 
-Trong cách hiển thị này, các ranh giới dòng của cú pháp chunk dùng CRLF. `B` là số 11 ở hệ thập lục phân, cho biết chunk có 11 byte dữ liệu; chunk kích thước `0` kết thúc chuỗi chunk, tiếp theo là phần kết thúc theo cú pháp. Ví dụ không có trailer.
+In this display format, line boundaries in chunked syntax use CRLF. `B` is 11 in hexadecimal, indicating a chunk containing 11 bytes of data; a size-`0` chunk terminates the chunk sequence, followed by the syntactic terminator. The example has no trailers.
 
-Ứng dụng nhận JSON đã được HTTP stack bỏ framing; `B` và `0` không phải field của JSON. Một lớp trung gian có thể thay đổi cách framing trên chặng tiếp theo mà vẫn giữ nguyên ý nghĩa nội dung.
+The application receives the JSON after the HTTP stack removes framing; `B` and `0` are not JSON fields. An intermediary layer can change the framing on the next hop while preserving the meaning of the content.
 
-Sender không gửi đồng thời `Content-Length` và `Transfer-Encoding` trong cùng thông điệp HTTP/1.1. HTTP stack phải tạo framing nhất quán; không sao chép mù quáng các header này khi tự xây proxy.
+Senders must not send both `Content-Length` and `Transfer-Encoding` in the same HTTP/1.1 message. The HTTP stack must produce consistent framing; do not blindly copy these headers when building a proxy yourself.
 
-Một số response HTTP/1.1 cũng có thể được phân định bằng việc đóng kết nối theo quy tắc áp dụng. Vì vậy, không có `Content-Length` chưa đủ để kết luận mọi response đều không có body. Cần xét loại thông điệp, status và framing.
+Some HTTP/1.1 responses can also be delimited by closing the connection under applicable rules. Therefore, the absence of `Content-Length` is not enough to conclude that a response has no body. You must consider message type, status, and framing.
 
-### 6.4. Có metadata nhưng không có nội dung
+### 6.4. Metadata Present Without Content
 
-Các trường hợp sau không mang response body:
+The following cases carry no response body:
 
-- Response cho `HEAD`.
-- Response thông tin `1xx`.
+- Response to `HEAD`.
+- `1xx` informational responses.
 - `204 No Content`.
 - `304 Not Modified`.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Không thêm JSON `{}` sau `204`. Cũng không gửi `Content-Length` trong response `204` hoặc `1xx`.
+Do not append `{}` JSON after `204`. Nor should you send `Content-Length` in a `204` or `1xx` response.
 
-Một số header ở response `HEAD` mô tả nội dung mà một request `GET` tương ứng sẽ nhận, dù `HEAD` không truyền nội dung đó. `Content-Length` trên `HEAD` hoặc `304`, khi được gửi đúng điều kiện của chuẩn, không có nghĩa các response đó thực sự chứa body dài như vậy.
+Some headers in a `HEAD` response describe the content a corresponding `GET` request would receive, even though `HEAD` transmits no content. A `Content-Length` on `HEAD` or `304`, when sent under specification rules, does not mean those responses actually contain a body of that length.
 
-`304` phục vụ request có điều kiện và thường dẫn đến dùng lại biểu diễn đã lưu. Nó không phải một response `200` bị cắt mất JSON, và cũng không phải thông báo chung rằng bất kỳ nghiệp vụ nào đều “không có thay đổi”.
+`304` serves conditional requests and typically leads to reusing a cached representation. It is not a `200` response whose JSON was truncated, nor is it a generic signal that any arbitrary business operation had "no changes."
 
-## 7. Status line và ý nghĩa của kết quả HTTP
+## 7. Status Line and the Meaning of HTTP Results
 
-### 7.1. Đọc status line
+### 7.1. Reading the Status Line
 
 ```http
 HTTP/1.1 404 Not Found
 ```
 
-- `HTTP/1.1`: phiên bản trong cách biểu diễn này.
-- `404`: mã trạng thái có ý nghĩa theo HTTP.
-- `Not Found`: reason phrase để người đọc dễ hiểu.
+- `HTTP/1.1`: protocol version in this representation.
+- `404`: status code with HTTP-defined meaning.
+- `Not Found`: reason phrase for human readability.
 
-Client dựa vào status code và hợp đồng, không parse chuỗi tiếng Anh để quyết định thành công hay thất bại. Reason phrase không xuất hiện theo cách này trong HTTP/2 hoặc HTTP/3.
+Clients rely on the status code and API contract, not on parsing English strings to decide success or failure. Reason phrases do not appear in this way in HTTP/2 or HTTP/3.
 
-### 7.2. Các nhóm status
+### 7.2. Status Code Classes
 
-| Nhóm | Ý nghĩa khái quát | Ví dụ |
+| Class | General Meaning | Examples |
 | --- | --- | --- |
-| `1xx` | Thông tin trong quá trình trao đổi | `100 Continue` |
-| `2xx` | Request đã được tiếp nhận và xử lý theo ý nghĩa của status cụ thể | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` |
-| `3xx` | Nhóm redirection và cơ chế liên quan | `301 Moved Permanently`, `304 Not Modified` |
-| `4xx` | Request không thể được đáp ứng vì vấn đề thuộc request hoặc điều kiện phía client theo ngữ nghĩa mã | `400 Bad Request`, `401 Unauthorized`, `404 Not Found` |
-| `5xx` | Server hoặc thành phần phục vụ gặp vấn đề khi xử lý | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable` |
+| `1xx` | Informational status during the exchange | `100 Continue` |
+| `2xx` | Request was accepted and processed according to the specific status meaning | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` |
+| `3xx` | Redirection and related mechanisms | `301 Moved Permanently`, `304 Not Modified` |
+| `4xx` | Request cannot be fulfilled due to an issue with the request or client-side condition per the code's semantics | `400 Bad Request`, `401 Unauthorized`, `404 Not Found` |
+| `5xx` | Server or serving component encountered an issue while processing | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable` |
 
-Không phải mọi `3xx` đều có nghĩa trình duyệt cần điều hướng sang trang khác; `304` là ví dụ rõ. `202` chỉ xác nhận đã chấp nhận xử lý, chưa bảo đảm công việc cuối cùng thành công.
+Not every `3xx` means a browser should navigate to another page; `304` is a clear example. `202` only confirms that processing has been accepted; it does not guarantee the final job will succeed.
 
-### 7.3. Body lỗi và status phải thống nhất
+### 7.3. Error Body and Status Must Be Consistent
 
-Một response lỗi có thể dùng problem details:
+An error response can use problem details:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -424,28 +424,28 @@ Content-Length: 120
 {"type":"about:blank","title":"Bad Request","status":400,"detail":"quantity must be positive","code":"INVALID_QUANTITY"}
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mã HTTP `400` giúp client và hạ tầng nhận biết loại kết quả.
-- `Content-Type` chỉ cách diễn giải body.
-- Các field problem details mô tả vấn đề.
-- `code` là field mở rộng theo hợp đồng ví dụ, không phải field bắt buộc của mọi response HTTP.
+- HTTP code `400` lets clients and infrastructure recognize the outcome category.
+- `Content-Type` indicates how to interpret the body.
+- Problem details fields describe the issue.
+- `code` is an extension field defined by the example contract, not a mandatory field in every HTTP response.
 
-Nếu hợp đồng xác định request bị từ chối mà server vẫn trả `200` chỉ với một field `error`, các thành phần chỉ quan sát status có thể hiểu sai kết quả. Ngược lại, body có field tên `status` cũng không tự thay thế mã trạng thái ở lớp HTTP.
+If the contract specifies that a request was rejected while the server still returns `200` with just an `error` field, components that only inspect the status code may misinterpret the result. Conversely, a body field named `status` does not replace the HTTP-layer status code.
 
-Không được mặc định body của mọi lỗi luôn là JSON theo schema của origin. Một proxy có thể trả lỗi do chính nó tạo ra; client cần kiểm tra status, header và khả năng phân tích nội dung một cách phù hợp.
+Never assume every error response body is JSON matching the origin's schema. A proxy may return an error it generated itself; clients need to check status, headers, and parseability appropriately.
 
-### 7.4. Có response lỗi khác với không nhận được response
+### 7.4. Receiving an Error Response Differs from Receiving No Response
 
-Nhận `503 Service Unavailable` nghĩa là client đã nhận được một response HTTP. Timeout, lỗi kết nối hoặc lỗi TLS có thể khiến client không nhận được response cuối cùng.
+Receiving `503 Service Unavailable` means the client received an HTTP response. Timeouts, connection errors, or TLS failures can prevent the client from receiving a final response.
 
-Không nhận được response không chứng minh server chưa thực hiện thao tác. Sau một `POST` tạo đơn, server có thể đã tạo đơn nhưng kết nối bị mất trước khi client nhận kết quả. Đây là một lý do hợp đồng retry và idempotency phải được thiết kế rõ, không thể suy ra chỉ từ cấu trúc JSON.
+Receiving no response does not prove the server failed to execute the operation. After a `POST` to create an order, the server may have created the order before the connection dropped prior to delivering the result. This is one reason retry and idempotency contracts must be designed explicitly and cannot be inferred from JSON structure alone.
 
-## 8. HTTP/2 và HTTP/3 giữ ngữ nghĩa nhưng đổi cách đóng gói
+## 8. HTTP/2 and HTTP/3 Preserve Semantics but Change Packaging
 
-Không nên hiểu rằng mọi request trên mạng đều là một chuỗi văn bản bắt đầu bằng `GET ... HTTP/1.1`.
+You should not assume every request on the network is a text string starting with `GET ... HTTP/1.1`.
 
-HTTP/2 và HTTP/3 trao đổi thông tin qua framing và cơ chế mã hóa header của từng phiên bản. Ví dụ dưới là cách biểu diễn để người đọc hiểu một tập pseudo-header và header, không phải bản chép byte thực trên đường truyền:
+HTTP/2 and HTTP/3 exchange information through framing and per-version header encoding mechanisms. The example below is a readable representation of a set of pseudo-headers and headers, not a literal byte dump from the wire:
 
 ```text
 :method: POST
@@ -456,7 +456,7 @@ content-type: application/json
 accept: application/json
 ```
 
-Response có pseudo-header tương ứng:
+The response has corresponding pseudo-headers:
 
 ```text
 :status: 201
@@ -464,22 +464,22 @@ content-type: application/json
 location: /orders/ord-123
 ```
 
-Các khác biệt cần nhớ:
+Key differences to remember:
 
-- Không có request line hoặc status line dạng văn bản giống HTTP/1.1 trên wire.
-- Tên field trong HTTP/2 và HTTP/3 dùng chữ thường theo quy tắc của giao thức.
-- Không dùng `Transfer-Encoding: chunked` để phân định nội dung như HTTP/1.1; nội dung đi trong cơ chế framing của phiên bản tương ứng.
-- HTTP/2 hỗ trợ nhiều stream trên một kết nối; HTTP/3 sử dụng QUIC. Không được suy ra mỗi request đều cần mở rồi đóng một kết nối riêng.
+- There is no textual HTTP/1.1-style request line or status line on the wire.
+- Field names in HTTP/2 and HTTP/3 are lowercase according to protocol rules.
+- `Transfer-Encoding: chunked` is not used to delimit content as in HTTP/1.1; content travels inside the respective version's framing mechanism.
+- HTTP/2 supports multiple streams over one connection; HTTP/3 uses QUIC. Do not infer that every request requires opening and closing a separate connection.
 
-URI, phương thức, status, media type và hợp đồng dữ liệu vẫn là những yếu tố mà người thiết kế REST API cần hiểu. HTTP client và server chuyển chúng sang cách truyền phù hợp.
+URIs, methods, statuses, media types, and data contracts remain the elements a REST API designer must understand. HTTP clients and servers translate them into the appropriate transport representation.
 
-Một công cụ có thể hiển thị dòng như `HTTP/2 200` để tiện đọc. Đây là giao diện chẩn đoán của công cụ, không phải bằng chứng HTTP/2 có một status line văn bản giống HTTP/1.1.
+A tool may display a line like `HTTP/2 200` for readability. That is the tool's diagnostic UI, not evidence that HTTP/2 has a textual status line like HTTP/1.1.
 
-## 9. Đọc cùng hợp đồng trong Java và Spring
+## 9. Reading the Same Contract in Java and Spring
 
-### 9.1. Gửi request bằng Java HttpClient
+### 9.1. Sending a Request with Java HttpClient
 
-Ví dụ dùng `java.net.http.HttpClient`, có từ JDK 11. Tên miền `.test` là địa chỉ minh họa; khi thực hành cần URI của server phù hợp.
+This example uses `java.net.http.HttpClient`, available since JDK 11. The `.test` domain is illustrative; in practice, use an appropriate server URI.
 
 ```java
 import java.io.IOException;
@@ -518,27 +518,27 @@ public class CreateOrderClient {
 }
 ```
 
-Các thành phần tương ứng với thông điệp HTTP:
+Mapping Java code to HTTP message components:
 
-| Mã Java | Thành phần hợp đồng |
+| Java Code | Contract Component |
 | --- | --- |
-| `uri(...)` | Đích request |
-| `.POST(...)` | Phương thức và nguồn cung cấp body |
-| `.header("Content-Type", ...)` | Định dạng body gửi đi |
-| `.header("Accept", ...)` | Các định dạng response client chấp nhận |
-| `response.statusCode()` | Mã trạng thái HTTP nhận được |
-| `response.headers()` | Metadata của response |
-| `response.body()` | Nội dung đã được body handler đọc thành chuỗi |
+| `uri(...)` | Request target |
+| `.POST(...)` | Method and body publisher |
+| `.header("Content-Type", ...)` | Outgoing body format |
+| `.header("Accept", ...)` | Response formats accepted by the client |
+| `response.statusCode()` | Received HTTP status code |
+| `response.headers()` | Response metadata |
+| `response.body()` | Content read as a string by the body handler |
 
-HTTP client chịu trách nhiệm đóng gói request theo phiên bản được sử dụng; code trên không buộc thông điệp phải được truyền dưới dạng HTTP/1.1. Không tự thêm `Host` hoặc `Content-Length` chỉ để làm mã giống ví dụ văn bản.
+The HTTP client is responsible for packaging the request according to the negotiated protocol version; the code above does not force HTTP/1.1 transmission. Do not manually add `Host` or `Content-Length` just to make the code look like textual examples.
 
-`client.send(...)` không tự biến mọi status `4xx` hoặc `5xx` thành lỗi I/O. Ứng dụng phải đọc status và xử lý hợp đồng response. Ngược lại, lỗi kết nối hoặc timeout có thể được phản ánh bằng exception mà không có response cuối cùng để đọc.
+`client.send(...)` does not automatically turn every `4xx` or `5xx` status into an I/O exception. The application must inspect the status and handle the response contract. Conversely, connection failures or timeouts can raise exceptions without a final response to read.
 
-Ví dụ đọc body thành chuỗi, chưa chuyển JSON thành DTO và chưa triển khai xác thực hay retry. Với API có yêu cầu xác thực, client cần gửi thông tin theo cơ chế đã được công bố.
+This example reads the body as a string and does not yet deserialize JSON into a DTO or implement authentication or retries. For APIs requiring authentication, the client must send credentials according to the published mechanism.
 
-### 9.2. Nhận request và tạo response trong Spring MVC
+### 9.2. Receiving a Request and Building a Response in Spring MVC
 
-Giả sử ứng dụng đã có controller, service `orders`, DTO `CreateOrderRequest` và `OrderView`, cùng bộ chuyển đổi JSON phù hợp. Method minh họa:
+Assume the application already has a controller, an `orders` service, `CreateOrderRequest` and `OrderView` DTOs, and an appropriate JSON converter. Illustrative method:
 
 ```java
 @PostMapping(
@@ -556,89 +556,89 @@ public ResponseEntity<OrderView> createOrder(
 }
 ```
 
-Import và triển khai service, DTO được lược bỏ. `URI` thuộc `java.net`; các kiểu HTTP và annotation còn lại thuộc Spring.
+Imports and implementations for the service and DTOs are omitted. `URI` belongs to `java.net`; the remaining HTTP types and annotations belong to Spring.
 
-| Thành phần Spring | Vai trò |
+| Spring Component | Role |
 | --- | --- |
-| `@PostMapping` | Ánh xạ phương thức và đích request theo cấu hình |
-| `consumes` | Ràng buộc media type nội dung request mà method nhận |
-| `produces` | Tham gia chọn media type response theo negotiation |
-| `@RequestBody` | Chuyển body request thành đối tượng bằng converter phù hợp |
-| `ResponseEntity.created(...)` | Tạo response status `201` và header `Location` |
-| `.body(created)` | Cung cấp dữ liệu để converter ghi nội dung response |
+| `@PostMapping` | Maps HTTP method and request target per configuration |
+| `consumes` | Constrains the request content media types accepted by the method |
+| `produces` | Participates in selecting the response media type via negotiation |
+| `@RequestBody` | Converts the request body into an object using a matching converter |
+| `ResponseEntity.created(...)` | Builds a response with status `201` and a `Location` header |
+| `.body(created)` | Supplies data for the converter to write as the response content |
 
-Các annotation khác giúp đọc những phần khác nhau:
+Other annotations read different parts of the request:
 
-- `@PathVariable` lấy một biến đã khớp trong path.
-- `@RequestParam` đọc request parameter theo cơ chế của Spring, thường dùng cho query hoặc form theo ngữ cảnh.
-- `@RequestHeader` đọc một header request.
+- `@PathVariable` extracts a matched variable from the path.
+- `@RequestParam` reads a request parameter via Spring's binding mechanism, typically for query or form parameters depending on context.
+- `@RequestHeader` reads a request header.
 
-Không nên coi ba nguồn đó là hoán đổi tùy ý. Một `orderId` trong JSON không tự đi vào `@PathVariable`, và một field `contentType` trong DTO không tự đặt `Content-Type` của response.
+Do not treat those three sources as arbitrarily interchangeable. An `orderId` inside JSON does not automatically populate `@PathVariable`, and a `contentType` field in a DTO does not automatically set the response `Content-Type`.
 
-Chuyển JSON thành DTO không tự chứng minh đơn hàng hợp lệ. Validation số lượng, kiểm tra sản phẩm, xác thực, phân quyền và ánh xạ lỗi vẫn cần được triển khai phù hợp. Ví dụ chỉ tập trung vào ranh giới request–response.
+Deserializing JSON into a DTO does not prove the order is valid. Quantity validation, product checks, authentication, authorization, and error mapping still need proper implementation. This example focuses solely on the request–response boundary.
 
-## 10. Từ cấu trúc thông điệp đến hợp đồng REST API
+## 10. From Message Structure to a REST API Contract
 
-Một hợp đồng API cần mô tả nhiều hơn schema JSON:
+An API contract needs to describe far more than JSON schemas:
 
-| Câu hỏi | Phần thông điệp hoặc quy ước cần công bố |
+| Question | Message Part or Convention to Publish |
 | --- | --- |
-| Gọi tài nguyên nào? | URI, path variable và query parameter |
-| Yêu cầu làm gì? | Phương thức HTTP |
-| Gửi dữ liệu gì? | Request body, media type, schema và validation |
-| Cần danh tính hoặc điều kiện nào? | Header hoặc cơ chế xác thực, điều kiện theo hợp đồng |
-| Thành công được biểu đạt thế nào? | Status, header liên quan và schema response |
-| Thất bại được biểu đạt thế nào? | Status, media type lỗi, schema lỗi và mã nghiệp vụ |
-| Có dùng lại kết quả được không? | Metadata cache và validator |
-| Có gửi lại thao tác được không? | Ngữ nghĩa phương thức và cơ chế idempotency nếu có |
+| Which resource is called? | URI, path variables, and query parameters |
+| What action is requested? | HTTP method |
+| What data is sent? | Request body, media type, schema, and validation |
+| What identity or preconditions are needed? | Headers or authentication scheme, and contract conditions |
+| How is success expressed? | Status, relevant headers, and response schema |
+| How is failure expressed? | Status, error media type, error schema, and business codes |
+| Can the result be reused? | Cache metadata and validators |
+| Can the operation be resent? | Method semantics and idempotency mechanism, if any |
 
-Một số liên hệ quan trọng:
+Important connections:
 
-- **Phân trang:** query điều khiển tập dữ liệu; body hoặc liên kết trong header có thể mô tả phần tiếp theo theo hợp đồng.
-- **Cache:** `Cache-Control`, `ETag` và request có điều kiện điều khiển việc dùng lại; một field JSON tên `cached` không thay thế chúng.
-- **Idempotency:** nếu API định nghĩa khóa chống xử lý lặp trong header, server phải thực thi ý nghĩa đó. Chỉ có tên header không tự tạo cơ chế chống trùng.
-- **OpenAPI:** cần mô tả cả parameter, request body, response, header và security scheme liên quan; chỉ liệt kê các model JSON là chưa đủ.
-- **Kiểm thử:** cần xác minh status, header và body phối hợp đúng, không chỉ kiểm tra một field trong JSON.
+- **Pagination:** queries control the dataset slice; body fields or link headers may describe the next page per the contract.
+- **Caching:** `Cache-Control`, `ETag`, and conditional requests govern reuse; a JSON field named `cached` does not replace them.
+- **Idempotency:** if an API defines a deduplication key in a header, the server must enforce that meaning. Having a header name alone does not create deduplication.
+- **OpenAPI:** must describe parameters, request bodies, responses, headers, and relevant security schemes; listing JSON models alone is insufficient.
+- **Testing:** must verify that status, headers, and body work together properly, not just assert on a single JSON field.
 
-HTTP thường được mô tả là stateless, nhưng điều đó không có nghĩa mỗi request phải mở một kết nối mới hoặc server không được lưu tài nguyên. Cấu trúc request cần mang đủ ngữ cảnh theo hợp đồng, còn kết nối có thể được tái sử dụng và dữ liệu nghiệp vụ vẫn được lưu ở server.
+HTTP is often described as stateless, but that does not mean every request must open a new connection or that servers cannot store resources. The request structure must carry sufficient context per the contract, while connections can be reused and business data remains stored on the server.
 
-## 11. Các nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| URL và body là hai cách ghi cùng một thứ | URI xác định đích và query; body mang nội dung theo ngữ nghĩa request. Chúng có vai trò được hợp đồng quy định. |
-| Có `Accept: application/json` thì body gửi đi là JSON | `Accept` nói về response mong muốn; `Content-Type` mô tả nội dung đang gửi. |
-| Tên header không phân biệt hoa thường nên giá trị cũng vậy | Giá trị có quy tắc riêng; không biến đổi token hoặc định danh tùy ý. |
-| `Content-Length` bằng `String.length()` | Header đếm byte nội dung thực sự gửi, không đếm đơn vị mã UTF-16. |
-| Mọi response có body và body luôn là JSON | Có response không có nội dung, và có nhiều media type khác JSON. |
-| `204` vẫn nên gửi `{}` cho nhất quán | `204` không mang body; schema client phải phản ánh điều đó. |
-| `200` và `PENDING` mâu thuẫn nhau | Status HTTP và trạng thái nghiệp vụ là hai lớp ý nghĩa; phải đọc theo đúng hợp đồng. |
-| `304` là body mới bị thiếu | Đây là kết quả cho request có điều kiện, không mang body và thường dùng cùng bản đã lưu. |
-| Chunk size là một phần của JSON | Chunk là framing HTTP/1.1; HTTP stack loại bỏ framing trước khi ứng dụng diễn giải nội dung. |
-| Gửi JSON qua HTTP là đã tuân thủ REST | Còn phải xem mô hình tài nguyên, ngữ nghĩa và các ràng buộc kiến trúc. |
-| Không nhận response nghĩa là request chưa thực thi | Server có thể đã thực hiện side effect trước khi kết nối mất; cần hợp đồng retry rõ. |
+| URL and body are two ways to write the same thing | URIs identify targets and queries; bodies carry content per request semantics. Each has contract-defined roles. |
+| Having `Accept: application/json` makes the outgoing body JSON | `Accept` specifies desired response formats; `Content-Type` describes the content being sent. |
+| Header names are case-insensitive, so values are too | Values follow their own rules; do not arbitrarily transform tokens or identifiers. |
+| `Content-Length` equals `String.length()` | The header counts actual content bytes sent, not UTF-16 code units. |
+| Every response has a body and bodies are always JSON | Some responses have no content, and many media types exist besides JSON. |
+| `204` should still send `{}` for consistency | `204` carries no body; client schemas must reflect that. |
+| `200` and `PENDING` contradict each other | HTTP status and business state are two layers of meaning; read both per the contract. |
+| `304` is a `200` response missing its body | It is a response to a conditional request, carries no body, and is typically paired with a stored representation. |
+| Chunk sizes are part of the JSON | Chunking is HTTP/1.1 framing; the HTTP stack strips framing before the application parses content. |
+| Sending JSON over HTTP makes an API RESTful | You must also consider resource modeling, semantics, and architectural constraints. |
+| Receiving no response means the request did not execute | The server may have performed side effects before the connection dropped; a clear retry contract is needed. |
 
-Cũng cần phân biệt ba giá trị sau khi thiết kế schema:
+You should also distinguish these three cases when designing schemas:
 
 ```text
-Không có nội dung
+No content
 JSON null
-JSON object rỗng {}
+Empty JSON object {}
 ```
 
-Chúng không phải ba cách viết tương đương. Client đọc JSON có thể xử lý `null` và `{}` khác nhau, còn response không có nội dung thì không có một JSON value để parse.
+These are not three equivalent ways of writing the same thing. JSON readers may handle `null` and `{}` differently, while a response with no content has no JSON value to parse at all.
 
-## 12. Cách đọc một tương tác HTTP có hệ thống
+## 12. How to Read an HTTP Interaction Systematically
 
-Khi xem log, tài liệu hoặc một response từ công cụ kiểm tra, hãy đi theo thứ tự:
+When inspecting logs, documentation, or test-tool output, follow this order:
 
-1. **Đích và phương thức:** request gửi đến đâu, thao tác gì, parameter nằm ở phần nào?
-2. **Phiên bản và cách hiển thị:** đang xem văn bản HTTP/1.1 hay giao diện chẩn đoán của HTTP/2 hoặc HTTP/3?
-3. **Header request:** định dạng đầu vào, định dạng chấp nhận, xác thực và điều kiện liên quan là gì?
-4. **Body request:** có nội dung không; có khớp media type và schema đã công bố không?
-5. **Status response:** request đã hoàn tất theo nghĩa nào; đó là kết quả cuối cùng hay response thông tin?
-6. **Header response:** có `Location`, validator, cache policy hoặc thông tin khác mà client phải dùng không?
-7. **Body response:** có được phép có nội dung không; media type và schema có phù hợp với status không?
-8. **Trường hợp không nhận kết quả:** đó là lỗi HTTP đã có response hay lỗi trao đổi khiến chưa biết kết quả thực thi?
+1. **Target and method:** where is the request sent, what operation is requested, and where do parameters live?
+2. **Version and display format:** are you looking at HTTP/1.1 text or an HTTP/2 or HTTP/3 diagnostic view?
+3. **Request headers:** what are the input format, accepted response formats, authentication, and relevant preconditions?
+4. **Request body:** is there content; does it match the published media type and schema?
+5. **Response status:** in what sense did the request complete; is it a final outcome or an informational response?
+6. **Response headers:** are there `Location`, validators, cache policies, or other details the client must act on?
+7. **Response body:** is content allowed; do media type and schema align with the status?
+8. **No result received:** was it an HTTP error response or a transport failure leaving execution outcome unknown?
 
-Ví dụ, với `POST /orders` nhận `201`, `Location: /orders/ord-123` và JSON có `status: PENDING`, kết luận phù hợp là tài nguyên đơn đã được tạo và đang ở trạng thái chờ. Muốn biết thanh toán hoặc giao hàng đã hoàn tất hay chưa phải đọc tiếp hợp đồng nghiệp vụ, không thể suy ra từ việc request có JSON hoặc kết nối dùng HTTPS.
+For example, if `POST /orders` returns `201`, `Location: /orders/ord-123`, and JSON containing `status: PENDING`, the appropriate conclusion is that the order resource has been created and is currently pending. To know whether payment or fulfillment has completed, you must consult the business contract rather than inferring it from the presence of JSON or HTTPS.

@@ -1,127 +1,127 @@
-# Xây bộ kiểm thử tương thích trên từng hệ quản trị được hỗ trợ
+# Building a Compatibility Test Suite for Each Supported Database Engine
 
-Một mapper chạy được trên một hệ quản trị chưa chứng minh ứng dụng hỗ trợ các hệ quản trị khác. Khác biệt có thể nằm ở cú pháp SQL, kiểu dữ liệu, generated keys, locking, trạng thái transaction sau lỗi hoặc cách driver xử lý callable/cursor.
+A mapper running on one database engine does not prove the application supports others. Differences can lie in SQL syntax, data types, generated keys, locking, transaction state after errors, or how drivers handle callables and cursors.
 
-Bộ kiểm thử tương thích nên dùng cùng một hợp đồng nghiệp vụ cho các vendor được hỗ trợ, nhưng chạy trên database và JDBC driver thực tế của từng vendor. Mục tiêu là chứng minh những hành vi đã cam kết, đồng thời phát hiện rõ phần khác biệt cần được tách theo dialect.
+A compatibility test suite should apply the same business contract across supported vendors, running against real databases and JDBC drivers for each vendor. The goal is to prove promised behavior while clearly exposing parts that must be separated by dialect.
 
-## 1. Định nghĩa “được hỗ trợ” bằng một ma trận cụ thể
+## 1. Define "Supported" with a Concrete Matrix
 
-Không chỉ ghi “hỗ trợ PostgreSQL, MySQL, Oracle, SQL Server” rồi chạy một test trên một phiên bản bất kỳ.
+Do not just write "supports PostgreSQL, MySQL, Oracle, SQL Server" and run a single test on one arbitrary version.
 
-Một dòng ma trận cần xác định:
+Each matrix row should specify:
 
 ```text
-Vendor và phiên bản database
-JDBC driver và phiên bản
-JDK runtime test
-Dòng MyBatis/MyBatis-Spring/starter
-Migration/schema áp dụng
-Timezone/collation hoặc cấu hình ảnh hưởng semantics
-Những tính năng được tuyên bố hỗ trợ
+Database vendor and version
+JDBC driver and version
+Test runtime JDK
+MyBatis / MyBatis-Spring / starter line
+Applied migration/schema
+Timezone/collation or settings affecting semantics
+Features claimed to be supported
 ```
 
-Bảng kế hoạch minh họa, không thay thế phiên bản cần lựa chọn cho dự án:
+Illustrative planning table, not a substitute for choosing exact project versions:
 
-| Target | Database version đã chọn | Driver đã chọn | Phạm vi tính năng |
+| Target | Selected Database Version | Selected Driver | Feature Scope |
 |---|---|---|---|
-| postgres-min | Phiên bản thấp nhất dự án hỗ trợ | Bộ driver đã xác minh | Hợp đồng chung và nhánh PostgreSQL |
-| postgres-current | Một phiên bản triển khai mục tiêu khác | Bộ driver đã xác minh | Các đường ứng dụng dùng |
-| mysql-target | Phiên bản mục tiêu | Bộ driver đã xác minh | Hợp đồng chung và nhánh MySQL |
-| oracle-target | Phiên bản mục tiêu | Bộ driver đã xác minh | Các tính năng Oracle được hỗ trợ |
-| sqlserver-target | Phiên bản mục tiêu | Bộ driver đã xác minh | Các tính năng SQL Server được hỗ trợ |
+| postgres-min | Lowest version supported by project | Verified driver build | Shared contract and PostgreSQL branches |
+| postgres-current | Another target deployment version | Verified driver build | Paths used by application |
+| mysql-target | Target version | Verified driver build | Shared contract and MySQL branches |
+| oracle-target | Target version | Verified driver build | Supported Oracle features |
+| sqlserver-target | Target version | Verified driver build | Supported SQL Server features |
 
-Chỉ đưa vendor thực sự cần hỗ trợ vào ma trận. Nếu không kiểm thử một tính năng trên một target, đừng dùng một nhãn “đa DB” quá rộng để ngầm hứa tính năng đó hoạt động.
+Put only vendors actually meant to be supported in the matrix. If a feature is not tested on a target, do not use a broad "multi-DB" label to implicitly promise that feature works.
 
-## 2. Kiểm thử hợp đồng chung và kiểm thử đặc thù
+## 2. Shared Contract Tests and Vendor-Specific Tests
 
 ```mermaid
 flowchart TD
-    C[Hợp đồng mapper/service dùng chung] --> P[Fixture PostgreSQL]
-    C --> M[Fixture MySQL]
-    C --> O[Fixture Oracle]
-    C --> S[Fixture SQL Server]
-    P --> PC[Kiểm thử đặc thù PostgreSQL]
-    M --> MC[Kiểm thử đặc thù MySQL]
-    O --> OC[Kiểm thử đặc thù Oracle]
-    S --> SC[Kiểm thử đặc thù SQL Server]
+    C[Shared Mapper/Service Contract] --> P[PostgreSQL Fixture]
+    C --> M[MySQL Fixture]
+    C --> O[Oracle Fixture]
+    C --> S[SQL Server Fixture]
+    P --> PC[PostgreSQL-Specific Tests]
+    M --> MC[MySQL-Specific Tests]
+    O --> OC[Oracle-Specific Tests]
+    S --> SC[SQL Server-Specific Tests]
 ```
 
-Hợp đồng chung có thể là:
+Shared contracts can cover:
 
-- Ghi rồi đọc lại giữ đúng giá trị nghiệp vụ.
-- Tìm theo khóa không tồn tại trả đúng kết quả.
-- Unique constraint bảo vệ khóa nghiệp vụ.
-- Transaction rollback mọi thay đổi thuộc cùng đơn vị.
-- Phân trang không vượt giới hạn và giữ thứ tự đã quy định.
+- Write then read back preserves business values.
+- Lookup by missing key returns expected result.
+- Unique constraints protect business keys.
+- Transactions roll back all changes in the same unit.
+- Pagination stays within bounds and preserves specified ordering.
 
-Phần đặc thù có thể là cú pháp `SKIP LOCKED`, thủ tục có OUT cursor hoặc một loại generated key. Không ép một test đặc thù chạy như hợp đồng chung nếu ứng dụng không cam kết tính năng tương đương trên mọi DB.
+Vendor-specific parts can include `SKIP LOCKED` syntax, procedures with OUT cursors, or specific generated-key styles. Do not force a vendor-specific test to run as a shared contract if the application does not promise equivalent functionality on every DB.
 
-Ngược lại, không bỏ qua mọi test thất bại bằng điều kiện “vendor này khác”. Cần phân biệt khác biệt đã được thiết kế với lỗi chưa được xử lý.
+Conversely, do not skip every failing test with a "this vendor is different" condition. Distinguish intentional design differences from unhandled bugs.
 
-## 3. Dùng DB thật cho kiểm chứng vendor
+## 3. Use Real DBs for Vendor Verification
 
-Có thể cấp database thử nghiệm bằng container, instance tạm hoặc một môi trường kiểm thử chuyên dụng. Cách cấp tài nguyên phụ thuộc hạ tầng; điều quan trọng là nó dùng đúng engine và cấu hình cần kiểm tra.
+Test databases can be provisioned via containers, ephemeral instances, or dedicated test environments. How resources are provisioned depends on infrastructure; what matters is running the exact engine and configuration under test.
 
-Một database nhúng có thể hữu ích cho test nhanh, nhưng chế độ mô phỏng cú pháp không tái hiện đầy đủ:
+An embedded database can be helpful for fast tests, but syntax compatibility modes do not faithfully reproduce:
 
-- Locking và deadlock.
+- Locking and deadlocks.
 - Transaction isolation.
-- Trạng thái transaction sau lỗi SQL.
-- Kiểu ngày giờ và timezone.
+- Transaction state after SQL errors.
+- Date/time types and timezones.
 - Generated keys.
-- Metadata JDBC.
-- Stored procedure và streaming.
+- JDBC metadata.
+- Stored procedures and streaming.
 
-Không dùng kết quả pass trên một chế độ “compatibility” của DB khác làm bằng chứng duy nhất cho vendor được tuyên bố hỗ trợ.
+Do not use passing results on a "compatibility" mode of another DB as the sole evidence for a claimed supported vendor.
 
-Các database thử nghiệm cần được cô lập khỏi dữ liệu vận hành. Credential được cấp từ môi trường/secret của CI, không commit mật khẩu đang dùng vào source của test.
+Test databases must be isolated from production data. Supply credentials from CI environment/secrets; never commit live passwords into test sources.
 
-## 4. Fixture phải tạo cùng mô hình logic
+## 4. Fixtures Must Create the Same Logical Model
 
-DDL có thể khác giữa vendor, nhưng schema thử nghiệm cần biểu đạt cùng bất biến.
+DDL can differ across vendors, yet test schemas must express the same invariants.
 
-Ví dụ mô hình:
+Example model:
 
 ```text
 catalog_item
-  id: định danh không null
-  sku: khóa nghiệp vụ duy nhất
-  amount: số thập phân có precision/scale đã quy định
-  enabled: boolean nullable theo hợp đồng
-  created_at: kiểu thời gian có ý nghĩa đã xác định
+  id: non-null identifier
+  sku: unique business key
+  amount: decimal with defined precision/scale
+  enabled: nullable boolean per contract
+  created_at: temporal type with defined meaning
 ```
 
-Migration từng vendor có thể dùng các kiểu khác nhau, nhưng phải có cùng quy tắc về null, uniqueness và phạm vi giá trị.
+Per-vendor migrations may use different types, but must enforce the same rules for nullability, uniqueness, and value ranges.
 
-Cần kiểm tra migration hoàn tất trước khi chạy mapper test. Một test thất bại vì thiếu bảng không nên bị báo như một lỗi ánh xạ BigDecimal; phân loại lỗi setup riêng giúp chẩn đoán đúng.
+Verify migrations complete before running mapper tests. A test failing due to a missing table should not be reported as a BigDecimal mapping failure; separating setup errors aids diagnosis.
 
-Không tạo schema bằng một cơ chế cho test rồi dùng migration hoàn toàn khác ở triển khai mà không có kiểm chứng bổ sung. Test cần phản ánh đường tạo/nâng schema thực tế đủ gần để có ý nghĩa.
+Do not create schemas with one mechanism in tests and use a completely different migration approach in deployment without extra verification. Tests should reflect the actual schema creation/upgrade path closely enough to be meaningful.
 
-## 5. Ghi nhận đúng vendor mà factory đang dùng
+## 5. Record the Exact Vendor the Factory Uses
 
-Trước các assertion nghiệp vụ, xác minh hạ tầng mục tiêu:
+Before business assertions, verify target infrastructure:
 
 ```java
 String databaseId = sqlSessionFactory.getConfiguration().getDatabaseId();
 ```
 
-Đối chiếu với ID dự kiến của target, ví dụ `postgres`, `mysql`, `oracle` hoặc `sqlserver` theo mapping của dự án.
+Compare against the target's expected ID, such as `postgres`, `mysql`, `oracle`, or `sqlserver` per project mapping.
 
-Có thể ghi nhận product name/product version từ JDBC metadata để báo cáo test. Không log URL có credential, password hoặc toàn bộ cấu hình datasource.
+You can log product name/version from JDBC metadata for test reports. Do not log URLs containing credentials, passwords, or full data-source configs.
 
-Việc này phát hiện các lỗi như:
+This catches issues such as:
 
-- Profile target không được kích hoạt.
-- Test bị thay datasource bằng một DB nhúng ngoài ý muốn.
-- Provider bean chưa được áp dụng cho factory tự tạo.
-- Mapping tên vendor không khớp metadata.
-- Mapper đang trỏ nhầm factory khi có nhiều datasource.
+- Target profile not activated.
+- Test data source accidentally replaced by an embedded DB.
+- Provider bean not applied to a manually created factory.
+- Vendor name mapping not matching metadata.
+- Mapper pointing to the wrong factory when multiple data sources exist.
 
-Có đúng `_databaseId` là điều kiện đầu vào, chưa phải bằng chứng toàn bộ SQL của vendor đã chạy đúng.
+Having the right `_databaseId` is an entry condition, not proof that all vendor SQL executes properly.
 
-## 6. Một hợp đồng JUnit dùng lại cho nhiều profile
+## 6. Reusing One JUnit Contract Across Profiles
 
-Ví dụ kiến trúc test cho ứng dụng Spring Boot có một factory/transaction manager trong mỗi target:
+Example test architecture for a Spring Boot application with one factory/transaction manager per target:
 
 ```java
 @org.springframework.boot.test.context.SpringBootTest
@@ -153,7 +153,7 @@ public abstract class CatalogMapperContract {
 }
 ```
 
-Các lớp target:
+Target classes:
 
 ```java
 @org.springframework.test.context.ActiveProfiles("compat-postgres")
@@ -171,13 +171,13 @@ class MySqlCatalogContract extends CatalogMapperContract {
 }
 ```
 
-Các profile cần được cấu hình với datasource/migration tương ứng. Tên profile trong ví dụ không tự khởi tạo container hoặc database; fixture của dự án chịu trách nhiệm cấp tài nguyên và truyền thuộc tính kết nối.
+Profiles must be configured with matching data sources/migrations. Profile names in the example do not automatically spin up containers or databases; the project's test fixture is responsible for provisioning resources and passing connection properties.
 
-Có thể dùng parameterized test hoặc một test harness khác nếu phù hợp. Điều cần giữ là cùng hợp đồng được thực thi trên từng target, không phải một bản test bị sao chép rồi dần khác nhau.
+You can use parameterized tests or another test harness if suitable. What must be preserved is running the same contract against every target, rather than duplicating test files that gradually diverge.
 
-## 7. Test round-trip qua commit và session mới
+## 7. Round-Trip Tests Across Commits and Fresh Sessions
 
-Giả định mapper hợp đồng có các thao tác:
+Assume the contract mapper has operations:
 
 ```java
 int insert(String sku, java.math.BigDecimal amount, Boolean enabled);
@@ -186,9 +186,9 @@ int deleteBySku(String sku);
 long countBySku(String sku);
 ```
 
-Trong mã thật, khai báo `@Param` và result mapping phù hợp. `CatalogRow` có accessor cho dữ liệu cần kiểm tra. Đường đọc kiểm thử cần kiểm soát cache để thực sự quan sát giá trị qua JDBC.
+In real code, declare `@Param` and appropriate result mappings. `CatalogRow` provides accessors for inspected data. The test read path must control caching to actually observe values over JDBC.
 
-Một test thêm vào lớp hợp đồng:
+A test added to the contract class:
 
 ```java
 @org.junit.jupiter.api.Test
@@ -216,15 +216,15 @@ void roundTripsDecimalAndBoolean() {
 }
 ```
 
-Test không có transaction bao ngoài, nên hai callback tạo các ranh giới độc lập theo cấu hình thông thường. Lần ghi đã hoàn tất trước lần đọc, giúp kiểm tra chuyển đổi thực tế thay vì chỉ lấy một đối tượng còn trong local cache của lần ghi.
+The test has no enclosing transaction, so the two callbacks create independent boundaries under standard configuration. The write completes before the read, testing actual conversions rather than fetching an object still sitting in the write's local cache.
 
-So sánh `BigDecimal.compareTo` trong ví dụ kiểm tra giá trị số. Nếu scale là một phần hợp đồng, thêm assertion scale riêng thay vì bỏ qua khác biệt đó.
+Comparing with `BigDecimal.compareTo` in the example checks numeric value. If scale is part of the contract, add a separate scale assertion instead of ignoring that difference.
 
-Với cache cấp hai, dùng statement đọc bỏ cache hoặc fixture có cache được kiểm soát. Một test round-trip không nên pass chỉ nhờ nhận lại dữ liệu Java đã được cache mà chưa chứng minh biểu diễn DB.
+With second-level caching, use a cache-bypassing read statement or a cache-controlled fixture. A round-trip test should not pass merely by returning cached Java objects without proving DB representation.
 
-## 8. Kiểm tra rollback bằng transaction manager thật
+## 8. Verifying Rollback with a Real Transaction Manager
 
-Một test rollback có thể dùng exception chủ đích:
+A rollback test can use an intentional exception:
 
 ```java
 @org.junit.jupiter.api.Test
@@ -247,151 +247,151 @@ static class DeliberateFailure extends RuntimeException {
 }
 ```
 
-Sử dụng `TransactionTemplate` giúp test sở hữu rõ transaction. Khi dùng factory với `SpringManagedTransactionFactory`, không nên mở raw session rồi mặc định `openSession(false)` luôn thiết lập đúng một transaction thủ công độc lập với mọi cấu hình datasource.
+Using `TransactionTemplate` gives the test clear transaction ownership. When using a factory with `SpringManagedTransactionFactory`, do not open a raw session assuming `openSession(false)` always sets up an independent manual transaction across all data-source configurations.
 
-Ngoài test transaction cấp mapper, cần test service qua proxy nếu muốn kiểm chứng `@Transactional`, self-invocation, propagation và transaction manager mà service chọn. Hai mức test có mục tiêu khác nhau.
+Besides mapper-level transaction tests, test services through proxies when verifying `@Transactional`, self-invocation, propagation, and the transaction manager selected by the service. The two test levels serve different goals.
 
-## 9. Ma trận dữ liệu biên theo kiểu
+## 9. Type-Based Boundary Data Matrix
 
-| Nhóm | Ca kiểm tra quan trọng |
+| Group | Important Test Cases |
 |---|---|
-| Boolean | true, false, null nếu cho phép; mã 0/1 hoặc Y/N sai nếu schema dùng encoding |
-| Chuỗi | Rỗng, null, Unicode, độ dài biên, quy tắc so sánh hoa/thường theo hợp đồng |
-| Số chính xác | Precision/scale biên, giá trị vượt phạm vi, làm tròn hoặc từ chối đúng chính sách |
-| Ngày | Ngày cuối tháng, năm nhuận, không đổi ngày ngoài ý muốn |
-| Timestamp/offset | Cùng instant qua timezone khác nhau; precision đã khai báo |
-| Generated keys | ID được gán đúng sau insert/flush theo chiến lược hỗ trợ |
-| Null JDBC | Bind/read null đúng kiểu, không đổi thành 0/false trái hợp đồng |
+| Boolean | true, false, null if allowed; invalid 0/1 or Y/N codes when schema uses encoding |
+| Strings | Empty, null, Unicode, boundary lengths, case-comparison rules per contract |
+| Exact numbers | Boundary precision/scale, out-of-range values, rounding or rejection per policy |
+| Dates | Month-end dates, leap years, no unintended date shifts |
+| Timestamp/offset | Same instant across differing timezones; declared precision |
+| Generated keys | ID populated accurately after insert/flush per supported strategy |
+| JDBC nulls | Null bound/read with right type, never converted to 0/false against contract |
 
-Đừng chỉ dùng một bản ghi toàn giá trị đơn giản như 1, true và một ngày không có phần lẻ. Những giá trị đó có thể không làm lộ khác biệt driver hoặc schema.
+Do not use only a record full of simple values like 1, true, and a date with no fractional part. Those values may fail to expose driver or schema differences.
 
-Các assertion cần kiểm tra ý nghĩa đã cam kết. Ví dụ nếu DB không lưu offset gốc, không bắt nó giữ nguyên offset chỉ vì đối tượng đầu vào có offset; hãy kiểm tra instant và dữ liệu vùng riêng nếu đó là thiết kế.
+Assertions must test promised semantics. For example, if the DB does not store original offsets, do not assert offset preservation just because the input object carried an offset; check the instant and separate region data if that is the design.
 
-## 10. Kiểm tra SQL động và statement theo databaseId
+## 10. Verifying Dynamic SQL and Statements by databaseId
 
-Mỗi target cần chạy ít nhất những statement có nhánh vendor. Chỉ xác minh factory có database ID đúng không chứng minh nhánh SQL tạo ra hợp lệ.
+Each target must execute at least the statements that have vendor branches. Merely confirming the factory has the right database ID does not prove generated SQL branches are valid.
 
-Có thể kết hợp:
+You can combine:
 
-1. Kiểm tra statement ID được đăng ký.
-2. Xem BoundSql hoặc dấu vết JDBC để xác nhận nhánh được chọn.
-3. Thực thi trên DB thật với dữ liệu có thể kiểm tra.
+1. Checking the statement ID is registered.
+2. Inspecting BoundSql or JDBC traces to verify which branch was chosen.
+3. Executing on a real DB with verifiable data.
 
-Các vùng thường cần case riêng:
+Areas that commonly need dedicated cases:
 
 ```text
 LIMIT/OFFSET/FETCH/TOP
-Upsert và insert-if-absent
+Upsert and insert-if-absent
 Sequence/identity/generated keys
-Boolean literal và phép toán ngày giờ
+Boolean literals and date/time operations
 Locking clauses
-Stored procedure/callable parameters
+Stored procedures/callable parameters
 ```
 
-Không thay `Configuration.databaseId` trên cùng factory dùng chung giữa các test chạy đồng thời. Các định nghĩa statement đặc thù có thể đã được chọn lúc nạp; một factory test độc lập cho từng target dễ kiểm soát hơn.
+Do not mutate `Configuration.databaseId` on the same shared factory across concurrent tests. Specific statement definitions may already have been chosen at load time; an isolated test factory per target is easier to control.
 
-## 11. Kiểm tra lỗi và trạng thái transaction sau lỗi
+## 11. Testing Errors and Post-Error Transaction State
 
-Một bộ tương thích cần kiểm tra cả đường thất bại:
+A compatibility suite must also cover failure paths:
 
-- Duplicate key có được phân loại đúng không?
-- Foreign key/NOT NULL có bị nhầm thành duplicate không?
-- Sau lỗi, transaction có cần rollback trước khi dùng tiếp không?
-- Deadlock hoặc serialization failure có mã lỗi mà retry policy nhận biết không?
-- Lỗi OUT parameter, kiểu không phù hợp hoặc cursor đóng sớm được báo thế nào?
+- Are duplicate keys classified accurately?
+- Are foreign-key / NOT NULL errors mistaken for duplicates?
+- After an error, must the transaction roll back before further use?
+- Do deadlocks or serialization failures carry error codes recognized by retry policies?
+- How are OUT parameter errors, type mismatches, or prematurely closed cursors reported?
 
-Không bắt mọi exception rồi chỉ assert “có lỗi”. Nếu service cần phân biệt một loại xung đột cụ thể, test phải kiểm tra đủ thông tin để bảo đảm cách phân loại đó hoạt động.
+Do not catch any exception and merely assert "an error occurred." If the service needs to distinguish a specific conflict kind, tests must check enough detail to ensure that classification works.
 
-Cũng không phụ thuộc một chuỗi thông báo tiếng Anh của driver nếu hợp đồng có thể dùng mã lỗi, SQLState hoặc kiểu exception được dịch phù hợp. Thông báo có thể khác theo driver/cấu hình.
+Also do not depend on an English driver message string when the contract can use error codes, SQLState, or properly translated exception types. Messages can vary by driver/configuration.
 
-## 12. Kiểm tra đồng thời bằng transaction thật
+## 12. Testing Concurrency with Real Transactions
 
-Những hợp đồng về khóa, version hoặc quota cần ít nhất hai transaction độc lập, với thứ tự được điều phối bằng latch/barrier và timeout hữu hạn.
+Contracts around locking, versions, or quotas need at least two independent transactions, coordinated with latches/barriers and bounded timeouts.
 
-Ví dụ:
+Example:
 
 ```text
-A lấy khóa hàng X
-B thử cập nhật/khóa X
-Xác nhận B chờ hoặc thất bại theo chính sách
-A hoàn tất
-B tiếp tục hoặc được retry
-Kiểm tra bất biến cuối
+A acquires lock on row X
+B attempts to update/lock X
+Verify B waits or fails per policy
+A completes
+B proceeds or is retried
+Verify final invariants
 ```
 
-Mỗi luồng phải có session/transaction phù hợp của riêng nó. Không chia sẻ `SqlSession` thủ công để tạo ra một phép thử “hai luồng” nhưng chỉ có một tài nguyên không thread-safe.
+Each thread must have its own proper session/transaction. Do not share a manual `SqlSession` to build a "two-thread" test using a single non-thread-safe resource.
 
-Các test concurrency thường nên chạy trên từng vendor vì isolation, gap/range lock và trạng thái lỗi có thể khác nhau. Dùng `sleep` để hy vọng hai transaction xen kẽ đúng lúc dễ tạo test không ổn định.
+Concurrency tests should generally run on every vendor because isolation, gap/range locks, and error states can differ. Using `sleep` hoping two transactions interleave at the right instant produces flaky tests.
 
-## 13. Kiểm tra batch, procedure và streaming theo năng lực đã khai báo
+## 13. Testing Batch, Procedures, and Streaming per Claimed Capabilities
 
-Không đưa mọi tính năng vào một test tổng hợp khó chẩn đoán. Chia thành các nhóm:
+Do not cram every feature into one hard-to-diagnose omnibus test. Split into groups:
 
-| Nhóm | Bằng chứng cần có |
+| Group | Required Evidence |
 |---|---|
-| Batch | Flush đúng, lỗi một phần được rollback theo ranh giới, generated keys đúng nếu dùng |
-| Procedure | IN/OUT/INOUT, kiểu null, result set/update count và transaction |
-| Cursor/handler | Tiêu thụ trong vòng đời đúng, đóng khi lỗi/dừng, fetch phù hợp driver |
-| Cache | Tách local cache/cấp hai, invalidation sau commit và giới hạn liên tiến trình |
+| Batch | Proper flushing, partial failure rolled back per boundary, accurate generated keys if used |
+| Procedure | IN/OUT/INOUT, null types, result sets/update counts, and transactions |
+| Cursor/handler | Consumed within valid lifecycle, closed on error/stop, driver-appropriate fetching |
+| Cache | Local vs. second-level separation, post-commit invalidation, and cross-process limits |
 
-Nếu một vendor không được hỗ trợ một capability, hãy biểu đạt điều đó trong ma trận và API. Không tự đánh dấu pass khi driver ném unsupported; đó chỉ là một pass nếu hợp đồng thật sự yêu cầu từ chối tính năng theo cách được kiểm tra.
+If a vendor does not support a capability, reflect that in the matrix and API. Do not mark a test as passing when the driver throws unsupported unless the contract genuinely requires rejecting the feature in the tested manner.
 
-## 14. Cô lập fixture khi chạy song song
+## 14. Isolating Fixtures When Running in Parallel
 
-Để test không ảnh hưởng nhau:
+To prevent tests from interfering with one another:
 
-- Dùng database/schema hoặc vùng dữ liệu riêng theo worker/target.
-- Dùng khóa dữ liệu có định danh lần chạy.
-- Cleanup những dữ liệu đã commit theo phạm vi sở hữu của test.
-- Không để test này drop/reset schema mà test khác đang dùng.
-- Kiểm soát cache của factory hoặc dùng context độc lập khi cần.
+- Use separate databases/schemas or data partitions per worker/target.
+- Use data keys tagged with a run identifier.
+- Clean up committed data owned by the test.
+- Do not let one test drop/reset a schema that another test is using.
+- Control factory caches or use isolated contexts when needed.
 
-Các thao tác DDL có semantics transaction khác nhau giữa DB; không mặc định rollback test sẽ xóa mọi thay đổi schema. Để fixture provisioning/migration quản lý schema rõ ràng.
+DDL operations have different transaction semantics across DBs; do not assume test rollback undoes every schema change. Let fixture provisioning/migration manage schemas explicitly.
 
-Spring có thể tái sử dụng application context giữa các test. Profile/properties và tài nguyên target cần được tổ chức sao cho context không tiếp tục dùng datasource cũ khi test tưởng đã đổi DB. Không cần tắt toàn bộ context cache nếu không có lý do; hãy kiểm soát đúng ranh giới fixture.
+Spring can reuse application contexts across tests. Organize profiles/properties and target resources so contexts do not keep using an old data source when tests think they switched DBs. You do not need to disable context caching everywhere without reason; control fixture boundaries properly.
 
-Số database/container và số test song song phải phù hợp tài nguyên CI. Quá nhiều target cùng tranh CPU/IO có thể tạo timeout do môi trường thay vì lỗi logic, nhưng không nên bỏ qua timeout mà chưa xác định nguyên nhân.
+The number of databases/containers and parallel tests must match CI resources. Too many targets contending for CPU/IO can cause environment timeouts rather than logic bugs, though timeouts should not be ignored without finding the root cause.
 
-## 15. Phân tầng CI theo rủi ro và chi phí
+## 15. Tiering CI by Risk and Cost
 
-Một cấu trúc có thể là:
-
-```text
-Mỗi thay đổi:
-  kiểm tra nhanh + target chính cho các mapper liên quan
-
-Trước khi chấp nhận thay đổi ảnh hưởng đa vendor:
-  toàn bộ hợp đồng trên các target được hỗ trợ
-
-Khi đổi driver/JDK/Boot/MyBatis hoặc migration:
-  nhóm tương thích bị ảnh hưởng + các capability quan trọng
-```
-
-Phân tầng giúp phản hồi nhanh nhưng không được biến thành chỉ chạy vendor phụ vào một thời điểm không ai xem. Trước khi tuyên bố một bản phát hành vẫn hỗ trợ một target, phải có bằng chứng kiểm thử phù hợp.
-
-Kết quả nên ghi:
+A possible structure:
 
 ```text
-Commit/artifact kiểm tra
-Database và version thực tế
-Driver/JDK/bộ thư viện thực tế
-Migration áp dụng
-Nhóm test đã chạy, pass/fail/skipped và lý do
-Thời gian và thông tin chẩn đoán không chứa bí mật
+Every change:
+  fast checks + primary target for affected mappers
+
+Before accepting changes affecting multiple vendors:
+  full contract across all supported targets
+
+When changing driver/JDK/Boot/MyBatis or migrations:
+  affected compatibility group + key capabilities
 ```
 
-Không dùng một nhãn xanh chung che việc một target không được chạy hoặc bị skip toàn bộ.
+Tiering provides fast feedback, but must not degrade into running secondary vendors only at a time nobody looks at. Before declaring a release still supports a target, suitable test evidence must exist.
 
-## 16. Phân loại thất bại để sửa đúng nơi
+Results should record:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+```text
+Commit/artifact under test
+Actual database and version
+Actual driver/JDK/library stack
+Applied migration
+Test groups run, pass/fail/skipped and reasons
+Timings and diagnostic details free of secrets
+```
+
+Do not use a single green badge to hide that a target was not run or was skipped entirely.
+
+## 16. Classifying Failures to Fix in the Right Place
+
+| Failure Category | Example | Remediation Path |
 |---|---|---|
-| Hạ tầng fixture | DB chưa sẵn sàng, thiếu quyền tạo schema | Sửa provisioning/readiness/quyền test |
-| Migration | Kiểu/constraint sai hoặc thiếu bảng | Sửa migration của target |
-| Wiring | Factory/provider/mapper scan sai | Sửa cấu hình Spring/MyBatis |
-| SQL dialect | Cú pháp hoặc hàm không hỗ trợ | Tách/chỉnh statement vendor |
-| Mapping/JDBC | Null, precision, timezone, generated keys sai | Sửa kiểu/TypeHandler/hợp đồng driver |
-| Transaction/concurrency | Không rollback, khóa khác kỳ vọng | Sửa ranh giới và giao thức theo DB |
-| Kỳ vọng test sai | Assert offset gốc trong kiểu chỉ giữ instant | Làm rõ hợp đồng, không che lỗi dữ liệu thật |
+| Fixture infrastructure | DB not ready, missing permissions to create schema | Fix provisioning/readiness/test permissions |
+| Migration | Wrong type/constraint or missing table | Fix target migration |
+| Wiring | Wrong factory/provider/mapper scan | Fix Spring/MyBatis configuration |
+| SQL dialect | Unsupported syntax or function | Split/adjust vendor statement |
+| Mapping/JDBC | Wrong null, precision, timezone, generated keys | Fix types/TypeHandler/driver contract |
+| Transaction/concurrency | Missing rollback, unexpected locking | Fix boundaries and protocol per DB |
+| Wrong test expectation | Asserting original offset in an instant-only type | Clarify contract without masking real data bugs |
 
-Một bộ test tương thích có giá trị khi nó nói rõ phần nào của hợp đồng hoạt động trên target nào và cung cấp bằng chứng đủ để chẩn đoán khi không hoạt động. Giữ test chung theo ý nghĩa nghiệp vụ, fixture theo vendor và quan sát tài nguyên thật giúp ứng dụng MyBatis duy trì hỗ trợ đa hệ quản trị một cách có thể kiểm chứng.
+A compatibility test suite delivers value when it makes clear which parts of the contract work on which targets and gives enough evidence to diagnose failures. Keeping tests shared by business meaning, fixtures per vendor, and observing real resources lets a MyBatis application maintain verifiable multi-engine support.

@@ -1,19 +1,19 @@
-# Lựa chọn Axiom và streaming theo khả năng hỗ trợ của phiên bản
+# Choosing Axiom and Streaming Based on Version Support
 
-**Spring Web Services (Spring-WS)** giúp xây dựng dịch vụ SOAP theo hướng **contract-first**: thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng `@Endpoint` và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security và kiểm thử tương thích. Khi dung lượng SOAP Body tăng hoặc thông điệp có attachment, một quyết định kiến trúc quan trọng là **dùng bộ tạo thông điệp SAAJ mặc định hay chuyển sang Axiom để tận dụng xử lý XML kiểu streaming**.
+**Spring Web Services (Spring-WS)** helps build **contract-first** SOAP services: designing XSD/WSDL, JAXB mapping, building `@Endpoint` and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, and interoperability testing. When SOAP Body payloads grow large or messages include attachments, a key architectural decision is **whether to keep the default SAAJ message factory or switch to Axiom to leverage streaming XML processing**.
 
-Không nên quyết định chỉ bằng khẩu hiệu “streaming nhanh hơn và tiết kiệm RAM”. Cần trả lời đồng thời:
+Do not decide based merely on the slogan "streaming is faster and saves RAM." You must simultaneously answer:
 
-1. **Phiên bản Spring-WS, Spring Boot, Java/Jakarta và thư viện Apache Axiom đang dùng có hỗ trợ API dự kiến không?**
-2. **Ứng dụng có đọc payload nhiều lần không?** Endpoint mapping, schema validation, tracing, SOAP logging và security interceptor có thể cần đọc trước hoặc sau handler.
-3. **Mục tiêu streaming ở đâu?** Đọc request, sinh response, xử lý attachment hay toàn bộ luồng truyền HTTP? Mỗi phần có khả năng buffering riêng.
-4. **Kết quả đo hiệu năng và kiểm thử contract/security chứng minh được lợi ích trong tải thực tế không?**
+1. **Do the current versions of Spring-WS, Spring Boot, Java/Jakarta, and Apache Axiom support the intended APIs?**
+2. **Does the application read the payload multiple times?** Endpoint mapping, schema validation, tracing, SOAP logging, and security interceptors may all need to read before or after the handler.
+3. **Where is streaming targeted?** Reading requests, generating responses, handling attachments, or the entire HTTP transport stream? Each stage has its own buffering behavior.
+4. **Do performance measurements and contract/security tests prove a net benefit under realistic workloads?**
 
-Bài này thuộc chương **Kiến trúc xử lý**, dùng ví dụ tạo đơn hàng `CreateOrderRequest` trong namespace `urn:example:orders:v1`. Các API và cấu hình được minh họa theo **những phiên bản Spring-WS có hỗ trợ tương ứng**; cần kiểm tra lại Javadoc và dependency đúng version đang triển khai, không áp dụng máy móc cho mọi phiên bản.
+This lesson belongs to the **Processing Architecture** chapter and uses a `CreateOrderRequest` order-creation example in namespace `urn:example:orders:v1`. APIs and configurations are illustrated according to **Spring-WS versions that support them**; always verify against the Javadoc and dependencies of the exact version being deployed rather than applying them mechanically across all versions.
 
-## 1. Vị trí của message factory trong kiến trúc Spring-WS
+## 1. Position of the Message Factory in the Spring-WS Architecture
 
-SOAP không được trao thẳng vào method Java. Trước khi `@Endpoint` chạy, hệ thống phải tạo và đọc một `WebServiceMessage` từ byte HTTP rồi xử lý các lớp protocol.
+SOAP is not handed straight into a Java method. Before `@Endpoint` runs, the system must create and read a `WebServiceMessage` from HTTP bytes and process protocol layers.
 
 ~~~mermaid
 flowchart TD
@@ -28,32 +28,32 @@ flowchart TD
     I --> J["Factory / serializer / HTTP(S) response"]
 ~~~
 
-`WebServiceMessageFactory` tạo thông điệp trống khi cần phản hồi và đọc thông điệp từ `InputStream` cho yêu cầu đến. Với SOAP, hai triển khai quan trọng để đánh giá là:
+`WebServiceMessageFactory` creates empty messages when a response is needed and reads messages from an `InputStream` for incoming requests. For SOAP, two major implementations to evaluate are:
 
-- `org.springframework.ws.soap.saaj.SaajSoapMessageFactory`: dựa trên **SAAJ** (SOAP with Attachments API for Java), xử lý thông điệp theo mô hình cây XML, thường phải giữ đáng kể nội dung trong bộ nhớ.
-- `org.springframework.ws.soap.axiom.AxiomSoapMessageFactory`: dựa trên **Apache AXIOM** (AXis Object Model), xây dựng trên **StAX/pull parsing**, có thể trì hoãn việc dựng cây và hỗ trợ các cách đọc/ghi theo luồng.
+- `org.springframework.ws.soap.saaj.SaajSoapMessageFactory`: based on **SAAJ** (SOAP with Attachments API for Java), processes messages using an XML tree model and typically holds substantial content in memory.
+- `org.springframework.ws.soap.axiom.AxiomSoapMessageFactory`: based on **Apache AXIOM** (AXis Object Model), built on **StAX/pull parsing**, capable of deferring tree construction and supporting stream-oriented reads/writes.
 
-Khác biệt nằm ở **biểu diễn và vòng đời message**; XSD/WSDL của đối tác không tự động thay đổi khi đổi factory. Tuy nhiên, phần mềm có thể phụ thuộc hành vi đọc nhiều lần của DOM, vì vậy thay factory là một thay đổi kiến trúc cần kiểm thử.
+The difference lies in **message representation and lifecycle**; partner XSDs/WSDLs do not automatically change when switching factories. However, software may rely on DOM's multi-read behavior, so changing the factory is an architectural change requiring testing.
 
-### 1.1. Lớp nào xử lý nhiệm vụ nào?
+### 1.1. Which Layer Handles Which Task?
 
-| Thành phần | Chức năng | Tác động tới streaming |
+| Component | Function | Impact on Streaming |
 | --- | --- | --- |
-| `MessageDispatcherServlet`, transport | Nhận HTTP(S), tạo message context, đưa yêu cầu vào dispatcher. | HTTP request có thể được buffer bởi proxy, servlet container hoặc sender. |
-| `WebServiceMessageFactory` | Chọn cách biểu diễn/parse SOAP message. | SAAJ và Axiom có đặc tính bộ nhớ, caching và serializer khác nhau. |
-| `EndpointMapping` | Chọn endpoint bằng QName payload, SOAPAction hoặc tiêu chí khác. | Đọc QName đầu Body có thể tiêu thụ stream khi không cache. |
-| `EndpointInterceptor` | Validation, logging, tracing, WS-Security, biến đổi payload. | Có thể đọc/biến đổi XML trước hoặc sau endpoint. |
-| `EndpointAdapter`, `Jaxb2Marshaller` | Chuyển payload XML thành Java và ngược lại. | Có thể marshal/unmarshal qua stream, nhưng object Java vẫn tốn bộ nhớ. |
-| `@Endpoint` và business service | Xử lý logic, truy cập DB, xây response. | Có thể tự tạo danh sách dữ liệu lớn dù transport streaming. |
-| HTTP message sender, server container | Gửi/nhận byte HTTP, TLS và MIME. | Buffering, compression và chunking ảnh hưởng bộ nhớ/độ trễ thực tế. |
+| `MessageDispatcherServlet`, transport | Receives HTTP(S), creates message context, passes request to dispatcher. | HTTP requests may be buffered by proxies, servlet container, or senders. |
+| `WebServiceMessageFactory` | Chooses how SOAP messages are represented/parsed. | SAAJ and Axiom differ in memory footprint, caching, and serializers. |
+| `EndpointMapping` | Selects endpoint by payload QName, SOAPAction, or other criteria. | Reading the Body's first QName can consume the stream when uncached. |
+| `EndpointInterceptor` | Validation, logging, tracing, WS-Security, payload transformation. | May read/transform XML before or after the endpoint. |
+| `EndpointAdapter`, `Jaxb2Marshaller` | Converts payload XML to Java and back. | Can marshal/unmarshal over streams, yet Java objects still consume memory. |
+| `@Endpoint` and business service | Executes logic, accesses DB, constructs response. | May allocate huge data lists in memory regardless of transport streaming. |
+| HTTP message sender, server container | Sends/receives HTTP bytes, TLS, and MIME. | Buffering, compression, and chunking affect real memory and latency. |
 
-**Phân biệt hai tầng:** dùng StAX để parse payload không có nghĩa toàn bộ SOAP Envelope, object JAXB, chữ ký XML, attachment và HTTP request được xử lý hoàn toàn *zero-copy*.
+**Separate the two layers:** using StAX to parse the payload does not mean the entire SOAP Envelope, JAXB objects, XML signatures, attachments, and HTTP request are processed completely *zero-copy*.
 
-## 2. SAAJ và Axiom khác nhau như thế nào?
+## 2. How Do SAAJ and Axiom Differ?
 
-### 2.1. SAAJ: lựa chọn đơn giản khi cần truy cập và chỉnh sửa message
+### 2.1. SAAJ: Simple Choice When Messages Need Inspection and Modification
 
-SAAJ hoạt động theo mô hình cây SOAP/XML; khi message được dựng trong bộ nhớ, nhiều thao tác truy cập Header, Body, Fault hoặc node có thể thuận tiện hơn cho logging và interceptors.
+SAAJ operates on a SOAP/XML tree model; once the message is constructed in memory, multiple operations accessing Headers, Body, Faults, or nodes are more convenient for logging and interceptors.
 
 ~~~text
 HTTP InputStream
@@ -63,17 +63,17 @@ HTTP InputStream
   → HTTP OutputStream
 ~~~
 
-Điểm mạnh thường gặp:
+Common strengths:
 
-- Tương thích với các pipeline cần kiểm tra nhiều lần SOAP Body và Header.
-- Dễ khởi đầu với cấu hình Spring-WS cơ bản và các công cụ dựa vào cây XML.
-- Thích hợp cho payload vừa/nhỏ khi bộ nhớ và độ trễ đạt yêu cầu.
+- Compatible with pipelines that inspect the SOAP Body and Headers multiple times.
+- Easy to start with basic Spring-WS configuration and XML-tree-based tools.
+- Suitable for small/medium payloads where memory and latency meet requirements.
 
-Đánh đổi: nhiều XML nodes và object có thể tồn tại đồng thời; payload lớn, nhiều request song song hoặc attachment có thể tạo áp lực heap/GC. Tuy nhiên **không có số liệu cố định** chứng minh SAAJ luôn chậm hơn Axiom trong mọi môi trường; đo bằng phiên bản và workload thực tế.
+Trade-off: many XML nodes and objects may coexist concurrently; large payloads, high request concurrency, or attachments can create heap/GC pressure. However, **there is no fixed rule** proving SAAJ is always slower than Axiom across all environments; measure on your actual version and workload.
 
-### 2.2. Axiom: StAX và xây dựng cây theo nhu cầu
+### 2.2. Axiom: StAX and On-Demand Tree Building
 
-Apache Axiom sử dụng mô hình object XML có khả năng đọc kiểu pull qua StAX. Trong Spring-WS, `AxiomSoapMessageFactory` cung cấp một `SoapMessage` có thể tiết kiệm chi phí dựng/giữ toàn bộ payload khi cấu hình và cách sử dụng phù hợp.
+Apache Axiom uses an XML object model capable of pull-parsing via StAX. In Spring-WS, `AxiomSoapMessageFactory` provides a `SoapMessage` that can reduce the overhead of building/holding the entire payload when configured and used appropriately.
 
 ~~~text
 HTTP InputStream
@@ -82,74 +82,74 @@ HTTP InputStream
   → [stream response?] → HTTP OutputStream
 ~~~
 
-Hai đặc tính cần tách biệt:
+Two properties must be kept distinct:
 
-- **Streaming khi đọc request**: ảnh hưởng bởi `payloadCaching` và việc payload được truy cập bao nhiêu lần.
-- **Streaming khi viết response**: có thể sử dụng khả năng của `StreamingWebServiceMessage`/`StreamingPayload` trong luồng response được Spring-WS adapter hỗ trợ, nhưng chưa chắc mọi kiểu handler hoặc mỗi tầng transport đều stream.
+- **Streaming on request reads**: affected by `payloadCaching` and how many times the payload is accessed.
+- **Streaming on response writes**: can leverage `StreamingWebServiceMessage`/`StreamingPayload` capabilities in response flows supported by Spring-WS adapters, though not every handler type or every transport layer necessarily streams.
 
-Axiom **không thay thế** JAXB, XSD validation, SOAP Fault hay WS-Security. Cùng một schema với `<ord:CreateOrderRequest>...` có thể đi qua SAAJ hoặc Axiom; dữ liệu XML cuối cùng vẫn phải khớp QName và binding SOAP.
+Axiom **does not replace** JAXB, XSD validation, SOAP Faults, or WS-Security. The same schema with `<ord:CreateOrderRequest>...` can pass through SAAJ or Axiom; the final XML data must still match the QName and SOAP binding.
 
-### 2.3. Bảng lựa chọn sơ bộ
+### 2.3. Preliminary Selection Table
 
-| Tiêu chí | SAAJ | Axiom, `payloadCaching=true` | Axiom, `payloadCaching=false` |
+| Criterion | SAAJ | Axiom, `payloadCaching=true` | Axiom, `payloadCaching=false` |
 | --- | --- | --- | --- |
-| Mô hình XML | Chủ yếu cây DOM/SAAJ. | AXIOM/StAX có cache payload. | Đọc body trực tiếp từ stream, một lần. |
-| Có thể đọc Body nhiều lần? | Thường phù hợp. | Có thể truy cập payload đã cache. | **Không được giả định** có lần đọc thứ hai. |
-| `@PayloadRoot` / mapping đọc Body | Phù hợp thông thường. | Thường phù hợp; cần test đúng stack. | **Không phù hợp** theo Javadoc Axiom factory. |
-| `PayloadValidatingInterceptor` | Có thể dùng. | Có thể dùng theo cấu hình và test. | **Không phù hợp** nếu cần đọc payload trước handler. |
-| `PayloadLoggingInterceptor` | Có thể dùng. | Có thể dùng theo cấu hình và test. | **Không phù hợp** nếu tiêu thụ payload. |
-| SOAPAction-based routing | Có thể dùng. | Có thể dùng. | Là hướng mapping không cần đọc Body mà Javadoc khuyến nghị. |
-| Lợi ích bộ nhớ | Dễ dự đoán với tải vừa; có thể tốn heap. | Có thể giảm một phần chi phí tùy workload. | Có thể giảm peak heap/độ trễ đọc, với ràng buộc nghiêm ngặt. |
-| Độ phức tạp vận hành | Thường thấp hơn. | Cần thêm dependency/config/benchmark. | Cần rà soát toàn pipeline, tránh đọc lại stream. |
+| XML model | Primarily DOM/SAAJ tree. | AXIOM/StAX with payload caching. | Reads body directly from stream, once. |
+| Can read Body multiple times? | Generally suitable. | Can access cached payload. | **Must not assume** a second read is possible. |
+| `@PayloadRoot` / Body-reading mapping | Normally suitable. | Normally suitable; test on target stack. | **Incompatible** per Axiom factory Javadoc. |
+| `PayloadValidatingInterceptor` | Can be used. | Can be used per configuration and tests. | **Incompatible** if payload must be read before handler. |
+| `PayloadLoggingInterceptor` | Can be used. | Can be used per configuration and tests. | **Incompatible** if it consumes payload. |
+| SOAPAction-based routing | Can be used. | Can be used. | Recommended Body-free mapping approach in Javadoc. |
+| Memory benefit | Predictable at moderate loads; may use more heap. | Can reduce some overhead depending on workload. | Can lower peak heap/read latency, with strict constraints. |
+| Operational complexity | Usually lower. | Requires extra dependencies/config/benchmarks. | Requires auditing full pipeline to prevent re-reading stream. |
 
-**Kết luận sơ bộ:** nếu project dùng `@PayloadRoot` cùng logging và validation payload như nhiều ứng dụng Spring-WS contract-first, **đừng bật `payloadCaching=false` chỉ vì thấy tùy chọn này tồn tại**. Cần chọn mapping/processing khác hoặc giữ caching; lợi ích chỉ có ý nghĩa khi được chứng minh bằng test.
+**Preliminary conclusion:** if your project uses `@PayloadRoot` alongside payload logging and validation like many contract-first Spring-WS apps, **do not turn on `payloadCaching=false` simply because the option exists**. Either pick a different mapping/processing approach or keep caching; benefits only matter when verified by tests.
 
-## 3. Kiểm tra khả năng hỗ trợ theo đúng phiên bản
+## 3. Checking Support by Exact Version
 
-Vì lớp SOAP factory, dependency và hành vi streaming có thể thay đổi theo release, không thể chọn Axiom chỉ từ tên công nghệ.
+Because SOAP factory classes, dependencies, and streaming behavior can change across releases, never pick Axiom based solely on its name.
 
-### 3.1. Các mốc và điều gì đã được tài liệu hóa?
+### 3.1. Documented Milestones and Confirmed Facts
 
-| Phạm vi tài liệu | Thông tin có thể xác nhận | Lưu ý áp dụng |
+| Documentation Scope | Verifiable Information | Application Notes |
 | --- | --- | --- |
-| **Spring-WS 4.1.4** | Javadoc có `AxiomSoapMessageFactory` và các setter `setPayloadCaching`, `setAttachmentCaching`, `setAttachmentCacheDir`, `setAttachmentCacheThreshold`, `setSoapVersion`. | Đọc API của **4.1.4**; đặc biệt đọc cảnh báo “payload only once”. |
-| **Spring-WS 5.0.0-M1** | Javadoc còn mô tả package `org.springframework.ws.soap.axiom` cùng `AxiomSoapMessageFactory`; tài liệu tham khảo mô tả streaming. | Mốc **milestone**, không đại diện cho mọi patch/nhánh tương lai. |
-| **Ứng dụng dùng 4.x/5.x hoặc nhánh khác** | Cần kiểm tra artifact thực, Javadoc đúng version, Spring Boot BOM, Java/Jakarta và Axiom runtime. | Không lấy việc một class tồn tại ở bản khác làm bằng chứng cấu hình hiện tại hoạt động. |
+| **Spring-WS 4.1.4** | Javadoc includes `AxiomSoapMessageFactory` and setters `setPayloadCaching`, `setAttachmentCaching`, `setAttachmentCacheDir`, `setAttachmentCacheThreshold`, `setSoapVersion`. | Read **4.1.4** APIs; especially note the "payload only once" warning. |
+| **Spring-WS 5.0.0-M1** | Javadoc still documents package `org.springframework.ws.soap.axiom` with `AxiomSoapMessageFactory`; reference docs describe streaming. | **Milestone** release, not representative of every future patch/branch. |
+| **Apps on 4.x/5.x or other branches** | Must inspect actual artifacts, version-matched Javadoc, Spring Boot BOM, Java/Jakarta, and Axiom runtime. | Never treat a class existing in another version as proof your current configuration works. |
 
-Các nguồn API chính thức dùng để kiểm tra:
+Official API sources for verification:
 
 - [Spring-WS 4.1.x — AxiomSoapMessageFactory Javadoc](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html).
 - [Spring-WS 4.1.4 — Reference, message factories](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/).
 - [Spring-WS 5.0.0-M1 — Axiom package Javadoc](https://docs.spring.io/spring-ws/docs/5.0.0-M1/api/org/springframework/ws/soap/axiom/package-summary.html).
 
-Những liên kết này xác nhận **khả năng đã được công bố trong mốc cụ thể**, không thay thế việc đối chiếu artifact và release notes của version dự án. Ví dụ không được suy rằng vì `AxiomSoapMessageFactory` tồn tại ở mốc 5.0.0-M1 thì mọi phiên bản 5.x đều có cùng constructor, dependency hay tính năng hoạt động giống hệt.
+These links confirm **capabilities published at specific milestones**, not a substitute for checking artifacts and release notes for your project's version. For instance, do not infer that because `AxiomSoapMessageFactory` exists in 5.0.0-M1, every 5.x release shares the exact same constructors, dependencies, or behavior.
 
-### 3.2. Quy trình kiểm tra trước khi bật Axiom
+### 3.2. Verification Checklist Before Enabling Axiom
 
-1. **Chốt đúng version** `spring-ws-core`, Spring Framework, Spring Boot và runtime Java bằng dependency tree/lockfile của dự án.
-2. Mở **Javadoc đúng version** để kiểm tra class `org.springframework.ws.soap.axiom.AxiomSoapMessageFactory`, setters, interface và cảnh báo hạn chế.
-3. Kiểm tra dependency của Apache Axiom và JAXB/Jakarta XML Binding có được kéo vào đúng phiên bản tương thích không; tránh trộn các phiên bản Axiom/Activation giữa transitive dependencies.
-4. Xác định đang dùng **SOAP 1.1 hay 1.2** từ WSDL binding, không quyết định chỉ từ code factory.
-5. Kiểm tra integration giữa factory với **server side**, **client side**, interceptors, security, attachment và serializer.
-6. Chạy kiểm thử functional/contract với thông điệp nhỏ, vừa, lớn, SOAP Fault và concurrency; chỉ sau đó benchmark bộ nhớ/độ trễ.
+1. **Pin exact versions** of `spring-ws-core`, Spring Framework, Spring Boot, and Java runtime via your project's dependency tree/lockfile.
+2. Open the **version-matched Javadoc** to verify `org.springframework.ws.soap.axiom.AxiomSoapMessageFactory`, its setters, interfaces, and limitation warnings.
+3. Verify Apache Axiom and JAXB/Jakarta XML Binding dependencies resolve to compatible versions; avoid mixing Axiom/Activation versions across transitive dependencies.
+4. Confirm whether **SOAP 1.1 or 1.2** is used from the WSDL binding, not solely from factory code.
+5. Test integration between the factory and **server side**, **client side**, interceptors, security, attachments, and serializers.
+6. Run functional/contract tests with small, medium, and large messages, SOAP Faults, and concurrency; only then benchmark memory and latency.
 
-Nếu lớp Axiom **không tồn tại** ở artifact đang triển khai, hoặc version được hỗ trợ chính thức trong tổ chức không có dependency thích hợp, chọn `SaajSoapMessageFactory` hoặc thiết kế streaming khác được chứng minh là tương thích. Đừng copy class từ JAR khác vào runtime để “bổ sung support”.
+If the Axiom class **does not exist** in the deployed artifact, or the organization's officially supported version lacks compatible dependencies, choose `SaajSoapMessageFactory` or another verified compatible streaming design. Never copy classes from another JAR into runtime to "patch in support."
 
-### 3.3. Phân biệt hỗ trợ API với hỗ trợ vận hành
+### 3.3. Distinguishing API Support from Operational Support
 
-Một compile pass chỉ chứng minh import/method tồn tại. “Hỗ trợ” trong môi trường production còn đòi hỏi:
+A clean compile only proves imports/methods exist. Production "support" also requires:
 
-- Message factory khởi tạo được dưới JDK hiện tại.
-- SOAP Envelope, QName và SOAPAction tương thích WSDL/client.
-- Interceptors, JAXB unmarshalling, validation, SOAP Fault và WS-Security chạy đúng.
-- Không tăng đột biến heap, memory off-heap, GC hoặc tiêu thụ đĩa khi tải lớn.
-- Có giới hạn kích thước request và quản lý attachment an toàn.
+- The message factory initializes under the active JDK.
+- SOAP Envelopes, QNames, and SOAPAction are compatible with WSDL/clients.
+- Interceptors, JAXB unmarshalling, validation, SOAP Faults, and WS-Security work accurately.
+- No unexpected spikes in heap, off-heap memory, GC, or disk usage under heavy load.
+- Request size limits and safe attachment management are in place.
 
-**Không nhận xét “Axiom hỗ trợ streaming” như một tuyên bố rằng tất cả các tính năng Spring-WS đều stream được đồng thời.**
+**Do not treat "Axiom supports streaming" as a claim that every Spring-WS feature streams simultaneously.**
 
-## 4. Cấu hình factory: bắt đầu từ chế độ an toàn để so sánh
+## 4. Configuring the Factory: Start with the Safe Mode to Compare
 
-Ví dụ Java configuration sau chỉ áp dụng khi phiên bản Spring-WS có `AxiomSoapMessageFactory` và dependency Apache Axiom tương thích trong runtime classpath.
+The following Java configuration example applies only when your Spring-WS version provides `AxiomSoapMessageFactory` and compatible Apache Axiom dependencies are on the runtime classpath.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -167,20 +167,20 @@ public class SoapMessageConfig {
 
         factory.setSoapVersion(SoapVersion.SOAP_11);
 
-        // Mac dinh true: giu kha nang truy cap lai payload.
+        // Default true: preserves ability to re-access payload.
         factory.setPayloadCaching(true);
         return factory;
     }
 }
 ~~~
 
-Đoạn code minh họa **một bean duy nhất** tên `messageFactory`; không đăng ký đồng thời hai bean cùng tên. Tùy cấu hình Spring Boot/Spring-WS, auto-configuration có thể đã tạo message factory; khi chuyển backend cần hiểu cơ chế bean được chọn thay vì thêm bean mà không biết dispatcher hoặc client có thực sự sử dụng nó không.
+This code illustrates **a single bean** named `messageFactory`; do not register two beans with the same name simultaneously. Depending on Spring Boot/Spring-WS setup, auto-configuration may already create a message factory; when switching backends, understand how the bean is selected instead of adding a bean without knowing whether the dispatcher or client actually uses it.
 
-**Lưu ý phạm vi:** đăng ký `messageFactory` trong ApplicationContext của server có thể ảnh hưởng message factory mà `MessageDispatcherServlet` tìm. Client `WebServiceTemplate` có thể có instance/factory riêng; muốn client thực sự dùng Axiom, phải kiểm tra hoặc cấu hình `WebServiceTemplate#setMessageFactory(...)` với bean tương ứng. Đừng kết luận server/client đều dùng Axiom chỉ vì thấy một dòng `@Bean`.
+**Scope note:** registering `messageFactory` in the server's `ApplicationContext` can affect the message factory `MessageDispatcherServlet` looks up. A client `WebServiceTemplate` may use its own instance/factory; to ensure the client actually uses Axiom, check or configure `WebServiceTemplate#setMessageFactory(...)` with the corresponding bean. Do not assume both server and client use Axiom just from seeing one `@Bean`.
 
-### 4.1. Đối chứng SAAJ
+### 4.1. SAAJ Control Baseline
 
-Đối chứng đơn giản (chọn **thay thế** bean Axiom, không dùng cùng lúc với tên `messageFactory`):
+Simple baseline comparison (choose **instead of** the Axiom bean, never simultaneously under the name `messageFactory`):
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -196,11 +196,11 @@ public SaajSoapMessageFactory soapMessageFactory() {
 }
 ~~~
 
-Cùng `orders.xsd` và WSDL, hai factory phải tạo/đọc SOAP message nhất quán. Kiểm thử cả request thành công, response, SOAP Fault, SOAP Header, SOAP 1.1/1.2 nếu có đối tác dùng nhiều binding.
+With the same `orders.xsd` and WSDL, both factories must create/read SOAP messages consistently. Test successful requests, responses, SOAP Faults, SOAP Headers, and SOAP 1.1/1.2 if partners use multiple bindings.
 
-### 4.2. Bật `payloadCaching=false` có chủ đích, không mặc định
+### 4.2. Enable `payloadCaching=false` Deliberately, Never by Default
 
-Chỉ xem xét cấu hình dưới đây **sau khi đã xác nhận tất cả thành phần đọc payload trong pipeline**:
+Consider the configuration below **only after auditing every component that reads the payload in the pipeline**:
 
 ~~~java
 AxiomSoapMessageFactory factory =
@@ -208,26 +208,26 @@ AxiomSoapMessageFactory factory =
 factory.setPayloadCaching(false);
 ~~~
 
-Theo Javadoc 4.1.x, mặc định `payloadCaching=true`; khi chuyển sang `false`, SOAP Body được đọc trực tiếp từ stream và **chỉ được đọc một lần**. Những thành phần như sau **không tương thích với chế độ này khi chúng cần đọc Body trước handler**:
+Per the 4.1.x Javadoc, `payloadCaching=true` is the default; when switched to `false`, the SOAP Body is read directly from the stream and **can only be read once**. Components such as the following are **incompatible with this mode when they need to read the Body before the handler**:
 
-- `PayloadRootAnnotationMethodEndpointMapping`: phân tích QName của payload để quyết định gọi endpoint nào.
-- `PayloadValidatingInterceptor`: đọc payload để kiểm tra XSD.
-- `PayloadLoggingInterceptor`: đọc payload để log nội dung.
-- Các transform/interceptor tự định nghĩa truy cập `getPayloadSource()` hoặc `getPayloadResult()` làm stream bị tiêu thụ hay thay đổi.
+- `PayloadRootAnnotationMethodEndpointMapping`: parses the payload QName to decide which endpoint to invoke.
+- `PayloadValidatingInterceptor`: reads the payload to validate against XSD.
+- `PayloadLoggingInterceptor`: reads the payload to log its contents.
+- Custom transforms/interceptors accessing `getPayloadSource()` or `getPayloadResult()` in a way that consumes or mutates the stream.
 
-Đây không chỉ là vấn đề “log sẽ bị thiếu”. Nếu mapping đọc stream trước khi JAXB adapter unmarshal, endpoint có thể nhận payload rỗng, nhận lỗi parser hoặc xử lý sai dù HTTP request ban đầu hoàn toàn hợp lệ.
+This is not merely a matter of "logs will be missing." If mapping consumes the stream before the JAXB adapter unmarshals, the endpoint may receive an empty payload, hit parser errors, or behave incorrectly even though the initial HTTP request was completely valid.
 
-Javadoc đề xuất hướng **mapping dựa trên SOAPAction** để tránh đọc Body khi chọn endpoint, chẳng hạn `SoapActionAnnotationMethodEndpointMapping`. Điều này không đồng nghĩa mọi thành phần khác tự động tương thích; vẫn phải bảo đảm không ai đọc lại stream trước khi handler thực sự tiêu thụ nó.
+The Javadoc suggests **SOAPAction-based mapping** to avoid reading the Body when selecting an endpoint, such as `SoapActionAnnotationMethodEndpointMapping`. That does not mean every other component automatically becomes compatible; you must still ensure nothing consumes the stream before the handler actually reads it.
 
-### 4.3. Trường hợp routing bằng `@SoapAction`
+### 4.3. Routing via `@SoapAction`
 
-Nếu hợp đồng WSDL 1.1 định nghĩa:
+If the WSDL 1.1 contract defines:
 
 ~~~xml
 <soap:operation soapAction="urn:example:orders:v1/CreateOrder"/>
 ~~~
 
-thì có thể xem xét handler với annotation SOAPAction (đây là **đoạn tập trung vào mapping**, giả định kiểu request/response và JAXB adapter đã được cấu hình):
+you can consider a handler using the SOAPAction annotation (this snippet **focuses on mapping**, assuming request/response types and the JAXB adapter are already configured):
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -242,19 +242,19 @@ public class OrderEndpoint {
     @ResponsePayload
     public CreateOrderResponse create(
             @RequestPayload CreateOrderRequest request) {
-        // Xu ly va tra response.
+        // Process and return response.
         return new CreateOrderResponse();
     }
 }
 ~~~
 
-**Không dùng đoạn này như cấu hình production hoàn chỉnh.** Tên class JAXB phụ thuộc XSD và có thể cần `JAXBElement`; phải kiểm tra `SoapActionAnnotationMethodEndpointMapping` được đăng ký/ưu tiên phù hợp trong phiên bản dự án và endpoint mapping khác không consume Body trước đó. Với SOAP 1.2, action thường thể hiện qua media type `application/soap+xml` và binding khác; không dùng ví dụ SOAP 1.1 như bảo đảm tương thích SOAP 1.2.
+**Do not use this snippet as a complete production configuration.** JAXB class names depend on the XSD and may require `JAXBElement`; verify that `SoapActionAnnotationMethodEndpointMapping` is registered/prioritized properly in your project version and that no other endpoint mapping consumes the Body beforehand. For SOAP 1.2, actions typically travel via the `application/soap+xml` media type and different bindings; never treat a SOAP 1.1 example as guaranteeing SOAP 1.2 compatibility.
 
-Routing SOAPAction có thêm rủi ro: header/action có thể thiếu, rỗng, hoặc không thống nhất giữa client và WSDL. Vì vậy cần xác định action từ **hợp đồng thực tế** và kiểm thử đầy đủ trước khi đánh đổi cách mapping theo QName.
+SOAPAction routing carries an extra risk: the header/action may be missing, empty, or inconsistent between client and WSDL. Always verify the action against the **actual contract** and test thoroughly before trading away QName-based mapping.
 
-## 5. Truy cập stream một lần: điều gì gây lỗi?
+## 5. Single-Read Stream Access: What Causes Failures?
 
-Một đường đi thường gặp trong hệ thống contract-first là:
+A common path in contract-first systems looks like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -265,86 +265,86 @@ sequenceDiagram
     participant J as JAXB adapter
     HTTP->>F: SOAP byte stream
     F->>M: getPayloadSource()
-    Note over M: Đọc QName từ Body
-    M->>V: tiếp tục dispatch
-    V->>J: validation/logging có thể đọc Body
-    Note over J: Unmarshal cần đọc payload
-    J-->>HTTP: Lỗi khi stream đã bị tiêu thụ
+    Note over M: Reads QName from Body
+    M->>V: continues dispatch
+    V->>J: validation/logging may read Body
+    Note over J: Unmarshal needs to read payload
+    J-->>HTTP: Fails because stream was already consumed
 ~~~
 
-Sơ đồ minh họa **nguy cơ** khi `payloadCaching=false`, không phải thứ tự bắt buộc của mọi interceptor. Một khi XML parser đã kéo qua các sự kiện StAX của request, không thể giả định phía sau có thể quay lại vị trí đầu mà không có cơ chế lưu/cache hoặc một bản sao message.
+This diagram illustrates the **risk** when `payloadCaching=false`, not a mandatory order for all interceptors. Once the XML parser pulls through the StAX events of the request, downstream components cannot assume they can rewind to the start without caching or a message copy.
 
-### 5.1. Những thao tác cần kiểm tra trong code
+### 5.1. Operations to Audit in Code
 
-| Thao tác | Có nguy cơ tiêu thụ/tạo bản sao payload? | Kết luận khi non-caching |
+| Operation | Risk of Consuming/Copying Payload? | Verdict Under Non-Caching |
 | --- | --- | --- |
-| `message.getPayloadSource()` rồi transform/parse | Có; phụ thuộc cách Source được xử lý. | Cần chứng minh chỉ có **một consumer** theo luồng. |
-| Log nguyên XML SOAP Body | Thường có. | Không phù hợp nếu handler còn phải unmarshal sau log. |
-| Validate Body theo XSD ở interceptor | Có. | Không phù hợp với non-caching nếu lại cần unmarshal. |
-| Chọn endpoint bằng QName trong Body | Có thể đọc đầu stream. | Javadoc cảnh báo `PayloadRootAnnotationMethodEndpointMapping`. |
-| Chọn endpoint bằng SOAPAction của Header HTTP | Không cần đọc Body để chọn handler. | Có thể phù hợp hơn, nhưng phải kiểm tra các bước còn lại. |
-| JAXB unmarshalling của Body tại endpoint | Có, đây thường là lần tiêu thụ chính. | Phải bảo đảm stream còn nguyên và adapter tương thích. |
-| WS-Security verify signature XML | Có thể đòi truy cập toàn message/nhiều nodes. | Không mặc định hoạt động với non-caching; test từng policy. |
+| `message.getPayloadSource()` then transform/parse | Yes; depends on how Source is processed. | Must prove there is only **one consumer** in the flow. |
+| Logging full SOAP Body XML | Usually yes. | Incompatible if handler must still unmarshal after logging. |
+| Validating Body against XSD in interceptor | Yes. | Incompatible with non-caching if unmarshalling is also needed. |
+| Selecting endpoint by QName in Body | May read start of stream. | Javadoc warns against `PayloadRootAnnotationMethodEndpointMapping`. |
+| Selecting endpoint by HTTP SOAPAction header | Does not need to read Body to pick handler. | Potentially viable, but all remaining steps must be checked. |
+| JAXB unmarshalling of Body at endpoint | Yes; typically the primary consumption. | Must ensure stream is intact and adapter is compatible. |
+| WS-Security XML signature verification | May require full message/multi-node access. | Does not work with non-caching by default; test per policy. |
 
-### 5.2. Không nên “chữa” bằng cách vô tình buffer toàn bộ XML
+### 5.2. Do Not "Fix" It by Accidentally Buffering All XML
 
-Một số giải pháp tạm thời đọc nguyên stream thành `String` hoặc `byte[]` để các interceptor đọc lại. Cách đó có thể khiến pipeline hoạt động, nhưng **vô hiệu hóa phần lớn mục tiêu tiết kiệm bộ nhớ**. Thậm chí có thể tạo nhiều bản sao đồng thời: raw bytes + Java String + DOM + JAXB objects + log buffer.
+Some workarounds read the entire stream into a `String` or `byte[]` so interceptors can re-read it. That may make the pipeline run, yet **defeats most of the memory-saving goal**. It can even create multiple simultaneous copies: raw bytes + Java String + DOM + JAXB objects + log buffer.
 
-Nếu yêu cầu bảo mật, validation và logging thực sự cần nhiều lần đọc, hãy cân nhắc:
+If security, validation, and logging genuinely require multiple reads, consider:
 
-- Giữ `payloadCaching=true` và đánh giá lợi ích khác của Axiom.
-- Dùng SAAJ nếu tổng thể đơn giản và benchmark đạt yêu cầu.
-- Thay cách quan sát bằng log **metadata**: correlation ID, SOAPAction, QName, kích thước, latency, faultcode (không log nguyên Body).
-- Tách một luồng xử lý đặc biệt cho message lớn nếu hợp đồng cho phép và endpoint mapping không cần đọc Body.
-- Chuyển dữ liệu khối lớn sang attachment/MTOM hoặc giao thức phù hợp khi cần, thay vì ép mọi dữ liệu vào một chuỗi XML cực lớn.
+- Keeping `payloadCaching=true` and evaluating Axiom's other benefits.
+- Using SAAJ if overall simplicity is better and benchmarks pass requirements.
+- Switching observability to **metadata** logging: correlation ID, SOAPAction, QName, size, latency, faultcode (without logging the full Body).
+- Splitting out a dedicated processing path for huge messages if the contract permits and endpoint mapping avoids reading the Body.
+- Moving bulk data to attachments/MTOM or a suitable protocol where appropriate, rather than forcing everything into one massive XML string.
 
-**Không tắt XSD validation hoặc WS-Security chỉ để tăng thông lượng** nếu đó là yêu cầu an toàn/hợp đồng. Khi không thể đáp ứng hai mục tiêu cùng lúc, phải ưu tiên tính đúng và có phương án kiến trúc khác.
+**Never disable XSD validation or WS-Security just to boost throughput** if they are safety/contract requirements. When two goals conflict, prioritize correctness and choose an appropriate architectural design.
 
-## 6. Streaming của response: có nhưng không phải mọi phản hồi đều zero-buffer
+## 6. Response Streaming: Available, Yet Not Every Response Is Zero-Buffer
 
-`AxiomSoapMessage` triển khai `StreamingWebServiceMessage`, và Spring-WS có khái niệm `StreamingPayload` để ghi payload trực tiếp vào output khi response được xuất. Tài liệu tham khảo mô tả luồng response streaming có thể được dùng với handler trả về đối tượng được JAXB hỗ trợ.
+`AxiomSoapMessage` implements `StreamingWebServiceMessage`, and Spring-WS provides the `StreamingPayload` concept to write payloads directly to output when the response is written. Reference documentation notes response streaming can be used with handlers returning JAXB-supported objects.
 
-Ví dụ đường đi ý tưởng:
+Conceptual path example:
 
 ~~~text
-Endpoint trả Java response/JAXB
+Endpoint returns Java/JAXB response
    → EndpointAdapter/Marshaller
-   → StreamingPayload (khi adapter và message hỗ trợ)
+   → StreamingPayload (when supported by adapter and message)
    → AxiomSoapMessage.writeTo(OutputStream)
    → HTTP response stream
 ~~~
 
-Giá trị của cách này: ở điều kiện thích hợp, không cần dựng trước toàn bộ DOM của Body response rồi mới ghi byte ra socket.
+Value of this approach: under suitable conditions, there is no need to build the entire response Body DOM before writing bytes to the socket.
 
-Tuy nhiên, cần kiểm tra tất cả điểm có thể làm materialize payload:
+However, inspect every stage that could still materialize the payload:
 
-1. **Đối tượng response Java**: nếu endpoint tạo `List<OrderItem>` 500.000 phần tử, danh sách đã nằm trong heap trước khi marshal; message streaming không làm biến mất nó.
-2. **Marshaller và adapter**: cần đúng dạng handler trả về/kiểu JAXB mà version Spring-WS hỗ trợ; không phải mọi `Source` hoặc custom return value đều được tự động stream.
-3. **SOAP Header và WS-Security**: ký toàn phần Body, canonicalization, encryption hoặc transform có thể buộc giữ material trong bộ nhớ.
-4. **HTTP stack**: servlet container, proxy hoặc gateway có thể buffer response, nén hoặc đổi transfer encoding; việc Axiom stream ở tầng XML không chứng minh client nhận từng byte ngay lập tức.
-5. **Error handling**: khi đã ghi một phần body ra output, không phải lúc nào có thể thay thế phản hồi bằng SOAP Fault hoàn chỉnh nếu lỗi xảy ra muộn.
+1. **Java response objects**: if the endpoint builds a `List<OrderItem>` of 500,000 items, that list already lives on the heap before marshalling; message streaming cannot make it disappear.
+2. **Marshaller and adapter**: requires a return-value handler/JAXB representation supported by your Spring-WS version; not every `Source` or custom return type streams automatically.
+3. **SOAP Header and WS-Security**: signing the whole Body, canonicalization, encryption, or transforms may require buffering content in memory.
+4. **HTTP stack**: servlet containers, proxies, or gateways may buffer responses, compress, or alter transfer encoding; Axiom streaming at the XML layer does not prove the client receives bytes immediately.
+5. **Error handling**: once part of the body has been written to output, you cannot always replace the response with a clean SOAP Fault if an error happens late.
 
-Do đó benchmark nên xem **peak heap, thời gian bắt đầu gửi byte, tổng latency, tỷ lệ lỗi và khả năng rollback khi marshal thất bại**, không chỉ nhìn tốc độ của `writeTo` trong unit test.
+Benchmarks should therefore examine **peak heap, time to first response byte, overall latency, error rate, and rollback behavior on marshal failure**, rather than looking only at `writeTo` speed in a unit test.
 
-### 6.1. Streaming không thay đổi quy tắc SOAP Fault
+### 6.1. Streaming Does Not Change SOAP Fault Rules
 
-SOAP 1.1 Fault nằm trong `soap:Body` và có các thành phần như `faultcode`, `faultstring`, `detail`; SOAP 1.2 có cấu trúc Fault khác. Việc response được stream không cho phép gửi XML không well-formed hay một phần của một Envelope rồi đổi ý giữa chừng.
+A SOAP 1.1 Fault sits inside `soap:Body` and includes elements like `faultcode`, `faultstring`, and `detail`; SOAP 1.2 has its own Fault structure. Streaming the response does not allow emitting malformed XML or half an Envelope and changing course midway.
 
-Nếu endpoint có thể phát lỗi khi truy xuất dữ liệu lớn, nên phát hiện/validate các lỗi dự đoán được **trước khi bắt đầu ghi response** khi kiến trúc cho phép. Đừng giả định mọi exception trong giai đoạn stream đều được exception resolver chuyển thành Fault hợp lệ sau khi HTTP response đã committed.
+If the endpoint can throw errors while fetching large datasets, detect/validate predictable errors **before beginning to write the response** whenever the architecture permits. Do not assume every exception during streaming can be turned into a valid Fault by an exception resolver after the HTTP response is already committed.
 
-## 7. Attachment và MTOM: một bài toán streaming khác với SOAP Body
+## 7. Attachments and MTOM: A Different Streaming Problem from SOAP Body
 
-Nhiều hệ thống doanh nghiệp chuyển tài liệu PDF, ảnh hóa đơn hoặc dữ liệu nhị phân qua SOAP. Nếu nhúng base64 trực tiếp vào `soap:Body`, dung lượng dữ liệu tăng và parser có thể phải xử lý chuỗi XML rất lớn. **MTOM/XOP** cho phép truyền dữ liệu nhị phân bằng MIME parts trong những trường hợp hợp đồng và hai đầu hỗ trợ.
+Many enterprise systems transfer PDF documents, invoice images, or binary data over SOAP. Embedding base64 directly inside `soap:Body` inflates data size and forces parsers to process huge XML strings. **MTOM/XOP** lets binary data travel as MIME parts when both the contract and endpoints support it.
 
-### 7.1. Axiom có cơ chế cache attachment xuống đĩa
+### 7.1. Axiom Has Disk-Based Attachment Caching
 
-Ở các phiên bản có hỗ trợ như Spring-WS 4.1.x, `AxiomSoapMessageFactory` cung cấp:
+In supported versions such as Spring-WS 4.1.x, `AxiomSoapMessageFactory` provides:
 
-- `setAttachmentCaching(boolean)`: cho phép lưu những attachment lớn trên đĩa theo cấu hình; mặc định của property được Javadoc mô tả là `false`.
-- `setAttachmentCacheThreshold(int)`: ngưỡng kích thước byte sử dụng cho cơ chế cache attachment.
-- `setAttachmentCacheDir(File)`: thư mục lưu cache, mặc định tùy implementation/cấu hình (thường từ temp directory).
+- `setAttachmentCaching(boolean)`: enables storing large attachments on disk per configuration; the Javadoc documents the default as `false`.
+- `setAttachmentCacheThreshold(int)`: byte-size threshold for the attachment cache mechanism.
+- `setAttachmentCacheDir(File)`: directory for cache storage, defaulting per implementation/config (typically under temp directory).
 
-Ví dụ **cấu hình minh họa**, chỉ chọn khi môi trường có volume đủ dung lượng, quyền phù hợp và vòng đời cleanup đã được kiểm thử:
+**Illustrative configuration** example, to be selected only when the environment has adequate disk space, permissions, and a tested cleanup lifecycle:
 
 ~~~java
 import java.io.File;
@@ -353,7 +353,7 @@ import org.springframework.ws.soap.axiom.AxiomSoapMessageFactory;
 AxiomSoapMessageFactory factory =
         new AxiomSoapMessageFactory();
 
-factory.setPayloadCaching(true); // Khong doi stream request.
+factory.setPayloadCaching(true); // Do not change request stream behavior.
 factory.setAttachmentCaching(true);
 factory.setAttachmentCacheThreshold(1024 * 1024);
 factory.setAttachmentCacheDir(
@@ -361,211 +361,208 @@ factory.setAttachmentCacheDir(
 );
 ~~~
 
-**Điều kiện thực tế:** thư mục phải tồn tại, writable với tài khoản tiến trình và có chính sách hạn mức, cleanup, mã hóa/kiểm soát truy cập nếu chứa dữ liệu nhạy cảm. Đường dẫn `/var/app/...` chỉ là ví dụ cho một môi trường Linux; Windows/container/managed hosting cần cấu hình path riêng. Không dùng `setAttachmentCaching(true)` như một bảo đảm tự động giải quyết giới hạn bộ nhớ hoặc tạo “streaming end-to-end”.
+**Operational prerequisites:** the directory must exist, be writable by the process account, and have quota, cleanup, and encryption/access controls if storing sensitive data. The `/var/app/...` path is merely a Linux example; Windows/containers/managed hosting require environment-specific paths. Never treat `setAttachmentCaching(true)` as an automatic guarantee that resolves all memory limits or delivers "end-to-end streaming."
 
-### 7.2. MTOM, attachment caching và payload caching là ba khái niệm
+### 7.2. MTOM, Attachment Caching, and Payload Caching Are Three Distinct Concepts
 
-| Khái niệm | Đang tối ưu phần nào? | Không giải quyết điều gì? |
+| Concept | What Does It Optimize? | What Does It Not Solve? |
 | --- | --- | --- |
-| `payloadCaching=false` | Cách đọc **SOAP Body XML** của Axiom. | Không tự cấu hình attachment, security hay giới hạn request size. |
-| `attachmentCaching=true` | Cách lưu **MIME attachments**, có thể chuyển dữ liệu lớn sang disk. | Không khiến mọi node trong SOAP Body đọc được nhiều lần. |
-| MTOM/XOP | Biểu diễn/truyền **dữ liệu nhị phân** kèm SOAP theo hợp đồng. | Không tự bảo đảm client/server đều hỗ trợ, không thay XSD/WSDL/security policy. |
+| `payloadCaching=false` | How Axiom reads **SOAP Body XML**. | Does not configure attachments, security, or request size limits. |
+| `attachmentCaching=true` | How **MIME attachments** are stored, potentially spilling large data to disk. | Does not make every node in the SOAP Body readable multiple times. |
+| MTOM/XOP | Encoding/transporting **binary data** alongside SOAP per contract. | Does not guarantee both client/server support it, nor replace XSD/WSDL/security policy. |
 
-Khi benchmark attachment, đo đồng thời heap, disk space, I/O, cleanup và độ trễ. Nếu gateway giới hạn `Content-Length` hoặc tổng MIME body, attachment vẫn có thể bị từ chối dù code Java dùng Axiom.
+When benchmarking attachments, simultaneously measure heap, disk space, I/O, cleanup, and latency. If a gateway caps `Content-Length` or total MIME body size, attachments will still be rejected even though Java code uses Axiom.
 
-## 8. Tương thích với validation, SOAP Header và WS-Security
+## 8. Compatibility with Validation, SOAP Header, and WS-Security
 
-Trong dự án contract-first, kiểm tra XSD và bảo mật message không phải lựa chọn tùy ý. Đặc biệt khi tích hợp hệ thống doanh nghiệp, server có thể yêu cầu:
+In contract-first projects, XSD checks and message security are not optional extras. Particularly in enterprise integrations, the server may require:
 
-- Kiểm tra `CreateOrderRequest` hợp lệ theo XSD, bao gồm `xs:sequence`, `enumeration` và miền giá trị.
-- Đọc custom SOAP Header để lấy correlation ID hoặc WS-Addressing.
-- Kiểm tra `wsse:Security`, timestamp, token, XML Signature/Encryption và chứng chỉ.
-- Ghi audit metadata, ánh xạ exception sang SOAP Fault, chống replay hoặc giới hạn resource.
+- Validating `CreateOrderRequest` against the XSD, including `xs:sequence`, `enumeration`, and value ranges.
+- Reading custom SOAP Headers for correlation IDs or WS-Addressing.
+- Verifying `wsse:Security`, timestamps, tokens, XML Signature/Encryption, and certificates.
+- Recording audit metadata, mapping exceptions to SOAP Faults, preventing replay, or enforcing resource limits.
 
-Các thao tác này có thể cần truy cập một phần hoặc toàn bộ nội dung SOAP nhiều lần. **Không coi chúng mặc nhiên tương thích với Axiom không cache**. Với chữ ký số, việc canonicalization, reference resolution hoặc xử lý policy có thể cần biểu diễn DOM/đệm dữ liệu; hãy xác nhận bằng end-to-end test trên stack WS-Security thực tế.
+These operations may need to access part or all of the SOAP content multiple times. **Never assume they are automatically compatible with non-caching Axiom.** With digital signatures, canonicalization, reference resolution, or policy evaluation may require a DOM/buffered representation; verify via end-to-end tests on your actual WS-Security stack.
 
-### 8.1. Tổ hợp tính năng và lựa chọn ban đầu
+### 8.1. Feature Combinations and Initial Choices
 
-| Tính năng đang dùng | Điểm rủi ro với streaming | Lựa chọn khởi đầu nên thử |
+| Feature in Use | Streaming Risk Point | Recommended Starting Choice |
 | --- | --- | --- |
-| `@PayloadRoot` định tuyến theo Body | Mapping đọc payload trước adapter. | SAAJ hoặc Axiom với `payloadCaching=true`. |
-| `PayloadValidatingInterceptor` | Đọc Body trước khi JAXB unmarshalling. | Giữ caching, không bỏ validation tùy tiện. |
-| `PayloadLoggingInterceptor` | Đọc Body để log XML. | Giữ caching hoặc thay bằng log metadata phù hợp. |
-| SOAPAction routing không đọc Body | Có thể giúp dùng stream một lần. | Cân nhắc Axiom `false` khi các bước khác cũng tương thích. |
-| WS-Security chữ ký/mã hóa | Có thể materialize Body, cần truy cập các nodes. | Test với chế độ caching và policy thực. |
-| Payload phản hồi lớn | JAXB object và HTTP/proxy có thể vẫn buffer. | Đo Axiom response streaming trên handler thực. |
-| Attachment/MIME lớn | Giới hạn heap và disk. | Axiom attachment caching/MTOM nếu đúng contract. |
-| SOAP Fault/response mutation | Response có thể đã được commit. | Test lỗi khi chưa/đang serialize; tránh hỏng Envelope. |
+| `@PayloadRoot` Body-based routing | Mapping reads payload before adapter. | SAAJ or Axiom with `payloadCaching=true`. |
+| `PayloadValidatingInterceptor` | Reads Body before JAXB unmarshalling. | Keep caching; do not drop validation arbitrarily. |
+| `PayloadLoggingInterceptor` | Reads Body to log XML. | Keep caching or switch to suitable metadata logging. |
+| SOAPAction routing without reading Body | Can enable single-read stream use. | Consider Axiom `false` once all other steps are verified compatible. |
+| WS-Security signing/encryption | May materialize Body and require node traversal. | Test with caching mode and real policies. |
+| Large response payloads | JAXB objects and HTTP/proxies may still buffer. | Measure Axiom response streaming on real handlers. |
+| Large attachments/MIME | Heap and disk limits. | Axiom attachment caching/MTOM if contract matches. |
+| SOAP Fault/response mutation | Response may already be committed. | Test errors before/during serialization; avoid corrupting Envelope. |
 
-Một interceptor ghi log `getPayloadSource()` “cho dễ debug” trong development có thể khiến non-caching chạy được ở môi trường không bật log nhưng thất bại ở production khi thêm tracing/security. Cần kiểm thử **đúng cấu hình interceptor của từng môi trường**, không chỉ unit test factory.
+An interceptor that logs `getPayloadSource()` "for easier debugging" in development might let non-caching work in environments with logging disabled yet fail in production when tracing/security are turned on. Always test with **each environment's actual interceptor configuration**, not only factory unit tests.
 
-### 8.2. Bảo vệ XML parser và nguồn dữ liệu ngoài
+### 8.2. Protecting the XML Parser and External Data Sources
 
-SOAP parser xử lý input từ mạng không tin cậy phải chống XXE/DTD, external entity resolution và entity expansion theo các khả năng thật của parser/stack. Một số bản Axiom có các setter liên quan `setSupportingExternalEntities` và `setReplacingEntityReferences`, nhưng tên thuộc tính tồn tại **không đồng nghĩa mọi đường XML parser đã an toàn**.
+A SOAP parser processing untrusted network input must protect against XXE/DTDs, external entity resolution, and entity expansion using the real capabilities of the parser/stack. Some Axiom versions expose setters like `setSupportingExternalEntities` and `setReplacingEntityReferences`, yet the mere existence of property names **does not guarantee every XML parser path is safe**.
 
-Ví dụ minh họa thể hiện ý định chính sách:
+Illustrative example conveying policy intent:
 
 ~~~java
 factory.setSupportingExternalEntities(false);
 ~~~
 
-Cần đối chiếu Javadoc đúng version và kiểm thử XML độc hại trong môi trường được phép. Với hệ thống có XSD import hợp lệ, hãy dùng schema resolver được kiểm soát thay vì mở truy cập external entity tùy ý.
+Check the version-specific Javadoc and test with malicious XML in authorized environments. For systems with legitimate XSD imports, use a controlled schema resolver instead of allowing arbitrary external entity lookups.
 
-Không được thay kiểm soát bảo mật đầu vào bằng `payloadCaching=false`. Dù dữ liệu được đọc theo luồng, một request quá lớn vẫn có thể tiêu tốn CPU, I/O, bộ nhớ, thời gian thực thi hoặc làm đầy đĩa attachment cache.
+Never substitute `payloadCaching=false` for input security controls. Even when data is read via a stream, an oversized request can still exhaust CPU, I/O, memory, execution time, or fill the attachment cache disk.
 
-## 9. Giới hạn kích thước thông điệp: bài học bảo mật theo phiên bản
+## 9. Message Size Limits: Version-Specific Security Lessons
 
-Một vấn đề cần kiểm tra đặc biệt ở các phiên bản Spring-WS được triển khai cuối năm 2026 là **CVE-2026-59349 — Spring Web Services Memory Consumption via Oversized Incoming Messages**, công bố ngày **19/11/2026**.
+One issue that requires special verification on Spring-WS versions deployed in late 2026 is **CVE-2026-59349 — Spring Web Services Memory Consumption via Oversized Incoming Messages**, published on **November 19, 2026**.
 
-Theo [advisory chính thức của Spring](https://spring.io/security/cve-2026-59349/), các factory `SaajSoapMessageFactory`, `AxiomSoapMessageFactory` và `DomPoxMessageFactory` ở một số version có thể tiếp nhận thông điệp HTTP quá lớn mà không có giới hạn mặc định trong chính factory, làm tiêu thụ bộ nhớ tỷ lệ với lượng dữ liệu gửi đến. Advisory nhấn mạnh rủi ro khi server nhận request HTTP từ bên không tin cậy và **không có request-body limit ở phía trước**.
+According to the [official Spring advisory](https://spring.io/security/cve-2026-59349/), `SaajSoapMessageFactory`, `AxiomSoapMessageFactory`, and `DomPoxMessageFactory` in certain versions can accept oversized HTTP messages without a default limit in the factory itself, causing memory consumption proportional to incoming data. The advisory highlights the risk when servers receive HTTP requests from untrusted sources **without an upstream request-body limit**.
 
-| Phạm vi trong advisory | Trạng thái được nêu |
+| Range in Advisory | Stated Status |
 | --- | --- |
-| Spring-WS `5.0.0–5.0.3` | Nằm trong các phiên bản bị ảnh hưởng. |
-| Spring-WS `4.1.0–4.1.4` | Nằm trong các phiên bản bị ảnh hưởng. |
-| Spring-WS `4.0.0–4.0.19` | Nằm trong các phiên bản bị ảnh hưởng. |
-| Spring-WS `3.1.9` trở về trước | Nằm trong các phiên bản bị ảnh hưởng theo advisory. |
-| Các bản fix được liệt kê | `5.0.4` (OSS), `5.0.3.1` (Enterprise), `4.1.5` (Enterprise), `4.0.20` (Enterprise), `3.1.10` (Enterprise). |
+| Spring-WS `5.0.0–5.0.3` | Among affected versions. |
+| Spring-WS `4.1.0–4.1.4` | Among affected versions. |
+| Spring-WS `4.0.0–4.0.19` | Among affected versions. |
+| Spring-WS `3.1.9` and earlier | Among affected versions per advisory. |
+| Listed fixed versions | `5.0.4` (OSS), `5.0.3.1` (Enterprise), `4.1.5` (Enterprise), `4.0.20` (Enterprise), `3.1.10` (Enterprise). |
 
-Bảng là tóm tắt **advisory theo thời điểm biên soạn**, không khẳng định tất cả phiên bản fix đã sẵn có qua mọi kênh phát hành tại thời điểm đọc bài. Hãy kiểm tra release thực tế, hỗ trợ thương mại và bản vá áp dụng cho môi trường.
+This table summarizes the **advisory as of the time of writing**, without claiming all patched versions are available via every distribution channel at the time you read this. Verify actual releases, commercial support, and patches applicable to your environment.
 
-Các phiên bản đã được vá theo advisory tăng cường giới hạn factory với mặc định **10 MB** và property `maxMessageSize` có thể được điều chỉnh. **Không copy `setMaxMessageSize(...)` vào code dùng version cũ** nếu Javadoc/class chưa có method này; trước tiên xác nhận phiên bản đã được vá. Khi ứng dụng cần hợp lệ xử lý message lớn hơn giới hạn, việc nâng giới hạn phải đi kèm thiết kế capacity và test.
+Patched versions per the advisory enforce a factory default limit of **10 MB** and an adjustable `maxMessageSize` property. **Do not copy `setMaxMessageSize(...)` into code running an older version** if the Javadoc/class lacks this method; confirm you are on a patched version first. When an application legitimately needs to process messages larger than the default limit, raising it must be paired with capacity planning and testing.
 
-Nếu chưa nâng cấp được:
+If you cannot upgrade immediately:
 
-1. Đặt **request-body size limit** trên reverse proxy, API gateway hoặc lớp tiếp nhận trước Spring-WS.
-2. Kiểm tra hạn mức ở nhiều tầng: server container, request timeout, connection limit, MIME attachment limit, queue/backpressure.
-3. Áp dụng xác thực/authorization và giới hạn concurrency phù hợp với rủi ro dịch vụ.
-4. Theo dõi heap, GC, I/O đĩa, số request lớn bị từ chối và log audit đã lọc.
-5. Lập kế hoạch cập nhật bản vá, kiểm thử lại XSD/JAXB, SOAP Fault và WS-Security khi nâng cấp.
+1. Enforce a **request-body size limit** on the reverse proxy, API gateway, or ingress layer in front of Spring-WS.
+2. Enforce limits across multiple layers: server container, request timeouts, connection limits, MIME attachment limits, queue/backpressure.
+3. Apply authentication/authorization and concurrency caps commensurate with service risk.
+4. Monitor heap, GC, disk I/O, rejected oversized requests, and sanitized audit logs.
+5. Schedule the patch upgrade and re-test XSD/JAXB, SOAP Faults, and WS-Security upon upgrading.
 
-**Thông điệp chính:** Axiom streaming là phương án hiệu năng, **không phải lá chắn DoS**. Một request ngoài giới hạn vẫn phải được từ chối tại ranh giới đáng tin cậy; việc có buffer hay không không thay thế hạn mức kích thước.
+**Key message:** Axiom streaming is a performance option, **not a DoS shield**. Out-of-bounds requests must still be rejected at a trusted boundary; whether buffering occurs or not never replaces size limits.
 
-## 10. Đo hiệu năng đúng cách trước khi quyết định
+## 10. Measure Performance Properly Before Deciding
 
-Không chọn Axiom chỉ vì `payloadCaching=false` có vẻ nhanh hơn trong một benchmark cực nhỏ. Kết quả phải đại diện cho tải hệ thống của bạn.
+Do not pick Axiom simply because `payloadCaching=false` looks faster in a tiny microbenchmark. Results must represent your actual system load.
 
-### 10.1. Bốn cấu hình/kiểu kiểm thử nên so sánh
+### 10.1. Four Configurations / Test Modes to Compare
 
-| Cấu hình thử nghiệm | Điều kiện | Mục tiêu kiểm tra |
+| Test Configuration | Conditions | Testing Goal |
 | --- | --- | --- |
-| A: SAAJ với pipeline hiện có | Giữ `@PayloadRoot`, validation, logging/security. | Đường baseline đúng chức năng. |
-| B: Axiom, `payloadCaching=true` | Pipeline và hợp đồng giống A. | Khác biệt hiệu năng/bộ nhớ mà không bỏ các bước đọc Body. |
-| C: Axiom, `payloadCaching=false` | Chỉ khi routing/handler/interceptor tương thích, ví dụ mapping SOAPAction. | Lợi ích streaming request và tính đúng sau một lần đọc. |
-| D: Axiom với attachment caching hoặc MTOM | Chỉ khi hợp đồng có MIME attachment/MTOM. | Heap, disk, latency và cleanup với dữ liệu nhị phân. |
+| A: SAAJ with existing pipeline | Keep `@PayloadRoot`, validation, logging/security. | Functionally correct baseline. |
+| B: Axiom, `payloadCaching=true` | Same pipeline and contract as A. | Performance/memory difference without dropping Body-reading steps. |
+| C: Axiom, `payloadCaching=false` | Only when routing/handlers/interceptors are compatible, e.g. SOAPAction mapping. | Request streaming gains and correctness after single read. |
+| D: Axiom with attachment caching or MTOM | Only when contract uses MIME attachments/MTOM. | Heap, disk, latency, and cleanup with binary data. |
 
-Không coi A/B/C là “cùng một điều kiện” nếu C phải tắt validation/security hoặc đổi ý nghĩa hợp đồng. Muốn benchmark công bằng, **yêu cầu bảo mật và chức năng phải tương đương**, hoặc ghi rõ trade-off thay vì công bố C “nhanh hơn”.
+Do not treat A/B/C as "identical conditions" if C requires disabling validation/security or altering contract semantics. For fair benchmarks, **security and functional guarantees must match**, or explicitly document trade-offs rather than declaring C "faster."
 
-### 10.2. Dữ liệu và chỉ số cần thu thập
+### 10.2. Data and Metrics to Collect
 
-Tạo bộ test đại diện: request nhỏ (vài KB), trung bình (vài trăm KB), lớn (một vài MB), payload có danh sách dài, request không hợp lệ XSD, SOAP Fault và attachment theo giới hạn cho phép.
+Build a representative test suite: small requests (a few KB), medium (hundreds of KB), large (several MB), payloads with long lists, XSD-invalid requests, SOAP Faults, and attachments up to allowed limits.
 
-Với mỗi mức tải, đo:
+At each load tier, measure:
 
-- **Throughput**: số SOAP requests/giây khi đúng contract.
-- **Latency**: p50, p95, p99 và thời gian đến byte đầu tiên của response (nếu đo được).
-- **Peak heap** và phân bổ object: với GC log/profiler phù hợp, theo dõi memory allocation rate và số lần/duration GC.
-- **RSS/off-heap và temp disk**: đặc biệt khi SOAP attachment được cache ngoài heap.
-- **Tính đúng**: response XML/namespace, SOAP Fault, XSD validation và WS-Security có còn đúng không?
-- **Ổn định khi concurrency**: số request đồng thời, queue length, timeout, retry, backpressure và tỉ lệ lỗi.
+- **Throughput**: contract-compliant SOAP requests/second.
+- **Latency**: p50, p95, p99, and time to first response byte (if measurable).
+- **Peak heap** and object allocation: using GC logs/profilers, track allocation rate and GC pause count/duration.
+- **RSS/off-heap and temp disk**: especially when SOAP attachments spill off-heap.
+- **Correctness**: are response XML/namespaces, SOAP Faults, XSD validation, and WS-Security still intact?
+- **Stability under concurrency**: concurrent request counts, queue length, timeouts, retries, backpressure, and error rates.
 
-Nhớ giữ nguyên phiên bản JDK, container limits, TLS, HTTP keep-alive, parser, JVM flags và kích thước request giữa các lần đo. Kết luận có giá trị khi các mẫu tải đủ đại diện và lặp lại, chứ không phải từ một lần chạy duy nhất.
+Keep JDK version, container limits, TLS, HTTP keep-alive, parsers, JVM flags, and request sizes constant across runs. Conclusions hold only when load patterns are representative and repeatable, not from a single run.
 
-### 10.3. Phân tích kết quả trước khi tối ưu
+### 10.3. Analyze Results Before Optimizing
 
-| Quan sát | Cách diễn giải có cơ sở |
+| Observation | Sound Interpretation |
 | --- | --- |
-| Axiom true dùng ít heap hơn SAAJ, chức năng đúng | Có thể cân nhắc áp dụng Axiom không đổi routing/validation. |
-| Axiom false nhanh nhưng mất validation hoặc route sai | Kết quả **không thể chấp nhận** dù throughput cao. |
-| CPU/GC không đổi nhưng temp disk tăng mạnh | Đã chuyển chi phí sang I/O; cần tính giới hạn dung lượng và vận hành. |
-| Response stream nhưng p99 tăng | Có thể do marshalling, HTTP buffering, backpressure, network hoặc security; phải profile thêm. |
-| Một SOAP message lớn gây OOM dù dùng Axiom | Cần kiểm tra giới hạn size, vật liệu hóa JAXB, security transforms và attachment buffering. |
-| Log đầy đủ XML làm hiệu năng giảm | Có thể thay bằng metrics + metadata đã lọc, tùy yêu cầu audit. |
+| Axiom true uses less heap than SAAJ, functionally correct | Can consider adopting Axiom without changing routing/validation. |
+| Axiom false is fast yet drops validation or misroutes | Result is **unacceptable** despite high throughput. |
+| CPU/GC unchanged yet temp disk spikes sharply | Shifted cost to I/O; must account for disk quotas and operations. |
+| Response streams yet p99 increases | May stem from marshalling, HTTP buffering, backpressure, network, or security; profile further. |
+| One huge SOAP message triggers OOM even with Axiom | Inspect size limits, JAXB materialization, security transforms, and attachment buffering. |
+| Full XML logging degrades performance | Consider replacing with metrics + sanitized metadata depending on audit rules. |
 
-## 11. Quy trình ra quyết định để dùng trong dự án
+## 11. Decision Workflow for Projects
 
 ~~~mermaid
 flowchart TD
-    A["Cần tối ưu SOAP memory/latency?"] --> B{"Version hỗ trợ Axiom + dependency hợp lệ?"}
-    B -- "Không hoặc chưa xác minh" --> S["SAAJ / nâng cấp được hỗ trợ"]
-    B -- "Có" --> C{"Pipeline đọc Body nhiều lần?"}
-    C -- "Có" --> D["Thử Axiom payloadCaching=true"]
-    C -- "Không" --> E["Thử Axiom payloadCaching=false"]
-    D --> F["Kiểm thử XSD / WS-Security / Fault / tải lớn"]
+    A["Need to optimize SOAP memory/latency?"] --> B{"Version supports Axiom + valid dependencies?"}
+    B -- "No or unverified" --> S["SAAJ / supported upgrade"]
+    B -- "Yes" --> C{"Pipeline reads Body multiple times?"}
+    C -- "Yes" --> D["Try Axiom payloadCaching=true"]
+    C -- "No" --> E["Try Axiom payloadCaching=false"]
+    D --> F["Test XSD / WS-Security / Fault / heavy load"]
     E --> F
-    F --> G{"Đạt tính đúng, an toàn, hiệu năng?"}
-    G -- "Không" --> S
-    G -- "Có" --> H["Chọn cấu hình, đặt limits, theo dõi production"]
+    F --> G{"Meets correctness, security, performance?"}
+    G -- "No" --> S
+    G -- "Yes" --> H["Adopt config, set limits, monitor production"]
 ~~~
 
-**Bước 1 — Chốt contract và runtime.** Xác nhận SOAP 1.1/1.2, WSDL/XSD, JAXB version, Spring-WS artifact, Axiom runtime và JVM. Nếu chưa khớp, chưa nên thay message factory.
+**Step 1 — Lock down contract and runtime.** Confirm SOAP 1.1/1.2, WSDL/XSD, JAXB version, Spring-WS artifact, Axiom runtime, and JVM. Until they match, do not swap the message factory.
 
-**Bước 2 — Liệt kê tất cả consumer của payload.** Xem endpoint mapping, validation interceptor, logging/trace, Wss4jSecurityInterceptor và custom handlers. Đặc biệt chú ý việc **cùng một request bị parse nhiều lần**.
+**Step 2 — Inventory every consumer of the payload.** Check endpoint mapping, validation interceptors, logging/tracing, `Wss4jSecurityInterceptor`, and custom handlers. Pay special attention to **the same request being parsed multiple times**.
 
-**Bước 3 — Thử cấu hình ít rủi ro.** So sánh SAAJ với Axiom `payloadCaching=true`. Nếu pipeline đã hoạt động đúng, không tự loại bỏ validation và security để bật non-caching.
+**Step 3 — Start with the low-risk configuration.** Compare SAAJ against Axiom `payloadCaching=true`. If the pipeline works cleanly, do not strip validation and security just to turn on non-caching.
 
-**Bước 4 — Chỉ thử non-caching khi có điều kiện.** Dùng mapping không đọc Body trước handler, kiểm tra toàn bộ interceptor và lỗi phát sinh khi stream không thể replay.
+**Step 4 — Try non-caching only when preconditions hold.** Use mapping that does not read the Body before the handler, audit every interceptor, and test error behavior when streams cannot be replayed.
 
-**Bước 5 — Tối ưu hướng dữ liệu.** Nếu payload lớn vì dữ liệu nhị phân, kiểm tra MTOM/attachment caching; nếu do danh sách dữ liệu, xét phân trang hoặc API trao đổi theo lô nếu hợp đồng cho phép.
+**Step 5 — Optimize data shape.** If payloads are large due to binary data, evaluate MTOM/attachment caching; if due to huge lists, consider pagination or batching APIs where the contract allows.
 
-**Bước 6 — Đặt an toàn làm cổng quyết định.** Giới hạn message size và concurrency, xác thực, secure XML parser, test security, Fault, retry và compatibility.
+**Step 6 — Make safety the release gate.** Cap message sizes and concurrency, enforce authentication, harden XML parsers, and test security, Faults, retries, and compatibility.
 
-**Bước 7 — Đo và ghi quyết định.** Lưu version, cấu hình bean, test matrix và số liệu benchmark. Theo dõi sau khi phát hành để phát hiện thay đổi hành vi do nâng cấp dependency.
+**Step 7 — Record measurements and decisions.** Document versions, bean configurations, test matrices, and benchmark metrics. Monitor after release to catch behavioral shifts from dependency upgrades.
 
-## 12. Bài thực hành: chọn cấu hình phù hợp trong bốn hệ thống
+## 12. Practice Exercise: Choosing Configurations Across Four Systems
 
-### Tình huống A — Service đơn hàng thông thường
+### Scenario A — Standard Order Service
 
-Hệ thống dùng `@PayloadRoot`, `PayloadValidatingInterceptor`, `PayloadLoggingInterceptor` và JAXB endpoint. Mỗi SOAP Body chỉ vài KB.
+The system uses `@PayloadRoot`, `PayloadValidatingInterceptor`, `PayloadLoggingInterceptor`, and a JAXB endpoint. Each SOAP Body is only a few KB.
 
-**Đáp án gợi ý:** ưu tiên SAAJ nếu đã ổn định; khi cần tối ưu, thử Axiom `payloadCaching=true` trong cùng pipeline. `payloadCaching=false` không phù hợp với các thành phần hiện có theo Javadoc. Đo trước khi thêm phức tạp.
+**Suggested Answer:** prefer SAAJ if already stable; if optimization is needed, test Axiom `payloadCaching=true` in the same pipeline. `payloadCaching=false` is incompatible with the existing components per Javadoc. Measure before adding complexity.
 
-### Tình huống B — Gửi nhận hóa đơn PDF dung lượng lớn
+### Scenario B — Sending and Receiving Large PDF Invoices
 
-SOAP Body nhỏ chứa metadata, attachment có thể vài chục MB, phải gửi qua MTOM theo contract.
+The SOAP Body is small and holds metadata, while attachments can reach tens of MB and must use MTOM per contract.
 
-**Đáp án gợi ý:** kiểm tra khả năng MTOM/XOP và compatibility của hai đầu, đánh giá Axiom attachment caching xuống disk nếu phiên bản hỗ trợ. Giới hạn kích thước request và temp disk vẫn cần có; không đồng nhất attachment caching với `payloadCaching=false`.
+**Suggested Answer:** verify MTOM/XOP support and compatibility on both sides, and evaluate Axiom disk-backed attachment caching if supported by your version. Request size limits and temp disk quotas remain mandatory; do not confuse attachment caching with `payloadCaching=false`.
 
-### Tình huống C — Ingest XML lớn nhưng cần XSD validation và WS-Security signature
+### Scenario C — Large XML Ingest Requiring XSD Validation and WS-Security Signatures
 
-Có yêu cầu audit nghiêm ngặt, inbound XML phải validate XSD và xác minh chữ ký trước khi xử lý.
+Strict audit requirements mandate XSD validation and signature verification of inbound XML before processing.
 
-**Đáp án gợi ý:** không bật non-caching nếu các thành phần đọc Body nhiều lần; giữ caching hoặc chọn SAAJ, đo chi phí thật. Khi throughput không đạt, cân nhắc thiết kế luồng/chia batch/hợp đồng thay vì vô hiệu hóa validation/chữ ký.
+**Suggested Answer:** do not enable non-caching if components read the Body multiple times; keep caching or use SAAJ and measure actual costs. If throughput falls short, rethink stream design, batching, or contract structure instead of disabling validation/signatures.
 
-### Tình huống D — SOAPAction routing và handler chỉ đọc Body một lần
+### Scenario D — SOAPAction Routing with Single-Read Body Handler
 
-WSDL 1.1 yêu cầu SOAPAction cố định, server có mapping theo SOAPAction, không log nguyên Body, không dùng interceptor cần đọc trước và không có policy security buộc đọc lại payload.
+WSDL 1.1 defines fixed SOAPActions, the server uses SOAPAction mapping, full Bodies are not logged, no pre-read interceptors are present, and no security policy forces re-reading the payload.
 
-**Đáp án gợi ý:** có thể thử Axiom `payloadCaching=false` nếu phiên bản và stack thực hỗ trợ. Kiểm tra SOAPAction thiếu/sai, response/Fault, malformed XML, timeout, concurrency và khả năng cleanup tài nguyên trước khi chọn.
+**Suggested Answer:** you can trial Axiom `payloadCaching=false` if your version and real stack support it. Test missing/wrong SOAPActions, responses/Faults, malformed XML, timeouts, concurrency, and resource cleanup before finalizing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `AxiomSoapMessageFactory` và `SaajSoapMessageFactory` khác nhau ở đâu trong `WebServiceMessageFactory`?
-2. Vì sao một endpoint `@PayloadRoot` có thể gặp lỗi khi `payloadCaching=false` dù XML request đúng XSD?
-3. Tại sao `PayloadValidatingInterceptor` và `PayloadLoggingInterceptor` có thể xung đột với non-caching?
-4. SOAPAction routing giúp giải quyết vấn đề nào, và có rủi ro hợp đồng gì?
-5. Vì sao Axiom stream output không bảo đảm toàn bộ danh sách JAXB không chiếm heap?
-6. Attachment caching xuống disk có thay thế request-size limit không?
-7. Cần kiểm tra gì trước khi dùng `maxMessageSize` trong code của một bản Spring-WS cũ?
-8. Khi đổi message factory, những ca test về WS-Security, SOAP Fault, SOAP 1.2 và client compatibility nào là bắt buộc?
+1. How do `AxiomSoapMessageFactory` and `SaajSoapMessageFactory` differ within `WebServiceMessageFactory`?
+2. Why can a `@PayloadRoot` endpoint fail when `payloadCaching=false` even though the XML request is XSD-valid?
+3. Why can `PayloadValidatingInterceptor` and `PayloadLoggingInterceptor` conflict with non-caching?
+4. What problem does SOAPAction routing solve, and what contract risks does it introduce?
+5. Why does Axiom stream output not guarantee an entire JAXB list avoids consuming heap?
+6. Does disk-backed attachment caching replace a request-size limit?
+7. What must you verify before using `maxMessageSize` in code on an older Spring-WS release?
+8. When switching message factories, which test cases for WS-Security, SOAP Faults, SOAP 1.2, and client compatibility are mandatory?
 
-### Ghi nhớ
+### Takeaways
 
-- **Chọn theo version thực tế**: class `AxiomSoapMessageFactory`, setters, dependency Apache Axiom và tích hợp Spring/Jakarta phải được xác nhận ở artifact đang triển khai.
-- **SAAJ và Axiom không tự thay đổi contract** XSD/WSDL, nhưng khác cách lưu và đọc XML trong message.
-- **`payloadCaching=false` là quyết định kiến trúc lớn**: payload chỉ đọc một lần; theo Javadoc nó không phù hợp với `PayloadRootAnnotationMethodEndpointMapping`, `PayloadValidatingInterceptor` và `PayloadLoggingInterceptor` khi các thành phần đó đọc Body.
-- **Streaming request, streaming response, MTOM và attachment caching là các cơ chế khác nhau**, không bảo đảm “toàn bộ hệ thống zero-buffer”.
-- **Không hy sinh validation hoặc WS-Security** chỉ vì benchmark; kiểm tra routing, Fault, XML security và compatibility trong pipeline thực tế.
-- **Giới hạn kích thước request là bắt buộc về vận hành** cho dịch vụ nhận dữ liệu không tin cậy, kể cả khi dùng Axiom; đối chiếu advisory và bản vá của phiên bản đang chạy.
-- **Quyết định cuối cùng dựa trên số liệu**: throughput, p95/p99, peak heap, GC, temp disk, lỗi SOAP và bảo mật phải được đo trong cùng tải đại diện.
+- **Choose by actual version**: `AxiomSoapMessageFactory`, its setters, Apache Axiom dependencies, and Spring/Jakarta integration must be verified against deployed artifacts.
+- **SAAJ and Axiom do not alter the XSD/WSDL contract**, yet differ in how XML is stored and read inside messages.
+- **`payloadCaching=false` is a major architectural decision**: the payload is read only once; per Javadoc it is incompatible with `PayloadRootAnnotationMethodEndpointMapping`, `PayloadValidatingInterceptor`, and `PayloadLoggingInterceptor` when those components read the Body.
+- **Request streaming, response streaming, MTOM, and attachment caching are separate mechanisms**, none guaranteeing a "completely zero-buffer system."
+- **Never sacrifice validation or WS-Security** solely for benchmark numbers; verify routing, Faults, XML security, and compatibility in the real pipeline.
+- **Request size limits are operationally mandatory** for services receiving untrusted input, even when using Axiom; check advisories and patches for your running version.
+- **Base final decisions on measurements**: throughput, p95/p99, peak heap, GC, temp disk, SOAP errors, and security must all be measured under the same representative load.
 
-#### Tài liệu tham khảo để kiểm tra theo phiên bản
+#### References for Version-Specific Verification
 
 - [Spring-WS 4.1.x API — AxiomSoapMessageFactory](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html).
-- [Spring-WS 4.1.x API — AxiomSoapMessage và StreamingWebServiceMessage](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessage.html).
+- [Spring-WS 4.1.x API — AxiomSoapMessage and StreamingWebServiceMessage](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessage.html).
 - [Spring-WS 4.1.4 Reference — Message Factories / Axiom / SAAJ](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/).
 - [Spring-WS 5.0.0-M1 API — AXIOM package](https://docs.spring.io/spring-ws/docs/5.0.0-M1/api/org/springframework/ws/soap/axiom/package-summary.html).
 - [Spring Security Advisory — CVE-2026-59349, 19/11/2026](https://spring.io/security/cve-2026-59349/).
-
-
-

@@ -1,71 +1,71 @@
-# Đẩy và tải image bằng docker push, docker pull
+# Pushing and pulling images with docker push and docker pull
 
-Khi một ứng dụng đã được đóng gói bằng Dockerfile và BuildKit, image mới chỉ tồn tại trong **image store của Docker Engine hoặc builder** nơi bạn xây dựng. Để máy khác, máy chủ triển khai hoặc hệ thống CI/CD sử dụng đúng image đó, cần đưa image đến một **container registry** rồi tải về ở môi trường đích. Hai lệnh cơ bản của quy trình là **`docker push`** và **`docker pull`**.
+Once an application has been packaged using a Dockerfile and BuildKit, the image only exists in the **image store of the Docker Engine or builder** where you built it. For other machines, deployment servers, or CI/CD systems to use that exact image, you need to send the image to a **container registry** and pull it down in the target environment. The two fundamental commands in this workflow are **`docker push`** and **`docker pull`**.
 
-Bài học thuộc chương **Registry** của module Docker về kiến trúc Docker Engine, image và layer, Dockerfile, BuildKit, Compose, triển khai và bảo mật chuỗi cung ứng. Bạn sẽ hiểu cách đặt tên image theo registry/repository/tag, xây dựng và đẩy image, tải image về một môi trường khác, phân biệt tag với digest, kiểm chứng artifact đã triển khai, xử lý xác thực/TLS và tránh những thao tác có thể làm mất dữ liệu hoặc phát hành nhầm phiên bản.
+This lesson belongs to the **Registry** chapter of the Docker module covering Docker Engine architecture, images and layers, Dockerfiles, BuildKit, Compose, deployment, and supply chain security. You will learn how to name images by registry/repository/tag, build and push images, pull images into another environment, distinguish tags from digests, verify deployed artifacts, handle authentication/TLS, and avoid actions that could lose data or release the wrong version.
 
-## 1. Registry nằm ở đâu trong vòng đời Docker image?
+## 1. Where does the registry fit in the Docker image lifecycle?
 
-**Image** là artifact gồm cấu hình và các filesystem layer để khởi tạo container. **Registry** là dịch vụ lưu trữ và phân phối những artifact image đó theo tên repository và tham chiếu tag/digest.
+An **image** is an artifact consisting of configuration and filesystem layers used to create containers. A **registry** is a service that stores and distributes those image artifacts by repository name and tag/digest reference.
 
-Một vòng đời thường gặp:
+A common lifecycle:
 
 ~~~mermaid
 flowchart LR
-    SRC["Mã nguồn + Dockerfile"] --> BUILD["BuildKit / docker build"]
-    BUILD --> LOCAL["Image có trong image store<br/>của Engine/builder"]
-    LOCAL --> TAG["docker tag<br/>gắn tên repository đích"]
+    SRC["Source code + Dockerfile"] --> BUILD["BuildKit / docker build"]
+    BUILD --> LOCAL["Image in Engine/builder<br/>image store"]
+    LOCAL --> TAG["docker tag<br/>attach target repository name"]
     TAG --> PUSH["docker push"]
     PUSH --> REG["Container registry<br/>manifest + config + layers"]
     REG --> PULL["docker pull"]
-    PULL --> HOST["Image trên Engine đích"]
-    HOST --> RUN["docker run / Compose<br/>tạo container"]
+    PULL --> HOST["Image on target Engine"]
+    HOST --> RUN["docker run / Compose<br/>create container"]
 ~~~
 
-**`docker push` không chạy container**, cũng không tự triển khai ứng dụng. Nó đưa dữ liệu image có thể phân phối lên registry. **`docker pull` không chạy ứng dụng**; nó lấy image về image store của Engine mà lệnh Docker hiện đang kết nối. Bước `docker run` hoặc `docker compose up` mới tạo container từ image.
+**`docker push` does not run containers**, nor does it deploy your application. It sends distributable image data to a registry. **`docker pull` does not run your application**; it fetches the image into the image store of the Engine currently connected to the Docker command. Only `docker run` or `docker compose up` creates containers from the image.
 
-### 1.1. Phân biệt bốn khái niệm
+### 1.1. Distinguishing four concepts
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| **Registry** | `docker.io`, `registry.example.com:5000` | Máy chủ/dịch vụ nhận và phân phối image |
-| **Namespace / repository** | `team/order-api` | Đường dẫn/tên nhóm artifact bên trong registry |
-| **Tag** | `1.4.0`, `staging`, `latest` | Tên tham chiếu thuận tiện, có thể được gán lại |
-| **Digest** | `sha256:...` | Tham chiếu dựa trên nội dung của manifest/index, dùng để xác định artifact bất biến theo digest |
+| **Registry** | `docker.io`, `registry.example.com:5000` | Server/service that receives and distributes images |
+| **Namespace / repository** | `team/order-api` | Path/group name for artifacts inside the registry |
+| **Tag** | `1.4.0`, `staging`, `latest` | Convenient reference name that can be reassigned |
+| **Digest** | `sha256:...` | Content-based reference to a manifest/index, used to identify an artifact immutably by digest |
 
-Một tên image đầy đủ thường có dạng:
+A full image name generally looks like:
 
 ~~~text
 [REGISTRY_HOST[:PORT]/]NAMESPACE/REPOSITORY[:TAG]
 ~~~
 
-Hoặc tham chiếu bằng digest:
+Or referenced by digest:
 
 ~~~text
 REGISTRY_HOST/NAMESPACE/REPOSITORY@sha256:<manifest-or-index-digest>
 ~~~
 
-Dấu `<...>` trong ví dụ là placeholder, **không phải chuỗi digest thật**. Với Docker Hub, tên không có registry host thường được hiểu là repository trên **Docker Hub**, ví dụ `nginx:alpine` tương ứng với namespace chính thức `docker.io/library/nginx:alpine`. Với repository của cá nhân, thường dùng dạng `tendangnhap/ten-image:tag`.
+`<...>` in the example is a placeholder, **not a real digest string**. With Docker Hub, a name without a registry host is usually interpreted as a repository on **Docker Hub**, e.g., `nginx:alpine` corresponds to the official namespace `docker.io/library/nginx:alpine`. For personal repositories, the form `username/image-name:tag` is commonly used.
 
-**Cần nhớ:** phần trước dấu `/` đầu tiên **không nhất thiết là registry host**. Docker dùng quy tắc phân giải tên: thành phần đầu mang dấu chấm hoặc dấu hai chấm, hoặc là `localhost`, thường được hiểu là hostname registry; nếu không, Docker sẽ dùng registry mặc định.
+**Remember:** the part before the first `/` is **not necessarily a registry host**. Docker applies a name-resolution rule: the first component containing a dot or colon, or equal to `localhost`, is normally treated as a registry hostname; otherwise, Docker uses the default registry.
 
-### 1.2. Image ID, tag và digest không đồng nghĩa
+### 1.2. Image ID, tag, and digest are not synonymous
 
-- **Image ID**: nhận diện image config theo nội dung ở image store cục bộ.
-- **Tag**: tên có thể thay đổi đích trỏ. `order-api:latest` hôm nay và tuần sau có thể là hai image khác.
-- **Repository digest (RepoDigest)**: tham chiếu có tên repository kèm digest do registry cung cấp, thường có dạng `repository@sha256:...`.
-- **Manifest/index digest**: nhận diện manifest cụ thể hoặc image index đa nền tảng; không nhất thiết trùng Image ID.
+- **Image ID**: identifies the image config by content in the local image store.
+- **Tag**: a name whose target can change. `order-api:latest` today and next week can be two different images.
+- **Repository digest (RepoDigest)**: a reference combining repository name and a registry-provided digest, typically formatted `repository@sha256:...`.
+- **Manifest/index digest**: identifies a specific manifest or multi-platform image index; does not necessarily match the Image ID.
 
-Sau khi build, cùng một image có thể được gắn nhiều tag mà **không nhân đôi mọi image layer**. Khi push, registry lưu blob và manifest liên quan; khi pull, Engine chọn artifact tương ứng với tham chiếu và nền tảng.
+After building, the same image can be assigned multiple tags without **duplicating all image layers**. On push, the registry stores related blobs and manifests; on pull, the Engine selects the artifact corresponding to the reference and platform.
 
-## 2. Cách hiểu luồng `docker push` và `docker pull`
+## 2. Understanding the `docker push` and `docker pull` flow
 
-Ở cấp độ logic, một image phân phối qua registry gồm:
+At a logical level, an image distributed through a registry consists of:
 
-1. **Manifest hoặc image index**: mô tả image theo nền tảng và tham chiếu tới config/layer blob.
-2. **Image config**: metadata như command, entrypoint, environment, kiến trúc và thông tin layer.
-3. **Layer blobs**: nội dung thay đổi filesystem; dữ liệu trên registry có thể được nén.
-4. **Các artifact liên quan** khi được xuất bản: ví dụ metadata provenance, chữ ký hoặc SBOM theo công cụ và quy trình phát hành.
+1. **Manifest or image index**: describes the image by platform and references config/layer blobs.
+2. **Image config**: metadata such as command, entrypoint, environment, architecture, and layer info.
+3. **Layer blobs**: filesystem diff contents; data on the registry may be compressed.
+4. **Related artifacts** when published: e.g., provenance metadata, signatures, or SBOMs depending on release tools and workflows.
 
 ~~~mermaid
 sequenceDiagram
@@ -73,100 +73,100 @@ sequenceDiagram
     participant E as Docker Engine
     participant R as Registry
     CLI->>E: docker push registry/team/app:1.0
-    E->>R: Kiểm tra quyền và blob/manifest
-    E->>R: Upload blob còn thiếu
-    E->>R: Đăng manifest, gắn tag
-    R-->>E: Trả digest/trạng thái
-    E-->>CLI: Hiển thị kết quả push
+    E->>R: Check permissions and blobs/manifest
+    E->>R: Upload missing blobs
+    E->>R: Publish manifest, attach tag
+    R-->>E: Return digest/status
+    E-->>CLI: Display push result
     CLI->>E: docker pull registry/team/app:1.0
-    E->>R: Lấy manifest/index của tag
-    R-->>E: Manifest và các digest
-    E->>R: Download blob chưa có
-    R-->>E: Blob tương ứng
-    E-->>CLI: Image sẵn sàng trên Engine đích
+    E->>R: Fetch tag's manifest/index
+    R-->>E: Manifest and digests
+    E->>R: Download missing blobs
+    R-->>E: Corresponding blobs
+    E-->>CLI: Image ready on target Engine
 ~~~
 
-Đây là sơ đồ khái niệm; thực tế có nhiều yêu cầu mạng, kiểm tra digest, đàm phán xác thực, tải song song và cơ chế lưu trữ khác nhau tùy Engine/registry.
+This is a conceptual diagram; in practice, there are multiple network requests, digest checks, authentication negotiations, parallel downloads, and varying storage mechanisms depending on Engine/registry.
 
-### 2.1. Push có đẩy mọi thứ trong máy phát triển không?
+### 2.1. Does push upload everything on the development machine?
 
-**Không.** Những gì `docker push` phân phối là artifact image tương ứng với repository/tag hoặc đối tượng mà lệnh chọn. Nó **không tự đẩy**:
+**No.** What `docker push` distributes is the image artifact corresponding to the selected repository/tag or target. It **does not automatically push**:
 
-- Container đang chạy hoặc đã dừng.
-- **Writable layer** phát sinh trong một container sau `docker run`.
-- Named volume, bind mount, database và file lưu trữ ứng dụng trong volume.
-- Secret runtime, biến môi trường được cấp riêng lúc chạy, hay file cấu hình nằm ngoài image.
-- Build cache của mọi builder (trừ khi dùng một cơ chế cache export chuyên biệt, độc lập với lệnh push image thông thường).
+- Running or stopped containers.
+- The **writable layer** created inside a container after `docker run`.
+- Named volumes, bind mounts, databases, and application files stored in volumes.
+- Runtime secrets, environment variables injected separately at run time, or config files outside the image.
+- Any builder's build cache (unless using a dedicated cache export mechanism, separate from regular image pushes).
 
-Ví dụ một container ghi `/data/app.db` vào **named volume**: push image của ứng dụng **không chứa database ấy**. Muốn di chuyển dữ liệu phải có phương án backup/migration riêng.
+For example, if a container writes `/data/app.db` to a **named volume**, pushing the application image **does not include that database**. Moving data requires a separate backup/migration strategy.
 
-### 2.2. Vì sao push lần sau có thể nhanh hơn?
+### 2.2. Why can subsequent pushes be faster?
 
-Image layer được xác định theo nội dung/digest. Nếu registry đã có blob phù hợp, quá trình push có thể **tái sử dụng blob sẵn có** thay vì upload lại toàn bộ byte. Tương tự, khi pull nhiều image cùng chung lớp nền, Engine có thể tránh tải trùng những nội dung đã tồn tại.
+Image layers are identified by content/digest. If the registry already has a matching blob, pushing can **reuse the existing blob** rather than re-uploading all bytes. Likewise, when pulling multiple images sharing base layers, the Engine can avoid re-downloading existing content.
 
-Vì vậy, thông báo kiểu `Layer already exists` thường là hành vi bình thường. Nó **không đồng nghĩa push thất bại**. Kết quả thành công phải được xác nhận bằng trạng thái lệnh, tag/digest trả về và khả năng truy xuất từ registry.
+Thus, messages like `Layer already exists` are normal behavior. They **do not mean the push failed**. Success should be confirmed by command exit status, the returned tag/digest, and retrievability from the registry.
 
-Số byte truyền qua mạng **không nhất thiết bằng** cột `SIZE` của `docker image ls`: layer trên registry có thể nén; Engine còn có dữ liệu đã tải từ lần trước và backend lưu trữ có cơ chế riêng.
+Bytes transferred over the network **do not necessarily equal** the `SIZE` column in `docker image ls`: layers on the registry may be compressed, the Engine may already have previously downloaded data, and storage backends have their own handling.
 
-## 3. Các lệnh cốt lõi và thứ tự thực hiện
+## 3. Core commands and order of execution
 
-Một quy trình phát hành cơ bản:
+A basic release workflow:
 
 ~~~text
 docker build  ->  docker tag  ->  docker login  ->  docker push
                                             |
-                                     Registry từ xa
+                                     Remote registry
                                             |
                                      docker pull
                                             |
                                 docker run / compose up
 ~~~
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 docker build -t local-app:1.0 .
 docker tag local-app:1.0 REGISTRY/NAMESPACE/app:1.0
 docker push REGISTRY/NAMESPACE/app:1.0
 
-# Trên Engine đích hoặc Docker context khác:
+# On the target Engine or another Docker context:
 docker pull REGISTRY/NAMESPACE/app:1.0
 docker run --rm REGISTRY/NAMESPACE/app:1.0
 ~~~
 
-Đây là **mẫu mô tả**: `REGISTRY` và `NAMESPACE` phải được thay bằng địa chỉ/tên thực và bạn cần quyền đẩy image. Trong phần thực hành sau, ta sẽ dùng lệnh thật với registry local hoặc Docker Hub.
+This is an **illustrative pattern**: `REGISTRY` and `NAMESPACE` must be replaced with real addresses/names and you need push permissions. In the hands-on sections below, we will run real commands against a local registry or Docker Hub.
 
-### 3.1. `docker tag` làm gì?
+### 3.1. What does `docker tag` do?
 
 ~~~bash
 docker tag local-app:1.0 registry.example.com/team/app:1.0
 ~~~
 
-Lệnh tạo thêm **một tên tham chiếu** cho cùng image cục bộ. Nó không tự kết nối tới registry và không upload dữ liệu. Khi bạn chạy `docker push registry.example.com/team/app:1.0`, Engine tìm image theo **tên đích** và tải nội dung của nó lên registry đó.
+The command creates **another reference name** for the same local image. It does not connect to a registry and does not upload data. When you run `docker push registry.example.com/team/app:1.0`, the Engine locates the image by **the target name** and uploads its content to that registry.
 
-Không dùng `docker push local-app:1.0` rồi hy vọng Docker tự suy ra repository trên registry nội bộ. Nếu không có registry host, cách phân giải mặc định có thể trỏ tới Docker Hub; nếu không có namespace/permission phù hợp, push thất bại hoặc gửi tới nơi không mong muốn.
+Do not run `docker push local-app:1.0` hoping Docker will guess an internal registry repository. Without a registry host, default resolution points toward Docker Hub; without proper namespace/permissions, the push will fail or go to an unintended destination.
 
-### 3.2. `docker login` dùng khi nào?
+### 3.2. When is `docker login` used?
 
-Registry private hoặc repository mà bạn cần **push** thường yêu cầu xác thực. Một repository public có thể cho phép pull không đăng nhập, tùy chính sách registry và giới hạn truy cập.
+Private registries or repositories you need to **push** to generally require authentication. A public repository may allow unauthenticated pulls depending on registry policy and rate limits.
 
-Docker Hub, ví dụ đăng nhập bằng tên người dùng:
+Docker Hub example logging in with a username:
 
 ~~~bash
 docker login --username YOUR_DOCKERHUB_USER
 ~~~
 
-CLI có thể yêu cầu password hoặc **personal access token (PAT)** theo chính sách dịch vụ. Không đặt mật khẩu trực tiếp vào tham số `--password` vì có thể lộ trong lịch sử lệnh hoặc process list. Khi login không chỉ định username, Docker Hub có thể dùng luồng đăng nhập tương tác qua thiết bị/trình duyệt tùy phiên bản CLI.
+The CLI may prompt for a password or **personal access token (PAT)** per service policy. Do not put passwords directly in the `--password` flag as they can leak in command history or process listings. When logging in without specifying a username, Docker Hub may use an interactive device/browser flow depending on the CLI version.
 
-Với registry công ty:
+For a corporate registry:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-**Ghi đúng host (và port nếu cần)**, không thêm tên repository vào đối số login. Docker CLI có thể lưu credential trong credential helper của hệ điều hành; nếu không có helper, thông tin xác thực có thể nằm dưới dạng không được mã hóa thực sự trong cấu hình Docker CLI. Cần bảo vệ máy, thư mục cấu hình Docker và quyền của CI runner.
+**Provide the exact host (and port if needed)**, without adding a repository name to the login argument. The Docker CLI may store credentials in the OS credential helper; without a helper, credentials may sit unencrypted (Base64-encoded) in the Docker CLI config. Protect the machine, Docker config directory, and CI runner permissions.
 
-Đối với automation, nếu môi trường hỗ trợ token trong biến bí mật:
+For automation, if the environment provides a token via secret variables:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
@@ -174,28 +174,28 @@ printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
   --password-stdin
 ~~~
 
-Đây là cú pháp cho Bash/WSL/macOS; biến `REGISTRY_TOKEN` phải được hệ thống CI/secret manager cấp an toàn. Không bật shell tracing `set -x` khi xử lý token, không in token ra log và chỉ cấp quyền push/pull thật sự cần.
+This syntax is for Bash/WSL/macOS; `REGISTRY_TOKEN` must be supplied securely by the CI/secret manager. Do not enable shell tracing `set -x` while handling tokens, do not print tokens to logs, and only grant genuinely needed push/pull permissions.
 
-### 3.3. `docker pull` và việc cập nhật image cục bộ
+### 3.3. `docker pull` and updating local images
 
 ~~~bash
 docker pull nginx:alpine
 docker image ls nginx
 ~~~
 
-Lệnh pull yêu cầu Engine lấy image của tag đó từ registry theo nền tảng phù hợp. Nếu nội dung đã có, Engine có thể tái sử dụng layer và chỉ cập nhật metadata/tag cần thiết.
+Pull tells the Engine to fetch the image for that tag from the registry for the matching platform. If content already exists, the Engine can reuse layers and only update necessary metadata/tags.
 
-**Pull không đổi image của container đã tạo.** Container cũ giữ image ID và cấu hình khi được tạo; `docker restart` không tự chuyển nó sang image mới vừa pull. Với Compose, quy trình triển khai cần pull image mới rồi **tái tạo** container khi phù hợp.
+**Pulling does not change the image of an already created container.** Existing containers retain the image ID and config from when they were created; `docker restart` does not switch them to a newly pulled image. With Compose, the deployment process needs to pull the new image and then **recreate** containers when appropriate.
 
-## 4. Thực hành A — Push/pull với registry chạy trên localhost
+## 4. Lab A — Push/pull with a registry running on localhost
 
-Lab đầu tiên không cần tạo tài khoản trên registry công cộng. Bạn sẽ chạy **một registry riêng trong container**, build một image Alpine nhỏ, tag theo tên registry local, push, pull và chạy image đã tải.
+The first lab does not require creating an account on a public registry. You will run **a private registry in a container**, build a small Alpine image, tag it with the local registry name, push, pull, and run the downloaded image.
 
-**Điều kiện:** Docker Engine chạy Linux containers, cổng TCP 5000 trên máy chưa được sử dụng, có kết nối tải image nền lần đầu nếu chúng chưa được cache. Các tên tài nguyên bắt đầu bằng `registry-pushpull-lab` được dành cho bài này; hãy đổi tên nếu máy đang có đối tượng trùng.
+**Prerequisites:** Docker Engine running Linux containers, host TCP port 5000 unused, connectivity to pull base images the first time if not cached. Resource names starting with `registry-pushpull-lab` are reserved for this exercise; change names if your machine already has conflicting objects.
 
-**Giới hạn bảo mật:** registry này phục vụ **lab trên loopback** và có thể dùng HTTP không xác thực. Không mở nó ra mạng nội bộ/Internet hoặc đưa vào production. Với registry thật, dùng HTTPS hợp lệ, xác thực và phân quyền.
+**Security boundary:** this registry is strictly for **loopback lab use** and uses unauthenticated HTTP. Never expose it to the LAN/Internet or use it in production. For real registries, use valid HTTPS, authentication, and authorization.
 
-### 4.1. Khởi chạy registry local
+### 4.1. Start the local registry
 
 ~~~bash
 docker run -d --rm \
@@ -204,28 +204,28 @@ docker run -d --rm \
   registry:2
 ~~~
 
-Lệnh tạo container registry và publish cổng **chỉ trên địa chỉ loopback của host**. `--rm` yêu cầu Docker tự xóa container khi dừng, phù hợp với thí nghiệm dữ liệu tạm. Không lưu artifact quan trọng trong registry lab này.
+This creates a registry container and publishes its port **only on the host's loopback address**. `--rm` instructs Docker to remove the container automatically upon stopping, suitable for temporary lab data. Never store important artifacts in this lab registry.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker ps --filter name=registry-pushpull-lab
 docker logs --tail 20 registry-pushpull-lab
 ~~~
 
-Một registry local không nhất thiết có giao diện web. Nếu có `curl`, endpoint API đơn giản có thể kiểm tra bằng:
+A local registry does not necessarily have a web UI. If `curl` is available, the API endpoint can be checked simply with:
 
 ~~~bash
 curl http://127.0.0.1:5000/v2/
 ~~~
 
-Với registry không yêu cầu xác thực, endpoint này thường trả phản hồi thành công (có thể là `{}`). Trên PowerShell, dùng `curl.exe` nếu cần tránh alias.
+For a registry without authentication, this endpoint typically returns a successful response (possibly `{}`). In PowerShell, use `curl.exe` if needed to avoid the alias.
 
-Nếu Engine không chấp nhận kết nối HTTP tới `localhost:5000`, kiểm tra cấu hình registry và môi trường Docker trước khi tiếp tục. Nhiều cài đặt Docker xử lý địa chỉ loopback như ngoại lệ phát triển; **không cấu hình cho phép HTTP insecure registry với host production rộng rãi** chỉ để lab hoạt động.
+If the Engine rejects HTTP connections to `localhost:5000`, inspect registry config and your Docker environment before continuing. Many Docker installations treat loopback addresses as a development exception; **do not configure broad HTTP insecure registry access for production hosts** just to make the lab work.
 
-### 4.2. Tạo Dockerfile và build image
+### 4.2. Create a Dockerfile and build the image
 
-Tạo một thư mục mới `registry-pushpull-demo`, trong đó có `Dockerfile`:
+Create a new directory `registry-pushpull-demo` containing a `Dockerfile`:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -234,7 +234,7 @@ LABEL org.opencontainers.image.description="Lab push and pull"
 CMD ["sh", "-c", "echo registry-lab-version=1"]
 ~~~
 
-Trong thư mục đó, chạy:
+Inside that directory, run:
 
 ~~~bash
 docker build -t registry-pushpull-demo:1.0 .
@@ -242,9 +242,9 @@ docker image ls registry-pushpull-demo
 docker image inspect registry-pushpull-demo:1.0 --format 'id={{.Id}}'
 ~~~
 
-Lúc này image nằm ở image store cục bộ. Nó **chưa có tên đầy đủ của registry đích**, nên ta cần tag trước khi push.
+At this point the image sits in the local image store. It **does not yet have the full target registry name**, so we need to tag it before pushing.
 
-### 4.3. Gắn tên registry và push
+### 4.3. Attach the registry name and push
 
 ~~~bash
 docker tag registry-pushpull-demo:1.0 \
@@ -254,27 +254,27 @@ docker image ls registry-pushpull-demo
 docker image ls localhost:5000/learning/registry-pushpull-demo
 ~~~
 
-Sau khi tag, bạn có **hai tên cục bộ** trỏ cùng một image ID. Không phải hai bản sao filesystem đầy đủ.
+After tagging, you have **two local names** pointing to the same image ID—not two full filesystem copies.
 
-Push lên registry local:
-
-~~~bash
-docker push localhost:5000/learning/registry-pushpull-demo:1.0
-~~~
-
-Các thông báo thường cho thấy lớp nào được push, lớp nào đã tồn tại và một **digest** của artifact sau khi push. Ghi lại kết quả push nhưng không nhầm digest được báo với Image ID. Nếu lệnh lỗi, kiểm tra registry container còn chạy và cổng 5000 đã sẵn sàng.
-
-Có thể push cùng tag **một lần nữa** để quan sát dữ liệu layer đã có được tái sử dụng:
+Push to the local registry:
 
 ~~~bash
 docker push localhost:5000/learning/registry-pushpull-demo:1.0
 ~~~
 
-Registry có thể không cần nhận lại blob đã lưu, dù metadata/manifest vẫn được trao đổi. Thời gian hoàn thành còn phụ thuộc môi trường; không dùng tốc độ lab để dự đoán hiệu năng production.
+The output normally shows which layers were pushed, which already existed, and a **digest** of the pushed artifact. Record the push output, but do not confuse the reported digest with the Image ID. If the command fails, verify the registry container is still running and port 5000 is ready.
 
-### 4.4. Pull image và xác minh kết quả
+You can push the same tag **a second time** to observe existing layer data being reused:
 
-Trước tiên pull ngay trên cùng Engine:
+~~~bash
+docker push localhost:5000/learning/registry-pushpull-demo:1.0
+~~~
+
+The registry does not need to receive already stored blobs again, though metadata/manifests are still exchanged. Completion time depends on the environment; do not use lab speeds to predict production performance.
+
+### 4.4. Pull the image and verify the result
+
+First, pull on the same Engine:
 
 ~~~bash
 docker pull localhost:5000/learning/registry-pushpull-demo:1.0
@@ -282,7 +282,7 @@ docker image inspect localhost:5000/learning/registry-pushpull-demo:1.0 \
   --format 'id={{.Id}} repodigests={{json .RepoDigests}}'
 ~~~
 
-Khi image đã có cục bộ, pull có thể báo đã có nội dung và **không tải lại mọi layer**. Để minh họa một lần pull sau khi bỏ alias cục bộ của lab, bạn có thể xóa **hai tên image do chính lab tạo** trước khi pull. Chỉ làm khi không có container hoặc dự án khác đang dùng chúng:
+When the image already exists locally, pull may report content is up to date and **skip re-downloading layers**. To demonstrate a pull after removing the lab's local aliases, you can delete **only the two image names created by this lab** before pulling. Only do this if no other containers or projects use them:
 
 ~~~bash
 docker image rm \
@@ -292,44 +292,44 @@ docker image rm \
 docker pull localhost:5000/learning/registry-pushpull-demo:1.0
 ~~~
 
-Ngay cả sau khi bỏ tag, **build cache hoặc image store có thể còn giữ một số blob**; vì vậy lần pull tiếp theo không nhất thiết tải lại toàn bộ byte. Nếu muốn kiểm chứng trong môi trường hoàn toàn độc lập, cần một Docker Engine/context thứ hai hoặc máy sạch, không nên chạy lệnh prune phá dữ liệu trên host chung.
+Even after removing tags, **build cache or the image store may still retain certain blobs**; hence the subsequent pull might not re-download every byte. To verify in a completely independent environment, use a second Docker Engine/context or clean machine rather than running destructive prune commands on a shared host.
 
-Cuối cùng chạy image đã tải:
+Finally, run the pulled image:
 
 ~~~bash
 docker run --rm localhost:5000/learning/registry-pushpull-demo:1.0
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 registry-lab-version=1
 ~~~
 
-Điều đó cho thấy Docker Engine có thể tạo container từ artifact mang tên registry. Đây là smoke test, không phải bằng chứng đầy đủ về bảo mật hoặc khả năng tái lập của build.
+This confirms Docker Engine can create a container from the registry-named artifact. This is a smoke test, not complete proof of security or build reproducibility.
 
-### 4.5. Dọn tài nguyên đúng phạm vi
+### 4.5. Clean up scoped resources
 
-Khi chắc chắn không cần dữ liệu demo:
+Once you are sure the demo data is no longer needed:
 
 ~~~bash
 docker image rm localhost:5000/learning/registry-pushpull-demo:1.0
 docker stop registry-pushpull-lab
 ~~~
 
-Vì registry container chạy với `--rm`, nó được xóa sau khi stop; dữ liệu lưu trữ tạm/anonymous volume theo vòng đời container lab cũng có thể được dọn. **Không dùng registry này để lưu image quan trọng.** Nếu cần registry bền vững, phải dùng storage backend/volume riêng có backup và chính sách bảo mật phù hợp.
+Because the registry container runs with `--rm`, it is removed after stopping; temporary storage / anonymous volumes tied to the lab container lifecycle may also be cleaned up. **Do not use this registry to store important images.** If you need a persistent registry, use a dedicated storage backend/volume with backups and proper security policies.
 
-Đừng chạy `docker system prune -a --volumes` chỉ để dọn lab: nó có phạm vi rộng và có thể ảnh hưởng các dự án khác.
+Do not run `docker system prune -a --volumes` just to clean up the lab: its scope is broad and can affect other projects.
 
-## 5. Thực hành B — Push image lên Docker Hub
+## 5. Lab B — Pushing an image to Docker Hub
 
-Lab registry local giúp thấy cơ chế. Để phát hành cho đồng nghiệp ở máy khác, bạn có thể sử dụng Docker Hub hoặc registry do tổ chức quản lý.
+The local registry lab illustrates the mechanics. To distribute to teammates on other machines, you can use Docker Hub or an organization-managed registry.
 
-**Cần chuẩn bị:** một tài khoản Docker Hub bạn có quyền sử dụng, namespace phù hợp, repository `registry-pushpull-demo` trong namespace ấy nếu dịch vụ yêu cầu tạo trước, và quyền **push**. Chọn chế độ **public/private** có chủ đích, không mặc định artifact được phép công khai.
+**Prerequisites:** a Docker Hub account you are authorized to use, an appropriate namespace, a repository `registry-pushpull-demo` in that namespace if the service requires pre-creation, and **push** permission. Choose **public/private** visibility deliberately; never assume artifacts may be public by default.
 
-### 5.1. Đăng nhập và build
+### 5.1. Log in and build
 
-Trong shell Bash/WSL/macOS, đặt biến username:
+In a Bash/WSL/macOS shell, set the username variable:
 
 ~~~bash
 export DOCKERHUB_USER=YOUR_DOCKERHUB_USER
@@ -337,9 +337,9 @@ docker login --username "$DOCKERHUB_USER"
 docker build -t registry-pushpull-demo:1.0 .
 ~~~
 
-Thay `YOUR_DOCKERHUB_USER` bằng tài khoản thực mà bạn sở hữu. Sau lệnh `docker login`, CLI sẽ yêu cầu xác thực phù hợp; không viết mật khẩu/PAT trong Dockerfile hoặc lệnh `docker build`. Trong PowerShell, có thể nhập trực tiếp username vào các lệnh `docker login`, `docker tag`, `docker push`.
+Replace `YOUR_DOCKERHUB_USER` with a real account you own. After `docker login`, the CLI prompts for appropriate authentication; never write passwords/PATs in a Dockerfile or `docker build` command. In PowerShell, you can enter the username directly in the `docker login`, `docker tag`, and `docker push` commands.
 
-### 5.2. Tag và push
+### 5.2. Tag and push
 
 ~~~bash
 docker tag registry-pushpull-demo:1.0 \
@@ -348,62 +348,62 @@ docker tag registry-pushpull-demo:1.0 \
 docker push "$DOCKERHUB_USER/registry-pushpull-demo:1.0"
 ~~~
 
-Vì tên không chỉ định registry host, Docker hiểu đây là repository thuộc Docker Hub. Nếu push thất bại với `denied` hoặc `unauthorized`, kiểm tra **quyền của namespace/repository**, trạng thái đăng nhập và chính sách token trước khi thử lại.
+Because the name does not specify a registry host, Docker assumes a Docker Hub repository. If the push fails with `denied` or `unauthorized`, check **namespace/repository permissions**, login status, and token policies before retrying.
 
-Không cần chạy `docker logout` sau mỗi lần push trên máy phát triển nếu bạn còn công việc liên quan; nhưng với CI runner dùng một lần hoặc máy dùng chung, cần áp dụng chính sách quản lý/thu hồi credential và phiên đăng nhập của tổ chức.
+You do not need to run `docker logout` after every push on a development machine if you have ongoing work; however, on single-use CI runners or shared machines, follow your organization's credential/session cleanup and revocation policies.
 
-### 5.3. Pull từ máy khác
+### 5.3. Pull from another machine
 
-Trên Docker Engine khác hoặc máy khác có quyền truy cập repository:
+On another Docker Engine or machine with access to the repository:
 
 ~~~bash
 docker pull YOUR_DOCKERHUB_USER/registry-pushpull-demo:1.0
 docker run --rm YOUR_DOCKERHUB_USER/registry-pushpull-demo:1.0
 ~~~
 
-Với image private, máy đích phải xác thực bằng tài khoản/token có **quyền pull**. Không cần quyền push để chỉ tải image.
+For private images, the target machine must authenticate with an account/token that has **pull permission**. Push permission is not required merely to download an image.
 
-Một quy trình release đầy đủ nên **ghi lại digest** của image đã push, dùng tên artifact có version rõ và triển khai từ artifact đã xác minh thay vì chỉ trông vào tag có thể đổi.
+A complete release process should **record the digest** of the pushed image, use clear versioned artifact names, and deploy from verified artifacts rather than relying solely on mutable tags.
 
-## 6. Tag thay đổi được; digest dùng để ghim artifact
+## 6. Tags are mutable; digests pin artifacts
 
-Một tag như `api:1.4` hoặc `api:latest` chỉ là tham chiếu theo tên. Người có quyền push có thể đẩy artifact mới vào cùng tag. Do đó:
+A tag like `api:1.4` or `api:latest` is just a name-based reference. Anyone with push permissions can push a new artifact to the same tag. Thus:
 
 ~~~bash
 docker pull example/team/api:latest
 ~~~
 
-lấy **nội dung mà registry đang gắn với tag tại thời điểm pull**, không bảo đảm đó là đúng image mà bạn đã kiểm tra hôm trước.
+retrieves **whatever content the registry currently associates with that tag at pull time**, without guaranteeing it is the exact image you tested yesterday.
 
-### 6.1. Tham chiếu bằng digest
+### 6.1. Referencing by digest
 
-Có thể dùng tham chiếu:
+You can use a reference such as:
 
 ~~~text
 registry.example.com/team/api@sha256:<ACTUAL_DIGEST>
 ~~~
 
-Ví dụ khi đã có digest thật được xác minh:
+Example once you have a real, verified digest:
 
 ~~~bash
 docker pull registry.example.com/team/api@sha256:REPLACE_WITH_REAL_DIGEST
 ~~~
 
-Lệnh trên **chỉ là mẫu cú pháp**: thay phần sau `sha256:` bằng digest hex thật từ registry/pipeline. Tham chiếu digest yêu cầu registry cung cấp đối tượng tương ứng; nó không có nghĩa artifact được tin cậy về nguồn gốc chỉ vì có hash.
+The command above is **only a syntax pattern**: replace the part after `sha256:` with a real hex digest from the registry/pipeline. Digest references tell the registry to supply the matching object; having a hash does not mean the artifact is trustworthy in provenance.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Tag | Digest |
+| Criterion | Tag | Digest |
 |---|---|---|
-| Ví dụ | `team/api:1.4.0` | `team/api@sha256:...` |
-| Dễ đọc, dễ quảng bá phiên bản | Có | Cần metadata release để diễn giải |
-| Có thể bị gán lại sang artifact khác | **Có**, trừ khi registry có chính sách bảo vệ tag | Digest đã tính từ nội dung không đổi theo cùng đối tượng |
-| Giúp triển khai chính xác artifact đã xác minh | Chỉ khi quy trình bảo vệ tag đủ chặt | Tốt hơn khi pin đúng digest |
-| Tự chứng minh tác giả/image an toàn | Không | **Không**; vẫn cần trust/signature/scanning/policy |
+| Example | `team/api:1.4.0` | `team/api@sha256:...` |
+| Human-readable, easy to advertise version | Yes | Needs release metadata to interpret |
+| Can be reassigned to another artifact | **Yes**, unless registry enforces tag protection | A digest computed from content does not change for the same object |
+| Helps deploy the exact verified artifact | Only if tag protection is strict enough | Better when pinning the exact digest |
+| Proves author or image security by itself | No | **No**; still needs trust/signatures/scanning/policy |
 
-**Digest có thể là digest của image index đa nền tảng hoặc của một platform manifest cụ thể.** Khi báo cáo/triển khai, cần ghi rõ đã pin đối tượng nào và kiến trúc nào.
+**A digest can belong to a multi-platform image index or a specific platform manifest.** When reporting or deploying, state clearly which object and architecture were pinned.
 
-### 6.2. Xem digest ở đâu?
+### 6.2. Where to view digests?
 
 ~~~bash
 docker image ls --digests
@@ -411,15 +411,15 @@ docker image inspect YOUR_IMAGE:TAG --format '{{json .RepoDigests}}'
 docker buildx imagetools inspect YOUR_REGISTRY/YOUR_REPOSITORY:TAG
 ~~~
 
-Thay placeholder bằng image thực tế. `RepoDigests` có thể trống nếu image mới chỉ build cục bộ, chưa có mối liên hệ với một registry reference; lệnh `imagetools inspect` cần truy cập registry và quyền phù hợp.
+Replace placeholders with real images. `RepoDigests` may be empty if an image was only built locally without a registry reference relationship; `imagetools inspect` requires registry connectivity and appropriate permissions.
 
-Kết quả `docker push` thường in digest của đối tượng đã đẩy. Sau khi push, pipeline có thể tra metadata trên registry, ghi digest trong release manifest hoặc hệ thống triển khai. Không tự tạo digest giả từ tên tag.
+`docker push` output usually prints the digest of the pushed object. After pushing, the pipeline can query registry metadata and record the digest in a release manifest or deployment system. Never fabricate fake digests from tag names.
 
-### 6.3. Tại sao “pull rồi restart” chưa phải triển khai bản mới?
+### 6.3. Why is "pull then restart" not deploying a new version?
 
-Giả sử service đang chạy container tạo từ `team/api:1.0`. Khi registry đổi tag đó sang image khác và bạn chạy `docker pull team/api:1.0`, image store có thể cập nhật tham chiếu cục bộ. **Container đang chạy vẫn dùng image ID của nó khi được tạo.**
+Suppose a service is running a container created from `team/api:1.0`. When the registry updates that tag to another image and you run `docker pull team/api:1.0`, the image store may update the local reference. **The running container still uses the image ID from when it was created.**
 
-Cần thực hiện quy trình thay thế container theo thứ tự có kiểm soát, có healthcheck, rollback và lưu dữ liệu trong volume/service bền vững. Với Compose:
+You must follow an orderly container replacement procedure with healthchecks, rollback capability, and persistent data stored in volumes/services. With Compose:
 
 ~~~bash
 docker compose pull
@@ -427,34 +427,34 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Compose sẽ đối chiếu image/config để tạo lại container khi cần; kiểm tra thực tế bằng `docker compose ps`, image ID và healthcheck. `docker compose restart` **không tự tạo lại container** để dùng image mới.
+Compose compares image/config and recreates containers when needed; verify actual state with `docker compose ps`, image ID, and healthchecks. `docker compose restart` **does not recreate containers** to pick up a new image.
 
-Không cố tình phát hành nhiều image khác nhau dưới cùng tag mơ hồ như `latest` rồi dựa vào restart để “cập nhật tự động”.
+Avoid intentionally publishing different images under an ambiguous tag like `latest` and relying on restarts for "automatic updates."
 
-## 7. Multi-platform image khi push/pull
+## 7. Multi-platform images on push/pull
 
-Một image có thể cung cấp nhiều biến thể theo **OS/architecture** như `linux/amd64` và `linux/arm64`. Registry thường phân phối cấu trúc **image index/manifest list**, từ đó Docker chọn manifest phù hợp với nền tảng khi pull.
+An image can provide multiple variants by **OS/architecture** such as `linux/amd64` and `linux/arm64`. Registries typically serve an **image index / manifest list**, from which Docker selects the manifest matching the platform upon pull.
 
 ~~~mermaid
 flowchart TD
     REF["team/app:1.0"] --> INDEX["Image index / manifest list"]
     INDEX --> AMD["Manifest linux/amd64<br/>config + layer blobs"]
     INDEX --> ARM["Manifest linux/arm64<br/>config + layer blobs"]
-    AMD --> A["Docker Engine trên máy amd64"]
-    ARM --> B["Docker Engine trên máy arm64"]
+    AMD --> A["Docker Engine on amd64 host"]
+    ARM --> B["Docker Engine on arm64 host"]
 ~~~
 
-Cùng một tag có thể dẫn tới **các image ID/layer khác nhau trên hai kiến trúc**, dù về mặt release chúng cùng một version ứng dụng.
+The same tag can resolve to **different image IDs/layers on two architectures**, even though at release level they share one application version.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker buildx imagetools inspect nginx:alpine
 ~~~
 
-Đây là lệnh đọc metadata từ registry, không chạy container. Nếu registry/image yêu cầu đăng nhập, phải xác thực trước.
+This reads metadata from the registry without running a container. If the registry/image requires login, authenticate first.
 
-Khi cần **build và push image đa kiến trúc**, có thể dùng Buildx với builder hỗ trợ những platform tương ứng:
+When you need to **build and push multi-architecture images**, use Buildx with a builder supporting those platforms:
 
 ~~~bash
 docker buildx build \
@@ -464,89 +464,89 @@ docker buildx build \
   .
 ~~~
 
-Đây là **mẫu cho dự án đã cấu hình multi-platform**, không bảo đảm mọi Dockerfile chạy trên cả hai kiến trúc. Hệ thống cần builder, emulator hoặc node native phù hợp, image nền có variant tương ứng và dependency/native binary tương thích.
+This is a **template for a project already configured for multi-platform**, not a guarantee every Dockerfile works on both architectures. You need a suitable builder, emulator or native nodes, base images with matching variants, and compatible dependencies/native binaries.
 
-Phân biệt:
+Distinguish:
 
-- `docker buildx build --push` có thể xuất/push artifact trực tiếp từ Buildx builder tới registry; không bắt buộc đi qua image store cục bộ của Engine theo cách `docker build` thông thường.
-- `docker buildx build --load` thường dùng để nạp kết quả single-platform vào image store cục bộ trong những driver hỗ trợ.
-- `docker push` đẩy image/reference mà Engine/image store cục bộ có thể truy cập; **không được mặc định nó sẽ tạo một image index multi-platform chỉ vì Dockerfile có thể build đa nền tảng**.
-- `docker pull --platform linux/arm64 ...` yêu cầu biến thể arm64 nếu registry có; pull thành công **không bảo đảm máy hiện tại có thể thực thi binary arm64** nếu thiếu CPU/emulation tương ứng.
+- `docker buildx build --push` can export/push artifacts directly from the Buildx builder to the registry; it does not have to pass through the Engine's local image store like standard `docker build`.
+- `docker buildx build --load` is typically used to load a single-platform result into the local image store on supported drivers.
+- `docker push` pushes images/references accessible to the Engine/local image store; **do not assume it creates a multi-platform image index merely because the Dockerfile can build for multiple platforms**.
+- `docker pull --platform linux/arm64 ...` requests the arm64 variant if available on the registry; a successful pull **does not guarantee the current machine can execute arm64 binaries** without matching CPU/emulation.
 
-## 8. Bảo mật khi đẩy và tải image
+## 8. Security when pushing and pulling images
 
-### 8.1. Chỉ push artifact đã qua kiểm tra
+### 8.1. Only push verified artifacts
 
-Đừng xem registry là kho trung tính cho mọi thứ vừa build. Một image có thể chứa:
+Do not treat a registry as a neutral bucket for everything just built. An image can contain:
 
-- Credential do `ARG`/`ENV` hoặc `COPY .env` đưa vào image.
-- Binary/dependency có lỗ hổng hoặc không rõ nguồn.
-- Mã độc bị chèn vào base image, build script hoặc package.
-- File tạm/log hoặc dữ liệu cá nhân đã copy nhầm qua build context.
-- Trường cấu hình runtime không phù hợp, ví dụ dùng root hoặc mở service không cần thiết.
+- Credentials baked in via `ARG`/`ENV` or `COPY .env`.
+- Vulnerable or unknown-origin binaries/dependencies.
+- Malware injected into base images, build scripts, or packages.
+- Temporary/log files or personal data accidentally copied via build context.
+- Improper runtime configuration fields, such as running as root or exposing unneeded services.
 
-Quy trình phát hành cần xác minh Dockerfile, base image/dependency, SBOM hoặc báo cáo kiểm tra tương ứng, các kết quả test và nguyên tắc **không đưa secret vào image**. Với BuildKit, dùng secret mount cho bí mật lúc build; với container chạy, dùng runtime secret thích hợp. Push image **không chuyển theo** secret mount tạm từ build.
+The release process should verify the Dockerfile, base image/dependencies, corresponding SBOM or scan reports, test results, and the principle of **never placing secrets inside images**. With BuildKit, use secret mounts for build-time secrets; for running containers, use proper runtime secrets. Pushing an image **does not transmit** temporary build secret mounts.
 
-### 8.2. Giao tiếp và quyền truy cập registry
+### 8.2. Registry communication and access control
 
-Với registry thực tế:
+For real registries:
 
-1. Dùng **HTTPS/TLS hợp lệ** và xác minh certificate/trust store.
-2. Cấp token theo **quyền tối thiểu**: CI release có quyền push đúng repository; node production chỉ cần pull.
-3. Chọn public/private phù hợp, cấm publish ngẫu nhiên image nội bộ ra registry công cộng.
-4. Quản lý credential bằng helper hoặc secret store; dùng token ngắn hạn/rotate khi có thể.
-5. Kiểm soát ai có thể sửa tag hoặc xóa artifact; dùng tag bất biến/retention nếu registry hỗ trợ.
-6. Lưu digest và liên kết image với commit/build/test, chú ý cả image platform.
-7. Kiểm tra chữ ký, provenance và chính sách nguồn đáng tin khi tổ chức yêu cầu; **docker pull tự nó không đồng nghĩa đã kiểm chứng chữ ký của tác giả**.
+1. Use **valid HTTPS/TLS** and verify certificates/trust stores.
+2. Issue tokens with **least privilege**: release CI has push access to the exact repository; production nodes only need pull.
+3. Choose public/private intentionally; forbid accidentally publishing internal images to public registries.
+4. Manage credentials with helpers or secret stores; use short-lived/rotating tokens where possible.
+5. Control who can modify tags or delete artifacts; use immutable tags/retention if supported.
+6. Store digests and link images to commits/builds/tests, noting image platforms as well.
+7. Verify signatures, provenance, and trusted-source policies where required by the organization; **`docker pull` by itself does not mean author signatures were verified**.
 
-**Registry local ở mục 4 là ngoại lệ dùng cho học tập trên loopback**, không phải mẫu cấu hình triển khai Internet. Không tắt kiểm tra TLS hoặc thêm wildcard insecure registries chỉ để xử lý một certificate lỗi.
+**The local registry in section 4 is a loopback learning exception**, not a public deployment template. Never disable TLS checks or add wildcard insecure registries just to work around a certificate error.
 
-### 8.3. Push/pull trong CI/CD
+### 8.3. Push/pull in CI/CD
 
-Một pipeline đơn giản có thể:
+A simple pipeline can do:
 
 ~~~text
 Source commit
     -> Test / dependency scan
     -> Build image
-    -> Tag theo version/commit
-    -> Authenticate registry bằng secret manager
+    -> Tag by version/commit
+    -> Authenticate to registry via secret manager
     -> Push image
-    -> Ghi lại digest + metadata release
-    -> Deploy bằng digest hoặc tag được bảo vệ
-    -> Healthcheck, quan sát, rollback nếu lỗi
+    -> Record digest + release metadata
+    -> Deploy by digest or protected tag
+    -> Healthcheck, observe, roll back on failure
 ~~~
 
-Khi chạy song song nhiều job:
+When running multiple jobs concurrently:
 
-- **Không dùng cùng một tag mutable mà không có quy tắc khóa/phát hành** vì hai job có thể ghi đè tag theo thứ tự không mong đợi.
-- Hạn chế quyền push ở branch phát hành; không cấp token registry production cho build script của pull request không tin cậy.
-- Giữ image của các release cần rollback theo retention có chủ đích.
-- Phân biệt thành công của lệnh `docker push` với việc rollout thật sự: registry có image **không có nghĩa** service đích đã dùng đúng digest.
+- **Do not share the same mutable tag without locking/release rules**, as two jobs can overwrite the tag in an unexpected order.
+- Restrict push permissions to release branches; never supply production registry tokens to untrusted pull request build scripts.
+- Retain images needed for rollback via deliberate retention policies.
+- Distinguish `docker push` success from actual rollout: having the image in the registry **does not mean** target services are already using the right digest.
 
-## 9. Các lỗi thường gặp khi `docker push` và `docker pull`
+## 9. Common errors with `docker push` and `docker pull`
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check/fix |
 |---|---|---|
-| `An image does not exist locally with the tag ...` khi push | Chưa tag image theo repository đích hoặc tag sai | `docker image ls`, `docker tag SOURCE DEST` rồi push `DEST` |
-| `requested access to the resource is denied` | Không có quyền push, sai namespace hoặc repository không tồn tại theo chính sách | Kiểm tra username, project/repo, token scope và quyền trên registry |
-| `unauthorized: authentication required` | Chưa login, credential hết hạn/sai hoặc registry đòi quyền pull | `docker login REGISTRY`, xem đúng host/port và scope |
-| `repository does not exist` / `manifest unknown` | Sai tên repository/tag/digest, image chưa push hoặc đã xóa | Kiểm tra chính xác tên và danh sách artifact ở registry |
-| `server gave HTTP response to HTTPS client` | Registry dùng HTTP nhưng Docker thử TLS | Với lab local dùng loopback/cấu hình phù hợp; production thiết lập HTTPS đúng |
-| `x509: certificate signed by unknown authority` | CA/certificate registry chưa được trust | Cài chain CA và cấu hình trust đúng theo hệ thống, không vô hiệu TLS tùy tiện |
-| `connection refused` / timeout | Registry không chạy, sai host/port, DNS/proxy/firewall | Kiểm tra `docker ps`, URL, kết nối từ host Engine, proxy/firewall |
-| `Layer already exists` nhưng tưởng lệnh lỗi | Registry đã có blob tương ứng | Xem exit status và digest push; đây thường là thông báo thành công |
-| Push chậm hoặc đứng ở một layer | Mạng, proxy, registry storage, kích thước blob lớn | Kiểm tra băng thông, quota/đĩa registry, log server và retry có kiểm soát |
-| Pull bị rate limit | Registry áp giới hạn tải theo tài khoản/IP/chính sách | Xác thực hợp lệ, dùng mirror/cache nội bộ được quản trị, điều chỉnh pipeline |
-| `no matching manifest for linux/...` | Repository/tag không có image cho nền tảng yêu cầu | Kiểm tra `imagetools inspect`, build/push variant phù hợp |
-| Pull thành công nhưng chạy `exec format error` | Binary/image sai kiến trúc hoặc không có emulation | Kiểm tra `--platform`, build multi-platform và binary native |
-| Đã push tag mới nhưng host khác vẫn chạy bản cũ | Host chưa pull hoặc container cũ chưa được recreate | Đối chiếu digest, pull và rollout có kiểm chứng |
-| `docker login` thành công nhưng push vẫn denied | Token chỉ có quyền đọc; push vào namespace không sở hữu | Xác minh repository scope và role; không xin quyền admin mặc định |
-| Image pull đúng nhưng app mất dữ liệu khi thay container | Dữ liệu nằm ở writable layer container cũ, không phải volume | Dùng named volume/DB và quy trình backup/migration |
+| `An image does not exist locally with the tag ...` on push | Image not tagged for target repository or wrong tag | `docker image ls`, `docker tag SOURCE DEST` then push `DEST` |
+| `requested access to the resource is denied` | Missing push permission, wrong namespace, or repository does not exist per policy | Check username, project/repo, token scope, and registry permissions |
+| `unauthorized: authentication required` | Not logged in, expired/wrong credentials, or registry requires auth for pull | `docker login REGISTRY`, verify exact host/port and scope |
+| `repository does not exist` / `manifest unknown` | Wrong repository/tag/digest name, unpushed image, or deleted | Verify exact name and registry artifact list |
+| `server gave HTTP response to HTTPS client` | Registry speaks HTTP while Docker attempts TLS | For local lab use loopback/proper config; production sets up proper HTTPS |
+| `x509: certificate signed by unknown authority` | Registry CA/certificate not yet trusted | Install CA chain and configure trust properly per system, never disable TLS casually |
+| `connection refused` / timeout | Registry not running, wrong host/port, DNS/proxy/firewall | Check `docker ps`, URL, connectivity from Engine host, proxy/firewall |
+| `Layer already exists` mistaken for an error | Registry already holds the matching blob | Check exit status and push digest; this is usually a normal success message |
+| Push slow or hangs on a layer | Network, proxy, registry storage, large blob sizes | Check bandwidth, registry quota/disk, server logs, and controlled retries |
+| Pull rate limited | Registry enforces download limits by account/IP/policy | Authenticate properly, use managed internal mirror/cache, adjust pipeline |
+| `no matching manifest for linux/...` | Repository/tag lacks an image for the requested platform | Check `imagetools inspect`, build/push the matching variant |
+| Pull succeeds, running gives `exec format error` | Binary/image architecture mismatch or missing emulation | Check `--platform`, multi-platform builds, and native binaries |
+| New tag pushed, yet another host runs the old version | Host hasn't pulled or old container hasn't been recreated | Compare digests, pull, and execute a verified rollout |
+| `docker login` succeeds yet push is still denied | Token has read-only permission; pushing to unowned namespace | Verify repository scope and role; do not request admin rights by default |
+| Right image pulled, app loses data on container replace | Data lived in old container's writable layer instead of a volume | Use named volumes/DBs and backup/migration procedures |
 
-### 9.1. Quy trình chẩn đoán theo thứ tự
+### 9.1. Sequential diagnostic workflow
 
-Với một image mà bạn có quyền truy cập:
+For an image you are authorized to access:
 
 ~~~bash
 docker context show
@@ -556,62 +556,62 @@ docker image inspect YOUR_LOCAL_IMAGE:TAG --format '{{.Id}}'
 docker buildx imagetools inspect YOUR_REGISTRY/YOUR_REPOSITORY:TAG
 ~~~
 
-Thay placeholder bằng reference thực tế. Kết quả của `docker context show` giúp tránh nhầm **Docker Engine local, Docker Desktop, remote host hoặc CI runner**. Cùng tên image nhưng trên hai Engine khác nhau có thể trỏ những image ID khác nhau hoặc chưa có artifact.
+Replace placeholders with real references. `docker context show` helps avoid confusing **local Docker Engine, Docker Desktop, a remote host, or a CI runner**. The same image name on two different Engines can point to different image IDs or not exist at all.
 
-Một chuỗi điều tra hợp lý:
+A sound investigation sequence:
 
-1. **Đúng Engine và đúng registry host chưa?** Kiểm tra Docker context, namespace và port.
-2. **Có image cục bộ với tag muốn push chưa?** `docker image ls` và `docker image inspect`.
-3. **Đã đăng nhập đúng registry chưa?** Kiểm tra quyền read/push, phạm vi token và thời hạn.
-4. **Registry nhận và trả digest gì?** Xem output push và metadata manifest/index nếu có quyền.
-5. **Máy đích tải đúng nền tảng không?** Dùng `imagetools inspect` và thông tin kiến trúc host.
-6. **Container đã được tạo từ artifact mới chưa?** Đối chiếu image ID, digest tham chiếu và rollout.
-7. **Dữ liệu runtime được lưu ở đâu?** Bảo vệ volume/database trước khi thay container.
+1. **Right Engine and right registry host?** Check Docker context, namespace, and port.
+2. **Does the local image exist with the tag to push?** `docker image ls` and `docker image inspect`.
+3. **Logged in to the right registry?** Check read/push permissions, token scope, and expiration.
+4. **What digest did the registry accept and return?** Inspect push output and manifest/index metadata if authorized.
+5. **Did the target machine pull the right platform?** Use `imagetools inspect` and host architecture info.
+6. **Have containers been created from the new artifact?** Compare image ID, digest reference, and rollout state.
+7. **Where is runtime data stored?** Protect volumes/databases before replacing containers.
 
-Khi gặp lỗi mạng/registry, **không xóa volume hay prune toàn bộ hệ thống**. Phạm vi sự cố chủ yếu là tên image, quyền, TLS, mạng, registry storage và metadata artifact.
+When hitting network/registry errors, **do not delete volumes or prune the whole system**. The problem scope mostly lies in image names, permissions, TLS, networking, registry storage, and artifact metadata.
 
-## 10. Bài tập tổng hợp: phát hành và triển khai một image
+## 10. Comprehensive exercise: releasing and deploying an image
 
-**Tình huống:** nhóm DevOps xây một image `report-api` bằng multi-stage Dockerfile. CI cần publish image `1.2.0` vào registry công ty, staging pull và chạy trước production. Trong lúc đó, tag `latest` bị cập nhật bởi pipeline khác, còn service production vẫn chạy container tạo từ image cũ.
+**Scenario:** A DevOps team builds a `report-api` image using a multi-stage Dockerfile. CI needs to publish `1.2.0` to the company registry; staging pulls and runs before production. Meanwhile, another pipeline updates the `latest` tag, while the production service continues running containers created from the older image.
 
-Hãy thiết kế và kiểm chứng quy trình:
+Design and verify the workflow:
 
-| Bước | Minh chứng cần có | Điều cần giải thích |
+| Step | Required evidence | What to explain |
 |---|---|---|
-| 1 | Dockerfile build thành công và `docker image inspect` | Image ID là gì? Khác với tag thế nào? |
-| 2 | `docker tag` với tên registry/namespace cụ thể | Tại sao cần tag đích trước khi push? |
-| 3 | Push vào registry lab `localhost:5000` | Registry nhận blobs/manifest và trả digest như thế nào? |
-| 4 | Pull image cùng tên từ registry | Vì sao có thể tái sử dụng layer cục bộ? |
-| 5 | Run image đã pull và kiểm tra log | Push/pull đã phân phối artifact, không tự chạy container ra sao? |
-| 6 | Ghi digest và đối chiếu sau pull | Vì sao tag mutable không phù hợp để đảm bảo release chính xác? |
-| 7 | Đăng nhập registry công ty với token giới hạn | Phân biệt quyền push của CI và pull của production |
-| 8 | Kiểm tra nền tảng image qua `imagetools inspect` | amd64/arm64 có thể dùng blob/config khác nhau thế nào? |
-| 9 | Lên kế hoạch rollout bằng Docker Compose | Vì sao `docker compose restart` không thay thế pull + recreate? |
-| 10 | Xác minh volume, logs, healthcheck và rollback | Những dữ liệu nào không đi theo image khi push/pull? |
+| 1 | Dockerfile builds successfully and `docker image inspect` | What is Image ID? How does it differ from a tag? |
+| 2 | `docker tag` with specific registry/namespace | Why is a target tag needed before pushing? |
+| 3 | Push to lab registry `localhost:5000` | How does the registry receive blobs/manifest and return a digest? |
+| 4 | Pull the same image name from the registry | Why can local layers be reused? |
+| 5 | Run the pulled image and check logs | How do push/pull distribute artifacts without running containers? |
+| 6 | Record digest and verify after pull | Why are mutable tags unsuitable for guaranteeing exact releases? |
+| 7 | Log in to company registry with a scoped token | Distinguish CI push permissions from production pull permissions |
+| 8 | Check image platforms via `imagetools inspect` | How can amd64/arm64 use different blobs/configs? |
+| 9 | Plan rollout with Docker Compose | Why does `docker compose restart` not replace pull + recreate? |
+| 10 | Verify volumes, logs, healthcheck, and rollback | What data does not travel with the image during push/pull? |
 
-### 10.1. Câu hỏi tự đánh giá
+### 10.1. Self-assessment questions
 
-- **`docker push` có upload dữ liệu của named volume không?** Không. Push phân phối image artifact, không sao chép dữ liệu runtime của container.
-- **`docker tag` có tự tải image lên registry không?** Không. Nó tạo thêm reference cục bộ; phải push mới gửi dữ liệu.
-- **Vì sao push cùng image lần hai thường ít phải upload?** Registry đã có các blob theo digest và có thể tái sử dụng.
-- **Pull image mới có tự cập nhật container đang chạy không?** Không. Container đã tồn tại vẫn dùng image/config khi được tạo.
-- **Tag `latest` có phải phiên bản mới nhất đã được kiểm thử không?** Không; tên tag không bảo đảm chất lượng hay thứ tự phát hành.
-- **Pin digest có chứng minh image do người đáng tin phát hành không?** Không. Digest cố định nội dung tham chiếu, còn độ tin cậy cần chính sách nguồn, xác thực chữ ký/provenance và kiểm tra khác.
-- **Vì sao Docker Hub có thể yêu cầu login khi push nhưng cho phép pull public?** Vì quyền đọc và quyền ghi repository có thể khác nhau.
-- **Làm gì khi thấy `no matching manifest`?** Kiểm tra platform mong muốn và những variant thực sự có trong image index.
-- **Vì sao không nên dùng HTTP registry mở ra Internet?** Dễ bị nghe lén/can thiệp thông tin và artifact, thiếu bảo đảm TLS; lab loopback không phải cấu hình production.
-- **Khi nào dùng `docker buildx build --push`?** Khi muốn Buildx xây và xuất image trực tiếp tới registry, đặc biệt với multi-platform, với builder và quyền phù hợp.
+- **Does `docker push` upload named volume data?** No. Push distributes image artifacts, not container runtime data.
+- **Does `docker tag` automatically upload the image to a registry?** No. It creates an additional local reference; you must push to send data.
+- **Why does pushing the same image a second time usually upload less?** The registry already holds the blobs by digest and can reuse them.
+- **Does pulling a new image automatically update running containers?** No. Existing containers continue using the image/config from creation time.
+- **Is the `latest` tag always the newest tested version?** No; a tag name does not guarantee quality or release ordering.
+- **Does digest pinning prove an image was published by a trusted person?** No. Digest pins the referenced content, while trust requires source policies, signature/provenance verification, and other checks.
+- **Why can Docker Hub require login to push while allowing public pulls?** Because repository read and write permissions can differ.
+- **What to do when seeing `no matching manifest`?** Check the desired platform and which variants actually exist in the image index.
+- **Why not expose an HTTP registry to the Internet?** Vulnerable to eavesdropping/tampering of credentials and artifacts without TLS guarantees; loopback labs are not production configurations.
+- **When to use `docker buildx build --push`?** When you want Buildx to build and export images directly to a registry, especially multi-platform, with an appropriate builder and permissions.
 
-## 11. Checklist trước khi đưa image lên registry production
+## 11. Checklist before pushing an image to a production registry
 
-Trước khi phát hành, rà soát các nhóm kiểm tra:
+Before releasing, review these check groups:
 
-- **Định danh:** repository và namespace đúng; tag theo version/commit có quy tắc; digest được ghi lại.
-- **Artifact:** image build/test đạt; runtime image không vô tình chứa compiler, mã nguồn/secret/file tạm không cần thiết; có SBOM hoặc báo cáo kiểm tra theo chính sách.
-- **Bảo mật:** registry dùng TLS, quyền push/pull tối thiểu, token được cấp qua secret store/credential helper, có kế hoạch rotate.
-- **Kiến trúc:** image hỗ trợ đúng CPU/OS; dependency native được kiểm tra; không suy từ một tag rằng mọi platform đã tồn tại.
-- **Triển khai:** pull đúng digest/reference; container mới được tạo khi image/config thay đổi; kiểm tra health/log/exit code; rollback có artifact còn lưu.
-- **Dữ liệu:** không coi push là backup volume/database; kiểm tra migration/backup trước khi thay container.
-- **Vận hành:** theo dõi quota/rate limit, registry availability, chính sách retention và garbage collection của registry; không xóa manifest/blob đang được release phụ thuộc.
+- **Identity:** right repository and namespace; version/commit tags follow rules; digest recorded.
+- **Artifact:** image build/tests passed; runtime image does not accidentally contain compilers, source code/secrets/unneeded temp files; SBOM or scan reports comply with policy.
+- **Security:** registry uses TLS, least-privilege push/pull permissions, tokens supplied via secret store/credential helper, rotation plan in place.
+- **Architecture:** image supports exact CPU/OS; native dependencies verified; do not infer from a tag that every platform exists.
+- **Deployment:** pull exact digest/reference; recreate containers when image/config changes; check health/logs/exit codes; rollback artifacts remain available.
+- **Data:** do not treat push as a volume/database backup; verify migrations/backups before replacing containers.
+- **Operations:** monitor quotas/rate limits, registry availability, retention policies, and registry garbage collection; do not delete manifests/blobs on which active releases depend.
 
-Điểm mấu chốt là **`docker push` đưa artifact image lên registry, `docker pull` lấy artifact về image store của Engine, còn triển khai là một bước tách biệt**. Khi kết hợp đúng cách đặt tên repository, tag/digest, xác thực, kiểm tra platform và quy trình thay container bằng Docker Compose, bạn sẽ phân phối image có thể truy xuất, giảm nhầm lẫn phiên bản và kiểm soát tốt hơn vòng đời phần mềm trong hạ tầng Docker.
+The bottom line is that **`docker push` sends image artifacts to a registry, `docker pull` fetches artifacts to an Engine's image store, and deployment is a separate step**. When you combine proper repository naming, tags/digests, authentication, platform verification, and container replacement via Docker Compose, you distribute traceable images, reduce version mix-ups, and maintain better control over the software lifecycle in Docker infrastructure.

@@ -1,59 +1,59 @@
-# Thiết lập `ansible.cfg` theo phạm vi dự án
+# Configuring Project-Scoped `ansible.cfg`
 
-Khi mới học Ansible, bạn có thể chạy `ansible` hoặc `ansible-playbook` bằng cách truyền đầy đủ đường dẫn inventory, số kết nối song song và nhiều tùy chọn khác trên dòng lệnh. Nhưng khi dự án lớn dần, các lệnh thủ công dễ không đồng nhất: một thành viên dùng inventory thử nghiệm, người khác dùng inventory hệ thống, còn pipeline CI chạy từ thư mục khác nên nạp cấu hình không như mong đợi.
+When starting with Ansible, you can run `ansible` or `ansible-playbook` by passing full inventory paths, concurrency counts, and other options on the command line. As a project grows, manual commands easily diverge: one teammate uses a test inventory, another uses a system inventory, and the CI pipeline runs from a different directory and loads an unexpected configuration.
 
-**`ansible.cfg` là tệp cấu hình của Ansible trên máy điều khiển** (*control node*). Đặt một tệp cấu hình phù hợp ngay trong thư mục dự án giúp nhóm thống nhất các giá trị mặc định như inventory, đường dẫn roles/collections, số tiến trình song song và hành vi kiểm tra SSH. Mục đích không phải gom mọi thiết lập vào một file, mà là cung cấp **điểm xuất phát dễ tái lập**, sau đó dùng inventory, biến, playbook và tùy chọn dòng lệnh để thể hiện khác biệt cần thiết giữa môi trường.
+**`ansible.cfg` is Ansible's configuration file on the control node.** Placing an appropriate configuration file directly in the project directory helps the team standardize defaults such as inventory, role/collection paths, parallel worker counts, and SSH key-checking behavior. The goal is not to cram every setting into one file, but to provide a **reproducible starting point**, then use inventories, variables, playbooks, and CLI options to express necessary differences across environments.
 
-Bài học thuộc phần **Môi trường** của Ansible: bạn sẽ biết Ansible tìm `ansible.cfg` ở đâu, cách thiết lập tệp theo phạm vi dự án, cách kiểm tra cấu hình thực sự đang có hiệu lực và cách vận hành an toàn khi có nhiều inventory, nhiều máy và nhiều người cùng làm việc.
+This lesson belongs to the **Environment** section of Ansible: you will learn where Ansible looks for `ansible.cfg`, how to configure it at project scope, how to verify the actually effective configuration, and how to operate safely with multiple inventories, hosts, and contributors.
 
-## 1. Phân biệt phạm vi và vai trò của `ansible.cfg`
+## 1. Distinguishing the Scope and Role of `ansible.cfg`
 
-Ansible có nhiều nguồn dữ liệu phục vụ các mục đích khác nhau:
+Ansible uses multiple data sources for different purposes:
 
-| Thành phần | Quản lý điều gì? | Ví dụ |
+| Component | What It Manages | Examples |
 | --- | --- | --- |
-| `ansible.cfg` | Giá trị mặc định cho **công cụ Ansible trên control node** | `inventory`, `roles_path`, `forks`, `host_key_checking` |
-| Inventory và `group_vars` / `host_vars` | Máy được quản lý, nhóm máy và biến theo từng host/nhóm | `ansible_host`, `ansible_user`, `ansible_port` |
-| Playbook / role | Công việc cấu hình cần thực thi | Cài Nginx, render template Jinja2, khởi động dịch vụ |
-| Collections | Nội dung mở rộng: module, plugin, role và playbook đóng gói | `community.general`, `ansible.posix` |
-| Ansible Vault | Mã hóa dữ liệu nhạy cảm lưu trong file | Mật khẩu hoặc token trong tệp biến đã mã hóa |
+| `ansible.cfg` | Defaults for the **Ansible tool on the control node** | `inventory`, `roles_path`, `forks`, `host_key_checking` |
+| Inventory and `group_vars` / `host_vars` | Managed hosts, host groups, and per-host/group variables | `ansible_host`, `ansible_user`, `ansible_port` |
+| Playbooks / roles | Configuration tasks to execute | Installing Nginx, rendering Jinja2 templates, starting services |
+| Collections | Extended content: packaged modules, plugins, roles, and playbooks | `community.general`, `ansible.posix` |
+| Ansible Vault | Encrypting sensitive data stored in files | Passwords or tokens in encrypted variable files |
 
-Ví dụ, `forks = 10` là giá trị mặc định về mức song song cho các lần chạy trong dự án. Trong khi đó, máy nào cần dùng tài khoản `deploy` nên được khai báo ở inventory/group vars khi nó khác nhau theo môi trường. Nội dung cấu hình ứng dụng thuộc về template hoặc biến Jinja2, không nên đặt lẫn vào `ansible.cfg`.
+For example, `forks = 10` is a default concurrency setting for project runs. Meanwhile, which hosts use the `deploy` account should live in inventory/group vars when it varies by environment. Application config contents belong in Jinja2 templates or variables, not mixed into `ansible.cfg`.
 
-**Phạm vi dự án** ở đây có nghĩa là cách tổ chức tệp, thư mục làm việc và biến môi trường để mỗi lần gọi Ansible từ dự án sẽ nạp đúng cấu hình. Ansible không có cơ chế tự động tìm `ansible.cfg` ở mọi thư mục cha của playbook như một số công cụ khác.
+**Project scope** here means how files, working directories, and environment variables are organized so every Ansible invocation from the project loads the right configuration. Unlike some other tools, Ansible does not automatically search parent directories of a playbook for `ansible.cfg`.
 
-## 2. Ansible tìm `ansible.cfg` theo thứ tự nào?
+## 2. In What Order Does Ansible Search for `ansible.cfg`?
 
-Ansible chọn **tệp đầu tiên tìm thấy** theo thứ tự ưu tiên sau:
+Ansible picks the **first file found** in the following precedence order:
 
-1. Đường dẫn do biến môi trường `ANSIBLE_CONFIG` chỉ định, nếu được đặt.
-2. `./ansible.cfg` trong **thư mục làm việc hiện tại** (*current working directory – CWD*).
-3. `~/.ansible.cfg` trong thư mục home của người chạy.
-4. `/etc/ansible/ansible.cfg` ở phạm vi hệ thống.
+1. The path specified by the `ANSIBLE_CONFIG` environment variable, if set.
+2. `./ansible.cfg` in the **current working directory (CWD)**.
+3. `~/.ansible.cfg` in the user's home directory.
+4. `/etc/ansible/ansible.cfg` system-wide.
 
-Nếu không tìm thấy tệp nào, Ansible sử dụng các giá trị mặc định tích hợp. Ansible **không gộp đồng thời** nhiều tệp `ansible.cfg`; sau khi chọn được một tệp, các tệp ở vị trí ưu tiên thấp hơn sẽ bị bỏ qua.
+If none of these files is found, Ansible uses built-in defaults. Ansible **does not merge** multiple `ansible.cfg` files simultaneously; once one file is chosen, lower-priority files are ignored.
 
 ```text
-Ví dụ đang đứng tại /home/dev/web-automation:
+Example standing in /home/dev/web-automation:
 
-ANSIBLE_CONFIG được chỉ định? ── Có ──> Dùng file được chỉ định
-             │ Không
+Is ANSIBLE_CONFIG set? ─────── Yes ──> Use the specified file
+             │ No
              ▼
-./ansible.cfg tồn tại? ─────── Có ──> Dùng file của thư mục hiện tại
-             │ Không
+Does ./ansible.cfg exist? ──── Yes ──> Use the current directory's file
+             │ No
              ▼
-~/.ansible.cfg tồn tại? ────── Có ──> Dùng file của người dùng
-             │ Không
+Does ~/.ansible.cfg exist? ─── Yes ──> Use the user's file
+             │ No
              ▼
-/etc/ansible/ansible.cfg? ──── Có ──> Dùng file hệ thống
-             │ Không
+/etc/ansible/ansible.cfg? ──── Yes ──> Use the system file
+             │ No
              ▼
-        Dùng mặc định tích hợp
+        Use built-in defaults
 ```
 
-**Chú ý:** việc mở playbook ở `/home/dev/web-automation/playbooks/site.yml` không khiến Ansible tự tìm `/home/dev/web-automation/ansible.cfg` nếu bạn chạy lệnh từ một thư mục khác. Đây là nguyên nhân phổ biến dẫn đến việc chạy đúng playbook nhưng dùng sai inventory hoặc sai đường dẫn collection.
+**Note:** opening or referencing a playbook at `/home/dev/web-automation/playbooks/site.yml` does not cause Ansible to automatically find `/home/dev/web-automation/ansible.cfg` if you run the command from another directory. This is a common reason for running the right playbook against the wrong inventory or collection path.
 
-Để chọn file một cách tường minh trong phiên shell:
+To explicitly choose a file in a shell session:
 
 ```bash
 export ANSIBLE_CONFIG=/home/dev/web-automation/ansible.cfg
@@ -61,15 +61,15 @@ ansible --version
 ansible-config dump --only-changed
 ```
 
-Biến `ANSIBLE_CONFIG` là **biến chọn tệp cấu hình**. Các biến như `ANSIBLE_INVENTORY`, `ANSIBLE_FORKS` hoặc `ANSIBLE_HOST_KEY_CHECKING` lại có thể **ghi đè một giá trị cụ thể** đọc từ tệp đang dùng.
+`ANSIBLE_CONFIG` is a **configuration-file selector variable**. Variables such as `ANSIBLE_INVENTORY`, `ANSIBLE_FORKS`, or `ANSIBLE_HOST_KEY_CHECKING`, by contrast, can **override a specific setting** read from the active file.
 
-### Bảo vệ thư mục làm việc
+### Protecting the Working Directory
 
-Ansible không tự động nạp `./ansible.cfg` nếu thư mục hiện tại có quyền ghi cho tất cả người dùng (*world-writable*), vì một người khác có thể cài tệp cấu hình độc hại vào đó. Cần đặt dự án trong thư mục có quyền truy cập phù hợp; đặc biệt chú ý thư mục mount từ máy host, container hoặc WSL. Chỉ định `ANSIBLE_CONFIG` có thể chọn tệp một cách tường minh, nhưng **không làm tệp cấu hình không đáng tin trở nên an toàn**.
+Ansible will not automatically load `./ansible.cfg` if the current directory is world-writable, because another user could plant a malicious configuration file there. Place your project in a directory with appropriate permissions—pay special attention to host mounts, containers, or WSL directories. Setting `ANSIBLE_CONFIG` can explicitly select a file, but it **does not make an untrusted configuration file safe**.
 
-## 3. Tạo cấu trúc dự án để quản lý cấu hình
+## 3. Creating a Project Structure to Manage Configuration
 
-Giả sử nhóm quản lý các máy chủ web bằng SSH. Một cấu trúc minh họa:
+Suppose a team manages web servers over SSH. An illustrative layout:
 
 ```text
 web-automation/
@@ -91,19 +91,19 @@ web-automation/
 └── README.md
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `ansible.cfg` nằm ở gốc dự án, nơi các thành viên thường bắt đầu chạy lệnh.
-- `inventories/dev` và `inventories/prod` chứa nguồn máy và biến tương ứng; không trộn host phát triển với host sản xuất.
-- `roles/` chứa những role do dự án quản lý hoặc cài đặt theo yêu cầu.
-- `collections/requirements.yml` mô tả các collection cần cài; các collection đã cài có thể nằm trong `collections/ansible_collections/<namespace>/<collection>`.
-- `playbooks/site.yml` là entry point chính cho các thao tác triển khai.
+- `ansible.cfg` sits at the project root, where team members normally run commands.
+- `inventories/dev` and `inventories/prod` hold host sources and corresponding variables; do not mix development and production hosts.
+- `roles/` holds project-managed or installed roles.
+- `collections/requirements.yml` declares required collections; installed collections can live under `collections/ansible_collections/<namespace>/<collection>`.
+- `playbooks/site.yml` is the main entry point for deployment operations.
 
-Đây là một cách tổ chức tham khảo. Nếu tổ chức có quy tắc layout riêng, hãy điều chỉnh để phù hợp, miễn là đường dẫn được khai báo rõ và mọi người kiểm tra được cấu hình đang có hiệu lực.
+This is a reference layout. If your organization has its own layout conventions, adapt accordingly, as long as paths are declared explicitly and everyone can verify the active configuration.
 
-### Ví dụ inventory của môi trường phát triển
+### Example Development Environment Inventory
 
-Tệp `inventories/dev/hosts.yml`:
+`inventories/dev/hosts.yml`:
 
 ```yaml
 all:
@@ -116,20 +116,20 @@ all:
           ansible_host: 192.0.2.11
 ```
 
-Tệp `inventories/dev/group_vars/all.yml`:
+`inventories/dev/group_vars/all.yml`:
 
 ```yaml
 ansible_user: deploy
 ansible_port: 22
 ```
 
-Địa chỉ IP ở đây thuộc dải dành cho tài liệu minh họa; thay bằng địa chỉ thật của môi trường thử nghiệm khi thực hành. Để biến `group_vars` được Ansible nạp theo inventory, có thể đặt chúng cạnh nguồn inventory như ví dụ. Có những bố cục khác được Ansible hỗ trợ, nhưng việc thống nhất một bố cục sẽ dễ bảo trì hơn.
+IP addresses here belong to documentation-reserved ranges; substitute real test environment addresses when practicing. For `group_vars` to be loaded with the inventory, place them beside the inventory source as shown. Ansible supports other layouts, but standardizing on one makes maintenance easier.
 
-## 4. Viết tệp `ansible.cfg` của dự án
+## 4. Writing the Project's `ansible.cfg`
 
-`ansible.cfg` dùng định dạng **INI**, không phải YAML. Tên section được đặt trong dấu ngoặc vuông; mỗi tùy chọn có dạng `key = value`.
+`ansible.cfg` uses **INI format**, not YAML. Section names sit in square brackets; each option has the form `key = value`.
 
-Tạo tệp `web-automation/ansible.cfg` với nội dung:
+Create `web-automation/ansible.cfg` with:
 
 ```ini
 [defaults]
@@ -144,46 +144,46 @@ host_key_checking = True
 become = False
 ```
 
-Đây là cấu hình khởi đầu có chủ đích: ưu tiên inventory phát triển, giữ việc kiểm tra khóa máy chủ SSH và không mặc định nâng quyền cho mọi tác vụ. Nếu playbook cần đặc quyền, có thể khai báo `become: true` ở play/task thích hợp hoặc truyền tùy chọn tương ứng khi chạy.
+This is a deliberate starter configuration: it defaults to the development inventory, keeps SSH host key checking enabled, and avoids elevating privileges for every task by default. When a playbook needs elevated privileges, declare `become: true` on the appropriate play/task or pass the corresponding CLI option at runtime.
 
-### Ý nghĩa từng thiết lập
+### Meaning of Each Setting
 
-| Section / khóa | Ý nghĩa | Lưu ý |
+| Section / Key | Meaning | Notes |
 | --- | --- | --- |
-| `[defaults] inventory` | Nguồn inventory dùng mặc định nếu không chỉ định nguồn khác | Truyền `-i` khi cần chọn rõ môi trường |
-| `[defaults] roles_path` | Các thư mục Ansible dùng để tìm role | Đường dẫn phải phù hợp cách tổ chức dự án |
-| `[defaults] collections_path` | Đường dẫn tìm collections | Collection thường có cấu trúc `ansible_collections/<namespace>/<name>` bên trong |
-| `[defaults] forks` | Giới hạn số worker process thực thi song song | Tăng vừa phải theo tài nguyên control node và tải của máy đích |
-| `[defaults] timeout` | Thời gian chờ kết nối mặc định, tính bằng giây | Không phải thời gian tối đa cho toàn bộ playbook |
-| `[defaults] host_key_checking` | Kiểm tra khóa định danh máy chủ SSH | Nên giữ `True` để hạn chế giả mạo máy chủ |
-| `[privilege_escalation] become` | Giá trị mặc định của việc nâng quyền | Đặt `False` nếu không muốn mọi tác vụ mặc định nâng quyền |
+| `[defaults] inventory` | Default inventory source if none is specified | Pass `-i` when explicitly selecting an environment |
+| `[defaults] roles_path` | Directories Ansible searches for roles | Path must match project organization |
+| `[defaults] collections_path` | Search path for collections | Collections typically live under `ansible_collections/<namespace>/<name>` inside |
+| `[defaults] forks` | Maximum number of parallel worker processes | Increase moderately based on control node resources and target load |
+| `[defaults] timeout` | Default connection timeout in seconds | Not the maximum timeout for the entire playbook |
+| `[defaults] host_key_checking` | Verifies SSH host identity keys | Keep `True` to help mitigate host spoofing |
+| `[privilege_escalation] become` | Default privilege escalation setting | Set `False` if not every task should elevate by default |
 
-Cấu hình này chỉ là **giá trị mặc định** cho dự án. Ví dụ, `forks = 10` không có nghĩa là lúc nào cũng có đúng mười máy đang được thao tác; số host, chiến lược thực thi, `serial` và các tác vụ đang chạy còn ảnh hưởng mức song song thực tế.
+These settings are only **defaults** for the project. For instance, `forks = 10` does not mean exactly ten machines are always processed at once; host count, execution strategy, `serial`, and active tasks all influence actual concurrency.
 
-Tùy phiên bản `ansible-core`, tên khóa và giá trị hỗ trợ có thể thay đổi. Dùng `ansible-config list` để tra khóa hợp lệ tại chính môi trường của bạn. Trong các phiên bản hiện hành, tùy chọn đường dẫn collection trong INI là `collections_path`; tránh sao chép ví dụ cũ có tên đã thay đổi mà không kiểm tra.
+Depending on your `ansible-core` version, supported keys and values may change. Run `ansible-config list` to look up valid keys in your exact environment. In current releases, the INI option for collection paths is `collections_path`; avoid copying legacy examples with outdated names without checking.
 
-### Đường dẫn tương đối được hiểu từ đâu?
+### Where Are Relative Paths Resolved From?
 
-Với **nhiều** tùy chọn kiểu đường dẫn trong `ansible.cfg`, Ansible diễn giải đường dẫn tương đối dựa trên **thư mục chứa file cấu hình đã nạp**. Do đó, nếu file nằm ở `/home/dev/web-automation/ansible.cfg`, giá trị `roles_path = ./roles` thường chỉ đến `/home/dev/web-automation/roles`.
+For **many** path-style options in `ansible.cfg`, Ansible resolves relative paths relative to the **directory containing the loaded config file**. Thus, if the file is at `/home/dev/web-automation/ansible.cfg`, `roles_path = ./roles` normally points to `/home/dev/web-automation/roles`.
 
-Quy tắc này không có nghĩa là *mọi* đường dẫn bạn thấy trên dòng lệnh, trong playbook hoặc inventory đều dựa trên `ansible.cfg`. Các loại đường dẫn khác tuân theo quy tắc riêng. Nếu không chắc, hãy kiểm tra giá trị hiệu lực bằng `ansible-config dump` và thử lệnh theo đúng thư mục chạy thực tế.
+This rule does not mean *every* path you pass on the CLI, in playbooks, or in inventories is resolved relative to `ansible.cfg`. Other path types follow their own rules. When uncertain, inspect effective values with `ansible-config dump` and test commands from the actual execution directory.
 
-Một số cấu hình hỗ trợ macro `{{CWD}}` để trỏ tới thư mục làm việc, nhưng lạm dụng nó có thể khiến cùng một lệnh cho kết quả khác nhau khi được gọi từ nơi khác. Cấu hình dự án nên ưu tiên đường dẫn có điểm neo ổn định.
+Some configurations support the `{{CWD}}` macro to reference the working directory, though overusing it can make the same command produce different results when called from elsewhere. Project configs should favor stable anchored paths.
 
-### Tạo file cấu hình mẫu theo phiên bản Ansible đang cài
+### Generating a Reference Config File for Your Installed Ansible Version
 
-Ansible có thể tạo tài liệu mẫu gồm các tùy chọn đang hỗ trợ:
+Ansible can generate a reference template listing supported options:
 
 ```bash
 ansible-config init --disabled
 ansible-config list
 ```
 
-Lệnh `init --disabled` xuất mẫu ra standard output; khi thật sự cần sinh một tệp mới, có thể chuyển hướng output vào một đường dẫn **chưa tồn tại**. Trong dự án, nên bắt đầu với cấu hình nhỏ như ví dụ trên để tránh mang theo hàng trăm giá trị mặc định không cần thiết.
+`init --disabled` prints a template to standard output; when you genuinely need a new file, redirect output to a **nonexistent** path. In projects, start with a small config like the example above rather than carrying hundreds of unnecessary default settings.
 
-## 5. Xác nhận Ansible đang nạp đúng cấu hình
+## 5. Confirming Ansible Loads the Right Configuration
 
-Sau khi lưu `ansible.cfg`, chuyển vào **thư mục gốc dự án** và chạy:
+After saving `ansible.cfg`, change to the **project root directory** and run:
 
 ```bash
 cd /home/dev/web-automation
@@ -193,71 +193,71 @@ ansible-config dump --only-changed
 ansible-inventory --graph
 ```
 
-Ý nghĩa từng lệnh:
+Purpose of each command:
 
-1. `ansible --version`: hiển thị phiên bản, vị trí executable và đường dẫn *config file* mà Ansible đang dùng. Đây thường là kiểm tra đầu tiên khi có hiện tượng không đọc `ansible.cfg` của dự án.
-2. `ansible-config view`: hiển thị nội dung file cấu hình đang được chọn, giúp đối chiếu với file bạn vừa sửa.
-3. `ansible-config dump --only-changed`: hiển thị các thiết lập hiệu lực khác mặc định cùng thông tin nguồn, hữu ích khi có biến môi trường ghi đè.
-4. `ansible-inventory --graph`: kiểm tra Ansible đọc được inventory và nhóm host dự kiến mà chưa chạy playbook trên máy đích.
+1. `ansible --version`: prints version, executable path, and the *config file* Ansible is using. Usually the first check when Ansible appears not to read the project's `ansible.cfg`.
+2. `ansible-config view`: prints the contents of the selected config file so you can compare it with what you edited.
+3. `ansible-config dump --only-changed`: shows effective non-default settings along with their source, useful when environment variables override values.
+4. `ansible-inventory --graph`: verifies Ansible can parse the inventory and expected host groups without running a playbook on target hosts.
 
-Để kiểm tra cú pháp playbook và dự đoán thay đổi:
+To check playbook syntax and preview changes:
 
 ```bash
 ansible-playbook playbooks/site.yml --syntax-check
 ansible-playbook playbooks/site.yml --check --diff --limit webservers
 ```
 
-Hai lệnh trên giả định `playbooks/site.yml` đã tồn tại. `--check` và `--diff` chỉ cho kết quả đầy đủ với những module hỗ trợ; chúng không thay thế kiểm thử thực tế. Khi xử lý tệp chứa bí mật, tránh để `--diff` lộ nội dung vào terminal hoặc log CI; cân nhắc `no_log` cho các task nhạy cảm.
+These two commands assume `playbooks/site.yml` already exists. `--check` and `--diff` only give complete results for modules that support them; they do not replace real testing. When handling files with secrets, prevent `--diff` from leaking contents to terminals or CI logs; consider `no_log` on sensitive tasks.
 
-### Bằng chứng quan trọng nhất: cấu hình hiệu lực
+### Most Important Evidence: Effective Configuration
 
-Đọc trực tiếp `ansible.cfg` cho biết **ý định cấu hình**. `ansible-config dump --only-changed` cho biết **giá trị đang được Ansible chọn**. Hai kết quả có thể khác nhau do biến môi trường; vì vậy kiểm tra file bằng mắt là chưa đủ khi điều tra lỗi.
+Reading `ansible.cfg` directly tells you **configuration intent**. `ansible-config dump --only-changed` tells you **the values Ansible actually selected**. The two can differ due to environment variables, so visually inspecting the file alone is insufficient when troubleshooting.
 
-Ví dụ trong cùng terminal:
+Example in the same terminal:
 
 ```bash
 export ANSIBLE_FORKS=3
 ansible-config dump --only-changed
 ```
 
-Lúc này cấu hình `forks = 10` trong tệp có thể bị ghi đè thành `3` ở lớp biến môi trường. Khi kết thúc thử nghiệm, chạy `unset ANSIBLE_FORKS` để đưa terminal về trạng thái ban đầu.
+Here, `forks = 10` in the file can be overridden to `3` at the environment-variable layer. When finished testing, run `unset ANSIBLE_FORKS` to restore the terminal state.
 
-## 6. Phân biệt thứ tự ưu tiên giữa các nguồn cấu hình
+## 6. Precedence Between Configuration Sources
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-- **File nào được chọn?** Áp dụng thứ tự `ANSIBLE_CONFIG` → `./ansible.cfg` → `~/.ansible.cfg` → `/etc/ansible/ansible.cfg`.
-- **Giá trị nào có hiệu lực?** Với những thiết lập có nhiều nguồn, còn phải xét biến môi trường, tùy chọn CLI, playbook keyword và biến inventory/playbook.
+- **Which file is selected?** Follows `ANSIBLE_CONFIG` → `./ansible.cfg` → `~/.ansible.cfg` → `/etc/ansible/ansible.cfg`.
+- **Which value takes effect?** For multi-source settings, environment variables, CLI options, playbook keywords, and inventory/playbook variables also apply.
 
-Theo quy tắc ưu tiên chung của Ansible, khi nhiều nguồn thực sự điều khiển **cùng một hành vi**, thứ tự thường đi từ thấp đến cao:
+Under Ansible's general precedence rules, when multiple sources control the **exact same behavior**, order generally goes from lowest to highest:
 
 ```text
 ansible.cfg
     ↓
-Biến môi trường ANSIBLE_*
+ANSIBLE_* environment variables
     ↓
-Tùy chọn dòng lệnh tương ứng
+Corresponding CLI options
     ↓
 Playbook keywords
     ↓
-Variables (ví dụ biến kết nối trong inventory)
+Variables (e.g., connection variables in inventory)
     ↓
-Direct assignment (nếu API/plugin cho phép)
+Direct assignment (when supported by a plugin/API)
 ```
 
-Không phải thiết lập nào cũng có đủ tất cả các lớp trên. Một số tùy chọn được phép ghi đè ở CLI, một số lại chỉ có dạng cấu hình hoặc biến; các quy tắc bên trong cùng một lớp có thể có chi tiết riêng.
+Not every setting has all these layers. Some options can be overridden on the CLI, while others exist only as configuration settings or variables; rules within a single layer can have their own details.
 
-Ví dụ:
+Examples:
 
-- `inventory = ./inventories/dev/hosts.yml` trong `ansible.cfg` có thể được thay bằng `ansible-playbook -i inventories/prod/hosts.yml ...`.
-- `remote_user = deploy` (nếu khai báo trong `[defaults]`) có thể không quyết định tài khoản cuối cùng nếu inventory khai báo `ansible_user` cho host.
-- `become = False` trong `[privilege_escalation]` có thể được playbook ghi đè bằng `become: true` tại play hoặc task thích hợp.
+- `inventory = ./inventories/dev/hosts.yml` in `ansible.cfg` can be overridden with `ansible-playbook -i inventories/prod/hosts.yml ...`.
+- `remote_user = deploy` (if set in `[defaults]`) may not determine the final login user if the inventory sets `ansible_user` on the host.
+- `become = False` in `[privilege_escalation]` can be overridden in a playbook via `become: true` at the appropriate play or task.
 
-Vì vậy, khi xử lý sự cố SSH hoặc quyền truy cập, đừng chỉ nhìn vào `ansible.cfg`: hãy kiểm tra cả biến kết nối trong inventory, CLI và nội dung playbook.
+Therefore, when troubleshooting SSH or permission issues, do not inspect only `ansible.cfg`: also check connection variables in inventory, CLI flags, and playbook contents.
 
-## 7. Dùng chung một dự án cho dev, staging và production
+## 7. Sharing One Project Across Dev, Staging, and Production
 
-Một `ansible.cfg` có thể phục vụ nhiều môi trường với **inventory được chọn rõ khi chạy**. Giả sử cấu hình mặc định dùng dev, khi triển khai production:
+A single `ansible.cfg` can serve multiple environments with **an explicitly chosen inventory at runtime**. Assuming the default points to dev, when deploying to production:
 
 ```bash
 cd /home/dev/web-automation
@@ -266,9 +266,9 @@ ansible-playbook -i inventories/prod/hosts.yml playbooks/site.yml \
   --limit webservers --check --diff
 ```
 
-Sau khi xem trước và kiểm tra, chạy thật cần được thực hiện theo quy trình triển khai của đội, với inventory và phạm vi host được chỉ định chính xác. Có thể tách quy trình production thành entry point riêng để tránh người vận hành vô tình quên `-i`.
+After previewing and verifying, the real run must follow your team's deployment workflow, with the exact inventory and host scope specified. You can separate production runs into dedicated entry points to prevent operators from accidentally forgetting `-i`.
 
-Nếu muốn một tác vụ CI luôn dùng đúng file cấu hình dù runner bắt đầu từ thư mục khác, chỉ định `ANSIBLE_CONFIG` bằng đường dẫn tuyệt đối hoặc đặt bước `cd` vào thư mục dự án:
+If a CI job must always use the right config file even if the runner starts in another directory, set `ANSIBLE_CONFIG` to an absolute path or `cd` into the project directory:
 
 ```bash
 export ANSIBLE_CONFIG=/workspace/web-automation/ansible.cfg
@@ -277,71 +277,71 @@ ansible-config dump --only-changed
 ansible-inventory -i /workspace/web-automation/inventories/prod/hosts.yml --graph
 ```
 
-Ví dụ trên giả định dự án nằm ở `/workspace/web-automation` trên runner Linux. Thư mục thực tế phụ thuộc hệ thống CI. Với đường dẫn chỉ định trực tiếp trên CLI như `-i`, nên dùng đường dẫn tuyệt đối hoặc kiểm soát working directory của job để tránh sai lệch.
+This example assumes the project is located at `/workspace/web-automation` on a Linux runner; the real path depends on your CI system. For paths passed directly on the CLI like `-i`, use absolute paths or control the job's working directory to avoid mismatches.
 
-**Không nên coi tên file `ansible.cfg` là cơ chế cách ly môi trường tuyệt đối.** Điều quan trọng là xác minh đầy đủ tổ hợp: file cấu hình đang dùng, inventory được chọn, biến môi trường được nạp, giới hạn host và tham số playbook.
+**Do not treat `ansible.cfg` as an absolute environment-isolation mechanism.** What matters is verifying the full combination: active config file, selected inventory, loaded environment variables, host limits, and playbook arguments.
 
-### Pin phụ thuộc Ansible và collections
+### Pinning Ansible and Collection Dependencies
 
-Thiết lập `collections_path = ./collections` chỉ quyết định một **nơi tìm** nội dung collection. Nó không tự tải dependencies hoặc bảo đảm các thành viên dùng cùng phiên bản. Để tái lập môi trường:
+Setting `collections_path = ./collections` only defines a **search location** for collection content. It does not download dependencies or ensure teammates run the same versions. To reproduce environments:
 
-- Khai báo collection cần dùng và phiên bản được chấp nhận trong `collections/requirements.yml`.
-- Cài dependencies trong môi trường làm việc hoặc CI bằng `ansible-galaxy collection install -r collections/requirements.yml -p ./collections`.
-- Đồng bộ phiên bản `ansible-core` / Python giữa máy phát triển và pipeline bằng công cụ quản lý môi trường phù hợp.
+- Declare required collections and accepted versions in `collections/requirements.yml`.
+- Install dependencies in local or CI environments with `ansible-galaxy collection install -r collections/requirements.yml -p ./collections`.
+- Align `ansible-core` / Python versions across dev machines and pipelines using appropriate environment management tools.
 
-Collection cài bằng `-p ./collections` thường nằm bên dưới `./collections/ansible_collections/`. Để phát hiện lỗi thiếu module, dùng `ansible-galaxy collection list` và `ansible-doc <namespace.collection.module>`. Việc sử dụng tên đầy đủ của module (*FQCN*) trong playbook giúp giảm nhầm lẫn giữa các collection.
+Collections installed via `-p ./collections` normally reside under `./collections/ansible_collections/`. To catch missing-module errors, run `ansible-galaxy collection list` and `ansible-doc <namespace.collection.module>`. Using Fully Qualified Collection Names (*FQCN*) in playbooks reduces ambiguity between collections.
 
-## 8. Các lựa chọn cấu hình cần thận trọng về bảo mật
+## 8. Security-Sensitive Configuration Choices
 
-`ansible.cfg` có thể ảnh hưởng mạnh đến cách Ansible tìm plugin, kết nối máy từ xa và hiển thị log. Vì vậy, chỉ dùng tệp cấu hình từ nguồn đáng tin và nên lưu nó dưới quản lý phiên bản giống mã nguồn tự động hóa.
+`ansible.cfg` strongly influences how Ansible locates plugins, connects to remote machines, and displays logs. Only use config files from trusted sources and keep them under version control alongside automation code.
 
-**Giữ kiểm tra SSH host key:** tắt `host_key_checking` có thể loại bỏ một số thông báo kết nối ban đầu, nhưng cũng làm giảm khả năng phát hiện giả mạo máy chủ. Giữ `host_key_checking = True`, quản lý `known_hosts` và xác minh dấu vân tay máy chủ đúng quy trình.
+**Keep SSH host key checking enabled:** disabling `host_key_checking` may silence initial connection prompts, but weakens protection against host spoofing. Keep `host_key_checking = True`, manage `known_hosts`, and verify host fingerprints properly.
 
-**Không ghi bí mật vào file cấu hình commit lên Git:** mật khẩu SSH, mật khẩu nâng quyền, token API hay khóa giải mã Vault không nên nằm dưới dạng plaintext trong `ansible.cfg` hoặc `group_vars` công khai. Sử dụng Ansible Vault để mã hóa dữ liệu lưu trữ và cơ chế cung cấp secret phù hợp của tổ chức. Vault bảo vệ dữ liệu **khi lưu**, nên cần tránh để dữ liệu lộ qua output, callback hoặc log khi chạy.
+**Never commit secrets into config files pushed to Git:** SSH passwords, privilege-escalation passwords, API tokens, or Vault decryption keys must never appear in plaintext inside `ansible.cfg` or public `group_vars`. Use Ansible Vault to encrypt stored data and an organization-approved secret delivery mechanism. Vault protects data **at rest**, so still prevent secrets from leaking through output, callbacks, or runtime logs.
 
-**Không tắt thông tin thay đổi chỉ để đầu ra gọn:** `--check` và `--diff` giúp dự đoán tác động nhưng có giới hạn. Với thay đổi nhạy cảm, phải kiểm tra riêng các task có `no_log`, module không hỗ trợ check mode hoặc hành vi phụ thuộc dữ liệu tại thời điểm chạy.
+**Do not disable change visibility just for shorter output:** `--check` and `--diff` help forecast impact but have limits. For sensitive changes, carefully inspect tasks with `no_log`, modules lacking check-mode support, or behavior dependent on runtime data.
 
-**Cẩn thận với quyền của thư mục dự án:** ngay cả khi không có mật khẩu, một tệp `ansible.cfg` bị người khác sửa có thể dẫn Ansible đến plugin hoặc đường dẫn khác. Không chạy dự án từ thư mục công cộng có quyền ghi cho tất cả người dùng.
+**Watch project directory permissions:** even without passwords, a tampered `ansible.cfg` can redirect Ansible to untrusted plugins or paths. Never run projects from public world-writable directories.
 
-**Tránh áp đặt nâng quyền toàn cục khi không cần:** `become = True` có thể phù hợp với dự án chuyên quản trị hệ thống, nhưng cũng làm mọi playbook trong phạm vi mặc định có khả năng chạy với quyền cao hơn. Việc chỉ định `become: true` ở nơi cần thiết thường dễ kiểm soát và đánh giá hơn.
+**Avoid enabling global privilege escalation unnecessarily:** `become = True` may suit dedicated sysadmin projects, but makes every playbook in default scope potentially run with elevated privileges. Specifying `become: true` only where needed is easier to control and audit.
 
-## 9. Những lỗi thường gặp và cách điều tra
+## 9. Common Errors and How to Investigate
 
-| Triệu chứng | Khả năng xảy ra | Cách xác minh / sửa |
+| Symptom | Likely Cause | Verification / Fix |
 | --- | --- | --- |
-| Sửa `ansible.cfg` nhưng hành vi không đổi | Ansible đang nạp tệp khác | Xem `ansible --version` và `ansible-config view`; kiểm tra CWD và `ANSIBLE_CONFIG` |
-| Lệnh chạy trong terminal đúng, CI chạy sai inventory | Runner có working directory hoặc biến môi trường khác | Ghi rõ `ANSIBLE_CONFIG`, `-i`, in `ansible --version` và inventory graph ở bước preflight |
-| `roles_path` hoặc `collections_path` không tìm thấy nội dung | Bố cục thư mục hoặc đường dẫn cấu hình chưa đúng; dependency chưa cài | Kiểm tra `ansible-config dump --only-changed`, danh sách role/collection và vị trí cài |
-| Dự án đặt trong thư mục mount có quyền rộng | Ansible bỏ qua `./ansible.cfg` vì thư mục world-writable | Sửa quyền hoặc cấu hình mount, di chuyển dự án đến nơi đáng tin |
-| Đã chỉnh `forks` nhưng thực thi vẫn ít host song song | Có biến `ANSIBLE_FORKS`, CLI hoặc hạn chế từ playbook | Kiểm tra giá trị hiệu lực, tham số `--forks` và `serial` |
-| Không thể SSH dù `remote_user` đã đúng | Inventory có `ansible_user` khác hoặc thông tin host/key sai | Đối chiếu biến host, tài khoản được phép truy cập và log kết nối |
-| `--check` không báo thay đổi nhưng chạy thật lại thay đổi | Module không hỗ trợ check mode đầy đủ hoặc phụ thuộc state được tạo ở task trước | Thử nghiệm trên staging, quan sát kết quả thực tế và điều kiện từng task |
-| Không nhận cấu hình mới trên một máy nhóm | Host vars/group vars khác với giả định | Kiểm tra inventory, nguồn biến, điều kiện `when` và giới hạn `--limit` |
+| Edited `ansible.cfg` but behavior didn't change | Ansible is loading a different file | Run `ansible --version` and `ansible-config view`; check CWD and `ANSIBLE_CONFIG` |
+| Command works in terminal, CI uses wrong inventory | Runner has a different working directory or environment variable | Specify `ANSIBLE_CONFIG`, `-i`, and print `ansible --version` and inventory graph in preflight |
+| `roles_path` or `collections_path` finds nothing | Wrong folder layout or config path; dependencies not installed | Check `ansible-config dump --only-changed`, role/collection lists, and install path |
+| Project sits in a mount with broad permissions | Ansible ignores `./ansible.cfg` because directory is world-writable | Fix permissions or mount options, or move the project to a trusted location |
+| Raised `forks`, but execution still runs few hosts concurrently | `ANSIBLE_FORKS`, CLI flag, or playbook restriction active | Check effective value, `--forks` flag, and `serial` |
+| SSH fails even though `remote_user` is right | Inventory sets a different `ansible_user`, or host/key info is wrong | Cross-check host vars, allowed user accounts, and connection logs |
+| `--check` shows no changes, real run makes changes | Module has limited check-mode support or depends on state created by prior task | Test on staging, inspect actual results and per-task conditions |
+| One host in a group misses new settings | Host vars/group vars differ from assumptions | Check inventory, variable sources, `when` conditions, and `--limit` |
 
-Khi điều tra, thực hiện theo thứ tự **file đang được nạp → giá trị hiệu lực → inventory và biến host → playbook/role → kết quả thực thi**. Cách này giúp tránh sửa nhầm một lớp cấu hình trong khi giá trị thực tế đến từ lớp khác.
+When investigating, follow this sequence: **loaded config file → effective values → inventory and host vars → playbook/role → execution results**. This prevents editing the wrong configuration layer when the effective value originates from another layer.
 
-## 10. Bài thực hành ngắn
+## 10. Short Hands-On Exercise
 
-Giả sử có hai nhóm máy phát triển và sản xuất, hãy thực hành trên các máy thử nghiệm do bạn quản lý.
+Assuming two host groups—development and production—practice against test machines you manage.
 
-1. Tạo thư mục `web-automation`, đặt `ansible.cfg` với `inventory = ./inventories/dev/hosts.yml`, `forks = 5` và `host_key_checking = True`.
-2. Tạo inventory phát triển có nhóm `webservers`, sau đó chạy `ansible-inventory --graph` để kiểm tra cấu trúc.
-3. Chạy `ansible --version` và `ansible-config dump --only-changed`; ghi lại file cấu hình được chọn và giá trị `forks`.
-4. Tạm xuất `ANSIBLE_FORKS=2` rồi xem lại kết quả `ansible-config dump --only-changed`. Giải thích vì sao giá trị trong tệp không đổi nhưng giá trị hiệu lực đổi. Xóa biến sau khi thử.
-5. Đứng ở thư mục khác, chạy `ansible --version` và kiểm tra xem file của dự án còn được chọn không. Sau đó chỉ định `ANSIBLE_CONFIG` tới file dự án và kiểm tra lại.
-6. Tạo thêm inventory giả lập production, dùng `-i` để kiểm tra đúng nhóm host mà không thực thi playbook lên máy thật.
+1. Create a `web-automation` directory and add `ansible.cfg` with `inventory = ./inventories/dev/hosts.yml`, `forks = 5`, and `host_key_checking = True`.
+2. Create a development inventory containing a `webservers` group, then run `ansible-inventory --graph` to inspect the layout.
+3. Run `ansible --version` and `ansible-config dump --only-changed`; record the selected config file and `forks` value.
+4. Temporarily export `ANSIBLE_FORKS=2` and re-run `ansible-config dump --only-changed`. Explain why the file's value didn't change while the effective value did. Unset the variable afterward.
+5. Move to a different directory, run `ansible --version`, and check whether the project file is still selected. Then point `ANSIBLE_CONFIG` to the project file and check again.
+6. Create a mock production inventory and use `-i` to inspect the right host group without executing a playbook against real machines.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-- Một máy có `~/.ansible.cfg` và dự án có `./ansible.cfg`. Khi đứng ở gốc dự án, file nào có ưu tiên? → `./ansible.cfg` nếu không có `ANSIBLE_CONFIG` hợp lệ ghi đè và thư mục đủ an toàn.
-- Đặt `ANSIBLE_CONFIG` trỏ đến tệp khác rồi chạy playbook từ thư mục dự án. Ansible đọc tệp nào? → Tệp được chỉ định bởi `ANSIBLE_CONFIG`.
-- Thêm `forks = 20` vào `ansible.cfg` rồi export `ANSIBLE_FORKS=4`. Giá trị nào thường có hiệu lực? → `4`, vì biến môi trường ghi đè cấu hình trong tệp.
-- Vì sao nên kiểm tra `ansible --version` trước khi chạy production? → Để xác minh tệp cấu hình được nạp đúng, giảm nguy cơ chạy với mặc định hoặc cấu hình của môi trường khác.
-- `ansible.cfg` có tự mã hóa mật khẩu trong inventory không? → Không. Cần sử dụng Vault hoặc một cơ chế quản lý secret phù hợp.
+- A machine has `~/.ansible.cfg` and the project has `./ansible.cfg`. When standing at the project root, which file takes precedence? → `./ansible.cfg`, provided no valid `ANSIBLE_CONFIG` overrides it and the directory is sufficiently secure.
+- Set `ANSIBLE_CONFIG` to another file, then run a playbook from the project directory. Which file does Ansible read? → The file specified by `ANSIBLE_CONFIG`.
+- Add `forks = 20` to `ansible.cfg`, then export `ANSIBLE_FORKS=4`. Which value usually takes effect? → `4`, because the environment variable overrides the setting in the file.
+- Why check `ansible --version` before a production run? → To verify the right config file is loaded, reducing the risk of running with defaults or another environment's configuration.
+- Does `ansible.cfg` automatically encrypt passwords in inventories? → No. Use Vault or an appropriate secret management mechanism.
 
-Khi thiết lập Ansible theo phạm vi dự án, điều quan trọng nhất là **làm cho giá trị mặc định được lưu cùng dự án, việc chọn môi trường có chủ đích và trạng thái cấu hình hiệu lực có thể kiểm chứng**. Đây là nền tảng để nhóm sử dụng chung inventory, playbook, roles, collections, Vault và quy trình kiểm tra thay đổi mà vẫn triển khai nhất quán trên nhiều máy.
+When configuring Ansible at project scope, what matters most is **keeping defaults stored with the project, making environment selection deliberate, and keeping effective configuration state verifiable**. This is the foundation for teams to share inventories, playbooks, roles, collections, Vault, and change-verification workflows while deploying consistently across many machines.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Ansible — Configuring Ansible](https://docs.ansible.com/projects/ansible/latest/intro_configuration.html)
 - [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html)

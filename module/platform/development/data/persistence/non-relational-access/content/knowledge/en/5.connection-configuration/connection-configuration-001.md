@@ -1,73 +1,73 @@
-# Địa chỉ kết nối, cơ sở dữ liệu, không gian khóa và thông tin xác thực
+# Connection Addresses, Databases, Keyspaces, and Credentials
 
-> **Chương:** Kết nối và cấu hình  
+> **Chapter:** Connection and Configuration  
 > **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`  
-> **Bối cảnh:** Ứng dụng Java truy cập kho dữ liệu NoSQL dạng document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j. Bài này hướng dẫn xác định đúng **địa chỉ kết nối**, **phạm vi dữ liệu đích**, **danh tính truy cập** và **kênh truyền an toàn** trước khi viết các thao tác đọc/ghi.
+> **Context:** Java applications accessing document, key-value, wide-column, and graph NoSQL data stores via MongoDB, Redis, Cassandra, and Neo4j. This lesson shows how to correctly specify the **connection address**, **target data scope**, **access identity**, and **secure transport channel** before writing read/write operations.
 
-Một lệnh `find` hoặc `GET` đúng cú pháp vẫn có thể trả sai dữ liệu nếu ứng dụng đang kết nối nhầm môi trường, chọn nhầm database, truy cập sai keyspace hay đăng nhập bằng tài khoản có quyền không phù hợp. Vì vậy, cấu hình kết nối phải là **hợp đồng có thể kiểm chứng**, từ môi trường phát triển đến production.
+A syntactically valid `find` or `GET` command can still return the wrong data if the application connects to the wrong environment, selects the wrong database, accesses the wrong keyspace, or authenticates with an account that has inappropriate permissions. Therefore, connection configuration must be a **verifiable contract**, from development through production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **endpoint/topology**, **database/keyspace/namespace**, **principal** và **quyền truy cập**; không dùng một tên “database” chung cho cả bốn sản phẩm.
-2. Đọc được connection URI, contact point, driver option và cấu hình TLS của MongoDB, Redis, Cassandra, Neo4j.
-3. Khởi tạo client Java theo vòng đời phù hợp, xác minh kết nối và đóng tài nguyên đúng cách.
-4. Đưa thông tin xác thực qua môi trường hoặc secret manager thay vì mã nguồn; biết yêu cầu TLS và quyền tối thiểu.
-5. Khoanh vùng các lỗi phổ biến: sai DNS/port, sai database hoặc keyspace, sai authentication database, thiếu local datacenter, đọc nhầm Redis logical DB, thiếu quyền, chứng chỉ không hợp lệ.
-6. Kiểm thử rằng ứng dụng thật sự đang làm việc với đúng cụm và đúng dữ liệu, kể cả sau failover hay đổi cấu hình.
+1. Distinguish between **endpoint/topology**, **database/keyspace/namespace**, **principal**, and **access permissions**; avoid using a single generic "database" term for all four products.
+2. Read connection URIs, contact points, driver options, and TLS configurations for MongoDB, Redis, Cassandra, and Neo4j.
+3. Initialize Java clients with the appropriate lifecycle, verify connectivity, and close resources properly.
+4. Provide credentials via environment variables or a secret manager instead of source code; understand TLS requirements and least privilege.
+5. Isolate common configuration errors: wrong DNS/port, wrong database or keyspace, wrong authentication database, missing local datacenter, reading the wrong Redis logical DB, missing permissions, and invalid certificates.
+6. Test that the application is genuinely working against the intended cluster and data, including after failover or configuration changes.
 
-## 2. Bốn thành phần của một cấu hình kết nối
+## 2. Four Components of a Connection Configuration
 
-Một cấu hình cần trả lời bốn câu hỏi độc lập:
+A configuration needs to answer four independent questions:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Địa chỉ và topology** | Kết nối đến máy chủ/cụm nào, bằng giao thức và cổng nào? | DNS SRV của MongoDB, Redis Cluster, danh sách contact point Cassandra, Neo4j routing URI |
-| **Phạm vi dữ liệu** | Đọc/ghi vào database, keyspace, key prefix hay graph database nào? | MongoDB `orders`, Cassandra `commerce`, Redis `orders:prod:*`, Neo4j `commerce` |
-| **Thông tin xác thực** | Danh tính nào chứng minh với máy chủ? | Username/password, SCRAM, token hoặc cơ chế khác được triển khai hỗ trợ |
-| **Vận chuyển an toàn và quyền** | Dữ liệu trên đường truyền được bảo vệ ra sao, tài khoản được phép làm gì? | TLS, CA được tin cậy, role chỉ đọc/ghi trong namespace cần thiết |
+| **Address and topology** | Which server/cluster to connect to, using what protocol and port? | MongoDB DNS SRV, Redis Cluster, Cassandra contact point list, Neo4j routing URI |
+| **Data scope** | Which database, keyspace, key prefix, or graph database to read/write? | MongoDB `orders`, Cassandra `commerce`, Redis `orders:prod:*`, Neo4j `commerce` |
+| **Credentials** | Which identity is proven to the server? | Username/password, SCRAM, token, or another mechanism supported by the deployment |
+| **Secure transport and permissions** | How is data protected in transit, and what is the account allowed to do? | TLS, trusted CA, read/write role scoped to the required namespace |
 
-Các thành phần liên quan nhưng **không thay thế cho nhau**. Đăng nhập thành công chưa có nghĩa là có quyền truy vấn một collection hoặc keyspace. Chọn database đúng chưa có nghĩa là server đó thuộc môi trường production. Có TLS nhưng tắt kiểm tra chứng chỉ vẫn không bảo đảm danh tính máy chủ.
+These components are related, yet **not interchangeable**. Successful authentication does not mean the account has permission to query a collection or keyspace. Selecting the right database does not mean the server belongs to the production environment. Enabling TLS while disabling certificate validation still fails to verify the server's identity.
 
-### Sơ đồ luồng thiết lập kết nối
+### Connection Setup Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java khởi động] --> B[Đọc cấu hình môi trường]
-    B --> C[Kiểm tra tên môi trường và namespace]
-    C --> D[Phân giải endpoint và chọn giao thức]
-    D --> E[TLS và xác minh chứng chỉ]
-    E --> F[Xác thực danh tính]
-    F --> G[Kiểm tra quyền với namespace đích]
-    G --> H[Khởi tạo client hoặc pool dùng lại]
-    H --> I[Readiness check bằng thao tác an toàn]
-    I --> J[Thực thi đọc và ghi theo hợp đồng]
+    A[Java application starts] --> B[Load environment configuration]
+    B --> C[Validate environment name and namespace]
+    C --> D[Resolve endpoint and select protocol]
+    D --> E[TLS and certificate verification]
+    E --> F[Authenticate identity]
+    F --> G[Verify permissions on target namespace]
+    G --> H[Initialize reusable client or pool]
+    H --> I[Readiness check with a safe operation]
+    I --> J[Execute reads and writes per contract]
 ```
 
-Trong triển khai thực tế, driver có thể khởi tạo đối tượng client trước khi thiết lập kết nối vật lý; vì vậy khởi tạo thành công **chưa chứng minh** endpoint sẵn sàng hoặc thông tin xác thực đúng. Muốn kiểm tra, phải chạy một lệnh xác minh phù hợp.
+In real deployments, a driver may instantiate the client object before establishing a physical connection; therefore, successful instantiation **does not prove** that the endpoint is ready or the credentials are valid. To verify, you must execute an appropriate check command.
 
-## 3. Khác biệt về database và namespace giữa bốn hệ
+## 3. Database and Namespace Differences Across the Four Systems
 
-| Công nghệ | Đơn vị kết nối | Đơn vị logic dữ liệu | Chọn đích trong ứng dụng | Cần chú ý |
+| Technology | Connection Unit | Logical Data Unit | Target Selection in Application | Things to Watch Out For |
 | --- | --- | --- | --- | --- |
-| **MongoDB** (document) | Replica set/sharded deployment qua URI | Database → collection → document | `client.getDatabase("orders").getCollection("purchases")` | `authSource` (database xác thực) có thể **khác** database đọc/ghi |
-| **Redis** (key-value) | Redis standalone, Sentinel hoặc Cluster | Các key trong logical database; prefix là quy ước phân nhóm | `SELECT n` ở standalone nếu được hỗ trợ; key như `orders:prod:42` | Redis Cluster chỉ hỗ trợ **logical database 0**; prefix **không phải** ranh giới phân quyền |
-| **Cassandra** (wide-column) | Cụm Cassandra qua CQL native protocol, contact points | Keyspace → table → partition/row | `session` với keyspace mặc định hoặc CQL tên đầy đủ `keyspace.table` | Keyspace định nghĩa replication; contact point **không** quyết định duy nhất nơi lưu dữ liệu |
-| **Neo4j** (graph) | Neo4j server/cluster qua Bolt, có thể qua routing | Graph database → nodes/relationships | `SessionConfig.forDatabase("commerce")` | URI routing và tên database là hai lựa chọn riêng; database có thể cần được tạo trước |
+| **MongoDB** (document) | Replica set/sharded deployment via URI | Database → collection → document | `client.getDatabase("orders").getCollection("purchases")` | `authSource` (authentication database) can **differ** from the read/write database |
+| **Redis** (key-value) | Redis standalone, Sentinel, or Cluster | Keys in a logical database; prefixes are a grouping convention | `SELECT n` in standalone if supported; keys like `orders:prod:42` | Redis Cluster only supports **logical database 0**; a prefix **is not** an authorization boundary |
+| **Cassandra** (wide-column) | Cassandra cluster via CQL native protocol, contact points | Keyspace → table → partition/row | `session` with a default keyspace or fully qualified CQL `keyspace.table` | A keyspace defines replication; a contact point **does not** solely determine where data lives |
+| **Neo4j** (graph) | Neo4j server/cluster via Bolt, optionally with routing | Graph database → nodes/relationships | `SessionConfig.forDatabase("commerce")` | Routing URI and database name are two separate choices; the database may need to be created beforehand |
 
-**Quy tắc:** Chỉ cho phép truy cập namespace được cấu hình và cấp quyền. Đừng lấy tên database, keyspace hoặc key prefix chưa kiểm chứng từ đầu vào của người dùng rồi dùng để chọn nơi lưu dữ liệu. Tên namespace không phải cơ chế phân quyền cho từng tenant; phải áp dụng kiểm soát quyền riêng.
+**Rule:** Only allow access to configured and authorized namespaces. Do not take unvalidated database names, keyspaces, or key prefixes from user input and use them to select where data is stored. A namespace name is not a per-tenant authorization mechanism; separate access controls must be enforced.
 
-### 3.1. Hai loại “database” dễ nhầm lẫn
+### 3.1. Two Types of "Database" That Are Easily Confused
 
-- MongoDB: Một database chứa các collection; URI có thể chứa tên database mặc định, nhưng Java vẫn có thể gọi `getDatabase("anotherDb")` nếu tài khoản được phép. **Database xác thực** được xác định qua `authSource` (hoặc mặc định của cơ chế/URI), không nhất thiết là nơi dữ liệu nghiệp vụ được lưu.
-- Redis: “DB 0/1/2” là logical database trong một server standalone, không tương đương MongoDB database hay Cassandra keyspace. Redis Cluster không cho dùng `SELECT` để chuyển sang DB khác; dữ liệu phải phân nhóm bằng key naming và mô hình cluster phù hợp.
-- Cassandra: Keyspace định nghĩa không gian đặt table cùng chiến lược replication. Chuyển keyspace làm thay đổi tên đích CQL, **không** chuyển sang một server độc lập.
-- Neo4j: Một DBMS có thể lưu nhiều graph database; ứng dụng chọn database ở session. Một kết nối mạng có thể được định tuyến đến các thành viên cluster khác nhau.
+- MongoDB: A database contains collections; a URI may include a default database name, yet Java code can still call `getDatabase("anotherDb")` if the account is permitted. The **authentication database** is specified via `authSource` (or the mechanism/URI default), and is not necessarily where business data is stored.
+- Redis: "DB 0/1/2" are logical databases inside a standalone server, not equivalent to a MongoDB database or a Cassandra keyspace. Redis Cluster does not allow using `SELECT` to switch to another DB; data must be grouped via key naming and an appropriate cluster model.
+- Cassandra: A keyspace defines the namespace for tables along with the replication strategy. Switching keyspaces changes the CQL target namespace, **not** an independent server.
+- Neo4j: A single DBMS can host multiple graph databases; the application selects the database per session. A network connection may be routed to different cluster members.
 
-## 4. Mẫu cấu hình theo môi trường
+## 4. Environment-Specific Configuration Pattern
 
-Đặt một cấu hình logic cho mỗi môi trường để tránh lẫn endpoint và phạm vi dữ liệu. Ví dụ minh họa (giá trị không phải địa chỉ có thể kết nối thực tế):
+Define one logical configuration per environment to avoid mixing endpoints and data scopes. Illustrative example (values are not real reachable addresses):
 
 ```yaml
 storage:
@@ -89,36 +89,36 @@ storage:
     database: "commerce"
 ```
 
-Đây là **sơ đồ cấu hình ứng dụng tự thiết kế**, không phải file chuẩn mà cả bốn Java driver tự đọc. Ứng dụng phải ánh xạ các trường đó vào API của từng driver. Cú pháp `${...}` chỉ minh họa placeholder được hệ thống cấu hình/triển khai thay thế, không bảo đảm tự được xử lý trong mọi thư viện Java.
+This is a **custom application-defined configuration schema**, not a standard file automatically read by all four Java drivers. The application must map those fields into each driver's API. The `${...}` syntax merely illustrates placeholders substituted by the configuration/deployment system and is not guaranteed to be resolved automatically by every Java library.
 
-Các giá trị cần được xác thực ngay khi startup:
+Values should be validated immediately at startup:
 
-- `environment` thuộc tập được cho phép; production chỉ dùng những endpoint đã được cấp phát cho production.
-- Database/keyspace/prefix không rỗng và thỏa quy ước đặt tên; không âm thầm dùng tên database mặc định của driver.
-- Secret và endpoint TLS đúng định dạng; URI không chứa password chưa được percent-encode nếu nhà cung cấp cho phép đưa password trong URI.
-- Timeout, pool size và mức retry được khai báo; app thất bại rõ ràng khi thiếu cấu hình bắt buộc.
-- Tài khoản chỉ có quyền cần thiết và được tách giữa read-only, writer và admin/migration nếu yêu cầu.
+- `environment` belongs to the allowed set; production only uses endpoints provisioned for production.
+- Database/keyspace/prefix is non-empty and follows naming conventions; do not silently fall back to the driver's default database name.
+- Secrets and TLS endpoints are well-formed; URIs do not contain un-percent-encoded passwords if the provider allows embedding passwords in URIs.
+- Timeouts, pool sizes, and retry limits are declared; the app fails clearly when required configuration is missing.
+- Accounts have only the necessary permissions and are separated among read-only, writer, and admin/migration roles if required.
 
-**Không commit file chứa credential thật, private key hoặc token.** Dùng secret manager của nền tảng, environment variables do runtime cung cấp hoặc cơ chế identity được driver/server hỗ trợ. Với biến môi trường, nhớ rằng bảo vệ quyền truy cập máy, process và hệ thống deployment vẫn rất quan trọng.
+**Do not commit files containing real credentials, private keys, or tokens.** Use the platform's secret manager, runtime-injected environment variables, or an identity mechanism supported by the driver/server. With environment variables, remember that securing access to the host, process, and deployment system remains critical.
 
-## 5. MongoDB: URI, database đích và authentication database
+## 5. MongoDB: URI, Target Database, and Authentication Database
 
-### 5.1. Địa chỉ MongoDB
+### 5.1. MongoDB Addresses
 
-Hai dạng URI thường gặp:
+Two common URI formats:
 
 ```text
 mongodb://db1.example.internal:27017,db2.example.internal:27017,db3.example.internal:27017/?replicaSet=rs0
 mongodb+srv://cluster.example.net/?retryWrites=true&w=majority
 ```
 
-- `mongodb://` thường liệt kê một hoặc nhiều host/port; cấu hình replica set và TLS tùy cách triển khai.
-- `mongodb+srv://` dùng DNS SRV để khám phá host và có thể đọc TXT option; phiên bản driver hỗ trợ truy vấn SRV. SRV URI mặc định bật TLS theo quy tắc driver, nhưng vẫn cần trust store/chứng chỉ hợp lệ.
-- `/orders` trong URI có thể xác định database mặc định/đích xác thực tùy cấu hình. Ứng dụng vẫn nên gọi `getDatabase("orders")` rõ ràng.
-- Tùy chọn `authSource=admin` xác định database xác thực cho cơ chế username/password thông thường; không có nghĩa các collection nghiệp vụ nằm trong `admin`.
-- Tham số timeout, read/write concern, server selection và pool có tác động tới khả năng failover và hành vi đọc/ghi; chúng không thay thế kiểm tra namespace.
+- `mongodb://` typically lists one or more host/port pairs; replica set and TLS settings depend on the deployment.
+- `mongodb+srv://` uses DNS SRV to discover hosts and may read TXT options; the driver version supports SRV lookups. SRV URIs enable TLS by default per driver rules, though a valid trust store/certificate is still required.
+- `/orders` in the URI can specify the default/authentication database depending on configuration. Applications should still call `getDatabase("orders")` explicitly.
+- The `authSource=admin` option specifies the authentication database for standard username/password mechanisms; it does not mean business collections reside in `admin`.
+- Timeout, read/write concern, server selection, and pool parameters affect failover capability and read/write behavior; they do not replace namespace checks.
 
-Ví dụ cấu hình từ môi trường:
+Example environment-based configuration:
 
 ```text
 MONGODB_URI=mongodb+srv://cluster.example.net/?retryWrites=true&w=majority
@@ -128,9 +128,9 @@ MONGODB_USER=orders_app
 MONGODB_PASSWORD=<secret-injected-by-runtime>
 ```
 
-Không đưa password thật vào ví dụ, log hoặc thông báo lỗi. Khi cần đặt credential trong URI, các ký tự đặc biệt phải được percent-encode đúng cách; cách ít nhầm lẫn hơn là cấu hình credential bằng API driver.
+Do not put real passwords in examples, logs, or error messages. When credentials must be placed in a URI, special characters must be properly percent-encoded; a less error-prone approach is configuring credentials via the driver API.
 
-### 5.2. Java Sync Driver: chọn đúng database
+### 5.2. Java Sync Driver: Selecting the Right Database
 
 ```java
 import com.mongodb.ConnectionString;
@@ -162,36 +162,36 @@ MongoClientSettings settings = MongoClientSettings.builder()
 try (MongoClient mongoClient = MongoClients.create(settings)) {
     MongoDatabase database = mongoClient.getDatabase(databaseName);
 
-    // Chạy lệnh thực để kiểm tra kết nối/xác thực.
+    // Run a real command to verify connectivity/authentication.
     database.runCommand(new Document("ping", 1));
 
     var orders = database.getCollection("orders");
     long matching = orders.countDocuments(
         new Document("status", "PAID")
     );
-    // Không log toàn bộ thông tin kết nối hoặc credential.
+    // Do not log full connection details or credentials.
 }
 ```
 
-`requireEnv` là helper do ứng dụng tự viết: ném lỗi khi biến môi trường thiếu/rỗng. Trong dịch vụ chạy lâu dài, thường khởi tạo **một `MongoClient` được dùng lại** trong suốt vòng đời ứng dụng vì driver quản lý connection pool; không tạo client mới cho từng HTTP request. Ví dụ `try` trên minh họa vòng đời khởi tạo/đóng của một ứng dụng thử nghiệm.
+`requireEnv` is an application-written helper: it throws an error when an environment variable is missing/empty. In long-running services, you typically initialize **one `MongoClient` and reuse it** throughout the application lifecycle because the driver manages the connection pool; do not create a new client per HTTP request. The `try` example above illustrates the initialization/shutdown lifecycle of a test application.
 
-**Lưu ý:** `countDocuments` có thể tốn chi phí trên collection lớn; nó chỉ minh họa thao tác với đích dữ liệu. Để kiểm tra readiness, một lệnh `ping` hoặc kiểm tra nhẹ theo hợp đồng dịch vụ phù hợp hơn. Nếu cần kiểm tra quyền đọc collection, dùng truy vấn có giới hạn và được phép.
+**Note:** `countDocuments` can be expensive on large collections; it only illustrates an operation against the data target. For readiness checks, a `ping` command or a lightweight check defined by the service contract is more appropriate. If you need to verify collection read permissions, use a bounded, authorized query.
 
-## 6. Redis: endpoint, logical DB và key prefix
+## 6. Redis: Endpoint, Logical DB, and Key Prefix
 
-### 6.1. URI và lựa chọn topology
+### 6.1. URIs and Topology Selection
 
 ```text
 redis://redis.example.internal:6379/0
 rediss://redis.example.internal:6380/0
 ```
 
-- `redis://` là TCP không yêu cầu TLS từ URI; `rediss://` dùng TLS theo quy ước của các client hỗ trợ.
-- Với ACL, Redis có thể xác thực theo **username/password**; một số cấu hình cũ chỉ sử dụng password. Không mặc định mọi Redis triển khai có chung cách xác thực.
-- `/0` đại diện logical DB 0 trong kết nối mà driver hỗ trợ. Với **Redis Cluster**, chỉ DB 0; dùng cấu hình cluster-aware client để biết topology và xử lý redirect `MOVED`/`ASK`.
-- Với **Sentinel**, client cần cấu hình Sentinel endpoints và tên master để phát hiện master hiện tại. Sentinel, Cluster và standalone là các cách kết nối khác nhau; không thay endpoint đơn lẻ rồi kỳ vọng tự hiểu topology.
+- `redis://` is TCP without requiring TLS from the URI; `rediss://` uses TLS by convention across supporting clients.
+- With ACLs, Redis can authenticate with **username/password**; some older configurations use only a password. Do not assume all Redis deployments share the same authentication mechanism.
+- `/0` represents logical DB 0 on connections where the driver supports it. With **Redis Cluster**, only DB 0 is supported; use a cluster-aware client configuration to track topology and handle `MOVED`/`ASK` redirects.
+- With **Sentinel**, the client must be configured with Sentinel endpoints and the master name to discover the current master. Sentinel, Cluster, and standalone are distinct connection modes; do not supply a single endpoint and expect the client to infer the topology automatically.
 
-### 6.2. Java với Lettuce ở chế độ standalone
+### 6.2. Java with Lettuce in Standalone Mode
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -199,7 +199,7 @@ import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
 
 String redisUriText = requireEnv("REDIS_URI");
-// Ví dụ giá trị từ secret manager: rediss://.../0
+// Example value from secret manager: rediss://.../0
 RedisURI redisUri = RedisURI.create(redisUriText);
 
 RedisClient redisClient = RedisClient.create(redisUri);
@@ -212,7 +212,7 @@ try {
             throw new IllegalStateException("Redis ping failed");
         }
 
-        // Key prefix là quy ước của ứng dụng.
+        // Key prefix is an application convention.
         String key = requireEnv("REDIS_KEY_PREFIX") + "session:42";
         connection.sync().setex(key, 300, "example-value");
         String value = connection.sync().get(key);
@@ -222,35 +222,35 @@ try {
 }
 ```
 
-Trong ứng dụng server, **`RedisClient` được dùng lại** và các connection được quản lý theo khối lượng công việc. Lettuce có thể hỗ trợ dùng chung connection cho nhiều lệnh thông thường, nhưng thao tác có trạng thái (transaction, blocking command, pub/sub) cần thiết kế connection phù hợp. Không đóng client sau từng request.
+In server applications, **`RedisClient` is reused** and connections are managed according to the workload. Lettuce can share a single connection across many regular commands, whereas stateful operations (transactions, blocking commands, pub/sub) require appropriate connection design. Do not shut down the client after each request.
 
-### 6.3. Prefix không phải database và cũng không phải phân quyền
+### 6.3. A Prefix Is Neither a Database Nor Authorization
 
-Giả sử có hai nhóm key:
+Suppose there are two groups of keys:
 
 ```text
 orders:prod:order:104
 orders:test:order:104
 ```
 
-Nếu cả hai nằm trong DB 0 cùng một Redis server, chúng chỉ được phân biệt bằng tên. Một lỗi ghép prefix có thể khiến môi trường test sửa dữ liệu production. Một prefix khác cũng **không ngăn được truy cập** nếu ACL không hạn chế key pattern.
+If both reside in DB 0 of the same Redis server, they are separated solely by name. A bug in prefix concatenation can cause the test environment to overwrite production data. A different prefix also **does not block access** if ACLs do not restrict key patterns.
 
-Cần thực hiện song song:
+Do the following in parallel:
 
-1. Dùng Redis instance/cluster và credential tách biệt theo môi trường khi thích hợp.
-2. Có hàm tạo key duy nhất, kiểm tra prefix và hạn chế quyền bằng Redis ACL (ví dụ pattern key) theo nhu cầu.
-3. Với Redis Cluster, các thao tác nhiều key thường yêu cầu các key thuộc cùng **hash slot**; có thể cân nhắc hash tag như `order:{104}:meta` và `order:{104}:items` nếu thực sự cần thao tác liên quan, đồng thời phân tích nguy cơ tập trung tải vào một slot.
-4. Chọn TTL, eviction policy và persistence theo hợp đồng dữ liệu; `PING` thành công không chứng minh dữ liệu ghi sẽ sống sót sau crash.
+1. Use separate Redis instances/clusters and credentials per environment where appropriate.
+2. Centralize key construction in a single helper, validate prefixes, and restrict permissions via Redis ACLs (e.g., key patterns) as needed.
+3. With Redis Cluster, multi-key operations typically require keys to belong to the same **hash slot**; consider hash tags such as `order:{104}:meta` and `order:{104}:items` if correlated operations are genuinely required, while analyzing the risk of hot-spotting a single slot.
+4. Choose TTL, eviction policy, and persistence according to the data contract; a successful `PING` does not prove that written data will survive a crash.
 
-Nếu mục tiêu là cache, prefix giúp tổ chức. Nếu Redis là nguồn dữ liệu quan trọng, đòi hỏi cơ chế bền vững và kiểm chứng failover tương ứng.
+If the goal is caching, prefixes help organization. If Redis is a critical data store, corresponding durability mechanisms and failover verification are required.
 
-## 7. Cassandra: contact point, local datacenter, keyspace và CQL credentials
+## 7. Cassandra: Contact Points, Local Datacenter, Keyspace, and CQL Credentials
 
-### 7.1. Contact point không phải vị trí duy nhất của dữ liệu
+### 7.1. A Contact Point Is Not the Sole Location of Data
 
-Cassandra lưu các partition trên nhiều replica theo chiến lược replication của keyspace. Java driver dùng contact point để khám phá topology, sau đó chọn coordinator theo load-balancing policy, datacenter và consistency level.
+Cassandra distributes partitions across multiple replicas according to the keyspace's replication strategy. The Java driver uses contact points to discover topology, then selects a coordinator based on its load-balancing policy, datacenter, and consistency level.
 
-Các tham số cơ bản:
+Basic parameters:
 
 ```text
 CASSANDRA_HOST=cassandra-1.example.internal
@@ -261,13 +261,13 @@ CASSANDRA_USER=commerce_app
 CASSANDRA_PASSWORD=<secret-injected-by-runtime>
 ```
 
-- **Port 9042** là cổng CQL native protocol thường dùng; cần lấy cổng thực tế từ triển khai.
-- **`localDatacenter`** ảnh hưởng lựa chọn node và routing. Sai tên DC có thể làm kết nối thất bại hoặc hoạt động sai kỳ vọng.
-- **Keyspace** định nghĩa không gian bảng và replication. Cần tạo keyspace/table trước bằng quy trình schema migration/DBA thích hợp; chọn keyspace không tự tạo nó.
-- Một ứng dụng có thể chỉ định tên đầy đủ `commerce.orders_by_customer` thay vì dùng default keyspace, nhưng cần nhất quán để tránh query nhầm nơi.
-- Với dịch vụ managed Cassandra hoặc Apache Cassandra khác phiên bản, cú pháp TLS/authentication và driver config cần điều chỉnh theo nhà cung cấp.
+- **Port 9042** is the commonly used CQL native protocol port; obtain the actual port from the deployment.
+- **`localDatacenter`** affects node selection and routing. A wrong DC name can cause connections to fail or behave unexpectedly.
+- **Keyspace** defines the table namespace and replication. Keyspaces/tables must be created beforehand through an appropriate schema migration/DBA process; selecting a keyspace does not create it.
+- An application may specify the fully qualified name `commerce.orders_by_customer` instead of relying on a default keyspace, but it must be consistent to avoid querying the wrong location.
+- With managed Cassandra services or different Apache Cassandra versions, TLS/authentication syntax and driver configuration must be adjusted per the provider.
 
-### 7.2. Java với Cassandra Java Driver 4
+### 7.2. Java with Cassandra Java Driver 4
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -294,32 +294,32 @@ try (CqlSession session = CqlSession.builder()
         "WHERE customer_id = ? LIMIT 1"
     );
 
-    // UUID customerId được lấy từ ngữ cảnh nghiệp vụ hợp lệ.
+    // UUID customerId is obtained from a valid business context.
     var rows = session.execute(prepared.bind(customerId));
     var firstRow = rows.one();
 }
 ```
 
-`customerId` là biến `UUID` do caller cung cấp; `requireEnv` là helper ứng dụng tự định nghĩa. Bảng `orders_by_customer` cần tồn tại và truy vấn phải phù hợp partition key của bảng thực tế. Trong production, thường khai báo nhiều contact point hoặc sử dụng cơ chế discovery/chuyên biệt của dịch vụ managed; cấu hình TLS và trust chain phải theo cluster thực tế.
+`customerId` is a `UUID` variable provided by the caller; `requireEnv` is an application-defined helper. The `orders_by_customer` table must exist and the query must match the actual table's partition key. In production, multiple contact points or a managed service's discovery/specialized mechanism are typically configured; TLS and trust chain configuration must match the actual cluster.
 
-**Điểm quan trọng:** `CqlSession` là đối tượng **nặng, dùng lại và thread-safe** theo mục đích API driver. Không tạo session mới mỗi request. Cấu hình connection pool, request timeout, TLS và retry nên tập trung tại tầng bootstrap/driver config, tránh để business code ghép chuỗi connection thủ công.
+**Key takeaway:** `CqlSession` is a **heavyweight, reusable, thread-safe** object by driver API design. Do not create a new session per request. Connection pool, request timeout, TLS, and retry settings should be centralized in the bootstrap/driver configuration layer rather than letting business code manually assemble connection strings.
 
-## 8. Neo4j: routing URI, database và quyền truy cập graph
+## 8. Neo4j: Routing URI, Database, and Graph Access Permissions
 
-Neo4j Java Driver dùng giao thức Bolt. Hai loại URI nên phân biệt:
+The Neo4j Java Driver uses the Bolt protocol. Two URI schemes should be distinguished:
 
 ```text
 neo4j+s://graph.example.internal:7687
 bolt+s://graph-node.example.internal:7687
 ```
 
-- `neo4j://` là chế độ định tuyến (routing) phù hợp khi driver cần khám phá topology; `bolt://` là kết nối trực tiếp đến endpoint chỉ định.
-- Hậu tố `+s` yêu cầu TLS với chứng chỉ được CA tin cậy xác minh, còn `+ssc` chấp nhận chứng chỉ tự ký theo chế độ tương ứng. Trong production ưu tiên cấu hình TLS được xác minh danh tính máy chủ.
-- Chọn database riêng bằng `SessionConfig.forDatabase("commerce")`; hostname/port **không** chứa đủ thông tin để chọn graph database.
-- Routing dùng để chọn server theo loại truy vấn, nhưng không thay thế session/transaction đúng cách hoặc bảo đảm snapshot qua nhiều request.
-- `neo4j+s://` không tạo database mới; database/role cần được cấp phát từ trước theo mô hình vận hành.
+- `neo4j://` is routing mode, suitable when the driver needs to discover topology; `bolt://` is a direct connection to the specified endpoint.
+- The `+s` suffix requires TLS with a certificate verified by a trusted CA, whereas `+ssc` accepts self-signed certificates under the corresponding mode. In production, prefer TLS configurations that verify server identity.
+- Select a specific database via `SessionConfig.forDatabase("commerce")`; hostname/port **do not** carry enough information to select a graph database.
+- Routing selects servers by query type, but it does not replace proper session/transaction usage or guarantee snapshots across multiple requests.
+- `neo4j+s://` does not create new databases; databases/roles must be provisioned beforehand according to the operational model.
 
-### Java Driver: Driver dùng lại, Session ngắn hạn
+### Java Driver: Long-Lived Driver, Short-Lived Session
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -337,7 +337,7 @@ try (Driver driver = GraphDatabase.driver(
             requireEnv("NEO4J_USER"),
             requireEnv("NEO4J_PASSWORD")))) {
 
-    // Kiểm tra được kết nối và xác thực.
+    // Verifies connectivity and authentication.
     driver.verifyConnectivity();
 
     try (Session session = driver.session(
@@ -356,58 +356,58 @@ try (Driver driver = GraphDatabase.driver(
 }
 ```
 
-`RETURN 1` kiểm tra rằng query đơn giản chạy được, **không xác minh quyền truy cập mọi label, relationship hay thao tác ghi**. Nếu cần readiness gắn với namespace/role cụ thể, kiểm tra thêm một thao tác đọc vô hại trên dữ liệu hoặc metadata được phép. `Driver` được dùng lại trong vòng đời ứng dụng; `Session` nên tạo/đóng cho từng đơn vị công việc và **không dùng chung giữa nhiều luồng**. Với graph có nhiều database, chỉ định database rõ ràng giúp tránh phụ thuộc default database của account.
+`RETURN 1` verifies that a simple query can run, **not permissions on every label, relationship, or write operation**. If readiness needs to be tied to a specific namespace/role, additionally verify a harmless read operation on permitted data or metadata. `Driver` is reused across the application lifecycle; `Session` should be created and closed per unit of work and **never shared across threads**. For multi-database graphs, explicitly specifying the database avoids relying on the account's default database.
 
-## 9. So sánh các điểm cấu hình quan trọng
+## 9. Comparing Key Configuration Points
 
-| Câu hỏi | MongoDB | Redis | Cassandra | Neo4j |
+| Question | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Endpoint | `mongodb://`/`mongodb+srv://` | `redis://`/`rediss://`; Sentinel/Cluster | Contact points CQL `host:9042` hoặc endpoint managed | `neo4j://` routing, `bolt://` direct |
-| Đích dữ liệu | Database và collection | Logical DB ở standalone; key prefix/ACL; Cluster DB 0 | Keyspace và table | Graph database |
-| Đích xác thực khác nơi dữ liệu? | Có thể, qua `authSource` | ACL user trên server/cluster; prefix không phải auth DB | CQL user/role, quyền trên keyspace/table | User/role, quyền trên database/graph |
-| Cấu hình TLS | Driver URI/options và trust store | `rediss` và TLS/CA | Driver/managed-service TLS và trust store | `+s` cho TLS có xác minh CA |
-| Khám phá cụm | SRV/seed list, replica set/sharded | Sentinel hoặc Cluster-aware client | Contact points và metadata topology/local DC | Routing URI/table |
-| Client dùng lại | `MongoClient` | `RedisClient`/connection theo mục đích | `CqlSession` | `Driver`; session ngắn hạn |
-| Lỗi chọn sai namespace | Sai database/collection | Sai logical DB/prefix | Sai keyspace/table | Sai graph database |
+| Endpoint | `mongodb://`/`mongodb+srv://` | `redis://`/`rediss://`; Sentinel/Cluster | CQL contact points `host:9042` or managed endpoint | `neo4j://` routing, `bolt://` direct |
+| Data target | Database and collection | Logical DB in standalone; key prefix/ACL; Cluster DB 0 | Keyspace and table | Graph database |
+| Auth target different from data target? | Possible, via `authSource` | ACL user on server/cluster; prefix is not an auth DB | CQL user/role, permissions on keyspace/table | User/role, permissions on database/graph |
+| TLS configuration | Driver URI/options and trust store | `rediss` and TLS/CA | Driver/managed-service TLS and trust store | `+s` for CA-verified TLS |
+| Cluster discovery | SRV/seed list, replica set/sharded | Sentinel or Cluster-aware client | Contact points and topology metadata/local DC | Routing URI/table |
+| Reusable client | `MongoClient` | `RedisClient`/connections by purpose | `CqlSession` | `Driver`; short-lived sessions |
+| Wrong namespace error | Wrong database/collection | Wrong logical DB/prefix | Wrong keyspace/table | Wrong graph database |
 
-Không nên dùng một biến chung `DATABASE_URL` cho nhiều loại NoSQL khi nội dung và ngữ nghĩa khác nhau. Đặt tên cấu hình rõ dịch vụ và mục đích: `MONGODB_URI`, `REDIS_URI`, `CASSANDRA_CONTACT_POINTS`, `NEO4J_URI`, cùng biến namespace tương ứng.
+Avoid using a single generic `DATABASE_URL` variable across multiple NoSQL types when their formats and semantics differ. Name configuration variables explicitly by service and purpose: `MONGODB_URI`, `REDIS_URI`, `CASSANDRA_CONTACT_POINTS`, `NEO4J_URI`, along with their corresponding namespace variables.
 
-## 10. TLS, bí mật và phân quyền tối thiểu
+## 10. TLS, Secrets, and Least Privilege
 
-### 10.1. Bảo vệ đường truyền
+### 10.1. Protecting Data in Transit
 
-TLS giúp chống đọc trộm/sửa nội dung trên mạng và xác minh server khi kiểm tra chứng chỉ đầy đủ. Quy tắc triển khai:
+TLS prevents eavesdropping/tampering on the network and verifies the server when full certificate validation is enabled. Deployment rules:
 
-- Sử dụng TLS cho kết nối qua mạng không tin cậy và theo chính sách bảo mật của đơn vị, kể cả kết nối nội bộ khi cần.
-- Xác minh hostname và chuỗi chứng chỉ; cập nhật trust store/CA khi thay chứng chỉ. **Không vô hiệu kiểm tra chứng chỉ để “sửa nhanh” kết nối production.**
-- Phân biệt lỗi bắt tay TLS, lỗi DNS, timeout TCP và lỗi username/password; thông báo cho operator đủ để chẩn đoán, không kèm secret.
-- Khi triển khai mTLS hoặc IAM/token/cloud identity, cấu hình phải bám đúng công nghệ và phiên bản driver/server; không suy ra rằng tất cả đều dùng username/password.
+- Use TLS for connections over untrusted networks and per organizational security policy, including internal connections when required.
+- Verify hostnames and certificate chains; update the trust store/CA when certificates change. **Do not disable certificate verification as a "quick fix" for production connectivity.**
+- Distinguish TLS handshake errors, DNS failures, TCP timeouts, and username/password errors; surface enough diagnostic context to operators without exposing secrets.
+- When deploying mTLS or IAM/token/cloud identity, align configuration with the specific technology and driver/server version; do not assume everything uses username/password.
 
-### 10.2. Quản lý credential
+### 10.2. Credential Management
 
 ```mermaid
 flowchart LR
-    A[Secret manager / runtime identity] --> B[Ứng dụng Java]
-    C[Cấu hình endpoint + namespace] --> B
-    B --> D[Driver được khởi tạo an toàn]
+    A[Secret manager / runtime identity] --> B[Java application]
+    C[Endpoint + namespace config] --> B
+    B --> D[Safely initialized driver]
     D --> E[Store]
 ```
 
-Hướng dẫn:
+Guidelines:
 
-1. Cấp credential **riêng cho ứng dụng và môi trường**; account migrate schema/admin tách khỏi account chạy API.
-2. Giới hạn quyền: MongoDB role trên database cần thiết; Redis ACL theo lệnh và key pattern nếu áp dụng; Cassandra permission trên keyspace/table; Neo4j role trên database và dữ liệu phù hợp.
-3. Đảm bảo log/metrics không chứa password, credential trong URI, token, certificate private key hoặc connection-string chứa secret.
-4. Dự kiến **rotation**: driver/client sống lâu có thể cần tạo client mới với secret mới hoặc tích hợp cơ chế re-auth tùy sản phẩm. Kiểm thử rotation trước deployment.
-5. Với environment variables, không in toàn bộ môi trường khi bắt lỗi. Với secret manager, xét cache TTL và ứng xử khi dịch vụ secret tạm thời không sẵn sàng.
+1. Issue credentials **per application and per environment**; separate schema migration/admin accounts from API runtime accounts.
+2. Restrict permissions: MongoDB roles scoped to required databases; Redis ACLs by command and key pattern where applicable; Cassandra permissions on specific keyspaces/tables; Neo4j roles scoped to the appropriate database and data.
+3. Ensure logs/metrics never contain passwords, credentials embedded in URIs, tokens, certificate private keys, or connection strings containing secrets.
+4. Plan for **rotation**: long-lived drivers/clients may require creating a new client with the new secret or integrating a re-auth mechanism depending on the product. Test rotation prior to deployment.
+5. With environment variables, never dump the entire environment on error. With a secret manager, account for cache TTLs and behavior when the secret service is temporarily unavailable.
 
-Tài khoản có thể xác thực thành công nhưng bị từ chối do **authorization**: đây là tín hiệu để kiểm tra role, không phải để tự động tăng đặc quyền.
+An account may authenticate successfully yet be rejected due to **authorization**: treat this as a signal to inspect roles, not to automatically escalate privileges.
 
-## 11. Vòng đời kết nối, timeout và kiểm tra sức khỏe
+## 11. Connection Lifecycle, Timeouts, and Health Checks
 
-### 11.1. Một client/pool cho mỗi ứng dụng
+### 11.1. One Client/Pool per Application
 
-Thông thường:
+Typically:
 
 ```text
 Application bootstrap
@@ -419,56 +419,56 @@ Application bootstrap
   -> Close gracefully at shutdown
 ```
 
-Tạo client mới mỗi request làm tăng latency, cạn connection pool và gây tải cho server. Ngược lại, sử dụng một session/transaction dùng chung xuyên các request có thể gây rò trạng thái hoặc cạnh tranh sai. Phân biệt **client thread-safe để dùng lại** với **session/transaction được tạo theo thao tác**.
+Creating a new client per request increases latency, exhausts connection pools, and adds load to the server. Conversely, sharing a single session/transaction across requests can cause state leaks or invalid contention. Distinguish **thread-safe reusable clients** from **per-operation sessions/transactions**.
 
-### 11.2. Timeout phải có chủ đích
+### 11.2. Timeouts Must Be Deliberate
 
-| Timeout | Ý nghĩa | Điều cần tránh |
+| Timeout | Meaning | What to Avoid |
 | --- | --- | --- |
-| Connect | Thời gian chờ bắt TCP/TLS | Treo vô hạn khi endpoint không thể tới |
-| Server selection/topology | Thời gian chờ driver chọn node phục vụ | Startup hoặc request mắc kẹt khi cluster chuyển topology |
-| Socket/read/request | Thời gian chờ thao tác I/O hay phản hồi | Coi mọi timeout là ghi chắc chắn thất bại |
-| Pool acquire | Thời gian chờ lấy connection từ pool | Cạn pool khi spike tải mà không có metrics |
-| Application deadline | Ngân sách thời gian toàn request, gồm retries | Retry nhiều lần vượt tổng deadline của API |
+| Connect | Time to establish TCP/TLS | Hanging indefinitely when an endpoint is unreachable |
+| Server selection/topology | Time the driver waits to pick a serving node | Startup or requests stalling during cluster topology transitions |
+| Socket/read/request | Time waiting for I/O or a response | Assuming every timeout means a write definitely failed |
+| Pool acquire | Time waiting to borrow a connection from the pool | Exhausting the pool during traffic spikes without metrics |
+| Application deadline | Overall time budget for the request, including retries | Retrying multiple times beyond the API's total deadline |
 
-Con số timeout phải được kiểm thử với độ trễ mạng, tải và SLO thực tế. **Timeout sau khi gửi lệnh ghi có thể xảy ra sau commit**; retry chỉ an toàn khi thao tác idempotent hoặc có cơ chế nhận diện request đã xử lý. Không mở retry vô hạn cho lỗi xác thực, thiếu namespace, dữ liệu sai hoặc role bị từ chối.
+Timeout values must be tested against real network latency, load, and SLOs. **A timeout after sending a write command can occur after commit**; retries are only safe when the operation is idempotent or when processed-request detection exists. Do not enable unbounded retries for authentication failures, missing namespaces, invalid data, or denied roles.
 
-### 11.3. Liveness, readiness, quyền
+### 11.3. Liveness, Readiness, and Permissions
 
-- **Liveness:** Tiến trình ứng dụng còn hoạt động không? Không nhất thiết phải gọi mọi database ở mỗi lần kiểm tra.
-- **Readiness:** Ứng dụng hiện có đủ phụ thuộc thiết yếu để nhận request không? Có thể dùng `ping`/`verifyConnectivity`, cùng kiểm tra nhẹ các namespace thật sự cần.
-- **Startup validation:** Thiếu biến môi trường hoặc sai schema cấu hình thì báo lỗi sớm. Nếu có thể, kiểm tra tenant/environment/namespace mong đợi bằng cấu hình triển khai hoặc một sentinel metadata không nhạy cảm.
-- **Connection monitoring:** Theo dõi DNS resolution failures, TLS/auth/authorization errors, pool exhaustion, retry rate, timeout, server selection, node availability và session counts.
+- **Liveness:** Is the application process still alive? It does not necessarily need to call every database on every check.
+- **Readiness:** Does the application currently have its critical dependencies ready to serve requests? Use `ping`/`verifyConnectivity`, plus a lightweight check against genuinely required namespaces.
+- **Startup validation:** Fail fast when environment variables are missing or the configuration schema is invalid. Where possible, validate the expected tenant/environment/namespace using deployment configuration or a non-sensitive metadata sentinel.
+- **Connection monitoring:** Track DNS resolution failures, TLS/auth/authorization errors, pool exhaustion, retry rates, timeouts, server selection, node availability, and session counts.
 
-Không lặp một query tốn tài nguyên làm health check định kỳ; tần suất và timeout health check cần giới hạn để không tự gây quá tải.
+Do not repeat an expensive query as a periodic health check; cap health check frequency and timeout so it does not become self-inflicted overload.
 
-## 12. Bảng xử lý lỗi cấu hình thường gặp
+## 12. Common Configuration Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra / hướng xử lý |
+| Symptom | Possible Cause | Check / Resolution |
 | --- | --- | --- |
-| `UnknownHost`/DNS resolution failure | Sai tên endpoint, thiếu DNS SRV, sai DNS VPC | Kiểm tra DNS từ đúng network namespace và cấu hình seed/SRV |
-| TCP connection refused / timed out | Sai port, firewall, security group, service down | Kiểm tra network path, port và service health |
-| TLS handshake / certificate error | Hostname không khớp, CA thiếu, chứng chỉ hết hạn | Kiểm tra chứng chỉ, trust store, tên host; không tắt validation |
-| Authentication failed | Sai user/secret, sai cơ chế auth hoặc `authSource` | Kiểm tra credential từ secret manager và cấu hình server |
-| Unauthorized / permission denied | Account thiếu quyền database/keyspace/command | Kiểm tra role/ACL và đúng namespace, không cấp admin tràn lan |
-| MongoDB đọc được 0 record bất ngờ | Sai database/collection, đọc replica trễ, filter sai | Log tên namespace (không secret), kiểm tra read preference/concern |
-| Redis có dữ liệu nhưng GET trả `nil` | Sai logical DB, prefix, key đã hết TTL hoặc eviction | Kiểm tra key naming, DB index, TTL, node/cluster |
-| Redis Cluster trả `SELECT is not allowed` | Đang cố dùng logical DB khác 0 | Chuyển sang DB 0 và tổ chức key bằng prefix |
-| Cassandra `InvalidQuery`/unconfigured table | Sai keyspace/table, chưa chạy migration | Kiểm tra schema thật, keyspace mặc định và truy vấn đã chuẩn bị |
-| Cassandra lỗi local DC hoặc no host available | DC name sai, contact point không tới được, TLS không khớp | Kiểm tra tên DC, topology, đường mạng và TLS/driver config |
-| Neo4j database not found | Sai tên graph database hoặc chưa tạo | Kiểm tra database trong DBMS và quyền truy cập |
-| Neo4j routing error | Dùng URI/direct endpoint không phù hợp với cụm, lỗi network tới advertised addresses | Kiểm tra scheme, routing discovery, server advertised address và firewall |
-| Hết pool / đợi connection lâu | Tạo nhiều clients, không đóng session, pool quá nhỏ hoặc query lâu | Dùng lại clients, đóng tài nguyên, đo pool và latency |
+| `UnknownHost`/DNS resolution failure | Wrong endpoint name, missing DNS SRV, wrong VPC DNS | Check DNS from the proper network namespace and verify seed/SRV config |
+| TCP connection refused / timed out | Wrong port, firewall, security group, service down | Check network path, port, and service health |
+| TLS handshake / certificate error | Hostname mismatch, missing CA, expired certificate | Check certificate, trust store, and hostname; do not disable validation |
+| Authentication failed | Wrong user/secret, wrong auth mechanism or `authSource` | Verify credentials in secret manager and server configuration |
+| Unauthorized / permission denied | Account lacks database/keyspace/command permissions | Inspect roles/ACLs and target namespace; do not grant blanket admin |
+| MongoDB unexpectedly reads 0 records | Wrong database/collection, stale replica read, wrong filter | Log namespace name (no secrets); check read preference/concern |
+| Redis has data but GET returns `nil` | Wrong logical DB, wrong prefix, key TTL expired or evicted | Check key naming, DB index, TTL, and node/cluster |
+| Redis Cluster returns `SELECT is not allowed` | Attempting to use a logical DB other than 0 | Switch to DB 0 and organize keys using prefixes |
+| Cassandra `InvalidQuery`/unconfigured table | Wrong keyspace/table, migrations not yet run | Check actual schema, default keyspace, and prepared statements |
+| Cassandra local DC error or no host available | Wrong DC name, unreachable contact point, TLS mismatch | Check DC name, topology, network path, and TLS/driver config |
+| Neo4j database not found | Wrong graph database name or not yet created | Check databases in the DBMS and access permissions |
+| Neo4j routing error | Using an unsuitable URI/direct endpoint for the cluster, network error to advertised addresses | Check scheme, routing discovery, server advertised addresses, and firewall |
+| Pool exhaustion / long connection wait | Creating multiple clients, unclosed sessions, pool too small, or slow queries | Reuse clients, close resources, measure pool usage and latency |
 
-Phân loại lỗi thành **cấu hình không hợp lệ**, **xác thực/phân quyền**, **sự cố tạm thời của mạng/cluster** và **nghiệp vụ/truy vấn**. Cách phản hồi và retry khác nhau ở mỗi nhóm. Tránh bọc tất cả thành “database unavailable” khiến việc xử lý kéo dài.
+Classify errors into **invalid configuration**, **authentication/authorization**, **transient network/cluster issues**, and **business/query errors**. Response and retry behavior differ for each group. Avoid wrapping everything as "database unavailable," which prolongs incident resolution.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-**Bối cảnh:** Một ứng dụng Java quản lý đơn hàng sử dụng MongoDB cho order document, Redis để cache session, Cassandra cho event log lớn và Neo4j cho quan hệ khách hàng. Môi trường `dev` và `prod` dùng các cụm riêng. Kỹ sư cần cấu hình service không nhầm nơi lưu và có đủ quyền thực thi.
+**Context:** A Java order-management application uses MongoDB for order documents, Redis for session caching, Cassandra for large event logs, and Neo4j for customer relationships. The `dev` and `prod` environments use separate clusters. Engineers need to configure the service so it never targets the wrong store and has appropriate permissions.
 
-### Bài tập 1 — Đọc cấu hình và khoanh vùng sai sót
+### Exercise 1 — Reading Configuration and Isolating Errors
 
-Nhóm vận hành đưa cấu hình:
+The operations team provides this configuration:
 
 ```text
 APP_ENV=prod
@@ -484,11 +484,11 @@ NEO4J_URI=bolt://graph-prod.example.net:7687
 NEO4J_DATABASE=system
 ```
 
-Hãy chỉ ra ít nhất sáu rủi ro và đề xuất quy tắc validation để phát hiện trước khi nhận traffic. Một số điều cần chú ý: MongoDB URI đang trỏ môi trường test, Redis đang chọn logical DB 2 (không hợp lệ nếu là Redis Cluster), prefix chứa “test”, DC Cassandra không khớp và Neo4j đang chọn database hệ thống thay vì database nghiệp vụ. Các URI không có TLS phải được đánh giá theo chính sách mạng và TLS của triển khai; lựa chọn `bolt://` có thể sai nếu cần routing cluster.
+Identify at least six risks and propose validation rules to catch them before receiving traffic. Key items to note: the MongoDB URI points to a test environment, Redis selects logical DB 2 (invalid if it is a Redis Cluster), the prefix contains "test", the Cassandra DC mismatches, and Neo4j targets the system database instead of the business database. Non-TLS URIs must be evaluated against the deployment's network and TLS policies; choosing `bolt://` may be wrong if cluster routing is required.
 
-### Bài tập 2 — Khởi tạo và kiểm tra Java clients
+### Exercise 2 — Initializing and Verifying Java Clients
 
-Viết lớp bootstrap:
+Write a bootstrap class:
 
 ```java
 record StorageConfig(
@@ -500,39 +500,38 @@ record StorageConfig(
 ) {}
 ```
 
-Yêu cầu:
+Requirements:
 
-- Ném lỗi rõ ràng khi thiếu/sai các biến bắt buộc; không in password.
-- Tạo client/session một lần, dùng lại ở service; đóng khi shutdown.
-- Kiểm tra kết nối và quyền đọc vào namespace nghiệp vụ; phân biệt lỗi xác thực và lỗi phân quyền.
-- Ghi log tên service, tên môi trường, tên namespace và loại lỗi; không ghi URI có credential.
-- Mô phỏng server mất kết nối, DNS sai và đổi secret; kiểm tra readiness/retry tương ứng.
+- Throw a clear error when required variables are missing/invalid; never print passwords.
+- Create clients/sessions once, reuse them in services, and close them on shutdown.
+- Verify connectivity and read permissions on the business namespaces; distinguish authentication errors from authorization errors.
+- Log the service name, environment name, namespace name, and error type; never log URIs containing credentials.
+- Simulate server disconnection, invalid DNS, and secret rotation; verify corresponding readiness/retry behavior.
 
-### Bài tập 3 — Lựa chọn quyền tối thiểu
+### Exercise 3 — Choosing Least Privilege
 
-Tạo ma trận quyền cho bốn app component:
+Create a permission matrix for four application components:
 
-| Component | Dữ liệu cần truy cập | Quyền tối thiểu cần thiết |
+| Component | Data Needed | Minimum Required Permissions |
 | --- | --- | --- |
-| Order API | MongoDB `orders.purchases` | Read/write collection phục vụ đơn, không phải quyền quản trị toàn cụm |
-| Session service | Redis key `session:*` | GET/SET/DEL/EXPIRE theo key pattern thực tế; không cần lệnh quản trị |
-| Event service | Cassandra `commerce.events_by_account` | SELECT/INSERT vào bảng liên quan; schema migration có identity riêng |
-| Graph service | Neo4j `commerce` | Quyền đọc/ghi graph theo yêu cầu, tránh admin/system không cần thiết |
+| Order API | MongoDB `orders.purchases` | Read/write on the order collection, not cluster-wide admin rights |
+| Session service | Redis keys `session:*` | GET/SET/DEL/EXPIRE scoped to the actual key pattern; no admin commands |
+| Event service | Cassandra `commerce.events_by_account` | SELECT/INSERT on the relevant table; schema migrations use a separate identity |
+| Graph service | Neo4j `commerce` | Graph read/write permissions as needed, avoiding unnecessary admin/system rights |
 
-Với mỗi component, giải thích cách cấp quyền tại store thực tế và cách thử xem tài khoản bị chặn đúng khi truy cập namespace ngoài phạm vi.
+For each component, explain how to grant permissions in the actual store and how to verify that the account is properly blocked when accessing an out-of-scope namespace.
 
-## 14. Checklist khi đưa cấu hình vào môi trường thực
+## 14. Checklist Before Going to Production
 
-- [ ] Mọi endpoint khớp môi trường triển khai; driver được chọn theo topology thực (standalone, replica set, Cluster, Sentinel, routing).
-- [ ] Database, collection, logical DB, key prefix, keyspace và graph database được khai báo **rõ ràng**.
-- [ ] Cấu hình MongoDB `authSource`, Cassandra `localDatacenter` và Neo4j database selection phù hợp.
-- [ ] Secret đến từ runtime/secret manager; rotation được xét và log đã ẩn credential.
-- [ ] TLS và kiểm tra chứng chỉ đúng chính sách; không vô hiệu xác minh hostname trong production.
-- [ ] ACL/role đủ để chạy nghiệp vụ và không vượt quá phạm vi cần thiết.
-- [ ] Client/pool được dùng lại; session/transaction có vòng đời đúng; shutdown đóng tài nguyên.
-- [ ] Timeout, retry, health checks và metrics được kiểm chứng khi DNS lỗi, node hỏng và failover.
-- [ ] Có kiểm thử chọn nhầm môi trường/namespace và startup từ chối cấu hình nguy hiểm.
-- [ ] Tài liệu triển khai ghi rõ đường đi của cấu hình và quyền phụ trách từng secret/namespace.
+- [ ] Every endpoint matches the deployment environment; drivers are configured for the real topology (standalone, replica set, Cluster, Sentinel, routing).
+- [ ] Databases, collections, logical DBs, key prefixes, keyspaces, and graph databases are declared **explicitly**.
+- [ ] MongoDB `authSource`, Cassandra `localDatacenter`, and Neo4j database selection are configured appropriately.
+- [ ] Secrets come from the runtime/secret manager; rotation is planned and logs redact credentials.
+- [ ] TLS and certificate verification comply with policy; hostname verification is never disabled in production.
+- [ ] ACLs/roles are sufficient for business operations without exceeding the required scope.
+- [ ] Clients/pools are reused; sessions/transactions have proper lifecycles; shutdown closes resources cleanly.
+- [ ] Timeouts, retries, health checks, and metrics are verified under DNS failures, node failures, and failovers.
+- [ ] Tests cover wrong environment/namespace selection and startup rejection of dangerous configurations.
+- [ ] Deployment documentation clearly states configuration flow and ownership of each secret/namespace.
 
-**Kết quả mong đợi:** Khi nhận một file cấu hình kết nối NoSQL, bạn phải chỉ ra được **nó tới cụm nào**, **đọc/ghi namespace nào**, **dùng danh tính nào**, **bảo vệ đường truyền và cấp quyền ra sao**, và **làm sao chứng minh những giả định ấy bằng một phép thử ngắn từ ứng dụng Java**. Đây là nền tảng để các bước thiết kế chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi trong module vận hành đúng dữ liệu và đúng môi trường.
-
+**Expected outcome:** When given a NoSQL connection configuration file, you should be able to identify **which cluster it targets**, **which namespace it reads/writes**, **which identity it uses**, **how transport security and permissions are enforced**, and **how to prove those assumptions with a short verification from the Java application**. This is the foundation so that indexing, consistency, transactions, scaling, and error-handling steps in the module operate against the right data in the right environment.

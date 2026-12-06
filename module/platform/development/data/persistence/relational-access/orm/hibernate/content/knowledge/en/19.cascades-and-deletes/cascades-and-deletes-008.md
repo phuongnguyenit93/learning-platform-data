@@ -1,19 +1,19 @@
-# Thứ tự xóa, khóa ngoại và dữ liệu cần giữ lịch sử trong Hibernate ORM
+# Deletion Order, Foreign Keys, and Data Requiring History Preservation in Hibernate ORM
 
-## 1. Xóa một entity không chỉ là gọi remove()
+## 1. Deleting an Entity Is More Than Calling remove()
 
-Trong một ứng dụng bán hàng, một đơn hàng có nhiều dòng hàng, mỗi dòng tham chiếu một sản phẩm. Đơn hàng còn có thể có thanh toán, vận đơn, hóa đơn và bản ghi kiểm toán. Khi người dùng yêu cầu xóa đơn, câu hỏi không chỉ là Hibernate có thể phát sinh câu DELETE hay không. Ta phải xác định:
+In an e-commerce application, an order has many order items, each referencing a product. The order can also have payments, shipments, invoices, and audit records. When a user requests deleting an order, the question is not merely whether Hibernate can emit a DELETE statement. We must determine:
 
-- Hàng nào cần xóa trước để không vi phạm khóa ngoại?
-- Những entity nào thật sự thuộc vòng đời của đơn hàng?
-- Sản phẩm, khách hàng và giao dịch thanh toán có được phép xóa cùng đơn không?
-- Nếu đơn đã hoàn tất, dữ liệu nào cần giữ để tra cứu, đối soát, hoàn tiền hoặc đáp ứng nghĩa vụ lưu trữ?
-- Hibernate cascade, orphan removal và ON DELETE CASCADE của database khác nhau thế nào?
-- Điều gì xảy ra nếu dùng bulk JPQL DELETE thay vì xóa entity managed?
+- Which rows must be deleted first so foreign keys are not violated?
+- Which entities genuinely belong to the order's lifecycle?
+- Are products, customers, and payment transactions allowed to be deleted along with the order?
+- If the order is already completed, which data must be kept for lookup, reconciliation, refunds, or retention obligations?
+- How do Hibernate cascade, orphan removal, and database `ON DELETE CASCADE` differ?
+- What happens if bulk JPQL DELETE is used instead of removing managed entities?
 
-Đây là chủ đề **Cascade và xóa**. Hibernate ORM quản lý entity graph và đồng bộ SQL; database bảo vệ tính toàn vẹn tham chiếu bằng foreign key. Quy tắc lưu lịch sử thuộc thiết kế nghiệp vụ và chính sách dữ liệu của ứng dụng.
+This is the topic of **Cascades and Deletes**. Hibernate ORM manages the entity graph and synchronizes SQL; the database protects referential integrity with foreign keys. History retention rules belong to the application's business design and data policies.
 
-Ví dụ xuyên suốt bài học:
+Running example throughout the lesson:
 
 ~~~mermaid
 erDiagram
@@ -60,23 +60,23 @@ erDiagram
     }
 ~~~
 
-Trong sơ đồ, OrderItem thường là dữ liệu con thuộc riêng một đơn; Product là dữ liệu danh mục được nhiều đơn tham chiếu; Payment, Shipment và AuditEvent có thể cần được lưu lại như bằng chứng lịch sử. Vì vậy **xóa một đơn nháp** và **xóa một đơn đã thanh toán/giao hàng** không nhất thiết có cùng quy tắc.
+In this diagram, `OrderItem` is typically child data belonging exclusively to an order; `Product` is catalog data referenced by many orders; `Payment`, `Shipment`, and `AuditEvent` may need to be retained as historical evidence. Therefore, **deleting a draft order** and **deleting a paid/shipped order** do not necessarily share the same rules.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của foreign key và các hành động ON DELETE.
-2. Phân biệt CascadeType.REMOVE, CascadeType.ALL, orphanRemoval và cascade ở database.
-3. Xác định thứ tự xóa con-cha và hiểu vì sao SQL thực tế không nhất thiết theo thứ tự gọi method Java.
-4. Thiết kế entity mapping, helper method và transaction để xóa aggregate an toàn.
-5. Hiểu giới hạn của bulk JPQL/native DELETE và ảnh hưởng đến lifecycle, persistence context.
-6. Chọn physical delete, soft delete, archive, anonymization hoặc giữ snapshot tùy dữ liệu cần bảo tồn.
-7. Thiết kế kiểm thử FK, cascade, lịch sử và concurrency trên database thật.
+1. Explain the role of foreign keys and `ON DELETE` actions.
+2. Distinguish `CascadeType.REMOVE`, `CascadeType.ALL`, `orphanRemoval`, and database-level cascade.
+3. Determine child-before-parent deletion order and understand why real SQL does not necessarily match Java method call order.
+4. Design entity mappings, helper methods, and transactions to delete aggregates safely.
+5. Understand the limitations of bulk JPQL/native DELETE and their impact on lifecycles and the persistence context.
+6. Choose physical delete, soft delete, archiving, anonymization, or retaining snapshots depending on which data must be preserved.
+7. Design tests for FKs, cascades, history, and concurrency on a real database.
 
-Ví dụ dùng Java 17+, Jakarta Persistence (jakarta.persistence.*), Hibernate ORM 6.x, Spring Boot 3.x và PostgreSQL. Các annotation Hibernate riêng, DDL và hành vi SQL cụ thể phụ thuộc version/dialect; những đoạn SQL trong bài là mô hình để giải thích và cần đối chiếu schema migration của dự án.
+Examples use Java 17+, Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM 6.x, Spring Boot 3.x, and PostgreSQL. Hibernate-specific annotations, DDL, and exact SQL behavior depend on version/dialect; SQL snippets in this lesson are illustrative models and must be checked against your project's schema migrations.
 
-## 2. Foreign key quyết định những hàng nào được phép xóa
+## 2. Foreign Keys Determine Which Rows Are Allowed to Be Deleted
 
-Giả sử một dòng hàng tham chiếu đơn hàng:
+Suppose an order item references an order:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -94,7 +94,7 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Mỗi hàng OrderItem có giá trị order_id trỏ đến một hàng PurchaseOrder. Nếu cố xóa parent khi child vẫn còn, database cần biết cách xử lý tham chiếu ấy.
+Each `OrderItem` row has an `order_id` value pointing to a `PurchaseOrder` row. If an attempt is made to delete the parent while children remain, the database must know how to handle that reference.
 
 ### 2.1. ON DELETE RESTRICT / NO ACTION
 
@@ -104,9 +104,9 @@ REFERENCES purchase_orders(id)
 ON DELETE RESTRICT
 ~~~
 
-Đây là lựa chọn phù hợp khi parent không được xóa nếu còn dữ liệu con cần giữ. Ví dụ Payment hoặc Shipment đã phát sinh là một phần lịch sử; database từ chối xóa PurchaseOrder nếu các hàng này còn tham chiếu.
+This is the right choice when the parent must not be deleted if child data to preserve remains. For example, once `Payment` or `Shipment` exists, it is part of history; the database rejects deleting `PurchaseOrder` while those rows still reference it.
 
-Trong PostgreSQL, NO ACTION là mặc định nếu không chỉ định hành động. RESTRICT từ chối xóa ngay khi kiểm tra ràng buộc; NO ACTION kiểm tra ràng buộc theo thời điểm kiểm tra constraint, có thể khác khi constraint được khai báo DEFERRABLE. Trong phần lớn FK không trì hoãn, hai lựa chọn thường cho kết quả quan sát tương tự.
+In PostgreSQL, `NO ACTION` is the default if no action is specified. `RESTRICT` rejects deletion immediately when the constraint is checked; `NO ACTION` checks the constraint at constraint-check timing, which can differ when the constraint is declared `DEFERRABLE`. For most non-deferred FKs, both options produce similar observable results.
 
 ### 2.2. ON DELETE CASCADE
 
@@ -116,9 +116,9 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ~~~
 
-Khi parent bị xóa, database tự xóa những hàng con tham chiếu đến parent đó. Cơ chế này hữu ích khi child hoàn toàn phụ thuộc và không có ý nghĩa tồn tại độc lập, ví dụ bảng lưu các thành phần tạm của một bản nháp có thể xóa toàn bộ.
+When the parent is deleted, the database automatically deletes child rows referencing that parent. This mechanism is useful when children are completely dependent and have no meaning existing independently, such as a table storing temporary parts of a deletable draft.
 
-**Cảnh báo:** ON DELETE CASCADE có thể xóa rất nhiều hàng theo chuỗi FK. Một câu DELETE parent tưởng đơn giản có thể xóa cả OrderItem, bảng phụ và các quan hệ khác. Trước khi dùng, phải kiểm tra toàn bộ đường tham chiếu và số lượng dữ liệu bị ảnh hưởng.
+**Warning:** `ON DELETE CASCADE` can delete a large number of rows along FK chains. A seemingly simple parent DELETE can delete `OrderItem`, secondary tables, and other relationships. Before using it, inspect all reference paths and affected data volumes.
 
 ### 2.3. ON DELETE SET NULL
 
@@ -128,25 +128,25 @@ REFERENCES employees(id)
 ON DELETE SET NULL
 ~~~
 
-Khi nhân viên quản lý bị xóa, các bản ghi nhân viên khác có thể được giữ lại nhưng manager_id thành NULL. Cột FK phải cho phép NULL và nghiệp vụ phải chấp nhận quan hệ không còn người quản lý.
+When a manager employee is deleted, other employee records can be preserved with `manager_id` set to `NULL`. The FK column must permit `NULL` and business rules must accept an unmanaged relationship.
 
-Không dùng SET NULL cho OrderItem.order_id nếu một dòng hàng không thể tồn tại ngoài đơn. Cũng không dùng cho Payment.order_id nếu nghiệp vụ cần truy ngược giao dịch về đơn gốc.
+Do not use `SET NULL` for `OrderItem.order_id` if an order line cannot exist outside an order. Nor should you use it for `Payment.order_id` if business rules require tracing transactions back to the original order.
 
-### 2.4. Bảng so sánh hành động FK
+### 2.4. Comparison table of FK actions
 
-| Hành động | Kết quả khi xóa parent | Phù hợp với |
+| Action | Result when deleting parent | Suitable for |
 |---|---|---|
-| RESTRICT | Từ chối xóa nếu còn child tham chiếu | Dữ liệu lịch sử hoặc child phải được xử lý tường minh |
-| NO ACTION | Kiểm tra FK; mặc định phổ biến, có thể trì hoãn nếu constraint DEFERRABLE | Quy tắc tham chiếu tiêu chuẩn |
-| CASCADE | Database xóa child tham chiếu | Child thuần phụ thuộc, không cần lưu riêng |
-| SET NULL | Giữ child, bỏ liên kết bằng cách đặt FK NULL | Quan hệ tùy chọn, child độc lập |
-| SET DEFAULT | Đặt FK về default; giá trị default vẫn phải thỏa FK nếu có | Ít phổ biến, cần domain có đối tượng mặc định hợp lệ |
+| RESTRICT | Rejects delete if referencing children remain | Historical data or children that must be handled explicitly |
+| NO ACTION | Checks FK; common default, can be deferred if constraint is DEFERRABLE | Standard referential rules |
+| CASCADE | Database deletes referencing children | Purely dependent children needing no separate retention |
+| SET NULL | Keeps children, unlinks by setting FK NULL | Optional relationships, independent children |
+| SET DEFAULT | Sets FK to default; default value must still satisfy FK if present | Rare; requires a domain with a valid default object |
 
-**Foreign key là lớp bảo vệ cuối tại database.** Java validation và Hibernate cascade không thay thế ràng buộc này, vì dữ liệu cũng có thể bị ghi bởi SQL thủ công, batch job hoặc một service khác.
+**Foreign keys are the final line of defense in the database.** Java validation and Hibernate cascade do not replace this constraint, because data can also be written by manual SQL, batch jobs, or another service.
 
-## 3. Thứ tự xóa: con trước, cha sau khi FK đang RESTRICT
+## 3. Deletion Order: Children First, Parent After When FK Is RESTRICT
 
-Với FK thông thường, trình tự an toàn là:
+With normal FKs, the safe sequence is:
 
 ~~~sql
 BEGIN;
@@ -160,17 +160,17 @@ WHERE id = 9001;
 COMMIT;
 ~~~
 
-Database cho phép xóa các hàng con trước vì sau câu DELETE đầu tiên không còn OrderItem tham chiếu đến order 9001. Sau đó mới xóa parent.
+The database allows deleting child rows first because after the first DELETE no `OrderItem` references order 9001. Only then is the parent deleted.
 
-Nếu làm ngược:
+If done in reverse:
 
 ~~~sql
 DELETE FROM purchase_orders WHERE id = 9001;
 ~~~
 
-trong khi OrderItem vẫn tồn tại và FK không có ON DELETE CASCADE, database sẽ từ chối với lỗi foreign key violation. Với PostgreSQL, SQLSTATE thường là **23503**.
+while `OrderItem` still exists and the FK has no `ON DELETE CASCADE`, the database will reject it with a foreign key violation error. In PostgreSQL, the SQLSTATE is typically **23503**.
 
-### 3.1. Cây phụ thuộc FK
+### 3.1. FK dependency tree
 
 ~~~mermaid
 flowchart BT
@@ -182,30 +182,30 @@ flowchart BT
     O --> C[Customer]
 ~~~
 
-Mũi tên ở sơ đồ biểu thị **hàng con giữ FK tham chiếu parent**. Nếu xóa một PurchaseOrder theo FK RESTRICT, các bảng con cần được giữ hoặc xử lý trước. Product và Customer còn được những entity khác sử dụng nên không phải là “con để xóa theo đơn”.
+Arrows in the diagram indicate **child rows holding an FK referencing a parent**. If deleting a `PurchaseOrder` under `RESTRICT` FKs, child tables must be preserved or handled first. `Product` and `Customer` are still used by other entities, so they are not "children to delete with the order."
 
-### 3.2. Thứ tự xóa không phải thứ tự method Java
+### 3.2. Deletion order is not Java method call order
 
-Trong Java, code có thể gọi:
+In Java, code may call:
 
 ~~~java
 entityManager.remove(order);
 ~~~
 
-Hibernate duyệt cascade graph, đánh dấu entity cần xóa và lên lịch action. SQL thường được phát khi flush/commit. **Thứ tự gọi method Java không phải hợp đồng về thứ tự câu SQL**. Hibernate dùng action queue và dependency của mapping để điều phối các thao tác; chi tiết thứ tự phụ thuộc loại action, association và version.
+Hibernate traverses the cascade graph, marks entities for deletion, and schedules actions. SQL is typically emitted on flush/commit. **Java method call order is not a contract for SQL statement order.** Hibernate uses its action queue and mapping dependencies to coordinate operations; exact ordering depends on action type, associations, and versions.
 
-Với mapping parent-child phù hợp, Hibernate thường xóa các entity con được cascade trước parent để thỏa FK. Tuy nhiên không nên dựa vào một chuỗi SQL giả định cho mọi mapping. Hãy bật SQL log và kiểm tra FK thực tế. Nếu dùng bulk DML, chính ứng dụng phải chủ động sắp xếp DELETE theo dependency.
+With appropriate parent-child mappings, Hibernate usually deletes cascaded child entities before the parent to satisfy FKs. However, do not rely on an assumed SQL sequence for every mapping. Enable SQL logging and inspect actual FKs. If using bulk DML, the application itself must proactively order DELETEs by dependency.
 
-### 3.3. Vòng phụ thuộc và constraint trì hoãn
+### 3.3. Dependency cycles and deferred constraints
 
-Một schema có FK vòng, ví dụ A bắt buộc tham chiếu B và B cũng bắt buộc tham chiếu A, có thể khiến việc insert/delete theo thứ tự đơn giản trở nên khó khăn. Cách xử lý thường là:
+A schema with circular FKs—for example, A must reference B and B must also reference A—can make simple ordered inserts/deletes difficult. Common solutions include:
 
-- Thiết kế lại một phía thành FK nullable hoặc tách bước liên kết.
-- Xóa một liên kết trước khi xóa hai entity, nếu domain cho phép.
-- Với PostgreSQL, cân nhắc FK **DEFERRABLE** để trì hoãn kiểm tra tới cuối transaction trong trường hợp phù hợp.
-- Không dùng constraint trì hoãn để che giấu mô hình vòng đời không rõ ràng.
+- Redesigning one side as a nullable FK or separating the linking step.
+- Removing one link before deleting both entities, if domain rules permit.
+- In PostgreSQL, considering **DEFERRABLE** FKs to defer checking until the end of the transaction where appropriate.
+- Avoiding deferred constraints to hide an unclear lifecycle model.
 
-Ví dụ:
+Example:
 
 ~~~sql
 ALTER TABLE order_items
@@ -215,58 +215,58 @@ REFERENCES purchase_orders(id)
 DEFERRABLE INITIALLY DEFERRED;
 ~~~
 
-Constraint này chỉ trì hoãn kiểm tra FK tới thời điểm thích hợp trong transaction; nó **không tự xóa child** và không biến một tham chiếu sai thành hợp lệ sau COMMIT.
+This constraint only defers FK checking until the appropriate point in the transaction; it **does not automatically delete children** and does not turn an invalid reference into a valid one after COMMIT.
 
-## 4. Cascade của Hibernate là lan truyền thao tác qua object graph
+## 4. Hibernate Cascade Propagates Operations Across the Object Graph
 
-Jakarta Persistence định nghĩa các loại cascade:
+Jakarta Persistence defines the cascade types:
 
-| Cascade type | Thao tác được lan truyền |
+| Cascade type | Propagated operation |
 |---|---|
-| PERSIST | persist entity liên quan |
-| MERGE | merge entity liên quan |
-| REMOVE | remove entity liên quan |
-| REFRESH | refresh entity liên quan |
-| DETACH | detach entity liên quan |
-| ALL | Tất cả các thao tác trên |
+| PERSIST | persist related entities |
+| MERGE | merge related entities |
+| REMOVE | remove related entities |
+| REFRESH | refresh related entities |
+| DETACH | detach related entities |
+| ALL | All of the above operations |
 
-Ví dụ:
+Example:
 
 ~~~java
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Khi gọi **entityManager.remove(order)**, REMOVE được cascade tới các OrderItem trong quan hệ. **CascadeType.ALL** cũng bao gồm REMOVE, nên không được chọn ALL theo thói quen nếu không muốn mọi thao tác vòng đời lan truyền.
+When calling **entityManager.remove(order)**, REMOVE cascades to the `OrderItem`s in the relationship. **CascadeType.ALL** also includes REMOVE, so do not choose ALL out of habit if you do not want every lifecycle operation to propagate.
 
-### 4.1. Cascade REMOVE không phải ON DELETE CASCADE
+### 4.1. Cascade REMOVE is not ON DELETE CASCADE
 
-| Tiêu chí | CascadeType.REMOVE | FK ON DELETE CASCADE |
+| Criterion | CascadeType.REMOVE | FK ON DELETE CASCADE |
 |---|---|---|
-| Nơi thực thi | Hibernate/JPA qua entity lifecycle | Database khi xóa parent row |
-| Kích hoạt bởi | EntityManager.remove(parent) và cascade tương ứng | Bất kỳ SQL DELETE parent hợp lệ nào |
-| Cần load/manage graph? | Cascade entity lifecycle có thể cần truy cập quan hệ/đối tượng | Database xử lý dựa trên FK, không cần ứng dụng load child |
-| Entity callback/listener | Hibernate có thể gọi lifecycle callback trên entity được remove qua ORM | DB xóa child không tự gọi JPA callback của từng child |
-| Bulk SQL delete parent | Bulk DML bỏ qua cascade entity lifecycle | FK cascade vẫn được database áp dụng |
-| Persistence context/cache | Hibernate biết các entity được xử lý theo ORM lifecycle | Nếu DB tự xóa hàng, context/cache có thể giữ state cũ nếu không được đồng bộ |
+| Execution layer | Hibernate/JPA via entity lifecycle | Database when parent row is deleted |
+| Triggered by | `EntityManager.remove(parent)` and corresponding cascade | Any valid parent SQL DELETE |
+| Requires loading/managing graph? | Entity lifecycle cascade may need to access relationships/objects | Database handles via FK without application loading children |
+| Entity callbacks/listeners | Hibernate can invoke lifecycle callbacks on entities removed via ORM | DB deleting children does not auto-invoke JPA callbacks per child |
+| Bulk SQL parent delete | Bulk DML bypasses entity lifecycle cascade | FK cascade is still applied by database |
+| Persistence context/cache | Hibernate knows entities processed via ORM lifecycle | If DB deletes rows directly, context/cache can hold stale state if unsynchronized |
 
-Hai cơ chế có thể được phối hợp trong một số thiết kế, nhưng **không đồng nghĩa và không tự thay thế nhau**. Nếu database tự xóa child, Hibernate không nhất thiết đã load và đánh dấu từng child thành removed. Điều đó quan trọng với audit callback, cache và những object đang được giữ trong Session.
+The two mechanisms can be combined in some designs, yet **they are not synonymous and do not automatically replace each other**. If the database deletes children automatically, Hibernate has not necessarily loaded and marked each child as removed. That matters for audit callbacks, caches, and objects currently held in the Session.
 
-### 4.2. Cascade không tự xác định thứ tự SQL cho mọi bảng
+### 4.2. Cascade does not automatically determine SQL order for all tables
 
-Cascade nói rằng thao tác remove được lan truyền tới entity liên quan. Database FK vẫn quyết định liệu các câu SQL có thể hoàn tất hay không. Nếu entity graph thiếu quan hệ cascade hoặc một child nằm trong bảng khác không được mapping, database có thể từ chối xóa parent.
+Cascade states that the remove operation propagates to related entities. Database FKs still dictate whether SQL statements can complete. If the entity graph lacks a cascade relationship or a child resides in another unmapped table, the database may reject deleting the parent.
 
-Vì thế hãy kiểm tra đồng thời:
+Therefore, inspect simultaneously:
 
-1. Quan hệ Java và cascade.
-2. Owning side và vị trí FK.
-3. Schema FK/ON DELETE action.
-4. Entity nào cần được giữ lại theo nghiệp vụ.
-5. SQL thực tế tại flush.
+1. Java relationships and cascades.
+2. Owning sides and FK locations.
+3. Schema FK/ON DELETE actions.
+4. Which entities must be kept per business rules.
+5. Actual SQL at flush.
 
-## 5. orphanRemoval: xóa child khi nó không còn thuộc owner
+## 5. orphanRemoval: Deleting a Child When It No Longer Belongs to the Owner
 
-**orphanRemoval = true** thường dùng cho entity con có vòng đời phụ thuộc vào một parent:
+**orphanRemoval = true** is commonly used for child entities whose lifecycle depends on a single parent:
 
 ~~~java
 @Entity
@@ -307,46 +307,46 @@ public class OrderItem {
 }
 ~~~
 
-Đoạn code minh họa **entity con riêng thuộc đơn**. Trong thực tế, helper method phải giữ hai phía object graph nhất quán. Khi bỏ item khỏi collection, Hibernate đánh dấu orphan để xóa ở flush. Dòng order_id trong database không được lưu thành NULL trong mô hình này; child được xóa vì nó không còn hợp lệ nếu đứng độc lập.
+This snippet illustrates a **private child entity belonging to an order**. In practice, helper methods must keep both sides of the object graph consistent. When removing an item from the collection, Hibernate marks the orphan for deletion at flush. The `order_id` column in the database is not persisted as NULL in this model; the child is deleted because it is invalid standing alone.
 
-### 5.1. Khác nhau giữa orphanRemoval và cascade REMOVE
+### 5.1. Differences between orphanRemoval and cascade REMOVE
 
-| Tình huống | cascade REMOVE | orphanRemoval |
+| Scenario | cascade REMOVE | orphanRemoval |
 |---|---|---|
-| Xóa parent | Lan truyền thao tác remove tới child | Child orphan cũng bị xóa theo vòng đời parent |
-| Bỏ child khỏi collection khi parent vẫn tồn tại | Không tự có nghĩa xóa child chỉ vì collection đổi | Đánh dấu child để xóa |
-| Dùng cho child có thể chuyển owner | Cần thiết kế riêng | Không phù hợp nếu child có thể được chuyển sang owner khác |
-| Ý nghĩa domain | Xóa parent thì remove child | Child không còn thuộc parent thì child không còn tồn tại |
+| Deleting parent | Propagates remove operation to children | Orphaned children are also deleted with parent lifecycle |
+| Removing child from collection while parent still exists | Does not automatically mean deleting child just because collection changed | Marks child for deletion |
+| Used for child that can change owners | Requires separate design | Inappropriate if child can move to another owner |
+| Domain meaning | Deleting parent removes children | Child no longer belonging to parent no longer exists |
 
-Với JPA, orphan removal dành cho quan hệ một-một hoặc một-nhiều và thể hiện private ownership. Không nên dùng nó cho entity chia sẻ, có vòng đời độc lập hoặc có thể được chuyển từ parent này sang parent khác.
+In JPA, orphan removal is intended for one-to-one or one-to-many relationships and expresses private ownership. Do not use it for shared entities, entities with independent lifecycles, or entities that can move from one parent to another.
 
-### 5.2. Tại sao helper method quan trọng?
+### 5.2. Why are helper methods important?
 
-Trong quan hệ hai chiều, phía **OrderItem.order** sở hữu FK; **PurchaseOrder.items** là phía mappedBy. Nếu chỉ gọi:
+In a bidirectional relationship, **`OrderItem.order`** owns the FK; **`PurchaseOrder.items`** is the `mappedBy` side. If you only call:
 
 ~~~java
 order.getItems().remove(item);
 ~~~
 
-thì object graph có thể còn item.order trỏ tới order cũ. Helper method cập nhật cả hai phía giúp graph trong memory nhất quán và cho Hibernate thấy đúng thay đổi. Không công khai mutable collection để controller tự ý sửa.
+the object graph can still have `item.order` pointing to the old order. Helper methods updating both sides keep the in-memory graph consistent and let Hibernate see the exact change. Do not expose mutable collections for controllers to edit directly.
 
-Khi orphanRemoval=true, việc set association thành null chỉ là trạng thái trong memory trước khi entity bị xóa; nó không có nghĩa ứng dụng muốn lưu child với FK NULL. Tuy nhiên, không nên remove rồi gắn lại cùng entity vào owner khác trong cùng unit of work khi orphan đã được lên lịch xóa. Nếu domain cần chuyển child, thiết kế mapping và thao tác riêng không có orphan semantics sẽ rõ ràng hơn.
+With `orphanRemoval=true`, setting the association to null is only an in-memory state before the entity is deleted; it does not mean the application wants to save the child with a NULL FK. However, do not remove and reattach the same entity to another owner in the same unit of work once an orphan is scheduled for deletion. If the domain needs to move children, a separate mapping and operation without orphan semantics will be clearer.
 
-### 5.3. Khi nào không dùng orphanRemoval?
+### 5.3. When not to use orphanRemoval?
 
-- Employee có thể chuyển từ Department A sang Department B.
-- Membership cần giữ lịch sử tham gia/rời team.
-- PaymentAttempt phải còn tồn tại dù order thay đổi trạng thái.
-- Product được nhiều đơn tham chiếu.
-- Attachment có thể được nhiều tài liệu sử dụng.
+- Employee can transfer from Department A to Department B.
+- Membership needs to retain join/leave team history.
+- PaymentAttempt must survive even if order status changes.
+- Product is referenced by many orders.
+- Attachment can be used by multiple documents.
 
-Trong các trường hợp này, bỏ liên kết có thể chỉ là **UPDATE FK**, đổi trạng thái, hoặc tạo lịch sử mới; không nên tự động DELETE entity.
+In these cases, removing a link may simply be an **FK UPDATE**, a status change, or creating new history; it should not automatically DELETE the entity.
 
-## 6. Mô hình mapping: entity con thuộc riêng parent và entity được chia sẻ
+## 6. Mapping Models: Private Child Entities vs. Shared Entities
 
-Xem hai loại quan hệ:
+Consider two types of relationships:
 
-### 6.1. OrderItem thuộc riêng PurchaseOrder
+### 6.1. OrderItem belongs exclusively to PurchaseOrder
 
 ~~~java
 @OneToMany(mappedBy = "order",
@@ -355,9 +355,9 @@ Xem hai loại quan hệ:
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-OrderItem là dữ liệu chi tiết của một đơn. Nếu đơn nháp bị xóa theo chính sách, dòng hàng có thể bị xóa cùng. Product được tham chiếu bởi OrderItem nhưng vẫn là entity độc lập.
+OrderItem is line-item detail of an order. If a draft order is deleted per policy, its items can be deleted with it. The Product referenced by OrderItem remains an independent entity.
 
-### 6.2. Product không thuộc riêng OrderItem
+### 6.2. Product does not belong exclusively to OrderItem
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -365,16 +365,16 @@ OrderItem là dữ liệu chi tiết của một đơn. Nếu đơn nháp bị x
 private Product product;
 ~~~
 
-Không đặt:
+Do not write:
 
 ~~~java
 @ManyToOne(cascade = CascadeType.ALL)
 private Product product;
 ~~~
 
-trong mô hình thông thường. Cascade ALL bao gồm REMOVE; xóa OrderItem có thể lan sang Product, trong khi Product còn được nhiều đơn khác sử dụng. Đó là lỗi vòng đời nghiêm trọng.
+in a standard model. Cascade ALL includes REMOVE; deleting an OrderItem could propagate to Product, even though Product is used by many other orders. That is a serious lifecycle bug.
 
-### 6.3. Customer cũng độc lập
+### 6.3. Customer is also independent
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -382,24 +382,24 @@ trong mô hình thông thường. Cascade ALL bao gồm REMOVE; xóa OrderItem c
 private Customer customer;
 ~~~
 
-Xóa một đơn không được xóa Customer. Một khách có thể có hàng trăm đơn, hồ sơ thanh toán hoặc dữ liệu liên quan khác. Nếu khách yêu cầu xóa tài khoản, đó là workflow riêng cần xem xét lịch sử đơn, ẩn danh hóa và chính sách lưu trữ.
+Deleting an order must not delete Customer. A customer may have hundreds of orders, payment records, or other related data. If a customer requests account deletion, that is a separate workflow requiring examination of order history, anonymization, and retention policies.
 
-### 6.4. Cascade trên ManyToMany rất dễ gây xóa nhầm
+### 6.4. Cascade on ManyToMany easily causes accidental deletions
 
 ~~~java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Product> products;
 ~~~
 
-Đây thường là mapping nguy hiểm: xóa một association owner có thể cascade remove sang các Product được chia sẻ. Với quan hệ nhiều-nhiều giữa hai entity độc lập, thường chỉ xóa **hàng nối**, không xóa entity bên kia.
+This is usually a dangerous mapping: deleting an association owner can remove-cascade to shared Products. For a many-to-many relationship between two independent entities, usually only delete the **join rows**, not the entity on the other side.
 
-Nếu bảng nối có thuộc tính như quantity, role, price hoặc joinedAt, hãy chuyển thành association entity để quản lý vòng đời và lịch sử rõ ràng.
+If the join table has attributes like quantity, role, price, or joinedAt, convert it into an association entity to manage lifecycles and history clearly.
 
-## 7. SQL khi xóa một aggregate bằng Hibernate
+## 7. SQL When Deleting an Aggregate with Hibernate
 
-Giả sử Order 9001 có hai OrderItem và FK order_items.order_id là RESTRICT (mặc định không cascade ở database). Mapping PurchaseOrder có cascade REMOVE/orphanRemoval tới OrderItem.
+Suppose Order 9001 has two OrderItems and the `order_items.order_id` FK is RESTRICT (defaulting to no cascade in the database). The `PurchaseOrder` mapping has REMOVE/orphanRemoval cascade to `OrderItem`.
 
-Ứng dụng:
+Application code:
 
 ~~~java
 @Transactional
@@ -410,13 +410,13 @@ public void deleteDraftOrder(Long orderId) {
         return;
     }
     if (order.getStatus() != OrderStatus.DRAFT) {
-        throw new IllegalStateException("Chỉ xóa đơn nháp");
+        throw new IllegalStateException("Only delete draft orders");
     }
     entityManager.remove(order);
 }
 ~~~
 
-Hibernate có thể phát SQL theo hình dạng:
+Hibernate may emit SQL shaped like:
 
 ~~~sql
 DELETE FROM order_items WHERE id = ?;
@@ -424,39 +424,39 @@ DELETE FROM order_items WHERE id = ?;
 DELETE FROM purchase_orders WHERE id = ?;
 ~~~
 
-Các câu DELETE con phải hoàn tất trước DELETE parent nếu FK không cascade và đang được kiểm tra tức thời. Số statement và việc batching phụ thuộc Hibernate, JDBC driver và cấu hình. Không lấy ví dụ trên làm cam kết chính xác về thứ tự mọi action queue.
+Child DELETEs must complete before the parent DELETE if the FK does not cascade and is checked immediately. Statement counts and batching depend on Hibernate, JDBC driver, and configuration. Do not take the example above as a fixed contract for every action queue order.
 
-### 7.1. Nếu còn Payment tham chiếu Order
+### 7.1. If Payment still references Order
 
-Nếu bảng payments có:
+If the `payments` table has:
 
 ~~~sql
 FOREIGN KEY (order_id) REFERENCES purchase_orders(id)
 ON DELETE RESTRICT
 ~~~
 
-thì Hibernate xóa OrderItem xong vẫn không xóa được PurchaseOrder khi Payment còn tồn tại. Database trả lỗi FK. Đây là **hàng rào bảo vệ lịch sử** có chủ đích: giao dịch thanh toán cần được giữ lại.
+then even after Hibernate deletes OrderItems, it still cannot delete PurchaseOrder while Payment remains. The database returns an FK error. This is an intentional **history protection guardrail**: payment transactions must be preserved.
 
-Ứng dụng cần quyết định:
+The application must decide:
 
-- Không cho xóa đơn đã có Payment.
-- Với đơn nháp chưa có Payment, cho phép physical delete.
-- Với đơn đã thanh toán, chuyển status hoặc tạo quy trình hoàn tiền/hủy thay vì xóa.
-- Nếu chính sách lưu trữ cho phép archive/anonymize, thực hiện theo workflow riêng.
+- Disallow deleting orders that already have Payments.
+- Allow physical delete for draft orders with no Payments.
+- For paid orders, transition status or run a refund/cancellation workflow instead of deleting.
+- If retention policies allow archiving/anonymizing, execute that in a separate workflow.
 
-### 7.2. Nếu FK OrderItem có ON DELETE CASCADE
+### 7.2. If OrderItem's FK has ON DELETE CASCADE
 
-Database có thể tự xóa OrderItem khi xóa PurchaseOrder. Khi đó một câu:
+The database can automatically delete OrderItems when PurchaseOrder is deleted. Then a statement like:
 
 ~~~sql
 DELETE FROM purchase_orders WHERE id = 9001;
 ~~~
 
-có thể xóa cả OrderItem. Nhưng Hibernate có thể không phát từng câu DELETE child nếu mapping được cấu hình để tận dụng database cascade. Điều đó ảnh hưởng lifecycle callback và persistence context. Không trộn cấu hình cascade ORM và DB một cách vô tình; hãy biết chính xác ai thực hiện thao tác.
+can delete OrderItems as well. However, Hibernate may skip emitting individual child DELETEs if the mapping is configured to leverage database cascade. That affects lifecycle callbacks and the persistence context. Do not mix ORM and DB cascade configurations inadvertently; know exactly who performs the operation.
 
-## 8. @OnDelete của Hibernate và cascade ở database
+## 8. Hibernate `@OnDelete` and Database-Level Cascade
 
-Hibernate có annotation riêng **org.hibernate.annotations.OnDelete** để khai báo hành động ON DELETE ở mức FK trong schema generation:
+Hibernate has its own annotation `org.hibernate.annotations.OnDelete` to declare an FK-level `ON DELETE` action in schema generation:
 
 ~~~java
 import org.hibernate.annotations.OnDelete;
@@ -468,21 +468,21 @@ import org.hibernate.annotations.OnDeleteAction;
 private PurchaseOrder order;
 ~~~
 
-Đây là tính năng **Hibernate-specific**, không phải annotation Jakarta Persistence portable. Cần xem tài liệu Hibernate đúng version và schema migration để xác nhận FK thật sự có ON DELETE CASCADE.
+This is a **Hibernate-specific** feature, not a portable Jakarta Persistence annotation. Check documentation for your exact Hibernate version and schema migrations to verify the FK truly has `ON DELETE CASCADE`.
 
-Một số điểm cần cân nhắc:
+Considerations:
 
-- Annotation không tự thay đổi constraint đã có nếu schema được quản lý bằng migration và không được cập nhật tương ứng.
-- DB cascade có thể xóa child mà không đi qua entity remove callback của Hibernate.
-- Entity/collection đang managed hoặc second-level cache có thể không phản ánh các hàng bị DB xóa tự động nếu context/cache không được đồng bộ phù hợp.
-- Không nên dựa vào callback của child để ghi audit khi database tự xóa child.
-- FK cascade có thể xóa một lượng lớn dữ liệu; phải ước lượng và kiểm thử.
+- The annotation does not automatically modify existing constraints if schemas are managed by migrations without updating those migrations.
+- DB cascade can delete children without passing through Hibernate's entity remove callbacks.
+- Managed entities/collections or second-level caches may not reflect DB-deleted rows unless context/cache synchronization is handled appropriately.
+- Do not rely on child callbacks to record audits when the database deletes children automatically.
+- FK cascade can delete massive amounts of data; estimate and test it.
 
-Nếu cần mỗi child có lifecycle event, audit callback hoặc business rule riêng, xóa entity qua Hibernate có thể phù hợp hơn. Nếu child thuần phụ thuộc, dữ liệu lớn và DB cascade được kiểm soát tốt, database cascade có thể giảm số round-trip. Đây là quyết định dựa trên yêu cầu, không có một lựa chọn đúng cho mọi bảng.
+If each child needs lifecycle events, audit callbacks, or individual business rules, deleting entities through Hibernate may fit better. If children are purely dependent, volumes are large, and DB cascade is well-controlled, database cascade can reduce round-trips. This is a requirements-based decision, with no single right choice for every table.
 
-## 9. Bulk DELETE: nhanh hơn nhưng bỏ qua entity lifecycle
+## 9. Bulk DELETE: Faster but Bypasses Entity Lifecycle
 
-JPA cho phép bulk JPQL:
+JPA supports bulk JPQL:
 
 ~~~java
 int deleted = entityManager.createQuery("""
@@ -493,22 +493,22 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Đây là lệnh DML trực tiếp trên database. Nó **không tương đương** với:
+This is a direct DML command on the database. It is **not equivalent** to:
 
 ~~~java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
 entityManager.remove(order);
 ~~~
 
-### 9.1. Bulk DML không cascade REMOVE theo entity graph
+### 9.1. Bulk DML does not cascade REMOVE along the entity graph
 
-Bulk JPQL DELETE không tải từng entity, không đi qua cascade REMOVE và không gọi callback @PreRemove cho từng entity bị xóa. Nó cũng không thực hiện orphanRemoval như khi collection managed bị thay đổi. Nếu cần xóa parent, child, join rows và các bảng lịch sử theo thứ tự, code bulk phải làm rõ tất cả bước hoặc dựa vào FK cascade ở database.
+Bulk JPQL DELETE does not load each entity, does not traverse REMOVE cascade, and does not invoke `@PreRemove` callbacks for each deleted entity. Nor does it perform `orphanRemoval` as when a managed collection is modified. If parent, children, join rows, and historical tables must be deleted in order, bulk code must make every step explicit or rely on database FK cascades.
 
-### 9.2. Persistence context có thể bị stale
+### 9.2. The persistence context can go stale
 
-Giả sử OrderItem #500 đã được load và managed. Bulk DELETE xóa hàng đó khỏi DB nhưng object Java vẫn nằm trong persistence context. Sau đó code đọc lại qua identity map có thể vẫn lấy instance cũ.
+Suppose `OrderItem #500` is loaded and managed. Bulk DELETE removes that row from the DB, yet the Java object stays in the persistence context. Subsequent reads via the identity map may still retrieve the stale instance.
 
-Một pattern thường dùng:
+A common pattern:
 
 ~~~java
 entityManager.flush();
@@ -521,9 +521,9 @@ int deleted = entityManager.createQuery("""
 entityManager.clear();
 ~~~
 
-Flush đồng bộ thay đổi pending trước bulk DML; clear detach tất cả entity managed sau bulk DML. Nhưng clear ảnh hưởng **toàn bộ** persistence context, không chỉ OrderItem. Không gọi nó tùy tiện nếu service còn cần tiếp tục sửa các entity khác.
+Flush synchronizes pending changes before bulk DML; clear detaches all managed entities after bulk DML. However, clear affects the **entire** persistence context, not just OrderItem. Do not call it carelessly if the service still needs to continue modifying other entities.
 
-### 9.3. Bulk delete parent và thứ tự
+### 9.3. Bulk deleting parent and ordering
 
 ~~~java
 @Transactional
@@ -550,29 +550,29 @@ public void purgeDraftOrder(Long orderId) {
 }
 ~~~
 
-Đây là ví dụ minh họa **xóa child trước parent** trong cùng transaction. Trong production, cần kiểm tra số hàng bị xóa ở cả hai statement, bảo vệ điều kiện quyền sở hữu/trạng thái, xử lý Payment/Shipment/AuditEvent và bảo đảm không có một entity managed khác bị clear làm mất thay đổi. Nếu có concurrent update, cần lock hoặc điều kiện version/trạng thái phù hợp.
+This example illustrates **deleting children before parent** in the same transaction. In production, verify deleted row counts on both statements, guard ownership/status conditions, handle Payment/Shipment/AuditEvent, and ensure no other managed entity loses changes from `clear()`. If concurrent updates occur, use appropriate locks or version/status predicates.
 
-### 9.4. Native SQL cũng bỏ qua Hibernate lifecycle
+### 9.4. Native SQL also bypasses Hibernate lifecycle
 
 ~~~sql
 DELETE FROM order_items WHERE order_id = :orderId;
 DELETE FROM purchase_orders WHERE id = :orderId;
 ~~~
 
-SQL native có thể cần thiết cho purge lớn hoặc CTE/partitioning, nhưng nó không tự gọi JPA cascade, callback hoặc đồng bộ first-level cache. Sau native DML, cần quản lý persistence context, second-level cache/query cache và transaction rõ ràng.
+Native SQL may be necessary for large purges or CTEs/partitioning, yet it does not automatically invoke JPA cascades, callbacks, or synchronize first-level caches. After native DML, explicitly manage the persistence context, second-level/query caches, and transactions.
 
-## 10. Thứ tự xóa khi có nhiều bảng liên quan
+## 10. Deletion Order Across Multiple Related Tables
 
-Giả sử một đơn có các bảng:
+Suppose an order has tables:
 
-- order_items tham chiếu purchase_orders.
-- payments tham chiếu purchase_orders.
-- shipments tham chiếu purchase_orders.
-- payment_events tham chiếu payments.
-- shipment_events tham chiếu shipments.
-- order_audit_events tham chiếu purchase_orders.
+- `order_items` references `purchase_orders`.
+- `payments` references `purchase_orders`.
+- `shipments` references `purchase_orders`.
+- `payment_events` references `payments`.
+- `shipment_events` references `shipments`.
+- `order_audit_events` references `purchase_orders`.
 
-Nếu chính sách cho phép physical delete tất cả dữ liệu này, thứ tự FK RESTRICT có thể là:
+If policy allows physically deleting all of this data, the RESTRICT FK order might be:
 
 ~~~text
 payment_events
@@ -589,7 +589,7 @@ order_audit_events
 purchase_orders
 ~~~
 
-Trong sơ đồ này, bảng ở trên phải được xử lý trước bảng mà nó tham chiếu. Một trình tự SQL minh họa:
+In this diagram, tables above must be processed before the tables they reference. An illustrative SQL sequence:
 
 ~~~sql
 BEGIN;
@@ -614,15 +614,15 @@ DELETE FROM purchase_orders WHERE id = :orderId;
 COMMIT;
 ~~~
 
-**Đây chỉ là trình tự cho tình huống giả định tất cả các bảng được phép xóa.** Với Payment và AuditEvent trong hệ thống thật, chính sách thường yêu cầu giữ lịch sử; khi đó không chạy các câu DELETE ấy. Thứ tự SQL phải được suy ra từ FK thực tế, không sao chép nguyên xi từ ví dụ.
+**This sequence is only for a hypothetical scenario where all tables are allowed to be deleted.** For Payment and AuditEvent in real systems, policies usually require retaining history; in that case, do not run those DELETE statements. SQL ordering must be derived from real FKs, not copied verbatim from an example.
 
-### 10.1. Nhiều cấp cascade
+### 10.1. Multi-level cascades
 
-Nếu payment_events có ON DELETE CASCADE tới payments và payments có ON DELETE CASCADE tới orders, DB có thể xóa toàn bộ nhánh chỉ bằng DELETE parent. Nhưng nếu một trong các bảng cần giữ lịch sử, chuỗi cascade không phù hợp.
+If `payment_events` has `ON DELETE CASCADE` to `payments` and `payments` has `ON DELETE CASCADE` to `orders`, the DB can delete the entire branch with just a parent DELETE. Yet if any of those tables must keep history, a cascade chain is inappropriate.
 
-### 10.2. Join table của ManyToMany
+### 10.2. ManyToMany join table
 
-Với Customer và Product qua customer_favorite_products:
+For Customer and Product via `customer_favorite_products`:
 
 ~~~sql
 CREATE TABLE customer_favorite_products (
@@ -632,20 +632,20 @@ CREATE TABLE customer_favorite_products (
 );
 ~~~
 
-Khi xóa Customer mà FK RESTRICT, phải xóa hàng nối trước:
+When deleting a Customer under RESTRICT FKs, delete link rows first:
 
 ~~~sql
 DELETE FROM customer_favorite_products WHERE customer_id = :customerId;
 DELETE FROM customers WHERE id = :customerId;
 ~~~
 
-Xóa association row **không xóa Product**. Nếu Product vẫn được những Customer khác yêu thích, nó tiếp tục tồn tại.
+Deleting association rows **does not delete Product**. If the Product is still favorited by other Customers, it continues to exist.
 
-### 10.3. Index trên cột FK giúp việc kiểm tra và xóa hiệu quả hơn
+### 10.3. Indexes on FK columns make checking and deletion more efficient
 
-PostgreSQL tạo index cho PRIMARY KEY/UNIQUE ở phía được tham chiếu, nhưng **không tự động tạo index cho mọi cột FK ở bảng tham chiếu**. Khi xóa parent, database cần tìm các child row có FK trỏ tới parent. Với bảng lớn, thiếu index ở cột FK có thể làm kiểm tra tham chiếu và thao tác cascade tốn kém.
+PostgreSQL creates indexes for PRIMARY KEY/UNIQUE constraints on the referenced side, yet **does not automatically create indexes for every FK column on referencing tables**. When deleting a parent, the database needs to find child rows whose FK points to the parent. On large tables, missing indexes on FK columns can make referential checks and cascades expensive.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE INDEX idx_order_items_order_id
@@ -656,50 +656,50 @@ CREATE INDEX idx_shipments_order_id
     ON shipments(order_id);
 ~~~
 
-Chọn index theo workload, số lượng hàng và truy vấn thực tế. Index làm tăng chi phí ghi, nên không tạo tràn lan trên mọi cột.
+Choose indexes according to workload, row counts, and real queries. Indexes add write overhead, so do not create them indiscriminately on every column.
 
-## 11. Dữ liệu nào phải giữ lịch sử?
+## 11. Which Data Must Preserve History?
 
-Không phải dữ liệu nào liên quan đến một entity cũng có cùng chính sách xóa. Với PurchaseOrder, có thể chia:
+Not all data associated with an entity shares the same deletion policy. For `PurchaseOrder`, we can categorize:
 
-| Dữ liệu | Ý nghĩa | Chính sách thường cân nhắc |
+| Data | Meaning | Policy commonly considered |
 |---|---|---|
-| OrderItem của đơn nháp chưa xác nhận | Thành phần tạm do khách đang chỉnh | Có thể xóa cùng đơn |
-| Product catalog | Thông tin danh mục được nhiều đơn tham chiếu | Không xóa khi có lịch sử; archive/disable |
-| Giá hiện tại của Product | Giá đang bán | Có thể thay đổi, không dùng thay giá lịch sử |
-| OrderItem.unitPrice | Giá chốt khi giao dịch | Giữ cùng lịch sử đơn |
-| Payment transaction/reference | Bằng chứng xử lý tiền | Giữ, ẩn danh hóa hoặc lưu theo policy |
-| Shipment/tracking | Bằng chứng vận chuyển | Giữ theo nhu cầu vận hành và retention |
-| Order audit event | Lịch sử trạng thái/actor | Thường append-only, bảo vệ khỏi xóa tùy tiện |
-| Customer profile | Dữ liệu cá nhân | Có thể cần xóa/anonymize theo policy và nghĩa vụ pháp lý |
-| Log kỹ thuật | Phục vụ điều tra lỗi | Retention riêng, masking dữ liệu nhạy cảm |
+| `OrderItem` of unconfirmed draft order | Temporary components edited by customer | Can delete with order |
+| Product catalog | Catalog details referenced by many orders | Do not delete when history exists; archive/disable |
+| Current Product price | Current selling price | Can change; do not use in place of historical price |
+| `OrderItem.unitPrice` | Price locked at transaction time | Keep with order history |
+| Payment transaction/reference | Proof of money movement | Retain, anonymize, or store per policy |
+| Shipment/tracking | Proof of fulfillment | Retain per operational and retention needs |
+| Order audit event | History of statuses/actors | Usually append-only, protected from arbitrary deletion |
+| Customer profile | Personal data | May need deletion/anonymization per policy and legal obligations |
+| Technical logs | For troubleshooting | Separate retention, masking sensitive data |
 
-Một lệnh xóa PurchaseOrder không nên tự quyết định xóa tất cả những dữ liệu này. Hãy xác định **source of truth**, yêu cầu đối soát và thời hạn lưu trữ trước khi chọn cascade.
+A single `PurchaseOrder` deletion command should not decide to delete all of this data. Determine the **source of truth**, reconciliation requirements, and retention periods before choosing cascade.
 
-## 12. Physical delete, soft delete, archive và anonymization
+## 12. Physical Delete, Soft Delete, Archiving, and Anonymization
 
 ### 12.1. Physical delete
 
-Physical delete loại bỏ hàng khỏi bảng:
+Physical delete removes rows from the table:
 
 ~~~sql
 DELETE FROM purchase_orders WHERE id = :id;
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Hàng không còn trong bảng và query thông thường.
-- Giải phóng dữ liệu theo cơ chế database.
-- Phù hợp với dữ liệu tạm hoặc bản ghi được phép xóa hoàn toàn.
+- Rows no longer appear in tables and ordinary queries.
+- Frees data per database mechanisms.
+- Fits temporary data or records allowed to be completely removed.
 
-Hạn chế:
+Cons:
 
-- Mất thông tin lịch sử nếu không có bản sao/audit phù hợp.
-- FK có thể chặn xóa.
-- Cascade có thể xóa nhiều dữ liệu ngoài dự kiến.
-- Khó đối soát giao dịch, hỗ trợ khách hàng hoặc phục hồi.
+- Loses historical information without appropriate copies/audits.
+- FKs may block deletion.
+- Cascades may delete more data than anticipated.
+- Harder to reconcile transactions, support customers, or recover.
 
-### 12.2. Soft delete bằng cột trạng thái/thời điểm
+### 12.2. Soft delete with a status/timestamp column
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -710,7 +710,7 @@ SET deleted_at = now()
 WHERE id = :id;
 ~~~
 
-Trong JPA, có thể ánh xạ:
+In JPA, this can be mapped as:
 
 ~~~java
 @Entity
@@ -734,7 +734,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Query nghiệp vụ phải lọc dữ liệu đã xóa:
+Business queries must filter deleted records:
 
 ~~~java
 @Query("""
@@ -745,37 +745,37 @@ Query nghiệp vụ phải lọc dữ liệu đã xóa:
 Optional<PurchaseOrder> findActiveById(@Param("id") Long id);
 ~~~
 
-Soft delete **không phải xóa vật lý** và không tự giải phóng FK. Hàng vẫn tồn tại, unique constraint vẫn áp dụng theo schema hiện tại, index và dung lượng vẫn được sử dụng. Mọi query, report, batch và API cần có quy tắc rõ ràng về việc có bao gồm deleted row hay không.
+Soft delete **is not physical deletion** and does not automatically release FKs. Rows still exist, unique constraints still apply under the current schema, and indexes and storage remain consumed. Every query, report, batch job, and API needs clear rules on whether deleted rows are included.
 
-### 12.3. Soft delete không được xem là kiểm soát quyền truy cập
+### 12.3. Soft delete must not be treated as access control
 
-Ẩn một hàng khỏi query mặc định không đồng nghĩa người dùng không thể truy cập nó qua endpoint khác, native SQL hoặc query thiếu điều kiện. Authorization vẫn phải được kiểm tra độc lập. Hibernate filter hoặc restriction có thể hỗ trợ truy vấn, nhưng không thay thế kiểm soát quyền ở service và database.
+Hiding a row from default queries does not mean users cannot access it via another endpoint, native SQL, or a query missing the condition. Authorization must still be checked independently. Hibernate filters or restrictions can assist querying, yet do not replace permission controls in services and the database.
 
-### 12.4. Archive
+### 12.4. Archiving
 
-Archive chuyển dữ liệu cũ sang vùng lưu trữ hoặc bảng archive:
+Archiving moves old data to another storage area or archive table:
 
-- Giảm khối lượng bảng nóng.
-- Có thể giữ dữ liệu lâu hơn với quyền truy cập hạn chế.
-- Có thể áp dụng partitioning/retention riêng.
+- Shrinks hot table sizes.
+- Can retain data longer with restricted access.
+- Can apply separate partitioning/retention.
 
-Nhưng archive cần bảo toàn quan hệ và khả năng truy vấn. Nếu chuyển Order sang archive mà Payment vẫn tham chiếu ID ở bảng chính, phải thiết kế cách tham chiếu/historical lookup rõ ràng; không chỉ INSERT sang bảng khác rồi DELETE parent.
+However, archiving must preserve relationships and queryability. If moving Order to an archive while Payment still references its ID in the main table, design clear cross-reference/historical lookup strategies; do not simply INSERT into another table and DELETE the parent.
 
 ### 12.5. Anonymization/pseudonymization
 
-Khi cần giảm dữ liệu cá nhân nhưng vẫn giữ giao dịch, có thể thay thông tin định danh bằng giá trị ẩn danh hoặc tách dữ liệu cá nhân sang bảng riêng có thể xóa theo policy. Ví dụ:
+When personal data must be reduced while keeping transactions, identifying information can be replaced with anonymized values or separated into another table deletable by policy. For example:
 
-- Giữ orderId, amount, currency, thời điểm và trạng thái phục vụ đối soát.
-- Xóa hoặc thay email/tên/địa chỉ khi được phép.
-- Lưu dữ liệu mapping định danh ở một vùng được kiểm soát riêng nếu policy cho phép.
+- Keep orderId, amount, currency, timestamp, and status for reconciliation.
+- Delete or replace email/name/address when permitted.
+- Store identity-mapping data in a separately controlled zone if policy permits.
 
-Không tự suy diễn rằng mọi dữ liệu phải giữ vĩnh viễn hoặc mọi dữ liệu phải xóa ngay. Thời hạn, căn cứ pháp lý, quyền của chủ thể dữ liệu và nghĩa vụ kế toán phụ thuộc khu vực hoạt động và loại dữ liệu. Thiết kế kỹ thuật cần cho phép policy được thực thi, nhưng quyết định retention thuộc chủ sở hữu nghiệp vụ/pháp lý.
+Do not assume everything must be kept forever or everything must be deleted immediately. Retention periods, legal bases, data subject rights, and accounting obligations depend on jurisdiction and data type. Technical design must enable policy enforcement, while retention decisions belong to business/legal owners.
 
-## 13. Lưu snapshot để giữ lịch sử độc lập với dữ liệu hiện tại
+## 13. Saving Snapshots to Keep History Independent from Current Data
 
-Một đơn hàng lịch sử không nên phụ thuộc hoàn toàn vào Product catalog hiện tại. Product có thể đổi tên, giá, SKU, mô tả hoặc bị archive.
+A historical order should not depend entirely on the current Product catalog. A Product may change name, price, SKU, description, or be archived.
 
-OrderItem nên lưu snapshot cần thiết:
+`OrderItem` should store necessary snapshots:
 
 ~~~java
 @Entity
@@ -807,15 +807,15 @@ public class OrderItem {
 }
 ~~~
 
-Khi tạo OrderItem, ứng dụng chép SKU, tên và giá tại thời điểm chốt. Nếu Product sau đó đổi tên hoặc giá, hóa đơn lịch sử vẫn hiển thị đúng thông tin đã bán. FK product_id có thể được giữ để truy nguyên catalog, nhưng snapshot đảm bảo bản ghi giao dịch vẫn có ý nghĩa nếu Product bị archive hoặc thông tin hiện tại thay đổi.
+When creating an `OrderItem`, the application copies the SKU, name, and price at checkout time. If the Product later changes name or price, historical invoices still show the exact sold details. The `product_id` FK can be kept for catalog traceability, while snapshots ensure transaction records remain meaningful even if the Product is archived or current attributes change.
 
-Địa chỉ giao hàng cũng thường cần snapshot theo đơn; không chỉ join Customer.address hiện tại. Tương tự, thuế suất, currency, mô tả khuyến mại hoặc thông tin người nhận có thể cần snapshot theo yêu cầu nghiệp vụ.
+Shipping addresses also commonly need order-level snapshots rather than joining `Customer.address`. Similarly, tax rates, currencies, promotion descriptions, or recipient details may require snapshots per business requirements.
 
-**Snapshot không phải bản sao mọi cột.** Chỉ lưu những thuộc tính cần thiết để tái hiện giao dịch, đáp ứng đối soát và nghĩa vụ lưu trữ; tránh nhân bản dữ liệu cá nhân không cần thiết.
+**A snapshot is not a copy of every column.** Only store the attributes needed to reconstruct the transaction, satisfy reconciliation, and fulfill retention duties; avoid unnecessarily duplicating personal data.
 
-## 14. Audit trail: giữ lại ai đã làm gì và khi nào
+## 14. Audit Trail: Keeping Who Did What and When
 
-Nếu physical delete xóa luôn bản ghi chính, một audit event độc lập có thể giữ lại dấu vết thao tác:
+If physical delete removes the main record, an independent audit event can preserve a trace of the operation:
 
 ~~~sql
 CREATE TABLE order_audit_events (
@@ -828,13 +828,13 @@ CREATE TABLE order_audit_events (
 );
 ~~~
 
-Ví dụ bảng trên cố ý **không khai báo FK bắt buộc tới purchase_orders**, vì audit cần có thể tồn tại khi order được archive hoặc xóa vật lý theo policy. Đổi lại, order_id chỉ là reference logic; hệ thống phải có cách truy nguyên và đảm bảo không ghi nhầm ID.
+This example table deliberately **omits a mandatory FK to `purchase_orders`**, because audit records may need to survive when an order is archived or physically deleted per policy. In exchange, `order_id` is only a logical reference; the system must have a way to trace it and ensure erroneous IDs are not written.
 
-Nếu cần FK để bảo đảm tham chiếu, có thể dùng FK RESTRICT để ngăn xóa parent khi audit còn tồn tại, hoặc chuyển parent sang trạng thái archived thay vì xóa. Không có một schema đúng cho mọi audit requirement.
+If an FK is needed to enforce references, use `ON DELETE RESTRICT` to prevent deleting the parent while audit records exist, or transition the parent to an archived status instead of deleting. No single schema fits every audit requirement.
 
-### 14.1. Ghi audit trong cùng transaction
+### 14.1. Writing audits in the same transaction
 
-Khi trạng thái đơn thay đổi:
+When an order's status changes:
 
 ~~~java
 @Transactional
@@ -848,81 +848,81 @@ public void cancelOrder(Long orderId, Long actorId) {
 }
 ~~~
 
-Nếu audit event bắt buộc phải phản ánh đúng trạng thái đã commit, ghi audit row trong **cùng DB transaction** giúp cả thay đổi order và audit cùng commit/rollback. Nếu audit được gửi tới một broker hoặc hệ thống ngoài, dùng outbox để không gặp tình huống một bên thành công, bên kia thất bại.
+If audit events must reflect exact committed state, writing audit rows in the **same DB transaction** ensures both the order change and audit commit/roll back together. If audits are sent to a broker or external system, use an outbox so one side does not succeed while the other fails.
 
-### 14.2. Callback @PreRemove không phải kho audit bền vững tự động
+### 14.2. `@PreRemove` callback is not an automatic durable audit store
 
-JPA có callback:
+JPA provides callbacks:
 
 ~~~java
 @PreRemove
 void beforeRemove() {
-    // Có thể ghi nhận thông tin trước khi entity bị xóa.
+    // Can record information before entity is deleted.
 }
 ~~~
 
-Callback phù hợp với một số xử lý lifecycle trong ORM, nhưng không phải cơ chế audit tổng quát:
+Callbacks fit some ORM lifecycle processing, yet are not a general-purpose auditing mechanism:
 
-- Bulk JPQL DELETE không gọi callback trên từng entity.
-- ON DELETE CASCADE ở database không tự gọi callback Java cho child.
-- Callback không nên thực hiện HTTP call hoặc thao tác ngoài transaction dài.
-- Nếu callback tạo audit entity qua EntityManager một cách không kiểm soát, có thể gây lỗi lifecycle hoặc phụ thuộc thứ tự flush.
+- Bulk JPQL DELETE does not call per-entity callbacks.
+- Database `ON DELETE CASCADE` does not invoke Java callbacks for children.
+- Callbacks should not perform HTTP calls or long out-of-transaction operations.
+- Creating audit entities inside callbacks via EntityManager in uncontrolled ways can cause lifecycle errors or depend on flush ordering.
 
-Nếu audit là yêu cầu nghiệp vụ, ghi explicit event ở service/domain workflow hoặc dùng outbox/audit mechanism có kiểm thử rõ ràng. Đừng dựa vào @PreRemove để bắt mọi kiểu xóa.
+If auditing is a business requirement, write explicit events in service/domain workflows or use a well-tested outbox/audit mechanism. Do not rely on `@PreRemove` to catch all deletion types.
 
-## 15. Xóa Customer khi còn đơn hàng lịch sử
+## 15. Deleting a Customer Who Still Has Historical Orders
 
-Đây là một ví dụ cho thấy cascade xóa có thể sai về nghiệp vụ.
+This example shows how delete cascading can be wrong for business logic.
 
-Nếu Customer có:
+If a Customer has:
 
-- 20 PurchaseOrder.
-- 25 Payment.
-- 8 Shipment.
-- 30 OrderAuditEvent.
+- 20 `PurchaseOrder`s.
+- 25 `Payment`s.
+- 8 `Shipment`s.
+- 30 `OrderAuditEvent`s.
 
-và mapping:
+and mapping:
 
 ~~~java
 @OneToMany(mappedBy = "customer", cascade = CascadeType.ALL)
 private List<PurchaseOrder> orders;
 ~~~
 
-thì gọi remove(Customer) có thể cascade REMOVE xuống toàn bộ đơn; từ đơn tiếp tục cascade xuống OrderItem và các entity khác nếu mapping được cấu hình. Nếu có Payment/Shipment cần giữ, database có thể chặn hoặc dữ liệu bị xóa nếu cascade tiếp tục.
+then calling `remove(Customer)` can cascade REMOVE down to all orders; from orders it continues cascading to OrderItems and other entities if mapped. If Payments/Shipments must be kept, the database may block it or data may be wiped out if cascading proceeds.
 
-### 15.1. Không cascade REMOVE từ Customer đến lịch sử đơn nếu khách độc lập
+### 15.1. Do not cascade REMOVE from Customer to order history if customer is independent
 
 ~~~java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ~~~
 
-Không khai báo REMOVE ở đây nếu việc xóa Customer không được phép xóa đơn lịch sử. FK Customer trên PurchaseOrder có thể dùng RESTRICT để bảo vệ. Nếu khách rời hệ thống, ứng dụng có thể đánh dấu customer inactive hoặc xử lý dữ liệu định danh theo policy.
+Do not declare REMOVE here if deleting a Customer must not delete order history. The Customer FK on `PurchaseOrder` can use RESTRICT for protection. If a customer leaves the system, the application can mark the customer inactive or handle identifying data per policy.
 
-### 15.2. Tách dữ liệu định danh và dữ liệu giao dịch
+### 15.2. Separating identifying data from transaction data
 
-Một thiết kế có thể tách:
+One design can separate:
 
 ~~~text
 CustomerAccount
-  - email, login, credential, profile
+  - email, login, credentials, profile
 
 CustomerReference / CustomerSnapshot
-  - mã khách lịch sử
-  - thông tin cần giữ trên đơn
+  - historical customer code
+  - information needed on orders
 
 PurchaseOrder
   - customer reference
   - shipping/billing snapshot
 ~~~
 
-Khi cần xóa/anonymize tài khoản, dữ liệu định danh có thể được xử lý mà không làm mất các trường cần thiết để giải thích giao dịch lịch sử. Cách tách phải tránh giữ lại thông tin có thể nhận diện cá nhân trái với policy; không dùng snapshot như cách lách yêu cầu xóa dữ liệu.
+When an account needs deletion/anonymization, identifying data can be processed without losing fields required to explain historical transactions. Separation must avoid retaining personally identifiable information in violation of policy; do not use snapshots as a loophole around data deletion requirements.
 
-## 16. Soft delete trong Hibernate: lọc query và unique constraint
+## 16. Soft Delete in Hibernate: Query Filtering and Unique Constraints
 
-Một số phiên bản Hibernate cung cấp annotation chuyên biệt cho soft delete; chi tiết hỗ trợ phụ thuộc version và mapping. Một phương án portable, dễ kiểm soát hơn là cột trạng thái/deletedAt và query rõ ràng.
+Some Hibernate versions provide specialized soft-delete annotations; support details depend on version and mapping. A more portable, easier-to-control approach is a status/`deletedAt` column with explicit queries.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -945,15 +945,15 @@ public class Product {
 }
 ~~~
 
-### 16.1. SKU có được tái sử dụng sau soft delete không?
+### 16.1. Can an SKU be reused after soft delete?
 
-Nếu schema có:
+If the schema has:
 
 ~~~sql
 UNIQUE (sku)
 ~~~
 
-thì hàng soft deleted vẫn giữ unique key và không thể tạo Product mới cùng SKU. Nếu nghiệp vụ cho phép tái sử dụng SKU sau archive, PostgreSQL có thể dùng partial unique index:
+then soft-deleted rows still occupy the unique key and a new Product with the same SKU cannot be created. If business rules allow reusing SKUs after archiving, PostgreSQL can use a partial unique index:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_active_product_sku
@@ -961,27 +961,27 @@ ON products(sku)
 WHERE deleted_at IS NULL;
 ~~~
 
-Không giữ đồng thời một UNIQUE constraint toàn cột và mong partial index ghi đè nó. Cần migration bỏ constraint cũ khi thiết kế mới có chủ đích. Ngoài ra, nếu Product lịch sử được OrderItem tham chiếu, việc tái sử dụng SKU phải không làm lẫn danh tính sản phẩm cũ và mới.
+Do not keep a full-column UNIQUE constraint simultaneously expecting a partial index to override it. Migrate out the old constraint when intentionally adopting the new design. Furthermore, if historical Products are referenced by `OrderItem`, reusing SKUs must not conflate old and new product identities.
 
-### 16.2. Hibernate restriction/filter
+### 16.2. Hibernate restrictions/filters
 
-Hibernate có các cơ chế như @SQLRestriction, @Filter và trong các version mới có hỗ trợ @SoftDelete. Đây là tính năng phụ thuộc Hibernate, không phải toàn bộ JPA portable. Chúng có thể giúp ẩn soft-deleted rows khỏi một số query entity, nhưng:
+Hibernate has mechanisms such as `@SQLRestriction`, `@Filter`, and `@SoftDelete` support in newer versions. These are Hibernate-dependent features, not fully JPA-portable. They can help hide soft-deleted rows from certain entity queries, but:
 
-- Native SQL và query bên ngoài có thể không áp dụng filter.
-- Filter có thể được bật/tắt theo Session và cần kiểm soát.
-- Quan hệ FK vẫn tồn tại.
-- Admin/report có thể cần truy vấn cả dữ liệu đã archive.
-- Không được dùng filter làm cơ chế authorization.
+- Native SQL and external queries may not apply filters.
+- Filters can be enabled/disabled per Session and require control.
+- FK relationships still exist.
+- Admin/reporting views may need to query archived data too.
+- Filters must not be used as an authorization mechanism.
 
-Với nghiệp vụ quan trọng, hãy có query repository tường minh cho active/all/history và kiểm thử từng đường truy cập.
+For critical business logic, provide explicit repository queries for active/all/history and test every access path.
 
-## 17. Thứ tự xóa với bulk job và dữ liệu lớn
+## 17. Deletion Order in Bulk Jobs and Large Datasets
 
-Nếu có hàng triệu OrderItem cần xóa theo retention policy, xóa từng entity managed có thể tốn memory và statement. Bulk SQL/batch có thể hiệu quả hơn nhưng phải giữ thứ tự FK.
+If millions of `OrderItem` rows must be deleted under a retention policy, removing managed entities individually can consume excessive memory and statements. Bulk SQL/batching can be more efficient while still requiring FK ordering.
 
-### 17.1. Xóa theo batch ID
+### 17.1. Deleting by ID batches
 
-Với PostgreSQL, có thể chọn một lô parent đủ điều kiện và xóa child trước:
+In PostgreSQL, you can select an eligible parent batch and delete children first:
 
 ~~~sql
 WITH candidates AS (
@@ -1005,63 +1005,63 @@ WHERE o.id = c.id
 RETURNING o.id;
 ~~~
 
-Đây là một minh họa PostgreSQL cho việc chọn parent batch, xóa child rồi xóa parent trong cùng statement/transaction. Nếu còn bảng con khác như Payment, Shipment hoặc AuditEvent có FK RESTRICT, câu cuối sẽ lỗi và cả statement rollback. **Chỉ dùng khi điều kiện retention bảo đảm mọi quan hệ liên quan đều được phép xóa hoặc đã được xử lý trong cùng transaction.**
+This PostgreSQL example illustrates selecting a parent batch, deleting children, and deleting parents in one statement/transaction. If other child tables like Payment, Shipment, or AuditEvent have RESTRICT FKs, the final DELETE will error and roll back the entire statement. **Only use when retention conditions guarantee every related relationship is eligible for deletion or handled in the same transaction.**
 
-### 17.2. Transaction nhỏ cho mỗi batch
+### 17.2. Small transactions per batch
 
-Job lớn nên xử lý batch nhỏ, commit rồi tiếp tục:
+Large jobs should process small batches, commit, and continue:
 
 ~~~text
-Batch 1: lock candidates -> delete child -> delete parent -> COMMIT
-Batch 2: lock candidates -> delete child -> delete parent -> COMMIT
+Batch 1: lock candidates -> delete children -> delete parents -> COMMIT
+Batch 2: lock candidates -> delete children -> delete parents -> COMMIT
 ...
 ~~~
 
-Điều này giới hạn số row bị khóa và lượng WAL/undo trong mỗi transaction, giảm tác động tới workload đang hoạt động. Nhưng job không còn một transaction nguyên tử cho toàn bộ dữ liệu; cần checkpoint, retry và log số hàng đã xử lý.
+This limits locked row counts and WAL/undo volume per transaction, reducing impact on active workloads. However, the job is no longer one atomic transaction for the entire dataset; checkpointing, retries, and processed row logging are needed.
 
-### 17.3. SKIP LOCKED có thể bỏ qua row đang bận
+### 17.3. SKIP LOCKED can skip busy rows
 
-Trong retention job, SKIP LOCKED có thể giúp nhiều worker lấy các batch không chồng lấn. Tuy nhiên một parent luôn bị transaction khác giữ có thể bị bỏ qua nhiều lần. Cần monitoring backlog và cơ chế xử lý lại, không tuyên bố job hoàn tất chỉ vì query batch hiện tại trả 0 row khi vẫn còn hàng bị khóa hoặc chưa tới cutoff.
+In retention jobs, `SKIP LOCKED` lets multiple workers grab non-overlapping batches. However, a parent continually held by another transaction may be skipped repeatedly. Monitor backlogs and add retry handling rather than declaring a job finished simply because the current batch query returned 0 rows while locked rows or rows past cutoff remain.
 
-### 17.4. Không dùng bulk delete nếu cần callback mỗi entity
+### 17.4. Do not use bulk delete if per-entity callbacks are required
 
-Nếu mỗi OrderItem cần cập nhật audit entity, phát domain event hoặc chạy rule riêng, bulk DML sẽ bỏ qua lifecycle đó. Có thể dùng:
+If each `OrderItem` needs to update an audit entity, emit a domain event, or run individual rules, bulk DML bypasses that lifecycle. Options include:
 
-- Xử lý entity theo batch nhỏ qua Hibernate.
-- Ghi audit/outbox bằng SQL set-based trong cùng transaction.
-- Dùng trigger ở database nếu đó là policy DB được quản trị rõ.
+- Processing entities in small batches through Hibernate.
+- Writing audit/outbox records with set-based SQL in the same transaction.
+- Using database triggers if that is a well-governed DB policy.
 
-Chọn cơ chế phù hợp yêu cầu audit; đừng chạy một vòng lặp tải hàng triệu entity chỉ để ghi một audit event giống nhau cho tất cả.
+Choose the mechanism matching audit requirements; do not loop over millions of loaded entities just to write the exact same audit event for all of them.
 
-## 18. Transaction và concurrency khi xóa
+## 18. Transactions and Concurrency During Deletion
 
-Xóa dữ liệu có thể cạnh tranh với cập nhật:
+Deleting data can race with updates:
 
-1. Transaction A load Order #9001 và xác nhận status DRAFT.
-2. Transaction B chuyển Order #9001 sang PAID rồi commit.
-3. Transaction A tiếp tục DELETE Order #9001.
+1. Transaction A loads Order #9001 and confirms status is DRAFT.
+2. Transaction B transitions Order #9001 to PAID and commits.
+3. Transaction A proceeds to DELETE Order #9001.
 
-Nếu A chỉ dựa trên state đã load và không có lock/version/điều kiện DELETE phù hợp, nó có thể xóa một đơn vừa được thanh toán.
+If A relies only on loaded state without appropriate locks/versions/DELETE predicates, it can delete an order that was just paid.
 
 ### 18.1. Optimistic locking
 
-Thêm:
+Add:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Hibernate có thể kiểm tra version khi xóa entity managed. SQL minh họa:
+Hibernate can check the version when deleting a managed entity. Illustrative SQL:
 
 ~~~sql
 DELETE FROM purchase_orders
 WHERE id = :id AND version = :version;
 ~~~
 
-Nếu version đã đổi, thao tác xóa có thể báo optimistic lock conflict. Ứng dụng cần đọc lại trạng thái và từ chối physical delete nếu đơn đã chuyển sang trạng thái lịch sử.
+If the version changed, deletion can raise an optimistic lock conflict. The application must re-read state and reject physical deletion if the order transitioned to a historical status.
 
-### 18.2. Pessimistic lock khi cần tuần tự hóa workflow
+### 18.2. Pessimistic locking when workflows must serialize
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1069,7 +1069,7 @@ Nếu version đã đổi, thao tác xóa có thể báo optimistic lock conflic
 Optional<PurchaseOrder> lockById(@Param("id") Long id);
 ~~~
 
-Service lock order, kiểm tra trạng thái và xóa trong cùng transaction. Transaction khác muốn xác nhận/thu tiền cùng order phải tuân thủ cùng quy ước khóa hoặc được bảo vệ bằng version/conditional update.
+The service locks the order, checks status, and deletes within the same transaction. Other transactions attempting to confirm/charge the same order must follow the same locking convention or be guarded by versions/conditional updates.
 
 ### 18.3. Conditional DELETE
 
@@ -1080,26 +1080,26 @@ WHERE id = :id
 RETURNING id;
 ~~~
 
-Số hàng trả về là 1 nếu xóa đúng đơn nháp; 0 nếu không tồn tại hoặc trạng thái không còn phù hợp. Câu lệnh atomic giúp điều kiện trạng thái được kiểm tra tại thời điểm DELETE. Nếu xóa parent còn phụ thuộc child rows, phải xử lý FK theo thứ tự/cascade trong cùng transaction; không thể chỉ dùng conditional DELETE parent rồi bỏ qua các quan hệ.
+The returned row count is 1 if a draft order was deleted; 0 if nonexistent or status no longer matches. An atomic statement checks the status predicate at DELETE time. If deleting a parent that still has dependent child rows, handle FKs via ordering/cascade in the same transaction; you cannot just conditionally DELETE the parent while ignoring relationships.
 
-## 19. Khi nào giữ lịch sử bằng trạng thái thay vì xóa?
+## 19. When to Preserve History via Status Instead of Deleting?
 
-Đối với dữ liệu có giá trị giao dịch, nhiều thao tác người dùng gọi là “xóa” thực chất nên là **hủy**, **đóng**, **ẩn** hoặc **ngừng hoạt động**.
+For transaction-valued data, many actions users call "delete" should actually be **cancel**, **close**, **hide**, or **deactivate**.
 
-| Nghiệp vụ | Hành động nên cân nhắc |
+| Business case | Action to consider |
 |---|---|
-| Khách bỏ một dòng khỏi đơn nháp | Physical delete OrderItem nếu không có lịch sử cần giữ |
-| Khách hủy đơn chưa thanh toán | Đổi status CANCELLED, giải phóng reservation, ghi audit |
-| Đơn đã thanh toán | Không xóa; xử lý refund/return theo workflow |
-| Sản phẩm ngừng bán | Archive/deactivate Product; giữ FK từ OrderItem |
-| Khách đóng tài khoản | Deactivate/anonymize dữ liệu định danh theo policy |
-| Vận đơn đã tạo | Giữ Shipment và tracking events; hủy vận đơn theo nghiệp vụ |
-| Payment attempt thất bại | Giữ attempt nếu cần đối soát, phân biệt với giao dịch thu tiền thành công |
-| Bản nháp import lỗi | Có thể xóa vật lý hoặc lưu trạng thái lỗi theo yêu cầu audit |
+| Customer removes a line from a draft order | Physically delete OrderItem if no history needs keeping |
+| Customer cancels an unpaid order | Change status to CANCELLED, release reservations, record audit |
+| Paid order | Do not delete; process refund/return per workflow |
+| Discontinued product | Archive/deactivate Product; keep FK from OrderItem |
+| Customer closes account | Deactivate/anonymize identifying data per policy |
+| Shipment created | Keep Shipment and tracking events; cancel shipment per business rules |
+| Failed payment attempt | Keep attempt if needed for reconciliation, distinguished from successful charges |
+| Failed import draft | Physical delete or store error status per audit requirements |
 
-### 19.1. Không sửa lịch sử bằng cách ghi đè trạng thái cũ
+### 19.1. Do not rewrite history by overwriting old status
 
-Một Payment đã SUCCESS rồi được hoàn tiền không nên chỉ đổi status thành FAILED, vì điều đó xóa mất sự kiện thành công ban đầu. Có thể tạo **Refund** hoặc PaymentEvent mới để biểu diễn hành động tiếp theo:
+A Payment that SUCCEEDED and is later refunded should not just overwrite its status to FAILED, because that erases the original success event. Create a **Refund** or a new PaymentEvent to represent the subsequent action:
 
 ~~~text
 Payment #700: SUCCEEDED
@@ -1107,51 +1107,51 @@ Refund #701: REQUESTED
 Refund #701: SUCCEEDED
 ~~~
 
-Lịch sử là chuỗi sự kiện, không phải một field trạng thái duy nhất nếu domain cần truy vết nhiều chuyển đổi.
+History is a sequence of events, not a single status field when the domain must trace multiple transitions.
 
-### 19.2. Snapshot và event khác nhau
+### 19.2. Snapshots and events differ
 
-- **Snapshot** lưu giá trị tại thời điểm tạo giao dịch: tên sản phẩm, địa chỉ, đơn giá.
-- **Audit/event** ghi sự kiện xảy ra: ai hủy, lúc nào, lý do nào, trạng thái trước/sau.
-- **Current state** biểu diễn trạng thái hiện tại để query nhanh.
+- **Snapshots** preserve values at transaction creation time: product name, address, unit price.
+- **Audits/events** record events that occurred: who cancelled, when, why, before/after state.
+- **Current state** represents present state for fast querying.
 
-Ba dạng dữ liệu phục vụ mục đích khác nhau. Giữ một snapshot không thay thế audit; audit không nhất thiết chứa đủ dữ liệu để tái tạo hóa đơn; current state không thay thế lịch sử.
+The three data forms serve different purposes. Keeping a snapshot does not replace auditing; auditing does not necessarily contain enough data to reconstruct an invoice; current state does not replace history.
 
-## 20. Hibernate callbacks, listeners và audit
+## 20. Hibernate Callbacks, Listeners, and Auditing
 
-JPA callback:
+JPA callbacks:
 
 ~~~java
 @PreRemove
 void beforeDelete() {
-    // Chuẩn bị state trước khi entity bị xóa qua entity lifecycle.
+    // Prepare state before entity is deleted via entity lifecycle.
 }
 
 @PostRemove
 void afterDelete() {
-    // Callback sau thao tác remove theo lifecycle ORM.
+    // Callback after remove operation per ORM lifecycle.
 }
 ~~~
 
-Callback có thể hữu ích để thực hiện một số xử lý cục bộ, nhưng không nên:
+Callbacks can be useful for some local processing, yet should not:
 
-- Gọi HTTP/email trong callback.
-- Giả định callback chạy cho bulk JPQL/native DELETE.
-- Giả định DB ON DELETE CASCADE sẽ gọi Java callback cho từng child.
-- Dùng callback để thay thế transaction/service workflow rõ ràng.
-- Dựa vào thứ tự callback giữa nhiều entity nếu không có contract cụ thể.
+- Make HTTP/email calls inside callbacks.
+- Assume callbacks run for bulk JPQL/native DELETE.
+- Assume DB `ON DELETE CASCADE` invokes Java callbacks for each child.
+- Use callbacks to replace explicit transaction/service workflows.
+- Rely on callback ordering across multiple entities without a specific contract.
 
-Nếu cần audit event được lưu cùng transaction, service có thể ghi explicit AuditEvent/OutboxEvent. Nếu audit phải bất biến và có kiểm soát ở cấp database, có thể dùng trigger hoặc hệ thống audit chuyên biệt, nhưng cần thống nhất source of truth để tránh ghi hai lần.
+If audit events must be stored in the same transaction, services can write explicit AuditEvent/OutboxEvent records. If audits must be immutable and enforced at the database level, triggers or a dedicated audit system may be used, provided a single source of truth is agreed upon to prevent double-writing.
 
-## 21. Một ví dụ service xóa đơn nháp an toàn
+## 21. Example Service Safely Deleting a Draft Order
 
-Ví dụ này dùng quy tắc:
+This example applies the rules:
 
-- Chỉ xóa đơn DRAFT.
-- OrderItem thuộc riêng PurchaseOrder và có orphanRemoval.
-- Product và Customer độc lập.
-- Payment/Shipment không được tồn tại với đơn DRAFT theo invariant nghiệp vụ.
-- FK tới Payment/Shipment vẫn RESTRICT để bảo vệ nếu dữ liệu bất thường xuất hiện.
+- Only delete DRAFT orders.
+- OrderItem belongs exclusively to PurchaseOrder with orphanRemoval.
+- Product and Customer are independent.
+- Payment/Shipment must not exist on DRAFT orders per business invariants.
+- FKs to Payment/Shipment remain RESTRICT to guard against anomalous data.
 
 ~~~java
 @Service
@@ -1166,17 +1166,17 @@ public class OrderDeletionService {
     public void deleteDraft(Long orderId) {
         PurchaseOrder order = orders.findForDeletion(orderId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Không tìm thấy đơn"));
+                new IllegalArgumentException("Order not found"));
 
         if (order.getStatus() != OrderStatus.DRAFT) {
             throw new IllegalStateException(
-                "Chỉ có thể xóa đơn nháp chưa phát sinh giao dịch");
+                "Only draft orders without transactions can be deleted");
         }
 
         if (!order.getPayments().isEmpty()
                 || !order.getShipments().isEmpty()) {
             throw new IllegalStateException(
-                "Đơn đã có dữ liệu giao dịch hoặc vận chuyển");
+                "Order already has payment or shipment records");
         }
 
         orders.delete(order);
@@ -1184,9 +1184,9 @@ public class OrderDeletionService {
 }
 ~~~
 
-Đây là code minh họa. Repository **findForDeletion** có thể fetch các association cần kiểm tra; nếu quan hệ LAZY, phải truy cập trong transaction. Entity **PurchaseOrder** cần có helper/getter phù hợp. Spring Data **delete(entity)** thường thực hiện entity removal theo JPA lifecycle, nên cascade mapping có hiệu lực; không nhầm với **@Modifying @Query DELETE**.
+This is illustrative code. Repository `findForDeletion` can fetch associations needed for validation; if relationships are LAZY, they must be accessed inside the transaction. The `PurchaseOrder` entity needs appropriate helpers/getters. Spring Data `delete(entity)` normally executes entity removal per JPA lifecycle, so cascade mappings take effect; do not confuse it with `@Modifying @Query DELETE`.
 
-### 21.1. Repository khóa parent
+### 21.1. Repository locking the parent
 
 ~~~java
 public interface PurchaseOrderRepository
@@ -1201,36 +1201,36 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Khóa parent giúp đồng bộ các workflow khác cũng khóa cùng parent trước khi xác nhận/thu tiền. Nếu một workflow khác không tuân thủ cùng quy ước, vẫn cần version, conditional state transition và constraint phù hợp. Pessimistic lock không tự khóa mọi bảng con nếu DB/SQL không yêu cầu.
+Locking the parent synchronizes other workflows that also lock the same parent before confirming/charging. If another workflow does not follow the same locking convention, versions, conditional state transitions, and constraints are still needed. A pessimistic lock does not automatically lock every child table unless required by DB/SQL.
 
-### 21.2. Vì sao vẫn cần FK RESTRICT?
+### 21.2. Why is FK RESTRICT still needed?
 
-Kiểm tra getPayments().isEmpty() trong Java có thể bị race nếu workflow tạo Payment không khóa/kiểm tra cùng parent. FK RESTRICT là lớp bảo vệ ở DB để không cho xóa parent còn Payment tham chiếu. Nếu DELETE thất bại vì FK, transaction phải rollback; service có thể chuyển thành lỗi nghiệp vụ phù hợp sau khi xử lý exception ở ranh giới transaction mới.
+Checking `getPayments().isEmpty()` in Java can race if a Payment-creation workflow does not lock/check the same parent. FK RESTRICT is the DB-level safeguard preventing deleting a parent still referenced by Payments. If DELETE fails due to an FK, the transaction must roll back; the service can translate it into an appropriate business error after handling the exception at a new transaction boundary.
 
-Không bắt lỗi constraint bên trong transaction rồi tiếp tục dùng EntityManager đã lỗi. Hãy để transaction rollback, sau đó phân loại exception ở tầng ngoài.
+Do not catch constraint errors inside the transaction and continue using the failed EntityManager. Let the transaction roll back, then classify the exception at an outer layer.
 
-## 22. Kiểm thử thứ tự xóa và dữ liệu cần giữ
+## 22. Testing Deletion Order and Retained Data
 
-Các kiểm thử quan trọng cần chạy trên PostgreSQL (hoặc DB triển khai), vì hành vi FK cascade, deferred constraint, SQLSTATE và locking khác nhau giữa các hệ quản trị.
+Critical tests should run on PostgreSQL (or your deployment DB), because FK cascade behavior, deferred constraints, SQLSTATEs, and locking vary across DBMSs.
 
-### 22.1. Ma trận test
+### 22.1. Test matrix
 
-| Test case | Kết quả mong muốn |
+| Test case | Expected result |
 |---|---|
-| Xóa đơn nháp có hai OrderItem, không có Payment | OrderItem bị xóa trước/qua cascade hợp lệ; Order bị xóa |
-| Xóa OrderItem | Product vẫn tồn tại |
-| Xóa Customer còn Order | FK RESTRICT ngăn xóa hoặc policy customer xử lý riêng |
-| Xóa Order có Payment lịch sử | FK RESTRICT chặn physical delete |
-| Xóa Order có Shipment | Shipment được giữ theo policy; không cascade xóa |
-| Xóa entity managed có cascade REMOVE | Child entity được xử lý theo lifecycle ORM |
-| Bulk DELETE OrderItem | Callback/orphan cascade không tự chạy; SQL và cache được quản lý rõ |
-| DB ON DELETE CASCADE | Child bị xóa tại DB; kiểm tra context/cache và callback expectations |
-| Xóa bằng transaction rồi phát sinh lỗi | Cả child và parent rollback cùng nhau |
-| Hai transaction cùng xóa/xác nhận order | Chỉ một transition hợp lệ; version/lock/constraint bảo vệ |
-| Soft delete Product | OrderItem lịch sử vẫn tham chiếu Product; query active ẩn đúng |
-| Anonymize Customer | Dữ liệu định danh được xử lý theo policy; lịch sử giao dịch cần thiết vẫn đọc được |
+| Delete draft order with two OrderItems, no Payments | OrderItems deleted before/via valid cascade; Order deleted |
+| Delete OrderItem | Product still exists |
+| Delete Customer with Orders | FK RESTRICT prevents deletion or separate customer policy applies |
+| Delete Order with historical Payment | FK RESTRICT blocks physical delete |
+| Delete Order with Shipment | Shipment retained per policy; not cascade-deleted |
+| Delete managed entity with REMOVE cascade | Child entities processed per ORM lifecycle |
+| Bulk DELETE OrderItem | Callbacks/orphan cascade do not auto-run; SQL and caches managed explicitly |
+| DB ON DELETE CASCADE | Children deleted in DB; verify context/cache and callback expectations |
+| Delete in transaction then trigger error | Both children and parent roll back together |
+| Two transactions concurrently delete and confirm order | Only one valid transition succeeds; version/lock/constraints protect |
+| Soft delete Product | Historical OrderItems still reference Product; active queries hide properly |
+| Anonymize Customer | Identifying data handled per policy; required transaction history remains readable |
 
-### 22.2. Test FK RESTRICT
+### 22.2. Testing FK RESTRICT
 
 ~~~java
 @Test
@@ -1240,13 +1240,13 @@ void cannotDeleteOrderWithPaymentHistory() {
     assertThatThrownBy(() -> deletionService.deleteDraft(orderId))
         .isInstanceOf(RuntimeException.class);
 
-    // Mở transaction/context mới rồi xác nhận Order và Payment vẫn tồn tại.
+    // Open a new transaction/context and confirm Order and Payment still exist.
 }
 ~~~
 
-Đây là skeleton test; exception cụ thể phụ thuộc cách Spring/Hibernate translate lỗi và test fixture. Quan trọng là kiểm tra trạng thái DB **sau rollback trong persistence context mới**, không dựa vào entity cũ trong test.
+This is a test skeleton; exact exceptions depend on how Spring/Hibernate translates errors and test fixtures. Crucially, verify DB state **after rollback in a new persistence context**, rather than relying on stale entities in the test.
 
-### 22.3. Test cascade/orphanRemoval
+### 22.3. Testing cascade/orphanRemoval
 
 ~~~java
 @Test
@@ -1257,138 +1257,138 @@ void deletingDraftRemovesOwnedItemsButKeepsProducts() {
 
     deletionService.deleteDraft(orderId);
 
-    // Dùng transaction mới:
-    // - purchase_orders không còn orderId
-    // - order_items không còn hàng thuộc orderId
-    // - products vẫn còn productId
+    // Use a new transaction:
+    // - purchase_orders no longer contains orderId
+    // - order_items has no rows for orderId
+    // - products still contains productId
 }
 ~~~
 
-Skeleton trên cần fixture và repository/EntityManager được cấu hình trong project. Sau thao tác, clear context hoặc mở transaction mới để truy vấn DB; nếu không, first-level cache có thể khiến test quan sát object cũ.
+This skeleton requires fixtures and repositories/EntityManager configured in the project. Afterward, clear the context or open a new transaction to query the DB; otherwise, first-level cache may show stale objects.
 
-### 22.4. Test bulk DML và callback
+### 22.4. Testing bulk DML and callbacks
 
-Tạo một entity có @PreRemove tăng counter kiểm thử hoặc ghi audit tạm, sau đó so sánh:
+Create an entity with `@PreRemove` incrementing a test counter or writing a temporary audit, then compare:
 
-- Xóa bằng EntityManager.remove(entity).
-- Xóa bằng JPQL bulk DELETE.
-- Xóa parent bằng DB FK ON DELETE CASCADE.
+- Deleting with `EntityManager.remove(entity)`.
+- Deleting with JPQL bulk DELETE.
+- Deleting parent with DB FK `ON DELETE CASCADE`.
 
-Quan sát số callback, số hàng và state của entity đã load trước. Không dùng callback để tạo side effect thật trong test; mục tiêu là chứng minh ba cơ chế đi qua các đường thực thi khác nhau.
+Observe callback counts, row counts, and preloaded entity state. Do not use callbacks to produce real side effects in tests; the goal is proving the three mechanisms follow different execution paths.
 
-## 23. Vận hành và retention cho bảng lớn
+## 23. Operations and Retention for Large Tables
 
-Khi bảng giao dịch tăng lên hàng trăm triệu dòng, giữ lịch sử không có nghĩa phải để mọi row nằm mãi trong cùng bảng nóng.
+When transaction tables grow to hundreds of millions of rows, keeping history does not mean keeping every row forever in the same hot table.
 
-Các chiến lược có thể phối hợp:
+Strategies that can be combined:
 
-- **Partitioning theo thời gian** cho audit/event/transaction history, nếu query và retention phù hợp.
-- **Archive** các partition cũ sau khi hết thời gian truy cập thường xuyên.
-- **Soft delete** cho catalog/identity cần ẩn nhưng còn tham chiếu.
-- **Anonymization** cho dữ liệu định danh theo policy.
-- **Physical purge theo batch** cho dữ liệu hết hạn và không còn nghĩa vụ giữ.
-- **Retention metadata** ghi rõ loại dữ liệu, thời hạn, trạng thái archive và kết quả purge.
+- **Time-based partitioning** for audit/event/transaction history, if queries and retention align.
+- **Archiving** old partitions once frequent access ends.
+- **Soft delete** for catalog/identity entities needing hiding while remaining referenced.
+- **Anonymization** for identifying data per policy.
+- **Batched physical purges** for expired data with no remaining retention obligations.
+- **Retention metadata** recording data type, expiration, archive status, and purge results.
 
-### 23.1. Purge phải có điều kiện và có thể resume
+### 23.1. Purges must be conditional and resumable
 
-Một job purge tốt nên:
+A well-designed purge job should:
 
-1. Chọn tập dữ liệu đã hết hạn theo policy và không còn trạng thái giao dịch đang mở.
-2. Khóa/claim batch an toàn để nhiều worker không xóa trùng.
-3. Xóa theo dependency FK hoặc dùng DB cascade đã được xác nhận.
-4. Commit batch ngắn.
-5. Ghi checkpoint/metric để biết tiến độ và retry.
-6. Kiểm tra số hàng còn lại, lỗi FK và các row bị skip do lock.
+1. Select expired datasets per policy with no open transaction states remaining.
+2. Safely lock/claim batches so multiple workers do not delete overlapping rows.
+3. Delete per FK dependencies or confirmed DB cascades.
+4. Commit short batches.
+5. Record checkpoints/metrics to track progress and support retries.
+6. Check remaining row counts, FK errors, and rows skipped due to locks.
 
-Không dùng một câu DELETE không giới hạn trên bảng lớn vào giờ cao điểm nếu chưa đánh giá lock, WAL, replication lag, bloat và khả năng rollback.
+Do not run an unbounded DELETE on a massive table during peak hours without evaluating locks, WAL, replication lag, bloat, and rollback impact.
 
-### 23.2. Lưu trữ lịch sử có thể cần read model riêng
+### 23.2. Historical storage may need a separate read model
 
-Nếu dữ liệu giao dịch lịch sử chỉ phục vụ tra cứu/đối soát, có thể chuyển sang bảng archive/read model tối ưu cho query. Nhưng phải định nghĩa:
+If historical transaction data only serves lookups/reconciliation, it can move to an archive table/read model optimized for querying. Define clearly:
 
-- ID có giữ nguyên không?
-- FK còn trỏ tới bảng chính hay chuyển sang reference logic?
-- Dữ liệu có thể truy vấn chung active + archive không?
-- Migration/restore có bảo toàn tính duy nhất không?
-- Ai được phép truy cập và thời gian phản hồi kỳ vọng?
+- Are IDs preserved?
+- Do FKs still point to the main table or switch to logical references?
+- Can active + archive data be queried together?
+- Do migrations/restores preserve uniqueness?
+- Who is allowed access and what latency is expected?
 
-Đừng chuyển bảng archive rồi để code JPA mặc định giả định mọi row vẫn ở bảng chính.
+Do not move rows to an archive table while leaving default JPA code assuming every row still lives in the main table.
 
-## 24. Bảng chẩn đoán lỗi thường gặp
+## 24. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Xóa parent bị SQLSTATE 23503 | Child còn FK tham chiếu, không có ON DELETE CASCADE | Xóa child trước, giữ parent hoặc chọn cascade có chủ đích |
-| Xóa đơn làm mất Product | Cascade REMOVE/ALL sai từ OrderItem sang Product | Gỡ cascade REMOVE; Product là entity độc lập |
-| Bỏ item khỏi collection nhưng DB vẫn còn | Không có orphanRemoval hoặc sửa sai owning side | Đồng bộ helper/ownership và lifecycle |
-| Bulk DELETE không chạy callback | Bulk DML bỏ qua entity lifecycle | Dùng entity remove hoặc ghi audit set-based rõ ràng |
-| Bulk DELETE xong Java vẫn thấy entity | Persistence context chưa được đồng bộ | Flush/clear hoặc refresh đúng scope |
-| ON DELETE CASCADE xóa child nhưng cache còn object | DB tự xóa ngoài entity lifecycle | Đồng bộ/evict context và cache theo mapping/version |
-| Xóa khách hàng làm mất lịch sử đơn | Cascade REMOVE từ Customer xuống Order | Tách vòng đời, FK RESTRICT, archive/anonymize |
-| Soft delete rồi không tạo lại được SKU | UNIQUE toàn cột vẫn tính cả deleted row | Partial unique index nếu domain cho phép tái sử dụng |
-| Soft delete nhưng API vẫn đọc thấy | Query thiếu điều kiện deletedAt/status | Repository query/filter rõ và test mọi endpoint |
-| Delete hàng loạt khóa DB lâu | Transaction quá lớn, thiếu index FK, nhiều row | Batch purge, index phù hợp, thời điểm vận hành |
-| SQL xóa sai thứ tự | Bulk DML hoặc dependency mapping không được xử lý | Lập dependency FK và xóa child trước parent |
-| @PreRemove không ghi audit | Xóa bằng bulk DML hoặc DB cascade | Audit explicit/outbox/DB trigger theo yêu cầu |
-| Xóa đơn đã thanh toán thất bại | FK lịch sử chặn physical delete | Dùng cancel/refund/retention workflow |
-| Hai request cùng xóa và xác nhận đơn | Thiếu lock/version/state transition atomic | Khóa parent, optimistic version hoặc conditional DML |
-| Job purge bỏ sót row đang khóa | SKIP LOCKED | Có backlog/retry và monitoring các row bị skip |
+| Deleting parent raises SQLSTATE 23503 | Children still hold referencing FKs without ON DELETE CASCADE | Delete children first, keep parent, or choose intentional cascade |
+| Deleting order loses Product | Wrong REMOVE/ALL cascade from OrderItem to Product | Remove REMOVE cascade; Product is an independent entity |
+| Removed item from collection, yet DB row remains | Missing orphanRemoval or wrong owning-side update | Synchronize helper/ownership and lifecycle |
+| Bulk DELETE does not run callbacks | Bulk DML bypasses entity lifecycle | Use entity remove or write explicit set-based audits |
+| After bulk DELETE, Java still sees entity | Persistence context not synchronized | Flush/clear or refresh appropriate scope |
+| ON DELETE CASCADE deleted children, yet cache holds objects | DB deleted rows outside entity lifecycle | Sync/evict context and caches per mapping/version |
+| Deleting customer deletes order history | REMOVE cascade from Customer to Order | Separate lifecycles, FK RESTRICT, archive/anonymize |
+| Soft-deleted SKU cannot be recreated | Full-column UNIQUE still counts deleted rows | Partial unique index if domain allows reuse |
+| Soft-deleted rows still visible via API | Queries missing `deletedAt`/status predicate | Explicit repository queries/filters and test all endpoints |
+| Bulk delete locks DB for a long time | Transaction too large, missing FK indexes, too many rows | Batch purges, proper indexes, off-peak scheduling |
+| SQL deletes in wrong order | Bulk DML or unhandled mapping dependencies | Map FK dependencies and delete children before parents |
+| `@PreRemove` fails to log audit | Deleted via bulk DML or DB cascade | Explicit audit/outbox/DB trigger per requirements |
+| Deleting paid order fails | Historical FKs block physical delete | Use cancel/refund/retention workflows |
+| Two requests concurrently delete and confirm order | Missing lock/version/atomic state transition | Lock parent, optimistic version, or conditional DML |
+| Purge job misses locked rows | `SKIP LOCKED` | Implement backlog/retries and monitor skipped rows |
 
-## 25. Bài thực hành tổng hợp
+## 25. Comprehensive Practice Lab
 
-Xây dựng ứng dụng Spring Boot + Hibernate + PostgreSQL có Customer, PurchaseOrder, OrderItem, Product, Payment, Shipment và OrderAuditEvent.
+Build a Spring Boot + Hibernate + PostgreSQL application with `Customer`, `PurchaseOrder`, `OrderItem`, `Product`, `Payment`, `Shipment`, and `OrderAuditEvent`.
 
-### Bài A — Foreign key và thứ tự xóa
+### Lab A — Foreign keys and deletion order
 
-1. Tạo PurchaseOrder có hai OrderItem.
-2. Khai báo FK OrderItem.order_id với RESTRICT.
-3. Thử xóa parent trước và ghi nhận lỗi.
-4. Xóa OrderItem trước rồi xóa parent trong cùng transaction.
-5. Thêm Payment FK RESTRICT và thử xóa đơn đã có payment; xác nhận DB bảo vệ lịch sử.
+1. Create a `PurchaseOrder` with two `OrderItem`s.
+2. Declare the `OrderItem.order_id` FK with RESTRICT.
+3. Try deleting the parent first and observe the error.
+4. Delete `OrderItem`s first, then delete the parent in the same transaction.
+5. Add a RESTRICT Payment FK and try deleting a paid order; confirm the DB protects history.
 
-### Bài B — Cascade ORM và orphanRemoval
+### Lab B — ORM cascade and orphanRemoval
 
-1. Ánh xạ PurchaseOrder.items với cascade REMOVE/orphanRemoval.
-2. Dùng EntityManager.remove(order), xem SQL.
-3. Bỏ một OrderItem khỏi collection và flush; xác nhận child bị xóa.
-4. Xóa OrderItem nhưng xác nhận Product vẫn tồn tại.
-5. Thử cascade REMOVE trên ManyToMany trong schema test để hiểu nguy cơ, sau đó bỏ cấu hình sai.
+1. Map `PurchaseOrder.items` with REMOVE cascade/orphanRemoval.
+2. Call `EntityManager.remove(order)` and inspect SQL.
+3. Remove an `OrderItem` from the collection and flush; confirm child deletion.
+4. Delete an `OrderItem` and confirm `Product` remains.
+5. Try REMOVE cascade on ManyToMany in a test schema to see the risk, then remove the wrong configuration.
 
-### Bài C — Database cascade
+### Lab C — Database cascade
 
-1. Tạo một bảng child phụ thuộc với FK ON DELETE CASCADE.
-2. Xóa parent bằng SQL native và kiểm tra child biến mất.
-3. Load child vào persistence context trước khi native delete; quan sát object Java có thể stale.
-4. So sánh callback khi xóa bằng ORM, bulk DML và DB cascade.
+1. Create a dependent child table with FK `ON DELETE CASCADE`.
+2. Delete parent with native SQL and verify children vanish.
+3. Load children into the persistence context before native delete; observe stale Java objects.
+4. Compare callbacks when deleting via ORM, bulk DML, and DB cascade.
 
-### Bài D — Giữ lịch sử
+### Lab D — Preserving history
 
-1. Lưu unitPrice/productName snapshot trên OrderItem.
-2. Đổi tên/giá Product sau khi tạo đơn; hóa đơn lịch sử không thay đổi.
-3. Chuyển đơn đã thanh toán sang CANCELLED/REFUND_PENDING theo workflow; không physical delete.
-4. Archive Product nhưng vẫn truy vấn OrderItem cũ.
-5. Tạo quy tắc anonymization Customer theo policy giả lập, giữ dữ liệu giao dịch cần thiết.
+1. Store `unitPrice`/`productName` snapshots on `OrderItem`.
+2. Change Product name/price after order creation; historical invoices remain unchanged.
+3. Transition a paid order to CANCELLED/REFUND_PENDING via workflow; do not physically delete.
+4. Archive a Product while still querying old `OrderItem`s.
+5. Create Customer anonymization rules under a mock policy, keeping necessary transaction data.
 
-### Bài E — Purge và concurrency
+### Lab E — Purging and concurrency
 
-1. Tạo dữ liệu draft hết hạn và dữ liệu paid còn lịch sử.
-2. Viết purge job theo batch, xóa child trước parent, mỗi batch một transaction.
-3. Thử hai worker chạy đồng thời; dùng claim/lock/skip locked phù hợp.
-4. Chạy một transaction xác nhận đơn cạnh tranh với purge; bảo đảm chỉ một transition hợp lệ.
-5. Đo lock wait, thời gian commit, số hàng bị xóa và backlog còn lại.
+1. Seed expired draft data and paid data with history.
+2. Write a batched purge job deleting children before parents, one transaction per batch.
+3. Run two workers concurrently using appropriate claiming/locking/skip-locked.
+4. Run a transaction confirming an order concurrently with purging; ensure only one valid transition succeeds.
+5. Measure lock waits, commit times, deleted row counts, and remaining backlog.
 
-Kết quả cần giải thích được **vì sao một hàng bị xóa, vì sao hàng khác được giữ**, ai thực thi cascade, thứ tự SQL nào bảo vệ FK và cách test xác nhận dữ liệu thật trong database.
+Results should clearly explain **why one row is deleted and another is kept**, who executes the cascade, which SQL ordering protects FKs, and how tests verify real database state.
 
-## 26. Nguyên tắc ghi nhớ
+## 26. Guiding Principles to Remember
 
-Khi thiết kế xóa trong Hibernate, hãy lần lượt trả lời:
+When designing deletion in Hibernate, answer in order:
 
-1. **Entity nào sở hữu vòng đời entity nào?** Child riêng của parent có thể cascade/orphan; entity chia sẻ như Product/Customer không nên bị xóa theo parent.
-2. **Foreign key đang bảo vệ điều gì?** RESTRICT/NO ACTION giữ tham chiếu; CASCADE xóa child; SET NULL chỉ phù hợp khi quan hệ tùy chọn.
-3. **Ai thực hiện việc xóa?** Hibernate cascade đi qua entity lifecycle; DB ON DELETE CASCADE đi qua FK; bulk DML bỏ qua phần lớn lifecycle ORM.
-4. **Thứ tự phụ thuộc là gì?** Với FK thông thường, xử lý child trước parent; xác nhận SQL thật và không dựa vào thứ tự gọi method Java.
-5. **Dữ liệu nào cần lịch sử?** Payment, Shipment, audit, snapshot giá/địa chỉ có thể phải được giữ, archive hoặc ẩn danh hóa thay vì xóa.
-6. **Xóa có an toàn khi cạnh tranh không?** Dùng state transition, @Version, row lock hoặc conditional DELETE phù hợp; FK vẫn là hàng rào cuối.
-7. **Tác vụ lớn được thực hiện thế nào?** Bulk purge theo batch, transaction ngắn, index FK, checkpoint và monitoring.
+1. **Which entity owns the lifecycle of which entity?** Private children of a parent may cascade/orphan; shared entities like Product/Customer must not be deleted with the parent.
+2. **What are foreign keys protecting?** RESTRICT/NO ACTION preserves references; CASCADE deletes children; SET NULL fits only optional relationships.
+3. **Who performs the deletion?** Hibernate cascade passes through entity lifecycles; DB `ON DELETE CASCADE` acts via FKs; bulk DML bypasses most ORM lifecycles.
+4. **What is the dependency order?** With standard FKs, handle children before parents; verify actual SQL and do not rely on Java method call order.
+5. **Which data requires history?** Payments, Shipments, audits, price/address snapshots may need retention, archiving, or anonymization instead of deletion.
+6. **Is deletion safe under concurrency?** Use state transitions, `@Version`, row locks, or conditional DELETE appropriately; FKs remain the final barrier.
+7. **How are large operations executed?** Batch purges, short transactions, FK indexes, checkpoints, and monitoring.
 
-**Cascade là quy tắc lan truyền thao tác; foreign key là quy tắc toàn vẹn ở database; retention là quyết định về giá trị và vòng đời dữ liệu.** Chỉ khi ba phần này thống nhất, một thao tác xóa mới vừa đúng về SQL, vừa đúng về nghiệp vụ, vừa giữ được lịch sử mà hệ thống cần.
+**Cascade is an operation-propagation rule; foreign keys are database integrity rules; retention is a decision about data value and lifecycle.** Only when all three align will a delete operation be right in SQL, right in business logic, and preserve the history the system needs.

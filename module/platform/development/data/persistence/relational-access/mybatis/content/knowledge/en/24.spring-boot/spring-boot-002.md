@@ -1,42 +1,42 @@
-# Điều kiện tự cấu hình DataSource, SqlSessionFactory và SqlSessionTemplate
+# Auto-Configuration Conditions for DataSource, SqlSessionFactory, and SqlSessionTemplate
 
-MyBatis Spring Boot starter có thể tạo `SqlSessionFactory` và `SqlSessionTemplate` từ hạ tầng nguồn dữ liệu của ứng dụng. Nhưng đây là cơ chế có điều kiện: thư viện cần hiện diện, phải xác định được `DataSource` phù hợp và những bean mà người dùng đã cung cấp có thể khiến từng phần tự cấu hình rút lui.
+The MyBatis Spring Boot starter can create `SqlSessionFactory` and `SqlSessionTemplate` from the application's data source infrastructure. However, this is a conditional mechanism: the libraries must be present, a suitable `DataSource` must be identifiable, and user-provided beans can cause individual parts of auto-configuration to back off.
 
-`DataSource` thường được hạ tầng JDBC của Spring Boot cấu hình trước; phần tự cấu hình MyBatis sau đó dùng nguồn dữ liệu ấy. Hiểu chuỗi điều kiện này giúp giải thích vì sao cùng một file YAML có thể hoạt động ở dự án đơn giản nhưng không tạo ra các bean mong muốn trong dự án có nhiều nguồn dữ liệu hoặc cấu hình thủ công.
+`DataSource` is usually configured first by Spring Boot's JDBC infrastructure; MyBatis auto-configuration then consumes that data source. Understanding this chain of conditions explains why the same YAML file works in a simple project yet fails to produce the expected beans in a project with multiple data sources or manual configuration.
 
-## 1. Chuỗi phụ thuộc cần được hình thành
+## 1. The Dependency Chain That Must Form
 
 ```text
-Classpath + thuộc tính kết nối + điều kiện của Spring Boot
+Classpath + connection properties + Spring Boot conditions
     |
     +-- DataSource
             |
-            +-- điều kiện tự cấu hình MyBatis được thỏa
+            +-- MyBatis auto-configuration conditions satisfied
                     |
-                    +-- SqlSessionFactory nếu chưa có bean phù hợp
+                    +-- SqlSessionFactory if no matching bean exists yet
                             |
-                            +-- SqlSessionTemplate nếu chưa có bean phù hợp
+                            +-- SqlSessionTemplate if no matching bean exists yet
                                     |
-                                    +-- Mapper proxy được đăng ký riêng
+                                    +-- Mapper proxies registered separately
 ```
 
-Mỗi mũi tên thể hiện một phụ thuộc, không phải lời hứa rằng mọi ứng dụng có starter đều được tạo toàn bộ chuỗi này.
+Each arrow represents a dependency, not a promise that every application with the starter will have this entire chain created.
 
-| Bean | Vai trò | Bên thường cung cấp tự động |
+| Bean | Role | Typical automatic provider |
 |---|---|---|
-| `DataSource` | Cung cấp kết nối JDBC | Hạ tầng JDBC của Spring Boot hoặc cấu hình của ứng dụng |
-| `SqlSessionFactory` | Cấu hình và tạo phiên MyBatis | Tự cấu hình của MyBatis starter khi đủ điều kiện |
-| `SqlSessionTemplate` | Quản lý lời gọi phiên theo ngữ cảnh Spring | Tự cấu hình của MyBatis starter khi đủ điều kiện |
+| `DataSource` | Provides JDBC connections | Spring Boot JDBC infrastructure or application config |
+| `SqlSessionFactory` | Configures and creates MyBatis sessions | MyBatis starter auto-configuration when conditions are met |
+| `SqlSessionTemplate` | Manages session calls within Spring context | MyBatis starter auto-configuration when conditions are met |
 
-Factory có thể dùng `DataSource` mà ứng dụng tự tạo. Không bắt buộc nguồn dữ liệu phải do Boot tạo, nhưng nó phải là bean mà cấu hình MyBatis xác định được theo điều kiện lựa chọn.
+The factory can use a `DataSource` created by the application itself. The data source does not have to be created by Boot, but it must be a bean that MyBatis configuration can identify under its selection rules.
 
-## 2. Điều kiện về thư viện trên classpath
+## 2. Classpath Library Conditions
 
-Phần tự cấu hình MyBatis cần những lớp hạ tầng như `SqlSessionFactory` và `SqlSessionFactoryBean`. Starter thông thường đưa vào các phụ thuộc MyBatis và MyBatis-Spring cần thiết cho sự tích hợp này.
+MyBatis auto-configuration requires infrastructure classes such as `SqlSessionFactory` and `SqlSessionFactoryBean`. The starter normally brings in the necessary MyBatis and MyBatis-Spring dependencies for this integration.
 
-Chỉ thêm thư viện MyBatis lõi không có nghĩa ứng dụng đã có đầy đủ cơ chế tự cấu hình của starter. Ngược lại, có starter mà thiếu JDBC driver cho cơ sở dữ liệu đích thì vẫn không thể tạo kết nối thành công.
+Adding only core MyBatis libraries does not give the application the starter's auto-configuration. Conversely, having the starter without a JDBC driver for the target database still prevents creating connections successfully.
 
-Một cấu hình phụ thuộc Maven thường có dạng:
+A typical Maven dependency configuration looks like:
 
 ```xml
 <dependency>
@@ -52,15 +52,15 @@ Một cấu hình phụ thuộc Maven thường có dạng:
 </dependency>
 ```
 
-Ví dụ dùng PostgreSQL. Thuộc tính phiên bản starter cần được khai báo bằng phiên bản tương thích với Spring Boot và Java của dự án; phiên bản driver cần được quản lý bởi cấu hình dependency phù hợp. Không xem đoạn XML này là bảng phiên bản áp dụng cho mọi thế hệ Boot.
+The example uses PostgreSQL. The starter version property must be declared with a version compatible with the project's Spring Boot and Java versions; the driver version should be managed by appropriate dependency configuration. Do not treat this XML snippet as a universal version table for every Boot generation.
 
-Nếu dự án loại trừ một dependency hoặc loại trừ auto-configuration, hãy kiểm tra lại classpath và điều kiện thực tế thay vì chỉ nhìn thấy tên starter trong file build.
+If the project excludes a dependency or excludes auto-configuration, check the actual classpath and conditions rather than just seeing the starter name in the build file.
 
-## 3. Điều kiện để Spring Boot tạo DataSource
+## 3. Conditions for Spring Boot to Create a DataSource
 
-Trong ứng dụng JDBC thông thường, Boot xem các thư viện hiện diện, loại nguồn dữ liệu có thể sử dụng, các thuộc tính `spring.datasource` và những bean người dùng đã khai báo.
+In a typical JDBC application, Boot inspects present libraries, usable data source types, `spring.datasource` properties, and user-declared beans.
 
-Với một cơ sở dữ liệu bên ngoài, cấu hình thường cần URL và thông tin xác thực phù hợp, cùng driver có thể được nạp:
+For an external database, configuration usually needs a URL, valid credentials, and a loadable driver:
 
 ```yaml
 spring:
@@ -70,54 +70,54 @@ spring:
     password: ${DB_PASSWORD}
 ```
 
-Các biến môi trường trong ví dụ phải được cung cấp khi chạy. Trong những trường hợp được hỗ trợ, Boot có thể suy ra driver từ URL; điều đó không thay thế yêu cầu có thư viện driver trên classpath.
+The environment variables in the example must be provided at runtime. In supported cases, Boot can infer the driver from the URL; that does not remove the requirement to have the driver library on the classpath.
 
-Nếu không khai báo URL, Boot có thể chọn cơ sở dữ liệu nhúng khi có thư viện phù hợp và điều kiện tự cấu hình cho phép. Không nên suy luận rằng ứng dụng luôn tự tạo được một cơ sở dữ liệu khi thiếu thông tin kết nối.
+If no URL is declared, Boot may select an embedded database when an appropriate library is present and auto-configuration conditions allow. Do not assume the application will always create a database automatically when connection details are missing.
 
-Với pool kết nối, Boot chọn triển khai dựa trên cấu hình và thư viện sẵn có. Trong nhiều dự án starter JDBC thông thường, HikariCP là lựa chọn mặc định khi hiện diện; không nên coi tên một pool là điều kiện bắt buộc của MyBatis.
+For the connection pool, Boot picks an implementation based on configuration and available libraries. In many standard JDBC starter projects, HikariCP is the default when present; do not treat a specific pool name as a hard requirement of MyBatis.
 
-### 3.1. Khi ứng dụng đã có DataSource
+### 3.1. When the Application Already Provides a DataSource
 
-Nếu ứng dụng tự khai báo một nguồn dữ liệu phù hợp, phần tự cấu hình JDBC thông thường sẽ không tạo thêm một nguồn dữ liệu mặc định để thay thế bean đó.
+If the application declares an appropriate data source itself, normal JDBC auto-configuration will not create an additional default data source to replace that bean.
 
 ```java
 @Bean("appDataSource")
 public DataSource appDataSource() {
-    // Tạo DataSource theo cấu hình của ứng dụng.
+    // Create DataSource according to application configuration.
 }
 ```
 
-Đây là đoạn khung minh họa điểm thay thế bean, không phải phương thức hoàn chỉnh. Sau khi người dùng sở hữu việc tạo `DataSource`, cần bảo đảm các thuộc tính kết nối đã được bind vào chính bean đó; các giá trị trong YAML không tự áp dụng cho mọi đối tượng do mã tự tạo.
+This is a skeleton snippet illustrating the bean replacement point, not a complete method. Once the user owns `DataSource` creation, ensure connection properties are bound into that bean; YAML values do not automatically apply to every manually constructed object.
 
-MyBatis vẫn có thể tự cấu hình trên bean nguồn dữ liệu này nếu các điều kiện phía MyBatis được thỏa.
+MyBatis can still auto-configure on top of this data source bean if MyBatis-side conditions are met.
 
-## 4. Điều kiện chọn được một DataSource cho MyBatis
+## 4. Conditions for Selecting a DataSource for MyBatis
 
-Tự cấu hình MyBatis thông thường cần một ứng viên `DataSource` xác định được. Trường hợp đơn giản nhất là context chỉ có một bean `DataSource`.
+Normal MyBatis auto-configuration needs an identifiable `DataSource` candidate. The simplest case is when the context has only one `DataSource` bean.
 
-Khi có nhiều nguồn dữ liệu, cơ chế điều kiện một ứng viên có thể chấp nhận nguồn được đánh dấu mặc định rõ ràng, chẳng hạn một bean `@Primary`. Nếu không xác định được một ứng viên duy nhất theo quy tắc lựa chọn, phần tự cấu hình MyBatis mặc định không nên được kỳ vọng tự đoán một nguồn.
+When multiple data sources exist, single-candidate conditions can accept a clearly marked default source, such as a `@Primary` bean. If a single candidate cannot be determined by selection rules, default MyBatis auto-configuration should not be expected to guess one.
 
-| Tình huống | Ý nghĩa đối với cấu hình MyBatis mặc định |
+| Situation | Implication for default MyBatis configuration |
 |---|---|
-| Một `DataSource` | Có một nguồn rõ ràng để cấu hình factory |
-| Nhiều `DataSource`, không có lựa chọn mặc định duy nhất | Không có căn cứ để tự chọn một nguồn cho cấu hình mặc định |
-| Nhiều `DataSource`, một ứng viên mặc định hợp lệ | Có thể tạo bộ factory/template mặc định từ ứng viên đó |
-| Không có `DataSource` | Thiếu đầu vào của tự cấu hình MyBatis JDBC thông thường |
+| One `DataSource` | Clear single source to configure the factory |
+| Multiple `DataSource` beans, no single default choice | No basis to automatically pick one source for default config |
+| Multiple `DataSource` beans, one valid default candidate | Can create default factory/template set from that candidate |
+| No `DataSource` | Missing input for normal JDBC MyBatis auto-configuration |
 
-Một `@Primary` không khiến starter tạo một factory cho từng nguồn dữ liệu. Nó giúp chọn một ứng viên mặc định; các bộ MyBatis khác vẫn cần được thiết kế và khai báo nếu ứng dụng muốn sử dụng chúng.
+A `@Primary` annotation does not cause the starter to create a factory per data source. It helps select a default candidate; other MyBatis sets must still be designed and declared if the application wants to use them.
 
-## 5. Điều kiện tạo SqlSessionFactory
+## 5. Conditions for Creating SqlSessionFactory
 
-Khi phần tự cấu hình MyBatis đã hoạt động và context chưa có bean `SqlSessionFactory` phù hợp làm điều kiện rút lui, starter có thể dùng `SqlSessionFactoryBean` để tạo factory.
+When MyBatis auto-configuration is active and the context does not yet have a matching `SqlSessionFactory` bean causing backoff, the starter can use `SqlSessionFactoryBean` to create the factory.
 
-Trong quá trình này, starter liên kết nguồn dữ liệu đã chọn với những thiết lập MyBatis được hỗ trợ, chẳng hạn:
+During this process, the starter wires the selected data source with supported MyBatis settings, such as:
 
-- Vị trí Mapper XML qua `mybatis.mapper-locations`.
-- File cấu hình MyBatis nếu dùng `mybatis.config-location`.
-- Thiết lập cấu hình qua nhóm `mybatis.configuration` khi dùng cách cấu hình tương ứng.
-- Type alias, TypeHandler và các thành phần mở rộng được tích hợp theo cấu hình của starter.
+- Mapper XML locations via `mybatis.mapper-locations`.
+- MyBatis configuration file if using `mybatis.config-location`.
+- Configuration settings via `mybatis.configuration` when using that configuration style.
+- Type aliases, TypeHandlers, and extension components integrated according to starter configuration.
 
-Một cấu hình tối giản cho truy vấn XML:
+A minimal configuration for XML queries:
 
 ```yaml
 mybatis:
@@ -126,68 +126,68 @@ mybatis:
     map-underscore-to-camel-case: true
 ```
 
-`map-underscore-to-camel-case` giúp ánh xạ tên như `product_name` sang thuộc tính `productName` trong những trường hợp ánh xạ tự động phù hợp. Nó không sửa được một `resultMap` sai hoặc một SQL không chọn ra cột cần thiết.
+`map-underscore-to-camel-case` helps map column names like `product_name` to a property `productName` in suitable auto-mapping cases. It cannot fix a broken `resultMap` or a SQL query that fails to select the needed column.
 
-Không đồng thời chọn nhiều nguồn cấu hình MyBatis có thể xung đột mà chưa hiểu cách starter áp dụng chúng. Ví dụ dùng file cấu hình qua `config-location` và cấu hình Java/YAML trực tiếp cần được tổ chức theo cơ chế được hỗ trợ.
+Do not simultaneously pick multiple potentially conflicting MyBatis configuration sources without understanding how the starter applies them. For example, using a config file via `config-location` alongside direct Java/YAML configuration must be organized according to supported mechanisms.
 
-### 5.1. Bean factory tự tạo khiến phần tạo factory mặc định rút lui
+### 5.1. A Manual Factory Bean Causes the Default Factory Creation to Back Off
 
 ```java
 @Bean("customSqlSessionFactory")
 public SqlSessionFactory customSqlSessionFactory(...) {
-    // Cấu hình factory theo nhu cầu riêng.
+    // Configure the factory for custom needs.
 }
 ```
 
-Điểm quan trọng là **kiểu bean**, không chỉ tên bean. Một factory tự khai báo không cần có đúng tên `sqlSessionFactory` để ảnh hưởng điều kiện tạo factory mặc định.
+What matters is the **bean type**, not just the bean name. A manually declared factory does not need to be named `sqlSessionFactory` to affect the default factory creation condition.
 
-Khi tự tạo factory, không mặc định rằng mọi thuộc tính `mybatis.*` vẫn được starter áp dụng vào đối tượng đó. Mã tạo factory phải cấu hình hoặc sử dụng các thành phần hỗ trợ thích hợp để đạt hành vi mong muốn.
+When creating a factory manually, do not assume every `mybatis.*` property will still be applied to that object by the starter. The factory creation code must configure or use the appropriate supporting components to achieve the desired behavior.
 
-## 6. Điều kiện tạo SqlSessionTemplate
+## 6. Conditions for Creating SqlSessionTemplate
 
-Khi tự cấu hình MyBatis đang hoạt động, có factory sử dụng được và chưa có bean `SqlSessionTemplate` phù hợp làm điều kiện rút lui, starter có thể tạo template.
+When MyBatis auto-configuration is active, a usable factory exists, and no matching `SqlSessionTemplate` bean causes backoff, the starter can create the template.
 
-Template được liên kết với factory đã chọn. Loại Executor có thể được cấu hình qua thiết lập của starter, ví dụ:
+The template is linked to the selected factory. The executor type can be configured through starter settings, for example:
 
 ```yaml
 mybatis:
   executor-type: SIMPLE
 ```
 
-Nếu không chỉ định riêng, cơ chế tạo template dùng lựa chọn mặc định tương ứng của cấu hình MyBatis. Đừng thay đổi ExecutorType giữa những lời gọi đang dùng cùng phiên trong một giao dịch chỉ bằng cách sửa một thuộc tính cấu hình.
+If not specified, template creation uses the corresponding default from MyBatis configuration. Do not change `ExecutorType` mid-way between calls sharing the same session in a transaction simply by editing a configuration property.
 
-### 6.1. Có factory thủ công nhưng chưa có template
+### 6.1. Manual Factory Exists, No Template Yet
 
-Trong trường hợp phần tự cấu hình MyBatis vẫn đủ điều kiện hoạt động, một factory do người dùng cung cấp có thể khiến bước tạo factory rút lui, trong khi bước tạo template vẫn chạy nếu chưa có template và có thể xác định được factory để inject.
+If MyBatis auto-configuration remains eligible, a user-provided factory causes the factory creation step to back off, while template creation may still run if no template exists yet and a factory can be unambiguously injected.
 
-Điều này giải thích vì sao tự tạo factory không nhất thiết đồng nghĩa phải tự tạo mọi bean còn lại. Nhưng nếu có nhiều factory và không có lựa chọn rõ ràng, việc inject factory cho template mặc định có thể không xác định được.
+This explains why defining a factory manually does not necessarily mean defining every remaining bean manually. However, if multiple factories exist without a clear choice, injecting a factory into the default template can become ambiguous.
 
-Ngoài ra, điều kiện cấp ngoài như lựa chọn `DataSource` vẫn cần được thỏa. Có một factory thủ công không tự làm mọi điều kiện của lớp tự cấu hình MyBatis biến mất.
+Additionally, outer conditions such as `DataSource` selection still need to be satisfied. Having a manual factory does not make all conditions of the MyBatis auto-configuration layer disappear.
 
-### 6.2. Có template thủ công
+### 6.2. Manual Template Exists
 
-Nếu đã có `SqlSessionTemplate`, starter không cần tạo một template mặc định khác. Tuy nhiên, nó vẫn có thể tạo factory nếu bước tạo factory chưa bị một bean hiện có làm rút lui và các điều kiện khác còn thỏa.
+If a `SqlSessionTemplate` already exists, the starter does not need to create another default template. However, it can still create a factory if factory creation has not backed off due to an existing bean and other conditions remain satisfied.
 
-Vì thế, cần kiểm tra template thủ công đang trỏ tới factory nào. Việc context có một factory được tạo tự động không chứng minh mọi Mapper đều dùng factory đó.
+Therefore, check which factory a manual template points to. The presence of an auto-configured factory in the context does not prove every Mapper uses that factory.
 
-## 7. Bảng các tình huống thường gặp
+## 7. Table of Common Scenarios
 
-| Cấu hình ứng dụng | Hành vi cần kỳ vọng |
+| Application configuration | Expected behavior |
 |---|---|
-| Starter đầy đủ, một DataSource, chưa có factory/template | Có thể tự tạo bộ factory và template mặc định |
-| Một DataSource do người dùng tạo, chưa có factory/template | MyBatis có thể dùng bean đó để tạo bộ mặc định |
-| Một DataSource, một factory thủ công, chưa có template | Factory mặc định rút lui; template có thể được tạo từ factory hiện có nếu lựa chọn rõ ràng |
-| Một DataSource, template thủ công | Template mặc định rút lui; cần kiểm tra factory phía sau và bước tạo factory riêng |
-| Nhiều DataSource không có ứng viên mặc định | Không kỳ vọng starter tự chọn một nguồn ngẫu nhiên |
-| Nhiều DataSource với một ứng viên mặc định | Có thể tạo một bộ mặc định; không tự cấu hình đầy đủ từng nguồn |
-| Nhiều factory thủ công | Cần liên kết template và Mapper rõ ràng, tránh inject theo kiểu mơ hồ |
-| Thiếu lớp hạ tầng MyBatis hoặc đã loại trừ auto-configuration | Điều kiện tự cấu hình có thể không được thỏa |
+| Complete starter, one DataSource, no factory/template | Can auto-create the default factory and template set |
+| One user-created DataSource, no factory/template | MyBatis can use that bean to create the default set |
+| One DataSource, one manual factory, no template | Default factory backs off; template can be created from existing factory if unambiguous |
+| One DataSource, manual template | Default template backs off; check underlying factory and factory creation separately |
+| Multiple DataSources without a default candidate | Do not expect the starter to randomly pick one source |
+| Multiple DataSources with one default candidate | Can create one default set; does not auto-configure every source |
+| Multiple manual factories | Link templates and Mappers explicitly, avoiding ambiguous injection |
+| Missing MyBatis infrastructure classes or excluded auto-configuration | Auto-configuration conditions may not be satisfied |
 
-Từ “có thể” ở đây nhấn mạnh rằng các điều kiện khác vẫn cần hợp lệ: nguồn dữ liệu khởi tạo được, cấu hình không xung đột và tài nguyên Mapper không gây lỗi xây dựng factory.
+The word "can" here emphasizes that other conditions must also be valid: the data source initializes, configurations do not conflict, and Mapper resources do not cause factory build errors.
 
-## 8. Ví dụ một ứng dụng Boot tối giản
+## 8. Example of a Minimal Boot Application
 
-Lớp khởi động:
+Startup class:
 
 ```java
 package example;
@@ -219,47 +219,47 @@ public interface ProductMapper {
 }
 ```
 
-Trong ví dụ này, URL và thông tin xác thực được cấu hình qua `spring.datasource`, driver phù hợp có trên classpath và schema đã được chuẩn bị. Không tự khai báo factory/template nếu chưa có nhu cầu thay thế cấu hình mặc định.
+In this example, the URL and credentials are configured via `spring.datasource`, the appropriate driver is on the classpath, and the schema is prepared. Do not manually declare a factory/template unless you need to replace the default configuration.
 
-Nếu chọn SQL trong XML thay cho `@Select`, cần bảo đảm XML được đóng gói và nạp đúng. Khả năng tạo factory không tự bảo đảm mọi phương thức Mapper đều có statement hợp lệ.
+If choosing SQL in XML instead of `@Select`, ensure the XML is packaged and loaded properly. Being able to create the factory does not guarantee every Mapper method has a valid statement.
 
-## 9. Tự cấu hình thành công chưa đồng nghĩa Mapper đã dùng được
+## 9. Successful Auto-Configuration Does Not Mean Mappers Are Ready to Use
 
-Ba bean hạ tầng có thể tồn tại nhưng Mapper vẫn thiếu hoặc SQL chưa được nạp. Cần phân biệt:
+The three infrastructure beans may exist while Mappers are still missing or SQL has not been loaded. Distinguish:
 
 ```text
-Có DataSource
-    != đã tạo được SqlSessionFactory
+Has DataSource
+    != SqlSessionFactory created
 
-Có SqlSessionFactory
-    != mọi Mapper interface đã thành bean
+Has SqlSessionFactory
+    != every Mapper interface is a bean
 
-Có Mapper bean
-    != mọi phương thức có mapped statement đúng
+Has Mapper bean
+    != every method has the right mapped statement
 ```
 
-`@MapperScan` hoặc cơ chế quét Mapper tự động tương ứng chịu trách nhiệm đăng ký interface. `mapper-locations`, namespace và statement ID chịu trách nhiệm liên kết XML với phương thức.
+`@MapperScan` or the corresponding automatic Mapper scanning mechanism is responsible for registering interfaces. `mapper-locations`, namespaces, and statement IDs are responsible for binding XML to methods.
 
-Tương tự, transaction manager là một phần của hạ tầng giao dịch Spring. Không diễn giải rằng MyBatis tự tạo một transaction manager riêng chỉ vì nó đã tạo factory/template. Cần kiểm tra manager mà `@Transactional` chọn và nguồn dữ liệu được quản lý.
+Similarly, the transaction manager is part of Spring's transaction infrastructure. Do not interpret MyBatis creating a factory/template as MyBatis automatically creating a separate transaction manager. Check which manager `@Transactional` selects and which data source is managed.
 
-## 10. Chẩn đoán bằng báo cáo điều kiện
+## 10. Diagnosing with the Condition Evaluation Report
 
-Spring Boot cung cấp báo cáo điều kiện tự cấu hình. Có thể khởi động ứng dụng với tùy chọn debug để quan sát các cấu hình khớp và không khớp:
+Spring Boot provides an auto-configuration condition evaluation report. You can start the application with the debug option to inspect matched and unmatched configurations:
 
 ```text
 java -jar app.jar --debug
 ```
 
-Trong báo cáo, tìm các mục liên quan đến tự cấu hình nguồn dữ liệu và MyBatis. Cần phân biệt hai nhóm tình huống:
+In the report, look for entries related to data source auto-configuration and MyBatis. Distinguish two categories of situations:
 
-- **Điều kiện không khớp:** cấu hình không tham gia, chẳng hạn thiếu ứng viên DataSource hoặc đã có bean thay thế.
-- **Điều kiện khớp nhưng tạo bean thất bại:** cấu hình đã được chọn nhưng gặp lỗi driver, kết nối, XML hoặc cấu hình MyBatis.
+- **Condition did not match:** configuration did not participate, e.g., missing DataSource candidate or a replacement bean already exists.
+- **Condition matched but bean creation failed:** configuration was selected, but hit a driver, connection, XML, or MyBatis configuration error.
 
-Hai nhóm này cần hướng sửa khác nhau. Thêm `@MapperScan` không sửa được lỗi tạo pool; thêm driver không sửa được việc Mapper XML có statement trùng ID.
+These two groups require different fixes. Adding `@MapperScan` will not fix a pool creation failure; adding a driver will not fix a Mapper XML with duplicate statement IDs.
 
-### 10.1. Quan sát các bean thực tế
+### 10.1. Observing the Actual Beans
 
-Trong một cấu hình chẩn đoán cục bộ, có thể liệt kê tên bean:
+In a local diagnostic configuration, you can list bean names:
 
 ```java
 @Bean
@@ -274,34 +274,34 @@ public ApplicationRunner inspectPersistence(ApplicationContext context) {
 }
 ```
 
-`ApplicationRunner` thuộc Spring Boot; `ApplicationContext` thuộc Spring. Đoạn mã được đặt trong một lớp cấu hình đang được nạp và giả định các kiểu còn lại được import phù hợp.
+`ApplicationRunner` belongs to Spring Boot; `ApplicationContext` belongs to Spring. The snippet is placed in an active configuration class and assumes the remaining types are imported appropriately.
 
-Số lượng và tên bean giúp thấy cấu hình đã tạo ra điều gì. Khi có nhiều factory/template, cần kiểm tra thêm mối liên kết phía sau và Mapper scan nào sử dụng từng bean, không chỉ đếm số lượng.
+Bean counts and names show what the configuration created. With multiple factories/templates, also inspect downstream links and which Mapper scan uses each bean rather than only counting beans.
 
-## 11. Một quy trình tìm nguyên nhân theo thứ tự
+## 11. An Ordered Root-Cause Procedure
 
-| Giai đoạn | Câu hỏi cần trả lời |
+| Stage | Questions to answer |
 |---|---|
-| Classpath | Có starter, MyBatis-Spring và driver phù hợp không? |
-| Nguồn dữ liệu | DataSource nào tồn tại, có khởi tạo được và có ứng viên mặc định rõ ràng không? |
-| Factory | Tự cấu hình có tạo factory hay đã rút lui vì bean thủ công? |
-| Thuộc tính | Các giá trị `mybatis.*` có được áp dụng vào factory thực sự dùng không? |
-| Template | Template nào được tạo và đang trỏ tới factory nào? |
-| Mapper | Package nào được quét, XML nào được nạp và Mapper gắn với template/factory nào? |
-| Giao dịch | Transaction manager nào quản lý DataSource tương ứng? |
+| Classpath | Are the starter, MyBatis-Spring, and matching driver present? |
+| Data source | Which DataSources exist, can they initialize, and is there a clear default candidate? |
+| Factory | Did auto-configuration create the factory or back off due to a manual bean? |
+| Properties | Are `mybatis.*` values applied to the factory actually in use? |
+| Template | Which template was created and which factory does it point to? |
+| Mapper | Which packages are scanned, which XMLs are loaded, and which template/factory are Mappers bound to? |
+| Transactions | Which transaction manager manages the corresponding DataSource? |
 
-Quy trình này giúp tránh một kiểu sửa phổ biến: thêm cấu hình thủ công cho tất cả bean ngay khi gặp lỗi đầu tiên. Việc thêm bean có thể làm những phần tự cấu hình trước đó hoạt động tốt bị rút lui, tạo thêm một chuỗi thay đổi khó theo dõi.
+This sequence avoids a common debugging mistake: adding manual configuration for every bean as soon as the first error appears. Adding beans can cause previously working auto-configurations to back off, creating a hard-to-trace chain of changes.
 
-## 12. Khi nào nên chuyển sang cấu hình tường minh?
+## 12. When to Switch to Explicit Configuration
 
-Tự cấu hình phù hợp với trường hợp một nguồn dữ liệu và các tùy chọn MyBatis thông thường. Cấu hình tường minh hữu ích khi ứng dụng có nhiều nguồn, nhiều factory/template, loại Executor khác nhau hoặc nhu cầu tùy biến vòng đời tạo factory.
+Auto-configuration fits a single data source and standard MyBatis options. Explicit configuration is useful when the application has multiple sources, multiple factories/templates, different Executor types, or custom factory lifecycle requirements.
 
-Khi tự khai báo, hãy thể hiện cả bộ liên kết: nguồn dữ liệu, factory, template hoặc lựa chọn template của Mapper, cùng transaction manager. Đặt tên bean rõ ràng và tránh các phạm vi scan chồng lấn.
+When declaring manually, express the full linkage: data source, factory, template or Mapper template selection, and transaction manager. Give beans clear names and avoid overlapping scan ranges.
 
-Không cần chọn “tất cả tự động” hoặc “tất cả thủ công” cho mọi dự án. Cơ chế điều kiện cho phép thay thế từng phần, nhưng người viết ứng dụng phải biết phần nào đã được thay thế và phần nào vẫn đang do starter tạo.
+You do not have to choose "all automatic" or "all manual" for every project. Conditional configuration lets you replace individual parts, but the application author must know which parts were replaced and which are still created by the starter.
 
-## 13. Cách kiểm chứng kết quả
+## 13. How to Verify the Result
 
-Sau khi context khởi động, dùng một Mapper thật để chạy truy vấn nhỏ trên nguồn dữ liệu mong muốn. Nếu có giao dịch ghi, kiểm tra thêm một luồng commit và một luồng rollback sau nhiều thao tác.
+After the context starts, use a real Mapper to run a small query against the desired data source. If write transactions exist, also test a commit flow and a rollback flow across multiple operations.
 
-Một cấu hình thành công cần đáp ứng cả hai mặt: các bean cần thiết được tạo đúng điều kiện, và đường thực thi Mapper đi qua đúng factory, template, nguồn dữ liệu cùng giao dịch. Báo cáo điều kiện giải thích vì sao bean tồn tại; phép thử truy cập dữ liệu xác nhận những bean ấy phối hợp đúng trong ứng dụng.
+A successful configuration must satisfy both sides: the required beans are created under the right conditions, and the Mapper execution path flows through the right factory, template, data source, and transaction. The condition evaluation report explains why beans exist; data access tests confirm those beans cooperate properly in the application.

@@ -1,30 +1,30 @@
-# 206 Partial Content, Content-Range và Accept-Ranges
+# 206 Partial Content, Content-Range, and Accept-Ranges
 
-Một trình tải xuống lưu được 400 byte đầu của tài nguyên dài 1.000 byte rồi mất mạng. Khi kết nối trở lại, nó gửi `Range: bytes=400-` và muốn nhận **đúng phần còn thiếu**. Nếu server thực sự đáp ứng, response thường mang status **`206 Partial Content`**; trường **`Content-Range`** xác nhận byte đầu, byte cuối và tổng độ dài của **selected representation**. Trường **`Accept-Ranges`** giúp server quảng bá rằng nó có hỗ trợ range units, nhưng **không phải cam kết mọi request Range đều được trả `206`**.
+A downloader saves the first 400 bytes of a 1,000-byte resource before the network drops. Once reconnected, it sends `Range: bytes=400-` asking for **just the missing portion**. If the server fulfills the request, the response typically carries status **`206 Partial Content`**, and **`Content-Range`** confirms the start byte, end byte, and total length of the **selected representation**. **`Accept-Ranges`** lets the server advertise supported range units, yet it is **not a promise that every Range request will return `206`**.
 
-Ba khái niệm này có quan hệ chặt chẽ, nhưng phục vụ ba câu hỏi khác nhau:
+These three concepts are closely related, yet answer three different questions:
 
-- **`206 Partial Content`:** “Server đang gửi **một phần** của biểu diễn, theo một yêu cầu phạm vi đã được xử lý.”
-- **`Content-Range`:** “Phần đang gửi nằm ở **những vị trí nào** trong biểu diễn nào, và tổng độ dài bao nhiêu nếu biết?”
-- **`Accept-Ranges`:** “Server **quảng bá khả năng hỗ trợ** những đơn vị range nào cho tài nguyên này?”
+- **`206 Partial Content`:** "The server is sending **part** of the representation in response to a processed range request."
+- **`Content-Range`:** "Which **positions** in which representation is this slice from, and what is the total length if known?"
+- **`Accept-Ranges`:** "Which range units does the server **advertise support for** on this resource?"
 
-Bài học thuộc chương **Tệp và phạm vi** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Module nhằm hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, đồng thời thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải. Ở đây, chúng ta tập trung vào **cách đọc và phát sinh phản hồi tải một phần**, kiểm tra số byte, tính nhất quán giữa client–CDN–origin và lỗi khi tải tiếp.
+This lesson belongs to the **Files and Ranges** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module aims to give a complete picture of the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, alongside caching, redirects, content negotiation, and transport errors. Here we focus on **interpreting and producing partial-download responses**, verifying byte counts, maintaining client–CDN–origin consistency, and handling resume failures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa chính xác của response `206`, so sánh với `200`, `304`, `412` và `416`.
-- Kiểm tra cú pháp `Content-Range: bytes first-last/total` và `Content-Range: bytes */total`, tính độ dài bằng số học byte 0-based.
-- Hiểu khi nào `Accept-Ranges: bytes`, `none` hoặc sự **vắng mặt** của trường có ý nghĩa.
-- Phân tích `206` đơn phạm vi và `206` nhiều phạm vi `multipart/byteranges` mà không ghép nhầm boundary vào dữ liệu tệp.
-- Áp dụng ETag mạnh, `If-Range`, `Content-Encoding`, `Vary` và chính sách cache để tải tiếp an toàn.
-- Thực hành bằng `curl`, Java `HttpClient` và Spring Boot, bao gồm cách test trường hợp khó.
-- Phát hiện response sai, range abuse và nguy cơ lộ dữ liệu khi chỉ trả một phần tệp.
+- Explain the exact meaning of a `206` response compared to `200`, `304`, `412`, and `416`.
+- Check the syntax of `Content-Range: bytes first-last/total` and `Content-Range: bytes */total`, computing lengths with 0-based byte arithmetic.
+- Understand when `Accept-Ranges: bytes`, `none`, or the **absence** of the field is meaningful.
+- Parse single-range `206` and multi-range `206 multipart/byteranges` without mistakenly splicing boundaries into file data.
+- Apply strong ETags, `If-Range`, `Content-Encoding`, `Vary`, and cache policies for safe resumption.
+- Practice using `curl`, Java `HttpClient`, and Spring Boot, including testing tricky edge cases.
+- Detect malformed responses, range abuse, and data-leak risks when serving partial files.
 
-## 1. Đặt `206`, `Content-Range` và `Accept-Ranges` đúng vị trí
+## 1. Putting `206`, `Content-Range`, and `Accept-Ranges` in Place
 
-### 1.1. Một lượt request–response có đủ ba thành phần
+### 1.1. A Single Request–Response Exchange Showing All Three
 
-**Client yêu cầu 100 byte đầu:**
+**Client requests the first 100 bytes:**
 
 ```http
 GET /v1/files/f-42/download HTTP/1.1
@@ -33,7 +33,7 @@ Range: bytes=0-99
 
 ```
 
-**Server trả một phần:**
+**Server returns a partial slice:**
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -43,57 +43,57 @@ Content-Range: bytes 0-99/1000
 Content-Length: 100
 ETag: "file-v7"
 
-[đúng 100 byte của biểu diễn, không hiển thị ở đây]
+[exact 100 bytes of the representation, not shown here]
 ```
 
-Dòng content trong ngoặc vuông là **chú thích**, không phải 100 byte thật. Khi truyền HTTP/1.1, các dòng header dùng CRLF; `Content-Length: 100` phải khớp đúng 100 byte content gửi trên wire nếu trường đó được sử dụng.
+The bracketed line is a **note**, not literally 100 bytes. Over HTTP/1.1, header lines use CRLF; `Content-Length: 100` must match the exact 100 content bytes transmitted on the wire if that field is present.
 
-| Trường/status | Cấp độ | Ai gửi? | Trả lời câu hỏi |
+| Field / status | Level | Sender | Question answered |
 |---|---|---|---|
-| `Range: bytes=0-99` | Request header | Client | Muốn nhận đoạn byte nào? |
-| **`206 Partial Content`** | Response status | Server hoặc intermediary tạo response | Response này đã đáp ứng một phần biểu diễn? |
-| **`Content-Range: bytes 0-99/1000`** | Response header | Server | Đã trả phần nào, biểu diễn dài bao nhiêu? |
-| **`Accept-Ranges: bytes`** | Response header | Server | Đơn vị phạm vi nào được quảng bá là hỗ trợ? |
-| `Content-Length: 100` | Response header | Server | Nội dung **response hiện tại** có bao nhiêu byte? |
-| `ETag: "file-v7"` | Response header | Server | Validator cho representation được chọn. |
+| `Range: bytes=0-99` | Request header | Client | Which byte slice is requested? |
+| **`206 Partial Content`** | Response status | Server or intermediary generating the response | Did this response satisfy part of a representation? |
+| **`Content-Range: bytes 0-99/1000`** | Response header | Server | Which slice was returned, and how long is the representation? |
+| **`Accept-Ranges: bytes`** | Response header | Server | Which range unit is advertised as supported? |
+| `Content-Length: 100` | Response header | Server | How many bytes are in the **current response's** content? |
+| `ETag: "file-v7"` | Response header | Server | Validator for the selected representation. |
 
-**Phân biệt quan trọng:** `Content-Range` không thay `Content-Length`; `Accept-Ranges` không thay `Content-Range`; và **không thể suy `206` chỉ từ việc thấy `Accept-Ranges: bytes`**.
+**Key distinction:** `Content-Range` does not replace `Content-Length`; `Accept-Ranges` does not replace `Content-Range`; and **you cannot infer `206` solely from seeing `Accept-Ranges: bytes`**.
 
-### 1.2. Sơ đồ xử lý
+### 1.2. Processing Flowchart
 
 ```mermaid
 flowchart TD
-    A["GET /files/f-42 + Range: bytes=..."] --> B["Xác thực, kiểm tra quyền và chọn representation"]
-    B --> C["Đánh giá conditional request trước Range"]
-    C --> D{"GET nếu bỏ Range sẽ là 200?"}
-    D -- "Không" --> E["304, 412, 401, 403, 404... theo điều kiện"]
-    D -- "Có" --> F{"If-Range có và còn khớp?"}
-    F -- "Không khớp" --> G["200: toàn representation"]
-    F -- "Không có / khớp" --> H{"Server xử lý Range?"}
-    H -- "Bỏ qua" --> G
-    H -- "Có byte thỏa mãn" --> I["206 + Content-Range + đúng byte"]
-    H -- "Không thỏa mãn / từ chối" --> J["416 theo quy tắc"]
+    A["GET /files/f-42 + Range: bytes=..."] --> B["Authenticate, authorize, and select representation"]
+    B --> C["Evaluate conditional requests before Range"]
+    C --> D{"Would GET without Range return 200?"}
+    D -- "No" --> E["304, 412, 401, 403, 404... per conditions"]
+    D -- "Yes" --> F{"If-Range present and matching?"}
+    F -- "Mismatch" --> G["200: full representation"]
+    F -- "Absent / match" --> H{"Does server process Range?"}
+    H -- "Ignore" --> G
+    H -- "Satisfiable bytes" --> I["206 + Content-Range + exact bytes"]
+    H -- "Unsatisfiable / rejected" --> J["416 per rules"]
 ```
 
-Sơ đồ minh họa **ngữ nghĩa**, không phải một thuật toán bắt buộc mọi server phải thực hiện đúng từng lệnh. Server có thể quyết định bỏ qua `Range`; CDN có thể thực hiện xử lý byte ranges thay origin. Điều quan trọng là **response cuối phải nhất quán với nội dung thực gửi**.
+The diagram illustrates **semantics**, not a mandatory step-by-step algorithm every server must execute identically. A server may choose to ignore `Range`; a CDN may serve byte ranges on behalf of the origin. What matters is that the **final response matches the actual transmitted content**.
 
-### 1.3. Byte offsets đếm từ 0 và gồm hai đầu
+### 1.3. Byte Offsets Are 0-Based and Inclusive
 
-Một biểu diễn có `N = 1.000` byte có vị trí hợp lệ **0 đến 999**. Range `bytes=0-99` có độ dài:
+A representation of `N = 1,000` bytes has valid offsets **0 through 999**. The range `bytes=0-99` has length:
 
 \[
-99 - 0 + 1 = 100\ \text{byte}.
+99 - 0 + 1 = 100\ \text{bytes}.
 \]
 
-Tương tự, `bytes=400-999` gồm **600 byte**. Không đánh số từ 1, không dùng độ dài chuỗi Unicode hoặc tên file để tính offset. Byte ranges tác động đến **byte của selected representation**, không phải số dòng PDF, số ký tự CSV hoặc số khung hình video.
+Similarly, `bytes=400-999` spans **600 bytes**. Never use 1-based indexing, and never use Unicode string lengths or filenames to compute offsets. Byte ranges operate on the **bytes of the selected representation**, not PDF lines, CSV characters, or video frames.
 
-## 2. `206 Partial Content` chính xác có nghĩa gì?
+## 2. What Exactly Does `206 Partial Content` Mean?
 
-`206` là **status thành công** thuộc nhóm 2xx, nhưng nó không nói “đã tải xong toàn bộ file”. Nó nói server đang hoàn thành yêu cầu **bằng cách gửi một hoặc nhiều phần của selected representation**, theo ngữ nghĩa range.
+`206` is a **2xx success status**, yet it does not mean "the entire file has finished downloading." It means the server is fulfilling the request **by sending one or more parts of the selected representation** under range semantics.
 
-### 2.1. Trường hợp một phạm vi duy nhất
+### 2.1. Single-Range Case
 
-Giả sử representation là đúng 16 byte ASCII:
+Suppose a representation is exactly 16 ASCII bytes:
 
 ```text
 Offset:  0000000000111111
@@ -101,7 +101,7 @@ Offset:  0000000000111111
 Bytes:   0123456789ABCDEF
 ```
 
-Client yêu cầu:
+Client requests:
 
 ```http
 GET /examples/sixteen.txt HTTP/1.1
@@ -110,7 +110,7 @@ Range: bytes=5-9
 
 ```
 
-Server có thể trả **một response đầy đủ, đối chiếu được byte**:
+Server may return a **complete, byte-verifiable response**:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -122,22 +122,22 @@ Accept-Ranges: bytes
 56789
 ```
 
-Ở ví dụ này, body `56789` thật sự có **5 byte ASCII**. `Content-Range` ghi **vị trí 5–9** trong representation dài 16 byte; `Content-Length` ghi 5 byte của **response hiện tại**.
+In this example, the body `56789` literally has **5 ASCII bytes**. `Content-Range` records **positions 5–9** of the 16-byte representation; `Content-Length` records the 5 bytes of the **current response**.
 
-Nếu server gửi `Content-Range: bytes 5-9/16` mà body lại chứa `456789` (6 byte), response đã **mâu thuẫn** về dữ liệu; một downloader không được lặng lẽ ghép vào file tạm.
+If the server sent `Content-Range: bytes 5-9/16` while the body contained `456789` (6 bytes), the response would be **self-contradictory**; a downloader must never silently splice it into a temporary file.
 
-### 2.2. Tại sao `206` không được hiểu đơn giản là “HTTP OK”?
+### 2.2. Why `206` Must Not Be Treated Simply as "HTTP OK"
 
-Một client có thể kiểm tra `response.ok` trong browser hoặc `200 <= status < 300` rồi ghi body ra tệp. Cách đó chưa đủ:
+A client might check `response.ok` in a browser or `200 <= status < 300` and write the body straight to a file. That is insufficient:
 
-- `206` chứa **một phần**, không phải file hoàn chỉnh.
-- `206` có thể là **multipart/byteranges**, bao gồm MIME boundary và part headers.
-- `Content-Length` của `206` thường **khác** tổng độ dài tài nguyên.
-- Một byte range phải được đặt vào **đúng offset**; append sai chỗ tạo file hỏng.
+- `206` carries **a slice**, not the complete file.
+- `206` can be **`multipart/byteranges`**, including MIME boundaries and part headers.
+- `Content-Length` on `206` usually **differs** from the total resource length.
+- A byte range must be written at the **exact offset**; appending at the wrong offset corrupts the file.
 
-**Client tải tệp cần nhánh xử lý `206` riêng**, ngay cả khi nhiều HTTP libraries coi nó là “request thành công”.
+**File download clients need a dedicated branch for `206`**, even though HTTP libraries classify it as a "successful" status.
 
-### 2.3. `206` với `Content-Type` và `Content-Disposition`
+### 2.3. `206` with `Content-Type` and `Content-Disposition`
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -146,22 +146,22 @@ Content-Disposition: attachment; filename="report.pdf"
 Content-Range: bytes 4096-8191/12288
 Content-Length: 4096
 
-[4096 byte PDF của representation, không hiển thị]
+[4096 PDF bytes of the representation, not shown]
 ```
 
-Hai trường đầu vẫn mang ngữ nghĩa bình thường:
+The first two fields retain their normal meanings:
 
-- `Content-Type: application/pdf` mô tả media type của selected representation.
-- `Content-Disposition: attachment; filename="report.pdf"` gợi ý tên và cách client xử lý khi lưu.
-- `Content-Range` mô tả **phạm vi byte**.
+- `Content-Type: application/pdf` describes the selected representation's media type.
+- `Content-Disposition: attachment; filename="report.pdf"` suggests how the client should handle and name the saved file.
+- `Content-Range` describes the **byte range**.
 
-Filename không phải ETag hoặc ID phiên bản: không được ghép hai đoạn từ hai file khác nhau chỉ vì cùng có tên `report.pdf`.
+A filename is not an ETag or version ID: never splice two slices from two different files simply because both carry `report.pdf`.
 
-### 2.4. Header metadata của `206` và representation
+### 2.4. Metadata Headers on `206` and the Representation
 
-Một `206` có thể mang những trường như `Date`, `Cache-Control`, `ETag`, `Expires`, `Content-Location` hoặc `Vary` nếu cần theo quy tắc HTTP. Các trường này hỗ trợ cache và xác định **biểu diễn được chọn**, không chỉ làm đẹp response.
+A `206` response can include fields like `Date`, `Cache-Control`, `ETag`, `Expires`, `Content-Location`, or `Vary` as required by HTTP rules. These fields support caching and identify the **selected representation**, rather than merely decorating the response.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -172,91 +172,91 @@ ETag: "sha256-version-a"
 Cache-Control: private, max-age=60
 Vary: Accept-Encoding
 
-[512 byte thực tế]
+[512 actual bytes]
 ```
 
-Đây là **minh họa logic** chưa chứa 512 byte thật. Nếu response thay đổi theo `Accept-Encoding`, `Vary` và ETag phải nhất quán với biến thể đã chọn. Không lấy một validator tùy tiện từ tên tệp hoặc database row mà bỏ qua việc representation bytes có thể khác nhau.
+This is a **logical illustration** omitting the real 512 bytes. If the response varies by `Accept-Encoding`, `Vary` and `ETag` must match the selected variant. Never invent an arbitrary validator from a filename or database row while ignoring that the representation's bytes may differ.
 
-## 3. `Content-Range`: đọc đúng cú pháp và phép tính
+## 3. `Content-Range`: Reading Syntax and Arithmetic Correctly
 
-`Content-Range` được dùng để nói **phần nào của một representation** đang được gửi, hoặc **tổng độ dài** khi Range không thể thỏa mãn.
+`Content-Range` states **which part of a representation** is being sent, or the **total length** when a Range cannot be satisfied.
 
-### 3.1. Cú pháp byte-range ở response `206`
+### 3.1. Byte-Range Syntax in `206` Responses
 
-Với byte range đơn, dạng thường thấy:
+For a single byte range, the standard form is:
 
 ```http
 Content-Range: bytes 100-199/1000
 ```
 
-Phân tích:
+Breakdown:
 
-| Phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
 | `bytes` | Range unit. |
-| Khoảng trắng sau `bytes` | Thuộc cú pháp `Content-Range`. |
-| `100` | Vị trí byte đầu **tính từ 0**. |
-| `199` | Vị trí byte cuối **bao gồm**. |
-| `/1000` | Tổng độ dài của selected representation là 1.000 byte. |
+| Space after `bytes` | Required by `Content-Range` syntax. |
+| `100` | Start byte position, **0-based**. |
+| `199` | End byte position, **inclusive**. |
+| `/1000` | Total length of the selected representation is 1,000 bytes. |
 
-Không nhầm với cú pháp **request**:
+Do not confuse with **request** syntax:
 
 ```text
 Range: bytes=100-199
 Content-Range: bytes 100-199/1000
 ```
 
-**Request** có dấu `=` sau `bytes`; **response `Content-Range`** sử dụng dấu cách và `/total`.
+**Requests** use `=` after `bytes`; **response `Content-Range`** uses a space and `/total`.
 
-### 3.2. Điều kiện hợp lệ của phạm vi đã phục vụ
+### 3.2. Validity Constraints for a Served Range
 
-Với tổng độ dài biết trước và lớn hơn 0, một `Content-Range: bytes first-last/total` cần có:
+When the total length is known and greater than 0, `Content-Range: bytes first-last/total` must satisfy:
 
 \[
 0 \leq \text{first} \leq \text{last} < \text{total}.
 \]
 
-Độ dài phần byte:
+Byte length of the slice:
 
 \[
 \text{bodyBytes}=\text{last}-\text{first}+1
 \]
 
-cho **một range đơn giản không có MIME multipart overhead** và không bị một content coding khác làm nhầm lẫn khái niệm byte representation.
+for a **single range without MIME multipart overhead** and without another content coding confusing representation bytes.
 
-| `Content-Range` | Hợp lệ về giới hạn với total đã khai? | Độ dài phần |
+| `Content-Range` | Valid bounds for declared total? | Slice length |
 |---|---|---:|
-| `bytes 0-0/1000` | Có | 1 |
-| `bytes 0-99/1000` | Có | 100 |
-| `bytes 950-999/1000` | Có | 50 |
-| `bytes 0-999/1000` | Có | 1.000 |
-| `bytes 0-1000/1000` | **Không**: last không nhỏ hơn total. | — |
-| `bytes 200-199/1000` | **Không**: last nhỏ hơn first. | — |
-| `bytes 0-0/0` | **Không**: representation rỗng không có byte số 0. | — |
+| `bytes 0-0/1000` | Yes | 1 |
+| `bytes 0-99/1000` | Yes | 100 |
+| `bytes 950-999/1000` | Yes | 50 |
+| `bytes 0-999/1000` | Yes | 1,000 |
+| `bytes 0-1000/1000` | **No**: `last` is not less than `total`. | — |
+| `bytes 200-199/1000` | **No**: `last` is less than `first`. | — |
+| `bytes 0-0/0` | **No**: empty representation has no byte 0. | — |
 
-**Một response `206` không tự trở nên hợp lệ chỉ vì header parse được**. Client còn phải so sánh phạm vi với `Range` mình đã yêu cầu, byte count, validator và cách content coding thực tế.
+**A `206` response does not become valid solely because its header parses.** Clients must also check that the interval matches the requested `Range`, byte count, validator, and actual content coding.
 
-### 3.3. Khi tổng độ dài chưa biết: `*`
+### 3.3. When Total Length Is Unknown: `*`
 
-Cú pháp `Content-Range` cho phép phần complete length là dấu `*` khi chưa biết tổng độ dài:
+`Content-Range` syntax allows `*` for the complete length when total length is unknown:
 
 ```http
 Content-Range: bytes 100-199/*
 ```
 
-Điều đó nói “đang trả byte 100 đến 199, **chưa công bố tổng độ dài**”. Nó **không** nói tổng độ dài bằng 0 hay “vô hạn”. Với downloader muốn xác minh hoàn tất toàn file, chưa có tổng độ dài thì không thể chỉ dùng header này để kết luận đã đủ dữ liệu.
+That states "returning bytes 100 through 199; **total length undisclosed/unknown**." It does **not** mean the total length is 0 or "infinite." For a downloader needing to verify full-file completion, an unknown total length means this header alone cannot confirm all data has arrived.
 
-Trong các API download file ổn định, việc biết tổng độ dài thường hữu ích cho resume, kiểm tra `416` và UI tiến độ; nên cung cấp nếu server có dữ liệu chính xác.
+In stable file-download APIs, knowing total length is valuable for resumption, `416` checks, and progress UIs; provide it whenever the server has accurate size data.
 
-### 3.4. `Content-Range` trên `416` dùng dạng dấu sao trước dấu gạch
+### 3.4. `Content-Range` on `416` Uses an Asterisk Before the Slash
 
-Nếu tài nguyên dài 1.000 byte nhưng request:
+If a resource is 1,000 bytes long and the request:
 
 ```http
 Range: bytes=2000-2999
 ```
 
-không thể được đáp ứng, response có thể có:
+cannot be satisfied, the response may contain:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -265,43 +265,43 @@ Content-Length: 0
 
 ```
 
-**`bytes */1000` không mô tả một đoạn byte**, mà thông báo độ dài hiện tại của representation. Phải phân biệt với:
+**`bytes */1000` does not describe a byte slice**; it reports the representation's current total length. Distinguish:
 
-- `bytes 0-99/1000`: một **phạm vi đã phục vụ**;
-- `bytes */1000`: **không có phạm vi nào được phục vụ**, công bố tổng độ dài.
+- `bytes 0-99/1000`: a **served range**;
+- `bytes */1000`: **no range served**, reporting total length.
 
-Đừng lấy `Content-Range` của `416` rồi cố parse `first-last`; phần trước `/` là `*` chứ không phải một cặp chỉ số.
+Never take a `416`'s `Content-Range` and try to parse `first-last`; the part before `/` is `*`, not an index pair.
 
-### 3.5. Không được lấy `Content-Length` thay cho total
+### 3.5. Never Substitute `Content-Length` for Total Length
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 206 Partial Content
 Content-Range: bytes 200-299/1000
 Content-Length: 100
 
-[100 byte thực tế]
+[100 actual bytes]
 ```
 
-**100** là byte của **response hiện tại**, còn **1.000** là total length của selected representation. Khi server trả nhiều range bằng `multipart/byteranges`, `Content-Length` có thể lớn hơn tổng byte hữu ích vì thêm boundary, CRLF và part headers.
+**100** is the bytes of the **current response**, whereas **1,000** is the total length of the selected representation. When the server returns multiple ranges via `multipart/byteranges`, `Content-Length` can exceed the sum of useful payload bytes due to boundaries, CRLFs, and part headers.
 
-### 3.6. Những sai lệch không thể bỏ qua
+### 3.6. Mismatches That Must Not Be Ignored
 
-| Header hoặc body | Vấn đề |
+| Header or body | Issue |
 |---|---|
-| `206` một range nhưng không có `Content-Range` | Không đáp ứng đúng yêu cầu metadata của một range đơn trong `206`. |
-| `Content-Range: bytes 100-199/150` | `last` vượt total. |
-| `Content-Range: bytes 100-99/1000` | Range đảo ngược. |
-| `Content-Range: bytes 0-99/1000`, body 80 byte | Body không khớp phạm vi đã công bố nếu đã nhận hết response. |
-| `Content-Range: bytes 0-99/1000`, body có 100 byte nhưng sai phiên bản | Byte count đúng vẫn có thể **hỏng dữ liệu**. |
-| `Content-Range` bị gắn ở cấp ngoài của response `multipart/byteranges` | Không đúng vị trí cho đa phạm vi; mỗi part cần phạm vi riêng. |
+| Single-range `206` without `Content-Range` | Fails to provide required metadata for a single-range `206`. |
+| `Content-Range: bytes 100-199/150` | `last` exceeds `total`. |
+| `Content-Range: bytes 100-99/1000` | Inverted range. |
+| `Content-Range: bytes 0-99/1000`, 80-byte body | Body mismatches declared range when response ended. |
+| `Content-Range: bytes 0-99/1000`, 100-byte body from wrong version | Matching byte count can still **corrupt data**. |
+| `Content-Range` placed at outer level of `multipart/byteranges` response | Wrong placement for multi-range; each part needs its own range. |
 
-Một parser HTTP và byte-range client cần có kiểm tra về **số lớn, overflow, giới hạn first/last/total và cú pháp chính xác**. Đừng dùng `parseInt` mà không giới hạn hoặc `split("-")` đơn giản để đọc dữ liệu từ Internet.
+HTTP parsers and byte-range clients must enforce checks for **huge integers, overflow, `first`/`last`/`total` bounds, and exact syntax**. Never use unbounded `parseInt` or naive `split("-")` on data from the Internet.
 
-## 4. `Accept-Ranges`: khả năng được quảng bá, không phải cam kết
+## 4. `Accept-Ranges`: Advertised Capability, Not a Guarantee
 
-`Accept-Ranges` là một **response field** mà server dùng để thông báo hỗ trợ range units cho tài nguyên đích.
+`Accept-Ranges` is a **response field** servers use to advertise range-unit support for the target resource.
 
 ### 4.1. `Accept-Ranges: bytes`
 
@@ -312,19 +312,19 @@ Content-Length: 1000
 Accept-Ranges: bytes
 ETag: "file-v7"
 
-[1000 byte thực tế]
+[1000 actual bytes]
 ```
 
-Server cho biết nó hỗ trợ **bytes range unit** đối với resource này. Client có thể quyết định lần sau thử `Range: bytes=...`.
+The server indicates support for the **`bytes` range unit** on this resource. The client may choose to try `Range: bytes=...` next time.
 
-Tuy nhiên, khi Range thật sự được gửi, kết quả có thể là:
+However, when `Range` is actually sent, the outcome may be:
 
-- **`206`** nếu range được xử lý và có byte phù hợp;
-- **`200`** nếu server bỏ qua Range hoặc validator `If-Range` không khớp;
-- **`416`** nếu tập phạm vi không thỏa mãn hoặc bị từ chối theo quy tắc;
-- **`304`/`412`/`401`/`403`/`404`** nếu preconditions, authentication hoặc tài nguyên đưa tới kết quả khác.
+- **`206`** if the range is processed and matching bytes exist;
+- **`200`** if the server ignores Range or an `If-Range` validator mismatches;
+- **`416`** if the range set is unsatisfiable or rejected per policy;
+- **`304`/`412`/`401`/`403`/`404`** if preconditions, authentication, or resource state dictate another result.
 
-**Không viết downloader kiểu “nhìn thấy `Accept-Ranges: bytes` thì luôn append body response tiếp theo”.**
+**Never write a downloader that says "saw `Accept-Ranges: bytes`, so always append the next response body."**
 
 ### 4.2. `Accept-Ranges: none`
 
@@ -332,17 +332,17 @@ Tuy nhiên, khi Range thật sự được gửi, kết quả có thể là:
 Accept-Ranges: none
 ```
 
-Giá trị này thể hiện server **không hỗ trợ range requests** cho target resource ở thời điểm công bố. Client nên dự kiến tải toàn bộ representation hoặc chọn một cơ chế khác. Tên unit `none` không phải một kiểu Range có thể request như `Range: none=...`.
+This value indicates the server **does not support range requests** for the target resource at the time of advertisement. Clients should expect to download the full representation or use another mechanism. `none` is not a unit to request via `Range: none=...`.
 
-### 4.3. Không có `Accept-Ranges`
+### 4.3. Absent `Accept-Ranges`
 
-Nếu response **không có** `Accept-Ranges`, không thể suy ra chắc chắn server có hay không có range support. Client có thể thử GET có `Range` khi phù hợp, rồi xem **status và Content-Range thực tế**.
+If a response **omits** `Accept-Ranges`, you cannot conclude with certainty whether range support exists. Clients may try a `Range` GET when appropriate, then rely on the **actual status and `Content-Range`**.
 
-Một số origin/CDN hỗ trợ `206` mà không quảng bá trước; các origin khác quảng bá `bytes` nhưng endpoint cụ thể hoặc trạng thái tài nguyên lại không đáp ứng. Hành vi thực tế phụ thuộc route, representation, framework và chính sách.
+Some origins/CDNs serve `206` without advertising upfront; others advertise `bytes` yet a specific endpoint or resource state declines ranges. Actual behavior depends on routing, representation, framework, and policy.
 
-### 4.4. Có thể xuất hiện trong `HEAD` hoặc `200`
+### 4.4. Can Appear in `HEAD` or `200`
 
-Ví dụ một request để kiểm tra metadata:
+Example metadata-probing request:
 
 ```http
 HEAD /v1/files/f-42/download HTTP/1.1
@@ -361,17 +361,17 @@ ETag: "file-v7"
 
 ```
 
-Response HEAD **không mang content**. `Content-Length` nếu có phải phản ánh chiều dài mà một GET tương ứng sẽ gửi, theo quy tắc HEAD; nó không báo rằng server đã gửi 1 MiB qua HEAD. `Accept-Ranges` giúp client quyết định có thử byte-range GET sau đó hay không.
+A HEAD response **carries no content**. `Content-Length`, if present, reflects the length a matching GET would send per HEAD rules; it does not mean the server sent 1 MiB in HEAD. `Accept-Ranges` helps the client decide whether to try byte-range GETs afterward.
 
-### 4.5. Trường này không phản ánh authorization
+### 4.5. This Field Does Not Reflect Authorization
 
-Một endpoint có `Accept-Ranges: bytes` vẫn phải kiểm tra quyền khi một client gửi GET Range. Khả năng hỗ trợ byte ranges **không** cấp quyền xem 100 byte đầu của file private. Đôi khi chỉ metadata độ dài tệp đã nhạy cảm; ứng dụng cần cân nhắc phản hồi `HEAD`/`416` cho caller chưa được phép.
+An endpoint returning `Accept-Ranges: bytes` must still check permissions when a client sends a Range GET. Range capability **does not** authorize viewing the first 100 bytes of a private file. Even file-length metadata can be sensitive; applications should weigh `HEAD`/`416` responses for unauthorized callers.
 
-## 5. Ba status hay gặp cạnh `206`: `200`, `416` và `304`
+## 5. Three Status Codes Frequently Seen Alongside `206`: `200`, `416`, and `304`
 
-### 5.1. Server bỏ qua Range: trả `200 OK`
+### 5.1. Server Ignores Range: Returns `200 OK`
 
-Client gửi:
+Client sends:
 
 ```http
 GET /files/example.bin HTTP/1.1
@@ -380,19 +380,19 @@ Range: bytes=400-
 
 ```
 
-Server vẫn có thể trả:
+The server may still return:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/octet-stream
 Content-Length: 1000
 
-[1000 byte của toàn representation]
+[all 1000 bytes of the representation]
 ```
 
-`200` không tự động là lỗi giao thức: `Range` là yêu cầu mà server **được phép bỏ qua** theo HTTP semantics. Client đang có 400 byte đầu **không được nối** toàn bộ 1.000 byte mới vào file cũ. Nó phải xử lý `200` như nhận **representation đầy đủ**, thay thế/khởi tạo lại dữ liệu tạm.
+`200` is not automatically a protocol error: `Range` is a request header that servers are **allowed to ignore** under HTTP semantics. A client already holding the first 400 bytes **must not append** all 1,000 new bytes to its old file. It must treat `200` as a **full representation**, replacing or resetting temporary data.
 
-### 5.2. Không có range phù hợp: `416 Range Not Satisfiable`
+### 5.2. No Matching Range: `416 Range Not Satisfiable`
 
 Request:
 
@@ -403,7 +403,7 @@ Range: bytes=2000-2999
 
 ```
 
-Nếu representation dài 1.000 byte, server có thể trả:
+If the representation is 1,000 bytes long, the server may return:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -412,11 +412,11 @@ Content-Length: 0
 
 ```
 
-`416` không chứng minh client đã tải đủ file. Nó có thể có nghĩa offset của client **vượt khỏi kích thước hiện tại** vì file bị thay đổi hoặc metadata local sai. Đừng đánh đồng `416` với “download complete” mà không kiểm tra validator, byte đã lưu và checksum.
+`416` does not prove the client has downloaded the whole file. It can mean the client's offset **is past the current size** because the file changed or local metadata is wrong. Never equate `416` with "download complete" without checking validator, saved bytes, and checksum.
 
-### 5.3. Điều kiện cache dẫn tới `304 Not Modified`
+### 5.3. Cache Conditions Yield `304 Not Modified`
 
-Client có thể gửi:
+A client might send:
 
 ```http
 GET /files/example.bin HTTP/1.1
@@ -426,123 +426,123 @@ Range: bytes=400-
 
 ```
 
-Nếu điều kiện `If-None-Match` khớp và các điều kiện HTTP khác dẫn tới `304`, server trả **`304 Not Modified`**, **không mang content**. Các preconditions bình thường được xét **trước** việc áp dụng Range. Vì vậy không thể suy ra một request có `Range` chắc chắn chỉ nhận `206` hoặc `416`.
+If `If-None-Match` matches and HTTP caching conditions lead to `304`, the server returns **`304 Not Modified`**, **with no response content**. Normal preconditions are evaluated **before** `Range` is applied. Thus, a request carrying `Range` is never guaranteed to return only `206` or `416`.
 
-`If-None-Match` dùng để kiểm tra tính mới của representation; nó **không phải** thay thế trực tiếp cho `If-Range` trong thuật toán lấy các byte còn thiếu.
+`If-None-Match` checks **representation freshness**; it is **not** a direct substitute for `If-Range` in an algorithm fetching missing bytes.
 
-### 5.4. `412 Precondition Failed` vẫn có thể xuất hiện
+### 5.4. `412 Precondition Failed` Can Still Occur
 
-Một request có `If-Match` không khớp có thể trả `412` trước khi xét `Range`. Đừng ghi body lỗi `412` vào file tải như thể nó là phần byte tiếp theo; cũng đừng thiết kế client chỉ kiểm tra `status < 500`.
+A request with a mismatched `If-Match` can return `412` before `Range` is evaluated. Never write a `412` error body into a download file as if it were the next chunk, and never write clients that only check `status < 500`.
 
-### 5.5. Bảng quyết định phía client
+### 5.5. Client Decision Table
 
-| Final status | Ngữ nghĩa chủ yếu | Hành động với file tạm |
+| Final status | Primary semantics | Action on temp file |
 |---|---|---|
-| **`206 Partial Content`** | Một/một số byte ranges đã được gửi. | Parse `Content-Range`, coding, validator, byte count; ghi **đúng offset**. |
-| **`200 OK`** | Full selected representation. | Tải mới/ghi đè, **không append mù quáng**. |
-| **`416 Range Not Satisfiable`** | Request Range không được đáp ứng. | Đối chiếu size, validator và dữ liệu đã có. |
-| **`304 Not Modified`** | Cache validator phù hợp; không có content. | Không append; xử lý cache/metadata. |
-| **`412 Precondition Failed`** | Một điều kiện HTTP thất bại. | Kiểm tra lại representation/preconditions. |
-| **`401`/`403`/`404`** | Auth, quyền hoặc tài nguyên. | Không ghi body lỗi vào file. |
-| **Không có final response** | Timeout, TLS hoặc stream reset. | Chỉ giữ phần byte **đã xác minh**; không tự bịa status. |
+| **`206 Partial Content`** | One or more byte ranges served. | Parse `Content-Range`, coding, validator, byte count; write at **exact offset**. |
+| **`200 OK`** | Full selected representation. | Restart/overwrite; **never append blindly**. |
+| **`416 Range Not Satisfiable`** | Range request not served. | Compare size, validator, and saved bytes. |
+| **`304 Not Modified`** | Cache validator matched; no content. | Do not append; handle cache/metadata. |
+| **`412 Precondition Failed`** | An HTTP precondition failed. | Recheck representation/preconditions. |
+| **`401`/`403`/`404`** | Auth, permissions, or resource missing. | Never write error body into file. |
+| **No final response** | Timeout, TLS failure, or stream reset. | Keep only **verified** bytes; never invent a status. |
 
-## 6. Các dạng `Range` và `Content-Range` thường gặp
+## 6. Common Forms of `Range` and `Content-Range`
 
-### 6.1. Một khoảng xác định
+### 6.1. A Closed Interval
 
 ```http
 Range: bytes=250-499
 ```
 
-Với total = 1.000, response `206` đơn phạm vi có thể:
+With `total = 1,000`, a single-range `206` response can return:
 
 ```http
 Content-Range: bytes 250-499/1000
 Content-Length: 250
 ```
 
-**250 byte**, do `499 − 250 + 1 = 250`.
+**250 bytes**, because `499 − 250 + 1 = 250`.
 
-### 6.2. Từ vị trí cho trước đến cuối
+### 6.2. From a Given Position to the End
 
 ```http
 Range: bytes=400-
 ```
 
-Với 1.000 byte, server có thể trả:
+For 1,000 bytes, the server can return:
 
 ```http
 Content-Range: bytes 400-999/1000
 Content-Length: 600
 ```
 
-Phù hợp khi client thực sự đã lưu **400 byte đầu**, byte hợp lệ kế tiếp nằm tại offset 400.
+Appropriate when the client truly saved **the first 400 bytes**, making offset 400 the first missing byte.
 
-### 6.3. Lấy những byte cuối
+### 6.3. Fetching the Last Bytes
 
 ```http
 Range: bytes=-200
 ```
 
-Với representation 1.000 byte:
+For a 1,000-byte representation:
 
 ```http
 Content-Range: bytes 800-999/1000
 Content-Length: 200
 ```
 
-**`bytes=-200`** nghĩa là “200 byte cuối”, **không phải** “từ byte 200”.
+**`bytes=-200`** means "the last 200 bytes," **not** "from byte 200."
 
-### 6.4. Range đi quá cuối: được kẹp vào biên
+### 6.4. Range Extending Past End: Clamped to Boundary
 
-Client yêu cầu:
+Client requests:
 
 ```http
 Range: bytes=900-1200
 ```
 
-Nếu representation có 1.000 byte, server có thể trả:
+If the representation has 1,000 bytes, the server may return:
 
 ```http
 Content-Range: bytes 900-999/1000
 Content-Length: 100
 ```
 
-Server không bắt buộc phát thêm byte giả tới offset 1200. Client cần tin **phạm vi thực sự được server công bố**, sau khi xác minh nó hợp lệ.
+The server does not fabricate dummy bytes out to offset 1200. The client must rely on the **actual range declared by the server** after validating it.
 
-### 6.5. Suffix dài hơn file
+### 6.5. Suffix Longer Than File
 
-Với tài nguyên 150 byte, `Range: bytes=-200` vẫn có thể có phần thỏa mãn: **toàn bộ 150 byte**, chẳng hạn:
+For a 150-byte resource, `Range: bytes=-200` is still satisfiable: **all 150 bytes**, for instance:
 
 ```http
 HTTP/1.1 206 Partial Content
 Content-Range: bytes 0-149/150
 Content-Length: 150
 
-[150 byte thực tế]
+[150 actual bytes]
 ```
 
-Không phải mọi suffix lớn hơn file đều dẫn tới `416`.
+Not every suffix larger than the file results in `416`.
 
-### 6.6. Empty file và offset quá lớn
+### 6.6. Empty Files and Huge Offsets
 
-Representation dài 0 byte **không có byte số 0**. Request `Range: bytes=0-0` không thể trả một byte hợp lệ; server có thể trả `416` với `Content-Range: bytes */0`, hoặc bỏ qua Range và trả full `200` rỗng.
+A 0-byte representation **has no byte 0**. `Range: bytes=0-0` cannot return a valid byte; the server may return `416` with `Content-Range: bytes */0`, or ignore Range and return an empty full `200`.
 
-Với offset khổng lồ, ví dụ:
+For enormous offsets, such as:
 
 ```http
 Range: bytes=999999999999999999999999999-
 ```
 
-server phải parse an toàn, tránh overflow hoặc cấp phát khổng lồ. Một response `416` không được tạo ra bằng các phép tính đã tràn số.
+the server must parse safely, avoiding integer overflow or huge allocations. A `416` response must never result from overflowing arithmetic.
 
-### 6.7. Range sai cú pháp không phải lúc nào cũng là `416`
+### 6.7. Malformed Range Is Not Always `416`
 
-`Range: bytes=200-100` có end nhỏ hơn start; các request bất thường khác có thể sai cú pháp hoặc không được hỗ trợ. Hành vi phụ thuộc quy tắc và parser: server có thể **bỏ qua Range**, từ chối request malformed, hoặc dùng `416` khi phù hợp. **Không dùng một status duy nhất cho mọi chuỗi Range hỏng** nếu chưa xét nguyên nhân.
+`Range: bytes=200-100` has `end` smaller than `start`; other malformed headers can fail syntax or be unsupported. Behavior depends on rules and parser: the server may **ignore Range**, reject the malformed request, or use `416` where appropriate. **Do not assign a single status to every broken `Range` string** without examining the cause.
 
-## 7. `206` nhiều đoạn: `multipart/byteranges`
+## 7. Multi-Slice `206`: `multipart/byteranges`
 
-Một client muốn hai đoạn không liên tiếp:
+A client asks for two non-contiguous slices:
 
 ```http
 GET /files/example.bin HTTP/1.1
@@ -551,7 +551,7 @@ Range: bytes=0-9,100-109
 
 ```
 
-Server có thể trả một `206` chứa nhiều MIME parts:
+The server may return a `206` containing multiple MIME parts:
 
 ```text
 HTTP/1.1 206 Partial Content
@@ -562,73 +562,73 @@ ETag: "file-v7"
 Content-Type: application/octet-stream
 Content-Range: bytes 0-9/1000
 
-[10 byte của offset 0..9]
+[10 bytes at offsets 0..9]
 --RangeBoundary42
 Content-Type: application/octet-stream
 Content-Range: bytes 100-109/1000
 
-[10 byte của offset 100..109]
+[10 bytes at offsets 100..109]
 --RangeBoundary42--
 ```
 
-Đây là **mô tả cấu trúc**, chưa phải HTTP byte stream hoàn chỉnh: các ký hiệu trong ngoặc là chú thích, phần header/body được lược framing, còn multipart thực trên wire dùng CRLF đúng MIME.
+This is a **structural description**, not a complete HTTP byte stream: bracketed lines are notes, header/body framing is omitted, and real multipart on the wire uses MIME-compliant CRLFs.
 
-### 7.1. `Content-Range` thuộc **từng part**, không phải response cấp ngoài
+### 7.1. `Content-Range` Belongs to **Each Part**, Not the Outer Response
 
-Trong `multipart/byteranges`:
+In `multipart/byteranges`:
 
-- `Content-Type` **cấp ngoài** là `multipart/byteranges; boundary=...`.
-- Mỗi part cần thông tin `Content-Range` **của đoạn đó**.
-- Các part có thể mang `Content-Type` phản ánh media type của selected representation.
-- **Không** phát một `Content-Range` cấp response ngoài để mô tả toàn body nhiều đoạn.
-- Nếu có `Content-Length` cấp response, nó tính **tất cả byte MIME boundary + part headers + CRLF + dữ liệu**, không phải chỉ 10 + 10 = 20.
+- **Outer `Content-Type`** is `multipart/byteranges; boundary=...`.
+- Each part needs **`Content-Range`** for its own slice.
+- Parts may carry `Content-Type` reflecting the selected representation's media type.
+- **Never** emit an outer response-level `Content-Range` describing the entire multi-slice body.
+- If an outer `Content-Length` is present, it counts **all MIME boundary + part header + CRLF + data bytes**, not just 10 + 10 = 20.
 
-Đây là lỗi phổ biến: client nhìn thấy `206` và coi **toàn multipart body** như 20 byte raw file. Kết quả sẽ chứa cả các chuỗi `--RangeBoundary42` hoặc `Content-Range` trong file lưu.
+This is a frequent bug: a client sees `206` and treats **the whole multipart body** as 20 raw file bytes. The saved file ends up containing strings like `--RangeBoundary42` and `Content-Range`.
 
-### 7.2. Khác `multipart/form-data` của upload
+### 7.2. Different from `multipart/form-data` Uploads
 
 | `multipart/byteranges` | `multipart/form-data` |
 |---|---|
-| Thường là **response** khi GET nhiều range. | Thường là **request** khi upload form/tệp. |
-| Part dùng `Content-Range` để định vị đoạn trong representation. | Part dùng `Content-Disposition: form-data; name="..."` để định danh field. |
-| Byte của các part thuộc **một selected representation**. | Part có thể là text field, JSON metadata hoặc nhiều file. |
-| Không cần form field `name="file"`. | Có thể có `filename` do caller khai ở file part. |
-| Mục tiêu là đọc/ghép đúng byte offsets. | Mục tiêu là bind field và file theo contract. |
+| Usually a **response** for multi-range GETs. | Usually a **request** for uploading forms/files. |
+| Parts use `Content-Range` to locate slices within a representation. | Parts use `Content-Disposition: form-data; name="..."` to identify fields. |
+| Part bytes belong to **one selected representation**. | Parts can be text fields, JSON metadata, or multiple files. |
+| No `name="file"` form field needed. | May carry caller-declared `filename` on file parts. |
+| Goal is reading/writing exact byte offsets. | Goal is binding fields and files per contract. |
 
-Một multipart body có boundary **không mặc nhiên là upload**; phải đọc media type `multipart/byteranges` hay `multipart/form-data`.
+A multipart body with boundaries **is not automatically an upload**; inspect the media type to distinguish `multipart/byteranges` from `multipart/form-data`.
 
-### 7.3. Server có thể gộp nhiều khoảng
+### 7.3. Servers Can Coalesce Multiple Ranges
 
-Các khoảng chồng lấn hoặc gần nhau có thể được server gộp để giảm overhead. Tùy request và quyết định của server, nhiều range được yêu cầu có thể dẫn tới một phần được phục vụ hoặc response đầy đủ `200`. Client không được mặc định số lượng part hoặc thứ tự các part luôn trùng số lượng/thứ tự các khoảng đã nêu trong `Range`.
+Overlapping or nearby ranges may be coalesced by the server to cut overhead. Depending on the request and server decision, multiple requested ranges can yield a subset served or a full `200` response. Clients must never assume the part count or order strictly mirrors the intervals listed in `Range`.
 
-**Parser phải đọc `Content-Range` thực tế từng part**, kiểm tra từng byte interval và đặt nó ở vị trí thích hợp. Nếu triển khai chỉ hỗ trợ single-range, nên công bố và kiểm thử hành vi rõ ràng khi client yêu cầu multi-range.
+**Parsers must read each part's actual `Content-Range`**, validate each byte interval, and write it to the proper position. If an implementation supports only single-range, document and test its fallback behavior clearly on multi-range requests.
 
-### 7.4. Abuse bằng hàng trăm khoảng nhỏ
+### 7.4. Abuse via Hundreds of Tiny Ranges
 
-Nhiều range nhỏ có thể làm tăng:
+Many tiny ranges can increase:
 
-1. Số lần đọc ngẫu nhiên từ storage.
-2. Tổng byte của MIME headers và boundary.
-3. CPU dùng cho parsing/assembly.
-4. Khả năng cache miss và xử lý phức tạp ở CDN.
+1. Random storage read operations.
+2. Total bytes of MIME headers and boundaries.
+3. CPU spent parsing/assembling ranges.
+4. Cache misses and complex CDN handling.
 
-Server có quyền áp chính sách số lượng, khoảng cách, độ chồng lấn, giới hạn byte và quyết định bỏ qua/không đáp ứng các range bất thường. Range **không** phải cách tránh quota hay phân quyền cho file.
+Servers have the right to enforce policies on range count, gaps, overlap, and byte limits, and to ignore or reject abusive range sets. `Range` is **not** a way to bypass quotas or file authorization.
 
-## 8. `If-Range` và ETag: giữ nguyên phiên bản byte
+## 8. `If-Range` and ETag: Keeping Byte Versions Consistent
 
-Một `206` chỉ hữu ích để tải tiếp khi những byte đang có **cùng phiên bản** với những byte sắp nhận.
+A `206` is only safe for resumption when existing bytes belong to the **exact same version** as the incoming bytes.
 
-### 8.1. Nếu file thay đổi giữa hai lần tải
+### 8.1. What If the File Changes Between Downloads?
 
-Giả sử client có byte 0–399 của phiên bản **v7**. Origin sau đó thay nội dung bằng **v8**. Nếu client yêu cầu đơn giản `Range: bytes=400-` và ghép phần của v8, tệp cuối có thể không tương ứng với **bất kỳ phiên bản hợp lệ nào**.
+Suppose a client holds bytes 0–399 of version **v7**. The origin then replaces the content with **v8**. If the client simply requests `Range: bytes=400-` and appends v8's bytes, the resulting file may match **no valid version whatsoever**.
 
-`If-Range` giúp diễn tả:
+`If-Range` expresses:
 
-> Nếu biểu diễn vẫn khớp validator cũ thì phục vụ phần thiếu. Nếu không còn khớp, **trả full representation** để client thay lại.
+> If the representation still matches the prior validator, serve the missing portion. If it no longer matches, **return the full representation** so the client can replace it cleanly.
 
-### 8.2. Ví dụ có strong ETag
+### 8.2. Example with a Strong ETag
 
-Lần đầu server trả ETag mạnh:
+Initially, the server returns a strong ETag:
 
 ```http
 HTTP/1.1 200 OK
@@ -636,10 +636,10 @@ ETag: "file-v7"
 Content-Type: application/octet-stream
 Content-Length: 1000
 
-[byte file; kết nối bị ngắt sau khi client lưu đủ 400 byte đầu]
+[file bytes; connection drops after client saves the first 400 bytes]
 ```
 
-Client tiếp tục:
+Client resumes:
 
 ```http
 GET /files/example.bin HTTP/1.1
@@ -649,7 +649,7 @@ If-Range: "file-v7"
 
 ```
 
-Nếu selected representation vẫn đúng v7:
+If the selected representation is still v7:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -657,58 +657,58 @@ ETag: "file-v7"
 Content-Range: bytes 400-999/1000
 Content-Length: 600
 
-[600 byte còn lại của v7]
+[remaining 600 bytes of v7]
 ```
 
-Nếu biểu diễn đã thay đổi thành v8, server có thể gửi full:
+If the representation has changed to v8, the server can send the full file:
 
 ```http
 HTTP/1.1 200 OK
 ETag: "file-v8"
 Content-Length: 1000
 
-[1000 byte đầy đủ của v8]
+[all 1000 bytes of v8]
 ```
 
-Client **phải thay thế file tạm** khi nhận full `200`, không nối 1.000 byte v8 vào 400 byte v7.
+The client **must replace its temp file** upon receiving full `200`, never appending v8's 1,000 bytes onto v7's 400 bytes.
 
-### 8.3. Weak ETag không phù hợp cho `If-Range`
+### 8.3. Weak ETags Are Unsuitable for `If-Range`
 
-Hai giá trị ví dụ khác nhau:
+Two different example values:
 
 ```text
 ETag: "file-v7"    # Strong
 ETag: W/"file-v7"  # Weak
 ```
 
-Các bình luận `#` ở trên chỉ để minh họa; trong HTTP response thực không gửi hai `ETag` cạnh nhau như hai giá trị mâu thuẫn.
+The `#` comments are illustrative only; a real HTTP response never sends two conflicting `ETag`s side by side.
 
-Một client **không được tạo `If-Range` từ weak entity-tag** `W/"..."`. So sánh cho `If-Range` với ETag cần **strong comparison**, vì mục tiêu là bảo đảm byte còn thiếu thuộc đúng representation có byte đã lưu. Weak validator có thể đại diện cho “tương đương về ngữ nghĩa”, **không đủ** để ghép byte chính xác.
+A client **must not generate `If-Range` from a weak entity-tag** `W/"..."`. Entity-tag comparison in `If-Range` requires **strong comparison**, because resumption requires guaranteeing the missing bytes come from the exact representation whose bytes were saved. Weak validators indicate "semantic equivalence," which is **insufficient** for byte-accurate splicing.
 
-### 8.4. HTTP-date trong `If-Range`
+### 8.4. HTTP-Dates in `If-Range`
 
-`If-Range` có thể mang HTTP-date nếu client không có ETag và date đó là **strong validator theo quy tắc**. Nhưng timestamp giây, cập nhật nhanh hoặc cách sinh `Last-Modified` có thể khiến date không đủ mạnh.
+`If-Range` can carry an HTTP-date when the client lacks an ETag and the date qualifies as a **strong validator per rules**. Yet one-second timestamp granularity, rapid updates, or how `Last-Modified` is generated can make dates insufficiently strong.
 
-Khi có thể, ưu tiên **strong ETag gắn với byte của selected representation**. Không xem một giá trị `Last-Modified` tùy ý là bằng chứng byte hoàn toàn giống nhau.
+Whenever possible, prefer a **strong ETag tied to the bytes of the selected representation**. Never treat an arbitrary `Last-Modified` value as proof of byte-for-byte identity.
 
-### 8.5. Thứ tự preconditions trước Range
+### 8.5. Precondition Ordering Before Range
 
-`If-Match`/`If-None-Match` và các điều kiện HTTP có thứ tự đánh giá riêng. Range chỉ có ý nghĩa khi request GET **nếu không có Range** sẽ dẫn đến `200`. Do đó `304` hoặc `412` có thể xuất hiện **trước khi server xem xét Range**. `If-Range` không phải cách bỏ qua các điều kiện xác thực, quyền hoặc validator khác.
+`If-Match`/`If-None-Match` and other HTTP preconditions have their own evaluation order. Range only applies when a GET **without Range** would have returned `200`. Thus, `304` or `412` can occur **before the server considers Range**. `If-Range` is never a way to bypass authentication, authorization, or other validators.
 
-## 9. Content coding: byte của representation nào?
+## 9. Content Coding: Bytes of Which Representation?
 
-### 9.1. Byte ranges áp dụng cho **selected representation**
+### 9.1. Byte Ranges Apply to the **Selected Representation**
 
-Một tài nguyên có thể được chọn theo:
+A resource may be selected based on:
 
-- `Accept: application/pdf` hoặc một media type khác;
-- `Accept-Language` khi nội dung có nhiều ngôn ngữ;
-- `Accept-Encoding: gzip` hoặc `identity`;
-- Metadata khác theo hợp đồng và `Vary`.
+- `Accept: application/pdf` or another media type;
+- `Accept-Language` when content has multiple languages;
+- `Accept-Encoding: gzip` or `identity`;
+- Other contracted metadata and `Vary`.
 
-Nếu response có **`Content-Encoding: gzip`**, byte positions trong `Range`/`Content-Range` áp dụng cho **representation đã qua content coding**, không phải vị trí trong văn bản sau giải nén.
+If the response carries **`Content-Encoding: gzip`**, byte positions in `Range`/`Content-Range` apply to the **content-encoded representation**, not positions in the decompressed text.
 
-Ví dụ:
+Example:
 
 ```http
 GET /docs/guide.txt HTTP/1.1
@@ -718,28 +718,28 @@ Range: bytes=0-99
 
 ```
 
-Nếu server chọn gzip representation, `bytes=0-99` là **100 byte đầu của representation gzip**, không phải 100 ký tự văn bản sau giải nén.
+If the server picks the gzip representation, `bytes=0-99` means the **first 100 bytes of the gzip representation**, not 100 characters of decompressed text.
 
-### 9.2. Cùng một tài nguyên, hai biến thể có thể có độ dài khác
+### 9.2. One Resource, Two Variants Can Have Different Lengths
 
-| Biểu diễn được chọn | `Content-Encoding` | Tổng byte có thể khác? | Có được ghép ranges với biến thể kia? |
+| Selected representation | `Content-Encoding` | Can total bytes differ? | Can ranges be spliced with the other variant? |
 |---|---|---|---|
-| Identity | Không có, hoặc identity theo ngữ nghĩa | Có | **Không** tự ghép với gzip. |
-| Gzip | `gzip` | Có | **Không** tự ghép với identity. |
-| PDF export | Có thể không | Có với CSV export | **Không** trộn PDF với CSV. |
-| Language A | Tùy content coding | Có với Language B | **Không** trộn giữa ngôn ngữ/representation. |
+| Identity | None, or identity semantically | Yes | **Never** splice with gzip. |
+| Gzip | `gzip` | Yes | **Never** splice with identity. |
+| PDF export | Usually none | Differs from CSV export | **Never** mix PDF with CSV. |
+| Language A | Depends on content coding | Differs from Language B | **Never** mix across languages/representations. |
 
-Một ETag mạnh phải nhất quán với selected representation. Nếu một proxy đổi content coding mà vẫn giữ nguyên validator mạnh của byte representation khác, downloader có thể ghép sai.
+A strong ETag must stay consistent with the selected representation. If a proxy changes content coding while keeping the strong validator of a different byte representation, downloaders can corrupt files.
 
-### 9.3. `Content-Length` không phải số byte đã giải nén
+### 9.3. `Content-Length` Is Not the Decompressed Byte Count
 
-Khi server gửi content được gzip và có `Content-Length`, độ dài tính trên **byte content đã mã hóa** truyền đi. Nếu client library tự động giải nén trước khi lưu, không được lấy số byte **đã giải nén** làm offset cho một `Range` trên **gzip representation**.
+When a server sends gzip-encoded content with `Content-Length`, the length measures the **encoded content bytes** transmitted. If a client library auto-decompresses before saving, never use the **decompressed** byte count as the offset for a `Range` request against a **gzip representation**.
 
-Với `curl`, `--compressed` có thể bật việc yêu cầu content coding và tự giải nén. Khi học byte ranges, nên dùng dữ liệu test nhỏ và xác minh rõ `Content-Encoding`/`Accept-Encoding` để tránh nhầm offsets.
+With `curl`, `--compressed` requests content coding and auto-decompresses. When learning byte ranges, use small test fixtures and explicitly verify `Content-Encoding`/`Accept-Encoding` to avoid offset mistakes.
 
-### 9.4. `Vary` và cache biến thể
+### 9.4. `Vary` and Variant Caching
 
-Ví dụ một response có:
+Example response:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -750,18 +750,18 @@ Content-Length: 100
 Vary: Accept-Encoding
 ETag: "guide-gzip-v3"
 
-[100 byte của representation gzip]
+[100 bytes of the gzip representation]
 ```
 
-`Vary: Accept-Encoding` chỉ rõ response được chọn theo giá trị request field đó, giúp cache không lấy nhầm biến thể. Phần nội dung trong ngoặc chỉ là minh họa, không phải 100 byte thật. **`Vary` không thay thế ETag mạnh hoặc kiểm tra quyền**.
+`Vary: Accept-Encoding` clarifies that the response was selected using that request field, helping caches avoid serving the wrong variant. The bracketed note is illustrative, not literally 100 bytes. **`Vary` does not replace a strong ETag or authorization checks.**
 
-## 10. Cache với `206`: được lưu khi nào và ghép ra sao?
+## 10. Caching with `206`: When Stored and How Combined?
 
-HTTP caching có thể xử lý partial responses và các đoạn được lưu trước đó, nhưng không có nghĩa mọi `206` đều có thể ghép với mọi `206` khác của cùng URL.
+HTTP caching can store partial responses and reuse previously stored slices, yet that does not mean any `206` can be spliced with any other `206` from the same URL.
 
-### 10.1. Một partial response vẫn là một HTTP response có cache policy
+### 10.1. A Partial Response Still Has a Cache Policy
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -770,42 +770,42 @@ Content-Range: bytes 0-499/1000
 ETag: "file-v7"
 Cache-Control: public, max-age=600
 
-[500 byte đầu của file public]
+[first 500 bytes of public file]
 ```
 
-Response `206` có thể được cache khi thỏa các điều kiện cache của HTTP, nhưng cache phải lưu **đúng trạng thái partial**, không tuyên bố mình đã có đủ 1.000 byte nếu mới nhận 500. Tính cacheable và thời gian tươi còn phụ thuộc phương thức, response fields, authentication và chính sách hạ tầng.
+A `206` response can be cached when HTTP caching conditions hold, but the cache must record its **partial state** and never claim to hold all 1,000 bytes when it has only 500. Cacheability and freshness still depend on method, response fields, authentication, and infrastructure policy.
 
-### 10.2. Ghép partial responses cần cùng representation
+### 10.2. Combining Partial Responses Requires the Same Representation
 
-Giả sử cache có:
+Suppose a cache holds:
 
 ```text
 Slice A: bytes 0-499/1000,  ETag "file-v7"
 Slice B: bytes 500-999/1000, ETag "file-v7"
 ```
 
-Nếu chúng thực sự là **cùng selected representation** và thỏa quy tắc combining theo HTTP Caching, cache có thể dùng chúng để tạo nội dung đầy đủ cho GET tiếp theo. Tuy nhiên:
+If they genuinely belong to the **same selected representation** and satisfy HTTP Caching's combining rules, the cache can combine them to serve a subsequent full GET. However:
 
 ```text
 Slice A: bytes 0-499/1000,  ETag "file-v7"
 Slice B: bytes 500-999/1000, ETag "file-v8"
 ```
 
-thì **không được** ghép chỉ vì số byte cộng lại vừa đủ 1.000. Cần đủ điều kiện của validator mạnh và biến thể representation. Nội dung bytes có thể khác dù kích thước, URI và `Content-Disposition` giống nhau.
+**must not** be combined merely because their byte counts sum to 1,000. Strong-validator and representation-variant rules must hold. Bytes can differ even when size, URI, and `Content-Disposition` match.
 
-### 10.3. Không trộn cache từ các biến thể khác nhau
+### 10.3. Never Mix Caches Across Variants
 
-Nếu cùng URL có:
+If the same URL has:
 
-- Representation identity dài 2.000 byte;
-- Representation gzip dài 800 byte;
-- Representation ngôn ngữ khác dài 1.900 byte;
+- An identity representation of 2,000 bytes;
+- A gzip representation of 800 bytes;
+- Another language representation of 1,900 bytes;
 
-thì các `Content-Range` và validators thuộc **những tập byte khác nhau**. Cache/CDN cần dùng quy tắc lựa chọn representation và `Vary` tương ứng, thay vì “đủ offset là nối được”.
+their `Content-Range`s and validators belong to **different byte sequences**. Caches/CDNs must respect representation selection and `Vary` rather than combining slices whenever offsets appear contiguous.
 
-### 10.4. Private file vẫn cần authorization và cache policy
+### 10.4. Private Files Still Need Authorization and Cache Policy
 
-Một file hóa đơn riêng tư có thể trả:
+A private invoice file might return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -814,22 +814,22 @@ Content-Disposition: attachment; filename="invoice.pdf"
 Content-Range: bytes 0-255/8192
 Cache-Control: no-store
 
-[256 byte PDF của tài khoản được phép]
+[256 PDF bytes for authorized account]
 ```
 
-`no-store` là chỉ thị hạn chế lưu trữ cache. `private` là chỉ thị khác: nó ngăn shared cache lưu response nhưng có thể cho phép private cache theo các quy tắc thích hợp. **`attachment` không ngăn cache**, `206` không ngụ ý file công khai, và ETag/độ dài cũng có thể là metadata nhạy cảm.
+`no-store` forbids cache retention. `private` is a different directive: it blocks shared caches from storing the response while permitting private caches under applicable rules. **`attachment` does not prevent caching**, `206` does not imply a public file, and ETag/length can also be sensitive metadata.
 
-### 10.5. `304 Not Modified` không phải partial content
+### 10.5. `304 Not Modified` Is Not Partial Content
 
-`304` không mang content, dùng trong conditional request/caching. Nó có thể giúp cache cập nhật metadata của representation đã lưu, nhưng **không cung cấp byte còn thiếu** cho một file tạm trên client. Client phải hiểu status và trạng thái cache hiện có trước khi coi download đã hoàn thành.
+`304` carries no content and is used in conditional requests/caching. It helps a cache refresh metadata on a stored representation, yet **supplies no missing bytes** for a client's temp file. Clients must evaluate status and local cache state before treating a download as complete.
 
-## 11. Thuật toán client: chỉ ghép byte khi đã xác minh `206`
+## 11. Client Algorithm: Splice Bytes Only After Verifying `206`
 
-Một downloader đáng tin cậy cần lưu **trạng thái representation**, không chỉ lưu file `.part` và tiến độ phần trăm.
+A reliable downloader must persist **representation state**, not just a `.part` file and a progress percentage.
 
-### 11.1. Metadata kèm một phần đã lưu
+### 11.1. Metadata Alongside Saved Partial Data
 
-Ví dụ định dạng metadata **do ứng dụng tự định nghĩa**:
+Example **application-defined metadata format**:
 
 ```json
 {
@@ -842,11 +842,11 @@ Ví dụ định dạng metadata **do ứng dụng tự định nghĩa**:
 }
 ```
 
-Đây **không** phải một object JSON do HTTP bắt buộc. Tên file tạm và đường dẫn lưu trên máy client phải do downloader kiểm soát an toàn; không nhận `filename` từ `Content-Disposition` rồi dùng như path tuyệt đối.
+This is **not** a JSON object mandated by HTTP. Temp filenames and client storage paths must be controlled safely by the downloader; never take `filename` from `Content-Disposition` and use it as an unchecked local path.
 
-### 11.2. Request tải tiếp
+### 11.2. Resume Request
 
-Khi đã có 400 byte đầu **đúng và đủ**:
+Once the first 400 bytes are **verified and complete**:
 
 ```http
 GET /v1/files/f-42/download HTTP/1.1
@@ -857,77 +857,77 @@ Accept-Encoding: identity
 
 ```
 
-Client cần kiểm tra:
+The client must check:
 
-1. **Final status**: có thật là `206` không?
-2. **Range unit**: `Content-Range` có `bytes` hay không?
-3. **Start**: có bằng offset **400** mà client cần không?
-4. **End và total**: có hợp lệ, không vượt total, có khớp dự kiến không?
-5. **Validator**: representation có khớp strong ETag/metadata đang lưu không?
-6. **Content coding**: có bị đổi từ identity sang gzip/br hoặc ngược lại không?
-7. **Body thực nhận**: có đủ số byte cho phần đã công bố không?
-8. **Integrity**: digest/checksum cuối nếu contract hỗ trợ có xác nhận đúng object không?
+1. **Final status**: is it really `206`?
+2. **Range unit**: does `Content-Range` specify `bytes`?
+3. **Start**: does it equal the offset **400** the client needs?
+4. **End and total**: are they valid, within total, and matching expectations?
+5. **Validator**: does the representation match the stored strong ETag/metadata?
+6. **Content coding**: did it switch from identity to gzip/br or vice versa?
+7. **Actual received body**: did the declared byte count actually arrive?
+8. **Integrity**: if supported by contract, does the final digest/checksum confirm the right object?
 
-### 11.3. Đừng append chỉ vì status 2xx
+### 11.3. Never Append Just Because Status Is 2xx
 
-Giả sử client đã lưu 400 byte. Các phản hồi:
+Suppose the client has saved 400 bytes. Responses:
 
-| Response | Hành vi đúng |
+| Response | Correct behavior |
 |---|---|
-| `206` + `bytes 400-999/1000` + body 600 byte từ v7 | Kiểm tra rồi ghi vào offset 400. |
-| `206` + `bytes 300-999/1000` | Không append toàn body tại offset 400; phạm vi lệch yêu cầu. |
-| `206 multipart/byteranges` | Parse từng part, ghi đúng vị trí, không nối cả MIME. |
-| `200` + body 1.000 byte | Thay file tạm bằng full representation, không nối. |
-| `416` + `bytes */1000` | Đối chiếu local size/version; không tự tuyên bố hoàn tất. |
-| `304` | Không có body để nối. |
-| `403` + JSON lỗi | Không ghi JSON vào file binary. |
-| Kết nối reset giữa `206` | Chỉ giữ byte đã được kiểm tra; lần sau tính offset thực còn thiếu. |
+| `206` + `bytes 400-999/1000` + 600 bytes from v7 | Validate and write at offset 400. |
+| `206` + `bytes 300-999/1000` | Do not append whole body at offset 400; range mismatches request. |
+| `206 multipart/byteranges` | Parse each part and write at right offsets; never append raw MIME. |
+| `200` + 1,000-byte body | Replace temp file with full representation; never append. |
+| `416` + `bytes */1000` | Compare local size/version; never automatically declare complete. |
+| `304` | No body to append. |
+| `403` + error JSON | Never write JSON into a binary file. |
+| Connection reset mid-`206` | Keep only verified bytes; recompute remaining offset next time. |
 
-### 11.4. Vì sao `Content-Range` đúng chưa đảm bảo byte đúng?
+### 11.4. Why a Valid `Content-Range` Still Does Not Guarantee Correct Bytes
 
-Một server có thể **ghi sai body** dù header có phép tính đúng. Một CDN có thể ghép nhầm hai versions hoặc giữ ETag sai. Một client có thể giải nén content trước khi ghi và sau đó dùng offset của byte nén.
+A server might **write the wrong body** despite valid header math. A CDN might splice two versions or preserve a stale ETag. A client might decompress content before writing and then compute offsets from compressed bytes.
 
-Do đó, downloader có thể cần kiểm tra **content digest** (ví dụ SHA-256 tính trên byte đã xác định rõ) hoặc một manifest có chữ ký theo thiết kế. Validator HTTP hỗ trợ đồng nhất representation cho cache/conditional requests nhưng không tự thay thế mọi nhu cầu kiểm tra toàn vẹn dữ liệu ở ứng dụng.
+Thus, downloaders may need to verify a **content digest** (e.g., SHA-256 over well-defined bytes) or a signed manifest by design. HTTP validators align representations for caches/conditionals, yet do not replace all application data-integrity needs.
 
-### 11.5. Chỉ commit file khi hoàn tất
+### 11.5. Commit the File Only When Complete
 
 ```mermaid
 flowchart TD
-    A["Đã lưu N byte hợp lệ + metadata"] --> B["GET Range: bytes=N- + If-Range"]
+    A["Saved N verified bytes + metadata"] --> B["GET Range: bytes=N- + If-Range"]
     B --> C{"Final response status?"}
     C -- "206" --> D["Parse Content-Range, validator, content coding"]
-    D --> E{"Khớp đúng offset và body byte count?"}
-    E -- "Có" --> F["Ghi đúng vị trí vào file tạm"]
-    E -- "Không" --> G["Không ghép; tải lại hoặc báo lỗi"]
-    C -- "200" --> H["Tải full representation, thay file tạm"]
-    C -- "416" --> I["Kiểm tra total size / version"]
-    C -- "304 / 4xx / 5xx" --> J["Xử lý theo status, không append"]
-    C -- "Không có response" --> K["Xử lý transport error, retry có giới hạn"]
-    F --> L{"Đủ byte và integrity PASS?"}
+    D --> E{"Exact offset and body byte count match?"}
+    E -- "Yes" --> F["Write at exact position in temp file"]
+    E -- "No" --> G["Do not splice; restart or report error"]
+    C -- "200" --> H["Download full representation, replace temp file"]
+    C -- "416" --> I["Inspect total size / version"]
+    C -- "304 / 4xx / 5xx" --> J["Handle per status, do not append"]
+    C -- "No response" --> K["Handle transport error, bounded retry"]
+    F --> L{"All bytes present and integrity PASS?"}
     H --> L
-    L -- "Có" --> M["Atomic rename / commit download"]
-    L -- "Không" --> G
+    L -- "Yes" --> M["Atomic rename / commit download"]
+    L -- "No" --> G
 ```
 
-Không tạo tệp “đã tải hoàn tất” chỉ vì byte count trong progress UI đạt 100%. Phải xét file thực ghi, validator, hash nếu có, lỗi I/O và trạng thái kết nối.
+Never produce a "completed" file just because a UI progress bar reads 100%. Verify written bytes, validator, hash if applicable, I/O errors, and connection completion.
 
-### 11.6. Download song song nhiều range
+### 11.6. Parallel Multi-Range Downloads
 
-Một client có thể tạo nhiều GET ranges độc lập để tải song song các đoạn của một file. Nhưng nó phải:
+A client can issue multiple independent Range GETs to fetch slices concurrently. However, it must:
 
-- Khóa/định vị chính xác vùng ghi cho từng worker.
-- Giữ cùng **strong validator và representation variant** cho mọi đoạn.
-- Không tin `200` (full body) của một worker như thể đó là partial `206`.
-- Tránh gây quá tải server/CDN vì số kết nối và I/O ngẫu nhiên.
-- Chỉ commit sau khi xác minh **toàn bộ coverage** không thiếu hoặc chồng chéo không được xử lý.
+- Lock/target exact write regions for each worker.
+- Enforce the exact same **strong validator and representation variant** across all slices.
+- Never treat one worker's `200` (full body) as a partial `206`.
+- Avoid overwhelming the server/CDN with excessive connections and random I/O.
+- Commit only after verifying **complete coverage** with no unhandled gaps or overlaps.
 
-Đó là một thuật toán của client, **không bắt buộc server phải chấp nhận mọi mô hình tải song song**.
+This is a client-side strategy; **servers are not required to permit every parallel download pattern**.
 
-## 12. Dùng `curl` kiểm tra từng trường hợp
+## 12. Inspecting Cases with `curl`
 
-Các ví dụ dùng `http://localhost:8080/files/example.bin`, một endpoint **giả định do bạn kiểm soát**, với file test dài 1.000 byte. Nếu chưa có endpoint hoặc nó không hỗ trợ byte range, kết quả sẽ khác mô tả; mục tiêu là kiểm tra **HTTP response thực nhận**, không khẳng định server giả định đang chạy.
+These examples use `http://localhost:8080/files/example.bin`, a **hypothetical endpoint you control**, with a 1,000-byte test file. If no endpoint exists or it lacks byte-range support, results will differ; the goal is inspecting **actual HTTP responses**, not asserting a test server is already running.
 
-### 12.1. Yêu cầu 100 byte đầu, tách header khỏi file
+### 12.1. Requesting the First 100 Bytes, Separating Headers from File
 
 ```bash
 curl --http1.1 \
@@ -937,21 +937,21 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-`--range 0-99` hoặc `-r 0-99` yêu cầu `Range: bytes=0-99`. `--dump-header -` in headers ra stdout; `--output` chỉ lưu body vào file.
+`--range 0-99` or `-r 0-99` sends `Range: bytes=0-99`. `--dump-header -` prints headers to stdout; `--output` writes only the body to disk.
 
-Kiểm tra:
+Check:
 
 ```text
-Status:        206 Partial Content?
-Content-Range: bytes 0-99/1000?
+Status:         206 Partial Content?
+Content-Range:  bytes 0-99/1000?
 Content-Length: 100?
-Body bytes:    đúng 100?
-ETag:          có phù hợp với representation đã lưu không?
+Body bytes:     exactly 100?
+ETag:           matches the saved representation?
 ```
 
-**Không dùng `-i` kèm `-o part.bin` để lấy “byte sạch” mà chưa kiểm tra**, vì cách in kèm headers có thể làm dữ liệu đầu ra chứa phần header. `-D -`/`--dump-header -` là cách tách header khỏi binary output.
+**Do not use `-i` with `-o part.bin` expecting "clean bytes" without checking**, as including headers can pollute the output file. `-D -`/`--dump-header -` separates headers from binary output.
 
-### 12.2. Yêu cầu đoạn từ 400 đến cuối
+### 12.2. Requesting from Offset 400 to the End
 
 ```bash
 curl --http1.1 \
@@ -961,9 +961,9 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-Nếu file 1.000 byte và server xử lý Range, response có thể mang `Content-Range: bytes 400-999/1000` và 600 byte. **Nếu nhận `200`**, file đầu ra có thể chứa cả 1.000 byte, không phải 600 byte. Không dùng một lệnh nối file tùy tiện trước khi kiểm tra status và validator.
+With a 1,000-byte file and Range support, the response may carry `Content-Range: bytes 400-999/1000` and 600 bytes. **If `200` is returned**, the output file may contain all 1,000 bytes, not 600. Never run an unconditional file-join command before checking status and validator.
 
-### 12.3. Yêu cầu 200 byte cuối
+### 12.3. Requesting the Last 200 Bytes
 
 ```bash
 curl --http1.1 \
@@ -973,9 +973,9 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-`-r -200` biểu diễn `Range: bytes=-200`. Với file dài 1.000 byte, phạm vi tương ứng có thể là `bytes 800-999/1000`.
+`-r -200` sends `Range: bytes=-200`. For a 1,000-byte file, the matching slice is `bytes 800-999/1000`.
 
-### 12.4. Gửi `If-Range` với ETag mạnh
+### 12.4. Sending `If-Range` with a Strong ETag
 
 ```bash
 curl --http1.1 \
@@ -987,9 +987,9 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-Lệnh **chỉ lưu response** vào file riêng. Nó chưa tự động quyết định append khi `206` hoặc truncate khi `200`. Downloader thực phải có logic kiểm tra đầy đủ.
+This command **only saves the response** to a separate file. It does not automatically append on `206` or truncate on `200`. Real downloaders need full verification logic.
 
-### 12.5. Request nhiều range
+### 12.5. Multi-Range Request
 
 ```bash
 curl --http1.1 \
@@ -999,9 +999,9 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-Nếu server trả `Content-Type: multipart/byteranges`, file đầu ra chứa **đầy đủ MIME body**, gồm boundary và headers từng part. Không coi toàn file `multi-range.body` là 20 byte nội dung gốc.
+If the server returns `Content-Type: multipart/byteranges`, the output file contains the **full MIME body**, including boundaries and part headers. Never treat the whole `multi-range.body` file as 20 raw payload bytes.
 
-### 12.6. Request không thể thỏa
+### 12.6. Unsatisfiable Request
 
 ```bash
 curl --http1.1 \
@@ -1011,24 +1011,24 @@ curl --http1.1 \
   'http://localhost:8080/files/example.bin'
 ```
 
-Với representation 1.000 byte, `416` kèm `Content-Range: bytes */1000` là một kết quả có thể xảy ra. **`200` full response cũng có thể xảy ra** nếu server bỏ qua Range. Dù file có tên `range-result.body`, nó có thể chứa dữ liệu hoàn chỉnh hoặc nội dung lỗi, nên cần đọc status trước.
+For a 1,000-byte representation, `416` with `Content-Range: bytes */1000` is a likely outcome. **Full `200` is also possible** if the server ignores Range. Even if the file is named `range-result.body`, it might contain full data or error text—always read status first.
 
-### 12.7. Khảo sát `Accept-Ranges` qua HEAD
+### 12.7. Inspecting `Accept-Ranges` via HEAD
 
 ```bash
 curl --http1.1 -I \
   'http://localhost:8080/files/example.bin'
 ```
 
-HEAD có thể trả `Accept-Ranges: bytes`, `ETag` và `Content-Length` nhưng không gửi response content. Không kết luận server chắc chắn không hỗ trợ Range chỉ vì `Accept-Ranges` vắng mặt; phải kiểm tra GET có Range thực tế.
+HEAD can return `Accept-Ranges: bytes`, `ETag`, and `Content-Length` without sending response content. Never conclude Range is unsupported simply because `Accept-Ranges` is absent; verify with an actual Range GET.
 
-### 12.8. Đừng ghép dữ liệu qua redirect không đáng tin
+### 12.8. Never Splice Data Across Untrusted Redirects
 
-Với `curl -L`, kiểm tra destination cuối nếu response chuyển tới object storage hoặc một origin khác. Nếu credentials hoặc signed URL nhạy cảm, không tự động tái sử dụng chúng ở origin không tin cậy. Download metadata và validator của response cuối mới quyết định được file thực nhận.
+With `curl -L`, inspect the final destination if redirected to object storage or another origin. For sensitive credentials or signed URLs, never automatically reuse them on untrusted origins. The metadata and validator of the final response govern the downloaded file.
 
-## 13. Java `HttpClient`: đọc `206` và `Content-Range`
+## 13. Java `HttpClient`: Reading `206` and `Content-Range`
 
-Java 11+ có `java.net.http.HttpClient`. Một ví dụ nhỏ để quan sát **status + header + số byte**:
+Java 11+ offers `java.net.http.HttpClient`. A small probe to inspect **status + headers + byte count**:
 
 ```java
 import java.net.URI;
@@ -1068,11 +1068,11 @@ public class RangeResponseProbe {
 }
 ```
 
-Nếu server phục vụ một `206` đơn phạm vi đúng, `Body bytes` có thể là 100. Nếu server bỏ qua Range và trả `200`, `ofByteArray()` **đọc toàn bộ body vào RAM**, có thể gây memory pressure với file lớn. Vì vậy ví dụ chỉ phù hợp **file test nhỏ**. Production nên dùng streaming/file handler, giới hạn response size và không commit file trước khi kiểm tra status/metadata.
+If the server returns a valid single-range `206`, `Body bytes` will be 100. If the server ignores Range and returns `200`, `ofByteArray()` **reads the entire body into RAM**, risking memory pressure for large files. Therefore, this example suits **small test files only**. Production code needs streaming/file handlers, response size limits, and status/metadata verification before committing.
 
-### 13.1. Parse `Content-Range` phải kiểm tra số học
+### 13.1. Parsing `Content-Range` Must Validate Arithmetic
 
-Một parser ứng dụng tối thiểu về mặt **logic** cần kiểm tra:
+Logical checks for a minimal application parser:
 
 ```text
 if status == 206 and response is single-range:
@@ -1090,21 +1090,21 @@ else:
     handle status separately
 ```
 
-Đây là **pseudocode**, không phải parser production. Nó chưa bao gồm multi-range, content decoding, số nguyên overflow, streaming partial failure, request preconditions và HTTP caching. Không tách header bằng regex đơn giản rồi bỏ qua các trạng thái không nhất quán.
+This is **pseudocode**, not a production parser. It omits multi-range, content decoding, integer overflow, partial stream failures, request preconditions, and HTTP caching. Never split headers with simple regexes and ignore inconsistent states.
 
-### 13.2. Streaming và ghi file tạm
+### 13.2. Streaming and Writing Temp Files
 
-Một downloader Java thực tế có thể dùng `HttpResponse.BodyHandlers.ofFile(...)` hoặc một subscriber/handler streaming phù hợp. Nhưng nếu ghi thẳng response chưa kiểm tra vào file thành phẩm, body `403` dạng JSON hoặc `200` full có thể ghi đè dữ liệu sai cách.
+A real Java downloader can use `HttpResponse.BodyHandlers.ofFile(...)` or a streaming subscriber/handler. However, writing an unchecked response straight to the target file risks overwriting data with a `403` JSON error or a full `200`.
 
-Cần lưu file tạm riêng, xác minh response metadata, đồng bộ các writer, đếm byte thực, kiểm tra checksum/ETag và **chỉ publish/rename sau khi hoàn tất**. Nếu body bị ngắt giữa chừng, chỉ những byte đã được xác minh mới nên được xem là hợp lệ cho lần retry tiếp theo.
+Write to a separate temp file, verify response metadata, synchronize writers, count actual bytes, verify checksum/ETag, and **publish/rename only after completion**. If the stream drops mid-body, only verified bytes should count toward the next retry offset.
 
-## 14. Spring Boot / Spring MVC: trả partial content đúng
+## 14. Spring Boot / Spring MVC: Returning Partial Content Properly
 
-Server Java có thể dùng các tính năng framework để tránh tự viết HTTP Range parser và phần cắt file.
+Java servers can leverage framework capabilities to avoid hand-rolling HTTP Range parsers and file slicing.
 
-### 14.1. Endpoint trả `Resource` với metadata ổn định
+### 14.1. Endpoint Returning `Resource` with Stable Metadata
 
-Ví dụ Spring MVC sử dụng `ResponseEntity<Resource>`:
+Spring MVC example using `ResponseEntity<Resource>`:
 
 ```java
 import java.nio.file.Path;
@@ -1137,7 +1137,7 @@ class FileDownloadController {
 
     @GetMapping("/{id}/download")
     ResponseEntity<Resource> download(@PathVariable String id) {
-        // catalog phải xác thực caller và kiểm tra quyền theo object ID.
+        // catalog must authenticate the caller and check object-ID permissions.
         DownloadAsset asset = catalog.findReadableAsset(id);
         Resource resource =
                 new FileSystemResource(asset.serverControlledPath());
@@ -1158,80 +1158,80 @@ class FileDownloadController {
 }
 ```
 
-`DownloadCatalog` là **service giả định**, không phải class Spring. Nó phải xác thực/quyền theo file ID, kiểm soát đường dẫn nội bộ, media type, size và sự bất biến của đối tượng đang phục vụ. ETag mạnh phải phản ánh **đúng selected representation**, không chỉ là tên file hoặc kích thước.
+`DownloadCatalog` is a **hypothetical service**, not a Spring class. It must enforce auth/permissions by file ID and control internal paths, media types, sizes, and object immutability while serving. Strong ETags must reflect the **exact selected representation**, not just filename or size.
 
-**Lưu ý về framework:** Spring MVC có cơ chế xử lý Range với một số kiểu response chứa `Resource` có thể đọc lại và xác định chiều dài. `ResponseEntity<Resource>` với `FileSystemResource` có thể được framework xử lý thành `206`/`Content-Range` khi đủ điều kiện và status ban đầu là `200`. Nhưng hành vi phụ thuộc phiên bản Spring, servlet stack, converters, validators và cấu hình; **không giả định mọi resource hoặc mọi `If-Range` đều được xử lý chính xác mà chưa test**.
+**Framework caveat:** Spring MVC supports Range for certain `Resource` return types that are readable multiple times and have determinable length. `ResponseEntity<Resource>` with `FileSystemResource` can be converted to `206`/`Content-Range` when eligible and when the initial status is `200`. Still, exact behavior depends on Spring version, servlet stack, converters, validators, and configuration; **never assume every resource or `If-Range` case works properly without testing**.
 
-### 14.2. `InputStreamResource` có khác `FileSystemResource`?
+### 14.2. Does `InputStreamResource` Differ from `FileSystemResource`?
 
-Có. Một `InputStreamResource` chỉ bao một stream được mở một lần có thể **không thích hợp** cho những bộ xử lý Range cần biết độ dài hoặc mở/đọc lại nhiều đoạn. `FileSystemResource` thường có thể đọc lại từ file ổn định.
+Yes. An `InputStreamResource` wrapping a single-use stream is usually **unsuitable** for Range processors needing length or repeatable reads/seeks. `FileSystemResource` can generally be re-read from a stable file.
 
-| Kiểu trả | Điều cần xác nhận |
+| Return type | What to verify |
 |---|---|
-| `ResponseEntity<Resource>` + `FileSystemResource` | Có auto Range conversion trong Spring MVC version đang dùng? |
-| `InputStreamResource` | Stream có đủ điều kiện đọc lại/seek không? Framework có loại trừ không? |
-| `ResponseEntity<byte[]>` | Không được mặc định coi array là Range-aware. |
-| `StreamingResponseBody` | Có cần tự xử lý offsets và response `206`? |
-| `ResourceRegion` / `HttpRange` | Phù hợp khi cần xử lý rõ nhiều vùng và các converters hỗ trợ. |
-| Proxy/CDN phục vụ từ object store | Chặng nào thực sự phát `206` và validator? |
+| `ResponseEntity<Resource>` + `FileSystemResource` | Does your Spring MVC version/converter enable auto Range conversion? |
+| `InputStreamResource` | Is the stream re-readable/seekable? Does the framework exclude it? |
+| `ResponseEntity<byte[]>` | Never assume byte arrays are Range-aware by default. |
+| `StreamingResponseBody` | Do you need to implement offsets and `206` responses yourself? |
+| `ResourceRegion` / `HttpRange` | Useful when explicitly handling regions with supporting converters. |
+| Proxy/CDN serving from object store | Which hop actually generates `206` and validators? |
 
-### 14.3. Không tự gắn `206` nếu vẫn gửi toàn file
+### 14.3. Never Hardcode `206` While Returning the Full File
 
-**Sai về mặt ngữ nghĩa:**
+**Semantically wrong:**
 
 ```java
-// KHÔNG LÀM: gửi nguyên Resource trong khi khai status 206.
+// DO NOT DO THIS: sends the entire Resource while claiming status 206.
 return ResponseEntity.status(206).body(resource);
 ```
 
-Trừ khi đã cắt đúng content và công bố `Content-Range` hợp lệ, response không thể được coi là `206` đơn phạm vi đúng chuẩn. Một server tự triển khai cần:
+Unless you actually sliced the content and declared a valid `Content-Range`, the response is not a standards-compliant single-range `206`. A custom server implementation must:
 
-1. Parse `Range` với giới hạn số lượng và tránh overflow.
-2. Đánh giá preconditions, validator `If-Range` theo quy tắc.
-3. Xác định selected representation, media type và content coding.
-4. Tính các byte intervals đã được phục vụ (kẹp vào tổng độ dài).
-5. Trả **`206 + Content-Range`** cho single-range hoặc **multipart/byteranges** đúng cấu trúc khi có nhiều đoạn.
-6. Trả **`416 + Content-Range: bytes */N`** khi phù hợp, hoặc full `200` nếu bỏ qua Range.
-7. Gửi đúng byte từ storage và kiểm soát lỗi khi stream đã commit.
+1. Parse `Range` with count limits and overflow guards.
+2. Evaluate preconditions and `If-Range` per rules.
+3. Determine selected representation, media type, and content coding.
+4. Compute served byte intervals (clamped to total length).
+5. Return **`206 + Content-Range`** for single-range or well-formed **`multipart/byteranges`** for multiple ranges.
+6. Return **`416 + Content-Range: bytes */N`** when appropriate, or full `200` if ignoring Range.
+7. Stream exact bytes from storage and handle post-commit stream errors.
 
-Với các API Java, ưu tiên thư viện `HttpRange` và `ResourceRegion` hoặc cơ chế của framework thay vì tự cắt chuỗi `Range` bằng `split("-")`.
+In Java APIs, prefer Spring's `HttpRange` and `ResourceRegion` or framework mechanisms over splitting `Range` strings manually with `split("-")`.
 
-### 14.4. Kiểm tra `ETag` và file thay đổi giữa lúc stream
+### 14.4. Verifying `ETag` When Files Mutate Mid-Stream
 
-Một object trên đĩa có thể bị ghi đè khi server đang phục vụ byte 0–999. Khi đó:
+An object on disk could be overwritten while the server is serving bytes 0–999. Then:
 
-- `Content-Length` có thể không khớp số byte thực.
-- `Content-Range` có thể mô tả tổng chiều dài cũ.
-- ETag được tính từ file trước thay đổi nhưng response lại chứa byte sau thay đổi.
+- `Content-Length` may mismatch actual bytes.
+- `Content-Range` may report the stale total length.
+- `ETag` computed before the edit may ship alongside post-edit bytes.
 
-Để tránh, server nên phục vụ **immutable/versioned object**, snapshot hoặc cơ chế khóa/đọc nhất quán theo storage. Không dùng filename hay file size đơn lẻ làm strong ETag nếu dữ liệu có thể khác trong cùng kích thước.
+To prevent this, serve **immutable/versioned objects**, snapshots, or consistent storage read handles/locks. Never rely solely on filename or file size as a strong ETag when bytes can change within the same length.
 
-### 14.5. Integration tests bắt buộc của một Range endpoint
+### 14.5. Mandatory Integration Tests for a Range Endpoint
 
-Đối với endpoint Spring thật, nên test tối thiểu:
+For a real Spring endpoint, test at minimum:
 
-| Request | Kết quả phải kiểm tra |
+| Request | What to assert |
 |---|---|
-| GET không có Range | `200`, full body đúng, validator và media type phù hợp. |
-| `bytes=0-0` | `206` 1 byte, `Content-Range: bytes 0-0/N` nếu hỗ trợ. |
-| `bytes=0-99` | `206` 100 byte hoặc `200` full nếu server bỏ qua Range theo contract. |
-| `bytes=100-` | Offset và số byte tới cuối đúng. |
-| `bytes=-1` | Một byte cuối nếu representation không rỗng. |
-| `bytes=N-` với total N | `416`/`200` theo quy tắc, không đọc ngoài biên. |
-| Multi-range | `multipart/byteranges` đúng từng part nếu được hỗ trợ; hoặc chính sách fallback rõ. |
-| `If-Range` strong ETag trùng | Partial response nếu có thể. |
-| `If-Range` không trùng | Full `200`, không ghép sai phiên bản. |
-| `If-Range` yếu | Không coi như strong validator. |
-| GET có `If-None-Match` khớp | `304` khi thích hợp, không phát byte bất chấp Range. |
-| Resource rỗng | Không tạo byte 0 giả. |
-| File thay đổi sau khi lấy metadata | Không trả sai ETag/content length hoặc ghép phiên bản. |
-| Caller thiếu quyền | Không lộ bất kỳ phần byte hay độ dài nhạy cảm. |
+| GET without Range | `200`, accurate full body, matching validator and media type. |
+| `bytes=0-0` | `206` 1 byte, `Content-Range: bytes 0-0/N` if supported. |
+| `bytes=0-99` | `206` 100 bytes or `200` full if server ignores Range per contract. |
+| `bytes=100-` | Accurate offset and remaining byte count to end. |
+| `bytes=-1` | Last byte if representation is non-empty. |
+| `bytes=N-` with total N | `416`/`200` per rules; no out-of-bounds read. |
+| Multi-range | Accurate per-part `multipart/byteranges` if supported; or clear fallback policy. |
+| `If-Range` matching strong ETag | Partial response when possible. |
+| `If-Range` mismatch | Full `200`, no cross-version splicing. |
+| Weak `If-Range` | Not treated as matching under strong comparison. |
+| GET with matching `If-None-Match` | `304` when applicable; no bytes sent despite Range. |
+| Empty resource | No fabricated byte 0. |
+| File modified after metadata read | Never returns mismatched ETag/length or mixed version bytes. |
+| Unauthorized caller | Leaks neither partial bytes nor sensitive lengths. |
 
-## 15. CDN, proxy và HTTP versions: ai thực sự trả `206`?
+## 15. CDNs, Proxies, and HTTP Versions: Who Actually Sends `206`?
 
-Một client có thể kết nối tới CDN bằng HTTP/3, trong khi CDN lấy file từ origin Java bằng HTTP/1.1. Dù giao thức truyền khác nhau, **ý nghĩa của `206`, `Content-Range` và `Accept-Ranges` không thay đổi**.
+A client may talk to a CDN over HTTP/3 while the CDN fetches from a Java origin over HTTP/1.1. Despite different transport protocols, **the meanings of `206`, `Content-Range`, and `Accept-Ranges` stay identical**.
 
-### 15.1. Một lượt GET qua nhiều hop
+### 15.1. A Multi-Hop GET Request
 
 ```mermaid
 sequenceDiagram
@@ -1239,70 +1239,70 @@ sequenceDiagram
     participant E as CDN / Edge
     participant O as Origin / Spring
     C->>E: GET Range: bytes=400- + If-Range: "v7"
-    alt Edge có partial bytes hợp lệ từ cùng representation
-        E-->>C: 206 + Content-Range + đúng byte
-    else Edge cần kiểm tra hoặc lấy dữ liệu
-        E->>O: GET/revalidation/Range theo cache policy
-        O-->>E: 200 / 206 / 304 / 416 / lỗi khác
-        E-->>C: Final response với semantics nhất quán
+    alt Edge holds valid partial bytes of same representation
+        E-->>C: 206 + Content-Range + exact bytes
+    else Edge needs to check or fetch data
+        E->>O: GET/revalidation/Range per cache policy
+        O-->>E: 200 / 206 / 304 / 416 / other error
+        E-->>C: Final response with consistent semantics
     end
 ```
 
-CDN có thể tự phục vụ partial responses từ cache hoặc lấy đủ dữ liệu từ origin rồi cắt đoạn cho client, tùy sản phẩm/cấu hình. Vì vậy khi client gặp một `206` sai, **không tự kết luận Spring controller đã sinh ra header đó**.
+CDNs can serve partial responses from cache or fetch the full object from origin and slice it for clients, depending on product/configuration. Thus, if a client receives a bad `206`, **never automatically assume the Spring controller generated that header**.
 
-Các dấu hiệu hữu ích khi điều tra có thể gồm `Via`, `Cache-Status`, response request ID và log CDN/origin, nếu hệ thống cung cấp. Các trường log hay custom headers không thay thế việc đọc **final status và byte thực gửi**.
+Diagnostic clues include `Via`, `Cache-Status`, response request IDs, and CDN/origin logs when available. Custom headers and logs still do not replace inspecting the **final status and actual transmitted bytes**.
 
-### 15.2. Khác biệt HTTP/1.1, HTTP/2 và HTTP/3
+### 15.2. Differences Across HTTP/1.1, HTTP/2, and HTTP/3
 
-| Chủ đề | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Topic | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Mã trạng thái | Status line, ví dụ `HTTP/1.1 206 Partial Content`. | `:status` pseudo-header. | `:status` pseudo-header. |
-| Header fields | Cú pháp dòng HTTP/1.1. | Header block/HPACK. | Header block/QPACK. |
-| Truyền content | Framing HTTP/1.1, có thể dùng chunked khi thích hợp. | DATA frames trên HTTP/2 stream. | DATA frames trên QUIC stream. |
-| `Range` và `Content-Range` | Ngữ nghĩa HTTP chuẩn. | **Giữ nguyên ngữ nghĩa**. | **Giữ nguyên ngữ nghĩa**. |
-| `multipart/byteranges` | MIME body nếu đáp ứng nhiều ranges. | **Vẫn là MIME body**, không phải DATA-frame boundaries. | **Vẫn là MIME body**. |
+| Status code | Status line, e.g., `HTTP/1.1 206 Partial Content`. | `:status` pseudo-header. | `:status` pseudo-header. |
+| Header fields | HTTP/1.1 line syntax. | HPACK header block. | QPACK header block. |
+| Content transfer | HTTP/1.1 framing; chunked when valid. | DATA frames on HTTP/2 stream. | DATA frames on QUIC stream. |
+| `Range` and `Content-Range` | Standard HTTP semantics. | **Identical semantics**. | **Identical semantics**. |
+| `multipart/byteranges` | MIME body when serving multi-range. | **Still a MIME body**, not DATA-frame boundaries. | **Still a MIME body**. |
 
-**`Transfer-Encoding: chunked` của HTTP/1.1 không phải byte-range request.** Client không được coi một HTTP/2 DATA frame là một “part Range” hoặc một đoạn do `Content-Range` định nghĩa. Những khái niệm này thuộc **hai tầng khác nhau**.
+**HTTP/1.1 `Transfer-Encoding: chunked` is not a byte-range request.** Clients must never treat an HTTP/2 DATA frame as a "Range part" or slice defined by `Content-Range`. Those concepts belong to **two different layers**.
 
-### 15.3. Proxy thay đổi content coding có thể phá tải tiếp
+### 15.3. Proxies Changing Content Coding Can Break Resumption
 
-Nếu client đã nhận identity bytes từ origin, nhưng CDN trên lượt sau chọn gzip và client cứ dùng offset của identity, file có thể hỏng. Khi thiết kế download có resume:
+If a client initially received identity bytes from origin, and on the next attempt a CDN chooses gzip while the client uses identity offsets, the file gets corrupted. For resumable downloads:
 
-1. Chọn representation ổn định và công bố `Vary` đúng.
-2. Đảm bảo validator mạnh đại diện cho byte thực của biến thể.
-3. Kiểm tra `Content-Encoding` ở response cuối.
-4. Với file lớn cần range seekable, cân nhắc phục vụ dạng identity hoặc cơ chế chunked object do ứng dụng quản lý.
-5. Test end-to-end qua CDN và origin, không chỉ localhost.
+1. Select a stable representation and emit accurate `Vary`.
+2. Ensure strong validators represent the exact bytes of each variant.
+3. Inspect `Content-Encoding` on the final response.
+4. For large files needing random-access range support, consider serving identity or application-managed object chunks.
+5. Test end-to-end through CDN and origin, not just localhost.
 
-### 15.4. Redirect tới storage: phải kiểm tra response cuối
+### 15.4. Redirects to Storage: Verify the Final Response
 
-Một endpoint có thể trả `302`/`307` tới URL download có chữ ký trong object storage. `Accept-Ranges` và ETag ở response redirect **không bảo đảm** response cuối cùng có cùng validator hoặc hỗ trợ Range.
+An endpoint may return `302`/`307` to a signed download URL in object storage. `Accept-Ranges` and `ETag` on the redirect response **do not guarantee** the final response shares the same validator or supports Range.
 
-Client cần:
+Clients must:
 
-- Kiểm tra nơi đến và giới hạn redirect theo chính sách.
-- Không chuyển bearer token, cookie hoặc thông tin nhạy cảm sang một origin không đáng tin.
-- Xác minh `206`/`Content-Range` **ở response gửi byte cuối cùng**.
-- Không ghép byte từ các URL biểu diễn nội dung khác nhau chỉ dựa trên tên tệp.
+- Validate destinations and limit redirects per policy.
+- Never forward bearer tokens, cookies, or sensitive info to an untrusted origin.
+- Verify `206`/`Content-Range` on the **final byte-serving response**.
+- Never splice bytes from URLs serving different content solely by filename.
 
-### 15.5. Kết nối đứt sau khi status đã gửi
+### 15.5. Connection Drops After Status Is Sent
 
-Server có thể đã phát `HTTP/1.1 206 Partial Content` và `Content-Length: 600`, nhưng stream bị reset khi client mới nhận 250 byte. Server **không thể đổi status đã commit thành `500` với JSON hợp lệ** ở giữa file.
+A server may send `HTTP/1.1 206 Partial Content` and `Content-Length: 600`, then have the stream reset after delivering 250 bytes. The server **cannot change the committed status to `500` with valid JSON** mid-file.
 
-Downloader phải:
+Downloaders must:
 
-1. Đếm byte **thực sự ghi được** chứ không dựa vào `Content-Length` dự kiến.
-2. Đánh dấu phần mới nhận chưa đầy đủ, chỉ dùng sau khi kiểm tra.
-3. Tính offset lần sau từ trạng thái đã xác minh.
-4. Phân biệt lỗi truyền tải **không có final HTTP response** với HTTP `416`/`500` thực nhận.
+1. Count bytes **actually written**, not just expected `Content-Length`.
+2. Mark partial segments incomplete and use them only after verification.
+3. Compute the next offset from verified state.
+4. Distinguish transport failures **with no final HTTP response** from real `416`/`500` responses.
 
-## 16. Bảo mật và giới hạn khi phát partial content
+## 16. Security and Limits When Serving Partial Content
 
-### 16.1. `206` không cho phép vượt qua authorization
+### 16.1. `206` Does Not Bypass Authorization
 
-`Range: bytes=0-0` chỉ yêu cầu **một byte**, nhưng đó vẫn có thể là byte bí mật. Hệ thống phải kiểm tra authentication và **object-level authorization** trước khi gửi bất kỳ nội dung hoặc metadata nhạy cảm nào.
+`Range: bytes=0-0` requests only **one byte**, yet that byte can still be secret. Systems must enforce authentication and **object-level authorization** before returning any content or sensitive metadata.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /v1/tenants/t-9/files/f-42/download HTTP/1.1
@@ -1312,22 +1312,22 @@ Authorization: Bearer TOKEN_REDACTED
 
 ```
 
-Server không được cấp 100 byte đầu nếu caller không có quyền xem file `f-42`. Việc biết resource ID, ETag, filename hoặc `Accept-Ranges` **không phải credential**.
+The server must not supply the first 100 bytes if the caller lacks permission on `f-42`. Knowing a resource ID, ETag, filename, or `Accept-Ranges` **is not a credential**.
 
-### 16.2. Kiểm soát tài nguyên đích trước khi cắt byte
+### 16.2. Lock Down Target Resource Before Slicing Bytes
 
-**Mẫu sai:**
+**Unsafe pattern:**
 
 ```java
-// Không cho caller điều khiển trực tiếp đường dẫn tệp.
+// Never let callers control filesystem paths directly.
 Path path = fileRoot.resolve(request.getParameter("filename"));
 ```
 
-Một thiết kế an toàn nhận **ID của object**, kiểm tra quyền theo principal/tenant, resolve đến storage key do server kiểm soát, rồi mới xử lý Range trong **đúng selected representation đó**. Tránh path traversal/symlink race, không dùng filename gốc để xác định file.
+A safe design accepts an **object ID**, checks principal/tenant permissions, resolves to a server-controlled storage key, and serves ranges only within **that exact selected representation**. Guard against path traversal/symlink races and never use the original filename to locate files.
 
-### 16.3. `416` có thể tiết lộ kích thước
+### 16.3. `416` Can Leak File Size
 
-Một response:
+A response:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -1335,80 +1335,76 @@ Content-Range: bytes */982451653
 
 ```
 
-có thể tiết lộ file dài bao nhiêu byte. Với tài nguyên private, server cần xác thực và áp quyền **trước khi** trả metadata này. Một API có chính sách che giấu object có thể chọn `404` cho caller không được phép, nhưng phải nhất quán với toàn bộ các đường GET/HEAD/Range.
+reveals how many bytes long the file is. For private resources, authenticate and authorize **before** emitting this metadata. An API hiding object existence can return `404` to unauthorized callers, remaining consistent across GET/HEAD/Range paths.
 
-### 16.4. Giới hạn multi-range abuse
+### 16.4. Mitigate Multi-Range Abuse
 
-Một request chứa hàng trăm đoạn rất nhỏ và chồng lấn có thể buộc server:
+A request containing hundreds of tiny overlapping ranges can force the server to:
 
-- Đọc nhiều vị trí khác nhau trên đĩa/object storage.
-- Tạo rất nhiều MIME part headers/boundaries.
-- Tiêu tốn CPU tính và sắp xếp ranges.
-- Tăng lượng response metadata so với dữ liệu hữu ích.
-- Làm giảm hiệu quả cache hoặc gây hàng loạt range misses.
+- Perform many scattered reads on disk or object storage.
+- Generate excessive MIME part headers and boundaries.
+- Spend heavy CPU calculating and sorting intervals.
+- Inflate response metadata overhead relative to useful bytes.
+- Degrade cache efficiency or cause bursts of range misses.
 
-Biện pháp có thể dùng: giới hạn số range, tổng bytes, tổng overhead, request rate, đồng thời; gộp khoảng phù hợp; bỏ qua các Range quá bất thường và trả full `200` hoặc từ chối theo ngữ nghĩa thích hợp. Không cố phản hồi mọi request bằng **một body khổng lồ** chỉ vì parser nhận diện được range syntax.
+Mitigations include capping range counts, total bytes, total overhead, request rates, and concurrency; coalescing nearby intervals; ignoring abusive Ranges to return full `200`; or rejecting per semantics. Never respond to any arbitrary request with a **massive body** just because the parser accepts range syntax.
 
-### 16.5. Đừng dùng số nguyên không đủ lớn
+### 16.5. Never Use Undersized Integers
 
-Ví dụ:
+Example:
 
 ```http
 Range: bytes=184467440737095516160-184467440737095516999
 
 ```
 
-có thể vượt giới hạn kiểu nguyên phổ biến. Parser phải xử lý số nguyên **không overflow**, kiểm tra first/last và chiều dài trước khi seek/cấp phát. **Không tin các vị trí do caller yêu cầu** khi tính index của mảng hoặc offset trong lưu trữ.
+can exceed standard integer limits. Parsers must handle numbers **without overflow**, validating `first`/`last` and bounds before seeking or allocating. **Never trust caller-requested positions** when computing array indices or storage offsets.
 
-### 16.6. Rate limit, cache và quota vẫn phải áp dụng
+### 16.6. Rate Limits, Caching, and Quotas Still Apply
 
-Nhiều request `Range: bytes=0-0` có thể phát sinh một lượng lớn kết nối/log dù mỗi response chỉ 1 byte. Server cần giới hạn request rate và số download đồng thời, không dựa vào `Content-Length` nhỏ để kết luận chi phí thấp.
+Repeated `Range: bytes=0-0` requests can create heavy connection/logging load even though each response is 1 byte. Servers must limit request rates and concurrent downloads rather than assuming a tiny `Content-Length` means low cost.
 
-Với tài liệu riêng tư, cần `Cache-Control` phù hợp, có thể `no-store`; còn với asset công khai/versioned, CDN caching `206` có thể tiết kiệm băng thông nếu được cấu hình đúng. **Policy của dữ liệu** quyết định lựa chọn, không phải tên status.
+For private documents, set appropriate `Cache-Control` (often `no-store`); for public/versioned assets, CDN caching of `206` can save bandwidth when properly configured. **Data policy** dictates caching choices, not the status code name.
 
-## 17. Chẩn đoán lỗi `206`, `Content-Range` và `Accept-Ranges`
+## 17. Troubleshooting `206`, `Content-Range`, and `Accept-Ranges`
 
-### 17.1. Ma trận triệu chứng
+### 17.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Server quảng bá `Accept-Ranges: bytes` nhưng nhận `200` | Range bị bỏ qua, `If-Range` không khớp hoặc proxy xử lý khác. | Đọc final status, ETag, biến thể và log từng hop. |
-| `Accept-Ranges` vắng mặt | Server không quảng bá support. | Thử GET Range hợp lệ nếu được phép; không kết luận chắc chưa hỗ trợ. |
-| `206` nhưng không có `Content-Range` cho single-range | Response không đầy đủ metadata cần thiết. | Kiểm tra serializer/framework/gateway; không ghép byte. |
-| `Content-Range: bytes 100-199/150` | Header tự mâu thuẫn. | Từ chối dùng partial; sửa origin. |
-| `Content-Length` của `206` là 100, nhưng representation total 1.000 | Có thể hoàn toàn bình thường. | `Content-Range` báo total; `Content-Length` báo body hiện tại. |
-| `206` body ít hơn độ dài đã khai | Stream bị ngắt, storage lỗi, framing sai. | Đếm byte và xem transport I/O; giữ partial an toàn. |
-| `206` body có boundary trong file tải | Response là `multipart/byteranges`, client không parse parts. | Đọc Content-Type cấp ngoài, Content-Range từng part. |
-| `416` khi client nghĩ đã lưu đúng 1.000 byte | Offset quá cuối, file đổi, metadata client sai. | Đọc `bytes */N`, validator, checksum, size local. |
-| `304` dù có `Range` | Conditional GET đã được đánh giá trước. | Xem `If-None-Match` và status, không append. |
-| Client trộn hai bản nén và không nén | Content coding/`Vary`/ETag không nhất quán. | Ghi nhận selected representation và content encoding. |
-| `If-Range: W/"v7"` không hoạt động | Weak ETag không hợp lệ để làm byte-accurate `If-Range`. | Dùng strong ETag hoặc tải lại. |
-| `206` của CDN khác origin | Edge có caching/slicing hoặc biến đổi representation. | Xem chặng tạo response, cấu hình CDN, ETag/encoding. |
-| File 0 byte trả `416` cho `bytes=0-0` | Không có byte thỏa mãn. | Xem `Content-Range: bytes */0`, xử lý file rỗng. |
-| Client lưu PDF nhưng nhận JSON | API trả `401`/`403`/`404` và client bỏ qua status. | Kiểm tra status và media type trước khi commit. |
-| Range header có số rất dài gây lỗi server | Overflow/parser không giới hạn. | Dùng parser chuẩn, tests số lớn và giới hạn. |
-| Nhiều range nhỏ làm server chậm | Random I/O/MIME overhead/range flood. | Giới hạn số range, profiling origin và CDN. |
-| HTTP/2 DATA frames bị hiểu thành ranges | Nhầm framing/transport với HTTP Semantics. | Dựa vào `Range`/`Content-Range`, không dựa vào kích thước DATA frame. |
-| Không có final status vì timeout | Transport/TLS/stream reset. | Không tự gán `416` hoặc `500`, kiểm tra log kết nối. |
+| Server advertises `Accept-Ranges: bytes` yet returns `200` | Range ignored, `If-Range` mismatch, or proxy handling differently. | Read final status, ETag, variant, and per-hop logs. |
+| `Accept-Ranges` absent | Server did not advertise support. | Try valid Range GET if allowed; do not assume unsupported. |
+| Single-range `206` lacks `Content-Range` | Response lacks required metadata. | Check serializer/framework/gateway; do not splice bytes. |
+| `Content-Range: bytes 100-199/150` | Self-contradictory header. | Reject partial; fix origin. |
+| `206` `Content-Length` is 100 while total is 1,000 | Completely normal. | `Content-Range` reports total; `Content-Length` reports current body. |
+| `206` body shorter than declared length | Stream interrupted, storage failure, framing bug. | Count bytes and check transport I/O; keep partial safely. |
+| `206` body writes boundary strings into downloaded file | Response is `multipart/byteranges`; client failed to parse parts. | Check outer `Content-Type` and per-part `Content-Range`. |
+| `416` when client thought it saved 1,000 bytes | Offset past end, file mutated, client metadata stale. | Read `bytes */N`, validator, checksum, local size. |
+| `304` despite sending `Range` | Conditional GET evaluated prior to Range. | Check `If-None-Match` and status; never append. |
+| Client spliced compressed and uncompressed copies | Content coding/`Vary`/ETag mismatch. | Record selected representation and content coding. |
+| `If-Range: W/"v7"` did not work | Weak ETag invalid for byte-accurate `If-Range`. | Use a strong ETag or restart download. |
+| CDN `206` differs from origin | Edge caches/slices or transforms representation. | Identify response hop, CDN config, ETag/encoding. |
+| 0-byte file returns `416` for `bytes=0-0` | No satisfiable bytes. | Check `Content-Range: bytes */0`; handle empty file. |
+| Client saved PDF containing JSON | API returned `401`/`403`/`404` and client ignored status. | Check status and media type before committing. |
+| Huge digits in Range header crash server | Overflow or unbounded parser. | Use standard parser, huge-number tests, and limits. |
+| Many small ranges slow down server | Random I/O/MIME overhead/range flood. | Cap range count; profile origin and CDN. |
+| HTTP/2 DATA frames mistaken for ranges | Confusing framing/transport with HTTP Semantics. | Rely on `Range`/`Content-Range`, not DATA frame sizes. |
+| No final status due to timeout | Transport/TLS/stream reset. | Distinguish transport error from `416`/`500`; check connection logs. |
 
-### 17.2. Checklist quan sát một request lỗi
+### 17.2. Ordered Diagnostic Checklist
 
-Theo thứ tự:
+1. **URI, method, and permissions:** is it a GET on an authorized file?
+2. **Range request:** what exact `bytes=...` string was sent?
+3. **Conditional fields:** are `If-Range`, `If-None-Match`, or `If-Match` present?
+4. **Final response status:** `200`, `206`, `304`, `412`, `416`, or another error?
+5. **`Content-Range`:** valid syntax, positions, and total length?
+6. **`Content-Type`:** raw single-range body or `multipart/byteranges`?
+7. **`Content-Length` and received bytes:** do byte counts match?
+8. **`ETag`, `Content-Encoding`, `Vary`:** consistent with the saved data's selected representation?
+9. **Response source:** origin or CDN/proxy?
+10. **Transport:** did the stream complete or reset? Are safe correlation logs available?
 
-1. **URI, method và quyền:** có đúng GET của một file được phép xem không?
-2. **Range request:** chuỗi `bytes=...` chính xác là gì?
-3. **Conditional fields:** có `If-Range`, `If-None-Match` hoặc `If-Match` không?
-4. **Response status cuối:** `200`, `206`, `304`, `412`, `416` hay lỗi khác?
-5. **Content-Range:** có đúng cú pháp/vị trí và tổng chiều dài không?
-6. **Content-Type:** body raw single-range hay `multipart/byteranges`?
-7. **Content-Length và byte nhận:** số byte có khớp?
-8. **ETag, Content-Encoding, Vary:** có cùng selected representation với dữ liệu đã lưu?
-9. **Nguồn response:** origin hay CDN/proxy?
-10. **Transport:** hoàn tất stream hay reset? Có log correlation an toàn không?
-
-### 17.3. Mẫu log giúp điều tra nhưng không lộ dữ liệu
-
-Ví dụ log ứng dụng tự định nghĩa:
+### 17.3. Safe Diagnostic Log Example
 
 ```text
 requestId=req-701
@@ -1424,211 +1420,209 @@ actualBytesWritten=600
 responseSource=origin
 ```
 
-Các field trên **không phải tập chuẩn bắt buộc của HTTP**. Chỉ ghi `actualBytesWritten` nếu thực sự đo được, không tự suy từ header. Không ghi token, signed URL còn hạn, byte file hoặc dữ liệu riêng tư vào log công khai. Nếu `206` được CDN tạo, log ở origin có thể không chứa lượt request đó.
+These fields are **not a mandatory HTTP standard**. Record `actualBytesWritten` only if actually measured, never inferred from headers. Never log tokens, active signed URLs, raw file bytes, or private data in shared logs. If `206` was served by a CDN, origin logs may contain no entry for that request.
 
-## 18. Bài tập tình huống có đáp án
+## 18. Practice Scenarios with Answers
 
-### Bài 1 — `206` thành công có đồng nghĩa tải xong toàn file?
+### Exercise 1 — Does Successful `206` Mean the Entire File Is Downloaded?
 
-Server trả `206 Partial Content` với `Content-Range: bytes 0-99/1000`. Client đã có toàn bộ 1.000 byte chưa?
+A server returns `206 Partial Content` with `Content-Range: bytes 0-99/1000`. Does the client have all 1,000 bytes yet?
 
-**Đáp án:** **Chưa.** Response đang mang 100 byte đầu của representation 1.000 byte; muốn có toàn file cần các byte còn lại hoặc một bản cache đầy đủ đã được xác minh.
+**Answer:** **No.** The response delivers the first 100 bytes of a 1,000-byte representation; obtaining the whole file requires the remaining bytes or a verified full cached copy.
 
-### Bài 2 — `Content-Length` khác total?
+### Exercise 2 — `Content-Length` Differs from Total?
 
-Một `206` có `Content-Range: bytes 200-399/1000` và `Content-Length: 200`. Có mâu thuẫn không?
+A `206` has `Content-Range: bytes 200-399/1000` and `Content-Length: 200`. Is there a contradiction?
 
-**Đáp án:** **Không.** Đoạn 200–399 gồm 200 byte; tổng representation là 1.000 byte.
+**Answer:** **No.** Bytes 200–399 span 200 bytes; the total representation is 1,000 bytes.
 
-### Bài 3 — Phạm vi 0–0
+### Exercise 3 — Range `0-0`
 
-Request `Range: bytes=0-0` với file 1.000 byte. `206` đơn phạm vi đúng có thể khai gì?
+Request `Range: bytes=0-0` on a 1,000-byte file. What can a valid single-range `206` declare?
 
-**Đáp án:** `Content-Range: bytes 0-0/1000` và `Content-Length: 1` nếu gửi đúng một byte.
+**Answer:** `Content-Range: bytes 0-0/1000` and `Content-Length: 1` when sending one byte.
 
-### Bài 4 — Phạm vi 100–249
+### Exercise 4 — Range `100-249`
 
-File dài 1.000 byte. `Range: bytes=100-249` yêu cầu bao nhiêu byte?
+A file is 1,000 bytes long. How many bytes does `Range: bytes=100-249` request?
 
-**Đáp án:** **150 byte** (`249 − 100 + 1`).
+**Answer:** **150 bytes** (`249 − 100 + 1`).
 
-### Bài 5 — Range mở
+### Exercise 5 — Open-Ended Range
 
-File 1.000 byte, `Range: bytes=400-`. Một response `206` có thể công bố khoảng nào?
+A 1,000-byte file, `Range: bytes=400-`. What slice can a `206` response declare?
 
-**Đáp án:** `Content-Range: bytes 400-999/1000`, body 600 byte.
+**Answer:** `Content-Range: bytes 400-999/1000`, with a 600-byte body.
 
-### Bài 6 — Suffix 200 byte
+### Exercise 6 — 200-Byte Suffix
 
-File 1.000 byte, client gửi `Range: bytes=-200`. Nếu server phục vụ phạm vi, nội dung nằm ở đâu?
+A 1,000-byte file; the client sends `Range: bytes=-200`. If the server honors the range, where does the content sit?
 
-**Đáp án:** **Byte 800–999**, 200 byte cuối, không phải từ byte 200.
+**Answer:** **Bytes 800–999**, the last 200 bytes, not starting at byte 200.
 
-### Bài 7 — Suffix dài hơn tài nguyên
+### Exercise 7 — Suffix Longer Than Resource
 
-File chỉ dài 150 byte, request `bytes=-200`. Có buộc phải trả `416` không?
+A file is only 150 bytes long; request `bytes=-200`. Must the server return `416`?
 
-**Đáp án:** **Không.** Server có thể đáp ứng toàn bộ 150 byte trong `206`, hoặc bỏ qua Range và trả `200`.
+**Answer:** **No.** The server can serve all 150 bytes in a `206`, or ignore Range and return `200`.
 
-### Bài 8 — Phạm vi quá cuối
+### Exercise 8 — Range Past End
 
-File dài 1.000 byte, client yêu cầu `Range: bytes=900-1200`. Một `206` hợp lệ có thể dùng `Content-Range` nào?
+A 1,000-byte file; client requests `Range: bytes=900-1200`. What `Content-Range` can a valid `206` use?
 
-**Đáp án:** `Content-Range: bytes 900-999/1000`, vì byte cuối thực tế là 999.
+**Answer:** `Content-Range: bytes 900-999/1000`, because the actual last byte is 999.
 
-### Bài 9 — Không thể thỏa Range
+### Exercise 9 — Unsatisfiable Range
 
-File 1.000 byte, request `bytes=2000-3000`. Nếu trả `416` thì header nào thường hữu ích?
+A 1,000-byte file; request `bytes=2000-3000`. If `416` is returned, which header is typically helpful?
 
-**Đáp án:** `Content-Range: bytes */1000` cho biết tổng độ dài hiện tại; nó **không** phải một đoạn byte đã phục vụ.
+**Answer:** `Content-Range: bytes */1000`, reporting the current total length; it is **not** a served byte slice.
 
-### Bài 10 — Tổng độ dài không biết
+### Exercise 10 — Unknown Total Length
 
-`Content-Range: bytes 100-199/*` có ý nghĩa gì?
+What does `Content-Range: bytes 100-199/*` mean?
 
-**Đáp án:** Phần được phục vụ ở byte 100–199; **tổng độ dài chưa biết hoặc chưa được công bố**, không có nghĩa file có độ dài 0 hay vô hạn.
+**Answer:** Bytes 100–199 are served; **total length is unknown or undisclosed**, not 0 or infinite.
 
-### Bài 11 — Header không hợp lệ
+### Exercise 11 — Invalid Header
 
-`Content-Range: bytes 100-199/150` có hợp lệ không?
+Is `Content-Range: bytes 100-199/150` valid?
 
-**Đáp án:** **Không.** Byte cuối 199 không thể nằm trong representation chỉ có 150 byte (byte hợp lệ tối đa là 149).
+**Answer:** **No.** End byte 199 cannot exist in a 150-byte representation (maximum valid index is 149).
 
-### Bài 12 — `Accept-Ranges: bytes` có bắt buộc server trả `206`?
+### Exercise 12 — Does `Accept-Ranges: bytes` Force `206`?
 
-Một HEAD response quảng bá `Accept-Ranges: bytes`; GET sau đó gửi `Range` nhưng nhận `200`. Có nhất thiết là lỗi protocol không?
+A HEAD response advertises `Accept-Ranges: bytes`; a subsequent GET sends `Range` yet receives `200`. Is that necessarily a protocol bug?
 
-**Đáp án:** **Không.** Server có thể bỏ qua Range hoặc `If-Range` không khớp; client phải dựa vào final status và không append full `200`.
+**Answer:** **No.** The server may ignore Range or `If-Range` may have mismatched; the client must follow the final status and never append full `200`.
 
-### Bài 13 — Vắng mặt `Accept-Ranges`
+### Exercise 13 — Absent `Accept-Ranges`
 
-Response GET không có `Accept-Ranges`. Có thể kết luận endpoint chắc chắn không hỗ trợ Range không?
+A GET response has no `Accept-Ranges`. Can we conclude the endpoint definitely does not support Range?
 
-**Đáp án:** **Không.** Vắng mặt không xác nhận có/không hỗ trợ; có thể thử một request Range hợp lệ trong phạm vi được phép và quan sát response thực.
+**Answer:** **No.** Absence proves neither support nor lack of support; try a valid Range request where permitted and inspect the real response.
 
-### Bài 14 — `Accept-Ranges: none`
+### Exercise 14 — `Accept-Ranges: none`
 
-Server gửi `Accept-Ranges: none`. Client nên hiểu gì?
+A server sends `Accept-Ranges: none`. How should the client interpret it?
 
-**Đáp án:** Server thông báo **không hỗ trợ range requests** cho resource; client nên chuẩn bị tải full hoặc dùng cơ chế khác, không gửi `Range: none=...`.
+**Answer:** The server indicates it **does not support range requests** for the resource; prepare to download in full or use another mechanism, and never send `Range: none=...`.
 
-### Bài 15 — Client append khi nhận `200`
+### Exercise 15 — Client Appending on `200`
 
-Client lưu 400 byte đầu rồi nhận `200 OK` kèm 1.000 byte đầy đủ. Có nên nối ngay không?
+A client saved the first 400 bytes and then receives `200 OK` with all 1,000 bytes. Should it append immediately?
 
-**Đáp án:** **Không.** Phải coi `200` là full representation, thay file tạm hoặc khởi tạo lại download.
+**Answer:** **No.** Treat `200` as a full representation, replacing the temp file or restarting the download.
 
-### Bài 16 — Strong và weak ETag
+### Exercise 16 — Strong vs. Weak ETag
 
-Server gửi `ETag: W/"v7"`. Client có nên dùng `If-Range: W/"v7"` để tải tiếp chính xác từng byte?
+A server sends `ETag: W/"v7"`. Should the client send `If-Range: W/"v7"` for byte-accurate resumption?
 
-**Đáp án:** **Không.** Weak ETag không đủ cho `If-Range` theo yêu cầu strong comparison; cần strong validator hoặc cơ chế integrity/phiên bản khác.
+**Answer:** **No.** Weak ETags are unsuitable for `If-Range` under strong comparison; use a strong validator or another integrity/versioning mechanism.
 
-### Bài 17 — File đổi phiên bản
+### Exercise 17 — File Version Changed
 
-Client có 400 byte v7, gửi `Range: bytes=400-` + `If-Range: "v7"`; server đã có v8 và trả full `200`. Làm gì?
+A client holds 400 bytes of v7 and sends `Range: bytes=400-` + `If-Range: "v7"`; the server now has v8 and returns full `200`. What should the client do?
 
-**Đáp án:** Bỏ chiến lược ghép v7, nhận full v8 và cập nhật validator; không nối byte v8 vào partial v7.
+**Answer:** Abandon splicing onto v7, accept full v8, and update the validator; never append v8 bytes onto the v7 partial.
 
-### Bài 18 — `If-None-Match` và `304`
+### Exercise 18 — `If-None-Match` and `304`
 
-Request có `If-None-Match: "v7"` và `Range`, server trả `304`. `304` có cung cấp byte còn thiếu không?
+A request carries `If-None-Match: "v7"` and `Range`, and the server returns `304`. Does `304` supply the missing bytes?
 
-**Đáp án:** **Không.** `304` không có response content. Các preconditions được xét trước Range; muốn resume cần chiến lược phù hợp như `If-Range` với strong validator.
+**Answer:** **No.** `304` has no response content. Preconditions are evaluated before Range; resuming requires an appropriate mechanism like `If-Range` with a strong validator.
 
-### Bài 19 — Hai phạm vi
+### Exercise 19 — Two Ranges
 
-Client gửi `Range: bytes=0-9,100-109`. Server trả `multipart/byteranges`. Có thể ghi toàn bộ body response thành 20 byte nội dung không?
+A client sends `Range: bytes=0-9,100-109`. The server returns `multipart/byteranges`. Can the whole response body be written straight as 20 content bytes?
 
-**Đáp án:** **Không.** Body chứa boundary, CRLF và headers của mỗi part. Phải parse từng `Content-Range` rồi ghi đúng offset; tổng body còn lớn hơn 20 byte vì MIME overhead.
+**Answer:** **No.** The body contains boundaries, CRLFs, and per-part headers. Parse each `Content-Range` and write at the right offsets; total body size exceeds 20 bytes due to MIME overhead.
 
-### Bài 20 — Có `Content-Range` cấp ngoài ở multipart?
+### Exercise 20 — Outer `Content-Range` on Multipart?
 
-Response `multipart/byteranges` có hai part. Nên dùng `Content-Range` cấp response ngoài để chỉ một khoảng duy nhất không?
+A `multipart/byteranges` response has two parts. Should an outer response-level `Content-Range` specify a single span?
 
-**Đáp án:** **Không.** Mỗi part chứa `Content-Range` riêng; cấp response ngoài không có một range đơn mô tả toàn multipart.
+**Answer:** **No.** Each part carries its own `Content-Range`; the outer response does not carry a single range describing the entire multipart.
 
-### Bài 21 — Byte của gzip hay văn bản?
+### Exercise 21 — Gzip Bytes or Text Bytes?
 
-Server trả `Content-Encoding: gzip` và `Content-Range: bytes 0-99/640`. Đoạn này tương ứng 100 byte văn bản sau giải nén?
+A server returns `Content-Encoding: gzip` and `Content-Range: bytes 0-99/640`. Does this correspond to 100 decompressed text bytes?
 
-**Đáp án:** **Không.** Byte offsets áp dụng cho **selected representation đã được gzip**, không phải 100 byte văn bản sau giải nén.
+**Answer:** **No.** Byte offsets apply to the **gzip-encoded selected representation**, not 100 bytes of decompressed text.
 
-### Bài 22 — Kiểu file nhị phân nhưng Content-Length 100
+### Exercise 22 — Binary File with `Content-Length` 100
 
-Response `206` có `Content-Length: 100` và total trong `Content-Range` là 2 GiB. Có nghĩa tệp gốc chỉ 100 byte?
+A `206` response has `Content-Length: 100` and a `Content-Range` total of 2 GiB. Does that mean the original file is only 100 bytes?
 
-**Đáp án:** **Không.** `Content-Length` là số byte của **response hiện tại**; total representation được công bố qua `Content-Range`.
+**Answer:** **No.** `Content-Length` is the byte length of the **current response**; total representation length is declared via `Content-Range`.
 
-### Bài 23 — File rỗng
+### Exercise 23 — Empty File
 
-File 0 byte, request `Range: bytes=0-0`. Server có thể trả một byte 0 giả để tạo `206` không?
+A 0-byte file, request `Range: bytes=0-0`. Can the server return a dummy byte 0 to produce `206`?
 
-**Đáp án:** **Không.** Resource rỗng không có byte nào để phục vụ; server có thể trả `416` kèm `bytes */0` hoặc bỏ qua Range và trả `200` rỗng.
+**Answer:** **No.** An empty resource has no bytes to serve; the server can return `416` with `bytes */0` or ignore Range and return an empty `200`.
 
-### Bài 24 — `Range` và quyền
+### Exercise 24 — `Range` and Permissions
 
-Một caller không được xem file nhưng thử `Range: bytes=0-0`. Chỉ một byte nên được phép?
+A caller lacks permission to view a file yet tries `Range: bytes=0-0`. Should just one byte be allowed?
 
-**Đáp án:** **Không.** Partial download vẫn phải kiểm tra object-level authorization. Ngay cả `416`/HEAD có thể tiết lộ metadata nếu không áp policy.
+**Answer:** **No.** Partial downloads still require object-level authorization. Even `416`/HEAD can leak metadata if policy is not enforced.
 
-### Bài 25 — `206` rồi stream lỗi
+### Exercise 25 — `206` Followed by Stream Failure
 
-Server gửi `206` với `Content-Length: 600` nhưng mạng ngắt sau khi client mới nhận 200 byte. Client có được đánh dấu hoàn tất đoạn không?
+A server sends `206` with `Content-Length: 600` yet the network drops after the client receives 200 bytes. May the client mark the slice complete?
 
-**Đáp án:** **Không.** Cần đếm byte thực nhận và xác minh integrity; không thể giả định toàn bộ đoạn đã tới chỉ vì header khai 600.
+**Answer:** **No.** Count actually received bytes and verify integrity; never assume the entire slice arrived simply because the header declared 600.
 
-### Bài 26 — Data frames của HTTP/2
+### Exercise 26 — HTTP/2 DATA Frames
 
-Client nhận một `206` qua HTTP/2 với nhiều DATA frames. Mỗi DATA frame có tương ứng một byte-range part không?
+A client receives a `206` over HTTP/2 across multiple DATA frames. Does each DATA frame correspond to a byte-range part?
 
-**Đáp án:** **Không.** DATA frames là framing của HTTP/2, còn `Content-Range` mô tả phạm vi trong selected representation. Chúng không phải cùng một đơn vị.
+**Answer:** **No.** DATA frames are HTTP/2 framing, whereas `Content-Range` describes slices in the selected representation. They are not the same unit.
 
-### Bài 27 — Lỗi chính sách cache
+### Exercise 27 — Cache Policy Bug
 
-Một CDN ghép `bytes 0-499/1000` từ `"v7"` với `bytes 500-999/1000` từ `"v8"` vì URI và length giống nhau. Sai ở đâu?
+A CDN splices `bytes 0-499/1000` from `"v7"` with `bytes 500-999/1000` from `"v8"` because URI and length match. What is wrong?
 
-**Đáp án:** Hai slices khác strong validator nên không bảo đảm cùng selected representation; ghép có thể tạo file hỏng. Cache cần tuân thủ quy tắc partial combining và validators.
+**Answer:** Two slices with different strong validators do not guarantee the same selected representation; splicing can produce a corrupted file. Caches must obey partial-combining and validator rules.
 
-### Bài 28 — Response `206` với metadata sai
+### Exercise 28 — `206` Response with Mismatched Metadata
 
-Server trả `Content-Range: bytes 0-99/1000` nhưng body chỉ có 99 byte. Client nên làm gì?
+A server returns `Content-Range: bytes 0-99/1000` while the body has only 99 bytes. What should the client do?
 
-**Đáp án:** Không coi phần này hợp lệ để commit/ghép; kiểm tra truncated body/transport và báo lỗi hoặc tải lại theo chính sách.
+**Answer:** Do not treat the slice as valid to commit/splice; check for a truncated body/transport error and fail or retry per policy.
 
-## 19. Checklist thiết kế và kiểm thử
+## 19. Design and Testing Checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 |---|---|
-| Endpoint có đúng method/URI và tài nguyên được phân quyền? | `Range` không bỏ qua auth hoặc đổi resource đích. |
-| Client phân biệt `206` với `200`? | `206` ghi theo offset; `200` là full representation. |
-| `Content-Range` có đúng cú pháp và vị trí? | Single-range có `bytes first-last/total`; multi-range đặt ở từng part. |
-| First/last/total có hợp lệ? | `0 <= first <= last < total` khi total đã biết. |
-| `Content-Length` có khớp response content? | Single-range bằng độ dài đoạn; multi-range tính cả MIME overhead. |
-| `Accept-Ranges` có được xem là capability hint? | Có, nhưng status response cuối quyết định. |
-| Có xử lý `Accept-Ranges: none` hoặc thiếu header? | Không suy diễn thành `206` hoặc thiếu support chắc chắn. |
-| Range open/suffix/vượt biên được xử lý đúng? | Inclusive, kẹp byte cuối, xử lý file rỗng và `416`. |
-| `416` có công bố total length khi phù hợp? | Có `Content-Range: bytes */N`, không rò rỉ metadata trước auth. |
-| Có xử lý `304`/`412` do preconditions? | Có; không coi các response đó chứa file bytes. |
-| `If-Range` có strong validator? | Có; weak ETag không được dùng cho byte-accurate resume. |
-| Có bảo đảm object ổn định khi streaming? | Byte, ETag và total length nhất quán. |
-| Có kiểm tra selected representation/content coding? | Không ghép identity với gzip hoặc các biến thể khác. |
-| `Vary` và cache policy có đúng? | Không ghép partials khác validator/variant, không lộ file private. |
-| Multi-range có parser MIME và giới hạn? | Đọc `Content-Range` từng part, tránh DoS/range flood. |
-| Đã test Spring Resource/Range trên phiên bản thật? | Có 200/206/304/416/If-Range/multi-range/edge cases. |
-| Client có file tạm và integrity check? | Không tự ghép hoặc commit khi thiếu byte. |
-| Có tách headers và body khi dùng curl? | Có `-D -` và `-o` hoặc công cụ tương đương. |
-| Có kiểm tra qua CDN/reverse proxy? | Có status, ETag, Content-Encoding, cache và byte thực ở response cuối. |
-| Có phân biệt HTTP failure và transport failure? | Có; không đoán `500` khi không nhận final HTTP response. |
+| Does the endpoint have valid method/URI and object permissions? | `Range` never bypasses auth or alters target resource. |
+| Does the client distinguish `206` from `200`? | `206` writes at offset; `200` is a full representation. |
+| Is `Content-Range` valid in syntax and placement? | Single-range uses `bytes first-last/total`; multi-range places it per part. |
+| Are `first`/`last`/`total` valid? | `0 <= first <= last < total` when total is known. |
+| Does `Content-Length` match response content? | Single-range equals slice length; multi-range includes MIME overhead. |
+| Is `Accept-Ranges` treated as a capability hint? | Yes, while final response status governs. |
+| Handled `Accept-Ranges: none` or absent header? | Never assume `206` or definitive lack of support blindly. |
+| Handled open/suffix/out-of-bounds ranges properly? | Inclusive arithmetic, clamped upper bound, empty files, and `416`. |
+| Does `416` include total length when appropriate? | `Content-Range: bytes */N`, without leaking metadata before auth. |
+| Handled `304`/`412` from preconditions? | Yes; never treat those responses as carrying file bytes. |
+| Does `If-Range` use a strong validator? | Yes; weak ETags must never be used for byte-accurate resume. |
+| Is the object kept stable while streaming? | Bytes, ETag, and total length stay consistent. |
+| Checked selected representation/content coding? | Never splice identity with gzip or other variants. |
+| Are `Vary` and cache policies accurate? | Never combine partials with differing validators/variants; never leak private files. |
+| Multi-range has MIME parser and bounds? | Reads per-part `Content-Range`; prevents DoS/range floods. |
+| Tested Spring `Resource`/Range on real deployed version? | Covers `200`/`206`/`304`/`416`/`If-Range`/multi-range/edge cases. |
+| Client maintains temp files and integrity checks? | Never commits or splices with missing bytes. |
+| Headers separated from body when using `curl`? | Uses `-D -` and `-o` or equivalent. |
+| Tested through CDN/reverse proxies? | Status, ETag, `Content-Encoding`, cache, and actual bytes verified on final response. |
+| Distinguished HTTP failures from transport failures? | Yes; never fabricates `500` when no final HTTP response arrived. |
 
-## Ghi nhớ
+## Summary
 
-**`206 Partial Content` cho biết response đã phục vụ một hoặc nhiều đoạn của selected representation; `Content-Range` mô tả đoạn byte thực tế và tổng độ dài nếu biết; `Accept-Ranges` chỉ quảng bá khả năng hỗ trợ range units.** `Content-Length` là kích thước **response content**, không phải tổng kích thước file trong `206`.
+**`206 Partial Content` signals that the response served one or more slices of the selected representation; `Content-Range` states the actual byte slice and total length if known; `Accept-Ranges` merely advertises range-unit support.** `Content-Length` measures the **response content**, not the total file size in a `206`.
 
-Khi client yêu cầu `Range: bytes=400-`, nó vẫn phải sẵn sàng nhận **`200` full response** hoặc **`416`**, và có thể nhận `304`/`412` do các preconditions. Muốn tải tiếp, cần kiểm tra **status, Content-Range, strong ETag/If-Range, content coding, byte count và integrity** trước khi ghép. Với nhiều đoạn, `multipart/byteranges` dùng các **part `Content-Range`**, khác `multipart/form-data` dùng để upload.
+When requesting `Range: bytes=400-`, a client must still be ready for a **full `200` response** or **`416`**, as well as `304`/`412` from preconditions. Before splicing on resume, verify **status, `Content-Range`, strong ETag/`If-Range`, content coding, byte count, and integrity**. For multiple ranges, `multipart/byteranges` uses per-part **`Content-Range`**, differing from `multipart/form-data` uploads.
 
-Hãy coi mọi byte và metadata tệp là dữ liệu cần kiểm tra, giữ authorization/cache nhất quán ở client–CDN–origin, giới hạn multi-range bất thường và không nhầm **HTTP transport framing** với **phạm vi representation**.
+Treat every byte and file header as data requiring verification, keep authorization and caching consistent across client–CDN–origin, bound abusive multi-range requests, and never confuse **HTTP transport framing** with **representation ranges**.
 
-**Tài liệu chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*, các phần Range Requests, `Content-Range`, `Accept-Ranges`, `If-Range`, `206` và `416`); RFC 9111 (*HTTP Caching*, partial responses và combining stored responses); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 2046 (*MIME multipart syntax*). RFC 7233 là tài liệu lịch sử về Range Requests, với ngữ nghĩa HTTP đã được cập nhật/tích hợp vào RFC 9110. Với Spring MVC `Resource`/`ResourceRegion`, Java `HttpClient`, `curl` và CDN, phải thử trên **đúng phiên bản triển khai và selected representation thực tế**.
-
-
+**Reference standards:** RFC 9110 (*HTTP Semantics*, sections on Range Requests, `Content-Range`, `Accept-Ranges`, `If-Range`, `206`, and `416`); RFC 9111 (*HTTP Caching*, partial responses and combining stored responses); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 2046 (*MIME multipart syntax*). RFC 7233 is the historical document on Range Requests, whose HTTP semantics have been updated/integrated into RFC 9110. For Spring MVC `Resource`/`ResourceRegion`, Java `HttpClient`, `curl`, and CDNs, test against the **exact deployed versions and actual selected representations**.

@@ -1,35 +1,35 @@
-# Tổ chức tệp .tftest.hcl và chạy terraform test
+# Organizing .tftest.hcl Files and Running terraform test
 
-Terraform có framework kiểm thử tích hợp để xác minh cấu hình module, giá trị đầu ra và hành vi của resource trước khi triển khai rộng. Test được viết bằng HCL trong các tệp `.tftest.hcl`, chia thành các lần chạy có tên, biến đầu vào và điều kiện assertion. Khi tổ chức test hợp lý, nhóm có thể kiểm tra cấu hình ở mức plan, chạy integration test với provider thật hoặc mô phỏng provider để kiểm tra logic mà không cần tạo hạ tầng cloud.
+Terraform includes a built-in testing framework to verify module configurations, output values, and resource behavior before broad deployment. Tests are written in HCL in `.tftest.hcl` files, organized into named runs with input variables and assertion conditions. When tests are organized well, teams can check configurations at plan time, run integration tests against real providers, or mock providers to test logic without provisioning cloud infrastructure.
 
-Lệnh `terraform test` có thể thực hiện cả plan và apply. Vì vậy, cần thiết kế rõ loại test, dữ liệu đầu vào, provider, quyền truy cập và phạm vi tài nguyên. Một test dùng `command = plan` thường phù hợp để xác minh cấu hình và giá trị đã biết; test dùng `command = apply` có thể tạo tài nguyên thật, phát sinh chi phí và cần quy trình cleanup.
+The `terraform test` command can perform both plan and apply. Therefore, the test type, input data, provider, access permissions, and resource scope must be clearly designed. A test using `command = plan` is generally suitable for verifying configuration and known values; a test using `command = apply` can create real resources, incur costs, and require a cleanup process.
 
-## 1. Terraform test dùng để kiểm tra điều gì?
+## 1. What Is terraform test Used to Verify?
 
-Kiểm thử Terraform giúp xác minh cấu hình có hành vi đúng theo yêu cầu. Có thể dùng test để:
+Terraform testing helps verify that a configuration behaves as required. Tests can be used to:
 
-- Kiểm tra biến đầu vào và điều kiện validation.
-- Xác minh resource được cấu hình với đúng CIDR, tag, encryption hoặc thuộc tính bảo mật.
-- Kiểm tra output của module.
-- Phát hiện thay đổi ngoài ý muốn trong quá trình refactor.
-- Kiểm tra precondition, postcondition và check block.
-- Xác minh module tương thích với provider configuration dự kiến.
-- Kiểm thử integration với API cloud trong môi trường thử nghiệm.
-- Mô phỏng provider và data source để test logic mà không gọi hạ tầng thật.
+- Verify input variables and validation conditions.
+- Verify that resources are configured with the right CIDR, tags, encryption, or security attributes.
+- Check module outputs.
+- Detect unintended changes during refactoring.
+- Verify preconditions, postconditions, and check blocks.
+- Confirm that a module is compatible with the expected provider configuration.
+- Run integration tests against cloud APIs in a test environment.
+- Mock providers and data sources to test logic without calling real infrastructure.
 
-Test không thay thế `terraform fmt`, `terraform validate` hoặc review plan. Các bước này giải quyết mục tiêu khác nhau:
+Tests do not replace `terraform fmt`, `terraform validate`, or plan review. These steps serve different purposes:
 
-| Công cụ | Mục tiêu chính |
+| Tool | Primary goal |
 |---|---|
-| `terraform fmt` | Chuẩn hóa định dạng HCL |
-| `terraform validate` | Kiểm tra cấu trúc và tính hợp lệ của cấu hình |
-| `terraform plan` | Tính toán thay đổi dự kiến cho một state/environment |
-| `terraform test` | Chạy các test case, assertion và run command được khai báo trong test file |
-| Integration test | Xác minh hành vi khi tương tác với provider/API hoặc dịch vụ thật |
+| `terraform fmt` | Standardize HCL formatting |
+| `terraform validate` | Check configuration structure and validity |
+| `terraform plan` | Compute intended changes for a state/environment |
+| `terraform test` | Run test cases, assertions, and run commands declared in test files |
+| Integration test | Verify behavior when interacting with real providers/APIs or services |
 
-## 2. Phiên bản Terraform và vị trí của test file
+## 2. Terraform Version and Test File Location
 
-Terraform test được giới thiệu trong Terraform 1.6.0. Dự án cần dùng Terraform CLI có hỗ trợ framework này và nên khai báo phiên bản tối thiểu trong block `terraform`:
+Terraform test was introduced in Terraform 1.6.0. The project must use a Terraform CLI that supports this framework and should declare the minimum version in the `terraform` block:
 
 ~~~hcl
 terraform {
@@ -37,7 +37,7 @@ terraform {
 }
 ~~~
 
-Ví dụ cấu trúc thư mục:
+Example directory structure:
 
 ~~~text
 network-module/
@@ -51,15 +51,15 @@ network-module/
     └── security.tftest.hcl
 ~~~
 
-Theo mặc định, Terraform tìm các test file trong thư mục `tests` của cấu hình hiện tại. Có thể chỉ định thư mục khác bằng tùy chọn `-test-directory`. Tên file cần có hậu tố `.tftest.hcl` nếu viết test bằng HCL.
+By default, Terraform looks for test files in the `tests` directory of the current configuration. Another directory can be specified using the `-test-directory` option. Filenames must end with `.tftest.hcl` when writing tests in HCL.
 
-Nên nhóm test theo mục tiêu hoặc hành vi, ví dụ `network.tftest.hcl` cho cấu hình mạng, `security.tftest.hcl` cho rule bảo mật và `invalid-input.tftest.hcl` cho các trường hợp đầu vào không hợp lệ. Tên test file và tên run block nên mô tả rõ tình huống đang kiểm tra.
+Tests should be grouped by goal or behavior, such as `network.tftest.hcl` for network settings, `security.tftest.hcl` for security rules, and `invalid-input.tftest.hcl` for invalid input cases. Test filenames and run block names should clearly describe the scenario being tested.
 
-## 3. Cấu trúc cơ bản của một test file
+## 3. Basic Structure of a Test File
 
-Test file có thể chứa các block `variables`, `provider`, `mock_provider`, `override_resource`, `override_data` và một hoặc nhiều block `run`. Mỗi `run` đại diện cho một lần thực thi test có tên.
+A test file can contain `variables`, `provider`, `mock_provider`, `override_resource`, `override_data`, and one or more `run` blocks. Each `run` represents a named test execution.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~hcl
 variables {
@@ -72,24 +72,24 @@ run "network_plan_has_expected_cidr" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.20.0.0/16"
-    error_message = "VPC phải sử dụng CIDR được truyền vào."
+    error_message = "VPC must use the provided CIDR."
   }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `variables` ở cấp file cung cấp giá trị mặc định cho các run block trong file.
-- `run` đặt tên cho một test case.
-- `command = plan` yêu cầu Terraform tạo plan để đánh giá cấu hình.
-- `assert` chứa điều kiện cần đúng.
-- `error_message` giải thích nguyên nhân test thất bại.
+- File-level `variables` provides default values for run blocks in the file.
+- `run` names a test case.
+- `command = plan` instructs Terraform to generate a plan to evaluate the configuration.
+- `assert` holds a condition that must be true.
+- `error_message` explains why the test failed.
 
-Tên run block phải duy nhất trong cùng test file. Hãy đặt tên thể hiện hành vi như `creates_private_subnets`, `rejects_invalid_cidr` hoặc `keeps_encryption_enabled`.
+Run block names must be unique within the same test file. Use names that express behavior, such as `creates_private_subnets`, `rejects_invalid_cidr`, or `keeps_encryption_enabled`.
 
-## 4. Khai báo biến dùng chung và biến riêng cho từng run
+## 4. Declaring Shared and Per-Run Variables
 
-Block `variables` ở cấp file giúp tránh lặp lại giá trị được nhiều test dùng chung:
+A file-level `variables` block avoids repeating values shared across multiple tests:
 
 ~~~hcl
 variables {
@@ -99,7 +99,7 @@ variables {
 }
 ~~~
 
-Một run block có thể ghi đè giá trị để kiểm tra trường hợp cụ thể:
+A run block can override values to test a specific scenario:
 
 ~~~hcl
 run "uses_production_cidr" {
@@ -112,18 +112,18 @@ run "uses_production_cidr" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.60.0.0/16"
-    error_message = "Production phải dùng dải CIDR đã quy định."
+    error_message = "Production must use the specified CIDR range."
   }
 }
 ~~~
 
-Giá trị trong `variables` của run block có độ ưu tiên cao hơn giá trị cùng tên ở cấp file. Biến vẫn phải được khai báo trong cấu hình Terraform và tuân thủ type constraint, validation rule của biến đó.
+Values inside a run block's `variables` take precedence over file-level values with the same name. Variables must still be declared in the Terraform configuration and satisfy their type constraints and validation rules.
 
-Không đặt credential bí mật trực tiếp trong test file. Dùng environment variables, workload identity hoặc secret manager theo quy trình của tổ chức. Test artifact và log cũng có thể chứa giá trị nhạy cảm nên cần được bảo vệ.
+Do not place secret credentials directly in test files. Use environment variables, workload identity, or a secret manager according to organizational procedures. Test artifacts and logs may also contain sensitive values and must be protected.
 
-## 5. Dùng run block với command = plan
+## 5. Using a run Block with command = plan
 
-Plan test phù hợp khi cần kiểm tra cấu hình và các giá trị Terraform có thể xác định trong giai đoạn lập kế hoạch:
+Plan tests are appropriate when checking configurations and values Terraform can determine during the planning phase:
 
 ~~~hcl
 run "private_network_plan" {
@@ -135,23 +135,23 @@ run "private_network_plan" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == var.vpc_cidr
-    error_message = "CIDR của VPC phải khớp input variable."
+    error_message = "VPC CIDR must match the input variable."
   }
 
   assert {
     condition     = aws_vpc.main.enable_dns_support
-    error_message = "DNS support phải được bật cho VPC."
+    error_message = "DNS support must be enabled for the VPC."
   }
 }
 ~~~
 
-Plan test không apply resource lên cloud. Tuy vậy, provider vẫn có thể cần credential để đọc data source hoặc truy vấn API. Vì thế, `command = plan` không đồng nghĩa test hoàn toàn không cần quyền cloud.
+Plan tests do not apply resources to the cloud. However, the provider may still need credentials to read data sources or query APIs. Therefore, `command = plan` does not mean the test requires zero cloud permissions.
 
-Một số giá trị chỉ được provider xác định sau khi apply. Nếu assertion phụ thuộc vào giá trị chưa biết trong plan, hãy chuyển test sang apply trong môi trường thử nghiệm hoặc dùng mock provider để cung cấp giá trị xác định.
+Some values are only determined by the provider after apply. If an assertion depends on a value unknown during plan, move the test to apply in a test environment or use a mock provider to supply deterministic values.
 
-## 6. Dùng run block với command = apply
+## 6. Using a run Block with command = apply
 
-Apply test cho phép kiểm tra hành vi khi Terraform tạo hoặc cập nhật resource:
+Apply tests let you verify behavior when Terraform creates or updates resources:
 
 ~~~hcl
 run "creates_network" {
@@ -163,25 +163,25 @@ run "creates_network" {
 
   assert {
     condition     = aws_vpc.main.id != ""
-    error_message = "VPC phải được tạo và có ID."
+    error_message = "VPC must be created and have an ID."
   }
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.80.0.0/16"
-    error_message = "VPC phải được tạo với CIDR mong đợi."
+    error_message = "VPC must be created with the expected CIDR."
   }
 }
 ~~~
 
-Apply test có thể tạo hạ tầng thật bằng credential của provider. Cần dùng account/subscription/project thử nghiệm, giới hạn quyền và tài nguyên, đặt tên test rõ ràng, kiểm tra quota và dự trù chi phí. Terraform test cố gắng dọn tài nguyên được tạo trong quá trình test sau khi chạy; nếu apply hoặc cleanup thất bại, tài nguyên có thể còn sót lại và cần kiểm tra thủ công.
+Apply tests can create real infrastructure using provider credentials. Use a dedicated test account/subscription/project, restrict permissions and resources, use clear test naming, check quotas, and budget for costs. Terraform test attempts to clean up resources created during testing after the run; if apply or cleanup fails, resources may be left behind and require manual inspection.
 
-Hãy ghi rõ `command = plan` hoặc `command = apply` thay vì dựa vào mặc định của run block. Điều này giúp reviewer nhận biết test có khả năng tạo tài nguyên thật hay không.
+Explicitly specify `command = plan` or `command = apply` instead of relying on the run block default. This helps reviewers see whether a test can create real resources.
 
-## 7. Viết assertion dễ hiểu và có ích
+## 7. Writing Clear and Useful Assertions
 
-Mỗi assertion nên kiểm tra một yêu cầu cụ thể. `condition` là biểu thức phải trả về true; `error_message` nên cho biết giá trị hoặc quy tắc nào không đạt.
+Each assertion should verify a specific requirement. `condition` is an expression that must evaluate to true; `error_message` should indicate which value or rule failed.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 run "checks_network_outputs" {
@@ -189,30 +189,30 @@ run "checks_network_outputs" {
 
   assert {
     condition     = length(output.private_subnet_ids) >= 2
-    error_message = "Module phải công bố ít nhất hai private subnet."
+    error_message = "Module must expose at least two private subnets."
   }
 
   assert {
     condition     = output.environment == "staging"
-    error_message = "Output environment phải phản ánh môi trường staging."
+    error_message = "Output environment must reflect the staging environment."
   }
 }
 ~~~
 
-Có thể kiểm tra:
+You can verify:
 
-- Giá trị thuộc tính resource.
-- Giá trị output.
-- Số phần tử trong list/map.
-- Điều kiện bảo mật hoặc network.
-- Quan hệ giữa input và output.
-- Các điều kiện không được phép như public access hoặc encryption bị tắt.
+- Resource attribute values.
+- Output values.
+- Element counts in lists/maps.
+- Security or network conditions.
+- Relationships between inputs and outputs.
+- Disallowed states such as public access or disabled encryption.
 
-Tránh assertion quá chung như chỉ kiểm tra resource có tồn tại. Một test có giá trị nên kiểm tra thuộc tính quan trọng theo yêu cầu và đưa ra thông báo có thể hành động khi thất bại.
+Avoid overly generic assertions such as merely checking that a resource exists. A valuable test checks key attributes per requirements and provides an actionable message on failure.
 
-## 8. Tổ chức nhiều run block trong một file
+## 8. Organizing Multiple run Blocks in One File
 
-Một test file có thể có nhiều run block để kiểm tra các tình huống khác nhau:
+A test file can contain multiple run blocks to cover different scenarios:
 
 ~~~hcl
 variables {
@@ -224,7 +224,7 @@ run "accepts_valid_network" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == var.vpc_cidr
-    error_message = "VPC phải dùng CIDR hợp lệ."
+    error_message = "VPC must use a valid CIDR."
   }
 }
 
@@ -233,32 +233,32 @@ run "keeps_dns_enabled" {
 
   assert {
     condition     = aws_vpc.main.enable_dns_support
-    error_message = "DNS support phải luôn được bật."
+    error_message = "DNS support must always be enabled."
   }
 }
 ~~~
 
-Terraform thực thi run block theo thứ tự khai báo trong test file. Hãy thiết kế mỗi run với input và mục tiêu rõ ràng. Nếu một test cần dựa vào tài nguyên được tạo bởi run khác, phải hiểu rõ cơ chế state và hành vi test runner của phiên bản Terraform đang dùng; không dựa vào giả định state được chia sẻ ngầm giữa các test file.
+Terraform executes run blocks in the order they are declared in the test file. Design each run with clear inputs and goals. If a test needs to rely on resources created by another run, understand the state mechanics and test runner behavior of your Terraform version; do not rely on implicit shared state across test files.
 
-Khi nhiều run độc lập, có thể tách thành nhiều file để dễ lọc, review và chạy song song theo pipeline. Không chia file chỉ để tăng số lượng test; hãy giữ nhóm test gần với module hoặc hành vi mà chúng xác minh.
+When multiple runs are independent, they can be split into separate files for easier filtering, review, and parallel pipeline execution. Do not split files just to inflate test counts; keep tests grouped close to the module or behavior they verify.
 
-## 9. Kiểm tra validation của input variable
+## 9. Testing Input Variable Validation
 
-Giả sử module có biến CIDR:
+Suppose a module has a CIDR variable:
 
 ~~~hcl
 variable "vpc_cidr" {
   type        = string
-  description = "CIDR của VPC"
+  description = "VPC CIDR"
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 }
 ~~~
 
-Test có thể kiểm tra đầu vào hợp lệ:
+A test can verify valid input:
 
 ~~~hcl
 run "accepts_valid_cidr" {
@@ -270,12 +270,12 @@ run "accepts_valid_cidr" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.100.0.0/16"
-    error_message = "Module phải sử dụng CIDR hợp lệ đã truyền vào."
+    error_message = "Module must use the valid CIDR passed in."
   }
 }
 ~~~
 
-Với trường hợp không hợp lệ, có thể dùng `expect_failures` để khai báo đối tượng được kỳ vọng phát sinh lỗi. Tính năng này được hỗ trợ từ Terraform 1.7.0:
+For invalid cases, `expect_failures` can be used to declare the objects expected to fail. This feature is supported starting in Terraform 1.7.0:
 
 ~~~hcl
 run "rejects_invalid_cidr" {
@@ -291,11 +291,11 @@ run "rejects_invalid_cidr" {
 }
 ~~~
 
-`expect_failures` giúp phân biệt test cố ý tạo lỗi với một test thất bại ngoài dự kiến. Hãy chỉ định đúng đối tượng dự kiến thất bại và kiểm tra message khi cần. Không dùng nó để che các lỗi provider, backend hoặc dependency không liên quan.
+`expect_failures` distinguishes intentional failure tests from unexpected test failures. Specify the exact object expected to fail and check the message when needed. Do not use it to mask unrelated provider, backend, or dependency errors.
 
-## 10. Kiểm tra precondition, postcondition và check block
+## 10. Testing Preconditions, Postconditions, and Check Blocks
 
-Test có thể xác minh các điều kiện bảo vệ cấu hình. Ví dụ, resource có precondition yêu cầu số subnet tối thiểu:
+Tests can verify configuration guardrails. For example, a resource has a precondition requiring a minimum number of subnets:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -304,13 +304,13 @@ resource "aws_vpc" "main" {
   lifecycle {
     precondition {
       condition     = length(var.private_subnet_cidrs) >= 2
-      error_message = "Phải khai báo ít nhất hai private subnet."
+      error_message = "At least two private subnets must be declared."
     }
   }
 }
 ~~~
 
-Test hợp lệ có thể kiểm tra cấu hình:
+A positive test can verify the configuration:
 
 ~~~hcl
 run "requires_two_private_subnets" {
@@ -325,16 +325,16 @@ run "requires_two_private_subnets" {
 
   assert {
     condition     = length(var.private_subnet_cidrs) >= 2
-    error_message = "Test fixture phải cung cấp ít nhất hai subnet."
+    error_message = "Test fixture must provide at least two subnets."
   }
 }
 ~~~
 
-Để kiểm tra trường hợp precondition thất bại, dùng `expect_failures` và chỉ định resource hoặc đối tượng tương ứng theo cấu trúc Terraform hỗ trợ. Với check block, nhớ rằng check thường phát cảnh báo thay vì chặn plan/apply; không nên kỳ vọng check failure luôn làm test dừng như variable validation hoặc precondition.
+To test a failing precondition, use `expect_failures` and specify the corresponding resource or object as supported by Terraform. For check blocks, remember that checks typically emit warnings rather than blocking plan/apply; do not expect a check failure to always halt the test like variable validation or preconditions do.
 
-## 11. Cấu hình provider trong test file
+## 11. Configuring Providers in Test Files
 
-Test file có thể khai báo provider configuration phục vụ test:
+Test files can declare provider configurations for testing:
 
 ~~~hcl
 provider "aws" {
@@ -350,18 +350,18 @@ run "network_uses_expected_region" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == var.vpc_cidr
-    error_message = "VPC phải sử dụng CIDR trong test input."
+    error_message = "VPC must use the CIDR from test input."
   }
 }
 ~~~
 
-Provider configuration cần phù hợp với provider source và alias mà module yêu cầu. Nếu root module sử dụng provider alias, hãy bảo đảm mapping trong module call và test setup đúng. Không đặt access key hoặc secret key trực tiếp trong file `.tftest.hcl`.
+Provider configurations must match the provider source and aliases required by the module. If the root module uses provider aliases, ensure mappings in module calls and test setup are accurate. Never place access keys or secret keys directly in `.tftest.hcl` files.
 
-Với integration test, danh tính provider cần quyền tối thiểu để thực hiện các thao tác được kiểm tra. Với plan test chỉ đọc, quyền API vẫn phải đủ cho các data source và refresh resource mà Terraform cần đọc.
+For integration tests, the provider identity needs least-privilege permissions for the tested operations. For read-only plan tests, API permissions must still suffice for data sources and resource refreshes Terraform needs to read.
 
-## 12. Dùng mock_provider để test mà không tạo hạ tầng thật
+## 12. Using mock_provider to Test Without Creating Real Infrastructure
 
-Terraform 1.7.0 giới thiệu mock provider để mô phỏng phản hồi của provider. Cách này phù hợp khi cần kiểm tra logic HCL mà không gọi API cloud thật:
+Terraform 1.7.0 introduced mock providers to simulate provider responses. This is suitable when testing HCL logic without calling real cloud APIs:
 
 ~~~hcl
 mock_provider "aws" {
@@ -383,18 +383,18 @@ run "uses_mock_provider" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.130.0.0/16"
-    error_message = "VPC phải nhận đúng CIDR."
+    error_message = "VPC must receive the correct CIDR."
   }
 }
 ~~~
 
-`mock_provider` cung cấp phản hồi mô phỏng; `mock_resource` có thể đặt giá trị mặc định cho resource tương ứng. Có thể dùng `mock_data` để cung cấp giá trị mô phỏng cho data source. Kiểm tra cú pháp và các thuộc tính có thể override theo phiên bản Terraform đang dùng.
+`mock_provider` supplies simulated responses; `mock_resource` can set default values for the corresponding resource. `mock_data` can be used to provide simulated values for data sources. Check the syntax and overridable attributes for your Terraform version.
 
-Mock test nhanh và ít phụ thuộc môi trường hơn, nhưng không chứng minh API cloud thật chấp nhận cấu hình hoặc provider hoạt động đúng với credential thực tế. Cần kết hợp mock test với một số integration test có phạm vi giới hạn.
+Mock tests are fast and have fewer environment dependencies, but they do not prove the real cloud API accepts the configuration or that the provider works properly with real credentials. Combine mock tests with scoped integration tests.
 
-## 13. Dùng override_resource và override_data
+## 13. Using override_resource and override_data
 
-Trong Terraform 1.7.0 trở lên, test file có thể dùng override block để thay thế phản hồi của một resource hoặc data source cụ thể trong quá trình test:
+In Terraform 1.7.0 and later, test files can use override blocks to replace the response of a specific resource or data source during testing:
 
 ~~~hcl
 override_data {
@@ -413,30 +413,30 @@ run "selects_two_zones" {
 
   assert {
     condition     = length(data.aws_availability_zones.available.names) == 2
-    error_message = "Test phải sử dụng hai availability zone mô phỏng."
+    error_message = "Test must use two mocked availability zones."
   }
 }
 ~~~
 
-Override hữu ích khi cần cố định dữ liệu đầu vào từ data source hoặc mô phỏng một resource dependency. Hãy giới hạn override vào test file và nêu rõ dữ liệu nào đang được giả lập. Không để test dựa vào một giá trị mock nhưng tưởng rằng đó là kết quả từ cloud thật.
+Overrides are useful for pinning data source inputs or simulating a resource dependency. Keep overrides scoped to test files and state clearly what data is mocked. Do not let a test rely on a mock value while assuming it came from real cloud infrastructure.
 
-## 14. Phân chia unit-style test, plan test và integration test
+## 14. Separating Unit-Style Tests, Plan Tests, and Integration Tests
 
-Một bộ test tốt có nhiều tầng:
+A sound test suite has multiple layers:
 
-| Tầng kiểm thử | Cách thực hiện | Chi phí/tác động | Mục tiêu |
+| Test layer | How it runs | Cost/impact | Objective |
 |---|---|---|---|
-| Static validation | fmt, validate | Thấp | Kiểm tra cấu trúc và cú pháp |
-| Mock test | mock_provider, override | Thấp | Kiểm tra logic module và input/output |
-| Plan test | run với `command = plan` | Thường thấp hơn apply; có thể gọi API đọc | Kiểm tra kế hoạch và assertion |
-| Integration test | run với `command = apply` | Có thể tạo tài nguyên thật và phát sinh chi phí | Xác minh provider/API và hành vi thực tế |
-| Post-deploy verification | Kiểm tra dịch vụ sau pipeline triển khai | Phụ thuộc môi trường | Xác minh hệ thống hoạt động sau thay đổi |
+| Static validation | fmt, validate | Low | Check structure and syntax |
+| Mock test | mock_provider, override | Low | Check module logic and inputs/outputs |
+| Plan test | run with `command = plan` | Usually lower than apply; may make read API calls | Check planned actions and assertions |
+| Integration test | run with `command = apply` | Can create real resources and incur costs | Verify provider/API and actual behavior |
+| Post-deploy verification | Service checks after deployment pipeline | Environment-dependent | Verify system functions after changes |
 
-Không cần mọi test đều dùng apply. Hãy dùng mock hoặc plan test cho các điều kiện có thể kiểm tra mà không tạo hạ tầng; chỉ dùng apply khi cần xác minh hành vi thật mà các tầng thấp hơn không thể chứng minh.
+Not every test needs to use apply. Use mock or plan tests for conditions verifiable without creating infrastructure; use apply only when real behavior must be verified that lower layers cannot prove.
 
-## 15. Tổ chức test theo module và hành vi
+## 15. Organizing Tests by Module and Behavior
 
-Với module lớn, nên phân chia test file theo trách nhiệm:
+For large modules, split test files by responsibility:
 
 ~~~text
 terraform/
@@ -459,71 +459,71 @@ terraform/
     └── integration.tftest.hcl
 ~~~
 
-Đây là cách tổ chức minh họa; mỗi lần chạy `terraform test` cần trỏ tới đúng configuration directory và test directory tương ứng. Test của child module nên xác minh contract của module đó; test ở root module nên xác minh cách các module được kết hợp và truyền dữ liệu.
+This is an illustrative layout; each `terraform test` run must point to the corresponding configuration directory and test directory. Child module tests should verify that module's contract; root module tests should verify how modules are composed and how data flows between them.
 
-Không nhân bản toàn bộ test của child module ở root module. Root module chỉ cần kiểm tra các hành vi tích hợp và các giả định quan trọng giữa các module.
+Do not duplicate every child module test at the root module. The root module only needs to test integration behaviors and key cross-module assumptions.
 
-## 16. Chạy terraform test
+## 16. Running terraform test
 
-Sau khi cấu hình và test file sẵn sàng, khởi tạo provider dependency rồi chạy:
+Once configurations and test files are ready, initialize provider dependencies and run:
 
 ~~~bash
 terraform init
 terraform test
 ~~~
 
-Nếu test nằm ở thư mục riêng:
+If tests are in a custom directory:
 
 ~~~bash
 terraform test -test-directory=tests
 ~~~
 
-Chỉ chạy một test file cụ thể:
+Run a specific test file only:
 
 ~~~bash
 terraform test -filter=tests/network.tftest.hcl
 ~~~
 
-Hiển thị thêm chi tiết quá trình thực thi:
+Show more execution details:
 
 ~~~bash
 terraform test -verbose
 ~~~
 
-Đầu ra cho biết test file, run block, assertion thành công/thất bại và lỗi từ Terraform/provider. Khi test thất bại, đọc cả error message trong assertion và thông báo provider; đừng chỉ sửa expected value để làm test xanh nếu chưa hiểu nguyên nhân.
+The output shows test files, run blocks, passing/failing assertions, and Terraform/provider errors. When a test fails, read both the assertion error message and provider messages; do not simply change the expected value to turn the test green without understanding the cause.
 
-## 17. Các tùy chọn hữu ích của terraform test
+## 17. Useful Options for terraform test
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| `-test-directory=PATH` | Chọn thư mục chứa test file |
-| `-filter=PATH` | Chỉ chạy test file được chọn |
-| `-verbose` | Hiển thị chi tiết hơn về hoạt động của test |
-| `-json` | Xuất sự kiện theo định dạng JSON để tích hợp công cụ |
-| `-no-color` | Tắt màu trong output, phù hợp log CI |
-| `-parallelism=n` | Giới hạn số operation đồng thời khi Terraform thực hiện các bước cần thiết |
+| `-test-directory=PATH` | Choose directory containing test files |
+| `-filter=PATH` | Run only the selected test file |
+| `-verbose` | Display more detail about test execution |
+| `-json` | Output events in JSON format for tool integration |
+| `-no-color` | Disable color in output, suitable for CI logs |
+| `-parallelism=n` | Limit concurrent operations when Terraform performs required steps |
 
-Kiểm tra `terraform test -help` với phiên bản CLI cụ thể để xác nhận tùy chọn hỗ trợ. JSON output có thể chứa thông tin về resource, biến hoặc lỗi nhạy cảm; bảo vệ log và artifact giống như plan/state.
+Check `terraform test -help` for your specific CLI version to confirm supported options. JSON output may contain sensitive resource, variable, or error information; protect logs and artifacts just like plans/state.
 
-## 18. Thiết kế test cho môi trường cloud thật
+## 18. Designing Tests for Real Cloud Environments
 
-Khi cần integration test bằng provider thật, hãy chuẩn bị môi trường riêng:
+When integration tests with a real provider are required, prepare a dedicated environment:
 
-- Dùng account/subscription/project thử nghiệm.
-- Giới hạn IAM role theo resource và hành động cần kiểm tra.
-- Đặt tên resource có prefix nhận diện test và tránh trùng toàn cục.
-- Chọn region và quota phù hợp.
-- Dùng dữ liệu không nhạy cảm và không kết nối production.
-- Xác định thời hạn sống của tài nguyên và cách cleanup.
-- Kiểm tra trạng thái sau test để phát hiện resource còn sót.
+- Use a test account/subscription/project.
+- Scope IAM roles to the required resources and actions.
+- Name resources with a test-identifying prefix that avoids global collisions.
+- Choose appropriate regions and quotas.
+- Use non-sensitive data and avoid connecting to production.
+- Define resource lifetimes and cleanup procedures.
+- Check state after testing to catch leftover resources.
 
-Apply test có thể tạo resource thật và phát sinh phí. Terraform test thực hiện cleanup cho các tài nguyên do test tạo, nhưng lỗi apply, provider hoặc destroy có thể khiến cleanup không hoàn tất. Hãy có cơ chế inventory/tag để nhận diện và xử lý tài nguyên test còn lại.
+Apply tests can create real resources and incur costs. Terraform test cleans up resources created by the test, but apply, provider, or destroy errors can prevent cleanup from completing. Maintain an inventory/tagging mechanism to identify and handle leftover test resources.
 
-Không dùng state production hoặc backend production làm nơi thử nghiệm. Test nên chạy trong state và quyền được thiết kế riêng cho mục tiêu kiểm thử.
+Never use production state or a production backend as a test bed. Tests should run in state and permissions designed specifically for testing.
 
-## 19. Tích hợp terraform test vào CI/CD
+## 19. Integrating terraform test into CI/CD
 
-Một pipeline có thể tách kiểm tra nhanh và integration test:
+A pipeline can separate fast checks from integration tests:
 
 ~~~bash
 terraform fmt -check -recursive
@@ -532,75 +532,75 @@ terraform validate
 terraform test -test-directory=tests
 ~~~
 
-Đây là ví dụ cho job kiểm tra cấu hình và test không cần backend production. Nếu test cần backend, provider credentials hoặc apply thật, hãy dùng job riêng với cấu hình backend, identity và quyền được kiểm soát.
+This is an example for a job checking configuration and tests that do not need a production backend. If tests require a backend, provider credentials, or real apply, use a separate job with controlled backend config, identity, and permissions.
 
-Luồng CI/CD gợi ý:
+Recommended CI/CD flow:
 
-1. Checkout đúng commit và chọn Terraform CLI version đã khóa.
-2. Chạy fmt và validate.
-3. Chạy mock/plan tests không cần hạ tầng thật.
-4. Chạy integration tests trong môi trường thử nghiệm nếu thay đổi cần xác minh API.
-5. Lưu kết quả test và log theo commit.
-6. Chặn merge hoặc deploy khi test bắt buộc thất bại.
-7. Chạy plan production và review theo quy trình triển khai riêng.
+1. Check out the exact commit and select the pinned Terraform CLI version.
+2. Run fmt and validate.
+3. Run mock/plan tests that do not require real infrastructure.
+4. Run integration tests in a test environment if the change needs API verification.
+5. Store test results and logs by commit.
+6. Block merge or deployment when required tests fail.
+7. Run the production plan and review via a separate deployment workflow.
 
-Không tự động cấp quyền production cho test runner. Job test chỉ cần quyền tối thiểu cho tầng kiểm thử; integration test nên dùng role riêng và giới hạn resource. Nếu test apply thất bại, pipeline cần ghi nhận lỗi cleanup để người vận hành có thể xử lý.
+Do not automatically grant production permissions to test runners. Test jobs need only least-privilege permissions for their test layer; integration tests should use a dedicated role and resource limits. If an apply test fails, the pipeline should record cleanup errors so operators can address them.
 
-## 20. Kiểm tra kết quả test và xử lý thất bại
+## 20. Inspecting Test Results and Handling Failures
 
-Khi một run block thất bại, hãy phân loại:
+When a run block fails, classify the cause:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Assertion condition false | Cấu hình không đáp ứng yêu cầu hoặc expected value sai | Đối chiếu yêu cầu và giá trị thực tế |
-| Variable validation failed | Input test không hợp lệ | Kiểm tra biến và validation rule |
-| Provider authentication error | Runner thiếu credential hoặc role | Kiểm tra identity và quyền tối thiểu |
-| Data source lookup failed | API không truy cập được hoặc dữ liệu không tồn tại | Xác minh endpoint, region và fixture/mock |
-| Plan có unknown value | Giá trị chỉ có sau apply hoặc dependency chưa biết | Chuyển sang apply test hoặc dùng mock |
-| Apply failed | Provider/API/quota hoặc cấu hình resource lỗi | Đọc lỗi gốc và kiểm tra resource đã tạo một phần |
-| Destroy/cleanup failed | Quyền xóa thiếu hoặc dependency còn tồn tại | Kiểm tra tài nguyên test còn sót và xử lý theo quy trình |
-| Test không được tìm thấy | Sai thư mục hoặc tên file không đúng hậu tố | Kiểm tra `-test-directory` và `.tftest.hcl` |
+| Assertion condition false | Configuration does not meet requirement or expected value is wrong | Compare requirement against actual value |
+| Variable validation failed | Invalid test input | Check variables and validation rules |
+| Provider authentication error | Runner missing credentials or role | Check identity and least-privilege permissions |
+| Data source lookup failed | API unreachable or data does not exist | Verify endpoint, region, and fixture/mock |
+| Plan has unknown value | Value only known after apply or unknown dependency | Switch to apply test or use mock |
+| Apply failed | Provider/API/quota or resource configuration error | Read root error and inspect partially created resources |
+| Destroy/cleanup failed | Missing delete permission or lingering dependency | Check leftover test resources and handle per procedure |
+| Tests not found | Wrong directory or filename missing suffix | Check `-test-directory` and `.tftest.hcl` |
 
-Không chỉnh assertion để bỏ qua lỗi môi trường. Nếu lỗi do credential, quota hoặc API, khắc phục fixture/runner rồi chạy lại. Nếu lỗi phản ánh cấu hình sai, sửa HCL và giữ test để ngăn lỗi quay lại.
+Do not adjust assertions to ignore environment errors. If an error stems from credentials, quotas, or APIs, fix the fixture/runner and re-run. If the error reflects a configuration bug, fix the HCL and keep the test to prevent regressions.
 
-## 21. Thực hành tốt khi tổ chức test
+## 21. Best Practices for Organizing Tests
 
-Đặt test gần module mà nó xác minh, dùng tên file và run block có ý nghĩa, ưu tiên test nhỏ với assertion cụ thể. Dùng biến chung cho dữ liệu lặp lại và biến riêng cho tình huống đặc biệt. Tách mock/plan test khỏi integration test để pipeline có thể chạy phần nhanh thường xuyên và phần có chi phí theo lịch hoặc khi cần.
+Keep tests close to the module they verify, use meaningful file and run block names, and favor small tests with focused assertions. Use shared variables for repeated data and per-run variables for special cases. Separate mock/plan tests from integration tests so pipelines can run the fast suite frequently and cost-bearing tests on schedule or as needed.
 
-Với test dùng apply, xác định rõ account, quyền, quota, naming và cleanup. Không giả định test luôn dọn sạch được tài nguyên nếu provider hoặc API gặp lỗi. Bảo vệ JSON output, plan và log; không đưa credential hoặc state nhạy cảm vào test fixture.
+For apply tests, clearly define accounts, permissions, quotas, naming, and cleanup. Do not assume tests always clean up everything if a provider or API fails. Protect JSON output, plans, and logs; keep credentials and sensitive state out of test fixtures.
 
-Giữ `.terraform.lock.hcl` trong version control để các runner dùng cùng provider version. Đồng bộ Terraform CLI giữa local và CI, đồng thời kiểm tra các tính năng test theo phiên bản: framework cơ bản từ 1.6.0, mock provider và `expect_failures` từ 1.7.0.
+Keep `.terraform.lock.hcl` in version control so runners use identical provider versions. Synchronize Terraform CLI versions between local and CI, and check version-gated test features: basic framework from 1.6.0, mock providers and `expect_failures` from 1.7.0.
 
-## 22. Quy trình triển khai bộ test từ đầu
+## 22. Process for Implementing a Test Suite from Scratch
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định contract của module: input, output, resource và các điều kiện cần bảo vệ.
-2. Chọn phiên bản Terraform hỗ trợ `terraform test`.
-3. Tạo thư mục `tests` và đặt các file `.tftest.hcl` theo nhóm hành vi.
-4. Viết test plan cho giá trị đầu vào, thuộc tính resource và output có thể xác định.
-5. Viết test cho trường hợp input không hợp lệ bằng validation và `expect_failures` nếu phiên bản hỗ trợ.
-6. Dùng mock provider/override cho dependency cần giả lập.
-7. Chỉ bổ sung apply/integration test khi cần xác minh provider/API thật.
-8. Chạy `terraform test` và đọc kết quả từng run block.
-9. Kiểm tra cleanup, credential, backend và log.
-10. Đưa test vào CI/CD, lưu kết quả theo commit và quy định điều kiện chặn merge/deploy.
-11. Khi module thay đổi interface hoặc provider version, cập nhật test tương ứng và review lại toàn bộ hành vi quan trọng.
+1. Identify the module contract: inputs, outputs, resources, and invariants to protect.
+2. Select a Terraform version supporting `terraform test`.
+3. Create a `tests` directory and organize `.tftest.hcl` files by behavior group.
+4. Write plan tests for determinable input values, resource attributes, and outputs.
+5. Write tests for invalid inputs using validation and `expect_failures` if supported by the version.
+6. Use mock providers/overrides for dependencies that need simulation.
+7. Add apply/integration tests only when real provider/API verification is required.
+8. Run `terraform test` and review each run block's results.
+9. Verify cleanup, credentials, backend, and logs.
+10. Add tests to CI/CD, record results by commit, and define merge/deploy blocking rules.
+11. When a module changes its interface or provider version, update corresponding tests and re-review critical behaviors.
 
-## 23. Checklist review test file
+## 23. Test File Review Checklist
 
-Trước khi merge test:
+Before merging tests:
 
-- [ ] File có hậu tố `.tftest.hcl` và nằm trong test directory được cấu hình.
-- [ ] Tên run block mô tả rõ tình huống.
-- [ ] `command = plan` hoặc `command = apply` được khai báo rõ.
-- [ ] Biến đầu vào phù hợp với validation và môi trường test.
-- [ ] Mỗi assertion kiểm tra một yêu cầu có ý nghĩa.
-- [ ] `error_message` giúp xác định điều kiện thất bại.
-- [ ] Test mock được nhận diện rõ, không bị hiểu nhầm là integration test.
-- [ ] Test apply dùng account thử nghiệm và có cách kiểm tra cleanup.
-- [ ] Không có credential hoặc secret trong HCL.
-- [ ] Provider version và Terraform CLI phù hợp.
-- [ ] CI lưu kết quả an toàn và không tự apply production.
+- [ ] File uses the `.tftest.hcl` suffix and sits in the configured test directory.
+- [ ] Run block names clearly describe the scenario.
+- [ ] `command = plan` or `command = apply` is explicitly declared.
+- [ ] Input variables align with validation rules and the test environment.
+- [ ] Each assertion checks a meaningful requirement.
+- [ ] `error_message` helps pinpoint the failing condition.
+- [ ] Mock tests are clearly identified and not mistaken for integration tests.
+- [ ] Apply tests use a test account and have cleanup verification.
+- [ ] No credentials or secrets in HCL.
+- [ ] Provider versions and Terraform CLI are compatible.
+- [ ] CI stores results securely and never auto-applies to production.
 
-Tổ chức `.tftest.hcl` theo module và hành vi giúp nhóm kiểm tra cấu hình Terraform lặp lại được. Kết hợp plan test, mock provider và integration test có phạm vi giới hạn sẽ phát hiện lỗi sớm, kiểm soát chi phí và tăng độ tin cậy của thay đổi trước khi đưa hạ tầng vào vận hành.
+Organizing `.tftest.hcl` files by module and behavior lets teams test Terraform configurations repeatably. Combining plan tests, mock providers, and scoped integration tests catches bugs early, controls costs, and increases confidence in changes before infrastructure goes live.

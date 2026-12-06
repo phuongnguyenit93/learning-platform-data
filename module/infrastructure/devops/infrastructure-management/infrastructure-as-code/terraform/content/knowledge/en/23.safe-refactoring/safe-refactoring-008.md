@@ -1,26 +1,26 @@
-# Xử lý thay đổi địa chỉ provider và lệnh state replace-provider
+# Handling Provider Address Changes and the state replace-provider Command
 
-Provider source address xác định nguồn cung cấp plugin mà Terraform sử dụng để quản lý resource. Trong vòng đời dự án, nhóm có thể cần chuyển từ provider chính thức sang fork nội bộ, đổi namespace, chuyển registry hoặc thay đổi nhà phân phối plugin. Khi đó, cấu hình HCL và state phải cùng tham chiếu tới provider mới. Nếu chỉ sửa source address trong cấu hình mà không xử lý state, Terraform có thể báo không tìm thấy provider cũ hoặc không thể đọc resource đã được quản lý.
+A provider source address identifies the plugin source Terraform uses to manage resources. Over a project's lifecycle, a team may need to switch from an official provider to an internal fork, change namespaces, move registries, or switch plugin distributors. When doing so, both HCL configuration and state must reference the new provider. Updating only the source address in configuration without handling state can cause Terraform to report the old provider is missing or fail to read already-managed resources.
 
-Lệnh **terraform state replace-provider** hỗ trợ thay provider source address được ghi trong state. Đây là thao tác migration metadata của state, không phải thao tác thay thế resource trên cloud. Lệnh không tự sửa HCL, không cài provider mới, không đổi tên resource type và không chứng minh provider mới tương thích với state cũ.
+The **terraform state replace-provider** command helps replace the provider source address recorded in state. This is a state metadata migration operation, not a cloud resource replacement operation. The command does not automatically edit HCL, install the new provider, rename resource types, or prove the new provider is compatible with the old state.
 
-Bài học này giải thích cấu trúc provider address, phạm vi của lệnh replace-provider, cách chuẩn bị cấu hình và lock file, quy trình migration theo từng state, cách xác minh kết quả và các trường hợp cần phương án chuyển đổi khác.
+This lesson explains provider address structure, the scope of `replace-provider`, preparing configuration and the lock file, per-state migration workflow, result verification, and situations requiring different migration approaches.
 
-## 1. Provider source address là gì?
+## 1. What Is a Provider Source Address?
 
-Terraform dùng provider plugin để giao tiếp với nền tảng hoặc dịch vụ bên ngoài. Mỗi provider được xác định bằng source address, thường có dạng:
+Terraform uses provider plugins to communicate with external platforms or services. Each provider is identified by a source address, typically formatted as:
 
 ~~~text
 [hostname/]namespace/type
 ~~~
 
-Trong đó:
+Where:
 
-- **hostname** là registry cung cấp provider.
-- **namespace** là tổ chức hoặc publisher sở hữu provider.
-- **type** là tên provider.
+- **hostname** is the registry distributing the provider.
+- **namespace** is the organization or publisher owning the provider.
+- **type** is the provider name.
 
-Ví dụ:
+Examples:
 
 ~~~text
 registry.terraform.io/hashicorp/aws
@@ -29,11 +29,11 @@ registry.terraform.io/acme/aws
 registry.example.com/platform/aws
 ~~~
 
-Nếu không ghi hostname, Terraform thường hiểu provider source thuộc registry mặc định là registry.terraform.io. Trong state, provider source address thường được biểu diễn đầy đủ với hostname.
+If the hostname is omitted, Terraform defaults to the registry `registry.terraform.io`. Inside state, provider source addresses are usually represented in full with the hostname.
 
-### 1.1. Phân biệt local name và source address
+### 1.1. Distinguishing local name and source address
 
-Trong cấu hình Terraform, tên đứng trước dấu bằng trong required_providers là **local name**. Nó là tên mà module dùng để tham chiếu provider. Giá trị source mới là provider source address.
+In Terraform configuration, the name before the equals sign inside `required_providers` is the **local name**. It is the name the module uses to reference the provider. The `source` value is the provider source address.
 
 ~~~hcl
 terraform {
@@ -46,17 +46,17 @@ terraform {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **aws** là local name trong module.
-- **hashicorp/aws** là source address được khai báo.
-- **>= 5.0, < 6.0** là constraint phiên bản provider.
+- **aws** is the local name inside the module.
+- **hashicorp/aws** is the declared source address.
+- **>= 5.0, < 6.0** is the provider version constraint.
 
-Local name không phải namespace của registry. Nhiều provider có thể có local name khác nhau trong các module, nhưng mỗi module phải khai báo source address để Terraform biết plugin cần tải.
+The local name is not the registry namespace. Different modules can assign different local names, but each module must declare a source address so Terraform knows which plugin to download.
 
-### 1.2. Vì sao đổi namespace không nhất thiết phải đổi local name?
+### 1.2. Why changing namespace does not necessarily require changing local name
 
-Giả sử tổ chức chuyển từ provider chính thức sang fork nội bộ có cùng resource types và schema tương thích. Có thể giữ local name **aws** và chỉ đổi source:
+Suppose an organization switches from an official provider to an internal fork with matching resource types and compatible schema. You can keep the local name **aws** and only change `source`:
 
 ~~~hcl
 terraform {
@@ -69,7 +69,7 @@ terraform {
 }
 ~~~
 
-Các resource block vẫn có thể giữ nguyên:
+Resource blocks can remain unchanged:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -77,13 +77,13 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-Cách này giữ ổn định local name và resource type prefix. Nó giúp giảm phạm vi thay đổi trong HCL khi mục tiêu chỉ là chuyển nguồn provider.
+This keeps local names and resource type prefixes stable, reducing the scope of HCL changes when the goal is purely switching the provider source.
 
-Điều này chỉ phù hợp nếu provider mới thực sự cung cấp resource types, data sources và schema tương thích. Việc hai provider cùng có tên type là aws không tự chứng minh chúng có thể dùng chung state.
+This only works if the new provider actually provides compatible resource types, data sources, and schemas. Having two providers share the type name `aws` does not automatically guarantee they can share state.
 
-### 1.3. Provider address và provider configuration address
+### 1.3. Provider address vs. provider configuration address
 
-Một module có thể khai báo nhiều provider configuration bằng alias:
+A module can declare multiple provider configurations using aliases:
 
 ~~~hcl
 provider "aws" {
@@ -96,26 +96,26 @@ provider "aws" {
 }
 ~~~
 
-Resource có thể sử dụng provider mặc định hoặc alias thông qua cấu hình module. Provider source address xác định plugin; provider configuration và alias xác định cấu hình cụ thể được sử dụng, chẳng hạn region hoặc account.
+Resources can use the default provider or an alias via module configuration. The provider source address identifies the plugin; the provider configuration and alias specify the particular configuration used, such as region or account.
 
-Lệnh replace-provider thay source address gắn với provider trong state. Nó không phải lệnh đổi tên alias, đổi region, đổi account hoặc thay mapping trong block providers của module.
+The `replace-provider` command replaces the source address bound to the provider in state. It is not a command to rename aliases, change regions, switch accounts, or alter mappings inside a module's `providers` block.
 
-## 2. Những tình huống cần thay provider source address
+## 2. Situations Requiring Provider Source Address Changes
 
-Một số tình huống phổ biến:
+Common scenarios:
 
-- Chuyển từ provider trên public registry sang fork do tổ chức duy trì.
-- Đổi namespace sau khi provider được chuyển giao cho publisher khác.
-- Chuyển provider sang private registry.
-- Thay source address theo chính sách quản trị plugin.
-- Hợp nhất các repository provider sau một đợt tái cấu trúc.
-- Chuyển sang provider được tổ chức build, ký và phân phối nội bộ.
+- Switching from a public registry provider to an organization-maintained fork.
+- Changing namespace after a provider is transferred to another publisher.
+- Moving providers to a private registry.
+- Changing source addresses per plugin governance policies.
+- Consolidating provider repositories after restructuring.
+- Switching to a provider built, signed, and distributed internally.
 
-Không nên dùng replace-provider chỉ vì muốn đổi tên một resource hoặc đổi alias provider. Trước tiên xác định chính xác thành phần nào thay đổi: source address, local name, alias, resource type hay schema.
+Do not use `replace-provider` simply to rename a resource or change a provider alias. First identify exactly which element is changing: source address, local name, alias, resource type, or schema.
 
-### 2.1. Ví dụ chuyển sang provider fork
+### 2.1. Example switching to a provider fork
 
-Trước migration, root module dùng:
+Before migration, the root module uses:
 
 ~~~hcl
 terraform {
@@ -128,7 +128,7 @@ terraform {
 }
 ~~~
 
-Sau migration, root module chuyển sang:
+After migration, the root module switches to:
 
 ~~~hcl
 terraform {
@@ -141,196 +141,196 @@ terraform {
 }
 ~~~
 
-State cũ vẫn có thể ghi nhận provider source address là:
+The old state may still record the provider source address as:
 
 ~~~text
 registry.terraform.io/hashicorp/aws
 ~~~
 
-State cần được cập nhật sang:
+State must be updated to:
 
 ~~~text
 registry.terraform.io/acme/aws
 ~~~
 
-Lệnh replace-provider thực hiện việc thay source address trong state. Nó không tự kiểm tra toàn bộ hành vi của fork và không tự sửa các module đang khai báo source cũ.
+The `replace-provider` command performs the source address replacement in state. It does not verify all behavior of the fork and does not edit modules declaring the old source.
 
-### 2.2. Đổi provider source không đồng nghĩa thay resource
+### 2.2. Changing provider source does not mean replacing resources
 
-Nếu provider mới tương thích với state cũ, resource hiện có vẫn là cùng các đối tượng trên nền tảng. Mục tiêu là để Terraform tiếp tục quản lý chúng bằng provider source mới.
+If the new provider is compatible with the old state, existing resources remain the same objects on the platform. The goal is letting Terraform continue managing them with the new provider source.
 
-Nếu provider mới thay đổi resource type, schema hoặc cách diễn giải state, có thể cần quy trình migration phức tạp hơn. Không xem replace-provider là công cụ chuyển đổi schema tổng quát.
+If the new provider changes resource types, schemas, or how state is interpreted, a more complex migration workflow may be required. Do not treat `replace-provider` as a general-purpose schema conversion tool.
 
-## 3. Phạm vi và tác động của terraform state replace-provider
+## 3. Scope and Impact of terraform state replace-provider
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~bash
 terraform state replace-provider FROM_PROVIDER_FQN TO_PROVIDER_FQN
 ~~~
 
-Trong đó:
+Where:
 
-- **FROM_PROVIDER_FQN** là provider source address hiện được ghi trong state.
-- **TO_PROVIDER_FQN** là provider source address mới.
+- **FROM_PROVIDER_FQN** is the provider source address currently recorded in state.
+- **TO_PROVIDER_FQN** is the new provider source address.
 
-Ví dụ:
+Example:
 
 ~~~bash
 terraform state replace-provider registry.terraform.io/hashicorp/aws registry.terraform.io/acme/aws
 ~~~
 
-Terraform yêu cầu xác nhận trước khi ghi state. Sau khi xác nhận, lệnh thay provider source address cho các resource trong state đang tham chiếu source cũ.
+Terraform prompts for confirmation before writing state. Upon confirmation, the command replaces the provider source address for resources in state referencing the old source.
 
-### 3.1. Lệnh tác động tới toàn bộ state hiện tại
+### 3.1. The command affects the entire current state
 
-Lệnh không nhận địa chỉ resource để chỉ thay một resource đơn lẻ. Nó thay provider source address trong phạm vi state đang được chọn, áp dụng cho các resource có liên kết với provider nguồn.
+The command does not accept a resource address to change a single resource. It replaces the provider source address across the currently selected state, applying to resources linked to the source provider.
 
-Vì vậy, trước khi chạy phải xác định:
+Therefore, before running, verify:
 
-- Root module hiện tại.
-- Backend và workspace đang chọn.
-- State location thực tế.
-- Provider source cũ và mới.
-- Những resource trong state đang dùng provider cũ.
-- Có resource nào cần tiếp tục dùng provider khác hay không.
+- Current root module.
+- Selected backend and workspace.
+- Actual state location.
+- Old and new provider sources.
+- Which resources in state currently use the old provider.
+- Whether any resource needs to continue using a different provider.
 
-Nếu một state chứa resource thuộc nhiều module nhưng cùng dùng provider source cũ, lệnh có thể cập nhật các tham chiếu đó trong cùng state. Nếu cần tách phạm vi theo state, phải chạy migration trong từng root module/state phù hợp.
+If one state contains resources across multiple modules sharing the old provider source, the command can update those references within that same state. If scope must be separated by state, run the migration within each corresponding root module/state.
 
-### 3.2. Lệnh thay đổi gì?
+### 3.2. What does the command change?
 
-Lệnh cập nhật provider source address được ghi trong state để Terraform liên kết resource với provider source mới.
+The command updates the provider source address recorded in state so Terraform associates resources with the new provider source.
 
-Nó không tự:
+It does not automatically:
 
-- Sửa block required_providers trong HCL.
-- Sửa provider source trong child module.
-- Cài hoặc tải provider mới.
-- Cập nhật constraint phiên bản.
-- Cập nhật provider configuration, alias, region hoặc credential.
-- Đổi tên resource type hoặc resource address.
-- Chuyển resource sang state khác.
-- Thay đổi resource thực tế trên cloud.
-- Bảo đảm schema hoặc dữ liệu state tương thích.
+- Edit `required_providers` blocks in HCL.
+- Update provider sources in child modules.
+- Install or download the new provider.
+- Update version constraints.
+- Update provider configurations, aliases, regions, or credentials.
+- Rename resource types or resource addresses.
+- Move resources to another state.
+- Modify actual resources in the cloud.
+- Guarantee schema or state data compatibility.
 
-Đây là lý do migration phải có cả thay đổi cấu hình, cài provider, cập nhật state và review plan.
+This is why migration requires configuration updates, provider installation, state updates, and plan review.
 
-### 3.3. Phân biệt với các lệnh state khác
+### 3.3. Distinguishing from other state commands
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| **terraform state replace-provider** | Thay provider source address được tham chiếu trong state |
-| **terraform state mv** | Di chuyển địa chỉ resource/module trong state |
-| **terraform state rm** | Xóa liên kết resource khỏi state, không tự xóa đối tượng thực tế |
-| **terraform import** | Ghi nhận một đối tượng hiện có vào địa chỉ resource trong state |
-| **terraform state list** | Liệt kê địa chỉ resource trong state |
-| **terraform state show** | Hiển thị thông tin một resource trong state |
+| **terraform state replace-provider** | Replaces the provider source address referenced in state |
+| **terraform state mv** | Moves resource/module addresses within state |
+| **terraform state rm** | Removes resource links from state without deleting actual objects |
+| **terraform import** | Records an existing object at a resource address in state |
+| **terraform state list** | Lists resource addresses in state |
+| **terraform state show** | Displays details of a resource in state |
 
-Không dùng state mv để đổi provider source address. Không dùng state rm rồi import lại chỉ vì đổi namespace provider nếu replace-provider và provider mới tương thích đáp ứng được yêu cầu.
+Do not use `state mv` to change a provider source address. Do not use `state rm` followed by re-importing solely because a provider namespace changed if `replace-provider` and a compatible new provider meet the need.
 
-## 4. Điều kiện trước khi migration
+## 4. Prerequisites Before Migration
 
-Thay đổi provider source có thể ảnh hưởng mọi resource trong state. Cần chuẩn bị trước để tránh làm gián đoạn quy trình quản lý hạ tầng.
+Changing a provider source can affect every resource in state. Prepare beforehand to avoid disrupting infrastructure management workflows.
 
-### 4.1. Xác nhận provider đích
+### 4.1. Verify the target provider
 
-Trước tiên cần biết provider mới là gì và được phân phối từ đâu:
+First, know what the new provider is and where it is distributed from:
 
-- Source address đầy đủ.
-- Publisher/namespace sở hữu.
-- Registry hoặc mirror được sử dụng.
-- Phiên bản provider được hỗ trợ.
-- Nguồn phát hành và quy trình xác minh checksum/signature theo chính sách.
-- Resource types và data sources tương thích.
-- Tài liệu migration hoặc breaking changes.
+- Full source address.
+- Owning publisher/namespace.
+- Registry or mirror in use.
+- Supported provider versions.
+- Release origin and checksum/signature verification process per policy.
+- Compatible resource types and data sources.
+- Migration documentation or breaking changes.
 
-Nếu provider đích nằm trong private registry, xác nhận runner và máy phát triển có thể xác thực và tải đúng binary.
+If the target provider lives in a private registry, confirm runners and developer machines can authenticate and download the right binary.
 
-### 4.2. Xác nhận khả năng tương thích state
+### 4.2. Verify state compatibility
 
-Đối chiếu provider cũ và mới:
+Compare old and new providers:
 
-- Resource type có cùng tên và ý nghĩa không?
-- Attribute schema có tương thích không?
-- Provider mới có đọc được state do provider cũ ghi không?
-- Có yêu cầu state migration hoặc phiên bản trung gian không?
-- Data source có thay đổi hành vi hoặc kiểu dữ liệu không?
-- Có breaking change trong phiên bản provider đích không?
-- Các resource quan trọng có cần xử lý riêng không?
+- Do resource types share the same names and semantics?
+- Are attribute schemas compatible?
+- Can the new provider read state written by the old provider?
+- Are state migrations or intermediate versions required?
+- Do data sources change behavior or data types?
+- Are there breaking changes in the target provider version?
+- Do critical resources require special handling?
 
-Một fork được tạo từ provider cũ có thể tương thích, nhưng vẫn phải kiểm tra phiên bản và thay đổi cụ thể. Provider mới có cùng tên resource không có nghĩa mọi trường trong state đều có thể được diễn giải giống nhau.
+A fork created from the old provider may be compatible, but you still must check specific versions and changes. Two providers sharing resource names does not guarantee every field in state is interpreted identically.
 
-### 4.3. Xác nhận ownership và quyền
+### 4.3. Confirm ownership and permissions
 
-Xác định ai chịu trách nhiệm cho:
+Identify who is responsible for:
 
-- Root module và state.
-- Provider source mới.
-- Credential/role dùng để truy cập cloud.
-- Private registry hoặc mirror.
-- Review và approval migration.
-- Khôi phục state nếu có vấn đề.
+- Root modules and states.
+- The new provider source.
+- Credentials/roles used to access the cloud.
+- Private registry or mirror.
+- Migration review and approval.
+- State recovery if issues arise.
 
-Không để một người tự đổi provider source và state của production nếu quy trình yêu cầu review độc lập.
+Do not let one person unilaterally change provider source and production state if procedures require independent review.
 
-### 4.4. Xác định tất cả root module liên quan
+### 4.4. Identify all affected root modules
 
-Một tổ chức có thể có nhiều root module sử dụng cùng provider source. Mỗi root module có thể có state riêng.
+An organization may have multiple root modules using the same provider source. Each root module may have its own state.
 
-Lập danh sách các root module phải migration. Không giả định chạy replace-provider trong một thư mục sẽ cập nhật tất cả state của repository hoặc toàn tổ chức.
+List every root module requiring migration. Do not assume running `replace-provider` in one directory updates all states in the repository or across the organization.
 
-Ví dụ:
+Example:
 
-| Root module | State | Provider source hiện tại | Migration |
+| Root module | State | Current provider source | Migrate |
 |---|---|---|---|
-| network-prod | network production state | hashicorp/aws | Có |
-| app-prod | application production state | hashicorp/aws | Có |
-| audit-tools | audit state | hashicorp/aws | Có |
-| legacy-test | test state | hashicorp/aws | Xem xét riêng |
+| network-prod | network production state | hashicorp/aws | Yes |
+| app-prod | application production state | hashicorp/aws | Yes |
+| audit-tools | audit state | hashicorp/aws | Yes |
+| legacy-test | test state | hashicorp/aws | Evaluate separately |
 
-Danh sách này là kế hoạch điều phối; mỗi state cần được xác minh đúng backend/workspace trước khi thao tác.
+This list serves as a coordination plan; each state must have its backend/workspace verified before operating.
 
-## 5. Sao lưu và khóa state trước khi thay đổi
+## 5. Backing Up and Locking State Before Making Changes
 
-State là dữ liệu quan trọng và có thể chứa thông tin nhạy cảm. Trước migration, cần xác nhận có thể khôi phục state về trạng thái trước thao tác.
+State is critical data and may contain sensitive information. Before migrating, confirm you can restore state to its pre-operation condition.
 
-### 5.1. Sao lưu state
+### 5.1. State backup
 
-Với remote backend, ưu tiên dùng versioning/snapshot hoặc cơ chế backup của dịch vụ. Có thể lấy bản state hiện tại bằng:
+For remote backends, prefer service versioning/snapshots or built-in backup mechanisms. Current state can be retrieved via:
 
 ~~~bash
 terraform state pull
 ~~~
 
-Lệnh xuất nội dung state ra đầu ra chuẩn. Nếu lưu thành file, phải đặt file trong kho được bảo vệ, giới hạn quyền đọc và không đưa vào Git hoặc log CI công khai.
+This outputs state contents to standard output. If saved to a file, store it in a protected location, restrict read access, and never put it into Git or public CI logs.
 
-State backup cần gắn với:
+State backups should be tagged with:
 
 - Root module.
-- Backend và workspace.
-- Thời điểm sao lưu.
-- Provider source cũ.
-- Người thực hiện.
-- Change request hoặc migration ID.
+- Backend and workspace.
+- Backup timestamp.
+- Old provider source.
+- Operator.
+- Change request or migration ID.
 
-Không chia sẻ state dump trong ticket hoặc chat thông thường.
+Do not share state dumps in tickets or routine chat channels.
 
-### 5.2. Ngăn thao tác cạnh tranh
+### 5.2. Prevent competing operations
 
-Trong cửa sổ migration:
+During the migration window:
 
-- Thông báo cho các nhóm sử dụng state.
-- Tạm dừng pipeline plan/apply có thể ghi state theo quy trình.
-- Xác nhận không có apply hoặc state operation đang chạy.
-- Dùng backend locking bình thường.
-- Chọn thời gian migration phù hợp với môi trường.
-- Chỉ định một người điều phối thao tác.
+- Notify teams using the state.
+- Pause plan/apply pipelines that could write state per procedure.
+- Confirm no apply or state operation is currently running.
+- Keep backend locking enabled normally.
+- Choose a migration window suited to the environment.
+- Designate a single operator to coordinate the operation.
 
-State locking bảo vệ thao tác trong thời gian Terraform giữ lock. Nó không thay thế việc điều phối pipeline và con người trong toàn bộ khoảng thời gian migration.
+State locking protects operations while Terraform holds the lock. It does not replace coordinating pipelines and people across the full migration window.
 
-### 5.3. Xác nhận backend và workspace
+### 5.3. Verify backend and workspace
 
-Trước khi chạy lệnh:
+Before running commands:
 
 ~~~bash
 terraform workspace show
@@ -338,17 +338,17 @@ terraform state list
 terraform providers
 ~~~
 
-Các lệnh giúp xác nhận workspace, resource hiện có và provider requirements được suy ra từ cấu hình. Đối chiếu với change request và state inventory.
+These commands confirm the workspace, existing resources, and provider requirements inferred from configuration. Cross-check against the change request and state inventory.
 
-Nếu backend, workspace hoặc account không đúng, dừng trước khi chạy replace-provider. Không dựa vào tên thư mục để đoán state đang được chọn.
+If backend, workspace, or account is wrong, stop before running `replace-provider`. Do not guess which state is selected based on directory names.
 
-## 6. Cập nhật provider source trong cấu hình
+## 6. Updating Provider Source in Configuration
 
-Trước khi thay provider reference trong state, cần xác định mọi nơi khai báo provider source cũ.
+Before replacing provider references in state, locate every place declaring the old provider source.
 
-### 6.1. Cập nhật root module
+### 6.1. Updating the root module
 
-Ví dụ trước:
+Example before:
 
 ~~~hcl
 terraform {
@@ -361,7 +361,7 @@ terraform {
 }
 ~~~
 
-Ví dụ sau:
+Example after:
 
 ~~~hcl
 terraform {
@@ -374,13 +374,13 @@ terraform {
 }
 ~~~
 
-Local name **aws** được giữ nguyên. Provider configuration vẫn có thể dùng block provider aws và resource type vẫn có prefix aws_ nếu provider mới cung cấp các type tương ứng.
+The local name **aws** is preserved. Provider configurations can still use `provider "aws"` blocks and resource types keep the `aws_` prefix if the new provider provides matching types.
 
-### 6.2. Cập nhật child module
+### 6.2. Updating child modules
 
-Mỗi module có required_providers riêng. Nếu module con khai báo source cũ, cần cập nhật module đó hoặc nâng cấp sang phiên bản module đã hỗ trợ provider source mới.
+Each module has its own `required_providers`. If a child module declares the old source, update that module or upgrade to a module version that supports the new provider source.
 
-Ví dụ trong child module:
+Example in a child module:
 
 ~~~hcl
 terraform {
@@ -393,18 +393,18 @@ terraform {
 }
 ~~~
 
-Nếu module đến từ registry bên ngoài và không thể chỉnh trực tiếp, lựa chọn thường là:
+If a module comes from an external registry and cannot be edited directly, typical options are:
 
-- Nâng cấp lên module version đã hỗ trợ provider mới.
-- Dùng fork module có thay đổi source address đã review.
-- Chuyển source sang repository nội bộ.
-- Hoãn migration nếu module chưa tương thích.
+- Upgrade to a module version that already supports the new provider.
+- Use a forked module with reviewed source address changes.
+- Move the source to an internal repository.
+- Postpone migration if the module is not yet compatible.
 
-Không sửa file đã tải trong thư mục .terraform để thay đổi source. Đó là dữ liệu làm việc được Terraform tạo ra; thay đổi cần nằm trong nguồn module được quản lý.
+Do not edit downloaded files inside the `.terraform` directory to change sources. That is working data generated by Terraform; changes must reside in managed module sources.
 
-### 6.3. Giữ local name ổn định khi chỉ đổi source
+### 6.3. Keep local name stable when only changing source
 
-Nếu mục tiêu chỉ là đổi namespace/source, giữ local name thường giảm phạm vi migration:
+If the goal is only changing namespace/source, keeping the local name usually shrinks migration scope:
 
 ~~~hcl
 terraform {
@@ -420,11 +420,11 @@ provider "aws" {
 }
 ~~~
 
-Nếu đổi cả local name, chẳng hạn từ aws sang cloud, đó là một thay đổi riêng liên quan tới tên tham chiếu trong HCL, provider mapping và resource type naming. Lệnh replace-provider không tự thực hiện việc đổi local name. Không gộp hai loại refactor nếu chưa có kế hoạch và kiểm thử riêng.
+If also changing the local name, such as from `aws` to `cloud`, that is a separate change involving HCL reference names, provider mappings, and resource type naming. The `replace-provider` command does not perform local name renames. Do not combine both refactors without separate planning and testing.
 
-### 6.4. Kiểm tra provider mapping và alias
+### 6.4. Checking provider mappings and aliases
 
-Nếu root module có nhiều provider configuration:
+If the root module has multiple provider configurations:
 
 ~~~hcl
 provider "aws" {
@@ -445,80 +445,80 @@ module "replica" {
 }
 ~~~
 
-Sau khi đổi source, kiểm tra provider requirements và mapping vẫn hợp lệ. Alias **dr** vẫn là tên cấu hình cục bộ; replace-provider không đổi alias hoặc region.
+After changing source, confirm provider requirements and mappings remain valid. Alias **dr** remains a local configuration name; `replace-provider` does not change aliases or regions.
 
-## 7. Khởi tạo provider mới và lock file
+## 7. Initializing the New Provider and Lock File
 
-Sau khi cập nhật source address trong cấu hình, chạy init để Terraform tải provider theo source mới và xử lý dependency lock file.
+After updating the source address in configuration, run init so Terraform downloads the provider from the new source and updates the dependency lock file.
 
 ~~~bash
 terraform init
 ~~~
 
-Nếu dự án dùng private registry, cần xác nhận authentication, hostname, credentials và provider installation mirror được cấu hình đúng.
+If the project uses a private registry, confirm authentication, hostname, credentials, and provider installation mirrors are properly configured.
 
-### 7.1. Vai trò của .terraform.lock.hcl
+### 7.1. Role of .terraform.lock.hcl
 
-Lock file ghi nhận lựa chọn provider version và checksum cho provider source address. Khi source address đổi, lock file cần phản ánh provider mới.
+The lock file records the selected provider version and checksums for a provider source address. When the source address changes, the lock file must reflect the new provider.
 
-Không sửa lock file bằng tay để đổi namespace. Dùng terraform init để Terraform cập nhật theo cấu hình, sau đó review diff của lock file.
+Do not manually edit the lock file to change namespaces. Use `terraform init` so Terraform updates it from configuration, then review the lock file diff.
 
-Ví dụ một thay đổi có thể bao gồm:
+A change may include:
 
-- Bỏ entry provider source cũ nếu không còn được yêu cầu.
-- Thêm entry cho provider source mới.
-- Ghi version được chọn.
-- Ghi checksum tương ứng với các package provider.
+- Removing the old provider source entry if no longer required.
+- Adding an entry for the new provider source.
+- Recording the selected version.
+- Recording checksums corresponding to provider packages.
 
-Chi tiết thay đổi phụ thuộc cấu hình và trạng thái lock file hiện tại.
+Exact changes depend on configuration and current lock file state.
 
-### 7.2. Khi nào dùng -upgrade?
+### 7.2. When to use -upgrade?
 
-**terraform init -upgrade** cho phép Terraform nâng cấp các provider và module trong phạm vi constraint. Nếu mục tiêu chỉ là đổi source address, không nên thêm -upgrade một cách tùy tiện vì nó có thể cập nhật thêm dependency ngoài phạm vi migration.
+**terraform init -upgrade** allows Terraform to upgrade providers and modules within constraints. If the goal is solely changing source addresses, do not arbitrarily add `-upgrade` since it may update extra dependencies outside migration scope.
 
-Dùng init thông thường trước. Chỉ dùng -upgrade khi có chủ đích nâng version và đã review phạm vi tác động.
+Run regular `init` first. Only use `-upgrade` when intentionally upgrading versions and after reviewing impact scope.
 
-### 7.3. Kiểm tra source và version được chọn
+### 7.3. Checking selected source and version
 
-Sau init, có thể kiểm tra:
+After init, inspect:
 
 ~~~bash
 terraform providers
 terraform version
 ~~~
 
-Đối chiếu source address trong kết quả với provider đích. Kiểm tra lock file trong pull request và xác nhận phiên bản được chọn đúng chính sách.
+Compare source addresses in output against the target provider. Review the lock file in the pull request and confirm selected versions comply with policy.
 
-Không dùng **-lockfile=readonly** trong bước cần cập nhật lock file. Tùy chọn đó yêu cầu lock file không bị thay đổi và có thể làm init thất bại nếu source mới chưa được ghi nhận.
+Do not use **-lockfile=readonly** during the step that needs to update the lock file. That option forbids modifying the lock file and can make init fail if the new source is not yet recorded.
 
-## 8. Thực hiện terraform state replace-provider
+## 8. Running terraform state replace-provider
 
-Khi cấu hình đã trỏ tới provider mới và provider đã được cài, có thể cập nhật provider reference trong state.
+Once configuration points to the new provider and the provider is installed, update provider references in state.
 
-Ví dụ chuyển từ HashiCorp AWS provider sang fork nội bộ:
+Example switching from the HashiCorp AWS provider to an internal fork:
 
 ~~~bash
 terraform state replace-provider registry.terraform.io/hashicorp/aws registry.terraform.io/acme/aws
 ~~~
 
-Terraform hiển thị xác nhận về việc thay đổi provider source trong state. Đọc kỹ thông tin, kiểm tra đúng FROM và TO address, sau đó xác nhận theo quy trình change đã được duyệt.
+Terraform prompts to confirm replacing the provider source in state. Read the details carefully, verify the right FROM and TO addresses, and confirm per the approved change workflow.
 
-### 8.1. Thực hiện trong đúng root module
+### 8.1. Running in the right root module
 
-Lệnh sử dụng backend/state context của root module hiện tại. Vì vậy:
+The command uses the backend/state context of the current root module. Therefore:
 
-1. Chuyển vào đúng thư mục root module.
-2. Khởi tạo đúng backend configuration.
-3. Chọn đúng workspace.
-4. Xác minh state list và provider requirements.
-5. Chạy replace-provider với source cũ và mới đã xác minh.
-6. Ghi lại kết quả và thời điểm thao tác.
+1. Change into the right root module directory.
+2. Initialize the right backend configuration.
+3. Select the right workspace.
+4. Verify `state list` and provider requirements.
+5. Run `replace-provider` with verified old and new sources.
+6. Record the result and operation timestamp.
 
-Nếu root module dùng remote backend, Terraform sẽ thao tác trên state ở backend đó theo cấu hình hiện tại. Không chạy lệnh từ một root module khác chỉ vì chúng nằm trong cùng repository.
+If the root module uses a remote backend, Terraform operates on the state in that backend per current configuration. Do not run the command from a different root module just because they sit in the same repository.
 
-### 8.2. Chạy riêng cho từng state
+### 8.2. Running separately for each state
 
-Nếu có ba root module với ba state riêng, cần thực hiện migration cho từng state theo kế hoạch:
+If there are three root modules with three separate states, migrate each state according to plan:
 
 ~~~text
 network-prod state:
@@ -531,351 +531,351 @@ audit state:
   hashicorp/aws -> acme/aws
 ~~~
 
-Mỗi lần cần xác minh lại backend, workspace, source cũ và state backup. Không giả định một lệnh cập nhật tất cả state trong repository.
+Each time, re-verify backend, workspace, old source, and state backup. Do not assume one command updates all states in the repository.
 
-### 8.3. Xác nhận trước khi chấp nhận
+### 8.3. Confirming before accepting
 
-Trước khi xác nhận lệnh, kiểm tra:
+Before confirming the prompt, check:
 
-- Source cũ có đúng là source trong state không?
-- Source mới có đúng hostname, namespace và type không?
-- State hiện tại có đúng môi trường không?
-- Có resource nào trong state cần giữ provider cũ không?
-- Provider mới đã được cài và kiểm tra không?
-- Có backup state có thể khôi phục không?
-- Người review đã chấp thuận toàn bộ phạm vi thay đổi chưa?
+- Does the old source match the source in state?
+- Does the new source have the right hostname, namespace, and type?
+- Is the current state for the right environment?
+- Does any resource in state need to keep the old provider?
+- Has the new provider been installed and checked?
+- Is there a recoverable state backup?
+- Have reviewers approved the full scope of changes?
 
-Nếu có điểm nào chưa rõ, dừng và xác minh thay vì xác nhận lệnh.
+If anything is unclear, stop and verify instead of confirming the command.
 
-## 9. Xác minh sau replace-provider
+## 9. Post-replace-provider Verification
 
-Sau khi lệnh hoàn tất, kiểm tra state và plan. Không coi thông báo thành công của lệnh là kết thúc migration.
+After the command finishes, verify state and plan. Do not treat the command's success message as the end of migration.
 
-### 9.1. Kiểm tra provider requirements
+### 9.1. Checking provider requirements
 
 ~~~bash
 terraform providers
 ~~~
 
-Kết quả cần phản ánh source address mới trong các module liên quan. Nếu còn source cũ, tìm module nào chưa cập nhật required_providers hoặc module source đang được tải.
+Output should reflect the new source address across relevant modules. If the old source still appears, find which module has not updated `required_providers` or which module source is being loaded.
 
-### 9.2. Kiểm tra state
+### 9.2. Checking state
 
 ~~~bash
 terraform state list
 terraform state show aws_vpc.main
 ~~~
 
-Địa chỉ resource vẫn nên giữ nguyên nếu migration chỉ đổi provider source. Kiểm tra resource quan trọng có còn trong state và thuộc tính thiết yếu có thể đọc được.
+Resource addresses should remain unchanged if the migration only changed provider source. Verify critical resources remain in state and essential attributes can be read.
 
-Lệnh state show chỉ hiển thị thông tin state; không chứng minh toàn bộ schema hoặc hành vi provider mới đều tương thích. Cần tiếp tục plan.
+The `state show` command only displays state data; it does not prove all schemas or new provider behaviors are compatible. Continue to plan.
 
-### 9.3. Tạo plan mới
+### 9.3. Generating a new plan
 
 ~~~bash
 terraform plan
 ~~~
 
-Đọc plan để xác nhận:
+Read the plan to confirm:
 
-- Terraform không đề xuất tạo lại toàn bộ resource.
-- Không có destroy hoặc replacement ngoài dự kiến.
-- Thuộc tính không thay đổi ngoài mục tiêu migration.
-- Data source vẫn đọc được.
-- Provider mới có thể refresh resource.
-- Không có lỗi schema hoặc lỗi đọc state.
-- Mọi diff đều được giải thích và review.
+- Terraform does not propose recreating all resources.
+- No unexpected destroys or replacements appear.
+- Attributes do not change outside migration goals.
+- Data sources remain readable.
+- The new provider can refresh resources.
+- No schema errors or state read errors occur.
+- Every diff is explained and reviewed.
 
-Nếu provider mới có default hoặc normalization khác, plan có thể hiển thị update. Không apply chỉ để làm plan sạch; cần hiểu nguyên nhân và đánh giá tác động.
+If the new provider has different defaults or normalization, the plan may show updates. Do not apply just to make the plan clean; understand the cause and assess impact.
 
-### 9.4. No changes không thay thế kiểm thử
+### 9.4. No changes does not replace testing
 
-Plan báo No changes là tín hiệu tốt cho thấy cấu hình và trạng thái quan sát được đang khớp. Tuy nhiên, vẫn cần kiểm tra resource quan trọng, data source, pipeline và quy trình vận hành trong môi trường phù hợp.
+A plan reporting `No changes` is a good sign that configuration and observed state match. However, still test critical resources, data sources, pipelines, and operational workflows in an appropriate environment.
 
-Với provider fork hoặc private provider, nên kiểm thử các thao tác đọc, plan và các test phù hợp trên môi trường không quan trọng trước khi chuyển production.
+For forked or private providers, test read operations, plans, and appropriate tests in a non-critical environment before moving to production.
 
-## 10. Provider schema và tương thích state
+## 10. Provider Schema and State Compatibility
 
-State chứa dữ liệu mà provider đã ghi khi quản lý resource. Provider mới cần hiểu dữ liệu đó hoặc có cơ chế nâng cấp state phù hợp.
+State holds data written by the provider when managing resources. The new provider must understand that data or include an appropriate state upgrade mechanism.
 
-### 10.1. Giữ nguyên resource type chưa đủ
+### 10.1. Preserving the resource type is not enough
 
-Hai provider có thể cùng cung cấp resource type **aws_instance**, nhưng schema và cách diễn giải thuộc tính có thể khác nhau.
+Two providers may both offer the resource type **aws_instance**, yet differ in schemas and attribute interpretation.
 
-Cần kiểm tra:
+Check:
 
-- Kiểu dữ liệu của attribute.
+- Attribute data types.
 - Required/optional/computed flags.
-- Default và normalization.
+- Defaults and normalization.
 - Sensitive attributes.
-- Nested block và collection semantics.
-- State upgrader hoặc migration logic.
-- Các thay đổi có thể buộc replacement.
+- Nested block and collection semantics.
+- State upgraders or migration logic.
+- Changes that might force replacement.
 
-Nếu provider mới không đọc được state cũ, replace-provider chỉ đổi địa chỉ source và có thể khiến refresh/plan thất bại. Khi đó cần phương án migration riêng từ provider owner.
+If the new provider cannot read the old state, `replace-provider` only changes the source address and may cause refresh/plan failures. In that case, you need a dedicated migration path from the provider owner.
 
-### 10.2. Kiểm tra tài liệu và release notes
+### 10.2. Checking documentation and release notes
 
-Đọc release notes của provider mới, đặc biệt:
+Read release notes of the new provider, especially:
 
 - Breaking changes.
-- Resource type bị đổi tên hoặc xóa.
-- Attribute thay đổi kiểu.
-- State migration requirement.
-- Thay đổi import identity.
-- Thay đổi default hoặc API behavior.
-- Yêu cầu Terraform CLI tối thiểu.
+- Renamed or removed resource types.
+- Attribute type changes.
+- State migration requirements.
+- Import identity changes.
+- Default or API behavior changes.
+- Minimum Terraform CLI requirements.
 
-Không dựa vào việc provider mới được fork từ provider cũ để mặc định mọi phiên bản tương thích.
+Do not assume every version is compatible simply because the new provider was forked from the old provider.
 
-### 10.3. Khi resource type khác nhau
+### 10.3. When resource types differ
 
-Nếu provider mới sử dụng resource type khác, replace-provider không đổi tên resource type trong HCL hoặc state. Cần xác định phương án riêng, có thể gồm moved block, state mv, import vào địa chỉ mới hoặc quy trình chuyển đổi do provider cung cấp.
+If the new provider uses different resource types, `replace-provider` does not rename resource types in HCL or state. Determine a separate approach, which may include `moved` blocks, `state mv`, importing into new addresses, or a provider-supplied conversion process.
 
-Mỗi phương án có tác động khác nhau. Không kết hợp đổi provider source và đổi resource address trong cùng một bước nếu chưa có kế hoạch kiểm thử rõ.
+Each approach has different impacts. Do not combine changing provider source and changing resource addresses in the same step without a clear testing plan.
 
-## 11. Thay đổi provider source trong module dùng chung
+## 11. Changing Provider Source in Shared Modules
 
-Một provider source có thể được khai báo ở nhiều module. Nếu chỉ root module đổi source mà child module vẫn yêu cầu source cũ, Terraform có thể tải cả hai provider source trong cùng cấu hình.
+A provider source may be declared across many modules. If only the root module switches source while a child module still requires the old source, Terraform may load both provider sources in the same configuration.
 
-### 11.1. Rà soát tất cả module
+### 11.1. Auditing all modules
 
-Kiểm tra từng module được gọi:
+Inspect every called module:
 
 - Root module.
-- Child module cục bộ.
-- Module từ registry.
-- Module từ Git.
-- Module nội bộ được dùng chung giữa repository.
+- Local child modules.
+- Registry modules.
+- Git modules.
+- Internal modules shared across repositories.
 
-Mỗi module khai báo required_providers cần được đánh giá. Provider local name có thể giống nhau nhưng source address khác nhau.
+Every module declaring `required_providers` must be evaluated. Provider local names might match while source addresses differ.
 
-### 11.2. Cập nhật module registry hoặc Git source
+### 11.2. Updating registry or Git module sources
 
-Nếu module bên ngoài chưa hỗ trợ provider mới, cần nâng cấp hoặc chuyển sang module version/fork đã được kiểm tra. Không sửa trực tiếp module cache trong .terraform.
+If an external module does not yet support the new provider, upgrade or switch to a tested module version/fork. Do not edit module cache directly inside `.terraform`.
 
-Ghi rõ module source/version được chọn và review thay đổi tương thích trước khi chạy init.
+Record selected module sources/versions and review compatibility changes before running init.
 
-### 11.3. Kiểm tra provider requirements sau khi tải module
+### 11.3. Checking provider requirements after loading modules
 
-Sau init, dùng:
+After init, run:
 
 ~~~bash
 terraform providers
 ~~~
 
-Kết quả giúp nhận diện module nào yêu cầu provider source nào. Nếu vẫn thấy source cũ, chưa hoàn tất migration cấu hình. Không chạy replace-provider rồi cho rằng cấu hình đã được cập nhật tự động.
+Output helps identify which module requires which provider source. If the old source still appears, configuration migration is incomplete. Do not run `replace-provider` and assume configuration updated automatically.
 
-## 12. Xử lý khi migration thất bại
+## 12. Handling Migration Failures
 
-Nếu lệnh hoặc bước xác minh thất bại, dừng apply và bảo toàn state để điều tra.
+If commands or verification steps fail, stop applying and preserve state for investigation.
 
-### 12.1. Không tìm thấy provider source mới
+### 12.1. New provider source not found
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- Source address sai.
-- Private registry chưa xác thực.
-- Provider chưa được publish.
-- Runner không truy cập registry/mirror.
-- Version constraint không có phiên bản thỏa mãn.
-- Provider installation configuration chặn nguồn mới.
+- Wrong source address.
+- Unauthenticated private registry.
+- Provider not yet published.
+- Runner lacks access to registry/mirror.
+- Version constraint has no matching version.
+- Provider installation configuration blocks the new source.
 
-Kiểm tra hostname, namespace, type, credentials và registry/mirror. Không đổi state sang một source address chưa thể cài.
+Check hostname, namespace, type, credentials, and registry/mirror. Do not switch state to a source address that cannot yet be installed.
 
-### 12.2. State vẫn tham chiếu provider cũ
+### 12.2. State still references the old provider
 
-Có thể lệnh chưa chạy trên đúng backend/workspace hoặc migration chưa hoàn tất. Xác minh state context và chạy lại quy trình sau khi hiểu trạng thái hiện tại.
+The command may have run against the wrong backend/workspace or migration was incomplete. Verify state context and re-run the workflow after understanding the current state.
 
-Không chạy lặp lại một cách mù quáng. Ghi nhận source address hiện tại trong state và xác nhận thao tác trước đã hoàn tất hay chưa.
+Do not blindly re-run commands. Record the current source address in state and confirm whether the previous operation completed.
 
-### 12.3. Provider mới không đọc được state
+### 12.3. New provider cannot read state
 
-Nếu refresh hoặc plan báo lỗi schema/state:
+If refresh or plan reports schema/state errors:
 
-1. Dừng apply.
-2. Giữ log lỗi đã loại bỏ secret.
-3. Xác định resource type và provider version gây lỗi.
-4. Đối chiếu tài liệu migration của provider mới.
-5. Trao đổi với owner provider.
-6. Chọn phiên bản tương thích hoặc quy trình chuyển state được hỗ trợ.
-7. Chỉ khôi phục backup theo kế hoạch đã được review.
+1. Stop apply.
+2. Save error logs with secrets redacted.
+3. Identify the failing resource type and provider version.
+4. Cross-check the new provider's migration documentation.
+5. Consult with the provider owner.
+6. Select a compatible version or supported state conversion workflow.
+7. Restore backups only under a reviewed plan.
 
-Không chỉnh sửa JSON state bằng tay để thay schema hoặc xóa thuộc tính lỗi nếu không có quy trình được hỗ trợ.
+Do not manually edit state JSON to alter schemas or delete failing attributes without a supported procedure.
 
-### 12.4. Plan có replacement hoặc destroy
+### 12.4. Plan shows replacements or destroys
 
-Dừng trước apply. Kiểm tra provider schema, default, state migration, resource identity và cấu hình HCL. Nếu diff là do provider mới thay đổi hành vi, cần đánh giá độc lập trước khi quyết định chấp nhận.
+Stop before applying. Check provider schema, defaults, state migration, resource identity, and HCL configuration. If diffs come from behavior changes in the new provider, assess them independently before deciding to accept.
 
-### 12.5. Khôi phục state
+### 12.5. Restoring state
 
-Nếu cần quay lại source cũ, có thể phải khôi phục state backup hoặc dùng replace-provider theo chiều ngược lại, tùy tình trạng state và provider. Chỉ thực hiện khi đã xác nhận provider cũ vẫn khả dụng và state hiện tại tương thích.
+If reverting to the old source is necessary, you may need to restore a state backup or run `replace-provider` in reverse, depending on state and provider status. Proceed only after confirming the old provider remains available and current state is compatible.
 
-Khôi phục state cũ có thể làm mất các cập nhật state xảy ra sau backup. Trước khi restore, đối chiếu lịch sử thao tác và trạng thái hạ tầng thực tế. Không dùng restore như một thao tác undo đơn giản.
+Restoring an old state can lose state updates that occurred after the backup. Before restoring, audit operation history and actual infrastructure status. Do not treat restore as a simple undo.
 
-## 13. Kế hoạch migration theo từng giai đoạn
+## 13. Phased Migration Plan
 
-Một quy trình migration có kiểm soát có thể chia thành các giai đoạn:
+A controlled migration process can be divided into phases:
 
-### Giai đoạn 1 — Discovery
+### Phase 1 — Discovery
 
-- Liệt kê root module và state sử dụng provider cũ.
-- Xác định module source và version.
-- Ghi lại provider source hiện tại.
-- Xác định provider đích và compatibility.
-- Chỉ định owner và reviewer.
+- List root modules and states using the old provider.
+- Identify module sources and versions.
+- Record current provider sources.
+- Identify target provider and compatibility.
+- Assign owners and reviewers.
 
-### Giai đoạn 2 — Prepare
+### Phase 2 — Prepare
 
-- Chuẩn bị registry/mirror và quyền truy cập.
-- Sao lưu state.
-- Chốt cửa sổ thay đổi.
-- Cập nhật required_providers trong các module.
-- Cập nhật provider module version nếu cần.
-- Chạy init và review lock file.
+- Prepare registry/mirror and access permissions.
+- Back up state.
+- Lock in the change window.
+- Update `required_providers` in modules.
+- Update provider module versions if needed.
+- Run `init` and review lock file.
 
-### Giai đoạn 3 — State migration
+### Phase 3 — State migration
 
-- Xác nhận đúng backend/workspace.
-- Chạy state replace-provider cho từng state.
-- Xác nhận kết quả và lưu audit record.
-- Không chạy apply nếu plan chưa được review.
+- Confirm right backend/workspace.
+- Run `state replace-provider` for each state.
+- Confirm results and save audit records.
+- Do not run apply if plan has not been reviewed.
 
-### Giai đoạn 4 — Validation
+### Phase 4 — Validation
 
-- Kiểm tra terraform providers.
-- Kiểm tra state list và resource quan trọng.
-- Chạy plan.
-- Đánh giá diff, refresh và data source.
-- Kiểm thử trên môi trường thấp hơn.
+- Check `terraform providers`.
+- Check `state list` and critical resources.
+- Run plan.
+- Evaluate diffs, refresh, and data sources.
+- Test in lower environments.
 
-### Giai đoạn 5 — Rollout
+### Phase 5 — Rollout
 
-- Migration staging trước production.
-- Theo dõi lỗi provider và pipeline.
-- Xác nhận owner nhận trách nhiệm provider mới.
-- Cập nhật README, runbook và incident guide.
-- Đóng change request sau khi hoàn tất xác minh.
+- Migrate staging before production.
+- Monitor provider and pipeline errors.
+- Confirm owners take responsibility for the new provider.
+- Update README, runbooks, and incident guides.
+- Close change request after verification finishes.
 
 ~~~mermaid
 flowchart TD
-    A["Discovery: module, state, owner"] --> B["Prepare: provider đích, backup, HCL"]
-    B --> C["terraform init và review lock file"]
-    C --> D["state replace-provider từng state"]
-    D --> E["Kiểm tra state và terraform providers"]
-    E --> F["Plan và review diff"]
-    F --> G{"Tương thích và plan an toàn?"}
-    G -->|"Không"| H["Dừng, điều tra hoặc phục hồi"]
-    G -->|"Có"| I["Rollout staging rồi production"]
-    I --> J["Cập nhật runbook và audit"]
+    A["Discovery: modules, states, owners"] --> B["Prepare: target provider, backup, HCL"]
+    B --> C["terraform init and lock file review"]
+    C --> D["state replace-provider per state"]
+    D --> E["Check state and terraform providers"]
+    E --> F["Plan and review diffs"]
+    F --> G{"Compatible and safe plan?"}
+    G -->|"No"| H["Stop, investigate, or recover"]
+    G -->|"Yes"| I["Roll out staging then production"]
+    I --> J["Update runbook and audit"]
 ~~~
 
-## 14. Các ví dụ thực tế
+## 14. Practical Examples
 
-### Tình huống 1: Chuyển từ public provider sang fork nội bộ
+### Scenario 1: Switching from public provider to internal fork
 
-Tổ chức duy trì fork provider AWS vì cần bản vá riêng. Fork giữ local name aws, resource types và state schema tương thích với phiên bản đang dùng.
+An organization maintains an AWS provider fork for custom patches. The fork preserves the `aws` local name, resource types, and compatible state schema with the version in use.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận source address và version fork.
-2. Cập nhật required_providers trong root và child modules.
-3. Chạy init để tải fork và cập nhật lock file.
-4. Backup state.
-5. Chạy replace-provider cho từng state.
-6. Chạy providers, state list và plan.
-7. Kiểm thử staging rồi mới chuyển production.
+1. Confirm fork source address and version.
+2. Update `required_providers` in root and child modules.
+3. Run `init` to download the fork and update the lock file.
+4. Back up state.
+5. Run `replace-provider` for each state.
+6. Run `providers`, `state list`, and `plan`.
+7. Test in staging before moving to production.
 
-### Tình huống 2: Đổi hostname registry
+### Scenario 2: Changing registry hostname
 
-Provider được chuyển từ registry mặc định sang private registry. Resource type và schema giữ tương thích, nhưng source address thay đổi hostname.
+The provider moves from the default registry to a private registry. Resource types and schemas stay compatible, while the source address changes hostname.
 
-Cần cập nhật source trong tất cả module và bảo đảm runner có quyền truy cập private registry. Sau đó thực hiện replace-provider từ FQN cũ sang FQN mới trong từng state.
+Update `source` across all modules and ensure runners have access to the private registry. Then run `replace-provider` from the old FQN to the new FQN in each state.
 
-### Tình huống 3: Chỉ một module vẫn yêu cầu source cũ
+### Scenario 3: Only one module still requires the old source
 
-Root module đã đổi sang provider mới, nhưng một child module từ registry vẫn khai báo source cũ. Terraform có thể xem đây là hai provider source riêng.
+The root module switched to the new provider, but a registry child module still declares the old source. Terraform may treat these as two distinct provider sources.
 
-Cách xử lý là nâng cấp child module hoặc dùng phiên bản đã được cập nhật. Sau đó chạy init và kiểm tra terraform providers để bảo đảm toàn bộ cấu hình sử dụng source mong muốn.
+The fix is upgrading the child module or using an updated version. Then run `init` and check `terraform providers` to ensure the entire configuration uses the desired source.
 
-### Tình huống 4: Provider mới thay đổi resource schema
+### Scenario 4: New provider changes resource schema
 
-Sau migration, plan báo nhiều thuộc tính thay đổi hoặc yêu cầu replacement. Không apply ngay. Kiểm tra release notes, schema và state upgrader. Nếu provider mới không tương thích, quay lại phiên bản được hỗ trợ hoặc thực hiện migration riêng có hướng dẫn.
+After migration, the plan reports many changed attributes or requests replacements. Do not apply immediately. Check release notes, schemas, and state upgraders. If the new provider is incompatible, revert to a supported version or execute a guided separate migration.
 
-### Tình huống 5: Repository có nhiều state
+### Scenario 5: Repository with multiple states
 
-Một repository có network, application và observability root module, mỗi module dùng backend riêng. Lệnh replace-provider chạy ở network root chỉ cập nhật network state. Cần lặp quy trình đã review cho từng state còn lại.
+A repository has network, application, and observability root modules, each using a separate backend. Running `replace-provider` in the network root only updates network state. Repeat the reviewed workflow for each remaining state.
 
-## 15. Những cách xử lý sai cần tránh
+## 15. Wrong Approaches to Avoid
 
-### Chỉ sửa required_providers rồi apply
+### Only editing required_providers and applying
 
-State vẫn có thể tham chiếu provider source cũ. Cần hoàn tất migration state và xác minh trước khi apply.
+State may still reference the old provider source. Complete state migration and verify before applying.
 
-### Chỉ chạy replace-provider mà không sửa HCL
+### Only running replace-provider without editing HCL
 
-Cấu hình vẫn yêu cầu provider cũ; Terraform có thể tải lại source cũ hoặc báo provider requirement không khớp. Cập nhật tất cả module trước khi kết thúc migration.
+Configuration still requires the old provider; Terraform may re-download the old source or report mismatched provider requirements. Update all modules before concluding migration.
 
-### Nghĩ lệnh sẽ cập nhật mọi state trong repository
+### Thinking the command updates every state in the repository
 
-Lệnh chỉ thao tác state được chọn bởi root module/backend/workspace hiện tại. Lập danh sách và xử lý từng state.
+The command only touches the state selected by the current root module/backend/workspace. List and process each state.
 
-### Nhầm source address với local name
+### Confusing source address with local name
 
-Đổi namespace/source không bắt buộc đổi local name. Giữ local name ổn định khi chỉ chuyển provider source để giảm phạm vi thay đổi.
+Changing namespace/source does not require changing local name. Keep local name stable when only moving provider source to reduce change scope.
 
-### Bỏ qua lock file
+### Ignoring the lock file
 
-Lock file cần phản ánh provider source và version được chọn. Chạy init, review diff và commit lock file theo chính sách.
+The lock file must reflect the selected provider source and version. Run init, review the diff, and commit the lock file per policy.
 
-### Dùng init -upgrade không cần thiết
+### Using init -upgrade unnecessarily
 
-Upgrade có thể chọn phiên bản mới cho nhiều dependency. Nếu chỉ đổi source, dùng init thông thường trước và review riêng mọi nâng cấp.
+Upgrade can pick new versions for many dependencies. When only changing source, run regular `init` first and review any upgrades separately.
 
-### Chạy trên production mà không có backup
+### Running on production without a backup
 
-Thao tác state có thể ảnh hưởng toàn bộ resource dùng provider cũ trong state. Xác nhận backup, locking, approval và kế hoạch phục hồi.
+State operations can impact every resource using the old provider in state. Confirm backup, locking, approval, and recovery plan.
 
-### Cho rằng No changes chứng minh provider mới hoàn toàn an toàn
+### Assuming No changes proves the new provider is completely safe
 
-Plan không có diff là tín hiệu tích cực nhưng không thay thế kiểm thử resource quan trọng, data source, pipeline và hành vi vận hành.
+A plan with no diffs is a positive signal, but does not replace testing critical resources, data sources, pipelines, and operational behavior.
 
-### Chỉnh sửa state JSON trực tiếp
+### Directly editing state JSON
 
-Không chỉnh state thủ công để đổi source address. Dùng lệnh Terraform hỗ trợ và giữ backup có thể khôi phục.
+Do not manually edit state to change source addresses. Use supported Terraform commands and keep recoverable backups.
 
-## 16. Checklist trước và sau migration
+## 16. Pre- and Post-Migration Checklist
 
-### Trước migration
+### Before migration
 
-- [ ] Xác định đầy đủ provider source cũ và mới.
-- [ ] Giữ nguyên local name nếu mục tiêu chỉ đổi source.
-- [ ] Kiểm tra provider đích và phiên bản tương thích.
-- [ ] Kiểm tra resource types, schema và state migration.
-- [ ] Rà soát required_providers trong root và child modules.
-- [ ] Xác định module registry/Git cần nâng cấp.
-- [ ] Xác nhận private registry hoặc mirror truy cập được.
-- [ ] Xác nhận đúng root module, backend và workspace.
-- [ ] Backup state và biết quy trình phục hồi.
-- [ ] Tạm dừng thao tác cạnh tranh và có approval.
+- [ ] Identified full old and new provider sources.
+- [ ] Preserved local name if the goal is only changing source.
+- [ ] Verified target provider and compatible version.
+- [ ] Checked resource types, schemas, and state migrations.
+- [ ] Audited `required_providers` in root and child modules.
+- [ ] Identified registry/Git modules needing upgrades.
+- [ ] Confirmed private registry or mirror is reachable.
+- [ ] Confirmed right root module, backend, and workspace.
+- [ ] Backed up state and verified recovery procedure.
+- [ ] Paused competing operations and obtained approval.
 
-### Sau migration
+### After migration
 
-- [ ] terraform state replace-provider hoàn tất trong đúng state.
-- [ ] terraform providers hiển thị source mong muốn.
-- [ ] State list vẫn có các resource dự kiến.
-- [ ] Resource quan trọng đọc được bằng provider mới.
-- [ ] Plan không có create/destroy/replacement ngoài dự kiến.
-- [ ] Lock file phản ánh provider source/version mới.
-- [ ] Các module con không còn source cũ ngoài chủ đích.
-- [ ] Pipeline CI/CD chạy bằng đúng provider và credential.
-- [ ] Staging được xác minh trước production.
-- [ ] Runbook, ownership và audit record được cập nhật.
+- [ ] `terraform state replace-provider` completed in the right state.
+- [ ] `terraform providers` displays the desired source.
+- [ ] `state list` still contains expected resources.
+- [ ] Critical resources are readable by the new provider.
+- [ ] Plan has no unexpected create/destroy/replacement.
+- [ ] Lock file reflects the new provider source/version.
+- [ ] Child modules do not retain unintended old sources.
+- [ ] CI/CD pipelines run with the right provider and credentials.
+- [ ] Staging verified before production.
+- [ ] Runbooks, ownership, and audit records updated.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Provider source address xác định plugin theo hostname, namespace và type. Local name trong required_providers là tên module dùng để tham chiếu provider. Khi chỉ đổi source, thường nên giữ local name và resource addresses ổn định.
+A provider source address identifies a plugin by hostname, namespace, and type. The local name in `required_providers` is the name a module uses to reference the provider. When only changing source, keep local names and resource addresses stable.
 
-**terraform state replace-provider FROM_PROVIDER_FQN TO_PROVIDER_FQN** thay provider source address trong state đang được chọn. Lệnh không sửa HCL, không cài provider, không cập nhật lock file, không đổi resource type và không tự chuyển mọi state trong repository. Phải cập nhật required_providers ở root và child modules, chạy init để cài provider mới và cập nhật lock file, rồi thực hiện state migration trong đúng backend/workspace.
+**terraform state replace-provider FROM_PROVIDER_FQN TO_PROVIDER_FQN** changes the provider source address in the selected state. The command does not edit HCL, install providers, update lock files, change resource types, or automatically convert all states in a repository. Update `required_providers` in root and child modules, run `init` to install the new provider and update the lock file, and then perform state migration in the right backend/workspace.
 
-Trước khi chạy, xác nhận provider mới tương thích với resource types và state cũ, sao lưu state, ngăn thao tác cạnh tranh và có approval. Sau migration, kiểm tra provider requirements, state, resource quan trọng và plan. Nếu xuất hiện replacement, destroy hoặc lỗi schema chưa giải thích được, dừng apply và xử lý theo quy trình migration hoặc phục hồi đã được review.
+Before running, confirm the new provider is compatible with resource types and old state, back up state, prevent competing operations, and get approval. After migration, verify provider requirements, state, critical resources, and plan. If unexplained replacements, destroys, or schema errors appear, stop apply and handle via a reviewed migration or recovery process.

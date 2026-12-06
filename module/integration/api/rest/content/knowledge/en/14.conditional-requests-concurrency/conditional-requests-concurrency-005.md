@@ -1,12 +1,12 @@
-# If-Unmodified-Since và giới hạn độ chính xác thời gian
+# If-Unmodified-Since and Time Precision Limitations
 
-> **Module:** INTEGRATION_API_REST — học thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP cùng hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API bằng Java/Spring hoặc công nghệ tương đương.  
-> **Chương:** Điều kiện và đồng thời.  
-> **Trọng tâm:** Dùng `If-Unmodified-Since` để đặt điều kiện **tài nguyên chưa thay đổi kể từ một mốc thời gian**, hiểu giới hạn độ chính xác giây của ngày HTTP và chọn `If-Match` với strong ETag khi cần chống *lost update* đáng tin cậy.
+> **Module:** INTEGRATION_API_REST — learn REST API design grounded in resources, URIs, HTTP methods and status codes with clear data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing with Java/Spring or equivalent technologies.  
+> **Chapter:** Conditionals and Concurrency.  
+> **Focus:** Use `If-Unmodified-Since` to require that **a resource has not changed since a timestamp**, understand the one-second precision limitation of HTTP dates, and choose `If-Match` with strong ETags when reliable *lost update* prevention is required.
 
-## 1. Bài toán: hai người cập nhật cùng một tài nguyên
+## 1. Problem: Two Users Updating the Same Resource
 
-Một REST API quản lý nội dung sản phẩm. Hai nhân viên cùng mở chi tiết sản phẩm:
+A REST API manages product content. Two employees concurrently open product details:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -14,7 +14,7 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Server trả:
+The server responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -31,13 +31,13 @@ Cache-Control: private, no-cache
 }
 ```
 
-Người A đổi tên. Người B đổi giá trên form vẫn giữ thông tin cũ. Nếu cả hai gửi PUT với **toàn bộ dữ liệu** mà server ghi đè vô điều kiện, request đến sau có thể làm mất thay đổi của request trước. Đây là lỗi **lost update**.
+User A changes the name. User B changes the price on a form still holding old details. If both send PUT with **full data** and the server overwrites unconditionally, the later request can wipe out the earlier request's edit. This is a **lost update**.
 
-Một cách giảm nguy cơ là client nói:
+One way to reduce risk is for the client to state:
 
-> “Chỉ áp dụng thay đổi này nếu tài nguyên **chưa bị sửa sau thời điểm tôi đã nhìn thấy**.”
+> "Apply this change only if the resource **has not been modified after the timestamp I observed**."
 
-Header HTTP phục vụ ý định đó là **`If-Unmodified-Since`**.
+The HTTP header for that intent is **`If-Unmodified-Since`**.
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -48,62 +48,62 @@ If-Unmodified-Since: Wed, 18 Nov 2026 09:00:00 GMT
 {"price":1150000}
 ```
 
-Nếu server biết biểu diễn hiện tại đã được sửa sau 09:00:00, nó không thực thi phép cập nhật và trả **`412 Precondition Failed`**. Tuy nhiên, nếu nhiều cập nhật xảy ra trong **cùng một giây**, header ngày có thể không đủ phân biệt phiên bản.
+If the server knows the current representation was modified after 09:00:00, it skips the update and returns **`412 Precondition Failed`**. However, if multiple updates happen within **the same second**, a date header may fail to distinguish versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cú pháp, điều kiện và phản hồi của `If-Unmodified-Since` theo HTTP.
-2. Đọc các ví dụ thành công và thất bại cho PUT/PATCH/DELETE.
-3. Phân biệt `If-Unmodified-Since` với `If-Modified-Since`, `If-Match` và `If-None-Match`.
-4. Phân tích lỗi *lost update* do HTTP-date chỉ thể hiện độ chính xác tới giây.
-5. Hiểu **vì sao strong ETag + If-Match thích hợp hơn** cho kiểm soát đồng thời chặt.
-6. Biết cách đặt kiểm tra precondition sát thao tác ghi, gắn với transaction/version của database.
-7. Thiết kế mã trạng thái, Problem Details, OpenAPI và bài kiểm thử bằng Java/Spring.
+1. Explain the syntax, condition, and responses of `If-Unmodified-Since` per HTTP.
+2. Read success and failure examples for PUT/PATCH/DELETE.
+3. Distinguish `If-Unmodified-Since` from `If-Modified-Since`, `If-Match`, and `If-None-Match`.
+4. Analyze *lost update* bugs caused by HTTP-date expressing precision only down to seconds.
+5. Understand **why strong ETag + If-Match is preferable** for strict concurrency control.
+6. Place precondition checks directly alongside writes, bound to database transactions/versions.
+7. Design status codes, Problem Details, OpenAPI specs, and tests in Java/Spring.
 
-## 2. Ngữ nghĩa của If-Unmodified-Since
+## 2. Semantics of If-Unmodified-Since
 
-### 2.1. Cú pháp
+### 2.1. Syntax
 
-Header request có dạng:
+The request header looks like:
 
 ```http
 If-Unmodified-Since: Wed, 18 Nov 2026 09:00:00 GMT
 ```
 
-Giá trị là một **HTTP-date**, thông thường thể hiện dưới dạng IMF-fixdate và múi giờ GMT. Nó nói rằng client muốn thao tác chỉ tiến hành nếu biểu diễn được chọn của tài nguyên **không có lần sửa sau mốc đã nêu**.
+The value is an **HTTP-date**, normally formatted as IMF-fixdate in the GMT timezone. It tells the server to proceed only if the selected representation of the resource **has no modification later than the stated timestamp**.
 
-Với một request được phép xử lý bình thường, nếu biểu diễn được chọn có `Last-Modified` **muộn hơn** ngày trong `If-Unmodified-Since`, precondition được xem là **false**. Server không thực hiện phương thức được yêu cầu và thông thường trả **`412 Precondition Failed`**.
+For a request eligible for normal processing, if the selected representation has a `Last-Modified` date **later than** the date in `If-Unmodified-Since`, the precondition evaluates to **false**. The server does not execute the requested method and typically returns **`412 Precondition Failed`**.
 
-Ngược lại, nếu ngày sửa cuối **không muộn hơn** mốc client đưa ra, điều kiện thời gian là true. Server có thể tiếp tục xử lý request, nhưng vẫn phải kiểm tra xác thực, phân quyền, validation và các điều kiện nghiệp vụ khác.
+Conversely, if the last-modified date is **not later than** the client's timestamp, the time condition holds. The server may continue processing the request, yet must still check authentication, authorization, validation, and other business rules.
 
-### 2.2. Điều kiện không đồng nghĩa thành công
+### 2.2. Satisfying the Precondition Does Not Guarantee Success
 
-Ngay cả khi `If-Unmodified-Since` đúng, request PATCH vẫn có thể thất bại:
+Even when `If-Unmodified-Since` passes, a PATCH request can still fail:
 
-- `401`: thiếu hoặc sai thông tin xác thực.
-- `403`: người dùng không có quyền sửa resource.
-- `404`: resource không tồn tại trong phạm vi hiển thị.
-- `400`/`415`: request sai cú pháp hoặc media type không được hỗ trợ.
-- `409`: xung đột trạng thái nghiệp vụ.
-- `422`: nội dung được hiểu nhưng không thể xử lý theo ràng buộc đã công bố.
-- `5xx`: lỗi máy chủ hay dependency.
+- `401`: missing or invalid authentication credentials.
+- `403`: user lacks permission to modify the resource.
+- `404`: resource does not exist within visible scope.
+- `400`/`415`: malformed request or unsupported media type.
+- `409`: business state conflict.
+- `422`: content understood but unprocessable per published constraints.
+- `5xx`: server or dependency failure.
 
-**Precondition là một cổng kiểm tra bổ sung, không phải lệnh bỏ qua các quy tắc khác.** Không được hiểu rằng client có một timestamp cũ thì được phép sửa tài nguyên.
+**A precondition is an extra gate, not a bypass around other rules.** Never assume possessing an old timestamp entitles a client to edit a resource.
 
-### 2.3. Một request có điều kiện dùng ở đâu?
+### 2.3. Where Is a Conditional Request Used?
 
-`If-Unmodified-Since` đặc biệt hữu ích khi client **ghi dữ liệu**: PUT, PATCH, DELETE. Nó cũng là một HTTP precondition có thể gặp ở những request khác, nhưng dùng cho GET/HEAD không phải cơ chế tái xác thực cache thường dùng.
+`If-Unmodified-Since` is particularly useful when a client **writes data**: PUT, PATCH, DELETE. It is also an HTTP precondition that can appear on other requests, though on GET/HEAD it is not the standard cache revalidation mechanism.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- `If-Modified-Since`: “Nếu đã sửa **sau** mốc này, hãy gửi nội dung mới”; thường dùng GET/HEAD và có thể dẫn đến **304**.
-- `If-Unmodified-Since`: “Chỉ tiếp tục nếu **không sửa sau** mốc này”; khi không đạt, thường **412**.
-- `If-Match`: “Chỉ tiếp tục nếu validator hiện tại **khớp strong ETag**”; thường dùng chống ghi đè phiên bản.
-- `If-None-Match`: “Chỉ tiếp tục nếu không có validator khớp”; với GET/HEAD có thể dẫn đến **304**, còn với thao tác ghi thất bại thường dẫn đến **412**.
+- `If-Modified-Since`: "If modified **after** this time, send new content"; typically used on GET/HEAD and can yield **304**.
+- `If-Unmodified-Since`: "Proceed only if **not modified after** this time"; when unmet, typically **412**.
+- `If-Match`: "Proceed only if current validator **strongly matches ETag**"; typically used to prevent version overwrites.
+- `If-None-Match`: "Proceed only if no validator matches"; on GET/HEAD may yield **304**, whereas on writes failure typically yields **412**.
 
-## 3. Ví dụ PATCH: từ Last-Modified đến phản hồi 412
+## 3. PATCH Example: From Last-Modified to a 412 Response
 
-### Bước 1 — Client đọc một phiên bản
+### Step 1 — Client Reads a Version
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -120,18 +120,18 @@ ETag: "product-42-v7"
 {"id":42,"name":"Bàn phím","price":1200000}
 ```
 
-Client lưu `Last-Modified` **nguyên dạng header** để dùng khi cập nhật. Không cần đổi thành giờ địa phương hay chuyển sang chuỗi ngày riêng của frontend.
+The client stores `Last-Modified` **verbatim as a header string** for updates. Avoid converting it to local time or custom frontend date strings.
 
-### Bước 2 — Người khác cập nhật trước
+### Step 2 — Someone Else Updates First
 
-Admin B sửa tên sản phẩm vào 09:02:15 UTC. Server commit phiên bản mới và biểu diễn hiện tại có:
+Admin B updates the product name at 09:02:15 UTC. The server commits the new version and the current representation now has:
 
 ```http
 Last-Modified: Wed, 18 Nov 2026 09:02:15 GMT
 ETag: "product-42-v8"
 ```
 
-### Bước 3 — Client A gửi thay đổi dựa trên bản cũ
+### Step 3 — Client A Sends Changes Based on the Old Read
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -143,7 +143,7 @@ Authorization: Bearer <access-token>
 {"price":1150000}
 ```
 
-Server so sánh mốc sửa của biểu diễn hiện tại: 09:02:15 **sau** 09:00:00. Precondition không đạt; server **không thay đổi giá**.
+The server compares the current representation's modification time: 09:02:15 is **after** 09:00:00. The precondition fails; the server **does not change the price**.
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -152,74 +152,74 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/resource-precondition-failed",
-  "title": "Điều kiện cập nhật không còn hợp lệ",
+  "title": "Update precondition is no longer valid",
   "status": 412,
-  "detail": "Tài nguyên đã thay đổi. Hãy tải lại và xem xét trước khi lưu."
+  "detail": "The resource has changed. Please reload and review before saving."
 }
 ```
 
-`type` là ví dụ Problem Type của API; `application/problem+json` theo RFC 9457 có thể dùng để mô tả lỗi rõ ràng. Không bắt buộc trả toàn bộ nội dung hiện tại trong lỗi 412, nhất là khi chứa dữ liệu không nên tiết lộ.
+`type` is an example API Problem Type; `application/problem+json` per RFC 9457 clearly describes the error. Returning the full current content inside the 412 error is not required, especially if it contains restricted data.
 
-### Bước 4 — Client giải quyết xung đột
+### Step 4 — Client Resolves the Conflict
 
-Client nên:
+The client should:
 
-1. Tải lại tài nguyên bằng GET để có phiên bản mới nhất và validator mới.
-2. So sánh thay đổi người dùng đang định thực hiện với thay đổi đã commit.
-3. Cho phép người dùng xác nhận hợp nhất hoặc sửa lại nếu cần.
-4. Gửi request mới với precondition của bản vừa được đọc.
+1. Reload the resource via GET to obtain the latest version and new validator.
+2. Compare the user's intended changes against the committed changes.
+3. Let the user confirm the merge or adjust if necessary.
+4. Send a new request carrying the precondition from the newly read version.
 
-**Không tự đổi header sang timestamp mới rồi replay nguyên payload** nếu payload có thể ghi đè thay đổi của người khác. Điều kiện đồng thời có giá trị vì nó làm lộ ra một tình huống cần quyết định hợp nhất, không phải vì nó “tạo thêm công việc” cho frontend.
+**Never automatically swap the header to the new timestamp and replay the old payload** if doing so might overwrite another person's edits. Concurrency preconditions are valuable precisely because they expose situations requiring a merge decision, not because they "create extra work" for the frontend.
 
-### 3.1. Sơ đồ luồng
+### 3.1. Flow Diagram
 
 ```mermaid
 sequenceDiagram
-    participant A as Người dùng A
+    participant A as User A
     participant API as REST API
-    participant B as Người dùng B
+    participant B as User B
     A->>API: GET /products/42
     API-->>A: 200 Last-Modified 09:00:00
-    B->>API: PATCH đổi tên
-    API-->>B: 200/204, phiên bản mới 09:02:15
-    A->>API: PATCH đổi giá + If-Unmodified-Since 09:00:00
+    B->>API: PATCH rename
+    API-->>B: 200/204, new version 09:02:15
+    A->>API: PATCH change price + If-Unmodified-Since 09:00:00
     API-->>A: 412 Precondition Failed
-    Note over A,API: A đọc lại bản mới và quyết định hợp nhất
+    Note over A,API: A re-reads new version and decides merge
 ```
 
-## 4. Last-Modified và độ chính xác của ngày HTTP
+## 4. Last-Modified and HTTP Date Precision
 
-### 4.1. HTTP-date biểu diễn mốc đến giây
+### 4.1. HTTP-Date Expresses Time Only to the Second
 
-Định dạng ngày thường thấy:
+Typical date headers:
 
 ```http
 Last-Modified: Wed, 18 Nov 2026 10:00:00 GMT
 If-Unmodified-Since: Wed, 18 Nov 2026 10:00:00 GMT
 ```
 
-Không có phần mili giây hoặc micro giây. Trong khi đó, database hoặc runtime có thể lưu:
+There is no millisecond or microsecond component. Meanwhile, databases or runtimes can store:
 
 ```text
 2026-11-18T10:00:00.100Z
 2026-11-18T10:00:00.875Z
 ```
 
-Khi biểu diễn dưới dạng HTTP-date với độ chính xác tới giây, cả hai thời điểm này có thể xuất hiện là **10:00:00 GMT**. Sự khác biệt 775 ms bị mất khi client chỉ giữ header.
+When formatted as an HTTP-date with one-second precision, both timestamps appear as **10:00:00 GMT**. The 775 ms difference vanishes when the client only retains the header.
 
-### 4.2. Lost update trong cùng một giây
+### 4.2. Lost Update Within the Same Second
 
-Giả sử:
+Suppose:
 
-| Thời điểm thực | Sự kiện | Phiên bản trong DB | Last-Modified HTTP |
+| Real Time | Event | DB Version | HTTP Last-Modified |
 |---|---|---:|---|
-| 10:00:00.100 | Client A GET | v7 | 10:00:00 GMT |
-| 10:00:00.500 | Client B PATCH và commit | v8 | 10:00:00 GMT |
-| 10:00:00.900 | Client A gửi PUT với thời gian cũ | v8 trước khi xét điều kiện | `If-Unmodified-Since: 10:00:00 GMT` |
+| 10:00:00.100 | Client A GETs | v7 | 10:00:00 GMT |
+| 10:00:00.500 | Client B PATCHes and commits | v8 | 10:00:00 GMT |
+| 10:00:00.900 | Client A sends PUT with old time | v8 before check | `If-Unmodified-Since: 10:00:00 GMT` |
 
-Ở bước cuối, nếu server cũng đánh giá mốc sửa ở độ phân giải giây, biểu diễn v8 có thời gian sửa **không sau 10:00:00 theo HTTP-date**. Precondition có thể được coi là đạt dù v8 **đã khác v7**.
+In the final step, if the server also evaluates modification time at second resolution, representation v8 has a modification time **not after 10:00:00 per HTTP-date**. The precondition can pass even though v8 **already differs from v7**.
 
-Client A gửi toàn bộ trạng thái dựa trên v7; server có thể thay thế dữ liệu v8 và **làm mất thay đổi của B**.
+Client A sends the full state based on v7; the server can replace v8's data and **lose B's edit**.
 
 ```mermaid
 sequenceDiagram
@@ -231,44 +231,44 @@ sequenceDiagram
     B->>S: 10:00:00.500 PATCH
     S-->>B: v8, Last-Modified 10:00:00
     A->>S: 10:00:00.900 PUT + If-Unmodified-Since 10:00:00
-    Note over S: So sánh theo giây: ngày vẫn bằng nhau
-    S-->>A: Có thể 2xx; ghi đè v8
-    Note over A,S: Lost update nếu thiếu kiểm soát phiên bản khác
+    Note over S: Second-level comparison: dates still equal
+    S-->>A: Possibly 2xx; overwrites v8
+    Note over A,S: Lost update without other version control
 ```
 
-Đây là **giới hạn cốt lõi** của timestamp làm concurrency validator. HTTP-date không phân biệt các cập nhật gần nhau hơn một giây. Không nên tuyên bố `If-Unmodified-Since` tự bảo đảm không có lost update ở hệ thống ghi nhanh.
+This is a **fundamental limitation** of timestamps as concurrency validators. HTTP-dates cannot distinguish updates closer than one second apart. Never claim `If-Unmodified-Since` alone guarantees zero lost updates on fast-write systems.
 
-### 4.3. Vì sao không chỉ so sánh mili giây trong database?
+### 4.3. Why Not Simply Compare Milliseconds in the Database?
 
-Một ý tưởng là kiểm tra:
+One idea is to check:
 
 ```text
 db.updatedAt (10:00:00.500) > If-Unmodified-Since (10:00:00.000)
 => 412
 ```
 
-Cách so sánh raw này tạo **false conflict** ngay cả khi resource chưa sửa kể từ lần client GET ở 10:00:00.100: dữ liệu lúc client đọc đã có timestamp 10:00:00.100, lớn hơn giá trị header được làm tròn xuống 10:00:00.000.
+This raw comparison causes a **false conflict** even when the resource never changed since client A's GET at 10:00:00.100: the data when the client read it already had timestamp 10:00:00.100, which is greater than the truncated header value 10:00:00.000.
 
-HTTP-date không cho biết client đã đọc mốc 10:00:00.100 hay 10:00:00.900. So sánh mili giây với một timestamp đã bị rút độ chính xác không tự khôi phục phần thông tin mất. Nếu muốn hỗ trợ time-based precondition, phải lựa chọn semantics và làm tròn nhất quán với validator đã phát; nếu cần bảo đảm chính xác hơn, **dùng strong ETag/If-Match**.
+An HTTP-date cannot tell whether the client read at 10:00:00.100 or 10:00:00.900. Comparing milliseconds against a truncated timestamp does not recover the lost sub-second precision. If supporting time-based preconditions, choose rounding and comparison semantics consistent with the emitted validator; if stricter guarantees are needed, **use strong ETag/If-Match**.
 
-### 4.4. Một giây không phải khoảng cách an toàn tuyệt đối
+### 4.4. One Second Is Never an Absolute Safety Margin
 
-Ngay cả khi phần lớn cập nhật cách nhau hơn một giây, hệ thống vẫn có rủi ro:
+Even when most updates are more than one second apart, risks remain:
 
-- Nhiều request song song trong peak traffic có thể commit trong cùng giây.
-- Background job hoặc event consumer có thể sửa cùng tài nguyên.
-- Một transaction được retry và commit ngay sau một transaction khác.
-- Đồng hồ nhiều node lệch nhau nếu `updatedAt` do từng application instance sinh.
-- Dữ liệu được import/backfill với timestamp không theo thời điểm commit.
-- Có update biểu diễn nhưng trường `updatedAt` không được tăng do lỗi mapping.
+- Concurrent requests during peak traffic can commit within the same second.
+- Background jobs or event consumers can edit the same resource.
+- A retried transaction can commit immediately after another transaction.
+- Clocks across nodes can skew if `updatedAt` is generated by individual application instances.
+- Imported/backfilled data may carry timestamps unrelated to commit time.
+- A representation update might forget to bump `updatedAt` due to a mapping bug.
 
-Không thể đánh giá rủi ro chỉ bằng “người dùng ít khi bấm lưu hai lần”. Cần xem **toàn bộ nguồn ghi**, gồm admin UI, webhook, background worker và integration service.
+Do not assess risk merely by "users rarely hit save twice." Examine **every write source**, including admin UIs, webhooks, background workers, and integration services.
 
-## 5. Strong ETag và If-Match: giải pháp ưu tiên khi phải chống lost update
+## 5. Strong ETag and If-Match: The Preferred Solution Against Lost Updates
 
-### 5.1. Cơ chế
+### 5.1. Mechanism
 
-Nếu GET trả strong ETag cho representation:
+If GET returns a strong ETag for the representation:
 
 ```http
 HTTP/1.1 200 OK
@@ -279,7 +279,7 @@ Last-Modified: Wed, 18 Nov 2026 10:00:00 GMT
 {"id":42,"name":"Bàn phím","price":1200000}
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -289,24 +289,24 @@ If-Match: "product-42-v7"
 {"price":1150000}
 ```
 
-Nếu server đã chuyển sang v8 — **dù chỉ vài mili giây sau** — `If-Match: "product-42-v7"` không khớp strong validator hiện tại; precondition thất bại và server trả **412** trước khi ghi.
+If the server has already moved to v8 — **even just milliseconds later** — `If-Match: "product-42-v7"` fails to match the current strong validator; the precondition fails and the server returns **412** before writing.
 
-### 5.2. Strong và weak ETag không thể tùy tiện hoán đổi
+### 5.2. Strong and Weak ETags Are Not Arbitrarily Interchangeable
 
-| Validator | Cú pháp | Dùng với If-Match để chống ghi đè? |
+| Validator | Syntax | Use with If-Match Against Overwrites? |
 |---|---|---|
-| Strong ETag | `ETag: "product-42-v7"` | Có, **nếu** validator đủ mạnh và được quản lý đúng |
-| Weak ETag | `ETag: W/"product-42-v7"` | **Không** khớp theo strong comparison của If-Match |
-| Last-Modified | `Last-Modified: ... GMT` | Có thể dùng với If-Unmodified-Since nhưng có giới hạn giây |
-| Version nội bộ trong database | `version = 7` | Hữu ích cho atomic compare-and-swap; cần gắn đúng với HTTP validator |
+| Strong ETag | `ETag: "product-42-v7"` | Yes, **if** validator is genuinely strong and properly maintained |
+| Weak ETag | `ETag: W/"product-42-v7"` | **Does not** match under `If-Match` strong comparison |
+| Last-Modified | `Last-Modified: ... GMT` | Usable with `If-Unmodified-Since` but has one-second granularity limits |
+| Internal DB version | `version = 7` | Useful for atomic compare-and-swap; must map properly to HTTP validator |
 
-**Strong ETag** có yêu cầu ngữ nghĩa liên quan đến biểu diễn ở mức bytes, không chỉ là việc bỏ tiền tố `W/`. Nếu server nén, đổi serialization, chọn variant ngôn ngữ, thêm field hoặc đổi dữ liệu nhưng không cập nhật tag phù hợp, nhãn “strong” không còn đáng tin.
+A **strong ETag** carries byte-level representation semantics, not simply omitting `W/`. If the server compresses, changes serialization, picks a language variant, adds fields, or mutates data without updating the tag properly, the "strong" label becomes unreliable.
 
-Một revision đơn điệu và nhất quán với **mọi thay đổi liên quan đến representation** có thể là cơ sở tốt để sinh validator. Cần xét variant và cách bytes được tạo. Đối với cập nhật đồng thời giữa nhiều instance, phiên bản trong DB phải được thay đổi nguyên tử khi ghi.
+A monotonic revision consistent with **all representation-affecting changes** can be a sound basis for generating validators. Account for variants and byte generation. For concurrent writes across instances, the DB version must be updated atomically on write.
 
-### 5.3. Khi request chứa cả If-Match và If-Unmodified-Since
+### 5.3. When a Request Contains Both If-Match and If-Unmodified-Since
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -317,116 +317,116 @@ Content-Type: application/merge-patch+json
 {"price":1150000}
 ```
 
-Theo ngữ nghĩa HTTP, khi có **`If-Match`**, server **bỏ qua `If-Unmodified-Since`** trong đánh giá precondition. `If-Match` được ưu tiên vì là lựa chọn chính xác hơn. Việc cả hai cùng có mặt chủ yếu nhằm tương thích với các thành phần cũ không hiểu `If-Match`.
+Per HTTP semantics, when **`If-Match`** is present, the server **ignores `If-Unmodified-Since`** when evaluating preconditions. `If-Match` takes precedence because it is the more exact validator. Carrying both mainly aids compatibility with legacy components that do not understand `If-Match`.
 
-Điều này có nghĩa: nếu ETag hiện tại v8 khớp, header ngày cũ **không làm request tự động nhận 412**. Không viết logic theo kiểu “phải đồng thời đúng cả ETag và thời gian” nếu nó trái thứ tự ưu tiên HTTP.
+This means: if the current ETag v8 matches, an older date header **must not cause the request to automatically receive 412**. Never implement "must pass both ETag and timestamp" if that violates HTTP precedence.
 
-### 5.4. If-Match: * và sự tồn tại
+### 5.4. If-Match: * and Existence
 
-`If-Match: *` yêu cầu resource có biểu diễn hiện tại trước khi thao tác được thực hiện. Nó **không** đảm bảo một phiên bản cụ thể. Với bài toán lost update, client nên dùng **strong ETag xác định** thay vì wildcard.
+`If-Match: *` requires the resource to have a current representation before executing the operation. It **does not** guarantee a specific version. For lost updates, clients should use a **specific strong ETag** rather than a wildcard.
 
-`If-None-Match: *` thường phục vụ ý định ngược lại: chỉ tạo ở URI nếu chưa có biểu diễn hiện tại. Khi điều kiện thất bại ở PUT, phản hồi thường là `412`. Không nhầm hai wildcard với nhau.
+`If-None-Match: *` typically serves the inverse intent: create at the URI only if no current representation exists. When the condition fails on PUT, the typical response is `412`. Never confuse the two wildcards.
 
-## 6. Bảng so sánh các precondition thường gặp
+## 6. Comparison Table of Common Preconditions
 
-| Header | Ý định | Phương thức thường gặp | Khi điều kiện không đạt |
+| Header | Intent | Common Methods | When Condition Fails / Matches |
 |---|---|---|---|
-| `If-Unmodified-Since` | Chỉ xử lý nếu chưa sửa sau ngày đã biết | PUT/PATCH/DELETE | `412 Precondition Failed` |
-| `If-Match` | Chỉ xử lý nếu strong validator hiện tại khớp | PUT/PATCH/DELETE | `412 Precondition Failed` |
-| `If-Modified-Since` | Chỉ tải lại nếu đã sửa sau ngày đã biết | GET/HEAD | `304 Not Modified` khi không thay đổi |
-| `If-None-Match` | GET/HEAD: revalidate; ghi: bảo vệ “không khớp” | GET/HEAD hoặc PUT | GET/HEAD: `304` nếu khớp; method khác: `412` nếu khớp |
-| `If-Range` | Tùy điều kiện mà lấy một phần hay toàn bộ biểu diễn | GET có Range | Nếu validator không đạt, xử lý Range như GET toàn bộ thích hợp |
+| `If-Unmodified-Since` | Process only if not modified after known date | PUT/PATCH/DELETE | `412 Precondition Failed` |
+| `If-Match` | Process only if current strong validator matches | PUT/PATCH/DELETE | `412 Precondition Failed` |
+| `If-Modified-Since` | Re-download only if modified after known date | GET/HEAD | `304 Not Modified` when unchanged |
+| `If-None-Match` | GET/HEAD: revalidate; write: guard "does not match" | GET/HEAD or PUT | GET/HEAD: `304` on match; other methods: `412` on match |
+| `If-Range` | Conditionally serve partial or full representation | GET with Range | If validator fails, handle Range as appropriate full GET |
 
-**Chốt vấn đề:** `304` có nghĩa client/cache có thể dùng bản đã lưu cho conditional GET/HEAD phù hợp. `412` có nghĩa một precondition không đạt, và thao tác được yêu cầu **không được thực hiện** theo đường đi thất bại thông thường. Đừng trả 304 cho PUT/PATCH chỉ vì timestamp chưa đổi.
+**Bottom line:** `304` means the client/cache can reuse a stored copy for eligible conditional GET/HEAD requests. `412` means a precondition failed and the requested operation **was not performed** along the normal failure path. Never return 304 for PUT/PATCH just because a timestamp has not changed.
 
-### 6.1. Quy tắc ưu tiên cần ghi nhớ
+### 6.1. Precedence Rules to Remember
 
-Một số nguyên tắc quan trọng từ thứ tự đánh giá HTTP preconditions:
+Key principles from HTTP precondition evaluation order:
 
-1. Server chỉ đánh giá các điều kiện phù hợp sau các kiểm tra cơ bản của request, bao gồm xác thực, quyền và khả năng xử lý resource.
-2. **If-Match có ưu tiên hơn If-Unmodified-Since**; nếu có If-Match, bỏ qua điều kiện thời gian này.
-3. Trong conditional GET/HEAD, **If-None-Match ưu tiên hơn If-Modified-Since**.
-4. Nếu precondition liên quan đến thao tác thay đổi trạng thái thất bại, server thông thường trả **412** và không thực hiện thay đổi.
-5. Nếu cú pháp ngày `If-Unmodified-Since` không hợp lệ, recipient phải **bỏ qua trường ngày sai**; không diễn giải nó thành “ngày 0” hoặc một mốc tùy ý.
-6. Không sử dụng một validator của variant sai (ví dụ JSON tiếng Anh) để quyết định trạng thái variant khác.
+1. Servers evaluate applicable preconditions only after basic request checks, including authentication, permissions, and resource eligibility.
+2. **If-Match takes precedence over If-Unmodified-Since**; if `If-Match` is present, ignore this time condition.
+3. In conditional GET/HEAD, **If-None-Match takes precedence over If-Modified-Since**.
+4. If a state-changing precondition fails, the server normally returns **412** and performs no change.
+5. If `If-Unmodified-Since` has invalid date syntax, the recipient must **ignore the malformed date field**; do not interpret it as "day 0" or an arbitrary timestamp.
+6. Never use a validator from the wrong variant (e.g., English JSON) to decide the state of another variant.
 
-Một service có thể cần nhiều loại điều kiện ở cùng request. Nếu tự viết toàn bộ thuật toán precondition, phải đối chiếu đúng RFC 9110 thay vì áp vài lệnh `if` không xét thứ tự.
+A service may encounter multiple preconditions on the same request. If implementing the full precondition algorithm yourself, check directly against RFC 9110 instead of writing unordered `if` statements.
 
-## 7. Ngày HTTP không hợp lệ, tương lai và đồng hồ lệch
+## 7. Invalid HTTP Dates, Future Dates, and Clock Skew
 
-### 7.1. Ngày không hợp lệ
+### 7.1. Invalid Dates
 
-Ví dụ:
+Example:
 
 ```http
 If-Unmodified-Since: yesterday-at-noon
 ```
 
-Đây không phải HTTP-date hợp lệ. Theo HTTP, server phải **bỏ qua precondition ngày không hợp lệ**, không tự đoán nó là ngày hôm qua theo múi giờ của server.
+This is not a valid HTTP-date. Per HTTP, the server must **ignore an invalid date precondition**, rather than guessing yesterday in the server's timezone.
 
-Nếu API có chính sách **bắt buộc một precondition hợp lệ**, sau khi bỏ qua ngày sai có thể từ chối thao tác theo chính sách đó, ví dụ `428 Precondition Required` nếu không còn điều kiện dùng được. Cần công bố rõ hợp đồng và không giả vờ một header invalid đã được đánh giá thành công.
+If the API enforces a policy **requiring a valid precondition**, after ignoring the invalid date it can reject the operation per that policy, e.g., `428 Precondition Required` if no usable precondition remains. Document the contract clearly and never pretend an invalid header succeeded evaluation.
 
-### 7.2. Ngày trong tương lai
+### 7.2. Future Dates
 
-Client có thể gửi một mốc quá xa về tương lai:
+A client can send a timestamp far in the future:
 
 ```http
 If-Unmodified-Since: Thu, 31 Dec 2099 00:00:00 GMT
 ```
 
-Nếu hiện tại trước năm 2099, tài nguyên hầu như chắc chắn **không sửa sau mốc này**, nên điều kiện có thể được xem là đạt ngay cả khi client chưa từng đọc bản hiện tại. Điều này cho thấy:
+If the current year is before 2099, the resource was almost certainly **not modified after that date**, so the condition evaluates to true even if the client never read the current copy. This demonstrates:
 
-**If-Unmodified-Since không phải chứng nhận rằng client thật sự có dữ liệu mới nhất.** Server không thể suy ra ý định đọc trước chỉ từ một chuỗi timestamp do client gửi. Nếu ứng dụng cần bắt buộc chống lost update, nên yêu cầu **strong ETag + If-Match**, không xem `If-Unmodified-Since` là đủ mạnh cho mọi ràng buộc nghiệp vụ.
+**`If-Unmodified-Since` is not proof that the client genuinely holds the latest data.** The server cannot infer a prior read solely from a client-sent timestamp string. If an application needs strict lost-update protection, mandate **strong ETag + If-Match** instead of treating `If-Unmodified-Since` as universally strong enough.
 
-Bảo mật vẫn phải dựa vào authorization và kiểm soát dữ liệu, không dựa vào ngày do client khai báo.
+Security must always rest on authorization and data controls, never on client-supplied dates.
 
-### 7.3. Nhiều node và clock skew
+### 7.3. Multiple Nodes and Clock Skew
 
-Giả sử application A và B có clock chênh nhau 500 ms; cả hai dùng `Instant.now()` để điền `updatedAt`. Dữ liệu commit thực tế sau có thể mang timestamp **sớm hơn** lần trước nếu ghi từ node có clock chậm. Một thuật toán “so sánh updatedAt mới hơn” không còn đáng tin.
+Suppose application nodes A and B have clocks differing by 500 ms; both call `Instant.now()` to populate `updatedAt`. Data committed later can bear an **earlier** timestamp if written by the slower-clock node. Any "compare newer `updatedAt`" logic becomes unreliable.
 
-Giải pháp:
+Solutions:
 
-- Ưu tiên version đơn điệu, khóa cập nhật nguyên tử ở DB khi cần concurrency mạnh.
-- Với timestamp dùng làm metadata, lấy từ nguồn đáng tin và nhất quán, thường gần thời điểm ghi/commit ở database.
-- Đồng bộ đồng hồ hệ thống nhưng **không coi NTP là bảo đảm không có clock skew**.
-- Dùng ETag được tính nhất quán từ trạng thái/phiên bản và response variant.
-- Kiểm tra độ chính xác cột DB, conversion UTC, serialization HTTP-date và time zone trong test.
-- Đánh giá import dữ liệu, migration, background job và các cập nhật không đi qua cùng service.
+- Prefer monotonic versions and atomic DB update locks when strong concurrency is needed.
+- For metadata timestamps, derive them from an authoritative, consistent source, typically close to DB write/commit time.
+- Synchronize system clocks, but **never rely on NTP as a guarantee of zero clock skew**.
+- Use ETags computed consistently from state/version and response variants.
+- Test DB column precision, UTC conversion, HTTP-date serialization, and timezones.
+- Audit data imports, migrations, background jobs, and updates bypassing the main service.
 
-### 7.4. Timestamp từ DB vẫn không sửa được giới hạn HTTP-date
+### 7.4. DB Timestamp Precision Cannot Fix HTTP-Date Limits
 
-DB có thể lưu đến micro giây, nhưng khi phát `Last-Modified` qua HTTP-date, thông tin dưới giây vẫn bị rút gọn. Dùng database chính xác cao giúp truy vết và sắp xếp log tốt hơn; nó **không** khiến `If-Unmodified-Since` truyền được micro giây.
+A DB can store microseconds, yet when emitting `Last-Modified` via HTTP-date, sub-second digits are still truncated. High DB precision aids auditing and log ordering; it **does not** let `If-Unmodified-Since` carry microseconds.
 
-Nếu cần client gửi lại một validator phân biệt mọi revision, sử dụng **ETag** hoặc hợp đồng version có cơ chế kiểm tra tương đương, thay vì tìm cách nhét mili giây vào giá trị HTTP-date không chuẩn.
+If clients need to send back a validator distinguishing every revision, use **ETag** or a version contract with equivalent checks, rather than trying to cram milliseconds into non-standard HTTP-date values.
 
-## 8. Thứ tự xử lý: bảo mật, precondition, validation và ghi nguyên tử
+## 8. Processing Order: Security, Preconditions, Validation, and Atomic Writes
 
-Một pipeline hợp lý cho PATCH:
+A sound pipeline for PATCH:
 
 ```mermaid
 flowchart TD
-    R["PATCH /products/42"] --> A["Authentication + Authorization<br/>theo tenant/resource"]
-    A --> OK{"Request được phép?"}
-    OK -->|Không| E["401/403/404 theo chính sách"]
-    OK -->|Có| S["Đọc representation/version hiện tại"]
-    S --> C{"Có If-Match?"}
-    C -->|Có| M["Đánh giá strong ETag;<br/>bỏ qua If-Unmodified-Since"]
-    C -->|Không| T["Đánh giá If-Unmodified-Since<br/>nếu hợp lệ và được hỗ trợ"]
-    M --> P{"Precondition đạt?"}
+    R["PATCH /products/42"] --> A["Authentication + Authorization<br/>by tenant/resource"]
+    A --> OK{"Request permitted?"}
+    OK -->|No| E["401/403/404 per policy"]
+    OK -->|Yes| S["Read current representation/version"]
+    S --> C{"If-Match present?"}
+    C -->|Yes| M["Evaluate strong ETag;<br/>ignore If-Unmodified-Since"]
+    C -->|No| T["Evaluate If-Unmodified-Since<br/>if valid and supported"]
+    M --> P{"Precondition passes?"}
     T --> P
-    P -->|Không| FAIL["412; không thực hiện cập nhật"]
-    P -->|Có| V["Áp dụng patch và validate<br/>trạng thái cuối"]
-    V --> W["Ghi với version/CAS<br/>trong transaction"]
-    W --> DONE{"Commit thành công?"}
-    DONE -->|Có| SUCCESS["200/204 phù hợp"]
-    DONE -->|Không: xung đột version| CONFLICT["Ánh xạ lỗi đồng thời đúng;<br/>thường 412 khi precondition bị stale"]
+    P -->|No| FAIL["412; do not execute update"]
+    P -->|Yes| V["Apply patch and validate<br/>final state"]
+    V --> W["Write with version/CAS<br/>in transaction"]
+    W --> DONE{"Commit succeeded?"}
+    DONE -->|Yes| SUCCESS["Appropriate 200/204"]
+    DONE -->|No: version conflict| CONFLICT["Map concurrency error properly;<br/>usually 412 on stale precondition"]
 ```
 
-Sơ đồ trên giản lược phần parse HTTP và lỗi không thuộc precondition. Một ứng dụng thực tế phải xác minh method, content type, JSON, quyền, trạng thái domain và các điều kiện tiên quyết theo logic phù hợp của framework.
+This diagram simplifies HTTP parsing and non-precondition errors. A real application must verify method, content type, JSON, permissions, domain state, and prerequisites according to framework logic.
 
-### 8.1. Tránh kiểm tra rồi ghi ở hai bước không nguyên tử
+### 8.1. Avoiding Non-Atomic Two-Step Check-Then-Write
 
-**Dễ sai:**
+**Error-prone:**
 
 ```text
 resource = repository.findById(id)
@@ -434,35 +434,35 @@ if (resource.lastModified <= requestDate):
     repository.save(patch(resource))
 ```
 
-Giữa câu đọc và câu ghi, transaction khác có thể commit. Hai request song song có thể cùng thấy điều kiện đúng rồi ghi đè nhau.
+Between read and write, another transaction can commit. Two parallel requests can both see the condition pass and overwrite each other.
 
-**Cần có một lớp bảo vệ nguyên tử**, ví dụ:
+**An atomic protection layer is needed**, such as:
 
-- `@Version` của JPA/Hibernate để phát hiện hai transaction cùng sửa phiên bản cũ.
-- `UPDATE ... WHERE id = ? AND version = ?` trong database và kiểm tra số dòng được cập nhật.
-- Khóa pessimistic/serializable transaction nếu phù hợp workload và rủi ro.
-- Mô hình command có kiểm soát phiên bản và invariant, nhất quán với transaction boundary.
+- JPA/Hibernate `@Version` to detect two transactions modifying the same old version.
+- `UPDATE ... WHERE id = ? AND version = ?` in the database, checking updated row count.
+- Pessimistic/serializable transaction locking when appropriate for workload and risk.
+- A command model controlling versions and invariants aligned with transaction boundaries.
 
-**Nhưng lưu ý:** optimistic locking chỉ bắt các transaction **cùng dựa trên một phiên bản nội bộ đã đọc**. Nếu request A đã commit xong trước khi request B bắt đầu, và B có `If-Unmodified-Since` cũ nhưng trùng giây nên vẫn khớp, B đọc **phiên bản mới** từ DB và có thể ghi thành công. `@Version` không tự phát hiện B đang dùng dữ liệu giao diện cũ khi timestamp không phân biệt được hai revision. Vì vậy để ngăn lost update giữa các lần đọc–ghi kéo dài qua nhiều request, **strong ETag/If-Match mới là cơ chế đúng hơn**.
+**However, note:** optimistic locking only catches transactions **basing their writes on the same internal read version**. If request A committed before request B started, and B holds a stale `If-Unmodified-Since` falling in the same second so it still matches, B reads the **new version** from the DB and can write successfully. `@Version` cannot detect that B relied on stale UI data when timestamps fail to separate the two revisions. Thus for preventing lost updates across multi-request read-write sessions, **strong ETag/If-Match is the superior mechanism**.
 
-### 8.2. PUT, PATCH và DELETE đều cần xét tính đúng
+### 8.2. PUT, PATCH, and DELETE All Require Correctness Checks
 
-- PUT thường yêu cầu thay thế trạng thái resource; nếu dùng payload cũ, nguy cơ ghi đè cao.
-- PATCH chỉ gửi thay đổi từng trường, nhưng vẫn có xung đột ở cùng trường hoặc invariant giữa nhiều trường.
-- DELETE của client cũ có thể xóa resource mà người khác vừa cập nhật; `If-Match`/`If-Unmodified-Since` giúp client thể hiện điều kiện dự kiến.
-- Với thao tác có side effect bên ngoài như thanh toán, email, event, điều kiện phải được đánh giá **trước khi tạo side effect**, hoặc cần idempotency/outbox/transactional design để tránh thao tác một nửa.
+- PUT typically replaces resource state; using a stale payload carries high overwrite risk.
+- PATCH sends per-field changes, yet conflicts still occur on shared fields or cross-field invariants.
+- A stale client's DELETE can remove a resource someone just updated; `If-Match`/`If-Unmodified-Since` lets the client express expected preconditions.
+- For external side effects like payments, emails, or events, preconditions must be checked **before creating side effects**, or idempotency/outbox/transactional design is needed to avoid partial execution.
 
-## 9. If-Unmodified-Since có idempotent không?
+## 9. Is If-Unmodified-Since Idempotent?
 
-**Idempotency là thuộc tính của phương thức/tác động dự kiến**, không phải chỉ từ header thời gian.
+**Idempotency is a property of the method/intended effect**, not merely the time header.
 
-- PUT có ngữ nghĩa idempotent của HTTP. Gửi cùng PUT nhiều lần không được yêu cầu tạo tác động nghiệp vụ mới ở trạng thái đích.
-- PATCH không mặc định idempotent; định dạng patch và operation quyết định tác động lặp.
-- DELETE có ngữ nghĩa idempotent theo tài nguyên, nhưng response khi gọi lại có thể khác.
-- `If-Unmodified-Since` chỉ đặt điều kiện thời gian cho request; nó **không** biến một PATCH cộng thêm số lượng thành idempotent.
-- Idempotency key giúp server nhận ra **cùng một ý định thử lại**, còn ETag/If-Unmodified-Since kiểm soát **phiên bản điều kiện**. Hai cơ chế bổ sung nhau.
+- PUT has HTTP idempotent semantics. Sending the same PUT multiple times must not intend to produce additional business effects on the target state.
+- PATCH is not idempotent by default; patch format and operations determine repeated effects.
+- DELETE is idempotent regarding the resource, though responses on repeat calls may differ.
+- `If-Unmodified-Since` only attaches a time condition to a request; it **does not** turn a quantity-incrementing PATCH into an idempotent operation.
+- An idempotency key helps the server recognize **retries of the same intent**, whereas ETag/`If-Unmodified-Since` controls **conditional versions**. The two mechanisms complement each other.
 
-Ví dụ PATCH không idempotent:
+Non-idempotent PATCH example:
 
 ```http
 PATCH /api/inventory/42 HTTP/1.1
@@ -472,28 +472,28 @@ If-Unmodified-Since: Wed, 18 Nov 2026 09:00:00 GMT
 {"operation":"increment","quantity":1}
 ```
 
-Nếu timestamp không đổi giữa các lần gọi trong một giây, hai PATCH có thể cùng được chấp nhận và tăng `quantity` hai lần. Muốn chống tác động lặp do retry, cần hợp đồng idempotency và cơ chế lưu kết quả/định danh request riêng, không chỉ dựa vào `If-Unmodified-Since`.
+If the timestamp does not change across two calls in the same second, both PATCHes can be accepted and increment `quantity` twice. Preventing duplicate effects on retries requires an idempotency contract and dedicated result/request-ID storage, not solely `If-Unmodified-Since`.
 
-## 10. Thiết kế response status cho precondition
+## 10. Designing Precondition Response Statuses
 
-| Tình huống | HTTP status thường phù hợp | Ghi chú |
+| Scenario | Typically Appropriate HTTP Status | Notes |
 |---|---|---|
-| PATCH/PUT thành công, trả representation mới | `200 OK` | Response body theo hợp đồng |
-| PATCH/PUT thành công, không trả body | `204 No Content` | Không có body |
-| PUT tạo mới ở URI client chỉ định khi được phép | `201 Created` | Chỉ nếu thực sự tạo resource |
-| `If-Unmodified-Since` không đạt | `412 Precondition Failed` | Không thực hiện thao tác ghi |
-| `If-Match` không đạt | `412 Precondition Failed` | Tránh ghi đè trên bản cũ |
-| API bắt buộc precondition nhưng client không cung cấp điều kiện sử dụng được | `428 Precondition Required` | Chính sách của origin; khuyến nghị `If-Match` |
-| Resource không tồn tại hoặc bị ẩn theo chính sách | `404 Not Found` | Không “đoán” ngày sửa của resource không có |
-| Caller không đủ quyền | `401/403` hoặc `404` theo policy | Không tiết lộ validator ngoài quyền |
-| Business state không cho phép thao tác | `409 Conflict` | Khác với thất bại điều kiện HTTP |
-| Body hợp cú pháp nhưng vi phạm dữ liệu nghiệp vụ | `422 Unprocessable Content` (hoặc 400 theo hợp đồng) | Cần chính sách lỗi nhất quán |
-| Content-Type không được hỗ trợ | `415 Unsupported Media Type` | Đặc biệt quan trọng với PATCH |
-| Lỗi máy chủ không mong đợi | `500/503` theo nguyên nhân | Không biến thành 412 giả |
+| PATCH/PUT succeeds, returns new representation | `200 OK` | Response body per contract |
+| PATCH/PUT succeeds, no body | `204 No Content` | No body |
+| PUT creates at client-chosen URI when allowed | `201 Created` | Only if resource was actually created |
+| `If-Unmodified-Since` fails | `412 Precondition Failed` | Do not execute write |
+| `If-Match` fails | `412 Precondition Failed` | Prevent overwriting from stale version |
+| API mandates precondition but client omits usable condition | `428 Precondition Required` | Origin policy; `If-Match` recommended |
+| Resource absent or hidden per policy | `404 Not Found` | Do not "guess" modification date of absent resource |
+| Caller lacks permission | `401/403` or `404` per policy | Do not leak unauthorized validators |
+| Business state disallows operation | `409 Conflict` | Distinct from HTTP precondition failure |
+| Syntactically valid body violates business data rules | `422 Unprocessable Content` (or 400 per contract) | Requires consistent error policy |
+| Unsupported Content-Type | `415 Unsupported Media Type` | Especially important for PATCH |
+| Unexpected server failure | `500/503` per cause | Never fabricate a fake 412 |
 
-`412` là tình huống **điều kiện HTTP không đạt**; `409` là xung đột trạng thái nghiệp vụ khác. Không gộp mọi lỗi “không cập nhật được” vào cùng 409.
+`412` represents a **failed HTTP precondition**; `409` represents another business state conflict. Do not lump every "cannot update" error into 409.
 
-### 10.1. 412 với Problem Details
+### 10.1. 412 with Problem Details
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -502,17 +502,17 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/precondition-failed",
-  "title": "Điều kiện cập nhật không hợp lệ",
+  "title": "Update precondition invalid",
   "status": 412,
-  "detail": "Tài nguyên đã được chỉnh sửa sau mốc thời gian yêu cầu."
+  "detail": "The resource has been modified after the requested timestamp."
 }
 ```
 
-Đừng trả raw giá trị database timestamp, quyền người dùng khác hoặc thông tin nội bộ nếu caller không được phép biết. Nếu client cần xung đột chi tiết, có thể cho tải lại resource bằng GET sau khi phân quyền.
+Do not expose raw database timestamps, other users' permissions, or internal details if the caller is unauthorized to view them. If the client needs conflict details, let it reload the resource via GET after authorization.
 
-### 10.2. 428 khi bắt buộc kiểm soát phiên bản
+### 10.2. 428 When Enforcing Version Control
 
-Ví dụ một API yêu cầu strong ETag:
+Example API requiring a strong ETag:
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -521,7 +521,7 @@ Content-Type: application/merge-patch+json
 {"price":1150000}
 ```
 
-Nếu thiếu `If-Match` mà API quyết định không cho phép ghi vô điều kiện:
+If `If-Match` is omitted and the API forbids unconditioned writes:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -529,27 +529,27 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/strong-validator-required",
-  "title": "Yêu cầu điều kiện phiên bản",
+  "title": "Version precondition required",
   "status": 428,
-  "detail": "Hãy lấy phiên bản hiện tại và gửi lại với If-Match."
+  "detail": "Fetch the current version and resend with If-Match."
 }
 ```
 
-Đây là lựa chọn quan trọng: nếu ứng dụng cần bảo đảm không ghi đè bản cũ, **không nên chấp nhận If-Unmodified-Since như tương đương strong ETag chỉ vì client không có If-Match**. Có thể hỗ trợ fallback ngày cho client cũ, nhưng phải công bố nó là bảo vệ yếu hơn và đánh giá rủi ro riêng.
+This is a critical choice: if the application must guarantee stale edits never overwrite, **do not treat `If-Unmodified-Since` as equivalent to a strong ETag just because the client lacks `If-Match`**. A date fallback for legacy clients may be supported, but it must be documented as weaker protection with its risks assessed separately.
 
-### 10.3. Trả ETag sau PUT cần lưu ý chuẩn HTTP
+### 10.3. Returning ETag After PUT Requires HTTP Standard Care
 
-RFC 9110 có ràng buộc riêng đối với validator trong **phản hồi PUT thành công**: origin không gửi validator field như ETag hoặc Last-Modified nếu dữ liệu representation trong PUT đã được biến đổi trước khi lưu, thay vì được lưu mà không có transformation và validator phản ánh representation mới theo quy tắc đó.
+RFC 9110 places specific constraints on validators in **successful PUT responses**: the origin must not send validator fields like `ETag` or `Last-Modified` if the representation in the PUT was transformed before storage rather than stored without transformation and the validator reflects the new representation per those rules.
 
-Ví dụ API nhận input rút gọn rồi bổ sung/tính toán các trường do server quản lý; không nên tùy tiện gắn ETag của biểu diễn GET mới vào `204` sau PUT khi request body đã được biến đổi. Client có thể **GET lại** để nhận representation và validator mới.
+For example, if an API accepts abbreviated input and populates/computes server-managed fields, do not casually attach the new GET representation's ETag onto a `204` after PUT when the request body was transformed. Clients can **re-GET** to fetch the new representation and validator.
 
-Với PATCH, API có thể trả validator cho representation mới nếu đúng và nhất quán theo semantics của PATCH, nhưng vẫn cần test body/ETag và lưu ý response khác biệt với PUT. Đừng mặc định mọi response 2xx cho write có thể phát ETag bất chấp nội dung đã biến đổi.
+With PATCH, the API may return a validator for the new representation if accurate and consistent with PATCH semantics, though body/ETag tests and differences from PUT must still be verified. Never assume every 2xx write response can emit an ETag regardless of content transformation.
 
-## 11. Thiết kế API cho Java/Spring: đưa thời gian vào đâu?
+## 11. Java/Spring API Design: Where Does Time Belong?
 
-### 11.1. Entity dùng version và timestamp
+### 11.1. Entity Using Version and Timestamp
 
-Ví dụ mô hình JPA:
+JPA entity example:
 
 ```java
 import jakarta.persistence.*;
@@ -574,19 +574,19 @@ public class ProductEntity {
     @Column(nullable = false)
     private long priceInMinorUnits;
 
-    // Getter/setter và logic nghiệp vụ được lược bớt.
+    // Getters/setters and business logic omitted.
 }
 ```
 
-`@Version` dùng để phát hiện ghi cạnh tranh giữa transaction JPA. `updatedAt` dùng cho metadata thời gian. Hai giá trị giải quyết các nhu cầu có liên quan nhưng **không giống nhau**:
+`@Version` detects concurrent writes across JPA transactions. `updatedAt` stores time metadata. The two address related but **distinct** needs:
 
-- `lockVersion`: counter nội bộ hỗ trợ optimistic locking.
-- `updatedAt`: timestamp có thể biểu diễn thành `Last-Modified` sau khi đưa về HTTP-date.
-- `ETag`: validator của **biểu diễn HTTP**, có thể dựa trên revision nếu mọi thay đổi liên quan đến biểu diễn đều được phản ánh đúng.
+- `lockVersion`: internal counter supporting optimistic locking.
+- `updatedAt`: timestamp convertible to `Last-Modified` as an HTTP-date.
+- `ETag`: validator of the **HTTP representation**, which can be derived from revision if all representation-relevant changes are reflected accurately.
 
-Không được giả định `@Version` luôn bảo vệ dữ liệu nếu có job khác ghi trực tiếp bằng SQL mà không cập nhật version.
+Never assume `@Version` always protects data if another job writes directly via SQL without updating version.
 
-### 11.2. GET cung cấp Last-Modified và ETag
+### 11.2. GET Providing Last-Modified and ETag
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -604,7 +604,7 @@ public class ProductReadController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ProductView> get(@PathVariable long id) {
-        // Service thực tế phải kiểm tra auth/tenant/authorization.
+        // Real service must check auth/tenant/authorization.
         ProductSnapshot item = service.findVisible(id);
 
         return ResponseEntity.ok()
@@ -615,9 +615,9 @@ public class ProductReadController {
 }
 ```
 
-`ProductQueryService`, `ProductSnapshot` và `ProductView` là các kiểu được giả định đã có. `strongEtag()` phải sinh validator mạnh đúng biểu diễn, không phải chỉ thêm dấu ngoặc kép vào một version không được cập nhật đầy đủ.
+`ProductQueryService`, `ProductSnapshot`, and `ProductView` are assumed existing types. `strongEtag()` must produce a true strong validator matching the representation, not merely wrap quotes around an inconsistently updated version.
 
-### 11.3. Controller PATCH nhận các header có điều kiện
+### 11.3. PATCH Controller Accepting Conditional Headers
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -652,8 +652,8 @@ public class ProductWriteController {
             ) String ifUnmodifiedSince,
             @RequestBody JsonNode mergePatch) {
 
-        // Service đánh giá HTTP precondition và áp dụng patch
-        // cùng cơ chế transaction + optimistic locking.
+        // Service evaluates HTTP preconditions and applies patch
+        // alongside transaction + optimistic locking.
         UpdatedProduct updated = service.patch(
                 id, ifMatch, ifUnmodifiedSince, mergePatch);
 
@@ -665,11 +665,11 @@ public class ProductWriteController {
 }
 ```
 
-Ví dụ sử dụng **PATCH** để minh họa response mới có validator. Nếu dùng PUT, phải xét thêm ràng buộc validator sau successful PUT ở mục 10.3. Controller chưa xử lý body JSON Merge Patch theo RFC 7396; phần đó thuộc `ProductCommandService` hoặc thư viện JSON Merge Patch đã được kiểm chứng.
+The example uses **PATCH** to illustrate emitting validators on the response. If using PUT, apply the additional constraints on post-PUT validators from Section 10.3. The controller does not yet process RFC 7396 JSON Merge Patch bodies; that belongs in `ProductCommandService` or a proven JSON Merge Patch library.
 
-### 11.4. Service: ưu tiên If-Match và so sánh thời gian khi fallback
+### 11.4. Service: Prioritizing If-Match and Comparing Time as Fallback
 
-Pseudocode độc lập với persistence framework:
+Persistence-framework-independent pseudocode:
 
 ```text
 function updateProduct(request, authenticatedUser):
@@ -679,10 +679,10 @@ function updateProduct(request, authenticatedUser):
     transaction:
         current = loadCurrentProductWithVersion(request.productId)
         if not found:
-            return 404 (hoặc 404 che resource theo chính sách)
+            return 404 (or 404 hiding resource per policy)
 
         if request.If-Match is present:
-            // Bỏ qua If-Unmodified-Since khi đã có If-Match.
+            // Ignore If-Unmodified-Since when If-Match is present.
             if not strongEtagMatches(request.If-Match, current):
                 return 412
 
@@ -692,7 +692,7 @@ function updateProduct(request, authenticatedUser):
                 return 412
 
         else:
-            // API này yêu cầu một điều kiện; date sai bị bỏ qua.
+            // This API requires a precondition; invalid dates are ignored.
             return 428
 
         result = applyMergePatch(current, request.body)
@@ -702,24 +702,24 @@ function updateProduct(request, authenticatedUser):
     return 204 with consistent metadata
 ```
 
-**Chỉ là thuật toán minh họa**, không phải toàn bộ thứ tự xử lý precondition của RFC 9110. Với request có `If-None-Match` hoặc điều kiện khác, hoặc với định dạng JSON Patch khác, phải xét quy tắc tương ứng. Điều kiện thời gian cần nhất quán với `Last-Modified` mà server đã phát.
+**This is only an illustrative algorithm**, not the complete RFC 9110 precondition evaluation sequence. Requests carrying `If-None-Match` or other conditions, or using JSON Patch, must account for corresponding rules. The time condition must align with the `Last-Modified` emitted by the server.
 
-### 11.5. Phân tích lỗ hổng còn lại của fallback thời gian
+### 11.5. Analyzing Remaining Gaps in the Time Fallback
 
-Khi một client chỉ gửi `If-Unmodified-Since`, service so sánh mốc HTTP-date theo giây nên vẫn tồn tại lỗ hổng:
+When a client sends only `If-Unmodified-Since`, the service compares HTTP-dates at second granularity, so a gap persists:
 
 ```text
-GET v7   lúc 10:00:00.100 -> Last-Modified 10:00:00
-PATCH B  lúc 10:00:00.700 -> v8, Last-Modified 10:00:00
-PATCH A  lúc 10:00:00.900 -> If-Unmodified-Since 10:00:00
--> Điều kiện ngày có thể đạt dù A dùng v7
+GET v7    at 10:00:00.100 -> Last-Modified 10:00:00
+PATCH B   at 10:00:00.700 -> v8, Last-Modified 10:00:00
+PATCH A   at 10:00:00.900 -> If-Unmodified-Since 10:00:00
+-> Date condition can pass even though A relied on v7
 ```
 
-`@Version` ở database bảo vệ khỏi hai transaction ghi đồng thời lên cùng một version **trong thời gian transaction chồng lấn**. Nếu transaction B đã commit trước khi A bắt đầu, A sẽ đọc version v8 và có thể cập nhật v9 vì timestamp theo giây vẫn cho điều kiện đúng. **Vì vậy fallback này không thay thế được If-Match với strong ETag của bản client thực sự đọc.**
+Database `@Version` protects against two concurrent transactions writing the same version **while their transactions overlap**. If transaction B already committed before A started, A reads version v8 and can update to v9 because the second-level timestamp still passes. **Therefore this fallback cannot replace `If-Match` with the strong ETag the client actually read.**
 
-### 11.6. Parse HTTP-date: đừng tự xử lý tùy tiện
+### 11.6. Parsing HTTP-Date: Never Improvise
 
-Ví dụ parse **định dạng IMF-fixdate phổ biến** trong Java:
+Example parsing the **common IMF-fixdate format** in Java:
 
 ```java
 import java.time.Instant;
@@ -749,15 +749,15 @@ public final class HttpDateParsing {
 }
 ```
 
-**Lưu ý kỹ thuật:** đây là ví dụ đơn giản về một định dạng ngày phổ biến. HTTP nhận diện thêm một số cú pháp ngày lỗi thời vì tương thích; parser production nên sử dụng implementation HTTP-date của framework/thư viện phù hợp RFC 9110 và phải kiểm thử hành vi trên các dạng được hỗ trợ. Nếu header sai, quy tắc HTTP là **bỏ qua precondition ngày sai**, không tự quy về epoch hoặc chuyển timezone tùy ý.
+**Technical note:** this is a simple example for one common date format. HTTP recognizes several legacy date syntaxes for compatibility; production parsers should use an RFC 9110-compliant framework/library HTTP-date implementation and test behavior across supported forms. If the header is invalid, the HTTP rule is to **ignore the malformed date precondition**, not coerce it to epoch or shift timezones arbitrarily.
 
-Không dùng `LocalDateTime.now()` của máy ứng dụng làm giá trị so sánh mà bỏ múi giờ. `Instant` hoặc mốc UTC rõ ràng phù hợp hơn, nhưng độ chính xác khi chuyển sang HTTP-date vẫn chỉ tới giây.
+Never compare using the application machine's `LocalDateTime.now()` without timezone context. `Instant` or an explicit UTC timestamp is preferable, though precision when formatted as HTTP-date remains one second.
 
-## 12. Database và đồng thời: tránh check-then-write race
+## 12. Databases and Concurrency: Avoiding Check-Then-Write Races
 
-### 12.1. Optimistic locking với version
+### 12.1. Optimistic Locking with Version
 
-Nếu client A và B đều đọc version 7 ở **bên trong các transaction ghi**, cả hai cùng muốn UPDATE:
+If clients A and B both read version 7 **inside write transactions**, and both attempt to UPDATE:
 
 ```sql
 UPDATE products
@@ -768,47 +768,47 @@ WHERE id = :id
   AND lock_version = :expectedVersion;
 ```
 
-Chỉ một transaction có thể cập nhật thành công version 7 nếu database bảo đảm atomic update. Transaction còn lại thấy số dòng ảnh hưởng 0 và phải xử lý xung đột có kiểm soát.
+Only one transaction can successfully update version 7 if the database guarantees atomic updates. The other sees 0 affected rows and must handle the conflict cleanly.
 
-Tuy nhiên, nếu request stale được chấp nhận vì **ngày bị rút xuống giây** và service đọc version mới sau khi transaction khác đã commit, version check bên trong transaction không phát hiện client dựa trên bản cũ. Không được lấy optimistic locking ở DB làm bằng chứng rằng time-based HTTP precondition là chính xác.
+However, if a stale request slips through because **the date was truncated to seconds** and the service reads the new version after the other transaction already committed, the in-transaction version check will not detect that the client used stale data. Never treat DB optimistic locking as proof that a time-based HTTP precondition is exact.
 
-### 12.2. Bảo vệ dữ liệu xuyên nhiều bảng
+### 12.2. Protecting Data Across Multiple Tables
 
-Một PATCH có thể thay đổi:
+A PATCH might update:
 
-- Thông tin sản phẩm.
-- Bản ghi lịch sử giá.
-- Trạng thái kiểm duyệt.
-- Sự kiện gửi tới queue.
+- Product details.
+- Price history records.
+- Moderation status.
+- Events sent to a queue.
 
-Nếu precondition thất bại, **không được** ghi bất kỳ side effect nghiệp vụ nào. Nếu thành công, thay đổi liên quan cần transaction hoặc cơ chế nhất quán phù hợp. Với outbox, ghi trạng thái và outbox trong cùng transaction để không mất sự kiện cần phát; consumer vẫn cần xử lý trùng.
+If the precondition fails, **no business side effect may be written**. If it succeeds, related changes require transactions or appropriate consistency mechanisms. With an outbox, write state and outbox records in the same transaction so needed events are not lost; consumers still must handle duplicates.
 
-Với thanh toán hay side effect ở hệ thống ngoài, phải bổ sung idempotency, đối soát, xử lý timeout và recovery. **If-Unmodified-Since không phải giao dịch phân tán.**
+For payments or external system side effects, add idempotency, reconciliation, timeout handling, and recovery. **`If-Unmodified-Since` is not a distributed transaction.**
 
-### 12.3. Timestamp được cập nhật ở đâu?
+### 12.3. Where Is the Timestamp Updated?
 
-Nếu `updatedAt` được ghi từ Java:
+If `updatedAt` is set in Java:
 
 ```text
 entity.updatedAt = Instant.now()
 ```
 
-cần xét:
+consider:
 
-- Mọi đường ghi đều cập nhật timestamp chưa?
-- Nó được tạo trước commit bao lâu?
-- DB trigger hoặc batch import có thể ghi trễ/ngược không?
-- Nhiều node có đồng hồ lệch không?
-- Khi transaction rollback, timestamp có bị coi nhầm là đã commit?
-- Serialization ra HTTP-date có cùng cách làm tròn ở mọi node không?
+- Do all write paths update the timestamp?
+- How long before commit is it generated?
+- Can DB triggers or batch imports write delayed or backdated values?
+- Do multiple nodes have skewed clocks?
+- When a transaction rolls back, could an uncommitted timestamp be exposed?
+- Does HTTP-date serialization round identically across all nodes?
 
-Khi muốn timestamp cho HTTP Last-Modified, cần dựa trên thay đổi đã **commit** của biểu diễn, không dùng thời điểm response được render để tạo ra “lần sửa” mới mỗi GET.
+When emitting HTTP `Last-Modified`, base it on **committed** changes to the representation, never on response render time, which would fabricate a "new modification" on every GET.
 
-## 13. OpenAPI: công bố precondition và giới hạn
+## 13. OpenAPI: Publishing Preconditions and Limitations
 
-Một contract cần cho client biết endpoint hỗ trợ header nào và chính sách **bắt buộc hay tùy chọn**.
+A contract must tell clients which headers the endpoint supports and whether the policy is **mandatory or optional**.
 
-Ví dụ OpenAPI 3.0.3 cho PATCH chấp nhận `If-Match`, hỗ trợ `If-Unmodified-Since` để tương thích client cũ; trong một hệ thống yêu cầu concurrency chặt, có thể **bắt buộc If-Match** và không dùng fallback ngày.
+OpenAPI 3.0.3 example for a PATCH accepting `If-Match` while supporting `If-Unmodified-Since` for legacy clients; in a system requiring strict concurrency, you can **mandate `If-Match`** and omit the date fallback.
 
 ```yaml
 openapi: 3.0.3
@@ -818,12 +818,12 @@ info:
 paths:
   /api/products/{id}:
     patch:
-      summary: Cập nhật một phần sản phẩm có điều kiện
+      summary: Conditionally partially update product
       description: >
-        Ưu tiên If-Match với strong ETag. If-Unmodified-Since
-        là cơ chế tương thích, chỉ có độ phân giải theo giây
-        và không bảo đảm loại bỏ mọi lost update.
-        Khi cả hai có mặt, If-Unmodified-Since bị bỏ qua.
+        Prefers If-Match with a strong ETag. If-Unmodified-Since
+        is a compatibility mechanism with one-second resolution only
+        and does not guarantee preventing all lost updates.
+        When both are present, If-Unmodified-Since is ignored.
       parameters:
         - name: id
           in: path
@@ -834,15 +834,15 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: Strong ETag lấy từ GET gần nhất
+          description: Strong ETag from the latest GET
           schema:
             type: string
         - name: If-Unmodified-Since
           in: header
           required: false
           description: >
-            HTTP-date từ Last-Modified của bản đã đọc.
-            Chỉ dùng khi API cho phép fallback theo thời gian.
+            HTTP-date from Last-Modified of the read representation.
+            Use only when API allows time-based fallback.
           schema:
             type: string
       requestBody:
@@ -851,11 +851,11 @@ paths:
           application/merge-patch+json:
             schema:
               type: object
-              description: JSON Merge Patch theo RFC 7396
+              description: JSON Merge Patch per RFC 7396
               additionalProperties: true
       responses:
         '204':
-          description: Đã cập nhật, không có response body
+          description: Updated, no response body
           headers:
             ETag:
               schema:
@@ -864,17 +864,17 @@ paths:
               schema:
                 type: string
         '400':
-          description: Request có cú pháp không hợp lệ
+          description: Malformed request syntax
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không đủ quyền
+          description: Insufficient permissions
         '404':
-          description: Tài nguyên không tồn tại hoặc bị ẩn
+          description: Resource does not exist or is hidden
         '409':
-          description: Xung đột trạng thái nghiệp vụ
+          description: Business state conflict
         '412':
-          description: If-Match hoặc If-Unmodified-Since không đạt
+          description: If-Match or If-Unmodified-Since failed
           content:
             application/problem+json:
               schema:
@@ -885,24 +885,24 @@ paths:
                   status: {type: integer}
                   detail: {type: string}
         '415':
-          description: Media type không hỗ trợ
+          description: Unsupported media type
         '422':
-          description: Trạng thái sau patch không hợp lệ
+          description: Post-patch state invalid
         '428':
-          description: Thiếu precondition mà API bắt buộc
+          description: Missing precondition mandated by API
 ```
 
-**Lưu ý hợp đồng:**
+**Contract notes:**
 
-- Nếu API có chính sách “không chấp nhận cập nhật thiếu strong ETag”, khai báo và tài liệu hóa `If-Match` **bắt buộc**, và có thể **không** hỗ trợ fallback ngày.
-- Nếu cho phép một trong hai header, OpenAPI 3.0 có hạn chế thể hiện ràng buộc **ít nhất một trong hai** ở cấp parameter; mô tả bằng prose và bổ sung contract tests.
-- JSON Merge Patch dùng `application/merge-patch+json`, không được xử lý như một JSON object tùy ý nếu đã công bố chuẩn.
-- `412` không nhất thiết kèm Problem Details theo RFC; đó là lựa chọn error contract của API.
-- 204 không có body. Response validator sau PATCH phải phản ánh đúng representation mới nếu server phát hành.
+- If API policy states "updates lacking a strong ETag are rejected," declare and document `If-Match` as **required**, and consider **not** supporting the date fallback.
+- When allowing either header, OpenAPI 3.0 has limitations expressing **"at least one of these two"** at the parameter level; explain it in prose and add contract tests.
+- JSON Merge Patch uses `application/merge-patch+json` and must not be processed as an arbitrary JSON object once advertised.
+- `412` does not require Problem Details per RFC; that is an API error contract choice.
+- 204 has no body. Response validators after PATCH must accurately reflect the new representation if emitted by the server.
 
-## 14. Kiểm thử giao thức bằng curl
+## 14. Protocol Testing with curl
 
-### 14.1. Lấy validator
+### 14.1. Fetch Validators
 
 ```bash
 curl -i \
@@ -910,7 +910,7 @@ curl -i \
   'https://api.example.com/api/products/42'
 ```
 
-Giả sử response:
+Sample response:
 
 ```http
 HTTP/2 200
@@ -921,7 +921,7 @@ content-type: application/json
 {"id":42,"name":"Bàn phím","price":1200000}
 ```
 
-### 14.2. PATCH với If-Unmodified-Since
+### 14.2. PATCH with If-Unmodified-Since
 
 ```bash
 curl -i -X PATCH \
@@ -931,9 +931,9 @@ curl -i -X PATCH \
   'https://api.example.com/api/products/42'
 ```
 
-Nếu chưa có thay đổi mới hơn mốc, request có thể thành công (ví dụ 204). Nếu tài nguyên đã sửa sau mốc, kỳ vọng 412 và **không ghi**.
+If there is no modification newer than the timestamp, the request can succeed (e.g., 204). If the resource was modified after the timestamp, expect 412 and **no write**.
 
-### 14.3. PATCH với strong ETag
+### 14.3. PATCH with Strong ETag
 
 ```bash
 curl -i -X PATCH \
@@ -943,9 +943,9 @@ curl -i -X PATCH \
   'https://api.example.com/api/products/42'
 ```
 
-Nếu ETag hiện tại là v8, request phải thất bại điều kiện 412. Sau đó client có thể GET để xem bản mới.
+If the current ETag is v8, the request must fail precondition 412. The client can then GET to view the new version.
 
-### 14.4. Cả hai header, ETag thắng
+### 14.4. Both Headers Present, ETag Wins
 
 ```bash
 curl -i -X PATCH \
@@ -956,40 +956,40 @@ curl -i -X PATCH \
   'https://api.example.com/api/products/42'
 ```
 
-Nếu ETag hiện tại v8 và các điều kiện nghiệp vụ khác đạt, server **không được dùng ngày cũ để từ chối** sau khi đã nhận If-Match. Nếu ETag không khớp, trả 412 dù ngày gửi có vẻ phù hợp.
+If the current ETag is v8 and other business rules pass, the server **must not use the old date to reject** once `If-Match` is accepted. If the ETag mismatches, return 412 even if the date appears valid.
 
-Không coi `curl` là cache HTTP tự động: ví dụ gửi header thủ công để quan sát giao thức. Dữ liệu, quyền và URL đều là minh họa, cần môi trường kiểm thử và token phù hợp khi dùng thật.
+Do not treat `curl` as an automatic HTTP cache: the examples send headers manually to observe protocol behavior. Data, credentials, and URLs are illustrative; real tests require a test environment and valid tokens.
 
-## 15. Kiểm thử đồng thời và giới hạn thời gian
+## 15. Testing Concurrency and Time Limitations
 
-### 15.1. Ma trận contract tests
+### 15.1. Contract Test Matrix
 
-| Test ID | Tình huống | Kết quả phải kiểm tra |
+| Test ID | Scenario | Outcome to Verify |
 |---|---|---|
-| COND-01 | GET resource hiện tại | Có Last-Modified, strong ETag đúng biểu diễn |
-| COND-02 | PATCH với IUS cũ hơn thời điểm sửa | 412, **DB không đổi** |
-| COND-03 | PATCH với IUS bằng Last-Modified hiện tại | Được đánh giá là đạt điều kiện ngày; kết quả còn phụ thuộc validation/quyền |
-| COND-04 | PATCH có If-Match khớp | Ghi thành công theo điều kiện và transaction |
-| COND-05 | PATCH có If-Match cũ | 412, không ghi |
-| COND-06 | Cả hai header: If-Match đúng, IUS cũ | IUS bị bỏ qua; không nhận 412 chỉ vì ngày |
-| COND-07 | Cả hai header: If-Match sai, IUS mới | 412 do If-Match |
-| COND-08 | IUS sai định dạng, không có điều kiện khác | Bỏ qua ngày; 428 nếu API bắt buộc precondition hợp lệ |
-| COND-09 | IUS ở tương lai | Ghi nhận giới hạn: ngày này không chứng minh client đã đọc bản mới |
-| COND-10 | Hai commit trong một giây | Test cho thấy IUS có thể không phân biệt revision, strong ETag thì phân biệt |
-| COND-11 | Hai transaction cùng dựa version DB | Optimistic lock/CAS không cho ghi đè im lặng |
-| COND-12 | Client dùng weak ETag với If-Match | Không khớp theo strong comparison |
-| COND-13 | PUT/PATCH/DELETE precondition không đạt | Không thay đổi dữ liệu, audit nghiệp vụ, outbox/side effects |
-| COND-14 | User không có quyền nhưng biết validator | Không vượt quyền, không lộ metadata nhạy cảm |
-| COND-15 | Resource bị xóa trước khi PATCH | Status theo policy, không hồi sinh ngoài hợp đồng |
-| COND-16 | Last-Modified được phát ở các node khác nhau | Cùng thời điểm/representation theo chính sách, không bị clock skew gây sai |
-| COND-17 | Giá trị ngày với timezone/cú pháp cũ | Parser xử lý theo chính sách HTTP-date đã công bố |
-| COND-18 | Response 204 | Không có body, validator đúng nếu có |
-| COND-19 | Request đồng thời thay đổi nhiều field | Không có partial commit hoặc lost update ngoài chính sách |
-| COND-20 | Update dữ liệu derived hoặc qua background job | Validator phải phản ánh thay đổi của representation |
+| COND-01 | GET current resource | Has `Last-Modified`, strong ETag matching representation |
+| COND-02 | PATCH with IUS earlier than modification time | 412, **DB unchanged** |
+| COND-03 | PATCH with IUS equal to current `Last-Modified` | Time condition passes; final result depends on validation/permissions |
+| COND-04 | PATCH with matching `If-Match` | Write succeeds per condition and transaction |
+| COND-05 | PATCH with stale `If-Match` | 412, no write |
+| COND-06 | Both headers: valid `If-Match`, old IUS | IUS ignored; no 412 solely from date |
+| COND-07 | Both headers: stale `If-Match`, fresh IUS | 412 due to `If-Match` |
+| COND-08 | Malformed IUS, no other condition | Date ignored; 428 if API requires valid precondition |
+| COND-09 | Future IUS | Note limitation: date does not prove client read latest version |
+| COND-10 | Two commits within one second | Test shows IUS may fail to distinguish revisions while strong ETag distinguishes them |
+| COND-11 | Two transactions sharing DB version | Optimistic lock/CAS prevents silent overwrites |
+| COND-12 | Client sends weak ETag with `If-Match` | Fails strong comparison |
+| COND-13 | PUT/PATCH/DELETE precondition fails | No data change, no business audit, no outbox/side effects |
+| COND-14 | Unauthorized user knowing validator | No privilege escalation, no sensitive metadata leaked |
+| COND-15 | Resource deleted before PATCH | Status per policy, no out-of-contract resurrection |
+| COND-16 | `Last-Modified` emitted by different nodes | Consistent timestamp/representation per policy, no clock-skew bugs |
+| COND-17 | Date values with timezones/legacy syntax | Parser follows published HTTP-date policy |
+| COND-18 | 204 response | No body, accurate validators if present |
+| COND-19 | Concurrent requests modifying multiple fields | No partial commits or out-of-policy lost updates |
+| COND-20 | Derived data or background job updates | Validator reflects representation changes |
 
-### 15.2. Test cùng giây: không thể chỉ giả lập nhiều ngày khác nhau
+### 15.2. Same-Second Test: Cannot Simulate Only Across Different Days
 
-Để minh họa giới hạn timestamp, fixture cần kiểm soát thời gian **dưới giây**:
+To demonstrate timestamp limits, the fixture must control **sub-second** timestamps:
 
 ```text
 v7.updatedAt = 2026-11-18T10:00:00.100Z
@@ -998,18 +998,18 @@ GET -> "Wed, 18 Nov 2026 10:00:00 GMT"
 v8.updatedAt = 2026-11-18T10:00:00.800Z
 GET -> "Wed, 18 Nov 2026 10:00:00 GMT"
 
-Client A gửi:
+Client A sends:
 If-Unmodified-Since: Wed, 18 Nov 2026 10:00:00 GMT
 
-Vì mốc HTTP-date của v7 và v8 giống nhau,
-IUS không nhận diện được A đang dựa trên v7.
+Because v7 and v8 share the same HTTP-date timestamp,
+IUS cannot detect that A relied on v7.
 ```
 
-Cần test riêng `If-Match: "product-42-v7"` khi DB đã v8, và xác nhận **412**. Đó là cách cho thấy giới hạn không do viết code dở mà do dữ liệu phiên bản bị rút xuống độ chính xác giây.
+Separately test `If-Match: "product-42-v7"` when the DB is already at v8, and assert **412**. This shows the limitation comes not from sloppy coding, but from truncating version data to one-second resolution.
 
-### 15.3. MockMvc: kiểm tra mã trạng thái, body và side effect
+### 15.3. MockMvc: Checking Status Codes, Bodies, and Side Effects
 
-Mẫu test dưới đây giả định controller/service đã được tạo, dữ liệu fixture ổn định và security context hợp lệ. **Đây không phải kết quả test đã chạy.**
+The sample test below assumes controller/service exist, fixtures are stable, and security context is valid. **This is not output from an executed test run.**
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1031,19 +1031,19 @@ class ProductConditionalWriteTest {
 
     @Test
     void outdatedIfUnmodifiedSinceReturns412() throws Exception {
-        // Fixture: sản phẩm có Last-Modified 09:02:15 GMT.
+        // Fixture: product has Last-Modified 09:02:15 GMT.
         mvc.perform(patch("/api/products/42")
                 .contentType("application/merge-patch+json")
                 .header(HttpHeaders.IF_UNMODIFIED_SINCE,
                         "Wed, 18 Nov 2026 09:00:00 GMT")
                 .content("{\"price\":1150000}"))
             .andExpect(status().isPreconditionFailed());
-        // Integration test cần kiểm tra giá trong DB vẫn như cũ.
+        // Integration test should verify DB price remains unchanged.
     }
 
     @Test
     void oldIfMatchWinsOverNewerDate() throws Exception {
-        // Fixture: strong ETag hiện tại là product-42-v8.
+        // Fixture: current strong ETag is product-42-v8.
         mvc.perform(patch("/api/products/42")
                 .contentType("application/merge-patch+json")
                 .header(HttpHeaders.IF_MATCH, "\"product-42-v7\"")
@@ -1055,7 +1055,7 @@ class ProductConditionalWriteTest {
 
     @Test
     void absentPreconditionCanRequire428() throws Exception {
-        // Chỉ đúng nếu API đặt chính sách luôn yêu cầu precondition.
+        // Valid only if API sets a policy always requiring preconditions.
         mvc.perform(patch("/api/products/42")
                 .contentType("application/merge-patch+json")
                 .content("{\"price\":1150000}"))
@@ -1064,168 +1064,168 @@ class ProductConditionalWriteTest {
 }
 ```
 
-Để chứng minh đúng tuyệt đối các điều kiện, test nên assert cả **DB state, audit event, outbox event và phiên bản sau thất bại**. Mã trạng thái 412 không đủ nếu một trigger hoặc service khác vẫn đã thực hiện side effect.
+To prove preconditions completely, tests should assert **DB state, audit events, outbox events, and post-failure version**. Status 412 alone is insufficient if a trigger or another service still ran a side effect.
 
-### 15.4. Kiểm thử transaction thực
+### 15.4. Real Transaction Testing
 
-Ngoài MockMvc, tạo integration test nhiều transaction độc lập hoặc Testcontainers với DB thật:
+Beyond MockMvc, write integration tests with multiple independent transactions or Testcontainers against a real DB:
 
-1. Cùng một version ban đầu, chạy hai cập nhật cạnh tranh, đồng bộ thời điểm bằng barrier.
-2. Xác nhận cơ chế optimistic locking chỉ cho một cập nhật trên cùng version khi ghi chồng lấn.
-3. Chạy tình huống **tuần tự nhưng cùng giây**: B commit trước, A bắt đầu sau trên dữ liệu giao diện cũ.
-4. Xác nhận `If-Unmodified-Since` không thể phân biệt v7/v8 cùng giây theo điều kiện mô tả.
-5. Dùng `If-Match` để xác nhận stale version bị từ chối.
-6. Kiểm tra khi transaction rollback, không có event/email/side effect từ request bị từ chối.
+1. Starting from the same initial version, run two competing updates synchronized by a barrier.
+2. Confirm optimistic locking permits at most one update on the same version when writes overlap.
+3. Run the **sequential-but-same-second** scenario: B commits first, A starts afterward on stale UI data.
+4. Confirm `If-Unmodified-Since` fails to distinguish v7/v8 in the same second under the described conditions.
+5. Use `If-Match` to confirm stale versions are rejected.
+6. Verify that on transaction rollback, no event/email/side effect originates from the rejected request.
 
-Không tạo test “cùng giây” bằng cách `Thread.sleep(1000)` rồi hy vọng thời gian rơi đúng mốc. Dùng **clock kiểm soát được**, timestamp fixture và các transaction barrier để test lặp lại ổn định.
+Do not craft a "same-second" test by calling `Thread.sleep(1000)` and hoping timestamps align. Use a **controllable clock**, fixture timestamps, and transaction barriers for deterministic repeatability.
 
-## 16. Security và observability của conditional updates
+## 16. Security and Observability of Conditional Updates
 
-### 16.1. Không tiết lộ phiên bản của tenant khác
+### 16.1. Never Disclose Another Tenant's Version
 
-Ngay cả khi client biết ID hoặc ETag của sản phẩm thuộc tenant khác, server phải kiểm tra quyền theo principal hiện tại và chính sách resource trước khi tiết lộ trạng thái phiên bản. Một response 412 hoặc message quá chi tiết có thể trở thành oracle cho sự tồn tại/cập nhật của dữ liệu không thuộc quyền.
+Even if a client knows the ID or ETag of another tenant's product, the server must verify permissions for the current principal and resource policy before disclosing version state. A 412 response or overly detailed message can become an existence/update oracle for unauthorized data.
 
-Quy tắc:
+Rules:
 
-- Lấy tenant từ danh tính đã xác thực, không từ header ngày.
-- Không dùng If-Unmodified-Since hoặc ETag như authorization token.
-- Giữ nguyên chính sách 401/403/404 để tránh rò thông tin.
-- Giới hạn `detail` của Problem Details theo quyền người nhận.
-- Không ghi bearer token, request body nhạy cảm hoặc ETag có thông tin cá nhân vào log.
+- Derive tenant from authenticated identity, never from date headers.
+- Never treat `If-Unmodified-Since` or `ETag` as an authorization token.
+- Preserve consistent 401/403/404 policies to prevent info leakage.
+- Scope Problem Details `detail` to the recipient's permissions.
+- Never log bearer tokens, sensitive request bodies, or ETags containing personal information.
 
-### 16.2. Các chỉ số nên theo dõi
+### 16.2. Metrics to Monitor
 
-| Chỉ số | Tác dụng |
+| Metric | Purpose |
 |---|---|
-| Tỷ lệ `412` theo endpoint và client version | Phát hiện xung đột, stale UI hoặc retry không đúng |
-| Tỷ lệ `428` | Client nào không gửi validator bắt buộc? |
-| Tỷ lệ dùng If-Match so với If-Unmodified-Since | Theo dõi tiến độ chuyển client sang concurrency mạnh |
-| Số cập nhật dưới một giây vào cùng resource | Đánh giá mức rủi ro của timestamp |
-| Optimistic lock conflicts ở DB | Phát hiện write contention và áp lực transaction |
-| Thời gian từ GET đến PATCH | Cửa sổ stale-read kéo dài bao lâu? |
-| Các lần update không tăng version/updatedAt | Tìm đường ghi đi vòng ngoài service |
-| Tỷ lệ retry sau 412 | Client có đang tự ghi đè sau khi lỗi? |
-| Số báo cáo lost update hoặc state mismatch | Đối chiếu cơ chế HTTP với tính đúng nghiệp vụ |
+| `412` rate by endpoint and client version | Detect contention, stale UIs, or bad retries |
+| `428` rate | Which clients omit mandatory validators? |
+| Ratio of `If-Match` vs. `If-Unmodified-Since` | Track client migration to stronger concurrency |
+| Sub-second updates to the same resource | Assess timestamp collision risk |
+| DB optimistic lock conflicts | Detect write contention and transaction pressure |
+| Time elapsed from GET to PATCH | How long is the stale-read window? |
+| Updates without version/`updatedAt` bump | Locate write paths bypassing services |
+| Retry rate after 412 | Are clients blindly overwriting after errors? |
+| Reported lost updates or state mismatches | Reconcile HTTP mechanisms with business correctness |
 
-Không nhìn thấy 412 **không chứng minh không có lost update**. Nếu mọi stale request trong cùng giây được chấp nhận, số 412 có thể thấp trong khi dữ liệu vẫn bị ghi đè. Cần test đúng loại race và đo invariant nghiệp vụ.
+Seeing zero 412s **does not prove zero lost updates**. If stale requests within the same second are accepted, 412 counts stay low while data is still overwritten. Test the right races and measure business invariants.
 
-## 17. Phản mẫu thường gặp
+## 17. Common Anti-Patterns
 
-### 17.1. Xem Last-Modified là phiên bản duy nhất có thể phân biệt mọi update
+### 17.1. Treating Last-Modified as a Unique Version Distinguishing Every Update
 
-Timestamp giây không thể phân biệt hai lần commit gần nhau. Nếu cần correctness cao, dùng strong ETag/If-Match và kiểm tra version nguyên tử tại DB.
+Second-resolution timestamps cannot distinguish back-to-back commits. When high correctness is needed, use strong ETag/`If-Match` and atomic DB version checks.
 
-### 17.2. So sánh millisecond với header đã bị làm tròn xuống giây
+### 17.2. Comparing Milliseconds Against a Second-Truncated Header
 
-So sánh raw khiến ngay bản vừa đọc cũng có thể bị coi “đã sửa sau mốc”. Không thể khôi phục mili giây đã mất. Phải áp dụng đúng semantics của validator; chọn ETag nếu cần độ chính xác cao.
+Raw comparison falsely treats even the freshly read version as "modified after timestamp." Lost milliseconds cannot be recovered. Apply proper validator semantics; choose ETag when high precision is required.
 
-### 17.3. Xử lý If-Unmodified-Since trước If-Match
+### 17.3. Evaluating If-Unmodified-Since Before If-Match
 
-Request có cả hai phải ưu tiên If-Match; nếu code trả 412 vì IUS cũ dù ETag đúng, nó không tuân theo thứ tự precondition HTTP.
+Requests carrying both must prioritize `If-Match`; if code returns 412 due to a stale IUS despite a valid ETag, it violates HTTP precondition precedence.
 
-### 17.4. Trả 304 cho PATCH
+### 17.4. Returning 304 for PATCH
 
-`304` dùng cho conditional GET/HEAD, không thay thế `412` khi thao tác ghi thất bại điều kiện. Không gửi JSON lỗi trong 304.
+`304` belongs to conditional GET/HEAD, never replacing `412` when a write precondition fails. Never return error JSON inside 304.
 
-### 17.5. Chỉ kiểm tra điều kiện, không bảo vệ lần ghi
+### 17.5. Checking Preconditions Without Protecting the Write
 
-Hai request có thể cùng vượt check rồi ghi chồng lấn. Cần transaction/CAS/JPA version — và vẫn hiểu rằng cơ chế version không cứu được stale client nếu IUS trùng giây.
+Two requests can both pass the check and overwrite each other. Transactions/CAS/JPA versions are needed — and remember version checks cannot rescue stale clients when IUS falls in the same second.
 
-### 17.6. Dùng timestamp trong tương lai để né điều kiện
+### 17.6. Using Future Timestamps to Bypass Preconditions
 
-Một client có thể cung cấp ngày xa tương lai, làm điều kiện thời gian trở nên quá dễ đạt. Nếu hợp đồng yêu cầu chống lost update, bắt buộc strong If-Match thay vì tin vào ngày client.
+A client can supply a far-future date, making the time condition trivially pass. If the contract demands lost-update prevention, mandate strong `If-Match` instead of trusting client dates.
 
-### 17.7. Cho phép background job bỏ qua cập nhật version
+### 17.7. Letting Background Jobs Skip Version Updates
 
-Service REST kiểm tra ETag nhưng job SQL thay dữ liệu không tăng version, khiến ETag v7 vẫn được dùng sau khi representation đổi. Mọi đường ghi phải tuân chiến lược version.
+The REST service checks ETags while a SQL job updates data without incrementing version, leaving stale ETag v7 appearing valid after representation changes. All write paths must adhere to the versioning strategy.
 
-### 17.8. Dùng weak ETag với If-Match
+### 17.8. Using Weak ETags with If-Match
 
-`If-Match` sử dụng strong comparison. `W/"v7"` không trở thành strong chỉ vì server loại tiền tố trong so sánh chuỗi thủ công.
+`If-Match` uses strong comparison. `W/"v7"` does not become strong because the server manually stripped the prefix in a string comparison.
 
-### 17.9. Retry PATCH không idempotent sau timeout
+### 17.9. Retrying Non-Idempotent PATCH After Timeout
 
-Client tăng tồn kho hai lần do không biết request đầu có commit chưa. If-Unmodified-Since chỉ là điều kiện thời gian; cần cơ chế idempotency và trạng thái giao dịch phù hợp.
+A client increments inventory twice because it did not know whether the first request committed. `If-Unmodified-Since` is only a time condition; proper idempotency and transaction state mechanisms are required.
 
-### 17.10. Lộ dữ liệu qua 412
+### 17.10. Leaking Data Through 412
 
-Response ghi “Tài nguyên tenant B đã cập nhật lúc 10:35 bởi user X” cho người không có quyền. Phải xác thực, phân quyền và hạn chế thông tin trước khi xử lý điều kiện.
+A response says "Tenant B's resource was updated at 10:35 by user X" to an unauthorized caller. Authenticate, authorize, and restrict details before evaluating preconditions.
 
-### 17.11. Tin clock từng pod là nguồn chân lý chung
+### 17.11. Trusting Each Pod's Clock as a Shared Source of Truth
 
-Clock lệch có thể đảo thứ tự timestamp. Nên dùng version ở DB/commit logic và đồng bộ nguồn thời gian, không coi NTP là bảo đảm chính xác tuyệt đối.
+Clock skew can invert timestamp ordering. Use DB/commit-side monotonic versions and synchronized time sources, never treating NTP as an absolute guarantee.
 
-### 17.12. Tuyên bố “không còn lost update” chỉ từ một bài test sequential
+### 17.12. Claiming "Zero Lost Updates" from One Sequential Test
 
-Một test v7 cũ hơn v8 vài phút nhận 412 là cần thiết nhưng chưa đủ. Phải kiểm thử hai commit trong cùng giây, request đồng thời, update qua job ngoài luồng và các method PUT/PATCH/DELETE.
+A test where v7 is minutes older than v8 and receives 412 is necessary but insufficient. You must test same-second commits, concurrent requests, out-of-band job updates, and PUT/PATCH/DELETE methods.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài A — Tính kết quả điều kiện ngày
+### Exercise A — Evaluate Date Precondition Outcomes
 
-GET trả:
+GET returns:
 
 ```http
 Last-Modified: Wed, 18 Nov 2026 09:00:00 GMT
 ETag: "order-42-v7"
 ```
 
-Hãy chọn kết quả precondition thời gian cho từng request (giả sử caller đủ quyền, ngày hợp lệ, không có điều kiện khác):
+Determine the time precondition result for each request (assuming valid permissions, valid date where applicable, and no other conditions):
 
 1. `If-Unmodified-Since: Wed, 18 Nov 2026 08:59:59 GMT`.
 2. `If-Unmodified-Since: Wed, 18 Nov 2026 09:00:00 GMT`.
 3. `If-Unmodified-Since: Wed, 18 Nov 2026 09:00:01 GMT`.
 4. `If-Unmodified-Since: some-date-string`.
-5. Cùng `If-Unmodified-Since` cũ nhưng thêm `If-Match: "order-42-v7"`.
+5. Same old `If-Unmodified-Since` plus `If-Match: "order-42-v7"`.
 
-Giải thích vì sao những trường hợp có ngày lớn hơn Last-Modified **không chứng minh client biết trạng thái mới nhất**.
+Explain why cases with dates later than `Last-Modified` **do not prove the client knows the latest state**.
 
-### Bài B — Phân tích lost update dưới một giây
+### Exercise B — Sub-Second Lost Update Analysis
 
-Một tài nguyên có:
+A resource has:
 
 ```text
 v7 commit: 10:00:00.100
 v8 commit: 10:00:00.750
-HTTP Last-Modified cho cả hai: 10:00:00 GMT
+HTTP Last-Modified for both: 10:00:00 GMT
 ```
 
-Client A GET v7, client B commit v8, sau đó A gửi PUT với `If-Unmodified-Since: 10:00:00 GMT`.
+Client A GETs v7, client B commits v8, then A sends PUT with `If-Unmodified-Since: 10:00:00 GMT`.
 
-1. Vì sao IUS không phân biệt được v7 với v8?
-2. Điều gì có thể xảy ra với thay đổi của B nếu A PUT full representation cũ?
-3. Vì sao chỉ tăng độ chính xác `updatedAt` trong database không tự giải quyết?
-4. Nếu GET trả `ETag: "v7"` và server hiện là `"v8"`, `If-Match` sẽ cho kết quả nào?
-5. `@Version` trong JPA phát hiện những cuộc đua nào và không giải quyết trực tiếp vấn đề nào?
+1. Why can IUS not distinguish v7 from v8?
+2. What can happen to B's edit if A PUTs the full old representation?
+3. Why does increasing `updatedAt` precision in the database not solve this by itself?
+4. If GET returned `ETag: "v7"` and the server is now `"v8"`, what will `If-Match` produce?
+5. Which races does JPA `@Version` detect, and which issue does it not solve directly?
 
-### Bài C — Thiết kế API có chính sách strong validator
+### Exercise C — Designing an API with a Strong-Validator Policy
 
-Đối với `PATCH /api/products/{id}`:
+For `PATCH /api/products/{id}`:
 
-- GET trả strong ETag và Last-Modified.
-- Chỉ cho phép cập nhật nếu gửi `If-Match`.
-- Nếu thiếu header thì trả 428.
-- Nếu strong ETag bị cũ, trả 412.
-- Khi body JSON Merge Patch sai nghiệp vụ, trả 422.
-- Người dùng không đủ quyền không được biết version hiện tại.
+- GET returns strong ETag and `Last-Modified`.
+- Updates are allowed only if `If-Match` is sent.
+- Missing header returns 428.
+- Stale strong ETag returns 412.
+- Business-invalid JSON Merge Patch body returns 422.
+- Unauthorized users must not learn the current version.
 
-Hãy viết controller/service, OpenAPI và ít nhất sáu tests. Giải thích tại sao API vẫn có thể gửi `Last-Modified` để hỗ trợ caching nhưng **không dùng IUS làm điều kiện ghi thay thế**.
+Write the controller/service, OpenAPI spec, and at least six tests. Explain why the API may still emit `Last-Modified` to support caching while **refusing IUS as a substitute write precondition**.
 
-### Bài D — Xử lý chuyển đổi client cũ
+### Exercise D — Handling Legacy Client Migration
 
-Một ứng dụng di động cũ chỉ hiểu `Last-Modified`/`If-Unmodified-Since`. Web client mới dùng `ETag`/`If-Match`.
+An older mobile app only understands `Last-Modified`/`If-Unmodified-Since`. New web clients use `ETag`/`If-Match`.
 
-Hãy đề xuất lộ trình chuyển đổi:
+Propose a migration roadmap:
 
-1. Kiểm kê endpoint ghi và các client version.
-2. Đo rủi ro nhiều cập nhật trong một giây.
-3. Phát strong ETag đúng representation.
-4. Ghi nhận metrics 412/428 và loại validator được gửi.
-5. Thông báo SDK/client mới dùng If-Match.
-6. Quyết định khi nào ngừng fallback ngày hoặc hạn chế nó cho resource ít rủi ro.
-7. Dự phòng cách người dùng xử lý bản cập nhật xung đột.
+1. Inventory write endpoints and client versions.
+2. Measure same-second multi-update risk.
+3. Emit accurate per-representation strong ETags.
+4. Instrument 412/428 metrics and submitted validator types.
+5. Roll out SDK/new clients using `If-Match`.
+6. Decide when to retire the date fallback or restrict it to low-risk resources.
+7. Prepare user conflict-resolution workflows.
 
-### Bài E — Review đoạn code có race
+### Exercise E — Review Code with a Race
 
 ```java
 Product product = repository.findById(id).orElseThrow();
@@ -1235,42 +1235,42 @@ if (!product.getUpdatedAt().isAfter(ifUnmodifiedSince)) {
 }
 ```
 
-Hãy chỉ ra:
+Identify:
 
-- Có bị sai vì timestamp precision không?
-- Phần `if` có atomic với `save` không?
-- Điều gì xảy ra khi request cùng giây?
-- Nếu user không đủ quyền thì khi nào được kiểm tra?
-- Nếu `If-Match` cũng có mặt thì thứ tự kiểm tra phải ra sao?
-- Phải thêm gì ở database và hợp đồng HTTP để giảm nguy cơ lost update?
+- Does it fail due to timestamp precision?
+- Is the `if` check atomic with `save`?
+- What happens with same-second requests?
+- When is authorization checked if the user lacks permission?
+- If `If-Match` is also present, what must the evaluation order be?
+- What must be added to the database and HTTP contract to reduce lost-update risk?
 
-## 19. Checklist review trước production
+## 19. Pre-Production Review Checklist
 
-- [ ] API giải thích rõ `If-Unmodified-Since` là precondition theo thời gian, không phải bảo đảm tuyệt đối chống lost update.
-- [ ] HTTP-date được phát/parse theo chuẩn; không dùng timestamp custom thay cho header HTTP-date.
-- [ ] Biết độ chính xác tới giây và đã xét hai thay đổi trong cùng giây.
-- [ ] Nếu cần concurrency mạnh, API ưu tiên strong ETag + `If-Match`.
-- [ ] Weak ETag không được coi là strong cho If-Match.
-- [ ] Khi cùng có If-Match và If-Unmodified-Since, bỏ qua điều kiện thời gian.
-- [ ] Ngày IUS invalid được bỏ qua theo ngữ nghĩa HTTP; chính sách precondition bắt buộc được công bố.
-- [ ] Nếu precondition ghi thất bại, trả 412 và không thực hiện thay đổi/side effects.
-- [ ] Nếu API yêu cầu precondition và thiếu, trả 428 theo contract.
-- [ ] Phân biệt lỗi 409 nghiệp vụ, 412 precondition, 428 thiếu điều kiện và 401/403/404 quyền/tồn tại.
-- [ ] Authentication/authorization được kiểm tra trước khi để lộ version hoặc tiến hành ghi.
-- [ ] Có transaction/version/CAS bảo vệ update cạnh tranh và kiểm tra hậu quả rollback.
-- [ ] Tất cả đường ghi (UI, job, webhook, SQL migration) duy trì version/updatedAt đúng.
-- [ ] Last-Modified phản ánh biểu diễn đã sửa và cách chuyển UTC/giây nhất quán qua instance.
-- [ ] ETag mạnh phản ánh đúng representation và các variant; không chỉ bỏ `W/` tùy tiện.
-- [ ] Tính idempotent của PUT/PATCH và retry/side effect được xử lý theo hợp đồng.
-- [ ] OpenAPI ghi header, điều kiện ưu tiên, các mã phản hồi và giới hạn timestamp.
-- [ ] Có test cùng giây, concurrent transaction, stale ETag, invalid/future date và quyền truy cập.
-- [ ] Có dashboard 412/428, rate của fallback IUS và sự cố lost update.
-- [ ] Với PUT thành công, validator response tuân ràng buộc chuẩn nếu server biến đổi request representation.
+- [ ] API clearly explains `If-Unmodified-Since` is a time-based precondition, not an absolute guarantee against lost updates.
+- [ ] HTTP-dates are emitted/parsed per standard; no custom timestamp strings replace HTTP-date headers.
+- [ ] Second-level precision is understood and same-second dual changes are accounted for.
+- [ ] Where strong concurrency is needed, API prefers strong ETag + `If-Match`.
+- [ ] Weak ETags are never treated as strong for `If-Match`.
+- [ ] When both `If-Match` and `If-Unmodified-Since` appear, the time condition is ignored.
+- [ ] Invalid IUS dates are ignored per HTTP semantics; mandatory precondition policies are documented.
+- [ ] When a write precondition fails, return 412 and execute no changes or side effects.
+- [ ] When the API requires a precondition and none is usable, return 428 per contract.
+- [ ] Distinguish 409 business conflicts, 412 preconditions, 428 missing preconditions, and 401/403/404 permissions/existence.
+- [ ] Authentication/authorization execute before revealing versions or proceeding with writes.
+- [ ] Transactions/versions/CAS protect concurrent updates, and rollback effects are verified.
+- [ ] All write paths (UI, jobs, webhooks, SQL migrations) maintain version/`updatedAt` properly.
+- [ ] `Last-Modified` reflects committed representation changes, with consistent UTC/second conversion across instances.
+- [ ] Strong ETags accurately reflect representations and variants; never strip `W/` arbitrarily.
+- [ ] PUT/PATCH idempotency and retries/side effects are handled per contract.
+- [ ] OpenAPI documents headers, precedence rules, response codes, and timestamp limits.
+- [ ] Tests cover same-second writes, concurrent transactions, stale ETags, invalid/future dates, and access control.
+- [ ] Dashboards track 412/428, IUS fallback usage, and lost-update incidents.
+- [ ] For successful PUTs, response validators comply with standard rules if the server transforms the request representation.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**`If-Unmodified-Since`** cho phép client đặt điều kiện: chỉ xử lý request nếu biểu diễn được chọn **không bị sửa sau thời điểm đã biết**. Điều kiện không đạt thường dẫn đến **`412 Precondition Failed`**, và thay đổi không được thực hiện. Khi request có cả `If-Match` và `If-Unmodified-Since`, **If-Match được ưu tiên** và điều kiện thời gian bị bỏ qua.
+**`If-Unmodified-Since`** lets a client require that the selected representation **was not modified after a known timestamp**. Failing the condition normally yields **`412 Precondition Failed`**, and no modification occurs. When a request contains both `If-Match` and `If-Unmodified-Since`, **`If-Match` takes precedence** and the time precondition is ignored.
 
-**Giới hạn quan trọng nhất:** `Last-Modified`/`If-Unmodified-Since` dùng HTTP-date với độ chính xác tới **giây**. Hai lần commit trong cùng giây có thể có cùng header ngày, làm stale client không bị phát hiện. Độ chính xác cao trong database không tự sửa thông tin đã mất ở HTTP-date; optimistic locking trong transaction cũng không tự giải quyết stale-read tuần tự khi precondition ngày vẫn khớp.
+**Most critical limitation:** `Last-Modified`/`If-Unmodified-Since` uses HTTP-date with **one-second** precision. Two commits within the same second can share the same date header, leaving stale clients undetected. High precision in the database cannot recover information lost in the HTTP-date; in-transaction optimistic locking also cannot detect sequential stale reads when the date precondition still matches.
 
-Với tài nguyên có yêu cầu **chống lost update nghiêm ngặt**, hãy dùng **strong ETag + If-Match**, kết hợp transaction/CAS/`@Version`, xác thực/phân quyền, xử lý lỗi 412/428 rõ ràng và test những trường hợp ghi đồng thời. Đó là cách xây dựng REST API có hợp đồng cập nhật nhất quán, tin cậy và dễ vận hành.
+For resources requiring **strict lost-update protection**, use **strong ETag + If-Match**, combined with transactions/CAS/`@Version`, authentication/authorization, clear 412/428 error handling, and concurrent write tests. That is how to build REST APIs with consistent, reliable, and operable update contracts.

@@ -1,91 +1,91 @@
-# Thực hành hội thoại hoặc điều khiển thiết bị theo thời gian thực
+# Practicing realtime conversation or device control
 
-RSocket **request-channel** phù hợp khi hai bên cần trao đổi nhiều thông điệp trên cùng một interaction. Requester có thể gửi liên tục lệnh hoặc dữ liệu; đồng thời responder có thể gửi nhiều phản hồi, tiến độ và sự kiện trở lại. Hai hướng truyền có vòng đời và demand riêng, nên client và server có thể vừa gửi vừa nhận mà không phải mở một request mới cho từng thông điệp.
+RSocket **request-channel** fits when two sides need to exchange multiple messages within the same interaction. The requester can continuously send commands or data; simultaneously, the responder can send back multiple responses, progress updates, and events. Both transmission directions have their own lifecycle and demand, so client and server can send and receive concurrently without opening a new request for every message.
 
-Bài học này dùng tình huống điều khiển thiết bị làm ví dụ chính: client gửi lệnh thay đổi chế độ, đặt mục tiêu hoặc dừng thiết bị; server trả acknowledgement, tiến độ thực hiện và trạng thái thiết bị. Mẫu tương tự áp dụng cho hội thoại realtime, nơi client gửi nhiều tin nhắn và server phát nhiều phần phản hồi hoặc token.
+This lesson uses a device control scenario as the primary example: the client sends commands to change mode, set targets, or stop a device; the server returns acknowledgements, execution progress, and device status. A similar pattern applies to realtime conversation, where a client sends multiple messages and the server emits multiple response parts or tokens.
 
-Trong Java, Spring RSocket ánh xạ đầu vào của channel thành Flux<Request> và đầu ra thành Flux<Response>. Sau bài học, bạn có thể:
+In Java, Spring RSocket maps channel input to Flux<Request> and output to Flux<Response>. After this lesson, you can:
 
-- Giải thích cách request-channel duy trì hai luồng dữ liệu hai chiều.
-- Phân biệt channel với request-response và request-stream.
-- Triển khai handler nhận Flux lệnh và trả Flux sự kiện.
-- Tạo requester gửi nhiều lệnh và nhận nhiều phản hồi đồng thời.
-- Quản lý demand, backpressure, completion, error và cancellation ở cả hai hướng.
-- Thiết kế correlation ID, thứ tự xử lý, idempotency và kiểm thử channel.
+- Explain how request-channel maintains two bidirectional data streams.
+- Distinguish channels from request-response and request-stream.
+- Implement a handler that accepts a Flux of commands and returns a Flux of events.
+- Build a requester that sends multiple commands and receives multiple responses concurrently.
+- Manage demand, backpressure, completion, errors, and cancellation in both directions.
+- Design correlation IDs, processing order, idempotency, and channel tests.
 
-## 1. Khi nào cần request-channel?
+## 1. When is request-channel needed?
 
-Một tương tác thông thường có thể chỉ cần một request và một response, ví dụ truy vấn thông tin thiết bị. Nếu server cần phát nhiều cập nhật sau request ban đầu, request-stream phù hợp hơn. Nhưng có những ứng dụng cần gửi dữ liệu liên tục theo cả hai chiều:
+A typical interaction may need only one request and one response, such as querying device info. If the server needs to emit multiple updates after an initial request, request-stream is more suitable. However, there are applications that need to send data continuously in both directions:
 
-- Bảng điều khiển gửi lệnh đến thiết bị và nhận trạng thái thực thi.
-- Ứng dụng hội thoại gửi tin nhắn trong khi nhận câu trả lời dạng stream.
-- Client gửi dữ liệu cảm biến đã xử lý và nhận cảnh báo hoặc lệnh điều chỉnh.
-- Công cụ điều khiển từ xa gửi thao tác bàn phím/chuột và nhận trạng thái màn hình.
-- Phiên cộng tác gửi thao tác chỉnh sửa và nhận thay đổi từ những người tham gia khác.
+- Control panels sending commands to a device and receiving execution status.
+- Conversation apps sending messages while receiving streamed replies.
+- Clients sending processed sensor data and receiving alerts or adjustment commands.
+- Remote control tools sending keyboard/mouse actions and receiving screen state.
+- Collaborative sessions sending edit operations and receiving changes from other participants.
 
-Request-channel mở một interaction với một luồng request từ requester đến responder và một luồng response từ responder về requester. Cả hai phía có thể tiếp tục gửi payload trong khi channel còn hoạt động.
+Request-channel opens an interaction with a request stream from requester to responder and a response stream from responder back to requester. Both sides can continue sending payloads while the channel remains active.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client / Requester
     participant S as Server / Responder
-    C->>S: REQUEST_CHANNEL (lệnh đầu tiên + initial response demand)
-    S->>C: REQUEST_N (cấp demand cho luồng lệnh tiếp theo)
-    par Client gửi lệnh
+    C->>S: REQUEST_CHANNEL (first command + initial response demand)
+    S->>C: REQUEST_N (grant demand for subsequent command stream)
+    par Client sends commands
         C-->>S: PAYLOAD command-2
         C-->>S: PAYLOAD command-3
-    and Server gửi sự kiện
+    and Server sends events
         S-->>C: PAYLOAD accepted
         S-->>C: PAYLOAD progress
         S-->>C: PAYLOAD device-status
     end
-    C->>S: PAYLOAD COMPLETE (hết lệnh)
-    S-->>C: PAYLOAD COMPLETE (hết sự kiện)
+    C->>S: PAYLOAD COMPLETE (no more commands)
+    S-->>C: PAYLOAD COMPLETE (no more events)
 ~~~
 
-Không có quy tắc bắt buộc mỗi request payload phải tạo đúng một response payload. Một lệnh có thể tạo nhiều sự kiện tiến độ; nhiều lệnh có thể được tổng hợp thành một trạng thái; server cũng có thể gửi sự kiện độc lập với lệnh đang xử lý. Nếu cần ghép kết quả với một lệnh cụ thể, hãy dùng commandId hoặc correlationId trong schema ứng dụng.
+There is no mandatory rule that each request payload must produce exactly one response payload. One command can generate multiple progress events; multiple commands can be aggregated into a single status; the server can also send events independently of commands being processed. If you need to correlate results with a specific command, use commandId or correlationId in the application schema.
 
-## 2. Request-channel hoạt động như thế nào?
+## 2. How does request-channel work?
 
-Khi requester bắt đầu channel, nó gửi REQUEST_CHANNEL frame chứa payload đầu tiên và initial request N cho hướng response. Giá trị initial request N phải lớn hơn 0. Sau đó, hai bên có thể gửi thêm payload và yêu cầu thêm demand.
+When the requester starts a channel, it sends a REQUEST_CHANNEL frame containing the first payload and initial request N for the response direction. The initial request N value must be greater than 0. Afterward, both sides can send more payloads and request additional demand.
 
-| Thành phần | Hướng | Ý nghĩa |
+| Component | Direction | Meaning |
 |---|---|---|
-| REQUEST_CHANNEL | Requester → Responder | Mở channel, mang payload đầu tiên và initial response demand |
-| PAYLOAD với NEXT | Cả hai hướng | Gửi thêm một payload trong luồng của bên gửi |
-| REQUEST_N | Cả hai hướng | Yêu cầu bên kia phát thêm số lượng payload tương ứng |
-| PAYLOAD với COMPLETE | Cả hai hướng | Đóng luồng gửi payload của bên gửi |
-| ERROR | Cả hai hướng | Kết thúc interaction do lỗi |
-| CANCEL | Requester → Responder | Hủy channel từ phía requester |
+| REQUEST_CHANNEL | Requester → Responder | Opens the channel, carries the first payload and initial response demand |
+| PAYLOAD with NEXT | Both directions | Sends another payload in the sender's stream |
+| REQUEST_N | Both directions | Asks the other side to emit the corresponding number of additional payloads |
+| PAYLOAD with COMPLETE | Both directions | Closes the sender's payload stream |
+| ERROR | Both directions | Terminates the interaction due to error |
+| CANCEL | Requester → Responder | Cancels the channel from the requester side |
 
-Một số điểm quan trọng:
+Key points:
 
-- REQUEST_CHANNEL mở interaction và mang payload đầu tiên từ requester.
-- Các payload tiếp theo từ requester đi trong PAYLOAD frame.
-- Responder phát các response payload theo demand của requester.
-- Responder phải gửi REQUEST_N để cấp demand ban đầu cho các request payload tiếp theo; sau đó có thể yêu cầu thêm bằng các REQUEST_N khác.
-- Requester không gửi PAYLOAD tiếp theo trước khi nhận demand tương ứng từ responder.
-- Khi requester hoàn tất luồng gửi, responder vẫn có thể phát các response còn lại hoặc tiếp tục phát sự kiện nếu nguồn response vẫn hoạt động.
-- Khi responder hoàn tất luồng response, requester có thể đã hoàn tất luồng gửi hoặc vẫn còn dữ liệu cần gửi; hai hướng kết thúc độc lập.
+- REQUEST_CHANNEL opens the interaction and carries the first payload from the requester.
+- Subsequent payloads from the requester travel in PAYLOAD frames.
+- The responder emits response payloads according to the requester's demand.
+- The responder must send REQUEST_N to grant initial demand for subsequent request payloads; afterward it can request more using additional REQUEST_N frames.
+- The requester does not send subsequent PAYLOADs before receiving corresponding demand from the responder.
+- When the requester completes its sending stream, the responder can still emit remaining responses or keep emitting events if the response source remains active.
+- When the responder completes its response stream, the requester may already have completed its sending stream or may still have data to send; the two directions end independently.
 
-Requester có thể đánh dấu hướng gửi đã hoàn tất ngay trên REQUEST_CHANNEL đầu tiên hoặc trên PAYLOAD cuối cùng. Sau khi gửi cờ COMPLETE, requester không được gửi thêm payload trên hướng đó.
+The requester can mark its sending direction complete immediately on the first REQUEST_CHANNEL or on the final PAYLOAD. After sending the COMPLETE flag, the requester must not send more payloads in that direction.
 
-**Hoàn tất một hướng không đồng nghĩa channel đã đóng hoàn toàn.** Ví dụ, client gửi xong các lệnh khởi tạo nhưng vẫn muốn nhận trạng thái thiết bị; server có thể tiếp tục phát event cho đến khi phiên kết thúc. Ngược lại, server có thể ngừng phát response trong khi client vẫn gửi dữ liệu theo hợp đồng đã thiết kế.
+**Completing one direction does not mean the channel is completely closed.** For example, the client finishes sending initialization commands yet still wants to receive device status; the server can keep emitting events until the session ends. Conversely, the server can stop emitting responses while the client keeps sending data according to the designed contract.
 
-## 3. Phân biệt request-channel với các interaction khác
+## 3. Distinguishing request-channel from other interactions
 
-| Mô hình | Dữ liệu requester gửi | Dữ liệu responder gửi | Khi phù hợp |
+| Model | Data sent by requester | Data sent by responder | When appropriate |
 |---|---|---|---|
-| Request-response | Một request | Tối đa một response | Truy vấn hoặc lệnh có một kết quả |
-| Request-stream | Một request | Không hoặc nhiều response | Client đăng ký nhận feed |
-| Fire-and-forget | Một request | Không có response payload | Gửi sự kiện không cần phản hồi |
-| Request-channel | Không hoặc nhiều request payload | Không hoặc nhiều response payload | Hai bên trao đổi liên tục |
+| Request-response | One request | At most one response | Queries or commands with a single result |
+| Request-stream | One request | Zero or more responses | Client subscribes to a feed |
+| Fire-and-forget | One request | No response payload | Sending events needing no reply |
+| Request-channel | Zero or more request payloads | Zero or more response payloads | Both sides exchange continuously |
 
-Request-channel không chỉ là request-stream cộng với nhiều request riêng lẻ. Hai hướng truyền thuộc cùng một interaction, có thể cùng hoạt động và có flow control riêng. Điều này đặc biệt hữu ích khi client cần gửi lệnh mới trong lúc vẫn nhận phản hồi cho những lệnh trước.
+Request-channel is not just request-stream plus multiple individual requests. Both transmission directions belong to the same interaction, can operate concurrently, and have separate flow control. This is especially useful when the client needs to send new commands while still receiving replies for earlier ones.
 
-## 4. Thiết kế hợp đồng cho phiên điều khiển thiết bị
+## 4. Designing the contract for a device control session
 
-Trước khi viết handler, hãy xác định schema của thông điệp. Với ví dụ điều khiển thiết bị, có thể dùng các loại dữ liệu sau:
+Before writing the handler, define the message schema. For the device control example, the following types can be used:
 
 ~~~java
 public record DeviceCommand(
@@ -105,33 +105,33 @@ public record DeviceEvent(
 ) {}
 ~~~
 
-Một số loại command có thể là:
+Some command types could be:
 
-| Command | Ví dụ dữ liệu | Ý nghĩa |
+| Command | Example data | Meaning |
 |---|---|---|
-| SET_TARGET | temperature = 22 | Đặt mục tiêu thiết bị |
-| SET_MODE | mode = ECO | Chuyển chế độ |
-| STOP | reason = user-request | Yêu cầu dừng hoạt động |
-| QUERY_STATUS | không cần value | Yêu cầu trạng thái hiện tại |
+| SET_TARGET | temperature = 22 | Set device target |
+| SET_MODE | mode = ECO | Switch mode |
+| STOP | reason = user-request | Request to stop operation |
+| QUERY_STATUS | no value needed | Request current status |
 
-Server có thể trả các loại event:
+The server can return event types:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| ACCEPTED | Đã nhận và chấp nhận lệnh |
-| PROGRESS | Lệnh đang được thực hiện |
-| COMPLETED | Lệnh đã hoàn tất |
-| REJECTED | Lệnh bị từ chối theo quy tắc nghiệp vụ |
-| DEVICE_STATUS | Trạng thái thiết bị thay đổi |
-| WARNING | Thiết bị hoặc tiến trình phát cảnh báo |
+| ACCEPTED | Command received and accepted |
+| PROGRESS | Command is being executed |
+| COMPLETED | Command has completed |
+| REJECTED | Command rejected by business rules |
+| DEVICE_STATUS | Device state changed |
+| WARNING | Device or process emitted a warning |
 
-commandId cho phép client ghép ACCEPTED, PROGRESS và COMPLETED với đúng lệnh. sequence giúp phát hiện lệnh đến trùng hoặc sai thứ tự nếu nghiệp vụ yêu cầu thứ tự. eventId giúp client loại bỏ event trùng khi ứng dụng có cơ chế retry hoặc phục hồi.
+commandId lets the client match ACCEPTED, PROGRESS, and COMPLETED to the right command. sequence helps detect duplicate or out-of-order commands if business rules require ordering. eventId helps the client deduplicate events when the application has retry or recovery mechanisms.
 
-Không nên dùng vị trí phần tử trong Flux làm định danh. Khi hai luồng xử lý đồng thời, event có thể xen kẽ; ID tường minh giúp client hiểu đúng quan hệ giữa lệnh và kết quả.
+Do not use element position in a Flux as an identifier. When two streams process concurrently, events can interleave; explicit IDs help the client accurately understand the relationship between commands and results.
 
-## 5. Triển khai responder với Spring RSocket
+## 5. Implementing the responder with Spring RSocket
 
-Spring ánh xạ request-channel vào method có đầu vào Flux và đầu ra Flux. Ví dụ sau nhận nhiều lệnh và phát các event xử lý tương ứng:
+Spring maps request-channel to a method with Flux input and Flux output. The following example accepts multiple commands and emits corresponding processing events:
 
 ~~~java
 @Controller
@@ -171,22 +171,22 @@ public class DeviceController {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- commands là luồng payload client gửi lên.
-- concatMap xử lý lần lượt từng lệnh và giữ thứ tự bắt đầu xử lý.
-- deviceService.execute có thể phát nhiều tiến độ cho một command.
-- Sau khi tiến độ hoàn tất, server phát event COMPLETED.
-- Lỗi nghiệp vụ có thể được chuyển thành REJECTED event để channel tiếp tục xử lý các lệnh tiếp theo.
-- Lỗi hạ tầng hoặc lỗi không được xử lý vẫn có thể kết thúc channel bằng onError.
+- commands is the payload stream the client sends up.
+- concatMap processes each command sequentially and preserves execution start order.
+- deviceService.execute can emit multiple progress updates for one command.
+- After progress completes, the server emits a COMPLETED event.
+- Business errors can be converted into REJECTED events so the channel continues processing subsequent commands.
+- Infrastructure errors or unhandled errors can still terminate the channel via onError.
 
-Để ví dụ hoạt động, ứng dụng cần có MetadataExtractor trích xuất metadata MIME type của device ID thành header deviceId. Có thể dùng route có chứa định danh phiên hoặc lấy device ID từ principal đã xác thực. Không lấy ID do client gửi làm cơ sở phân quyền mà chưa kiểm tra quyền truy cập.
+For this example to work, the application needs a MetadataExtractor extracting the device ID metadata MIME type into the deviceId header. You can use a route containing the session identifier or obtain the device ID from the authenticated principal. Never treat a client-supplied ID as an authorization basis without verifying access permissions.
 
-Đây là handler cơ bản, trong đó response được tạo từ các command đầu vào. Phần tiếp theo mở rộng cùng handler để phát thêm trạng thái thiết bị độc lập với command.
+This is the basic handler, where responses are generated from input commands. The next section extends the same handler to also emit device status independently of commands.
 
-### Phát trạng thái độc lập với lệnh
+### Emitting status independently of commands
 
-Một bảng điều khiển thường cần nhận trạng thái thiết bị ngay cả khi người dùng chưa gửi lệnh mới. Có thể kết hợp luồng acknowledgement với luồng trạng thái:
+A control panel often needs to receive device status even when the user has not sent a new command. The acknowledgement stream can be combined with the status stream:
 
 ~~~java
 @MessageMapping("devices.control")
@@ -222,15 +222,15 @@ public Flux<DeviceEvent> control(
 }
 ~~~
 
-Đây là phiên bản mở rộng thay cho method cơ bản phía trên; không khai báo đồng thời hai method cùng route trong một controller.
+This is an extended version replacing the basic method above; do not declare both methods with the same route in one controller.
 
-Flux.merge cho phép event từ hai nguồn xen kẽ. Vì vậy, client không được giả định toàn bộ acknowledgement luôn đứng trước mọi status event. Dùng commandId, eventId và timestamp để ghép dữ liệu. Nếu thứ tự nghiệp vụ là bắt buộc, hãy tuần tự hóa nguồn tương ứng hoặc dùng sequence number và quy tắc sắp xếp rõ ràng.
+Flux.merge allows events from the two sources to interleave. Therefore, the client must not assume all acknowledgements always precede every status event. Use commandId, eventId, and timestamp to correlate data. If business ordering is mandatory, serialize the corresponding source or use sequence numbers and explicit sorting rules.
 
-Trong phiên điều khiển, statusEvents có thể là nguồn liên tục. Khi client hủy channel, subscription của các nguồn response cần được hủy và tài nguyên theo dõi thiết bị cần được giải phóng.
+In a control session, statusEvents can be a continuous source. When the client cancels the channel, subscriptions to the response sources must be cancelled and device-watching resources must be released.
 
-## 6. Gửi channel từ client bằng RSocketRequester
+## 6. Sending a channel from the client using RSocketRequester
 
-Ở phía requester, truyền một Publisher làm data đầu vào và dùng retrieveFlux để nhận luồng response.
+On the requester side, pass a Publisher as input data and use retrieveFlux to receive the response stream.
 
 ~~~java
 Flux<DeviceCommand> commands = Flux.just(
@@ -246,13 +246,13 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ~~~
 
-data(commands) cho Spring biết request data là một publisher. Spring ánh xạ nó thành request-channel; các phần tử của publisher được gửi theo thứ tự và response được giải mã thành Flux<DeviceEvent>.
+data(commands) tells Spring that the request data is a publisher. Spring maps it to request-channel; publisher elements are sent in order and responses are decoded into Flux<DeviceEvent>.
 
-REQUEST_CHANNEL frame cần payload đầu tiên để mở interaction. Vì vậy, publisher đầu vào phải phát ít nhất một phần tử. Nếu phiên cần mở trước khi có command nghiệp vụ, hãy định nghĩa một message mở phiên như OpenDeviceSession thay vì gửi một Flux rỗng.
+The REQUEST_CHANNEL frame needs a first payload to open the interaction. Therefore, the input publisher must emit at least one element. If a session must open before any business command exists, define a session-opening message such as OpenDeviceSession instead of sending an empty Flux.
 
-Ví dụ trên dùng luồng lệnh hữu hạn. Khi ba lệnh được gửi xong, phía client hoàn tất hướng request. Client vẫn có thể nhận những response còn lại hoặc status event từ server cho đến khi phía response hoàn tất hoặc client hủy subscription.
+The example above uses a finite command stream. Once the three commands are sent, the client completes the request direction. The client can still receive remaining responses or status events from the server until the response side completes or the client cancels the subscription.
 
-Với nguồn lệnh liên tục, có thể dùng publisher lấy dữ liệu từ UI hoặc command bus:
+For a continuous command source, a publisher drawing data from the UI or a command bus can be used:
 
 ~~~java
 Flux<DeviceCommand> commands = commandBus.commandsFor("device-42");
@@ -264,9 +264,9 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ~~~
 
-Nếu command bus là hot source, cần xác định cách nó xử lý demand và subscriber mới. Không dùng một hàng đợi vô hạn để đệm lệnh khi thiết bị xử lý chậm.
+If the command bus is a hot source, define how it handles demand and new subscribers. Do not use an unbounded queue to buffer commands when the device processes slowly.
 
-Nếu giao diện cần nhận status ngay khi chưa có command nghiệp vụ, hãy phát message mở phiên làm payload đầu tiên rồi mới nối command bus:
+If the UI needs to receive status even before any business command is sent, emit a session-opening message as the first payload and then concatenate the command bus:
 
 ~~~java
 Flux<DeviceCommand> commands = Flux.concat(
@@ -277,11 +277,11 @@ Flux<DeviceCommand> commands = Flux.concat(
 );
 ~~~
 
-Server xử lý OPEN_SESSION để xác thực quyền và chuẩn bị nguồn status. Sau đó channel vẫn nhận các command mới trong khi client nhận status event.
+The server processes OPEN_SESSION to verify permissions and prepare the status source. Afterward, the channel continues accepting new commands while the client receives status events.
 
-### Đăng ký metadata thiết bị
+### Registering device metadata
 
-Ví dụ này dùng metadata text/plain để truyền device ID; Spring có codec chuỗi cho MIME type này. Nếu ứng dụng chọn MIME type tùy chỉnh, cả hai phía phải đăng ký encoder và decoder tương ứng:
+This example uses text/plain metadata to pass the device ID; Spring has a string codec for this MIME type. If the application chooses a custom MIME type, both sides must register the corresponding encoder and decoder:
 
 ~~~java
 private static final MimeType DEVICE_ID_MIME_TYPE =
@@ -298,9 +298,9 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Requester cần dùng RSocketStrategies có encoder phù hợp cho chuỗi metadata; responder dùng decoder và MetadataExtractor tương ứng. Nếu metadata được gửi qua Composite Metadata, cấu hình metadata MIME type của kết nối phải phù hợp ở cả hai phía.
+The requester needs RSocketStrategies with an appropriate encoder for the metadata string; the responder uses the corresponding decoder and MetadataExtractor. If metadata is sent via Composite Metadata, the connection's metadata MIME type configuration must match on both sides.
 
-Khi tạo requester, gắn strategies và khai báo Composite Metadata cho kết nối, ví dụ:
+When creating the requester, attach strategies and declare Composite Metadata for the connection, for example:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -311,9 +311,9 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-## 7. Thực hành hội thoại realtime
+## 7. Practicing realtime conversation
 
-Cùng mô hình channel có thể dùng cho hội thoại. Client gửi nhiều tin nhắn trong một phiên; server có thể phát nhiều token, trạng thái hoặc event cho từng tin nhắn.
+The same channel model can be used for conversation. The client sends multiple messages within a session; the server can emit multiple tokens, statuses, or events for each message.
 
 ~~~java
 public record ChatMessage(
@@ -353,20 +353,20 @@ public Flux<ChatEvent> converse(Flux<ChatMessage> messages) {
 }
 ~~~
 
-Một tin nhắn có thể tạo ra nhiều TOKEN event rồi một MESSAGE_COMPLETED event. Client có thể gửi tin nhắn tiếp theo trong cùng channel theo chính sách ứng dụng. concatMap đảm bảo server xử lý tuần tự; nếu muốn xử lý nhiều câu trả lời đồng thời, có thể dùng flatMap với giới hạn concurrency, nhưng event sẽ có thể xen kẽ. Khi đó messageId là bắt buộc để ghép token với đúng câu hỏi.
+One message can produce multiple TOKEN events followed by a MESSAGE_COMPLETED event. The client can send the next message on the same channel per application policy. concatMap ensures the server processes sequentially; if you want to process multiple replies concurrently, you can use flatMap with bounded concurrency, but events may interleave. In that case, messageId is mandatory to match tokens to the right question.
 
-Nếu client cần nhận event từ server ngay cả khi không có tin nhắn mới, hãy kết hợp luồng xử lý message với luồng notification của hội thoại. Cũng như ví dụ thiết bị, phải xác định rõ ai sở hữu session và điều kiện kết thúc notification stream.
+If the client needs to receive events from the server even when there are no new messages, combine the message-processing stream with the conversation's notification stream. As in the device example, clearly define who owns the session and the termination condition of the notification stream.
 
-## 8. Backpressure ở cả hai hướng
+## 8. Backpressure in both directions
 
-Request-channel có hai luồng dữ liệu, vì vậy demand được điều tiết độc lập ở từng hướng:
+Request-channel has two data streams, so demand is regulated independently in each direction:
 
-- Requester yêu cầu responder gửi thêm response bằng initial request N trong REQUEST_CHANNEL và các REQUEST_N tiếp theo.
-- Responder phải gửi REQUEST_N để cấp demand ban đầu cho luồng request từ requester; các REQUEST_N tiếp theo điều chỉnh demand theo hướng ngược lại.
-- Mỗi bên chỉ nên phát số payload tương ứng với demand mà bên nhận đã cấp.
-- Spring và RSocket Java chuyển demand của Reactive Streams thành flow control của giao thức.
+- The requester asks the responder to send more responses via initial request N in REQUEST_CHANNEL and subsequent REQUEST_N frames.
+- The responder must send REQUEST_N to grant initial demand for the request stream from the requester; subsequent REQUEST_N frames adjust demand in the opposite direction.
+- Each side should only emit a number of payloads corresponding to the demand granted by the receiver.
+- Spring and RSocket Java translate Reactive Streams demand into protocol flow control.
 
-Requester chỉ được gửi các PAYLOAD tiếp theo sau khi responder cấp demand. Initial request N trong REQUEST_CHANNEL điều khiển số response mà requester muốn nhận; REQUEST_N đầu tiên do responder gửi điều khiển số request payload mà responder sẵn sàng nhận. Đây là hai bộ đếm demand độc lập.
+The requester can only send subsequent PAYLOADs after the responder grants demand. Initial request N in REQUEST_CHANNEL controls the number of responses the requester wants to receive; the first REQUEST_N sent by the responder controls the number of request payloads the responder is ready to receive. These are two independent demand counters.
 
 ~~~mermaid
 sequenceDiagram
@@ -384,34 +384,34 @@ sequenceDiagram
     S->>C: REQUEST_N (response demand = 2)
 ~~~
 
-Điều này không có nghĩa hai bên phải gửi cùng số lượng phần tử. Client có thể gửi mười command trong khi server phát hàng trăm status event. Mỗi hướng có nhu cầu riêng.
+This does not mean both sides must send the same number of elements. The client can send ten commands while the server emits hundreds of status events. Each direction has its own demand.
 
-### Khi nguồn không hỗ trợ backpressure
+### When a source does not support backpressure
 
-Một thiết bị hoặc broker có thể đẩy sự kiện độc lập với tốc độ consumer. Khi đó cần chiến lược bảo vệ bộ nhớ và tính đúng đắn:
+A device or broker may push events independently of consumer speed. In that case, strategies are needed to protect memory and correctness:
 
-| Chiến lược | Cách xử lý | Trường hợp phù hợp |
+| Strategy | Handling | Suitable scenario |
 |---|---|---|
-| Buffer giới hạn | Đệm tối đa N phần tử rồi áp dụng chính sách khi đầy | Event có thể chờ ngắn hạn |
-| Drop | Bỏ phần tử theo quy tắc | Telemetry có thể mất mẫu |
-| Latest | Giữ trạng thái mới nhất | UI chỉ cần giá trị hiện tại |
-| Throttle/sample | Giảm tần suất event | Cập nhật cảm biến quá dày |
-| Persist | Lưu bền vững và đọc theo offset | Lệnh hoặc event không được phép mất |
-| Reject/close | Từ chối tải mới hoặc đóng channel | Quá tải vượt khả năng an toàn |
+| Bounded buffer | Buffer up to N elements then apply full-buffer policy | Events that can wait briefly |
+| Drop | Discard elements by rule | Telemetry that can tolerate sample loss |
+| Latest | Retain the newest state | UI only needs the current value |
+| Throttle/sample | Reduce event frequency | Sensor updates that are too dense |
+| Persist | Store durably and read by offset | Commands or events that must not be lost |
+| Reject/close | Refuse new load or close channel | Overload beyond safe capacity |
 
-Với lệnh điều khiển, không nên tùy tiện drop command. Nếu client gửi quá nhanh, có thể giới hạn số lệnh đang chờ, trả event REJECTED/OVERLOADED hoặc tạm dừng nguồn phát lệnh. Với status telemetry, có thể dùng latest hoặc sample nếu nghiệp vụ chỉ cần trạng thái gần nhất.
+For control commands, do not arbitrarily drop commands. If the client sends too fast, you can limit pending commands, return a REJECTED/OVERLOADED event, or pause the command-emitting source. For status telemetry, latest or sample can be used if business logic only needs the most recent state.
 
-## 9. Completion và cancellation của channel
+## 9. Channel completion and cancellation
 
-Hai hướng của channel có thể hoàn tất độc lập.
+The two directions of a channel can complete independently.
 
-**Client hoàn tất luồng lệnh:** Publisher truyền vào data(commands) phát hết phần tử và gọi onComplete. Framework báo completion cho hướng gửi request. Server không nhận thêm command mới từ hướng này, nhưng response stream vẫn có thể phát tiến độ cuối cùng hoặc status event.
+**Client completes command stream:** The Publisher passed to data(commands) emits all elements and calls onComplete. The framework signals completion for the request sending direction. The server receives no more new commands from this direction, yet the response stream can still emit final progress or status events.
 
-**Server hoàn tất luồng response:** Flux trả về từ handler gọi onComplete. Client không nhận thêm response event, nhưng điều này không đồng nghĩa mọi command đã được xử lý thành công trừ khi hợp đồng ứng dụng quy định rõ.
+**Server completes response stream:** The Flux returned from the handler calls onComplete. The client receives no more response events, yet this does not imply all commands were processed successfully unless explicitly defined by the application contract.
 
-Channel kết thúc bình thường sau khi cả requester và responder đều đã hoàn tất hướng gửi của mình. Nếu một bên phát ERROR hoặc requester gửi CANCEL, interaction kết thúc theo tín hiệu terminal đó.
+The channel ends normally after both requester and responder have completed their sending directions. If either side emits ERROR or the requester sends CANCEL, the interaction ends according to that terminal signal.
 
-**Client hủy channel:** Khi client không còn cần kết quả, hủy subscription của retrieveFlux. Việc hủy được truyền qua CANCEL khi interaction còn hoạt động. Server cần hủy các nguồn đang theo dõi, dừng công việc có thể dừng và giải phóng tài nguyên.
+**Client cancels channel:** When the client no longer needs results, cancel the retrieveFlux subscription. Cancellation is propagated via CANCEL while the interaction is active. The server must cancel active watched sources, stop stoppable work, and release resources.
 
 ~~~java
 Flux<DeviceEvent> events = requester
@@ -422,19 +422,19 @@ Flux<DeviceEvent> events = requester
 
 Disposable session = events.subscribe(this::handleDeviceEvent);
 
-// Khi người dùng đóng màn hình điều khiển:
+// When the user closes the control screen:
 session.dispose();
 ~~~
 
-Trong ứng dụng reactive, có thể quản lý subscription bằng lifecycle của UI hoặc service. Tránh tạo subscription không có nơi quản lý vì channel liên tục có thể giữ socket, buffer và listener lâu hơn dự kiến.
+In reactive applications, subscriptions can be managed via UI or service lifecycle. Avoid creating unmanaged subscriptions because a continuous channel can hold sockets, buffers, and listeners longer than expected.
 
-Ở phía server, dùng doFinally để quan sát COMPLETE, ERROR và CANCEL. Nếu cần đóng tài nguyên bất đồng bộ, dùng usingWhen hoặc cơ chế cleanup của nguồn dữ liệu để bảo đảm cleanup cũng chạy khi bị hủy.
+On the server side, use doFinally to observe COMPLETE, ERROR, and CANCEL. If asynchronous resource closing is needed, use usingWhen or the data source's cleanup mechanism to ensure cleanup also runs on cancellation.
 
-## 10. Lỗi trong một hướng ảnh hưởng đến channel
+## 10. Errors in one direction affecting the channel
 
-Lỗi terminal trong luồng request hoặc response có thể kết thúc interaction. Hãy phân biệt lỗi của một command với lỗi khiến toàn bộ phiên không thể tiếp tục.
+A terminal error in the request or response stream can terminate the interaction. Distinguish a single-command error from an error making the entire session unable to continue.
 
-Ví dụ, lệnh không hợp lệ có thể được biểu diễn thành REJECTED event để channel vẫn hoạt động:
+For example, an invalid command can be represented as a REJECTED event so the channel keeps operating:
 
 ~~~java
 commands.concatMap(command ->
@@ -455,43 +455,43 @@ commands.concatMap(command ->
 );
 ~~~
 
-Nếu thiết bị mất kết nối hoặc session không còn hợp lệ, tiếp tục giữ channel có thể không có ý nghĩa. Server nên phát lỗi phù hợp để kết thúc interaction. Client có thể tạo channel mới sau khi xác định trạng thái thiết bị và chính sách phục hồi.
+If the device disconnects or the session is no longer valid, keeping the channel open may make no sense. The server should emit an appropriate error to terminate the interaction. The client can create a new channel after determining device state and recovery policy.
 
-Không nên biến mọi lỗi thành REJECTED. Lỗi validation của một command có thể không ảnh hưởng các command khác; lỗi hạ tầng hoặc lỗi giao thức có thể khiến toàn bộ channel không còn đáng tin cậy.
+Do not convert every error into REJECTED. A validation error on one command may not affect other commands; an infrastructure or protocol error may render the entire channel unreliable.
 
-## 11. Thứ tự, correlation và idempotency
+## 11. Ordering, correlation, and idempotency
 
-Trong channel, nhiều command và event có thể xen kẽ. Thiết kế schema nên hỗ trợ ghép cặp và phát hiện trùng:
+In a channel, many commands and events can interleave. Schema design should support pairing and duplicate detection:
 
-- commandId: định danh duy nhất của lệnh.
-- correlationId: định danh phiên hoặc chuỗi thao tác liên quan.
-- sequence: số thứ tự do client cấp trong một phiên nếu cần phát hiện lệnh đến sai thứ tự.
-- eventId: định danh event để loại bỏ bản sao.
-- occurredAt: thời điểm event được tạo, dùng để hiển thị hoặc phân tích.
+- commandId: unique identifier of the command.
+- correlationId: identifier of the session or related operation chain.
+- sequence: client-assigned sequence number within a session if detecting out-of-order commands is needed.
+- eventId: event identifier for deduplication.
+- occurredAt: timestamp when the event was created, used for display or analysis.
 
-Dùng concatMap khi lệnh cần thực thi tuần tự, ví dụ di chuyển thiết bị theo từng bước. Dùng flatMap có giới hạn khi các lệnh độc lập có thể chạy song song. Nếu dùng flatMap, đừng giả định response đến theo thứ tự lệnh gửi.
+Use concatMap when commands must execute sequentially, such as moving a device step by step. Use bounded flatMap when independent commands can run in parallel. If using flatMap, do not assume responses arrive in the order commands were sent.
 
-Với lệnh có tác dụng phụ, hãy hỗ trợ idempotency. Nếu client mất kết nối sau khi gửi lệnh nhưng trước khi nhận acknowledgement, client có thể không biết lệnh đã được thực hiện hay chưa. Khi gửi lại cùng commandId, server nên tra kết quả đã lưu và tránh thực hiện lặp tác dụng phụ.
+For commands with side effects, support idempotency. If the client loses connection after sending a command yet before receiving an acknowledgement, the client may not know whether the command was executed. When resending the same commandId, the server should look up the stored result and avoid repeating side effects.
 
-Đối với thiết bị vật lý, cần xác thực quyền trên từng command và giới hạn những thao tác nguy hiểm theo trạng thái thiết bị. Không xem việc mở được channel là bằng chứng rằng client có quyền điều khiển mọi thiết bị.
+For physical devices, verify permissions per command and restrict dangerous operations based on device state. Never treat being able to open a channel as proof that the client has permission to control every device.
 
-## 12. Bảo mật phiên điều khiển
+## 12. Securing control sessions
 
-Một channel có thể tồn tại lâu và mang nhiều command, vì vậy bảo mật cần được áp dụng xuyên suốt session:
+A channel can be long-lived and carry many commands, so security must be enforced throughout the session:
 
-1. Xác thực requester khi thiết lập kết nối hoặc theo cơ chế bảo mật đã cấu hình.
-2. Ràng buộc deviceId với principal/tenant đã xác thực.
-3. Kiểm tra quyền cho từng loại command.
-4. Kiểm tra miền giá trị, tốc độ và trạng thái hiện tại của thiết bị.
-5. Giới hạn số channel và số command đang chờ trên mỗi principal.
-6. Không ghi credential hoặc dữ liệu nhạy cảm vào log.
-7. Dùng TLS cho TCP hoặc WSS khi dữ liệu đi qua mạng không tin cậy.
+1. Authenticate the requester at connection setup or per configured security mechanism.
+2. Bind deviceId to the authenticated principal/tenant.
+3. Check permissions for each command type.
+4. Validate value ranges, rates, and current device state.
+5. Limit concurrent channels and pending commands per principal.
+6. Do not log credentials or sensitive data.
+7. Use TLS for TCP or WSS when data crosses untrusted networks.
 
-Nếu quyền của người dùng bị thu hồi trong khi channel vẫn mở, ứng dụng cần chính sách kết thúc session hoặc kiểm tra lại quyền theo từng command. Không nên giả định quyền lúc mở channel luôn hợp lệ cho toàn bộ vòng đời dài của channel.
+If a user's permissions are revoked while a channel remains open, the application needs a policy to terminate the session or re-check permissions per command. Do not assume permissions at channel open remain valid for the entire long lifetime of the channel.
 
-## 13. Kiểm thử request-channel
+## 13. Testing request-channel
 
-Kiểm thử handler có thể dùng Flux đầu vào hữu hạn và xác minh nhiều event đầu ra:
+Handler tests can use a finite input Flux and verify multiple output events:
 
 ~~~java
 @Test
@@ -525,9 +525,9 @@ void processesCommandsAndEmitsEvents() {
 }
 ~~~
 
-Ví dụ này giả định deviceService.execute phát đúng một tiến độ cho mỗi command và các mapper tạo event tương ứng. Trong test thực tế, hãy cấu hình service mock theo số tiến độ mà bạn muốn xác minh; nếu service phát nhiều tiến độ, thêm các kỳ vọng tương ứng trước event COMPLETED.
+This example assumes deviceService.execute emits exactly one progress update per command and the mappers create the corresponding events. In real tests, configure the mock service for the number of progress updates you want to verify; if the service emits multiple progress updates, add corresponding expectations before the COMPLETED event.
 
-Kiểm tra backpressure ở publisher đầu ra:
+Testing backpressure on the output publisher:
 
 ~~~java
 @Test
@@ -543,7 +543,7 @@ void respectsSubscriberDemand() {
 }
 ~~~
 
-Kiểm tra hủy subscription:
+Testing subscription cancellation:
 
 ~~~java
 @Test
@@ -561,65 +561,64 @@ void cancellationReachesChannelSource() {
 }
 ~~~
 
-Kiểm thử tích hợp nên chạy requester và responder qua transport thực tế, rồi xác nhận:
+Integration tests should run requester and responder over a real transport, then verify:
 
-- Client gửi nhiều command trong một channel.
-- Server phát nhiều event cho một command.
-- Server phát status event độc lập khi client không gửi command mới.
-- Hai hướng có thể kết thúc ở những thời điểm khác nhau.
-- Backpressure được giữ ở cả hai hướng.
-- Client cancel làm server cleanup nguồn theo dõi.
-- Lỗi command riêng lẻ được chuyển thành event nếu hợp đồng cho phép.
-- Lỗi session kết thúc channel và client phục hồi theo cursor/commandId.
-- Event xen kẽ vẫn được ghép đúng bằng ID.
+- Client sends multiple commands in one channel.
+- Server emits multiple events for one command.
+- Server emits independent status events when client sends no new commands.
+- Both directions can finish at different times.
+- Backpressure is preserved in both directions.
+- Client cancel causes server to clean up watched sources.
+- Individual command errors are converted into events if the contract permits.
+- Session errors end the channel and client recovers by cursor/commandId.
+- Interleaved events are still correlated accurately by ID.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Client chỉ nhận một response | Server trả Mono thay vì Flux hoặc nguồn hoàn tất sớm | Trả Flux và kiểm tra vòng đời publisher |
-| Server chỉ nhận một command | Client truyền một object thay vì Publisher vào data | Dùng data(commands) với Flux |
-| Không nhận status khi client ngừng gửi | Response chỉ được tạo từ command đầu vào | Kết hợp luồng status độc lập nếu nghiệp vụ cần |
-| Event đến sai thứ tự | Dùng flatMap hoặc merge nhưng giả định thứ tự | Dùng concatMap hoặc sequence/correlation |
-| Channel không đóng | Một trong hai publisher không hoàn tất | Định nghĩa điều kiện completion hoặc cancel |
-| Tài nguyên vẫn bị giữ sau khi client rời đi | Nguồn không cleanup khi cancel | Dùng doFinally/usingWhen và kiểm thử |
-| Mất command khi quá tải | Buffer/drop không phù hợp với lệnh | Giới hạn demand, persist hoặc reject rõ ràng |
-| Lệnh bị thực thi hai lần sau reconnect | Không có idempotency key | Dùng commandId và lưu kết quả xử lý |
-| Client ghép nhầm response | Giả định một command chỉ có một response | Dùng commandId và eventId |
+| Client receives only one response | Server returns Mono instead of Flux or source completes early | Return Flux and check publisher lifecycle |
+| Server receives only one command | Client passes a single object instead of a Publisher into data | Use data(commands) with Flux |
+| No status received when client stops sending | Response is generated only from input commands | Merge an independent status stream if business logic requires |
+| Events arrive out of order | Used flatMap or merge while assuming order | Use concatMap or sequence/correlation |
+| Channel never closes | One of the two publishers does not complete | Define completion or cancellation conditions |
+| Resources remain held after client leaves | Source does not clean up on cancel | Use doFinally/usingWhen and test |
+| Commands lost under overload | Buffering/dropping inappropriate for commands | Limit demand, persist, or reject explicitly |
+| Command executed twice after reconnect | Missing idempotency key | Use commandId and store processing results |
+| Client mis-correlates responses | Assumed one command has only one response | Use commandId and eventId |
 
-## 15. Quy trình thiết kế một channel thực tế
+## 15. Workflow for designing a practical channel
 
-Khi triển khai điều khiển thiết bị hoặc hội thoại realtime, hãy xác định:
+When implementing device control or realtime conversation, determine:
 
-1. Schema của request và response gồm những trường nào?
-2. Một request có thể tạo nhiều response hay không?
-3. Có event server-initiated độc lập với request không?
-4. Hai hướng hoàn tất theo điều kiện nào?
-5. Ai có quyền hủy channel và tài nguyên nào cần cleanup?
-6. Mỗi hướng xử lý demand và nguồn không hỗ trợ backpressure ra sao?
-7. Lệnh có cần tuần tự hóa, sequence number hoặc idempotency key không?
-8. Lỗi nào chỉ ảnh hưởng một command, lỗi nào kết thúc cả session?
-9. Client phục hồi từ đâu sau mất kết nối?
-10. Quyền điều khiển được xác minh ở thời điểm nào trong vòng đời channel?
+1. Which fields belong in the request and response schemas?
+2. Can one request produce multiple responses?
+3. Are there server-initiated events independent of requests?
+4. Under what conditions do both directions complete?
+5. Who is permitted to cancel the channel and which resources need cleanup?
+6. How does each direction handle demand and sources that do not support backpressure?
+7. Do commands need serialization, sequence numbers, or idempotency keys?
+8. Which errors affect only one command, and which terminate the whole session?
+9. From where does the client recover after losing the connection?
+10. At which points in the channel lifecycle are control permissions verified?
 
-Request-channel giúp hai bên duy trì một phiên trao đổi nhiều thông điệp theo cả hai hướng. Khi hợp đồng định nghĩa rõ schema, thứ tự, demand, completion, cancellation và quyền truy cập, mô hình này phù hợp cho hội thoại realtime, điều khiển thiết bị và các ứng dụng cộng tác tương tác liên tục.
+Request-channel helps two sides maintain a multi-message exchange session in both directions. When the contract clearly defines schemas, ordering, demand, completion, cancellation, and access control, this model fits realtime conversation, device control, and continuously interactive collaborative applications.
 
-## Ghi nhớ
+## Takeaways
 
-- Request-channel mở một interaction với luồng request và luồng response hai chiều.
-- Hai hướng có demand và điều kiện hoàn tất riêng.
-- Spring biểu diễn đầu vào bằng Flux<Request> và đầu ra bằng Flux<Response>.
-- Không có quy tắc một command phải tương ứng đúng một event.
-- Dùng concatMap để giữ thứ tự; dùng flatMap có giới hạn khi xử lý song song và luôn mang correlation ID.
-- Completion của một hướng không nhất thiết đóng hướng còn lại.
-- CANCEL cần dẫn đến cleanup của nguồn và tài nguyên.
-- Backpressure, idempotency, bảo mật và phục hồi phải được thiết kế cho toàn bộ vòng đời channel.
+- Request-channel opens an interaction with bidirectional request and response streams.
+- Both directions have separate demand and completion conditions.
+- Spring represents input as Flux<Request> and output as Flux<Response>.
+- There is no rule that one command must correspond to exactly one event.
+- Use concatMap to preserve order; use bounded flatMap for parallel processing and always carry correlation IDs.
+- Completion of one direction does not necessarily close the remaining direction.
+- CANCEL must lead to cleanup of sources and resources.
+- Backpressure, idempotency, security, and recovery must be designed for the entire channel lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Protocol: Request-Channel](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
 - [Spring Framework: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 - [Reactive Streams Specification](https://github.com/reactive-streams/reactive-streams-jvm)
-

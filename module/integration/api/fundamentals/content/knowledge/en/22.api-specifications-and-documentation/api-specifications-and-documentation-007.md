@@ -1,41 +1,41 @@
-# Hướng dẫn bắt đầu với xác thực, môi trường thử nghiệm và lời gọi đầu tiên
+# Getting Started Guide: Authentication, Sandbox Environment, and Your First Call
 
-> **Chương:** Đặc tả và tài liệu phục vụ tích hợp  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Specifications and Documentation for Integration  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một đối tác vừa nhận tài liệu API của nền tảng đào tạo. Họ thử mở URL lấy danh sách khóa học và nhận `401 Unauthorized`. Để “thử cho nhanh”, một thành viên định gắn access token vào frontend, còn người khác muốn chuyển ngay sang production vì sandbox có ít dữ liệu. Một yêu cầu đơn giản như “gọi API lần đầu” bỗng trở thành rủi ro về **xác thực, phân quyền, chọn môi trường, dữ liệu thử nghiệm và bảo vệ credential**.
+A partner has just received API documentation for a learning platform. They try opening the course-listing URL and get `401 Unauthorized`. To "test quickly," one teammate wants to embed an access token in the frontend, while another wants to switch straight to production because the sandbox has sparse data. A simple goal like "making the first API call" suddenly becomes a risk involving **authentication, authorization, environment selection, test data, and credential protection**.
 
-Một hướng dẫn bắt đầu tốt phải giúp người tích hợp trả lời tuần tự: **Gọi ở đâu? Gọi với danh tính nào? Được phép làm gì? Cần gửi request như thế nào? Và bằng chứng thành công là gì?**
+A good getting-started guide walks integrators step by step through: **Where do I call? Under what identity? What am I permitted to do? How do I send the request? And what proves success?**
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API được thiết kế như **hợp đồng giao tiếp giữa các hệ thống**: request–response, dữ liệu, HTTP, lỗi, phiên bản, tính tương thích, bảo mật, độ tin cậy và hiệu năng. Vì thế, bài này không chỉ cung cấp một lệnh curl; nó xây dựng quy trình có thể tái lập, có thể hỗ trợ và đủ an toàn để mở rộng từ lời gọi đọc đầu tiên sang môi trường production.
+In the `INTEGRATION_API_FUNDAMENTALS` module, APIs are designed as **communication contracts between systems**: request–response, data, HTTP, errors, versioning, compatibility, security, reliability, and performance. Thus this lesson does not merely drop a single cURL command; it builds a repeatable, supportable workflow safe enough to scale from an initial read call to production.
 
-**Quy ước:** mọi tên miền `example.test`, client ID, tenant, course ID, token, payload và response ở đây đều **giả lập**. Các endpoint ví dụ **không phải dịch vụ thật** và credential được minh họa không dùng được. Thông số và status thực tế phải theo hợp đồng của nhà cung cấp API.
+**Convention:** all `example.test` domains, client IDs, tenants, course IDs, tokens, payloads, and responses here are **synthetic**. Sample endpoints **are not live services**, and illustrated credentials cannot be used. Real parameters and statuses must follow your API provider's contract.
 
-Hoàn thành bài học, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Đọc một quickstart và OpenAPI để tìm **base URL, version, method, path, authentication, scopes, params và response schema**.
-2. Phân biệt **authentication** với **authorization**, chọn API key, OAuth client credentials hoặc authorization code + PKCE theo loại consumer.
-3. Thiết lập **sandbox/test environment** riêng production, bảo vệ credential, chọn đúng tenant và dữ liệu seed.
-4. Gửi **GET đầu tiên** bằng HTTP, curl, PowerShell hoặc backend JavaScript; kiểm status, Content-Type, JSON và request ID.
-5. Giải thích nguyên nhân phổ biến của `400`, `401`, `403`, `404`, `406`, `415`, `429` và `5xx` mà không nới lỏng bảo mật.
-6. Tiến tới POST thử nghiệm có kiểm soát, phân biệt `201 Created` và `202 Accepted`, xử lý idempotency và kết quả chưa rõ khi timeout.
-7. Chuẩn bị bằng chứng hỗ trợ đã loại secret, kiểm thử negative cases và tiêu chí sẵn sàng production.
+1. Read a quickstart and OpenAPI spec to locate **base URL, version, method, path, authentication, scopes, parameters, and response schema**.
+2. Distinguish **authentication** from **authorization**, choosing API keys, OAuth client credentials, or authorization code + PKCE by consumer type.
+3. Configure a **sandbox/test environment** isolated from production, protect credentials, and select the right tenant and seed data.
+4. Send your **first GET** using HTTP, cURL, PowerShell, or backend JavaScript; verify status, `Content-Type`, JSON, and request IDs.
+5. Diagnose common causes of `400`, `401`, `403`, `404`, `406`, `415`, `429`, and `5xx` without weakening security.
+6. Progress to controlled test POSTs, distinguishing `201 Created` from `202 Accepted`, handling idempotency and uncertain outcomes on timeouts.
+7. Prepare redacted support evidence, run negative tests, and evaluate production readiness criteria.
 
-## 1. Đặt nghĩa cho “lời gọi API đầu tiên thành công”
+## 1. Defining a "Successful First API Call"
 
-Một request nhận HTTP 200 có thể là điểm khởi đầu tốt, nhưng chưa đủ để xác nhận **tích hợp đúng** nếu:
-- Server trả JSON của phiên bản khác;
-- Token có quyền quản trị vượt quá nhu cầu;
-- Response chứa dữ liệu tenant khác;
-- Client nhầm sandbox với production;
-- Consumer không đọc được body hoặc không hiểu pagination;
-- Endpoint thử có side effect không được công bố.
+Getting HTTP `200` is a good start, yet does not prove **correct integration** if:
+- The server returned JSON from a different version;
+- The token holds excessive admin privileges;
+- The response includes another tenant's data;
+- The client mixed up sandbox with production;
+- The consumer cannot parse the body or understand pagination;
+- The tested endpoint triggers unannounced side effects.
 
-Một **first call** phù hợp nên là **GET read-only**, có dữ liệu kiểm chứng hoặc định nghĩa rõ rằng mảng rỗng vẫn hợp lệ, dùng quyền tối thiểu và phản hồi theo schema tài liệu.
+A proper **first call** should be a **read-only GET**, targeting verifiable data (or confirming empty arrays are valid), using least-privilege permissions, and matching the documented schema.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/courses?limit=2 HTTP/1.1
@@ -62,47 +62,47 @@ Cache-Control: private, no-store
 }
 ```
 
-Trong ví dụ, `X-Request-Id` là **header tùy biến** của API, không phải header bắt buộc của HTTP. Một hệ thống khác có thể dùng `traceparent`, `X-Correlation-Id` hoặc trường `requestId` trong JSON.
+In this example, `X-Request-Id` is a **custom API header**, not a mandatory HTTP header. Another system might use `traceparent`, `X-Correlation-Id`, or a `requestId` JSON field.
 
-**Tiêu chí:** nhận đúng status, media type, schema, tenant và quyền; không lộ credential; có cách lặp lại request hoặc chẩn đoán lỗi.
+**Criteria:** receive the expected status, media type, schema, tenant, and permissions; leak no credentials; and be able to repeat or diagnose requests cleanly.
 
-## 2. Hành trình onboarding từ tài liệu đến lời gọi đầu tiên
+## 2. Onboarding Journey from Documentation to First Call
 
 ```mermaid
 flowchart TD
-    A[Đọc tài liệu và chọn API version] --> B[Chọn sandbox, tenant, dữ liệu mẫu]
-    B --> C[Chọn auth flow theo loại client]
-    C --> D[Nhận credential qua kênh an toàn]
-    D --> E[Lấy token nếu cần]
-    E --> F[Gửi GET read-only có Accept và Authorization]
-    F --> G{Status + schema + quyền đúng?}
-    G -->|Không| H[Chẩn đoán môi trường, token, scope, HTTP, dữ liệu]
-    H --> I[Đối chiếu docs và request ID]
+    A[Read docs and pick API version] --> B[Select sandbox, tenant, synthetic data]
+    B --> C[Pick auth flow for client type]
+    C --> D[Receive credentials via secure channel]
+    D --> E[Obtain token if required]
+    E --> F[Send read-only GET with Accept and Authorization]
+    F --> G{Status + schema + permissions valid?}
+    G -->|No| H[Diagnose env, token, scope, HTTP, data]
+    H --> I[Cross-check docs and request ID]
     I --> F
-    G -->|Có| J[Lưu bằng chứng đã redact]
-    J --> K[Thử pagination và lỗi có kiểm soát]
-    K --> L[Đánh giá POST sandbox và production readiness]
+    G -->|Yes| J[Save redacted evidence]
+    J --> K[Test pagination and controlled errors]
+    K --> L[Assess sandbox POST and production readiness]
 ```
 
-Mỗi bước có điều kiện kiểm chứng. Đừng sửa đồng thời base URL, token, scope, tenant và method trong một lần thử: khi kết quả thay đổi sẽ rất khó biết **yếu tố nào là nguyên nhân**.
+Each step has verifiable criteria. Never change base URL, token, scope, tenant, and HTTP method simultaneously in one test: if the outcome changes, you will not know **which factor caused it**.
 
-## 3. Điều kiện tiên quyết: cần yêu cầu provider cung cấp gì?
+## 3. Prerequisites: What Should You Request from the Provider?
 
-| Nhóm thông tin | Cần có | Nếu thiếu sẽ gặp vấn đề |
+| Category | Required information | What breaks if missing |
 | --- | --- | --- |
-| **Tài liệu** | Quickstart, OpenAPI/reference đúng phiên bản, changelog. | Đoán sai path, field hoặc hành vi. |
-| **Môi trường** | Sandbox và production base URL, region, cách phân tách dữ liệu. | Gửi nhầm môi trường hoặc dữ liệu thật. |
-| **Xác thực** | API key/Bearer/OAuth flow, token URL, client registration. | 401, lộ secret hoặc chọn sai grant. |
-| **Quyền** | Scopes, roles, tenant/resource grants. | 403 dù token có vẻ hợp lệ. |
-| **First endpoint** | Method, path, headers, query và expected response. | Không phân biệt lỗi HTTP và dữ liệu rỗng. |
-| **Fixtures** | Tenant thử, course ID mẫu, reset policy. | Dò ID hoặc dùng dữ liệu production. |
-| **Mạng** | HTTPS/TLS, firewall/IP allowlist/mTLS nếu áp dụng. | Lỗi kết nối trước HTTP. |
-| **Giới hạn** | Request timeout, rate/quota, pagination, retry. | Thử quá tải hoặc retry không an toàn. |
-| **Hỗ trợ** | Kênh hỗ trợ, request ID/error codes, owner. | Không thể tái hiện lỗi. |
+| **Documentation** | Quickstart, versioned OpenAPI/reference, changelog. | Guessing paths, fields, or behavior. |
+| **Environments** | Sandbox & production base URLs, regions, data isolation. | Calling wrong environment or touching live data. |
+| **Authentication** | API key/Bearer/OAuth flow, token URL, client registration. | `401`, leaked secrets, or wrong grant type. |
+| **Permissions** | Scopes, roles, tenant/resource grants. | `403` despite seemingly valid tokens. |
+| **First endpoint** | Method, path, headers, query, expected response. | Confusing HTTP errors with empty results. |
+| **Fixtures** | Test tenant, sample course IDs, reset policy. | Guessing IDs or using production records. |
+| **Networking** | HTTPS/TLS, firewall/IP allowlists/mTLS if applicable. | Connection failures before HTTP. |
+| **Limits** | Request timeouts, rates/quotas, pagination, retries. | Overloading or unsafe retries. |
+| **Support** | Support channels, request IDs/error codes, owners. | Unable to reproduce errors. |
 
-Không phải mọi API đều có OAuth, IP allowlist, webhook hay sandbox riêng. Tài liệu cần nói rõ **cơ chế được hỗ trợ**, thay vì consumer tự giả định.
+Not every API uses OAuth, IP allowlists, webhooks, or dedicated sandboxes. Documentation must state **what is supported**, rather than letting consumers assume.
 
-### 3.1. Mẫu phiếu cấu hình không chứa secret
+### 3.1. Secret-Free Configuration Template
 
 ```yaml
 integration:
@@ -125,59 +125,59 @@ integration:
   credential_source: approved-secret-manager
 ```
 
-Không ghi `client_secret`, API key hoặc access token thật vào YAML chia sẻ, tài liệu, source code hay commit history.
+Never place real `client_secret`s, API keys, or access tokens into shared YAML, documentation, source code, or commit history.
 
-## 4. Dùng hợp đồng API làm bản đồ
+## 4. Using the API Contract as a Map
 
-Để gọi đúng endpoint, hãy đọc:
+To invoke an endpoint correctly, read:
 
-1. **`servers`/base URL:** host, scheme HTTPS, base path và môi trường.
-2. **API version:** `/v1` trong URL, header version hoặc media type nếu provider chọn.
-3. **`paths` và HTTP method:** `GET` khác `POST` dù cùng path.
-4. **Authentication scheme:** nơi và cách gửi credential.
-5. **Required scopes:** quyền ở mức action; còn cần kiểm tenant/resource.
-6. **Parameters:** path, query, header, defaults, bounds và nullable.
-7. **`requestBody`:** media type, field, validation, enum, định dạng thời gian.
-8. **`responses`:** status, headers, schema, paging và error body.
-9. **Behavioral notes:** caching, consistency, async, retry, idempotency.
-10. **Rate limit và hỗ trợ:** quota và request ID.
+1. **`servers`/base URL:** host, HTTPS scheme, base path, and environment.
+2. **API version:** `/v1` in the URL, version header, or media type per provider convention.
+3. **`paths` and HTTP method:** `GET` differs from `POST` even on the same path.
+4. **Authentication scheme:** where and how credentials are transmitted.
+5. **Required scopes:** action-level rights; tenant/resource checks still apply.
+6. **Parameters:** path, query, header, defaults, bounds, and nullability.
+7. **`requestBody`:** media type, fields, validation, enums, date/time formats.
+8. **`responses`:** statuses, headers, schemas, paging, and error payloads.
+9. **Behavioral notes:** caching, consistency, async flows, retries, idempotency.
+10. **Rate limits and support:** quotas and request IDs.
 
-**OpenAPI là hợp đồng mô tả, không tự thực thi chính sách.** Một server có thể sai so với spec; lỗi ấy cần được phát hiện bằng contract test thay vì âm thầm chấp nhận.
+**OpenAPI is a descriptive contract, not a policy enforcer.** A server can diverge from its spec; catch discrepancies with contract tests rather than silently working around them.
 
-### 4.1. Chọn đúng version trước khi khởi tạo SDK
+### 4.1. Match the Version Before Initializing an SDK
 
-Nếu server trả v2 với `status: "ISSUED"` nhưng SDK v1 chờ `issued: true`, lỗi là **contract version mismatch**, không nhất thiết là lỗi mạng. Đừng suy từ SDK release `4.2.0` rằng API sẽ dùng `/v4`; vòng đời SDK và API độc lập.
+If the server returns v2 with `status: "ISSUED"` while your v1 SDK expects `issued: true`, that is a **contract version mismatch**, not a network bug. Never infer from an SDK release `4.2.0` that the API uses `/v4`; SDK and API lifecycles are independent.
 
-## 5. Phân biệt xác thực và cấp quyền
+## 5. Distinguishing Authentication and Authorization
 
-**Authentication — xác thực:** xác định danh tính của caller bằng credential hợp lệ.  
-**Authorization — cấp quyền:** quyết định caller có được làm hành động này trên tài nguyên này, ở tenant/trạng thái này không.
+**Authentication:** verifies the caller's identity using valid credentials.  
+**Authorization:** decides whether that caller may perform this action on this resource, in this tenant and state.
 
-| Trạng thái | Ví dụ | Hành vi thường thấy |
+| State | Example | Typical behavior |
 | --- | --- | --- |
-| Thiếu credential | Không có `Authorization`. | 401 nếu endpoint yêu cầu auth. |
-| Token sai/hết hạn | Token sai issuer/audience hoặc hết hạn. | 401 theo auth contract. |
-| Token hợp lệ, thiếu scope | Token chỉ có `courses:read`, gọi cấp chứng chỉ. | 403 hoặc lỗi quyền theo policy. |
-| Đủ scope nhưng sai tenant | Caller tenant A muốn đọc course tenant B. | 403/404 để tránh tiết lộ, theo policy. |
-| Đủ quyền nhưng resource không tồn tại | Course ID không có. | 404 theo contract. |
-| Đủ quyền nhưng query sai | `limit=999999` vượt maximum. | 400/422 theo error contract. |
+| Missing credential | No `Authorization` header. | `401` if endpoint requires auth. |
+| Invalid/expired token | Wrong issuer/audience or expired. | `401` per auth contract. |
+| Valid token, missing scope | Token holds `courses:read`, calls issue certificate. | `403` or permission error per policy. |
+| Valid scope, wrong tenant | Tenant A caller requests Tenant B's course. | `403/404` to hide existence per policy. |
+| Authorized, resource absent | Course ID does not exist. | `404` per contract. |
+| Authorized, invalid query | `limit=999999` exceeds maximum. | `400/422` per error contract. |
 
-**Một token hợp lệ không phải quyền xem toàn bộ hệ thống.** Scope và object/tenant policy là những điều kiện độc lập. Không tin `tenantId` do request tự khai như bằng chứng quyền.
+**A valid token never grants blanket access across the whole system.** Scopes and object/tenant policies are independent gates. Never trust a `tenantId` passed by the request as proof of permission.
 
-## 6. Chọn cơ chế authentication theo loại client
+## 6. Choosing Authentication by Client Type
 
-| Cơ chế | Trường hợp thường dùng | Điều cần nhớ |
+| Mechanism | Typical use case | Key considerations |
 | --- | --- | --- |
-| **API key** | Một số API B2B/service integrations đơn giản. | Key có scope, rotation, không nhúng vào frontend, dùng HTTPS. |
-| **Bearer access token** | Resource server nhận token từ client. | Token là credential; không đặt ở URL/log. |
-| **OAuth 2.0 client credentials** | Confidential backend dưới danh tính ứng dụng. | Không tự đại diện cho người dùng cuối; cần audience/scope phù hợp. |
-| **OAuth 2.0 authorization code + PKCE** | Ứng dụng truy cập thay mặt người dùng. | Có user authentication/consent, PKCE, state và redirect URI đúng. |
-| **mTLS/request signing** | Một số B2B API có yêu cầu cao. | Quản lý private key/certificate, replay, proxy termination. |
-| **Session cookie** | Một số ứng dụng browser. | Cần CSRF, cookie flags, CORS và session lifecycle. |
+| **API key** | Simple B2B or service-to-service integrations. | Scoped, rotated, never embedded in frontend, HTTPS only. |
+| **Bearer access token** | Resource server accepts tokens from clients. | Token is a credential; keep out of URLs and logs. |
+| **OAuth 2.0 client credentials** | Confidential backend acting under application identity. | Does not represent end users; needs proper audience/scopes. |
+| **OAuth 2.0 authorization code + PKCE** | Apps acting on behalf of end users. | Uses user login/consent, PKCE, `state`, exact `redirect_uri`. |
+| **mTLS / request signing** | High-assurance B2B APIs. | Private key/cert management, replay defense, proxy termination. |
+| **Session cookies** | Browser-based applications. | Requires CSRF defense, cookie flags, CORS, session lifecycle. |
 
-Chọn cơ chế **provider công bố cho operation**, không thử ngẫu nhiên tất cả credential. Nếu dùng OAuth Bearer, gửi một API key không được hỗ trợ sẽ không làm endpoint vượt 401.
+Use the mechanism **published by the provider for that operation**, rather than testing random credentials. If an endpoint requires OAuth Bearer tokens, sending an unsupported API key will still return `401`.
 
-### 6.1. API key minh họa
+### 6.1. Illustrative API Key
 
 ```http
 GET /v1/partner/catalog HTTP/1.1
@@ -186,9 +186,9 @@ X-API-Key: SANDBOX_KEY_REDACTED
 Accept: application/json
 ```
 
-`X-API-Key` là **header tùy biến của ví dụ**. API thật có thể dùng tên khác hoặc không hỗ trợ key.
+`X-API-Key` is an **illustrative custom header**. Real APIs may use a different header name or not support API keys.
 
-### 6.2. Bearer token minh họa
+### 6.2. Illustrative Bearer Token
 
 ```http
 GET /v1/courses?limit=2 HTTP/1.1
@@ -197,11 +197,11 @@ Authorization: Bearer SANDBOX_ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Bearer token có thể bị lợi dụng bởi bên nắm giữ trong phạm vi quyền của nó, nên không log, dán vào ticket/chat hoặc truyền qua HTTP không mã hóa.
+Anyone holding a bearer token can wield its permissions, so never log it, paste it into chat/tickets, or send it over unencrypted HTTP.
 
-## 7. OAuth 2.0 client credentials cho backend-to-backend
+## 7. OAuth 2.0 Client Credentials for Backend-to-Backend
 
-Nếu LMS backend muốn đồng bộ danh sách khóa học dưới **danh tính ứng dụng**, provider có thể hỗ trợ `client_credentials`:
+If an LMS backend syncs a course catalog under **application identity**, the provider may support `client_credentials`:
 
 ```mermaid
 sequenceDiagram
@@ -212,11 +212,11 @@ sequenceDiagram
     C->>AS: POST token (client credentials + client auth)
     AS-->>C: access_token, token_type, expires_in
     C->>RS: GET courses + Authorization: Bearer token
-    RS->>RS: Xác thực token và kiểm scope/tenant
-    RS-->>C: 200 JSON hoặc lỗi auth/policy
+    RS->>RS: Validate token and check scope/tenant
+    RS-->>C: 200 JSON or auth/policy error
 ```
 
-Ví dụ token request ở mức giao thức:
+Protocol-level token request example:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -228,9 +228,9 @@ Accept: application/json
 grant_type=client_credentials&scope=courses%3Aread
 ```
 
-`Basic` trong ví dụ là cơ chế xác thực client do provider hỗ trợ; Base64 **không** phải mã hóa bảo mật, chỉ dùng qua TLS. Provider cũng có thể yêu cầu `private_key_jwt`, mTLS hoặc phương án khác. Không tự chế token endpoint bằng cách ghép base URL API với `/token` nếu tài liệu không công bố.
+`Basic` here is one provider-supported client auth method; Base64 is **not** encryption and must run over TLS. Providers may alternatively require `private_key_jwt`, mTLS, or other mechanisms. Never guess a token endpoint by appending `/token` to the API base URL unless documented.
 
-Token response minh họa:
+Illustrative token response:
 
 ```http
 HTTP/1.1 200 OK
@@ -246,65 +246,65 @@ Pragma: no-cache
 }
 ```
 
-- `token_type` giúp biết cách dùng token.
-- `expires_in` thường là số giây còn hiệu lực theo phản hồi cấp token.
-- `scope` phản ánh phạm vi được cấp; có thể khác yêu cầu.
-- Một số token là JWT, số khác opaque. Client không chỉnh sửa claims hoặc tự giả token.
-- Client credentials **không tự đòi hỏi refresh token**; có thể lấy token mới bằng xác thực client khi cần.
+- `token_type` shows how to present the token.
+- `expires_in` is typically remaining validity in seconds per the token response.
+- `scope` reflects granted scopes, which may differ from what was requested.
+- Tokens may be JWTs or opaque strings. Clients must never modify claims or forge tokens.
+- Client credentials **do not require refresh tokens**; request a new token via client authentication when needed.
 
-### 7.1. Token chỉ có scope vẫn có thể gặp 403
+### 7.1. Having the Scope Can Still Return `403`
 
-`courses:read` chỉ là một điều kiện. Resource server có thể còn xác minh tenant membership, object-level permission, visibility của course và gói dịch vụ.
+`courses:read` is just one check. The resource server may also verify tenant membership, object-level permissions, course visibility, and service tier.
 
-### 7.2. Không đăng nhập thay user bằng client credentials
+### 7.2. Do Not Impersonate End Users with Client Credentials
 
-Một endpoint trả chứng chỉ cá nhân có thể cần **ủy quyền người dùng cuối**. Backend không được coi client credentials là giấy phép gắn `learnerId` tùy ý để xem hồ sơ bất kỳ.
+An endpoint returning personal certificates may require **end-user authorization**. Backends must never treat client credentials as license to pass arbitrary `learnerId` parameters to view anyone's records.
 
-## 8. OAuth authorization code + PKCE khi có người dùng cuối
+## 8. OAuth Authorization Code + PKCE When End Users Are Involved
 
-Một ứng dụng web/mobile truy cập thay mặt người dùng thường cần **authorization code flow với PKCE** khi provider hỗ trợ:
+Web and mobile apps acting on behalf of users typically need the **authorization code flow with PKCE** when supported:
 
-1. Client tạo `code_verifier` ngẫu nhiên, `code_challenge`, `state` để ràng buộc flow.
-2. Hướng user đến authorization endpoint qua cơ chế browser phù hợp.
-3. Authorization server xác thực user và xử lý consent.
-4. Chuyển hướng tới `redirect_uri` đã đăng ký kèm code và state.
-5. Client xác minh state và đổi code lấy token với `code_verifier`.
-6. Dùng access token theo scopes/audience được cấp để gọi API.
+1. Client generates a random `code_verifier`, `code_challenge`, and `state` to bind the flow.
+2. Redirects the user to the authorization endpoint via an appropriate browser mechanism.
+3. Authorization server authenticates the user and obtains consent.
+4. Redirects back to the registered `redirect_uri` with `code` and `state`.
+5. Client verifies `state` and exchanges the code for tokens using `code_verifier`.
+6. Calls the API with the access token under granted scopes and audience.
 
-`PKCE` giúp bảo vệ luồng mã ủy quyền, nhưng không khiến access token có thể log tùy ý. Với SPA/mobile public client, **không nhúng client secret lâu dài** vào ứng dụng; nó không thể được giữ bí mật đáng tin. Confidential backend có thể có client authentication theo provider.
+`PKCE` protects the authorization code exchange, yet does not make access tokens safe to log. In public SPA/mobile clients, **never embed long-lived client secrets**; they cannot be kept confidential. Confidential backends can authenticate using provider-approved methods.
 
-### 8.1. Khi nào không dùng flow người dùng?
+### 8.1. When Not to Use a User Flow
 
-Một batch job chạy lúc 2 giờ sáng để đồng bộ catalog của chính một tổ chức có thể phù hợp client credentials hơn, nếu nghiệp vụ không yêu cầu danh tính người dùng. Chọn flow theo **ai đang ủy quyền cho ai**, không theo thứ gì dễ gửi curl nhất.
+A nightly batch job at 2:00 AM syncing an organization's own catalog usually fits client credentials better if no end-user identity is needed. Pick flows by **who is authorizing whom**, not by whichever command is easiest in cURL.
 
-## 9. Sandbox và production phải có cấu hình tách biệt
+## 9. Sandbox and Production Must Stay Isolated in Configuration
 
-Giả sử provider công bố:
+Suppose a provider publishes:
 
-| Thuộc tính | Sandbox (giả định) | Production (giả định) |
+| Attribute | Sandbox (hypothetical) | Production (hypothetical) |
 | --- | --- | --- |
 | API URL | `https://sandbox.api.example.test` | `https://api.example.test` |
 | Auth URL | `https://sandbox.auth.example.test` | `https://auth.example.test` |
-| Client registration | Sandbox client riêng | Production client riêng |
-| Dữ liệu | Synthetic/seeded; có thể reset | Dữ liệu nghiệp vụ thật |
-| Issuer/audience | Thuộc sandbox | Thuộc production |
-| Quota | Giới hạn thử nghiệm | Theo hợp đồng production |
-| Callback/webhook | Test callback hoặc mock | Callback production đã đăng ký |
-| Side effects | Theo chính sách sandbox | Có thể có tác dụng/phí thật |
+| Client registration | Separate sandbox client | Separate production client |
+| Data | Synthetic/seeded; may reset | Real business data |
+| Issuer/audience | Sandbox-scoped | Production-scoped |
+| Quotas | Testing caps | Production contract limits |
+| Callbacks/webhooks | Test callbacks or mocks | Registered production callbacks |
+| Side effects | Per sandbox policy | May incur real effects or charges |
 
-Đừng suy rằng sandbox luôn miễn phí và **không thể** phát sinh SMS, email, giao dịch hay side effects. Một số môi trường thử dùng provider ngoài thật hoặc webhook thật. Phải đọc chính sách mô phỏng và giới hạn.
+Never assume sandboxes are always free or **incapable** of firing real SMS, emails, transactions, or webhooks. Some test environments talk to real upstream providers or callbacks. Always read simulation and limit policies.
 
-### 9.1. Các bất biến quan trọng
+### 9.1. Crucial Invariants
 
-- Sandbox token/secret không được dùng cho production.
-- Production secret không gửi tới sandbox.
-- Sandbox không tự có quyền đọc dữ liệu production.
-- Test script **không mặc định trỏ tới production** khi biến cấu hình rỗng.
-- Không copy thông tin học viên thật vào sandbox nếu không được phép.
-- Không bỏ TLS hostname/certificate validation cho sandbox.
-- Region/tenant/organization phải khớp môi trường và data residency policy.
+- Sandbox tokens/secrets must never work against production.
+- Production secrets must never be sent to sandbox.
+- Sandboxes must have no access to production data.
+- Test scripts must **never fall back to production** when an environment variable is unset.
+- Never copy real learner personal data into sandbox unless explicitly authorized.
+- Never disable TLS hostname or certificate validation for sandbox.
+- Region, tenant, and organization must match the environment and data residency rules.
 
-### 9.2. Cấu hình chỉ gồm thông tin không nhạy cảm
+### 9.2. Config Files Hold Only Non-Sensitive Settings
 
 ```yaml
 api:
@@ -316,11 +316,11 @@ api:
   credential_source: secret-manager
 ```
 
-Credential thật phải lấy từ nguồn quản lý bí mật của tổ chức, không nằm trong file cấu hình chia sẻ.
+Fetch real credentials from your organization's secret manager, never from shared config files.
 
-## 10. Chuẩn bị dữ liệu thử đúng quyền và scope
+## 10. Preparing Synthetic Test Data with Right Permissions and Scopes
 
-Một first GET có thể trả:
+A first `GET` might return:
 
 ```json
 {
@@ -335,7 +335,7 @@ Một first GET có thể trả:
 }
 ```
 
-Nếu cùng tenant không có khóa học visible theo quyền, có thể nhận:
+If that tenant currently has no visible courses, it may return:
 
 ```json
 {
@@ -344,38 +344,38 @@ Nếu cùng tenant không có khóa học visible theo quyền, có thể nhận
 }
 ```
 
-**Mảng rỗng không tự là lỗi**. Nó có thể biểu thị filter không khớp, dữ liệu seed chưa được tạo hoặc quyền chỉ cho xem subset. Không “sửa” bằng cách đổi sang token admin hoặc dò ID của tenant khác. Hãy dùng fixture/seed được provider công bố.
+**An empty array is not automatically an error.** It may mean filters matched nothing, seed data was not loaded, or permissions expose only a subset. Never "fix" it by grabbing an admin token or probing another tenant's IDs. Use fixtures published by the provider.
 
-### 10.1. Chọn first endpoint ít rủi ro
+### 10.1. Choose a Low-Risk First Endpoint
 
-Một endpoint phù hợp thường là `GET /v1/courses?limit=2` với scope `courses:read`. Không dùng `POST /payments/refunds`, `DELETE /users` hay `POST /notifications/send` làm bài kiểm tra kết nối đầu tiên.
+A good starting point is `GET /v1/courses?limit=2` with `courses:read`. Never use `POST /payments/refunds`, `DELETE /users`, or `POST /notifications/send` as your initial connectivity check.
 
-## 11. Quản lý secrets khi bắt đầu
+## 11. Managing Secrets from the Start
 
-Những thông tin phải bảo vệ gồm:
-- API key;
-- OAuth client secret;
-- Access/refresh token;
-- mTLS private key;
-- Cookie/session token;
-- Webhook signing secret;
-- Signed URL có quyền truy cập tài nguyên.
+Information that must stay protected includes:
+- API keys;
+- OAuth client secrets;
+- Access and refresh tokens;
+- mTLS private keys;
+- Cookies and session tokens;
+- Webhook signing secrets;
+- Signed URLs granting resource access.
 
-Tránh đặt chúng trong:
-- Source code và commit history;
-- URL query string;
-- Tài liệu hướng dẫn và ví dụ copy-paste;
-- Ticket hỗ trợ hoặc screenshot;
-- Log/trace/metrics;
-- Frontend bundle hoặc mobile app nếu là confidential secret.
+Keep them out of:
+- Source code and commit history;
+- URL query strings;
+- Documentation guides and copy-paste snippets;
+- Support tickets and screenshots;
+- Logs, traces, and metrics;
+- Frontend bundles or mobile binaries (for confidential secrets).
 
-Biến môi trường thuận tiện nhưng **không phải secret vault tự thân**; có thể lộ qua process inspection, command history hoặc CI logs. Dùng secret manager và quyền tối thiểu theo môi trường.
+Environment variables are convenient yet **are not a secret vault on their own**; they can leak via process inspection, shell history, or CI logs. Use a secret manager with least-privilege scoping per environment.
 
-### 11.1. Rotation và revocation
+### 11.1. Rotation and Revocation
 
-Cần biết ai được rotate, thời gian chuyển từ secret cũ sang mới, cách thu hồi, xử lý sự cố rò rỉ và audit. Nếu secret lộ, **xóa khỏi README không đủ**: phải revoke/rotate và kiểm ảnh hưởng.
+Know who can rotate secrets, overlap windows between old and new secrets, revocation procedures, leak incident response, and auditing. If a secret leaks, **removing it from a README is insufficient**: revoke/rotate it and audit impact.
 
-## 12. Request HTTP GET đầu tiên
+## 12. The First HTTP GET Request
 
 ```http
 GET /v1/courses?limit=2 HTTP/1.1
@@ -385,21 +385,21 @@ Accept: application/json
 User-Agent: example-learning-client/1.0
 ```
 
-Diễn giải:
+Breakdown:
 
-| Thành phần | Vai trò | Lỗi hay gặp |
+| Component | Role | Common mistakes |
 | --- | --- | --- |
-| `GET` | Phương thức truy xuất tài nguyên. | Gọi POST nhầm route GET. |
-| `/v1/courses` | Path và API version. | Đọc docs v2 rồi gọi v1. |
-| `limit=2` | Query có giới hạn. | Dùng tên param không tồn tại hoặc vượt maximum. |
-| `Host` | Domain sandbox. | Gọi production hoặc sai region. |
-| `Authorization` | Bearer token được cấp đúng flow. | Hết hạn, issuer/audience không khớp. |
-| `Accept` | Response JSON mong muốn. | Chọn media type không được hỗ trợ. |
-| `User-Agent` | Nhận diện client theo policy. | Coi đây là bằng chứng authentication. |
+| `GET` | Method to retrieve resources. | Sending POST to a GET-only route. |
+| `/v1/courses` | Path and API version. | Reading v2 docs while calling v1. |
+| `limit=2` | Bounded query parameter. | Misspelled param name or exceeding maximum. |
+| `Host` | Sandbox domain. | Hitting production or wrong region. |
+| `Authorization` | Bearer token from the right flow. | Expired, mismatched issuer/audience. |
+| `Accept` | Desired JSON response format. | Requesting an unsupported media type. |
+| `User-Agent` | Client identifier per policy. | Treating it as authentication proof. |
 
-Với GET không có body thông thường **không cần `Content-Type: application/json`**. `Accept` mô tả **điều client muốn nhận**, còn `Content-Type` mô tả **body đang được gửi** khi có body.
+For a standard bodyless GET, **you do not need `Content-Type: application/json`**. `Accept` states **what the client wants to receive**, whereas `Content-Type` describes **the request body being sent** when a body exists.
 
-### 12.1. Giải thích response
+### 12.1. Inspecting the Response
 
 ```http
 HTTP/1.1 200 OK
@@ -419,26 +419,26 @@ Cache-Control: private, no-store
 }
 ```
 
-`200` nói request đọc thành công. Kiểm:
-- `Content-Type` và schema;
-- `items` là array, field/enum đúng tài liệu;
-- `nextCursor` theo contract;
-- Không có dữ liệu tenant khác;
-- `X-Request-Id` nếu provider hỗ trợ;
-- Không có dấu hiệu response bị cache sai người.
+`200` confirms the read succeeded. Verify:
+- `Content-Type` and schema;
+- `items` is an array with documented fields/enums;
+- `nextCursor` matches the contract;
+- No other tenant's data appears;
+- `X-Request-Id` if supported by the provider;
+- No caching headers allowing cross-user leakage.
 
-Không giả định field JSON có thứ tự cố định. Không suy rằng `200` luôn có body JSON: `204 No Content` hoặc các status khác cần xử lý riêng theo contract.
+Never rely on JSON object key ordering. Never assume `200` always carries a JSON body: `204 No Content` and other statuses need dedicated handling per contract.
 
-## 13. Chạy curl đầu tiên an toàn
+## 13. Running Your First cURL Safely
 
-Các biến sau phải được cấu hình trước từ nguồn được phép:
-- `API_BASE_URL` = sandbox API URL đã xác minh.
-- `ACCESS_TOKEN` = token hợp lệ được quản lý an toàn.
+Ensure these variables come from an approved source beforehand:
+- `API_BASE_URL` = verified sandbox API URL.
+- `ACCESS_TOKEN` = valid token managed securely.
 
-Ví dụ shell kiểu Bash:
+Bash-style shell example:
 
 ```bash
-# Không in giá trị ACCESS_TOKEN.
+# Never print the ACCESS_TOKEN value.
 test -n "$API_BASE_URL" || {
   echo "Missing API_BASE_URL" >&2
   exit 1
@@ -456,21 +456,21 @@ curl --request GET \
   --show-error
 ```
 
-`--include` hiển thị status/headers cùng body. `--show-error` hiển thị lỗi transport khi có. **cURL có thể trả exit code 0 dù HTTP status là 401/403/500**, tùy options; cần kiểm HTTP status hoặc dùng `--fail-with-body` nếu phiên bản cURL hỗ trợ.
+`--include` prints status and headers alongside the body. `--show-error` surfaces transport errors. **cURL can exit with code `0` even on HTTP `401/403/500`**, depending on flags; inspect the HTTP status or use `--fail-with-body` if supported by your cURL version.
 
-### 13.1. Chốt môi trường trước khi gọi
+### 13.1. Guard the Target Environment Before Calling
 
-Một script nghiêm túc nên có **allowlist môi trường** và từ chối gọi nếu base URL không rõ. Không tự đặt fallback sang production khi `API_BASE_URL` rỗng.
+Serious scripts should enforce an **environment allowlist** and refuse to run if the base URL is unrecognized. Never default `API_BASE_URL` to production when unset.
 
-### 13.2. Không vô tình in secret vào hỗ trợ
+### 13.2. Avoid Leaking Secrets into Support Output
 
-Response/cURL trace có thể chứa header và dữ liệu nhạy cảm nếu bật debug. Chỉ gửi cho support bản ghi **đã redact**; đặc biệt không gửi `Authorization`, cookies, raw PII hoặc client secret.
+Verbose cURL traces expose headers and sensitive data. Only share **redacted** logs with support—stripping `Authorization`, cookies, raw PII, and client secrets.
 
-## 14. PowerShell trên Windows: curl.exe khác alias curl
+## 14. PowerShell on Windows: `curl.exe` Differs from the `curl` Alias
 
-Trên Windows PowerShell 5.1, `curl` có thể trỏ đến `Invoke-WebRequest`, không phải cURL CLI. Nếu tài liệu dùng flags cURL chuẩn, gọi `curl.exe` khi đã được cài.
+In Windows PowerShell 5.1, `curl` is an alias for `Invoke-WebRequest`, not the cURL CLI. If docs show standard cURL flags, invoke `curl.exe` explicitly when installed.
 
-Ví dụ PowerShell dạng một lệnh:
+PowerShell single-command example:
 
 ```powershell
 $apiBase = $env:API_BASE_URL
@@ -483,9 +483,9 @@ if ($apiBase -ne "https://sandbox.api.example.test") {
 curl.exe --request GET --url "$apiBase/v1/courses?limit=2" --header "Authorization: Bearer $token" --header "Accept: application/json" --include --show-error
 ```
 
-Tên miền trong điều kiện kiểm tra chỉ là **giả lập**; tích hợp thật phải cấu hình allowlist từ provider đúng môi trường.
+The domain in this check is **synthetic**; real integrations configure allowlists from the provider per environment.
 
-Hoặc dùng PowerShell cmdlet:
+Or using PowerShell cmdlets:
 
 ```powershell
 $headers = @{
@@ -496,11 +496,11 @@ $result = Invoke-RestMethod -Method Get -Uri "$env:API_BASE_URL/v1/courses?limit
 $result.items | Select-Object courseId, title, status
 ```
 
-Việc xử lý non-2xx và lấy status/headers từ `Invoke-RestMethod` có thể khác theo phiên bản PowerShell; hãy xử lý exception hoặc dùng `Invoke-WebRequest` khi cần thông tin hỗ trợ đầy đủ.
+Non-2xx error handling and status/header extraction from `Invoke-RestMethod` vary across PowerShell versions; handle exceptions or use `Invoke-WebRequest` when full diagnostic headers are needed.
 
-## 15. Client backend JavaScript: gửi và kiểm response
+## 15. Backend JavaScript Client: Sending and Checking Responses
 
-Ví dụ **Node.js ở backend** có global `fetch` và `AbortSignal.timeout`, dùng token từ môi trường an toàn; không phải code để nhúng client secret vào frontend:
+**Backend Node.js** example using global `fetch` and `AbortSignal.timeout`, reading tokens securely from the environment—never embed client secrets in browser frontends:
 
 ```js
 const apiBase = process.env.API_BASE_URL;
@@ -553,17 +553,17 @@ async function listCourses() {
 }
 ```
 
-Đây là **minh họa**. Chưa có token refresh, per-operation monitoring, backoff, schema validation đầy đủ, media type parsing chuẩn, retry policy hoặc xử lý AbortError. Trong production, dùng SDK/client được phê duyệt và không log token/raw body chứa dữ liệu cá nhân.
+This is **illustrative**. It omits token refresh, per-operation monitoring, backoff, full schema validation, strict media-type parsing, retry policies, and `AbortError` differentiation. In production, use an approved SDK/client and never log tokens or raw PII bodies.
 
-### 15.1. Không parse mọi 2xx thành JSON
+### 15.1. Do Not Parse Every `2xx` as JSON
 
-`204` không có body; `304` mang ngữ nghĩa conditional cache; một endpoint download có thể trả PDF/stream. Parser phải xem **status và media type** trước khi quyết định parse.
+`204` has no body; `304` relates to conditional caching; download endpoints can emit PDFs or binary streams. Parsers must check **status and media type** before parsing.
 
-### 15.2. Đừng coi code ví dụ là bằng chứng API có thật
+### 15.2. Do Not Mistake Sample Code for a Live API
 
-Không thể chạy các lệnh này thành công với `example.test` và token `REDACTED`. Người học phải dùng sandbox và credential **chính thức** được provider cấp.
+These commands will fail against `example.test` and `REDACTED` tokens. Use your provider's **official** sandbox and credentials.
 
-## 16. Nguồn xác thực và quyền được kiểm theo đường đi
+## 16. How Authentication and Permissions Flow Along the Request Path
 
 ```mermaid
 sequenceDiagram
@@ -574,25 +574,25 @@ sequenceDiagram
     participant P as Authorization / Policy
     participant DB as Data Store
     C->>G: GET + Bearer token
-    G->>A: Route tới API version/môi trường
+    G->>A: Route to API version/environment
     A->>P: Validate token issuer/audience/expiry/scope
-    P-->>A: Principal và claims đã xác minh
-    A->>P: Kiểm action, tenant, resource
+    P-->>A: Verified principal and claims
+    A->>P: Check action, tenant, resource
     P-->>A: Permit/Deny
     alt Permit
-        A->>DB: Query theo tenant/resource scope
-        DB-->>A: Dữ liệu hợp lệ
+        A->>DB: Query scoped to tenant/resource
+        DB-->>A: Authorized data
         A-->>C: 200 + JSON
     else Deny
-        A-->>C: 401/403/404 theo policy
+        A-->>C: 401/403/404 per policy
     end
 ```
 
-Dù gateway đã validate token, resource server vẫn phải bảo vệ **object-level authorization**, tenant isolation, field-level privacy và trạng thái tài nguyên. Không chấp nhận một `tenantId` tùy ý từ query/header làm chứng cứ cấp quyền.
+Even when a gateway validates tokens, the resource server must enforce **object-level authorization**, tenant isolation, field-level privacy, and resource state checks. Never accept an arbitrary `tenantId` from query/headers as proof of access.
 
-## 17. Đọc OpenAPI để biết request nào là hợp lệ
+## 17. Reading OpenAPI to Determine Valid Requests
 
-Đây là một đặc tả **rút gọn, giả lập** minh họa cách provider công bố first call:
+An **abbreviated, synthetic** spec illustrating how a provider documents the first call:
 
 ```yaml
 openapi: 3.1.0
@@ -608,7 +608,7 @@ paths:
   /v1/courses:
     get:
       operationId: listCourses
-      summary: Đọc danh sách khóa học được phép truy cập
+      summary: Read accessible courses
       security:
         - ClientCredentials:
             - courses:read
@@ -628,7 +628,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Danh sách khóa học theo trang
+          description: Paginated list of courses
           headers:
             X-Request-Id:
               schema:
@@ -655,13 +655,13 @@ paths:
                       - string
                       - "null"
         "400":
-          description: Query không hợp lệ
+          description: Invalid query
         "401":
-          description: Thiếu hoặc sai credential
+          description: Missing or invalid credential
         "403":
-          description: Không đủ quyền
+          description: Insufficient permission
         "429":
-          description: Quá giới hạn lưu lượng
+          description: Rate limit exceeded
 components:
   securitySchemes:
     ClientCredentials:
@@ -670,56 +670,56 @@ components:
         clientCredentials:
           tokenUrl: https://sandbox.auth.example.test/oauth2/token
           scopes:
-            courses:read: Đọc khóa học trong phạm vi được cấp
+            courses:read: Read courses within granted scope
 ```
 
-### 17.1. Tìm đúng thông tin trong spec
+### 17.1. Finding the Right Details in the Spec
 
-- `servers[].url`: danh sách base URLs; chọn đúng môi trường, không suy token có thể dùng chéo.
+- `servers[].url`: base URL list; pick the right environment and never mix tokens across them.
 - `paths./v1/courses.get`: endpoint, method, operation ID, summary.
-- `security`: OAuth client credentials và scope `courses:read`.
-- `components.securitySchemes`: cơ chế cấp token và token URL.
-- `parameters`: `limit`/`cursor` với bounds/default.
-- `responses.200.content.application/json`: response body và schema.
-- `responses.401`/`403`/`429`: những nhánh client phải chuẩn bị xử lý.
-- `info.version` là **phiên bản tài liệu đặc tả**; không mặc nhiên là API major path.
+- `security`: OAuth client credentials and `courses:read` scope.
+- `components.securitySchemes`: token issuance mechanism and `tokenUrl`.
+- `parameters`: `limit`/`cursor` with bounds and default.
+- `responses.200.content.application/json`: response body and schema.
+- `responses.401`/`403`/`429`: error branches clients must handle.
+- `info.version` is the **specification document version**, not necessarily the API major URL path.
 
-### 17.2. Spec không thay thế kiểm thử với sandbox
+### 17.2. Specs Do Not Replace Sandbox Testing
 
-OpenAPI không bảo đảm:
-- Sandbox có sẵn course seed;
-- Token đã được cấp quyền tenant;
-- Quota và latency giống production;
-- Mọi response thực tế khớp schema;
-- Dữ liệu trả về đã được kiểm object-level authorization.
+OpenAPI does not guarantee:
+- Seeded courses exist in sandbox;
+- Your token has tenant permissions;
+- Quotas and latencies match production;
+- All live responses match the schema;
+- Returned data actually enforces object-level authorization.
 
-Vì vậy lời gọi đầu tiên vừa kiểm **cấu hình consumer**, vừa có thể phát hiện **contract drift** ở provider. Khi sai khác, ghi lại evidence an toàn thay vì viết parser chấp nhận mọi schema mới một cách mù quáng.
+Your first call tests both **consumer config** and potential **provider contract drift**. Record discrepancies safely rather than loosening parsers blindly to accept unexpected shapes.
 
-## 18. Phân biệt lỗi HTTP để sửa đúng bước
+## 18. Distinguishing HTTP Errors to Fix the Right Issue
 
-| HTTP status | Khả năng thường gặp | Điều cần kiểm đầu tiên |
+| HTTP status | Likely causes | First thing to check |
 | --- | --- | --- |
-| **`400 Bad Request`** | Query/header/body không đúng contract. | Kiểu, bounds, default, required fields. |
-| **`401 Unauthorized`** | Thiếu/invalid/expired credential. | Auth scheme, token source, issuer/audience/expiry. |
-| **`403 Forbidden`** | Caller không có quyền trên action/resource. | Scope, role, tenant và object ownership. |
-| **`404 Not Found`** | Sai path/version/ID hoặc resource bị ẩn. | Base URL, route, tenant, quyền, test fixture. |
-| **`405 Method Not Allowed`** | Method không hỗ trợ cho URI. | GET/POST/PATCH đúng OpenAPI chưa? |
-| **`406 Not Acceptable`** | Response media type không đáp ứng `Accept`. | Accept/version/format. |
-| **`409 Conflict`** | Trạng thái nghiệp vụ hoặc idempotency conflict. | Business state/duplicate intent. |
-| **`412 Precondition Failed`** | `If-Match` hoặc precondition không đạt. | Representation ETag/concurrent update. |
-| **`415 Unsupported Media Type`** | Server không hỗ trợ Content-Type body request. | Content-Type/encoding. |
-| **`422 Unprocessable Content`** | Syntax hợp lệ nhưng không thỏa semantic constraints. | Business validation theo API. |
-| **`429 Too Many Requests`** | Rate/quota/concurrency policy. | Retry-After và quota đã cấp. |
-| **`500 Internal Server Error`** | Server gặp lỗi nội bộ. | Request ID, provider support. |
-| **`502 Bad Gateway`** | Gateway nhận upstream response không hợp lệ. | Trạng thái dependency/gateway. |
-| **`503 Service Unavailable`** | Provider tạm không sẵn sàng. | Sức khỏe dịch vụ/overload. |
-| **`504 Gateway Timeout`** | Gateway hết thời gian chờ upstream. | Deadline và kết quả chưa rõ của POST. |
+| **`400 Bad Request`** | Query/header/body violates syntax contract. | Types, bounds, defaults, required fields. |
+| **`401 Unauthorized`** | Missing, invalid, or expired credential. | Auth scheme, token source, issuer/audience/expiry. |
+| **`403 Forbidden`** | Caller lacks permission for action/resource. | Scopes, roles, tenant, object ownership. |
+| **`404 Not Found`** | Wrong path/version/ID or hidden resource. | Base URL, route, tenant, permissions, test fixtures. |
+| **`405 Method Not Allowed`** | Method unsupported on URI. | Confirm GET/POST/PATCH matches OpenAPI. |
+| **`406 Not Acceptable`** | Response media type cannot satisfy `Accept`. | `Accept`/version/format. |
+| **`409 Conflict`** | Business state or idempotency conflict. | Business state or duplicate intent. |
+| **`412 Precondition Failed`** | `If-Match` or precondition unmet. | Representation ETag / concurrent edit. |
+| **`415 Unsupported Media Type`** | Server rejects request `Content-Type`. | `Content-Type` / encoding. |
+| **`422 Unprocessable Content`** | Valid syntax failing semantic constraints. | Business validation per API rules. |
+| **`429 Too Many Requests`** | Rate/quota/concurrency limit hit. | `Retry-After` and granted quota. |
+| **`500 Internal Server Error`** | Internal server failure. | Request ID, provider support. |
+| **`502 Bad Gateway`** | Gateway received invalid upstream response. | Dependency/gateway health. |
+| **`503 Service Unavailable`** | Provider temporarily unavailable. | Service health / overload. |
+| **`504 Gateway Timeout`** | Gateway timed out waiting for upstream. | Deadlines and uncertain POST outcomes. |
 
-**Đây là bảng chẩn đoán, không phải quy tắc rằng mọi API luôn trả đúng một mã cho mỗi lỗi.** Provider cần có taxonomy nhất quán; consumer dựa vào tài liệu của API.
+**This is a diagnostic guide, not a guarantee every API maps every failure to one fixed code.** Providers should publish consistent taxonomies; consumers follow API-specific docs.
 
-### 18.1. 401: kiểm xác thực, không nới bảo mật
+### 18.1. `401`: Fix Authentication Without Weakening Security
 
-Ví dụ một Bearer challenge:
+Bearer challenge example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -736,17 +736,17 @@ Cache-Control: no-store
 }
 ```
 
-Thử kiểm:
-1. `Authorization: Bearer ...` có được gửi đúng không?
-2. Token còn hiệu lực không?
-3. Issuer và audience có thuộc sandbox này không?
-4. Token type/scheme có khớp provider không?
-5. Credential đã bị revoke/rotate chưa?
-6. Header có bị proxy hoặc client middleware loại bỏ không?
+Check:
+1. Is `Authorization: Bearer ...` formatted and sent properly?
+2. Is the token still within its validity window?
+3. Do issuer and audience match this sandbox?
+4. Do token type and scheme match the provider?
+5. Was the credential revoked or rotated?
+6. Did a proxy or client middleware strip the header?
 
-Không đính token thật vào support ticket để “kiểm giùm”, không tắt TLS hoặc bỏ token validation.
+Never paste live tokens into support tickets to "let support test it," disable TLS, or skip token validation.
 
-### 18.2. 403: kiểm scope lẫn tenant/resource
+### 18.2. `403`: Check Both Scopes and Tenant/Resource Grants
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -761,15 +761,15 @@ Content-Type: application/problem+json
 }
 ```
 
-Một token có scope `courses:read` vẫn có thể không được đọc course của tenant khác. Nếu caller đã xác thực nhưng không có quyền, **xin token y hệt thường không sửa được lỗi**. Cần kiểm client registration, scope grants, tenant membership, object ownership và resource state.
+A token carrying `courses:read` still cannot read another tenant's course. When authenticated callers lack permissions, **fetching an identical new token will not fix the error**. Check client registration, scope grants, tenant membership, object ownership, and resource state.
 
-### 18.3. 404: không dò ID ngoài quyền
+### 18.3. `404`: Do Not Probe Unauthorized IDs
 
-API có thể trả 404 khi không tìm thấy resource **hoặc** để che sự tồn tại của resource không được phép. Hãy kiểm route/version và ID mẫu chính thức, đối chiếu quyền hợp lệ, không brute-force IDs.
+APIs return `404` when resources do not exist **or** to conceal existence of unauthorized resources. Verify route/version and official fixture IDs against valid permissions rather than brute-forcing IDs.
 
-## 19. JSON response, metadata và lỗi nghiệp vụ
+## 19. JSON Responses, Metadata, and Business Errors
 
-Ví dụ một response có payload:
+Example response payload:
 
 ```http
 HTTP/1.1 200 OK
@@ -783,32 +783,32 @@ Cache-Control: private, no-store
 }
 ```
 
-Một client cần kiểm:
-- **Status**: `200` là thành công đọc request.
-- **Content-Type**: server trả định dạng phù hợp Accept.
-- **Schema**: `items` là array, cursor nullable đúng contract.
-- **Business meaning**: `items=[]` là kết quả hợp lệ trong một số hoàn cảnh.
-- **Permissions**: dữ liệu không vượt phạm vi caller.
-- **Metadata**: request ID, rate-limit headers nếu provider hỗ trợ.
-- **Caching**: tuân Cache-Control cho dữ liệu riêng tư.
+Clients should check:
+- **Status:** `200` confirms the read request succeeded.
+- **Content-Type:** server returned a format matching `Accept`.
+- **Schema:** `items` is an array; cursor nullability matches contract.
+- **Business meaning:** `items=[]` is valid in several scenarios.
+- **Permissions:** returned items stay within caller scope.
+- **Metadata:** request ID and rate-limit headers if provided.
+- **Caching:** honor `Cache-Control` for private data.
 
-### 19.1. Đừng dựa vào vị trí trường JSON
+### 19.1. Never Rely on JSON Field Order
 
-Object JSON không nên được xử lý như record có field theo thứ tự cố định. Client phải đọc theo tên trường, kiểm kiểu và xử lý field optional/null đúng hợp đồng.
+JSON objects must never be parsed by fixed field position. Read by field name, check types, and handle optional/`null` fields per contract.
 
-### 19.2. `application/problem+json` không giống response thành công
+### 19.2. `application/problem+json` Differs from Success Responses
 
-Một response lỗi có thể dùng format problem details với `type`, `title`, `status`, `detail` và các extension như `code`/`requestId`. Đừng parse body 401/403 theo schema `CourseList`, cũng đừng để raw error body được ghi vào log nếu nó có thông tin riêng tư.
+Error responses may use Problem Details with `type`, `title`, `status`, `detail`, and extensions like `code`/`requestId`. Never attempt to parse `401/403` bodies as `CourseList`, and never log raw error bodies containing private info.
 
-### 19.3. Cẩn thận với HTTP 204 và 304
+### 19.3. Watch Out for HTTP `204` and `304`
 
-`204 No Content` không có response body. `304 Not Modified` liên quan conditional request/cache validation. Một HTTP client gọi `response.json()` vô điều kiện trên cả hai có thể throw; đó là lỗi của client, không phải cơ chế authentication.
+`204 No Content` has no body. `304 Not Modified` pertains to conditional caching. An HTTP client unconditionally calling `response.json()` on either will throw; that is a client bug, not an auth failure.
 
-## 20. Từ GET sang POST thử nghiệm có kiểm soát
+## 20. Moving from GET to Controlled Sandbox POSTs
 
-Sau khi GET đầu tiên thành công, consumer có thể thử một **operation ghi trong sandbox** nếu provider cấp quyền, có fixtures và chính sách cleanup rõ ràng.
+Once your first GET succeeds, you can test a **sandbox write operation** when granted write permissions, fixtures, and cleanup policies.
 
-Ví dụ nhận yêu cầu cấp chứng chỉ:
+Example certificate issuance request:
 
 ```http
 POST /v1/certificate-requests HTTP/1.1
@@ -824,7 +824,7 @@ Idempotency-Key: demo-cert-cmp-8245-01
 }
 ```
 
-Response giả định:
+Hypothetical response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -840,32 +840,32 @@ Cache-Control: no-store
 }
 ```
 
-`202` ở đây **không có nghĩa chứng chỉ đã được cấp**: chỉ xác nhận request được tiếp nhận xử lý theo hợp đồng. Nếu API thực sự tạo tài nguyên ngay lập tức, `201 Created` có thể phù hợp hơn. Chọn status theo **mốc hoàn tất**, không chỉ theo method POST.
+**`202` does not mean the certificate was issued**: it confirms only that the request was accepted for processing per contract. If an API creates a resource immediately, `201 Created` may fit better. Choose status by **completion point**, not simply because the method is POST.
 
-### 20.1. Vì sao idempotency key cần thiết?
+### 20.1. Why Is an Idempotency Key Necessary?
 
-Giả sử POST đã được server tiếp nhận, nhưng response mất giữa mạng. Consumer không biết đã tạo operation hay chưa. Khi retry **cùng ý định**:
-- Giữ **cùng key** trong thời hạn/scope provider hỗ trợ.
-- Không tạo key mới chỉ vì timeout.
-- Không tái sử dụng key cũ cho một ý định **khác**.
-- Nếu dùng lại key với payload khác, provider nên có chính sách conflict rõ.
-- Lưu operation/business ID nếu response đã nhận.
+Suppose the server accepted the POST, yet the response dropped on the network. The consumer does not know whether the operation was recorded. When retrying **the same intent**:
+- Keep **the same key** within the provider's retention and scope.
+- Never mint a fresh key simply because of a timeout.
+- Never reuse an old key for a **different** intent.
+- Reusing a key with a different payload should trigger a clear conflict policy.
+- Persist the operation/business ID once received.
 
-`Idempotency-Key` là tên header được nhiều API áp dụng nhưng **không tự có cùng behavior ở mọi provider**; tuân hợp đồng về TTL, scope, dedup và fingerprint.
+`Idempotency-Key` is a common header name, yet **behavior is not identical across all providers**; follow your contract on TTL, scope, deduplication, and payload fingerprinting.
 
-### 20.2. Những điều cần xác minh trước first POST
+### 20.2. Verify Before Sending Your First POST
 
-- Token có scope viết/cấp chứng chỉ phù hợp, không mặc định dùng `courses:read`.
-- Tenant/attempt/template ID là dữ liệu synthetic thuộc quyền.
-- Operation không gửi email/SMS/notification thật khi chưa được phép.
-- Có quota, rate limit, cleanup/retention policy.
-- Có đường đối soát nếu response mất.
-- Có quyền đọc trạng thái operation/result.
-- Không chạy lại thử nghiệm vô hạn khi gặp lỗi.
+- Token carries write/issuance scopes, not just `courses:read`.
+- Tenant, attempt, and template IDs are authorized synthetic test data.
+- Operation will not send real emails/SMS/notifications unintentionally.
+- Quotas, rate limits, and cleanup/retention rules are understood.
+- A lookup/reconciliation path exists if the response drops.
+- Caller has read permission for the operation status/result.
+- Retries are bounded on failures.
 
-## 21. Nhận diện trạng thái tác vụ bất đồng bộ
+## 21. Interpreting Asynchronous Operation Statuses
 
-Đọc operation theo URL được cấp:
+Poll the operation at its provided URL:
 
 ```http
 GET /v1/certificate-requests/cerq_demo_8245 HTTP/1.1
@@ -874,7 +874,7 @@ Authorization: Bearer SANDBOX_ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Một kết quả terminal success:
+Terminal success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -891,26 +891,26 @@ Cache-Control: no-store
 }
 ```
 
-Hai tầng thành công cần phân biệt:
-- `HTTP 200`: đã **đọc trạng thái operation** thành công.
-- `processingStatus=SUCCEEDED`: công việc đạt **mốc nghiệp vụ cuối** do provider định nghĩa.
+Distinguish two layers of success:
+- `HTTP 200`: reading **the operation status** succeeded.
+- `processingStatus=SUCCEEDED`: the background job reached its **provider-defined terminal success state**.
 
-Nếu response là `200` nhưng `processingStatus=FAILED`, nghiệp vụ **đã thất bại**. Nếu `PENDING`/`RUNNING`, cần chờ theo contract, không báo cấp chứng chỉ thành công.
+If the response is `200` with `processingStatus=FAILED`, the business task **failed**. While `PENDING`/`RUNNING`, keep waiting per contract rather than reporting the certificate issued.
 
-### 21.1. Polling có giới hạn
+### 21.1. Bounded Polling
 
-- Tôn trọng polling interval hoặc `Retry-After` khi có ý nghĩa.
-- Dùng backoff/jitter và deadline tổng.
-- Phân biệt `429`, `503` với `401`/`403`.
-- Dừng ở terminal state.
-- Hết deadline polling nghĩa **chưa biết kết quả**, không phải chắc chắn failed.
-- Không gửi lại POST chỉ vì status vẫn PENDING.
+- Honor suggested polling intervals or `Retry-After` where meaningful.
+- Apply backoff/jitter and an overall deadline.
+- Distinguish `429`, `503` from `401`/`403`.
+- Stop once a terminal state is reached.
+- Reaching the polling deadline means **outcome unknown**, not guaranteed failure.
+- Never resend the original POST simply because status is still `PENDING`.
 
-Nếu provider có webhook, cần xác thực/chữ ký và dedup; webhook là **một HTTP request khác** từ provider, không phải response cuối của POST ban đầu. Cần đường GET status để đối soát khi webhook không đến.
+If webhooks exist, verify signatures and deduplicate; webhooks arrive as **separate HTTP requests** from the provider, not the response to the initial POST. Keep a `GET` status endpoint to reconcile missed webhooks.
 
-## 22. Lời gọi collection đầu tiên và pagination
+## 22. First Collection Call and Pagination
 
-Một GET danh sách có thể trả:
+A list GET may return:
 
 ```json
 {
@@ -921,7 +921,7 @@ Một GET danh sách có thể trả:
 }
 ```
 
-Trang tiếp:
+Next page:
 
 ```http
 GET /v1/courses?limit=2&cursor=opaque_demo_cursor HTTP/1.1
@@ -930,44 +930,44 @@ Authorization: Bearer SANDBOX_ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Quy tắc:
-- Cursor là **opaque** nếu contract nói vậy, không tự decode/chỉnh sửa.
-- Giữ filter/sort/tenant context theo quy tắc provider.
-- Không dùng cursor như credential cấp quyền.
-- Tôn trọng page size maximum, không yêu cầu “all” không giới hạn.
-- Collection eventual có thể thay đổi khi phân trang; cursor không tự chứng minh snapshot.
-- `nextCursor=null` và field không tồn tại chỉ tương đương nếu schema định nghĩa vậy.
+Rules:
+- Treat cursors as **opaque** if the contract says so; never decode or edit them.
+- Keep filters, sort, and tenant context consistent per provider rules.
+- Never treat cursors as authorization credentials.
+- Respect maximum page sizes; never demand unbounded "all" pages.
+- Eventual collections can shift during traversal; cursors do not guarantee snapshots.
+- `nextCursor=null` and an omitted field are equivalent only if the schema defines them so.
 
-Quickstart đầu có thể chỉ đọc một trang; tích hợp đồng bộ toàn bộ phải theo pagination và consistency contract.
+An initial quickstart may inspect a single page; full synchronization must follow pagination and consistency contracts.
 
-## 23. Vòng đời token và quyền: lỗi có thể xuất hiện sau lần gọi đầu
+## 23. Token and Permission Lifecycles: Failures Happen After the First Call
 
-Các tình huống:
-- Token hết hạn;
-- Credential bị rotate/revoke;
-- Client giữ token cũ trong memory/cache qua deploy;
-- Issuer/audience không khớp do đổi region/env;
-- Quyền tenant bị thu hồi;
-- Clock skew làm đánh giá thời gian sai;
-- Concurrent requests cùng làm mới token gây stampede.
+Common scenarios:
+- Token expires;
+- Credentials get rotated or revoked;
+- Clients cache stale tokens across deployments;
+- Issuer/audience mismatches when switching regions/environments;
+- Tenant permissions are revoked;
+- Clock skew causes premature or late expiry checks;
+- Concurrent requests trigger a token-refresh stampede.
 
-### 23.1. Hướng dẫn xử lý
+### 23.1. Handling Guidelines
 
-1. Dựa vào `expires_in` hoặc cơ chế hạn dùng được công bố.
-2. Làm mới/lấy token sớm có biên thích hợp cho clock skew/network.
-3. Với client credentials, lấy token mới theo flow; **không tự giả định có refresh token**.
-4. Hạn chế số request đồng thời làm mới; dùng token cache an toàn.
-5. Không retry 401 vô hạn với cùng credential sai.
-6. Khi scope/tenant bị thu hồi, **không** dùng cache Permit cũ để vượt quyền.
-7. Log lý do phân loại ở mức an toàn, không ghi raw token hoặc credential metadata nhạy cảm.
+1. Track `expires_in` or published expiry rules.
+2. Refresh/reacquire tokens early with a margin for clock skew and network latency.
+3. For client credentials, request a fresh token via the token endpoint; **never assume refresh tokens exist**.
+4. Coalesce concurrent refresh requests behind a safe token cache.
+5. Never infinitely retry `401` with the same rejected credential.
+6. When a scope or tenant grant is revoked, **never** reuse stale cached permits to bypass access controls.
+7. Log failure categories safely without recording raw tokens or sensitive credential metadata.
 
-### 23.2. Quyền ít vẫn cần quản lý chặt
+### 23.2. Low-Privilege Tokens Still Require Protection
 
-Một token chỉ có `courses:read` vẫn có thể đọc danh mục riêng của tổ chức. Không coi read-only token là “không cần bảo vệ”.
+A token holding only `courses:read` can still expose private organizational catalogs. Never treat read-only tokens as "safe to ignore."
 
-## 24. Rate limit, retry và timeout
+## 24. Rate Limits, Retries, and Timeouts
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -982,84 +982,84 @@ Retry-After: 3
 }
 ```
 
-`Retry-After: 3` đưa gợi ý chờ (giây) theo semantics HTTP; nó **không cam kết** sau ba giây mọi request đều thành công. Consumer cần:
-- Retry budget và deadline tổng;
-- Exponential backoff với jitter nếu phù hợp;
-- Concurrency limit;
-- Phân biệt lỗi không retry (401 chưa có cách cấp token mới, 403, validation 400/422) và lỗi tạm thời;
-- Kiểm idempotency cho write attempts.
+`Retry-After: 3` hints waiting (in seconds) per HTTP semantics; it **does not guarantee** requests after three seconds will succeed. Consumers need:
+- Retry budgets and total deadlines;
+- Exponential backoff with jitter where appropriate;
+- Concurrency caps;
+- Separation of non-retryable errors (`401` without refresh capability, `403`, validation `400/422`) from transient ones;
+- Idempotency checks on write attempts.
 
-### 24.1. Timeout sau GET và timeout sau POST khác nhau
+### 24.1. Timeouts After GET vs Timeouts After POST Differ
 
-GET read-only thường có thể retry an toàn hơn theo HTTP semantics và điều kiện hạ tầng, trong khi POST có side effects có thể **đã commit** trước khi client timeout.
+Read-only GETs are typically safer to retry under HTTP semantics and infrastructure conditions, whereas side-effecting POSTs may **have already committed** before the client timed out.
 
-`502`/`503`/`504` hoặc connection reset sau POST không phải bằng chứng rollback. Đối soát theo idempotency key, operation ID hoặc business ID trước khi quyết định phát lệnh mới.
+`502`/`503`/`504` or connection resets after POST never prove rollback. Reconcile by idempotency key, operation ID, or business ID before issuing a new command.
 
-### 24.2. Đừng biến quickstart thành load test
+### 24.2. Never Turn a Quickstart into a Load Test
 
-Một lần GET hợp lệ nhằm chứng minh kết nối/auth/schema. Đừng cố gửi hàng nghìn request/s để “chắc API hoạt động”; kiểm thử tải cần kế hoạch riêng, môi trường được phép và safety gates.
+A single valid GET proves connectivity, auth, and schema. Never blast thousands of requests per second just to "make sure the API works"; load testing requires dedicated plans, authorized environments, and safety gates.
 
-## 25. Lỗi DNS, TLS, proxy và CORS không phải cùng một thứ
+## 25. DNS, TLS, Proxy, and CORS Errors Are Distinct Layers
 
-Có những lỗi xảy ra **trước khi có HTTP response**:
-- DNS không phân giải được host;
+Failures can happen **before any HTTP response arrives**:
+- DNS fails to resolve the host;
 - Connection refused;
-- TLS certificate validation failed;
-- Proxy bị chặn/không đăng nhập;
+- TLS certificate validation fails;
+- Proxy blocks or rejects auth;
 - Connection reset;
-- Network timeout trước response header.
+- Network timeout before response headers.
 
-### 25.1. Trình tự chẩn đoán
+### 25.1. Diagnostic Order
 
-1. Kiểm base URL và region.
-2. Kiểm DNS, VPN, firewall, IP allowlist theo provider.
-3. Kiểm HTTPS/TLS hostname và trust chain.
-4. Nếu provider dùng mTLS, kiểm client certificate/key đúng scope.
-5. Kiểm proxy forwarding header/credential theo hạ tầng.
-6. Sau khi transport hoạt động, mới kiểm token/authorization.
-7. Ghi lỗi **đã redact** và request ID nếu có, nhờ hỗ trợ đúng kênh.
+1. Verify base URL and region.
+2. Check DNS, VPN, firewall, and provider IP allowlists.
+3. Verify HTTPS/TLS hostname and certificate trust chain.
+4. If mTLS is required, verify client certificate/key and scope.
+5. Check proxy forwarding headers and credentials.
+6. Once transport succeeds, debug tokens and authorization.
+7. Capture **redacted** errors and request IDs, then escalate via the right channel.
 
-**Không dùng `curl --insecure`/`-k` để sửa lỗi certificate** trong quy trình chuẩn. Nó bỏ xác minh server, khiến Bearer token/secret có thể bị gửi tới điểm cuối giả mạo. Nếu sandbox dùng CA nội bộ, cần cấu hình trust store/CA bundle chính thức.
+**Never use `curl --insecure`/`-k` to bypass certificate errors** in standard workflows. Disabling server verification exposes bearer tokens and secrets to spoofed endpoints. If sandbox uses an internal CA, configure the official trust store/CA bundle.
 
-### 25.2. CORS chỉ được browser enforce trong ngữ cảnh thích hợp
+### 25.2. CORS Applies Only in Browser Contexts
 
-Một backend gọi API qua cURL/Node.js không thường bị chặn bởi **browser same-origin policy**. Nếu cURL được mà SPA bị CORS, cần kiểm:
-- `Access-Control-Allow-Origin` có khớp origin được phép;
-- Preflight method/headers;
-- `Authorization` hoặc custom version headers có được cho phép;
-- Credential mode, cookie flags/CSRF nếu dùng session;
-- Không dùng wildcard cùng credentialed requests khi không hợp lệ.
+A backend calling an API via cURL or Node.js is not blocked by the **browser same-origin policy**. If cURL works while an SPA hits CORS errors, check:
+- Does `Access-Control-Allow-Origin` match the allowed origin?
+- Are preflight methods and headers permitted?
+- Are `Authorization` and custom version headers allowed?
+- Are credential modes, cookie flags, and CSRF defenses configured properly for sessions?
+- Avoid wildcards alongside credentialed requests.
 
-Không bật CORS wildcard hoặc bỏ authentication chỉ để trình duyệt “chạy được”.
+Never enable wildcard CORS or disable authentication just to "make the browser work."
 
-## 26. Sandbox mock có giới hạn: một GET 200 không phải production readiness
+## 26. Sandbox Mocks Have Limits: One `200` GET Is Not Production Readiness
 
-Sandbox có thể:
-- Trả dữ liệu seed cố định hoặc fake responses;
-- Reset dữ liệu định kỳ;
-- Không gửi webhook thật;
-- Không chạy worker cấp chứng chỉ thật;
-- Có quota thấp hoặc khác production;
-- Không kiểm mọi điều kiện của provider ngoài;
-- Có endpoint thử một số thao tác có side effect thật theo policy.
+Sandboxes often:
+- Return fixed seed data or mock responses;
+- Reset data periodically;
+- Omit real webhook delivery;
+- Skip real certificate-signing workers;
+- Enforce lower or different quotas than production;
+- Skip full external provider validations;
+- Include endpoints that still trigger real side effects per policy.
 
-### 26.1. Kết quả 200 chứng minh được gì?
+### 26.1. What Does a `200` Result Prove?
 
-Một GET 200 đúng schema chứng minh cấu hình **sandbox first call** hoạt động với identity/tenant/fixture đã chọn. Nó **không tự chứng minh**:
-- Production token, issuer, audience và IAM đã sẵn;
-- Production DNS/firewall/region đúng;
-- Quota sản xuất đủ;
-- PII handling đạt yêu cầu;
-- Workflow async/webhook/tải thực được kiểm;
-- SDK xử lý đầy đủ mọi status/error/edge case.
+A schema-valid `200` GET proves your **sandbox first-call configuration** works for that identity, tenant, and fixture. It **does not prove**:
+- Production tokens, issuers, audiences, and IAM are ready;
+- Production DNS, firewalls, and regions are configured;
+- Production quotas suffice;
+- PII handling meets compliance;
+- Async workflows, webhooks, and real load work;
+- Your SDK handles all statuses, errors, and edge cases.
 
-### 26.2. Cần mô tả giới hạn trong quickstart
+### 26.2. Quickstarts Must Document Sandbox Boundaries
 
-Provider nên nêu rõ dữ liệu seed, những thao tác mock, reset schedule, retention, quota và cách xử lý sự cố. Consumer không suy từ nhãn “sandbox” rằng thao tác gửi SMS, tạo refund hoặc xóa user luôn vô hại.
+Providers should clearly document seed data, mocked actions, reset schedules, retention, quotas, and troubleshooting. Consumers must never assume the "sandbox" label guarantees SMS, refunds, or user deletions are harmless.
 
-## 27. Evidence pack để báo hỗ trợ mà không lộ secret
+## 27. Secret-Free Evidence Packs for Support
 
-Một yêu cầu hỗ trợ hữu ích có thể dùng:
+A helpful support ticket can include:
 
 ```json
 {
@@ -1079,449 +1079,448 @@ Một yêu cầu hỗ trợ hữu ích có thể dùng:
 }
 ```
 
-Không đưa vào ticket:
-- Authorization/access token/client secret/API key;
-- Cookie/session IDs;
+Never attach to tickets:
+- `Authorization` headers, access tokens, client secrets, or API keys;
+- Cookies or session IDs;
 - Raw learner PII;
-- Private key/certificate;
-- Full signed download URL;
-- Dữ liệu tenant khác.
+- Private keys or certificates;
+- Full signed download URLs;
+- Other tenants' data.
 
-### 27.1. Request ID không phải operation ID
+### 27.1. Request ID Is Not Operation ID
 
-- **Request ID:** một HTTP attempt cụ thể, để tra log.
-- **Idempotency key:** gắn retry cùng ý định theo policy.
-- **Operation ID:** tác vụ đã được tiếp nhận, có trạng thái nghiệp vụ.
+- **Request ID:** identifies a single HTTP attempt for log tracing.
+- **Idempotency key:** ties retries of the same intent together per policy.
+- **Operation ID:** identifies an accepted long-running job with business state.
 
-Khi một POST bị timeout, request ID giúp điều tra **HTTP attempt**, nhưng không đủ để khẳng định business operation chưa hoặc đã commit nếu không có cách đối soát thêm.
+When a POST times out, the request ID helps trace **that HTTP attempt**, yet cannot confirm whether the business operation committed without further reconciliation.
 
-### 27.2. Gặp tài liệu và runtime khác nhau
+### 27.2. When Docs and Runtime Disagree
 
-Ghi OpenAPI/spec version, route/method, môi trường, headers không nhạy cảm, status, schema summary, timestamp và request ID. Provider cần kiểm **contract drift**; consumer không nên tự chấp nhận schema sai đối với tài chính/chứng chỉ/quyền nhạy cảm.
+Record the OpenAPI/spec version, route/method, environment, non-sensitive headers, status, schema summary, timestamp, and request ID. Providers should fix **contract drift**; consumers must not silently relax validation on financial, credential, or permission-sensitive flows.
 
-## 28. Hành trình ví dụ: đối tác LMS gọi Courses API
+## 28. Example Walkthrough: LMS Partner Calling Courses API
 
-**Bối cảnh giả định:** LMS backend cần đồng bộ những khóa học thuộc tenant được phép.
+**Hypothetical scenario:** an LMS backend needs to sync courses belonging to an authorized tenant.
 
-Provider công bố:
+Provider publishes:
 - Sandbox API: `https://sandbox.api.example.test`.
 - Sandbox OAuth: `https://sandbox.auth.example.test/oauth2/token`.
-- API contract: `v1` trong URL.
+- API contract: `v1` in URL.
 - Client type: confidential backend.
 - OAuth grant: `client_credentials`.
 - Scope: `courses:read`.
-- Endpoint đầu tiên: `GET /v1/courses?limit=2`.
-- Response: JSON `items` và `nextCursor`.
-- Tenant ID: `tenant_demo_a` được server ràng buộc qua quyền đã xác minh.
-- Error body có `code` và `requestId`.
+- First endpoint: `GET /v1/courses?limit=2`.
+- Response: JSON `items` and `nextCursor`.
+- Tenant ID: `tenant_demo_a` bound server-side via verified permissions.
+- Error body includes `code` and `requestId`.
 
-### 28.1. Các bước đúng
+### 28.1. Correct Sequence
 
-1. Nhận tài liệu và xác minh version, môi trường.
-2. Đăng ký sandbox client và quyền `courses:read` trong tenant thử.
-3. Lưu client secret trong vault.
-4. Lấy Bearer token từ sandbox issuer.
-5. Gửi GET với `Accept: application/json`.
-6. Nhận 200, parse `items`, xác minh schema và scope tenant.
-7. Ghi status, request ID và duration, không log token.
-8. Thử trường hợp token hết hạn/thiếu scope nếu được phép.
-9. Thử pagination và data-empty.
-10. Sau khi có đủ bằng chứng, xây SDK và production readiness riêng.
+1. Read docs and verify version and environment.
+2. Register sandbox client with `courses:read` in the test tenant.
+3. Store the client secret in a secret vault.
+4. Fetch a Bearer token from the sandbox issuer.
+5. Send GET with `Accept: application/json`.
+6. Receive `200`, parse `items`, verify schema and tenant scope.
+7. Log status, request ID, and duration—without logging the token.
+8. Test expired-token and missing-scope error paths if permitted.
+9. Test pagination and empty-data cases.
+10. With evidence verified, build the SDK wrapper and separate production readiness checks.
 
-### 28.2. Lần đầu gặp 401
+### 28.2. Hitting `401` First
 
-Consumer dùng token của production issuer để gọi sandbox. Resource server từ chối vì issuer/audience không khớp. Không “khắc phục” bằng cách bỏ kiểm audience; cần dùng token sandbox đúng đăng ký.
+Consumer accidentally sent a production-issuer token to sandbox. The resource server rejects it on issuer/audience mismatch. Never "fix" this by disabling audience checks; obtain a properly registered sandbox token.
 
-### 28.3. Lần đầu gặp 403
+### 28.3. Hitting `403` Next
 
-Token hợp lệ có `courses:read`, nhưng client chưa được grant tenant `tenant_demo_a`. Cần quyền tenant thích hợp; không tăng scope thành admin vô điều kiện.
+Valid token holds `courses:read`, yet the client was not granted access to `tenant_demo_a`. Request proper tenant authorization; never escalate to blanket admin scopes.
 
-### 28.4. Trả 200 nhưng mảng rỗng
+### 28.4. Receiving `200` with an Empty Array
 
-Có thể chưa có course visible, filter sai hoặc policy chỉ cho xem subset. Hỏi provider về fixture, không thử ID ngẫu nhiên của tổ chức khác.
+There may be no visible courses, a filter mismatch, or subset visibility rules. Ask the provider for sandbox fixtures instead of guessing another organization's IDs.
 
-### 28.5. Kết quả đầu tiên đạt tiêu chí
+### 28.5. Meeting First-Call Criteria
 
-GET trả 200 JSON đúng schema, course thuộc tenant được cấp quyền, request ID có thể đối chiếu và script có thể lặp lại mà không cần lộ secret. Đây là mốc **đủ để bắt đầu tích hợp**, chưa phải chứng nhận toàn bộ production readiness.
+GET returns schema-valid `200` JSON, courses belong to the authorized tenant, request IDs correlate cleanly, and the script repeats reliably without exposing secrets. This milestone **clears you to start building the integration**, not to skip production readiness.
 
-## 29. Điều kiện chuyển từ sandbox sang production
+## 29. Promoting from Sandbox to Production
 
-Một checklist readiness cần:
-- Production client registration và secret riêng;
-- Token issuer/audience đúng;
-- Production region, allowlist/mTLS và tenant grants;
-- API version/SDK đã chốt;
-- Timeout/retry/backoff/idempotency;
-- Pagination, data consistency và schema validation;
-- 401/403/404/429/5xx handling;
-- Monitoring errors, p95/p99 latency và correlation IDs;
-- Webhook signature/retention nếu có;
-- PII privacy, encryption, log retention;
-- Quota và SLA/SLO của provider;
-- Runbook, kênh hỗ trợ, rollback và incident response;
-- Negative tests và permission isolation;
-- Bản xác nhận hành vi sandbox mock khác production.
+A production readiness checklist requires:
+- Dedicated production client registration and separate secret;
+- Correct production token issuer and audience;
+- Production region, IP allowlists/mTLS, and tenant grants;
+- Pinned API version and SDK release;
+- Configured timeouts, retries, backoff, and idempotency;
+- Pagination, consistency handling, and schema validation;
+- Complete `401/403/404/429/5xx` handling;
+- Error monitoring, p95/p99 latency tracking, and correlation IDs;
+- Webhook signature verification and retention if applicable;
+- PII privacy, encryption, and log retention compliance;
+- Confirmed provider quotas and SLAs/SLOs;
+- Runbooks, support channels, rollback, and incident response;
+- Negative tests and permission isolation tests;
+- Written verification of how sandbox mocks differ from live production.
 
-**Không chỉ thay chuỗi `sandbox.api` thành `api` trong cấu hình** rồi coi đã xong. Credentials, network, data policy và hành vi upstream có thể khác đáng kể.
+**Never simply swap `sandbox.api` to `api` in config** and call it done. Credentials, networking, data policies, and upstream behavior can differ substantially.
 
-## 30. Bảng xử lý nhanh theo triệu chứng
+## 30. Quick Symptom-Based Triage Table
 
-| Quan sát | Kiểm điều gì? | Tránh điều gì? |
+| Observation | What to check | What to avoid |
 | --- | --- | --- |
-| Không resolve host | Base URL, DNS, proxy, VPN. | Đổi bừa sang production. |
-| TLS validation fail | Hostname, certificate chain, trust store. | `--insecure`. |
-| 400 | Query/headers/body/version. | Retry không thay đổi input. |
-| 401 | Bearer/API key, token expiry, issuer/audience. | Bỏ authentication hoặc gửi secret vào ticket. |
-| 403 | Scope, role, tenant/resource grant. | Dùng admin token ngoài quyền. |
-| 404 | ID/path/version, visibility, policy. | Dò resource ID khác. |
-| 405 | HTTP method. | Cố gửi GET tới POST-only route. |
-| 406 | Accept/media type. | Bỏ negotiation không có căn cứ. |
-| 415 | Request Content-Type. | Đoán kiểu body. |
-| 422 | Business validation. | Bỏ kiểm constraints. |
-| 429 | Rate limit/quota. | Thêm concurrency/retry storm. |
-| 502/503/504 | Gateway/dependency/unavailable. | Suy POST chắc chắn rollback. |
-| 200 + items rỗng | Test fixture, filter, tenant scope. | Tự tạo dữ liệu production. |
-| 202 + PENDING | Operation status. | Báo nghiệp vụ đã hoàn tất. |
-| 200 nhưng schema sai | Version, content negotiation, contract drift. | Parse tùy tiện hoặc bỏ schema check. |
-| Browser CORS error | Preflight/origin/allowed headers/credentials. | Wildcard CORS thiếu kiểm soát. |
+| Host fails to resolve | Base URL, DNS, proxy, VPN. | Blindly switching to production. |
+| TLS validation fails | Hostname, cert chain, trust store. | `--insecure`. |
+| `400` | Query/headers/body/version. | Retrying identical invalid input. |
+| `401` | Bearer/API key, token expiry, issuer/audience. | Disabling auth or pasting secrets in tickets. |
+| `403` | Scope, role, tenant/resource grant. | Requesting unneeded admin privileges. |
+| `404` | ID/path/version, visibility, policy. | Probing other resource IDs. |
+| `405` | HTTP method. | Sending GET to POST-only routes. |
+| `406` | `Accept`/media type. | Removing negotiation blindly. |
+| `415` | Request `Content-Type`. | Guessing body serialization. |
+| `422` | Business validation. | Bypassing constraints. |
+| `429` | Rate limits/quotas. | Increasing concurrency or retry storms. |
+| `502/503/504` | Gateway/dependency unavailability. | Assuming POST rolled back. |
+| `200` + empty `items` | Test fixtures, filters, tenant scope. | Creating live production test data. |
+| `202` + `PENDING` | Operation status. | Reporting business task complete. |
+| `200` with unexpected schema | Version, content negotiation, contract drift. | Silencing schema errors blindly. |
+| Browser CORS error | Preflight, origin, allowed headers, credentials. | Wildcard CORS without controls. |
 
-## 31. Tiêu chí chấp nhận Given–When–Then
+## 31. Acceptance Criteria (Given–When–Then)
 
-### AC-01 — Quickstart đủ thông tin tự thực hiện first call
-
-```gherkin
-Given một consumer mới có tài liệu API
-When consumer tìm hướng dẫn lời gọi đầu tiên
-Then có sandbox URL, API version, method/path và expected response
-And có security scheme, scope và dữ liệu thử phù hợp
-And không cần đoán production credential hoặc tenant
-```
-
-### AC-02 — Credentials không dùng chéo môi trường
+### AC-01 — Quickstart Provides Everything Needed for First Call
 
 ```gherkin
-Given sandbox và production có issuer/audience riêng
-When client dùng token sandbox gọi production API
-Then resource server từ chối theo authentication policy
-And không tự chuyển môi trường hoặc bỏ validation
+Given a new consumer with the API documentation
+When the consumer looks up the first-call guide
+Then sandbox URL, API version, method/path, and expected response are clear
+And security scheme, scopes, and test data fixtures are documented
+And no guessing of production credentials or tenants is needed
 ```
 
-### AC-03 — GET đầu tiên thành công và đúng quyền
+### AC-02 — Credentials Do Not Cross Environments
 
 ```gherkin
-Given client có token sandbox hợp lệ với courses:read
-And client đã được cấp quyền đọc tenant A
-When GET /v1/courses?limit=2 tới sandbox
-Then response 200 có JSON đúng schema
-And dữ liệu trả về không vượt tenant/resource permission
+Given sandbox and production have separate issuers and audiences
+When a client sends a sandbox token to the production API
+Then the resource server rejects it per authentication policy
+And never auto-switches environments or skips validation
 ```
 
-### AC-04 — Empty collection hợp lệ
+### AC-03 — First GET Succeeds with Proper Permissions
 
 ```gherkin
-Given một tenant chưa có course visible
-When client có quyền gọi GET list
-Then API có thể trả 200 cùng items rỗng theo contract
-And client không tự coi empty list là lỗi authentication
+Given the client holds a valid sandbox token with courses:read
+And the client is granted read access to tenant A
+When calling GET /v1/courses?limit=2 in sandbox
+Then response 200 contains schema-valid JSON
+And returned records never exceed tenant/resource permissions
 ```
 
-### AC-05 — Không có token phải xử lý 401
+### AC-04 — Empty Collections Are Valid
 
 ```gherkin
-Given GET yêu cầu Bearer access token
-When client gửi thiếu hoặc sai credential
-Then API từ chối theo authentication contract
-And không trả dữ liệu được bảo vệ
+Given a tenant with no visible courses
+When an authorized client calls GET list
+Then the API may return 200 with an empty items array per contract
+And the client does not treat an empty list as an auth error
 ```
 
-### AC-06 — Token hết hạn không bị retry vô hạn
+### AC-05 — Missing Credentials Must Yield `401`
 
 ```gherkin
-Given token client đã hết hạn
-When API trả 401 invalid_token
-Then client không phát lại vô hạn với cùng token
-And dùng flow lấy token mới được provider hỗ trợ khi phù hợp
+Given GET requires a Bearer access token
+When the client sends missing or invalid credentials
+Then the API rejects per the authentication contract
+And returns no protected data
 ```
 
-### AC-07 — Đúng token nhưng thiếu scope
+### AC-06 — Expired Tokens Are Not Retried Infinitely
 
 ```gherkin
-Given token hợp lệ chỉ có scope courses:read
-When caller gọi POST cần certificates:issue
-Then API từ chối theo authorization policy
-And không coi authentication success là quyền ghi
+Given the client's token has expired
+When the API returns 401 invalid_token
+Then the client stops retrying endlessly with the same token
+And uses the provider-supported token acquisition flow where appropriate
 ```
 
-### AC-08 — Cô lập tenant
+### AC-07 — Valid Token Missing Required Scope
 
 ```gherkin
-Given caller chỉ được phép đọc tenant A
-When caller thử GET resource của tenant B
-Then API không tiết lộ dữ liệu tenant B
-And không tin tenantId do caller tự khai làm bằng chứng quyền
+Given a valid token carrying only courses:read
+When the caller invokes a POST requiring certificates:issue
+Then the API denies access per authorization policy
+And does not equate authentication success with write permission
 ```
 
-### AC-09 — JSON đầu vào dùng Content-Type đúng
+### AC-08 — Tenant Isolation
 
 ```gherkin
-Given POST được công bố nhận application/json
-When client gửi một request body media type không hỗ trợ
-Then API từ chối theo contract với lỗi phù hợp
-And không đoán schema body từ nội dung không đáng tin
+Given the caller is authorized only for tenant A
+When the caller attempts to GET a resource belonging to tenant B
+Then the API reveals no tenant B data
+And never trusts a self-declared tenantId as permission proof
 ```
 
-### AC-10 — Accept chọn response, không mô tả request body
+### AC-09 — JSON Inputs Require Exact `Content-Type`
 
 ```gherkin
-Given GET endpoint trả JSON
-When client gửi Accept application/json không kèm request body
-Then response thành công có Content-Type JSON phù hợp
-And client không bị yêu cầu Content-Type JSON vô lý cho GET không body
+Given POST is documented to accept application/json
+When a client sends an unsupported body media type
+Then the API rejects per contract with the appropriate status
+And never guesses body schemas from untrusted content
 ```
 
-### AC-11 — Rate limit được tôn trọng
+### AC-10 — `Accept` Negotiates Response, Not Request Body
 
 ```gherkin
-Given sandbox giới hạn số request của caller
-When caller vượt quota
-Then API có thể trả 429 theo contract
-And client áp retry budget/backoff thay vì tăng tải không giới hạn
+Given a GET endpoint returning JSON
+When the client sends Accept: application/json with no request body
+Then the successful response carries an appropriate JSON Content-Type
+And the client is not forced to send Content-Type: application/json on bodyless GETs
 ```
 
-### AC-12 — Lỗi hỗ trợ có request ID
+### AC-11 — Rate Limits Are Respected
 
 ```gherkin
-Given một request hợp lệ gặp 5xx và provider hỗ trợ requestId
-When consumer chuẩn bị hỗ trợ
-Then có thời điểm, route, HTTP status, errorCode và requestId
-And không chia sẻ secret hoặc PII thô
+Given sandbox enforces caller request limits
+When the caller exceeds quota
+Then the API may return 429 per contract
+And the client applies retry budgets/backoff instead of flooding traffic
 ```
 
-### AC-13 — Timeout POST không nhân đôi nghiệp vụ
+### AC-12 — Support Errors Include Request IDs
 
 ```gherkin
-Given POST với idempotency key K đã được server tiếp nhận
-And HTTP response bị mất
-When client retry cùng ý định trong scope/TTL hỗ trợ
-Then API liên kết với kết quả/operation ban đầu theo contract
-And không tạo side effect trùng chỉ vì retry
+Given a valid request encounters 5xx and the provider supports requestId
+When the consumer prepares a support report
+Then timestamp, route, HTTP status, errorCode, and requestId are captured
+And no secrets or raw PII are shared
 ```
 
-### AC-14 — 202 chưa phải nghiệp vụ thành công
+### AC-13 — POST Timeouts Do Not Duplicate Business Effects
 
 ```gherkin
-Given POST certificate request trả 202 cùng operationId
-When client nhận processingStatus PENDING
-Then client không coi chứng chỉ đã được phát hành
-And có thể tra operation đến SUCCEEDED hoặc FAILED
+Given a POST with idempotency key K was accepted by the server
+And the HTTP response was lost
+When the client retries the same intent within supported scope/TTL
+Then the API resolves to the original result/operation per contract
+And creates no duplicate side effects on retry
 ```
 
-### AC-15 — Status operation cần phân quyền
+### AC-14 — `202` Is Not Terminal Business Success
 
 ```gherkin
-Given operation thuộc tenant A
-And client tenant B biết operationId
-When client B GET operation
-Then không trả trạng thái hoặc kết quả nhạy cảm ngoài quyền
-And áp policy hiện hành của operation/resource
+Given a POST certificate request returns 202 with operationId
+When the client sees processingStatus PENDING
+Then the client does not treat the certificate as issued
+And tracks the operation until SUCCEEDED or FAILED
 ```
 
-### AC-16 — Không bỏ TLS verification
+### AC-15 — Operation Status Requires Authorization
 
 ```gherkin
-Given sandbox dùng HTTPS
-When server certificate không hợp lệ theo trust policy
-Then client không coi kết nối là an toàn
-And không gửi credential bằng cách tắt certificate verification
+Given an operation belongs to tenant A
+And a tenant B client knows the operationId
+When client B calls GET on the operation
+Then no sensitive status or result leaks outside permissions
+And active operation/resource access policies apply
 ```
 
-### AC-17 — Thông tin support được redact
+### AC-16 — Never Disable TLS Verification
 
 ```gherkin
-Given request trả lỗi kèm requestId
-When consumer mở ticket hỗ trợ
-Then ticket chỉ gồm environment, version, method/path, status, errorCode và mốc thời gian thích hợp
-And không chứa Authorization, client secret, cookie hoặc PII
+Given sandbox uses HTTPS
+When the server certificate fails trust verification
+Then the client refuses to treat the connection as secure
+And never transmits credentials with certificate verification disabled
 ```
 
-### AC-18 — OpenAPI phù hợp runtime
+### AC-17 — Support Evidence Is Redacted
 
 ```gherkin
-Given provider công bố OpenAPI cho GET courses
-When chạy contract test được phép trên sandbox
-Then method, parameters, auth và response schema phù hợp spec
-And mọi sai khác được ghi nhận để xử lý contract drift
+Given a failed request returns a requestId
+When the consumer opens a support ticket
+Then the ticket includes environment, version, method/path, status, errorCode, and timestamp
+And excludes Authorization headers, client secrets, cookies, or PII
 ```
 
-### AC-19 — Không gọi nhầm production khi test
+### AC-18 — OpenAPI Matches Runtime
 
 ```gherkin
-Given script integration test thiếu xác nhận environment
-When người dùng chạy lệnh thử nghiệm
-Then script từ chối hoặc yêu cầu cấu hình sandbox được phép
-And không tự fallback sang production URL
+Given the provider publishes OpenAPI for GET courses
+When authorized contract tests run against sandbox
+Then method, parameters, auth, and response schema match the spec
+And any discrepancy is logged to resolve contract drift
 ```
 
-### AC-20 — Credential rotation an toàn
+### AC-19 — Tests Never Accidentally Hit Production
 
 ```gherkin
-Given client credential cần rotate
-When tích hợp nhận secret mới
-Then lưu secret qua kênh quản lý được phê duyệt
-And không ghi secret vào repository, logs hoặc support ticket
+Given an integration test script lacks explicit environment selection
+When executed
+Then the script fails fast or requires approved sandbox configuration
+And never falls back to production URLs automatically
 ```
 
-### AC-21 — CORS được cấu hình có chủ đích
+### AC-20 — Safe Credential Rotation
 
 ```gherkin
-Given browser frontend muốn gửi Authorization cross-origin
-When preflight không được chấp nhận
-Then nhóm kiểm origin, methods, allowed headers và credential mode
-And không bật wildcard CORS hoặc bỏ authentication tùy tiện
+Given client credentials require rotation
+When the integration receives the new secret
+Then it stores the secret in an approved secret vault
+And never commits secrets to repos, logs, or support tickets
 ```
 
-### AC-22 — Cursor tiếp tục đúng phạm vi
+### AC-21 — Intentional CORS Configuration
 
 ```gherkin
-Given GET list trả cursor cho tenant A
-When client đọc trang tiếp theo
-Then giữ filter/sort và quyền theo contract
-And cursor không trở thành công cụ xem dữ liệu tenant khác
+Given a browser frontend wants to send Authorization cross-origin
+When preflight fails
+Then the team verifies allowed origins, methods, headers, and credential modes
+And never enables open wildcards or drops authentication arbitrarily
 ```
 
-### AC-23 — Sandbox mocks được công bố
+### AC-22 — Cursors Respect Scoping
 
 ```gherkin
-Given sandbox dùng mock cho external signing
-When client thử cấp chứng chỉ
-Then tài liệu nêu rõ side effects nào là mock và giới hạn kiểm chứng
-And không tuyên bố production workflow đã được thử toàn bộ
+Given GET list returns a cursor for tenant A
+When the client fetches the next page
+Then filters, sort, and permissions remain enforced per contract
+And cursors never become a cross-tenant data access vector
 ```
 
-### AC-24 — Readiness production được đánh giá riêng
+### AC-23 — Sandbox Mocks Are Disclosed
 
 ```gherkin
-Given lời gọi đầu tiên trên sandbox đã đạt
-When đội tích hợp chuẩn bị triển khai production
-Then đăng ký production identity, token issuer/audience, quyền và mạng riêng
-And kiểm monitoring, error paths, quotas và bảo mật trước go-live
+Given sandbox mocks external certificate signing
+When a client tests issuing certificates
+Then documentation states which side effects are mocked and verification limits
+And never claims the entire production workflow has been proven
 ```
 
-## 32. Bài thực hành: tích hợp LMS với Learning API
+### AC-24 — Production Readiness Assessed Independently
 
-**Bối cảnh:** Một LMS backend cần đồng bộ khóa học cho một tổ chức. Provider hỗ trợ OAuth client credentials trong sandbox, trả JSON phân trang và yêu cầu quyền `courses:read`.
+```gherkin
+Given the first sandbox call passed
+When the team prepares for production go-live
+Then production identities, token issuers/audiences, permissions, and networking are configured
+And monitoring, error paths, quotas, and security are verified prior to launch
+```
 
-### 32.1. Nhiệm vụ thực hành
+## 32. Practical Exercise: Integrating an LMS with Learning API
 
-1. Viết bảng onboarding gồm document version, API base URL, auth server, scope, tenant thử, data fixtures, quota và support.
-2. Nêu vì sao backend đồng bộ catalog có thể dùng client credentials; khi nào phải dùng authorization code + PKCE.
-3. Vẽ chuỗi: lấy token → GET `/v1/courses` → parse JSON → lưu request ID.
-4. Viết lệnh curl sử dụng biến môi trường và không hardcode token.
-5. Kiểm trường hợp success `items=[]`, phân biệt với 401/403.
-6. Mô tả tối thiểu ba nguyên nhân của 401 và ba nguyên nhân của 403.
-7. Thiết kế cấu hình để test script không thể gọi nhầm production.
-8. Viết response `400`, `401`, `403`, `429` minh họa với errorCode/requestId.
-9. Đề xuất cách xin fixture sandbox chính thức nếu không có course visible.
-10. Nếu thử POST cấp chứng chỉ, chỉ rõ scope, data synthetic, idempotency key và cách tra operation.
-11. Mô tả cách xử lý response POST mất giữa mạng.
-12. Thiết kế retry budget/backoff cho `429` và kiểm expiry/token refresh policy.
-13. Viết một evidence pack không có secret để báo lỗi schema khác docs.
-14. Viết ba Given–When–Then cho success GET, wrong tenant và expired token.
-15. Lập checklist production readiness tách khỏi kết quả sandbox.
+**Context:** An LMS backend must sync courses for one organization. The provider supports OAuth client credentials in sandbox, returns paginated JSON, and requires `courses:read`.
 
-### 32.2. Đáp án định hướng
+### 32.1. Practice Tasks
 
-Một phương án:
-- **GET đầu tiên:** `GET /v1/courses?limit=2`.
-- **Auth:** Bearer token cấp bằng client credentials từ **sandbox auth server**, có `courses:read`.
-- **Quyền:** server xác minh tenant và resource, không chỉ scope.
-- **Expected result:** 200 JSON `items`/`nextCursor`, kể cả danh sách rỗng khi hợp lệ.
-- **Error handling:** 401 kiểm identity/token; 403 kiểm scope/tenant/role; 429 backoff có budget.
-- **POST:** dùng idempotency key và status endpoint nếu được phép; 202 không phải terminal success.
-- **Safety:** giữ secret trong vault, không dùng `--insecure`, không test ở production.
-- **Support:** request ID và schema summary đã che dữ liệu.
-- **Go-live:** production credentials, region, ACLs, quotas và monitoring được xác nhận riêng.
+1. Build an onboarding table listing doc version, API base URL, auth server, scope, test tenant, fixtures, quotas, and support.
+2. Explain why backend catalog sync fits client credentials, and when authorization code + PKCE is required instead.
+3. Diagram the flow: fetch token → GET `/v1/courses` → parse JSON → store request ID.
+4. Write a cURL command using environment variables without hardcoded tokens.
+5. Handle valid `items=[]` and distinguish it from `401`/`403`.
+6. List at least three causes of `401` and three causes of `403`.
+7. Design configuration safeguards so test scripts cannot hit production by mistake.
+8. Write illustrative `400`, `401`, `403`, and `429` responses with `errorCode` and `requestId`.
+9. Explain how to request official sandbox fixtures if no visible courses appear.
+10. If testing a POST certificate request, specify scope, synthetic data, idempotency key, and operation polling.
+11. Describe recovery when a POST response is lost mid-network.
+12. Design a retry budget/backoff strategy for `429` and a token expiry/refresh policy.
+13. Draft a secret-free evidence pack to report a schema mismatch against docs.
+14. Write three Given–When–Then scenarios for successful GET, wrong tenant, and expired token.
+15. Create a production readiness checklist separate from sandbox validation.
 
-### 32.3. Một chuỗi kết quả cần giải thích
+### 32.2. Guided Solution Outline
+
+One solid approach:
+- **First GET:** `GET /v1/courses?limit=2`.
+- **Auth:** Bearer token from the **sandbox auth server** via client credentials with `courses:read`.
+- **Permissions:** Server checks tenant and resource access, not scopes alone.
+- **Expected result:** `200` JSON with `items`/`nextCursor`, including valid empty lists.
+- **Error handling:** `401` checks identity/token; `403` checks scope/tenant/role; `429` uses budgeted backoff.
+- **POST:** Uses idempotency key and status endpoint if authorized; `202` is not terminal completion.
+- **Safety:** Secrets stay in vault; never pass `--insecure`; never test against production.
+- **Support:** Request IDs and redacted schema summaries.
+- **Go-live:** Production credentials, region, ACLs, quotas, and monitoring verified independently.
+
+### 32.3. Interpreting a Progression of Outcomes
 
 ```text
-Lần 1: DNS/TLS failure
-  -> Kiểm URL, proxy, trust store; không tắt TLS verification.
+Attempt 1: DNS/TLS failure
+  -> Check URL, proxy, trust store; never disable TLS verification.
 
-Lần 2: 401 INVALID_ACCESS_TOKEN
-  -> Kiểm Bearer token, issuer/audience/expiry.
+Attempt 2: 401 INVALID_ACCESS_TOKEN
+  -> Check Bearer token, issuer/audience/expiry.
 
-Lần 3: 403 INSUFFICIENT_PERMISSION
-  -> Kiểm scope và tenant/resource grant.
+Attempt 3: 403 INSUFFICIENT_PERMISSION
+  -> Check scopes and tenant/resource grants.
 
-Lần 4: 200 {"items":[],"nextCursor":null}
-  -> GET hợp lệ, nhưng hiện không có course visible.
+Attempt 4: 200 {"items":[],"nextCursor":null}
+  -> Valid GET, though no visible courses currently exist.
 
-Lần 5: 200 {"items":[{"courseId":"course_demo_101"}],"nextCursor":null}
-  -> Đã xác minh sample representation thuộc quyền thử nghiệm.
+Attempt 5: 200 {"items":[{"courseId":"course_demo_101"}],"nextCursor":null}
+  -> Verified sample representation within test permissions.
 ```
 
-Lần 5 đủ chứng minh **first call** với fixture cụ thể, không chứng minh toàn bộ API production đúng hoặc không còn edge cases.
+Attempt 5 proves the **first call** against a specific fixture—not that the entire production API is bug-free or edge-case complete.
 
-## 33. Những hiểu lầm thường gặp
+## 33. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate understanding |
 | --- | --- | --- |
-| “Có URL là gọi được ngay.” | Thiếu version, auth, scope, tenant. | Đọc contract và điều kiện tiên quyết. |
-| “401 và 403 như nhau.” | Xin token mới không sửa quyền. | Tách authentication và authorization. |
-| “Token hợp lệ xem mọi resource.” | Rò dữ liệu tenant. | Kiểm object/tenant permissions. |
-| “Client credentials đại diện user.” | Sai mô hình ủy quyền dữ liệu cá nhân. | Token là danh tính app, không tự có user consent. |
-| “Client secret có thể ở SPA/mobile.” | Secret bị trích xuất. | Dùng flow public client phù hợp, bảo vệ secret tại backend. |
-| “Bearer token chỉ là metadata.” | Credential bị lộ. | Đối xử như secret. |
-| “Basic Base64 là mã hóa mạnh.” | Lộ thông tin client nếu thiếu TLS. | TLS và bảo vệ credential là bắt buộc. |
-| “Sandbox luôn không có side effects.” | Gửi email/SMS hay tạo phí thật. | Kiểm chính sách provider. |
-| “Sandbox token gọi production được.” | Sai issuer/audience và quyền. | Tách client registration. |
-| “GET luôn cần Content-Type JSON.” | Gửi header không cần thiết. | Accept chọn response, Content-Type mô tả body. |
-| “Items rỗng tức API lỗi.” | Tạo data thật hoặc xin quyền thừa. | Có thể là kết quả đúng theo filter/tenant. |
-| “HTTP 200 luôn có JSON body.” | Parse lỗi với 204/304/stream. | Đọc status/media type. |
-| “Curl exit 0 nghĩa HTTP thành công.” | Bỏ qua 401/500. | Kiểm HTTP status. |
-| “curl trong Windows là cùng CLI.” | Flags lỗi do alias. | Dùng curl.exe/PowerShell cmdlet. |
-| “TLS lỗi thì thêm -k.” | Mất xác minh server. | Sửa trust/certificate. |
-| “CORS chặn mọi HTTP client.” | Chẩn đoán sai. | Browser enforce CORS, không phải backend thông thường. |
-| “403 thì xin quyền admin.” | Vượt least privilege. | Xin đúng action/tenant/resource grant. |
-| “202 là cấp chứng chỉ thành công.” | Báo hoàn tất quá sớm. | Tra terminal operation status. |
-| “POST timeout nghĩa không ghi gì.” | Tạo duplicate. | Idempotency và đối soát. |
-| “Request ID là operation ID.” | Không tra được nghiệp vụ dài. | Phân biệt attempt và job. |
-| “OpenAPI tồn tại nghĩa runtime đúng.” | Contract drift bị bỏ qua. | Test end-to-end. |
-| “Sandbox first call pass là production ready.” | Bỏ quotas, region, auth và monitoring. | Readiness riêng. |
-| “Gửi token vào support cho tiện.” | Lộ credential. | Evidence pack đã redact. |
+| "Having the URL means I can call it right away." | Missing version, auth, scope, tenant. | Read contract and prerequisites first. |
+| "`401` and `403` are the same." | Refreshing tokens fails to fix missing grants. | Separate authentication from authorization. |
+| "A valid token can read every resource." | Cross-tenant data exposure. | Enforce object and tenant permissions. |
+| "Client credentials represent an end user." | Wrong delegation model for personal data. | Token represents the app, without user consent. |
+| "Client secrets belong in SPAs/mobile apps." | Secrets get extracted from clients. | Use public-client flows; keep secrets server-side. |
+| "Bearer tokens are just metadata." | Credentials leak in logs/URLs. | Treat tokens strictly as secrets. |
+| "Basic Base64 is strong encryption." | Client credentials leak without TLS. | TLS and secret hygiene are mandatory. |
+| "Sandboxes never cause real side effects." | Real emails/SMS or charges fire. | Read provider sandbox policies. |
+| "Sandbox tokens work in production." | Mismatched issuers/audiences and permissions. | Separate client registrations by environment. |
+| "GET always needs `Content-Type: application/json`." | Unnecessary header confusion. | `Accept` picks response type; `Content-Type` describes body. |
+| "Empty `items` means the API is broken." | Creating fake prod data or over-requesting permissions. | Empty lists can be valid per filter/tenant. |
+| "HTTP `200` always has a JSON body." | Crashes on `204/304`/streams. | Inspect status and media type before parsing. |
+| "cURL exit `0` means HTTP succeeded." | Silently ignores `401/500`. | Inspect HTTP status explicitly. |
+| "`curl` in Windows PowerShell is the cURL CLI." | Flag errors from alias. | Invoke `curl.exe` or PowerShell cmdlets. |
+| "Fix TLS errors with `-k`." | Disables server identity checks. | Fix trust store and certificates instead. |
+| "CORS blocks all HTTP clients." | Misdiagnosing network issues. | Browsers enforce CORS, not typical backend clients. |
+| "On `403`, request admin privileges." | Violates least privilege. | Request only the exact action/tenant/resource grant. |
+| "`202` means the certificate was issued." | Premature completion alerts. | Poll until terminal operation state. |
+| "POST timeout means nothing was written." | Duplicate orders or issuances. | Use idempotency and reconciliation. |
+| "Request ID equals operation ID." | Cannot track async jobs. | Distinguish HTTP attempt IDs from async job IDs. |
+| "OpenAPI exists, so runtime matches it." | Contract drift goes unnoticed. | Run end-to-end verification tests. |
+| "Sandbox first call passed, ready for production." | Misses quotas, regions, auth, monitoring. | Complete separate production readiness checks. |
+| "Paste the token into support tickets for speed." | Credential compromise. | Share redacted evidence packs only. |
 
-## 34. Checklist bàn giao quickstart và first call
+## 34. Quickstart and First-Call Handoff Checklist
 
-- [ ] Đã mô tả mục tiêu và endpoint GET đầu tiên **không gây side effect** theo contract.
-- [ ] Có sandbox URL, production URL, API version và vùng triển khai nếu cần.
-- [ ] OpenAPI/reference docs có method/path/query/headers/schemas/status.
-- [ ] Có cơ chế auth đúng theo loại consumer, kèm cách nhận credential an toàn.
-- [ ] OAuth flow, token URL, scopes, issuer/audience được provider công bố.
-- [ ] Không có secret/token thật trong ví dụ, code, ticket hoặc log.
-- [ ] Có tenant/fixtures/dữ liệu synthetic rõ ràng và chính sách reset.
-- [ ] Có mô tả mock vs real side effects trong sandbox.
-- [ ] Có ví dụ HTTP GET với `Authorization` và `Accept` phù hợp.
-- [ ] Có cURL dùng biến môi trường, kiểm HTTP status và không log token.
-- [ ] Có lưu ý curl.exe/Invoke-RestMethod trên PowerShell nếu consumer dùng Windows.
-- [ ] Có hướng dẫn kiểm JSON schema và trường hợp danh sách rỗng.
-- [ ] Có phân biệt 401, 403, 404, 429, 5xx, DNS/TLS và CORS.
-- [ ] Có request ID, error code và evidence pack phục vụ support.
-- [ ] Có rate limit, retry budget, backoff/Retry-After và timeout phù hợp.
-- [ ] GET không đòi quyền admin/ghi khi chỉ kiểm read.
-- [ ] Client không tự chuyển sang production khi cấu hình sandbox thiếu.
-- [ ] TLS verification được giữ, không dùng `--insecure` làm cách sửa.
-- [ ] Browser auth/CORS/PKCE/cookies đúng ngữ cảnh nếu áp dụng.
-- [ ] Nếu thử POST, có quyền sandbox, synthetic data, idempotency/cleanup policy.
-- [ ] Nếu POST 202, có operation ID/status endpoint và terminal outcome.
-- [ ] Không kết luận POST rollback chỉ vì response timeout/5xx.
-- [ ] Có hướng dẫn pagination, filter, data freshness và default bounds.
-- [ ] Có token expiry, rotation, revocation và secret incident process.
-- [ ] Có negative tests cho wrong token, wrong tenant, wrong scope và invalid input.
-- [ ] Có cách xử lý schema/runtime khác OpenAPI mà không âm thầm bỏ validation.
-- [ ] Có kênh hỗ trợ, nơi dùng request ID và cách bảo vệ PII.
-- [ ] Production readiness được kiểm riêng về auth, network, quotas, privacy, observability.
-- [ ] Ví dụ ghi rõ domain/credential giả, không thể gọi trực tiếp.
+- [ ] Clearly defined the goal and a **non-side-effecting** first GET endpoint per contract.
+- [ ] Documented sandbox URL, production URL, API version, and deployment regions if applicable.
+- [ ] OpenAPI/reference docs specify method/path/query/headers/schemas/statuses.
+- [ ] Auth mechanism matches consumer type with secure credential onboarding instructions.
+- [ ] OAuth flows, token URLs, scopes, and issuers/audiences are published by the provider.
+- [ ] Zero real secrets or tokens appear in examples, code, tickets, or logs.
+- [ ] Clear tenant, fixtures, synthetic data, and reset policies are documented.
+- [ ] Sandbox docs clarify mocked vs real side effects.
+- [ ] HTTP GET example includes proper `Authorization` and `Accept` headers.
+- [ ] cURL snippets use environment variables, check HTTP status, and avoid logging tokens.
+- [ ] Windows consumers get explicit notes on `curl.exe` vs `Invoke-RestMethod`.
+- [ ] Guidance covers JSON schema checks and valid empty collections.
+- [ ] Clearly distinguishes `401`, `403`, `404`, `429`, `5xx`, DNS/TLS, and CORS failures.
+- [ ] Documents request IDs, error codes, and support evidence packs.
+- [ ] Specifies rate limits, retry budgets, backoff/`Retry-After`, and timeouts.
+- [ ] First GET requires no admin or write permissions solely to check connectivity.
+- [ ] Client scripts fail fast instead of falling back to production when sandbox config is missing.
+- [ ] TLS verification stays enabled; `--insecure` is never used as a workaround.
+- [ ] Browser auth, CORS, PKCE, and cookie policies are covered where relevant.
+- [ ] Sandbox POST trials enforce sandbox permissions, synthetic data, idempotency, and cleanup.
+- [ ] `202` POST flows document operation IDs, status endpoints, and terminal states.
+- [ ] Never assumes POST rolled back purely from timeouts or `5xx` errors.
+- [ ] Covers pagination, filtering, data freshness, and default bounds.
+- [ ] Covers token expiry, rotation, revocation, and leaked-secret response.
+- [ ] Negative tests cover wrong tokens, wrong tenants, wrong scopes, and invalid inputs.
+- [ ] Defines escalation for schema/runtime drift without silently dropping validation.
+- [ ] Support channels, request ID usage, and PII protection are documented.
+- [ ] Production readiness verifies auth, networking, quotas, privacy, and observability separately.
+- [ ] Examples explicitly state domains and credentials are synthetic and non-callable.
 
-**Ghi nhớ:** Lời gọi API đầu tiên nên bắt đầu từ **đặc tả đúng phiên bản**, **sandbox và tenant đúng**, **cơ chế xác thực phù hợp loại consumer**, credential được quản lý an toàn và một **GET read-only có quyền tối thiểu**. Kết quả thành công cần đúng **HTTP status, media type, schema, dữ liệu và phạm vi quyền**; lỗi phải được phân loại bằng status, error code và request ID mà không lộ bí mật. Sau mốc GET đầu tiên, mới mở rộng sang **pagination, POST với idempotency, async operation, retry và quy trình production readiness** để giữ toàn vẹn hợp đồng tích hợp về dữ liệu, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
-
+**Key Takeaway:** Your first API call should start from the **right specification version**, the **right sandbox and tenant**, an **authentication mechanism suited to the consumer**, securely stored credentials, and a **least-privilege read-only GET**. Verify success across **HTTP status, media type, schema, data, and permission scope**; classify errors by status, error code, and request ID without leaking secrets. Only after locking in that first GET should you expand into **pagination, idempotent POSTs, async operations, retries, and production readiness checks**, preserving full contract integrity across data, security, reliability, performance, and compatibility.

@@ -1,213 +1,213 @@
-# Tránh tối ưu một công đoạn làm quá tải công đoạn tiếp theo
+# Avoiding Optimizations on One Stage That Overload the Next Stage
 
-## 1. Một pipeline nhanh hơn ở giữa vẫn có thể chậm đi ở cuối
+## 1. A pipeline sped up in the middle can still slow down at the end
 
-Trong **DATA_PROCESSING**, dữ liệu đi qua nhiều công đoạn: đọc nguồn, chuẩn hóa, lọc, biến đổi, join, gom nhóm, tổng hợp và ghi kết quả. Chúng có thể được triển khai bằng Java Collections, Stream API hoặc bằng hệ thống batch, streaming và phân tán. Mỗi công đoạn có năng lực xử lý và giới hạn tài nguyên riêng.
+In **DATA_PROCESSING**, data flows through multiple stages: source reading, normalization, filtering, transformation, joining, grouping, aggregation, and writing results. These may be implemented with Java Collections, the Stream API, or batch, streaming, and distributed engines. Each stage has its own serving capacity and resource limits.
 
-Một lỗi tối ưu hiệu năng phổ biến là làm công đoạn A nhanh gấp đôi nhưng không kiểm tra công đoạn B nhận đầu ra của A. Khi A đẩy nhiều dữ liệu hơn B có thể xử lý, hàng đợi tăng, độ trễ tăng, bộ nhớ bị chiếm, checkpoint kéo dài hoặc sink quá tải. Cải thiện tốc độ riêng của A có thể **không cải thiện throughput đầu-cuối** và còn làm hệ thống kém ổn định.
+A common performance mistake is making stage A twice as fast without checking stage B, which receives A's output. When A pushes more data than B can handle, queues grow, latency rises, memory fills up, checkpoints stretch, or the sink saturates. Speeding up A in isolation may **not improve end-to-end throughput** and can even destabilize the system.
 
-Ví dụ pipeline tính doanh thu:
+Example revenue-calculation pipeline:
 
 ```text
-Nguồn sự kiện
+Event source
      |
      v
-[Đọc/parse] --> [Chuẩn hóa/lọc] --> [Join] --> [Group/Aggregate] --> [Ghi DB]
-                   CPU            lookup         state/bộ nhớ      I/O
+[Read/parse] --> [Normalize/filter] --> [Join] --> [Group/Aggregate] --> [Write DB]
+                    CPU                lookup        state/memory          I/O
 ```
 
-Giả sử nguồn phát 24.000 sự kiện/giây và năng lực từng công đoạn được quy đổi về **cùng đơn vị sự kiện đầu vào/giây** (mô hình minh họa, giả định không mất dữ liệu, không thay đổi số hàng trong join):
+Suppose the source emits 24,000 events/second and each stage's capacity is expressed in **identical input-events/second units** (an illustrative model assuming no dropped data and 1:1 row cardinality in joins):
 
-| Công đoạn | Năng lực trước tối ưu | Năng lực sau tối ưu join |
+| Stage | Capacity before optimization | Capacity after join optimization |
 |---|---:|---:|
-| Đọc/parse | 30.000/s | 30.000/s |
-| Chuẩn hóa/lọc | 30.000/s | 30.000/s |
-| Join | **12.000/s** | **28.000/s** |
-| Group/Aggregate | 18.000/s | 18.000/s |
-| Ghi đích, quy đổi theo input | 20.000/s | 20.000/s |
-| **Throughput tối đa bền vững của pipeline** | **12.000/s** | **18.000/s** |
+| Read/parse | 30,000/s | 30,000/s |
+| Normalize/filter | 30,000/s | 30,000/s |
+| Join | **12,000/s** | **28,000/s** |
+| Group/Aggregate | 18,000/s | 18,000/s |
+| Write target, in input units | 20,000/s | 20,000/s |
+| **Max sustainable pipeline throughput** | **12,000/s** | **18,000/s** |
 
-Sau khi tăng tốc join, giới hạn chung tăng từ 12.000 lên 18.000/s. Tuy nhiên, nguồn vẫn phát 24.000/s: công đoạn aggregate giờ là điểm nghẽn. Nếu join nhận và chuyển tiếp 24.000/s, hàng đợi trước aggregate tăng khoảng **6.000 sự kiện mỗi giây**. Hàng đợi có sức chứa 90.000 sự kiện có thể đầy trong khoảng **15 giây** nếu ban đầu rỗng và tốc độ không đổi. Bắt đầu từ đó phải điều tiết, giữ dữ liệu ở một nơi khác hoặc xử lý theo chính sách quá tải.
+After speeding up the join, overall limit rises from 12,000 to 18,000/s. However, the source still emits 24,000/s: the aggregate stage is now the bottleneck. If join ingests and forwards 24,000/s, the queue before aggregate grows by roughly **6,000 events per second**. A 90,000-event queue fills in roughly **15 seconds** if initially empty at constant rates. Beyond that, the system must throttle, buffer elsewhere, or apply overload policies.
 
-**Bài học:** đánh giá tối ưu dựa trên toàn đường đi và khả năng duy trì tốc độ trong thời gian dài, không chỉ dựa trên số nanosecond giảm được ở một hàm `map()`.
+**Lesson:** evaluate optimizations across the entire path and long-term sustainability, not just nanoseconds shaved off a single `map()` call.
 
-### Mục tiêu học tập
+### Learning objectives
 
-- Phân biệt **năng lực từng stage** với **throughput đầu-cuối**.
-- Ước lượng sự tăng hàng đợi, nhận diện điểm nghẽn và xác định điểm nghẽn mới sau tối ưu.
-- Chọn cơ chế điều tiết: bounded queue, backpressure, giới hạn đồng thời, rate limiting và batch phù hợp.
-- Đo được tác động lên độ trễ, bộ nhớ, CPU, I/O, state, lỗi và tính đúng của dữ liệu.
-- Thiết kế thử nghiệm Java và hệ thống batch/streaming/phân tán để tránh tối ưu cục bộ làm hại pipeline.
+- Distinguish **per-stage capacity** from **end-to-end throughput**.
+- Estimate queue growth, locate bottlenecks, and identify newly shifted bottlenecks after optimization.
+- Choose throttling mechanisms: bounded queues, backpressure, concurrency caps, rate limiting, and proper batching.
+- Measure effects on latency, memory, CPU, I/O, state, errors, and data correctness.
+- Design Java and batch/streaming/distributed tests so local optimizations never harm the pipeline.
 
-## 2. Hiểu đúng năng lực, lưu lượng và đơn vị đo
+## 2. Understanding capacity, flow rates, and units properly
 
-Các thuật ngữ quan trọng:
+Key terms:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| `arrival rate (\lambda)` | Tốc độ công việc đến một công đoạn | 24.000 sự kiện/s |
-| `service capacity (\mu)` | Tốc độ tối đa công đoạn có thể hoàn thành bền vững trong điều kiện đo | 18.000 sự kiện/s |
-| `throughput` | Tốc độ đầu ra **thực sự hoàn thành** | 17.600 sự kiện/s |
-| `utilization (\rho)` | Tỷ lệ tải so với năng lực, với mô hình đơn giản `\lambda / \mu` | 0,9 tức 90% |
-| `queue depth` | Số công việc đang chờ | 90.000 sự kiện |
-| `queue wait` | Thời gian từ lúc vào hàng đợi đến lúc bắt đầu xử lý | 800 ms |
-| `end-to-end latency` | Thời gian từ mốc nguồn quy định đến khi kết quả đích có hiệu lực | p95 = 2 s |
-| `backpressure` | Cơ chế báo/áp lực để nguồn hoặc stage trước giảm tốc | `put()` bị chặn khi queue đầy |
+| `arrival rate (\lambda)` | Rate work arrives at a stage | 24,000 events/s |
+| `service capacity (\mu)` | Max rate a stage can sustainably finish under measured conditions | 18,000 events/s |
+| `throughput` | Rate of **actually completed** output | 17,600 events/s |
+| `utilization (\rho)` | Load-to-capacity ratio, `\lambda / \mu` in a simple model | 0.9, i.e., 90% |
+| `queue depth` | Number of waiting work items | 90,000 events |
+| `queue wait` | Time from queue entry until processing starts | 800 ms |
+| `end-to-end latency` | Time from defined source milestone until target output takes effect | p95 = 2 s |
+| `backpressure` | Signal/pressure causing sources or earlier stages to slow down | `put()` blocks when queue is full |
 
-Một pipeline gồm nhiều stage nối tiếp có năng lực gần đúng:
+A sequential multi-stage pipeline has approximate capacity:
 
 \[
 T_{\text{pipeline}} \leq \min(T_1,T_2,\ldots,T_n)
 \]
 
-**Chỉ áp dụng trực tiếp khi các `T_i` được biểu diễn cùng đơn vị công việc và các stage không thay đổi số lượng công việc.** Đây là giả định quan trọng trong ví dụ đầu bài. Trên hệ thống thật:
+**Apply directly only when all `T_i` share the same work unit and stages do not alter item counts.** That was a key assumption in the opening example. In real systems:
 
-- `filter` giảm số record.
-- `flatMap` hoặc join một-nhiều có thể tăng số record.
-- `groupBy` giảm nhiều event thành ít nhóm nhưng làm nhiều cập nhật state.
-- Sink có thể được đo bằng transaction/s, byte/s hoặc group update/s thay vì raw event/s.
+- `filter` shrinks record counts.
+- `flatMap` or one-to-many joins can multiply record counts.
+- `groupBy` reduces many events into fewer groups yet performs many state updates.
+- Sinks may be measured in transactions/s, bytes/s, or group updates/s instead of raw events/s.
 
-Do đó, phải đo **lưu lượng vào và ra của từng stage** cùng tỷ lệ biến đổi. Ví dụ một join có fan-out 3 tạo 30.000 dòng đầu ra từ 10.000 dòng đầu vào mỗi giây. Nếu aggregate chịu được 20.000 dòng sau join/s, nó đã quá tải dù stage upstream chỉ phát 10.000 input event/s.
+Therefore, measure **both input and output rates per stage** alongside cardinality ratios. For instance, a join with fan-out 3 emits 30,000 joined rows from 10,000 input rows per second. If aggregate handles 20,000 joined rows/s, it is already overloaded even though upstream emits only 10,000 input events/s.
 
-### 2.1. Tính backlog bằng tay
+### 2.1. Calculating backlog by hand
 
-Trong khoảng thời gian đầu vào gần như cố định, nếu `\lambda > \mu`, backlog tăng xấp xỉ:
+During a roughly steady input interval where `\lambda > \mu`, backlog grows approximately by:
 
 \[
 \Delta Q = (\lambda-\mu)\Delta t
 \]
 
-Ví dụ stage trước phát 15.000 dòng/s nhưng stage sau chỉ xử lý 10.000 dòng/s. Sau 20 giây, hàng đợi tăng:
+For example, an upstream stage emits 15,000 rows/s while the next stage handles 10,000 rows/s. After 20 seconds, the queue grows by:
 
 \[
-(15{,}000 - 10{,}000) \times 20 = 100{,}000 \text{ dòng}
+(15{,}000 - 10{,}000) \times 20 = 100{,}000 \text{ rows}
 \]
 
-Nếu queue có giới hạn 50.000 dòng, ước lượng thời gian đầy khi khởi đầu rỗng là:
+If the queue is capped at 50,000 rows, estimated time to fill from empty is:
 
 \[
 t_{\text{fill}} \approx \frac{50{,}000}{15{,}000-10{,}000}
-= 10 \text{ giây}
+= 10 \text{ seconds}
 \]
 
-Các công thức này chỉ là mô hình cân bằng lưu lượng, chưa tính burst, thay đổi tốc độ, retry và thời gian service không đều. Với queue hữu hạn, **không được mặc định producer tiếp tục đẩy mãi**: đến ngưỡng, hệ thống sẽ chặn, từ chối, ghi đè, lưu tràn hoặc mất dữ liệu tùy thiết kế.
+These formulas are simple flow-balance models ignoring bursts, rate swings, retries, and variable service times. With bounded queues, **never assume producers keep pushing forever**: once full, the system blocks, rejects, overwrites, spills, or drops data depending on design.
 
-### 2.2. Queue giữ tải tạm thời, không tạo thêm công suất
+### 2.2. Queues buffer bursts temporarily; they do not add capacity
 
-Tăng queue từ 50.000 lên 500.000 có thể giúp chịu một đợt burst ngắn, nhưng nếu đầu vào **luôn lớn hơn năng lực** thì hàng đợi cuối cùng vẫn đầy. Queue lớn còn có thể che giấu nghẽn trong một thời gian và làm p99 latency rất cao.
+Enlarging a queue from 50,000 to 500,000 absorbs a brief burst, yet if input **persistently exceeds capacity**, the queue still fills eventually. Huge queues also mask bottlenecks for a while and push p99 latency very high.
 
-**Định luật Little** cho trạng thái ổn định:
+**Little's Law** for steady state:
 
 \[
 L = \lambda_{\text{effective}} \times W
 \]
 
-Trong đó `L` là số công việc trung bình đang ở hệ thống đo, `\lambda_{\text{effective}}` là thông lượng hoàn thành trung bình và `W` là thời gian lưu lại trung bình tương ứng. Không áp dụng công thức như một trạng thái ổn định khi backlog đang tăng vô hạn. Ví dụ, nếu hệ thống ổn định ở 5.000 sự kiện/s và trung bình có 10.000 sự kiện đang chờ/đang xử lý, thời gian ở phạm vi đo xấp xỉ 2 giây.
+Where `L` is average work items in the measured system, `\lambda_{\text{effective}}` is average completion throughput, and `W` is average residence time. Never apply this steady-state law when backlog grows unboundedly. For example, if a system completes 5,000 events/s steadily with 10,000 events queued/in-progress on average, residence time in that scope is roughly 2 seconds.
 
-Khi `\rho` tiến sát 1, biến thiên thời gian xử lý và nhịp đến có thể làm hàng đợi tăng mạnh dù `\lambda < \mu`. Vì thế thông số công suất “vừa bằng” tải đỉnh không có đủ dư địa cho các đợt tăng ngắn, GC, checkpoint hoặc lỗi tạm thời.
+As `\rho` approaches 1, service-time variance and arrival jitter cause sharp queue growth even when `\lambda < \mu`. Sizing capacity "just equal" to peak load leaves no margin for short bursts, GC, checkpoints, or transient glitches.
 
-## 3. Phát hiện tối ưu cục bộ đang đẩy tải đi đâu
+## 3. Seeing where a local optimization pushes load
 
-Giả sử tối ưu `normalize()` từ 6 microsecond xuống 2 microsecond mỗi record. Kết quả benchmark hàm rất tốt, nhưng:
+Suppose `normalize()` is optimized from 6 microseconds down to 2 microseconds per record. Function benchmarks look great, yet:
 
-1. Normalizer phát thêm event đến join nhanh hơn.
-2. Join lookup tham chiếu từ database hoặc state store phải làm việc nhiều hơn.
-3. Số kết nối đồng thời và hàng đợi của database tăng.
-4. Độ trễ end-to-end tăng dù CPU normalizer giảm.
-5. Retry do timeout có thể tạo thêm tải lên database, khuếch đại vấn đề.
+1. The normalizer forwards events to the join faster.
+2. Join reference lookups against a database or state store must work harder.
+3. Concurrent connections and database queues climb.
+4. End-to-end latency increases even though normalizer CPU fell.
+5. Timeout retries add secondary load onto the database, amplifying the problem.
 
-Đo một stage mà bỏ qua downstream sẽ không nhìn thấy chuỗi này.
+Measuring one stage while ignoring downstream misses this chain reaction.
 
-### 3.1. Sơ đồ tác động của tối ưu cục bộ
+### 3.1. Impact diagram of local optimization
 
 ```mermaid
 flowchart LR
-    A["Normalizer nhanh hơn"] --> B["Tốc độ đến Join tăng"]
-    B --> C{"Join/Sink theo kịp?"}
-    C -->|Có| D["Thông lượng đầu-cuối có thể tăng"]
-    C -->|Không| E["Queue, lag và p99 tăng"]
-    E --> F["Backpressure hoặc từ chối theo hợp đồng"]
-    F --> G["Điều chỉnh tốc độ, concurrency hoặc năng lực downstream"]
+    A["Faster normalizer"] --> B["Arrival rate at Join rises"]
+    B --> C{"Do Join/Sink keep up?"}
+    C -->|Yes| D["End-to-end throughput can rise"]
+    C -->|No| E["Queues, lag, and p99 climb"]
+    E --> F["Backpressure or contract-based rejection"]
+    F --> G["Adjust rates, concurrency, or downstream capacity"]
 ```
 
-Cần xem đồng thời **CPU, mức tải, queue và độ trễ** của stage trước và sau điểm vừa tối ưu. Nếu điểm nghẽn dịch chuyển từ A sang B, kết luận đúng là “đã cải thiện năng lực A; cần cân bằng B để đạt mục tiêu end-to-end”, chứ không mặc định tối ưu bị thất bại.
+Observe **CPU, load, queues, and latency** both upstream and downstream of the optimized point. When the bottleneck shifts from A to B, the proper conclusion is "A's capacity improved; now balance B to hit end-to-end goals"—not assuming the optimization failed.
 
-### 3.2. Các dấu hiệu thường gặp
+### 3.2. Common warning signs
 
-| Quan sát sau thay đổi | Giả thuyết cần kiểm tra |
+| Observation after change | Hypothesis to check |
 |---|---|
-| Throughput stage A tăng, output cuối không đổi | Downstream đã là điểm nghẽn |
-| Queue sau A tăng đều, độ trễ p99 tăng | Arrival rate vượt service capacity |
-| CPU stage A giảm, CPU stage B đạt trần | Tải chuyển sang B |
-| Database nhiều timeout hơn | Quá số connection hoặc I/O capacity, retry tăng |
-| Heap tăng và GC pause dài hơn | Buffer, object hoặc state tích tụ |
-| Output tổng hợp sai khi tăng concurrency | Race condition, update không nguyên tử, replay/trùng |
-| Một partition lag, phần còn lại rảnh | Skew hoặc hot key |
-| Input rate thấp do producer bị chặn | Backpressure đang hoạt động; đo output hoàn thành để đánh giá |
-| Batch chạy nhanh hơn nhưng sink commit chậm | Batch/transaction quá lớn hoặc sink serial hóa |
+| Stage A throughput climbs, final output unchanged | Downstream is already the bottleneck |
+| Queue after A grows steadily, p99 latency climbs | Arrival rate exceeds service capacity |
+| Stage A CPU drops, Stage B CPU hits ceiling | Load shifted onto B |
+| Database timeouts rise | Connection or I/O capacity exceeded; retries growing |
+| Heap grows and GC pauses lengthen | Buffers, objects, or state accumulating |
+| Aggregated output corrupts as concurrency rises | Race conditions, non-atomic updates, replays/duplicates |
+| One partition lags while others sit idle | Skew or hot keys |
+| Input rate drops because producer blocks | Backpressure is working; judge by completed output |
+| Batch runs faster yet sink commits slow down | Batch/transaction too big or sink serializing |
 
-Các dấu hiệu trên là hướng điều tra. Cần đo chúng trong cùng khoảng thời gian và cùng định nghĩa, không kết luận chỉ từ một biểu đồ.
+These signs guide investigation. Measure them over identical time windows and definitions rather than concluding from one isolated chart.
 
-## 4. Cân bằng giữa các công đoạn
+## 4. Balancing across stages
 
-### 4.1. Bắt đầu bằng dữ liệu và lưu lượng thực
+### 4.1. Start with real data and flow rates
 
-Lập bảng cho từng stage:
+Build a table for every stage:
 
-| Công đoạn | Input rate | Output rate | Kích thước trung gian | Thời gian xử lý | Queue/lag | Giới hạn |
+| Stage | Input rate | Output rate | Intermediate size | Processing time | Queue/lag | Limit |
 |---|---|---|---|---|---|---|
-| Parse/normalize | events/s | events/s sau lọc | bytes/event | p50/p95/p99 | hàng đợi input | CPU/GC |
-| Join | rows/s | rows/s sau join | fan-out, bytes/row | lookup time | pending lookup | connection/IO |
-| Group/window | rows/s | updates/s | số khóa/state bytes | update latency | pending events | heap/state store |
+| Parse/normalize | events/s | post-filter events/s | bytes/event | p50/p95/p99 | input queue | CPU/GC |
+| Join | rows/s | post-join rows/s | fan-out, bytes/row | lookup time | pending lookups | connections/IO |
+| Group/window | rows/s | updates/s | key count/state bytes | update latency | pending events | heap/state store |
 | Sink | updates/s | committed/s | bytes/batch | commit latency | pending writes | TPS/IO/network |
 
-Không so sánh trực tiếp `committed transactions/s` với `raw events/s` nếu một transaction ghi cả batch hoặc một output chứa nhiều sự kiện. Đối soát số dòng và byte tại các ranh giới, đồng thời ghi tỷ lệ `output/input`.
+Never compare `committed transactions/s` directly against `raw events/s` when a transaction commits a batch or one output summarizes many events. Reconcile rows and bytes at boundaries and log `output/input` ratios.
 
-### 4.2. Điều chỉnh tốc độ thay vì chỉ tăng buffer
+### 4.2. Pace rates instead of blindly enlarging buffers
 
-Những công cụ chính:
+Core mechanisms:
 
-| Cơ chế | Tác dụng | Giới hạn hoặc rủi ro |
+| Mechanism | Effect | Limits or risks |
 |---|---|---|
-| **Bounded queue** | Chặn số công việc đang chờ, tránh tăng heap vô hạn | Phải định nghĩa hành vi khi đầy |
-| **Backpressure** | Làm producer chậm theo tốc độ consumer | Có thể lan ngược đến nguồn, tạo lag ở upstream |
-| **Rate limiting** | Giữ tốc độ đến trong giới hạn đo được | Ngưỡng cần tính cả burst và thay đổi năng lực |
-| **Giới hạn concurrency** | Hạn chế số tác vụ/connection downstream đồng thời | Quá ít làm nhàn rỗi tài nguyên; quá nhiều gây contention |
-| **Micro-batching** | Giảm chi phí cố định mỗi I/O hoặc commit | Batch lớn làm tăng latency, buffer và lỗi xử lý lại |
-| **Pre-aggregation** | Giảm số bản ghi phải truyền/gửi | Chỉ dùng khi phép toán và ngữ nghĩa cho phép |
-| **Load shedding** | Từ chối một phần công việc có ưu tiên thấp để bảo vệ lõi | Chỉ áp dụng nếu hợp đồng chấp nhận mất/từ chối và có đo đếm |
-| **Retry có giới hạn** | Phục hồi lỗi tạm thời với backoff/jitter | Retry ồ ạt có thể làm downstream nghẽn nặng hơn |
-| **Scale downstream** | Tăng năng lực stage bị nghẽn | Giới hạn bởi khóa nóng, DB, mạng, thứ tự và ngân sách |
+| **Bounded queue** | Caps waiting items, prevents runaway heap growth | Must define full-queue behavior |
+| **Backpressure** | Slows producers to match consumer speed | Can propagate back to source, growing upstream lag |
+| **Rate limiting** | Keeps arrival rate within measured limits | Thresholds must account for bursts and capacity shifts |
+| **Concurrency limits** | Caps concurrent downstream tasks/connections | Too low underutilizes resources; too high causes contention |
+| **Micro-batching** | Cuts fixed per-I/O or per-commit cost | Large batches raise latency, buffering, and retry scope |
+| **Pre-aggregation** | Shrinks records shipped/written | Valid only when operations and semantics permit |
+| **Load shedding** | Drops lower-priority work to protect core paths | Valid only if contract permits loss/rejection and counts it |
+| **Bounded retries** | Recovers transient errors with backoff/jitter | Aggressive retries worsen downstream congestion |
+| **Scale downstream** | Raises bottleneck stage capacity | Limited by hot keys, DB, network, ordering, and budget |
 
-**Không có một cơ chế đúng cho mọi nguồn.** Với HTTP producer có thể trả mã quá tải và yêu cầu retry; với broker có thể tạm ngừng consume để giữ backlog bền vững; với job batch có thể giảm song song hoặc chia nhỏ lô. Cần xác định rõ khi nguồn không thể giảm tốc thì dữ liệu được lưu ở đâu và giới hạn lưu trữ là gì.
+**No single mechanism fits every source.** HTTP producers can receive overload codes asking for retries; brokers can pause consumption to keep backlogs durable; batch jobs can lower concurrency or split batches. Decide explicitly where data sits and what retention limits apply when a source cannot slow down.
 
-### 4.3. Chọn kích thước hàng đợi theo mục tiêu cụ thể
+### 4.3. Sizing queues for concrete targets
 
-Giả sử stage downstream xử lý tối đa 2.000 event/s, nhận burst 3.000 event/s trong 5 giây. Backlog tăng khoảng:
+Suppose a downstream stage handles at most 2,000 events/s and receives a 3,000 events/s burst for 5 seconds. Backlog grows by roughly:
 
 \[
-(3{,}000 - 2{,}000) \times 5 = 5{,}000 \text{ event}
+(3{,}000 - 2{,}000) \times 5 = 5{,}000 \text{ events}
 \]
 
-Queue tối thiểu 5.000 record chỉ đủ chứa phần dư **trong mô hình lý tưởng** nếu ban đầu rỗng, còn cần cân nhắc độ lớn byte, dao động, thời gian checkpoint và sai lệch thực tế. Nếu doanh nghiệp giới hạn thời gian chờ ở 1 giây, queue chứa 5.000 record trước consumer 2.000/s đã có thể tạo độ trễ queue khoảng 2,5 giây cho sự kiện ở cuối hàng.
+A 5,000-record minimum queue holds the excess **only in an ideal model** starting empty; real systems must also account for byte size, jitter, checkpoint times, and variance. If business rules cap wait latency at 1 second, a 5,000-record queue ahead of a 2,000/s consumer already imposes ~2.5 seconds of queue delay on the last item.
 
-Vì vậy chọn queue dựa trên **cả bộ nhớ và latency**, không chỉ “đủ lớn để hết overflow”. Một hàng đợi 5.000 × 4 KB đã chứa khoảng 20 MB dữ liệu payload thô; object, metadata và overhead có thể đẩy heap cao hơn.
+Size queues around **both memory and latency**, not merely "big enough never to overflow." A queue holding 5,000 × 4 KB payloads already holds ~20 MB of raw payload bytes; objects, metadata, and overhead push heap higher.
 
-### 4.4. Tính đồng thời phù hợp với downstream
+### 4.4. Matching concurrency to downstream capacity
 
-Giả sử sink dành khoảng 40 ms cho một request và phải xử lý 500 request/s. Theo quan hệ giữa số request đang xử lý, throughput và thời gian xử lý, số request đồng thời lý tưởng khoảng:
+Suppose a sink takes ~40 ms per request and must sustain 500 requests/s. Relating in-flight requests, throughput, and service time gives an ideal concurrency around:
 
 \[
 500 \times 0.040 = 20
 \]
 
-Con số 20 là **ước lượng điểm bắt đầu** trong điều kiện ổn định; không tự bảo đảm đạt 500 request/s. Cần tính biến thiên độ trễ, connection pool, rate limit, p99 và thời gian chờ, rồi xác minh bằng load test. Đẩy lên 200 request đồng thời có thể làm sink chậm vì tranh connection, lock hoặc IO, khiến throughput hoàn thành giảm.
+20 is a **starting estimate** under steady state; it does not automatically guarantee 500 requests/s. Factor in latency variance, connection pools, rate limits, p99, and wait times, then validate with load tests. Pushing concurrency to 200 can stall the sink via connection contention, locks, or I/O, actually lowering completed throughput.
 
-## 5. Ví dụ Java 17: hàng đợi hữu hạn tạo backpressure
+## 5. Java 17 example: bounded queues creating backpressure
 
-Một lỗi triển khai phổ biến là đọc tất cả record, gọi `CompletableFuture.runAsync(...)` hoặc tạo vô số task ghi kết quả mà **không giới hạn số task đang chờ**. Khi downstream chậm, bộ nhớ giữ nhiều task, lambda và dữ liệu trung gian.
+A common implementation bug is reading all records, calling `CompletableFuture.runAsync(...)`, or spawning unbounded write tasks **without capping waiting tasks**. When downstream slows, memory fills with queued tasks, lambdas, and intermediate payloads.
 
-Ví dụ sau mô phỏng pipeline đơn giản: **parse dữ liệu rất nhanh → sink chậm**. `ThreadPoolExecutor` chỉ dùng 2 worker, hàng đợi 16 tác vụ. Chính sách `CallerRunsPolicy` chạy tác vụ trên thread gửi khi pool và queue đều đầy, khiến upstream tự chậm lại. Đây là một ví dụ **backpressure trong cùng JVM**, không phải chiến lược mặc định cho mọi hệ thống phân tán.
+The example below simulates a simple pipeline: **fast parsing → slow sink**. `ThreadPoolExecutor` uses 2 workers and a 16-task queue. `CallerRunsPolicy` executes tasks on the submitting thread when pool and queue are full, naturally throttling upstream. This illustrates **in-JVM backpressure**, not a universal distributed strategy.
 
 ```java
 import java.util.Locale;
@@ -250,16 +250,16 @@ public class BoundedStageDemo {
                     break;
                 }
 
-                // Không tạo List lớn chứa toàn bộ 200 record từ trước.
+                // Avoid pre-building a large List holding all 200 records.
                 RawEvent raw = new RawEvent(i,
                         Long.toString(1 + (i % 10)));
                 NormalizedEvent event = normalize(raw);
 
-                // Khi pool và queue đã đầy, CallerRunsPolicy thực thi
-                // công việc ngay ở thread gửi, làm vòng lặp gửi chậm lại.
+                // When pool and queue are full, CallerRunsPolicy executes
+                // work on the submitting thread, throttling the submit loop.
                 sinkPool.execute(() -> {
                     try {
-                        // Mô phỏng I/O 5 ms, không phải benchmark DB.
+                        // Simulate 5 ms I/O, not a real DB benchmark.
                         Thread.sleep(5);
                         committedSumCents.accumulateAndGet(
                                 event.amountCents(), Math::addExact);
@@ -274,7 +274,7 @@ public class BoundedStageDemo {
                 submitted++;
             }
         } finally {
-            // Ngừng nhận tác vụ mới, xử lý nốt tác vụ đã được chấp nhận.
+            // Stop accepting new tasks; finish already-accepted tasks.
             sinkPool.shutdown();
         }
 
@@ -294,7 +294,7 @@ public class BoundedStageDemo {
                     firstFailure.get());
         }
 
-        // 20 chu kỳ giá trị 1..10: 20 * (1+...+10) = 1100.
+        // 20 cycles of values 1..10: 20 * (1+...+10) = 1100.
         if (submitted != inputCount
                 || committed.get() != 200
                 || committedSumCents.get() != 1_100) {
@@ -309,30 +309,30 @@ public class BoundedStageDemo {
 }
 ```
 
-### Điều ví dụ thể hiện
+### What the example demonstrates
 
-1. `ArrayBlockingQueue<>(16)` đặt giới hạn rõ ràng cho công việc chờ trong executor.
-2. Khi **2 worker đều bận và queue đầy**, `CallerRunsPolicy` buộc vòng lặp tạo record tự xử lý một tác vụ sink, nên tốc độ đẩy tiếp bị ghìm lại.
-3. `shutdown()` và `awaitTermination()` bảo đảm chương trình đợi các tác vụ được chấp nhận hoàn thành trước khi so sánh count/sum.
-4. Kiểm tra `committed == 200` và `sum == 1100` giúp phát hiện thiếu record hoặc tính sai, không chỉ đo thời gian chạy.
-5. `firstFailure` đưa lỗi của worker về main. Trong pipeline thực tế còn phải ghi nhận event ID lỗi và xử lý retry, chống ghi trùng hoặc cách ly theo hợp đồng.
-6. Tác vụ có thể chạy trên thread caller, vì thế số task đang thực thi thực tế không thể suy hoàn toàn từ `sinkPool.getActiveCount()`. Nếu đo tải, phải quan sát cả caller time.
+1. `ArrayBlockingQueue<>(16)` places an explicit cap on queued executor work.
+2. When **both workers are busy and the queue is full**, `CallerRunsPolicy` forces the record-producing loop to run a sink task itself, throttling submission rate.
+3. `shutdown()` and `awaitTermination()` ensure all accepted tasks finish before checking counts and sums.
+4. Verifying `committed == 200` and `sum == 1100` catches dropped records or miscalculations rather than checking runtime alone.
+5. `firstFailure` surfaces worker errors back to main. Real pipelines must also log failed event IDs and handle retries, deduplication, or quarantine per contract.
+6. Tasks can run on the caller thread, so active execution cannot be inferred strictly from `sinkPool.getActiveCount()`. When measuring load, observe caller time too.
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- `Thread.sleep(5)` chỉ mô phỏng sink chậm; không đo năng lực database thật.
-- `CallerRunsPolicy` **không phù hợp khi thread gửi không được phép bị chặn**, như event-loop yêu cầu phản hồi nhanh, hoặc khi producer đang giữ lock gây deadlock. Với các kiến trúc đó, chọn cơ chế điều tiết khác.
-- Nếu executor đã `shutdown`, `CallerRunsPolicy` có thể không chạy tác vụ bị từ chối; không được dựa vào nó để bảo đảm nhận task sau shutdown. Ví dụ chỉ submit khi executor còn hoạt động.
-- Ví dụ không có retry hay phát lại. Hệ thống thật phải xác định at-most-once, at-least-once hoặc exactly-once tại ranh giới có ý nghĩa, cũng như idempotency của sink.
-- `AtomicLong` bảo vệ phép cập nhật đếm và tổng đơn giản trong ví dụ; không tự làm các side effect trên database thành một transaction nguyên tử.
+- `Thread.sleep(5)` only simulates a slow sink; it does not measure real database capacity.
+- `CallerRunsPolicy` is **unsuitable when the submitting thread must never block**, such as fast-response event loops or producers holding locks (risking deadlocks). For those architectures, choose another throttling mechanism.
+- Once the executor is `shutdown`, `CallerRunsPolicy` may not run rejected tasks; never rely on it to accept tasks post-shutdown. The example submits only while the executor is active.
+- The example has no retries or replay. Production systems must define at-most-once, at-least-once, or exactly-once guarantees at meaningful boundaries, along with sink idempotency.
+- `AtomicLong` protects simple counters and sums in memory; it does not make database side effects an atomic transaction.
 
-Trong thực hành, có thể thay sink giả bằng adapter thực tế, rồi đo kích thước queue, thời gian chờ, tốc độ submit/commit và độ trễ đầu-cuối. Sau đó thử tăng `sinkPool` từ 2 lên 4 thread: throughput chỉ nên được coi là cải thiện khi **sink hoàn thành nhanh hơn và vẫn đạt ngưỡng lỗi/latency**.
+In practice, swap the mock sink for a real adapter, then measure queue size, wait times, submit/commit rates, and end-to-end latency. Next, test raising `sinkPool` from 2 to 4 threads: treat throughput as improved only when **the sink actually completes faster while staying within error and latency budgets**.
 
-## 6. Điều chỉnh đồng thời và Stream API mà không chuyển nghẽn
+## 6. Tuning concurrency and the Stream API without shifting bottlenecks
 
-### 6.1. Batch pipeline với Java Collections/Streams
+### 6.1. Batch pipelines with Java Collections/Streams
 
-Một đoạn mã “dễ đọc” có thể tạo nhiều collection trung gian:
+"Readable" code can allocate multiple intermediate collections:
 
 ```java
 List<Normalized> normalized = raw.stream()
@@ -347,9 +347,9 @@ Map<String, Long> totals = valid.stream()
                 Collectors.summingLong(Normalized::amountCents)));
 ```
 
-Đây là **mã khái niệm**: `Normalized`, `raw` và các method được định nghĩa bởi ứng dụng. Nếu nguồn có hàng chục triệu record, hai danh sách `normalized` và `valid` giữ nhiều tham chiếu/object, trong khi `groupingBy` tiếp tục giữ trạng thái theo số khóa.
+This is **conceptual code**: `Normalized`, `raw`, and the methods are application-defined. With tens of millions of source records, `normalized` and `valid` pin huge reference/object lists while `groupingBy` retains per-key state.
 
-Có thể kết hợp các phép xử lý trong một luồng để giảm materialization:
+Operations can be fused into one stream to cut materialization:
 
 ```java
 Map<String, Long> totals = raw.stream()
@@ -360,196 +360,195 @@ Map<String, Long> totals = raw.stream()
                 Collectors.summingLong(Normalized::amountCents)));
 ```
 
-Tuy nhiên, **kết hợp Stream API không giải quyết mọi nghẽn**:
+Yet **fusing the Stream API does not fix every bottleneck**:
 
-- `raw` vẫn có thể là một `List` lớn đã đọc vào heap.
-- `groupingBy` có thể phải giữ trạng thái cho rất nhiều khóa.
-- Lookup/join và sink chậm không tự nhanh hơn vì bỏ danh sách trung gian.
-- Với dữ liệu phải xử lý theo lô liên tục, có thể cần iterator/chunk, spill, persistence và ràng buộc tài nguyên rõ ràng.
+- `raw` might still be a giant `List` loaded into heap.
+- `groupingBy` may still retain state for huge key counts.
+- Slow lookups/joins and sinks do not speed up just because intermediate lists disappeared.
+- Continuous batch volumes may require iterators/chunks, disk spills, persistence, and explicit resource bounds.
 
-Chỉ chọn cách triển khai sau khi đo bộ nhớ, GC, throughput và xác minh tính đúng trên cùng fixture.
+Choose an implementation only after measuring memory, GC, throughput, and verifying correctness on shared fixtures.
 
-### 6.2. Cẩn thận khi chuyển sang `parallelStream()`
+### 6.2. Be careful when switching to `parallelStream()`
 
-`parallelStream()` có thể tăng throughput cho tác vụ CPU-bound đủ lớn và độc lập; nó không tạo thêm năng lực cho downstream dùng chung. Nếu nhiều tác vụ cùng truy cập pool kết nối DB hữu hạn, parallelism có thể làm thời gian chờ tăng. Ngoài ra:
+`parallelStream()` can raise throughput for sufficiently heavy, independent CPU-bound work; it adds zero capacity to shared downstreams. When multiple tasks hit a bounded DB connection pool concurrently, parallelism can raise wait times. Furthermore:
 
-- Tránh side effect lên `HashMap` thường trong pipeline song song nếu không đồng bộ.
-- Kiểm tra tính kết hợp của phép giảm (reduce) và ngữ nghĩa của `Collector`.
-- Tách đo thời gian CPU transform khỏi thời gian block I/O.
-- Đảm bảo không phụ thuộc thứ tự record khi phép xử lý được phép đổi thứ tự.
-- Nếu dùng custom `ForkJoinPool` hoặc executor, kiểm soát số thread và tránh xung đột với công việc khác.
+- Avoid unsynchronized side effects on plain `HashMap`s in parallel pipelines.
+- Verify associativity of reductions and `Collector` semantics.
+- Separate CPU transform time from blocking I/O wait time.
+- Ensure record-order independence when execution may reorder elements.
+- If using a custom `ForkJoinPool` or executor, bound threads and avoid starving unrelated work.
 
-Ví dụ đúng về mặt throughput chỉ khi output toàn hệ thống tăng theo mục tiêu, còn p95/p99 và tỷ lệ lỗi không xấu đi ngoài ngân sách cho phép.
+A throughput improvement is valid only when system-wide output rises toward targets while p95/p99 and error rates stay within budget.
 
-### 6.3. Join và fan-out có thể biến downstream thành bottleneck
+### 6.3. Joins and fan-out can turn downstream into the bottleneck
 
-Một nguồn gửi 10.000 order/s. Nếu mỗi order trung bình match 3 order line, join tạo 30.000 dòng/s. Nếu stage aggregate chỉ chịu 20.000 dòng/s, cần thay đổi công suất hoặc hình thức xử lý; tăng tốc join từ 15.000 lên 30.000 dòng/s mà không giải quyết aggregate sẽ làm queue tăng.
+A source emits 10,000 orders/s. If each order matches 3 order lines on average, the join emits 30,000 rows/s. If the aggregate stage handles only 20,000 rows/s, capacity or processing shape must change; speeding the join up from 15,000 to 30,000 rows/s without upgrading aggregate merely builds queues.
 
-Giải pháp có thể gồm kiểm tra đúng khóa và cardinality, tiền tổng hợp theo order khi hợp lệ, batching, hoặc nâng năng lực aggregate. Nhưng giảm fan-out sai quy tắc (ví dụ xóa bớt dòng đơn hàng) sẽ làm **sai doanh thu**. Tối ưu phải giữ cùng semantic và độ hạt dữ liệu.
+Fixes may include checking keys and cardinality, pre-aggregating per order where valid, batching, or scaling aggregate capacity. Dropping fan-out improperly (e.g., discarding order lines) **corrupts revenue**. Optimizations must preserve semantics and data grain.
 
-## 7. Streaming và xử lý phân tán: backpressure lan truyền thế nào?
+## 7. Streaming and distributed processing: how does backpressure propagate?
 
-### 7.1. Streaming: nguồn, broker, worker và sink
+### 7.1. Streaming: source, broker, worker, and sink
 
-Một pipeline streaming thường có nhiều lớp đệm:
+A streaming pipeline typically contains several buffering layers:
 
 ```text
 Producer -> Broker/Log -> Consumer -> Window state -> Sink
                 ^           ^            ^            ^
-              retention    lag          state        commit
+            retention      lag          state        commit
 ```
 
-Nếu sink chậm hơn tốc độ event đi vào:
+When the sink lags behind incoming event rate:
 
-1. Hàng đợi ghi sink bắt đầu tăng.
-2. Khi queue hữu hạn đầy, xử lý window có thể phải chờ.
-3. Consumer nhận ít record hơn; broker lag tăng.
-4. Producer chỉ thực sự chậm nếu có giới hạn/điều tiết ở nguồn hoặc broker; không tự suy rằng backpressure đã chặn producer bên ngoài.
+1. The sink write queue begins growing.
+2. Once bounded queues fill, window processing stalls waiting.
+3. Consumers poll fewer records; broker lag grows.
+4. Producers slow down only if throttled or capped at source/broker; never assume backpressure automatically blocks external producers.
 
-Hệ thống có thể **ổn định về bộ nhớ** nhờ giữ backlog ở broker bền vững, nhưng vẫn vi phạm yêu cầu trễ đầu-cuối. Cần theo dõi lag, thời gian trễ, giới hạn retention và khả năng hồi phục sau burst.
+The system may remain **memory-stable** by buffering backlog in a durable broker while still violating end-to-end latency SLAs. Track lag, delay, retention limits, and post-burst recovery.
 
-**Ví dụ tính tay:** nguồn 12.000 event/s, sink cho phép 8.000 event/s trong 5 phút. Nếu không mất event, backlog tăng:
+**Hand calculation example:** source emits 12,000 events/s, sink accepts 8,000 events/s for 5 minutes. With zero drops, backlog grows by:
 
 \[
-(12{,}000-8{,}000)\times300=1{,}200{,}000\ \text{event}
+(12{,}000-8{,}000)\times300=1{,}200{,}000\ \text{events}
 \]
 
-Khi nguồn giảm còn 4.000 event/s và năng lực sink giữ 8.000/s, tốc độ rút backlog thuần là 4.000/s. Thời gian lý thuyết để rút hết 1.200.000 event là **300 giây (5 phút)**, nếu giả định không có lỗi, không throttling khác và queue cho phép xử lý liên tục.
+Once the source drops to 4,000 events/s and sink capacity stays 8,000/s, net drain rate is 4,000/s. Theoretical time to drain all 1,200,000 events is **300 seconds (5 minutes)**, assuming zero errors, no other throttling, and continuous processing.
 
-**Watermark và cửa sổ:** điều tiết consumer có thể làm event đến muộn theo đồng hồ xử lý, nhưng **event time** của dữ liệu không thay đổi. Phải kiểm thử kết quả cửa sổ với event đến muộn, cập nhật lại và chính sách watermark/retraction, tránh đánh đồng “tốc độ cao” với “đúng kết quả”.
+**Watermarks and windows:** throttling consumers delays events in processing time without changing their underlying **event time**. Test window outputs with late arrivals, updates, and watermark/retraction rules rather than equating "high speed" with "accurate results."
 
-### 7.2. Phân tán: tăng worker không tự giải quyết khóa nóng
+### 7.2. Distributed: adding workers does not automatically split hot keys
 
-Nếu 80% event thuộc một `customer_id`, phân vùng bằng hash khóa có thể dồn phần lớn tải vào một worker. Tăng số worker từ 4 lên 16 mà không thay đổi cách phân vùng vẫn không chia được khóa đơn nhất ấy.
+If 80% of events share one `customer_id`, key-hash partitioning funnels most load onto a single worker. Scaling workers from 4 to 16 without changing partitioning still fails to split that single key.
 
-Những hướng xử lý cần cân nhắc:
+Options to evaluate:
 
-- **Local pre-aggregation:** tính subtotal trước khi shuffle nếu phép tổng hợp kết hợp được, giảm byte và số update.
-- **Salting/hai tầng tổng hợp:** tách một khóa nóng thành các khóa phụ rồi hợp nhất; phải đảm bảo thứ tự và semantic.
-- **Điều chỉnh partition và phân phối input:** giảm skew mà vẫn giữ các ràng buộc cần thiết về ordering.
-- **Giới hạn state:** TTL hoặc cửa sổ được xác định theo nghiệp vụ, không xóa state tùy tiện để giảm heap.
-- **Theo dõi từng worker:** input rate, CPU, queue, state bytes, spill và p99, không chỉ trung bình cluster.
+- **Local pre-aggregation:** compute subtotals before shuffle when aggregations are associative, shrinking bytes and state updates.
+- **Salting / two-stage aggregation:** split one hot key across sub-keys then merge; ensure ordering and semantics hold.
+- **Adjusting partitioning and input distribution:** reduce skew while keeping required ordering guarantees.
+- **Bounding state:** set TTLs or windows per business rules, never arbitrarily evicting state just to shrink heap.
+- **Per-worker monitoring:** watch input rate, CPU, queues, state bytes, spills, and p99—not just cluster averages.
 
-Lưu ý `sum` và `count` (trên các phân hoạch không trùng) có thể merge bằng phép cộng; `average` cần lưu cả `(sum, count)`; `countDistinct` không thể cộng distinct count cục bộ nếu cùng ID có mặt ở nhiều phân hoạch. Bất kỳ tối ưu phân tán nào cũng phải được đối chiếu bằng phép tổng hợp chuẩn.
+Note that `sum` and `count` (across disjoint partitions) merge via addition; `average` must track `(sum, count)`; `countDistinct` cannot simply sum local distinct counts if the same ID appears in multiple partitions. Every distributed optimization must be reconciled against standard aggregation results.
 
-## 8. Retry, lỗi và dữ liệu trùng cũng tạo tải downstream
+## 8. Retries, errors, and duplicates also create downstream load
 
-Khi sink quá tải, timeout tăng. Nếu mỗi request lỗi được retry ngay, downstream có thể nhận **tốc độ yêu cầu thực lớn hơn nguồn mới**.
+When a sink overloads, timeouts rise. If every failed request retries immediately, downstream can receive an **effective request rate higher than fresh source traffic**.
 
-Ví dụ nguồn 10.000 event/s và 20% request gặp timeout; nếu mỗi request lỗi được thử thêm đúng một lần, số attempt phát sinh có thể tăng tới khoảng 12.000/s trong mô hình đơn giản mà không có lỗi ở lần retry. Nếu retry tiếp tục lỗi, số attempt có thể còn cao hơn.
+For example, source emits 10,000 events/s and 20% time out; retrying each failure once lifts generated attempts toward 12,000/s in a simple model assuming retries succeed. If retries also fail, attempt rates climb even higher.
 
-Các nguyên tắc thực hành:
+Practical rules:
 
-- Có giới hạn số lần thử và tổng thời gian thử; dùng backoff có jitter để tránh cùng retry một lúc.
-- Chỉ retry lỗi tạm thời được phân loại; dữ liệu sai schema nên đưa qua kênh lỗi/quarantine.
-- Gắn định danh idempotency để sink không ghi đôi khi request ban đầu đã thành công nhưng phản hồi bị mất.
-- Đo `attempts/s`, `unique_events/s`, `committed/s` và tỷ lệ retry riêng.
-- Duy trì cơ chế xử lý lỗi khi batch quá lớn: một batch thất bại không được trở thành vòng lặp retry vô hạn.
+- Cap retry attempts and total retry duration; use exponential backoff with jitter to avoid synchronized retry waves.
+- Retry only classified transient errors; route malformed schemas to dead-letter/quarantine channels.
+- Attach idempotency keys so sinks do not double-write when an original request succeeded despite a lost response.
+- Measure `attempts/s`, `unique_events/s`, `committed/s`, and retry rate separately.
+- Handle oversized batch failures cleanly: one failing batch must never spin in an infinite retry loop.
 
-Lựa chọn circuit breaker hay bulkhead có thể giúp cách ly downstream lỗi, nhưng vẫn cần quy tắc lưu, từ chối hoặc phục hồi sự kiện phù hợp với cam kết mất dữ liệu của hệ thống.
+Circuit breakers or bulkheads can isolate failing downstreams, yet still require rules for storing, rejecting, or recovering events matching the system's data-loss guarantees.
 
-## 9. Đo thành công bằng SLO đầu-cuối và tính đúng
+## 9. Measuring success via end-to-end SLOs and correctness
 
-### 9.1. Metrics tối thiểu cho từng stage
+### 9.1. Minimum metrics per stage
 
-| Lớp theo dõi | Số đo | Ý nghĩa |
+| Monitoring layer | Measurements | Meaning |
 |---|---|---|
-| Nguồn | `input_events/s`, bytes/s, burst peak | Tải thật sự được phát |
-| Mỗi stage | `in/s`, `out/s`, p95/p99 service time | Biết stage nào phát nhanh/nhận chậm |
-| Hàng đợi | depth, oldest age, enqueue wait, drops | Phát hiện tồn đọng và trễ |
-| Consumer/sink | committed/s, DB pool wait, transaction latency | Đánh giá năng lực xử lý hoàn thành |
-| Tài nguyên | CPU, heap, GC, I/O, state, spill | Phân biệt nghẽn CPU/bộ nhớ/I/O |
-| Chất lượng | record hợp lệ/bị loại, ID distinct, sum, join fan-out | Bảo vệ kết quả |
-| Độ trễ | end-to-end p50/p95/p99, time-to-recover | Đo trải nghiệm và khả năng đáp ứng |
-| Lỗi | timeout, retry, reject, dead-letter | Phát hiện tải khuếch đại và mất kết quả |
+| Source | `input_events/s`, bytes/s, burst peak | Actual offered load |
+| Each stage | `in/s`, `out/s`, p95/p99 service time | Identifies fast producers vs. slow consumers |
+| Queues | depth, oldest age, enqueue wait, drops | Spots backlogs and delays |
+| Consumer/sink | committed/s, DB pool wait, transaction latency | Evaluates completion capacity |
+| Resources | CPU, heap, GC, I/O, state, spills | Separates CPU, memory, and I/O bottlenecks |
+| Quality | valid/rejected records, distinct IDs, sums, join fan-out | Safeguards results |
+| Latency | end-to-end p50/p95/p99, time-to-recover | Measures consumer experience and responsiveness |
+| Errors | timeouts, retries, rejections, dead-letter | Spots load amplification and lost outputs |
 
-Phải chọn cùng khoảng thời gian đo, cùng phiên bản code và cùng workload khi so sánh trước/sau. Mốc đo end-to-end nên được ghi rõ: ví dụ từ thời điểm broker nhận event đến khi transaction ở sink được commit. Không dùng thời gian xử lý riêng stage để thay thế cho thời gian chờ ở các queue.
+Select identical measurement windows, code versions, and workloads for before/after comparisons. Document E2E boundaries explicitly: e.g., from broker event receipt to sink transaction commit. Never substitute isolated stage processing time for time spent waiting in queues.
 
-### 9.2. Ma trận thử nghiệm trước và sau tối ưu
+### 9.2. Before/after test matrix
 
-| Kịch bản | Đầu vào và điều kiện | Điều phải chứng minh |
+| Scenario | Inputs and conditions | What must be proven |
 |---|---|---|
-| Sanity | Dữ liệu nhỏ có đáp án tính tay | Không mất/trùng/sai sum và join |
-| Baseline | Tốc độ thường, phân bố đại diện | SLO, queue và tài nguyên ổn định |
-| Thay một stage | Chỉ tối ưu normalize/join | Biết điểm nghẽn có dịch chuyển không |
-| Burst | Input tăng nhanh trong 30–60 giây | Queue hữu hạn, không OOM, hồi phục đúng |
-| Skew | Một số khóa nhận phần lớn tải | Hot partition không kéo sập pipeline |
-| Sink chậm | Chèn latency/giảm năng lực sink | Backpressure, retry và error policy hoạt động |
-| Tải duy trì | Chạy nhiều chu kỳ tại tốc độ bình thường | State, lag, heap không tích tụ vô hạn |
-| Restart/replay | Khởi động lại consumer hoặc phát lại event | Không cộng đôi nếu contract đòi dedup |
-| Distributed merge | Chia nguồn thành các partition khác nhau | Tổng toàn cục vẫn đúng |
+| Sanity | Small dataset with hand-checked answers | Zero drops, duplicates, or wrong sums/joins |
+| Baseline | Normal rate, representative distribution | SLOs, queues, and resources remain stable |
+| Single-stage change | Optimize only normalize/join | Know whether the bottleneck shifted |
+| Burst | Input spikes for 30–60 seconds | Bounded queues, no OOM, proper recovery |
+| Skew | A few keys carry most load | Hot partition does not crash pipeline |
+| Slow sink | Inject latency/throttle sink capacity | Backpressure, retries, and error policies work |
+| Sustained load | Run multiple cycles at normal rate | State, lag, and heap do not grow unboundedly |
+| Restart/replay | Restart consumer or replay events | No double-counting if contract requires dedup |
+| Distributed merge | Split source across varying partitions | Global totals remain accurate |
 
-**Không tuyên bố cải thiện nếu chỉ có một chỉ số tốt lên.** Ví dụ tối ưu join từ 12.000 lên 28.000/s là cải thiện rõ ràng ở stage join; nhưng pipeline chỉ tăng từ 12.000 lên 18.000/s theo mô hình ban đầu. Nếu p99 vượt SLO và backlog tiếp tục tăng, thay đổi chưa đạt yêu cầu vận hành đầu-cuối.
+**Never declare victory from a single improved metric.** For example, speeding up a join from 12,000 to 28,000/s is a clear local win; yet overall pipeline throughput rose only from 12,000 to 18,000/s in our opening model. If p99 breaches the SLO and backlog keeps climbing, the change still fails end-to-end operational goals.
 
-### 9.3. Tiêu chí chấp nhận minh họa
+### 9.3. Illustrative acceptance criteria
 
-Có thể viết mục tiêu cho một pipeline xử lý sự kiện như sau (giá trị **giả định**, phải điều chỉnh theo nghiệp vụ):
+Example targets for an event-processing pipeline (**hypothetical** numbers to tailor per business):
 
-- Ở mức **15.000 event/s**, p99 end-to-end không quá 2 giây và backlog đạt trạng thái ổn định sau warm-up.
-- Với burst **25.000 event/s trong 30 giây**, queue không vượt giới hạn cấu hình, không mất event và trở về lag bình thường trong tối đa 2 phút khi tải giảm.
-- Không có lỗi ghi trùng hoặc sai tổng; mọi record bị loại phải có lý do ghi nhận.
-- Heap/state dưới ngưỡng ngân sách vận hành, không có xu hướng tăng vô hạn khi chạy dài.
-- Khi sink chậm, upstream phải giảm tốc hoặc giữ dữ liệu trong buffer bền vững theo chính sách; phát lại không làm nhân đôi tổng.
+- At **15,000 events/s**, end-to-end p99 does not exceed 2 seconds and backlogs stabilize after warm-up.
+- Under a **25,000 events/s burst for 30 seconds**, queues stay within configured bounds, zero events are lost, and lag recovers to normal within 2 minutes after load drops.
+- Zero duplicate writes or wrong totals; every dropped record logs an explicit reason.
+- Heap/state remain within operational budgets with no unbounded upward drift in soak runs.
+- When the sink slows, upstream throttles or buffers durably per policy; replays never double totals.
 
-Muốn kiểm chứng các tiêu chí này, dùng workload có độ rộng record, cardinality, join fan-out, dữ liệu trễ, phân bố khóa và lỗi tương tự thực tế. Tải gồm toàn record đồng đều với một khóa đơn nhất sẽ không đại diện nếu hệ thống thật có cả hot key, wide row và khóa mới liên tục.
+To validate these criteria, use workloads matching production row widths, cardinality, join fan-out, late arrivals, key skew, and errors. Uniform traffic on a single key misleads if production carries hot keys, wide rows, and continuously arriving new keys.
 
-## 10. Quy trình tối ưu không làm nghẽn downstream
+## 10. Optimization workflow that avoids downstream overload
 
-Một vòng cải tiến hiệu năng có thể thực hiện theo thứ tự:
+An improvement cycle can follow this sequence:
 
-1. **Xác định SLO đầu-cuối**: output hoàn thành, p95/p99 latency, deadline, chi phí và tính đúng.
-2. **Vẽ đường đi dữ liệu** và đo số dòng/byte đi vào, đi ra mỗi stage; xác định chuyển đổi grain.
-3. **Xác định điểm nghẽn hiện tại** bằng throughput, queue wait, sử dụng tài nguyên và profiling.
-4. **Lập giả thuyết có thể kiểm chứng**: “Giảm parse CPU sẽ tăng input vào join; join còn tối đa bao nhiêu?”.
-5. **Tối ưu có kiểm soát**, giữ nguyên dữ liệu/seed, tải nguồn và cấu hình bên ngoài nếu muốn so sánh.
-6. **Đo lại tất cả downstream**, đặc biệt queue, p99, retries, state, sink commit.
-7. **Giới hạn hoặc nâng công suất đoạn kế tiếp** nếu bottleneck đã dịch chuyển; không giải quyết bằng queue vô hạn.
-8. **Đối soát tính đúng**, gồm số bản ghi, nhóm, tổng, duplicate, cửa sổ thời gian.
-9. **Kiểm thử burst/soak/failure** rồi cân nhắc rollout khi đủ bằng chứng.
-10. **Ghi lại trước/sau** với biểu đồ và quyết định: giữ thay đổi, chỉnh thêm công suất/điều tiết hoặc quay lại cấu hình an toàn.
+1. **Define end-to-end SLOs**: completed outputs, p95/p99 latency, deadlines, cost, and correctness.
+2. **Map the data path** and measure row/byte volumes entering and leaving each stage; identify grain changes.
+3. **Locate the current bottleneck** via throughput, queue waits, resource utilization, and profiling.
+4. **Form a testable hypothesis**: "Cutting parse CPU will raise input into join; how high can join go?"
+5. **Optimize under control**, holding datasets/seeds, source rates, and external configs fixed for comparisons.
+6. **Re-measure all downstream stages**, especially queues, p99, retries, state, and sink commits.
+7. **Throttle or scale the next stage** if the bottleneck shifted; never solve it with unbounded queues.
+8. **Reconcile correctness**, covering record counts, groups, totals, duplicates, and time windows.
+9. **Test burst/soak/failure scenarios** before considering rollout once evidence suffices.
+10. **Record before/after charts** and decide: keep the change, tune capacity/throttling further, or revert to a safe config.
 
-Nếu một stage đã nhanh hơn nhưng pipeline không tăng throughput, vẫn có thể giữ tối ưu vì giảm chi phí CPU. Khi đó hãy báo lợi ích đúng là **giảm tài nguyên**, và đảm bảo không phát sinh chi phí downstream hoặc tăng độ trễ.
+If a stage runs faster without raising pipeline throughput, you may still keep the change for CPU cost savings. Report the benefit accurately as **resource savings**, while confirming no downstream cost or latency increase appeared.
 
-## 11. Tình huống tính tay: quyết định tối ưu nào có ích?
+## 11. Hand-calculation scenario: which optimization helps?
 
-Một luồng gồm ba stage, đo trên cùng đơn vị record/s:
+A three-stage pipeline, measured in identical records/s units:
 
-| Stage | Công suất hiện tại | Phương án A | Phương án B |
+| Stage | Current capacity | Option A | Option B |
 |---|---:|---:|---:|
-| Parse | 20.000 | **40.000** | 20.000 |
-| Join | 12.000 | 12.000 | **18.000** |
-| Sink | 15.000 | 15.000 | 15.000 |
+| Parse | 20,000 | **40,000** | 20,000 |
+| Join | 12,000 | 12,000 | **18,000** |
+| Sink | 15,000 | 15,000 | 15,000 |
 
-Nguồn có thể phát 18.000 record/s liên tục. Hãy tính:
+The source can sustain 18,000 records/s continuously. Compute:
 
-1. Throughput tối đa bền vững trước thay đổi?
-2. Sau phương án A (tăng gấp đôi Parse), throughput thay đổi không?
-3. Sau phương án B (tăng Join), bottleneck chuyển đến đâu?
-4. Nếu nguồn tiếp tục 18.000/s sau phương án B, backlog tăng ở đâu và bao nhiêu sau 60 giây?
-5. Biện pháp nào cần thêm để pipeline giữ được 18.000/s?
+1. Maximum sustainable throughput before changes?
+2. After Option A (doubling Parse), does throughput change?
+3. After Option B (speeding up Join), where does the bottleneck move?
+4. If the source keeps pushing 18,000/s after Option B, where does backlog build and by how much after 60 seconds?
+5. What additional measures are needed for the pipeline to sustain 18,000/s?
 
-**Đáp án:**
+**Answers:**
 
-1. Trước thay đổi: `min(20.000,12.000,15.000)=12.000 record/s`, nghẽn ở Join.
-2. Phương án A: `min(40.000,12.000,15.000)=12.000/s`; Parse nhanh hơn không tăng throughput chung.
-3. Phương án B: `min(20.000,18.000,15.000)=15.000/s`; nghẽn chuyển sang Sink.
-4. Nếu Join phát đủ 18.000/s và Sink nhận 15.000/s, queue trước Sink tăng `3.000/s`, sau 60 giây là `180.000 record`, nếu chưa có backpressure.
-5. Cần nâng công suất Sink lên ít nhất 18.000/s **có dư địa cho burst**, hoặc điều tiết nguồn để không vượt mức Sink có thể xử lý liên tục; đo lại SLO và tránh nhân đôi khi retry.
+1. Before changes: `min(20,000, 12,000, 15,000) = 12,000 records/s`, bottlenecked at Join.
+2. Option A: `min(40,000, 12,000, 15,000) = 12,000/s`; faster Parse does not raise overall throughput.
+3. Option B: `min(20,000, 18,000, 15,000) = 15,000/s`; bottleneck moves to Sink.
+4. If Join forwards 18,000/s while Sink accepts 15,000/s, the queue ahead of Sink grows by `3,000/s`, reaching `180,000 records` after 60 seconds without backpressure.
+5. Raise Sink capacity to at least 18,000/s **with burst headroom**, or throttle the source so it never exceeds what Sink sustains continuously; re-measure SLOs and prevent duplicates on retry.
 
-**Câu hỏi mở rộng:** nếu Join có fan-out 2, lượng dòng đến Sink có thể gấp đôi lượng raw record. Hãy lập lại bảng công suất theo **số dòng sau join/s** thay vì so sánh sai đơn vị. Khi đổi grain, bài toán cần số đo về số hàng trung gian và chi phí mỗi hàng chứ không chỉ input raw.
+**Extension question:** if Join has a fan-out of 2, rows reaching Sink can double raw input count. Rebuild the capacity table in **post-join rows/s** instead of comparing mismatched units. Whenever grain changes, track intermediate row counts and per-row costs rather than raw inputs alone.
 
-## 12. Checklist trước khi xác nhận tối ưu
+## 12. Checklist before confirming an optimization
 
-- [ ] Đã đo năng lực từng công đoạn và lưu lượng đầu-cuối bằng đơn vị có thể đối chiếu.
-- [ ] Đã ghi rõ filter, join fan-out, group reduction và số dòng trung gian.
-- [ ] Có queue hữu hạn, giới hạn concurrency hoặc cơ chế điều tiết phù hợp.
-- [ ] Không dùng tăng buffer như giải pháp duy nhất khi arrival rate luôn vượt service rate.
-- [ ] Đã đo p95/p99 end-to-end, queue wait, lag, throughput commit và retry.
-- [ ] Đã xét heap, GC, state, connection pool, CPU và I/O ở stage kế tiếp.
-- [ ] Khi nguồn không thể chậm lại, đã xác định nơi lưu backlog và giới hạn retention.
-- [ ] Đã kiểm tra burst, skew, record lớn, dữ liệu muộn và sink chậm.
-- [ ] Đã đối soát số lượng và kết quả sau lọc/join/aggregate, cả trong retry/replay.
-- [ ] Kết luận phân biệt rõ lợi ích **CPU cục bộ**, **throughput chung** và **độ trễ chung**.
+- [ ] Measured per-stage capacities and end-to-end flows using comparable units.
+- [ ] Accounted for filters, join fan-out, group reductions, and intermediate row counts.
+- [ ] Enforced bounded queues, concurrency limits, or appropriate throttling mechanisms.
+- [ ] Avoided enlarging buffers as the sole fix when arrival rate persistently exceeds service rate.
+- [ ] Measured end-to-end p95/p99, queue waits, lag, commit throughput, and retries.
+- [ ] Inspected heap, GC, state, connection pools, CPU, and I/O on downstream stages.
+- [ ] When sources cannot slow down, defined backlog storage and retention limits explicitly.
+- [ ] Tested bursts, skew, large records, late data, and slow sinks.
+- [ ] Reconciled counts and results across filtering/joining/aggregation, including retries/replays.
+- [ ] Clearly separated **local CPU savings**, **overall throughput**, and **overall latency** in conclusions.
 
-**Ghi nhớ:** Tối ưu một stage chỉ có giá trị vận hành khi pipeline vẫn **cân bằng năng lực và giữ đúng dữ liệu**. Mục tiêu không phải làm từng công đoạn chạy nhanh nhất bằng mọi giá, mà là tạo ra dòng xử lý đầu-cuối có thông lượng đủ, độ trễ kiểm soát được, hàng đợi hữu hạn, cơ chế backpressure rõ ràng và kết quả có thể kiểm chứng.
-
+**Key takeaway:** Optimizing a single stage has operational value only when the pipeline remains **capacity-balanced and data-accurate**. The goal is not making every step run as fast as possible at any cost, but building an end-to-end flow with sufficient throughput, controlled latency, bounded queues, clear backpressure, and verifiable outputs.

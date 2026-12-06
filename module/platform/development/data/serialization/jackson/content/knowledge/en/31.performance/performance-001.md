@@ -1,18 +1,18 @@
-# Đo thời gian đọc, ghi và chi phí cấp phát đối tượng
+# Measuring Read, Write, and Object Allocation Costs
 
-Khi tối ưu Jackson, chỉ đo thời gian gọi writeValueAsString() hoặc readValue() một lần thường không cho biết hệ thống thực sự nhanh hay chậm. Kết quả có thể bị ảnh hưởng bởi JIT chưa warm up, class loading, cache serializer chưa được tạo, garbage collection, kích thước payload, cách tạo input và việc benchmark vô tình đo cả I/O hoặc logging.
+When optimizing Jackson, measuring the time of a single `writeValueAsString()` or `readValue()` call usually does not reveal whether the system is actually fast or slow. Results can be skewed by un-warmed JIT compilation, class loading, unpopulated serializer caches, garbage collection, payload size, how inputs are generated, and accidentally including I/O or logging in the benchmark.
 
-Một phép đo có ích phải trả lời rõ ba câu hỏi:
+A useful measurement must clearly answer three questions:
 
-1. **Đọc (deserialization) mất bao lâu?** Từ JSON text/bytes/stream đến object Java.
-2. **Ghi (serialization) mất bao lâu?** Từ object Java đến JSON text/bytes/stream.
-3. **Mỗi thao tác cấp phát bao nhiêu bộ nhớ?** Bao nhiêu byte/object được tạo, tần suất GC ra sao và allocation đến từ thành phần nào?
+1. **How long does reading (deserialization) take?** From JSON text/bytes/stream to a Java object.
+2. **How long does writing (serialization) take?** From a Java object to JSON text/bytes/stream.
+3. **How much memory does each operation allocate?** How many bytes/objects are created, how frequent is GC, and which components cause the allocations?
 
-Trong Java, JMH là công cụ phù hợp cho microbenchmark vì nó xử lý warmup, measurement iteration, fork và tối ưu hóa của JVM có kiểm soát. Khi cần hiểu allocation và GC, kết hợp JMH GC profiler với Java Flight Recorder (JFR) hoặc profiler phù hợp. Sau đó, kiểm tra lại bằng benchmark tích hợp hoặc load test trên luồng ứng dụng thật.
+In Java, JMH is the appropriate tool for microbenchmarks because it handles warmup, measurement iterations, forks, and JVM optimizations in a controlled manner. When you need to understand allocation and GC, combine the JMH GC profiler with Java Flight Recorder (JFR) or an appropriate profiler. Afterward, verify with integration benchmarks or load tests on real application flows.
 
-## 1. Xác định chính xác điều cần đo
+## 1. Define Exactly What to Measure
 
-Serialization và deserialization là hai hướng công việc khác nhau:
+Serialization and deserialization are two different directions of work:
 
 ~~~text
 Serialization:
@@ -22,22 +22,22 @@ Deserialization:
 String / byte[] / InputStream -> JSON parser -> Jackson deserializer -> Java object
 ~~~
 
-Không nên gộp hai hướng thành một con số duy nhất. Một payload có thể serialize nhanh nhưng deserialize chậm do constructor, collection, polymorphic type resolution hoặc custom deserializer. Ngược lại, đọc có thể nhanh nhưng ghi tốn allocation do tạo String hoặc byte buffer lớn.
+Do not collapse both directions into a single number. A payload may serialize quickly but deserialize slowly due to constructors, collections, polymorphic type resolution, or custom deserializers. Conversely, reading may be fast while writing incurs heavy allocation due to creating a large `String` or byte buffer.
 
-Cũng cần phân biệt phạm vi đo:
+It is also necessary to distinguish the measurement scope:
 
-| Phạm vi | Bao gồm | Câu hỏi trả lời |
+| Scope | Includes | Question Answered |
 |---|---|---|
-| Jackson core mapping | Parser/generator và mapping Java type | Bản thân Jackson xử lý payload nhanh đến đâu? |
-| Chuyển sang String/byte[] | Mapping cộng tạo output representation | API hiện tại tốn bao nhiêu cho output trong memory? |
-| Đọc từ stream/ghi ra stream | Mapping cộng parser/generator và buffer I/O | Cách ứng dụng đang dùng stream có chi phí nào? |
-| End-to-end request | Mapping, validation, business logic, network, compression, framework | Người dùng hoặc service nhận latency/throughput ra sao? |
+| Jackson core mapping | Parser/generator and Java type mapping | How fast does Jackson itself process the payload? |
+| Converting to String/byte[] | Mapping plus creating output representation | How much does the current API cost for the in-memory output? |
+| Reading from/writing to stream | Mapping plus parser/generator and I/O buffering | What overhead does the application's stream usage introduce? |
+| End-to-end request | Mapping, validation, business logic, network, compression, framework | What latency/throughput do users or services experience? |
 
-Một benchmark chỉ đo writeValueAsString() không đại diện cho thời gian gửi HTTP response. Một load test endpoint cũng không tách được riêng chi phí Jackson. Hãy đo từng lớp để tìm đúng nơi cần tối ưu.
+A benchmark that only measures `writeValueAsString()` does not represent the time to send an HTTP response. An endpoint load test also cannot isolate Jackson's specific cost. Measure each layer to find the right place to optimize.
 
-## 2. Vì sao không nên dùng một vòng lặp System.nanoTime đơn giản?
+## 2. Why You Should Not Use a Simple System.nanoTime Loop
 
-Một benchmark tự viết thường trông như sau:
+A hand-rolled benchmark often looks like this:
 
 ~~~java
 long start = System.nanoTime();
@@ -50,37 +50,37 @@ long elapsed = System.nanoTime() - start;
 System.out.println(elapsed);
 ~~~
 
-Cách này dễ viết nhưng kết quả thường không đáng tin vì:
+This approach is easy to write, but the results are usually unreliable because:
 
-- JVM có thể đang biên dịch code trong lúc vòng lặp chạy.
-- Lần đầu tạo serializer/deserializer và cache có chi phí khác những lần tiếp theo.
-- Kết quả có thể bị tối ưu bỏ nếu không được sử dụng đúng cách.
-- GC có thể xảy ra giữa phép đo và làm một iteration dài bất thường.
-- Một luồng benchmark có thể không phản ánh tải nhiều thread.
-- Không có cơ chế chuẩn để tách warmup và measurement.
-- Chỉ đo một lần nên không thể đánh giá độ biến thiên hoặc độ ổn định.
+- The JVM may be compiling code while the loop is running.
+- Initial serializer/deserializer creation and caching have different costs than subsequent calls.
+- Results can be optimized away if not consumed properly.
+- GC may occur mid-measurement and make one iteration abnormally long.
+- A single-threaded benchmark may not reflect multi-threaded load.
+- There is no standard mechanism to separate warmup from measurement.
+- Measuring only once makes it impossible to assess variance or stability.
 
-System.nanoTime() vẫn hữu ích để đo một khoảng thời gian trong ứng dụng hoặc benchmark nhỏ có kiểm soát. Nhưng để so sánh hiệu năng thư viện/Jackson, hãy dùng JMH thay vì tự viết vòng lặp đo thời gian.
+`System.nanoTime()` is still useful for measuring an interval inside an application or a small controlled benchmark. However, to compare library/Jackson performance, use JMH instead of writing your own timing loop.
 
-## 3. JMH là gì?
+## 3. What Is JMH?
 
-JMH (Java Microbenchmark Harness) là framework benchmark dành cho JVM. JMH cung cấp:
+JMH (Java Microbenchmark Harness) is a benchmarking framework for the JVM. JMH provides:
 
-- Warmup iterations để JVM tối ưu code trước khi lấy kết quả.
-- Measurement iterations để thu thập số đo.
-- Forks để chạy benchmark trong JVM process riêng, giảm ảnh hưởng trạng thái từ benchmark khác.
-- Các chế độ throughput, average time, sample time và single-shot.
-- State và setup để chuẩn bị dữ liệu ngoài vùng đo.
-- Blackhole/return value để tránh dead-code elimination.
-- Profiler tích hợp, trong đó có GC profiler.
+- Warmup iterations so the JVM optimizes code before collecting results.
+- Measurement iterations to gather metrics.
+- Forks to run the benchmark in separate JVM processes, reducing state interference from other benchmarks.
+- Throughput, average time, sample time, and single-shot modes.
+- State and setup to prepare data outside the measured region.
+- Blackhole/return values to prevent dead-code elimination.
+- Built-in profilers, including a GC profiler.
 
-JMH phù hợp để so sánh các cách gọi Jackson trong điều kiện được kiểm soát. Nó không thay thế load test cho API production, nhưng giúp xác định chi phí tương đối của từng thao tác một cách có hệ thống.
+JMH is well suited for comparing ways of invoking Jackson under controlled conditions. It does not replace load testing for production APIs, but it helps systematically identify the relative cost of each operation.
 
-## 4. Tạo benchmark JMH cho Jackson
+## 4. Creating a JMH Benchmark for Jackson
 
-Một benchmark nên chuẩn bị ObjectMapper, DTO và JSON input trong @Setup, sau đó chỉ thực hiện thao tác cần đo trong method @Benchmark.
+A benchmark should prepare the `ObjectMapper`, DTOs, and JSON input in `@Setup`, and then perform only the operation being measured inside the `@Benchmark` method.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record OrderItem(
@@ -99,7 +99,7 @@ public record OrderEvent(
 ) {}
 ~~~
 
-State dùng chung cho các benchmark method:
+Shared state for benchmark methods:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -165,11 +165,11 @@ public class JacksonBenchmarkState {
 }
 ~~~
 
-Điểm quan trọng là mapper, writer, reader, object nguồn và JSON input được tạo trước measurement. Nếu tạo new ObjectMapper() hoặc dựng payload trong từng invocation, benchmark sẽ đo cả chi phí setup thay vì chỉ đo thao tác cần so sánh.
+The key point is that the mapper, writer, reader, source object, and JSON input are created before measurement. If you create `new ObjectMapper()` or construct the payload inside each invocation, the benchmark will measure setup cost instead of only the operation being compared.
 
-## 5. Đo thời gian serialization
+## 5. Measuring Serialization Time
 
-Benchmark ghi JSON thành String:
+Benchmark writing JSON as a `String`:
 
 ~~~java
 @BenchmarkMode(Mode.AverageTime)
@@ -187,9 +187,9 @@ public class JacksonWriteBenchmark {
 }
 ~~~
 
-Method trả về String để JMH quan sát kết quả; không cần ghi ra console. Nếu benchmark chỉ gọi method rồi bỏ kết quả, JIT có thể loại bỏ hoặc biến đổi một phần công việc trong những trường hợp phù hợp.
+The method returns `String` so JMH observes the result; there is no need to print to the console. If a benchmark only calls the method and discards the result, the JIT may eliminate or transform part of the work in applicable cases.
 
-Có thể đo output byte:
+You can measure byte output:
 
 ~~~java
 @Benchmark
@@ -199,16 +199,16 @@ public byte[] writeBytes(JacksonBenchmarkState state)
 }
 ~~~
 
-Hai phép đo trả lời hai câu hỏi khác nhau:
+These two measurements answer two different questions:
 
-- writeValueAsString() tạo Java String.
-- writeValueAsBytes() tạo byte representation theo encoding mà Jackson sử dụng cho writer.
+- `writeValueAsString()` creates a Java `String`.
+- `writeValueAsBytes()` creates a byte representation using the encoding Jackson uses for the writer.
 
-Nếu ứng dụng thật gửi HTTP body dưới dạng bytes, benchmark bytes thường gần hơn. Nếu ứng dụng cần String để xử lý tiếp, benchmark String phù hợp hơn. Không so sánh hai số rồi kết luận một API luôn tốt hơn khi output representation và yêu cầu downstream khác nhau.
+If the real application sends HTTP bodies as bytes, benchmarking bytes is usually closer to reality. If the application needs a `String` for further processing, benchmarking `String` is more appropriate. Do not compare the two numbers and conclude one API is always better when output representations and downstream requirements differ.
 
-## 6. Đo thời gian deserialization
+## 6. Measuring Deserialization Time
 
-Dùng JSON được chuẩn bị sẵn trong setup:
+Use JSON prepared beforehand in setup:
 
 ~~~java
 @BenchmarkMode(Mode.AverageTime)
@@ -232,22 +232,22 @@ public class JacksonReadBenchmark {
 }
 ~~~
 
-Benchmark này tách việc đọc JSON khỏi việc tạo JSON input. Nếu tạo String/byte[] trong method benchmark, số đo sẽ bao gồm cả chi phí encode hoặc chuẩn bị dữ liệu.
+This benchmark separates reading JSON from creating the JSON input. If you construct the `String`/`byte[]` inside the benchmark method, the measurement will include encoding or data preparation costs.
 
-Khi so sánh readValue(String, ...) và readValue(byte[], ...), hãy ghi rõ ứng dụng thực tế nhận dữ liệu dưới dạng nào. Byte input có thể tránh một số bước chuyển đổi String, nhưng kết quả còn phụ thuộc charset, parser, kích thước payload và cách dữ liệu đến từ network/file.
+When comparing `readValue(String, ...)` and `readValue(byte[], ...)`, clearly document which form the real application receives. Byte input can avoid some `String` conversion steps, but results also depend on charset, parser, payload size, and how data arrives from the network/file.
 
-## 7. Đo thời gian bằng các chế độ JMH
+## 7. Measuring Time with JMH Modes
 
-@BenchmarkMode quyết định ý nghĩa số đo:
+`@BenchmarkMode` determines the meaning of the measurement:
 
-| Mode | Đơn vị/ý nghĩa | Khi phù hợp |
+| Mode | Unit / Meaning | When Appropriate |
 |---|---|---|
-| Throughput | Số operation mỗi đơn vị thời gian | Muốn biết năng lực xử lý tối đa |
-| AverageTime | Thời gian trung bình mỗi operation | So sánh chi phí một lần đọc/ghi |
-| SampleTime | Lấy mẫu thời gian operation | Xem phân phối latency và tail trong benchmark |
-| SingleShotTime | Đo một lần chạy mỗi iteration | Khảo sát cold path hoặc thao tác hiếm |
+| Throughput | Operations per unit of time | When you want to know maximum processing capacity |
+| AverageTime | Average time per operation | Comparing the cost of a single read/write |
+| SampleTime | Samples operation durations | Viewing latency distribution and tail behavior in the benchmark |
+| SingleShotTime | Measures a single run per iteration | Investigating cold paths or rare operations |
 
-Ví dụ đo throughput:
+Example measuring throughput:
 
 ~~~java
 @BenchmarkMode(Mode.Throughput)
@@ -264,13 +264,13 @@ public class JacksonThroughputBenchmark {
 }
 ~~~
 
-Throughput và average time không phải hai cách ghi cùng một con số. Khi tải đơn luồng và workload ổn định, chúng có quan hệ gần nhau; dưới tải đa luồng hoặc có contention, không thể đơn giản lấy nghịch đảo một số đo để suy ra toàn bộ hành vi hệ thống.
+Throughput and average time are not merely two ways of writing the same number. Under single-threaded load with a stable workload, they are closely related; under multi-threaded load or contention, you cannot simply take the reciprocal of one metric to deduce overall system behavior.
 
-## 8. Warmup, measurement và fork
+## 8. Warmup, Measurement, and Fork
 
-JVM là runtime có JIT compiler, class loading, inline cache và nhiều cơ chế tối ưu động. Kết quả ở lần gọi đầu thường khác xa steady state.
+The JVM is a runtime with a JIT compiler, class loading, inline caches, and many dynamic optimization mechanisms. First-call results are often very different from steady state.
 
-Các annotation thường dùng:
+Commonly used annotations:
 
 ~~~java
 @Warmup(
@@ -286,39 +286,39 @@ Các annotation thường dùng:
 @Fork(3)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Warmup chạy benchmark nhưng không dùng các iteration đó làm kết quả chính.
-- Measurement thu thập số liệu sau warmup.
-- Fork chạy benchmark trong nhiều JVM process riêng, giúp tránh phụ thuộc một trạng thái JVM duy nhất.
+- Warmup runs the benchmark without using those iterations in the main result.
+- Measurement collects metrics after warmup.
+- Fork runs the benchmark across multiple separate JVM processes, helping avoid dependence on a single JVM state.
 
-Các con số trên chỉ là điểm bắt đầu. Benchmark nặng có thể cần iteration dài hơn; benchmark rất ngắn có thể cần nhiều iteration để giảm nhiễu. Hãy xem độ ổn định và error/confidence interval trong output JMH.
+These numbers are only starting points. Heavy benchmarks may need longer iterations; very short benchmarks may need more iterations to reduce noise. Inspect stability and the error/confidence interval in the JMH output.
 
-Không nên chỉ chạy một fork rồi kết luận chênh lệch nhỏ là có ý nghĩa. Nếu hai cách đo chênh nhau ít hơn mức dao động giữa các fork, cần thêm dữ liệu hoặc workload thực tế hơn.
+Do not run only one fork and conclude a small difference is significant. If two measurements differ by less than the variance across forks, you need more data or a more realistic workload.
 
-## 9. Đo allocation và GC bằng JMH profiler
+## 9. Measuring Allocation and GC with the JMH Profiler
 
-Thời gian nhanh không đồng nghĩa chi phí bộ nhớ thấp. Một serializer có thể chạy nhanh hơn nhưng tạo nhiều object tạm, khiến GC hoạt động thường xuyên hơn khi traffic tăng.
+Fast execution time does not necessarily mean low memory cost. A serializer may run faster while creating many temporary objects, causing GC to run more frequently as traffic increases.
 
-Chạy benchmark với GC profiler:
+Run the benchmark with the GC profiler:
 
 ~~~bash
 java -jar target/benchmarks.jar JacksonWriteBenchmark -prof gc
 ~~~
 
-Một số metric quan trọng:
+Important metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| gc.alloc.rate | Tốc độ cấp phát bộ nhớ, thường báo MB/giây |
-| gc.alloc.rate.norm | Số byte cấp phát trung bình trên mỗi operation |
-| gc.count | Số lần GC trong khoảng đo |
-| gc.time | Tổng thời gian GC được profiler ghi nhận |
-| gc.churn.* | Lượng allocation/churn theo các pool khi profiler cung cấp |
+| `gc.alloc.rate` | Memory allocation rate, usually reported in MB/s |
+| `gc.alloc.rate.norm` | Average bytes allocated per operation |
+| `gc.count` | Number of GC cycles during the measurement window |
+| `gc.time` | Total GC time recorded by the profiler |
+| `gc.churn.*` | Allocation/churn across pools when provided by the profiler |
 
-Trong nhiều trường hợp, gc.alloc.rate.norm là metric dễ so sánh nhất: nó trả lời một lần serialize/deserialize tạo khoảng bao nhiêu byte allocation.
+In many cases, `gc.alloc.rate.norm` is the easiest metric to compare: it answers roughly how many bytes of allocation a single serialize/deserialize creates.
 
-Ví dụ output minh họa, không phải số đo của một ứng dụng cụ thể:
+Illustrative example output, not measurements from a specific application:
 
 | Benchmark | Score | gc.alloc.rate.norm |
 |---|---:|---:|
@@ -327,26 +327,26 @@ Ví dụ output minh họa, không phải số đo của một ứng dụng cụ
 | readString | 21.5 µs/op | 5.8 KB/op |
 | readBytes | 19.9 µs/op | 5.1 KB/op |
 
-Không nên dùng bảng số liệu minh họa làm mục tiêu hiệu năng. Allocation phụ thuộc DTO, payload, JDK, Jackson version, module, cấu hình, kích thước string và cách benchmark.
+Do not treat illustrative table figures as performance targets. Allocation depends on DTOs, payloads, JDK, Jackson version, modules, configuration, string sizes, and benchmark design.
 
-## 10. Vì sao cần đo bytes/op thay vì chỉ nhìn heap sau benchmark?
+## 10. Why Measure Bytes/Op Instead of Just Looking at Heap After a Benchmark?
 
-Heap usage tại một thời điểm không cho biết mỗi operation đã cấp phát bao nhiêu. Nhiều object có thể được tạo rồi thu gom trước khi bạn chụp heap. Ngược lại, heap có thể lớn vì object còn được giữ reference, không phải vì allocation rate cao.
+Heap usage at a single point in time does not tell you how much each operation allocated. Many objects may have been created and collected before you inspect the heap. Conversely, the heap may be large because objects are still referenced, not because the allocation rate is high.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Allocation rate:** tốc độ tạo object/byte mới.
-- **Live set:** object còn reachable sau GC.
-- **Retained heap:** lượng memory còn bị giữ bởi một object graph.
-- **GC pressure:** mức độ allocation khiến collector phải chạy thường xuyên.
+- **Allocation rate:** the rate at which new objects/bytes are created.
+- **Live set:** objects still reachable after GC.
+- **Retained heap:** amount of memory held alive by an object graph.
+- **GC pressure:** the degree to which allocation causes the collector to run frequently.
 
-Một benchmark có 10 KB/op và chạy 20.000 operation/giây có allocation khoảng 200 MB/giây trước khi tính các thành phần khác. Đây là phép nhân để hình dung áp lực allocation, không phải dự đoán trực tiếp thời gian GC.
+A benchmark with 10 KB/op running at 20,000 operations/second allocates roughly 200 MB/second before accounting for other components. This multiplication helps visualize allocation pressure, not directly predict GC pause time.
 
-Một object có thể được allocate nhiều nhưng sống rất ngắn. GC generation và collector có thể xử lý loại allocation đó khá hiệu quả, nhưng nếu allocation rate quá cao, CPU dành cho GC vẫn có thể đáng kể.
+An object can be allocated heavily yet be very short-lived. Generational and modern collectors can handle such allocations fairly efficiently, but if the allocation rate is too high, CPU spent on GC can still become significant.
 
-## 11. Đo riêng String, byte[] và stream
+## 11. Measure String, byte[], and Stream Separately
 
-Một API có thể tạo các lớp representation khác nhau:
+An API can produce different representation layers:
 
 ~~~text
 Java object
@@ -358,9 +358,9 @@ Java object
    +-- writeValue(OutputStream) -> stream writes + internal buffers
 ~~~
 
-writeValueAsString() cần tạo String kết quả. writeValueAsBytes() cần tạo byte array. writeValue(OutputStream, value) ghi qua stream và có thể tránh giữ toàn bộ output dưới dạng một String/byte array do ứng dụng tạo, nhưng vẫn có buffer nội bộ và chi phí I/O.
+`writeValueAsString()` must create the resulting `String`. `writeValueAsBytes()` must create the byte array. `writeValue(OutputStream, value)` writes through a stream and can avoid holding the entire output as an application-created `String`/byte array, though it still involves internal buffers and I/O costs.
 
-Ví dụ stream benchmark:
+Example stream benchmark:
 
 ~~~java
 @State(Scope.Thread)
@@ -389,24 +389,24 @@ public int writeToStream(StreamWriteState state)
 }
 ~~~
 
-Ví dụ này tái sử dụng một ByteArrayOutputStream trong suốt trial và reset nội dung trước mỗi lần ghi. Nó đo đường đi với buffer được tái sử dụng. Nếu production tạo stream/buffer mới mỗi request, hãy benchmark riêng trường hợp tạo mới bên trong method để tính cả chi phí cấp phát đó.
+This example reuses one `ByteArrayOutputStream` throughout the trial and resets its contents before each write. It measures the path with a reused buffer. If production creates a new stream/buffer per request, benchmark creating it inside the method separately to include that allocation cost.
 
-Đối với stream từ network/file, đo cả I/O trong benchmark tích hợp. Không trộn số đo stream memory với số đo network chậm rồi quy toàn bộ khác biệt cho Jackson.
+For network/file streams, measure I/O as well in integration benchmarks. Do not mix in-memory stream measurements with slow network measurements and attribute the entire difference to Jackson.
 
-## 12. Đo chi phí tạo ObjectMapper và chi phí thao tác riêng biệt
+## 12. Measure ObjectMapper Creation Cost Separately from Operation Cost
 
-ObjectMapper có chi phí khởi tạo và cấu hình. Mapper còn xây dựng/cache serializer và deserializer khi xử lý type lần đầu.
+`ObjectMapper` has initialization and configuration costs. The mapper also builds/caches serializers and deserializers when processing a type for the first time.
 
-Hai câu hỏi cần được tách:
+Two questions must be separated:
 
-1. Ứng dụng khởi tạo mapper mất bao lâu và cấp phát bao nhiêu?
-2. Một mapper đã cấu hình và warm up xử lý mỗi JSON mất bao lâu?
+1. How long does the application take to initialize the mapper and how much does it allocate?
+2. How long does an already configured and warmed-up mapper take per JSON?
 
-Benchmark steady-state nên tạo mapper một lần trong @Setup(Level.Trial), sau đó dùng lại. Nếu mục tiêu là đo startup/cold path, tạo benchmark riêng và dùng SingleShotTime hoặc một chương trình startup measurement được thiết kế riêng.
+Steady-state benchmarks should create the mapper once in `@Setup(Level.Trial)` and reuse it. If the goal is to measure startup/cold paths, create a separate benchmark and use `SingleShotTime` or a dedicated startup measurement program.
 
-Không tạo new ObjectMapper() trong mỗi request chỉ để “đảm bảo mới nhất”. Jackson khuyến nghị tái sử dụng mapper đã cấu hình; mapper thread-safe khi cấu hình hoàn tất trước khi dùng. ObjectReader và ObjectWriter là các đối tượng cấu hình bất biến, thích hợp để tái sử dụng theo kiểu đích hoặc use case.
+Do not create `new ObjectMapper()` per request just to "make sure it is fresh." Jackson recommends reusing a configured mapper; the mapper is thread-safe once configuration is completed before use. `ObjectReader` and `ObjectWriter` are immutable configuration objects suitable for reuse per target type or use case.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -417,25 +417,25 @@ ObjectReader orderReader = mapper.readerFor(OrderEvent.class);
 ObjectWriter orderWriter = mapper.writerFor(OrderEvent.class);
 ~~~
 
-Cấu hình mapper một lần khi ứng dụng khởi động. Tránh đăng ký module hoặc thay đổi feature sau khi mapper đã bắt đầu xử lý request.
+Configure the mapper once at application startup. Avoid registering modules or changing features after the mapper has started serving requests.
 
-## 13. Cache serializer/deserializer ảnh hưởng phép đo
+## 13. Serializer/Deserializer Caching Affects Measurements
 
-Jackson cache serializer và deserializer đã xây dựng cho các kiểu. Vì vậy, lần đầu xử lý một kiểu có thể bao gồm:
+Jackson caches built serializers and deserializers for types. Therefore, the first time a type is processed may include:
 
-- Introspection class/property.
-- Phân giải annotation và mix-in.
-- Tạo serializer/deserializer.
-- Tạo hoặc tra cứu serializer cho kiểu lồng nhau.
-- Khởi tạo cache và các cấu trúc phụ trợ.
+- Class/property introspection.
+- Resolving annotations and mix-ins.
+- Creating serializers/deserializers.
+- Creating or looking up serializers for nested types.
+- Initializing caches and auxiliary structures.
 
-Steady-state benchmark thường warm up những đường đi này. Nếu muốn đo cold start, phải thiết kế một phép đo khác, thường dùng process mới cho từng sample hoặc đo startup ứng dụng.
+Steady-state benchmarks usually warm up these paths. If you want to measure cold start, design a different measurement, typically using a new process per sample or measuring application startup.
 
-Không xóa cache hoặc tạo mapper mới trong từng iteration steady-state nếu production dùng một mapper chia sẻ. Điều đó làm benchmark đo một workload khác.
+Do not clear caches or create a new mapper on every steady-state iteration if production uses a shared mapper. That makes the benchmark measure a different workload.
 
-## 14. Đo các cách đọc khác nhau: POJO, Map và JsonNode
+## 14. Measuring Different Read Targets: POJO, Map, and JsonNode
 
-Cùng một JSON có thể được đọc thành các cấu trúc khác nhau:
+The same JSON can be read into different structures:
 
 ~~~java
 OrderEvent event = mapper.readValue(json, OrderEvent.class);
@@ -448,22 +448,22 @@ Map<String, Object> map = mapper.readValue(
 JsonNode tree = mapper.readTree(json);
 ~~~
 
-Các target này có chi phí allocation và mục đích khác nhau:
+These targets have different allocation costs and purposes:
 
-| Target | Allocation thường gặp | Khi phù hợp |
+| Target | Typical Allocations | When Appropriate |
 |---|---|---|
-| POJO/record | DTO, collection, String và object domain | Ứng dụng biết schema và xử lý nghiệp vụ |
-| Map<String, Object> | Map, entry, list và scalar wrapper | Dữ liệu linh hoạt, không có model cố định |
-| JsonNode | Node cho object, array, scalar và cấu trúc tree | Cần inspect/transform JSON động |
-| Streaming parser | Parser/token state và object do consumer tự tạo | Chỉ cần đọc một phần hoặc xử lý từng token |
+| POJO/record | DTO, collections, `String`, and domain objects | The application knows the schema and executes business logic |
+| `Map<String, Object>` | Map, entries, lists, and scalar wrappers | Flexible data without a fixed model |
+| `JsonNode` | Nodes for objects, arrays, scalars, and tree structure | Need to dynamically inspect/transform JSON |
+| Streaming parser | Parser/token state and consumer-created objects | Only need partial reads or token-by-token processing |
 
-Map và JsonNode thường cần cấu trúc trung gian tổng quát hơn DTO cụ thể. Nhưng không có quy tắc rằng chúng luôn chậm hơn trong mọi payload; serializer/deserializer custom và cấu trúc dữ liệu có thể làm thay đổi kết quả. Hãy benchmark đúng thao tác downstream: nếu sau khi đọc Map còn phải chuyển sang DTO, hãy đo cả chuỗi công việc đó.
+`Map` and `JsonNode` generally require more generic intermediate structures than a specific DTO. However, there is no rule that they are always slower for every payload; custom serializers/deserializers and data structure can change the outcome. Benchmark the actual downstream work: if reading a `Map` is followed by converting it into a DTO, measure that entire pipeline.
 
-## 15. Tree model có thể tạo nhiều object
+## 15. Tree Model Can Create Many Objects
 
-readTree() xây dựng một cây node. Với JSON lồng sâu và nhiều field, cây có thể chứa nhiều object node và node scalar.
+`readTree()` builds a tree of nodes. With deeply nested JSON and many fields, the tree can contain many object nodes and scalar nodes.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -476,22 +476,22 @@ Ví dụ:
 }
 ~~~
 
-Tree model tiện cho việc truy cập động:
+Tree model is convenient for dynamic access:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
 int itemCount = root.path("order").path("items").size();
 ~~~
 
-Nhưng nếu ứng dụng chỉ cần một DTO xác định, đọc trực tiếp vào POJO có thể tránh tạo một tree tổng quát rồi chuyển tiếp. Nếu chỉ cần một vài field trong payload lớn, streaming parser có thể tránh xây dựng toàn bộ tree.
+However, if the application only needs a known DTO, reading directly into the POJO can avoid building a generic tree and then converting it. If you only need a few fields in a large payload, a streaming parser can avoid building the entire tree.
 
-Benchmark phải bao gồm phần xử lý mà ứng dụng thực sự cần. So sánh readTree() đơn thuần với readValue() rồi bỏ qua bước truy cập tree/convert DTO sẽ không phải so sánh công bằng nếu production luôn làm bước đó.
+The benchmark must include the processing the application actually needs. Comparing bare `readTree()` against `readValue()` while omitting tree traversal/DTO conversion is not a fair comparison if production always performs that step.
 
-## 16. Streaming API khi cần giảm allocation
+## 16. Streaming API When You Need to Reduce Allocation
 
-Jackson Streaming API cho phép đọc token trực tiếp bằng JsonParser và ghi token bằng JsonGenerator, không cần tạo toàn bộ object graph hoặc tree.
+The Jackson Streaming API lets you read tokens directly with `JsonParser` and write tokens with `JsonGenerator`, without building a full object graph or tree.
 
-Ví dụ đọc một field:
+Example reading a single field:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
@@ -506,57 +506,57 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
 }
 ~~~
 
-Streaming hữu ích khi:
+Streaming is useful when:
 
-- Chỉ cần một số field trong JSON lớn.
-- Có thể xử lý từng phần tử array ngay khi đọc.
-- Không cần giữ toàn bộ object graph trong memory.
-- Cần kiểm soát chính xác token và luồng dữ liệu.
+- Only a few fields in a large JSON payload are needed.
+- Array elements can be processed as they are read.
+- Holding the entire object graph in memory is unnecessary.
+- Precise control over tokens and data flow is required.
 
-Đổi lại, code streaming cần tự quản lý state, nested structure, field order nếu logic phụ thuộc thứ tự, validation và error handling. Nó không tự động nhanh hơn trong mọi tình huống. Nếu vẫn phải tạo toàn bộ domain object, lợi ích allocation có thể nhỏ hơn phần phức tạp tăng thêm.
+In return, streaming code must manually manage state, nested structures, field ordering if logic depends on order, validation, and error handling. It is not automatically faster in every scenario. If you still must construct the full domain object, allocation gains may be smaller than the added complexity.
 
-Hãy so sánh hai implementation có cùng semantics và cùng lượng công việc.
+Always compare two implementations that have the same semantics and do the same amount of work.
 
-## 17. Đo payload nhỏ, vừa và lớn
+## 17. Measure Small, Medium, and Large Payloads
 
-Không nên chỉ benchmark một JSON mẫu. Kích thước và hình dạng payload ảnh hưởng parser, mapping và allocation.
+Do not benchmark only a single sample JSON. Payload size and shape affect the parser, mapping, and allocation.
 
-Một bộ workload nên có ít nhất:
+A workload suite should include at least:
 
-| Workload | Đặc điểm | Điều cần quan sát |
+| Workload | Characteristics | What to Observe |
 |---|---|---|
-| Small | Vài scalar field | Overhead cố định trên mỗi operation |
-| Medium | Nested DTO, vài collection | Chi phí mapping và allocation phổ biến |
-| Large | Nhiều record/field, string lớn | Throughput, allocation rate, GC và memory |
-| Deep | Object graph lồng nhiều tầng | Parser depth, object count, stack/CPU |
-| Wide | Nhiều property cùng cấp | Introspection/cache và số field |
-| Sparse/null-heavy | Nhiều null hoặc property thiếu | Inclusion/null handling |
-| Polymorphic | Nhiều subtype/discriminator | Type resolution và subtype construction |
+| Small | A few scalar fields | Fixed per-operation overhead |
+| Medium | Nested DTOs, a few collections | Typical mapping and allocation cost |
+| Large | Many records/fields, large strings | Throughput, allocation rate, GC, and memory |
+| Deep | Deeply nested object graph | Parser depth, object count, stack/CPU |
+| Wide | Many properties at the same level | Introspection/cache and field count |
+| Sparse/null-heavy | Many nulls or missing properties | Inclusion/null handling |
+| Polymorphic | Multiple subtypes/discriminators | Type resolution and subtype construction |
 
-Dùng dữ liệu đại diện, không chỉ tạo JSON có hàng nghìn field giống nhau. Payload production thường có phân bố độ dài string, số phần tử, null và subtype khác nhau.
+Use representative data rather than just generating JSON with thousands of identical fields. Production payloads typically have varied distributions of string lengths, element counts, nulls, and subtypes.
 
-## 18. Kiểm soát dữ liệu benchmark
+## 18. Control Benchmark Data
 
-Một benchmark có thể bị lệch nếu payload không đại diện hoặc chỉ lặp một giá trị đơn giản.
+A benchmark can be skewed if payloads are unrepresentative or simply repeat one trivial value.
 
-Nên xác định:
+Define:
 
-- Kích thước JSON theo byte và theo ký tự.
-- Số property, nested level và số phần tử collection.
-- Độ dài string trung bình và tối đa.
-- Số trường null/missing.
-- Số kiểu concrete/subtype.
-- Kiểu number, precision của BigDecimal và định dạng ngày giờ.
-- Tỷ lệ payload hợp lệ/lỗi nếu ứng dụng cần xử lý lỗi.
-- Tỷ lệ payload nhỏ/vừa/lớn theo traffic thực tế.
+- JSON size in bytes and in characters.
+- Number of properties, nesting depth, and collection element counts.
+- Average and maximum string length.
+- Number of null/missing fields.
+- Number of concrete types/subtypes.
+- Number types, `BigDecimal` precision, and date/time formats.
+- Ratio of valid/invalid payloads if the application handles errors.
+- Mix of small/medium/large payloads matching real traffic.
 
-Nếu benchmark chỉ lặp cùng một JSON, cache CPU và dữ liệu có thể làm kết quả tốt hơn workload có nhiều payload khác nhau. Nếu production dùng payload thay đổi, nên có benchmark dataset nhiều mẫu. Chi phí chọn mẫu/index cũng cần được tính hoặc loại trừ có chủ đích và ghi rõ.
+If a benchmark repeats the exact same JSON, CPU caches and data caches can make results look better than workloads with varied payloads. If production handles varying payloads, use a multi-sample benchmark dataset. Sample selection/indexing cost should also be intentionally included or excluded and documented.
 
-Không dùng dữ liệu nhạy cảm thật trong benchmark nếu không cần thiết. Tạo dữ liệu tổng hợp giữ đặc điểm kích thước và phân bố là đủ cho phần lớn phép đo.
+Do not use real sensitive data in benchmarks unless necessary. Generating synthetic data that preserves size and distribution characteristics is sufficient for most measurements.
 
-## 19. Đo allocation theo từng kiểu target
+## 19. Measuring Allocation by Target Type
 
-Có thể dùng JMH cùng state JSON cố định để so sánh DTO, tree và map:
+You can use JMH with a fixed JSON state to compare DTO, tree, and map:
 
 ~~~java
 @State(Scope.Thread)
@@ -592,57 +592,57 @@ public class ReadTargetBenchmark {
 }
 ~~~
 
-loadRepresentativeJson() ở đây là hàm chuẩn bị dữ liệu trong setup, không phải API của Jackson. Trong project thực tế, có thể đọc fixture một lần hoặc dựng payload trong @Setup.
+`loadRepresentativeJson()` here is a fixture-preparation helper in setup, not a Jackson API. In a real project, you can read a fixture once or construct the payload inside `@Setup`.
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar target/benchmarks.jar ReadTargetBenchmark -prof gc
 ~~~
 
-So sánh cả thời gian và bytes/op. Nếu tree/map nhanh hơn trong phép đo parser nhưng application phải convert tiếp sang DTO, hãy thêm benchmark cho toàn bộ pipeline.
+Compare both time and bytes/op. If tree/map is faster in the parser measurement but the application must convert it onward to a DTO, add a benchmark covering the entire pipeline.
 
-## 20. JFR để tìm object nào đang được cấp phát
+## 20. Using JFR to Find Which Objects Are Allocated
 
-JMH GC profiler cho biết allocation tổng thể trên mỗi operation. Để tìm class cụ thể gây allocation, có thể dùng Java Flight Recorder.
+The JMH GC profiler shows overall allocation per operation. To find the specific classes causing allocations, you can use Java Flight Recorder.
 
-Ví dụ chạy ứng dụng/benchmark với recording:
+Example running the application/benchmark with a recording:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=jackson.jfr,settings=profile,dumponexit=true -jar target/benchmarks.jar
 ~~~
 
-Sau khi chạy, mở file recording bằng JDK Mission Control hoặc công cụ JFR tương ứng. Tùy JDK/version và recording settings, có thể xem:
+After running, open the recording file with JDK Mission Control or the corresponding JFR tool. Depending on the JDK version and recording settings, you can inspect:
 
 - Allocation in new TLAB.
 - Allocation outside TLAB.
 - Hot methods.
 - CPU samples.
 - Garbage collection events.
-- Object allocation samples và stack trace.
+- Object allocation samples and stack traces.
 
-Các class có thể xuất hiện trong profile tùy workload: byte[], char[], String, collection implementation, LinkedHashMap, ArrayList, Jackson node classes, DTO và buffer nội bộ. Đây chỉ là ví dụ các loại allocation có thể gặp; profile thực tế mới xác định hotspot.
+Classes that may appear in a profile depending on workload include: `byte[]`, `char[]`, `String`, collection implementations, `LinkedHashMap`, `ArrayList`, Jackson node classes, DTOs, and internal buffers. These are only examples of allocations you might encounter; the actual profile determines the hotspots.
 
-JFR allocation sampling là sampling, không phải lúc nào cũng ghi từng object allocation. Hãy dùng nó để tìm hướng điều tra, rồi đối chiếu với gc.alloc.rate.norm và benchmark có kiểm soát.
+JFR allocation sampling is sampling-based and does not always record every individual object allocation. Use it to guide investigation, then cross-check with `gc.alloc.rate.norm` and controlled benchmarks.
 
-## 21. Phân tích GC và heap
+## 21. Analyzing GC and Heap
 
-Nếu allocation rate cao, cần xem GC có thực sự ảnh hưởng latency/throughput hay không. Các câu hỏi cần trả lời:
+If the allocation rate is high, check whether GC actually affects latency/throughput. Questions to answer:
 
-- GC xảy ra bao nhiêu lần trong measurement?
-- Có pause dài trùng với latency spike không?
-- Young generation có churn rất cao không?
-- Object có sống lâu và bị promote không?
-- Có retained object do cache hoặc queue giữ reference không?
-- Tăng throughput có làm allocation rate tăng quá nhanh không?
+- How many GC cycles occur during measurement?
+- Are there long pauses coinciding with latency spikes?
+- Is there very high young-generation churn?
+- Do objects live long and get promoted?
+- Are objects retained because caches or queues hold references?
+- Does increasing throughput cause the allocation rate to grow too fast?
 
-Không nên chỉ nhìn tổng heap hoặc một lần GC rồi kết luận. Benchmark ngắn có thể chưa tạo đủ áp lực để lộ vấn đề production. Với workload dài, hãy chạy đủ lâu và giữ JVM flags, heap size, GC và CPU tương đương môi trường mục tiêu.
+Do not look only at total heap or a single GC cycle to draw conclusions. A short benchmark may not generate enough pressure to expose production issues. For long-running workloads, run long enough and keep JVM flags, heap size, GC, and CPU aligned with the target environment.
 
-Không gọi System.gc() giữa các iteration để “làm sạch” benchmark. Lệnh này làm thay đổi workload và có thể khiến số đo không còn đại diện.
+Do not call `System.gc()` between iterations to "clean up" a benchmark. That alters the workload and can make measurements unrepresentative.
 
-## 22. Đo chi phí ObjectMapper, ObjectReader và ObjectWriter
+## 22. Measuring ObjectMapper, ObjectReader, and ObjectWriter Costs
 
-Mapper reuse là một quyết định quan trọng đối với hiệu năng. So sánh hai tình huống riêng:
+Mapper reuse is a critical performance decision. Compare two separate scenarios:
 
 **Steady-state reuse:**
 
@@ -680,32 +680,32 @@ public class MapperReuseBenchmark {
 }
 ~~~
 
-createRepresentativeEvent() là hàm dựng fixture của benchmark và chỉ được gọi trong setup; phần đọc đo ở method read(). Method readWithNewMapper cố ý tính cả chi phí tạo mapper để đối chiếu anti-pattern.
-Benchmark tạo mapper mới có thể hữu ích để định lượng anti-pattern hoặc chi phí khởi tạo, nhưng không nên được dùng làm đại diện cho ứng dụng được thiết kế để chia sẻ mapper.
+`createRepresentativeEvent()` is a benchmark fixture builder called only in setup; the read is measured in `read()`. `readWithNewMapper` intentionally includes mapper creation cost to contrast the anti-pattern.
+A benchmark that creates a new mapper can be useful for quantifying the anti-pattern or initialization cost, but should not represent an application designed to share a mapper.
 
-Trong ứng dụng bình thường, tạo mapper một lần, đăng ký module/feature trước khi dùng và tái sử dụng. Có thể tạo ObjectReader/ObjectWriter cho type hoặc cấu hình cụ thể rồi tái sử dụng chúng.
+In normal applications, create the mapper once, register modules/features before use, and reuse it. You can create `ObjectReader`/`ObjectWriter` instances for specific types or configurations and reuse them.
 
-## 23. Các yếu tố cấu hình có thể thay đổi số đo
+## 23. Configuration Factors That Can Change Measurements
 
-Để so sánh công bằng, giữ cấu hình nhất quán giữa các benchmark:
+For fair comparisons, keep configuration consistent across benchmarks:
 
-- Cùng Jackson version và JDK.
-- Cùng module, mix-in và custom serializer/deserializer.
-- Cùng property naming strategy.
-- Cùng date/time format và timezone behavior.
-- Cùng polymorphic type configuration.
-- Cùng inclusion và null policy.
-- Cùng pretty printing hoặc compact output.
-- Cùng sorting/order requirement.
-- Cùng target Java type và validation steps.
+- Same Jackson version and JDK.
+- Same modules, mix-ins, and custom serializers/deserializers.
+- Same property naming strategy.
+- Same date/time format and timezone behavior.
+- Same polymorphic type configuration.
+- Same inclusion and null policy.
+- Same pretty printing or compact output.
+- Same sorting/order requirements.
+- Same target Java types and validation steps.
 
-Pretty printing, property sorting, custom date formatter hoặc polymorphic resolution có thể làm thay đổi CPU và allocation. Nếu production bật các feature đó, benchmark phải bật tương ứng.
+Pretty printing, property sorting, custom date formatters, or polymorphic resolution can alter CPU and allocation. If production enables those features, the benchmark must enable them accordingly.
 
-Không so sánh một mapper tối giản với mapper production có nhiều module rồi quy toàn bộ chênh lệch cho Jackson core.
+Do not compare a minimal mapper against a production mapper with many modules and attribute the entire difference to Jackson core.
 
-## 24. Đo nhiều thread và throughput
+## 24. Measuring Multi-Threading and Throughput
 
-JMH có thể chạy benchmark nhiều thread:
+JMH can run benchmarks with multiple threads:
 
 ~~~java
 @Threads(4)
@@ -716,24 +716,24 @@ public OrderEvent read(JacksonBenchmarkState state)
 }
 ~~~
 
-Hoặc chọn thread count bằng tham số chạy. Với mapper đã cấu hình và tái sử dụng, Jackson hỗ trợ concurrent read/write theo thiết kế thread-safe của mapper sau khi cấu hình hoàn tất.
+Or select thread count via runtime arguments. With a configured and reused mapper, Jackson supports concurrent reads/writes according to the mapper's thread-safe design once configuration is complete.
 
-Tuy nhiên, benchmark đa luồng còn chịu ảnh hưởng của:
+However, multi-threaded benchmarks are also affected by:
 
-- Số core vật lý/logic.
-- CPU frequency scaling và thermal throttling.
+- Physical/logical core count.
+- CPU frequency scaling and thermal throttling.
 - Memory bandwidth.
 - GC concurrency.
-- Shared state hoặc lock do benchmark tự thêm.
-- Object source có bị nhiều thread cùng mutate hay không.
+- Shared state or locks added by the benchmark itself.
+- Whether source objects are concurrently mutated by multiple threads.
 
-Dùng @State(Scope.Thread) khi mỗi thread cần input/output riêng. Dùng Scope.Benchmark chỉ khi state thật sự được chia sẻ an toàn và muốn mô phỏng mapper dùng chung. Không để nhiều thread cùng mutate một DTO đang serialize.
+Use `@State(Scope.Thread)` when each thread needs its own input/output. Use `Scope.Benchmark` only when state is genuinely shared safely and you want to simulate a shared mapper. Never let multiple threads concurrently mutate a DTO being serialized.
 
-Đo throughput ở nhiều mức thread count giúp phát hiện điểm bão hòa. Throughput không tăng tuyến tính mãi theo số thread; nếu allocation hoặc memory bandwidth trở thành bottleneck, thêm thread có thể không giúp.
+Measuring throughput across multiple thread counts helps detect saturation points. Throughput does not scale linearly forever with thread count; if allocation or memory bandwidth becomes the bottleneck, adding threads may not help.
 
-## 25. Đo latency và tail latency
+## 25. Measuring Latency and Tail Latency
 
-Average time có thể che giấu các operation chậm bất thường. JMH SampleTime lấy mẫu thời gian và cung cấp phân vị theo output, hữu ích cho benchmark micro-level:
+Average time can hide abnormally slow operations. JMH `SampleTime` samples durations and reports percentiles in output, which is useful for micro-level benchmarks:
 
 ~~~java
 @BenchmarkMode(Mode.SampleTime)
@@ -750,15 +750,15 @@ public class JacksonLatencyBenchmark {
 }
 ~~~
 
-Khi cần p95/p99 của HTTP request, hãy dùng load test hoặc telemetry ở tầng ứng dụng. JMH đo method trong một harness; nó không tự mô phỏng queueing, network, connection pool, thread pool và backpressure của production.
+When you need HTTP request p95/p99, use load testing or application-level telemetry. JMH measures methods in a harness; it does not automatically simulate production queueing, networking, connection pools, thread pools, and backpressure.
 
-Để so sánh tail latency có ý nghĩa, dùng cùng request mix, concurrency, warmup và thời lượng chạy. Theo dõi cả throughput, error rate, CPU, allocation và GC.
+To compare tail latency meaningfully, use the same request mix, concurrency, warmup, and run duration. Monitor throughput, error rate, CPU, allocation, and GC together.
 
-## 26. Đo parser/generator riêng với mapping
+## 26. Measuring Parser/Generator Separately from Mapping
 
-Nếu cần biết chi phí parser/generator so với object mapping, có thể tạo benchmark riêng cho streaming API.
+If you need to know parser/generator cost compared to object mapping, create a separate benchmark for the streaming API.
 
-Ví dụ đọc và duyệt token:
+Example reading and scanning tokens:
 
 ~~~java
 @Benchmark
@@ -779,29 +779,29 @@ public int scanTokens(JacksonBenchmarkState state)
 }
 ~~~
 
-Benchmark này không tạo OrderEvent; nó đo parse/scan token. So sánh nó với readValue có thể cho biết phần chi phí thêm của databinding, nhưng hai method làm lượng công việc khác nhau. Đừng gọi chênh lệch đó là overhead thuần chính xác nếu parser scan và POJO mapping không thực hiện cùng logic.
+This benchmark does not construct `OrderEvent`; it measures parsing/scanning tokens. Comparing it with `readValue` can indicate the additional cost of databinding, but the two methods perform different amounts of work. Do not call the difference exact pure overhead if the parser scan and POJO mapping do not execute the same logic.
 
-Tương tự, có thể đo JsonGenerator ghi token thủ công so với bean serializer. Khi đó, cần bảo đảm cả hai tạo ra cùng JSON contract, bao gồm null, number format, escaping và field order nếu field order thuộc yêu cầu.
+Similarly, you can measure `JsonGenerator` writing tokens manually versus a bean serializer. In doing so, ensure both produce the exact same JSON contract, including nulls, number formatting, escaping, and field order if field order is a requirement.
 
-## 27. Đừng để I/O, log hoặc setup lấn át phép đo
+## 27. Do Not Let I/O, Logging, or Setup Dominate the Measurement
 
-Một số lỗi benchmark phổ biến:
+Common benchmark mistakes:
 
-- Ghi JSON ra file/network trong khi mục tiêu chỉ là mapping.
-- In JSON ra console trong mỗi operation.
-- Đọc fixture từ disk trong mỗi invocation dù production đã giữ payload trong memory.
-- Tạo DTO và collection nguồn bên trong method serialize.
-- Tạo ObjectMapper trong mỗi operation nhưng so sánh với mapper đã warm.
-- Chuyển String sang byte[] trong một benchmark nhưng không tính bước đó ở benchmark kia.
-- Chỉ benchmark payload rất nhỏ trong khi production gửi payload lớn.
-- Dùng cùng một mutable object và sửa nó từ nhiều thread.
-- Chạy benchmark cùng lúc với build, antivirus scan hoặc tác vụ CPU nặng.
+- Writing JSON to disk/network when the goal is only mapping.
+- Printing JSON to the console in every operation.
+- Reading fixtures from disk on every invocation even though production already has the payload in memory.
+- Creating source DTOs and collections inside the serialize method.
+- Creating an `ObjectMapper` per operation while comparing against a warmed mapper.
+- Converting `String` to `byte[]` in one benchmark while omitting that step in another.
+- Benchmarking only tiny payloads when production sends large payloads.
+- Sharing a mutable object and modifying it from multiple threads.
+- Running benchmarks alongside builds, antivirus scans, or heavy CPU tasks.
 
-Nếu cần đo I/O, hãy đo riêng hoặc thiết kế benchmark tích hợp có chủ đích. Ghi rõ setup nào nằm ngoài phép đo và setup nào được tính vào operation.
+If you need to measure I/O, measure it separately or design an intentional integration benchmark. Document clearly which setup lies outside the measurement and which is included in the operation.
 
-## 28. Đọc kết quả JMH đúng cách
+## 28. Reading JMH Results Properly
 
-JMH thường báo score, error/confidence interval và đơn vị. Ví dụ minh họa:
+JMH typically reports score, error/confidence interval, and unit. Illustrative example:
 
 ~~~text
 Benchmark                 Mode  Cnt   Score   Error  Units
@@ -809,62 +809,62 @@ writeString               avgt   24  18.20 ± 0.60  us/op
 readBytes                 avgt   24  19.90 ± 0.70  us/op
 ~~~
 
-Đọc kết quả:
+Reading the results:
 
-- Mode: loại phép đo, ví dụ avgt là average time.
-- Cnt: số measurement sample/iteration được tổng hợp theo output.
-- Score: kết quả trung bình theo đơn vị.
-- Error: khoảng sai số được báo theo cách JMH tổng hợp.
-- Units: đơn vị như us/op, ops/s.
+- Mode: measurement type, e.g., `avgt` is average time.
+- Cnt: number of measurement samples/iterations aggregated in the output.
+- Score: average result in the specified unit.
+- Error: error margin reported according to JMH's aggregation.
+- Units: units such as `us/op`, `ops/s`.
 
-Khi so sánh, hãy nhìn cả score lẫn error. Nếu hai benchmark có khoảng dao động chồng lấn đáng kể, chênh lệch nhỏ có thể không đủ cơ sở để chọn implementation khác.
+When comparing, inspect both score and error. If two benchmarks have significantly overlapping error margins, a small difference may not justify choosing a different implementation.
 
-Đừng chỉ lấy lần chạy nhanh nhất. Báo cáo kết quả cùng JDK, Jackson version, CPU, OS, GC, heap flags, payload size, thread count và command chạy.
+Do not cherry-pick the fastest run. Report results alongside JDK, Jackson version, CPU, OS, GC, heap flags, payload size, thread count, and execution command.
 
-## 29. Tính allocation rate từ bytes/op và throughput
+## 29. Calculating Allocation Rate from Bytes/Op and Throughput
 
-Nếu benchmark cho biết:
+If a benchmark shows:
 
-- Allocation trung bình: 6 KB/op.
-- Throughput: 15.000 op/s.
+- Average allocation: 6 KB/op.
+- Throughput: 15,000 op/s.
 
-Allocation rate gần đúng:
+Approximate allocation rate:
 
 ~~~text
-6 KB/op × 15.000 op/s = 90.000 KB/s ≈ 87,9 MiB/s
+6 KB/op × 15,000 op/s = 90,000 KB/s ≈ 87.9 MiB/s
 ~~~
 
-Đây là lượng memory được cấp phát theo thời gian, không phải heap live size. Nếu throughput tăng gấp đôi mà bytes/op không đổi, allocation rate cũng gần gấp đôi.
+This is the amount of memory allocated over time, not the live heap size. If throughput doubles while bytes/op stays unchanged, the allocation rate also roughly doubles.
 
-Công thức tổng quát:
+General formula:
 
 ~~~text
 allocation_rate ≈ allocated_bytes_per_operation × operations_per_second
 ~~~
 
-Dùng cùng đơn vị byte và giây khi tính. Kết quả giúp ước lượng áp lực allocation ở tải dự kiến, nhưng thời gian GC thực tế còn phụ thuộc collector, heap, object lifetime, CPU và phân bố tải.
+Use consistent byte and second units when calculating. The result helps estimate allocation pressure at expected load, though actual GC time depends on the collector, heap, object lifetimes, CPU, and load distribution.
 
-## 30. So sánh streaming, tree và databinding công bằng
+## 30. Comparing Streaming, Tree, and Databinding Fairly
 
-Một phép so sánh tốt phải thực hiện cùng mục tiêu nghiệp vụ. Ví dụ, nếu mục tiêu là lấy orderId và tổng số item:
+A good comparison must accomplish the same business goal. For example, if the goal is to extract `orderId` and total item count:
 
-- POJO: deserialize toàn bộ OrderEvent, sau đó đọc hai field.
-- Tree: readTree, sau đó truy cập hai node.
-- Streaming: scan token và lấy đúng field cần thiết.
+- POJO: deserialize the full `OrderEvent`, then read the two fields.
+- Tree: `readTree`, then access the two nodes.
+- Streaming: scan tokens and extract only the required fields.
 
-Không so sánh chỉ riêng readTree() với readValue() nếu sau đó một bên phải duyệt tree còn bên kia không cần bước đó.
+Do not compare `readTree()` alone against `readValue()` if afterward one side must traverse the tree while the other does not need that step.
 
-Nếu mục tiêu là xây dựng toàn bộ domain object, streaming implementation phải tạo ra object graph tương đương và thực hiện validation giống POJO path. Nếu không, kết quả chỉ phản ánh lượng công việc khác nhau.
+If the goal is to construct the entire domain object, the streaming implementation must build an equivalent object graph and perform the same validation as the POJO path. Otherwise, the results simply reflect different amounts of work.
 
-## 31. Benchmark custom serializer/deserializer
+## 31. Benchmarking Custom Serializers/Deserializers
 
-Custom serializer có thể tăng hoặc giảm allocation tùy cách triển khai. Ví dụ serializer tạo chuỗi trung gian:
+A custom serializer can increase or decrease allocation depending on how it is implemented. For example, a serializer that builds an intermediate string:
 
 ~~~java
 gen.writeString(value.getCurrency() + " " + value.getAmount());
 ~~~
 
-có thể tạo String mới. Một cách ghi trực tiếp token/field có thể tránh một số String trung gian:
+may allocate a new `String`. Writing tokens/fields directly can avoid some intermediate `String` objects:
 
 ~~~java
 gen.writeStartObject();
@@ -873,59 +873,59 @@ gen.writeNumberField("amount", value.getAmount());
 gen.writeEndObject();
 ~~~
 
-Đây chỉ là ví dụ về hai shape khác nhau, không phải output tương đương. Muốn so sánh hiệu năng, phải giữ JSON contract giống nhau và chỉ thay đổi cách thực hiện.
+These are only examples of two different shapes, not equivalent outputs. To compare performance, keep the JSON contract identical and change only the implementation.
 
-Với deserializer, đo riêng parse token, tạo object, parse number/date/string, validation, lookup enum/subtype và tạo collection/nested object. Không bỏ validation khỏi một implementation chỉ để nó có số đo nhanh hơn nếu production cần validation đó.
+For deserializers, measure token parsing, object creation, number/date/string parsing, validation, enum/subtype lookup, and collection/nested-object creation separately. Never remove validation from one implementation just to make it measure faster if production requires that validation.
 
-## 32. Kiểm tra kết quả bằng integration benchmark
+## 32. Validating Results with Integration Benchmarks
 
-Sau microbenchmark, cần xác nhận lợi ích trong luồng gần production:
+After microbenchmarking, confirm the gains in a production-like flow:
 
-1. Dùng đúng mapper bean và module của ứng dụng.
-2. Dùng payload distribution gần traffic thực.
-3. Đo request throughput, latency và error rate.
-4. Theo dõi CPU, allocation, GC và memory.
-5. Kiểm tra response bytes và semantics không đổi.
-6. Chạy với concurrency và resource limit tương tự môi trường triển khai.
+1. Use the application's actual mapper bean and modules.
+2. Use a payload distribution close to real traffic.
+3. Measure request throughput, latency, and error rate.
+4. Monitor CPU, allocation, GC, and memory.
+5. Verify response bytes and semantics remain unchanged.
+6. Run with concurrency and resource limits similar to the deployment environment.
 
-Một tối ưu giúp writeValueAsBytes() nhanh hơn 10% có thể không làm endpoint nhanh hơn nếu database/network chiếm phần lớn request time. Ngược lại, giảm 20% allocation/op có thể rất có giá trị khi endpoint được gọi hàng chục nghìn lần mỗi giây.
+An optimization that makes `writeValueAsBytes()` 10% faster may not speed up an endpoint if the database/network dominates request time. Conversely, reducing allocation/op by 20% can be very valuable when an endpoint is called tens of thousands of times per second.
 
-## 33. Các lỗi thường gặp khi đo hiệu năng
+## 33. Common Performance Measurement Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách cải thiện |
+| Symptom | Cause | How to Improve |
 |---|---|---|
-| Lần đầu chậm, lần sau nhanh | Class loading, JIT và cache chưa warm | Dùng warmup và fork của JMH |
-| Kết quả dao động mạnh | Iteration ngắn, GC, CPU contention | Tăng thời lượng, chạy fork riêng, giảm tác vụ nền |
-| Số đo quá nhanh bất thường | Kết quả không được tiêu thụ hoặc dead-code elimination | Trả kết quả hoặc dùng Blackhole |
-| Benchmark ghi nhanh nhưng API vẫn chậm | Đo String memory, production dùng network/stream | Thêm benchmark tích hợp |
-| Heap không tăng nhưng GC nhiều | Object tạm được tạo và thu gom nhanh | Đo bytes/op và allocation rate |
-| Map/tree tốn nhiều memory | Tạo cấu trúc tổng quát và nhiều node/entry | So sánh DTO hoặc streaming theo nhu cầu |
-| Mapper mới chậm hơn nhiều | Đang tính chi phí khởi tạo/cache | Tách startup benchmark và steady-state |
-| Multi-thread không tăng throughput | CPU, memory bandwidth, GC hoặc shared state bão hòa | Đo nhiều thread count và profile |
-| Hai implementation nhanh khác nhau nhưng output khác | Workload/semantics không tương đương | So sánh cùng contract và cùng validation |
-| Kết quả không lặp lại | JDK/Jackson/config/flags khác nhau | Ghi môi trường và pin dependency |
+| First run slow, later runs fast | Class loading, JIT, and caches not warmed up | Use JMH warmup and forks |
+| High variance in results | Short iterations, GC, CPU contention | Increase duration, use separate forks, reduce background tasks |
+| Abnormally fast measurements | Result not consumed or dead-code elimination | Return result or use `Blackhole` |
+| Write benchmark fast but API still slow | Measuring in-memory `String`, production uses network/stream | Add integration benchmarks |
+| Heap does not grow but GC runs often | Temporary objects created and collected rapidly | Measure bytes/op and allocation rate |
+| Map/tree consumes a lot of memory | Generic structures and many nodes/entries created | Compare DTO or streaming as needed |
+| New mapper much slower | Including initialization/cache cost | Separate startup benchmark from steady-state |
+| Multi-threading does not increase throughput | CPU, memory bandwidth, GC, or shared state saturated | Measure across thread counts and profile |
+| Two implementations differ in speed and output | Non-equivalent workloads/semantics | Compare identical contracts and validation |
+| Results not reproducible | Different JDK/Jackson/config/flags | Record environment and pin dependencies |
 
-## 34. Quy trình đo một thay đổi Jackson
+## 34. Workflow for Measuring a Jackson Change
 
-Khi thay serializer, module, cấu hình hoặc kiểu target, hãy dùng quy trình:
+When changing serializers, modules, configuration, or target types, follow this process:
 
-1. Xác định câu hỏi: latency, throughput, allocation/op hay cold start.
-2. Chọn phạm vi: mapping thuần, String/byte, stream hay end-to-end.
-3. Chuẩn bị payload đại diện và fixture cố định.
-4. Tạo JMH state; khởi tạo mapper, reader, writer và input ngoài measurement.
-5. Tách read benchmark và write benchmark.
-6. Chạy warmup, measurement và nhiều fork.
-7. Chạy GC profiler để lấy bytes/op và GC metrics.
-8. Nếu cần, dùng JFR để tìm class/method gây allocation hoặc CPU hotspot.
-9. So sánh output semantics và validation của các implementation.
-10. Chạy integration/load test trước khi quyết định tối ưu có lợi cho production.
+1. Define the question: latency, throughput, allocation/op, or cold start.
+2. Choose the scope: pure mapping, `String`/byte, stream, or end-to-end.
+3. Prepare representative payloads and fixed fixtures.
+4. Create JMH state; initialize mapper, reader, writer, and inputs outside measurement.
+5. Separate read benchmarks and write benchmarks.
+6. Run warmup, measurement, and multiple forks.
+7. Run the GC profiler to collect bytes/op and GC metrics.
+8. If needed, use JFR to locate classes/methods causing allocations or CPU hotspots.
+9. Compare output semantics and validation across implementations.
+10. Run integration/load tests before deciding an optimization benefits production.
 
-Giữ kết quả benchmark trong repository hoặc CI artifact cùng metadata môi trường. Không đặt một ngưỡng tuyệt đối quá chặt trên mọi máy build nếu hardware và runtime không cố định; có thể dùng benchmark regression trend trên runner ổn định.
+Keep benchmark results in the repository or CI artifacts together with environment metadata. Do not set overly tight absolute thresholds across arbitrary build machines if hardware and runtime are not fixed; use benchmark regression trends on stable runners instead.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-Đo hiệu năng Jackson cần tách thời gian đọc, thời gian ghi và chi phí cấp phát. Dùng JMH để kiểm soát warmup, measurement, fork và dead-code elimination. Chuẩn bị mapper, DTO và JSON trong setup; benchmark riêng String, byte[] và stream theo đúng representation mà ứng dụng dùng.
+Measuring Jackson performance requires separating read time, write time, and allocation cost. Use JMH to control warmup, measurement, forks, and dead-code elimination. Prepare the mapper, DTOs, and JSON in setup; benchmark `String`, `byte[]`, and stream separately according to the exact representation your application uses.
 
-Dùng -prof gc để xem allocation bytes/op, allocation rate và GC. Dùng JFR khi cần tìm class hoặc stack trace tạo object. So sánh POJO, Map, JsonNode và streaming chỉ khi chúng làm cùng lượng công việc. Tái sử dụng ObjectMapper đã cấu hình, đồng thời benchmark startup/cold path riêng nếu đó là mối quan tâm.
+Use `-prof gc` to inspect allocation bytes/op, allocation rate, and GC. Use JFR when you need to find the classes or stack traces allocating objects. Compare POJO, `Map`, `JsonNode`, and streaming only when they perform the same amount of work. Reuse a configured `ObjectMapper`, and benchmark startup/cold paths separately if that is a concern.
 
-Microbenchmark giúp giải thích chi phí của Jackson; integration benchmark và load test mới cho biết lợi ích đó ảnh hưởng thế nào đến request thực. Luôn giữ payload, mapper configuration, JDK, Jackson version, thread count và môi trường chạy nhất quán khi so sánh.
+Microbenchmarks explain Jackson's cost; integration benchmarks and load tests show how those gains affect real requests. Always keep payloads, mapper configuration, JDK, Jackson version, thread count, and execution environment consistent when comparing.

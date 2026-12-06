@@ -1,67 +1,67 @@
-# ErrImagePull, ImagePullBackOff và lỗi xác thực registry trong Kubernetes
+# ErrImagePull, ImagePullBackOff, and Registry Authentication Failures in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một Deployment đã được API server chấp nhận nhưng Pod mãi không chạy. `kubectl get pods` hiển thị `ErrImagePull`, ít phút sau chuyển thành `ImagePullBackOff`. Người vận hành thường thử xóa Pod, restart Deployment hoặc tạo lại image pull Secret mà chưa đọc nguyên nhân từ kubelet. Những thao tác đó có thể **không giải quyết lỗi gốc**, đồng thời làm tăng số lần gọi registry và gây gián đoạn rollout.
+A Deployment is accepted by the API server, yet its Pods never start. `kubectl get pods` displays `ErrImagePull`, then switches to `ImagePullBackOff` minutes later. Operators often try deleting Pods, restarting the Deployment, or recreating image pull Secrets without reading kubelet's actual error message. Such actions may **fail to resolve the root cause** while increasing registry request volume and disrupting rollouts.
 
-Bài thuộc chương **Chẩn đoán workload** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Mục tiêu là vận hành Kubernetes từ Pod, Deployment, Service, networking, lưu trữ, scheduling và RBAC đến autoscaling theo nguyên tắc **trạng thái mong muốn, quan sát trạng thái thực và sửa đúng tầng lỗi**.
+This lesson belongs to the **Workload Troubleshooting** chapter of module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Its goal is operating Kubernetes across Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling using the principles of **desired state, observed state verification, and fixing the right layer**.
 
-Chủ đề trực tiếp: **ErrImagePull, ImagePullBackOff và lỗi xác thực registry**. Trọng tâm không chỉ là nhớ một câu lệnh tạo Secret, mà là phân biệt **danh tính kéo image**, **đường truy cập registry**, **image reference** và **lỗi runtime**, để đưa workload về trạng thái Ready mà vẫn bảo vệ credentials.
+Direct topic: **ErrImagePull, ImagePullBackOff, and registry authentication failures**. The emphasis goes beyond memorizing a Secret creation command—you will learn to separate **pull identity**, **registry access path**, **image reference**, and **runtime failures** so you can return workloads to Ready while protecting credentials.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích luồng Pod được schedule → kubelet yêu cầu container runtime kéo image → registry trả manifest/layers → container khởi động.
-2. Phân biệt `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError` và `CrashLoopBackOff`.
-3. Đọc `Pod.status.containerStatuses[].state.waiting.reason/message` và Events có `Failed`/`BackOff` để xác định nguyên nhân **theo request thật**.
-4. Phân loại lỗi image name/tag/digest, quyền repository, expired/incorrect credentials, Secret sai namespace, DNS/egress/proxy, TLS/x509, registry rate limit, architecture và registry outage.
-5. Hiểu `imagePullSecrets` ở Pod hoặc ServiceAccount, Secret type `kubernetes.io/dockerconfigjson`, sự khác nhau với ServiceAccount token và node-level credential provider.
-6. Giải thích `imagePullPolicy: Always`, `IfNotPresent`, `Never` và ảnh hưởng của cache; không dùng cache để che lỗi credential trong production.
-7. Sửa hoặc rollback Deployment theo phiên bản image đã được kiểm chứng, không để rollout bị kẹt hoặc làm lộ credential.
-8. Thực hành trên namespace lab: một Pod dùng image công khai hợp lệ, một Pod có **tag cố tình không tồn tại**, quan sát `ErrImagePull`/`ImagePullBackOff` và cleanup an toàn.
-9. Thiết kế checklist CI/CD, registry access, image pinning và operational runbook ngăn lỗi tái diễn.
+1. Explain the flow: Pod scheduled → kubelet instructs container runtime to pull image → registry serves manifest/layers → container starts.
+2. Distinguish `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, and `CrashLoopBackOff`.
+3. Read `Pod.status.containerStatuses[].state.waiting.reason/message` and `Failed`/`BackOff` Events to pinpoint causes **for the actual pull request**.
+4. Classify issues across image name/tag/digest, repository permissions, expired/incorrect credentials, wrong-namespace Secrets, DNS/egress/proxy, TLS/x509, registry rate limits, CPU architecture, and registry outages.
+5. Understand `imagePullSecrets` on Pods or ServiceAccounts, `kubernetes.io/dockerconfigjson` Secrets, differences from ServiceAccount tokens, and node-level credential providers.
+6. Explain `imagePullPolicy: Always`, `IfNotPresent`, `Never`, and caching effects; never rely on node cache to mask broken credentials in production.
+7. Remediate or roll back a Deployment using a verified image version without stalling rollouts or exposing credentials.
+8. Practice in a lab namespace: one Pod using a valid public image and one Pod using an **intentionally nonexistent tag**, observing `ErrImagePull`/`ImagePullBackOff` and cleaning up safely.
+9. Design CI/CD, registry access, image pinning, and operational runbook checklists to prevent recurrence.
 
-## 1. Image pull nằm ở đâu trong vòng đời Pod?
+## 1. Where Does Image Pull Sit in the Pod Lifecycle?
 
-### 1.1. Từ desired state tới container runtime
+### 1.1. From Desired State to Container Runtime
 
 ~~~mermaid
 flowchart LR
-    A["Deployment/Job/Pod<br/>được khai báo"]
-    B["API server<br/>lưu PodSpec"]
-    C["Scheduler<br/>gán Pod vào node"]
-    D["Kubelet trên node"]
+    A["Deployment/Job/Pod<br/>declared"]
+    B["API server<br/>persists PodSpec"]
+    C["Scheduler<br/>assigns Pod to node"]
+    D["Kubelet on node"]
     E["CRI container runtime<br/>containerd/CRI-O..."]
     F["Registry<br/>auth + manifest + layers"]
-    G["Container được tạo"]
-    H["Startup/readiness<br/>ứng dụng"]
+    G["Container created"]
+    H["App startup/readiness"]
     A --> B --> C --> D --> E
     E <--> F
     E --> G --> H
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **API server** thường không chủ động tải image cho Pod. Nó kiểm tra object theo authorization/admission và lưu PodSpec.
-- **Scheduler** chọn node dựa trên requests, constraints và trạng thái cluster; việc schedule thành công không đồng nghĩa node kéo được image.
-- **Kubelet** trên node được chọn thực hiện yêu cầu kéo image thông qua **Container Runtime Interface (CRI)**.
-- **Registry** cung cấp image manifest, metadata và layers, có thể yêu cầu xác thực và quyền truy cập repository.
-- Sau khi image khả dụng tại runtime, kubelet mới tiếp tục tạo/start container theo cấu hình Pod.
+- The **API server** does not proactively download images for Pods. It validates objects via authorization/admission and stores the PodSpec.
+- The **scheduler** picks a node from requests, constraints, and cluster state; successful scheduling does not mean the node can pull the image.
+- **Kubelet** on the assigned node initiates the image pull through the **Container Runtime Interface (CRI)**.
+- The **registry** serves image manifests, metadata, and layers, potentially enforcing authentication and repository permissions.
+- Only after the image is available to the runtime does kubelet proceed to create and start containers per Pod configuration.
 
-Vì vậy một Pod có `spec.nodeName` và phase `Pending` vẫn có thể mắc lỗi image pull. Pod chưa chạy không có nghĩa scheduler vẫn đang chọn node.
+Thus, a Pod with `spec.nodeName` populated and phase `Pending` can still be failing image pull. A Pod not running yet does not mean the scheduler is still searching for a node.
 
-### 1.2. Phân biệt ba loại kết nối
+### 1.2. Distinguishing Three Types of Connections
 
-| Kết nối | Thực hiện bởi | Dùng để làm gì? | Lỗi thường gặp |
+| Connection | Initiated By | Purpose | Common Failures |
 |---|---|---|---|
-| `kubectl` → Kubernetes API server | Máy người dùng hoặc CI | Apply Pod/Deployment, đọc status | RBAC, kubeconfig, API TLS. |
-| **Node/kubelet/runtime** → image registry | Node chạy Pod | Authenticate và kéo manifest/layers | Registry DNS, node egress, token, x509, rate limit. |
-| **Container đang chạy** → downstream Service/API | App process trong Pod | Gọi DNS, database, HTTP API | NetworkPolicy, app auth, downstream timeout. |
+| `kubectl` → Kubernetes API server | User laptop or CI runner | Apply Pod/Deployment, read status | RBAC, kubeconfig, API TLS. |
+| **Node/kubelet/runtime** → image registry | Node running the Pod | Authenticate and pull manifests/layers | Registry DNS, node egress, token, x509, rate limits. |
+| **Running container** → downstream Service/API | App process inside Pod | Query DNS, database, HTTP API | NetworkPolicy, app auth, downstream timeouts. |
 
-Một ứng dụng **chưa được tạo container** thì không thể dùng `kubectl exec` bên trong container đó để thử `curl registry`. Lệnh kiểm tra kết nối từ **máy laptop** cũng không chứng minh node có thể truy cập registry, bởi routing, DNS, proxy và danh tính của hai nơi khác nhau.
+When an app **has no container created yet**, you cannot run `kubectl exec` inside it to test `curl registry`. Testing connectivity from **your laptop** likewise does not prove nodes can reach the registry, since routing, DNS, proxies, and identities differ between the two.
 
-### 1.3. Image reference có cấu trúc gì?
+### 1.3. Anatomy of an Image Reference
 
-Một image tham chiếu đến registry, repository và version:
+An image reference identifies registry, repository, and version:
 
 ~~~text
 registry.example.com/team/api:1.4.2
@@ -72,177 +72,177 @@ registry.example.com/team/api@sha256:<digest>
                                     └─ manifest/content digest
 ~~~
 
-Các yếu tố cần kiểm tra:
+Elements to check:
 
-- `registry.example.com` là host/port của registry, có thể gồm project path ở phần repository.
-- `team/api` phải khớp **chính xác** tên repo và quyền pull; nhiều registry xử lý tên path/tag có phân biệt chữ hoa/thường theo quy tắc của chúng.
-- `:1.4.2` là tag; tag có thể bị di chuyển nếu chính sách registry cho phép, và có thể chưa được publish.
-- `@sha256:...` là digest; giúp chỉ đến nội dung manifest nhất định, nhưng phải đúng loại digest và registry có nội dung đó.
-- Nếu image không ghi registry host, runtime áp dụng quy tắc tên/registry mặc định của nó; **đừng đoán** image được lấy từ registry nội bộ chỉ vì tổ chức thường dùng nó.
+- `registry.example.com` is the registry host/port, possibly including project prefixes inside the repository path.
+- `team/api` must match the **exact** repository path and pull permissions; many registries enforce case-sensitivity rules on paths and tags.
+- `:1.4.2` is a tag; tags can be moved if registry policy permits, or may not yet be published.
+- `@sha256:...` is a digest targeting specific manifest content, requiring both the right digest format and existence in the registry.
+- When an image omits a registry host, the runtime applies its own default registry/naming rules; **never guess** it pulls from an internal registry simply because the organization normally uses one.
 
-**Bảo vệ supply chain:** trong CI/CD production nên ưu tiên image đã được build, scan và publish; dùng digest/immutable release reference phù hợp thay cho tag `latest` hoặc tag bị ghi đè tùy tiện.
+**Supply-chain protection:** in production CI/CD, prefer images already built, scanned, and published; use digests or immutable release references instead of `latest` or casually overwritten tags.
 
-### 1.4. Không nhầm image pull với application start
+### 1.4. Do Not Confuse Image Pull with Application Start
 
 ~~~text
 Pod scheduling
     |
-    +-- Pending, chưa có node
+    +-- Pending, no node yet
     |     → FailedScheduling / insufficient resources
     |
-    +-- Pod đã có node, kubelet thử lấy image
+    +-- Pod assigned to node, kubelet attempts image pull
           |
-          +-- Reference/registry/pull thất bại
+          +-- Reference/registry/pull fails
           |     → ErrImagePull → ImagePullBackOff
           |
-          +-- Image đã có
+          +-- Image present
                 |
-                +-- Tạo container/config thất bại
+                +-- Container/config creation fails
                 |     → CreateContainerConfigError / CreateContainerError
                 |
-                +-- Process đã chạy rồi thoát
+                +-- Process ran then exited
                 |     → Error / CrashLoopBackOff / Completed ...
                 |
-                +-- Process chạy, không Ready
-                      → probes/app/dependency
+                +-- Process running, not Ready
+                      → probes/app/dependencies
 ~~~
 
-Hãy phân tầng bằng trạng thái Pod và Events trước khi chọn lệnh sửa. Không tăng CPU requests, mở NetworkPolicy của **Pod** hoặc thêm RoleBinding của ứng dụng một cách máy móc khi lỗi xảy ra ở **node → registry**.
+Classify layers using Pod status and Events before choosing a fix command. Never blindly raise CPU requests, open **Pod** NetworkPolicies, or add application RoleBindings when the fault lies in **node → registry**.
 
-## 2. Phân biệt ErrImagePull và ImagePullBackOff
+## 2. Distinguishing ErrImagePull and ImagePullBackOff
 
-### 2.1. `ErrImagePull`: thất bại ở một lần thử kéo image
+### 2.1. `ErrImagePull`: Failure on an Image Pull Attempt
 
-Khi kubelet/runtime không thể kéo image theo cấu hình, trạng thái container đang chờ có thể hiển thị:
+When kubelet/runtime fails to pull an image per configuration, the container's waiting status may display:
 
 ~~~text
 NAME                 READY   STATUS         RESTARTS   AGE
 preview-api-abc123   0/1     ErrImagePull   0          15s
 ~~~
 
-`ErrImagePull` là **reason hiển thị ở trạng thái chờ** cho một lỗi image pull. Nó không chỉ rõ lỗi là **401 Unauthorized**, **404 Manifest Unknown**, DNS failure hay TLS handshake.
+`ErrImagePull` is a **waiting state reason** indicating an image pull failed. It does not specify whether the cause was **401 Unauthorized**, **404 Manifest Unknown**, DNS failure, or TLS handshake error.
 
-**Không kết luận thiếu imagePullSecret chỉ từ chữ ErrImagePull.** Cần đọc `waiting.message` và Events.
+**Never conclude an `imagePullSecret` is missing solely from `ErrImagePull`.** Always read `waiting.message` and Events.
 
-### 2.2. `ImagePullBackOff`: kubelet đang trì hoãn lần thử tiếp theo
+### 2.2. `ImagePullBackOff`: Kubelet Delaying the Next Retry
 
-Nếu kéo image tiếp tục thất bại, kubelet dùng **exponential backoff** để không gọi registry liên tục:
+If image pulls keep failing, kubelet applies **exponential backoff** to avoid hammering the registry continuously:
 
 ~~~text
 NAME                 READY   STATUS             RESTARTS   AGE
 preview-api-abc123   0/1     ImagePullBackOff   0          2m
 ~~~
 
-`ImagePullBackOff` phản ánh việc **chờ trước khi retry**; nguyên nhân gốc vẫn có thể là cùng lỗi đã ghi trong sự kiện `Failed` trước đó. Trong Kubernetes thông thường, thời gian backoff tăng dần và có giới hạn, nhưng hành vi chính xác phụ thuộc kubelet/version/configuration.
+`ImagePullBackOff` reflects **waiting before retrying**; the underlying root cause is typically the same failure recorded in earlier `Failed` events. In standard Kubernetes, backoff grows up to a cap, though exact timing depends on kubelet version and configuration.
 
-Đừng xóa rồi tạo lại Pod hàng chục lần chỉ để tránh backoff; điều này làm mất dấu vết, tăng requests tới registry, có thể khiến rate limit tồi hơn và không giải quyết sai token/tag.
+Do not delete and recreate Pods dozens of times just to reset backoff; that erases history, spikes registry requests, can worsen rate limits, and fixes neither a bad token nor a missing tag.
 
-### 2.3. Kết nối giữa hai trạng thái
+### 2.3. How the Two States Connect
 
 ~~~mermaid
 flowchart TD
-    A["Kubelet cần image"]
-    B{"Runtime pull được?"}
-    C["Có image, tiếp tục<br/>tạo/start container"]
+    A["Kubelet needs image"]
+    B{"Can runtime pull?"}
+    C["Image present; proceed to<br/>create/start container"]
     D["Pull failed<br/>ErrImagePull"]
-    E["Ghi Events: Failed<br/>chi tiết nguyên nhân"]
-    F["Backoff trước retry<br/>ImagePullBackOff"]
-    G{"Thông tin lỗi đã được<br/>khắc phục chưa?"}
+    E["Emit Events: Failed<br/>with error details"]
+    F["Backoff before retry<br/>ImagePullBackOff"]
+    G{"Has the underlying error<br/>been resolved?"}
     A --> B
-    B -->|"Có"| C
-    B -->|"Không"| D --> E --> F --> G
-    G -->|"Chưa"| B
-    G -->|"Rồi"| B
+    B -->|"Yes"| C
+    B -->|"No"| D --> E --> F --> G
+    G -->|"No"| B
+    G -->|"Yes"| B
 ~~~
 
-Sơ đồ là vòng lặp khái niệm: kubelet liên tục reconcile để đạt PodSpec, nhưng **reason có thể đổi theo thời điểm đọc**. Quan sát một snapshot `kubectl get pods` không thay thế dữ liệu Events.
+The diagram is a conceptual loop: kubelet continuously reconciles toward PodSpec, yet **the observed reason changes with timing**. One `kubectl get pods` snapshot cannot replace Event history.
 
-### 2.4. Các trạng thái hay bị nhầm
+### 2.4. Commonly Confused States
 
-| Reason / trạng thái | Bản chất | Đầu mối |
+| Reason / Status | Nature | Clues |
 |---|---|---|
-| `ErrImagePull` | Kéo image thất bại, container chưa được tạo/chạy | `kubectl describe pod`, Events `Failed`, image reference. |
-| `ImagePullBackOff` | Đang backoff giữa các lần kéo image lỗi | Events cũ, waiting.message, registry/auth/node. |
-| `InvalidImageName` | Tên image không đúng định dạng mà runtime chấp nhận | Sửa chuỗi `image:`, template hoặc mutation. |
-| `ErrImageNeverPull` | `imagePullPolicy: Never` nhưng image không sẵn trên node | Kiểm tra policy và image cache/node; không phải cách sửa auth chung. |
-| `CreateContainerConfigError` | Image có thể đã có, nhưng config container thiếu/không hợp lệ (ví dụ Secret key) | Pod Events, env/volume references, SecurityContext. |
-| `CreateContainerError` | Runtime không tạo/start được container sau khi image sẵn | Runtime/node errors, mounts, permissions. |
-| `CrashLoopBackOff` | Container **đã khởi động rồi** và thoát lặp lại | `kubectl logs --previous`, exit code, probes, app. |
-| `FailedScheduling` | Chưa đặt Pod lên node | Scheduler Events, requests, taints, PVC topology. |
-| `ImageInspectError` hoặc lỗi image metadata runtime | Kubelet/runtime không đọc được metadata image sau khi xử lý | Runtime/node diagnostics; không mặc định do auth. |
+| `ErrImagePull` | Image pull failed; container not yet created/started | `kubectl describe pod`, `Failed` Events, image reference. |
+| `ImagePullBackOff` | Backing off between failed image pull attempts | Earlier Events, `waiting.message`, registry/auth/node. |
+| `InvalidImageName` | Image string format rejected by runtime | Fix `image:` string, template, or mutation webhook. |
+| `ErrImageNeverPull` | `imagePullPolicy: Never` yet image is absent on the node | Check policy and node image cache; not a general auth fix. |
+| `CreateContainerConfigError` | Image may exist, but container config is missing/invalid (e.g., Secret key) | Pod Events, env/volume references, SecurityContext. |
+| `CreateContainerError` | Runtime cannot create/start container after image is ready | Runtime/node errors, mounts, permissions. |
+| `CrashLoopBackOff` | Container **already started** and exited repeatedly | `kubectl logs --previous`, exit code, probes, app. |
+| `FailedScheduling` | Pod has not been placed on a node | Scheduler Events, requests, taints, PVC topology. |
+| `ImageInspectError` or runtime metadata error | Kubelet/runtime cannot inspect image metadata | Runtime/node diagnostics; do not assume auth by default. |
 
-`STATUS` của `kubectl get pods` là **cột hiển thị tổng hợp**, không phải lúc nào cũng là giá trị Pod `status.phase`. Trong nhiều trường hợp Pod phase vẫn `Pending` dù cột STATUS là `ImagePullBackOff`; cần xem `containerStatuses[].state.waiting` để hiểu chính xác.
+`STATUS` in `kubectl get pods` is a **synthesized display column**, not always equal to Pod `status.phase`. Often `status.phase` stays `Pending` while `STATUS` displays `ImagePullBackOff`; check `containerStatuses[].state.waiting` for precision.
 
-### 2.5. Vì sao restart count có thể bằng 0?
+### 2.5. Why Can Restart Count Be 0?
 
-Khi image chưa pull được, process container **chưa từng khởi động**, nên `RESTARTS=0` là bình thường. `ImagePullBackOff` không tính là một lần process crash. Đừng dựa vào số lần restart để xác định có lỗi image pull hay không.
+When an image cannot be pulled, the container process **has never started**, so `RESTARTS=0` is expected. `ImagePullBackOff` does not count as a process crash. Never use restart count to decide whether an image pull failure occurred.
 
-## 3. Quy trình chẩn đoán trong 60 giây đầu
+## 3. Diagnostic Workflow in the First 60 Seconds
 
-### 3.1. Giữ nguyên bối cảnh trước khi sửa
+### 3.1. Preserve Context Before Making Changes
 
-Thu thập:
+Collect:
 
 ~~~bash
-# Luôn xác minh cluster/context và namespace trước.
+# Always verify cluster/context and namespace first.
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get deployment,replicaset
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get deployment,replicaset
 
-# Chọn đúng Pod từ danh sách; không đoán tên.
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+# Pick the exact Pod from the list; do not guess names.
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
 ~~~
 
-Chú ý:
+Look for:
 
-- Pod đã được gán **NODE** chưa? Nếu chưa, có thể cần chẩn đoán scheduler trước.
-- Container nào fail: app, init hoặc sidecar? Một Pod nhiều container có thể có một image kéo được, image khác lỗi.
-- `Image:` ở Pod thực là gì, có giống manifest/CI output hay bị webhook rewrite?
-- `Events` có `Pulling`, `Failed`, `BackOff` hay thông điệp khác?
-- Pod được tạo từ Deployment/ReplicaSet revision nào? Chỉ một Pod lỗi hay mọi Pod cùng image?
+- Is the Pod assigned to a **NODE** yet? If not, investigate scheduler constraints first.
+- Which container failed: app, init, or sidecar? A multi-container Pod can pull one image cleanly while another fails.
+- What is the exact `Image:` on the live Pod—does it match the manifest/CI output or did a mutating webhook rewrite it?
+- Do `Events` show `Pulling`, `Failed`, `BackOff`, or other messages?
+- Which Deployment/ReplicaSet revision spawned the Pod? Is only one Pod failing or every Pod sharing that image?
 
-Không đưa output `kubectl describe`/Events ra ticket công khai khi chưa rà soát tên registry nội bộ, repository path, danh tính, URL có token hoặc dữ liệu nhạy cảm có thể xuất hiện.
+Never paste raw `kubectl describe`/Events output into public tickets without redacting internal registry hostnames, repository paths, identities, tokenized URLs, or sensitive metadata.
 
-### 3.2. Lấy waiting reason/message theo API Pod
+### 3.2. Extract Waiting Reason/Message from the Pod API
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o jsonpath='{range .status.containerStatuses[*]}{.name}{" | "}{.state.waiting.reason}{" | "}{.state.waiting.message}{"\n"}{end}'
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o jsonpath='{range .status.containerStatuses[*]}{.name}{" | "}{.state.waiting.reason}{" | "}{.state.waiting.message}{"\n"}{end}'
 ~~~
 
-Kết quả có thể tương tự:
+Output resembles:
 
 ~~~text
 api | ImagePullBackOff | Back-off pulling image "registry.example.com/team/api:1.4.2"
 sidecar |  | 
 ~~~
 
-**Kiểm tra cả init container** nếu Pod có init/sidecar kiểu init:
+**Also inspect init containers** if the Pod uses init or init-based sidecar containers:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{" | "}{.state.waiting.reason}{" | "}{.state.waiting.message}{"\n"}{end}'
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{" | "}{.state.waiting.reason}{" | "}{.state.waiting.message}{"\n"}{end}'
 ~~~
 
-Với những container chưa có status (do Pod đang chờ scheduling hoặc admission khác), danh sách có thể rỗng; đừng mặc định đó là “không có lỗi”.
+For containers that have no status yet (e.g., awaiting scheduling or admission), the output list may be empty; do not assume "no errors".
 
-### 3.3. Đọc image đã được lưu trong PodSpec
+### 3.3. Read the Exact Image Stored in PodSpec
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o jsonpath='{range .spec.initContainers[*]}INIT {.name}{" -> "}{.image}{"\n"}{end}{range .spec.containers[*]}APP {.name}{" -> "}{.image}{"\n"}{end}'
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o jsonpath='{range .spec.initContainers[*]}INIT {.name}{" -> "}{.image}{"\n"}{end}{range .spec.containers[*]}APP {.name}{" -> "}{.image}{"\n"}{end}'
 ~~~
 
-Kiểm tra image ở Pod đang lỗi và so với:
+Compare the failing Pod's image against:
 
-- Deployment/StatefulSet/Job template hiện tại.
-- Revision/commit image digest mà CI vừa publish.
-- Ngày/giờ registry tag xuất hiện hoặc bị garbage-collected.
-- Architecture của node được schedule (ví dụ `linux/amd64` hoặc `linux/arm64`).
+- Current Deployment/StatefulSet/Job template.
+- Release/commit image digest just published by CI.
+- When the registry tag appeared or was garbage-collected.
+- Scheduled node's architecture (e.g., `linux/amd64` or `linux/arm64`).
 
-Nếu PodSpec thực khác manifest GitOps hoặc Dockerfile kỳ vọng, cần điều tra **template render, mutating admission, image rewrite policy, chart values hoặc controller revision**, không vội tạo Secret.
+If the live PodSpec differs from GitOps manifests or expected Dockerfile builds, investigate **template rendering, mutating admission, image rewrite policies, chart values, or controller revisions** before rushing to create Secrets.
 
-### 3.4. Events: đọc chi tiết của `Failed` trước `BackOff`
+### 3.4. Events: Read `Failed` Details Before `BackOff`
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Type     Reason   Message
@@ -253,30 +253,30 @@ Normal   BackOff  Back-off pulling image "..."
 Warning  Failed   Error: ImagePullBackOff
 ~~~
 
-**Đọc chuỗi sự kiện theo thời gian**, không chỉ dòng cuối:
+**Read the sequence chronologically**, not just the final line:
 
-- `unauthorized`, `authentication required` → có thể do không có/bị sai credential hoặc quyền repo.
-- `manifest unknown`/`not found` → tag/digest/repository không có; đôi khi registry che “not found” vì thiếu quyền.
-- `dial tcp`/`no such host`/`i/o timeout` → DNS, routing, proxy, registry availability.
-- `x509: certificate signed by unknown authority` → node runtime không tin CA/registry certificate.
-- `toomanyrequests`/`429` → rate limit/quota registry.
-- `no match for platform` → image manifest không hỗ trợ OS/architecture của node.
+- `unauthorized`, `authentication required` → missing/invalid credentials or lacking repo permissions.
+- `manifest unknown`/`not found` → nonexistent tag/digest/repository; some registries mask "not found" on permission denials.
+- `dial tcp`/`no such host`/`i/o timeout` → DNS, routing, proxy, or registry availability.
+- `x509: certificate signed by unknown authority` → node runtime does not trust the CA/registry certificate.
+- `toomanyrequests`/`429` → registry rate limit or quota.
+- `no match for platform` → image manifest does not support the node's OS/architecture.
 
-**Events có thời hạn lưu giữ và có thể được gộp**, vì vậy incident dài có thể cần node/kubelet/runtime logs do platform owner truy xuất nếu Events không đủ. Đừng giả định các Events ngày trước vẫn còn mãi.
+**Events have finite retention and get aggregated**, so long incidents may require node/kubelet/runtime logs fetched by platform owners if Events expire. Never assume days-old Events stay around indefinitely.
 
-### 3.5. Một bảng phân nhánh chẩn đoán
+### 3.5. Diagnostic Branching Flowchart
 
 ~~~mermaid
 flowchart TD
     A["Pod ErrImagePull / ImagePullBackOff"]
-    B["Đọc NODE, image, waiting.message và Failed Events"]
-    C{"Nhóm thông báo?"}
+    B["Read NODE, image, waiting.message, and Failed Events"]
+    C{"Message category?"}
     D["401/403/denied<br/>secret, scope, repo, node identity"]
     E["404/manifest unknown<br/>name/tag/digest/publish"]
     F["DNS/timeout/TLS<br/>node egress, proxy, CA"]
     G["429/quota<br/>rate limit, concurrency, mirror"]
-    H["platform/architecture<br/>manifest OS/CPU node"]
-    I["Fix đúng nguồn + kiểm thử<br/>image pull và rollout"]
+    H["platform/architecture<br/>node OS/CPU manifest"]
+    I["Fix at right source + verify<br/>image pull and rollout"]
     A --> B --> C
     C -->|"Auth"| D --> I
     C -->|"Not found"| E --> I
@@ -285,13 +285,13 @@ flowchart TD
     C -->|"Manifest platform"| H --> I
 ~~~
 
-Quy trình thực tế: **phân nhóm bằng evidence** rồi mới thay image reference, registry credentials hoặc network. Một thông báo `pull access denied` có thể là thiếu quyền hoặc sai repository; phải kiểm tra registry-side log/permissions trong kênh được phép để phân biệt.
+Practical workflow: **classify using evidence** before touching image references, registry credentials, or networking. A `pull access denied` message could mean insufficient permissions or a misspelled repository; verify registry-side logs/permissions through authorized channels to separate them.
 
-## 4. Nguyên nhân từ tên image, tag, digest và manifest
+## 4. Causes from Image Name, Tag, Digest, and Manifest
 
-### 4.1. Sai repository hoặc image path
+### 4.1. Wrong Repository or Image Path
 
-Ví dụ:
+Example:
 
 ~~~yaml
 containers:
@@ -299,116 +299,116 @@ containers:
     image: registry.example.com/prod/payments-ap:1.4.2
 ~~~
 
-Nếu repository thật là `prod/payments-api`, image reference sai một ký tự sẽ khiến registry không tìm được manifest, hoặc trả thông báo che giấu thông tin tồn tại repository theo quyền của credential.
+If the actual repository is `prod/payments-api`, a one-character typo causes the registry to miss the manifest or return a generic denial hiding repository existence depending on credential permissions.
 
-**Quy trình an toàn:**
+**Safe procedure:**
 
-1. Đọc image reference từ Pod thực và rendered manifest.
-2. So khớp với artifact registry **ở pipeline đã publish**, không chỉ với tài liệu hoặc tên Dockerfile.
-3. Xác minh **repository path + tag/digest + registry host** là cùng một release.
-4. Nếu cần đổi tên, sửa source-of-truth Deployment/Helm/Kustomize/GitOps và tạo rollout có kiểm soát.
-5. Không thử hàng loạt tên repository private bằng credential của tài khoản khác.
+1. Read the image reference from the live Pod and rendered manifest.
+2. Match against the **published registry artifact from CI**, not just documentation or Dockerfile names.
+3. Verify **repository path + tag/digest + registry host** all match the same release.
+4. If renaming is needed, update the Deployment/Helm/Kustomize/GitOps source of truth and trigger a controlled rollout.
+5. Never probe multiple private repository names using another account's credentials.
 
-### 4.2. Tag chưa được push, bị xóa hoặc đã bị di chuyển
+### 4.2. Tag Not Yet Pushed, Deleted, or Moved
 
-Một CI build có thể tạo Deployment trước khi image push hoàn tất:
+A CI pipeline might apply a Deployment before the image push completes:
 
 ~~~text
 CI timeline:
   10:01 Build image -> registry.example.com/team/api:git-abc
   10:02 Apply Deployment api:git-abc
-  10:03 Push manifest/layers hoàn tất
+  10:03 Manifest/layers push finishes
 
-Kết quả:
-  Pod tạo lúc 10:02 gặp manifest unknown.
-  Kubelet retry sau khi registry có image và Pod có thể tự hồi phục.
+Result:
+  Pod created at 10:02 hits manifest unknown.
+  Kubelet retries once registry receives image and Pod may self-recover.
 ~~~
 
-Điều đáng sửa là **dependency trong pipeline**: đợi push thành công, xác minh manifest availability (qua công cụ registry được cấp quyền) rồi mới promote Deployment.
+The true fix is **pipeline ordering**: wait for push completion, verify manifest availability (using authorized registry tooling), and only then promote the Deployment.
 
-Ngược lại, khi registry đã garbage-collect image/tag bị xóa, kubelet retry mãi không giúp. Cần restore artifact theo retention policy hoặc rollback sang **digest đã được xác minh còn tồn tại**.
+Conversely, if the registry garbage-collected a deleted image/tag, kubelet retries forever without success. Restore the artifact per retention policy or roll back to a **verified existing digest**.
 
-### 4.3. Digest immutable nhưng vẫn cần đúng registry và platform
+### 4.3. Immutable Digests Still Require Valid Registry and Platform Support
 
 ~~~yaml
-# Minh họa cú pháp; giá trị digest bên dưới là placeholder, KHÔNG apply.
-image: registry.example.com/team/api@sha256:<DIGEST_DUNG_64_KY_TU_HEX>
+# Syntax illustration; the digest below is a placeholder, DO NOT apply.
+image: registry.example.com/team/api@sha256:<VALID_64_HEX_CHARACTER_DIGEST>
 ~~~
 
-Digest pinning giúp tránh tag thay đổi không dự kiến, nhưng:
+Digest pinning prevents unexpected tag drift, yet:
 
-- Digest có thể trỏ tới **multi-architecture index** hoặc một **platform-specific manifest**.
-- Node `arm64` không chạy được manifest chỉ có `linux/amd64` nếu runtime không có kiến trúc tương thích.
-- Registry có thể vẫn yêu cầu auth và repository permission đối với digest.
-- Nếu registry xóa/không còn index hoặc manifest tương ứng, pull vẫn thất bại.
-- Không gõ tay digest không có thật; lấy từ CI/registry và kiểm tra manifest đã publish.
+- A digest can point to a **multi-architecture index** or a **platform-specific manifest**.
+- An `arm64` node cannot run a manifest built solely for `linux/amd64` if the runtime lacks compatible architecture support.
+- The registry can still enforce authentication and repository permissions on digest pulls.
+- If the registry purges that index or manifest, pulls still fail.
+- Never type fake digests by hand; pull them directly from CI/registry records of published manifests.
 
-Lỗi như `no match for platform in manifest`, `no matching manifest for linux/arm64` hoặc `image operating system ... cannot be used` cần xem **OS và architecture của node**, không nên tạo lại pull Secret khi xác thực đã qua.
+Errors like `no match for platform in manifest`, `no matching manifest for linux/arm64`, or `image operating system ... cannot be used` call for checking **node OS and architecture**, rather than recreating pull Secrets when auth already succeeded.
 
-### 4.4. Kiểm tra architecture của node
+### 4.4. Inspecting Node Architecture
 
-Khi đã có `NODE` từ `kubectl get pods -o wide`:
+Once `NODE` is known from `kubectl get pods -o wide`:
 
 ~~~bash
-# Chỉ khi có quyền đọc Node.
-kubectl get node TEN_NODE \
+# Only when authorized to read Node objects.
+kubectl get node NODE_NAME \
   -o jsonpath='{.metadata.labels.kubernetes\.io/arch}{" "}{.metadata.labels.kubernetes\.io/os}{"\n"}'
 
-# Hoặc xem object node/labels trong phạm vi RBAC được cấp.
-kubectl get node TEN_NODE --show-labels
+# Or inspect node/labels within permitted RBAC scope.
+kubectl get node NODE_NAME --show-labels
 ~~~
 
-Những nhãn thường gặp gồm `kubernetes.io/arch` và `kubernetes.io/os`; một số registry/client cũng báo `linux/amd64` hoặc `linux/arm64` trong lỗi. Người dùng namespaces hạn chế có thể **không có quyền đọc Node**, khi đó nhờ platform cung cấp architecture qua kênh phù hợp, không xin `cluster-admin`.
+Common labels include `kubernetes.io/arch` and `kubernetes.io/os`; registries/clients may also report `linux/amd64` or `linux/arm64` in error messages. Restricted namespace users may **lack Node read access**—ask platform owners for architecture details via proper channels rather than requesting `cluster-admin`.
 
-### 4.5. Lỗi reference syntax khác registry response
+### 4.5. Reference Syntax Errors vs. Registry Responses
 
-| Tín hiệu | Nhận định ban đầu | Hành động đầu tiên |
+| Signal | Initial Diagnosis | First Action |
 |---|---|---|
-| `InvalidImageName` | Định dạng image reference không hợp lệ | Kiểm tra dấu `:`/`@`, ký tự và Helm template đã render. |
-| `manifest unknown` | Reference không tìm thấy tại registry | Xác minh release đã push, repo/tag/digest. |
-| `name unknown`/`repository does not exist` | Sai path hoặc thiếu quyền hiển thị | Đối chiếu repo và quyền đọc theo registry owner. |
-| `no match for platform` | Node OS/architecture không có image phù hợp | Build multi-arch hoặc chọn node hợp lệ theo scheduling policy. |
-| `unsupported media type` | Registry/runtime/manifest format không tương thích | Kiểm tra runtime version, registry support và manifest type. |
-| `content digest mismatch` | Registry/cache/artifact bị lỗi hoặc nội dung không nhất quán | Escalate supply-chain/registry integrity; không bỏ qua kiểm tra digest. |
+| `InvalidImageName` | Invalid image reference format | Check `:`/`@` delimiters, characters, and rendered Helm templates. |
+| `manifest unknown` | Reference missing at registry | Verify release push completed, repo/tag/digest accuracy. |
+| `name unknown`/`repository does not exist` | Wrong path or hidden due to missing read permission | Cross-check repo path and read permissions with registry owner. |
+| `no match for platform` | Node OS/architecture lacks a matching manifest | Build multi-arch index or schedule onto matching nodes per policy. |
+| `unsupported media type` | Incompatible runtime/registry/manifest format | Check runtime version, registry support, and manifest media type. |
+| `content digest mismatch` | Corrupted artifact/cache/registry or inconsistent content | Escalate supply-chain/registry integrity; never disable digest checks. |
 
-**Không** tắt signature verification, digest checks hoặc cho phép image nguồn lạ chỉ để vượt lỗi integrity.
+**Never** disable signature verification, digest checks, or allow untrusted external sources just to bypass integrity errors.
 
-## 5. Xác thực registry: ai cung cấp credential cho kubelet?
+## 5. Registry Authentication: Who Supplies Credentials to Kubelet?
 
-### 5.1. Registry private yêu cầu cả “đúng danh tính” và “đúng quyền”
+### 5.1. Private Registries Require Both "Right Identity" and "Right Permission"
 
-Một registry có thể xác thực qua username/password, robot token, scoped repository token, cloud IAM node identity hoặc cơ chế credential provider của kubelet. Sau khi xác thực, token vẫn phải có **quyền pull/read** đối với repository path cụ thể.
+Registries authenticate via username/password, robot tokens, scoped repository tokens, cloud IAM node identities, or kubelet credential provider plugins. Even after authentication, the token must hold **pull/read permission** for the specific repository path.
 
-Phân biệt:
+Distinguish:
 
-| Thành phần | Nó đại diện cho | Có dùng để pull image không? |
+| Component | What It Represents | Used to Pull Images? |
 |---|---|---|
-| **Kubeconfig của người dùng** | Danh tính gọi Kubernetes API | Không tự cung cấp quyền registry cho kubelet. |
-| **Pod ServiceAccount** | Danh tính workload gọi Kubernetes API | Không tự là credential hợp lệ của mọi registry. |
-| **Pod `imagePullSecrets`** | Tham chiếu Secret chứa registry credentials | Có, khi runtime/kubelet dùng credential tương ứng và registry chấp nhận. |
-| **ServiceAccount `imagePullSecrets`** | Cách khai báo pull secrets mặc định cho Pods dùng SA | Có thể được đưa vào Pod lúc tạo, tùy cấu hình và cơ chế admission. |
-| **Kubelet/node credential provider** | Identity/credential từ node/plugin/cloud provider | Có thể dùng để auth registry, không cần Pod imagePullSecret ở vài nền tảng. |
-| **Image cache trên node** | Nội dung image đã có sẵn | Có thể tránh tải layers, nhưng không phải quyền truy cập registry bền vững. |
+| **User's kubeconfig** | Identity calling Kubernetes API | Does not supply registry credentials to kubelet. |
+| **Pod ServiceAccount** | Workload identity calling Kubernetes API | Not automatically a valid credential for every registry. |
+| **Pod `imagePullSecrets`** | Reference to a Secret holding registry credentials | Yes, when kubelet/runtime uses matching credentials accepted by registry. |
+| **ServiceAccount `imagePullSecrets`** | Default pull secrets attached for Pods using that SA | Can be injected at Pod creation depending on config and admission. |
+| **Kubelet/node credential provider** | Node/plugin/cloud-provider identity or token | Can authenticate registry without Pod imagePullSecrets on supported platforms. |
+| **Node image cache** | Image layers already cached on disk | Can avoid network pulls, not a durable registry access mechanism. |
 
-**Kết luận:** `kubectl apply` thành công với một user có quyền admin **không chứng minh** kubelet được phép kéo image từ private registry.
+**Bottom line:** `kubectl apply` succeeding as an admin user **does not prove** kubelet can pull images from a private registry.
 
-### 5.2. Đọc tham chiếu imagePullSecrets trên Pod
+### 5.2. Reading imagePullSecrets References on a Pod
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD \
+kubectl -n NAMESPACE_NAME get pod POD_NAME \
   -o jsonpath='{.spec.imagePullSecrets[*].name}{"\n"}'
 
-kubectl -n TEN_NAMESPACE get pod TEN_POD \
+kubectl -n NAMESPACE_NAME get pod POD_NAME \
   -o jsonpath='{.spec.serviceAccountName}{"\n"}'
 ~~~
 
-Nếu Pod không khai báo `serviceAccountName`, thường sử dụng ServiceAccount `default` của namespace, theo Kubernetes defaulting/admission. Nếu `imagePullSecrets` trống, vẫn có thể có **node-level credentials** hoặc image public; không kết luận pull chắc chắn thất bại.
+If a Pod omits `serviceAccountName`, Kubernetes typically assigns the namespace's `default` ServiceAccount via defaulting/admission. Even if `imagePullSecrets` is empty, **node-level credentials** or public images may be in use; do not assume pulls are guaranteed to fail.
 
-**Không** lấy `status: Error` của ServiceAccount token mount hoặc ứng dụng để suy trực tiếp lỗi registry. Pull được thực hiện **trước khi container chạy**, thông qua kubelet/CRI.
+**Do not** use `Error` statuses from ServiceAccount token mounts or app code to directly infer registry failures. Image pulls occur **before the container runs**, handled by kubelet/CRI.
 
-### 5.3. Khai báo imagePullSecrets đúng namespace
+### 5.3. Declaring imagePullSecrets in the Right Namespace
 
-Ví dụ cấu hình Pod:
+Example Pod config:
 
 ~~~yaml
 apiVersion: v1
@@ -424,26 +424,26 @@ spec:
       image: registry.example.com/team/api:1.4.2
 ~~~
 
-Đây là **manifest minh họa**, không tạo Pod với reference private không có thật. Secret `registry-pull` phải có trong **namespace `app-demo`**, nơi Pod chạy; một Secret cùng tên ở `dev` hoặc `default` **không được Pod ở app-demo tham chiếu xuyên namespace**.
+This is an **illustrative manifest**—do not create Pods pointing to fictitious private references. Secret `registry-pull` must exist in **namespace `app-demo`**, where the Pod runs; a Secret of the same name in `dev` or `default` **cannot be referenced across namespaces by a Pod in `app-demo`**.
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~text
-Secret registry-pull ở namespace tools
-Pod private-api ở namespace app-demo
+Secret registry-pull in namespace tools
+Pod private-api in namespace app-demo
 Pod.imagePullSecrets = registry-pull
 
-=> kubelet/PullImage không tự đi tìm tools/registry-pull.
+=> kubelet/PullImage will NOT automatically look up tools/registry-pull.
 ~~~
 
-Tham chiếu Secret trong `imagePullSecrets` chỉ ghi **tên**, không ghi namespace của Secret, vì Pod và Secret phải cùng namespace.
+Entries under `imagePullSecrets` specify only **names**, not namespaces, because Pod and Secret must reside in the same namespace.
 
-### 5.4. Secret type `kubernetes.io/dockerconfigjson`
+### 5.4. Secret Type `kubernetes.io/dockerconfigjson`
 
-Kubernetes hỗ trợ Secret chứa Docker registry config:
+Kubernetes supports Secrets storing Docker registry config:
 
 ~~~yaml
-# SƠ ĐỒ CẤU TRÚC — không copy thành credential thật.
+# STRUCTURAL EXAMPLE — do not copy as real credentials.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -451,55 +451,55 @@ metadata:
   namespace: app-demo
 type: kubernetes.io/dockerconfigjson
 data:
-  .dockerconfigjson: BASE64_CUA_CONFIG_JSON_CO_CREDENTIAL_DUOC_BAO_VE
+  .dockerconfigjson: BASE64_OF_PROTECTED_CONFIG_JSON_WITH_CREDENTIALS
 ~~~
 
-Nội dung `.dockerconfigjson` là JSON config có trường `auths` để gắn registry hosts/credentials, dưới dạng Base64 khi lưu ở `data`. **Base64 là encoding, không phải encryption.** Secret API object có thể chứa dữ liệu nhạy cảm; xem/đọc Secret phải qua RBAC, encryption at rest và audit thích hợp.
+`.dockerconfigjson` holds JSON configuration with an `auths` map binding registry hosts and credentials, stored Base64-encoded under `data`. **Base64 is encoding, not encryption.** Secret objects hold sensitive data; access requires RBAC, encryption at rest, and proper auditing.
 
-Các kiểu Secret khác như `kubernetes.io/dockercfg` có tồn tại phục vụ định dạng cũ; khi triển khai mới thường ưu tiên `kubernetes.io/dockerconfigjson` theo hướng dẫn hiện hành của nền tảng.
+Legacy formats like `kubernetes.io/dockercfg` exist for compatibility; new setups typically prefer `kubernetes.io/dockerconfigjson` per platform guidance.
 
-### 5.5. Cách kiểm tra Secret **không in credential**
+### 5.5. How to Inspect a Secret **Without Printing Credentials**
 
 ~~~bash
-# Chỉ với RBAC được phép trong namespace đích.
-kubectl -n TEN_NAMESPACE get secret registry-pull \
+# Only with authorized RBAC in the target namespace.
+kubectl -n NAMESPACE_NAME get secret registry-pull \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 
-# Đọc metadata tổng quát, không xuất data/auth/token:
-kubectl -n TEN_NAMESPACE get secret registry-pull \
+# Read general metadata without dumping data/auth/tokens:
+kubectl -n NAMESPACE_NAME get secret registry-pull \
   -o jsonpath='{.metadata.name}{" "}{.type}{"\n"}'
 ~~~
 
-Không dùng:
+Never run:
 
 ~~~bash
-# PHẢN VÍ DỤ — KHÔNG CHẠY / KHÔNG DÁN VÀO TICKET
-kubectl -n TEN_NAMESPACE get secret registry-pull -o yaml
-kubectl -n TEN_NAMESPACE get secret registry-pull -o jsonpath='{.data.\.dockerconfigjson}'
+# ANTI-PATTERN — DO NOT RUN / DO NOT PASTE INTO TICKETS
+kubectl -n NAMESPACE_NAME get secret registry-pull -o yaml
+kubectl -n NAMESPACE_NAME get secret registry-pull -o jsonpath='{.data.\.dockerconfigjson}'
 ~~~
 
-Nếu cần kiểm tra `auths`/host hoặc token scope, platform/security owner nên thực hiện trong môi trường được phép, **không hiển thị chuỗi auth/password**, không gửi decoded JSON qua chat/CI logs. Đối với sự cố 401/403, log từ registry IAM/audit có thể cung cấp nguyên nhân chính xác mà không tiết lộ token.
+If `auths` hosts or token scopes need inspection, platform/security owners should inspect within secure environments, **never printing auth strings/passwords** or sharing decoded JSON in chat or CI logs. For 401/403 incidents, registry IAM/audit logs can pinpoint causes without exposing tokens.
 
-### 5.6. Tạo Secret bằng automation an toàn
+### 5.6. Creating Secrets Safely via Automation
 
-Một cách dành cho **người quản trị có quyền, sau khi nhận config đã được tạo/bảo vệ trong secret manager**, có thể triển khai mà **không xuất credential ra stdout**:
+An approach for **authorized administrators, after obtaining protected config from a secret manager**, that avoids printing credentials to stdout:
 
 ~~~bash
-# MINH HỌA QUY TRÌNH, CHỈ THỰC HIỆN SAU PHÊ DUYỆT TRÊN MÔI TRƯỜNG TIN CẬY
-kubectl -n TEN_NAMESPACE create secret generic registry-pull \
+# WORKFLOW ILLUSTRATION — RUN ONLY AFTER APPROVAL IN A TRUSTED ENVIRONMENT
+kubectl -n NAMESPACE_NAME create secret generic registry-pull \
   --type=kubernetes.io/dockerconfigjson \
   --from-file=.dockerconfigjson=/SECURE_PATH/dockerconfig.json
 ~~~
 
-**Cảnh báo:** lệnh trên sẽ **tạo Secret thực** và cần một file Docker config chứa credential thật, vì vậy **không chạy trong lab công khai** hoặc khi chưa có quyền/phê duyệt. Không dùng các biến thể `--dry-run=client -o yaml` hay `get secret -o yaml` để in Base64 credential ra stdout/CI logs. Trong vận hành thật, ưu tiên secrets provisioning đã được tổ chức phê duyệt (ví dụ external secret operator hoặc CI secret manager), không lưu config trong repository, không xuất manifest `data` ra PR và xóa file tạm theo quy trình bảo mật.
+**Warning:** this command **creates a real Secret** and expects a file holding real credentials, so **never run it in public labs** or without authorization. Avoid `--dry-run=client -o yaml` or `get secret -o yaml` variants that dump Base64 credentials to stdout/CI logs. In real operations, prefer approved provisioning flows (such as external secret operators or CI secret managers), never commit configs to repos, never include `data` manifests in PRs, and securely delete temporary files.
 
-Nếu tổ chức dùng `kubectl create secret docker-registry`, tránh đặt password/token trực tiếp ở command-line args hoặc shell history. Ưu tiên môi trường CI secret management và cơ chế cung cấp credentials cấp node/short-lived nếu được nền tảng hỗ trợ.
+If your organization uses `kubectl create secret docker-registry`, avoid passing passwords/tokens directly on command-line arguments or in shell history. Prefer CI secret management and node-level/short-lived credential mechanisms where supported.
 
-**Đừng dùng ứng dụng Pod để truyền thông tin đăng nhập vào chính imagePullSecret**, vì container cần pull image **trước khi nó có thể chạy**. Việc cấp credential phải được provision trước.
+**Never rely on an app Pod to populate its own `imagePullSecret`**, because the container must pull its image **before it can run**. Credentials must be provisioned beforehand.
 
-### 5.7. ServiceAccount có thể đặt imagePullSecrets mặc định
+### 5.7. ServiceAccounts Can Supply Default imagePullSecrets
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -511,7 +511,7 @@ imagePullSecrets:
   - name: registry-pull
 ~~~
 
-Pod dùng:
+Consuming Pod:
 
 ~~~yaml
 spec:
@@ -521,88 +521,88 @@ spec:
       image: registry.example.com/team/api:1.4.2
 ~~~
 
-Kubernetes có cơ chế admission/defaulting để đưa pull secrets từ ServiceAccount vào Pod nếu trường Pod chưa được cấu hình, nhưng hãy **đọc Pod object thực** để xác nhận. Khi cập nhật `ServiceAccount.imagePullSecrets`, Pods đã tồn tại **không nhất thiết được tự chỉnh PodSpec**; triển khai lại workloads qua controller/source-of-truth nếu cần.
+Kubernetes defaulting/admission can populate pull secrets from the ServiceAccount onto the Pod if unspecified on the Pod, though always **read the live Pod object** to confirm. Updating `ServiceAccount.imagePullSecrets` **does not automatically modify existing Pods' PodSpecs**; redeploy workloads via their controller/source of truth when needed.
 
-**Không nhầm `automountServiceAccountToken: false` với tắt `imagePullSecrets`.** Flag automount điều khiển việc mount token Kubernetes API vào container; kubelet vẫn có thể dùng pull secret qua PodSpec để lấy image.
+**Do not confuse `automountServiceAccountToken: false` with disabling `imagePullSecrets`.** That flag controls mounting the Kubernetes API token inside the container; kubelet can still use pull secrets referenced in PodSpec to pull images.
 
-### 5.8. Chọn Pod-level hay ServiceAccount-level?
+### 5.8. Choosing Pod-Level vs. ServiceAccount-Level
 
-| Cách | Phù hợp khi | Nguy cơ |
+| Approach | Best When | Risk |
 |---|---|---|
-| `spec.imagePullSecrets` trên Pod template | Chỉ một workload dùng registry private | Cần khai báo ở mọi template/Helm chart liên quan. |
-| `ServiceAccount.imagePullSecrets` | Một nhóm workloads dùng cùng pull identity theo policy | SA bị chia sẻ quá rộng → mọi Pod dùng nó có thể lấy thêm image không cần thiết. |
-| **Node credential provider/cloud identity** | Cloud-managed registry và node pool được cấu hình hỗ trợ | Quyền IAM node quá rộng có thể cho nhiều Pods trên cùng node truy cập repos không cần thiết. |
+| `spec.imagePullSecrets` on Pod template | Only specific workloads access a private registry | Must be declared across every relevant template/Helm chart. |
+| `ServiceAccount.imagePullSecrets` | A group of workloads shares a pull identity per policy | Overly shared SA → every Pod using it can pull unintended repositories. |
+| **Node credential provider / cloud identity** | Cloud-managed registries and configured node pools | Broad node IAM permissions may let co-located Pods access unrelated repos. |
 
-**Principle of least privilege:** tách credential theo team/environment/registry/repository scope, có rotation và audit; không dùng một global robot account pull tất cả production images cho mọi sandbox.
+**Principle of least privilege:** scope credentials by team/environment/registry/repository with rotation and auditing; never share one global robot account pulling every production image across sandboxes.
 
-## 6. Chẩn đoán 401/403 và lỗi xác thực registry theo tầng
+## 6. Layer-by-Layer Diagnosis of 401/403 and Registry Auth Failures
 
-### 6.1. Authentication và authorization trên registry khác nhau
+### 6.1. Authentication and Authorization Differ on Registries
 
-Một luồng registry thông thường:
+A typical registry flow:
 
 ~~~mermaid
 sequenceDiagram
     participant K as Kubelet / runtime
     participant R as Registry
     participant A as Auth/token service
-    K->>R: Yêu cầu manifest của repository/tag
-    R-->>K: 401 + auth challenge (nếu cần)
-    K->>A: Gửi credential, xin pull scope
-    A-->>K: Token hoặc lỗi auth/scope
-    K->>R: Gửi token và yêu cầu manifest/layers
-    R-->>K: 200 manifest/layers hoặc 401/403/404
+    K->>R: Request manifest for repository/tag
+    R-->>K: 401 + auth challenge (if required)
+    K->>A: Send credentials, request pull scope
+    A-->>K: Token or auth/scope error
+    K->>R: Send token and request manifest/layers
+    R-->>K: 200 manifest/layers or 401/403/404
 ~~~
 
-Đây là sơ đồ khái niệm của token-based registry authentication; cách làm chi tiết có thể khác theo registry, proxy, credential provider và token flow.
+This is a conceptual diagram of token-based registry authentication; specifics vary across registries, proxies, credential providers, and token flows.
 
-- **401 Unauthorized** thường gợi ý chưa có hoặc không hợp lệ credential/token, nhưng cũng có thể là auth challenge bình thường khi client bắt đầu request.
-- **403 Forbidden** thường gợi ý danh tính đã được nhận nhưng **không có quyền** trên repository/scope, tuy có registry thể hiện lỗi khác.
-- **404/manifest unknown** có thể là tên/tag/digest không tồn tại, hoặc registry cố ý che tài nguyên khi người dùng thiếu quyền.
-- Một error có thể bọc nhiều tầng: `failed to authorize: failed to fetch oauth token ...` hoặc `insufficient_scope: authorization failed`.
+- **401 Unauthorized** usually signals missing or invalid credentials/tokens, though it can also be the normal initial auth challenge.
+- **403 Forbidden** usually indicates the identity was recognized yet **lacks permission** on the repository/scope, though error formatting varies by registry.
+- **404/manifest unknown** may mean nonexistent name/tag/digest, or the registry intentionally hides existence when permissions are missing.
+- Errors may wrap multiple layers: `failed to authorize: failed to fetch oauth token ...` or `insufficient_scope: authorization failed`.
 
-**Không suy từ mã HTTP đơn lẻ**. Lấy đầy đủ `waiting.message`/Events rồi đối chiếu registry audit/IAM logs từ người có quyền, tuyệt đối không gửi token thực lên ticket.
+**Do not guess from a single HTTP status code.** Capture the full `waiting.message`/Events and cross-reference registry audit/IAM logs via authorized owners—never paste real tokens into tickets.
 
-### 6.2. Ma trận lỗi registry authentication
+### 6.2. Registry Authentication Error Matrix
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hành động ưu tiên |
+| Symptom | Causes to Inspect | Priority Action |
 |---|---|---|
-| `no basic auth credentials` | Pull secret không được áp dụng, sai registry host, provider không trả token | Đọc Pod `imagePullSecrets`, Secret metadata và node credential provider. |
-| `unauthorized: authentication required` | Thiếu/hết hạn/sai credential | Xác minh identity/expiry qua secret manager/registry audit; rotate theo chính sách. |
-| `denied: requested access to the resource is denied` | Repo path sai hoặc không có quyền pull | So tên repo và grant `pull/read` của identity. |
-| `insufficient_scope` | Token không có scope repo:pull | Registry IAM/token scope và service identity, không mở wildcard. |
-| `403 Forbidden` | Policy repository/org/project/IP, token hoặc cloud IAM | Kiểm tra registry audit, repo policy, node identity/egress IP. |
-| `pull access denied, repository does not exist` | Repo không tồn tại hoặc registry che tài nguyên | So artifact sau publish và permission trong cùng một nhóm kiểm chứng. |
-| `invalid username/password` | Credential cũ, bị rotate, typo | Secret provisioning, rotation, expiry, không in password. |
-| `401` chỉ ở vài nodes | Node credential provider/IAM hoặc cache/proxy khác | So node pools, service account binding/instance profile và rollout. |
-| Credential hoạt động local, fail trong cluster | Local Docker config khác node/Kubernetes Secret | Kiểm tra credential path mà **kubelet** dùng, không dựa trên `docker login` laptop. |
+| `no basic auth credentials` | Pull secret not applied, wrong registry host, provider returned no token | Read Pod `imagePullSecrets`, Secret metadata, and node credential provider. |
+| `unauthorized: authentication required` | Missing/expired/wrong credentials | Verify identity/expiry via secret manager/registry audit; rotate per policy. |
+| `denied: requested access to the resource is denied` | Wrong repo path or missing pull permission | Verify repo name and grant `pull/read` for the identity. |
+| `insufficient_scope` | Token lacks `repo:pull` scope | Fix registry IAM/token scope and service identity; avoid wildcards. |
+| `403 Forbidden` | Repo/org/project/IP policy, token, or cloud IAM | Check registry audit, repo policy, node identity/egress IP. |
+| `pull access denied, repository does not exist` | Repo nonexistent or masked due to missing access | Verify published artifact and permissions together. |
+| `invalid username/password` | Stale/rotated credentials or typo | Check Secret provisioning, rotation, expiry; do not print passwords. |
+| `401` on only some nodes | Differing node credential provider/IAM or cache/proxy | Compare node pools, service account/instance profile bindings, and rollouts. |
+| Works locally, fails in cluster | Laptop Docker config differs from node/Kubernetes Secret | Inspect the credential path used by **kubelet**, not laptop `docker login`. |
 
-### 6.3. Kiểm tra Secret đúng type/namespace/name
+### 6.3. Verify Secret Type, Namespace, and Name
 
-Ví dụ Pod đang dùng `registry-pull` trong namespace `orders-preview`:
+Suppose a Pod references `registry-pull` in namespace `orders-preview`:
 
 ~~~bash
-kubectl -n orders-preview get pod TEN_POD \
+kubectl -n orders-preview get pod POD_NAME \
   -o jsonpath='{.spec.imagePullSecrets[*].name}{"\n"}'
 
 kubectl -n orders-preview get secret registry-pull \
   -o custom-columns=NAME:.metadata.name,TYPE:.type
 
-kubectl -n orders-preview get serviceaccount TEN_SA \
+kubectl -n orders-preview get serviceaccount SA_NAME \
   -o jsonpath='{.imagePullSecrets[*].name}{"\n"}'
 ~~~
 
-Kỳ vọng Secret type `kubernetes.io/dockerconfigjson` nếu dùng cấu trúc Docker JSON hiện đại. Secret type đúng **không chứng minh** credential bên trong hợp lệ, match đúng registry hostname hoặc có scope pull; xác minh các bước đó trong pipeline/secret manager an toàn.
+Expect Secret type `kubernetes.io/dockerconfigjson` for modern Docker JSON secrets. A matching Secret type **does not prove** the inner credentials are valid, match the exact registry hostname, or hold pull scope; verify those inside a secure pipeline/secret manager.
 
-Nếu thấy Event dạng `FailedToRetrieveImagePullSecret`, hoặc message cho biết Secret không tồn tại:
+When seeing Events like `FailedToRetrieveImagePullSecret`, or messages stating the Secret is missing:
 
-1. Kiểm tra **namespace của Pod**, không namespace của operator deployment.
-2. Kiểm tra tên Secret chính xác, typo và trạng thái provisioning.
-3. Kiểm tra ServiceAccount được dùng đúng name và namespace.
-4. Kiểm tra credential source-of-truth/ExternalSecret synchronization nếu tổ chức có.
-5. Không copy Secret từ production sang sandbox chỉ để thử.
+1. Verify the **Pod's namespace**, not an operator deployment's namespace.
+2. Check exact Secret name, typos, and provisioning status.
+3. Check the ServiceAccount name and namespace used by the Pod.
+4. Check credential source-of-truth/ExternalSecret synchronization if used.
+5. Never copy production Secrets into sandboxes just to test.
 
-### 6.4. Một Pod có nhiều imagePullSecrets
+### 6.4. Multiple imagePullSecrets on One Pod
 
 ~~~yaml
 spec:
@@ -611,210 +611,210 @@ spec:
     - name: vendor-registry
 ~~~
 
-Kubernetes/runtime có thể xem xét nhiều nguồn credentials phù hợp với image registry; thứ tự/thứ tự thử và cách ghép credentials có sắc thái theo kubelet/runtime/credential provider. **Không dựa vào thứ tự liệt kê để đoán secret nào được chọn**, và tránh một Secret có credential bao phủ registry hosts quá rộng.
+Kubernetes/runtimes can evaluate multiple credential sources matching the image registry; attempt ordering and credential merging depend on kubelet/runtime/credential provider specifics. **Do not rely on list order to guess which secret wins**, and avoid bundling overly broad registry hosts into one Secret.
 
-Điều quan trọng là image host thực (bao gồm port và repository pattern theo provider) có credential phù hợp, token chưa hết hạn và được phép pull artifact.
+What matters is that the exact image host (including port and provider-specific repository pattern) has valid, unexpired credentials authorized to pull the artifact.
 
-### 6.5. Auth ở cloud-managed registries
+### 6.5. Authentication in Cloud-Managed Registries
 
-Trong cluster dùng managed registries, image pull có thể dựa vào:
+In clusters using managed registries, pulls may rely on:
 
-- Identity của **node pool/VM/instance** với quyền pull trên registry.
-- Credential provider plugin của kubelet lấy token ngắn hạn.
-- Managed Kubernetes integration giữa cluster/node identity và registry.
-- Một `imagePullSecret` do external secret workflow cung cấp, được rotate.
+- **Node pool/VM/instance** identity with registry pull permissions.
+- Kubelet credential provider plugins fetching short-lived tokens.
+- Managed Kubernetes integration between cluster/node identity and the registry.
+- A rotated `imagePullSecret` delivered by an external secret workflow.
 
-**Không mặc định** cloud workload identity mà app dùng để gọi storage/queue tự được kubelet áp cho image pull. Một Pod workload identity có thể được cấp **sau khi container chạy**, trong khi registry auth phải hoạt động **trước khi container chạy**. Cơ chế node/plugin cụ thể phụ thuộc cloud provider và cluster config.
+**Do not assume** the cloud workload identity an app uses for storage/queues is automatically used by kubelet to pull images. Pod workload identity is typically supplied **after the container starts**, whereas registry auth happens **before container creation**. Exact node/plugin behavior depends on cloud provider and cluster setup.
 
-Ví dụ câu hỏi cần chuyển cho platform:
+Questions to ask platform owners:
 
-- Node identity của pool `sandbox` có quyền `pull` với đúng registry/project/repository không?
-- Cluster/credential provider có hỗ trợ short-lived auth và rotation không?
-- Node mới khi autoscale có cùng identity và DNS/proxy/CA trust như node cũ không?
-- Egress IP của node có bị registry firewall/allowlist chặn không?
-- Có phân vùng private registry/private endpoint khiến node pool mới không tới được không?
+- Does the `sandbox` node pool identity have `pull` permission on the target registry/project/repository?
+- Do the cluster and credential provider support short-lived auth and rotation?
+- Do newly autoscaled nodes inherit the same identity, DNS, proxy, and CA trust as older nodes?
+- Is node egress IP blocked by a registry firewall/allowlist?
+- Does private registry/private endpoint segmentation block new node pools?
 
-### 6.6. Credential hết hạn và sự cố chỉ sau node restart
+### 6.6. Expired Credentials Surfacing Only After Node Replacements
 
-Một Pod chạy lâu có image đã cache, nên mọi thứ trông ổn. Sau node drain, scheduler đưa Pod lên node mới, kubelet phải xác thực và pull image, nhưng token đã hết hạn:
-
-~~~text
-Node A: image cache + Pod đang Running
-Node B: mới autoscale, chưa có image
-Token registry: đã hết hạn
-
-New Pod trên Node B → ImagePullBackOff
-~~~
-
-Đây là lý do kiểm thử rollout/failover với **node mới và image chưa cache** quan trọng hơn việc nhìn Pods cũ Running.
-
-Biện pháp:
-
-- Credential ngắn hạn có **rotation tự động** trước expiry.
-- Giám sát pull failures theo node pool/repository.
-- Đảm bảo image digest còn được giữ trong retention window cần cho rollback/recovery.
-- Kiểm tra node credential provider/managed identity khi scale-out.
-- Không vô hiệu hóa token expiry hoặc dùng credential quyền cao vô thời hạn để tránh sự cố.
-
-### 6.7. Tại sao không dùng một “registry admin token”?
-
-Token admin có thể che mất sai permission nhưng làm blast radius tăng:
-
-- Một Pod/Secret bị lộ có thể đọc/push/xóa nhiều repositories.
-- Sandbox có thể truy cập image private chứa phần mềm/dữ liệu nhạy cảm.
-- Rotation ảnh hưởng mọi workload.
-- Audit không phân biệt team/namespace theo identity.
-
-Thiết kế tốt là **pull-only**, hạn chế repo/path và môi trường; có expiry/rotation, không in credential và dùng node plugin hoặc secret delivery theo năng lực nền tảng.
-
-## 7. Lỗi mạng, DNS, proxy, TLS và rate limit
-
-### 7.1. Node egress mới là đường cần kiểm tra
-
-Nếu Pod chưa chạy container, các thử nghiệm từ trong container không thực hiện được. Hãy phân biệt:
+A long-running Pod runs off a cached image, so everything appears fine. After a node drain, the scheduler places the Pod onto a fresh node; kubelet must authenticate and pull, only to fail because the token expired:
 
 ~~~text
-Laptop/CI -> registry          Có thể OK
-Node kubelet/runtime -> registry Có thể FAIL
-App Pod -> registry            Chưa tồn tại / không liên quan
+Node A: cached image + Running Pod
+Node B: newly autoscaled, no cached image
+Registry token: expired
+
+New Pod on Node B → ImagePullBackOff
 ~~~
 
-Một NetworkPolicy áp vào network namespace của **Pod** thường không phải kiểm soát trực tiếp cho chính quá trình image pull của kubelet trên **host/node**, mặc dù một CNI/cloud network/firewall/node egress policy có thể ảnh hưởng đường đi đến registry.
+This is why testing rollouts/failovers on **fresh nodes without cached images** matters far more than trusting old Running Pods.
 
-**Đừng mở NetworkPolicy egress của Pod** khi Events cho thấy kubelet không resolve được registry. Cần điều tra node DNS, firewall, route, NAT, private endpoint và proxy thực tế.
+Countermeasures:
 
-### 7.2. Phân loại lỗi node → registry
+- Short-lived credentials with **automated rotation** ahead of expiry.
+- Monitoring pull failures by node pool/repository.
+- Ensuring image digests stay within retention windows needed for rollback/recovery.
+- Testing node credential providers/managed identities during scale-out.
+- Never disable token expiry or deploy perpetual high-privilege tokens to avoid incidents.
 
-| Event/message ví dụ | Nhóm nguyên nhân | Cần xác minh |
+### 6.7. Why Not Use a Single "Registry Admin Token"?
+
+An admin token hides permission bugs while expanding blast radius:
+
+- One compromised Pod/Secret can read, push, or delete across many repositories.
+- Sandboxes could pull private images holding proprietary software or sensitive data.
+- Rotation impacts every workload at once.
+- Audit logs lose team/namespace attribution.
+
+Good design uses **pull-only** tokens scoped to specific repos/paths and environments, with expiry/rotation, no credential printing, and platform-managed node plugins or secret delivery.
+
+## 7. Networking, DNS, Proxies, TLS, and Rate Limits
+
+### 7.1. Node Egress Is the Path to Inspect
+
+When containers have not launched, in-container tests cannot run. Distinguish:
+
+~~~text
+Laptop/CI -> registry              May succeed
+Node kubelet/runtime -> registry   May FAIL
+App Pod -> registry                Does not exist yet / irrelevant
+~~~
+
+A `NetworkPolicy` applied to a **Pod's** network namespace normally does not directly govern kubelet's image pulls on the **host/node**, though CNI/cloud/firewall/node egress policies can affect the path to the registry.
+
+**Do not open Pod egress NetworkPolicies** when Events show kubelet cannot resolve the registry. Investigate actual node DNS, firewalls, routes, NAT, private endpoints, and proxies.
+
+### 7.2. Classifying Node → Registry Errors
+
+| Example Event/Message | Cause Category | Verify |
 |---|---|---|
-| `lookup registry... no such host` | DNS không resolve | Node resolver, private DNS zone, host typo. |
-| `dial tcp ... i/o timeout` | Egress/network/registry unreachable | Node route, firewall, NAT, proxy, registry status. |
-| `connection refused` | Registry endpoint không nghe/port sai | Host/port, load balancer, firewall. |
-| `TLS handshake timeout` | TLS/network/proxy/endpoint quá chậm | Proxy, network latency, registry availability. |
-| `x509: certificate signed by unknown authority` | Node runtime không tin CA | Registry cert chain, container runtime trust store. |
-| `x509: certificate is valid for ... not ...` | Registry certificate hostname mismatch | DNS alias/hostname/SNI/cert SAN. |
-| `server gave HTTP response to HTTPS client` | Registry/proxy dùng HTTP khi client mong HTTPS | Registry endpoint/proxy config, tránh tắt TLS vội. |
-| `toomanyrequests` hoặc `429 Too Many Requests` | Registry rate limit | Pull quota, concurrent CI deploys, mirror/cache, credential policy. |
-| `503 Service Unavailable` | Registry hoặc dependency tạm hỏng | Provider status, retry budget, failover registry. |
-| `unexpected EOF`/layer download interrupted | Truyền tải blob bị gián đoạn, proxy/cache hoặc registry | Network reliability, blob availability, storage integrity. |
+| `lookup registry... no such host` | DNS resolution failure | Node resolver, private DNS zone, hostname typo. |
+| `dial tcp ... i/o timeout` | Egress/network/registry unreachable | Node routes, firewalls, NAT, proxy, registry health. |
+| `connection refused` | Registry endpoint not listening / wrong port | Host/port, load balancer, firewall. |
+| `TLS handshake timeout` | TLS/network/proxy/endpoint stall | Proxy, network latency, registry availability. |
+| `x509: certificate signed by unknown authority` | Node runtime does not trust CA | Registry cert chain, container runtime trust store. |
+| `x509: certificate is valid for ... not ...` | Registry cert hostname mismatch | DNS alias/hostname/SNI/cert SAN. |
+| `server gave HTTP response to HTTPS client` | Registry/proxy speaks HTTP where client expects HTTPS | Registry endpoint/proxy config; do not disable TLS hastily. |
+| `toomanyrequests` or `429 Too Many Requests` | Registry rate limit | Pull quota, concurrent CI deploys, mirror/cache, credential tier. |
+| `503 Service Unavailable` | Registry or upstream outage | Provider status, retry budget, failover registry. |
+| `unexpected EOF`/layer download interrupted | Blob transfer interrupted by proxy/cache or registry | Network stability, blob availability, storage integrity. |
 
-Không kết luận chính xác nguyên nhân chỉ từ từ khóa. Một proxy hỏng có thể trả `401`, một firewall trả `timeout`, một registry mirror trả `404` dù origin có artifact. Cần so đường đi **node → endpoint được runtime cấu hình** với artifact origin thực.
+Never lock in a diagnosis solely from one keyword. A misconfigured proxy can return `401`, a firewall can cause `timeout`, and a stale registry mirror can return `404` even when the origin holds the artifact. Compare **node → runtime-configured endpoint** against the real artifact origin.
 
-### 7.3. Proxy và registry mirror
+### 7.3. Proxies and Registry Mirrors
 
-Một cluster có thể sử dụng:
+Clusters may use:
 
-- Corporate HTTP(S) proxy cho node outbound.
-- Container runtime registry mirror/cache thay cho registry origin.
-- Private image registry với private DNS và private network endpoint.
-- Pull-through cache tại edge, không phải registry gốc.
+- Corporate HTTP(S) proxies for node outbound traffic.
+- Container runtime registry mirrors/caches in front of origin registries.
+- Private registries behind private DNS and private network endpoints.
+- Edge pull-through caches rather than origin registries.
 
-Vì thế “CI có thể pull image” không chứng minh kubelet truy cập cùng endpoint. Platform owner nên kiểm tra:
+Thus, "CI can pull the image" does not prove kubelet hits the same endpoint. Platform owners should inspect:
 
-1. Node/container runtime registry configuration và mirror mapping.
-2. Proxy environment/systemd service settings của kubelet/runtime theo hệ điều hành.
-3. `NO_PROXY` cho endpoints nội bộ và cluster/registry hosts theo cấu hình mạng.
-4. DNS resolution trên **node**, không chỉ Pod DNS.
-5. Trusted CA trên node, cert chain và hostname.
+1. Node/container runtime registry configuration and mirror mappings.
+2. Proxy environment/systemd settings for kubelet and container runtime per OS.
+3. `NO_PROXY` exclusions for internal endpoints and cluster/registry hosts per network design.
+4. DNS resolution on the **node** itself, not just Pod DNS.
+5. Trusted CA store on the node, certificate chain, and hostname.
 
-**Không sửa thủ công container runtime config trên một node production** khi chưa có runbook/owner; node pool managed thường sẽ ghi đè khi nâng cấp/recreate.
+**Never hand-edit container runtime configs on a production node** without a runbook/owner; managed node pools typically overwrite them on upgrades/recreation.
 
-### 7.4. Lỗi chứng chỉ registry x509
+### 7.4. Registry x509 Certificate Errors
 
-Thông báo `x509: certificate signed by unknown authority` gợi ý node/runtime không tin certificate chain, có thể do CA nội bộ chưa được phân phối cho node mới hoặc proxy TLS interception.
+`x509: certificate signed by unknown authority` suggests the node/runtime does not trust the cert chain—for instance, an internal CA missing on new nodes or TLS interception by a proxy.
 
-Cách xử lý:
+Remediation:
 
-- Xác minh registry hostname, SAN và certificate validity/rotation với security owner.
-- Phân phối CA certificate qua node bootstrap/managed image theo phương án được phê duyệt.
-- Kiểm tra lại bằng một node test cùng image/runtime configuration.
-- Không thêm `insecure_skip_verify` hay cấu hình registry insecure một cách tùy tiện.
-- Không nhúng private key, token hoặc CA private material trong ConfigMap/Pod log.
+- Verify registry hostname, SANs, and certificate validity/rotation with security owners.
+- Distribute the CA certificate via approved node bootstrap/managed image automation.
+- Test on a canary node with the same image/runtime config.
+- Never set `insecure_skip_verify` or configure insecure registries arbitrarily.
+- Never embed private keys, tokens, or private CA material inside ConfigMaps or Pod logs.
 
-**Phân biệt:** lỗi Kubernetes API TLS trên laptop và lỗi **registry TLS trên node** là hai đường kết nối khác; sửa kubeconfig `certificate-authority-data` của người dùng thường không sửa CA trust cho containerd.
+**Distinction:** Kubernetes API TLS errors on a laptop and **registry TLS errors on nodes** are separate connections; fixing `certificate-authority-data` in a user's kubeconfig will not update CA trust for `containerd`.
 
-### 7.5. Rate limit và registry abuse
+### 7.5. Rate Limits and Registry Throttling
 
-Registry công khai và private có thể giới hạn pull requests hoặc băng thông theo:
+Public and private registries may throttle pull requests or bandwidth by:
 
-- IP/NAT egress: nhiều nodes dùng chung một public IP.
-- Token/account hoặc repository access quota.
+- Egress IP/NAT: multiple nodes sharing one public NAT IP.
+- Token/account or repository access quotas.
 - Concurrent manifest/layer downloads.
-- Băng thông, storage backend hoặc API request budgets.
+- Bandwidth, storage backend, or API request budgets.
 
-`ImagePullBackOff` lúc này là cơ chế kubelet tránh retry dồn dập, **không phải lý do để restart Pods hàng loạt**. Thay vì chạy nhiều `kubectl delete pod`:
+`ImagePullBackOff` here is kubelet protecting against retry storms—**not a reason to delete Pods en masse**. Instead of running repeated `kubectl delete pod`:
 
-1. Dừng rollout đồng loạt gây áp lực registry nếu an toàn cho ứng dụng.
-2. Xác nhận `429`/registry limit và quota window từ provider/registry owner.
-3. Dùng registry mirror/cache tin cậy hoặc pull-through cache nếu nền tảng có.
-4. Điều tiết CI deploy concurrency và image pre-pull theo change control.
-5. Dùng image hợp lệ, tag/digest có retention ổn định; không pull liên tục chỉ để “làm nóng”.
-6. Nếu dùng registry private, xác minh token scope/rate tier và không dùng credential admin để bypass.
+1. Pause simultaneous rollouts adding registry pressure if safe for the app.
+2. Verify `429`/limit details and quota windows with the provider/registry owner.
+3. Use a trusted registry mirror/cache or pull-through cache if provided by the platform.
+4. Throttle CI deployment concurrency and pre-pull images under change control.
+5. Use valid images and retained tags/digests; never loop pulls just to "keep caches warm".
+6. For private registries, verify token scopes/rate tiers without bypassing via admin tokens.
 
-### 7.6. Không nhầm `NetworkPolicy` với lưu lượng từ kubelet
+### 7.6. Do Not Confuse `NetworkPolicy` with Kubelet Traffic
 
-Ví dụ một namespace có default-deny egress; Pod không gọi được Internet, nhưng kubelet vẫn có thể pull image nhờ node egress. Ở chiều ngược lại, NetworkPolicy cho Pod egress đầy đủ **không sửa** node firewall/private DNS mà kubelet sử dụng.
+Suppose a namespace enforces default-deny egress: Pods cannot call the Internet, yet kubelet can still pull images over node egress. Conversely, opening Pod egress in `NetworkPolicy` **will not fix** node firewalls or private DNS used by kubelet.
 
-Một số cluster có egress enforcement ở lớp host/CNI/cloud mạnh hơn thông thường, nên cần kiểm chứng theo implementation. Tuy nhiên bước điều tra đầu tiên vẫn là **từ node/runtime và Events**, không phải chạy Pod khác cùng namespace rồi suy đoán.
+Some clusters enforce stricter host/CNI/cloud egress controls, so confirm implementation specifics. Still, start from **node/runtime and Events**, rather than spinning up unrelated Pods in the namespace and guessing.
 
-## 8. ImagePullPolicy, image cache và vì sao lỗi có thể không ổn định
+## 8. ImagePullPolicy, Image Cache, and Why Failures Can Appear Intermittent
 
-### 8.1. Ba giá trị chính
+### 8.1. The Three Main Policies
 
-| `imagePullPolicy` | Ý nghĩa | Khi nào phù hợp | Điều không nên làm |
+| `imagePullPolicy` | Meaning | When Appropriate | What Not to Do |
 |---|---|---|---|
-| `Always` | Mỗi lần container khởi động, kubelet xác minh image reference/digest theo semantics pull và dùng cached layers nếu phù hợp | Production với policy luôn kiểm tra tag/digest hoặc yêu cầu rollout latest theo thiết kế | Không dùng để kéo đi kéo lại một image tag sai. |
-| `IfNotPresent` | Chỉ cố tải image khi image chưa có sẵn trên node | Immutable tags/digests và môi trường có cache hợp lệ | Không lấy cache thành bằng chứng credentials/registry còn hoạt động. |
-| `Never` | Không cố tải image; runtime chỉ dùng local image | Môi trường hoàn toàn offline/preloaded theo thiết kế được quản lý | Không dùng để che lỗi auth nếu node mới không có image. |
+| `Always` | Every container start, kubelet verifies image reference/digest per pull semantics and reuses cached layers if valid | Production policies requiring tag/digest verification or mutable-tag rollouts by design | Do not use to hammer a broken image tag repeatedly. |
+| `IfNotPresent` | Attempts pull only if image is absent on the node | Immutable tags/digests in environments with reliable caching | Never treat cached starts as proof credentials/registry still work. |
+| `Never` | Never pulls; runtime uses local images only | Strictly offline/preloaded environments under managed distribution | Never use to hide auth failures if new nodes lack images. |
 
-Khi `imagePullPolicy` bị bỏ trống ở lúc object được tạo, Kubernetes áp default theo image tag/reference (ví dụ `:latest` thường dùng `Always`, tag không phải latest thường `IfNotPresent`). **Giá trị đã được default vào object không nhất thiết tự thay đổi** khi sau này đổi image tag; hãy đọc PodSpec/Deployment template thực.
+When `imagePullPolicy` is omitted at object creation, Kubernetes applies defaults based on tag/reference (`:latest` typically defaults to `Always`; non-latest tags typically default to `IfNotPresent`). **The defaulted field persisted on the object does not automatically rewrite itself** if you later change the image tag; inspect the live PodSpec/Deployment template.
 
-### 8.2. `Always` không có nghĩa luôn tải lại mọi layer
+### 8.2. `Always` Does Not Mean Re-Downloading Every Layer
 
-Nếu image đã có layers và digest phù hợp, runtime có thể dùng cached content. Tuy nhiên nó vẫn phải thực hiện những bước xác minh/resolve image theo semantics, nên registry availability/auth vẫn có thể ảnh hưởng khi cần xác nhận tag.
+If matching layers and digest already exist locally, the runtime can reuse cached content. However, it still must verify/resolve the reference per pull semantics, so registry availability and auth remain required to confirm tags.
 
-Không mặc định `Always` là giải pháp cho `ImagePullBackOff`. Nếu token sai, manifest không tồn tại hoặc node không truy cập được registry, buộc pull mỗi lần **có thể làm lỗi lặp lại**.
+Do not treat `Always` as a fix for `ImagePullBackOff`. With a wrong token, missing manifest, or unreachable registry, forcing pulls on every start **simply repeats the failure**.
 
-### 8.3. `IfNotPresent` có thể làm một số nodes chạy được, node khác không
+### 8.3. `IfNotPresent` Can Let Some Nodes Succeed While Others Fail
 
 ~~~text
-Node A: image image@sha256:abc đã cache
-Node B: node mới, chưa cache image
+Node A: image@sha256:abc already cached
+Node B: fresh node, image not cached
 imagePullPolicy: IfNotPresent
 
-Pod ở A: có thể start được từ cache
-Pod ở B: phải pull image và gặp 401/timeout
+Pod on A: starts from cache
+Pod on B: must pull image and hits 401/timeout
 ~~~
 
-Hiện tượng này thường xuất hiện sau:
+This commonly surfaces after:
 
-- Cluster Autoscaler thêm node mới.
-- Pod bị evict/drain sang node khác.
-- Kubelet/image garbage collection xóa cached image.
-- Thay node pool OS/runtime hoặc chuyển architecture.
+- Cluster Autoscaler provisions a new node.
+- Pods are evicted/drained onto another node.
+- Kubelet image garbage collection evicts cached images.
+- Node pool OS/runtime upgrades or architecture changes.
 
-Một Pod chạy được trên node A **không chứng minh** image access đã sẵn sàng cho recovery. Nên kiểm thử khả năng kéo image từ **một node mới không có cache** trong staging, không chỉ canary trên node đã ấm.
+A Pod running on node A **does not prove** image pull works for disaster recovery. Test image pulls from a **fresh uncached node** in staging rather than trusting canaries on warm nodes.
 
-### 8.4. Vì sao không đổi thành `Never` để “chữa” sự cố?
+### 8.4. Why Not Switch to `Never` to "Fix" an Incident?
 
-`imagePullPolicy: Never` có thể biến lỗi pull thành `ErrImageNeverPull` trên nodes chưa có image. Nó làm workload phụ thuộc vào node cache và phá tính lặp lại của scheduling/rollback. Chỉ dùng khi môi trường offline/preloaded **có cơ chế phân phối và xác minh image rõ ràng**.
+`imagePullPolicy: Never` turns pull errors into `ErrImageNeverPull` on any node lacking the image. It couples workloads to local node caches and breaks reproducible scheduling and rollbacks. Use only in offline/preloaded setups with **verified image distribution mechanisms**.
 
-### 8.5. Tên tag `latest` không phải chiến lược versioning
+### 8.5. The `latest` Tag Is Not a Versioning Strategy
 
-Với mutable tag `latest`:
+With a mutable `latest` tag:
 
-- Hai Pods tạo cách nhau có thể nhận **hai image khác nhau** nếu tag bị di chuyển.
-- Rollback khó tái hiện vì tag không còn trỏ đến nội dung cũ.
-- Registry cache/mirror có thể khiến thời điểm thấy tag mới khác nhau.
-- Việc kiểm chứng release qua CI không gắn chắc với manifest đang chạy.
+- Two Pods created minutes apart can pull **different images** if the tag moves.
+- Rollbacks cannot reliably reproduce earlier state once the tag points elsewhere.
+- Registry caches/mirrors can expose tag updates at different times.
+- CI validation cannot cleanly bind to the exact running manifest.
 
-Sử dụng version/tag immutable và digest phù hợp; ghi lại release artifact, thời điểm push, platform manifests và retention, để có thể rollback về image **còn tồn tại và truy cập được**.
+Use immutable version tags and digests; track release artifacts, push times, platform manifests, and retention so rollbacks always target images **that still exist and remain pullable**.
 
-## 9. Deployment, StatefulSet, Job và init container: xác định nơi phải sửa
+## 9. Deployment, StatefulSet, Job, and Init Containers: Knowing Where to Fix
 
-### 9.1. Pod do controller sở hữu thì sửa template, không sửa Pod riêng lẻ
+### 9.1. Fix the Controller Template, Not Individual Pods
 
-Giả sử một Deployment có hai replicas với tag image sai:
+Suppose a Deployment with two replicas specifies a bad tag:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -837,40 +837,40 @@ spec:
           image: registry.example.com/team/payments-api:missing-release
 ~~~
 
-Đây là **manifest minh họa lỗi**, không phải manifest production đầy đủ; không apply trực tiếp. Deployment controller quản lý ReplicaSet, ReplicaSet quản lý Pods. Nếu chỉ xóa Pod lỗi, controller sẽ tạo Pod mới với **cùng image sai**.
+This is an **illustrative broken manifest**, not production-ready; do not apply directly. The Deployment controller manages ReplicaSets, which manage Pods. Deleting a failing Pod merely causes the controller to recreate it with **the exact same broken image**.
 
-**Đúng hướng:** sửa `spec.template.spec.containers[].image` ở source-of-truth Deployment/Helm/Kustomize/GitOps, hoặc rollback một revision đã được chứng minh có image tốt.
+**Right approach:** update `spec.template.spec.containers[].image` in your Deployment/Helm/Kustomize/GitOps source of truth, or roll back to a revision verified to hold a valid image.
 
-### 9.2. Xác định lỗi ở rollout/revision nào
+### 9.2. Identify Which Rollout/Revision Is Failing
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE rollout status \
-  deployment/TEN_DEPLOYMENT --timeout=120s
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME rollout status \
+  deployment/DEPLOYMENT_NAME --timeout=120s
 
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get replicasets \
-  -l app=TEN_APP -o wide
-kubectl -n TEN_NAMESPACE get pods \
-  -l app=TEN_APP -o wide
+kubectl -n NAMESPACE_NAME describe deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get replicasets \
+  -l app=APP_NAME -o wide
+kubectl -n NAMESPACE_NAME get pods \
+  -l app=APP_NAME -o wide
 ~~~
 
-Chọn đúng labels của workload thực, không mặc định mọi chart dùng `app=TEN_APP`. Khi không chắc, đọc `spec.selector` của Deployment và `metadata.ownerReferences` của Pod.
+Use the workload's actual labels—do not assume every chart uses `app=APP_NAME`. When unsure, read `spec.selector` on the Deployment and `metadata.ownerReferences` on the Pod.
 
-Hãy đối chiếu:
+Cross-reference:
 
-- Revision/ReplicaSet mới có image tag/digest nào?
-- ReplicaSet cũ có bao nhiêu Pod còn Ready?
-- `maxSurge`/`maxUnavailable` của Deployment là gì? Có đảm bảo availability khi bản mới pull lỗi không?
-- `ProgressDeadlineExceeded` có xuất hiện không? Đây là tín hiệu rollout không tiến triển, không tự chỉ ra nguyên nhân image pull.
-- HPA đang thay đổi desired replicas trong lúc rollout không?
+- Which image tag/digest does the new ReplicaSet/revision specify?
+- How many Pods in the old ReplicaSet remain Ready?
+- What are `maxSurge`/`maxUnavailable` on the Deployment? Do they preserve availability while the new revision fails pulls?
+- Has `ProgressDeadlineExceeded` appeared? That signals a stalled rollout, not the pull error itself.
+- Is an HPA changing desired replicas mid-rollout?
 
-### 9.3. Sửa image reference theo GitOps/source-of-truth
+### 9.3. Fix the Image Reference via GitOps/Source of Truth
 
-Ví dụ nếu bản phát hành đúng đã được registry xác minh:
+For example, once the valid release is verified in the registry:
 
 ~~~yaml
-# Trích đoạn Pod template đã sửa trong source-of-truth.
+# Corrected Pod template snippet in source of truth.
 spec:
   containers:
     - name: api
@@ -878,63 +878,63 @@ spec:
       imagePullPolicy: IfNotPresent
 ~~~
 
-Trên production, thay ảnh qua commit/release có review, và để controller/GitOps apply. Không cần force-restart toàn bộ Pod nếu đã đổi Pod template; controller tự tạo revision mới theo strategy.
+In production, ship changes via reviewed commits/releases and let the controller/GitOps sync them. There is no need to force-restart Pods separately once the Pod template changes; the controller rolls out a new revision per strategy.
 
-### 9.4. Rollback Deployment là lựa chọn khi release mới sai
+### 9.4. Deployment Rollback When a New Release Is Broken
 
-Lệnh đọc trước:
-
-~~~bash
-kubectl -n TEN_NAMESPACE rollout history deployment/TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get replicasets -l app=TEN_APP
-~~~
-
-Nếu tổ chức **cho phép kubectl vận hành trực tiếp**, đã xác minh revision trước còn được registry lưu và credentials còn hoạt động, có thể rollback:
+Read-only checks first:
 
 ~~~bash
-# LỆNH CÓ TÁC ĐỘNG — chỉ sau approval, đúng namespace/context.
-kubectl -n TEN_NAMESPACE rollout undo deployment/TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE rollout status \
-  deployment/TEN_DEPLOYMENT --timeout=180s
+kubectl -n NAMESPACE_NAME rollout history deployment/DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME describe deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get replicasets -l app=APP_NAME
 ~~~
 
-**Cảnh báo:** GitOps/Helm release controller có thể đưa image sai trở lại nếu source-of-truth chưa được sửa. Rollback API mà không sửa commit/chart/values có thể tạo “reconciliation war”.
-
-Nếu revision cũ dùng image đã bị registry xóa hoặc token hết hạn, rollout undo vẫn có thể **ImagePullBackOff**. Luôn kiểm tra image **còn tồn tại và có thể kéo từ node** trước khi coi rollback là đường cứu.
-
-### 9.5. StatefulSet: không dùng máy móc thao tác của Deployment
-
-StatefulSet có identity, PVC và update ordering riêng. Một Pod kẹt image pull khi update có thể làm các Pods còn lại không được cập nhật theo OrderedReady, tùy update strategy.
-
-Quy trình:
-
-1. Kiểm tra `kubectl describe statefulset` và Pod ordinal nào bị ảnh hưởng.
-2. Đối chiếu `updateRevision`/`currentRevision`, partition và Pod template.
-3. Chỉ sửa image/credential ở source-of-truth StatefulSet khi đã hiểu chiến lược rollout.
-4. Nếu cần xóa Pod kẹt sau khi sửa template, làm theo runbook ứng dụng/statefulset có owner, biết rủi ro với PVC và thứ tự bootstrap.
-5. Không force-delete nhiều stateful Pods hoặc xóa PVC để “kéo lại image”.
-
-### 9.6. Job/CronJob: Pod image sai có thể làm tác vụ bị lỡ lịch
-
-Một Job có `parallelism` và `backoffLimit`, nhưng lỗi image pull có thể khiến Pod không bắt đầu thực thi, rồi Job chạm deadline. CronJob tiếp tục lịch chạy mới có thể tạo nhiều Jobs bị lỗi hoặc bị giới hạn bởi quota.
+If your organization **permits direct kubectl operations**, and you verified the prior revision's image remains in the registry with valid credentials, you can roll back:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get cronjob,job,pod
-kubectl -n TEN_NAMESPACE describe job TEN_JOB
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+# MUTATING COMMAND — only after approval, verified namespace/context.
+kubectl -n NAMESPACE_NAME rollout undo deployment/DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME rollout status \
+  deployment/DEPLOYMENT_NAME --timeout=180s
 ~~~
 
-Khi sửa image CronJob, phải chú ý:
+**Warning:** GitOps/Helm controllers may re-apply the broken image if the source of truth remains unfixed. Rolling back via API without fixing the commit/chart/values triggers a "reconciliation war".
 
-- `CronJob.spec.jobTemplate` mới chỉ áp cho Jobs **được tạo sau khi sửa**.
-- Jobs/Pods đã tạo có template cũ, thường không tự được cập nhật như Deployment.
-- Retry có thể tạo tác vụ trùng nếu một phần công việc đã chạy; phải thiết kế idempotency.
-- Không tạo lại Job xử lý tiền/dữ liệu production chỉ để test image pull nếu chưa có cơ chế chống duplicate.
+If the old revision's image was purged by registry retention or tokens expired, `rollout undo` will still hit **ImagePullBackOff**. Always confirm the target image **still exists and is pullable by nodes** before relying on rollback.
 
-### 9.7. Một Pod có nhiều image khác nhau
+### 9.5. StatefulSet: Never Apply Deployment Habits Mechanically
 
-Ví dụ:
+StatefulSets carry stable identities, PVCs, and ordered updates. A Pod stuck on image pull during an update can block remaining ordinals under `OrderedReady`, depending on update strategy.
+
+Procedure:
+
+1. Inspect `kubectl describe statefulset` and which Pod ordinal is affected.
+2. Compare `updateRevision`/`currentRevision`, `partition`, and Pod template.
+3. Update image/credentials in the StatefulSet source of truth only after understanding rollout strategy.
+4. If deleting a stuck Pod after fixing the template is required, follow the owner's StatefulSet runbook with full awareness of PVC and bootstrap order risks.
+5. Never force-delete multiple stateful Pods or delete PVCs to "force re-pull an image".
+
+### 9.6. Job/CronJob: Bad Images Can Cause Missed Schedules
+
+A Job has `parallelism` and `backoffLimit`, yet pull failures keep Pods from ever running until the Job hits its deadline. A CronJob continuing on schedule may spawn failing Jobs or hit quota ceilings.
+
+~~~bash
+kubectl -n NAMESPACE_NAME get cronjob,job,pod
+kubectl -n NAMESPACE_NAME describe job JOB_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
+~~~
+
+When fixing a CronJob image, note:
+
+- Updating `CronJob.spec.jobTemplate` affects only Jobs **created afterward**.
+- Existing Jobs/Pods keep their original template and do not auto-update like Deployments.
+- Retries can duplicate work if partial side effects happened; ensure idempotency.
+- Never manually trigger production financial/data Jobs just to test an image pull without duplicate protection.
+
+### 9.7. A Single Pod Can Use Multiple Distinct Images
+
+Example:
 
 ~~~yaml
 spec:
@@ -948,38 +948,38 @@ spec:
       image: vendor.example.org/agent:3.0
 ~~~
 
-Một image vendor bị `401` trong sidecar có thể làm Pod không Ready dù image API chính được pull thành công. Một init container image lỗi có thể khiến app containers **chưa từng được start**.
+A `401` on a vendor sidecar image keeps the Pod unready even when the main API image pulls cleanly. A failing init container image prevents app containers **from ever starting**.
 
-Vì vậy luôn đọc:
+Therefore always inspect:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o yaml
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
 ~~~
 
-Nếu cần automation, lấy cả `.status.initContainerStatuses`, `.status.containerStatuses` và `.spec.*Containers[].image`. Đừng giả định container đầu tiên là nguồn lỗi.
+In automation, check `.status.initContainerStatuses`, `.status.containerStatuses`, and `.spec.*Containers[].image`. Never assume the first container is the one failing.
 
-### 9.8. Ephemeral debug container cũng cần image
+### 9.8. Ephemeral Debug Containers Also Require Pullable Images
 
-Một công cụ debug muốn thêm ephemeral container vào Pod vẫn phải pull debug image ở node khi nó chưa có sẵn. Nếu registry/debug image không truy cập được, debug container có thể không chạy. Với Pod đang ImagePullBackOff, không thể dựa vào exec vào app chưa chạy để sửa lỗi.
+Attaching an ephemeral debug container to a Pod requires pulling the debug image onto the node if not already cached. If the registry/debug image is unreachable, the debug container fails to start too. For a Pod already in `ImagePullBackOff`, you cannot rely on execing into a non-existent app container to debug.
 
-Node-level debug có thể yêu cầu quyền đặc biệt và có rủi ro host access; chỉ platform owner thực hiện theo runbook. Ưu tiên Events và registry/backend diagnostics trước khi xin quyền debug node.
+Node-level debugging may require elevated privileges and host access; only platform owners should run it per runbook. Exhaust Events and registry/backend diagnostics before requesting node access.
 
-## 10. Lab an toàn: phân biệt image hợp lệ và tag không tồn tại
+## 10. Safe Lab: Valid Image vs. Nonexistent Tag
 
-### 10.1. Mục tiêu, phạm vi và điều kiện
+### 10.1. Goal, Scope, and Prerequisites
 
-Lab tạo hai Pods trong **namespace `image-pull-lab` riêng**, không cần private registry, Secret, Kubernetes API token trong container hoặc network exposure:
+This lab creates two Pods in a **dedicated `image-pull-lab` namespace**, requiring no private registry, Secret, in-container Kubernetes API token, or network exposure:
 
-1. `pull-ok` dùng image public `registry.k8s.io/pause:3.10` có tag đã được công bố.
-2. `pull-bad-tag` dùng cùng repository nhưng tag `training-tag-khong-ton-tai-20261129` để tạo một lỗi **manifest/tag not found** trong môi trường registry có thể truy cập.
-3. Dùng `kubectl describe pod` và waiting reason/message để đối chiếu.
-4. Không kéo hàng loạt image, không tạo load generator và không in credentials.
-5. Cleanup cả namespace sau khi thu bằng chứng và xác nhận sở hữu.
+1. `pull-ok` uses the public image `registry.k8s.io/pause:3.10` with a published tag.
+2. `pull-bad-tag` uses the same repository with tag `training-tag-khong-ton-tai-20261129` to produce a **manifest/tag not found** error in a reachable registry.
+3. Use `kubectl describe pod` and waiting reason/message to compare both.
+4. Do not pull images in bulk, run load generators, or print credentials.
+5. Clean up the entire namespace once evidence is gathered and ownership is confirmed.
 
-**Chỉ chạy ở cluster sandbox/staging đã được phép.** Không tạo thêm failed Pod trong production chỉ để học; registry rate limits có thể áp cho mọi tenant dùng chung NAT IP.
+**Run only in an authorized sandbox/staging cluster.** Never create failing Pods in production just to practice; registry rate limits can impact every tenant sharing a NAT IP.
 
-### Bước 1 — Xác minh context và quyền
+### Step 1 — Verify Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -987,7 +987,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Sau khi chắc chắn đúng sandbox:
+Once confirmed you are on the right sandbox:
 
 ~~~bash
 kubectl create namespace image-pull-lab
@@ -995,11 +995,11 @@ kubectl auth can-i create pods -n image-pull-lab
 kubectl -n image-pull-lab get pods
 ~~~
 
-Nếu không có quyền tạo namespace, xin **namespace lab chuyên dụng**; không tự thay quyền RBAC hoặc dùng namespace đang vận hành.
+If you cannot create namespaces, request a **dedicated lab namespace**; never alter RBAC yourself or test inside live workload namespaces.
 
-### Bước 2 — Pod dùng image hợp lệ
+### Step 2 — Pod with a Valid Image
 
-Lưu thành `pull-ok.yaml`:
+Save as `pull-ok.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1023,7 +1023,7 @@ spec:
           memory: 32Mi
 ~~~
 
-Đây là Pod `pause` không phục vụ lưu lượng và không tự tạo Service. Trong cluster có PSS Restricted, image `pause`/securityContext mặc định có thể không đáp ứng policy, nên **không tự hạ nhãn PSA**; nhờ platform cung cấp image/demo Pod được phê duyệt hoặc bỏ qua lab chạy thật.
+This `pause` Pod serves no traffic and creates no Service. In clusters enforcing `Restricted` Pod Security Standards, default `pause` security contexts may fail policy—**do not relax PSA labels yourself**; ask platform owners for an allowlisted demo Pod or skip live execution.
 
 ~~~bash
 kubectl apply --dry-run=server -f pull-ok.yaml
@@ -1032,11 +1032,11 @@ kubectl -n image-pull-lab get pod pull-ok -o wide
 kubectl -n image-pull-lab describe pod pull-ok
 ~~~
 
-Nếu cluster cho phép image từ `registry.k8s.io`, Node DNS/egress đúng, image hỗ trợ architecture và quota có capacity, Pod thường sẽ Running. Nhưng **server-side dry-run không kéo image**, nên dry-run thành công không chứng minh `registry.k8s.io` truy cập được.
+If the cluster permits pulling from `registry.k8s.io`, node DNS/egress works, architecture matches, and quota has room, the Pod normally reaches Running. Remember **server-side dry-run does not pull images**, so a passing dry-run does not prove `registry.k8s.io` is reachable.
 
-### Bước 3 — Pod có tag sai, chỉ một instance
+### Step 3 — Pod with a Bad Tag (Single Instance Only)
 
-Lưu `pull-bad-tag.yaml`:
+Save `pull-bad-tag.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1060,9 +1060,9 @@ spec:
           memory: 32Mi
 ~~~
 
-Tag được chọn cố tình không trùng một release chính thức; đây là bài tập **lỗi image không tồn tại**, không phải thử sai password/token. Không tạo thêm Pods tương tự hoặc retry ở nhiều namespaces.
+The chosen tag intentionally matches no official release; this exercises **nonexistent image errors**, not password/token brute-forcing. Never create extra copies or retry across multiple namespaces.
 
-Kiểm tra và tạo **chỉ sau khi dry-run được policy của lab chấp nhận**:
+Validate and apply **only after server dry-run passes lab policy**:
 
 ~~~bash
 kubectl apply --dry-run=server -f pull-bad-tag.yaml
@@ -1071,9 +1071,9 @@ kubectl -n image-pull-lab get pod pull-bad-tag -o wide
 kubectl -n image-pull-lab describe pod pull-bad-tag
 ~~~
 
-**Kỳ vọng:** kubelet thử pull image, Events có `Pulling` rồi `Failed` do tag/manifest không tồn tại, `ErrImagePull` hoặc `ImagePullBackOff`. Nếu lỗi mạng/CA/rate-limit xảy ra trước, message có thể thuộc nhóm khác; **không được chỉnh kết quả thử để ép một trạng thái**.
+**Expected result:** kubelet attempts the pull; Events record `Pulling` then `Failed` due to nonexistent tag/manifest, showing `ErrImagePull` or `ImagePullBackOff`. If network/CA/rate-limit errors hit first, the message will reflect that category instead; **never doctor outputs to force a textbook state**.
 
-### Bước 4 — Đọc chính xác lý do chờ
+### Step 4 — Read the Exact Waiting Reason
 
 ~~~bash
 kubectl -n image-pull-lab get pod pull-bad-tag \
@@ -1084,40 +1084,40 @@ kubectl -n image-pull-lab get events \
   --sort-by=.lastTimestamp
 ~~~
 
-Nếu API events implementation không trả các Events với field selector trên, dùng:
+If your cluster's Events API implementation omits Events under that field selector, use:
 
 ~~~bash
 kubectl -n image-pull-lab describe pod pull-bad-tag
 kubectl -n image-pull-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Ghi lại **reason, message, node, image, timestamps**; không cần chờ quá lâu để thấy số retry lớn. Có thể kiểm tra lại sau một khoảng ngắn để nhận `ImagePullBackOff` khi kubelet áp backoff.
+Record **reason, message, node, image, and timestamps**; no need to wait long for high retry counts. Recheck shortly afterward to observe `ImagePullBackOff` once kubelet applies backoff.
 
-### Bước 5 — Hiểu vì sao không dùng logs/exec
+### Step 5 — Understand Why `logs` and `exec` Do Not Work
 
 ~~~text
 Pod pull-bad-tag:
   container state: Waiting
-  image: chưa có
-  process: chưa từng chạy
+  image: absent
+  process: never launched
 
-kubectl logs: không có app logs vì container chưa start
-kubectl exec: không có process/container để exec
-kubectl describe pod + Events: dữ liệu chẩn đoán chính
+kubectl logs: no app logs because container never started
+kubectl exec: no container/process to exec into
+kubectl describe pod + Events: primary diagnostic sources
 ~~~
 
-Không diễn giải việc `kubectl logs` báo “container waiting” là lỗi logging. Đây là kết quả tự nhiên của image pull thất bại **trước khi container process tồn tại**.
+Do not interpret `kubectl logs` reporting "container waiting" as a logging bug. It is the natural consequence of image pull failing **before a container process exists**.
 
-### Bước 6 — Kiểm tra phản ví dụ về authentication
+### Step 6 — Counter-Example on Authentication
 
-Hai Pods sử dụng **image public** và không có pull secrets:
+Both Pods use **public images** with no pull secrets:
 
-- `pull-ok` có thể chạy nếu cluster có node egress và image hợp lệ.
-- `pull-bad-tag` fail vì tag không tồn tại, **không mặc nhiên vì thiếu imagePullSecret**.
+- `pull-ok` can run if node egress and image policy allow it.
+- `pull-bad-tag` fails because the tag does not exist, **not automatically because an `imagePullSecret` is missing**.
 
-Không tạo Secret giả, không sử dụng credential của registry công ty vào bài lab, không cố đoán tài khoản/token bằng nhiều requests. Với private registry error 401/403 ở hệ thống thật, dùng quy trình mục 6 có owner và audit.
+Never create dummy Secrets, put corporate registry credentials into labs, or probe accounts/tokens with repeated requests. For real private-registry 401/403 failures, follow Section 6 with proper owners and auditing.
 
-### Bước 7 — Cleanup có kiểm soát
+### Step 7 — Controlled Cleanup
 
 ~~~bash
 kubectl config current-context
@@ -1125,176 +1125,176 @@ kubectl -n image-pull-lab get pod -o wide
 kubectl get namespace image-pull-lab
 ~~~
 
-Chỉ khi namespace **do bạn tạo riêng cho lab**:
+Only if **you created the namespace exclusively for this lab**:
 
 ~~~bash
 kubectl delete namespace image-pull-lab
 ~~~
 
-Nếu namespace lab được cấp dùng chung, chỉ xóa đúng `pull-ok` và `pull-bad-tag` do bài học sở hữu, không xóa namespace hoặc thay policies của team.
+If using a shared lab namespace, delete only `pull-ok` and `pull-bad-tag` owned by this exercise, leaving the namespace and team policies intact.
 
-### 10.2. Bảng nghiệm thu
+### 10.2. Acceptance Table
 
-| Kiểm tra | Kết quả mong đợi | Ý nghĩa |
+| Check | Expected Result | Meaning |
 |---|---|---|
-| Context/namespace được phép | Đúng sandbox, chỉ hai Pods demo | Không gây sự cố production. |
-| `pull-ok` | Có thể Running khi network/image/PSA cho phép | Node → registry có khả năng pull image công khai. |
-| `pull-bad-tag` | Waiting với Failed Events | Tag/repo không tồn tại hoặc một lỗi registry khác được quan sát. |
-| Waiting reason | `ErrImagePull` rồi `ImagePullBackOff` có thể xuất hiện | Phân biệt failure và retry backoff. |
-| Pod logs | Không có khi container chưa start | Biết nguồn bằng chứng đúng. |
-| No credentials | Không tạo/in dockerconfigjson/token | Không biến lab thành rủi ro lộ Secret. |
-| Cleanup | Xóa đúng hai Pods/namespace thuộc sở hữu | Không để retry tới registry vô hạn. |
+| Approved context/namespace | Right sandbox, only two demo Pods | Zero production risk. |
+| `pull-ok` | Reaches Running when network/image/PSA allow | Node → registry can pull public images. |
+| `pull-bad-tag` | Waiting with Failed Events | Missing tag/repo or another registry error observed. |
+| Waiting reason | `ErrImagePull` then `ImagePullBackOff` may appear | Separates pull failure from retry backoff. |
+| Pod logs | Unavailable before container starts | Identifies the right evidence source. |
+| No credentials | No dockerconfigjson/tokens created or printed | Keeps lab free of Secret leaks. |
+| Cleanup | Only owned Pods/namespace deleted | Prevents endless registry retries. |
 
-**Không coi lab thất bại nếu cluster chặn image registry công khai theo policy.** Khi đó, ghi nguyên nhân từ Events, dùng image allowlisted theo hướng dẫn platform hoặc thực hành phân tích các thông báo mẫu mà không tạo Pod thật.
+**Do not treat the lab as failed if cluster policy blocks public registries.** Record the policy reason from Events, switch to a platform-approved allowlisted image, or analyze sample error messages without deploying live Pods.
 
-## 11. Runbook xử lý ImagePullBackOff trong sản xuất
+## 11. Production Runbook for ImagePullBackOff
 
-### 11.1. Bước 0 — Đánh giá tác động trước khi thay đổi
+### 11.1. Step 0 — Assess Impact Before Modifying Anything
 
-Trước khi chạy bất kỳ lệnh sửa nào:
+Before running any mutating command:
 
-- Namespace và cluster nào đang ảnh hưởng? Dev, staging hay production?
-- Một Pod, một ReplicaSet hay **toàn bộ workload** không pull được image?
-- Có Pods của revision cũ vẫn Ready để phục vụ traffic không?
-- Service/Ingress/Gateway còn endpoints Ready không, error rate/latency đã vượt SLO chưa?
-- Có vừa rollout image mới, rotate Secret, nâng node pool, đổi egress firewall hoặc registry certificate không?
-- HPA/Job/CronJob đang làm số Pod lỗi tăng nhanh không?
-- Platform/registry owner nào có quyền kiểm tra auth/network mà không phải lộ credential?
+- Which cluster and namespace are affected? Dev, staging, or production?
+- Is one Pod, one ReplicaSet, or **every workload** failing pulls?
+- Are older-revision Pods still Ready and serving traffic?
+- Do Service/Ingress/Gateway still have Ready endpoints, and have error rates/latency breached SLOs?
+- Did a recent image rollout, Secret rotation, node pool upgrade, egress firewall edit, or registry cert change occur?
+- Are HPA/Jobs/CronJobs multiplying failing Pods rapidly?
+- Which platform/registry owner can check auth/network without exposing credentials?
 
-Nếu nhiều services cùng fail pull từ một registry, đây có thể là **sự cố registry/node infrastructure**, không phải lỗi của từng ứng dụng; tránh để các team cùng restart tất cả workloads.
+If multiple unrelated services fail pulling from one registry simultaneously, suspect a **registry or node-infrastructure outage**, not individual app bugs; prevent teams from mass-restarting workloads.
 
-### 11.2. Bước 1 — Khóa hiện trạng bằng các lệnh chỉ đọc
+### 11.2. Step 1 — Freeze the Snapshot with Read-Only Commands
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
 
-kubectl -n TEN_NAMESPACE get deployment,replicaset
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
+kubectl -n NAMESPACE_NAME get deployment,replicaset
+kubectl -n NAMESPACE_NAME describe deployment DEPLOYMENT_NAME
 ~~~
 
-Ghi lại Pod UID/name, Node, image string, container name, failure timestamps, Events. Nếu báo cáo ra ngoài đội platform, **sanitise** registry private hostname/path, token URLs và thông tin IAM theo chính sách.
+Record Pod UID/name, Node, image string, container name, failure timestamps, and Events. When escalating outside the platform team, **sanitize** private registry hostnames/paths, tokenized URLs, and IAM identifiers per policy.
 
-### 11.3. Bước 2 — Phân loại lỗi gốc
+### 11.3. Step 2 — Classify the Root Error
 
-| Tín hiệu cụ thể | Nhóm chẩn đoán | Hướng xử lý |
+| Specific Signal | Diagnostic Category | Remediation Direction |
 |---|---|---|
-| `manifest unknown`/`not found` | Image reference/artifact | Kiểm tra CI push/tag/digest/garbage collection. |
-| `unauthorized`/`no basic auth credentials` | Credential provision/registry auth | Pod/SA imagePullSecrets, Secret same namespace, token expiry, node plugin. |
-| `denied`/`insufficient_scope` | Repo permissions/identity | Registry IAM scoped pull, repo path và project policy. |
+| `manifest unknown`/`not found` | Image reference/artifact | Check CI push/tag/digest/garbage collection. |
+| `unauthorized`/`no basic auth credentials` | Credential provisioning / registry auth | Pod/SA `imagePullSecrets`, same-namespace Secret, token expiry, node plugin. |
+| `denied`/`insufficient_scope` | Repo permissions/identity | Registry IAM scoped pull, repo path, project policy. |
 | `x509` | Node runtime CA/trust | Certificate chain, hostname, node bootstrap, platform owner. |
-| `no such host`/`i/o timeout` | Node DNS/egress/network | Route, proxy, firewall, NAT, private endpoints. |
-| `429`/`toomanyrequests` | Rate limit | Giảm rollout concurrency, dùng mirror/cache, provider quota. |
-| `no matching manifest for platform` | Node OS/architecture | Multi-arch build hoặc scheduling đúng node. |
-| `InvalidImageName` | Image reference syntax | Helm values/chart rendering/image rewrite. |
+| `no such host`/`i/o timeout` | Node DNS/egress/network | Routes, proxy, firewall, NAT, private endpoints. |
+| `429`/`toomanyrequests` | Rate limit | Throttle rollout concurrency, use mirror/cache, provider quota. |
+| `no matching manifest for platform` | Node OS/architecture | Multi-arch build or schedule onto matching nodes. |
+| `InvalidImageName` | Image reference syntax | Helm values / chart rendering / image rewrite. |
 
-Nếu error không thuộc các nhóm trên, **không tự gắn nhãn auth**. Đọc nguyên văn `waiting.message` và kubelet/runtime logs được platform cung cấp.
+If an error fits none of these patterns, **do not force-label it auth**. Read verbatim `waiting.message` and platform-supplied kubelet/runtime logs.
 
-### 11.4. Bước 3 — Xác định phạm vi: node, image, repo, namespace
+### 11.4. Step 3 — Scope: Node, Image, Repo, or Namespace
 
-Thực hiện một vài đối chiếu có kiểm soát, không chạy test hàng loạt:
+Run targeted, controlled comparisons—never bulk test runs:
 
-| Quan sát | Hướng ưu tiên |
+| Observation | Priority Lead |
 |---|---|
-| **Mọi Pod cùng image** lỗi trên nhiều nodes | Reference/registry outage/repo access/credential chung. |
-| Chỉ Pod ở **node pool mới** lỗi | Node IAM/credential provider/CA/DNS/proxy/platform. |
-| Chỉ **một namespace** lỗi | Pull Secret provisioning, ServiceAccount, policy namespace, repo identity. |
-| Chỉ **một repository** lỗi, các repo khác được | Repo name, token scope, artifact retention/manifest, repo policy. |
-| Chỉ **một tag/digest** lỗi | Artifact chưa publish/đã xóa/architecture mismatch. |
-| Chỉ sau **rotate credentials** | Secret version, expiry, sync, node token cache/refresh. |
-| Chỉ khi **HPA scale hoặc node drain** | Image cache che lỗi trước đó; node mới phải pull. |
+| **All Pods with same image** fail across many nodes | Reference, registry outage, shared repo access/credentials. |
+| Only Pods on a **new node pool** fail | Node IAM/credential provider/CA/DNS/proxy/platform. |
+| Only **one namespace** fails | Pull Secret provisioning, ServiceAccount, namespace policy, repo identity. |
+| Only **one repository** fails while others succeed | Repo name, token scope, artifact retention/manifest, repo policy. |
+| Only **one tag/digest** fails | Artifact unpublished/deleted/architecture mismatch. |
+| Only after **credential rotation** | Secret version, expiry, sync, node token cache/refresh. |
+| Only during **HPA scale-out or node drain** | Image cache hid an earlier bug; fresh nodes must pull. |
 
-**Không suy chắc chắn:** nhiều nodes fail có thể do shared NAT/proxy, một namespace fail cũng có thể do selector đưa toàn Pods sang node pool riêng. Ma trận này giúp chọn bước kiểm tra tiếp, không thay bằng chứng trực tiếp.
+**Avoid premature certainty:** multi-node failures can stem from a shared NAT/proxy, while single-namespace failures can come from selectors pinning that namespace onto one bad node pool. Use this table to pick the next check, not replace direct evidence.
 
-### 11.5. Bước 4 — Sửa đúng nguồn
+### 11.5. Step 4 — Fix at the Proper Source
 
-**Nhánh A: image reference sai**
+**Branch A: Wrong image reference**
 
-1. Xác minh release artifact đã publish và manifest digest còn tồn tại.
-2. Sửa tag/digest trong GitOps/Helm/Deployment template.
-3. Apply/rollout có kiểm soát ở staging/canary trước production.
-4. Theo dõi Ready replicas và Registry pull events.
+1. Verify the published release artifact and manifest digest exist.
+2. Fix the tag/digest in GitOps/Helm/Deployment template.
+3. Apply/roll out carefully to staging/canary before production.
+4. Watch Ready replicas and registry pull events.
 
-**Nhánh B: registry 401/403**
+**Branch B: Registry 401/403**
 
-1. Xác nhận Pod/SA tham chiếu pull Secret đúng namespace, hoặc node credential provider phù hợp.
-2. Nhờ registry/security owner xác minh token expiry, scopes và repo policy **không lộ credential**.
-3. Rotate/regenerate credential theo secret manager/approved automation.
-4. Cập nhật Secret provisioning và workload template/SA nếu cần; kiểm chứng Pod mới.
-5. Không dán token vào `kubectl describe` output, chat, ticket, command-line history hoặc config được commit.
+1. Verify Pod/SA references a pull Secret in the same namespace, or uses the right node credential provider.
+2. Ask registry/security owners to check token expiry, scopes, and repo policies **without leaking credentials**.
+3. Rotate/regenerate credentials via secret manager/approved automation.
+4. Update Secret provisioning and workload template/SA if required; verify on a new Pod.
+5. Never paste tokens into `kubectl describe` notes, chat, tickets, CLI history, or committed configs.
 
-**Nhánh C: TLS/network**
+**Branch C: TLS/Network**
 
-1. Nhờ platform đo kết nối **từ node/runtime** tới registry endpoint thật.
-2. Đối chiếu DNS, proxy, CA chain, firewall, NAT, private endpoint và mirror.
-3. Thử trên node canary/managed node image, sau đó rollout node config theo policy.
-4. Không bỏ kiểm tra TLS hoặc mở Internet toàn cluster chỉ để “fix nhanh”.
+1. Have platform owners test connectivity **from node/runtime** to the actual registry endpoint.
+2. Check DNS, proxy, CA chain, firewall, NAT, private endpoints, and mirrors.
+3. Validate on a canary node / managed node image, then roll out node config per policy.
+4. Never disable TLS verification or open cluster-wide Internet egress as a "quick fix".
 
-**Nhánh D: registry 429/outage**
+**Branch D: Registry 429/Outage**
 
-1. Dừng bớt rollout/CI đồng thời nếu có thể mà không phá SLO.
-2. Kiểm tra status/limit window với provider.
-3. Dùng mirror/cache/registry redundancy/retention đã được thiết kế.
-4. Chỉ tiếp tục rollout khi pull error rate giảm và image có sẵn tại node canary.
+1. Pause concurrent rollouts/CI deploys where safe without violating SLOs.
+2. Check provider status and rate-limit reset windows.
+3. Route via approved mirrors, pull-through caches, or redundant registries.
+4. Resume rollouts only after pull error rates drop and canary node pulls pass.
 
-### 11.6. Bước 5 — Chọn rollout/rollback theo availability
+### 11.6. Step 5 — Choose Rollout/Rollback Based on Availability
 
-| Trạng thái | Quyết định khuyến nghị |
+| State | Recommended Decision |
 |---|---|
-| Revision mới fail, revision cũ vẫn Ready | Giữ capacity cũ; rollback/chỉnh template sau kiểm chứng artifact. |
-| Mọi Pods đều fail sau node replacement | Ưu tiên sửa registry/node auth/CA và giữ Pods đang chạy, không xóa ồ ạt. |
-| Một Pod của StatefulSet không thể start | Xem update ordering/Pod ordinal/PVC, làm theo runbook StatefulSet. |
-| Job chưa từng chạy do image lỗi | Sửa image trong source CronJob/Job scheduling và quyết định retry business an toàn. |
-| HPA muốn tăng replicas nhưng Pods lỗi pull | Giảm rủi ro tải, kiểm tra Service endpoints/SLO, sửa pull rồi mới tăng capacity kỳ vọng. |
+| New revision fails, old revision still Ready | Preserve old capacity; roll back or fix template after verifying artifact. |
+| All Pods fail after node replacement | Prioritize fixing registry/node auth/CA while keeping healthy running Pods untouched—do not mass-delete. |
+| One StatefulSet Pod fails to start | Check update ordering, Pod ordinal, PVCs; follow StatefulSet runbook. |
+| Job never ran due to bad image | Fix image in CronJob/Job source and assess safe business retry. |
+| HPA scales replicas while Pods fail pulls | Shed/stabilize load risk, check Service endpoints/SLOs, fix pulls before raising capacity targets. |
 
-Nếu tạm dừng rollout bằng công cụ deployment controller, cần ghi lại thao tác và bảo đảm nó không ngăn hotfix đến khi resume. Không tự động xóa toàn bộ ReplicaSet cũ hoặc force-rollout khi không có image sẵn.
+If pausing a rollout via deployment controls, log the action and ensure it does not block hotfixes until resumed. Never delete all old ReplicaSets or force-rollout without a verified pullable image.
 
-### 11.7. Bước 6 — Kiểm chứng hồi phục bằng Pod mới
+### 11.7. Step 6 — Verify Recovery with New Pods
 
-Các phép kiểm chứng:
+Verification checks:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE rollout status \
-  deployment/TEN_DEPLOYMENT --timeout=180s
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME rollout status \
+  deployment/DEPLOYMENT_NAME --timeout=180s
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
 ~~~
 
-Ghi nhận:
+Confirm:
 
-- Containers không còn reason `ErrImagePull`/`ImagePullBackOff`.
-- Pods mới được tạo trên node phù hợp và đã Ready.
-- Deployment `availableReplicas` đạt nhu cầu; ReplicaSet mới ổn định.
-- Service/EndpointSlices chứa các endpoints Ready thực, nếu workload expose Service.
-- SLO/latency/errors trở về mức bình thường.
-- HPA scale-out/rollout trên node mới không tái hiện lỗi auth/registry.
-- Lỗi Pulling/Failed cũ trong Events có thể còn một thời gian; **đừng đếm một event cũ là incident còn đang xảy ra** nếu trạng thái đã hồi phục.
+- Containers no longer show `ErrImagePull`/`ImagePullBackOff`.
+- New Pods start on target nodes and reach Ready.
+- Deployment `availableReplicas` meets desired count; new ReplicaSet is stable.
+- Service/EndpointSlices hold live Ready endpoints if exposed.
+- SLOs, latency, and error rates return to normal.
+- HPA scale-outs or rollouts on fresh nodes do not re-trigger auth/registry failures.
+- Old Pulling/Failed Events linger until TTL expiry; **do not mistake stale Events for an ongoing outage** once live state recovers.
 
-### 11.8. Nếu sự cố vẫn tiếp diễn
+### 11.8. If the Incident Persists
 
-Đề nghị platform owner cung cấp evidence của:
+Request platform owners to supply evidence of:
 
-- Kubelet logs quanh thời điểm PullImage.
-- Container runtime logs/CRI error code và cấu hình registry mirror.
-- Node DNS/CA/proxy/egress connectivity.
-- IAM/registry audit denial code, token service trace ID đã được redacted.
-- Artifact metadata (manifest digest, platform index, retention).
+- Kubelet logs around the `PullImage` timestamp.
+- Container runtime logs/CRI error codes and registry mirror configuration.
+- Node DNS/CA/proxy/egress connectivity checks.
+- Redacted IAM/registry audit denial codes and token service trace IDs.
+- Artifact metadata (manifest digest, platform index, retention status).
 
-Node-level commands như `crictl pull`, `journalctl -u kubelet`, đọc runtime config hoặc inspect credential providers có thể yêu cầu quyền host và mang rủi ro lộ Secret. **Chỉ dùng trong runbook node diagnostics được cấp phép**, không yêu cầu người dùng ứng dụng SSH vào worker node chỉ vì Pod báo ImagePullBackOff.
+Host commands such as `crictl pull`, `journalctl -u kubelet`, reading runtime configs, or inspecting credential providers require host privileges and risk exposing Secrets. **Restrict them to authorized node diagnostic runbooks**—never ask app engineers to SSH into worker nodes just because a Pod shows `ImagePullBackOff`.
 
-## 12. Ngăn lỗi image pull trong CI/CD và thiết kế vận hành
+## 12. Preventing Image Pull Failures in CI/CD and Operational Design
 
-### 12.1. Chỉ deploy sau khi registry đã có artifact
+### 12.1. Deploy Only After the Registry Confirms the Artifact
 
 ~~~mermaid
 flowchart LR
     A["Build + Unit tests"]
     B["Scan + provenance/signature checks"]
     C["Push image manifest/layers"]
-    D["Verify tag/digest available<br/>với quyền pull dự kiến"]
+    D["Verify tag/digest available<br/>using target pull identity"]
     E["Promote immutable reference"]
     F["Canary Deployment"]
     G["Ready/SLO + scale/failover check"]
@@ -1302,349 +1302,349 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G --> H
 ~~~
 
-Một pipeline tốt bảo đảm:
+A sound pipeline ensures:
 
-1. Build thành công **không phải đã publish**; phải xác nhận push manifest/layers hoàn tất.
-2. CI ghi image digest từ registry và gắn với release artifact/commit.
-3. Registry retention không xóa image còn cần cho rollback.
-4. Cơ chế pull có token/repository scope tương ứng với **node/workload môi trường đích**, không chỉ credential của CI build.
-5. Canary pull từ một node chưa có cache, nếu có thể trong staging.
-6. Deployment và readiness/SLO được theo dõi; rollout thất bại không bị coi là thành công chỉ vì lệnh apply exit code 0.
+1. Build success **does not mean published**; confirm manifest/layer push completion.
+2. CI records the registry image digest alongside the release commit/artifact.
+3. Registry retention preserves images needed for active rollbacks.
+4. Verification tests pull permissions using the **target node/workload identity**, not just CI build credentials.
+5. Canary pulls run on an uncached node in staging whenever possible.
+6. Deployments monitor readiness/SLOs; a rollout timeout is never marked green just because `apply` exited 0.
 
-### 12.2. Credential lifecycle phải có owner
+### 12.2. Credential Lifecycles Must Have Clear Ownership
 
-| Câu hỏi | Cơ chế cần có |
+| Question | Required Control |
 |---|---|
-| Ai tạo token registry? | Secret manager/registry IAM owner rõ ràng. |
-| Token được dùng ở đâu? | Node credential provider hoặc Secret namespaced, đúng repo scope. |
-| Token hết hạn khi nào? | Expiry inventory và rotation tự động. |
-| Token bị thu hồi đột ngột? | Registry audit/incident response, canary pull test, rollback plan. |
-| Ai có thể đọc Secret? | RBAC tối thiểu, Secret encryption at rest và audit. |
-| Khi workload đổi namespace? | Provision Secret/SA ở namespace mới trước deploy. |
-| Khi node pool tăng/đổi OS? | Verify IAM, DNS, CA, proxy, mirror và runtime. |
+| Who issues registry tokens? | Explicit secret manager / registry IAM owner. |
+| Where are tokens used? | Node credential provider or namespaced Secrets scoped to exact repos. |
+| When do tokens expire? | Expiry inventory and automated rotation. |
+| What if a token is revoked abruptly? | Registry audit/incident runbook, canary pull check, rollback plan. |
+| Who can read Secrets? | Least-privilege RBAC, Secret encryption at rest, audit logging. |
+| When a workload moves namespaces? | Provision Secret/SA in target namespace before deployment. |
+| When node pools scale or change OS? | Validate IAM, DNS, CA, proxy, mirrors, and runtime config. |
 
-**Không dùng** registry admin account dùng chung mọi namespace. Việc phân tách credentials theo repo/team giúp giảm tác động nếu một Pull Secret bị lộ hoặc một CI token bị thu hồi.
+**Never share** a single registry admin account across every namespace. Scoping credentials per team/repo contains the blast radius if a Pull Secret leaks or a CI token is revoked.
 
-### 12.3. Immutable image references và retention
+### 12.3. Immutable Image References and Retention
 
-Nếu release dùng digest, kiểm tra:
+When deploying by digest, verify:
 
-- Digest trỏ đúng build đã qua security checks.
-- Registry có multi-arch index/manifest tương thích với node pools.
-- Tất cả môi trường rollout/rollback có thể pull image theo digest.
-- Garbage collection/retention không xóa image đang cần.
-- Promotion giữa registry staging/production có tính toàn vẹn và provenance.
+- The digest points to a build that passed security scans.
+- The registry holds a multi-arch index/manifest matching all node pools.
+- Every rollout and rollback target environment can pull that digest.
+- Garbage collection/retention will not prune actively needed images.
+- Promotion across staging and production registries preserves integrity and provenance.
 
-Một digest pinned giảm lỗi tag bị di chuyển nhưng **không chữa được 401, DNS hoặc x509**. Supply-chain policy là bổ sung cho registry access policy, không thay thế.
+Digest pinning eliminates mutable-tag drift, yet **cannot fix 401s, DNS, or x509 failures**. Supply-chain controls complement registry access policies rather than replacing them.
 
-### 12.4. Tách pull availability khỏi app availability
+### 12.4. Separate Pull Availability from App Availability in Observability
 
-Quan sát:
+Track:
 
-- **Pull failure rate** theo node pool/registry/repository và lỗi auth/network.
-- **Image pull latency** và số lần retry.
-- **Pod time to Ready** sau rollout/scale-out, và phần thời gian chờ image.
-- **Ready replicas** và Deployment rollout progress.
-- **Service endpoints** và 5xx/p95 latency trong lúc rollout.
-- **Registry audit/429** và token expiration forecast.
-- **Node scale-out tests** từ pool mới/không cache image.
+- **Pull failure rate** by node pool, registry, repository, and auth/network class.
+- **Image pull latency** and retry counts.
+- **Pod time to Ready** after rollout/scale-out, broken down by image wait time.
+- **Ready replicas** and Deployment rollout progress.
+- **Service endpoints** and 5xx/p95 latency during rollouts.
+- **Registry audit/429s** and token expiration forecasts.
+- **Node scale-out tests** on fresh uncached node pools.
 
-Metrics names/labels thay theo Kubernetes version, runtime, provider và telemetry stack. Đừng tự gán một metric chuẩn chưa xác minh; định nghĩa dashboard từ nguồn thực hiện có permission.
+Exact metric names and labels vary by Kubernetes version, runtime, cloud provider, and telemetry stack. Never assume unverified standard metric names; build dashboards from metrics actually collected in your environment.
 
-### 12.5. Giới hạn tác động của một registry outage
+### 12.5. Limiting the Blast Radius of a Registry Outage
 
-Trong kế hoạch DR:
+In DR planning:
 
-- Giữ đủ Pods hiện hữu để phục vụ traffic khi có thể; không force-redeploy toàn hệ thống.
-- Có lịch bảo trì và capacity headroom để không cần tạo Pods mới đồng loạt khi registry lỗi.
-- Xem xét registry mirror/redundancy trong cùng trust boundary, với kiểm tra integrity.
-- Tách CI build identity với node pull identity.
-- Bảo đảm rollback image vẫn còn ở registry và trust chain hợp lệ.
-- Thử node pool replacement/cluster recovery ở staging trước khi cần DR thật.
+- Keep healthy existing Pods running to serve traffic wherever possible; avoid system-wide force redeploys.
+- Maintain maintenance schedules and capacity headroom so mass Pod recreation is unnecessary during registry outages.
+- Consider registry mirrors/redundancy inside the same trust boundary with integrity verification.
+- Separate CI build identities from node pull identities.
+- Keep rollback images retained in registries with valid trust chains.
+- Rehearse node pool replacement and cluster recovery in staging ahead of real DR events.
 
-Cache có ích cho resilience nhưng **không phải chiến lược DR duy nhất**: node mới/replacement sẽ cần tải image, và một cluster có cache cũ không bảo đảm tự phục hồi sau khi toàn bộ nodes bị thay.
+Local caches help resilience, yet **caching alone is not a DR strategy**: new/replacement nodes must pull images, and stale node caches cannot recover a cluster after full node replacement.
 
-## 13. Các tình huống thực tế và cách suy luận
+## 13. Practical Scenarios and How to Reason Through Them
 
-### 13.1. Tình huống A — CI deploy trước khi image được push
+### 13.1. Scenario A — CI Deploys Before Image Push Completes
 
-**Bối cảnh:** pipeline tạo Deployment với image `registry.example.com/payments/api:pr-125` ngay sau build, nhưng job push image là tác vụ bất đồng bộ. Pod tạo sớm bị `ErrImagePull` với `manifest unknown`; sau vài phút image được push và một số Pods bắt đầu chạy.
+**Context:** A pipeline applies a Deployment referencing `registry.example.com/payments/api:pr-125` right after build while the push job runs asynchronously. Early Pods hit `ErrImagePull` (`manifest unknown`); minutes later the push finishes and newer attempts succeed.
 
-**Suy luận:**
+**Reasoning:**
 
-- Vấn đề gốc nằm ở **ordering của CI/CD**, không phải node IAM hay ServiceAccount.
-- Bởi manifest cuối cùng có thể tồn tại, việc retry của kubelet làm lỗi có vẻ “tự khỏi”, nhưng khi registry chậm, lỗi tái diễn.
-- Rollout có thể hết thời gian và báo ProgressDeadlineExceeded trước khi image xuất hiện.
+- The root cause is **CI/CD ordering**, not node IAM or ServiceAccounts.
+- Because the manifest eventually arrives, kubelet retries make the bug appear "self-healing", yet slow pushes keep re-triggering outages.
+- Rollouts can time out with `ProgressDeadlineExceeded` before the push finishes.
 
-**Khắc phục bền vững:** pipeline chỉ promote sau khi push hoàn tất và verify manifest/digest với quyền pull của môi trường đích; ghi image digest vào deployment artifact; tránh mutable tag race.
+**Durable fix:** promote only after push finishes and the manifest/digest verifies under target pull permissions; pass the immutable digest to deployment manifests to prevent mutable-tag races.
 
-### 13.2. Tình huống B — Secret đúng tên nhưng sai namespace
+### 13.2. Scenario B — Right Secret Name, Wrong Namespace
 
-**Bối cảnh:** nhóm ứng dụng tạo `registry-pull` ở namespace `tools`, trong khi Deployment chạy ở `payments-staging` và Pod spec cũng tham chiếu `registry-pull`. Events có `FailedToRetrieveImagePullSecret` hoặc `unauthorized`.
+**Context:** An app team creates `registry-pull` in namespace `tools`, while their Deployment runs in `payments-staging` referencing `registry-pull` in Pod spec. Events show `FailedToRetrieveImagePullSecret` or `unauthorized`.
 
-**Suy luận:**
+**Reasoning:**
 
-- `imagePullSecrets` là tham chiếu tới Secret **cùng namespace với Pod**.
-- Registry credentials không được tự copy xuyên namespace.
-- ServiceAccount `default` của namespace khác không giúp giải quyết nếu Pod không dùng identity đó.
+- `imagePullSecrets` resolves Secrets **strictly within the Pod's own namespace**.
+- Registry credentials do not replicate across namespaces automatically.
+- Another namespace's `default` ServiceAccount cannot bridge it.
 
-**Khắc phục:** secret provisioning workflow có owner tạo đúng Secret tại `payments-staging`, đúng type/host/scope và rotation; kiểm tra PodSpec mới, không hiển thị Base64 token.
+**Fix:** have the secret provisioning workflow create the Secret properly in `payments-staging` with the right type, host, scope, and rotation; inspect new PodSpecs without printing Base64 tokens.
 
-### 13.3. Tình huống C — Pod cũ chạy, node mới báo 401
+### 13.3. Scenario C — Existing Pods Run, New Node Reports 401
 
-**Bối cảnh:** HPA tăng replicas khi tải tăng, scheduler đặt Pod mới lên node Autoscaler mới tạo. Pods cũ đều Running; chỉ Pods mới gặp `ImagePullBackOff` với `unauthorized`.
+**Context:** HPA scales up under load and the scheduler places a new Pod onto a newly autoscaled node. Existing Pods stay Running; only new Pods hit `ImagePullBackOff` with `unauthorized`.
 
-**Các khả năng:**
+**Possibilities:**
 
-1. Pods cũ dùng image đã cache; node mới bắt buộc auth/pull.
-2. Node IAM/credential provider của pool mới khác pool cũ.
-3. Registry token hết hạn, node cũ có cached content.
-4. Node mới có proxy/CA/DNS khác, thông báo có thể là lỗi auth bọc từ proxy.
+1. Old Pods ran off cached images; the fresh node had to authenticate and pull.
+2. The new node pool uses a different IAM role/credential provider.
+3. The registry token expired while old nodes still held cached layers.
+4. The new node uses a different proxy/CA/DNS path whose proxy error surfaces as auth failure.
 
-**Cách kiểm tra:** so node pool và runtime image pull events; kiểm tra quyền pull read-only của node identity qua platform owner; xác minh token rotation/registry audit; thử một canary Pod trên node test theo đúng risk controls.
+**Checks:** compare node pools and runtime pull events; verify read-only pull rights of the node identity via platform owners; check token rotation/registry audit; run one risk-controlled canary Pod on a test node.
 
-**Không** tăng HPA `maxReplicas` thêm nữa để chữa lỗi auth, vì replicas mong muốn lớn hơn nhưng Pod mới vẫn không Ready.
+**Never** raise HPA `maxReplicas` to fix auth failures—higher desired replicas just spawn more unpullable Pods.
 
-### 13.4. Tình huống D — Registry trả 429 sau rollout hàng loạt
+### 13.4. Scenario D — Registry Returns 429 After Mass Rollout
 
-**Bối cảnh:** hàng chục namespaces deploy cùng lúc sau một base image update, tất cả nodes đi Internet qua một NAT IP. Registry báo `429 Too Many Requests`.
+**Context:** Dozens of namespaces deploy simultaneously after a base image update, all routing outbound via one NAT IP. The registry returns `429 Too Many Requests`.
 
-**Khắc phục:**
+**Fix:**
 
-- Điều tiết rollout concurrency theo team/region.
-- Dùng internal mirror/pull-through cache/registry proxy đã được duyệt.
-- Kiểm tra authenticated rate tier và registry provider limits.
-- Triển khai image release một cách tuần tự có giám sát.
-- Không xóa Pods liên tục để “restart pull”, tránh tạo thêm requests.
+- Pace rollout concurrency across teams/regions.
+- Use an approved internal mirror, pull-through cache, or registry proxy.
+- Verify authenticated rate tiers and registry provider limits.
+- Roll out base image updates progressively under monitoring.
+- Never delete Pods repeatedly to "restart pulls", which amplifies request storms.
 
-Đây là **sự cố capacity/registry access**, không phải mỗi namespace cần một ClusterRoleBinding mới.
+This is a **capacity/registry access bottleneck**, not a reason to give every namespace a new `ClusterRoleBinding`.
 
-### 13.5. Tình huống E — Private registry dùng CA nội bộ trên node mới
+### 13.5. Scenario E — Private Registry Using Internal CA on New Nodes
 
-**Bối cảnh:** node pool được nâng OS image. Pod mới fail với:
+**Context:** A node pool upgrades its OS image. New Pods fail with:
 
 ~~~text
 failed to do request: Head "https://registry.internal.example/v2/...":
 x509: certificate signed by unknown authority
 ~~~
 
-**Suy luận:** registry certificate chain không được container runtime của node tin. `kubectl` trên laptop vẫn hoạt động với Kubernetes API server là chuyện độc lập.
+**Reasoning:** the node's container runtime does not trust the registry certificate chain. `kubectl` working on a laptop against the Kubernetes API server is unrelated.
 
-**Khắc phục:** platform kiểm tra node bootstrap CA bundle, runtime registry trust config và hostname/cert chain; áp cấu hình qua managed node image/provisioner; test trên node canary.
+**Fix:** platform team checks node bootstrap CA bundles, runtime registry trust settings, and cert/hostname chains; rolls out fixes via managed node images/provisioners; tests on a canary node.
 
-**Không** đặt registry thành insecure, tắt TLS verify hoặc copy private CA keys vào Pod để né lỗi.
+**Never** mark the registry insecure, disable TLS verification, or copy private CA keys into Pods to bypass the error.
 
-### 13.6. Tình huống F — Image chỉ hỗ trợ amd64, Pod được schedule lên arm64
+### 13.6. Scenario F — amd64-Only Image Scheduled onto arm64 Node
 
-**Bối cảnh:** registry auth thành công nhưng kubelet báo `no matching manifest for linux/arm64`. Deployment chạy trên một số node amd64, lỗi khi scale sang node arm64.
+**Context:** Registry authentication succeeds, yet kubelet reports `no matching manifest for linux/arm64`. The Deployment runs fine on amd64 nodes and fails when scaling onto arm64 nodes.
 
-**Giải pháp:**
+**Solution:**
 
-- Build/publish multi-platform image index đã ký và verify cho architectures cần dùng.
-- Nếu app không hỗ trợ arm64, điều chỉnh `nodeSelector`/affinity đúng chính sách scheduling, **không** giả mạo architecture label.
-- Cân đối capacity của node pool đủ cho HPA/rollout; constraint chỉ amd64 có thể khiến Pods Pending nếu pool không đủ.
-- Kiểm tra init/sidecar images cũng có manifest cho platform.
+- Build and publish signed, verified multi-platform image indexes covering target architectures.
+- If the app does not support arm64, configure `nodeSelector`/affinity per scheduling policy—**never** spoof architecture labels.
+- Ensure amd64 pool capacity handles HPA/rollouts; pinning to amd64 can leave Pods Pending if that pool fills up.
+- Verify init and sidecar images also publish manifests for the target platform.
 
-**Không** lấy một image amd64 rồi chạy trên arm64 nếu runtime không hỗ trợ; sửa image build/scheduling thay vì thêm registry password.
+**Never** try forcing an amd64 binary onto arm64 when unsupported by the runtime; fix image builds/scheduling instead of tweaking registry passwords.
 
-### 13.7. Tình huống G — Deploy “thành công” nhưng ReplicaSet không Ready
+### 13.7. Scenario G — Deploy "Succeeded" Yet ReplicaSet Is Not Ready
 
-**Bối cảnh:** `kubectl apply -f deployment.yaml` trả `configured`, CI coi xanh. Sau đó Deployment Available replicas bằng 0 vì Pod `ImagePullBackOff`.
+**Context:** `kubectl apply -f deployment.yaml` prints `configured`, and CI turns green. Afterward, Deployment Available replicas remain 0 because Pods hit `ImagePullBackOff`.
 
-**Nguyên nhân:** apply chỉ bảo đảm object được API server nhận, **không bảo đảm image có thể được node pull và process Ready**.
+**Cause:** `apply` only verifies the API server stored the object—**it does not prove nodes can pull the image or processes become Ready**.
 
-**Cải thiện pipeline:**
+**Pipeline improvement:**
 
 ~~~bash
-kubectl -n TEN_NAMESPACE apply -f deployment.yaml
-kubectl -n TEN_NAMESPACE rollout status \
-  deployment/TEN_DEPLOYMENT --timeout=180s
+kubectl -n NAMESPACE_NAME apply -f deployment.yaml
+kubectl -n NAMESPACE_NAME rollout status \
+  deployment/DEPLOYMENT_NAME --timeout=180s
 ~~~
 
-Pipeline phải xử lý exit code/status thật, kết hợp health probes/SLO phù hợp. Nếu rollout timeout, giữ/rollback đúng release và ghi Events. Không bỏ qua timeout chỉ vì exit code của bước apply bằng 0.
+Pipelines must check rollout exit status alongside health probes/SLOs. On rollout timeout, pause/roll back appropriately and capture Events. Never ignore rollout timeouts just because `apply` exited 0.
 
-### 13.8. Tình huống H — Secret được rotate nhưng Pods không được tạo mới
+### 13.8. Scenario H — Secret Rotated Yet No New Pods Created
 
-**Bối cảnh:** `registry-pull` bị đổi credentials, mọi Pods hiện tại vẫn Running. Team cho rằng lỗi đã được sửa vì không thấy Pod nào `ErrImagePull`.
+**Context:** Credentials in `registry-pull` were rotated while all existing Pods stayed Running. The team assumes the fix works because no `ErrImagePull` appears.
 
-**Vấn đề:** Pods đang chạy không cần thực hiện pull lại ngay. Kết quả không chứng minh Secret mới đúng, node provider đã cập nhật hay registry còn cho phép pull.
+**Issue:** running Pods do not re-pull immediately. Unchanged running Pods do not prove the new Secret works, node providers refreshed, or the registry accepts the new credential.
 
-**Kiểm chứng:** thông qua canary Pod hoặc controlled rollout trên node test không cache, dùng đúng ServiceAccount/template; đọc waiting reasons và verify registry audit. Giữ nguyên Pods cũ đang khỏe, không restart toàn cluster.
+**Verification:** test with a canary Pod or controlled rollout on an uncached test node using the same ServiceAccount/template; inspect waiting reasons and registry audit logs. Leave healthy existing Pods running rather than restarting the whole cluster.
 
-### 13.9. Tình huống I — Image private pull được ở máy dev, fail trong cluster
+### 13.9. Scenario I — Private Image Pulls on Dev Laptop, Fails in Cluster
 
-**Bối cảnh:** developer chạy `docker pull registry.example.com/team/api:2.0` từ laptop thành công, nhưng Pod vẫn `ImagePullBackOff`.
+**Context:** A developer runs `docker pull registry.example.com/team/api:2.0` cleanly on a laptop, yet cluster Pods stay in `ImagePullBackOff`.
 
-**Suy luận:** Docker CLI sử dụng **credential local** trong máy developer, không đồng nghĩa kubelet/CRI đang có cùng credential, trust store hoặc network.
+**Reasoning:** Docker CLI uses **local credentials** on the developer's machine, which says nothing about kubelet/CRI credentials, trust stores, or cluster networking.
 
-**Cách xử lý:** kiểm tra Pod `imagePullSecrets`/SA, node identity và host name trong Secret được cấp phép; registry audit/token scope; node DNS/TLS. Không copy file `~/.docker/config.json` có credential thật vào Git repository hoặc ticket.
+**Fix:** inspect Pod `imagePullSecrets`/SA, node identity, and registry hosts in approved Secrets; check registry audit/token scopes and node DNS/TLS. Never commit `~/.docker/config.json` containing real credentials into Git or tickets.
 
-### 13.10. Tình huống J — Sidecar image lỗi dù app image tốt
+### 13.10. Scenario J — Sidecar Image Fails Even When App Image Pulls Cleanly
 
-**Bối cảnh:** Container `api` dùng image public, nhưng sidecar observability dùng private registry bị 403. Pod Ready 0/2 hoặc init container sidecar ngăn app start tùy cấu hình.
+**Context:** Container `api` uses a public image, yet an observability sidecar pulls from a private registry and receives 403. Pods show `0/2 Ready`, or an init-container sidecar blocks app startup depending on setup.
 
-**Cách xử lý:** kiểm tra **tên container** tại `containerStatuses` và `initContainerStatuses`, images thực sau admission injection, SA/registry credentials cho đúng host và policy sidecar. Không thay image chính khi Events chỉ rõ sidecar.
+**Fix:** check **container names** in `containerStatuses` and `initContainerStatuses`, live images after admission injection, SA/registry credentials for that exact host, and sidecar policies. Never swap the main app image when Events specifically blame the sidecar.
 
-### 13.11. Tình huống K — Registry mirror cũ trả 404, origin vẫn có image
+### 13.11. Scenario K — Stale Registry Mirror Returns 404 While Origin Has Image
 
-**Bối cảnh:** CI kiểm tra digest trên registry origin thấy tồn tại, nhưng Kubernetes trên cluster báo `manifest unknown` vì container runtime được cấu hình pull qua mirror chưa đồng bộ.
+**Context:** CI verifies the digest exists on the origin registry, yet Kubernetes reports `manifest unknown` because the container runtime is configured to pull through an unsynced mirror.
 
-**Cách xử lý:** platform xác minh mirror mapping/caching/retention, khả năng fallback/replication, namespace credentials và registry response source. Không tự cấu hình containerd trên node production hoặc thử mirror không tin cậy có thể thay nội dung image.
+**Fix:** platform owners inspect mirror mappings, caching/retention, fallback/replication behavior, namespace credentials, and the exact responding registry. Never hand-hack `containerd` on production nodes or point to untrusted mirrors that could alter image contents.
 
-### 13.12. Tình huống L — Lỗi pull và lỗi admission xuất hiện cùng thời điểm
+### 13.12. Scenario L — Pull Errors and Admission Denials Occurring Together
 
-**Bối cảnh:** namespace vừa bật PSA Restricted, image release mới cũng bị thiếu. Một số Pods không được tạo do `violates PodSecurity`; một số Pods đã tạo trước đó chờ `ImagePullBackOff`.
+**Context:** A namespace just enabled PSA `Restricted`, while a new release image is also missing. Some Pods fail creation with `violates PodSecurity`; earlier Pods wait in `ImagePullBackOff`.
 
-**Suy luận:** đây là **hai lỗi ở hai tầng**. Pod bị admission từ chối sẽ không có containerStatus để xem ErrImagePull; Pod đã được tạo/schedule mới có image pull.
+**Reasoning:** these are **two separate errors at two layers**. Pods blocked at admission have no `containerStatus` for `ErrImagePull`; only created/scheduled Pods reach image pulling.
 
-**Runbook:** tách nhóm theo API errors/owner Events và Pod waiting status. Sửa securityContext/PodSpec cho admission, xác minh image/registry cho pull; không hạ PSA toàn namespace chỉ vì image chưa tồn tại.
+**Runbook:** separate API/owner creation Events from Pod waiting statuses. Fix `securityContext`/PodSpec for admission and fix image/registry for pulls; never weaken namespace PSA just because an image hasn't been pushed yet.
 
-## 14. Checklist điều tra và vận hành an toàn
+## 14. Investigation and Safe Operations Checklist
 
-### 14.1. Trước khi thay đổi
+### 14.1. Before Making Changes
 
-- [ ] Đã xác minh `kubectl config current-context` và đúng namespace/workload.
-- [ ] Có Pod name, Node, container name, image reference thực và controller owner.
-- [ ] Đã đọc `kubectl describe pod`, Events `Failed` trước `BackOff`, `waiting.reason/message`.
-- [ ] Đã phân biệt `Pending/FailedScheduling` với image pull ở Pod đã schedule.
-- [ ] Đã phân biệt `ErrImagePull` với `ImagePullBackOff` và `CrashLoopBackOff`.
-- [ ] Biết ảnh hưởng tới Deployment replicas, Service endpoints, HPA, Job schedules và SLO.
-- [ ] Đã tránh xóa/rollout lại Pods đang khỏe khi chưa biết registry issue.
+- [ ] Verified `kubectl config current-context` and exact namespace/workload.
+- [ ] Recorded Pod name, Node, container name, live image reference, and controller owner.
+- [ ] Read `kubectl describe pod`, `Failed` Events before `BackOff`, and `waiting.reason/message`.
+- [ ] Separated `Pending/FailedScheduling` from post-scheduling image pull failures.
+- [ ] Separated `ErrImagePull` from `ImagePullBackOff` and `CrashLoopBackOff`.
+- [ ] Assessed impact on Deployment replicas, Service endpoints, HPA, Job schedules, and SLOs.
+- [ ] Avoided deleting/restarting healthy Pods before understanding the registry issue.
 
-### 14.2. Khi kiểm tra image reference
+### 14.2. Checking the Image Reference
 
-- [ ] Registry hostname/port và repository path đúng với artifact đã publish.
-- [ ] Tag/digest có tồn tại và chưa bị retention/GC xóa.
-- [ ] CI đã **push hoàn tất trước deploy**.
-- [ ] Image index có đúng node `kubernetes.io/os` và `kubernetes.io/arch`.
-- [ ] Init/sidecar/ephemeral container images cũng đã được kiểm tra.
-- [ ] `imagePullPolicy` và cache semantics đã được hiểu; không dùng `Never` để che auth.
-- [ ] Release image có digest/immutable reference và rollback artifact còn truy cập được.
+- [ ] Registry hostname/port and repository path match published artifacts.
+- [ ] Tag/digest exists and was not purged by retention/GC.
+- [ ] CI completed **push before deploy**.
+- [ ] Image index supports node `kubernetes.io/os` and `kubernetes.io/arch`.
+- [ ] Init/sidecar/ephemeral container images also checked.
+- [ ] `imagePullPolicy` and cache effects understood; never using `Never` to hide auth bugs.
+- [ ] Release uses digest/immutable reference with reachable rollback artifacts.
 
-### 14.3. Khi kiểm tra registry authentication
+### 14.3. Checking Registry Authentication
 
-- [ ] Pod `imagePullSecrets` tham chiếu Secret đúng tên **cùng namespace**.
-- [ ] Secret metadata type đúng, provisioning/sync không lỗi.
-- [ ] ServiceAccount mà Pod dùng có pull secret phù hợp nếu tổ chức triển khai theo SA.
-- [ ] Không nhầm Kubernetes API token với registry pull token.
-- [ ] Node credential provider/IAM có quyền pull đúng repository và node pool.
-- [ ] Credential chưa hết hạn, có rotation và bị hạn chế pull-only/scope tối thiểu.
-- [ ] Không in `.dockerconfigjson`, Base64 auth, password, token hoặc registry URL có token vào logs.
-- [ ] Không gán registry admin token hoặc ClusterRoleBinding `cluster-admin` để chữa lỗi.
+- [ ] Pod `imagePullSecrets` points to the right Secret name in the **same namespace**.
+- [ ] Secret metadata type is valid and provisioning/sync is healthy.
+- [ ] Pod's ServiceAccount carries appropriate pull secrets if managed via SA.
+- [ ] Kubernetes API tokens are not confused with registry pull tokens.
+- [ ] Node credential provider/IAM holds pull rights for the target repo and node pool.
+- [ ] Credentials are unexpired, rotated, and scoped pull-only with least privilege.
+- [ ] Never printed `.dockerconfigjson`, Base64 auth, passwords, tokens, or tokenized URLs into logs.
+- [ ] Never attached registry admin tokens or `cluster-admin` ClusterRoleBindings as a workaround.
 
-### 14.4. Khi kiểm tra mạng/TLS/registry
+### 14.4. Checking Network / TLS / Registry
 
-- [ ] Lỗi DNS/timeout/x509/429 đã được phân loại theo thông báo thực.
-- [ ] Đã kiểm tra node → registry, không suy từ kết nối laptop hay Pod egress.
-- [ ] Node DNS, proxy, NAT, private endpoint, firewall/CA trust được platform xác minh.
-- [ ] Nếu có mirror, đã xác định endpoint thực của container runtime và tình trạng đồng bộ.
-- [ ] Rate limit được xử lý bằng concurrency control/cache thay vì delete Pod lặp lại.
-- [ ] Không bỏ TLS verification hoặc mở Internet rộng khi chưa có security approval.
+- [ ] DNS/timeout/x509/429 error classified from actual messages.
+- [ ] Verified node → registry path rather than guessing from laptop or Pod egress.
+- [ ] Node DNS, proxy, NAT, private endpoints, and firewall/CA trust verified by platform.
+- [ ] If mirrors are used, runtime's live endpoint and sync health confirmed.
+- [ ] Rate limits mitigated via rollout pacing/caches rather than repeated Pod deletions.
+- [ ] TLS verification never disabled and broad Internet egress never opened without security approval.
 
-### 14.5. Khi hồi phục
+### 14.5. During Recovery
 
-- [ ] Sửa image/credential ở source-of-truth phù hợp (GitOps/Helm/Deployment/SA).
-- [ ] Rollback chỉ dùng revision đã xác minh image còn ở registry và có thể pull.
-- [ ] Pod mới trên node phù hợp đã start và Ready, không chỉ Pod cũ còn Running.
-- [ ] Deployment/StatefulSet/Job có trạng thái đúng và owner Events không còn lỗi mới.
-- [ ] Service endpoints và SLO/latency/5xx bình thường.
-- [ ] Không còn drift từ GitOps hoặc credential rotation controller.
-- [ ] Đã ghi postmortem: nguyên nhân gốc, thông báo lỗi, blast radius và ngăn tái diễn.
+- [ ] Updated image/credentials in the proper source of truth (GitOps/Helm/Deployment/SA).
+- [ ] Rollback uses only revisions verified to still have pullable images in the registry.
+- [ ] New Pods on target nodes started and became Ready (not relying solely on old Running Pods).
+- [ ] Deployment/StatefulSet/Job healthy and owner Events free of new errors.
+- [ ] Service endpoints and SLO/latency/5xx back to normal.
+- [ ] No reconciliation drift from GitOps or secret rotation controllers.
+- [ ] Postmortem recorded: root cause, error details, blast radius, and recurrence prevention.
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “ErrImagePull chỉ xảy ra vì thiếu imagePullSecret.” | Có thể do tag/digest sai, registry/network/TLS, 429, architecture và auth. |
-| “ImagePullBackOff là ứng dụng crash liên tục.” | Image chưa pull được, kubelet đang trì hoãn retry; khác CrashLoopBackOff. |
-| “ImagePullBackOff là trạng thái `Pod.status.phase`.” | Thường là `state.waiting.reason` của một container; Pod phase có thể vẫn Pending. |
-| “RESTARTS=0 nghĩa không có lỗi.” | Container chưa chạy nên restart count có thể bằng 0 dù pull thất bại. |
-| “Chỉ cần chạy `kubectl logs`.” | Container chưa start thì không có application logs; dùng Events/waiting.message. |
-| “`kubectl exec` vào container lỗi để xem DNS.” | Không thể exec vào container chưa được tạo/start. |
-| “`kubectl apply deployment` thành công thì image đã hợp lệ.” | API nhận Deployment nhưng kubelet kéo image sau đó; ReplicaSet Pods có thể fail. |
-| “Image tên đúng ở Helm values nghĩa Pod thực đúng.” | Mutating admission/template/revision có thể thay image; đọc PodSpec thực. |
-| “Tag `latest` luôn là phiên bản mới nhất giống nhau trên mọi node.” | Tag có thể đổi và cache/registry mirror khác nhau; nên pin immutable release/digest. |
-| “Pin digest là không còn cần registry auth.” | Registry vẫn có thể yêu cầu credential/permission cho digest. |
-| “Tag tồn tại thì image chạy trên mọi node.” | Multi-arch manifest/platform support cần khớp OS và architecture. |
-| “Có thể kéo image trên laptop thì cluster cũng kéo được.” | Laptop và kubelet dùng DNS/network/credential/trust store khác nhau. |
-| “Pod default ServiceAccount token là token registry.” | Kubernetes API identity khác credential để pull private registry. |
-| “imagePullSecret ở namespace khác vẫn dùng được.” | Secret được tham chiếu phải ở **cùng namespace Pod**. |
-| “Tên Secret tồn tại là credential chắc chắn hợp lệ.” | Có thể sai type/registry host, hết hạn, thiếu scope hoặc token revoked. |
-| “Base64 trong dockerconfigjson nghĩa đã encrypt an toàn.” | Base64 chỉ mã hóa biểu diễn; Secret vẫn cần RBAC/encryption/audit. |
-| “Đọc Secret YAML là bước debug không rủi ro.” | Có thể lộ username/password/token; ưu tiên metadata và registry audit. |
-| “`automountServiceAccountToken: false` sẽ ngăn kubelet dùng imagePullSecrets.” | Nó điều khiển mount API token vào container, không đồng nghĩa tắt pull Secret của Pod. |
-| “403 chỉ do password sai.” | Có thể là repo/project IAM, token scope, registry policy hoặc proxy/firewall. |
-| “404 lúc nào cũng nghĩa artifact không tồn tại.” | Registry có thể che repository khi thiếu permission; kiểm tra quyền và artifact. |
-| “`failurePolicy` của admission có thể sửa 401 registry.” | Admission và registry authorization là hai tầng hoàn toàn khác. |
-| “Tăng RBAC `get secrets` cho app giúp kubelet pull.” | Kubelet pull dùng Secret/node credential provider theo cơ chế riêng; không tự cấp app thêm quyền đọc Secrets. |
-| “Thêm ClusterRoleBinding `cluster-admin` là cách sửa registry 401.” | Không; rất nguy hiểm, không cấp pull permission trong registry đúng cách. |
-| “Pod NetworkPolicy default-deny luôn làm image pull fail.” | Pull thường diễn ra từ node/runtime; phải kiểm tra node egress/network. |
-| “Lỗi x509 nên tắt TLS verify.” | Cần sửa certificate chain/CA trust và hostname ở node runtime. |
-| “429 thì xóa Pods để kubelet thử lại nhanh hơn.” | Làm tăng requests và có thể khiến rate limit kéo dài. |
-| “`imagePullPolicy: Always` luôn tải lại từng layer.” | Runtime có thể dùng cache theo digest; vẫn cần resolve/kiểm tra reference theo semantics. |
-| “`IfNotPresent` chứng minh registry đang khỏe vì Pod chạy được.” | Pod có thể start từ cache, node mới vẫn fail pull. |
-| “`Never` sửa được ImagePullBackOff vĩnh viễn.” | Node mới thiếu image sẽ lỗi `ErrImageNeverPull`, phá khả năng phục hồi. |
-| “Deployment rollout undo luôn thành công.” | Revision cũ có thể không còn image/permission, GitOps có thể ghi đè rollback. |
-| “Một init container đã pull được nghĩa mọi image của Pod đều đúng.” | Mỗi app/init/sidecar có image riêng; một image lỗi vẫn có thể giữ Pod chưa Ready. |
-| “Registry outage chỉ là lỗi của developer, không ảnh hưởng availability.” | Scale-out, rescheduling và DR có thể cần image pull từ node mới. |
-| “Chỉ có một node lỗi chắc chắn không phải registry.” | Node pool/IAM/CA/proxy/cache và route khác nhau có thể giải thích. |
-| “Không còn Events cũ nghĩa chưa từng có lỗi pull.” | Events có retention/gộp theo hệ thống, cần logs/metrics và timeline. |
-| “Pod Ready trên node A bảo đảm node B sẽ pull được.” | Node B có thể thiếu cache, credentials, trust hoặc platform image. |
+| "ErrImagePull only happens when an imagePullSecret is missing." | Can come from bad tag/digest, registry/network/TLS, 429, architecture, or auth. |
+| "ImagePullBackOff means the app is crashing repeatedly." | Image could not be pulled, so kubelet backs off retries; distinct from CrashLoopBackOff. |
+| "ImagePullBackOff is a `Pod.status.phase` value." | Usually a container `state.waiting.reason`; Pod phase may still be Pending. |
+| "RESTARTS=0 means no errors happened." | Container never launched, so restart count stays 0 despite pull failures. |
+| "Just run `kubectl logs`." | Unstarted containers have no app logs; inspect Events and `waiting.message`. |
+| "`kubectl exec` into the failing container to check DNS." | Cannot exec into a container never created/started. |
+| "`kubectl apply deployment` succeeded so the image is valid." | API accepts the Deployment while kubelet pulls later; ReplicaSet Pods can still fail. |
+| "Helm values show the right image so live Pods match." | Mutating admission/templates/revisions can alter images; read live PodSpec. |
+| "Tag `latest` always resolves identically on every node." | Mutable tags shift and mirrors/caches diverge; pin immutable releases/digests. |
+| "Pinning a digest removes the need for registry auth." | Registries still enforce credentials/permissions on digest pulls. |
+| "If the tag exists, it runs on every node." | Multi-arch manifest/platform support must match node OS and architecture. |
+| "Pull works on my laptop so the cluster can pull too." | Laptop and kubelet differ in DNS, network, credentials, and trust stores. |
+| "Pod default ServiceAccount token works with private registries." | Kubernetes API identity differs from private registry pull credentials. |
+| "An imagePullSecret in another namespace still works." | Referenced Secrets must reside in the **same namespace as the Pod**. |
+| "If the Secret name exists, credentials are valid." | Secret could have wrong type/host, expired token, missing scope, or revocation. |
+| "Base64 in dockerconfigjson means securely encrypted." | Base64 is encoding only; Secrets still need RBAC, encryption at rest, and auditing. |
+| "Reading Secret YAML is a harmless debug step." | Can expose usernames/passwords/tokens; inspect metadata and registry audits first. |
+| "`automountServiceAccountToken: false` blocks kubelet from using imagePullSecrets." | It governs mounting the API token inside containers, not kubelet pull Secrets. |
+| "403 always means wrong password." | Can be repo/project IAM, token scope, registry policy, or proxy/firewall. |
+| "404 always means the artifact doesn't exist." | Registries may mask missing permissions as 404; check both permissions and artifact. |
+| "Admission `failurePolicy` fixes registry 401s." | Admission and registry authorization are completely separate layers. |
+| "Granting `get secrets` RBAC to the app lets kubelet pull." | Kubelet pulls via Secret/node credential mechanisms separately; do not bloat app RBAC. |
+| "Adding ClusterRoleBinding `cluster-admin` fixes registry 401." | False and dangerous; does not grant external registry pull permissions properly. |
+| "Pod default-deny egress NetworkPolicy always breaks image pulls." | Pulls occur at node/runtime level; inspect node egress/networking. |
+| "Disable TLS verify on x509 errors." | Fix the certificate chain, CA trust, and hostname on the node runtime instead. |
+| "On 429, delete Pods so kubelet retries faster." | Amplifies request load and prolongs rate limiting. |
+| "`imagePullPolicy: Always` re-downloads every layer every time." | Runtime can reuse cached layers by digest while still resolving/verifying the reference. |
+| "`IfNotPresent` proves the registry is healthy because Pods run." | Pods can boot from cache while fresh nodes fail pulls. |
+| "`Never` permanently cures ImagePullBackOff." | Fresh nodes lacking the image fail with `ErrImageNeverPull`, breaking recovery. |
+| "Deployment `rollout undo` always succeeds." | Old revisions may lack retained images/permissions, or GitOps may overwrite the undo. |
+| "If init container pulled fine, all Pod images are valid." | App, init, and sidecar containers each have independent images; any failure blocks Ready. |
+| "Registry outages are purely dev issues and don't hurt availability." | Scale-outs, rescheduling, and DR rely on pulling images onto fresh nodes. |
+| "Only one node failing proves the registry isn't involved." | Node pools, IAM, CAs, proxies, caches, and routes can differ per node. |
+| "No old Events means no pull failure happened." | Events expire and aggregate; check logs, metrics, and timelines. |
+| "Pod Ready on node A guarantees node B can pull." | Node B may lack cache, credentials, CA trust, or platform match. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao `kubectl apply deployment.yaml` có thể thành công nhưng Pod xuất hiện `ImagePullBackOff`?
-2. Kubelet, scheduler và container runtime có vai trò gì trong quá trình image pull?
-3. `ErrImagePull` khác `ImagePullBackOff` thế nào? Vì sao backoff không phải process restart?
-4. Vì sao Pod có phase `Pending` nhưng cột STATUS là `ImagePullBackOff`?
-5. Những trường Pod API nào dùng để xem waiting reason/message và image reference thực?
-6. Vì sao `kubectl logs` và `kubectl exec` không phải công cụ đầu tiên khi image chưa được kéo?
-7. Một Event báo `manifest unknown` gợi ý những khả năng nào? Khi nào cần kiểm tra registry permissions dù là 404?
-8. Registry trả `unauthorized` và `insufficient_scope` khác nhau ra sao về giả thuyết ban đầu?
-9. Nếu một Pod có imagePullSecret `registry-pull` ở namespace A, Secret ở namespace B có được sử dụng không?
-10. Khi kiểm tra Secret, làm sao xác minh tên/type mà không in credentials?
-11. `kubernetes.io/dockerconfigjson` chứa kiểu dữ liệu gì và vì sao Base64 không phải encryption?
-12. ServiceAccount token cho Kubernetes API có tự dùng được với mọi private registry không? Vì sao?
-13. Cơ chế ServiceAccount.imagePullSecrets và Pod.imagePullSecrets khác nhau ở điểm nào?
-14. Nếu sửa ServiceAccount pull secrets, Pods hiện hữu có tự động nhận PodSpec mới không?
-15. `automountServiceAccountToken: false` có ảnh hưởng gì đến việc kubelet dùng imagePullSecret?
-16. Khi cluster dùng cloud-managed registry, vì sao cần kiểm tra node identity/credential provider chứ không chỉ app workload identity?
-17. Vì sao image pull có thể thành công trên node cũ nhưng thất bại sau HPA scale-out hoặc node drain?
-18. Registry x509 error khác lỗi Kubernetes API TLS của laptop như thế nào?
-19. Một lỗi DNS `no such host` trên kubelet nên được điều tra tại Pod network hay node/runtime?
-20. HTTP 429 xuất hiện khi deploy hàng loạt qua NAT IP. Kế hoạch giảm rate limit an toàn gồm gì?
-21. `imagePullPolicy: Always`, `IfNotPresent` và `Never` có ý nghĩa khác nhau thế nào?
-22. Tại sao chọn `imagePullPolicy: Never` không phải cách sửa private registry credentials?
-23. Việc dùng digest thay tag giải quyết rủi ro gì và **không** giải quyết rủi ro nào?
-24. Nếu image chỉ có `linux/amd64`, khi nào Pod được schedule lên `linux/arm64` sẽ thất bại?
-25. Làm sao xác định image lỗi nằm ở init container, app container hay sidecar?
-26. Lỗi image pull của Job/CronJob khác Deployment ở phần cập nhật template và idempotency ra sao?
-27. Khi rollback Deployment trong GitOps, cần đảm bảo những gì để bản lỗi không bị reconcile lại?
-28. Khi thấy một namespace fail pull còn namespace khác không fail, những yếu tố Secret/SA/IAM/selector nào cần xét?
-29. Trong lab với `pull-ok` và `pull-bad-tag`, tại sao không cần tạo Secret hoặc token giả?
-30. Hãy thiết kế runbook 6 bước cho một sự cố production khi image của release mới báo 401 trên node mới, trong khi 3 Pods cũ vẫn Ready.
+1. Why can `kubectl apply deployment.yaml` succeed while its Pods end up in `ImagePullBackOff`?
+2. What roles do kubelet, the scheduler, and the container runtime each play during image pulling?
+3. How does `ErrImagePull` differ from `ImagePullBackOff`? Why is backoff not a process restart?
+4. Why can a Pod have phase `Pending` while `STATUS` shows `ImagePullBackOff`?
+5. Which Pod API fields reveal the waiting reason/message and live image reference?
+6. Why are `kubectl logs` and `kubectl exec` not the first tools to use when an image fails to pull?
+7. What causes does a `manifest unknown` Event suggest? When should you still check registry permissions despite a 404?
+8. How do `unauthorized` and `insufficient_scope` differ in your initial hypothesis?
+9. If a Pod in namespace A references imagePullSecret `registry-pull`, can a Secret in namespace B satisfy it?
+10. When inspecting a Secret, how do you verify name and type without printing credentials?
+11. What kind of data does `kubernetes.io/dockerconfigjson` store, and why is Base64 not encryption?
+12. Does a Kubernetes API ServiceAccount token automatically work with every private registry? Why or why not?
+13. How do `ServiceAccount.imagePullSecrets` and `Pod.imagePullSecrets` differ?
+14. If you update `ServiceAccount` pull secrets, do existing Pods automatically update their PodSpecs?
+15. Does `automountServiceAccountToken: false` affect kubelet's use of `imagePullSecrets`?
+16. With cloud-managed registries, why inspect node identity/credential providers rather than only app workload identity?
+17. Why can image pulls succeed on older nodes yet fail after HPA scale-out or node drain?
+18. How do registry x509 errors differ from Kubernetes API TLS errors on a laptop?
+19. Should a kubelet DNS `no such host` failure be debugged at Pod network level or node/runtime level?
+20. HTTP 429 appears during mass deploys behind a NAT IP. What constitutes a safe rate-limit mitigation plan?
+21. How do `imagePullPolicy: Always`, `IfNotPresent`, and `Never` differ?
+22. Why is setting `imagePullPolicy: Never` the wrong way to fix private registry credential issues?
+23. Which risks does switching from tags to digests solve, and which does it **not** solve?
+24. If an image only supports `linux/amd64`, when will a Pod scheduled to `linux/arm64` fail?
+25. How do you determine whether the failing image belongs to an init container, app container, or sidecar?
+26. How do Job/CronJob image pull failures differ from Deployments regarding template updates and idempotency?
+27. When rolling back a Deployment under GitOps, what must be ensured so the broken revision is not reconciled back?
+28. When one namespace fails pulls while another succeeds, which Secret/SA/IAM/selector factors should be checked?
+29. In the lab with `pull-ok` and `pull-bad-tag`, why is no Secret or dummy token needed?
+30. Design a 6-step runbook for a production incident where a new release image returns 401 on a fresh node while 3 existing Pods remain Ready.
 
-## 17. Tài liệu tham khảo và giới hạn phiên bản
+## 17. References and Version Limitations
 
-Các nguồn chính thức nên đối chiếu theo phiên bản Kubernetes/CRI và registry đang dùng:
+Official references to verify against your exact Kubernetes/CRI version and registry:
 
-1. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/): image names, tags/digests, imagePullPolicy, credentials và runtime behavior.
-2. [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/): Docker config Secret, Pod `imagePullSecrets` và kiểm chứng.
-3. [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): `serviceAccountName`, `imagePullSecrets` của ServiceAccount và token automount.
-4. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): danh tính của workload và API token lifecycle.
-5. [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): `kubectl describe`, Events và phân loại lỗi của container.
-6. [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/): debug Pod chưa chạy và resource status.
-7. [Kubernetes — Container Images (Kubelet Credential Provider)](https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/): node-level credential provider cho image registry.
-8. [Kubernetes — Container Runtime Interface](https://kubernetes.io/docs/concepts/architecture/cri/): quan hệ kubelet/CRI và container runtime.
-9. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout status, history, undo, controller reconcile.
-10. [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): update strategy, ordinals và phục hồi workload có state.
-11. [Kubernetes — Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/): retry, deadlines và cleanup của batch tasks.
-12. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): phạm vi network policies và sự khác nhau với node egress.
-13. [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): scheduling, requests/limits và runtime resource constraints khác pull.
+1. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/): image names, tags/digests, `imagePullPolicy`, credentials, and runtime behavior.
+2. [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/): Docker config Secrets, Pod `imagePullSecrets`, and verification.
+3. [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): `serviceAccountName`, ServiceAccount `imagePullSecrets`, and token automount.
+4. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): workload identity and API token lifecycle.
+5. [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): `kubectl describe`, Events, and classifying container errors.
+6. [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/): debugging unrunning Pods and resource status.
+7. [Kubernetes — Container Images (Kubelet Credential Provider)](https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/): node-level credential providers for image registries.
+8. [Kubernetes — Container Runtime Interface](https://kubernetes.io/docs/concepts/architecture/cri/): kubelet/CRI and container runtime relationship.
+9. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout status, history, undo, controller reconciliation.
+10. [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): update strategy, ordinals, and stateful workload recovery.
+11. [Kubernetes — Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/): retries, deadlines, and cleanup for batch tasks.
+12. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): scope of network policies vs. node egress.
+13. [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): scheduling, requests/limits, and runtime resource constraints vs. pulls.
 14. [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): phases, container states, Waiting/Running/Terminated.
-15. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, manifests, blobs và error classes.
-16. [OCI Image Index Specification](https://github.com/opencontainers/image-spec/blob/main/image-index.md): manifest/index hỗ trợ nhiều architectures.
+15. [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, manifests, blobs, and error classes.
+16. [OCI Image Index Specification](https://github.com/opencontainers/image-spec/blob/main/image-index.md): multi-architecture manifests/indexes.
 
-**Giới hạn:** `ErrImagePull`/`ImagePullBackOff` và các container waiting reasons là tín hiệu Kubernetes phổ biến, nhưng **cụ thể message, thời gian backoff, registry auth challenge, token scopes, CRI implementation, kubelet credential providers, caching, node CA/proxy và registry rate limits** phụ thuộc Kubernetes minor, runtime, cloud provider và registry. Tài liệu đưa ra **quy trình phân loại và biểu mẫu lab**, không thay thế registry IAM audit hoặc runbook node do platform quản trị. Chưa chạy vòng Content QA chuyên môn STEP 6.
+**Limitations:** `ErrImagePull`/`ImagePullBackOff` and container waiting reasons are universal Kubernetes signals, yet **exact error wording, backoff timings, registry auth challenges, token scopes, CRI implementations, kubelet credential providers, caching, node CA/proxies, and registry rate limits** depend on Kubernetes minor version, runtime, cloud provider, and registry. This guide presents a **classification workflow and lab template**, not a replacement for registry IAM audits or platform-managed node runbooks. Pending STEP 6 technical Content QA review.
 
-**Ghi nhớ:** `ErrImagePull` cho biết một lần thử kéo image thất bại; `ImagePullBackOff` cho biết kubelet đang **chờ trước khi thử lại**. Hai trạng thái **không cho biết nguyên nhân gốc**. Bắt đầu từ **PodSpec thực + waiting.message + Events Failed**, rồi phân loại **reference/tag/digest**, **registry 401/403 và credential đúng namespace/scope**, **node DNS/proxy/TLS/429**, hoặc **architecture/platform**. Sửa ở đúng **source-of-truth** và kiểm chứng bằng **Pod mới trên node phù hợp**, không in credentials, không xóa/restart ồ ạt và không dùng `cluster-admin` hay tắt TLS để che một lỗi registry.
+**Key takeaway:** `ErrImagePull` means a pull attempt failed; `ImagePullBackOff` means kubelet is **backing off before retrying**. Neither reveals the root cause alone. Start from **live PodSpec + `waiting.message` + `Failed` Events**, then classify into **reference/tag/digest**, **registry 401/403 and same-namespace/scoped credentials**, **node DNS/proxy/TLS/429**, or **architecture/platform**. Fix at the right **source of truth** and verify using **fresh Pods on target nodes**, without printing credentials, deleting/restarting Pods en masse, granting `cluster-admin`, or disabling TLS to hide a registry error.

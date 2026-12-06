@@ -1,161 +1,161 @@
-# Chẩn đoán Python interpreter hoặc thư viện module bị thiếu
+# Diagnosing Missing Python Interpreters or Module Libraries
 
-## 1. Bài toán: SSH kết nối được nhưng Ansible vẫn báo lỗi
+## 1. Problem: SSH Connects Yet Ansible Still Fails
 
-Giả sử đội DevOps dùng Ansible để quản lý một nhóm máy Linux. Lệnh SSH thủ công vào máy đích thành công, nhưng playbook lại thất bại với thông báo như `/usr/bin/python: not found`, `ModuleNotFoundError: No module named 'pymysql'` hoặc `SyntaxError` trong mã module. Một tình huống khác: playbook gọi API cloud trên `localhost` và báo thiếu `boto3` mặc dù thư viện đó đã được cài trên các managed nodes.
+Suppose a DevOps team uses Ansible to manage a group of Linux hosts. Manual SSH into a target succeeds, yet the playbook fails with `/usr/bin/python: not found`, `ModuleNotFoundError: No module named 'pymysql'`, or a `SyntaxError` in module code. In another case, a playbook calls a cloud API on `localhost` and reports missing `boto3` even though that library is installed on the managed nodes.
 
-Các lỗi này có thể bắt nguồn từ **những nơi khác nhau**: máy điều khiển Ansible, Execution Environment (EE), Python interpreter trên máy đích, cách Ansible chọn interpreter, thư viện mà một module yêu cầu, hoặc sự không tương thích giữa phiên bản Ansible và Python. Cài thêm Python “ở đâu đó” thường không giải quyết được vấn đề.
+These errors can originate in **different places**: the Ansible control node, the Execution Environment (EE), the Python interpreter on the target machine, how Ansible selects that interpreter, a library required by a specific module, or an incompatibility between Ansible and Python versions. Installing Python "somewhere" rarely fixes the real issue.
 
-Bài học thuộc chương **Chẩn đoán**, trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Mục tiêu là giúp bạn điều tra có hệ thống các vấn đề gặp phải khi chạy inventory, playbook, roles, collections và modules trên nhiều máy nhất quán; đồng thời không làm lộ bí mật Ansible Vault hoặc tùy tiện thay đổi runtime production.
+This lesson belongs to the **Diagnostics** chapter in module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. The goal is to systematically investigate issues encountered when running inventories, playbooks, roles, collections, and modules consistently across many machines—without exposing Ansible Vault secrets or arbitrarily altering production runtimes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Python của controller/EE** với **Python thực thi module trên managed node**.
-2. Hiểu cơ chế **interpreter discovery** và cách chọn `ansible_python_interpreter` đúng phạm vi.
-3. Đọc thông báo lỗi để phân biệt thiếu interpreter, sai interpreter, thiếu thư viện, sai phiên bản Python và thiếu collection/module.
-4. Dùng `ansible.builtin.raw` để chẩn đoán hoặc bootstrap máy Linux chưa có Python.
-5. Kiểm tra thư viện trong **đúng interpreter** bằng `python -m pip` hoặc lệnh import đọc trạng thái.
-6. Xác minh lại qua `ansible.builtin.ping`, facts và một task chỉ đọc, trước khi chạy playbook thay đổi.
+1. Distinguish the **controller/EE Python** from the **Python executing modules on the managed node**.
+2. Understand **interpreter discovery** and how to scope `ansible_python_interpreter` properly.
+3. Read error messages to distinguish missing interpreter, wrong interpreter, missing library, incompatible Python version, and missing collection/module.
+4. Use `ansible.builtin.raw` to diagnose or bootstrap a Linux host lacking Python.
+5. Check libraries inside the **exact interpreter** via `python -m pip` or read-only import commands.
+6. Re-verify using `ansible.builtin.ping`, facts, and a read-only task before running state-changing playbooks.
 
-> **Quy tắc đầu tiên:** Hãy tìm **nơi mã đang chạy** và **đường dẫn Python thực tế**, sau đó mới quyết định cài gì. Không coi mọi lỗi `ModuleNotFoundError` là lý do để cài `pip` trên controller.
+> **First rule:** Find **where the code is running** and **the actual Python path** before deciding what to install. Never treat every `ModuleNotFoundError` as a reason to run `pip` on the controller.
 
-## 2. Sơ đồ: Ansible sử dụng Python ở đâu?
+## 2. Diagram: Where Does Ansible Use Python?
 
 ```mermaid
 flowchart TD
-    A["ansible-playbook trên control node / EE"] --> B["ansible-core + action, lookup, inventory, connection plugins"]
-    B --> C{"Module được thực thi ở đâu?"}
-    C -->|"Managed Linux/Unix host"| D["SSH/connection → Python interpreter trên host"]
-    C -->|"localhost / delegate_to: localhost"| E["Python trong controller / EE"]
-    C -->|"Network appliance"| F["Plugin/API trên controller; tùy loại module có thể không cần Python ở thiết bị"]
-    D --> G["Thư viện module cần có trong Python của host"]
-    E --> H["Thư viện/SDK cần có trong Python thực thi module tại controller/EE"]
-    F --> I["Kiểm tra dependency của collection/connection plugin"]
-    G --> J["Kiểm tra imports, facts và kết quả task"]
+    A["ansible-playbook on control node / EE"] --> B["ansible-core + action, lookup, inventory, connection plugins"]
+    B --> C{"Where does the module execute?"}
+    C -->|"Managed Linux/Unix host"| D["SSH/connection → Python interpreter on host"]
+    C -->|"localhost / delegate_to: localhost"| E["Python inside controller / EE"]
+    C -->|"Network appliance"| F["Plugin/API on controller; depending on module, device may not need Python"]
+    D --> G["Module libraries must exist in host Python"]
+    E --> H["Libraries/SDKs must exist in module-executing Python on controller/EE"]
+    F --> I["Check collection/connection plugin dependencies"]
+    G --> J["Check imports, facts, and task results"]
     H --> J
     I --> J
 ```
 
-Ansible không yêu cầu bạn cài trọn bộ Ansible lên mỗi managed node. Tuy nhiên, **hầu hết modules chạy trên Linux/Unix qua kết nối thông thường** cần một Python interpreter mà phiên bản `ansible-core` đang sử dụng hỗ trợ. Ansible chuyển module sang host và dùng interpreter đó để chạy mã.
+Ansible does not require installing full Ansible on every managed node. However, **most modules running on Linux/Unix over standard connections** need a Python interpreter supported by the active `ansible-core` version. Ansible ships the module to the host and invokes that interpreter to run it.
 
-Một số ngoại lệ quan trọng:
+Important exceptions:
 
-- `ansible.builtin.raw` gửi lệnh trực tiếp qua remote shell, **không cần Python trên managed host**.
-- Với `delegate_to: localhost` hoặc play `hosts: localhost`, module được thực thi ở **control node/EE** và cần Python dependencies **tại đó**.
-- Các module mạng sử dụng `network_cli`, `httpapi` hoặc `netconf` thường phụ thuộc vào plugins/SDK ở controller và không yêu cầu cài Python lên router/switch theo kiểu quản lý Linux.
-- Các module Windows dùng cơ chế khác (thường PowerShell/WinRM hoặc PSRP); không lấy giải pháp bootstrap Python của Linux áp lên Windows.
+- `ansible.builtin.raw` sends commands directly over the remote shell and **does not require Python on the managed host**.
+- With `delegate_to: localhost` or `hosts: localhost`, the module executes on the **control node/EE** and requires Python dependencies **there**.
+- Network modules using `network_cli`, `httpapi`, or `netconf` generally rely on controller-side plugins/SDKs and do not install Python on routers/switches the way Linux management does.
+- Windows modules use a different mechanism (typically PowerShell/WinRM or PSRP); do not apply Linux Python bootstrap fixes to Windows.
 
-### Ví dụ cùng một thư viện nhưng khác nơi cài
+### Example: Same Library Concept, Different Install Locations
 
-| Tác vụ | Module / plugin | Nơi cần dependency Python | Gợi ý |
+| Task | Module / Plugin | Where Python Dependency Is Needed | Hint |
 | --- | --- | --- | --- |
-| Chạy `ansible.builtin.ping` trên Linux | `ansible.builtin.ping` | Python trên managed Linux host | Đây là kiểm tra thực thi module, **không phải ICMP ping** |
-| Cài gói qua APT | `ansible.builtin.apt` | Python và các yêu cầu của module trên Debian/Ubuntu host | Xem `python3-apt` và cơ chế tự xử lý dependency theo phiên bản |
-| Quản lý MySQL từ host ứng dụng | `community.mysql.mysql_user` | Python và driver phù hợp trên host **thực thi module** | Có thể là host đích hoặc host được delegate |
-| Đọc EC2 từ `localhost` | `amazon.aws.ec2_instance_info` | Python/Boto3/Botocore tại controller/EE | Không cần cài Boto3 trên từng EC2 |
-| Tạo Kubernetes resource từ `localhost` | `kubernetes.core.k8s` | Kubernetes Python client và dependencies tại controller/EE | Kubernetes worker nodes không chạy Python module này |
-| NETCONF đến thiết bị mạng | `ansible.netcommon.netconf` và modules phù hợp | `ncclient` tại controller/EE | Cần bật NETCONF trên thiết bị; không bootstrap Python trên thiết bị |
+| Run `ansible.builtin.ping` on Linux | `ansible.builtin.ping` | Python on managed Linux host | Tests module execution, **not ICMP ping** |
+| Install packages via APT | `ansible.builtin.apt` | Python and module requirements on Debian/Ubuntu host | Check `python3-apt` and version-specific dependency handling |
+| Manage MySQL from an app host | `community.mysql.mysql_user` | Python and matching driver on the host **executing the module** | Could be target host or delegated host |
+| Query EC2 from `localhost` | `amazon.aws.ec2_instance_info` | Python/Boto3/Botocore on controller/EE | No need to install Boto3 on every EC2 instance |
+| Create Kubernetes resources from `localhost` | `kubernetes.core.k8s` | Kubernetes Python client and dependencies on controller/EE | Kubernetes worker nodes do not run this Python module |
+| NETCONF to network device | `ansible.netcommon.netconf` and matching modules | `ncclient` on controller/EE | NETCONF must be enabled on device; do not bootstrap Python on device |
 
-**Câu hỏi chẩn đoán then chốt:** “Task này đang chạy trên host nào, với interpreter nào?” Chỉ khi trả lời được mới tìm đúng vị trí của thư viện thiếu.
+**Key diagnostic question:** "Which host is this task running on, and with which interpreter?" Only once answered can you locate the missing library accurately.
 
-## 3. Nhận dạng lỗi trước khi sửa
+## 3. Identifying Errors Before Applying Fixes
 
-| Thông báo hoặc triệu chứng | Nghi vấn chính | Bước xác nhận |
+| Message or Symptom | Primary Suspect | Verification Step |
 | --- | --- | --- |
-| `/usr/bin/python: not found`, `No such file or directory` | Inventory pin sai đường dẫn, hoặc host không có interpreter đó | Dùng `raw` kiểm tra các đường dẫn Python có thật |
-| `Failed to find a Python interpreter for host` | Interpreter discovery không tìm được Python phù hợp | Kiểm tra OS, PATH và vị trí Python qua `raw` |
-| `ModuleNotFoundError: No module named 'pymysql'` | Library thiếu trong interpreter **đang chạy module** | Xác định interpreter, sau đó dùng chính `<python> -c 'import pymysql'` |
-| `No module named 'boto3'` khi `delegate_to: localhost` | EE/controller thiếu SDK | Kiểm tra Python của Ansible trên controller/EE, không cài lên EC2 |
-| `ModuleNotFoundError: No module named 'apt'` | `python3-apt` không có hoặc nằm trong Python khác | Xem tài liệu `ansible.builtin.apt` và interpreter thực tế của Debian/Ubuntu |
-| `SyntaxError` bên trong `AnsiballZ_*.py` hoặc `module_utils` | Python trên managed host quá cũ cho mã module/version core | Đối chiếu yêu cầu Python của đúng phiên bản `ansible-core` |
-| `couldn't resolve module/action 'vendor.collection.module'` | Collection không có/không tìm thấy tại controller | Kiểm tra `ansible-galaxy collection list` và `ansible-doc` |
-| `UNREACHABLE`, SSH timeout, `Permission denied (publickey)` | Lỗi kết nối hoặc xác thực, chưa chắc đã đến Python | Kiểm tra SSH, inventory, network và quyền đăng nhập |
-| `ImportError` chỉ ở một host | Môi trường Python, PATH hoặc phiên bản thư viện không đồng nhất | So sánh `sys.executable` và imports trên host tốt/host lỗi |
-| Task chạy bằng `sudo/become` lỗi nhưng chạy thường thành công | Quyền, đường dẫn hoặc môi trường của user thực thi khác | Kiểm tra context `become`, interpreter, file permissions và dependencies |
+| `/usr/bin/python: not found`, `No such file or directory` | Inventory pinned wrong path, or host lacks that interpreter | Use `raw` to check actual Python paths |
+| `Failed to find a Python interpreter for host` | Interpreter discovery found no suitable Python | Check OS, `PATH`, and Python locations via `raw` |
+| `ModuleNotFoundError: No module named 'pymysql'` | Library missing in the interpreter **running the module** | Identify interpreter, then run `<python> -c 'import pymysql'` |
+| `No module named 'boto3'` with `delegate_to: localhost` | EE/controller lacks SDK | Check Ansible's Python on controller/EE, not on EC2 |
+| `ModuleNotFoundError: No module named 'apt'` | `python3-apt` missing or installed in another Python | Check `ansible.builtin.apt` docs and actual Debian/Ubuntu interpreter |
+| `SyntaxError` inside `AnsiballZ_*.py` or `module_utils` | Python on managed host is too old for module/core version | Check Python requirements for exact `ansible-core` version |
+| `couldn't resolve module/action 'vendor.collection.module'` | Collection missing/unfound on controller | Check `ansible-galaxy collection list` and `ansible-doc` |
+| `UNREACHABLE`, SSH timeout, `Permission denied (publickey)` | Connection or authentication error, before Python | Check SSH, inventory, network, and login permissions |
+| `ImportError` on one host only | Python environment, `PATH`, or library versions inconsistent | Compare `sys.executable` and imports between healthy and failing hosts |
+| Task fails under `sudo/become` yet succeeds normally | Execution user's privileges, paths, or environment differ | Check `become` context, interpreter, file permissions, and dependencies |
 
-Không nên kết luận ngay khi thấy chữ `Python` trong stack trace. Phân biệt **lỗi không có Python**, **có Python nhưng phiên bản không hỗ trợ**, **đúng Python nhưng thiếu thư viện**, và **module không nằm trong collection** — vì hướng xử lý của bốn tình huống khác nhau.
+Do not jump to conclusions just because `Python` appears in a stack trace. Distinguish **no Python**, **Python present but unsupported version**, **right Python missing a library**, and **module missing from collection**—because the remediation for each is different.
 
-## 4. Quy trình chẩn đoán theo nhánh
+## 4. Branching Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["Task Ansible thất bại"] --> B{"Thông báo lỗi thuộc loại nào?"}
-    B -->|"SSH / UNREACHABLE"| C["Kiểm tra network + auth trước"]
-    B -->|"Module/action not found"| D["Kiểm tra collection và FQCN trên controller/EE"]
-    B -->|"Interpreter / SyntaxError / import"| E["Xác định nơi module chạy"]
-    E -->|"Managed Linux"| F["Dùng raw kiểm tra đường dẫn/phiên bản Python trên host"]
-    E -->|"localhost hoặc delegate"| G["Kiểm tra Python và SDK trong controller/EE"]
-    F --> H{"Python đúng và tương thích?"}
-    H -- Không --> I["Bootstrap/chọn interpreter phù hợp"]
-    H -- Có --> J["Kiểm tra import dependency bằng chính interpreter"]
+    A["Ansible task failed"] --> B{"What type of error message?"}
+    B -->|"SSH / UNREACHABLE"| C["Check network + auth first"]
+    B -->|"Module/action not found"| D["Check collection and FQCN on controller/EE"]
+    B -->|"Interpreter / SyntaxError / import"| E["Identify where module runs"]
+    E -->|"Managed Linux"| F["Use raw to check Python path/version on host"]
+    E -->|"localhost or delegate"| G["Check Python and SDK inside controller/EE"]
+    F --> H{"Python valid and compatible?"}
+    H -- No --> I["Bootstrap/select matching interpreter"]
+    H -- Yes --> J["Test dependency import with exact interpreter"]
     G --> J
-    J --> K{"Dependency có và đúng phiên bản?"}
-    K -- Không --> L["Cài package đúng nơi + đúng Python theo chính sách"]
-    K -- Có --> M["Xem traceback, quyền, version và logic module"]
-    I --> N["Ping/facts + task chỉ đọc"]
+    J --> K{"Dependency present and right version?"}
+    K -- No --> L["Install package in right place + right Python per policy"]
+    K -- Yes --> M["Inspect traceback, permissions, versions, module logic"]
+    I --> N["Ping/facts + read-only task"]
     L --> N
     M --> N
-    N --> O{"Kiểm tra pass?"}
-    O -- Có --> P["Mới cho phép thay đổi hạ tầng"]
-    O -- Không --> A
+    N --> O{"Checks pass?"}
+    O -- Yes --> P["Allow infrastructure changes"]
+    O -- No --> A
 ```
 
-Khi một playbook có nhiều tasks, hãy ghi lại **task name, host, action/module, nơi delegate, thông báo lỗi gốc và phiên bản runtime**. Tránh sửa toàn bộ `group_vars/all.yml` khi mới có một host hỏng: thay đổi rộng có thể làm các host đang chạy ổn định bị ảnh hưởng.
+When a playbook has many tasks, record **task name, host, action/module, delegation target, original error message, and runtime versions**. Avoid editing `group_vars/all.yml` when only a single host is broken: broad changes can impact healthy hosts.
 
-## 5. Kiểm tra controller và phiên bản trước
+## 5. Checking Controller and Versions First
 
-Trước khi đăng nhập host, xác định bản Ansible thực sự chạy:
+Before logging into a host, identify the exact Ansible runtime executing:
 
 ```bash
 ansible --version
 ansible-config dump --only-changed
 ansible-galaxy collection list
 
-# Tra cứu module từ đúng các collections đã cài.
+# Look up modules from the exact installed collections.
 ansible-doc -t module ansible.builtin.ping
 ansible-doc -t module ansible.builtin.apt
 ansible-doc -t module community.mysql.mysql_user
 ```
 
-`ansible --version` hiển thị thông tin `ansible-core`, Python đang chạy Ansible, đường dẫn config và các đường dẫn collections trong môi trường đó. Nếu lệnh chạy bên trong container EE, thông tin này phản ánh **container**, không nhất thiết giống Python hoặc collections cài ngoài host.
+`ansible --version` prints `ansible-core`, the Python running Ansible, the active config file, and collection search paths. Inside an EE container, this output reflects **the container**, not necessarily the Python or collections installed on the outer host.
 
-`ansible-config dump --only-changed` cho biết các cấu hình khác mặc định, đặc biệt `INTERPRETER_PYTHON`, `DEFAULT_FORKS` hoặc các kết nối liên quan. Cấu hình còn chịu ảnh hưởng của environment và CLI nên hãy ghi lại đúng command thực thi.
+`ansible-config dump --only-changed` reveals non-default settings, especially `INTERPRETER_PYTHON`, `DEFAULT_FORKS`, or connection options. Config is also affected by environment variables and CLI flags, so record the exact command run.
 
-### Module không tìm thấy khác với thư viện Python không tìm thấy
+### Missing Module vs Missing Python Library
 
 ```text
 ERROR! couldn't resolve module/action 'community.mysql.mysql_user'
 ```
 
-Đây thường là dấu hiệu controller/EE không biết collection `community.mysql`, dùng FQCN sai hoặc collection không ở các đường dẫn được nạp. Cài `PyMySQL` trên remote host **không sửa được lỗi phân giải tên module**. Kiểm tra `ansible-galaxy collection list` và `ansible-doc` trước, rồi cài/pin đúng collection trong runtime được phê duyệt.
+This usually means the controller/EE cannot find collection `community.mysql`, the FQCN is misspelled, or the collection is outside loaded paths. Installing `PyMySQL` on the remote host **will not fix module name resolution**. Check `ansible-galaxy collection list` and `ansible-doc` first, then install/pin the proper collection in the approved runtime.
 
-Ngược lại:
+By contrast:
 
 ```text
 ModuleNotFoundError: No module named 'pymysql'
 ```
 
-Module có thể đã được tìm thấy và bắt đầu chạy, nhưng interpreter thực thi module không import được driver. Vấn đề này liên quan **Python package và môi trường thực thi**, không nhất thiết do collection chưa được cài.
+The module was found and began executing, yet the interpreter running the module failed to import its driver. This relates to **Python packages and execution environment**, not necessarily a missing collection.
 
-## 6. Interpreter discovery và `ansible_python_interpreter`
+## 6. Interpreter Discovery and `ansible_python_interpreter`
 
-### 6.1. Cơ chế tự phát hiện
+### 6.1. Auto-Discovery Mechanism
 
-Với managed nodes Linux/Unix, Ansible mặc định cố gắng phát hiện một Python interpreter phù hợp khi lần đầu cần chạy Python module trên host. Tài liệu phiên bản hiện đại cho hai chế độ chính:
+For Linux/Unix managed nodes, Ansible attempts by default to discover an appropriate Python interpreter the first time a Python module runs on a host. Modern documentation highlights two primary modes:
 
-- `auto`: tìm interpreter và có thể cảnh báo khi đường dẫn fallback có thể thay đổi nếu sau này cài Python mới.
-- `auto_silent`: hành vi phát hiện tương tự nhưng không in cảnh báo.
+- `auto`: discovers the interpreter and may warn when the fallback path could change if a newer Python is installed later.
+- `auto_silent`: same discovery behavior without printing the warning.
 
-Trong phiên bản `ansible-core` cũ hơn còn có `auto_legacy`/`auto_legacy_silent`; **các chế độ này đã bị loại bỏ ở ansible-core 2.21**. Trước khi sao chép cấu hình từ blog cũ, hãy đối chiếu đúng phiên bản đang chạy.
+Older `ansible-core` releases also had `auto_legacy`/`auto_legacy_silent`; **those modes were removed in `ansible-core` 2.21**. Before copying settings from older blog posts, check against your running version.
 
-Ví dụ đặt mặc định trong `ansible.cfg`:
+Example default in `ansible.cfg`:
 
 ```ini
 [defaults]
 interpreter_python = auto
 ```
 
-Hoặc chọn interpreter cụ thể cho một nhóm máy trong inventory:
+Or specify an interpreter for a host group in inventory:
 
 ```yaml
 # inventories/staging/group_vars/debian_servers.yml
@@ -163,49 +163,49 @@ Hoặc chọn interpreter cụ thể cho một nhóm máy trong inventory:
 ansible_python_interpreter: /usr/bin/python3
 ```
 
-Nếu đặt đường dẫn cụ thể như `/usr/bin/python3`, Ansible **không tiếp tục tự tìm đường khác cho host đó**. Khi tệp thực thi không tồn tại hoặc phiên bản Python không tương thích, lỗi sẽ xuất hiện dù hệ thống có một Python khác ở đường dẫn khác.
+When an explicit path like `/usr/bin/python3` is set, Ansible **stops auto-discovering other paths for that host**. If that binary does not exist or its Python version is incompatible, an error occurs even if another Python exists elsewhere on the system.
 
-**Không nên pin interpreter cho tất cả máy** khi nhóm có nhiều OS/version khác nhau nếu không có lý do vận hành và bước xác minh rõ. Có thể đặt `ansible_python_interpreter` tại group cụ thể hoặc `host_vars` cho ngoại lệ cá biệt.
+**Do not pin an interpreter across all machines** in mixed-OS/version groups without a clear operational reason and verification. Set `ansible_python_interpreter` on specific groups or `host_vars` for individual exceptions.
 
-### 6.2. Hai cấu hình dễ bị nhầm
+### 6.2. Two Settings Commonly Confused
 
-| Biến / cấu hình | Ảnh hưởng đến | Ví dụ |
+| Variable / Config | Affects | Example |
 | --- | --- | --- |
-| `ansible_python_interpreter` trong inventory/vars | Python thực thi modules **trên host tương ứng** | `/usr/bin/python3` hoặc `/opt/app-venv/bin/python` |
-| `interpreter_python` trong `ansible.cfg` | Cấu hình mặc định để tìm interpreter cho hosts | `auto` |
-| `ANSIBLE_PYTHON_INTERPRETER` | Environment setting có thể tác động đến mặc định interpreter | Chỉ sử dụng khi hiểu precedence và môi trường CI |
-| `ansible_playbook_python` | Đường dẫn Python đang dùng để chạy `ansible-playbook` ở controller/EE | Dùng khi cần gọi Python cùng môi trường control node |
-| `ansible_facts.python.executable` | Đường dẫn Python quan sát được qua facts trên remote | Chỉ có sau khi facts phù hợp đã được thu thập |
+| `ansible_python_interpreter` in inventory/vars | Python executing modules **on that host** | `/usr/bin/python3` or `/opt/app-venv/bin/python` |
+| `interpreter_python` in `ansible.cfg` | Default discovery setting for hosts | `auto` |
+| `ANSIBLE_PYTHON_INTERPRETER` | Environment setting affecting default interpreter | Use only when understanding precedence and CI environment |
+| `ansible_playbook_python` | Python path running `ansible-playbook` on controller/EE | Use when invoking Python in the same control-node environment |
+| `ansible_facts.python.executable` | Python path observed by remote facts | Available only after relevant facts are gathered |
 
-`ansible_playbook_python` **không phải** tên để thay cho `ansible_python_interpreter` trên managed Linux host. Ví dụ controller chạy `/opt/ee/bin/python` nhưng host chỉ có `/usr/bin/python3`: đặt interpreter của host thành đường dẫn từ controller chắc chắn không có ý nghĩa.
+`ansible_playbook_python` is **not** a substitute for `ansible_python_interpreter` on managed Linux hosts. For instance, if the controller runs `/opt/ee/bin/python` while the target only has `/usr/bin/python3`, setting the host's interpreter to the controller path makes no sense.
 
-### 6.3. Tại sao warnings về discovered Python không phải lúc nào là lỗi?
+### 6.3. Why Discovered Python Warnings Are Not Always Errors
 
-Cảnh báo có thể nói rằng Ansible chọn `/usr/bin/python3` và việc cài một Python khác sau này có thể thay đổi kết quả discovery. Khi task vẫn thành công, đây thường là thông tin về **tính ổn định của môi trường**, không phải bằng chứng bắt buộc phải cài thêm Python.
+A warning may state that Ansible picked `/usr/bin/python3` and installing another Python later could alter discovery. When tasks succeed, this is usually informational regarding **environment stability**, not proof you must install another Python.
 
-Nếu tổ chức muốn kết quả cố định, hãy chuẩn hóa Python của OS hoặc pin đường dẫn hợp lệ cho nhóm host, kèm kiểm thử sau nâng cấp image/OS. Đừng chỉ bật `auto_silent` để “che” một lỗi runtime chưa điều tra.
+To lock down predictable results, standardize OS Python or pin a validated path per host group, re-testing after OS/image upgrades. Never switch to `auto_silent` simply to hide an uninvestigated runtime error.
 
-## 7. Chẩn đoán host không có Python bằng `ansible.builtin.raw`
+## 7. Diagnosing Hosts Without Python Using `ansible.builtin.raw`
 
-`ansible.builtin.raw` chạy câu lệnh trực tiếp qua remote shell và không cần Python trên managed Linux. Đây là công cụ thích hợp khi `ping`, `setup`, `command` và các modules thông thường chưa chạy được vì thiếu Python.
+`ansible.builtin.raw` runs commands directly through the remote shell and needs no Python on managed Linux. It is the right tool when `ping`, `setup`, `command`, and standard modules fail due to missing Python.
 
-### 7.1. Kiểm tra đúng một host bằng lệnh chỉ đọc
+### 7.1. Checking a Single Host with a Read-Only Command
 
-Giả sử inventory lab có host `stage-app-01`:
+Suppose the lab inventory contains `stage-app-01`:
 
 ```bash
-# Xác nhận đúng host sẽ được chọn.
+# Confirm the exact host selected.
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Raw không cần Python ở host đích.
+# raw requires no Python on the target host.
 ansible -i inventories/staging/hosts.yml stage-app-01 \
   -m ansible.builtin.raw \
   -a 'command -v python3 || true; test -x /usr/bin/python3 && /usr/bin/python3 --version || true'
 ```
 
-Các lệnh shell dùng dấu `;`, `||` và `&&` giả định thiết bị Linux có POSIX shell. Đây **không phải** cú pháp dùng nguyên xi cho Windows/PowerShell hoặc router.
+Shell syntax using `;`, `||`, and `&&` assumes a Linux target with a POSIX shell. This is **not** verbatim syntax for Windows/PowerShell or network routers.
 
-Nếu muốn kiểm tra thêm một virtual environment cụ thể:
+To check a specific virtual environment as well:
 
 ```bash
 ansible -i inventories/staging/hosts.yml stage-app-01 \
@@ -213,43 +213,43 @@ ansible -i inventories/staging/hosts.yml stage-app-01 \
   -a 'ls -l /usr/bin/python3 /opt/automation/venv/bin/python 2>/dev/null || true'
 ```
 
-Hãy dùng `--limit` hoặc chọn host cụ thể, tránh gửi lệnh chẩn đoán đến toàn bộ inventory production.
+Use `--limit` or target a single host; avoid blasting diagnostic commands across production inventories.
 
-### 7.2. Các kết quả cần phân biệt
+### 7.2. Distinguishing `raw` Outcomes
 
-| Kết quả từ `raw` | Diễn giải ban đầu | Hành động |
+| `raw` Result | Initial Interpretation | Action |
 | --- | --- | --- |
-| `/usr/bin/python3` có thật, chạy được | Host có Python tại đường dẫn đó | Kiểm tra phiên bản và thử `ping` |
-| Python ở `/opt/automation/venv/bin/python` nhưng không có `/usr/bin/python3` | Host có Python ở vị trí khác | Pin interpreter đúng vị trí nếu nó được hỗ trợ |
-| Không có đường dẫn Python hợp lệ | Có thể host minimal/container image chưa cài Python | Bootstrap theo chính sách OS trong lab |
-| `raw` cũng báo `UNREACHABLE` | Vấn đề có thể là SSH/network/auth | Sửa đường kết nối trước, chưa kết luận thiếu Python |
-| `raw` thành công nhưng `ping` thất bại | Interpreter/discovery/version hoặc module payload còn lỗi | Xem thông báo `ping` và interpreter đã chọn |
+| `/usr/bin/python3` exists and runs | Host has Python at that path | Check version and test `ping` |
+| Python at `/opt/automation/venv/bin/python` but no `/usr/bin/python3` | Host has Python at a non-default path | Pin interpreter to that path if supported |
+| No valid Python path found | Minimal host/container image may lack Python | Bootstrap per OS policy in lab |
+| `raw` also reports `UNREACHABLE` | Likely SSH/network/auth issue | Fix connectivity first; do not conclude missing Python |
+| `raw` succeeds yet `ping` fails | Interpreter/discovery/version or module payload issue | Read `ping` error message and chosen interpreter |
 
-`raw` có **check mode và diff mode không được hỗ trợ** như modules chuẩn. Khi dùng để cài gói, không được hiểu rằng `--check` sẽ mô phỏng an toàn mọi lệnh shell; thực tế task có thể bị bỏ qua trong check mode.
+`raw` has **unsupported check mode and diff mode** compared to standard modules. When using it to install packages, do not assume `--check` safely simulates shell commands; the task may simply be skipped in check mode.
 
-## 8. Bootstrap Python cho máy Linux minimal
+## 8. Bootstrapping Python on Minimal Linux Hosts
 
-Đây là bước **thay đổi hệ thống**. Chỉ thực hiện nếu bạn đã xác nhận đúng hệ điều hành, kho package, quyền `become` và danh sách host trong môi trường được phép. Không cài package bừa lên network appliance, container chỉ đọc hoặc host production chưa có change window.
+This is a **state-changing step**. Perform it only after confirming the OS, package repositories, `become` rights, and host list in an authorized environment. Never install packages onto network appliances, read-only containers, or production hosts outside an approved change window.
 
-### 8.1. Ví dụ cho Debian/Ubuntu lab đã được xác nhận
+### 8.1. Example for Verified Debian/Ubuntu Lab Hosts
 
 `playbooks/bootstrap-python-debian.yml`:
 
 ```yaml
 ---
-- name: Cài Python vào các Debian/Ubuntu lab hosts
+- name: Install Python on Debian/Ubuntu lab hosts
   hosts: debian_bootstrap_lab
   gather_facts: false
   become: true
   serial: 1
   tasks:
-    - name: Kiểm tra đường dẫn Python hệ thống mà không cần Python
+    - name: Check system Python path without needing Python
       ansible.builtin.raw: test -x /usr/bin/python3
       register: python_check
       changed_when: false
       failed_when: false
 
-    - name: Chỉ cài khi chưa có Python hệ thống
+    - name: Install only when system Python is absent
       ansible.builtin.raw: >-
         apt-get update -qq &&
         DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-apt
@@ -257,93 +257,93 @@ Hãy dùng `--limit` hoặc chọn host cụ thể, tránh gửi lệnh chẩn �
       register: python_install
       changed_when: python_install.rc == 0
 
-    - name: Xác nhận Ansible có thể chạy module Python
+    - name: Verify Ansible can run a Python module
       ansible.builtin.ping:
 ```
 
-Inventory nhóm `debian_bootstrap_lab` phải **chỉ chứa đúng các máy Debian/Ubuntu đã được kiểm tra**, và nếu cần, đặt `ansible_python_interpreter: /usr/bin/python3` cho nhóm này. Bước `raw` trước đó không phụ thuộc Python; sau khi Python đã có, `ansible.builtin.ping` dùng Python để xác minh đường thực thi.
+The `debian_bootstrap_lab` inventory group must **contain only verified Debian/Ubuntu hosts**, and if needed set `ansible_python_interpreter: /usr/bin/python3` for that group. The preceding `raw` steps have no Python dependency; once Python is installed, `ansible.builtin.ping` validates Python module execution.
 
-Ví dụ dùng `apt-get` trực tiếp vì chưa thể dựa vào `ansible.builtin.apt` khi Python chưa tồn tại. `python3-apt` hữu ích cho các tác vụ apt tiếp theo. Với `ansible-core` mới, `ansible.builtin.apt` có cơ chế xử lý dependency bổ sung trong một số trường hợp; đừng dựa vào hành vi này mà bỏ qua việc tìm đúng interpreter, vì nó thay đổi theo phiên bản.
+`apt-get` is invoked directly because `ansible.builtin.apt` cannot be relied upon before Python exists. `python3-apt` is helpful for subsequent `apt` tasks. Newer `ansible-core` releases include additional dependency handling in `ansible.builtin.apt` for certain cases; do not skip verifying the interpreter based on that behavior, as it varies by version.
 
-**Hạn chế quan trọng:** `failed_when: false` ở task kiểm tra path chỉ để nhận kết quả “file chưa tồn tại” thành dữ liệu; nó **không biến lỗi kết nối thành thành công**. Lệnh bootstrap sẽ cần network/package repository và quyền root; nếu installation thất bại, playbook phải dừng. Không chạy `--check` như một cách kiểm chứng thực tế cho `raw`.
+**Important caveat:** `failed_when: false` on the path check only captures "file does not exist" as data; it **does not turn connection errors into success**. Bootstrapping requires network/package repository access and root rights; if installation fails, the playbook must stop. Do not use `--check` as a realistic validation for `raw`.
 
-### 8.2. Trường hợp RHEL-family và `platform-python`
+### 8.2. RHEL-Family and `platform-python`
 
-Một số hệ điều hành RHEL-family sử dụng Python hệ thống ở vị trí đặc thù như `/usr/libexec/platform-python`. Những vị trí này phụ thuộc distro/version; không được mặc định mọi RHEL host dùng cùng một interpreter, hoặc tạo symlink `/usr/bin/python` trỏ tùy tiện.
+Some RHEL-family distributions place system Python at specialized paths like `/usr/libexec/platform-python`. Exact paths depend on distro and version; never assume all RHEL hosts share one interpreter or create ad-hoc `/usr/bin/python` symlinks.
 
-Quy trình phù hợp:
+Recommended steps:
 
-1. Dùng `raw` kiểm tra `python3`, `/usr/bin/python3`, `/usr/libexec/platform-python` và phiên bản.
-2. Xem yêu cầu Python của **đúng bản `ansible-core`**; Python có thật nhưng quá cũ vẫn không chạy được module.
-3. Nếu OS hỗ trợ, dùng package manager của distro cài Python được hỗ trợ trong change window. Ví dụ tài liệu `raw` minh họa `dnf install -y python3 python3-libdnf` trên hệ phù hợp.
-4. Chỉ đặt `ansible_python_interpreter` sau khi đã biết interpreter thực tế, tránh ép một Python thiếu dependencies cần thiết cho quản lý OS.
+1. Use `raw` to check `python3`, `/usr/bin/python3`, `/usr/libexec/platform-python`, and versions.
+2. Check Python requirements for your **exact `ansible-core` version**; an existing Python that is too old still cannot execute modules.
+3. If supported by the OS, use the distro package manager to install supported Python within a change window (e.g., `dnf install -y python3 python3-libdnf` on matching systems).
+4. Set `ansible_python_interpreter` only after confirming the real interpreter, avoiding forcing a Python lacking OS management bindings.
 
-### 8.3. Khi nào không nên bootstrap?
+### 8.3. When Not to Bootstrap
 
-Nếu mục tiêu là một container immutable, router/switch, thiết bị embedded, host không cho phép cài software hoặc Windows, việc thêm Python chỉ để “làm Ansible hết lỗi” có thể sai kiến trúc. Hãy chọn **module/connection plugin phù hợp nền tảng**, hoặc thực thi task điều khiển API tại controller thay vì cố chuyển Python module tới thiết bị.
+If the target is an immutable container, router/switch, embedded appliance, software-restricted host, or Windows machine, adding Python solely to "make Ansible stop complaining" may be architecturally wrong. Choose **platform-appropriate modules/connection plugins**, or execute API tasks from the controller rather than forcing Python modules onto the device.
 
-## 9. Kiểm tra Python mà Ansible thực sự sử dụng
+## 9. Verifying the Python Ansible Actually Uses
 
-Sau khi đường kết nối hoạt động, kiểm tra:
+Once connectivity works, test:
 
 ```bash
-# Không phải ICMP; chạy module Python trên máy đích.
+# Not ICMP; runs a Python module on the target host.
 ansible -i inventories/staging/hosts.yml stage-app-01 \
   -m ansible.builtin.ping
 
-# Facts chỉ có thể thu thập khi interpreter phù hợp đã hoạt động.
+# Facts can only be gathered once a working interpreter is active.
 ansible -i inventories/staging/hosts.yml stage-app-01 \
   -m ansible.builtin.setup -a 'gather_subset=min'
 ```
 
-Phản hồi `"ping": "pong"` chứng minh Ansible đã thực thi được module thử nghiệm; nó **không chứng minh** máy có thư viện `pymysql`, `psycopg` hoặc package của một collection tùy chọn.
+`"ping": "pong"` proves Ansible executed the probe module; it **does not prove** the host has `pymysql`, `psycopg`, or optional collection libraries.
 
-### Dùng facts để quan sát interpreter
+### Using Facts to Inspect the Interpreter
 
-Một playbook chỉ đọc:
+A read-only playbook:
 
 ```yaml
 ---
-- name: Kiểm tra Python của managed host
+- name: Inspect managed host Python
   hosts: linux_lab
   gather_facts: false
   tasks:
-    - name: Thu thập facts tối thiểu
+    - name: Gather minimal facts
       ansible.builtin.setup:
         gather_subset:
           - min
 
-    - name: Hiển thị Python executable lấy từ facts
+    - name: Display Python executable from facts
       ansible.builtin.debug:
         msg: >-
           host={{ inventory_hostname }}
-          python={{ ansible_facts.python.executable | default('khong-co-fact') }}
+          python={{ ansible_facts.python.executable | default('missing-fact') }}
 ```
 
-`ansible_facts.python.executable` phản ánh Python mà module facts nhìn thấy. Trong một số môi trường/phiên bản, thông tin interpreter do discovery được lưu trong fact nội bộ hoặc host variables; nên đối chiếu với `-vvv` hoặc một task kiểm tra interpreter khi cần, tránh suy đoán chỉ từ đường dẫn `which python3` của user SSH.
+`ansible_facts.python.executable` reflects the Python seen by the facts module. Depending on environment/version, discovery results may be stored in internal facts or host variables; cross-check with `-vvv` or an interpreter probe task when needed rather than guessing from an SSH user's `which python3`.
 
-**Không in tất cả facts trong log CI** nếu inventory/host có dữ liệu nhạy cảm. Lấy đúng trường cần chẩn đoán; tách quyền xem log production.
+**Do not dump all facts into CI logs** if inventory/hosts hold sensitive data. Print only the fields needed for diagnostics and restrict access to production logs.
 
-## 10. Thiếu thư viện Python: kiểm tra đúng interpreter
+## 10. Missing Python Libraries: Check the Exact Interpreter
 
-Giả sử `community.mysql.mysql_user` báo:
+Suppose `community.mysql.mysql_user` reports:
 
 ```text
 The PyMySQL (Python 2.7 and Python 3.X) or MySQLdb (Python 2.X) module
 is required for this Ansible module
 ```
 
-Đây là một **ví dụ thông báo phụ thuộc**, wording có thể khác theo collection. Việc chạy `pip3 install pymysql` trên controller **không chắc** sửa lỗi nếu module thực tế chạy trên `db-01` bằng `/usr/bin/python3` hoặc `/opt/automation/venv/bin/python`.
+This is an **example dependency message**; exact wording varies by collection. Running `pip3 install pymysql` on the controller **will not** fix it if the module actually runs on `db-01` under `/usr/bin/python3` or `/opt/automation/venv/bin/python`.
 
-### 10.1. Quy trình chẩn đoán import
+### 10.1. Import Diagnostic Workflow
 
-1. Đọc module docs để biết tên thư viện và máy thực thi module.
-2. Xác định `ansible_python_interpreter` hoặc interpreter được discovery chọn.
-3. Dùng chính Python đó chạy `-c 'import ...'`; xem đường dẫn `sys.executable` và version.
-4. Nếu import lỗi, cài package đúng vào **môi trường Python đó** bằng package manager/venv phù hợp.
-5. Thực hiện lại import và một task Ansible chỉ đọc trước khi chạy thao tác thay đổi.
+1. Read the module docs to see the required library name and where the module runs.
+2. Identify `ansible_python_interpreter` or the discovered interpreter.
+3. Run `-c 'import ...'` using that exact Python, checking `sys.executable` and version.
+4. If import fails, install the package into **that exact Python environment** via the approved package manager/venv.
+5. Re-run the import check and a read-only Ansible task before running state changes.
 
-Ví dụ kiểm tra trên một host Linux bằng `raw`:
+Example check on a Linux host via `raw`:
 
 ```bash
 ansible -i inventories/staging/hosts.yml db-lab-01 \
@@ -351,23 +351,23 @@ ansible -i inventories/staging/hosts.yml db-lab-01 \
   -a "/usr/bin/python3 -c 'import sys; print(sys.executable); import pymysql; print(pymysql.__version__)'"
 ```
 
-Nếu Python interpreter thật của module là `/opt/automation/venv/bin/python`, hãy **thay đúng đường dẫn trong lệnh kiểm tra**. Khi output cho thấy `sys.executable` là interpreter mong muốn nhưng `import pymysql` lỗi, mới tiến hành xử lý dependency.
+If the module's real Python interpreter is `/opt/automation/venv/bin/python`, **substitute that exact path in the check**. Only once output confirms `sys.executable` is the intended interpreter and `import pymysql` fails should you remediate the dependency.
 
-### 10.2. Tránh `pip` vào sai môi trường
+### 10.2. Avoid Running `pip` into the Wrong Environment
 
 ```bash
-# Chỉ để kiểm tra môi trường trên host mà bạn được phép quản trị.
+# For inspecting the environment only on hosts you are authorized to manage.
 /usr/bin/python3 --version
 /usr/bin/python3 -m pip --version
 /usr/bin/python3 -m pip show PyMySQL
 
-# Nếu module được chạy bằng virtualenv khác, kiểm tra đúng virtualenv:
+# If the module runs in another virtualenv, inspect that exact virtualenv:
 /opt/automation/venv/bin/python -m pip show PyMySQL
 ```
 
-Không có gì bảo đảm lệnh `pip3` ngoài shell cùng trỏ đến Python mà Ansible chọn. `pip` có thể trỏ tới user installation, virtualenv khác hoặc interpreter không được dùng khi `become`. Thêm vào đó, trên nhiều bản phân phối mới, Python hệ thống được đánh dấu **externally managed** (PEP 668): cài bằng `pip` vào system Python có thể bị chặn và không được khuyến nghị. Ưu tiên **gói hệ điều hành** hoặc virtualenv/application environment theo chuẩn của tổ chức.
+Nothing guarantees that `pip3` in a shell points to the Python Ansible selects. `pip` can point to a user install, another virtualenv, or an interpreter unused during `become`. Moreover, on many modern distributions, system Python is marked **externally managed** (PEP 668): installing via `pip` into system Python may be blocked and is discouraged. Prefer **OS packages** or an organization-managed virtualenv/application environment.
 
-Nếu chọn dùng virtualenv để cung cấp thư viện cho một module:
+If choosing a virtualenv to supply a module's library:
 
 ```yaml
 # inventories/staging/host_vars/db-lab-01.yml
@@ -375,17 +375,17 @@ Nếu chọn dùng virtualenv để cung cấp thư viện cho một module:
 ansible_python_interpreter: /opt/automation/venv/bin/python
 ```
 
-Đường dẫn này phải tồn tại và interpreter phải có phiên bản tương thích với `ansible-core` lẫn thư viện module. Không dùng chung virtualenv ứng dụng nếu policy bảo trì/đóng gói không cho phép. Với modules quản lý OS như `apt`/`dnf`, việc chuyển sang virtualenv có thể làm mất các bindings hệ thống dù đã cài thư viện ứng dụng.
+The path must exist and its Python version must be compatible with both `ansible-core` and the module's libraries. Do not share an application virtualenv if maintenance/packaging policy forbids it. For OS-management modules like `apt`/`dnf`, switching to a virtualenv can break system bindings even when application libraries are present.
 
-### 10.3. Ví dụ kiểm tra dependency trước một module thay đổi
+### 10.3. Example Dependency Check Before a State-Changing Module
 
 ```yaml
 ---
-- name: Chỉ xác minh PyMySQL trên database host lab
+- name: Verify PyMySQL only on lab database hosts
   hosts: db_lab
   gather_facts: false
   tasks:
-    - name: Chạy kiểm tra import bằng interpreter do inventory chỉ định
+    - name: Run import check using inventory-specified interpreter
       ansible.builtin.command:
         argv:
           - "{{ ansible_python_interpreter }}"
@@ -394,33 +394,33 @@ ansible_python_interpreter: /opt/automation/venv/bin/python
       changed_when: false
       register: driver_check
 
-    - name: Thông báo kết quả kiểm tra không chứa bí mật
+    - name: Print non-sensitive check result
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}: {{ driver_check.stdout }}"
 ```
 
-Playbook này giả định `ansible_python_interpreter` đã được **đặt tường minh** trong inventory. Nếu dùng chế độ auto, biến đó có thể là `auto` hoặc không xác định; lúc đó không dùng nó như executable path. Trước hết xác nhận đường dẫn thật từ facts hoặc dùng một giá trị đường dẫn đã kiểm tra cho task đọc trạng thái.
+This playbook assumes `ansible_python_interpreter` is **explicitly set** in inventory. Under `auto` mode, that variable may be `auto` or unset, in which case it cannot be invoked as an executable path. Confirm the actual path from facts first or use a verified path for read-only checks.
 
-Vì `ansible.builtin.command` cũng chạy bằng Python module trên managed host, nó **không thay thế được `raw`** khi Python hoàn toàn vắng mặt.
+Because `ansible.builtin.command` itself runs as a Python module on the managed host, it **cannot replace `raw`** when Python is completely absent.
 
-## 11. Khi module chạy trên controller hoặc Execution Environment
+## 11. When Modules Run on the Controller or Execution Environment
 
-Ví dụ bạn chạy `amazon.aws.ec2_instance_info` với `hosts: localhost` hoặc `delegate_to: localhost`. Module cần `boto3`/`botocore` trong Python của **controller/EE**, chứ không phải trên EC2 mà API đang liệt kê. Tương tự, `kubernetes.core.k8s` thường chạy trong môi trường điều khiển và cần Kubernetes Python client ở đó.
+Suppose you run `amazon.aws.ec2_instance_info` with `hosts: localhost` or `delegate_to: localhost`. The module needs `boto3`/`botocore` inside the **controller/EE** Python, not on the EC2 instances listed by the API. Likewise, `kubernetes.core.k8s` typically runs in the control environment and needs the Kubernetes Python client there.
 
-### 11.1. Kiểm tra interpreter của control node
+### 11.1. Inspecting the Control Node Interpreter
 
 ```yaml
 ---
-- name: Chẩn đoán Python SDK của controller
+- name: Diagnose controller Python SDK
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: In đường dẫn Python đang chạy Ansible
+    - name: Print Python path running Ansible
       ansible.builtin.debug:
         var: ansible_playbook_python
 
-    - name: Kiểm tra boto3 trong đúng Python của Ansible
+    - name: Check boto3 inside Ansible's exact Python
       ansible.builtin.command:
         argv:
           - "{{ ansible_playbook_python }}"
@@ -429,12 +429,12 @@ Ví dụ bạn chạy `amazon.aws.ec2_instance_info` với `hosts: localhost` ho
       changed_when: false
 ```
 
-Nếu `import boto3` lỗi khi chạy trong EE, cài thêm Boto3 vào **laptop host bên ngoài container** sẽ không giúp ích. Cần build/sử dụng EE chứa phiên bản Python SDK đã kiểm thử và tương thích với module/collection. Tương tự, nếu chạy từ virtualenv của CI, dependencies phải được cài trong **cùng virtualenv** với Ansible.
+If `import boto3` fails inside an EE, installing Boto3 on the **outer laptop host** will not help. Build/use an EE containing tested Python SDK versions compatible with the module/collection. Similarly, in a CI virtualenv, dependencies must be installed in **the same virtualenv** as Ansible.
 
-### 11.2. Với `delegate_to` phải xét cả delegation context
+### 11.2. With `delegate_to`, Inspect the Delegation Context
 
 ```yaml
-- name: Lấy thông tin EC2 từ controller, không chạy trên từng EC2
+- name: Query EC2 info from controller rather than on each EC2 host
   amazon.aws.ec2_instance_info:
     region: ap-southeast-1
     filters:
@@ -444,16 +444,16 @@ Nếu `import boto3` lỗi khi chạy trong EE, cài thêm Boto3 vào **laptop h
   register: ec2_info
 ```
 
-Đây là một đoạn task minh họa, cần nằm trong playbook có inventory/credentials AWS phù hợp. `delegate_to: localhost` khiến module thực thi tại controller. `run_once` chỉ có ý nghĩa trong phạm vi play/batch; với `serial` nó thường thực hiện **một lần mỗi batch**, không phải đúng một lần toàn chiến dịch.
+This is an illustrative task snippet requiring a playbook with proper AWS inventory/credentials. `delegate_to: localhost` executes the module on the controller. `run_once` applies within the play/batch scope; with `serial` it typically executes **once per batch**, not strictly once across the whole campaign.
 
-Trong các playbooks dùng delegation, hãy kiểm tra interpreter của host **được delegate**; biến interpreter được đánh giá theo delegation context. Đừng máy móc cài SDK trên máy host ban đầu chỉ vì tên host đó xuất hiện đầu dòng lỗi.
+In playbooks using delegation, inspect the interpreter of the **delegated** host; interpreter variables are evaluated in the delegation context. Never blindly install an SDK onto the original target host merely because its hostname appears first on the error line.
 
-### 11.3. Đóng gói dependencies vào EE
+### 11.3. Packaging Dependencies into an EE
 
-Một dự án có thể quản lý dependencies bằng các tệp input cho `ansible-builder`, ví dụ:
+A project can manage dependencies via input files for `ansible-builder`, for example:
 
 ```yaml
-# execution-environment.yml — minh họa cấu trúc Builder v3
+# execution-environment.yml — illustrative Builder v3 structure
 ---
 version: 3
 dependencies:
@@ -462,119 +462,119 @@ dependencies:
 ```
 
 ```yaml
-# requirements.yml — thay version bằng bản được tổ chức duyệt
+# requirements.yml — replace version with an organization-approved release
 ---
 collections:
   - name: amazon.aws
-    version: "<VERSION_DA_KIEM_THU>"
+    version: "<TESTED_VERSION>"
 ```
 
 ```text
-# requirements.txt — ví dụ tên packages, phải pin phiên bản thực tế
+# requirements.txt — example package names; pin actual versions in production
 boto3
 botocore
 ```
 
-Các tệp ở trên chỉ để học cách tổ chức. `<VERSION_DA_KIEM_THU>` là placeholder, **không thể dùng nguyên xi để build**. Trong môi trường thực, pin `ansible-core`/collection/Python SDK, chọn base image đáng tin và xác minh đường dẫn SDK khi chạy image cuối cùng. Cài package trong Dockerfile ngoài môi trường thật của Ansible có thể vẫn để lại hai Python khác nhau.
+The files above are for learning structure. `<TESTED_VERSION>` is a placeholder and **cannot be built verbatim**. In real environments, pin `ansible-core`/collections/Python SDKs, choose a trusted base image, and verify SDK paths when running the final image. Installing packages via Dockerfile outside Ansible's actual Python environment can still leave two separate Pythons.
 
-## 12. Lỗi riêng của `ansible.builtin.apt` và Python hệ thống
+## 12. Specifics of `ansible.builtin.apt` and System Python
 
-Trong Debian/Ubuntu, module `ansible.builtin.apt` có dependency về bindings `python3-apt`. Ví dụ:
+On Debian/Ubuntu, `ansible.builtin.apt` depends on `python3-apt` bindings. For example:
 
 ```yaml
-- name: Đảm bảo curl có mặt trên Debian/Ubuntu
+- name: Ensure curl is present on Debian/Ubuntu
   ansible.builtin.apt:
     name: curl
     state: present
     update_cache: false
 ```
 
-Nếu interpreter đang dùng là một virtualenv không có thư viện `apt` của OS, module có thể báo thiếu `python3-apt`, dù package này đã cài trong Python hệ thống. Một số phiên bản Ansible có khả năng tìm system-owned interpreter hoặc tự cài dependency theo điều kiện của module; không nên dựa vào đó mà bỏ qua kiểm tra.
+If the active interpreter is a virtualenv lacking the OS `apt` library, the module may report `python3-apt` missing even though it is installed in system Python. Some Ansible versions can locate a system-owned interpreter or auto-install dependencies under certain module conditions; do not skip verification based on that.
 
-Quy trình xử lý nên là:
+Recommended resolution flow:
 
-1. Xác nhận managed node thực sự thuộc Debian/Ubuntu.
-2. Đọc `ansible-doc -t module ansible.builtin.apt` để biết requirements và hành vi ở phiên bản core hiện tại.
-3. Kiểm tra `/usr/bin/python3` có import được `apt` hay không, ví dụ:
+1. Confirm the managed node is genuinely Debian/Ubuntu.
+2. Read `ansible-doc -t module ansible.builtin.apt` for requirements and behavior in your core version.
+3. Verify `/usr/bin/python3` can import `apt`, for example:
 
    ```bash
    /usr/bin/python3 -c "import apt; print('python3-apt OK')"
    ```
 
-4. Nếu thiếu, cài gói hệ điều hành `python3-apt` bằng quy trình package management được phép.
-5. Cân nhắc dùng `/usr/bin/python3` cho nhóm tasks quản lý OS thay vì interpreter virtualenv chỉ dành cho ứng dụng.
-6. Chạy lại một task chỉ đọc hoặc task apt trên lab để xác nhận.
+4. If missing, install the OS package `python3-apt` through approved package management.
+5. Consider using `/usr/bin/python3` for OS-management tasks rather than an app-specific virtualenv interpreter.
+6. Re-run a read-only check or `apt` task in the lab to confirm.
 
-Từ `ansible-core 2.19`, `ansible.builtin.apt` có tùy chọn `auto_install_module_deps`; hành vi này có thể giúp tự xử lý thư viện thiếu trong một số điều kiện. Hãy xác định phiên bản và quy tắc vận hành trước khi bật/tắt. Không suy diễn rằng mọi module đều tự cài dependencies tương tự.
+Starting in `ansible-core` 2.19, `ansible.builtin.apt` includes an `auto_install_module_deps` option that can help handle missing libraries under certain conditions. Check your version and operational policy before enabling/disabling it. Never assume every module auto-installs dependencies the same way.
 
-## 13. Python version không tương thích với `ansible-core`
+## 13. Python Version Incompatible with `ansible-core`
 
-Cài được Python không có nghĩa nó đủ mới hoặc tương thích. Khi dùng một `ansible-core` mới để điều khiển Linux host cũ, các module được chuyển sang host có thể sử dụng cú pháp hoặc thư viện chuẩn mà Python quá cũ không hiểu, dẫn đến `SyntaxError`, `ImportError` hoặc lỗi trong `module_utils`.
+Having Python installed does not guarantee it is recent enough or compatible. When a newer `ansible-core` manages older Linux hosts, transferred modules may use syntax or standard library features that an older Python cannot parse, leading to `SyntaxError`, `ImportError`, or `module_utils` failures.
 
-**Không có một ngưỡng phiên bản Python cố định cho mọi phiên bản Ansible.** Cần xem bảng **Control Node Requirements** và **Managed Node Requirements** của **đúng `ansible-core`** đang chạy.
+**There is no single fixed Python version threshold across all Ansible releases.** Consult the **Control Node Requirements** and **Managed Node Requirements** tables for your **exact `ansible-core` version**.
 
-### Cách phân biệt lỗi phiên bản với thiếu package
+### Distinguishing Version Mismatch from Missing Packages
 
-- `ModuleNotFoundError: No module named 'pymysql'`: trước tiên kiểm tra thư viện trong interpreter đã chọn.
-- `SyntaxError` khi Python đang parse mã module chuyển từ Ansible: trước tiên kiểm tra phiên bản Python và khả năng tương thích của `ansible-core`/collection.
-- `ImportError` của một symbol trong thư viện đã cài: có thể do **phiên bản SDK khác yêu cầu** hoặc xung đột dependencies, không chỉ do thiếu hoàn toàn package.
-- `python3 --version` của SSH user khác với interpreter Ansible chọn: không được kết luận tương thích dựa trên bản Python mặc định trong shell.
+- `ModuleNotFoundError: No module named 'pymysql'`: check libraries in the selected interpreter first.
+- `SyntaxError` while Python parses module code sent by Ansible: check Python version and `ansible-core`/collection compatibility first.
+- `ImportError` of a specific symbol in an installed library: may indicate an **SDK version mismatch** or dependency conflict rather than a completely missing package.
+- SSH user's `python3 --version` differs from Ansible's chosen interpreter: never judge compatibility from the default shell Python alone.
 
-Ví dụ nếu managed host chỉ có Python không còn được `ansible-core` hiện tại hỗ trợ, có thể:
+If a managed host only has a Python version no longer supported by your current `ansible-core`, options include:
 
-1. Nâng cấp runtime Python được tổ chức hỗ trợ trên host.
-2. Chạy phiên bản `ansible-core`/EE **được hỗ trợ** cho hệ thống đó trong một lộ trình chuyển tiếp đã kiểm duyệt.
-3. Dùng API hoặc phương thức quản trị khác phù hợp thiết bị nếu không thể chạy Python module.
+1. Upgrade to an organization-supported Python runtime on the host.
+2. Run a **supported** `ansible-core`/EE version for that system under a reviewed transition plan.
+3. Use APIs or platform-appropriate management methods if Python modules cannot run.
 
-Không tùy tiện hạ phiên bản Ansible toàn tổ chức hoặc tạo symlink `/usr/bin/python` sang interpreter ngẫu nhiên chỉ để lỗi biến mất. Cần xét bảo mật, supported lifecycle và tác động tới các hosts khác.
+Never arbitrarily downgrade Ansible organization-wide or point `/usr/bin/python` symlinks at random interpreters just to make errors vanish. Weigh security, supported lifecycle, and impact on other hosts.
 
-## 14. Các trường hợp thực tế thường gây nhầm lẫn
+## 14. Commonly Confused Real-World Cases
 
-### 14.1. Một host có hai Python interpreters
+### 14.1. One Host with Two Python Interpreters
 
-Giả sử trên `db-lab-01`:
-
-```text
-/usr/bin/python3                     # Python của hệ điều hành
-/opt/automation/venv/bin/python      # Python của virtualenv automation
-```
-
-PyMySQL chỉ được cài ở virtualenv, nhưng inventory đặt `ansible_python_interpreter: /usr/bin/python3`. Task MySQL sẽ báo thiếu `pymysql`. Có hai hướng hợp lệ: cài driver vào interpreter được chọn theo chính sách, hoặc chọn interpreter virtualenv **nếu tương thích với tất cả modules mà playbook dùng**. Không sửa bằng `pip install` trong một virtualenv thứ ba.
-
-### 14.2. Chạy bằng Execution Environment khác laptop
-
-Laptop có `boto3` nhưng Controller/AWX dùng EE image thiếu Boto3. Job cloud API thất bại trên AWX, trong khi lệnh chạy trên laptop thành công. Điểm khác biệt nằm ở **image/runtime**; cần pin SDK vào EE và kiểm tra bằng một job chẩn đoán trong chính EE đó.
-
-### 14.3. SSH thành công nhưng `ping` lỗi
-
-SSH chỉ chứng minh kết nối và xác thực cơ bản, chưa chứng minh Python module chạy được. Dùng `raw` để kiểm tra path và version. Nếu Python phù hợp đã tồn tại nhưng inventory pin sai `/usr/bin/python`, sửa phạm vi `ansible_python_interpreter` thay vì cài Python thứ hai.
-
-### 14.4. Router/network device không có Python
-
-Với Cisco IOS/Arista EOS/Junos, các playbooks thường dùng `ansible.netcommon.network_cli`, `httpapi` hoặc `netconf` cùng modules của collection nền tảng. Không dùng `ansible.builtin.ping` kiểu Linux như bài test chính và không cố `apt install python3` lên router. Nếu lỗi thiếu `ncclient`, cài ở Python của EE/controller nơi chạy NETCONF plugin theo yêu cầu module.
-
-### 14.5. Ansible Vault báo lỗi nhưng không phải Python
-
-Ví dụ `Decryption failed`, `Attempting to decrypt but no vault secrets found` hoặc `ERROR! Attempting to decrypt...` thường liên quan khóa giải mã, `vault-id` hoặc cách secret được cấp vào EE. **Không sửa `ansible_python_interpreter`** để khắc phục lỗi Vault. Đối chiếu đúng Vault password source, vault-id, mounts và quyền đọc tệp trong container mà không đưa secret ra log.
-
-## 15. Kiểm tra trước khi áp dụng sửa chữa trên nhiều máy
-
-Một quy trình vận hành an toàn:
+Suppose `db-lab-01` has:
 
 ```text
-1. Xác nhận chính xác inventory + --list-hosts + --limit một máy lỗi
-2. Thu thập ansible-core/EE/Python version và traceback đã ẩn secrets
-3. Dùng raw trên Linux khi module Python chưa chạy
-4. Xác định interpreter được discovery hoặc inventory chọn
-5. Kiểm tra import bằng chính interpreter và đúng nơi thực thi module
-6. Sửa đúng nơi với phạm vi hẹp nhất: host_vars, group_vars, EE hoặc package
-7. Thử ping/setup/module chỉ đọc trên host lỗi
-8. So sánh host tốt và host lỗi
-9. Thử trong lab/staging, --syntax-check, --check khi module hỗ trợ
-10. Sau khi có kết quả mới triển khai batch nhỏ tới production
+/usr/bin/python3                     # Operating system Python
+/opt/automation/venv/bin/python      # Automation virtualenv Python
 ```
 
-Các lệnh kiểm tra host mục tiêu:
+PyMySQL is installed only in the virtualenv, yet inventory sets `ansible_python_interpreter: /usr/bin/python3`. The MySQL task reports missing `pymysql`. Two valid fixes exist: install the driver into the selected interpreter per policy, or select the virtualenv interpreter **if compatible with all modules used by the playbook**. Never fix it by running `pip install` inside a third virtualenv.
+
+### 14.2. Execution Environment Differs from Laptop
+
+A laptop has `boto3`, yet Controller/AWX uses an EE image lacking Boto3. Cloud API jobs fail in AWX while succeeding from the laptop. The difference is **image/runtime**; pin the SDK in the EE and verify with a diagnostic job inside that exact EE.
+
+### 14.3. SSH Succeeds Yet `ping` Fails
+
+SSH proves only basic connection and authentication, not that Python modules can run. Use `raw` to inspect paths and versions. If a compatible Python already exists yet inventory pinned `/usr/bin/python` incorrectly, fix the scoped `ansible_python_interpreter` instead of installing a second Python.
+
+### 14.4. Routers/Network Devices Lack Python
+
+For Cisco IOS/Arista EOS/Junos, playbooks typically use `ansible.netcommon.network_cli`, `httpapi`, or `netconf` alongside platform collection modules. Do not use Linux-style `ansible.builtin.ping` as the primary check and never attempt `apt install python3` on a router. If `ncclient` is reported missing, install it in the controller/EE Python running the NETCONF plugin per module requirements.
+
+### 14.5. Ansible Vault Fails—Not a Python Issue
+
+Messages like `Decryption failed`, `Attempting to decrypt but no vault secrets found`, or `ERROR! Attempting to decrypt...` usually involve decryption keys, `vault-id`, or how secrets are supplied to the EE. **Do not change `ansible_python_interpreter`** to troubleshoot Vault errors. Check the Vault password source, `vault-id`, mounts, and container file read permissions without printing secrets to logs.
+
+## 15. Pre-Rollout Checks Before Multi-Host Remediation
+
+A safe operational workflow:
+
+```text
+1. Confirm exact inventory + --list-hosts + --limit one failing host
+2. Gather ansible-core/EE/Python versions and redacted traceback
+3. Use raw on Linux when Python modules cannot run
+4. Identify discovered or inventory-selected interpreter
+5. Check imports with exact interpreter at actual execution location
+6. Fix at narrowest scope: host_vars, group_vars, EE, or package
+7. Re-test ping/setup/read-only module on failing host
+8. Compare healthy host vs failing host
+9. Test in lab/staging, --syntax-check, --check where supported
+10. Roll out in small production batches once verified
+```
+
+Commands to verify target scope:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -585,98 +585,98 @@ ansible-playbook -i inventories/staging/hosts.yml \
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/verify-python.yml --syntax-check
 
-# Chạy playbook chẩn đoán chỉ đọc trên một host được chọn.
+# Run read-only diagnostic playbook on one selected host.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/verify-python.yml --limit stage-app-01
 ```
 
-Tên `verify-python.yml` chỉ là tên ví dụ cho playbook kiểm tra được đội vận hành tạo trong project. Những lệnh `--list-hosts` và `--syntax-check` **không xác minh interpreter trên remote**; chỉ khi thực hiện các tasks kiểm tra thực tế mới biết kết quả.
+`verify-python.yml` is just an example name for a project diagnostic playbook. `--list-hosts` and `--syntax-check` **do not verify the remote interpreter**; only running actual probe tasks reveals the runtime outcome.
 
-### Kết quả cần ghi vào ticket hoặc báo cáo
+### Fields to Record in a Ticket or Report
 
-| Trường | Ví dụ không nhạy cảm |
+| Field | Non-Sensitive Example |
 | --- | --- |
 | Host/group | `stage-app-01` / `app_servers` |
 | Task/module | `community.mysql.mysql_user` |
-| Connection/delegation | SSH đến host hoặc `delegate_to: localhost` |
-| Controller runtime | `ansible-core` version và EE image digest |
-| Interpreter mục tiêu | `/usr/bin/python3` |
-| Python version | Bản thực tế do `python --version` trả về |
-| Missing import | `pymysql`, `boto3` hoặc `apt` |
-| Thay đổi được thực hiện | Cài package đúng Python hoặc sửa inventory path |
-| Kết quả xác minh | `ping` PASS, import PASS, task chỉ đọc PASS |
+| Connection/delegation | SSH to host or `delegate_to: localhost` |
+| Controller runtime | `ansible-core` version and EE image digest |
+| Target interpreter | `/usr/bin/python3` |
+| Python version | Actual output from `python --version` |
+| Missing import | `pymysql`, `boto3`, or `apt` |
+| Change applied | Installed package in target Python or fixed inventory path |
+| Verification result | `ping` PASS, import PASS, read-only task PASS |
 
-Không copy cả `ansible-inventory --host`, `-vvvv` hoặc traceback chứa password/API tokens vào ticket công khai. Hạn chế verbosity; dùng `no_log: true` với tasks có dữ liệu nhạy cảm và lưu log chẩn đoán tại nơi được kiểm soát.
+Never copy full `ansible-inventory --host`, `-vvvv` dumps, or tracebacks containing passwords/API tokens into public tickets. Limit verbosity, apply `no_log: true` on tasks handling sensitive data, and store diagnostic logs in access-controlled storage.
 
-## 16. Những phương án “chữa nhanh” nên tránh
+## 16. "Quick Fixes" to Avoid
 
-| Cách làm rủi ro | Vì sao không đúng | Cách thay thế |
+| Risky Practice | Why It Is Wrong | Alternative |
 | --- | --- | --- |
-| Cài `pip3 install ...` trên controller cho mọi lỗi import | Module có thể chạy trên managed host | Xác định nơi module thực thi và interpreter cụ thể |
-| Đặt toàn bộ host `ansible_python_interpreter: /usr/bin/python3` | Host khác OS hoặc interpreter không ở đường dẫn đó | Pin theo nhóm đã kiểm tra hoặc dùng discovery |
-| Tạo symlink `/usr/bin/python` đến Python mới | Có thể phá script hệ thống/ứng dụng và che lỗi version | Dùng inventory variable, cài Python chuẩn theo OS |
-| Dùng `pip --break-system-packages` trên production | Có thể phá vỡ quản lý package của OS | OS packages hoặc virtualenv được quản lý |
-| Hạ `ansible-core` không kiểm thử vì Python host cũ | Có thể mất bản vá bảo mật và tính tương thích modules khác | Kế hoạch hỗ trợ/upgrade interpreter có kiểm chứng |
-| Xóa `gather_facts` khi `setup` lỗi rồi bỏ qua | Task sau vẫn có thể cần Python | Dùng `gather_facts: false` chỉ cho bootstrap bằng `raw`, sau đó xác minh |
-| Coi `ansible.builtin.ping` là ICMP connectivity check | Nó cần Python module trên Linux | Phân biệt kiểm tra mạng SSH và thực thi module |
-| Dùng `-vvvv` rồi công khai toàn bộ log | Có thể lộ inventory/secrets | Chỉ trích xuất thông tin cần thiết và kiểm soát quyền xem |
-| Thêm Python vào immutable network appliance | Không phù hợp nền tảng | Dùng modules network collections và controller-side deps |
-| Cài SDK vào container runtime đang chạy nhưng không rebuild EE | Thay đổi mất đi ở lần chạy sau | Pin dependencies trong EE build rồi phát hành image mới |
+| Running `pip3 install ...` on controller for every import error | Module may actually run on managed host | Identify module execution location and exact interpreter |
+| Setting `ansible_python_interpreter: /usr/bin/python3` for all hosts | Hosts with other OSes or paths will break | Pin per verified group or use discovery |
+| Creating `/usr/bin/python` symlink to a newer Python | Can break OS/app scripts and mask version bugs | Use inventory variable; install distro-supported Python |
+| Using `pip --break-system-packages` in production | Can corrupt OS package management | Use OS packages or managed virtualenvs |
+| Downgrading `ansible-core` untested for old host Python | Drops security fixes and breaks other module compatibility | Follow an approved interpreter upgrade/support plan |
+| Removing `gather_facts` after `setup` fails and ignoring it | Downstream tasks may still need Python | Use `gather_facts: false` only for `raw` bootstrap, then verify |
+| Treating `ansible.builtin.ping` as an ICMP check | It requires a Python module on Linux | Separate SSH network checks from module execution |
+| Running `-vvvv` and publishing full logs | Can expose inventory/secrets | Extract only needed details and control viewer access |
+| Adding Python to immutable network appliances | Wrong platform model | Use network collection modules and controller-side deps |
+| Installing SDKs into a live container without rebuilding EE | Changes vanish on next run | Pin dependencies in EE build and release a new image |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập 1 — Phân loại lỗi
+### Exercise 1 — Classify Errors
 
-Với bốn lỗi `/usr/bin/python: not found`, `No module named 'boto3'` ở một task `delegate_to: localhost`, `couldn't resolve module/action` và `SyntaxError` trong mã module, hãy chỉ rõ:
+Given `/usr/bin/python: not found`, `No module named 'boto3'` in a `delegate_to: localhost` task, `couldn't resolve module/action`, and `SyntaxError` in module code, specify for each:
 
-1. Lỗi có khả năng xảy ra ở controller hay managed host?
-2. Bước kiểm tra đầu tiên bằng công cụ nào?
-3. Điều kiện nào mới cho phép cài thư viện hoặc thay Python?
+1. Is the failure likely on the controller or managed host?
+2. Which tool/command is the first diagnostic step?
+3. What conditions must be met before installing a library or changing Python?
 
-### Bài tập 2 — Phân tích hai Python trên một host
+### Exercise 2 — Analyze Two Pythons on One Host
 
-Host lab có `/usr/bin/python3` và `/opt/automation/venv/bin/python`; driver `pymysql` chỉ có trong virtualenv. Inventory lại trỏ `/usr/bin/python3`. Hãy viết hai lệnh `raw` kiểm tra import cho từng đường dẫn và đề xuất vị trí pin `ansible_python_interpreter` khi thích hợp.
+A lab host has `/usr/bin/python3` and `/opt/automation/venv/bin/python`; `pymysql` exists only in the virtualenv, while inventory points to `/usr/bin/python3`. Write two `raw` import-check commands (one per path) and propose where `ansible_python_interpreter` should be pinned if appropriate.
 
-### Bài tập 3 — Bootstrap Debian/Ubuntu minimal
+### Exercise 3 — Minimal Debian/Ubuntu Bootstrap
 
-Trong một VM lab được phép, chuẩn bị inventory nhóm `debian_bootstrap_lab`, dùng playbook ở mục 8 để cài `python3` và `python3-apt` nếu thiếu. Đối chiếu đầu ra `raw` trước và `ping` sau, ghi lại lý do phải có `gather_facts: false`.
+On an authorized lab VM, prepare a `debian_bootstrap_lab` inventory group and use the playbook from Section 8 to install `python3` and `python3-apt` if missing. Compare `raw` output before and `ping` after, noting why `gather_facts: false` is required.
 
-### Bài tập 4 — Thiếu SDK trong EE
+### Exercise 4 — Missing SDK in an EE
 
-Trong một EE lab không có Boto3, thử chạy playbook chỉ đọc ở `localhost` với `import boto3`. Phân tích vì sao cài Boto3 ở máy host hoặc một EC2 không sửa được. Mô tả cách cập nhật dependency file, rebuild image, pin version và xác minh bằng đúng EE mới.
+In a lab EE lacking Boto3, run a read-only `localhost` playbook importing `boto3`. Explain why installing Boto3 on the outer host or an EC2 instance does not fix it. Describe updating dependency files, rebuilding the image, pinning versions, and verifying inside the new EE.
 
-### Bài tập 5 — Lỗi `apt` với virtualenv
+### Exercise 5 — `apt` Error with a Virtualenv
 
-Giả sử Python venv có thể chạy `ping` nhưng `ansible.builtin.apt` báo thiếu `apt`. Hãy chỉ ra nơi có thể có `python3-apt`, cách kiểm tra `/usr/bin/python3 -c 'import apt'` và cách chọn interpreter cho tasks quản lý OS mà không phá các modules khác.
+Suppose a Python venv runs `ping` cleanly yet `ansible.builtin.apt` reports missing `apt`. Identify where `python3-apt` may reside, how to run `/usr/bin/python3 -c 'import apt'`, and how to choose an interpreter for OS-management tasks without breaking other modules.
 
-### Bài tập 6 — Quy trình kiểm soát phạm vi
+### Exercise 6 — Scope-Control Workflow
 
-Bạn có 80 hosts, trong đó 3 hosts bị lỗi discovery sau khi nâng cấp OS. Hãy đề xuất quy trình thí nghiệm với `--limit` từng host, so sánh host khỏe/bị lỗi, kiểm tra `ansible-config dump` và ghi nhận results trước khi thay đổi `group_vars` dùng chung.
+Out of 80 hosts, 3 fail interpreter discovery after an OS upgrade. Propose a diagnostic plan using per-host `--limit`, comparing healthy vs failing hosts, inspecting `ansible-config dump`, and recording results before modifying shared `group_vars`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao SSH thành công nhưng `ansible.builtin.ping` vẫn có thể thất bại?
-2. `ansible_python_interpreter` khác `ansible_playbook_python` ở điểm nào?
-3. Vì sao cùng chạy lệnh `pip3 show pymysql` trên host vẫn có thể không đúng Python Ansible sử dụng?
-4. `ansible.builtin.raw` hữu ích thế nào khi không có Python, và giới hạn của nó là gì?
-5. Vì sao `gather_facts: false` cần thiết khi bootstrap Python tối giản?
-6. Nếu `amazon.aws.ec2_instance_info` thiếu `boto3` trên `localhost`, cài thư viện ở đâu?
-7. Thiếu `community.mysql` trong collections khác với thiếu `pymysql` như thế nào?
-8. Vì sao nên kiểm tra `ansible-core`/Python compatibility thay vì sửa lỗi `SyntaxError` bằng cách cài thêm SDK?
-9. Vì sao `ansible.builtin.apt` có thể không tìm thấy `python3-apt` dù OS đã cài gói?
-10. Những thông tin nào cần ghi lại để có thể tái lập lỗi mà không làm lộ secrets?
+1. Why can `ansible.builtin.ping` still fail even when SSH succeeds?
+2. How does `ansible_python_interpreter` differ from `ansible_playbook_python`?
+3. Why might running `pip3 show pymysql` on a host not reflect the Python Ansible actually uses?
+4. How is `ansible.builtin.raw` helpful when Python is missing, and what are its limitations?
+5. Why is `gather_facts: false` needed when bootstrapping minimal hosts without Python?
+6. If `amazon.aws.ec2_instance_info` lacks `boto3` on `localhost`, where should the library be installed?
+7. How does missing `community.mysql` in collections differ from missing `pymysql`?
+8. Why should you check `ansible-core`/Python compatibility instead of trying to fix a `SyntaxError` by installing extra SDKs?
+9. Why might `ansible.builtin.apt` fail to find `python3-apt` even when the OS package is installed?
+10. Which details should be recorded to reproduce a failure without leaking secrets?
 
-## 18. Ghi nhớ khi chẩn đoán
+## 18. Diagnostic Takeaways
 
-Điều tra lỗi Python trong Ansible hiệu quả nhất khi tuân theo chuỗi: **xác định nơi module thực thi → tìm interpreter được dùng → kiểm tra phiên bản → kiểm tra import dependency trong đúng interpreter → sửa ở phạm vi nhỏ nhất → chạy lại task chỉ đọc**. `raw` giúp bootstrap những máy Linux thiếu Python, còn `ansible_python_interpreter` cho phép chọn đường dẫn cụ thể khi discovery chưa phù hợp. Với modules chạy tại `localhost` hoặc trong EE, hãy cài dependencies tại chính Python thực thi Ansible và xây dựng runtime tái lập được; đừng cài lên managed nodes không liên quan.
+Investigating Python issues in Ansible works best in sequence: **determine where the module runs → identify the active interpreter → check version → test dependency import inside that exact interpreter → apply the narrowest fix → re-run a read-only task**. `raw` helps bootstrap Linux hosts lacking Python, while `ansible_python_interpreter` pins an explicit path when discovery falls short. For modules running on `localhost` or in an EE, install dependencies in the exact Python running Ansible and build reproducible runtimes rather than modifying unrelated managed nodes.
 
-Trước khi áp dụng thay đổi hàng loạt, luôn đối chiếu inventory, kết nối, phiên bản `ansible-core`/collections, quyền Vault và phạm vi tác vụ. Mục tiêu cuối cùng không phải “ẩn thông báo lỗi”, mà là **một cấu hình Ansible có thể giải thích, kiểm chứng và duy trì ổn định trên nhiều máy**.
+Before broad rollouts, always verify inventory, connections, `ansible-core`/collection versions, Vault permissions, and task scope. The ultimate goal is not "hiding error messages," but **an Ansible configuration that is explainable, verifiable, and stable across many hosts**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Ansible — Interpreter Discovery](https://docs.ansible.com/projects/ansible/latest/reference_appendices/interpreter_discovery.html)
 - [Ansible — Configuration Settings: INTERPRETER_PYTHON](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html)
-- [Ansible — Installing Ansible: control và managed node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html)
+- [Ansible — Installing Ansible: control and managed node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html)
 - [Ansible — `ansible.builtin.raw` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/raw_module.html)
 - [Ansible — `ansible.builtin.ping` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html)
 - [Ansible — `ansible.builtin.setup` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/setup_module.html)

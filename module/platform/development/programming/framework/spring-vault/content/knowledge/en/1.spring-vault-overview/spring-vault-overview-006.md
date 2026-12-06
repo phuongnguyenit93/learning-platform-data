@@ -1,74 +1,74 @@
-# Phân biệt Spring Vault với Spring Cloud Vault và Spring Security
+# Distinguishing Spring Vault from Spring Cloud Vault and Spring Security
 
-> **Chương:** Bản đồ Spring Vault  
-> **Bối cảnh:** Cả ba dự án đều xuất hiện trong ứng dụng Spring Boot có yêu cầu bảo mật, nhưng trả lời **ba câu hỏi khác nhau**: ứng dụng Java gọi HashiCorp Vault bằng cách nào, secret được đưa vào cấu hình Spring ra sao, và ai được phép gọi API nghiệp vụ của ứng dụng.
+> **Chapter:** Spring Vault Map  
+> **Context:** All three projects appear in Spring Boot applications with security requirements, yet they answer **three different questions**: how the Java application calls HashiCorp Vault, how secrets are loaded into Spring configuration, and who is allowed to call the application's business APIs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích chính xác mục đích và ranh giới của **Spring Vault**, **Spring Cloud Vault** và **Spring Security**.
-2. Phân biệt **Vault token của workload** với **JWT/access token của người dùng gọi REST API**, cũng như Vault policy với phân quyền ở Spring Security.
-3. Quyết định khi nào nên gọi `VaultOperations`/`VaultTemplate` trực tiếp, khi nào dùng `spring.config.import: vault://` và khi nào dùng cả hai.
-4. Mô tả đường đi của một secret trong giai đoạn khởi động ứng dụng và trong một request nghiệp vụ.
-5. Thiết kế ví dụ ứng dụng có Spring Security ở cổng vào, Spring Vault ở cổng ra và Vault server áp policy tối thiểu.
-6. Đánh giá lỗi, vòng đời token/lease, rotation, giám sát và kiểm thử tích hợp theo đúng trách nhiệm của từng lớp.
+1. Explain accurately the purpose and boundaries of **Spring Vault**, **Spring Cloud Vault**, and **Spring Security**.
+2. Distinguish a **workload's Vault token** from a **user's JWT/access token calling a REST API**, as well as Vault policies from Spring Security authorization.
+3. Decide when to call `VaultOperations`/`VaultTemplate` directly, when to use `spring.config.import: vault://`, and when to combine both.
+4. Trace the path of a secret during application startup and during a business request.
+5. Design an application example with Spring Security at the ingress, Spring Vault at the egress, and Vault server enforcing least-privilege policies.
+6. Evaluate errors, token/lease lifecycles, rotation, monitoring, and integration testing according to each layer's responsibilities.
 
-## 1. Ba tên gần nhau, ba vai trò khác nhau
+## 1. Three Similar Names, Three Different Roles
 
-Một ứng dụng `orders-service` cần nhận JWT từ frontend, gọi API thanh toán bằng key bí mật, và sử dụng tài khoản PostgreSQL. Người mới học Spring dễ cho rằng chỉ cần thêm một thư viện “security” hoặc “vault” thì tất cả hoạt động đều tự có. Thực tế:
+An `orders-service` application needs to accept JWTs from a frontend, call a payment API using a secret key, and use a PostgreSQL account. Beginners in Spring often assume adding one "security" or "vault" library handles everything automatically. In reality:
 
-- **Spring Security** bảo vệ **điểm vào của ứng dụng**, ví dụ xác thực JWT của khách hàng, kiểm tra quyền `orders:write`, bảo vệ phương thức/service và các luồng đăng nhập ứng dụng.
-- **Spring Vault** cung cấp **client Java để nói chuyện với HashiCorp Vault**, ví dụ `VaultOperations`/`VaultTemplate` đọc KV v2, lấy credential động, gọi Transit hoặc PKI. Vault server, không phải Spring Vault, xác thực workload và quyết định policy.
-- **Spring Cloud Vault** tích hợp Vault vào **hệ thống cấu hình Spring**, đưa các secret được phép đọc thành properties trong `Environment`/`PropertySource`; nó được xây dựng trên các cơ chế client Vault và thường phục vụ lúc bootstrap hoặc chuẩn bị cấu hình.
+- **Spring Security** protects **the application's entry points**, such as verifying customer JWTs, checking `orders:write` authority, securing methods/services, and handling application login flows.
+- **Spring Vault** provides a **Java client for talking to HashiCorp Vault**, such as `VaultOperations`/`VaultTemplate` reading KV v2, obtaining dynamic credentials, or calling Transit and PKI. The Vault server—not Spring Vault—authenticates the workload and enforces policies.
+- **Spring Cloud Vault** integrates Vault into **Spring's configuration system**, exposing authorized secrets as properties in `Environment`/`PropertySource`; it builds on Vault client mechanisms and typically operates during bootstrap or configuration preparation.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Spring Vault | Spring Cloud Vault | Spring Security |
+| Criterion | Spring Vault | Spring Cloud Vault | Spring Security |
 |---|---|---|---|
-| Câu hỏi chính | Java gọi Vault API thế nào? | Lấy cấu hình nhạy cảm từ Vault vào Spring thế nào? | Ai được gọi API/phương thức của ứng dụng? |
-| Điểm tích hợp | `VaultOperations`, `VaultTemplate`, auth/session, engine operations | Config Data / `PropertySource`, cấu hình nguồn KV/credential tùy phiên bản | `SecurityFilterChain`, authentication, authorization, method security |
-| Thời điểm điển hình | Khi code quyết định ở runtime; cũng có thể lúc khởi động | Chủ yếu trong bootstrap/config loading; refresh phải thiết kế riêng | Mỗi HTTP request, lời gọi method và luồng security liên quan |
-| Token thường làm việc với | Vault token của workload | Vault token của workload để đọc nguồn config | Access token/JWT hoặc session của caller ứng dụng |
-| Quyền được kiểm tra ở đâu? | Vault server kiểm tra policy với request client gửi | Vault server kiểm tra các path nguồn config được đọc | Spring Security kiểm tra quy tắc của ứng dụng |
-| Engine/chức năng đặc trưng | KV, Database, Transit, PKI và API Vault khác | KV và nguồn cấu hình/credential được hỗ trợ | OAuth2 Resource Server, OAuth2 Client, HTTP/method authorization |
-| Có thể dùng độc lập? | Có | Có thể sử dụng qua starter/tích hợp phù hợp; bên dưới dựa vào thư viện client Vault | Có |
-| Có thay Vault server được không? | Không | Không | Không |
+| Primary question | How does Java call Vault APIs? | How are sensitive configs loaded from Vault into Spring? | Who is allowed to call the application's APIs/methods? |
+| Integration point | `VaultOperations`, `VaultTemplate`, auth/session, engine operations | Config Data / `PropertySource`, KV/credential source config depending on version | `SecurityFilterChain`, authentication, authorization, method security |
+| Typical timing | Whenever code decides at runtime; also usable at startup | Mainly during bootstrap/config loading; refresh must be designed explicitly | Every HTTP request, method invocation, and security flow |
+| Token typically handled | Workload's Vault token | Workload's Vault token to read config sources | Application caller's access token/JWT or session |
+| Where are permissions checked? | Vault server checks policies against requests sent by the client | Vault server checks the config source paths being read | Spring Security checks application rules |
+| Signature engines/features | KV, Database, Transit, PKI, and other Vault APIs | KV and supported config/credential sources | OAuth2 Resource Server, OAuth2 Client, HTTP/method authorization |
+| Usable standalone? | Yes | Usable via an appropriate starter/integration; builds on the Vault client library underneath | Yes |
+| Can it replace the Vault server? | No | No | No |
 
-**Ba thư viện không phải ba lựa chọn loại trừ nhau.** Một ứng dụng có thể dùng Spring Security để bảo vệ REST API, Spring Cloud Vault để nạp một API key vào cấu hình khi khởi động và Spring Vault để gọi Transit theo từng nghiệp vụ.
+**The three libraries are not mutually exclusive choices.** A single application can use Spring Security to protect REST APIs, Spring Cloud Vault to load an API key into configuration at startup, and Spring Vault to call Transit per business operation.
 
-## 2. Sơ đồ kiến trúc và đường đi dữ liệu
+## 2. Architecture Diagram and Data Flow
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng / frontend<br/>access token"] -->|HTTPS| SEC["Spring Security<br/>filter chain + method auth"]
+    USER["End user / frontend<br/>access token"] -->|HTTPS| SEC["Spring Security<br/>filter chain + method auth"]
 
     subgraph APP["JVM: orders-service"]
         SEC --> API["Controller / business service"]
-        ENV["Spring Environment<br/>cấu hình app"]
+        ENV["Spring Environment<br/>app configuration"]
         SV["Spring Vault<br/>VaultOperations / VaultTemplate"]
         SCV["Spring Cloud Vault<br/>Config Data integration"]
-        API -->|"Lấy property khi cần"| ENV
-        API -->|"Gọi Vault API runtime"| SV
-        SCV -->|"Nạp properties"| ENV
+        API -->|"Reads property when needed"| ENV
+        API -->|"Calls Vault API at runtime"| SV
+        SCV -->|"Loads properties"| ENV
     end
 
-    ID["Danh tính workload<br/>Kubernetes / IAM / AppRole"] --> VA["Vault auth method<br/>+ token"]
+    ID["Workload identity<br/>Kubernetes / IAM / AppRole"] --> VA["Vault auth method<br/>+ token"]
     SV -->|"HTTPS + Vault token"| VA
     SCV -->|"HTTPS + Vault token"| VA
-    VA --> POL["Vault policies<br/>theo path + capability"]
+    VA --> POL["Vault policies<br/>by path + capability"]
     POL --> EN["Secrets engines<br/>KV / Database / Transit / PKI"]
-    API -->|"Gọi với API key hoặc DB credential"| TARGET["Dịch vụ đích<br/>payment / database"]
+    API -->|"Calls with API key or DB credential"| TARGET["Target service<br/>payment / database"]
 ~~~
 
-Sơ đồ có **hai đường bảo mật độc lập**:
+The diagram has **two independent security paths**:
 
-1. **Phía vào:** người dùng hoặc ứng dụng khách gọi `orders-service`. Spring Security xác thực caller và đánh giá quyền nghiệp vụ.
-2. **Phía ra:** `orders-service` tự chứng minh danh tính **workload** với Vault; Vault cấp token theo role rồi áp policy khi service đọc secret hoặc gọi engine.
+1. **Inbound:** users or client apps call `orders-service`. Spring Security authenticates the caller and evaluates business permissions.
+2. **Outbound:** `orders-service` proves its own **workload** identity to Vault; Vault issues a token per role and enforces policies when the service reads secrets or invokes engines.
 
-Với cấu hình thông thường, nhiều người dùng đầu cuối **cùng đi qua một danh tính Vault của service**. Điều này không sai nếu kiến trúc chủ ý dùng workload identity, nhưng nghĩa là **Vault không thể thay Spring Security quyết định người dùng A có được xử lý đơn hàng B không**.
+In a typical configuration, many end users **pass through the same service Vault identity**. That is valid when the architecture intentionally uses workload identity, yet it means **Vault cannot replace Spring Security in deciding whether user A may process order B**.
 
-### Hình dung bằng một request
+### Visualizing a Single Request
 
 ~~~mermaid
 sequenceDiagram
@@ -81,44 +81,44 @@ sequenceDiagram
     participant P as Payment provider
 
     U->>S: POST /orders/42/payment<br/>Authorization: Bearer user-JWT
-    S->>S: Xác thực JWT + kiểm tra quyền/ownership
-    alt Người dùng không được phép
-        S-->>U: 401 hoặc 403
-    else Người dùng có quyền
-        S->>B: Xử lý thanh toán
+    S->>S: Verify JWT + check permissions/ownership
+    alt User is not authorized
+        S-->>U: 401 or 403
+    else User is authorized
+        S->>B: Process payment
         B->>C: KV v2 get("prod/orders/payment")
-        C->>V: Vault HTTPS request với workload token
-        V->>V: Xác thực token + policy read trên path
-        V-->>C: API key hoặc lỗi Vault
-        C-->>B: Dữ liệu secret được phép đọc
-        B->>P: Gọi cổng thanh toán bằng API key
-        P-->>B: Kết quả giao dịch
-        B-->>U: Kết quả nghiệp vụ, không chứa API key
+        C->>V: Vault HTTPS request with workload token
+        V->>V: Verify token + read policy on path
+        V-->>C: API key or Vault error
+        C-->>B: Secret data permitted for reading
+        B->>P: Call payment gateway using API key
+        P-->>B: Transaction result
+        B-->>U: Business result, without API key
     end
 ~~~
 
-Nếu Spring Security từ chối trước khi gọi service, **không cần gọi Vault**. Nếu người dùng được phép nhưng Vault policy từ chối, lỗi đó thuộc **quyền của workload đối với Vault**, không phải lỗi JWT của người dùng. Ứng dụng cần xử lý và ghi nhận theo đúng nguồn lỗi.
+If Spring Security denies the request before reaching the service, **no call to Vault is needed**. If the user is authorized yet a Vault policy denies access, that error pertains to **the workload's permissions in Vault**, not the user's JWT. The application must handle and log errors according to the true source.
 
-## 3. Spring Vault: client Java truy cập Vault tại thời điểm cần
+## 3. Spring Vault: Java Client Accessing Vault When Needed
 
-**Spring Vault** là lựa chọn trực tiếp khi Java code phải tương tác với Vault API: đọc KV secret, yêu cầu credential Database động, theo dõi token/lease, gọi Transit encrypt/decrypt hoặc PKI issue/sign. Một số thành phần chính:
+**Spring Vault** is the direct choice whenever Java code must interact with Vault APIs: reading KV secrets, requesting dynamic Database credentials, tracking tokens/leases, calling Transit encrypt/decrypt, or PKI issue/sign. Core components include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `VaultOperations` | Interface thao tác Vault; business code nên phụ thuộc interface khi phù hợp |
-| `VaultTemplate` | Implementation đồng bộ thường dùng của `VaultOperations` |
-| `VaultKeyValueOperations` | API chuyên biệt cho KV; phân biệt KV v1 và KV v2 |
-| `VaultEndpoint` | Thông tin địa chỉ Vault server, không phải đường dẫn secret |
-| `ClientAuthentication` | Chiến lược đăng nhập Vault hoặc cung cấp Vault token |
-| `SessionManager` | Cung cấp token cho client, quản lý phiên theo implementation |
-| `LifecycleAwareSessionManager` | Có khả năng xử lý renewal và lifecycle của token đủ điều kiện |
-| `SecretLeaseContainer` | Có thể quản lý lease/rotation cho secret được đăng ký theo cấu hình |
+| `VaultOperations` | Vault operations interface; business code should depend on the interface when appropriate |
+| `VaultTemplate` | Commonly used synchronous implementation of `VaultOperations` |
+| `VaultKeyValueOperations` | Dedicated KV API; distinguishes KV v1 and KV v2 |
+| `VaultEndpoint` | Vault server address details, not a secret path |
+| `ClientAuthentication` | Strategy to log into Vault or supply a Vault token |
+| `SessionManager` | Supplies tokens to the client and manages sessions per implementation |
+| `LifecycleAwareSessionManager` | Capable of handling renewal and lifecycle for eligible tokens |
+| `SecretLeaseContainer` | Can manage leases/rotation for registered secrets per configuration |
 
-`VaultTemplate` **không chạy Vault server trong JVM**. Nó dùng HTTP/TLS để gọi server bên ngoài; server xác thực, áp policy và xử lý secrets engine. Client giúp Java gọi API nhất quán, nhưng không tự tạo mount, policy, role hoặc audit device cho một dự án.
+`VaultTemplate` **does not run a Vault server inside the JVM**. It uses HTTP/TLS to call an external server; the server authenticates, enforces policies, and executes secrets engines. The client gives Java a consistent API, yet it does not create mounts, policies, roles, or audit devices for a project.
 
-### 3.1. Ví dụ đọc KV v2 bằng `VaultOperations`
+### 3.1. Example: Reading KV v2 with `VaultOperations`
 
-Giả sử Vault server đã có mount **KV v2** ở `secret/`, key logic `prod/orders/payment` với field `api-key`; một workload role có quyền `read` đúng path.
+Assume the Vault server already has a **KV v2** mount at `secret/`, logical key `prod/orders/payment` with field `api-key`, and a workload role with `read` permission on that exact path.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -151,7 +151,7 @@ public class PaymentSecretReader {
 }
 ~~~
 
-Lời gọi Java `kv.get("prod/orders/payment")` tương ứng HTTP API của KV v2 tại `GET /v1/secret/data/prod/orders/payment`. Policy HCL có thể là:
+The Java call `kv.get("prod/orders/payment")` maps to the KV v2 HTTP API at `GET /v1/secret/data/prod/orders/payment`. The HCL policy could be:
 
 ~~~hcl
 path "secret/data/prod/orders/payment" {
@@ -159,27 +159,27 @@ path "secret/data/prod/orders/payment" {
 }
 ~~~
 
-Đường dẫn policy **không** chứa tiền tố `/v1/`. Đoạn `data/` nằm trong đường dẫn API KV v2, còn đối số `get` của API KV cấp cao là **key logic**, không thêm `data/` lần nữa. Không cần `list` nếu ứng dụng biết sẵn key cần đọc.
+The policy path **does not** contain the `/v1/` prefix. The `data/` segment belongs to the KV v2 API path, whereas the argument to the high-level KV `get` API is the **logical key**—do not add `data/` a second time. `list` is unnecessary if the application already knows which key to read.
 
-Ví dụ đã giả định bean `VaultOperations` được cấu hình ở nơi khác với endpoint, authentication, session manager và TLS trust thích hợp. Nó cũng chưa mô tả cache/rotation của API key; việc đọc key thành công không có nghĩa key còn hợp lệ ở nhà cung cấp thanh toán.
+This example assumes a `VaultOperations` bean is configured elsewhere with an appropriate endpoint, authentication, session manager, and TLS trust. It also does not illustrate caching or rotation of the API key; reading a key successfully does not mean the key is still valid at the payment provider.
 
-### 3.2. Khi gọi API runtime thích hợp hơn đọc cấu hình
+### 3.2. When Calling Runtime APIs Fits Better Than Reading Configuration
 
-Chọn Spring Vault trực tiếp nếu ứng dụng cần:
+Choose Spring Vault directly if the application needs to:
 
-- Gọi Transit để **mã hóa/ký/giải mã ở runtime**; thao tác này tạo response theo input của từng yêu cầu, không phải một property cấu hình cố định.
-- Xin credential Database theo role và quản lý lease, TTL, rollover pool theo lifecycle nghiệp vụ.
-- Gọi PKI để phát hành certificate, xử lý CSR/private key và cập nhật TLS context theo thời hạn.
-- Lấy một KV key có điều kiện hoặc xử lý version cụ thể, rồi quyết định lúc refresh/cache.
-- Phân loại rõ `403`, `404`, timeout, token expired hoặc lỗi từ engine và thể hiện hành vi fail closed phù hợp.
+- Call Transit to **encrypt/sign/decrypt at runtime**; this operation produces responses per request input, not a fixed configuration property.
+- Request Database credentials by role and manage leases, TTLs, and pool rollover along business lifecycles.
+- Call PKI to issue certificates, handle CSRs/private keys, and update TLS contexts by expiration window.
+- Fetch a KV key conditionally or handle specific versions, deciding when to refresh or cache.
+- Explicitly classify `403`, `404`, timeouts, expired tokens, or engine errors and enforce appropriate fail-closed behavior.
 
-Với tương tác có side effect như phát hành credential, việc retry sau timeout phải cân nhắc request đã được server xử lý nhưng response bị mất. Không coi mọi lệnh gọi Vault như một getter thuần có thể retry vô hạn.
+For interactions with side effects such as issuing credentials, retrying after a timeout must account for the possibility that the server processed the request before the response was lost. Never treat every Vault call as a pure getter safe to retry indefinitely.
 
-## 4. Spring Cloud Vault: đưa Vault vào nguồn cấu hình Spring
+## 4. Spring Cloud Vault: Bringing Vault into Spring Configuration Sources
 
-**Spring Cloud Vault** bổ sung một con đường khác: thay vì để service chủ động gọi Vault ở mỗi chỗ cần thiết, framework nạp các giá trị từ những path Vault được cấu hình và đưa chúng thành properties để các thành phần Spring dùng thông qua `Environment`, `@Value` hoặc `@ConfigurationProperties`.
+**Spring Cloud Vault** adds a different path: instead of having services call Vault wherever needed, the framework loads values from configured Vault paths and exposes them as properties for Spring components to consume via `Environment`, `@Value`, or `@ConfigurationProperties`.
 
-Ví dụ, `payment.api-key` được lưu ở một context KV mà Spring Cloud Vault được phép đọc. Bean cấu hình có thể sử dụng property này mà không trực tiếp gọi `VaultOperations`:
+For instance, `payment.api-key` is stored under a KV context that Spring Cloud Vault is permitted to read. A configuration bean can use this property without calling `VaultOperations` directly:
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -189,11 +189,11 @@ public record PaymentProperties(String apiKey, String endpoint) {
 }
 ~~~
 
-Sau khi đăng ký cấu hình properties bằng cơ chế phù hợp (ví dụ `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`), ứng dụng có thể inject `PaymentProperties`. Điều này **không biến API key thành công khai**: object cấu hình và Spring `Environment` vẫn chứa giá trị cần bảo vệ.
+After registering the properties class with the right mechanism (e.g., `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`), the application can inject `PaymentProperties`. This **does not make the API key public**: the configuration object and Spring `Environment` still hold sensitive values that must be protected.
 
-### 4.1. Ví dụ Config Data import
+### 4.1. Config Data Import Example
 
-Với những phiên bản Spring Boot/Spring Cloud Vault tương thích, cấu hình hướng **Config Data API** có thể trông như sau:
+With compatible Spring Boot/Spring Cloud Vault versions, a **Config Data API** style configuration may look like:
 
 ~~~yaml
 spring:
@@ -212,11 +212,11 @@ spring:
         backend: secret
 ~~~
 
-Đây là **mô hình cấu hình**, chưa phải bản triển khai production hoàn chỉnh. Để chạy thật còn cần dependency Spring Cloud Vault tương thích với Spring Boot, ServiceAccount JWT được cấp và truy cập đúng trong pod, cấu hình Kubernetes auth role tại Vault, CA trust, chính sách đọc đúng context paths, cùng cách xử lý lỗi bootstrap.
+This is a **configuration pattern**, not a complete production deployment. To actually run, you still need a Spring Cloud Vault dependency compatible with Spring Boot, a ServiceAccount JWT provisioned and readable inside the pod, a Kubernetes auth role configured on Vault, CA trust, read policies for the right context paths, and bootstrap error handling.
 
-Tên context, profile, mount và thứ tự ưu tiên các property sources phụ thuộc lựa chọn cấu hình. Ví dụ, nếu người quản trị dùng KV v2 mount `secret`, ứng dụng phải được cấp quyền trên **HTTP API path thực tế** của những contexts mà Cloud Vault sẽ truy cập; không suy ra policy chỉ từ tên `spring.application.name` mà chưa kiểm tra cấu hình path.
+Context names, profiles, mounts, and property source precedence depend on your configuration choices. For instance, if an administrator uses KV v2 mount `secret`, the application must be granted permissions on the **actual HTTP API paths** of the contexts Cloud Vault accesses; never derive policies solely from `spring.application.name` without checking path configuration.
 
-### 4.2. Điều gì xảy ra khi ứng dụng khởi động?
+### 4.2. What Happens When the Application Starts?
 
 ~~~mermaid
 sequenceDiagram
@@ -227,39 +227,39 @@ sequenceDiagram
     participant Env as Spring Environment
     participant Beans as Application beans
 
-    Boot->>Cloud: Xử lý import vault://
-    Cloud->>V: Login bằng workload identity
+    Boot->>Cloud: Process import vault://
+    Cloud->>V: Login with workload identity
     V-->>Cloud: Vault token + policies
-    Cloud->>V: Đọc các config contexts đã khai báo
-    V-->>Cloud: Giá trị config được phép đọc
-    Cloud-->>Env: Thêm property sources
+    Cloud->>V: Read declared config contexts
+    V-->>Cloud: Permitted config values
+    Cloud-->>Env: Register property sources
     Env-->>Beans: Bind @ConfigurationProperties / @Value
-    Note over Beans: Bean có thể giữ bản sao giá trị<br/>sau khi đã khởi tạo
+    Note over Beans: Beans may keep value copies<br/>after initialization
 ~~~
 
-Spring Cloud Vault có thể đọc và quản lý nguồn secret theo lifecycle hỗ trợ, nhưng **không bảo đảm mọi bean, datasource hoặc HTTP client tự đổi credential khi secret ở Vault thay đổi**. Một datasource đã được xây dựng bằng password cũ có thể tiếp tục dùng nó cho đến khi có cơ chế refresh/recreate pool. Cần hiểu cách phiên bản đang dùng quản lý refresh và lease events trước khi thiết kế dynamic credential.
+Spring Cloud Vault can read and manage secret sources along supported lifecycles, yet **it does not guarantee that every bean, datasource, or HTTP client automatically switches credentials when a secret changes in Vault**. A datasource built with an old password can keep using it until a refresh or pool-recreation mechanism runs. Understand how your specific version handles refresh and lease events before designing dynamic credentials.
 
-### 4.3. Điểm mạnh và đánh đổi
+### 4.3. Strengths and Trade-Offs
 
-**Thuận tiện:** có thể cấu hình đối tượng Spring quen thuộc bằng externalized configuration, giảm code HTTP/Vault ở lớp nghiệp vụ, phân tách cấu hình môi trường và dễ thay nguồn config theo profile/role.
+**Strengths:** familiar externalized configuration for Spring objects, less Vault/HTTP plumbing in business layers, clean environment separation, and easy switching of config sources by profile/role.
 
-**Đánh đổi:** secret có thể đi vào `Environment`, binding objects, actuator/config endpoint hoặc dump chẩn đoán nếu hệ thống bảo vệ không đúng. Thời điểm startup tạo phụ thuộc mới: Vault không sẵn sàng hoặc workload chưa đăng nhập được có thể làm ứng dụng không tải được cấu hình bắt buộc. Rotation và refresh cần kiểm thử, đặc biệt với connection pool và OAuth client.
+**Trade-offs:** secrets can enter `Environment`, binding objects, actuator/config endpoints, or diagnostic dumps if the system is not properly locked down. Startup gains a new dependency: an unreachable Vault or failed workload login can prevent the application from loading mandatory configuration. Rotation and refresh require testing, especially for connection pools and OAuth clients.
 
-Đừng dùng Spring Cloud Vault chỉ để giả lập một lời gọi **Transit encrypt per request** bằng property. Đây là operation ở runtime, không phải dữ liệu cấu hình khởi động.
+Do not use Spring Cloud Vault to mimic a per-request **Transit encrypt** call via properties. That is a runtime operation, not startup configuration data.
 
-## 5. Spring Security: kiểm soát caller của ứng dụng
+## 5. Spring Security: Controlling Application Callers
 
-**Spring Security** tập trung vào xác thực và phân quyền tại biên ứng dụng hoặc phương thức: HTTP Basic, form login, session, OAuth2/OIDC login, OAuth2 Resource Server JWT, OAuth2 Client và method security tùy trường hợp.
+**Spring Security** focuses on authentication and authorization at the application or method boundary: HTTP Basic, form login, sessions, OAuth2/OIDC login, OAuth2 Resource Server JWT, OAuth2 Client, and method security depending on the use case.
 
-Trong một REST API dùng JWT:
+In a JWT-based REST API:
 
-- **Authentication:** bearer token của caller hợp lệ và được nhận diện là một principal.
-- **Authorization:** principal có scope/role và quyền trên tài nguyên mà request muốn thao tác.
-- **Application enforcement:** `SecurityFilterChain` và các rule như `requestMatchers`, `@PreAuthorize` kiểm tra trước khi gọi nghiệp vụ.
+- **Authentication:** the caller's bearer token is valid and resolved to a principal.
+- **Authorization:** the principal has the scope/role and permissions for the resource the request targets.
+- **Application enforcement:** `SecurityFilterChain` and rules such as `requestMatchers` and `@PreAuthorize` run before business logic.
 
-Đây là **phân quyền truy cập nghiệp vụ**, không phải policy của Vault. Spring Security không tự bật auth method Kubernetes trên Vault và Vault cũng không tự biết người dùng REST đã được Spring Security xác thực.
+This is **business access authorization**, not a Vault policy. Spring Security does not enable Vault's Kubernetes auth method, and Vault does not know that a REST caller was authenticated by Spring Security.
 
-### 5.1. Ví dụ filter chain cho REST API
+### 5.1. Example Filter Chain for a REST API
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -280,7 +280,7 @@ class ApiSecurityConfiguration {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health").permitAll()
                 .anyRequest().authenticated())
-            // Chỉ dùng cấu hình sau cho API stateless không xác thực bằng cookie.
+            // Only use this configuration for stateless APIs that do not authenticate with cookies.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -290,11 +290,11 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Ví dụ dùng API Spring Security 6+ tương ứng với nhánh Spring Boot hiện đại. Ở đây giả định REST API **stateless**, chỉ nhận bearer token qua header và không dựa vào cookie cho authentication, nên có cấu hình tắt CSRF và không tạo session. Nếu ứng dụng dùng cookie/session hoặc có endpoint trình duyệt khác, phải đánh giá lại và bảo vệ CSRF phù hợp; không áp dụng cấu hình tắt CSRF một cách máy móc. Trong triển khai thực tế, cần cấu hình issuer/JWK hoặc bộ kiểm tra JWT tin cậy, giới hạn audience và claims, cùng bảo vệ những endpoint quản trị. Chỉ có filter chain trên **chưa đủ** để xác minh issuer hoặc quyền sở hữu từng đơn hàng.
+This example uses Spring Security 6+ APIs corresponding to modern Spring Boot branches. It assumes a **stateless** REST API that only accepts bearer tokens in headers and does not rely on cookies for authentication, hence disabling CSRF and session creation. If the application uses cookies/sessions or serves browser endpoints, re-evaluate and enable proper CSRF protection; never disable CSRF mechanically. In real deployments, you must configure the issuer/JWK or a trusted JWT validator, restrict audience and claims, and protect management endpoints. This filter chain alone **is not enough** to verify issuers or per-order ownership.
 
-### 5.2. Quyền business không phải quyền Vault
+### 5.2. Business Permissions Are Not Vault Permissions
 
-Ứng dụng có thể áp phương thức security:
+The application can enforce method-level security:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -315,15 +315,15 @@ public class OrderPaymentService {
 
     @PreAuthorize("hasAuthority('SCOPE_orders.write')")
     public PaymentResult pay(String orderId) {
-        // Ngoài scope, nghiệp vụ phải kiểm tra quyền trên orderId
-        // để tránh người dùng A thanh toán đơn hàng không thuộc quyền.
+        // Beyond scopes, business logic must verify ownership of orderId
+        // so user A cannot pay for an order they do not own.
         String key = secrets.readPaymentApiKey();
         return provider.pay(orderId, key);
     }
 }
 
-// Adapter nghiệp vụ minh họa; implementation gửi HTTPS
-// đến cổng thanh toán, không trả/ghi log API key.
+// Illustrative business adapter; implementation sends HTTPS
+// to the payment gateway and never returns or logs the API key.
 interface PaymentProviderClient {
     PaymentResult pay(String orderId, String apiKey);
 }
@@ -331,94 +331,94 @@ interface PaymentProviderClient {
 record PaymentResult(String status) { }
 ~~~
 
-`@PreAuthorize` kiểm tra quyền của **caller được Spring Security xác thực** trước khi thực hiện phương thức qua Spring proxy. Quy tắc này không trực tiếp kiểm tra Vault policy; sau đó `PaymentSecretReader` mới đọc KV bằng danh tính Vault của workload. Khi có nhiều tenant/người dùng, kiểm tra resource ownership/ABAC cũng phải xảy ra ở ứng dụng, không chỉ kiểm tra scope rộng.
+`@PreAuthorize` checks the permissions of the **caller authenticated by Spring Security** before executing the method via a Spring proxy. This rule does not inspect Vault policies; afterward, `PaymentSecretReader` reads KV using the workload's Vault identity. In multi-tenant/multi-user systems, resource ownership/ABAC checks must also happen in the application, not solely coarse-grained scope checks.
 
-Không trả lại API key trong `PaymentResult`, không log argument `apiKey`. Nếu Vault trả 403, không biến kết quả thành HTTP 403 ám chỉ **người dùng cuối** thiếu quyền khi nguyên nhân là cấu hình workload; cần mapping lỗi nội bộ phù hợp.
+Never return the API key inside `PaymentResult`, and never log the `apiKey` argument. If Vault returns `403`, do not turn that into an HTTP 403 implying the **end user** lacks permission when the cause is workload configuration; map internal errors appropriately.
 
-## 6. Phân biệt ba loại danh tính và ba tầng quyền
+## 6. Distinguishing Three Identities and Three Permission Tiers
 
 ~~~mermaid
 flowchart TB
     E["End user / API client"] -->|"OIDC/JWT / session"| Q["Spring Security principal"]
-    Q -->|"Role, scope, quyền tài nguyên"| APP["Ứng dụng cho phép nghiệp vụ"]
+    Q -->|"Role, scope, resource rights"| APP["Application permits business action"]
     W["Kubernetes pod / VM / CI job"] -->|"ServiceAccount JWT / IAM / AppRole"| V["Vault auth role"]
-    V -->|"Vault token và policies"| P["Vault ACL trên API path"]
-    P -->|"Secret / operation được cấp"| APP
-    APP -->|"API key / DB credential"| SYS["Hệ thống đích kiểm tra credential và quyền"]
+    V -->|"Vault token and policies"| P["Vault ACL on API path"]
+    P -->|"Issued secret / operation"| APP
+    APP -->|"API key / DB credential"| SYS["Target system verifies credential and grants"]
 ~~~
 
-| Danh tính/quyền | Ví dụ | Ai cấp/kiểm tra? | Điều cần tránh |
+| Identity / Permission | Example | Who Issues / Checks? | What to Avoid |
 |---|---|---|---|
-| **Người dùng REST** | User JWT có scope `orders.write` | Identity provider phát token; Spring Security xác minh và áp authorization | Cho mọi authenticated user truy cập mọi order |
-| **Workload gọi Vault** | Pod `orders-service` đăng nhập bằng Kubernetes auth | Vault auth method kiểm chứng bằng chứng, gắn role/policy vào token | Hard-code root token hoặc dùng token Vault chung cho mọi service |
-| **Credential hệ thống đích** | API key payment hoặc DB account được Vault cấp | Payment provider/DB kiểm tra khi service kết nối | Cho rằng Vault policy tự thay phân quyền SQL/đối tác |
+| **REST end user** | User JWT with `orders.write` scope | Identity provider issues token; Spring Security verifies and enforces authorization | Letting every authenticated user access every order |
+| **Workload calling Vault** | `orders-service` pod logging in via Kubernetes auth | Vault auth method verifies proof and attaches role/policies to token | Hard-coding root tokens or sharing one Vault token across all services |
+| **Target-system credential** | Payment API key or Vault-issued DB account | Payment provider / DB verifies when the service connects | Assuming Vault policies replace SQL or partner permissions |
 
-**Spring Security token không đồng nhất với Vault token.** Chúng có thể cùng là chuỗi bearer token, nhưng có issuer, audience, semantics và endpoint xác thực khác nhau. Đừng lấy JWT người dùng từ header `Authorization` rồi gắn vào `X-Vault-Token`. Ngược lại, không đưa Vault token vào JWT/response trả người dùng.
+**A Spring Security token is not a Vault token.** Both may look like bearer token strings, yet they have different issuers, audiences, semantics, and verification endpoints. Never take a user's JWT from the `Authorization` header and drop it into `X-Vault-Token`. Conversely, never put a Vault token into a JWT or response returned to users.
 
-Trường hợp phải sử dụng Vault theo **danh tính từng người dùng** có thể tồn tại, nhưng cần một thiết kế explicit: mapping identity, policy, giới hạn ủy quyền và auditing riêng. Nó không tự xuất hiện chỉ vì ứng dụng đồng thời có Spring Security và Spring Vault.
+Cases requiring Vault access under **per-user identity** can exist, yet they demand an explicit design: identity mapping, policies, delegation bounds, and dedicated auditing. It does not appear automatically simply by having both Spring Security and Spring Vault in the project.
 
-### 6.1. Nguy cơ “confused deputy”
+### 6.1. The "Confused Deputy" Risk
 
-Nếu REST endpoint cho phép bất kỳ caller nào yêu cầu “đọc secret theo path gửi lên”, attacker có thể lợi dụng quyền Vault rộng của service để lấy bí mật mà attacker không trực tiếp đọc được. Vault chỉ nhìn thấy **workload token** hợp lệ; nếu path còn nằm trong policy, Vault có thể trả secret.
+If a REST endpoint lets any caller ask to "read the secret at a caller-supplied path," an attacker can abuse the service's broader Vault permissions to read secrets the attacker is not directly authorized to see. Vault only sees a valid **workload token**; if the path falls within policy, Vault may return the secret.
 
-Vì vậy:
+Therefore:
 
-1. API nghiệp vụ phải kiểm soát **ai được yêu cầu hành động**, và không cho caller tùy ý chọn Vault path.
-2. Vault policy của workload chỉ cấp đúng path/operation cần thiết.
-3. Secret nhận được phải được dùng trong adapter nội bộ, không serialize thành API response.
-4. Với hệ thống nhiều tenant, kiểm tra ownership và giới hạn dữ liệu ở lớp business; không phụ thuộc duy nhất vào một scope chung.
+1. Business APIs must control **who may request an action**, and never let callers supply arbitrary Vault paths.
+2. Workload Vault policies must grant only the exact paths/operations needed.
+3. Retrieved secrets must be consumed inside internal adapters, never serialized into API responses.
+4. In multi-tenant systems, enforce ownership and data boundaries in the business layer rather than relying solely on a shared scope.
 
-Đây là ví dụ vì sao Spring Security và Vault policy **bổ sung** nhau thay vì thay thế nhau.
+This illustrates why Spring Security and Vault policies **complement** each other rather than replacing one another.
 
-## 7. Chọn thư viện theo tình huống sử dụng
+## 7. Choosing Libraries by Use Case
 
-| Tình huống | Lựa chọn phù hợp | Vì sao? |
+| Scenario | Suitable Choice | Why? |
 |---|---|---|
-| Có 3 API key để cấu hình HTTP client lúc startup | Spring Cloud Vault hoặc Spring Vault tại bootstrap | Nạp property tiện; phải có kế hoạch refresh/rotation |
-| Cần gọi Transit encrypt cho từng bản ghi nhạy cảm | Spring Vault trực tiếp | Mỗi request có input và ciphertext response, là operation runtime |
-| Cần phát hành certificate PKI ngắn hạn rồi reload mTLS | Spring Vault trực tiếp + quản lý TLS context | Có CSR/private key, certificate TTL và workflow cập nhật |
-| Cần credential DB động theo lease | Spring Vault/SecretLeaseContainer hoặc tích hợp Spring Cloud Vault phù hợp | Phải quản lý lease và kết nối pool sau khi nhận credential mới |
-| REST API phải chỉ cho người có scope đặt hàng | Spring Security | Xác thực caller và kiểm tra quyền nghiệp vụ |
-| REST API cần xác thực caller rồi dùng API key trong Vault | Spring Security + Spring Vault (hoặc Spring Cloud Vault) | Một lớp bảo vệ đầu vào, lớp kia cấp secret cho thao tác đầu ra |
-| Chỉ cần bảo vệ REST API, không dùng Vault | Spring Security | Không cần dependency Vault nếu không có nhu cầu |
-| Batch job không nhận request từ người dùng nhưng cần secret | Spring Vault hoặc Spring Cloud Vault | Workload vẫn phải xác thực với Vault; không nhất thiết dùng HTTP security filter |
+| 3 API keys to configure an HTTP client at startup | Spring Cloud Vault or Spring Vault at bootstrap | Convenient property loading; must plan refresh/rotation |
+| Call Transit encrypt for each sensitive record | Spring Vault directly | Each request has its own input and ciphertext response; it is a runtime operation |
+| Issue short-lived PKI certificates and reload mTLS | Spring Vault directly + TLS context management | Involves CSR/private key, certificate TTL, and reload workflow |
+| Need leased dynamic DB credentials | Spring Vault / `SecretLeaseContainer` or compatible Spring Cloud Vault integration | Must manage leases and cycle pools when new credentials arrive |
+| REST API must only allow users with order scope | Spring Security | Authenticates callers and checks business permissions |
+| REST API must authenticate callers, then use an API key from Vault | Spring Security + Spring Vault (or Spring Cloud Vault) | One layer guards inbound calls; the other supplies secrets for outbound calls |
+| Only need to protect a REST API, no Vault usage | Spring Security | No need for Vault dependencies if unused |
+| Batch job handles no user requests yet needs secrets | Spring Vault or Spring Cloud Vault | Workload still authenticates to Vault; HTTP security filters are not necessarily needed |
 
-Quy tắc chọn nhanh:
+Quick selection guide:
 
 ~~~mermaid
 flowchart TD
-    START{"Bạn đang giải quyết<br/>vấn đề nào?"}
-    START -->|"Xác thực/ủy quyền caller"| SEC["Spring Security"]
-    START -->|"Nạp property cấu hình từ Vault"| CLOUD["Spring Cloud Vault"]
-    START -->|"Thao tác Vault API ở runtime"| VAULT["Spring Vault"]
-    CLOUD --> MORE{"Cần Transit/PKI hay thao tác<br/>tùy input lúc chạy?"}
-    MORE -->|"Có"| VAULT
-    MORE -->|"Không"| DONE["Cấu hình, lifecycle, rotation"]
-    SEC --> MIX{"Nghiệp vụ còn cần secret?"}
-    MIX -->|"Có"| CLOUD
-    MIX -->|"Cần operation runtime"| VAULT
+    START{"Which problem are<br/>you solving?"}
+    START -->|"Authenticate/authorize callers"| SEC["Spring Security"]
+    START -->|"Load config properties from Vault"| CLOUD["Spring Cloud Vault"]
+    START -->|"Call Vault APIs at runtime"| VAULT["Spring Vault"]
+    CLOUD --> MORE{"Need Transit/PKI or<br/>input-driven runtime calls?"}
+    MORE -->|"Yes"| VAULT
+    MORE -->|"No"| DONE["Configuration, lifecycle, rotation"]
+    SEC --> MIX{"Does business logic also need secrets?"}
+    MIX -->|"Yes"| CLOUD
+    MIX -->|"Needs runtime operations"| VAULT
 ~~~
 
-Một hệ thống sử dụng nhiều thư viện vẫn cần **một mô hình rõ ràng**: lấy secret lần đầu ở đâu, module nào giữ tham chiếu, ai refresh và ai chịu trách nhiệm khi credential hết hạn.
+A system using multiple libraries still needs **one clear model**: where secrets are first fetched, which module holds references, who refreshes them, and who handles credential expiration.
 
-## 8. Tích hợp cả ba trong một dịch vụ Spring Boot
+## 8. Combining All Three in One Spring Boot Service
 
-Một thiết kế thực tế có thể chia trách nhiệm như sau:
+A practical design can divide responsibilities as follows:
 
-| Giai đoạn | Thành phần | Hành vi |
+| Stage | Component | Behavior |
 |---|---|---|
-| Pod khởi động | Kubernetes và Vault auth | Cấp danh tính workload, Vault cấp token theo role có giới hạn |
-| Chuẩn bị cấu hình | Spring Cloud Vault | Đọc properties KV được phép theo config context |
-| Spring tạo bean | Spring container | Bind `@ConfigurationProperties`; khởi tạo client/datasource cần thiết |
-| HTTP request tới | Spring Security | Xác minh JWT, role/scope và quyền trên tài nguyên |
-| Logic nghiệp vụ | Business service | Dùng property được nạp, hoặc gọi `VaultOperations` khi cần |
-| Vault API runtime | Spring Vault | Gọi KV/Transit/PKI/Database; xử lý HTTP/session/lease theo tích hợp |
-| Quyết định truy cập Vault | Vault server | Kiểm tra policy, engine trả secret hoặc lỗi |
-| Dịch vụ đích | Payment provider/Database | Kiểm tra credential do ứng dụng mang tới |
+| Pod startup | Kubernetes and Vault auth | Supplies workload identity; Vault issues a token under a scoped role |
+| Config preparation | Spring Cloud Vault | Reads permitted KV properties per config context |
+| Spring bean creation | Spring container | Binds `@ConfigurationProperties`; initializes required clients/datasources |
+| Incoming HTTP request | Spring Security | Verifies JWT, roles/scopes, and resource permissions |
+| Business logic | Business service | Uses loaded properties, or calls `VaultOperations` when needed |
+| Runtime Vault API | Spring Vault | Calls KV/Transit/PKI/Database; handles HTTP/session/leases per integration |
+| Vault access decision | Vault server | Evaluates policies; engine returns secret or error |
+| Target service | Payment provider / Database | Verifies credentials presented by the application |
 
-### 8.1. Thiết kế policy tối thiểu
+### 8.1. Least-Privilege Policy Design
 
-Giả sử `orders-service` chỉ được đọc một KV key và encrypt bằng Transit:
+Suppose `orders-service` may only read one KV key and encrypt with Transit:
 
 ~~~hcl
 path "secret/data/prod/orders/payment" {
@@ -430,11 +430,11 @@ path "transit/encrypt/orders-pii" {
 }
 ~~~
 
-Policy này không cấp quyền `transit/decrypt/orders-pii` hoặc đọc secret của service khác. Ứng dụng vẫn cần Spring Security để giới hạn caller có quyền kích hoạt nghiệp vụ dùng những chức năng đó. Vault policy cũng không tự tạo Vault auth role hoặc ServiceAccount Kubernetes.
+This policy does not grant `transit/decrypt/orders-pii` or read access to other services' secrets. The application still needs Spring Security to restrict which callers may trigger business flows using those capabilities. A Vault policy also does not create Vault auth roles or Kubernetes ServiceAccounts on its own.
 
-### 8.2. Cấu hình Vault auth khác cấu hình Spring Security
+### 8.2. Vault Auth Config vs. Spring Security Config
 
-Hai ví dụ tên trường sau có thể cùng xuất hiện trong một dự án:
+Two examples of property blocks like these may appear in the same project:
 
 ~~~yaml
 spring:
@@ -450,124 +450,124 @@ spring:
           issuer-uri: https://idp.example.test/realms/shop
 ~~~
 
-`spring.cloud.vault.authentication` chỉ chiến lược **service đăng nhập Vault**. `spring.security.oauth2.resourceserver.jwt.issuer-uri` chỉ issuer mà **service dùng để xác minh JWT từ caller**. Hai hệ thống xác thực có thể dùng cùng hạ tầng danh tính trong một kiến trúc đặc biệt, nhưng cấu hình này không tự kết nối hai quyền với nhau.
+`spring.cloud.vault.authentication` specifies the strategy for **the service logging into Vault**. `spring.security.oauth2.resourceserver.jwt.issuer-uri` specifies the issuer **the service uses to validate JWTs from callers**. Both authentication systems might share identity infrastructure in specialized architectures, yet this configuration does not automatically bridge their permissions.
 
-Đối với một ứng dụng dùng trực tiếp Spring Vault mà không có Spring Cloud Vault starter, client bean và auth method phải được cấu hình bằng cơ chế phù hợp; không mong thuộc tính `spring.cloud.vault.*` được áp dụng nếu module Spring Cloud Vault chưa có.
+For an application using Spring Vault directly without the Spring Cloud Vault starter, client beans and auth methods must be configured through the appropriate mechanism; do not expect `spring.cloud.vault.*` properties to take effect if the Spring Cloud Vault module is absent.
 
-## 9. Token, lease, rotation và refresh: mỗi lớp kiểm soát gì?
+## 9. Tokens, Leases, Rotation, and Refresh: What Does Each Layer Control?
 
-| Tài nguyên/vòng đời | Cơ chế liên quan | Trách nhiệm ứng dụng |
+| Resource / Lifecycle | Related Mechanism | Application Responsibility |
 |---|---|---|
-| JWT/access token của caller | Spring Security xác thực, từ chối token hết hạn/sai issuer hoặc audience theo cấu hình | Không dùng JWT caller làm Vault token; phản hồi 401/403 đúng lớp |
-| Vault token của workload | Vault auth method cấp token; Spring Vault `SessionManager` sử dụng/lifecycle theo implementation | Xử lý token expired/revoked, tái đăng nhập hoặc fail phù hợp |
-| Secret tĩnh KV v2 | KV lưu dữ liệu theo version; phiên bản không tự làm key bên ngoài hết hiệu lực | Refresh property/cache/client khi rotate; thu hồi key cũ tại nhà phát hành |
-| Database credential động | Secrets engine cấp lease TTL và có thể renew/revoke theo cấu hình | Tạo credential mới đúng hạn, thay datasource/pool và xử lý transaction |
-| Transit key | Vault giữ key versions và xử lý encrypt/decrypt | Giới hạn quyền, quản lý ciphertext, quy hoạch rewrap/re-encrypt |
-| PKI certificate | PKI phát hành certificate theo TTL/role | Cấp lại, nạp lại TLS context và kiểm tra expiry |
+| Caller's JWT/access token | Spring Security verifies and rejects expired/wrong-issuer or audience tokens per config | Never use caller JWTs as Vault tokens; return 401/403 at the right layer |
+| Workload's Vault token | Vault auth method issues token; Spring Vault `SessionManager` uses/manages lifecycle per implementation | Handle expired/revoked tokens, re-login or fail appropriately |
+| Static KV v2 secret | KV stores versioned data; versions do not expire external keys automatically | Refresh properties/caches/clients upon rotation; revoke old key at issuer |
+| Dynamic Database credential | Secrets engine issues lease TTL and supports renew/revoke per config | Request fresh credentials on time, cycle datasource/pool, handle transactions |
+| Transit key | Vault holds key versions and processes encrypt/decrypt | Restrict permissions, manage ciphertext, plan rewrap/re-encryption |
+| PKI certificate | PKI issues certificates per TTL/role | Re-issue, reload TLS context, and monitor expiration |
 
-**`LifecycleAwareSessionManager` của Spring Vault không đồng nghĩa mọi secret đã được gia hạn.** Token dùng để gọi Vault có lifecycle riêng, trong khi credential do Database engine phát hành có lease riêng. `SecretLeaseContainer` có thể theo dõi những secret được cấu hình nhưng không tự bảo đảm HikariCP/HTTP client/TLS context đã nhận credential mới.
+**Spring Vault's `LifecycleAwareSessionManager` does not mean every secret has been renewed.** The token used to call Vault has its own lifecycle, whereas credentials issued by the Database engine carry their own leases. `SecretLeaseContainer` can track configured secrets, yet it does not automatically guarantee HikariCP, HTTP clients, or TLS contexts have adopted the new credentials.
 
-Nếu Spring Cloud Vault nạp password vào `Environment` lúc khởi động, thay password trong Vault **không tự thay các kết nối đang mở**. Phải có chiến lược refresh, restart/rebuild bean hoặc đổi pool phù hợp với nhu cầu uptime. Kiểm thử việc chuyển đổi có giá trị hơn chỉ kiểm tra rằng đọc giá trị mới thành công.
+If Spring Cloud Vault loads a password into `Environment` at startup, updating the password in Vault **does not automatically replace open connections**. You need a refresh strategy, bean restart/rebuild, or pool rotation aligned with uptime needs. Testing the cutover is far more valuable than only testing that the new value can be read.
 
-## 10. Các lỗi dễ nhầm giữa Spring Security và Vault
+## 10. Commonly Confused Errors Between Spring Security and Vault
 
-| Triệu chứng | Nguồn kiểm tra trước | Diễn giải |
+| Symptom | Where to Check First | Interpretation |
 |---|---|---|
-| HTTP 401 trả về ngay tại REST API | Spring Security/JWT | Caller chưa được xác thực hoặc bearer token không hợp lệ |
-| HTTP 403 từ REST API trước khi vào service | Spring Security authorization | Caller không có scope/role/quyền tài nguyên cần thiết |
-| Vault trả 403 khi `kv.get` | Vault policy/role/token | Workload có thể login thành công nhưng thiếu `read` trên đúng KV v2 path |
-| Vault trả 404 hoặc response null | Vault mount/key/version | Sai key logic, sai backend KV, secret không tồn tại/bị xóa |
-| Ứng dụng không start vì thiếu property | Spring Cloud Vault/config bootstrap | Không đọc được Vault config, sai context, thiếu mount/policy hoặc fail-fast |
-| Ứng dụng start được nhưng API key cũ | Cloud Vault property lifecycle hoặc cache của app | Chưa có refresh/rebuild client sau khi rotation |
-| Java gọi Vault timeout | Mạng/TLS/client/Vault server | Hỏng DNS, network policy, CA, endpoint hoặc tình trạng Vault |
-| PostgreSQL không chấp nhận credential | DB engine/lease/connection pool | Lease hết hạn hoặc pool còn credential cũ, không chỉ do Vault token |
-| OAuth2 client credential hết hạn | OAuth2 client/provider và storage | Cần cơ chế lấy/cập nhật token phù hợp; chỉ lưu nó vào KV không tự gia hạn |
+| HTTP 401 returned right at the REST API | Spring Security / JWT | Caller is unauthenticated or bearer token is invalid |
+| HTTP 403 from REST API before entering service | Spring Security authorization | Caller lacks required scope/role/resource permission |
+| Vault returns 403 on `kv.get` | Vault policy/role/token | Workload may have logged in successfully, yet lacks `read` on the exact KV v2 path |
+| Vault returns 404 or null response | Vault mount/key/version | Wrong logical key, wrong KV backend, missing or deleted secret |
+| App fails to start due to missing property | Spring Cloud Vault / config bootstrap | Cannot read Vault config, wrong context, missing mount/policy, or fail-fast |
+| App starts, yet uses old API key | Cloud Vault property lifecycle or app cache | No client refresh/rebuild occurred after rotation |
+| Java call to Vault times out | Network / TLS / client / Vault server | Broken DNS, network policy, CA, endpoint, or Vault outage |
+| PostgreSQL rejects credentials | DB engine / lease / connection pool | Lease expired or pool still holds old credentials—not just Vault token |
+| OAuth2 client credential expired | OAuth2 client/provider and storage | Needs a proper token fetch/update flow; storing it in KV does not renew it |
 
-Không chuyển bừa Vault 403 thành REST 403 cho người dùng: Vault 403 mô tả quyền **workload với Vault**. Đối với caller có quyền trả tiền nhưng hạ tầng thiếu policy, REST API có thể trả lỗi dịch vụ phù hợp, đồng thời log nội bộ ghi loại lỗi an toàn để đội vận hành xử lý. Không để response trả ra token, Vault path nhạy cảm, header hoặc secret.
+Do not blindly turn a Vault `403` into a REST `403` for end users: a Vault `403` describes **the workload's permission with Vault**. For a caller authorized to pay when infrastructure lacks a policy, the REST API can return an appropriate service error while internal logs record a safe error category for operations to resolve. Never let responses leak tokens, sensitive Vault paths, headers, or secrets.
 
-### 10.1. Quan sát đúng lớp
+### 10.1. Layer-Appropriate Observability
 
-- **Spring Security:** tỷ lệ 401/403 ở API, kiểu authentication, method authorization failures; không log raw bearer token.
-- **Spring Vault client:** số lần gọi Vault, độ trễ, lỗi token/renewal, lỗi 403/404/5xx, số lần fallback/refresh; không log `X-Vault-Token` hoặc secret payload.
-- **Spring Cloud Vault:** lỗi Config Data import khi start, config contexts đã nạp theo metadata an toàn, số sự kiện refresh/rotation và lỗi binding.
-- **Vault server:** auth/policy denials, audit devices, sức khỏe cluster/engines, lease/TTL theo thống kê phù hợp.
-- **Hệ thống đích:** payment 401 và DB auth failures, chứng chỉ TLS gần hết hạn; Vault đọc secret thành công không chứng minh credential vẫn hợp lệ ở đó.
+- **Spring Security:** API 401/403 rates, authentication types, method authorization failures; never log raw bearer tokens.
+- **Spring Vault client:** Vault call counts, latency, token/renewal errors, 403/404/5xx counts, fallback/refresh counts; never log `X-Vault-Token` or secret payloads.
+- **Spring Cloud Vault:** Config Data import errors at startup, loaded config contexts via safe metadata, refresh/rotation event counts, and binding errors.
+- **Vault server:** auth/policy denials, audit devices, cluster/engine health, lease/TTL statistics as appropriate.
+- **Target systems:** payment 401s and DB auth failures, nearing TLS certificate expirations; Vault returning a secret successfully does not prove the credential is still valid there.
 
-Một đường trace đủ hữu ích cần nêu được request nghiệp vụ đi qua điểm nào và lỗi ở đâu, nhưng phải **không** mang token/secret/private key/Transit plaintext hoặc giá trị config nhạy cảm vào span attributes, metrics labels hay log messages.
+A useful trace should show which path a business request took and where it failed, yet it must **never** carry tokens, secrets, private keys, Transit plaintext, or sensitive config values in span attributes, metric labels, or log messages.
 
-## 11. Bảo mật bootstrap và bảo vệ cấu hình
+## 11. Securing Bootstrap and Protecting Configuration
 
-Một vấn đề căn bản là **ứng dụng lấy bí mật đầu tiên để đăng nhập Vault ở đâu**. Nếu Spring Cloud Vault phải có một root token hard-code để đọc cấu hình trong KV, hệ thống chỉ dời vị trí chứa bí mật. Giải pháp thường là **workload identity** qua Kubernetes auth, AppRole được cấp phát/bảo vệ đúng hoặc cloud IAM tùy hạ tầng; mỗi workload gắn role/policy riêng.
+A fundamental question is **where the application gets its first secret to log into Vault**. If Spring Cloud Vault needs a hard-coded root token to read configuration from KV, the system has only relocated secret storage. The standard solution is **workload identity** via Kubernetes auth, properly provisioned/protected AppRole, or cloud IAM depending on infrastructure, with each workload bound to its own role and policy.
 
-Một số nguyên tắc khi triển khai:
+Deployment principles:
 
-1. **Không commit credential** vào Git, image, tài liệu, test fixture, Dockerfile hay log pipeline. Dùng giá trị giả trong ví dụ.
-2. **HTTPS chuẩn:** kiểm tra CA chain và hostname cho Vault, identity provider và service đích. Không tắt TLS verification để khắc phục lỗi cấu hình.
-3. **Phân vùng môi trường:** `dev`, `test`, `prod` có role/policy và secret độc lập. Không để ứng dụng test đọc production secrets.
-4. **Giới hạn phạm vi config:** Spring Cloud Vault chỉ nạp contexts cần thiết; Spring Vault chỉ gọi mount/path đã được thiết kế; không để caller cung cấp path tùy ý.
-5. **Bảo vệ Spring Actuator:** cấu hình exposure và quyền truy cập cho `/actuator/env`, `/actuator/configprops`, heap dumps và các công cụ chẩn đoán, vì chúng có thể phản ánh cấu hình nhạy cảm.
-6. **Bảo vệ bộ nhớ:** sau khi đọc KV, secret vẫn nằm trong heap Java; hạn chế nhân bản/cache lâu, không serialize object bí mật hoặc in `VaultResponse` ra log.
-7. **Kế hoạch sự cố:** nếu Vault/config import thất bại, quyết định rõ service có thể start hay phải fail closed; nếu Transit bắt buộc, không lưu plaintext khi Vault mất kết nối.
+1. **Never commit credentials** to Git, container images, documentation, test fixtures, Dockerfiles, or pipeline logs. Use synthetic placeholders in examples.
+2. **Proper HTTPS:** verify CA chains and hostnames for Vault, identity providers, and target services. Never disable TLS verification to work around configuration errors.
+3. **Environment isolation:** `dev`, `test`, and `prod` must have independent roles, policies, and secrets. Never allow test apps to read production secrets.
+4. **Limit configuration scope:** Spring Cloud Vault loads only needed contexts; Spring Vault calls only designed mounts/paths; never accept arbitrary paths from callers.
+5. **Protect Spring Actuator:** restrict exposure and access for `/actuator/env`, `/actuator/configprops`, heap dumps, and diagnostic tools, as they can reflect sensitive configuration.
+6. **Protect memory:** after reading KV, secrets still sit on the Java heap; minimize duplication and long caching, and never serialize secret objects or log `VaultResponse`.
+7. **Failure planning:** if Vault or config import fails, decide explicitly whether the service may start or must fail closed; if Transit is mandatory, never store plaintext when Vault disconnects.
 
-Một token Vault có TTL ngắn vẫn nguy hiểm nếu được log hoặc cấp policy `path "*"` quá rộng. Kiểm soát danh tính, phạm vi quyền và vòng đời phải kết hợp.
+A short-lived Vault token is still dangerous if it gets logged or granted an overly broad `path "*"` policy. Identity control, permission scoping, and lifecycle must work together.
 
-## 12. Kiểm thử đúng tầng thay vì chỉ mock một lớp
+## 12. Testing the Right Layer Instead of Mocking Only One
 
-Một bộ kiểm thử có ý nghĩa nên tách:
+A meaningful test suite should separate layers:
 
-| Lớp kiểm thử | Phương tiện | Điều được chứng minh |
+| Test Layer | Tooling | What It Proves |
 |---|---|---|
-| Spring Security unit/web slice | Spring Security Test + MockMvc, JWT test | Request thiếu token/thiếu scope bị 401/403; method security áp dụng |
-| Business logic | Mock `PaymentSecretReader` hoặc `VaultOperations` | Service chỉ gọi Vault sau khi qua authorization; không đưa key vào response |
-| Spring Cloud Vault configuration | Spring context với nguồn config test, Vault test instance khi cần | Config Data import và binding từ đúng context; xử lý secret thiếu |
-| Spring Vault integration | Vault server/container cô lập với KV v2, auth role và policy test | HTTP API path, token, KV version, lỗi 403/404 và TLS hoạt động |
-| Secret lifecycle | Vault + Database/Transit/PKI test engine phù hợp | TTL/lease, renew/reissue, encrypt/decrypt policy, certificate rotation |
-| End-to-end | REST request + Vault + mock provider/DB test | 401/403 của caller độc lập với quyền Vault; credential được sử dụng mà không rò vào output |
+| Spring Security unit/web slice | Spring Security Test + MockMvc, test JWTs | Requests missing tokens/scopes receive 401/403; method security enforces rules |
+| Business logic | Mock `PaymentSecretReader` or `VaultOperations` | Service calls Vault only after authorization passes; never puts keys into responses |
+| Spring Cloud Vault configuration | Spring context with test config source, test Vault instance when needed | Config Data import and binding from the right context; missing-secret handling |
+| Spring Vault integration | Isolated Vault server/container with test KV v2, auth roles, and policies | HTTP API paths, tokens, KV versions, 403/404 errors, and TLS work |
+| Secret lifecycle | Vault + appropriate Database/Transit/PKI test engine | TTL/leases, renew/reissue, encrypt/decrypt policies, certificate rotation |
+| End-to-end | REST request + Vault + test mock provider/DB | Caller 401/403 behaves independently of Vault permissions; credentials work without leaking to output |
 
-### Ví dụ các case phải có
+### Example Required Test Cases
 
-1. **Caller chưa xác thực:** `POST /orders/42/payment` không có JWT → Spring Security từ chối trước khi đọc Vault.
-2. **Caller thiếu scope:** JWT hợp lệ nhưng không có `orders.write` → không gọi secret reader.
-3. **Caller có scope nhưng không sở hữu order:** business authorization từ chối, không dùng API key để trả tiền.
-4. **Vault role đúng:** workload chỉ đọc được `secret/data/prod/orders/payment`; path service khác bị 403.
-5. **KV v2 path:** `opsForKeyValue("secret", KV_2)` đọc đúng key; phiên bản xóa hoặc thiếu field được xử lý rõ.
-6. **Cloud Vault property:** secret đã nạp đúng context, không bị expose qua actuator/log và ứng dụng phản ứng có kiểm soát khi Vault không sẵn sàng lúc bootstrap.
-7. **Rotation:** đổi API key hoặc DB credential; kiểm tra client và connection pool thực sự dùng bản mới, không chỉ `Environment` thay giá trị.
-8. **Token/lease:** thử token bị revoke và lease hết hạn độc lập; không có retry vô hạn hoặc fallback sang thông tin mặc định không an toàn.
-9. **Transit/PKI nếu dùng:** encrypt thành công với quyền tối thiểu, decrypt bị từ chối khi không có quyền, certificate sắp hết hạn được thay trong TLS context.
-10. **Quan sát:** trace/log/metric và response không chứa raw JWT, Vault token, API key, database password hoặc private key.
+1. **Unauthenticated caller:** `POST /orders/42/payment` without a JWT → Spring Security rejects before reading Vault.
+2. **Caller missing scope:** valid JWT lacking `orders.write` → secret reader is never called.
+3. **Caller has scope but does not own order:** business authorization denies; API key is not used to pay.
+4. **Correct Vault role:** workload reads only `secret/data/prod/orders/payment`; other services' paths receive 403.
+5. **KV v2 path:** `opsForKeyValue("secret", KV_2)` reads the exact key; deleted versions or missing fields are handled explicitly.
+6. **Cloud Vault properties:** secrets load from the right context, are not exposed via actuator/logs, and the app reacts cleanly when Vault is unavailable at bootstrap.
+7. **Rotation:** rotate an API key or DB credential; verify the client and connection pool actually use the new value, not just that `Environment` updated.
+8. **Tokens/leases:** test token revocation and lease expiration independently; no infinite retries or fallback to insecure defaults.
+9. **Transit/PKI if used:** encrypt succeeds with least privilege, decrypt is denied when unauthorized, and expiring certificates swap cleanly in the TLS context.
+10. **Observability:** traces/logs/metrics and responses contain no raw JWTs, Vault tokens, API keys, database passwords, or private keys.
 
-Mock không kiểm chứng Vault server policy. Một test chỉ xác nhận `@PreAuthorize` hoạt động cũng chưa cho biết client Spring Vault đăng nhập thành công. Cần kiểm tra các ranh giới thực trong môi trường test cô lập trước khi khẳng định tích hợp an toàn.
+Mocks do not verify Vault server policies. A test confirming `@PreAuthorize` works does not prove the Spring Vault client logs in successfully either. Real boundaries must be tested in an isolated test environment before claiming the integration is secure.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-### Tình huống A — Thêm Spring Security nhưng vẫn lộ secret
+### Scenario A — Spring Security Added, Yet Secrets Still Leak
 
-Một API có `@PreAuthorize("isAuthenticated()")` rồi trả mọi field của KV key theo path do caller gửi. Vì sao nguy hiểm? Bất kỳ caller đã đăng nhập nào cũng có thể lợi dụng policy rộng của workload để đọc secret ngoài phạm vi nghiệp vụ. Cần thiết kế endpoint có mục đích hẹp, kiểm tra ownership, không nhận arbitrary Vault path và không trả secret ra client.
+An API has `@PreAuthorize("isAuthenticated()")` and returns every field of a KV key at a caller-supplied path. Why is this dangerous? Any logged-in caller can abuse the workload's broader Vault policy to read secrets outside business scope. Design narrow-purpose endpoints, verify ownership, never accept arbitrary Vault paths, and never return secrets to clients.
 
-### Tình huống B — Spring Cloud Vault đã nạp secret mới nhưng DB vẫn lỗi
+### Scenario B — Spring Cloud Vault Loaded the New Secret, Yet DB Still Errors
 
-Vault có mật khẩu DB mới; `Environment` đã được refresh, nhưng HikariCP đang dùng connection/credential cũ. Đó là vấn đề **lifecycle của datasource**, cần replace/evict pool hoặc cơ chế kết nối chuyển giao hợp lệ. Việc property đã đổi không bảo đảm SQL connection tự đổi.
+Vault holds the new DB password and `Environment` refreshed, yet HikariCP keeps using old connections/credentials. This is a **datasource lifecycle** issue requiring pool replacement/eviction or a proper connection-handover mechanism. Updating a property does not guarantee SQL connections switch on their own.
 
-### Tình huống C — JWT người dùng hợp lệ, Vault trả 403
+### Scenario C — User JWT Is Valid, Yet Vault Returns 403
 
-Người dùng có scope `orders.write`; `PaymentSecretReader` nhận Vault 403. Kiểm tra **role/policy của workload** và path KV v2 `secret/data/prod/orders/payment`, không đổi quyền của JWT người dùng để sửa sự cố. Đừng dùng root token để né lỗi.
+The user has the `orders.write` scope; `PaymentSecretReader` receives a Vault `403`. Check **the workload's role/policy** and KV v2 path `secret/data/prod/orders/payment`—do not alter the user's JWT permissions to fix it. Never use a root token to bypass the error.
 
-### Tình huống D — Chỉ cần mã hóa, nhưng thêm Cloud Vault không giúp
+### Scenario D — Only Need Encryption, Yet Adding Cloud Vault Doesn't Help
 
-Một service cần encrypt dữ liệu nhạy cảm theo từng request qua Transit. Spring Cloud Vault giúp nạp property, không thay lời gọi `transit/encrypt/<key>` theo input. Dùng Spring Vault trực tiếp với quyền `update` ở endpoint encrypt và bảo vệ plaintext trong request/response.
+A service needs to encrypt sensitive data per request via Transit. Spring Cloud Vault helps load properties; it does not replace input-driven `transit/encrypt/<key>` calls. Use Spring Vault directly with `update` permission on the encrypt endpoint and protect plaintext in requests and responses.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `VaultTemplate`, `spring.config.import: vault://` và `SecurityFilterChain` giải quyết ba bài toán gì?
-2. Tại sao Vault token của workload không nên được trả về cho caller có JWT hợp lệ?
-3. Nếu Spring Security trả 403, khác gì với Vault server trả 403 khi `kv.get`?
-4. Có thể dùng Spring Cloud Vault để cấp API key cho client HTTP không? Khi key đổi, những thành phần nào cần refresh?
-5. Vì sao Transit encrypt theo từng request thường phù hợp với Spring Vault trực tiếp hơn với `@Value`?
-6. Vault policy có tự bảo vệ được quyền của user A đối với order của user B không? Vì sao?
-7. Làm sao kiểm thử độc lập authorization của REST API và authorization của Vault path?
+1. What three distinct problems do `VaultTemplate`, `spring.config.import: vault://`, and `SecurityFilterChain` solve?
+2. Why shouldn't a workload's Vault token be returned to a caller holding a valid JWT?
+3. How does Spring Security returning 403 differ from the Vault server returning 403 on `kv.get`?
+4. Can Spring Cloud Vault supply an API key to an HTTP client? When the key changes, which components must refresh?
+5. Why is per-request Transit encryption usually a better fit for direct Spring Vault than `@Value`?
+6. Can a Vault policy automatically protect user A's authorization over user B's order? Why or why not?
+7. How can you test REST API authorization independently from Vault path authorization?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Reference Documentation](https://docs.spring.io/spring-vault/reference/)
 - [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
@@ -581,4 +581,4 @@ Một service cần encrypt dữ liệu nhạy cảm theo từng request qua Tra
 - [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies)
 - [HashiCorp Vault — KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
 
-> **Ghi chú phiên bản:** Spring Security, Spring Vault, Spring Cloud Vault và Spring Boot có ma trận tương thích riêng; API và kiểu bootstrap có thể thay đổi theo phiên bản. Ví dụ dành cho hệ sinh thái Spring Boot hiện đại và minh họa nguyên tắc kiến trúc; khi thực hành cần chọn dependency tương thích, xác minh từng property/path và kiểm thử với Vault server thật trong môi trường test.
+> **Version Note:** Spring Security, Spring Vault, Spring Cloud Vault, and Spring Boot each have their own compatibility matrix; APIs and bootstrap mechanisms can vary across releases. Examples target the modern Spring Boot ecosystem to illustrate architectural principles; in practice, choose compatible dependencies, verify every property/path, and test against a real Vault server in a test environment.

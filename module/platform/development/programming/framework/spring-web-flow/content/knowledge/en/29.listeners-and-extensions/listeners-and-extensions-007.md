@@ -1,51 +1,51 @@
-# Truy cập `RequestContext` và `FlowExecutionContext` đúng thời điểm
+# Accessing `RequestContext` and `FlowExecutionContext` at the Right Time
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Web Flow, một request có thể khởi chạy flow, gửi event để tiếp tục flow hoặc yêu cầu render lại view hiện tại. Ở mỗi lần xử lý, framework cung cấp ngữ cảnh để action, listener và transition criterion biết flow nào đang chạy, state nào đang hoạt động, event nào vừa đến và dữ liệu nào có thể đọc hoặc cập nhật.
+In Spring Web Flow, a request can launch a flow, signal an event to resume a flow, or request a re-render of the current view. During each processing pass, the framework provides context so actions, listeners, and transition criteria know which flow is running, which state is active, which event just arrived, and what data can be read or updated.
 
-Hai API trung tâm là:
+The two central APIs are:
 
-- **`RequestContext`**: ngữ cảnh điều khiển của một lần gọi vào flow execution. Nó cho phép đọc event, state, request parameter, scope và môi trường client trong lần xử lý hiện tại.
-- **`FlowExecutionContext`**: ngữ cảnh mô tả trạng thái tổng thể của một flow execution, gồm flow definition gốc, session đang hoạt động, trạng thái active/ended và outcome.
+- **`RequestContext`**: the control context of a single invocation into a flow execution. It lets you read the event, state, request parameters, scopes, and client environment for the current processing pass.
+- **`FlowExecutionContext`**: the context describing the overall state of a flow execution, including the root flow definition, active session, active/ended status, and outcome.
 
-Truy cập sai thời điểm có thể gây `IllegalStateException`, đọc nhầm state của subflow, dùng nhầm scope hoặc giữ một object đã hết vòng đời. Bài này tập trung vào **khi nào nên đọc API nào và dữ liệu nào còn hợp lệ tại callback đó**.
+Accessing either at the wrong moment can cause an `IllegalStateException`, read the wrong subflow state, use the wrong scope, or retain an object past its lifetime. This lesson focuses on **when to read which API and what data remains valid in each callback**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt request context của Web Flow với HTTP request của Servlet.
-2. Xác định thời điểm `RequestContext` được tạo, sử dụng và giải phóng.
-3. Đọc `FlowExecutionContext` để biết root flow, active session, outcome và trạng thái execution.
-4. Phân biệt root flow với flow con khi một execution đang chạy subflow.
-5. Dùng hai implicit EL variable `flowRequestContext` và `flowExecutionContext`.
-6. Truyền context rõ ràng vào POJO action hoặc nhận nó trong `FlowExecutionListener`.
-7. Chọn đúng scope và kiểm tra điều kiện trước khi gọi các accessor có thể ném exception.
-8. Tránh giữ context qua request, qua thread hoặc sau khi callback kết thúc.
-9. Viết test cho vòng đời context và các trường hợp flow chưa bắt đầu, đã kết thúc hoặc đang chạy subflow.
+1. Distinguish Web Flow's request context from a Servlet HTTP request.
+2. Identify when `RequestContext` is created, used, and released.
+3. Read `FlowExecutionContext` to inspect the root flow, active session, outcome, and execution status.
+4. Distinguish the root flow from a child flow when an execution is running a subflow.
+5. Use the two implicit EL variables `flowRequestContext` and `flowExecutionContext`.
+6. Pass context explicitly to a POJO action or receive it in `FlowExecutionListener`.
+7. Choose the right scope and check preconditions before calling accessors that can throw exceptions.
+8. Avoid retaining context across requests, across threads, or after a callback ends.
+9. Write tests for context lifecycles and cases where a flow has not started, has ended, or is running a subflow.
 
-## 1. Vì sao có hai context?
+## 1. Why Are There Two Contexts?
 
-Hãy xét một flow đặt lịch:
+Consider a booking flow:
 
 ```text
-Mở flow
-  → Nhập thông tin
-  → Xem lại
-  → Xác nhận
-  → Kết thúc với outcome
+Open flow
+  → Enter details
+  → Review
+  → Confirm
+  → End with outcome
 ```
 
-Trong quá trình đó, flow có thể nhận nhiều request:
+During that journey, the flow can receive multiple requests:
 
-| Lần gọi vào engine | Việc xảy ra | Thông tin cần biết |
+| Engine Invocation | What Happens | Information Needed |
 | --- | --- | --- |
-| Start | Khởi chạy flow mới | Definition nào được gọi, input nào được truyền |
-| Signal event | Người dùng gửi `review`, `back` hoặc `confirm` | Event hiện tại, state đang hoạt động, transition được chọn |
-| Refresh | Render lại view hiện tại | View-state hiện tại, URL execution, dữ liệu view |
-| Subflow | Flow cha gọi flow xác minh | Flow nào đang active, flow nào là root |
-| End | Flow đi tới `end-state` | Execution đã kết thúc chưa, outcome là gì |
+| Start | Launch a new flow | Which definition is invoked, what inputs were passed |
+| Signal event | User sends `review`, `back`, or `confirm` | Current event, active state, chosen transition |
+| Refresh | Re-render the current view | Current view-state, execution URL, view data |
+| Subflow | Parent flow invokes verification flow | Which flow is active, which flow is root |
+| End | Flow reaches an `end-state` | Has the execution ended, what is the outcome |
 
-`RequestContext` trả lời các câu hỏi gắn với **lần gọi hiện tại**. `FlowExecutionContext` mô tả **execution đang được tiếp tục qua nhiều lần gọi**.
+`RequestContext` answers questions tied to **the current invocation**. `FlowExecutionContext` describes **the execution continuing across multiple invocations**.
 
 ```mermaid
 flowchart TD
@@ -57,43 +57,43 @@ flowchart TD
     C --> C1["RequestContext #2"]
     D --> D1["RequestContext #3"]
     E --> E1["RequestContext #4"]
-    B1 -. "truy cập thông tin execution" .-> F["FlowExecutionContext"]
-    C1 -. "truy cập thông tin execution" .-> F
-    D1 -. "truy cập thông tin execution" .-> F
-    E1 -. "truy cập thông tin execution" .-> F
+    B1 -. "accesses execution info" .-> F["FlowExecutionContext"]
+    C1 -. "accesses execution info" .-> F
+    D1 -. "accesses execution info" .-> F
+    E1 -. "accesses execution info" .-> F
 ```
 
-Mỗi lần xử lý có một `RequestContext` riêng. Nó được truyền qua các thành phần nội bộ tham gia xử lý flow và được giải phóng khi lần gọi vào execution kết thúc. `FlowExecutionContext` cung cấp thông tin có thể trải qua nhiều request.
+Each processing pass gets its own `RequestContext`. It is passed through internal components participating in flow execution and released when the invocation returns. `FlowExecutionContext` exposes information that spans multiple requests.
 
-## 2. Phân biệt `RequestContext` và `FlowExecutionContext`
+## 2. Distinguishing `RequestContext` and `FlowExecutionContext`
 
-| Tiêu chí | `RequestContext` | `FlowExecutionContext` |
+| Criterion | `RequestContext` | `FlowExecutionContext` |
 | --- | --- | --- |
 | Package | `org.springframework.webflow.execution` | `org.springframework.webflow.execution` |
-| Vai trò | Context điều khiển một lần gọi vào flow | Context mô tả execution đang chạy |
-| Phạm vi thời gian | Một lần start, signal event hoặc refresh | Xuyên qua nhiều request của cùng execution |
-| Trạng thái | Có thông tin request, event, transition, state, view | Có trạng thái active/ended, outcome, root definition và active session |
-| Đọc event hiện tại | Có `getCurrentEvent()` | Không có |
-| Đọc transition hiện tại | Có `getCurrentTransition()` | Không có |
-| Đọc request parameter | Có `getRequestParameters()` | Không có |
-| Đọc root flow definition | Qua `getFlowExecutionContext().getDefinition()` | Có `getDefinition()` |
-| Đọc active session | Qua `getFlowExecutionContext().getActiveSession()` | Có `getActiveSession()` |
-| Scope | Có request, flow, view, flash, conversation | Có conversation và flash scope |
-| Thao tác phù hợp | Xử lý request, action, listener, validation, transition | Quan sát trạng thái execution và quan hệ session |
+| Role | Control context for one invocation into the flow | Context describing the running execution |
+| Lifetime | One start, signalEvent, or refresh pass | Across multiple requests of the same execution |
+| State | Holds request, event, transition, state, and view info | Holds active/ended status, outcome, root definition, and active session |
+| Read current event | `getCurrentEvent()` | Not available |
+| Read current transition | `getCurrentTransition()` | Not available |
+| Read request parameters | `getRequestParameters()` | Not available |
+| Read root flow definition | Via `getFlowExecutionContext().getDefinition()` | `getDefinition()` |
+| Read active session | Via `getFlowExecutionContext().getActiveSession()` | `getActiveSession()` |
+| Scopes | Request, flow, view, flash, conversation | Conversation and flash scopes |
+| Suitable operations | Request handling, actions, listeners, validation, transitions | Observing execution status and session relationships |
 
-### Một điểm dễ nhầm: “request” ở đây không có nghĩa là HTTP request
+### A Common Point of Confusion: "Request" Here Does Not Mean HTTP Request
 
-`RequestContext` biểu diễn **một lần gọi vào hệ thống flow để thao tác một execution**. Lần gọi đó có thể là:
+`RequestContext` represents **one invocation into the flow system to operate on an execution**. That invocation can be:
 
-- `start`: tạo và khởi chạy execution.
-- `signalEvent`: tiếp tục execution bằng event.
-- `refresh`: khôi phục lựa chọn view cuối để trả response lại.
+- `start`: create and launch an execution.
+- `signalEvent`: resume an execution with an event.
+- `refresh`: restore the last view selection to render the response again.
 
-Nó không phải `HttpServletRequest`. Đối tượng đại diện môi trường client là `ExternalContext`, có thể cung cấp request parameter, request/session map, principal và thông tin môi trường. Nếu cần API Servlet cụ thể, có thể downcast `ExternalContext` trong ứng dụng Servlet, nhưng nên giữ flow artifact độc lập với Servlet khi có thể.
+It is not `HttpServletRequest`. The object representing the client environment is `ExternalContext`, which provides request parameters, request/session maps, the principal, and environment details. If you need Servlet-specific APIs, you can downcast `ExternalContext` in a Servlet application, though you should keep flow artifacts Servlet-independent whenever possible.
 
-## 3. Vòng đời của `RequestContext`
+## 3. Lifecycle of `RequestContext`
 
-Một `RequestContext` mới thường được tạo khi một trong các operation của flow execution được gọi:
+A new `RequestContext` is typically created when one of the flow execution operations is invoked:
 
 ```text
 FlowExecutor.start(...)
@@ -101,17 +101,17 @@ FlowExecutor.resume(...)/signalEvent(...)
 FlowExecutor.refresh(...)
 ```
 
-Trong lúc xử lý, context được truyền qua các thành phần như:
+During processing, the context is passed through components such as:
 
-- State và transition.
-- Action do ứng dụng triển khai.
+- States and transitions.
+- Application-implemented actions.
 - Transition criteria.
-- Flow execution listener.
-- Các thành phần tích hợp nội bộ cần truy cập dữ liệu của request flow.
+- Flow execution listeners.
+- Internal integration components needing access to flow request data.
 
-Khi operation trả về, `RequestContext` hết phạm vi sử dụng và được giải phóng tự động.
+When the operation returns, `RequestContext` goes out of scope and is automatically released.
 
-### Sơ đồ thời điểm
+### Timeline Diagram
 
 ```mermaid
 sequenceDiagram
@@ -120,39 +120,39 @@ sequenceDiagram
     participant R as RequestContext
     participant A as Action / Listener
     participant X as FlowExecutionContext
-    C->>E: Start hoặc gửi event
-    E->>R: Tạo context cho lần gọi
+    C->>E: Start or send event
+    E->>R: Create context for invocation
     R->>X: getFlowExecutionContext()
-    R->>A: Truyền context vào callback
-    A->>R: Đọc event/state/scope/request
-    A->>X: Đọc root flow/status/active session
-    A-->>R: Hoàn tất callback
-    R-->>E: Kết thúc xử lý request
-    Note over R: RequestContext hết vòng đời
-    E-->>C: Trả view/redirect/result
+    R->>A: Pass context to callback
+    A->>R: Read event/state/scope/request
+    A->>X: Read root flow/status/active session
+    A-->>R: Finish callback
+    R-->>E: Finish request processing
+    Note over R: RequestContext lifetime ends
+    E-->>C: Return view/redirect/result
 ```
 
-### Những việc nên làm trong vòng đời này
+### Things You Should Do Within This Lifetime
 
-- Đọc `getCurrentEvent()` khi xử lý event.
-- Đọc `getCurrentState()` khi execution đang active.
-- Ghi dữ liệu tạm vào `getRequestScope()`.
-- Ghi bản nháp cần qua nhiều state vào `getFlowScope()`.
-- Ghi thông báo vào `getMessageContext()`.
-- Dùng `getExternalContext()` để đọc môi trường client khi cần.
-- Dùng `getFlowExecutionContext()` để xem trạng thái execution.
+- Read `getCurrentEvent()` while handling an event.
+- Read `getCurrentState()` while the execution is active.
+- Write temporary data to `getRequestScope()`.
+- Write a draft needed across multiple states to `getFlowScope()`.
+- Record messages in `getMessageContext()`.
+- Use `getExternalContext()` to read the client environment when needed.
+- Use `getFlowExecutionContext()` to inspect execution status.
 
-### Không giữ `RequestContext` để dùng về sau
+### Do Not Retain `RequestContext` for Later Use
 
-Không lưu `RequestContext` vào:
+Never store `RequestContext` in:
 
-- Field của Spring singleton bean.
-- Static variable.
-- Cache dùng chung.
-- Job chạy nền.
-- Callback được gọi sau khi flow request kết thúc.
+- A field of a Spring singleton bean.
+- A static variable.
+- A shared cache.
+- A background job.
+- A callback invoked after the flow request finishes.
 
-Ví dụ sau là sai:
+The following example is wrong:
 
 ```java
 @Component
@@ -161,51 +161,51 @@ public class BookingService {
     private RequestContext lastContext;
 
     public void remember(RequestContext context) {
-        // Không giữ context của request trong singleton.
+        // Do not retain a request context inside a singleton.
         this.lastContext = context;
     }
 }
 ```
 
-Bean Spring singleton được nhiều request dùng chung, còn `RequestContext` chỉ thuộc một lần gọi. Giữ nó trong field có thể gây đọc nhầm dữ liệu của request khác hoặc truy cập object đã hết vòng đời.
+A Spring singleton bean is shared across many requests, whereas `RequestContext` belongs to a single invocation. Storing it in a field can read another request's data or touch an object past its lifetime.
 
-Nếu cần xử lý nền, hãy lấy các giá trị độc lập cần thiết trong callback, ví dụ `bookingId`, actor ID, correlation ID và event type. Truyền các giá trị đó vào job; không truyền `RequestContext` hoặc scope map sang thread khác.
+If background processing is needed, extract the independent values needed inside the callback—such as `bookingId`, actor ID, correlation ID, and event type. Pass those values to the job; never pass `RequestContext` or scope maps to another thread.
 
-## 4. Những accessor quan trọng của `RequestContext`
+## 4. Important Accessors on `RequestContext`
 
-API `RequestContext` cung cấp các nhóm thông tin sau.
+The `RequestContext` API provides the following groups of information.
 
-| Accessor | Trả về | Lưu ý thời điểm |
+| Accessor | Returns | Timing Notes |
 | --- | --- | --- |
-| `getActiveFlow()` | Flow definition đang active | Ném `IllegalStateException` nếu execution không active |
-| `getCurrentState()` | State hiện tại | Có thể `null` khi start state chưa được vào; ném exception nếu execution không active |
-| `getCurrentEvent()` | Event đang xử lý | `null` nếu chưa có event nào được signal |
-| `getCurrentTransition()` | Transition đang thực thi | `null` nếu chưa có transition |
-| `getMatchingTransition(eventId)` | Transition sẽ match với event ID | Dùng để kiểm tra transition có thể được chọn; yêu cầu execution active |
-| `getCurrentView()` | View đang được sử dụng | `null` nếu flow không ở view-state |
-| `inViewState()` | `boolean` | Dùng trước khi truy cập view scope |
-| `getRequestParameters()` | `ParameterMap` bất biến | Tham số của lần gọi hiện tại |
-| `getExternalContext()` | External client context | Dùng khi cần thông tin môi trường client |
-| `getMessageContext()` | Message context | Thêm hoặc đọc message trong request flow |
-| `getFlowExecutionContext()` | Execution context | Điểm nối sang thông tin xuyên request |
-| `getFlowExecutionUrl()` | URL của execution | Có thể ném exception nếu execution key chưa được gán |
+| `getActiveFlow()` | Currently active flow definition | Throws `IllegalStateException` if execution is not active |
+| `getCurrentState()` | Current state | Can be `null` before the start state is entered; throws if execution is not active |
+| `getCurrentEvent()` | Event currently being processed | `null` if no event has been signaled |
+| `getCurrentTransition()` | Transition currently executing | `null` if no transition is active |
+| `getMatchingTransition(eventId)` | Transition that would match the event ID | Used to check which transition could be selected; requires active execution |
+| `getCurrentView()` | View currently in use | `null` if flow is not in a view-state |
+| `inViewState()` | `boolean` | Check before accessing view scope |
+| `getRequestParameters()` | Immutable `ParameterMap` | Parameters of the current invocation |
+| `getExternalContext()` | External client context | Used when client environment details are needed |
+| `getMessageContext()` | Message context | Add or read messages during the flow request |
+| `getFlowExecutionContext()` | Execution context | Bridge to cross-request execution info |
+| `getFlowExecutionUrl()` | Execution URL | Can throw an exception if an execution key has not been assigned |
 
-### 4.1. Đọc state an toàn
+### 4.1. Reading State Safely
 
-`getCurrentState()` có thể trả `null` trong lúc flow đang bắt đầu, trước khi start state được vào. Ngoài ra, accessor yêu cầu execution vẫn active.
+`getCurrentState()` can return `null` while the flow is starting, before the start state is entered. In addition, the accessor requires the execution to still be active.
 
 ```java
 StateDefinition state = context.getCurrentState();
 
 if (state != null) {
     String stateId = state.getId();
-    // Dùng stateId trong callback hiện tại.
+    // Use stateId within the current callback.
 }
 ```
 
-Nếu code có thể chạy ở callback cuối hoặc trong tình huống execution đã kết thúc, cần kiểm tra trạng thái execution trước khi truy cập các accessor yêu cầu active execution.
+If code may run in a final callback or when the execution has already ended, check the execution's status before calling accessors that require an active execution.
 
-### 4.2. Đọc event và transition
+### 4.2. Reading Events and Transitions
 
 ```java
 Event event = context.getCurrentEvent();
@@ -217,30 +217,30 @@ if (event != null) {
 }
 ```
 
-Không giả định `getCurrentTransition()` luôn có giá trị chỉ vì event đã được gửi. Một event có thể không dẫn tới transition. Nếu muốn biết transition nào sẽ match trước khi thực hiện, dùng:
+Do not assume `getCurrentTransition()` is always non-null just because an event was sent. An event might not lead to a transition. If you want to know which transition would match before execution, use:
 
 ```java
 TransitionDefinition candidate =
         context.getMatchingTransition(event.getId());
 ```
 
-Kết quả có thể là `null` nếu không có transition phù hợp.
+The result can be `null` if no transition matches.
 
-### 4.3. Đọc view đúng thời điểm
+### 4.3. Reading Views at the Right Time
 
-`getCurrentView()` có thể trả về view sắp render, đang render, đang xử lý user event hoặc vừa xử lý xong event trước khi state rời đi. Nó không phải object luôn tồn tại trong mọi callback.
+`getCurrentView()` can return a view about to render, currently rendering, processing a user event, or having just finished handling an event before leaving the state. It is not an object guaranteed to exist in every callback.
 
 ```java
 if (context.inViewState()) {
     MutableAttributeMap<Object> viewScope =
             context.getViewScope();
-    // Chỉ thao tác dữ liệu thuộc view-state hiện tại.
+    // Manipulate only data belonging to the current view-state.
 }
 ```
 
-`getViewScope()` ném `IllegalStateException` nếu flow không active hoặc không ở view-state. Hãy dùng `inViewState()` để thể hiện điều kiện trước khi truy cập.
+`getViewScope()` throws `IllegalStateException` if the flow is not active or not in a view-state. Use `inViewState()` to express the precondition before accessing it.
 
-### 4.4. Đọc request parameter và external context
+### 4.4. Reading Request Parameters and External Context
 
 ```java
 ParameterMap parameters = context.getRequestParameters();
@@ -250,32 +250,32 @@ ExternalContext external = context.getExternalContext();
 Principal principal = external.getCurrentUser();
 ```
 
-`getRequestParameters()` trả về map input bất biến của request flow. Nếu cần lưu dữ liệu, hãy copy giá trị cần dùng vào scope thích hợp. `ExternalContext` cung cấp facade trung lập với môi trường; tránh lấy `HttpServletRequest` trực tiếp nếu không thật sự cần tính năng Servlet riêng.
+`getRequestParameters()` returns an immutable input map for the flow request. If you need to retain values, copy the needed fields into the appropriate scope. `ExternalContext` provides an environment-neutral facade; avoid fetching `HttpServletRequest` directly unless you truly need Servlet-specific features.
 
-## 5. `FlowExecutionContext` mô tả điều gì?
+## 5. What Does `FlowExecutionContext` Describe?
 
-`FlowExecutionContext` là interface cung cấp thông tin về một flow execution. Nó là một view runtime về conversation đang chạy, bao gồm status và active session.
+`FlowExecutionContext` is the interface providing information about a flow execution. It is a runtime view of the running conversation, including status and the active session.
 
-API này cung cấp thông tin có thể trải qua nhiều request theo contract thread-safe của execution context. Tuy nhiên, một số accessor như `getConversationScope()` và `getFlashScope()` vẫn trả về map có thể thay đổi. Chỉ cập nhật các map đó trong lần xử lý flow phù hợp, không dùng chúng như một cách sửa execution từ thread bên ngoài.
+This API provides information spanning multiple requests per the execution context's thread-safety contract. However, some accessors such as `getConversationScope()` and `getFlashScope()` still return mutable maps. Update those maps only during an appropriate flow processing pass; do not use them as a way to mutate an execution from an external thread.
 
-Các accessor chính:
+Key accessors:
 
-| Accessor | Ý nghĩa |
+| Accessor | Meaning |
 | --- | --- |
-| `getDefinition()` | Definition của root flow, luôn là flow gốc kể cả khi đang chạy subflow |
-| `getActiveSession()` | Session đang thực thi; có thể là root flow hoặc subflow |
-| `getKey()` | Identity key của execution; có thể `null` trước khi key được gán |
-| `isActive()` | Execution đang active hay không |
-| `hasStarted()` | Execution đã được start hay chưa |
-| `hasEnded()` | Execution đã kết thúc hay chưa |
-| `getOutcome()` | Outcome khi execution kết thúc; `null` nếu chưa kết thúc |
-| `getConversationScope()` | Scope dùng chung cho toàn execution |
-| `getFlashScope()` | Flash scope của execution |
-| `getAttributes()` | Runtime execution attributes ảnh hưởng đến flow artifacts |
+| `getDefinition()` | Root flow definition; always the root flow even when running a subflow |
+| `getActiveSession()` | Currently executing session; may be the root flow or a subflow |
+| `getKey()` | Execution identity key; can be `null` before a key is assigned |
+| `isActive()` | Whether the execution is currently active |
+| `hasStarted()` | Whether the execution has started |
+| `hasEnded()` | Whether the execution has ended |
+| `getOutcome()` | Outcome when the execution has ended; `null` if not yet ended |
+| `getConversationScope()` | Scope shared across the entire execution |
+| `getFlashScope()` | Flash scope of the execution |
+| `getAttributes()` | Runtime execution attributes affecting flow artifacts |
 
-### 5.1. Kiểm tra trạng thái trước khi lấy active session
+### 5.1. Check Status Before Getting the Active Session
 
-`getActiveSession()` yêu cầu execution active và có thể ném `IllegalStateException` nếu execution chưa active hoặc đã kết thúc.
+`getActiveSession()` requires an active execution and can throw `IllegalStateException` if the execution is not yet active or has already ended.
 
 ```java
 FlowExecutionContext execution =
@@ -288,7 +288,7 @@ if (execution.isActive()) {
 }
 ```
 
-Nếu execution đã kết thúc, có thể đọc `hasEnded()` và `getOutcome()`:
+If the execution has ended, you can read `hasEnded()` and `getOutcome()`:
 
 ```java
 if (execution.hasEnded()) {
@@ -297,13 +297,13 @@ if (execution.hasEnded()) {
 }
 ```
 
-Theo contract API, `getOutcome()` trả `null` nếu execution chưa kết thúc. Không nên diễn giải `null` là lỗi.
+Per the API contract, `getOutcome()` returns `null` if the execution has not yet ended. Do not interpret `null` as an error.
 
-### 5.2. `getDefinition()` là root flow definition
+### 5.2. `getDefinition()` Is the Root Flow Definition
 
-Điểm này rất quan trọng khi có subflow. `FlowExecutionContext.getDefinition()` luôn trả về definition của flow gốc, không thay đổi theo flow đang active.
+This point is critical when subflows are involved. `FlowExecutionContext.getDefinition()` always returns the root flow's definition, never changing with the currently active flow.
 
-Ví dụ:
+Example:
 
 ```text
 Root flow: checkout
@@ -311,28 +311,28 @@ Root flow: checkout
         └── Subflow: documentCapture
 ```
 
-Trong lúc `documentCapture` đang chạy:
+While `documentCapture` is running:
 
-- `execution.getDefinition().getId()` trả `checkout`.
-- `execution.getActiveSession().getDefinition().getId()` trả `documentCapture`.
+- `execution.getDefinition().getId()` returns `checkout`.
+- `execution.getActiveSession().getDefinition().getId()` returns `documentCapture`.
 
-Nếu muốn biết flow đang thực thi ngay lúc này, hãy đọc definition của active session hoặc `RequestContext.getActiveFlow()`.
+If you want to know which flow is executing right now, read the active session's definition or `RequestContext.getActiveFlow()`.
 
-## 6. Phân biệt root flow, active flow và flow session
+## 6. Distinguishing Root Flow, Active Flow, and Flow Session
 
-Một `FlowExecution` có thể quản lý nhiều `FlowSession` theo dạng stack khi flow gọi subflow. Mỗi session là một lần khởi chạy cục bộ của một flow definition trong execution tổng thể.
+A `FlowExecution` can manage multiple `FlowSession` instances as a stack when flows invoke subflows. Each session is a local invocation of a flow definition within the overall execution.
 
-| API | Trả lời câu hỏi |
+| API | Answers the Question |
 | --- | --- |
-| `RequestContext.getActiveFlow()` | Flow definition nào đang active trong request hiện tại? |
-| `FlowExecutionContext.getDefinition()` | Flow definition gốc nào tạo execution này? |
-| `FlowExecutionContext.getActiveSession()` | Session nào đang thực thi hiện tại? |
-| `FlowSession.getDefinition()` | Session này dựa trên flow definition nào? |
-| `FlowSession.getState()` | State hiện tại của session này là gì? |
-| `FlowSession.getParent()` | Session cha của session này là ai? |
-| `FlowSession.isRoot()` | Session này có phải root session không? |
+| `RequestContext.getActiveFlow()` | Which flow definition is active in the current request? |
+| `FlowExecutionContext.getDefinition()` | Which root flow definition created this execution? |
+| `FlowExecutionContext.getActiveSession()` | Which session is currently executing? |
+| `FlowSession.getDefinition()` | Which flow definition is this session based on? |
+| `FlowSession.getState()` | What is the current state of this session? |
+| `FlowSession.getParent()` | What is this session's parent session? |
+| `FlowSession.isRoot()` | Is this session the root session? |
 
-### Ví dụ kiểm tra quan hệ cha/con
+### Example Checking Parent/Child Relationships
 
 ```java
 FlowExecutionContext execution =
@@ -348,55 +348,55 @@ if (execution.isActive()) {
 }
 ```
 
-`FlowSession` không phải `HttpSession`. Nó là một session logic trong một flow execution và giữ state cùng flow scope riêng. Khi session đi tới end-state, session bị hủy và flow scope của session đó được dọn dẹp.
+`FlowSession` is not `HttpSession`. It is a logical session inside a flow execution and maintains its own state and flow scope. When a session reaches an `end-state`, the session is destroyed and its flow scope is cleaned up.
 
-### Root flow scope và subflow scope
+### Root Flow Scope vs. Subflow Scope
 
-Mỗi flow session có flow scope cục bộ. Vì thế, `RequestContext.getFlowScope()` truy cập flow scope của **active flow session**. Khi đang ở subflow, đó là flow scope của subflow.
+Each flow session has its own local flow scope. Thus, `RequestContext.getFlowScope()` accesses the flow scope of the **active flow session**. When inside a subflow, that is the subflow's flow scope.
 
-`conversationScope` tồn tại trong suốt top-level execution và được chia sẻ giữa root flow cùng các subflow. Dùng nó khi dữ liệu thực sự cần được chia sẻ xuyên các session, không dùng thay cho flow scope thông thường.
+`conversationScope` lives for the entire top-level execution and is shared across the root flow and all subflows. Use it when data genuinely needs to be shared across sessions, rather than using it as a substitute for ordinary flow scope.
 
-## 7. Chọn context đúng trong từng callback
+## 7. Choosing the Right Context in Each Callback
 
-`RequestContext` có thể được dùng trong nhiều extension point. Thời điểm callback quyết định accessor nào có ý nghĩa.
+`RequestContext` can be used across many extension points. Callback timing determines which accessors are meaningful.
 
-| Vị trí | Context phù hợp | Điều nên đọc |
+| Location | Appropriate Context | What to Read |
 | --- | --- | --- |
-| POJO action được gọi từ flow | Nhận `RequestContext` làm tham số | Event, state, scope, request parameter, external context |
-| Custom `Action` | `execute(RequestContext)` | Đọc/cập nhật dữ liệu trong request flow và trả Event |
-| `FlowExecutionListener.requestSubmitted` | `RequestContext` | Flow đang được gọi và thông tin request |
-| `eventSignaled` | `RequestContext` + `Event` callback | Event vừa được signal; chưa kết luận transition đã chạy |
-| `transitionExecuting` | `RequestContext` + `TransitionDefinition` | Transition được chọn để thực thi |
-| `stateEntering` | `RequestContext` + state đích | State sắp được vào |
-| `stateEntered` | `RequestContext` + state vừa vào | State mới sau khi transition |
-| `viewRendering` | `RequestContext` + view | View sắp/đang render; có thể dùng view scope khi còn ở view-state |
-| `sessionEnding` | `RequestContext`, `FlowSession`, outcome | Session sắp kết thúc và outcome |
-| `sessionEnded` | `RequestContext`, `FlowSession`, outcome | Session đã kết thúc; cẩn thận accessor yêu cầu active |
-| `exceptionThrown` | `RequestContext`, exception | Exception trước khi exception handler xử lý |
+| POJO action called from flow | Receives `RequestContext` as parameter | Event, state, scopes, request parameters, external context |
+| Custom `Action` | `execute(RequestContext)` | Read/update data in the flow request and return an `Event` |
+| `FlowExecutionListener.requestSubmitted` | `RequestContext` | Flow being invoked and request details |
+| `eventSignaled` | `RequestContext` + `Event` callback | Event just signaled; do not assume a transition ran |
+| `transitionExecuting` | `RequestContext` + `TransitionDefinition` | Transition selected for execution |
+| `stateEntering` | `RequestContext` + target state | State about to be entered |
+| `stateEntered` | `RequestContext` + entered state | New state after transitioning |
+| `viewRendering` | `RequestContext` + view | View about/currently rendering; view scope usable while in view-state |
+| `sessionEnding` | `RequestContext`, `FlowSession`, outcome | Session about to end and outcome |
+| `sessionEnded` | `RequestContext`, `FlowSession`, outcome | Session has ended; be careful with accessors requiring active state |
+| `exceptionThrown` | `RequestContext`, exception | Exception before exception handlers run |
 
-### Event được signal không đồng nghĩa transition đã xảy ra
+### A Signaled Event Does Not Mean a Transition Occurred
 
-`eventSignaled` chạy khi event được phát trong state hiện tại, trước khi state transition diễn ra. Vì thế:
+`eventSignaled` runs when an event is emitted in the current state, before a state transition takes place. Therefore:
 
-- `context.getCurrentEvent()` có thể đã có giá trị.
-- `context.getCurrentTransition()` có thể chưa có giá trị.
-- Event có thể không match transition nào.
-- Transition có thể bị chặn hoặc xử lý lỗi trước khi state mới được vào.
+- `context.getCurrentEvent()` may already have a value.
+- `context.getCurrentTransition()` may not yet have a value.
+- The event may match no transition.
+- The transition may be vetoed or fail before the new state is entered.
 
-Nếu cần ghi nhận transition thực sự được chọn, hãy dùng callback `transitionExecuting`. Nếu cần biết state mới đã vào, dùng `stateEntered`.
+If you need to record the transition actually chosen, use `transitionExecuting`. If you need to know the new state was entered, use `stateEntered`.
 
-### Session kết thúc và active session
+### Session Termination and Active Session
 
-Trong callback `sessionEnded`, session truyền vào đã kết thúc. Đừng mặc định `context.getFlowExecutionContext().getActiveSession()` vẫn trả session vừa kết thúc. Hãy dùng tham số `session` mà callback cung cấp để đọc definition, parent/root và outcome liên quan tới session đó.
+In `sessionEnded`, the passed-in session has already ended. Do not assume `context.getFlowExecutionContext().getActiveSession()` still returns the session that just ended. Use the `session` parameter provided by the callback to read the definition, parent/root status, and outcome associated with that session.
 
-## 8. Truy cập context bằng EL trong flow definition
+## 8. Accessing Context via EL in Flow Definitions
 
-Spring Web Flow cung cấp hai implicit EL variable:
+Spring Web Flow provides two implicit EL variables:
 
-- `flowRequestContext`: truy cập API `RequestContext` của lần gọi hiện tại.
-- `flowExecutionContext`: truy cập API `FlowExecutionContext` của execution.
+- `flowRequestContext`: accesses the `RequestContext` API of the current invocation.
+- `flowExecutionContext`: accesses the `FlowExecutionContext` API of the execution.
 
-Ví dụ đọc ID của flow đang active và root flow:
+Example reading the active flow ID and root flow ID:
 
 ```xml
 <action-state id="captureContext">
@@ -406,7 +406,7 @@ Ví dụ đọc ID của flow đang active và root flow:
 </action-state>
 ```
 
-Bean `contextProbe` có thể nhận `RequestContext`:
+The `contextProbe` bean can accept `RequestContext`:
 
 ```java
 public class ContextProbe {
@@ -434,11 +434,11 @@ public class ContextProbe {
 }
 ```
 
-`ContextSummary` là DTO ứng dụng tự định nghĩa. Vì được lưu trong `flowScope`, nó cần serializable khi dùng repository mặc định. Ví dụ chỉ gọi `getActiveFlow()` và `getCurrentState()` trong action khi flow đang active. Nếu action có thể được gọi ở thời điểm execution đã kết thúc, cần điều chỉnh logic và kiểm tra `execution.isActive()` trước.
+`ContextSummary` is an application-defined DTO. Because it is stored in `flowScope`, it needs to be serializable when using the default repository. The example calls `getActiveFlow()` and `getCurrentState()` in an action while the flow is active. If an action could be called when the execution has already ended, adjust the logic and check `execution.isActive()` first.
 
-### Đọc trực tiếp trong expression
+### Reading Directly in Expressions
 
-Trong một action khi execution đang active, có thể dùng:
+Inside an action while the execution is active, you can use:
 
 ```xml
 <set name="requestScope.rootFlowId"
@@ -451,23 +451,23 @@ Trong một action khi execution đang active, có thể dùng:
      value="flowRequestContext.currentState.id" />
 ```
 
-Các expression trên minh họa property access theo JavaBean accessor. Chúng phải được đánh giá ở thời điểm execution active và state đã được xác định. Đặc biệt, `activeSession` không thể truy cập sau khi execution kết thúc; `currentState` có thể chưa tồn tại trong lúc khởi chạy trước khi start state được vào.
+These expressions demonstrate property access via JavaBean accessors. They must be evaluated while the execution is active and a state is defined. In particular, `activeSession` cannot be accessed after the execution ends; `currentState` may not yet exist during startup before the start state is entered.
 
-### Chọn EL hay Java action?
+### Choosing EL or a Java Action?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 | --- | --- |
-| Đọc một thuộc tính context đơn giản | EL |
-| Gọi service và truyền context vào method | POJO action nhận `RequestContext` |
-| Logic cần kiểu mạnh và nhiều nhánh | Custom `Action` hoặc `MultiAction` |
-| Quan sát nhiều mốc lifecycle | `FlowExecutionListener` |
-| Điều hướng HTTP sau outcome | `FlowHandler`, không phải `RequestContext` |
+| Reading a simple context property | EL |
+| Calling a service and passing context to a method | POJO action receiving `RequestContext` |
+| Logic requiring strong typing and multiple branches | Custom `Action` or `MultiAction` |
+| Observing multiple lifecycle milestones | `FlowExecutionListener` |
+| HTTP navigation after outcome | `FlowHandler`, not `RequestContext` |
 
-Đừng nhồi logic phức tạp vào một expression dài. Khi cần kiểm tra trạng thái, xử lý exception hoặc dùng nhiều API, hãy chuyển sang action Java có kiểu rõ ràng.
+Never cram complex logic into a long expression. When you need status checks, exception handling, or multiple APIs, move to a strongly typed Java action.
 
-## 9. Dùng `RequestContext` trong POJO action
+## 9. Using `RequestContext` in a POJO Action
 
-Spring Web Flow cho phép truyền `flowRequestContext` vào một POJO action:
+Spring Web Flow allows passing `flowRequestContext` to a POJO action:
 
 ```xml
 <action-state id="inspectBooking">
@@ -509,7 +509,7 @@ public class BookingContextAction {
             context.getMessageContext().addMessage(
                     new MessageBuilder()
                             .error()
-                            .defaultText("Thông tin đặt phòng chưa đầy đủ")
+                            .defaultText("Booking details are incomplete")
                             .build());
             return "invalid";
         }
@@ -519,19 +519,19 @@ public class BookingContextAction {
 }
 ```
 
-Đây là ví dụ về action có kiểu rõ ràng. `BookingDraft` là model của ứng dụng. `StateDefinition`, `MessageBuilder` và các import message cần được thêm khi biên dịch ví dụ đầy đủ. `requestScope` chỉ giữ thông tin tạm trong lần gọi hiện tại; nếu cần dùng ở state sau, hãy ghi vào `flowScope` có chủ đích.
+This illustrates a strongly typed action. `BookingDraft` is an application model. `StateDefinition`, `MessageBuilder`, and message imports must be added when compiling the complete example. `requestScope` only holds temporary data for the current invocation; if needed in a later state, write explicitly to `flowScope`.
 
-### Vì sao không truyền `FlowExecutionContext` thay cho `RequestContext`?
+### Why Not Pass `FlowExecutionContext` Instead of `RequestContext`?
 
-Nếu action cần đọc `currentEvent`, `requestParameters`, `messageContext`, `externalContext` hoặc cập nhật request/flow/view scope, nó cần `RequestContext`. `FlowExecutionContext` không có những API request-specific đó.
+If an action needs to read `currentEvent`, `requestParameters`, `messageContext`, `externalContext`, or update request/flow/view scope, it needs `RequestContext`. `FlowExecutionContext` does not provide those request-specific APIs.
 
-Ngược lại, nếu chỉ cần xem root definition, trạng thái active/ended hoặc outcome, `FlowExecutionContext` đủ dùng và diễn đạt đúng mục đích.
+Conversely, if you only need to inspect the root definition, active/ended status, or outcome, `FlowExecutionContext` is sufficient and expresses intent clearly.
 
-## 10. Dùng context trong `FlowExecutionListener`
+## 10. Using Context in `FlowExecutionListener`
 
-Listener nhận `RequestContext` trong từng callback. Điều này cho phép quan sát trạng thái mà không phải lấy context từ static holder.
+Listeners receive `RequestContext` in every callback. This enables observing state without fetching the context from a static holder.
 
-Ví dụ:
+Example:
 
 ```java
 import org.slf4j.Logger;
@@ -571,9 +571,9 @@ public class ContextLifecycleListener
 }
 ```
 
-Trong callback `stateEntered`, state mới đã được truyền trực tiếp qua tham số `state`; không cần gọi lại `getCurrentState()` chỉ để lấy cùng ID. Dùng `execution.getDefinition()` để nhận root flow và `context.getActiveFlow()` để nhận flow session đang active.
+In `stateEntered`, the new state is already passed directly via the `state` parameter; there is no need to call `getCurrentState()` again just to fetch the same ID. Use `execution.getDefinition()` to get the root flow and `context.getActiveFlow()` to get the active flow session.
 
-### Ghi nhận event và transition đúng mốc
+### Recording Events and Transitions at the Right Milestone
 
 ```java
 @Override
@@ -596,48 +596,48 @@ public void transitionExecuting(RequestContext context,
 }
 ```
 
-Các import bổ sung:
+Additional imports:
 
 ```java
 import org.springframework.webflow.definition.TransitionDefinition;
 import org.springframework.webflow.execution.Event;
 ```
 
-Ví dụ chỉ log metadata điều hướng. Không ghi toàn bộ request parameter, scope, execution key hoặc dữ liệu form nhạy cảm vào log.
+The example logs only navigation metadata. Never write raw request parameters, scopes, execution keys, or sensitive form data to logs.
 
-## 11. Chọn scope qua `RequestContext` và `FlowExecutionContext`
+## 11. Selecting Scopes via `RequestContext` and `FlowExecutionContext`
 
-Context là điểm truy cập scope, nhưng mỗi scope có vòng đời khác nhau.
+The context is the entry point to scopes, yet each scope has a distinct lifecycle.
 
-| Scope | Truy cập qua `RequestContext` | Vòng đời |
+| Scope | Accessed via `RequestContext` | Lifecycle |
 | --- | --- | --- |
-| Request | `getRequestScope()` | Một lần gọi vào flow |
-| Flash | `getFlashScope()` | Dữ liệu ngắn hạn, được xóa sau lần render view tiếp theo |
-| View | `getViewScope()` | Một view-state hiện tại |
-| Flow | `getFlowScope()` | Flow session active |
-| Conversation | `getConversationScope()` | Toàn bộ root execution và các subflow |
+| Request | `getRequestScope()` | One invocation into the flow |
+| Flash | `getFlashScope()` | Short-lived data cleared after the next view render |
+| View | `getViewScope()` | The current view-state |
+| Flow | `getFlowScope()` | Active flow session |
+| Conversation | `getConversationScope()` | Entire root execution and all subflows |
 
-`FlowExecutionContext` cũng cung cấp:
+`FlowExecutionContext` also provides:
 
-- `getConversationScope()`: dữ liệu chia sẻ qua root flow và subflow.
-- `getFlashScope()`: flash data của execution.
+- `getConversationScope()`: data shared across the root flow and subflows.
+- `getFlashScope()`: the execution's flash data.
 
-### Ví dụ đặt dữ liệu vào đúng scope
+### Example Putting Data in the Right Scope
 
 ```java
-// Dữ liệu chỉ dùng trong request hiện tại.
+// Data used only in the current request.
 context.getRequestScope().put("startedAt", Instant.now());
 
-// Bản nháp cần giữ trong flow session đang active.
+// Draft kept across the active flow session.
 context.getFlowScope().put("bookingDraft", bookingDraft);
 
-// Dữ liệu cần chia sẻ giữa root flow và subflow.
+// Data shared between root flow and subflows.
 context.getConversationScope().put("correlationId", correlationId);
 ```
 
-Đoạn code giả định context đang active. `getFlowScope()` yêu cầu execution active; nếu đang ở subflow, đó là flow scope của subflow. `conversationScope` mới là nơi dùng chung cho các flow session trong cùng execution.
+This snippet assumes the context is active. `getFlowScope()` requires an active execution; when in a subflow, it refers to the subflow's flow scope. `conversationScope` is what is shared across flow sessions in the same execution.
 
-### Kiểm tra view scope trước khi dùng
+### Check View Scope Before Using It
 
 ```java
 if (context.inViewState()) {
@@ -645,24 +645,24 @@ if (context.inViewState()) {
 }
 ```
 
-Nếu callback có thể chạy khi flow đang ở action-state hoặc end-state, không gọi `getViewScope()` vô điều kiện.
+If a callback can run while the flow is in an `action-state` or `end-state`, never call `getViewScope()` unconditionally.
 
-### Không dùng flow scope như cache tổng quát
+### Do Not Use Flow Scope as a General Cache
 
-Flow scope tồn tại lâu hơn request và có thể được lưu/khôi phục. Chỉ đặt dữ liệu cần cho các state trong flow session. Tránh nhét collection lớn, entity graph nặng, connection hoặc resource đang mở vào flow scope. Với repository mặc định, dữ liệu trong flow scope cần phù hợp với serialization.
+Flow scope outlives a single request and can be saved/restored. Store only data needed by states in the flow session. Avoid stuffing large collections, heavy entity graphs, open connections, or resources into flow scope. With the default repository, data in flow scope should be serializable.
 
-## 12. `RequestContextHolder` và context theo thread
+## 12. `RequestContextHolder` and Thread-Bound Context
 
-Spring Web Flow có `RequestContextHolder`, một holder gắn `RequestContext` với thread hiện tại. Nó hữu ích cho integration artifact không thể nhận context qua tham số.
+Spring Web Flow provides `RequestContextHolder`, a holder binding `RequestContext` to the current thread. It is useful for integration artifacts that cannot receive the context as a parameter.
 
-Tuy nhiên:
+However:
 
-- Ưu tiên truyền `RequestContext` tường minh vào action/POJO khi có thể.
-- Holder chỉ gắn context với thread hiện tại.
-- Context không tự được kế thừa bởi child thread do ứng dụng tạo.
-- Không gọi `RequestContextHolder` từ scheduled task hoặc asynchronous callback rồi mong nhận được context của request đã kết thúc.
+- Prefer passing `RequestContext` explicitly to actions/POJOs whenever possible.
+- The holder binds the context only to the current thread.
+- The context is not automatically inherited by child threads spawned by the application.
+- Never call `RequestContextHolder` from a scheduled task or asynchronous callback expecting the context of a finished request.
 
-Ví dụ về ý tưởng sử dụng:
+Illustrative usage:
 
 ```java
 import org.springframework.webflow.execution.RequestContext;
@@ -672,134 +672,134 @@ RequestContext context =
         RequestContextHolder.getRequestContext();
 ```
 
-Chỉ dùng trong một integration point thực sự chạy bên trong flow request và khi context đã được Web Flow bind. Nếu không có context gắn với thread, API có thể ném `IllegalStateException`. Đừng biến holder thành service locator toàn cục cho logic nghiệp vụ.
+Use it only inside an integration point genuinely running within a flow request after Web Flow has bound the context. If no context is bound to the thread, the API can throw `IllegalStateException`. Do not turn the holder into a global service locator for business logic.
 
-### Xử lý bất đồng bộ đúng cách
+### Handling Asynchronous Work Properly
 
-Nếu action cần gửi thông báo sau khi flow hoàn tất:
+If an action needs to send a notification after a flow finishes:
 
-1. Đọc `bookingId`, actor ID và correlation ID trong callback.
-2. Tạo message/command độc lập với Web Flow context.
-3. Đẩy message vào queue hoặc executor đã cấu hình.
-4. Worker nền đọc dữ liệu nghiệp vụ qua service/repository riêng.
+1. Read `bookingId`, actor ID, and correlation ID inside the callback.
+2. Build a message/command independent of Web Flow's context.
+3. Push the message to a queue or configured executor.
+4. Have the background worker load business data through its own services/repositories.
 
-Không truyền `RequestContext`, `FlowSession`, `ExternalContext` hoặc mutable scope map sang worker thread.
+Never pass `RequestContext`, `FlowSession`, `ExternalContext`, or mutable scope maps to a worker thread.
 
-## 13. Phân biệt `RequestContext`, `ExternalContext` và Servlet request
+## 13. Distinguishing `RequestContext`, `ExternalContext`, and Servlet Request
 
-Tên gọi gần nhau nhưng ba API có vai trò khác:
+Their names look similar, yet the three APIs have distinct roles:
 
-| API | Đại diện | Ví dụ |
+| API | Represents | Examples |
 | --- | --- | --- |
-| `RequestContext` | Một lần gọi vào flow execution | Event hiện tại, state, transition, flow scopes |
-| `ExternalContext` | Môi trường client gọi vào Web Flow | Principal, request parameter map, session map, context path |
-| `HttpServletRequest` | HTTP request của Servlet container | Header, native request attributes, Servlet API |
+| `RequestContext` | One invocation into the flow execution | Current event, state, transition, flow scopes |
+| `ExternalContext` | Client environment calling into Web Flow | Principal, request parameter map, session map, context path |
+| `HttpServletRequest` | HTTP request of the Servlet container | Headers, native request attributes, Servlet API |
 
-`RequestContext.getExternalContext()` trả về facade trung lập với môi trường. Trong triển khai Servlet, object có thể là `ServletExternalContext` và cung cấp native request. Tuy nhiên, flow có thể được tích hợp trong môi trường khác, nên downcast chỉ khi chức năng thật sự phụ thuộc Servlet.
+`RequestContext.getExternalContext()` returns an environment-neutral facade. In a Servlet deployment, the object may be a `ServletExternalContext` exposing the native request. However, flows can be integrated in other environments, so downcast only when functionality truly depends on Servlet APIs.
 
-### Request scope của Web Flow khác request map của external context
+### Web Flow's Request Scope Differs from External Context's Request Map
 
-Hai map sau không đồng nghĩa:
+These two maps are not equivalent:
 
 ```java
 context.getRequestScope();
 context.getExternalContext().getRequestMap();
 ```
 
-- `RequestContext.getRequestScope()` là scope do Web Flow quản lý cho lần gọi flow hiện tại.
-- `ExternalContext.getRequestMap()` là request attribute map của môi trường client, có thể được chia sẻ giữa thành phần Web Flow và thành phần bên ngoài theo integration.
+- `RequestContext.getRequestScope()` is the scope managed by Web Flow for the current flow invocation.
+- `ExternalContext.getRequestMap()` is the client environment's request attribute map, which may be shared between Web Flow components and external components depending on integration.
 
-Khi cần lưu dữ liệu cho action kế tiếp trong cùng flow request, dùng request scope của Web Flow. Khi cần phối hợp với một thành phần ngoài flow qua request attributes, mới cân nhắc external request map.
+When storing data for the next action within the same flow request, use Web Flow's request scope. Only consider the external request map when coordinating with an external component via request attributes.
 
-## 14. Các lỗi thường gặp khi truy cập context
+## 14. Common Mistakes When Accessing Context
 
-### 14.1. Gọi `getActiveSession()` sau khi flow kết thúc
+### 14.1. Calling `getActiveSession()` After the Flow Ends
 
-**Triệu chứng:** `IllegalStateException`.
+**Symptom:** `IllegalStateException`.
 
-**Nguyên nhân:** execution không còn active nên không có active session.
+**Cause:** the execution is no longer active, so there is no active session.
 
-**Cách xử lý:** kiểm tra `execution.isActive()` trước. Nếu đã kết thúc, đọc `hasEnded()` và `getOutcome()` thay vì active session.
+**Fix:** check `execution.isActive()` first. If it has ended, read `hasEnded()` and `getOutcome()` instead of the active session.
 
-### 14.2. Gọi `getViewScope()` trong action-state
+### 14.2. Calling `getViewScope()` in an `action-state`
 
-**Triệu chứng:** `IllegalStateException`.
+**Symptom:** `IllegalStateException`.
 
-**Nguyên nhân:** flow không ở view-state.
+**Cause:** the flow is not in a `view-state`.
 
-**Cách xử lý:** kiểm tra `context.inViewState()` hoặc chuyển dữ liệu sang request/flow/conversation scope theo vòng đời thực tế.
+**Fix:** check `context.inViewState()` or move the data to request/flow/conversation scope according to its actual lifecycle.
 
-### 14.3. `getCurrentState()` trả `null`
+### 14.3. `getCurrentState()` Returns `null`
 
-**Nguyên nhân:** callback chạy trong giai đoạn flow bắt đầu trước khi start state được vào.
+**Cause:** the callback runs during flow startup before the start state is entered.
 
-**Cách xử lý:** xử lý `null` như trạng thái chưa có current state; không gọi `.getId()` trực tiếp.
+**Fix:** handle `null` as "no current state yet"; never call `.getId()` directly without checking.
 
-### 14.4. `getCurrentEvent()` trả `null`
+### 14.4. `getCurrentEvent()` Returns `null`
 
-**Nguyên nhân:** chưa có event nào được signal, chẳng hạn trong lúc start.
+**Cause:** no event has been signaled yet, such as during startup.
 
-**Cách xử lý:** chỉ đọc event khi callback/operation có event; kiểm tra null trước khi truy cập.
+**Fix:** only read the event in callbacks/operations where an event exists; check for null before accessing.
 
-### 14.5. Ghi nhầm root flow ID thành active flow ID
+### 14.5. Confusing Root Flow ID with Active Flow ID
 
-**Nguyên nhân:** dùng `FlowExecutionContext.getDefinition()` khi đang chạy subflow.
+**Cause:** calling `FlowExecutionContext.getDefinition()` while running a subflow.
 
-**Cách xử lý:** `getDefinition()` trả root flow; dùng `getActiveSession().getDefinition()` hoặc `RequestContext.getActiveFlow()` để lấy flow active.
+**Fix:** `getDefinition()` returns the root flow; use `getActiveSession().getDefinition()` or `RequestContext.getActiveFlow()` to get the active flow.
 
-### 14.6. Ghi nhầm flow scope của root và subflow
+### 14.6. Confusing Root Flow Scope with Subflow Scope
 
-**Nguyên nhân:** dùng `RequestContext.getFlowScope()` trong subflow rồi nghĩ đó là flow scope của root.
+**Cause:** calling `RequestContext.getFlowScope()` inside a subflow and assuming it is the root flow's scope.
 
-**Cách xử lý:** mỗi flow session có flow scope riêng; dùng conversation scope nếu dữ liệu cần chia sẻ qua các session.
+**Fix:** each flow session has its own flow scope; use conversation scope if data needs to be shared across sessions.
 
-### 14.7. Giữ `RequestContext` trong singleton
+### 14.7. Storing `RequestContext` in a Singleton
 
-**Nguyên nhân:** xem context như một service hoặc object sống suốt conversation.
+**Cause:** treating the context like a service or an object that lives for the whole conversation.
 
-**Cách xử lý:** dùng context trong callback hiện tại; chỉ trích xuất dữ liệu độc lập cần giữ lại.
+**Fix:** use the context inside the current callback; extract only independent data that needs to persist.
 
-### 14.8. Dùng context từ thread nền
+### 14.8. Accessing Context from a Background Thread
 
-**Nguyên nhân:** giả định thread-local holder tự truyền context sang child thread.
+**Cause:** assuming the thread-local holder automatically propagates context to child threads.
 
-**Cách xử lý:** truyền command/DTO độc lập; không truy cập context ngoài thread flow request.
+**Fix:** pass independent commands/DTOs; never access context outside the flow-request thread.
 
-### 14.9. Dùng `getCurrentTransition()` ngay trong `eventSignaled`
+### 14.9. Calling `getCurrentTransition()` Immediately in `eventSignaled`
 
-**Nguyên nhân:** nhầm event đã được signal với transition đã được chọn.
+**Cause:** confusing an event being signaled with a transition already being selected.
 
-**Cách xử lý:** dùng `getMatchingTransition(eventId)` nếu cần dự đoán transition; dùng `transitionExecuting` khi cần quan sát transition thực sự được thực thi.
+**Fix:** use `getMatchingTransition(eventId)` if you need to preview the transition; use `transitionExecuting` when observing the transition actually being executed.
 
-### 14.10. Lấy native request trong flow domain logic
+### 14.10. Accessing the Native Request in Flow Domain Logic
 
-**Nguyên nhân:** downcast `ExternalContext` thành `ServletExternalContext` ở service nghiệp vụ.
+**Cause:** downcasting `ExternalContext` to `ServletExternalContext` inside business services.
 
-**Cách xử lý:** truyền dữ liệu cần thiết qua API trung lập hoặc action adapter; chỉ dùng native request trong adapter tích hợp Servlet.
+**Fix:** pass needed data via neutral APIs or action adapters; use native requests only in Servlet integration adapters.
 
-## 15. Kiểm thử thời điểm truy cập context
+## 15. Testing Context Access Timing
 
-Kiểm thử cần xác nhận cả giá trị lẫn thời điểm accessor được gọi.
+Tests should verify both values and the timing when accessors are called.
 
-| Kịch bản | API cần kiểm tra | Kết quả mong đợi |
+| Scenario | API to Check | Expected Result |
 | --- | --- | --- |
-| Bắt đầu flow | `getFlowExecutionContext()` | Root definition đúng |
-| Trước khi start state được vào | `getCurrentState()` | Có thể `null`; code xử lý an toàn |
-| Event từ view | `getCurrentEvent()` | Trả event hiện tại |
-| Event chưa match transition | `getMatchingTransition()` | Có thể `null` |
-| Transition đang thực thi | `getCurrentTransition()` | Trả transition hiện tại |
-| Vào view-state | `inViewState()` và `getViewScope()` | `true`, view scope truy cập được |
-| Ở action-state | `getViewScope()` | Không gọi vô điều kiện |
-| Root flow gọi subflow | `getDefinition()` và `getActiveSession()` | Root ID và active flow ID khác nhau |
-| Subflow kết thúc | `FlowSession.getParent()` | Parent session tồn tại |
-| Root session kết thúc | `FlowExecutionContext.hasEnded()` | Execution ended và có outcome |
-| Flow chưa có key | `getKey()`/`getFlowExecutionUrl()` | Không giả định key/URL đã tồn tại |
-| Không có context thread-bound | `RequestContextHolder` | Không dựa vào holder ngoài flow request |
-| Async worker | Không truyền context | Chỉ nhận DTO/ID độc lập |
+| Start flow | `getFlowExecutionContext()` | Correct root definition |
+| Before start state is entered | `getCurrentState()` | May be `null`; code handles safely |
+| Event from view | `getCurrentEvent()` | Returns current event |
+| Event matching no transition | `getMatchingTransition()` | May be `null` |
+| Transition currently executing | `getCurrentTransition()` | Returns current transition |
+| Entering view-state | `inViewState()` and `getViewScope()` | `true`, view scope accessible |
+| In action-state | `getViewScope()` | Not called unconditionally |
+| Root flow calls subflow | `getDefinition()` and `getActiveSession()` | Root ID and active flow ID differ |
+| Subflow ends | `FlowSession.getParent()` | Parent session exists |
+| Root session ends | `FlowExecutionContext.hasEnded()` | Execution ended and has outcome |
+| Flow has no key yet | `getKey()`/`getFlowExecutionUrl()` | Do not assume key/URL exists yet |
+| No thread-bound context | `RequestContextHolder` | Do not rely on holder outside a flow request |
+| Async worker | No context passed | Receives only independent DTOs/IDs |
 
-### 15.1. Kiểm thử action với `MockRequestContext`
+### 15.1. Testing Actions with `MockRequestContext`
 
-Spring Web Flow cung cấp `MockRequestContext` để unit test action:
+Spring Web Flow provides `MockRequestContext` for unit-testing actions:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -813,19 +813,19 @@ class BookingContextActionTest {
     void storesActiveFlowInformationInRequestScope() {
         MockRequestContext context = new MockRequestContext();
 
-        // Fixture flow execution/state được thiết lập theo test harness.
-        // Sau khi gắn context active, gọi action và kiểm tra request scope.
+        // Flow execution/state fixture configured via the test harness.
+        // After attaching an active context, call the action and assert request scope.
 
         assertNotNull(context.getRequestScope());
     }
 }
 ```
 
-Đây là skeleton minh họa. Với test thực tế, dùng flow execution test support để gắn flow definition và active session; không giả định một `MockRequestContext` mới tạo đã có execution active.
+This is an illustrative skeleton. In real tests, use flow execution test support to attach a flow definition and active session; do not assume a freshly constructed `MockRequestContext` already has an active execution.
 
-### 15.2. Kiểm thử listener
+### 15.2. Testing Listeners
 
-Có thể mock `RequestContext`, `FlowExecutionContext` và `FlowSession` để kiểm tra listener:
+You can mock `RequestContext`, `FlowExecutionContext`, and `FlowSession` to test listeners:
 
 ```java
 @Test
@@ -842,28 +842,28 @@ void recordsRootAndActiveFlowSeparately() {
     when(context.getActiveFlow()).thenReturn(active);
     when(active.getId()).thenReturn("identityVerification");
 
-    // Gọi listener callback và xác nhận log/audit có đủ hai flow ID.
+    // Invoke listener callback and assert logs/audit contain both flow IDs.
 }
 ```
 
-Ví dụ cần import Mockito, `FlowDefinition`, `RequestContext` và `FlowExecutionContext`; trong test hoàn chỉnh, dùng appender hoặc collaborator để assert dữ liệu log/audit.
+The example requires imports for Mockito, `FlowDefinition`, `RequestContext`, and `FlowExecutionContext`; in a complete test, use a log appender or collaborator to assert the recorded log/audit data.
 
-### 15.3. Kiểm thử flow integration
+### 15.3. Flow Integration Testing
 
-Với `AbstractXmlFlowExecutionTests` hoặc test harness tương ứng:
+With `AbstractXmlFlowExecutionTests` or an equivalent test harness:
 
-1. Khởi chạy root flow và xác nhận `getDefinition().getId()`.
-2. Gửi event để vào subflow.
-3. Trong listener, xác nhận root flow ID vẫn giữ nguyên, active session chuyển sang subflow.
-4. Kết thúc subflow và xác nhận parent session trở lại active.
-5. Kết thúc root flow và xác nhận `hasEnded()` cùng `getOutcome()`.
-6. Xác nhận action không giữ `RequestContext` sau khi request xử lý xong.
+1. Start the root flow and assert `getDefinition().getId()`.
+2. Send an event to enter the subflow.
+3. In the listener, confirm the root flow ID stays unchanged while the active session switches to the subflow.
+4. End the subflow and confirm the parent session becomes active again.
+5. End the root flow and assert `hasEnded()` and `getOutcome()`.
+6. Confirm the action does not retain `RequestContext` after the request finishes.
 
-Không chỉ test happy path. Hãy có test khi flow chưa active, chưa có state, event không match transition và callback kết thúc session.
+Do not test only the happy path. Include tests when the flow is not active, has no state yet, an event matches no transition, and in session-ending callbacks.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Bạn xây dựng flow đặt lịch có một subflow xác minh danh tính:
+You are building a booking flow with an identity verification subflow:
 
 ```text
 booking (root)
@@ -875,46 +875,46 @@ booking (root)
   → bookingConfirmed
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Trong action trước khi gọi subflow, ghi nhận root flow ID và state hiện tại.
-2. Trong listener `stateEntered`, ghi nhận active flow ID và state ID.
-3. Trong subflow, chứng minh `FlowExecutionContext.getDefinition()` vẫn trả root flow `booking`.
-4. Dùng active session để xác định flow đang chạy là `identityVerification`.
-5. Dùng `conversationScope` cho correlation ID cần chia sẻ giữa root và subflow.
-6. Dùng `flowScope` riêng cho bản nháp xác minh.
-7. Sau khi subflow kết thúc, root flow tiếp tục với outcome `verified`.
-8. Khi root flow kết thúc, đọc outcome qua `FlowExecutionContext`.
-9. Không giữ `RequestContext` trong bean singleton hoặc job nền.
+1. In an action before calling the subflow, record the root flow ID and current state.
+2. In the `stateEntered` listener, record the active flow ID and state ID.
+3. Inside the subflow, prove `FlowExecutionContext.getDefinition()` still returns root flow `booking`.
+4. Use the active session to determine that the currently running flow is `identityVerification`.
+5. Use `conversationScope` for a correlation ID shared between root and subflow.
+6. Use local `flowScope` for the verification draft.
+7. After the subflow ends, have the root flow continue on outcome `verified`.
+8. When the root flow ends, read the outcome via `FlowExecutionContext`.
+9. Never retain `RequestContext` in a singleton bean or background job.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết một POJO action nhận `RequestContext`.
-- Viết `FlowExecutionListener` quan sát state.
-- Viết một expression dùng `flowRequestContext`.
-- Viết một expression dùng `flowExecutionContext`.
-- Viết test phân biệt root flow và active subflow.
-- Giải thích vì sao `getViewScope()` không được gọi trong action-state.
+- Write a POJO action receiving `RequestContext`.
+- Write a `FlowExecutionListener` observing states.
+- Write an expression using `flowRequestContext`.
+- Write an expression using `flowExecutionContext`.
+- Write a test distinguishing the root flow from the active subflow.
+- Explain why `getViewScope()` must not be called in an `action-state`.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- `RequestContext` là context của **một lần gọi vào flow execution**, không phải `HttpServletRequest`.
-- `RequestContext` được tạo cho start, signal event hoặc refresh; nó hết vòng đời khi lần gọi flow kết thúc.
-- `FlowExecutionContext` mô tả execution qua nhiều request, gồm root definition, active session, status và outcome.
-- `RequestContext.getActiveFlow()` là flow đang active; `FlowExecutionContext.getDefinition()` luôn là root flow.
-- `FlowExecutionContext.getActiveSession()` có thể là root session hoặc subflow session và chỉ gọi khi execution active.
-- `RequestContext.getCurrentState()` có thể `null` trước khi start state được vào; `getCurrentEvent()` và `getCurrentTransition()` cũng có thể `null`.
-- Dùng `inViewState()` trước `getViewScope()`; dùng `isActive()` trước `getActiveSession()` hoặc accessor yêu cầu execution active.
-- `flowRequestContext` và `flowExecutionContext` là hai implicit EL variable để truy cập hai API tương ứng.
-- `FlowSession` không phải HTTP session; mỗi session có flow scope riêng, còn conversation scope chia sẻ qua root flow và subflow.
-- Ưu tiên truyền context tường minh vào action/listener. Không giữ context sau callback hoặc truyền nó sang thread nền.
+- `RequestContext` is the context of **one invocation into a flow execution**, not `HttpServletRequest`.
+- `RequestContext` is created for start, signalEvent, or refresh; its lifetime ends when that flow invocation finishes.
+- `FlowExecutionContext` describes an execution across multiple requests, including root definition, active session, status, and outcome.
+- `RequestContext.getActiveFlow()` is the currently active flow; `FlowExecutionContext.getDefinition()` is always the root flow.
+- `FlowExecutionContext.getActiveSession()` can be either the root session or a subflow session and should only be called while the execution is active.
+- `RequestContext.getCurrentState()` can be `null` before the start state is entered; `getCurrentEvent()` and `getCurrentTransition()` can also be `null`.
+- Check `inViewState()` before `getViewScope()`; check `isActive()` before `getActiveSession()` or any accessor requiring an active execution.
+- `flowRequestContext` and `flowExecutionContext` are the two implicit EL variables for accessing the corresponding APIs.
+- `FlowSession` is not an HTTP session; each session has its own flow scope, while conversation scope is shared across the root flow and subflows.
+- Prefer passing context explicitly into actions/listeners. Never retain context after a callback or pass it to background threads.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.1 API — `RequestContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/RequestContext.html): vòng đời request context, accessor state/event/view/scope và flow execution context.
-- [Spring Web Flow 3.0.1 API — `FlowExecutionContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionContext.html): root definition, active session, key, status, outcome và conversation scope.
-- [Spring Web Flow 3.0.1 API — `FlowSession`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowSession.html): session riêng của flow, parent, root, state và flow scope.
-- [Spring Web Flow 3.0.1 API — `FlowExecutionListener`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionListener.html): thời điểm các callback lifecycle nhận `RequestContext`.
-- [Spring Web Flow 3.0.1 API — `AbstractAction`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/action/AbstractAction.html): cách triển khai action nhận `RequestContext`.
-- [Spring Web Flow 3.0.2 Reference Guide — Special EL Variables](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#special-el-variables): `flowRequestContext` và `flowExecutionContext`.
-- [Spring Web Flow 3.0.2 Reference Guide — Action Implementations](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#action-implementations): truyền `RequestContext` vào POJO action hoặc custom `Action`.
+- [Spring Web Flow 3.0.1 API — `RequestContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/RequestContext.html): request context lifecycle, state/event/view/scope accessors, and flow execution context.
+- [Spring Web Flow 3.0.1 API — `FlowExecutionContext`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionContext.html): root definition, active session, key, status, outcome, and conversation scope.
+- [Spring Web Flow 3.0.1 API — `FlowSession`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowSession.html): per-flow session, parent, root, state, and flow scope.
+- [Spring Web Flow 3.0.1 API — `FlowExecutionListener`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionListener.html): when lifecycle callbacks receive `RequestContext`.
+- [Spring Web Flow 3.0.1 API — `AbstractAction`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/action/AbstractAction.html): implementing actions receiving `RequestContext`.
+- [Spring Web Flow 3.0.2 Reference Guide — Special EL Variables](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#special-el-variables): `flowRequestContext` and `flowExecutionContext`.
+- [Spring Web Flow 3.0.2 Reference Guide — Action Implementations](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#action-implementations): passing `RequestContext` to POJO actions or custom `Action` implementations.

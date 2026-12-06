@@ -1,39 +1,39 @@
-# Thiết kế route, tiền tố ở cấp lớp và biến đường dẫn
+# Designing Routes, Class-Level Prefixes, and Path Variables
 
-Trong Spring RSocket, route là metadata giúp server chọn phương thức xử lý cho một tương tác. `@MessageMapping` khai báo route ở cấp controller hoặc phương thức; `@DestinationVariable` lấy giá trị từ các biến trong route. Khi thiết kế route có quy ước rõ ràng, ứng dụng có thể tổ chức handler theo tài nguyên, giữ tên route nhất quán và ánh xạ chính xác bốn interaction model của RSocket.
+In Spring RSocket, a route is metadata that helps the server select the handler method for an interaction. `@MessageMapping` declares routes at the controller or method level; `@DestinationVariable` extracts values from variables in the route. When routes are designed with clear conventions, an application can organize handlers by resource, keep route names consistent, and accurately map all four RSocket interaction models.
 
-Module `INTEGRATION_REALTIME_RSOCKET` tập trung vào giao tiếp bất đồng bộ, hai chiều và reactive qua TCP hoặc WebSocket. Transport không làm thay đổi cách định tuyến ở tầng Spring: client gửi route trong metadata, còn Spring tìm handler phù hợp và chuyển payload vào tham số phương thức.
+The `INTEGRATION_REALTIME_RSOCKET` module focuses on asynchronous, bidirectional, and reactive communication over TCP or WebSocket. Transport does not change how routing works at the Spring layer: the client sends the route in metadata, while Spring finds the matching handler and passes the payload into method parameters.
 
-## 1. Route nằm trong metadata của RSocket
+## 1. Routes Live in RSocket Metadata
 
-Một request RSocket thường mang payload và metadata. Với Spring RSocket, route được truyền dưới dạng metadata theo MIME type định tuyến của RSocket. Server sử dụng route để tìm handler được khai báo bằng `@MessageMapping`.
+An RSocket request typically carries a payload and metadata. In Spring RSocket, the route is transmitted as metadata using the RSocket routing MIME type. The server uses the route to locate the handler declared with `@MessageMapping`.
 
-Ví dụ một route có thể là:
+For example, a route might look like:
 
 ```text
 devices.device-42.status.get
 ```
 
-Có thể đọc route theo từng phần:
+The route can be read segment by segment:
 
-| Phần | Ý nghĩa |
+| Segment | Meaning |
 |---|---|
-| `devices` | Nhóm tài nguyên hoặc miền nghiệp vụ. |
-| `device-42` | Định danh thiết bị cụ thể. |
-| `status` | Nhóm thao tác. |
-| `get` | Hành động cần thực hiện. |
+| `devices` | Resource group or business domain. |
+| `device-42` | Specific device identifier. |
+| `status` | Operation group. |
+| `get` | Action to perform. |
 
-Route là địa chỉ logic của handler; nó không phải URL HTTP và không quyết định transport TCP hay WebSocket. Với RSocket, client có thể gọi cùng route qua hai transport khác nhau nếu hai phía đã thiết lập kết nối và cấu hình mapping tương ứng.
+A route is the logical address of a handler; it is not an HTTP URL and does not determine TCP or WebSocket transport. With RSocket, clients can call the same route over two different transports if both sides have established connections and configured matching mappings.
 
-## 2. Khai báo route bằng @MessageMapping
+## 2. Declaring Routes with @MessageMapping
 
-`@MessageMapping` có thể đặt ở cấp lớp và cấp phương thức:
+`@MessageMapping` can be placed at both class level and method level:
 
-- Mapping cấp lớp tạo tiền tố dùng chung cho các handler trong controller.
-- Mapping cấp phương thức chỉ ra route cụ thể của handler.
-- Khi kết hợp hai cấp, route hoàn chỉnh gồm tiền tố lớp và phần route của phương thức.
+- Class-level mapping creates a shared prefix for handlers within the controller.
+- Method-level mapping specifies the specific route of the handler.
+- When both levels are combined, the full route consists of the class prefix and the method's route part.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -42,15 +42,15 @@ public class DeviceController {
 
     @MessageMapping("status.get")
     public Mono<DeviceStatus> getStatus(StatusQuery query) {
-        // xử lý truy vấn trạng thái
+        // handle status query
         return deviceService.getStatus(query.deviceId());
     }
 }
 ```
 
-Handler trên được ánh xạ tới route `devices.status.get`. Tiền tố `devices` giúp các phương thức trong controller có chung một namespace. Khi module có nhiều nhóm tài nguyên, có thể tách controller theo miền như `devices`, `telemetry` hoặc `sessions`.
+The handler above is mapped to the route `devices.status.get`. The `devices` prefix gives methods in the controller a shared namespace. When a module has multiple resource groups, controllers can be separated by domain such as `devices`, `telemetry`, or `sessions`.
 
-Nếu route cấp lớp chứa biến, biến đó có thể được sử dụng trong phương thức:
+If the class-level route contains a variable, that variable can be used in methods:
 
 ```java
 @Controller
@@ -66,11 +66,11 @@ public class DeviceController {
 }
 ```
 
-Route hoàn chỉnh là `devices.device-42.status.get`. Spring lấy phần `device-42` và đưa vào tham số `deviceId` thông qua `@DestinationVariable`. `@Payload` đánh dấu tham số chứa nội dung nghiệp vụ của request.
+The full route is `devices.device-42.status.get`. Spring extracts the `device-42` part and passes it into the `deviceId` parameter via `@DestinationVariable`. `@Payload` marks the parameter containing the business content of the request.
 
-## 3. Biến đường dẫn với @DestinationVariable
+## 3. Path Variables with @DestinationVariable
 
-Biến route được đặt trong dấu ngoặc nhọn, ví dụ `{deviceId}`. Handler khai báo biến bằng `@DestinationVariable`; nên chỉ rõ tên biến để code dễ đọc và không phụ thuộc vào việc compiler giữ tên tham số.
+Route variables are enclosed in curly braces, such as `{deviceId}`. Handlers declare variables using `@DestinationVariable`; it is best to specify the variable name explicitly so the code is readable and does not depend on the compiler retaining parameter names.
 
 ```java
 @MessageMapping("{deviceId}.telemetry.watch")
@@ -81,49 +81,49 @@ public Flux<TelemetryReading> watch(
 }
 ```
 
-Nếu controller có tiền tố `@MessageMapping("devices")`, route hoàn chỉnh sẽ là `devices.{deviceId}.telemetry.watch`.
+If the controller has the prefix `@MessageMapping("devices")`, the full route becomes `devices.{deviceId}.telemetry.watch`.
 
-Biến route phù hợp với giá trị định danh nằm trong địa chỉ logic, chẳng hạn `deviceId`, `sessionId` hoặc `tenantKey`. Payload phù hợp với nội dung nghiệp vụ có cấu trúc như bộ lọc, khoảng thời gian hoặc lệnh. Không nên đưa toàn bộ dữ liệu request vào route; route nên ngắn, ổn định và dễ quản lý.
+Route variables are suitable for identifier values located in the logical address, such as `deviceId`, `sessionId`, or `tenantKey`. Payloads are suitable for structured business content such as filters, time ranges, or commands. Do not put entire request data into the route; routes should remain short, stable, and easy to manage.
 
-Khi dùng biến route, cần kiểm tra:
+When using route variables, check:
 
-- Giá trị biến có tồn tại và đúng định dạng không.
-- Định danh có thuộc principal/tenant đã xác thực không.
-- Giá trị có được phép truy cập hay không; biết `deviceId` không đồng nghĩa có quyền điều khiển thiết bị.
-- Các route pattern có bị chồng lấn hoặc tạo mapping mơ hồ không.
+- Whether the variable value exists and has a valid format.
+- Whether the identifier belongs to the authenticated principal/tenant.
+- Whether access to the value is permitted; knowing `deviceId` does not imply permission to control the device.
+- Whether route patterns overlap or create ambiguous mappings.
 
-## 4. Quy ước tổ chức route
+## 4. Route Organization Conventions
 
-Một convention hữu ích là đặt tên theo thứ tự **tài nguyên → định danh → nhóm thao tác → hành động**. Ví dụ:
+A useful convention is naming in the order **resource → identifier → operation group → action**. For example:
 
-| Interaction model | Route gợi ý | Ý nghĩa |
+| Interaction model | Suggested route | Meaning |
 |---|---|---|
-| Request-Response | `devices.{deviceId}.status.get` | Lấy trạng thái hiện tại của một thiết bị. |
-| Fire-and-Forget | `devices.{deviceId}.telemetry.publish` | Gửi một mẫu đo không cần phản hồi ứng dụng. |
-| Request-Stream | `devices.{deviceId}.telemetry.watch` | Đăng ký nhận nhiều bản cập nhật. |
-| Request-Channel | `devices.{deviceId}.control.channel` | Gửi nhiều lệnh và nhận nhiều trạng thái trong cùng phiên. |
+| Request-Response | `devices.{deviceId}.status.get` | Retrieve the current status of a device. |
+| Fire-and-Forget | `devices.{deviceId}.telemetry.publish` | Send a measurement sample without requiring an application response. |
+| Request-Stream | `devices.{deviceId}.telemetry.watch` | Subscribe to receive multiple updates. |
+| Request-Channel | `devices.{deviceId}.control.channel` | Send multiple commands and receive multiple statuses in the same session. |
 
-Nên giữ các nguyên tắc sau:
+Follow these principles:
 
-- Dùng một kiểu phân cách nhất quán. Trong ví dụ Spring RSocket, route được viết theo các segment phân cách bằng dấu chấm.
-- Dùng tên hành động thể hiện ý định như `get`, `publish`, `watch` hoặc `channel`.
-- Tránh route quá tổng quát như `data` hoặc `process`, vì khó phân quyền, theo dõi và phát triển phiên bản.
-- Không gắn thông tin thay đổi liên tục như timestamp hoặc sequence number vào route; đặt chúng trong payload.
-- Tránh khai báo nhiều handler có cùng route hoàn chỉnh. Dùng route riêng cho từng thao tác và từng interaction model để mapping rõ ràng.
-- Xem route là một phần hợp đồng API; thay đổi tên route cần được quản lý tương thích giữa client và server.
+- Use a consistent separator style. In Spring RSocket examples, routes are written as dot-separated segments.
+- Use action names that express intent such as `get`, `publish`, `watch`, or `channel`.
+- Avoid overly generic routes like `data` or `process`, as they are hard to authorize, monitor, and version.
+- Do not attach continuously changing values such as timestamps or sequence numbers to the route; place them in the payload.
+- Avoid declaring multiple handlers with the same full route. Use a distinct route for each operation and each interaction model so mappings stay unambiguous.
+- Treat routes as part of the API contract; renaming routes requires compatibility management between client and server.
 
-## 5. Ánh xạ bốn interaction model vào handler
+## 5. Mapping the Four Interaction Models to Handlers
 
-Spring sử dụng hình dạng dữ liệu vào và kiểu trả về reactive để ánh xạ tương tác. Route xác định handler; interaction model được requester khởi tạo ở phía client và được thể hiện ở chữ ký phương thức phía server.
+Spring uses input data shapes and reactive return types to map interactions. The route identifies the handler; the interaction model is initiated by the requester on the client side and reflected in the server-side method signature.
 
-| Interaction model | Client gửi | Server nhận | Server trả |
+| Interaction model | Client sends | Server receives | Server returns |
 |---|---|---|---|
-| Request-Response | Một payload | Một đối tượng request | `Mono<Response>` |
-| Fire-and-Forget | Một payload | Một đối tượng event/command | `Mono<Void>` hoặc `void` |
-| Request-Stream | Một payload mở đầu | Một đối tượng request | `Flux<Response>` |
-| Request-Channel | Một luồng payload | `Flux<Request>` | `Flux<Response>` |
+| Request-Response | One payload | One request object | `Mono<Response>` |
+| Fire-and-Forget | One payload | One event/command object | `Mono<Void>` or `void` |
+| Request-Stream | One initial payload | One request object | `Flux<Response>` |
+| Request-Channel | A stream of payloads | `Flux<Request>` | `Flux<Response>` |
 
-Ví dụ dưới đây gom bốn handler trong một controller dùng chung tiền tố `devices.{deviceId}`:
+The example below groups all four handlers inside a single controller sharing the `devices.{deviceId}` prefix:
 
 ```java
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -147,7 +147,7 @@ public class DeviceRSocketController {
         this.telemetryService = telemetryService;
     }
 
-    // Request-Response: một request, tối đa một response
+    // Request-Response: one request, at most one response
     @MessageMapping("status.get")
     public Mono<DeviceStatus> getStatus(
             @DestinationVariable("deviceId") String deviceId,
@@ -155,7 +155,7 @@ public class DeviceRSocketController {
         return deviceService.getStatus(deviceId, query);
     }
 
-    // Fire-and-Forget: một event, không có response payload
+    // Fire-and-Forget: one event, no response payload
     @MessageMapping("telemetry.publish")
     public Mono<Void> publishTelemetry(
             @DestinationVariable("deviceId") String deviceId,
@@ -163,7 +163,7 @@ public class DeviceRSocketController {
         return telemetryService.accept(deviceId, event);
     }
 
-    // Request-Stream: một request mở đầu, nhiều response
+    // Request-Stream: one initial request, multiple responses
     @MessageMapping("telemetry.watch")
     public Flux<TelemetryReading> watchTelemetry(
             @DestinationVariable("deviceId") String deviceId,
@@ -171,7 +171,7 @@ public class DeviceRSocketController {
         return telemetryService.watch(deviceId, request);
     }
 
-    // Request-Channel: nhiều request và nhiều response
+    // Request-Channel: multiple requests and multiple responses
     @MessageMapping("control.channel")
     public Flux<DeviceUpdate> control(
             @DestinationVariable("deviceId") String deviceId,
@@ -183,11 +183,11 @@ public class DeviceRSocketController {
 }
 ```
 
-Các kiểu `StatusQuery`, `TelemetryEvent`, `WatchRequest`, `DeviceCommand`, `DeviceStatus`, `TelemetryReading` và `DeviceUpdate` là DTO của ứng dụng. Controller trả publisher do service cung cấp để Spring/RSocket quản lý subscription, demand và cancellation. Với Request-Channel, tham số `Flux<DeviceCommand>` thể hiện luồng đầu vào, còn `Flux<DeviceUpdate>` là luồng phản hồi.
+The types `StatusQuery`, `TelemetryEvent`, `WatchRequest`, `DeviceCommand`, `DeviceStatus`, `TelemetryReading`, and `DeviceUpdate` are application DTOs. The controller returns publishers provided by the service so Spring/RSocket can manage subscription, demand, and cancellation. For Request-Channel, the `Flux<DeviceCommand>` parameter represents the input stream, while `Flux<DeviceUpdate>` is the response stream.
 
 ### 5.1. Request-Response
 
-Client gửi một payload và nhận tối đa một kết quả:
+The client sends one payload and receives at most one result:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -196,11 +196,11 @@ Mono<DeviceStatus> status = requester
     .retrieveMono(DeviceStatus.class);
 ```
 
-Handler trả `Mono<DeviceStatus>`. Dùng mô hình này cho truy vấn hoặc lệnh cần một kết quả nghiệp vụ rõ ràng.
+The handler returns `Mono<DeviceStatus>`. Use this model for queries or commands that require a clear business result.
 
 ### 5.2. Fire-and-Forget
 
-Client gửi một payload và không yêu cầu response payload:
+The client sends one payload and does not request a response payload:
 
 ```java
 Mono<Void> sent = requester
@@ -209,11 +209,11 @@ Mono<Void> sent = requester
     .send();
 ```
 
-Handler trả `Mono<Void>` để biểu diễn công việc bất đồng bộ phía server. `send()` hoàn tất ở client không xác nhận server đã lưu hoặc xử lý thành công event. Nếu cần xác nhận nghiệp vụ, dùng Request-Response hoặc một cơ chế receipt riêng.
+The handler returns `Mono<Void>` to represent server-side asynchronous work. `send()` completing on the client does not confirm that the server has persisted or successfully processed the event. If business confirmation is needed, use Request-Response or a separate receipt mechanism.
 
 ### 5.3. Request-Stream
 
-Client gửi một payload mô tả subscription và nhận nhiều phần tử:
+The client sends a payload describing the subscription and receives multiple items:
 
 ```java
 Flux<TelemetryReading> readings = requester
@@ -222,11 +222,11 @@ Flux<TelemetryReading> readings = requester
     .retrieveFlux(TelemetryReading.class);
 ```
 
-Handler nhận một `WatchRequest` và trả `Flux<TelemetryReading>`. Đây là lựa chọn phù hợp cho dữ liệu cảm biến hoặc trạng thái thay đổi theo thời gian.
+The handler receives a `WatchRequest` and returns `Flux<TelemetryReading>`. This is the right choice for sensor data or state that changes over time.
 
 ### 5.4. Request-Channel
 
-Client gửi một publisher và đồng thời nhận một luồng phản hồi:
+The client sends a publisher and simultaneously receives a response stream:
 
 ```java
 Flux<DeviceCommand> commands = commandSource.commands();
@@ -237,17 +237,17 @@ Flux<DeviceUpdate> updates = requester
     .retrieveFlux(DeviceUpdate.class);
 ```
 
-Handler nhận `Flux<DeviceCommand>` và trả `Flux<DeviceUpdate>`. Hai hướng có demand độc lập. `concatMap` trong ví dụ giữ thứ tự xử lý lệnh; nếu dùng `flatMap`, cần giới hạn concurrency và chấp nhận kết quả có thể không theo thứ tự đầu vào.
+The handler receives `Flux<DeviceCommand>` and returns `Flux<DeviceUpdate>`. Both directions have independent demand. `concatMap` in the example preserves command processing order; if using `flatMap`, bound concurrency and accept that results may arrive out of input order.
 
-## 6. Route template ở phía RSocketRequester
+## 6. Route Templates on the RSocketRequester Side
 
-`RSocketRequester.route(...)` nhận route template và các giá trị route variable. Các giá trị được truyền theo thứ tự xuất hiện của biến trong template:
+`RSocketRequester.route(...)` accepts a route template and route variable values. Values are passed in the order the variables appear in the template:
 
 ```java
 requester.route("devices.{deviceId}.telemetry.watch", deviceId)
 ```
 
-Nếu route có nhiều biến, thứ tự đối số phải khớp thứ tự khai báo:
+If the route has multiple variables, the argument order must match the declaration order:
 
 ```java
 requester.route(
@@ -257,50 +257,50 @@ requester.route(
 )
 ```
 
-Phía server nhận các giá trị tương ứng bằng `@DestinationVariable("tenantId")` và `@DestinationVariable("deviceId")`. Không tự nối chuỗi thủ công nếu API hỗ trợ route template; dùng template giúp code thể hiện rõ vị trí biến và tránh lỗi định dạng route.
+The server side receives the corresponding values using `@DestinationVariable("tenantId")` and `@DestinationVariable("deviceId")`. Do not concatenate strings manually when the API supports route templates; using templates makes variable positions clear and prevents route formatting errors.
 
-Route variable là dữ liệu đầu vào không đáng tin cậy. Server vẫn phải xác thực định dạng, kiểm tra quyền truy cập và xác nhận định danh thuộc tenant hiện tại. Không dùng route variable làm bằng chứng xác thực.
+Route variables are untrusted input. The server must still validate formats, check access permissions, and confirm that the identifier belongs to the current tenant. Do not use route variables as proof of authentication.
 
-## 7. Phân biệt route, payload và metadata khác
+## 7. Distinguishing Route, Payload, and Other Metadata
 
-Một thông điệp RSocket có thể mang nhiều loại thông tin:
+An RSocket message can carry several types of information:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| Route | Chọn handler | `devices.device-42.status.get` |
-| Payload data | Nội dung nghiệp vụ | `StatusQuery`, `TelemetryEvent` |
-| Metadata khác | Thông tin bổ sung theo hợp đồng | MIME type, tracing context hoặc authentication metadata |
-| Stream ID | Định danh tương tác ở tầng giao thức | Một ID do RSocket quản lý cho mỗi stream |
+| Route | Selects the handler | `devices.device-42.status.get` |
+| Payload data | Business content | `StatusQuery`, `TelemetryEvent` |
+| Other metadata | Supplemental info per contract | MIME type, tracing context, or authentication metadata |
+| Stream ID | Protocol-level interaction identifier | An ID managed by RSocket per stream |
 
-Không đưa dữ liệu nghiệp vụ lớn vào route. Không nhầm `deviceId` trong route với Stream ID: route là metadata định tuyến ở tầng ứng dụng, còn Stream ID là định danh do giao thức RSocket sử dụng để ghép các frame của tương tác.
+Do not place large business data in the route. Do not confuse `deviceId` in the route with Stream ID: the route is application-level routing metadata, whereas Stream ID is an identifier used by the RSocket protocol to correlate frames of an interaction.
 
-## 8. Xử lý lỗi và kiểm soát truy cập ở handler
+## 8. Error Handling and Access Control in Handlers
 
-Route mapping chỉ chọn phương thức; handler vẫn cần kiểm tra đầu vào và quyền thực hiện. Một route hợp lệ không có nghĩa payload hợp lệ hoặc caller có quyền truy cập tài nguyên.
+Route mapping only selects the method; the handler still needs to validate input and check execution permissions. A valid route does not mean the payload is valid or the caller has access to the resource.
 
-- Kiểm tra `deviceId` có tồn tại và thuộc tenant của principal đã xác thực.
-- Validate payload trước khi gọi service; giới hạn kích thước và giá trị trường.
-- Trả lỗi theo semantics của interaction model. Request-Response có thể phát lỗi cho request; Request-Stream/Channel có thể kết thúc stream bằng lỗi; Fire-and-Forget không có response payload để trả lỗi nghiệp vụ về requester.
-- Gắn correlation ID vào log/trace để theo dõi một request hoặc channel.
-- Với Request-Channel, hủy publisher upstream khi stream bị cancel và không giữ tác vụ theo phiên sau khi requester đã rời đi, trừ khi công việc được thiết kế là durable job.
+- Verify that `deviceId` exists and belongs to the authenticated principal's tenant.
+- Validate the payload before calling the service; enforce limits on size and field values.
+- Return errors according to interaction model semantics. Request-Response can emit an error for the request; Request-Stream/Channel can terminate the stream with an error; Fire-and-Forget has no response payload to send a business error back to the requester.
+- Attach a correlation ID to logs/traces to track a request or channel.
+- With Request-Channel, cancel upstream publishers when the stream is cancelled and do not keep session-scoped tasks running after the requester disconnects, unless the work is designed as a durable job.
 
-Không dùng cùng một route cho các handler có chữ ký khác nhau chỉ với hy vọng Spring sẽ tự chọn theo interaction model. Hãy đặt route riêng cho từng hành động, như `status.get`, `telemetry.publish`, `telemetry.watch` và `control.channel`, rồi kiểm thử mapping trên đúng phiên bản Spring Framework.
+Do not reuse the same route for handlers with different signatures hoping Spring will auto-select by interaction model. Assign a distinct route per action, such as `status.get`, `telemetry.publish`, `telemetry.watch`, and `control.channel`, and test the mapping on the exact Spring Framework version in use.
 
-## 9. Kiểm thử route và handler mapping
+## 9. Testing Routes and Handler Mappings
 
-Các ca kiểm thử nên xác nhận route hoàn chỉnh và interaction model, không chỉ gọi trực tiếp phương thức Java:
+Test cases should verify full routes and interaction models, not just call Java methods directly:
 
-1. Gửi route `devices.device-42.status.get`; xác nhận handler Request-Response nhận đúng `deviceId` và payload.
-2. Gửi `devices.device-42.telemetry.publish`; xác nhận handler Fire-and-Forget được gọi và không phát response payload.
-3. Gửi `devices.device-42.telemetry.watch`; xác nhận client nhận nhiều phần tử và cancellation dừng publisher khi client hủy.
-4. Mở `devices.device-42.control.channel`; xác nhận nhiều lệnh được nhận, nhiều cập nhật được trả và demand được tôn trọng.
-5. Gửi route thiếu segment hoặc sai tên; xác nhận không ánh xạ nhầm sang handler khác.
-6. Gửi route variable không hợp lệ hoặc thuộc tenant khác; xác nhận validation/authorization từ chối.
-7. Tạo hai mapping có thể trùng pattern; xác nhận ứng dụng phát hiện xung đột thay vì chọn handler ngoài ý muốn.
-8. Kiểm tra route qua cả TCP và WebSocket nếu ứng dụng hỗ trợ hai transport.
+1. Send the route `devices.device-42.status.get`; verify the Request-Response handler receives the right `deviceId` and payload.
+2. Send `devices.device-42.telemetry.publish`; verify the Fire-and-Forget handler is invoked and emits no response payload.
+3. Send `devices.device-42.telemetry.watch`; verify the client receives multiple items and cancellation stops the publisher when the client cancels.
+4. Open `devices.device-42.control.channel`; verify multiple commands are received, multiple updates are returned, and demand is respected.
+5. Send a route with missing segments or wrong names; verify it does not mistakenly map to another handler.
+6. Send an invalid route variable or one belonging to another tenant; verify validation/authorization rejects it.
+7. Create two mappings that could collide in pattern; verify the application detects the conflict instead of picking a handler unexpectedly.
+8. Test routes over both TCP and WebSocket if the application supports both transports.
 
-Trong test tích hợp, dùng `RSocketRequester` thật để kiểm tra metadata route được mã hóa và giải mã đúng. Kiểm tra riêng payload, route variable, lỗi, backpressure và cancellation để phát hiện sai khác giữa chữ ký handler và interaction model client khởi tạo.
+In integration tests, use a real `RSocketRequester` to verify that route metadata is encoded and decoded properly. Test payload, route variables, errors, backpressure, and cancellation separately to catch mismatches between the handler signature and the interaction model initiated by the client.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`@MessageMapping` cấp lớp giúp tạo tiền tố route chung; `@MessageMapping` cấp phương thức bổ sung phần route cụ thể; `@DestinationVariable` ánh xạ các segment nằm trong `{...}` vào tham số handler. Hãy đặt route theo convention ổn định và dùng route riêng cho từng hành động. Request-Response thường nhận một payload và trả `Mono<T>`; Fire-and-Forget nhận một payload và trả `Mono<Void>`; Request-Stream nhận một payload và trả `Flux<T>`; Request-Channel nhận `Flux<T>` và trả `Flux<R>`. Kết hợp route rõ ràng với kiểm tra quyền, validation và test tích hợp để các handler Spring ánh xạ đúng giao tiếp realtime.
+Class-level `@MessageMapping` creates a shared route prefix; method-level `@MessageMapping` appends the specific route segment; `@DestinationVariable` maps segments inside `{...}` to handler parameters. Name routes according to stable conventions and use a distinct route for each action. Request-Response typically takes one payload and returns `Mono<T>`; Fire-and-Forget takes one payload and returns `Mono<Void>`; Request-Stream takes one payload and returns `Flux<T>`; Request-Channel takes `Flux<T>` and returns `Flux<R>`. Combine clear routes with authorization checks, validation, and integration tests so Spring handlers map real-time communication accurately.

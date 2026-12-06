@@ -1,105 +1,105 @@
-# Giới hạn số flow đang mở và lịch sử được giữ trong Spring Web Flow
+# Limiting Open Flows and Retained History in Spring Web Flow
 
-## 1. Bối cảnh: vì sao một form nhiều bước có thể chiếm nhiều tài nguyên?
+## 1. Context: Why Can a Multi-Step Form Consume Significant Resources?
 
-**Spring Web Flow (SWF)** mô hình hóa hành trình web bằng `state`, `event`, `transition` và `subflow`. Một lần chạy hành trình được gọi là **flow execution**. Khi người dùng đang ở `view-state` để điền form, Web Flow cần giữ trạng thái giữa các HTTP request: dữ liệu trong `flowScope`, trạng thái `viewScope`, thông tin điều hướng, cùng những đối tượng được ứng dụng đưa vào các scope.
+**Spring Web Flow (SWF)** models web journeys using `state`, `event`, `transition`, and `subflow`. A running instance of a journey is called a **flow execution**. While a user is in a `view-state` filling out a form, Web Flow needs to retain state across HTTP requests: data in `flowScope`, `viewScope` state, navigation information, and objects placed into scopes by the application.
 
-Trong ứng dụng đặt lịch, người dùng có thể mở flow chọn dịch vụ ở một tab, flow thanh toán ở tab thứ hai, rồi quay lại tab đầu sau nhiều phút. Trong khi đó trình duyệt có thể giữ nhiều URL ứng với các phiên bản trạng thái trước đó để phục vụ nút **Back**. Nếu không quản lý giới hạn, dữ liệu retained trong session và repository có thể tăng, nhất là khi flow giữ DTO lớn, tài nguyên nặng hoặc lịch sử quá dài.
+In a booking application, a user might open a service-selection flow in one tab, a payment flow in a second tab, and then return to the first tab several minutes later. Meanwhile, the browser may retain multiple URLs corresponding to prior state versions to support the **Back** button. Without limits, data retained in sessions and repositories can grow, especially when flows hold large DTOs, heavy resources, or overly long history.
 
-**Giới hạn số flow đang mở và lịch sử được giữ** là một quyết định về **hiệu năng và vận hành**, có tác động trực tiếp đến trải nghiệm người dùng, khả năng quay lại, sử dụng bộ nhớ và xử lý flow đã hết hạn.
+**Limiting open flows and retained history** is a **performance and operational** decision with direct impact on user experience, backward navigation, memory usage, and handling of expired flows.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP session**, **conversation**, **flow execution**, **flow definition**, **flow execution key** và **snapshot lịch sử**.
-2. Giải thích chính xác hai cấu hình `max-executions` và `max-execution-snapshots`: đơn vị giới hạn, hành vi khi vượt ngưỡng và ảnh hưởng tới browser history.
-3. Cấu hình các giới hạn qua Spring Web Flow XML hoặc Java builder trên phiên bản đang sử dụng.
-4. Lập ngân sách bộ nhớ có ý thức về số execution và snapshot; xác định trade-off giữa back-navigation và chi phí vận hành.
-5. Kiểm thử nhiều tab, mở flow mới, Back/Refresh, session timeout, flow kết thúc và request đồng thời.
-6. Xây dựng chỉ số giám sát và quy trình điều chỉnh ngưỡng khi tải người dùng thay đổi.
+1. Distinguish **HTTP session**, **conversation**, **flow execution**, **flow definition**, **flow execution key**, and **history snapshot**.
+2. Accurately explain the two settings `max-executions` and `max-execution-snapshots`: unit of limitation, behavior when exceeded, and impact on browser history.
+3. Configure these limits via Spring Web Flow XML or Java builders for your running version.
+4. Budget memory consciously for execution and snapshot counts; evaluate the trade-off between back-navigation and operational cost.
+5. Test multiple tabs, launching new flows, Back/Refresh, session timeouts, ended flows, and concurrent requests.
+6. Establish monitoring metrics and a process to adjust thresholds when user load changes.
 
-Phạm vi bài là **quản lý vòng đời execution và lịch sử**. Nó bổ trợ những phần kiến thức khác về form binding/validation, scope/session, Spring MVC integration, kiểm thử và phục hồi lỗi; không thay thế việc xử lý giao dịch hoặc bảo vệ dữ liệu nghiệp vụ.
+The scope of this lesson is **execution lifecycle and history management**. It complements other topics on form binding/validation, scopes/sessions, Spring MVC integration, testing, and error recovery; it does not replace transaction handling or business data protection.
 
-## 2. Phân biệt các khái niệm dễ bị nhầm
+## 2. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa trong SWF | Ví dụ |
+| Concept | Meaning in SWF | Example |
 |---|---|---|
-| **Flow definition** | Bản thiết kế một hành trình: state, transition, action, subflow. | Definition `checkout` được khai báo trong XML. |
-| **Flow execution** | Một instance đang chạy của definition, có dữ liệu và state riêng. | Người dùng bắt đầu `checkout` lúc 10:00 tạo execution A. |
-| **Top-level flow** | Hành trình được khởi chạy từ bên ngoài. | Checkout do URL người dùng mở. |
-| **Subflow** | Flow được gọi từ `subflow-state`, tham gia vào execution/conversation của luồng gọi. | Bước nhập địa chỉ được gọi từ checkout. |
-| **HTTP session** | Phiên web được container quản lý, thường liên kết với cookie session. | Cùng browser session có thể mở nhiều execution. |
-| **Conversation** | Đơn vị tương tác lâu hơn một request, được `ConversationManager` quản lý để giữ execution. | Conversation chứa dữ liệu và trạng thái của flow đang hoạt động. |
-| **Flow execution key** | Khóa định danh trạng thái lưu trong repository, dùng để tiếp tục flow. | Khóa được đưa vào URL hành trình đang mở. |
-| **Snapshot** | Bản lưu trạng thái tại một thời điểm của execution để có thể quay lại. | Bản trước khi chuyển từ `enterDetails` sang `review`. |
+| **Flow definition** | Blueprint of a journey: states, transitions, actions, subflows. | The `checkout` definition declared in XML. |
+| **Flow execution** | A running instance of a definition, with its own data and state. | User starts `checkout` at 10:00, creating execution A. |
+| **Top-level flow** | A journey launched externally. | Checkout opened via user URL. |
+| **Subflow** | Flow invoked from a `subflow-state`, participating in the caller's execution/conversation. | Address entry step called from checkout. |
+| **HTTP session** | Web session managed by the container, usually linked to a session cookie. | The same browser session can open multiple executions. |
+| **Conversation** | Multi-request interaction unit managed by `ConversationManager` to retain an execution. | Conversation holds data and state of an active flow. |
+| **Flow execution key** | Key identifying state stored in the repository, used to resume the flow. | Key embedded in the URL of an open journey. |
+| **Snapshot** | Saved state capture at a point in an execution to enable going back. | Capture before transitioning from `enterDetails` to `review`. |
 
-Một **flow definition** có thể có nhiều **flow execution** đồng thời. Khi định nghĩa con được gọi qua `subflow-state`, không nên mặc định coi đó là một lượt mở top-level flow mới và đếm như một tab độc lập. Tương tự, **tab** không đồng nghĩa **execution**: hai tab có thể cùng dùng một URL execution nếu người dùng duplicate tab hoặc copy URL.
+One **flow definition** can have many concurrent **flow executions**. When a child definition is invoked via `subflow-state`, do not assume it is a new top-level flow launch or count it as an independent tab. Similarly, a **tab** does not equal an **execution**: two tabs can share the same execution URL if the user duplicates a tab or copies the URL.
 
-Tài liệu SWF mô tả repository lưu các execution theo `FlowExecutionKey`, còn `ConversationManager` quản lý các conversation bên dưới. Hai cơ chế giới hạn liên quan đến **execution đang được giữ** và **snapshot bên trong từng execution**, không phải tổng số file XML hoặc tổng số request HTTP.
+SWF documentation describes the repository storing executions by `FlowExecutionKey`, while `ConversationManager` manages the underlying conversations. Both limit settings apply to **retained executions** and **snapshots inside each execution**, not the total number of XML files or HTTP requests.
 
 ```mermaid
 flowchart TB
-    S["HTTP session của người dùng"] --> E1["Flow execution A: checkout"]
+    S["User's HTTP session"] --> E1["Flow execution A: checkout"]
     S --> E2["Flow execution B: checkout"]
     S --> E3["Flow execution C: support"]
-    E1 --> H1["Snapshot A.1 → A.2 → A.3"]
-    E2 --> H2["Snapshot B.1 → B.2"]
+    E1 --> H1["Snapshots A.1 → A.2 → A.3"]
+    E2 --> H2["Snapshots B.1 → B.2"]
     E3 --> H3["Snapshot C.1"]
-    L1["max-executions"] -. "Giới hạn tổng execution trong session" .-> S
-    L2["max-execution-snapshots"] -. "Giới hạn lịch sử trên từng execution" .-> H1
+    L1["max-executions"] -. "Limits total executions in session" .-> S
+    L2["max-execution-snapshots"] -. "Limits history per execution" .-> H1
 ```
 
-Sơ đồ mang tính khái niệm; số snapshot thực có thể khác do cách repository tạo và giữ snapshot ở phiên bản/cấu hình cụ thể.
+This diagram is conceptual; actual snapshot counts may differ depending on how the repository creates and retains snapshots in a specific version/configuration.
 
-## 3. Hai giới hạn cốt lõi
+## 3. Two Core Limits
 
-### 3.1. `max-executions`: số flow execution đang giữ trong một session
+### 3.1. `max-executions`: Number of Retained Flow Executions in a Session
 
-Trong phần *Tuning Flow Execution Persistence*, Spring Web Flow cho phép khai báo:
+In the *Tuning Flow Execution Persistence* section, Spring Web Flow allows declaring:
 
 ```xml
 <webflow:flow-execution-repository max-executions="5" />
 ```
 
-Theo tài liệu tham khảo SWF 3.0.x và 4.0.x:
+According to the SWF 3.0.x and 4.0.x reference documentation:
 
-- Đây là giới hạn **theo HTTP session người dùng**, không phải theo một flow definition.
-- Giới hạn áp dụng qua **các instance của mọi flow definition** được quản lý bởi cấu hình repository/executor tương ứng.
-- Khi vượt số execution cho phép, **execution cũ nhất sẽ bị loại khỏi quản lý** để nhường chỗ cho execution mới.
-- Một request sử dụng khóa của execution đã bị loại có thể không được tiếp tục như trước.
+- This limit is **per user HTTP session**, not per flow definition.
+- The limit applies across **instances of all flow definitions** managed by the corresponding repository/executor configuration.
+- When the allowed execution count is exceeded, **the oldest execution is evicted** to make room for the new execution.
+- A request using the key of an evicted execution can no longer resume as before.
 
-**Ví dụ minh họa:** đặt `max-executions="3"`. Người dùng liên tiếp khởi chạy ba flow độc lập: checkout A, support B, checkout C. Sau đó khởi chạy checkout D. Với repository mặc định, hệ thống giữ lại ba execution gần hơn theo chính sách loại cũ nhất; A không còn có thể resume qua khóa cũ.
+**Illustrative example:** set `max-executions="3"`. The user sequentially launches three independent flows: checkout A, support B, checkout C. Then launches checkout D. With the default repository, the system retains the three most recent executions under the oldest-eviction policy; A can no longer be resumed via its old key.
 
-| Thao tác | Danh sách execution còn được giữ sau thao tác | Điều cần lưu ý |
+| Action | Executions Still Retained After Action | Notes |
 |---|---|---|
-| Mở checkout A | A | 1/3 execution. |
-| Mở support B | A, B | 2/3 execution. |
-| Mở checkout C | A, B, C | 3/3 execution. |
-| Mở checkout D | B, C, D | A là execution cũ nhất và bị loại. |
-| Quay lại tab A | Không bảo đảm tiếp tục A | Tùy cấu hình handler, request có thể nhận lỗi hoặc bị xử lý theo chính sách phục hồi. |
+| Open checkout A | A | 1/3 executions. |
+| Open support B | A, B | 2/3 executions. |
+| Open checkout C | A, B, C | 3/3 executions. |
+| Open checkout D | B, C, D | A is the oldest execution and is evicted. |
+| Return to tab A | No guarantee of resuming A | Depending on handler configuration, the request may fail or trigger a recovery policy. |
 
-**Giới hạn này không phải quota theo flow ID.** Nếu ứng dụng muốn “mỗi người tối đa một checkout nhưng vẫn được mở nhiều support flow”, `max-executions` một mình không diễn đạt quy tắc đó. Cần thiết kế lifecycle và điều kiện nghiệp vụ riêng, đồng thời kiểm tra tác động tới conversation manager.
+**This limit is not a per-flow-ID quota.** If an application wants "at most one checkout per user while allowing multiple support flows", `max-executions` alone cannot express that rule. You need custom lifecycle/business checks and must assess the impact on the conversation manager.
 
-Cũng cần phân biệt **mở execution mới** với **gửi thêm event trong execution hiện có**. Người dùng nhấn Tiếp tục, quay lại trong flow hay refresh trang không mặc nhiên tạo thêm một execution mới; hãy quan sát URL execution và request thực tế trước khi giải thích vì sao hạn mức bị chạm.
+Also distinguish **launching a new execution** from **sending another event within an existing execution**. Clicking Continue, navigating back inside the flow, or refreshing the page does not automatically create a new execution; inspect actual execution URLs and requests before concluding why the limit was hit.
 
-### 3.2. `max-execution-snapshots`: số trạng thái lịch sử của một execution
+### 3.2. `max-execution-snapshots`: Number of History States per Execution
 
-Cấu hình thứ hai:
+The second setting:
 
 ```xml
 <webflow:flow-execution-repository max-execution-snapshots="30" />
 ```
 
-Giới hạn này áp dụng **cho từng flow execution**, không phải tổng snapshot của tất cả người dùng.
+This limit applies **per flow execution**, not total snapshots across all users.
 
-- Giá trị dương, chẳng hạn `12`, giới hạn số snapshot lịch sử được repository giữ cho một execution.
-- `0` **tắt việc tạo snapshot lịch sử**. Tài liệu SWF cảnh báo Back tới khóa snapshot chưa được lưu sẽ không hoạt động.
-- `-1` **cho phép số snapshot không giới hạn** trong phạm vi repository này. Chỉ nên cân nhắc nếu có cơ chế kiểm soát thời gian sống và tài nguyên thật sự thích hợp.
+- A positive value, such as `12`, caps the number of history snapshots retained by the repository for a single execution.
+- `0` **disables history snapshot creation**. SWF documentation warns that navigating Back to an unsaved snapshot key will not work.
+- `-1` **allows unlimited snapshots** within this repository. Only consider this if appropriate lifetime and resource controls are in place.
 
-Một execution có thể sinh nhiều snapshot khi các bước được xử lý và URL execution thay đổi. Giữ được snapshot cũ giúp **browser Back** quay về trạng thái đã lưu. Tuy nhiên, snapshot **không phải** lịch sử giao dịch, không phải log audit và không đảm bảo “undo” những hành động đã ghi vào database.
+An execution can produce multiple snapshots as steps are processed and execution URLs change. Retaining older snapshots lets **browser Back** return to a saved state. However, snapshots are **not** transaction history, not an audit log, and do not guarantee "undoing" actions already written to the database.
 
-Ví dụ:
+Example:
 
 ```text
 Execution checkout A
@@ -107,33 +107,33 @@ Execution checkout A
   snapshot 2: enterAddress
   snapshot 3: chooseDelivery
   snapshot 4: review
-  snapshot 5: review sau chỉnh sửa
+  snapshot 5: review after edit
 ```
 
-Nếu chỉ giữ tối đa ba snapshot, những khóa dẫn tới ảnh chụp trạng thái xa hơn có thể không dùng được. Việc snapshot nào bị loại và thời điểm lấy snapshot cần kiểm chứng trên repository/version thực tế; không được coi ví dụ trên là mô tả byte-for-byte của thuật toán.
+If at most three snapshots are kept, keys pointing to older state captures may no longer work. Which snapshot gets evicted and when snapshots are taken must be verified against your actual repository/version; do not treat the example above as a byte-for-byte description of the algorithm.
 
-### 3.3. So sánh hai thiết lập trong một bảng
+### 3.3. Comparing Both Settings in One Table
 
-| Thuộc tính | `max-executions` | `max-execution-snapshots` |
+| Property | `max-executions` | `max-execution-snapshots` |
 |---|---|---|
-| Đơn vị áp dụng | Mỗi HTTP session | Mỗi flow execution |
-| Quản lý cái gì? | Số execution/conversation đang được giữ | Số snapshot lịch sử của mỗi execution |
-| Khi chạm ngưỡng | Loại execution cũ nhất để nhận execution mới | Lịch sử cũ có thể bị loại, không phục hồi được bằng khóa cũ |
-| Ảnh hưởng chính | Nhiều flow đồng thời, nhiều tab, session memory | Nút Back, history, chi phí snapshot |
-| Có thể đặt 0? | Cần kiểm tra hợp đồng builder/repository từng phiên bản; không dùng 0 như cấu hình “hủy mọi flow” | Có: 0 tắt snapshot lịch sử |
-| Có thể đặt -1? | `SessionBindingConversationManager` có `maxConversations=-1`, nhưng cần đối chiếu cơ chế thiết lập XML/builder; không áp dụng máy móc | Có: -1 không giới hạn snapshot |
-| Khả năng thay thế session timeout? | Không | Không |
+| Scope of application | Per HTTP session | Per flow execution |
+| What does it govern? | Number of retained executions/conversations | Number of history snapshots per execution |
+| When limit is reached | Evicts the oldest execution to accept the new one | Older history may be evicted, unrecoverable via old key |
+| Primary impact | Concurrent flows, multiple tabs, session memory | Back button, history, snapshot cost |
+| Can it be set to 0? | Check builder/repository contract per version; do not use 0 as a "kill all flows" setting | Yes: 0 disables history snapshots |
+| Can it be set to -1? | `SessionBindingConversationManager` supports `maxConversations=-1`, but check XML/builder support; do not apply blindly | Yes: -1 means unlimited snapshots |
+| Replaces session timeout? | No | No |
 
-Tài liệu API của `SessionBindingConversationManager` SWF 3.0.1 ghi **mặc định `maxConversations=5`**; `DefaultFlowExecutionRepository` ghi **mặc định 30 snapshot**. Đây là các giá trị mặc định được công bố cho những implementation/version đó, **không phải cam kết mọi repository tùy chỉnh hoặc mọi phiên bản tương lai luôn dùng như vậy**. Trong hệ thống cần kiểm soát chặt, khai báo ngưỡng tường minh và xác minh instance lúc chạy.
+The SWF 3.0.1 API docs for `SessionBindingConversationManager` note a **default of `maxConversations=5`**; `DefaultFlowExecutionRepository` notes a **default of 30 snapshots**. These are published defaults for those implementations/versions, **not a guarantee that every custom repository or future version behaves identically**. In tightly controlled systems, declare thresholds explicitly and verify the runtime instance.
 
-## 4. Cấu hình bằng XML và Java
+## 4. Configuring via XML and Java
 
-### 4.1. XML trong Spring application context
+### 4.1. XML in the Spring Application Context
 
-Ví dụ hệ thống đặt lịch có thể chạy song song bốn execution và giữ 12 snapshot cho mỗi execution:
+For example, a booking system might allow four concurrent executions and keep 12 snapshots per execution:
 
 ```xml
-<!-- Đặt trong file cấu hình Spring có namespace webflow hợp lệ -->
+<!-- Place in a Spring configuration file with a valid webflow namespace -->
 <webflow:flow-executor id="flowExecutor"
                        flow-registry="flowRegistry">
 
@@ -144,20 +144,20 @@ Ví dụ hệ thống đặt lịch có thể chạy song song bốn execution v
 </webflow:flow-executor>
 ```
 
-Các con số `4` và `12` là **ví dụ để học**, không phải khuyến nghị sẵn cho production. XML phải nằm trong **Spring application context** có `webflow` namespace và `flowRegistry` tương ứng; không đặt `<webflow:flow-executor>` bên trong flow definition có root `<flow>`.
+The numbers `4` and `12` are **learning examples**, not ready-made production recommendations. The XML must live in a **Spring application context** with the `webflow` namespace and matching `flowRegistry`; do not put `<webflow:flow-executor>` inside a flow definition rooted at `<flow>`.
 
-Đừng nhầm giới hạn với các cấu hình khác:
+Do not confuse these limits with other settings:
 
-- `session-timeout` do servlet container điều khiển vòng đời HTTP session.
-- `<view-state>`, `<transition>` điều khiển hành vi chuyển state.
-- `redirect-in-same-state` điều khiển redirect khi render lại cùng state, không phải hạn mức snapshot.
-- `max-executions` và `max-execution-snapshots` thuộc **flow execution repository**.
+- `session-timeout` is controlled by the servlet container for HTTP session lifetime.
+- `<view-state>` and `<transition>` control state-transition behavior.
+- `redirect-in-same-state` controls redirects when re-rendering the same state, not snapshot limits.
+- `max-executions` and `max-execution-snapshots` belong to the **flow execution repository**.
 
-Việc thay số trong XML chưa chắc được server áp dụng nếu ứng dụng có nhiều Spring context, nhiều flow executor hoặc một executor tùy chỉnh. Luôn xác minh **bean thực sự xử lý request flow**.
+Changing numbers in XML may not take effect on the server if the application has multiple Spring contexts, multiple flow executors, or a custom executor. Always verify **the actual bean handling flow requests**.
 
-### 4.2. Java configuration qua `FlowExecutorBuilder`
+### 4.2. Java Configuration via `FlowExecutorBuilder`
 
-Tài liệu SWF minh họa hai thiết lập tương đương trong Java:
+SWF documentation illustrates the two equivalent settings in Java:
 
 ```java
 @Bean
@@ -169,24 +169,24 @@ public FlowExecutor flowExecutor() {
 }
 ```
 
-Đây là **mảnh cấu hình** theo mẫu class kế thừa `AbstractFlowConfiguration` của SWF, nơi `getFlowExecutorBuilder(...)` và `flowRegistry()` tồn tại. Nếu dự án không kế thừa class cấu hình đó, cần tạo builder/bean bằng API phù hợp thay vì chép nguyên phương thức rồi kỳ vọng tự compile.
+This is a **configuration snippet** following SWF's `AbstractFlowConfiguration` subclass pattern, where `getFlowExecutorBuilder(...)` and `flowRegistry()` exist. If your project does not extend that configuration base class, create the builder/bean using the appropriate API instead of copying the method verbatim expecting it to compile.
 
-Điều quan trọng là hai dòng:
+The essential part is these two lines:
 
 ```java
 .setMaxFlowExecutions(4)
 .setMaxFlowExecutionSnapshots(12)
 ```
 
-Chúng tác động tới **repository được builder tạo cho executor đó**, không tự thiết lập giới hạn cho một executor khác trong ứng dụng. Khi kiểm tra nâng cấp từ SWF 2.5 lên 3/4, hãy đối chiếu signatures theo version thật và nạp application context để phát hiện bean cấu hình thừa, bị ghi đè hoặc không được sử dụng.
+They affect the **repository created by the builder for that executor**, and do not configure limits for any other executor in the application. When upgrading from SWF 2.5 to 3/4, verify method signatures against the actual version and load the application context to detect redundant, overridden, or unused configuration beans.
 
-### 4.3. Kết nối với `SessionBindingConversationManager`
+### 4.3. Connection to `SessionBindingConversationManager`
 
-Ở implementation mặc định dựa trên session, `SessionBindingConversationManager` chịu trách nhiệm quản lý các conversation. API của nó có `setMaxConversations(int)` và giải thích rằng khi vượt ngưỡng, conversation cũ nhất sẽ kết thúc; giá trị `-1` bỏ giới hạn ở manager đó.
+In the default session-backed implementation, `SessionBindingConversationManager` manages conversations. Its API exposes `setMaxConversations(int)` and explains that when exceeded, the oldest conversation ends; `-1` removes the limit on that manager.
 
-Điều này giúp hiểu nội bộ của giới hạn executions, nhưng **không nên tự khởi tạo một conversation manager mới rồi giả định executor đã dùng nó**. Khi xây repository/executor tùy chỉnh, cần kiểm tra đúng wiring giữa `FlowExecutor`, `FlowExecutionRepository` và `ConversationManager`.
+This helps explain the internals of the executions limit, but **you should not instantiate a new conversation manager and assume the executor uses it**. When building a custom repository/executor, verify the exact wiring among `FlowExecutor`, `FlowExecutionRepository`, and `ConversationManager`.
 
-Ví dụ kiểm tra logic khái niệm:
+Conceptual hierarchy check:
 
 ```text
 FlowExecutor
@@ -196,13 +196,13 @@ FlowExecutor
                └── session conversation policy (max conversations)
 ```
 
-**Cảnh báo về tên gọi:** hạn mức repository trong tài liệu là `max-executions`, còn thuộc tính của `SessionBindingConversationManager` là `maxConversations`. Hai khái niệm liên quan trong implementation session mặc định, nhưng không nên coi là đồng nghĩa tuyệt đối trong mọi repository tùy chỉnh.
+**Naming caution:** the repository limit in the docs is `max-executions`, whereas the property on `SessionBindingConversationManager` is `maxConversations`. The two concepts are related in the default session implementation, but should not be treated as strictly identical across custom repositories.
 
-## 5. Cân bằng trải nghiệm Back/Refresh và chi phí lịch sử
+## 5. Balancing Back/Refresh Experience and History Cost
 
-### 5.1. Khi snapshot bằng 0
+### 5.1. When Snapshots Are 0
 
-Theo reference guide, đặt:
+Per the reference guide, setting:
 
 ```xml
 <webflow:flow-execution-repository
@@ -210,227 +210,227 @@ Theo reference guide, đặt:
     max-execution-snapshots="0" />
 ```
 
-sẽ tắt tạo snapshot history. Một người dùng đã chuyển từ `step1` sang `step2` có thể bấm Back để quay tới URL chứa **khóa lịch sử cũ**. Nếu repository không giữ snapshot mà khóa đó trỏ tới, hệ thống không thể khôi phục trạng thái tương ứng. Tùy adapter và `FlowHandler`, ứng dụng có thể báo lỗi, chuyển trang hoặc khởi chạy lại flow; không được hứa rằng nút Back sẽ hoạt động bình thường.
+disables history snapshot creation. A user who moved from `step1` to `step2` may click Back to return to a URL carrying an **old history key**. Because the repository does not retain the snapshot that key points to, the system cannot restore the corresponding state. Depending on the adapter and `FlowHandler`, the application may show an error, redirect, or restart the flow; you cannot promise that the Back button will work normally.
 
-Đây là lựa chọn có thể hợp lý với wizard ngắn có nút **Quay lại** được thiết kế **bằng transition** và không yêu cầu dựa vào history của trình duyệt. Tuy nhiên, cần kiểm thử riêng hành vi Back, Refresh và người dùng mở nhiều tab, vì hành vi của trình duyệt vẫn tồn tại dù ứng dụng không giữ snapshot.
+This can be a reasonable choice for a short wizard with an explicit **Back** button implemented **via a transition** that does not rely on browser history. However, you must specifically test Back, Refresh, and multi-tab behavior, since browser behavior still exists even when the application retains no snapshots.
 
-**Không đồng nhất transition `on="back"` với nút Back của trình duyệt.** Nút trong form phát một event mới trong execution; browser Back có thể yêu cầu URL cũ chứa một execution key cũ. Hai thao tác tác động khác nhau đến repository.
+**Do not equate a `transition on="back"` with the browser's Back button.** A form button fires a new event inside the execution; browser Back may request an old URL containing an old execution key. The two actions affect the repository differently.
 
-### 5.2. Khi snapshot quá thấp
+### 5.2. When Snapshots Are Too Low
 
-Giả sử quy trình checkout có tám bước và cho phép quay lại nhiều bước. Nếu chỉ giữ `max-execution-snapshots="2"`, người dùng có thể không quay lại được một trang cách đây ba hoặc bốn lần render. Một snapshot có thể được tạo khi flow vào lại cùng state hoặc khi tương tác thêm; vì vậy **số bước XML không phải số snapshot**.
+Suppose a checkout flow has eight steps and allows stepping back multiple times. If only `max-execution-snapshots="2"` is kept, the user may be unable to return to a page from three or four renders ago. A snapshot can be created when a flow re-enters the same state or during intermediate interactions; thus **XML state count does not equal snapshot count**.
 
-Hành vi sai thường chỉ xuất hiện khi:
+Misbehavior often surfaces only when:
 
-- Form validation lỗi khiến cùng một view render lại.
-- Ajax hoặc sự kiện cập nhật cùng state tạo thêm lượt xử lý.
-- Người dùng quay qua lại nhiều lần.
-- Người dùng dùng Back/Forward của trình duyệt.
-- Người dùng giữ tab cũ trong khi tab khác đã thay đổi execution.
+- Form validation errors cause the same view to re-render.
+- Ajax or state-updating events add processing turns.
+- Users navigate back and forth repeatedly.
+- Users use browser Back/Forward.
+- Users keep an old tab open while another tab advances the execution.
 
-Phải đo chính xác **số snapshot phát sinh trên đường đi thực tế** trước khi chọn giới hạn.
+You must measure **the actual snapshots generated along real user paths** before picking a limit.
 
-### 5.3. Khi snapshot không giới hạn
+### 5.3. When Snapshots Are Unlimited
 
-Với `max-execution-snapshots="-1"`, repository không áp một ngưỡng số lượng snapshot cho từng execution. Nếu session tồn tại dài và flow có nhiều lần tương tác, memory/cost snapshot có thể tăng theo thời gian.
+With `max-execution-snapshots="-1"`, the repository imposes no snapshot count threshold per execution. If sessions live long and flows involve many interactions, snapshot memory/cost can grow over time.
 
-Những hậu quả cần điều tra:
+Consequences to investigate:
 
-- Heap tăng, garbage collection nặng hơn.
-- Serialized session/snapshot lớn, dẫn đến latency khi encode/decode hoặc replicate.
-- Session store phân tán dùng nhiều dung lượng/bandwidth hơn.
-- Một execution ở tab bỏ quên có thể vẫn giữ những object lớn trong nhiều snapshot.
-- Thao tác deploy/restart hoặc failover trở nên khó hơn khi session phải khôi phục object của version khác.
+- Rising heap usage and heavier garbage collection.
+- Large serialized sessions/snapshots leading to encode/decode or replication latency.
+- Distributed session stores consuming more capacity/bandwidth.
+- An execution in an abandoned tab continuing to hold large objects across many snapshots.
+- Deployments, restarts, or failovers becoming harder when sessions must deserialize objects from older versions.
 
-**Không dùng `-1` như cách “sửa nhanh nút Back” khi chưa đo tài nguyên và chưa xác định thời gian sống của session.** Nên đánh giá có cần browser history đầy đủ hay chỉ cần các transition nghiệp vụ để quay về state trước.
+**Do not use `-1` as a "quick fix for the Back button" without measuring resources and bounding session lifetime.** Evaluate whether full browser history is truly required or if business transitions back to prior states suffice.
 
-## 6. Vấn đề đặc biệt: nhiều tab và một HTTP session
+## 6. Special Case: Multiple Tabs and One HTTP Session
 
-Một người dùng có thể mở các tab sau trong cùng session:
+A user may open the following tabs in the same session:
 
 ```text
-Tab 1: /checkout             -> khởi chạy checkout execution A
-Tab 2: /support/new          -> khởi chạy support execution B
-Tab 3: /checkout             -> khởi chạy checkout execution C
-Tab 4: copy URL của Tab 1    -> có thể tiếp tục execution A
+Tab 1: /checkout             -> launches checkout execution A
+Tab 2: /support/new          -> launches support execution B
+Tab 3: /checkout             -> launches checkout execution C
+Tab 4: copy URL from Tab 1   -> may resume execution A
 ```
 
-Số tab ở đây là bốn, nhưng số **execution** có thể chỉ là ba. Tab 4 dùng cùng execution A nên hai tab có khả năng tác động vào cùng `flowScope`, `viewScope` hoặc snapshot history, tùy URL và event mà chúng gửi.
+There are four tabs here, yet possibly only three **executions**. Tab 4 shares execution A, so both tabs can mutate the same `flowScope`, `viewScope`, or snapshot history depending on the URLs and events they submit.
 
-| Hiện tượng | Nguyên nhân cần nghĩ tới | Cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| Mở tab mới khiến tab lâu nhất không hoạt động | Chạm `max-executions` và execution cũ bị loại | Số execution mới thực sự được launch trong session |
-| Duplicate tab rồi nhập khác nhau | Hai tab có thể cùng execution | Execution key, event order, locking, model state |
-| Back hoạt động ở tab 2 nhưng không ở tab 1 | Snapshot cũ ở tab 1 đã bị loại | Key/snapshot history và giới hạn snapshot |
-| Flow A kết thúc, tab B vẫn mở | B có thể là execution riêng hoặc cùng execution | Cách khởi chạy, URL và end-state |
-| Nhiều request POST gần nhau gây lỗi | Cạnh tranh lock hoặc state thay đổi giữa request | Conversation lock, timeout, trace theo execution |
+| Opening a new tab breaks the oldest tab | Hit `max-executions` and the oldest execution was evicted | How many new executions were actually launched in the session |
+| Duplicating a tab and entering different data | Both tabs may share the same execution | Execution key, event ordering, locking, model state |
+| Back works in tab 2 but not in tab 1 | Older snapshot in tab 1 was evicted | Key/snapshot history and snapshot limit |
+| Flow A ends, tab B stays open | B may be a separate execution or the same execution | How it was launched, URL, and end-state |
+| Rapid sequential POSTs fail | Lock contention or state changed between requests | Conversation lock, timeouts, per-execution traces |
 
-Cần phân biệt ít nhất hai kiểu “nhiều tab” trong test:
+Distinguish at least two "multi-tab" patterns in testing:
 
-1. **Independent launches:** mỗi tab truy cập URL bắt đầu flow, sinh execution riêng. Trường hợp này kiểm tra `max-executions`.
-2. **Shared execution URL:** hai tab cùng resume một execution. Trường hợp này kiểm tra **đồng bộ trạng thái, snapshot, lock và bảo vệ nghiệp vụ**; hạn mức số execution không giải quyết xung đột dữ liệu giữa chúng.
+1. **Independent launches:** each tab hits the flow-start URL, creating separate executions. This exercises `max-executions`.
+2. **Shared execution URL:** two tabs resume the same execution. This exercises **state synchronization, snapshots, locking, and business safeguards**; execution caps do not resolve data conflicts between them.
 
-Nếu có hành động ghi như `confirmPayment` hoặc `submitOrder`, phải xử lý **idempotency** tại service/database để tránh ghi lặp. Snapshot history không phải transaction rollback và không đảm bảo chống double-submit.
+If there are write actions such as `confirmPayment` or `submitOrder`, handle **idempotency** in the service/database to prevent duplicate writes. Snapshot history is not a database transaction rollback and does not guarantee double-submit protection.
 
-## 7. Giới hạn không thay thế lifecycle và việc dọn dữ liệu
+## 7. Limits Do Not Replace Lifecycle and Cleanup
 
-Giới hạn cấu hình là **ngưỡng**, không phải cơ chế dọn sạch mọi đối tượng khi người dùng không còn nhìn trang.
+Configured limits are **thresholds**, not a mechanism to clean up all objects the moment a user stops looking at a page.
 
-Vòng đời cần quan sát:
+Lifecycle to observe:
 
 ```mermaid
 flowchart TD
-    Start["Khởi chạy flow"] --> Active["Execution hoạt động trong repository"]
-    Active --> Next{"Sự kiện"}
-    Next -->|next / back / review| History["Lưu trạng thái theo snapshot policy"]
+    Start["Launch flow"] --> Active["Execution active in repository"]
+    Active --> Next{"Event"}
+    Next -->|next / back / review| History["Save state per snapshot policy"]
     History --> Active
-    Next -->|completed / cancelled| Done["End-state, giải phóng execution theo lifecycle"]
-    Active --> Limit{"Khởi chạy thêm flow trong cùng session"}
-    Limit -->|Chạm max-executions| Evict["Loại execution cũ nhất"]
+    Next -->|completed / cancelled| Done["End-state, release execution per lifecycle"]
+    Active --> Limit{"Launch more flows in same session"}
+    Limit -->|Hit max-executions| Evict["Evict oldest execution"]
     Active --> Timeout["Session timeout / invalidate"]
-    Timeout --> Cleanup["Dọn conversations theo vòng đời session"]
-    Evict --> Stale["Khóa cũ không còn resume bình thường"]
+    Timeout --> Cleanup["Clean up conversations per session lifecycle"]
+    Evict --> Stale["Old key can no longer resume normally"]
 ```
 
-Các trường hợp khác nhau:
+Different scenarios:
 
-- **End-state:** flow đi tới điểm kết thúc hợp lệ; service nghiệp vụ có thể lưu kết quả. SWF giải phóng execution theo lifecycle của repository.
-- **Cancel:** nên có transition rõ ràng đến một kết thúc có ý nghĩa và xử lý cleanup khi cần. Đừng chỉ đóng tab rồi kỳ vọng action hủy giao dịch được gọi.
-- **Session timeout/logout:** servlet container hoặc security layer kết thúc phiên; conversation lưu trong session cũng hết. Cần xác định timeout thực tế, nhất là với form có thời gian nhập lâu.
-- **Eviction do vượt ngưỡng:** một execution bị loại để dành chỗ cho execution mới. Đây là **quyết định lưu trạng thái**, không đảm bảo business compensation hoặc `on-end` action sẽ chạy theo đường thông thường.
-- **Server restart/failover:** nếu session/repository không được bảo toàn hoặc dữ liệu không deserialise được, flow có thể mất dù chưa đạt hạn mức.
+- **End-state:** the flow reaches a valid termination state; the business service can persist results. SWF releases the execution according to repository lifecycle.
+- **Cancel:** should have an explicit transition to a meaningful end-state and perform cleanup when needed. Never rely on the user closing a tab to trigger a cancellation action.
+- **Session timeout/logout:** the servlet container or security layer ends the session; conversations stored in the session also end. Choose realistic timeouts, especially for long forms.
+- **Eviction due to limit:** an execution is dropped to make space for a new one. This is a **state-storage decision**, and does not guarantee business compensation or `on-end` actions will run normally.
+- **Server restart/failover:** if sessions/repositories are not persisted or cannot be deserialized, flows can be lost even before hitting limits.
 
-Đặc biệt, **đừng đặt logic bắt buộc phải chạy** (hoàn tiền, giải phóng booking, gửi event nghiệp vụ) chỉ trong xử lý “người dùng sẽ nhấn Hủy”. Người dùng có thể đóng tab, hết hạn session hoặc bị eviction; các tài nguyên có giá trị phải có **TTL, transaction hoặc cơ chế cleanup phía service** phù hợp.
+In particular, **never place mandatory logic** (refunds, releasing bookings, emitting business events) solely inside a "user clicks Cancel" handler. Users can close tabs, hit session expiration, or be evicted; valuable resources require **TTLs, transactions, or service-side cleanup jobs**.
 
-### 7.1. Scope và khả năng serialize
+### 7.1. Scopes and Serializability
 
-Trong mặc định session-backed implementation, dữ liệu retained ở `flowScope`, `viewScope` và `conversationScope` có thể góp phần vào kích thước snapshot/session. Đối tượng được giữ dài hạn nên có kích thước hợp lý và khả năng serialize nếu repository/snapshot/session store yêu cầu.
+In the default session-backed implementation, data retained in `flowScope`, `viewScope`, and `conversationScope` can contribute to snapshot/session size. Long-lived objects should be reasonably sized and serializable if required by the repository/snapshot/session store.
 
-Tránh lưu trực tiếp:
+Avoid storing directly:
 
-- Kết quả truy vấn rất lớn hoặc cả object graph Hibernate với quan hệ lazy không cần thiết.
-- InputStream, open connection, EntityManager hoặc các tài nguyên runtime không serializable trong scope dài hạn.
-- Ảnh, file upload nguyên khối hoặc binary payload lớn.
-- Dữ liệu nhạy cảm không cần cho các bước tiếp theo.
+- Very large query results or entire Hibernate object graphs with unnecessary lazy associations.
+- `InputStream`, open connections, `EntityManager`, or non-serializable runtime resources in long-lived scopes.
+- Images, whole uploaded files, or large binary payloads.
+- Sensitive data unnecessary for subsequent steps.
 
-Thường nên giữ ID/reference và DTO vừa đủ cho form, rồi tải lại dữ liệu khi cần qua service. Nếu view cần danh sách 100.000 sản phẩm, lưu toàn danh sách ở `flowScope` sẽ khiến chi phí retained tăng mà không giúp chuyển state rõ ràng hơn.
+Usually it is best to keep IDs/references and compact form DTOs, reloading details via a service when needed. If a view needs a list of 100,000 products, storing the entire list in `flowScope` inflates retained cost without making state transitions any clearer.
 
-## 8. Suy luận về chi phí bộ nhớ: mô hình ước tính
+## 8. Reasoning About Memory Cost: Estimation Model
 
-Đặt:
+Let:
 
-- `U` = số session người dùng hoạt động đồng thời.
-- `E` = số execution tối đa được giữ trung bình hoặc theo cấu hình trên mỗi session.
-- `H` = số snapshot được giữ trung bình hoặc theo cấu hình trên mỗi execution.
-- `B` = chi phí retained **tăng thêm trung bình** của một snapshot, sau khi đã tính kiểu snapshot và object-sharing của repository.
-- `C` = chi phí cơ sở của mỗi conversation/execution (không bao gồm snapshot).
+- `U` = number of concurrently active user sessions.
+- `E` = average or configured maximum executions kept per session.
+- `H` = average or configured snapshots kept per execution.
+- `B` = **average incremental retained cost** of one snapshot, after accounting for repository snapshot style and object sharing.
+- `C` = base cost of each conversation/execution (excluding snapshots).
 
-Một mô hình tham khảo đơn giản:
+A simple reference model:
 
 ```math
 M_{\text{retained}} \approx U \times E \times (C + H \times B)
 ```
 
-Đây là **mô hình ngân sách**, không phải công thức được Spring Web Flow cam kết. Chi phí thật phụ thuộc:
+This is a **budgeting model**, not a formula guaranteed by Spring Web Flow. Actual cost depends on:
 
-- Có serialization/copy snapshot hay không, và cách snapshot factory tạo bản lưu.
-- Đối tượng được chia sẻ hay bị sao chép.
-- Kích thước `flowScope`, `viewScope`, graph model và thông báo validation.
-- Session replication, cache phân tán, độ nén và classloader.
-- Phần overhead của container/JVM, GC, session metadata và ứng dụng khác.
+- Whether snapshots are serialized/copied, and how the snapshot factory builds captures.
+- Whether objects are shared or duplicated.
+- Size of `flowScope`, `viewScope`, model graphs, and validation messages.
+- Session replication, distributed caches, compression, and classloader overhead.
+- Container/JVM overhead, GC, session metadata, and the rest of the application.
 
-Ví dụ nếu `U=2.000` session, giới hạn `E=4` và `H=12` thì trần **số vị trí snapshot theo phép nhân đơn giản** là `2.000 × 4 × 12 = 96.000` vị trí, trước khi tính số thực sự được tạo, loại snapshot, end-state và session timeout. Không có nghĩa JVM đang giữ 96.000 bản sao đầy đủ hoặc mỗi snapshot có kích thước bằng nhau; **phải đo**.
+For instance, with `U=2,000` sessions, limits `E=4` and `H=12`, the simple product ceiling of **snapshot slots** is `2,000 × 4 × 12 = 96,000` slots, before accounting for actual creation, eviction, end-states, and session timeouts. It does not mean the JVM holds 96,000 full copies or that every snapshot is the same size; **you must measure**.
 
-Tác động:
+Effects of adjustments:
 
-| Điều chỉnh | Xu hướng tài nguyên | Tác động trải nghiệm |
+| Adjustment | Resource Trend | UX Impact |
 |---|---|---|
-| Tăng `max-executions` | Có thể giữ nhiều execution/DTO/conversation hơn trong mỗi session | Ít bị mất flow khi nhiều hành trình được mở đồng thời |
-| Giảm `max-executions` | Giảm trần số execution đồng thời | Tab cũ dễ hết hiệu lực sau khi mở thêm flow |
-| Tăng `max-execution-snapshots` | Có thể giữ nhiều lịch sử hơn cho mỗi execution | Back tới các trạng thái cũ có khả năng hoạt động lâu hơn |
-| Giảm `max-execution-snapshots` | Có thể giảm footprint/serialization chi phí snapshot | Browser Back xa dễ dùng key đã bị loại |
-| Đặt snapshot = 0 | Giảm đáng kể chi phí copy snapshot history | Browser Back dựa trên execution keys cũ không được hỗ trợ |
-| Tăng HTTP session timeout | Các execution bỏ dở sống lâu hơn | Người nhập form chậm ít bị timeout nhưng retained memory cao hơn |
+| Increase `max-executions` | Can hold more executions/DTOs/conversations per session | Less flow loss when opening multiple concurrent journeys |
+| Decrease `max-executions` | Lowers ceiling on concurrent executions | Older tabs become invalid sooner after launching more flows |
+| Increase `max-execution-snapshots` | Can retain deeper history per execution | Back to older states works further back |
+| Decrease `max-execution-snapshots` | Can reduce snapshot footprint/serialization cost | Distant browser Back more likely hits an evicted key |
+| Set snapshots = 0 | Significantly lowers history-snapshot copy cost | Browser Back relying on old execution keys is unsupported |
+| Increase HTTP session timeout | Abandoned executions live longer | Slow form users time out less often, but retained memory rises |
 
-Giảm ngưỡng không phải thay thế việc đo bộ nhớ. Nếu một `flowScope` giữ file 20 MB, chỉ một execution cũng có thể quá nặng.
+Lowering thresholds is no substitute for measuring memory. If a `flowScope` holds a 20 MB file, even a single execution can be too heavy.
 
-## 9. Chọn giá trị cấu hình bằng dữ liệu thực tế
+## 9. Choosing Configuration Values from Real Data
 
-Không có một ngưỡng đúng cho mọi ứng dụng. Nhu cầu của biểu mẫu tra cứu 2 bước khác với checkout 10 bước có validation, Ajax và nhiều lần quay lại.
+No single threshold fits every application. A 2-step lookup form has different needs than a 10-step checkout with validation, Ajax, and frequent back-navigation.
 
-### 9.1. Ba profile minh họa
+### 9.1. Three Illustrative Profiles
 
-| Profile | Ví dụ max-executions | Ví dụ max-execution-snapshots | Ràng buộc UX cần kiểm tra |
+| Profile | Example max-executions | Example max-execution-snapshots | UX Constraints to Test |
 |---|---:|---:|---|
-| Hành trình độc quyền trong session | 1 | 0 | Chỉ một execution; browser Back qua key cũ có thể không hoạt động |
-| Wizard ngắn, cho phép vài tác vụ song song | 3 | 8 | Có thể giữ vài execution; Back quá xa có thể không hoạt động |
-| Hệ thống cần lịch sử tương đối rộng | 5 | 30 | Dùng nhiều bộ nhớ hơn, phải đo khi tải tăng |
+| Exclusive single journey per session | 1 | 0 | Only one execution; browser Back via old keys may not work |
+| Short wizard allowing a few parallel tasks | 3 | 8 | Holds a few executions; deep Back may not work |
+| System needing relatively deep history | 5 | 30 | Uses more memory; must measure under growing load |
 
-Các giá trị chỉ để **so sánh trade-off**. Để đưa vào production, nhóm phải có mô hình người dùng, yêu cầu Back/Forward, số lần postback/validation trung bình, kích thước session, số session đồng thời và SLO của ứng dụng.
+These numbers are solely for **comparing trade-offs**. For production, the team needs user behavior data, Back/Forward requirements, average postback/validation counts, session sizes, concurrent session counts, and application SLOs.
 
-### 9.2. Quy trình chọn ngưỡng
+### 9.2. Threshold Selection Process
 
-1. **Đo hành vi:** số execution độc lập/session, số tab, thời lượng flow, tần suất Back, số postback per flow, số snapshot đạt cực đại.
-2. **Ghi baseline:** heap after GC, session retained bytes, GC pause, p95/p99 latency của resume/postback và tỷ lệ execution key cũ.
-3. **Phân loại trải nghiệm:** cần browser Back thực sự hay có nút quay lại dạng transition? Có hành trình bắt buộc nhiều tab không?
-4. **Chọn cặp ngưỡng thử nghiệm:** ví dụ từ `5/30` kiểm thử `3/12` trên staging; không đánh giá chỉ bằng tiết kiệm byte.
-5. **Chạy regression:** happy path, validation, cancel, back/forward, multi-tab, session timeout, load và business idempotency.
-6. **Thử tải:** lượng session tương tự thực tế, trạng thái dài, subflow, Ajax, rồi so sánh footprint và lỗi.
-7. **Theo dõi sau triển khai:** quan sát tỷ lệ expiration/eviction và phản hồi người dùng; nếu có regression, dùng phương án rollback cấu hình đã chuẩn bị.
+1. **Measure behavior:** independent executions/session, tab counts, flow duration, Back frequency, postbacks per flow, peak snapshot counts.
+2. **Record baseline:** heap after GC, retained session bytes, GC pauses, resume/postback p95/p99 latency, and stale execution key rate.
+3. **Classify UX:** is true browser Back required, or are transition-based back buttons used? Are multi-tab journeys mandatory?
+4. **Pick a candidate limit pair:** e.g., test `3/12` in staging instead of `5/30`; do not evaluate solely on bytes saved.
+5. **Run regression tests:** happy path, validation, cancel, back/forward, multi-tab, session timeout, load, and business idempotency.
+6. **Load test:** production-like session counts, long-lived states, subflows, Ajax, then compare footprint and errors.
+7. **Monitor post-deploy:** watch expiration/eviction rates and user feedback; if regressions occur, use your prepared configuration rollback plan.
 
-Một flow có 5 state có thể phát sinh nhiều hơn 5 snapshot do back/forward, lỗi validation, render lại hoặc các xử lý cùng state. **Đừng đặt H bằng số state trong XML.**
+A 5-state flow can produce far more than 5 snapshots due to back/forward, validation errors, re-renders, or same-state interactions. **Do not set H equal to the number of XML states.**
 
-## 10. Kiểm thử hạn mức theo kịch bản thực tế
+## 10. Testing Limits with Realistic Scenarios
 
-### 10.1. Ca test giới hạn execution trên mỗi session
+### 10.1. Per-Session Execution Limit Test Case
 
-Đặt ngưỡng ví dụ `max-executions=2`, rồi mô phỏng:
+Set an example limit `max-executions=2`, then simulate:
 
-1. Khởi chạy flow booking A trong HTTP session S, lưu execution key A.
-2. Khởi chạy flow support B trong **cùng session S**, lưu key B.
-3. Khởi chạy flow booking C trong **cùng session S**, lưu key C.
-4. Thử resume A bằng key đã lưu; ghi kết quả chính xác (lỗi, redirect/restart hay trang phục hồi).
-5. Resume B, C; xác nhận những execution còn hợp lệ vẫn giữ model riêng.
-6. Lặp lại với **session S2 mới** để xác nhận ngưỡng không gộp hai người dùng.
+1. Launch booking flow A in HTTP session S, record execution key A.
+2. Launch support flow B in the **same session S**, record key B.
+3. Launch booking flow C in the **same session S**, record key C.
+4. Attempt to resume A with the saved key; record the exact result (error, redirect/restart, or recovery page).
+5. Resume B and C; confirm surviving executions retain separate models.
+6. Repeat with a **new session S2** to confirm quotas are isolated per user.
 
-Điểm then chốt: mỗi lần **khởi chạy mới** phải là một top-level execution thực sự, không phải POST trong flow A. Bài kiểm thử cần giữ cookie session S qua các request. Ngoài ra, nếu ứng dụng có nhiều flow executor/repository, phải xác định chúng có dùng cùng conversation manager/session container hay không.
+Key point: each **new launch** must genuinely start a top-level execution, not a POST inside flow A. The test must preserve session cookie S across requests. Also, if the application has multiple flow executors/repositories, verify whether they share the same conversation manager/session container.
 
-### 10.2. Ca test snapshot history
+### 10.2. Snapshot History Test Case
 
-Đặt `max-execution-snapshots=3`:
+Set `max-execution-snapshots=3`:
 
-1. Khởi chạy một execution, ghi key trả về sau khi render bước đầu.
-2. Đi qua các bước rồi quay lại/sửa dữ liệu nhiều lần để tạo đủ lịch sử.
-3. Tại mỗi lần render, lưu **execution key thực nhận** (không tự đoán key).
-4. Kiểm tra Back một bước khi key còn trong lịch sử.
-5. Kiểm tra Back tới key cũ vượt khả năng retention, ghi hành vi ứng dụng.
-6. Lặp với `max-execution-snapshots=0`; xác minh chính sách xử lý Back cũ.
-7. Kiểm tra Ajax/validation re-render để thấy tác động tới số snapshot trong phiên bản đang dùng.
+1. Launch an execution, record the key returned after the first render.
+2. Step forward and back/edit several times to build enough history.
+3. On each render, record the **actual execution key returned** (do not guess keys).
+4. Test stepping Back once while the key is still within history.
+5. Test stepping Back to an older key beyond retention capacity; record application behavior.
+6. Repeat with `max-execution-snapshots=0`; verify the handling policy for old Back keys.
+7. Test Ajax/validation re-renders to observe their impact on snapshot counts in your running version.
 
-Đừng giả định mỗi POST tạo đúng một snapshot. Cần phân tích log/trace hoặc repository state của **bản SWF thực tế**, vì thời điểm lưu snapshot có thể phụ thuộc redirect và loại request.
+Do not assume every POST creates exactly one snapshot. Inspect logs/traces or repository state in your **actual SWF version**, because snapshot creation timing can depend on redirects and request types.
 
-### 10.3. Ma trận kiểm thử
+### 10.3. Test Matrix
 
-| Ca | Điều kiện | Kết quả mong đợi cần chứng minh |
+| Case | Condition | Expected Outcome to Prove |
 |---|---|---|
-| E01 | Launch N flow khác nhau trong cùng session, N = max | Các execution còn được giữ, model độc lập nếu launch riêng |
-| E02 | Launch flow thứ N+1 | Execution cũ nhất bị loại theo repository mặc định |
-| E03 | Launch ở session khác | Không bị tính vào quota của session đầu |
-| E04 | Duplicate tab với cùng URL execution | Quan sát cùng execution, xử lý xung đột và state đúng |
-| E05 | End-state `completed` | Execution kết thúc, dữ liệu được dọn theo lifecycle |
-| E06 | Cancel từ form sai dữ liệu | Hủy thực sự kết thúc flow, không bị validation ngăn |
-| H01 | Back trong vùng snapshot còn lưu | Khôi phục state cũ theo thiết kế |
-| H02 | Back tới snapshot bị loại | Hành vi lỗi/phục hồi dự kiến, không ghi nghiệp vụ trùng |
-| H03 | snapshot=0 | Browser history tới key cũ không thể khôi phục như trước |
-| H04 | Validation error rồi retry | Form, thông báo và snapshot không làm mất dữ liệu ngoài dự kiến |
-| O01 | Session hết hạn rồi POST cũ | Khôi phục hợp lý, thông báo rõ, không lộ thông tin |
-| O02 | Hai POST đồng thời trên một execution | Lock và state nhất quán, không double-submit |
-| O03 | Failover/rolling deployment | Session/flow recovery theo chính sách đã công bố |
-| P01 | Load tăng số session đồng thời | Heap/GC, serialization latency, p95/p99 được đo |
+| E01 | Launch N distinct flows in the same session, N = max | Executions are retained with independent models if launched separately |
+| E02 | Launch flow N+1 | Oldest execution is evicted per default repository behavior |
+| E03 | Launch in a different session | Does not count against the first session's quota |
+| E04 | Duplicate tab with the same execution URL | Observes same execution; handles conflicts and state properly |
+| E05 | End-state `completed` | Execution ends; data cleaned up per lifecycle |
+| E06 | Cancel from an invalid form | Cancel actually ends the flow without being blocked by validation |
+| H01 | Back within retained snapshot window | Restores prior state as designed |
+| H02 | Back to an evicted snapshot | Expected error/recovery behavior, no duplicate business writes |
+| H03 | snapshot=0 | Browser history to old keys cannot restore as before |
+| H04 | Validation error then retry | Form, messages, and snapshots do not unexpectedly lose data |
+| O01 | Session expired then old POST | Reasonable recovery, clear message, no information leakage |
+| O02 | Two concurrent POSTs on one execution | Consistent lock and state, no double-submit |
+| O03 | Failover/rolling deployment | Session/flow recovery follows documented policy |
+| P01 | Load increasing concurrent sessions | Heap/GC, serialization latency, p95/p99 measured |
 
-**Lưu ý về servlet handler:** tài liệu Spring MVC integration mô tả `FlowHandler` mặc định có thể xử lý `NoSuchFlowExecutionException` bằng cách khởi chạy lại flow, trong khi lỗi khác có thể được đẩy lên infrastructure xử lý exception. Vì vậy **không nên assert một mã HTTP cố định** cho mọi stale key nếu chưa biết adapter, handler và custom exception resolver đang dùng. Bài test phải mô tả hành vi đã được sản phẩm lựa chọn.
+**Note on servlet handlers:** Spring MVC integration documentation notes that the default `FlowHandler` may handle `NoSuchFlowExecutionException` by restarting the flow, whereas other errors may propagate to the exception-handling infrastructure. Therefore, **do not assert a fixed HTTP status code** for all stale keys without knowing the exact adapter, handler, and custom exception resolver in use. Tests must assert the product's chosen behavior.
 
-### 10.4. Ví dụ pseudocode cho bài test web
+### 10.4. Pseudocode Example for Web Tests
 
 ```text
 session = newHttpSession()
@@ -451,125 +451,125 @@ assertFollowsConfiguredRecoveryPolicy(response)
 assertNoDuplicateBusinessWrite()
 ```
 
-Đây là pseudocode để hình dung trình tự. Trong test tích hợp SWF/Spring MVC, dùng test client phù hợp, lấy URL/key từ response HTML/redirect và truyền cùng session; không tự nối chuỗi `e1s1` cố định để giả lập key trong mọi version.
+This is pseudocode to illustrate sequence. In SWF/Spring MVC integration tests, use an appropriate test client, extract URLs/keys from HTML/redirect responses, and pass the same session; do not hardcode strings like `e1s1` assuming they represent keys across every version.
 
-## 11. Giám sát và vận hành khi nâng/giảm hạn mức
+## 11. Monitoring and Operating When Raising/Lowering Limits
 
-### 11.1. Những chỉ số nên có
+### 11.1. Recommended Metrics
 
-| Chỉ số | Tại sao cần | Nguồn đo khả dĩ |
+| Metric | Why It Is Needed | Possible Measurement Source |
 |---|---|---|
-| Active flow executions/session | Hiểu bao nhiêu execution người dùng thường giữ | Listener/repository instrumentation hoặc thống kê tầng ứng dụng |
-| Snapshot count/execution | Biết H thực tế so với ngưỡng | Instrumentation repository/test hỗ trợ |
-| Số execution bị loại do hạn mức | Xem giảm E có làm mất form thường xuyên không | Custom metrics/logs quanh repository/conversation manager |
-| Stale execution key / recovery | Đo hậu quả người dùng Back/tab cũ | Exception/handler metrics, logs |
-| Session size/retained bytes | Ước lượng footprint | Session store, kiểm thử serialization/heap profiling |
-| p95/p99 resume/postback latency | Phát hiện serialize/restore hoặc lock chậm | Tracing và HTTP metrics |
-| Heap after GC / GC pause | Phát hiện áp lực bộ nhớ | JVM metrics/JFR |
-| Session timeout/logout/failover | Định vị mất flow vì nguyên nhân ngoài quota | Container/security/deployment metrics |
-| Double-submit/retry nghiệp vụ | Đảm bảo lỗi lịch sử không tạo ghi lặp | Service/database idempotency metrics |
+| Active flow executions/session | Understand how many executions users typically hold | Listener/repository instrumentation or app-level stats |
+| Snapshot count/execution | Compare actual H against threshold | Repository instrumentation / supporting tests |
+| Executions evicted by limit | See if lowering E drops forms too often | Custom metrics/logs around repository/conversation manager |
+| Stale execution key / recovery | Measure impact of Back / old tabs | Exception/handler metrics, logs |
+| Session size / retained bytes | Estimate footprint | Session store, serialization tests / heap profiling |
+| p95/p99 resume/postback latency | Detect slow serialize/restore or lock contention | Tracing and HTTP metrics |
+| Heap after GC / GC pauses | Detect memory pressure | JVM metrics / JFR |
+| Session timeout / logout / failover | Isolate flow loss from non-quota causes | Container/security/deployment metrics |
+| Business double-submit / retries | Ensure history errors do not cause duplicate writes | Service/database idempotency metrics |
 
-**Không được mặc định rằng SWF xuất sẵn mọi metric trên.** Phần lớn cần instrumentation của ứng dụng, listener, tracing hoặc JVM/container. Khi thêm metric, tránh đặt `flowExecutionKey`, session ID, user ID hoặc nội dung form làm **label** vì dễ tạo high cardinality và rò rỉ dữ liệu. Ưu tiên thống kê tổng hợp theo flow type, environment và error category.
+**Do not assume SWF emits all of these metrics out of the box.** Most require application instrumentation, listeners, tracing, or JVM/container metrics. When adding metrics, avoid using `flowExecutionKey`, session ID, user ID, or form contents as **labels**, as they cause high cardinality and data leaks. Prefer aggregates by flow type, environment, and error category.
 
-### 11.2. Khi nào cần điều chỉnh ngưỡng?
+### 11.2. When Should Limits Be Adjusted?
 
-Ví dụ cảnh báo vận hành:
+Operational warning signs:
 
-- **Tăng stale key sau thay đổi cấu hình:** kiểm tra execution cap và snapshot cap; phân biệt với session timeout hoặc rolling deploy.
-- **Heap/GC tăng theo số người dùng:** đo kích thước scope và snapshot; cân nhắc giảm H, giảm E hoặc làm nhỏ model.
-- **Người dùng nói “Back làm mất dữ liệu”:** tái hiện với browser history, lưu execution key từng bước, kiểm tra snapshot retention, không vội tăng H vô giới hạn.
-- **Nhiều tab bị rơi về trang đầu:** xác minh đã launch bao nhiêu execution trên cùng session và chính sách eviction.
-- **App thỉnh thoảng đứng khi gửi POST:** kiểm tra contention trên conversation lock, serialization cost và downstream service; không mặc định snapshot cap là nguyên nhân duy nhất.
-- **Staging bình thường nhưng production lỗi:** kiểm tra sticky session/session replication, repository configuration, load balancer và phiên bản runtime.
+- **Stale keys spike after a config change:** check execution cap and snapshot cap; distinguish from session timeouts or rolling deploys.
+- **Heap/GC grows with user count:** measure scope and snapshot size; consider lowering H, lowering E, or shrinking models.
+- **Users report "Back loses data":** reproduce with browser history, log execution keys per step, check snapshot retention, and avoid blindly setting H to unlimited.
+- **Multiple tabs reset to the start page:** verify how many executions were launched in the same session and check eviction policy.
+- **App occasionally stalls on POST:** check contention on conversation locks, serialization cost, and downstream services; do not assume snapshot caps are the sole cause.
+- **Staging works fine but production fails:** check sticky sessions/session replication, repository configuration, load balancer, and runtime versions.
 
-### 11.3. Runbook xử lý sự cố mất flow
+### 11.3. Runbook for Lost-Flow Incidents
 
-Một quy trình ngắn:
+A concise procedure:
 
-1. Xác định thời gian, flow ID, route, state và loại event liên quan; không thu thập dữ liệu form nhạy cảm không cần thiết.
-2. Kiểm tra lỗi cụ thể: `NoSuchFlowExecutionException`, conversation hết hạn, khóa snapshot cũ, lock timeout, security/session expiration.
-3. Đối chiếu số execution và snapshot thực tế so với hai giới hạn cấu hình trên **executor đang chạy**.
-4. Phân biệt eviction do quota, lỗi Back/history, timeout và deployment/failover.
-5. Kiểm tra người dùng đang sử dụng nhiều tab hay nhiều execution độc lập.
-6. Xác minh service không ghi giao dịch lặp trước khi khởi chạy lại flow.
-7. Cung cấp thông điệp phục hồi rõ: yêu cầu bắt đầu lại, giữ bản nháp đã lưu nếu có hoặc cho phép tiếp tục theo cơ chế sản phẩm.
-8. Nếu thay ngưỡng, thử lại trên staging với session dài, Back và load; chuẩn bị rollback cấu hình.
+1. Identify time, flow ID, route, state, and event type involved; avoid collecting unnecessary sensitive form data.
+2. Check the exact error: `NoSuchFlowExecutionException`, expired conversation, old snapshot key, lock timeout, security/session expiration.
+3. Compare actual execution and snapshot counts against the two configured limits on the **running executor**.
+4. Distinguish quota eviction, Back/history failure, timeout, and deployment/failover.
+5. Check whether the user had multiple tabs sharing one execution or multiple independent executions.
+6. Verify the service does not write duplicate transactions before restarting the flow.
+7. Provide a clear recovery message: ask to restart, preserve saved drafts if available, or resume according to product policy.
+8. If changing limits, re-test in staging with long sessions, Back, and load; prepare a config rollback.
 
-Trong UI, không nên hiển thị raw execution key, stack trace hoặc nội dung conversation nội bộ. Hãy diễn đạt lỗi ở mức người dùng hiểu và chỉ dẫn bước phục hồi phù hợp.
+In the UI, never expose raw execution keys, stack traces, or internal conversation details. Phrase errors in user-understandable terms with appropriate recovery steps.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**Ngộ nhận 1 — “max-executions là số flow definition có thể khai báo.”** Sai. Đây là giới hạn execution đang chạy trong session/repository, không phải giới hạn số file XML hoặc loại flow.
+**Misconception 1 — "`max-executions` is the number of flow definitions that can be declared."** False. It limits running executions in a session/repository, not XML files or flow types.
 
-**Ngộ nhận 2 — “Mở bốn tab chắc chắn là bốn execution.”** Không luôn đúng. Duplicate tab có thể dùng cùng execution URL; phải kiểm tra key và việc khởi chạy mới.
+**Misconception 2 — "Opening four tabs definitely creates four executions."** Not always. Duplicate tabs may share the same execution URL; inspect keys and new launches.
 
-**Ngộ nhận 3 — “max-execution-snapshots=0 nghĩa là không thể tiếp tục flow.”** Không chính xác. Cấu hình này tắt snapshot history; flow vẫn được thiết kế để tiếp tục qua các request hiện hành. Vấn đề là các khóa lịch sử cũ của browser Back không được giữ để restore.
+**Misconception 3 — "`max-execution-snapshots=0` means flows cannot continue."** Inaccurate. This setting disables history snapshots; flows are still designed to proceed through active requests. The issue is that old browser Back history keys are not retained for restoration.
 
-**Ngộ nhận 4 — “Tăng snapshot sẽ đảm bảo Back hoàn tác giao dịch.”** Sai. Snapshot là dữ liệu flow, không phải cơ chế rollback database hoặc idempotency.
+**Misconception 4 — "Increasing snapshots guarantees Back will undo transactions."** False. Snapshots are flow state data, not a database rollback or idempotency mechanism.
 
-**Ngộ nhận 5 — “Limit 5/30 luôn là cấu hình tối ưu.”** Đây là giá trị thường xuất hiện trong tài liệu/API mặc định, không phải kết quả sizing của mọi ứng dụng. Cần đo theo người dùng, thời lượng flow và tài nguyên.
+**Misconception 5 — "Limits of 5/30 are always optimal."** These are common values from documentation/API defaults, not sizing results for every application. Measure based on users, flow duration, and resources.
 
-**Ngộ nhận 6 — “Một khi session còn sống thì mọi tab cũ đều hợp lệ.”** Không. Execution hoặc snapshot có thể bị loại trước khi session timeout.
+**Misconception 6 — "As long as the session is alive, every old tab remains valid."** No. Executions or snapshots can be evicted before the session times out.
 
-**Ngộ nhận 7 — “Người dùng đóng tab thì server chắc chắn biết và chạy on-end.”** Browser không bảo đảm gửi event kết thúc, nên nghiệp vụ cần có chính sách TTL/cleanup riêng.
+**Misconception 7 — "When a user closes a tab, the server definitely knows and runs `on-end`."** Browsers do not guarantee sending a termination event, so business logic needs its own TTL/cleanup policies.
 
-**Ngộ nhận 8 — “Tăng max-executions là cách chữa double-submit.”** Không. Nhiều POST trên cùng execution và thao tác ghi lặp là vấn đề đồng bộ/idempotency.
+**Misconception 8 — "Increasing `max-executions` fixes double-submits."** No. Multiple POSTs on the same execution and duplicate writes are concurrency/idempotency issues.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-### Bối cảnh
+### Scenario
 
-Ứng dụng `booking-portal` có các flow `chooseTrip`, `booking` và `payment`. Người dùng thường mở đồng thời một hoặc hai hành trình, một số người mở ba hoặc bốn tab. Trong flow booking có 7 state và nút **Quay lại** của ứng dụng, ngoài browser Back. Hệ thống dùng Spring MVC với SWF và lưu session theo cấu hình container.
+The `booking-portal` application has flows `chooseTrip`, `booking`, and `payment`. Users typically open one or two journeys concurrently, with some opening three or four tabs. The `booking` flow has 7 states and an application **Back** button in addition to browser Back. The system uses Spring MVC with SWF and container-managed sessions.
 
-Nhiệm vụ là đánh giá hai phương án:
+Your task is to evaluate two options:
 
-- **Phương án A:** `max-executions=2`, `max-execution-snapshots=0`.
-- **Phương án B:** `max-executions=5`, `max-execution-snapshots=20`.
+- **Option A:** `max-executions=2`, `max-execution-snapshots=0`.
+- **Option B:** `max-executions=5`, `max-execution-snapshots=20`.
 
-### Yêu cầu
+### Requirements
 
-1. Dựng diagram minh họa session có `booking A`, `chooseTrip B`, `payment C`. Với mỗi phương án, giải thích execution nào có thể bị loại khi launch C.
-2. Giải thích khác biệt giữa event `back` trong flow và browser Back sau ba lần chuyển state, đặc biệt với snapshot=0.
-3. Viết XML khai báo mỗi phương án bằng `<webflow:flow-execution-repository>`.
-4. Đề xuất năm test: launch N+1, Back tới key cũ, validation error, duplicate tab, session timeout.
-5. Thiết kế cách đo retained memory và p95 latency dưới tải đồng thời; tránh xem mỗi snapshot như một bản sao có kích thước cố định nếu chưa đo.
-6. Đề xuất thông báo cho người dùng khi execution cũ không còn và cách giữ bản nháp trong service nếu dữ liệu có giá trị.
-7. Phân tích khi nào nên dùng một cấu hình trung gian, ví dụ `3/8`, thay cho hai phương án cực đoan.
+1. Draw a diagram illustrating a session containing `booking A`, `chooseTrip B`, and `payment C`. For each option, explain which execution may be evicted when launching C.
+2. Explain the difference between a flow `back` event and browser Back after three state transitions, especially with `snapshot=0`.
+3. Write the XML declaring each option using `<webflow:flow-execution-repository>`.
+4. Propose five tests: launch N+1, Back to an old key, validation error, duplicate tab, session timeout.
+5. Design a way to measure retained memory and p95 latency under concurrent load; avoid treating every snapshot as a fixed-size copy without measuring.
+6. Propose a user message when an old execution is gone and how to preserve drafts in the service if the data is valuable.
+7. Analyze when an intermediate configuration, such as `3/8`, should be used instead of the two extremes.
 
-### Câu hỏi mở rộng
+### Follow-Up Questions
 
-- Vì sao việc thêm `subflow-state` không nhất thiết tạo thêm một execution độc lập trong session?
-- Trong một ứng dụng có nhiều `FlowExecutor`, cần kiểm tra những bean nào trước khi kết luận cấu hình mới đã được áp dụng?
-- Nếu người dùng report “mất form” sau một rolling deployment, tại sao cần kiểm tra replication/classloader/session compatibility trước khi tăng `max-executions`?
-- Nếu tăng H giúp Back hoạt động nhưng GC pause vượt SLO, bạn ưu tiên làm nhỏ scope, đổi cấu trúc điều hướng hay giữ snapshot vô giới hạn? Hãy đưa ra lý do và kế hoạch đo.
+- Why does adding a `subflow-state` not necessarily create an additional independent execution in the session?
+- In an application with multiple `FlowExecutor` beans, which beans must you inspect before concluding a new configuration has taken effect?
+- If users report "lost forms" after a rolling deployment, why check replication/classloader/session compatibility before increasing `max-executions`?
+- If increasing H makes Back work but GC pauses exceed SLO, would you prioritize shrinking scopes, changing navigation structure, or keeping unlimited snapshots? Provide your reasoning and measurement plan.
 
-## 14. Checklist trước khi đưa cấu hình lên production
+## 14. Pre-Production Checklist
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected Evidence |
 |---|---|
-| Đã biết version SWF và repository implementation? | Dependency tree, bean/runtime inspection |
-| Đã kiểm tra FlowExecutor nào xử lý các flow mục tiêu? | Flow registry, handler mapping và bean wiring |
-| Đã chọn giới hạn cho execution/session? | Có lý do UX và dữ liệu multi-tab |
-| Đã chọn số snapshot/execution? | Đã đo history thực và nhu cầu browser Back |
-| Đã kiểm thử browser Back khác event back? | Có test cùng URL/key thực nhận |
-| Đã kiểm tra launch N+1 và stale key? | Có expected behavior và chính sách phục hồi |
-| Đã test session timeout/logout/failover? | Có kịch bản phù hợp môi trường |
-| Đã xác minh idempotency nghiệp vụ? | Có test double-submit, không ghi lặp |
-| Đã đo session size, heap/GC và p95/p99? | Có baseline trước/sau |
-| Đã giám sát lỗi liên quan execution? | Có metric/log phân loại, không lộ key/PII |
-| Đã chuẩn bị rollback cấu hình? | Có kế hoạch và test regressions cơ bản |
+| Do you know the SWF version and repository implementation? | Dependency tree, bean/runtime inspection |
+| Have you verified which `FlowExecutor` handles the target flows? | Flow registry, handler mapping, and bean wiring |
+| Have you chosen a limit for executions/session? | UX rationale and multi-tab data |
+| Have you chosen snapshots/execution? | Measured real history and browser Back needs |
+| Have you tested browser Back separately from the `back` event? | Tests with actual returned URLs/keys |
+| Have you tested launch N+1 and stale keys? | Expected behavior and recovery policy |
+| Have you tested session timeout/logout/failover? | Environment-appropriate scenarios |
+| Have you verified business idempotency? | Double-submit tests, no duplicate writes |
+| Have you measured session size, heap/GC, and p95/p99? | Before/after baselines |
+| Are execution-related errors monitored? | Categorized metrics/logs, no key/PII exposure |
+| Is a configuration rollback ready? | Rollback plan and basic regression tests |
 
-## 15. Ghi nhớ và tài liệu tham khảo
+## 15. Takeaways and References
 
-Để kiểm soát số flow đang mở trong Spring Web Flow, trước hết phân biệt **execution trong một HTTP session** với **snapshot lịch sử của từng execution**. Thiết lập `max-executions` quyết định bao nhiêu execution có thể được giữ đồng thời theo chính sách repository; khi vượt giới hạn, execution cũ nhất bị loại. Thiết lập `max-execution-snapshots` quyết định độ sâu lịch sử: `0` tắt snapshot, `-1` cho phép không giới hạn, còn số dương đặt ngưỡng theo từng execution.
+To control open flows in Spring Web Flow, first distinguish **executions within an HTTP session** from **history snapshots of each execution**. The `max-executions` setting determines how many executions can be retained concurrently per repository policy; when exceeded, the oldest execution is evicted. The `max-execution-snapshots` setting determines history depth: `0` disables snapshots, `-1` allows unlimited snapshots, and positive numbers cap each execution.
 
-Một ngưỡng tốt bảo vệ tài nguyên mà vẫn đáp ứng kỳ vọng của người dùng đối với nhiều tab và nút Back. Hãy chọn nó bằng **đo lường**, kiểm thử stale key và browser history, quản lý session/flow lifecycle, giữ model gọn nhẹ và đảm bảo thao tác ghi nghiệp vụ có idempotency. Đây là phần thiết yếu của vận hành một ứng dụng web nhiều bước ổn định.
+A good threshold protects resources while meeting user expectations for multiple tabs and the Back button. Choose it through **measurement**, test stale keys and browser history, manage session/flow lifecycles, keep models lean, and ensure business write operations are idempotent. This is essential to operating a stable multi-step web application.
 
-### Tài liệu chính thức
+### Official Documentation
 
-1. [Spring Web Flow 3.0.x Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_tuning_flow_execution_persistence) — cấu hình `max-executions`, `max-execution-snapshots`, 0 và -1.
-2. [Spring Web Flow 4.0.x Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_tuning_flow_execution_persistence) — cùng các thiết lập trên dòng 4.x.
-3. [SessionBindingConversationManager API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html) — giới hạn conversation/session, eviction và default 5.
-4. [DefaultFlowExecutionRepository API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) — snapshots/execution, snapshot factory và default 30.
-5. [FlowExecutionRepository API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) — lưu, phục hồi, khóa và xóa flow executions.
-6. [Spring Web Flow 4.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_spring_mvc_integration) — cách request/FlowHandler xử lý execution và tình huống expired/unknown execution.
+1. [Spring Web Flow 3.0.x Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_tuning_flow_execution_persistence) — configuring `max-executions`, `max-execution-snapshots`, 0, and -1.
+2. [Spring Web Flow 4.0.x Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_tuning_flow_execution_persistence) — same settings on the 4.x line.
+3. [SessionBindingConversationManager API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html) — conversations/session limit, eviction, and default 5.
+4. [DefaultFlowExecutionRepository API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) — snapshots/execution, snapshot factory, and default 30.
+5. [FlowExecutionRepository API (SWF 3.0.1)](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) — saving, restoring, locking, and removing flow executions.
+6. [Spring Web Flow 4.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_spring_mvc_integration) — how requests/`FlowHandler` handle executions and expired/unknown execution scenarios.

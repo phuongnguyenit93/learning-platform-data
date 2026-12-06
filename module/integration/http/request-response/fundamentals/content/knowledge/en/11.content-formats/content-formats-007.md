@@ -1,12 +1,12 @@
-# Tuần tự hóa, giải tuần tự hóa và ranh giới với đối tượng trong chương trình
+# Serialization, Deserialization, and the Boundary with Program Objects
 
-Khi lập trình viên gọi một API, dữ liệu thường bắt đầu dưới dạng **đối tượng trong bộ nhớ**: một `OrderRequest`, `UserDTO` hoặc `List<Product>`. Tuy nhiên, HTTP không chuyển nguyên đối tượng Java, con trỏ bộ nhớ hay phương thức của lớp sang máy khác. HTTP truyền **thông điệp** có header và, khi thích hợp, **body dưới dạng byte**. Vì vậy hai phía cần một cách biểu diễn dữ liệu được thỏa thuận, chẳng hạn JSON, XML, dữ liệu biểu mẫu hoặc định dạng nhị phân.
+When a developer calls an API, data usually starts as **in-memory objects**: an `OrderRequest`, `UserDTO`, or `List<Product>`. However, HTTP does not transmit raw Java objects, memory pointers, or class methods across machines. HTTP transmits **messages** with headers and, when appropriate, a **body as bytes**. Therefore, both sides need an agreed data representation, such as JSON, XML, form data, or a binary format.
 
-Bài học thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response từ URL, method, status code và header đến body, phiên bản giao thức và kết nối, bài này giải thích **tuần tự hóa (serialization), giải tuần tự hóa (deserialization)**, giới hạn giữa **dữ liệu trên đường truyền** với **đối tượng trong chương trình**, cách ánh xạ an toàn, và cách phát hiện lỗi trước khi thực hiện nghiệp vụ.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the HTTP request–response journey from URL, method, status code, and headers to body, protocol version, and connection, this lesson explains **serialization, deserialization**, the boundary between **wire data** and **program objects**, safe mapping, and catching errors before executing business logic.
 
-## 1. Hình dung đường đi: đối tượng → byte HTTP → đối tượng
+## 1. Visualizing the Path: Object → HTTP Bytes → Object
 
-Giả sử client Java đang có dữ liệu đặt hàng:
+Suppose a Java client holds order data:
 
 ```java
 record CreateOrderRequest(String customerId, int quantity) {}
@@ -15,13 +15,13 @@ CreateOrderRequest order =
     new CreateOrderRequest("C101", 2);
 ```
 
-Nếu API yêu cầu JSON, một serializer có thể tạo:
+If the API requires JSON, a serializer can produce:
 
 ```json
 {"customerId":"C101","quantity":2}
 ```
 
-JSON này sau đó được mã hóa thành byte, chẳng hạn UTF-8, để trở thành body HTTP:
+This JSON is then encoded into bytes, such as UTF-8, to become the HTTP body:
 
 ```http
 POST /orders HTTP/1.1
@@ -32,33 +32,33 @@ Accept: application/json
 {"customerId":"C101","quantity":2}
 ```
 
-Server nhận byte body, xác định định dạng từ `Content-Type`, parse JSON và ánh xạ dữ liệu sang kiểu mà server dùng. Có thể minh họa luồng như sau:
+The server receives the body bytes, identifies the format from `Content-Type`, parses JSON, and maps the data to types used by the server. The flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Đối tượng Java ở client"] --> B["Serializer: tạo JSON"]
-    B --> C["Encoder: JSON → byte UTF-8"]
+    A["Java object on client"] --> B["Serializer: generate JSON"]
+    B --> C["Encoder: JSON → UTF-8 bytes"]
     C --> D["HTTP request body + Content-Type"]
-    D --> E["HTTP server: nhận byte"]
-    E --> F["Decoder/parser: đọc JSON"]
-    F --> G["Mapper: tạo DTO phía server"]
-    G --> H["Validate và xử lý nghiệp vụ"]
-    H --> I["Tạo dữ liệu phản hồi"]
+    D --> E["HTTP server: receive bytes"]
+    E --> F["Decoder/parser: read JSON"]
+    F --> G["Mapper: create server-side DTO"]
+    G --> H["Validate and process business logic"]
+    H --> I["Create response data"]
     I --> J["Serializer + encoder"]
     J --> K["HTTP response body + Content-Type"]
-    K --> L["Client parse và ánh xạ response"]
+    K --> L["Client parses and maps response"]
 ```
 
-**Điểm mấu chốt:** hai máy có thể có các lớp Java khác nhau, thậm chí dùng hai ngôn ngữ lập trình khác nhau. Chúng chỉ cần **thống nhất hợp đồng dữ liệu trên đường truyền**. Đối tượng được tạo ở server là đối tượng **mới trong bộ nhớ của server**, không phải cùng một instance với đối tượng ở client.
+**Key takeaway:** the two machines can have completely different Java classes, or even use different programming languages. They only need to **agree on the data contract on the wire**. The object instantiated on the server is a **brand-new object in server memory**, not the same instance as the client's object.
 
-## 2. Serialization và deserialization là gì?
+## 2. What Are Serialization and Deserialization?
 
-- **Serialization (tuần tự hóa):** biến trạng thái dữ liệu cần trao đổi thành một representation có định dạng được xác định, ví dụ một tài liệu JSON hoặc XML. Để truyền qua mạng, representation đó tiếp tục được biểu diễn thành byte.
-- **Deserialization (giải tuần tự hóa):** từ representation nhận được, đọc cú pháp và tái tạo giá trị hoặc đối tượng dữ liệu trong chương trình.
-- **Encoding/decoding ký tự:** biến chuỗi ký tự thành byte và ngược lại theo quy tắc như UTF-8. Đây là bước liên quan nhưng **khác** với mapping JSON sang object.
-- **Parsing:** phân tích cú pháp để có cây hoặc giá trị dữ liệu hợp lệ. Parser có thể trả về một cây JSON trước khi chương trình quyết định ánh xạ nó thành class cụ thể.
+- **Serialization:** transforming selected data state into a representation in a defined format, such as a JSON or XML document. To travel over a network, that representation is further represented as bytes.
+- **Deserialization:** reading syntax from the received representation and reconstructing data values or objects inside the program.
+- **Character encoding/decoding:** converting character strings to bytes and vice versa per rules like UTF-8. This is a related step, yet **distinct** from mapping JSON to objects.
+- **Parsing:** analyzing syntax to obtain a tree or valid data values. A parser may return a JSON tree before the program decides to map it to a specific class.
 
-Ví dụ hai thao tác khác nhau:
+Example of the two distinct operations:
 
 ```text
 serialization:
@@ -68,62 +68,62 @@ deserialization:
 UTF-8 bytes → JSON value/tree → Java DTO
 ```
 
-Không phải serializer nào cũng tạo **văn bản**. Một bộ serializer nhị phân có thể ánh xạ dữ liệu trực tiếp thành các byte theo định dạng nhị phân của nó. Vì vậy “serialization” không đồng nghĩa với “chuyển thành JSON”, dù JSON rất phổ biến khi xây dựng HTTP API.
+Not every serializer produces **text**. A binary serializer can map data directly into bytes in its binary format. Thus “serialization” is not synonymous with “converting to JSON,” even though JSON is very common for HTTP APIs.
 
-### Serializer không đồng nghĩa với HTTP client
+### A Serializer Is Not an HTTP Client
 
-Một JSON library biết chuyển object sang JSON, nhưng tự nó **không gửi HTTP request**. Một HTTP client biết gửi byte và header, nhưng không tự bảo đảm mọi byte là JSON đúng schema. Khi dùng framework tích hợp, nhiều bước có thể được thực hiện tự động khiến lập trình viên không nhìn thấy ranh giới này.
+A JSON library knows how to convert objects to JSON, yet by itself **it does not send HTTP requests**. An HTTP client knows how to send bytes and headers, yet does not guarantee those bytes are schema-valid JSON. When using integration frameworks, many steps happen automatically, hiding this boundary from developers.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Serializer/mapper | Biến dữ liệu chương trình thành representation như JSON |
-| Character encoder | Biến ký tự JSON thành byte UTF-8 |
-| HTTP client/server | Gửi, nhận thông điệp theo ngữ nghĩa HTTP |
-| `Content-Type` | Khai báo media type của representation |
-| Parser/mapper bên nhận | Kiểm tra cú pháp và tạo dữ liệu chương trình |
-| Validator/nghiệp vụ | Kiểm tra dữ liệu có đáp ứng hợp đồng và quy tắc ứng dụng |
+| Serializer/mapper | Converts program data into a representation such as JSON |
+| Character encoder | Converts JSON characters into UTF-8 bytes |
+| HTTP client/server | Sends and receives messages per HTTP semantics |
+| `Content-Type` | Declares the media type of the representation |
+| Receiver parser/mapper | Checks syntax and creates program data |
+| Validator/business logic | Checks whether data satisfies the contract and application rules |
 
-## 3. Ranh giới không thể vượt qua bằng cách “gửi nguyên object”
+## 3. A Boundary That Cannot Be Crossed by “Sending the Whole Object”
 
-Xét đối tượng Java:
+Consider a Java object:
 
 ```java
 class User {
     long id;
     String displayName;
 
-    // Trạng thái ứng dụng nội bộ, không có ý nghĩa trao đổi trên HTTP:
+    // Internal application state, meaningless to exchange over HTTP:
     java.util.concurrent.locks.Lock lock;
     Object cachedView;
 
     void refreshCache() {
-        // Logic thực thi của ứng dụng
+        // Application execution logic
     }
 }
 ```
 
-Các yếu tố **không mặc nhiên có trên đường truyền**:
+Elements that **do not inherently exist on the wire**:
 
-1. **Địa chỉ bộ nhớ:** object ở client có địa chỉ và vòng đời riêng. Địa chỉ đó vô nghĩa ở server.
-2. **Phương thức:** JSON chỉ mang dữ liệu, không mang mã bytecode của `refreshCache()`.
-3. **Khóa luồng và kết nối:** `Lock`, file handle, socket, thread hoặc cache nội bộ không phải thông tin cần chuyển giữa các hệ thống.
-4. **Identity trong bộ nhớ:** nếu hai biến trỏ cùng một object, representation dạng cây có thể lặp lại nội dung hoặc cần quy ước tham chiếu riêng; JSON thông thường không mô tả object identity Java.
-5. **Kiểu lớp Java:** tên class/package, constructor và generic type ở client không tự trở thành một phần của JSON, trừ khi hợp đồng cố ý đưa metadata đó vào payload.
+1. **Memory addresses:** an object on the client has its own address and lifecycle. That address is meaningless on the server.
+2. **Methods:** JSON carries only data, not the bytecode of `refreshCache()`.
+3. **Thread locks and connections:** `Lock`, file handles, sockets, threads, or internal caches are not information to transfer between systems.
+4. **In-memory identity:** if two variables point to the same object, a tree-shaped representation may duplicate the contents or need an explicit reference convention; standard JSON does not describe Java object identity.
+5. **Java class types:** client class/package names, constructors, and generic types do not automatically become part of JSON unless the contract intentionally puts such metadata into the payload.
 
-Ví dụ:
+Example:
 
 ```java
 User a = new User();
-User b = a; // Hai biến trỏ cùng một instance.
+User b = a; // Two variables point to the same instance.
 ```
 
-Khi serialize `a` và `b` vào một cấu trúc JSON, hai bản mô tả có thể xuất hiện như hai object tương đương về dữ liệu. Sau deserialize, không được mặc định chúng vẫn trỏ cùng instance, trừ khi serializer và hợp đồng hỗ trợ tham chiếu/identity tường minh.
+When serializing `a` and `b` into a JSON structure, two descriptions may appear as two data-equivalent objects. After deserialization, you cannot assume they still point to the same instance unless the serializer and contract explicitly support references/identity.
 
-**Serialization truyền trạng thái đã chọn; nó không sao chép môi trường thực thi của chương trình.**
+**Serialization transfers selected state; it does not clone the program's execution environment.**
 
-## 4. Vì sao nên dùng DTO ở biên HTTP?
+## 4. Why Use DTOs at the HTTP Boundary?
 
-Đối tượng nghiệp vụ trong ứng dụng có thể chứa nhiều trường không nên gửi ra ngoài:
+Business objects inside an application may contain many fields that should not be exposed externally:
 
 ```java
 class AccountEntity {
@@ -136,23 +136,23 @@ class AccountEntity {
 }
 ```
 
-Nếu vô tình serialize toàn bộ entity, client có thể nhận cả `passwordHash`, `locked` hoặc metadata nội bộ. Một số API cũng có nguy cơ **mass assignment** khi nhận JSON rồi ánh xạ trực tiếp vào entity chứa các trường nhạy cảm.
+Accidentally serializing the entire entity could expose `passwordHash`, `locked`, or internal metadata to the client. Some APIs also risk **mass assignment** if they receive JSON and bind it directly onto entities containing sensitive fields.
 
-Một thiết kế rõ ràng hơn là phân biệt:
+A cleaner design separates:
 
-| Lớp dữ liệu | Vai trò | Ví dụ |
+| Data layer | Role | Example |
 |---|---|---|
-| **Request DTO** | Hợp đồng mà client được phép gửi | `RegisterAccountRequest(username, email, password)` |
-| **Domain model/entity** | Quy tắc và trạng thái nội bộ | `AccountEntity` có `passwordHash`, `locked` |
-| **Response DTO** | Hợp đồng mà client được phép nhận | `AccountResponse(id, username, email)` |
+| **Request DTO** | Contract the client is allowed to send | `RegisterAccountRequest(username, email, password)` |
+| **Domain model/entity** | Internal rules and state | `AccountEntity` with `passwordHash`, `locked` |
+| **Response DTO** | Contract the client is allowed to receive | `AccountResponse(id, username, email)` |
 
-Ví dụ response DTO:
+Example response DTO:
 
 ```java
 record AccountResponse(long id, String username, String email) {}
 ```
 
-Representation JSON có thể là:
+The JSON representation might be:
 
 ```json
 {
@@ -162,13 +162,13 @@ Representation JSON có thể là:
 }
 ```
 
-Server tự quyết định những trường nào được ánh xạ từ entity sang DTO. Nếu entity sau này có thêm `internalRiskScore`, hợp đồng response không nhất thiết thay đổi.
+The server decides which fields are mapped from the entity to the DTO. If the entity later gains `internalRiskScore`, the response contract does not have to change.
 
-**DTO là ranh giới kiểm soát dữ liệu**, không chỉ là một class “để JSON mapper chạy được”. DTO giúp bảo vệ trường nội bộ, giữ hợp đồng API ổn định và xác định nơi kiểm tra đầu vào.
+**A DTO is a data-control boundary**, not merely a class “so the JSON mapper works.” DTOs protect internal fields, keep API contracts stable, and establish where input validation belongs.
 
-## 5. Mỗi định dạng dẫn đến một cách ánh xạ khác nhau
+## 5. Each Format Leads to a Different Mapping Approach
 
-Cùng một ý định tạo sản phẩm có thể được biểu diễn dưới nhiều media type. Nhưng các bộ parser có **ngữ nghĩa kiểu dữ liệu khác nhau**.
+The same intent to create a product can be represented in multiple media types. Yet parsers have **different data-type semantics**.
 
 ### JSON
 
@@ -178,7 +178,7 @@ Content-Type: application/json
 {"name":"Bình nước","quantity":2,"gift":false}
 ```
 
-JSON có number, boolean, string, null, object và array. Mapper có thể gán `quantity` vào `int`, `gift` vào `boolean`, nhưng vẫn phải kiểm tra lỗi kiểu và miền giá trị.
+JSON has number, boolean, string, null, object, and array. A mapper can bind `quantity` to `int` and `gift` to `boolean`, yet type errors and value ranges still need checking.
 
 ### XML
 
@@ -193,9 +193,9 @@ Content-Type: application/xml; charset=utf-8
 </product>
 ```
 
-Nội dung bên trong các element về mặt XML là text; schema XML hoặc code mapping sẽ quyết định `quantity` là số nguyên và `gift` là boolean. XML còn có namespace, attribute và mixed content, nên không phải mọi cấu trúc XML đều tương ứng trực tiếp với JSON object.
+The content inside elements is text as far as XML is concerned; an XML schema or mapping code determines that `quantity` is an integer and `gift` is a boolean. XML also has namespaces, attributes, and mixed content, so not every XML structure maps one-to-one to a JSON object.
 
-### Form URL-encoded
+### Form URL-Encoded
 
 ```http
 Content-Type: application/x-www-form-urlencoded
@@ -203,9 +203,9 @@ Content-Type: application/x-www-form-urlencoded
 name=B%C3%ACnh+n%C6%B0%E1%BB%9Bc&quantity=2&gift=false
 ```
 
-Sau khi parse form, các giá trị `"2"` và `"false"` về cơ bản là string. Việc chuyển sang số hoặc boolean phải tuân theo hợp đồng của API. Tên trường cũng có thể lặp lại; form encoding không định nghĩa một kiểu object lồng nhau chung cho mọi framework.
+After form parsing, the values `"2"` and `"false"` are fundamentally strings. Converting them to numbers or booleans must follow the API contract. Field names can also repeat; form encoding does not define a universal nested-object format across all frameworks.
 
-### Multipart form
+### Multipart Form
 
 ```http
 Content-Type: multipart/form-data; boundary=DemoB7
@@ -218,65 +218,65 @@ Bình nước
 Content-Disposition: form-data; name="image"; filename="product.png"
 Content-Type: image/png
 
-[byte PNG gốc]
+[raw PNG bytes]
 --DemoB7--
 ```
 
-Đây là minh họa, không phải body nhị phân nguyên bản; multipart thực dùng CRLF theo cú pháp MIME. Parser trả về các part, trong đó có thể có text lẫn file stream. Backend có thể ánh xạ part text vào trường DTO và lưu file riêng, **không nhất thiết deserialize file thành một thuộc tính kiểu String**.
+This is an illustration, not a literal binary body; real multipart uses CRLF per MIME syntax. The parser returns parts, which can include both text and file streams. The backend can map text parts to DTO fields and store the file separately, **not necessarily deserializing a file into a String property**.
 
-| Định dạng body | Kết quả parser ban đầu thường có | Điểm cần kiểm tra thêm |
+| Body format | Typical initial parser output | Additional checks needed |
 |---|---|---|
-| `application/json` | Giá trị/cây JSON | Kiểu field, schema, số, null |
-| `application/xml` | Cây XML | Namespace, schema, entity resolution |
-| `application/x-www-form-urlencoded` | Danh sách tên–giá trị văn bản | Charset, tên trùng, chuyển kiểu |
-| `multipart/form-data` | Nhiều part, text và/hoặc byte file | Boundary, kích thước, filename, kiểu file |
-| `application/octet-stream` | Byte/stream opaque | Định dạng thật theo hợp đồng hoặc metadata khác |
+| `application/json` | JSON value/tree | Field types, schema, numbers, null |
+| `application/xml` | XML tree | Namespaces, schema, entity resolution |
+| `application/x-www-form-urlencoded` | List of text name–value pairs | Charset, duplicate names, type conversion |
+| `multipart/form-data` | Multiple parts, text and/or file bytes | Boundary, size, filename, file type |
+| `application/octet-stream` | Opaque bytes/stream | Actual format per contract or other metadata |
 
-## 6. Ranh giới của kiểu dữ liệu: không có phép ánh xạ tự động hoàn hảo
+## 6. Data Type Boundaries: There Is No Perfect Automatic Mapping
 
-Một ngôn ngữ lập trình có thể có kiểu `BigDecimal`, `Instant`, `UUID`, enum, optional, map với key không phải string, collection hoặc object có chu trình. JSON không cung cấp trực tiếp tất cả những loại đó.
+A programming language may have `BigDecimal`, `Instant`, `UUID`, enums, optionals, maps with non-string keys, collections, or cyclic objects. JSON does not provide all of those types natively.
 
-| Dữ liệu trong Java | Cách biểu diễn thường dùng trong JSON | Rủi ro/điều cần quy ước |
+| Data in Java | Common representation in JSON | Risks/conventions needed |
 |---|---|---|
-| `String` | `"hello"` | Encoding/escape, giới hạn chiều dài |
-| `int` / `long` | `123` | Tràn miền giá trị hoặc mất chính xác ở phía nhận |
-| `BigDecimal` | `129000.25` hoặc string theo contract | Số thập phân và độ chính xác |
-| `boolean` | `true` / `false` | Không nhầm với string `"true"` |
-| `Instant` | `"2026-11-29T09:00:00Z"` | Chuẩn thời gian, timezone, precision |
-| `UUID` | `"550e8400-e29b-41d4-a716-446655440000"` | Định dạng và validation |
-| `enum` | `"PENDING"` | Giá trị mới có thể khiến client cũ không hiểu |
-| `List<T>` | JSON array | Kiểu phần tử, thứ tự |
-| `Map<String,T>` | JSON object | Kiểu key, tên trùng và thứ tự không mang ngữ nghĩa chung |
-| `byte[]` | Chuỗi Base64 nếu API quy định | Tăng kích thước và cần quy ước riêng |
-| `null` hoặc field vắng mặt | `null` hoặc không có property | Hai trạng thái có thể mang ý nghĩa khác nhau |
+| `String` | `"hello"` | Encoding/escaping, length limits |
+| `int` / `long` | `123` | Value overflow or precision loss on receiver |
+| `BigDecimal` | `129000.25` or string per contract | Decimals and precision |
+| `boolean` | `true` / `false` | Do not confuse with string `"true"` |
+| `Instant` | `"2026-11-29T09:00:00Z"` | Time format, timezone, precision |
+| `UUID` | `"550e8400-e29b-41d4-a716-446655440000"` | Format and validation |
+| `enum` | `"PENDING"` | New values may break older clients |
+| `List<T>` | JSON array | Element types, ordering |
+| `Map<String,T>` | JSON object | Key types, duplicate keys, unordered semantics |
+| `byte[]` | Base64 string if specified by API | Size increase and separate convention |
+| `null` or absent field | `null` or omitted property | Two states can carry different meanings |
 
-### Ví dụ: số tiền
+### Example: Monetary Amounts
 
 ```json
 {"amount":19.99,"currency":"USD"}
 ```
 
-JSON `19.99` là một số theo cú pháp JSON; **không tự bảo đảm** phía client sử dụng số thập phân chính xác theo nghiệp vụ. JavaScript `Number` dùng biểu diễn số thực theo chuẩn IEEE 754 nên không thể biểu diễn chính xác mọi số thập phân hoặc integer rất lớn.
+JSON `19.99` is a number in JSON syntax; **it does not guarantee** the client uses exact decimal arithmetic per business rules. JavaScript `Number` uses IEEE 754 floating-point representation and cannot represent every decimal fraction or very large integer accurately.
 
-Nếu tiền đòi hỏi chính xác tuyệt đối, API cần quy định rõ một trong những hướng như:
+If money demands exact precision, the API must clearly specify one of these approaches:
 
-- Số nguyên ở đơn vị nhỏ nhất, ví dụ `{"amountMinor":1999,"currency":"USD"}`; hoặc
-- Decimal dưới dạng chuỗi theo định dạng thỏa thuận, ví dụ `{"amount":"19.99","currency":"USD"}`; hoặc
-- Quy tắc số và parser decimal chính xác ở mọi client được hỗ trợ.
+- Integers in the smallest unit, e.g., `{"amountMinor":1999,"currency":"USD"}`; or
+- Decimals as strings in an agreed format, e.g., `{"amount":"19.99","currency":"USD"}`; or
+- Numeric rules and exact decimal parsers across every supported client.
 
-Không có lựa chọn nào tự động đúng cho tất cả loại tiền hoặc đơn vị; cần hợp đồng quy định scale, làm tròn và phạm vi giá trị.
+No single option is automatically right for every currency or unit; a contract must define scale, rounding, and valid ranges.
 
-### Ví dụ: ngày giờ
+### Example: Dates and Times
 
 ```json
 {"createdAt":"2026-11-29T09:00:00Z"}
 ```
 
-JSON chỉ thấy **string**. Chương trình có thể ánh xạ sang `Instant` hoặc kiểu thời gian khác nếu cấu hình parser phù hợp. Cần nêu rõ timezone/offset và format. Tránh tự giả định rằng chuỗi `"29/11/2026 16:00"` luôn cùng thời điểm trên mọi máy hoặc quốc gia.
+JSON sees only a **string**. The program can map it to `Instant` or another time type if the parser is configured properly. Specify timezone/offset and format clearly. Avoid assuming a string like `"29/11/2026 16:00"` means the same instant on every machine or locale.
 
-## 7. Phân biệt vắng mặt, `null` và giá trị mặc định
+## 7. Distinguishing Absent, `null`, and Default Values
 
-Xét ba request JSON:
+Consider three JSON requests:
 
 ```json
 {}
@@ -290,25 +290,25 @@ Xét ba request JSON:
 {"quantity":0}
 ```
 
-Ý nghĩa có thể khác nhau hoàn toàn, nhất là khi cập nhật tài nguyên:
+Their meanings can differ completely, especially when updating resources:
 
-- **Field vắng mặt:** có thể nghĩa là “không thay đổi” trong một hợp đồng cập nhật.
-- **Field `null`:** có thể nghĩa là “xóa giá trị”, “không biết” hoặc bị từ chối.
-- **Field `0`:** là giá trị số 0 thực sự, có thể hợp lệ hoặc không hợp lệ theo nghiệp vụ.
+- **Absent field:** may mean “unchanged” in an update contract.
+- **`null` field:** may mean “clear value,” “unknown,” or be rejected.
+- **`0` field:** is the actual numeric value zero, which may be valid or invalid per business rules.
 
-Nếu ánh xạ tất cả vào thuộc tính Java nguyên thủy `int`, framework có thể không giữ được sự phân biệt giữa vắng mặt và 0 theo cách ứng dụng mong muốn. Kiểu wrapper `Integer` còn phân biệt được `null` và `0`, nhưng **vắng mặt với null** có thể vẫn cần cơ chế riêng.
+If all of them map to a Java primitive `int`, the framework may fail to preserve the distinction between absent and 0 as the application intends. A wrapper `Integer` distinguishes `null` from `0`, yet **absent vs. null** may still require a dedicated mechanism.
 
-Với API `PATCH`, ngữ nghĩa còn phụ thuộc media type của patch document:
+For `PATCH` APIs, semantics also depend on the patch document's media type:
 
-- `application/merge-patch+json` có các quy tắc riêng về `null` theo JSON Merge Patch.
-- `application/json-patch+json` dùng danh sách thao tác patch theo JSON Patch.
-- `application/json` đơn thuần **không mặc định** định nghĩa semantics cập nhật từng field.
+- `application/merge-patch+json` has specific rules for `null` per JSON Merge Patch.
+- `application/json-patch+json` uses a list of patch operations per JSON Patch.
+- Plain `application/json` **does not by default** define per-field update semantics.
 
-Vì vậy một DTO dùng cho tạo mới không nhất thiết phù hợp để tái sử dụng cho cập nhật một phần.
+Therefore, a DTO designed for creation is not automatically suitable for reuse in partial updates.
 
-## 8. Chu trình tham chiếu, identity và độ sâu dữ liệu
+## 8. Reference Cycles, Identity, and Data Depth
 
-Trong bộ nhớ, hai object có thể tham chiếu lẫn nhau:
+In memory, two objects can reference each other:
 
 ```text
 Customer
@@ -316,15 +316,15 @@ Customer
                    └─ customer → Customer
 ```
 
-Nếu serializer cố duyệt mọi thuộc tính đệ quy mà không có chiến lược giới hạn, có thể gặp **vòng lặp vô hạn** hoặc stack overflow. JSON là cấu trúc giá trị dạng cây, không có cú pháp tham chiếu object Java nội tại.
+If a serializer tries to traverse all properties recursively without a bounding strategy, it can hit **an infinite loop** or stack overflow. JSON is a tree-shaped value structure, without native Java object-reference syntax.
 
-Những chiến lược thường dùng:
+Common strategies:
 
-1. Chỉ xuất những dữ liệu cần thiết qua DTO, ví dụ `OrderResponse` chỉ chứa `customerId` thay cho cả `Customer`.
-2. Định nghĩa quan hệ bằng **ID** có hợp đồng rõ ràng.
-3. Sử dụng tính năng tham chiếu của serializer nếu hệ thống thực sự cần và cả hai phía hiểu cách biểu diễn đó.
+1. Export only needed data via DTOs—for example, `OrderResponse` contains only `customerId` instead of the full `Customer`.
+2. Model relationships using **IDs** with clear contracts.
+3. Use serializer reference features only if the system genuinely needs them and both sides understand that representation.
 
-Ví dụ DTO tốt cho danh sách đơn hàng:
+Example of a clean DTO for an order list:
 
 ```json
 {
@@ -336,15 +336,15 @@ Ví dụ DTO tốt cho danh sách đơn hàng:
 }
 ```
 
-Không cần gửi toàn bộ đối tượng `Customer`, `Order` và mọi quan hệ qua lại để client hiển thị một dòng đơn hàng.
+There is no need to transmit the full `Customer`, `Order`, and all back-references just for a client to display one order row.
 
-Bên nhận cũng cần **giới hạn độ sâu cấu trúc, kích thước chuỗi, số phần tử và tổng byte**. JSON lồng rất sâu hoặc XML có cấu trúc gây tiêu tốn tài nguyên có thể tạo lỗi dù cú pháp bề ngoài hợp lệ.
+The receiver also needs to **limit nesting depth, string length, element count, and total bytes**. Deeply nested JSON or resource-exhausting XML structures can cause failures despite looking syntactically valid.
 
-## 9. Ví dụ Java: serialize và deserialize DTO bằng Jackson
+## 9. Java Example: Serializing and Deserializing DTOs with Jackson
 
-Java không có JSON mapper chuẩn trong thư viện lõi JDK; ví dụ sau dùng **Jackson Databind** (thư viện bên ngoài) để minh họa thao tác. Giả sử dự án đã thêm dependency Jackson phù hợp; cách khai báo dependency tùy công cụ build và phiên bản Jackson.
+Java does not include a standard JSON mapper in the core JDK library; the example below uses **Jackson Databind** (an external library) to illustrate the operations. Assume the project already has the appropriate Jackson dependency; how dependencies are declared depends on your build tool and Jackson version.
 
-Ví dụ Java 17 trở lên, một file `JsonMappingDemo.java`:
+Java 17+ example, single file `JsonMappingDemo.java`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -369,7 +369,7 @@ public class JsonMappingDemo {
         String json = mapper.writeValueAsString(request);
         System.out.println(json);
 
-        // Deserialization: JSON string → DTO mới.
+        // Deserialization: JSON string → new DTO.
         CreateOrderRequest decoded = mapper.readValue(
             json,
             CreateOrderRequest.class
@@ -382,7 +382,7 @@ public class JsonMappingDemo {
 }
 ```
 
-Kết quả JSON dự kiến (thứ tự property không phải hợp đồng bắt buộc):
+Expected JSON output (property order is not a mandatory contract):
 
 ```json
 {
@@ -393,26 +393,26 @@ Kết quả JSON dự kiến (thứ tự property không phải hợp đồng b�
 }
 ```
 
-**`decoded == request` là `false`** vì Jackson đã tạo một object khác từ dữ liệu, dù các giá trị có thể bằng nhau theo `equals` của `record`. Đây là minh chứng trực tiếp cho ranh giới object trong bộ nhớ.
+**`decoded == request` is `false`** because Jackson created a different object from the data, even though the values may be equal under `record`'s `equals`. This directly demonstrates the in-memory object boundary.
 
-### Vì sao không serialize toàn bộ entity?
+### Why Not Serialize the Entire Entity?
 
-Nếu class có getter được public, một mapper có thể đưa thêm các property của nó vào JSON theo quy tắc cấu hình. Thêm field, đổi annotation hoặc thay cấu hình mapper có thể vô tình thay đổi response. DTO giúp giới hạn bề mặt hợp đồng và giảm nguy cơ lộ dữ liệu nội bộ.
+If a class has public getters, a mapper may include its properties in JSON according to configuration rules. Adding a field, changing an annotation, or altering mapper configuration could unintentionally change the response. DTOs limit the contract surface and reduce the risk of leaking internal data.
 
-### Đừng deserialize vào kiểu tùy ý từ nguồn không tin cậy
+### Do Not Deserialize Arbitrary Types from Untrusted Sources
 
-Ví dụ xử lý JSON từ client cần biết **kiểu đích cố định**:
+For example, processing JSON from a client requires knowing **a fixed target type**:
 
 ```java
 CreateOrderRequest dto =
     mapper.readValue(bodyJson, CreateOrderRequest.class);
 ```
 
-Không tự mở polymorphic deserialization đối với tên class do payload chọn (ví dụ cho phép trường `@class` quyết định class bất kỳ) chỉ để “deserialize được mọi object”. Các cấu hình type metadata không an toàn có thể dẫn tới việc khởi tạo loại đối tượng không mong muốn.
+Do not enable polymorphic deserialization for payload-chosen class names (such as allowing an `@class` field to select arbitrary classes) merely to “deserialize any object.” Unsafe type-metadata configurations can lead to instantiating unintended object types.
 
-## 10. Ghép serialization với Java HttpClient đúng ranh giới
+## 10. Combining Serialization with Java HttpClient at the Right Boundary
 
-Một quy trình gửi JSON bằng Java gồm **hai thao tác riêng**: chuẩn bị byte body và cấu hình request HTTP.
+A workflow for sending JSON in Java involves **two separate steps**: preparing the body bytes and configuring the HTTP request.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -463,8 +463,8 @@ public class HttpOrderExample {
         System.out.println("HTTP status: " + status);
         System.out.println("Response Content-Type: " + contentType);
 
-        // Ví dụ này chỉ nhận response JSON của endpoint có contract:
-        // 201 Created + body JSON chứa id.
+        // This example only accepts a JSON response for an endpoint contract of:
+        // 201 Created + JSON body containing id.
         if (status != 201) {
             throw new IllegalStateException(
                 "Unexpected HTTP status: " + status
@@ -478,7 +478,7 @@ public class HttpOrderExample {
             );
         }
 
-        // JSON mapper đọc byte JSON theo quy tắc encoding của JSON.
+        // JSON mapper reads JSON bytes per JSON encoding rules.
         CreateOrderResult result = mapper.readValue(
             response.body(),
             CreateOrderResult.class
@@ -490,23 +490,23 @@ public class HttpOrderExample {
 }
 ```
 
-Đoạn ví dụ áp dụng cho **endpoint minh họa** trả `201 Created` và response JSON có `id`. `api.example.test` là địa chỉ giả định; code không nhằm gọi một service thật. Ở môi trường production, xử lý thêm timeout, lỗi mạng, size limit, phân loại mã lỗi và schema validation.
+This example applies to an **illustrative endpoint** returning `201 Created` and a JSON response containing `id`. `api.example.test` is a placeholder address; the code is not meant to call a live service. In production, also handle timeouts, network errors, size limits, error status classification, and schema validation.
 
-Phân tích từng tầng:
+Layer-by-layer breakdown:
 
-- `mapper.writeValueAsString(dto)` chuyển DTO thành text JSON.
-- `BodyPublishers.ofString(json, UTF_8)` tạo byte UTF-8 cho request body.
-- `Content-Type: application/json` báo server cách hiểu body request.
-- `Accept: application/json` cho biết client mong response JSON.
-- `response.statusCode()` kiểm tra **kết quả HTTP**; nó không nói body là JSON hợp lệ.
-- `response.headers().firstValue("Content-Type")` kiểm tra media type thực của response trước khi map.
-- `mapper.readValue(response.body(), CreateOrderResult.class)` parse dữ liệu JSON từ byte để tạo response DTO. Mapping thành công vẫn chưa đủ để chứng minh toàn bộ quy tắc nghiệp vụ hợp lệ.
+- `mapper.writeValueAsString(dto)` converts the DTO to JSON text.
+- `BodyPublishers.ofString(json, UTF_8)` creates UTF-8 bytes for the request body.
+- `Content-Type: application/json` tells the server how to interpret the request body.
+- `Accept: application/json` indicates the client prefers a JSON response.
+- `response.statusCode()` checks the **HTTP result**; it does not state whether the body is valid JSON.
+- `response.headers().firstValue("Content-Type")` checks the actual response media type before mapping.
+- `mapper.readValue(response.body(), CreateOrderResult.class)` parses JSON data from bytes to create the response DTO. Successful mapping still does not prove all business rules are satisfied.
 
-**Lưu ý:** `ofByteArray()` gom toàn bộ response vào RAM, phù hợp với JSON nhỏ. Với response lớn nên giới hạn size và cân nhắc streaming; không mặc định dùng cách này để tải file hàng GB.
+**Note:** `ofByteArray()` buffers the entire response in RAM, suitable for small JSON payloads. For large responses, limit size and consider streaming; do not default to this for downloading gigabyte-sized files.
 
-## 11. Giải tuần tự hóa không có nghĩa là dữ liệu đáng tin cậy
+## 11. Deserialization Does Not Mean Data Is Trustworthy
 
-Giả sử API yêu cầu:
+Suppose the API expects:
 
 ```json
 {
@@ -517,7 +517,7 @@ Giả sử API yêu cầu:
 }
 ```
 
-Các body sau có thể là JSON **đúng cú pháp** nhưng không đáp ứng nghiệp vụ:
+The following bodies may be **syntactically valid JSON** yet fail business rules:
 
 ```json
 {"customerId":"","lines":[]}
@@ -527,69 +527,69 @@ Các body sau có thể là JSON **đúng cú pháp** nhưng không đáp ứng 
 {"customerId":"C101","lines":[{"sku":"BOTTLE-1","quantity":-999}]}
 ```
 
-Hoặc cú pháp đúng nhưng sai kiểu theo hợp đồng:
+Or syntactically valid yet wrong types per the contract:
 
 ```json
 {"customerId":"C101","lines":"not-an-array"}
 ```
 
-Hãy tách rõ **ba cấp kiểm tra**:
+Separate **three validation levels**:
 
-1. **Cú pháp:** body có phải JSON/XML/form hợp lệ theo parser không?
-2. **Cấu trúc và kiểu:** có các trường bắt buộc, kiểu dữ liệu và giới hạn đúng hợp đồng không?
-3. **Nghiệp vụ và quyền:** `customerId` có tồn tại, SKU có hợp lệ, số lượng có cho phép, người gọi có được tạo đơn cho khách hàng này không?
+1. **Syntax:** is the body valid JSON/XML/form according to the parser?
+2. **Structure and types:** are required fields present, with the data types and bounds specified by the contract?
+3. **Business rules and authorization:** does `customerId` exist, is the SKU valid, is the quantity allowed, and is the caller permitted to create an order for this customer?
 
-Deserialize thành object chỉ là bước trung gian. Một DTO có thể được tạo thành công nhưng chứa `quantity=-999`, chuỗi dài bất thường, null không được phép hoặc ID của người dùng khác.
+Deserializing into an object is only an intermediate step. A DTO may be instantiated successfully yet contain `quantity=-999`, an abnormally long string, disallowed nulls, or another user's ID.
 
-### Mapping tự động có thể thay đổi dữ liệu không chủ ý
+### Automatic Mapping Can Unintentionally Alter Data
 
-Một số mapper/framework có cấu hình:
+Some mappers/frameworks can be configured to:
 
-- Chấp nhận string `"2"` và ép thành số `2`.
-- Bỏ qua property không biết.
-- Gán giá trị mặc định khi field thiếu.
-- Chấp nhận giá trị enum không nhận diện theo chính sách fallback.
-- Chuyển đổi ngày giờ theo timezone mặc định của server.
+- Accept the string `"2"` and coerce it into the number `2`.
+- Ignore unknown properties.
+- Assign default values when fields are missing.
+- Accept unrecognized enum values via a fallback policy.
+- Convert dates/times using the server's default timezone.
 
-Không nên coi tất cả những chuyển đổi trên là luật chung. Ở biên API quan trọng, cần **cấu hình rõ**: khi nào chấp nhận ép kiểu, khi nào báo lỗi, có bỏ qua field lạ không, giới hạn số phần tử và độ dài là gì.
+Do not assume all such conversions are universal rules. At critical API boundaries, **configure explicitly**: when coercion is allowed, when to reject, whether unknown fields are ignored, and what element-count and length limits apply.
 
-## 12. Hợp đồng dữ liệu, phiên bản và tương thích
+## 12. Data Contracts, Versioning, and Compatibility
 
-Một API có thể được nâng cấp độc lập với client. Ví dụ ban đầu trả:
+An API can evolve independently of its clients. For instance, initially returning:
 
 ```json
 {"id":"O-42","status":"PENDING"}
 ```
 
-Phiên bản sau bổ sung:
+A later version adds:
 
 ```json
 {"id":"O-42","status":"PENDING","estimatedDeliveryDays":3}
 ```
 
-Client cũ **có thể** vẫn hoạt động nếu nó được thiết kế bỏ qua field không biết; nhưng một client có mapper cấu hình từ chối property lạ có thể hỏng. Vì vậy việc “chỉ thêm field” cũng cần xem chính sách tương thích của các bên liên quan.
+Older clients **may** continue working if designed to ignore unknown fields; however, a client whose mapper is configured to reject unknown properties can break. Thus even “just adding a field” requires considering compatibility policies across stakeholders.
 
-Những thay đổi dễ gây breaking change:
+Changes that easily cause breaking changes:
 
-| Thay đổi representation | Rủi ro cho client cũ |
+| Representation change | Risk to older clients |
 |---|---|
-| Đổi `"quantity":2` thành `"quantity":"2"` | Đổi từ number sang string |
-| Đổi tên `customerId` thành `clientId` | Client cũ tìm sai property |
-| Xóa field đang được sử dụng | Deserializer có thể báo lỗi hoặc nhận null |
-| Đổi đơn vị `amountMinor` từ cent sang đơn vị tiền chính | Dữ liệu vẫn parse được nhưng sai nghiệp vụ |
-| Thêm giá trị enum `"ON_HOLD"` | Client cũ không nhận ra |
-| Đổi `application/json` thành `application/xml` | Client cần parser và contract khác |
-| Đổi timezone/format của `createdAt` | Có thể sai thời điểm dù vẫn là string |
+| Changing `"quantity":2` to `"quantity":"2"` | Changes from number to string |
+| Renaming `customerId` to `clientId` | Older clients look up the wrong property |
+| Removing an actively used field | Deserializer may fail or receive null |
+| Changing `amountMinor` unit from cents to main currency unit | Data still parses but is wrong in business terms |
+| Adding enum value `"ON_HOLD"` | Older clients do not recognize it |
+| Changing `application/json` to `application/xml` | Client needs a different parser and contract |
+| Changing timezone/format of `createdAt` | May misread the instant despite still being a string |
 
-Một hợp đồng API rõ ràng nên mô tả: media type, schema request/response, field bắt buộc, kiểu dữ liệu, nullability, giới hạn, thứ tự nếu quan trọng, phiên bản và quy tắc xử lý field lạ. Công cụ như **OpenAPI/JSON Schema** (với JSON API) hoặc **XSD** (với XML) có thể hỗ trợ tài liệu hóa và kiểm tra cấu trúc, nhưng vẫn cần validation nghiệp vụ.
+A clear API contract should document: media type, request/response schemas, required fields, data types, nullability, bounds, ordering if significant, versioning, and unknown-field handling. Tools like **OpenAPI/JSON Schema** (for JSON APIs) or **XSD** (for XML) help document and validate structure, yet business validation remains necessary.
 
-### Có phải API nào cũng cần đưa tên class vào payload?
+### Must Every API Include Class Names in Payloads?
 
-Không. Payload `{"customerId":"C101"}` không cần biết server viết bằng Java hay Go. Gắn tên class triển khai, như `com.example.internal.CreateOrderRequest`, vào định dạng công khai thường tăng mức phụ thuộc giữa client và server, ảnh hưởng tương thích và có thể tạo rủi ro bảo mật.
+No. The payload `{"customerId":"C101"}` does not need to know whether the server is written in Java or Go. Embedding implementation class names such as `com.example.internal.CreateOrderRequest` in public formats increases client–server coupling, harms compatibility, and can introduce security risks.
 
-## 13. Request và response có hợp đồng độc lập
+## 13. Requests and Responses Have Independent Contracts
 
-Một request tạo đơn có thể chứa:
+An order creation request might contain:
 
 ```http
 POST /orders HTTP/1.1
@@ -600,7 +600,7 @@ Accept: application/json
 {"customerId":"C101","lines":[{"sku":"BOTTLE-1","quantity":2}]}
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -610,104 +610,104 @@ Content-Type: application/json
 {"id":"O-42","status":"PENDING"}
 ```
 
-Đây là **hai lần tuần tự hóa/giải tuần tự hóa độc lập**, vì request DTO và response DTO có mục đích khác nhau. Server không bắt buộc phải trả lại y nguyên đối tượng client gửi lên. Nó có thể chuẩn hóa giá trị, cấp ID, áp dụng quy tắc nghiệp vụ và bỏ những thuộc tính không thuộc hợp đồng response.
+These are **two independent serialization/deserialization cycles**, because request DTOs and response DTOs serve different purposes. The server is not required to echo back the exact object the client sent. It can normalize values, assign IDs, apply business rules, and omit properties outside the response contract.
 
-Nếu server chỉ xác nhận thao tác thành công và không trả body:
+If the server simply confirms success and returns no body:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Client **không được cố deserialize một DTO từ body rỗng**. Tương tự, response `304 Not Modified` không có message body, và response cho request `HEAD` cũng không gửi body theo ngữ nghĩa HTTP.
+The client **must not attempt to deserialize a DTO from an empty body**. Similarly, `304 Not Modified` responses have no message body, and responses to `HEAD` requests carry no body per HTTP semantics.
 
-### Đọc `Content-Type` và `Accept` ở đúng hướng
+### Reading `Content-Type` and `Accept` in the Right Direction
 
-- **`Content-Type` request:** client gửi body định dạng gì?
-- **`Accept` request:** client muốn server trả loại representation nào?
-- **`Content-Type` response:** server đã trả body dưới định dạng gì?
+- **Request `Content-Type`:** what format is the body the client is sending?
+- **Request `Accept`:** what representation types does the client want the server to return?
+- **Response `Content-Type`:** what format is the body the server actually returned?
 
-Gửi `Accept: application/json` **không bảo đảm** response thực tế luôn là JSON. Reverse proxy có thể trả trang lỗi HTML; server có thể redirect tới trang đăng nhập hoặc không đáp ứng preference. Client cần kiểm tra status, URL cuối cùng và `Content-Type` trước khi deserialize.
+Sending `Accept: application/json` **does not guarantee** the actual response will always be JSON. A reverse proxy can return an HTML error page; the server may redirect to a login page or decline the preference. The client must check status, final URL, and `Content-Type` before deserializing.
 
-## 14. Mã lỗi HTTP liên quan đến ranh giới mapping
+## 14. HTTP Error Codes Related to Mapping Boundaries
 
-Một số trường hợp thường gặp:
+Common scenarios:
 
-| Status | Tình huống | Liên quan đến serialization/deserialization |
+| Status | Situation | Relation to serialization/deserialization |
 |---|---|---|
-| `400 Bad Request` | Body JSON sai cú pháp hoặc request không đọc được | Parser từ chối cú pháp/format request |
-| `415 Unsupported Media Type` | Endpoint chỉ nhận JSON nhưng client gửi form/XML | `Content-Type` request không phù hợp |
-| `422 Unprocessable Content` | Body đúng cú pháp và media type nhưng không xử lý được các chỉ dẫn bên trong | Dữ liệu có thể sai ràng buộc/ngữ nghĩa |
-| `413 Content Too Large` | Body vượt giới hạn server | Cần chặn trước khi parse/allocate quá nhiều |
-| `406 Not Acceptable` | Server không có representation response phù hợp `Accept` và chọn trả 406 | Negotiation định dạng response |
-| `500 Internal Server Error` | Lỗi ngoài dự kiến ở server | Có thể là lỗi mapper/config/code, nhưng không suy luận chỉ từ status |
-| `502 Bad Gateway` | Proxy/gateway không nhận được phản hồi hợp lệ từ upstream | Response body có thể là HTML của proxy thay vì JSON API |
+| `400 Bad Request` | Malformed JSON body or unreadable request | Parser rejects request syntax/format |
+| `415 Unsupported Media Type` | Endpoint accepts only JSON yet client sends form/XML | Incompatible request `Content-Type` |
+| `422 Unprocessable Content` | Valid syntax and media type, yet embedded instructions cannot be processed | Data may violate semantic constraints |
+| `413 Content Too Large` | Body exceeds server limit | Must reject before excessive parsing/allocation |
+| `406 Not Acceptable` | Server has no response representation matching `Accept` and chooses 406 | Response format negotiation |
+| `500 Internal Server Error` | Unexpected server error | Could be mapper/config/code bug, though never infer from status alone |
+| `502 Bad Gateway` | Proxy/gateway received an invalid response from upstream | Response body may be proxy HTML instead of API JSON |
 
-Không được áp đặt một mã status cố định cho mọi lỗi validation: hệ thống cần thống nhất hợp đồng của API. Ví dụ một API có thể dùng `400` cho request hợp lệ về JSON nhưng thiếu trường bắt buộc; API khác dùng `422` cho lỗi quy tắc dữ liệu. Điều quan trọng là client **đọc mã và body lỗi theo media type thực tế**.
+Do not force a single fixed status code for all validation errors across every system: an API must document its contract. For example, one API may use `400` for valid JSON missing a required field; another may use `422` for data rule violations. What matters is that the client **reads the status code and error body according to the actual media type**.
 
-### Lỗi parser khác lỗi kết nối
+### Parser Errors Differ from Connection Errors
 
-Một response có status `200 OK` nhưng body bị cắt vì kết nối ngắt giữa chừng có thể tạo lỗi deserialize (ví dụ JSON kết thúc thiếu dấu ngoặc). Khi đó nguyên nhân gốc là **truyền tải không đầy đủ**, chưa chắc serializer của server tạo JSON sai.
+A response with status `200 OK` whose body is truncated by a dropped connection can trigger a deserialization error (such as JSON ending with a missing brace). Here the root cause is **incomplete transport**, not necessarily the server serializer emitting invalid JSON.
 
-Nên phân biệt lỗi:
+Distinguish failures cleanly:
 
 ```text
-HTTP request thất bại trước khi có response
+HTTP request fails before receiving a response
     → DNS/TLS/timeout/connection reset
 
-Nhận được response nhưng body không đầy đủ
-    → stream/truyền tải bị gián đoạn
+Response received but body is incomplete
+    → stream/transport interrupted
 
-Nhận đủ body, media type không được hỗ trợ
-    → chọn sai parser / 415 hoặc xử lý hợp đồng
+Full body received, unsupported media type
+    → wrong parser chosen / 415 or contract handling
 
-Nhận đủ body, cú pháp JSON/XML sai
+Full body received, invalid JSON/XML syntax
     → parse error
 
-Parse thành công, dữ liệu sai schema/nghiệp vụ
+Parsed successfully, invalid schema/business data
     → validation/application error
 ```
 
-Cách phân loại này giúp log và xử lý retry chính xác hơn. Không phải lỗi nào cũng nên retry: gửi lại `POST` tạo đơn có thể tạo bản ghi trùng nếu endpoint không hỗ trợ idempotency hoặc cơ chế khóa trùng phù hợp.
+This classification improves logging and retry decisions. Not every error should be retried: retrying a `POST` that creates an order can create duplicate records if the endpoint lacks idempotency or duplicate-locking mechanisms.
 
-## 15. Những vấn đề bảo mật khi giải tuần tự hóa
+## 15. Security Issues During Deserialization
 
-Body HTTP là **dữ liệu không tin cậy**, kể cả khi đã parse thành object. Những vấn đề cần kiểm soát:
+HTTP bodies are **untrusted data**, even after being parsed into objects. Issues to control:
 
-1. **Mass assignment:** không cho request tự thiết lập field `isAdmin`, `priceApproved` hoặc `ownerId` chỉ vì entity có setter tương ứng; dùng request DTO và whitelist field.
-2. **Deserialization có thể tạo kiểu tùy ý:** tránh cấu hình polymorphic type metadata từ payload không đáng tin cậy khi không có whitelist và biện pháp bảo vệ phù hợp.
-3. **Injection sau parsing:** JSON/XML hợp lệ vẫn có thể chứa SQL, HTML, đường dẫn file hoặc biểu thức nguy hiểm; dùng parameterized query, encode output và validation theo ngữ cảnh.
-4. **Entity expansion/XXE của XML:** cấu hình parser XML hạn chế DTD, external entities và truy cập tài nguyên ngoài theo mục đích sử dụng.
-5. **Tấn công tiêu tốn tài nguyên:** giới hạn số byte, độ sâu nesting, độ dài string, số phần tử, thời gian đọc và timeout.
-6. **Schema confusion và field trùng:** JSON object có thể chứa tên property lặp ở dạng text; thư viện có thể chọn giá trị đầu/cuối hoặc xử lý khác. Tránh dựa vào những payload mơ hồ.
-7. **Tiết lộ dữ liệu qua serialization:** không serialize trực tiếp password hash, secret, token, cookie hoặc thông tin nội bộ; chủ động thiết kế response DTO.
-8. **Log dữ liệu an toàn:** hạn chế ghi raw request body chứa token, mật khẩu hay dữ liệu cá nhân; log mã lỗi, request ID và thông tin cần thiết để chẩn đoán.
+1. **Mass assignment:** do not allow requests to set fields like `isAdmin`, `priceApproved`, or `ownerId` simply because an entity has matching setters; use request DTOs and field allowlists.
+2. **Deserialization instantiating arbitrary types:** avoid polymorphic type-metadata configurations driven by untrusted payloads without proper allowlists and safeguards.
+3. **Post-parsing injection:** valid JSON/XML can still contain dangerous SQL, HTML, file paths, or expressions; use parameterized queries, contextual output encoding, and validation.
+4. **XML entity expansion/XXE:** configure XML parsers to restrict DTDs, external entities, and external resource access according to actual needs.
+5. **Resource exhaustion attacks:** limit total bytes, nesting depth, string length, element count, read duration, and timeouts.
+6. **Schema confusion and duplicate keys:** a JSON object in text form can repeat property names; libraries may pick first/last or behave differently. Avoid relying on ambiguous payloads.
+7. **Data leakage via serialization:** never serialize password hashes, secrets, tokens, cookies, or internal metadata directly; deliberately design response DTOs.
+8. **Safe data logging:** avoid logging raw request bodies containing tokens, passwords, or personal data; log error codes, request IDs, and diagnostic details needed safely.
 
-### Đặc biệt: Java native serialization không phải JSON
+### Specifically: Java Native Serialization Is Not JSON
 
-Java có cơ chế native serialization, ví dụ qua `ObjectOutputStream` và `ObjectInputStream`, nhưng **đó là định dạng/đặc tính riêng của Java**, không đồng nghĩa với HTTP JSON serialization. Không nên tự chọn deserialize luồng native Java serialization từ nguồn không tin cậy; các cơ chế object deserialization tùy ý có bề mặt tấn công đáng kể và phụ thuộc chặt vào class triển khai.
+Java has native serialization, such as `ObjectOutputStream` and `ObjectInputStream`, yet **that is a Java-specific format/mechanism**, not synonymous with HTTP JSON serialization. Never deserialize native Java serialization streams from untrusted sources; arbitrary object deserialization mechanisms carry a substantial attack surface and couple tightly to implementation classes.
 
-Nếu một giao thức HTTP thực sự cần binary format, hãy chọn định dạng có hợp đồng rõ như Protocol Buffers, CBOR hoặc định dạng ứng dụng được kiểm soát, cùng media type phù hợp; không chọn native Java serialization chỉ vì hai phía tình cờ đều chạy Java.
+If an HTTP protocol truly needs a binary format, choose a well-defined contract format such as Protocol Buffers, CBOR, or a controlled application format with an appropriate media type; do not pick Java native serialization simply because both sides happen to run Java.
 
-## 16. Streaming và dữ liệu lớn: không nhất thiết tạo object toàn bộ
+## 16. Streaming and Large Data: No Need to Materialize Everything as Objects
 
-Khi nhận danh sách JSON rất lớn hoặc file nhị phân, cách đọc toàn body vào một `String` rồi deserialize toàn bộ có thể gây tốn RAM. Hướng xử lý phụ thuộc loại nội dung:
+When receiving very large JSON lists or binary files, reading the entire body into a `String` and deserializing everything at once can exhaust RAM. The right approach depends on content type:
 
-| Dạng nội dung | Hướng xử lý có thể phù hợp |
+| Content type | Potentially suitable handling |
 |---|---|
-| JSON nhỏ | Đọc byte, parse, map DTO, validate |
-| JSON stream lớn | Streaming JSON parser nếu hợp đồng hỗ trợ, giới hạn kích thước |
-| XML lớn | Streaming XML parser (SAX/StAX) với cấu hình an toàn |
-| Multipart có file lớn | Multipart parser stream part file ra nơi lưu thích hợp |
-| `application/octet-stream` lớn | Byte stream, không chuyển sang String |
-| Response `206 Partial Content` | Ghép byte range đúng offset và cùng phiên bản representation |
+| Small JSON | Read bytes, parse, map DTO, validate |
+| Large JSON stream | Streaming JSON parser if supported by contract, with size limits |
+| Large XML | Streaming XML parser (SAX/StAX) with secure configuration |
+| Multipart with large files | Multipart parser streaming file parts to appropriate storage |
+| Large `application/octet-stream` | Byte stream, without converting to String |
+| `206 Partial Content` response | Assemble byte ranges at exact offsets for the same representation version |
 
-HTTP/1.1 có `Content-Length` hoặc cơ chế framing khác như chunked transfer coding; HTTP/2 và HTTP/3 dùng frame riêng. Những chi tiết này điều khiển **cách vận chuyển byte**, không quyết định việc JSON được map sang `CreateOrderRequest` như thế nào.
+HTTP/1.1 has `Content-Length` or other framing mechanisms such as chunked transfer coding; HTTP/2 and HTTP/3 use their own frames. These details govern **how bytes are transported**, not how JSON maps to `CreateOrderRequest`.
 
-Nếu `Content-Encoding: gzip` hiện diện, bên nhận cần xử lý content coding trước khi đưa byte representation cho JSON/XML parser. Độ dài của byte truyền tải có thể khác kích thước nội dung sau giải nén. `Content-Length`, khi có, biểu diễn độ dài tính theo byte của nội dung theo ngữ nghĩa HTTP, không phải `String.length()` của Java.
+If `Content-Encoding: gzip` is present, the receiver must handle content coding before passing representation bytes to the JSON/XML parser. The length of transmitted bytes can differ from the decompressed content size. `Content-Length`, when present, represents content length in bytes per HTTP semantics, not Java's `String.length()`.
 
-## 17. Content negotiation và cache liên quan thế nào?
+## 17. How Do Content Negotiation and Caching Relate?
 
-Một tài nguyên có thể có các representation khác nhau:
+A resource can offer different representations:
 
 ```http
 GET /reports/42 HTTP/1.1
@@ -715,7 +715,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server trả JSON:
+The server returns JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -725,26 +725,26 @@ Vary: Accept
 {"id":42,"total":123}
 ```
 
-Cũng URL đó, một client khác có thể gửi `Accept: application/xml` và nhận XML nếu server hỗ trợ. Trường hợp có **server-driven content negotiation** trên `Accept`, `Vary: Accept` giúp cache biết response phụ thuộc giá trị request header này.
+At the same URL, another client can send `Accept: application/xml` and receive XML if supported by the server. When **server-driven content negotiation** on `Accept` is used, `Vary: Accept` informs caches that responses depend on this request header.
 
-Deserializer được chọn theo **response thực tế**, tức `Content-Type`, không đơn thuần theo `Accept` mà client đã gửi. Nếu cache trả nhầm HTML cho client mong JSON, lỗi parse có thể chỉ là hậu quả của việc quản lý biến thể/cấu hình cache không đúng.
+The deserializer is selected based on **the actual response**, namely `Content-Type`, not merely on the `Accept` header sent by the client. If a cache mistakenly serves HTML to a client expecting JSON, a parse failure may just be a symptom of mismanaged cache variants/configuration.
 
-Caching và validator như `ETag` nói về representation HTTP và khả năng tái sử dụng, không tự xác nhận **đối tượng Java** sau deserialize có còn hợp lệ theo toàn bộ quy tắc nghiệp vụ hiện tại hay không.
+Caching and validators such as `ETag` apply to the HTTP representation and reusability; they do not guarantee that a **Java object** after deserialization still satisfies all current business rules.
 
-## 18. Quy trình kiểm tra một request–response có object mapping
+## 18. Verification Workflow for Request–Response with Object Mapping
 
-Khi tích hợp API, hãy theo dõi đầy đủ các lớp, từ object trong chương trình đến body và trở lại:
+When integrating an API, trace every layer, from program object to wire body and back:
 
-1. **Định nghĩa hợp đồng:** endpoint, method, request DTO, response DTO, media type, charset/quy tắc encoding, schema và các ràng buộc nghiệp vụ.
-2. **Chuẩn bị dữ liệu:** tạo DTO chỉ chứa field được phép; chọn cách biểu diễn số, thời gian, null và danh sách.
-3. **Serialize:** tạo representation theo định dạng đã chọn; xem body raw ở môi trường test để xác nhận tên/kiểu field.
-4. **Encode và gửi:** gửi byte chính xác; `Content-Type` request khớp với byte thực tế; `Accept` thể hiện response mong muốn.
-5. **Kiểm tra response:** đọc status, redirect, `Content-Type` và `Content-Encoding`. Xử lý riêng response không có body.
-6. **Parse/deserialize:** chỉ chọn parser tương ứng với media type được nhận; không dùng JSON parser cho HTML hoặc byte file.
-7. **Validate:** kiểm tra schema, giới hạn, kiểu dữ liệu, null/vắng mặt, quyền và quy tắc nghiệp vụ.
-8. **Phân loại lỗi:** xác định lỗi nằm ở network, framing, format, parser, mapping hay validation để xử lý đúng và log có ích.
+1. **Define the contract:** endpoint, method, request DTO, response DTO, media type, charset/encoding rules, schema, and business constraints.
+2. **Prepare data:** build DTOs containing only permitted fields; choose representations for numbers, timestamps, nulls, and lists.
+3. **Serialize:** generate the representation in the chosen format; inspect the raw body in a test environment to verify field names/types.
+4. **Encode and send:** transmit exact bytes; request `Content-Type` matches actual bytes; `Accept` states desired response.
+5. **Inspect response:** read status, redirects, `Content-Type`, and `Content-Encoding`. Handle bodyless responses separately.
+6. **Parse/deserialize:** pick only the parser matching the received media type; never feed HTML or file bytes to a JSON parser.
+7. **Validate:** verify schema, bounds, types, null/absent fields, permissions, and business rules.
+8. **Classify errors:** identify whether an error occurred at network, framing, format, parser, mapping, or validation so it can be handled and logged usefully.
 
-Ví dụ dùng `curl` để quan sát request JSON:
+Example using `curl` to observe a JSON request:
 
 ```bash
 curl -i 'https://api.example.test/orders' \
@@ -753,52 +753,52 @@ curl -i 'https://api.example.test/orders' \
   --data-binary '{"customerId":"C101","lines":[{"sku":"BOTTLE-1","quantity":2}]}'
 ```
 
-`--data-binary` gửi nội dung đã cung cấp dưới dạng byte; nó **không tự serialize một object Java** hay validate schema. `-i` hiển thị response header để kiểm tra status và media type. URL trong ví dụ là giả định, cần thay bằng dịch vụ thực tế khi thực hành.
+`--data-binary` sends the provided content as bytes; **it does not serialize a Java object** or validate schema. `-i` shows response headers to inspect status and media type. The URL in the example is a placeholder; replace it with a real service when practicing.
 
-## 19. Tình huống tự kiểm tra
+## 19. Self-Check Scenarios
 
-**Tình huống A.** Client serialize `CreateOrderRequest` thành JSON rồi server deserialize về class cùng tên. Đó có phải cùng một object Java trong bộ nhớ không?
+**Scenario A.** The client serializes `CreateOrderRequest` to JSON and the server deserializes it into a class of the same name. Are they the same Java object in memory?
 
-**Đáp án:** Không. Hai đối tượng thuộc hai tiến trình/bộ nhớ riêng. JSON mô tả dữ liệu đã chọn; identity, method và con trỏ không được truyền qua HTTP.
+**Answer:** No. The two objects live in two separate processes/memories. JSON describes selected data; identity, methods, and pointers are not transmitted over HTTP.
 
-**Tình huống B.** Request JSON chứa `"quantity":"2"`, còn DTO yêu cầu `int quantity`. Server chắc chắn phải chấp nhận?
+**Scenario B.** A JSON request contains `"quantity":"2"`, while the DTO expects `int quantity`. Must the server always accept it?
 
-**Đáp án:** Không. `"2"` là string trong JSON. Một mapper có thể hỗ trợ ép kiểu theo cấu hình, nhưng API có thể quy định strict number và báo lỗi. Không được phụ thuộc vào chuyển kiểu ngầm mà hợp đồng không định nghĩa.
+**Answer:** No. `"2"` is a string in JSON. A mapper might support type coercion if configured, yet an API can require strict numbers and reject it. Never rely on implicit type conversion undefined by the contract.
 
-**Tình huống C.** Server trả `204 No Content` và client gọi JSON deserializer. Vì sao không đúng?
+**Scenario C.** The server returns `204 No Content` and the client invokes a JSON deserializer. Why is that wrong?
 
-**Đáp án:** `204` không có response body theo ngữ nghĩa HTTP. Client nên xử lý riêng status đó thay vì mong có JSON.
+**Answer:** `204` has no response body per HTTP semantics. The client must handle that status separately instead of expecting JSON.
 
-**Tình huống D.** Client gửi `Accept: application/json` rồi nhận `Content-Type: text/html` kèm `502 Bad Gateway`. Parser nào phù hợp?
+**Scenario D.** The client sends `Accept: application/json` and receives `Content-Type: text/html` with `502 Bad Gateway`. Which parser is appropriate?
 
-**Đáp án:** Không dùng JSON parser cho body HTML. Trước tiên xử lý `502`, ghi nhận media type thực tế và tìm nguyên nhân proxy/upstream.
+**Answer:** Do not use a JSON parser for an HTML body. Handle `502` first, note the actual media type, and investigate the proxy/upstream cause.
 
-**Tình huống E.** Body JSON có `{"price":0}` và `{}`. Có nên luôn map vào cùng một object `int price = 0`?
+**Scenario E.** One JSON body has `{"price":0}` and another has `{}`. Should both always map to the same object with `int price = 0`?
 
-**Đáp án:** Không nên mặc định; nếu hợp đồng phân biệt không truyền giá với giá bằng 0, cần kiểu/mô hình DTO hoặc validation giữ được sự khác biệt.
+**Answer:** Do not assume so; if the contract distinguishes omitting the price from a zero price, use a DTO model or validation that preserves the difference.
 
-**Tình huống F.** Một DTO có trường `isAdmin` và client gửi `{"isAdmin":true}`. JSON hợp lệ nghĩa là có quyền nâng admin?
+**Scenario F.** A DTO has an `isAdmin` field and the client sends `{"isAdmin":true}`. Does valid JSON mean the client has permission to elevate to admin?
 
-**Đáp án:** Không. Deserialize thành công không thay thế authorization. Request DTO và nghiệp vụ phải cấm client sửa quyền nếu không được phép.
+**Answer:** No. Successful deserialization does not replace authorization. Request DTOs and business logic must forbid clients from modifying privileges when unauthorized.
 
-**Tình huống G.** Hai API đều trả `application/json` nhưng response một bên có `{"id":"1"}`, bên kia có `{"id":1}`. Có thể coi là một hợp đồng?
+**Scenario G.** Two APIs both return `application/json`, but one response has `{"id":"1"}` and the other has `{"id":1}`. Can they be treated as the same contract?
 
-**Đáp án:** Không tự động. Một bên trả string, bên kia trả number. Media type giống nhau mới chỉ xác nhận **cú pháp JSON**, không bảo đảm schema và kiểu field tương đương.
+**Answer:** Not automatically. One returns a string and the other returns a number. Matching media types confirm only **JSON syntax**, not equivalent schemas or field types.
 
-**Tình huống H.** Một object chứa hai thuộc tính cùng tham chiếu đến một object con. Deserialize JSON xong có chắc hai thuộc tính vẫn trỏ cùng instance?
+**Scenario H.** An object has two properties referencing the same child object. After JSON deserialization, are both properties guaranteed to point to the same instance?
 
-**Đáp án:** Không. Muốn giữ identity phải có cách biểu diễn tham chiếu và chiến lược mapping được định nghĩa rõ. JSON thông thường không lưu Java object identity.
+**Answer:** No. Preserving identity requires explicit reference representation and mapping strategies. Standard JSON does not store Java object identity.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Serialization** chuyển dữ liệu chương trình thành representation trao đổi; **deserialization** đọc representation để tạo giá trị/đối tượng mới ở phía nhận. HTTP vận chuyển byte và header, không chuyển nguyên đối tượng trong RAM.
-- **`Content-Type`** mô tả định dạng body; **`Accept`** nêu định dạng response mong muốn; status code cho biết kết quả giao tiếp. Cần kiểm tra cả ba trước khi map.
-- DTO xác định **ranh giới API**: chọn field cho phép, quy ước kiểu dữ liệu và tách entity nội bộ khỏi representation công khai.
-- Parser thành công **không đồng nghĩa với dữ liệu hợp lệ hoặc đáng tin**. Sau cú pháp phải kiểm tra schema, miền giá trị, quyền và nghiệp vụ.
-- Null, field vắng mặt, độ chính xác số, ngày giờ, enum mới, chu trình tham chiếu và field trùng đều cần hợp đồng rõ ràng.
-- Khi lỗi, phân biệt network/truyền tải, media type, encoding, parsing, mapping và validation; đừng quy hết lỗi cho serializer.
+- **Serialization** converts program data into an interchange representation; **deserialization** reads a representation to construct new values/objects on the receiving side. HTTP transports bytes and headers, not raw objects in RAM.
+- **`Content-Type`** describes the body format; **`Accept`** indicates the desired response format; status codes communicate exchange outcomes. Inspect all three before mapping.
+- DTOs define **the API boundary**: select allowed fields, standardize data types, and decouple internal entities from public representations.
+- Successful parsing **does not mean data is valid or trustworthy**. After syntax, validate schema, value ranges, permissions, and business rules.
+- Nulls, absent fields, numeric precision, dates/times, new enum values, reference cycles, and duplicate fields all require explicit contracts.
+- When failures happen, distinguish network/transport, media type, encoding, parsing, mapping, and validation; do not blame everything on the serializer.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: Content-Type, Accept, representations, status codes](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html)

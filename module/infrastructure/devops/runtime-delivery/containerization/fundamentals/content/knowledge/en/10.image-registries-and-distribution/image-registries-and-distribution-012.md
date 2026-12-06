@@ -1,26 +1,26 @@
-# Quản lý retention và phân biệt xóa tag với thu gom blob tại registry
+# Managing Retention and Distinguishing Tag Deletion from Blob Garbage Collection
 
-Registry lưu trữ image để các máy build và môi trường chạy có thể phân phối, kéo về và triển khai theo digest hoặc tag. Khi số lượng image tăng, registry cần chính sách retention để loại bỏ phiên bản không còn cần thiết và kiểm soát dung lượng. Tuy nhiên, xóa một tag, xóa manifest và thu gom blob là những thao tác khác nhau. Xóa tag không nhất thiết giải phóng dung lượng; một blob layer có thể vẫn được nhiều image khác tham chiếu. Ngược lại, garbage collection (GC) có thể xóa dữ liệu không còn được tham chiếu và khiến digest cũ không thể pull lại.
+Registries store images so build hosts and runtime environments can distribute, pull, and deploy them by digest or tag. As image counts grow, registries need retention policies to remove unneeded versions and control disk consumption. However, deleting a tag, deleting a manifest, and collecting unreferenced blobs are distinct operations. Deleting a tag does not necessarily free disk space; a layer blob may still be referenced by multiple other images. Conversely, garbage collection (GC) can purge unreferenced data and make older digests unpullable.
 
-Một quy trình retention an toàn phải xác định artifact nào cần giữ, bỏ tham chiếu nào trước, khi nào manifest được xóa và lúc nào registry được phép thu gom blob. Quy trình cũng cần tính đến tag phát hành, image đang triển khai, image dùng chung layer, manifest đa kiến trúc, chữ ký, SBOM, provenance, replication và khả năng rollback.
+A safe retention workflow must specify which artifacts to keep, which references to drop first, when manifests are deleted, and when the registry is allowed to reclaim blobs. It must also account for release tags, running images, shared layers, multi-architecture manifests, signatures, SBOMs, provenance, replication, and rollback requirements.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quản lý retention đúng giúp registry duy trì dung lượng hợp lý mà vẫn bảo toàn khả năng triển khai và khôi phục phiên bản.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Proper retention management keeps registry storage healthy without compromising deployment or rollback capabilities.
 
-## 1. Các đối tượng được lưu trong registry
+## 1. Objects Stored in a Registry
 
-Một OCI image không chỉ là một file nén duy nhất. Image được mô tả bởi manifest, config và các layer blob. Với image đa kiến trúc, một image index có thể trỏ đến nhiều manifest dành cho các nền tảng khác nhau.
+An OCI image is not merely a single compressed archive. An image is described by a manifest, a config, and layer blobs. For multi-architecture images, an image index can point to multiple manifests targeting different platforms.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Tag:** tên tham chiếu dễ đọc, ví dụ 1.8.2, stable hoặc build-482. Tag có thể được di chuyển sang digest khác nếu registry và chính sách cho phép.
-- **Digest:** định danh nội dung theo hàm băm, thường có dạng sha256:...; tham chiếu digest xác định nội dung bất biến.
-- **Manifest:** tài liệu mô tả config và các layer của một image cụ thể.
-- **Image index/manifest list:** tài liệu tham chiếu đến nhiều manifest, thường theo OS và kiến trúc CPU.
-- **Config blob:** cấu hình image như môi trường, entrypoint, user, lịch sử và metadata.
-- **Layer blob:** dữ liệu filesystem của image, được định danh bằng digest.
-- **Artifact liên quan:** chữ ký, SBOM, provenance hoặc artifact khác có thể tham chiếu đến image subject.
+- **Tag:** human-readable reference name, such as `1.8.2`, `stable`, or `build-482`. Tags can move to another digest if registry and policies allow.
+- **Digest:** hash-based content identifier, typically `sha256:...`; digest references identify immutable content.
+- **Manifest:** document describing the config and layers of one concrete image.
+- **Image index/manifest list:** document referencing multiple manifests, usually organized by OS and CPU architecture.
+- **Config blob:** image configuration such as environment, entrypoint, user, history, and metadata.
+- **Layer blob:** image filesystem data, identified by digest.
+- **Related artifacts:** signatures, SBOMs, provenance, or other artifacts that may reference an image subject.
 
-Quan hệ khái quát:
+General relationships:
 
 ~~~mermaid
 flowchart TD
@@ -34,105 +34,105 @@ flowchart TD
     M2 --> C2[Config blob]
     M2 --> L1
     M2 --> L3[Layer C]
-    M1 -. subject/referrer .-> S[Signature hoặc SBOM]
+    M1 -. subject/referrer .-> S[Signature or SBOM]
 ~~~
 
-Sơ đồ cho thấy nhiều tag có thể trỏ đến cùng index và nhiều manifest có thể dùng chung một layer. Artifact như chữ ký hoặc SBOM có thể gắn với digest image. Cấu trúc thực tế phụ thuộc loại image và cách registry lưu metadata.
+The diagram shows that multiple tags can point to the same index and multiple manifests can share a layer. Artifacts such as signatures or SBOMs can attach to an image digest. Exact storage structures depend on image type and how a specific registry stores metadata.
 
-### 1.1. Tag không phải bản sao image
+### 1.1. A Tag Is Not a Copy of an Image
 
-Tag là một tên tham chiếu tới manifest hoặc image index. Khi gắn thêm tag cho cùng digest, registry không cần tạo bản sao đầy đủ của mọi layer. Ví dụ, hai tag release-1.8.2 và stable có thể cùng trỏ đến một digest. Xóa một tên tham chiếu không đồng nghĩa xóa toàn bộ nội dung mà tên đó từng chỉ tới.
+A tag is a pointer to a manifest or image index. Adding another tag for the same digest does not cause the registry to duplicate every layer. For instance, `release-1.8.2` and `stable` can both point to one digest. Deleting one reference name does not delete all underlying content that name pointed to.
 
-Tag cũng có thể thay đổi theo thời gian. Nếu tag stable được cập nhật để trỏ sang digest mới, một client pull tag đó sau cập nhật sẽ nhận image mới. Các workload cần tính tái lập nên lưu digest đã triển khai thay vì chỉ lưu tag có thể thay đổi.
+Tags also change over time. If `stable` is updated to point to a new digest, clients pulling that tag afterward receive the new image. Workloads requiring reproducibility should record deployed digests rather than only mutable tags.
 
-### 1.2. Blob có thể được dùng chung
+### 1.2. Blobs Can Be Shared
 
-Registry thường lưu blob theo digest nội dung. Nếu nhiều manifest tham chiếu cùng một layer digest, registry chỉ cần một bản blob vật lý trong vùng lưu trữ dùng chung. Xóa một image không có nghĩa layer đó đã không còn được sử dụng.
+Registries usually store blobs by content digest. If multiple manifests reference the same layer digest, the registry stores only one physical copy in shared storage. Deleting one image does not mean its layers are unused elsewhere.
 
-Ví dụ:
+Example:
 
-| Manifest | Các layer tham chiếu |
+| Manifest | Referenced layers |
 |---|---|
-| orders:1.0 | A, B, C |
-| orders:1.1 | A, B, D |
-| reports:2.0 | A, E |
+| `orders:1.0` | A, B, C |
+| `orders:1.1` | A, B, D |
+| `reports:2.0` | A, E |
 
-Nếu xóa orders:1.0, layer A và B vẫn được orders:1.1 tham chiếu; layer C có thể trở thành không còn được tham chiếu nếu không có manifest khác dùng nó. Registry chỉ có thể thu gom blob C sau khi xác định nó không còn reachable từ bất kỳ manifest hoặc artifact được giữ nào theo mô hình GC của registry.
+If `orders:1.0` is deleted, layers A and B remain referenced by `orders:1.1`; layer C may become unreferenced if no other manifest uses it. The registry can reclaim blob C only after determining it is no longer reachable from any retained manifest or artifact under the registry's GC model.
 
-## 2. Phân biệt xóa tag, xóa manifest và garbage collection
+## 2. Distinguishing Tag Deletion, Manifest Deletion, and Garbage Collection
 
-Ba thao tác có mục đích và tác động khác nhau:
+Three operations have distinct purposes and effects:
 
-| Thao tác | Đối tượng thay đổi | Kết quả thường thấy |
+| Operation | Object modified | Typical outcome |
 |---|---|---|
-| Xóa tag hoặc bỏ tham chiếu tag | Tên tag trong registry | Tag không còn phân giải tới digest; manifest và blob có thể vẫn tồn tại |
-| Xóa manifest | Tài liệu manifest hoặc index theo digest | Image reference không còn được phục vụ theo manifest đó; blob vẫn có thể còn trên storage |
-| Garbage collection | Blob không còn được tham chiếu | Dữ liệu blob không còn reachable được thu hồi để giải phóng storage |
+| Deleting or untagging a tag | Tag name in registry | Tag no longer resolves to the digest; manifests and blobs may still remain |
+| Deleting a manifest | Manifest or index document by digest | Image reference is no longer served via that manifest; blobs may remain in storage |
+| Garbage collection | Unreferenced blobs | Unreachable blob data is reclaimed to free storage |
 
-Tên gọi và khả năng của thao tác tag/manifest phụ thuộc sản phẩm registry. OCI Distribution API chuẩn cung cấp thao tác xóa manifest theo digest; không nên giả định mọi registry có một endpoint chuẩn để chỉ xóa riêng tag. Một số registry cung cấp giao diện hoặc API quản trị riêng để untag, xóa image theo tag hoặc xóa artifact.
+Operation names and capabilities depend on the registry product. The standard OCI Distribution API defines manifest deletion by digest; do not assume every registry exposes a standard endpoint strictly to delete a tag alone. Some registries provide separate UI controls or management APIs to untag, delete images by tag, or remove artifacts.
 
-### 2.1. Xóa tag không bảo đảm giải phóng dung lượng
+### 2.1. Deleting a Tag Does Not Guarantee Reclaiming Space
 
-Giả sử tag candidate-482 trỏ đến digest sha256:abc... và image đó chứa các layer A, B, C. Sau khi xóa tag, registry có thể vẫn lưu manifest và blob để hỗ trợ tham chiếu khác, chính sách untagged retention hoặc GC chạy sau đó.
+Suppose tag `candidate-482` points to `sha256:abc...` containing layers A, B, and C. After deleting the tag, the registry may still preserve the manifest and blobs for other references, untagged retention policies, or subsequent GC.
 
-Nếu manifest vẫn tồn tại và còn tham chiếu layer, các blob tương ứng vẫn cần được giữ. Nếu blob dùng chung với image khác, nó vẫn phải tồn tại kể cả khi manifest của image cũ bị xóa.
+As long as the manifest exists and references layers, those blobs must be kept. If a blob is shared with another image, it must remain even if the old image's manifest is deleted.
 
-Vì vậy, số tag giảm không đồng nghĩa dung lượng storage giảm ngay. Dashboard của registry có thể hiển thị số artifact, số manifest và dung lượng blob theo các cách tính khác nhau.
+Therefore, fewer tags do not immediately imply less storage consumption. Registry dashboards may compute artifact counts, manifest counts, and blob storage sizes differently.
 
-### 2.2. Xóa manifest không nhất thiết xóa blob ngay
+### 2.2. Deleting a Manifest Does Not Necessarily Delete Blobs Immediately
 
-Khi manifest bị xóa, registry có thể loại bỏ một điểm tham chiếu đến config và layer. Blob chỉ trở thành ứng viên thu gom nếu không còn manifest hoặc đối tượng được GC nhận diện nào tham chiếu đến nó.
+When a manifest is deleted, the registry removes one reference pointing to configs and layers. Blobs become candidates for collection only when no remaining manifest or GC-recognized object references them.
 
-Một số registry giữ manifest không tag trong một khoảng thời gian; một số có chính sách giữ untagged artifact; một số hỗ trợ soft delete hoặc cơ chế khôi phục riêng. Cần đọc đúng tài liệu của sản phẩm và cấu hình registry đang vận hành.
+Some registries retain untagged manifests for a grace period; some enforce untagged artifact policies; some offer soft delete or separate recovery mechanisms. Always consult the documentation for the specific registry version in operation.
 
-### 2.3. GC không phải lệnh xóa image theo tên
+### 2.3. GC Is Not a Command to Delete Images by Name
 
-Garbage collection là quá trình phân tích quan hệ tham chiếu trong storage rồi thu hồi các blob không còn được sử dụng. Nó thường không quyết định image nào nên được giữ theo nghiệp vụ. Quyết định retention phải được thực hiện trước, bằng cách quản lý tag hoặc manifest theo chính sách.
+Garbage collection analyzes reference graphs in storage and reclaims unused blobs. It generally does not make business decisions about which images to retain. Retention decisions must occur beforehand by managing tags or manifests per policy.
 
-GC dựa trên trạng thái tham chiếu mà registry nhìn thấy tại thời điểm chạy. Nếu một blob bị đánh dấu không còn dùng nhưng sau đó có tiến trình khác tạo tham chiếu mới trong lúc GC đang quét, kết quả có thể không an toàn nếu registry không hỗ trợ GC online hoặc không được đưa vào chế độ chỉ đọc. Cần tuân thủ cơ chế khóa, read-only hoặc dừng ghi theo tài liệu registry.
+GC operates on the reference state visible to the registry during execution. If a blob is marked unused while another process concurrently creates a new reference during the scan, unsafe deletion could occur unless the registry supports online GC or enters read-only mode. Always follow locking, read-only, or write-pause instructions per registry documentation.
 
-## 3. Thiết kế chính sách retention
+## 3. Designing a Retention Policy
 
-Retention là quy tắc xác định artifact nào phải giữ và artifact nào đủ điều kiện loại bỏ. Không nên chỉ dùng tuổi image làm tiêu chí duy nhất. Một image cũ có thể vẫn là phiên bản production đang chạy hoặc là điểm rollback cuối cùng; một image mới có thể chỉ là build thử nghiệm không còn giá trị.
+Retention consists of rules determining which artifacts must stay and which qualify for removal. Never rely solely on image age as the only criterion. An old image could still be running in production or serve as the last known good rollback target; a brand-new image might just be a throwaway experimental build.
 
-Chính sách nên phân loại theo loại tag và vòng đời:
+Policies should classify by tag category and lifecycle:
 
-| Nhóm image | Ví dụ tag | Chính sách tham khảo |
+| Image category | Example tags | Reference policy |
 |---|---|---|
-| Release ổn định | 1.8.2, 1.8.1 | Giữ theo số phiên bản hoặc thời hạn hỗ trợ; bảo vệ bản đang triển khai |
-| Kênh phát hành | stable, production | Không xóa khi còn được môi trường tham chiếu; cập nhật theo quy trình release |
-| Nhánh phát triển | main, develop | Giữ một số build gần nhất hoặc thời hạn ngắn |
-| Pull request | pr-482, review-91 | Giữ ngắn hạn sau khi PR đóng hoặc hết thời gian kiểm thử |
-| Build CI tạm | build-482, sha-... | Giữ theo số lượng gần nhất hoặc số ngày phục vụ điều tra |
-| Image nền nội bộ | base-jre-21, base-python | Giữ theo lịch hỗ trợ và dependency của các ứng dụng |
-| Image có legal hold | incident-2026-04 | Bảo vệ đến khi có quyết định gỡ hold |
+| Stable releases | `1.8.2`, `1.8.1` | Keep by version count or support window; protect currently deployed builds |
+| Release channels | `stable`, `production` | Never delete while referenced by an environment; update per release workflow |
+| Development branches | `main`, `develop` | Retain the N most recent builds or a short age window |
+| Pull requests | `pr-482`, `review-91` | Retain briefly after PR closure or testing window |
+| Temporary CI builds | `build-482`, `sha-...` | Keep by recent build count or retention days for debugging |
+| Internal base images | `base-jre-21`, `base-python` | Retain per support schedule and downstream app dependencies |
+| Images under legal hold | `incident-2026-04` | Protect until an explicit hold-release decision |
 
-Các giá trị cụ thể cần được chọn theo tần suất release, thời gian rollback, yêu cầu audit, chi phí lưu trữ và nghĩa vụ lưu giữ của tổ chức.
+Exact numbers should match release frequency, rollback windows, audit requirements, storage costs, and organizational compliance obligations.
 
-### 3.1. Bảo vệ tag quan trọng
+### 3.1. Protecting Critical Tags
 
-Một số tag cần được bảo vệ khỏi retention tự động:
+Certain tags must be shielded from automated retention:
 
-- Tag hoặc digest đang được môi trường production tham chiếu.
-- Phiên bản release trong thời gian hỗ trợ.
-- Bản phát hành cần thiết cho rollback đã được phê duyệt.
-- Image được giữ để điều tra sự cố hoặc đáp ứng yêu cầu audit.
-- Image nền đang được nhiều dự án sử dụng.
-- Image được tham chiếu bởi pipeline hoặc hệ thống triển khai chưa chuyển sang digest mới.
+- Tags or digests currently referenced by production environments.
+- Release versions within their support lifecycle.
+- Releases needed for approved rollback plans.
+- Images preserved for incident investigation or audit compliance.
+- Base images consumed across multiple projects.
+- Images referenced by pipelines or deployment systems that have not rotated to newer digests.
 
-Không dựa hoàn toàn vào tên tag để nhận biết production. Tag stable có thể di chuyển; nên lấy danh sách digest đang được deployment sử dụng từ hệ thống triển khai hoặc inventory có thẩm quyền.
+Do not rely solely on tag names to identify production workloads. A tag like `stable` can move; query authoritative deployment inventories or orchestration systems for the exact list of digests actively running.
 
-### 3.2. Kết hợp số lượng và tuổi
+### 3.2. Combining Count and Age
 
-Retention có thể kết hợp:
+Retention policies can combine criteria:
 
-- Giữ N phiên bản gần nhất.
-- Giữ image trong ít nhất X ngày.
-- Xóa build tạm khi nhánh hoặc pull request đã đóng.
-- Bảo vệ release được đánh dấu keep hoặc legal hold.
-- Loại artifact không còn thuộc bất kỳ kênh phát hành được hỗ trợ nào.
+- Keep the N most recent versions.
+- Keep images for at least X days.
+- Purge temporary builds once a branch or pull request closes.
+- Protect releases flagged as `keep` or under legal hold.
+- Remove artifacts no longer belonging to any supported release channel.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~text
 Release tags:
@@ -153,67 +153,67 @@ Untagged manifests:
   then eligible for manifest cleanup and later blob GC
 ~~~
 
-Đây chỉ là ví dụ để thiết kế chính sách. Registry có thể không hỗ trợ đầy đủ các điều kiện trên trong một rule duy nhất; khi đó cần phối hợp lifecycle policy, automation và bước phê duyệt.
+This is strictly an illustrative policy design. A registry might not support all these conditions in a single rule; combine lifecycle rules, automation, and approval gates when needed.
 
-### 3.3. Xác định thời gian rollback
+### 3.3. Determining the Rollback Window
 
-Thời gian giữ image phải dài hơn hoặc bằng khoảng thời gian mà tổ chức cam kết có thể rollback. Cần tính cả:
+Image retention duration must equal or exceed the organization's committed rollback window, accounting for:
 
-- Thời gian phát hiện lỗi sau release.
-- Thời gian điều tra và phê duyệt rollback.
-- Thời gian triển khai lại trên môi trường có sự cố.
-- Thời gian phục hồi registry hoặc vùng lưu trữ.
-- Khoảng thời gian audit hoặc kiểm toán cần truy xuất artifact.
+- Time to detect defects after a release.
+- Time to investigate and approve a rollback.
+- Time to redeploy onto affected environments.
+- Time to restore registry or storage systems if needed.
+- Audit or compliance intervals requiring artifact retrieval.
 
-Nếu deployment dùng digest nhưng retention xóa digest đó trước khi kết thúc thời gian rollback, hệ thống có thể không pull được image để khôi phục. Vì vậy, retention phải được đối chiếu với deployment inventory và chính sách hỗ trợ phiên bản.
+If deployments pin digests and retention purges a digest before the rollback window ends, systems may fail to pull the image during recovery. Retention must always cross-check deployment inventories and version support policies.
 
-## 4. Vòng đời từ tag đến blob
+## 4. Lifecycle from Tag to Blob
 
-Một quy trình dọn dẹp registry thường có các giai đoạn:
+A registry cleanup workflow generally proceeds through these stages:
 
-1. Xác định tag hoặc artifact hết hạn theo chính sách retention.
-2. Bỏ tham chiếu tag hoặc xóa manifest theo cơ chế registry hỗ trợ.
-3. Để manifest untagged trong thời gian grace period nếu cần rollback hoặc điều tra.
-4. Xóa manifest không còn cần thiết theo chính sách.
-5. Chạy GC để đánh dấu và thu gom blob không còn được tham chiếu.
-6. Đo lại dung lượng storage và lưu audit log.
+1. Identify expired tags or artifacts per retention policy.
+2. Untag or delete manifests via registry-supported mechanisms.
+3. Keep untagged manifests through a grace period if needed for rollback or investigation.
+4. Delete unneeded manifests per policy.
+5. Run GC to mark and sweep unreferenced blobs.
+6. Re-measure storage usage and record audit logs.
 
-Luồng khái quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[Đánh giá retention] --> B[Chọn tag hoặc artifact hết hạn]
-    B --> C[Bỏ tag hoặc xóa tham chiếu]
-    C --> D[Grace period và kiểm tra phụ thuộc]
-    D --> E[Xóa manifest không còn cần giữ]
-    E --> F[GC đánh dấu blob còn reachable]
-    F --> G[Thu gom blob không còn tham chiếu]
-    G --> H[Đo dung lượng và lưu audit]
+    A[Evaluate retention] --> B[Select expired tags or artifacts]
+    B --> C[Untag or remove references]
+    C --> D[Grace period and dependency check]
+    D --> E[Delete unneeded manifests]
+    E --> F[GC marks reachable blobs]
+    F --> G[Sweep unreferenced blobs]
+    G --> H[Measure storage and record audit]
 ~~~
 
-Một số registry gộp hoặc tự động hóa nhiều giai đoạn. Sơ đồ thể hiện logic chung; thứ tự thao tác cụ thể phải theo tài liệu sản phẩm.
+Some registries combine or automate several of these stages. The diagram shows general logic; exact operational ordering must follow product documentation.
 
-### 4.1. Vì sao cần grace period?
+### 4.1. Why Is a Grace Period Needed?
 
-Grace period tạo khoảng thời gian giữa lúc artifact bị loại khỏi danh sách tag hoạt động và lúc dữ liệu bị thu gom vĩnh viễn. Trong khoảng đó, nhóm vận hành có thể phát hiện một tag bị xóa nhầm, kiểm tra deployment còn tham chiếu digest hay không và khôi phục tham chiếu nếu registry hỗ trợ.
+A grace period creates a buffer between removing an artifact from active tags and permanently reclaiming its data. During that window, operators can catch accidental tag deletions, check whether deployments still reference the digest, and restore references if the registry supports it.
 
-Grace period không thay thế backup. Khi blob đã bị GC thu gom và không còn bản sao trong replication hoặc backup, việc khôi phục có thể không thực hiện được.
+A grace period does not replace backups. Once GC collects blobs and no replicas or backups remain, recovery may be impossible.
 
-### 4.2. Không chạy retention dựa trên tag pattern đơn giản
+### 4.2. Avoid Running Retention on Naive Tag Patterns
 
-Một rule như xóa mọi tag không khớp regex release có thể vô tình xóa:
+A rule like "delete every tag not matching the release regex" can accidentally wipe out:
 
-- Tag production hoặc stable.
-- Tag dùng trong pipeline đang chạy.
-- Tag của image nền dùng chung.
-- Tag có ký hiệu hoặc định dạng khác với quy ước cũ.
-- Tag giữ artifact điều tra sự cố.
+- `production` or `stable` tags.
+- Tags used by active pipelines.
+- Shared base image tags.
+- Tags using legacy formats or symbols.
+- Tags preserving incident investigation artifacts.
 
-Trước khi áp dụng, cần kiểm tra danh sách kết quả dự kiến, đối chiếu digest đang triển khai, và lưu snapshot hoặc báo cáo danh sách sẽ bị tác động.
+Before enforcing a rule, inspect dry-run candidate lists, cross-check against actively deployed digests, and save snapshots or reports of impacted objects.
 
-## 5. Xóa tag và manifest qua API
+## 5. Deleting Tags and Manifests via API
 
-OCI Distribution API và các registry tương thích cung cấp cách tham chiếu manifest bằng tag hoặc digest. Một client có thể dùng HEAD để lấy digest của manifest mà tag hiện tại phân giải đến:
+The OCI Distribution API and compatible registries support referencing manifests by tag or digest. A client can issue a `HEAD` request to retrieve the manifest digest a tag currently resolves to:
 
 ~~~bash
 curl --head \
@@ -221,9 +221,9 @@ curl --head \
   https://registry.example.com/v2/team/orders/manifests/1.8.2
 ~~~
 
-Registry có thể trả header Docker-Content-Digest. Digest đó định danh manifest hoặc image index được tag tham chiếu tại thời điểm truy vấn. Cần xác minh media type và quyền truy cập trước khi thực hiện xóa.
+The registry may return a `Docker-Content-Digest` header. That digest identifies the manifest or image index referenced by the tag at query time. Verify media type and permissions before issuing any deletion.
 
-OCI Distribution API định nghĩa xóa manifest theo digest, ví dụ:
+The OCI Distribution API defines manifest deletion by digest, for example:
 
 ~~~bash
 curl --request DELETE \
@@ -231,60 +231,60 @@ curl --request DELETE \
   https://registry.example.com/v2/team/orders/manifests/sha256:0123456789abcdef...
 ~~~
 
-Đây là ví dụ minh họa; token phải được cấp an toàn và digest phải là giá trị đầy đủ đã được xác minh. Không copy lệnh với digest rút gọn hoặc token mẫu để chạy trong production.
+This is an illustrative example; tokens must be provisioned securely and digests must be verified full values. Never copy snippets with truncated digests or sample tokens into production.
 
-Một số điểm cần lưu ý:
+Key points to keep in mind:
 
-- API chuẩn tập trung vào xóa manifest theo digest; thao tác chỉ bỏ một tag có thể cần API quản trị riêng của registry.
-- Xóa manifest theo digest có thể ảnh hưởng mọi tag đang tham chiếu đến manifest đó tùy cách registry quản lý tag link.
-- Registry có thể tắt quyền xóa hoặc yêu cầu bật cấu hình deletion.
-- Manifest index đa kiến trúc có thể tham chiếu các manifest con; cần hiểu đối tượng đang xóa là index hay manifest nền tảng.
-- Việc xóa manifest không bảo đảm blob được thu gom ngay.
+- The standard API focuses on deleting manifests by digest; untagging a single tag may require the registry's management API.
+- Deleting a manifest by digest can affect every tag referencing that manifest depending on how the registry links tags.
+- Registries may disable deletion by default or require enabling deletion in configuration.
+- Multi-architecture manifest indexes reference child manifests; know whether you are deleting the index or a platform manifest.
+- Deleting a manifest does not guarantee blobs are collected immediately.
 
-Không tự động xóa digest chỉ vì một tag đã hết hạn. Hãy kiểm tra xem digest đó còn tag khác, deployment đang chạy, manifest index hoặc artifact liên quan nào tham chiếu hay không.
+Never automatically delete a digest just because one tag expired. Check whether other tags, running deployments, manifest indexes, or related artifacts still reference that digest.
 
-## 6. Garbage collection và cơ chế mark-and-sweep
+## 6. Garbage Collection and Mark-and-Sweep Mechanics
 
-Nhiều registry dùng biến thể của thuật toán mark-and-sweep:
+Many registries use a variant of the mark-and-sweep algorithm:
 
-1. **Mark:** bắt đầu từ các đối tượng gốc còn được giữ, duyệt manifest và các descriptor để đánh dấu blob có thể truy cập.
-2. **Sweep:** xác định blob không được đánh dấu và xóa chúng khỏi storage.
+1. **Mark:** starting from retained root objects, traverse manifests and descriptors to mark reachable blobs.
+2. **Sweep:** identify unmarked blobs and remove them from storage.
 
-Các đối tượng gốc và cách duyệt phụ thuộc implementation. Registry có thể xét tag, manifest, index, artifact referrer, upload chưa hoàn tất hoặc metadata nội bộ. Không nên tự giả định một registry chỉ đánh dấu layer blob mà bỏ qua các loại artifact khác.
+Root objects and traversal logic depend on the implementation. A registry may traverse tags, manifests, indexes, artifact referrers, incomplete uploads, or internal metadata. Never assume a registry only tracks layer blobs while ignoring other artifact types.
 
-### 6.1. Blob dùng chung chỉ được thu gom khi không còn tham chiếu
+### 6.1. Shared Blobs Are Collected Only When Zero References Remain
 
-Nếu layer A được nhiều manifest sử dụng, A vẫn được đánh dấu reachable khi chỉ một manifest bị xóa. Chỉ khi tất cả tham chiếu hợp lệ đến A không còn và GC xác định A không cần thiết, blob mới trở thành ứng viên sweep.
+If layer A is used by multiple manifests, A remains marked reachable when only one manifest is deleted. Only when every valid reference to A disappears and GC determines A is unneeded does the blob become eligible for sweeping.
 
-Do đó, dung lượng giải phóng có thể nhỏ hơn tổng kích thước các image đã xóa. Một số layer lớn được chia sẻ giữa hàng trăm image vẫn cần giữ lại.
+Consequently, reclaimed space may be smaller than the sum of deleted image sizes. Large base layers shared across hundreds of images must stay retained.
 
-### 6.2. Untagged manifest và unreferenced blob không giống nhau
+### 6.2. Untagged Manifests vs. Unreferenced Blobs
 
-Manifest không có tag có thể vẫn tồn tại trong registry. Nếu manifest đó vẫn được lưu và được GC coi là đối tượng gốc, các blob nó tham chiếu vẫn được giữ. Một số registry có tùy chọn hoặc retention rule riêng để xóa manifest untagged.
+A manifest without a tag can still exist inside a registry. As long as that manifest remains stored and GC treats it as a root, its referenced blobs are kept. Some registries provide explicit options or retention rules to purge untagged manifests.
 
-Blob không còn được tham chiếu là đối tượng khác: nó có thể không còn được bất kỳ manifest được giữ nào dùng đến và có thể bị GC thu gom. Vì thế, “untagged” không đồng nghĩa “đã an toàn để xóa blob”.
+An unreferenced blob is different: it is no longer used by any retained manifest and can be swept by GC. Thus, "untagged" does not mean "safe to delete blobs."
 
-### 6.3. Registry phải kiểm soát ghi trong lúc GC
+### 6.3. Registries Must Control Writes During GC
 
-Một số công cụ GC yêu cầu registry dừng ghi hoặc chuyển sang read-only. Nếu registry tiếp tục nhận push, tag update hoặc manifest upload trong khi GC quét, trạng thái tham chiếu có thể thay đổi giữa hai giai đoạn mark và sweep.
+Some GC tools require halting writes or switching the registry to read-only mode. If the registry keeps accepting pushes, tag updates, or manifest uploads while GC scans, reference states can shift between the mark and sweep phases.
 
-Chỉ chạy GC theo cơ chế được registry hỗ trợ. Có thể cần:
+Run GC strictly using mechanisms supported by the registry. This may require:
 
-- Dừng tiến trình registry hoặc đưa nó vào chế độ read-only.
-- Tạm dừng push và các pipeline publish.
-- Chờ upload đang diễn ra hoàn tất hoặc hết hạn.
-- Chạy GC theo phiên bản công cụ tương ứng.
-- Khởi động lại hoặc đưa registry về chế độ ghi sau khi GC hoàn tất.
+- Stopping the registry process or switching it to read-only mode.
+- Pausing pushes and publishing pipelines.
+- Waiting for in-flight uploads to finish or expire.
+- Running GC matching the installed tool version.
+- Restarting or returning the registry to read-write mode after GC completes.
 
-Với registry hỗ trợ online GC, vẫn cần tuân thủ locking, concurrency và grace period mà sản phẩm quy định.
+Even with registries supporting online GC, follow product rules regarding locking, concurrency, and grace periods.
 
-## 7. Ví dụ với Docker Distribution Registry
+## 7. Example with Docker Distribution Registry
 
-Docker Distribution Registry hỗ trợ xóa manifest theo digest khi cấu hình cho phép deletion. Việc thu gom blob được thực hiện bằng lệnh garbage-collect của registry. Cơ chế và tùy chọn có thể thay đổi theo phiên bản, nên phải đọc tài liệu đúng phiên bản đang chạy.
+Docker Distribution Registry supports deleting manifests by digest when storage deletion is enabled. Blob reclamation runs via the registry's `garbage-collect` command. Exact mechanisms and flags can vary across versions, so consult the documentation for the running version.
 
-### 7.1. Bật quyền xóa
+### 7.1. Enabling Deletion
 
-Trong file cấu hình registry, tính năng storage deletion cần được bật. Ví dụ cấu hình YAML:
+In the registry configuration file, storage deletion must be enabled. Example YAML snippet:
 
 ~~~yaml
 storage:
@@ -292,195 +292,195 @@ storage:
     enabled: true
 ~~~
 
-Đây là đoạn cấu hình minh họa cho Distribution Registry. Cần đặt trong cấu trúc cấu hình phù hợp và xác nhận registry đã nạp cấu hình mới. Không sửa file cấu hình đang chạy mà không kiểm soát rollout.
+This is an illustrative snippet for Distribution Registry. Place it within the proper configuration structure and verify the registry reloaded the updated config. Never modify live configuration files without controlled rollout procedures.
 
-### 7.2. Xóa manifest bằng digest
+### 7.2. Deleting a Manifest by Digest
 
-Trước khi xóa, truy vấn tag để lấy Docker-Content-Digest, sau đó dùng API DELETE với digest. Phải xác nhận digest không còn được tag quan trọng hoặc deployment nào sử dụng. Distribution Registry không nên được xem như có một API tag-delete độc lập theo chuẩn OCI; thao tác manifest deletion có thể ảnh hưởng các tag tham chiếu cùng manifest theo implementation.
+Before deleting, query the tag to retrieve `Docker-Content-Digest`, then issue a `DELETE` API call with that digest. Confirm the digest is no longer used by critical tags or deployments. Distribution Registry should not be assumed to have a separate OCI-standard tag-delete endpoint; deleting a manifest can affect all tags pointing to that manifest depending on implementation.
 
-### 7.3. Chạy garbage collection
+### 7.3. Running Garbage Collection
 
-Với Distribution Registry, quy trình GC truyền thống cần registry ngừng ghi hoặc ở chế độ read-only để tránh xóa blob vừa được tham chiếu. Một lệnh minh họa:
+In traditional Distribution Registry workflows, GC requires pausing writes or switching the registry to read-only mode to avoid removing newly referenced blobs. Illustrative command:
 
 ~~~bash
 registry garbage-collect --dry-run /etc/docker/registry/config.yml
 ~~~
 
-Nếu phiên bản công cụ hỗ trợ dry-run, dùng nó trước để xem blob dự kiến được thu gom. Sau khi kiểm tra kết quả, thực hiện GC thật theo quy trình bảo trì:
+If your version supports dry-run, run it first to preview candidate blobs. After verifying output, execute actual GC during a maintenance window:
 
 ~~~bash
 registry garbage-collect /etc/docker/registry/config.yml
 ~~~
 
-Các lệnh trên minh họa cú pháp thường gặp; đường dẫn binary, file cấu hình và tùy chọn phải phù hợp với phiên bản cài đặt. Một số phiên bản có tùy chọn xử lý untagged manifest riêng. Không bật tùy chọn xóa untagged nếu chưa hiểu tác động đến rollback, signature, SBOM và các đối tượng phụ thuộc.
+These commands illustrate common syntax; binary paths, config file paths, and flags must match your installed version. Some versions expose separate flags for untagged manifests. Never enable untagged-manifest deletion without understanding impacts on rollbacks, signatures, SBOMs, and dependent objects.
 
-Sau GC, kiểm tra log registry, khả năng pull image còn được giữ và số liệu storage. Nếu registry dùng object storage, dung lượng hiển thị có thể cập nhật chậm do cơ chế listing, lifecycle hoặc đo lường của nhà cung cấp.
+After GC, inspect registry logs, verify pulling retained images, and check storage metrics. If backed by object storage, reported capacity may lag due to listing, lifecycle rules, or provider metering delays.
 
-## 8. Registry managed và chính sách retention của nhà cung cấp
+## 8. Managed Registries and Provider Retention Policies
 
-Các registry managed thường cung cấp lifecycle policy hoặc retention rule riêng. Chính sách có thể xóa image theo tag prefix, tuổi, số image mới nhất, trạng thái untagged hoặc các tiêu chí khác. Nhà cung cấp có thể thực hiện manifest cleanup và blob GC ở tầng dịch vụ mà người dùng không trực tiếp điều khiển.
+Managed registries typically offer built-in lifecycle policies or retention rules. Policies can purge images by tag prefix, age, count of newest images, untagged status, or other criteria. Providers may run manifest cleanup and blob GC at the service layer out of direct user control.
 
-Khi dùng registry managed:
+When using a managed registry:
 
-- Đọc rõ rule áp dụng cho tag hay toàn bộ image digest.
-- Kiểm tra image có nhiều tag và hành vi khi xóa một tag.
-- Xác định retention rule có bảo vệ tag bất biến hay không.
-- Kiểm tra thời gian trễ từ lúc xóa đến lúc dung lượng quota giảm.
-- Xác định có soft delete, recovery window hoặc backup hay không.
-- Kiểm tra ảnh hưởng đến replication, cross-region copy và pull-through cache.
-- Dùng chế độ preview hoặc báo cáo dry-run nếu sản phẩm hỗ trợ.
+- Read carefully whether rules target tags or entire image digests.
+- Check images carrying multiple tags and what happens when one tag is deleted.
+- Verify whether retention rules respect immutable tags.
+- Check latency between deletion and quota reduction.
+- Determine whether soft delete, recovery windows, or backups exist.
+- Evaluate effects on replication, cross-region copies, and pull-through caches.
+- Use preview mode or dry-run reports if supported.
 
-Không nên suy luận rằng dashboard giảm số image có nghĩa blob storage đã được thu gom. Dùng chỉ số storage thực tế, báo cáo GC và tài liệu của nhà cung cấp để xác nhận.
+Never assume a drop in dashboard image count means blob storage has already been reclaimed. Verify using actual storage metrics, GC reports, and provider documentation.
 
-## 9. OCI artifacts, signature và SBOM
+## 9. OCI Artifacts, Signatures, and SBOMs
 
-Image hiện đại thường đi kèm artifact phục vụ bảo mật và supply chain:
+Modern images often carry supply-chain security artifacts:
 
-- Chữ ký xác nhận nguồn gốc image.
-- SBOM mô tả package và thành phần.
-- Provenance mô tả quy trình build và nguồn đầu vào.
-- Attestation cho kết quả kiểm tra hoặc chính sách.
+- Signatures attesting image provenance.
+- SBOMs listing packages and components.
+- Provenance describing build workflow and inputs.
+- Attestations for verification or policy results.
 
-OCI artifacts có thể tham chiếu image bằng subject digest hoặc quan hệ referrer. Nếu xóa image subject nhưng giữ signature/SBOM, registry có thể xử lý các artifact này theo quy tắc riêng. Nếu GC không nhận diện đúng quan hệ referrer hoặc retention xóa artifact trước, metadata phục vụ xác minh có thể bị mất.
+OCI artifacts can reference an image via subject digest or referrer relationships. If an image subject is deleted while signatures/SBOMs remain, registries may handle them according to separate rules. If GC fails to track referrer relationships properly or retention purges artifacts prematurely, verification metadata can be lost.
 
-Chính sách retention nên quyết định:
+Retention policies should decide:
 
-1. Artifact bảo mật có được giữ cùng vòng đời image subject hay không.
-2. Chữ ký và provenance cần giữ trong bao lâu để phục vụ audit.
-3. Có cần giữ SBOM của các bản phát hành đã triển khai hoặc đã bị thu hồi hay không.
-4. Registry có hỗ trợ referrer-aware retention và GC hay cần quy trình bổ sung.
-5. Artifact có được lưu ở hệ thống riêng ngoài registry hay không.
+1. Whether security artifacts share the exact lifecycle of the image subject.
+2. How long signatures and provenance must stay for auditing.
+3. Whether SBOMs of deployed or retired releases must be retained.
+4. Whether the registry supports referrer-aware retention and GC or needs extra tooling.
+5. Whether artifacts are also archived in an external system outside the registry.
 
-Không chỉ xóa tag image rồi cho rằng mọi metadata liên quan sẽ tự được giữ hoặc tự bị xóa đúng. Hãy xác minh hành vi cụ thể của registry và công cụ ký/scan đang dùng.
+Never delete an image tag assuming all associated metadata will automatically stay or purge cleanly. Verify the exact behavior of your registry and signing/scanning tools.
 
-## 10. Retention trong môi trường nhiều registry và replication
+## 10. Retention Across Multiple Registries and Replication
 
-Một image có thể được sao chép giữa registry trung tâm, registry vùng, cache gần cluster và registry phục vụ disaster recovery. Xóa artifact ở một nơi không nhất thiết xóa bản sao ở nơi khác; ngược lại, replication có thể truyền thao tác xóa hoặc không tùy chính sách.
+An image may be replicated across a central registry, regional registries, cluster-local caches, and disaster-recovery registries. Deleting an artifact in one registry does not necessarily delete copies elsewhere; conversely, replication may propagate deletions depending on policy.
 
-Trước khi áp dụng retention:
+Before enforcing retention:
 
-- Liệt kê registry nguồn và đích có bản sao của image.
-- Xác định registry nào là nguồn chuẩn và nơi nào chỉ là cache.
-- Kiểm tra replication có đồng bộ deletion, tag mutation và artifact referrers hay không.
-- Giữ đủ image ở vùng DR để đáp ứng thời gian khôi phục.
-- Kiểm tra pipeline pull có thể chuyển sang registry dự phòng hay không.
-- Tránh xóa đồng thời mọi bản sao của digest còn cần cho rollback.
+- List all source and target registries holding copies of images.
+- Distinguish authoritative source registries from caches.
+- Verify whether replication propagates deletions, tag mutations, and artifact referrers.
+- Retain sufficient images in DR regions to meet recovery objectives.
+- Confirm pull pipelines can fail over to backup registries.
+- Avoid deleting all copies of a digest still required for rollback simultaneously.
 
-Với pull-through cache, dữ liệu cache có thể được tải lại từ upstream nếu còn tồn tại và chính sách cho phép. Tuy nhiên, không nên xem cache là bản lưu trữ release có bảo đảm; image nguồn có thể đã bị xóa hoặc upstream có thể không truy cập được.
+With pull-through caches, cached data can be re-fetched from upstream if still available and permitted by policy. However, never treat a cache as a guaranteed release archive; upstream images might be deleted or become unreachable.
 
-## 11. Đo hiệu quả sau retention và GC
+## 11. Measuring Effectiveness After Retention and GC
 
-Sau khi chạy retention hoặc GC, cần đánh giá cả số lượng đối tượng và dung lượng thực tế:
+After running retention or GC, evaluate both object counts and actual storage consumption:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Số tag | Có bao nhiêu tên tham chiếu còn lại? |
-| Số manifest/index | Bao nhiêu image descriptor còn được lưu? |
-| Số untagged manifest | Có bao nhiêu manifest không còn tag nhưng chưa bị xóa? |
-| Số blob | Registry đang quản lý bao nhiêu blob? |
-| Storage bytes | Dung lượng vật lý hoặc logical storage đã giảm bao nhiêu? |
-| Shared blob ratio | Bao nhiêu dữ liệu còn được dùng chung? |
-| Pull success | Image đang được giữ có pull thành công không? |
-| Deployment references | Có digest đang chạy nào bị retention tác động không? |
+| Tag count | How many reference names remain? |
+| Manifest/index count | How many image descriptors remain stored? |
+| Untagged manifest count | How many manifests lack tags yet have not been deleted? |
+| Blob count | How many blobs is the registry managing? |
+| Storage bytes | How much physical or logical storage was freed? |
+| Shared blob ratio | How much data remains shared? |
+| Pull success | Do retained images still pull successfully? |
+| Deployment references | Were any actively running digests impacted by retention? |
 
-Không dùng tổng kích thước các image hiển thị trong danh sách tag để ước lượng dung lượng sẽ giải phóng. Layer dùng chung có thể bị tính lặp trong tổng logic. Storage thực tế phụ thuộc blob duy nhất, compression, replication, deduplication và cơ chế object storage.
+Never sum the logical sizes displayed per tag to estimate how much space deletion will reclaim. Shared layers get double-counted in logical totals. Actual storage depends on unique blobs, compression, replication, deduplication, and object storage mechanics.
 
-Một số hệ thống lưu object đã xóa trong soft-delete hoặc versioning của object storage. Khi đó, GC ở registry có thể xóa tham chiếu logic nhưng dung lượng vật lý hoặc chi phí lưu trữ chỉ giảm sau khi lifecycle của object storage hoàn tất.
+Some systems retain deleted objects in object storage soft-delete or versioning buckets. In those cases, registry GC deletes logical references, while physical space and billing drop only after object storage lifecycle rules expire the versions.
 
-### 11.1. So sánh trước và sau
+### 11.1. Comparing Before and After
 
-Ghi nhận baseline trước khi chạy retention:
+Capture a baseline before running retention:
 
-- Thời điểm đo và registry/project/repository.
-- Số tag, manifest và untagged manifest.
-- Dung lượng storage và cách đo.
-- Danh sách digest đang triển khai hoặc được bảo vệ.
-- Các artifact liên quan như signature và SBOM.
+- Timestamp and target registry/project/repository.
+- Counts of tags, manifests, and untagged manifests.
+- Storage capacity and measurement method.
+- List of actively deployed or protected digests.
+- Related artifacts such as signatures and SBOMs.
 
-Sau khi chạy, lấy lại cùng chỉ số và cùng phạm vi. Nếu dung lượng không giảm như dự kiến, kiểm tra blob dùng chung, manifest untagged còn giữ, replication, soft delete, object storage lifecycle và độ trễ cập nhật metrics.
+After execution, collect the exact same metrics across the same scope. If storage did not shrink as expected, check shared blobs, remaining untagged manifests, replication, soft delete, object storage lifecycle rules, and metric refresh delays.
 
-## 12. Quy trình retention an toàn
+## 12. A Safe Retention Workflow
 
-Một quy trình vận hành có thể chia thành các giai đoạn:
+An operational workflow can be broken into stages:
 
-### Giai đoạn 1: Lập danh sách ứng viên
+### Stage 1: Identify Candidates
 
-1. Đọc chính sách retention đã phê duyệt.
-2. Liệt kê tag, digest, thời điểm tạo, lần pull gần nhất nếu có và repository.
-3. Đối chiếu digest với deployment inventory, release record và rollback window.
-4. Đánh dấu artifact có legal hold, incident hold hoặc yêu cầu audit.
-5. Xác định signature, SBOM và provenance cần giữ.
+1. Review the approved retention policy.
+2. List tags, digests, creation timestamps, last pull times (if available), and repositories.
+3. Cross-check digests against deployment inventories, release records, and rollback windows.
+4. Flag artifacts with legal holds, incident holds, or audit requirements.
+5. Identify signatures, SBOMs, and provenance requiring preservation.
 
-### Giai đoạn 2: Preview và phê duyệt
+### Stage 2: Preview and Approve
 
-1. Tạo báo cáo danh sách tag hoặc manifest dự kiến bị loại.
-2. Kiểm tra các tag nhiều tên cùng trỏ đến một digest.
-3. Kiểm tra manifest index và các manifest nền tảng.
-4. Ước tính blob có thể trở thành không còn tham chiếu; không cộng lặp layer dùng chung.
-5. Cho chủ sở hữu service xác nhận các digest không còn cần thiết.
-6. Lưu báo cáo và người phê duyệt.
+1. Generate a report listing candidate tags or manifests for removal.
+2. Check for multiple tags pointing to the same digest.
+3. Inspect multi-architecture manifest indexes and platform manifests.
+4. Estimate blobs that may become unreferenced without double-counting shared layers.
+5. Have service owners confirm those digests are no longer needed.
+6. Archive the report and approver record.
 
-### Giai đoạn 3: Bỏ tham chiếu và xóa manifest
+### Stage 3: Untag and Delete Manifests
 
-1. Xóa hoặc untag theo API được registry hỗ trợ.
-2. Xóa manifest theo digest khi chính sách yêu cầu và đã xác minh các tham chiếu.
-3. Giữ grace period theo quy định.
-4. Theo dõi lỗi pull hoặc pipeline cho các artifact còn được giữ.
+1. Untag or remove references via registry-supported APIs.
+2. Delete manifests by digest when policy requires and references are verified.
+3. Maintain the mandated grace period.
+4. Monitor pull errors or pipelines for retained artifacts.
 
-### Giai đoạn 4: Thu gom blob
+### Stage 4: Reclaim Blobs
 
-1. Kiểm tra điều kiện GC của registry.
-2. Chuyển registry sang read-only hoặc tạm dừng ghi nếu implementation yêu cầu.
-3. Chạy preview/dry-run nếu có.
-4. Chạy GC theo quy trình bảo trì và phiên bản công cụ đã xác nhận.
-5. Khôi phục chế độ hoạt động và kiểm tra registry health.
+1. Check registry GC prerequisites.
+2. Switch the registry to read-only or pause writes if required by implementation.
+3. Run preview/dry-run if available.
+4. Run GC following maintenance procedures and verified tool versions.
+5. Restore normal operational mode and verify registry health.
 
-### Giai đoạn 5: Xác minh và audit
+### Stage 5: Verify and Audit
 
-1. Pull thử các digest quan trọng còn được giữ.
-2. Kiểm tra image đang chạy và khả năng rollback.
-3. Đo lại dung lượng storage, số blob và manifest.
-4. Lưu log thao tác, danh sách digest, người thực hiện và thời điểm.
-5. Cập nhật dashboard hoặc báo cáo retention.
+1. Test pulling critical retained digests.
+2. Confirm running images and rollback readiness.
+3. Re-measure storage usage, blob counts, and manifest counts.
+4. Store operation logs, digest lists, operator identity, and timestamps.
+5. Update retention dashboards or reports.
 
-## 13. Các rủi ro thường gặp
+## 13. Common Risks
 
-**Xóa tag production do pattern quá rộng.** Một rule retention có thể khớp tag quan trọng. Dùng preview, protected tags và đối chiếu deployment inventory trước khi áp dụng.
+**Deleting production tags due to an overly broad pattern.** A retention rule can accidentally match critical tags. Use previews, protected tags, and deployment inventory checks before enabling.
 
-**Giả định xóa tag sẽ giải phóng dung lượng.** Manifest và blob có thể vẫn còn. Phân biệt tag deletion, manifest deletion và GC.
+**Assuming tag deletion frees storage.** Manifests and blobs may remain. Separate tag deletion, manifest deletion, and GC.
 
-**Xóa manifest đang được nhiều tag sử dụng.** Một thao tác theo digest có thể ảnh hưởng tất cả tag tham chiếu đến manifest theo implementation. Kiểm tra mọi tham chiếu trước khi xóa.
+**Deleting a manifest shared by multiple tags.** A digest-level deletion can affect every tag referencing that manifest depending on implementation. Check all references before deleting.
 
-**GC trong lúc registry đang nhận push.** Tham chiếu có thể thay đổi trong lúc quét. Dùng read-only, maintenance window hoặc cơ chế online GC được hỗ trợ.
+**Running GC while the registry accepts pushes.** References can shift mid-scan. Use read-only mode, maintenance windows, or supported online GC mechanisms.
 
-**Xóa layer dùng chung.** Blob chỉ được thu gom khi không còn tham chiếu hợp lệ. Không tự xóa file blob trong storage bằng script ngoài cơ chế registry.
+**Deleting shared layers.** Blobs may only be collected once zero valid references remain. Never delete blob files directly from storage using scripts outside registry tooling.
 
-**Xóa image nhưng bỏ quên chữ ký và SBOM.** Artifact liên quan có thể cần cho audit và xác minh. Định nghĩa vòng đời cho referrers cùng image subject.
+**Deleting an image while forgetting signatures and SBOMs.** Related artifacts may be needed for audits and verification. Define referrer lifecycles alongside image subjects.
 
-**Retention ngắn hơn rollback window.** Deployment có thể không pull được digest cũ khi cần phục hồi. Bảo vệ image đang triển khai và các bản release trong thời gian hỗ trợ.
+**Retention shorter than the rollback window.** Deployments may fail to pull old digests during recovery. Protect deployed images and releases throughout their support windows.
 
-**Cho rằng GC xong là quota giảm ngay.** Object storage versioning, replication và metrics có thể làm dung lượng cập nhật chậm. Xác minh ở lớp lưu trữ thực tế.
+**Assuming quota drops immediately after GC.** Object storage versioning, replication, and metric lag can delay capacity updates. Verify at the actual storage layer.
 
-**Dùng lệnh GC của phiên bản khác.** Cú pháp, tùy chọn và điều kiện an toàn thay đổi theo registry. Kiểm tra phiên bản và tài liệu trước khi chạy.
+**Using GC commands from a different version.** Syntax, flags, and safety requirements change across registry releases. Check version and documentation before running.
 
-## 14. Checklist thiết kế retention
+## 14. Retention Design Checklist
 
-- Chính sách phân biệt release, branch build, pull request, CI tạm và image nền.
-- Digest đang được triển khai, rollback hoặc giữ để audit được bảo vệ.
-- Tag bất biến và tag có thể di chuyển được xử lý theo đúng vai trò.
-- Có preview/dry-run hoặc báo cáo danh sách ứng viên trước khi xóa.
-- Xác định rõ thao tác là untag, manifest delete hay blob GC.
-- Đã kiểm tra tag khác cùng trỏ đến digest và layer dùng chung.
-- Manifest index đa kiến trúc và manifest nền tảng được hiểu đúng.
-- Signature, SBOM, provenance và referrers có chính sách retention tương ứng.
-- Grace period đủ cho điều tra và rollback.
-- GC chạy theo cơ chế concurrency/read-only được registry hỗ trợ.
-- Registry backup, replication và disaster recovery đã được xem xét.
-- Có số liệu trước/sau về tag, manifest, blob và storage.
-- Có audit log, chủ sở hữu, người phê duyệt và cách phục hồi nếu có.
+- Policy distinguishes releases, branch builds, pull requests, temporary CI builds, and base images.
+- Digests currently deployed, needed for rollback, or held for audit are protected.
+- Immutable tags and mutable tags are handled according to their distinct roles.
+- Previews/dry-runs or candidate reports are reviewed before deletion.
+- Clear distinction among untagging, manifest deletion, and blob GC.
+- Other tags pointing to the same digest and shared layers are checked.
+- Multi-architecture manifest indexes and platform manifests are properly accounted for.
+- Signatures, SBOMs, provenance, and referrers have matching retention policies.
+- Grace period covers investigation and rollback needs.
+- GC executes under concurrency/read-only safeguards supported by the registry.
+- Registry backups, replication, and disaster recovery are accounted for.
+- Before/after metrics track tags, manifests, blobs, and storage.
+- Audit logs, owners, approvers, and recovery paths are documented.
 
-## 15. Nguyên tắc kết luận
+## 15. Concluding Principles
 
-Retention quyết định artifact nào còn cần thiết; xóa tag bỏ một tên tham chiếu; xóa manifest loại một tài liệu image theo digest; garbage collection thu hồi blob không còn được tham chiếu. Ba bước này có thể liên quan trong một quy trình nhưng không thể xem là một thao tác duy nhất. Layer dùng chung phải tiếp tục tồn tại khi còn manifest hợp lệ tham chiếu đến nó, và artifact bảo mật như chữ ký hoặc SBOM cần được xem xét cùng image subject.
+Retention decides which artifacts remain needed; tag deletion drops a reference name; manifest deletion removes an image document by digest; garbage collection reclaims unreferenced blobs. These steps relate within one lifecycle, yet cannot be treated as a single operation. Shared layers must persist as long as any valid manifest references them, and security artifacts such as signatures or SBOMs must be governed alongside image subjects.
 
-Hãy xây dựng retention theo vòng đời phát hành, rollback và audit; preview danh sách trước khi xóa; tuân thủ điều kiện GC của registry; rồi xác minh dung lượng và khả năng pull các image còn được giữ. Quy trình có kiểm soát giúp registry giảm dữ liệu dư thừa mà không làm mất image cần cho triển khai, điều tra hoặc khôi phục.
+Build retention policies around release lifecycles, rollback windows, and audit needs; preview candidate lists before deleting; honor registry GC prerequisites; and verify both storage capacity and pullability of retained images afterward. Controlled procedures help registries trim excess data without losing images needed for deployment, investigation, or recovery.

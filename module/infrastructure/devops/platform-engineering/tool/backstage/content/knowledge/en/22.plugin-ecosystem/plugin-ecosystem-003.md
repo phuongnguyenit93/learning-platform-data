@@ -1,538 +1,538 @@
-# Đánh giá chất lượng bảo trì, phụ thuộc và phạm vi quyền
+# Evaluating Maintenance Quality, Dependencies, and Permission Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định các package frontend, backend, common và module tạo nên một plugin Backstage.
-2. Đánh giá maintenance qua maintainer, release, changelog, issue, pull request, CI và tài liệu.
-3. Kiểm tra tương thích với Backstage release, frontend/backend system và runtime.
-4. Phân tích dependency trực tiếp, dependency bắc cầu, vulnerability và supply chain.
-5. Lập ma trận quyền cho dữ liệu, API, credential và thao tác của plugin.
-6. Phân biệt Backstage permission với OAuth scope và quyền của service account tại hệ thống đích.
-7. Đánh giá trust boundary, chi phí vận hành, khả năng nâng cấp và rollback.
-8. Dùng scorecard có bằng chứng để quyết định thử nghiệm, triển khai hoặc từ chối plugin.
+1. Identify the frontend, backend, common, and module packages that make up a Backstage plugin.
+2. Evaluate maintenance via maintainers, releases, changelogs, issues, pull requests, CI, and documentation.
+3. Verify compatibility with the Backstage release, frontend/backend systems, and runtime.
+4. Analyze direct dependencies, transitive dependencies, vulnerabilities, and the supply chain.
+5. Build a permission matrix covering a plugin's data, APIs, credentials, and actions.
+6. Distinguish Backstage permissions from OAuth scopes and service account permissions at the target system.
+7. Assess trust boundaries, operational costs, upgradability, and rollback capabilities.
+8. Use an evidence-backed scorecard to decide whether to pilot, deploy, or reject a plugin.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Plugin giúp portal kết nối CI/CD, cloud, Kubernetes, bảo mật và hệ thống nội bộ. Mỗi plugin cũng mở rộng dependency graph, bề mặt tấn công và trách nhiệm vận hành. Nhóm Platform Engineering cần đánh giá các yếu tố này trước khi cài đặt.
+> **DEVOPS_BACKSTAGE Context:** A developer portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience while integrating DevOps tools, identity management, and secure deployment. Plugins connect the portal to CI/CD, cloud, Kubernetes, security, and internal systems. Every plugin also expands the dependency graph, attack surface, and operational responsibility. The Platform Engineering team must evaluate these factors before installation.
 
-## 1. Hiểu đúng loại plugin đang đánh giá
+## 1. Understanding the Exact Plugin Type Under Evaluation
 
-Một tính năng trong Backstage có thể gồm nhiều package. Trước khi đánh giá, hãy xác định chính xác thành phần nào sẽ được cài.
+A single Backstage capability may span multiple packages. Before evaluating, identify the exact components that will be installed.
 
-| Loại package | Vai trò | Câu hỏi cần đặt ra |
+| Package type | Role | Questions to ask |
 | --- | --- | --- |
-| Frontend plugin | Trang, tab, card, entity content hoặc UI extension | Có tương thích frontend system và UI dependencies của app không? |
-| Backend plugin | API, xử lý dữ liệu, scheduler và tích hợp hệ thống | Plugin chạy với quyền gì, cần database hay credential nào? |
-| Common package | Kiểu dữ liệu, API contract hoặc tiện ích dùng chung | Public API có ổn định và tương thích frontend/backend không? |
-| Node library | Client hoặc logic dùng trong backend | Có phụ thuộc runtime, network hoặc credential không? |
-| Backend module | Mở rộng một backend plugin thông qua extension point | Module có đúng phiên bản plugin đích không? |
-| Permission module | Đăng ký permission policy hoặc tích hợp authorization | Permission có được thực thi ở backend không? |
+| Frontend plugin | Pages, tabs, cards, entity content, or UI extensions | Is it compatible with the app's frontend system and UI dependencies? |
+| Backend plugin | APIs, data processing, schedulers, and system integrations | What permissions does the plugin run with, and what databases or credentials does it need? |
+| Common package | Shared data types, API contracts, or utilities | Is the public API stable and compatible with both frontend and backend? |
+| Node library | Clients or logic used in the backend | Does it have runtime, network, or credential dependencies? |
+| Backend module | Extends a backend plugin via an extension point | Does the module match the target plugin version? |
+| Permission module | Registers permission policies or authorization integrations | Are permissions enforced on the backend? |
 
-Một plugin tích hợp CI/CD có thể gồm frontend để hiển thị pipeline, backend để gọi CI provider và common package để chia sẻ kiểu dữ liệu. Nếu chỉ kiểm tra frontend, bạn có thể bỏ sót quyền truy cập repository hoặc token mà backend sử dụng.
+A CI/CD integration plugin might include a frontend to display pipelines, a backend to call the CI provider, and a common package to share data types. If you only inspect the frontend, you may overlook repository access or tokens used by the backend.
 
-Với backend system mới, plugin cung cấp chức năng; module mở rộng plugin thông qua extension point; core services cung cấp logging, configuration, database và HTTP. Plugin có thể được triển khai thành các backend deployment riêng. Xem [Backend System](https://backstage.io/docs/backend-system/) và [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/).
+With the new backend system, plugins provide functionality, modules extend plugins via extension points, and core services provide logging, configuration, database, and HTTP. Plugins can be deployed as separate backend deployments. See [Backend System](https://backstage.io/docs/backend-system/) and [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/).
 
-## 2. Plugin Directory là nơi khám phá
+## 2. The Plugin Directory Is for Discovery
 
-Backstage Plugin Directory giúp tìm plugin theo category và chức năng. Directory phân biệt core features với plugin do cộng đồng hoặc nhà cung cấp phát triển. Trang directory cũng nhắc rằng plugin được liệt kê chưa được đội ngũ Backstage core kiểm duyệt đầy đủ; tổ chức cần tự thẩm định trước khi cài.
+The Backstage Plugin Directory helps discover plugins by category and capability. It distinguishes core features from community- or vendor-developed plugins. The directory page also notes that listed plugins have not been thoroughly vetted by the Backstage core team; organizations must perform their own due diligence before installing.
 
-Không quyết định chỉ dựa vào:
+Do not decide based solely on:
 
-- Plugin có xuất hiện trong directory hay không.
-- Số lượng GitHub stars hoặc lượt tải package.
-- Tên nhà phát triển hoặc namespace package.
-- Một ảnh chụp giao diện đẹp.
-- Một bản demo chạy thành công trên phiên bản Backstage khác.
+- Whether the plugin appears in the directory.
+- Number of GitHub stars or package downloads.
+- Developer name or package namespace.
+- A polished UI screenshot.
+- A demo running successfully on a different Backstage version.
 
-Các tín hiệu này hữu ích để tìm hiểu mức độ phổ biến, nhưng không chứng minh plugin an toàn, còn được bảo trì hoặc tương thích với Backstage instance.
+These signals are useful for gauging popularity, but they do not prove a plugin is secure, actively maintained, or compatible with your Backstage instance.
 
-Khi mở một plugin trong directory, hãy xác định:
+When opening a plugin in the directory, identify:
 
-1. Tên plugin và package chính xác.
-2. Nhà phát triển hoặc tổ chức phát hành.
-3. Repository nguồn và giấy phép.
-4. Plugin gồm frontend, backend hay cả hai.
-5. Hệ thống bên ngoài mà plugin kết nối.
-6. Phiên bản Backstage và runtime được hỗ trợ.
-7. Tài liệu cài đặt, cấu hình, permission và nâng cấp.
+1. Exact plugin and package names.
+2. Publishing developer or organization.
+3. Source repository and license.
+4. Whether the plugin includes frontend, backend, or both.
+5. External systems the plugin connects to.
+6. Supported Backstage and runtime versions.
+7. Installation, configuration, permission, and upgrade documentation.
 
-Nếu directory không cung cấp đủ thông tin, hãy mở repository và package metadata của đúng package. Không suy ra package name chỉ từ tên hiển thị. [Plugin Directory](https://backstage.io/plugins/).
+If the directory lacks sufficient details, open the source repository and metadata for the exact package. Do not infer a package name solely from a display name. [Plugin Directory](https://backstage.io/plugins/).
 
-## 3. Đánh giá chất lượng bảo trì
+## 3. Evaluating Maintenance Quality
 
-Chất lượng bảo trì thể hiện khả năng plugin được sửa lỗi, cập nhật dependency và thích ứng với thay đổi của Backstage trong suốt thời gian sử dụng.
+Maintenance quality reflects the likelihood that a plugin will receive bug fixes, dependency updates, and adaptations to Backstage changes over its lifetime.
 
-### 3.1. Maintainer và ownership
+### 3.1. Maintainers and Ownership
 
-Kiểm tra:
+Check:
 
-- Có maintainer hoặc tổ chức chịu trách nhiệm rõ ràng không?
-- Repository có README, cách báo lỗi và kênh hỗ trợ không?
-- Có nhiều hơn một người có thể review và phát hành không?
-- Maintainer có phản hồi issue hoặc pull request không?
-- Có quy trình tiếp nhận lỗ hổng bảo mật không?
-- Có cam kết hỗ trợ thương mại hoặc SLA nếu plugin quan trọng không?
+- Is there a clear maintainer or accountable organization?
+- Does the repository have a README, bug reporting process, and support channel?
+- Can more than one person review and publish releases?
+- Do maintainers respond to issues or pull requests?
+- Is there a vulnerability intake process?
+- Is there commercial support or an SLA if the plugin is business-critical?
 
-Một repository chỉ có một maintainer không tự động là không tốt, nhưng tạo rủi ro bus factor. Nếu người đó ngừng duy trì, tổ chức có thể phải fork và tự chịu trách nhiệm.
+A repository with a single maintainer is not automatically bad, but it introduces bus factor risk. If that individual stops maintaining it, the organization may have to fork and assume ownership.
 
-### 3.2. Hoạt động phát triển
+### 3.2. Development Activity
 
-Không chỉ nhìn ngày commit gần nhất. Hãy xem cả chuỗi phát triển:
+Do not look only at the latest commit date. Inspect the full development history:
 
-| Tín hiệu | Điều cần quan sát |
+| Signal | What to observe |
 | --- | --- |
-| Releases | Có phát hành theo nhịp tương đối rõ ràng không? |
-| Changelog | Có ghi bug fix, breaking change và upgrade path không? |
-| Issues | Issue quan trọng có được xác nhận và xử lý không? |
-| Pull requests | Có review, CI và phản hồi cho contributor không? |
-| CI | Build, lint và test có chạy tự động không? |
-| Tests | Có kiểm thử logic, API và permission quan trọng không? |
-| Documentation | Cài đặt, cấu hình, giới hạn và migration có được ghi lại không? |
-| Security | Có SECURITY.md, quy trình báo lỗi và xử lý advisory không? |
+| Releases | Are releases published on a reasonably clear cadence? |
+| Changelog | Are bug fixes, breaking changes, and upgrade paths documented? |
+| Issues | Are critical issues acknowledged and resolved? |
+| Pull requests | Is there review, CI, and feedback for contributors? |
+| CI | Do build, lint, and tests run automatically? |
+| Tests | Are critical logic, APIs, and permissions covered by tests? |
+| Documentation | Are installation, configuration, limitations, and migrations documented? |
+| Security | Is there a SECURITY.md, reporting process, and advisory handling? |
 
-Commit cũ có thể là dấu hiệu đáng xem xét, nhưng không đủ để kết luận plugin đã chết. Một plugin ổn định có thể ít cần thay đổi. Hãy kết hợp lịch release, issue tồn đọng, tình trạng CI, độ tương thích và phản hồi maintainer.
+Old commits can be a warning sign, but they are not enough to declare a plugin dead. A stable plugin may require few changes. Combine release history, open issue backlog, CI status, compatibility, and maintainer responsiveness.
 
-Ngược lại, commit mới liên tục cũng không chứng minh chất lượng: thay đổi có thể không được test, không có changelog hoặc phá API mà không có hướng dẫn nâng cấp.
+Conversely, frequent commits do not prove quality: changes might be untested, lack a changelog, or break APIs without upgrade guidance.
 
-### 3.3. Hỗ trợ dài hạn
+### 3.3. Long-Term Support
 
-Đặt các câu hỏi:
+Ask:
 
-- Plugin có ghi rõ Backstage release hoặc package version được hỗ trợ không?
-- Có theo dõi thay đổi của frontend system và backend system không?
-- Khi Backstage phát hành phiên bản mới, maintainer có cập nhật tương thích không?
-- Có quy trình deprecation và migration không?
-- Plugin có phụ thuộc API nội bộ hoặc export alpha không?
-- Nếu maintainer ngừng hoạt động, tổ chức có đủ khả năng fork và tiếp tục bảo trì không?
+- Does the plugin clearly state which Backstage releases or package versions it supports?
+- Does it track changes in the frontend system and backend system?
+- When Backstage ships a new release, do maintainers update compatibility?
+- Is there a deprecation and migration process?
+- Does the plugin rely on internal APIs or alpha exports?
+- If maintainers become inactive, is the organization capable of forking and maintaining it?
 
-Với plugin quan trọng cho portal, nên xác định trước owner nội bộ, người review bản nâng cấp và cách xử lý khi upstream không còn đáp ứng.
+For portal-critical plugins, designate an internal owner, an upgrade reviewer, and a contingency plan if upstream stops responding.
 
-## 4. Kiểm tra tương thích với Backstage instance
+## 4. Checking Compatibility with Your Backstage Instance
 
-Tương thích không chỉ là cài package thành công. Plugin phải hoạt động với đúng release, frontend/backend architecture, Node.js, TypeScript và package mà ứng dụng đang dùng.
+Compatibility is more than installing a package successfully. The plugin must work with the exact release, frontend/backend architecture, Node.js, TypeScript, and packages used by your application.
 
-### 4.1. Backstage release và package version
+### 4.1. Backstage Releases and Package Versions
 
-Backstage có release line chính và release line preview. Release chính được phát hành theo lịch hàng tháng; release preview phát hành thường xuyên hơn và có ít bảo đảm hơn về breaking changes.
+Backstage has a main release line and a preview release line. Main releases ship on a monthly schedule; preview releases ship more frequently with fewer guarantees around breaking changes.
 
-Backstage release là tập hợp package đã được xác minh hoạt động cùng nhau. Version của Backstage release không tuân theo SemVer theo cách thông thường; version của từng package lại có chính sách riêng.
+A Backstage release is a set of packages verified to work together. Backstage release numbers do not follow SemVer in the conventional way; individual package versions have their own policy.
 
-Khi đánh giá plugin, hãy kiểm tra:
+When evaluating a plugin, check:
 
-- Plugin công bố hỗ trợ Backstage release nào?
-- Package frontend/backend có cùng release tương thích không?
-- peerDependencies có chấp nhận version của app không?
-- Có yêu cầu Node.js, React, TypeScript hoặc Yarn cụ thể không?
-- Có phụ thuộc package core ở release mới hơn app hiện tại không?
-- Plugin có dùng export alpha hoặc beta không?
+- Which Backstage releases does the plugin declare support for?
+- Are the frontend and backend packages compatible with the same release?
+- Do `peerDependencies` accept your app's versions?
+- Are specific versions of Node.js, React, TypeScript, or Yarn required?
+- Does it depend on core packages from a newer release than your current app?
+- Does the plugin use alpha or beta exports?
 
-### 4.2. Version skew giữa frontend và backend
+### 4.2. Version Skew Between Frontend and Backend
 
-Nếu plugin có cả frontend và backend package, cần kiểm tra phiên bản của chúng theo release policy. Backstage yêu cầu frontend plugin và backend plugin tương ứng thuộc cùng release; backend cần được deploy trước hoặc cùng lúc với frontend.
+If a plugin has both frontend and backend packages, verify their versions against the release policy. Backstage requires corresponding frontend and backend plugins to belong to the same release; the backend must be deployed before or at the same time as the frontend.
 
-Các nguyên tắc chính:
+Key principles:
 
-- Nhóm App Core cần cùng Backstage release.
-- App Core phải ở cùng hoặc mới hơn Plugin Core và dependency bắc cầu của plugin.
-- Các package Plugin Core và Library của cùng một plugin cần theo cùng release.
-- Frontend/backend package tương ứng cần được nâng cấp phối hợp.
+- The App Core group must share the same Backstage release.
+- App Core must be at the same or a newer release than Plugin Core and the plugin's transitive dependencies.
+- Plugin Core and Library packages of the same plugin must align with the same release.
+- Matching frontend/backend packages must be upgraded together.
 
-Đây là lý do không nên chọn riêng package mới nhất từ npm mà không kiểm tra release tương ứng.
+This is why you should not grab the latest individual package from npm without verifying its corresponding release.
 
-### 4.3. Release stage của API
+### 4.3. API Release Stages
 
-Backstage phân loại export thành các stage:
+Backstage categorizes exports into stages:
 
-| Stage | Ý nghĩa | Rủi ro tương thích |
+| Stage | Meaning | Compatibility risk |
 | --- | --- | --- |
-| `@public` | API ổn định, có mặt ở entry point chính | Phù hợp hơn cho tích hợp dài hạn |
-| `@beta` | API đang hoàn thiện, import từ entry point riêng | Có thể thay đổi giữa các release |
-| `@alpha` | API thử nghiệm, chưa cam kết ổn định | Cần chấp nhận khả năng thay đổi lớn |
+| `@public` | Stable API, present at the main entry point | Better suited for long-term integration |
+| `@beta` | API being finalized, imported from a separate entry point | May change between releases |
+| `@alpha` | Experimental API with no stability guarantee | Must accept potential major changes |
 
-Nếu plugin phụ thuộc export alpha, hãy ghi nhận rõ trong decision record. TypeScript compile thành công không chứng minh API đã ổn định.
+If a plugin relies on alpha exports, document this explicitly in the decision record. Successful TypeScript compilation does not prove an API is stable.
 
-### 4.4. Frontend system và backend system
+### 4.4. Frontend System and Backend System
 
-Plugin cũ có thể dùng frontend API legacy như createPlugin hoặc createRoutableExtension. Plugin mới có thể được xây dựng theo New Frontend System. Backend plugin cũng có thể dùng backend system legacy hoặc createBackendPlugin của hệ thống mới.
+Older plugins may use legacy frontend APIs like `createPlugin` or `createRoutableExtension`. Newer plugins may be built on the New Frontend System. Backend plugins may likewise use the legacy backend system or `createBackendPlugin` from the new system.
 
-Trước khi chọn plugin, xác định:
+Before selecting a plugin, determine:
 
-- Plugin dùng frontend system nào?
-- Plugin backend dùng backend system nào?
-- Có cần migration adapter hay không?
-- Có tài liệu hướng dẫn cho kiến trúc đang dùng không?
-- Có module mới để mở rộng plugin hiện hữu không?
+- Which frontend system does the plugin use?
+- Which backend system does the plugin backend use?
+- Is a migration adapter needed?
+- Is there documentation for the architecture you are running?
+- Is there a new module to extend an existing plugin?
 
-Nếu tổ chức đang dùng hệ thống mới, ưu tiên package được duy trì cho hệ thống đó. Nếu phải dùng plugin legacy, hãy ghi rõ chi phí chuyển đổi và giới hạn hỗ trợ.
+If your organization uses the new systems, prefer packages maintained for those systems. If you must use a legacy plugin, document conversion costs and support limitations.
 
-## 5. Phân tích dependency và supply chain
+## 5. Analyzing Dependencies and the Supply Chain
 
-Plugin có thể kéo theo nhiều package ngoài dependency trực tiếp. Một package nhỏ có thể đưa vào thư viện HTTP, SDK cloud, parser hoặc một chuỗi dependency lớn hơn.
+A plugin can pull in many packages beyond its direct dependencies. A small package might introduce HTTP libraries, cloud SDKs, parsers, or a large dependency chain.
 
-### 5.1. Kiểm tra dependency graph
+### 5.1. Inspecting the Dependency Graph
 
-Kiểm tra package.json của từng package:
+Inspect each package's `package.json`:
 
-- dependencies: package cần ở runtime.
-- peerDependencies: package mà app phải cung cấp và cần tương thích version.
-- devDependencies: công cụ build/test của package.
-- optionalDependencies: dependency tùy chọn có thể ảnh hưởng theo môi trường.
-- engines: yêu cầu runtime như Node.js.
-- scripts: lệnh chạy khi install, build hoặc publish.
+- `dependencies`: packages required at runtime.
+- `peerDependencies`: packages the app must provide at compatible versions.
+- `devDependencies`: package build/test tools.
+- `optionalDependencies`: optional dependencies that may affect specific environments.
+- `engines`: runtime requirements such as Node.js.
+- `scripts`: commands executed on install, build, or publish.
 
-Với Backstage monorepo dùng Yarn, có thể truy vết dependency:
+In a Yarn-based Backstage monorepo, trace dependencies using:
 
 ```bash
 yarn why @vendor/plugin-deployments
 yarn why @vendor/deployments-client
 ```
 
-Thay package minh họa bằng package thực tế. Kiểm tra dependency trực tiếp và bắc cầu; ghi lại package có quyền truy cập filesystem, network, cloud SDK hoặc credential.
+Replace illustrative packages with actual packages. Check both direct and transitive dependencies; flag packages with access to the filesystem, network, cloud SDKs, or credentials.
 
-### 5.2. Kiểm tra lỗ hổng và bản vá
+### 5.2. Checking Vulnerabilities and Patches
 
-Cần kiểm tra:
+Check:
 
-- Vulnerability trong package trực tiếp.
-- Vulnerability trong dependency bắc cầu.
-- Phiên bản đã có bản vá hay chưa.
-- Bản vá có nằm trong version range mà plugin yêu cầu không.
-- Có dependency bị bỏ bảo trì hoặc không còn phát hành không.
-- Có thể cập nhật package mà không fork plugin không?
+- Vulnerabilities in direct packages.
+- Vulnerabilities in transitive dependencies.
+- Whether patched versions exist.
+- Whether patches fall within the version range required by the plugin.
+- Whether any dependency is unmaintained or no longer published.
+- Whether packages can be updated without forking the plugin.
 
-Dùng công cụ audit phù hợp với package manager và chính sách bảo mật của tổ chức. Đọc kết quả theo mức độ ảnh hưởng và khả năng khai thác trong đường chạy thực tế; số lượng cảnh báo đơn thuần chưa thể hiện toàn bộ rủi ro.
+Use audit tools aligned with your package manager and security policy. Interpret findings based on impact and exploitability in actual code paths; raw alert counts alone do not reflect true risk.
 
-Backstage nhấn mạnh trách nhiệm của operator trong việc duy trì dependency đã resolve trong lockfile và cập nhật bản vá bảo mật. Dependabot, Snyk hoặc Renovate có thể hỗ trợ phát hiện và đề xuất cập nhật.
+Backstage emphasizes the operator's responsibility to maintain resolved dependencies in the lockfile and apply security patches. Tools like Dependabot, Snyk, or Renovate can help detect and propose updates.
 
-### 5.3. Kiểm tra nguồn gốc package
+### 5.3. Verifying Package Provenance
 
-Trước khi cài package, hãy xác minh:
+Before installing a package, verify:
 
-- Package được publish từ repository nào?
-- Tên publisher và tổ chức có khớp với nguồn chính thức không?
-- Version được phát hành có tag/release tương ứng không?
-- Artifact có provenance hoặc quy trình release có thể kiểm tra không?
-- Có package giả mạo tên gần giống package chính thức không?
-- Có script install bất thường hoặc tải binary từ nguồn không rõ không?
-- License có cho phép tổ chức sử dụng và phân phối không?
+- From which repository is the package published?
+- Do the publisher name and organization match the official source?
+- Does the published version have a corresponding git tag/release?
+- Do artifacts have provenance or a verifiable release pipeline?
+- Are there typosquatting packages resembling official packages?
+- Are there unusual install scripts or binary downloads from unknown sources?
+- Does the license allow organizational use and distribution?
 
-Không giả định package có prefix `@backstage` hoặc xuất hiện trong Plugin Directory thì tự động an toàn. Hãy kiểm tra publisher và repository thực tế.
+Do not assume a package with the `@backstage` prefix or a Plugin Directory listing is automatically safe. Verify the actual publisher and repository.
 
-### 5.4. Lockfile và khả năng tái tạo
+### 5.4. Lockfiles and Reproducibility
 
-Sau khi cài plugin:
+After installing a plugin:
 
-- Review thay đổi trong package.json và yarn.lock.
-- Xác nhận version đã resolve đúng.
-- Chạy install theo chế độ immutable trong CI.
-- Kiểm tra package bị trùng version nếu chúng gây xung đột hoặc tăng bundle size.
-- Lưu lại version plugin, Backstage release và runtime trong decision record.
+- Review changes in `package.json` and `yarn.lock`.
+- Confirm versions resolved properly.
+- Run immutable installs in CI.
+- Check for duplicated package versions if they cause conflicts or bloat bundle sizes.
+- Record the plugin version, Backstage release, and runtime in the decision record.
 
-Lệnh kiểm tra Backstage package versions có thể dùng khi nâng cấp nền tảng:
+You can use this command to bump Backstage package versions during platform upgrades:
 
 ```bash
 yarn backstage-cli versions:bump
 ```
 
-Lệnh này hỗ trợ cập nhật package Backstage theo release line. Với plugin bên thứ ba, vẫn cần đọc release notes và tương thích của chính plugin đó; không xem lệnh bump là công cụ xác nhận mọi plugin đã tương thích.
+This command updates Backstage packages along a release line. For third-party plugins, you still need to read their release notes and compatibility info; do not treat the bump command as confirmation that all plugins are compatible.
 
-## 6. Đánh giá phạm vi quyền của plugin
+## 6. Evaluating Plugin Permission Scope
 
-Quyền là một trong những tiêu chí quan trọng nhất. Hãy bắt đầu bằng câu hỏi: plugin cần làm gì, trên tài nguyên nào, thay mặt ai và bằng credential nào?
+Permissions are among the most critical criteria. Start by asking: what does the plugin need to do, on which resources, on whose behalf, and with which credentials?
 
-### 6.1. Phân biệt các lớp quyền
+### 6.1. Distinguishing Permission Layers
 
-| Lớp quyền | Phạm vi | Ví dụ |
+| Permission layer | Scope | Example |
 | --- | --- | --- |
-| Backstage permission | User được phép thực hiện hành động nào trong plugin | Đọc deployment, trigger pipeline |
-| Resource permission | Quyền phụ thuộc vào resource cụ thể | Chỉ xem deployment của service mình sở hữu |
-| OAuth/API scope | Token được phép gọi API nào ở hệ thống đích | Đọc repository, trigger workflow |
-| Service account/IAM | Backend được phép làm gì trong cloud hoặc CI | Đọc trạng thái cluster, tạo deployment |
-| Database permission | Plugin được đọc/ghi dữ liệu nào | Bảng riêng của plugin, schema dùng chung |
-| Network permission | Plugin có thể gọi endpoint nào | Git provider, cloud API, internal gateway |
+| Backstage permission | Which actions a user is allowed to perform in the plugin | Read deployments, trigger pipeline |
+| Resource permission | Permissions tied to a specific resource | View deployments only for services you own |
+| OAuth/API scope | Which APIs a token can call on the target system | Read repository, trigger workflow |
+| Service account/IAM | What the backend can do in the cloud or CI | Read cluster status, create deployment |
+| Database permission | Which data the plugin can read/write | Plugin-specific tables, shared schema |
+| Network permission | Which endpoints the plugin can call | Git provider, cloud API, internal gateway |
 
-Các lớp này không thay thế nhau. Backstage permission có thể cho phép user mở một trang, nhưng token mà backend dùng để gọi cloud API vẫn có thể có quyền rộng hơn thao tác mà user được phép thực hiện.
+These layers do not substitute for one another. Backstage permissions might allow a user to open a page, yet the token the backend uses to call a cloud API could still hold broader privileges than the actions the user is permitted to perform.
 
-### 6.2. Permission framework có được tích hợp không?
+### 6.2. Is the Permission Framework Integrated?
 
-Plugin hỗ trợ permission framework thường khai báo các permission mà nó cung cấp và yêu cầu backend kiểm tra quyết định trước khi thực hiện hành động.
+Plugins supporting the permission framework typically declare the permissions they provide and require the backend to check authorization decisions before executing actions.
 
-Kiểm tra:
+Check:
 
-- Plugin có khai báo permission cho thao tác đọc/ghi quan trọng không?
-- Có phân biệt Basic permission và Resource permission không?
-- Resource type có đủ thông tin để policy đánh giá không?
-- Backend có thực thi permission trước khi trả dữ liệu hoặc thực hiện side effect không?
-- Frontend có dùng permission để ẩn/hiện action tương ứng không?
-- Có test cho ALLOW, DENY và CONDITIONAL decision không?
+- Does the plugin declare permissions for critical read/write operations?
+- Does it distinguish Basic permissions from Resource permissions?
+- Do resource types carry enough metadata for policies to evaluate?
+- Does the backend enforce permissions before returning data or executing side effects?
+- Does the frontend use permissions to show/hide corresponding actions?
+- Are there tests for ALLOW, DENY, and CONDITIONAL decisions?
 
-Frontend gating giúp giao diện phản ánh quyền, nhưng backend mới là nơi phải thực thi authorization. Gọi trực tiếp endpoint không được phép vẫn phải bị từ chối.
+Frontend gating helps the UI reflect permissions, but the backend must be the enforcement point for authorization. Direct calls to unauthorized endpoints must still be rejected.
 
-### 6.3. Ma trận quyền cần thiết
+### 6.3. Required Permissions Matrix
 
-Ví dụ đánh giá plugin triển khai:
+Example evaluation for a deployment plugin:
 
-| Hành động | Quyền cần thiết | Phạm vi tối thiểu |
+| Action | Required permission | Minimum scope |
 | --- | --- | --- |
-| Xem trạng thái deployment | `deployment.read` | Chỉ project/namespace được quản lý |
-| Xem log | `deployment.logs.read` | Chỉ service thuộc phạm vi user |
-| Trigger deployment | `deployment.run` | Chỉ môi trường được cấp quyền |
-| Thay đổi cấu hình | `deployment.config.update` | Chỉ cấu hình được ủy quyền |
-| Đọc secret | `deployment.secret.read` | Chỉ khi use case bắt buộc; tránh hiển thị secret thô |
+| View deployment status | `deployment.read` | Managed projects/namespaces only |
+| View logs | `deployment.logs.read` | Services within user's scope only |
+| Trigger deployment | `deployment.run` | Authorized environments only |
+| Update configuration | `deployment.config.update` | Delegated configurations only |
+| Read secrets | `deployment.secret.read` | Only when strictly required by use case; avoid displaying raw secrets |
 
-Các tên permission trong bảng là ví dụ để lập ma trận, không phải permission built-in của Backstage.
+The permission names in this table are illustrative examples for building a matrix, not built-in Backstage permissions.
 
-Một plugin chỉ cần hiển thị trạng thái pipeline không nên yêu cầu quyền quản trị repository hoặc quyền ghi vào cloud. Nếu plugin đòi quyền rộng hơn use case, hãy yêu cầu maintainer giải thích hoặc thiết kế credential/service account riêng có scope hẹp hơn.
+A plugin that only displays pipeline status should not require repository admin rights or cloud write access. If a plugin demands broader permissions than the use case warrants, ask maintainers for clarification or design a separate, narrower credential/service account.
 
-### 6.4. Credential và delegated access
+### 6.4. Credentials and Delegated Access
 
-Xác minh:
+Verify:
 
-- Token được lưu ở đâu và ai có thể đọc?
-- Token thuộc user hay service account?
-- Plugin có hỗ trợ delegated access không?
-- Credential có được log hoặc đưa vào URL không?
-- Token có thời hạn, rotation và revocation không?
-- Có thể dùng credential riêng cho từng environment hoặc tenant không?
-- Plugin có gửi token đến endpoint khác ngoài provider dự kiến không?
+- Where are tokens stored and who can read them?
+- Does the token belong to a user or a service account?
+- Does the plugin support delegated access?
+- Are credentials logged or placed in URLs?
+- Do tokens have expiration, rotation, and revocation mechanisms?
+- Can separate credentials be used per environment or tenant?
+- Does the plugin send tokens to any endpoint other than the intended provider?
 
-Không truyền secret qua frontend config hoặc bundle. Không cấp một token admin dùng chung cho mọi thao tác nếu plugin chỉ cần đọc dữ liệu.
+Never pass secrets through frontend config or bundles. Do not grant a single shared admin token for all operations if the plugin only needs to read data.
 
-### 6.5. Khi plugin không hỗ trợ permission framework
+### 6.5. When a Plugin Does Not Support the Permission Framework
 
-Nếu plugin không tích hợp permission framework, hãy xác định rõ điều đó trong đánh giá. Có thể vẫn triển khai với reverse proxy, backend wrapper hoặc một lớp kiểm soát bên ngoài, nhưng phải xác minh mọi route và mọi hành động thực tế.
+If a plugin does not integrate with the permission framework, document that gap clearly in the evaluation. You may still deploy it behind a reverse proxy, backend wrapper, or external control layer, provided every route and action is verified.
 
-Không coi việc ẩn tab, button hoặc route ở frontend là permission. Nếu backend endpoint không kiểm tra danh tính/quyền, user có thể gọi trực tiếp endpoint.
+Never treat hiding tabs, buttons, or routes on the frontend as permissions. If a backend endpoint does not verify identity/permissions, users can invoke the endpoint directly.
 
-## 7. Đánh giá trust boundary và bề mặt tấn công
+## 7. Evaluating Trust Boundaries and Attack Surface
 
-Backstage Threat Model xem plugin từ bên ngoài như một package bên ngoài cần thẩm định. Plugin chạy trên host có thể tiếp cận cấu hình và secret mà backend được cấp. Backstage không tự sandbox plugin để ngăn plugin độc hại.
+The Backstage Threat Model treats external plugins as third-party code requiring vetting. Plugins running on the host can access configuration and secrets provisioned to the backend. Backstage does not automatically sandbox plugins to isolate malicious code.
 
-### 7.1. Cấu hình và secret
+### 7.1. Configuration and Secrets
 
-Kiểm tra plugin:
+Check what the plugin does:
 
-- Đọc những key nào trong app-config.yaml?
-- Có cần token của Git provider, CI, cloud hoặc monitoring không?
-- Có log request header hoặc response chứa secret không?
-- Có ghi credential vào database, cache hoặc file không?
-- Có hỗ trợ secret rotation không?
-- Có giới hạn host mà backend được phép gọi không?
+- Which keys in `app-config.yaml` does it read?
+- Does it require Git provider, CI, cloud, or monitoring tokens?
+- Does it log request headers or responses containing secrets?
+- Does it write credentials to a database, cache, or file?
+- Does it support secret rotation?
+- Does it restrict which hosts the backend is allowed to call?
 
-Cấu hình sai hoặc cho phép URL reader truy cập endpoint nhạy cảm có thể tạo rủi ro SSRF hoặc làm lộ metadata service. Chỉ cho phép backend đọc các host cần thiết và đánh giá mọi URL mà plugin có thể nhận từ người dùng.
+Misconfiguration or allowing a URL reader to hit sensitive endpoints can introduce SSRF risks or expose metadata services. Only allow the backend to read necessary hosts and validate any URLs the plugin accepts from users.
 
-### 7.2. Backend isolation
+### 7.2. Backend Isolation
 
-Backend system mô hình hóa plugin như các đơn vị độc lập và cho phép giao tiếp qua network. Tuy nhiên, triển khai các plugin cùng một host hoặc chia sẻ database/cache không tự tạo ra ranh giới bảo mật mạnh.
+The backend system models plugins as independent units and allows communication over the network. However, deploying plugins on the same host or sharing a database/cache does not inherently create a strong security boundary.
 
-Nếu plugin xử lý dữ liệu nhạy cảm hoặc cần quyền cloud rộng:
+If a plugin handles sensitive data or requires broad cloud permissions:
 
-- Cân nhắc triển khai plugin ở backend riêng.
-- Dùng database và credential riêng nếu cần ranh giới tin cậy thực sự.
-- Hạn chế network egress và endpoint được phép gọi.
-- Chỉ cấp quyền truy cập tài nguyên cần thiết.
-- Theo dõi log, metric và hành động có side effect.
+- Consider deploying the plugin in a separate backend.
+- Use a dedicated database and credentials where true trust boundaries are needed.
+- Restrict network egress and allowed endpoints.
+- Grant access only to required resources.
+- Monitor logs, metrics, and actions with side effects.
 
-### 7.3. Frontend bundle
+### 7.3. Frontend Bundle
 
-Không đặt secret trong frontend plugin. Mã frontend được gửi xuống trình duyệt và có thể được người dùng tải về, phân tích hoặc xem trong bundle đã minify.
+Never put secrets in a frontend plugin. Frontend code is shipped to the browser and can be downloaded, inspected, or read from minified bundles by users.
 
-Ẩn một component hoặc route không làm mã frontend trở thành bí mật. Mọi dữ liệu nhạy cảm và hành động cần quyền phải được bảo vệ ở backend hoặc hệ thống đích.
+Hiding a component or route does not make frontend code secret. All sensitive data and privileged actions must be protected on the backend or target system.
 
-### 7.4. Quyền truy cập dữ liệu và hệ thống đích
+### 7.4. Data and Target System Access
 
-Một plugin có thể đọc Catalog, gọi Git, query Kubernetes hoặc gửi lệnh tới CI/CD. Hãy lập danh sách:
+A plugin might read the Catalog, call Git, query Kubernetes, or send commands to CI/CD. List:
 
-- API endpoint được gọi.
-- HTTP method và loại dữ liệu được gửi.
-- Service account hoặc user token được sử dụng.
-- Namespace, project, repository và environment được phép truy cập.
-- Thao tác chỉ đọc và thao tác thay đổi trạng thái.
-- Cách audit và revoke quyền.
+- API endpoints called.
+- HTTP methods and types of data sent.
+- Service accounts or user tokens used.
+- Accessible namespaces, projects, repositories, and environments.
+- Read-only operations vs. state-changing operations.
+- How permissions are audited and revoked.
 
-Đối với thao tác có side effect như deploy, delete, rotate secret hoặc tạo resource, cần có permission rõ ràng, xác nhận phạm vi và audit log.
+For operations with side effects such as deploying, deleting, rotating secrets, or creating resources, require explicit permissions, scope validation, and audit logs.
 
-## 8. Đánh giá khả năng vận hành
+## 8. Evaluating Operability
 
-Plugin tốt phải có thể được triển khai, quan sát, nâng cấp và khôi phục trong môi trường thật.
+A good plugin must be deployable, observable, upgradable, and recoverable in a real environment.
 
-| Hạng mục | Câu hỏi kiểm tra |
+| Area | Check questions |
 | --- | --- |
-| Configuration | Có schema, default và validation rõ ràng không? |
-| Database | Có migration, backup và hướng dẫn rollback không? |
-| Scheduler | Có interval, retry và giới hạn concurrent task không? |
-| Scalability | Có giữ state trong memory khiến nhiều replica sai lệch không? |
-| Network | Có timeout, retry/backoff và rate limit không? |
-| Observability | Có log, metric, health check và correlation ID không? |
-| Failure handling | Provider mất kết nối thì plugin phản hồi ra sao? |
-| Data retention | Dữ liệu cache/log/history được giữ trong bao lâu? |
-| Recovery | Có thể khôi phục sau deploy lỗi hoặc migration lỗi không? |
-| Support | Ai nhận cảnh báo và xử lý sự cố? |
+| Configuration | Are schema, defaults, and validation clearly defined? |
+| Database | Are migrations, backups, and rollback guides provided? |
+| Scheduler | Are intervals, retries, and concurrency limits configurable? |
+| Scalability | Does it store in-memory state that breaks across multiple replicas? |
+| Network | Are timeouts, retry/backoff, and rate limits implemented? |
+| Observability | Are logs, metrics, health checks, and correlation IDs available? |
+| Failure handling | How does the plugin respond when a provider loses connectivity? |
+| Data retention | How long are cached/logged/historical records retained? |
+| Recovery | Can it recover after a failed deployment or failed migration? |
+| Support | Who receives alerts and handles incidents? |
 
-Backstage khuyến nghị backend plugin có khả năng scale ngang. Plugin không nên dựa vào state chỉ tồn tại trong memory; nếu cần state, hãy lưu trong dịch vụ ngoài hoặc bảo đảm các replica phối hợp đúng.
+Backstage recommends that backend plugins be horizontally scalable. Plugins should not rely solely on in-memory state; if state is needed, store it in an external service or ensure replicas coordinate properly.
 
-### 8.1. Chi phí vận hành ẩn
+### 8.1. Hidden Operational Costs
 
-Đánh giá tổng chi phí gồm:
+Assess total cost including:
 
-- Thời gian cấu hình và tích hợp.
-- Công sức nâng cấp khi Backstage thay đổi.
-- Công sức theo dõi dependency và security advisory.
-- Chi phí cloud/API call hoặc license.
-- Công sức xử lý lỗi từ hệ thống bên ngoài.
-- Nhu cầu database, storage và backup.
-- Đào tạo developer và đội vận hành.
-- Rủi ro phụ thuộc vào một maintainer hoặc một vendor.
+- Configuration and integration time.
+- Upgrade effort when Backstage changes.
+- Effort to monitor dependencies and security advisories.
+- Cloud/API call costs or licensing fees.
+- Effort to handle upstream errors from external systems.
+- Database, storage, and backup needs.
+- Training developers and operations teams.
+- Risk of relying on a single maintainer or vendor.
 
-Một plugin miễn phí vẫn có thể tạo chi phí vận hành cao nếu cần fork thường xuyên hoặc phải tự duy trì một dependency graph lớn.
+A free plugin can still incur high operational costs if it requires frequent forking or self-maintaining a large dependency graph.
 
-## 9. Scorecard đánh giá plugin
+## 9. Plugin Evaluation Scorecard
 
-Dùng thang điểm 0–5 cho từng tiêu chí:
+Use a 0–5 scale for each criterion:
 
-- 0: Không có bằng chứng hoặc không đáp ứng.
-- 1: Rủi ro nghiêm trọng, cần thay đổi lớn.
-- 2: Đáp ứng một phần, có nhiều khoảng trống.
-- 3: Đáp ứng mức chấp nhận được, còn biện pháp giảm thiểu.
-- 4: Tốt, có bằng chứng rõ.
-- 5: Rất tốt, được kiểm thử và có quy trình duy trì đáng tin cậy.
+- 0: No evidence or does not meet requirements.
+- 1: Severe risk, major changes needed.
+- 2: Partially meets requirements, significant gaps.
+- 3: Acceptable fit, mitigations available.
+- 4: Good, clear supporting evidence.
+- 5: Very good, tested and backed by a reliable maintenance process.
 
-Bảng trọng số:
+Weighting table:
 
-| Nhóm tiêu chí | Trọng số | Nội dung đánh giá |
+| Criterion group | Weight | Assessment focus |
 | --- | ---: | --- |
-| Functional fit | 10 | Đáp ứng use case, không tạo chức năng dư thừa |
-| Maintenance | 20 | Maintainer, releases, issue, CI, changelog, security response |
+| Functional fit | 10 | Meets use case without creating redundant features |
+| Maintenance | 20 | Maintainers, releases, issues, CI, changelog, security response |
 | Compatibility | 15 | Backstage release, frontend/backend, Node, TypeScript, API stage |
-| Dependencies & supply chain | 15 | Dependency graph, CVE, provenance, license, lockfile |
-| Permission & security | 25 | Permission integration, least privilege, secret, trust boundary |
-| Operations | 15 | Scalability, observability, migration, recovery, support |
-| **Tổng** | **100** | |
+| Dependencies & supply chain | 15 | Dependency graph, CVEs, provenance, license, lockfile |
+| Permission & security | 25 | Permission integration, least privilege, secrets, trust boundary |
+| Operations | 15 | Scalability, observability, migrations, recovery, support |
+| **Total** | **100** | |
 
-Tính điểm tổng:
+Calculating total score:
 
 ```text
-Điểm tổng = Σ (điểm nhóm / 5 × trọng số nhóm)
+Total score = Σ (group score / 5 × group weight)
 ```
 
-Ví dụ, nếu plugin đạt 4/5 ở Maintenance với trọng số 20, điểm đóng góp là 4 / 5 × 20 = 16.
+For example, if a plugin scores 4/5 on Maintenance with weight 20, its contribution is 4 / 5 × 20 = 16.
 
-Ngưỡng tham khảo:
+Reference thresholds:
 
-| Điểm | Đề xuất |
+| Score | Recommendation |
 | ---: | --- |
-| 80–100 | Có thể đưa vào pilot sau khi xử lý các rủi ro còn lại |
-| 65–79 | Chỉ triển khai có điều kiện, kèm owner và mitigation plan |
-| Dưới 65 | Chưa nên đưa vào portal production |
+| 80–100 | Suitable for pilot after addressing remaining risks |
+| 65–79 | Conditional deployment only, with an owner and mitigation plan |
+| Below 65 | Not ready for production portal |
 
-Điểm số không thay thế hard gate. Dù điểm tổng cao, plugin vẫn phải bị chặn nếu có lỗ hổng nghiêm trọng chưa được xử lý, không xác định được nguồn package, cần quyền vượt xa use case hoặc không thể bảo vệ dữ liệu nhạy cảm.
+Scores do not override hard gates. Regardless of total score, a plugin must be blocked if it has unresolved critical vulnerabilities, unverified package origin, demands privileges far exceeding the use case, or fails to protect sensitive data.
 
-Nếu không có bằng chứng cho một tiêu chí, ghi Unknown và yêu cầu kiểm tra bổ sung. Không tự chấm điểm cao chỉ vì chưa tìm thấy vấn đề.
+If evidence for a criterion is missing, record Unknown and require further verification. Never assign a high score just because no issues were spotted yet.
 
-## 10. Quy trình thẩm định trước khi cài đặt
+## 10. Pre-Installation Vetting Process
 
-### Bước 1: Xác định use case
+### Step 1: Define the Use Case
 
-Ghi rõ vấn đề mà plugin giải quyết, nhóm người dùng, dữ liệu cần hiển thị và hành động được phép thực hiện. So sánh với plugin core hoặc chức năng hiện có để tránh cài thêm một giải pháp trùng lặp.
+Clearly document the problem the plugin solves, user groups, data to display, and permitted actions. Compare against core plugins or existing features to avoid installing duplicate solutions.
 
-### Bước 2: Xác định package và maintainer
+### Step 2: Identify Packages and Maintainers
 
-Từ Plugin Directory, tìm repository, package name, publisher, license và loại plugin. Kiểm tra cả frontend/backend package nếu có.
+From the Plugin Directory, locate the repository, package names, publisher, license, and plugin type. Check both frontend and backend packages if applicable.
 
-### Bước 3: Kiểm tra maintenance và tương thích
+### Step 3: Check Maintenance and Compatibility
 
-Đọc releases, changelog, issues, pull requests, CI và tài liệu tương thích. Đối chiếu với Backstage release hiện tại, runtime và frontend/backend system của portal.
+Read releases, changelogs, issues, pull requests, CI, and compatibility docs. Cross-check against the portal's current Backstage release, runtime, and frontend/backend systems.
 
-### Bước 4: Phân tích dependency
+### Step 4: Analyze Dependencies
 
-Đọc package metadata, peer dependencies, install scripts, runtime requirements và dependency bắc cầu. Chạy công cụ dependency/security audit của tổ chức, review lockfile và ghi nhận CVE chưa xử lý.
+Read package metadata, peer dependencies, install scripts, runtime requirements, and transitive dependencies. Run organizational dependency/security audit tools, review the lockfile, and note any unresolved CVEs.
 
-### Bước 5: Lập ma trận quyền
+### Step 5: Build a Permission Matrix
 
-Liệt kê API, resource, action, OAuth scope, service account, secret và network endpoint. Kiểm tra plugin có tích hợp Permission Framework hay không và backend thực thi ở đâu.
+List APIs, resources, actions, OAuth scopes, service accounts, secrets, and network endpoints. Check whether the plugin integrates with the Permission Framework and where the backend enforces checks.
 
-### Bước 6: Thử nghiệm trong môi trường cô lập
+### Step 6: Test in an Isolated Environment
 
-Cài plugin vào Backstage test instance có cùng release và runtime với production. Dùng credential thử nghiệm có scope tối thiểu. Kiểm tra route, API, log, network call, database migration và permission.
+Install the plugin into a Backstage test instance matching production's release and runtime. Use test credentials with minimum scope. Check routes, APIs, logs, network calls, database migrations, and permissions.
 
-### Bước 7: Review và phê duyệt
+### Step 7: Review and Approve
 
-Tổng hợp scorecard, hard gate, rủi ro còn lại, người chịu trách nhiệm và cách rollback. Plugin có quyền cloud, deployment, secret hoặc dữ liệu nhạy cảm cần review của nhóm bảo mật và owner hệ thống đích.
+Compile the scorecard, hard gates, residual risks, accountable owner, and rollback approach. Plugins with cloud, deployment, secret, or sensitive data permissions require review by the security team and target system owners.
 
-### Bước 8: Triển khai có kiểm soát
+### Step 8: Controlled Rollout
 
-Bắt đầu với staging hoặc một nhóm nhỏ. Theo dõi lỗi, latency, rate limit, permission denial và API usage. Chỉ mở rộng sau khi có bằng chứng plugin hoạt động đúng.
+Start with staging or a small user group. Monitor errors, latency, rate limits, permission denials, and API usage. Expand only after evidence confirms proper operation.
 
-### Bước 9: Đánh giá định kỳ
+### Step 9: Periodic Review
 
-Theo dõi release mới, security advisory, dependency alert, thay đổi API của provider và tình trạng maintainer. Đặt chu kỳ review dựa trên mức độ rủi ro và quyền plugin đang nắm giữ.
+Track new releases, security advisories, dependency alerts, provider API changes, and maintainer status. Set a review cadence based on the risk level and privileges held by the plugin.
 
-## 11. Ví dụ quyết định: plugin hiển thị deployment
+## 11. Decision Example: A Deployment Visualization Plugin
 
-Giả sử nhóm Platform Engineering muốn cài một plugin tên minh họa `@vendor/plugin-deployments` để developer xem trạng thái và trigger deployment.
+Suppose the Platform Engineering team wants to install an illustrative plugin `@vendor/plugin-deployments` so developers can view status and trigger deployments.
 
-Đánh giá ban đầu:
+Initial assessment:
 
-| Tiêu chí | Bằng chứng cần có | Câu hỏi quyết định |
+| Criterion | Required evidence | Decision question |
 | --- | --- | --- |
-| Functional fit | Demo với deployment service của tổ chức | Có hiển thị đúng entity và environment không? |
-| Maintenance | Releases, changelog, CI, maintainer | Có người chịu trách nhiệm khi Backstage nâng cấp không? |
-| Compatibility | Frontend/backend versions, peer dependencies | Có tương thích với release hiện tại không? |
-| Dependencies | SDK cloud/CI, package audit, license | Có dependency rủi ro hoặc quyền cài đặt bất thường không? |
-| Permission | Read/run/update permissions, resource scope | Có phân biệt xem trạng thái với trigger deploy không? |
-| Credentials | OAuth scope hoặc service account | Token có bị cấp quyền admin toàn hệ thống không? |
-| Operations | Retry, timeout, rate limit, logs | Provider lỗi có làm ảnh hưởng toàn bộ portal không? |
-| Recovery | Rollback, config migration | Có thể tắt plugin mà không mất dữ liệu quan trọng không? |
+| Functional fit | Demo with the org's deployment service | Does it display the right entities and environments? |
+| Maintenance | Releases, changelog, CI, maintainers | Is someone accountable when Backstage upgrades? |
+| Compatibility | Frontend/backend versions, peer dependencies | Is it compatible with the current release? |
+| Dependencies | Cloud/CI SDKs, package audit, license | Are there risky dependencies or unusual install scripts? |
+| Permission | Read/run/update permissions, resource scope | Does it distinguish viewing status from triggering deploys? |
+| Credentials | OAuth scopes or service account | Does the token require system-wide admin rights? |
+| Operations | Retries, timeouts, rate limits, logs | Could provider failures degrade the entire portal? |
+| Recovery | Rollback, config migration | Can the plugin be turned off without losing critical data? |
 
-Ma trận quyền đề xuất:
+Proposed permission matrix:
 
-- Developer xem trạng thái deployment của service họ được phép truy cập.
-- Developer trigger deployment vào môi trường development nếu policy cho phép.
-- Production deployment yêu cầu quyền riêng và có thể cần approval workflow.
-- Plugin không hiển thị secret thô.
-- Backend dùng credential có scope giới hạn theo project/namespace.
+- Developers view deployment status for services they have access to.
+- Developers trigger deployments to development environments if policy allows.
+- Production deployments require separate permissions and potentially an approval workflow.
+- The plugin does not display raw secrets.
+- The backend uses credentials scoped to specific projects/namespaces.
 
-Nếu plugin chỉ có một token admin dùng chung và không có cơ chế giới hạn thao tác production, cần yêu cầu nhà cung cấp bổ sung cơ chế kiểm soát hoặc triển khai một lớp backend tích hợp riêng trước khi pilot.
+If the plugin relies on a single shared admin token with no mechanism to restrict production actions, require the vendor to add controls or implement a separate integration backend layer before piloting.
 
-## 12. Red flags và cách xử lý
+## 12. Red Flags and How to Handle Them
 
-| Red flag | Rủi ro | Hành động |
+| Red flag | Risk | Action |
 | --- | --- | --- |
-| Không xác định được repository/publisher | Package giả mạo hoặc không rõ nguồn | Dừng cài và xác minh nguồn phát hành |
-| Không có release/changelog hoặc maintainer phản hồi | Không có lộ trình xử lý lỗi | Yêu cầu cam kết hỗ trợ hoặc chuẩn bị fork |
-| Peer dependency không hỗ trợ Backstage release | Lỗi runtime hoặc build | Không ép cài; tìm version tương thích |
-| Dùng nhiều API alpha mà không có migration | Chi phí nâng cấp cao | Thử nghiệm riêng và đặt giới hạn thời gian sử dụng |
-| Dependency có CVE nghiêm trọng chưa vá | Nguy cơ compromise | Chặn triển khai tới khi có mitigation được duyệt |
-| Yêu cầu token admin cho chức năng chỉ đọc | Quyền vượt nhu cầu | Giảm scope hoặc từ chối |
-| UI ẩn action nhưng backend không kiểm tra quyền | Có thể gọi trực tiếp API | Yêu cầu backend authorization |
-| Log chứa token hoặc secret | Rò rỉ credential | Không triển khai cho tới khi khắc phục |
-| Plugin ghi state trong memory nhưng chạy nhiều replica | Dữ liệu lệch hoặc mất trạng thái | Yêu cầu state external hoặc giới hạn deployment có kiểm soát |
-| Không có migration/rollback cho database | Khó khôi phục khi nâng cấp | Kiểm tra migration trong staging và yêu cầu kế hoạch rollback |
-| Không có timeout hoặc retry phù hợp | Request treo, gây tải dây chuyền | Đặt timeout, backoff và circuit breaker ở integration layer |
-| Không thể tắt plugin độc lập | Phạm vi sự cố rộng | Tách deployment hoặc thiết kế rollback rõ ràng |
+| Repository/publisher cannot be identified | Spoofed or unknown-origin package | Halt installation and verify release source |
+| No releases/changelog or unresponsive maintainer | No bug-fix path | Require support commitment or prepare to fork |
+| Peer dependencies do not support Backstage release | Build or runtime failures | Do not force install; find compatible version |
+| Heavy use of alpha APIs without migration path | High upgrade cost | Test separately and set usage timebox |
+| Dependency has unresolved critical CVE | Compromise risk | Block deployment until an approved mitigation exists |
+| Demands admin token for read-only functionality | Over-privileged access | Reduce scope or reject |
+| UI hides actions but backend lacks permission checks | Direct API invocation possible | Require backend authorization |
+| Logs contain tokens or secrets | Credential leak | Do not deploy until fixed |
+| Plugin keeps state in memory across multiple replicas | Divergent data or lost state | Require externalized state or controlled deployment limits |
+| No database migrations/rollback | Hard to recover on upgrade | Test migrations in staging and require rollback plan |
+| No proper timeouts or retries | Hung requests causing cascading load | Enforce timeouts, backoff, and circuit breakers at integration layer |
+| Plugin cannot be disabled independently | Broad blast radius | Isolate deployment or design clear rollback |
 
-## 13. Bài thực hành: thẩm định một plugin DevOps
+## 13. Lab Exercise: Vetting a DevOps Plugin
 
-**Bối cảnh:** DEVOPS_BACKSTAGE muốn tích hợp một plugin hiển thị pipeline và deployment của các Component. Plugin có frontend page, backend API và kết nối tới hệ thống CI/CD bằng service account.
+**Scenario:** DEVOPS_BACKSTAGE wants to integrate a plugin displaying pipelines and deployments for Components. The plugin includes a frontend page, backend API, and connects to the CI/CD system using a service account.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn một plugin từ Backstage Plugin Directory hoặc một plugin nội bộ.
-2. Ghi lại package name, publisher, repository, license và loại package.
-3. Xác định Backstage release, Node.js, TypeScript và frontend/backend architecture được hỗ trợ.
-4. Đọc releases, changelog, issues, pull requests, CI và security policy.
-5. Liệt kê dependency trực tiếp và bắc cầu; kiểm tra vulnerability và install scripts.
-6. Xác định permission mà plugin khai báo và các endpoint backend được bảo vệ.
-7. Lập ma trận quyền cho read pipeline, read logs, trigger deployment và update configuration.
-8. Kiểm tra OAuth scope/service account và quyền thực tế ở CI/CD.
-9. Thử cài trong staging với credential có scope tối thiểu.
-10. Kiểm tra API trực tiếp bằng user không có quyền và xác nhận backend từ chối.
-11. Kiểm tra log, timeout, retry, rate limit, health, database migration và rollback.
-12. Chấm điểm theo scorecard, ghi rõ bằng chứng cho từng điểm.
-13. Đưa ra quyết định: pilot, triển khai có điều kiện hoặc từ chối.
-14. Chỉ định owner và lịch review định kỳ cho plugin nếu được chấp nhận.
+1. Select a plugin from the Backstage Plugin Directory or an internal plugin.
+2. Record package names, publisher, repository, license, and package types.
+3. Identify supported Backstage release, Node.js, TypeScript, and frontend/backend architecture.
+4. Read releases, changelog, issues, pull requests, CI, and security policy.
+5. List direct and transitive dependencies; check vulnerabilities and install scripts.
+6. Identify permissions declared by the plugin and protected backend endpoints.
+7. Build a permission matrix for reading pipelines, reading logs, triggering deployments, and updating configuration.
+8. Inspect OAuth scopes/service account and effective permissions in CI/CD.
+9. Test installing in staging with minimally scoped credentials.
+10. Call APIs directly as an unauthorized user and verify the backend denies access.
+11. Check logs, timeouts, retries, rate limits, health, database migrations, and rollback.
+12. Score using the scorecard, documenting evidence for each score.
+13. Make a decision: pilot, conditional deployment, or reject.
+14. Assign an owner and periodic review schedule if accepted.
 
-Mẫu ghi chép:
+Record template:
 
 ```markdown
 # Backstage Plugin Evaluation
@@ -599,43 +599,43 @@ Mẫu ghi chép:
 - Review date:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Xác định đúng toàn bộ package của plugin.
-- Có bằng chứng về maintainer và tình trạng bảo trì.
-- Đã kiểm tra compatibility và release skew.
-- Đã kiểm tra dependency trực tiếp và bắc cầu.
-- Có ma trận quyền theo action/resource.
-- Đã xác minh backend enforcement và credential scope.
-- Đã đánh giá trust boundary, secret và network access.
-- Có kế hoạch staging, monitoring, rollback và ownership.
-- Scorecard có bằng chứng và hard gate rõ ràng.
+- Accurately identified all packages belonging to the plugin.
+- Gathered evidence on maintainers and maintenance status.
+- Verified compatibility and release skew.
+- Checked direct and transitive dependencies.
+- Created a permission matrix by action/resource.
+- Verified backend enforcement and credential scope.
+- Evaluated trust boundaries, secrets, and network access.
+- Prepared staging, monitoring, rollback, and ownership plans.
+- Scorecard backed by evidence and clear hard gates.
 
-## 14. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 14. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Quy trình thẩm định plugin giúp hệ sinh thái DEVOPS_BACKSTAGE phát triển mà vẫn kiểm soát được rủi ro:
+A plugin vetting process helps the DEVOPS_BACKSTAGE ecosystem grow while keeping risks under control:
 
-- **Software Catalog:** chỉ đưa plugin vào danh mục công cụ được tổ chức chấp nhận và gắn owner vận hành.
-- **Software Templates:** chuẩn hóa cấu hình tích hợp, secret reference và permission policy khi scaffold service.
-- **TechDocs:** lưu hướng dẫn cài đặt, vận hành, xử lý sự cố và quyết định chấp nhận plugin.
-- **Search:** giúp developer tìm plugin, tài liệu và hướng dẫn đã được phê duyệt.
-- **Identity và Permission:** phân tách quyền đọc dữ liệu, thực hiện thao tác và truy cập hệ thống đích.
-- **CI/CD và cloud integration:** giới hạn service account, network scope và quyền triển khai.
-- **Platform governance:** theo dõi maintainer, dependency, security advisory, compatibility và vòng đời plugin.
+- **Software Catalog:** admit only organization-approved plugins into the tool catalog and attach operational owners.
+- **Software Templates:** standardize integration config, secret references, and permission policies when scaffolding services.
+- **TechDocs:** store installation, operation, troubleshooting guides, and plugin adoption decisions.
+- **Search:** help developers find approved plugins, documentation, and guides.
+- **Identity and Permissions:** separate data read permissions, action execution, and target system access.
+- **CI/CD and cloud integrations:** constrain service accounts, network scope, and deployment privileges.
+- **Platform governance:** track maintainers, dependencies, security advisories, compatibility, and plugin lifecycles.
 
-Một plugin chỉ nên được xem là thành phần của developer portal khi tổ chức hiểu rõ nguồn gốc, chức năng, dependency, quyền và cách vận hành của nó. Scorecard giúp so sánh lựa chọn; bằng chứng kỹ thuật và owner nội bộ giúp duy trì quyết định đó sau khi plugin được cài.
+A plugin should only be considered part of the developer portal once the organization clearly understands its origin, capabilities, dependencies, permissions, and operations. The scorecard helps compare choices; technical evidence and internal owners sustain that decision after installation.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Plugin Directory](https://backstage.io/plugins/): khám phá plugin, category, core features và lưu ý về việc tự thẩm định plugin bên thứ ba.
-- [Backend System](https://backstage.io/docs/backend-system/): kiến trúc plugin, module, service và cách cài đặt.
-- [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): nguyên tắc plugin độc lập, giao tiếp qua network, cấu hình và khả năng scale.
-- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): trust model, trách nhiệm operator, plugin access, secrets, database và URL reader.
-- [Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/): Backstage release, skew policy, package version và release stage.
-- [Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/): nâng cấp package, dependency và lockfile.
-- [Permission Concepts](https://backstage.io/docs/permissions/concepts/): permission, policy, enforcement, resource và conditional decision.
-- [Permission Framework Overview](https://backstage.io/docs/permissions/overview/): cách plugin khai báo permission và backend thực thi authorization.
-- [Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/): identity resolver, policy module và cấu hình permission framework.
-- [Integrating with the Permission Framework](https://backstage.io/docs/next/golden-path/plugins/integrations/permissions/): hướng dẫn tích hợp permission trong plugin.
+- [Plugin Directory](https://backstage.io/plugins/): discovering plugins, categories, core features, and notes on self-vetting third-party plugins.
+- [Backend System](https://backstage.io/docs/backend-system/): plugin, module, service architecture, and installation.
+- [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): independent plugin principles, network communication, configuration, and scalability.
+- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): trust model, operator responsibilities, plugin access, secrets, database, and URL reader.
+- [Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/): Backstage releases, skew policy, package versions, and release stages.
+- [Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/): upgrading packages, dependencies, and lockfiles.
+- [Permission Concepts](https://backstage.io/docs/permissions/concepts/): permissions, policies, enforcement, resources, and conditional decisions.
+- [Permission Framework Overview](https://backstage.io/docs/permissions/overview/): how plugins declare permissions and backends enforce authorization.
+- [Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/): identity resolvers, policy modules, and permission framework configuration.
+- [Integrating with the Permission Framework](https://backstage.io/docs/next/golden-path/plugins/integrations/permissions/): guide to integrating permissions in plugins.

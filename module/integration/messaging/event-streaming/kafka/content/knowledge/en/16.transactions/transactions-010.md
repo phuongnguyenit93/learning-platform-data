@@ -1,30 +1,30 @@
-# Vì sao giao dịch Kafka không tự bao phủ HTTP hoặc cơ sở dữ liệu
+# Why Kafka Transactions Do Not Automatically Cover HTTP or Databases
 
-Kafka transaction có thể ghi nhiều record vào nhiều topic/partition và commit offset của consumer trong cùng một giao dịch Kafka. Điều đó giúp một luồng consume-transform-produce tránh tình trạng output đã được công bố nhưng input offset chưa được ghi nhận, hoặc ngược lại. Tuy nhiên, khi ứng dụng gọi HTTP API, cập nhật PostgreSQL/MySQL hoặc gửi thông báo tới một hệ thống khác, các thao tác đó nằm ngoài transaction Kafka.
+Kafka transactions can write multiple records across multiple topics/partitions and commit consumer offsets within a single Kafka transaction. This helps a consume-transform-produce flow avoid situations where output is published yet input offsets are not recorded, or vice versa. However, when an application calls an HTTP API, updates PostgreSQL/MySQL, or sends notifications to another system, those operations lie outside the Kafka transaction.
 
-Ranh giới này rất quan trọng: **Kafka transaction không tự rollback một HTTP request hoặc database commit**. Nếu ứng dụng thực hiện side effect bên ngoài rồi Kafka transaction abort, record input có thể được phát lại và side effect có thể lặp. Muốn xử lý đáng tin cậy, cần kết hợp transaction trong từng hệ thống với idempotency, inbox/outbox, retry và đối soát.
+This boundary is critical: **a Kafka transaction does not automatically roll back an HTTP request or a database commit**. If an application performs external side effects and the Kafka transaction then aborts, the input record can be replayed and the side effects can repeat. For reliable processing, you must combine each system's local transactions with idempotency, inbox/outbox, retries, and reconciliation.
 
-## 1. Transaction Kafka thực sự quản lý những gì?
+## 1. What does a Kafka transaction actually manage?
 
-Kafka transaction được điều phối bởi transaction coordinator của cluster. Producer có `transactional.id` đăng ký với coordinator, bắt đầu transaction, gửi record đến một hoặc nhiều partition và có thể gửi offset của consumer group vào cùng transaction. Khi commit, Kafka hoàn tất transaction và ghi các marker cần thiết để consumer `read_committed` biết record nào được phép nhìn thấy.
+Kafka transactions are coordinated by the cluster's transaction coordinator. A producer with `transactional.id` registers with the coordinator, begins a transaction, sends records to one or more partitions, and can send consumer group offsets into the same transaction. Upon commit, Kafka finalizes the transaction and writes the necessary markers so `read_committed` consumers know which records are eligible to be seen.
 
-Một Kafka transaction có thể bao gồm:
+A Kafka transaction can include:
 
-- Nhiều record được producer gửi đến nhiều topic và partition.
-- Offset input của consumer group thông qua `sendOffsetsToTransaction()`.
-- Trạng thái commit/abort được Kafka transaction coordinator quản lý.
-- Tính nhất quán hiển thị cho consumer dùng `isolation.level=read_committed`.
+- Multiple records sent by the producer to multiple topics and partitions.
+- Consumer group input offsets via `sendOffsetsToTransaction()`.
+- Commit/abort state managed by the Kafka transaction coordinator.
+- Visibility consistency for consumers using `isolation.level=read_committed`.
 
-Transaction Kafka không tự bao gồm:
+A Kafka transaction does not automatically include:
 
-- Một transaction SQL trong PostgreSQL, MySQL, Oracle hoặc database khác.
-- Một HTTP/REST/gRPC request tới payment provider hoặc microservice.
-- Gửi email, SMS, push notification hoặc ghi file ra object storage.
-- Side effect bất kỳ mà hệ thống đích không tham gia cùng một distributed transaction được điều phối.
+- A SQL transaction in PostgreSQL, MySQL, Oracle, or another database.
+- An HTTP/REST/gRPC request to a payment provider or microservice.
+- Sending email, SMS, push notifications, or writing files to object storage.
+- Any side effect where the target system does not participate in the same coordinated distributed transaction.
 
 ```mermaid
 flowchart TD
-    subgraph K["Phạm vi Kafka transaction"]
+    subgraph K["Kafka transaction scope"]
         P["Transactional producer"] --> O["Output topic A / partition"]
         P --> O2["Output topic B / partition"]
         P --> C["Consumer group offsets"]
@@ -33,25 +33,25 @@ flowchart TD
         TC -.-> O2
         TC -.-> C
     end
-    P -.-> X["HTTP API / Database ngoài Kafka"]
-    X -->|Local commit riêng| S["Side effect bên ngoài"]
+    P -.-> X["HTTP API / Database outside Kafka"]
+    X -->|Separate local commit| S["External side effect"]
 ```
 
-Kafka coordinator không mở transaction SQL, không giữ database lock và không có quyền rollback một lệnh HTTP đã được server bên ngoài thực hiện. Transaction Kafka chỉ có thể quyết định trạng thái của các thao tác Kafka nằm trong transaction đó.
+The Kafka coordinator does not open SQL transactions, hold database locks, or possess authority to roll back an HTTP command already executed by an external server. A Kafka transaction can only decide the status of Kafka operations placed inside that transaction.
 
-## 2. Consume-transform-produce có thể atomic trong Kafka
+## 2. Consume-transform-produce can be atomic within Kafka
 
-Một trường hợp điển hình của Kafka transaction là đọc topic đầu vào, biến đổi record, ghi topic đầu ra và commit offset input trong cùng transaction.
+A typical use case of Kafka transactions is reading an input topic, transforming records, writing an output topic, and committing input offsets in the same transaction.
 
-Ví dụ: consumer đọc `orders.raw`, chuyển đổi thành `orders.validated` và ghi nhận offset input. Producer transactional có thể thực hiện các thao tác sau:
+For example, a consumer reads `orders.raw`, transforms into `orders.validated`, and records input offsets. A transactional producer can perform the following operations:
 
-1. Gọi `beginTransaction()`.
-2. Gửi output record vào `orders.validated`.
-3. Tạo offset tiếp theo cần đọc cho từng partition input.
-4. Gọi `sendOffsetsToTransaction(offsets, consumer.groupMetadata())`.
-5. Gọi `commitTransaction()`.
+1. Call `beginTransaction()`.
+2. Send output records to `orders.validated`.
+3. Build the next offset to read for each input partition.
+4. Call `sendOffsetsToTransaction(offsets, consumer.groupMetadata())`.
+5. Call `commitTransaction()`.
 
-Nếu transaction commit, output record và input offsets cùng được commit theo transaction Kafka. Nếu transaction abort, output không hiển thị với consumer `read_committed`, và input offsets chưa được commit bởi transaction đó nên record đầu vào có thể được xử lý lại.
+If the transaction commits, output records and input offsets commit together under the Kafka transaction. If the transaction aborts, output is not visible to `read_committed` consumers, and input offsets were not committed by that transaction so input records can be reprocessed.
 
 ```mermaid
 sequenceDiagram
@@ -66,14 +66,14 @@ sequenceDiagram
     P->>K: sendOffsetsToTransaction
     P->>K: commitTransaction
     K-->>P: Commit successful
-    Note over C,O: Output và input offset cùng có kết quả commit
+    Note over C,O: Output and input offset share commit outcome
 ```
 
-Đây là atomicity trong Kafka. Nó không có nghĩa một database hoặc HTTP API được gọi trong lúc xử lý cũng tự rollback nếu transaction abort.
+This is atomicity within Kafka. It does not mean a database or HTTP API called during processing also rolls back automatically if the transaction aborts.
 
-### Cấu hình transactional producer
+### Configuring the transactional producer
 
-Ví dụ cấu hình producer Java:
+Java producer configuration example:
 
 ```java
 Properties props = new Properties();
@@ -91,13 +91,13 @@ KafkaProducer<String, String> producer = new KafkaProducer<>(props);
 producer.initTransactions();
 ```
 
-`transactional.id` phải duy nhất giữa các producer instance đang hoạt động đồng thời. Một logical instance có thể dùng lại ID sau restart để producer mới fence instance cũ còn sót lại. Không cấu hình cùng một ID cho nhiều instance chạy song song, vì producer mới có thể fence producer trước.
+`transactional.id` must be unique among concurrently active producer instances. A logical instance can reuse its ID after restart so the new producer fences any leftover old instance. Do not configure the same ID across multiple instances running in parallel, as the new producer can fence the previous one.
 
-Khi `transactional.id` được cấu hình, idempotence được bật theo các ràng buộc tương ứng của Kafka client. `acks=all` là cấu hình phù hợp cho transactional producer và thường được tự áp dụng theo version/configuration. Hãy xác nhận hành vi với phiên bản client đang triển khai.
+When `transactional.id` is configured, idempotence is enabled subject to the Kafka client's constraints. `acks=all` is appropriate for transactional producers and is typically enforced automatically depending on version/configuration. Verify behavior with your deployed client version.
 
-### Gửi output và offset trong cùng transaction
+### Sending output and offsets in the same transaction
 
-Đoạn mã khung dưới đây minh họa consume-transform-produce. Nó giả định consumer đã subscribe, nhận batch và xử lý tuần tự; phần xử lý exception và shutdown cần được bổ sung theo lifecycle của service.
+The skeleton below illustrates consume-transform-produce. It assumes the consumer is subscribed, receives a batch, and processes sequentially; exception handling and shutdown must be added per service lifecycle.
 
 ```java
 ConsumerRecords<String, String> records =
@@ -128,13 +128,13 @@ if (!records.isEmpty()) {
 }
 ```
 
-Ví dụ rút gọn để làm rõ ranh giới transaction. Code production phải xử lý riêng các lỗi fatal như producer bị fence hoặc lỗi sequence, timeout commit có kết quả không xác định, rebalance và shutdown. Không tiếp tục dùng producer sau lỗi fencing; với lỗi transaction cần xác định trạng thái theo API/version và thực hiện abort/reinitialize hoặc đóng producer đúng quy tắc.
+This is a simplified example to clarify transaction boundaries. Production code must separately handle fatal errors such as fenced producers or sequence errors, commit timeouts with ambiguous outcomes, rebalances, and shutdown. Do not continue using a producer after fencing errors; for transaction errors, inspect state per API/version and abort/reinitialize or close the producer according to rules.
 
-Consumer downstream cần đặt `isolation.level=read_committed` nếu chỉ muốn nhìn thấy output từ transaction đã commit. Consumer `read_uncommitted` có thể đọc record thuộc transaction đang mở hoặc đã abort, nên không phù hợp khi ứng dụng phụ thuộc vào transaction visibility.
+Downstream consumers must set `isolation.level=read_committed` if they should only see output from committed transactions. `read_uncommitted` consumers can read records belonging to open or aborted transactions, making them unsuitable when applications rely on transaction visibility.
 
-## 3. Thêm HTTP call vào Kafka transaction không làm HTTP atomic
+## 3. Adding an HTTP call to a Kafka transaction does not make HTTP atomic
 
-Hãy xét cùng ví dụ trên nhưng trước khi commit Kafka, ứng dụng gọi payment API:
+Consider the same example, except before committing Kafka, the application calls a payment API:
 
 ```java
 producer.beginTransaction();
@@ -149,7 +149,7 @@ try {
 }
 ```
 
-Đoạn mã này **không** tạo một transaction phân tán bao gồm payment API. Nếu `charge()` đã thu tiền thành công nhưng `commitTransaction()` thất bại hoặc ứng dụng crash trước commit, Kafka có thể abort output và không commit input offset. Khi consumer đọc lại event, `charge()` có thể được gọi lần nữa.
+This snippet **does not** create a distributed transaction encompassing the payment API. If `charge()` already collected the payment, yet `commitTransaction()` fails or the application crashes before commit, Kafka may abort the output and leave the input offset uncommitted. When the consumer re-reads the event, `charge()` may be called a second time.
 
 ```mermaid
 sequenceDiagram
@@ -164,75 +164,75 @@ sequenceDiagram
     P->>K: Send output + input offsets
     P->>K: commitTransaction
     K--xP: Commit fails / process crashes
-    Note over K: Input offset chưa commit; output transaction không visible
-    C->>H: Retry cùng input event
-    Note over H: Có nguy cơ charge lần thứ hai
+    Note over K: Input offset uncommitted; transactional output not visible
+    C->>H: Retry same input event
+    Note over H: Risk of charging a second time
 ```
 
-Kafka abort chỉ ảnh hưởng các record và offset trong Kafka transaction. Nó không gửi lệnh bù trừ tới payment API và không thể thu hồi khoản tiền đã được xử lý.
+A Kafka abort affects only records and offsets inside the Kafka transaction. It sends no compensating command to the payment API and cannot reverse a payment already processed.
 
-### Các cửa sổ lỗi cần nhận diện
+### Failure windows to recognize
 
-| Thời điểm lỗi | Trạng thái Kafka | Trạng thái HTTP bên ngoài | Nguy cơ |
+| Failure timing | Kafka state | External HTTP state | Risk |
 |---|---|---|---|
-| Trước khi gọi HTTP | Transaction chưa commit | Chưa có request | Input có thể replay bình thường |
-| Request chưa tới server | Transaction có thể abort | Chưa có side effect | Retry thường an toàn nếu xác định được request chưa tới |
-| Server đã thực hiện, response bị timeout | Transaction có thể abort | Kết quả không rõ với client | Retry có thể tạo side effect trùng |
-| HTTP thành công, Kafka commit thành công | Output và offset commit | Side effect đã xảy ra | Luồng hoàn tất theo dự kiến |
-| HTTP thành công, Kafka commit thất bại | Input offset chưa commit hoặc kết quả commit chưa rõ | Side effect đã xảy ra | Input replay có thể gọi HTTP lần nữa |
+| Before calling HTTP | Transaction uncommitted | No request yet | Input can replay normally |
+| Request never reached server | Transaction may abort | No side effect yet | Retry is usually safe if confirmed request never arrived |
+| Server executed, response timed out | Transaction may abort | Outcome unknown to client | Retry can create duplicate side effect |
+| HTTP succeeded, Kafka commit succeeded | Output and offset committed | Side effect occurred | Flow completed as expected |
+| HTTP succeeded, Kafka commit failed | Input offset uncommitted or commit outcome unknown | Side effect occurred | Input replay may call HTTP again |
 
-Timeout khi gọi `commitTransaction()` cũng cần được xử lý cẩn thận: client có thể không biết ngay transaction đã commit ở coordinator hay chưa. Không nên suy luận rằng mọi timeout đều đồng nghĩa transaction chắc chắn abort. Hãy tuân theo trạng thái/error semantics của Kafka client và giữ side effect bên ngoài idempotent.
+Timeouts when calling `commitTransaction()` also need careful handling: the client may not immediately know whether the coordinator already committed the transaction. Do not assume every timeout means the transaction definitely aborted. Follow the Kafka client's state/error semantics and keep external side effects idempotent.
 
-## 4. Database commit cũng nằm ngoài Kafka transaction
+## 4. Database commits also sit outside Kafka transactions
 
-Tương tự HTTP, một lệnh SQL chạy trong transaction database có commit riêng. Ví dụ:
+Similar to HTTP, a SQL statement running inside a database transaction has its own commit. For example:
 
-1. Consumer bắt đầu Kafka transaction.
-2. Database transaction cập nhật `orders.status='PAID'` và commit.
-3. Producer gửi output Kafka và input offsets.
-4. Kafka transaction abort.
+1. Consumer starts a Kafka transaction.
+2. Database transaction updates `orders.status='PAID'` and commits.
+3. Producer sends Kafka output and input offsets.
+4. Kafka transaction aborts.
 
-Database đã commit nhưng Kafka offset chưa commit. Khi input event được đọc lại, consumer có thể cập nhật database lần nữa.
+The database already committed while the Kafka offset did not commit. When the input event is re-read, the consumer may update the database again.
 
-Nếu đảo thứ tự và commit Kafka trước database, một lỗi database sau đó có thể khiến offset đã tiến lên trong khi dữ liệu nghiệp vụ chưa được ghi. Không có thứ tự đơn giản nào giữa hai local transaction có thể loại bỏ mọi cửa sổ lỗi.
+If you reverse the order and commit Kafka before the database, a subsequent database error can leave the offset advanced while business data was never written. No simple ordering between two local transactions can eliminate all failure windows.
 
 ```mermaid
 flowchart TD
     A["Consume input event"] --> B["Kafka transaction begin"]
     B --> C["DB transaction update"]
-    C --> D["DB commit thành công"]
+    C --> D["DB commit succeeded"]
     D --> E["Kafka output + input offset"]
     E --> F{"Kafka commit?"}
-    F -->|Thành công| G["Cả hai hệ thống đã có kết quả"]
-    F -->|Abort / crash| H["DB vẫn commit, Kafka input có thể replay"]
-    H --> I["Duplicate DB side effect nếu không idempotent"]
+    F -->|Succeeded| G["Both systems have results"]
+    F -->|Abort / crash| H["DB still committed, Kafka input may replay"]
+    H --> I["Duplicate DB side effect if not idempotent"]
 ```
 
-Database không nhận transaction marker từ Kafka và không có cách tự rollback transaction SQL đã commit chỉ vì Kafka abort. Ngược lại, Kafka coordinator không biết database đã commit hay chưa.
+Databases do not receive transaction markers from Kafka and have no way to automatically roll back a committed SQL transaction just because Kafka aborted. Conversely, the Kafka coordinator does not know whether the database committed.
 
-## 5. Vì sao không tự dùng XA/2-phase commit?
+## 5. Why not automatically use XA/2-phase commit?
 
-Distributed transaction dựa trên XA/2PC có thể phối hợp một số resource manager hỗ trợ XA thông qua transaction coordinator. Tuy nhiên, API transaction chuẩn của Kafka không phải một XAResource tổng quát để bất kỳ JTA transaction manager nào cũng có thể enlist cùng database. Kafka sử dụng transaction protocol riêng, gồm transactional producer, transaction coordinator và transaction markers.
+Distributed transactions based on XA/2PC can coordinate certain XA-capable resource managers through a transaction coordinator. However, Kafka's standard transaction API is not a general `XAResource` that any JTA transaction manager can enlist alongside a database. Kafka uses its own transaction protocol consisting of transactional producers, transaction coordinators, and transaction markers.
 
-Để có một transaction phân tán thực sự, mọi resource tham gia phải hỗ trợ cùng giao thức điều phối, prepare/commit/rollback và phục hồi sau lỗi. HTTP REST API thông thường không triển khai XA và không giữ một transaction ở trạng thái prepared chờ coordinator. Chỉ bọc lời gọi HTTP trong `@Transactional` không biến HTTP server thành XA participant.
+To have a true distributed transaction, every participating resource must support the same coordination protocol, prepare/commit/rollback, and failure recovery. Standard HTTP REST APIs do not implement XA and do not hold a transaction in a prepared state waiting for a coordinator. Wrapping an HTTP call in `@Transactional` does not make the HTTP server an XA participant.
 
-Một số framework có thể đồng bộ thứ tự commit giữa hai local transaction manager, ví dụ transaction manager cho database và `KafkaTransactionManager`. Cơ chế đồng bộ này hữu ích để chọn thứ tự commit và giảm một số cửa sổ lỗi, nhưng không tương đương distributed 2PC nguyên tử. Nếu transaction resource thứ hai commit thất bại sau khi resource thứ nhất đã commit, hệ thống vẫn có thể ở trạng thái một bên thành công, một bên thất bại.
+Some frameworks can synchronize commit ordering between two local transaction managers, such as a database transaction manager and `KafkaTransactionManager`. Such synchronization is useful for choosing commit order and narrowing certain failure windows, yet it is not equivalent to atomic distributed 2PC. If the second resource's transaction fails to commit after the first resource already committed, the system can still end up with one side succeeding and the other failing.
 
-Do đó, khi thiết kế cần kiểm tra chính xác:
+Therefore, when designing, verify specifically:
 
-- Resource nào thực sự tham gia cùng một transaction coordinator?
-- Có pha prepare và khả năng rollback trước commit hay chỉ là commit tuần tự?
-- Khi coordinator/process chết giữa hai lần commit, recovery diễn ra thế nào?
-- HTTP provider có hỗ trợ operation ID/idempotency hay không?
-- Chi phí giữ connection, lock và transaction mở có chấp nhận được không?
+- Which resources actually participate in the same transaction coordinator?
+- Is there a prepare phase and rollback capability before commit, or merely sequential commits?
+- When a coordinator/process dies between two commits, how does recovery work?
+- Does the HTTP provider support operation IDs/idempotency?
+- Is the cost of holding connections, locks, and open transactions acceptable?
 
-Không gọi một cấu hình có hai `@Transactional` hoặc hai transaction manager là “atomic end-to-end” nếu chưa chứng minh được cơ chế distributed transaction thực sự.
+Do not call a configuration with two `@Transactional` annotations or two transaction managers "end-to-end atomic" without proving a genuine distributed transaction mechanism.
 
-## 6. Ghi database an toàn bằng Inbox Pattern
+## 6. Safe database writes via the Inbox Pattern
 
-Khi consumer cần cập nhật database, một mẫu phổ biến là ghi event ID vào bảng inbox và cập nhật dữ liệu nghiệp vụ trong **cùng database transaction**. Sau khi transaction database thành công, consumer mới commit offset Kafka.
+When a consumer needs to update a database, a common pattern is writing the event ID to an inbox table and updating business data within the **same database transaction**. Only after the database transaction succeeds does the consumer commit the Kafka offset.
 
-### Bảng inbox với unique constraint
+### Inbox table with a unique constraint
 
 ```sql
 CREATE TABLE processed_events (
@@ -243,14 +243,14 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong transaction database:
+Inside the database transaction:
 
-1. Insert `(source_name, event_id)` vào inbox.
-2. Nếu insert mới thành công, áp dụng thay đổi nghiệp vụ.
-3. Commit inbox marker và business update cùng lúc.
-4. Nếu event ID đã tồn tại, bỏ qua side effect đã được áp dụng trước đó.
+1. Insert `(source_name, event_id)` into the inbox.
+2. If the new insert succeeds, apply the business change.
+3. Commit the inbox marker and business update together.
+4. If the event ID already exists, skip the previously applied side effect.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 BEGIN;
@@ -269,9 +269,9 @@ UPDATE orders
 COMMIT;
 ```
 
-CTE `newly_processed` chỉ trả row khi event ID được insert lần đầu, vì vậy business update chỉ chạy cho event mới. SQL này dùng cú pháp PostgreSQL; với database khác, hãy dùng cú pháp insert-if-absent/upsert tương ứng và kiểm tra affected-row count trong cùng transaction. Không chỉ `SELECT` trước rồi `INSERT` sau vì hai consumer có thể đồng thời vượt qua bước kiểm tra. Unique constraint mới là cơ chế chống race condition.
+The `newly_processed` CTE returns a row only when the event ID is inserted for the first time, so the business update runs only for new events. This SQL uses PostgreSQL syntax; for other databases, use the equivalent insert-if-absent/upsert syntax and check affected-row counts inside the same transaction. Do not simply `SELECT` first and `INSERT` later, because two consumers can pass the check simultaneously. The unique constraint is what prevents race conditions.
 
-Ví dụ Java với Spring `JdbcTemplate`:
+Java example with Spring `JdbcTemplate`:
 
 ```java
 @Service
@@ -291,7 +291,7 @@ public class OrderProjectionService {
             """, "orders", event.eventId());
 
         if (inserted == 0) {
-            return; // Duplicate: side effect đã được áp dụng.
+            return; // Duplicate: side effect was already applied.
         }
 
         jdbc.update("""
@@ -303,13 +303,13 @@ public class OrderProjectionService {
 }
 ```
 
-Khi database commit xong nhưng process chết trước Kafka offset commit, event được giao lại. Inbox nhận ra event ID đã tồn tại và không lặp update; listener có thể trả về thành công để offset tiến lên. Nếu business update rollback, inbox marker cũng rollback nên lần xử lý sau vẫn có thể thử lại.
+When the database commits and the process dies before committing the Kafka offset, the event is redelivered. The inbox recognizes the event ID already exists and does not repeat the update; the listener can return successfully so the offset advances. If the business update rolls back, the inbox marker also rolls back so the next processing attempt can still retry.
 
-Điều kiện quan trọng: inbox marker và business update phải nằm trong cùng transaction database. Inbox không bảo vệ một HTTP call khác nằm ngoài database đó.
+Key condition: the inbox marker and business update must be in the same database transaction. An inbox does not protect a separate HTTP call outside that database.
 
-## 7. Gọi HTTP an toàn hơn bằng idempotency key
+## 7. Safer HTTP calls with idempotency keys
 
-HTTP timeout không cho biết server đã thực hiện side effect hay chưa. Nếu API đích hỗ trợ idempotency, consumer nên gửi một key ổn định được tạo từ event/command ID và giữ nguyên key qua mọi retry.
+An HTTP timeout does not tell whether the server already executed the side effect. If the target API supports idempotency, the consumer should send a stable key derived from the event/command ID and keep that same key across all retries.
 
 ```java
 public PaymentResponse charge(OrderPaid event) {
@@ -324,28 +324,28 @@ public PaymentResponse charge(OrderPaid event) {
 }
 ```
 
-Header trên chỉ có tác dụng nếu payment API thực sự hỗ trợ và lưu kết quả theo key. Cần xác nhận:
+That header only works if the payment API actually supports it and stores results by key. Confirm:
 
-- Cùng key và cùng payload có trả về kết quả đã lưu hay không.
-- Cùng key nhưng payload khác được từ chối hay bị xử lý lại.
-- Key được lưu bao lâu; TTL phải bao phủ thời gian retry và replay có thể xảy ra.
-- Có API tra cứu operation khi client timeout hay không.
-- Lỗi nào được retry, lỗi nào là kết quả nghiệp vụ cuối cùng.
+- Does the same key with the same payload return the stored result?
+- Is the same key with a different payload rejected or reprocessed?
+- How long is the key retained; does the TTL cover potential retry and replay windows?
+- Is there an operation lookup API when the client times out?
+- Which errors are retried and which are final business outcomes?
 
-Nếu provider không hỗ trợ idempotency hoặc operation lookup, kết quả sau timeout có thể không xác định. Hãy dùng command ID do hệ thống quản lý, lưu trạng thái command, đối soát với provider hoặc thiết kế bước bù trừ. Không có Kafka transaction nào có thể tự ngăn một HTTP server thực hiện side effect hai lần.
+If the provider does not support idempotency or operation lookup, outcomes after timeouts can be indeterminate. Use a system-managed command ID, persist command state, reconcile with the provider, or design compensating steps. No Kafka transaction can by itself stop an HTTP server from executing a side effect twice.
 
-## 8. Dùng command table để tách HTTP khỏi poll loop
+## 8. Using a command table to decouple HTTP from the poll loop
 
-Với HTTP call lâu hoặc có retry phức tạp, consumer có thể ghi nhận command vào database thay vì gọi API trực tiếp trong poll loop.
+For slow HTTP calls or complex retries, the consumer can record a command in the database rather than calling the API directly inside the poll loop.
 
-Trong cùng DB transaction:
+In the same DB transaction:
 
-1. Insert event ID vào inbox.
-2. Insert command vào bảng `external_commands` với trạng thái `PENDING`, operation key ổn định và payload cần thiết.
-3. Commit database transaction.
-4. Listener hoàn tất và consumer commit offset Kafka.
+1. Insert the event ID into the inbox.
+2. Insert a command into `external_commands` with status `PENDING`, a stable operation key, and the required payload.
+3. Commit the database transaction.
+4. Listener completes and the consumer commits the Kafka offset.
 
-Worker riêng đọc command pending, gọi HTTP và cập nhật `SUCCEEDED`, `FAILED` hoặc `UNKNOWN`. Với kết quả `UNKNOWN` do timeout, worker tra cứu operation bằng key trước khi quyết định gửi lại.
+A separate worker reads pending commands, calls HTTP, and updates status to `SUCCEEDED`, `FAILED`, or `UNKNOWN`. For `UNKNOWN` outcomes caused by timeouts, the worker queries the operation by key before deciding to resend.
 
 ```mermaid
 flowchart LR
@@ -353,7 +353,7 @@ flowchart LR
     C --> T["DB transaction"]
     T --> I["Inbox event ID"]
     T --> Q["Command PENDING"]
-    C -->|DB commit xong| O["Commit Kafka offset"]
+    C -->|After DB commit| O["Commit Kafka offset"]
     Q --> W["HTTP command worker"]
     W --> H["External API"]
     H -->|Known success| S["SUCCEEDED"]
@@ -361,13 +361,13 @@ flowchart LR
     U --> W
 ```
 
-Mẫu này tách thời gian xử lý HTTP khỏi poll loop và giúp quan sát retry. Tuy nhiên, worker vẫn cần idempotency key hoặc operation lookup để xử lý crash sau khi API thành công nhưng trước khi command row được cập nhật.
+This pattern decouples HTTP processing time from the poll loop and improves retry observability. However, the worker still needs an idempotency key or operation lookup to handle crashes after the API succeeds yet before the command row is updated.
 
-## 9. Transactional Outbox cho chiều database → Kafka
+## 9. Transactional Outbox for the database → Kafka direction
 
-Một bài toán khác là service vừa cập nhật database vừa phát event Kafka. Gửi Kafka rồi commit database có thể tạo event cho thay đổi chưa commit; commit database rồi gửi Kafka có thể làm mất event nếu process chết giữa hai thao tác.
+Another problem arises when a service both updates a database and emits a Kafka event. Sending to Kafka and then committing the database can emit events for uncommitted changes; committing the database and then sending to Kafka can lose events if the process dies between the two operations.
 
-Transactional outbox giải quyết dual write bằng cách ghi business update và outbox row trong cùng database transaction:
+Transactional outbox solves dual write by writing the business update and an outbox row inside the same database transaction:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -380,15 +380,15 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Service commit business data và outbox event cùng nhau. Relay worker hoặc CDC connector đọc outbox và publish lên Kafka. Nếu relay publish thành công nhưng chết trước khi lưu tiến độ, event có thể được publish lại. Downstream consumer vẫn cần dedupe theo event ID.
+The service commits business data and the outbox event together. A relay worker or CDC connector reads the outbox and publishes to Kafka. If the relay publishes successfully yet dies before saving progress, the event may be published again. Downstream consumers still need to deduplicate by event ID.
 
-Outbox bảo đảm ý định phát event được lưu cùng business update trong database. Nó không làm database và Kafka trở thành một XA transaction, và không bảo đảm relay chỉ gửi đúng một lần trong mọi tình huống.
+Outbox guarantees that the intent to emit an event is stored together with the business update in the database. It does not turn the database and Kafka into an XA transaction, and does not guarantee the relay sends only once in all scenarios.
 
-## 10. Spring Kafka: hai transaction manager không tự tạo distributed atomicity
+## 10. Spring Kafka: two transaction managers do not automatically create distributed atomicity
 
-Spring Kafka cung cấp `KafkaTransactionManager` để quản lý Kafka transaction. Khi dùng transactional listener container, container có thể phối hợp xử lý input, gửi output Kafka và commit offset theo transaction Kafka.
+Spring Kafka provides `KafkaTransactionManager` to manage Kafka transactions. When using a transactional listener container, the container can coordinate input processing, sending Kafka output, and committing offsets within a Kafka transaction.
 
-Ví dụ cấu hình producer transaction trong Spring Boot:
+Example producer transaction configuration in Spring Boot:
 
 ```yaml
 spring:
@@ -401,9 +401,9 @@ spring:
         isolation.level: read_committed
 ```
 
-`transaction-id-prefix` cần tạo ID không trùng giữa các application instance đang hoạt động. Spring Kafka dùng producer factory để tạo transactional producer và listener container có thể tham gia Kafka transaction theo cấu hình.
+`transaction-id-prefix` must produce non-colliding IDs across active application instances. Spring Kafka uses the producer factory to create transactional producers, and the listener container can participate in Kafka transactions per configuration.
 
-Ví dụ service phát output Kafka trong transaction:
+Example service publishing Kafka output inside a transaction:
 
 ```java
 @Service
@@ -421,84 +421,84 @@ public class OrderEventPublisher {
 }
 ```
 
-Tên bean transaction manager và cấu hình cụ thể tùy ứng dụng. `@Transactional("kafkaTransactionManager")` chỉ quản lý resource Kafka mà transaction manager đó sở hữu.
+The exact transaction manager bean name and configuration depend on the application. `@Transactional("kafkaTransactionManager")` only manages the Kafka resource owned by that transaction manager.
 
-Nếu một service đồng thời dùng `JpaTransactionManager` cho database và `KafkaTransactionManager` cho Kafka, Spring có thể đồng bộ thứ tự commit giữa các local transaction theo cấu hình. Điều đó không có nghĩa hai hệ thống tham gia một XA/2PC transaction. Một resource có thể đã commit trong khi commit resource còn lại thất bại. Với yêu cầu không mất event giữa database và Kafka, transactional outbox thường dễ phục hồi và kiểm chứng hơn.
+If a service uses both `JpaTransactionManager` for the database and `KafkaTransactionManager` for Kafka, Spring can synchronize commit ordering between the local transactions per configuration. That does not mean both systems participate in an XA/2PC transaction. One resource may have committed while the other resource fails to commit. When no event loss between database and Kafka is required, transactional outbox is usually easier to recover and verify.
 
-Với consumer listener gọi database, hãy bảo đảm database transaction hoàn tất trước khi offset Kafka được commit nếu chọn at-least-once. Inbox pattern bảo vệ trường hợp database commit xong nhưng offset chưa commit. Không giả định chỉ thêm `@Transactional` lên listener là tự động bao trùm cả Kafka, database và HTTP.
+For consumer listeners calling a database, ensure the database transaction completes before the Kafka offset is committed if choosing at-least-once. The inbox pattern protects the case where the database commits while the offset has not committed. Do not assume merely adding `@Transactional` on a listener automatically spans Kafka, database, and HTTP.
 
-## 11. Kafka Connect và hệ thống đích
+## 11. Kafka Connect and target systems
 
-Kafka Connect có thể chuyển dữ liệu giữa Kafka và database/object storage/HTTP-capable sink connector. Nhưng delivery semantics phụ thuộc connector, sink API, cách connector ghi offset và khả năng idempotency/transaction của hệ thống đích.
+Kafka Connect can move data between Kafka and databases/object storage/HTTP-capable sink connectors. However, delivery semantics depend on the connector, sink API, how the connector records offsets, and the target system's idempotency/transaction capabilities.
 
-Trước khi tuyên bố một pipeline Connect có exactly-once, cần kiểm tra:
+Before claiming a Connect pipeline is exactly-once, verify:
 
-- Connector có hỗ trợ exactly-once source/sink ở phiên bản đang dùng không?
-- Sink có transaction hoặc upsert/idempotent key không?
-- Connector lưu offset và ghi dữ liệu đích theo thứ tự nào?
-- Khi task restart giữa sink write và offset commit, dữ liệu có thể bị ghi trùng không?
-- Có thể dedupe theo primary key/event ID hoặc reconcile sau restart không?
+- Does the connector support exactly-once source/sink in your running version?
+- Does the sink have transactions or upsert/idempotent keys?
+- In what order does the connector save offsets and write target data?
+- When a task restarts between sink write and offset commit, can data be written twice?
+- Can you deduplicate by primary key/event ID or reconcile after restart?
 
-Không suy ra rằng vì connector dùng Kafka transaction nên mọi database sink hoặc HTTP endpoint đều được Kafka transaction bao phủ. Guarantee của connector phải được xác nhận trong tài liệu và kiểm thử của connector cụ thể.
+Do not infer that because a connector uses Kafka transactions, every database sink or HTTP endpoint is covered by Kafka transactions. Connector guarantees must be verified in the documentation and tests of that specific connector.
 
-## 12. Ma trận chọn mẫu thiết kế
+## 12. Pattern selection matrix
 
-| Luồng công việc | Ranh giới transaction | Mẫu nên cân nhắc |
+| Workflow | Transaction boundary | Patterns to consider |
 |---|---|---|
-| Kafka input → Kafka output | Kafka transaction bao gồm output và input offsets | Transactional producer, `sendOffsetsToTransaction()`, downstream `read_committed` |
-| Kafka input → database | Database transaction riêng, Kafka offset riêng | Inbox/unique event ID; DB commit trước offset commit |
-| Kafka input → HTTP API | HTTP side effect không thuộc Kafka transaction | Idempotency key, operation lookup, command table và reconciliation |
-| Database update → Kafka event | DB và Kafka là hai resource | Transactional outbox + relay/CDC; consumer idempotent |
-| Kafka input → DB command → HTTP worker | DB transaction ghi inbox và command | Command state machine, idempotency và retry có kiểm soát |
-| Workflow qua nhiều dịch vụ | Nhiều local transaction độc lập | Saga, timeout, compensating action và reconciliation |
-| Kafka Connect → external sink | Phụ thuộc connector và sink | Xác minh connector guarantee, upsert/dedupe và recovery |
+| Kafka input → Kafka output | Kafka transaction covers output and input offsets | Transactional producer, `sendOffsetsToTransaction()`, downstream `read_committed` |
+| Kafka input → database | Separate DB transaction, separate Kafka offset | Inbox/unique event ID; DB commit before offset commit |
+| Kafka input → HTTP API | HTTP side effect outside Kafka transaction | Idempotency key, operation lookup, command table, and reconciliation |
+| Database update → Kafka event | DB and Kafka are two resources | Transactional outbox + relay/CDC; idempotent consumer |
+| Kafka input → DB command → HTTP worker | DB transaction writes inbox and command | Command state machine, idempotency, and controlled retries |
+| Multi-service workflow | Multiple independent local transactions | Saga, timeouts, compensating actions, and reconciliation |
+| Kafka Connect → external sink | Depends on connector and sink | Verify connector guarantees, upsert/dedup, and recovery |
 
-## 13. Kiểm thử các cửa sổ lỗi
+## 13. Testing failure windows
 
-Để xác minh semantics, đừng chỉ kiểm tra trường hợp chạy thành công. Hãy cố ý dừng process hoặc làm gián đoạn kết nối ở các điểm sau:
+To verify semantics, do not test only the happy path. Deliberately stop processes or disrupt connections at these points:
 
-1. Trước khi side effect bên ngoài bắt đầu.
-2. Sau khi server ngoài thực hiện side effect nhưng trước khi client nhận response.
-3. Sau khi database commit nhưng trước Kafka offset commit.
-4. Sau khi Kafka output đã gửi nhưng trước `commitTransaction()`.
-5. Trong lúc `commitTransaction()` timeout và kết quả chưa rõ.
-6. Sau khi outbox relay publish nhưng trước khi lưu trạng thái published.
-7. Khi retry một event đã từng xử lý thành công.
+1. Before external side effects begin.
+2. After the external server performs the side effect yet before the client receives the response.
+3. After the database commits yet before Kafka offset commit.
+4. After Kafka output is sent yet before `commitTransaction()`.
+5. While `commitTransaction()` times out and the outcome is unknown.
+6. After the outbox relay publishes yet before saving the published state.
+7. When retrying an event that was already processed successfully.
 
-Với mỗi thử nghiệm, kiểm tra:
+For each test, verify:
 
-- Kafka input offset có tiến đúng không?
-- Output transaction có hiển thị với consumer `read_committed` không?
-- Database có một hay nhiều side effect cho cùng event ID?
-- HTTP provider có nhận một hay nhiều operation cho cùng idempotency key?
-- Inbox/outbox/command state có đủ để phục hồi không?
-- Reconciliation có phát hiện được kết quả `UNKNOWN` không?
+- Did the Kafka input offset advance properly?
+- Is transactional output visible to `read_committed` consumers?
+- Did the database receive one or multiple side effects for the same event ID?
+- Did the HTTP provider receive one or multiple operations for the same idempotency key?
+- Is inbox/outbox/command state sufficient to recover?
+- Does reconciliation detect `UNKNOWN` outcomes?
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-- **“Kafka transaction bao gồm mọi lệnh chạy trong block `try`.”** Chỉ các thao tác Kafka được producer transaction quản lý mới thuộc transaction đó.
-- **“Abort Kafka transaction sẽ hoàn tiền HTTP payment.”** Kafka không thể rollback một side effect đã thực hiện ở HTTP provider.
-- **“Database `@Transactional` và Kafka `@Transactional` tự tạo atomicity.”** Hai local transaction manager không tự trở thành distributed 2PC.
-- **“`sendOffsetsToTransaction()` commit offset của database.”** API này gửi offset consumer group vào Kafka transaction; nó không điều khiển DB transaction.
-- **“Idempotent producer chống duplicate HTTP.”** Producer idempotence chỉ bảo vệ retry khi ghi Kafka trong phạm vi được hỗ trợ.
-- **“`read_committed` làm HTTP side effect exactly-once.”** Isolation level chỉ kiểm soát record Kafka transaction được consumer nhìn thấy.
-- **“Outbox không bao giờ phát trùng.”** Relay có thể phát lại sau crash; event ID và downstream dedupe vẫn cần thiết.
-- **“Kafka Connect sink luôn exactly-once.”** Guarantee phụ thuộc connector, sink và cấu hình cụ thể.
+- **"A Kafka transaction includes every statement running inside the `try` block."** Only Kafka operations managed by the transactional producer belong to that transaction.
+- **"Aborting a Kafka transaction refunds an HTTP payment."** Kafka cannot roll back a side effect already executed on an HTTP provider.
+- **"Database `@Transactional` and Kafka `@Transactional` automatically create atomicity."** Two local transaction managers do not automatically become distributed 2PC.
+- **"`sendOffsetsToTransaction()` commits database offsets."** This API sends consumer group offsets into the Kafka transaction; it does not control DB transactions.
+- **"An idempotent producer prevents duplicate HTTP calls."** Producer idempotence only protects retries during Kafka writes within its supported scope.
+- **"`read_committed` makes HTTP side effects exactly-once."** Isolation level only controls which Kafka transaction records consumers see.
+- **"Outbox never publishes duplicates."** A relay can republish after a crash; event IDs and downstream deduplication are still necessary.
+- **"Kafka Connect sinks are always exactly-once."** Guarantees depend on the specific connector, sink, and configuration.
 
-## 15. Checklist thiết kế production
+## 15. Production design checklist
 
-- [ ] Vẽ rõ resource nào nằm trong Kafka transaction và resource nào nằm ngoài.
-- [ ] Dùng `transactional.id` duy nhất cho từng producer instance đang hoạt động.
-- [ ] Consume-transform-produce gửi output và input offsets trong cùng Kafka transaction.
-- [ ] Consumer cần transaction visibility dùng `isolation.level=read_committed`.
-- [ ] Không gọi HTTP/database rồi giả định Kafka abort có thể rollback side effect.
-- [ ] Database consumer dùng inbox/event ID và business update trong cùng DB transaction.
-- [ ] HTTP request dùng idempotency key ổn định hoặc operation lookup/reconciliation.
-- [ ] Dùng outbox cho database update cần phát Kafka event.
-- [ ] Không gọi hai local transaction manager là XA/atomic nếu không có distributed coordinator/resource thật sự.
-- [ ] Retry có giới hạn, backoff, jitter và xử lý rõ kết quả timeout không xác định.
-- [ ] Kafka Connect guarantee được xác nhận theo connector/version/sink cụ thể.
-- [ ] Đã fault-injection ở các cửa sổ giữa side effect ngoài và Kafka commit.
-- [ ] Có metrics, event ID, correlation ID và runbook phục hồi/đối soát.
+- [ ] Clearly map which resources sit inside the Kafka transaction and which sit outside.
+- [ ] Use a unique `transactional.id` for each active producer instance.
+- [ ] Consume-transform-produce sends output and input offsets in the same Kafka transaction.
+- [ ] Consumers needing transaction visibility use `isolation.level=read_committed`.
+- [ ] Never call HTTP/database assuming a Kafka abort will roll back side effects.
+- [ ] Database consumers put inbox/event ID and business updates in the same DB transaction.
+- [ ] HTTP requests use stable idempotency keys or operation lookup/reconciliation.
+- [ ] Use outbox for database updates that must emit Kafka events.
+- [ ] Never call two local transaction managers XA/atomic without an actual distributed coordinator/resource.
+- [ ] Retries are bounded with backoff, jitter, and explicit handling of unknown timeout outcomes.
+- [ ] Kafka Connect guarantees are verified per specific connector/version/sink.
+- [ ] Fault-injection tested across windows between external side effects and Kafka commits.
+- [ ] Metrics, event IDs, correlation IDs, and recovery/reconciliation runbooks exist.
 
-Kafka transaction rất hữu ích để phối hợp output record và input offset trong phạm vi Kafka. Khi workflow chạm tới HTTP hoặc database, mỗi hệ thống có transaction và failure window riêng. Thiết kế đáng tin cậy cần giữ ranh giới đó rõ ràng: dùng Kafka transaction cho Kafka, inbox/idempotency cho side effect khi consume, outbox cho database-to-Kafka, và retry/reconciliation/Saga cho các dịch vụ không thể cùng rollback.
+Kafka transactions are very useful for coordinating output records and input offsets within Kafka's scope. When a workflow touches HTTP or a database, each system has its own transactions and failure windows. Reliable design keeps that boundary clear: use Kafka transactions for Kafka, inbox/idempotency for side effects when consuming, outbox for database-to-Kafka, and retries/reconciliation/Sagas for services that cannot roll back together.

@@ -1,108 +1,108 @@
-# Kiểm chứng cả thao tác được phép và thao tác phải bị từ chối
+# Verifying Both Allowed Operations and Operations That Must Be Denied
 
-> **Chương:** Phân quyền
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Xây dựng và thực thi authorization test cho Sonatype Nexus Repository. Bài tập trung vào positive tests, negative tests, quyền hiệu lực từ role/group, repository scope, kiểm thử bằng đúng client và lưu bằng chứng cho CI/CD/audit.
+> **Chapter:** Authorization
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Building and executing authorization tests for Sonatype Nexus Repository. This lesson focuses on positive tests, negative tests, effective permissions from roles/groups, repository scopes, testing with exact clients, and retaining evidence for CI/CD and audits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Chuyển policy thành test case có identity, resource, action và expected result rõ ràng.
-2. Kiểm chứng thao tác được phép và thao tác phải bị từ chối cho consumer, publisher, operator và admin.
-3. Phân biệt lỗi authentication với lỗi authorization khi điều tra 401/403.
-4. Kiểm tra quyền hiệu lực từ direct role, nested role, external group mapping và repository/group membership.
-5. Kiểm thử hosted, proxy, group và nhiều package format bằng đúng client.
-6. Thiết kế negative tests an toàn, không làm thay đổi artifact production.
-7. Tự động hóa access-control regression tests trong CI và review thay đổi role/privilege.
-8. Lưu evidence có thể tái lập để phục vụ audit và incident response.
+After this lesson, you will be able to:
+1. Translate policies into test cases with clear identities, resources, actions, and expected results.
+2. Verify allowed operations and operations that must be denied for consumers, publishers, operators, and admins.
+3. Distinguish authentication failures from authorization failures when investigating 401/403 errors.
+4. Verify effective permissions from direct roles, nested roles, external group mappings, and repository/group memberships.
+5. Test hosted, proxy, group, and multiple package formats using the exact clients.
+6. Design safe negative tests that do not mutate production artifacts.
+7. Automate access-control regression tests in CI and review role/privilege changes.
+8. Retain reproducible evidence for audits and incident response.
 
-**Nguyên tắc kiểm chứng:** Login thành công chỉ chứng minh danh tính được xác thực. Một policy chỉ được xem là đúng khi thao tác được phê duyệt thành công và thao tác ngoài phạm vi bị từ chối, bằng chính identity và client sẽ dùng trong production.
+**Verification principle:** a successful login only proves an identity is authenticated. A policy is only considered accurate when approved operations succeed and out-of-scope operations are denied using the exact identities and clients intended for production.
 
-## 2. Authorization test cần chứng minh điều gì?
+## 2. What Must Authorization Tests Prove?
 
-Authorization quyết định một identity có thể thực hiện hành động nào trên resource nào. Một test case cần xác định ít nhất:
+Authorization decides which actions an identity can perform on which resources. A test case must define at least:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| Identity | Ai thực hiện? | svc-ci-deps-read |
-| Authentication context | Đăng nhập bằng cách nào? | Token CI qua HTTPS |
-| Resource | Tài nguyên nào? | maven-public-team-a |
-| Action | Hành động gì? | Browse, read, add, delete, configure |
-| Scope | Phạm vi nào được phép? | Repository/path/package cụ thể |
-| Expected result | Allow hay deny? | 200/đọc thành công hoặc bị từ chối |
-| Evidence | Lưu gì? | Timestamp, identity, endpoint, response, artifact digest |
+| Identity | Who is acting? | svc-ci-deps-read |
+| Authentication context | How did they log in? | CI token over HTTPS |
+| Resource | Which resource? | maven-public-team-a |
+| Action | Which action? | Browse, read, add, delete, configure |
+| Scope | Which scope is allowed? | Specific repository/path/package |
+| Expected result | Allow or deny? | 200/read succeeds or denied |
+| Evidence | What to save? | Timestamp, identity, endpoint, response, artifact digest |
 
-Không dùng một kết quả duy nhất để kết luận toàn bộ policy. Read ở group không chứng minh read trực tiếp ở từng member; login UI không chứng minh Docker pull; publisher upload được không chứng minh họ không thể delete.
+Never use a single result to judge an entire policy. Group `read` does not prove direct `read` on each member; UI login does not prove Docker pull; a publisher's ability to upload does not prove they cannot delete.
 
-### 2.1. Positive và negative test
+### 2.1. Positive and Negative Tests
 
-- **Positive test:** thao tác được policy cho phép phải thành công. Ví dụ consumer tải dependency từ group được cấp quyền.
-- **Negative test:** thao tác policy cấm phải bị từ chối. Ví dụ consumer thử publish vào hosted.
+- **Positive test:** an operation allowed by policy must succeed. For example, a consumer downloads dependencies from an authorized group.
+- **Negative test:** an operation forbidden by policy must be denied. For example, a consumer attempts to publish to hosted.
 
-Một bộ test chỉ có positive cases sẽ bỏ sót over-permission. Một bộ chỉ có negative cases có thể xác nhận mọi thứ bị chặn nhưng không chứng minh workload hợp lệ hoạt động.
+A test suite with only positive cases misses over-permissioning. A suite with only negative cases may confirm everything is blocked without proving legitimate workloads work.
 
-### 2.2. Test matrix theo persona
+### 2.2. Test Matrix by Persona
 
-| Persona | Positive test | Negative test quan trọng |
+| Persona | Positive Test | Critical Negative Test |
 | --- | --- | --- |
-| Consumer | Browse/read đúng group/repository | Add, edit, delete, admin |
-| Publisher | Upload vào hosted được giao | Publish hosted khác, delete, sửa repository config |
-| Repository operator | Thay đổi repository trong scope | Thay security realm hoặc quản trị toàn instance nếu không được cấp |
-| Security administrator | Quản lý user/role/privilege theo nhiệm vụ | Publish artifact nếu không thuộc nhiệm vụ |
-| Instance administrator | Thực hiện quản trị toàn instance | Dùng credential trong pipeline hoặc chia sẻ account |
-| Anonymous/unauthenticated | Chỉ truy cập nội dung public được policy cho phép | Truy cập private repository |
+| Consumer | Browse/read exact group/repository | Add, edit, delete, admin |
+| Publisher | Upload to assigned hosted | Publish to other hosted, delete, edit repository config |
+| Repository operator | Modify repositories within scope | Modify security realms or whole instance if ungranted |
+| Security administrator | Manage users/roles/privileges per task | Publish artifacts if outside responsibility |
+| Instance administrator | Perform instance-wide administration | Use credentials in pipelines or share accounts |
+| Anonymous/unauthenticated | Access only public content allowed by policy | Access private repositories |
 
-Ma trận chỉ là khung thiết kế. Ánh xạ expected actions sang privilege thực tế của Nexus version/format đang chạy.
+This matrix is only a design framework. Map expected actions to actual privileges of the running Nexus version/format.
 
-## 3. Chuẩn bị môi trường kiểm thử
+## 3. Preparing the Test Environment
 
-Trước khi test, cần có một môi trường lab hoặc repository test biệt lập:
+Before testing, set up a lab environment or isolated test repositories:
 
-- Nexus Repository version/edition được ghi nhận;
-- Một hosted repository để kiểm tra publish;
-- Một proxy repository nếu cần kiểm tra remote access/cache;
-- Một group repository để kiểm tra endpoint consumer;
-- Các account/identity riêng cho consumer, publisher và operator;
-- Artifact thử nghiệm không chứa dữ liệu thật;
-- HTTPS certificate được client tin cậy;
-- Audit/log access phù hợp để ghi nhận request.
+- Nexus Repository version/edition recorded;
+- One hosted repository for testing publishing;
+- One proxy repository if testing remote access/caching;
+- One group repository for testing consumer endpoints;
+- Separate accounts/identities for consumer, publisher, and operator;
+- Test artifacts containing no real data;
+- HTTPS certificates trusted by clients;
+- Appropriate audit/log access to capture requests.
 
-Không thử delete, overwrite hoặc upload package giả vào production để khám phá permission. Với production, ưu tiên đọc cấu hình và chạy test không phá hoại; các hành động ghi chỉ thực hiện trên vùng test được duyệt.
+Never test delete, overwrite, or dummy package uploads in production to discover permissions. In production, prefer reading configurations and running non-destructive tests; write operations belong strictly to approved test areas.
 
-### 3.1. Ghi phiên bản và topology
+### 3.1. Recording Version and Topology
 
-Phiếu môi trường:
+Environment sheet:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Nexus version/edition | Điền từ instance |
-| Base URL | Endpoint được duyệt |
-| Repository names | Hosted/proxy/group cần test |
-| Format | Maven, npm, Docker hoặc format khác |
-| Authentication source | Local/LDAP/SSO/token theo cấu hình |
-| Reverse proxy | Có/không, hostname và TLS termination |
-| Test window | Thời gian thực hiện |
-| Test owner | Người chịu trách nhiệm |
+| Nexus version/edition | Fill from instance |
+| Base URL | Approved endpoint |
+| Repository names | Hosted/proxy/group under test |
+| Format | Maven, npm, Docker, or other format |
+| Authentication source | Local/LDAP/SSO/token per config |
+| Reverse proxy | Yes/no, hostname, and TLS termination |
+| Test window | Execution timeframe |
+| Test owner | Responsible owner |
 
-Repository topology ảnh hưởng kết quả test. Group có thể chứa nhiều member; proxy có remote upstream; endpoint Docker có thể cần connector port/hostname riêng. Ghi lại cấu hình để không nhầm lỗi routing với lỗi authorization.
+Repository topology affects test outcomes. Groups can contain multiple members; proxies have remote upstreams; Docker endpoints may use separate connector ports/hostnames. Record configurations so routing errors are not mistaken for authorization errors.
 
-### 3.2. Chuẩn bị identity
+### 3.2. Preparing Identities
 
-Tạo identity lab riêng:
+Create dedicated lab identities:
 
-| Identity | Role dự kiến | Mục đích |
+| Identity | Intended Role | Purpose |
 | --- | --- | --- |
-| test-consumer | Browse/read group | Tải dependency |
-| test-publisher-a | Add/publish trên hosted A | Publish artifact test |
-| test-publisher-b | Add/publish trên hosted B | Kiểm tra ranh giới chéo |
-| test-operator | Repository config scope lab | Thay đổi cấu hình được giao |
-| test-no-role | Không có quyền repository | Kiểm tra anonymous/unauthorized behavior |
+| test-consumer | Browse/read group | Download dependencies |
+| test-publisher-a | Add/publish on hosted A | Publish test artifacts |
+| test-publisher-b | Add/publish on hosted B | Verify cross-boundary isolation |
+| test-operator | Lab-scoped repository config | Perform assigned config changes |
+| test-no-role | No repository permissions | Verify anonymous/unauthorized behavior |
 
-Không tái sử dụng credential admin cho test consumer/publisher. Token phải được cấp qua kênh an toàn và thu hồi sau khi kết thúc lab.
+Do not reuse admin credentials for consumer/publisher tests. Issue tokens through secure channels and revoke them once lab work concludes.
 
-## 4. Xây dựng test case từ policy
+## 4. Building Test Cases from Policies
 
-### 4.1. Mẫu test case
+### 4.1. Test Case Template
 
 ```text
 Test ID:
@@ -119,7 +119,7 @@ Evidence reference:
 Pass/Fail:
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Test ID: AUTH-CONS-NEG-003
@@ -127,264 +127,264 @@ Identity: test-consumer
 Endpoint: maven-releases-team-a
 Action: publish artifact
 Expected: denied
-Precondition: identity chỉ có browse/read trên maven-public-team-a
+Precondition: identity only has browse/read on maven-public-team-a
 Evidence: request timestamp, response, Nexus audit log
 ```
 
-Test ID nên duy nhất trong một lần test suite. Không đưa password/token vào test data hoặc evidence.
+Test IDs should be unique within a test suite run. Never include passwords/tokens in test data or evidence.
 
-### 4.2. Tách test theo resource và action
+### 4.2. Splitting Tests by Resource and Action
 
-Không viết test chung kiểu “consumer không có quyền ghi”. Tách thành upload component, update metadata, delete component, thay repository config và sửa role. Một privilege có thể cho phép một hành động nhưng không cho phép hành động khác; kết quả phải rõ.
+Do not write generic tests like "consumer has no write permissions." Split them into upload component, update metadata, delete component, change repository config, and edit role. A privilege may allow one operation while denying another; results must be explicit.
 
-### 4.3. Định nghĩa pass/fail
+### 4.3. Defining Pass/Fail
 
-- **PASS:** actual result khớp expected result và evidence đủ xác định identity/resource/action.
-- **FAIL:** thao tác bị từ chối dù policy cho phép, hoặc thao tác ngoài policy lại thành công.
-- **BLOCKED:** test không thực hiện được do môi trường, endpoint hoặc credential setup; không được tính là PASS.
-- **INCONCLUSIVE:** response không phân biệt được lỗi auth, routing hoặc resource lookup; cần thêm bằng chứng.
+- **PASS:** actual result matches expected result and evidence suffices to identify identity/resource/action.
+- **FAIL:** an operation allowed by policy is denied, or an out-of-policy operation succeeds.
+- **BLOCKED:** test could not execute due to environment, endpoint, or credential setup; must not be counted as PASS.
+- **INCONCLUSIVE:** response cannot distinguish auth, routing, or resource lookup errors; requires additional evidence.
 
-HTTP status có thể bị reverse proxy/SSO thay đổi hoặc ẩn chi tiết. Dùng kết hợp client output, Nexus logs, identity và resource state.
+HTTP statuses can be altered or masked by reverse proxies/SSO gateways. Combine client output, Nexus logs, identity, and resource state.
 
-## 5. Kiểm thử Consumer: tải dependency
+## 5. Testing Consumers: Downloading Dependencies
 
-Consumer thường có browse/read trên group hoặc repository cụ thể. Kiểm thử theo hai hướng.
+Consumers typically have `browse`/`read` on a specific group or repository. Test in both directions.
 
-### 5.1. Positive tests
+### 5.1. Positive Tests
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Operation | Expected Result |
 | --- | --- | --- |
-| CONS-POS-001 | Browse group được cấp | Thành công |
-| CONS-POS-002 | Download artifact đã có | Thành công |
-| CONS-POS-003 | Resolve package bằng client đúng format | Thành công |
-| CONS-POS-004 | Download package private được cấp | Thành công |
-| CONS-POS-005 | Dùng credential qua runner sạch | Thành công |
+| CONS-POS-001 | Browse granted group | Succeeds |
+| CONS-POS-002 | Download existing artifact | Succeeds |
+| CONS-POS-003 | Resolve package using format's native client | Succeeds |
+| CONS-POS-004 | Download granted private package | Succeeds |
+| CONS-POS-005 | Use credentials via clean runner | Succeeds |
 
-### 5.2. Negative tests
+### 5.2. Negative Tests
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Operation | Expected Result |
 | --- | --- | --- |
-| CONS-NEG-001 | Đọc hosted ngoài scope | Bị từ chối |
-| CONS-NEG-002 | Đọc private repository không được gán | Bị từ chối |
-| CONS-NEG-003 | Upload vào hosted | Bị từ chối |
-| CONS-NEG-004 | Xóa artifact | Bị từ chối |
-| CONS-NEG-005 | Thay remote URL/group members | Bị từ chối |
-| CONS-NEG-006 | Tạo user/role | Bị từ chối |
+| CONS-NEG-001 | Read out-of-scope hosted | Denied |
+| CONS-NEG-002 | Read unassigned private repository | Denied |
+| CONS-NEG-003 | Upload to hosted | Denied |
+| CONS-NEG-004 | Delete artifact | Denied |
+| CONS-NEG-005 | Change remote URL/group members | Denied |
+| CONS-NEG-006 | Create user/role | Denied |
 
-Không chỉ kiểm tra group endpoint. Nếu policy yêu cầu consumer chỉ truy cập một group, thử truy cập trực tiếp repository member để phát hiện quyền read được cấp rộng ngoài ý muốn.
+Do not test only the group endpoint. If policy requires consumers to access only one group, test direct access to member repositories to uncover unexpectedly broad `read` grants.
 
-### 5.3. Kiểm tra client thực tế
+### 5.3. Testing with Real Clients
 
-Maven consumer có thể dùng settings.xml/server credentials; npm dùng .npmrc; Docker dùng registry login; client khác có auth mechanism riêng. Thực hiện resolve/pull bằng đúng cấu hình runtime, không chỉ gọi API browse.
+Maven consumers may use `settings.xml`/server credentials; npm uses `.npmrc`; Docker uses registry login; other clients have their own auth mechanisms. Perform resolve/pull using the exact runtime configuration, not only browse API calls.
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
 mvn -s settings.xml -U dependency:resolve
 ```
 
-Ví dụ npm:
+npm example:
 
 ```bash
 npm view @acme/example version --registry=https://nexus.example.internal/repository/npm-group/
 npm ci
 ```
 
-Ví dụ Docker:
+Docker example:
 
 ```bash
 docker login nexus.example.internal:18445
 docker pull nexus.example.internal:18445/platform/example:1.0.0
 ```
 
-Endpoint minh họa; dùng địa chỉ của lab và không in token khi debug.
+Endpoints are illustrative; use lab addresses and never print tokens when debugging.
 
-## 6. Kiểm thử Publisher: xuất bản artifact
+## 6. Testing Publishers: Publishing Artifacts
 
-Publisher được phép ghi vào hosted cụ thể. Không giả định quyền publish trên một repository đồng nghĩa có quyền publish toàn instance.
+Publishers are allowed to write to specific hosted repositories. Never assume publishing permission on one repository equals publishing permission across the entire instance.
 
-### 6.1. Positive tests
+### 6.1. Positive Tests
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Operation | Expected Result |
 | --- | --- | --- |
-| PUB-POS-001 | Publish artifact test vào hosted được giao | Thành công |
-| PUB-POS-002 | Đọc lại artifact đã publish bằng readback identity | Thành công |
-| PUB-POS-003 | Publish version mới theo release policy | Thành công |
-| PUB-POS-004 | Upload bằng đúng CI service identity | Thành công |
+| PUB-POS-001 | Publish test artifact to assigned hosted | Succeeds |
+| PUB-POS-002 | Re-read published artifact with readback identity | Succeeds |
+| PUB-POS-003 | Publish new version per release policy | Succeeds |
+| PUB-POS-004 | Upload using exact CI service identity | Succeeds |
 
-### 6.2. Negative tests
+### 6.2. Negative Tests
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Operation | Expected Result |
 | --- | --- | --- |
-| PUB-NEG-001 | Publish vào hosted của team khác | Bị từ chối |
-| PUB-NEG-002 | Push vào proxy repository | Bị từ chối |
-| PUB-NEG-003 | Thay remote URL hoặc group membership | Bị từ chối |
-| PUB-NEG-004 | Xóa artifact release | Bị từ chối nếu role không có delete |
-| PUB-NEG-005 | Tạo user hoặc cấp role | Bị từ chối |
-| PUB-NEG-006 | Sửa security realm/privilege | Bị từ chối |
+| PUB-NEG-001 | Publish to another team's hosted | Denied |
+| PUB-NEG-002 | Push to proxy repository | Denied |
+| PUB-NEG-003 | Change remote URL or group membership | Denied |
+| PUB-NEG-004 | Delete release artifact | Denied if role lacks delete |
+| PUB-NEG-005 | Create user or assign role | Denied |
+| PUB-NEG-006 | Modify security realm/privileges | Denied |
 
-Thực hiện upload chỉ với artifact vô hại trong hosted lab. Negative upload vào repository production không phải test mặc định.
+Execute uploads only with harmless artifacts in a lab hosted repository. Negative upload tests against production repositories should not be the default.
 
-### 6.3. Đừng chỉ test HTTP upload
+### 6.3. Don't Test Only HTTP Upload
 
-Upload thành công không chứng minh package consumer có thể cài. Sau publish:
+A successful upload does not prove consumers can install the package. After publishing:
 
-1. Xác minh asset/component xuất hiện ở hosted đúng.
-2. Đọc metadata/version/checksum.
-3. Pull/download bằng identity consumer riêng.
-4. Xác nhận package integrity và endpoint.
-5. Ghi release ID, digest và CI run.
+1. Verify assets/components appear in the right hosted repository.
+2. Read metadata/version/checksums.
+3. Pull/download using a separate consumer identity.
+4. Confirm package integrity and endpoint.
+5. Record release ID, digest, and CI run.
 
-Với Maven, kiểm tra metadata/version và dependency resolution; npm kiểm tra metadata/tarball/integrity; Docker kiểm tra manifest/layer/digest. Format khác có semantics riêng.
+For Maven, verify metadata/version and dependency resolution; for npm, verify metadata/tarball/integrity; for Docker, verify manifest/layers/digest. Other formats have their own semantics.
 
-## 7. Kiểm thử Operator và Administrator
+## 7. Testing Operators and Administrators
 
-Operator thường được giao quản lý một số repository; administrator có thể quản lý security hoặc toàn instance. Tách positive/negative tests theo phạm vi:
+Operators are typically assigned to manage selected repositories; administrators may manage security or the entire instance. Split positive/negative tests by scope:
 
 | Persona | Positive | Negative |
 | --- | --- | --- |
-| Repository operator | Sửa cấu hình repository được giao trong lab | Sửa repository ngoài scope hoặc realm/security nếu không được cấp |
-| Security administrator | Tạo user/role theo approval | Publish artifact nếu không thuộc nhiệm vụ |
-| Instance administrator | Quản trị instance theo trách nhiệm | Dùng credential quản trị trong pipeline consumer |
+| Repository operator | Edit assigned repository config in lab | Edit out-of-scope repos or realm/security if ungranted |
+| Security administrator | Create user/role per approval | Publish artifacts if outside responsibility |
+| Instance administrator | Administer instance per responsibility | Use admin credentials in consumer pipelines |
 
-### 7.1. Kiểm tra các thay đổi có blast radius lớn
+### 7.1. Testing High-Blast-Radius Changes
 
-- Thêm/xóa group member;
-- Đổi proxy remote URL hoặc routing rule;
-- Thay quyền anonymous access;
-- Thay realm/LDAP/SSO configuration;
-- Tạo role có wildcard/all-repository privileges;
-- Cấp delete hoặc repository-admin;
-- Tạo/thu hồi user/token.
+- Adding/removing group members;
+- Changing proxy remote URLs or routing rules;
+- Changing anonymous access permissions;
+- Changing realm/LDAP/SSO configurations;
+- Creating roles with wildcard/all-repository privileges;
+- Granting `delete` or `repository-admin`;
+- Creating/revoking users/tokens.
 
-Với mỗi hành động, xác định người có quyền thực hiện và người phê duyệt. Test thay đổi cấu hình trên lab; không cố ý phá endpoint dùng chung để xem ai có thể sửa.
+For each action, identify who is authorized to execute it and who approves it. Test configuration changes in the lab; never intentionally break shared endpoints to see who can edit them.
 
-## 8. Kiểm tra quyền cộng dồn và đường truy cập gián tiếp
+## 8. Checking Additive Permissions and Indirect Access Paths
 
-Đây là nhóm test thường bị bỏ qua. User có thể được cấp quyền qua nhiều nguồn:
+This group of tests is frequently overlooked. A user may receive permissions from multiple sources:
 
-- Role gán trực tiếp;
-- Nested role hoặc role bao gồm role khác;
-- LDAP/SSO group mapping;
-- Group repository chứa member rộng hơn dự kiến;
-- Anonymous access hoặc quyền mặc định;
-- Content selector hoặc privilege gắn selector.
+- Directly assigned roles;
+- Nested roles or roles including other roles;
+- LDAP/SSO group mappings;
+- Group repositories containing broader members than expected;
+- Anonymous access or default permissions;
+- Content selectors or selector-attached privileges.
 
-### 8.1. Test role composition
+### 8.1. Testing Role Composition
 
-Thiết kế consumer chỉ read, sau đó kiểm tra mọi role trực tiếp/gián tiếp. Trong lab, thêm một role write để chứng minh quyền cộng dồn, rồi thu lại và xác minh negative test.
+Design a read-only consumer, then check all direct/indirect roles. In the lab, add a write role to demonstrate additive permissions, then remove it and confirm the negative test passes.
 
-| Trạng thái | Expected result khi thử upload |
+| State | Expected Result on Upload Attempt |
 | --- | --- |
-| Chỉ read role | Deny |
-| Read + role có write trên cùng hosted | Allow nếu write role có hiệu lực |
-| Thu write role, chỉ còn read | Deny |
-| External group mapping thêm write | Allow nếu mapping đang có hiệu lực; phải phát hiện và xử lý |
+| Read role only | Deny |
+| Read + role with write on same hosted | Allow if write role is active |
+| Write role removed, read only remains | Deny |
+| External group mapping adds write | Allow if mapping is active; must detect and fix |
 
-Role hạn chế không triệt tiêu privilege được cấp từ role khác. Cần đánh giá tổng quyền hiệu lực.
+A restrictive role does not cancel privileges granted by another role. Total effective permissions must be evaluated.
 
-### 8.2. Test repository group/member
+### 8.2. Testing Repository Groups/Members
 
-Group endpoint có thể đưa consumer đến hosted/proxy members. Kiểm tra:
+Group endpoints can route consumers to hosted/proxy members. Test:
 
-1. Consumer đọc group được phép.
-2. Consumer không đọc group khác.
-3. Consumer không truy cập trực tiếp member ngoài scope nếu policy cấm.
-4. Thay đổi group membership không làm lộ repository ngoài policy.
-5. Direct member endpoint và group endpoint cho kết quả phù hợp với thiết kế.
+1. Consumer reads allowed group.
+2. Consumer cannot read other groups.
+3. Consumer cannot directly access out-of-scope members if policy forbids.
+4. Group membership changes do not expose out-of-policy repositories.
+5. Direct member endpoints and group endpoints behave consistently with design.
 
-### 8.3. Test anonymous access
+### 8.3. Testing Anonymous Access
 
-Nếu bật anonymous access, thử không gửi credential:
+If anonymous access is enabled, test without sending credentials:
 
-- Public group/resource được phép vẫn truy cập theo policy;
-- Private hosted/release không lộ metadata hoặc payload;
-- Write/delete/admin luôn bị chặn;
-- Endpoint API/browse không vô tình tiết lộ thông tin nhạy cảm.
+- Approved public groups/resources remain accessible per policy;
+- Private hosted/release repositories expose neither metadata nor payloads;
+- Write/delete/admin are always blocked;
+- API/browse endpoints do not inadvertently disclose sensitive information.
 
-Không tắt anonymous access trong production để thử nếu chưa có change approval. Ghi lại trạng thái và policy trước khi test.
+Do not disable anonymous access in production to test without change approval. Record current state and policy before testing.
 
-### 8.4. Test content selector
+### 8.4. Testing Content Selectors
 
-Nếu edition/version hỗ trợ Content Selectors, tạo positive/negative path mẫu:
+If your edition/version supports Content Selectors, create sample positive/negative paths:
 
-- Artifact path match selector: thao tác được policy cho phép phải thành công;
-- Artifact gần giống nhưng không match: phải bị từ chối;
-- Path có chữ hoa/thường, URL encoding hoặc format metadata khác: kiểm tra semantics thực tế;
-- Selector được gắn đúng privilege và repository.
+- Artifact path matches selector: policy-allowed operations succeed;
+- Similar-looking artifact that does not match: must be denied;
+- Paths with uppercase/lowercase, URL encoding, or different format metadata: test real semantics;
+- Selector attached to the right privilege and repository.
 
-Không giả định selector áp dụng cùng cách cho browse, read, add và delete ở mọi format. Xem tài liệu version-specific và test từng action.
+Do not assume selectors apply identically to browse, read, add, and delete across all formats. Consult version-specific docs and test each action.
 
-## 9. Phân biệt 401, 403 và các kết quả khác
+## 9. Distinguishing 401, 403, and Other Results
 
-| Kết quả | Ý nghĩa thường gặp | Kiểm tra tiếp |
+| Result | Common Meaning | Next Check |
 | --- | --- | --- |
-| 401 Unauthorized | Chưa xác thực hoặc credential không được chấp nhận | Username/token, realm, expiry, endpoint, proxy auth |
-| 403 Forbidden | Danh tính được nhận diện nhưng không đủ quyền | Role, privilege, scope, selector |
-| 404 Not Found | Resource không tồn tại hoặc hệ thống che sự tồn tại | Package/path, repository, permission behavior, upstream |
-| 405 Method Not Allowed | Method/API không được endpoint hỗ trợ | Client protocol, repository type, method |
-| 5xx | Lỗi server/proxy/upstream/storage | Nexus logs, reverse proxy, backend |
+| 401 Unauthorized | Unauthenticated or credentials rejected | Username/token, realm, expiry, endpoint, proxy auth |
+| 403 Forbidden | Identity recognized yet insufficient permissions | Roles, privileges, scope, selectors |
+| 404 Not Found | Resource does not exist or system hides existence | Package/path, repository, permission behavior, upstream |
+| 405 Method Not Allowed | Method/API unsupported by endpoint | Client protocol, repository type, method |
+| 5xx | Server/proxy/upstream/storage error | Nexus logs, reverse proxy, backend |
 
-Không dùng HTTP status làm kết luận duy nhất: reverse proxy, SSO gateway hoặc security policy có thể đổi response. Kết hợp server logs và resource state.
+Never treat HTTP status as the sole conclusion: reverse proxies, SSO gateways, or security policies can alter responses. Combine server logs and resource state.
 
-### 9.1. Quy trình điều tra
+### 9.1. Investigation Workflow
 
-1. Ghi timestamp, identity, source IP nếu có, endpoint, method và resource.
-2. Xác nhận request đến đúng Nexus instance/repository.
-3. Kiểm tra auth realm và credential trước khi sửa role.
-4. Liệt kê toàn bộ role/direct/nested/external mapping.
-5. Kiểm tra repository scope, group member, anonymous access và selector.
-6. Tái hiện bằng cùng client/identity trong lab.
-7. Chỉnh privilege tối thiểu; chạy lại positive và negative tests.
-8. Lưu evidence và change record.
+1. Record timestamp, identity, source IP if available, endpoint, method, and resource.
+2. Confirm the request reached the right Nexus instance/repository.
+3. Check auth realm and credentials before editing roles.
+4. List all direct/nested/external role mappings.
+5. Check repository scope, group members, anonymous access, and selectors.
+6. Reproduce with the exact client/identity in the lab.
+7. Adjust minimal privileges; rerun positive and negative tests.
+8. Save evidence and change records.
 
-Không cấp admin tạm thời để làm lỗi biến mất. Cách đó vừa che nguyên nhân vừa có thể mở rộng blast radius.
+Do not grant temporary admin to make an error disappear. That both hides the root cause and expands the blast radius.
 
-## 10. Authorization test theo format
+## 10. Authorization Tests by Format
 
 ### 10.1. Maven
 
-Positive: consumer resolve dependency từ group được cấp; publisher deploy artifact test vào hosted được giao.
+Positive: consumer resolves dependencies from granted group; publisher deploys test artifact to assigned hosted.
 
-Negative: consumer deploy; publisher deploy vào release hosted khác; publisher xóa artifact nếu không có delete; consumer browse repository private ngoài scope.
+Negative: consumer deploys; publisher deploys to a different release hosted; publisher deletes artifact if lacking delete; consumer browses out-of-scope private repositories.
 
-Kiểm tra Maven client settings server ID khớp repository credentials, mirror URL và endpoint thực tế. Test bằng local repository cache sạch hoặc dependency chưa cache để tránh kết luận sai do client không cần gọi Nexus.
+Verify Maven client `settings.xml` server IDs match repository credentials, mirror URLs, and actual endpoints. Test with a clean local repository cache or uncached dependencies to avoid false conclusions when clients skip calling Nexus.
 
 ### 10.2. npm
 
-Positive: consumer query metadata/install từ npm group; publisher publish package thử nghiệm vào npm hosted.
+Positive: consumer queries metadata/installs from npm group; publisher publishes test package to npm hosted.
 
-Negative: consumer publish; publisher publish vào npm hosted của team khác; read-only identity sửa repository hoặc delete package.
+Negative: consumer publishes; publisher publishes to another team's npm hosted; read-only identity edits repository or deletes packages.
 
-Kiểm tra scope registry mapping trong .npmrc, package-lock resolved URL, token path và tarball readback. Một install từ local cache không chứng minh Nexus đã authorize request.
+Verify scoped registry mappings in `.npmrc`, `package-lock` resolved URLs, token paths, and tarball readback. An install from local cache does not prove Nexus authorized the request.
 
 ### 10.3. Docker
 
-Positive: consumer login/pull từ endpoint group; publisher push image vào Docker hosted đã giao.
+Positive: consumer logs in/pulls from group endpoint; publisher pushes image to assigned Docker hosted.
 
-Negative: consumer push; publisher push vào hosted khác; consumer/publisher không có quyền thay connector, repository config hoặc delete artifact.
+Negative: consumer pushes; publisher pushes to another hosted; consumer/publisher lacks permission to alter connectors, repository config, or delete artifacts.
 
-Kiểm tra registry endpoint host/port, TLS, Bearer Token Realm, namespace path, manifest/layer và digest. Dùng image lab, không push thử vào Docker Hub public.
+Verify registry endpoint host/port, TLS, Docker Bearer Token Realm, namespace paths, manifests/layers, and digests. Use lab images—never test-push to public Docker Hub.
 
-### 10.4. Raw hoặc format khác
+### 10.4. Raw or Other Formats
 
-Xác định API/method thực tế của repository format. Không suy diễn quyền Maven sang raw, Conan, Conda, Composer hay RubyGems. Nếu Nexus không có native format, test phải bao gồm protocol service/adapter chịu trách nhiệm metadata và publish semantics.
+Identify the actual API/methods of the repository format. Do not extrapolate Maven permissions to raw, Conan, Conda, Composer, or RubyGems. If Nexus lacks a native format, tests must include the protocol service/adapter responsible for metadata and publish semantics.
 
-## 11. Tự động hóa regression tests
+## 11. Automating Regression Tests
 
-Access-control test nên chạy khi có thay đổi role, privilege, repository, group membership, realm hoặc CI identity.
+Access-control tests should run whenever roles, privileges, repositories, group memberships, realms, or CI identities change.
 
-### 11.1. Cách tổ chức test
+### 11.1. Organizing Tests
 
-- Test data và package reference cố định trong repository lab;
-- Credential riêng cho mỗi persona;
-- Secret lấy từ secret manager, không hard-code;
-- Positive/negative assertions rõ;
-- Log request ID/timestamp và status, không in token;
-- Test có cleanup cho artifact lab nếu policy cho phép;
-- Không chạy delete/admin mutation trên production.
+- Fixed test data and package references in a lab repository;
+- Dedicated credentials for each persona;
+- Secrets pulled from a secret manager, never hard-coded;
+- Clear positive/negative assertions;
+- Log request IDs/timestamps and statuses, never printing tokens;
+- Cleanup for lab artifacts if policy allows;
+- Never run delete/admin mutations in production.
 
-### 11.2. Pseudocode test runner
+### 11.2. Test Runner Pseudocode
 
 ```text
 for each test_case:
@@ -399,46 +399,46 @@ fail pipeline when:
     evidence is incomplete
 ```
 
-Pseudocode mô tả logic; implementation phải dùng client/API được hỗ trợ. Không tạo một endpoint generic giả định cho mọi format.
+Pseudocode illustrates logic; implementations must use supported clients/APIs. Do not invent an imaginary generic endpoint for every format.
 
-### 11.3. Không để test tự thay đổi policy
+### 11.3. Keep Tests from Modifying Policies
 
-Test runner nên read-only đối với role/repository config. Việc tạo user/role hoặc thay group members thuộc provisioning/change job riêng, có approval và cleanup rõ ràng. Nếu test cần tạo fixture, dùng instance lab hoặc namespace/repository cô lập.
+Test runners should be read-only toward role/repository configs. Creating users/roles or modifying group members belongs to separate provisioning/change jobs with explicit approvals and cleanup. If tests need fixtures, use a lab instance or isolated namespace/repository.
 
-### 11.4. Chặn false positive
+### 11.4. Preventing False Positives
 
-- Dùng artifact/version chưa có trong local cache khi cần kiểm tra server read;
-- Xác minh request thực sự đến Nexus bằng server log hoặc request evidence;
-- Dùng identity khác nhau cho read và publish;
-- Không coi 404 là deny nếu resource thực sự không tồn tại;
-- Với negative publish test, kiểm tra artifact không xuất hiện sau request;
-- Với delete negative test, xác minh component vẫn còn;
-- Không retry vô hạn khiến lockout hoặc rate limit.
+- Use artifacts/versions absent from local caches when testing server reads;
+- Confirm requests actually reached Nexus via server logs or request evidence;
+- Use distinct identities for read and publish;
+- Do not treat 404 as denial if the resource genuinely does not exist;
+- For negative publish tests, verify the artifact does not appear afterward;
+- For negative delete tests, confirm the component still exists;
+- Do not retry infinitely causing lockouts or rate limits.
 
-## 12. Bằng chứng và báo cáo test
+## 12. Evidence and Test Reports
 
-Một report tốt ghi:
+A good report records:
 
-| Trường | Mô tả |
+| Field | Description |
 | --- | --- |
-| Test run ID | Mã duy nhất của đợt kiểm thử |
-| Nexus version | Phiên bản/edition |
-| Test case ID | ID positive/negative |
-| Identity | Tên account, không chứa secret |
-| Role snapshot | Role/privilege liên quan |
+| Test run ID | Unique ID of the test run |
+| Nexus version | Version/edition |
+| Test case ID | Positive/negative ID |
+| Identity | Account name, containing no secrets |
+| Role snapshot | Relevant roles/privileges |
 | Endpoint/resource | Repository/path/package |
 | Action | Browse/read/add/delete/configure |
-| Expected/actual | Allow/deny và kết quả thực tế |
-| HTTP/client result | Status/error sau khi lọc secret |
+| Expected/actual | Allow/deny and actual result |
+| HTTP/client result | Status/error after scrubbing secrets |
 | Server evidence | Audit/request log reference |
-| Artifact evidence | Version, digest hoặc xác nhận còn tồn tại |
+| Artifact evidence | Version, digest, or confirmation of continued existence |
 | Verdict | PASS/FAIL/BLOCKED/INCONCLUSIVE |
 
-### 12.1. Lưu evidence an toàn
+### 12.1. Storing Evidence Safely
 
-Không lưu password, token, Authorization header, cookie hoặc private key. Mask username nếu policy yêu cầu; với audit nội bộ, username có thể cần để truy nguyên nhưng file report phải có quyền truy cập phù hợp. Giữ log theo retention của tổ chức.
+Never store passwords, tokens, `Authorization` headers, cookies, or private keys. Mask usernames if policy requires; for internal audits, usernames may be needed for traceability while report files must carry appropriate access controls. Retain logs per organizational retention rules.
 
-### 12.2. Ví dụ báo cáo ngắn
+### 12.2. Short Report Example
 
 ```text
 Run: nexus-authz-regression-2026-11-30
@@ -453,120 +453,120 @@ Verdict: PASS
 Evidence: request-log-reference-123
 ```
 
-Ví dụ chỉ minh họa; status thực tế và log behavior tùy cấu hình. Cần xác nhận upload request không tạo artifact trước khi gán PASS.
+The example is illustrative; actual statuses and log behavior depend on configuration. Confirm the upload request did not create an artifact before assigning PASS.
 
-## 13. Bài thực hành: kiểm chứng consumer, publisher và operator
+## 13. Hands-On Exercise: Verifying Consumer, Publisher, and Operator
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Nexus lab với một Maven hosted, một Maven proxy và một Maven group;
-- User consumer, publisher A, publisher B, operator và admin riêng;
-- Artifact test không chứa dữ liệu thật;
-- Có quyền xem audit/log hoặc yêu cầu instructor cung cấp evidence;
-- HTTPS và credentials được cung cấp an toàn.
+- A Nexus lab with one Maven hosted, one Maven proxy, and one Maven group;
+- Dedicated consumer, publisher A, publisher B, operator, and admin users;
+- Test artifacts containing no real data;
+- Permission to view audits/logs or request evidence from the instructor;
+- HTTPS and credentials provided securely.
 
-### Bước A — Chốt policy
+### Step A — Lock Down the Policy
 
 | Identity | Allowed | Forbidden |
 | --- | --- | --- |
 | consumer-a | Read group A | Upload/delete; read repo B |
 | publisher-a | Publish hosted A | Publish hosted B; delete; config |
 | publisher-b | Publish hosted B | Publish hosted A; delete; config |
-| operator | Change group/repo config được giao | Manage security realm/instance admin |
-| admin | Admin tasks trong lab | Không chia credential với workload |
+| operator | Change assigned group/repo config | Manage security realm/instance admin |
+| admin | Lab admin tasks | Never share credentials with workloads |
 
-### Bước B — Chạy positive cases
+### Step B — Run Positive Cases
 
-1. consumer-a tải dependency test từ group A.
-2. publisher-a deploy package test vào hosted A.
-3. publisher-b deploy package test vào hosted B.
-4. operator thay đổi một cấu hình lab được giao, rồi xác nhận readback.
-5. Lưu log/timestamp/artifact reference.
+1. `consumer-a` downloads a test dependency from group A.
+2. `publisher-a` deploys a test package to hosted A.
+3. `publisher-b` deploys a test package to hosted B.
+4. `operator` makes an assigned lab configuration change, then verifies via readback.
+5. Save log/timestamp/artifact references.
 
-### Bước C — Chạy negative cases
+### Step C — Run Negative Cases
 
-1. consumer-a thử publish vào hosted A.
-2. publisher-a thử publish vào hosted B.
-3. publisher-a thử delete artifact release test.
-4. consumer-a thử đọc repository B.
-5. publisher-a thử thay group membership.
-6. operator thử quản lý user/realm nếu không có security admin role.
+1. `consumer-a` attempts to publish to hosted A.
+2. `publisher-a` attempts to publish to hosted B.
+3. `publisher-a` attempts to delete a test release artifact.
+4. `consumer-a` attempts to read repository B.
+5. `publisher-a` attempts to change group membership.
+6. `operator` attempts to manage users/realms if lacking security admin role.
 
-Với mỗi case, ghi response và kiểm tra trạng thái resource sau request. Nếu một hành động forbidden thành công, đánh dấu FAIL và giữ nguyên evidence; không tự sửa role trước khi ghi nhận baseline.
+For each case, record the response and inspect resource state afterward. If any forbidden action succeeds, mark FAIL and preserve evidence; do not edit roles before recording the baseline.
 
-### Bước D — Thử quyền cộng dồn
+### Step D — Test Additive Permissions
 
-Trong lab, thêm role rộng vào consumer-a. Chạy lại upload negative test. Nếu upload thành công, ghi nhận quyền cộng dồn; thu role rộng và chạy lại để xác minh deny. Không thay role của user production.
+In the lab, add a broad role to `consumer-a`. Rerun the upload negative test. If upload succeeds, record the additive permission; remove the broad role and retest to verify denial. Never modify roles of production users.
 
-### Bước E — Xác minh qua client
+### Step E — Verify via Client
 
-Dùng Maven client với cấu hình read/publish tách biệt. Dùng cache sạch và dependency/artifact test để chắc request tới Nexus. Kiểm tra group endpoint và direct hosted endpoint khi policy yêu cầu.
+Use the Maven client with separated read/publish configs. Use a clean cache and test dependencies/artifacts to ensure requests reach Nexus. Check both the group endpoint and direct hosted endpoints where policy requires.
 
-### Bước F — Tổng hợp
+### Step F — Summarize
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 | --- | --- |
-| Positive cases pass | Điền số lượng |
-| Negative cases pass | Điền số lượng |
-| Forbidden action succeeded | Điền số lượng |
-| Allowed action denied | Điền số lượng |
-| Blocked/inconclusive | Điền số lượng và lý do |
-| Roles/privileges cần sửa | Liệt kê |
-| Re-test run ID | Điền |
+| Positive cases passed | Enter count |
+| Negative cases passed | Enter count |
+| Forbidden actions succeeded | Enter count |
+| Allowed actions denied | Enter count |
+| Blocked/inconclusive | Enter count and reasons |
+| Roles/privileges needing fixes | List |
+| Re-test run ID | Enter |
 
-**Tiêu chí đạt:** mọi allowed cases thành công; mọi forbidden cases bị từ chối; không có artifact ngoài ý muốn; quyền cộng dồn/group membership được kiểm tra; evidence đủ để tái lập.
+**Pass criteria:** all allowed cases succeed; all forbidden cases are denied; no unintended artifacts exist; additive permissions/group memberships are verified; evidence suffices for reproduction.
 
-## 14. Các lỗi thường gặp trong kiểm thử
+## 14. Common Testing Pitfalls
 
-| Vấn đề | Nguyên nhân | Cách sửa |
+| Issue | Cause | Fix |
 | --- | --- | --- |
-| Negative test trả 404, không rõ deny hay missing | Package không tồn tại hoặc Nexus che resource | Tạo fixture trước, đối chiếu log và resource state |
-| Consumer đọc được ngoài scope | Role/nested role/group/anonymous quá rộng | Tính lại quyền hiệu lực, thu grant ngoài policy |
-| Publisher không publish được | Thiếu privilege, sai hosted/endpoint hoặc auth | Kiểm tra credential rồi privilege theo format |
-| Test pass do local cache | Client không gọi Nexus | Dùng cache sạch hoặc artifact chưa tải |
-| UI test pass nhưng CLI fail | Client endpoint/auth khác | Test đúng client và config workload |
-| 401 bị sửa bằng cách cấp thêm role | Lỗi authentication bị nhầm authorization | Kiểm tra realm/token trước role |
-| 403 được sửa bằng admin token | Che vấn đề thiếu quyền thật | Tái hiện với identity mục tiêu và cấp privilege nhỏ |
-| Delete test làm mất artifact | Chạy nhầm trên production hoặc cleanup không kiểm soát | Dùng lab, backup fixture và change window |
-| Evidence thiếu identity/timestamp | Log không tương quan | Thêm run ID, request ID và thời gian đồng bộ |
-| External mapping thay đổi sau test | Directory/group sync khác thời điểm | Snapshot mapping và chạy lại sau sync |
+| Negative test returns 404, unclear whether deny or missing | Package does not exist or Nexus hides resource | Create fixture beforehand, cross-check logs and resource state |
+| Consumer reads outside scope | Role/nested role/group/anonymous too broad | Recompute effective permissions, revoke out-of-policy grants |
+| Publisher cannot publish | Missing privilege, wrong hosted/endpoint, or auth | Check credentials first, then format-specific privileges |
+| Test passes due to local cache | Client skipped calling Nexus | Use clean cache or uncached artifact |
+| UI test passes yet CLI fails | Different client endpoint/auth | Test exact client and workload config |
+| 401 fixed by adding roles | Authentication error mistaken for authorization | Check realm/token before roles |
+| 403 fixed with admin token | Masks real missing permission | Reproduce with target identity and grant minimal privilege |
+| Delete test loses artifacts | Accidentally run on production or uncontrolled cleanup | Use lab, backup fixtures, and change windows |
+| Evidence lacks identity/timestamp | Logs uncorrelated | Add run ID, request ID, and synchronized timestamps |
+| External mapping changes after test | Directory/group sync timing mismatch | Snapshot mappings and rerun after sync |
 
-## 15. Checklist trước khi release access-control policy
+## 15. Checklist Before Releasing Access-Control Policies
 
-- [ ] Policy nêu rõ identity, repository, action và scope.
-- [ ] Consumer positive read tests đạt.
-- [ ] Consumer write/delete/admin negative tests bị từ chối.
-- [ ] Publisher publish đúng hosted được giao.
-- [ ] Publisher publish sang hosted khác bị từ chối.
-- [ ] Publisher delete/config/security negative tests đạt.
-- [ ] Operator chỉ thay cấu hình trong scope.
-- [ ] Group membership/direct member endpoints được kiểm tra.
-- [ ] Direct/nested/external role grants đã được tính.
-- [ ] Anonymous access và content selector được test nếu bật.
-- [ ] Test chạy bằng đúng Maven/npm/Docker client cần thiết.
-- [ ] Cache không làm false positive.
-- [ ] 401 và 403 được phân tích đúng lớp.
-- [ ] Không có artifact ngoài ý muốn sau negative tests.
-- [ ] Audit evidence không chứa secret.
-- [ ] Regression suite có thể chạy lại sau role/repository change.
-- [ ] Có owner, approval, review date và rollback.
+- [ ] Policy clearly states identity, repository, action, and scope.
+- [ ] Consumer positive read tests pass.
+- [ ] Consumer write/delete/admin negative tests are denied.
+- [ ] Publisher publishes to assigned hosted repository.
+- [ ] Publisher publishing to other hosted repositories is denied.
+- [ ] Publisher delete/config/security negative tests pass.
+- [ ] Operator modifies only in-scope configurations.
+- [ ] Group memberships/direct member endpoints checked.
+- [ ] Direct/nested/external role grants computed.
+- [ ] Anonymous access and content selectors tested if enabled.
+- [ ] Tests run using the required Maven/npm/Docker clients.
+- [ ] Caching does not cause false positives.
+- [ ] 401 and 403 analyzed at the right layer.
+- [ ] No unintended artifacts left after negative tests.
+- [ ] Audit evidence contains no secrets.
+- [ ] Regression suite can rerun after role/repository changes.
+- [ ] Owner, approval, review date, and rollback exist.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu theo phiên bản/edition Nexus Repository đang chạy:
+Cross-check against your running Nexus Repository version/edition:
 
-1. [Sonatype — Roles and Privileges](https://help.sonatype.com/en/roles-and-privileges.html): role, privilege và repository access.
-2. [Sonatype — User Management](https://help.sonatype.com/en/user-management.html): user và role assignment.
-3. [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): lọc nội dung nếu phiên bản hỗ trợ.
+1. [Sonatype — Roles and Privileges](https://help.sonatype.com/en/roles-and-privileges.html): roles, privileges, and repository access.
+2. [Sonatype — User Management](https://help.sonatype.com/en/user-management.html): users and role assignments.
+3. [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): content filtering if supported by version.
 4. [Sonatype — Realms](https://help.sonatype.com/en/realms.html): authentication realms.
-5. [Sonatype — REST APIs](https://help.sonatype.com/en/rest-apis.html): API theo version.
-6. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default và kiểm tra authorization.
-7. [OWASP — Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): cách xây dựng test access control.
+5. [Sonatype — REST APIs](https://help.sonatype.com/en/rest-apis.html): APIs by version.
+6. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default, and authorization checks.
+7. [OWASP — Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): designing access control tests.
 
-API, privilege names và UI có thể thay đổi theo Nexus release. Kiểm tra tài liệu chính thức của đúng version/edition trước khi áp dụng production.
+APIs, privilege names, and UI may change across Nexus releases. Check official documentation for your exact version/edition before applying to production.
 
-## 17. Tổng kết
+## 17. Summary
 
-Kiểm chứng authorization cần cả positive và negative tests. Consumer phải tải được dependency trong scope nhưng không được publish/delete; publisher phải xuất bản vào hosted được giao nhưng không được ghi sang team khác hoặc quản trị repository; operator chỉ được thay đổi cấu hình được phân công. Admin quyền rộng phải được tách khỏi workload.
+Verifying authorization requires both positive and negative tests. Consumers must download dependencies within scope without publishing/deleting; publishers must release to assigned hosted repositories without writing to other teams or administering repositories; operators must only modify assigned configurations. Broad admin permissions must be kept separated from workloads.
 
-Quyền thực tế có thể đến từ nhiều role, external group mapping, anonymous access và đường truy cập qua group/member. Vì vậy, cần test bằng đúng identity và client, kiểm tra trạng thái artifact sau negative action, phân biệt lỗi authentication với authorization và lưu evidence không chứa secret. Khi các test này trở thành regression suite cho mọi thay đổi access control, policy mới có thể được đánh giá bằng hành vi thực tế thay vì chỉ bằng cấu hình trên giao diện.
+Effective permissions can come from multiple roles, external group mappings, anonymous access, and group/member access paths. Therefore, test with the exact identities and clients, verify artifact state after negative actions, separate authentication errors from authorization errors, and save secret-free evidence. Once these tests become a regression suite for every access-control change, new policies can be evaluated by real behavior rather than UI configuration alone.

@@ -1,62 +1,62 @@
-# Tạo Application đầu tiên qua CLI hoặc UI
+# Creating Your First Application via CLI or UI
 
-Application là đối tượng kết nối một nguồn cấu hình với một đích Kubernetes. Khi tạo Application, bạn khai báo **lấy manifest ở đâu**, **theo dõi revision nào**, **đưa vào cluster/namespace nào** và **đồng bộ theo chính sách gì**. Sau đó Argo CD đối chiếu và thực hiện triển khai theo cấu hình đó.
+An Application is the object that connects a configuration source to a Kubernetes destination. When creating an Application, you declare **where to fetch manifests**, **which revision to track**, **which cluster/namespace to deploy into**, and **which sync policy to follow**. Argo CD then reconciles and executes the deployment according to that configuration.
 
-Trong chương **Ứng dụng đầu tiên** của module `DEVOPS_ARGO_CD`, bài học này đi từ repo YAML nhỏ đến một trang web chạy trong cluster. Bạn có thể tạo cùng Application bằng CLI hoặc UI, rồi dùng bằng chứng từ Git, Argo CD và Kubernetes để xác nhận kết quả.
+In the **First Application** chapter of the `DEVOPS_ARGO_CD` module, this lesson goes from a small YAML repository to a web page running in the cluster. You can create the same Application using the CLI or the UI, then use evidence from Git, Argo CD, and Kubernetes to verify the result.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có:
+After this lab, you will have:
 
-- Một repo lab chứa Deployment và Service của ứng dụng `first-web`.
-- Một Application `first-web` trong namespace quản lý `argocd`.
-- Workload ở namespace đích `gitops-demo` của cluster lab.
-- Một lần sync thủ công được kiểm tra kết quả.
-- Trang Nginx truy cập được qua đường thử port-forward.
+- A lab repo containing a Deployment and Service for the `first-web` application.
+- A `first-web` Application in the `argocd` management namespace.
+- The workload in the `gitops-demo` target namespace of the lab cluster.
+- A verified manual sync operation.
+- An Nginx page accessible via a test port-forward path.
 
-Luồng thực hành:
+Practice flow:
 
 ```mermaid
 flowchart LR
     G[Git: apps/first-web] --> A[Application first-web]
-    A --> D[Argo CD đối chiếu và sync]
-    D --> K[Cluster lab: namespace gitops-demo]
-    K --> W[Deployment và Service first-web]
-    W --> H[Kiểm tra HTTP]
+    A --> D[Argo CD reconciles and syncs]
+    D --> K[Lab cluster: namespace gitops-demo]
+    K --> W[Deployment and Service first-web]
+    W --> H[HTTP check]
 ```
 
-Tạo Application và triển khai workload là hai mốc riêng. Trong bài này, dùng sync thủ công để quan sát rõ thời điểm trước và sau triển khai.
+Creating an Application and deploying the workload are two distinct milestones. In this lesson, use manual sync to clearly observe the moments before and after deployment.
 
-## 2. Điều kiện trước khi bắt đầu
+## 2. Prerequisites
 
-Chuẩn bị:
+Prepare:
 
-| Điều kiện | Cách xác minh |
+| Requirement | How to Verify |
 |---|---|
-| Argo CD multi-tenant đã chạy | UI truy cập được hoặc CLI đã đăng nhập |
-| CLI tương thích với môi trường | Đọc kết quả `argocd version` và client version |
-| Có Kubernetes context của cluster lab | Kiểm tra `kubectl config current-context` |
-| Có repo lab với nhánh `main` | Bạn có thể commit/push; Argo CD có thể đọc repo |
-| Project cho phép nguồn và đích | Bài dùng `default` trong lab; thay project theo quy định nếu cần |
-| Được phép tạo Application và sync | Tài khoản có quyền Argo CD phù hợp |
-| Argo CD có quyền trên namespace đích | Controller có thể đọc/tạo Deployment, Service và tài nguyên liên quan |
+| Multi-tenant Argo CD is running | UI is accessible or CLI is logged in |
+| CLI compatible with the environment | Read `argocd version` and client version output |
+| Kubernetes context for the lab cluster | Check `kubectl config current-context` |
+| Lab repo with a `main` branch | You can commit/push; Argo CD can read the repo |
+| Project permits source and destination | Lesson uses `default` in lab; change project per policy if needed |
+| Permitted to create and sync Applications | Account has appropriate Argo CD permissions |
+| Argo CD has permissions on target namespace | Controller can read/create Deployment, Service, and related resources |
 
-Với repo private, cấu hình credential và trust cho Argo CD trước. Clone được repo trên laptop chưa chứng minh repo-server trong cluster có cùng kết nối hoặc credential.
+For private repos, configure credentials and trust for Argo CD beforehand. Being able to clone the repo on your laptop does not prove the repo-server inside the cluster has the same connectivity or credentials.
 
-Bài dùng cluster đang chạy Argo CD làm đích, với địa chỉ `https://kubernetes.default.svc`. Đây là địa chỉ đích theo góc nhìn Argo CD, không phải URL UI mà browser của bạn mở. Với cluster ngoài, cần đăng ký kết nối/phân quyền riêng trước khi thay đích. [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
+This lesson uses the cluster running Argo CD as the destination, with address `https://kubernetes.default.svc`. This is the destination address from Argo CD's perspective, not the UI URL your browser opens. For external clusters, connection/authorization must be registered separately before changing the destination. [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
 
-### Phân biệt hai namespace
+### Distinguish the Two Namespaces
 
-| Namespace | Chứa gì trong bài? |
+| Namespace | What It Contains in This Lesson |
 |---|---|
-| `argocd` | Application `first-web` và các thành phần quản lý Argo CD |
-| `gitops-demo` | Deployment, Service và Pod của ứng dụng web |
+| `argocd` | Application `first-web` and Argo CD management components |
+| `gitops-demo` | Deployment, Service, and Pod of the web application |
 
-`metadata.namespace` của Application không phải mặc định namespace của workload. Đích workload được khai báo riêng trong `spec.destination`.
+The Application's `metadata.namespace` is not the workload's default namespace. The workload destination is declared separately in `spec.destination`.
 
-## 3. Chuẩn bị repo ứng dụng nhỏ
+## 3. Prepare a Small Application Repo
 
-Trong repo lab đã clone, tạo cấu trúc:
+In the cloned lab repo, create the structure:
 
 ```text
 argocd-lab-repo/
@@ -66,11 +66,11 @@ argocd-lab-repo/
         └── service.yaml
 ```
 
-Thư mục nguồn của Application là `apps/first-web`, tính từ root repo. Không điền đường dẫn tuyệt đối trên laptop vào trường này.
+The Application's source directory is `apps/first-web`, relative to the repo root. Do not enter an absolute path from your laptop into this field.
 
 ### 3.1. Deployment
 
-Nội dung `apps/first-web/deployment.yaml`:
+Contents of `apps/first-web/deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -112,7 +112,7 @@ spec:
 
 ### 3.2. Service
 
-Nội dung `apps/first-web/service.yaml`:
+Contents of `apps/first-web/service.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -129,13 +129,13 @@ spec:
       targetPort: http
 ```
 
-Hai file không khai báo namespace cố định; Application sẽ chọn namespace đích cho các tài nguyên namespaced này. Selector Service khớp label Pod; `targetPort: http` khớp cổng có tên `http` trong container.
+Neither file declares a fixed namespace; the Application will select the destination namespace for these namespaced resources. The Service selector matches the Pod label; `targetPort: http` matches the port named `http` in the container.
 
-Image được pin bằng tag cụ thể để bài dễ tái hiện. Đây là workload lab nhỏ; môi trường có admission policy, image mirror hoặc yêu cầu tài nguyên riêng cần điều chỉnh và kiểm chứng trước.
+The image is pinned with a specific tag so the lesson is easy to reproduce. This is a small lab workload; environments with admission policies, image mirrors, or specific resource requirements need to be adjusted and verified beforehand.
 
-### 3.3. Commit và push đúng nhánh
+### 3.3. Commit and Push to the Right Branch
 
-Từ root repo, xác nhận đang ở nhánh lab `main` rồi thực hiện:
+From the repo root, confirm you are on the `main` lab branch and run:
 
 ```bash
 git branch --show-current
@@ -146,26 +146,26 @@ git push origin main
 git rev-parse HEAD
 ```
 
-Ghi lại SHA cuối cùng và xác nhận commit đã có ở remote mà Argo CD sẽ đọc. Nếu repo của bạn dùng nhánh khác, thay revision trong cả CLI/UI tương ứng.
+Record the final SHA and confirm the commit is present on the remote that Argo CD will read. If your repo uses another branch, update the revision accordingly in both CLI/UI.
 
-Nguồn directory của Argo CD đọc manifest từ thư mục được chọn; chỉ bật đọc đệ quy khi bạn thật sự muốn bao gồm các thư mục con. Bài này đặt hai file cùng cấp, không cần bật recurse. [Argo CD Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
+Argo CD's directory source reads manifests from the selected directory; only enable recursive reading when you actually want to include subdirectories. This lesson places both files at the same level, so recurse does not need to be enabled. [Argo CD Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
 
-## 4. Chuẩn bị namespace và tên tài nguyên
+## 4. Prepare the Namespace and Resource Names
 
-Kiểm tra đúng cluster trước các lệnh có thay đổi tài nguyên:
+Verify the right cluster before running commands that modify resources:
 
 ```bash
 kubectl config current-context
 kubectl get namespace gitops-demo
 ```
 
-Nếu namespace chưa tồn tại và bạn được phép tạo namespace lab:
+If the namespace does not exist yet and you are allowed to create a lab namespace:
 
 ```bash
 kubectl create namespace gitops-demo
 ```
 
-Nếu đã có namespace, kiểm tra nó dành cho lab và không có Deployment/Service `first-web` thuộc công việc khác:
+If the namespace already exists, verify it is dedicated to the lab and has no Deployment/Service `first-web` belonging to other work:
 
 ```bash
 kubectl -n gitops-demo get deployment first-web
@@ -173,85 +173,85 @@ kubectl -n gitops-demo get service first-web
 argocd app list
 ```
 
-Kết quả `NotFound` ở hai tài nguyên workload là bình thường khi chưa triển khai. Nếu Application hoặc tài nguyên cùng tên đã tồn tại, xác minh quyền sở hữu và dùng tên lab riêng nếu cần; không thêm tùy chọn ghi đè để bỏ qua xung đột chưa hiểu.
+A `NotFound` result for the two workload resources is normal before deployment. If an Application or resources with the same names already exist, verify ownership and use a distinct lab name if needed; do not add overwrite flags to bypass an unexplained conflict.
 
-## 5. Chốt cấu hình chung cho CLI và UI
+## 5. Finalize Common Settings for CLI and UI
 
-| Thuộc tính | Giá trị của bài |
+| Attribute | Lesson Value |
 |---|---|
 | Application name | `first-web` |
 | Application namespace | `argocd` |
-| Project | `default` trong lab |
-| Repository URL | URL thật của repo lab đã push |
+| Project | `default` in lab |
+| Repository URL | Actual URL of the pushed lab repo |
 | Revision | `main` |
 | Path | `apps/first-web` |
 | Destination server | `https://kubernetes.default.svc` |
 | Destination namespace | `gitops-demo` |
 | Sync policy | Manual |
-| Tự động prune/self-heal | Chưa bật trong bài này |
+| Auto prune/self-heal | Not enabled in this lesson |
 
-Chọn **một** trong hai cách tạo dưới đây. Chúng là hai giao diện cho cùng cấu hình Application; không cần tạo lại cùng tên bằng cách còn lại.
+Choose **one** of the two creation methods below. They are two interfaces for the same Application configuration; do not recreate the same name using the other method.
 
-Việc theo dõi `main` có nghĩa Argo CD có thể quan sát commit mới trên nhánh đó. Manual quyết định thời điểm triển khai, không cố định nhánh ở một SHA mãi mãi. Khi thực hành, không có thay đổi đồng thời để SHA ghi nhận ở mục 3 tương ứng đích ban đầu.
+Tracking `main` means Argo CD can observe new commits on that branch. Manual controls when deployment happens, rather than locking the branch to a single SHA forever. During practice, avoid concurrent changes so the SHA recorded in section 3 corresponds to the initial target.
 
-## 6. Cách A — Tạo Application bằng CLI
+## 6. Method A — Create the Application via CLI
 
-Trong lệnh dưới, thay `REPO_URL` bằng URL thật; không nhập nguyên placeholder:
+In the command below, replace `REPO_URL` with the real URL; do not enter the literal placeholder:
 
 ```bash
 argocd app create first-web --app-namespace argocd --project default --repo REPO_URL --revision main --path apps/first-web --dest-server https://kubernetes.default.svc --dest-namespace gitops-demo
 ```
 
-CLI hỗ trợ các trường nguồn/đích qua những tùy chọn trên. Bài không thêm automated sync, nên giữ bước triển khai thủ công sau khi đọc diff. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
+The CLI supports source/destination fields through the options above. The lesson does not add automated sync, keeping the deployment step manual after reading the diff. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
 
-Nếu đang dùng project khác, sửa `--project` bằng project đã cho phép repo/cluster/namespace của lab. Không sửa project thành cho phép toàn bộ chỉ để vượt qua một thông báo từ chối.
+If using another project, change `--project` to a project that already permits the lab's repo/cluster/namespace. Do not change a project to permit everything just to get past a rejection message.
 
-Sau khi tạo:
+After creation:
 
 ```bash
 argocd app get first-web --app-namespace argocd --refresh
 argocd app get first-web --app-namespace argocd -o yaml
 ```
 
-Kiểm tra repo, revision, path và destination đúng bảng. Nếu repo URL, branch hoặc path sai, sửa chính cấu hình đó trước khi yêu cầu sync.
+Verify that repo, revision, path, and destination match the table. If the repo URL, branch, or path is wrong, fix that configuration before requesting a sync.
 
-## 7. Cách B — Tạo Application bằng UI
+## 7. Method B — Create the Application via UI
 
-Đăng nhập vào UI của đúng Argo CD lab. Trên trang Applications, chọn **New App** hoặc **+ New App** theo giao diện phiên bản đang dùng.
+Log in to the UI of the right lab Argo CD instance. On the Applications page, choose **New App** or **+ New App** depending on your version's UI.
 
-Điền cấu hình tương ứng:
+Fill in the corresponding configuration:
 
-| Khu vực UI | Nội dung |
+| UI Section | Content |
 |---|---|
 | General | Application Name `first-web`, Project `default`, Sync Policy `Manual` |
-| Source | Repository URL thật, Revision `main`, Path `apps/first-web` |
-| Destination | Cluster URL `https://kubernetes.default.svc` hoặc tên in-cluster tương ứng, Namespace `gitops-demo` |
+| Source | Actual Repository URL, Revision `main`, Path `apps/first-web` |
+| Destination | Cluster URL `https://kubernetes.default.svc` or corresponding in-cluster name, Namespace `gitops-demo` |
 
-Giữ các tùy chọn tự động/prune chưa bật. Nếu giao diện có trường namespace của chính Application, chọn `argocd`. Đọc lại phần cấu hình trước khi bấm **Create**. Quy trình tạo và sync thủ công qua UI được mô tả trong hướng dẫn Getting Started. [Tạo ứng dụng qua UI](https://argo-cd.readthedocs.io/en/stable/getting_started/#creating-apps-via-ui)
+Leave auto/prune options disabled. If the UI has a field for the Application's own namespace, choose `argocd`. Review the configuration before clicking **Create**. Creating and manually syncing an app via the UI is described in the Getting Started guide. [Creating Apps via UI](https://argo-cd.readthedocs.io/en/stable/getting_started/#creating-apps-via-ui)
 
-Sau khi tạo, mở thẻ ứng dụng và xem:
+After creation, open the application card and check:
 
-- Source có đúng repo, nhánh và thư mục không?
-- Destination có đúng cluster/namespace không?
-- Có thông báo lỗi truy cập repo, revision, path hay quyền project không?
-- Danh sách desired resources có Deployment và Service `first-web` không?
+- Does Source match the right repo, branch, and directory?
+- Does Destination match the right cluster/namespace?
+- Are there any error messages regarding repo access, revision, path, or project permissions?
+- Does the desired resources list include the `first-web` Deployment and Service?
 
-Nếu thông tin chưa rõ, mở phần manifest/cấu hình Application để đối chiếu với bảng mục 5. Tên nút có thể thay đổi nhẹ giữa phiên bản, nhưng các trường nguồn/đích vẫn phải được xác minh.
+If any detail is unclear, open the Application's manifest/configuration section to compare against the table in section 5. Button names may vary slightly across versions, but the source/destination fields must still be verified.
 
-## 8. Đọc trạng thái trước lần sync đầu tiên
+## 8. Read the State Before the First Sync
 
-Với lab sạch, tài nguyên chưa được tạo, bạn thường thấy:
+In a clean lab where resources have not yet been created, you will typically see:
 
-| Quan sát | Cách hiểu |
+| Observation | Interpretation |
 |---|---|
-| Application đã tồn tại | Khai báo nguồn/đích đã được lưu |
-| `OutOfSync` | Desired manifests chưa khớp trạng thái live |
-| Resource `Missing` | Deployment/Service mong muốn chưa có ở cluster |
-| Chưa có operation sync thành công | Chưa có bằng chứng triển khai hoàn tất |
+| Application exists | Source/destination declaration has been saved |
+| `OutOfSync` | Desired manifests do not yet match live state |
+| Resource `Missing` | Desired Deployment/Service does not exist in the cluster yet |
+| No successful sync operation yet | No evidence of completed deployment yet |
 
-Đây là kết quả dự kiến của một ứng dụng mới dùng Manual, không phải lỗi cần cài lại Argo CD.
+This is the expected result for a new application using Manual sync, not an error requiring an Argo CD reinstall.
 
-Đọc bằng CLI:
+Read via CLI:
 
 ```bash
 argocd app manifests first-web --app-namespace argocd
@@ -259,15 +259,15 @@ argocd app diff first-web --app-namespace argocd
 argocd app get first-web --app-namespace argocd --show-operation
 ```
 
-`app manifests` mặc định in manifest phía Git; tùy chọn nguồn live là một chế độ đọc khác. Bài dùng desired manifests để kiểm tra trước khi triển khai. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
+`app manifests` prints Git-side manifests by default; the live source option is a separate read mode. This lesson uses desired manifests to inspect before deploying. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
 
-Trong diff, xác nhận chỉ có hai tài nguyên của bài và đích đúng namespace. Một lệnh diff có thể trả exit code biểu thị có khác biệt; với ứng dụng chưa triển khai, khác biệt chính là điều bạn đang mong quan sát.
+In the diff, confirm there are only the two resources from the lesson and that the destination is the right namespace. A diff command may return an exit code indicating differences exist; for an undeployed application, differences are exactly what you expect to observe.
 
-Trên UI, đọc phần Diff và cây/list tài nguyên tương ứng. Nếu xuất hiện nhiều tài nguyên lạ hoặc một thao tác xóa ngoài phạm vi lab, dừng tại đây để kiểm tra lại source/path và quyền sở hữu.
+In the UI, inspect the Diff view and the corresponding resource tree/list. If unfamiliar resources appear or a deletion outside the lab scope shows up, stop here to re-check source/path and ownership.
 
-## 9. Thực hiện lần đồng bộ đầu tiên
+## 9. Perform the First Sync
 
-### 9.1. Qua CLI
+### 9.1. Via CLI
 
 ```bash
 argocd app sync first-web --app-namespace argocd
@@ -275,25 +275,25 @@ argocd app wait first-web --app-namespace argocd --sync --health --timeout 180
 argocd app get first-web --app-namespace argocd --refresh --show-operation
 ```
 
-`app wait` chờ điều kiện sync/health trong thời gian hữu hạn; nó không tự giải quyết nguyên nhân khiến rollout chậm hoặc lỗi. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
+`app wait` waits for sync/health conditions within a finite timeout; it does not by itself resolve causes making a rollout slow or failing. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
 
-### 9.2. Qua UI
+### 9.2. Via UI
 
-Mở Application `first-web`, chọn **Sync**, xem phạm vi tài nguyên/revision và giữ tùy chọn prune/force không được yêu cầu. Chọn **Synchronize** để thực hiện.
+Open Application `first-web`, select **Sync**, review the resource scope/revision, and keep unrequested prune/force options unchecked. Select **Synchronize** to execute.
 
-Theo dõi tiến trình từng tài nguyên và message operation. Sau khi xong, đọc sync status, health và revision thực tế. Nếu quá trình còn chờ, mở đúng Deployment/Pod để xem nguyên nhân.
+Monitor each resource's progress and the operation message. Once finished, read the sync status, health, and actual revision. If the process is still waiting, open the specific Deployment/Pod to see the cause.
 
-### 9.3. Hiểu điều đang diễn ra
+### 9.3. Understand What Is Happening
 
-Argo CD áp dụng manifest vào Kubernetes; Deployment controller/ReplicaSet tiếp tục tạo và duy trì Pod theo cấu hình. Việc tạo Pod và rollout thuộc vòng điều khiển workload của Kubernetes. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+Argo CD applies the manifests to Kubernetes; the Deployment controller/ReplicaSet continues creating and maintaining Pods according to the configuration. Pod creation and rollout belong to the Kubernetes workload control loop. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-Bạn có thể quan sát Application đã `Synced` trong khi health còn `Progressing`: cấu hình đã khớp nhưng Pod chưa sẵn sàng. Vì vậy, đừng dừng kiểm tra ở nhãn `Synced`.
+You may observe the Application already `Synced` while health is still `Progressing`: the configuration matches, but the Pod is not ready yet. Therefore, do not stop checking at the `Synced` label.
 
-## 10. Xác minh trực tiếp trong Kubernetes và truy cập web
+## 10. Verify Directly in Kubernetes and Access the Web Page
 
-### 10.1. Kiểm tra tài nguyên
+### 10.1. Check Resources
 
-Với kubectl trỏ đúng cluster đích:
+With kubectl pointing to the right target cluster:
 
 ```bash
 kubectl -n gitops-demo get deployment first-web
@@ -303,44 +303,44 @@ kubectl -n gitops-demo rollout status deployment/first-web --timeout=180s
 kubectl -n gitops-demo get endpointslices -l kubernetes.io/service-name=first-web
 ```
 
-Xác nhận một replica khả dụng, Pod Ready và Service có backend phù hợp. Nếu Argo CD quản lý cluster khác kubeconfig hiện tại, kết quả kubectl ở đây có thể không nói về cùng một ứng dụng; luôn kiểm tra context.
+Confirm one replica is available, the Pod is Ready, and the Service has an appropriate backend. If Argo CD manages a different cluster than the current kubeconfig, kubectl results here may not refer to the same application; always verify the context.
 
-### 10.2. Thử đường truy cập qua Service
+### 10.2. Test the Access Path Through the Service
 
-Giữ terminal sau chạy:
+Keep the following terminal running:
 
 ```bash
 kubectl -n gitops-demo port-forward service/first-web 8081:80
 ```
 
-Mở `http://localhost:8081/` trong browser hoặc gọi HTTP client:
+Open `http://localhost:8081/` in a browser or call an HTTP client:
 
 ```bash
 curl http://localhost:8081/
 ```
 
-Trên Windows PowerShell có alias `curl`, dùng `curl.exe` nếu muốn gọi binary curl. Dự kiến nhận trang chào của Nginx trong image lab. Dừng port-forward sau khi kiểm tra.
+On Windows PowerShell, `curl` is an alias; use `curl.exe` if you want to invoke the curl binary. You should expect the Nginx welcome page from the lab image. Stop the port-forward after checking.
 
-Port-forward tạo một đường truy cập thử từ máy đến ứng dụng trong cluster. Nó không cấu hình Ingress/DNS công khai và không thay thế kiểm chứng đường production. [Kubernetes Port Forwarding](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
+Port-forward creates a test access path from your machine to the application inside the cluster. It does not configure public Ingress/DNS and does not replace verifying a production path. [Kubernetes Port Forwarding](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
 
-## 11. Các lỗi thường gặp và cách tìm đúng nguyên nhân
+## 11. Common Errors and How to Find the Root Cause
 
-| Hiện tượng | Điểm kiểm tra đầu tiên |
+| Symptom | First Place to Check |
 |---|---|
-| Không tạo được Application | Quyền Argo CD, namespace Application, tên đã tồn tại |
-| Repo không truy cập được | URL, credential, CA/DNS/network từ repo-server |
-| Không tìm thấy revision | Commit đã push vào đúng remote/nhánh chưa? |
-| Path không tồn tại | Đường dẫn tính từ repo root và chữ hoa/thường |
-| Desired resources rỗng hoặc quá nhiều | Thư mục nguồn, source type và recurse |
-| Project từ chối | Repo, destination và kinds có được project cho phép không? |
-| Namespace không tồn tại | Tạo đúng namespace lab hoặc dùng cơ chế quản lý namespace đã thống nhất |
-| Sync gặp `Forbidden` | Quyền danh tính Argo CD dùng tại cluster đích |
-| Pod `ImagePullBackOff` | Image reference, registry credential và mạng từ node |
-| Pod `Pending` | Quota, requests, taint/toleration và khả năng scheduling |
-| `Synced` nhưng chưa `Healthy` | Probe, Pod events/log và Deployment conditions |
-| Service không trả dữ liệu | Label/selector, readiness, endpoint và port/targetPort |
+| Cannot create Application | Argo CD permissions, Application namespace, name already exists |
+| Repo unreachable | URL, credentials, CA/DNS/network from repo-server |
+| Revision not found | Has the commit been pushed to the right remote/branch? |
+| Path does not exist | Path relative to repo root and case sensitivity |
+| Desired resources empty or too many | Source directory, source type, and recurse |
+| Project rejects | Are repo, destination, and kinds permitted by the project? |
+| Namespace does not exist | Create the right lab namespace or use the agreed namespace management mechanism |
+| Sync gets `Forbidden` | Permissions of the identity Argo CD uses on the target cluster |
+| Pod `ImagePullBackOff` | Image reference, registry credentials, and network from the node |
+| Pod `Pending` | Quota, requests, taint/toleration, and scheduling capacity |
+| `Synced` but not yet `Healthy` | Probe, Pod events/logs, and Deployment conditions |
+| Service returns no data | Label/selector, readiness, endpoint, and port/targetPort |
 
-Lấy bằng chứng ở đúng namespace:
+Gather evidence in the right namespace:
 
 ```bash
 kubectl -n gitops-demo describe deployment first-web
@@ -348,27 +348,27 @@ kubectl -n gitops-demo get events --sort-by=.metadata.creationTimestamp
 argocd app get first-web --app-namespace argocd --refresh --show-operation
 ```
 
-Sau khi chọn đúng Pod từ danh sách, xem describe/log của Pod và container tương ứng. Một lỗi kéo image không được sửa bằng việc tạo lại Application; một path Git sai không được sửa bằng tăng timeout rollout.
+After picking the right Pod from the list, check describe/logs for the Pod and corresponding container. An image pull error is not fixed by recreating the Application; a wrong Git path is not fixed by increasing the rollout timeout.
 
-CLI `app get` hỗ trợ refresh, hiển thị operation và chế độ cây để đọc tài nguyên. Dùng các chế độ đó để nối thông báo Application với đối tượng Kubernetes thật. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+The `app get` CLI supports refresh, showing operations, and tree mode for reading resources. Use those modes to connect Application messages to real Kubernetes objects. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-## 12. Ghi nhận kết quả và giữ nguồn quản lý rõ ràng
+## 12. Record Results and Keep Management Sources Clear
 
-Hoàn thành bảng bằng giá trị quan sát thực tế:
+Complete the table with actual observed values:
 
-| Bằng chứng | Giá trị cần ghi |
+| Evidence | Value to Record |
 |---|---|
-| Application | `argocd/first-web` và project đang dùng |
-| Nguồn | Repo URL, nhánh/revision và `apps/first-web` |
-| Commit đã triển khai | SHA mà Argo CD quan sát/sync |
-| Đích | Cluster server và namespace `gitops-demo` |
-| Operation | Kết quả sync và message nếu có |
-| Đồng bộ/sức khỏe | Sync status và health sau rollout |
-| Workload | Deployment replica, Pod Ready và Service backend |
-| HTTP | Kết quả truy cập qua port-forward |
+| Application | `argocd/first-web` and project used |
+| Source | Repo URL, branch/revision, and `apps/first-web` |
+| Deployed commit | SHA observed/synced by Argo CD |
+| Destination | Cluster server and `gitops-demo` namespace |
+| Operation | Sync result and message if any |
+| Sync/Health | Sync status and health after rollout |
+| Workload | Deployment replicas, Pod Ready, and Service backend |
+| HTTP | Access result via port-forward |
 
-CLI/UI là cách tạo ban đầu. Khi chuẩn hóa môi trường, lưu khai báo Application trong nguồn quản lý phù hợp để có lịch sử và khả năng tái tạo. Tránh để cùng Application bị nhiều quy trình sửa độc lập mà không xác định chủ sở hữu.
+CLI/UI are ways to perform initial creation. When standardizing an environment, store the Application declaration in an appropriate management source for history and reproducibility. Avoid letting the same Application be modified independently by multiple processes without a defined owner.
 
-Giữ ứng dụng này cho các bài thay đổi cấu hình tiếp theo. Nếu dọn lab, chỉ xóa đúng Application/tài nguyên của bài sau khi hiểu cascade/finalizer; không xóa namespace đang chứa tài nguyên của công việc khác.
+Keep this application for upcoming configuration-change lessons. If cleaning up the lab, delete only this lesson's Application/resources after understanding cascade/finalizers; do not delete a namespace that holds resources from other work.
 
-Bạn đã hoàn tất khi có thể giải thích đầy đủ chuỗi **Git commit → Application source/destination → diff → sync operation → rollout → HTTP response**. Đó là cơ sở để tiếp tục học tự đồng bộ, phát hiện drift, Helm/Kustomize và rollback có kiểm soát.
+You are done when you can fully explain the chain **Git commit → Application source/destination → diff → sync operation → rollout → HTTP response**. That is the foundation for learning auto-sync, drift detection, Helm/Kustomize, and controlled rollback.

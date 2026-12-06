@@ -1,93 +1,93 @@
-# Điều kiện công nghệ view phải hỗ trợ render phân mảnh
+# View Technology Requirement: Fragment Rendering Support
 
-Trong một màn hình tìm kiếm, người dùng có thể chuyển trang kết quả, đổi bộ lọc hoặc cập nhật một bảng mà không cần tải lại toàn bộ trang. Spring Web Flow hỗ trợ cách tương tác này bằng **Ajax event** và thẻ **`<render fragments="..."/>`**. Tuy nhiên, khai báo `<render>` trong flow mới chỉ nói cho Web Flow biết **phần nào cần được cập nhật**. Để trả được đúng phần HTML đó, công nghệ view và view resolver phải biết cách tìm, render riêng và trả về fragment tương ứng.
+On a search screen, users may paginate results, change filters, or update a table without reloading the whole page. Spring Web Flow supports this interaction using **Ajax events** and the **`<render fragments="..."/>`** tag. However, declaring `<render>` in a flow only tells Web Flow **which parts need updating**. To return that exact HTML, the view technology and view resolver must know how to locate, render in isolation, and return the matching fragments.
 
-Đây là điều kiện trung tâm của bài học: **công nghệ view phải hỗ trợ render phân mảnh**. Một trang HTML/JSP bình thường có thể render toàn bộ trang, nhưng không tự động biết cách tách một vùng để trả riêng cho Ajax. Với Spring MVC, có thể dùng tích hợp chuyên biệt của Thymeleaf hoặc cấu trúc view theo Tiles; với JSF, cần dùng cơ chế component tree và Ajax handler dành riêng cho JSF.
+This is the central requirement of this lesson: **the view technology must support fragment rendering**. A normal HTML/JSP page can render the whole page, yet does not automatically know how to slice out a region to return separately for Ajax. With Spring MVC, you can use specialized Thymeleaf integration or a Tiles-based view layout; with JSF, you need its component tree and JSF-specific Ajax handler.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Ajax partial response cần view technology hỗ trợ fragment rendering.
-2. Phân biệt Ajax transport, lựa chọn fragment trong flow và khả năng render một phần view.
-3. Dùng `<render fragments="..."/>` trong transition để yêu cầu cập nhật một vùng của view hiện tại.
-4. Cấu hình Thymeleaf với `AjaxThymeleafViewResolver` và `FlowAjaxThymeleafView`.
-5. Xác định fragment bằng `th:fragment` hoặc DOM selector và gắn đúng DOM `id`.
-6. Hiểu cách Tiles ánh xạ fragment tới các attribute trong view definition.
-7. Nhận biết giới hạn của JSP resolver thông thường và cách JSF xử lý Ajax theo component tree.
-8. Chẩn đoán lỗi khi server trả toàn trang, fragment không tìm thấy hoặc trình duyệt không thay thế đúng vùng.
-9. Kiểm thử cả nội dung response và vùng DOM được cập nhật.
+1. Explain why Ajax partial responses require a view technology that supports fragment rendering.
+2. Distinguish Ajax transport, fragment selection in the flow, and the ability to render part of a view.
+3. Use `<render fragments="..."/>` in a transition to request updating a region of the current view.
+4. Configure Thymeleaf with `AjaxThymeleafViewResolver` and `FlowAjaxThymeleafView`.
+5. Identify fragments via `th:fragment` or DOM selectors and attach proper DOM `id` attributes.
+6. Understand how Tiles maps fragments to attributes in a view definition.
+7. Recognize the limits of regular JSP resolvers and how JSF handles Ajax via the component tree.
+8. Diagnose issues when the server returns a full page, a fragment is not found, or the browser fails to replace the target region.
+9. Test both the response content and the updated DOM region.
 
-## 2. Partial rendering thực sự cần những gì?
+## 2. What Does Partial Rendering Actually Require?
 
-Một lần cập nhật fragment có ít nhất bốn phần phối hợp:
+A single fragment update involves at least four coordinated parts:
 
-1. **Client** phát Ajax request gắn với event của flow, ví dụ `nextPage`.
-2. **Spring Web Flow** xử lý event, chạy action và xác định các fragment cần render.
-3. **View resolver/view implementation** hiểu cấu trúc template, chọn đúng fragment và tạo response HTML chỉ chứa phần đó.
-4. **Client-side Ajax handler** nhận response và thay nội dung vùng DOM tương ứng.
+1. **The client** fires an Ajax request tied to a flow event, such as `nextPage`.
+2. **Spring Web Flow** processes the event, runs actions, and determines which fragments to render.
+3. **The view resolver/view implementation** understands the template structure, selects the right fragments, and produces an HTML response containing only those parts.
+4. **The client-side Ajax handler** receives the response and replaces the corresponding DOM region's content.
 
-`<render>` chỉ giải quyết phần lựa chọn fragment trong flow. Nó không biến một JSP resolver thông thường thành fragment renderer và cũng không tự tạo JavaScript để thay DOM.
+`<render>` only solves fragment selection inside the flow. It does not turn a regular JSP resolver into a fragment renderer, nor does it generate JavaScript to swap the DOM.
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhấn Next"] --> B["Ajax client gửi event nextPage"]
-    B --> C["Spring Web Flow xử lý transition"]
+    A["User clicks Next"] --> B["Ajax client sends nextPage event"]
+    B --> C["Spring Web Flow handles transition"]
     C --> D["<render fragments='hotelResults'>"]
-    D --> E["View resolver chọn view hỗ trợ fragments"]
-    E --> F["View render riêng fragment hotelResults"]
-    F --> G["Ajax handler nhận HTML fragment"]
-    G --> H["Thay vùng DOM có id tương ứng"]
+    D --> E["View resolver picks fragment-capable view"]
+    E --> F["View renders hotelResults fragment alone"]
+    F --> G["Ajax handler receives HTML fragment"]
+    G --> H["Replaces DOM region with matching id"]
 ```
 
-Nếu một mắt xích không hỗ trợ fragment, ứng dụng thường gặp một trong các lỗi:
+If any link in the chain lacks fragment support, the application commonly hits one of these errors:
 
-- Server trả toàn bộ HTML document thay vì vùng cần cập nhật.
-- Server không biết tên fragment là gì hoặc không thể render riêng nó.
-- Client nhận fragment nhưng không tìm được phần tử DOM để thay.
-- Request được nhận như Ajax nhưng view vẫn thực hiện full-page rendering.
+- The server returns a full HTML document instead of the updated region.
+- The server does not recognize the fragment name or cannot render it in isolation.
+- The client receives the fragment but cannot locate the DOM element to replace.
+- The request is detected as Ajax, yet the view still performs full-page rendering.
 
-### 2.1. Điều kiện ở view technology
+### 2.1. View Technology Requirements
 
-Một view phù hợp phải có khả năng:
+A suitable view must be able to:
 
-- Tổ chức trang thành các phần có thể tham chiếu độc lập.
-- Biết tên hoặc selector của phần cần render.
-- Render phần đó với model hiện tại của flow.
-- Trả HTML fragment theo định dạng mà client Ajax hiểu.
+- Organize the page into parts that can be referenced independently.
+- Know the name or selector of the part to render.
+- Render that part using the flow's current model.
+- Return HTML fragments in a format understood by the Ajax client.
 
-Ví dụ, với Thymeleaf, `th:fragment` đặt tên phần template và view tích hợp Web Flow trích xuất fragment theo yêu cầu. Với Tiles, từng attribute trong definition có thể được render riêng. Với JSF, component tree và Ajax render targets cung cấp cơ chế tương ứng theo hệ sinh thái JSF.
+For example, with Thymeleaf, `th:fragment` names template sections, and the Web Flow-integrated view extracts fragments on demand. With Tiles, each attribute in a definition can be rendered individually. With JSF, the component tree and Ajax render targets provide the corresponding mechanism within the JSF ecosystem.
 
-### 2.2. Điều kiện ở view resolver
+### 2.2. View Resolver Requirements
 
-View resolver phải tạo đúng loại `View` cho yêu cầu Ajax. Nếu resolver luôn tạo một view chỉ render toàn template, view đó không có cách xử lý danh sách fragment mà Web Flow yêu cầu.
+The view resolver must instantiate the right `View` type for Ajax requests. If the resolver always creates a view that only renders the whole template, that view has no way to handle the fragment list requested by Web Flow.
 
-Với Thymeleaf, dùng `AjaxThymeleafViewResolver` và `FlowAjaxThymeleafView`. Với Tiles, dùng `AjaxUrlBasedViewResolver` và `FlowAjaxTiles3View` theo cấu hình Spring Web Flow. Việc dùng đúng template engine nhưng vẫn đăng ký resolver mặc định có thể khiến partial rendering không hoạt động.
+With Thymeleaf, use `AjaxThymeleafViewResolver` and `FlowAjaxThymeleafView`. With Tiles, use `AjaxUrlBasedViewResolver` and `FlowAjaxTiles3View` per Spring Web Flow configuration. Using the right template engine while keeping the default resolver registered can prevent partial rendering from working.
 
-### 2.3. Điều kiện ở client
+### 2.3. Client Requirements
 
-Client phải:
+The client must:
 
-- Gửi đúng event và flow execution URL.
-- Gửi request theo cơ chế Ajax mà `AjaxHandler` nhận diện.
-- Nhận response fragment.
-- Thay đúng DOM element được đánh dấu bằng ID tương ứng.
+- Send the right event and flow execution URL.
+- Send the request using an Ajax mechanism recognized by `AjaxHandler`.
+- Receive the fragment response.
+- Replace the exact DOM element marked with the matching ID.
 
-Một request có header hoặc tên thư viện chứa “ajax” chưa chắc đã được Spring Web Flow nhận diện theo đúng giao thức mà handler hiện tại hỗ trợ. Nếu dùng thư viện khác Spring JavaScript, cần tích hợp `AjaxHandler` phù hợp.
+A request with a header or library name containing "ajax" is not guaranteed to be recognized by Spring Web Flow under the protocol your current handler supports. If using a library other than Spring JavaScript, integrate a matching `AjaxHandler`.
 
-## 3. Phân biệt ba khái niệm thường bị nhầm
+## 3. Distinguishing Three Frequently Confused Concepts
 
-| Khái niệm | Thành phần chịu trách nhiệm | Câu hỏi được giải quyết |
+| Concept | Responsible component | Question answered |
 | --- | --- | --- |
-| Ajax request/transport | Browser, JavaScript, `AjaxHandler` | Request này có phải Ajax và phản hồi có cần redirect đặc biệt không? |
-| Fragment selection | Flow definition, `<render>` | Sau event này cần cập nhật những vùng nào? |
-| Fragment rendering | View technology, view implementation, view resolver | Làm thế nào để tạo HTML chỉ cho các vùng đó? |
+| Ajax request/transport | Browser, JavaScript, `AjaxHandler` | Is this an Ajax request and does the response need a special redirect? |
+| Fragment selection | Flow definition, `<render>` | Which regions should be updated after this event? |
+| Fragment rendering | View technology, view implementation, view resolver | How is HTML generated solely for those regions? |
 
-Ví dụ, dùng fetch hoặc jQuery gửi event không đủ để làm view render một phần. Tương tự, Thymeleaf có khả năng render fragment trong Spring MVC nhưng ứng dụng Web Flow vẫn cần resolver/view tích hợp để Web Flow truyền đúng danh sách fragment.
+For instance, sending an event with fetch or jQuery is not enough to make a view render partially. Likewise, Thymeleaf supports fragment rendering in Spring MVC, yet a Web Flow app still needs the integrated resolver/view so Web Flow passes along the requested fragment list.
 
-## 4. Khai báo fragment trong flow
+## 4. Declaring Fragments in the Flow
 
-Trong Spring Web Flow, thẻ `<render>` được đặt bên trong transition của `view-state`:
+In Spring Web Flow, `<render>` is placed inside a `view-state` transition:
 
 ```xml
 <view-state id="reviewHotels" view="hotels/review">
@@ -98,14 +98,14 @@ Trong Spring Web Flow, thẻ `<render>` được đặt bên trong transition c�
 </view-state>
 ```
 
-Khi event `nextPage` xảy ra:
+When the `nextPage` event occurs:
 
-1. `searchCriteria.nextPage()` cập nhật trang hiện tại.
-2. `<render fragments="hotelResults"/>` yêu cầu render fragment `hotelResults`.
-3. Transition không có thuộc tính `to` nên flow ở lại `reviewHotels`.
-4. View được render lại theo yêu cầu partial response nếu request và view stack hỗ trợ.
+1. `searchCriteria.nextPage()` updates the current page.
+2. `<render fragments="hotelResults"/>` requests rendering the `hotelResults` fragment.
+3. The transition has no `to` attribute, so the flow remains in `reviewHotels`.
+4. The view is re-rendered as a partial response if the request and view stack support it.
 
-Có thể yêu cầu nhiều fragment bằng danh sách phân cách bởi dấu phẩy:
+Multiple fragments can be requested as a comma-separated list:
 
 ```xml
 <transition on="applyFilters">
@@ -114,11 +114,11 @@ Có thể yêu cầu nhiều fragment bằng danh sách phân cách bởi dấu 
 </transition>
 ```
 
-Tên trong `fragments` phải khớp với cách công nghệ view đăng ký fragment. Với Thymeleaf, chúng thường là tên `th:fragment`; với Tiles, chúng có thể là tên attribute trong definition. Đừng mặc định tên state hoặc tên file template cũng chính là tên fragment.
+Names in `fragments` must match how the view technology registers fragments. With Thymeleaf, they are usually `th:fragment` names; with Tiles, they can be attribute names in a definition. Do not assume the state name or template filename doubles as a fragment name.
 
-### 4.1. Event handler giữ nguyên state
+### 4.1. Same-State Event Handlers
 
-Transition không có `to` là event handler: nó chạy action rồi render lại view hiện tại. Khi kết hợp `<render>`, Web Flow có thể chỉ render những vùng đã chỉ định.
+A transition without `to` is an event handler: it executes actions and re-renders the current view. When combined with `<render>`, Web Flow can render only the specified regions.
 
 ```xml
 <view-state id="editSearch" view="hotels/search">
@@ -130,26 +130,26 @@ Transition không có `to` là event handler: nó chạy action rồi render l�
 </view-state>
 ```
 
-Nếu transition có `to` để đi sang một state khác, đó là điều hướng sang view-state mới. Hãy thiết kế riêng việc chuyển màn hình và việc cập nhật một vùng của màn hình hiện tại; không dùng `<render>` như thể nó là một cơ chế thay thế navigation.
+If a transition has `to` to move to another state, that is navigation to a new view-state. Design screen transitions and same-screen partial updates separately; do not treat `<render>` as a replacement for navigation.
 
-## 5. Ví dụ Thymeleaf: đánh dấu fragment trong template
+## 5. Thymeleaf Example: Marking Fragments in Templates
 
-Thymeleaf hỗ trợ render một phần template. Với Spring Web Flow, fragment cần có tên để flow tham chiếu và một DOM ID để client có thể thay đúng vùng.
+Thymeleaf supports partial template rendering. With Spring Web Flow, a fragment needs a name for the flow to reference and a DOM ID so the client can swap the right region.
 
 ```html
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
-    <title>Tìm khách sạn</title>
+    <title>Find Hotels</title>
 </head>
 <body>
     <main>
-        <h1>Tìm khách sạn</h1>
+        <h1>Find Hotels</h1>
         <section id="hotelResults" th:fragment="hotelResults">
-            <p th:text="|Trang ${searchCriteria.page}|">Trang 1</p>
+            <p th:text="|Page ${searchCriteria.page}|">Page 1</p>
             <ul>
                 <li th:each="hotel : ${hotels}"
-                    th:text="${hotel.name}">Khách sạn mẫu</li>
+                    th:text="${hotel.name}">Sample Hotel</li>
             </ul>
         </section>
     </main>
@@ -157,17 +157,17 @@ Thymeleaf hỗ trợ render một phần template. Với Spring Web Flow, fragme
 </html>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `th:fragment="hotelResults"` là tên fragment mà flow yêu cầu.
-- `id="hotelResults"` là DOM ID mà client có thể dùng để thay vùng HTML.
-- `hotels` và `searchCriteria` là dữ liệu model mà template dùng để render.
+- `th:fragment="hotelResults"` is the fragment name requested by the flow.
+- `id="hotelResults"` is the DOM ID the client can use to replace the HTML region.
+- `hotels` and `searchCriteria` are the model data used by the template to render.
 
-Tài liệu tích hợp Thymeleaf + Spring Web Flow yêu cầu fragment được chỉ định có thuộc tính `id` để thư viện Spring JavaScript trên trình duyệt có thể thay markup. Tên fragment và DOM ID có thể giống nhau để dễ bảo trì.
+Thymeleaf + Spring Web Flow integration documentation requires the target fragment to carry an `id` attribute so browser-side Spring JavaScript can swap the markup. The fragment name and DOM ID can match for easier maintenance.
 
-### 5.1. Dùng DOM selector thay cho th:fragment
+### 5.1. Using a DOM Selector Instead of th:fragment
 
-Nếu template đã có ID ổn định, có thể chọn phần tử bằng DOM selector:
+If a template already has stable IDs, elements can be selected via a DOM selector:
 
 ```xml
 <transition on="nextPage">
@@ -176,56 +176,56 @@ Nếu template đã có ID ổn định, có thể chọn phần tử bằng DOM
 </transition>
 ```
 
-Template tương ứng:
+Corresponding template:
 
 ```html
 <section id="hotelResults">
     <ul>
         <li th:each="hotel : ${hotels}"
-            th:text="${hotel.name}">Khách sạn mẫu</li>
+            th:text="${hotel.name}">Sample Hotel</li>
     </ul>
 </section>
 ```
 
-Với cách dùng selector, không cần `th:fragment`. Cần bảo đảm selector tìm được đúng một vùng ổn định và view implementation hỗ trợ cú pháp selector mà bạn sử dụng.
+With the selector approach, `th:fragment` is unnecessary. Ensure the selector matches exactly one stable region and that your view implementation supports the selector syntax you use.
 
-### 5.2. Fragment lồng nhau
+### 5.2. Nested Fragments
 
-Một trang có thể có vùng kết quả lớn và vùng đếm kết quả nhỏ:
+A page may have a larger results container and a smaller result counter:
 
 ```html
 <section id="searchPanel" th:fragment="searchPanel">
     <div id="resultCount" th:fragment="resultCount">
-        <span th:text="${page.totalElements}">0</span> kết quả
+        <span th:text="${page.totalElements}">0</span> results
     </div>
     <div id="hotelResults" th:fragment="hotelResults">
-        <!-- Bảng kết quả -->
+        <!-- Results table -->
     </div>
 </section>
 ```
 
-Nếu chỉ thay `hotelResults`, vùng đếm kết quả sẽ không đổi. Nếu dữ liệu trang thay đổi cả tổng số kết quả, hãy yêu cầu render cả hai:
+If only `hotelResults` is replaced, the counter area will stay unchanged. If page data also changes the total result count, request rendering both:
 
 ```xml
 <render fragments="resultCount,hotelResults" />
 ```
 
-Đừng yêu cầu render một fragment cha và một fragment con cùng lúc nếu client thay vùng cha trước khiến target con không còn trong DOM. Hãy chọn các vùng không chồng lấn hoặc chỉ render fragment cha.
+Do not request rendering both a parent fragment and a child fragment at the same time if the client replaces the parent first and removes the child target from the DOM. Choose non-overlapping regions or render only the parent fragment.
 
-## 6. Cấu hình Thymeleaf cho Spring Web Flow
+## 6. Configuring Thymeleaf for Spring Web Flow
 
-Khi dùng Spring Framework 6, tích hợp Thymeleaf cần Spring Web Flow 3.0 trở lên. Với Spring Framework 5, tài liệu Thymeleaf nêu Spring Web Flow 2.5. Cần dùng đúng artifact Thymeleaf tương ứng với dòng Spring:
+When using Spring Framework 6, Thymeleaf integration requires Spring Web Flow 3.0 or newer. For Spring Framework 5, Thymeleaf docs specify Spring Web Flow 2.5. Use the Thymeleaf artifact matching your Spring line:
 
-| Nền tảng Spring | Tích hợp Thymeleaf | Spring Web Flow |
+| Spring platform | Thymeleaf integration | Spring Web Flow |
 | --- | --- | --- |
-| Spring Framework 5.x | `thymeleaf-spring5` | Dòng 2.5 phù hợp |
-| Spring Framework 6.x | `thymeleaf-spring6` | 3.0 trở lên |
+| Spring Framework 5.x | `thymeleaf-spring5` | Compatible 2.5 line |
+| Spring Framework 6.x | `thymeleaf-spring6` | 3.0 and above |
 
-Không trộn class package `spring5` và `spring6` trong cùng cấu hình. Các ví dụ dưới đây dùng Spring 6 và Thymeleaf Spring 6.
+Do not mix `spring5` and `spring6` package classes in the same configuration. The examples below use Spring 6 and Thymeleaf Spring 6.
 
-### 6.1. Đăng ký AjaxThymeleafViewResolver
+### 6.1. Registering AjaxThymeleafViewResolver
 
-Thay vì dùng `ThymeleafViewResolver` mặc định, tích hợp Web Flow dùng resolver hỗ trợ Ajax:
+Instead of the default `ThymeleafViewResolver`, Web Flow integration uses the Ajax-aware resolver:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -251,11 +251,11 @@ public class ThymeleafWebFlowViewConfiguration {
 }
 ```
 
-`AjaxThymeleafViewResolver` xử lý tích hợp Ajax ở tầng resolver; `FlowAjaxThymeleafView` là view chuyên dùng cho Spring Web Flow để xác định và render fragment mà flow yêu cầu.
+`AjaxThymeleafViewResolver` handles Ajax integration at the resolver layer; `FlowAjaxThymeleafView` is the view dedicated to Spring Web Flow for resolving and rendering fragments requested by the flow.
 
-### 6.2. Nối resolver vào MvcViewFactoryCreator
+### 6.2. Wiring the Resolver into MvcViewFactoryCreator
 
-Flow cần sử dụng resolver đó khi tạo view:
+The flow must use that resolver when creating views:
 
 ```java
 import java.util.Collections;
@@ -292,22 +292,22 @@ public class WebFlowViewFactoryConfiguration
 }
 ```
 
-Đây là phần cấu hình liên quan đến view factory. Ứng dụng vẫn cần đăng ký flow registry, flow executor, handler mapping/adapter và các bean service theo cấu hình Spring Web Flow thông thường. Không tạo hai `ViewFactoryCreator` khác nhau rồi vô tình để flow registry dùng creator mặc định.
+This is the view-factory portion of configuration. The application still needs to register the flow registry, flow executor, handler mapping/adapter, and service beans per standard Spring Web Flow setup. Do not create two separate `ViewFactoryCreator` beans and accidentally leave the flow registry using a default creator.
 
-### 6.3. Resolver thông thường khác resolver Ajax ở đâu?
+### 6.3. How Does a Regular Resolver Differ from an Ajax Resolver?
 
-| Resolver | View được tạo | Hành vi |
+| Resolver | View created | Behavior |
 | --- | --- | --- |
-| `ThymeleafViewResolver` | `ThymeleafView` | Render template theo tên view |
-| `AjaxThymeleafViewResolver` + `FlowAjaxThymeleafView` | View tương thích Ajax của Web Flow | Nhận diện Ajax và render các fragment được Web Flow chỉ định |
+| `ThymeleafViewResolver` | `ThymeleafView` | Renders template by view name |
+| `AjaxThymeleafViewResolver` + `FlowAjaxThymeleafView` | Web Flow Ajax-compatible view | Recognizes Ajax and renders fragments specified by Web Flow |
 
-Việc template có `th:fragment` chưa đủ nếu resolver vẫn tạo view không biết cách lấy fragment theo yêu cầu Web Flow.
+Having `th:fragment` in the template is insufficient if the resolver still instantiates views that do not know how to extract fragments requested by Web Flow.
 
-## 7. Tiles: dùng attribute làm fragment
+## 7. Tiles: Using Attributes as Fragments
 
-Trong ứng dụng Spring MVC dùng JSP, Tiles có thể tổ chức trang thành các attribute riêng. Khi kết hợp resolver/view tương thích Ajax của Spring Web Flow, mỗi attribute có thể được render riêng.
+In Spring MVC applications using JSP, Tiles can structure a page into separate attributes. Combined with Spring Web Flow's Ajax-aware resolver/view, each attribute can be rendered independently.
 
-### 7.1. Tiles definition
+### 7.1. Tiles Definition
 
 ```xml
 <definition name="hotels/index" extends="standardLayout">
@@ -323,11 +323,11 @@ Trong ứng dụng Spring MVC dùng JSP, Tiles có thể tổ chức trang thàn
 </definition>
 ```
 
-Trong ví dụ, `hotelSearchForm` và `bookingsTable` là các attribute có thể được chỉ định làm fragment. View chính vẫn có layout và body đầy đủ khi request thông thường.
+In this example, `hotelSearchForm` and `bookingsTable` are attributes that can be specified as fragments. The main view still renders the full layout and body on standard requests.
 
-### 7.2. Dùng resolver/view hỗ trợ Tiles fragment
+### 7.2. Using a Resolver/View Supporting Tiles Fragments
 
-Theo cấu hình Spring Web Flow 3.0 Reference:
+Per the Spring Web Flow 3.0 Reference:
 
 ```xml
 <bean id="tilesViewResolver"
@@ -337,7 +337,7 @@ Theo cấu hình Spring Web Flow 3.0 Reference:
 </bean>
 ```
 
-Resolver nhận diện Ajax request và tạo view tương thích để render các attribute tương ứng. Ví dụ transition trong flow:
+The resolver detects Ajax requests and creates a compatible view to render the corresponding attributes. Example transition in the flow:
 
 ```xml
 <view-state id="reviewBookings" view="hotels/index">
@@ -348,15 +348,15 @@ Resolver nhận diện Ajax request và tạo view tương thích để render c
 </view-state>
 ```
 
-Ở đây tên fragment `bookingsTable` phải khớp attribute trong Tiles definition. Nó không phải tên file JSP hay ID của state.
+Here the fragment name `bookingsTable` must match an attribute in the Tiles definition. It is neither a JSP filename nor a state ID.
 
-### 7.3. Khi nào chọn Tiles?
+### 7.3. When to Choose Tiles?
 
-Tiles phù hợp khi ứng dụng hiện có cấu trúc layout/attribute và muốn tiếp tục dùng JSP cho các phần giao diện. Nếu dự án mới đã dùng Thymeleaf, không cần đưa Tiles vào chỉ để có partial rendering; hãy cấu hình tích hợp Thymeleaf Web Flow tương ứng.
+Tiles fits when an application already uses a layout/attribute structure and wants to keep using JSP for UI sections. If a new project already uses Thymeleaf, there is no need to introduce Tiles just for partial rendering; configure the corresponding Thymeleaf Web Flow integration instead.
 
-## 8. JSP thông thường không tự có fragment renderer
+## 8. Plain JSP Does Not Have a Built-In Fragment Renderer
 
-Một cấu hình kiểu:
+A configuration like:
 
 ```xml
 <bean class="org.springframework.web.servlet.view.InternalResourceViewResolver">
@@ -365,21 +365,21 @@ Một cấu hình kiểu:
 </bean>
 ```
 
-thường tạo `InternalResourceView`/`JstlView` để forward tới JSP và render toàn trang. Nó không có hợp đồng chung để nhận tên `hotelResults` rồi trích xuất riêng một phần của JSP.
+normally creates `InternalResourceView`/`JstlView` to forward to a JSP and render the entire page. It has no built-in contract to receive `hotelResults` and extract only one section of a JSP.
 
-Điều đó không có nghĩa JSP không thể tham gia partial rendering. Có thể:
+That does not mean JSP cannot participate in partial rendering. You can:
 
-- Dùng JSP làm template cho Tiles và để Tiles attribute là các fragment.
-- Dùng một custom view/renderer biết cách render riêng phần JSP.
-- Chuyển phần giao diện cần cập nhật sang một template engine có fragment integration phù hợp.
+- Use JSPs as templates for Tiles and expose Tiles attributes as fragments.
+- Use a custom view/renderer that knows how to render individual JSP parts.
+- Move the UI regions requiring partial updates to a template engine with proper fragment integration.
 
-Điểm cần kiểm tra là **view được Web Flow sử dụng có thể render riêng fragment hay không**, không phải chỉ kiểm tra phần mở rộng file JSP, HTML hay XHTML.
+What matters is **whether the view used by Web Flow can render fragments individually**, not the `.jsp`, `.html`, or `.xhtml` file extension.
 
-## 9. JSF có mô hình Ajax riêng
+## 9. JSF Has Its Own Ajax Model
 
-Spring Web Flow tích hợp JSF thông qua component tree. Với JSF, Web Flow 3.0 yêu cầu JSF 4.0 trở lên; cấu hình dùng `JsfFlowHandlerAdapter` và `JsfAjaxHandler` thay cho handler Ajax mặc định của Spring JavaScript.
+Spring Web Flow integrates with JSF via the component tree. For JSF, Web Flow 3.0 requires JSF 4.0 or newer; configuration uses `JsfFlowHandlerAdapter` and `JsfAjaxHandler` instead of Spring JavaScript's default Ajax handler.
 
-Ví dụ cấu hình adapter:
+Adapter configuration example:
 
 ```xml
 <bean class="org.springframework.faces.webflow.JsfFlowHandlerAdapter">
@@ -387,7 +387,7 @@ Ví dụ cấu hình adapter:
 </bean>
 ```
 
-JSF component có thể chỉ định vùng render bằng cơ chế Ajax của JSF:
+JSF components can specify render targets using JSF's Ajax mechanism:
 
 ```xml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -395,7 +395,7 @@ JSF component có thể chỉ định vùng render bằng cơ chế Ajax của J
       xmlns:f="jakarta.faces.core">
 <h:form id="hotelSearch">
     <h:commandLink id="nextPage"
-                   value="Trang tiếp"
+                   value="Next Page"
                    action="nextPage">
         <f:ajax execute="@this" render="hotelResults" />
     </h:commandLink>
@@ -411,25 +411,25 @@ JSF component có thể chỉ định vùng render bằng cơ chế Ajax của J
 </html>
 ```
 
-Ở đây `f:ajax` và component ID điều khiển partial lifecycle/render của JSF. Không nên lấy cấu hình `AjaxThymeleafViewResolver` áp vào JSF; mỗi công nghệ view có cách tích hợp riêng.
+Here `f:ajax` and component IDs drive JSF's partial lifecycle/rendering. Do not apply an `AjaxThymeleafViewResolver` configuration to JSF; each view technology has its own integration path.
 
-## 10. Client Ajax và AjaxHandler
+## 10. Ajax Client and AjaxHandler
 
-Spring Web Flow có thể nhận biết Ajax thông qua `AjaxHandler`. Mặc định, cấu hình Spring JavaScript sử dụng handler tương thích với Spring JS. Nếu ứng dụng dùng thư viện Ajax khác, có thể cần cung cấp handler riêng cho `FlowHandlerAdapter` hoặc `FlowController`.
+Spring Web Flow can detect Ajax via `AjaxHandler`. By default, Spring JavaScript configuration uses a handler compatible with Spring JS. If an application uses another Ajax library, you may need to supply a custom handler to `FlowHandlerAdapter` or `FlowController`.
 
-Một form phát event `nextPage` có thể dùng button:
+A form emitting the `nextPage` event can use a button:
 
 ```html
 <form id="searchForm" method="post" action="">
     <button id="nextPage"
             type="submit"
             name="_eventId_nextPage">
-        Trang tiếp
+        Next Page
     </button>
 </form>
 ```
 
-Với Spring JavaScript, có thể trang trí nút để gửi Ajax request:
+With Spring JavaScript, you can decorate the button to send an Ajax request:
 
 ```html
 <script src="/resources/dojo/dojo.js"></script>
@@ -447,27 +447,27 @@ Với Spring JavaScript, có thể trang trí nút để gửi Ajax request:
 </script>
 ```
 
-Các URL tài nguyên là ví dụ; cần cấu hình resource handler/servlet mapping phù hợp. Với thư viện khác, phải gửi event theo flow execution URL và dùng AjaxHandler tương thích. Chỉ gửi request bằng fetch không tự bảo đảm Spring Web Flow nhận dạng response như một fragment update.
+The resource URLs are examples; appropriate resource handler/servlet mappings must be configured. With other libraries, send events to the flow execution URL and use a compatible `AjaxHandler`. Sending a request via fetch alone does not guarantee Spring Web Flow recognizes the response as a fragment update.
 
-### 10.1. Ai quyết định fragment nào được trả?
+### 10.1. Who Decides Which Fragments Are Returned?
 
-Khi flow definition đã khai báo:
+When the flow definition declares:
 
 ```xml
 <render fragments="hotelResults" />
 ```
 
-thì server biết fragment cần trả từ flow definition. Cách này tách lựa chọn fragment khỏi mã client. Với Spring MVC controller thuần, client có thể phải gửi tham số fragment để resolver biết phần cần render; đó là một cách tích hợp khác.
+the server knows which fragments to return from the flow definition. This decouples fragment selection from client code. With a plain Spring MVC controller, the client might have to pass a fragment parameter so the resolver knows what to render; that is a different integration pattern.
 
-### 10.2. AjaxHandler không thay thế View
+### 10.2. AjaxHandler Does Not Replace the View
 
-`AjaxHandler` hỗ trợ nhận diện request Ajax và điều chỉnh một số hành vi như redirect. Nó không tự phân tích template hoặc bóc HTML tùy ý. Muốn render phân mảnh vẫn cần view implementation tương ứng.
+`AjaxHandler` helps detect Ajax requests and adjust certain behaviors such as redirects. It does not parse templates or extract arbitrary HTML. Fragment rendering still requires a corresponding view implementation.
 
-## 11. Ví dụ tích hợp: phân trang kết quả khách sạn
+## 11. Integration Example: Paginating Hotel Results
 
-Bài toán: màn hình `reviewHotels` hiển thị danh sách khách sạn và nút Trang tiếp. Khi người dùng nhấn nút, flow tăng số trang, tải dữ liệu mới và chỉ thay `hotelResults`.
+Problem: the `reviewHotels` screen displays a hotel list and a Next Page button. When clicked, the flow increments the page, loads new data, and swaps only `hotelResults`.
 
-### 11.1. Flow definition
+### 11.1. Flow Definition
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -499,23 +499,23 @@ Bài toán: màn hình `reviewHotels` hiển thị danh sách khách sạn và n
 </flow>
 ```
 
-Các event `nextPage` và `previousPage` không có `to` nên flow vẫn ở `reviewHotels`. Sau khi action cập nhật tiêu chí, view được render lại theo danh sách fragment yêu cầu. `on-render` tải trang kết quả mới vào `viewScope.hotelPage`.
+The `nextPage` and `previousPage` events omit `to`, so the flow remains in `reviewHotels`. After the action updates criteria, the view re-renders the requested fragment list. `on-render` loads the new page of results into `viewScope.hotelPage`.
 
-### 11.2. Template Thymeleaf
+### 11.2. Thymeleaf Template
 
 ```html
 <main xmlns:th="http://www.thymeleaf.org">
-    <h1>Khách sạn</h1>
+    <h1>Hotels</h1>
 
     <div id="resultCount" th:fragment="resultCount">
         <span th:text="${hotelPage.totalElements}">0</span>
-        kết quả
+        results
     </div>
 
     <section id="hotelResults" th:fragment="hotelResults">
         <article th:each="hotel : ${hotelPage.content}">
-            <h2 th:text="${hotel.name}">Tên khách sạn</h2>
-            <p th:text="${hotel.city}">Thành phố</p>
+            <h2 th:text="${hotel.name}">Hotel Name</h2>
+            <p th:text="${hotel.city}">City</p>
         </article>
     </section>
 
@@ -523,157 +523,157 @@ Các event `nextPage` và `previousPage` không có `to` nên flow vẫn ở `re
         <button type="submit"
                 id="previousPage"
                 name="_eventId_previousPage">
-            Trang trước
+            Previous Page
         </button>
         <button type="submit"
                 id="nextPage"
                 name="_eventId_nextPage">
-            Trang tiếp
+            Next Page
         </button>
     </form>
 </main>
 ```
 
-Template có hai fragment name và hai DOM ID tương ứng. Khi flow yêu cầu `hotelResults,resultCount`, view phải render cả hai vùng từ cùng model mới.
+The template has two fragment names and two matching DOM IDs. When the flow requests `hotelResults,resultCount`, the view must render both regions from the same updated model.
 
-### 11.3. Hành vi khi không dùng Ajax
+### 11.3. Behavior Without Ajax
 
-Một view-state transition vẫn có thể hoạt động như request thông thường nếu client không gửi Ajax decoration. Khi đó, view có thể render toàn trang tùy cấu hình và view implementation. Đây là cách giữ trải nghiệm cơ bản hoạt động ngay cả khi JavaScript không có hoặc bị tắt, miễn form vẫn gửi đúng event.
+A view-state transition can still behave as a normal request if the client does not send Ajax decoration. In that case, the view may render the full page depending on configuration and view implementation. This keeps the baseline experience working even when JavaScript is unavailable or disabled, as long as the form submits the right event.
 
-## 12. Khi nào không nên dùng fragment rendering?
+## 12. When Should Fragment Rendering Be Avoided?
 
-Partial rendering hữu ích khi vùng cập nhật nhỏ và độc lập. Tuy nhiên, không phải mọi thao tác đều phù hợp:
+Partial rendering is useful when updated regions are small and independent. However, not every action is a good fit:
 
-- Nếu event chuyển sang state mới, thường cần render view mới hoặc redirect thay vì cập nhật fragment cũ.
-- Nếu toàn bộ trang thay đổi cấu trúc, tải lại trang có thể đơn giản và dễ đồng bộ hơn.
-- Nếu fragment phụ thuộc quá nhiều vùng khác, phải cập nhật nhiều fragment và dễ phát sinh trạng thái DOM không nhất quán.
-- Nếu client là SPA chỉ nhận JSON và tự dựng component, không cần trả HTML fragment; hãy thiết kế endpoint/API hoặc tích hợp phù hợp.
-- Nếu view không có khả năng render riêng, không nên chỉ thêm `<render>` rồi mong framework tự cắt HTML.
+- If an event transitions to a new state, rendering the new view or redirecting is usually better than updating old fragments.
+- If the entire page layout changes, reloading the page may be simpler and easier to keep synchronized.
+- If a fragment depends on too many other regions, updating many fragments easily leads to inconsistent DOM state.
+- If the client is an SPA that expects JSON and renders components itself, there is no need to return HTML fragments; design an appropriate JSON endpoint/API or integration instead.
+- If the view cannot render sections independently, do not merely add `<render>` and expect the framework to slice HTML automatically.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Server trả toàn bộ trang HTML | Resolver tạo view thường, không phải Ajax-aware view | Kiểm tra loại resolver và view class |
-| Fragment trả rỗng | Tên trong `fragments` không khớp tên fragment/attribute | So sánh flow XML với template/Tiles definition |
-| Browser không thay nội dung | Fragment thiếu DOM ID hoặc ID không khớp | Kiểm tra HTML response và DOM hiện tại |
-| Có Ajax request nhưng redirect cả trang | AjaxHandler không nhận diện thư viện/client | Kiểm tra handler và request marker |
-| Flow không cập nhật trang | Event parameter sai hoặc execution key không đúng | Xem Network request, `_eventId_*` và flow execution URL |
-| View render được fragment khi MVC nhưng không khi Web Flow | Flow view factory dùng resolver khác | Kiểm tra `MvcViewFactoryCreator` |
-| Thymeleaf có fragment nhưng vẫn trả full template | Dùng `ThymeleafViewResolver` thay vì resolver Web Flow Ajax | Đăng ký `AjaxThymeleafViewResolver` + `FlowAjaxThymeleafView` |
-| JSP không trích được vùng | JSP view thông thường không có fragment contract | Dùng Tiles/custom view hoặc công nghệ hỗ trợ |
-| Tiles fragment không tìm thấy | Tên fragment không phải Tiles attribute | Kiểm tra Tiles definition |
-| Fragment lồng nhau bị cập nhật sai | Render đồng thời parent và child hoặc ID trùng | Chọn vùng không chồng lấn, duy nhất |
-| Dữ liệu fragment cũ | Action không cập nhật model hoặc `on-render` không chạy như mong đợi | Kiểm tra thứ tự action, render và model |
-| Ajax response có lỗi HTML | Validation/exception trả view lỗi khác | Kiểm tra message context, status/response và log server |
+| Server returns full HTML page | Resolver creates a regular view instead of an Ajax-aware view | Check resolver type and view class |
+| Fragment returns empty | Name in `fragments` does not match fragment/attribute name | Compare flow XML with template/Tiles definition |
+| Browser does not update content | Fragment lacks DOM ID or ID mismatch | Inspect HTML response and current DOM |
+| Ajax request causes full-page redirect | `AjaxHandler` does not recognize the client/library | Check handler and request markers |
+| Flow does not update page | Wrong event parameter or wrong execution key | Inspect Network request, `_eventId_*`, and flow execution URL |
+| View renders fragments in MVC but not in Web Flow | Flow view factory uses a different resolver | Inspect `MvcViewFactoryCreator` |
+| Thymeleaf has fragments yet returns full template | Using `ThymeleafViewResolver` instead of Web Flow Ajax resolver | Register `AjaxThymeleafViewResolver` + `FlowAjaxThymeleafView` |
+| JSP fails to extract region | Plain JSP view has no fragment contract | Use Tiles/custom view or a supporting technology |
+| Tiles fragment not found | Fragment name is not a Tiles attribute | Inspect Tiles definition |
+| Nested fragments update incorrectly | Rendering parent and child simultaneously or duplicate IDs | Choose non-overlapping, unique regions |
+| Stale fragment data | Action did not update model or `on-render` did not run as expected | Check action order, render hook, and model |
+| Ajax response contains error HTML | Validation/exception returned a different error view | Check message context, status/response, and server logs |
 
-### 13.1. Quy trình kiểm tra theo thứ tự
+### 13.1. Ordered Diagnostic Procedure
 
-1. **Request:** Network tab có gửi đúng flow URL, execution key và event ID không?
-2. **Flow:** Transition có được xử lý và `<render>` có nằm trong đúng transition không?
-3. **Model:** Action có cập nhật dữ liệu trước khi view render không?
-4. **View factory:** Flow có dùng đúng view resolver không?
-5. **Fragment selector:** Tên fragment có tồn tại trong template hoặc Tiles definition không?
-6. **Markup:** Response có chứa fragment cần thiết và DOM ID không?
-7. **Client:** Ajax handler có nhận response và thay đúng element không?
+1. **Request:** does the Network tab show the right flow URL, execution key, and event ID?
+2. **Flow:** was the transition processed and is `<render>` in the right transition?
+3. **Model:** did the action update data before the view rendered?
+4. **View factory:** is the flow using the right view resolver?
+5. **Fragment selector:** does the fragment name exist in the template or Tiles definition?
+6. **Markup:** does the response contain the needed fragments and DOM IDs?
+7. **Client:** did the Ajax handler receive the response and replace the right elements?
 
-Bật log `DEBUG` có chọn lọc cho Spring Web Flow và view integration trong môi trường phát triển. Tránh log toàn bộ request/form data nếu chứa thông tin cá nhân hoặc token.
+Selectively enable `DEBUG` logging for Spring Web Flow and view integration in development environments. Avoid logging full requests/form payloads if they contain personal data or tokens.
 
-## 14. Kiểm thử fragment rendering
+## 14. Testing Fragment Rendering
 
-Một test chỉ xác nhận transition đã chạy chưa đủ để chứng minh fragment rendering hoạt động. Cần kiểm tra cả server response và client-side DOM.
+A test confirming that a transition ran is not enough to prove fragment rendering works. You need to test both the server response and client-side DOM.
 
-### 14.1. Kiểm thử flow transition
+### 14.1. Testing Flow Transitions
 
-Với `AbstractXmlFlowExecutionTests` hoặc integration test flow tương ứng:
+With `AbstractXmlFlowExecutionTests` or an equivalent flow integration test:
 
-- Bắt đầu flow ở `reviewHotels`.
-- Gửi event `nextPage`.
-- Xác minh flow vẫn ở cùng view-state.
-- Xác minh tiêu chí trang đã thay đổi và service được gọi với trang mới.
-- Xác minh fragment được yêu cầu đúng theo cấu hình view.
+- Start the flow in `reviewHotels`.
+- Send the `nextPage` event.
+- Verify the flow stays in the same view-state.
+- Verify the page criteria changed and the service was called with the new page.
+- Verify the requested fragments match the view configuration.
 
-Test flow đơn vị không tự kiểm tra view resolver có trả fragment HTML đúng hay không; phần đó cần integration test với view technology thật.
+Unit flow tests do not automatically verify whether the view resolver returns the right fragment HTML; that requires an integration test with the actual view technology.
 
-### 14.2. Kiểm thử HTTP response
+### 14.2. Testing HTTP Responses
 
-Gửi request Ajax tới flow và kiểm tra:
+Send an Ajax request to the flow and verify:
 
-1. Response không chứa toàn bộ layout/document nếu hợp đồng yêu cầu fragment.
-2. Response có markup vùng `hotelResults`.
-3. Response có DOM ID ổn định để client thay nội dung.
-4. Response không chứa fragment khác ngoài danh sách được yêu cầu, trừ wrapper mà view implementation quy định.
-5. Lỗi validation/exception có response phù hợp để client hiển thị thông báo.
+1. The response does not contain the entire outer layout/document if the contract calls for fragments.
+2. The response includes the `hotelResults` markup.
+3. The response contains stable DOM IDs for the client to replace content.
+4. The response does not contain fragments outside the requested list, except any wrapper mandated by the view implementation.
+5. Validation/exception errors return an appropriate response for the client to show messages.
 
-### 14.3. Kiểm thử trình duyệt
+### 14.3. Browser Testing
 
-Trong browser integration test:
+In a browser integration test:
 
-- Ghi nhận nội dung bảng trước khi nhấn Next.
-- Nhấn nút và chờ Ajax response.
-- Xác minh URL/flow execution không bị điều hướng sai.
-- Xác minh DOM node giữ nguyên hoặc được thay đúng theo chiến lược client.
-- Xác minh kết quả và bộ đếm đã thay đổi.
-- Kiểm tra console không có lỗi JavaScript.
+- Capture the table content before clicking Next.
+- Click the button and wait for the Ajax response.
+- Verify the URL/flow execution did not navigate unexpectedly.
+- Verify DOM nodes stay intact or are replaced properly per the client strategy.
+- Verify the results and counter changed.
+- Check the console for JavaScript errors.
 
-Nếu dùng Spring JavaScript, kiểm tra resource JS được tải và decoration được đăng ký. Nếu dùng thư viện khác, kiểm tra callback xử lý fragment của thư viện đó.
+If using Spring JavaScript, verify JS resources loaded and decorations were registered. With another library, verify its fragment-handling callback.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một màn hình quản lý đơn hàng hiển thị bộ lọc, số lượng kết quả và bảng đơn hàng. Hãy cấu hình Ajax để chỉ cập nhật vùng bảng và bộ đếm khi người dùng thay đổi bộ lọc.
+An order management screen displays filters, a result counter, and an orders table. Configure Ajax to update only the table and counter regions when the user changes filters.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `view-state id="reviewOrders"` dùng template Thymeleaf `orders/review`.
-2. Khai báo event `applyFilters` và gọi action cập nhật tiêu chí tìm kiếm.
-3. Dùng `<render fragments="orderCount,orderTable"/>`.
-4. Tạo hai fragment Thymeleaf có `th:fragment` và DOM ID tương ứng.
-5. Cấu hình `AjaxThymeleafViewResolver` và `FlowAjaxThymeleafView`.
-6. Nối resolver vào `MvcViewFactoryCreator` đang dùng bởi flow builder.
-7. Tạo Ajax request phát event `applyFilters`.
-8. Viết test flow xác minh state không đổi và test HTTP/browser xác minh chỉ hai vùng được cập nhật.
-9. Thử bỏ `id` khỏi một fragment và mô tả lỗi ở phía client.
-10. Thử thay resolver bằng `ThymeleafViewResolver` mặc định và giải thích vì sao fragment rendering không còn được xử lý theo hợp đồng Web Flow.
+1. Create `view-state id="reviewOrders"` using the Thymeleaf template `orders/review`.
+2. Declare the `applyFilters` event and call an action updating search criteria.
+3. Use `<render fragments="orderCount,orderTable"/>`.
+4. Create two Thymeleaf fragments with matching `th:fragment` names and DOM IDs.
+5. Configure `AjaxThymeleafViewResolver` and `FlowAjaxThymeleafView`.
+6. Wire the resolver into the `MvcViewFactoryCreator` used by the flow builder.
+7. Trigger an Ajax request emitting the `applyFilters` event.
+8. Write a flow test verifying state stays unchanged and HTTP/browser tests verifying only the two regions update.
+9. Try removing `id` from one fragment and describe the client-side failure.
+10. Try swapping the resolver back to the default `ThymeleafViewResolver` and explain why fragment rendering is no longer handled per the Web Flow contract.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `<render fragments="orderTable"/>` chưa đủ nếu resolver không hỗ trợ fragment?
-- Tại sao fragment Thymeleaf cần cả `th:fragment` và `id` trong tích hợp Spring JavaScript?
-- Với Tiles, tên fragment lấy từ đâu?
-- Vì sao `AjaxHandler` không thể tự tách một JSP thành các vùng HTML?
-- Khi dùng JSF, tại sao nên dùng `JsfFlowHandlerAdapter` và cơ chế Ajax của component thay vì cấu hình Thymeleaf resolver?
+- Why is `<render fragments="orderTable"/>` insufficient if the resolver lacks fragment support?
+- Why does a Thymeleaf fragment need both `th:fragment` and `id` in Spring JavaScript integration?
+- With Tiles, where do fragment names come from?
+- Why cannot `AjaxHandler` split a JSP into HTML regions by itself?
+- When using JSF, why should you use `JsfFlowHandlerAdapter` and component Ajax mechanisms instead of configuring a Thymeleaf resolver?
 
-## 16. Checklist trước khi bật partial rendering
+## 16. Pre-Enabling Partial Rendering Checklist
 
-- [ ] Flow transition phát event đúng và có `<render fragments="..."/>`.
-- [ ] Transition không có target nếu mục tiêu là render lại view hiện tại.
-- [ ] Tên fragment khớp với định nghĩa trong view technology.
-- [ ] View technology có khả năng render riêng phần được chọn.
-- [ ] View resolver tạo đúng Ajax-aware view.
-- [ ] Flow `ViewFactoryCreator` sử dụng resolver đó.
-- [ ] AjaxHandler nhận diện request của client.
-- [ ] Fragment có DOM ID ổn định để client thay thế.
-- [ ] Không render đồng thời các vùng DOM chồng lấn ngoài ý muốn.
-- [ ] Model được cập nhật trước khi fragment được render.
-- [ ] Có test server response và browser DOM, không chỉ test flow transition.
-- [ ] Có đường fallback hoặc hành vi full-page phù hợp khi JavaScript không hoạt động.
+- [ ] The flow transition emits the right event and includes `<render fragments="..."/>`.
+- [ ] The transition omits a target if the goal is to re-render the current view.
+- [ ] Fragment names match definitions in the view technology.
+- [ ] The view technology can render the selected parts in isolation.
+- [ ] The view resolver creates the proper Ajax-aware view.
+- [ ] The flow's `ViewFactoryCreator` uses that resolver.
+- [ ] `AjaxHandler` recognizes the client's requests.
+- [ ] Fragments have stable DOM IDs for client replacement.
+- [ ] Overlapping DOM regions are not rendered together unintentionally.
+- [ ] The model is updated before fragments are rendered.
+- [ ] Tests cover server responses and browser DOM, not only flow transitions.
+- [ ] A fallback path or full-page behavior works when JavaScript is unavailable.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Partial rendering yêu cầu view technology có thể phân tách trang thành các phần được tham chiếu và render riêng.
-- `<render>` chỉ chỉ định fragment mà flow muốn cập nhật; nó không tự cung cấp khả năng fragment rendering cho mọi view.
-- Với Thymeleaf + Spring 6, dùng Spring Web Flow 3.0+ và tích hợp `thymeleaf-spring6`; cấu hình `AjaxThymeleafViewResolver` với `FlowAjaxThymeleafView`.
-- Nối resolver vào `MvcViewFactoryCreator` mà flow builder sử dụng; nếu chỉ cấu hình MVC resolver thông thường, flow có thể vẫn render toàn trang.
-- Với Thymeleaf, `th:fragment` đặt tên fragment và `id` cho client biết vùng DOM cần thay. Có thể dùng DOM selector thay cho `th:fragment`.
-- Với Tiles, fragment tương ứng các attribute trong Tiles definition và cần view resolver/view hỗ trợ Ajax của Web Flow.
-- JSP thông thường không tự có cơ chế trích xuất fragment; có thể dùng JSP cùng Tiles hoặc custom view.
-- JSF dùng component tree và `JsfAjaxHandler`/`JsfFlowHandlerAdapter`; cấu hình view phải theo tích hợp JSF.
-- Kiểm thử phải bao gồm request, fragment response và DOM update thực tế.
+- Partial rendering requires a view technology capable of splitting a page into referencable parts and rendering them independently.
+- `<render>` only declares which fragments the flow wants updated; it does not grant fragment rendering capability to arbitrary views.
+- With Thymeleaf + Spring 6, use Spring Web Flow 3.0+ and `thymeleaf-spring6` integration; configure `AjaxThymeleafViewResolver` with `FlowAjaxThymeleafView`.
+- Wire the resolver into the `MvcViewFactoryCreator` used by the flow builder; configuring only a regular MVC resolver may leave the flow rendering full pages.
+- With Thymeleaf, `th:fragment` names the fragment and `id` tells the client which DOM region to replace. DOM selectors can also be used instead of `th:fragment`.
+- With Tiles, fragments correspond to attributes in Tiles definitions and require Web Flow's Ajax-aware view resolver/view.
+- Plain JSP has no built-in fragment extraction mechanism; use JSP with Tiles or a custom view instead.
+- JSF uses the component tree and `JsfAjaxHandler`/`JsfFlowHandlerAdapter`; view configuration must follow JSF integration.
+- Testing must cover the request, fragment response, and actual DOM update.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0.0 Reference Guide — Rendering Fragments](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#_rendering_fragments)
 - [Spring Web Flow 3.0.0 Reference Guide — Handling Ajax Requests](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#_handling_ajax_requests)
-- [Thymeleaf + Spring Tutorial 3.1 — Spring WebFlow integration và AJAX fragments](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration)
+- [Thymeleaf + Spring Tutorial 3.1 — Spring WebFlow integration and AJAX fragments](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration)
 - [Thymeleaf Spring 6 API — FlowAjaxThymeleafView](https://www.thymeleaf.org/apidocs/thymeleaf-spring6/3.1.3.RELEASE/org/thymeleaf/spring6/webflow/view/FlowAjaxThymeleafView.html)
 - [Spring Framework Reference — View Technologies](https://docs.spring.io/spring/reference/web/webmvc-view.html)

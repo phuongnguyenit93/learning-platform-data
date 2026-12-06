@@ -1,28 +1,28 @@
-# Phân biệt dữ liệu trong bộ nhớ với dữ liệu được lưu trữ lâu dài
+# Distinguishing In-Memory Data from Persistently Stored Data
 
-> **Chương:** Định hướng  
+> **Chapter:** Orientation  
 > **Module:** DATA_PERSISTENCE_FUNDAMENTALS  
-> **Bối cảnh:** Hiểu nền tảng lưu trữ bền vững trong ứng dụng Java để lựa chọn mô hình dữ liệu, lược đồ, truy vấn, giao dịch, cơ chế phục hồi và cách vận hành phù hợp.
+> **Context:** Understanding persistent data storage foundations in Java applications to choose appropriate data models, schemas, queries, transactions, recovery mechanisms, and operational practices.
 
-## 1. Vì sao cần phân biệt?
+## 1. Why Must We Distinguish Them?
 
-Giả sử một ứng dụng bán vé đang chạy và người dùng vừa đặt chỗ. Chương trình Java có thể lưu đơn đặt chỗ vào một đối tượng, một `HashMap` hoặc một biến `static`. Trong phiên làm việc hiện tại, giao diện vẫn hiển thị vé đã đặt. Nhưng khi server khởi động lại, những đối tượng ấy không còn trong JVM mới. Nếu ứng dụng không có nơi ghi nhận độc lập với tiến trình, lượt đặt vé sẽ biến mất.
+Suppose a ticket-booking application is running and a user has just reserved a seat. The Java program might store the reservation in an object, a `HashMap`, or a `static` field. Within the current session, the UI still displays the booked ticket. Yet when the server restarts, those objects no longer exist in the new JVM. If the application has no place to record state independently of the process, the reservation disappears.
 
-Ngược lại, nếu ứng dụng ghi đơn đặt chỗ vào một kho dữ liệu bền vững và ghi thành công theo cơ chế đã thiết kế, lần chạy sau có thể đọc lại đơn hàng. Đây là sự khác biệt quan trọng giữa **trạng thái đang tồn tại trong bộ nhớ khi chương trình chạy** và **trạng thái được lưu giữ để truy xuất trong tương lai**.
+Conversely, if the application writes the reservation to a persistent data store and the write succeeds according to the designed mechanism, a subsequent run can read the order back. This is the critical distinction between **state residing in memory while a program runs** and **state stored for future retrieval**.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vòng đời, mục đích, tốc độ truy cập và rủi ro mất dữ liệu của hai loại trạng thái.
-2. Giải thích vì sao object Java, `static`, `HashMap`, cache và cả Java serialization không tự động bảo đảm persistence.
-3. Quan sát một ví dụ Java có kết quả khác nhau giữa hai lần khởi động chương trình.
-4. Nhận diện khác biệt giữa dữ liệu đã được ghi, giao dịch đã xác nhận, dữ liệu được nhân bản và dữ liệu đã sao lưu.
-5. Quyết định thông tin nào nên để trong RAM, thông tin nào phải lưu bền vững, và cần xác nhận kết quả ghi vào lúc nào.
+1. Distinguish the lifecycle, purpose, access speed, and data-loss risks of both state types.
+2. Explain why Java objects, `static` fields, `HashMap`, caches, and even Java serialization do not automatically guarantee persistence.
+3. Observe a Java example whose output differs across two program runs.
+4. Identify the differences between written data, committed transactions, replicated data, and backed-up data.
+5. Decide which information belongs in RAM, which must be persisted, and when write outcomes must be verified.
 
-## 2. Hai loại dữ liệu, hai vòng đời
+## 2. Two Kinds of Data, Two Lifecycles
 
-### 2.1. Dữ liệu trong bộ nhớ (*in-memory state*)
+### 2.1. In-Memory State
 
-Trong ứng dụng Java, dữ liệu thường bắt đầu trong bộ nhớ của tiến trình:
+In a Java application, data typically starts inside the process memory:
 
 ~~~java
 Map<String, Integer> remainingSeats = new HashMap<>();
@@ -32,80 +32,80 @@ remainingSeats.put("EVENT-42", 14);
 System.out.println(remainingSeats.get("EVENT-42")); // 14
 ~~~
 
-Trong đoạn mã này, `remainingSeats` là một đối tượng được quản lý trong vòng đời của JVM. Các lệnh tiếp theo có thể đọc giá trị `14`, nhưng chương trình chưa thể hiện một thao tác ghi dữ liệu ra kho bền vững.
+In this snippet, `remainingSeats` is an object managed within the JVM lifecycle. Subsequent statements can read the value `14`, but the program does not yet perform any write to durable storage.
 
-Các đặc điểm thường gặp:
+Common characteristics:
 
-- **Vòng đời:** gắn với tiến trình, đối tượng hoặc phiên xử lý đang hoạt động; JVM mới không mặc nhiên khôi phục object của JVM cũ.
-- **Tốc độ:** truy cập RAM thường có độ trễ thấp; không cần round trip đến dịch vụ dữ liệu khi truy cập một biến cục bộ.
-- **Khả năng chia sẻ:** object Java thông thường chỉ nằm trong không gian địa chỉ tiến trình hiện tại; hai instance ứng dụng không tự chia sẻ cùng một `HashMap`.
-- **Tính bền:** dữ liệu chưa được ghi ra ngoài có thể mất khi JVM dừng, bị kill, máy tính restart hoặc hết điện.
-- **Quản lý bộ nhớ:** garbage collector có thể thu hồi object không còn truy cập được; GC không phải cơ chế ghi và khôi phục dữ liệu nghiệp vụ.
+- **Lifecycle:** tied to the active process, object, or processing session; a new JVM does not implicitly restore objects from an earlier JVM.
+- **Speed:** accessing RAM typically has low latency; reading a local variable requires no round trip to a data service.
+- **Shareability:** ordinary Java objects live only inside the current process's address space; two application instances do not automatically share the same `HashMap`.
+- **Durability:** data not written externally can be lost when the JVM stops, is killed, the machine restarts, or power fails.
+- **Memory management:** the garbage collector can reclaim unreachable objects; GC is not a mechanism for saving and restoring business data.
 
-Điều này **không có nghĩa** dữ liệu trong RAM là không quan trọng. RAM thích hợp cho kết quả tính toán trung gian, trạng thái một request, cache có thể dựng lại và các phép biến đổi trước khi lưu.
+This **does not mean** data in RAM is unimportant. RAM is well suited for intermediate computation results, single-request state, rebuildable caches, and transformations prior to storage.
 
-### 2.2. Dữ liệu được lưu trữ lâu dài (*persistent state*)
+### 2.2. Persistent State
 
-Dữ liệu **persistent** là dữ liệu đã được ghi vào một hệ thống lưu trữ mà ứng dụng có thể truy xuất lại sau khi vòng đời thao tác hoặc tiến trình tạo ra nó kết thúc. Nơi lưu trữ có thể là:
+**Persistent** data is data written to a storage system that the application can retrieve again after the lifecycle of the operation or process that created it ends. The storage destination may be:
 
-- Tệp trên hệ thống tệp hoặc dịch vụ lưu trữ có cơ chế ghi bền.
-- Cơ sở dữ liệu quan hệ hay cơ sở dữ liệu tài liệu.
-- Kho khóa–giá trị có cấu hình lưu bền.
-- Kho đối tượng, nhật ký sự kiện hoặc hệ thống lưu trữ chuyên dụng khác.
+- Files on a filesystem or storage service with durable write mechanisms.
+- A relational database or document database.
+- A key–value store configured for persistence.
+- Object storage, an event log, or another specialized storage system.
 
-Ví dụ một đơn đặt vé cần có `booking_id`, `event_id`, `seat_id`, `customer_id`, `status` và thời điểm tạo. Các giá trị này nên được lưu theo ràng buộc nghiệp vụ, để lần truy vấn tiếp theo có thể xác định **chỗ đã được đặt hay chưa**.
+For example, a ticket booking needs `booking_id`, `event_id`, `seat_id`, `customer_id`, `status`, and creation timestamp. These values should be stored under business constraints so later queries can determine **whether the seat is already booked**.
 
-Persistence được xác định bằng **hành vi và cam kết lưu giữ**, không chỉ bằng tên công nghệ. Một database chạy hoàn toàn trong RAM mà không có cơ chế ghi bền có thể mất dữ liệu khi dịch vụ dừng. Ngược lại, một tệp được ghi đúng cách cũng có thể lưu giữ trạng thái sau khi JVM thoát.
+Persistence is defined by **behavior and retention guarantees**, not merely by a technology's name. A database running purely in RAM without durable persistence can lose data when the service stops. Conversely, a properly written file can preserve state after the JVM exits.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Tiêu chí | Dữ liệu trong bộ nhớ ứng dụng | Dữ liệu lưu trữ bền vững |
+| Criterion | In-memory application data | Persistently stored data |
 | --- | --- | --- |
-| Ví dụ | Biến cục bộ, `HashMap`, object trên heap | Hàng trong database, nội dung tệp, đối tượng đã lưu |
-| Vòng đời | Thường không vượt quá tiến trình chứa dữ liệu | Có thể vượt qua nhiều lần khởi động của ứng dụng |
-| Khi JVM dừng | Object trong JVM không còn | Có thể truy xuất lại từ nơi lưu |
-| Khi một request kết thúc | Có thể được giữ lại nếu còn tham chiếu, nhưng không được bảo đảm | Dữ liệu đã ghi không phụ thuộc vào request cũ |
-| Truy cập | Thường nhanh, trực tiếp trong tiến trình | Có thêm chi phí I/O, giao thức, truy vấn hoặc mạng |
-| Chia sẻ giữa nhiều instance | Cần một cơ chế chia sẻ/đồng bộ riêng | Có thể dùng một nguồn dữ liệu chung, theo quyền truy cập |
-| Kiểm soát đồng thời | Cần bảo vệ các thao tác giữa thread; `HashMap` không an toàn cho cập nhật đồng thời | Cần giao dịch, ràng buộc, khóa hoặc kiểm soát phiên bản giữa các tác nhân ghi |
-| Khả năng phục hồi | Thường tính toán hoặc nạp lại từ nguồn gốc | Phụ thuộc độ bền của thao tác ghi, hạ tầng và kế hoạch khôi phục |
-| Mục tiêu chính | Tính toán và xử lý đang diễn ra | Lưu giữ sự thật nghiệp vụ qua thời gian |
+| Examples | Local variables, `HashMap`, heap objects | Database rows, file contents, stored objects |
+| Lifecycle | Typically does not outlive the containing process | Can survive across multiple application restarts |
+| When JVM stops | Objects inside the JVM no longer exist | Retrievable again from the storage location |
+| When a request ends | May remain if referenced, but not guaranteed | Written data does not depend on the old request |
+| Access | Typically fast, directly in-process | Incurs I/O, protocol, query, or network overhead |
+| Sharing across instances | Requires an explicit sharing/sync mechanism | Can use a shared data source subject to access controls |
+| Concurrency control | Must protect thread operations; `HashMap` is unsafe for concurrent updates | Requires transactions, constraints, locks, or version control across writers |
+| Recoverability | Usually recomputed or reloaded from the origin | Depends on write durability, infrastructure, and recovery plan |
+| Primary goal | Ongoing computation and processing | Preserving business facts over time |
 
-Hai loại trạng thái **phối hợp với nhau**. Ứng dụng đọc dữ liệu bền vững vào RAM để xử lý, rồi ghi những thay đổi cần giữ trở lại nơi lưu. Một object vừa được tải từ database vẫn là object trong RAM; thay đổi field của nó **không nhất thiết** đã trở thành thay đổi bền vững.
+Both kinds of state **work together**. An application reads persistent data into RAM to process it, then writes changes that must be kept back to storage. An object just loaded from a database is still an in-RAM object; modifying its fields **does not necessarily** become a persistent change.
 
-## 3. Vòng đời của dữ liệu qua các sự kiện
+## 3. Data Lifecycle Across Events
 
-Hãy theo dõi một bản ghi đặt vé:
+Follow a booking record:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo đối tượng Booking trong JVM"] --> B{"Đã ghi ra kho lưu trữ?"}
-    B -- "Chưa" --> C["Chỉ tồn tại trong trạng thái ứng dụng"]
-    C --> D["JVM dừng / object bị giải phóng"]
-    D --> E["Không còn bản ghi để nạp lại"]
-    B -- "Có" --> F["Kho lưu trữ xử lý thao tác ghi"]
-    F --> G{"Có xác nhận thành công theo hợp đồng ghi?"}
-    G -- "Chưa hoặc không rõ" --> H["Kiểm tra lại trạng thái, xử lý lỗi hoặc retry an toàn"]
-    G -- "Có" --> I["Đọc lại bằng ứng dụng hoặc phiên chạy khác"]
+    A["Create Booking object in JVM"] --> B{"Written to storage?"}
+    B -- "No" --> C["Exists only in application state"]
+    C --> D["JVM stops / object freed"]
+    D --> E["No record left to reload"]
+    B -- "Yes" --> F["Storage handles write operation"]
+    F --> G{"Success confirmed per write contract?"}
+    G -- "Not yet or unknown" --> H["Re-check state, handle error, or safe retry"]
+    G -- "Yes" --> I["Read back by application or another run"]
 ~~~
 
-Sơ đồ nhấn mạnh một ranh giới: **thay đổi trạng thái trong RAM** và **xác nhận lưu dữ liệu** là hai sự kiện khác nhau.
+The diagram highlights a boundary: **changing state in RAM** and **confirming data storage** are two distinct events.
 
-| Sự kiện | Chỉ có object Java | Đã commit vào database giao dịch được cấu hình lưu bền |
+| Event | Java object only | Committed to a durably configured transactional database |
 | --- | --- | --- |
-| Phương thức hiện tại kết thúc | Có thể còn nếu object vẫn được giữ tham chiếu | Bản ghi vẫn có thể được truy vấn |
-| JVM khởi động lại | Object cũ không được giữ nguyên | Ứng dụng mới có thể đọc lại bản ghi |
-| Một instance ứng dụng khác xử lý request | Không thấy object chỉ thuộc instance đầu tiên | Có thể đọc qua dịch vụ dữ liệu chung |
-| Mất điện hoặc hỏng thiết bị | Trạng thái chỉ trong RAM thường mất | Phụ thuộc cam kết lưu bền, bản sao và tình trạng thiết bị |
-| Xóa nhầm bản ghi đã lưu | Không liên quan | Dữ liệu có thể mất hoặc bị đồng bộ xóa; cần cơ chế phục hồi riêng |
+| Current method returns | May remain if a reference is still held | Record remains queryable |
+| JVM restarts | Old object is not retained | New application run can read the record back |
+| Another app instance handles a request | Cannot see an object private to the first instance | Can read through the shared data service |
+| Power loss or hardware failure | RAM-only state is typically lost | Depends on durability guarantees, replicas, and hardware health |
+| Accidental deletion of stored record | Not applicable | Data may be lost or replicated-deleted; requires a separate recovery mechanism |
 
-Không nên hiểu cột bên phải là lời bảo đảm tuyệt đối. **Commit** có nghĩa theo cam kết của hệ quản trị và cấu hình cụ thể; dữ liệu có thể vẫn gặp rủi ro khi ổ đĩa hỏng, cấu hình durability yếu, sao lưu không hoạt động hoặc có thao tác sai từ người vận hành.
+Do not read the right-hand column as an absolute guarantee. **Commit** carries the meaning defined by the specific DBMS and configuration; data can still face risks from disk failure, weak durability settings, broken backups, or operator mistakes.
 
-## 4. Thí nghiệm Java: chạy hai lần để thấy sự khác biệt
+## 4. Java Experiment: Run Twice to See the Difference
 
-Ví dụ dưới đây dùng **biến `static` trong RAM** và **một tệp trên đĩa** để lưu hai bộ đếm. Mục đích là quan sát vòng đời dữ liệu; đoạn mã dùng một tiến trình, một người ghi và không thay thế hệ thống lưu trữ giao dịch.
+The example below uses a **`static` variable in RAM** and **a file on disk** to store two counters. The goal is to observe data lifecycles; the snippet uses a single process and single writer and does not replace a transactional storage system.
 
-Tạo tệp `VisitCounterDemo.java`:
+Create `VisitCounterDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -138,36 +138,36 @@ public class VisitCounterDemo {
                 StandardOpenOption.WRITE);
 
         System.out.printf(
-                "Trong JVM: %d | Doc tu tep va tang: %d%n",
+                "In JVM: %d | Read from file and incremented: %d%n",
                 visitsInMemory,
                 visitsOnDisk);
     }
 }
 ~~~
 
-Biên dịch và chạy hai lần trong cùng thư mục làm việc:
+Compile and run twice in the same working directory:
 
 ~~~text
 javac VisitCounterDemo.java
 java VisitCounterDemo
-Trong JVM: 1 | Doc tu tep va tang: 1
+In JVM: 1 | Read from file and incremented: 1
 
 java VisitCounterDemo
-Trong JVM: 1 | Doc tu tep va tang: 2
+In JVM: 1 | Read from file and incremented: 2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Mỗi lệnh `java VisitCounterDemo` tạo một JVM mới; biến `visitsInMemory` lại bắt đầu bằng `0`, rồi tăng thành `1`.
-2. Lần chạy đầu tạo `data/visits.txt` chứa `1`.
-3. Lần chạy thứ hai đọc `1` từ tệp, tăng thành `2` rồi ghi trở lại tệp.
-4. Nếu chạy từ thư mục khác, đường dẫn tương đối `data/visits.txt` trỏ tới vị trí khác; kết quả có thể bắt đầu lại.
+1. Each `java VisitCounterDemo` command starts a new JVM; `visitsInMemory` starts at `0` again and increments to `1`.
+2. The first run creates `data/visits.txt` containing `1`.
+3. The second run reads `1` from the file, increments it to `2`, and writes it back to the file.
+4. If run from a different directory, the relative path `data/visits.txt` points to a different location; the result may start over.
 
-**Giới hạn quan trọng của ví dụ:** `TRUNCATE_EXISTING` có thể cắt nội dung tệp trước khi ghi giá trị mới. Nếu tiến trình chết đúng lúc ghi, tệp có thể rỗng hoặc không đầy đủ. Nếu hai tiến trình cùng đọc `2` rồi cùng ghi `3`, một lượt tăng bị mất. Việc `Files.writeString` hoàn tất cũng chưa tự nó định nghĩa bảo đảm khi mất điện đột ngột. Vì vậy, với dữ liệu nghiệp vụ cần tính đúng đắn và nhiều người ghi, nên dùng cơ chế cập nhật nguyên tử/giao dịch và chính sách durability rõ ràng.
+**Important limitations of this example:** `TRUNCATE_EXISTING` can truncate the file contents before writing the new value. If the process dies right during the write, the file may end up empty or incomplete. If two processes both read `2` and both write `3`, one increment is lost. Completing `Files.writeString` also does not by itself define guarantees on sudden power loss. Therefore, for business data requiring correctness and multiple writers, use atomic/transactional update mechanisms and an explicit durability policy.
 
-### Một thay đổi chỉ xảy ra trong RAM
+### A Change Only Happens in RAM
 
-Ngay cả khi đã đọc một bản ghi từ kho lưu trữ, việc sửa một object không nhất thiết làm database thay đổi:
+Even after reading a record from storage, modifying an object does not necessarily change the database:
 
 ~~~java
 record TicketView(String bookingId, String status) {}
@@ -175,70 +175,70 @@ record TicketView(String bookingId, String status) {}
 TicketView ticket = new TicketView("B-901", "HELD");
 TicketView confirmed = new TicketView(ticket.bookingId(), "CONFIRMED");
 
-// confirmed chỉ là object Java mới.
-// Muốn lưu kết quả, phải gọi thao tác ghi được thiết kế rõ ràng
-// (ví dụ repository.updateStatus(...)).
+// confirmed is only a new Java object.
+// To persist the result, an explicit write operation must be called
+// (for example, repository.updateStatus(...)).
 ~~~
 
-Với ORM như JPA, một entity đang được quản lý có thể được đồng bộ vào database thông qua cơ chế *dirty checking* và *flush*. Tuy nhiên, *flush* không đồng nghĩa giao dịch đã commit, và một thay đổi có thể bị rollback. Cần hiểu rõ ranh giới transaction thay vì chỉ dựa vào việc setter đã được gọi.
+With an ORM like JPA, a managed entity may be synchronized to the database via *dirty checking* and *flush*. However, *flush* does not mean the transaction has committed, and a change can still be rolled back. Understand transaction boundaries clearly instead of assuming calling a setter is enough.
 
-## 5. “Ở trong RAM” không đồng nghĩa “không bao giờ liên quan đến dữ liệu lưu”
+## 5. “In RAM” Does Not Mean “Never Related to Stored Data”
 
-Trên hệ thống thực tế, phân biệt hai kiểu dữ liệu theo **vòng đời và hợp đồng bảo đảm** đáng tin hơn phân loại máy móc theo vị trí phần cứng.
+In real systems, distinguishing the two data types by **lifecycle and guarantee contract** is more reliable than classifying mechanically by hardware location.
 
-### 5.1. Hệ điều hành có bộ đệm I/O
+### 5.1. Operating Systems Have I/O Buffers
 
-Khi ứng dụng đọc tệp hoặc database đọc một trang dữ liệu, hệ điều hành có thể giữ nội dung trong **page cache** để lần truy cập sau nhanh hơn. Một lệnh ghi cũng có thể được đưa vào bộ đệm rồi mới được đẩy xuống thiết bị.
+When an application reads a file or a database reads a data page, the operating system may keep contents in the **page cache** so subsequent accesses are faster. A write call may also be buffered before being pushed down to the device.
 
-Như vậy, dữ liệu **đã được ứng dụng yêu cầu ghi** vẫn có thể tạm nằm trong RAM trên đường tới thiết bị lưu trữ. Ghi xong ở mức API không luôn tương đương với việc dữ liệu đã vượt qua mọi rủi ro khi mất điện. Các cơ chế như `fsync`, `FileChannel.force(...)` hoặc chế độ commit bền vững của database hỗ trợ kiểm soát điểm xác nhận ghi; mức bảo đảm cuối cùng còn tùy hệ điều hành, hệ thống tệp và thiết bị.
+Thus, data **the application has already requested to write** may still temporarily sit in RAM on its way to the storage device. Completing a write at the API level does not always equate to data surviving every power-loss risk. Mechanisms such as `fsync`, `FileChannel.force(...)`, or durable database commit modes help control the write-confirmation point; final guarantees still depend on the OS, filesystem, and hardware.
 
-### 5.2. Một “in-memory database” có thể hoặc không thể bền vững
+### 5.2. An “In-Memory Database” May or May Not Be Durable
 
-Tên gọi *in-memory* nói rằng RAM giữ vai trò chính trong xử lý dữ liệu, nhưng sản phẩm có thể có cơ chế ghi nhật ký hoặc snapshot để phục hồi. Tương tự, kho khóa–giá trị có thể có nhiều chế độ từ **không lưu bền**, **snapshot định kỳ**, đến **append-only log**.
+The label *in-memory* indicates that RAM plays the primary role in data processing, yet a product may offer logging or snapshotting mechanisms for recovery. Similarly, a key–value store may support modes ranging from **non-persistent**, to **periodic snapshots**, to an **append-only log**.
 
-Để đánh giá, cần đọc cụ thể: dữ liệu nào có thể được phục hồi, khi nào thao tác ghi được xác nhận, mất bao nhiêu dữ liệu khi dịch vụ hoặc thiết bị ngừng đột ngột, và khôi phục theo quy trình nào.
+To evaluate one, read the specifics: which data can be recovered, when writes are acknowledged, how much data is lost if the service or device stops abruptly, and what recovery procedure applies.
 
-### 5.3. `static`, `transient` và serialization trong Java
+### 5.3. `static`, `transient`, and Serialization in Java
 
-Một số khái niệm dễ gây nhầm lẫn:
+Several concepts are commonly confused:
 
-| Khái niệm | Ý nghĩa đúng |
+| Concept | Accurate meaning |
 | --- | --- |
-| `static` | Field gắn với lớp trong JVM; **không** tự tồn tại sau khi JVM dừng |
-| `transient` trong Java | Đánh dấu field không được lưu trong **cơ chế Java Object Serialization mặc định**; không phải một chế độ bảo đảm xóa khỏi mọi nơi lưu trữ |
-| Serialization | Chuyển trạng thái đối tượng thành một dạng biểu diễn (byte, JSON…); cần thêm bước ghi bền mới tạo persistence |
-| `@Transient` trong JPA | Chỉ định thuộc tính không tham gia ánh xạ persistence theo JPA; khác với vai trò của từ khóa `transient` trong Java serialization |
-| Cache trong ứng dụng | Có thể chứa bản sao dữ liệu gốc; không nên coi là nguồn duy nhất nếu cache có thể bị xóa hoặc tái tạo |
+| `static` | A field associated with a class inside the JVM; **does not** persist after the JVM stops |
+| `transient` in Java | Marks a field not to be included by **default Java Object Serialization**; not a mode guaranteeing removal from all storage |
+| Serialization | Converts object state into a representation (bytes, JSON, etc.); requires a durable write step to achieve persistence |
+| `@Transient` in JPA | Marks a property excluded from JPA persistence mapping; distinct from Java serialization's `transient` keyword |
+| In-application cache | May hold a copy of source data; should not be treated as the sole source if the cache can be cleared or rebuilt |
 
-Ví dụ, `new ObjectOutputStream(...)` có thể ghi byte biểu diễn một object xuống tệp. Nhưng thiết kế còn phải xử lý việc thay đổi cấu trúc lớp, phiên bản dữ liệu, đọc lỗi, bảo mật định dạng và độ bền của thao tác ghi. **Serialization là cách biểu diễn, còn persistence là cam kết lưu giữ và khôi phục.**
+For example, `new ObjectOutputStream(...)` can write bytes representing an object to a file. Yet the design must still handle class structure changes, data versioning, read errors, format security, and write durability. **Serialization is a representation; persistence is a retention and recovery commitment.**
 
-## 6. Khi nào nên lưu RAM, khi nào cần lưu bền?
+## 6. When to Keep in RAM vs. When to Persist?
 
-Không phải mọi biến đều cần database. Việc lưu quá nhiều trạng thái trung gian làm tăng I/O, chi phí vận hành và độ phức tạp. Ngược lại, nếu đặt dữ liệu nghiệp vụ quan trọng trong RAM, ứng dụng có thể đánh mất sự thật cần bảo vệ.
+Not every variable needs a database. Persisting excessive intermediate state increases I/O, operational cost, and complexity. Conversely, keeping critical business data only in RAM risks losing facts that must be protected.
 
-| Dữ liệu | Hướng xử lý thường phù hợp | Lý do |
+| Data | Typically suitable approach | Reason |
 | --- | --- | --- |
-| Kết quả tính tổng của một giỏ hàng đang hiển thị | Tính trong RAM; tính lại khi dữ liệu đầu vào đổi | Là giá trị dẫn xuất, có thể tái tạo |
-| Số lượng hàng đang có và những đơn đã được xác nhận | Lưu ở nguồn dữ liệu bền vững | Là trạng thái nghiệp vụ, cần giữ qua nhiều phiên |
-| Danh sách sản phẩm vừa tìm kiếm | Cache trong RAM nếu chấp nhận dữ liệu cũ ngắn hạn | Có thể truy vấn lại từ nguồn dữ liệu gốc |
-| Hồ sơ người dùng | Lưu bền, kiểm soát quyền truy cập | Cần giữ lâu dài và bảo vệ dữ liệu cá nhân |
-| Tiến độ xử lý một batch quan trọng | Lưu checkpoint phù hợp | Cần tiếp tục sau restart và tránh làm lại sai |
-| Trạng thái UI đang nhập nhưng chưa gửi | RAM phía client hoặc cơ chế draft theo yêu cầu | Vòng đời tùy trải nghiệm mong muốn; cần phân biệt “nháp” và “đã gửi” |
-| Dữ liệu cấu hình cần giữ sau restart | Tệp cấu hình hoặc kho cấu hình bền vững | Cần tái sử dụng ở lần chạy sau |
-| Kết quả đo thời gian của một request | RAM trong lúc đo; đẩy tới hệ thống quan sát nếu cần lưu lịch sử | Không phải mọi phép đo tạm thời đều cần persistence |
+| Calculated total of a currently displayed shopping cart | Compute in RAM; recompute when input data changes | Derived value that can be regenerated |
+| Available inventory counts and confirmed orders | Store in a durable data source | Business state that must survive across sessions |
+| Recently searched product list | Cache in RAM if short-term staleness is acceptable | Can be re-queried from the source of truth |
+| User profiles | Persist durably with access control | Long-lived retention and personal data protection |
+| Progress of an important batch job | Persist appropriate checkpoints | Needs to resume after restart without erroneous rework |
+| Unsubmitted UI input state | Client RAM or draft mechanism per product requirement | Lifecycle depends on desired UX; distinguish “draft” from “submitted” |
+| Configuration needed across restarts | Config file or durable config store | Must be reused on the next run |
+| Timing measurement of a single request | RAM during measurement; push to observability system if history is needed | Not every temporary metric needs local persistence |
 
-Trước khi quyết định, tự hỏi:
+Before deciding, ask yourself:
 
-1. **Nguồn sự thật ở đâu?** Nếu object hiện tại mất, có thể tính lại từ dữ liệu đáng tin cậy nào?
-2. **Cần tồn tại đến khi nào?** Chỉ trong request, trong phiên đăng nhập, qua restart, hay nhiều năm?
-3. **Ai cần nhìn thấy?** Một thread, một JVM, nhiều instance hoặc hệ thống khác?
-4. **Mất dữ liệu gây hậu quả gì?** Chỉ chậm hơn vài giây hay gây mất đơn, sai tiền, sai số lượng?
-5. **Phải cập nhật nhất quán với dữ liệu nào khác?** Có cần giao dịch, ràng buộc hoặc kiểm soát đồng thời?
-6. **Khi có sự cố, làm sao biết trạng thái cuối cùng?** Dùng khóa duy nhất, truy vấn lại, snapshot, nhật ký hay bản sao lưu?
+1. **Where is the source of truth?** If the current object is lost, from what trustworthy data can it be recomputed?
+2. **How long must it exist?** Only for a request, for a login session, across restarts, or for years?
+3. **Who needs to see it?** One thread, one JVM, multiple instances, or other systems?
+4. **What is the consequence of losing it?** Mere seconds of slowdown, or lost orders, wrong balances, or wrong counts?
+5. **What other data must it update consistently with?** Are transactions, constraints, or concurrency controls needed?
+6. **On failure, how do we know the final state?** Unique keys, re-querying, snapshots, logs, or backups?
 
-## 7. Thiết kế ranh giới giữa bộ nhớ và persistence cho Java
+## 7. Designing the Boundary Between Memory and Persistence for Java
 
-Một hướng thiết kế là để mã nghiệp vụ thao tác với **hợp đồng lưu trữ** thay vì phụ thuộc vào việc dữ liệu được giữ trong `HashMap` hay database.
+One design approach is having business code interact with a **storage contract** rather than depending on whether data lives in a `HashMap` or a database.
 
 ~~~java
 import java.util.Optional;
@@ -261,7 +261,7 @@ final class BookingService {
     void confirm(UUID bookingId) {
         Booking current = repository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Khong tim thay booking"));
+                        "Booking not found"));
 
         repository.save(new Booking(
                 current.id(),
@@ -272,173 +272,173 @@ final class BookingService {
 }
 ~~~
 
-Đây là ví dụ **phân tách trách nhiệm**, chưa bao gồm kiểm tra quyền đặt chỗ, ngăn đặt trùng, quy tắc trạng thái hoặc giao dịch. Một triển khai repository giữ dữ liệu trong map có thể thích hợp cho thử nghiệm hay mô phỏng, nhưng không đạt yêu cầu lưu giữ xuyên tiến trình. Một triển khai JDBC/JPA có thể lưu và truy vấn từ database; đồng thời phải xác định giao dịch, lỗi, mức cô lập và ràng buộc.
+This illustrates **separation of concerns** and does not yet include authorization checks, duplicate-booking prevention, state transition rules, or transactions. A repository implementation backed by an in-memory map can suit testing or simulation, but does not satisfy cross-process retention. A JDBC/JPA implementation can store and query from a database; it must also define transactions, error handling, isolation levels, and constraints.
 
-### 7.1. Từ câu lệnh RAM sang cập nhật bền vững có kiểm soát
+### 7.1. From RAM Statements to Controlled Persistent Updates
 
-Hãy so sánh thao tác tăng bộ đếm:
+Compare incrementing a counter:
 
 ~~~java
-// Chỉ tác động đến bộ nhớ của tiến trình.
+// Affects only the current process's memory.
 AtomicLong visits = new AtomicLong(0);
 long current = visits.incrementAndGet();
 ~~~
 
-`AtomicLong` cho phép tăng nguyên tử đối với các thread dùng **cùng đối tượng**, nhưng nó không làm giá trị sống qua restart và không đồng bộ sang JVM khác. Nếu bộ đếm là một thống kê nghiệp vụ cần lưu, một thao tác trên database có thể có dạng:
+`AtomicLong` enables atomic increments for threads sharing **the same object**, but it does not survive restarts or synchronize across JVMs. If the counter is a business statistic that must be persisted, a database operation might look like:
 
 ~~~sql
--- Minh họa trong một CSDL quan hệ có bảng counters(id, total).
+-- Illustrated in a relational DB with table counters(id, total).
 UPDATE counters
 SET total = total + 1
 WHERE id = :counterId;
 ~~~
 
-Lệnh SQL cập nhật dựa trên giá trị trong database; ứng dụng phải kiểm tra số hàng được cập nhật, xử lý giao dịch và xác nhận commit. Dấu `:counterId` biểu thị tham số do lớp truy cập dữ liệu truyền vào, không phải cú pháp SQL có thể chạy nguyên xi trong mọi công cụ. Khi thao tác được thực hiện bởi nhiều tiến trình, database áp dụng cơ chế đồng thời và giao dịch riêng, không dựa vào một `AtomicLong` của JVM.
+The SQL statement updates based on the value in the database; the application must check the updated row count, manage the transaction, and confirm commit. The `:counterId` notation denotes a parameter supplied by the data access layer, not SQL syntax runnable as-is in every tool. When executed across multiple processes, the database applies its own concurrency and transaction mechanisms rather than relying on a JVM's `AtomicLong`.
 
-**Quy tắc thực hành:** Dùng RAM để tính toán và giảm độ trễ khi phù hợp, nhưng đặt các **bất biến nghiệp vụ** và **quyết định ghi cuối cùng** tại ranh giới lưu trữ được bảo vệ đúng mức.
+**Rule of practice:** Use RAM for computation and latency reduction where appropriate, but place **business invariants** and **final write decisions** at a properly protected storage boundary.
 
-### 7.2. Bước chuyển object qua ranh giới lưu trữ
+### 7.2. Moving Objects Across the Storage Boundary
 
 ~~~mermaid
 flowchart LR
-    A["Request / Dữ liệu đầu vào"] --> B["Object Java trong RAM"]
-    B --> C["Kiểm tra nghiệp vụ"]
+    A["Request / Input data"] --> B["Java object in RAM"]
+    B --> C["Business validation"]
     C --> D["Repository / DAO"]
-    D --> E["Lệnh SQL / Giao thức lưu trữ"]
-    E --> F[("Kho dữ liệu bền vững")]
-    F --> G["Đọc / Khôi phục"]
-    G --> H["Object Java mới trong lần chạy sau"]
+    D --> E["SQL command / Storage protocol"]
+    E --> F[("Persistent data store")]
+    F --> G["Read / Restore"]
+    G --> H["New Java object in a later run"]
 ~~~
 
-Object tại điểm **H** được dựng lại từ dữ liệu đã lưu. Nó có thể chứa cùng thông tin nghiệp vụ với object tại **B**, nhưng không nhất thiết có cùng địa chỉ bộ nhớ hay cùng định danh object trong JVM. Nên dựa vào **khóa nghiệp vụ hoặc khóa dữ liệu** (chẳng hạn `bookingId`) để liên kết giữa các lần chạy, không dựa vào `System.identityHashCode(...)` hoặc địa chỉ object.
+The object at point **H** is reconstructed from stored data. It may carry the same business information as the object at **B**, but it does not necessarily share the same memory address or JVM object identity. Rely on **business or data keys** (such as `bookingId`) to correlate across runs, never `System.identityHashCode(...)` or object identity.
 
-## 8. Dữ liệu đã “lưu” có bền đến mức nào?
+## 8. How Durable is “Saved” Data?
 
-Khả năng tồn tại sau restart của JVM chỉ là **mức yêu cầu đầu tiên**. Những sự cố khác đòi hỏi cơ chế khác:
+Surviving a JVM restart is only the **first tier of requirement**. Other failures require different mechanisms:
 
-| Điều cần chịu được | Cơ chế có thể cần | Điều cơ chế đó không tự giải quyết |
+| What must be survived | Mechanisms likely needed | What that mechanism does not solve alone |
 | --- | --- | --- |
-| JVM dừng rồi chạy lại | Tệp lưu bền hoặc database độc lập với JVM | Chưa bảo đảm khi thiết bị lưu trữ hỏng |
-| Thao tác đang ghi bị ngắt giữa chừng | Ghi nguyên tử, transaction, write-ahead logging | Không loại bỏ mọi lỗi lập trình nghiệp vụ |
-| Nhiều phiên cùng thay đổi một bản ghi | Transaction, ràng buộc, khóa hoặc cập nhật có điều kiện | Không bảo đảm mọi mức cô lập có cùng hành vi |
-| Máy chủ hoặc một nút database ngừng hoạt động | Failover/replication phù hợp | Xóa nhầm vẫn có thể lan qua các bản sao |
-| Xóa nhầm hoặc lỗi ứng dụng lan rộng | Backup độc lập và khả năng phục hồi theo thời điểm | Không tự bảo đảm hệ thống sẵn sàng ngay lập tức |
-| Lộ dữ liệu nhạy cảm | Kiểm soát quyền, mã hóa, quản lý bí mật và audit | Không tự sửa sai logic truy cập ở ứng dụng |
+| JVM stop and restart | Durable files or a database independent of the JVM | Does not protect if the storage device fails |
+| Write interrupted mid-operation | Atomic writes, transactions, write-ahead logging | Does not eliminate all business-logic bugs |
+| Multiple sessions editing one record | Transactions, constraints, locks, or conditional updates | Does not guarantee identical behavior across all isolation levels |
+| Server or single database node outage | Appropriate failover/replication | Accidental deletes can still propagate to replicas |
+| Accidental deletion or widespread app bug | Independent backups and point-in-time recovery | Does not automatically provide instant high availability |
+| Sensitive data leak | Access control, encryption, secret management, and auditing | Does not fix flawed authorization logic in the app |
 
-### 8.1. Ghi tệp và crash consistency
+### 8.1. File Writes and Crash Consistency
 
-Đối với ghi tệp quan trọng, cách làm thường bao gồm ghi vào tệp tạm, đồng bộ dữ liệu xuống thiết bị bằng cơ chế thích hợp, đổi tên/thay thế tệp theo khả năng của hệ thống tệp và bảo vệ thông tin thư mục khi cần. Không phải mọi hệ thống tệp đều hỗ trợ cùng một mức **atomic move** hay cam kết đồng bộ. Nếu nhiều tiến trình cùng ghi, còn phải có cơ chế khóa hoặc điều phối.
+For critical file writes, common practice includes writing to a temporary file, syncing data to the device with the appropriate call, renaming/replacing the file as supported by the filesystem, and syncing directory metadata when needed. Not all filesystems support the same level of **atomic move** or sync guarantees. If multiple processes write concurrently, locking or coordination is also required.
 
-### 8.2. Database: commit, log và phục hồi
+### 8.2. Databases: Commits, Logs, and Recovery
 
-Một database giao dịch có thể giữ nhật ký phục hồi để dựng lại trạng thái nhất quán sau crash. Tuy nhiên, “đã gửi câu lệnh `INSERT`” khác với “đã commit thành công”. Trong một giao dịch có nhiều lệnh, nếu rollback thì các thay đổi có thể bị hủy. Mức độ bền của **commit** còn tùy cấu hình hệ quản trị, thiết bị và chính sách đồng bộ.
+A transactional database may maintain a recovery log to reconstruct a consistent state after a crash. However, “sent an `INSERT` statement” differs from “committed successfully”. Within a multi-statement transaction, a rollback reverts changes. How durable a **commit** is still depends on DBMS settings, hardware, and sync policies.
 
-Một trường hợp khó xảy ra khi ứng dụng gửi `COMMIT`, nhưng mạng ngắt trước khi nhận phản hồi. Ứng dụng có thể không biết giao dịch đã commit hay chưa. Nếu tự động gửi lại thao tác tạo mới với mã khác, có thể tạo trùng. **Khóa yêu cầu duy nhất (idempotency key)**, ràng buộc unique và khả năng tra cứu trạng thái giúp giải quyết tình huống này.
+A difficult edge case arises when the application sends `COMMIT`, but the network drops before receiving the response. The application may not know whether the transaction committed. Automatically resending a creation request with a new ID can create duplicates. **Idempotency keys**, unique constraints, and status lookup capabilities address this scenario.
 
-### 8.3. Backup, replication, RPO và RTO
+### 8.3. Backups, Replication, RPO, and RTO
 
-- **Replication:** duy trì bản sao ở một hoặc nhiều nơi, thường để tăng khả năng sẵn sàng và chịu lỗi; không mặc nhiên lưu lại trạng thái trước khi xóa nhầm.
-- **Backup:** tạo dữ liệu phục hồi độc lập để khôi phục khi có mất mát hoặc thay đổi sai; cần kiểm tra khả năng restore.
-- **RPO (Recovery Point Objective):** lượng dữ liệu có thể chấp nhận mất, thường được biểu diễn bằng một khoảng thời gian tính đến điểm khôi phục.
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để đưa hệ thống hoạt động trở lại.
+- **Replication:** maintains copies in one or more places, usually to improve availability and fault tolerance; does not inherently retain pre-deletion state on accidental deletes.
+- **Backup:** creates independent recovery data to restore after loss or erroneous changes; restore capability must be tested.
+- **RPO (Recovery Point Objective):** the amount of data loss that can be tolerated, usually expressed as a time interval up to the recovery point.
+- **RTO (Recovery Time Objective):** the target duration to bring the system back into operation.
 
-Ví dụ, bộ đếm lượt xem có thể cho phép mất một phần nhỏ khi sự cố; lịch sử thanh toán thường đòi hỏi mức bảo vệ và khả năng đối soát nghiêm ngặt hơn. Vì vậy, yêu cầu durability phải xuất phát từ **hậu quả nghiệp vụ của mất hoặc sai dữ liệu**, không chỉ từ loại ổ đĩa.
+For example, a view counter might tolerate losing a small slice during an outage; payment history typically requires stricter protection and reconciliation. Durability requirements must therefore stem from the **business impact of lost or corrupted data**, not just disk type.
 
-## 9. Cân bằng tốc độ, tính nhất quán và chi phí
+## 9. Balancing Speed, Consistency, and Cost
 
-Đọc RAM thường nhanh hơn gọi database qua mạng; vì vậy ứng dụng có thể giữ dữ liệu thường dùng trong cache. Nhưng cache chỉ hữu ích khi có chính sách:
+Reading RAM is usually faster than querying a database over the network, so applications may keep hot data in a cache. Yet a cache is only useful with explicit policies:
 
-- **Nguồn sự thật:** xác định nơi chứa dữ liệu chính thức nếu cache và database khác nhau.
-- **Nạp:** quyết định khi nào đọc từ database rồi đưa vào cache.
-- **Hết hạn/vô hiệu:** xóa hoặc cập nhật cache khi dữ liệu gốc thay đổi, hoặc chấp nhận khoảng thời gian dữ liệu cũ.
-- **Lỗi:** nếu cache trống hay dịch vụ cache ngừng hoạt động, ứng dụng có thể lấy lại dữ liệu bằng cách nào.
-- **Phân tán:** nếu chạy nhiều instance, cần cân nhắc cache riêng từng node so với cache chung, và cách đồng bộ.
+- **Source of truth:** determine which holds the authoritative data if cache and database disagree.
+- **Population:** decide when to read from the database and populate the cache.
+- **Expiration/invalidation:** delete or update cache entries when source data changes, or accept a bounded staleness window.
+- **Failures:** if the cache is empty or the cache service goes down, how can the application still obtain data?
+- **Distribution:** across multiple instances, weigh per-node local caches vs. shared caches and how they stay synchronized.
 
-Một số mô hình phổ biến:
+Common patterns:
 
-| Mô hình | Dòng ghi/đọc | Lợi ích và rủi ro |
+| Pattern | Read/write flow | Benefits and risks |
 | --- | --- | --- |
-| **Cache-aside** | Đọc cache; miss thì đọc nguồn dữ liệu gốc; ghi dữ liệu gốc rồi vô hiệu cache theo chính sách | Dễ áp dụng; có thể trả dữ liệu cũ nếu vô hiệu không đúng |
-| **Write-through** | Ghi qua tầng cache và tới nguồn bền theo hợp đồng | Đơn giản hóa một số đường ghi nhưng tăng độ trễ và phụ thuộc cách xác nhận ghi |
-| **Write-behind** | Ghi cache trước, ghi kho bền sau theo lô/bất đồng bộ | Giảm độ trễ trước mắt nhưng có nguy cơ mất dữ liệu chưa flush khi cache gặp sự cố |
-| **Không dùng cache** | Đọc và ghi trực tiếp nguồn dữ liệu | Dễ quản lý tính nhất quán hơn ở quy mô nhỏ; có thể tốn I/O hơn |
+| **Cache-aside** | Read cache; on miss read source; write source then invalidate cache per policy | Simple to adopt; can serve stale data if invalidation fails |
+| **Write-through** | Write through cache layer to durable store per contract | Simplifies some write paths but adds latency and depends on write confirmation semantics |
+| **Write-behind** | Write to cache first, flush to durable store asynchronously/in batches | Reduces immediate latency but risks losing unflushed data if cache fails |
+| **No cache** | Read and write the data source directly | Easier consistency management at smaller scale; higher I/O cost |
 
-Với dữ liệu cần xác nhận ngay như tạo đơn hoặc trừ tồn kho, không nên dựa vào một bản ghi **chỉ mới nằm trong cache dễ mất** để tuyên bố thao tác nghiệp vụ đã hoàn tất, trừ khi kiến trúc đã đưa ra cam kết lưu bền và cơ chế phục hồi phù hợp.
+For data requiring immediate confirmation such as creating orders or deducting inventory, do not rely on a record **residing only in a volatile cache** to declare a business operation complete, unless the architecture provides explicit durable guarantees and recovery mechanisms.
 
-## 10. Bảo mật, thời gian lưu giữ và tiến hóa schema
+## 10. Security, Retention, and Schema Evolution
 
-Dữ liệu lưu lâu dài có **vòng đời dài hơn bản phát hành của ứng dụng**. Đây là lý do cần lưu ý:
+Persistently stored data has a **longer lifecycle than an individual application release**. Key considerations:
 
-1. **Schema và phiên bản:** khi ứng dụng Java thêm, đổi tên hoặc bỏ field, dữ liệu cũ vẫn tồn tại. Cần migration có kiểm soát và bảo đảm đọc được trong giai đoạn chuyển tiếp.
-2. **Bảo mật:** giới hạn quyền truy cập, dùng truy vấn tham số hóa thay vì ghép SQL, bảo vệ thông tin xác thực và mã hóa thích hợp khi truyền hoặc lưu.
-3. **Dữ liệu nhạy cảm:** log, cache, file tạm và backup cũng có thể chứa thông tin cá nhân; không chỉ bảng chính mới cần được bảo vệ.
-4. **Chính sách lưu giữ:** dữ liệu cần lưu bao lâu, khi nào được xóa hoặc chuyển sang lưu trữ lịch sử, ai được phép xem?
-5. **Hiệu năng theo thời gian:** dữ liệu ngày càng lớn làm thay đổi hiệu quả của truy vấn; cần xem xét chỉ mục, phân trang, lưu trữ lịch sử và kế hoạch dung lượng.
+1. **Schema and versioning:** when a Java app adds, renames, or drops fields, old data still exists. Controlled migrations and transitional read compatibility are needed.
+2. **Security:** restrict access privileges, use parameterized queries instead of SQL concatenation, protect credentials, and apply appropriate encryption in transit and at rest.
+3. **Sensitive data:** logs, caches, temp files, and backups can also contain personal data; primary tables are not the only place needing protection.
+4. **Retention policies:** how long must data be kept, when can it be deleted or archived, and who is permitted to view it?
+5. **Performance over time:** growing data volume alters query efficiency; plan indexes, pagination, archiving, and capacity.
 
-Ở phía RAM, tránh giữ những tập dữ liệu quá lớn hoặc không còn cần thiết, vì áp lực bộ nhớ và GC có thể làm ứng dụng chậm hoặc hết bộ nhớ. Ở phía lưu bền, tránh ghi mọi trạng thái tạm thời thành bản ghi vĩnh viễn, vì dễ làm phình dung lượng và khó quản lý vòng đời dữ liệu.
+On the RAM side, avoid retaining overly large or unneeded datasets, because memory pressure and GC can slow the app down or cause out-of-memory errors. On the persistent side, avoid turning every transient state into permanent records, as that bloats storage and complicates lifecycle management.
 
-## 11. Những nhận định dễ nhầm
+## 11. Common Misconceptions
 
-| Nhận định | Đánh giá và cách hiểu đúng |
+| Claim | Assessment and accurate understanding |
 | --- | --- |
-| “Dùng `static` thì dữ liệu giữ nguyên sau restart.” | **Sai.** `static` chỉ giữ field thuộc lớp trong JVM hiện tại. |
-| “Ghi object vào `HashMap` là đã lưu dữ liệu.” | **Sai trong nghĩa persistence.** Map trong tiến trình không phải một nguồn lưu bền. |
-| “Object được GC quản lý thì tự được ghi xuống đĩa.” | **Sai.** GC quản lý vòng đời cấp phát bộ nhớ, không thực hiện lưu dữ liệu nghiệp vụ. |
-| “Dùng database thì không thể mất dữ liệu.” | **Sai.** Cấu hình, crash, lỗi thao tác, thiết bị hỏng và thiếu backup vẫn tạo rủi ro. |
-| “File trên ổ đĩa luôn an toàn hơn RAM trong mọi tình huống.” | **Không đầy đủ.** Ghi tệp có thể bị cắt ngang hoặc chưa đồng bộ xuống thiết bị; cần xác định mức độ bền. |
-| “Serialize object tức là dữ liệu đã được lưu lâu dài.” | **Sai.** Serialization mới tạo biểu diễn; còn phải lưu vào nơi bền vững và có cách phục hồi. |
-| “Có cache nhanh thì không cần lưu dữ liệu gốc.” | **Tùy yêu cầu.** Nếu cache có thể mất mà dữ liệu không thể tái tạo, cache không đáp ứng nghĩa vụ lưu giữ. |
-| “Transaction, replication và backup là một thứ.” | **Sai.** Chúng lần lượt giải quyết tính nguyên tử/nhất quán của cập nhật, chịu lỗi nhờ bản sao và phục hồi dữ liệu lịch sử. |
+| “Using `static` preserves data across restarts.” | **False.** `static` only binds a field to a class in the current JVM. |
+| “Putting an object into a `HashMap` saves the data.” | **False in the persistence sense.** An in-process map is not a durable store. |
+| “Objects managed by GC are automatically saved to disk.” | **False.** GC manages memory allocation lifecycles; it does not persist business data. |
+| “Using a database makes data loss impossible.” | **False.** Misconfiguration, crashes, human errors, disk failures, and missing backups still pose risks. |
+| “Files on disk are always safer than RAM in every scenario.” | **Incomplete.** File writes can be truncated or not yet synced to hardware; durability must be explicitly defined. |
+| “Serializing an object means the data is persisted.” | **False.** Serialization produces a representation; it still must be durably stored and made recoverable. |
+| “With a fast cache, we don't need to store the source data.” | **Depends on requirements.** If the cache can be lost and data cannot be regenerated, the cache fails retention requirements. |
+| “Transactions, replication, and backups are the same thing.” | **False.** They respectively address update atomicity/consistency, fault tolerance via copies, and historical data recovery. |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập 1: Xếp loại trạng thái
+### Exercise 1: Classify State
 
-Một ứng dụng học trực tuyến có các dữ liệu sau:
+An e-learning application has the following data:
 
-1. Chuỗi gõ tìm kiếm khóa học đang nằm trong ô nhập.
-2. Điểm bài kiểm tra đã được nộp và xác nhận.
-3. Danh sách gợi ý khóa học được tính từ hồ sơ người học.
-4. Trạng thái đã thanh toán học phí.
-5. Bộ đếm các request HTTP trong 10 giây gần nhất để hiển thị màn hình giám sát.
+1. Search text currently typed in a course search input box.
+2. Submitted and confirmed quiz scores.
+3. Recommended course list derived from a learner's profile.
+4. Tuition payment status.
+5. HTTP request count over the last 10 seconds for a live monitoring screen.
 
-Hãy chỉ ra dữ liệu nào **cần lưu bền vững**, dữ liệu nào **có thể chỉ nằm trong RAM**, và những điều kiện có thể làm thay đổi quyết định.
+Identify which data **needs persistent storage**, which **can live only in RAM**, and what conditions could change that decision.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- (1) Thường là trạng thái tạm thời; chỉ lưu nháp khi sản phẩm yêu cầu tiếp tục sau khi đóng trang.
-- (2) Cần lưu bền vì phản ánh kết quả học tập chính thức, có thể phải phục vụ tra cứu và đối soát.
-- (3) Thường có thể cache và tính lại; cần quy định độ mới.
-- (4) Cần nguồn bền vững, kèm định danh thanh toán và khả năng đối soát/idempotency.
-- (5) Có thể lưu RAM nếu chỉ hiển thị tức thời; cần hệ thống metrics hoặc dữ liệu lịch sử nếu muốn phân tích xu hướng lâu dài.
+- (1) Usually transient state; persist drafts only if the product requires resuming after closing the page.
+- (2) Must be persisted because it reflects official learning outcomes needed for lookup and reconciliation.
+- (3) Usually cacheable and recomputable; specify acceptable freshness.
+- (4) Requires a durable source, paired with payment identifiers and reconciliation/idempotency support.
+- (5) Can live in RAM if used solely for live display; requires a metrics system or historical storage if long-term trend analysis is needed.
 
-### Bài tập 2: Kiểm tra qua restart
+### Exercise 2: Testing Across Restarts
 
-Chạy `VisitCounterDemo` ba lần, kiểm tra `data/visits.txt`, sau đó xóa tệp và chạy lần nữa. Giải thích vì sao bộ đếm trong JVM luôn bắt đầu lại, trong khi bộ đếm tệp tăng dần khi tệp còn tồn tại. Thử thay đổi thư mục chạy và nhận xét về đường dẫn tương đối.
+Run `VisitCounterDemo` three times, inspect `data/visits.txt`, then delete the file and run it again. Explain why the JVM counter always resets while the file counter increments as long as the file exists. Try changing the working directory and observe how relative paths behave.
 
-### Bài tập 3: Phân tích lỗi đồng thời
+### Exercise 3: Analyzing a Concurrency Bug
 
-Hai JVM cùng dùng một tệp lưu số lượt đăng ký. Cả hai đọc `100`, đều tính `101` và cùng ghi lại. Sau khi hai yêu cầu hoàn thành, tệp vẫn chứa `101` thay vì `102`. Hãy giải thích đây là **lost update** và đề xuất một cơ chế cập nhật an toàn hơn (giao dịch database, cập nhật có điều kiện/khóa, hoặc điều phối một người ghi).
+Two JVMs share one file storing registration counts. Both read `100`, compute `101`, and write back. After both requests finish, the file still contains `101` instead of `102`. Explain why this is a **lost update** and propose a safer update mechanism (database transaction, conditional update/locking, or single-writer coordination).
 
-### Bài tập 4: Thiết kế một ranh giới dữ liệu
+### Exercise 4: Designing a Data Boundary
 
-Một API trả về `201 Created` sau khi đặt chỗ. Hãy xác định thời điểm hợp lý để trả `201` nếu API cam kết chỗ đã được ghi nhận; nêu cách xử lý nếu mất kết nối database khi commit và vì sao cần định danh yêu cầu ổn định.
+An API returns `201 Created` after booking a seat. Determine the proper time to return `201` if the API guarantees the booking has been recorded; describe how to handle losing the database connection during commit and why a stable request identifier is needed.
 
-**Gợi ý:** Kiểm tra commit theo hợp đồng lưu trữ trước khi xác nhận; nếu kết quả không rõ thì tra cứu bằng mã yêu cầu/định danh duy nhất trước khi thử lại, tránh nhân đôi đặt chỗ.
+**Hint:** Verify commit per the storage contract before confirming; if the outcome is unknown, look up by the unique request ID/identifier before retrying to avoid duplicate bookings.
 
-## 13. Checklist khi thiết kế persistence cho Java
+## 13. Checklist for Java Persistence Design
 
-- [ ] Tôi biết dữ liệu nào là nguồn sự thật của nghiệp vụ và dữ liệu nào có thể tái tạo.
-- [ ] Tôi đã xác định rõ lúc dữ liệu chỉ nằm trong RAM và lúc dữ liệu được xem là lưu thành công.
-- [ ] Tôi không dựa vào vòng đời object, `static`, cache hay GC để bảo đảm lưu lâu dài.
-- [ ] Tôi đã chọn cơ chế lưu thích hợp cho quy mô, yêu cầu truy vấn và nhiều người ghi.
-- [ ] Tôi đã xem xét transaction, ràng buộc, kiểm soát đồng thời và idempotency khi có cập nhật quan trọng.
-- [ ] Tôi biết kết quả ghi có thể không rõ khi timeout hoặc mất kết nối.
-- [ ] Tôi đã xác định cách khôi phục qua restart, sự cố thiết bị hoặc xóa nhầm và biết giới hạn của backup/replication.
-- [ ] Tôi có kế hoạch quản lý schema, quyền truy cập, thời gian lưu giữ và đo hiệu năng.
+- [ ] I know which data is the business source of truth and which can be regenerated.
+- [ ] I have clearly separated when data is only in RAM from when it is considered successfully stored.
+- [ ] I do not rely on object lifecycles, `static`, caches, or GC to guarantee long-term retention.
+- [ ] I chose a storage mechanism suited for the scale, query needs, and concurrent writers.
+- [ ] I considered transactions, constraints, concurrency control, and idempotency for critical updates.
+- [ ] I understand that write outcomes can be unknown on timeouts or dropped connections.
+- [ ] I defined recovery strategies for restarts, hardware failures, or accidental deletions, and know the limits of backups and replication.
+- [ ] I have a plan for schema management, access permissions, retention periods, and performance measurement.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**RAM giúp ứng dụng xử lý dữ liệu đang dùng; persistence giúp ứng dụng ghi nhớ dữ liệu phải tồn tại qua thời gian.** Một biến Java có thể chứa đúng giá trị hiện tại nhưng sẽ không tự trở thành bản ghi bền vững. Tương tự, một bản ghi trong database chỉ đáng tin khi ứng dụng hiểu **điểm xác nhận**, **giới hạn durability** và **cách phục hồi** của hệ thống.
+**RAM helps an application process active data; persistence helps an application remember data that must endure over time.** A Java variable can hold the right current value yet never become a persistent record on its own. Likewise, a database record is trustworthy only when the application understands the system's **confirmation point**, **durability limits**, and **recovery strategy**.
 
-Khi thiết kế ứng dụng Java, hãy quyết định dựa trên **vòng đời và hậu quả khi dữ liệu mất hoặc bị sai**. Giữ dữ liệu có thể tính lại trong RAM khi hợp lý; bảo vệ dữ liệu nghiệp vụ cần tồn tại bằng một nguồn lưu bền vững, giao dịch và chính sách vận hành phù hợp. Đây là nền tảng cho các chủ đề tiếp theo như mô hình dữ liệu, lược đồ, chỉ mục, giao dịch, cô lập, xử lý lỗi kết nối, migration và tối ưu hiệu năng.
+When designing Java applications, base decisions on **lifecycle and the consequences of losing or corrupting data**. Keep recomputable data in RAM when sensible; protect business data that must endure with durable storage, transactions, and sound operational policies. This forms the foundation for upcoming topics such as data modeling, schemas, indexes, transactions, isolation, connection error handling, migrations, and performance optimization.

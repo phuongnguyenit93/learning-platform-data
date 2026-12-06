@@ -1,50 +1,50 @@
-# Giới hạn luồng servlet, số kết nối và số yêu cầu đang xử lý
+# Limiting Servlet Threads, Connections, and In-Flight Requests
 
-## 1. Vì sao phải giới hạn concurrency của SOAP service?
+## 1. Why Must a SOAP Service Limit Concurrency?
 
-Một Spring Web Services endpoint có thể xử lý SOAP request trong vài mili giây khi hệ thống khỏe, nhưng một request khác có thể giữ tài nguyên vài giây vì truy vấn database, gọi SOAP partner, đọc attachment hoặc chờ network. Nếu server nhận request nhanh hơn khả năng hoàn tất, số request đang xử lý tăng dần. Thread servlet, connection database, socket HTTP outbound, heap và buffer đều có thể bị sử dụng hết.
+A Spring Web Services endpoint may process a SOAP request in a few milliseconds when the system is healthy, while another request may hold resources for several seconds due to a database query, an outbound SOAP partner call, reading an attachment, or waiting on the network. If the server accepts requests faster than it can complete them, the number of in-flight requests grows steadily. Servlet threads, database connections, outbound HTTP sockets, heap, and buffers can all be exhausted.
 
-Khi không có giới hạn, hệ thống dễ rơi vào chuỗi sự cố: latency tăng, thread chờ lâu, connection pool cạn, request timeout, client retry, tải tiếp tục tăng và service càng khó phục hồi. Giới hạn concurrency là một phần của **capacity management và overload protection**, không chỉ là tinh chỉnh một con số trong Tomcat.
+Without limits, systems easily fall into a failure cascade: latency climbs, threads queue up, connection pools drain, requests time out, clients retry, load climbs further, and recovery becomes harder. Limiting concurrency is part of **capacity management and overload protection**, not merely tweaking one number in Tomcat.
 
-Module **SPRING_WEB_SERVICES** học phát triển SOAP theo hướng contract-first, thiết kế XSD/WSDL, JAXB/OXM, endpoint và SOAP client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Trong chương **Hiệu năng và vận hành**, bài này tập trung vào giới hạn luồng servlet, số kết nối và số yêu cầu đang xử lý của SOAP service.
+The **SPRING_WEB_SERVICES** module teaches contract-first SOAP development, XSD/WSDL design, JAXB/OXM, endpoints and SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. Within the **Performance and Operations** chapter, this lesson focuses on bounding servlet threads, connections, and in-flight requests in a SOAP service.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt connection, request, servlet thread, worker thread và in-flight request.
-2. Mô tả đường đi của SOAP request qua servlet container, Spring-WS và downstream.
-3. Dùng Little’s Law để ước lượng concurrency theo throughput và latency.
-4. Phân biệt thread pool, HTTP connection pool và database connection pool.
-5. Cấu hình bounded executor, max threads, accept queue và connection limits.
-6. Thiết kế admission control, backpressure, timeout và load shedding.
-7. Giới hạn tải theo partner/operation để một tích hợp không chiếm hết năng lực.
-8. Nhận biết rủi ro async servlet/async task khi chuyển việc sang executor khác.
-9. Theo dõi queue depth, active threads, in-flight requests, pool exhaustion và latency.
-10. Xây load test, capacity test và overload test cho Spring-WS service.
+1. Distinguish connections, requests, servlet threads, worker threads, and in-flight requests.
+2. Trace the path of a SOAP request through the servlet container, Spring-WS, and downstream dependencies.
+3. Apply Little's Law to estimate concurrency from throughput and latency.
+4. Distinguish thread pools, HTTP connection pools, and database connection pools.
+5. Configure bounded executors, max threads, accept queues, and connection limits.
+6. Design admission control, backpressure, timeouts, and load shedding.
+7. Limit load per partner/operation so one integration cannot consume all capacity.
+8. Recognize async servlet/async task risks when offloading work to another executor.
+9. Monitor queue depth, active threads, in-flight requests, pool exhaustion, and latency.
+10. Build load tests, capacity tests, and overload tests for a Spring-WS service.
 
-## 2. Phân biệt connection, request và thread
+## 2. Distinguishing Connections, Requests, and Threads
 
-Các khái niệm này liên quan nhưng không thể thay thế nhau.
+These concepts are related but not interchangeable.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| TCP connection | Kênh truyền giữa client và server | Một keep-alive socket |
-| HTTP request | Một lần trao đổi HTTP trên connection | POST SOAP Envelope |
-| Servlet request | Request được container dispatch vào servlet pipeline | /soap/shipment |
-| Servlet thread | Thread container dùng để xử lý request đồng bộ | http-nio-8080-exec-17 |
-| In-flight request | Request đã nhận nhưng chưa hoàn tất | Chờ DB hoặc SOAP partner |
-| Outbound connection | Kết nối app dùng gọi dependency | HTTP connection tới partner |
-| DB connection | Session từ application tới database | Một connection HikariCP |
-| Async worker | Thread executor khác tiếp tục xử lý tác vụ | soap-async-4 |
+| TCP connection | Transport channel between client and server | A keep-alive socket |
+| HTTP request | One HTTP exchange over a connection | POST SOAP Envelope |
+| Servlet request | Request dispatched by the container into the servlet pipeline | `/soap/shipment` |
+| Servlet thread | Container thread handling a synchronous request | `http-nio-8080-exec-17` |
+| In-flight request | Request received but not yet completed | Waiting on DB or SOAP partner |
+| Outbound connection | Connection the app uses to call a dependency | HTTP connection to a partner |
+| DB connection | Session from the application to the database | One HikariCP connection |
+| Async worker | Thread in another executor continuing task execution | `soap-async-4` |
 
-Một HTTP keep-alive connection có thể phục vụ nhiều requests tuần tự. HTTP/2 có thể multiplex nhiều streams trên một connection. Vì vậy số socket không nhất thiết bằng số request đang xử lý.
+An HTTP keep-alive connection can serve many requests sequentially. HTTP/2 can multiplex many streams over one connection. Therefore, socket count does not necessarily equal active request count.
 
-Tương tự, một request đồng bộ thường chiếm một servlet thread trong thời gian xử lý. Nếu request gọi executor bất đồng bộ rồi trả response, worker thread có thể tiếp tục làm việc sau khi servlet thread đã được trả. Cần đếm concurrency ở từng tầng, không chỉ nhìn một pool.
+Likewise, a synchronous request typically occupies a servlet thread for the duration of processing. If the request hands work to an asynchronous executor and returns a response, a worker thread may continue running after the servlet thread is released. Concurrency must be counted at each layer rather than inspecting a single pool.
 
-## 3. Đường đi của một SOAP request trong Spring-WS
+## 3. Path of a SOAP Request in Spring-WS
 
-Một ứng dụng Spring-WS chạy trên servlet stack thường có luồng khái quát:
+A Spring-WS application running on a servlet stack generally follows this flow:
 
 ~~~mermaid
 flowchart TD
@@ -64,21 +64,21 @@ flowchart TD
     M --> N[Write HTTP response]
 ~~~
 
-Không phải mọi request dùng tất cả các tầng. Nhưng khi phân tích tải cần ghi rõ request giữ tài nguyên nào ở từng thời điểm:
+Not every request traverses every layer. Yet when analyzing load, document which resources a request holds at each point:
 
-- Connector có thể giữ socket và request buffers.
-- Servlet thread có thể bị giữ trong suốt synchronous processing.
-- XML parser/marshaller dùng CPU và heap.
-- WSS4J có thể dùng CPU cho signature, decryption và certificate validation.
-- Service có thể giữ DB connection trong transaction.
-- Outbound SOAP call giữ HTTP connection và thường giữ thread đang chờ response.
-- Response serialization và network write tiếp tục sử dụng CPU/buffer.
+- The connector may hold the socket and request buffers.
+- The servlet thread may be held throughout synchronous processing.
+- The XML parser/marshaller consumes CPU and heap.
+- WSS4J may consume CPU for signing, decryption, and certificate validation.
+- The service may hold a DB connection across a transaction.
+- Outbound SOAP calls hold an HTTP connection and usually block the thread waiting for the response.
+- Response serialization and network writes continue consuming CPU/buffers.
 
-Một request chậm có thể chiếm nhiều tài nguyên cùng lúc, dù chỉ là một request logic.
+A single slow request can tie up multiple resources simultaneously, even though it is logically one request.
 
-## 4. Mô hình đồng bộ: vì sao servlet thread bị chiếm?
+## 4. Synchronous Model: Why Are Servlet Threads Held?
 
-Trong flow đồng bộ, servlet thread tiếp tục thực thi cho đến khi response được hoàn tất. Ví dụ:
+In a synchronous flow, the servlet thread remains occupied until the response is complete. Example:
 
 ~~~java
 @Endpoint
@@ -102,43 +102,43 @@ public class ShipmentEndpoint {
 }
 ~~~
 
-Nếu `service.getStatus()` gọi database rồi gọi thêm partner SOAP service đồng bộ, servlet thread thường nằm chờ trong toàn bộ thời gian đó. Network I/O có thể không tiêu thụ nhiều CPU, nhưng thread vẫn bị chiếm và không thể xử lý request khác.
+If `service.getStatus()` queries the database and then makes a synchronous call to a partner SOAP service, the servlet thread typically blocks for that entire time. Network I/O may consume little CPU, yet the thread stays occupied and cannot serve other requests.
 
-### 4.1. Chậm không đồng nghĩa CPU cao
+### 4.1. Slow Does Not Mean High CPU
 
-Có thể thấy CPU chỉ 25% nhưng servlet thread pool đã hết vì threads đang chờ DB connection, lock/transaction, partner SOAP endpoint, DNS/TLS handshake hoặc response body của attachment. Do đó CPU utilization một mình không đủ kết luận hệ thống còn capacity.
+CPU can sit at 25% while the servlet thread pool is completely exhausted because threads are waiting on DB connections, locks/transactions, partner SOAP endpoints, DNS/TLS handshakes, or attachment response bodies. Hence, CPU utilization alone never proves the system has spare capacity.
 
-## 5. Little’s Law: throughput, latency và concurrency
+## 5. Little's Law: Throughput, Latency, and Concurrency
 
-Little’s Law:
+Little's Law:
 
 \[
 L = \lambda W
 \]
 
-Trong đó L là số phần tử trung bình đang ở trong boundary được đo, λ là throughput trung bình (requests/second), W là thời gian trung bình một request ở trong boundary (seconds).
+Where L is the average number of items inside the measured boundary, λ is average throughput (requests/second), and W is average residence time inside the boundary (seconds).
 
-Ví dụ service xử lý 120 requests/second và latency trung bình 0,25 giây:
+For example, a service processing 120 requests/second with an average latency of 0.25 seconds:
 
 \[
 L = 120 \times 0.25 = 30
 \]
 
-Trung bình có khoảng 30 requests đang được xử lý hoặc chờ trong boundary đã đo.
+On average, roughly 30 requests are executing or waiting within the measured boundary.
 
-Nếu latency tăng lên 2 giây trong khi throughput vẫn 120 requests/second:
+If latency climbs to 2 seconds while throughput stays at 120 requests/second:
 
 \[
 L = 120 \times 2 = 240
 \]
 
-Hệ thống cần giữ 240 requests in flight để duy trì throughput đó. Nếu servlet executor chỉ cho 100 request đồng thời, queue hoặc client-visible latency sẽ tăng; cuối cùng có thể timeout hoặc reject.
+The system needs to hold 240 in-flight requests to sustain that throughput. If the servlet executor allows only 100 concurrent requests, queueing or client-visible latency grows, eventually leading to timeouts or rejections.
 
-### 5.1. Little’s Law không tự cho biết thread pool tối ưu
+### 5.1. Little's Law Does Not Directly Dictate Optimal Thread Pool Size
 
-Cần phân biệt L của request boundary, active servlet threads, requests đang chờ queue, async tasks, DB connections và outbound HTTP connections. Little’s Law áp dụng cho một boundary ổn định với throughput/latency đo nhất quán. Không lấy throughput endpoint rồi nhân latency downstream để kết luận số servlet threads trực tiếp.
+Distinguish L for the request boundary, active servlet threads, queued requests, async tasks, DB connections, and outbound HTTP connections. Little's Law applies to a stable boundary with consistently measured throughput and latency. Never take endpoint throughput and multiply by downstream latency to read off servlet thread count directly.
 
-### 5.2. Ví dụ tính nhanh
+### 5.2. Quick Reference Table
 
 | Throughput | Average latency | Average in-flight |
 | ---: | ---: | ---: |
@@ -148,24 +148,24 @@ Cần phân biệt L của request boundary, active servlet threads, requests đ
 | 300 req/s | 1 s | 300 |
 | 100 req/s | 2 s | 200 |
 
-Đây là số trung bình. Capacity planning phải xét peak, latency distribution (p95/p99), burstiness, CPU, downstream limits và headroom.
+These are averages. Capacity planning must account for peaks, latency distributions (p95/p99), burstiness, CPU, downstream limits, and headroom.
 
-## 6. Vì sao tăng max threads có thể làm hệ thống tệ hơn?
+## 6. Why Increasing Max Threads Can Make Things Worse
 
-Tăng servlet threads có thể giúp khi thiếu worker và downstream còn capacity. Nhưng nếu bottleneck là database hoặc partner SOAP endpoint, thêm threads có thể tạo nhiều requests chờ DB, nhiều outbound calls hơn partner chịu được, tăng heap pressure, context switching, timeout và retry đồng thời. Không dùng số threads lớn để che dependency chậm. Xác định bottleneck bằng metrics và profiling trước.
+Raising servlet threads helps when workers are scarce and downstreams still have spare capacity. However, if the bottleneck is the database or a partner SOAP endpoint, adding threads sends more concurrent queries to the DB, pushes more outbound calls than the partner can handle, increases heap pressure and context switching, and triggers simultaneous timeouts and retries. Never use a huge thread count to mask a slow dependency. Identify the bottleneck with metrics and profiling first.
 
-## 7. Servlet connector và worker thread pool
+## 7. Servlet Connector and Worker Thread Pool
 
-Servlet container quản lý network connector, accept queue và worker threads. Tên cấu hình phụ thuộc container:
+The servlet container manages the network connector, accept queue, and worker threads. Property names depend on the container:
 
-- Tomcat có connector maxThreads, minSpareThreads, acceptCount, maxConnections.
-- Jetty có thread pool và connector accept queue riêng.
-- Undertow có I/O threads và worker task threads với mô hình khác.
-- Spring Boot properties thay đổi theo version/container.
+- Tomcat exposes connector `maxThreads`, `minSpareThreads`, `acceptCount`, `maxConnections`.
+- Jetty has its own thread pool and connector accept queue.
+- Undertow separates I/O threads and worker task threads with a different model.
+- Spring Boot properties vary across versions and containers.
 
-Không copy property Tomcat vào Jetty/Undertow rồi kỳ vọng cùng semantics.
+Do not copy Tomcat properties onto Jetty/Undertow and expect identical semantics.
 
-### 7.1. Ví dụ cấu hình Tomcat trong Spring Boot
+### 7.1. Example Tomcat Configuration in Spring Boot
 
 ~~~yaml
 server:
@@ -178,36 +178,36 @@ server:
     connection-timeout: 5s
 ~~~
 
-Đây là cấu hình minh họa, không phải sizing production. Kiểm version Spring Boot/Tomcat và property thực tế. max-connections không phải số SOAP requests đồng thời; accept-count là backlog behavior khi workers bận theo semantics connector, không phải queue nghiệp vụ bền vững.
+This is an illustrative config, not production sizing. Check your Spring Boot/Tomcat version and actual properties. `max-connections` is not the concurrent SOAP request limit; `accept-count` is connector backlog behavior when workers are busy, not a durable business queue.
 
-### 7.2. maxConnections và maxThreads khác nhau
+### 7.2. `maxConnections` and `maxThreads` Are Different
 
-- maxConnections: số connections connector quản lý.
-- maxThreads: giới hạn worker threads xử lý request.
-- acceptCount: backlog/queue behavior khi worker capacity bận, tùy connector.
+- `maxConnections`: number of connections managed by the connector.
+- `maxThreads`: cap on worker threads processing requests.
+- `acceptCount`: backlog/queue behavior when worker capacity is busy, depending on the connector.
 
-Server có thể giữ nhiều keep-alive connections hơn worker threads. HTTP/2 streams và connector implementation cũng làm quan hệ phức tạp hơn. Quan sát active connections, request rate, active threads và queue.
+A server can keep more keep-alive connections open than worker threads. HTTP/2 streams and connector implementations complicate the relationship further. Observe active connections, request rate, active threads, and queues.
 
-## 8. Accept queue không phải backpressure đầy đủ
+## 8. The Accept Queue Is Not Complete Backpressure
 
-Accept queue/backlog là nơi kết nối chờ theo hành vi OS/container. Nó không thay admission control ở application:
+The accept queue/backlog is where connections wait per OS/container behavior. It does not replace application-level admission control:
 
-- Client có thể chờ lâu rồi timeout.
-- Queue dài làm latency tăng dù throughput không tăng.
-- Queue đầy có thể khiến connection bị từ chối/reset.
-- Queue quá lớn che overload cho tới khi nhiều clients cùng timeout.
+- Clients may wait a long time and then time out.
+- Long queues inflate latency without increasing throughput.
+- A full queue can cause connections to be refused or reset.
+- Overly large queues mask overload until many clients time out together.
 
-Nên fail sớm và có kiểm soát khi capacity hết thay vì giữ request lâu không giới hạn.
+Fail fast and deterministically when capacity is exhausted rather than holding requests indefinitely.
 
-### 8.1. Bounded queues
+### 8.1. Bounded Queues
 
-Nếu có application executor riêng, dùng bounded queue với capacity rõ. Queue vô hạn khiến backlog và memory có thể tăng không giới hạn.
+If you run a dedicated application executor, use a bounded queue with an explicit capacity. Unbounded queues let backlog and memory grow without limit.
 
-Queue ngắn có thể hấp thụ burst nhỏ; queue dài cần rationale từ SLA và deadline. Với synchronous servlet requests, quyết định connector behavior và application admission policy thay vì thêm queue không cần thiết.
+Short queues can absorb brief bursts; long queues require justification from SLAs and deadlines. For synchronous servlet requests, govern connector behavior and application admission policy rather than adding unnecessary intermediate queues.
 
-## 9. Connection pool tới database
+## 9. Database Connection Pools
 
-SOAP service thường dùng connection pool. Với HikariCP, các thông số thường gặp gồm maximumPoolSize, minimumIdle, connectionTimeout, idleTimeout và maxLifetime.
+SOAP services commonly use a connection pool. With HikariCP, typical knobs include `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, `idleTimeout`, and `maxLifetime`.
 
 ~~~yaml
 spring:
@@ -220,21 +220,21 @@ spring:
       max-lifetime: 1740000
 ~~~
 
-Giá trị milliseconds chỉ minh họa. Không đặt maximumPoolSize bằng maxThreads máy móc. Database có giới hạn connections, CPU, IOPS và lock contention; pool quá lớn có thể làm DB chậm hơn.
+Millisecond values are illustrative. Never mechanically set `maximumPoolSize` equal to `maxThreads`. Databases have finite connection, CPU, IOPS, and lock contention limits; an oversized pool can slow the database down.
 
-### 9.1. Sizing DB pool theo tổng ứng dụng
+### 9.1. Sizing DB Pools Across the Whole Application
 
-Nếu có 5 replicas, mỗi replica pool tối đa 24 connections, tổng potential DB connections là:
+With 5 replicas, each with a pool of up to 24 connections, total potential DB connections are:
 
 \[
 5 \times 24 = 120
 \]
 
-Cộng services khác, migration jobs, reporting, admin tools và monitoring. Tổng phải nằm trong budget DB có headroom. Xem connections thực tế, không chỉ cấu hình một pod.
+Add other services, migration jobs, reporting, admin tools, and monitoring. The total must fit within the database's budget with headroom. Check actual active connections, not just a single pod's config.
 
-### 9.2. Hạn chế giữ DB connection quá lâu
+### 9.2. Avoid Holding DB Connections Too Long
 
-Không gọi SOAP partner chậm trong khi giữ transaction/DB connection nếu không cần. Anti-pattern:
+Do not invoke a slow SOAP partner while holding a transaction/DB connection unless strictly required. Anti-pattern:
 
 ~~~java
 @Transactional
@@ -246,25 +246,25 @@ public ShipmentResult process(String id) {
 }
 ~~~
 
-Transaction có thể giữ connection/lock trong suốt outbound network call. Thiết kế lại để rút ngắn transaction, dùng state machine/outbox/saga khi workflow phức tạp và bảo vệ race conditions.
+The transaction may hold a connection and locks throughout the outbound network call. Redesign to shorten transactions, use state machines/outbox/sagas for complex workflows, and guard against race conditions.
 
-## 10. Outbound HTTP connection pool cho SOAP client
+## 10. Outbound HTTP Connection Pools for SOAP Clients
 
-SOAP service có thể đồng thời gọi nhiều partner. HTTP client/connection manager có giới hạn total connections, per-route limits, connection acquisition timeout, connect/TLS timeout, response/read timeout và keep-alive behavior.
+A SOAP service may call multiple partners concurrently. HTTP clients/connection managers bound total connections, per-route limits, connection acquisition timeouts, connect/TLS timeouts, response/read timeouts, and keep-alive behavior.
 
-Theo dõi tổng connections, per-partner connections, pending lease requests, lease wait, connect latency, response latency, idle eviction và stale connection failures.
+Monitor total connections, per-partner connections, pending lease requests, lease wait times, connect latency, response latency, idle eviction, and stale connection failures.
 
-### 10.1. Per-route limits
+### 10.1. Per-Route Limits
 
-Giới hạn tổng pool không đảm bảo một partner không chiếm hết. Dùng per-route limit hoặc tách HTTP clients theo partner profile. Partner chậm không nên giữ tất cả outbound connections cho đối tác khác.
+A total pool cap does not stop one partner from monopolizing the pool. Enforce per-route limits or separate HTTP clients by partner profile. A slow partner must not exhaust outbound connections meant for other partners.
 
-### 10.2. Không tạo HTTP client cho mỗi request
+### 10.2. Do Not Create an HTTP Client per Request
 
-Tạo HTTP client/pool dùng chung theo partner profile và lifecycle hợp lý. Client mới cho từng SOAP request làm mất pooling, tăng handshake/DNS/socket churn và khó giới hạn resource.
+Create shared HTTP clients/pools per partner profile with a clear lifecycle. Constructing a new client per SOAP request defeats pooling, increases handshake/DNS/socket churn, and makes resource bounds hard to enforce.
 
-## 11. Ba pool phải được sizing cùng nhau
+## 11. Sizing All Three Pools Together
 
-Một SOAP request synchronous có thể cần servlet worker, DB connection trong transaction và outbound HTTP connection khi gọi partner. Các pool không nhất thiết cùng size.
+A synchronous SOAP request may require a servlet worker, a DB connection during a transaction, and an outbound HTTP connection when calling a partner. The pools do not have to be the same size.
 
 ~~~text
 Servlet worker threads:          120
@@ -274,23 +274,23 @@ Partner-B HTTP connections:       12
 Async worker threads:              8
 ~~~
 
-Đây là ví dụ capacity profile, không phải khuyến nghị. Nếu mọi request path cần DB và Partner A, throughput bị ràng buộc bởi bottleneck nhỏ nhất cùng service time. Request chỉ đọc DB hoặc không gọi partner có demand khác.
+This is a sample capacity profile, not a recommendation. If every request path needs the DB and Partner A, throughput is constrained by the smallest bottleneck combined with service time. Read-only DB requests or calls without partners have different demand.
 
-### 11.1. Kiểm dependency graph
+### 11.1. Inspect the Dependency Graph
 
 | SOAP operation | DB demand | Partner HTTP demand | CPU demand |
 | --- | --- | --- | --- |
-| GetShipmentStatus | 1 short query | 0 | Thấp |
-| CreateShipment | 1 transaction | 1 Partner A call | Trung bình |
-| CancelShipment | 1 transaction | 1 Partner B call | Trung bình |
-| VerifySignedDocument | 0 hoặc 1 | 0 | CPU cao do crypto |
-| UploadDocument | 1 metadata write | 1 storage call | I/O/memory cao |
+| GetShipmentStatus | 1 short query | 0 | Low |
+| CreateShipment | 1 transaction | 1 Partner A call | Medium |
+| CancelShipment | 1 transaction | 1 Partner B call | Medium |
+| VerifySignedDocument | 0 or 1 | 0 | High CPU (crypto) |
+| UploadDocument | 1 metadata write | 1 storage call | High I/O/memory |
 
-Không capacity plan chỉ dựa average request nếu workload có resource demands khác nhau.
+Do not capacity plan solely on an "average request" when operations have divergent resource demands.
 
-## 12. Giới hạn số request đang xử lý ở application layer
+## 12. Limiting In-Flight Requests at the Application Layer
 
-maxThreads giới hạn worker concurrency nhưng không tạo policy theo operation/partner. Có thể dùng admission control/semaphore ở application boundary:
+`maxThreads` caps worker concurrency, not policy by operation or partner. You can enforce admission control/semaphores at the application boundary:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -333,7 +333,7 @@ public final class RequestAdmission {
 }
 ~~~
 
-Đây là component do ứng dụng xây. Dùng try-with-resources để release permit trên mọi đường đi:
+This is an application-built component. Use try-with-resources to release permits on every exit path:
 
 ~~~java
 try (RequestAdmission.Permit permit =
@@ -345,41 +345,41 @@ try (RequestAdmission.Permit permit =
 }
 ~~~
 
-Trong production, xử lý InterruptedException, mapping overload thành SOAP Fault/HTTP response và permit scope đúng. Semaphore trong từng pod chỉ giới hạn per-instance concurrency; muốn giới hạn global theo partner cần distributed policy hoặc capacity allocation, thường ưu tiên local bulkhead cộng downstream limits.
+In production, handle `InterruptedException`, map overload to a SOAP Fault/HTTP response, and scope permits carefully. A semaphore inside each pod only bounds per-instance concurrency; global per-partner caps require distributed policies or capacity allocation, typically preferring local bulkheads combined with downstream limits.
 
-## 13. Đặt admission control ở đâu?
+## 13. Where Should Admission Control Live?
 
-Admission control nên ở boundary biết operation/partner và trước khi tiêu thụ tài nguyên đắt:
+Admission control belongs at boundaries that understand the operation/partner and sit before expensive resource consumption:
 
-- API gateway/load balancer: global/per-client rate limit.
-- Servlet filter: giới hạn tổng request/route trước SOAP parsing.
-- Spring-WS interceptor/endpoint boundary: policy theo SOAP operation/partner sau khi có metadata.
-- Application service: giới hạn tác vụ nặng/dependency cụ thể.
-- Outbound client: giới hạn concurrent calls theo partner/route.
+- API gateway/load balancer: global/per-client rate limits.
+- Servlet filter: overall request/route limits prior to SOAP parsing.
+- Spring-WS interceptor/endpoint boundary: per-SOAP-operation/partner policies once metadata is available.
+- Application service: limits around heavy tasks or specific dependencies.
+- Outbound client: concurrent call limits per partner/route.
 
-Không đợi DB pool cạn mới reject. Admission sớm giảm chi phí parse XML, validate signature và giữ thread cho requests biết chắc không xử lý được.
+Do not wait until the DB pool is exhausted to reject. Early admission avoids wasting XML parsing, signature verification, and thread capacity on requests destined to fail.
 
-### 13.1. Authentication và fairness
+### 13.1. Authentication and Fairness
 
-Nếu quota theo partner, identity phải được xác minh trước khi dùng làm quota key. Không tin partnerId trong Body. Với WS-Security-only, có thể cần coarse limit trước WSS4J theo IP/route và quota partner sau khi xác thực.
+If quotas are keyed by partner, identity must be verified before using it as the quota key. Never trust a `partnerId` inside the Body. For WS-Security-only endpoints, apply coarse pre-WSS4J limits by IP/route and enforce partner quotas after authentication.
 
-Không để client gửi invalid XML/signature không giới hạn để chiếm CPU parser/crypto; giới hạn request size, rate, connections và quan sát security failures.
+Do not let clients flood invalid XML/signatures unchecked to burn parser/crypto CPU; enforce request size limits, rate limits, connection limits, and track security failures.
 
-## 14. Backpressure và load shedding
+## 14. Backpressure and Load Shedding
 
-**Backpressure** làm producer giảm tốc khi consumer không thể xử lý thêm. Với SOAP qua HTTP, cơ chế có thể là admission rejection, HTTP 429/503, timeout/deadline propagation, bounded queues và retry policy có giới hạn.
+**Backpressure** signals producers to slow down when consumers cannot accept more work. For SOAP over HTTP, mechanisms include admission rejection, HTTP 429/503, timeout/deadline propagation, bounded queues, and capped retry policies.
 
-**Load shedding** chủ động từ chối một phần tải để giữ phần còn lại hoạt động. Khi overload, từ chối sớm request không ưu tiên thường tốt hơn làm mọi request chậm đến timeout.
+**Load shedding** proactively rejects a portion of load to keep the remainder healthy. Under overload, rejecting low-priority requests early is generally better than letting every request crawl to a timeout.
 
-### 14.1. Chọn response theo contract
+### 14.1. Choose Responses According to the Contract
 
-SOAP service có thể trả SOAP Fault với detail SERVICE_OVERLOADED hoặc dùng HTTP 503 theo integration contract. Không tự phát minh Fault QName trái WSDL. Nếu gateway trả 429/503 trước SOAP stack, caller có thể không nhận SOAP Envelope.
+A SOAP service may return a SOAP Fault with a `SERVICE_OVERLOADED` detail or HTTP 503 depending on the integration contract. Never invent Fault QNames that violate the WSDL. If a gateway returns 429/503 ahead of the SOAP stack, callers may not receive a SOAP Envelope.
 
-### 14.2. Retry không được phá backpressure
+### 14.2. Retries Must Not Defeat Backpressure
 
-Nếu server trả 503 và clients retry ngay, overload nặng hơn. Dùng Retry-After khi thích hợp, exponential backoff, jitter, max attempts, retry budget và idempotency cho commands.
+If the server returns 503 and clients retry immediately, overload worsens. Use `Retry-After` where appropriate, exponential backoff, jitter, max attempts, retry budgets, and idempotency for commands.
 
-## 15. Timeout hierarchy và deadline propagation
+## 15. Timeout Hierarchy and Deadline Propagation
 
 ~~~text
 Client total deadline
@@ -393,25 +393,25 @@ Client total deadline
                  └── response/read
 ~~~
 
-Ví dụ client total deadline 5 giây không thể cùng lúc có outbound partner timeout 10 giây nếu synchronous request phải chờ kết quả. Downstream timeout nên nhỏ hơn budget còn lại và chừa thời gian serialize/trả response.
+For instance, a 5-second client total deadline cannot coexist with a 10-second outbound partner timeout on a synchronous call waiting for a result. Downstream timeouts should be shorter than the remaining budget and leave room to serialize and write the response.
 
-### 15.1. Timeout khác cancellation
+### 15.1. Timeout Differs from Cancellation
 
-Client hết thời gian chờ không có nghĩa server tự dừng công việc. Request có thể tiếp tục query DB/gọi partner. Cần cancellation propagation nếu API hỗ trợ, query timeout, statement cancellation, bounded workers và idempotency.
+A client timing out does not automatically stop server work. The request may keep querying the DB or calling partners. Implement cancellation propagation where APIs support it, query timeouts, statement cancellation, bounded workers, and idempotency.
 
-Timeout ngắn tùy tiện cũng nguy hiểm: transaction hoặc external call có thể đã commit, tạo unknown outcome.
+Arbitrarily short timeouts are also dangerous: transactions or external calls may already have committed, leaving an unknown outcome.
 
-## 16. Giới hạn queue và thời gian chờ
+## 16. Bounding Queues and Wait Times
 
-Nếu request chờ queue 4 giây nhưng deadline còn 3 giây, xử lý khi dequeue gần như chắc chắn gây timeout client. Admission policy có thể từ chối request quá hạn trước công việc nặng.
+If a request sits in a queue for 4 seconds with only 3 seconds left on its deadline, processing it upon dequeue almost guarantees a client timeout. Admission policies can drop expired requests before expensive work begins.
 
-Một queue tốt có capacity hữu hạn, queue wait timeout, request deadline/age check, rejection policy, metrics depth/oldest age và cleanup khi client cancel nếu hỗ trợ.
+A sound queue has finite capacity, a queue wait timeout, request deadline/age checks, an explicit rejection policy, depth/oldest-age metrics, and cleanup on client cancellation where supported.
 
-Queue không sửa được service có throughput nhỏ hơn arrival rate kéo dài. Nếu λin > λout lâu dài, backlog tăng cho đến khi đầy.
+A queue cannot fix a service whose throughput stays below arrival rate for sustained periods. If λ_in > λ_out over time, backlog grows until full.
 
-## 17. Bulkhead theo partner và operation
+## 17. Bulkheads by Partner and Operation
 
-Một partner SOAP endpoint chậm có thể làm cạn shared thread/connection pools. **Bulkhead** cô lập capacity theo dependency hoặc workload:
+One slow partner SOAP endpoint can drain shared thread and connection pools. **Bulkheads** isolate capacity by dependency or workload:
 
 ~~~mermaid
 flowchart TD
@@ -424,13 +424,13 @@ flowchart TD
     E --> H[Database]
 ~~~
 
-Giới hạn per-partner có thể gồm semaphore max concurrent calls, outbound connection pool, timeout, retry budget và circuit breaker. Một partner hết capacity không được block tất cả các partner khác.
+Per-partner limits can include max concurrent call semaphores, outbound connection pools, timeouts, retry budgets, and circuit breakers. One exhausted partner must not block all other partners.
 
-Tách quá nhiều pools làm capacity phân mảnh. Chọn bulkhead theo dependency có failure/performance profile khác, đo utilization và giữ tổng resource budget.
+Splitting into too many tiny pools fragments capacity. Choose bulkheads around dependencies with distinct failure/performance profiles, measure utilization, and stay within the global resource budget.
 
-## 18. Async servlet và async processing không tạo capacity miễn phí
+## 18. Async Servlets and Async Processing Do Not Create Free Capacity
 
-Async servlet có thể giải phóng container thread khi request chuyển sang xử lý bất đồng bộ, nhưng công việc vẫn chạy ở executor khác. Nếu executor không bounded, queue vô hạn hoặc downstream pool không giới hạn, overload chỉ chuyển vị trí.
+An async servlet frees the container thread when offloading work asynchronously, yet the work still runs on another executor. If that executor is unbounded, its queue is infinite, or downstream pools are uncapped, overload merely moves elsewhere.
 
 ~~~text
 Servlet thread:
@@ -440,300 +440,300 @@ Bounded worker:
   call service / DB / partner -> complete async response
 ~~~
 
-Với Spring-WS SOAP endpoint, không giả định chỉ đổi return type thành CompletableFuture là message processing tự chuyển async. Xác minh support theo Spring-WS version, servlet async mode, message context lifecycle, response completion, Fault mapping và WSS4J context propagation.
+With Spring-WS SOAP endpoints, do not assume returning a `CompletableFuture` automatically makes message processing asynchronous. Verify support for your Spring-WS version, servlet async mode, message context lifecycle, response completion, Fault mapping, and WSS4J context propagation.
 
-### 18.1. Security context và transaction context
+### 18.1. Security Context and Transaction Context
 
-Thread khác không tự động có cùng ThreadLocal SecurityContext, transaction hoặc MDC. Nếu async:
+Worker threads do not automatically inherit `ThreadLocal` `SecurityContext`, transactions, or MDC. When running asynchronously:
 
-- Propagate verified principal theo Spring Security mechanism phù hợp.
-- Không giữ transaction/EntityManager trên thread khác.
-- Propagate correlation/trace context theo instrumentation.
-- Re-authorize trước side effects nếu policy yêu cầu.
-- Clear context khi task hoàn tất.
+- Propagate verified principals using the appropriate Spring Security mechanism.
+- Never span a transaction/`EntityManager` across another thread.
+- Propagate correlation/trace context per your instrumentation.
+- Re-authorize before side effects if policy requires.
+- Clear context upon task completion.
 
-Không truyền raw security headers sang worker rồi coi đó là Authentication đã được verify.
+Never pass raw security headers to a worker and treat them as an already-verified `Authentication`.
 
-## 19. Attachment và XML processing có resource profile riêng
+## 19. Attachments and XML Processing Have Separate Resource Profiles
 
-SOAP message không chỉ là payload nhỏ. MTOM attachment, XML lớn hoặc WS-Security encryption/signature làm tăng CPU, heap, disk I/O và temporary storage.
+SOAP messages are not always small payloads. MTOM attachments, large XML documents, or WS-Security encryption/signing raise CPU, heap, disk I/O, and temp storage demand.
 
-Giới hạn ở HTTP request body/content length, SOAP message size, XML depth/element count nếu parser hỗ trợ, attachment count/size và MIME parts, decompression ratio, JAXB object graph, crypto algorithms và total deadline.
+Enforce limits on HTTP request body/content length, SOAP message size, XML depth/element count if supported by the parser, attachment count/size and MIME parts, decompression ratio, JAXB object graphs, crypto algorithms, and total deadlines.
 
-Streaming có thể giảm memory so với buffering, nhưng phải kiểm implementation. Upload 100 MB không nên tiêu thụ cùng concurrency budget như GetShipmentStatus 2 KB.
+Streaming can lower memory versus buffering, but verify the actual implementation. A 100 MB upload should not share the same concurrency budget as a 2 KB `GetShipmentStatus` call.
 
-### 19.1. Separate workload classes
+### 19.1. Separate Workload Classes
 
 | Workload | Resource policy |
 | --- | --- |
-| Small status reads | Higher concurrency, short timeout |
-| Create/cancel commands | Moderate concurrency, DB capacity |
-| Large MTOM uploads | Low concurrency, streaming/temp storage quota |
-| XML signature-heavy operations | CPU-aware limit |
-| Partner fan-out operations | Bulkhead per downstream |
+| Small status reads | Higher concurrency, short timeouts |
+| Create/cancel commands | Moderate concurrency, aligned with DB capacity |
+| Large MTOM uploads | Low concurrency, streaming/temp storage quotas |
+| XML signature-heavy operations | CPU-aware limits |
+| Partner fan-out operations | Bulkheads per downstream |
 
-Không dùng một semaphore global nếu workload demands khác nhau; đồng thời tránh tạo quá nhiều limits độc lập không quản lý.
+Do not rely on a single global semaphore when workload demands diverge; at the same time, avoid creating excessive unmanaged independent limits.
 
-## 20. Capacity planning nhiều replicas
+## 20. Multi-Replica Capacity Planning
 
-Giả sử triển khai 4 replicas:
+Suppose you deploy 4 replicas:
 
-- Mỗi replica có 120 max servlet threads.
-- DB pool 24 connections.
-- Partner A pool 16 connections.
-- Partner B pool 12 connections.
+- Each replica has 120 max servlet threads.
+- DB pool of 24 connections.
+- Partner A pool of 16 connections.
+- Partner B pool of 12 connections.
 
-| Resource | Mỗi replica | 4 replicas |
+| Resource | Per replica | 4 replicas |
 | --- | ---: | ---: |
 | Servlet max threads | 120 | 480 |
 | DB max pool | 24 | 96 |
 | Partner A connections | 16 | 64 |
 | Partner B connections | 12 | 48 |
 
-Đây là giới hạn cấu hình, không phải throughput. DB có thể chỉ chịu 60 app connections; Partner A chỉ hỗ trợ 30 concurrent requests. Cần phân bổ global cluster budget:
+These are configuration ceilings, not throughput guarantees. The DB may only tolerate 60 app connections; Partner A may only allow 30 concurrent requests. Allocate from a global cluster budget:
 
 \[
 perInstanceLimit \leq \frac{globalBudget - reserve}{replicaCount}
 \]
 
-Autoscaling thêm pods có thể làm tổng DB/outbound connections vượt budget dù từng pod cấu hình đúng. CPU-based HPA cũng có thể bỏ sót I/O thread starvation khi CPU thấp nhưng pending queues tăng.
+Autoscaling additional pods can push total DB or outbound connections over budget even when each pod looks properly configured. CPU-based HPA can also miss I/O thread starvation when CPU stays low while pending queues grow.
 
-## 21. Tính capacity thực nghiệm
+## 21. Empirical Capacity Measurement
 
-Capacity phụ thuộc CPU time/request, p95/p99, DB query/lock time, downstream latency, payload/attachment size, workload mix, heap/GC, network, retries và replica count.
+Capacity depends on CPU time/request, p95/p99, DB query/lock times, downstream latency, payload/attachment sizes, workload mix, heap/GC, network, retries, and replica count.
 
-Quy trình:
+Process:
 
-1. Xác định workload mix thực.
-2. Bắt đầu với concurrency thấp.
-3. Tăng tải theo step và giữ đủ lâu cho steady state.
-4. Đo throughput, p50/p95/p99, error và saturation.
-5. Tìm điểm latency/error tăng nhanh trong khi throughput gần như không tăng.
-6. Giữ headroom bên dưới knee point.
-7. Lặp với downstream slowdown/failure và payload lớn.
-8. Kiểm recovery sau khi tải giảm.
+1. Define the realistic workload mix.
+2. Start at low concurrency.
+3. Step load up and hold long enough for steady state.
+4. Measure throughput, p50/p95/p99, errors, and saturation.
+5. Locate the knee point where latency/errors climb rapidly while throughput barely rises.
+6. Maintain headroom below the knee point.
+7. Repeat with downstream slowdowns/failures and large payloads.
+8. Verify recovery after load drops.
 
-Không chỉ load test GetStatus nếu CreateShipment có transaction và partner call. Tạo workload mix gần production và test từng nhóm để tìm bottleneck.
+Do not load test only `GetStatus` if `CreateShipment` involves transactions and partner calls. Build a production-like mix and test each group to uncover bottlenecks.
 
-## 22. Metrics cho servlet threads
+## 22. Servlet Thread Metrics
 
-Theo dõi current/active/busy worker threads, max/available threads, request throughput, request duration p50/p95/p99, queue/backlog nếu container expose, active connections và rejected requests.
+Track current/active/busy worker threads, max/available threads, request throughput, p50/p95/p99 request duration, queue/backlog if exposed by the container, active connections, and rejected requests.
 
-Spring Boot Actuator/Micrometer có thể expose một số server/HTTP metrics tùy servlet container/version. Không hardcode tên metrics khi chưa kiểm registry thật; khám phá endpoint và dashboard đang triển khai.
+Spring Boot Actuator/Micrometer exposes certain server/HTTP metrics depending on servlet container and version. Do not hardcode metric names without checking the actual registry; inspect the deployed endpoint and dashboards.
 
-### 22.1. Busy threads tiến sát max
+### 22.1. When Busy Threads Approach Max
 
-Khi busy threads gần max liên tục, kiểm request latency, thread states WAITING/BLOCKED/RUNNABLE, downstream acquisition/response wait, synchronized bottleneck, retry storm và queue growth. Thread dump đúng lúc overload thường hữu ích hơn một utilization number đơn lẻ.
+When busy threads stay near max continuously, inspect request latency, `WAITING`/`BLOCKED`/`RUNNABLE` thread states, downstream acquisition/response waits, synchronized bottlenecks, retry storms, and queue growth. A thread dump taken during overload is often more informative than a single utilization percentage.
 
-## 23. Metrics cho database và outbound pools
+## 23. Database and Outbound Pool Metrics
 
 Database pool: active/idle/total connections, pending borrowers, acquisition wait/timeouts, query/transaction duration, DB sessions/locks/CPU/slow queries.
 
-Outbound HTTP pool: leased/available/pending connections, lease wait, per-route utilization, connect/TLS/response latency, timeout/reset/reuse failures.
+Outbound HTTP pool: leased/available/pending connections, lease wait, per-route utilization, connect/TLS/response latency, timeouts/resets/reuse failures.
 
-Nếu servlet busy cao đồng thời DB active=max và pending tăng, requests có thể đang chờ DB. Nếu DB nhàn nhưng outbound pending tăng, bottleneck có thể là HTTP dependency.
+If servlet busy threads are high while DB active equals max and pending climbs, requests are likely waiting on the DB. If the DB is idle while outbound pending rises, the bottleneck may be an HTTP dependency.
 
-## 24. In-flight requests và queue age
+## 24. In-Flight Requests and Queue Age
 
-Đếm request đang xử lý giúp phân biệt throughput và concurrency. Instrument ở servlet filter hoặc Spring-WS/application boundary:
+Counting in-flight requests separates throughput from concurrency. Instrument at a servlet filter or Spring-WS/application boundary:
 
-- Increment khi request vào scope đo.
-- Decrement trong finally khi scope kết thúc.
-- Ghi active count/high-water mark.
-- Gắn operation class sau khi xác định QName.
-- Theo dõi duration và outcome.
-- Với async, giữ measurement đến async completion, không decrement khi servlet thread vừa release.
+- Increment when the request enters the measured scope.
+- Decrement in a `finally` block when the scope exits.
+- Record active count and high-water mark.
+- Tag operation class once QName is resolved.
+- Track duration and outcome.
+- For async flows, hold the measurement until async completion rather than decrementing when the servlet thread releases.
 
-Instrumentation phải cleanup cả khi exception/Fault. Queue age cũng hữu ích: queue 50 tasks có thể tốt nếu chờ 1 ms nhưng nguy hiểm nếu task đầu đã chờ 30 giây. Theo dõi oldest age và deadline remaining.
+Instrumentation must clean up on exceptions and Faults alike. Queue age is equally important: a 50-task queue may be harmless with a 1 ms wait, yet dangerous if the head task has waited 30 seconds. Track oldest age and remaining deadline.
 
-## 25. Logging và tracing khi điều tra saturation
+## 25. Logging and Tracing During Saturation Investigations
 
-Trace/log có thể gắn correlation/trace ID, operation/QName, partner class đã xác thực, request size class, duration theo boundary (parse, auth, service, DB, partner, marshal), timeout/reject reason, retry attempt và pool wait duration.
+Traces/logs can include correlation/trace IDs, operation/QName, verified partner class, request size class, per-boundary durations (parse, auth, service, DB, partner, marshal), timeout/rejection reasons, retry attempts, and pool wait times.
 
-Không log raw SOAP Body, UsernameToken, private data hoặc attachment để chẩn đoán latency. Dùng span events/metrics và sampled traces; tránh shipment ID làm metric labels vì cardinality cao.
+Never log raw SOAP Bodies, UsernameTokens, private data, or attachments to diagnose latency. Use span events/metrics and sampled traces; avoid shipment IDs as metric labels due to high cardinality.
 
-## 26. Load testing và overload testing
+## 26. Load Testing and Overload Testing
 
-Gatling, JMeter hoặc k6 có thể tạo SOAP HTTP POST traffic. Test gửi Envelope đúng contract và đo client latency cùng server saturation.
+Gatling, JMeter, or k6 can generate SOAP HTTP POST traffic. Tests send contract-compliant Envelopes and measure client latency alongside server saturation.
 
-| Kịch bản | Mục tiêu |
+| Scenario | Goal |
 | --- | --- |
 | Constant arrival rate | Sustained throughput |
-| Ramp-up concurrency | Tìm saturation knee |
-| Burst traffic | Queue/admission |
-| Slow DB | DB pool waits và timeout |
-| Slow partner SOAP | Outbound pool/bulkhead |
-| Partner unavailable | Circuit breaker/load shedding |
+| Ramp-up concurrency | Find saturation knee |
+| Burst traffic | Queue/admission behavior |
+| Slow DB | DB pool waits and timeouts |
+| Slow partner SOAP | Outbound pool/bulkheads |
+| Partner unavailable | Circuit breakers/load shedding |
 | Large MTOM | Memory/attachment limits |
 | WS-Security signature load | CPU/crypto capacity |
 | Multi-partner mix | Fairness/isolation |
 | Recovery after overload | Backlog draining/recovery |
 
-### 26.1. Open model và closed model
+### 26.1. Open Model vs. Closed Model
 
-Closed model có số virtual users cố định, user gửi tiếp sau response; khi server chậm arrival rate tự giảm. Open model điều khiển arrival rate độc lập; khi server chậm in-flight/queue tăng nếu không admission control. Closed model có thể che overload vì tải gửi tự giảm. Chọn model theo workload production.
+A closed model uses fixed virtual users where each sends the next request after receiving a response; when the server slows, arrival rate drops automatically. An open model controls arrival rate independently; when the server slows, in-flight requests/queues grow unless admission control intervenes. Closed models can mask overload by throttling offered load. Match the model to production traffic.
 
-## 27. SLO và headroom
+## 27. SLOs and Headroom
 
-SLO minh họa: 99% status requests dưới 300 ms; 99% create dưới 1,5 giây; overload rejection trong ngưỡng đã thỏa thuận khi traffic bình thường; không vượt DB/global partner budgets; partner chậm không làm status reads ngừng phục vụ.
+Illustrative SLOs: 99% of status requests under 300 ms; 99% of creates under 1.5 seconds; overload rejections within agreed bounds under normal traffic; never exceeding DB/global partner budgets; a slow partner never halts status reads.
 
-Đây không phải chuẩn mặc định. SLO theo business contract, client timeout, partner SLA và dữ liệu thực. Headroom phải đủ cho burst, rolling deployment và một replica lỗi. Test nominal, peak forecast và N-1/partner degradation.
+These are not universal defaults. Derive SLOs from business contracts, client timeouts, partner SLAs, and empirical data. Headroom must cover bursts, rolling deployments, and single-replica loss. Test nominal, peak forecast, and N-1/partner degradation scenarios.
 
-## 28. Graceful shutdown và rolling deployment
+## 28. Graceful Shutdown and Rolling Deployments
 
-Khi instance dừng:
+When an instance stops:
 
-1. Đánh dấu readiness fail để ngừng nhận traffic mới.
-2. Load balancer ngừng route request theo propagation behavior.
-3. Cho in-flight requests hoàn tất trong graceful shutdown window.
-4. Cancel/terminate công việc quá deadline theo policy.
-5. Đóng outbound HTTP và DB pools.
-6. Flush telemetry cần thiết.
-7. Không giữ shutdown vô hạn vì downstream hung call.
+1. Fail readiness checks to stop receiving new traffic.
+2. Allow load balancers to stop routing requests per propagation behavior.
+3. Let in-flight requests complete within the graceful shutdown window.
+4. Cancel/terminate work exceeding deadlines per policy.
+5. Close outbound HTTP and DB pools.
+6. Flush essential telemetry.
+7. Do not hang shutdown indefinitely on stuck downstream calls.
 
-Grace period phù hợp request deadline và orchestrator termination grace period. Nếu pod bị kill trước khi response về, client có thể unknown outcome; idempotency vẫn cần cho commands.
+Align grace periods with request deadlines and orchestrator termination grace periods. If a pod is killed before returning a response, the client sees an unknown outcome; idempotency remains vital for commands.
 
-## 29. Overload response và SOAP Fault policy
+## 29. Overload Responses and SOAP Fault Policy
 
-Từ chối ở gateway/connector có thể trả HTTP 429/503. Nếu request vào Spring-WS và policy tạo Fault, dùng contract rõ:
+Rejections at a gateway/connector may return HTTP 429/503. If a request reaches Spring-WS and policy calls for a Fault, use an explicit contract:
 
-- SOAP Sender/Client cho request caller phải sửa.
-- SOAP Receiver/Server hoặc application-defined detail cho temporary overload tùy policy.
-- Fault detail có code SERVICE_OVERLOADED, DEPENDENCY_BUSY hoặc RETRY_LATER nếu contract công bố.
-- Correlation ID và hướng dẫn retry/backoff phù hợp.
-- Không trả stack trace, thread names, pool size hoặc topology.
+- SOAP Sender/Client for requests the caller must fix.
+- SOAP Receiver/Server or application-defined details for temporary overload per policy.
+- Fault details with codes like `SERVICE_OVERLOADED`, `DEPENDENCY_BUSY`, or `RETRY_LATER` if published in the contract.
+- Correlation ID and appropriate retry/backoff guidance.
+- Never expose stack traces, thread names, pool sizes, or topology.
 
-Test cả HTTP-level rejection và SOAP-level overload response. Tránh retry vô hạn hoặc biến overload thành business success.
+Test both HTTP-level rejections and SOAP-level overload responses. Avoid infinite retries or turning overload into fake business successes.
 
-## 30. Quy trình chọn giới hạn ban đầu
+## 30. Step-by-Step Initial Limit Selection
 
-1. Xác định global database connection budget và chia cho số replicas tối đa, có reserve.
-2. Xác định per-partner concurrency quota và tổng outbound connection budget.
-3. Đo active service time và latency distribution theo operation.
-4. Ước lượng concurrency bằng Little’s Law cho target throughput.
-5. So với CPU/DB/partner limits để chọn giới hạn từng boundary.
-6. Chọn servlet threads đủ workload mix nhưng không cho downstream overload.
-7. Đặt bounded queue ngắn, queue wait timeout và reject policy.
-8. Đặt connect/lease/read/total deadlines nhất quán.
-9. Load test và tăng capacity từng bước, giữ headroom.
-10. Kiểm autoscaling không vượt global DB/partner budgets.
+1. Determine the global database connection budget and divide across max replicas, keeping a reserve.
+2. Determine per-partner concurrency quotas and total outbound connection budgets.
+3. Measure active service times and latency distributions by operation.
+4. Estimate concurrency via Little's Law for target throughput.
+5. Compare against CPU/DB/partner limits to set per-boundary caps.
+6. Size servlet threads to handle the workload mix without overloading downstreams.
+7. Configure short bounded queues, queue wait timeouts, and rejection policies.
+8. Align connect/lease/read/total deadlines consistently.
+9. Load test and increase capacity incrementally while preserving headroom.
+10. Verify autoscaling cannot breach global DB/partner budgets.
 
-Không có công thức maxThreads = DB pool × N dùng cho mọi SOAP service. Sizing cần workload, blocking time và dependency graph đo được.
+There is no universal `maxThreads = DB pool × N` formula for every SOAP service. Sizing requires measured workloads, blocking times, and dependency graphs.
 
-## 31. Anti-pattern thường gặp
+## 31. Common Anti-Patterns
 
-- **Tăng maxThreads để sửa mọi latency:** đẩy overload sang DB/partner. Tìm bottleneck trước.
-- **Queue vô hạn:** backlog và heap tăng không kiểm soát. Dùng bounded queue/deadline.
-- **Pool mỗi nơi một con số tùy ý:** vượt global resource budget. Tổng hợp limits mọi replicas.
-- **Một HTTP pool cho mọi partner:** dependency chậm làm nghẽn phần còn lại. Dùng per-route/bulkhead.
-- **Giữ transaction khi gọi partner:** giữ DB connection/lock lúc chờ network. Rút ngắn transaction.
-- **Timeout lớn hơn client deadline:** server làm việc sau khi client bỏ. Propagate deadline/cancel.
-- **Async với executor vô hạn:** chuyển exhaustion sang tầng khác. Bounded workers.
-- **Chỉ theo dõi CPU:** bỏ sót I/O thread starvation. Theo dõi pools/thread dumps.
-- **Dùng maxConnections như max requests:** sai vì keep-alive/HTTP2 multiplexing. Đo request concurrency riêng.
-- **Retry storm khi overload:** làm queue dài thêm. Backoff/jitter/budget/idempotency.
-- **Quota theo dữ liệu caller:** giả tenant để chiếm quota. Dùng verified identity.
-- **Decrement in-flight trước async completion:** metrics thấp giả. Theo dõi đúng lifecycle.
+- **Raising `maxThreads` to fix every latency spike:** pushes overload onto DB/partners. Locate the bottleneck first.
+- **Unbounded queues:** backlog and heap grow uncontrollably. Use bounded queues/deadlines.
+- **Arbitrary per-service pool numbers:** breaches global resource budgets. Sum limits across all replicas.
+- **One HTTP pool for all partners:** a slow dependency starves others. Use per-route limits/bulkheads.
+- **Holding transactions during partner calls:** pins DB connections/locks across network waits. Shorten transactions.
+- **Timeouts larger than client deadlines:** server keeps working after the client gave up. Propagate deadlines/cancellation.
+- **Async with an unbounded executor:** shifts exhaustion to another layer. Use bounded workers.
+- **Watching only CPU:** misses I/O thread starvation. Monitor pools and thread dumps.
+- **Treating `maxConnections` as max requests:** wrong due to keep-alive/HTTP2 multiplexing. Measure request concurrency separately.
+- **Retry storms during overload:** lengthen queues further. Use backoff/jitter/budgets/idempotency.
+- **Quotas keyed on untrusted caller data:** tenants spoof quotas. Key on verified identity.
+- **Decrementing in-flight counts before async completion:** produces artificially low metrics. Track full lifecycle.
 
-## 32. Quy trình triển khai và vận hành
+## 32. Implementation and Operations Workflow
 
-1. Vẽ request path từ connector đến MessageDispatcherServlet, endpoint, service và dependencies.
-2. Phân loại workload theo operation, payload size và dependency demand.
-3. Đo throughput, latency, active threads, in-flight, DB/outbound pool utilization.
-4. Ước lượng average concurrency bằng Little’s Law; kiểm p95/p99 và peak.
-5. Xác định global DB/partner budgets qua mọi replicas.
-6. Cấu hình connector threads, connections và accept/backlog theo container thật.
-7. Cấu hình bounded DB pool và connection/query timeouts.
-8. Cấu hình outbound HTTP pool total/per-route limits.
-9. Thêm admission control/bulkheads đúng boundary.
-10. Đặt queue size/age, deadline, load shedding và retry contract.
-11. Giới hạn XML, MTOM và crypto workload.
-12. Load test sustained, burst, slow dependency và recovery.
-13. Thiết lập dashboards/alerts saturation, pending borrowers, p95/p99, rejects.
-14. Kiểm autoscaling, graceful shutdown và rolling deployment.
-15. Review limits khi traffic mix hoặc partner SLA thay đổi.
+1. Map the request path from connector to `MessageDispatcherServlet`, endpoints, services, and dependencies.
+2. Classify workloads by operation, payload size, and dependency demand.
+3. Measure throughput, latency, active threads, in-flight counts, and DB/outbound pool utilization.
+4. Estimate average concurrency with Little's Law; check p95/p99 and peaks.
+5. Establish global DB/partner budgets across all replicas.
+6. Configure connector threads, connections, and accept/backlog per the actual container.
+7. Configure bounded DB pools and connection/query timeouts.
+8. Configure outbound HTTP pool total and per-route limits.
+9. Add admission control/bulkheads at the right boundaries.
+10. Set queue size/age limits, deadlines, load shedding, and retry contracts.
+11. Bound XML, MTOM, and crypto workloads.
+12. Load test sustained, burst, slow dependency, and recovery scenarios.
+13. Build dashboards and alerts for saturation, pending borrowers, p95/p99, and rejections.
+14. Verify autoscaling, graceful shutdown, and rolling deployments.
+15. Review limits whenever traffic mix or partner SLAs change.
 
-## 33. Bài tập thực hành
+## 33. Hands-On Exercises
 
-### Bài tập 1 — Tính concurrency
-Service nhận 80 requests/second với average latency 400 ms. Dùng Little’s Law tính average in-flight requests. Giả định partner latency tăng lên 2 giây và phần lớn requests phải chờ partner, tính lại.
+### Exercise 1 — Calculating Concurrency
+A service receives 80 requests/second with an average latency of 400 ms. Use Little's Law to compute average in-flight requests. Suppose partner latency climbs to 2 seconds and most requests wait on that partner; recalculate.
 
-### Bài tập 2 — Đọc Tomcat metrics
-Cấu hình max threads 100, max connections 400, accept count 50. Tạo tải tăng dần và quan sát busy threads, active connections, duration và rejects. Giải thích vì sao connections có thể cao hơn busy threads.
+### Exercise 2 — Reading Tomcat Metrics
+Configure max threads 100, max connections 400, accept count 50. Ramp load and observe busy threads, active connections, duration, and rejections. Explain why connections can exceed busy threads.
 
-### Bài tập 3 — DB pool exhaustion
-Đặt Hikari pool 10 connections và chạy 50 concurrent create requests. Đo acquisition wait/timeout. Làm query chậm và xác định servlet threads nào đang bị giữ.
+### Exercise 3 — DB Pool Exhaustion
+Set a Hikari pool to 10 connections and run 50 concurrent create requests. Measure acquisition waits/timeouts. Slow down the query and identify which servlet threads are being held.
 
-### Bài tập 4 — Partner bulkhead
-Tạo hai SOAP partner mock; Partner A delay 5 giây, Partner B trả 50 ms. So shared pool với per-partner limits. Chứng minh Partner A không làm Partner B hết connections.
+### Exercise 4 — Partner Bulkhead
+Create two mock SOAP partners: Partner A delays 5 seconds, Partner B responds in 50 ms. Compare a shared pool against per-partner limits. Prove Partner A does not starve Partner B's connections.
 
-### Bài tập 5 — Admission control
-Thêm semaphore giới hạn 20 in-flight document uploads. Tạo burst 100 requests, kiểm số chạy/reject, queue wait, memory và permit release khi exception.
+### Exercise 5 — Admission Control
+Add a semaphore limiting in-flight document uploads to 20. Send a burst of 100 requests; verify accepted/rejected counts, queue wait, memory, and permit release on exceptions.
 
-### Bài tập 6 — Timeout hierarchy
-Đặt client deadline 4 giây, outbound connect 1 giây, response 2 giây và DB acquire 500 ms. Mô phỏng partner chậm và kiểm response trong budget.
+### Exercise 6 — Timeout Hierarchy
+Set client deadline 4 seconds, outbound connect 1 second, response 2 seconds, and DB acquire 500 ms. Simulate a slow partner and verify responses stay within budget.
 
-### Bài tập 7 — Load shedding và retry
-Cho service trả overload 503 khi capacity đầy. Dùng clients với jitter/bounded retry. So với immediate retry và đo recovery.
+### Exercise 7 — Load Shedding and Retries
+Have the service return overload 503 at capacity. Use clients with jitter/bounded retries. Compare against immediate retries and measure recovery.
 
-### Bài tập 8 — Large MTOM
-Gửi attachment nhiều kích thước và concurrency. Đo heap, temp storage, CPU, in-flight và reject policy. Xác định limit riêng cho upload.
+### Exercise 8 — Large MTOM
+Send attachments across varying sizes and concurrencies. Measure heap, temp storage, CPU, in-flight counts, and rejection policy. Define dedicated upload limits.
 
-### Bài tập 9 — Graceful shutdown
-Trong lúc có request chờ partner, đánh dấu instance not-ready rồi shutdown. Kiểm request hoàn tất/cancel, client behavior và idempotency command.
+### Exercise 9 — Graceful Shutdown
+While requests are waiting on a partner, mark the instance not-ready and trigger shutdown. Verify request completion/cancellation, client behavior, and command idempotency.
 
-### Bài tập 10 — Capacity report
-Tạo report cho mỗi operation: target RPS, p95/p99, servlet threads, DB pool demand, outbound per-partner limits, peak in-flight, headroom và failure-mode results.
+### Exercise 10 — Capacity Report
+Produce a per-operation report: target RPS, p95/p99, servlet threads, DB pool demand, outbound per-partner limits, peak in-flight, headroom, and failure-mode results.
 
-## 34. Checklist trước production
+## 34. Pre-Production Checklist
 
-- [ ] Phân biệt TCP connections, HTTP requests, servlet threads, async workers và in-flight requests.
-- [ ] Có sơ đồ request path và resource demands theo operation.
-- [ ] Có throughput/latency measurements và Little’s Law estimates với boundary rõ.
-- [ ] Servlet connector max threads/connections/accept queue đúng container/version.
-- [ ] Không xem maxConnections là giới hạn request concurrency.
-- [ ] Application executor queues bounded, có rejection policy.
-- [ ] DB pool tổng mọi replicas nằm trong database budget có reserve.
-- [ ] Transaction không giữ DB connection trong outbound call không cần thiết.
-- [ ] Outbound HTTP pools có total/per-route limits và lease timeout.
-- [ ] Partner failure được cô lập bằng bulkhead/circuit breaker khi cần.
-- [ ] Admission control dùng verified identity nếu quota theo partner.
-- [ ] In-flight requests và queue age đo đúng lifecycle.
-- [ ] Read/connect/lease/DB/total deadlines nhất quán.
-- [ ] Overload response/Fault và Retry-After có contract.
-- [ ] Client retry có backoff/jitter/budget; commands có idempotency.
-- [ ] Async workers bounded, context propagation và cleanup đã test.
-- [ ] XML/MTOM/crypto có size/concurrency limits.
-- [ ] Metrics theo dõi busy threads, pool active/idle/pending, latency và rejects.
-- [ ] Logs/traces không tiết lộ SOAP credentials/PII.
-- [ ] Load tests có sustained, burst, slow dependency, recovery và N-1 cases.
-- [ ] Open/closed workload model phù hợp traffic.
-- [ ] Autoscaling không vượt global DB/partner budgets.
-- [ ] Graceful shutdown phù hợp request deadlines.
-- [ ] Có dashboards/alerts và runbook cho thread starvation/pool exhaustion/overload.
+- [ ] Distinguished TCP connections, HTTP requests, servlet threads, async workers, and in-flight requests.
+- [ ] Documented request paths and per-operation resource demands.
+- [ ] Collected throughput/latency measurements and Little's Law estimates with clear boundaries.
+- [ ] Servlet connector max threads/connections/accept queue aligned with actual container/version.
+- [ ] Not treating `maxConnections` as request concurrency limit.
+- [ ] Application executor queues bounded with explicit rejection policies.
+- [ ] Total DB pool across all replicas fits inside database budget with reserve.
+- [ ] Transactions do not hold DB connections across unnecessary outbound calls.
+- [ ] Outbound HTTP pools enforce total/per-route limits and lease timeouts.
+- [ ] Partner failures isolated via bulkheads/circuit breakers where needed.
+- [ ] Admission control uses verified identity for per-partner quotas.
+- [ ] In-flight requests and queue age track full lifecycle accurately.
+- [ ] Read/connect/lease/DB/total deadlines aligned consistently.
+- [ ] Overload responses/Faults and `Retry-After` adhere to contract.
+- [ ] Client retries use backoff/jitter/budgets; commands enforce idempotency.
+- [ ] Async workers bounded with context propagation and cleanup tested.
+- [ ] XML/MTOM/crypto workloads have size and concurrency limits.
+- [ ] Metrics track busy threads, pool active/idle/pending, latency, and rejections.
+- [ ] Logs/traces omit SOAP credentials and PII.
+- [ ] Load tests cover sustained, burst, slow dependency, recovery, and N-1 scenarios.
+- [ ] Open/closed workload model matches real traffic.
+- [ ] Autoscaling cannot exceed global DB/partner budgets.
+- [ ] Graceful shutdown aligns with request deadlines.
+- [ ] Dashboards/alerts and runbooks exist for thread starvation, pool exhaustion, and overload.
 
-## 35. Tài liệu tham khảo
+## 35. References
 
-- [Spring Boot — Web Server Configuration](https://docs.spring.io/spring-boot/reference/web/servlet.html): embedded servlet web server và container integration.
-- [Apache Tomcat — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): maxThreads, maxConnections, acceptCount và connector behavior.
-- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): MessageDispatcherServlet, endpoints, transports và message processing.
+- [Spring Boot — Web Server Configuration](https://docs.spring.io/spring-boot/reference/web/servlet.html): embedded servlet web server and container integration.
+- [Apache Tomcat — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): maxThreads, maxConnections, acceptCount, and connector behavior.
+- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): MessageDispatcherServlet, endpoints, transports, and message processing.
 - [Spring Web Services — WebServiceTemplate Javadoc](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/client/core/WebServiceTemplate.html): SOAP client invocation lifecycle.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): pool sizing, connection timeout và lifecycle.
-- [Micrometer — JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html): JVM, thread và memory instrumentation.
-- [Micrometer — Metrics](https://docs.micrometer.io/micrometer/reference/reference/metrics.html): instrumentation patterns; xác minh meter theo app/container.
-- [OpenTelemetry — Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/): traces và metrics cho JVM applications.
-- [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/): load shedding, queueing và graceful degradation.
-- [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/): overload amplification, retries và dependency failure.
-- [Little — A Proof for the Queuing Formula L = λW](https://doi.org/10.1287/opre.9.3.383): nền tảng Little’s Law.
-- [Resilience4j — Bulkhead](https://resilience4j.readme.io/docs/bulkhead): giới hạn concurrent calls và isolation.
-- [Resilience4j — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker): circuit breaker states và behavior.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): pool sizing, connection timeouts, and lifecycle.
+- [Micrometer — JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html): JVM, thread, and memory instrumentation.
+- [Micrometer — Metrics](https://docs.micrometer.io/micrometer/reference/reference/metrics.html): instrumentation patterns; verify meters per app/container.
+- [OpenTelemetry — Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/): traces and metrics for JVM applications.
+- [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/): load shedding, queueing, and graceful degradation.
+- [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/): overload amplification, retries, and dependency failures.
+- [Little — A Proof for the Queuing Formula L = λW](https://doi.org/10.1287/opre.9.3.383): foundation of Little's Law.
+- [Resilience4j — Bulkhead](https://resilience4j.readme.io/docs/bulkhead): concurrent call limits and isolation.
+- [Resilience4j — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker): circuit breaker states and behavior.
 
-Tên properties/metrics thay đổi theo Spring Boot, servlet container, Micrometer và datasource version. Đối chiếu đúng version đang triển khai; các cấu hình số trong bài là ví dụ, không phải khuyến nghị capacity cố định.
+Property and metric names vary across Spring Boot, servlet container, Micrometer, and datasource versions. Verify against your exact deployed versions; numerical configs in this lesson are examples, not fixed capacity recommendations.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Giới hạn luồng servlet, kết nối và in-flight requests là bài toán capacity end-to-end.** maxThreads chỉ cho biết số worker request có thể chạy theo container; maxConnections không đồng nghĩa số SOAP requests; DB pool và outbound HTTP pool giới hạn các dependency khác. Một request synchronous có thể giữ servlet thread trong lúc chờ DB hoặc partner, nên CPU thấp vẫn có thể đi kèm thread starvation.
+**Limiting servlet threads, connections, and in-flight requests is an end-to-end capacity discipline.** `maxThreads` only bounds how many container workers run concurrently; `maxConnections` does not equal concurrent SOAP requests; DB pools and outbound HTTP pools govern separate dependencies. A synchronous request can pin a servlet thread while waiting on a DB or partner, meaning low CPU can still accompany thread starvation.
 
-Dùng **Little’s Law** để ước lượng average concurrency từ throughput và latency, nhưng sizing cuối cùng phải dựa workload mix, p95/p99, CPU, DB/partner quotas, queue age, burst và failure modes. Bounded pools, short queues, admission control, bulkhead, timeout hierarchy và load shedding giúp hệ thống từ chối có kiểm soát trước khi cạn tài nguyên. Async không tạo capacity miễn phí; nó chuyển công việc sang executor khác và vẫn cần giới hạn.
+Use **Little's Law** to estimate average concurrency from throughput and latency, while basing final sizing on workload mix, p95/p99, CPU, DB/partner quotas, queue age, bursts, and failure modes. Bounded pools, short queues, admission control, bulkheads, timeout hierarchies, and load shedding let the system reject work gracefully before resources run dry. Async does not invent free capacity; it shifts work onto another executor that must still be bounded.
 
-Với **SPRING_WEB_SERVICES**, hãy load test từ MessageDispatcherServlet qua endpoint/service đến database và outbound SOAP partners. Theo dõi busy threads, in-flight requests, pool acquisition waits, queue age và latency; kiểm autoscaling, retries và graceful shutdown trên tổng cluster budget. Khi capacity được đo, giới hạn có lý do và overload được xử lý rõ theo contract, SOAP service mới duy trì hiệu năng và khả năng phục hồi dưới tải thực tế.
+For **SPRING_WEB_SERVICES**, load test end-to-end from `MessageDispatcherServlet` through endpoints/services to databases and outbound SOAP partners. Monitor busy threads, in-flight requests, pool acquisition waits, queue age, and latency; validate autoscaling, retries, and graceful shutdown against the total cluster budget. When capacity is measured, limits are justified, and overload responses honor the contract, a SOAP service sustains performance and resilience under real-world traffic.

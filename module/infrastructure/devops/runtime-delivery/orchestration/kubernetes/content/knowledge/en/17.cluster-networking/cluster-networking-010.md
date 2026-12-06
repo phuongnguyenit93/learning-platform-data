@@ -1,186 +1,186 @@
-# Trách nhiệm của CNI, DNS, chính sách mạng và công cụ quan sát đường truyền
+# Responsibilities of CNI, DNS, Network Policies, and Path Observability Tools
 
-> **Chương: Mạng trong cụm.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm là **phân định trách nhiệm** giữa kết nối mạng Pod, phân giải tên, cho phép/chặn luồng traffic, và quan sát nguyên nhân lỗi. Đúng một tầng không đồng nghĩa toàn bộ đường truyền đã hoạt động.
+> **Chapter: Cluster Networking.** This lesson belongs to module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practice deploying, updating, monitoring, and troubleshooting workloads on clusters based on **desired state** and safe operating principles. The focus is **clearly dividing responsibilities** among Pod network connectivity, name resolution, allowing/blocking traffic flows, and observing root causes. One layer working does not mean the whole path works.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **CNI/IPAM và dataplane mạng** cấp và kết nối Pod IP, chuyển traffic cùng node/khác node, đồng thời phân biệt chức năng này với Service load balancing.
-2. Mô tả **DNS của cluster**, CoreDNS và dịch vụ `kube-dns` thường gặp; phân biệt lỗi phân giải tên với lỗi TCP/UDP/HTTP.
-3. Giải thích **NetworkPolicy** được Kubernetes API mô tả nhưng cần CNI/dataplane hỗ trợ mới thực thi được; đọc chính xác `podSelector`, `namespaceSelector`, `ingress`, `egress`, protocol và port.
-4. Hiểu các điểm dễ nhầm: **DNS không phải quyền truy cập**, **RBAC không thay NetworkPolicy**, `kubectl port-forward` không kiểm tra trọn đường Service, và không phải CNI nào cũng cung cấp cùng bộ công cụ giám sát.
-5. Sử dụng một quy trình chẩn đoán từ **Pod/Node → DNS → Service/EndpointSlice → policy → TCP/HTTP → CNI/dataplane** với bằng chứng cụ thể.
-6. Thực hành Deployment, Service, Pod kiểm thử và một NetworkPolicy giới hạn nguồn truy cập trên cluster lab; phân biệt quan sát an toàn với thao tác ghi ảnh hưởng môi trường.
+1. Explain how **CNI/IPAM and the network dataplane** allocate and connect Pod IPs, forward same-node/cross-node traffic, and differ from Service load balancing.
+2. Describe **cluster DNS**, CoreDNS, and the common `kube-dns` Service; distinguish name-resolution errors from TCP/UDP/HTTP errors.
+3. Explain that **NetworkPolicy** is declared via the Kubernetes API yet requires CNI/dataplane support to enforce; read `podSelector`, `namespaceSelector`, `ingress`, `egress`, protocols, and ports accurately.
+4. Recognize common traps: **DNS is not access permission**, **RBAC does not replace NetworkPolicy**, `kubectl port-forward` does not verify the full Service path, and not all CNIs expose identical observability tools.
+5. Apply a diagnostic workflow from **Pod/Node → DNS → Service/EndpointSlice → policy → TCP/HTTP → CNI/dataplane** backed by concrete evidence.
+6. Practice a Deployment, Service, tester Pods, and a source-restricting NetworkPolicy on a lab cluster; separate safe observation from write actions impacting the environment.
 
-## 1. Toàn cảnh: mỗi thành phần giải quyết câu hỏi nào?
+## 1. Big Picture: Which Question Does Each Component Solve?
 
-Khi Pod `client` muốn gọi `http://web.network-observe-lab.svc:8080/`, một truy vấn có thể đi qua nhiều tầng:
+When a `client` Pod calls `http://web.network-observe-lab.svc:8080/`, a single request can traverse several layers:
 
-- Pod cần **IP, interface và đường mạng** để gửi gói tin.
-- Pod cần **DNS resolver** để đổi tên `web.network-observe-lab.svc` thành địa chỉ Service.
-- Service cần **backend endpoint** được xác định từ selector/readiness.
-- **Dataplane Service** chọn endpoint và thực hiện chuyển tiếp theo cơ chế triển khai.
-- **CNI/network dataplane** chuyển gói tới Pod đích ở cùng node hoặc node khác.
-- **NetworkPolicy** (nếu được áp và được thực thi) có thể hạn chế nguồn/đích/protocol/port.
-- Ứng dụng đích phải **thực sự nghe cổng và trả lời**; thành công ở các tầng trước không bảo đảm HTTP 200.
-
-```mermaid
-flowchart LR
-    CLIENT["Pod client"] -->|"Tên web.namespace.svc"| DNS["DNS server/CoreDNS"]
-    DNS -->|"Địa chỉ Service"| CLIENT
-    CLIENT -->|"TCP đến ClusterIP:8080"| DP["Service dataplane<br/>kube-proxy hoặc triển khai khác"]
-    API["Service + EndpointSlice<br/>(trạng thái qua Kubernetes API)"] -.->|"Cấu hình endpoint"| DP
-    DP -->|"Chuyển tới PodIP:80"| NET["CNI / Pod network"]
-    NET --> POLICY["Enforcement của network policy<br/>nếu plugin hỗ trợ"]
-    POLICY --> BACKEND["Pod backend<br/>ứng dụng nghe TCP/80"]
-```
-
-Sơ đồ là **luồng logic**: DNS, API và EndpointSlice không phải lúc nào là “hop mạng” của mỗi request HTTP. Dataplane trên node thường giữ thông tin Service/backend đã được đồng bộ; EndpointSlice là **dữ liệu mô tả endpoint** chứ không phải proxy trung gian.
-
-### 1.1 Bảng trách nhiệm và ranh giới
-
-| Thành phần | Chịu trách nhiệm chính | Không tự bảo đảm |
-|---|---|---|
-| **CNI plugin và thành phần mạng liên quan** | Thiết lập mạng Pod, IPAM/route/interface hoặc tích hợp cơ chế tương đương theo hệ thống; cung cấp đường Pod-to-Pod. | Phân giải DNS, ứng dụng có listener, TLS, hay cho phép traffic nếu có policy chặn. |
-| **DNS trong cluster** | Trả lời truy vấn tên Service/Pod theo cấu hình; thường dùng CoreDNS. | Kết nối TCP đến backend, đảm bảo Service có Pod Ready, tự mở firewall. |
-| **Service + EndpointSlice controller** | Khai báo địa chỉ logic/port, tập backend và điều kiện endpoint. | Tự chạy ứng dụng, tự cấu hình CNI toàn cluster, xử lý mọi lỗi DNS. |
-| **Service dataplane** | Chuyển request đến một backend phù hợp khi client gọi Service IP/port. | Tự xử lý HTTP routing theo path/host, application retries hoặc authorization. |
-| **NetworkPolicy API** | Mô tả Pod nào bị cô lập và những traffic nào được phép. | Tự chặn gói tin nếu plugin không có enforcement; thay thế authentication/TLS. |
-| **Công cụ quan sát** | Cung cấp log, metrics, events, DNS answer, kết quả TCP/HTTP và tùy chọn flow traces. | Sửa cấu hình hỏng, tự chứng minh nguyên nhân nếu chỉ có một tín hiệu. |
-
-**Nguyên tắc vận hành:** khi thấy lỗi, hãy hỏi **“Yêu cầu dừng ở tầng nào?”** trước khi thay đổi YAML. Xóa NetworkPolicy không phải giải pháp cho ứng dụng bind localhost; restart CoreDNS không phải giải pháp cho `targetPort` sai.
-
-## 2. CNI: cấp mạng Pod và truyền gói tin giữa các node
-
-### 2.1 CNI là chuẩn tích hợp và các plugin hiện thực
-
-**Container Network Interface (CNI)** mô tả cách runtime/kubelet phối hợp với plugin mạng để thiết lập và dọn mạng cho network namespace của Pod. Một triển khai Kubernetes có thể có plugin CNI/IPAM cùng các node agent và control-plane component của nhà cung cấp mạng.
-
-Những nhiệm vụ thường gặp:
-
-1. **IPAM:** phân bổ địa chỉ Pod từ dải mạng phù hợp hoặc từ hạ tầng mạng cloud.
-2. **Gắn interface:** tạo cấu hình interface/route cho Pod network namespace, kết nối vào dataplane của node.
-3. **Kết nối cùng node:** chuyển gói từ Pod A tới Pod B cùng node qua bridge, virtual Ethernet, eBPF hoặc thiết kế khác.
-4. **Kết nối khác node:** cung cấp route, encapsulation/overlay hoặc đường native/cloud VPC để tới Pod IP ở node khác.
-5. **Dọn tài nguyên:** thu hồi cấu hình mạng khi Pod kết thúc, tránh rò địa chỉ/route.
-
-**Không đồng nhất CNI với một daemon duy nhất.** Có triển khai dùng nhiều thành phần: plugin thực hiện add/del, agent tạo route, controller cấp dải IP, dataplane áp policy. Các tên như Cilium, Calico, Flannel hoặc cloud CNI là những lựa chọn kiến trúc; **không** suy rằng mọi plugin cung cấp NetworkPolicy, flow visibility hoặc eBPF giống nhau.
-
-### 2.2 Đường Pod-to-Pod cần thiết lập gì?
-
-Trong mô hình mạng Kubernetes thông thường:
-
-- Hai Pod có địa chỉ IP riêng, kể cả khi nằm trên hai node khác nhau.
-- Các Pod có thể giao tiếp qua Pod IP mà không phải tự NAT địa chỉ nguồn thành Node IP cho đường **Pod-to-Pod cơ bản**, khi chính sách cho phép.
-- Gói tin giữa node có thể được **đóng gói overlay** ở đường underlay; điều đó không mâu thuẫn với địa chỉ Pod hiển thị ở lớp ứng dụng.
-- `hostNetwork: true` có ngữ nghĩa khác Pod thông thường và có thể làm quy tắc policy/dataplane khác đi.
+- The Pod needs an **IP, interface, and network path** to send packets.
+- The Pod needs a **DNS resolver** to translate `web.network-observe-lab.svc` into a Service address.
+- The Service needs **backend endpoints** determined by selectors and readiness.
+- The **Service dataplane** chooses an endpoint and forwards per its implementation.
+- **CNI/network dataplane** carries packets to the target Pod on the same node or another node.
+- **NetworkPolicy** (if applied and enforced) may restrict source/destination/protocol/port.
+- The target application must **actually listen on the port and reply**; earlier layers succeeding does not guarantee HTTP 200.
 
 ```mermaid
 flowchart LR
-    subgraph A["Node A — 192.168.50.11 (ví dụ)"]
-        PA["Pod client<br/>10.244.1.10"] --> NA["CNI / route A"]
-    end
-    subgraph B["Node B — 192.168.50.12 (ví dụ)"]
-        NB["CNI / route B"] --> PB["Pod web<br/>10.244.2.20"]
-    end
-    NA -->|"Underlay native route<br/>hoặc overlay tunnel"| NB
+    CLIENT["Client Pod"] -->|"Name web.namespace.svc"| DNS["DNS server/CoreDNS"]
+    DNS -->|"Service address"| CLIENT
+    CLIENT -->|"TCP to ClusterIP:8080"| DP["Service dataplane<br/>kube-proxy or alternative"]
+    API["Service + EndpointSlice<br/>(state via Kubernetes API)"] -.->|"Configures endpoints"| DP
+    DP -->|"Forwards to PodIP:80"| NET["CNI / Pod network"]
+    NET --> POLICY["Network policy enforcement<br/>if plugin supports"]
+    POLICY --> BACKEND["Backend Pod<br/>app listening TCP/80"]
 ```
 
-Tất cả địa chỉ trong sơ đồ chỉ là **minh họa**, không dùng làm subnet thật. Node IP là địa chỉ hạ tầng; Pod IP do mô hình mạng cluster quyết định. Không phải mọi cloud CNI dùng dải Pod khác subnet node; một số cấp Pod IP từ VPC.
+This diagram is a **logical flow**: DNS, API, and EndpointSlice are not necessarily "network hops" in every HTTP request. Node dataplanes normally hold synchronized Service/backend state locally; EndpointSlice is **data describing endpoints**, not an intermediate proxy.
 
-### 2.3 CNI, Service dataplane và kube-proxy có phải một?
+### 1.1 Responsibility and Boundary Table
 
-Không nhất thiết.
-
-- **CNI/Pod networking** xử lý kết nối tới **Pod IP**.
-- **Service dataplane** xử lý địa chỉ ảo **ClusterIP:port** và chọn backend từ thông tin Service/EndpointSlice.
-- Trong một cluster, Service dataplane có thể do **kube-proxy** đảm nhiệm (iptables, nftables hay cơ chế phù hợp phiên bản) hoặc **CNI/eBPF implementation** thay thế/đảm nhiệm.
-- **NetworkPolicy enforcement** có thể do CNI, eBPF dataplane, cloud controller hoặc plugin chính sách tích hợp thực hiện nếu được hỗ trợ.
-
-Một gói gọi **trực tiếp Pod IP** thường không cần qua Service VIP mapping. Gói gọi **ClusterIP** cần lớp Service dataplane dù Pod A và Pod B ở cùng node. Do đó triệu chứng **PodIP truy cập được, ServiceIP truy cập không được** thường gợi ý vấn đề khác với **PodIP khác node timeout**.
-
-### 2.4 Dải IP và MTU
-
-Cần phân biệt:
-
-| Địa chỉ/thiết lập | Ý nghĩa | Nơi quan sát |
+| Component | Primary Responsibility | Does Not Guarantee by Itself |
 |---|---|---|
-| `Node.status.addresses` | Node InternalIP/ExternalIP theo hạ tầng. | `kubectl get nodes -o wide`, `describe node`. |
-| `Pod.status.podIP/podIPs` | Địa chỉ Pod, có thể IPv4/IPv6. | `kubectl get pods -o wide`, `get pod -o yaml`. |
-| `Service.spec.clusterIP/clusterIPs` | IP ảo của Service; không phải Pod backend. | `kubectl get service -o yaml`. |
-| Pod CIDR/IP pool | Dải IP phân cho Pod theo CNI/IPAM. | Thiết kế CNI, thông tin node nếu được cấp, cấu hình hạ tầng. |
-| MTU | Kích thước gói tối đa của từng đường mạng. | Network metrics, route/interface theo công cụ hạ tầng được phép. |
+| **CNI plugin and related network components** | Sets up Pod networking, IPAM/routes/interfaces or system equivalents; provides Pod-to-Pod paths. | DNS resolution, app listening sockets, TLS, or allowing traffic blocked by policies. |
+| **In-cluster DNS** | Answers Service/Pod name queries per configuration; commonly CoreDNS. | TCP connectivity to backends, Ready Pods behind Services, or opening firewalls. |
+| **Service + EndpointSlice controller** | Declares logical address/ports, backend sets, and endpoint conditions. | Running the app, configuring cluster-wide CNI, or fixing DNS faults. |
+| **Service dataplane** | Forwards requests to an eligible backend when clients call Service IP/port. | HTTP path/host routing, application retries, or authorization. |
+| **NetworkPolicy API** | Describes which Pods are isolated and which traffic is permitted. | Blocking packets if the plugin lacks enforcement; replacing auth/TLS. |
+| **Observability tools** | Supplies logs, metrics, events, DNS answers, TCP/HTTP results, and optional flow traces. | Fixing broken configs or proving root cause from a single signal alone. |
 
-Overlay có overhead encapsulation; **MTU không tương thích** có thể gây hiện tượng gói nhỏ thành công nhưng request lớn bị timeout/chậm do fragmentation hoặc PMTU discovery lỗi. Không sửa MTU trên node production chỉ vì một lệnh `ping` lớn thất bại; cần đối chiếu CNI mode, underlay và đường traffic thực.
+**Operational principle:** when an error appears, ask **"At which layer did the request stop?"** before editing YAML. Deleting a NetworkPolicy will not fix an app bound to localhost; restarting CoreDNS will not fix a wrong `targetPort`.
 
-## 3. DNS trong Kubernetes: phân giải tên chứ không chuyển tiếp HTTP
+## 2. CNI: Providing Pod Networking and Inter-Node Packet Delivery
 
-### 3.1 CoreDNS và Service `kube-dns`
+### 2.1 CNI Is an Integration Standard and Plugin Ecosystem
 
-Trong nhiều cluster, **CoreDNS** là DNS server thực hiện truy vấn của Pod. Service dùng để truy cập DNS thường vẫn có tên `kube-dns` trong namespace `kube-system` để tương thích lịch sử, dù Pod backend chạy CoreDNS.
+**Container Network Interface (CNI)** defines how runtime/kubelet work with network plugins to set up and tear down Pod network namespaces. A Kubernetes deployment may include CNI/IPAM plugins alongside node agents and network-provider control-plane components.
 
-Luồng thông thường:
+Common tasks:
+
+1. **IPAM:** allocate Pod addresses from an appropriate range or cloud network infrastructure.
+2. **Interface attachment:** create interface/route configurations for the Pod network namespace and connect it to the node dataplane.
+3. **Same-node connectivity:** forward packets from Pod A to Pod B on the same node via bridges, virtual Ethernet, eBPF, or another design.
+4. **Cross-node connectivity:** provide routes, overlay encapsulation, or native/cloud VPC paths to Pod IPs on other nodes.
+5. **Resource cleanup:** reclaim network configuration when Pods terminate, preventing IP/route leaks.
+
+**Do not equate CNI with a single daemon.** Implementations can span multiple components: plugins running add/del, agents installing routes, controllers assigning IP ranges, and dataplanes enforcing policies. Names like Cilium, Calico, Flannel, or cloud CNIs represent architectural choices; **never** assume all plugins offer identical NetworkPolicy, flow visibility, or eBPF features.
+
+### 2.2 What Must the Pod-to-Pod Path Establish?
+
+Under the standard Kubernetes network model:
+
+- Both Pods have their own IP addresses, even across two different nodes.
+- Pods can communicate via Pod IPs without manually NATting source addresses to Node IPs on **basic Pod-to-Pod** paths when policies permit.
+- Inter-node packets may be **overlay-encapsulated** on the underlay; that does not conflict with Pod addresses visible at the application layer.
+- `hostNetwork: true` carries different semantics from regular Pods and may alter policy/dataplane rules.
+
+```mermaid
+flowchart LR
+    subgraph A["Node A — 192.168.50.11 (example)"]
+        PA["Client Pod<br/>10.244.1.10"] --> NA["CNI / node A route"]
+    end
+    subgraph B["Node B — 192.168.50.12 (example)"]
+        NB["CNI / node B route"] --> PB["Web Pod<br/>10.244.2.20"]
+    end
+    NA -->|"Native underlay route<br/>or overlay tunnel"| NB
+```
+
+All addresses in the diagram are **illustrative only**, never real subnets. Node IP is an infrastructure address; Pod IP comes from the cluster's network model. Not every cloud CNI separates Pod ranges from node subnets; some allocate Pod IPs directly from the VPC.
+
+### 2.3 Are CNI, Service Dataplane, and `kube-proxy` the Same?
+
+Not necessarily.
+
+- **CNI/Pod networking** handles connectivity to **Pod IPs**.
+- **Service dataplane** handles virtual **ClusterIP:port** addresses and selects backends from Service/EndpointSlice data.
+- Within a cluster, the Service dataplane may be run by **`kube-proxy`** (iptables, nftables, or version-appropriate modes) or replaced/handled by a **CNI/eBPF implementation**.
+- **NetworkPolicy enforcement** may be handled by CNI, an eBPF dataplane, a cloud controller, or an integrated policy plugin if supported.
+
+A call **directly to a Pod IP** normally bypasses Service VIP mapping. A call to a **ClusterIP** requires the Service dataplane even when Pod A and Pod B sit on the same node. Hence **PodIP works while ServiceIP fails** points to a different layer than **cross-node PodIP times out**.
+
+### 2.4 IP Ranges and MTU
+
+Distinguish:
+
+| Address / Setting | Meaning | Where to Observe |
+|---|---|---|
+| `Node.status.addresses` | Node InternalIP/ExternalIP per infrastructure. | `kubectl get nodes -o wide`, `describe node`. |
+| `Pod.status.podIP/podIPs` | Pod addresses, IPv4 and/or IPv6. | `kubectl get pods -o wide`, `get pod -o yaml`. |
+| `Service.spec.clusterIP/clusterIPs` | Virtual Service IP; not a backend Pod. | `kubectl get service -o yaml`. |
+| Pod CIDR/IP pool | IP range assigned to Pods per CNI/IPAM. | CNI design, node info if allocated, infrastructure config. |
+| MTU | Maximum packet size per network segment. | Network metrics, routes/interfaces via authorized infra tools. |
+
+Overlays add encapsulation overhead; **mismatched MTUs** cause small packets to succeed while large requests time out or crawl due to fragmentation or broken PMTU discovery. Never edit production node MTUs just because a large `ping` failed; verify CNI mode, underlay, and actual traffic paths.
+
+## 3. DNS in Kubernetes: Resolving Names, Not Proxying HTTP
+
+### 3.1 CoreDNS and the `kube-dns` Service
+
+In many clusters, **CoreDNS** serves Pod DNS queries. The Service fronting DNS often retains the name `kube-dns` in namespace `kube-system` for historical compatibility, even when backend Pods run CoreDNS.
+
+Typical flow:
 
 ```text
-Pod client
-  → resolver đọc /etc/resolv.conf
-  → DNS query tới DNS Service IP hoặc NodeLocal DNSCache
-  → CoreDNS / DNS implementation trả lời
-  → client sử dụng IP nhận được để mở TCP/UDP riêng tới đích
+Client Pod
+  → resolver reads /etc/resolv.conf
+  → DNS query to DNS Service IP or NodeLocal DNSCache
+  → CoreDNS / DNS implementation replies
+  → client uses returned IP to open separate TCP/UDP connection to target
 ```
 
-**Không phải mọi cluster đều dùng đúng tên/nhãn CoreDNS mặc định.** Provider có thể dùng DNS cache trên node, DNS server khác, cluster domain tùy chỉnh hoặc mạng riêng của control plane. Xác minh bằng cấu hình thực tế thay vì hard-code DNS IP trong ứng dụng.
+**Not every cluster uses identical default CoreDNS names/labels.** Providers may run node-local DNS caches, other DNS servers, custom cluster domains, or control-plane-isolated networks. Verify actual config rather than hard-coding DNS IPs in applications.
 
-### 3.2 Service DNS được tạo thế nào?
+### 3.2 How Is Service DNS Structured?
 
-Với Service thông thường:
+For a regular Service:
 
 ```text
 <service>.<namespace>.svc.<cluster-domain>
 ```
 
-Ví dụ `web.network-observe-lab.svc.cluster.local`, nếu domain cluster là `cluster.local`.
+For example, `web.network-observe-lab.svc.cluster.local` if the cluster domain is `cluster.local`.
 
-| Tên được truy vấn trong Pod | Điều kiện | Điểm cần nhớ |
+| Queried Name Inside Pod | Condition | Things to Remember |
 |---|---|---|
-| `web` | Client ở cùng namespace và DNS search path thích hợp. | Tên rút gọn có tính **phụ thuộc namespace**. |
-| `web.network-observe-lab` | Client namespace khác và search path cho phép. | Ghi namespace giúp rõ đích. |
-| `web.network-observe-lab.svc.cluster.local` | Cluster domain đúng. | FQDN thường đáng tin cậy khi cấu hình thật khớp. |
-| Tên bên ngoài `api.partner.example` | DNS server có đường forward/upstream tới domain ngoài. | Có thể bị policy egress, upstream DNS, firewall hoặc DNS split-horizon ảnh hưởng. |
+| `web` | Client in same namespace with matching DNS search path. | Short names are **namespace-dependent**. |
+| `web.network-observe-lab` | Client in another namespace when search path permits. | Including namespace clarifies target. |
+| `web.network-observe-lab.svc.cluster.local` | Matching cluster domain. | FQDN is generally reliable when actual config matches. |
+| External name `api.partner.example` | DNS server has upstream/forwarding to external domains. | Can be affected by egress policy, upstream DNS, firewalls, or split-horizon DNS. |
 
-Với **ClusterIP Service**, bản ghi A/AAAA thường trỏ tới ClusterIP/clusterIPs. Với **headless Service** (`clusterIP: None`), DNS có thể trả địa chỉ endpoint/Pod phù hợp thay vì một IP ảo. **ExternalName** thường trả CNAME tới DNS ngoài và không tạo một proxy Kubernetes.
+For a **ClusterIP Service**, A/AAAA records typically point to `clusterIP`/`clusterIPs`. For a **headless Service** (`clusterIP: None`), DNS returns eligible endpoint/Pod addresses instead of a virtual IP. **ExternalName** returns a CNAME to an external DNS name without creating a Kubernetes proxy.
 
-Tạo/đổi Service hoặc backend có thể khiến DNS record thay đổi sau cache TTL hoặc do đồng bộ API; **query trả lời không đồng nghĩa kết nối tới backend đã hoạt động**.
+Creating/changing Services or backends can take DNS TTL or API sync time to update records; **a DNS answer does not guarantee backend connectivity works**.
 
-### 3.3 `dnsPolicy`, `dnsConfig` và `/etc/resolv.conf`
+### 3.3 `dnsPolicy`, `dnsConfig`, and `/etc/resolv.conf`
 
-Pod thông thường thường dùng `dnsPolicy: ClusterFirst`, kubelet cấu hình resolver theo cụm. Các cấu hình khác gồm:
+Regular Pods normally use `dnsPolicy: ClusterFirst`, where kubelet sets cluster resolver settings. Other options include:
 
-- `Default`: kế thừa thiết lập resolver từ node theo ngữ nghĩa Kubernetes.
-- `None`: người dùng chủ động khai báo DNS settings qua `dnsConfig`.
-- `ClusterFirstWithHostNet`: thường dùng khi Pod `hostNetwork: true` vẫn cần tra DNS cluster.
+- `Default`: inherits resolver settings from the node per Kubernetes semantics.
+- `None`: user explicitly defines DNS settings via `dnsConfig`.
+- `ClusterFirstWithHostNet`: commonly used when `hostNetwork: true` Pods still need cluster DNS resolution.
 
-Trong container, `/etc/resolv.conf` cho biết `nameserver`, `search` và `options`. Một option như `ndots:5` khiến resolver có thể thử nhiều tên mở rộng với search suffix trước/hoặc cùng với tên gốc theo logic resolver; điều này có thể tăng số query, độ trễ và traffic DNS, nhất là với tên ngoài chưa có dấu chấm kết thúc FQDN.
+Inside a container, `/etc/resolv.conf` displays `nameserver`, `search`, and `options`. An option like `ndots:5` causes resolvers to try search-suffix expansions before/alongside the literal name; this can multiply DNS queries, latency, and DNS traffic, especially for external names lacking a trailing dot.
 
-Không “khắc phục” lỗi DNS bằng cách ghi đè `/etc/resolv.conf` của Pod production nếu chưa hiểu cấu hình kubelet/dnsPolicy. Khi debug, phân biệt **DNS name wrong**, **DNS server unreachable**, **DNS response unexpected** và **TCP tới IP được trả không thông**.
+Never "fix" DNS errors by overwriting `/etc/resolv.conf` inside production Pods without understanding kubelet/`dnsPolicy` settings. During debugging, separate **wrong DNS name**, **unreachable DNS server**, **unexpected DNS answer**, and **TCP failing to the returned IP**.
 
-### 3.4 Tách lỗi DNS theo kết quả
+### 3.4 Isolating DNS Errors by Output
 
-| Quan sát | Diễn giải có thể | Kiểm tra tiếp |
+| Observation | Possible Interpretation | Next Check |
 |---|---|---|
-| `NXDOMAIN` cho `web.namespace.svc` | Tên/namespace/domain sai, Service không tồn tại hoặc record không được cung cấp. | Tên thực, `kubectl get svc -n namespace`, suffix và CoreDNS. |
-| Query timeout | Chưa tới được DNS server, chặn UDP/TCP 53, DNS Pod/cache hỏng, overload/route. | Resolver config, DNS Service/endpoints, egress policy và network path. |
-| `SERVFAIL` | DNS server có lỗi xử lý/forward hoặc upstream; không chỉ do Service thiếu. | CoreDNS metrics/logs và upstream theo quyền. |
-| Trả ClusterIP đúng, `curl` vẫn timeout | DNS đã làm xong việc; sự cố có thể ở Service/backend/policy/TCP. | EndpointSlice, Service targetPort, listener, CNI, NetworkPolicy. |
-| Tên nội bộ được, tên Internet không được | Upstream DNS, forward config, egress policy hoặc external DNS. | So các domain, DNS metrics, upstream path. |
-| FQDN đúng được, tên ngắn sai | Search domains, namespace hoặc resolver options. | `/etc/resolv.conf`, `dnsPolicy` và tên truy vấn. |
+| `NXDOMAIN` for `web.namespace.svc` | Wrong name/namespace/domain, Service missing, or record unpublished. | Real name, `kubectl get svc -n namespace`, suffix, and CoreDNS. |
+| Query timeout | Cannot reach DNS server, blocked UDP/TCP 53, broken DNS Pod/cache, overload/route. | Resolver config, DNS Service/endpoints, egress policies, network path. |
+| `SERVFAIL` | DNS server processing/forwarding failure or upstream error; not merely missing Service. | CoreDNS metrics/logs and upstream access under permissions. |
+| Right ClusterIP returned, `curl` still times out | DNS finished its job; fault likely in Service/backends/policies/TCP. | EndpointSlice, Service `targetPort`, listeners, CNI, NetworkPolicy. |
+| Internal names work, Internet names fail | Upstream DNS, forward config, egress policy, or external DNS. | Compare domains, DNS metrics, upstream path. |
+| Exact FQDN works, short name fails | Search domains, namespace, or resolver options. | `/etc/resolv.conf`, `dnsPolicy`, and queried name. |
 
-**Chú ý cache:** TTL và NodeLocal DNSCache (nếu có) có thể khiến các Pod nhìn kết quả khác nhau trong thời gian ngắn. Trước khi restart CoreDNS, xác minh kết quả từ nhiều Pod/node, thời điểm thay đổi Service và cache đang dùng.
+**Watch caching:** TTLs and NodeLocal DNSCache (if present) can cause Pods to see slightly different answers briefly. Before restarting CoreDNS, verify queries across multiple Pods/nodes, Service change timing, and active caches.
 
-## 4. Service và EndpointSlice: cầu nối giữa tên/địa chỉ và backend
+## 4. Service and EndpointSlice: The Bridge Between Names/Addresses and Backends
 
-Một Service thông thường có selector, cổng và ClusterIP. Ví dụ:
+A typical Service has a selector, ports, and a ClusterIP. Example:
 
 ```yaml
 apiVersion: v1
@@ -199,7 +199,7 @@ spec:
       targetPort: http
 ```
 
-Pod backend có:
+Backend Pod declares:
 
 ```yaml
 ports:
@@ -207,47 +207,47 @@ ports:
     containerPort: 80
 ```
 
-Đường kết nối là **client → DNS → ClusterIP:8080 → dataplane chọn endpoint → PodIP:80**. `containerPort` chỉ là khai báo metadata/named port; ứng dụng phải mở socket TCP/80 và bind tới giao diện mà client từ Pod khác có thể truy cập.
+The connection path is **client → DNS → ClusterIP:8080 → dataplane selects endpoint → PodIP:80**. `containerPort` is only metadata / named port declaration; the app must open TCP/80 and bind an interface reachable by clients from other Pods.
 
-### 4.1 Ba trạng thái backend thường bị nhầm
+### 4.1 Three Commonly Confused Backend States
 
-1. **Pod có IP:** network đã được thiết lập ở mức nào đó, chưa chứng minh app sẵn sàng.
-2. **Pod Ready:** điều kiện readiness theo kubelet/probe đã đạt; phản ánh sẵn sàng ở mức được probe định nghĩa.
-3. **EndpointSlice Ready:** controller công bố backend và trạng thái để dataplane chọn. Có các ngoại lệ như `publishNotReadyAddresses: true`; endpoint terminating còn có `serving/terminating`.
+1. **Pod has an IP:** networking has been set up at some level; does not prove the app is ready.
+2. **Pod Ready:** kubelet/probe readiness passed; reflects readiness as defined by the probe.
+3. **EndpointSlice Ready:** controller publishes backends and readiness state for dataplane selection. Exceptions exist like `publishNotReadyAddresses: true`; terminating endpoints also carry `serving/terminating`.
 
-**EndpointSlice không phải proxy HTTP.** Nó mô tả địa chỉ, port, targetRef và conditions. Service dataplane có thể cập nhật asynchronous; kiểm tra EndpointSlice và quá trình đồng bộ khi “Service có IP nhưng không có backend”.
+**EndpointSlice is not an HTTP proxy.** It describes addresses, ports, `targetRef`, and conditions. The Service dataplane updates asynchronously; check EndpointSlice and sync state when "Service has an IP yet zero backends."
 
-### 4.2 Những kết luận nên và không nên rút từ test
+### 4.2 Conclusions You Should and Should Not Draw from Tests
 
-| Test | Điều được kiểm tra | Điều chưa được chứng minh |
+| Test | What Was Verified | What Was Not Proven |
 |---|---|---|
-| `nslookup web` | Resolver trả bản ghi DNS. | Service có endpoint Ready hoặc HTTP listener hoạt động. |
-| `curl http://<PodIP>:80/` từ Pod khác | Đường Pod-to-Pod, policy, TCP và HTTP tới một instance. | Service selector/ClusterIP/dataplane hoạt động. |
-| `curl http://web:8080/` từ Pod | DNS, Service mapping, Pod route, policy và app HTTP tổng thể. | Mọi backend đều khỏe hoặc external LB/Ingress hoạt động. |
-| `kubectl port-forward svc/web 8080:8080` | Đường API/kubelet đến một Pod được chọn qua Service. | Client trong cluster đi qua DNS/ClusterIP/kube-proxy/eBPF bình thường. |
-| `kubectl get pod -o wide` | API báo Pod IP/node/status tại thời điểm đọc. | Bất cứ kết nối thật nào giữa hai Pod. |
-| `kubectl rollout status deployment/web` | Controller báo tiến độ rollout theo điều kiện. | DNS, policy, egress hoặc mọi request nghiệp vụ thành công. |
+| `nslookup web` | Resolver returns DNS record. | Service has Ready endpoints or working HTTP listener. |
+| `curl http://<PodIP>:80/` from another Pod | Pod-to-Pod path, policies, TCP, and HTTP to one instance. | Service selector/ClusterIP/dataplane works. |
+| `curl http://web:8080/` from a Pod | DNS, Service mapping, Pod route, policies, and overall HTTP app. | Every backend is healthy or external LB/Ingress works. |
+| `kubectl port-forward svc/web 8080:8080` | API/kubelet tunnel to one Pod chosen via the Service. | In-cluster clients traverse DNS/ClusterIP/`kube-proxy`/eBPF normally. |
+| `kubectl get pod -o wide` | API reports Pod IP/node/status at read time. | Any actual connectivity between two Pods. |
+| `kubectl rollout status deployment/web` | Controller reports rollout progress per conditions. | DNS, policies, egress, or business requests succeeding. |
 
-Một số CNI Service dataplane dùng eBPF, không hiện quy tắc trong `iptables`. Vì thế **không thấy iptables rule** chưa đủ để khẳng định Service lỗi; kiểm tra loại dataplane trước khi chọn công cụ.
+Some CNI Service dataplanes use eBPF and show no rules in `iptables`. Thus, **seeing no `iptables` rules** is insufficient to claim Services are broken; identify the dataplane type before picking tools.
 
-## 5. NetworkPolicy: ai được phép nói chuyện với ai?
+## 5. NetworkPolicy: Who Is Permitted to Talk to Whom?
 
-### 5.1 Mục tiêu và phạm vi thực thi
+### 5.1 Purpose and Enforcement Scope
 
-NetworkPolicy là tài nguyên Kubernetes `networking.k8s.io/v1` dùng selector và rule để xác định traffic được phép tới/từ Pod. Kubernetes API server **lưu chính sách**, nhưng CNI/dataplane hỗ trợ NetworkPolicy mới **thực thi**.
+NetworkPolicy is the Kubernetes `networking.k8s.io/v1` resource using selectors and rules to specify permitted traffic to/from Pods. The Kubernetes API server **stores the policy**, while a NetworkPolicy-capable CNI/dataplane **enforces it**.
 
-Cần nắm:
+Key rules:
 
-- **Không có NetworkPolicy chọn Pod** ở chiều đang xét thường có nghĩa traffic chiều đó **được phép theo chính sách chuẩn**, nhưng cloud firewall, host firewall hoặc policy mở rộng vẫn có thể chặn.
-- Khi **ít nhất một NetworkPolicy có `Ingress` chọn Pod**, Pod bị **cô lập ingress**, các nguồn/cổng được cho phép là **hợp của các rule ingress** trong những policy chọn nó.
-- Tương tự khi có policy chọn Pod với `Egress`: chiều egress bị cô lập, chỉ những đích/cổng được khai báo cho phép.
-- Một kết nối Pod A → Pod B phải vượt được **egress của A** và **ingress của B** nếu từng chiều đã bị cô lập.
-- Các rule chuẩn chủ yếu ở mức **L3/L4** (IP/nhãn, protocol, port), **không** xác thực người dùng, JWT, URL path hay TLS certificate.
-- Policy áp dụng cho Pod theo nhãn và namespace; **không** được đảm bảo đầy đủ trên `hostNetwork` hoặc với node traffic theo mọi triển khai.
+- **No NetworkPolicy selecting a Pod** in a given direction generally means traffic in that direction is **allowed under standard policy**, though cloud firewalls, host firewalls, or extended policies can still block it.
+- Once **at least one NetworkPolicy with `Ingress` selects a Pod**, the Pod becomes **ingress-isolated**, and allowed sources/ports equal the **union of ingress rules** across policies selecting it.
+- Similarly, when a policy selects a Pod with `Egress`: egress is isolated, allowing only declared destinations/ports.
+- A Pod A → Pod B connection must satisfy **A's egress** and **B's ingress** whenever those respective directions are isolated.
+- Standard rules operate primarily at **L3/L4** (IPs/labels, protocol, port), **not** authenticating users, JWTs, URL paths, or TLS certificates.
+- Policies apply to Pods by labels and namespaces; they are **not uniformly guaranteed** for `hostNetwork` or node traffic across all implementations.
 
-### 5.2 Default allow và default deny
+### 5.2 Default Allow vs. Default Deny
 
-“Default deny” chỉ xảy ra khi **có chính sách cô lập tương ứng**, không phải chỉ vì Pod nằm trong namespace mới. Ví dụ policy này cô lập **ingress của mọi Pod trong namespace** vì `podSelector: {}`:
+"Default deny" happens only when **an isolating policy is present**, not simply because Pods sit in a new namespace. For example, this policy isolates **ingress for every Pod in the namespace** because `podSelector: {}`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -261,13 +261,13 @@ spec:
     - Ingress
 ```
 
-Không có `ingress` allow nào nên các kết nối tới Pod được chọn theo chính sách tiêu chuẩn sẽ bị chặn. **Không áp dụng policy này vào namespace đang chứa workload chưa được kiểm kê**; DNS, probe, monitoring, traffic cross-service hoặc các Pod không chuẩn bị có thể bị ảnh hưởng.
+With no `ingress` allow rules, connections to selected Pods are blocked under standard policy. **Never apply this policy to namespaces holding uninventoried workloads**; DNS, probes, monitoring, cross-service traffic, or unprepared Pods can break.
 
-Nếu cần cô lập egress, phải thêm policy `Egress` tương ứng. **Default deny ingress không có nghĩa default deny egress**, và ngược lại.
+To isolate egress, add a corresponding `Egress` policy. **Default deny ingress does not imply default deny egress**, and vice versa.
 
-### 5.3 Selector trong `from/to`: AND và OR
+### 5.3 Selectors in `from/to`: AND vs. OR
 
-Đây là lỗi cú pháp gây ảnh hưởng mạng lớn:
+This syntax mistake causes major network misconfigurations:
 
 ```yaml
 ingress:
@@ -280,9 +280,9 @@ ingress:
             role: caller
 ```
 
-Trong **một phần tử** của danh sách `from` có cả `namespaceSelector` và `podSelector`, hai điều kiện ghép bằng **AND**: chỉ Pod `role=caller` trong những namespace `team=payments` được phép.
+Inside a **single list item** of `from` containing both `namespaceSelector` and `podSelector`, the two conditions combine with **AND**: only Pods with `role=caller` inside namespaces labeled `team=payments` are allowed.
 
-Khác với:
+Contrast with:
 
 ```yaml
 ingress:
@@ -295,32 +295,32 @@ ingress:
             role: caller
 ```
 
-Ở đây có **hai phần tử**, ghép kiểu **OR**: Pod từ mọi namespace `team=payments` **hoặc** Pod `role=caller` trong namespace của policy. Đây là phạm vi rộng hơn đáng kể.
+Here there are **two list items**, combined with **OR**: Pods from any `team=payments` namespace **or** `role=caller` Pods in the policy's own namespace. That scope is substantially broader.
 
-**Lưu ý:** `podSelector` không kèm `namespaceSelector` bên trong peer chọn Pod của **cùng namespace** với policy. Namespace chỉ là ranh giới tên/selector, **không tự chặn traffic**.
+**Note:** a `podSelector` without a `namespaceSelector` inside a peer selects Pods in the **same namespace** as the policy. A namespace is only a naming/selector boundary, **not an automatic traffic barrier**.
 
-### 5.4 IPBlock, protocol/port và các ngoại lệ cần biết
+### 5.4 `ipBlock`, Protocol/Port, and Important Exceptions
 
-- `ipBlock.cidr` dùng địa chỉ CIDR; phù hợp cho một số endpoint IP, nhưng tương tác với NAT trước/sau NetworkPolicy **tùy dataplane**, nên không mặc định nó thay thế Pod/namespace selectors cho giao tiếp nội bộ.
-- `ports[].port` có thể là số hoặc named port theo ngữ nghĩa policy và loại backend; đừng sao chép Service port 8080 vào policy đích nếu policy được enforce trên **Pod port 80** mà chưa hiểu đường DNAT.
-- Các giá trị protocol thường dùng `TCP`, `UDP`, `SCTP` khi cluster/CNI hỗ trợ; không suy rằng rule TCP/53 đủ cho mọi DNS query, vì DNS thường dùng UDP/53 và có thể dùng TCP/53.
-- Policy tiêu chuẩn **không phân giải DNS name** làm đối tượng allowlist. Một số CNI có extension FQDN policy, nhưng **không phải NetworkPolicy API chuẩn**; phải ghi rõ plugin/version khi áp dụng.
-- Không suy rằng default-deny NetworkPolicy luôn chặn traffic Pod ↔ node/kubelet/hostNetwork theo cùng cách; các đường host/loopback và CNI đặc thù cần đánh giá riêng.
+- `ipBlock.cidr` targets IP CIDRs; useful for certain IP endpoints, yet interaction with NAT before/after NetworkPolicy **depends on the dataplane**, so do not default to it over Pod/namespace selectors for internal traffic.
+- `ports[].port` can be a number or named port per policy semantics and backend type; never copy Service port 8080 into a target policy if the policy enforces on **Pod port 80** without understanding the DNAT path.
+- Common protocol values are `TCP`, `UDP`, and `SCTP` where supported by cluster/CNI; do not assume a TCP/53 rule suffices for all DNS queries, since DNS typically uses UDP/53 and can fall back to TCP/53.
+- Standard policies **do not resolve DNS names** as allowlist targets. Some CNIs add FQDN policy extensions, though those are **outside the standard NetworkPolicy API**; record plugin/version when using them.
+- Never assume default-deny NetworkPolicies always block Pod ↔ node/kubelet/hostNetwork traffic uniformly; host/loopback paths and CNI specifics require separate evaluation.
 
-### 5.5 DNS khi bật default-deny egress
+### 5.5 DNS When Enabling Default-Deny Egress
 
-Một lỗi điển hình là **Pod không còn phân giải Service DNS** sau khi bật default-deny egress. Pod cần truy cập resolver thực tế, thường qua UDP/TCP port 53. Tuy nhiên địa chỉ/Pod của resolver tùy triển khai:
+A classic mistake is **Pods losing Service DNS resolution** after enabling default-deny egress. Pods must reach the actual resolver, typically over UDP/TCP port 53. However, the resolver's address/Pod depends on deployment:
 
-1. Đọc `/etc/resolv.conf` **trong Pod bị lỗi** để biết nameserver.
-2. Xem Service/Pod của DNS trong namespace hệ thống nếu được phép, ví dụ `kube-dns`/CoreDNS.
-3. Kiểm tra cluster có **NodeLocal DNSCache** hoặc DNS proxy khác không; khi đó Pod có thể truy vấn một IP trên node thay vì trực tiếp tới DNS Pod.
-4. Chọn rule egress đúng nguồn/đích/port **theo cách CNI enforce NAT/Service**, và kiểm tra cả UDP lẫn TCP.
-5. Đối chiếu NetworkPolicy ingress tới DNS Pod khi chính DNS Pod cũng bị policy cô lập.
+1. Inspect `/etc/resolv.conf` **inside the failing Pod** to identify the nameserver.
+2. Inspect the DNS Service/Pods in the system namespace if permitted, e.g., `kube-dns`/CoreDNS.
+3. Check whether the cluster uses **NodeLocal DNSCache** or another DNS proxy; Pods may query a node-local IP rather than going straight to DNS Pods.
+4. Choose egress rules with the right source/destination/ports **matching how the CNI enforces NAT/Services**, testing both UDP and TCP.
+5. Check ingress NetworkPolicies on DNS Pods if DNS Pods themselves are policy-isolated.
 
-Ví dụ rule **minh họa**, chỉ dùng nếu đã xác minh DNS Pod trong `kube-system` có nhãn `k8s-app=kube-dns` và namespace có nhãn `kubernetes.io/metadata.name=kube-system`:
+**Illustrative** example rule, usable only after confirming DNS Pods in `kube-system` carry `k8s-app=kube-dns` and the namespace carries `kubernetes.io/metadata.name=kube-system`:
 
 ```yaml
-# Trích đoạn policy egress cho Pod được chọn:
+# Egress policy snippet for selected Pods:
 egress:
   - to:
       - namespaceSelector:
@@ -336,15 +336,15 @@ egress:
         port: 53
 ```
 
-**Không copy nguyên mẫu vào production** nếu cluster dùng nhãn khác, resolver NodeLocal hoặc policy plugin xử lý DNS Service IP khác. Rule này cũng chưa mở những egress cần thiết cho ứng dụng ngoài DNS; phải thiết kế tập allow đầy đủ rồi mới cô lập.
+**Do not copy verbatim into production** if your cluster uses different labels, NodeLocal resolvers, or policy plugins handling DNS Service IPs differently. This snippet also omits other required application egress beyond DNS; design the full allow set before isolating.
 
-## 6. Quan sát đường truyền: công cụ nào trả lời câu hỏi nào?
+## 6. Path Observability: Which Tool Answers Which Question?
 
-Một lỗi mạng thường cần ghép **nhiều bằng chứng**. Công cụ sai hoặc test sai vị trí có thể khiến kết luận ngược.
+Network faults usually require combining **multiple pieces of evidence**. The wrong tool or testing from the wrong location can invert your conclusions.
 
-### 6.1 Tầng khai báo và controller: `kubectl`
+### 6.1 Declarative and Controller Layer: `kubectl`
 
-Những lệnh chỉ đọc:
+Read-only commands:
 
 ```bash
 kubectl config current-context
@@ -355,9 +355,9 @@ kubectl get endpointslices -A
 kubectl get networkpolicies -A
 ```
 
-Các lệnh `-A` cần quyền list across namespace; nếu không được phép, dùng đúng namespace mục tiêu. Những lệnh này cho biết **kubernetes API đang ghi nhận gì**, không chứng minh gói tin đi qua mạng thành công.
+`-A` commands require cross-namespace list permissions; if unauthorized, scope to the target namespace. These commands show **what the Kubernetes API records**, not proof that packets traverse the network cleanly.
 
-Khi đã biết namespace:
+Once you know the namespace:
 
 ```bash
 kubectl get pod -n network-observe-lab -o wide
@@ -367,84 +367,84 @@ kubectl get networkpolicy -n network-observe-lab -o yaml
 kubectl get events -n network-observe-lab --sort-by=.metadata.creationTimestamp
 ```
 
-- **Service selector khác nhãn Pod:** Service không tìm được đúng backend.
-- **EndpointSlice có `ready: false`:** cần xem Pod readiness, không chỉ sửa DNS.
-- **Pod Pending:** mạng có thể chưa được cấu hình vì scheduling/admission/image/PVC đang lỗi; đọc events và `describe pod`.
-- **Pod có PodIP:** chưa bảo đảm listener, policy hoặc cross-node route đúng.
+- **Service selector differs from Pod labels:** Service finds no matching backends.
+- **EndpointSlice shows `ready: false`:** inspect Pod readiness rather than tweaking DNS.
+- **Pod Pending:** networking may not be configured yet due to scheduling/admission/image/PVC errors; read Events and `describe pod`.
+- **Pod has PodIP:** does not yet guarantee listeners, policies, or cross-node routes work.
 
-### 6.2 Tầng DNS: `nslookup`, `dig`, `getent`, resolver
+### 6.2 DNS Layer: `nslookup`, `dig`, `getent`, Resolver
 
-Thử từ **chính namespace và node/client context gặp lỗi**, nếu công cụ tồn tại:
+Test from the **exact failing namespace and node/client context**, where tools exist:
 
 ```bash
-# Chạy trong Pod lab có sẵn BusyBox/nslookup:
+# Run inside a lab Pod with BusyBox/nslookup:
 kubectl exec -n network-observe-lab net-probe -- cat /etc/resolv.conf
 kubectl exec -n network-observe-lab net-probe -- nslookup web
 kubectl exec -n network-observe-lab net-probe -- nslookup web.network-observe-lab.svc.cluster.local
 ```
 
-Phân biệt response code, answer IP, thời gian phản hồi và server được hỏi. Tránh in environment hay credential. Nếu DNS query được nhưng HTTP không được, đừng restart CoreDNS ngay: test TCP/HTTP và kiểm tra EndpointSlice.
+Examine response codes, answer IPs, query latency, and queried servers. Avoid printing env vars or credentials. If DNS succeeds while HTTP fails, do not restart CoreDNS right away: test TCP/HTTP and inspect EndpointSlices.
 
-`dig` có thể kiểm tra loại record A/AAAA/SRV, TTL và status chi tiết, nhưng **không phải image container nào cũng có dig**. Đừng cài phần mềm trực tiếp vào container production nếu cluster có quy định immutability/bảo mật; dùng Pod test hoặc debug image được phê duyệt.
+`dig` inspects A/AAAA/SRV records, TTLs, and detailed status, though **not every container image includes `dig`**. Never install tools directly into production containers if immutability/security rules forbid it; use a test Pod or an approved debug image.
 
-### 6.3 Tầng TCP/UDP/HTTP: `curl`, `wget`, `nc` và listener
+### 6.3 TCP/UDP/HTTP Layer: `curl`, `wget`, `nc`, and Listeners
 
-Bảng đọc lỗi:
+Error interpretation table:
 
-| Kết quả test | Gợi ý ban đầu | Chưa được loại trừ |
+| Test Result | Initial Hint | Not Yet Ruled Out |
 |---|---|---|
-| DNS thành công, TCP connect thành công, HTTP 200 | Đường tới **backend được chọn** đang hoạt động. | Những Pod khác có thể hỏng, một số route nghiệp vụ khác có thể lỗi. |
-| `Connection refused` | Không có listener tại IP:port hoặc gói bị chủ động từ chối/reset. | Sai targetPort, app bind localhost, policy/proxy reset. |
-| TCP timeout | Gói bị drop, route sai, firewall/policy, node/cni/dataplane hoặc backend không phản hồi. | Không thể biết chính xác hop nào chỉ từ một timeout. |
-| TLS handshake/certificate error | Có đường TCP nhưng tầng TLS/certificate/name/SNI sai. | DNS vẫn có thể trả IP đúng; không sửa CNI trước. |
-| HTTP 404/503 | Đã tới một HTTP server/proxy; có thể sai route hoặc không có backend. | Xem `Server`/response headers và log ứng dụng/Ingress. |
-| Chỉ request lớn timeout | MTU/fragmentation, proxy buffering, app hoặc đường truyền. | Cần số liệu kích thước gói, trace và thử đúng path. |
+| DNS succeeds, TCP connects, HTTP 200 | Path to the **chosen backend** is working. | Other Pods may be broken, or other business routes may fail. |
+| `Connection refused` | No listener on IP:port or packets actively rejected/reset. | Wrong `targetPort`, app bound to localhost, policy/proxy reset. |
+| TCP timeout | Packets dropped, wrong routes, firewall/policy, node/CNI/dataplane, or unresponsive backend. | A single timeout cannot pinpoint which hop dropped it. |
+| TLS handshake/certificate error | TCP path exists, yet TLS/cert/hostname/SNI fails. | DNS may still return the right IP; do not fix CNI first. |
+| HTTP 404/503 | Reached an HTTP server/proxy; wrong route or no healthy backends. | Check `Server`/response headers and app/Ingress logs. |
+| Only large payloads time out | MTU/fragmentation, proxy buffering, app, or link path. | Need packet sizes, traces, and tests along exact path. |
 
-Kiểm tra trực tiếp:
+Direct verification:
 
 ```bash
-# HTTP qua Service từ Pod kiểm thử:
+# HTTP via Service from tester Pod:
 kubectl exec -n network-observe-lab net-probe -- wget -qO- http://web:8080/
 
-# Trực tiếp Pod IP: thay bằng địa chỉ đọc từ kubectl get pods.
+# Direct Pod IP: substitute address read from kubectl get pods.
 kubectl exec -n network-observe-lab net-probe -- wget -qO- http://<pod-ip>:80/
 ```
 
-Gọi Pod IP bỏ qua mapping Service, nhưng vẫn chịu chính sách và đường CNI. Nếu Pod IP được còn Service không được, nên ưu tiên Service selector/targetPort/EndpointSlice/dataplane. Nếu cả hai không được, tập trung Pod listener, policy hoặc CNI route trước.
+Calling Pod IP bypasses Service mapping, yet remains subject to policies and CNI paths. If Pod IP works while Service fails, prioritize Service selector/`targetPort`/EndpointSlice/dataplane. If both fail, focus on Pod listeners, policies, or CNI routes first.
 
-### 6.4 Tầng cluster DNS và dataplane metrics
+### 6.4 Cluster DNS and Dataplane Metrics Layer
 
-Với quyền xem nền tảng phù hợp:
+With appropriate platform visibility:
 
-- **CoreDNS metrics:** request count, response code (NOERROR/NXDOMAIN/SERVFAIL), latency, cache hit/miss, upstream error; quan sát theo thời điểm lỗi.
-- **DNS service/endpoints:** còn Pod DNS Ready không, Service IP và EndpointSlice phù hợp chưa?
-- **CNI metrics:** packet drop, policy denies, inter-node tunnel health, interface/route errors, endpoint identity và dataplane agent health theo triển khai.
-- **Service dataplane:** lỗi đồng bộ Service/EndpointSlice, số connection/conntrack và route load balancing theo hệ thống đang dùng.
-- **Node/network:** interface drops, MTU, DNS cache, route/conntrack saturation, firewall hoặc cloud security groups theo quyền.
+- **CoreDNS metrics:** request counts, response codes (NOERROR/NXDOMAIN/SERVFAIL), latency, cache hit/miss, upstream errors; correlate with failure timestamps.
+- **DNS Service/endpoints:** are DNS Pods Ready, and do Service IP and EndpointSlices match?
+- **CNI metrics:** packet drops, policy denies, inter-node tunnel health, interface/route errors, endpoint identities, and dataplane agent health per implementation.
+- **Service dataplane:** Service/EndpointSlice sync errors, connection/conntrack counts, and load-balancing routes per active system.
+- **Node/network:** interface drops, MTU, DNS caches, route/conntrack saturation, firewalls, or cloud security groups where authorized.
 
-Một số nền tảng cung cấp công cụ quan sát flow (ví dụ Hubble trong môi trường Cilium hoặc flow log của plugin/cloud). Các công cụ này có **schema, quyền và mức độ chi tiết khác nhau**; không mặc định một cluster bất kỳ đã có chúng.
+Some platforms offer flow observability tools (like Hubble in Cilium environments or plugin/cloud flow logs). These differ in **schemas, permissions, and granularity**; never assume every cluster already has them.
 
-**Metric drop không luôn cho biết root cause đầy đủ.** Một network policy deny có thể là hành vi đúng, còn packet drop do MTU/route là lỗi kỹ thuật; cần đọc rule, nguồn/đích và thời điểm cụ thể.
+**Drop metrics alone do not reveal full root cause.** A network policy deny may be intended behavior, whereas an MTU/route drop is a technical fault; inspect exact rules, source/destination, and timestamps.
 
-### 6.5 Packet capture/tracing là bước cuối cùng, không phải bước đầu
+### 6.5 Packet Capture/Tracing Is the Last Step, Not the First
 
-Các công cụ như `tcpdump`, `ss`, `ip route`, `traceroute`, `conntrack`, `iptables/nft` và eBPF tracing có thể hữu ích khi cần kiểm tra packet path. Tuy nhiên:
+Tools like `tcpdump`, `ss`, `ip route`, `traceroute`, `conntrack`, `iptables`/`nft`, and eBPF tracing are valuable when inspecting packet paths. However:
 
-- Container app tối giản có thể **không chứa** các công cụ đó.
-- Capture trong Pod có thể cần quyền `NET_RAW` hoặc `NET_ADMIN`, trong node có thể cần quyền mạnh hơn; không mặc định cấp `privileged` hay mount host filesystem để debug.
-- `traceroute`/ICMP không phải lúc nào phản ánh đường TCP thực hoặc chính sách của hạ tầng.
-- Packet capture có thể chứa **payload, token, cookie, dữ liệu nhạy cảm**; phải có phạm vi, thời hạn giữ, người phê duyệt và nơi lưu an toàn.
-- Dataplane eBPF không nhất thiết hiển thị đầy đủ bằng danh sách `iptables` như một cluster kube-proxy truyền thống.
+- Minimal app containers typically **lack** these tools.
+- Capturing inside Pods may require `NET_RAW` or `NET_ADMIN`, and on nodes even stronger privileges; never grant `privileged` or mount host filesystems casually for debugging.
+- `traceroute`/ICMP does not always reflect real TCP paths or infrastructure policies.
+- Packet captures can expose **payloads, tokens, cookies, and sensitive data**; enforce strict scope, retention limits, approvals, and secure storage.
+- eBPF dataplanes do not necessarily appear cleanly in `iptables` listings like traditional `kube-proxy` clusters.
 
-Khi cần bước này, dùng quy trình của đội platform/SRE: debug Pod/ephemeral container được phép, namespace/node đích, thời gian thu thập ngắn và lọc dữ liệu phù hợp. **Không chỉnh trực tiếp iptables, CNI DaemonSet hay eBPF map trên production chỉ để thử.**
+When this step is needed, follow platform/SRE procedures: authorized debug Pods/ephemeral containers, targeted namespaces/nodes, short capture windows, and data filtering. **Never edit `iptables`, CNI DaemonSets, or eBPF maps in production just to experiment.**
 
-## 7. Lab tích hợp: DNS, Service và NetworkPolicy
+## 7. Integrated Lab: DNS, Service, and NetworkPolicy
 
-**Mục tiêu:** kiểm chứng sự khác nhau giữa **dịch vụ được phân giải**, **dịch vụ gọi được**, và **dịch vụ bị chính sách hạn chế**. Lab dùng namespace `network-observe-lab` và các đối tượng có nhãn riêng, không sửa CNI/kube-proxy/CoreDNS.
+**Objective:** verify the difference between a **resolved service**, a **reachable service**, and a **policy-restricted service**. This lab uses namespace `network-observe-lab` and distinctly labeled objects without touching CNI/`kube-proxy`/CoreDNS.
 
-**Điều kiện:** Cluster lab được phép tạo namespace, Deployment, Pod, Service và NetworkPolicy. Để kết quả policy có ý nghĩa, plugin mạng phải **thực thi NetworkPolicy**. Nếu không, phần NetworkPolicy chỉ có thể được API lưu mà không chặn gói tin. Không dùng namespace đang chứa workload khác.
+**Prerequisites:** Lab cluster allowing namespace, Deployment, Pod, Service, and NetworkPolicy creation. For policy results to be meaningful, the network plugin must **enforce NetworkPolicies**. Otherwise, NetworkPolicy objects are stored by the API without blocking packets. Never use a namespace hosting other workloads.
 
-### 7.1 Bước 1 — Kiểm tra context và thành phần
+### 7.1 Step 1 — Check Context and Components
 
 ```bash
 kubectl config current-context
@@ -454,18 +454,18 @@ kubectl get pods -n kube-system -o wide
 kubectl get svc -n kube-system
 ```
 
-Một số managed cluster không cho quyền đọc namespace hệ thống; nếu vậy bỏ các lệnh đó, sử dụng thông tin do platform công bố. Không đổi feature flag hoặc cài CNI mới chỉ để chạy bài học.
+Some managed clusters deny read access to system namespaces; if so, skip those commands and use platform-published documentation. Never flip feature flags or install a new CNI just to run a lesson.
 
-Nếu namespace lab chưa có và bạn có quyền tạo:
+If the lab namespace does not exist and you have creation rights:
 
 ```bash
-# LỆNH GHI: chỉ chạy ở cluster lab được phép.
+# WRITE COMMAND: run only on an authorized lab cluster.
 kubectl create namespace network-observe-lab
 ```
 
-### 7.2 Bước 2 — Triển khai web và Service
+### 7.2 Step 2 — Deploy Web and Service
 
-Lưu manifest `network-observe-web.yaml`:
+Save manifest `network-observe-web.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -518,28 +518,28 @@ spec:
       targetPort: http
 ```
 
-Nginx trong ví dụ thường nghe TCP/80 và trả một trang mặc định; image/tag chỉ để thực hành. Production cần image được phê duyệt, pin digest, Pod Security, non-root strategy và policy phù hợp. Nếu cluster restricted không cho image Nginx này, thay bằng image web test hợp lệ và cập nhật cổng/probe tương ứng; **không nới policy bảo mật production**.
+Nginx in this example typically listens on TCP/80 and serves a default page; image/tag is for practice only. Production requires approved images, pinned digests, Pod Security, non-root strategies, and matching policies. If a restricted cluster rejects this Nginx image, substitute an approved test web image and update ports/probes accordingly; **do not relax production security policies**.
 
-Kiểm tra rồi tạo:
+Validate then apply:
 
 ```bash
 kubectl apply --dry-run=server -f network-observe-web.yaml
 kubectl diff -f network-observe-web.yaml
 
-# LỆNH GHI, sau khi xác nhận cluster lab:
+# WRITE COMMAND, after confirming lab cluster:
 kubectl apply -f network-observe-web.yaml
 kubectl rollout status deployment/web -n network-observe-lab --timeout=180s
 
-# Quan sát:
+# Observe:
 kubectl get deployment,pods,svc -n network-observe-lab -o wide
 kubectl get endpointslices -n network-observe-lab -l kubernetes.io/service-name=web
 ```
 
-Server-side dry-run phụ thuộc RBAC/admission/schema và không chứng minh Pod sẽ được schedule; `kubectl diff` có thể trả exit code 1 khi có khác biệt như mong đợi.
+Server-side dry-run depends on RBAC/admission/schema and does not guarantee Pods will schedule; `kubectl diff` may return exit code 1 when expected changes exist.
 
-### 7.3 Bước 3 — Hai Pod client có vai trò khác nhau
+### 7.3 Step 3 — Two Client Pods with Different Roles
 
-Lưu `network-observe-clients.yaml`:
+Save `network-observe-clients.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -583,35 +583,35 @@ spec:
           memory: 64Mi
 ```
 
-Áp vào **lab** sau khi dry-run:
+Apply to the **lab** after dry-run:
 
 ```bash
 kubectl apply --dry-run=server -f network-observe-clients.yaml
 
-# LỆNH GHI:
+# WRITE COMMAND:
 kubectl apply -f network-observe-clients.yaml
 kubectl get pods -n network-observe-lab -o wide
 ```
 
-Đợi cả hai Pod client Running. Nếu BusyBox không có lệnh `nslookup` hoặc `wget` trong image cụ thể, dùng debug image đã được tổ chức duyệt; không cần thêm quyền privileged.
+Wait until both client Pods are Running. If BusyBox lacks `nslookup` or `wget` in a particular image build, use an organization-approved debug image; no `privileged` permissions are required.
 
-### 7.4 Bước 4 — Kiểm tra baseline trước NetworkPolicy
+### 7.4 Step 4 — Baseline Checks Before NetworkPolicy
 
 ```bash
-# DNS từ Pod probe:
+# DNS from Pod probe:
 kubectl exec -n network-observe-lab net-probe -- cat /etc/resolv.conf
 kubectl exec -n network-observe-lab net-probe -- nslookup web
 
-# HTTP qua Service từ hai client (khi chưa có policy khác chặn):
+# HTTP via Service from both clients (before blocking policies exist):
 kubectl exec -n network-observe-lab net-probe -- wget -qO- http://web:8080/
 kubectl exec -n network-observe-lab net-guest -- wget -qO- http://web:8080/
 ```
 
-Kết quả mong muốn trong một namespace lab sạch và CNI bình thường: cả hai client tra DNS và gọi web được. Nếu đã có NetworkPolicy/CNI policy rộng hơn từ platform hoặc image/web chưa sẵn sàng, baseline có thể khác. **Không áp tiếp policy** để “thử may” khi baseline đang lỗi; chẩn đoán trước.
+Expected outcome in a clean lab namespace with healthy CNI: both clients resolve DNS and reach `web`. If broader platform NetworkPolicies/CNI policies already apply or the web image is not ready, the baseline will differ. **Do not stack more policies** hoping to get lucky when the baseline fails; diagnose first.
 
-### 7.5 Bước 5 — Áp ingress policy giới hạn client
+### 7.5 Step 5 — Apply Ingress Policy Restricting Clients
 
-Lưu `network-observe-policy.yaml`:
+Save `network-observe-policy.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -635,239 +635,239 @@ spec:
           port: 80
 ```
 
-**Đọc policy chính xác:** nó chọn **Pod web** làm đích, và cho phép **Pod `role=probe` cùng namespace** đi vào TCP/80. Nó không thay Service port 8080; dataplane Service chuyển đến port 80 ở backend. Policy chỉ cô lập **ingress của web**; nó không chặn DNS hoặc egress của hai client theo mặc định.
+**Read the policy precisely:** it selects **`web` Pods** as targets and allows **Pods with `role=probe` in the same namespace** on TCP/80. It does not change Service port 8080; the Service dataplane forwards to port 80 on backends. The policy isolates **only `web`'s ingress**; it does not block DNS or egress on either client by default.
 
-Chạy:
+Run:
 
 ```bash
 kubectl apply --dry-run=server -f network-observe-policy.yaml
 kubectl diff -f network-observe-policy.yaml
 
-# LỆNH GHI, chỉ trên namespace lab do bạn quản lý:
+# WRITE COMMAND, strictly on your managed lab namespace:
 kubectl apply -f network-observe-policy.yaml
 
 kubectl get networkpolicy web-only-probes -n network-observe-lab -o yaml
 ```
 
-Lặp lại test:
+Repeat the tests:
 
 ```bash
-# Được phép qua ingress policy:
+# Allowed by ingress policy:
 kubectl exec -n network-observe-lab net-probe -- wget -qO- http://web:8080/
 
-# Kỳ vọng bị chặn nếu CNI enforce policy và không có allow policy khác:
+# Expected to be blocked if CNI enforces policy and no other allow policy exists:
 kubectl exec -n network-observe-lab net-guest -- wget -qO- http://web:8080/
 
-# DNS vẫn có thể phân giải nếu không có policy khác cấm DNS:
+# DNS can still resolve unless another policy blocks DNS:
 kubectl exec -n network-observe-lab net-guest -- nslookup web
 ```
 
-**Cần chấp nhận tính bất đồng bộ:** policy enforcement có thể cần thời gian ngắn để lập trình dataplane. Nếu `net-guest` vẫn gọi web được, kiểm tra CNI có hỗ trợ NetworkPolicy không, còn allow policy khác cùng chọn web không, selector/namespace đúng không. **NetworkPolicy có ngữ nghĩa cộng dồn các allow rule**: áp một policy mới không tự loại bỏ quyền được policy khác cho phép.
+**Account for asynchronous convergence:** policy enforcement may take a brief moment to program the dataplane. If `net-guest` can still call `web`, check whether the CNI supports NetworkPolicy, whether another allow policy selects `web`, and whether selectors/namespaces match. **NetworkPolicies have additive allow semantics**: applying a new policy does not revoke permissions granted by other active policies.
 
-Không suy luận rằng cứ không thấy HTTP trả lời trong lần test đầu tiên là policy đã enforce đúng; kiểm tra logs/status/flow của CNI nếu có.
+Never assume a failed HTTP response on the very first attempt proves policy enforcement works; inspect CNI logs/status/flows if available.
 
-### 7.6 Bước 6 — Đối chiếu với đường Pod IP trực tiếp
+### 7.6 Step 6 — Cross-Check with Direct Pod IP Path
 
-Lấy Pod IP của `web` từ:
+Get `web` Pod IPs via:
 
 ```bash
 kubectl get pods -n network-observe-lab -l app=lab-web -o wide
 kubectl get endpointslices -n network-observe-lab -l kubernetes.io/service-name=web -o yaml
 ```
 
-Thay `<web-pod-ip>` bằng Pod IP thật:
+Substitute `<web-pod-ip>` with a real Pod IP:
 
 ```bash
-# Client được phép:
+# Authorized client:
 kubectl exec -n network-observe-lab net-probe -- wget -qO- http://<web-pod-ip>:80/
 
-# Client khác: kỳ vọng bị chặn bởi cùng ingress policy trong môi trường hỗ trợ.
+# Other client: expected to be blocked by the same ingress policy in supporting environments.
 kubectl exec -n network-observe-lab net-guest -- wget -qO- http://<web-pod-ip>:80/
 ```
 
-NetworkPolicy chọn **Pod đích**, nên nếu được thực thi, nó ảnh hưởng cả kết nối trực tiếp PodIP và kết nối qua Service đến Pod đó. Với traffic qua Service, thứ tự NAT/policy và mode CNI có thể có khác biệt; kiểm tra thực tế và tài liệu dataplane nếu kết quả không như dự đoán.
+NetworkPolicy selects **target Pods**, so when enforced, it governs both direct PodIP calls and calls routed through Services to those Pods. For Service traffic, NAT/policy evaluation order and CNI mode can introduce nuances; inspect live behavior and dataplane docs if results diverge.
 
-### 7.7 Bước 7 — Dọn đúng tài nguyên đã tạo
+### 7.7 Step 7 — Clean Up Only Created Resources
 
-Đảm bảo không có nhóm khác đang dùng các đối tượng lab, sau đó:
+Ensure no other team is using these lab objects, then:
 
 ```bash
-# LỆNH GHI: chỉ xóa tài nguyên thuộc bài lab.
+# WRITE COMMAND: delete only resources belonging to this lab.
 kubectl delete networkpolicy web-only-probes -n network-observe-lab --ignore-not-found
 kubectl delete pod net-probe net-guest -n network-observe-lab --ignore-not-found
 kubectl delete deployment web -n network-observe-lab --ignore-not-found
 kubectl delete service web -n network-observe-lab --ignore-not-found
 ```
 
-Không xóa namespace nếu namespace dùng chung. Không xóa CNI plugin, CoreDNS hoặc NetworkPolicy khác của cluster. Xóa policy mở lại traffic theo tập allow còn lại; bản thân thao tác xóa cũng cần được xem là thay đổi mạng có tác động.
+Do not delete shared namespaces. Never delete CNI plugins, CoreDNS, or unrelated cluster NetworkPolicies. Deleting a policy reopens traffic according to remaining allow rules; policy deletion itself is an impactful network change.
 
-## 8. Chẩn đoán theo triệu chứng, tránh sửa sai tầng
+## 8. Diagnosing by Symptom to Avoid Fixing the Wrong Layer
 
-| Triệu chứng | Tầng cần ưu tiên | Bằng chứng nên thu |
+| Symptom | Layer to Prioritize | Evidence to Collect |
 |---|---|---|
-| Pod không nhận Pod IP, event `FailedCreatePodSandBox` | CNI/IPAM/node network, đôi khi runtime. | `describe pod`, events, CNI agent health theo quyền. |
-| Pod-to-Pod cùng node được, khác node timeout | CNI routing/tunnel/underlay firewall/MTU. | PodIP–node mapping, node conditions, network flow và route tương ứng. |
-| `nslookup web` báo NXDOMAIN | DNS naming/namespace/Service existence. | `resolv.conf`, tên Service, CoreDNS response. |
-| `nslookup web` timeout | DNS path, egress/ingress policy, DNS server/cache, CNI. | Nameserver, port UDP/TCP 53, DNS service/endpoints/metrics. |
-| DNS trả ClusterIP nhưng HTTP tới Service lỗi | Service selector/EndpointSlice/dataplane, NetworkPolicy hoặc app listener. | So direct PodIP vs Service, targetPort và readiness. |
-| PodIP:80 được nhưng ClusterIP:8080 không | Service dataplane/port/selector/endpoints. | Service YAML, EndpointSlice, node dataplane policy. |
-| ClusterIP:8080 được nhưng Service name không | DNS resolver/config/record. | `nslookup` FQDN vs name ngắn, `resolv.conf`. |
-| Áp policy nhưng traffic vẫn được | CNI không enforce, allow policy khác, selector sai. | Tất cả NetworkPolicy chọn Pod, CNI capability, flow logs. |
-| Áp default-deny egress rồi DNS lỗi | Thiếu egress tới DNS resolver thực tế. | `resolv.conf`, NodeLocal DNSCache/CoreDNS, UDP/TCP 53. |
-| Chỉ một namespace bị chặn | Policy selector hoặc namespace label khác. | Pod/namespace labels và policy theo namespace. |
-| `kubectl exec` được, HTTP service không được | Đường API/kubelet khác đường Pod-to-Service. | Test từ Pod client qua DNS/ClusterIP, không suy từ exec. |
-| HTTP 200 có nhưng nghiệp vụ lỗi | App dependency, auth, database, retry, TLS hoặc logic. | Application logs, tracing, business metrics. |
-| Pod egress Internet timeout | DNS, policy, NAT/route, proxy, firewall, external service. | So DNS response, TCP, cloud egress path và provider errors. |
-| Chỉ request payload lớn lỗi | MTU/fragmentation, proxy/timeout hoặc app. | Độ lớn gói, request trace, route và dataplane metrics. |
+| Pod gets no Pod IP, event `FailedCreatePodSandBox` | CNI/IPAM/node networking, sometimes runtime. | `describe pod`, events, CNI agent health per permissions. |
+| Pod-to-Pod works same-node, times out cross-node | CNI routing/tunnels/underlay firewall/MTU. | PodIP–node mapping, node conditions, network flows, matching routes. |
+| `nslookup web` returns NXDOMAIN | DNS naming/namespace/Service existence. | `resolv.conf`, Service name, CoreDNS responses. |
+| `nslookup web` times out | DNS path, egress/ingress policy, DNS server/cache, CNI. | Nameserver, UDP/TCP 53, DNS Service/endpoints/metrics. |
+| DNS returns ClusterIP yet HTTP to Service fails | Service selector/EndpointSlice/dataplane, NetworkPolicy, or app listener. | Compare direct PodIP vs. Service, `targetPort`, readiness. |
+| `PodIP:80` works yet `ClusterIP:8080` fails | Service dataplane/ports/selector/endpoints. | Service YAML, EndpointSlice, node dataplane policies. |
+| `ClusterIP:8080` works yet Service name fails | DNS resolver/config/records. | `nslookup` FQDN vs. short name, `resolv.conf`. |
+| Applied policy yet traffic still flows | CNI lacks enforcement, another allow policy, wrong selector. | All NetworkPolicies selecting Pod, CNI capabilities, flow logs. |
+| Applied default-deny egress then DNS broke | Missing egress to the actual DNS resolver. | `resolv.conf`, NodeLocal DNSCache/CoreDNS, UDP/TCP 53. |
+| Only one namespace is blocked | Policy selector or different namespace labels. | Pod/namespace labels and per-namespace policies. |
+| `kubectl exec` works, HTTP service fails | API/kubelet path differs from Pod-to-Service path. | Test from client Pod via DNS/ClusterIP; do not infer from exec. |
+| HTTP 200 returned yet business logic fails | App dependencies, auth, database, retries, TLS, or logic. | Application logs, tracing, business metrics. |
+| Pod Internet egress times out | DNS, policies, NAT/routes, proxies, firewalls, external service. | Compare DNS response, TCP, cloud egress path, provider errors. |
+| Only large payload requests fail | MTU/fragmentation, proxy/timeout, or app. | Packet sizes, request traces, routes, dataplane metrics. |
 
-### 8.1 Quy trình “bắt đầu bằng câu hỏi có/không”
+### 8.1 "Start with Yes/No Questions" Workflow
 
-1. **Đúng context/namespace?** Nhiều sự cố giả đến từ việc đọc nhầm cluster.
-2. **Pod client và backend có IP/Ready?** Nếu không, kiểm tra scheduling, CNI sandbox, image và readiness.
-3. **Địa chỉ đích là DNS, ClusterIP hay PodIP?** Ghi rõ địa chỉ và port thực.
-4. **DNS phân giải được không?** Nếu không, đọc resolver/server/policy DNS.
-5. **Service có endpoint Ready không?** Nếu không, selector/probe/Pod labels.
-6. **Gọi trực tiếp PodIP:targetPort được không?** Nếu không, listener/CNI/ingress-egress policy.
-7. **Gọi ClusterIP:port được không?** Nếu không dù PodIP được, kiểm tra Service dataplane và NAT/policy.
-8. **Chỉ hỏng cross-node hay chỉ một client namespace?** Khoanh CNI inter-node hoặc NetworkPolicy selectors.
-9. **TCP được nhưng HTTP lỗi?** Kiểm tra Host header, TLS/SNI, ingress/gateway và app.
-10. **Có bằng chứng trước/sau thay đổi?** Tránh kết luận chỉ dựa vào một lần `curl` và một log.
+1. **Right context/namespace?** Many phantom incidents come from reading the wrong cluster.
+2. **Do client and backend Pods have IPs and Ready status?** If not, check scheduling, CNI sandbox, images, and readiness.
+3. **Is the target DNS, ClusterIP, or PodIP?** Record exact target address and port.
+4. **Does DNS resolve?** If not, check resolver/server/DNS policies.
+5. **Does the Service have Ready endpoints?** If not, check selectors/probes/Pod labels.
+6. **Does calling `PodIP:targetPort` directly work?** If not, check listeners/CNI/ingress-egress policies.
+7. **Does calling `ClusterIP:port` work?** If not despite working PodIP, check Service dataplane and NAT/policies.
+8. **Does it fail only cross-node or from one client namespace?** Isolate inter-node CNI or NetworkPolicy selectors.
+9. **TCP succeeds yet HTTP fails?** Inspect Host headers, TLS/SNI, Ingress/Gateway, and app logs.
+10. **Do you have before/after change evidence?** Avoid concluding from one `curl` and one log line.
 
-### 8.2 Sơ đồ chẩn đoán
+### 8.2 Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Client báo không gọi được web"] --> B{"DNS có trả đúng IP?"}
-    B -->|"Không"| C["Kiểm tra resolv.conf, DNS cache, CoreDNS, egress 53"]
-    B -->|"Có"| D{"EndpointSlice có endpoint Ready?"}
-    D -->|"Không"| E["Selector, Pod labels, readiness và targetPort"]
-    D -->|"Có"| F{"Gọi trực tiếp PodIP:port được?"}
-    F -->|"Không"| G["Listener, Pod CNI route, ingress/egress policy, node"]
-    F -->|"Có"| H{"Gọi Service ClusterIP:port được?"}
-    H -->|"Không"| I["Service dataplane, NAT/endpoint sync và policy"]
-    H -->|"Có"| J["Kiểm tra HTTP/TLS/ứng dụng và dependencies"]
+    A["Client reports cannot call web"] --> B{"Does DNS return the right IP?"}
+    B -->|"No"| C["Check resolv.conf, DNS cache, CoreDNS, egress 53"]
+    B -->|"Yes"| D{"Does EndpointSlice have Ready endpoints?"}
+    D -->|"No"| E["Selector, Pod labels, readiness, and targetPort"]
+    D -->|"Yes"| F{"Does direct PodIP:port work?"}
+    F -->|"No"| G["Listener, Pod CNI route, ingress/egress policy, node"]
+    F -->|"Yes"| H{"Does Service ClusterIP:port work?"}
+    H -->|"No"| I["Service dataplane, NAT/endpoint sync, and policies"]
+    H -->|"Yes"| J["Check HTTP/TLS/application and dependencies"]
 ```
 
-Sơ đồ rút gọn không bao quát mọi trường hợp như headless Service, ExternalName, sidecar proxy, service mesh, DNS split-horizon hoặc endpoint loại bỏ theo topology. Với chúng, cần mở rộng đường đi tương ứng.
+This condensed diagram does not cover every special case such as headless Services, ExternalName, sidecar proxies, service meshes, split-horizon DNS, or topology-filtered endpoints. Extend the path accordingly for those cases.
 
-## 9. Các bẫy vận hành quan trọng
+## 9. Critical Operational Pitfalls
 
-### 9.1 Không suy ra nguồn lỗi từ một tín hiệu
+### 9.1 Never Infer Root Cause from a Single Signal
 
-- **“DNS trả lời nên mạng ổn”:** Sai. DNS chỉ chứng minh truy vấn/resolver ở mức đó, không phải backend TCP.
-- **“PodIP gọi được nên Service ổn”:** Sai. PodIP bỏ qua Service VIP translation.
-- **“port-forward được nên ingress được”:** Sai. Port-forward dùng đường API/kubelet khác LoadBalancer/Ingress/Gateway.
-- **“Không có NetworkPolicy nên chắc chắn không bị chặn”:** Sai. Có thể có CNI-specific policies, cloud firewall, mesh, host firewall hoặc policy khác.
-- **“Apply NetworkPolicy thành công nên traffic đã bị chặn”:** Sai. API chỉ lưu; enforcement cần plugin hỗ trợ.
-- **“CNI khỏe nên CoreDNS cũng khỏe”:** Sai. DNS có service, deployment, cache/upstream và load riêng.
-- **“NetworkPolicy chặn HTTP theo URL”:** Không đúng với NetworkPolicy chuẩn; cần policy L7/proxy phù hợp.
-- **“Tăng replicas sẽ chữa packet drop”:** Không nếu vấn đề là route, MTU, firewall hoặc DNS.
+- **"DNS answered so networking is fine":** False. DNS only proves query/resolver worked at that level, not backend TCP.
+- **"PodIP is reachable so the Service is fine":** False. PodIP bypasses Service VIP translation.
+- **"`port-forward` works so Ingress works":** False. `port-forward` uses an API/kubelet path separate from LoadBalancer/Ingress/Gateway.
+- **"No NetworkPolicy means traffic definitely isn't blocked":** False. CNI-specific policies, cloud firewalls, meshes, host firewalls, or other policies may apply.
+- **"Applying NetworkPolicy succeeded so traffic is blocked":** False. The API only stores it; enforcement requires a supporting plugin.
+- **"CNI is healthy so CoreDNS is healthy":** False. DNS has its own Service, Deployment, caches/upstreams, and load.
+- **"NetworkPolicy blocks HTTP by URL":** Inaccurate for standard NetworkPolicy; requires appropriate L7/proxy policies.
+- **"Scaling up replicas fixes packet drops":** Not if the fault is routing, MTU, firewalls, or DNS.
 
-### 9.2 Phải có cách quan sát sau thay đổi
+### 9.2 Always Ensure Post-Change Observability
 
-Trong production, mọi thay đổi mạng nên ghi rõ:
+In production, every network change should document:
 
-- **Source/destination:** namespace, workload labels, Pod/Service identity; không chỉ IP đổi liên tục.
-- **Protocol/port:** TCP/UDP và cả DNS nếu liên quan.
-- **Bằng chứng trước/sau:** DNS answer/latency, TCP connect, HTTP status, EndpointSlice, CNI flow/drop hoặc CoreDNS metrics.
-- **Blast radius:** môi trường/namespace/node nào có thể bị ảnh hưởng.
-- **Rollback:** chính xác manifest/policy/route nào được revert và cách kiểm tra traffic phục hồi.
-- **Chủ sở hữu:** application, platform, security và network provider nếu đường underlay/cloud liên quan.
+- **Source/destination:** namespaces, workload labels, Pod/Service identities—not just ephemeral IPs.
+- **Protocol/port:** TCP/UDP and DNS if affected.
+- **Before/after evidence:** DNS answer/latency, TCP connect, HTTP status, EndpointSlice, CNI flow/drop, or CoreDNS metrics.
+- **Blast radius:** which environments/namespaces/nodes could be impacted.
+- **Rollback:** exact manifests/policies/routes to revert and how to verify traffic recovery.
+- **Owners:** application, platform, security, and network providers if underlay/cloud paths are involved.
 
-Việc “rollback Deployment image” không hoàn tác một NetworkPolicy/Service/Ingress sai nếu đó là tài nguyên độc lập. Cũng đừng sửa iptables/eBPF map trên node thủ công nếu dataplane/controller sẽ ghi đè lại.
+"Rolling back the Deployment image" does not revert a broken NetworkPolicy/Service/Ingress if those are separate resources. Nor should you hand-edit `iptables`/eBPF maps on nodes when dataplanes/controllers will overwrite them.
 
-### 9.3 Quan sát cũng cần phân quyền và bảo mật
+### 9.3 Observability Also Requires Authorization and Security
 
-Đọc `kubectl get` thường khác `pods/exec`, `pods/ephemeralcontainers` và quyền packet capture. Debug shell trong Pod có thể tiếp cận Secret, file cấu hình, credentials và lưu lượng nhạy cảm. Cấp quyền tối thiểu, dùng image được duyệt, giới hạn phạm vi, lưu log đúng nơi và không đưa packet capture/Authorization header lên ticket công khai.
+Read access (`kubectl get`) differs from `pods/exec`, `pods/ephemeralcontainers`, and packet capture privileges. Debug shells inside Pods can access Secrets, config files, credentials, and sensitive traffic. Enforce least privilege, use approved images, scope tightly, store logs securely, and never paste packet captures or Authorization headers into public tickets.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercises
 
-### Tình huống A — DNS được, Service không vào
+### Scenario A — DNS Works, Service Unreachable
 
-Một Pod chạy `nslookup web.network-observe-lab.svc` nhận ClusterIP đúng. Nhưng `wget http://web:8080/` timeout. Hãy nêu tối thiểu sáu bước kiểm tra liên tiếp.
+A Pod runs `nslookup web.network-observe-lab.svc` and gets the right ClusterIP. Yet `wget http://web:8080/` times out. List at least six sequential checks.
 
-**Gợi ý:** đọc Service port/selector, EndpointSlice Ready, thử PodIP:80, kiểm tra listener bind, NetworkPolicy ingress/egress và Service dataplane/CNI. Không restart DNS khi tên đã phân giải đúng.
+**Hint:** check Service ports/selectors, EndpointSlice Ready state, test `PodIP:80`, inspect listener bind address, ingress/egress NetworkPolicies, and Service dataplane/CNI. Do not restart DNS when name resolution already returned the right IP.
 
-### Tình huống B — Chỉ cùng node kết nối được
+### Scenario B — Only Same-Node Connections Succeed
 
-Hai Pod cùng node trao đổi TCP tốt, nhưng khi một Pod được đặt qua node khác, kết nối timeout. Bạn sẽ đo những lớp nào và tránh làm gì?
+Two Pods on the same node exchange TCP cleanly, yet placing one Pod on another node causes timeouts. Which layers will you inspect, and what will you avoid doing?
 
-**Gợi ý:** đối chiếu PodIP/nodeIP, CNI route/overlay, underlay firewall, MTU, node health và policy. Tránh tắt firewall production hoặc bật hostNetwork để “thử” mà không kiểm soát.
+**Hint:** compare PodIP/nodeIP, CNI routes/overlays, underlay firewalls, MTU, node health, and policies. Avoid disabling production firewalls or enabling `hostNetwork` uncontrolled just to "test."
 
-### Tình huống C — Bật default-deny egress thì hết tra tên được
+### Scenario C — Enabling Default-Deny Egress Breaks All Name Resolution
 
-Ứng dụng không còn giải được cả Service nội bộ và domain ngoài. `/etc/resolv.conf` trỏ tới một IP DNS của cluster. Điều chỉnh policy ra sao?
+The app can no longer resolve internal Services or external domains. `/etc/resolv.conf` points to a cluster DNS IP. How should the policy be adjusted?
 
-**Gợi ý:** xác định DNS server thực (CoreDNS Service hay NodeLocal DNSCache), mở luồng đến đúng resolver với UDP/TCP 53 và những egress cần thiết khác; kiểm tra CNI NAT/Service policy ordering. Không mở mọi egress ra Internet vô hạn khi chưa cần.
+**Hint:** identify the real DNS server (CoreDNS Service vs. NodeLocal DNSCache), open flows to that exact resolver on UDP/TCP 53 alongside other necessary egress, and check CNI NAT/Service policy ordering. Never open unrestricted Internet egress unnecessarily.
 
-### Tình huống D — Hai policy khác nhau cho phép nguồn khác nhau
+### Scenario D — Two Different Policies Allow Different Sources
 
-Pod web bị NetworkPolicy A chỉ cho `role=probe` và policy B cho `role=monitor`. Một client `role=monitor` vẫn truy cập được dù A không liệt kê. Có phải lỗi?
+A `web` Pod has NetworkPolicy A allowing only `role=probe` and policy B allowing `role=monitor`. A `role=monitor` client still connects even though A omits it. Is this a bug?
 
-**Gợi ý:** không; các allow rule của những policy cùng chọn Pod được **hợp** lại. Để giới hạn chính xác, phải kiểm kê toàn bộ policy có hiệu lực.
+**Hint:** no; allow rules across all policies selecting a Pod are **unioned**. To tighten access accurately, inventory every active policy.
 
-### Tình huống E — Test policy không chặn gì
+### Scenario E — Policy Test Blocks Nothing
 
-Bạn áp NetworkPolicy `default-deny-ingress` ở lab, API báo thành công nhưng traffic vẫn thông. Liệt kê điều kiện cần kiểm tra trước khi kết luận.
+You apply `default-deny-ingress` in a lab, the API accepts it, yet traffic still passes. List conditions to verify before concluding anything.
 
-**Gợi ý:** namespace và `podSelector` đã chọn đúng Pod? CNI có hỗ trợ enforcement không? Có đường host/mesh đặc biệt? Traffic có đang test đúng chiều/Pod? Có service/connection cũ được giữ trong dataplane và cần kiểm tra lại bằng kết nối mới? Không suy rằng API acceptance = packet enforcement.
+**Hint:** do namespace and `podSelector` match the target Pods? Does the CNI support enforcement? Are host/mesh paths involved? Is traffic tested in the right direction/Pod? Could an existing connection in the dataplane need testing with a fresh connection? Never equate API acceptance with packet enforcement.
 
-### Tình huống F — Port-forward thành công, client trong cluster timeout
+### Scenario F — `port-forward` Succeeds, In-Cluster Clients Time Out
 
-`kubectl port-forward svc/web 8080:8080` chạy được, nhưng Pod client gọi `web:8080` không được. Chẩn đoán lớp nào?
+`kubectl port-forward svc/web 8080:8080` works, while client Pods calling `web:8080` fail. Which layers do you diagnose?
 
-**Gợi ý:** port-forward không xác minh DNS/ClusterIP path. Kiểm tra Pod client resolver, Service/EndpointSlice, network policy, CNI route, dataplane và app backend.
+**Hint:** `port-forward` does not verify the DNS/ClusterIP path. Check client Pod resolver, Service/EndpointSlice, network policies, CNI routes, dataplane, and backend app.
 
-### Tình huống G — Cần theo dõi lý do một gói bị drop
+### Scenario G — Need to Trace Why a Packet Was Dropped
 
-Cluster dùng một CNI có flow visibility tích hợp, SRE muốn tìm nguồn bị deny. Hãy đề xuất tập thông tin cần ghi và ranh giới an toàn.
+A cluster runs a CNI with built-in flow visibility, and an SRE wants to find the denied source. Propose the exact metadata to capture and safety boundaries.
 
-**Gợi ý:** thời điểm, namespace, source/destination Pod label/IP, protocol/port, policy name/verdict, node và trace ID; không thu payload/credential khi không có phê duyệt. Xác nhận tool/version thực tế, không dựa trên tên lệnh từ plugin khác.
+**Hint:** timestamp, namespace, source/dest Pod labels/IPs, protocol/port, policy name/verdict, node, and trace ID; never capture payloads/credentials without approval. Verify actual tool/version commands rather than guessing flags from a different plugin.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. CNI thường chịu trách nhiệm những gì khi một Pod được tạo?
-2. Vì sao IP Pod và IP Node không nên dùng thay nhau?
-3. Kết nối trực tiếp Pod IP và kết nối tới ClusterIP khác nhau ở đâu?
-4. Khi nào kube-proxy có thể không phải thành phần xử lý Service chính?
-5. CoreDNS và Service thường tên `kube-dns` liên hệ thế nào?
-6. Tại sao DNS trả ClusterIP đúng vẫn có thể HTTP timeout?
-7. `dnsPolicy: ClusterFirst` và `/etc/resolv.conf` ảnh hưởng resolver trong Pod ra sao?
-8. `NXDOMAIN`, `SERVFAIL` và query timeout khác nhau như thế nào?
-9. NetworkPolicy API server có tự chặn gói tin nếu CNI không hỗ trợ không?
-10. “Không policy” có nghĩa namespace tự động cô lập không?
-11. Policy có `podSelector: {}` và `policyTypes: [Ingress]` nhưng không có rule ingress có ý nghĩa gì?
-12. Một kết nối A → B có phải thỏa cả egress A và ingress B khi từng chiều bị cô lập không?
-13. Hai `from` entry riêng biệt là AND hay OR? Hai selector bên trong cùng một peer là gì?
-14. Vì sao policy cấp Pod thông thường không thể tự kiểm tra URL path/authorization HTTP?
-15. Tại sao bật default-deny egress dễ làm DNS hỏng?
-16. Khi dùng NodeLocal DNSCache, quy tắc egress tới DNS có thể khác CoreDNS Pod trực tiếp ra sao?
-17. `kubectl get endpointslices` cho biết những thông tin gì?
-18. Cách nào phân biệt lỗi selector/EndpointSlice với lỗi CNI cross-node?
-19. Vì sao `kubectl port-forward` không thay thế test Service từ Pod client?
-20. Có thể dùng `kubectl top pod` để chứng minh packet drops hoặc network-policy denies không?
-21. Khi nào nên dùng flow logs/metrics của CNI thay vì packet capture?
-22. Vì sao không nên cấp `privileged` hoặc quyền node rộng cho container chỉ để chạy `tcpdump`?
-23. Tại sao một quy trình quan sát cần ghi timestamp, namespace, protocol/port và trạng thái trước/sau?
-24. Khi một policy bị xóa, việc này có phải là thay đổi mạng cần kiểm soát không?
-25. Làm sao phân biệt symptom ở DNS, Service dataplane, CNI và ứng dụng?
+1. What is CNI typically responsible for when a Pod is created?
+2. Why should Pod IPs and Node IPs not be used interchangeably?
+3. How do direct Pod IP connections differ from ClusterIP connections?
+4. When might `kube-proxy` not be the primary Service-forwarding component?
+5. How do CoreDNS and the Service commonly named `kube-dns` relate?
+6. Why can DNS return the right ClusterIP while HTTP still times out?
+7. How do `dnsPolicy: ClusterFirst` and `/etc/resolv.conf` shape in-Pod resolution?
+8. How do `NXDOMAIN`, `SERVFAIL`, and query timeouts differ?
+9. Does the Kubernetes API server block packets on its own if CNI lacks NetworkPolicy support?
+10. Does "no policies" mean a namespace is automatically isolated?
+11. What does a policy with `podSelector: {}` and `policyTypes: [Ingress]` and no ingress rules mean?
+12. Must an A → B connection satisfy both A's egress and B's ingress when those directions are isolated?
+13. Are two separate `from` entries AND or OR? What about two selectors inside a single peer item?
+14. Why can standard Pod-level NetworkPolicies not inspect HTTP URL paths or authorization headers on their own?
+15. Why does enabling default-deny egress easily break DNS?
+16. With NodeLocal DNSCache, how can DNS egress rules differ from targeting CoreDNS Pods directly?
+17. What information does `kubectl get endpointslices` show?
+18. How do you distinguish selector/EndpointSlice errors from cross-node CNI errors?
+19. Why does `kubectl port-forward` not substitute for testing a Service from a client Pod?
+20. Can `kubectl top pod` prove packet drops or network-policy denies?
+21. When should you use CNI flow logs/metrics instead of packet captures?
+22. Why should you not grant `privileged` or broad node privileges to a container just to run `tcpdump`?
+23. Why should an observability workflow record timestamps, namespaces, protocols/ports, and before/after states?
+24. When a policy is deleted, is that an impactful network change requiring change control?
+25. How do you distinguish symptoms across DNS, Service dataplane, CNI, and applications?
 
-**Đáp án tóm tắt:** (1) IP/interface/route và đường Pod network theo plugin. (2) Node thuộc máy, Pod thuộc workload instance. (3) ClusterIP cần service mapping/backend selection; PodIP đi thẳng tới instance qua CNI. (4) Khi dataplane eBPF/CNI/provider thay thế. (5) Service DNS tên kube-dns có thể trỏ tới CoreDNS Pod. (6) DNS chỉ resolve; backend/route/policy/listener có thể lỗi. (7) Kubelet cấu hình DNS server/search path theo Pod policy. (8) Tên không có record, server xử lý lỗi, hoặc chưa nhận phản hồi. (9) Không. (10) Không tự cô lập mạng. (11) Default deny ingress cho Pod được chọn. (12) Có. (13) OR giữa entries, AND trong một peer có cả namespaceSelector+podSelector. (14) Chuẩn L3/L4, không phân tích nội dung HTTP. (15) Thiếu quyền truy vấn resolver UDP/TCP 53. (16) Pod có thể hỏi IP cache trên node khác với DNS Pod IP. (17) Địa chỉ/port/conditions/backend target. (18) So direct PodIP, ClusterIP, endpoint và node mapping. (19) Đường API/kubelet khác đường dataplane client. (20) Không, nó chủ yếu cho metrics CPU/RAM. (21) Khi cần biết nguồn/đích/verdict mà không thu payload, nếu công cụ có hỗ trợ. (22) Tăng blast radius và nguy cơ lộ dữ liệu. (23) Phục vụ phân định đường đi và đánh giá thay đổi. (24) Có, vì mở rộng quyền lưu lượng có thể ảnh hưởng bảo mật. (25) Chia test DNS → endpoint → direct PodIP → ServiceIP → listener/policy và metric từng tầng.
+**Summary answers:** (1) IPs/interfaces/routes and Pod networking per plugin. (2) Node belongs to the host; Pod belongs to the workload instance. (3) ClusterIP requires service mapping/backend selection; PodIP goes straight to the instance via CNI. (4) When an eBPF/CNI/provider dataplane replaces it. (5) DNS Service `kube-dns` commonly fronts CoreDNS Pods. (6) DNS only resolves names; backends/routes/policies/listeners can fail. (7) Kubelet configures DNS servers/search paths per Pod policy. (8) Name has no record, server hit a processing error, or no reply arrived. (9) No. (10) No automatic network isolation. (11) Default-deny ingress for selected Pods. (12) Yes. (13) OR across entries; AND inside one peer combining `namespaceSelector` + `podSelector`. (14) Standard L3/L4 only, does not parse HTTP payloads. (15) Missing permission to query resolver on UDP/TCP 53. (16) Pods may query a node-local cache IP distinct from DNS Pod IPs. (17) Backend addresses/ports/conditions/targets. (18) Compare direct PodIP, ClusterIP, endpoints, and node placement. (19) API/kubelet tunnel differs from client dataplane paths. (20) No, it mainly reports CPU/RAM metrics. (21) When you need source/dest/verdict without capturing payloads, if supported. (22) Widens blast radius and risks exposing sensitive data. (23) Supports tracing paths and evaluating change impact. (24) Yes, opening traffic permissions affects security posture. (25) Layer tests: DNS → endpoints → direct PodIP → ServiceIP → listeners/policies and per-layer metrics.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Cluster Networking](https://kubernetes.io/docs/concepts/cluster-administration/networking/) — tổng quan mô hình mạng cluster và các thành phần.
-- [Kubernetes: Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/) — Service, DNS, NetworkPolicy và định tuyến.
-- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — ClusterIP, selector, port/targetPort, service dataplane.
-- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — backend addresses, ports và conditions.
-- [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — tên DNS và thiết lập resolver.
-- [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — chọn Pod/namespace và chính sách ingress/egress.
-- [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) — quy trình cô lập lỗi Service và DNS.
-- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — exec/debug container, yêu cầu quyền và công cụ.
-- [CoreDNS Documentation](https://coredns.io/manual/toc/) — cấu hình DNS và plugin theo triển khai.
-- [CNI Specification](https://www.cni.dev/docs/spec/) — giao diện tích hợp mạng container.
-- [Cilium Documentation](https://docs.cilium.io/) và [Calico Documentation](https://docs.tigera.io/calico/latest/about/) — ví dụ tài liệu CNI/dataplane riêng; **chỉ dùng nếu đúng plugin của cluster**.
+- [Kubernetes: Cluster Networking](https://kubernetes.io/docs/concepts/cluster-administration/networking/) — overview of cluster network model and components.
+- [Kubernetes: Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/) — Services, DNS, NetworkPolicies, and routing.
+- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — ClusterIP, selectors, `port`/`targetPort`, Service dataplane.
+- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — backend addresses, ports, and conditions.
+- [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — DNS names and resolver settings.
+- [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — Pod/namespace selection and ingress/egress rules.
+- [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) — workflow to isolate Service and DNS faults.
+- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — exec/debug containers, required permissions, and tools.
+- [CoreDNS Documentation](https://coredns.io/manual/toc/) — DNS configuration and plugins per deployment.
+- [CNI Specification](https://www.cni.dev/docs/spec/) — container network integration interface.
+- [Cilium Documentation](https://docs.cilium.io/) and [Calico Documentation](https://docs.tigera.io/calico/latest/about/) — examples of specific CNI/dataplane docs; **use only for your cluster's actual plugin**.
 
-## Kết luận
+## Conclusion
 
-**CNI kết nối Pod với mạng, DNS phân giải tên, NetworkPolicy xác định traffic được phép và các công cụ quan sát cung cấp bằng chứng về từng chặng của đường truyền.** Chúng không thay thế nhau: một Pod có IP nhưng DNS có thể lỗi; DNS trả ClusterIP đúng nhưng Service không có endpoint Ready; policy được API chấp nhận nhưng CNI chưa chắc enforce; `kubectl port-forward` thành công không chứng minh đường Pod-to-Service hoạt động. Khi sự cố xảy ra, kiểm tra **đúng context → Pod/Node IP → DNS → Service/EndpointSlice → TCP/HTTP tới PodIP và ClusterIP → NetworkPolicy → CNI/dataplane/flow metrics → ứng dụng**, ưu tiên quan sát không xâm lấn và chỉ thay đổi network production khi có phạm vi, bằng chứng và kế hoạch rollback rõ ràng.
+**CNI connects Pods to the network, DNS resolves names, NetworkPolicy defines permitted traffic, and observability tools supply evidence at each hop along the path.** None substitutes for another: a Pod can have an IP while DNS fails; DNS can return the right ClusterIP while the Service lacks Ready endpoints; a policy can be accepted by the API without CNI enforcement; and `kubectl port-forward` succeeding does not prove Pod-to-Service paths work. When incidents occur, inspect **right context → Pod/Node IPs → DNS → Service/EndpointSlice → TCP/HTTP to PodIP and ClusterIP → NetworkPolicy → CNI/dataplane/flow metrics → application**, prioritizing non-invasive observation and modifying production networking only with clear scope, evidence, and rollback plans.

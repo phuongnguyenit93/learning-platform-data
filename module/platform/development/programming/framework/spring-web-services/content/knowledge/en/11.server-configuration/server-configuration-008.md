@@ -1,40 +1,40 @@
-# Công bố WSDL, XSD và cấu hình biến đổi địa chỉ
+# Publishing WSDL, XSD, and Configuring Location Transformation
 
-Một SOAP service có thể chạy tốt tại `http://localhost:8080/ws` nhưng client đối tác vẫn không tích hợp được: URL WSDL trả về `404`, file XSD được `import` không tải được, hoặc `soap:address` bên trong WSDL trỏ về hostname nội bộ thay vì địa chỉ public của API Gateway. Đó là vấn đề **cấu hình và công bố hợp đồng tại máy chủ**, khác với việc endpoint có xử lý đúng Java object hay không.
+A SOAP service may run fine at `http://localhost:8080/ws` while partner clients still fail to integrate: the WSDL URL returns `404`, an `import`ed XSD fails to download, or `soap:address` inside the WSDL points to an internal hostname instead of the API Gateway's public address. That is a **server-side contract configuration and publication** issue, distinct from whether the endpoint handles Java objects properly.
 
-Bài thuộc chương **Cấu hình máy chủ** của module **SPRING_WEB_SERVICES**. Mục tiêu là triển khai hợp đồng SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS): công bố XSD/WSDL ổn định, ánh xạ đúng URL SOAP, hỗ trợ JAXB và endpoint, đồng thời tránh lỗi khi đi qua reverse proxy, TLS, WS-Security, chứng chỉ và môi trường doanh nghiệp. Chúng ta tập trung vào `MessageDispatcherServlet`, `DefaultWsdl11Definition`, `SimpleWsdl11Definition`, `XsdSchema` và cấu hình **biến đổi địa chỉ WSDL/XSD**.
+This lesson belongs to the **Server Configuration** chapter of the **SPRING_WEB_SERVICES** module. The goal is to implement **contract-first** SOAP contracts with Spring Web Services (Spring-WS): publishing stable XSD/WSDLs, mapping the right SOAP URLs, supporting JAXB and endpoints, and avoiding issues across reverse proxies, TLS, WS-Security, certificates, and enterprise environments. We focus on `MessageDispatcherServlet`, `DefaultWsdl11Definition`, `SimpleWsdl11Definition`, `XsdSchema`, and **WSDL/XSD location transformation** configuration.
 
-Ví dụ sử dụng Spring Boot 3, Spring Framework 6 và Spring-WS thuộc hệ Jakarta với Java 17 trở lên; tùy bản Spring Boot/WS thực tế, cấu hình tự động và dependency management có thể khác. Các địa chỉ `example.org` chỉ dùng minh họa, không phải dịch vụ thật.
+Examples use Spring Boot 3, Spring Framework 6, and Jakarta-based Spring-WS with Java 17+; depending on the actual Spring Boot/WS versions, auto-configuration and dependency management may differ. `example.org` addresses are illustrative only, not real services.
 
-## 1. Phân biệt URL tải hợp đồng với URL nhận SOAP
+## 1. Distinguishing contract download URLs from SOAP receiving URLs
 
-Một triển khai thường có ít nhất hai loại URL:
+A deployment typically has at least two kinds of URLs:
 
-| URL | Phương thức thường gặp | Chức năng |
+| URL | Common method | Function |
 | --- | --- | --- |
-| `/ws/orders.wsdl` | HTTP GET | Công bố metadata WSDL mô tả dịch vụ |
-| `/ws/ordersSchema.xsd` | HTTP GET | Công bố XML Schema cho request/response |
-| `/ws` hoặc một đường dẫn SOAP được cấu hình | HTTP POST | Nhận SOAP Envelope và xử lý thao tác |
+| `/ws/orders.wsdl` | HTTP GET | Publishes WSDL metadata describing the service |
+| `/ws/ordersSchema.xsd` | HTTP GET | Publishes the XML Schema for requests/responses |
+| `/ws` or a configured SOAP path | HTTP POST | Receives SOAP Envelopes and processes operations |
 
-Các URL này **không bắt buộc trùng nhau**. Client có thể lấy WSDL từ một repository riêng, nhưng gửi SOAP tới địa chỉ trong `soap:address` hoặc endpoint được cấu hình rõ ràng. Trong WSDL 1.1, các thành phần có quan hệ:
+These URLs **do not have to be identical**. Clients may fetch the WSDL from a separate repository, yet send SOAP requests to the address in `soap:address` or an explicitly configured endpoint. In WSDL 1.1, the parts relate as follows:
 
 ```mermaid
 flowchart TD
     A["XSD: request/response elements"] --> B["WSDL types, message, portType"]
     B --> C["WSDL binding: SOAP style/use"]
     C --> D["WSDL service/port"]
-    D --> E["soap:address: URL nhận SOAP"]
+    D --> E["soap:address: SOAP receiving URL"]
     F["HTTP GET WSDL metadata"] --> B
     G["HTTP POST SOAP Envelope"] --> E
 ```
 
-**`targetNamespace` của XSD/WSDL là định danh hợp đồng XML, không phải URL phải truy cập được.** Ví dụ `https://example.org/contracts/orders/v1` có thể dùng làm namespace mà không có web server nào phục vụ ở địa chỉ đó. Ngược lại, `soap:address location="https://api.example.org/ws"` là địa chỉ mạng thật mà client cần kết nối.
+**An XSD/WSDL `targetNamespace` is an XML contract identifier, not a URL that must be reachable.** For example, `https://example.org/contracts/orders/v1` can serve as a namespace without any web server hosted at that address. Conversely, `soap:address location="https://api.example.org/ws"` is a real network address clients must connect to.
 
-Khi cần chẩn đoán, hãy kiểm tra riêng **GET metadata**, **GET XSD imports** và **POST SOAP**; một phép thử thành công không chứng minh hai phép còn lại hoạt động.
+When diagnosing issues, test **GET metadata**, **GET XSD imports**, and **POST SOAP** independently; one passing check does not prove the other two work.
 
-## 2. Vai trò của `MessageDispatcherServlet`
+## 2. Role of `MessageDispatcherServlet`
 
-`MessageDispatcherServlet` là servlet Spring-WS nhận yêu cầu trong vùng URL được ánh xạ, điều phối SOAP message tới `MessageDispatcher` và phục vụ các bean WSDL/XSD được đăng ký. Đường đi tổng quát:
+`MessageDispatcherServlet` is the Spring-WS servlet that receives requests within its mapped URL space, dispatches SOAP messages to `MessageDispatcher`, and serves registered WSDL/XSD beans. Overall path:
 
 ```mermaid
 flowchart LR
@@ -46,19 +46,19 @@ flowchart LR
     I --> E["@Endpoint"]
 ```
 
-Một servlet mapping như `/ws/*` quyết định **vùng URL** mà servlet xử lý. Nó không tự sinh WSDL, XSD hay endpoint. Những khả năng đó đến từ bean `WsdlDefinition`/`XsdSchema` và cấu hình Spring-WS tương ứng.
+A servlet mapping like `/ws/*` defines the **URL space** the servlet handles. It does not generate WSDLs, XSDs, or endpoints on its own. Those capabilities come from `WsdlDefinition`/`XsdSchema` beans and corresponding Spring-WS configuration.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **Servlet mapping**: quyết định request tới servlet nào.
-- **Bean name của `WsdlDefinition` và `XsdSchema`**: thường quyết định tên tài liệu được công bố với đuôi `.wsdl` hoặc `.xsd`.
-- **`soap:address` trong WSDL**: thông báo cho client gửi SOAP tới đâu.
-- **`@PayloadRoot`**: định tuyến SOAP Body tới endpoint bằng QName payload, không dựa vào tên file WSDL.
-- **HTTP reverse proxy**: có thể đổi host, scheme và path bên ngoài, nên địa chỉ được công bố phải phản ánh góc nhìn client.
+- **Servlet mapping**: determines which servlet receives a request.
+- **Bean names of `WsdlDefinition` and `XsdSchema`**: typically determine published document names ending in `.wsdl` or `.xsd`.
+- **`soap:address` in the WSDL**: tells clients where to send SOAP requests.
+- **`@PayloadRoot`**: routes the SOAP Body to an endpoint by payload QName, not by WSDL filename.
+- **HTTP reverse proxy**: can alter external host, scheme, and path, so published addresses must reflect the client's view.
 
-## 3. Ví dụ contract-first: viết XSD làm nguồn sự thật
+## 3. Contract-first example: writing XSD as the source of truth
 
-Giả sử hệ thống cung cấp thao tác `CreateOrder`. XSD dưới đây khai báo phần tử yêu cầu và phản hồi:
+Suppose the system provides a `CreateOrder` operation. The XSD below declares request and response elements:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -88,9 +88,9 @@ Giả sử hệ thống cung cấp thao tác `CreateOrder`. XSD dưới đây kh
 </xs:schema>
 ```
 
-Lưu file theo quy ước minh họa `src/main/resources/xsd/orders.xsd`. Cặp phần tử có hậu tố `Request` và `Response` phù hợp với quy ước mặc định thường dùng khi Spring-WS sinh WSDL từ XSD. Hợp đồng quy định `quantity` phải dương, `customerId` đứng trước `sku` và namespace của các phần tử con; đó là những ràng buộc **không thể thay bằng việc chỉ cấu hình địa chỉ WSDL**.
+Save the file at the illustrative path `src/main/resources/xsd/orders.xsd`. The element pair with `Request` and `Response` suffixes matches the default convention Spring-WS uses when generating WSDLs from XSDs. The contract requires `quantity` to be positive, `customerId` before `sku`, and qualified child element namespaces; these constraints **cannot be replaced merely by configuring the WSDL address**.
 
-Client gửi SOAP 1.1 payload theo XSD có thể là:
+A client sending a SOAP 1.1 payload matching the XSD might send:
 
 ```xml
 <soapenv:Envelope
@@ -107,13 +107,13 @@ Client gửi SOAP 1.1 payload theo XSD có thể là:
 </soapenv:Envelope>
 ```
 
-Trong Spring-WS, JAXB/Spring OXM có thể ánh xạ phần tử `CreateOrderRequest` sang Java object. Địa chỉ triển khai không làm thay đổi QName `{https://example.org/orders/v1}CreateOrderRequest`.
+In Spring-WS, JAXB/Spring OXM can map `CreateOrderRequest` to a Java object. Deployment addresses do not change the QName `{https://example.org/orders/v1}CreateOrderRequest`.
 
-## 4. Công bố WSDL động bằng `DefaultWsdl11Definition`
+## 4. Publishing a dynamic WSDL with `DefaultWsdl11Definition`
 
-`DefaultWsdl11Definition` có thể **sinh WSDL 1.1** từ XSD và quy ước đặt tên thao tác/request/response. Nó hữu ích khi muốn khởi tạo nhanh SOAP document/literal và để XSD là nguồn hợp đồng chính.
+`DefaultWsdl11Definition` can **generate WSDL 1.1** from an XSD and operation/request/response naming conventions. It is helpful for quickly standing up document/literal SOAP services while keeping XSD as the primary contract source.
 
-Ví dụ cấu hình tập trung cho Spring Boot:
+Centralized Spring Boot configuration example:
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -160,9 +160,9 @@ public class OrdersSoapServerConfig {
 }
 ```
 
-Đoạn mã minh họa một ứng dụng **tự đăng ký `MessageDispatcherServlet`**. Nếu Spring Boot của dự án đã tự cấu hình servlet/message factory và cung cấp property điều chỉnh tương ứng, hãy chọn **một chiến lược cấu hình** để tránh nhiều servlet hoặc bean xung đột.
+This snippet illustrates an application **registering `MessageDispatcherServlet` manually**. If your project's Spring Boot already auto-configures the servlet/message factory and exposes properties to adjust it, choose **one configuration strategy** to avoid conflicting servlets or beans.
 
-Với ứng dụng chạy `localhost:8080` và các bean trên, các URL thường là:
+For an app running on `localhost:8080` with the beans above, typical URLs are:
 
 ```text
 GET  http://localhost:8080/ws/orders.wsdl
@@ -170,37 +170,37 @@ GET  http://localhost:8080/ws/ordersSchema.xsd
 POST http://localhost:8080/ws
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Cấu hình | Kết quả dự kiến |
+| Configuration | Expected outcome |
 | --- | --- |
-| `@Bean(name = "orders")` với `DefaultWsdl11Definition` | Công bố WSDL với tên `orders.wsdl` dưới servlet mapping |
-| `@Bean(name = "ordersSchema")` với `XsdSchema` | Công bố schema với tên `ordersSchema.xsd` dưới servlet mapping |
-| `setPortTypeName("OrdersPortType")` | Tên giao diện trừu tượng trong WSDL được sinh |
-| `setTargetNamespace(...)` | Namespace của WSDL được sinh |
-| `setLocationUri("/ws")` | Đặt địa chỉ service trong WSDL theo cấu hình triển khai |
-| `setSchema(ordersSchema)` | Cấp XSD đầu vào để xây dựng WSDL |
+| `@Bean(name = "orders")` with `DefaultWsdl11Definition` | Publishes the WSDL as `orders.wsdl` under the servlet mapping |
+| `@Bean(name = "ordersSchema")` with `XsdSchema` | Publishes the schema as `ordersSchema.xsd` under the servlet mapping |
+| `setPortTypeName("OrdersPortType")` | Name of the abstract interface in the generated WSDL |
+| `setTargetNamespace(...)` | Namespace of the generated WSDL |
+| `setLocationUri("/ws")` | Sets the service address in the WSDL per deployment config |
+| `setSchema(ordersSchema)` | Supplies input XSD to build the WSDL |
 
-WSDL được sinh phụ thuộc vào **quy ước, lớp provider và phiên bản Spring-WS**. Nếu cần kiểm soát tuyệt đối tên message, operation, SOAPAction, fault binding hoặc policy, WSDL viết sẵn thường dễ kiểm soát hơn; không nên coi WSDL sinh động có thể thay thế mọi hợp đồng có yêu cầu đặc biệt.
+The generated WSDL depends on **conventions, provider classes, and Spring-WS version**. When strict control over message names, operations, `SOAPAction`, fault bindings, or policies is needed, pre-written static WSDLs are easier to govern; do not assume dynamic WSDLs can substitute for every contract with specialized requirements.
 
-### 4.1. Không nhầm `setLocationUri` với địa chỉ công bố WSDL
+### 4.1. Do not confuse `setLocationUri` with the WSDL publication address
 
-Trong ví dụ trên:
+In the example above:
 
-- `/ws/orders.wsdl` là **đường dẫn GET tài liệu**.
-- `/ws` là **đường dẫn SOAP POST dự kiến**, được dùng trong `setLocationUri`.
+- `/ws/orders.wsdl` is the **document GET path**.
+- `/ws` is the **expected SOAP POST path**, supplied to `setLocationUri`.
 
-Nếu đổi `setLocationUri("/soap/orders")` nhưng servlet vẫn chỉ ánh xạ `/ws/*` mà không có route/servlet xử lý `/soap/orders`, WSDL có thể công bố một URL **không có SOAP handler**. Tài liệu chỉ mô tả địa chỉ; nó không tự tạo HTTP route.
+If you change `setLocationUri("/soap/orders")` while the servlet still maps only `/ws/*` with no route/servlet handling `/soap/orders`, the WSDL will advertise a URL with **no SOAP handler**. The document only describes the address; it does not create an HTTP route on its own.
 
-### 4.2. XSD có thể được phục vụ riêng hoặc hiện diện trong WSDL
+### 4.2. XSDs may be served separately or embedded in the WSDL
 
-`DefaultWsdl11Definition` có thể sử dụng schema để tạo các định nghĩa trong WSDL; tùy cách sinh/biến đổi, tài liệu WSDL có thể chứa schema bên trong hoặc tham chiếu schema ngoài. **Không mặc định GET WSDL sẽ luôn có một `xs:import` trỏ tới `ordersSchema.xsd`**. Hãy tải WSDL thật và đọc cấu trúc `wsdl:types` của phiên bản triển khai.
+`DefaultWsdl11Definition` can use the schema to build definitions in the WSDL; depending on generation/transformation settings, the WSDL document may inline the schema or reference an external schema. **Do not assume GET WSDL will always contain an `xs:import` pointing to `ordersSchema.xsd`.** Download the real WSDL and inspect the `wsdl:types` structure of the deployed version.
 
-Việc khai báo một bean `XsdSchema` có tên `ordersSchema` là cách công bố **đường dẫn XSD riêng**. Đó là một URL mà công cụ tích hợp có thể dùng khi cần truy cập schema trực tiếp.
+Declaring an `XsdSchema` bean named `ordersSchema` is how you publish a **dedicated XSD path**. That provides a URL integration tools can use when needing direct schema access.
 
-## 5. Công bố WSDL tĩnh bằng `SimpleWsdl11Definition`
+## 5. Publishing a static WSDL with `SimpleWsdl11Definition`
 
-Với hợp đồng đã được đối tác phê duyệt hoặc có binding phức tạp, có thể lưu **WSDL viết sẵn** trong repository:
+For partner-approved contracts or complex bindings, store a **pre-written WSDL** in the repository:
 
 ```text
 src/main/resources/
@@ -210,7 +210,7 @@ src/main/resources/
     orders.xsd
 ```
 
-Ví dụ bean thay thế cho `DefaultWsdl11Definition`:
+Bean example replacing `DefaultWsdl11Definition`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -224,9 +224,9 @@ public SimpleWsdl11Definition ordersWsdl() {
 }
 ```
 
-**Đây là lựa chọn thay thế**, không khai báo đồng thời với bean động `orders` của mục 4. Có thể giữ bean `ordersSchema` riêng để phục vụ XSD.
+**This is an alternative choice**; do not declare it alongside the dynamic `orders` bean from section 4. You may keep a separate `ordersSchema` bean to serve the XSD.
 
-Trong WSDL tĩnh, đoạn chỉ địa chỉ triển khai có thể như sau (đã giản lược, giả định namespace prefix được khai báo trên tài liệu đầy đủ):
+In a static WSDL, the deployment address section might look like this (abbreviated, assuming namespace prefixes are declared on the full document):
 
 ```xml
 <wsdl:service name="OrdersService"
@@ -240,118 +240,118 @@ Trong WSDL tĩnh, đoạn chỉ địa chỉ triển khai có thể như sau (đ
 </wsdl:service>
 ```
 
-Phần `wsdl:binding` và `wsdl:portType` được tham chiếu phải có định nghĩa hợp lệ ở phần còn lại của WSDL; riêng fragment trên không phải WSDL chạy độc lập. `SimpleWsdl11Definition` phục vụ nội dung WSDL đã có, nên tên thao tác/message/binding và namespace xuất phát từ **file này**, không được sinh lại theo hậu tố XSD.
+The referenced `wsdl:binding` and `wsdl:portType` must have valid definitions elsewhere in the WSDL; this fragment alone is not a standalone runnable WSDL. `SimpleWsdl11Definition` serves the existing WSDL content, so operation/message/binding names and namespaces come from **this file**, not regenerated from XSD suffixes.
 
-### 5.1. Khi nào chọn tĩnh, khi nào chọn động?
+### 5.1. When to choose static vs. dynamic?
 
-| Tiêu chí | WSDL động | WSDL tĩnh |
+| Criterion | Dynamic WSDL | Static WSDL |
 | --- | --- | --- |
-| Nguồn cấu trúc | XSD và quy ước Spring-WS | WSDL/XSD viết sẵn, được quản lý phiên bản |
-| Cấu hình chính | `DefaultWsdl11Definition` | `SimpleWsdl11Definition` |
-| Kiểm soát tên message/operation/binding | Phụ thuộc quy ước và tùy chọn generator | Trực tiếp theo định nghĩa WSDL |
-| Hợp đồng đối tác đã chốt | Cần so sánh output generator với bản đã duyệt | Thường dễ giữ nguyên tài liệu đã duyệt |
-| Đổi URL môi trường | `setLocationUri` hoặc biến đổi khi phục vụ | Sửa `soap:address` hoặc biến đổi khi phục vụ |
-| Import nhiều WSDL/XSD/policy | Cần xem giới hạn cách sinh | Có thể chủ động tổ chức, nhưng phải công bố tất cả tài liệu phụ |
+| Structure source | XSD and Spring-WS conventions | Pre-written, version-controlled WSDL/XSD |
+| Primary config | `DefaultWsdl11Definition` | `SimpleWsdl11Definition` |
+| Control over message/operation/binding names | Depends on conventions and generator options | Directly defined by the WSDL |
+| Locked partner contract | Must diff generator output against approved doc | Usually easier to preserve approved document verbatim |
+| Environment URL changes | `setLocationUri` or transform on serve | Edit `soap:address` or transform on serve |
+| Importing multiple WSDLs/XSDs/policies | Check generator limitations | Explicitly structured, but must publish all auxiliary files |
 
-**Địa chỉ biến đổi động và “WSDL sinh động” là hai khái niệm khác nhau.** WSDL viết sẵn vẫn có thể được servlet cập nhật `soap:address` lúc trả về nếu bật `transformWsdlLocations`. Ngược lại, WSDL được sinh từ XSD vẫn có thể chứa địa chỉ sai nếu cấu hình proxy hoặc `locationUri` không đúng.
+**Dynamic address transformation and "dynamically generated WSDL" are two different concepts.** A pre-written static WSDL can still have its `soap:address` updated by the servlet when served if `transformWsdlLocations` is enabled. Conversely, a WSDL generated from XSD can still contain the wrong address if proxy settings or `locationUri` are wrong.
 
-## 6. Biến đổi `soap:address` bằng `transformWsdlLocations`
+## 6. Transforming `soap:address` with `transformWsdlLocations`
 
-Khi đưa ứng dụng từ local lên staging rồi production, cùng một SOAP service thường có nhiều địa chỉ:
+When promoting an app from local to staging to production, the same SOAP service often has multiple addresses:
 
-| Môi trường | Địa chỉ SOAP mà client nhìn thấy |
+| Environment | SOAP address seen by clients |
 | --- | --- |
 | Local | `http://localhost:8080/ws` |
 | Staging | `https://staging-api.example.org/soap/ws` |
 | Production | `https://api.example.org/soap/ws` |
 
-Về mặt hợp đồng XML, XSD/WSDL `portType` và binding có thể giữ nguyên. Phần cần cập nhật là **địa chỉ triển khai**. Thuộc tính:
+At the XML contract level, the XSD/WSDL `portType` and binding can stay unchanged. What must update is the **deployment address**. The setting:
 
 ```java
 servlet.setTransformWsdlLocations(true);
 ```
 
-cho phép `MessageDispatcherServlet` **biến đổi thông tin địa chỉ trong WSDL được phục vụ** để phản ánh request HTTP tới metadata, theo cơ chế của Spring-WS. Tùy phiên bản/cấu hình, việc biến đổi tập trung vào các thuộc tính `location` của SOAP address trong WSDL; nó **không đảm bảo sửa mọi URL tùy ý trong tài liệu**.
+lets `MessageDispatcherServlet` **transform address information in the served WSDL** to reflect the incoming HTTP metadata request according to Spring-WS mechanics. Depending on version/configuration, transformation targets SOAP address `location` attributes in the WSDL; it **does not guarantee rewriting every arbitrary URL in the document**.
 
-### 6.1. Ví dụ trước và sau khi biến đổi
+### 6.1. Before and after transformation example
 
-WSDL gốc được đóng gói có:
+The packaged WSDL originally contains:
 
 ```xml
 <soap:address xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
               location="http://localhost:8080/ws"/>
 ```
 
-Client tải metadata qua public URL:
+The client downloads metadata via the public URL:
 
 ```text
 GET https://api.example.org/soap/ws/orders.wsdl
 ```
 
-Nếu servlet nhận và hiểu đúng scheme/host/path public, URL công bố có thể trở thành:
+If the servlet receives and accurately resolves the public scheme/host/path, the published URL can become:
 
 ```xml
 <soap:address xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
               location="https://api.example.org/soap/ws"/>
 ```
 
-Đây là **kết quả mong muốn**, cần xác minh bằng HTTP GET từ phía ngoài hệ thống. `transformWsdlLocations` không phải cơ chế discovery toàn năng: nếu reverse proxy che giấu public prefix `/soap` hoặc không chuyển tiếp đúng thông tin host/scheme, WSDL có thể vẫn chứa địa chỉ nội bộ hoặc sai đường dẫn.
+This is the **desired result**, which must be verified via HTTP GET from outside the system. `transformWsdlLocations` is not an omnipotent discovery mechanism: if the reverse proxy hides the `/soap` public prefix or fails to forward host/scheme headers properly, the WSDL may still contain an internal address or wrong path.
 
-### 6.2. Bật transform có làm thay đổi hợp đồng nghiệp vụ?
+### 6.2. Does enabling transform alter the business contract?
 
-Trong điều kiện dịch vụ vẫn dùng cùng binding, thao tác và schema:
+Provided the service keeps the same bindings, operations, and schemas:
 
-- Thay `soap:address` **không thay** `targetNamespace`, QName payload hay thứ tự XSD.
-- JAXB class và `@PayloadRoot` thường **không cần đổi** chỉ vì hostname thay.
-- Client có thể **cần cập nhật endpoint URL**, nhất là client đã cache/hard-code URL lúc sinh mã.
-- TLS, DNS, proxy, firewall và chứng chỉ vẫn phải được kiểm tra ở URL mới.
+- Changing `soap:address` **does not change** `targetNamespace`, payload QNames, or XSD element order.
+- JAXB classes and `@PayloadRoot` typically **do not need changes** just because the hostname changed.
+- Clients may **need endpoint URL updates**, especially clients that cached/hard-coded the URL at code-generation time.
+- TLS, DNS, proxies, firewalls, and certificates must still be verified at the new URL.
 
-Không đánh đồng “WSDL trả về đã có URL mới” với “mọi client sẽ tự động sử dụng URL đó”: nhiều SOAP client nhận endpoint cố định từ cấu hình hoặc mã đã sinh từ WSDL cũ.
+Do not equate "the returned WSDL now shows the new URL" with "every client will automatically use that URL": many SOAP clients read a fixed endpoint from configuration or code generated from an older WSDL.
 
-## 7. Biến đổi và công bố đường dẫn XSD
+## 7. Transforming and publishing XSD paths
 
-### 7.1. Các kiểu tham chiếu schema cần phân biệt
+### 7.1. Types of schema references to distinguish
 
-Một WSDL hoặc XSD có thể chứa tài liệu phụ:
+A WSDL or XSD may reference auxiliary documents:
 
 ```xml
-<!-- Trong phần types của WSDL, ví dụ sử dụng import XSD: -->
+<!-- Inside the WSDL types section, e.g., using XSD import: -->
 <xs:import xmlns:xs="http://www.w3.org/2001/XMLSchema"
            namespace="https://example.org/common/v1"
            schemaLocation="common.xsd"/>
 ```
 
-Hoặc trong XSD có:
+Or inside an XSD:
 
 ```xml
 <xs:include xmlns:xs="http://www.w3.org/2001/XMLSchema"
             schemaLocation="order-types.xsd"/>
 ```
 
-`xs:include` dùng để đưa schema cùng target namespace (hoặc no-namespace theo quy tắc chameleon) vào; `xs:import` phục vụ namespace khác. `wsdl:import` dùng để nhập **tài liệu WSDL**, khác với hai chỉ thị XSD này.
+`xs:include` brings in schemas sharing the same target namespace (or no-namespace per chameleon rules); `xs:import` is for a different namespace. `wsdl:import` imports **WSDL documents**, distinct from these two XSD directives.
 
-Đường dẫn tương đối `common.xsd` được client giải quyết theo **URL tài liệu chứa tham chiếu**. Ví dụ nếu một schema được tải tại `https://api.example.org/soap/ws/ordersSchema.xsd`, tham chiếu `common.xsd` thường được giải tới `https://api.example.org/soap/ws/common.xsd`. Vì vậy server cần công bố được tài liệu tại địa chỉ tương ứng.
+Relative path `common.xsd` is resolved by clients against the **URL of the document containing the reference**. For example, if a schema is fetched from `https://api.example.org/soap/ws/ordersSchema.xsd`, the `common.xsd` reference typically resolves to `https://api.example.org/soap/ws/common.xsd`. Therefore the server must publish the document at that corresponding address.
 
-### 7.2. `transformSchemaLocations` giải quyết phần nào?
+### 7.2. What does `transformSchemaLocations` solve?
 
-Khi Spring-WS cung cấp API cấu hình phù hợp, có thể bật:
+When Spring-WS provides the corresponding configuration API, you can enable:
 
 ```java
 servlet.setTransformSchemaLocations(true);
 ```
 
-Thiết lập này cho phép servlet xem xét biến đổi các địa chỉ `schemaLocation` trong schema được phục vụ theo request/URL hiện tại theo khả năng của implementation. Nó là **cơ chế hỗ trợ phục vụ tài liệu schema**, không phải quy tắc tự động sinh tất cả các XSD bị thiếu. Tùy phiên bản và cách schema được nhập, không phải mọi tham chiếu trong WSDL/XSD đều được viết lại như mong muốn.
+This setting allows the servlet to transform `schemaLocation` addresses inside served schemas according to the current request/URL within the implementation's capabilities. It is a **helper for serving schema documents**, not a rule that automatically generates missing XSDs. Depending on version and how schemas are imported, not every reference in a WSDL/XSD is rewritten as desired.
 
-Vẫn cần bảo đảm:
+You must still ensure:
 
-1. Mỗi XSD được tham chiếu có một **public URL tải được**.
-2. URL tương đối/URL tuyệt đối được phân giải đúng từ góc nhìn client.
-3. Namespace và `schemaLocation` chỉ đúng schema, đúng phiên bản.
-4. Công cụ sinh client có thể tải toàn bộ chuỗi import/include mà không cần quyền truy cập filesystem nội bộ.
+1. Every referenced XSD has a **downloadable public URL**.
+2. Relative/absolute URLs resolve accurately from the client's perspective.
+3. Namespaces and `schemaLocation` point to the exact schema and version.
+4. Client codegen tools can fetch the entire import/include chain without internal filesystem access.
 
-### 7.3. Ví dụ tránh lỗi file import không công bố
+### 7.3. Example avoiding unpublished import errors
 
-Giả sử `orders.xsd` có:
+Suppose `orders.xsd` contains:
 
 ```xml
 <xs:import xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -359,62 +359,62 @@ Giả sử `orders.xsd` có:
            schemaLocation="common.xsd"/>
 ```
 
-Nếu servlet chỉ công bố bean `ordersSchema` và không có tài nguyên ở `/ws/common.xsd`, client tải `ordersSchema.xsd` có thể gặp `404` ở bước import. Cách khắc phục có thể là đăng ký và công bố schema dùng chung tại URL trùng tham chiếu, triển khai tuyến phục vụ static resources thích hợp hoặc thay địa chỉ import cho phù hợp kiến trúc. **Đừng đặt `schemaLocation` là đường dẫn `C:\\...` hoặc `file:/srv/...`** vì nó chỉ có ý nghĩa trong máy chủ, không thể dùng cho client từ xa.
+If the servlet publishes only the `ordersSchema` bean and nothing exists at `/ws/common.xsd`, clients fetching `ordersSchema.xsd` will hit `404` on the import step. Remedies include registering and publishing the shared schema at a URL matching the reference, configuring appropriate static resource routes, or adjusting the import address to fit the architecture. **Never set `schemaLocation` to `C:\\...` or `file:/srv/...`** because those paths are meaningful only on the server and unusable for remote clients.
 
-Nếu import bên trong WSDL tĩnh, cần kiểm tra thêm đường dẫn `wsdl:import location`. Bật biến đổi địa chỉ SOAP không có nghĩa tất cả import trong WSDL và schema đều được công bố đúng.
+When imports sit inside a static WSDL, also inspect `wsdl:import location` paths. Enabling SOAP address transformation does not guarantee every WSDL and schema import is published properly.
 
-## 8. Reverse proxy, API Gateway và forwarded headers
+## 8. Reverse proxies, API Gateways, and forwarded headers
 
-Kiến trúc triển khai:
+Deployment topology:
 
 ```mermaid
 flowchart LR
-    C["SOAP client / WSDL consumer"] -->|HTTPS public| G["API Gateway"]
-    G -->|HTTP nội bộ| P["Reverse proxy / service routing"]
+    C["SOAP client / WSDL consumer"] -->|Public HTTPS| G["API Gateway"]
+    G -->|Internal HTTP| P["Reverse proxy / service routing"]
     P --> S["Spring-WS :8080/ws"]
     S --> W["orders.wsdl + XSD"]
     S --> E["@Endpoint"]
 ```
 
-Ứng dụng có thể thực sự lắng nghe tại `http://orders-app:8080/ws`, còn client truy cập qua `https://api.example.org/soap/ws`. Nếu WSDL công bố hostname `orders-app` hoặc `http`, bên ngoài có thể không kết nối được, dù GET WSDL thành công.
+The application may actually listen at `http://orders-app:8080/ws`, while clients access `https://api.example.org/soap/ws`. If the WSDL advertises hostname `orders-app` or `http`, external clients may fail to connect even when GET WSDL succeeds.
 
-### 8.1. Kiểm tra host, scheme và prefix
+### 8.1. Checking host, scheme, and prefix
 
-Ba thành phần thường bị proxy làm thay đổi:
+Three properties commonly altered by proxies:
 
-| Thuộc tính | Nội bộ | Public | Tác động |
+| Property | Internal | Public | Impact |
 | --- | --- | --- | --- |
-| Scheme | `http` | `https` | WSDL sai scheme làm client hạ xuống HTTP hoặc thất bại TLS/policy |
-| Host | `orders-app` | `api.example.org` | Client ngoài không phân giải được hostname nội bộ |
-| Path/prefix | `/ws` | `/soap/ws` | Client POST nhầm đường dẫn nếu WSDL thiếu prefix |
+| Scheme | `http` | `https` | Wrong scheme in WSDL causes clients to downgrade to HTTP or fail TLS/policy |
+| Host | `orders-app` | `api.example.org` | External clients cannot resolve internal hostnames |
+| Path/prefix | `/ws` | `/soap/ws` | Clients POST to the wrong path if the WSDL lacks the prefix |
 
-Gateway có thể truyền thông tin public bằng các header chuẩn như `Forwarded` hoặc những header `X-Forwarded-*`, nhưng **chỉ tin forwarded headers từ proxy đáng tin cậy**. Nếu ứng dụng tin giá trị host tùy ý từ request bên ngoài, metadata WSDL có thể bị viết lại chứa địa chỉ do kẻ tấn công chọn (*host header poisoning*).
+The gateway can pass public metadata via standard `Forwarded` or `X-Forwarded-*` headers, but **trust forwarded headers only from a trusted proxy**. If the application trusts arbitrary host values from external requests, WSDL metadata can be rewritten with attacker-chosen addresses (*host header poisoning*).
 
-Với Spring Boot, một số môi trường có thể dùng:
+In Spring Boot, some environments can use:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Đây là ví dụ cấu hình xử lý forwarded headers ở tầng framework, **không bảo đảm phù hợp mọi topology**. Cần kiểm tra Spring Boot version, servlet filter/cấu hình server, proxy nào được tin cậy, thứ tự filter và các header thật sự được gateway gửi; không bật nhiều cơ chế forwarded handling chồng chéo mà không thử nghiệm.
+This is an example configuration for handling forwarded headers at the framework layer, **not guaranteed to fit every topology**. Check your Spring Boot version, servlet filters/server config, which proxies are trusted, filter order, and which headers the gateway actually sends; do not enable multiple overlapping forwarded-header mechanisms without testing.
 
-### 8.2. Cách xác minh từ bên ngoài
+### 8.2. How to verify externally
 
-Đánh giá bằng URL công bố thật:
+Test against the real published URL:
 
 ```bash
 curl -i https://api.example.org/soap/ws/orders.wsdl
 curl -i https://api.example.org/soap/ws/ordersSchema.xsd
 ```
 
-Sau đó đọc nội dung response: `soap:address` phải chỉ tới **public SOAP endpoint**. Nếu WSDL còn chứa `http://orders-app:8080/ws`, đừng sửa XSD hoặc `@PayloadRoot`; kiểm tra servlet transform, `locationUri`, forwarded host/proto/prefix và proxy rewrite.
+Then read the response body: `soap:address` must point to the **public SOAP endpoint**. If the WSDL still contains `http://orders-app:8080/ws`, do not edit the XSD or `@PayloadRoot`; inspect servlet transform, `locationUri`, forwarded host/proto/prefix, and proxy rewrites.
 
-Khi phải dùng xác thực/tokens để tải metadata, thêm các header phù hợp theo chính sách; không đưa thông tin xác thực thật vào tài liệu đào tạo hoặc log. Không dùng tùy chọn bỏ kiểm tra TLS như giải pháp lâu dài cho lỗi chứng chỉ.
+When authentication/tokens are required to download metadata, pass the appropriate headers per policy; never put real credentials into training docs or logs. Never disable TLS verification as a permanent workaround for certificate errors.
 
-## 9. Cấu hình endpoint Spring-WS và ranh giới bảo mật
+## 9. Spring-WS endpoint configuration and security boundaries
 
-Một endpoint có thể được định tuyến theo QName của SOAP payload:
+An endpoint can be routed by the QName of the SOAP payload:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -438,153 +438,153 @@ public class OrdersEndpoint {
 }
 ```
 
-`CreateOrderRequest` và `CreateOrderResponse` ở đây là các lớp JAXB được sinh/ánh xạ từ XSD, cần cấu hình marshaller/endpoint adapter phù hợp. Ví dụ chưa phải ứng dụng hoàn chỉnh vì phần persistence, kiểm tra nghiệp vụ, xử lý lỗi và cấu hình Servlet có thể khác.
+`CreateOrderRequest` and `CreateOrderResponse` here are JAXB classes generated/mapped from the XSD, requiring compatible marshaller/endpoint adapter configuration. This is not yet a complete application since persistence, business validation, error handling, and Servlet setup may vary.
 
-Ranh giới quan trọng:
+Key boundaries:
 
-- `@PayloadRoot` quyết định **định tuyến SOAP payload**, không công bố WSDL.
-- `DefaultWsdl11Definition` tạo **metadata**, không tự sinh một endpoint đang hoạt động.
-- `PayloadValidatingInterceptor` xác thực **SOAP payload** theo XSD khi được đăng ký; nó không tự làm cho file XSD xuất hiện ở một public URL.
-- `SoapFaultMappingExceptionResolver` có thể ánh xạ exception nghiệp vụ thành SOAP Fault; điều đó khác với lỗi HTTP `404` khi tải WSDL/XSD.
-- WS-Security interceptor kiểm tra/chèn token, chữ ký, encryption theo cấu hình; nó không thay thế TLS hoặc bảo mật các GET metadata theo chính sách truy cập.
+- `@PayloadRoot` controls **SOAP payload routing**, not WSDL publication.
+- `DefaultWsdl11Definition` produces **metadata**, not a working endpoint on its own.
+- `PayloadValidatingInterceptor` validates **SOAP payloads** against XSD when registered; it does not expose an XSD file at a public URL.
+- `SoapFaultMappingExceptionResolver` can map business exceptions to SOAP Faults; that differs from HTTP `404` errors when fetching WSDL/XSD.
+- WS-Security interceptors verify/insert tokens, signatures, and encryption per config; they do not replace TLS or enforce access policies on metadata GET requests.
 
-### 9.1. WSDL/XSD metadata có nên public không?
+### 9.1. Should WSDL/XSD metadata be public?
 
-Việc cho GET WSDL/XSD công khai hay cần xác thực phụ thuộc yêu cầu tích hợp. Nếu dùng quyền truy cập riêng:
+Whether WSDL/XSD GET access is public or authenticated depends on integration requirements. If access control is applied:
 
-1. Client và công cụ code generation phải tải được **cả WSDL chính và tất cả import**.
-2. Gateway và security filter phải cho phép hoặc xác thực đường dẫn metadata phù hợp.
-3. Không giả định interceptor SOAP sẽ xử lý GET metadata; GET WSDL/XSD thường là luồng phục vụ tài liệu, không qua endpoint SOAP nghiệp vụ.
-4. Đảm bảo response không tiết lộ host nội bộ, cổng quản trị hoặc URL nhạy cảm.
+1. Clients and code-generation tools must be able to fetch **both the main WSDL and all imports**.
+2. Gateways and security filters must permit or authenticate metadata paths appropriately.
+3. Do not assume SOAP interceptors handle metadata GET requests; WSDL/XSD GET is normally a document-serving flow bypassing business SOAP endpoints.
+4. Ensure responses never leak internal hosts, admin ports, or sensitive URLs.
 
-Cần phân biệt **TLS/chứng chỉ server** dùng để bảo vệ HTTPS với **WS-Security** bảo vệ thông điệp SOAP. Một WSDL hợp lệ không đảm bảo certificate chain, token, XML Signature hoặc quyền gọi dịch vụ hợp lệ.
+Distinguish **TLS / server certificates** protecting HTTPS from **WS-Security** protecting SOAP messages. A valid WSDL does not guarantee a valid certificate chain, token, XML Signature, or authorization to invoke the service.
 
-## 10. Lựa chọn công bố metadata theo môi trường
+## 10. Metadata publication options by environment
 
-Có ba chiến lược thường gặp:
+There are three common strategies:
 
-| Chiến lược | Cách làm | Ưu điểm | Điều phải kiểm tra |
+| Strategy | Approach | Advantages | What to verify |
 | --- | --- | --- | --- |
-| WSDL tĩnh theo môi trường | Mỗi môi trường có bản chứa `soap:address` riêng | Địa chỉ được kiểm soát và duyệt tường minh | Tránh sửa nhầm schema/binding giữa các bản |
-| Một WSDL + servlet transform | Tài liệu chung, `transformWsdlLocations=true` | Tự phản ánh URL request khi cấu hình đúng | Forwarded host/scheme/prefix, cache, độ tin cậy của proxy |
-| WSDL tĩnh tại registry, endpoint client cấu hình riêng | Contract ổn định ngoài server | Tách publication khỏi runtime | Client không dùng nhầm `soap:address` cũ, quản lý version/URL rõ ràng |
+| Per-environment static WSDL | Each environment has a copy with its own `soap:address` | Address is explicitly controlled and reviewed | Avoid accidentally drifting schemas/bindings between copies |
+| Single WSDL + servlet transform | Shared document, `transformWsdlLocations=true` | Automatically reflects request URL when configured right | Forwarded host/scheme/prefix, caching, proxy trust |
+| Static WSDL in registry, client endpoint configured separately | Stable contract outside the server | Decouples publication from runtime | Clients don't use stale `soap:address`; clear version/URL governance |
 
-Khi contract-first được quản lý nghiêm ngặt, luôn lưu **bản nguồn WSDL/XSD** dưới source control hoặc nơi quản lý hợp đồng. Biến đổi `soap:address` tại runtime không nên làm thay đổi XSD nghiệp vụ hoặc portType mà không có quy trình versioning.
+When contract-first is strictly governed, always store **source WSDL/XSD** under source control or a contract repository. Runtime `soap:address` transformation must never alter business XSDs or `portType` without a versioning process.
 
-### 10.1. Cache metadata và hiệu ứng chuyển môi trường
+### 10.1. Metadata caching and environment rollout effects
 
-Proxy, CDN, client generator hoặc IDE có thể cache WSDL/XSD. Nếu thay URL SOAP hoặc triển khai schema mới nhưng consumer dùng bản cũ, có thể xuất hiện lỗi:
+Proxies, CDNs, client generators, or IDEs may cache WSDLs/XSDs. If SOAP URLs change or a new schema is deployed while consumers hold stale copies, failures arise:
 
-- Gửi tới endpoint đã ngừng hoạt động.
-- XML request đúng schema mới nhưng không đúng schema cũ.
-- Namespace/QName vẫn giống nhau nhưng cấu trúc message đã thay đổi.
-- `soap:address` trong WSDL tải qua public URL khác với WSDL đã cache.
+- Requests sent to a retired endpoint.
+- XML requests valid under the new schema but invalid under the old schema.
+- Same namespace/QName yet altered message structure.
+- `soap:address` in the WSDL fetched over public URL differs from the cached WSDL.
 
-Tùy yêu cầu, cấu hình cache headers, version path và quy trình invalidation phù hợp. Đừng dựa duy nhất vào `?wsdl` hoặc query string ngẫu nhiên để coi hai hợp đồng khác phiên bản.
+Depending on requirements, configure appropriate cache headers, versioned paths, and invalidation procedures. Do not rely solely on `?wsdl` or random query strings to treat two contracts as different versions.
 
-## 11. Kiểm thử công bố WSDL/XSD từ góc nhìn consumer
+## 11. Testing WSDL/XSD publication from the consumer's perspective
 
-### 11.1. Trình tự kiểm tra thực tế
+### 11.1. Practical verification sequence
 
-1. **Khởi động server và xác nhận servlet mapping.** Mở `/ws/orders.wsdl` đúng port/context path và kiểm tra HTTP status.
-2. **Kiểm tra nội dung WSDL.** Xác định `wsdl:service`, `wsdl:port`, `soap:address`, binding version, `portType` và operation.
-3. **Tải XSD trực tiếp.** Xác minh `/ws/ordersSchema.xsd` và các XSD được import/include ở đúng public URL.
-4. **Thử từ ngoài proxy.** Chạy GET WSDL/XSD qua domain HTTPS public, không chỉ dùng `localhost` bên trong container.
-5. **Kiểm tra địa chỉ SOAP công bố.** `soap:address` phải dùng scheme/host/path thực mà client kết nối được.
-6. **Sinh SOAP client từ public WSDL.** Xác minh công cụ resolve tất cả import và tạo model đúng namespace.
-7. **Gửi SOAP POST thật.** Kiểm tra response, SOAPAction (nếu binding dùng), SOAP version, JAXB và validation.
-8. **Thử lỗi cấu trúc/bảo mật.** Request sai XSD phải được xử lý theo cấu hình; message sai chữ ký hoặc chứng chỉ phải bị từ chối khi WS-Security/TLS yêu cầu.
+1. **Start the server and confirm servlet mapping.** Open `/ws/orders.wsdl` on the right port/context path and check HTTP status.
+2. **Inspect WSDL contents.** Verify `wsdl:service`, `wsdl:port`, `soap:address`, binding version, `portType`, and operations.
+3. **Fetch XSDs directly.** Verify `/ws/ordersSchema.xsd` and imported/included XSDs at their public URLs.
+4. **Test from outside the proxy.** Run GET WSDL/XSD through the public HTTPS domain, not only `localhost` inside a container.
+5. **Verify published SOAP address.** `soap:address` must use a real scheme/host/path clients can reach.
+6. **Generate a SOAP client from the public WSDL.** Verify the tool resolves all imports and builds models with the right namespaces.
+7. **Send a real SOAP POST.** Check response, `SOAPAction` (if used by binding), SOAP version, JAXB, and validation.
+8. **Test structural/security failures.** XSD-invalid requests must be handled per config; messages with bad signatures or certificates must be rejected when WS-Security/TLS requires them.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Test matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `GET /ws/orders.wsdl` | Trả WSDL 1.1 đúng service, binding và operation |
-| `GET /ws/ordersSchema.xsd` | Trả schema có đúng `targetNamespace` |
-| GET một XSD được `xs:import` | Không bị `404` hoặc trỏ tới đường dẫn file nội bộ |
-| WSDL được tải từ public HTTPS URL | `soap:address` phản ánh endpoint HTTPS public |
-| Proxy đổi `/ws` thành `/soap/ws` | WSDL vẫn công bố đúng prefix public |
-| Client codegen từ WSDL public | Resolve mọi import và dựng model/request đúng |
-| SOAP POST tới `soap:address` | Endpoint tiếp nhận payload QName phù hợp |
-| SOAP Body sai `xs:sequence` | XSD validation chặn nếu đã bật |
-| SOAP 1.2 Envelope gửi tới binding chỉ SOAP 1.1 | Phát hiện lỗi giao thức/version phù hợp |
-| WSDL tĩnh có SOAPAction đặc biệt | Client gửi action theo hợp đồng |
-| TLS hostname/chứng chỉ sai | Kết nối được từ chối hoặc báo lỗi theo chính sách |
-| WS-Security chữ ký/token sai | Từ chối theo security policy |
-| Đổi staging sang production | XSD/portType không vô tình đổi, endpoint public đúng |
-| Cache WSDL/XSD sau triển khai | Client nhận đúng phiên bản metadata đã công bố |
+| `GET /ws/orders.wsdl` | Returns WSDL 1.1 with right service, binding, and operation |
+| `GET /ws/ordersSchema.xsd` | Returns schema with right `targetNamespace` |
+| GET an `xs:import`ed XSD | No `404` and no internal file path references |
+| WSDL fetched from public HTTPS URL | `soap:address` reflects public HTTPS endpoint |
+| Proxy rewrites `/ws` to `/soap/ws` | WSDL still publishes the right public prefix |
+| Client codegen from public WSDL | Resolves all imports and builds valid models/requests |
+| SOAP POST to `soap:address` | Endpoint receives matching payload QName |
+| SOAP Body with wrong `xs:sequence` | XSD validation blocks it if enabled |
+| SOAP 1.2 Envelope sent to SOAP 1.1-only binding | Appropriate protocol/version error detected |
+| Static WSDL with specific `SOAPAction` | Client sends action matching contract |
+| Wrong TLS hostname / certificate | Connection rejected or error reported per policy |
+| Invalid WS-Security signature/token | Rejected per security policy |
+| Promoting staging to production | XSD/`portType` unchanged unintentionally; public endpoint correct |
+| Cached WSDL/XSD post-deploy | Clients receive the right published metadata version |
 
-`MockWebServiceClient` và `MockWebServiceServer` hữu ích cho SOAP payload và xử lý endpoint/client trong Spring-WS. Tuy nhiên, những phép thử mock **không thay thế** kiểm thử công bố WSDL/XSD trên HTTP public, TLS, proxy path rewrite, caching hoặc các tài liệu `import`.
+`MockWebServiceClient` and `MockWebServiceServer` are useful for SOAP payloads and Spring-WS endpoint/client logic. However, mock tests **do not replace** testing WSDL/XSD publication over public HTTP, TLS, proxy path rewriting, caching, or `import`ed documents.
 
-### 11.3. Ví dụ kiểm tra bằng lệnh
+### 11.3. Command-line verification example
 
 ```bash
-# Xác nhận metadata thực sự tồn tại:
+# Confirm metadata actually exists:
 curl -fS https://api.example.org/soap/ws/orders.wsdl
 curl -fS https://api.example.org/soap/ws/ordersSchema.xsd
 
-# Gửi request SOAP 1.1 từ file được chuẩn bị theo hợp đồng:
+# Send a SOAP 1.1 request from a file prepared per contract:
 curl -i +  -H 'Content-Type: text/xml; charset=utf-8' +  -H 'SOAPAction: "https://example.org/orders/v1/CreateOrder"' +  --data-binary @create-order-request.xml +  https://api.example.org/soap/ws
 ```
 
-Trong ví dụ SOAPAction chỉ là **giá trị minh họa**; cần đọc `soap:operation soapAction` của WSDL thật. File `create-order-request.xml` phải chứa SOAP Envelope và Body hợp lệ. Lệnh `curl -fS` trả mã lỗi khi HTTP 4xx/5xx; một phản hồi HTTP 200 vẫn cần được kiểm tra nội dung XML và import trong WSDL.
+In this example, `SOAPAction` is only an **illustrative value**; read `soap:operation soapAction` from the actual WSDL. `create-order-request.xml` must contain a valid SOAP Envelope and Body. `curl -fS` returns an error exit code on HTTP 4xx/5xx; even an HTTP 200 response must still be checked for XML content and WSDL imports.
 
-## 12. Chẩn đoán sự cố theo triệu chứng
+## 12. Diagnosing failures by symptom
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible cause | Check first |
 | --- | --- | --- |
-| `/ws/orders.wsdl` trả `404` | Sai servlet mapping, thiếu `WsdlDefinition` bean hoặc sai bean name | Kiểm tra URL thực, mapping và bean `orders` |
-| `/ws/ordersSchema.xsd` trả `404` | Chưa công bố `XsdSchema` bean hoặc sai bean name | Kiểm tra bean `ordersSchema` và đường dẫn servlet |
-| WSDL có `soap:address` là `localhost` | LocationUri/transform chưa đúng hoặc proxy headers thiếu | GET WSDL qua public URL, kiểm tra servlet và forwarded config |
-| WSDL có hostname đúng nhưng thiếu prefix `/soap` | Gateway path rewrite chưa được phản ánh | Kiểm tra forwarded prefix và transform/public routing |
-| WSDL tải được nhưng XSD import `404` | Tài liệu phụ chưa public hoặc `schemaLocation` sai | Lần theo từng import/include từ URL của tài liệu cha |
-| Client gửi đúng URL nhưng endpoint không chạy | SOAP Body QName sai, mapping/adapter không phù hợp | Đọc QName, `@PayloadRoot`, SOAP version và log dispatcher |
-| Client báo lỗi TLS | Hostname không khớp cert hoặc trust chain sai | Kiểm tra HTTPS hostname, chứng chỉ và truststore |
-| SOAP request sai schema vẫn được xử lý | Chưa bật schema validation hoặc đang dùng XSD khác | Kiểm tra `PayloadValidatingInterceptor` và nguồn schema |
-| WSDL/WSDL import hợp lệ nhưng codegen lỗi | Công cụ không truy cập được tài liệu nhập, không hỗ trợ binding/policy | Dùng public URL, inspect import và compatibility tool |
-| Production trả WSDL cũ sau deploy | Cache/gateway/địa chỉ phục vụ metadata cũ | Kiểm tra response headers, cache policy, pod/backend thực |
+| `/ws/orders.wsdl` returns `404` | Wrong servlet mapping, missing `WsdlDefinition` bean, or wrong bean name | Check actual URL, mapping, and `orders` bean |
+| `/ws/ordersSchema.xsd` returns `404` | `XsdSchema` bean not published or wrong bean name | Check `ordersSchema` bean and servlet path |
+| WSDL `soap:address` is `localhost` | Misconfigured `locationUri`/transform or missing proxy headers | GET WSDL via public URL; check servlet and forwarded config |
+| WSDL has right hostname but lacks `/soap` prefix | Gateway path rewrite not reflected | Check forwarded prefix and transform/public routing |
+| WSDL loads, yet XSD import `404` | Auxiliary file unpublished or wrong `schemaLocation` | Follow every import/include from parent document URL |
+| Client hits right URL yet endpoint doesn't run | Wrong SOAP Body QName, mapping/adapter mismatch | Read QName, `@PayloadRoot`, SOAP version, and dispatcher logs |
+| Client reports TLS error | Hostname mismatches cert or wrong trust chain | Check HTTPS hostname, certificate, and truststore |
+| Schema-invalid SOAP request still processed | Schema validation not enabled or using another XSD | Check `PayloadValidatingInterceptor` and schema source |
+| Valid WSDL/imports yet codegen fails | Tool cannot reach imported docs or unsupported binding/policy | Use public URL, inspect imports, check tool compatibility |
+| Production serves stale WSDL after deploy | Cache/gateway/old metadata serving address | Check response headers, cache policy, actual pod/backend |
 
-Để khoanh vùng nhanh, xác định **GET WSDL/XSD có hoạt động hay không** trước, rồi kiểm tra **SOAP POST**. Nếu GET XSD báo 404, sửa metadata publication; nếu SOAP Envelope đã tới nhưng `@PayloadRoot` không khớp, sửa QName/mapping; nếu chữ ký sai, kiểm tra WS-Security. Cách tiếp cận này tránh sửa sai tầng.
+To isolate rapidly, check **whether GET WSDL/XSD works** first, then test **SOAP POST**. If GET XSD returns 404, fix metadata publication; if the SOAP Envelope arrives yet `@PayloadRoot` fails to match, fix QName/mapping; if signatures fail, check WS-Security. This prevents fixing the wrong layer.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Câu 1.** Servlet được ánh xạ `/ws/*`, bean `DefaultWsdl11Definition` tên `orders`, bean `XsdSchema` tên `ordersSchema`. Hai URL GET metadata thường là gì?
+**Q1.** Servlet is mapped to `/ws/*`, `DefaultWsdl11Definition` bean is named `orders`, and `XsdSchema` bean is named `ordersSchema`. What are the two typical metadata GET URLs?
 
-**Đáp án:** `/ws/orders.wsdl` và `/ws/ordersSchema.xsd`, cộng host, port và context path của ứng dụng. URL SOAP POST có thể là `/ws` theo `setLocationUri`/route thực tế.
+**Answer:** `/ws/orders.wsdl` and `/ws/ordersSchema.xsd`, plus the application's host, port, and context path. The SOAP POST URL may be `/ws` per `setLocationUri`/actual route.
 
-**Câu 2.** Bật `setTransformWsdlLocations(true)` có tự tạo endpoint tại `/soap/ws` không?
+**Q2.** Does enabling `setTransformWsdlLocations(true)` automatically create an endpoint at `/soap/ws`?
 
-**Đáp án:** Không. Nó phục vụ việc biến đổi địa chỉ được công bố trong WSDL. Endpoint phải có route qua servlet/proxy thực sự xử lý SOAP POST.
+**Answer:** No. It transforms the address published in the WSDL. The endpoint must have a route through a servlet/proxy that actually handles SOAP POSTs.
 
-**Câu 3.** Vì sao client tải WSDL thành công nhưng sinh mã lỗi `404 common.xsd`?
+**Q3.** Why might a client download the WSDL successfully yet fail codegen with `404 common.xsd`?
 
-**Đáp án:** WSDL/XSD tham chiếu schema phụ chưa được công bố hoặc `schemaLocation` được phân giải sai từ URL tài liệu cha. Cần đảm bảo mọi tài liệu trong chuỗi import/include đều tải được.
+**Answer:** The WSDL/XSD references an auxiliary schema that is not published or whose `schemaLocation` resolves incorrectly from the parent document URL. Ensure every document in the import/include chain is downloadable.
 
-**Câu 4.** Spring-WS có thể dùng `SimpleWsdl11Definition` và vẫn bật biến đổi `soap:address` không?
+**Q4.** Can Spring-WS use `SimpleWsdl11Definition` and still enable `soap:address` transformation?
 
-**Đáp án:** Có thể. WSDL tĩnh và biến đổi URL khi phục vụ là hai cơ chế độc lập. Phải kiểm tra kết quả WSDL thật sự nhận bởi client.
+**Answer:** Yes. Static WSDL and URL transformation on serve are two independent mechanisms. Always inspect the actual WSDL received by clients.
 
-**Câu 5.** `targetNamespace="https://example.org/orders/v1"` có yêu cầu tồn tại một HTTP GET tại đúng URL đó không?
+**Q5.** Does `targetNamespace="https://example.org/orders/v1"` require an HTTP GET endpoint to exist at that exact URL?
 
-**Đáp án:** Không. Namespace là định danh XML. URL tải XSD/WSDL và URL endpoint được xác định riêng bởi cơ chế publication/transport.
+**Answer:** No. A namespace is an XML identifier. XSD/WSDL download URLs and endpoint URLs are determined separately by publication/transport configuration.
 
-**Câu 6.** Ứng dụng nội bộ phục vụ HTTP nhưng gateway public dùng HTTPS. WSDL vẫn công bố `http://orders-app:8080/ws`. Sửa phần nào?
+**Q6.** The internal app serves HTTP while the public gateway uses HTTPS. The WSDL still advertises `http://orders-app:8080/ws`. What should be fixed?
 
-**Đáp án:** Kiểm tra public routing, forwarded host/proto/prefix và `MessageDispatcherServlet` transform hoặc cấu hình `soap:address`/`locationUri` tường minh; không cần đổi XSD QName chỉ vì địa chỉ mạng.
+**Answer:** Check public routing, forwarded host/proto/prefix, and `MessageDispatcherServlet` transform or explicit `soap:address`/`locationUri` configuration; do not change the XSD QName merely for network addressing.
 
-**Câu 7.** SOAP endpoint đã xác thực WS-Security thành công. Điều đó có chứng minh GET WSDL và các XSD import công bố đúng không?
+**Q7.** A SOAP endpoint passes WS-Security verification. Does that prove GET WSDL and XSD imports are published properly?
 
-**Đáp án:** Không. Đó là hai luồng độc lập: bảo mật/xử lý SOAP message và metadata publication. Phải kiểm thử tải hợp đồng riêng.
+**Answer:** No. Those are two independent flows: SOAP message security/processing versus metadata publication. Test downloading the contract separately.
 
-**Câu 8.** Nếu đã dùng dynamic WSDL, có chắc mọi SOAPAction/binding của WSDL đối tác được sinh chính xác từ XSD?
+**Q8.** If using a dynamic WSDL, are all partner-required `SOAPAction`/binding details guaranteed to be generated accurately from the XSD?
 
-**Đáp án:** Không. XSD mô tả dữ liệu; các chi tiết operation, SOAPAction, Fault, policy và binding có thể cần cấu hình thêm hoặc WSDL tĩnh được kiểm soát theo hợp đồng đối tác.
+**Answer:** No. XSD describes data; operations, `SOAPAction`, Faults, policies, and binding specifics may require extra configuration or a static WSDL governed by the partner contract.
 
-## Ghi nhớ
+## Key takeaways
 
-- **`MessageDispatcherServlet` công bố metadata và điều phối SOAP**, nhưng mỗi chức năng phụ thuộc cấu hình bean và servlet mapping tương ứng.
-- **`DefaultWsdl11Definition` sinh WSDL từ XSD**, còn **`SimpleWsdl11Definition` phục vụ WSDL viết sẵn**; chọn theo mức kiểm soát hợp đồng cần thiết.
-- **Tên bean WSDL/XSD thường quyết định tên file GET**, còn **`soap:address` chỉ nơi SOAP client gửi POST**. Đừng nhầm URL tải WSDL với endpoint.
-- **`transformWsdlLocations` và `transformSchemaLocations` hỗ trợ biến đổi địa chỉ khi phục vụ**, nhưng không tự triển khai URL còn thiếu hoặc sửa mọi tham chiếu tùy ý.
-- **Đặt sau proxy phải kiểm chứng scheme, host và path public** bằng cách tải WSDL/XSD từ môi trường client; forwarded headers chỉ được tin từ proxy đáng tin cậy.
-- **Contract-first cần kiểm thử cả metadata và runtime**: WSDL/XSD/import, JAXB, endpoint, SOAP Fault, TLS, WS-Security, chứng chỉ và tương thích phiên bản.
+- **`MessageDispatcherServlet` publishes metadata and dispatches SOAP**, yet each capability depends on the corresponding beans and servlet mapping.
+- **`DefaultWsdl11Definition` generates WSDL from XSD**, while **`SimpleWsdl11Definition` serves a pre-written WSDL**; choose based on the level of contract control required.
+- **WSDL/XSD bean names usually dictate GET filenames**, while **`soap:address` tells SOAP clients where to POST**. Do not confuse the WSDL download URL with the endpoint.
+- **`transformWsdlLocations` and `transformSchemaLocations` help transform addresses when served**, yet do not deploy missing URLs or rewrite arbitrary references on their own.
+- **Behind a proxy, verify public scheme, host, and path** by fetching WSDL/XSD from the client environment; trust forwarded headers only from trusted proxies.
+- **Contract-first requires testing both metadata and runtime**: WSDL/XSD/imports, JAXB, endpoints, SOAP Faults, TLS, WS-Security, certificates, and version compatibility.

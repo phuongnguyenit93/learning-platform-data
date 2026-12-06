@@ -1,23 +1,23 @@
-# TTL, giới hạn số lần dùng và vòng đời SecretId
+# TTL, Usage Limits, and SecretId Lifecycle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Xác thực AppRole** của **SPRING_VAULT**, SecretID là một credential được HashiCorp Vault phát cho một AppRole và thường được dùng cùng RoleID để ứng dụng Java đăng nhập. Hai tham số **`secret_id_ttl`** và **`secret_id_num_uses`** quyết định SecretID có thể tiếp tục tạo phiên đăng nhập trong bao lâu và bao nhiêu lần. Chúng ảnh hưởng trực tiếp tới triển khai, khởi động lại, autoscaling và khả năng ứng dụng phục hồi khi Vault token hết hạn.
+In the **AppRole Authentication** chapter of **SPRING_VAULT**, a SecretID is a credential issued by HashiCorp Vault for an AppRole and is typically paired with a RoleID for Java application login. The two parameters **`secret_id_ttl`** and **`secret_id_num_uses`** determine how long and how many times a SecretID can continue creating login sessions. They directly impact deployments, restarts, autoscaling, and an application's ability to recover when a Vault token expires.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Phân biệt **SecretID**, **SecretID accessor**, **wrapping token** và **AppRole client token**.
-- Cấu hình `secret_id_ttl` và `secret_id_num_uses` trên role; cấp một SecretID với `ttl`/`num_uses` riêng theo giới hạn cho phép.
-- Giải thích khi nào SecretID còn hợp lệ, đã hết TTL, hết lượt hoặc bị thu hồi.
-- Thực hành cấp phát, xem metadata qua accessor, hủy SecretID và quan sát tác động tới những lần đăng nhập tiếp theo.
-- Chọn chiến lược `SecretId.provided(...)`, `SecretId.pull(...)` hoặc `SecretId.wrapped(...)` trong Spring Vault cho từng kiểu workload.
-- Thiết kế việc làm mới credential, quản lý client token qua `SessionManager`, phân loại lỗi và thực hiện kiểm thử tích hợp.
+- Distinguish **SecretID**, **SecretID accessor**, **wrapping token**, and **AppRole client token**.
+- Configure `secret_id_ttl` and `secret_id_num_uses` on a role; issue an individual SecretID with stricter `ttl`/`num_uses` within allowed bounds.
+- Explain when a SecretID is still valid, TTL-expired, exhausted, or revoked.
+- Practice issuing, inspecting metadata via accessor, destroying a SecretID, and observing the impact on subsequent logins.
+- Choose among `SecretId.provided(...)`, `SecretId.pull(...)`, and `SecretId.wrapped(...)` in Spring Vault for each workload type.
+- Design credential renewal, client token management via `SessionManager`, error classification, and integration tests.
 
-Phần minh họa sử dụng Spring Vault Core (API 4.1.x), `VaultTemplate` và KV v2. Các giá trị thời gian, chính sách, IP và token đều dành cho **lab**. Môi trường production phải dùng HTTPS/TLS, phân quyền tối thiểu và cơ chế phân phối bí mật được bảo vệ.
+Illustrations use Spring Vault Core (4.1.x API), `VaultTemplate`, and KV v2. All durations, policies, IPs, and tokens are for **lab** purposes. Production environments must use HTTPS/TLS, least privilege, and protected secret distribution mechanisms.
 
-## 2. Tại sao SecretID cần vòng đời riêng?
+## 2. Why Does SecretID Need Its Own Lifecycle?
 
-Một AppRole có tên, ví dụ `audit-consumer`, sở hữu RoleID cùng cấu hình xác thực. Khi `bind_secret_id=true` (cấu hình thường dùng), ứng dụng phải gửi cả `role_id` và `secret_id` đến `POST /v1/auth/approle/login`. Vault sẽ kiểm tra credential và các ràng buộc liên quan trước khi cấp **client token**.
+A named AppRole, such as `audit-consumer`, owns a RoleID and authentication configuration. When `bind_secret_id=true` (the common setting), the application must send both `role_id` and `secret_id` to `POST /v1/auth/approle/login`. Vault verifies the credentials and associated constraints before issuing a **client token**.
 
 ~~~mermaid
 sequenceDiagram
@@ -27,176 +27,176 @@ sequenceDiagram
     participant Java as Java / Spring Vault
     participant KV as KV v2
     Provisioner->>Vault: POST auth/approle/role/audit-consumer/secret-id
-    Vault-->>Provisioner: SecretID + accessor + thông tin giới hạn
-    Provisioner-->>Java: Cấp RoleID/SecretID an toàn
+    Vault-->>Provisioner: SecretID + accessor + limit info
+    Provisioner-->>Java: Deliver RoleID/SecretID securely
     Java->>Vault: POST auth/approle/login (role_id, secret_id)
-    Vault->>Vault: Kiểm tra SecretID, TTL, lượt dùng, CIDR
+    Vault->>Vault: Check SecretID, TTL, num_uses, CIDR
     Vault-->>Java: Client token + TTL + policies
-    Java->>KV: GET secret/data/apps/audit-consumer bằng client token
-    KV-->>Java: Dữ liệu hoặc lỗi ACL
+    Java->>KV: GET secret/data/apps/audit-consumer using client token
+    KV-->>Java: Data or ACL error
 ~~~
 
-Nếu SecretID bị lộ và vẫn còn hợp lệ, một bên ngoài ý muốn có thể dùng nó cùng RoleID để xin client token. **TTL ngắn** giảm thời gian credential có thể bị lợi dụng. **Số lượt dùng nhỏ** giảm khả năng tái sử dụng. **Thu hồi có chủ đích** giúp dừng các lần login mới mà không phải chờ TTL hết.
+If a SecretID leaks while still valid, an unauthorized party can combine it with the RoleID to obtain a client token. A **short TTL** reduces the window of exposure. A **small use count** limits reuse. **Intentional revocation** stops new logins without waiting for the TTL to expire.
 
-Giới hạn càng chặt càng đòi hỏi cơ chế cấp mới đáng tin cậy. SecretID chỉ dùng một lần rất phù hợp cho một CI job được provisioner cấp credential đúng lúc, nhưng có thể làm một service tự restart bị khóa nếu service chỉ có chuỗi SecretID ban đầu.
+Tighter limits demand a more reliable re-issuance mechanism. A single-use SecretID fits a CI job that receives fresh credentials from a provisioner just-in-time, whereas a self-restarting service holding only its initial SecretID string could lock itself out.
 
-### 2.1. Bốn đối tượng không được nhầm
+### 2.1. Four Objects Not to Confuse
 
-| Đối tượng | Nguồn tạo | Mục đích | Điểm hết hiệu lực |
+| Object | Source | Purpose | Expiration / Invalidation Point |
 | --- | --- | --- | --- |
-| **RoleID** | Vault gắn cho AppRole | Xác định role tại bước login | Role bị xóa hoặc RoleID được thay |
-| **SecretID** | Vault phát hoặc tiếp nhận qua custom-secret-id | Cho phép đăng nhập AppRole cùng RoleID | TTL, số lượt, hủy, ràng buộc IP |
-| **Wrapping token** | Vault tạo khi response được wrap | Unwrap response chứa SecretID | TTL wrapping, dùng một lần, hủy |
-| **AppRole client token** | Vault cấp sau login | Truy cập KV, Transit, PKI theo ACL | Token TTL, giới hạn renew, revoke, bound CIDR |
+| **RoleID** | Assigned by Vault to the AppRole | Identifies the role at login | Role deleted or RoleID changed |
+| **SecretID** | Generated by Vault or registered via custom-secret-id | Authorizes AppRole login together with RoleID | TTL, use count, destruction, IP constraints |
+| **Wrapping token** | Created by Vault when a response is wrapped | Unwraps a response containing the SecretID | Wrapping TTL, single use, revocation |
+| **AppRole client token** | Issued by Vault after login | Accesses KV, Transit, PKI per ACL | Token TTL, renewal limit, revocation, bound CIDR |
 
-**Một SecretID hết hạn hoặc bị hủy không có nghĩa mọi client token đã được cấp trước đó cũng lập tức hết hiệu lực.** Nếu phải xử lý sự cố lộ credential, cần đánh giá và thu hồi client token liên quan riêng.
+**An expired or destroyed SecretID does not mean all previously issued client tokens immediately become invalid.** If responding to a credential leak, evaluate and revoke related client tokens separately.
 
-## 3. Hai giới hạn quan trọng: TTL và số lần dùng
+## 3. Two Crucial Limits: TTL and Usage Count
 
-### 3.1. `secret_id_ttl`: thời hạn tồn tại của SecretID
+### 3.1. `secret_id_ttl`: SecretID Lifetime
 
-Giả sử role có:
+Suppose a role has:
 
 ~~~hcl
 secret_id_ttl = "5m"
 ~~~
 
-Khi Vault phát SecretID lúc 09:00, SecretID này thường không còn dùng login được sau 09:05, kể cả chưa từng đăng nhập. TTL được tính từ **thời điểm phát SecretID**, không đợi ứng dụng nhận được hoặc lần đầu dùng nó.
+If Vault issues a SecretID at 09:00, that SecretID normally cannot be used to log in after 09:05, even if it was never used. The TTL starts counting from **when the SecretID is issued**, not when the application receives it or first uses it.
 
-Theo Vault AppRole HTTP API:
+According to the Vault AppRole HTTP API:
 
-- `secret_id_ttl=0` là **không giới hạn TTL** của SecretID theo tùy chọn này.
-- Có thể cấu hình khoảng thời gian dưới dạng `30s`, `5m`, `1h` hoặc số giây.
-- Giá trị giới hạn ở **role** áp dụng mặc định khi phát các SecretID của role đó.
-- Khi phát một SecretID riêng lẻ, có thể gửi `ttl` để thu hẹp thời hạn; không được yêu cầu TTL dài hơn trần đã đặt trên role.
-- Một SecretID có TTL vẫn có thể hết hiệu lực **sớm hơn** do hết lượt dùng, bị hủy hoặc role/ràng buộc thay đổi.
+- `secret_id_ttl=0` means **no TTL limit** on the SecretID under this option.
+- Durations can be configured as `30s`, `5m`, `1h`, or a number of seconds.
+- The **role-level** limit applies by default when issuing SecretIDs for that role.
+- When issuing an individual SecretID, you can pass `ttl` to narrow the lifetime; you cannot request a TTL longer than the ceiling set on the role.
+- A SecretID with a TTL can still become invalid **earlier** due to exhausted uses, destruction, or role/constraint changes.
 
-`secret_id_ttl=0` không nên được hiểu là an toàn chỉ vì token nghiệp vụ có TTL ngắn. SecretID không hết hạn có thể tiếp tục xin **token mới** trong tương lai nếu còn lượt và role còn hợp lệ.
+`secret_id_ttl=0` should not be considered safe just because business tokens have short TTLs. A non-expiring SecretID can keep minting **new tokens** in the future as long as uses remain and the role stays valid.
 
-### 3.2. `secret_id_num_uses`: số lần SecretID được dùng để login
+### 3.2. `secret_id_num_uses`: How Many Times a SecretID Can Log In
 
-Ví dụ:
+Example:
 
 ~~~hcl
 secret_id_num_uses = 2
 ~~~
 
-SecretID có thể được dùng tối đa **hai lần để lấy AppRole client token**. Khi số lượt hợp lệ đã tiêu thụ hết, SecretID đó không thể tiếp tục tạo phiên mới, dù chưa đến thời điểm hết TTL.
+The SecretID can be used at most **twice to obtain an AppRole client token**. Once the valid uses are consumed, that SecretID can no longer create new sessions, even if its TTL has not yet elapsed.
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- `secret_id_num_uses=0` có nghĩa **không giới hạn số lượt dùng** theo tham số này.
-- Một lần login thành công phát token sẽ tiêu thụ một lượt của SecretID. Với một SecretID hữu hạn lượt, các lần login sau khi hết lượt sẽ bị từ chối.
-- **Mỗi yêu cầu đọc KV bằng client token đã cấp không trừ thêm lượt của SecretID.**
-- Nếu role đặt giới hạn, một SecretID cụ thể có thể được phát với `num_uses` nhỏ hơn; không được nâng trần bằng tham số `num_uses`.
-- Khi role đặt giới hạn hữu hạn, đừng sử dụng `num_uses=0` để hy vọng biến SecretID thành vô hạn lượt; Vault áp dụng quy tắc giới hạn của role.
+- `secret_id_num_uses=0` means **unlimited uses** under this parameter.
+- One successful login that issues a token consumes one use of the SecretID. For a use-limited SecretID, further login attempts after exhaustion are rejected.
+- **Each KV read request using the issued client token does not deduct from the SecretID's uses.**
+- If the role sets a limit, an individual SecretID can be issued with a smaller `num_uses`; it cannot raise the role's cap via `num_uses`.
+- When the role sets a finite limit, do not pass `num_uses=0` hoping to make the SecretID unlimited; Vault enforces the role's limit rules.
 
-Một lỗi phổ biến là nhầm `secret_id_num_uses` với `token_num_uses`. Đây là hai điều kiện hoàn toàn khác:
+A common mistake is confusing `secret_id_num_uses` with `token_num_uses`. These are two completely different controls:
 
-| Tham số | Áp dụng cho | Giới hạn thứ gì? |
+| Parameter | Applies To | What Does It Limit? |
 | --- | --- | --- |
-| `secret_id_num_uses` | **SecretID** | Số lần dùng SecretID để đăng nhập và lấy token |
-| `num_uses` khi phát SecretID | **SecretID riêng lẻ** | Số lần login cho credential được phát |
-| `token_num_uses` | **Client token** do AppRole cấp | Số request được phép dùng chính client token |
-| `token_ttl`, `token_max_ttl` | **Client token** | Thời gian sử dụng/gia hạn client token theo cấu hình và giới hạn Vault |
+| `secret_id_num_uses` | **SecretID** | Number of times the SecretID can be used to log in and obtain a token |
+| `num_uses` when issuing SecretID | **Individual SecretID** | Number of logins allowed for the issued credential |
+| `token_num_uses` | **Client token** issued by AppRole | Number of requests allowed using that client token |
+| `token_ttl`, `token_max_ttl` | **Client token** | Usage/renewal lifetime of the client token per Vault config and limits |
 
-Ví dụ `secret_id_num_uses=1`, `token_num_uses=0`: ứng dụng đăng nhập được **một lần** với SecretID đó, nhưng client token nhận được vẫn có thể dùng để đọc KV nhiều lần khi còn hạn và đủ policy.
+For example, with `secret_id_num_uses=1` and `token_num_uses=0`: the application can log in **once** with that SecretID, yet the resulting client token can read KV many times while valid and authorized.
 
-### 3.3. TTL và số lượt là hai điều kiện đồng thời
+### 3.3. TTL and Use Count Are Enforced Together
 
-Một SecretID chỉ có thể sử dụng khi **chưa hết TTL, chưa hết lượt và chưa bị vô hiệu vì lý do khác**. Không phải chọn một trong hai điều kiện.
+A SecretID is usable only when **its TTL has not expired, its uses are not exhausted, and it has not been invalidated for another reason**. It is not an either/or choice.
 
 ~~~mermaid
 flowchart TD
-    A["AppRole login bằng SecretID"] --> B{"SecretID tồn tại và thuộc role?"}
-    B -- "Không" --> X["Từ chối login"]
-    B -- "Có" --> C{"Còn TTL nếu được giới hạn?"}
-    C -- "Không" --> X
-    C -- "Có" --> D{"Còn lượt dùng nếu được giới hạn?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Ràng buộc CIDR / role hợp lệ?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Vault cấp client token"]
-    F --> G["Trừ lượt SecretID theo kết quả login"]
-    G --> H["Client token có vòng đời độc lập"]
+    A["AppRole login with SecretID"] --> B{"SecretID exists and belongs to role?"}
+    B -- "No" --> X["Reject login"]
+    B -- "Yes" --> C{"Within TTL if limited?"}
+    C -- "No" --> X
+    C -- "Yes" --> D{"Uses remaining if limited?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"CIDR / role constraints valid?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Vault issues client token"]
+    F --> G["Deduct SecretID use on login result"]
+    G --> H["Client token has an independent lifecycle"]
 ~~~
 
-| Thời điểm minh họa | Sự kiện | SecretID TTL 4 phút, tối đa 2 lượt | Client token |
+| Illustrative Time | Event | SecretID 4m TTL, max 2 uses | Client Token |
 | --- | --- | --- | --- |
-| 09:00 | Phát SecretID `S1` | Còn 4 phút, 2 lượt | Chưa có |
-| 09:01 | Login bằng `S1` lần 1 | Còn ~3 phút, 1 lượt | Phát `T1` |
-| 09:02 | Login bằng `S1` lần 2 | Đã dùng hết 2 lượt | Phát `T2` |
-| 09:02:30 | Login bằng `S1` lần 3 | **Không còn lượt** | Không phát token mới |
-| 09:03 | Dùng `T1` đọc KV | Không cần dùng lại `S1` | Có thể thành công nếu `T1` còn hợp lệ |
-| 09:04 | TTL SecretID kết thúc | `S1` cũng đã hết TTL | `T1`/`T2` có TTL riêng |
+| 09:00 | Issue SecretID `S1` | 4m left, 2 uses | None yet |
+| 09:01 | Login #1 with `S1` | ~3m left, 1 use | Issues `T1` |
+| 09:02 | Login #2 with `S1` | All 2 uses consumed | Issues `T2` |
+| 09:02:30 | Login #3 with `S1` | **No uses left** | No new token issued |
+| 09:03 | Use `T1` to read KV | No need to reuse `S1` | Succeeds if `T1` is still valid |
+| 09:04 | SecretID TTL ends | `S1` is also TTL-expired | `T1`/`T2` have their own TTLs |
 
-Thời điểm và kết quả token trong bảng chỉ minh họa. TTL client token thực tế phụ thuộc giới hạn auth mount, loại token, policy và các yếu tố Vault khác.
+Timestamps and token outcomes in the table are illustrative. Actual client token TTLs depend on auth mount limits, token type, policies, and other Vault settings.
 
-## 4. Vòng đời SecretID từ cấp phát đến thu hồi
+## 4. SecretID Lifecycle from Issuance to Revocation
 
-Có thể mô tả một credential theo các trạng thái logic:
+A credential can be described using logical states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Issued: Vault phát SecretID
-    Issued --> Usable: Chuyển giao cho workload
-    Usable --> Usable: Login thành công, còn lượt và TTL
-    Usable --> Expired: TTL hết
-    Usable --> Exhausted: Số lượt dùng về 0
-    Usable --> Revoked: Destroy qua SecretID/accessor
-    Issued --> Expired: Hết TTL trước khi tới workload
-    Issued --> Revoked: Provisioner hủy
+    [*] --> Issued: Vault issues SecretID
+    Issued --> Usable: Delivered to workload
+    Usable --> Usable: Login succeeds, uses and TTL remain
+    Usable --> Expired: TTL elapses
+    Usable --> Exhausted: Remaining uses reach 0
+    Usable --> Revoked: Destroyed via SecretID/accessor
+    Issued --> Expired: TTL expires before reaching workload
+    Issued --> Revoked: Provisioner destroys it
     Expired --> [*]
     Exhausted --> [*]
     Revoked --> [*]
 ~~~
 
-Các tên trạng thái ở sơ đồ chỉ nhằm giúp học, **không phải một trường `status` chính thức** mà Vault luôn trả về. Muốn biết một SecretID còn hợp lệ phải kết hợp metadata, thời gian, giới hạn dùng và tình trạng role.
+The state names in this diagram are for learning purposes, **not an official `status` field** always returned by Vault. Determining whether a SecretID is still valid requires combining metadata, time, usage limits, and role state.
 
-### 4.1. Cấp phát (issue)
+### 4.1. Issuance
 
-Provisioner có quyền `update` endpoint `auth/approle/role/<role>/secret-id` để tạo SecretID ngẫu nhiên; nếu cần một SecretID do bên ngoài sinh, Vault có endpoint `custom-secret-id`. Phân phối từng SecretID qua một kênh tin cậy cho đúng workload.
+A provisioner with `update` on `auth/approle/role/<role>/secret-id` generates a random SecretID; if an externally generated SecretID is required, Vault provides `custom-secret-id`. Deliver each SecretID over a trusted channel to the intended workload.
 
-### 4.2. Sử dụng (login)
+### 4.2. Usage (Login)
 
-Khi có RoleID và SecretID, Java/Spring Vault gọi `auth/approle/login`. Vault kiểm tra SecretID, TTL, số lượt dùng và các ràng buộc khác, rồi cấp client token theo cấu hình role.
+With RoleID and SecretID in hand, Java/Spring Vault calls `auth/approle/login`. Vault validates the SecretID, TTL, use count, and other constraints, then issues a client token according to role settings.
 
-### 4.3. Hết TTL hoặc hết lượt
+### 4.3. TTL Expiration or Use Exhaustion
 
-Hết TTL không đợi ứng dụng khởi động lại. Hết lượt có thể xảy ra sớm hơn dự tính nếu nhiều instance dùng chung credential hoặc ứng dụng tự gọi `login()` quá nhiều lần. Khi SecretID không còn hợp lệ, **không thể tự khôi phục số lượt**; cần cấp SecretID khác.
+TTL expiration does not wait for an application restart. Use exhaustion can occur sooner than expected if multiple instances share one credential or if the application calls `login()` excessively. Once a SecretID is no longer valid, **its uses cannot be restored**; a fresh SecretID must be issued.
 
-### 4.4. Thu hồi (destroy)
+### 4.4. Revocation (Destroy)
 
-Quản trị viên/provisioner có thể hủy SecretID trực tiếp hoặc thông qua **SecretID accessor**. Hủy chặn việc dùng credential đó cho **các lần login mới**. Token đã phát hành trước đó phải được đánh giá và thu hồi riêng khi cần ứng phó sự cố.
+An administrator/provisioner can destroy a SecretID directly or via its **SecretID accessor**. Destruction blocks using that credential for **new logins**. Previously issued tokens must be evaluated and revoked separately if needed for incident response.
 
-### 4.5. Xoay vòng (rotate)
+### 4.5. Rotation
 
-Rotation thường là **cấp mới trước, chuyển giao, kiểm tra login, sau đó hủy credential cũ**. Với instance có SecretID một lần dùng, mỗi lần triển khai mới nên được cấp SecretID mới; không nên cố đặt số lượt quá cao để né việc thiết kế cấp phát.
+Rotation typically follows **issue new first, deliver, verify login, then destroy old credential**. For instances using single-use SecretIDs, each new deployment should receive a fresh SecretID; do not simply set high use counts to avoid designing proper provisioning.
 
-## 5. Thực hành Vault CLI: role có TTL và use-count
+## 5. Vault CLI Practice: Role with TTL and Use Count
 
-### 5.1. Chuẩn bị lab với KV v2
+### 5.1. Lab Setup with KV v2
 
-Giả sử Vault đã khởi tạo và có token quản trị trong shell lab. HTTP chỉ dùng với Vault local/dev; production cần HTTPS và xác minh CA/TLS.
+Assume Vault is initialized and an admin token is active in your lab shell. HTTP is strictly for local/dev Vault; production requires HTTPS and CA/TLS verification.
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 
-# Chỉ bật AppRole nếu auth/approle chưa tồn tại.
+# Enable AppRole only if auth/approle does not exist yet.
 vault auth enable approle
 
-# Chỉ bật KV v2 nếu secret/ chưa tồn tại.
+# Enable KV v2 only if secret/ does not exist yet.
 vault secrets enable -path=secret -version=2 kv
 
-# Secret giả để kiểm thử, không dùng dữ liệu nhạy cảm thật.
+# Dummy secret for testing; do not use real sensitive data.
 vault kv put secret/apps/audit-consumer greeting="hello-vault"
 ~~~
 
-Nếu mount đã tồn tại, bỏ qua lệnh bật trùng. Kiểm tra đúng mount và phiên bản KV trước khi viết thêm dữ liệu.
+If a mount already exists, skip the duplicate enable command. Verify the mount and KV version before writing more data.
 
-### 5.2. Tạo policy tối thiểu
+### 5.2. Create a Minimal Policy
 
-Tạo file `audit-consumer-read.hcl` trên máy lab:
+Create `audit-consumer-read.hcl` on the lab machine:
 
 ~~~hcl
 path "secret/data/apps/audit-consumer" {
@@ -204,15 +204,15 @@ path "secret/data/apps/audit-consumer" {
 }
 ~~~
 
-Áp dụng:
+Apply it:
 
 ~~~bash
 vault policy write audit-consumer-read audit-consumer-read.hcl
 ~~~
 
-Đây là ACL của **AppRole client token** sau login, chỉ đọc một path KV v2. Token của provisioner cấp phát SecretID cần policy **khác**, không được mặc nhiên dùng chính policy này để quản lý AppRole.
+This is the ACL for the post-login **AppRole client token**, reading only one KV v2 path. The provisioner token issuing SecretIDs needs a **different** policy and must not reuse this policy to manage AppRole.
 
-### 5.3. Tạo AppRole
+### 5.3. Create the AppRole
 
 ~~~bash
 vault write auth/approle/role/audit-consumer \
@@ -228,18 +228,18 @@ vault write auth/approle/role/audit-consumer \
 vault read auth/approle/role/audit-consumer
 ~~~
 
-Ý nghĩa của cấu hình:
+Meaning of this configuration:
 
-- SecretID mặc định của role có TTL 5 phút, tối đa 3 lần login.
-- Client token có TTL cấu hình ban đầu 15 phút, mức tối đa 1 giờ (còn phụ thuộc giới hạn hệ thống), loại `service`.
-- `token_num_uses=0` cho phép client token thực hiện nhiều request trong TTL.
-- Token chỉ có quyền đọc `secret/data/apps/audit-consumer` theo policy đã gắn.
+- Role default SecretIDs have a 5-minute TTL and at most 3 logins.
+- Client tokens have a 15-minute initial configured TTL, 1-hour maximum (subject to system limits), and type `service`.
+- `token_num_uses=0` lets the client token make many requests within its TTL.
+- The token can only read `secret/data/apps/audit-consumer` per its attached policy.
 
-Đừng lấy các giá trị này làm chuẩn production chung; mỗi workload cần đánh giá startup delay, tần suất restart, retry, mức độ phân tán, nhu cầu token renewal và đường cấp phát credential.
+Do not treat these values as universal production defaults; each workload must account for startup delay, restart frequency, retries, distribution, token renewal needs, and credential delivery paths.
 
-### 5.4. Cấp một SecretID với giới hạn chặt hơn role
+### 5.4. Issue a SecretID with Tighter Limits Than the Role
 
-Role cho phép 3 lượt và TTL 5 phút; provisioner có thể yêu cầu một SecretID riêng chỉ 2 lượt, TTL 2 phút:
+The role permits 3 uses and a 5-minute TTL; the provisioner can request an individual SecretID with only 2 uses and a 2-minute TTL:
 
 ~~~bash
 vault write auth/approle/role/audit-consumer/secret-id \
@@ -247,7 +247,7 @@ vault write auth/approle/role/audit-consumer/secret-id \
     num_uses=2
 ~~~
 
-Phản hồi chứa các trường như:
+The response includes fields such as:
 
 ~~~text
 secret_id                <SECRET_ID_LAB>
@@ -256,41 +256,41 @@ secret_id_ttl            2m
 secret_id_num_uses       2
 ~~~
 
-Chỉ dùng placeholder ở đây; đừng ghi lại SecretID thật trong tài liệu, issue, log hoặc CI output. Accessor là **tay nắm quản trị**, không dùng thay `secret_id` khi login. Accessor vẫn phải được quản lý với ACL đúng quyền vì có thể dùng để tra cứu/hủy credential nếu kết hợp với một token quản trị có quyền.
+Use placeholders only here; never record real SecretIDs in docs, issues, logs, or CI output. The accessor is an **administrative handle**, not a substitute for `secret_id` at login. The accessor still requires proper ACL protection because anyone holding it along with an authorized admin token can inspect or destroy that credential.
 
-**Trường `ttl` và `num_uses` khi phát SecretID** là giới hạn của **credential cụ thể**, trong khi `secret_id_ttl` và `secret_id_num_uses` trên role là cấu hình mặc định/trần. Vault không cho vượt mức giới hạn hữu hạn mà role đặt ra.
+**The `ttl` and `num_uses` fields when issuing a SecretID** constrain that **specific credential**, whereas `secret_id_ttl` and `secret_id_num_uses` on the role are defaults/ceilings. Vault prevents exceeding finite limits set on the role.
 
-### 5.5. Thử login hai lần, lần thứ ba bị từ chối
+### 5.5. Test Logging In Twice and Being Rejected on the Third Attempt
 
-Trong terminal lab được bảo vệ, hãy cấp RoleID và SecretID thử nghiệm. Để minh họa, sử dụng biến shell chỉ tồn tại trong phiên lab:
+In a protected lab terminal, issue a test RoleID and SecretID. For demonstration, use shell variables scoped to the lab session only:
 
 ~~~bash
 ROLE_ID="$(vault read -field=role_id \
     auth/approle/role/audit-consumer/role-id)"
 
-# Tạo riêng một SecretID để thử. Mỗi lần chạy là một credential mới.
+# Create a dedicated test SecretID. Each run creates a fresh credential.
 SECRET_ID="$(vault write -field=secret_id \
     auth/approle/role/audit-consumer/secret-id ttl=2m num_uses=2)"
 
-# Chạy lệnh login này hai lần trong khoảng TTL.
-# Cần jq để chỉ hiện metadata, tránh in client token:
+# Run this login command twice within the TTL.
+# Requires jq to print metadata only, avoiding printing the client token:
 vault write -format=json auth/approle/login \
     role_id="$ROLE_ID" secret_id="$SECRET_ID" \
     | jq '{ttl: .auth.lease_duration, renewable: .auth.renewable, errors: .errors}'
 
-# Chạy lại lần thứ ba với đúng SECRET_ID trên:
-# Kỳ vọng Vault từ chối vì SecretID đã hết lượt.
+# Run a third time with the exact same SECRET_ID:
+# Expect Vault to reject it because SecretID uses are exhausted.
 vault write auth/approle/login \
     role_id="$ROLE_ID" secret_id="$SECRET_ID"
 ~~~
 
-Các lệnh trên chỉ dành cho **lab**: shell variable có thể bị người có quyền trên host quan sát, và lệnh cuối có thể in token nếu số lượt thử trước đó chưa đủ. Trong production, cấp phát/giao credential bằng API và kênh bảo vệ, không đưa SecretID lên command line.
+These commands are strictly for a **lab**: shell variables can be observed by privileged host users, and the last command could print a token if prior runs did not consume all uses. In production, issue and deliver credentials via APIs and protected channels rather than passing SecretIDs on command lines.
 
-Khi gặp lỗi, cần chắc rằng hai lần login thành công trước đó thật sự đã tiêu thụ lượt; nếu lần đầu bị từ chối do CIDR/sai role, không nên suy diễn rằng lần thứ ba là lỗi hết lượt.
+When troubleshooting errors, make sure the two earlier logins actually succeeded and consumed uses; if the first attempt was rejected due to CIDR/wrong role, do not assume the third attempt failed from exhaustion.
 
-### 5.6. Thử TTL hết trước khi hết lượt
+### 5.6. Test TTL Expiring Before Uses Are Exhausted
 
-Tạo một SecretID mới với TTL ngắn và 3 lượt:
+Create a new SecretID with a short TTL and 3 uses:
 
 ~~~bash
 vault write auth/approle/role/audit-consumer/secret-id \
@@ -298,77 +298,77 @@ vault write auth/approle/role/audit-consumer/secret-id \
     num_uses=3
 ~~~
 
-Nếu đợi qua thời điểm hết hạn trước **lần login đầu tiên**, SecretID phải bị từ chối dù chưa dùng lượt nào. Trong test automation, có thể tạo thông số TTL ngắn và kiểm tra bằng đồng hồ/test container riêng; không cần chạy script chờ lâu trong bài.
+If you wait past expiration before **the first login**, the SecretID is rejected even though zero uses were consumed. In automated tests, configure a short TTL and test against an isolated clock/test container; there is no need to run long sleep scripts manually.
 
-## 6. Tra cứu SecretID an toàn bằng accessor
+## 6. Inspecting SecretID Safely via Accessor
 
-Vault trả `secret_id_accessor` cùng SecretID khi phát credential. Accessor rất hữu ích để theo dõi và hủy credential mà không cần giữ SecretID thô ở nơi điều hành.
+Vault returns `secret_id_accessor` alongside the SecretID when issuing credentials. The accessor is very useful for tracking and destroying credentials without keeping raw SecretIDs in operational tools.
 
-### 6.1. Policy dành cho provisioner
+### 6.1. Policy for the Provisioner
 
-Ví dụ policy cấp phát và quản lý **chính AppRole `audit-consumer`**:
+Example policy for provisioning and managing **specifically the `audit-consumer` AppRole**:
 
 ~~~hcl
-# Tạo SecretID mới.
+# Create a new SecretID.
 path "auth/approle/role/audit-consumer/secret-id" {
   capabilities = ["update"]
 }
 
-# Đọc RoleID để phân phối khi cần.
+# Read RoleID for distribution when needed.
 path "auth/approle/role/audit-consumer/role-id" {
   capabilities = ["read"]
 }
 
-# Tra cứu một SecretID qua accessor.
+# Look up a SecretID by accessor.
 path "auth/approle/role/audit-consumer/secret-id-accessor/lookup" {
   capabilities = ["update"]
 }
 
-# Hủy SecretID qua accessor.
+# Destroy a SecretID by accessor.
 path "auth/approle/role/audit-consumer/secret-id-accessor/destroy" {
   capabilities = ["update"]
 }
 ~~~
 
-Hãy lưu policy này trong file `audit-consumer-provisioner.hcl` ở môi trường quản trị và nạp bằng `vault policy write` nếu thực hành. **Không gắn policy provisioner vào token của ứng dụng**; workload chỉ cần RoleID/SecretID để đăng nhập và token đọc secret theo policy `audit-consumer-read`.
+Save this policy in `audit-consumer-provisioner.hcl` in your admin environment and load it via `vault policy write` if practicing. **Do not attach the provisioner policy to the application's token**; the workload only needs RoleID/SecretID to log in and a token reading secrets under `audit-consumer-read`.
 
-### 6.2. Lookup theo accessor
+### 6.2. Lookup by Accessor
 
-Với `<ACCESSOR_LAB>` đã được lưu an toàn khi provisioner phát SecretID:
+Using `<ACCESSOR_LAB>` stored safely when the provisioner issued the SecretID:
 
 ~~~bash
 vault write auth/approle/role/audit-consumer/secret-id-accessor/lookup \
     secret_id_accessor="<ACCESSOR_LAB>"
 ~~~
 
-Vault có thể trả các trường `creation_time`, `expiration_time`, `secret_id_ttl`, `secret_id_num_uses`, `cidr_list`, `token_bound_cidrs` và `metadata`. Đây là **thông tin mô tả** credential, không trả lại giá trị SecretID.
+Vault may return `creation_time`, `expiration_time`, `secret_id_ttl`, `secret_id_num_uses`, `cidr_list`, `token_bound_cidrs`, and `metadata`. This is **descriptive metadata** about the credential and does not return the SecretID value.
 
-Không suy diễn rằng field `secret_id_num_uses` trong mọi bản Vault là một bộ đếm thời gian thực cho số lượt còn lại; điều cần xác minh chắc chắn là kết quả login và trạng thái credential tại thời điểm thử. Một accessor của SecretID đã hết hạn/hết lượt có thể không còn lookup được.
+Do not assume the `secret_id_num_uses` field in every Vault version acts as a real-time counter of remaining uses; what must be verified directly is login behavior and credential state at test time. An accessor for an expired or exhausted SecretID may no longer be found on lookup.
 
-### 6.3. Destroy theo accessor
+### 6.3. Destroy by Accessor
 
-Khi cần chặn các lần login tiếp theo:
+When you need to block further logins:
 
 ~~~bash
 vault write auth/approle/role/audit-consumer/secret-id-accessor/destroy \
     secret_id_accessor="<ACCESSOR_LAB>"
 ~~~
 
-Vault cũng có endpoint hủy trực tiếp bằng `secret_id`, nhưng việc hủy qua accessor có lợi là **provisioner không phải đưa SecretID thô vào công cụ quản trị để thu hồi**. Accessor cũng cần được bảo vệ theo quyền truy cập vì ai có accessor cùng token đủ quyền có thể tác động tới credential đó.
+Vault also provides an endpoint to destroy directly by `secret_id`, but destroying via accessor has the advantage that **the provisioner does not need to feed raw SecretIDs into management tools to revoke them**. The accessor must still be access-controlled because anyone holding it with an authorized token can affect that credential.
 
-**Sau khi hủy:** login mới bằng SecretID này không hợp lệ. Nếu một client token đã được cấp trước khi hủy, nó vẫn có **TTL, policy và điều kiện thu hồi riêng**. Đối với sự cố bị lộ, rà soát client token, audit log và policy theo quy trình ứng phó.
+**After destruction:** new logins with this SecretID fail. If a client token was already issued before destruction, it retains its **own TTL, policies, and revocation conditions**. For leak incidents, review client tokens, audit logs, and policies per your response procedure.
 
-### 6.4. Metadata và dữ liệu nhạy cảm
+### 6.4. Metadata and Sensitive Data
 
-Khi phát SecretID, provisioner có thể gửi metadata liên quan đến job, deploy hoặc môi trường. **Không ghi mật khẩu, token, bí mật nghiệp vụ vào metadata**: Vault có thể ghi metadata SecretID ra audit logs dưới dạng plaintext. Chỉ ghi identifier không nhạy cảm phục vụ điều tra và truy vết.
+When issuing a SecretID, the provisioner can attach metadata describing the job, deployment, or environment. **Never put passwords, tokens, or business secrets into metadata**: Vault may write SecretID metadata to audit logs in plaintext. Record only non-sensitive identifiers for tracing and investigation.
 
-## 7. TTL có tương tác với CIDR, wrapping và role như thế nào?
+## 7. How Does TTL Interact with CIDR, Wrapping, and Role Settings?
 
-### 7.1. CIDR giới hạn nơi SecretID được dùng
+### 7.1. CIDR Restricts Where SecretID Can Be Used
 
-AppRole có `secret_id_bound_cidrs` để giới hạn địa chỉ nguồn được phép login; khi phát SecretID riêng lẻ cũng có thể đặt `cidr_list` hẹp hơn. Ngoài ra `token_bound_cidrs` ràng buộc địa chỉ nguồn được phép dùng client token sau khi cấp.
+AppRole has `secret_id_bound_cidrs` to restrict source addresses allowed to log in; when issuing an individual SecretID, a narrower `cidr_list` can also be set. In addition, `token_bound_cidrs` constrains source addresses allowed to use the issued client token.
 
-Ví dụ role dành cho workload chạy trong mạng riêng:
+Example role for a workload running in a private network:
 
 ~~~bash
 vault write auth/approle/role/audit-consumer \
@@ -380,41 +380,41 @@ vault write auth/approle/role/audit-consumer \
     token_policies="audit-consumer-read"
 ~~~
 
-**Đây là cấu hình minh họa, không áp dụng nguyên trạng cho lab localhost.** Vault kiểm tra địa chỉ IP nguồn mà server thực sự nhìn thấy; NAT, proxy và egress gateway có thể khiến IP khác với IP nội bộ của container. Một SecretID còn TTL và còn lượt vẫn có thể không login được nếu vi phạm CIDR.
+**This is an illustrative configuration, not meant to be applied verbatim to a localhost lab.** Vault checks the source IP address actually seen by the server; NAT, proxies, and egress gateways can make that IP differ from a container's internal IP. A SecretID with remaining TTL and uses can still fail login if it violates CIDR rules.
 
-### 7.2. Wrapping TTL không phải SecretID TTL
+### 7.2. Wrapping TTL Is Not SecretID TTL
 
-Provisioner có thể yêu cầu Vault **response-wrap** kết quả phát SecretID:
+The provisioner can ask Vault to **response-wrap** the SecretID issuance result:
 
 ~~~bash
 vault write -wrap-ttl=60s -f \
     auth/approle/role/audit-consumer/secret-id
 ~~~
 
-Khi đó provisioner nhận **wrapping token** thay vì SecretID thô. Wrapping token thường chỉ unwrap **một lần**, trong 60 giây ở ví dụ này. SecretID bên trong vẫn mang TTL và số lượt riêng do role và yêu cầu phát credential quyết định.
+Here, the provisioner receives a **wrapping token** instead of the raw SecretID. A wrapping token normally unwraps **once**, within 60 seconds in this example. The inner SecretID still carries its own TTL and use count determined by the role and issuance request.
 
-Nếu một wrapping token hết TTL trước khi workload mở được, người nhận không thể dựa vào việc SecretID phía Vault còn thời hạn để khôi phục response bị bọc. Cần **phát một SecretID mới, wrap response mới** rồi chuyển token mới. Spring Vault dùng `SecretId.wrapped(...)` để unwrap.
+If a wrapping token's TTL expires before the workload opens it, the recipient cannot rely on the underlying SecretID still having remaining lifetime to recover the wrapped response. You must **issue a new SecretID, wrap a new response**, and deliver the new token. Spring Vault uses `SecretId.wrapped(...)` to unwrap it.
 
-### 7.3. Thay đổi role không “hồi sinh” SecretID cũ
+### 7.3. Modifying the Role Does Not "Revive" an Old SecretID
 
-Điều chỉnh `secret_id_ttl` hoặc `secret_id_num_uses` trên role là cách thay đổi chính sách cấp SecretID. Không xem thao tác này như phương pháp kéo dài một SecretID đã hết TTL, hết lượt hoặc bị destroy. Khi cần rotation, hãy **tạo SecretID mới** và chuyển cho workload.
+Adjusting `secret_id_ttl` or `secret_id_num_uses` on the role changes the policy for future SecretID issuance. Do not treat this as a way to extend a SecretID that has already expired, run out of uses, or been destroyed. When rotating, **create a new SecretID** and deliver it to the workload.
 
-## 8. Spring Vault: một SecretID, nhiều chiến lược nhận credential
+## 8. Spring Vault: One SecretID, Multiple Credential Acquisition Strategies
 
-Spring Vault cấu hình AppRole qua `AppRoleAuthenticationOptions`. Các chiến lược khác nhau sẽ có ảnh hưởng khác nhau khi cần tạo phiên mới.
+Spring Vault configures AppRole via `AppRoleAuthenticationOptions`. Different strategies behave differently when a new session is needed.
 
-| Chiến lược | Ví dụ Spring Vault | Hệ quả khi cần login lần nữa |
+| Strategy | Spring Vault Example | Consequence When Another Login Is Needed |
 | --- | --- | --- |
-| **Provided** | `SecretId.provided(secretId)` | Có thể dùng lại cùng chuỗi **chỉ nếu** SecretID còn TTL/lượt và đúng ràng buộc |
-| **Pull** | `SecretId.pull(initialToken)` | Có thể xin SecretID mới nếu bootstrap token còn hiệu lực và có quyền tạo |
-| **Wrapped** | `SecretId.wrapped(wrappingToken)` | Wrapping token cũ đã unwrap là **một lần dùng**; cần wrapper/credential mới khi login mới |
-| **Absent** | `SecretId.absent()` | Chỉ dùng nếu AppRole đặt `bind_secret_id=false`; không phù hợp với ví dụ bài này |
+| **Provided** | `SecretId.provided(secretId)` | Can reuse the same string **only if** the SecretID still has TTL/uses and satisfies constraints |
+| **Pull** | `SecretId.pull(initialToken)` | Can request a fresh SecretID if the bootstrap token is still valid and authorized |
+| **Wrapped** | `SecretId.wrapped(wrappingToken)` | The unwrapped wrapping token is **single-use**; a new wrapper/credential is needed for a new login |
+| **Absent** | `SecretId.absent()` | Used only if the AppRole sets `bind_secret_id=false`; not applicable to this lesson's example |
 
-`RoleId` vẫn phải được cung cấp hoặc lấy từ Vault. Khi dùng pull SecretID, Java phải biết tên role (`appRole`) để gọi đúng endpoint phát SecretID và có bootstrap token được cấp quyền.
+`RoleId` must still be provided or pulled from Vault. When using pull SecretID, Java must know the role name (`appRole`) to call the right SecretID endpoint and hold an authorized bootstrap token.
 
-### 8.1. Cấu hình Java với SecretID provided
+### 8.1. Java Configuration with Provided SecretID
 
-Ví dụ Spring Vault Core với `AbstractVaultConfiguration`:
+Spring Vault Core example with `AbstractVaultConfiguration`:
 
 ~~~java
 package example.vault;
@@ -462,13 +462,13 @@ public class AuditVaultConfig extends AbstractVaultConfiguration {
 }
 ~~~
 
-Trong lab, runtime cần có `VAULT_ADDR`, `VAULT_ROLE_ID` và `VAULT_SECRET_ID`. Ở production, inject qua cơ chế secret management của orchestrator; không hard-code SecretID trong Java hoặc file cấu hình đưa vào Git.
+In the lab, runtime needs `VAULT_ADDR`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID`. In production, inject them via your orchestrator's secret management; never hard-code SecretID in Java or committed configuration files.
 
-Đây là cấu hình tối giản tham chiếu API Spring Vault 4.1.x. Với bản cũ, constructor `AppRoleAuthentication` có thể nhận `RestOperations` thay cho `vaultClient()`; kiểm tra dependency thật của dự án trước khi sử dụng nguyên mã.
+This minimal setup references the Spring Vault 4.1.x API. In older versions, the `AppRoleAuthentication` constructor may accept `RestOperations` instead of `vaultClient()`; verify your project's actual dependencies before copying verbatim.
 
-**Cần nhớ:** `SecretId.provided(secretId)` giữ chuỗi được nạp khi tạo object; thay biến môi trường hoặc file mount sau đó **không tự cập nhật** một options đã được xây dựng. Nếu SecretID hết TTL/lượt, phải cấp mới và có cơ chế tạo lại configuration/auth client hoặc khởi động lại có điều phối.
+**Remember:** `SecretId.provided(secretId)` holds the string loaded when the object was constructed; updating an environment variable or mounted file afterward **does not automatically update** an already-built options instance. If the SecretID expires or runs out of uses, issue a new one and recreate the configuration/auth client or perform a coordinated restart.
 
-### 8.2. Dùng VaultTemplate đọc KV v2
+### 8.2. Reading KV v2 with `VaultTemplate`
 
 ~~~java
 package example.vault;
@@ -509,11 +509,11 @@ public class AuditConsumerSecrets {
 }
 ~~~
 
-Khi AppRole token có policy `audit-consumer-read`, phương thức trả `hello-vault` từ dữ liệu lab. Spring Vault dùng token đã cấp qua `SessionManager` để gọi KV; **không tiêu thụ SecretID trong mỗi lần `greeting()` được gọi**.
+When the AppRole token carries the `audit-consumer-read` policy, this method returns `hello-vault` from the lab data. Spring Vault uses the issued token via `SessionManager` to call KV; **calling `greeting()` does not consume SecretID uses**.
 
-### 8.3. Chuyển sang pull SecretID để chủ động xin credential mới
+### 8.3. Switching to Pull SecretID to Proactively Request Fresh Credentials
 
-Một workload có danh tính khởi tạo được quản lý có thể chọn `SecretId.pull(...)`:
+A workload with a managed bootstrap identity can choose `SecretId.pull(...)`:
 
 ~~~java
 import org.springframework.vault.authentication.AppRoleAuthenticationOptions;
@@ -532,13 +532,13 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Bootstrap token cần `update` trên `auth/approle/role/audit-consumer/secret-id`. Nó **không cần quyền đọc KV** chỉ để phát SecretID. Tuy nhiên token có khả năng tạo credential đăng nhập là thông tin nhạy cảm và phải giới hạn TTL, policy, đối tượng nhận và audit.
+The bootstrap token needs `update` on `auth/approle/role/audit-consumer/secret-id`. It **does not need KV read permission** just to issue SecretIDs. However, a token capable of generating login credentials is sensitive and must have strict TTL, policy, recipient, and audit controls.
 
-Khi cần xác thực mới, pull mode **có thể xin SecretID mới** nếu bootstrap token vẫn còn hiệu lực và quyền. Nó không tự tạo lại bootstrap token đã hết TTL hoặc hết lượt.
+When re-authentication is needed, pull mode **can request a fresh SecretID** as long as the bootstrap token remains valid and authorized. It cannot regenerate a bootstrap token whose TTL or use count has expired.
 
-### 8.4. Chuyển sang response-wrapped SecretID
+### 8.4. Switching to a Response-Wrapped SecretID
 
-Nếu provisioner sinh SecretID và chỉ cấp wrapping token:
+If the provisioner generates a SecretID and delivers only a wrapping token:
 
 ~~~java
 import org.springframework.vault.authentication.AppRoleAuthenticationOptions;
@@ -554,139 +554,139 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Spring Vault unwrap wrapper để lấy SecretID rồi login AppRole. **Wrapping token dùng một lần**: nếu ứng dụng restart hoặc cần login khác bằng cấu hình giữ wrapper cũ, việc unwrap lại có thể thất bại. Provisioner phải cấp **SecretID mới + wrapper mới** cho mỗi lần bootstrap/instance theo thiết kế này.
+Spring Vault unwraps the wrapper to get the SecretID and then logs in via AppRole. **Wrapping tokens are single-use**: if the app restarts or needs another login using a configuration still holding the old wrapper, unwrapping will fail. The provisioner must supply a **new SecretID + new wrapper** for each bootstrap/instance under this design.
 
-Không đưa wrapping token vào `SecretId.provided(...)`; phương thức đó yêu cầu **chuỗi SecretID thô**. Cũng không dùng cùng một wrapping token cho nhiều replica.
+Never pass a wrapping token into `SecretId.provided(...)`; that method expects the **raw SecretID string**. Also never share the same wrapping token across multiple replicas.
 
-## 9. Vòng đời client token và ý nghĩa của renewal
+## 9. Client Token Lifecycle and the Role of Renewal
 
-### 9.1. SecretID không phải phiên truy cập API
+### 9.1. SecretID Is Not the API Access Session
 
-AppRole login thành công trả client token với TTL, danh sách policy và thuộc tính renewable theo cấu hình. `VaultTemplate` cần token này cho request đọc KV, mã hóa Transit hoặc gọi PKI. Vòng đời token do Vault quyết định theo loại token, TTL, giới hạn maximum/explicit maximum, khả năng renewal, thu hồi và bound CIDR.
+A successful AppRole login returns a client token with a TTL, policy list, and renewability attribute per role settings. `VaultTemplate` needs this token for KV reads, Transit encryption, or PKI calls. The token lifecycle is governed by Vault based on token type, TTL, maximum/explicit maximum limits, renewability, revocation, and bound CIDRs.
 
 ~~~mermaid
 flowchart TD
-    A["SecretID còn TTL/lượt"] --> B["AppRole login"]
+    A["SecretID has TTL/uses left"] --> B["AppRole login"]
     B --> C["Client token T1"]
-    C --> D["VaultTemplate sử dụng T1"]
-    D --> E{"T1 còn hợp lệ?"}
-    E -- "Có" --> D
-    E -- "Sắp hết TTL và renewable" --> F["SessionManager thử renew T1"]
+    C --> D["VaultTemplate uses T1"]
+    D --> E{"T1 still valid?"}
+    E -- "Yes" --> D
+    E -- "Near TTL and renewable" --> F["SessionManager attempts to renew T1"]
     F --> D
-    E -- "Hết hạn/không renew được" --> G["Cần tạo phiên mới"]
-    G --> H{"Có credential AppRole hợp lệ?"}
-    H -- "Có" --> B
-    H -- "Không" --> I["Cấp SecretID/bootstrap credential mới"]
+    E -- "Expired / non-renewable" --> G["New session needed"]
+    G --> H{"Valid AppRole credentials available?"}
+    H -- "Yes" --> B
+    H -- "No" --> I["Supply fresh SecretID/bootstrap credential"]
     I --> B
 ~~~
 
-Sơ đồ diễn tả nguyên tắc vận hành, không bảo đảm mọi implementation tự làm đủ các bước mà không cấu hình. `LifecycleAwareSessionManager` có thể hỗ trợ gia hạn token nếu Vault cho phép; nó **không gia hạn `secret_id_ttl`** và không phục hồi số lượt `secret_id_num_uses`.
+This diagram shows operational principles and does not guarantee every implementation handles every step without configuration. `LifecycleAwareSessionManager` can assist with token renewal if Vault allows it; it **does not extend `secret_id_ttl`** and does not restore `secret_id_num_uses`.
 
-### 9.2. Token hết hạn, SecretID còn lượt
+### 9.2. Token Expires While SecretID Still Has Uses
 
-Nếu client token hết hạn nhưng SecretID vẫn còn TTL/lượt, một lần AppRole login mới có thể cấp token khác. Với mode `provided`, điều này chỉ thành công nếu credential cũ thực sự còn hợp lệ.
+If the client token expires while the SecretID still has remaining TTL and uses, a new AppRole login can mint another token. In `provided` mode, this succeeds only if the existing credentials are genuinely still valid.
 
-### 9.3. SecretID hết hạn, client token còn hạn
+### 9.3. SecretID Expires While Client Token Is Still Valid
 
-Nếu SecretID hết hạn lúc client token `T1` vẫn còn TTL, `T1` có thể tiếp tục dùng theo policy và điều kiện của chính token. Chỉ khi ứng dụng phải login lại mới gặp trở ngại từ SecretID.
+If the SecretID expires while client token `T1` still has TTL left, `T1` can keep working according to its own policies and constraints. The expired SecretID only blocks the application when it needs to log in again.
 
-### 9.4. Thu hồi SecretID sau khi token đã phát
+### 9.4. Revoking SecretID After a Token Was Already Issued
 
-Hủy SecretID ngăn các lần login mới bằng credential đó; không tự làm token `T1` đã cấp biến mất. Nếu nguyên nhân là nghi lộ SecretID, quy trình ứng phó cần tìm những token đã được cấp đáng ngờ và cân nhắc revoke những token đó riêng.
+Destroying a SecretID prevents new logins with that credential; it does not automatically make an already-issued token `T1` disappear. If the reason is suspected SecretID compromise, incident response must track down suspicious issued tokens and consider revoking those tokens separately.
 
-**Ngoài phạm vi SecretID:** dynamic secret lease của Vault (ví dụ database credentials) và chứng chỉ PKI có lịch sống/hủy riêng, không được đồng nhất với `secret_id_ttl` hay `token_ttl`.
+**Beyond SecretID scope:** Vault's dynamic secret leases (such as database credentials) and PKI certificates follow their own lifetimes and revocation schedules and must not be conflated with `secret_id_ttl` or `token_ttl`.
 
-## 10. Chọn TTL và số lượt theo workload
+## 10. Choosing TTL and Use Count by Workload
 
-Không có một con số phù hợp cho mọi service. Bảng sau là các **kịch bản tham khảo**, không phải cấu hình production cố định.
+No single number fits every service. The table below presents **reference scenarios**, not rigid production defaults.
 
-| Kiểu workload | TTL SecretID cần cân nhắc | Số lượt dùng | Yêu cầu bổ sung |
+| Workload Type | SecretID TTL to Consider | Use Count | Additional Requirements |
 | --- | --- | --- | --- |
-| CI/CD job cấp credential sát giờ chạy | Ngắn hơn vòng đời job nếu login diễn ra ngay | Thường 1 | Provisioner cấp SecretID riêng/job và theo dõi độ trễ queue |
-| Worker chạy một lần, có retry login | Đủ cho thời gian retry dự kiến | 1 nếu broker cấp lại nhanh, hoặc vài lượt có kiểm soát | Không dùng một SecretID chung cho nhiều job |
-| Service có autoscaling nhiều replica | TTL tính theo startup delay | 1 cho từng replica nếu phát riêng | Cấp credential mới cho mỗi instance |
-| Service dài hạn, tự restart | Chỉ TTL ngắn khi có broker/rotation | Phụ thuộc cơ chế phát lại | Có đường nhận SecretID mới khi restart/login lại |
-| Service tự pull SecretID bằng bootstrap token | TTL ngắn có thể phù hợp | 1 nếu pull luôn cấp mới | Quản lý TTL/ACL của **bootstrap token** riêng |
-| Lab học cách kiểm tra TTL/use-count | 1–5 phút | 2–3 | Dùng dữ liệu giả, không dùng token production |
+| CI/CD job receiving credentials just-in-time | Shorter than job lifetime if login happens immediately | Usually 1 | Provisioner issues per-job SecretID and monitors queue delay |
+| One-shot worker with login retries | Enough for expected retry window | 1 if broker re-issues fast, or a few controlled uses | Never share one SecretID across multiple jobs |
+| Autoscaling service with multiple replicas | TTL sized for startup delay | 1 per replica if issued individually | Issue fresh credentials for each instance |
+| Long-running, self-restarting service | Short TTL only when paired with broker/rotation | Depends on re-issuance mechanism | Must have a path to receive new SecretIDs on restart/re-login |
+| Service pulling SecretID via bootstrap token | Short TTL can work well | 1 if pull always mints a fresh one | Manage the **bootstrap token's** TTL/ACL separately |
+| Lab practicing TTL/use-count checks | 1–5 minutes | 2–3 | Use dummy data; never use production tokens |
 
-Tư duy chọn tham số:
+Parameter selection mindset:
 
-1. Đo **độ trễ cấp → nhận → login** ở percentile cao của CI, orchestrator và mạng để đặt TTL đủ cho startup.
-2. Đếm số lần login cần trong vòng đời credential, kể cả retry, restart và replica. Đừng nhầm với số request đọc secrets.
-3. Xác định ai có thể **phát SecretID mới** và cơ chế cung cấp lại khi hỏng mạng hoặc token hết hạn.
-4. Áp dụng **CIDR và policy tối thiểu** cho cả giai đoạn login lẫn client token khi hạ tầng cho phép.
-5. Theo dõi lỗi phân biệt TTL, hết lượt, credential sai, CIDR và token expired; tránh log SecretID.
-6. Thử tình huống secret đã dùng hết trước khi chọn số lượt 1 cho service không có kênh cấp phát lại.
+1. Measure high-percentile **issue → delivery → login latency** across CI, orchestrator, and network to size startup TTL safely.
+2. Count expected logins over the credential's lifetime, including retries, restarts, and replicas. Do not confuse this with secret read request counts.
+3. Identify who can **issue new SecretIDs** and how replenishment works on network failures or token expiration.
+4. Apply **CIDR and least-privilege policies** to both login and client tokens where infrastructure permits.
+5. Monitor errors distinguishing TTL expiration, use exhaustion, bad credentials, CIDR blocks, and expired tokens; avoid logging SecretIDs.
+6. Test credential exhaustion before picking 1 use for any service lacking a re-issuance channel.
 
-Nếu một ứng dụng đã có Kubernetes Auth hoặc cloud workload identity phù hợp, đánh giá sử dụng phương thức xác thực gốc thay vì quản lý SecretID dài hạn không có rotation.
+If an application already has suitable Kubernetes Auth or cloud workload identity, evaluate using the native auth method instead of managing long-lived SecretIDs without rotation.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnosis
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Cách xác định |
+| Symptom | Causes to Check | How to Pinpoint |
 | --- | --- | --- |
-| AppRole login thành công ban đầu, restart sau vài phút lỗi | SecretID hết TTL hoặc hết lượt | Tra cứu credential qua accessor bởi provisioner; kiểm tra timeline deploy/login |
-| Một replica login được, replica khác lỗi | Nhiều replica dùng chung SecretID ít lượt | Xem nơi phân phối credential, cấp SecretID riêng theo instance |
-| Login bị từ chối ngay dù SecretID mới phát | RoleID/SecretID không thuộc cùng role, sai mount, CIDR chặn, hoặc payload sai | Kiểm tra role, endpoint, IP Vault nhìn thấy và thông tin phát credential |
-| Đã tăng `secret_id_num_uses` nhưng credential cũ vẫn lỗi | SecretID cũ đã hết lượt/hết hạn | Phát credential mới; không xem cập nhật role là hồi sinh SecretID |
-| Đăng nhập được nhưng `VaultTemplate` trả 403 | Client token thiếu policy, sai ACL path KV v2, token-bound CIDR hoặc token hết hiệu lực | Tách lỗi login khỏi lỗi yêu cầu KV, xem policy/path và token metadata |
-| Client token dùng được vài lần rồi lỗi | `token_num_uses` quá thấp hoặc token hết TTL | Kiểm tra token config và `SessionManager`, không vội tăng use-count SecretID |
-| `SecretId.wrapped(...)` lỗi khi restart | Wrapping token cũ đã unwrap | Phát SecretID và wrapper mới cho instance |
-| `SecretId.pull(...)` không phát được SecretID mới | Bootstrap token hết TTL/lượt hoặc thiếu `update` | Kiểm tra bootstrap ACL trên `secret-id` endpoint |
-| Accessor lookup không thấy credential | SecretID đã hết TTL, hết lượt, bị destroy hoặc sai role/accessor | Kiểm tra sự kiện cấp/hủy và audit logs; không lộ SecretID thô để debug |
-| Client token vẫn truy cập được sau khi destroy SecretID | Hai vòng đời độc lập | Thu hồi token đã cấp riêng nếu yêu cầu ứng phó sự cố |
+| AppRole login works initially, fails on restart minutes later | SecretID expired or uses exhausted | Provisioner looks up credential via accessor; inspect deploy/login timeline |
+| One replica logs in, another replica fails | Multiple replicas share a low-use SecretID | Audit credential distribution; issue per-instance SecretIDs |
+| Login rejected immediately despite newly issued SecretID | RoleID/SecretID belong to different roles, wrong mount, blocked CIDR, or bad payload | Inspect role, endpoint, IP observed by Vault, and issuance details |
+| Increased `secret_id_num_uses` on role, yet old credential still fails | Old SecretID already exhausted/expired | Issue a fresh credential; updating the role does not revive old SecretIDs |
+| Login succeeds, but `VaultTemplate` returns 403 | Client token lacks policy, wrong KV v2 ACL path, token-bound CIDR, or invalid token | Separate login failure from KV request failure; check policies/path and token metadata |
+| Client token works a few times, then fails | `token_num_uses` too low or token TTL expired | Inspect token config and `SessionManager`; do not reflexively raise SecretID uses |
+| `SecretId.wrapped(...)` fails on restart | Old wrapping token already unwrapped | Issue a new SecretID and new wrapper for the instance |
+| `SecretId.pull(...)` cannot generate a new SecretID | Bootstrap token TTL/uses exhausted or missing `update` | Inspect bootstrap ACL on the `secret-id` endpoint |
+| Accessor lookup finds no credential | SecretID TTL expired, exhausted, destroyed, or wrong role/accessor | Check issuance/destruction events and audit logs; never expose raw SecretID to debug |
+| Client token still works after SecretID is destroyed | Two independent lifecycles | Revoke issued tokens separately if required by incident response |
 
-Cách điều tra theo **thứ tự request**:
+Investigate in **request order**:
 
-1. `POST .../secret-id`: provisioner có tạo được credential mới không?
-2. Nếu response-wrap: `POST sys/wrapping/unwrap` có nhận được SecretID và wrapper còn TTL không?
-3. `POST auth/approle/login`: SecretID đúng role, còn TTL/lượt, đáp ứng CIDR không?
-4. `GET secret/data/...`: client token có policy và còn TTL hợp lệ không?
-5. Nếu lỗi xuất hiện sau thời gian dài: kiểm tra token renewal và lộ trình re-authentication.
+1. `POST .../secret-id`: can the provisioner generate a new credential?
+2. If response-wrapped: did `POST sys/wrapping/unwrap` return a SecretID while the wrapper still had TTL?
+3. `POST auth/approle/login`: does the SecretID match the role, have TTL/uses remaining, and satisfy CIDRs?
+4. `GET secret/data/...`: does the client token have the right policy and valid TTL?
+5. If failures appear after running for a long time: inspect token renewal and the re-authentication path.
 
-Vault audit logs giúp nhận biết giai đoạn lỗi, nhưng không ghi trực tiếp SecretID, RoleID, client token, wrapping token hay dữ liệu secret vào log/trace/metric labels của ứng dụng.
+Vault audit logs help identify the failing stage, but never write SecretIDs, RoleIDs, client tokens, wrapping tokens, or secret payloads into application logs, traces, or metric labels.
 
-## 12. Kiểm thử tích hợp có ý nghĩa
+## 12. Meaningful Integration Testing
 
-Một môi trường Vault dev/test riêng hoặc Testcontainers có thể dùng để tạo role, policy và SecretID giả cho từng test. Không chia sẻ SecretID giữa các test có quota lượt dùng, vì thứ tự chạy sẽ ảnh hưởng kết quả.
+An isolated dev/test Vault instance or Testcontainers can create roles, policies, and dummy SecretIDs per test. Do not share use-limited SecretIDs across tests because execution order would affect outcomes.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| **Login thành công** | SecretID mới phát, TTL/lượt đủ dùng | AppRole cấp client token và `VaultTemplate` đọc KV |
-| **Hết lượt trước TTL** | `num_uses=2`, login thành công hai lần | Lần login thứ ba với cùng SecretID bị từ chối |
-| **Hết TTL trước lần dùng đầu** | `ttl=30s`, để credential hết hạn trước login | Login bị từ chối dù chưa tiêu thụ lượt |
-| **Giới hạn riêng nhỏ hơn role** | Role TTL 5m/3 lượt; phát TTL 2m/1 lượt | Credential được phát với giới hạn riêng và login tối đa 1 lần |
-| **Yêu cầu vượt giới hạn role** | Role TTL 5m/3 lượt; cố phát TTL 10m/4 lượt | Vault từ chối giới hạn không hợp lệ |
-| **Destroy qua accessor** | Tạo SecretID, lưu accessor, destroy trước login | Login bằng SecretID đó thất bại |
-| **Token đã cấp trước destroy** | Login thành công, sau đó destroy SecretID | Token cũ vẫn chịu TTL/policy riêng; đọc KV nếu còn hợp lệ |
-| **Policy chỉ read KV** | AppRole token đọc được secret | Thao tác update KV bị 403 |
-| **Client token quota quá thấp** | `token_num_uses` hữu hạn nhỏ | Đọc KV liên tục có thể hết quota token dù SecretID còn TTL |
-| **Provided khi restart** | `SecretId.provided` đã hết lượt | Khởi động lại thất bại nếu chưa cấp credential mới |
-| **Pull khi restart** | Bootstrap token còn hiệu lực, ACL đủ | Có thể xin SecretID mới và đăng nhập lại |
-| **Wrapped khi restart** | Dùng lại wrapping token đã unwrap | Unwrap lần sau thất bại; cần wrapper mới |
-| **CIDR không khớp** | Workload tới Vault từ egress IP ngoài dải | Đăng nhập hoặc dùng client token bị chặn theo loại ràng buộc |
+| **Login succeeds** | Newly issued SecretID with enough TTL/uses | AppRole issues client token and `VaultTemplate` reads KV |
+| **Exhausted before TTL** | `num_uses=2`, log in successfully twice | Third login with the same SecretID is rejected |
+| **TTL expires before first use** | `ttl=30s`, let credential expire before login | Login rejected even with zero uses consumed |
+| **Tighter individual limits than role** | Role 5m TTL / 3 uses; issue 2m TTL / 1 use | Credential issued with tighter limits and allows at most 1 login |
+| **Request exceeding role limits** | Role 5m TTL / 3 uses; try issuing 10m TTL / 4 uses | Vault rejects invalid limits |
+| **Destroy via accessor** | Create SecretID, save accessor, destroy before login | Login with that SecretID fails |
+| **Token issued before destroy** | Log in successfully, then destroy SecretID | Old token keeps its own TTL/policy; reads KV while valid |
+| **Read-only KV policy** | AppRole token can read secret | KV update operation gets 403 |
+| **Client token quota too low** | Small finite `token_num_uses` | Repeated KV reads exhaust token quota even while SecretID has TTL left |
+| **Provided on restart** | Exhausted `SecretId.provided` | Restart fails unless fresh credentials are issued |
+| **Pull on restart** | Bootstrap token valid with sufficient ACL | Requests a fresh SecretID and logs in again |
+| **Wrapped on restart** | Reuse already-unwrapped wrapping token | Subsequent unwrap fails; fresh wrapper needed |
+| **CIDR mismatch** | Workload calls Vault from outside allowed egress CIDR | Login or client token usage is blocked per constraint type |
 
-Để test hành vi thật của Spring Vault, tạo Spring Context với `AuditVaultConfig` và gọi `AuditConsumerSecrets.greeting()`. Kiểm tra kết quả đọc được `hello-vault` bằng token ứng dụng, rồi thay credential/ACL theo từng case. Test chỉ kiểm tra builder khác null sẽ **không chứng minh** TTL, số lượt và ACL của Vault hoạt động đúng.
+To test real Spring Vault behavior, start a Spring Context with `AuditVaultConfig` and call `AuditConsumerSecrets.greeting()`. Verify that `hello-vault` is read with the application token, then vary credentials/ACLs per test case. Tests that only assert a builder is non-null **do not prove** that Vault TTLs, use counts, and ACLs work properly.
 
-### Bộ câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** SecretID có TTL 5 phút và `num_uses=1`. Sau một lần login thành công ở phút thứ nhất, ứng dụng gọi KV 20 lần qua cùng client token. Những request KV có nhất thiết tiêu hao thêm lượt SecretID không?
+**Question 1.** A SecretID has a 5-minute TTL and `num_uses=1`. After one successful login in the first minute, the application calls KV 20 times with the same client token. Do those KV requests consume additional SecretID uses?
 
-**Câu 2.** SecretID được phát lúc 09:00, TTL 2 phút, chưa từng dùng. Đến 09:03, ứng dụng lần đầu gọi login. Vì sao đăng nhập có thể thất bại?
+**Question 2.** A SecretID was issued at 09:00 with a 2-minute TTL and never used. At 09:03, the application calls login for the first time. Why might login fail?
 
-**Câu 3.** Người vận hành destroy SecretID qua accessor sau khi service đã login. Vì sao việc destroy này chưa đủ để đảm bảo một client token nghi bị lộ sẽ không đọc dữ liệu nữa?
+**Question 3.** An operator destroys the SecretID via its accessor after the service has already logged in. Why is destroying it not enough to ensure a suspected compromised client token can no longer read data?
 
-**Câu 4.** Hai replica cùng nhận một SecretID có `num_uses=1`. Replica thứ hai bị từ chối. Giải pháp nào phù hợp hơn việc tắt giới hạn lượt dùng cho toàn bộ role?
+**Question 4.** Two replicas receive the same SecretID with `num_uses=1`. The second replica is rejected. What solution is better than disabling usage limits across the entire role?
 
-**Câu 5.** Service dùng `SecretId.pull(initialToken)` và mỗi SecretID chỉ login một lần. Tại sao service vẫn có thể gặp lỗi khi re-authentication dù Vault có thể sinh SecretID mới?
+**Question 5.** A service uses `SecretId.pull(initialToken)` and each SecretID allows only one login. Why can the service still fail during re-authentication even though Vault can generate new SecretIDs?
 
-**Tiêu chí hoàn thành:** người học tính đúng giới hạn TTL/lượt, giải thích ba vòng đời SecretID/wrapping token/client token, tự tạo và tra cứu/hủy SecretID qua accessor, cấu hình Spring Vault đọc KV v2 theo policy tối thiểu, và xây được quy trình cấp credential mới khi restart/rotation.
+**Completion criteria:** the learner accurately calculates TTL/use limits, explains the three lifecycles of SecretID/wrapping token/client token, creates and looks up/destroys SecretIDs via accessor, configures Spring Vault to read KV v2 under least privilege, and designs a fresh credential issuance workflow for restarts and rotation.
 
-## Tài liệu tham khảo
+## References
 
 - [HashiCorp Vault — AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle)
-- [HashiCorp Vault — AppRole HTTP API: role options, SecretID issuance và accessor](https://developer.hashicorp.com/vault/api-docs/auth/approle)
+- [HashiCorp Vault — AppRole HTTP API: role options, SecretID issuance, and accessor](https://developer.hashicorp.com/vault/api-docs/auth/approle)
 - [HashiCorp Vault — Best practices for AppRole authentication](https://developer.hashicorp.com/vault/docs/auth/approle/approle-pattern)
-- [HashiCorp Vault — Tokens, TTL và renewal](https://developer.hashicorp.com/vault/docs/concepts/tokens)
+- [HashiCorp Vault — Tokens, TTL, and renewal](https://developer.hashicorp.com/vault/docs/concepts/tokens)
 - [HashiCorp Vault — Response wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping)
 - [Spring Vault — Authentication Methods / AppRole](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — Imperative VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)

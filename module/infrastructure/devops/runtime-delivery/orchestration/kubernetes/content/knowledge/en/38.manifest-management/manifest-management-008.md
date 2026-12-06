@@ -1,108 +1,108 @@
-# Quản lý phụ thuộc tài nguyên và chờ điều kiện thực tế thay vì chỉ dựa vào thứ tự tệp
+# Managing Resource Dependencies and Waiting on Real Conditions Instead of File Order
 
-Một thư mục manifest có các tệp `00-namespace.yaml`, `10-config.yaml`, `20-database.yaml`, `30-api.yaml` và `40-ingress.yaml` trông có vẻ đã định nghĩa thứ tự triển khai. Tuy nhiên, Kubernetes là hệ thống **đối chiếu trạng thái mong muốn một cách bất đồng bộ**. Lệnh `kubectl apply` trả về thành công chủ yếu nói rằng API server đã chấp nhận thay đổi; nó **không** cam kết database đã khởi động, PersistentVolumeClaim (PVC) đã gắn volume, endpoint của Service đã sẵn sàng, hay Ingress đã phục vụ HTTPS đúng.
+A manifest directory containing `00-namespace.yaml`, `10-config.yaml`, `20-database.yaml`, `30-api.yaml`, and `40-ingress.yaml` looks like it defines a deployment order. However, Kubernetes is an **asynchronous desired-state reconciliation system**. `kubectl apply` returning success primarily means the API server accepted the change; it **does not** guarantee the database started, PersistentVolumeClaims (PVCs) attached volumes, Service endpoints became ready, or Ingress is serving HTTPS cleanly.
 
-Ví dụ, API server có thể chấp nhận Deployment của ứng dụng chỉ trong vài phần giây. Sau đó scheduler mới tìm Node; kubelet kéo image; CSI xử lý attach/mount; container kết nối database; readiness probe mới báo thành công. Khi các điều kiện này chưa thỏa, tệp đứng “sau” trong danh sách vẫn có thể tạo thành công nhưng ứng dụng không hoạt động.
+For example, the API server can accept an application Deployment in fractions of a second. Only afterward does the scheduler pick a Node, kubelet pull the image, CSI attach/mount storage, the container connect to the database, and the readiness probe pass. While those steps remain incomplete, files listed "later" may still be created successfully while the application itself fails to function.
 
-Bài thuộc chương **Quản lý manifest** của module Kubernetes. Mục tiêu là chuyển từ tư duy **“apply đúng thứ tự tên tệp”** sang **“khai báo phụ thuộc, có health signal đo được, chờ condition đúng và triển khai có khả năng retry/khôi phục”**. Những nguyên tắc này áp dụng từ Pod, Deployment, Service và storage đến CRD/operator, RBAC, HPA, networking, Helm, Kustomize và GitOps. Ví dụ chỉ minh họa với namespace `demo`, ứng dụng `orders-api` và các tên tài nguyên giả định; mọi lệnh thay đổi chỉ nên chạy trong môi trường được cấp phép.
+This lesson belongs to the **Manifest Management** chapter of the Kubernetes module. The objective is shifting from **"apply files in filename order"** to **"declare dependencies, measure health signals, wait on real conditions, and deploy with retry/recovery capabilities."** These principles span Pods, Deployments, Services, storage, CRDs/operators, RBAC, HPA, networking, Helm, Kustomize, and GitOps. Examples use illustrative namespace `demo`, app `orders-api`, and hypothetical resource names; run mutating commands only in authorized environments.
 
-## 1. Phân biệt bốn mốc của một tài nguyên
+## 1. Distinguishing Four Milestones of a Resource
 
-### 1.1. Tạo thành công không có nghĩa sử dụng được
+### 1.1. Created Successfully Does Not Mean Usable
 
 ```mermaid
 flowchart LR
-    A["Manifest được gửi"] --> B["API server chấp nhận / lưu desired state"]
-    B --> C["Controller quan sát generation mới"]
-    C --> D["Scheduler, kubelet, CSI, add-on reconcile"]
-    D --> E["Status / Conditions cho thấy Ready hoặc Complete"]
-    E --> F["Smoke test chứng minh chức năng thật"]
-    B -.-> G["Apply thành công chỉ xác nhận bước này"]
+    A["Manifest submitted"] --> B["API server accepts / persists desired state"]
+    B --> C["Controller observes new generation"]
+    C --> D["Scheduler, kubelet, CSI, add-ons reconcile"]
+    D --> E["Status / Conditions show Ready or Complete"]
+    E --> F["Smoke test proves real functionality"]
+    B -.-> G["Successful apply confirms only this step"]
 ```
 
-Tùy loại tài nguyên, cần tách:
+Depending on resource type, separate:
 
-| Mốc | Ý nghĩa | Cách kiểm chứng |
+| Milestone | Meaning | How to Verify |
 | --- | --- | --- |
-| **API accepted** | Manifest hợp lệ với API/admission và đã được lưu | `kubectl apply`/`kubectl get`, lỗi validation/RBAC/webhook |
-| **Controller observed** | Controller đã đọc phiên bản mong muốn mới | `status.observedGeneration` nếu resource/controller có cung cấp; log reconcile |
-| **Controller-reported state** | Controller tuyên bố một điều kiện như Available, Ready, Complete | `kubectl get/describe -o yaml`, `kubectl wait` với condition phù hợp |
-| **Functional readiness** | Thành phần thật sự làm được nhiệm vụ cần thiết | HTTP/gRPC smoke test, DNS, EndpointSlice, kiểm tra DB/CSI/I/O, metric nghiệp vụ |
+| **API accepted** | Manifest passed API/admission validation and was persisted | `kubectl apply`/`kubectl get`, checking validation/RBAC/webhook errors |
+| **Controller observed** | Controller read the new desired revision | `status.observedGeneration` if provided by the resource/controller; reconcile logs |
+| **Controller-reported state** | Controller asserts a condition such as `Available`, `Ready`, `Complete` | `kubectl get/describe -o yaml`, `kubectl wait` on the appropriate condition |
+| **Functional readiness** | Component actually performs its intended job | HTTP/gRPC smoke tests, DNS, EndpointSlices, DB/CSI/I/O checks, business metrics |
 
-Không phải mọi resource đều có `Ready=True`. Namespace thường có `status.phase`; CRD có `Established`; Deployment có các condition `Available`/`Progressing`; Job có `Complete` hoặc `Failed`; PVC có phase `Bound`. Service nói chung **không có một condition Ready chuẩn** thể hiện backend đã hoạt động. Hãy chọn phép kiểm đúng **theo loại và mục tiêu**, không dùng `kubectl wait --for=condition=Ready` cho mọi thứ.
+Not every resource has `Ready=True`. Namespaces have `status.phase`; CRDs have `Established`; Deployments expose `Available`/`Progressing` conditions; Jobs use `Complete` or `Failed`; PVCs report phase `Bound`. Services generally **have no standard Ready condition** indicating live backends work. Choose checks matching **the resource kind and goal**, rather than running `kubectl wait --for=condition=Ready` blindly on everything.
 
-### 1.2. Vì sao thứ tự tệp không đủ?
+### 1.2. Why Filename Ordering Is Insufficient
 
-Các điểm dễ nhầm:
+Common misconceptions:
 
-- **Tên tệp không phải cơ chế scheduling của Kubernetes.** Đặt `01-`, `02-` không buộc kube-controller-manager, kubelet hay CSI thực hiện theo trình tự đó.
-- `kubectl apply -f directory/` là thao tác gửi manifest; không tự chờ Deployment `Available` hoặc Job `Complete` theo dependency nghiệp vụ. Không dựa vào thứ tự duyệt tệp hoặc YAML document làm bảo đảm về health.
-- Trong **một tệp nhiều tài liệu** (`---`), manifest có thể được API tiếp nhận theo trình tự xử lý của client, nhưng việc tài nguyên trước đã được ghi không có nghĩa controller đã hoàn thành.
-- Một **Service có thể được tạo trước Pod**; điều đó hợp lệ. Service sẽ khám phá endpoint khi Pod phù hợp và sẵn sàng. Không phải mọi dependency đều yêu cầu “apply parent trước child”.
-- Nhiều dependency chỉ tồn tại ở **runtime**, ví dụ Pod truy cập database, quyền cloud IAM, Secret đến từ external store hoặc DNS ngoài. API server thường không thể kiểm tra tất cả ngay lúc nhận manifest.
+- **Filenames are not a Kubernetes scheduling mechanism.** Prefixing `01-`, `02-` does not compel kube-controller-manager, kubelet, or CSI to execute in that sequence.
+- `kubectl apply -f directory/` submits manifests; it does not wait for Deployments to become `Available` or Jobs `Complete` per business dependencies. Never rely on file traversal order or YAML document order as a health guarantee.
+- Within a **multi-document file** (`---`), manifests may be sent to the API sequentially by the client, yet persisting an earlier resource does not mean its controller finished reconciling.
+- A **Service can be created before Pods**; that is completely valid. The Service discovers endpoints once matching Pods become ready. Not all dependencies require "parent before child" apply ordering.
+- Many dependencies exist only at **runtime**, such as Pods reaching a database, cloud IAM permissions, Secrets synced from external stores, or external DNS. The API server cannot validate all of these when accepting manifests.
 
-**Nguyên tắc:** thứ tự apply chỉ giải quyết phần phụ thuộc có tính **API/admission prerequisite**. Phụ thuộc về khả dụng và nghiệp vụ cần controller, probes, wait condition, retry và smoke test phù hợp.
+**Rule:** apply order solves only **API/admission prerequisites**. Availability and business dependencies require controllers, probes, wait conditions, retries, and smoke tests.
 
-## 2. Phân loại phụ thuộc: cần có object, cần controller hay cần chức năng?
+## 2. Classifying Dependencies: Object Existence, Controller Progress, or Functionality?
 
-### 2.1. Bốn nhóm phụ thuộc
+### 2.1. Four Dependency Categories
 
-| Nhóm | Ví dụ | Gate nên dùng |
+| Category | Examples | Gate to Use |
 | --- | --- | --- |
-| **API discovery / schema** | Custom Resource (CR) chỉ hợp lệ sau khi CustomResourceDefinition (CRD) được đăng ký | Chờ CRD `Established`, discovery cập nhật rồi thử áp CR |
-| **Đối tượng và quyền** | Pod dùng Secret/ConfigMap; operator cần ServiceAccount/RBAC; Ingress trỏ Service | Đảm bảo object và quyền thực sự tồn tại, reference chính xác |
-| **Controller reconcile / infrastructure** | Deployment tạo Pod, Job chạy migration, PVC provision/attach, LoadBalancer cấp địa chỉ | Chờ condition/phase của controller và Event phù hợp; tính đến các trường hợp chờ hợp lệ |
-| **Runtime / nghiệp vụ** | API cần database nhận kết nối, TLS hợp lệ, broker/quorum khỏe, endpoint truy cập được | Probe, init check có timeout, readiness và smoke test end-to-end |
+| **API discovery / schema** | Custom Resource (CR) is valid only after CustomResourceDefinition (CRD) is registered | Wait for CRD `Established`, verify discovery, then apply CR |
+| **Objects and permissions** | Pod uses Secret/ConfigMap; operator needs ServiceAccount/RBAC; Ingress targets Service | Confirm objects and permissions exist and references match |
+| **Controller reconcile / infrastructure** | Deployment creates Pods, Job runs migration, PVC provisions/attaches, LoadBalancer allocates IP | Wait on controller conditions/phases and Events; account for valid wait states |
+| **Runtime / business logic** | API needs database accepting connections, valid TLS, healthy broker/quorum, reachable endpoints | Probes, bounded init checks, readiness, and end-to-end smoke tests |
 
-Một resource có thể thuộc nhiều nhóm. Ví dụ cài operator:
+A single resource can span multiple categories. For example, installing an operator:
 
-1. CRD cần được đăng ký.
-2. ServiceAccount/RBAC và Deployment operator cần được tạo.
-3. Operator phải chạy, cache sync và bắt đầu reconcile.
-4. Nếu operator dùng admission/conversion webhook, Service, EndpointSlice và chứng chỉ webhook phải sẵn sàng.
-5. CR mới chỉ thực sự được xử lý khi controller đọc và cập nhật status/children.
-6. Child workload sau đó lại cần Node, CNI, CSI, image, Secret và dependency ứng dụng.
+1. The CRD must be registered.
+2. ServiceAccount/RBAC and operator Deployment must be created.
+3. The operator must run, sync its cache, and begin reconciling.
+4. If the operator uses admission/conversion webhooks, the webhook Service, EndpointSlices, and TLS certificates must be ready.
+5. New CRs are processed only after the controller reads them and updates status/children.
+6. Child workloads still need Nodes, CNI, CSI, images, Secrets, and application dependencies.
 
-### 2.2. Lập đồ thị DAG thay vì viết “tệp A trước tệp B”
+### 2.2. Modeling a DAG Instead of "File A Before File B"
 
 ```mermaid
 flowchart TD
-    NS["Namespace demo"] --> CM["ConfigMap cấu hình"]
+    NS["Namespace demo"] --> CM["ConfigMap config"]
     NS --> SA["ServiceAccount + RBAC"]
-    NS --> PVC["PVC dữ liệu"]
-    SC["StorageClass / CSI sẵn sàng"] -.-> PVC
+    NS --> PVC["Data PVC"]
+    SC["StorageClass / CSI ready"] -.-> PVC
     PVC --> DB["Stateful database"]
     CM --> DB
-    DB --> DBREADY["Database thật sự nhận kết nối"]
-    NS --> JOB["Job schema migration"]
+    DB --> DBREADY["Database accepts connections"]
+    NS --> JOB["Schema migration Job"]
     DBREADY --> JOB
-    JOB --> DONE["Job Complete / schema đã tương thích"]
+    JOB --> DONE["Job Complete / schema compatible"]
     CM --> API["Deployment orders-api"]
     SA --> API
     DONE --> API
     API --> RDY["Pods Ready"]
-    SVC["Service orders-api"] --> EPS["EndpointSlice có backend Ready"]
+    SVC["Service orders-api"] --> EPS["EndpointSlice has Ready backends"]
     RDY --> EPS
     EPS --> INGRESS["Ingress/Gateway route"]
-    INGRESS --> TEST["Smoke test từ client được phép"]
+    INGRESS --> TEST["Smoke test from authorized client"]
 ```
 
-Đây là **đồ thị ý niệm**, không phải dependency engine mặc định của Kubernetes. Một số resource như Service có thể tạo sớm và để controller cập nhật endpoints về sau; một số gate như “database kết nối được” không có object Kubernetes biểu diễn trực tiếp.
+This is a **conceptual graph**, not a built-in Kubernetes dependency engine. Some resources like Services can be created early while controllers populate endpoints later; some gates like "database accepts connections" have no native Kubernetes object representing them directly.
 
-Để tránh phụ thuộc vòng tròn, hãy hỏi: ai tạo object nào, ai chờ điều kiện nào và **điều kiện đó có bao giờ đạt nếu thành phần đang chờ chưa chạy không?** Ví dụ một webhook chặn mọi thao tác tạo Pod trong khi chính Pod phục vụ webhook chưa được tạo là vòng phụ thuộc bootstrap cần thiết kế cẩn trọng.
+To avoid circular dependencies, ask: what creates each object, what waits on which condition, and **can that condition ever be satisfied if the waiting component has not started yet?** For instance, an admission webhook blocking all Pod creations while the webhook's own Pod has not been created yet forms a bootstrap deadlock requiring careful design.
 
-### 2.3. Tách phụ thuộc “hard” và “soft”
+### 2.3. Separating "Hard" and "Soft" Dependencies
 
-- **Hard prerequisite:** nếu chưa có, bước sau không thể được chấp nhận hoặc sẽ sai nghiêm trọng, ví dụ CRD chưa có mà apply CR, migration bắt buộc trước khi app mới đọc schema.
-- **Runtime dependency có thể chờ:** app chờ database khởi động; có thể xử lý bằng retry/backoff, readiness và startup probe thay vì orchestrator đứng chờ vô hạn.
-- **Soft/optional dependency:** cache hoặc metrics phụ trợ không nhất thiết ngăn app nhận mọi traffic, tùy cam kết dịch vụ. Không đưa tất cả dependency vào liveness khiến cả cụm restart khi dịch vụ ngoài chậm.
-- **External dependency:** cloud load balancer, domain DNS, storage backend và hệ thống cấp credential cần quy trình kiểm chứng riêng vì không có condition chuẩn từ Kubernetes.
+- **Hard prerequisite:** without it, the next step is rejected or breaks severely—for example, applying a CR before its CRD exists, or a required migration before the new app reads the schema.
+- **Waitable runtime dependency:** the app waits for a database to start; handle with retry/backoff, readiness, and startup probes instead of stalling orchestrators indefinitely.
+- **Soft/optional dependency:** auxiliary caches or metrics need not block all user traffic depending on service SLAs. Never wire external dependencies into liveness probes such that downstream slowness restarts every Pod simultaneously.
+- **External dependency:** cloud load balancers, DNS records, storage backends, and external credential systems require custom verification since Kubernetes provides no built-in condition for them.
 
-Phụ thuộc cần được mô tả bằng **điều kiện thành công quan sát được**, không phải bằng “sleep 30 giây”.
+Express dependencies as **observable success conditions**, never as `sleep 30`.
 
-## 3. Đọc status và conditions đúng cách
+## 3. Reading Status and Conditions Accurately
 
-### 3.1. Công cụ đọc state cơ bản
+### 3.1. Basic State Inspection Commands
 
 ```bash
 kubectl config current-context
@@ -113,17 +113,17 @@ kubectl -n demo describe deployment orders-api
 kubectl -n demo get deployment orders-api -o yaml
 ```
 
-Không mặc định namespace/tài nguyên có sẵn; các lệnh là ví dụ. Khi ứng dụng có nhiều loại workload, quan sát theo **object UID**, owner reference và generation để tránh nhầm phiên bản đã bị thay thế.
+Do not assume namespaces or resources pre-exist; these commands are examples. When applications span multiple workload types, inspect by **object UID**, owner references, and generation so stale versions are not confused with current ones.
 
-### 3.2. Generation và observedGeneration
+### 3.2. `generation` and `observedGeneration`
 
-Nhiều controller công bố:
+Many controllers expose:
 
-- `metadata.generation`: thế hệ mong muốn của object (thường thay khi `spec` thay đổi).
-- `status.observedGeneration`: thế hệ mà controller nói đã quan sát.
-- `status.conditions`: trạng thái tổng hợp kèm `type`, `status`, `reason`, `message`, `lastTransitionTime`; một số condition có trường `observedGeneration` riêng.
+- `metadata.generation`: desired configuration generation (typically incremented when `spec` changes).
+- `status.observedGeneration`: generation last observed by the controller.
+- `status.conditions`: summary states including `type`, `status`, `reason`, `message`, and `lastTransitionTime`; some conditions include their own `observedGeneration`.
 
-Ví dụ một Deployment vừa được sửa:
+Example of a recently updated Deployment:
 
 ```yaml
 metadata:
@@ -137,40 +137,40 @@ status:
       reason: MinimumReplicasAvailable
 ```
 
-Dù có `Available=True`, controller có thể **chưa quan sát generation 7**; trạng thái có thể phản ánh phiên bản cũ. Vì vậy một gate đáng tin nên yêu cầu controller đã quan sát desired generation **và** condition/số replica phù hợp. Lệnh `kubectl rollout status` thường thuận tiện cho Deployment, nhưng vẫn cần smoke test nghiệp vụ sau đó.
+Even with `Available=True`, the controller **has not yet observed generation 7**; the reported status reflects an older generation. A trustworthy gate requires the controller to have observed the desired generation **and** met target conditions/replica counts. `kubectl rollout status` is convenient for Deployments, though functional smoke tests remain necessary afterward.
 
-Không phải mọi API group/CRD đều có `status.observedGeneration`. Không viết script đọc field không tồn tại rồi mặc định giá trị rỗng là đã sẵn sàng.
+Not every API group or CRD populates `status.observedGeneration`. Never write scripts reading nonexistent fields and treating empty strings as ready.
 
-### 3.3. `kubectl wait` và giới hạn của nó
+### 3.3. `kubectl wait` and Its Limitations
 
-`kubectl wait` có thể chờ resource **đã tồn tại** đạt một condition hoặc một giá trị JSONPath cụ thể. Cú pháp thường dùng:
+`kubectl wait` waits for an **existing** resource to reach a specific condition or JSONPath value. Common syntax:
 
 ```bash
-# Đợi CRD được đăng ký:
+# Wait for CRD registration:
 kubectl wait --for=condition=Established \
   crd/widgets.example.io --timeout=90s
 
-# Đợi một Pod có Ready=True:
+# Wait for a Pod with Ready=True:
 kubectl -n demo wait --for=condition=Ready \
   pod -l app=orders-api --timeout=180s
 
-# Đợi Job đã Complete:
+# Wait for Job completion:
 kubectl -n demo wait --for=condition=Complete \
   job/schema-migrate --timeout=300s
 
-# Ví dụ kiểm tra phase của PVC, nếu phù hợp với workload:
+# Example checking PVC phase where appropriate for workload:
 kubectl -n demo wait --for=jsonpath='{.status.phase}'=Bound \
   pvc/data-orders --timeout=180s
 ```
 
-**Hai cảnh báo:**
+**Two warnings:**
 
-1. `kubectl wait` không phải engine phụ thuộc tổng quát. Nó không tự tìm/create resource, không xác nhận app logic và không kiểm tra được tình trạng ngoài API nếu không có status biểu diễn.
-2. Chờ PVC `Bound` không đúng cho mọi giai đoạn: `volumeBindingMode: WaitForFirstConsumer` có thể giữ PVC Pending **theo thiết kế** cho đến khi có Pod tiêu thụ và được scheduler xét topology. Gate “PVC Bound trước khi tạo consumer Pod” có thể gây deadlock.
+1. `kubectl wait` is not a general dependency engine. It cannot create missing resources, validate app logic, or inspect out-of-cluster states lacking API status representation.
+2. Waiting for PVC `Bound` is wrong at certain stages: `volumeBindingMode: WaitForFirstConsumer` intentionally keeps a PVC `Pending` **by design** until a consumer Pod exists and the scheduler picks a topology. A gate requiring "PVC Bound before creating consumer Pod" causes deadlock.
 
-Với label selector, tập Pod được chọn và trạng thái của Pod có thể thay đổi trong rollout. Cần hiểu resource đang được chờ, cách selector hoạt động trong phiên bản client và liệu Pod mới có tiếp tục được tạo hay không. Đối với Deployment, dùng `kubectl rollout status` hoặc kiểm tra Deployment conditions thường tốt hơn chờ một tập Pod tên thay đổi.
+With label selectors, matched Pods and their statuses shift during rollouts. Understand which resource you are waiting on, how selectors behave in your client version, and whether new Pods are still being created. For Deployments, `kubectl rollout status` or checking Deployment conditions is generally safer than waiting on transient Pod sets.
 
-### 3.4. Chờ Deployment bằng công cụ đúng
+### 3.4. Waiting on Deployments with the Right Tool
 
 ```bash
 kubectl -n demo rollout status deployment/orders-api --timeout=180s
@@ -179,21 +179,21 @@ kubectl -n demo describe deployment orders-api
 kubectl -n demo get pods -l app=orders-api -o wide
 ```
 
-`kubectl rollout status` theo dõi tiến độ rollout của Deployment (và một số workload loại phù hợp khi chỉ định đúng resource). Nó không:
+`kubectl rollout status` tracks Deployment rollout progress (and other supported workload kinds). It does not:
 
-- Tạo Service hoặc kiểm tra Service endpoint tự động.
-- Đảm bảo đường Ingress/TLS hoạt động.
-- Chứng minh mọi request hay transaction nghiệp vụ đã thành công.
-- Đảm bảo database schema, queue hoặc volume dữ liệu đúng.
-- Bảo đảm một workload có nhiều consumer bên ngoài đã sẵn sàng.
+- Create Services or automatically verify Service endpoints.
+- Guarantee Ingress/TLS routing works.
+- Prove user requests or business transactions succeed.
+- Verify database schemas, queues, or volume contents.
+- Guarantee external consumers are ready.
 
-Với StatefulSet, cần quan sát `readyReplicas`/`currentRevision`/`updateRevision`, partition/update strategy và trạng thái ứng dụng. Với DaemonSet, xem `desiredNumberScheduled`, `numberReady`/`updatedNumberScheduled` và node placement. Không dùng cùng một predicate “Deployment available” cho mọi kind.
+For StatefulSets, check `readyReplicas`/`currentRevision`/`updateRevision`, partitions/update strategies, and app status. For DaemonSets, check `desiredNumberScheduled`, `numberReady`/`updatedNumberScheduled`, and node placement. Never apply one "Deployment available" predicate to every kind.
 
-## 4. Ví dụ: từ Namespace đến Service của một API
+## 4. Example: From Namespace to Service for an API
 
-### 4.1. Một bộ manifest tối giản
+### 4.1. Minimal Manifest Set
 
-Giả sử ứng dụng có sẵn image hợp lệ và HTTP server ở cổng 8080 cung cấp `/readyz` và `/livez`. Các manifest bên dưới được dùng để **giải thích loại dependency**, không thể chạy nguyên xi nếu chưa có image thật và namespace phù hợp.
+Assume the application has a valid image and an HTTP server on port 8080 exposing `/readyz` and `/livez`. Manifests below **explain dependency types** and cannot run verbatim without a real image and authorized namespace.
 
 ```yaml
 apiVersion: v1
@@ -264,25 +264,25 @@ spec:
       targetPort: http
 ```
 
-### 4.2. Phân tích dependency thực sự
+### 4.2. Analyzing Actual Dependencies
 
-- **Namespace:** ConfigMap, Deployment, Service có namespace `demo`. Namespace phải tồn tại để tạo object namespace-scoped; namespace `Active` không chứng minh app Ready.
-- **ConfigMap:** được tham chiếu bởi Deployment. Nếu ConfigMap thiếu, Deployment/ReplicaSet vẫn có thể được tạo nhưng Pod có thể không khởi động container (Event như `CreateContainerConfigError`). Không dựa vào một lần `apply` thành công cho toàn bộ.
-- **Deployment:** API chấp nhận object trước, sau đó controller tạo ReplicaSet, scheduler và kubelet tạo Pod. Readiness probe mới thể hiện Pod đã đủ điều kiện nhận traffic theo hợp đồng app.
-- **Service:** có thể được tạo trước hoặc sau Deployment; selector và `targetPort` phải đúng. Service không đợi Pod Ready mới tồn tại.
-- **EndpointSlice:** Service controller quản lý các endpoint phù hợp. Nếu Pod chưa Ready, chưa có backend ready tương ứng; khi Pod thay, EndpointSlice được cập nhật bất đồng bộ.
-- **Client:** gọi Service từ một Pod được phép hoặc Ingress/Gateway sau khi ready mới xác nhận request đi được tới ứng dụng.
+- **Namespace:** ConfigMap, Deployment, and Service reside in `demo`. The Namespace must exist before namespaced objects are created; an `Active` Namespace does not prove the app is Ready.
+- **ConfigMap:** referenced by the Deployment. If missing, Deployment/ReplicaSet objects still get created, while Pods fail to start containers (Events like `CreateContainerConfigError`). One passing `apply` does not cover the whole stack.
+- **Deployment:** API persists the object first, then controllers create ReplicaSets, and the scheduler/kubelet start Pods. Readiness probes signal when Pods can accept traffic per the app's contract.
+- **Service:** can be created before or after the Deployment; selector and `targetPort` must match. A Service does not wait for Ready Pods to exist.
+- **EndpointSlice:** the Service controller tracks matching endpoints. Unready Pods yield no ready backend entries; during updates, EndpointSlices update asynchronously.
+- **Client:** calling the Service from an authorized Pod or Ingress/Gateway after readiness verifies end-to-end reachability.
 
-Một quy trình có ý nghĩa:
+A meaningful sequence:
 
 ```bash
-# Chỉ áp dụng trong cluster/namespace thử nghiệm được phép.
+# Apply only in an authorized test cluster/namespace.
 kubectl apply -f namespace.yaml
 kubectl apply -f configmap.yaml
 kubectl apply -f deployment.yaml
 kubectl apply -f service.yaml
 
-# Bước quan sát, không giả định apply đã chờ Pod.
+# Observation steps; do not assume apply waited for Pods.
 kubectl -n demo rollout status deployment/orders-api --timeout=180s
 kubectl -n demo get pods -l app=orders-api -o wide
 kubectl -n demo get service orders-api -o yaml
@@ -290,11 +290,11 @@ kubectl -n demo get endpointslices \
   -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Việc chia thành nhiều lệnh apply có thể đáp ứng **prerequisite về object**, nhưng vẫn chưa phải phương án tổng quát cho phụ thuộc database hay controller bên ngoài. Lệnh `rollout status` và kiểm tra endpoint là hai bước **khác nhau**.
+Splitting into sequential `apply` commands satisfies **object-existence prerequisites**, yet is still not a general solution for database or external controller dependencies. `rollout status` and checking endpoints remain **two separate steps**.
 
-### 4.3. Thêm smoke test thay vì chỉ chờ Ready
+### 4.3. Adding Smoke Tests Instead of Waiting Only on Ready
 
-Nếu có sẵn Pod thử nghiệm `netcheck` trong namespace `demo` với công cụ HTTP, có thể kiểm tra:
+If a test Pod `netcheck` with HTTP tools exists in namespace `demo`, test with:
 
 ```bash
 kubectl -n demo exec netcheck -- \
@@ -302,15 +302,15 @@ kubectl -n demo exec netcheck -- \
   http://orders-api.demo.svc.cluster.local/readyz
 ```
 
-Điều kiện: cluster domain thực sự là `cluster.local`, endpoint tồn tại, NetworkPolicy cho phép và Pod `netcheck` được chuẩn bị sẵn. Cluster có thể dùng domain khác hoặc TLS/auth, khi đó phép thử phải theo giao thức thật. Với production, không mở endpoint không bảo vệ chỉ để cho smoke test chạy.
+Preconditions: cluster domain is actually `cluster.local`, endpoints exist, NetworkPolicies permit traffic, and Pod `netcheck` is prepared. Clusters may use different domains or require TLS/auth, in which case tests must match the real protocol. In production, never expose unprotected endpoints solely to simplify smoke tests.
 
-**Probe Ready chỉ đại diện cho hợp đồng do ứng dụng định nghĩa.** Nếu `/readyz` luôn trả 200 dù DB chưa sẵn sàng, kubectl wait/rollout thành công cũng không chứng minh database hoạt động. Cần thiết kế readiness đúng và kiểm thử nghiệp vụ không phá dữ liệu.
+**A Ready probe represents only the contract implemented by the application.** If `/readyz` unconditionally returns 200 even when the DB is unreachable, `kubectl wait` and `rollout status` will succeed without proving database health. Design meaningful readiness checks and non-destructive functional tests.
 
-## 5. CRD, custom resource và operator: phụ thuộc về API discovery
+## 5. CRDs, Custom Resources, and Operators: API Discovery Dependencies
 
-### 5.1. CRD chưa Established thì CR có thể bị từ chối
+### 5.1. CRs Are Rejected Before CRDs Reach `Established`
 
-Ví dụ operator quản lý resource `Widget`:
+Example operator managing a `Widget` resource:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -347,59 +347,59 @@ spec:
   size: 2
 ```
 
-Đây là **mẫu schema đơn giản cho bài học**; một CRD production cần validation, version lifecycle, status subresource và các đặc tính tương thích khác. Không apply nếu trong cluster chưa có cơ chế controller xử lý Widget và chưa có phép duyệt thay đổi CRD cluster-scoped.
+This is a **simplified lesson schema**; production CRDs need validation rules, version lifecycles, status subresources, and compatibility controls. Do not apply this unless a cluster controller handles `Widget` and you have approval for cluster-scoped CRD changes.
 
-Ngay sau khi API chấp nhận CRD, bộ phận discovery và registration có thể chưa sẵn sàng. Lệnh apply CR ngay có thể báo `no matches for kind "Widget" in version "example.io/v1"`. Quy trình an toàn:
+Immediately after the API accepts a CRD, API discovery and registration may still be propagating. Applying the CR right away can fail with `no matches for kind "Widget" in version "example.io/v1"`. Safe sequence:
 
 ```bash
-# Thao tác tạo trong lab được phép:
+# Creation commands in an authorized lab:
 kubectl apply -f widget-crd.yaml
 
-# Chờ CRD established:
+# Wait for CRD to become established:
 kubectl wait --for=condition=Established \
   crd/widgets.example.io --timeout=90s
 
-# Kiểm tra API đã được nhận diện:
+# Verify API discovery recognizes the resource:
 kubectl api-resources --api-group=example.io
 
-# Chỉ sau đó gửi một CR hợp lệ:
+# Only then submit a valid CR:
 kubectl -n demo apply -f widget-sample.yaml
 ```
 
-Tên file là minh họa; CRD và CR được tách ra để thể hiện gate. Chờ `Established` giúp xử lý schema discovery, nhưng **không đảm bảo operator đã Ready hoặc đã xử lý Widget**.
+Filenames are illustrative; CRD and CR are separated to highlight the gate. Waiting on `Established` handles schema discovery, yet **does not guarantee the operator is Ready or has reconciled `Widget`**.
 
-### 5.2. Operator Ready cần nhiều hơn Deployment Ready
+### 5.2. Operator Readiness Requires More Than Deployment Ready
 
-Giả sử bạn cài operator kèm CRD, ServiceAccount, RBAC và Deployment. Các gate có thể gồm:
+Suppose you install an operator with its CRD, ServiceAccount, RBAC, and Deployment. Gates may include:
 
-1. CRD có `Established=True`.
-2. ServiceAccount/Role/RoleBinding đã tồn tại, controller có quyền `list/watch` CR và cập nhật `status` nếu cần.
-3. Deployment operator đã available; log không báo thiếu RBAC/cache sync.
-4. Nếu có **admission hoặc conversion webhook**, endpoint, TLS/certificate và CA bundle của webhook đã phù hợp.
-5. Custom resource được API chấp nhận, controller cập nhật `status.observedGeneration`/conditions nếu triển khai cung cấp.
-6. Các Deployment/Service/PVC do operator tạo thực sự Ready/Bound hoặc đạt điều kiện đặc thù.
-7. Hành vi nghiệp vụ (ví dụ dữ liệu, kết nối, trạng thái cluster con) đạt yêu cầu.
+1. CRD reports `Established=True`.
+2. ServiceAccount/Role/RoleBinding exist; controller holds `list/watch` permissions on CRs and `status` update rights if needed.
+3. Operator Deployment is Available; logs show no RBAC or cache-sync errors.
+4. If **admission or conversion webhooks** are present, webhook endpoints, TLS certificates, and CA bundles are valid.
+5. Custom resource is accepted by the API and the controller updates `status.observedGeneration`/conditions if supported.
+6. Child Deployments/Services/PVCs created by the operator become Ready/Bound or meet domain-specific criteria.
+7. Business functionality (data, connectivity, child cluster health) passes verification.
 
-**Đừng dùng** `kubectl wait --for=condition=Ready widget/sample` **nếu CRD/controller không định nghĩa condition Ready**. Khi thiếu condition, xác minh tài nguyên phụ có thể là tiêu chí đáng tin hơn, hoặc phải bổ sung chuẩn status cho controller.
+**Do not run** `kubectl wait --for=condition=Ready widget/sample` **if the CRD/controller does not define a `Ready` condition**. When custom conditions are missing, verifying child resources is more reliable, or standard status conditions must be added to the controller.
 
-### 5.3. Webhook: trường hợp thứ tự apply có thể gây kẹt cluster
+### 5.3. Webhooks: Where Apply Order Can Deadlock a Cluster
 
-Một admission webhook có `failurePolicy: Fail` và rule rộng có thể chặn thao tác create/update nếu Service webhook chưa có endpoint, certificate/CA bundle sai, hoặc NetworkPolicy chặn kết nối API server→webhook. Thứ tự manifest “webhook trước Deployment webhook” có thể làm chính Deployment của webhook không được tạo.
+An admission webhook with `failurePolicy: Fail` and broad matching rules can reject create/update requests if the webhook Service lacks endpoints, certificates/CA bundles are invalid, or NetworkPolicy blocks API-server-to-webhook traffic. Applying "webhook configuration before webhook Deployment" can block the webhook's own Pod from ever being created.
 
-Cần thiết kế bootstrap do **owner operator/webhook** hỗ trợ, chẳng hạn cài webhook server và chứng chỉ đúng trước khi bật cấu hình admission rộng, giới hạn selector/phạm vi có chủ đích, và kiểm chứng traffic trước. Không vô hiệu hóa policy hoặc chuyển sang `failurePolicy: Ignore` trên production khi chưa đánh giá rủi ro bảo mật và được phê duyệt.
+Follow bootstrap procedures provided by the **operator/webhook owner**—such as deploying the webhook server and valid certificates before enabling broad admission rules, scoping selectors intentionally, and verifying connectivity beforehand. Never disable security policies or flip to `failurePolicy: Ignore` in production without security risk review and approval.
 
-CRD conversion webhook cũng liên quan **đọc/ghi CR hiện hữu**, không chỉ tạo CR mới. Thay version/schema không có kế hoạch migration có thể khiến restore hoặc rollback không đọc được dữ liệu cũ.
+CRD conversion webhooks also impact **reading/writing existing CRs**, not just new ones. Changing versions/schemas without migration plans can break restores or rollbacks of older stored objects.
 
-## 6. Job migration: điều kiện hoàn thành, không phải chỉ có object Job
+## 6. Migration Jobs: Completion Conditions, Not Just Object Existence
 
-### 6.1. Ví dụ dependency schema
+### 6.1. Schema Dependency Example
 
-Một ứng dụng mới có thể cần schema database phiên bản 12. Ta muốn:
+A new application release might require database schema version 12. We want:
 
-1. Database thực sự chấp nhận kết nối với credentials/mạng đúng.
-2. Job migration chạy, ghi thay đổi schema và báo thành công.
-3. API triển khai bản mới, đọc schema đã tương thích.
-4. Smoke test kiểm tra một truy vấn/transaction đúng.
+1. The database actually accepting connections with right credentials and networking.
+2. The migration Job running, applying schema updates, and reporting success.
+3. The API deploying its new version against the compatible schema.
+4. Smoke tests confirming queries/transactions succeed.
 
 ```mermaid
 sequenceDiagram
@@ -410,54 +410,54 @@ sequenceDiagram
     participant A as Orders API
     CD->>K: Apply Job schema-migrate
     K-->>CD: Object accepted
-    K-->>J: Scheduler + kubelet chạy Job Pod
-    J->>DB: Thực hiện migration, ghi checkpoint
-    DB-->>J: Commit thành công
+    K-->>J: Scheduler + kubelet run Job Pod
+    J->>DB: Run migration, write checkpoint
+    DB-->>J: Commit succeeded
     J-->>K: Job Complete
-    CD->>K: Chờ condition Complete
-    CD->>K: Apply/update Deployment API
-    K-->>A: Pod mới khởi động, readiness
-    CD->>A: Smoke test nghiệp vụ
+    CD->>K: Wait for condition Complete
+    CD->>K: Apply/update API Deployment
+    K-->>A: New Pods start, readiness
+    CD->>A: Business smoke test
 ```
 
-Nếu CD chỉ thấy Job object tồn tại, rồi triển khai ngay API, hai phiên bản code/schema có thể không tương thích. Với deployment rolling, còn cần kiểm tra **schema migration có backward-compatible với cả app cũ và mới** hay không; nhiều hệ thống dùng mô hình *expand → migrate → contract* thay vì migration phá vỡ tương thích trước rollout.
+If CD sees the Job object exists and deploys the API immediately, code and schema versions can collide. With rolling deployments, check whether **schema migrations are backward-compatible with both old and new app versions**; many systems follow *expand → migrate → contract* rather than breaking compatibility before rollout.
 
-### 6.2. `kubectl wait` cho Job và đường thất bại
+### 6.2. `kubectl wait` for Jobs and Failure Paths
 
 ```bash
-# Lệnh thay đổi: chạy trong lab hoặc theo change được phép.
+# Mutating commands: run in a lab or per approved change.
 kubectl -n demo apply -f schema-migrate-job.yaml
 
-# Quan sát tiến độ:
+# Inspect progress:
 kubectl -n demo get job schema-migrate -o wide
 kubectl -n demo describe job schema-migrate
 kubectl -n demo get pods -l job-name=schema-migrate -o wide
 
-# Chờ condition Complete; timeout không có nghĩa tự retry Job.
+# Wait for condition Complete; timeout does not mean auto-retry.
 kubectl -n demo wait --for=condition=Complete \
   job/schema-migrate --timeout=300s
 ```
 
-Job có thể thất bại vĩnh viễn (`Failed`), vượt `backoffLimit`, không scheduling, thiếu Secret hoặc gặp policy. Một lệnh wait Complete có thể timeout trong khi Job đã Failed; sau timeout phải đọc `status.conditions`, Job Pods, logs và Event để biết lý do. Đừng tăng `--timeout` vô hạn hoặc xóa Job trong production rồi chạy lại migration không idempotent.
+A Job can fail permanently (`Failed`), exceed `backoffLimit`, fail scheduling, miss a Secret, or violate policy. `wait --for=condition=Complete` may sit until timeout even after the Job enters `Failed`; on timeout, read `status.conditions`, Job Pods, logs, and Events for root cause. Never raise `--timeout` endlessly or delete a Job in production to re-run a non-idempotent migration.
 
-Một Job hoàn thành cũng chưa nhất thiết chứng minh migration **đúng toàn bộ** nếu script trả exit 0 sai hoặc transaction ngoài chưa commit. Cần marker/checksum/version từ database và công cụ migration phù hợp.
+A `Complete` Job also does not guarantee the migration **worked completely** if a script exited 0 erroneously or skipped a transaction commit. Rely on schema version markers/checksums inside the database and proper migration tools.
 
-### 6.3. Không gắn Job vào mọi lần reconcile không kiểm soát
+### 6.3. Avoid Triggering Uncontrolled Jobs on Every Reconcile
 
-Nếu Helm hook hoặc GitOps hook tạo migration Job ở mỗi sync, cần quản lý:
+When Helm hooks or GitOps hooks run migration Jobs on sync, manage:
 
-- **Idempotency:** chạy lại không tạo duplicate DDL/data corruption.
-- **Concurrency:** hai release/pipeline không chạy migration đồng thời khi không được phép.
-- **Tên và retention:** Job completed được giữ/xóa theo chính sách; TTL controller có thể xóa Job sau khi kết thúc.
-- **Tương thích hai chiều:** app version cũ còn phục vụ trong rolling update có đọc được schema mới không?
-- **Rollback:** hạ image không mặc nhiên rollback schema/data.
-- **Ownership:** controller nào sẽ tạo/dọn Job; không trộn cleanup hook với durable evidence nếu cần kiểm toán.
+- **Idempotency:** re-runs must not duplicate DDL or corrupt data.
+- **Concurrency:** prevent two releases/pipelines from executing migrations simultaneously unless safe.
+- **Naming and retention:** govern how completed Jobs are retained or cleaned up; TTL controllers may delete finished Jobs.
+- **Two-way compatibility:** can older Pods still serving during a rolling update read the new schema?
+- **Rollback:** downgrading an app image does not automatically revert schemas or data.
+- **Ownership:** clarify which controller creates/cleans Jobs; do not let cleanup hooks wipe durable audit evidence prematurely.
 
-## 7. Storage và scheduling: đừng tạo gate gây deadlock
+## 7. Storage and Scheduling: Avoid Deadlock Gates
 
-### 7.1. PVC Pending không luôn là lỗi
+### 7.1. A Pending PVC Is Not Always an Error
 
-Ví dụ StorageClass có:
+Example StorageClass:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -469,9 +469,9 @@ volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Delete
 ```
 
-`csi.example.com` chỉ là **placeholder**; driver này không thể hoạt động nếu không có CSI provider tương ứng. `WaitForFirstConsumer` trì hoãn binding/provisioning đến khi scheduler có thông tin về Pod tiêu thụ để quyết định topology (zone/Node).
+`csi.example.com` is a **placeholder**; this driver cannot function without a matching CSI provider. `WaitForFirstConsumer` defers volume binding/provisioning until the scheduler evaluates the consumer Pod to pick topology (zone/Node).
 
-Nếu pipeline làm:
+If a pipeline runs:
 
 ```bash
 kubectl -n demo apply -f data-pvc.yaml
@@ -480,15 +480,15 @@ kubectl -n demo wait --for=jsonpath='{.status.phase}'=Bound \
 kubectl -n demo apply -f database-statefulset.yaml
 ```
 
-thì có nguy cơ **kẹt do tự tạo vòng phụ thuộc**: PVC chưa Bound vì chưa có Pod; Pod chưa được tạo vì pipeline đợi PVC Bound. Giải pháp là apply PVC và workload tiêu thụ đúng quy trình, quan sát scheduler/CSI, sau đó kiểm tra Pod/PVC và dữ liệu. Với StorageClass `Immediate` hoặc PV tĩnh, gate có thể khác; cần đọc `StorageClass` và Event.
+it risks **self-inflicted deadlock**: the PVC stays un-Bound waiting for a Pod, while the pipeline blocks Pod creation waiting for the PVC to become Bound. Apply the PVC and consumer workload together per workflow, observe the scheduler/CSI, and then verify Pod/PVC and data. `Immediate` StorageClasses or static PVs behave differently; inspect the `StorageClass` and Events.
 
-### 7.2. Ba giai đoạn cần kiểm chứng
+### 7.2. Three Stages to Verify
 
-| Giai đoạn | Dấu hiệu | Hướng kiểm tra |
+| Stage | Symptoms | What to Check |
 | --- | --- | --- |
-| **Provisioning/binding** | PVC `Pending`, `ProvisioningFailed`, `WaitForFirstConsumer` | StorageClass, PV matching, quota, driver, scheduler, topology |
-| **Attach** | PVC `Bound` nhưng Pod `FailedAttachVolume`, `Multi-Attach` | Node cũ/mới, CSI controller, backend, VolumeAttachment nếu driver dùng |
-| **Mount / I/O** | Pod `FailedMount` hoặc chạy rồi `Permission denied` | CSI node plugin, kubelet, filesystem/mount options, ACL/`fsGroup`, app I/O |
+| **Provisioning/binding** | PVC `Pending`, `ProvisioningFailed`, `WaitForFirstConsumer` | StorageClass, PV matching, quotas, driver, scheduler, topology |
+| **Attach** | PVC `Bound` yet Pod `FailedAttachVolume`, `Multi-Attach` | Old/new Node, CSI controller, backend, `VolumeAttachment` if used by driver |
+| **Mount / I/O** | Pod `FailedMount` or starts then hits `Permission denied` | CSI node plugin, kubelet, filesystem/mount options, ACL/`fsGroup`, app I/O |
 
 ```bash
 kubectl -n demo describe pvc data-orders
@@ -499,38 +499,38 @@ kubectl get csidrivers
 kubectl get volumeattachments.storage.k8s.io
 ```
 
-Không phải CSI driver nào cũng có VolumeAttachment; không vì thiếu object đó mà kết luận lỗi. Với StatefulSet/volume RWO trên Node `Unknown`, force delete Pod hay force detach có thể tạo hai writer; đó không phải cách “mở khóa dependency”. Cần bảo vệ dữ liệu và fencing theo runbook.
+Not all CSI drivers create `VolumeAttachment` objects; do not treat their absence as a fault. For StatefulSets/RWO volumes on an `Unknown` Node, force-deleting Pods or force-detaching volumes risks dual-writer corruption—that is not how to "unblock a dependency." Protect data and follow fencing runbooks.
 
-### 7.3. Node và network cũng có thể là điều kiện tiền đề thực tế
+### 7.3. Nodes and Networking Are Real Prerequisites Too
 
-Pod chỉ chạy sau khi scheduler chọn Node phù hợp, kubelet/runtime/CNI/CSI hoàn tất. Một lệnh chờ API không sửa được:
+Pods run only after the scheduler picks a suitable Node and kubelet/runtime/CNI/CSI finish setup. An API wait command cannot fix:
 
-- Node thiếu CPU/memory hoặc vượt giới hạn Pod/IP.
-- Taint/toleration, nodeSelector, affinity, topology spread không tương thích.
-- PV node affinity bị xung đột với Pod placement.
-- CNI không tạo được Pod sandbox.
-- Image pull thất bại, Secret thiếu hoặc registry từ chối.
-- CSI node plugin không được schedule trên Node mới.
+- Nodes lacking CPU/memory or hitting Pod/IP limits.
+- Incompatible taints/tolerations, `nodeSelector`, affinity, or topology spread.
+- PV node affinity conflicting with Pod placement.
+- CNI failing to create the Pod sandbox.
+- Image pull failures, missing Secrets, or registry rejections.
+- CSI node plugins not scheduled on a new Node.
 
-Dùng Event và `kubectl describe pod` để chỉ ra **điều kiện cụ thể chưa đạt**, thay vì tăng timeout của pipeline liên tục.
+Use Events and `kubectl describe pod` to pinpoint **the exact unmet condition** instead of endlessly increasing pipeline timeouts.
 
-## 8. Readiness, startup và kết nối tới dependency ở tầng ứng dụng
+## 8. Readiness, Startup, and Application-Level Dependency Connections
 
-### 8.1. Kubernetes không hiểu “database đã sẵn sàng cho nghiệp vụ” nếu app không nói
+### 8.1. Kubernetes Cannot Tell If a Database Is Business-Ready Unless the App Reports It
 
-Ngay cả khi tất cả manifest được tạo thành công, application có thể cần thời gian mở connection pool, tải dữ liệu, warm cache hoặc đồng bộ consumer offset. **Readiness probe** cho biết container có thể nhận traffic mới theo định nghĩa của ứng dụng; **startup probe** bảo vệ quá trình khởi động dài; **liveness probe** xác định container cần restart.
+Even after all manifests exist, an app may need time to open connection pools, load datasets, warm caches, or sync consumer offsets. **Readiness probes** signal whether the container can receive traffic per app contract; **startup probes** protect slow initializations; **liveness probes** detect wedged containers needing restarts.
 
-| Probe | Khi fail | Sai lầm dễ gặp |
+| Probe | On Failure | Common Pitfall |
 | --- | --- | --- |
-| `startupProbe` | Nếu vượt ngưỡng, kubelet restart container; trong khi chưa thành công, liveness/readiness bị hoãn | Đặt ngưỡng quá nhỏ khi app bootstrap lâu |
-| `readinessProbe` | Pod không được dùng như backend Ready thông thường cho Service | Đánh đồng Ready với mọi chức năng nghiệp vụ đã kiểm chứng |
-| `livenessProbe` | Kubelet restart container khi vượt ngưỡng | Phụ thuộc cứng DB/đường mạng ngoài khiến nhiều Pod restart đồng loạt |
+| `startupProbe` | Above threshold, kubelet restarts container; suppresses liveness/readiness until passed | Threshold too small for slow-booting apps |
+| `readinessProbe` | Pod excluded from standard Ready Service backends | Treating Ready as proof every business feature works |
+| `livenessProbe` | Kubelet restarts container above threshold | Hard-coupling to external DB/network causing cluster-wide restart storms |
 
-Không cho rằng “phải chờ database bằng một script trước khi tạo Deployment” trong mọi trường hợp. Nếu app có retry/backoff tốt và readiness đúng, controller có thể tạo Deployment sớm; Pod sẽ tự Ready khi dependency ổn định. Nhưng với **migration phá vỡ tương thích**, phải có gate triển khai cụ thể và kế hoạch dữ liệu.
+Do not assume "a script must wait on the database before creating the Deployment" in every case. If the app handles connection retry/backoff and implements honest readiness, the Deployment can be created early and Pods become Ready once dependencies stabilize. For **breaking schema migrations**, however, enforce explicit deployment gates and data plans.
 
-### 8.2. Init container cho phụ thuộc trước khi start ứng dụng
+### 8.2. Init Containers for Pre-Start Dependencies
 
-Init container chạy **trước app containers trong cùng Pod**, thường hữu ích cho bootstrap filesystem hoặc kiểm tra service trước khi vào process chính.
+Init containers run **before app containers in the same Pod**, useful for filesystem setup or preflight checks before launching the main process.
 
 ```yaml
 apiVersion: apps/v1
@@ -564,11 +564,11 @@ spec:
             periodSeconds: 5
 ```
 
-Image `db-checker` và flags là placeholder, không phải công cụ chuẩn. Init container phải **timeout/retry có giới hạn** và kiểm tra đúng điều kiện; nếu chờ vô hạn, Pod sẽ mắc ở `Init:...`. Không nhét migration schema độc quyền chạy từ **mỗi replica** vào init container khi có thể tạo race; nên dùng Job hoặc một cơ chế migration có khóa và ownership rõ ràng.
+`db-checker` and its flags are placeholders, not a standard tool. Init containers must enforce **bounded timeouts/retries** and check the right condition; infinite loops stall Pods in `Init:...`. Never put exclusive schema migrations into an init container running across **every replica**, which invites races; use a Job or locked migration mechanism with clear ownership.
 
-### 8.3. Tránh chờ theo thời gian cố định
+### 8.3. Avoid Fixed-Time Sleeps
 
-Các đoạn:
+Patterns like:
 
 ```bash
 kubectl apply -f database.yaml
@@ -576,19 +576,19 @@ sleep 60
 kubectl apply -f api.yaml
 ```
 
-thất bại vì:
+fail because:
 
-- Database có thể sẵn sàng sau 5 giây hoặc 5 phút.
-- Một startup bị lỗi vĩnh viễn vẫn “được cho qua” sau 60 giây.
-- Sleep không thu thập Event/condition nên khó chẩn đoán.
-- Một thao tác cải thiện runtime có thể tạo thêm thời gian chờ không cần thiết.
-- Hệ thống có Node hoặc load khác nhau khiến con số không ổn định.
+- The database might need 5 seconds or 5 minutes.
+- A permanently broken startup still "passes" after 60 seconds.
+- `sleep` collects zero Events or conditions for diagnostics.
+- Faster runtimes still waste fixed wait time.
+- Node variance and cluster load make static timings unreliable.
 
-Dùng deadline rõ, điều kiện kiểm chứng cụ thể và fail với bằng chứng. Một độ trễ nhỏ phục vụ lan truyền endpoint có thể bổ trợ trong một số runbook, nhưng **không được thay thế health signal**.
+Use explicit deadlines, observable verification conditions, and evidence-rich failures. A brief propagation pause for endpoints can supplement a runbook in narrow cases, yet **must never replace health signals**.
 
-## 9. Service, EndpointSlice, Ingress và HPA: điều kiện “Ready” có nhiều tầng
+## 9. Service, EndpointSlice, Ingress, and HPA: Multi-Layered "Ready" Conditions
 
-### 9.1. Service object tồn tại không có nghĩa có backend
+### 9.1. A Service Object Existing Does Not Mean Backends Exist
 
 ```bash
 kubectl -n demo get service orders-api -o yaml
@@ -597,19 +597,19 @@ kubectl -n demo get endpointslices \
   -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Service selector phải khớp labels của Pod; `port`/`targetPort` phải đúng. EndpointSlice phản ánh endpoints và conditions như `ready`, `serving`, `terminating` khi áp dụng. Trong rolling update, endpoint terminating có thể vẫn đang phục vụ request cũ (theo dataplane/hành vi triển khai), nên một script chỉ đếm tổng số địa chỉ trong EndpointSlice chưa đủ xác nhận backend sẵn sàng cho request mới.
+Service selectors must match Pod labels; `port`/`targetPort` must align. EndpointSlices expose endpoints and conditions like `ready`, `serving`, and `terminating` where applicable. During rolling updates, terminating endpoints may keep draining existing connections (depending on dataplane/implementation), so scripts counting total EndpointSlice addresses alone do not verify backends are ready for new requests.
 
-Một gate đáng tin nên kiểm tra:
+A reliable gate checks:
 
-- Số Pod **Ready** tối thiểu theo SLO.
-- EndpointSlice có các endpoint phù hợp và tình trạng Ready/serving.
-- Service routing thực sự đưa request tới app từ client đại diện.
-- NetworkPolicy, mesh sidecar và DNS không chặn đường đi.
-- Ingress/Gateway/LB nếu có tiếp tục route sau khi endpoint thay đổi.
+- Minimum count of **Ready** Pods per SLO.
+- EndpointSlice showing matching endpoints in `ready`/`serving` state.
+- Actual Service routing reaching the app from a representative client.
+- NetworkPolicies, mesh sidecars, and DNS allowing traffic.
+- Ingress/Gateway/LB continuing to route after endpoint changes.
 
-### 9.2. Ingress/Gateway có thể cần thời gian reconcile ngoài cluster
+### 9.2. Ingress/Gateway May Need Out-of-Cluster Reconciliation Time
 
-Ingress object có thể được nhận bởi Kubernetes API trước khi Ingress controller tạo hoặc cập nhật cloud load balancer. Sau đó còn phụ thuộc DNS, TLS cert, ingress annotations/rules, external health check và backend Service.
+An Ingress object is persisted by the Kubernetes API before the Ingress controller provisions or updates a cloud load balancer. Traffic still depends on DNS, TLS certs, annotations/rules, external health checks, and backend Services.
 
 ```bash
 kubectl -n demo get ingress
@@ -619,16 +619,16 @@ kubectl -n demo get endpointslices \
   -l kubernetes.io/service-name=orders-api
 ```
 
-Nếu sử dụng Gateway API, cần có CRD và Gateway controller tương ứng; `HTTPRoute.status.parents[].conditions` hoặc Gateway conditions có thể cung cấp tín hiệu **Accepted/Programmed/ResolvedRefs** khi controller hỗ trợ. Nhưng `Programmed=True` cũng không tự chứng minh TLS/Internet/DNS ngoài đạt; cần phép thử từ client thực sự được phép.
+With Gateway API, matching CRDs and a Gateway controller are needed; `HTTPRoute.status.parents[].conditions` or Gateway conditions can report **Accepted/Programmed/ResolvedRefs** when supported by the controller. Yet `Programmed=True` does not prove external TLS/Internet/DNS paths succeed; test from an authorized client.
 
-### 9.3. HPA phụ thuộc metric và scale target nhưng không cần chờ app “đã đầy tải”
+### 9.3. HPA Depends on Metrics and Scale Targets Without Waiting for Load
 
-Một HorizontalPodAutoscaler có thể được tạo cùng Deployment; việc API chấp nhận HPA không nói rằng:
+A HorizontalPodAutoscaler can be applied alongside a Deployment; API acceptance does not prove:
 
-- `scaleTargetRef` trỏ đến workload tồn tại và có scale subresource hợp lệ.
-- Resource metrics/custom metrics/external metrics đã sẵn sàng.
-- CPU requests đã được khai báo phù hợp cho HPA theo utilization.
-- Node đủ capacity để chạy Pod HPA tạo thêm.
+- `scaleTargetRef` points to an existing workload with a valid scale subresource.
+- Resource, custom, or external metrics are flowing.
+- CPU requests are defined as needed for utilization-based HPA.
+- Nodes have capacity for Pods HPA adds.
 
 ```bash
 kubectl -n demo get hpa
@@ -637,16 +637,16 @@ kubectl top pods -n demo
 kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 ```
 
-Các lệnh có thể thất bại nếu HPA, Metrics Server hay APIService không tồn tại trong cluster. Không ép HPA `ScalingActive=True` ngay sau create khi chưa có metric cần thiết; cần theo dõi conditions và các chu kỳ tính toán. Tạo HPA đúng thứ tự tên tệp không thay cho kiểm tra metric pipeline và scheduling thực tế.
+These commands fail if HPA, Metrics Server, or APIService is absent. Do not require `ScalingActive=True` immediately upon creation before metrics populate; monitor conditions across evaluation cycles. Ordering HPA after Deployment by filename never replaces verifying the metrics pipeline and scheduling headroom.
 
-## 10. Kustomize, Helm và GitOps có thể giải quyết phần nào?
+## 10. How Much Can Kustomize, Helm, and GitOps Solve?
 
-### 10.1. Kustomize: dựng manifest nhất quán, không phải workflow engine
+### 10.1. Kustomize: Consistent Manifest Builder, Not a Workflow Engine
 
-Kustomize giúp tổ chức base/overlay, common labels, namespace, patches và transformations:
+Kustomize manages bases/overlays, common labels, namespaces, patches, and transformations:
 
 ```yaml
-# kustomization.yaml minh họa
+# Illustrative kustomization.yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -658,22 +658,22 @@ patches:
   - path: deployment-prod-patch.yaml
 ```
 
-`kubectl apply -k ./overlays/prod` render và apply manifest. Thứ tự liệt kê `resources` không nên bị dùng làm tín hiệu rằng một resource đã **sẵn sàng** trước resource tiếp theo. Kustomize hỗ trợ cấu trúc và biến đổi manifest, không thay thế Job migration, readiness probe, CRD readiness hay runtime smoke test.
+`kubectl apply -k ./overlays/prod` renders and applies manifests. The listing order in `resources` must never be treated as guaranteeing one resource is **ready** before the next. Kustomize structures and transforms YAML; it does not replace migration Jobs, readiness probes, CRD readiness, or runtime smoke tests.
 
 ```bash
-# Xem output trước khi apply, không thay đổi cluster:
+# Preview output before applying without changing the cluster:
 kubectl kustomize ./overlays/prod
 
-# Chỉ dùng sau khi review và có quyền:
+# Use only after review and authorization:
 kubectl apply -k ./overlays/prod
 ```
 
-### 10.2. Helm: wait hữu ích nhưng không đồng nghĩa “mọi thứ thật sự hoạt động”
+### 10.2. Helm: `--wait` Helps, Yet Does Not Mean "Everything Truly Works"
 
-Helm chart nhóm các resource thành release và có cơ chế readiness/wait tùy phiên bản. Ví dụ Helm 3 thường dùng:
+Helm charts group resources into releases with version-dependent readiness/wait mechanisms. In Helm 3, a common command is:
 
 ```bash
-# Lệnh thay đổi: chỉ trên release/namespace được phê duyệt.
+# Mutating command: only on approved releases/namespaces.
 helm upgrade --install orders ./chart \
   -n demo \
   --wait \
@@ -681,21 +681,21 @@ helm upgrade --install orders ./chart \
   --timeout 10m
 ```
 
-`--wait` chờ một số điều kiện readiness của Kubernetes objects theo định nghĩa của Helm; `--wait-for-jobs` liên quan việc chờ Job hoàn thành khi dùng wait trong những phiên bản Helm hỗ trợ. **Không suy ra tất cả CRD, custom resource, external LB, webhook, DB schema hoặc logic nghiệp vụ đã Ready** chỉ vì Helm báo successful. Cần kiểm tra chính xác semantics của phiên bản Helm dùng, đặc biệt nếu thay đổi major version.
+`--wait` waits on Kubernetes object readiness conditions as defined by Helm; `--wait-for-jobs` waits for Jobs to complete where supported. **Never infer that all CRDs, custom resources, external LBs, webhooks, DB schemas, or business logic are Ready** solely because Helm reported success. Verify exact semantics for your Helm version, especially across major releases.
 
-Helm hooks như `pre-install`, `pre-upgrade` có thể chạy Job migration hay bootstrap, và annotations weight định thứ tự hooks. Nhưng:
+Helm hooks such as `pre-install` and `pre-upgrade` can execute migration or bootstrap Jobs, with hook weights setting execution order. Yet:
 
-- Hook resource có lifecycle riêng, không giống resource bình thường trong release.
-- Hook thành công không tự bảo đảm migrate đúng hoặc tương thích ứng dụng cũ.
-- Hook delete policy và tên Job có thể gây lỗi khi rerun.
-- Helm rollback không đảo ngược CRD migration, database change hay external side effect.
-- Chờ tất cả Job trong một chart có thể tạo nghẽn nếu Job lại đợi app mới mà app bị giữ cho tới khi Job xong.
+- Hook resources have distinct lifecycles from ordinary release resources.
+- A passing hook does not prove the migration is accurate or backward-compatible.
+- Hook delete policies and fixed Job names can error on reruns.
+- Helm rollback does not undo CRD migrations, database edits, or external side effects.
+- Waiting on every Job in a chart deadlocks if a Job waits on a new app Deployment that Helm holds back until the Job finishes.
 
-Không coi hook weight là cách duy nhất để diễn tả mọi phụ thuộc runtime.
+Never rely on hook weights alone to express every runtime dependency.
 
-### 10.3. Argo CD: sync waves, hooks và health
+### 10.3. Argo CD: Sync Waves, Hooks, and Health
 
-Argo CD có thể sắp xếp việc đồng bộ dựa trên **sync phases, sync waves, kind và name**, và có cơ chế đánh giá health theo resource. Ví dụ annotation minh họa:
+Argo CD sequences sync steps using **sync phases, sync waves, kinds, and names**, paired with per-resource health assessments. Example annotation:
 
 ```yaml
 metadata:
@@ -703,21 +703,21 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 ```
 
-Một mô hình có thể dành wave âm cho CRD/namespace, wave tiếp theo cho operator, rồi CR/dependent workload. Nhưng:
+A typical pattern puts CRDs/namespaces in negative waves, operators next, then CRs/dependent workloads. However:
 
-- **Sync order khác readiness.** Một wave chỉ thành gate hữu ích nếu Argo CD có health assessment có ý nghĩa cho resource trong wave, và thao tác không kẹt bởi resource không có health signal.
-- CRD, CR và custom controller có thể cần **custom health check** hoặc resource-specific logic; không tự mặc định mọi custom resource đều có tình trạng Healthy đáng tin.
-- Nếu webhook hoặc CRD discovery chưa Ready, sync có thể lỗi dù tên/wave đúng; cần xử lý bootstrap và API readiness.
-- Argo CD có tùy chọn sync và hooks cụ thể, nhưng không thay thế kiểm thử nghiệp vụ hoặc migration strategy.
+- **Sync order differs from readiness.** A wave acts as an effective gate only if Argo CD has a meaningful health assessment for resources in that wave and does not stall on resources lacking health signals.
+- CRDs, CRs, and custom controllers may need **custom health checks** or resource-specific logic; never assume every CR defaults to accurate `Healthy` reporting.
+- If webhooks or CRD discovery are not Ready yet, sync can fail regardless of wave numbering; handle bootstrap and API readiness properly.
+- Argo CD provides sync options and hooks, yet never replaces functional tests or migration strategies.
 
-Cần đọc trạng thái Application sync **và** health, resource tree, events và log controller khi troubleshoot. `Synced` thường nói manifest desired state đã được áp dụng/khớp, không có nghĩa mỗi workload đạt SLO.
+Inspect Application sync **and** health status, the resource tree, Events, and controller logs when troubleshooting. `Synced` indicates desired manifests matched/applied—not that every workload meets SLOs.
 
-### 10.4. Flux: khai báo phụ thuộc Kustomization/HelmRelease
+### 10.4. Flux: Declaring Dependencies Across Kustomizations/HelmReleases
 
-Flux có khả năng khai báo dependency giữa các đối tượng reconciliation như **Kustomization** qua `spec.dependsOn`, và kiểm tra readiness qua `healthChecks`, `wait` hoặc cơ chế tương ứng theo phiên bản. Ví dụ:
+Flux declares dependencies across reconciliation objects like **Kustomizations** via `spec.dependsOn`, checking readiness via `healthChecks`, `wait`, or version-specific options. Example:
 
 ```yaml
-# Minh họa cấu trúc Flux Kustomization; sourceRef/path phải tồn tại thật.
+# Illustrates Flux Kustomization structure; sourceRef/path must actually exist.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -739,79 +739,79 @@ spec:
       namespace: demo
 ```
 
-`dependsOn` chỉ tham chiếu **Flux Kustomization khác**, không phải tệp YAML bất kỳ và không tự suy ra toàn bộ các CR/Pod phụ thuộc nhau. Tùy phiên bản Flux và cách quản lý HelmRelease, phải hiểu sự khác nhau giữa Kustomization Ready, HelmRelease Ready và trạng thái ứng dụng thật. Nếu dependency tạo vòng hoặc bị unhealthy, downstream reconciliation sẽ không tiến triển; cần ghi rõ ownership và điều kiện phục hồi.
+`dependsOn` references **other Flux Kustomizations**, not arbitrary YAML files, and does not automatically infer dependencies across individual CRs/Pods. Depending on Flux version and `HelmRelease` setups, understand differences between `Kustomization` Ready, `HelmRelease` Ready, and true app health. Circular or unhealthy dependencies block downstream reconciliation; document ownership and recovery paths clearly.
 
-### 10.5. So sánh cách dùng
+### 10.5. Comparing Tools and Mechanisms
 
-| Công cụ / cơ chế | Giỏi ở việc gì? | Không tự bảo đảm |
+| Tool / Mechanism | What It Excels At | What It Does Not Guarantee |
 | --- | --- | --- |
-| `kubectl apply` | Gửi desired state vào API | Controller hoàn tất và ứng dụng phục vụ |
-| `kubectl wait` | Chờ condition/field của object cụ thể | Health của toàn hệ thống hoặc dependency bên ngoài |
-| `kubectl rollout status` | Theo dõi rollout workload tương ứng | End-to-end traffic, database/queue correctness |
-| Kustomize | Render/overlay manifest có cấu trúc | Phụ thuộc runtime, health gates |
-| Helm wait/hooks | Chờ một số object và tổ chức hook lifecycle | Mọi custom resource/external dependency; rollback dữ liệu |
-| Argo CD sync waves/health | Tổ chức waves và quan sát sync/health theo tài nguyên | Health nếu custom signal không được định nghĩa; SLO nghiệp vụ |
-| Flux `dependsOn`/`healthChecks` | Điều phối reconciliation/ready giữa các tập tài nguyên | Phụ thuộc tự suy ra theo file; dữ liệu ngoài cluster |
-| Init container + probes | Chờ bước startup bên trong Pod và điều khiển traffic readiness | Migration độc quyền toàn hệ thống; giao dịch phân tán |
-| Job + condition Complete | Công việc một lần có trạng thái hoàn tất | Tính idempotent hoặc đúng dữ liệu nếu script không kiểm chứng |
+| `kubectl apply` | Submitting desired state to the API | Controller completion and app serving |
+| `kubectl wait` | Waiting on a specific object's condition/field | Whole-system health or external dependencies |
+| `kubectl rollout status` | Tracking rollout of matching workloads | End-to-end traffic, DB/queue correctness |
+| Kustomize | Structured manifest rendering/overlays | Runtime dependencies or health gates |
+| Helm wait/hooks | Waiting on selected objects and ordering hook lifecycles | Arbitrary CRs/external dependencies; data rollbacks |
+| Argo CD sync waves/health | Wave ordering and per-resource sync/health views | Health without custom checks; business SLOs |
+| Flux `dependsOn`/`healthChecks` | Coordinating reconciliation/readiness across resource sets | Auto-inferred per-file ordering; out-of-cluster data |
+| Init containers + probes | Pre-start Pod checks and traffic readiness | Cluster-wide exclusive migrations; distributed transactions |
+| Job + `Complete` condition | One-shot tasks with completion tracking | Idempotency or data correctness without script verification |
 
-**Chọn công cụ theo lớp dependency**, tránh dùng một cơ chế duy nhất để giải quyết mọi loại điều kiện.
+**Pick tools per dependency layer** rather than forcing one mechanism to cover every condition type.
 
-## 11. Chiến lược triển khai dựa trên điều kiện thực tế
+## 11. Condition-Driven Deployment Strategy
 
-### 11.1. Mẫu runbook nhiều gate
+### 11.1. Multi-Gate Runbook Pattern
 
-Thứ tự được minh họa cho một hệ thống có CRD/operator, database, migration, API và Ingress. Không bắt mọi dịch vụ phải dùng đủ các bước này:
+Sequence illustrated for a system with CRD/operator, database, migration, API, and Ingress. Not every service requires every step:
 
 ```mermaid
 flowchart TD
-    A["Review manifest, secret references, quyền và dependency DAG"] --> B["Tạo API prerequisite: Namespace, CRD, RBAC"]
-    B --> C{"CRD Established / API discovery / quyền hợp lệ?"}
-    C -->|Không| X["Dừng, đọc API/webhook/RBAC errors"]
-    C -->|Có| D["Cài controller/operator và resource cần thiết"]
-    D --> E{"Controller Ready và reconcile được?"}
-    E -->|Không| X
-    E -->|Có| F["Apply database/PVC/consumer workload"]
-    F --> G{"Database sẵn sàng ở tầng I/O và connection?"}
-    G -->|Không| Y["Điều tra scheduling/CSI/network/DB"]
-    G -->|Có| H["Chạy Job migration được phê duyệt"]
-    H --> I{"Job Complete và schema hợp lệ?"}
-    I -->|Không| Z["Dừng API rollout; đánh giá dữ liệu"]
-    I -->|Có| J["Apply/rollout API + Service + routing"]
-    J --> K{"Ready replicas, endpoints, ingress và smoke test đạt?"}
-    K -->|Không| W["Chẩn đoán rollout/traffic; rollback/roll-forward"]
-    K -->|Có| L["Đo SLO, ghi bằng chứng và chốt"]
+    A["Review manifests, secret refs, permissions, and dependency DAG"] --> B["Create API prerequisites: Namespace, CRD, RBAC"]
+    B --> C{"CRD Established / discovery / permissions valid?"}
+    C -->|No| X["Stop; inspect API/webhook/RBAC errors"]
+    C -->|Yes| D["Install controller/operator and needed resources"]
+    D --> E{"Controller Ready and reconciling?"}
+    E -->|No| X
+    E -->|Yes| F["Apply database/PVC/consumer workload"]
+    F --> G{"Database ready at I/O and connection layers?"}
+    G -->|No| Y["Investigate scheduling/CSI/network/DB"]
+    G -->|Yes| H["Run approved migration Job"]
+    H --> I{"Job Complete and schema valid?"}
+    I -->|No| Z["Halt API rollout; assess data"]
+    I -->|Yes| J["Apply/rollout API + Service + routing"]
+    J --> K{"Ready replicas, endpoints, ingress, smoke tests pass?"}
+    K -->|No| W["Diagnose rollout/traffic; rollback/roll-forward"]
+    K -->|Yes| L["Measure SLOs, record evidence, close"]
 ```
 
-Một pipeline thực tế có thể áp manifest **song song** ở các nhánh độc lập. Không cần chờ ConfigMap được “Healthy” (vì thường không có health condition) trước khi tạo Service. Nhưng phải có gate rõ cho những dependency gây sai dữ liệu hoặc khiến API không thể tiến hành.
+Real pipelines can apply independent branches **in parallel**. There is no need to wait for a ConfigMap to turn "Healthy" (since it lacks a health condition) before creating a Service. Enforce strict gates wherever failures corrupt data or block API startup.
 
-### 11.2. Quy tắc deadline và báo lỗi
+### 11.2. Deadline and Error-Reporting Rules
 
-Với mỗi gate, xác định:
+For every gate, specify:
 
-1. **Tài nguyên cụ thể:** namespace/name, UID/generation hoặc selector có thể tin cậy.
-2. **Điều kiện:** condition type/status, Job Complete, available replicas, API error, EndpointSlice Ready, smoke test.
-3. **Deadline:** giá trị theo SLO và startup thực tế; không chờ vô hạn.
-4. **Nguyên nhân lỗi:** khi timeout, thu thập status, Event, Pod logs, controller logs theo quyền.
-5. **Phản ứng:** retry có backoff nếu lỗi tạm thời, dừng triển khai nếu thất bại cấu hình/data, gọi đúng owner.
-6. **Idempotency:** chạy lại bước apply/sync không tạo side effect trùng.
-7. **Rollback:** có đường quay về không, schema/storage/CRD có thể downgrade không.
+1. **Exact target resource:** namespace/name, reliable UID/generation, or selector.
+2. **Condition:** condition type/status, Job `Complete`, available replicas, API response, EndpointSlice Ready, smoke test.
+3. **Deadline:** grounded in SLOs and realistic startup bounds; never wait indefinitely.
+4. **Failure diagnostics:** on timeout, collect status, Events, Pod logs, and controller logs per permissions.
+5. **Action:** backoff retry for transient errors, halt rollout on config/data failures, escalate to the right owner.
+6. **Idempotency:** re-running apply/sync produces no duplicate side effects.
+7. **Rollback:** verify whether code, schemas, storage, and CRDs can safely downgrade.
 
-Một gate đạt ở thời điểm t không bảo đảm sẽ luôn đạt; controller, Node hay dependency có thể lỗi ngay sau đó. Vì vậy ứng dụng vẫn cần **readiness, retry/backoff, graceful shutdown và observability**, kể cả khi CI/CD đã có wait condition.
+A gate passing at time $t$ does not guarantee it stays healthy forever; controllers, Nodes, or dependencies can degrade immediately afterward. Applications still need **readiness probes, retry/backoff, graceful shutdown, and observability** even with gated CI/CD pipelines.
 
-### 11.3. Script minh họa và lưu ý an toàn
+### 11.3. Illustrative Script and Safety Notes
 
-Một shell script đơn giản có thể tạo các checkpoint. Đây là **mẫu vận hành**, không phải script tự chạy cho môi trường production: cần thay đường dẫn, timeout, policy dữ liệu và quyền.
+A simple shell script can express checkpoints. This is an **operational pattern**, not a production-ready script: customize paths, timeouts, data policies, and permissions.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Thao tác thay đổi, chỉ chạy trong namespace lab/được cấp phép.
+# Mutating commands; run only in an authorized lab/namespace.
 kubectl apply -f namespace.yaml
 kubectl apply -f widget-crd.yaml
 
-# Chờ API resource đã đăng ký, nếu workload cần CRD đó.
+# Wait for API registration if workloads depend on this CRD.
 kubectl wait --for=condition=Established \
   crd/widgets.example.io --timeout=90s
 
@@ -820,7 +820,7 @@ kubectl -n demo rollout status deployment/widget-operator --timeout=180s
 
 kubectl apply -f database.yaml
 
-# Không chờ PVC Bound trước khi tạo Pod nếu StorageClass có WaitForFirstConsumer.
+# Do not wait for PVC Bound before Pod creation if StorageClass uses WaitForFirstConsumer.
 kubectl -n demo rollout status statefulset/orders-db --timeout=300s
 
 kubectl apply -f migration-job.yaml
@@ -830,94 +830,94 @@ kubectl -n demo wait --for=condition=Complete \
 kubectl apply -f app.yaml
 kubectl -n demo rollout status deployment/orders-api --timeout=180s
 
-# Smoke test Service và Ingress chạy từ client được phê duyệt;
-# chỉ sau các gate trên mới xác nhận change hoàn tất.
+# Run Service and Ingress smoke tests from an authorized client;
+# only after passing all gates above is the change considered complete.
 ```
 
-**Giới hạn của script:** không kiểm tra database connection/schema thật; rollout status StatefulSet không thay thế I/O, không bắt riêng Job Failed và không có cleanup khi một bước lỗi. Script cũng giả định operator/CRD là thành phần liên quan và các manifest không tự tạo vòng phụ thuộc. Trong production, thêm error trap thu thập bằng chứng, idempotency, dry-run/diff, phê duyệt và rollback policy.
+**Script limitations:** it does not verify live DB connectivity or schema correctness; `rollout status` on a StatefulSet does not replace I/O tests; it does not fail fast on `Job Failed` and omits cleanup on mid-flight failures. It also assumes operator/CRD apply here and no circular dependencies. In production, add error traps collecting evidence, idempotency, dry-run/diff, approvals, and rollback policies.
 
-## 12. Chẩn đoán những trường hợp “apply OK nhưng hệ thống chưa dùng được”
+## 12. Diagnosing "Apply Succeeded Yet System Remains Unusable"
 
-### 12.1. CR báo `no matches for kind`
+### 12.1. CR Reports `no matches for kind`
 
-**Dấu hiệu:** CRD manifest đã apply, nhưng client/apply custom resource thất bại vì chưa nhận diện kind/version.
+**Symptom:** CRD manifest applied cleanly, yet custom resource apply fails because kind/version is unrecognized.
 
-**Khoanh vùng:** `kubectl get crd`, `describe crd`, `kubectl api-resources --api-group=...`, `Established`, API discovery cache và served version. Không thay đổi tên file để hy vọng giải quyết API discovery chưa sẵn sàng.
+**Isolate:** `kubectl get crd`, `describe crd`, `kubectl api-resources --api-group=...`, `Established`, API discovery cache, and served versions. Never rename files hoping to fix unpropagated API discovery.
 
-**Hướng xử lý:** tách CRD và CR qua gate `Established`, retry có giới hạn sau khi discovery cập nhật; đối chiếu đúng `apiVersion` và CRD schema.
+**Resolution:** gate CRs behind CRD `Established` with bounded retries once discovery updates; verify exact `apiVersion` and CRD schema.
 
-### 12.2. Deployment Available nhưng app không gọi được database
+### 12.2. Deployment Available Yet App Cannot Reach Database
 
-**Dấu hiệu:** `rollout status` thành công, nhưng request nghiệp vụ trả 500/timeout hoặc log báo kết nối database thất bại.
+**Symptom:** `rollout status` passes, yet business requests return 500/timeout or logs report DB connection failures.
 
-**Khoanh vùng:** readiness có phản ánh DB không, network/DNS/Secret/IAM, database quorum/schema, connection pool; so sánh request qua Service và direct Pod endpoint khi được phép.
+**Isolate:** does readiness check the DB? Check network/DNS/Secrets/IAM, database quorum/schema, and connection pools; compare Service requests against direct Pod endpoints if allowed.
 
-**Hướng xử lý:** sửa hợp đồng readiness và retry, thêm migration gate nếu cần, kiểm tra end-to-end. Không chỉ tăng sleep hoặc số replica.
+**Resolution:** align readiness contracts and retries, add migration gates if needed, and run end-to-end tests. Never rely on longer sleeps or adding replicas.
 
-### 12.3. Job migration chưa hoàn tất nhưng API đã nhận traffic
+### 12.3. Migration Job Unfinished While API Serves Traffic
 
-**Dấu hiệu:** Job Pod đang chạy hoặc Failed, app image mới đã Ready và tạo lỗi truy vấn schema.
+**Symptom:** Job Pod is still running or Failed while the new app image becomes Ready and throws schema query errors.
 
-**Khoanh vùng:** thời điểm apply Job/API, `Job.status.conditions`, migration log, DB version, trình tự rolling update.
+**Isolate:** apply timestamps of Job vs. API, `Job.status.conditions`, migration logs, DB schema version, rolling-update sequence.
 
-**Hướng xử lý:** dừng rollout phiên bản không tương thích, bảo vệ dữ liệu, sửa gate Job Complete và kiểm tra schema thật; tránh tự động xóa Job rồi chạy lại migration không idempotent.
+**Resolution:** halt incompatible rollout, protect data, enforce the `Job Complete` gate, and verify actual schema state; avoid deleting Jobs to blindly rerun non-idempotent migrations.
 
-### 12.4. PVC Pending và pipeline đợi Bound mãi
+### 12.4. PVC Pending and Pipeline Waits Forever for Bound
 
-**Dấu hiệu:** StorageClass `WaitForFirstConsumer`, PVC Pending, workflow chưa tạo StatefulSet vì đang `kubectl wait` PVC.
+**Symptom:** `WaitForFirstConsumer` StorageClass, PVC stuck `Pending`, workflow never creates StatefulSet because `kubectl wait` blocks on PVC.
 
-**Khoanh vùng:** `volumeBindingMode`, Event PVC, có consumer Pod chưa, scheduler/Node/PV topology.
+**Isolate:** `volumeBindingMode`, PVC Events, presence of consumer Pod, scheduler/Node/PV topology.
 
-**Hướng xử lý:** tạo Pod tiêu thụ trước theo thiết kế, rồi kiểm chứng scheduling và provisioning; đừng sửa StorageClass hoặc ép tạo PV chỉ để làm gate xanh.
+**Resolution:** create the consumer Pod per design first, then verify scheduling and provisioning; never change StorageClass or force-create PVs merely to turn a gate green.
 
-### 12.5. Service tồn tại nhưng endpoint rỗng
+### 12.5. Service Exists with Empty Endpoints
 
-**Dấu hiệu:** `kubectl get svc` bình thường nhưng request tới ClusterIP timeout hoặc 503 từ proxy.
+**Symptom:** `kubectl get svc` looks normal, yet ClusterIP requests time out or proxies return 503.
 
-**Khoanh vùng:** Service selector, Pod labels/Ready, `targetPort`, EndpointSlice, topology, NetworkPolicy, CNI và route.
+**Isolate:** Service selector, Pod labels/Ready state, `targetPort`, EndpointSlice, topology, NetworkPolicy, CNI, and routing.
 
-**Hướng xử lý:** chờ/vận hành Pod Ready, sửa selector/port đúng, kiểm tra Service từ client đại diện; không dùng “Service Created” làm gate traffic.
+**Resolution:** wait for/fix Ready Pods, align selector/ports, test Service from a representative client; never treat "Service Created" as a traffic gate.
 
-### 12.6. GitOps báo Synced nhưng app chưa hoạt động
+### 12.6. GitOps Reports Synced Yet App Fails
 
-**Dấu hiệu:** Argo CD Application `Synced` hoặc Flux Kustomization đã apply manifest nhưng Pod chưa Ready, CR chưa reconcile hay external LB chưa cấp.
+**Symptom:** Argo CD `Synced` or Flux Kustomization applied manifests, yet Pods are not Ready, CRs have not reconciled, or external LBs remain unprovisioned.
 
-**Khoanh vùng:** health assessment và readiness logic, sync waves/dependency, custom CR condition, operator logs, Node/CSI/Ingress.
+**Isolate:** health checks and readiness rules, sync waves/dependencies, custom CR conditions, operator logs, Nodes/CSI/Ingress.
 
-**Hướng xử lý:** bổ sung health/dependency phù hợp với công cụ, smoke test nghiệp vụ và rollout gates. Không cố áp nhiều lần liên tục mà không hiểu trạng thái chưa đạt.
+**Resolution:** add tool-appropriate health checks/dependencies, business smoke tests, and rollout gates. Avoid re-syncing repeatedly without diagnosing unmet states.
 
-### 12.7. Webhook bootstrap gây fail-closed
+### 12.7. Webhook Bootstrap Fails Closed
 
-**Dấu hiệu:** apply Pod/Deployment/CR thất bại `failed calling webhook`, `no endpoints available` hoặc x509; Deployment webhook chưa sẵn sàng.
+**Symptom:** applying Pods/Deployments/CRs fails with `failed calling webhook`, `no endpoints available`, or x509 errors while the webhook Deployment itself is not ready.
 
-**Khoanh vùng:** Service/EndpointSlice, TLS CA bundle, selectors, `failurePolicy`, Namespace labels, RBAC, CNI/policy và thứ tự kích hoạt admission.
+**Isolate:** Service/EndpointSlice, TLS CA bundle, selectors, `failurePolicy`, Namespace labels, RBAC, CNI/policies, admission activation order.
 
-**Hướng xử lý:** theo bootstrap runbook do chủ add-on quản lý, bảo đảm webhook server/cert hoạt động trước khi enforce chính sách rộng; không tự ý vô hiệu hóa admission bảo mật.
+**Resolution:** follow the addon owner's bootstrap runbook ensuring webhook server and certs run before enforcing broad rules; never silently disable security admission.
 
-### 12.8. HPA object tồn tại nhưng không tăng replica
+### 12.8. HPA Object Exists Yet Replicas Do Not Scale
 
-**Dấu hiệu:** HPA đã apply, nhưng `ScalingActive=False`, metric unavailable hoặc replica vẫn Pending.
+**Symptom:** HPA applied cleanly, yet `ScalingActive=False`, metrics unavailable, or added replicas stay `Pending`.
 
-**Khoanh vùng:** Metrics Server/APIService, CPU requests, custom metric adapter, scale target, min/max, stabilization, Pod scheduling và node autoscaler.
+**Isolate:** Metrics Server/APIService, CPU requests, custom metrics adapter, scale target, min/max, stabilization windows, Pod scheduling, and node autoscaler.
 
-**Hướng xử lý:** xác nhận pipeline metrics và capacity, không gộp lỗi HPA với lỗi tạo Deployment/Service chỉ vì manifest nằm cạnh nhau.
+**Resolution:** validate metrics pipelines and cluster capacity instead of lumping HPA errors with Deployment/Service creation simply because their files sit next to each other.
 
-## 13. Thực hành có kiểm soát: xây quy trình từ apply đến smoke test
+## 13. Controlled Practice: Building a Pipeline from Apply to Smoke Test
 
-### 13.1. Chuẩn bị lab
+### 13.1. Lab Preparation
 
-Dùng namespace riêng, một ứng dụng test có health endpoint và một ConfigMap. Nếu muốn học CRD hoặc PVC, chỉ dùng cluster có quyền tạo CRD/storage sandbox và backup thích hợp. Không thực hành xóa PVC/CRD trên cluster có workload thật.
+Use a dedicated namespace, a test app with a health endpoint, and a ConfigMap. To practice CRDs or PVCs, use only a sandbox cluster where creating CRDs/storage is authorized with appropriate backups. Never practice deleting PVCs or CRDs on clusters hosting real workloads.
 
-Mục tiêu:
+Goals:
 
-- Dựng tài nguyên bằng manifest có version control.
-- Quan sát lệnh apply trả thành công **trước** khi Pod Ready.
-- Chờ đúng controller condition thay vì sleep cố định.
-- Phát hiện trường hợp Service chưa có endpoint.
-- Tạo một lỗi có thể hoàn nguyên trong lab (ví dụ sai `targetPort`) và đo khả năng chẩn đoán.
-- Xác nhận smoke test thành công sau sửa lỗi.
+- Stand up resources from version-controlled manifests.
+- Observe `apply` succeeding **before** Pods reach Ready.
+- Wait on accurate controller conditions rather than fixed sleeps.
+- Catch a Service lacking endpoints.
+- Inject a reversible lab fault (e.g., wrong `targetPort`) and verify detection.
+- Confirm smoke test succeeds after fixing the fault.
 
-### 13.2. Ghi baseline
+### 13.2. Capture Baseline
 
 ```bash
 kubectl config current-context
@@ -926,20 +926,20 @@ kubectl -n demo get all
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ```
 
-`kubectl get all` không thực sự lấy **tất cả resource types** (ví dụ ConfigMap, Secret, PVC, CRD/CR không nhất thiết nằm trong tập); cần truy vấn những kind liên quan riêng.
+`kubectl get all` does not actually list **all resource types** (ConfigMaps, Secrets, PVCs, CRDs/CRs are often excluded); query relevant kinds explicitly.
 
-### 13.3. Apply và quan sát thay đổi
+### 13.3. Apply and Observe Transitions
 
-Sau khi review các manifest ở mục 4 và thay image thực trong lab:
+After reviewing Section 4 manifests and substituting a real lab image:
 
 ```bash
-# Thay đổi cluster, chỉ trong lab được phép:
+# Mutates cluster; run only in an authorized lab:
 kubectl apply -f namespace.yaml
 kubectl apply -f configmap.yaml
 kubectl apply -f deployment.yaml
 kubectl apply -f service.yaml
 
-# Đọc trạng thái:
+# Inspect state:
 kubectl -n demo get deployment,replicaset,pods,service -o wide
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 kubectl -n demo rollout status deployment/orders-api --timeout=180s
@@ -947,85 +947,85 @@ kubectl -n demo get endpointslices \
   -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Quan sát các mốc: Deployment được API lưu, ReplicaSet/Pod xuất hiện, Pod Scheduling/Pulling/Started, Ready thay đổi, EndpointSlice có backend. Cùng một lần apply có thể trả ra sớm hơn tất cả bước đó.
+Watch the milestones: Deployment stored by API, ReplicaSet/Pods created, Pods Scheduling/Pulling/Started, Ready flipping true, EndpointSlice populated. A single apply returns well before these complete.
 
-### 13.4. Làm lỗi nhỏ để học cách chọn gate
+### 13.4. Inject a Small Fault to Practice Choosing Gates
 
-Trong lab, cố ý khai báo Service `targetPort` khác container port (hoặc selector sai), sau đó:
+In the lab, intentionally set Service `targetPort` to differ from container port (or use a mismatched selector), then observe:
 
-- `kubectl apply` vẫn có thể thành công vì các field hợp lệ về schema.
-- Deployment vẫn có thể Ready nếu readiness probe nội bộ của Pod đúng.
-- EndpointSlice có thể có địa chỉ Ready nhưng proxy gửi tới sai port, hoặc trống nếu selector sai.
-- Smoke test qua Service sẽ thất bại.
+- `kubectl apply` still succeeds because fields are schema-valid.
+- Deployment still reports Ready if Pod internal readiness passes.
+- EndpointSlice may show Ready addresses while traffic hits the wrong port, or be empty if selector mismatched.
+- Service smoke test fails.
 
-Sửa manifest ở nguồn cấu hình, áp lại và lặp phép thử. Bài học là **deployment condition và traffic functional test bổ sung nhau**, không có condition nào tự hiểu mọi dependency.
+Fix the manifest in source control, re-apply, and repeat. Takeaway: **deployment conditions and functional traffic tests complement each other**—neither catches every dependency failure alone.
 
-### 13.5. Báo cáo kết quả thử nghiệm
+### 13.5. Test Result Report
 
-| Gate | Bằng chứng cần ghi | Kết quả |
+| Gate | Evidence to Record | Result |
 | --- | --- | --- |
-| API accepted | Output apply, object được lưu | Pass / Fail |
-| Controller observed | Generation/observedGeneration nếu có | Pass / Fail / Không áp dụng |
+| API accepted | Apply output, persisted objects | Pass / Fail |
+| Controller observed | `generation` / `observedGeneration` if present | Pass / Fail / N/A |
 | Deployment ready | Rollout status, ready/available replicas | Pass / Fail |
-| Service routing | Selector, EndpointSlice, port đúng | Pass / Fail |
-| End-to-end request | HTTP/gRPC smoke test từ client lab | Pass / Fail |
-| Job nếu có | Complete condition, migration marker | Pass / Fail / Không áp dụng |
-| Storage nếu có | PVC, CSI events, I/O test | Pass / Fail / Không áp dụng |
-| Error handling | Timeout có Event/log và owner | Pass / Fail |
+| Service routing | Selector, EndpointSlice, matching ports | Pass / Fail |
+| End-to-end request | HTTP/gRPC smoke test from lab client | Pass / Fail |
+| Job if present | `Complete` condition, migration marker | Pass / Fail / N/A |
+| Storage if present | PVC, CSI events, I/O test | Pass / Fail / N/A |
+| Error handling | Timeout captures Events/logs and owner | Pass / Fail |
 
-Không điền `Pass` cho gate chưa quan sát hoặc không có health signal đáng tin; ghi `Không áp dụng` hoặc `Chưa kiểm chứng` kèm lý do.
+Never mark `Pass` for unobserved gates or unreliable health signals; record `N/A` or `Not Verified` with a reason.
 
-## 14. Những bẫy thiết kế và checklist vận hành
+## 14. Design Pitfalls and Operational Checklists
 
-### 14.1. Các hiểu nhầm thường gặp
+### 14.1. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Tệp `00-` chạy xong nghĩa là controller đã tạo tài nguyên.” | Apply chỉ gửi desired state; controller reconcile bất đồng bộ |
-| “`kubectl apply` trả 0 là ứng dụng đã healthy.” | Cần condition thực tế và smoke test theo chức năng |
-| “Namespace/Service có sẵn thì Pod chắc chắn chạy.” | Pod còn phụ thuộc scheduler, Node, CNI, CSI, image, Secret, probes |
-| “Dùng `kubectl wait --for=condition=Ready` cho mọi kind.” | Mỗi kind có condition/phase khác nhau; một số không có Ready |
-| “PVC phải Bound trước khi tạo StatefulSet.” | `WaitForFirstConsumer` có thể cần consumer Pod trước khi bind |
-| “Helm `--wait` thay thế mọi smoke test.” | Helm không biết logic DB, CR tùy biến hoặc đường ingress thực |
-| “Argo CD Synced nghĩa là end-to-end service sẵn sàng.” | Sync là desired state; health assessment và functional tests tách biệt |
-| “Kustomize resources list chính là dependency DAG.” | Kustomize render/overlay, không có engine điều kiện nghiệp vụ |
-| “Thêm `sleep 60` sẽ sửa race condition.” | Delay cố định không phân biệt lỗi tạm với lỗi vĩnh viễn |
-| “Job object có nghĩa migration xong.” | Phải kiểm tra Complete và schema/dữ liệu thực |
-| “Service có ClusterIP thì chắc chắn có backend Ready.” | Cần selector/EndpointSlice/Pod Ready và kiểm tra traffic |
-| “Thấy Deployment Available thì operator chắc chắn reconcile CR.” | Còn RBAC, watch/cache sync, webhook, custom resource status |
-| “OwnerReference là cơ chế chờ dependency.” | OwnerReference chủ yếu phục vụ ownership/garbage collection, không chờ readiness |
-| “Kubernetes hỗ trợ transaction toàn cluster cho nhiều manifest.” | Nhiều resource được reconcile riêng; không có commit nguyên tử toàn workflow |
+| "`00-` file finished applying, so controllers finished creating resources." | Apply only submits desired state; controllers reconcile asynchronously |
+| "`kubectl apply` returning 0 means the app is healthy." | Requires real conditions and functional smoke tests |
+| "Namespace/Service exist, so Pods will definitely run." | Pods still depend on scheduler, Nodes, CNI, CSI, images, Secrets, probes |
+| "Use `kubectl wait --for=condition=Ready` for every kind." | Kinds use different conditions/phases; several lack `Ready` |
+| "PVCs must be Bound before creating StatefulSets." | `WaitForFirstConsumer` often requires the consumer Pod before binding |
+| "Helm `--wait` replaces all smoke tests." | Helm does not understand DB logic, custom CRs, or real ingress paths |
+| "Argo CD Synced means end-to-end service readiness." | Sync covers desired state; health checks and functional tests are separate |
+| "Kustomize `resources` list is a dependency DAG." | Kustomize renders overlays; it has no runtime dependency engine |
+| "Adding `sleep 60` fixes race conditions." | Fixed delays cannot distinguish slow startups from permanent errors |
+| "Job object exists means migration finished." | Must verify `Complete` and actual schema/data state |
+| "Service has a ClusterIP, so backends are Ready." | Verify selector/EndpointSlice/Pod Ready and real traffic |
+| "Deployment Available proves operator reconciles CRs." | Still depends on RBAC, watch/cache sync, webhooks, and CR status |
+| "`ownerReferences` is a dependency wait mechanism." | `ownerReferences` serves ownership and garbage collection, not readiness |
+| "Kubernetes provides cluster-wide transactions across manifests." | Resources reconcile independently; there is no atomic multi-object commit |
 
-### 14.2. Checklist trước triển khai
+### 14.2. Pre-Deployment Checklist
 
-1. **Scope:** cluster, namespace, owner và các tài nguyên bị ảnh hưởng đã xác định?
-2. **Nguồn cấu hình:** manifest/overlay/chart/GitOps revision được version control, review, kiểm tra diff?
-3. **Hard prerequisites:** Namespace, CRD/version, RBAC, webhook/certificate và Secret references đúng?
-4. **Dependency graph:** resource nào cần có, resource nào cần Ready, điều kiện nào thuộc external system?
-5. **Gates:** mỗi điều kiện có tín hiệu đọc được (condition/phase/observedGeneration, Job, EndpointSlice, smoke test)?
-6. **Deadlocks:** có vòng chờ do PVC WaitForFirstConsumer, Job chờ app mới, webhook bootstrap hoặc Secret controller không?
-7. **Timeout/retry:** deadline, backoff, phân biệt lỗi tạm thời/vĩnh viễn và cách thu thập bằng chứng?
-8. **Data safety:** migration idempotent, PVC không bị xóa nhầm, có backup/rollback phù hợp?
-9. **Rollout:** replicas, readiness/startup/liveness, PDB, autoscaler, Node capacity và traffic transition đúng?
-10. **Verification:** kiểm tra app từ client thực, dữ liệu và SLO sau khi controller báo Healthy?
-11. **Handover:** ai xác nhận từng gate và ai xử lý khi một gate vẫn chưa đạt?
+1. **Scope:** cluster, namespace, owner, and impacted resources identified?
+2. **Configuration source:** manifest/overlay/chart/GitOps revision version-controlled, reviewed, and diffed?
+3. **Hard prerequisites:** Namespace, CRD/versions, RBAC, webhooks/certificates, and Secret refs valid?
+4. **Dependency graph:** which resources just need to exist, which must be Ready, and which depend on external systems?
+5. **Gates:** does each dependency have a readable signal (condition/phase/`observedGeneration`, Job, EndpointSlice, smoke test)?
+6. **Deadlocks:** any circular waits involving PVC `WaitForFirstConsumer`, Jobs waiting on new apps, webhook bootstrap, or Secret controllers?
+7. **Timeouts/retries:** bounded deadlines, backoff, distinction between transient/permanent failures, and evidence collection?
+8. **Data safety:** migrations idempotent, PVCs protected from accidental deletion, backups/rollbacks ready?
+9. **Rollout:** replicas, readiness/startup/liveness probes, PDBs, autoscalers, Node capacity, and traffic transitions right?
+10. **Verification:** app tested from real clients, data and SLIs checked after controllers report Healthy?
+11. **Handover:** clear owners confirming each gate and resolving unmet gates?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao tên `01-namespace.yaml`, `02-deployment.yaml` không bảo đảm Deployment đã Ready trước khi tạo Service?
-2. Phân biệt API accepted, controller observed, controller-reported condition và functional readiness.
-3. Tại sao cần xét `metadata.generation` và `status.observedGeneration` khi đang chờ trạng thái sau một lần đổi `spec`?
-4. Khi nào `kubectl wait --for=condition=Established` là gate phù hợp, và vì sao vẫn chưa đủ để kết luận operator đã xử lý CR?
-5. Với StorageClass `WaitForFirstConsumer`, pipeline có thể tạo deadlock như thế nào nếu chờ PVC Bound trước khi tạo Pod?
-6. Một Job migration đã được apply nhưng chưa Complete. Có thể triển khai API dùng schema mới ngay không? Những điều kiện nào quyết định?
-7. Vì sao chờ Pod Ready không thay thế kiểm thử request qua Service và Ingress?
-8. Khi dùng Helm `--wait` và `--wait-for-jobs`, những phụ thuộc nào vẫn cần kiểm chứng riêng?
-9. Argo CD sync wave và Flux `dependsOn` khác tên tệp sắp xếp bằng số ở điểm nào?
-10. Nếu API gặp lỗi dependency tạm thời, nên dùng init container, startup/readiness probes, retry/backoff hay gate pipeline? Hãy giải thích theo từng trường hợp.
-11. Vì sao `ownerReferences` không phải cơ chế khẳng định một resource đã sẵn sàng?
-12. Một Service selector sai nhưng Deployment Available; gate nào phát hiện lỗi sớm và bằng chứng cần lấy là gì?
-13. Khi webhook `failurePolicy: Fail` không có endpoint, tại sao thứ tự cài đặt có thể làm cả quá trình bootstrap bế tắc?
-14. Điều kiện nào phù hợp cho custom resource nếu controller không cung cấp `Ready` condition?
-15. Vì sao một quy trình CI/CD có nhiều gate vẫn cần ứng dụng thiết kế retry và graceful shutdown sau khi đã triển khai xong?
+1. Why do filenames `01-namespace.yaml`, `02-deployment.yaml` fail to guarantee the Deployment is Ready before the Service is created?
+2. Distinguish API accepted, controller observed, controller-reported condition, and functional readiness.
+3. Why inspect both `metadata.generation` and `status.observedGeneration` when waiting on status after a `spec` update?
+4. When is `kubectl wait --for=condition=Established` an appropriate gate, and why is it insufficient to prove an operator processed a CR?
+5. With a `WaitForFirstConsumer` StorageClass, how can a pipeline create a deadlock by waiting for PVC `Bound` before creating Pods?
+6. A migration Job is applied but not yet `Complete`. Can you immediately roll out the API using the new schema? What conditions govern that decision?
+7. Why does waiting for Pod Ready not replace testing requests through Service and Ingress?
+8. Even when using Helm `--wait` and `--wait-for-jobs`, which dependencies still require separate verification?
+9. How do Argo CD sync waves and Flux `dependsOn` differ from numerically ordered filenames?
+10. If an API hits transient dependency failures, when should you use init containers, startup/readiness probes, retry/backoff, or pipeline gates? Explain each case.
+11. Why is `ownerReferences` not a readiness mechanism?
+12. A Service selector is wrong while the Deployment is Available; which gate catches it early and what evidence should you collect?
+13. When a webhook with `failurePolicy: Fail` has no endpoints, why can installation order deadlock the entire bootstrap?
+14. What conditions should you check for a custom resource if its controller does not expose a `Ready` condition?
+15. Why do applications still need retry logic and graceful shutdown after deployment even when CI/CD enforces thorough gates?
 
-**Kết quả cần đạt:** người học nhìn manifest như **đồ thị tài nguyên và điều kiện**, không như một danh sách tệp tuần tự. Kubernetes chấp nhận desired state rồi controllers, scheduler, kubelet và add-ons mới làm việc bất đồng bộ; do đó cần phân biệt **object tồn tại → controller đã quan sát → condition đạt → chức năng thật hoạt động**. Quản lý phụ thuộc tốt là chọn đúng gate theo loại resource, tránh deadlock, có timeout và xử lý lỗi có bằng chứng, đồng thời luôn kiểm tra ứng dụng thực sự phục vụ an toàn sau triển khai.
+**Desired outcome:** learners view manifests as **a graph of resources and conditions**, not a sequential list of files. Kubernetes persists desired state and controllers, the scheduler, kubelet, and add-ons reconcile asynchronously; thus distinguish **object exists → controller observed → condition met → real functionality works**. Effective dependency management selects the right gate per resource type, prevents deadlocks, enforces timeouts and evidence-backed troubleshooting, and always verifies the live service post-deployment.

@@ -1,14 +1,14 @@
-# Mã định danh thông điệp, số thứ tự và phát hiện khoảng trống dữ liệu
+# Message Identifiers, Sequence Numbers, and Gap Detection
 
-Trong hệ thống realtime, message có thể được gửi lại sau timeout, đến sai thứ tự do xử lý song song, hoặc bị gián đoạn khi kết nối mất. Muốn phát hiện message trùng và khoảng trống dữ liệu, ứng dụng cần một hợp đồng định danh rõ ràng.
+In realtime systems, messages may be resent after a timeout, arrive out of order due to parallel processing, or be interrupted when a connection drops. To detect duplicate messages and data gaps, an application needs an explicit identification contract.
 
-Ba khái niệm thường bị nhầm lẫn là **message ID**, **sequence number** và **RSocket Stream ID**. Message ID nhận diện một message cụ thể; sequence number xác định vị trí của message trong một chuỗi có phạm vi; Stream ID chỉ nhận diện một interaction trong phạm vi kết nối RSocket. Chúng giải quyết các vấn đề khác nhau và không thể thay thế nhau.
+Three concepts are often confused: **message ID**, **sequence number**, and **RSocket Stream ID**. A message ID identifies a specific message; a sequence number determines a message's position within a scoped sequence; a Stream ID only identifies an interaction within the scope of an RSocket connection. They solve different problems and cannot replace one another.
 
-Một thiết kế tin cậy cần xác định phạm vi sequence, cách tạo số thứ tự, cách lưu trạng thái nhận, chính sách xử lý trùng/out-of-order, thời điểm gửi ACK và cách replay khi phát hiện gap. Các quyết định này phải gắn với yêu cầu nghiệp vụ về thứ tự, độ đầy đủ, idempotency và thời gian lưu dữ liệu.
+A reliable design must define the sequence scope, how sequence numbers are generated, how received state is stored, policies for duplicates and out-of-order messages, when ACKs are sent, and how to replay when a gap is detected. These decisions must align with business requirements for ordering, completeness, idempotency, and data retention.
 
-## 1. Vì sao cần message ID và sequence number?
+## 1. Why Are Message IDs and Sequence Numbers Needed?
 
-Giả sử một producer gửi các sự kiện trạng thái đơn hàng:
+Suppose a producer emits order status events:
 
 ~~~text
 101: ORDER_CREATED
@@ -17,28 +17,28 @@ Giả sử một producer gửi các sự kiện trạng thái đơn hàng:
 104: ORDER_SHIPPED
 ~~~
 
-Nếu kết nối bị gián đoạn sau event 102, consumer có thể chỉ nhận được 101, 102 rồi reconnect. Nếu producer phát lại event 102 và tiếp tục với 103, consumer cần nhận biết:
+If the connection is interrupted after event 102, the consumer may have received only 101 and 102 before reconnecting. If the producer replays event 102 and continues with 103, the consumer needs to know:
 
-- Event 102 đã xử lý rồi hay chưa?
-- Event 103 có phải event tiếp theo hợp lệ không?
-- Nếu nhận 104 trước 103, đó là out-of-order hay event 103 đã mất?
-- Nếu không nhận 103 trong một khoảng thời gian, cần yêu cầu replay hay lấy snapshot mới?
-- Khi consumer ACK, nó xác nhận đã nhận byte, đã nhận message hay đã commit nghiệp vụ?
+- Has event 102 already been processed?
+- Is event 103 the valid next event?
+- If 104 arrives before 103, is it out of order or was event 103 lost?
+- If 103 does not arrive within a timeframe, should replay be requested or a fresh snapshot fetched?
+- When the consumer ACKs, is it confirming receipt of bytes, receipt of the message, or business commit?
 
-Nếu chỉ dựa vào thời điểm nhận hoặc Stream ID, ứng dụng không thể trả lời chắc chắn những câu hỏi này. Message ID hỗ trợ nhận diện và deduplicate; sequence number hỗ trợ sắp thứ tự và phát hiện gap.
+Relying solely on arrival time or Stream ID cannot answer these questions reliably. Message IDs support identification and deduplication; sequence numbers support ordering and gap detection.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing Types of Identifiers
 
-| Giá trị | Mục đích | Phạm vi | Có thể dùng phát hiện gap? |
+| Value | Purpose | Scope | Can detect gaps? |
 |---|---|---|---|
-| Message ID | Nhận diện một message cụ thể | Toàn hệ thống hoặc namespace producer | Không, chỉ riêng ID không thể hiện thứ tự |
-| Sequence number | Vị trí trong chuỗi event | Producer, partition, entity hoặc subscription | Có, nếu chuỗi được định nghĩa liên tục |
-| RSocket Stream ID | Nhận diện interaction đang chạy | Một RSocket connection/session | Không, không phải số thứ tự nghiệp vụ |
-| Correlation ID | Liên kết request với response/log | Một luồng xử lý hoặc distributed trace | Không |
-| Causation ID | Chỉ ra message nào gây ra message hiện tại | Quan hệ giữa các message | Không |
-| Cursor/offset | Vị trí đọc trong log hoặc nguồn dữ liệu | Một partition hoặc subscription | Có, theo semantics của nguồn |
+| Message ID | Identifies a specific message | System-wide or producer namespace | No, an ID alone conveys no ordering |
+| Sequence number | Position in an event stream | Producer, partition, entity, or subscription | Yes, if the sequence is defined to be contiguous |
+| RSocket Stream ID | Identifies an active interaction | Single RSocket connection/session | No, not a business sequence number |
+| Correlation ID | Links a request with responses/logs | Processing flow or distributed trace | No |
+| Causation ID | Indicates which message caused the current message | Relationship between messages | No |
+| Cursor/offset | Read position in a log or data source | A partition or subscription | Yes, per source semantics |
 
-Ví dụ một payload nghiệp vụ có thể chứa:
+For example, a business payload may contain:
 
 ~~~java
 public record EventEnvelope(
@@ -57,44 +57,44 @@ public record EventEnvelope(
 ) {}
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- messageId giữ nguyên qua mọi lần retry của cùng một event.
-- producerId xác định nguồn phát.
-- partitionKey xác định chuỗi có thứ tự, ví dụ orderId hoặc deviceId.
-- epoch phân biệt các thế hệ sequence khi producer được reset hoặc partition được tạo lại.
-- sequence là số thứ tự trong partition và epoch.
-- eventType/schemaVersion giúp consumer diễn giải payload.
-- occurredAt phục vụ quan sát thời gian, không thay thế sequence.
-- correlationId và causationId hỗ trợ tracing và quan hệ nhân quả.
+- messageId stays unchanged across all retries of the same event.
+- producerId identifies the emitting source.
+- partitionKey identifies the ordered stream, such as orderId or deviceId.
+- epoch distinguishes sequence generations when a producer resets or a partition is recreated.
+- sequence is the order number within the partition and epoch.
+- eventType/schemaVersion help the consumer interpret the payload.
+- occurredAt is for time observation, not a replacement for sequence.
+- correlationId and causationId support tracing and causal relationships.
 
-## 3. Message ID: nhận diện một message duy nhất
+## 3. Message ID: Identifying a Unique Message
 
-Message ID nên được tạo một lần khi message được hình thành và giữ nguyên trong mọi lần gửi lại. UUID hoặc ULID là các lựa chọn phổ biến:
+A message ID should be generated once when the message is formed and kept constant across all resends. UUID or ULID are common choices:
 
 ~~~java
 String messageId = UUID.randomUUID().toString();
 ~~~
 
-ULID có phần thời gian giúp sắp xếp gần đúng theo thời điểm tạo, nhưng không nên dùng thứ tự từ ULID để thay thế sequence nghiệp vụ. Đồng hồ giữa các máy có thể lệch và nhiều message có thể được tạo đồng thời.
+ULID has a time component that provides approximate creation-time sorting, but ULID ordering should not replace business sequence numbers. Clocks across machines can drift and multiple messages can be created simultaneously.
 
-Một message ID tốt cần:
+A good message ID must:
 
-- Đủ duy nhất trong phạm vi mà consumer dùng để deduplicate.
-- Không đổi khi retry hoặc replay.
-- Không bị tái sử dụng cho nội dung khác.
-- Có thể được lưu làm khóa idempotency.
-- Có namespace hoặc producer identity nếu hệ thống cần kiểm tra nguồn phát.
+- Be sufficiently unique within the scope the consumer uses for deduplication.
+- Remain unchanged during retries or replays.
+- Never be reused for different content.
+- Be storable as an idempotency key.
+- Carry a namespace or producer identity if the system needs to verify the sender.
 
-Không tạo message ID mới ở mỗi lần retry. Nếu cùng một nghiệp vụ được gửi lại với ID mới, consumer không thể nhận ra đó là bản sao của message cũ.
+Do not generate a new message ID on each retry. If the same business event is resent with a new ID, the consumer cannot recognize it as a duplicate of the earlier message.
 
-Nếu một lệnh nghiệp vụ được gửi lại có chủ đích như một lệnh mới, nó cần ID mới; nếu chỉ truyền lại cùng lệnh do chưa biết lần trước đã thành công hay chưa, phải giữ ID cũ.
+If a business command is intentionally re-issued as a new command, it needs a new ID; if merely retransmitting the same command because it is uncertain whether the previous attempt succeeded, the original ID must be preserved.
 
-## 4. Sequence number: thứ tự trong một phạm vi xác định
+## 4. Sequence Number: Ordering Within a Defined Scope
 
-Sequence number là số tăng đơn điệu trong một chuỗi. Nó chỉ có ý nghĩa khi biết chuỗi đó thuộc về ai và phạm vi nào.
+A sequence number is a monotonically increasing number within a stream. It is meaningful only when you know which stream and scope it belongs to.
 
-Ví dụ:
+For example:
 
 ~~~text
 device-A / epoch-3:  1, 2, 3, 4, 5, ...
@@ -103,104 +103,104 @@ order-1001 / epoch-1: 1, 2, 3, ...
 order-1002 / epoch-1: 1, 2, 3, ...
 ~~~
 
-Không nhất thiết phải có một sequence toàn cục cho toàn hệ thống. Sequence theo partition thường dễ mở rộng hơn và cho phép xử lý song song giữa các partition.
+A single global sequence across the entire system is not strictly required. Per-partition sequences usually scale better and enable parallel processing across partitions.
 
-Một khóa chuỗi có thể là:
+A stream key can be:
 
 ~~~text
 (producerId, partitionKey, epoch)
 ~~~
 
-Consumer chỉ so sánh sequence trong cùng khóa. Sequence 12 của device-A không có quan hệ thứ tự với sequence 12 của device-B.
+The consumer compares sequences only within the same key. Sequence 12 of device-A has no ordering relationship with sequence 12 of device-B.
 
-### Chọn partition key
+### Choosing a partition key
 
-Chọn partition key theo đơn vị cần giữ thứ tự:
+Choose the partition key based on the unit requiring ordering:
 
-- orderId nếu các event của cùng một đơn hàng phải theo thứ tự.
-- deviceId nếu các lệnh và trạng thái của cùng thiết bị phải theo thứ tự.
-- accountId nếu các thay đổi số dư cần được tuần tự hóa theo tài khoản.
-- tenantId nếu nghiệp vụ cần thứ tự trong phạm vi tenant, nhưng cách này có thể tạo partition quá nóng.
+- orderId if events of the same order must be ordered.
+- deviceId if commands and states of the same device must be ordered.
+- accountId if balance changes need to be serialized per account.
+- tenantId if business logic requires tenant-wide ordering, though this can create hot partitions.
 
-Partition quá rộng gây tranh chấp và hạn chế song song; partition quá nhỏ có thể làm mất thứ tự mà nghiệp vụ cần. Phải chọn theo invariant của domain.
+Partitions that are too coarse cause contention and limit parallelism; partitions that are too fine can lose business-required ordering. Choose according to domain invariants.
 
-## 5. Tạo sequence an toàn khi có nhiều producer
+## 5. Generating Sequences Safely with Multiple Producers
 
-Nếu chỉ có một producer ghi vào một partition, sequence có thể được tăng tuần tự trong bộ nhớ hoặc trong storage. Khi nhiều instance cùng phát event cho một partition, cần một cơ chế cấp số thứ tự nhất quán.
+If only one producer writes to a partition, sequences can be incremented sequentially in memory or storage. When multiple instances emit events for one partition, a consistent numbering mechanism is needed.
 
-Các cách phổ biến:
+Common approaches:
 
-- Một leader/owner duy nhất cho mỗi partition.
-- Bộ đếm được cập nhật nguyên tử trong database.
-- Offset do durable log/broker cấp trong partition.
-- Một sequencer service quản lý thứ tự cho khóa nghiệp vụ.
+- A single leader/owner per partition.
+- An atomically updated counter in the database.
+- Offsets assigned by a durable log/broker per partition.
+- A sequencer service managing ordering for a business key.
 
-Không dùng biến AtomicLong riêng trong từng instance nếu nhiều instance cùng phát cho một partition. Mỗi instance sẽ có dãy số riêng và tạo ra sequence trùng hoặc không liên tục.
+Do not use a separate `AtomicLong` variable inside each instance if multiple instances emit for the same partition. Each instance would maintain its own number series and produce duplicate or non-contiguous sequences.
 
-### Gắn sequence với commit nghiệp vụ
+### Tying sequences to business commits
 
-Nếu consumer dùng sequence để phát hiện gap, sequence nên phản ánh thứ tự event đã được commit và công bố. Cần tránh cấp sequence trong một thao tác rồi để transaction rollback nhưng sequence vẫn bị tiêu thụ, nếu consumer hiểu mọi số bị thiếu là event thất lạc.
+If consumers use sequences to detect gaps, sequences should reflect the order of committed and published events. Avoid allocating a sequence in one operation and letting the transaction roll back while the sequence remains consumed, if the consumer interprets every missing number as a lost event.
 
-Một mô hình phổ biến là transactional outbox:
+A common pattern is transactional outbox:
 
-1. Trong cùng transaction nghiệp vụ, cập nhật dữ liệu domain.
-2. Cấp sequence cho partition bằng thao tác có khóa/atomic.
-3. Ghi outbox event với message ID và sequence đó.
-4. Commit transaction.
-5. Publisher đọc outbox và gửi event tới RSocket consumer.
-6. Retry gửi lại cùng event với cùng ID và sequence.
+1. Within the same business transaction, update domain data.
+2. Allocate the sequence for the partition via a locked/atomic operation.
+3. Write the outbox event with that message ID and sequence.
+4. Commit the transaction.
+5. Publisher reads the outbox and sends the event to the RSocket consumer.
+6. Retries resend the same event with the same ID and sequence.
 
-Nếu dùng database sequence có thể có khoảng trống do rollback hoặc cache cấp số. Khi đó không được mặc định mọi khoảng trống số học là event bị mất. Hãy dùng offset có semantics liên tục theo partition, hoặc định nghĩa rõ sequence chỉ tăng chứ không đảm bảo không có số bị bỏ.
+Database sequences can have gaps due to rollbacks or sequence caching. In that case, do not assume every numeric gap is a lost event. Use offsets with contiguous semantics per partition, or state explicitly that sequences are strictly increasing without guaranteeing zero skipped numbers.
 
-## 6. Epoch và reset sequence
+## 6. Epoch and Sequence Resets
 
-Sequence có thể phải bắt đầu lại khi producer được thay thế, partition được tái tạo hoặc trạng thái được khôi phục từ snapshot. Nếu chỉ dùng sequence, consumer có thể nhầm event mới sequence 1 với event cũ sequence 1.
+Sequences may have to restart when a producer is replaced, a partition is recreated, or state is restored from a snapshot. Using sequences alone, the consumer could confuse a new event sequence 1 with an old event sequence 1.
 
-Epoch (generation) giải quyết vấn đề này:
+Epoch (generation) solves this problem:
 
 ~~~text
 producer-7 / device-A / epoch-12 / sequence 100
 producer-7 / device-A / epoch-13 / sequence 1
 ~~~
 
-Consumer chỉ so sánh sequence khi epoch giống nhau. Khi epoch thay đổi, phải có quy tắc chuyển thế hệ:
+The consumer compares sequences only when the epoch matches. When the epoch changes, generation transition rules must be defined:
 
-- Epoch mới được công bố hoặc xác thực.
-- Consumer nhận snapshot/checkpoint khởi đầu cho epoch mới.
-- Event từ epoch cũ đến muộn được nhận diện và xử lý theo chính sách.
-- Không tự động chấp nhận epoch bất kỳ do client gửi nếu điều đó có thể cho phép reset sequence để vượt dedup.
+- The new epoch is published or authenticated.
+- The consumer receives an initial snapshot/checkpoint for the new epoch.
+- Late-arriving events from old epochs are recognized and handled per policy.
+- Never automatically accept an arbitrary epoch sent by a client if that could allow resetting sequences to bypass deduplication.
 
-Nếu sequence dùng số nguyên 64-bit, nguy cơ tràn rất thấp trong phần lớn ứng dụng nhưng vẫn cần định nghĩa hành vi. Không để phép tăng long âm thầm quay vòng; dùng epoch mới hoặc từ chối khi đạt giới hạn.
+If sequences use 64-bit integers, overflow risk is very low in most applications, yet behavior should still be defined. Never let a `long` increment silently wrap around; move to a new epoch or reject upon reaching the limit.
 
-## 7. RSocket Stream ID không phải sequence nghiệp vụ
+## 7. RSocket Stream ID Is Not a Business Sequence
 
-RSocket gán Stream ID cho mỗi interaction trên một connection. ID này giúp protocol ghép frame với đúng request/stream đang hoạt động.
+RSocket assigns a Stream ID to each interaction on a connection. This ID helps the protocol match frames to the right active request/stream.
 
 Stream ID:
 
-- Chỉ có ý nghĩa trong phạm vi connection/session.
-- Được dùng để phân biệt các interaction đồng thời.
-- Có thể được cấp lại trên connection khác.
-- Không biểu diễn thứ tự event trong domain.
-- Không phải message ID và không phải cursor bền vững.
+- Is meaningful only within a single connection/session.
+- Is used to distinguish concurrent interactions.
+- Can be reassigned on a different connection.
+- Does not represent domain event ordering.
+- Is neither a message ID nor a durable cursor.
 
-Ví dụ một request-stream có Stream ID 5 có thể phát hàng nghìn payload. Mỗi payload vẫn cần message ID hoặc sequence riêng nếu nghiệp vụ cần deduplicate hoặc phát hiện gap.
+For example, a request-stream with Stream ID 5 can emit thousands of payloads. Each payload still needs its own message ID or sequence if the business logic requires deduplication or gap detection.
 
-Sau reconnect, một interaction mới có thể có Stream ID khác. Không dùng Stream ID làm khóa lưu lịch sử, idempotency key hoặc sequence checkpoint.
+After a reconnect, a new interaction may have a different Stream ID. Do not use Stream ID as a key for history storage, idempotency keys, or sequence checkpoints.
 
-## 8. Phát hiện duplicate bằng message ID
+## 8. Detecting Duplicates Using Message ID
 
-Consumer nên lưu message ID đã xử lý trong một khoảng thời gian phù hợp với retry/replay window. Khi nhận lại cùng ID:
+The consumer should retain processed message IDs for a window appropriate to the retry/replay window. When receiving the same ID again:
 
-- Nếu nội dung và sequence khớp, coi là duplicate và không thực hiện tác dụng phụ lần nữa.
-- Nếu cùng ID nhưng payload hash khác, coi là conflict hoặc lỗi producer.
-- Nếu ID chưa tồn tại nhưng sequence đã được xử lý, kiểm tra xem đây là bản sao được tạo ID mới hay lỗi hợp đồng.
+- If content and sequence match, treat as duplicate and skip repeating side effects.
+- If the ID matches but the payload hash differs, treat as a conflict or producer bug.
+- If the ID does not exist yet but the sequence was already processed, check whether this is a duplicate assigned a new ID or a contract violation.
 
-Payload hash nên được tính trên biểu diễn đã chuẩn hóa của nội dung nghiệp vụ và các trường định danh quan trọng. Nếu cùng một JSON được serialize với thứ tự property khác nhau, hash trên byte thô có thể khác dù dữ liệu logic giống nhau; hãy chọn quy tắc canonicalization rõ ràng.
+Payload hashes should be computed over a canonicalized representation of the business content and key identifying fields. If the same JSON is serialized with different property orders, hashing raw bytes can differ despite identical logical data; choose clear canonicalization rules.
 
-Deduplication phải được thực hiện nguyên tử với tác dụng phụ nghiệp vụ. Nếu chỉ kiểm tra ID rồi xử lý mà không có transaction/unique constraint, hai bản sao đến đồng thời vẫn có thể cùng vượt qua bước kiểm tra.
+Deduplication must execute atomically with business side effects. Checking the ID first and then processing without a transaction/unique constraint still allows two concurrently arriving copies to pass the check together.
 
-Ví dụ cấu trúc bảng inbox:
+Example inbox table structure:
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -217,50 +217,50 @@ CREATE TABLE consumer_inbox (
 );
 ~~~
 
-Khóa chính ngăn một message ID của producer được xử lý hai lần. Unique constraint trên producer/partition/epoch/sequence giúp phát hiện hai message khác ID cùng chiếm một vị trí trong chuỗi. Nếu message ID được bảo đảm duy nhất toàn cục, có thể chọn khóa chính đơn giản hơn; hãy làm cho phạm vi khóa trong schema khớp với hợp đồng định danh.
+The primary key prevents a producer's message ID from being processed twice. The unique constraint on producer/partition/epoch/sequence catches two messages with different IDs claiming the same position in the stream. If message IDs are guaranteed globally unique, a simpler primary key can be chosen; match the schema key scope to the identification contract.
 
-Bảng inbox cần được lưu đủ lâu để bao phủ khoảng thời gian producer có thể retry hoặc hệ thống có thể replay. Xóa dedup record quá sớm sẽ khiến event cũ được xử lý lại.
+The inbox table must be retained long enough to cover the window in which producers may retry or the system may replay. Purging dedup records too early will cause old events to be reprocessed.
 
-## 9. Phát hiện gap và out-of-order
+## 9. Gap Detection and Out-of-Order Events
 
-Giả sử consumer đang chờ sequence 21:
+Suppose a consumer is expecting sequence 21:
 
 ~~~text
-Nhận 21 -> xử lý bình thường
-Nhận 22 -> xử lý bình thường
-Nhận 24 -> thiếu 23, phát hiện gap
-Nhận 23 -> xử lý 23, sau đó có thể xử lý 24
+Receive 21 -> process normally
+Receive 22 -> process normally
+Receive 24 -> missing 23, gap detected
+Receive 23 -> process 23, then 24 can be processed
 ~~~
 
-Khi nhận sequence lớn hơn expected sequence, chưa thể kết luận event đã mất. Event đó có thể đang trễ trên mạng, nằm trong queue hoặc được xử lý song song. Đây trước hết là **out-of-order**; gap chỉ trở thành mất dữ liệu được xác nhận sau khi có thêm bằng chứng, timeout hoặc phản hồi từ nguồn.
+When receiving a sequence greater than the expected sequence, you cannot immediately conclude the event was lost. That event might be delayed on the network, sitting in a queue, or processed in parallel. Initially this is **out-of-order**; a gap only becomes confirmed data loss after further evidence, a timeout, or a response from the source.
 
-Một consumer có thể giữ reorder buffer:
+A consumer can maintain a reorder buffer:
 
-- expectedSequence: sequence tiếp theo cần xử lý.
-- pending: các event đến trước nhưng còn thiếu event đứng trước.
-- maxReorderWindow: khoảng cách tối đa được phép chờ.
-- gapTimeout: thời gian chờ event bị thiếu trước khi yêu cầu replay hoặc chuyển sang snapshot.
+- expectedSequence: next sequence to process.
+- pending: events that arrived early while an earlier event is still missing.
+- maxReorderWindow: maximum distance allowed to wait.
+- gapTimeout: duration to wait for a missing event before requesting replay or falling back to a snapshot.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận event] --> B{Message ID đã xử lý?}
-    B -->|Có| C[Duplicate: bỏ tác dụng phụ]
-    B -->|Không| D{Sequence so với expected}
-    D -->|Nhỏ hơn| E[Stale hoặc duplicate: đối chiếu inbox]
-    D -->|Bằng| F[Commit event kế tiếp]
-    F --> G[Tăng expected và drain pending]
-    D -->|Lớn hơn| H[Lưu vào reorder buffer]
-    H --> I[Đánh dấu gap và chờ]
-    I --> J{Gap được lấp đầy?}
-    J -->|Có| F
-    J -->|Hết timeout / vượt window| K[Yêu cầu replay hoặc snapshot]
+    A[Receive event] --> B{Message ID already processed?}
+    B -->|Yes| C[Duplicate: skip side effect]
+    B -->|No| D{Sequence vs expected}
+    D -->|Less than| E[Stale or duplicate: check inbox]
+    D -->|Equal| F[Commit next event]
+    F --> G[Increment expected and drain pending]
+    D -->|Greater than| H[Store in reorder buffer]
+    H --> I[Mark gap and wait]
+    I --> J{Gap filled?}
+    J -->|Yes| F
+    J -->|Timeout / window exceeded| K[Request replay or snapshot]
 ~~~
 
-Không xử lý sequence 24 trước 23 nếu nghiệp vụ yêu cầu thứ tự. Với dữ liệu trạng thái có thể bỏ qua trung gian, có thể chọn chính sách latest-state nhưng cần chứng minh việc bỏ qua không vi phạm invariant.
+Do not process sequence 24 before 23 if business logic requires strict ordering. For state data where intermediate updates can be skipped, a latest-state policy may be chosen provided skipping is proven not to violate invariants.
 
-## 10. Ví dụ logic SequenceTracker
+## 10. SequenceTracker Logic Example
 
-Ví dụ dưới đây minh họa phần quyết định khi nhận event. Trong hệ thống thực, pending buffer, expected sequence và thao tác commit cần được quản lý đồng bộ hoặc lưu bền vững theo partition; không dùng một object trong bộ nhớ làm nguồn sự thật sau restart.
+The example below illustrates decision logic upon receiving an event. In a real system, the pending buffer, expected sequence, and commit operations must be managed synchronously or persisted durably per partition; do not use an in-memory object as the source of truth across restarts.
 
 ~~~java
 enum ReceiveDecision {
@@ -335,85 +335,85 @@ final class SequenceTracker {
 }
 ~~~
 
-Đây là bộ khung minh họa, không phải consumer hoàn chỉnh. firstExpectedSequence phải được nạp từ checkpoint đã commit cộng một; nếu chưa có checkpoint, lấy giá trị bắt đầu từ hợp đồng producer hoặc snapshot. Luồng thực tế cần:
+This is an illustrative skeleton, not a complete consumer. `firstExpectedSequence` must be loaded from the committed checkpoint plus one; if no checkpoint exists yet, obtain the starting value from the producer contract or snapshot. A production flow must:
 
-1. Kiểm tra message ID và payload hash.
-2. Kiểm tra partitionKey và epoch trước khi so sequence.
-3. Commit inbox record và tác dụng phụ nghiệp vụ trong cùng transaction nếu có thể.
-4. Chỉ gọi markCommitted sau khi commit thành công.
-5. Sau đó drain event có sequence kế tiếp từ pending.
-6. Nếu process crash, khôi phục expected sequence từ checkpoint bền vững.
-7. Dùng gap timer/replay policy bên ngoài tracker, không để pending buffer tăng vô hạn.
+1. Verify message ID and payload hash.
+2. Verify partitionKey and epoch before comparing sequences.
+3. Commit the inbox record and business side effect in the same transaction if possible.
+4. Call `markCommitted` only after commit succeeds.
+5. Then drain events with the next sequences from pending.
+6. If the process crashes, restore expected sequence from the durable checkpoint.
+7. Drive a gap timer/replay policy outside the tracker, never letting the pending buffer grow unbounded.
 
-Nếu hai thread cùng xử lý một partition, cần serialization theo partition hoặc transaction/locking ở storage. synchronized trong ví dụ chỉ bảo vệ một instance trong JVM, không đồng bộ nhiều replica.
+If two threads handle the same partition, serialize per partition or use storage-level transactions/locking. `synchronized` in the example only protects a single JVM instance, not synchronization across replicas.
 
-## 11. Xác định gap thật hay chỉ là event đến trễ
+## 11. Determining Whether a Gap Is Real or Just a Late Event
 
-Nhận sequence 105 trong khi đang chờ 103 có thể có nhiều nguyên nhân:
+Receiving sequence 105 while expecting 103 can have multiple causes:
 
-- Event 103 và 104 đang bị trễ.
-- Publisher phát song song và event hoàn tất không theo thứ tự.
-- Broker phân phối từ nhiều partition.
-- Consumer lọc một loại event nhưng sequence lại được cấp trên toàn bộ event.
-- Producer bị crash sau khi cấp sequence nhưng trước khi publish.
-- Event bị mất hoặc bị xóa khỏi retention.
-- Consumer đã chuyển sang epoch mới nhưng nhận event cũ đến muộn.
+- Events 103 and 104 are simply delayed.
+- The publisher emitted concurrently and events completed out of order.
+- A broker distributed from multiple partitions.
+- The consumer filtered one event type while sequences were assigned across all events.
+- The producer crashed after allocating the sequence but before publishing.
+- The event was lost or evicted from retention.
+- The consumer moved to a new epoch and received a late event from the old epoch.
 
-Trước khi báo mất dữ liệu, hãy kiểm tra:
+Before reporting data loss, check:
 
-- Sequence có cùng producer, partition và epoch không?
-- Subscription có nhận mọi event trong sequence scope không?
-- Nguồn có đảm bảo thứ tự publish không?
-- Có khoảng thời gian reorder hợp lý không?
-- Event bị thiếu còn trong retention không?
-- Có snapshot hoặc checkpoint thay thế được không?
+- Do the sequences share the same producer, partition, and epoch?
+- Does the subscription receive every event within the sequence scope?
+- Does the source guarantee publish ordering?
+- Was a reasonable reorder window allowed?
+- Are missing events still within retention?
+- Is there a snapshot or replacement checkpoint available?
 
-Nếu subscription chỉ nhận event type A nhưng sequence được đánh trên cả A, B và C, các số bị thiếu có thể là event B/C bị lọc có chủ đích. Khi đó cần sequence riêng cho subscription hoặc một cursor có semantics theo log nguồn.
+If a subscription only receives event type A while sequences are numbered across A, B, and C, missing numbers may be filtered B/C events by design. In that case, you need a subscription-specific sequence or a cursor with source-log semantics.
 
-## 12. Reorder window và gap timeout
+## 12. Reorder Window and Gap Timeout
 
-Không nên yêu cầu replay ngay khi nhận một sequence lớn hơn expected. Mạng và xử lý song song có thể gây đảo thứ tự ngắn hạn.
+Do not request a replay the instant you receive a sequence greater than expected. Networks and parallel processing can cause short-lived reordering.
 
-Một chính sách có thể gồm:
+A policy can include:
 
-- **Reorder window:** số sequence hoặc số byte tối đa được giữ chờ.
-- **Gap timeout:** thời gian chờ event bị thiếu.
-- **Max pending count:** giới hạn số event đang chờ.
-- **Max pending bytes:** giới hạn tổng byte trong reorder buffer.
-- **Retry limit:** số lần yêu cầu replay.
-- **Resync policy:** snapshot hoặc reset checkpoint khi không thể replay.
+- **Reorder window:** maximum sequence distance or bytes held while waiting.
+- **Gap timeout:** duration to wait for a missing event.
+- **Max pending count:** limit on number of waiting events.
+- **Max pending bytes:** limit on total bytes in the reorder buffer.
+- **Retry limit:** number of replay request attempts.
+- **Resync policy:** snapshot or checkpoint reset when replay is not possible.
 
-Ví dụ:
+For example:
 
 ~~~text
 expected = 103
 receive 105 -> buffer 105, gap [103..104]
-receive 104 -> buffer 104, vẫn chờ 103
+receive 104 -> buffer 104, still waiting for 103
 receive 103 -> commit 103, drain 104, drain 105
 ~~~
 
-Nếu 103 không đến trong thời gian cho phép, consumer gửi ReplayRequest từ sequence 103. Nếu nguồn xác nhận 103 không còn trong retention, consumer phải lấy snapshot mới và tiếp tục từ checkpoint của snapshot.
+If 103 does not arrive within the allowed time, the consumer sends a `ReplayRequest` starting from sequence 103. If the source confirms 103 is no longer in retention, the consumer must fetch a fresh snapshot and resume from the snapshot's checkpoint.
 
-Timeout cần dựa trên latency p99 và SLA của hệ thống, không chọn tùy tiện. Quá ngắn gây replay thừa; quá dài khiến dữ liệu mới bị giữ lại quá lâu.
+Timeouts must be based on the system's p99 latency and SLA, not picked arbitrarily. Too short causes unnecessary replays; too long stalls newer data too long.
 
-## 13. ACK: nhận, xử lý và commit là ba mức khác nhau
+## 13. ACK: Received, Processed, and Committed Are Three Different Levels
 
-Từ ACK có thể mang nhiều ý nghĩa. Một hệ thống cần định nghĩa chính xác ACK xác nhận điều gì:
+The word ACK can carry multiple meanings. A system must define precisely what an ACK confirms:
 
-| Loại ACK | Ý nghĩa | Có thể xóa event khỏi durable log? |
+| ACK type | Meaning | Can the event be evicted from durable log? |
 |---|---|---|
-| Received ACK | Consumer đã nhận message | Thường chưa, vì chưa chắc đã xử lý |
-| Accepted ACK | Consumer đã chấp nhận vào hàng đợi bền vững | Có thể theo chính sách lưu trữ/replication |
-| Processed ACK | Handler đã xử lý xong | Chỉ khi xử lý có tính bền vững |
-| Committed ACK | Tác dụng phụ và checkpoint đã commit | Có thể tiến checkpoint theo semantics đã thống nhất |
+| Received ACK | Consumer received the message | Usually no, since processing is not confirmed |
+| Accepted ACK | Consumer accepted into a durable queue | Possible depending on storage/replication policy |
+| Processed ACK | Handler finished processing | Only if processing is durable |
+| Committed ACK | Side effects and checkpoint committed | Checkpoint can advance per agreed semantics |
 
-Với event quan trọng, ACK nên được gửi sau khi tác dụng phụ nghiệp vụ và checkpoint được commit. Nếu ACK trước commit rồi process crash, producer có thể xóa event trong khi consumer chưa lưu kết quả.
+For critical events, ACKs should be sent after business side effects and checkpoints commit. If ACKed before commit and the process crashes, the producer might delete the event while the consumer never saved the result.
 
 ### Cumulative ACK
 
-Cumulative ACK xác nhận mọi sequence đến một giá trị đã được xử lý liên tục. Nếu consumer đã xử lý 101 và 102 nhưng đang chờ 103, rồi nhận 104, highest contiguous committed sequence vẫn là 102 chứ không phải 104.
+A cumulative ACK confirms that all sequences up to a value have been processed contiguously. If a consumer processed 101 and 102, is waiting for 103, and then receives 104, the highest contiguous committed sequence remains 102, not 104.
 
-Có thể gửi:
+It can send:
 
 ~~~java
 public record EventAck(
@@ -424,33 +424,33 @@ public record EventAck(
 ) {}
 ~~~
 
-Nếu xử lý out-of-order, có thể dùng selective ACK/range để báo các sequence đã có nhưng chưa lấp gap. Tuy nhiên, producer chỉ được xóa dữ liệu theo quy tắc an toàn, thường dựa trên contiguous checkpoint.
+When processing out-of-order, selective ACKs/ranges can report which sequences are present without yet filling the gap. However, the producer may purge data only according to safe rules, typically based on the contiguous checkpoint.
 
-## 14. Delivery semantics: at-most-once, at-least-once và effectively-once
+## 14. Delivery Semantics: At-Most-Once, At-Least-Once, and Effectively-Once
 
-Message ID, sequence và ACK giúp phát hiện trùng và khôi phục, nhưng không tự tạo ra exactly-once end-to-end.
+Message IDs, sequences, and ACKs enable duplicate detection and recovery, but do not by themselves create end-to-end exactly-once.
 
-- **At-most-once:** không gửi lại sau khi không rõ kết quả; có thể mất message.
-- **At-least-once:** retry/replay cho tới khi có ACK; consumer có thể nhận trùng.
-- **Effectively-once:** at-least-once kết hợp deduplication và tác dụng phụ idempotent/transactional để kết quả quan sát được như xử lý một lần trong phạm vi hệ thống được kiểm soát.
+- **At-most-once:** do not resend after an unclear outcome; messages may be lost.
+- **At-least-once:** retry/replay until ACKed; consumers may receive duplicates.
+- **Effectively-once:** at-least-once combined with deduplication and idempotent/transactional side effects so observed outcomes behave as once-only within the controlled system scope.
 
-Không nên hứa exactly-once chỉ vì có message ID. Nếu gửi email, gọi API ngoài hoặc điều khiển thiết bị, tác dụng phụ có thể không nằm trong cùng transaction với inbox database. Cần idempotency key ở downstream hoặc quy trình reconciliation.
+Do not promise exactly-once merely because message IDs exist. When sending emails, calling external APIs, or controlling devices, side effects may not share a transaction with the inbox database. Downstream idempotency keys or reconciliation workflows are needed.
 
-## 15. Lưu inbox và checkpoint một cách nguyên tử
+## 15. Persisting Inbox and Checkpoint Atomically
 
-Một consumer bền vững thường lưu:
+A durable consumer typically persists:
 
-- Inbox: message ID đã nhận/xử lý và payload hash.
-- Checkpoint: sequence liên tục cao nhất đã commit cho mỗi partition/epoch.
-- Pending/reorder: các event đến sớm nhưng chưa thể xử lý theo thứ tự.
-- Domain state: kết quả nghiệp vụ đã cập nhật.
+- Inbox: received/processed message IDs and payload hashes.
+- Checkpoint: highest contiguous committed sequence per partition/epoch.
+- Pending/reorder: early-arriving events that cannot yet be processed in order.
+- Domain state: updated business results.
 
-Một transaction có thể thực hiện:
+A transaction can perform:
 
 ~~~text
 BEGIN
   INSERT inbox(message_id, partition, epoch, sequence)
-    -- unique constraint chặn duplicate
+    -- unique constraint blocks duplicates
   APPLY domain change
   UPDATE checkpoint
     SET last_contiguous_sequence = next_sequence
@@ -458,15 +458,15 @@ COMMIT
 ACK highest contiguous sequence
 ~~~
 
-Nếu insert inbox gặp duplicate key, đọc trạng thái đã tồn tại và không chạy lại tác dụng phụ. Nếu domain update thất bại, transaction rollback cả inbox và checkpoint để event có thể được retry.
+If the inbox insert hits a duplicate key, read the existing state and do not rerun the side effect. If the domain update fails, the transaction rolls back both inbox and checkpoint so the event can be retried.
 
-Với downstream không hỗ trợ transaction chung, dùng inbox/outbox, idempotency key hoặc saga/reconciliation. Không cập nhật checkpoint trước khi tác dụng phụ quan trọng được xác nhận.
+For downstream systems that do not share a transaction, use inbox/outbox, idempotency keys, or sagas/reconciliation. Never advance the checkpoint before critical side effects are confirmed.
 
-## 16. Kết hợp message ID và sequence trong RSocket
+## 16. Combining Message ID and Sequence in RSocket
 
-RSocket cung cấp các interaction model khác nhau; message ID và sequence nên được đặt trong payload hoặc metadata theo hợp đồng ứng dụng.
+RSocket offers different interaction models; message ID and sequence should be carried in payload or metadata per the application contract.
 
-### Request-response cho publish và ACK
+### Request-response for publish and ACK
 
 ~~~java
 @MessageMapping("events.publish")
@@ -485,9 +485,9 @@ Mono<EventAck> ack = requester
     .retrieveMono(EventAck.class);
 ~~~
 
-Response nên thể hiện rõ accepted hay committed. Không trả ACK committed nếu event mới chỉ được đưa vào RAM.
+The response should distinguish accepted vs. committed. Do not return a committed ACK if the event has only been placed in RAM.
 
-### Request-stream cho replay/subscription
+### Request-stream for replay/subscription
 
 ~~~java
 @MessageMapping("events.subscribe")
@@ -500,7 +500,7 @@ public Flux<EventEnvelope> subscribe(
 }
 ~~~
 
-Consumer có thể mở lại stream từ last committed sequence. Nếu event đã hết retention, server nên trả trạng thái cần snapshot/resync thay vì âm thầm bắt đầu từ event mới nhất.
+The consumer can reopen the stream from the last committed sequence. If events have passed retention, the server should return a status indicating snapshot/resync is needed instead of silently starting from the newest event.
 
 ### Fire-and-forget
 
@@ -511,105 +511,104 @@ Mono<Void> sent = requester
     .send();
 ~~~
 
-send() không phải application ACK. Nếu producer cần biết event đã được commit, hãy dùng request-response hoặc một kênh ACK riêng có message ID/sequence tương ứng.
+`send()` is not an application ACK. If the producer needs confirmation that the event committed, use request-response or a separate ACK channel carrying the matching message ID/sequence.
 
 ### Request-channel
 
-Trong channel, mỗi command/event đầu vào vẫn cần ID và sequence riêng nếu cần dedup hoặc gap detection. Response stream có thể trả ACK cho từng command, nhưng ACK phải chỉ rõ message ID/sequence mà nó xác nhận.
+In a channel, each incoming command/event still needs its own ID and sequence if deduplication or gap detection is needed. The response stream can return ACKs per command, and each ACK must specify the message ID/sequence it confirms.
 
-## 17. Phân biệt RSocket Resumption với application replay
+## 17. Distinguishing RSocket Resumption from Application Replay
 
-RSocket Resumption hỗ trợ khôi phục một session sau gián đoạn trong phạm vi trạng thái và buffer của protocol. Cơ chế này có thể giúp tiếp tục trao đổi frame mà không cần ứng dụng tự xây dựng lại mọi interaction.
+RSocket Resumption supports restoring a session after an interruption within the bounds of protocol state and buffers. This mechanism can resume frame exchange without the application rebuilding every interaction manually.
 
-Tuy nhiên, resumption không thay thế:
+However, resumption does not replace:
 
-- Message ID bền vững.
-- Sequence nghiệp vụ.
+- Durable message IDs.
+- Business sequences.
 - Inbox deduplication.
-- Commit ACK.
-- Cursor đọc từ event log.
-- Snapshot/resync sau khi retention hết hạn.
+- Commit ACKs.
+- Event log read cursors.
+- Snapshot/resync after retention expiration.
 
-Protocol resume không tự biết consumer đã commit database hay đã thực hiện tác dụng phụ bên ngoài. Nếu server đã gửi frame nhưng client crash trước khi commit, ứng dụng vẫn cần quy tắc retry/dedup. Vì vậy hãy phân biệt **khôi phục transport/session** với **khôi phục tiến độ nghiệp vụ**.
+Protocol resume has no inherent knowledge of whether the consumer committed its database or executed an external side effect. If the server sent frames and the client crashed before committing, the application still needs retry/dedup rules. Therefore, separate **transport/session recovery** from **business progress recovery**.
 
-## 18. Snapshot và resynchronization khi gap không thể replay
+## 18. Snapshot and Resynchronization When Gaps Cannot Be Replayed
 
-Nếu event bị thiếu đã vượt retention, replay từ sequence cũ có thể không còn khả thi. Consumer cần lấy snapshot nhất quán và một checkpoint đi kèm.
+If missing events have exceeded retention, replaying from an old sequence may no longer be feasible. The consumer must obtain a consistent snapshot along with an accompanying checkpoint.
 
-Quy trình:
+Workflow:
 
-1. Consumer phát hiện gap vượt retention hoặc replay trả về cursor expired.
-2. Consumer yêu cầu snapshot cho đúng partition/epoch.
-3. Server tạo snapshot ở một sequence nhất quán S.
-4. Consumer thay thế state local bằng snapshot.
-5. Consumer lưu checkpoint S cùng transaction với state.
-6. Consumer mở stream từ sequence S + 1.
-7. Các event cũ đến muộn được nhận diện theo checkpoint và dedup policy.
+1. Consumer detects a gap beyond retention or replay returns cursor expired.
+2. Consumer requests a snapshot for the exact partition/epoch.
+3. Server produces a snapshot at a consistent sequence S.
+4. Consumer replaces local state with the snapshot.
+5. Consumer persists checkpoint S in the same transaction as the state.
+6. Consumer opens the stream from sequence S + 1.
+7. Late events from earlier sequences are recognized per checkpoint and dedup policy.
 
-Snapshot và checkpoint phải cùng một điểm nhất quán. Nếu snapshot phản ánh state tại S nhưng checkpoint lại ghi S+3, consumer sẽ bỏ qua event S+1 đến S+3. Nếu checkpoint thấp hơn snapshot, các event đã được áp dụng có thể bị phát lại; điều này cần idempotency.
+The snapshot and checkpoint must reflect the exact same consistency point. If the snapshot reflects state at S while the checkpoint records S+3, the consumer will skip events S+1 through S+3. If the checkpoint is lower than the snapshot, already-applied events may be replayed; this requires idempotency.
 
-## 19. Quan sát và kiểm thử gap detection
+## 19. Observability and Testing Gap Detection
 
-Các metric nên có:
+Metrics to have:
 
-- Duplicate count theo consumer và partition.
-- Gap detected count và gap duration.
+- Duplicate count per consumer and partition.
+- Gap detected count and gap duration.
 - Out-of-order event count.
-- Reorder buffer size theo số phần tử và byte.
-- Replay request/success/failure.
-- Cursor lag so với producer head.
+- Reorder buffer size by element count and bytes.
+- Replay requests/successes/failures.
+- Cursor lag relative to producer head.
 - Highest contiguous committed sequence.
-- Event bị conflict do cùng sequence nhưng khác message ID.
-- Snapshot/resync count.
-- Thời gian từ publish đến commit ACK.
+- Conflicting events with the same sequence but different message IDs.
+- Snapshot/resync counts.
+- Latency from publish to commit ACK.
 
-Các tình huống kiểm thử:
+Test scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Nhận sequence liên tục | Commit tuần tự, checkpoint tăng |
-| Nhận lại cùng message ID | Không chạy tác dụng phụ lần hai |
-| Cùng ID nhưng payload hash khác | Báo conflict |
-| Hai ID cùng sequence trong một partition/epoch | Phát hiện producer conflict |
-| Sequence đến sai thứ tự trong reorder window | Buffer và drain đúng thứ tự |
-| Gap không được lấp đầy | Replay sau timeout |
-| Gap vượt retention | Snapshot/resync |
-| Event từ epoch cũ đến muộn | Không trộn với sequence epoch mới |
-| Crash sau domain commit nhưng trước ACK | Retry được deduplicate |
-| Crash trước transaction commit | Event được retry và xử lý |
-| Nhiều partition | Sequence độc lập, không so sánh chéo |
-| Subscription filter bỏ một số event | Không báo gap giả nếu sequence scope được định nghĩa đúng |
-| Reconnect/resumption | Stream ID có thể đổi; message ID và checkpoint vẫn có ý nghĩa |
+| Receive contiguous sequences | Sequential commits, checkpoint advances |
+| Receive duplicate message ID | Side effect not executed twice |
+| Same ID with different payload hash | Report conflict |
+| Two IDs claiming same sequence in one partition/epoch | Detect producer conflict |
+| Out-of-order sequences within reorder window | Buffer and drain in order |
+| Unfilled gap | Trigger replay after timeout |
+| Gap beyond retention | Snapshot/resync |
+| Late event from old epoch | Not mixed with new epoch sequences |
+| Crash after domain commit but before ACK | Retry is deduplicated |
+| Crash before transaction commit | Event is retried and processed |
+| Multiple partitions | Independent sequences, no cross-comparison |
+| Subscription filter drops some events | No false gaps if sequence scope is properly defined |
+| Reconnect/resumption | Stream ID may change; message ID and checkpoint retain meaning |
 
-Nên kiểm thử đồng thời nhiều consumer và nhiều replica. Unit test cho SequenceTracker không đủ để xác nhận transaction inbox/checkpoint hoặc replay qua RSocket transport.
+Test concurrently across multiple consumers and replicas. Unit tests for `SequenceTracker` alone are not enough to verify inbox/checkpoint transactions or replay over the RSocket transport.
 
-## 20. Checklist thiết kế
+## 20. Design Checklist
 
-- Message ID duy nhất và giữ nguyên qua retry.
-- Sequence number tăng trong phạm vi partition được định nghĩa.
-- Có producerId, partitionKey và epoch khi cần phân biệt nguồn/thế hệ.
-- Không dùng timestamp hoặc RSocket Stream ID làm sequence nghiệp vụ.
-- Cấp sequence và ghi outbox theo transaction/atomic mechanism.
-- Consumer lưu inbox với unique constraint và payload hash.
-- Checkpoint chỉ tiến theo highest contiguous committed sequence.
-- Out-of-order được buffer trong giới hạn số phần tử và byte.
-- Gap timeout, replay window và snapshot policy được xác định.
-- ACK nói rõ received, accepted, processed hay committed.
-- Tác dụng phụ có idempotency hoặc reconciliation.
-- RSocket resumption được phân biệt với application replay.
-- Có metric cho duplicate, gap, lag, replay và resync.
-- Kiểm thử crash, retry, reorder, epoch reset và nhiều partition.
+- Message ID is unique and unchanged across retries.
+- Sequence number increases within a defined partition scope.
+- Include producerId, partitionKey, and epoch when source/generation distinction is needed.
+- Never use timestamps or RSocket Stream ID as business sequences.
+- Allocate sequences and write outbox atomically via a transaction/atomic mechanism.
+- Consumer persists inbox with a unique constraint and payload hash.
+- Checkpoint advances strictly by the highest contiguous committed sequence.
+- Out-of-order events are buffered within bounded item and byte limits.
+- Gap timeout, replay window, and snapshot policy are defined.
+- ACKs specify whether they mean received, accepted, processed, or committed.
+- Side effects have idempotency or reconciliation.
+- RSocket resumption is kept distinct from application replay.
+- Metrics exist for duplicates, gaps, lag, replays, and resyncs.
+- Tested for crashes, retries, reordering, epoch resets, and multiple partitions.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Message ID nhận diện một message và giúp consumer deduplicate khi retry. Sequence number xác định thứ tự trong một partition/epoch và giúp phát hiện duplicate, out-of-order cùng gap. RSocket Stream ID chỉ nhận diện interaction trong một connection, không thể dùng làm định danh hoặc checkpoint nghiệp vụ.
+A message ID identifies a message and enables consumer deduplication on retry. A sequence number establishes order within a partition/epoch and enables detection of duplicates, out-of-order arrivals, and gaps. An RSocket Stream ID only identifies an interaction within a connection and cannot be used as a business identifier or checkpoint.
 
-Để khôi phục tin cậy, producer cần giữ message ID qua retry và cấp sequence theo một phạm vi rõ ràng; consumer cần lưu inbox, xử lý theo thứ tự, cập nhật checkpoint sau commit và yêu cầu replay khi gap không tự được lấp đầy. Khi dữ liệu đã hết retention, snapshot/resynchronization phải đi cùng checkpoint nhất quán.
+For reliable recovery, producers must preserve message IDs across retries and assign sequences within a clear scope; consumers must persist an inbox, process in order, update checkpoints after commit, and request replays when gaps do not fill on their own. When data passes retention, snapshot/resynchronization must pair with a consistent checkpoint.
 
-RSocket cung cấp transport, multiplexing, flow control và resumption; ứng dụng vẫn phải thiết kế idempotency, ACK, sequence, cursor và persistence theo yêu cầu nghiệp vụ. Phân tách đúng các lớp này giúp hệ thống realtime phát hiện mất dữ liệu, xử lý message trùng và phục hồi sau gián đoạn một cách có thể kiểm chứng.
+RSocket provides transport, multiplexing, flow control, and resumption; the application remains responsible for designing idempotency, ACKs, sequences, cursors, and persistence per business needs. Separating these layers cleanly enables realtime systems to detect data loss, handle duplicate messages, and recover from interruptions in a verifiable manner.
 
-Tài liệu tham khảo:
+References:
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Resumption](https://rsocket.io/about/protocol/#resumption)
 - [Reactive Streams Specification](https://www.reactive-streams.org/)
-

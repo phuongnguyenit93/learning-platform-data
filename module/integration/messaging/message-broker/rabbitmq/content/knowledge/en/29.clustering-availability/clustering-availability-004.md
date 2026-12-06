@@ -1,41 +1,41 @@
-# Khởi tạo cụm, thêm node và loại node có kế hoạch
+# Cluster Initialization, Adding Nodes, and Planned Node Removal
 
-## 1. Bài toán vận hành cụm RabbitMQ
+## 1. The RabbitMQ Cluster Operations Problem
 
-Giả sử `Order Service` publish sự kiện đơn hàng qua RabbitMQ, còn `Inventory Service` tiêu thụ từ queue và cập nhật tồn kho. Khi hệ thống chạy trên một broker duy nhất, việc máy chủ lỗi, nâng cấp hệ điều hành hoặc thay phần cứng có thể khiến luồng message ngừng hoạt động. **RabbitMQ cluster** cho phép nhiều RabbitMQ nodes hợp tác, chia sẻ metadata và cung cấp nền tảng cho các kiểu queue/stream có khả năng nhân bản dữ liệu, từ đó cải thiện tính sẵn sàng nếu được thiết kế đúng.
+Suppose `Order Service` publishes order events through RabbitMQ while `Inventory Service` consumes from a queue and updates stock. When the system runs on a single broker, server failures, OS upgrades, or hardware replacements can halt message flow. A **RabbitMQ cluster** lets multiple RabbitMQ nodes collaborate, share metadata, and provide the foundation for replicable queue/stream types, thereby improving availability when properly designed.
 
-Tuy nhiên, ba RabbitMQ nodes có tên trong cùng một cluster **không có nghĩa mọi message được sao chép lên cả ba node**. Việc tạo cluster, thêm một node hay xóa một node chỉ quản lý **membership**; muốn bảo vệ dữ liệu còn phải xét loại queue, vị trí replica, leader, đa số phiếu (quorum), persistence, publisher confirms, consumer acknowledgements và cách ứng dụng kết nối.
+However, having three RabbitMQ nodes listed in the same cluster **does not mean every message is copied to all three nodes**. Creating a cluster, adding a node, or removing a node only manages **membership**; protecting data also requires considering queue type, replica placement, leaders, quorum, persistence, publisher confirms, consumer acknowledgements, and how applications connect.
 
-Bài thuộc chương **Cụm và tính sẵn sàng**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Phạm vi học bao gồm xây dựng hệ thống nhắn tin bất đồng bộ qua exchange, queue, binding, routing, Java Client hoặc Spring AMQP; publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Clustering and Availability** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Its learning scope covers building asynchronous messaging systems using exchanges, queues, bindings, routing, Java Client or Spring AMQP; publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **membership**, **quorum queue replica**, **leader**, **client endpoint** và tính bền vững của message.
-2. Chuẩn bị DNS, Erlang cookie, storage, network và phiên bản trước khi bootstrap cụm.
-3. Khởi tạo một cluster từ các node mới, thêm node có kế hoạch và xác minh membership.
-4. Di chuyển/tái bố trí vai trò phục vụ dữ liệu trước khi loại node, tránh mất quorum và ảnh hưởng producer/consumer.
-5. Hiểu sự khác nhau giữa **planned removal** và **quên một node đã chết**, cũng như các thao tác CLI nguy hiểm cần tránh.
-6. Viết runbook kiểm chứng, rollback và thử nghiệm lỗi trong cluster test, không phá dữ liệu production.
+1. Distinguish **membership**, **quorum queue replicas**, **leaders**, **client endpoints**, and message durability.
+2. Prepare DNS, Erlang cookies, storage, networking, and versions before bootstrapping a cluster.
+3. Initialize a cluster from fresh nodes, add nodes intentionally, and verify membership.
+4. Relocate/rebalance data-serving roles before removing a node to avoid losing quorum and disrupting producers/consumers.
+5. Understand the difference between **planned removal** and **forgetting a dead node**, plus dangerous CLI operations to avoid.
+6. Write verification, rollback, and failure-testing runbooks in a test cluster without harming production data.
 
-## 2. Cluster giúp ích gì và không giúp gì?
+## 2. What Does a Cluster Help With—and What Doesn't It?
 
-Một RabbitMQ cluster có nhiều node, mỗi node chạy broker process riêng. Các node phối hợp để quản lý một số thông tin chung của cluster như users, vhosts, exchanges, queues và bindings, nhưng **nội dung message và độ sẵn sàng của từng queue** phụ thuộc kiểu queue và vị trí thành viên dữ liệu.
+A RabbitMQ cluster has multiple nodes, each running its own broker process. Nodes coordinate to manage shared cluster information like users, vhosts, exchanges, queues, and bindings, whereas **message contents and availability of each queue** depend on the queue type and where data members live.
 
-| Khái niệm | Vai trò | Điều dễ hiểu nhầm |
+| Concept | Role | Common misconception |
 | --- | --- | --- |
-| **Cluster node** | RabbitMQ process có `rabbit@hostname` và danh tính Erlang riêng. | Một node mới gia nhập không tự giữ bản sao mọi queue. |
-| **Cluster membership** | Các node được xem là thành viên cùng cluster. | Không đồng nghĩa data replication. |
-| **Metadata** | Định nghĩa exchange/queue/binding, users/vhosts và thông tin điều phối liên quan. | Chia sẻ metadata không làm message ở classic queue được sao chép. |
-| **Classic queue** | Queue AMQP truyền thống, dữ liệu thường thuộc một node. | Đừng xem việc có 3 broker là 3 bản sao classic queue. |
-| **Quorum queue** | Queue có nhiều thành viên và nhất quán qua Raft; cần đa số thành viên khả dụng. | Một cluster 3 node vẫn có thể có quorum queue chỉ với cấu hình/placement khác mong đợi. |
-| **Stream** | Cấu trúc lưu trữ log, có cơ chế replica/leader riêng. | Thành viên stream không mặc nhiên trùng với quorum queue member. |
-| **Client connection** | Một kết nối TCP/TLS tới một node/endpoint. | Cluster không tự chuyển một TCP connection đang sống sang node khác khi node đó chết. |
+| **Cluster node** | A RabbitMQ process with its own `rabbit@hostname` and Erlang identity. | A newly joined node does not automatically hold copies of every queue. |
+| **Cluster membership** | Nodes recognized as members of the same cluster. | Not synonymous with data replication. |
+| **Metadata** | Exchange/queue/binding definitions, users/vhosts, and coordination info. | Sharing metadata does not replicate messages in classic queues. |
+| **Classic queue** | Traditional AMQP queue whose data typically belongs to one node. | Do not assume 3 brokers equals 3 classic queue copies. |
+| **Quorum queue** | Multi-member queue using Raft consensus; requires a majority of available members. | Even in a 3-node cluster, a quorum queue might have different configuration/placement than expected. |
+| **Stream** | Log-based storage structure with its own replica/leader mechanics. | Stream members do not automatically match quorum queue members. |
+| **Client connection** | A TCP/TLS connection to one node/endpoint. | A cluster does not transparently migrate an active TCP connection to another node if that node dies. |
 
-Ví dụ: có cluster `rabbit@mq-1`, `rabbit@mq-2`, `rabbit@mq-3`, một quorum queue có ba voting members đặt ở ba node. Khi một member chết, **hai member còn lại** vẫn tạo đa số (2/3) để tiếp tục phục vụ, với điều kiện leader election, tài nguyên và kết nối đều khả dụng. Nếu chỉ còn một member, queue không còn đa số; **không thể kỳ vọng queue tiếp tục ghi bình thường**.
+For example: in cluster `rabbit@mq-1`, `rabbit@mq-2`, `rabbit@mq-3`, a quorum queue has three voting members across the three nodes. When one member dies, **the remaining two members** still form a majority (2/3) to continue serving, provided leader election, resources, and connections are healthy. If only one member remains, the queue loses majority; **you cannot expect the queue to continue normal writes**.
 
-Với classic queue đặt trên node đang lỗi, cluster membership của các node còn lại **không tự bảo đảm** queue ấy vẫn phục vụ được. Các phiên bản RabbitMQ hiện đại đã loại bỏ cơ chế classic mirrored queues cũ; dùng quorum queues/streams và kiến trúc phù hợp thay vì dựa trên những ví dụ mirrored queue lỗi thời.
+For a classic queue placed on a failed node, membership of the remaining nodes **does not automatically ensure** that queue remains available. Modern RabbitMQ releases removed legacy classic mirrored queues; use quorum queues/streams and sound architecture instead of outdated mirrored-queue examples.
 
-### Sơ đồ cụm và replica
+### Cluster and Replica Diagram
 
 ```mermaid
 flowchart TB
@@ -47,50 +47,50 @@ flowchart TB
     N1 --- N2
     N2 --- N3
     N3 --- N1
-    Q1[(Quorum queue member trên mq-1)] --- Q2[(Member trên mq-2)]
-    Q2 --- Q3[(Member trên mq-3)]
+    Q1[(Quorum queue member on mq-1)] --- Q2[(Member on mq-2)]
+    Q2 --- Q3[(Member on mq-3)]
     N1 -. hosts .-> Q1
     N2 -. hosts .-> Q2
     N3 -. hosts .-> Q3
 ```
 
-`LB` là endpoint phía client, **không phải một thành phần RabbitMQ tự cung cấp cho mọi deployment**. Trong Kubernetes, cloud hay mạng nội bộ, tổ chức phải tự thiết kế Service, DNS, load balancer hoặc danh sách endpoint mà client có thể dùng để reconnect tới node khác.
+`LB` is a client-side endpoint, **not a component RabbitMQ automatically provides for every deployment**. In Kubernetes, cloud, or internal networks, your organization must design the Service, DNS, load balancer, or endpoint list enabling clients to reconnect to other nodes.
 
-## 3. Hai kiểu mở rộng: thêm node và thêm bản sao dữ liệu
+## 3. Two Kinds of Scaling: Adding Nodes vs. Adding Data Replicas
 
-Khi tăng số node từ 3 lên 4:
+When scaling from 3 nodes to 4:
 
-1. Node thứ tư phải gia nhập thành công và xuất hiện trong membership.
-2. Broker phải chạy và giao tiếp được với các node đã có.
-3. Quorum queue/stream nào cần dùng node mới phải được **xem xét replica membership, vị trí leader và chính sách cân bằng**.
-4. Ứng dụng có thể cần cập nhật DNS/load balancer/client addresses để sử dụng node mới.
+1. The fourth node must join successfully and appear in membership.
+2. The broker must run and communicate cleanly with existing nodes.
+3. Any quorum queue/stream needing the new node must be **reviewed for replica membership, leader placement, and balancing policy**.
+4. Applications may need DNS/load balancer/client address updates to utilize the new node.
 
-Không có bước nào được suy từ bước khác. **Thêm node không nhất thiết thêm replica**, và thêm replica không chứng minh publisher/consumer reconnect đúng qua node mới.
+None of these steps can be inferred from another. **Adding a node does not necessarily add replicas**, and adding replicas does not prove publishers/consumers reconnect cleanly through the new node.
 
-| Thao tác | Tác động chính | Điều phải kiểm tra thêm |
+| Operation | Primary effect | Additional checks required |
 | --- | --- | --- |
-| `join_cluster` | Ghi nhận một node gia nhập cluster theo workflow của phiên bản. | Cluster membership, alarms và trạng thái node. |
-| Thêm member quorum queue | Tăng/di chuyển replica của **queue cụ thể**. | Replica bắt kịp, đa số phiếu, leader/placement. |
-| Cân bằng leader | Phân bố leader workload giữa nodes. | Tải CPU, disk I/O, network và độ ổn định của queue. |
-| Thêm endpoint vào load balancer | Cho client đường kết nối tới node mới. | Health check, TLS cert, DNS, auth/vhost và retry logic. |
-| `forget_cluster_node` / reset thành viên | Thay đổi membership theo từng kịch bản. | Dữ liệu cần di chuyển và quorum của từng queue. |
+| `join_cluster` | Registers a node into cluster membership per the version's workflow. | Cluster membership, alarms, and node status. |
+| Add quorum queue member | Increases/moves replicas for a **specific queue**. | Replica catch-up, voting majority, leader/placement. |
+| Rebalance leaders | Distributes leader workload across nodes. | CPU, disk I/O, network load, and queue stability. |
+| Add endpoint to load balancer | Gives clients a connection path to the new node. | Health checks, TLS certs, DNS, auth/vhost, and retry logic. |
+| `forget_cluster_node` / reset member | Modifies membership per scenario. | Data needing migration and per-queue quorum. |
 
-## 4. Điều kiện tiên quyết trước khi tạo cluster
+## 4. Prerequisites Before Creating a Cluster
 
-Một cluster ổn định phụ thuộc vào hệ điều hành, DNS, network và storage ít nhất ngang với các lệnh CLI. Nên chuẩn bị:
+A stable cluster depends at least as much on OS, DNS, networking, and storage as on CLI commands. Prepare:
 
-- **RabbitMQ/Erlang/OTP tương thích:** sử dụng cùng phiên bản RabbitMQ hoặc một tổ hợp mixed-version được quy trình upgrade chính thức hỗ trợ. Không đưa một node dùng phiên bản ngẫu nhiên vào cụm production.
-- **Hostname và nodename ổn định:** ví dụ `rabbit@mq-1`, `rabbit@mq-2`, `rabbit@mq-3`. Mỗi tên phải đúng với DNS hoặc hostname resolution mà Erlang distribution sử dụng; nhất quán shortname hoặc longname (`--longnames` khi cần) trên tất cả nodes.
-- **Erlang cookie thống nhất và được bảo vệ:** những node phải nhận diện/authenticate nhau bằng secret của Erlang distribution. Nó **khác** với mật khẩu AMQP của Java client.
-- **Mạng giữa các node:** mặc định phổ biến gồm EPMD TCP `4369` và Erlang distribution TCP `25672` (giá trị có thể thay đổi theo cấu hình/port của node). Cần kiểm tra firewall, DNS, routing và TLS liên-node nếu áp dụng.
-- **Client ports riêng:** AMQP thường `5672`, AMQP TLS thường `5671`; Management HTTP thường `15672` nếu bật plugin. Mở cổng AMQP không thay thế các cổng Erlang distribution cho cluster.
-- **Persistent storage độc lập:** mỗi node cần data directory/volume riêng, có quyền ghi, đủ dung lượng và phù hợp với pod/VM lifecycle. **Không mount một data directory chung cho hai RabbitMQ processes.**
-- **Thời gian hệ thống và tài nguyên:** kiểm tra NTP/time sync, giới hạn CPU/RAM/disk, resource alarms, ulimit, độ trễ mạng, khả năng disk I/O.
-- **Kế hoạch số node và vùng lỗi:** ưu tiên ít nhất ba failure domains cho quorum queue khi cần chịu được lỗi một node/vùng; phân bổ replica theo rủi ro thực tế.
+- **Compatible RabbitMQ/Erlang/OTP:** use identical RabbitMQ versions or a mixed-version combination supported by official upgrade procedures. Never introduce an arbitrary version into a production cluster.
+- **Stable hostnames and nodenames:** e.g., `rabbit@mq-1`, `rabbit@mq-2`, `rabbit@mq-3`. Each name must match DNS or hostname resolution used by Erlang distribution; enforce uniform shortnames or longnames (`--longnames` when needed) across all nodes.
+- **Consistent, protected Erlang cookie:** nodes identify/authenticate via the Erlang distribution secret. This is **different** from the Java client's AMQP password.
+- **Inter-node networking:** common defaults include EPMD TCP `4369` and Erlang distribution TCP `25672` (values vary by node configuration/ports). Verify firewalls, DNS, routing, and inter-node TLS if applicable.
+- **Separate client ports:** AMQP is typically `5672`, AMQP TLS `5671`; Management HTTP `15672` if the plugin is enabled. Opening AMQP ports does not substitute for Erlang distribution ports.
+- **Independent persistent storage:** each node needs its own writable data directory/volume with sufficient capacity matched to the pod/VM lifecycle. **Never mount a shared data directory across two RabbitMQ processes.**
+- **System time and resources:** check NTP/time sync, CPU/RAM/disk limits, resource alarms, ulimits, network latency, and disk I/O capacity.
+- **Node count and failure-domain plan:** prefer at least three failure domains for quorum queues when single-node/zone fault tolerance is needed; place replicas according to real risk.
 
-### Mẫu biến khởi động cho từng node
+### Sample Startup Variables per Node
 
-Trên ba môi trường mới độc lập, các giá trị ví dụ có thể là:
+Across three fresh, independent environments, example settings might be:
 
 ```text
 # Node mq-1
@@ -103,11 +103,11 @@ RABBITMQ_NODENAME=rabbit@mq-2
 RABBITMQ_NODENAME=rabbit@mq-3
 ```
 
-Các node dùng **cùng một Erlang cookie**, nhưng không đưa giá trị cookie vào ví dụ, Git hoặc log. Cookie được provision bằng secret manager/volume có quyền file thích hợp. Mỗi node phải có **dữ liệu độc lập**. Không tự đổi `RABBITMQ_NODENAME` trên broker đã chứa dữ liệu vì nó có thể làm node không nhận ra state cũ.
+Nodes share **the same Erlang cookie**, but never put cookie values into examples, Git, or logs. Provision cookies via a secret manager/volume with strict file permissions. Each node must keep **independent data**. Never alter `RABBITMQ_NODENAME` on a broker holding existing data, as it may prevent the node from recognizing its old state.
 
-### Kiểm tra trước khi join
+### Pre-Join Checks
 
-Trên từng node test, xem:
+On each test node, check:
 
 ```bash
 rabbitmq-diagnostics ping
@@ -115,141 +115,141 @@ rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Các lệnh phải nhắm đúng node theo môi trường chạy; khi CLI ở máy khác có thể phải chỉ định nodename và dùng Erlang cookie phù hợp. Nếu `ping` hoặc `status` lỗi, **không sửa bằng cách xóa data directory hoặc chạy reset mù quáng**. Kiểm tra hostname resolution, Erlang cookie, port, node version và broker logs trước.
+Commands must target the right node per your runtime environment; from another host, you may need to specify the nodename and matching Erlang cookie. If `ping` or `status` fails, **do not fix it by wiping the data directory or blindly running reset**. Check hostname resolution, Erlang cookie, ports, node versions, and broker logs first.
 
-## 5. Hai cách hình thành cluster
+## 5. Two Ways to Form a Cluster
 
-### 5.1. Manual cluster formation
+### 5.1. Manual Cluster Formation
 
-Với môi trường lab, một cách dễ hiểu là:
+In a lab environment, a straightforward flow is:
 
-1. Khởi động `mq-1` như node mới, kiểm tra `cluster_status` chỉ có nó.
-2. Khởi động `mq-2` và `mq-3` với nodename, storage, Erlang cookie và network đã chuẩn bị.
-3. Trên node cần gia nhập, chạy lệnh join theo quy trình **của phiên bản RabbitMQ đang sử dụng**.
-4. Trên cả ba node, xác minh cluster membership và các node đang running.
+1. Start `mq-1` as a fresh node and verify `cluster_status` shows only itself.
+2. Start `mq-2` and `mq-3` with prepared nodenames, storage, Erlang cookie, and networking.
+3. On each joining node, run the join command per the procedure **of your RabbitMQ version**.
+4. On all three nodes, verify cluster membership and running nodes.
 
-Đối với những bản RabbitMQ mới có quy trình join trực tiếp phù hợp, lệnh minh họa thực hiện **trên node mới, chưa chứa dữ liệu nghiệp vụ**:
+On newer RabbitMQ versions supporting direct join workflows, run the illustrative command **on a fresh node containing no business data**:
 
 ```bash
-# Chạy trên mq-2 khi mq-1 đã có sẵn.
+# Run on mq-2 once mq-1 is ready.
 rabbitmqctl join_cluster rabbit@mq-1
 
-# Chạy trên mq-3 khi mq-1 hoặc một node peer đã hoạt động.
+# Run on mq-3 once mq-1 or another peer is active.
 rabbitmqctl join_cluster rabbit@mq-1
 ```
 
-**Lưu ý tương thích phiên bản:** Quy trình gia nhập cụm đã thay đổi giữa các thế hệ RabbitMQ. Một số phiên bản cũ yêu cầu dừng ứng dụng RabbitMQ và reset trạng thái local trước khi `join_cluster`; phiên bản mới có workflow join đơn giản hơn. Không sao chép lệnh join/reset từ tài liệu phiên bản cũ cho một production node hiện tại. Hãy kiểm tra `rabbitmqctl help join_cluster` và hướng dẫn cluster formation đúng phiên bản, đồng thời xác nhận node đích là **node mới/không có dữ liệu cần giữ**.
+**Version compatibility note:** Cluster-joining workflows have changed across RabbitMQ generations. Some older releases required stopping the RabbitMQ application and resetting local state before `join_cluster`; newer releases streamline joining. Never copy join/reset steps from older documentation onto a modern production node. Check `rabbitmqctl help join_cluster` and version-matched cluster-formation docs, and confirm the target node is **fresh/has no data to keep**.
 
-Ví dụ quy trình **legacy chỉ dành cho lab trên node trống**, khi tài liệu phiên bản bạn dùng nêu rõ:
+Legacy example **strictly for an empty lab node**, when your version's docs explicitly specify it:
 
 ```bash
-# CÁC LỆNH NÀY CÓ THỂ XÓA STATE LOCAL: chỉ dùng trên node test trống.
+# THESE COMMANDS CAN WIPE LOCAL STATE: use only on an empty test node.
 rabbitmqctl stop_app
 rabbitmqctl reset
 rabbitmqctl join_cluster rabbit@mq-1
 rabbitmqctl start_app
 ```
 
-`rabbitmqctl reset` là thao tác **destructive** đối với dữ liệu/metadata local của node. Không dùng để “thử chữa lỗi join” trên node đã có queue hoặc message production. Khi node đã tham gia cluster, cũng không được reset trước khi xem xét quorum queue/stream replicas và tác động tới availability.
+`rabbitmqctl reset` is **destructive** to a node's local data/metadata. Never use it to "troubleshoot join errors" on a node holding production queues or messages. Once a node is in a cluster, never reset it without evaluating quorum queue/stream replicas and availability impact.
 
-### 5.2. Automatic cluster formation/peer discovery
+### 5.2. Automatic Cluster Formation / Peer Discovery
 
-Trong Docker/Kubernetes hoặc hạ tầng thay node thường xuyên, RabbitMQ có thể được cấu hình **peer discovery** bằng cơ chế được version/deployment hỗ trợ, ví dụ danh sách node tĩnh hoặc plugin/operator tương ứng. Với danh sách node tĩnh, cấu hình `rabbitmq.conf` có thể có dạng:
+In Docker/Kubernetes or dynamic node infrastructure, RabbitMQ can use **peer discovery** via a mechanism supported by your version/deployment, such as a static node list or an appropriate plugin/operator. With a static list, `rabbitmq.conf` can look like:
 
 ```ini
-# Mẫu minh họa: chỉ áp dụng cho RabbitMQ version hỗ trợ backend này.
+# Illustrative sample: applies only to RabbitMQ versions supporting this backend.
 cluster_formation.peer_discovery_backend = classic_config
 cluster_formation.classic_config.nodes.1 = rabbit@mq-1
 cluster_formation.classic_config.nodes.2 = rabbit@mq-2
 cluster_formation.classic_config.nodes.3 = rabbit@mq-3
 ```
 
-Việc auto discovery **không đồng nghĩa broker sẽ tự động cân bằng replica của các queue đã tồn tại**. Các service discovery plugins hoặc RabbitMQ Cluster Operator có quy tắc bootstrap, readiness, storage và membership lifecycle riêng; nếu đang dùng operator, **ưu tiên cấu hình declarative mà operator hỗ trợ** thay vì kết hợp lệnh join thủ công tùy ý.
+Auto discovery **does not mean the broker automatically rebalances replicas of existing queues**. Service discovery plugins or the RabbitMQ Cluster Operator have their own bootstrap, readiness, storage, and membership-lifecycle rules; if using an operator, **prefer the declarative configuration it supports** rather than mixing ad-hoc manual join commands.
 
-Trong cùng một bài lab, nên chọn **manual join hoặc auto discovery** làm nguồn điều phối chính. Nếu phối hợp cả hai mà không có kế hoạch rõ ràng, dễ tạo race lúc boot hoặc cluster membership không mong đợi.
+Within a given lab, pick either **manual join or auto discovery** as the single coordinator. Mixing both without a clear plan risks boot-time races or unexpected cluster membership.
 
-## 6. Xác minh cluster sau bootstrap
+## 6. Verifying the Cluster After Bootstrap
 
-Đừng coi thông báo `join_cluster succeeded` là bằng chứng toàn bộ cụm đã sẵn sàng. Sau khi tạo cluster, cần xác minh membership, các node đang chạy, consistency của CLI và tình trạng ứng dụng.
+Never treat `join_cluster succeeded` as proof the entire cluster is ready. After forming the cluster, verify membership, running nodes, CLI consistency, and application health.
 
 ```bash
-# Trên ít nhất một node của cluster.
+# On at least one cluster node.
 rabbitmqctl cluster_status
 
-# Xem node có trả lời không và các alarm/metadata cơ bản.
+# Check node responsiveness and basic alarms/metadata.
 rabbitmq-diagnostics ping
 rabbitmq-diagnostics status
 
-# Kiểm tra AMQP/TLS/Management listeners ở từng node.
+# Inspect AMQP/TLS/Management listeners on each node.
 rabbitmq-diagnostics listeners
 ```
 
-Một đầu ra `cluster_status` thường phân biệt **nodes thuộc cluster** với **running nodes** (tên/format cụ thể tùy RabbitMQ version). Nếu `rabbit@mq-3` xuất hiện trong membership nhưng không running, node có thể đang offline hoặc gặp sự cố; không được xem toàn cụm là healthy chỉ vì tên của nó còn trong metadata.
+`cluster_status` output typically distinguishes **cluster member nodes** from **running nodes** (exact labels/formatting depend on RabbitMQ version). If `rabbit@mq-3` appears in membership but not as running, the node may be offline or degraded; never consider the cluster healthy just because its name remains in metadata.
 
-### Nhiều lớp health check
+### Multi-Layer Health Checks
 
-| Lớp | Câu hỏi | Cách kiểm chứng |
+| Layer | Question | Verification method |
 | --- | --- | --- |
-| Process | Broker process có chạy không? | `rabbitmq-diagnostics ping`/service status. |
-| Cluster | Node nào là member? Node nào running? | `rabbitmqctl cluster_status` trên nhiều node. |
-| Network | Node peer liên lạc ổn định? | DNS, port Erlang distribution, logs/partition alarms. |
-| Metadata | Exchange, vhost, queue definitions có đúng? | Management API/CLI trên vhost đích. |
-| Data availability | Quorum queue có đủ voting members và leader? | Queue type, membership/leader/quorum status. |
-| Client | Publisher và consumer kết nối đúng endpoint? | Connection/channel logs, AMQP handshake, auth/vhost. |
-| Business | Event đi qua routing, được xử lý và ACK đúng? | Publish với event ID mới, confirm, quan sát consumer/DB. |
+| Process | Is the broker process running? | `rabbitmq-diagnostics ping` / service status. |
+| Cluster | Which nodes are members? Which are running? | `rabbitmqctl cluster_status` across multiple nodes. |
+| Network | Do peers communicate stably? | DNS, Erlang distribution ports, logs/partition alarms. |
+| Metadata | Are exchange, vhost, queue definitions accurate? | Management API/CLI on target vhost. |
+| Data availability | Do quorum queues have enough voting members and a leader? | Queue type, membership/leader/quorum status. |
+| Client | Do publishers and consumers reach the right endpoints? | Connection/channel logs, AMQP handshake, auth/vhost. |
+| Business | Do events route, process, and ACK properly? | Publish with new event ID, confirm, observe consumer/DB. |
 
-### Kiểm tra quorum queue thay vì chỉ xem số node
+### Checking Quorum Queues Instead of Just Node Counts
 
-Trên broker version phù hợp, `rabbitmq-queues` cung cấp các lệnh quản trị/quan sát quorum queues. Trước khi thực thi một lệnh thay đổi membership, xem các lệnh mà phiên bản hỗ trợ:
+On compatible broker versions, `rabbitmq-queues` provides commands to inspect and manage quorum queues. Before executing any membership-changing command, check the subcommands your version supports:
 
 ```bash
 rabbitmq-queues help
 rabbitmq-queues help quorum_status
 
-# Ví dụ quan sát; tùy bản RabbitMQ có thể yêu cầu option vhost khác.
+# Observation example; syntax/vhost options may vary by RabbitMQ version.
 rabbitmq-queues quorum_status -p orders orders.created.q
 ```
 
-Nếu cú pháp CLI khác ở bản đang chạy, sử dụng output `help` tương ứng hoặc Management API để đọc queue `orders.created.q` tại vhost `orders`. Phải xác định **leader, followers/voting members, membership còn online và replication health** trước khi dự kiến bảo trì. Không dùng một lệnh thay đổi replica chỉ vì nó có tên `add_member` hoặc `delete_member` mà chưa hiểu hậu quả.
+If CLI syntax differs on your version, check its `help` output or use the Management API to inspect `orders.created.q` in vhost `orders`. Identify **the leader, followers/voting members, online membership, and replication health** before planned maintenance. Never run a replica-changing command just because it is named `add_member` or `delete_member` without understanding the consequences.
 
-Một quorum queue có ba members thường cần đa số `⌊3/2⌋ + 1 = 2` để tiếp tục ra quyết định. Nếu vẫn giữ ba voting members nhưng chỉ có một node online, queue mất quorum. Nếu chuẩn bị bỏ hẳn một node, cần có kế hoạch duy trì số member hợp lý sau thay đổi, không chỉ đếm cluster nodes.
+A three-member quorum queue needs a majority of `⌊3/2⌋ + 1 = 2` to make decisions. Keeping three voting members while only one node is online leaves the queue without quorum. When planning to retire a node permanently, plan how to preserve an appropriate member count afterwards—never just count cluster nodes.
 
-## 7. Thêm node vào một cluster đang chạy
+## 7. Adding a Node to a Running Cluster
 
-Giả sử cluster production có `mq-1` và `mq-2`, muốn thêm `mq-3` để tăng năng lực và tạo cơ sở cho quorum queues có ba members. Quy trình nên được coi là một **change request với điều kiện trước/sau**, không phải chỉ một dòng CLI.
+Suppose a production cluster has `mq-1` and `mq-2`, and you want to add `mq-3` to increase capacity and enable three-member quorum queues. Treat this as a **change request with pre/post conditions**, not a single CLI line.
 
-### Bước 1 — Đánh giá cluster trước thay đổi
+### Step 1 — Assess the Cluster Before Changes
 
-Ghi lại:
+Record:
 
-- Các node hiện có, version, enabled feature flags và plugin quan trọng.
-- Tình trạng `cluster_status`, network partitions, alarms, memory/disk, CPU và ổ đĩa.
-- Kiểu từng queue quan trọng; với quorum queue, member/leader/quorum và độ trễ replication.
-- Các kết nối publisher/consumer, queue backlogs, DLQ, publisher confirm latency.
-- Chính sách sao lưu/khôi phục, upgrade/rollback và owner chịu trách nhiệm.
+- Existing nodes, versions, enabled feature flags, and critical plugins.
+- `cluster_status`, network partitions, alarms, memory/disk, CPU, and storage usage.
+- Types of critical queues; for quorum queues, members/leaders/quorums and replication lag.
+- Publisher/consumer connections, queue backlogs, DLQs, publisher confirm latency.
+- Backup/restore policies, upgrade/rollback plans, and owning operator.
 
-**Không dùng mở rộng node như cách chữa lỗi disk alarm hoặc network partition đang diễn ra** khi chưa hiểu root cause. Khi cluster đang mất quorum hay có sự cố dữ liệu, ưu tiên playbook khắc phục và quyết định dựa trên trạng thái thực tế.
+**Never use node expansion to cure an active disk alarm or network partition** before diagnosing root cause. When a cluster has lost quorum or faces a data incident, prioritize recovery playbooks and act on verified state.
 
-### Bước 2 — Chuẩn bị node mới, không có dữ liệu cần giữ
+### Step 2 — Prepare a Fresh Node with No Data to Keep
 
-Provision `mq-3` với cùng naming convention, RabbitMQ/Erlang version được hỗ trợ, Erlang cookie giống cluster, data volume **riêng**, đủ RAM/disk và firewall nội bộ. Kiểm tra DNS hai chiều, TLS inter-node nếu có và đồng bộ thời gian.
+Provision `mq-3` with consistent naming conventions, supported RabbitMQ/Erlang versions, the cluster's Erlang cookie, a **dedicated** data volume, sufficient RAM/disk, and internal firewall rules. Verify bidirectional DNS, inter-node TLS if used, and clock synchronization.
 
-Node mới **không phải một broker độc lập có dữ liệu thật cần nhập chung**. Gia nhập cluster không phải phép “merge message của hai broker” và các thao tác reset/join có thể phá state local. Nếu cần nhập dữ liệu từ một broker đã có queues/messages, phải xây dựng **migration/republishing workflow riêng**, không dùng `join_cluster` như công cụ import message.
+The new node is **not a standalone broker bringing live data to merge**. Joining a cluster does not "merge messages of two brokers," and reset/join steps can wipe local state. If data from an existing standalone broker must be migrated, build a dedicated **migration/republishing workflow** instead of abusing `join_cluster` to import messages.
 
-### Bước 3 — Thực hiện join theo version
+### Step 3 — Perform the Join per Version
 
-Trên `mq-3`, dùng workflow cluster formation đúng RabbitMQ version/deployment. Với bản hỗ trợ join trực tiếp:
+On `mq-3`, use the cluster formation workflow matching your RabbitMQ version/deployment. On versions supporting direct join:
 
 ```bash
-# Chỉ trên mq-3 mới, dữ liệu local không cần giữ.
+# Only on fresh mq-3, with no local data to preserve.
 rabbitmqctl join_cluster rabbit@mq-1
 ```
 
-Nếu môi trường dùng RabbitMQ Cluster Operator, thực hiện scale từ desired state của operator thay vì vừa scale pod vừa chạy manual join ngoài quy trình. Nếu báo sai cookie, node name, feature flag hoặc version, **dừng** và sửa nguyên nhân; không reset các node thành viên đang giữ dữ liệu.
+In environments using the RabbitMQ Cluster Operator, scale via the operator's desired state instead of manually scaling pods and running ad-hoc join commands. If errors cite cookie, node name, feature flags, or versions, **stop** and fix the root cause; never reset existing member nodes holding data.
 
-### Bước 4 — Xác minh node thành viên và runtime
+### Step 4 — Verify Membership and Runtime
 
-Kiểm tra từ node mới và ít nhất một node cũ:
+Inspect from both the new node and at least one existing node:
 
 ```bash
 rabbitmqctl cluster_status
@@ -257,184 +257,184 @@ rabbitmq-diagnostics ping
 rabbitmq-diagnostics listeners
 ```
 
-Node `rabbit@mq-3` phải xuất hiện đúng membership/running status. Cần thử Management API hoặc một kết nối AMQP với user/vhost test, kiểm tra auth, TLS, plugin runtime và port. Không nhầm “node đã gia nhập” với “node đã được load balancer đưa vào danh sách healthy”.
+`rabbit@mq-3` must appear with proper membership/running status. Test the Management API or an AMQP connection with a test user/vhost to verify auth, TLS, runtime plugins, and ports. Never confuse "node joined" with "node marked healthy in the load balancer."
 
-### Bước 5 — Phân bố replicas/leader theo nhu cầu
+### Step 5 — Distribute Replicas/Leaders as Needed
 
-Sau khi join, xác định quorum queue/stream cần đưa replica lên `mq-3`. Các phiên bản RabbitMQ có công cụ và chiến lược khác nhau để thêm/bớt hoặc cân bằng members. Trước khi làm, tra `rabbitmq-queues help`, tài liệu version hiện tại và quy tắc **không làm mất majority trong lúc thay đổi**.
+After joining, identify which quorum queues/streams need replicas placed on `mq-3`. RabbitMQ versions offer different tools and strategies to add/remove or balance members. Before proceeding, inspect `rabbitmq-queues help`, current version docs, and the rule **never lose majority during changes**.
 
-Đối với quorum queue đã tồn tại, **không tự mặc định nó sẽ tạo replica trên mq-3**. Cần kiểm tra danh sách voting members thực tế. Với việc thêm replica, chỉ kết luận bước hoàn tất khi replica có trạng thái phù hợp, bắt kịp dữ liệu và leader/quorum healthy. Tránh tiến hành nhiều thay đổi membership đồng thời trên cùng queue.
+For existing quorum queues, **never assume they automatically place a replica on mq-3**. Check the actual voting-member list. When adding a replica, mark the step complete only once the replica reaches a healthy state, catches up on data, and leader/quorum are healthy. Avoid concurrent membership changes on the same queue.
 
-### Bước 6 — Đưa node mới vào đường kết nối client
+### Step 6 — Bring the New Node into Client Connection Paths
 
-Nếu kiến trúc dùng load balancer, cập nhật backend/health checks và quan sát lưu lượng. Nếu Java Client/Spring Boot dùng danh sách node addresses, cập nhật config và rolling restart các process cần thiết. **Thêm node mới không tự làm TCP connection hiện có chuyển sang node ấy**. Kiểm tra reconnect khi một endpoint test không còn khả dụng, kết hợp publisher confirms/idempotency khi failover.
+If using a load balancer, update backends/health checks and watch traffic. If Java Client/Spring Boot uses an address list, update configuration and rolling-restart affected instances. **Adding a node does not automatically move existing live TCP connections to it.** Test reconnection when a test endpoint becomes unavailable, verifying publisher confirms/idempotency during failover.
 
-### Bước 7 — Quan sát sau thay đổi
+### Step 7 — Observe Post-Change
 
-Theo dõi trong cửa sổ vận hành phù hợp: queue backlog, `messages_unacknowledged`, CPU/disk/network, quorum queue health, leader distribution, cluster partitions, kết nối theo node và ứng dụng. Chỉ đóng change khi node mới đã tạo giá trị cần thiết (ví dụ replica/endpoint capacity), không dừng ở mục “join succeeded”.
+Monitor over an appropriate window: queue backlogs, `messages_unacknowledged`, CPU/disk/network, quorum queue health, leader distribution, cluster partitions, per-node connections, and application metrics. Close the change only once the new node delivers its intended value (e.g., replica/endpoint capacity), not merely on "join succeeded."
 
-## 8. Loại node có kế hoạch: bắt đầu từ dữ liệu và client
+## 8. Planned Node Removal: Start with Data and Clients
 
-Giả sử muốn **thay `mq-3` bằng `mq-4`** hoặc giảm quy mô sau bảo trì. Việc loại node nên đi theo thứ tự:
+Suppose you want to **replace `mq-3` with `mq-4`** or scale down after maintenance. Removal should follow this order:
 
-1. Thêm năng lực thay thế nếu cần.
-2. Bảo đảm queue/stream data không còn phụ thuộc vào node mục tiêu theo mục tiêu availability.
-3. Chuyển traffic và drain node.
-4. Kiểm tra kết nối/replica/quorum lại.
-5. Chỉ sau đó mới xóa membership hoặc dừng hạ tầng.
+1. Add replacement capacity if needed.
+2. Ensure queue/stream data no longer depends on the target node per availability goals.
+3. Shift traffic and drain the node.
+4. Re-verify connections/replicas/quorums.
+5. Only then remove membership or shut down infrastructure.
 
 ```mermaid
 flowchart TD
-    A[Kiểm tra cluster + quorum health] --> B{Loại node có giữ replica/leader quan trọng?}
-    B -->|Có| C[Thêm hoặc chuyển replica sang node thay thế]
-    C --> D[Đợi catch-up + xác nhận majority]
-    B -->|Không| D
-    D --> E[Chuyển leader/connection theo khả năng được hỗ trợ]
-    E --> F[Drain, dừng nhận kết nối mới]
-    F --> G{Replica, client và dữ liệu đã an toàn?}
-    G -->|Không| H[Dừng change, điều tra/rollback]
-    G -->|Có| I[Loại membership theo workflow đúng version]
+    A[Check cluster + quorum health] --> B{Target node holds critical replicas/leaders?}
+    B -->|Yes| C[Add or move replicas to replacement node]
+    C --> D[Wait for catch-up + verify majority]
+    B -->|No| D
+    D --> E[Shift leaders/connections using supported mechanisms]
+    E --> F[Drain, stop accepting new connections]
+    F --> G{Replicas, clients, and data safe?}
+    G -->|No| H[Abort change, investigate/rollback]
+    G -->|Yes| I[Remove membership per version-appropriate workflow]
     I --> J[Verify cluster + business flow + cleanup]
 ```
 
-### 8.1. Không giảm cluster 3 node xuống 2 node một cách vô thức
+### 8.1. Do Not Blindly Shrink a 3-Node Cluster to 2 Nodes
 
-Nếu mục tiêu là **chịu được một lỗi node** với quorum queues, ba member trên ba failure domains thường là cấu trúc nhỏ nhất hữu ích. Sau khi giảm xuống hai member mà vẫn yêu cầu majority, chỉ cần một member mất là queue mất đa số (2/2). Ngay cả khi cluster còn hai nodes, bạn phải đánh giá lại **tính chịu lỗi của mỗi queue**.
+If the goal is to **tolerate one node failure** with quorum queues, three members across three failure domains is usually the smallest practical layout. Shrinking to two members while requiring a majority means losing just one member loses queue majority (2/2). Even if two cluster nodes remain, re-evaluate **every queue's fault tolerance**.
 
-Trường hợp giảm số node không nên được quyết định chỉ theo CPU đang rảnh. Đánh giá mục tiêu RTO/RPO, tính sẵn sàng mong muốn, replica factor, storage cost, failure domains và khả năng chịu một đợt bảo trì cộng thêm một sự cố.
+Downsizing must never be decided solely on idle CPU. Evaluate RTO/RPO targets, availability SLAs, replication factors, storage costs, failure domains, and the ability to survive maintenance plus an unexpected failure.
 
-### 8.2. Hành động nào cần hoàn thành trước khi loại?
+### 8.2. Actions Required Before Removal
 
-| Đối tượng trên node cần loại | Rủi ro nếu dừng đột ngột | Hành động chuẩn bị |
+| Resource on target node | Risk of abrupt stop | Preparation step |
 | --- | --- | --- |
-| Quorum queue voting member | Có thể giảm số member còn online xuống dưới majority hoặc mất độ chịu lỗi. | Di chuyển/thêm member theo quy trình version được hỗ trợ, đợi replication healthy rồi mới remove. |
-| Quorum queue leader | Leader election/failover tạo gián đoạn tạm thời hoặc quá tải node khác. | Chuyển/cân bằng leader theo công cụ được hỗ trợ; giám sát confirm/latency. |
-| Classic queue dữ liệu local | Queue có thể không truy cập được hoặc mất dữ liệu khi node biến mất. | Migration queue/message có kiểm soát; **đừng nghĩ cluster tự sao chép classic queue**. |
-| Stream replica/leader | Ảnh hưởng durability/availability của stream. | Dùng tooling/placement dành riêng cho stream để giữ replica và leader khỏe mạnh. |
-| AMQP connections | Client mất connection, consumer unacked redelivery, confirm outcome không rõ. | Chuyển LB/backend, drain, shutdown có kế hoạch, client reconnect và idempotency. |
-| Management/metrics/plugin endpoint | Dashboard và monitoring có thể mất một node target. | Update scrape targets, cluster dashboards, routing và kiểm tra access. |
+| Quorum queue voting member | Can drop online members below majority or reduce fault tolerance. | Move/add member via version-supported procedure, wait for healthy replication, then remove. |
+| Quorum queue leader | Leader election/failover causes temporary pauses or overloads another node. | Move/balance leaders via supported tools; monitor confirm/latency. |
+| Classic queue local data | Queue may become unreachable or lose data when the node disappears. | Controlled queue/message migration; **never assume the cluster replicates classic queues**. |
+| Stream replica/leader | Impacts stream durability/availability. | Use stream-specific placement tooling to keep replicas and leader healthy. |
+| AMQP connections | Clients drop connections, unacked consumer redeliveries, ambiguous confirm outcomes. | Update LB/backend, drain, planned shutdown, client reconnect and idempotency. |
+| Management/metrics/plugin endpoints | Dashboards and monitoring may lose a target. | Update scrape targets, cluster dashboards, routing, and access checks. |
 
-Nếu broker đang chứa queue với policy hoặc dữ liệu cũ, chỉ xem `cluster_status` là **không đủ** để chứng minh node có thể loại ngay. Cần inventory theo queue type, leader, replica membership và thực tế sử dụng.
+If the broker holds queues with legacy policies or data, checking `cluster_status` alone is **insufficient** to clear a node for removal. Inventory by queue type, leader, replica membership, and actual usage.
 
-## 9. Maintenance/drain khác việc xóa cluster membership
+## 9. Maintenance/Drain Differs from Removing Cluster Membership
 
-**Drain** thường là bước chuẩn bị ngừng node tạm thời; **remove membership** thay đổi danh sách cluster members. Hai hành động có mục tiêu khác nhau:
+**Draining** prepares a node for a temporary stop; **removing membership** alters the cluster member list. The two actions serve different goals:
 
-| Hành động | Mục tiêu | Sau đó |
+| Action | Goal | Afterwards |
 | --- | --- | --- |
-| Đưa node vào maintenance/drain mode nếu version hỗ trợ | Giảm nhận workload mới và/hoặc chuyển leader/connection theo khả năng phiên bản. | Node **vẫn** là thành viên cluster; có thể quay lại sau bảo trì. |
-| Ngừng RabbitMQ application/process trên node | Dừng phục vụ tại node để bảo trì/kiểm tra. | Cluster có thể coi node offline nhưng membership vẫn tồn tại. |
-| Remove/reset/forget membership | Đưa node ra khỏi cluster theo quy trình tương ứng. | Cần kiểm tra toàn bộ quorum/data/metadata và cleanup. |
+| Put node into maintenance/drain mode if supported by version | Reduce new workload and/or transfer leaders/connections per version capabilities. | Node **remains** a cluster member; can return after maintenance. |
+| Stop RabbitMQ application/process on the node | Halt serving on the node for maintenance/inspection. | Cluster may see the node offline, while membership persists. |
+| Remove/reset/forget membership | Remove the node from the cluster per appropriate procedure. | Requires inspecting all quorums/data/metadata and cleanup. |
 
-Một số phiên bản cung cấp CLI hỗ trợ bảo trì như:
+Some versions offer CLI maintenance helpers such as:
 
 ```bash
-# Chỉ xem trợ giúp, chưa tác động trạng thái.
+# View help only; does not alter state.
 rabbitmq-upgrade help drain
 rabbitmq-upgrade help revive
 ```
 
-Nếu phiên bản/packaging hỗ trợ lệnh drain, hãy dùng theo tài liệu của **chính bản đó** và kiểm chứng leader/client movement thực tế. **Drain không tự chứng minh** mọi quorum queue member, stream replica hay classic queue data đã được di chuyển. Một node đã drain vẫn chưa được phép xóa nếu nó là thành viên dữ liệu cần thiết.
+If your version/packaging supports drain commands, follow the documentation for **that exact version** and verify actual leader/client movement. **Drain alone does not prove** every quorum queue member, stream replica, or classic queue dataset has been moved. A drained node still cannot be deleted if it remains a required data member.
 
-### Đóng kết nối client có chủ đích
+### Closing Client Connections Intentionally
 
-Trước khi bảo trì:
+Before maintenance:
 
-1. Đưa node ra khỏi load balancer hoặc DNS/backend list để **ngừng nhận kết nối mới**.
-2. Cho publisher hoàn thành các publish cần xác nhận và giảm lượng message chưa xử lý nếu kiến trúc cho phép.
-3. Đợi/đánh giá các consumer có delivery `unacked`; nếu ngắt connection vẫn phải chấp nhận khả năng redelivery.
-4. Quan sát client reconnect tới các node còn lại, kiểm tra TLS/permission và số lượng channel/connection.
-5. Giữ mọi message có logical `eventId`/idempotency key để tránh xử lý trùng khi reconnect.
+1. Remove the node from the load balancer or DNS/backend pool to **stop accepting new connections**.
+2. Allow publishers to finish awaiting confirms and drain pending messages where architecture permits.
+3. Wait for or evaluate consumers holding `unacked` deliveries; if connections are severed, plan for redelivery.
+4. Watch clients reconnect to surviving nodes; check TLS/permissions and channel/connection counts.
+5. Include a logical `eventId`/idempotency key on all messages to prevent duplicate processing on reconnect.
 
-Việc chờ queue `ready=0` **không chứng minh** không còn công việc in-flight, vì `unacked` có thể còn nhiều. Đừng tuyên bố “drained” chỉ vì một số dashboard không còn hiển thị message ready.
+Waiting for `ready=0` **does not prove** zero in-flight work, since `unacked` messages may still remain. Never declare a node "drained" simply because some dashboard shows zero ready messages.
 
-## 10. Loại node đang hoạt động và loại node đã mất liên lạc
+## 10. Removing an Active Node vs. Removing an Unreachable Node
 
-Đây là **hai trường hợp khác nhau**; không dùng lệnh dành cho “node chết” để thay quy trình decommission một node còn healthy.
+These are **two different cases**; never use commands meant for a "dead node" to bypass proper decommissioning of a healthy node.
 
-### 10.1. Planned removal của node còn sống
+### 10.1. Planned Removal of a Live Node
 
-Sau khi đã **đưa replica/leader và client traffic ra khỏi node**, kiểm tra tình trạng cluster và có phê duyệt decommission, thực hiện quy trình tách node theo bản RabbitMQ đang sử dụng.
+After **moving replicas/leaders and client traffic off the node**, checking cluster health, and obtaining decommission approval, detach the node per your RabbitMQ version's procedure.
 
-Trong nhiều workflow RabbitMQ dựa trên CLI, thao tác `reset` trên **node đang được loại** sẽ xóa local runtime/metadata state và tách nó khỏi cluster. Trình tự minh họa dưới đây **chỉ dành cho một node lab có dữ liệu đã được di chuyển hoặc không cần giữ**:
+In many CLI-based RabbitMQ workflows, running `reset` on **the node being removed** clears its local runtime/metadata state and detaches it from the cluster. The illustrative sequence below is **strictly for a lab node whose data has already been migrated or need not be kept**:
 
 ```bash
-# CHỈ chạy trên node mq-3 sẽ loại khỏi cluster.
-# Đã xác nhận queue/stream replicas, clients và backup trước khi làm.
+# Run ONLY on mq-3 being removed from the cluster.
+# Queue/stream replicas, clients, and backups verified beforehand.
 rabbitmqctl stop_app
 rabbitmqctl reset
 
-# Xem cluster_status từ node mq-1/mq-2 sau thao tác.
-# Khi decommission vĩnh viễn, tắt service/VM theo playbook hạ tầng.
+# Inspect cluster_status from mq-1/mq-2 afterwards.
+# For permanent decommission, stop the service/VM per infrastructure playbook.
 ```
 
-**Cảnh báo quan trọng:** `rabbitmqctl reset` mang tính **phá hủy state của node đích**. Không áp dụng nó như bước mặc định trước khi đã đánh giá **từng quorum queue, classic queue, stream và cluster metadata**. Các bước cụ thể có thể khác theo RabbitMQ version và có thể do Cluster Operator điều phối. Nếu đang dùng operator/StatefulSet, phải đi qua cơ chế scale-down/decommission mà operator hỗ trợ; không tự chạy `reset` rồi hy vọng desired state không tái tạo node.
+**Critical warning:** `rabbitmqctl reset` **destroys state on the target node**. Never apply it as a default step before evaluating **every quorum queue, classic queue, stream, and cluster metadata**. Exact steps vary by RabbitMQ version and may be managed by a Cluster Operator. With an operator/StatefulSet, scale down/decommission via the operator's supported mechanism; never run `reset` manually expecting desired state not to recreate the node.
 
-Sau khi tách, kiểm tra:
+After detaching, verify:
 
 ```bash
-# Thực hiện trên node vẫn là thành viên healthy, chẳng hạn mq-1.
+# Run on a healthy remaining member such as mq-1.
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 ```
 
-Node mục tiêu không còn trong danh sách membership, số running members đúng kỳ vọng, không có partition/resource alarm mới và mọi queue quan trọng vẫn đáp ứng chính sách availability.
+The target node no longer appears in membership, running member counts match expectations, no new partitions or resource alarms appear, and all critical queues still satisfy availability policies.
 
-### 10.2. Node đã offline: `forget_cluster_node` là nhánh khôi phục riêng
+### 10.2. Already-Offline Node: `forget_cluster_node` Is a Separate Recovery Path
 
-Nếu `mq-3` đã tắt hẳn, không còn khởi động trở lại, các node sống có thể vẫn thấy nó trong membership. RabbitMQ cung cấp `rabbitmqctl forget_cluster_node` để **quên một cluster member đã offline**, theo quy trình phù hợp với phiên bản và metadata store hiện tại.
+If `mq-3` is permanently down and will never return, surviving nodes may still list it in membership. RabbitMQ provides `rabbitmqctl forget_cluster_node` to **forget an offline cluster member**, following the procedure appropriate to the current version and metadata store.
 
 ```bash
-# Chỉ minh họa CÚ PHÁP cho node test đã offline vĩnh viễn.
-# Chạy từ surviving node đúng cluster, KHÔNG chạy khi chưa đánh giá data/quorum.
+# SYNTAX illustration only for a permanently offline test node.
+# Run from a surviving node in the same cluster; NEVER run before assessing data/quorum.
 rabbitmqctl forget_cluster_node rabbit@mq-3
 ```
 
-Lệnh này **không hồi sinh dữ liệu chỉ tồn tại trên node đã chết**. Nó cũng không biến một quorum queue mất đa số thành queue khỏe mạnh bằng phép màu. Một cụm đang mất quorum có thể cần playbook khôi phục riêng; dùng `forget_cluster_node` tùy tiện có thể làm tình trạng xấu hơn hoặc gây mất dữ liệu.
+This command **does not resurrect data that existed only on the dead node**. Nor does it magically turn a majority-less quorum queue healthy. A cluster lacking quorum may need a dedicated recovery playbook; running `forget_cluster_node` carelessly can worsen the state or cause data loss.
 
-Nếu node offline **có thể quay lại**, cần quyết định khôi phục nó hay decommission một cách minh bạch. Đừng vừa chạy forget ở cluster còn sống, vừa khởi động lại node cũ với metadata/volume chưa được xử lý; có nguy cơ node khởi động với quan điểm cluster khác nhau. Thực hiện theo playbook phiên bản đang chạy.
+If the offline node **might return**, clearly decide whether to restore or decommission it. Never run forget on the live cluster while later booting the old node with untouched metadata/volumes; the node risks starting with a divergent view of the cluster. Follow your version's playbook.
 
-### 10.3. So sánh hai nhánh
+### 10.3. Comparing the Two Paths
 
-| Câu hỏi | Node còn sống, loại có kế hoạch | Node đã mất và không thể phục hồi |
+| Question | Live node, planned removal | Dead, unrecoverable node |
 | --- | --- | --- |
-| Có thể di chuyển replica trước khi dừng? | Nên làm, xác minh catch-up và majority. | Phụ thuộc số thành viên surviving và tính sẵn sàng của queue. |
-| Có thể drain traffic? | Có, bằng LB/CLI maintenance thích hợp. | Không; kết nối tới node chết đã mất. |
-| Lệnh membership điển hình | Tách/reset **trên chính node được loại**, nếu version/playbook yêu cầu. | `forget_cluster_node` từ node sống, sau đánh giá dữ liệu. |
-| Nguy cơ lớn | Mất dữ liệu local, mất quorum, reconnect storm. | Thiếu majority, dữ liệu không có replica, stale metadata. |
-| Mục tiêu sau thao tác | Cụm vẫn khỏe, node mới/remaining phục vụ workload. | Khôi phục khả năng vận hành theo playbook, không hứa hẹn giữ được dữ liệu chưa replicated. |
+| Can replicas be moved beforehand? | Should be done, verifying catch-up and majority. | Depends on surviving members and queue availability. |
+| Can traffic be drained? | Yes, via LB/appropriate CLI maintenance. | No; connections to the dead node are already lost. |
+| Typical membership command | Detach/reset **on the removed node itself**, if required by version/playbook. | `forget_cluster_node` from a surviving node, after data assessment. |
+| Major risk | Local data loss, quorum loss, reconnect storms. | Missing majority, unreplicated data, stale metadata. |
+| Post-action goal | Cluster stays healthy, remaining/new nodes serve workload. | Restore operations per playbook without promising recovery of unreplicated data. |
 
-## 11. Ví dụ thay node từ bộ ba `mq-1, mq-2, mq-3` sang `mq-1, mq-2, mq-4`
+## 11. Example: Replacing `mq-1, mq-2, mq-3` with `mq-1, mq-2, mq-4`
 
-Giả sử có quorum queue `orders.created.q` với ba members:
+Suppose quorum queue `orders.created.q` has three members:
 
-| Trạng thái | Members mong đợi cho queue | Điều cần xác nhận |
+| Stage | Expected queue members | What to verify |
 | --- | --- | --- |
-| Ban đầu | `mq-1`, `mq-2`, `mq-3` | Ba members online, leader khỏe, publish confirm và consume ổn định. |
-| Thêm node | Cluster có thêm `mq-4`; queue **vẫn có thể chỉ có ba members cũ**. | `mq-4` joined/running, nhưng chưa được tính là bảo vệ queue cho đến khi có replica thực tế. |
-| Chuẩn bị di chuyển | Bố trí `mq-4` nhận dữ liệu/replica theo công cụ version hỗ trợ. | Replica mới bắt kịp và cấu hình voting members duy trì majority. |
-| Rút `mq-3` khỏi queue membership | Queue có members còn lại gồm `mq-1`, `mq-2`, `mq-4`. | Ba member khỏe, leader hợp lệ, không mất majority trong quá trình thay. |
-| Chuyển client và drain | Traffic không mở connection mới tới `mq-3`; phiên cũ giảm an toàn. | Logs, `unacked`, confirms, retry/DLQ trong giới hạn. |
-| Loại `mq-3` khỏi cluster | Cluster chỉ còn `mq-1`, `mq-2`, `mq-4`. | Membership chính xác; dữ liệu/flow của tất cả queues quan trọng vẫn đúng. |
+| Initial | `mq-1`, `mq-2`, `mq-3` | All three online, healthy leader, stable publish confirms and consumption. |
+| Add node | Cluster gains `mq-4`; queue **may still have only the old three members**. | `mq-4` joined/running, not yet protecting the queue until it holds an actual replica. |
+| Prepare migration | Place data/replica onto `mq-4` using version-supported tools. | New replica caught up and voting-member config preserves majority. |
+| Remove `mq-3` from queue membership | Queue now has members `mq-1`, `mq-2`, `mq-4`. | Three healthy members, valid leader, never lost majority during swap. |
+| Shift clients and drain | No new connections open to `mq-3`; existing sessions wind down safely. | Logs, `unacked`, confirms, retry/DLQ within limits. |
+| Remove `mq-3` from cluster | Cluster contains only `mq-1`, `mq-2`, `mq-4`. | Accurate membership; data/flows of all critical queues remain intact. |
 
-**Thứ tự thay member của quorum queue phụ thuộc phiên bản và trạng thái queue.** Khi add member và remove member, cần xác định công cụ hiện hành (chẳng hạn các subcommand quản trị quorum queue trong `rabbitmq-queues`), kiểm tra replica synchronization và không thay đổi nhiều membership cùng lúc khi thiếu quorum.
+**The order of swapping quorum queue members depends on version and queue state.** When adding and removing members, identify current tooling (such as quorum queue management subcommands in `rabbitmq-queues`), verify replica synchronization, and avoid concurrent membership mutations when quorum is tight.
 
-Không thực hiện một chuỗi lệnh “xóa `mq-3` trước rồi add `mq-4` sau” chỉ vì node thứ tư đã xuất hiện trong cluster. Khi node cũ là thành viên đang giữ dữ liệu mà node mới chưa có replica bắt kịp, làm như vậy có thể giảm availability hoặc gây mất dữ liệu.
+Never run a command sequence that "removes `mq-3` first and adds `mq-4` later" simply because the fourth node joined the cluster. When the old node still holds data and the new node has not caught up, doing so can degrade availability or cause data loss.
 
-### Phân biệt 3 nodes và 3 voting members
+### Distinguishing 3 Nodes from 3 Voting Members
 
-Quorum queue dùng majority của **voting members của chính queue đó**, không phải majority của tổng số RabbitMQ nodes. Một cluster bốn nodes có quorum queue ba members vẫn cần 2/3 phiếu cho queue ấy; cluster có năm nodes nhưng queue chỉ nằm trên một nhóm ba members cũng tương tự.
+A quorum queue computes majority over **its own voting members**, not total RabbitMQ cluster nodes. A four-node cluster with a three-member quorum queue still needs 2/3 votes for that queue; a five-node cluster whose queue spans only three members works the same way.
 
-Nếu queue đã bị thay đổi membership từ 3 thành 2 members, majority của 2 là 2, không còn khả năng chịu một lần lỗi member. Do đó mục tiêu thay thế node thường là **giữ replica factor lẻ như 3 hoặc 5** khi tài nguyên/failure domains cho phép, không chỉ bảo đảm queue trả lời ngay sau thao tác.
+If a queue's membership is shrunk from 3 to 2 members, majority of 2 is 2—losing single-member fault tolerance. Hence node replacement normally aims to **preserve an odd replication factor like 3 or 5** where resources/failure domains allow, rather than merely checking that the queue responds immediately afterward.
 
-## 12. Ứng dụng Java/Spring AMQP cần làm gì khi đổi node?
+## 12. What Must Java/Spring AMQP Applications Do When Nodes Change?
 
-### 12.1. Spring Boot: nhiều địa chỉ broker
+### 12.1. Spring Boot: Multiple Broker Addresses
 
-Một triển khai Spring Boot có thể cấu hình danh sách AMQP endpoints:
+A Spring Boot deployment can configure a list of AMQP endpoints:
 
 ```yaml
-# application.yml của Spring Boot, không phải rabbitmq.conf.
+# Spring Boot application.yml, not rabbitmq.conf.
 spring:
   rabbitmq:
     addresses: "mq-1:5672,mq-2:5672,mq-4:5672"
@@ -449,13 +449,13 @@ spring:
       mandatory: true
 ```
 
-`addresses` cho client các endpoint lựa chọn **khi mở hoặc khôi phục connection**, không có nghĩa một connection đang sống đồng thời gắn vào cả ba nodes. Khi loại `mq-3`, phải bảo đảm mọi instance đã nhận endpoint list mới hoặc LB không gửi client tới node cũ.
+`addresses` gives the client candidate endpoints **when opening or recovering a connection**; it does not mean a live connection attaches to all three nodes at once. When retiring `mq-3`, ensure every app instance receives the updated endpoint list or the LB stops sending clients to the old node.
 
-Biến `RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` là **secret của ứng dụng**, không phải Erlang cookie. Nếu broker yêu cầu TLS, cấu hình `amqps`/TLS và chứng chỉ phù hợp cho client; không tiếp tục kết nối plaintext `5672` khi chính sách chỉ cho TLS.
+`RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` are **application secrets**, not the Erlang cookie. If the broker enforces TLS, configure `amqps`/TLS and appropriate certificates on clients; never fall back to plaintext `5672` when policy mandates TLS.
 
-### 12.2. Java Client thuần: nhiều addresses và recovery
+### 12.2. Raw Java Client: Multiple Addresses and Recovery
 
-Ví dụ khung Java Client 5.x:
+Java Client 5.x skeleton example:
 
 ```java
 import com.rabbitmq.client.Address;
@@ -476,62 +476,62 @@ List<Address> endpoints = List.of(
 );
 
 Connection connection = factory.newConnection(endpoints);
-// Trong ứng dụng thực, sử dụng channel đúng cách và đóng tài nguyên
-// theo vòng đời service; cấu hình TLS/credentials/timeout nếu cần.
+// In a real application, manage channels properly and close resources
+// with the service lifecycle; configure TLS/credentials/timeouts as needed.
 ```
 
-Mã này chỉ minh họa **address list + automatic connection recovery**, không phải publisher/consumer hoàn chỉnh. Để chạy production cần quản lý channel an toàn đa luồng, SSL context, confirms, consumer ack, lifecycle và các failure conditions. Automatic recovery **không phát lại mọi publish chưa nhận confirm**, không tự bù trừ tác động nghiệp vụ trùng và không bảo đảm zero downtime.
+This snippet only illustrates **address lists + automatic connection recovery**, not a production-complete publisher/consumer. Production requires thread-safe channel handling, SSL contexts, confirms, consumer acks, lifecycle hooks, and failure handling. Automatic recovery **does not replay all unconfirmed publishes**, does not compensate for duplicate business effects, and does not guarantee zero downtime.
 
-### 12.3. Failover không đồng nghĩa exactly-once
+### 12.3. Failover Is Not Exactly-Once
 
-| Tình huống failover | Hệ quả | Phòng vệ |
+| Failover scenario | Consequence | Safeguard |
 | --- | --- | --- |
-| Publisher đã gửi nhưng mất kết nối trước confirm | Không biết broker đã chấp nhận message hay chưa. | Logical event ID ổn định, outbox/confirm và consumer idempotency. |
-| Consumer xử lý xong nhưng chưa ACK thì node/connection mất | Delivery có thể được giao lại khi queue còn khả dụng. | Transaction + deduplication/processed-event ID. |
-| Quorum queue leader đổi | Publish/consume có thể tạm dừng trong thời gian election. | Client retry/backoff hữu hạn, monitoring, không đổ tải đột ngột. |
-| LB chuyển sang node chưa có vhost/permission/plugin phù hợp | Client lỗi authentication/authorization hoặc thiếu protocol. | Kiểm tra cấu hình runtime trên mọi endpoint và health checks đúng loại. |
-| Queue không đủ voting members | Client reconnect được tới broker nhưng thao tác queue không khả dụng. | Khôi phục quorum, không nhầm AMQP connection health với queue availability. |
+| Publisher sends but loses connection before confirm | Unknown whether broker accepted the message. | Stable logical event ID, outbox/confirm, and consumer idempotency. |
+| Consumer finishes work but node/connection drops before ACK | Delivery may be redelivered if queue stays available. | Transactions + deduplication/processed-event ID. |
+| Quorum queue leader changes | Publish/consume may pause briefly during election. | Bounded client retry/backoff, monitoring, avoid sudden load spikes. |
+| LB routes to node missing vhost/permissions/plugin | Client gets auth/protocol errors. | Verify runtime config across all endpoints and use proper health checks. |
+| Queue lacks enough voting members | Client reconnects to broker, yet queue operations fail. | Restore quorum; never mistake AMQP connection health for queue availability. |
 
-RabbitMQ còn phân biệt exchange/queue topology với **độ bền dữ liệu**: queue durable và delivery persistent chưa đủ để tạo exactly-once; publisher confirms và idempotency là thành phần cần thiết trong thiết kế độ tin cậy.
+RabbitMQ also separates exchange/queue topology from **data durability**: durable queues and persistent deliveries are not enough for exactly-once; publisher confirms and idempotency are essential parts of a reliable design.
 
-## 13. Bảo mật và vận hành mạng nội bộ của cluster
+## 13. Security and Internal Cluster Networking Operations
 
-Khi tăng số node, bề mặt tấn công cũng tăng. Các nguyên tắc cần duy trì:
+As node count grows, the attack surface grows too. Maintain these principles:
 
-- **Erlang cookie** phải được quản lý như secret hạ tầng; node/CLI cần cookie phù hợp nhưng không đưa giá trị vào Git, CI logs hoặc ví dụ shell.
-- Giới hạn **EPMD/distribution ports** trong network của cluster; không mở Erlang distribution ra internet. Với triển khai có TLS inter-node, cấu hình và xác minh certificate theo kiến trúc.
-- Dùng **TLS cho AMQP clients** tại những vùng mạng cần bảo vệ; kiểm tra hostname verification khi LB/DNS đổi endpoints.
-- Mỗi ứng dụng có AMQP account và vhost permissions **least privilege**, không sử dụng `guest`/administrator làm tài khoản dùng chung.
-- Đảm bảo data volumes riêng cho từng node, backup/restore policy và khả năng recover sau khi mất disk.
-- Không nâng cấp RabbitMQ/Erlang/feature flags một cách bất đồng bộ ngoài upgrade window được hỗ trợ; kiểm tra plugin compatibility.
-- Không dùng “ép tạo cluster mới” hoặc xóa local metadata để vượt qua **network partition** mà chưa phân tích consistency và dữ liệu.
+- **Erlang cookie** must be managed as an infrastructure secret; nodes/CLIs need the right cookie, never committed to Git, CI logs, or shell examples.
+- Restrict **EPMD/distribution ports** to the cluster's network; never expose Erlang distribution to the Internet. With inter-node TLS, configure and verify certificates per architecture.
+- Use **TLS for AMQP clients** across protected networks; verify hostname checks when LBs/DNS endpoints change.
+- Give each application its own AMQP account and **least-privilege** vhost permissions; never share `guest`/administrator accounts.
+- Maintain separate data volumes per node, backup/restore policies, and disk-loss recovery plans.
+- Never upgrade RabbitMQ/Erlang/feature flags asynchronously outside supported upgrade windows; verify plugin compatibility.
+- Never "force a fresh cluster" or wipe local metadata to bypass a **network partition** without analyzing consistency and data.
 
-Cluster kéo qua nhiều khu vực có độ trễ mạng cao có thể làm giảm hiệu năng hoặc availability của quorum queues vì cần phối hợp đa số. Thông thường nên đặt các members trong failure domains có latency đủ thấp, và dùng cơ chế liên vùng phù hợp (ví dụ Shovel/Federation/event replication theo kiến trúc) thay vì mặc định kéo một RabbitMQ cluster qua WAN.
+Stretching a cluster across high-latency regions degrades quorum queue performance and availability because consensus requires majority coordination. Typically keep members in low-latency failure domains and use cross-site mechanisms (such as Shovel/Federation/architectural event replication) instead of stretching a single RabbitMQ cluster over a WAN by default.
 
-## 14. Ma trận kiểm thử trên cluster test cô lập
+## 14. Test Matrix on an Isolated Test Cluster
 
-Một runbook tốt có **điều kiện trước**, **thao tác**, **bằng chứng sau** và **tiêu chí dừng/rollback**. Chỉ thực hiện các phép thử tắt node, thay membership, network partition hoặc di chuyển dữ liệu trong một cụm **dành riêng cho test**, không trên production hay broker dùng chung.
+A good runbook specifies **preconditions**, **actions**, **post-evidence**, and **stop/rollback criteria**. Only run node-kill, membership-change, network-partition, or data-migration drills in a **dedicated test cluster**, never in production or on shared brokers.
 
-| Ca | Chuẩn bị/thao tác | Điều kiện mong đợi |
+| Case | Setup / action | Expected condition |
 | --- | --- | --- |
-| **T1 — Bootstrap** | Khởi động `mq-1` rồi join `mq-2` và `mq-3`. | `cluster_status` liệt kê đúng 3 running nodes, không có alarms/partition bất thường. |
-| **T2 — Shared topology** | Provision exchange, queue và binding trên vhost test. | Các node quan sát metadata nhất quán theo cơ chế broker, AMQP client route đúng. |
-| **T3 — Quorum queue** | Tạo một quorum queue có 3 members trên 3 nodes. | Kiểm tra leader và voting members; publish/consume có xác nhận. |
-| **T4 — Mất một member** | Trong cluster test, tắt một node giữ member của quorum queue. | Với 2/3 members còn online và cluster khỏe, queue có thể phục vụ sau failover; client reconnect. |
-| **T5 — Mất đa số** | Chỉ trong test cô lập, mô phỏng thêm một member không khả dụng. | Xác nhận hệ thống **không** giả định queue còn ghi được; quan sát timeout/failure có giới hạn. |
-| **T6 — Add node** | Khởi động `mq-4` rồi join cluster. | `mq-4` xuất hiện running; chưa mặc định có replica trong mọi queue. |
-| **T7 — Replica relocation** | Qua tooling được version hỗ trợ, thêm/di chuyển replica khỏi `mq-3`. | Replica trên `mq-4` bắt kịp, majority và leader khỏe, mọi queue quan trọng sẵn sàng. |
-| **T8 — Planned decommission** | Chuyển LB/clients, drain `mq-3` rồi loại membership sau kiểm chứng. | `cluster_status` còn `mq-1`, `mq-2`, `mq-4`; business flow tiếp tục. |
-| **T9 — Client reconnect** | Tắt endpoint client test có kết nối đang mở. | Ứng dụng thử endpoint khác, không mất khả năng xử lý vĩnh viễn; redelivery được idempotent. |
-| **T10 — Confirm outcome unknown** | Ngắt connection publisher lúc còn confirm in-flight trong test. | Kết quả không được coi là “chưa publish”; retry theo logical event ID/outbox. |
-| **T11 — Classic queue** | Tạo classic queue trên node test rồi đánh giá khi node đó không khả dụng. | Nhận diện rõ hạn chế không được replication chỉ nhờ cluster membership. |
-| **T12 — Rollback** | Khi node mới chưa healthy, dừng thay membership và khôi phục LB/listener theo runbook. | Không sử dụng `reset`/`forget_cluster_node` như hành động rollback mặc định. |
+| **T1 — Bootstrap** | Start `mq-1`, then join `mq-2` and `mq-3`. | `cluster_status` lists all 3 running nodes with no abnormal alarms/partitions. |
+| **T2 — Shared topology** | Provision exchange, queues, and bindings on test vhost. | Nodes observe consistent metadata per broker mechanics; AMQP clients route properly. |
+| **T3 — Quorum queue** | Create a 3-member quorum queue across 3 nodes. | Verify leader and voting members; publish/consume with confirmations. |
+| **T4 — Lose one member** | In test cluster, stop one node hosting a quorum queue member. | With 2/3 online and healthy cluster, queue resumes after failover; clients reconnect. |
+| **T5 — Lose majority** | Only in isolated test, simulate a second member unavailable. | Verify the system **does not** assume the queue remains writable; observe bounded timeouts/failures. |
+| **T6 — Add node** | Start `mq-4` and join cluster. | `mq-4` appears running; does not automatically hold replicas for existing queues. |
+| **T7 — Replica relocation** | Using version-supported tooling, add/move replica off `mq-3`. | Replica on `mq-4` catches up, majority and leader healthy, critical queues remain available. |
+| **T8 — Planned decommission** | Shift LB/clients, drain `mq-3`, then remove membership after checks. | `cluster_status` shows `mq-1`, `mq-2`, `mq-4`; business flow continues. |
+| **T9 — Client reconnect** | Stop the test client's active endpoint. | App tries another endpoint without permanent stall; redeliveries are idempotent. |
+| **T10 — Unknown confirm outcome** | Sever publisher connection with confirm in flight in test. | Outcome is not treated as "unpublished"; retry via logical event ID/outbox. |
+| **T11 — Classic queue** | Create classic queue on test node, evaluate when node stops. | Clearly demonstrate lack of replication from cluster membership alone. |
+| **T12 — Rollback** | When new node is unhealthy, halt membership change and restore LB/listeners per runbook. | Never use `reset`/`forget_cluster_node` as a default rollback step. |
 
-### Không dùng `Thread.sleep` để chứng minh failover
+### Never Use `Thread.sleep` to Prove Failover
 
-Trong Java integration test, có thể dùng Awaitility hoặc một cơ chế chờ có timeout để quan sát **điều kiện cuối** (ví dụ quorum queue tiếp tục xác nhận publish sau khi một node test đã dừng, hoặc consumer đã ghi processed event vào DB). Không kết luận “failover hoàn thành” chỉ sau một số giây cố định.
+In Java integration tests, use Awaitility or a timeout-bounded wait to observe the **end condition** (e.g., quorum queue resumes confirming publishes after stopping a test node, or the consumer persists the processed event in the DB). Never claim "failover finished" simply after waiting a fixed number of seconds.
 
-Ví dụ minh họa một assertion nghiệp vụ sau khi hạ tầng test đã chủ động thay đổi trạng thái:
+Illustrative business assertion after test infrastructure intentionally changes state:
 
 ```java
 String eventId = java.util.UUID.randomUUID().toString();
@@ -546,96 +546,96 @@ org.awaitility.Awaitility.await()
                 ).isTrue());
 ```
 
-`publisher` và `processedEventRepository` là các thành phần giả định của ứng dụng thực hành, không phải API do RabbitMQ cung cấp. Assertion này đo **kết quả nghiệp vụ đã được ghi nhận**; nếu muốn kiểm tra publisher confirms hoặc queue leader election phải có phép kiểm tra **riêng** tương ứng.
+`publisher` and `processedEventRepository` are illustrative practice components, not RabbitMQ APIs. This assertion measures **recorded business outcome**; checking publisher confirms or queue leader election requires **separate** corresponding checks.
 
-## 15. Chẩn đoán: cụm có nhiều node nhưng vẫn gặp lỗi
+## 15. Diagnosis: Multi-Node Cluster Still Failing
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to inspect |
 | --- | --- | --- |
-| `join_cluster` lỗi tên node | DNS/hostname resolution, dùng shortname và longname không nhất quán. | `RABBITMQ_NODENAME`, peer hostname, DNS từ tất cả nodes, CLI help. |
-| `join_cluster` báo authentication/communication error | Erlang cookie khác, distribution port `25672`/EPMD `4369` bị chặn. | Kiểm tra cookie an toàn, firewall, node logs và Erlang distribution. |
-| Node mới xuất hiện trong membership nhưng không running | Process chưa chạy hoặc đã crash, startup config/plugin lỗi. | `cluster_status`, `rabbitmq-diagnostics ping` và startup logs của node đó. |
-| Node joined nhưng dữ liệu không “phân đều” | Join chỉ đổi membership; existing queue replicas chưa được di chuyển. | Xem queue type, leaders và voting members. |
-| Quorum queue không phục vụ dù broker vẫn mở port | Queue mất majority hoặc leader election/replication lỗi. | Quorum status, members online, network partition, disk alarms. |
-| Sau bỏ một node, queue ngừng hoạt động | Loại member cần thiết hoặc không di chuyển replica trước. | Kiểm tra queue placement, replica status và thứ tự decommission. |
-| Client vẫn cố connect node đã loại | LB/DNS/address list/connection cache chưa cập nhật. | Endpoint list của từng app instance, connection logs và DNS TTL. |
-| `PRECONDITION_FAILED` sau chuyển node | Khai báo queue type/arguments khác với topology hiện tại. | So sánh durable/type/DLX, migration queue có kiểm soát. |
-| Có duplicate event sau failover | Consumer ACK chưa đến broker hoặc publisher resend sau confirm timeout. | Message ID, idempotency store, confirm/ACK logs và transaction boundary. |
-| Một node mới làm cluster chậm hơn | Phân bố leader không hợp lý, disk chậm hoặc network latency cao. | Per-node CPU/disk/network, queue leaders, replication lag và alarms. |
-| CLI không thấy node khác nhưng HTTP UI vẫn mở | Management listener còn chạy nhưng Erlang cluster connectivity lỗi. | `cluster_status`, distribution ports, partitions và cookie. |
-| Sau restart node “mất dữ liệu” | Nodename hoặc data directory/volume đổi, state chưa được mount đúng. | Kiểm tra identity/storage paths; không tự xóa volume hoặc bootstrap lại. |
-| `forget_cluster_node` thất bại hoặc gây rủi ro | Target chưa offline đúng cách, quorum/metadata bị ảnh hưởng, version workflow khác. | Dừng thao tác, thu thập trạng thái và dùng playbook phiên bản hiện hành. |
-| Đường vào quorum queue lỗi trong bảo trì | LB healthy chỉ đo TCP tới broker, không đo queue readiness. | End-to-end publish/consume, quorum status, publisher confirms. |
+| `join_cluster` node name error | DNS/hostname resolution, inconsistent shortname vs. longname. | `RABBITMQ_NODENAME`, peer hostnames, DNS from all nodes, CLI help. |
+| `join_cluster` auth/comm error | Mismatched Erlang cookie, distribution port `25672`/EPMD `4369` blocked. | Safely inspect cookie, firewall, node logs, and Erlang distribution. |
+| New node in membership but not running | Process not started or crashed, startup config/plugin failure. | `cluster_status`, `rabbitmq-diagnostics ping`, and that node's startup logs. |
+| Node joined but data not "evenly spread" | Joining only alters membership; existing queue replicas not moved. | Inspect queue types, leaders, and voting members. |
+| Quorum queue unavailable despite open broker port | Queue lost majority or leader election/replication error. | Quorum status, online members, network partitions, disk alarms. |
+| Queue stops working after removing a node | Removed a needed member or failed to migrate replicas first. | Check queue placement, replica status, and decommission order. |
+| Client still tries connecting to removed node | LB/DNS/address list/connection cache stale. | Per-instance endpoint lists, connection logs, and DNS TTL. |
+| `PRECONDITION_FAILED` after node move | Declaring queue type/arguments different from existing topology. | Compare durable/type/DLX; perform controlled queue migration. |
+| Duplicate events after failover | Consumer ACK lost before broker or publisher retried after confirm timeout. | Message ID, idempotency store, confirm/ACK logs, transaction boundary. |
+| New node slows cluster down | Skewed leader placement, slow disk, or high network latency. | Per-node CPU/disk/network, queue leaders, replication lag, alarms. |
+| CLI cannot see other node while HTTP UI opens | Management listener up, Erlang cluster connectivity broken. | `cluster_status`, distribution ports, partitions, and cookie. |
+| Node "loses data" after restart | Nodename or data directory/volume changed; state not mounted properly. | Check identity/storage paths; never wipe volumes or re-bootstrap. |
+| `forget_cluster_node` fails or causes risk | Target not properly offline, quorum/metadata impacted, different version workflow. | Stop action, gather state, follow current version's playbook. |
+| Quorum queue path fails during maintenance | LB health check tests only broker TCP, not queue readiness. | End-to-end publish/consume, quorum status, publisher confirms. |
 
-### Thứ tự điều tra hiệu quả
+### Effective Investigation Order
 
-1. **Xác định đúng cluster, node và phiên bản**; tránh chạy CLI vào một môi trường khác.
-2. **Kiểm tra membership và running nodes** bằng `rabbitmqctl cluster_status`.
-3. Kiểm tra **network giữa các nodes**: DNS, nodename, Erlang cookie, EPMD/distribution ports.
-4. Kiểm tra **queue type và leader/members** của queue bị ảnh hưởng, không chỉ số lượng nodes đang chạy.
-5. Kiểm tra broker alarms, disk/CPU/memory, replication và những lỗi startup/connection gần nhất.
-6. Kiểm tra client endpoints, TLS, auth/vhost, confirm/ack/retry và business result.
-7. Xác định thời điểm cần tạm dừng thao tác/rollback. **Không** thử `reset` hoặc `forget_cluster_node` liên tiếp chỉ để xem lỗi có biến mất không.
+1. **Confirm exact cluster, node, and version**; avoid running CLI commands against the wrong environment.
+2. **Check membership and running nodes** via `rabbitmqctl cluster_status`.
+3. Check **inter-node networking**: DNS, nodenames, Erlang cookie, EPMD/distribution ports.
+4. Check **queue types and leaders/members** of affected queues, not just running node counts.
+5. Check broker alarms, disk/CPU/memory, replication, and recent startup/connection errors.
+6. Check client endpoints, TLS, auth/vhosts, confirms/acks/retries, and business outcomes.
+7. Decide when to pause/rollback. **Never** run `reset` or `forget_cluster_node` repeatedly hoping errors disappear.
 
-## 16. Checklist trước khi thêm hoặc loại node production
+## 16. Pre- and Post-Change Checklist for Production Nodes
 
-### Trước khi thay đổi
+### Before Changes
 
-- [ ] Có approval, owner, maintenance window, tài liệu version tương ứng và rollback plan.
-- [ ] Đã ghi nhận `cluster_status`, queue inventory, leader/replicas, alarms, connections và baseline publish/consume.
-- [ ] Xác minh hostnames, short/long node names, Erlang cookie, RabbitMQ/Erlang version và feature flags tương thích.
-- [ ] Ports/naming/TLS/firewall giữa các node được kiểm tra ở **đúng network**.
-- [ ] Storage của mỗi node tách biệt, đủ dung lượng, có backup/restore policy.
-- [ ] Quorum/stream replicas và classic queue data được xem xét **theo từng queue quan trọng**.
+- [ ] Approval, owner, maintenance window, version-specific documentation, and rollback plan ready.
+- [ ] Recorded baseline `cluster_status`, queue inventory, leaders/replicas, alarms, connections, and publish/consume rates.
+- [ ] Verified hostnames, short/long node names, Erlang cookie, compatible RabbitMQ/Erlang versions, and feature flags.
+- [ ] Inter-node ports/naming/TLS/firewalls verified on **the actual network**.
+- [ ] Separate storage per node, sufficient space, backup/restore policy verified.
+- [ ] Quorum/stream replicas and classic queue data evaluated **per critical queue**.
 
-### Trong khi thêm node
+### While Adding a Node
 
-- [ ] Node mới không mang data state cần giữ từ một cluster khác.
-- [ ] Join theo đúng quy trình của RabbitMQ version hoặc operator; không reset production node khác.
-- [ ] Node mới running và hiện diện trong membership từ nhiều điểm quan sát.
-- [ ] Các replica/leader cần di chuyển đã được sắp xếp và kiểm chứng khỏe mạnh.
-- [ ] Client/LB/DNS được cập nhật phù hợp, có kiểm thử reconnect và business flow.
+- [ ] New node brings no data state from another cluster that must be preserved.
+- [ ] Join performed via the proper workflow for the RabbitMQ version or operator; never reset another production node.
+- [ ] New node is running and visible in membership from multiple observation points.
+- [ ] Replicas/leaders needing relocation have been placed and verified healthy.
+- [ ] Clients/LB/DNS updated appropriately with reconnect and business-flow verification.
 
-### Trước và sau khi loại node
+### Before and After Removing a Node
 
-- [ ] Node mục tiêu không còn giữ queue/stream member cần thiết hoặc dữ liệu local chưa có phương án an toàn.
-- [ ] Majority của các quorum queues quan trọng được bảo toàn trong từng bước.
-- [ ] Kết nối client mới đã chuyển hướng và các phiên đang mở có phương án drain/terminate.
-- [ ] Message `unacked` và publisher confirm đang chờ được xử lý với idempotency/retry phù hợp.
-- [ ] Phân biệt planned removal với offline recovery; không chạy `forget_cluster_node` thay cho đánh giá dữ liệu.
-- [ ] Membership sau thay đổi đúng mục tiêu; không còn partition/alarms bất thường.
-- [ ] Đã thử event có ID mới và nhận kết quả nghiệp vụ; DLQ, backlog, confirms và consumer ACK trong ngưỡng.
-- [ ] Monitoring, dashboards, metrics targets, backups, secrets, DNS/LB và hạ tầng node cũ được cập nhật.
+- [ ] Target node holds no needed queue/stream members or unmigrated local data without a safe plan.
+- [ ] Majority of all critical quorum queues preserved at every step.
+- [ ] New client connections routed elsewhere and open sessions have a drain/terminate plan.
+- [ ] `unacked` messages and pending publisher confirms handled via idempotency/retry.
+- [ ] Distinguish planned removal from offline recovery; never substitute `forget_cluster_node` for data evaluation.
+- [ ] Post-change membership matches target; no abnormal partitions/alarms.
+- [ ] Tested with new event IDs and verified business outcome; DLQ, backlog, confirms, and consumer ACKs within thresholds.
+- [ ] Monitoring, dashboards, metrics targets, backups, secrets, DNS/LB, and old node infrastructure updated.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Một cluster có ba RabbitMQ nodes có bảo đảm mọi classic queue có ba bản sao không? Vì sao?
-2. Phân biệt cluster membership với quorum queue voting members và leader.
-3. Vì sao thêm `mq-4` thành công chưa chứng minh nó đang giữ replica của `orders.created.q`?
-4. Những yêu cầu về nodename, DNS, Erlang cookie, firewall và storage nào phải đạt trước khi join cluster?
-5. `RABBITMQ_ERLANG_COOKIE` có liên quan gì đến `spring.rabbitmq.password`?
-6. Khi một quorum queue có ba voting members, tối thiểu bao nhiêu member cần khả dụng để đạt majority? Khi giảm xuống hai voting members, điều kiện nào thay đổi?
-7. Tại sao không dùng `rabbitmqctl reset` cho node production chưa kiểm kê dữ liệu?
-8. `rabbitmqctl forget_cluster_node` thường liên quan tình huống nào, và vì sao không dùng nó để “chữa” mọi lỗi network partition?
-9. Drain một node có đồng nghĩa đã loại khỏi cluster chưa? Vì sao drain không đủ nếu node còn chứa replica cần thiết?
-10. Trước khi xóa `mq-3` trong cluster `mq-1, mq-2, mq-3`, cần làm gì để `mq-4` thực sự thay được vai trò dữ liệu của nó?
-11. Vì sao client AMQP reconnect tới node khác vẫn có thể không publish được khi quorum queue thiếu majority?
-12. Trong Spring Boot, `spring.rabbitmq.addresses` giúp gì khi một node ngừng hoạt động? Nó có tự chuyển một connection đang sống sang node khác không?
-13. Khi publisher mất connection trước confirm, có thể kết luận broker chưa nhận message không? Thiết kế bảo vệ nào phù hợp?
-14. Khi consumer mất connection trước ACK, tại sao handler nên idempotent?
-15. Vì sao đặt ba cluster nodes trải qua WAN có độ trễ cao có thể bất lợi cho quorum queues?
-16. Nếu `cluster_status` báo tất cả nodes running nhưng workflow vẫn lỗi, cần kiểm tra những lớp nào nữa?
+1. Does a cluster with three RabbitMQ nodes guarantee every classic queue has three copies? Why?
+2. Distinguish cluster membership from quorum queue voting members and leader.
+3. Why does successfully adding `mq-4` not prove it holds a replica of `orders.created.q`?
+4. What requirements around nodename, DNS, Erlang cookie, firewalls, and storage must be met before joining a cluster?
+5. How does `RABBITMQ_ERLANG_COOKIE` relate to `spring.rabbitmq.password`?
+6. When a quorum queue has three voting members, what is the minimum available to hold majority? If shrunk to two voting members, what changes?
+7. Why shouldn't `rabbitmqctl reset` be run on a production node without inventorying its data?
+8. What scenario does `rabbitmqctl forget_cluster_node` normally belong to, and why shouldn't it be used to "cure" every network partition?
+9. Does draining a node mean it has been removed from the cluster? Why is draining insufficient if the node still holds needed replicas?
+10. Before deleting `mq-3` in `mq-1, mq-2, mq-3`, what must happen for `mq-4` to truly take over its data role?
+11. Why can an AMQP client reconnecting to another node still fail to publish when a quorum queue lacks majority?
+12. In Spring Boot, what does `spring.rabbitmq.addresses` help with when a node goes down? Does it migrate an active connection automatically?
+13. When a publisher loses connection before confirm, can you conclude the broker didn't receive the message? What safeguard fits?
+14. When a consumer loses connection before ACK, why should the handler be idempotent?
+15. Why can stretching three cluster nodes across a high-latency WAN hurt quorum queues?
+16. If `cluster_status` reports all nodes running yet the workflow still fails, which other layers must be checked?
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài tập A — Tạo cluster test:** tạo ba node `mq-1`, `mq-2`, `mq-3` có data volume riêng, cookie được cấp an toàn và DNS hoạt động. Dùng manual join hoặc automatic peer discovery được version hỗ trợ. Lưu output `cluster_status` trên mỗi node và chứng minh running membership khớp.
+**Exercise A — Build a test cluster:** create three nodes `mq-1`, `mq-2`, `mq-3` with dedicated data volumes, securely provisioned cookie, and working DNS. Use manual join or version-supported automatic peer discovery. Save `cluster_status` from each node and verify matching running membership.
 
-**Bài tập B — Quorum queue và failover:** trong vhost test, provision một quorum queue có ba members, gửi message persistent có `eventId` riêng và xác minh publisher confirm/consumer result. Dừng **một node test**; đợi kết quả theo điều kiện với timeout; ghi nhận sự kiện leader election và redelivery có thể xảy ra. Khôi phục node rồi kiểm tra healthy state. Không cố tình làm mất đa số trên hệ thống có dữ liệu thật.
+**Exercise B — Quorum queue and failover:** in a test vhost, provision a three-member quorum queue, send persistent messages with distinct `eventId`s, and verify publisher confirms/consumer outcomes. Stop **one test node**; await results with a bounded timeout; note leader election and potential redeliveries. Restore the node and verify healthy state. Never intentionally break majority on a system holding real data.
 
-**Bài tập C — Thay node có kế hoạch:** thêm `mq-4`, kiểm tra membership; dùng tooling của phiên bản để chuyển quorum queue replica khỏi `mq-3`, chờ catch-up; cập nhật client addresses hoặc LB; drain node, loại membership theo runbook và xác minh cụm còn `mq-1, mq-2, mq-4`. Ghi lại bằng chứng rằng **data placement được xử lý trước membership removal**.
+**Exercise C — Planned node replacement:** add `mq-4`, check membership; use version-appropriate tooling to migrate the quorum queue replica off `mq-3` and wait for catch-up; update client addresses or LB; drain the node, remove membership per runbook, and verify the cluster leaves `mq-1, mq-2, mq-4`. Record evidence that **data placement was handled before membership removal**.
 
-**Bài tập D — Bảng quyết định khôi phục:** phân tích hai tình huống: (1) `mq-3` vẫn khỏe và cần decommission; (2) `mq-3` đã mất dữ liệu/không thể khởi động. Viết hai runbooks riêng, nêu khi nào cần `reset`, khi nào có thể xem xét `forget_cluster_node`, ngưỡng dừng vì mất quorum và kế hoạch bảo vệ dữ liệu.
+**Exercise D — Recovery decision table:** analyze two scenarios: (1) `mq-3` is healthy and slated for decommission; (2) `mq-3` lost its data/cannot boot. Write two separate runbooks noting when `reset` applies, when `forget_cluster_node` may be considered, stop thresholds on quorum loss, and data-protection steps.
 
-Trong tất cả bài thực hành, không đưa Erlang cookie, AMQP password hoặc private key vào báo cáo; chỉ lưu node names, version, health signals và message IDs giả lập.
+In all exercises, never include Erlang cookies, AMQP passwords, or private keys in reports; log only node names, versions, health signals, and synthetic message IDs.
 
-**Tiêu chí hoàn thành:** người học khởi tạo được cluster RabbitMQ trong lab, thêm node và xác minh membership, hiểu rằng **node mới không tự nhận mọi replica**, thiết kế được quy trình chuyển queue/stream data và client traffic trước khi loại node, không đánh mất majority của quorum queues và phân biệt planned removal với offline-node recovery. Bài học đồng thời yêu cầu kiểm chứng bằng RabbitMQ diagnostics, publisher confirms, consumer acknowledgement và kết quả nghiệp vụ Java/Spring AMQP thay vì chỉ dựa vào trạng thái “node running”.
+**Completion criteria:** learners can initialize a RabbitMQ cluster in a lab, add nodes and verify membership, understand that **new nodes do not automatically inherit all replicas**, design procedures to move queue/stream data and client traffic before removing nodes without losing quorum queue majority, and distinguish planned removal from offline-node recovery. Verification must rely on RabbitMQ diagnostics, publisher confirms, consumer acknowledgements, and Java/Spring AMQP business outcomes rather than merely "node running" status.

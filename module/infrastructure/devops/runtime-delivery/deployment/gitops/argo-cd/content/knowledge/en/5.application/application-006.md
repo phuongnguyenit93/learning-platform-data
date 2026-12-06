@@ -1,31 +1,31 @@
-# Thiết lập syncPolicy và các tùy chọn đồng bộ
+# Configuring syncPolicy and Sync Options
 
-`syncPolicy` xác định cách Application thực thi việc đối soát: có tự bắt đầu sync không, có tự sửa drift không, có tự xóa tài nguyên đã bỏ khỏi nguồn không và thử lại lỗi theo cách nào. `syncOptions` điều chỉnh các chi tiết như cách apply, tạo namespace hoặc xử lý trường được bỏ qua khi diff.
+`syncPolicy` determines how an Application executes reconciliation: whether sync starts automatically, whether drift is self-healed, whether resources removed from the source are pruned, and how failures are retried. `syncOptions` adjusts details such as how resources are applied, namespace creation, or how ignored diff fields are handled.
 
-Cần chọn các thiết lập theo hành vi mong muốn của ứng dụng. Một danh sách dài tùy chọn không tự làm triển khai đáng tin cậy hơn; mỗi tùy chọn phải giải quyết một nhu cầu cụ thể và có cách xác minh.
+Select settings based on the desired behavior of the application. A long list of options does not automatically make deployments more reliable; each option must address a specific requirement and have a way to be verified.
 
-Bài học thuộc chương **Application**. Sau bài học, bạn có thể:
+This lesson belongs to the **Application** chapter. After this lesson, you will be able to:
 
-- Phân biệt chính sách tự động với tùy chọn của một lần đồng bộ.
-- Khai báo manual/auto-sync, prune, self-heal và allowEmpty.
-- Thiết lập retry có giới hạn.
-- Chọn syncOptions phù hợp với nguồn, tài nguyên và quyền sở hữu.
-- Nhận diện các tổ hợp có thể xóa hoặc tạo lại tài nguyên.
-- Thay đổi chính sách qua đúng nguồn quản lý và kiểm tra kết quả.
+- Distinguish automated policy from options for a single sync operation.
+- Declare manual/auto-sync, prune, self-heal, and allowEmpty.
+- Configure bounded retries.
+- Choose `syncOptions` appropriate for the source, resources, and ownership.
+- Identify combinations that can delete or recreate resources.
+- Update policies through the right authoritative source and verify the outcome.
 
-## 1. Chia quyết định thành ba nhóm
+## 1. Divide Decisions into Three Groups
 
-| Nhóm quyết định | Ví dụ | Câu hỏi |
+| Decision group | Examples | Question |
 |---|---|---|
-| Khi nào tự thực thi? | `automated.enabled` | Có cần người hoặc hệ thống khác phát lệnh không? |
-| Tự xử lý loại chênh lệch nào? | `prune`, `selfHeal`, `allowEmpty` | Có tự xóa, sửa live hoặc chấp nhận tập desired rỗng không? |
-| Thực thi bằng cách nào? | `retry`, `syncOptions` | Chờ/thử lại ra sao, apply/xóa/tạo namespace thế nào? |
+| When to execute automatically? | `automated.enabled` | Does a person or external system need to issue the command? |
+| Which discrepancies to handle automatically? | `prune`, `selfHeal`, `allowEmpty` | Automatically delete resources, remediate live drift, or accept an empty desired set? |
+| How to execute? | `retry`, `syncOptions` | How to wait/retry, and how to apply, delete, or create namespaces? |
 
-Những thiết lập này không thay quyền Git, Argo CD RBAC, AppProject, Kubernetes RBAC hoặc admission.
+These settings do not replace Git permissions, Argo CD RBAC, AppProject, Kubernetes RBAC, or admission controls.
 
-Ví dụ, bật CreateNamespace không tự cấp quyền tạo Namespace. Bật auto-sync không có nghĩa một manifest không hợp lệ sẽ được Kubernetes chấp nhận.
+For example, enabling `CreateNamespace` does not grant permission to create a Namespace. Enabling auto-sync does not mean an invalid manifest will be accepted by Kubernetes.
 
-### Vị trí trong Application
+### Placement in an Application
 
 ~~~yaml
 spec:
@@ -45,20 +45,20 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Đây là trích đoạn minh họa, không phải cấu hình mặc định bắt buộc. Cần kiểm tra CRD và phiên bản Argo CD đang dùng có hỗ trợ các trường/tùy chọn đã chọn.
+This is an illustrative excerpt, not a mandatory default configuration. Verify that your CRD and Argo CD version support the selected fields and options.
 
-## 2. Manual sync vẫn quan sát trạng thái
+## 2. Manual Sync Still Observes State
 
-Một Application không bật automated sync vẫn có thể được Argo CD lấy nguồn, render, so sánh và báo OutOfSync. Điểm khác là việc áp dụng cần một yêu cầu sync phù hợp.
+An Application without automated sync enabled can still have Argo CD fetch the source, render manifests, compare states, and report `OutOfSync`. The difference is that applying changes requires an explicit sync request.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
   syncPolicy: {}
 ~~~
 
-Hoặc có thể giữ những tùy chọn cần dùng khi thao tác manual:
+Or you can keep options needed when performing manual operations:
 
 ~~~yaml
 spec:
@@ -67,20 +67,20 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Có syncOptions không tự làm auto-sync được bật.
+Having `syncOptions` does not automatically enable auto-sync.
 
-### Khi manual có ích
+### When Manual Sync Is Useful
 
-- Lần tạo Application đầu tiên cần đọc diff trước.
-- Một môi trường có quy trình phê duyệt trước khi áp dụng.
-- Nhóm đang chuyển quyền quản lý tài nguyên.
-- Bài thực hành cần quan sát drift mà chưa tự hòa giải.
+- First creation of an Application where you want to inspect the diff first.
+- An environment with an approval workflow prior to applying changes.
+- A team currently transferring resource ownership.
+- A hands-on lab needing to observe drift without automatic reconciliation.
 
-Manual không tự là cơ chế review nội dung. Người gọi vẫn phải biết revision sẽ dùng, các tài nguyên có thể xóa và cách thực thi của sync.
+Manual sync is not by itself a content review mechanism. The caller must still know which revision will be used, which resources could be deleted, and how sync executes.
 
-## 3. Bật và tắt auto-sync
+## 3. Enabling and Disabling Auto-Sync
 
-Khai báo rõ:
+Declare explicitly:
 
 ~~~yaml
 spec:
@@ -89,9 +89,9 @@ spec:
       enabled: true
 ~~~
 
-Khi điều kiện đáp ứng, Argo CD có thể bắt đầu sync dựa trên kết quả so sánh mà không cần CI gọi API triển khai.
+When conditions are met, Argo CD can initiate sync based on comparison results without CI calling the deployment API.
 
-Một cách biểu diễn cũng gặp trong cấu hình là:
+Another representation seen in configurations is:
 
 ~~~yaml
 spec:
@@ -99,7 +99,7 @@ spec:
     automated: {}
 ~~~
 
-Trong các phiên bản hỗ trợ trường enabled, việc để enabled null/không đặt dưới automated có ý nghĩa được mô tả trong API hiện hành; nó không nên được hiểu là “chắc chắn tắt”. Muốn biểu đạt tắt rõ ràng trên phiên bản hỗ trợ:
+In versions supporting the `enabled` field, leaving `enabled` null/unset under `automated` carries the semantics described in the current API; it should not be interpreted as "definitely disabled." To express disabled explicitly on supporting versions:
 
 ~~~yaml
 spec:
@@ -110,25 +110,25 @@ spec:
       selfHeal: true
 ~~~
 
-Dù prune và selfHeal còn được lưu, auto-sync bị vô hiệu hóa khi enabled là false. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Even though `prune` and `selfHeal` remain stored, auto-sync is disabled when `enabled` is `false`. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-### Tắt auto-sync không phải hủy mọi công việc
+### Disabling Auto-Sync Does Not Cancel In-Flight Work
 
-Cần xem riêng operation đang chạy. Một thay đổi chính sách cho các quyết định tự động không nên được dùng như giả định rằng mọi thao tác đã bắt đầu đều dừng ngay.
+Check running operations separately. Changing policy for automated decisions should not be assumed to halt every operation that has already started.
 
-Người có quyền manual sync vẫn có thể yêu cầu thao tác trong phạm vi policy và điều kiện cho phép. Nếu muốn khóa thay đổi trong một thời gian, cần thiết kế quyền và các cơ chế vận hành phù hợp.
+Users with manual sync permissions can still trigger operations within policy and permission boundaries. If you need to freeze changes for a period, design appropriate permissions and operational controls.
 
-### Auto-sync không phải mỗi commit một rollout
+### Auto-Sync Does Not Mean One Rollout per Commit
 
-Controller hướng tới trạng thái có hiệu lực được theo dõi. Nhiều commit gần nhau có thể được quan sát khi branch đã đi tới revision mới hơn, và một commit không đổi manifest có thể không tạo rollout.
+The controller converges toward the current tracked state. Multiple rapid commits may be observed after the branch has already moved to a newer revision, and a commit that does not alter manifests may not trigger a rollout.
 
-Quy trình cần đảm bảo mọi phiên bản trung gian đều qua kiểm tra phải có điều phối phát hành riêng.
+Workflows requiring every intermediate version to be verified must use dedicated release orchestration.
 
-## 4. prune: xử lý tài nguyên không còn trong nguồn
+## 4. `prune`: Handling Resources No Longer in the Source
 
-`prune` liên quan tài nguyên thuộc phạm vi quản lý nhưng không còn trong đầu ra mong muốn.
+`prune` applies to managed resources that no longer appear in the desired output.
 
-Ví dụ bật tự xóa:
+Example enabling auto-prune:
 
 ~~~yaml
 spec:
@@ -138,30 +138,30 @@ spec:
       prune: true
 ~~~
 
-Nếu một Service được bỏ khỏi nguồn, sync có thể xử lý xóa Service theo policy cùng các giới hạn liên quan.
+If a Service is removed from the source, sync can delete the Service in accordance with policy and related constraints.
 
-### Khi prune tắt
+### When `prune` Is Off
 
-Application có thể tiếp tục báo chênh lệch vì tài nguyên cũ vẫn tồn tại. Đây không tự là lỗi apply; hệ thống đang giữ lại phần chưa được phép tự xóa.
+The Application can continue reporting a discrepancy because the old resource still exists. This is not automatically an apply error; the system is retaining what it is not yet permitted to auto-delete.
 
-`automated.prune: false` là quyết định về tự động pruning. Một thao tác manual có thể chọn prune nếu quyền và các chính sách tài nguyên cho phép.
+`automated.prune: false` governs automated pruning. A manual operation can still opt in to pruning if permissions and resource policies allow.
 
-### Trước khi bật prune
+### Before Enabling Prune
 
-Cần biết:
+Know:
 
-- Những tài nguyên nào thực sự do Application quản lý.
-- Có namespace hoặc tài nguyên dùng chung không.
-- Đổi tên có tạo đối tượng mới và để lại đối tượng cũ không.
-- Dữ liệu bền vững có chính sách giữ riêng không.
-- Ai phê duyệt việc loại bỏ tài nguyên.
-- Có annotation giữ hoặc yêu cầu xác nhận xóa không.
+- Which resources are actually managed by the Application.
+- Whether there are shared namespaces or shared resources.
+- Whether renaming creates a new object while leaving the old one behind.
+- Whether persistent data has separate retention policies.
+- Who approves resource removal.
+- Whether retention annotations or deletion confirmation are required.
 
-Không bật prune chỉ để ô OutOfSync đổi màu khi chưa hiểu tài nguyên đang chờ xóa.
+Do not enable `prune` just to make an `OutOfSync` badge turn green before understanding which resources are pending deletion.
 
-## 5. selfHeal: sửa drift của live state
+## 5. `selfHeal`: Remediating Live State Drift
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -171,26 +171,26 @@ spec:
       selfHeal: true
 ~~~
 
-Nếu Git khai báo một replica nhưng live Deployment bị scale thành hai, self-heal có thể đưa trường được quản lý trở về trạng thái mong muốn.
+If Git declares one replica while the live Deployment is scaled to two, self-heal can return the managed field to the desired state.
 
-### Điều cần phối hợp
+### What Must Align
 
-- Trường đó có bị bỏ qua khi diff không?
-- Có HPA hoặc operator là chủ thể hợp lệ khác không?
-- Người trực có quy trình can thiệp khi sự cố không?
-- Nguồn cấu hình lâu dài đã chứa quyết định cần giữ chưa?
+- Is that field ignored during diffing?
+- Is an HPA or operator another legitimate owner?
+- Do on-call engineers have an emergency intervention procedure?
+- Does the long-term configuration source already capture decisions that should persist?
 
-Self-heal thực thi cấu hình được chọn, không tự đánh giá một sửa tay có ý nghĩa nghiệp vụ tốt hơn.
+Self-heal enforces the selected configuration; it does not judge whether a manual edit makes better business sense.
 
-### Không bật self-heal cũng không bảo đảm sửa tay được giữ
+### Disabling Self-Heal Does Not Guarantee Manual Edits Stay
 
-Một manual sync hoặc một lần sync vì nguồn thay đổi vẫn có thể áp dụng lại trường đó. Với nhiều nguồn, thay đổi ở một nguồn khác cũng có thể dẫn tới lần auto-sync mới.
+A manual sync or a sync triggered by source changes can still reapply that field. With multiple sources, a change in another source can also trigger a new auto-sync.
 
-Vì vậy, muốn thay đổi lâu dài phải sửa đúng nguồn quản lý hoặc thiết kế lại quyền sở hữu trường, thay vì dựa vào việc drift chưa bị hoàn nguyên.
+Therefore, for lasting changes, edit the authoritative configuration source or redesign field ownership rather than relying on drift remaining unreverted.
 
-## 6. allowEmpty: ý định chấp nhận tập tài nguyên rỗng
+## 6. `allowEmpty`: Intent to Accept an Empty Resource Set
 
-Khi auto-prune hoạt động, Argo CD có cơ chế bảo vệ liên quan đầu ra mong muốn rỗng. `allowEmpty` điều chỉnh trường hợp muốn cho phép Application đi tới không còn tài nguyên mong muốn:
+When auto-prune is active, Argo CD has safeguards around an empty desired output. `allowEmpty` adjusts the case where you want to permit an Application to converge to zero desired resources:
 
 ~~~yaml
 spec:
@@ -201,32 +201,32 @@ spec:
       allowEmpty: true
 ~~~
 
-Chỉ dùng khi “không còn tài nguyên” là một trạng thái hợp lệ đã được thiết kế, chẳng hạn vòng đời một môi trường tạm.
+Use this only when "no resources left" is a valid designed state, such as the lifecycle of an ephemeral environment.
 
-### Bảo vệ rỗng không phải bảo vệ mọi trường hợp xóa
+### Empty Protection Does Not Guard Against All Deletions
 
-Nó không thay:
+It does not replace:
 
-- Review từng tài nguyên bị bỏ.
-- Bảo vệ namespace hoặc dữ liệu.
-- Kiểm tra path/revision đúng.
-- Chính sách giữ tài nguyên quan trọng.
+- Reviewing each removed resource.
+- Protecting namespaces or data.
+- Checking the right `path`/`revision`.
+- Retention policies for critical resources.
 
-Một nguồn bị sửa sai nhưng vẫn render ra vài tài nguyên không phải cùng trường hợp tập đầu ra hoàn toàn rỗng.
+A misconfigured source that still renders a few resources is not the same case as an entirely empty output set.
 
-### Ba quyết định độc lập
+### Three Independent Decisions
 
-| Thiết lập | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| Auto-sync | Có tự bắt đầu thực thi khi điều kiện đáp ứng không |
-| Prune | Có tự xử lý tài nguyên bị bỏ khỏi nguồn không |
-| AllowEmpty | Có chấp nhận trường hợp đầu ra rỗng trong luồng liên quan không |
+| Auto-sync | Whether to start execution automatically when conditions are met |
+| Prune | Whether to automatically delete resources removed from the source |
+| AllowEmpty | Whether to accept an empty output in the corresponding flow |
 
-Không dùng một cờ để suy ra toàn bộ hành vi của hai cờ còn lại.
+Do not use one flag to infer the full behavior of the other two flags.
 
-## 7. retry: thử lại lỗi có giới hạn
+## 7. `retry`: Bounded Retries on Failure
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -239,25 +239,25 @@ spec:
         maxDuration: 1m
 ~~~
 
-Ý định là giới hạn số lần thử lại và tăng khoảng chờ theo backoff, với mức trần giữa các lần. `maxDuration` không nên bị hiểu là timeout tổng cho toàn bộ rollout.
+The intent is to cap retry attempts and increase wait intervals via backoff, with a ceiling between attempts. `maxDuration` must not be misunderstood as an overall timeout for the entire rollout.
 
-Retry của sync khác với:
+Sync retry differs from:
 
-- Container restart policy của Kubernetes.
-- Deployment controller tiếp tục tạo Pod.
-- Lịch kiểm tra repository.
-- Self-heal cho drift.
-- Một yêu cầu sync mới từ người dùng.
+- Kubernetes container restart policy.
+- The Deployment controller continuing to create Pods.
+- Repository polling schedule.
+- Self-heal for drift.
+- A new sync request from a user.
 
-### Retry không sửa đầu vào sai
+### Retry Does Not Fix Invalid Inputs
 
-Image không tồn tại, field bất biến bị thay hoặc thiếu quyền lâu dài thường cần sửa nguyên nhân. Lặp vô hạn có thể làm khó quan sát lỗi và tạo tải mà không có cơ hội thành công.
+A nonexistent image, a modified immutable field, or persistent missing permissions generally require fixing the root cause. Unbounded looping can obscure errors and generate load with no chance of success.
 
-Ngược lại, một dependency tạm thời chưa sẵn sàng có thể phù hợp với retry hữu hạn.
+Conversely, a temporarily unavailable dependency may suit a bounded retry.
 
-### Refresh nguồn khi đang retry
+### Refreshing Source During Retry
 
-Nếu môi trường cần xét revision mới xuất hiện trong quá trình retry, có tùy chọn tương ứng:
+If an environment needs to pick up a newly arrived revision during retry, there is a corresponding option:
 
 ~~~yaml
 spec:
@@ -266,17 +266,17 @@ spec:
       refresh: true
 ~~~
 
-Cần đánh giá điều này với quy trình phát hành: công việc đang thử lại có thể chuyển sang đầu vào mới được phát hiện thay vì tiếp tục chỉ theo revision ban đầu.
+Evaluate this against your release process: a retrying operation may switch to newly discovered inputs instead of continuing strictly with the original revision.
 
-Cấu trúc retry, limit và backoff được mô tả trong tham chiếu Application. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/)
+Retry, limit, and backoff structures are described in the Application reference. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/)
 
-### Không nhầm retry với tái kích hoạt auto-sync
+### Do Not Confuse Retry with Re-Triggering Auto-Sync
 
-Argo CD có quy tắc theo revision và tham số đối với auto-sync. Việc một operation đã thất bại không có nghĩa vòng đối soát sẽ tự tạo vô hạn các operation mới cho cùng đầu vào. Cần đọc trạng thái thao tác và chính sách retry có hiệu lực.
+Argo CD applies rules by revision and parameters for auto-sync. One failed operation does not mean the reconciliation loop will endlessly spawn new operations for the exact same inputs. Read the operation state and active retry policy.
 
-## 8. syncOptions được khai báo ở đâu?
+## 8. Where Are `syncOptions` Declared?
 
-Ở cấp Application:
+At the Application level:
 
 ~~~yaml
 spec:
@@ -286,7 +286,7 @@ spec:
       - FailOnSharedResource=true
 ~~~
 
-Ở cấp một tài nguyên, với các tùy chọn hỗ trợ:
+At the individual resource level, for supported options:
 
 ~~~yaml
 metadata:
@@ -294,7 +294,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ~~~
 
-Nhiều tùy chọn trong annotation dùng chuỗi phân cách bằng dấu phẩy:
+Multiple options in an annotation use a comma-separated string:
 
 ~~~yaml
 metadata:
@@ -302,26 +302,26 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 ~~~
 
-Không phải mọi tùy chọn có cùng phạm vi hoặc quy tắc kết hợp. Cần xem tài liệu đúng phiên bản cho từng loại.
+Not every option shares the same scope or combination rules. Check the documentation for your exact version for each option.
 
-### Bắt đầu từ nhu cầu
+### Start from the Need
 
-Ví dụ:
+Example:
 
-| Nhu cầu | Tùy chọn cần xem |
+| Need | Option to check |
 |---|---|
-| Tạo namespace destination nếu chưa có | `CreateNamespace=true` |
-| Hạn chế tranh quản lý giữa Application | `FailOnSharedResource=true` |
-| Tôn trọng một số trường được ignore khi sync | `RespectIgnoreDifferences=true` |
-| Dùng Server-Side Apply | `ServerSideApply=true` |
-| Chờ phần apply/health trước khi prune | `PruneLast=true` |
-| Giảm apply không cần thiết | `ApplyOutOfSyncOnly=true` |
-| Giữ một tài nguyên khỏi prune | `Prune=false` |
-| Giữ khi xóa Application theo cơ chế tương ứng | `Delete=false` |
+| Create destination namespace if missing | `CreateNamespace=true` |
+| Prevent management conflicts across Applications | `FailOnSharedResource=true` |
+| Respect certain ignored fields during sync | `RespectIgnoreDifferences=true` |
+| Use Server-Side Apply | `ServerSideApply=true` |
+| Wait for apply/health before pruning | `PruneLast=true` |
+| Reduce unnecessary apply calls | `ApplyOutOfSyncOnly=true` |
+| Protect a resource from pruning | `Prune=false` |
+| Retain on Application deletion via corresponding mechanism | `Delete=false` |
 
-Bảng là chỉ dẫn đọc, không phải danh sách nên bật cùng lúc.
+This table is a reading guide, not a checklist to turn on all at once.
 
-## 9. Tạo namespace và bảo vệ quyền sở hữu
+## 9. Namespace Creation and Ownership Protection
 
 ### CreateNamespace
 
@@ -335,34 +335,34 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Tùy chọn nhắm namespace trong destination, không phải namespace chứa đối tượng Application và không tự tạo mọi namespace xuất hiện trong manifest.
+This option targets the namespace in `destination`, not the namespace storing the Application object, and does not create arbitrary namespaces appearing in manifests.
 
-Cần xem:
+Check:
 
-- Namespace do ứng dụng hay nền tảng sở hữu.
-- Controller có đủ quyền không.
-- Metadata namespace có được cơ chế khác quản lý không.
-- Đầu ra tài nguyên có namespace nhất quán không.
+- Does the application or the platform own the namespace?
+- Does the controller have sufficient permissions?
+- Is namespace metadata managed by another mechanism?
+- Is resource output consistent about its namespaces?
 
-Nếu namespace đã được nền tảng chuẩn bị, Application không nhất thiết cần tùy chọn tạo.
+If the platform already pre-provisions namespaces, the Application does not necessarily need the creation option.
 
 ### FailOnSharedResource
 
-Tùy chọn này giúp dừng sync khi phát hiện tài nguyên đã được một Application khác quản lý theo cơ chế tracking liên quan.
+This option helps halt sync when it detects a resource already managed by another Application under the corresponding tracking mechanism.
 
-Nó không thay kế hoạch chuyển chủ sở hữu và không phải chứng nhận rằng mọi tài nguyên trong cluster đều không bị automation khác tác động.
+It does not replace an ownership transfer plan and does not certify that resources in the cluster are untouched by other automation.
 
-Nếu một tài nguyên được chia sẻ có chủ đích, cần thiết kế một chủ thể quản lý rõ thay vì để hai Application liên tục ghi cùng đối tượng.
+If a resource is intentionally shared, establish a single clear managing owner instead of letting two Applications repeatedly write the same object.
 
-## 10. Apply, Server-Side Apply, Replace và Force
+## 10. Apply, Server-Side Apply, Replace, and Force
 
-### Apply thông thường
+### Standard Apply
 
-Argo CD mặc định có cơ chế apply theo cấu hình và phiên bản của hệ thống. Nó không có nghĩa mọi resource đều được xóa rồi tạo lại.
+Argo CD uses its default apply mechanism according to system configuration and version. It does not mean every resource is deleted and recreated.
 
 ### ServerSideApply
 
-Có thể chọn:
+Can be enabled with:
 
 ~~~yaml
 spec:
@@ -371,19 +371,19 @@ spec:
       - ServerSideApply=true
 ~~~
 
-Cần đánh giá field ownership, lịch sử apply và các manager hiện có khi chuyển phương thức. Tài nguyên có CRD lớn hoặc có yêu cầu quản lý trường có thể cần mô hình phù hợp này.
+Evaluate field ownership, apply history, and existing field managers when switching methods. Resources with large CRDs or field-level ownership requirements may benefit from this model.
 
-Server-Side Apply của Kubernetes có cơ chế theo dõi manager và xung đột trường; việc chuyển quyền quản lý cần được hiểu cùng hành vi Argo CD sử dụng. [Kubernetes Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
+Kubernetes Server-Side Apply tracks managers and field conflicts; transferring field ownership must be understood alongside how Argo CD uses it. [Kubernetes Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
 
 ### Replace
 
-`Replace=true` chuyển cách thực thi sang replace/create theo trường hợp. Nó có thể gây tạo lại tài nguyên hoặc gián đoạn.
+`Replace=true` switches execution to replace/create where applicable. It can recreate resources or cause disruption.
 
-Không thêm Replace toàn Application chỉ vì một tài nguyên gặp lỗi field bất biến. Đầu tiên cần xác định điều gì đổi, vì sao bất biến và cách chuyển đổi phù hợp.
+Do not add `Replace` across an entire Application just because one resource hits an immutable field error. First determine what changed, why it is immutable, and the proper transition path.
 
 ### Force
 
-Một tổ hợp ở tài nguyên có thể là:
+A resource-level combination can be:
 
 ~~~yaml
 metadata:
@@ -391,21 +391,21 @@ metadata:
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 ~~~
 
-Tổ hợp này có ý nghĩa xóa/tạo lại trong các trường hợp được hỗ trợ. Phù hợp hay không phụ thuộc vòng đời tài nguyên; không dùng như tùy chọn “sync mạnh hơn” cho mọi lỗi.
+This combination means deleting/recreating in supported cases. Whether it is appropriate depends on the resource lifecycle; do not use it as a "stronger sync" flag for every error.
 
-Các tùy chọn có tương tác và độ ưu tiên, chẳng hạn Replace có thể ưu tiên hơn ServerSideApply. Đọc đúng hướng dẫn thay vì bật đồng thời rồi đoán kết quả. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+Options interact and have precedence rules—for example, `Replace` may take precedence over `ServerSideApply`. Read the exact guide rather than enabling options simultaneously and guessing the outcome. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-### Tiêu chí trước khi đổi phương thức
+### Criteria Before Switching Apply Methods
 
-- Tài nguyên có dữ liệu hoặc endpoint cần giữ không?
-- Có field manager khác đang quản lý phần hợp lệ không?
-- Cách thay thế có đổi UID hoặc gây mất trạng thái không?
-- Diff nhỏ có đang che một hành động xóa/tạo lớn không?
-- Có thể thử trên môi trường đại diện trước không?
+- Does the resource hold data or endpoints that must be preserved?
+- Is another field manager legitimately managing part of it?
+- Does replacement change the UID or cause state loss?
+- Is a small diff hiding a large delete/recreate action?
+- Can it be tested in a representative environment first?
 
-## 11. Diff và sync cần thống nhất về trường bỏ qua
+## 11. Diffing and Syncing Must Agree on Ignored Fields
 
-Ví dụ HPA quản lý replica, còn GitOps quản lý Pod template. Cấu hình ignore có thể được giới hạn:
+For example, HPA manages replicas while GitOps manages the Pod template. Ignore configuration can be scoped:
 
 ~~~yaml
 spec:
@@ -421,67 +421,67 @@ spec:
       - RespectIgnoreDifferences=true
 ~~~
 
-`ignoreDifferences` điều chỉnh việc so sánh. `RespectIgnoreDifferences=true` liên quan cách tôn trọng cấu hình đó ở bước sync cho tài nguyên đã tồn tại; lần tạo đầu chưa có live state vẫn cần đầu vào tạo phù hợp.
+`ignoreDifferences` adjusts comparison. `RespectIgnoreDifferences=true` governs respecting that configuration during sync for existing resources; initial creation with no live state yet still needs valid creation inputs.
 
-Việc bỏ qua một trường phải dựa trên chủ thể sở hữu hợp lệ. Không bỏ qua toàn bộ Deployment chỉ để hết OutOfSync.
+Ignoring a field must be grounded in a legitimate owner. Do not ignore an entire Deployment just to clear `OutOfSync`.
 
-Tài liệu diff mô tả cách giới hạn khác biệt theo tài nguyên, JSON pointer và các cơ chế khác. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
+Diff documentation explains scoping differences by resource, JSON pointer, and other mechanisms. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
 
-Cần kiểm tra cả initial creation, cập nhật image và HPA thay replica để biết ranh giới hoạt động như dự kiến.
+Test initial creation, image updates, and HPA replica changes to verify the boundary behaves as expected.
 
-## 12. Prune, thứ tự xóa và xóa Application
+## 12. Prune, Deletion Order, and Application Deletion
 
-Đây là những tình huống khác nhau:
+These are distinct scenarios:
 
-| Tình huống | Cấu hình cần đánh giá |
+| Scenario | Configuration to evaluate |
 |---|---|
-| Tài nguyên bị bỏ khỏi nguồn | Prune cùng các ngoại lệ |
-| Chờ các phần khác đạt điều kiện rồi prune | PruneLast |
-| Cách xử lý tài nguyên phụ thuộc khi xóa | PrunePropagationPolicy |
-| Xóa chính Application và xử lý tài nguyên con | Finalizer, Delete và chính sách liên quan |
-| Dữ liệu nằm trong volume hoặc hệ thống ngoài | Kế hoạch dữ liệu riêng |
+| Resource removed from desired manifests | `prune` and exclusions |
+| Wait for other parts to meet conditions before pruning | `PruneLast` |
+| How dependent resources are handled on deletion | `PrunePropagationPolicy` |
+| Deleting the Application itself and handling child resources | Finalizers, `Delete`, and related policies |
+| Data stored in volumes or external systems | Separate data plan |
 
 ### PruneLast
 
-`PruneLast=true` giúp chuyển việc prune tới một wave cuối theo điều kiện của cơ chế sync. Nó không thay mọi dependency nghiệp vụ và không có tác dụng xóa nếu việc prune chưa được cho phép.
+`PruneLast=true` shifts pruning to a final wave subject to sync mechanism conditions. It does not replace all business dependencies and will not delete anything if pruning itself is not permitted.
 
 ### PrunePropagationPolicy
 
-Giá trị như foreground, background hoặc orphan liên quan cách Kubernetes xử lý phụ thuộc khi xóa. Chọn theo thiết kế vòng đời; để lại tài nguyên phụ thuộc không có nghĩa chúng đã được chuyển quyền quản lý an toàn.
+Values such as `foreground`, `background`, or `orphan` govern how Kubernetes handles dependents during deletion. Choose based on lifecycle design; orphaning dependent resources does not mean ownership was safely transferred.
 
-Kubernetes mô tả quan hệ sở hữu và garbage collection cho những trường hợp này. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
+Kubernetes describes ownership relationships and garbage collection for these cases. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
 
-### Giữ hoặc yêu cầu xác nhận theo tài nguyên
+### Retaining or Confirming Per Resource
 
-Một tài nguyên có thể được cấu hình để giữ khỏi prune, giữ khi xóa Application hoặc yêu cầu xác nhận trong những tình huống được hỗ trợ.
+A resource can be configured to be skipped during prune, kept when the Application is deleted, or require confirmation in supported scenarios.
 
-`Prune=false` và `Delete=false` giải quyết hai hoàn cảnh khác nhau. Không suy ra một cờ sẽ bảo vệ mọi đường xóa, controller hoặc dữ liệu bên ngoài.
+`Prune=false` and `Delete=false` address two different situations. Do not assume one flag protects against every deletion path, controller, or external data loss.
 
-## 13. Tối ưu phạm vi apply và xử lý validation
+## 13. Optimizing Apply Scope and Handling Validation
 
 ### ApplyOutOfSyncOnly
 
-`ApplyOutOfSyncOnly=true` hướng việc apply tới các tài nguyên OutOfSync thay vì luôn apply mọi đối tượng của Application. Có thể hữu ích với tập tài nguyên lớn.
+`ApplyOutOfSyncOnly=true` scopes apply operations to `OutOfSync` resources rather than always applying every object in the Application. This can help with large resource sets.
 
-Nó không nên bị đồng nhất với việc người dùng chọn vài resource để selective sync. Tài liệu selective sync có giới hạn riêng về hook và lịch sử thao tác. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
+It should not be equated with a user manually picking a few resources for selective sync. Selective sync documentation notes its own caveats regarding hooks and operation history. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
 
-Khi ứng dụng có hook hoặc kiểm tra phụ thuộc, xác minh hành vi của đúng phiên bản trước khi tối ưu.
+When an application uses hooks or dependency checks, verify behavior on your exact version before optimizing.
 
 ### Validate=false
 
-Chỉ dùng khi loại tài nguyên hoặc workflow thực sự cần thay đổi bước validation tương ứng. Nó không sửa YAML sai hoặc bỏ qua mọi admission policy của Kubernetes.
+Use only when a resource type or workflow genuinely requires altering the corresponding validation step. It does not fix malformed YAML or bypass Kubernetes admission policies.
 
 ### SkipDryRunOnMissingResource
 
-Tùy chọn này liên quan dry-run khi loại custom resource chưa có ở cluster. Nó không cài CRD thay bạn và không bảo đảm apply sau đó sẽ thành công.
+This option relates to dry-run when a custom resource type does not yet exist in the cluster. It does not install the CRD for you and does not guarantee subsequent apply will succeed.
 
-Cần biết schema sẽ được thành phần nào đăng ký, lúc nào và theo thứ tự nào. Với CRD nằm trong cùng nguồn hoặc do operator sinh, thiết kế thứ tự phải phù hợp.
+Know which component registers the schema, when, and in what order. When CRDs live in the same source or are generated by an operator, design ordering appropriately.
 
-Không thêm cả hai tùy chọn để che một đường dẫn, API version hoặc manifest đang sai.
+Do not add both options to mask a broken path, API version, or invalid manifest.
 
-## 14. Ví dụ chính sách dev có chủ đích
+## 14. Example of an Intentional Dev Policy
 
-Một Application dev có thể dùng:
+A dev Application might use:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -514,47 +514,47 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Địa chỉ là minh họa. Ví dụ giả định nguồn, project và quyền đáp ứng việc triển khai cùng tạo namespace nếu cần.
+Addresses are illustrative. The example assumes source, project, and permissions satisfy deployment and namespace creation if needed.
 
-Ý định:
+Intent:
 
-- Tự cập nhật khi thay đổi nguồn được chấp thuận.
-- Tự hòa giải drift trong phạm vi được quản lý.
-- Giữ riêng quyết định tự xóa tài nguyên.
-- Không cho phép tập desired rỗng trong luồng bảo vệ tương ứng.
-- Có retry hữu hạn cho lỗi có khả năng tạm thời.
-- Hỗ trợ namespace destination theo mô hình được chọn.
+- Automatically update when approved source changes arrive.
+- Automatically reconcile drift within the managed scope.
+- Keep automatic resource deletion as a separate decision.
+- Disallow empty desired sets under the corresponding safeguard.
+- Provide bounded retries for potentially transient errors.
+- Support destination namespace provisioning per the chosen model.
 
-Đây là một phương án để thảo luận, không phải cấu hình production áp dụng chung. Một môi trường khác có thể dùng manual sync hoặc auto-prune sau khi quy trình xóa đã được thiết kế.
+This is one option for discussion, not a universal production config. Another environment might use manual sync, or auto-prune once deletion workflows are established.
 
-## 15. Thay đổi chính sách qua đúng nguồn quản lý
+## 15. Updating Policy Through the Authoritative Source
 
-Trước khi sửa, xác định Application do ai quản lý:
+Before editing, identify who manages the Application:
 
-| Nguồn | Nơi cần cập nhật lâu dài |
+| Source | Where to apply lasting updates |
 |---|---|
-| Application độc lập được quản trị trực tiếp | Quy trình quản lý Application đã thống nhất |
-| Application được lưu và đối soát từ Git | Manifest trong nguồn quản lý |
-| ApplicationSet sinh Application | Template/dữ liệu và cơ chế kiểm soát thay đổi phù hợp |
-| Application cha quản lý | Đầu vào của tầng quản lý đó |
+| Standalone Application administered directly | Agreed Application management process |
+| Application stored and reconciled from Git | Manifest in the managing source |
+| Application generated by ApplicationSet | Template/data and appropriate change controls |
+| Managed by a parent Application | Inputs of that parent layer |
 
-Sửa trực tiếp policy ở đối tượng con có thể bị nguồn tầng trên đưa về giá trị cũ. ApplicationSet có cơ chế kiểm soát cập nhật và ngoại lệ riêng; phải thiết kế thay đổi tạm thời theo mô hình đang sử dụng. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
+Editing policy directly on a child object may be reverted by an upstream source. ApplicationSet has its own modification controls and exceptions; temporary overrides must be designed for the model in use. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
 
-### Những lớp còn ảnh hưởng
+### Other Layers That Affect Execution
 
-Auto-sync bật nhưng chưa chạy có thể liên quan sync window, lỗi nguồn, quyền, operation hoặc điều kiện khác. Cửa sổ sync của project tác động việc cho phép/chặn theo lịch và các lựa chọn cấu hình. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
+Auto-sync being enabled yet not running can relate to sync windows, source errors, permissions, active operations, or other conditions. Project sync windows govern scheduled allow/deny behavior and configuration choices. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
 
-Không bật thêm retry hoặc Force trước khi đọc lý do thật.
+Do not add extra retries or `Force` before reading the actual reason.
 
-### Khôi phục chính sách và rollback
+### Restoring Policies and Rollback
 
-Quay về cấu hình nguồn đã chấp thuận thường cần một thay đổi Git rõ ràng. Cơ chế rollback lịch sử có các điều kiện riêng khi auto-sync bật; không nên coi rollback là hành vi tự động mặc định khi workload Degraded.
+Returning to a previously approved source configuration usually requires an explicit Git change. History rollback mechanisms have specific constraints when auto-sync is enabled; rollback should not be assumed as automatic default behavior when a workload becomes `Degraded`.
 
-Kế hoạch khôi phục phải xét dữ liệu và tính tương thích, không chỉ image hoặc sync status.
+Recovery plans must account for data and compatibility, not just container images or sync status.
 
-## 16. Xác minh chính sách bằng hành vi
+## 16. Verifying Policy Through Behavior
 
-Quan sát cấu hình và trạng thái:
+Observe configuration and status:
 
 ~~~powershell
 argocd app get orders-dev --show-operation
@@ -562,46 +562,46 @@ argocd app get orders-dev -o json
 argocd app diff orders-dev
 ~~~
 
-Trong namespace dev riêng, lập bảng thử nghiệm:
+In a dedicated dev namespace, prepare a test matrix:
 
-| Thay đổi thực hành | Điều cần quan sát |
+| Practice change | What to observe |
 |---|---|
-| Commit sửa ConfigMap vô hại | Manual chờ hay auto-sync áp dụng theo thiết kế |
-| Sửa replica trực tiếp khi không có HPA | Self-heal có hoạt động và field có được quản lý không |
-| Bỏ một ConfigMap thử nghiệm khỏi nguồn | Prune xử lý đúng quyết định đã chọn |
-| Nguồn tạm thời lỗi trong môi trường thử | Retry và backoff có giới hạn phù hợp |
-| Có tài nguyên do Application khác sở hữu | Kiểm tra phát hiện/chặn nếu đã chọn cơ chế đó |
-| Namespace chưa tồn tại trong sandbox | Cách chuẩn bị namespace có đúng mô hình không |
+| Commit a harmless ConfigMap edit | Whether manual waits or auto-sync applies as designed |
+| Edit replicas directly when no HPA exists | Whether self-heal triggers and whether the field is managed |
+| Remove a test ConfigMap from source | Whether prune follows the chosen decision |
+| Temporarily break source in a test environment | Whether retry and backoff are bounded appropriately |
+| Resource owned by another Application | Check detection/blocking if that mechanism was selected |
+| Nonexistent namespace in a sandbox | Whether namespace preparation matches the model |
 
-Không cần tạo tình huống xóa toàn bộ workload thật để kiểm tra allowEmpty. Có thể dùng Application tạm chỉ chứa tài nguyên không có dữ liệu và kế hoạch dọn rõ ràng.
+You do not need to simulate deleting an entire real workload to test `allowEmpty`. Use a temporary Application containing only stateless resources and a clear cleanup plan.
 
-Sau mỗi bước, đối chiếu cả desired, live, operation và kết quả phục vụ. Dọn các thay đổi thử nghiệm cùng chính sách tạm.
+After each step, cross-check desired, live, operation, and service behavior. Clean up test changes and temporary policies afterward.
 
-## 17. Bản ghi quyết định cho syncPolicy
+## 17. Decision Record for `syncPolicy`
 
 ~~~text
-Application và môi trường:
-Nguồn quản lý Application:
-Người sở hữu:
+Application and environment:
+Application management source:
+Owner:
 
 Auto-sync:
-Lý do:
+Rationale:
 Prune:
-Quy trình chấp thuận xóa:
+Deletion approval process:
 Self-heal:
-Cách can thiệp khẩn cấp:
+Emergency intervention procedure:
 AllowEmpty:
-Trường hợp hợp lệ nếu bật:
+Valid case if enabled:
 
-Retry limit và backoff:
-Lỗi dự kiến có thể thử lại:
+Retry limit and backoff:
+Expected retryable failures:
 SyncOptions:
-Lý do từng tùy chọn:
-Ngoại lệ ở cấp tài nguyên:
+Rationale for each option:
+Resource-level exceptions:
 
-Sync windows/quyền liên quan:
-Các kiểm tra đã làm:
-Điều kiện khôi phục:
+Related sync windows/permissions:
+Checks performed:
+Recovery conditions:
 ~~~
 
-Bản ghi hoàn tất khi từng giá trị có lý do và kết quả kiểm tra cụ thể. Một chính sách dễ vận hành là chính sách giúp nhóm dự đoán được điều gì sẽ tự xảy ra, điều gì cần quyết định riêng và cách quan sát khi kết quả khác kỳ vọng.
+The record is complete when every setting has a rationale and concrete test results. An operable policy helps the team predict what will happen automatically, what requires an explicit decision, and how to inspect when outcomes diverge from expectations.

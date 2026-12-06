@@ -1,23 +1,23 @@
-# Phát hiện cột không nhận diện và trường bị bỏ sót
+# Detecting Unrecognized Columns and Omitted Fields
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và cấu hình cách ánh xạ tham số, kết quả về Java. Một câu truy vấn chạy thành công chưa có nghĩa là đối tượng nhận đã được điền đầy đủ: kết quả có thể chứa cột không ghép được với thuộc tính, hoặc một thuộc tính cần thiết không có cột tương ứng trong kết quả.
+In MYBATIS, the application takes ownership of writing SQL and configuring how parameters and results map to Java. A query executing successfully does not guarantee the receiving object is completely populated: the result may contain a column that cannot match any property, or a required property may lack a corresponding column in the result.
 
-Bài học thuộc chương **Ánh xạ kết quả**, tập trung vào cách phân biệt hai tình huống này, sử dụng cơ chế chẩn đoán của MyBatis và kiểm chứng hợp đồng dữ liệu bằng ví dụ cụ thể. Những nguyên tắc này áp dụng cho Mapper XML, Mapper annotation, SqlSession và ứng dụng tích hợp Spring Boot; chúng cũng giúp tránh lỗi bị che khuất khi truy vấn động thay đổi danh sách cột.
+This lesson belongs to the **Result Mapping** chapter and focuses on distinguishing these two situations, using MyBatis diagnostics, and verifying the data contract with concrete examples. These principles apply to XML Mappers, annotated Mappers, `SqlSession`, and Spring Boot integrations; they also help prevent masked bugs when dynamic queries alter the column list.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cột SQL không nhận diện với thuộc tính Java bị bỏ sót.
-- Giải thích phạm vi của `autoMappingUnknownColumnBehavior`.
-- Biết vì sao cấu hình `FAILING` chưa kiểm tra được mọi lỗi ánh xạ.
-- Chẩn đoán sai alias, sai quy tắc tên, thiếu cột và giá trị `NULL` hợp lệ.
-- Viết kiểm thử kiểm tra dữ liệu từng trường theo hợp đồng của truy vấn.
-- Chọn giữa ánh xạ tự động có chẩn đoán và `resultMap` tường minh.
+- Distinguish unrecognized SQL columns from omitted Java properties.
+- Explain the scope of `autoMappingUnknownColumnBehavior`.
+- Understand why `FAILING` does not catch every mapping error.
+- Diagnose bad aliases, naming rule mismatches, missing columns, and valid `NULL` values.
+- Write tests verifying field-level data against the query contract.
+- Choose between diagnostic auto-mapping and explicit `resultMap`s.
 
-## 2. Hai chiều không khớp khác nhau
+## 2. Two Different Mismatch Directions
 
-Giả sử lớp Java cần các thuộc tính:
+Suppose the Java class expects the properties:
 
 ```text
 id
@@ -26,20 +26,20 @@ displayName
 status
 ```
 
-Một hợp đồng đọc dự kiến:
+Expected read contract:
 
 ```text
-Cột/nhãn trong SQL           Thuộc tính Java
-------------------          ---------------
+SQL column/label            Java property
+----------------            -------------
 id                     →    id
 email                  →    email
 display_name           →    displayName
 status                 →    status
 ```
 
-### 2.1. Cột trả về không được nhận diện
+### 2.1. Returned column is unrecognized
 
-Truy vấn trả thêm hoặc đổi thành một nhãn không có đích ánh xạ phù hợp:
+The query adds or changes a column to a label with no matching mapping target:
 
 ```sql
 SELECT
@@ -50,11 +50,11 @@ SELECT
 FROM user_account;
 ```
 
-Nếu ánh xạ tự động không có thuộc tính phù hợp với `display_label`, cột đó không được nhận diện theo hợp đồng tự động đang dùng. `displayName` cũng có thể không nhận được giá trị mà ứng dụng mong đợi.
+If auto-mapping has no property matching `display_label`, that column goes unrecognized under the active auto-mapping contract. `displayName` may also fail to receive the value the application expects.
 
-### 2.2. Thuộc tính Java cần thiết không được cung cấp
+### 2.2. Required Java property is not supplied
 
-Truy vấn chỉ trả:
+The query only returns:
 
 ```sql
 SELECT
@@ -64,20 +64,20 @@ SELECT
 FROM user_account;
 ```
 
-Mọi cột trả về đều có thể ánh xạ được, nhưng không có dữ liệu cho `displayName`. Đây là thiếu dữ liệu theo nhu cầu của đối tượng hoặc use case, không phải một “cột lạ” trong kết quả.
+Every returned column maps cleanly, yet there is no data for `displayName`. This is missing data relative to the object or use-case requirements, not an "unknown column" in the result.
 
-Hai chiều cần hai cách kiểm tra bổ sung cho nhau:
+The two directions require two complementary checks:
 
-| Chiều kiểm tra | Câu hỏi |
+| Check direction | Question |
 | --- | --- |
-| Từ kết quả SQL sang Java | Mỗi cột được trả về có đích xử lý phù hợp không? |
-| Từ hợp đồng Java/use case sang SQL | Mỗi trường cần thiết có được cung cấp đúng dữ liệu không? |
+| From SQL result to Java | Does every returned column have a valid handling target? |
+| From Java/use-case contract to SQL | Is every required field supplied with the right data? |
 
-Một cấu hình phát hiện cột lạ không tự trả lời đầy đủ câu hỏi ở chiều thứ hai.
+An unknown-column detection setting does not by itself fully answer the second direction's question.
 
-## 3. Ví dụ dữ liệu và DTO
+## 3. Sample Data and DTO
 
-### 3.1. Schema minh họa
+### 3.1. Illustrative schema
 
 ```sql
 CREATE TABLE user_account (
@@ -88,7 +88,7 @@ CREATE TABLE user_account (
 );
 ```
 
-Dữ liệu thử:
+Test data:
 
 ```sql
 INSERT INTO user_account (id, email, display_name, status)
@@ -98,7 +98,7 @@ INSERT INTO user_account (id, email, display_name, status)
 VALUES (11, 'pending@example.test', NULL, 'PENDING');
 ```
 
-Dòng `10` có giá trị rõ ràng cho mọi trường để phát hiện thiếu ánh xạ. Dòng `11` có `NULL` hợp lệ để tránh xây một kiểm tra sai rằng mọi thuộc tính luôn phải khác `null`.
+Row `10` has explicit values for every field to catch missing mappings. Row `11` has a valid `NULL` to avoid writing a flawed check that assumes every property must always be non-null.
 
 ### 3.2. JavaBean
 
@@ -145,7 +145,7 @@ public class AccountView {
 }
 ```
 
-DTO không tự điền các giá trị như `"UNKNOWN"` cho những trường cần kiểm tra. Giá trị khởi tạo có thể che việc setter chưa từng nhận dữ liệu, khiến đối tượng trông có vẻ đầy đủ dù ánh xạ bị thiếu.
+The DTO does not pre-fill values like `"UNKNOWN"` for fields under test. Initializer values can mask the fact that a setter never received data, making an object appear complete despite a missing mapping.
 
 Mapper:
 
@@ -159,17 +159,17 @@ public interface AccountMapper {
 }
 ```
 
-## 4. Cơ chế chẩn đoán cột không nhận diện của MyBatis
+## 4. MyBatis Unknown-Column Diagnostic Mechanism
 
-MyBatis cung cấp cấu hình `autoMappingUnknownColumnBehavior` cho tình huống phát sinh trong quá trình ánh xạ tự động.
+MyBatis provides the `autoMappingUnknownColumnBehavior` setting for situations encountered during auto-mapping.
 
-| Giá trị | Hành vi đối với tình huống không nhận diện trong nhánh auto-mapping |
+| Value | Behavior for unrecognized cases in the auto-mapping branch |
 | --- | --- |
-| `NONE` | Không thực hiện cảnh báo hoặc ném lỗi theo cơ chế này |
-| `WARNING` | Ghi cảnh báo |
-| `FAILING` | Ném lỗi để thao tác truy vấn thất bại |
+| `NONE` | Neither warns nor throws an error via this mechanism |
+| `WARNING` | Logs a warning |
+| `FAILING` | Throws an error so the query operation fails |
 
-Một fragment cấu hình dùng cho Mapper phẳng dựa vào quy ước tên:
+A configuration fragment for a flat Mapper relying on naming conventions:
 
 ```xml
 <settings>
@@ -180,33 +180,33 @@ Một fragment cấu hình dùng cho Mapper phẳng dựa vào quy ước tên:
 </settings>
 ```
 
-Các thuộc tính giải quyết những việc khác nhau:
+These settings handle separate responsibilities:
 
-- `useColumnLabel` thể hiện việc dùng nhãn cột, bao gồm alias, theo cách driver cung cấp.
-- `mapUnderscoreToCamelCase` cho phép ghép tên như `display_name` với `displayName` trong ánh xạ tự động.
-- `autoMappingBehavior` điều khiển phạm vi ánh xạ tự động.
-- `autoMappingUnknownColumnBehavior` điều khiển cách phản ứng khi gặp tình huống không nhận diện trong phạm vi đó.
+- `useColumnLabel` specifies using column labels, including aliases, as supplied by the driver.
+- `mapUnderscoreToCamelCase` allows matching names like `display_name` with `displayName` during auto-mapping.
+- `autoMappingBehavior` controls the scope of auto-mapping.
+- `autoMappingUnknownColumnBehavior` controls how to react when an unrecognized situation occurs within that scope.
 
-Cấu hình `FAILING` hữu ích khi muốn ca kiểm thử hoặc truy vấn báo lỗi ngay thay vì âm thầm bỏ một cột không có đích phù hợp. Tuy nhiên, cần xác nhận phạm vi ảnh hưởng trước khi áp dụng cho toàn bộ hệ thống, nhất là các Mapper có kết quả join hoặc ánh xạ quan hệ phức tạp.
+`FAILING` is useful when you want test cases or queries to fail fast instead of silently skipping a column without a valid target. However, verify its impact scope before applying it system-wide, especially for Mappers with join results or complex relationship mappings.
 
-### 4.1. Thế nào là không nhận diện trong auto-mapping?
+### 4.1. What counts as unrecognized in auto-mapping?
 
-Các tình huống có thể liên quan gồm:
+Relevant cases can include:
 
-- Không tìm được thuộc tính có thể nhận cột theo quy tắc đang dùng.
-- Thuộc tính được tìm thấy nhưng không có TypeHandler phù hợp trong nhánh ánh xạ tự động đó.
+- No assignable property is found for the column under the active rules.
+- A property is found, yet no compatible `TypeHandler` exists in that auto-mapping branch.
 
-Không phải mọi lỗi kiểu dữ liệu đều đi qua cơ chế này. Một lỗi chuyển đổi giá trị, lỗi JDBC hoặc cấu hình `resultMap` không hợp lệ có thể được báo bằng cơ chế khác.
+Not every data-type error passes through this mechanism. Value conversion failures, JDBC errors, or invalid `resultMap` configurations may be reported via other mechanisms.
 
-### 4.2. Cảnh báo phải thực sự được quan sát
+### 4.2. Warnings must actually be observed
 
-Nếu chọn `WARNING`, cần cấu hình logging để cảnh báo MyBatis được ghi và được người bảo trì nhìn thấy. Một cảnh báo nằm trong log không được đọc không tạo ra bảo đảm rằng ánh xạ đã đúng.
+If `WARNING` is chosen, configure logging so MyBatis warnings are recorded and seen by maintainers. A warning sitting in unread logs provides no assurance that mappings are right.
 
-Trong kiểm thử hợp đồng, `FAILING` có thể giúp biến một số lỗi thành tín hiệu rõ ràng. Việc đổi từ cảnh báo sang lỗi là quyết định về cách kiểm soát hợp đồng, không phải cách sửa alias hay sửa SQL.
+In contract tests, `FAILING` helps turn certain mistakes into clear signals. Switching from warning to failing is a contract-enforcement decision, not a fix for aliases or SQL.
 
-## 5. Ví dụ bắt được một cột lạ
+## 5. Example of Catching an Unknown Column
 
-Mapper XML theo quy ước tự động:
+Mapper XML following auto-mapping convention:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -230,9 +230,9 @@ Mapper XML theo quy ước tự động:
 </mapper>
 ```
 
-Với cấu hình tên tương ứng, bốn cột được ghép vào bốn thuộc tính.
+With the corresponding naming config, four columns match four properties.
 
-Nếu đổi `display_name` thành alias không có thuộc tính nhận:
+If `display_name` is changed to an alias with no receiving property:
 
 ```sql
 SELECT
@@ -244,21 +244,21 @@ FROM user_account
 WHERE id = ?;
 ```
 
-thì auto-mapping gặp `display_label`. Với `FAILING`, đây là một tình huống có thể bị chặn tại lúc thực thi và xử lý kết quả truy vấn.
+then auto-mapping encounters `display_label`. With `FAILING`, this can be blocked when executing and processing the query result.
 
-Cách sửa là khôi phục hợp đồng tên hoặc khai báo ánh xạ tường minh, chẳng hạn:
+The fix is to restore the naming contract or declare an explicit mapping, such as:
 
 ```sql
 display_name AS displayName
 ```
 
-hoặc dùng `resultMap` với cặp `column`–`property` đúng.
+or use a `resultMap` with the proper `column`–`property` pair.
 
-Không thêm một thuộc tính `displayLabel` vào DTO chỉ để hết lỗi nếu use case thực sự cần `displayName`. Cần sửa theo ý nghĩa dữ liệu, không chỉ làm cơ chế chẩn đoán im lặng.
+Do not add a `displayLabel` property to the DTO just to make the error go away if the use case genuinely needs `displayName`. Fix according to data semantics, not simply to silence the diagnostic.
 
-## 6. Vì sao FAILING chưa bắt được trường bị bỏ sót?
+## 6. Why Does `FAILING` Miss Omitted Fields?
 
-Giữ cấu hình `FAILING`, nhưng sửa câu SQL thành:
+Keep `FAILING` enabled, but edit the SQL to:
 
 ```sql
 SELECT
@@ -269,9 +269,9 @@ FROM user_account
 WHERE id = ?;
 ```
 
-Ba cột trả về đều có thuộc tính nhận. Không có `display_name` để auto-mapping xem xét, nên cơ chế phát hiện cột không nhận diện không tự biết `displayName` là một trường bắt buộc của màn hình.
+All three returned columns have receiving properties. There is no `display_name` for auto-mapping to inspect, so unknown-column detection does not automatically know `displayName` is required on the screen.
 
-Kết quả có thể là:
+The result can be:
 
 ```text
 id = 10
@@ -280,13 +280,13 @@ displayName = null
 status = ACTIVE
 ```
 
-Đây là lý do cần kiểm tra theo hợp đồng truy vấn. Không có quy tắc tổng quát rằng mọi thuộc tính Java đều phải được lấy trong mọi `SELECT`; một DTO có thể được dùng cho nhiều hình dạng dữ liệu, hoặc một thuộc tính có thể là tùy chọn.
+This is why tests must validate against the query contract. There is no universal rule that every Java property must be fetched in every `SELECT`; a DTO may serve multiple shapes, or a property may be optional.
 
-Nếu nhiều truy vấn thường xuyên chỉ điền những tập thuộc tính khác nhau của cùng một DTO, nên cân nhắc tách các DTO theo nhu cầu đọc. Một kiểu hẹp, rõ mục đích làm khái niệm “trường bị bỏ sót” dễ xác định hơn.
+If multiple queries routinely populate different subsets of properties on the same DTO, consider splitting DTOs by read use case. Narrow, single-purpose types make the concept of an "omitted field" much easier to define.
 
-## 7. Với resultMap tường minh, cần hiểu phạm vi auto-mapping
+## 7. With Explicit `resultMap`, Understand Auto-Mapping Scope
 
-Một phương án khác cho statement `findById`:
+An alternative for the `findById` statement:
 
 ```xml
 <resultMap id="accountViewMap"
@@ -309,11 +309,11 @@ Một phương án khác cho statement `findById`:
 </select>
 ```
 
-Đây là cách thay thế statement dùng `resultType`, không khai báo hai statement trùng `id`.
+This replaces the `resultType` statement; do not declare two statements with the same `id`.
 
-`autoMapping="false"` giúp chỉ rõ từng trường cần ánh xạ. Nhưng vì đã tắt auto-mapping cho resultMap này, không thể trông chờ `autoMappingUnknownColumnBehavior` kiểm tra mọi cột còn thừa theo nhánh tự động.
+`autoMapping="false"` explicitly specifies every field to map. Yet because auto-mapping is turned off for this `resultMap`, you cannot expect `autoMappingUnknownColumnBehavior` to inspect leftover columns along the auto-mapping branch.
 
-Ví dụ thêm một cột không được khai báo vào `SELECT`:
+For example, adding an undeclared column to `SELECT`:
 
 ```sql
 SELECT
@@ -326,74 +326,74 @@ FROM user_account
 WHERE id = ?;
 ```
 
-`debug_marker` không tự làm cấu hình trên báo lỗi chỉ vì toàn cục đã đặt `FAILING`. Hợp đồng tường minh và cơ chế phát hiện cột lạ tự động có phạm vi khác nhau.
+`debug_marker` does not automatically cause this configuration to fail just because `FAILING` is set globally. Explicit contracts and automatic unknown-column detection have different scopes.
 
-Tương tự, nếu `resultMap` khai báo `column="display_name"` nhưng câu SQL không trả nhãn đó, việc DTO vẫn được tạo không chứng minh trường đã được điền. Kiểm thử dữ liệu phải xác nhận giá trị cần có.
+Similarly, if `resultMap` declares `column="display_name"` while the SQL does not return that label, the DTO still being created does not prove the field was populated. Data tests must verify the expected values.
 
-### 7.1. Kết hợp ánh xạ tường minh và tự động có chủ đích
+### 7.1. Mixing explicit and auto-mapping intentionally
 
-Một resultMap có thể bật `autoMapping="true"` để xử lý phần còn lại, trong khi một số thuộc tính vẫn được khai báo tường minh. Khi đó, cơ chế phát hiện không nhận diện có thể áp dụng cho các cột được đưa vào nhánh tự động.
+A `resultMap` can enable `autoMapping="true"` to handle remaining fields while declaring some properties explicitly. Then unknown-column detection can apply to columns entering the auto-mapping branch.
 
-Cách này chỉ nên dùng khi người đọc hiểu rõ phần nào được khai báo và phần nào dựa vào quy ước. Không bật chỉ để tạo cảm giác mọi lỗi đều đã được kiểm tra.
+Use this only when readers clearly understand which parts are explicitly declared and which rely on convention. Do not enable it merely to create the impression that all errors are being checked.
 
-### 7.2. Chú ý ánh xạ quan hệ
+### 7.2. Watch out for relationship mappings
 
-Với join và các resultMap lồng nhau, cùng tập cột có thể chứa dữ liệu dành cho nhiều đối tượng. Bật tự động quá rộng, đặc biệt với `FULL`, có thể tạo những nhận diện không mong muốn hoặc cảnh báo ở phạm vi không phù hợp.
+With joins and nested `resultMap`s, the same set of columns may contain data intended for multiple objects. Overly broad auto-mapping, especially `FULL`, can trigger unwanted matches or warnings in an inappropriate scope.
 
-Hãy đặt alias/prefix theo vai trò, cấu hình từng resultMap rõ ràng và kiểm tra với dữ liệu có các id, tên khác nhau. Không đổi từ `FAILING` về `NONE` như phản xạ đầu tiên mà chưa xác định cảnh báo đang phản ánh lỗi thật hay phạm vi cấu hình chưa phù hợp.
+Assign aliases/prefixes by role, configure each `resultMap` clearly, and test with data having distinct IDs and names. Do not switch from `FAILING` to `NONE` as a knee-jerk reaction before determining whether the warning reflects a real bug or an inappropriate configuration scope.
 
-## 8. Phân biệt thiếu ánh xạ với NULL hợp lệ
+## 8. Distinguishing Missing Mappings from Valid `NULL`s
 
-Một thuộc tính là `null` có thể đến từ nhiều nguyên nhân:
+A `null` property can stem from several causes:
 
-| Hiện tượng | Nguyên nhân có thể |
+| Symptom | Possible cause |
 | --- | --- |
-| SQL không trả cột | Thuộc tính chưa được cung cấp |
-| SQL trả cột nhưng nhãn không khớp | Thiếu hoặc sai ánh xạ |
-| SQL trả cột và giá trị thật là `NULL` | Dữ liệu tùy chọn hợp lệ hoặc vấn đề dữ liệu theo nghiệp vụ |
-| `LEFT JOIN` không tìm được dòng liên quan | Các cột phía được nối có thể `NULL` |
-| SQL trả biểu thức khác mong đợi | Hợp đồng ngữ nghĩa bị thay đổi |
+| SQL does not return column | Property was not supplied |
+| SQL returns column but label mismatches | Missing or wrong mapping |
+| SQL returns column and true value is `NULL` | Valid optional data or business data issue |
+| `LEFT JOIN` finds no related row | Columns on the joined side can be `NULL` |
+| SQL returns an unexpected expression | Semantic contract changed |
 
-Để phân biệt, hãy đối chiếu:
+To tell them apart, cross-check:
 
-1. Danh sách biểu thức và alias trong `SELECT`.
-2. `resultMap` hoặc quy tắc auto-mapping.
-3. Dữ liệu đầu vào của ca kiểm thử.
-4. Giá trị thật mà câu SQL trả về.
+1. Expression list and aliases in `SELECT`.
+2. `resultMap` or auto-mapping rules.
+3. Input fixture data for the test case.
+4. Actual values returned by the SQL query.
 
-Không áp dụng một kiểm tra phản xạ rằng “mọi field phải khác `null`” cho mọi DTO. Với dòng `11` trong ví dụ, `displayName = null` là kết quả dự kiến.
+Do not apply a blanket check stating "every field must be non-null" to every DTO. For row `11` in the example, `displayName = null` is the expected outcome.
 
-### 8.1. Kiểu primitive có thể che việc thiếu dữ liệu
+### 8.1. Primitive types can hide missing data
 
-Nếu DTO dùng:
+If the DTO uses:
 
 ```java
 private int retryCount;
 ```
 
-thì giá trị ban đầu là `0`. Khi trường không được điền, `0` có thể bị hiểu nhầm là dữ liệu thật.
+its initial value is `0`. When the field goes unpopulated, `0` can be mistaken for real data.
 
-Với một kết quả mà `NULL` hoặc trạng thái chưa có dữ liệu cần được biểu diễn, cân nhắc `Integer` cùng hợp đồng rõ ràng. Không đổi kiểu một cách máy móc; lựa chọn phải phù hợp với miền dữ liệu.
+For results where `NULL` or an absent state needs representation, consider `Integer` alongside a clear contract. Do not change types mechanically; the choice must fit the data domain.
 
-### 8.2. Giá trị khởi tạo và callSettersOnNulls
+### 8.2. Initializer values and `callSettersOnNulls`
 
-Giả sử DTO có:
+Suppose the DTO has:
 
 ```java
 private String displayName = "Chưa có tên";
 ```
 
-Nếu setter không được gọi, giá trị này vẫn tồn tại và dễ che một thiếu sót. Ngoài ra, cách MyBatis xử lý việc gọi setter khi giá trị SQL là `NULL` liên quan đến cấu hình `callSettersOnNulls`.
+If the setter is not called, this value persists and easily hides an omission. Moreover, how MyBatis handles calling setters when a SQL value is `NULL` relates to the `callSettersOnNulls` setting.
 
-Mặc định của cấu hình này không yêu cầu gọi setter cho mọi giá trị `NULL`; bật nó cũng không làm một thuộc tính primitive nhận được `null`, và không biến cột bị thiếu thành một cột hiện diện.
+By default, this setting does not require calling setters for every `NULL` value; enabling it also does not let a primitive property accept `null`, nor does it turn an absent column into a present one.
 
-`callSettersOnNulls` là chính sách gán giá trị `NULL`, không phải cơ chế phát hiện trường bị bỏ sót. Hãy dùng dữ liệu thử và kỳ vọng tường minh để phân biệt các trạng thái.
+`callSettersOnNulls` is a `NULL`-assignment policy, not an omitted-field detector. Use test data and explicit assertions to distinguish states.
 
-## 9. Kiểm thử hợp đồng từng trường
+## 9. Testing Contracts Field by Field
 
-Các đoạn mã dưới đây là hướng dẫn thực hành cho ứng dụng, giả định framework kiểm thử, dữ liệu và Mapper đã được cấu hình.
+The snippets below are practical application guidelines, assuming the test framework, data, and Mapper are configured.
 
-### 9.1. Dòng đầy đủ dữ liệu để bắt thiếu trường
+### 9.1. Fully populated row to catch missing fields
 
 ```java
 AccountView account = mapper.findById(10L);
@@ -405,9 +405,9 @@ assertEquals("Nguyễn Minh", account.getDisplayName());
 assertEquals("ACTIVE", account.getStatus());
 ```
 
-Nếu câu SQL quên `display_name`, kiểm tra giá trị tên sẽ thất bại dù câu truy vấn vẫn chạy và `account` vẫn khác `null`.
+If SQL omits `display_name`, the name assertion fails even though the query still runs and `account` is still non-null.
 
-### 9.2. Dòng có NULL hợp lệ
+### 9.2. Row with valid `NULL`
 
 ```java
 AccountView account = mapper.findById(11L);
@@ -419,31 +419,31 @@ assertNull(account.getDisplayName());
 assertEquals("PENDING", account.getStatus());
 ```
 
-Hai ca này bổ sung cho nhau. Nếu chỉ có ca `NULL`, việc quên ánh xạ `displayName` có thể vô tình vẫn vượt qua phép kiểm tra.
+These two cases complement each other. With only the `NULL` case, forgetting to map `displayName` could accidentally still pass the check.
 
-### 9.3. Dữ liệu khác nhau giúp bắt nhầm trường
+### 9.3. Distinct data helps catch swapped fields
 
-Khi kiểm tra join, hãy dùng id và tên khác nhau cho các vai trò. Nếu người mua và người bán tình cờ cùng có tên, lỗi lấy nhầm cột có thể không lộ ra.
+When testing joins, use distinct IDs and names for different roles. If buyer and seller happen to share the same name, a column-swapping bug may remain hidden.
 
-Cấu hình `FAILING` cũng không phát hiện được tình huống alias hợp lệ nhưng biểu thức nguồn sai:
+`FAILING` also cannot detect a valid alias paired with the wrong source expression:
 
 ```sql
 seller.full_name AS buyer_display_name
 ```
 
-Nhãn này có thể ánh xạ thành công vào `buyerDisplayName`, nhưng dữ liệu sai ý nghĩa. Cần đối chiếu giá trị cụ thể để phát hiện.
+This label maps successfully into `buyerDisplayName`, yet the data has the wrong meaning. Concrete value assertions are required to catch it.
 
-### 9.4. SQL động cần dữ liệu bao phủ từng hình dạng
+### 9.4. Dynamic SQL needs data covering every shape
 
-Nếu một nhánh SQL động thêm hoặc bỏ một cột, cần xét hợp đồng cho mỗi hình dạng kết quả thực sự được dùng. Kiểm thử một nhánh không bảo đảm những nhánh khác vẫn trả đủ dữ liệu.
+If a dynamic SQL branch adds or drops a column, evaluate the contract for every result shape actually used. Testing one branch does not guarantee other branches still return complete data.
 
-Một DTO có các trường bắt buộc ổn định nên đi cùng một phép chiếu ổn định. Nếu use case yêu cầu các hình dạng khác nhau, việc tách truy vấn/DTO thường dễ kiểm soát hơn thay vì để nhiều trường “có thể chưa được đọc” mà không có quy ước.
+A DTO with stable required fields should pair with a stable projection. If a use case requires different shapes, splitting queries/DTOs is usually easier to control than leaving many fields "potentially unread" without convention.
 
-## 10. Khi cần kiểm tra chính danh sách nhãn cột
+## 10. When You Need to Verify the Column Label List Itself
 
-Kiểm thử giá trị DTO xác nhận dữ liệu được sử dụng đúng, nhưng không luôn phát hiện một cột thừa bị bỏ qua trong resultMap tường minh. Nếu truy vấn có yêu cầu chính xác về tập nhãn kết quả, có thể bổ sung kiểm tra metadata trong một phép kiểm thử JDBC phù hợp.
+DTO value tests confirm used data is correct, but do not always detect an extra column ignored by an explicit `resultMap`. If a query has strict requirements on the exact set of result labels, you can add metadata checks in an appropriate JDBC test.
 
-Một phần xử lý metadata có thể là:
+A metadata inspection snippet could be:
 
 ```java
 java.sql.ResultSetMetaData metadata = resultSet.getMetaData();
@@ -454,7 +454,7 @@ for (int index = 1; index <= metadata.getColumnCount(); index++) {
     String label = metadata.getColumnLabel(index)
         .toLowerCase(java.util.Locale.ROOT);
 
-    assertTrue(labels.add(label), "Nhãn cột trùng: " + label);
+    assertTrue(labels.add(label), "Duplicate column label: " + label);
 }
 
 assertEquals(
@@ -463,94 +463,94 @@ assertEquals(
 );
 ```
 
-Đoạn mã giả định có một `resultSet` được tạo từ đúng SQL cần kiểm tra và đang mở. Chuẩn hóa chữ thường là một lựa chọn chính sách của phép kiểm thử; nếu bên nhận yêu cầu đúng cách viết nhãn, cần so sánh theo yêu cầu đó.
+This snippet assumes `resultSet` was produced from the exact SQL under test and is currently open. Lowercase normalization is a test policy choice; if the receiver requires exact casing on labels, compare according to that requirement.
 
-Phép kiểm tra này bổ sung hai điều:
+This check adds two guarantees:
 
-- Không có nhãn trùng bị che bởi cấu trúc kết quả.
-- Tập nhãn có đúng các cột mà hợp đồng đã công bố hay không.
+- No duplicate labels are masked by the result structure.
+- The label set contains the exact columns published by the contract.
 
-Không duy trì một bản SQL sao chép rồi chỉ kiểm tra bản sao nếu nó có thể lệch khỏi Mapper. Cần bảo đảm phép kiểm thử thực sự quan sát câu SQL mà ứng dụng sử dụng. Với phần lớn DTO nghiệp vụ đơn giản, kiểm tra giá trị qua Mapper là bước ưu tiên; kiểm tra metadata nên được thêm khi hợp đồng tập cột có ý nghĩa riêng.
+Do not maintain a duplicate copy of SQL and test only the copy if it can drift from the Mapper. Ensure the test actually observes the SQL statement used by the application. For most simple domain DTOs, verifying values through the Mapper takes priority; metadata checks should be added when the column-set contract carries dedicated significance.
 
-## 11. Quy trình chẩn đoán khi một trường không có dữ liệu
+## 11. Diagnostic Workflow When a Field Has No Data
 
-### Bước 1: xác nhận kỳ vọng
+### Step 1: Confirm expectations
 
-Trường đó có bắt buộc cho truy vấn này không? Có thể `NULL` theo schema hoặc do `LEFT JOIN` không? Nếu chưa xác định điều này, không thể kết luận mọi `null` là lỗi ánh xạ.
+Is that field required for this query? Could it be `NULL` per schema or `LEFT JOIN`? Until this is determined, you cannot conclude every `null` is a mapping bug.
 
-### Bước 2: xem danh sách SELECT và alias
+### Step 2: Inspect the `SELECT` list and aliases
 
-Cột có hiện diện không? Nhãn trả về có giống tên trong `resultMap` hoặc quy tắc tự động không? Bí danh bảng như `ua.display_name` không có nghĩa `resultMap.column` phải viết nguyên chuỗi có tiền tố bảng.
+Is the column present? Does the returned label match the name in `resultMap` or auto-mapping rules? A table qualifier like `ua.display_name` does not mean `resultMap.column` should include the table prefix string.
 
-### Bước 3: xem cơ chế ánh xạ
+### Step 3: Check the mapping mechanism
 
-Statement dùng `resultType` hay `resultMap`? Auto-mapping có được bật trong phạm vi đó không? Có quy tắc đổi dấu gạch dưới không? Có dùng nhãn cột như dự kiến không?
+Does the statement use `resultType` or `resultMap`? Is auto-mapping enabled in that scope? Is underscore conversion active? Are column labels used as expected?
 
-### Bước 4: kiểm tra thuộc tính và kiểu
+### Step 4: Inspect properties and types
 
-Đối tượng có thuộc tính ghi được phù hợp không? Kiểu Java có nhận được giá trị và có TypeHandler cần thiết không? Một thuộc tính tên đúng nhưng kiểu không phù hợp vẫn là một hợp đồng chưa hoàn chỉnh.
+Does the object have a compatible writable property? Can the Java type receive the value and does it have the necessary `TypeHandler`? A property with the right name yet incompatible type is still an incomplete contract.
 
-### Bước 5: xem dữ liệu thực tế và thời điểm đọc
+### Step 5: Check actual data and timing of the read
 
-Nếu đang chẩn đoán sau thay đổi dữ liệu trong ứng dụng, cần loại trừ việc đang quan sát kết quả cũ theo vòng đời session/cache. Dùng một ca tích hợp có dữ liệu được chuẩn bị rõ ràng và thời điểm truy vấn xác định.
+When diagnosing after application data updates, rule out observing stale results due to session/cache lifecycle. Use an integration case with clearly prepared data and a deterministic query point.
 
-Không bật tắt cache như một cách sửa alias. Đầu tiên phải xác nhận liệu câu truy vấn đã thực thi và kết quả nào đang được quan sát.
+Do not toggle caching on/off as an alias fix. First confirm whether the query executed and which result is being observed.
 
-### Bước 6: thêm kỳ vọng có thể phát hiện lỗi
+### Step 6: Add assertions capable of catching the bug
 
-Viết một kiểm tra giá trị cụ thể cho trường bị thiếu và một ca `NULL` hợp lệ nếu có. Khi sửa Mapper, hai ca này giúp bảo vệ cả tính đầy đủ lẫn cách biểu diễn dữ liệu tùy chọn.
+Write a concrete value check for the missing field and a valid `NULL` case if applicable. When fixing the Mapper, these two cases protect both completeness and optional-data representation.
 
-## 12. Những cách xử lý dễ che lỗi
+## 12. Workarounds That Easily Mask Bugs
 
-| Cách xử lý | Vì sao chưa giải quyết được hợp đồng? |
+| Workaround | Why it fails to solve the contract |
 | --- | --- |
-| Đổi mọi DTO field thành `Object` | Làm mất kiểm soát kiểu, không sửa tên hay ý nghĩa cột |
-| Điền giá trị mặc định cho mọi trường null | Có thể che việc SQL quên lấy trường |
-| Tắt `FAILING` để truy vấn chạy | Làm mất tín hiệu mà chưa xác định nguyên nhân |
-| Thêm `SELECT *` để “chắc đủ cột” | Tăng phụ thuộc schema, nguy cơ cột trùng và dữ liệu thừa |
-| Kiểm tra duy nhất đối tượng khác null | Không xác nhận từng thuộc tính |
-| Đòi mọi field khác null | Báo sai với dữ liệu tùy chọn hợp lệ |
-| Cho rằng resultMap khai báo đủ là dữ liệu chắc đủ | SQL vẫn có thể thiếu nhãn hoặc trả giá trị sai |
+| Change all DTO fields to `Object` | Loses type control, fixes neither column names nor meanings |
+| Fill default values for every null field | Can hide the fact that SQL forgot to fetch the field |
+| Disable `FAILING` so the query runs | Silences the signal without finding the root cause |
+| Add `SELECT *` to "ensure enough columns" | Increases schema coupling, duplicate-column risk, and excess data |
+| Check only that the object is non-null | Does not verify individual properties |
+| Require every field to be non-null | False positives on valid optional data |
+| Assume a complete `resultMap` guarantees complete data | SQL can still lack labels or return wrong values |
 
-Cách xử lý phù hợp là xác định hợp đồng của truy vấn, sửa SQL/alias/ánh xạ theo hợp đồng đó và kiểm chứng dữ liệu ở mức cần thiết.
+The right approach is to define the query's contract, update SQL/aliases/mappings to match that contract, and verify data at the required level.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: phân loại lỗi
+### Exercise 1: Classify errors
 
-Với DTO `AccountView`, phân loại các tình huống sau:
+With the `AccountView` DTO, classify these scenarios:
 
-1. SQL trả thêm `last_login_time`, DTO không có thuộc tính tương ứng và không có ánh xạ xử lý.
-2. SQL không chọn `display_name` dù màn hình cần tên.
-3. SQL chọn `display_name AS display_label` nhưng chưa cập nhật ánh xạ.
-4. SQL trả `display_name = NULL` cho tài khoản chưa đặt tên.
-5. SQL đọc tên người bán nhưng alias thành tên người mua.
+1. SQL also returns `last_login_time`; the DTO has no matching property and no mapping handles it.
+2. SQL omits `display_name` even though the screen requires the name.
+3. SQL selects `display_name AS display_label` without updating the mapping.
+4. SQL returns `display_name = NULL` for an account that has not set a name.
+5. SQL reads the seller's name while aliasing it as the buyer's name.
 
-Tình huống nào có thể được cơ chế cột không nhận diện phát hiện? Tình huống nào cần kiểm tra giá trị hoặc hợp đồng nghiệp vụ?
+Which scenarios can the unknown-column mechanism detect? Which ones require value checks or domain contract checks?
 
-### Bài tập 2: kiểm chứng giới hạn FAILING
+### Exercise 2: Verify `FAILING` limits
 
-Chuẩn bị hai phiên bản của một truy vấn tự động:
+Prepare two versions of an auto-mapped query:
 
-- Phiên bản A thêm một cột có nhãn không có thuộc tính nhận.
-- Phiên bản B bỏ `display_name` khỏi danh sách trả về.
+- Version A adds a column with a label that has no receiving property.
+- Version B drops `display_name` from the return list.
 
-Dùng cấu hình `FAILING`, rồi viết thêm kiểm tra giá trị `displayName`. Giải thích vì sao hai lớp kiểm tra này bổ sung cho nhau.
+Enable `FAILING`, then add a value check for `displayName`. Explain why these two verification layers complement each other.
 
-### Bài tập 3: resultMap tắt auto-mapping
+### Exercise 3: `resultMap` with auto-mapping disabled
 
-Khai báo đủ bốn trường trong `resultMap` với `autoMapping="false"`, sau đó:
+Declare all four fields in `resultMap` with `autoMapping="false"`, then:
 
-1. Thêm `debug_marker` vào `SELECT`.
-2. Bỏ `display_name` khỏi `SELECT`.
-3. Xác định những phép kiểm tra cần có để phát hiện từng thay đổi theo hợp đồng mong muốn.
+1. Add `debug_marker` to `SELECT`.
+2. Remove `display_name` from `SELECT`.
+3. Identify the checks needed to detect each change against the intended contract.
 
-### Bài tập 4: NULL có chủ đích
+### Exercise 4: Intentional `NULL`
 
-Viết hai ca dữ liệu: một dòng có tên hiển thị và một dòng có tên `NULL`. Kiểm tra đầy đủ các trường cho cả hai, bảo đảm ca tên có dữ liệu sẽ thất bại nếu bỏ ánh xạ `displayName`.
+Write two test cases: one row with a display name and one row with a `NULL` name. Assert all fields for both, ensuring the populated-name case fails if the `displayName` mapping is removed.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Cột không nhận diện và trường bị bỏ sót là hai chiều khác nhau của một hợp đồng kết quả. `autoMappingUnknownColumnBehavior` hỗ trợ phát hiện vấn đề trong phạm vi ánh xạ tự động; nó không tự xác nhận mọi trường cần thiết đã được lấy và điền đúng.
+Unrecognized columns and omitted fields are two opposite sides of a result contract. `autoMappingUnknownColumnBehavior` helps detect issues within the scope of auto-mapping; it does not verify that every required field was fetched and populated correctly.
 
-Hãy kết hợp danh sách cột rõ ràng, alias nhất quán, cấu hình ánh xạ có chủ đích và kiểm tra giá trị theo từng use case. Một đối tượng được tạo thành công chỉ là điểm bắt đầu; dữ liệu bên trong mới cho biết hợp đồng đã được đáp ứng hay chưa.
+Combine explicit column lists, consistent aliases, intentional mapping configurations, and use-case-specific value checks. A successfully instantiated object is only the starting point; the data inside reveals whether the contract was fulfilled.

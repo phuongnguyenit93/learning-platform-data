@@ -1,29 +1,29 @@
-# Nghiệm thu bằng bằng chứng SQL, giao dịch và kiểm thử tính đúng
+# Acceptance Testing with Evidence of SQL, Transactions, and Data Correctness
 
-Một hệ thống JPA không thể được nghiệm thu chỉ bằng câu trả lời **“chạy không lỗi”**. Một endpoint có thể trả HTTP 200 dù dữ liệu chưa commit, một repository test có thể pass nhờ first-level cache, một migration có thể thành công nhưng thiếu constraint, và một trang danh sách có thể trả đúng kết quả với 101 câu SQL thay vì một vài câu SQL.
+A JPA system cannot be accepted solely with the answer **"it ran without errors"**. An endpoint can return HTTP 200 even when data never committed, a repository test can pass thanks to first-level caching, a migration can succeed while missing a constraint, and a listing page can return the right items using 101 SQL queries instead of a handful.
 
-Đặc biệt trong bài thực hành tổng hợp, sản phẩm cần bàn giao không chỉ là Java code. Người đánh giá cần **bằng chứng có thể kiểm tra lại** để trả lời:
+Especially in integrated practice, the deliverable is not just Java source code. Reviewers need **auditable, verifiable evidence** answering:
 
-- SQL thực sự được gửi tới database là gì?
-- Lược đồ thật có đúng tables, columns, indexes và constraints không?
-- Những thay đổi nào đã commit, những thay đổi nào bị rollback?
-- Hai giao dịch đồng thời có thể làm tồn kho âm hoặc ghi đè state không?
-- JPQL có tôn trọng tenant, ordering, pagination và các điều kiện nghiệp vụ không?
-- Các tests có thực sự chạm database và bắt đúng loại lỗi không?
-- Có bằng chứng định lượng rằng fetch plan không gây N+1, và hiệu năng nằm trong mức chấp nhận?
-- Khi test thất bại, có đủ thông tin để phân biệt lỗi code, schema, hạ tầng và dữ liệu không?
+- What SQL was actually sent to the database?
+- Does the real schema contain the exact tables, columns, indexes, and constraints?
+- Which changes committed, and which rolled back?
+- Could two concurrent transactions drive inventory negative or overwrite state?
+- Does JPQL respect tenancy, ordering, pagination, and business predicates?
+- Did tests actually hit the database and catch the exact expected error class?
+- Is there quantitative proof that the fetch plan avoids N+1 and latency stays within budget?
+- When a test fails, is there enough detail to separate code, schema, infrastructure, and data bugs?
 
-Bài **“Nghiệm thu bằng bằng chứng SQL, giao dịch và kiểm thử tính đúng”**, thuộc chương **Thực hành tổng hợp** của chủ đề **Data Persistence Relational Access ORM JPA**, hướng dẫn xây dựng một **hồ sơ nghiệm thu có thể truy vết** cho tính năng đặt đơn và giữ tồn kho, từ yêu cầu nghiệp vụ đến Java/JPA, SQL, transactions, database constraints, integration tests và kết quả vận hành.
+This lesson, **"Acceptance Testing with Evidence of SQL, Transactions, and Data Correctness"**, in the **Integrated Practice** chapter of **Data Persistence Relational Access ORM JPA**, builds a **traceable acceptance package** for order placement and stock reservation—from business requirements through Java/JPA, SQL, transactions, database constraints, integration tests, and operational telemetry.
 
-Bài dùng Java 17+, Jakarta Persistence 3.x, PostgreSQL, JUnit 5, Testcontainers và Flyway để minh họa. Các ví dụ Spring Data JPA được đánh dấu riêng. Chúng không bắt buộc người học phải chọn đúng công cụ này: nguyên tắc nghiệm thu áp dụng cho các JPA providers và relational databases khác, với điều chỉnh SQL dialect, locking, transaction manager và ngoại lệ theo thực tế.
+Examples illustrate with Java 17+, Jakarta Persistence 3.x, PostgreSQL, JUnit 5, Testcontainers, and Flyway, with Spring Data JPA sections marked explicitly. You are not locked into these specific tools: the acceptance principles apply across JPA providers and relational databases, adjusting SQL dialects, locking, transaction managers, and exception types accordingly.
 
-**Mục tiêu hoàn thành:** mỗi tiêu chí chấp nhận phải có **một phép kiểm tra phù hợp, bằng chứng đầu ra và kết luận pass/fail**, thay vì chỉ có tuyên bố chung chung.
+**Completion criterion:** every acceptance criterion must pair with **an explicit verification check, captured output evidence, and a clear pass/fail verdict**—never vague hand-waving.
 
 ---
 
-## 1. Nghiệm thu JPA khác kiểm tra ứng dụng khởi động
+## 1. JPA Acceptance Differs from Smoke-Testing Startup
 
-Giả sử chương trình:
+Suppose code runs:
 
 ```java
 PurchaseOrder order = repository.save(newOrder);
@@ -31,34 +31,34 @@ PurchaseOrder order = repository.save(newOrder);
 assertNotNull(order.getId());
 ```
 
-Test pass, nhưng chưa chứng minh:
+The test passes, yet proves none of the following:
 
-1. Order đã commit.
-2. OrderLines đã được ghi.
-3. Inventory đã giảm.
-4. Tất cả thay đổi nằm trong **cùng transaction**.
-5. Một lỗi sau bước ghi inventory khiến cả Order và Inventory rollback.
-6. Cùng `orderNo` không thể bị tạo trùng.
-7. Tenant A không xem được đơn Tenant B.
-8. Cạnh tranh hai requests không bán vượt tồn kho.
-9. Query danh sách không phát N+1.
-10. Lược đồ production có đúng ràng buộc.
+1. Order committed.
+2. OrderLines were inserted.
+3. Inventory decremented.
+4. All writes shared **the same transaction**.
+5. An error after deducting inventory rolls back both Order and Inventory.
+6. Duplicate `orderNo` entries are rejected.
+7. Tenant A cannot read Tenant B's orders.
+8. Two concurrent requests cannot oversell stock.
+9. List queries avoid N+1 selects.
+10. Production schemas enforce all constraints.
 
-ID có thể được cấp trước commit, và `save` có thể chỉ thao tác với persistence context. Do đó **“test xanh” chỉ có ý nghĩa trong phạm vi những gì test đã quan sát thật**.
+IDs can be assigned before commit, and `save` may operate strictly inside the persistence context. Hence **"a green test" proves only what that test genuinely observed**.
 
-## 2. Ba loại bằng chứng tối thiểu
+## 2. Three Minimum Categories of Evidence
 
-Một hồ sơ nghiệm thu nên có ba nhóm chính.
+An acceptance dossier needs three core groups:
 
-| Loại | Cần chứng minh | Ví dụ evidence |
+| Category | What Must Be Proven | Example Evidence |
 | --- | --- | --- |
-| **SQL/schema** | JPA đang chạy SQL đúng, database có cấu trúc đúng | SQL logs có masking, schema catalog, migration history, execution plan |
-| **Giao dịch** | Commit/rollback/visibility/locking đúng | Transaction tests, fresh-context JDBC readback, optimistic conflict |
-| **Tính đúng** | Business invariants và query contract được bảo vệ | JUnit assertions, DB constraints negative tests, reconciliation queries |
+| **SQL / Schema** | JPA emits intended SQL; DB structure matches spec | Masked SQL logs, catalog queries, migration history, execution plans |
+| **Transactions** | Commit, rollback, visibility, and locking work properly | Transaction tests, fresh-context JDBC read-backs, optimistic conflict tests |
+| **Correctness** | Business invariants and query contracts hold | JUnit assertions, negative DB constraint tests, reconciliation queries |
 
-Nhóm thứ tư thường cần thiết trong hệ thống thật là **hiệu năng và vận hành**: SQL count, execution plan, API latency, connection pool, locking và observability.
+A fourth group often essential in production is **performance and operations**: SQL counts, execution plans, API latency, connection pools, lock waits, and observability metrics.
 
-## 3. Dòng truy vết từ yêu cầu tới bằng chứng
+## 3. Traceability Chain from Requirements to Evidence
 
 ```text
 Business requirement
@@ -85,43 +85,43 @@ Evidence: SQL, DB state, assertions, metrics
 PASS / FAIL / BLOCKED with reproducible details
 ```
 
-Một tiêu chí thiếu bằng chứng không nên được tự động đánh dấu pass chỉ vì test khác chạy thành công.
+An unverified criterion must never be marked passed simply because unrelated tests succeeded.
 
-## 4. Nguyên tắc đánh giá bằng chứng
+## 4. Principles for Evaluating Evidence
 
-**Bằng chứng tốt** có những thuộc tính:
+**Good evidence** shares these properties:
 
-- **Gắn một tiêu chí cụ thể:** biết bằng chứng dùng cho AC nào.
-- **Có thể tái lập:** ghi test version, database version và fixture.
-- **Quan sát đúng tầng:** DB constraints bằng DB tests, transaction bằng commit/rollback thật.
-- **Có negative cases:** cố tình tạo điều kiện sai để chứng minh hệ thống từ chối.
-- **Đủ độc lập:** không lấy L1 cache làm đại diện cho committed DB.
-- **Giới hạn rõ:** PostgreSQL-specific behavior không được tuyên bố portable tuyệt đối.
-- **Không lộ dữ liệu nhạy cảm:** che passwords, credentials, PII và payloads không cần thiết.
-- **Có outcome:** expected vs actual, pass/fail, nguyên nhân, người chịu trách nhiệm.
+- **Bound to a specific criterion:** clear which AC-ID it proves.
+- **Reproducible:** records app version, DB version, and fixture ID.
+- **Observed at the right layer:** DB constraints tested at the DB layer; transactions verified across real commit/rollback boundaries.
+- **Includes negative cases:** deliberately provokes invalid input to prove rejection.
+- **Independent:** never confuses L1 cache with committed DB state.
+- **Clearly scoped:** never mislabels PostgreSQL-specific behavior as universally portable.
+- **Scrubbed of sensitive data:** masks passwords, credentials, PII, and unneeded payloads.
+- **Explicit outcome:** expected vs. actual, pass/fail, root cause, owner.
 
-Kết quả “không ném exception” chỉ là một quan sát; nó không mặc nhiên chứng minh đúng nghiệp vụ.
+"No exception thrown" is merely an observation—it never proves business correctness by itself.
 
 ---
 
-## 5. Bối cảnh thực hành: Đặt đơn và giữ tồn kho
+## 5. Practice Context: Order Placement and Stock Reservation
 
-Hệ thống nhiều tenant cho phép khách hàng đặt một sản phẩm theo số lượng. Khi đặt đơn:
+A multi-tenant system lets customers order a quantity of a product. When placing an order:
 
-1. Kiểm tra tenant hợp lệ và product đang tồn tại.
-2. Kiểm tra quantity dương.
-3. Đảm bảo không bán vượt tồn kho.
-4. Giảm `availableQuantity`.
-5. Tạo Order có một OrderLine.
-6. Tính `totalAmount = quantity × unitPrice`.
-7. Đánh dấu Order đã xác nhận.
-8. Commit Order và Inventory **cùng giao dịch**.
-9. Nếu bất kỳ bước nào lỗi, không lưu dữ liệu nửa chừng.
-10. Không cho phép tạo hai Orders cùng `(tenantId, orderNo)`.
+1. Verify valid tenant and existing product.
+2. Verify positive quantity.
+3. Prevent overselling inventory.
+4. Deduct `availableQuantity`.
+5. Create an Order with one OrderLine.
+6. Compute `totalAmount = quantity × unitPrice`.
+7. Mark the Order confirmed.
+8. Commit Order and Inventory in the **same transaction**.
+9. If any step fails, persist zero partial state.
+10. Block creating two Orders sharing `(tenantId, orderNo)`.
 
-Để tập trung vào kiểm thử JPA, ví dụ xử lý **một sản phẩm trên một lần đặt**. Bài tập cuối mở rộng sang nhiều sản phẩm, lock ordering và idempotency ở hệ thống phân tán.
+To keep JPA testing focused, the walkthrough handles **one product per order**. Final exercises expand to multi-product orders, lock ordering, and distributed idempotency.
 
-### Sơ đồ aggregate và lưu trữ
+### Aggregate and Persistence Flow
 
 ```text
 Command: PlaceOrder(tenant, orderNo, inventoryItem, quantity)
@@ -148,75 +148,75 @@ Command: PlaceOrder(tenant, orderNo, inventoryItem, quantity)
           or one rollback
 ```
 
-Inventory và Order là hai aggregate roots khác nhau, nhưng use case này cần một **single local DB transaction** vì cả hai bảng nằm trên cùng primary database và cùng transaction manager. Nếu Inventory là một microservice riêng, không được giả định JPA transaction tự bao phủ HTTP call tới service đó; khi ấy cần workflow saga/outbox/idempotency và một consistency contract khác.
+`InventoryItem` and `PurchaseOrder` are distinct aggregate roots, yet this use case needs a **single local DB transaction** because both tables live in the same primary database under one transaction manager. If Inventory lived in a separate microservice, JPA transactions would never cover HTTP calls—requiring saga/outbox/idempotency workflows and a different consistency contract.
 
-## 6. Business invariants phải viết trước code
+## 6. Write Business Invariants Before Code
 
-Các bất biến định nghĩa rõ:
+Explicit invariants:
 
 - `quantity > 0`.
-- `availableQuantity >= 0` sau mọi committed reservation.
-- Mỗi OrderLine có `quantity > 0` và `unitPrice >= 0`.
-- `totalAmount` bằng tổng Lines với `BigDecimal`.
-- `orderNo` duy nhất trong cùng tenant.
-- `tenantId` của Order và InventoryItem phải trùng.
-- Không sửa Order sau khi state đã `CONFIRMED` nếu workflow không cho phép.
-- Một Order đã commit phải có ít nhất một OrderLine.
-- Order và Inventory debit phải commit/rollback cùng nhau.
-- Những stale updates phải bị phát hiện theo concurrency policy.
-- List/query phải giới hạn tenant và sort ổn định.
+- `availableQuantity >= 0` after every committed reservation.
+- Every OrderLine has `quantity > 0` and `unitPrice >= 0`.
+- `totalAmount` equals the sum of Lines using `BigDecimal`.
+- `orderNo` is unique per tenant.
+- `tenantId` on Order and InventoryItem must match.
+- Prevent mutating `CONFIRMED` Orders when workflows forbid edits.
+- Every committed Order has at least one OrderLine.
+- Order creation and Inventory debit commit or roll back atomically.
+- Stale updates are caught per concurrency policy.
+- Queries/listings enforce tenant scope and deterministic ordering.
 
-**Độ đúng ở tầng Java và integrity trong database bổ trợ nhau.** Validation trước DB giúp báo lỗi dễ hiểu; database UNIQUE, CHECK và FK bảo vệ cả những writers khác ORM.
+**Java-layer correctness and database integrity reinforce each other.** Pre-DB validation yields clear user errors; database `UNIQUE`, `CHECK`, and `FK` constraints protect data even against non-ORM writers.
 
-## 7. Ma trận tiêu chí nghiệm thu mẫu
+## 7. Sample Acceptance Criteria Matrix
 
-| ID | Tiêu chí | Bằng chứng cần có |
+| ID | Criterion | Required Evidence |
 | --- | --- | --- |
-| AC-01 | Đặt đơn hợp lệ tạo Order và Line, giảm Inventory đúng | Commit + JDBC readback cả ba bảng |
-| AC-02 | Quantity không hợp lệ không tạo thay đổi | Domain negative test + DB state |
-| AC-03 | Không đủ tồn kho thì không có Order | Domain failure + rollback readback |
-| AC-04 | Lỗi sau khi trừ tồn kho rollback toàn bộ | Fault injection + two-table reconciliation |
-| AC-05 | OrderNo không trùng trong tenant | UNIQUE catalog + duplicate SQLState test |
-| AC-06 | Hai tenants có thể dùng cùng orderNo | Cross-tenant integration test |
-| AC-07 | Query không lộ Order của tenant khác | JPQL + cross-tenant fixtures |
-| AC-08 | Database FK/CHECK chặn dữ liệu sai | Negative JDBC tests + cause/SQLState |
-| AC-09 | Two concurrent orders không oversell | Lock/concurrency test + final stock invariant |
-| AC-10 | Stale update không ghi đè Order | `@Version` conflict test |
-| AC-11 | List page đúng, sort ổn định | Multi-page fixtures + SQL order/limit evidence |
-| AC-12 | Không có N+1 ngoài budget | SQL count khi N tăng và read DTO |
-| AC-13 | Schema và migrations khớp mappings | Flyway history + schema catalog + Hibernate validate |
-| AC-14 | Query hot nằm trong performance budget | Actual plan, representative workload, latency metrics |
-| AC-15 | Các tests độc lập, CI chạy lặp lại được | Disposable DB + deterministic fixtures |
+| AC-01 | Valid order commits Order, Line, and Inventory deduction | Commit + JDBC read-back across all three tables |
+| AC-02 | Invalid quantity creates zero changes | Domain negative test + DB verification |
+| AC-03 | Insufficient stock creates zero Orders | Domain failure + rollback read-back |
+| AC-04 | Failure after deducting stock rolls back everything | Fault injection + multi-table reconciliation |
+| AC-05 | Unique `orderNo` within tenant | Catalog `UNIQUE` + duplicate SQLState test |
+| AC-06 | Two tenants may share the same `orderNo` | Cross-tenant integration test |
+| AC-07 | Queries never leak another tenant's Orders | JPQL + multi-tenant fixtures |
+| AC-08 | DB `FK`/`CHECK` reject corrupt writes | Direct negative JDBC tests + SQLState |
+| AC-09 | Two concurrent orders never oversell | Concurrency lock test + final stock invariant |
+| AC-10 | Stale updates never overwrite Order | `@Version` conflict test |
+| AC-11 | Paginated lists match deterministic sort | Multi-page fixtures + SQL order/limit evidence |
+| AC-12 | No N+1 outside SQL budget | SQL counts scaling with N + DTO reads |
+| AC-13 | Schema & migrations match mappings | Flyway history + catalog + Hibernate `validate` |
+| AC-14 | Hot queries stay within performance budget | Actual plan, realistic workload, latency metrics |
+| AC-15 | Tests are independent & CI-reproducible | Disposable DB + deterministic fixtures |
 
-AC-14 cần **budget do dự án xác định**. Không tự đặt một SLA chung cho mọi môi trường; một bài thực hành có thể ghi target là giả định và phân biệt rõ với SLO thực tế.
+AC-14 requires a **project-defined budget**. Never invent a universal SLA across all environments; state lab targets as assumptions distinct from real SLOs.
 
-## 8. Định nghĩa điều kiện nghiệm thu trước khi thực hiện
+## 8. Define Acceptance Criteria Upfront Before Implementing
 
-Một mô tả AC nên có cấu trúc:
+Structure each AC spec cleanly:
 
 ```text
 ID: AC-04
-Given: tồn kho item #77 = 5; chưa có orderNo "PO-FAIL"
-When: service đã thay đổi stock trong transaction
-      nhưng gặp lỗi trước commit
-Then: database committed inventory vẫn bằng 5
-      và không có purchase order/line mới
+Given: stock item #77 available = 5; orderNo "PO-FAIL" absent
+When: service deducts stock inside transaction
+      then faults prior to commit
+Then: committed database inventory remains 5
+      and zero new purchase order / order line exists
 Evidence:
   - Test class/method
-  - SQL transaction trace (đã ẩn bind PII)
-  - Independent new-connection readback
-  - Expected/actual values
+  - SQL transaction trace (bind PII masked)
+  - Independent fresh-connection read-back
+  - Expected vs. actual values
 Environment:
   - PostgreSQL version, Hibernate version, migration version
 ```
 
-Tránh mô tả mơ hồ kiểu **“rollback hoạt động”** vì không biết thao tác nào đã được rollback và bằng chứng quan sát ở đâu.
+Avoid vague notes like **"rollback works"** without specifying which writes rolled back and where proof was observed.
 
 ---
 
-## 9. Lược đồ PostgreSQL cho bài thực hành
+## 9. PostgreSQL Schema for the Practice Lab
 
-Ví dụ migration `V1__create_order_inventory.sql`:
+Example migration `V1__create_order_inventory.sql`:
 
 ```sql
 CREATE TABLE inventory_items (
@@ -275,13 +275,13 @@ CREATE INDEX idx_lines_order_id
 ON order_lines(order_id);
 ```
 
-Ràng buộc UNIQUE theo tenant cho phép cùng `order_no` ở hai tenants, nhưng cấm trùng trong một tenant. CHECK tồn kho âm bảo vệ cả khi một writer không đi qua Java business method.
+Tenant-scoped `UNIQUE` permits identical `order_no` across two tenants while blocking duplicates inside one tenant. Inventory `CHECK` guards storage even against non-JPA writers.
 
-Các index là **candidates theo query patterns**; với production cần đọc actual execution plan và write overhead. Không tạo indexes chỉ vì ví dụ đã minh họa.
+Indexes shown are **query-pattern candidates**; inspect actual execution plans and write overhead before shipping indexes blindly.
 
-## 10. Bằng chứng migration cần có
+## 10. Required Migration Evidence
 
-Bằng chứng AC-13 có thể gồm:
+Evidence for AC-13 includes:
 
 ```sql
 SELECT installed_rank, version, description, success
@@ -289,7 +289,7 @@ FROM flyway_schema_history
 ORDER BY installed_rank;
 ```
 
-Và catalog:
+Catalog constraints:
 
 ```sql
 SELECT
@@ -309,7 +309,7 @@ WHERE n.nspname = 'public'
 ORDER BY t.relname, c.conname;
 ```
 
-Kèm:
+And indexes:
 
 ```sql
 SELECT schemaname, tablename, indexname, indexdef
@@ -323,33 +323,33 @@ WHERE schemaname = 'public'
 ORDER BY tablename, indexname;
 ```
 
-Lưu ý: `pg_catalog` và `pg_indexes` là PostgreSQL-specific; `flyway_schema_history` có thể ở schema khác theo config. **Bằng chứng phải lấy trên đúng database/schema nơi ứng dụng đang kết nối**, không phải database test khác tình cờ có table giống tên.
+Note: `pg_catalog` and `pg_indexes` are PostgreSQL-specific, and `flyway_schema_history` may live in a configured schema. **Collect evidence from the exact database and schema the application uses**, never a different local DB holding similarly named tables.
 
-## 11. Hibernate `validate` không kiểm toán toàn bộ schema
+## 11. Hibernate `validate` Does Not Audit the Full Schema
 
-Có thể dùng:
+Setting:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-để provider kiểm tra một số khía cạnh entity mapping và database schema. Nhưng nó thường **không xác minh tất cả**:
+verifies basic table/column mapping alignment, yet normally **skips verifying**:
 
-- CHECK expression.
-- UNIQUE composite rule.
-- FK actions.
+- `CHECK` expressions.
+- Composite `UNIQUE` rules.
+- `FK` referential actions.
 - Partial indexes.
-- Trigger behavior.
-- Collation.
-- Row-level security.
+- Trigger behaviors.
+- Collations.
+- Row-level security policies.
 - Migration history.
 - Sequence state.
 
-Nghiệm thu AC-13 vì vậy cần **Flyway/migration evidence, schema-catalog evidence và targeted behavior tests**. Một startup thành công hoặc `validate` không lỗi chưa đủ.
+Accepting AC-13 therefore demands **Flyway migration history, schema catalog verification, and targeted negative DB behavior tests**—clean startup under `validate` alone is never sufficient.
 
 ---
 
-## 12. Entity `InventoryItem` với optimistic version
+## 12. `InventoryItem` Entity with Optimistic Version
 
 ```java
 package com.example.checkout;
@@ -453,7 +453,7 @@ public class InventoryItem {
 }
 ```
 
-`InsufficientStockException` là một custom unchecked exception. Đối với bài thực hành, có thể định nghĩa:
+Custom unchecked `InsufficientStockException`:
 
 ```java
 package com.example.checkout;
@@ -467,15 +467,15 @@ public class InsufficientStockException
 }
 ```
 
-Trong ứng dụng thật có thể dùng domain error codes thay vì message text để map sang API response.
+Real applications often pair domain error codes alongside messages for API mapping.
 
-### Evidence kỳ vọng
+### Expected Evidence
 
-Khi số lượng hợp lệ, Inventory giảm và version được cập nhật theo provider semantics ở flush/commit. Khi quantity quá lớn, domain method ném lỗi trước khi giảm stock và transaction phải rollback các thay đổi khác trong cùng unit of work.
+With valid quantities, Inventory deducts and `version` increments at flush/commit per provider rules. With excessive quantities, the domain method rejects before mutating stock, and the transaction rolls back all work in the unit.
 
-**`@Version` không thay database CHECK**, và CHECK không tự ngăn lost update nếu một đường ghi bỏ qua locking/version checks.
+**`@Version` never replaces DB `CHECK` constraints**, and `CHECK` alone never stops lost updates when writers skip locking/version checks.
 
-## 13. Entity `PurchaseOrder` là aggregate root
+## 13. `PurchaseOrder` Aggregate Root Entity
 
 ```java
 package com.example.checkout;
@@ -588,9 +588,9 @@ public enum OrderState {
 }
 ```
 
-Ở đây thêm line tính total và root kiểm tra state. Domain invariants còn có thể bao gồm currency, tax, discounts, promotions và rounding policy; với bài tập chúng được giữ đơn giản và **không được suy là logic thanh toán production hoàn chỉnh**.
+Added line calculation and root state validation. Production invoicing adds currency, taxes, discounts, and rounding policies—kept minimal here so never mistake this for complete production billing logic.
 
-## 14. Owned child `OrderLine`
+## 14. Owned Child Entity `OrderLine`
 
 ```java
 package com.example.checkout;
@@ -662,31 +662,31 @@ public class OrderLine {
 }
 ```
 
-`cascade = ALL` và `orphanRemoval = true` được sử dụng vì OrderLine thuộc vòng đời của PurchaseOrder trong mô hình ví dụ. Không áp cascade REMOVE bừa bãi tới Product/Customer/Inventory là các aggregate độc lập.
+`cascade = ALL` and `orphanRemoval = true` match `OrderLine`'s exclusive ownership by `PurchaseOrder`. Never apply cascade `REMOVE` to independent aggregates like `Product`, `Customer`, or `InventoryItem`.
 
-## 15. Lược đồ và entity phải khớp nhưng không phải cùng một thứ
+## 15. Schema and Entities Must Align—Yet Are Not the Same Thing
 
-`@Column(nullable=false)` là metadata ORM; **constraint database phải thật sự tồn tại**. `@Version` cho phép optimistic locking với managed entity writes; **bulk JPQL/native SQL có thể không tự tuân thủ version behavior theo cách thông thường**. `@OneToMany(cascade=ALL)` mô tả lifecycle; SQL FK bảo vệ referential integrity.
+`@Column(nullable=false)` is ORM metadata; **the DB constraint must actually exist**. `@Version` enables managed optimistic locking; **bulk JPQL/native SQL bypasses it unless coded explicitly**. `@OneToMany(cascade=ALL)` models lifecycle ownership; **SQL foreign keys guard referential integrity**.
 
-Một bảng evidence nên thể hiện:
+An evidence mapping table:
 
-| Invariant | Java/JPA | Database |
+| Invariant | Java / JPA | Database |
 | --- | --- | --- |
-| Quantity dương | `reserve`/`OrderLine` constructor | CHECK quantity |
-| Stock không âm | `InventoryItem.reserve` | CHECK available_quantity |
-| Unique orderNo/tenant | Error handling/pre-check tùy chọn | UNIQUE(tenant_id,order_no) |
-| Line phải thuộc Order | Owned child relationship | FK order_id |
-| Version-aware update | `@Version` | version column + provider SQL |
-| Order total hợp lệ | `PurchaseOrder.addLine` | CHECK total nonnegative; test sum invariant |
-| Tenant isolation | Repository predicate/authorization | Tenant fields, optional RLS |
+| Positive quantity | `reserve` / `OrderLine` constructor | `CHECK` on quantity |
+| Non-negative stock | `InventoryItem.reserve` | `CHECK` on `available_quantity` |
+| Unique `orderNo` per tenant | Optional pre-check / error handling | `UNIQUE(tenant_id, order_no)` |
+| Line must belong to Order | Owned child association | `FK order_id` |
+| Versioned update | `@Version` | `version` column + provider SQL |
+| Valid order total | `PurchaseOrder.addLine` | Non-negative `CHECK`; sum invariant tests |
+| Tenant isolation | Repository predicate / authorization | Tenant columns, optional RLS |
 
-Không cố thay thế mọi business invariant bằng CHECK khi invariant đòi đọc nhiều rows; JPA/domain logic và concurrency policy vẫn cần có.
+Never try replacing multi-row invariants solely with `CHECK` constraints; keep domain rules, concurrency locks, and DB checks aligned.
 
 ---
 
-## 16. Application use case: một transaction cho Order và Inventory
+## 16. Application Use Case: One Transaction for Order and Inventory
 
-Một implementation dùng Jakarta Persistence/resource-local transaction boundary do caller sở hữu:
+Implementation using a caller-owned Jakarta Persistence `RESOURCE_LOCAL` transaction boundary:
 
 ```java
 package com.example.checkout;
@@ -705,7 +705,7 @@ public final class OrderPlacement {
         this.clock = Objects.requireNonNull(clock);
     }
 
-    // Caller phải mở transaction trước khi gọi method.
+    // Caller must start an active transaction beforehand.
     public Long place(
             EntityManager em,
             Long tenantId,
@@ -752,19 +752,19 @@ public final class OrderPlacement {
 }
 ```
 
-Điểm thiết kế:
+Design notes:
 
-- Caller có transaction active bao toàn bộ thao tác.
-- `PESSIMISTIC_WRITE` được yêu cầu khi query tồn kho để giảm nguy cơ oversell dưới cạnh tranh.
-- Query luôn chứa `tenantId`.
-- `stock.reserve` kiểm tra và giảm số lượng **trong managed entity**.
-- Order có một child line được cascade persist.
-- `em.flush()` giúp bộc lộ SQL/constraint errors trước khi method trả về, nhưng **chưa phải commit**.
-- Nếu commit fail, caller phải rollback/close context theo contract và không coi ID đã trả là bằng chứng lưu thành công.
+- Caller holds one active transaction wrapping everything.
+- `PESSIMISTIC_WRITE` serializes contended inventory checks and deductions.
+- Query includes `tenantId` scoping.
+- `stock.reserve` enforces and deducts on the **managed entity**.
+- Order persists its child line via cascade.
+- `em.flush()` surfaces SQL/constraint errors before returning—yet **is still not commit**.
+- If commit fails, caller must roll back/close per contract and never treat the returned ID as persisted success.
 
-Trong Spring, caller sẽ là application service `@Transactional`; method trong ví dụ không nên tự mở thêm `EntityManager` không thuộc transaction manager của Spring.
+In Spring, the caller is a `@Transactional` application service sharing the container-managed `EntityManager`.
 
-## 17. Tại sao `flush()` không phải bằng chứng commit?
+## 17. Why Isn't `flush()` Proof of Commit?
 
 Timeline:
 
@@ -783,15 +783,15 @@ SQL: INSERT purchase_orders
 SQL: INSERT order_lines
 SQL: UPDATE inventory_items ...
    │
-   ├── COMMIT   → các rows/stock mới committed
+   ├── COMMIT   → new rows & stock committed
    │
-   └── ROLLBACK → Order/Lines biến mất,
-                  Inventory giữ giá trị cũ
+   └── ROLLBACK → Order & Lines vanish,
+                  Inventory reverts to prior value
 ```
 
-Đối với `IDENTITY`, Hibernate có thể INSERT sớm trong quá trình persist để lấy generated ID. Provider có quyền sắp lịch SQL khác minh họa; **bằng chứng transaction phải xác minh committed outcome**, không dựa vào thứ tự log giả định.
+With `IDENTITY`, Hibernate often runs `INSERT` early during `persist` to obtain generated keys. Providers can reorder SQL differently; **transaction evidence must prove the final committed outcome**, not assumed SQL log order.
 
-## 18. Transaction helper cho kiểm thử RESOURCE_LOCAL
+## 18. Transaction Helper for `RESOURCE_LOCAL` Tests
 
 ```java
 static <T> T inTransaction(
@@ -821,13 +821,13 @@ static <T> T inTransaction(
 }
 ```
 
-Imports liên quan: `jakarta.persistence.*` và `java.util.function.Function`.
+Requires `jakarta.persistence.*` and `java.util.function.Function`.
 
-Helper này bao `commit()` trong vùng catch để lỗi xuất hiện tại transaction completion cũng được cleanup. Nó bắt `Error` trong môi trường kiểm thử để rollback khi JUnit assertion fail bên trong callback; production code có thể có error-handling policy khác. Nếu commit outcome không xác định vì mất kết nối sau khi DB đã commit, không được khẳng định mọi exception luôn đồng nghĩa rollback; trường hợp đó cần idempotency và readback.
+Wrapping `commit()` inside `try/catch` guarantees cleanup even on commit-time errors, and catching `Error` lets JUnit assertion failures inside callbacks roll back test state cleanly. On connection loss during `commit()`, remember outcomes can be unknown—requiring idempotency and read-back reconciliation rather than blind assumptions of rollback.
 
-## 19. Đọc committed state bằng connection độc lập
+## 19. Reading Committed State Over an Independent Connection
 
-Một readback trực tiếp qua JDBC:
+Direct JDBC read-back helper:
 
 ```java
 static int readAvailableStock(
@@ -856,30 +856,30 @@ static int readAvailableStock(
 }
 ```
 
-Imports `javax.sql.DataSource` và `java.sql.*`.
+Import `javax.sql.DataSource` and `java.sql.*`.
 
-Đọc bằng một connection mới trên primary với isolation phù hợp giúp giảm nguy cơ lẫn lộn với JPA first-level cache. Nếu dùng read replica, phải tính replication lag; nếu test đọc trong transaction giữ snapshot cũ, kết quả cũng có thể khác dù writer đã commit.
+Querying over a fresh primary connection under proper isolation eliminates L1 cache masking. Account for replication lag if reading replicas, and avoid reading inside a stale prior snapshot transaction.
 
-## 20. Kết luận nào chỉ cần EntityManager mới, kết luận nào nên dùng JDBC?
+## 20. Fresh `EntityManager` vs. Raw JDBC: Which Should You Use?
 
-| Mục tiêu | Đường quan sát phù hợp |
+| Verification Target | Appropriate Observation Path |
 | --- | --- |
-| JPA mapping có thể load entity sau commit | EntityManager mới |
-| DB row/column committed chính xác | JDBC connection mới |
-| Lazy associations hoạt động | EntityManager còn mở trong test |
-| UNIQUE/FK/CHECK tồn tại | DB negative SQL tests + catalog |
-| L2 cache không che state | JDBC hoặc test cache policy |
-| Commit/rollback service Spring | New transaction/context ngoài outer test transaction |
-| Query list dùng đúng projection | DTO query + SQL capture |
-| Optimistic conflict | Hai EMs, transactions và fresh readback |
+| JPA mapping loads entity post-commit | Fresh `EntityManager` |
+| Exact DB row/column committed values | Fresh JDBC connection |
+| Lazy associations initialize properly | Open test `EntityManager` |
+| `UNIQUE` / `FK` / `CHECK` exist & enforce | Negative JDBC SQL tests + catalog |
+| L2 cache isn't masking real DB state | Raw JDBC or explicit cache policy checks |
+| Spring service commit/rollback boundaries | Fresh transaction/context outside outer test TX |
+| List queries use intended DTO projection | DTO query + SQL capture |
+| Optimistic conflicts | Two EMs, separate TXs, fresh read-back |
 
-Không có nghĩa phải dùng JDBC trong mọi assertion. Chọn đường quan sát tương ứng **đúng điều cần chứng minh**.
+You don't need raw JDBC for every assertion—match observation tools directly to **what must be proven**.
 
 ---
 
-## 21. Setup JUnit 5 + PostgreSQL Testcontainers
+## 21. JUnit 5 + PostgreSQL Testcontainers Setup
 
-Một fixture Java SE:
+Java SE fixture:
 
 ```java
 @Testcontainers
@@ -943,13 +943,13 @@ class CheckoutAcceptanceIT {
 }
 ```
 
-Đoạn code là skeleton cần đặt trong test class, thêm imports `java.time.*`, `java.util.Map`, `jakarta.persistence.*`, JUnit/Testcontainers/Flyway/PostgreSQL datasource. `PGSimpleDataSource` thuộc PostgreSQL JDBC driver. JUnit extension quản lý container static; factory đóng trước container stop.
+Add `java.time.*`, `java.util.Map`, `jakarta.persistence.*`, JUnit, Testcontainers, Flyway, and PostgreSQL datasource (`PGSimpleDataSource`) imports. Close `emf` cleanly before the static container stops.
 
-Cần có `src/test/resources/META-INF/persistence.xml` với persistence unit `checkout-test`, `RESOURCE_LOCAL` và khai báo ba entity `InventoryItem`, `PurchaseOrder`, `OrderLine`. Migration nằm trong classpath `db/migration`.
+Place `src/test/resources/META-INF/persistence.xml` defining persistence unit `checkout-test` (`RESOURCE_LOCAL`) listing `InventoryItem`, `PurchaseOrder`, and `OrderLine`, with Flyway migrations in classpath `db/migration`.
 
-**Không dùng JDBC URL production** để chạy fixture có `DELETE`, `TRUNCATE` hoặc schema creation.
+**Never point destructive fixture cleanups at a production JDBC URL.**
 
-## 22. Persistence unit test tối thiểu
+## 22. Minimal Test Persistence Unit
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -980,13 +980,13 @@ Cần có `src/test/resources/META-INF/persistence.xml` với persistence unit `
 </persistence>
 ```
 
-JDBC connection values được truyền khi bootstrap trong test fixture. Đừng hardcode `localhost:5432` hoặc credential production vào test XML.
+JDBC coordinates are injected programmatically during test bootstrap—never hard-code `localhost:5432` or production secrets into test XML.
 
-Hệ thống dùng Spring Boot thường để Spring sở hữu `DataSource`, `EntityManagerFactory`, Flyway và transaction manager; không tạo factory RESOURCE_LOCAL song song rồi tưởng đã test đúng Spring-managed repository.
+In Spring Boot apps, let Spring wire `DataSource`, `EntityManagerFactory`, Flyway, and the transaction manager rather than spinning up a parallel `RESOURCE_LOCAL` factory that bypasses Spring repositories.
 
-## 23. Dữ liệu fixture phải có định danh rõ
+## 23. Explicitly Identifiable Test Fixtures
 
-Ví dụ seed một StockItem:
+Seed helper:
 
 ```java
 static void seedStock(
@@ -1008,32 +1008,30 @@ static void seedStock(
 }
 ```
 
-Mỗi test nên có dữ liệu riêng hoặc reset đúng phạm vi.
+Give each test isolated data or scoped resets:
 
-Với một test class dùng static container:
+- Shared static containers let test methods share one schema.
+- Clean child tables before parent tables in `@BeforeEach` respecting FKs.
+- Avoid global wipes if running test methods in parallel.
+- Isolate IDs and tenant keys across test methods.
+- Consider per-class or per-test schemas when strong isolation is needed.
 
-- Các methods có thể dùng cùng schema.
-- `@BeforeEach` cleanup phải xét FK child-before-parent.
-- Nếu tests chạy parallel, global cleanup có thể xóa fixture của test khác.
-- Dữ liệu có ID giống nhau không nên rò giữa methods.
-- Có thể dùng database/schema per class hoặc per test nếu cần isolation mạnh.
-
-Không làm một test “pass khi chạy sau test A, fail khi chạy riêng”.
+Never tolerate tests that "pass after Test A, fail when run solo".
 
 ---
 
-## 24. AC-01: Đặt đơn hợp lệ phải commit đồng bộ
+## 24. AC-01: Valid Order Commits Atomically
 
-Given Stock #77 của Tenant #7 có số lượng 10. When đặt quantity=3 với orderNo `ORD-001`. Then:
+Given Tenant #7's Stock #77 with available quantity 10. Place `quantity = 3` under orderNo `ORD-001`. Expect:
 
-- Tồn kho committed còn 7.
+- Committed stock drops to 7.
 - Order `ORD-001` committed.
-- Order có đúng một line quantity=3.
-- Total = 37.50.
-- Order state = CONFIRMED.
-- Order/Line/Inventory nằm trong cùng transaction outcome.
+- Order owns exactly one line with `quantity = 3`.
+- Total = `37.50`.
+- Order state = `CONFIRMED`.
+- Order, Line, and Inventory share the exact same transaction outcome.
 
-Mẫu test:
+Test template:
 
 ```java
 @Test
@@ -1074,16 +1072,14 @@ void placingOrderCommitsOrderLineAndInventory() {
         reader.close();
     }
 
-    // Thêm JDBC assertion đếm đúng 1 line,
-    // order_id = orderId, quantity = 3.
+    // Add JDBC assertion confirming 1 line row where
+    // order_id = orderId and quantity = 3.
 }
 ```
 
-Đoạn test minh họa kết hợp service transaction, JDBC stock readback và fresh JPA context. Phần line assertion phải được triển khai như test statement cụ thể; **không đánh dấu AC-01 pass hoàn toàn nếu chưa kiểm chứng child row**, vì yêu cầu bao cả OrderLine.
+**Never mark AC-01 fully passed until the concrete child-row JDBC assertion is implemented and passing**, since the criterion includes `OrderLine`.
 
-### SQL bằng chứng AC-01
-
-Một tập query kiểm tra trực tiếp:
+### AC-01 Evidence Queries
 
 ```sql
 SELECT id, tenant_id, order_no, state,
@@ -1106,9 +1102,9 @@ WHERE id = 77
   AND tenant_id = 7;
 ```
 
-Không chỉ lưu một screenshot query result. Ghi context fixture (stock trước=10), transaction completion, actual row values và các assertions.
+Capture prior fixture state (stock=10), transaction completion, actual row outputs, and assertions—never just an uncontextualized screenshot.
 
-## 25. AC-02: Quantity không hợp lệ
+## 25. AC-02: Invalid Quantity
 
 ```java
 @Test
@@ -1140,7 +1136,7 @@ void zeroQuantityDoesNotChangeData() {
 }
 ```
 
-`countOrdersByNumber` là test helper dùng parameterized JDBC SQL:
+Parameterized JDBC helper `countOrdersByNumber`:
 
 ```java
 static long countOrdersByNumber(
@@ -1166,11 +1162,11 @@ static long countOrdersByNumber(
 }
 ```
 
-**Một exception duy nhất chưa đủ**; phải kiểm tra dữ liệu cuối cùng không thay đổi ngoài ý định.
+**Checking the exception alone is never enough**; assert zero unintended database side effects afterward.
 
-## 26. AC-03: Không đủ tồn kho
+## 26. AC-03: Insufficient Stock
 
-Given available=2, when đặt quantity=3.
+Given `available = 2`, attempting `quantity = 3`:
 
 ```java
 @Test
@@ -1204,11 +1200,11 @@ void insufficientStockRejectsOrder() {
 }
 ```
 
-Điểm cần phân biệt: invariant Java chặn request trước thay đổi state, nhưng **database CHECK vẫn phải được nghiệm thu độc lập** với đường viết bypass JPA nếu muốn chứng minh storage integrity.
+Java validation stops invalid quantities before SQL runs, so **database `CHECK` constraints must still be verified independently** bypassing JPA.
 
-## 27. AC-04: Fault injection sau trừ tồn kho
+## 27. AC-04: Fault Injection After Deducting Stock
 
-Đây là test atomicity rõ hơn insufficient stock, vì state đã bị sửa trong persistence context trước khi gặp lỗi.
+Tests atomicity more cleanly than insufficient stock because persistence state actually mutates before faulting:
 
 ```java
 static final class SimulatedFailure
@@ -1225,7 +1221,7 @@ void failureAfterStockUpdateRollsBackEverything() {
                 em.find(InventoryItem.class, 80L);
 
             stock.reserve(3);
-            em.flush(); // Gửi UPDATE trong transaction.
+            em.flush(); // Sends UPDATE inside transaction.
 
             throw new SimulatedFailure();
         })
@@ -1238,13 +1234,9 @@ void failureAfterStockUpdateRollsBackEverything() {
 }
 ```
 
-Test này chứng minh `UPDATE inventory` đã flush nhưng không committed. Để nghiệm thu **atomicity giữa Order và Inventory**, nên có fault-injection hook ở một vị trí sau khi cả Order/Line và stock được chuẩn bị, sau đó `flush` và ném exception, rồi assert cả ba bảng không có partial writes.
+Extend with a fault hook after both `PurchaseOrder`/`OrderLine` and `InventoryItem` flush to verify zero partial writes survive across all three tables—using test-only collaborators or interceptors rather than polluting production domain entities with `forceFailure()` flags.
 
-Không nên thêm những hooks kiểu `forceFailure()` vào production domain model vô điều kiện. Có thể dùng test-only orchestration, interceptor hoặc một collaborator injectable để tạo lỗi tại mốc hợp lệ.
-
-## 28. AC-04 nâng cao: rollback sau khi đã flush Order và Line
-
-Một test-only transaction trực tiếp:
+## 28. Advanced AC-04: Rollback After Flushing Order and Line
 
 ```java
 @Test
@@ -1292,15 +1284,13 @@ void flushOfOrderAndStockStillRollsBack() {
 }
 ```
 
-Bằng chứng mạnh hơn cần query `order_lines` theo Order correlation key hoặc ghi nhận SQL INSERT trong test; FK có thể bảo đảm line không còn khi parent rollback, nhưng acceptance report vẫn nên ghi rõ expected/actual.
-
-**Không dùng Java object `order` sau rollback để suy database state**: object vẫn có ID, fields và version cho dù transaction đã rollback.
+Strengthen evidence further by verifying `order_lines` directly too. **Never inspect Java's `order` object post-rollback to infer DB state**—the in-memory object still holds its assigned ID and fields even after database rollback.
 
 ---
 
-## 29. AC-05: UNIQUE theo tenant là ràng buộc database
+## 29. AC-05: Tenant-Scoped `UNIQUE` Must Be Enforced by the Database
 
-Nếu chỉ kiểm tra:
+Pre-checks like:
 
 ```java
 if (!existsOrderNumber(tenantId, orderNo)) {
@@ -1308,26 +1298,24 @@ if (!existsOrderNumber(tenantId, orderNo)) {
 }
 ```
 
-hai concurrent writers có thể cùng thấy chưa tồn tại và cùng insert. Bằng chứng cuối cùng phải là DB UNIQUE constraint.
-
-PostgreSQL:
+allow concurrent inserts to slip through. Proof rests on the database constraint:
 
 ```sql
 CONSTRAINT uq_orders_tenant_no
     UNIQUE (tenant_id, order_no)
 ```
 
-Một phép thử:
+Test steps:
 
-1. Commit `ORD-DUP` Tenant 7.
-2. Thử insert `ORD-DUP` Tenant 7 với ID khác.
-3. Assert UNIQUE-specific failure.
-4. Assert chỉ có một committed Order.
-5. Assert inventory cho lần cố tạo thứ hai không bị trừ sau rollback.
+1. Commit `ORD-DUP` under Tenant 7.
+2. Attempt committing a second `ORD-DUP` under Tenant 7 with a distinct ID.
+3. Assert a `UNIQUE`-specific failure.
+4. Assert only one committed Order exists.
+5. Assert inventory was not deducted by the rolled-back duplicate attempt.
 
-## 30. Phân loại lỗi SQLState thay vì mọi RuntimeException
+## 30. Classify Failures via `SQLState` Instead of Catching Any `RuntimeException`
 
-Helper cho PostgreSQL:
+PostgreSQL helper:
 
 ```java
 static boolean hasSqlState(
@@ -1347,27 +1335,25 @@ static boolean hasSqlState(
 }
 ```
 
-Các SQLStates minh họa:
+Common PostgreSQL SQLStates:
 
-| PostgreSQL SQLState | Ý nghĩa |
+| PostgreSQL SQLState | Meaning |
 | --- | --- |
 | `23505` | Unique violation |
 | `23503` | Foreign-key violation |
 | `23514` | Check violation |
 | `23502` | Not-null violation |
 
-JPA/Spring có thể bọc `SQLException` trong `PersistenceException`, `RollbackException` hoặc `DataIntegrityViolationException`. Khi test DB UNIQUE, assert đúng root cause/constraint name/SQLState theo database, không coi bất kỳ `RuntimeException` là thành công.
+JPA/Spring wraps `SQLException` inside `PersistenceException`, `RollbackException`, or `DataIntegrityViolationException`. Assert exact SQLState/constraint semantics rather than passing on any random `RuntimeException`.
 
-## 31. AC-06: Hai tenants cùng business key
+## 31. AC-06: Two Tenants Sharing the Same Business Key
 
 ```text
 Tenant 7: orderNo ORD-100
 Tenant 8: orderNo ORD-100
 ```
 
-Nếu yêu cầu unique *trong tenant*, cả hai phải được phép.
-
-Nghiệm thu:
+Both must succeed under per-tenant uniqueness:
 
 ```sql
 SELECT tenant_id, order_no, COUNT(*) AS n
@@ -1377,11 +1363,9 @@ GROUP BY tenant_id, order_no
 ORDER BY tenant_id;
 ```
 
-Expected: mỗi tenant đúng một row. Đồng thời thử tạo hai Orders Tenant 7 trùng number, expected UNIQUE error.
+Expect one row per tenant, while inserting a second `ORD-100` inside Tenant 7 throws unique violation `23505`. Multi-tenant fixtures catch overly broad `UNIQUE(order_no)` bugs immediately.
 
-Một UNIQUE trên riêng `order_no` có thể khiến test cross-tenant fail dù cùng dữ liệu của tenant đơn lẻ vẫn chạy tốt; đó là lý do cần fixtures nhiều tenants.
-
-## 32. AC-07: Không rò dữ liệu chéo tenant
+## 32. AC-07: Preventing Cross-Tenant Data Leaks
 
 Repository query:
 
@@ -1397,23 +1381,23 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Test seed Tenant 7 và Tenant 8, cùng order number ở hai tenants. Assertions:
+Seed matching order numbers in both Tenant 7 and Tenant 8. Assert:
 
-- Tenant 7 chỉ nhận Orders của Tenant 7.
-- Tenant 8 chỉ nhận Orders của Tenant 8.
-- ID của Tenant 8 không được trả khi query Tenant 7.
-- Query theo ID không dùng mỗi `findById(id)` rồi quên tenant/authorization nếu application policy yêu cầu tenant-scoped access.
-- Không dùng empty list làm pass giả cho `allMatch`: phải seed ít nhất một row tenant hợp lệ.
+- Tenant 7 receives strictly Tenant 7 Orders.
+- Tenant 8 receives strictly Tenant 8 Orders.
+- Tenant 8 IDs never appear under Tenant 7 queries.
+- Point lookups (`findById`) always enforce tenant/authorization scoping too.
+- Never pass `allMatch` over an accidentally empty list—assert non-empty expected results.
 
-**Index tối ưu không bao giờ là lý do bỏ điều kiện tenant.** Tenant scoping ở repository là defense-in-depth; authorization có thể còn phụ thuộc user/role/RLS.
+**Index considerations never excuse dropping tenant predicates.** Repository scoping gives defense in depth alongside role checks or DB RLS.
 
 ---
 
-## 33. AC-08: Kiểm thử DB CHECK độc lập với Java validation
+## 33. AC-08: Testing DB `CHECK` Constraints Independently of Java Validation
 
-Nếu `InventoryItem.reserve` đã chặn stock âm, test đó **không chứng minh CHECK(available_quantity >= 0)** thật sự tồn tại.
+Because `InventoryItem.reserve` rejects negative stock in Java, tests going only through JPA never exercise `CHECK (available_quantity >= 0)`.
 
-Dùng JDBC trong disposable test DB:
+Run a raw JDBC negative test against a disposable DB:
 
 ```java
 @Test
@@ -1446,11 +1430,9 @@ void databaseCheckRejectsNegativeInventory()
 }
 ```
 
-Trong PostgreSQL, CHECK được kiểm tra khi statement thực thi theo schema ví dụ. Với constraints deferred ở DB khác, lỗi có thể xuất hiện khi commit. Test rollback/connection autocommit cần thiết kế phù hợp.
+Run strictly against disposable test databases—**never run intentional corrupt writes against production**.
 
-Dùng test database riêng. **Không cố tình UPDATE dữ liệu sai trên production** để kiểm tra CHECK.
-
-## 34. AC-08: Kiểm thử FK OrderLine độc lập
+## 34. AC-08: Independent `OrderLine` Foreign-Key Test
 
 PostgreSQL:
 
@@ -1461,33 +1443,21 @@ INSERT INTO order_lines(
 VALUES (9999999, 'SKU-MISSING', 1, 12.50);
 ```
 
-Expected: foreign-key violation nếu Order ID không tồn tại.
+Verify SQLState `23503`, zero orphan lines persisted, FK present and validated in catalog, and never leave constraints disabled after test scripts.
 
-Để thành integration test mạnh:
+## 35. AC-08: `NOT NULL` and Type-Precision Checks
 
-- Chọn ID chắc chắn vắng mặt trong disposable DB.
-- Assert SQLState `23503`.
-- Assert không có committed orphan line.
-- Kiểm tra FK được khai báo và validated trong catalog.
-- Không vô hiệu FK trong setup/cleanup rồi quên bật lại.
+Verify:
 
-Một OrderLine tạo qua JPA có `@ManyToOne` đúng vẫn có thể không chứng minh FK database có thật nếu chưa thử invalid FK.
+- `tenant_id` non-null.
+- `order_no` non-null and bounded to `VARCHAR(64)`.
+- `quantity` positive.
+- `total_amount` non-negative.
+- `NUMERIC(14,2)` preserves scale and precision cleanly.
+- `state` constrained to valid values.
+- `created_at` preserves consistent UTC/timezone types.
 
-## 35. AC-08: Test NOT NULL và giới hạn kiểu
-
-Nghiệm thu dữ liệu đầu vào:
-
-- `tenant_id` không null.
-- `order_no` không null và không vượt `VARCHAR(64)`.
-- `quantity` dương.
-- `total_amount` không âm.
-- `NUMERIC(14,2)` giữ precision/scale theo contract.
-- `state` nằm trong allowed set.
-- `created_at` dùng timezone/time type thống nhất.
-
-Không chuyển money sang `double` để “test dễ hơn”. Trong Java dùng `BigDecimal` và so sánh theo business numeric semantics.
-
-Ví dụ:
+Never convert monetary amounts to `double` for convenience—compare `BigDecimal` values cleanly:
 
 ```java
 assertEquals(
@@ -1498,99 +1468,82 @@ assertEquals(
 );
 ```
 
-Nếu nghiệp vụ yêu cầu đúng scale, bổ sung assertion scale; nếu dữ liệu có currency, tổng tiền cần currency consistency và rounding rule rõ.
+Check scale and currency/rounding rules explicitly when required by domain contracts.
 
 ---
 
-## 36. AC-09: Hai requests không được oversell
+## 36. AC-09: Two Concurrent Requests Must Never Oversell
 
-Given available stock = 5.
+Given `available = 5`:
 
 ```text
 Request A: reserve 4
 Request B: reserve 4
 ```
 
-Sau hai transactions cạnh tranh, chỉ một request được commit thành công. Expected final stock = 1, không bao giờ = -3.
+Only one request may commit; final stock must equal `1` (never `-3`, and never two confirmed Orders off one deduction).
 
-Nếu cả hai đọc `5` trước khi update bằng logic không có locking/version:
+Use `PESSIMISTIC_WRITE` on the inventory row to serialize read–check–write inside the transaction, verified on the real target database for lock behavior, timeouts, deadlocks, and isolation semantics.
 
-```text
-A reads 5
-B reads 5
-A writes 1
-B writes 1
-```
+## 37. Concurrency Tests Require Explicit Coordination, Not `sleep`
 
-có thể xảy ra **lost update** hoặc hai orders cùng confirm dù kho chỉ giảm một lần.
+Use:
 
-Ví dụ dùng `PESSIMISTIC_WRITE` trên stock row, giúp serialize đoạn đọc-kiểm tra-ghi trong **cùng transaction**. Tuy nhiên lock behavior, timeout, deadlock, transaction isolation và vendor SQL cần được xác minh với database thật.
+- Two separate `EntityManager`s / physical connections.
+- Two separate transactions.
+- A barrier (`CountDownLatch` / `CyclicBarrier`) aligning concurrent start.
+- `ExecutorService` and bounded `Future.get` timeouts.
+- Explicit expected outcome classification.
+- Fresh committed DB read-backs.
+- Reliable thread/connection cleanup.
 
-## 37. Test concurrency cần điều phối thực, không dựa vào sleep
+Never share one non-thread-safe `EntityManager` across threads, and never replace barriers with flaky `Thread.sleep(500)`.
 
-Dùng:
-
-- Hai independent EntityManagers.
-- Hai transactions.
-- Một barrier để hai worker bắt đầu gần nhau.
-- `ExecutorService` và `Future` với timeout.
-- Định nghĩa expected outcomes.
-- Readback committed DB state cuối cùng.
-- Cleanup mọi thread/connection.
-
-Không dùng một `EntityManager` static chia sẻ giữa threads; EntityManager không thread-safe. Không dùng `Thread.sleep(500)` thay barrier rồi mặc định thứ tự luôn ổn định trên CI.
-
-## 38. Pseudocode kiểm thử không oversell
+## 38. Anti-Oversell Test Pseudocode
 
 ```java
-// Setup: stock #90 có available=5.
-// Dùng hai threads với EntityManagers/transactions riêng.
+// Setup: stock #90 available = 5.
+// Two worker threads with independent EntityManagers/transactions.
 //
-// Barrier giải phóng hai requests cùng thời điểm.
-// Request A gọi place(..., "ORD-A", qty=4).
-// Request B gọi place(..., "ORD-B", qty=4).
+// Barrier releases both workers simultaneously.
+// Request A invokes place(..., "ORD-A", qty=4).
+// Request B invokes place(..., "ORD-B", qty=4).
 //
-// Đợi cả hai Future kết thúc với timeout.
+// Await both Futures with bounded timeout.
 //
 // Assert:
-// - exactly one successful commit
-// - other result is InsufficientStockException
-//   hoặc một lỗi concurrency được policy cho phép
-// - stock #90 committed available = 1
-// - exactly one committed Order (A hoặc B)
-// - no orphan OrderLines
-// - no database CHECK violation được bỏ qua
+// - exactly one commit succeeded
+// - peer threw InsufficientStockException
+//   (or an approved concurrency conflict per policy)
+// - committed stock #90 available = 1
+// - exactly one committed Order (A or B, never both)
+// - zero orphan OrderLines
+// - zero suppressed DB CHECK failures
 ```
 
-**Tại sao là pseudocode?** Concurrency harness phải gắn với transaction helper và executor của dự án, có barrier/timeout/cleanup phù hợp. Không nên giả vờ một đoạn không có coordination đầy đủ là integration test runnable.
+Pair with your project's real transaction helper, executor, latches, and cleanup. Always check **final committed DB state** (Order counts AND stock), not exception counts alone—a buggy transaction could commit Order B before throwing an unrelated error.
 
-Nghiệm thu cần kiểm tra **kết quả cuối DB**, không chỉ số exceptions: một bug có thể trả một lỗi cho B nhưng đã commit Order B trước đó.
-
-## 39. Lock ordering khi Order có nhiều products
-
-Nếu mở rộng sang nhiều `InventoryItem`:
+## 39. Lock Ordering for Multi-Product Orders
 
 ```text
 Transaction A locks product 10 then 20
 Transaction B locks product 20 then 10
 ```
 
-có thể gây deadlock. Một chiến lược là lock tất cả inventory items theo thứ tự khóa ổn định:
+deadlocks easily. Mitigate by sorting all inventory IDs ascending before locking:
 
 ```text
 Sort inventory IDs ascending
 Lock 10, then 20, then 30
 Validate all quantities
-Apply all reservations
+Deduct all reservations
 Persist Order and Lines
 Commit
 ```
 
-Nhưng không đảm bảo tuyệt đối không deadlock vì database còn locks khác và query optimizer có thể chọn order riêng. Cần integration tests, deadlock handling và retry policy có giới hạn; không kéo transaction dài xuyên network calls.
+Keep deadlock detection and bounded retries ready (since DB index/FK locks can still cycle), and never hold row locks across network calls.
 
-## 40. Atomic SQL update là một phương án khác
-
-Trong một số use cases, thay vì read-then-lock có thể dùng conditional update:
+## 40. Atomic Conditional SQL `UPDATE` as an Alternative
 
 ```sql
 UPDATE inventory_items
@@ -1601,54 +1554,40 @@ WHERE id = :id
   AND available_quantity >= :qty;
 ```
 
-Nếu affected rows = 1, reservation thành công; nếu = 0, không có stock đủ hoặc item không đúng tenant.
+Affected rows `== 1` proves reservation; `0` means insufficient stock, missing row, or wrong tenant.
 
-Nhưng cần hiểu:
-
-- Đây là SQL-native/bulk update, không gọi `InventoryItem.reserve` domain method.
-- Không tự đồng bộ mọi managed entity trong L1.
-- Phải cập nhật/check version đúng với concurrency strategy.
-- Trigger/audit/domain events cần thiết kế riêng.
-- Update và persist Order phải nằm trong cùng transaction.
-- Nghiệm thu phải chứng minh affected row count/rollback và event integrity.
-
-Không coi native SQL là một “cách miễn phí” thay mọi domain invariants.
+Remember trade-offs:
+- Bypasses `InventoryItem.reserve()` and ORM callbacks.
+- Leaves L1 persistence contexts stale.
+- Must increment/check `version` explicitly.
+- Order creation and inventory update must still share one transaction.
+- Verify affected row handling and rollback atomically in tests.
 
 ---
 
-## 41. AC-10: Optimistic locking trên Order
+## 41. AC-10: Optimistic Locking on `PurchaseOrder`
 
-Với:
-
-```java
-@Version
-private Long version;
-```
-
-khi hai contexts đọc cùng Order version 0:
+Given `@Version private Long version;`:
 
 ```text
 EM A reads Order v0
 EM B reads Order v0
 
-A changes state, commits → DB version v1
-B changes stale state, flush/commit → conflict
+A mutates and commits -> DB version becomes v1
+B mutates stale state and flushes/commits -> conflict
 ```
 
-Bằng chứng cần:
+Evidence needed:
+- Generated SQL `UPDATE` includes the `version` predicate.
+- One writer commits cleanly.
+- The stale writer throws an optimistic conflict.
+- Winner's committed state stays intact.
+- Zero partial writes or loser outbox events survive.
+- Any retry reloads state in a fresh context.
 
-- Generated SQL UPDATE có version predicate tương ứng.
-- Một transaction thành công.
-- Một transaction thất bại optimistic conflict.
-- Committed Order giữ state của winner.
-- Không có ghi một phần/outbox event của loser.
-- Retry (nếu có) dùng context mới, reload state.
+Presence of `@Version` annotation alone proves nothing without exercising stale concurrent updates.
 
-Một test chỉ check `@Version` annotation tồn tại không chứng minh provider thực thi optimistic version check.
-
-## 42. Cách kiểm tra stale update
-
-Một skeleton:
+## 42. Skeleton for Testing Stale Updates
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -1664,9 +1603,8 @@ try {
     PurchaseOrder b =
         emB.find(PurchaseOrder.class, orderId);
 
-    // Chuẩn bị operation thay đổi một managed
-    // field hợp lệ qua domain method.
-    // A commit trước; B giữ version cũ.
+    // Invoke a valid domain mutation on both managed
+    // instances; commit A first while B keeps stale version.
 
     emA.getTransaction().commit();
 
@@ -1690,29 +1628,26 @@ try {
 }
 ```
 
-Đây là **skeleton**, chưa đầy đủ để pass vì còn thiếu thay đổi field hợp lệ để trigger UPDATE. Khi hoàn thiện, phải xác minh specific `OptimisticLockException` (hoặc wrapper/cause phù hợp) và committed state. Một test generic `RuntimeException` không đạt AC-10 nếu exception thực chất là missing table hay connection failure.
+Notice this is a skeleton—add valid mutations on a mutable state (such as a `DRAFT` order) and assert specific `OptimisticLockException` / Spring conflict semantics (never generic `RuntimeException` that could pass on a missing table).
 
-Nếu domain model không cho sửa Order đã CONFIRMED, seed một DRAFT Order hoặc dùng use case state transition hợp lệ để tạo hai stale writers.
+## 43. When Is `@Version` Insufficient on Its Own?
 
-## 43. Khi nào `@Version` không tự đủ?
-
-Các trường hợp cần chú ý:
-
+Watch out for:
 - Bulk JPQL `UPDATE`/`DELETE`.
-- Native SQL writes.
-- Child collection changes không bump root version theo kỳ vọng.
-- External writer không kiểm tra version.
-- Retry cùng stale object mà không reload.
-- HTTP request sử dụng version cũ nhưng service bỏ qua expected version.
-- Transaction isolation/conflict semantics khác theo engine.
+- Native SQL updates.
+- Child collection edits not bumping root versions.
+- External unversioned DB writers.
+- Reusing stale detached entities on retry without reloading.
+- Web APIs ignoring client `expectedVersion` from `GET`.
+- Engine-specific isolation serialization conflicts.
 
-Đối với một aggregate có nhiều child rows, nghiệm thu phải xác minh mọi thay đổi ảnh hưởng invariant có được bảo vệ concurrency đúng như contract, chứ không suy từ một field annotation.
+Verify aggregate-wide concurrency guarantees end-to-end rather than assuming one annotation covers every path.
 
 ---
 
-## 44. AC-11: JPQL list đúng và sort ổn định
+## 44. AC-11: Accurate JPQL Listings and Deterministic Sorting
 
-API list Orders:
+Order summary projection:
 
 ```java
 public record OrderSummary(
@@ -1742,30 +1677,24 @@ List<OrderSummary> page = em.createQuery(
 .getResultList();
 ```
 
-Đây là DTO projection, không cần materialize OrderLines. `id` làm tie-breaker khi `createdAt` trùng, giúp sort deterministic với dataset không đổi.
+Verifications:
+- Seed ≥ 25 Orders in Tenant 7 and ≥ 5 in Tenant 8.
+- Give multiple Orders identical `createdAt` values to exercise the `id DESC` tie-breaker.
+- Fetch pages of size 10 and match exact expected ID sequences.
+- Zero duplicates/gaps on static fixtures; zero Tenant 8 leaks.
+- Inspect generated SQL `ORDER BY` and `LIMIT`/`OFFSET`.
+- Zero collection `FETCH JOIN`s distorting pagination.
 
-Test:
+## 45. Distinct Acceptance Criteria for Offset vs. Keyset Pagination
 
-- Seed ≥ 25 Orders Tenant 7.
-- Seed ≥ 5 Orders Tenant 8.
-- Cho nhiều Orders cùng `createdAt`.
-- Lấy các pages size 10.
-- So expected order IDs từ fixture.
-- Không duplicates/missing IDs trên dataset tĩnh.
-- Không có Tenant 8 trong kết quả Tenant 7.
-- Truy vấn `ORDER BY` và `LIMIT/OFFSET` đúng trên SQL generated.
-- Không dùng collection FETCH JOIN làm phá pagination.
-
-## 45. Offset và keyset có tiêu chí riêng
-
-Deep OFFSET có thể chậm dù index đúng:
+Deep `OFFSET`:
 
 ```java
 query.setFirstResult(200_000);
 query.setMaxResults(20);
 ```
 
-Nếu use case cần duyệt tuần tự nhiều pages, keyset pagination có thể phù hợp:
+degrades even with indexes. Keyset pagination:
 
 ```sql
 WHERE tenant_id = :tenantId
@@ -1780,51 +1709,38 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size;
 ```
 
-Nghiệm thu phải test:
+Verify cursors preserve tenant/filter/sort context, never skip/duplicate ties, handle nullable sort keys if present, protect internal cursor data, and use aligned indexes. Never conflate offset page-jumping with keyset next-cursor semantics.
 
-- Cursor mang tenant/filter/sort scope.
-- Không trùng/mất dữ liệu trên dataset tĩnh.
-- Behavior khi inserts/updates diễn ra giữa pages được định nghĩa.
-- NULL sort fields được xử lý.
-- Không gắn dữ liệu nhạy cảm vào cursor không được bảo vệ.
-- Query plan phù hợp index.
+## 46. AC-12: Quantifying N+1 Avoidance via SQL Counts
 
-Không tự coi keyset và offset semantics là tương đương hoàn toàn: keyset không tự hỗ trợ nhảy thẳng tới page N.
-
-## 46. AC-12: N+1 phải được đo bằng SQL count
-
-Một test tạo 1, 10, 30 Orders với Customers khác nhau:
+Measuring across `N = 1, 10, 30` orders with distinct customers:
 
 ```text
-N=1  → 2 SQL
-N=10 → 11 SQL
-N=30 → 31 SQL
+Naive lazy mapping:
+N=1  -> 2 SQL
+N=10 -> 11 SQL
+N=30 -> 31 SQL
+
+Fixed DTO projection / to-one JOIN FETCH:
+N=1  -> 1 SQL
+N=10 -> 1 SQL
+N=30 -> 1 SQL
 ```
 
-đây là dấu hiệu có thể xảy ra N+1 khi mapper gọi `order.getCustomer()` và từng Customer được lazy-load.
+Use target SQL budgets realistic for your endpoint (including pagination counts where needed) while verifying payload size and latency.
 
-Sau khi chuyển sang DTO projection hoặc to-one JOIN FETCH phù hợp:
+### Preventing False SQL-Count Passes
 
-```text
-N=1  → 1 SQL
-N=10 → 1 SQL
-N=30 → 1 SQL
-```
+- Seed fixtures in a prior committed transaction.
+- Clear/close EMs before starting measurements.
+- Measure across both repository call AND DTO mapping/serialization.
+- Ensure L1/L2 caches stay controlled cleanly.
+- Isolate JDBC counters per test instead of reading polluted parallel global `Statistics`.
+- Assert DTO field accuracy alongside SQL counts.
 
-đây là một mục tiêu test có thể kiểm chứng cho một query shape cụ thể, **không phải bảo đảm mọi ứng dụng chỉ cần đúng một SQL**. Thêm count query cho pagination hoặc lookup khác có thể hợp lệ. Nghiệm thu cần đặt SQL-count budget theo use case và xem cả rows/bytes/latency.
+## 47. Capturing Sanitized SQL Evidence
 
-### Cách tránh test SQL count pass giả
-
-- Seed fixtures trong transaction khác.
-- Clear/close EntityManager trước khi đo.
-- Bắt đầu counter trước repository call và mapper/serialization.
-- Không để L1/L2 cache làm các extra SQL biến mất không chủ ý.
-- Tránh test song song cập nhật shared Hibernate Statistics counter.
-- Xác minh output DTO fields đúng, không chỉ số SQL.
-
-## 47. SQL logging cho bằng chứng
-
-Có thể thu SQL với datasource-proxy/P6Spy, Hibernate SQL logging hoặc tracing tại JDBC layer. Bản evidence cần:
+Record real measurements captured via DataSource proxies / P6Spy / Hibernate logs:
 
 ```text
 AC-ID: AC-12
@@ -1838,36 +1754,17 @@ Captured at: test execution ...
 Result: PASS/FAIL
 ```
 
-Các giá trị cụ thể phải được đo từ test thật; không dùng “Observed 1” như con số mặc định trong báo cáo thực tế.
+Populate only measured values from actual runs—never pass illustrative targets off as observed run outputs.
 
 ---
 
-## 48. Generated SQL là bằng chứng kỹ thuật quan trọng
+## 48. Generated SQL Is Essential Technical Evidence
 
-JPQL:
+Source JPQL alone hides runtime behavior triggered by `@EntityGraph`, `EAGER` links, Hibernate filters, dialect pagination, SQL casts, extra lazy selects, version predicates, and JDBC batching. Capture **real generated SQL** alongside **masked bind types/values**.
 
-```java
-"SELECT o FROM PurchaseOrder o " +
-"WHERE o.tenantId = :tenantId"
-```
+## 49. Recognizing Transaction Paths from SQL Traces
 
-không cho thấy toàn bộ những thứ database thực thi nếu có:
-
-- EntityGraph.
-- EAGER associations.
-- Multi-tenancy/soft-delete filters.
-- Dialect pagination.
-- SQL casts.
-- Additional selects.
-- Lazy association access sau repository call.
-- Provider-generated version updates.
-- Batch insert/update statements.
-
-Một bằng chứng đúng cần chỉ ra **SQL generated thực tế** và **bind types/values đã được masking phù hợp**, không chỉ ảnh chụp JPQL source.
-
-## 49. Nhận diện SQL DML chứng minh transaction path
-
-Một trace minh họa:
+Expected semantic trace for order placement:
 
 ```text
 BEGIN
@@ -1880,9 +1777,7 @@ UPDATE inventory_items
 COMMIT
 ```
 
-Đây là **trace kỳ vọng về semantics**, không phải thứ tự SQL bắt buộc trên mọi provider. Lúc triển khai, capture statement list thật.
-
-Đối với rollback:
+Rollback trace:
 
 ```text
 BEGIN
@@ -1890,41 +1785,19 @@ BEGIN
 ROLLBACK
 ```
 
-Trace SQL cho thấy activity, nhưng **nghiệm thu outcome vẫn cần readback** vì log có thể thiếu transaction completion, bị sampling hoặc không bao gồm connection của reader.
+SQL traces document activity, yet **fresh DB read-backs remain mandatory** since logs can be sampled or truncated prior to commit/rollback.
 
-## 50. Vì sao rollback SQL trace chưa đủ?
+## 50. Why Rollback SQL Traces Alone Are Insufficient
 
-Một log có `ROLLBACK` có thể thuộc connection khác với INSERT mà bạn đang nghĩ. Bằng chứng mạnh cần:
+A `ROLLBACK` log entry might come from another pooled connection. Always correlate logs with test/correlation IDs, session/transaction IDs, application exceptions, and fresh multi-table DB read-backs.
 
-- Correlation ID/test ID.
-- Transaction/session ID khi có.
-- DML nằm trên đúng connection/transaction.
-- Application exception cause.
-- Fresh DB readback sau completion.
-- Kết quả cả các bảng liên quan.
-- Isolation/read routing rõ.
+## 51. Parameter Binding and Type Fidelity
 
-Không gắn kết hai log lines chỉ vì timestamps gần nhau.
-
-## 51. SQL parameter binding và type correctness
-
-Sau upgrade JDBC driver/ORM, kiểu bind có thể thay đổi:
-
-- Enum ORDINAL vs STRING.
-- `Instant` ↔ TIMESTAMP/TIMESTAMPTZ.
-- `BigDecimal` precision/scale.
-- UUID/JDBC type.
-- JSON/array types.
-- String length/collation.
-- Null typed parameters.
-
-Một SQL query vẫn chạy nhưng cast trên indexed column có thể làm query plan kém. Nghiệm thu phải xem **kiểu dữ liệu và hiệu quả query**, không chỉ kết quả một fixture nhỏ.
-
-Không nối input vào JPQL/SQL string thay `setParameter`: vừa tạo injection risk vừa làm plan reuse khó đo.
+Driver or ORM upgrades can subtly shift enum bindings (`ORDINAL` vs. `STRING`), `Instant` timestamps, `BigDecimal` scales, UUIDs, arrays/JSON, collations, or typed nulls—degrading query plans via implicit casts on indexed columns. Bind every parameter explicitly (never concatenate SQL strings) and check actual parameter types in logs/plans.
 
 ---
 
-## 52. AC-14: Execution plan là một bằng chứng, không phải mục tiêu duy nhất
+## 52. AC-14: Execution Plans as Evidence
 
 PostgreSQL:
 
@@ -1938,33 +1811,18 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Ghi:
+Capture scan type, index name, estimated vs. actual rows, filtered rows, buffer hits/reads, sorts/spills, planning/execution times, dataset scale, and warm vs. cold state. Never force "must see Index Scan" if a Seq Scan on a tiny table genuinely outperforms it. Remember `EXPLAIN ANALYZE` executes the statement—never run it carelessly over destructive DML on production.
 
-- Scan type và index name nếu có.
-- Actual vs estimated rows.
-- Rows removed by filter.
-- Buffers hit/read.
-- Sort, spills, memory.
-- Planning/execution time.
-- Query parameters.
-- Dataset size/distribution.
-- Cache warm/cold state.
-- Concurrency và lock waits bên ngoài plan.
+## 53. Indexes for Listing Queries
 
-Một Seq Scan có thể tối ưu cho bảng nhỏ; một Index Scan quét hàng triệu entries có thể chậm. **Không assert “phải có Index Scan” như tiêu chí cuối cùng** nếu latency và resources tốt hơn với plan khác.
-
-`EXPLAIN ANALYZE` thực thi statement; không vô ý chạy với destructive DML trên production.
-
-## 53. Index cho list query
-
-JPQL:
+For:
 
 ```java
 "WHERE o.tenantId = :tenantId " +
 "ORDER BY o.createdAt DESC, o.id DESC"
 ```
 
-Index candidate:
+candidate PostgreSQL index:
 
 ```sql
 CREATE INDEX idx_orders_tenant_created_id
@@ -1975,48 +1833,30 @@ ON purchase_orders(
 );
 ```
 
-Nó phù hợp ý tưởng equality tenant trước sort columns.
+Evaluate additional selective predicates (such as `state`) carefully against write overhead and plan stats rather than creating redundant index permutations.
 
-Nếu query thêm `status = :status` và lọc thường xuyên theo status, index candidate khác có thể là:
+## 54. Tying Latency Budgets to Realistic Workloads
 
-```sql
-CREATE INDEX idx_orders_tenant_status_created_id
-ON purchase_orders(
-    tenant_id, state, created_at DESC, id DESC
-);
-```
-
-Đây là PostgreSQL candidate, phải cân nhắc workload/tần suất writes và query không lọc state. Không tạo mọi combination indexes chỉ để bảng evidence dài hơn.
-
-## 54. Latency budget phải gắn với workload
-
-Một mẫu định nghĩa giả định:
+Example specification template:
 
 ```text
 GET /orders:
-  Dataset ≥ 1 million Orders
-  Tenant size distribution đại diện
-  Concurrency 20 clients
-  Request size 20
-  P95 target = do dự án quyết định
-  SQL count budget = do dự án quyết định
-  DB CPU/IO budget = đo cùng baseline
+  Dataset >= 1 million Orders
+  Representative tenant skew distribution
+  Concurrency: 20 clients
+  Page size: 20
+  P95 target = project-defined
+  SQL count budget = project-defined
+  DB CPU/IO budget = measured against baseline
 ```
 
-Không bịa P95 “đã đạt” khi chưa có đo thực tế. Nghiệm thu performance cần:
-
-- Baseline trước thay đổi.
-- Benchmark ở dữ liệu đại diện.
-- Same SQL parameters và behavior.
-- Tài nguyên DB/CPU/IO/heap.
-- P95/P99, throughput và error rate.
-- Multiple runs, không chỉ một lần.
+Never fabricate P95 numbers—capture multi-run baselines on representative volume with matched parameters and resource monitoring.
 
 ---
 
-## 55. Transaction outcome sau `@Transactional` trong Spring
+## 55. Spring `@Transactional` Transaction Outcomes
 
-Nếu application dùng Spring:
+Spring service wrapper:
 
 ```java
 @Service
@@ -2050,153 +1890,57 @@ public class CheckoutService {
 }
 ```
 
-Ví dụ giả định `OrderPlacement` được cấu hình thành Spring bean và `EntityManager` được inject theo cơ chế Spring/JPA phù hợp (thường `@PersistenceContext`). Mã được gọi qua Spring proxy để transaction interceptor hoạt động.
+**Acceptance point:** Spring commits after the service method body exits via the AOP proxy; test through the real Spring proxy (avoiding self-invocation) and verify committed rows from a fresh context/transaction afterward.
 
-**Điểm nghiệm thu:** transaction Spring commit sau khi body service method hoàn tất; một `flush` trong service không chứng minh commit. Gọi service qua proxy và đọc lại bằng context/transaction mới. Tránh self-invocation làm bypass `@Transactional` trong proxy-based mode.
+## 56. `@DataJpaTest` Does Not Test Commits by Default
 
-## 56. `@DataJpaTest` không mặc nhiên kiểm tra commit thật
+Because `@DataJpaTest` rolls back each test transaction automatically, `save` + `findById` passes without ever committing. To prove commit semantics, end the test transaction explicitly (`TestTransaction.flagForCommit(); TestTransaction.end();`), use `TransactionTemplate` with `NOT_SUPPORTED`, or write service integration tests without an outer `@Transactional`, followed by fresh read-backs—while cleaning up committed rows so tests stay isolated.
 
-Spring Boot `@DataJpaTest` thường dùng test-managed transaction và rollback sau mỗi test. Một test:
+## 57. `REQUIRES_NEW` and Test Cleanup
 
-```java
-@Test
-void saveWorks() {
-    repository.save(order);
-    assertTrue(repository.findById(id).isPresent());
-}
-```
+An inner `REQUIRES_NEW` transaction commits independently and survives an outer test rollback—requiring explicit verification, separate cleanup, and schema isolation. Conversely, accidentally putting `REQUIRES_NEW` inside an Order+Inventory flow breaks AC-01/AC-04 atomicity.
 
-có thể pass mà không có commit.
+## 58. Checked Exceptions and Spring Rollback Rules
 
-Khi tiêu chí là committed state, dùng:
-
-- `TestTransaction.flagForCommit(); TestTransaction.end();` khi đang ở active test-managed transaction, hoặc
-- `TransactionTemplate` ngoài outer test transaction, hoặc
-- Service integration test không có outer `@Transactional` test method.
-
-Sau đó dùng new transaction/context hoặc JDBC primary readback.
-
-**Không gọi `@Commit` trên mọi test chỉ để tránh rollback**, vì committed fixtures có thể rò sang tests khác.
-
-## 57. `REQUIRES_NEW` và cleanup
-
-Nếu service viết audit/outbox bằng một transaction `REQUIRES_NEW`, outer test rollback **không undo** committed inner transaction. Một bài nghiệm thu phải:
-
-- Xác định transaction owner và propagation.
-- Seed/dọn dữ liệu riêng.
-- Assert side effects committed ngoài outer boundary nếu đó là contract.
-- Không coi rollback test method là phép dọn mọi transaction.
-- Không dùng cùng database schema giữa parallel tests với global cleanup.
-
-Nếu Order và Inventory cần atomicity, việc vô tình tách một repository method sang `REQUIRES_NEW` có thể phá AC-01/AC-04 dù từng repository method riêng lẻ chạy đúng.
-
-## 58. Checked exception và rollback rule Spring
-
-Theo cấu hình Spring thông dụng:
-
-- Unchecked `RuntimeException` và `Error` thường kích hoạt rollback.
-- Checked exception không mặc nhiên rollback nếu không cấu hình `rollbackFor` hoặc rule tương ứng.
-
-Vì vậy:
-
-```java
-@Transactional(rollbackFor = IOException.class)
-public void process() throws IOException {
-    // ...
-}
-```
-
-có thể cần thiết nếu nghiệp vụ muốn rollback khi `IOException` xảy ra.
-
-Đây là **Spring transaction rule**, không áp nguyên xi cho JPA `RESOURCE_LOCAL` nơi caller tự điều khiển commit/rollback. Test phải assert committed state, không đoán outcome chỉ từ exception class.
+Spring defaults to rolling back unchecked `RuntimeException`/`Error` and committing checked exceptions unless configured (e.g., `@Transactional(rollbackFor = IOException.class)`). Test committed database state explicitly rather than guessing from exception classes.
 
 ---
 
-## 59. Test dữ liệu phải độc lập với Java first-level cache
+## 59. Keep Data Assertions Independent of First-Level Caching
 
-Một test sai:
+Reading via the same writing `EntityManager` before closing masks rollbacks and uncommitted writes via the L1 map. Always close the writing context and open a fresh reader context or raw JDBC connection to prove database durability.
 
-```java
-em.getTransaction().begin();
+## 60. Rollbacks Never Undo Java Object Setters
 
-PurchaseOrder order = new PurchaseOrder(...);
-em.persist(order);
+After `stock.reserve(3); em.flush(); tx.rollback();`, `stock.getAvailableQuantity()` still holds `7` in memory even while the database reverted to `10`. Always discard failed contexts and read back from the database.
 
-assertNotNull(em.find(
-    PurchaseOrder.class, order.getId()
-));
-
-em.getTransaction().rollback();
-```
-
-`find` có thể trả managed instance trong cùng context. Sau rollback, Java object vẫn có ID/values.
-
-Test đúng:
-
-1. Commit hoặc rollback.
-2. Đóng EntityManager writer.
-3. Mở reader context/connection mới.
-4. Assert committed DB state.
-5. Với DB read replica, xác định consistency contract và lag.
-6. Với L2 cache, dùng JDBC khi cần kết luận DB trực tiếp.
-
-**Bằng chứng không được dùng một object trong memory để khẳng định một transaction đã commit.**
-
-## 60. Rollback không “undo” setters trên Java object
-
-Sau:
-
-```java
-stock.reserve(3);
-em.flush();
-tx.rollback();
-```
-
-`stock.getAvailableQuantity()` có thể vẫn trả 7 dù DB đã rollback về 10.
-
-Nghiệm thu phải đọc lại stock từ DB. Sau một JPA persistence failure, đừng tiếp tục dùng persistence context/graph cũ như một session sạch; rollback, close và tạo unit of work mới nếu retry phù hợp.
-
-## 61. Commit lỗi do mất kết nối có thể có outcome không xác định
-
-Trường hợp:
+## 61. Connection Drops at `COMMIT` Produce Unknown Outcomes
 
 ```text
 Client sends COMMIT
-DB commits successfully
-Connection fails before ACK reaches client
+DB commits cleanly
+Connection drops before ACK returns
 Application receives an exception
 ```
 
-Không được suy “exception nghĩa chắc chắn rollback”. Với fault injection/network failure, kết quả có thể **unknown**. Recovery cần:
-
-- Stable business key/idempotency key.
-- Reconnect và kiểm tra committed state.
-- Không retry insert mù quáng.
-- Không gửi payment/email lần hai không có idempotency.
-- Ghi nhận operator evidence và transaction outcome uncertainty.
-
-Trong normal constraint failures trên healthy test DB, rollback path có thể được kiểm chứng rõ. Nhưng nghiệm thu toàn diện phải phân biệt known rollback và unknown commit result.
+Never assume `exception == guaranteed rollback`. Recovery requires stable idempotency keys, fresh read-back verification before retrying inserts/payments, and logging uncertain outcomes.
 
 ---
 
-## 62. Mẫu bảng evidence theo tiêu chí
+## 62. Acceptance Evidence Matrix Template
 
-Một bảng kết quả nghiệm thu có thể có:
-
-| AC | Test name | Evidence ID | Expected | Actual | Status |
+| AC | Test Name | Evidence ID | Expected | Actual | Status |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | `placingOrderCommits...` | E-TXN-01 | Stock=7, Order+Line=1 | *Điền sau chạy test* | Pending |
-| AC-04 | `flushOfOrderAndStock...` | E-TXN-04 | Stock=8, Order=0 | *Điền sau chạy test* | Pending |
-| AC-05 | `duplicateOrderNo...` | E-DB-05 | Unique violation | *Điền sau chạy test* | Pending |
-| AC-09 | `concurrentOrders...` | E-CONC-09 | One commit, stock=1 | *Điền sau chạy test* | Pending |
-| AC-12 | `listDoesNotNPlusOne` | E-SQL-12 | Trong SQL budget | *Điền sau đo* | Pending |
-| AC-13 | `schemaMatches...` | E-DDL-13 | Version/schema đúng | *Điền sau kiểm tra* | Pending |
+| AC-01 | `placingOrderCommits...` | E-TXN-01 | Stock=7, Order+Line=1 | *Fill after test run* | Pending |
+| AC-04 | `flushOfOrderAndStock...` | E-TXN-04 | Stock=8, Order=0 | *Fill after test run* | Pending |
+| AC-05 | `duplicateOrderNo...` | E-DB-05 | Unique violation | *Fill after test run* | Pending |
+| AC-09 | `concurrentOrders...` | E-CONC-09 | One commit, stock=1 | *Fill after test run* | Pending |
+| AC-12 | `listDoesNotNPlusOne` | E-SQL-12 | Within SQL budget | *Fill after measuring* | Pending |
+| AC-13 | `schemaMatches...` | E-DDL-13 | Version & schema valid | *Fill after check* | Pending |
 
-Bảng trên là **mẫu**, không phải kết quả nghiệm thu đã thực thi. Chỉ chuyển `Pending` thành `PASS` khi có kết quả từ đúng test/environment và evidence được lưu.
+This table is a **template**—switch `Pending` to `PASS` only after executing the test in the target environment and archiving its evidence.
 
-## 63. Cấu trúc thư mục bằng chứng
-
-Một cách tổ chức:
+## 63. Evidence Artifact Directory Structure
 
 ```text
 acceptance-evidence/
@@ -2226,11 +1970,9 @@ acceptance-evidence/
     └── coverage-summary.txt
 ```
 
-Không bắt buộc cấu trúc này; điểm quan trọng là evidence IDs có thể chỉ tới artifacts thật. Không đính kèm unmasked passwords, access tokens, payment data, email cá nhân hoặc raw production snapshots không được phép.
+Organize cleanly so every Evidence ID points to real sanitized artifacts—never containing raw passwords, tokens, PII, or unmasked production dumps.
 
-## 64. Environment manifest cần ghi gì?
-
-Ví dụ:
+## 64. Recording the Environment Manifest
 
 ```json
 {
@@ -2248,11 +1990,11 @@ Ví dụ:
 }
 ```
 
-Các values là placeholders để tránh bịa phiên bản đã chạy. Trong báo cáo thực tế phải thay bằng dữ liệu từ build lockfile/runtime và test report.
+Populate every field dynamically from build lockfiles and actual runtime outputs.
 
-## 65. Test report phải chứa cả thất bại
+## 65. Reports Must Document Failures Honestly Too
 
-Nếu AC-09 concurrency fail, ghi:
+Example failure record:
 
 ```text
 AC-09: FAIL
@@ -2262,120 +2004,65 @@ Expected:
 Actual:
   two Orders confirmed, final available=1
 Diagnosis:
-  business invariant violated despite stock not negative
+  business invariant violated despite non-negative stock
 Evidence:
-  test result, committed Order rows,
+  test output, committed Order rows,
   inventory row, SQL/transaction traces
 Owner:
   checkout backend
 Next action:
-  fix locking/atomic update, rerun full scenario
+  fix locking / atomic update, rerun full scenario
 ```
 
-Đây là **tình huống giả định** để minh họa cách ghi kết quả, không phải một failure đã quan sát. Mẫu cho thấy vì sao chỉ assert stock không âm là chưa đủ: hai Orders có thể được xác nhận dù kho chỉ giảm một lần.
+Hypothetical example showing why non-negative stock alone misses double-confirmed orders.
 
-## 66. Phân biệt pass, fail, blocked và not-run
+## 66. Distinguish `PASS`, `FAIL`, `BLOCKED`, `NOT RUN`, and `INCONCLUSIVE`
 
-- **PASS:** tiêu chí có phép kiểm tra hợp lệ và bằng chứng actual đáp ứng expected.
-- **FAIL:** phép kiểm tra chạy, kết quả thực không đáp ứng expected.
-- **BLOCKED:** không thể thực hiện có căn cứ (ví dụ CI không có container runtime).
-- **NOT RUN:** chưa chạy hoặc không được đưa vào run.
-- **INCONCLUSIVE:** test chạy nhưng bằng chứng không đủ kết luận (ví dụ không xác định transaction owner).
+- **PASS:** check executed cleanly and actual evidence satisfies expected results.
+- **FAIL:** check executed and actual results violated expectations.
+- **BLOCKED:** could not execute for documented reasons (e.g., no Docker runtime on CI).
+- **NOT RUN:** omitted from execution.
+- **INCONCLUSIVE:** ran without decisive proof (e.g., ambiguous transaction boundaries).
 
-Đừng chuyển BLOCKED hoặc NOT RUN thành PASS vì unit tests khác thành công.
+Never promote `BLOCKED` or `NOT RUN` to `PASS` simply because unit tests passed.
 
 ---
 
-## 67. Ma trận truy vết SQL → invariant
+## 67. SQL-to-Invariant Traceability Matrix
 
-| SQL/DDL evidence | Invariant / AC |
+| SQL / DDL Evidence | Invariant / AC |
 | --- | --- |
-| SELECT Inventory có tenant predicate, lock clause | AC-03/AC-09 |
-| INSERT Order có tenant/orderNo | AC-01/AC-05/AC-07 |
-| INSERT OrderLine có order_id FK | AC-01/AC-08 |
-| UPDATE Inventory có version check hoặc atomic predicate | AC-09 |
-| BEGIN/COMMIT + fresh readback | AC-01 |
-| BEGIN/ROLLBACK + fresh readback | AC-04 |
-| UNIQUE(tenant_id,order_no) catalog | AC-05 |
-| CHECK available_quantity >= 0 | AC-08 |
-| ORDER BY createdAt DESC, id DESC, LIMIT | AC-11 |
-| SQL count under representative N | AC-12 |
-| Flyway history + constraints/indexes | AC-13 |
+| `SELECT` Inventory with tenant predicate + lock clause | AC-03 / AC-09 |
+| `INSERT` Order with tenant / `orderNo` | AC-01 / AC-05 / AC-07 |
+| `INSERT` OrderLine with `order_id` FK | AC-01 / AC-08 |
+| `UPDATE` Inventory with version check or atomic predicate | AC-09 |
+| `BEGIN` / `COMMIT` + fresh read-back | AC-01 |
+| `BEGIN` / `ROLLBACK` + fresh read-back | AC-04 |
+| Catalog `UNIQUE(tenant_id, order_no)` | AC-05 |
+| `CHECK available_quantity >= 0` | AC-08 |
+| `ORDER BY createdAt DESC, id DESC`, `LIMIT` | AC-11 |
+| SQL counts under representative N | AC-12 |
+| Flyway history + constraints + indexes | AC-13 |
 
-Bảng này đặc biệt hữu ích khi test suite lớn: một lỗi SQL/DB có thể tác động nhiều tiêu chí, nhưng mỗi tiêu chí vẫn cần own assertion/evidence.
+Keep explicit per-AC assertions even when a single SQL bug breaks multiple criteria.
 
-## 68. Truy vết theo code commit và schema version
+## 68. Binding Evidence to Code Commits and Schema Versions
 
-Mọi evidence nên có:
+Stamp every artifact with git commit/tag, migration version/checksum, DB/provider/driver versions, fixture version, CI run ID, timestamp, SQL fingerprint, and AC-ID—preserving traceability safely via masked configs instead of leaking secrets.
 
-```text
-git commit / release tag
-migration version/checksum
-database engine/version
-JPA provider/version
-JDBC driver/version
-test dataset version
-test execution run ID
-timestamp
-SQL fingerprint
-acceptance criterion ID
-```
+## 69. Negative Tests Must Assert the Specific Failure Cause
 
-Nếu không, một file `explain.txt` có thể đến từ database cũ hoặc code commit khác, và so sánh sẽ sai.
+Writing `assertThrows(RuntimeException.class, ...)` passes on missing tables, broken connections, or typos. Always verify exact `SQLState` (`23505`, `23503`, `23514`), specific domain/optimistic exceptions, and intact final DB state.
 
-Không cần lưu toàn bộ bí mật runtime để tái lập: dùng configuration fingerprints, masking và secret references an toàn.
+## 70. Order-Independent Tests
 
-## 69. Negative test phải chứng minh đúng loại lỗi
-
-Một test:
-
-```java
-assertThrows(RuntimeException.class, () -> {
-    // tạo Order trùng
-});
-```
-
-có thể pass vì:
-
-- No persistence provider.
-- Missing relation.
-- Connection failed.
-- Tenant ID sai.
-- Mapping mismatch.
-- Null field bug.
-- SQL syntax error.
-
-Với AC-05 phải kiểm tra unique violation cụ thể và final committed state. Với AC-09 phải kiểm tra business/concurrency behavior, không nhầm lock timeout bất kỳ thành “đã bảo vệ stock” nếu timeout không nằm trong expected policy.
-
-## 70. Test độc lập, không dựa vào thứ tự thực thi
-
-Anti-pattern:
-
-```text
-Test A creates order 101
-Test B assumes order 101 exists
-Test C deletes order 101
-```
-
-Chạy riêng test B sẽ fail hoặc pass sai. Để nghiệm thu:
-
-- Mỗi test setup/teardown dữ liệu mình cần.
-- Không dùng global mutable EntityManager.
-- DB schema được khởi tạo có phiên bản.
-- Không chia sẻ table cleanup giữa parallel tests.
-- Test fixtures dùng IDs/scope rõ.
-- Reset L2 cache nếu cần để đảm bảo observation.
-- Không dùng system clock tùy tiện với date boundaries.
-- Không dùng random seed không được ghi lại.
-- Không dùng sleeps thay synchronization.
-
-Độc lập giúp kết quả PASS có thể kiểm tra lại bởi người khác.
+Eliminate hidden inter-test dependencies (`Test A` creates row 101 expected by `Test B`): give every test isolated setup/teardown, fresh EntityManagers, fixed `Clock`s, logged seeds, clean caches, and proper barriers instead of sleeps.
 
 ---
 
-## 71. Nghiệm thu schema trên database production-like
+## 71. Schema Acceptance on Production-Like Databases
 
-Với Flyway + PostgreSQL Testcontainers:
+Flow using Flyway + PostgreSQL Testcontainers:
 
 ```text
 Start disposable PostgreSQL
@@ -2399,36 +2086,13 @@ JPA CRUD/transaction tests
 Performance smoke
 ```
 
-H2 có thể tốt cho smoke tests nhỏ, nhưng không đủ chứng minh PostgreSQL lock modes, SQLState, partial indexes, provider dialect SQL hoặc constraints đặc thù.
+Reproducibility from a completely clean database validates your entire environment pipeline.
 
-**Khả năng chạy lại từ một database sạch** là bằng chứng về tính tái lập của môi trường nghiệm thu.
+## 72. Clean-Database Tests Alone Miss Upgrade Migrations
 
-## 72. Fresh schema test chưa đủ cho upgrade migration
+Testing `V1 → V2` (adding a `NOT NULL` backfilled column) only on an empty DB fails to test real legacy data backfilling. Always run `V1` → seed realistic rows → apply `V2` → verify backfilled values, valid constraints, entity mappings, and reads/writes cleanly.
 
-Một thay đổi:
-
-```text
-V1 → V2: added NOT NULL field after backfill
-```
-
-nếu chỉ apply V1..V2 trên một database rỗng, không kiểm tra việc backfill **dữ liệu cũ**.
-
-Một migration acceptance scenario cần:
-
-1. Apply V1.
-2. Seed realistic legacy rows.
-3. Apply V2.
-4. Verify backfilled field values.
-5. Check constraints valid.
-6. Bootstrap new JPA entity mapping.
-7. Test read and writes.
-8. Verify data preserved by stable business keys.
-
-Đây là bằng chứng riêng với schema bootstrap từ empty DB.
-
-## 73. Reconciliation sau migration
-
-Nếu migrate bảng Orders và Lines, cần checks:
+## 73. Post-Migration Data Reconciliation
 
 ```sql
 SELECT tenant_id, COUNT(*) AS orders,
@@ -2448,11 +2112,11 @@ GROUP BY tenant_id, order_no
 HAVING COUNT(*) > 1;
 ```
 
-Không chỉ so total counts vì có thể mất một row và trùng một row khác. Khi so source/target đang live, phải dùng snapshot/CDC watermark nhất quán; không so hai thời điểm có writes khác nhau rồi gọi mọi lệch là migration bug.
+Check row values and key totals rather than aggregate `COUNT(*)` alone (where one missing row and one duplicate cancel out), and align live checks against consistent snapshots or CDC watermarks.
 
-## 74. Đối soát totalAmount với OrderLines
+## 74. Reconciling `totalAmount` Against `OrderLines`
 
-Trong schema ví dụ (chưa tính tax/discount):
+On schemas without tax/discounts:
 
 ```sql
 SELECT
@@ -2469,13 +2133,11 @@ HAVING o.total_amount IS DISTINCT FROM
     COALESCE(SUM(l.quantity * l.unit_price), 0);
 ```
 
-Expected: không có rows sai lệch.
+Expect zero mismatched rows (adjust formula whenever taxes, discounts, or rounding rules apply).
 
-**Đây là PostgreSQL query** dùng `IS DISTINCT FROM`. Khi business có tax/discount/rounding, cần thay `computed_total` bằng công thức contract thật; không dùng công thức đơn giản để báo sai dữ liệu hợp lệ.
+## 75. Limits of Reconciling Inventory Solely from Current Orders
 
-## 75. Đối soát inventory và Orders có giới hạn
-
-Một kiểm tra:
+True ledger balance tracks:
 
 ```text
 stock_after =
@@ -2485,411 +2147,354 @@ stock_after =
     + SUM(received/restocked quantity)
 ```
 
-Không thể suy stock_after chỉ từ Orders hiện tại nếu hệ thống còn restock, cancel, return, manual adjustments. Muốn đối soát đầy đủ cần **inventory ledger** hoặc event history có coverage và rules rõ.
-
-Trong bài thực hành một product, không có restock/cancel, fixtures tạo database riêng thì expected stock có thể suy trực tiếp từ Orders mới. Trong production, không lấy công thức đơn giản này làm “bằng chứng không mất tồn kho” nếu có những dòng thay đổi khác.
+In production systems with restocks, cancellations, returns, or manual adjustments, build a proper **inventory ledger** rather than assuming `stock_before - SUM(orders)` holds universally.
 
 ---
 
-## 76. Nghiệm thu lỗi và timeout đúng tầng
+## 76. Categorizing Errors and Timeouts at the Right Layer
 
-Phân biệt:
-
-| Tình huống | Kết luận hợp lệ |
+| Event | Valid Conclusion |
 | --- | --- |
-| Unique violation `23505` | DB từ chối duplicate key |
-| FK violation `23503` | DB từ chối orphan |
-| CHECK violation `23514` | DB từ chối giá trị vi phạm CHECK |
-| OptimisticLockException | Stale version conflict trong JPA path |
-| LockTimeoutException | Timeout liên quan lock, transaction semantics theo contract |
-| QueryTimeoutException | Query timeout, không chứng minh business validation |
-| ConnectionException | Hạ tầng không sẵn sàng |
-| Bean Validation exception | Java/JPA validation path chặn |
-| Business exception insufficient stock | Domain invariant chặn |
-| Unknown commit result | Cần readback/idempotency, không suy rollback |
+| Unique violation `23505` | DB rejected duplicate key |
+| FK violation `23503` | DB rejected orphan reference |
+| `CHECK` violation `23514` | DB rejected invalid constraint value |
+| `OptimisticLockException` | Stale version conflict on JPA path |
+| `LockTimeoutException` | Lock wait timed out per contract |
+| `QueryTimeoutException` | Query exceeded deadline (not domain validation) |
+| `ConnectionException` | Infrastructure outage |
+| Bean Validation exception | Pre-DB input/entity validation blocked |
+| `InsufficientStockException` | Domain invariant rejected |
+| Unknown commit outcome | Needs read-back + idempotency (never assume rollback) |
 
-Một test nên assert failure **đúng loại và đúng boundary**. Đừng viết một catch chung rồi trả "Out of stock" cho cả trường hợp database mất kết nối.
+Never map a lost DB connection to "Out of stock".
 
-## 77. Nghiệm thu observability khi chạy thật
+## 77. Operational Observability in Staging and Production
 
-Ngoài tests, môi trường staging/production cần quan sát:
+Monitor API percentiles/errors, SQL counts/slow queries, DB CPU/I/O, connection waits, transaction durations, lock waits/deadlocks, optimistic conflicts, constraint violations, replica lag, GC/hydration overhead, invariant violation counters, and active release/schema versions—all non-destructively.
 
-- API P50/P95/P99 và error rates.
-- SQL count/request, top slow statements.
-- Database CPU, I/O, buffer reads.
-- Active/pending connections.
-- Transaction duration.
-- Lock wait/deadlock count.
-- Optimistic conflict count.
-- Constraint violation count theo code.
-- Replica lag nếu có.
-- GC/hydration overhead.
-- Business invariants metrics: oversell, duplicate order, orphan line.
-- Change deployment version, schema version.
+## 78. Never Break Production Data During Acceptance Checks
 
-Không chạy full-table destructive checks trên production chỉ để tạo bằng chứng. Có thể dùng read-only SQL, synthetic data trong môi trường test hoặc data reconciliation có thời điểm/chi phí kiểm soát.
-
-## 78. Nghiệm thu không được phá dữ liệu thật
-
-Không:
-
-- Chạy `flyway.clean` vào shared database.
-- Bật `hibernate.hbm2ddl.auto=create-drop` trên production.
-- Thử insert invalid rows trên production không có cleanup/ownership.
-- Disable FK/RLS để test nhanh.
-- Log full bind parameters/PII.
-- Chạy `EXPLAIN ANALYZE DELETE...` trên production và tưởng chỉ xem plan.
-- Dùng test credential có superuser privilege không cần thiết.
-
-Dùng disposable database và quyền hạn giới hạn. Nếu cần production diagnostics, ưu tiên read-only queries đã được phê duyệt và không ảnh hưởng tải đáng kể.
+Never run `flyway.clean`, `create-drop`, uncleaned invalid inserts, disabled FK/RLS flags, unmasked PII bind logs, destructive `EXPLAIN ANALYZE DELETE...`, or over-privileged test credentials against production.
 
 ---
 
-## 79. Những lỗi nghiệm thu thường gặp
+## 79. Top 25 Acceptance Testing Mistakes
 
-### Lỗi 1: Chỉ demo API trả 200
+### Mistake 1: Demoing Only HTTP 200
+Proves nothing about commits, rollbacks, concurrency, or schemas.
 
-Không chứng minh commit, rollback, concurrency hoặc schema.
+### Mistake 2: Submitting Only Source Code
+Code shows design; acceptance demands runtime SQL/DB/test evidence.
 
-### Lỗi 2: Chỉ đính kèm source code
+### Mistake 3: Skipping Real Database Tests
+Mocks ignore DB constraints and real transactions.
 
-Code là thiết kế; cần test output/SQL/DB evidence.
+### Mistake 4: Treating `save()` Returning an ID as Committed
+Generated IDs assign before commit completes.
 
-### Lỗi 3: Có test nhưng không chạy trên DB thật
+### Mistake 5: Reading Back via the Writing `EntityManager` After `flush`
+L1 cache hides true committed DB state.
 
-Mocks không thay DB constraints/transactions.
+### Mistake 6: Checking Java Object Fields After Rollback
+Rollbacks leave mutated Java heap fields untouched.
 
-### Lỗi 4: `save` trả ID nên coi là đã commit
+### Mistake 7: Asserting Generic `RuntimeException`
+Passes even on syntax errors or missing tables instead of proving `UNIQUE`/`CHECK`/concurrency rules.
 
-ID có thể được cấp trước completion.
+### Mistake 8: Missing Multi-Tenant Fixtures
+Leaves broken tenant filters and overly global `UNIQUE` keys undetected.
 
-### Lỗi 5: `flush` xong gọi `find` cùng EntityManager
+### Mistake 9: Sharing One `EntityManager` Across Concurrent Threads
+Not thread-safe and misrepresents isolated transactions.
 
-First-level cache che committed state.
+### Mistake 10: Asserting Only Non-Negative Stock in Concurrency Tests
+Two orders can confirm while inventory drops only once.
 
-### Lỗi 6: Rollback xong nhìn Java object fields
+### Mistake 11: Using `sleep()` to Orchestrate Races
+Flaky and nondeterministic.
 
-Rollback không undo setters trên object.
+### Mistake 12: Treating `hibernate.hbm2ddl.auto=validate` as Full Schema Proof
+Misses `CHECK`s, composite keys, indexes, and triggers.
 
-### Lỗi 7: Chỉ assert RuntimeException
+### Mistake 13: Reconciling Only `COUNT(*)`
+Missing + duplicate rows silently cancel out.
 
-Không chứng minh đúng UNIQUE/CHECK/concurrency failure.
+### Mistake 14: Ignoring SQL Counts as `N` Grows
+Small datasets and warm caches mask N+1 selects.
 
-### Lỗi 8: Không có cross-tenant fixtures
+### Mistake 15: Treating Index Existence as Performance Proof
+Verify actual execution plans, latency, and workloads.
 
-Dễ bỏ sót tenant filter và unique scope.
+### Mistake 16: Benchmarking Without Baselines
+Impossible to verify improvement or regression.
 
-### Lỗi 9: Test concurrent nhưng dùng một EntityManager
+### Mistake 17: Labeling Rollback `@DataJpaTest` Runs as "Commit Verified"
+Verify real transaction completions explicitly.
 
-EM không thread-safe, test không mô phỏng độc lập transactions.
+### Mistake 18: Assuming Outer Test Rollback Reverts `REQUIRES_NEW`
+Inner committed work persists independently.
 
-### Lỗi 10: Concurrency test chỉ assert stock không âm
+### Mistake 19: Auto-Retrying Every Exception Blindly
+Unique conflicts aren't transient, and unknown commits require idempotency.
 
-Có thể hai Orders committed trong khi stock chỉ trừ một lần.
+### Mistake 20: Order-Dependent Tests
+Produces un-reproducible, fragile results.
 
-### Lỗi 11: Dùng sleeps để điều phối race
+### Mistake 21: Changing Enums/Scales/Timezones Without Migrated-Data Checks
+Queries run cleanly while returning subtly corrupted values.
 
-Flaky, không có deterministic ordering.
+### Mistake 22: Missing Commit/Schema/DB Versions on Evidence Artifacts
+Evidence cannot trace reliably to releases.
 
-### Lỗi 12: Chỉ test schema bằng Hibernate validate
+### Mistake 23: Copying Expected Outputs into Actual Columns
+Unexecuted templates are zero evidence.
 
-Không chứng minh mọi constraints/indexes/trigger.
+### Mistake 24: Storing Unmasked Production PII in Artifacts
+Security violation unnecessary for technical proof.
 
-### Lỗi 13: So Count(*) mà không kiểm keys/values
-
-Có thể có missing+duplicate offset nhau.
-
-### Lỗi 14: Không kiểm tra query SQL count khi N tăng
-
-N+1 có thể bị che bởi dataset nhỏ/caches.
-
-### Lỗi 15: Index exists là đủ nghiệm thu performance
-
-Phải xem actual plan/latency và workloads.
-
-### Lỗi 16: Không có benchmark baseline
-
-Không thể khẳng định sau thay đổi tốt hơn hay không.
-
-### Lỗi 17: Test Spring `@DataJpaTest` rollback nhưng ghi “commit pass”
-
-Phải có transaction completion thật.
-
-### Lỗi 18: Transaction inner `REQUIRES_NEW` được coi là rollback theo outer
-
-Không đúng, cần cleanup/contract riêng.
-
-### Lỗi 19: Mọi failures được retry tự động
-
-Unique business conflict không transient; commit unknown outcome cần idempotency.
-
-### Lỗi 20: Test cases phụ thuộc thứ tự
-
-Không tái lập được và dễ pass giả.
-
-### Lỗi 21: Thay enum/precision/timezone mà không test dữ liệu cũ
-
-Có thể SQL vẫn chạy nhưng values sai.
-
-### Lỗi 22: Artifact không ghi version/DB/migration
-
-Không thể biết evidence ứng với release nào.
-
-### Lỗi 23: Ghi con số expected thành actual
-
-Mẫu nghiệm thu chưa được chạy không phải bằng chứng.
-
-### Lỗi 24: Dùng raw production data/PII cho evidence
-
-Rủi ro bảo mật và không cần thiết để chứng minh kỹ thuật.
-
-### Lỗi 25: PASS mọi thứ dù một tiêu chí chưa chạy
-
-Phải phân biệt PASS/FAIL/BLOCKED/NOT RUN/INCONCLUSIVE.
+### Mistake 25: Marking Unrun Criteria `PASS`
+Maintain strict separation of `PASS`/`FAIL`/`BLOCKED`/`NOT RUN`/`INCONCLUSIVE`.
 
 ---
 
-## 80. Bài tập 1: Phân loại bằng chứng
+## 80. Exercise 1: Classifying Evidence
 
-Một test chỉ gọi `repository.save(order)` và kiểm `getId()!=null`.
+A test calls `repository.save(order)` and asserts `getId() != null`. Can this accept AC-01 commit behavior?
 
-**Câu hỏi:** Có nghiệm thu được AC-01 commit không?
+**Answer:** No. Verify transaction completion and fresh DB/JDBC read-backs across Order, Lines, and Inventory.
 
-**Đáp án:** Không. Cần transaction completion và fresh database readback của Order, Lines và stock.
+## 81. Exercise 2: Flushed Yet Uncommitted
 
-## 81. Bài tập 2: Flush nhưng không commit
+`persist -> flush -> rollback` leaves an ID on the Java entity.
 
-Test `persist → flush → rollback`, JPA object vẫn có ID.
+**Answer:** Zero committed rows survive after rollback; prove via fresh connection/context read-back.
 
-**Đáp án:** Không có committed row do transaction rollback; assert qua context/connection mới.
+## 82. Exercise 3: Java Validation vs. DB `UNIQUE`
 
-## 82. Bài tập 3: UNIQUE hay validation?
+A duplicate `orderNo` throws `IllegalArgumentException` in Java before reaching SQL.
 
-`orderNo` trùng và Java service throw `IllegalArgumentException` trước SQL.
+**Answer:** Proves Java validation only, never DB `UNIQUE`. Pair with negative SQL/JDBC tests checking SQLState `23505`.
 
-**Đáp án:** Đây là Java validation evidence, không chứng minh database UNIQUE. Dùng DB negative test và SQLState.
+## 83. Exercise 4: Cross-Tenant `orderNo` Collision
 
-## 83. Bài tập 4: Hai tenants cùng orderNo
+Tenant 7 and Tenant 8 both submit `ORD-1`, hitting `UNIQUE(order_no)`.
 
-Tenant 7 và Tenant 8 cùng tạo `ORD-1` nhưng unique constraint là `UNIQUE(order_no)`.
+**Answer:** Broken schema contract for multi-tenant uniqueness; replace with composite `UNIQUE(tenant_id, order_no)`.
 
-**Đáp án:** Sai business contract nếu uniqueness chỉ trong tenant; cần composite UNIQUE.
+## 84. Exercise 5: Rollback After Stock Deduction
 
-## 84. Bài tập 5: Rollback sau stock update
+Stock 8, deduct 3 inside TX, flush, throw exception, roll back.
 
-Stock 8, trong transaction trừ 3, flush, ném exception và rollback.
+**Answer:** Committed DB holds `8`, even though the stale Java object still holds `5`.
 
-**Đáp án:** DB committed phải là 8; object Java có thể vẫn là 5.
+## 85. Exercise 6: Silent Double Confirmation
 
-## 85. Bài tập 6: Oversell
+Stock 5, two requests of 4 each both confirm Orders (`available = 1`).
 
-Stock 5, hai requests mỗi cái đặt 4 và cả hai Orders được confirm.
+**Answer:** Fails AC-09 despite non-negative stock. Assert confirmed Order count alongside remaining inventory.
 
-**Đáp án:** FAIL AC-09 ngay cả khi stock cuối không âm. Phải assert số Orders committed, stock và business inventory invariant.
+## 86. Exercise 7: Stale `@Version` Missing Conflict
 
-## 86. Bài tập 7: Optimistic version
+Two EMs load the same version and both commit silently.
 
-Hai EMs load same version, cả hai updates đều commit mà không conflict.
+**Answer:** Inspect `@Version` mapping, `WHERE version = ?` SQL predicates, bulk DML bypasses, and isolation levels.
 
-**Đáp án:** Cần xem `@Version` mapping, SQL WHERE version, bulk DML/other writers và isolation; không chấp nhận stale overwrite nếu contract cấm.
+## 87. Exercise 8: Unexpected Lock Timeout
 
-## 87. Bài tập 8: Lock timeout
+Concurrent test fails with lock timeout instead of `InsufficientStockException`.
 
-Concurrent test fail với lock timeout thay vì InsufficientStockException.
+**Answer:** Passes only if timeouts/retry semantics match approved acceptance policy and final DB state remains intact.
 
-**Đáp án:** Chỉ pass nếu acceptance policy cho phép timeout/concurrency response tương ứng và final DB state đúng; phân loại rõ transient/error semantics.
+## 88. Exercise 9: Unstable Listing Sort
 
-## 88. Bài tập 9: Query list 20 Orders
+JPQL sorts only by `createdAt DESC` when timestamps tie.
 
-JPQL có `ORDER BY createdAt DESC` nhưng nhiều timestamps trùng.
+**Answer:** Add unique tie-breaker `id DESC` and verify deterministic multi-page results.
 
-**Đáp án:** Thêm tie-breaker `id DESC` và test pagination deterministic.
+## 89. Exercise 10: Linear SQL Growth
 
-## 89. Bài tập 10: N+1
+1 Order fires 2 SQLs; 30 Orders fire 31 SQLs.
 
-Test với 1 Order phát 2 SQL; với 30 Orders phát 31 SQL.
+**Answer:** Classic N+1; switch to DTO projections or fetch plans and measure across mapping/serialization too.
 
-**Đáp án:** SQL count tăng tuyến tính; cần projection/fetch plan phù hợp, đo cả mapper/serialization.
+## 90. Exercise 11: Vacuous Stream Assertion
 
-## 90. Bài tập 11: Empty stream assertion
+`orders.stream().allMatch(o -> o.tenantId == 7)` passes on an empty list.
 
-`orders.stream().allMatch(o → tenantId==7)` pass nhưng orders rỗng.
+**Answer:** Seed Tenant 7 fixtures and assert non-empty expected results alongside isolation checks.
 
-**Đáp án:** Assertion không có coverage; seed expected Order tenant 7 và assert list không rỗng/IDs đúng.
+## 91. Exercise 12: Missing DB Constraint
 
-## 91. Bài tập 12: Missing CHECK
+`@Column(nullable=false)` exists in Java yet DB accepts `NULL`.
 
-Entity có `@Column(nullable=false)` nhưng DB cho insert null.
+**Answer:** ORM metadata never enforces DB integrity alone; inspect DDL catalog and fix migrations.
 
-**Đáp án:** Mapping metadata không thay DB constraint; kiểm tra DDL/catalog và DB negative test.
+## 92. Exercise 13: Clean Migration, Skewed Numbers
 
-## 92. Bài tập 13: Flyway pass nhưng data sai
+V2 migration completes cleanly yet `totalAmount` has rounding drift on migrated orders.
 
-V2 migrate thành công nhưng totalAmount của một số Orders sai rounding.
+**Answer:** Migration success doesn't replace reconciliation; compare row-level amounts against contract rounding rules.
 
-**Đáp án:** Migration success không thay reconciliation. So row-level numeric values/aggregates và rounding policy.
+## 93. Exercise 14: Slow Index Scan
 
-## 93. Bài tập 14: Index Scan chậm
+`EXPLAIN` shows Index Scan yet takes 2 seconds.
 
-Plan báo Index Scan nhưng execution time 2 giây.
+**Answer:** Inspect actual rows scanned, buffer reads, filter selectivity, sort steps, and lock waits.
 
-**Đáp án:** Xem actual rows/buffers/filter/sort/locks; Index Scan không đồng nghĩa nhanh.
+## 94. Exercise 15: Mismatched Baselines
 
-## 94. Bài tập 15: Baseline không tương đồng
+Before measured 100 rows; after measured 10M rows.
 
-Trước thay đổi đo 100 rows, sau thay đổi đo 10 triệu rows.
+**Answer:** Unfair comparison; normalize dataset volume and workload distribution.
 
-**Đáp án:** Không thể so latency một cách công bằng; cần workload/data distributions tương đương.
+## 95. Exercise 16: Spring Rollback Test
 
-## 95. Bài tập 16: Spring test transaction
+`@DataJpaTest` `saveAndFlush` passes and rolls back.
 
-`@DataJpaTest` saveAndFlush pass rồi test-managed rollback.
+**Answer:** Commits remain untested; verify via explicit `TestTransaction`, `TransactionTemplate`, or non-transactional service ITs.
 
-**Đáp án:** Chưa test commit thật; dùng TestTransaction/TransactionTemplate hoặc service test boundary rõ.
+## 96. Exercise 17: Persistent `REQUIRES_NEW` Audit Row
 
-## 96. Bài tập 17: REQUIRES_NEW audit
+Outer test rolls back while inner audit row persists.
 
-Outer transaction rollback nhưng audit row vẫn tồn tại.
+**Answer:** `REQUIRES_NEW` committed independently; handle dedicated test assertions and cleanup explicitly.
 
-**Đáp án:** Audit đã commit độc lập; cần có acceptance/cleanup riêng, không giả định outer rollback bao hết.
+## 97. Exercise 18: Stale L2 Cache Read
 
-## 97. Bài tập 18: JPA L2 cache
+A fresh `EntityManager` returns stale data after a raw JDBC update.
 
-Một EntityManager mới trả giá trị cũ sau JDBC update.
+**Answer:** Stale shared L2 cache; use JDBC read-backs or explicit cache eviction/invalidation tests.
 
-**Đáp án:** Có thể shared cache stale; dùng JDBC readback/cache invalidation test và kiểm tra caching policy.
+## 98. Exercise 19: Same Total, Wrong Line Breakdown
 
-## 98. Bài tập 19: Data totals đúng nhưng lines sai
+Order total matches `37.50`, yet line shows `qty=1, price=37.50` instead of `qty=3, price=12.50`.
 
-Order total 37.50, nhưng một line quantity=1 và unitPrice=37.50 thay vì quantity=3, unitPrice=12.50.
+**Answer:** Always assert individual child line attributes alongside aggregate totals.
 
-**Đáp án:** Total bằng nhau không chứng minh line semantics; phải assert từng line fields.
+## 99. Exercise 20: Sequence Drift Post-Import
 
-## 99. Bài tập 20: Identity sequence drift
+Imported rows leave `IDENTITY`/sequence counters behind max IDs, colliding on new inserts.
 
-Sau import, Order IDs lớn nhưng sequence phát giá trị trùng.
+**Answer:** Verify sequence ownership and state alignment across migrations before enabling live writes.
 
-**Đáp án:** Kiểm tra sequence/identity ownership và state theo engine trước khi đưa writes vào target; không cập nhật counter bừa bãi khi writers hoạt động.
+## 100. Exercise 21: Untraceable Evidence Logs
 
-## 100. Bài tập 21: Không có evidence version
+SQL logs carry no commit SHA or migration version.
 
-File SQL log không ghi commit hash hoặc migration version.
+**Answer:** Record an environment manifest and CI run ID alongside every evidence bundle.
 
-**Đáp án:** Khó truy vết release. Thêm environment manifest/CI run metadata.
+## 101. Exercise 22: Relying Solely on H2 Compatibility Mode
 
-## 101. Bài tập 22: H2 PostgreSQL compatibility
+Running PostgreSQL lock/constraint tests only on H2.
 
-Test PostgreSQL-specific locks/constraints chỉ chạy trên H2 compatibility mode.
+**Answer:** Insufficient—run PostgreSQL integration tests via Testcontainers or staging PostgreSQL.
 
-**Đáp án:** Chưa đủ; cần production-like database integration tests.
+## 102. Exercise 23: Connection Drop After `COMMIT`
 
-## 102. Bài tập 23: Mất kết nối sau COMMIT
+Application catches an exception even though DB committed.
 
-App nhận exception nhưng database có thể đã commit.
+**Answer:** Unknown commit outcome; query by stable business/idempotency key before retrying.
 
-**Đáp án:** Unknown outcome; tra cứu bằng stable business key/idempotency key trước khi retry, không khẳng định rollback chắc chắn.
+## 103. Exercise 24: Honest Status Reporting
 
-## 103. Bài tập 24: Báo cáo trạng thái
+AC-09 skipped because CI lacks Docker, while unit tests passed.
 
-AC-09 chưa chạy vì CI không có Docker, nhưng tất cả unit tests pass.
+**Answer:** Report AC-09 as `BLOCKED`/`NOT RUN` with the documented blocker—never `PASS`.
 
-**Đáp án:** AC-09 là BLOCKED/NOT RUN, không phải PASS; nêu blocker và kế hoạch thực hiện có môi trường phù hợp.
+## 104. Exercise 25: Complete Self-Acceptance Walkthrough
 
-## 104. Bài tập 25: Tự nghiệm thu end-to-end
+**Goal:** Produce a full evidence package covering order placement, stock reservation, and order listing.
 
-**Yêu cầu:** Hoàn thành bộ evidence cho use case đặt đơn, giảm tồn kho và danh sách Orders.
-
-**Hướng triển khai:**
-
-1. Xác định ít nhất AC-01..AC-15 cho system contract thật.
-2. Dựng disposable PostgreSQL và chạy migrations.
-3. Kiểm tra tables/columns/constraints/indexes bằng catalog.
-4. Seed tenants, inventory items, Orders và edge cases.
-5. Ghi Order/Line/Inventory trong cùng transaction.
-6. Commit và readback JDBC/new EntityManager.
-7. Thử quantity âm/0, stock thiếu, duplicate orderNo, FK/CHECK invalid.
-8. Inject failure sau flush, xác nhận rollback cả Order và stock.
-9. Test hai transactions cạnh tranh reservation.
-10. Test stale Order update với `@Version`.
-11. Test tenant-scoped JPQL, stable pagination, DTO projection.
-12. Đo SQL count khi số Orders tăng.
-13. Thu hot-query plans và latency trên data phù hợp.
-14. Lưu evidence theo AC IDs, có code/schema/runtime versions.
-15. Chỉ đánh dấu PASS cho tiêu chí đã chạy và có expected/actual.
+**Steps:**
+1. Define AC-01 through AC-15 matching real system contracts.
+2. Start disposable PostgreSQL and run Flyway migrations.
+3. Audit tables, columns, constraints, and indexes via catalog queries.
+4. Seed multi-tenant inventory, orders, and edge-case fixtures.
+5. Execute Order/Line/Inventory writes inside one transaction.
+6. Commit and verify via fresh `EntityManager` and raw JDBC.
+7. Test negative quantities, low stock, duplicate `orderNo`, and invalid FK/CHECK cases.
+8. Inject post-flush failure and prove multi-table rollback.
+9. Run concurrent latched reservation contention tests.
+10. Run stale `@Version` update conflict tests.
+11. Verify tenant-scoped JPQL, deterministic pagination, and DTO projections.
+12. Measure SQL counts across scaling N.
+13. Capture execution plans and latencies on representative datasets.
+14. Archive sanitized evidence tied to code/schema/runtime versions.
+15. Mark `PASS` strictly where executed evidence proves expectations met.
 
 ---
 
-## 105. Checklist nghiệm thu có thể áp dụng
+## 105. Ready-to-Use Acceptance Checklist
 
-### A. Yêu cầu và môi trường
+### A. Requirements and Environment
 
-- [ ] Mỗi business invariant có acceptance criterion ID.
-- [ ] Expected results và negative cases được viết rõ.
-- [ ] Database là disposable/production-like cho DB-specific tests.
-- [ ] JPA provider, JDBC driver, Java, DB versions được ghi lại.
-- [ ] Schema migration được chạy từ nguồn có version.
-- [ ] Test fixtures độc lập, không phụ thuộc thứ tự.
-- [ ] Không dùng production credentials cho destructive tests.
-- [ ] Không chạy parallel tests cùng global cleanup thiếu isolation.
+- [ ] Every business invariant has an Acceptance Criterion ID.
+- [ ] Expected outcomes and negative test cases are explicitly defined.
+- [ ] DB-specific checks run against disposable/production-like databases.
+- [ ] JPA provider, JDBC driver, Java, and DB versions are recorded.
+- [ ] Schema migrations run from versioned scripts.
+- [ ] Test fixtures are isolated and order-independent.
+- [ ] No production credentials used for destructive checks.
+- [ ] Parallel tests never share unsafe global table wipes.
 
-### B. SQL và database
+### B. SQL and Database
 
-- [ ] Generated SQL của hot use cases được thu sau mapping/mapper.
-- [ ] Bound parameter types đúng, sensitive values được masking.
-- [ ] Tenant/authorization/soft-delete filters có bằng chứng.
-- [ ] ORDER BY/pagination/limit đúng.
-- [ ] SQL count không có N+1 ngoài budget.
-- [ ] To-many fetch không gây row explosion/pagination sai.
-- [ ] Flyway/schema history đúng.
-- [ ] PK/UNIQUE/FK/CHECK/index definitions được kiểm tra.
-- [ ] Constraint negative tests bắt đúng SQLState/cause.
-- [ ] Query plan/row counts/buffers được so với workload đại diện.
+- [ ] Generated SQL captured post-mapping for key use cases.
+- [ ] Parameter types verified and sensitive values masked.
+- [ ] Tenant, authorization, and soft-delete filters evidenced.
+- [ ] `ORDER BY`, limits, and pagination verified.
+- [ ] SQL counts stay within N+1 budgets.
+- [ ] To-many fetches never distort pagination or explode rows.
+- [ ] Flyway/migration history verified.
+- [ ] PK, `UNIQUE`, `FK`, `CHECK`, and indexes audited in catalog.
+- [ ] Negative DB constraint tests assert exact `SQLState`/causes.
+- [ ] Query plans, row counts, and buffers reviewed on representative workloads.
 
-### C. Giao dịch và concurrency
+### C. Transactions and Concurrency
 
-- [ ] Ghi Order, Lines, Inventory trong cùng local transaction.
-- [ ] Commit được xác minh sau completion bằng context/connection mới.
-- [ ] Flush không bị nhầm là commit.
-- [ ] Insert rollback không giữ Order/Line mới.
-- [ ] Stock update rollback khôi phục committed amount.
-- [ ] Exception được phân loại đúng nguyên nhân.
-- [ ] Sau failed persistence không reuse context cũ.
-- [ ] Concurrent reservations không oversell.
-- [ ] Tests dùng EntityManagers/connections riêng.
-- [ ] Optimistic conflict bảo vệ stale writes theo contract.
-- [ ] Retry sử dụng context mới và idempotency nếu cần.
-- [ ] Lock timeout/deadlock behavior được test và document.
-- [ ] Spring `@Transactional`/`@DataJpaTest` boundaries được hiểu đúng.
+- [ ] Order, Lines, and Inventory mutate in one local transaction.
+- [ ] Commits verified post-completion via fresh contexts/connections.
+- [ ] `flush` never mistaken for `commit`.
+- [ ] Rollbacks discard inserted Orders and Lines cleanly.
+- [ ] Rollbacks revert stock deductions cleanly.
+- [ ] Failures classified accurately by root cause.
+- [ ] Faulted persistence contexts discarded rather than reused.
+- [ ] Concurrent reservations cannot oversell.
+- [ ] Concurrency tests isolate per-thread EntityManagers and connections.
+- [ ] Optimistic conflicts reject stale writes per contract.
+- [ ] Retries open fresh contexts and enforce idempotency.
+- [ ] Lock timeouts and deadlocks tested and documented.
+- [ ] Spring `@Transactional` / `@DataJpaTest` boundaries handled properly.
 
-### D. Tính đúng dữ liệu
+### D. Data Correctness
 
-- [ ] Order total bằng Lines theo công thức nghiệp vụ.
-- [ ] Stock available không âm sau commit.
-- [ ] Số Orders confirmed không vượt inventory contract.
-- [ ] Không có duplicated business keys theo tenant.
-- [ ] Không có orphan OrderLines.
-- [ ] Hai tenants không nhìn thấy dữ liệu chéo.
-- [ ] Timezone/timestamp và decimal rounding đúng.
-- [ ] ID/sequence và version semantics được kiểm tra.
-- [ ] Nếu migration, đối soát keys/rows/aggregates theo watermark nhất quán.
+- [ ] Order totals match Lines per domain pricing formula.
+- [ ] Committed inventory stays non-negative.
+- [ ] Confirmed Order counts never violate stock limits.
+- [ ] Zero duplicate business keys per tenant.
+- [ ] Zero orphan `OrderLine` records.
+- [ ] Zero cross-tenant visibility leaks.
+- [ ] Timestamps, timezones, and `BigDecimal` rounding verified.
+- [ ] ID sequences and version semantics verified.
+- [ ] Migrations reconciled across keys, rows, and aggregates cleanly.
 
-### E. Hồ sơ bằng chứng
+### E. Evidence Package
 
-- [ ] Evidence IDs khớp AC IDs.
-- [ ] Kết quả test/SQL/catalog/plan thật được lưu an toàn.
-- [ ] Expected khác actual và status rõ ràng.
-- [ ] Có build commit, migration version và test run ID.
-- [ ] Failure logs giữ root cause và context đủ debug.
-- [ ] Không phát tán secrets hoặc dữ liệu cá nhân trong artifacts.
-- [ ] Có PASS/FAIL/BLOCKED/NOT RUN/INCONCLUSIVE đúng nghĩa.
-- [ ] Những AC chưa được kiểm tra không bị đánh dấu PASS.
-- [ ] Người đánh giá có thể tái lập bước chạy từ một DB sạch.
+- [ ] Evidence IDs trace directly to AC IDs.
+- [ ] Real test/SQL/catalog/plan artifacts archived safely.
+- [ ] Expected, actual, and verdicts documented distinctly.
+- [ ] Build commit, migration version, and CI run ID recorded.
+- [ ] Failure logs retain enough context for debugging.
+- [ ] Zero unmasked secrets or PII inside artifacts.
+- [ ] Strict use of `PASS`/`FAIL`/`BLOCKED`/`NOT RUN`/`INCONCLUSIVE`.
+- [ ] Zero unexecuted criteria marked `PASS`.
+- [ ] Reviewers can reproduce the entire run from an empty DB.
 
-Checklist này là công cụ **thiết kế nghiệm thu**, không phải tuyên bố các bài test trong ví dụ đã được thực thi. Trong một dự án thật, từng dấu chọn phải gắn với lần chạy và evidence tương ứng.
+This checklist is an **acceptance design tool**, not a claim that sample checks ran here—every check box in a real release links to recorded artifacts from an actual execution.
 
 ---
 
-## 106. Mẫu báo cáo nghiệm thu cuối cùng
+## 106. Final Acceptance Report Template
 
 ```markdown
 # JPA Persistence Acceptance Report
@@ -2925,11 +2530,11 @@ Checklist này là công cụ **thiết kế nghiệm thu**, không phải tuyê
 - Decision date:
 ```
 
-Mẫu phải được điền bằng số liệu thực tế. Nếu có acceptance criteria quan trọng chưa chạy hoặc fail, báo cáo không nên tự động kết luận “toàn bộ PASS”.
+Populate strictly with real measured results; never declare a blanket `PASS` while critical criteria failed or remain unrun.
 
-## 107. Ý nghĩa của nghiệm thu trong thực hành tổng hợp
+## 107. Significance of Acceptance Testing in Integrated Practice
 
-Một bài thực hành JPA thành công không nhất thiết phải có nhiều annotations hay một repository siêu tổng quát. Quan trọng là chứng minh được một luồng nghiệp vụ tương đối thực tế:
+Successful JPA practice is not judged by sprinkling extra annotations or over-engineering generic repositories. It comes from proving a realistic end-to-end flow:
 
 ```text
 Requirement
@@ -2951,24 +2556,24 @@ Tests + SQL/DB evidence
 Acceptance decision
 ```
 
-Bằng chứng buộc người thực hành **đi qua ranh giới Java object → persistence context → SQL → database transaction → committed rows**, thay vì chỉ nhìn method call trong Java.
+Collecting evidence forces practitioners to trace **Java objects → persistence context → SQL → database transaction → committed rows**, instead of trusting surface-level method calls.
 
-## Kết luận
+## Conclusion
 
-**Nghiệm thu bằng bằng chứng SQL, giao dịch và kiểm thử tính đúng** là bước chuyển từ “viết code JPA có vẻ đúng” sang “có cơ sở kỹ thuật để tin dữ liệu được lưu và truy xuất đúng”.
+**Acceptance testing with SQL, transaction, and correctness evidence** bridges the gap between "JPA code that looks plausible" and "verified proof that data persists and queries accurately."
 
-Những nguyên tắc cần giữ:
+Core principles to keep:
 
-- **SQL thật** là thứ database thực thi; JPQL, repository names và annotations chỉ là một phần thiết kế.
-- **Schema thật** cần được kiểm chứng bằng migration history, catalog và negative tests, không chỉ `hibernate.hbm2ddl.auto=validate`.
-- **`persist()` và `flush()` không phải commit**. Bằng chứng giao dịch phải có transaction completion và fresh-context/JDBC readback.
-- **Rollback không khôi phục Java object state**, nên không dùng fields đang ở memory để kết luận về committed data.
-- **Business invariants** như không oversell, total đúng, tenant isolation và order uniqueness cần kiểm tra cả positive, negative và concurrent cases.
-- **`@Version`, pessimistic locks, unique constraints và transaction boundaries** phải được xác minh bằng hành vi, không chỉ có mặt trong source code.
-- **N+1, pagination và execution plans** cần bằng chứng định lượng trên fixtures/workload đủ đại diện.
-- **Mỗi AC phải có evidence và trạng thái rõ**; test chưa chạy không phải pass, mock test không thay database integration test.
-- **An toàn và tái lập** là điều kiện của nghiệm thu: database disposable, không lộ secrets, fixture deterministic, metadata versions/CI run đầy đủ.
+- **Actual SQL** is what executes on the DB; JPQL, repository names, and annotations are merely design inputs.
+- **Actual schemas** require proof via migration history, catalog queries, and negative constraint tests—not merely `hibernate.hbm2ddl.auto=validate`.
+- **`persist()` and `flush()` are not `commit()`**. Transaction evidence demands verified completion plus fresh-context or raw JDBC read-backs.
+- **Rollbacks never revert Java object fields**, so never assert committed state from in-memory heap attributes.
+- **Business invariants**—no overselling, accurate totals, tenant isolation, and order uniqueness—must be proven across positive, negative, and concurrent scenarios.
+- **`@Version`, pessimistic locks, unique constraints, and transaction boundaries** must be proven behaviorally, not merely spotted in source files.
+- **N+1 prevention, pagination, and execution plans** demand quantitative evidence on representative fixtures.
+- **Every AC needs real evidence and an honest verdict**: unrun tests are never `PASS`, and mocks never substitute for real DB integration tests.
+- **Safety and reproducibility** underpin trustworthy acceptance: disposable DBs, zero leaked secrets, deterministic fixtures, and complete runtime/version manifests.
 
-Công thức thực hành nên nhớ là: **yêu cầu → tiêu chí nghiệm thu → invariant → code + schema → SQL và transaction thực → assertion độc lập → evidence → quyết định pass/fail**.
+Formula to remember: **requirement → acceptance criterion → invariant → code + schema → actual SQL and transactions → independent assertion → evidence → pass/fail verdict**.
 
-Khi làm được điều đó, người học không chỉ chứng minh một thao tác JPA chạy thành công, mà còn chứng minh được **tại sao hệ thống đúng, đúng đến mức nào, và bằng chứng nào sẽ phát hiện nếu nó sai sau thay đổi tiếp theo**.
+Mastering this discipline lets you prove not only that a JPA operation worked once, but **why it is correct, how far its guarantees hold, and which automated evidence will catch regressions on the next change**.

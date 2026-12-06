@@ -1,60 +1,60 @@
-# Xây dựng SqlSessionFactory từ XML hoặc Configuration Java
+# Building SqlSessionFactory from XML or Java Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`SqlSessionFactory` là điểm xuất phát để mở `SqlSession` trong ứng dụng dùng MyBatis trực tiếp. Muốn truy vấn chạy đúng, factory cần được xây dựng từ một cấu hình thống nhất: nguồn kết nối, cơ chế giao dịch, Mapper, ánh xạ và các tùy chọn thực thi.
+`SqlSessionFactory` is the starting point for opening a `SqlSession` in an application using MyBatis directly. For queries to run properly, the factory must be built from a coherent configuration: connection source, transaction mechanism, Mappers, mappings, and execution options.
 
-Trong chương **Thiết lập** của module **MYBATIS**, bài này hướng dẫn hai cách tạo factory: đọc XML và dựng đối tượng `Configuration` bằng Java. Cả hai đều phục vụ mục tiêu chủ động viết SQL, bind tham số và ánh xạ kết quả nhất quán về đối tượng Java. Đây cũng là nền để mở rộng sang `resultMap`, SQL động, `TypeHandler`, cache, batch, kiểm thử và tích hợp Spring Boot.
+In the **Setup** chapter of the **MYBATIS** module, this lesson covers two ways to create the factory: reading XML and constructing a `Configuration` object in Java. Both serve the goal of actively writing SQL, binding parameters, and mapping results consistently to Java objects. This also forms the base for expanding to `resultMap`, dynamic SQL, `TypeHandler`, caching, batching, testing, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa `SqlSessionFactoryBuilder`, `Configuration`, `Environment`, `SqlSessionFactory` và `SqlSession`.
-- Xây dựng factory từ một tài nguyên XML trên classpath.
-- Truyền properties và chọn environment rõ ràng khi khởi tạo.
-- Dựng cấu hình Java tương đương và đăng ký Mapper.
-- Quản lý đúng vòng đời factory, session và connection pool.
-- Kiểm tra lần lượt lỗi cấu hình, kết nối, đăng ký SQL và ánh xạ dữ liệu.
+- Explain the relationship among `SqlSessionFactoryBuilder`, `Configuration`, `Environment`, `SqlSessionFactory`, and `SqlSession`.
+- Build a factory from an XML resource on the classpath.
+- Pass properties and explicitly select an environment at startup.
+- Construct an equivalent Java configuration and register Mappers.
+- Properly manage the lifecycles of the factory, sessions, and connection pool.
+- Incrementally verify configuration, connectivity, SQL registration, and data mapping errors.
 
-## 1. Bức tranh khởi tạo MyBatis
+## 1. The Big Picture of MyBatis Initialization
 
 ```mermaid
 flowchart TD
-    A[XML và properties] --> B[SqlSessionFactoryBuilder]
-    C[Configuration dựng bằng Java] --> B
+    A[XML and properties] --> B[SqlSessionFactoryBuilder]
+    C[Configuration built in Java] --> B
     B --> D[SqlSessionFactory]
-    D --> E[SqlSession theo từng đơn vị công việc]
+    D --> E[SqlSession per unit of work]
     E --> F[Mapper]
-    F --> G[SQL qua JDBC]
-    H[Environment: DataSource và TransactionFactory] --> C
+    F --> G[SQL via JDBC]
+    H[Environment: DataSource and TransactionFactory] --> C
 ```
 
-XML được phân tích để tạo cấu hình nội bộ; cấu hình Java được cung cấp trực tiếp. Hai đường đi cuối cùng đều tạo factory có thể mở session từ cấu hình đã chuẩn bị.
+XML is parsed to build internal configuration; Java configuration is supplied directly. Both paths ultimately yield a factory capable of opening sessions from the prepared configuration.
 
-| Thành phần | Vai trò | Vòng đời thường dùng |
+| Component | Role | Typical Lifecycle |
 | --- | --- | --- |
-| `SqlSessionFactoryBuilder` | Đọc hoặc nhận cấu hình rồi xây dựng factory | Ngắn, trong quá trình bootstrap |
-| `Configuration` | Chứa settings, Mapper, mapped statement, type handler và environment | Chuẩn bị trước khi ứng dụng bắt đầu dùng factory |
-| `Environment` | Gắn ID môi trường với `DataSource` và `TransactionFactory` | Cùng ngữ cảnh cấu hình factory |
-| `SqlSessionFactory` | Tạo session theo cấu hình đã xây dựng | Dùng chung trong phạm vi ứng dụng và nguồn dữ liệu tương ứng |
-| `SqlSession` | Thực hiện thao tác dữ liệu và quản lý ngữ cảnh làm việc | Ngắn, theo đơn vị công việc hoặc giao dịch |
+| `SqlSessionFactoryBuilder` | Reads or accepts config and builds the factory | Short-lived, during bootstrap |
+| `Configuration` | Holds settings, Mappers, mapped statements, type handlers, and environment | Prepared before the app begins using the factory |
+| `Environment` | Associates an environment ID with a `DataSource` and `TransactionFactory` | Same context as factory configuration |
+| `SqlSessionFactory` | Creates sessions from the built configuration | Shared across the application and matching data source scope |
+| `SqlSession` | Performs data operations and manages work context | Short-lived, per unit of work or transaction |
 
-Factory thường được tạo một lần cho một ngữ cảnh cấu hình, rồi dùng lại. Session thông thường không được lưu làm biến dùng chung cho mọi yêu cầu và không được chia sẻ tùy ý giữa các thread.
+The factory is normally created once for a configuration context and reused. Regular sessions must not be stored in a shared variable for all requests or shared arbitrarily across threads.
 
-Việc factory đã được tạo thành công chưa chứng minh DB truy cập được. Một số nguồn dữ liệu chỉ lấy kết nối khi ứng dụng mở hoặc sử dụng session để thực thi SQL. Do đó cần một bước kiểm tra kết nối và truy vấn thực tế riêng.
+Building the factory successfully does not prove the DB is reachable. Some data sources only acquire connections when the application opens or uses a session to run SQL. Hence a dedicated connectivity and live query check is needed.
 
-## 2. Ví dụ xuyên suốt và điều kiện chuẩn bị
+## 2. Running Example and Prerequisites
 
-Ví dụ sử dụng MyBatis trực tiếp với JDBC, chưa có Spring. Để tập trung vào bootstrap, ta dùng H2 trong bộ nhớ và Mapper annotation đơn giản. XML ở đây là **tệp cấu hình MyBatis**, không bắt buộc SQL cũng phải nằm trong XML.
+The example uses MyBatis directly over JDBC, without Spring. To keep the focus on bootstrap, we use in-memory H2 and a simple annotation-based Mapper. XML here refers to the **MyBatis configuration file**; SQL does not have to reside in XML.
 
-Cần có trên classpath:
+Required on the classpath:
 
-- MyBatis với các package `org.apache.ibatis.*`.
-- JDBC driver H2 với lớp `org.h2.Driver`.
-- JDK tương thích với các phiên bản thư viện đã được dự án lựa chọn.
+- MyBatis with the `org.apache.ibatis.*` packages.
+- H2 JDBC driver with the `org.h2.Driver` class.
+- A JDK compatible with the library versions chosen by your project.
 
-Trong dự án thực tế, khai báo và cố định phiên bản dependency theo cấu hình build của dự án. Nếu dùng MySQL, PostgreSQL hoặc DB khác, phải thay cả driver, JDBC URL và những SQL phụ thuộc dialect. Không chỉ thay tên environment.
+In a real project, declare and pin dependency versions via your project's build configuration. If using MySQL, PostgreSQL, or another DB, change the driver, JDBC URL, and dialect-dependent SQL—do not just rename the environment.
 
-Cấu trúc tài nguyên minh họa:
+Illustrative resource layout:
 
 ```text
 src/main/java/
@@ -67,9 +67,9 @@ src/main/resources/
   mybatis-config.xml
 ```
 
-Tên tài nguyên `mybatis-config.xml` được tìm trên classpath sau khi đóng gói. Nó không phải đường dẫn tuyệt đối tới thư mục source trên máy lập trình viên.
+The resource name `mybatis-config.xml` is looked up on the classpath after packaging. It is not an absolute path to the source folder on a developer's machine.
 
-### 2.1. Đối tượng nhận kết quả
+### 2.1. Result Object
 
 ```java
 package example.catalog;
@@ -110,7 +110,7 @@ public class Product {
 }
 ```
 
-### 2.2. Mapper dùng chung cho cả hai cách khởi tạo
+### 2.2. Shared Mapper for Both Initialization Approaches
 
 ```java
 package example.catalog;
@@ -124,13 +124,13 @@ public interface ProductMapper {
 }
 ```
 
-`#{id}` là tham số giá trị được bind, không phải phép nối chuỗi trực tiếp vào SQL. Cột `unit_price` sẽ được ánh xạ về thuộc tính `unitPrice` nhờ setting được bật ở cả hai cấu hình bên dưới.
+`#{id}` is a bound value parameter, not direct string concatenation into SQL. The `unit_price` column will map to the `unitPrice` property thanks to the setting enabled in both configurations below.
 
-Nếu không dùng setting đó, có thể chọn alias hoặc khai báo ánh xạ tường minh. Bài này cố ý giữ cùng một setting ở hai đường bootstrap để dễ đối chiếu.
+Without that setting, you can use column aliases or explicit mapping declarations. This lesson intentionally keeps the same setting across both bootstrap paths for easy comparison.
 
-## 3. Cách thứ nhất: xây dựng factory từ XML
+## 3. First Approach: Building the Factory from XML
 
-### 3.1. Tệp mybatis-config.xml
+### 3.1. The mybatis-config.xml File
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -160,22 +160,22 @@ Nếu không dùng setting đó, có thể chọn alias hoặc khai báo ánh x�
 </configuration>
 ```
 
-Những điểm cần đọc rõ:
+Key details to note:
 
-- `<settings>` chứa tùy chọn của MyBatis, không phải property của JDBC driver.
-- `default="local"` chọn environment mặc định khi lời gọi build không chỉ định environment khác.
-- `<transactionManager type="JDBC">` chọn cơ chế giao dịch JDBC cho ví dụ MyBatis trực tiếp.
-- `<dataSource type="POOLED">` sử dụng pool tích hợp của MyBatis.
-- `${db.url}` và các biểu thức tương tự được thay bằng biến cấu hình trong quá trình bootstrap.
-- `<mapper class="...">` đăng ký interface có SQL annotation của ví dụ.
+- `<settings>` contains MyBatis options, not JDBC driver properties.
+- `default="local"` chooses the default environment when the build call does not specify another.
+- `<transactionManager type="JDBC">` selects the JDBC transaction mechanism for this direct MyBatis example.
+- `<dataSource type="POOLED">` uses MyBatis's built-in pool.
+- `${db.url}` and similar expressions are substituted with configuration variables during bootstrap.
+- `<mapper class="...">` registers the example's annotated interface.
 
-Các phần tử cấu hình phải tuân thủ thứ tự mà định dạng MyBatis quy định. Ví dụ này đặt settings trước environments và mappers sau environments. Nếu bổ sung properties, type aliases, type handlers hoặc plugins, cần đặt chúng ở vị trí hợp lệ, thay vì thêm tùy tiện ở cuối XML.
+Configuration elements must follow the order prescribed by the MyBatis XML format. This example places `settings` before `environments` and `mappers` after `environments`. If adding `properties`, `typeAliases`, `typeHandlers`, or `plugins`, place them in their valid positions rather than appending them arbitrarily at the end of the XML.
 
-Biểu thức `${...}` trong **cấu hình bootstrap** không nên bị nhầm với việc chèn chuỗi SQL động từ đầu vào người dùng. Trong câu SQL Mapper, lựa chọn giữa `#{...}` và `${...}` có tác động trực tiếp đến cách truyền dữ liệu và nguy cơ SQL injection.
+`${...}` expressions in **bootstrap configuration** must not be confused with dynamic SQL string interpolation from user input. Inside Mapper SQL statements, choosing between `#{...}` and `${...}` directly affects how data is passed and SQL injection risk.
 
-### 3.2. Đọc XML và truyền Properties
+### 3.2. Reading XML and Passing Properties
 
-Phương thức khởi tạo cốt lõi:
+Core initialization call:
 
 ```java
 try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
@@ -184,31 +184,31 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 }
 ```
 
-Các import tương ứng là `java.io.Reader`, `org.apache.ibatis.io.Resources` và những kiểu thuộc `org.apache.ibatis.session`.
+The relevant imports are `java.io.Reader`, `org.apache.ibatis.io.Resources`, and types under `org.apache.ibatis.session`.
 
-`Reader` chỉ cần trong quá trình đọc cấu hình, nên có thể đóng sau khi build xong. Factory tiếp tục tồn tại và dùng lại được; nó không cần giữ reader mở cho mỗi lần truy vấn.
+`Reader` is only needed while reading configuration, so it can be closed once building finishes. The factory persists and can be reused; it does not need the reader kept open for each query.
 
-Không tạo reader rồi truyền qua nhiều lần build vì luồng đọc đã bị tiêu thụ. Nếu thực sự cần xây dựng factory khác từ cùng tài nguyên, hãy mở reader mới và cân nhắc rõ vòng đời nguồn dữ liệu được tạo thêm.
+Do not create one reader and pass it across multiple build calls, because the stream has already been consumed. If you genuinely need to build another factory from the same resource, open a new reader and carefully consider the lifecycle of the additional data source created.
 
-### 3.3. Lựa chọn overload của build
+### 3.3. Choosing a build Overload
 
-| Dạng gọi minh họa | Ý nghĩa |
+| Illustrative Call Form | Meaning |
 | --- | --- |
-| `build(reader)` | Dùng cấu hình từ XML và environment mặc định |
-| `build(reader, "local")` | Chọn environment theo ID tường minh |
-| `build(reader, properties)` | Truyền biến cấu hình, dùng environment mặc định |
-| `build(reader, "local", properties)` | Chọn environment và truyền biến cấu hình |
-| `build(configuration)` | Dùng đối tượng cấu hình đã dựng bằng Java |
+| `build(reader)` | Uses XML config and default environment |
+| `build(reader, "local")` | Selects environment explicitly by ID |
+| `build(reader, properties)` | Passes config variables, uses default environment |
+| `build(reader, "local", properties)` | Selects environment and passes config variables |
+| `build(configuration)` | Uses a `Configuration` object constructed in Java |
 
-Builder cũng có các dạng nhận `InputStream`. Chọn dạng phù hợp với nguồn tài nguyên, đồng thời quản lý vòng đời stream hoặc reader rõ ràng.
+The builder also has overloads accepting `InputStream`. Choose the form matching your resource source while managing stream or reader lifecycles cleanly.
 
-Environment truyền vào phải khớp ID được khai báo. Chọn `"production"` không làm MyBatis tự tạo môi trường production từ environment `"local"`. Với factory cần mở session JDBC, phải có environment hợp lệ chứa nguồn dữ liệu và cơ chế giao dịch phù hợp.
+The environment passed in must match a declared ID. Passing `"production"` does not cause MyBatis to synthesize a production environment from `"local"`. For a factory opening JDBC sessions, a valid environment containing a suitable data source and transaction mechanism is required.
 
-## 4. Properties: giá trị đến từ đâu?
+## 4. Properties: Where Do Values Come From?
 
-### 4.1. Bộ giá trị cho H2 trong bộ nhớ
+### 4.1. Value Set for In-Memory H2
 
-Đây là cấu hình thực hành, không phải tài khoản DB triển khai:
+This is a practice configuration, not a production DB account:
 
 ```java
 Properties properties = new Properties();
@@ -220,13 +220,13 @@ properties.setProperty("db.username", "sa");
 properties.setProperty("db.password", "");
 ```
 
-`DB_CLOSE_DELAY=-1` giúp H2 giữ DB trong bộ nhớ khi connection cuối cùng đóng, trong phạm vi JVM tương ứng. Cấu hình này hữu ích cho ví dụ có bước tạo bảng và bước truy vấn dùng các connection khác nhau.
+`DB_CLOSE_DELAY=-1` tells H2 to keep the in-memory DB alive when the last connection closes, within the corresponding JVM scope. This helps when an example has separate table-creation and query steps using different connections.
 
-Một chương trình DB client ở JVM khác không tự nhìn thấy cùng DB H2 trong bộ nhớ chỉ nhờ gõ cùng URL này. Trong bài, khởi tạo schema và truy vấn đều thực hiện trong cùng chương trình.
+A DB client running in another JVM will not automatically see the same in-memory H2 DB simply by typing this same URL. In this lesson, schema initialization and querying run inside the same program.
 
-### 4.2. Kết hợp với phần tử properties trong XML
+### 4.2. Combining with the properties Element in XML
 
-Có thể khai báo giá trị mặc định trực tiếp hoặc qua tài nguyên cấu hình:
+Default values can be declared directly or via a configuration resource:
 
 ```xml
 <properties resource="database.properties">
@@ -234,43 +234,43 @@ Có thể khai báo giá trị mặc định trực tiếp hoặc qua tài nguy�
 </properties>
 ```
 
-Đây là biến thể minh họa, không cần thêm vào XML chính để chạy ví dụ. Nếu dùng, phần tử `<properties>` nằm trước `<settings>`, và tài nguyên được tham chiếu phải tồn tại trên classpath.
+This is an illustrative variant and does not need to be added to the main XML to run the example. If used, `<properties>` comes before `<settings>`, and the referenced resource must exist on the classpath.
 
-Khi phối hợp các nguồn property, thứ tự ưu tiên của MyBatis là:
+When combining property sources, MyBatis's precedence order is:
 
-1. Giá trị khai báo trong thân `<properties>` được đọc trước.
-2. Giá trị nạp từ tài nguyên `resource` hoặc `url` ghi đè khóa trùng.
-3. Giá trị truyền trực tiếp vào phương thức build ghi đè những nguồn trước.
+1. Values declared in the body of `<properties>` are read first.
+2. Values loaded from `resource` or `url` override matching keys.
+3. Values passed directly to the build method override earlier sources.
 
-Không cấu hình đồng thời `resource` và `url` trong cùng phần tử properties. Với những khóa bắt buộc như URL và driver, nên kiểm tra đầu vào và báo lỗi sớm thay vì chờ driver gặp một URL sai.
+Do not configure both `resource` and `url` in the same properties element. For required keys like URL and driver, validate inputs and fail early rather than waiting for the driver to hit a bad URL.
 
-MyBatis không mặc nhiên biến mọi biến môi trường hệ điều hành thành biến `${...}`. Nếu muốn dùng `DB_URL`, ứng dụng cần đọc biến đó và đưa vào `Properties`, hoặc sử dụng cơ chế cấu hình của framework đang quản lý ứng dụng.
+MyBatis does not automatically turn every OS environment variable into `${...}` variables. To use `DB_URL`, the application must read that variable and put it into `Properties`, or use the configuration mechanism of the framework managing the application.
 
-Ví dụ nguyên tắc truyền một biến môi trường:
+Example principle for passing an environment variable:
 
 ```java
 String dbUrl = System.getenv("DB_URL");
 if (dbUrl == null || dbUrl.trim().isEmpty()) {
-    throw new IllegalStateException("Thiếu DB_URL");
+    throw new IllegalStateException("Missing DB_URL");
 }
 properties.setProperty("db.url", dbUrl);
 ```
 
-Không in toàn bộ properties có mật khẩu ra log để kiểm tra. Có thể ghi ID environment và tên tài nguyên, đồng thời che thông tin nhạy cảm của cấu hình kết nối.
+Do not print entire properties containing passwords to logs for inspection. You can log the environment ID and resource name while masking sensitive connection configuration values.
 
-## 5. Cách thứ hai: dựng Configuration bằng Java
+## 5. Second Approach: Building Configuration in Java
 
-Các thành phần của XML được biểu diễn bằng đối tượng Java:
+XML elements map to Java objects:
 
 ```text
 POOLED dataSource       → PooledDataSource
 JDBC transactionManager → JdbcTransactionFactory
-environment local       → Environment
-settings                → setter trên Configuration
-mappers                 → addMapper hoặc cơ chế đăng ký phù hợp
+local environment       → Environment
+settings                → setters on Configuration
+mappers                 → addMapper or appropriate registration mechanism
 ```
 
-Lớp dưới đây cung cấp cả hai đường xây dựng để đối chiếu. Trong một lần chạy, chỉ chọn một đường làm nguồn cấu hình chính:
+The class below provides both construction paths for comparison. In any single run, choose one path as the primary configuration source:
 
 ```java
 package example.catalog;
@@ -333,34 +333,34 @@ public final class MyBatisBootstrap {
     private static String required(Properties properties, String key) {
         String value = properties.getProperty(key);
         if (value == null) {
-            throw new IllegalArgumentException("Thiếu property: " + key);
+            throw new IllegalArgumentException("Missing property: " + key);
         }
         return value;
     }
 }
 ```
 
-Hàm `required` trong ví dụ chỉ kiểm tra khóa có tồn tại, cho phép mật khẩu rỗng của DB H2 thực hành. Trong ứng dụng thật, cần kiểm tra thêm định dạng và quy tắc hợp lệ cho từng khóa. Không dùng một quy tắc “mọi giá trị đều không rỗng” nếu hệ thống hợp lệ cho phép một số trường rỗng.
+The `required` helper in this example only checks that the key exists, allowing the empty password of the practice H2 DB. In a real application, also validate format and rules per key. Do not apply a blanket "every value must be non-empty" rule if valid systems permit some empty fields.
 
-### 5.1. Thứ tự dựng cấu hình Java
+### 5.1. Order of Building Java Configuration
 
-Trình tự dễ kiểm soát là:
+A clean, controllable order is:
 
-1. Chuẩn bị và kiểm tra cấu hình đầu vào.
-2. Tạo hoặc nhận `DataSource` có vòng đời rõ ràng.
-3. Tạo `TransactionFactory` phù hợp.
-4. Gắn hai thành phần đó vào `Environment`.
-5. Tạo `Configuration`, đặt settings và những thành phần mở rộng cần thiết.
-6. Đăng ký Mapper và nguồn mapped statement.
-7. Build factory, kiểm tra khả năng truy cập dữ liệu rồi công bố factory cho ứng dụng.
+1. Prepare and validate input configuration.
+2. Create or receive a `DataSource` with a clear lifecycle.
+3. Create an appropriate `TransactionFactory`.
+4. Attach both to an `Environment`.
+5. Create `Configuration`, configure settings, and add required extensions.
+6. Register Mappers and mapped statement sources.
+7. Build the factory, verify data access, and expose the factory to the application.
 
-`build(configuration)` không tự tìm thêm `mybatis-config.xml` để trộn cấu hình. `Configuration` được truyền vào phải chứa những thành phần ứng dụng cần.
+`build(configuration)` does not automatically search for `mybatis-config.xml` to merge settings. The `Configuration` passed in must contain everything the application needs.
 
-Factory cũng không phải một bản sao bất biến được tách hoàn toàn khỏi cấu hình gốc. Nên hoàn tất cấu hình trước khi bắt đầu phục vụ yêu cầu, rồi coi cấu hình đã công bố là ổn định. Tránh thay Mapper hoặc settings đồng thời với các truy vấn đang chạy.
+Nor is the factory a completely isolated immutable snapshot detached from the original configuration. Finish configuring before serving requests, then treat the published configuration as stable. Avoid mutating Mappers or settings concurrently with active queries.
 
-### 5.2. Nhận DataSource có sẵn
+### 5.2. Accepting an Existing DataSource
 
-Không bắt buộc dùng `PooledDataSource`. Nếu ứng dụng đã quản lý nguồn dữ liệu phù hợp, có thể nhận nó qua tham số:
+Using `PooledDataSource` is not mandatory. If the application already manages a suitable data source, pass it as a parameter:
 
 ```java
 public static SqlSessionFactory fromDataSource(DataSource dataSource) {
@@ -376,13 +376,13 @@ public static SqlSessionFactory fromDataSource(DataSource dataSource) {
 }
 ```
 
-Đoạn này dùng `javax.sql.DataSource` và các import MyBatis như lớp bootstrap. Nó vẫn minh họa **MyBatis trực tiếp với giao dịch JDBC**, chưa phải cấu hình giao dịch Spring.
+This snippet uses `javax.sql.DataSource` and the same MyBatis imports as the bootstrap class. It still illustrates **direct MyBatis with JDBC transactions**, not Spring transaction configuration.
 
-Khi nguồn dữ liệu được truyền vào từ thành phần khác, phải xác định bên nào sở hữu và đóng nó. Không tự tạo thêm pool chỉ để bọc một pool đã có, cũng không đóng nguồn dữ liệu dùng chung sau mỗi truy vấn.
+When a data source is passed from another component, clarify who owns and closes it. Do not wrap an already-pooled data source in another pool, and do not close a shared data source after every query.
 
-## 6. Đăng ký Mapper: interface và SQL phải khớp nhau
+## 6. Registering Mappers: Interface and SQL Must Match
 
-Ví dụ chính có SQL annotation, nên cả hai cách đều đăng ký cùng interface:
+The main example uses SQL annotations, so both approaches register the same interface:
 
 ```xml
 <mapper class="example.catalog.ProductMapper" />
@@ -392,7 +392,7 @@ Ví dụ chính có SQL annotation, nên cả hai cách đều đăng ký cùng 
 configuration.addMapper(ProductMapper.class);
 ```
 
-Nếu chuyển SQL sang Mapper XML, có thể dùng đăng ký tài nguyên:
+If moving SQL into Mapper XML, you can use resource registration:
 
 ```xml
 <mappers>
@@ -400,25 +400,25 @@ Nếu chuyển SQL sang Mapper XML, có thể dùng đăng ký tài nguyên:
 </mappers>
 ```
 
-Khi đó tài nguyên phải có namespace đúng với tên đầy đủ của interface, và ID câu lệnh phải khớp phương thức tương ứng. SQL và ánh xạ của Mapper XML cần được khai báo đầy đủ; đăng ký interface trống không tự sinh CRUD.
+In that case, the resource must have a namespace matching the interface's fully qualified name, and statement IDs must match the corresponding methods. SQL and mappings in Mapper XML must be declared completely; registering an empty interface does not auto-generate CRUD.
 
-Trong cấu hình Java, `addMapper` còn có cơ chế tìm Mapper XML đồng vị trí theo tên interface trên classpath, chẳng hạn `example/catalog/ProductMapper.xml`. Nếu XML nằm ở chỗ khác, cần nạp nó bằng cơ chế đăng ký phù hợp, không mặc nhiên cho rằng MyBatis sẽ quét toàn bộ tài nguyên trong ứng dụng.
+In Java configuration, `addMapper` also supports finding a colocated Mapper XML matching the interface name on the classpath, such as `example/catalog/ProductMapper.xml`. If the XML lives elsewhere, load it via an appropriate registration mechanism; `addMapper(...)` alone does not scan arbitrary directories.
 
-Đừng khai báo cùng một câu lệnh bằng cả annotation và XML với cùng định danh rồi mong chúng tự ghi đè theo ý muốn. Hãy chọn một nơi định nghĩa rõ ràng cho mỗi mapped statement.
+Do not declare the same statement using both annotations and XML with the same identifier expecting one to override the other cleanly. Choose one clear home for each mapped statement.
 
-| Sai lệch | Hệ quả có thể gặp |
+| Mismatch | Possible Consequence |
 | --- | --- |
-| Interface chưa đăng ký | Không lấy được Mapper từ cấu hình |
-| Có interface nhưng thiếu mapped statement | Lấy được proxy nhưng gọi phương thức báo không tìm thấy statement |
-| Namespace XML sai | ID SQL không khớp hợp đồng Mapper mong đợi |
-| XML không được đóng gói vào classpath | Bootstrap hoặc lần gọi Mapper thất bại tùy cách nạp |
-| ID SQL khai báo trùng | Lỗi cấu hình mapped statement |
+| Interface not registered | Cannot obtain Mapper from configuration |
+| Interface present but missing mapped statement | Proxy obtained, yet calling method reports statement not found |
+| Wrong XML namespace | SQL ID does not match expected Mapper contract |
+| XML not packaged on classpath | Bootstrap or Mapper call fails depending on loading style |
+| Duplicate SQL ID declared | Mapped statement configuration error |
 
-## 7. Chạy một truy vấn để xác nhận bootstrap
+## 7. Running a Query to Verify Bootstrap
 
-Lớp demo dưới đây chọn cách XML. Có thể thay một dòng để chọn cách Java, còn Mapper và bước truy vấn giữ nguyên.
+The demo class below selects the XML approach. You can swap one line to select the Java approach while keeping the Mapper and query step identical.
 
-Phần tạo bảng chỉ dành cho DB H2 trong bộ nhớ của bài thực hành. Chạy nó một lần trên DB mới; đây không phải cơ chế migration hay cách khởi tạo schema của hệ thống triển khai.
+The table-creation part is solely for the practice in-memory H2 DB. Run it once on a fresh DB; it is not a migration mechanism or production schema initialization strategy.
 
 ```java
 package example.catalog;
@@ -436,7 +436,7 @@ public final class Demo {
     public static void main(String[] args) throws Exception {
         Properties properties = MyBatisBootstrap.localProperties();
         SqlSessionFactory factory = MyBatisBootstrap.fromXml(properties);
-        // Lựa chọn thay thế:
+        // Alternative option:
         // SqlSessionFactory factory = MyBatisBootstrap.fromJava(properties);
 
         try {
@@ -484,7 +484,7 @@ public final class Demo {
 
             if (product == null || product.getUnitPrice() == null) {
                 throw new IllegalStateException(
-                    "Chưa lấy được sản phẩm hoặc ánh xạ giá chưa đúng"
+                    "Could not fetch product or price mapping failed"
                 );
             }
             System.out.println(product.getName());
@@ -502,46 +502,46 @@ public final class Demo {
 }
 ```
 
-Các SQL cố định ở bước tạo dữ liệu không chứa đầu vào người dùng. Với giá trị đầu vào động, sử dụng tham số bind thay vì ghép chuỗi.
+The fixed SQL statements in the setup step contain no user input. For dynamic input values, use bound parameters rather than string concatenation.
 
-DDL có hành vi giao dịch riêng tùy DB; không suy ra rằng khối rollback trong bootstrap có thể hủy mọi thay đổi schema. Trong ví dụ này, lỗi khởi tạo làm dừng chương trình; lần thử mới nên bắt đầu với DB thực hành mới thay vì trông chờ schema luôn được rollback.
+DDL has DB-specific transaction behavior; do not assume the rollback block in bootstrap can undo every schema change. In this example, an initialization failure halts the program; a fresh run should start with a fresh practice DB rather than relying on schema rollback.
 
-Kết quả mong đợi của phần đọc là tên sản phẩm và giá `500000.00`. Giá được đưa vào `BigDecimal`; việc thuộc tính `unitPrice` có giá trị xác nhận setting ánh xạ tên đã có tác dụng với truy vấn này.
+Expected read output is the product name and price `500000.00`. The price is loaded into `BigDecimal`; `unitPrice` having a non-null value confirms the name-mapping setting took effect for this query.
 
-Hai cách bootstrap tương đương ở mức những thành phần đã cấu hình trong bài. Điều này không có nghĩa mọi setting trong một XML bất kỳ đều tự xuất hiện trong cấu hình Java; phải khai báo tương ứng từng thành phần thực sự cần dùng.
+Both bootstrap paths are equivalent for the components configured in this lesson. This does not mean every setting in an arbitrary XML automatically appears in a Java config; declare each component actually needed.
 
-## 8. Vòng đời, giao dịch và đóng tài nguyên
+## 8. Lifecycle, Transactions, and Closing Resources
 
-### 8.1. Dùng lại factory, mở session ngắn
+### 8.1. Reuse the Factory, Open Short-Lived Sessions
 
-Một mẫu tổ chức phổ biến:
+A common organization pattern:
 
 ```text
-Khởi động ứng dụng
-    → Đọc cấu hình
-    → Tạo DataSource và SqlSessionFactory
+Application startup
+    → Read configuration
+    → Create DataSource and SqlSessionFactory
 
-Mỗi đơn vị công việc
-    → Mở SqlSession
-    → Lấy Mapper
-    → Thực hiện thao tác
-    → Commit hoặc rollback nếu có ghi theo giao dịch
-    → Đóng SqlSession
+Each unit of work
+    → Open SqlSession
+    → Obtain Mapper
+    → Perform operations
+    → Commit or rollback if performing transactional writes
+    → Close SqlSession
 
-Dừng ứng dụng
-    → Đóng tài nguyên nguồn dữ liệu do ứng dụng sở hữu
+Application shutdown
+    → Close application-owned data source resources
 ```
 
-Tạo factory trong mỗi request vừa tốn chi phí phân tích cấu hình, vừa có thể tạo thêm pool và làm vòng đời tài nguyên khó kiểm soát.
+Building a factory on every request incurs configuration parsing cost and can spawn extra pools, making resource lifecycles hard to control.
 
-### 8.2. Đóng session không đồng nghĩa commit
+### 8.2. Closing a Session Does Not Mean Committing
 
-Truy vấn chỉ đọc trong demo dùng try-with-resources để đóng session. Khi thêm thao tác ghi trong MyBatis trực tiếp, hãy chọn chế độ giao dịch rõ ràng:
+The read-only query in the demo uses `try-with-resources` to close the session. When adding write operations in direct MyBatis, choose the transaction mode explicitly:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
     try {
-        // Gọi các phương thức Mapper có thao tác ghi tại đây.
+        // Call Mapper methods with write operations here.
         session.commit();
     } catch (RuntimeException ex) {
         session.rollback();
@@ -550,23 +550,23 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-`openSession(false)` chọn không auto-commit. `openSession(true)` chọn auto-commit và có ý nghĩa khác đối với một chuỗi cập nhật cần thành công hoặc thất bại cùng nhau.
+`openSession(false)` disables auto-commit. `openSession(true)` enables auto-commit and carries different semantics for an update sequence that must succeed or fail together.
 
-Không dùng `close()` như yêu cầu commit. Đồng thời, flush batch cũng không tự hoàn tất giao dịch. Các bài giao dịch và batch sẽ đi sâu hơn vào những ranh giới này.
+Do not treat `close()` as a commit request. Likewise, flushing a batch does not commit a transaction. The transaction and batching lessons explore these boundaries further.
 
-### 8.3. Factory không sở hữu mọi cơ chế đóng pool
+### 8.3. Factory Does Not Own Every Pool Closing Mechanism
 
-Interface `SqlSessionFactory` không cung cấp một phương thức `close()` chuẩn để thay thế việc đóng tất cả nguồn dữ liệu của ứng dụng.
+The `SqlSessionFactory` interface does not provide a standard `close()` method to replace closing all of an application's data sources.
 
-Trong demo, chương trình tự tạo pool tích hợp nên chủ động gọi `forceCloseAll()` khi kết thúc. Với nguồn dữ liệu khác, dùng API đóng và vòng đời của chính nguồn dữ liệu đó. Nếu container hoặc Spring sở hữu nguồn dữ liệu, để cơ chế quản lý tương ứng thực hiện việc đóng.
+In the demo, the program creates the built-in pool itself, so it explicitly calls `forceCloseAll()` on exit. For other data sources, use the data source's own close API and lifecycle. When a container or Spring owns the data source, let that management layer close it.
 
-Đóng pool chỉ diễn ra khi không còn công việc cần sử dụng nó. Không đóng pool trong khối finally của mỗi phương thức truy vấn.
+Close the pool only when no work remains that needs it. Never close the pool inside the `finally` block of every query method.
 
-## 9. Environment và nhiều nguồn dữ liệu
+## 9. Environment and Multiple Data Sources
 
-Một XML có thể khai báo nhiều environment, nhưng một lần build chọn một environment cho factory được tạo ra.
+A single XML can declare multiple environments, yet one build call selects one environment for the created factory.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 SqlSessionFactory reportingFactory;
@@ -576,76 +576,76 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 }
 ```
 
-Đoạn này chỉ hợp lệ khi XML thực sự có environment `reporting`. Không áp dụng nguyên trạng vào XML của ví dụ chính, vốn chỉ khai báo `local`.
+This snippet is valid only if the XML actually defines a `reporting` environment. Do not apply it verbatim to the main example XML, which only defines `local`.
 
-Nếu ứng dụng cần hai nguồn dữ liệu độc lập, thường cần những factory/ngữ cảnh cấu hình tương ứng và cách chọn Mapper/session rõ ràng. Hai factory không tự tạo một giao dịch nguyên tử chung cho hai DB.
+If an application needs two independent data sources, it typically needs matching factories/configuration contexts and clear selection of Mappers/sessions. Two factories do not automatically form a shared atomic transaction across two DBs.
 
-ID environment cũng không phải hệ thống quản lý bí mật, profile hoặc routing hoàn chỉnh. Nó định danh nhóm cấu hình nguồn dữ liệu và giao dịch được MyBatis lựa chọn trong quá trình bootstrap.
+Nor is an environment ID a complete secret manager, profile system, or routing layer. It identifies the data source and transaction configuration group selected by MyBatis during bootstrap.
 
-## 10. Chọn XML hay Java?
+## 10. Choosing XML or Java?
 
-| Tiêu chí | Cấu hình XML | Configuration Java |
+| Criterion | XML Configuration | Java Configuration |
 | --- | --- | --- |
-| Biểu diễn | Tài nguyên cấu hình khai báo | Đối tượng và phương thức Java |
-| Nguồn dữ liệu | Khai báo hoặc tra cứu theo cơ chế cấu hình | Có thể truyền trực tiếp DataSource có sẵn |
-| Biến cấu hình | Properties và placeholder | Đọc, kiểm tra và truyền giá trị bằng mã |
-| Tái cấu trúc tên lớp | Chuỗi tên lớp trong XML cần được cập nhật đúng | Tham chiếu kiểu được compiler hỗ trợ |
-| Lỗi có thể phát hiện | Lỗi XML, tài nguyên, tên lớp, statement | Lỗi kiểu Java và lỗi cấu hình lúc khởi tạo |
-| SQL Mapper | Có thể dùng XML hoặc annotation | Cũng có thể dùng XML hoặc annotation |
+| Representation | Declarative configuration resource | Java objects and methods |
+| Data source | Declared or looked up per config mechanism | Can pass an existing `DataSource` directly |
+| Config variables | Properties and placeholders | Read, validate, and pass values in code |
+| Refactoring class names | Class name strings in XML must be updated carefully | Type references checked by compiler |
+| Detectable errors | XML, resource, class name, statement errors | Java type errors and startup config errors |
+| SQL Mappers | Can use XML or annotations | Can also use XML or annotations |
 
-Chọn theo cách quản lý ứng dụng và quy ước của nhóm. Điều quan trọng là giữ một nguồn cấu hình chính dễ lần theo và kiểm tra những khác biệt có chủ đích.
+Choose according to how the application is managed and team conventions. What matters is keeping a single primary configuration source that is easy to trace and checking intentional differences.
 
-Nếu XML đã khai báo Mapper và settings, đừng thêm một đường Java riêng với những giá trị khác rồi không rõ factory nào đang được sử dụng. Các lỗi “đã bật setting nhưng không có tác dụng” thường cần kiểm tra đúng factory thực tế, không chỉ nhìn một tệp cấu hình tồn tại trong source.
+If XML already declares Mappers and settings, do not add a separate Java path with different values and lose track of which factory is in use. Bugs like "setting enabled yet has no effect" usually call for checking the actual active factory, not just inspecting a config file sitting in source.
 
-Khi tích hợp Spring Boot, quy trình thường dùng auto-configuration hoặc `SqlSessionFactoryBean` thay cho việc tự gọi builder trong từng service. Cách nhận DataSource, transaction factory và quản lý session lúc đó cần theo cơ chế tích hợp Spring; không sao chép nguyên thiết lập `JDBC` thủ công rồi mặc nhiên coi nó tương đương.
+When integrating Spring Boot, the workflow typically uses auto-configuration or `SqlSessionFactoryBean` instead of manually calling the builder in services. How `DataSource`, transaction factory, and session management are wired should then follow Spring integration mechanisms rather than copying manual `JDBC` setup verbatim and assuming it behaves identically.
 
-## 11. Chẩn đoán lỗi theo từng bước
+## 11. Step-by-Step Error Diagnosis
 
-| Biểu hiện | Điểm kiểm tra trước |
+| Symptom | Where to Check First |
 | --- | --- |
-| Không đọc được mybatis-config.xml | Tên tài nguyên, vị trí classpath và kết quả đóng gói |
-| Lỗi phân tích XML | Cú pháp, thứ tự phần tử, thuộc tính và tên setting |
-| Không tìm thấy lớp driver | JDBC driver có nằm trên runtime classpath không? |
-| URL hoặc tài khoản không hợp lệ | Giá trị properties cuối cùng, DB đích và thông tin kết nối |
-| Environment không phù hợp | ID truyền vào build có trùng ID khai báo không? |
-| Không lấy được Mapper | Interface đã đăng ký vào đúng factory chưa? |
-| Gọi Mapper nhưng không tìm thấy statement | Annotation hoặc Mapper XML có được nạp, namespace và ID có khớp không? |
-| unitPrice nhận null | Tên cột, setting ánh xạ, alias hoặc resultMap thực tế |
-| Chạy ngoài IDE thì mất Mapper XML | Tài nguyên có được đưa vào artifact và runtime classpath không? |
-| Thay đổi dữ liệu không được lưu | Auto-commit, commit, rollback và ranh giới giao dịch |
+| Cannot read `mybatis-config.xml` | Resource name, classpath location, and packaging output |
+| XML parse error | Syntax, element ordering, attributes, and setting names |
+| Driver class not found | Is the JDBC driver on the runtime classpath? |
+| Invalid URL or credentials | Final resolved property values, target DB, and connection info |
+| Mismatched environment | Does the ID passed to `build` match a declared ID? |
+| Cannot get Mapper | Is the interface registered on the right factory? |
+| Calling Mapper throws statement not found | Are annotations or Mapper XML loaded, and do namespace and ID match? |
+| `unitPrice` is `null` | Column name, mapping setting, alias, or actual `resultMap` |
+| Runs in IDE, missing Mapper XML outside | Are resources included in the artifact and runtime classpath? |
+| Data changes not persisted | Auto-commit, commit, rollback, and transaction boundaries |
 
-Một trình tự xác minh hiệu quả là: đọc được cấu hình, tạo factory, lấy được connection, gọi được SQL tối thiểu, rồi kiểm tra dữ liệu ánh xạ. Không gộp tất cả lỗi vào kết luận “MyBatis không chạy”.
+An effective verification sequence is: read config, build factory, obtain connection, run minimal SQL, then verify mapped data. Avoid lumping all failures into "MyBatis isn't working."
 
-Với kiểm thử, ưu tiên kiểm tra hành vi có ý nghĩa: truy vấn trả đúng dữ liệu, không tìm thấy trả trạng thái mong đợi, cột snake_case được ánh xạ đúng và giao dịch ghi rollback được khi có lỗi. Chỉ xác nhận factory khác null chưa bao phủ các hành vi này.
+In tests, prioritize meaningful behaviors: query returns expected data, missing record returns expected state, snake_case columns map properly, and write transactions roll back on failure. Asserting the factory is non-null alone does not cover these behaviors.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1 — Chuyển đổi hai cách bootstrap
+### Exercise 1 — Switching Between Both Bootstrap Approaches
 
-Chạy ví dụ với XML, sau đó chọn `fromJava` trong lần chạy độc lập trên DB thực hành mới. Giải thích vì sao cùng Mapper vẫn chạy được và liệt kê từng thành phần cần tương đương.
+Run the example with XML, then pick `fromJava` in an independent run against a fresh practice DB. Explain why the same Mapper still runs and list every component that must match.
 
-**Hướng trả lời:** DataSource, transaction factory, environment, setting ánh xạ và đăng ký Mapper đều được cung cấp ở cả hai cách. Mapper annotation không phụ thuộc việc cấu hình tổng thể được viết bằng XML hay Java.
+**Answer guide:** `DataSource`, transaction factory, environment, mapping setting, and Mapper registration are provided in both approaches. An annotation-based Mapper does not depend on whether global configuration is written in XML or Java.
 
-### Bài 2 — Tìm lỗi ánh xạ có chủ đích
+### Exercise 2 — Intentional Mapping Bug
 
-Tắt `mapUnderscoreToCamelCase` ở một đường bootstrap, giữ nguyên truy vấn và JavaBean. Quan sát `unitPrice`, sau đó sửa bằng alias hoặc khai báo ánh xạ tường minh.
+Disable `mapUnderscoreToCamelCase` in one bootstrap path while keeping the query and JavaBean unchanged. Observe `unitPrice`, then fix it with an alias or explicit mapping declaration.
 
-**Tiêu chí đạt:** giải thích được rằng connection thành công và SQL có dữ liệu chưa bảo đảm mọi thuộc tính Java đã được điền đúng.
+**Pass criterion:** being able to explain that a working connection and non-empty SQL result do not guarantee all Java properties were populated correctly.
 
-### Bài 3 — Xác định properties có hiệu lực
+### Exercise 3 — Identifying Effective Properties
 
-Giả sử thân `<properties>` khai báo user A, tài nguyên properties khai báo user B, và tham số build khai báo user C. Giá trị nào được dùng cho cùng một khóa?
+Suppose the `<properties>` body declares user A, the properties resource declares user B, and the build parameter declares user C. Which value takes effect for the same key?
 
-**Hướng trả lời:** C có độ ưu tiên cao nhất. Nếu không truyền khóa đó trong tham số build, B ghi đè A. Cần kiểm tra đúng nguồn cấu hình sau khi kết hợp, đồng thời tránh ghi mật khẩu ra log.
+**Answer guide:** C has the highest precedence. If that key is omitted from the build parameter, B overrides A. Inspect the resolved configuration source after merging, while keeping passwords out of logs.
 
-### Bài 4 — Đánh giá vòng đời tài nguyên
+### Exercise 4 — Evaluating Resource Lifecycles
 
-Một service tạo factory mới mỗi lần gọi, giữ session vào biến static và không đóng pool. Chỉ ra ba vấn đề và đề xuất cách tổ chức lại.
+A service creates a new factory on every call, stores a session in a `static` field, and never closes the pool. Identify three problems and propose a better structure.
 
-**Hướng trả lời:** chuyển bootstrap về vòng đời ứng dụng, dùng lại factory; mở và đóng session theo đơn vị công việc; xác định chủ sở hữu nguồn dữ liệu và đóng pool khi ứng dụng kết thúc. Session thông thường không được chia sẻ giữa các thread theo kiểu biến static.
+**Answer guide:** move bootstrap to the application lifecycle and reuse the factory; open and close sessions per unit of work; identify the data source owner and close the pool on application shutdown. Regular sessions must not be shared across threads via static fields.
 
-## 13. Điểm cần ghi nhớ
+## 13. Key Takeaways
 
-Cấu hình XML và `Configuration` Java là hai cách cung cấp thông tin cho cùng cơ chế xây dựng `SqlSessionFactory`. Một thiết lập đầy đủ phải nối được nguồn dữ liệu, giao dịch, Mapper và ánh xạ, đồng thời giữ vòng đời tài nguyên rõ ràng.
+XML configuration and Java `Configuration` are two ways to feed information into the same `SqlSessionFactory` build mechanism. A complete setup must connect the data source, transactions, Mappers, and mappings while keeping resource lifecycles clear.
 
-Hãy xây dựng factory ở giai đoạn khởi động, kiểm tra bằng một truy vấn thực tế, dùng session ngắn theo công việc và để thành phần sở hữu nguồn dữ liệu chịu trách nhiệm đóng nó. Khi những nền tảng này đã rõ, bạn có thể mở rộng cấu hình sang SQL động, `resultMap`, `TypeHandler`, cache và batch mà vẫn theo dõi được factory nào đang điều khiển hành vi truy cập dữ liệu.
+Build the factory at startup, verify with a real query, use short-lived sessions per unit of work, and let the component owning the data source handle closing it. Once these fundamentals are clear, you can expand configuration to dynamic SQL, `resultMap`, `TypeHandler`, caching, and batching while always knowing which factory governs data access behavior.

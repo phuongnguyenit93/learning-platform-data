@@ -1,32 +1,32 @@
-# Ánh xạ cột khóa Map và khóa Map là entity trong JPA
+# Mapping Map Key Columns and Entity Map Keys in JPA
 
-Trong Jakarta Persistence (JPA), một thuộc tính kiểu `Map<K, V>` có thể mô tả tập hợp các phần tử được truy cập bằng **khóa**. Khác `List` thường truy cập theo vị trí và `Set` kiểm tra tư cách thành viên, `Map` biểu diễn quan hệ **mỗi khóa liên kết với tối đa một giá trị** trong phạm vi một collection tại thời điểm nhất định.
+In Jakarta Persistence (JPA), a `Map<K, V>` attribute can describe a collection of elements accessed by **key**. Unlike `List`, which is typically accessed by position, and `Set`, which checks membership, `Map` represents a relationship where **each key associates with at most one value** within a collection at a given time.
 
-Ví dụ:
+Examples:
 
-- Tài khoản có các thiết lập `Map<String, String>`: khóa `"theme"`, `"locale"`; giá trị `"dark"`, `"vi-VN"`.
-- Danh mục sản phẩm có mức giá theo loại tiền `Map<Currency, BigDecimal>`.
-- Kế hoạch giá có quy tắc ứng với từng vùng `Map<Region, PricingRule>`, trong đó **Region là một entity**.
-- Nhóm làm việc có `Map<String, Employee>`, lấy chức danh làm khóa để tìm nhân viên phụ trách.
+- An account has settings `Map<String, String>`: keys `"theme"`, `"locale"`; values `"dark"`, `"vi-VN"`.
+- A product catalog has prices by currency `Map<Currency, BigDecimal>`.
+- A pricing plan has rules per region `Map<Region, PricingRule>`, where **`Region` is an entity**.
+- A workgroup has `Map<String, Employee>`, using job title as the key to find the assigned employee.
 
-JPA cần giải quyết hai câu hỏi tách biệt:
+JPA must resolve two separate questions:
 
-1. **Khóa Map được lưu và ánh xạ ở đâu?** Nó là cột basic, foreign key tới một entity, hay là thuộc tính đã có của entity giá trị?
-2. **Giá trị Map thuộc loại nào?** Nó là basic/embeddable value của `@ElementCollection`, hay một entity được liên kết qua `@OneToMany`/`@ManyToMany`?
+1. **Where is the `Map` key stored and mapped?** Is it a basic column, a foreign key to an entity, or an existing attribute of the value entity?
+2. **What kind of type is the `Map` value?** Is it a basic/embeddable value of an `@ElementCollection`, or an entity linked via `@OneToMany`/`@ManyToMany`?
 
-Từ hai câu hỏi đó, các annotation có vai trò khác nhau:
+From those two questions, different annotations serve different roles:
 
-- `@MapKeyColumn`: ánh xạ **cột khóa** khi khóa là giá trị basic được lưu như một cột trong collection/join table.
-- `@MapKeyJoinColumn`: ánh xạ **khóa ngoại của khóa Map là entity**.
-- `@MapKey`: chỉ định **một thuộc tính của entity giá trị** làm khóa; có thể lấy ID hoặc thuộc tính khác của entity đó.
-- `@MapKeyEnumerated`, `@MapKeyTemporal`, `@Convert`: xử lý một số loại khóa basic và representation của chúng theo quy tắc JPA.
-- `@CollectionTable` hoặc `@JoinTable`: chọn bảng chứa collection/liên kết khi mô hình cần bảng riêng.
+- `@MapKeyColumn`: maps **the key column** when the key is a basic value stored as a column in a collection/join table.
+- `@MapKeyJoinColumn`: maps **the foreign key when the `Map` key is an entity**.
+- `@MapKey`: specifies **an attribute of the value entity** as the key; it can use that entity's ID or another attribute.
+- `@MapKeyEnumerated`, `@MapKeyTemporal`, `@Convert`: handle certain basic key types and their representations under JPA rules.
+- `@CollectionTable` or `@JoinTable`: selects the table storing the collection/association when the model requires a separate table.
 
-Bài học thuộc chương **Tập hợp và Map** trong module *Data Persistence Relational Access ORM JPA*, tập trung vào cách đọc mô hình quan hệ đằng sau các annotation, những khác biệt giữa khóa basic và khóa entity, và cách duy trì tính nhất quán khi cập nhật Map.
+This lesson belongs to the **Collections and Maps** chapter in the *Data Persistence Relational Access ORM JPA* module, focusing on how to read the relational model behind the annotations, the differences between basic keys and entity keys, and how to maintain consistency when updating `Map`s.
 
-## 1. Ngữ nghĩa của Map khác danh sách và tập hợp
+## 1. Map Semantics Differ from Lists and Sets
 
-Ở Java:
+In Java:
 
 ```java
 Map<String, String> settings = new HashMap<>();
@@ -35,74 +35,74 @@ settings.put("theme", "dark");
 settings.put("locale", "vi-VN");
 
 String theme = settings.get("theme"); // "dark"
-settings.put("theme", "light");        // Thay giá trị cho cùng khóa.
-settings.remove("locale");             // Bỏ một mục.
+settings.put("theme", "light");        // Replaces the value for the same key.
+settings.remove("locale");             // Removes an entry.
 ```
 
-Các tính chất đáng chú ý:
+Notable properties:
 
-| Kiểu tập hợp | Cách định danh phần tử | Điều đặc biệt |
+| Collection Type | How Elements Are Identified | Special Property |
 |---|---|---|
-| `List<E>` | Vị trí/phần tử | Có thể có phần tử trùng; có thể cần cột thứ tự nếu muốn lưu vị trí |
-| `Set<E>` | Equality của phần tử | Phần tử duy nhất theo `equals/hashCode` |
-| `Map<K, V>` | Equality của khóa `K` | Mỗi khóa ánh xạ tối đa một giá trị `V` |
+| `List<E>` | Position/element | Allows duplicate elements; may need an order column if positions must be saved |
+| `Set<E>` | Element equality | Elements unique under `equals/hashCode` |
+| `Map<K, V>` | Equality of key `K` | Each key maps to at most one value `V` |
 
-Giả sử hai đối tượng `Region` biểu diễn cùng một hàng trong database nhưng Java `equals/hashCode` xem chúng khác nhau: `HashMap` có thể chứa hai key mà về nghiệp vụ cùng một vùng. Vì vậy, với **entity làm key**, tính ổn định của equality là một phần quan trọng của thiết kế, không chỉ annotation JPA.
+Suppose two `Region` objects represent the same database row, yet Java `equals/hashCode` treats them as different: `HashMap` may end up holding two keys that business-wise represent the same region. Therefore, with **an entity as key**, equality stability is a critical part of the design, not just JPA annotations.
 
-Cũng cần phân biệt hai mức duy nhất:
+Also distinguish two levels of uniqueness:
 
-- **Trong Java:** `Map` ngăn khóa trùng theo `equals/hashCode`.
-- **Trong database:** muốn ngăn hai hàng collection trùng cùng một khóa của cùng chủ sở hữu, phải có **ràng buộc duy nhất** hoặc khóa chính phù hợp.
+- **In Java:** `Map` prevents duplicate keys using `equals/hashCode`.
+- **In the database:** to prevent two collection rows from duplicating the same key for the same owner, you must have an appropriate **unique constraint** or primary key.
 
-`Map` không thay thế database constraint, nhất là khi có nhiều transaction cập nhật đồng thời.
+`Map` does not replace database constraints, especially when multiple transactions update concurrently.
 
-## 2. Bức tranh tổng quát của Map persistent
+## 2. Big Picture of Persistent Maps
 
-Một Map persistent không nhất thiết được lưu bằng một bảng “Map” độc lập do JPA tự tạo. Tùy mapping, dữ liệu có thể nằm ở:
+A persistent `Map` is not necessarily stored in a standalone "Map" table auto-created by JPA. Depending on the mapping, data may live in:
 
-- **Collection table**: phổ biến với `@ElementCollection Map<BasicKey, BasicValue>`.
-- **Join table**: phổ biến khi Map biểu diễn liên kết entity qua bảng nối; cả key và value có thể có FK riêng.
-- **Bảng của entity giá trị**: khi Map dùng thuộc tính đã persistent trong entity giá trị làm khóa qua `@MapKey`.
-- **Bảng của phía chứa FK**: trong một số mapping `@OneToMany`/quan hệ thích hợp; vị trí cột phụ thuộc việc quan hệ là một hay hai chiều và cấu hình ownership.
+- **A collection table**: common with `@ElementCollection Map<BasicKey, BasicValue>`.
+- **A join table**: common when a `Map` represents entity associations via a join table; both key and value can have their own FKs.
+- **The value entity's table**: when the `Map` uses a persistent attribute on the value entity as its key via `@MapKey`.
+- **The FK-holding side's table**: in some `@OneToMany`/association mappings; column placement depends on whether the relationship is unidirectional or bidirectional and on ownership configuration.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-                        Map<K, V> trong entity
+                        Map<K, V> on entity
                                 |
              +------------------+------------------+
              |                  |                  |
              v                  v                  v
-       K là basic          K là entity         K lấy từ
-       value               độc lập              property của V
+       K is basic          K is independent    K comes from
+       value               entity              property of V
              |                  |                  |
              v                  v                  v
       @MapKeyColumn        @MapKeyJoinColumn      @MapKey
              |                  |                  |
              v                  v                  v
-       Cột khóa basic       Cột FK trỏ entity      Dùng cột đã ánh xạ
-       trong table          làm khóa               ở entity value
+       Basic key column     FK column pointing  Reuses mapped column
+       in table             to key entity       on value entity
              |                  |                  |
              +------------------+------------------+
                                 |
-                   Cách V được ánh xạ cũng quan trọng:
+                   How V is mapped also matters:
                    @ElementCollection / @OneToMany /
                    @ManyToMany
 ```
 
-Không nên quyết định annotation chỉ bằng việc thấy `Map`. Cần xác định **kiểu K**, **kiểu V** và **mối quan hệ giữa chủ Map với V**.
+Do not pick annotations merely by seeing `Map`. Determine **type `K`**, **type `V`**, and **the relationship between the `Map` owner and `V`**.
 
-## 3. Map có khóa basic: `@MapKeyColumn`
+## 3. Maps with Basic Keys: `@MapKeyColumn`
 
-### 3.1. Ví dụ thiết lập tài khoản
+### 3.1. Account Preferences Example
 
-Giả sử một tài khoản có các thiết lập dưới dạng chuỗi:
+Suppose an account has string-valued preferences:
 
 ```java
 private Map<String, String> preferences;
 ```
 
-Mỗi tài khoản có thể có:
+Each account might have:
 
 ```text
 account_id = 7
@@ -111,7 +111,7 @@ account_id = 7
   "timezone" -> "Asia/Ho_Chi_Minh"
 ```
 
-Một schema phù hợp:
+A suitable schema:
 
 ```sql
 CREATE TABLE app_account (
@@ -132,9 +132,9 @@ CREATE TABLE account_preference (
 );
 ```
 
-Trong `account_preference`, `preference_key` **không tham chiếu tới entity nào**. Nó chỉ là chuỗi được dùng làm khóa trong Map.
+In `account_preference`, `preference_key` **does not reference any entity**. It is simply a string used as the `Map` key.
 
-### 3.2. Mapping JPA đầy đủ
+### 3.2. Complete JPA Mapping
 
 ```java
 package com.example.persistence;
@@ -201,10 +201,10 @@ public class AppAccount {
 
     public void changePreference(String key, String value) {
         if (key == null || key.isBlank()) {
-            throw new IllegalArgumentException("Thiếu khóa thiết lập");
+            throw new IllegalArgumentException("Missing preference key");
         }
         if (value == null) {
-            throw new IllegalArgumentException("Giá trị không được null");
+            throw new IllegalArgumentException("Value must not be null");
         }
         preferences.put(key, value);
     }
@@ -215,21 +215,21 @@ public class AppAccount {
 }
 ```
 
-Chú ý các vai trò:
+Note each role:
 
-1. `@ElementCollection`: các phần tử trong Map là **value/basic data**, không phải entity có vòng đời riêng.
-2. `@CollectionTable`: khai báo bảng `account_preference`.
-3. `@JoinColumn(name = "account_id")`: cột liên kết collection row với chủ sở hữu `AppAccount`.
-4. `@MapKeyColumn(name = "preference_key")`: cột lưu **khóa String** của Map.
-5. `@Column(name = "preference_value")`: cột lưu **giá trị String** của Map.
-6. `@UniqueConstraint`: khẳng định một tài khoản không có hai row cho cùng khóa.
-7. Phương thức `changePreference` không thay thế cả Map, mà thay đổi collection đang được JPA quản lý.
+1. `@ElementCollection`: elements in the `Map` are **value/basic data**, not entities with their own lifecycle.
+2. `@CollectionTable`: declares the `account_preference` table.
+3. `@JoinColumn(name = "account_id")`: column linking collection rows to owner `AppAccount`.
+4. `@MapKeyColumn(name = "preference_key")`: column storing the `String` **key** of the `Map`.
+5. `@Column(name = "preference_value")`: column storing the `String` **value** of the `Map`.
+6. `@UniqueConstraint`: asserts that an account cannot have two rows for the same key.
+7. `changePreference` mutates the JPA-managed collection rather than replacing the whole `Map`.
 
-Trong ví dụ này, `@MapKeyColumn` **không tạo khóa ngoại**. Nó chỉ mô tả kiểu cột của **khóa Map dạng basic**.
+In this example, `@MapKeyColumn` **does not create a foreign key**. It only describes the column definition for a **basic `Map` key**.
 
-### 3.3. Đọc một bản ghi dưới góc nhìn Java và SQL
+### 3.3. Reading a Record from Java and SQL Perspectives
 
-Bảng:
+Table:
 
 | account_id | preference_key | preference_value |
 |---:|---|---|
@@ -237,53 +237,53 @@ Bảng:
 | 7 | language | vi |
 | 7 | timezone | Asia/Ho_Chi_Minh |
 
-Tương ứng:
+Corresponding Java:
 
 ```java
 account.getPreferences().get("theme");    // "dark"
 account.getPreferences().get("language"); // "vi"
 ```
 
-Khi thay:
+When updating:
 
 ```java
 account.changePreference("theme", "light");
 ```
 
-Provider có thể cập nhật row phù hợp với khóa `(account_id = 7, preference_key = "theme")`, hoặc phát SQL theo chiến lược collection tracking của nó. JPA không cam kết từng lệnh `Map.put` sẽ luôn tương ứng đúng một `UPDATE`; ORM có thể dùng DELETE/INSERT, batch hoặc các cách đồng bộ khác.
+The provider may update the row matching `(account_id = 7, preference_key = "theme")`, or emit SQL according to its collection-tracking strategy. JPA does not guarantee every `Map.put` translates to exactly one `UPDATE`; the ORM may use `DELETE`/`INSERT`, batching, or other synchronization methods.
 
-Khi xóa:
+When removing:
 
 ```java
 account.removePreference("language");
 ```
 
-về mặt trạng thái bền vững, row có khóa `language` của account đó sẽ không còn sau khi transaction hoàn tất thành công.
+persistently, the row with key `language` for that account will no longer exist once the transaction completes successfully.
 
-### 3.4. `@MapKeyColumn` và `@Column` khác nhau
+### 3.4. `@MapKeyColumn` and `@Column` Are Different
 
-Đây là một trong những chỗ dễ nhầm nhất:
+This is one of the most common points of confusion:
 
 ```java
-@MapKeyColumn(name = "preference_key") // Cột K.
-@Column(name = "preference_value")      // Cột V.
+@MapKeyColumn(name = "preference_key") // Column K.
+@Column(name = "preference_value")      // Column V.
 private Map<String, String> preferences;
 ```
 
-| Annotation | Ánh xạ | Với `Map<String, String>` |
+| Annotation | Maps | For `Map<String, String>` |
 |---|---|---|
-| `@MapKeyColumn` | Khóa `K` | `"theme"` |
-| `@Column` | Giá trị `V` | `"dark"` |
-| `@CollectionTable` | Bảng chứa cặp key–value | `account_preference` |
-| `@JoinColumn` bên trong `@CollectionTable` | FK tới entity chủ Map | `account_id` |
+| `@MapKeyColumn` | Key `K` | `"theme"` |
+| `@Column` | Value `V` | `"dark"` |
+| `@CollectionTable` | Table storing key–value pairs | `account_preference` |
+| `@JoinColumn` inside `@CollectionTable` | FK to the `Map`'s owning entity | `account_id` |
 
-Nếu đổi `@Column(name = "preference_value")` thành `@Column(name = "preference_key")`, điều đó **không có nghĩa** đã đổi khóa Map; bạn đang cấu hình nhầm **cột giá trị** trùng tên với cột khóa.
+Changing `@Column(name = "preference_value")` to `@Column(name = "preference_key")` **does not** change the `Map` key; you are mistakenly configuring the **value column** to collide with the key column name.
 
-## 4. Cấu hình kiểu khóa basic: enum, thời gian và converter
+## 4. Configuring Basic Key Types: Enums, Temporal Types, and Converters
 
-### 4.1. Enum làm Map key
+### 4.1. Enum as Map Key
 
-Giả sử hệ thống lưu tỷ lệ quy đổi theo mã tiền tệ:
+Suppose the system stores exchange rates by currency code:
 
 ```java
 public enum CurrencyCode {
@@ -318,7 +318,7 @@ public class ExchangeRateBook {
 }
 ```
 
-Bảng:
+Table:
 
 ```text
 exchange_rate
@@ -331,13 +331,13 @@ exchange_rate
 +---------+---------------+------------+
 ```
 
-`@MapKeyEnumerated(EnumType.STRING)` dành cho **enum ở vị trí khóa của Map**. Nó khác `@Enumerated` thường dùng cho một thuộc tính enum đơn lẻ.
+`@MapKeyEnumerated(EnumType.STRING)` is for **an enum in the `Map` key position**. It differs from `@Enumerated`, which is normally used on a single enum attribute.
 
-Vì `EnumType.STRING` lưu tên enum, đổi tên constant sau khi có dữ liệu cần migration thích hợp. Nếu dùng ordinal, chèn/sắp xếp enum constants có thể khiến ý nghĩa dữ liệu cũ bị thay đổi; lựa chọn STRING thường rõ ràng hơn khi có thể.
+Because `EnumType.STRING` stores the enum name, renaming constants after data exists requires an appropriate migration. If `ORDINAL` is used, inserting/reordering enum constants can silently alter the meaning of existing data; `STRING` is usually clearer whenever possible.
 
-### 4.2. Khóa thời gian
+### 4.2. Temporal Keys
 
-Với Map có key kiểu ngày thời gian, annotation chuyên biệt có thể là `@MapKeyTemporal` cho các kiểu thời gian legacy được hỗ trợ:
+For a `Map` with a date/time key, a specialized annotation can be `@MapKeyTemporal` for supported legacy temporal types:
 
 ```java
 @ElementCollection
@@ -351,23 +351,23 @@ Với Map có key kiểu ngày thời gian, annotation chuyên biệt có thể 
 private Map<java.util.Date, Double> measurements;
 ```
 
-Cần cân nhắc:
+Keep in mind:
 
-- `@MapKeyTemporal` được dùng trong ngữ cảnh temporal key truyền thống; không tự áp đặt nó lên mọi kiểu `java.time`.
-- `java.time.LocalDate` thường có mapping basic trong các phiên bản JPA hiện đại; hãy chọn đúng kiểu theo ngữ nghĩa.
-- Nếu key là `java.util.Date` mutable và bị sửa sau khi đưa vào `HashMap`, hash/equality có thể thay đổi, khiến collection không hoạt động như dự kiến.
-- Trên entity managed, thay đổi key có thể khiến ORM phải xóa liên kết cũ và tạo liên kết mới; không nên “sửa tại chỗ” một key mutable.
+- `@MapKeyTemporal` is used in traditional temporal-key contexts; do not force it onto every `java.time` type.
+- `java.time.LocalDate` generally has basic mapping support in modern JPA versions; choose the type matching your semantics.
+- If the key is a mutable `java.util.Date` and is mutated after entering `HashMap`, hash/equality can change and break collection behavior.
+- On a managed entity, changing a key can cause the ORM to delete the old link and create a new one; avoid mutating a key "in place".
 
-### 4.3. Value object làm khóa với `AttributeConverter`
+### 4.3. Value Object as Key with `AttributeConverter`
 
-Một khóa basic không bắt buộc phải là `String` hoặc enum. Bạn có thể tạo value object `FeatureCode`:
+A basic key does not have to be `String` or an enum. You can create a `FeatureCode` value object:
 
 ```java
 public record FeatureCode(String value) {
 
     public FeatureCode {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Feature code rỗng");
+            throw new IllegalArgumentException("Empty feature code");
         }
     }
 }
@@ -412,45 +412,45 @@ Map mapping:
 private Map<FeatureCode, Boolean> enabledFeatures = new HashMap<>();
 ```
 
-Ở đây:
+Here:
 
-- `@MapKeyColumn` xác định **cột** chứa key.
-- `@Convert(attributeName = "key", ...)` chuyển **kiểu Java của key** sang representation phù hợp.
-- `@Column(name = "enabled")` xác định cột value là Boolean.
-- Nếu muốn cấu hình converter cho **Map value**, quy tắc `@Convert` có cú pháp `attributeName = "value"` tương ứng đối với basic value.
+- `@MapKeyColumn` specifies **the column** holding the key.
+- `@Convert(attributeName = "key", ...)` converts **the key's Java type** to a suitable representation.
+- `@Column(name = "enabled")` specifies the `Boolean` value column.
+- To configure a converter for the **Map value**, `@Convert` uses `attributeName = "value"` for basic values.
 
-Cách này khác hoàn toàn `@MapKeyJoinColumn`: `FeatureCode` là **value object/basic key**, không phải entity được khóa ngoại tham chiếu.
+This differs completely from `@MapKeyJoinColumn`: `FeatureCode` is a **value object/basic key**, not an entity referenced by a foreign key.
 
-**Giới hạn:** Converter phải phù hợp kiểu basic mà provider/JDBC có thể lưu. Nó không tự tạo một quan hệ entity hoặc foreign key chỉ vì key có tên “Code”.
+**Limitation:** A converter must target a basic type that the provider/JDBC can store. It does not create an entity association or foreign key just because the key is named "Code".
 
-## 5. Khóa Map là entity: `@MapKeyJoinColumn`
+## 5. Entity as Map Key: `@MapKeyJoinColumn`
 
-### 5.1. Bản chất của entity key
+### 5.1. Nature of Entity Keys
 
-Bây giờ giả sử một hệ thống định giá có:
+Now suppose a pricing system has:
 
-- `PricingPlan`: một kế hoạch giá.
-- `Region`: entity biểu diễn vùng áp dụng (Việt Nam, Đông Nam Á, châu Âu...).
-- `PricingRule`: entity biểu diễn một quy tắc giá cụ thể.
+- `PricingPlan`: a pricing plan.
+- `Region`: an entity representing an applicable region (Vietnam, Southeast Asia, Europe...).
+- `PricingRule`: an entity representing a specific pricing rule.
 
-Mỗi PricingPlan cần tìm **một PricingRule ứng với từng Region**:
+Each `PricingPlan` needs to look up **one `PricingRule` per `Region`**:
 
 ```java
 Map<Region, PricingRule> rulesByRegion;
 ```
 
-Trong Map này:
+In this `Map`:
 
-- **`Region` là entity key**, có identity và bảng dữ liệu riêng.
-- **`PricingRule` là entity value**, cũng có identity và bảng dữ liệu riêng.
-- Một cặp map entry liên kết `PricingPlan`, `Region` và `PricingRule`.
-- Khóa Map không phải chuỗi `"VN"` mà là reference đến một row `Region`.
+- **`Region` is an entity key**, with its own identity and database table.
+- **`PricingRule` is an entity value**, also with its own identity and database table.
+- Each map entry links a `PricingPlan`, a `Region`, and a `PricingRule`.
+- The `Map` key is not the string `"VN"` but a reference to a `Region` row.
 
-Để ánh xạ entity key thành khóa ngoại, JPA có **`@MapKeyJoinColumn`**.
+To map an entity key as a foreign key, JPA provides **`@MapKeyJoinColumn`**.
 
-### 5.2. Sơ đồ quan hệ
+### 5.2. Relationship Diagram
 
-Một cách lưu Map này dùng join table:
+One way to store this `Map` uses a join table:
 
 ```text
 pricing_plan              pricing_plan_rule              pricing_rule
@@ -470,15 +470,15 @@ pricing_plan              pricing_plan_rule              pricing_rule
                          +------------------+
 ```
 
-Khác `@ElementCollection Map<String, String>`, join table ở đây có **ba vai trò khóa**:
+Unlike `@ElementCollection Map<String, String>`, the join table here plays **three key roles**:
 
-1. `plan_id`: tham chiếu entity **chủ Map**.
-2. `region_id`: tham chiếu entity **khóa Map**.
-3. `rule_id`: tham chiếu entity **giá trị Map**.
+1. `plan_id`: references the **`Map` owner** entity.
+2. `region_id`: references the **`Map` key** entity.
+3. `rule_id`: references the **`Map` value** entity.
 
-Đối với mỗi `plan_id`, `region_id` phải duy nhất nếu muốn mỗi vùng có tối đa một quy tắc trong kế hoạch đó.
+For each `plan_id`, `region_id` must be unique if each region can have at most one rule in that plan.
 
-### 5.3. Entity Region
+### 5.3. The Region Entity
 
 ```java
 package com.example.pricing;
@@ -509,7 +509,7 @@ public class Region {
 
     public Region(String code, String displayName) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("Code vùng không hợp lệ");
+            throw new IllegalArgumentException("Invalid region code");
         }
         this.code = code;
         this.displayName = displayName;
@@ -525,9 +525,9 @@ public class Region {
 }
 ```
 
-`Region` có một identity riêng là `id`. Đây không phải embeddable hay converter-mapped basic value. `code` là business key hữu ích cho giao diện, nhưng key Map ở mô hình sắp tới vẫn là **entity Region**, còn DB lưu reference qua `region_id`.
+`Region` has its own identity `id`. It is neither an embeddable nor a converter-mapped basic value. `code` is a useful business key for the UI, yet the `Map` key in the upcoming model remains **the `Region` entity**, while the DB stores the reference via `region_id`.
 
-### 5.4. Entity PricingRule
+### 5.4. The PricingRule Entity
 
 ```java
 package com.example.pricing;
@@ -559,10 +559,10 @@ public class PricingRule {
 
     public PricingRule(String ruleName, BigDecimal multiplier) {
         if (ruleName == null || ruleName.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tên quy tắc");
+            throw new IllegalArgumentException("Missing rule name");
         }
         if (multiplier == null || multiplier.signum() <= 0) {
-            throw new IllegalArgumentException("Multiplier phải dương");
+            throw new IllegalArgumentException("Multiplier must be positive");
         }
         this.ruleName = ruleName;
         this.multiplier = multiplier;
@@ -578,9 +578,9 @@ public class PricingRule {
 }
 ```
 
-Vì `PricingRule` là entity, JPA sẽ quản lý lifecycle của nó theo quan hệ entity và các thao tác persist/merge/remove phù hợp. Không xử lý nó như một chuỗi hoặc một object không định danh.
+Because `PricingRule` is an entity, JPA manages its lifecycle through entity associations and appropriate persist/merge/remove operations. Do not treat it like a string or an unidentifiable object.
 
-### 5.5. PricingPlan với khóa Map là Region entity
+### 5.5. PricingPlan with Region Entity as Map Key
 
 ```java
 package com.example.pricing;
@@ -662,19 +662,19 @@ public class PricingPlan {
 }
 ```
 
-Điểm cần hiểu sâu:
+Key details to understand deeply:
 
-- `@OneToMany` ở đây khai báo **tập entity giá trị `PricingRule`** được tham chiếu bởi `PricingPlan`. Mapping này là một chiều, dùng join table rõ ràng.
-- `@JoinTable` mô tả bảng nối giữa **chủ Map (PricingPlan)** và **entity value (PricingRule)**.
-- `@MapKeyJoinColumn(name = "region_id")` mô tả **FK của entity key (Region)** trong chính bảng liên kết được dùng cho Map.
-- `@MapKeyJoinColumn` **không thay thế** `@JoinTable`; hai annotation có vai trò khác nhau.
-- `@UniqueConstraint(plan_id, region_id)` ngăn trùng key trong cùng một kế hoạch.
-- `@UniqueConstraint(rule_id)` thể hiện lựa chọn mỗi rule entity thuộc một plan trong mô hình `@OneToMany` này. Nếu quy tắc cần được nhiều plan dùng chung, phải thiết kế lại ownership/multiplicity phù hợp (có thể chọn `@ManyToMany` với map value entity hoặc mô hình liên kết riêng).
-- Không cấu hình cascade mặc định: code cần đảm bảo `Region` và `PricingRule` đã được persist hoặc có identity hợp lệ trước khi ghi quan hệ.
+- `@OneToMany` here declares **a collection of `PricingRule` value entities** referenced by `PricingPlan`. This mapping is unidirectional and uses an explicit join table.
+- `@JoinTable` describes the join table between **the `Map` owner (`PricingPlan`)** and **the value entity (`PricingRule`)**.
+- `@MapKeyJoinColumn(name = "region_id")` describes **the FK of the key entity (`Region`)** inside that very join table used for the `Map`.
+- `@MapKeyJoinColumn` **does not replace** `@JoinTable`; the two annotations play different roles.
+- `@UniqueConstraint(plan_id, region_id)` prevents duplicate keys within the same plan.
+- `@UniqueConstraint(rule_id)` reflects the choice that each rule entity belongs to one plan in this `@OneToMany` model. If rules must be shared across plans, redesign ownership/multiplicity appropriately (such as `@ManyToMany` for the value entity or an explicit link model).
+- No default cascade is configured: code must ensure `Region` and `PricingRule` are already persisted or have valid identities before saving the association.
 
-**Lưu ý:** Mọi constraint về business key, quyền sử dụng Region, và việc một PricingRule được dùng chung hay không vẫn là quyết định nghiệp vụ. Ví dụ chọn các ràng buộc nhất quán với một trường hợp cụ thể, không phải schema mặc định bắt buộc của mọi Map entity-key.
+**Note:** Constraints around business keys, `Region` usage permissions, and whether a `PricingRule` is shared remain business decisions. The example picks constraints consistent with one specific scenario, not a mandatory default schema for every entity-key `Map`.
 
-### 5.6. Schema tương ứng
+### 5.6. Corresponding Schema
 
 ```sql
 CREATE TABLE region (
@@ -711,7 +711,7 @@ CREATE TABLE pricing_plan_rule (
 );
 ```
 
-Một hàng:
+A row:
 
 ```text
 plan_id = 5
@@ -719,35 +719,35 @@ region_id = 2   (Region "VN")
 rule_id = 12    (PricingRule "VN_STANDARD")
 ```
 
-thể hiện:
+represents:
 
 ```java
 plan.getRulesByRegion().get(regionVn); // PricingRule(id=12)
 ```
 
-**Chính `region_id` là cột khóa Map**, còn `rule_id` là cột tham chiếu Map value. Cả hai đều là khóa ngoại tới entity; phân biệt vai trò chúng là cốt lõi của `@MapKeyJoinColumn`.
+**`region_id` itself is the `Map` key column**, while `rule_id` is the column referencing the `Map` value. Both are foreign keys to entities; distinguishing their roles is the essence of `@MapKeyJoinColumn`.
 
-## 6. `@MapKeyColumn` khác `@MapKeyJoinColumn` ở đâu?
+## 6. How Does `@MapKeyColumn` Differ from `@MapKeyJoinColumn`?
 
-| Đặc điểm | `@MapKeyColumn` | `@MapKeyJoinColumn` |
+| Characteristic | `@MapKeyColumn` | `@MapKeyJoinColumn` |
 |---|---|---|
-| Kiểu Map key | Basic/value type có mapping cột | Entity được tham chiếu |
-| Cột key trong DB | Giá trị dữ liệu trực tiếp | Khóa ngoại tới bảng entity key |
-| Ví dụ K | `String`, `Integer`, enum, value object chuyển thành basic | `Region`, `Department`, `User` |
-| Tính toàn vẹn tham chiếu | Không có FK chỉ vì dùng `@MapKeyColumn` | Có thể/cần FK tham chiếu entity key |
-| Annotation liên quan | `@MapKeyEnumerated`, `@MapKeyTemporal`, `@Convert` | `@JoinColumn` cho các quan hệ khác; `@MapKeyJoinColumns` khi khóa ghép |
-| Cách JPA nhận diện key | Equality của giá trị Java | Identity entity + equality thích hợp trong Map |
-| Ví dụ SQL | `feature_code = 'X'` | `region_id = 12` trỏ `region.id` |
-| Nếu cần đọc dữ liệu của key | Giá trị nằm ngay trong cột | Có thể phát sinh truy cập entity key tùy fetch strategy |
-| Khi xóa entry | Xóa/cập nhật row collection | Xóa liên kết; **không mặc định xóa entity key** |
+| Map key type | Basic/value type mapped to a column | Referenced entity |
+| Key column in DB | Direct data value | Foreign key to the key entity's table |
+| Example `K` | `String`, `Integer`, enum, value object converted to basic | `Region`, `Department`, `User` |
+| Referential integrity | No FK merely from using `@MapKeyColumn` | Can/should have an FK referencing the key entity |
+| Related annotations | `@MapKeyEnumerated`, `@MapKeyTemporal`, `@Convert` | `@JoinColumn` for other relationships; `@MapKeyJoinColumns` for composite keys |
+| How JPA recognizes keys | Java value equality | Entity identity + appropriate `Map` equality |
+| SQL example | `feature_code = 'X'` | `region_id = 12` pointing to `region.id` |
+| When reading key data | Value is right in the column | May trigger access to the key entity depending on fetch strategy |
+| When deleting an entry | Deletes/updates collection row | Deletes link; **does not delete the key entity by default** |
 
-Một quy tắc thực hành: **Nếu key trong Java là một entity có `@Id` và bảng riêng, đừng dùng `@MapKeyColumn` như thể entity đó chỉ là chuỗi ID.** Hãy cân nhắc `@MapKeyJoinColumn` hoặc `@MapKey` nếu key thực chất là thuộc tính đã ánh xạ của value entity.
+A practical rule: **If the key in Java is an entity with an `@Id` and its own table, do not use `@MapKeyColumn` as if that entity were just a string ID.** Consider `@MapKeyJoinColumn`, or `@MapKey` if the key is actually an already-mapped attribute of the value entity.
 
-## 7. `@MapKey`: lấy khóa từ entity giá trị, không tạo cột khóa độc lập
+## 7. `@MapKey`: Deriving the Key from the Value Entity Without a Separate Key Column
 
-Đây là trường hợp thường bị nhầm với hai annotation trên.
+This is the case most often confused with the two annotations above.
 
-Giả sử mỗi `InventoryItem` là một entity, có `sku` và tham chiếu tới kho `Warehouse`:
+Suppose each `InventoryItem` is an entity with `sku` and a reference to `Warehouse`:
 
 ```java
 @Entity
@@ -777,7 +777,7 @@ public class InventoryItem {
 }
 ```
 
-Một kho muốn tìm item theo SKU:
+A warehouse wants to look up items by SKU:
 
 ```java
 @Entity
@@ -798,15 +798,15 @@ public class Warehouse {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Warehouse.itemsBySku` là collection các **entity value `InventoryItem`**.
-- `@MapKey(name = "sku")` nói rằng key là **thuộc tính persistent `InventoryItem.sku`**.
-- `mappedBy = "warehouse"` nói rằng `InventoryItem.warehouse` quản lý association một-nhiều.
-- **Không cần thêm một cột map_key vào join table**. Key đã nằm ở `inventory_item.sku`.
-- Schema tương ứng cần bảng `inventory_item` với `warehouse_id` và `sku`; thường nên có unique constraint `(warehouse_id, sku)` nếu muốn mỗi SKU chỉ có một item trong mỗi kho.
+- `Warehouse.itemsBySku` is a collection of **`InventoryItem` value entities**.
+- `@MapKey(name = "sku")` states the key is **the persistent attribute `InventoryItem.sku`**.
+- `mappedBy = "warehouse"` states `InventoryItem.warehouse` manages the one-to-many association.
+- **No extra `map_key` column is needed in a join table**. The key already resides in `inventory_item.sku`.
+- The corresponding schema needs an `inventory_item` table with `warehouse_id` and `sku`; normally a unique constraint `(warehouse_id, sku)` is needed if each SKU appears only once per warehouse.
 
-Sơ đồ:
+Diagram:
 
 ```text
 warehouse
@@ -821,7 +821,7 @@ inventory_item
 +----------------+
 | id (PK)        |
 | warehouse_id   |
-| sku            | <------- Map key qua @MapKey("sku")
+| sku            | <------- Map key via @MapKey("sku")
 | quantity       |
 +----------------+
         |
@@ -830,11 +830,11 @@ Warehouse.itemsBySku : Map<String, InventoryItem>
         "SKU-123" -> InventoryItem(id=88)
 ```
 
-**Điểm khác biệt:** `@MapKeyColumn` và `@MapKeyJoinColumn` mô tả **cột khóa dành cho map mapping**; `@MapKey(name = "...")` dùng **thuộc tính sẵn có của entity value** làm key.
+**Key difference:** `@MapKeyColumn` and `@MapKeyJoinColumn` describe **a key column dedicated to the map mapping**; `@MapKey(name = "...")` uses **an existing attribute on the value entity** as the key.
 
-### 7.1. `@MapKey` rỗng nghĩa là gì?
+### 7.1. What Does an Empty `@MapKey` Mean?
 
-Nếu dùng `@MapKey` mà không cung cấp `name`, theo quy tắc của association Map, key được lấy từ **primary key của entity value**. Ví dụ, nếu value là `InventoryItem` có ID `Long`, có thể ánh xạ Map keyed by ID:
+Using `@MapKey` without providing `name`, under association `Map` rules, derives the key from **the primary key of the value entity**. For instance, if the value is `InventoryItem` with a `Long` ID, you can map an ID-keyed `Map`:
 
 ```java
 @OneToMany(mappedBy = "warehouse")
@@ -843,11 +843,11 @@ private Map<Long, InventoryItem> itemsById =
     new HashMap<>();
 ```
 
-Ở đây key là `InventoryItem.id`, không phải một cột key độc lập. Tuy nhiên, cần thiết kế lưu ý trạng thái ID trước/sau persist: key chưa được sinh khi entity mới đang transient và việc chèn vào Map trước khi biết ID có thể không phù hợp.
+Here the key is `InventoryItem.id`, not a separate key column. However, design carefully around ID state before/after `persist`: keys are not yet generated while new entities are transient, and inserting into a `Map` before knowing the ID may not fit.
 
-### 7.2. Khi `@MapKey` tham chiếu thuộc tính association
+### 7.2. When `@MapKey` References an Association Attribute
 
-Một entity value có thể chứa một reference tới entity khác:
+A value entity can contain a reference to another entity:
 
 ```java
 @Entity
@@ -870,7 +870,7 @@ public class RegionalPricingRule {
 }
 ```
 
-Một `PricingPlan` có thể được cấu hình:
+A `PricingPlan` can be configured as:
 
 ```java
 @OneToMany(mappedBy = "plan")
@@ -878,72 +878,72 @@ Một `PricingPlan` có thể được cấu hình:
 private Map<Region, RegionalPricingRule> rulesByRegion;
 ```
 
-Ở ví dụ này, **Map key là entity `Region`**, nhưng nó được lấy từ **thuộc tính persistent `RegionalPricingRule.region`**. Vì FK `region_id` đã được ánh xạ trên entity value, `@MapKey(name = "region")` là cách thể hiện phù hợp.
+In this example, **the `Map` key is the `Region` entity**, yet it is derived from **the persistent attribute `RegionalPricingRule.region`**. Because the `region_id` FK is already mapped on the value entity, `@MapKey(name = "region")` is the fitting expression.
 
-Không nên thêm `@MapKeyJoinColumn(name = "region_id")` như thể đang khai báo một key FK độc lập trong join table, trừ khi bạn cố ý chọn một mô hình mapping khác và đã xác định rõ nơi lưu cột.
+Do not add `@MapKeyJoinColumn(name = "region_id")` as if declaring an independent key FK in a join table, unless you intentionally choose a different mapping model and know exactly where columns reside.
 
-**Chọn đúng cơ chế dựa trên nguồn của key:**
+**Choose the right mechanism based on the key's source:**
 
-- Key là **association/thuộc tính sẵn có bên trong entity value** → cân nhắc `@MapKey(name = "...")`.
-- Key là **entity độc lập được lưu như một khóa của mapping Map**, ví dụ trong join table có FK key riêng → `@MapKeyJoinColumn`.
-- Key là **basic value độc lập trong collection table** → `@MapKeyColumn`.
+- Key is **an existing association/attribute inside the value entity** -> consider `@MapKey(name = "...")`.
+- Key is **an independent entity stored as a key of the `Map` mapping**, e.g., in a join table with its own key FK -> `@MapKeyJoinColumn`.
+- Key is **an independent basic value in a collection table** -> `@MapKeyColumn`.
 
-### 7.3. Thay đổi thuộc tính dùng làm key: bẫy đồng bộ
+### 7.3. Changing the Attribute Used as Key: Synchronization Trap
 
-Giả sử `Warehouse.itemsBySku` được load:
+Suppose `Warehouse.itemsBySku` is loaded:
 
 ```java
 InventoryItem item = warehouse.getItemsBySku().get("SKU-OLD");
 item.changeSku("SKU-NEW");
 ```
 
-Sau khi sửa `item.sku`, **không nên giả định rằng key của Map trong bộ nhớ tự đổi** từ `"SKU-OLD"` sang `"SKU-NEW"`. Với `@MapKey` lấy từ property entity value, key trong Map thường không được đồng bộ tự động mỗi khi property thay đổi sau khi collection được dựng.
+After modifying `item.sku`, **do not assume the key in the in-memory `Map` changes automatically** from `"SKU-OLD"` to `"SKU-NEW"`. With `@MapKey` deriving from a value entity property, keys in the `Map` are normally not resynchronized automatically whenever that property changes after collection construction.
 
-Hệ quả có thể là:
+Possible consequence:
 
 ```java
-warehouse.getItemsBySku().get("SKU-OLD"); // Có thể vẫn trả item.
-warehouse.getItemsBySku().get("SKU-NEW"); // Có thể vẫn null trong context.
+warehouse.getItemsBySku().get("SKU-OLD"); // May still return item.
+warehouse.getItemsBySku().get("SKU-NEW"); // May still be null in context.
 ```
 
-Dù database sau flush có `sku = "SKU-NEW"`, Map đã load có thể vẫn giữ cấu trúc key cũ. Vì vậy:
+Even though the database has `sku = "SKU-NEW"` after flush, the loaded `Map` may keep the old key structure. Therefore:
 
-- Ưu tiên key property **ổn định/bất biến** trong phạm vi đời sống của Map.
-- Nếu cần đổi key, có helper cập nhật cả thuộc tính `sku` và entry Map phù hợp.
-- Rà soát unique constraint và khả năng trùng SKU.
-- Nếu Map không thể đảm bảo đồng bộ hoặc nhu cầu thay key thường xuyên, cân nhắc query theo thuộc tính thay vì duy trì Map persistent.
+- Prefer key properties that are **stable/immutable** over the `Map`'s lifetime.
+- If re-keying is required, provide helpers updating both `sku` and the `Map` entry properly.
+- Review unique constraints and SKU collision risks.
+- If the `Map` cannot stay synchronized or key changes happen often, consider querying by attribute instead of maintaining a persistent `Map`.
 
-Đây là khác biệt sâu hơn giữa “key là property của value entity” và “key là cột độc lập trong collection table”.
+This is a deeper difference between "key is a property of the value entity" and "key is an independent column in a collection table".
 
-## 8. Tại sao entity key không thể được xử lý như value object tùy ý?
+## 8. Why Can't Entity Keys Be Treated Like Arbitrary Value Objects?
 
-### 8.1. Entity có identity riêng
+### 8.1. Entities Have Their Own Identity
 
-Với `Map<Region, PricingRule>`, key `Region` có:
+With `Map<Region, PricingRule>`, the `Region` key has:
 
-- `@Id` và một identity trong JPA.
-- Persistence lifecycle: transient, managed, detached hoặc removed.
-- Có thể được tham chiếu bởi nhiều entity khác.
-- Có thể được nạp qua lazy proxy/enhancement.
-- Có thể có thuộc tính thay đổi nhưng vẫn là cùng entity nếu ID không đổi.
+- An `@Id` and a JPA identity.
+- A persistence lifecycle: transient, managed, detached, or removed.
+- Potential references from many other entities.
+- Possible loading via lazy proxies/enhancement.
+- Mutable attributes while remaining the same entity if its ID is unchanged.
 
-Trong khi đó, value object `FeatureCode` thường được nhận diện bằng nội dung `String value` và không có entity identity riêng.
+Meanwhile, a `FeatureCode` value object is identified by its `String value` content and has no separate entity identity.
 
-Sự khác nhau này giải thích vì sao:
+This difference explains why:
 
 ```java
-Map<FeatureCode, Boolean> flags;      // Có thể dùng converter + @MapKeyColumn.
-Map<Region, PricingRule> priceRules;  // Cần mapping entity key thích hợp.
+Map<FeatureCode, Boolean> flags;      // Can use converter + @MapKeyColumn.
+Map<Region, PricingRule> priceRules;  // Needs proper entity-key mapping.
 ```
 
-không nên bị ánh xạ theo cùng một cách chỉ vì đều dùng `Map`.
+should not be mapped the same way merely because both use `Map`.
 
-### 8.2. Persist các entity key
+### 8.2. Persisting Key Entities
 
-Giả sử vừa tạo một `Region` chưa được persist:
+Suppose you just created an unpersisted `Region`:
 
 ```java
-Region region = new Region("VN", "Việt Nam");
+Region region = new Region("VN", "Vietnam");
 PricingRule rule = new PricingRule(
     "VN standard", new BigDecimal("1.0000")
 );
@@ -952,15 +952,15 @@ PricingPlan plan = new PricingPlan("Public pricing");
 plan.assignRule(region, rule);
 ```
 
-Nếu mapping không có cascade cần thiết, chỉ gọi:
+Without required cascades, simply calling:
 
 ```java
 entityManager.persist(plan);
 ```
 
-**không bảo đảm** Region và PricingRule mới tự được persist; việc tạo row trong join table cần FK trỏ tới các row có identity hợp lệ. Trường hợp tham chiếu transient entity không được xử lý phù hợp có thể dẫn tới lỗi khi flush.
+**does not guarantee** the new `Region` and `PricingRule` are automatically persisted; inserting a join-table row needs FKs pointing to rows with valid identities. Unhandled transient entity references can fail on flush.
 
-Hướng rõ ràng:
+Clear approach:
 
 ```java
 entityManager.persist(region);
@@ -970,24 +970,24 @@ entityManager.persist(plan);
 plan.assignRule(region, rule);
 ```
 
-Đây là ví dụ trong một transaction; thứ tự SQL và thời điểm lấy ID tùy provider/chiến lược tạo ID. Trong nhiều hệ thống `Region` là danh mục có sẵn, service nên **tìm entity Region hiện hữu** theo ID hoặc code, thay vì tạo một Region mới mỗi lần thêm rule.
+This runs in a single transaction; SQL order and ID-acquisition timing depend on the provider and ID generation strategy. In many systems, `Region` is a pre-existing catalog entity, so the service should **look up the existing `Region` entity** by ID or code instead of creating a new `Region` every time a rule is added.
 
-### 8.3. Không dựa vào cascade Map value để tạo entity key
+### 8.3. Do Not Rely on Map Value Cascades to Manage Key Entities
 
-Cascade cấu hình trên relationship Map trong JPA về nguyên tắc liên quan đến entity value của association, không nên suy ra từ đó rằng mọi **entity key** đều được persist/merge/remove tự động theo ý muốn.
+Cascades configured on a `Map` relationship in JPA generally apply to the association's **value entities**; do not infer from them that **entity keys** are automatically persisted, merged, or removed as desired.
 
-Đặc biệt, **không cascade remove Region chỉ vì bỏ một key khỏi Map**. Region có thể được rất nhiều kế hoạch giá dùng chung.
+In particular, **do not cascade-remove `Region` just because a key was removed from the `Map`**. `Region` may be shared across many pricing plans.
 
-Cách quản lý an toàn:
+Safe management:
 
-- `Region`: danh mục entity được quản lý độc lập.
-- `PricingRule`: entity với lifecycle theo chính sách riêng.
-- `PricingPlan.rulesByRegion`: thao tác thêm/xóa **liên kết** hoặc các value entity theo mapping cụ thể.
-- `@MapKeyJoinColumn`: định nghĩa FK của key, không định nghĩa chính sách xóa key entity.
+- `Region`: independently managed catalog entity.
+- `PricingRule`: entity with its own lifecycle policy.
+- `PricingPlan.rulesByRegion`: adds/removes **links** or value entities per the specific mapping.
+- `@MapKeyJoinColumn`: defines the key's FK, not a deletion policy for the key entity.
 
-## 9. `Map.remove` xóa cái gì?
+## 9. What Does `Map.remove` Delete?
 
-Cùng cú pháp Java nhưng tác động persistence khác nhau tùy mapping.
+The same Java syntax produces different persistence effects depending on the mapping.
 
 ### 9.1. `@ElementCollection Map<String, String>`
 
@@ -995,29 +995,29 @@ Cùng cú pháp Java nhưng tác động persistence khác nhau tùy mapping.
 account.removePreference("theme");
 ```
 
-Một entry basic biến mất; tương ứng row trong collection table `account_preference` được xóa. Không có entity độc lập tên `Preference` cần quản lý lifecycle.
+A basic entry disappears; the corresponding row in collection table `account_preference` is deleted. There is no independent `Preference` entity whose lifecycle needs management.
 
-### 9.2. `@OneToMany Map<Region, PricingRule>` với join table
+### 9.2. `@OneToMany Map<Region, PricingRule>` with a Join Table
 
 ```java
 plan.removeRegion(region);
 ```
 
-Câu lệnh mong đợi ở mức quan hệ là **xóa entry liên kết** trong `pricing_plan_rule` cho cặp `plan_id`/`region_id` tương ứng. Tác động tới row `pricing_rule` phụ thuộc lifecycle, ownership và cấu hình cascade/orphan removal của entity value.
+The expected relational effect is **deleting the link entry** in `pricing_plan_rule` for that `plan_id`/`region_id` pair. The effect on the `pricing_rule` row depends on lifecycle, ownership, and cascade/orphan-removal configuration on the value entity.
 
-Không nên diễn giải rằng xóa một Map entry nghĩa là:
+Do not interpret removing a `Map` entry as:
 
 ```sql
 DELETE FROM region WHERE id = ?;
 ```
 
-vì `Region` là **entity key dùng chung**. Xóa nó có thể ảnh hưởng mọi plan tham chiếu Region đó và gây lỗi FK.
+because `Region` is a **shared entity key**. Deleting it could impact every plan referencing that `Region` and cause FK errors.
 
-### 9.3. `@MapKey(name = "sku")` trên collection entity
+### 9.3. `@MapKey(name = "sku")` on an Entity Collection
 
-Nếu xóa một item khỏi `Warehouse.itemsBySku`, tác động tới association `InventoryItem.warehouse` phụ thuộc vào owning side, cascade và orphan removal.
+When removing an item from `Warehouse.itemsBySku`, the effect on the `InventoryItem.warehouse` association depends on the owning side, cascade, and orphan removal.
 
-Với mapping hai chiều:
+With a bidirectional mapping:
 
 ```java
 @OneToMany(mappedBy = "warehouse")
@@ -1025,17 +1025,17 @@ Với mapping hai chiều:
 private Map<String, InventoryItem> itemsBySku;
 ```
 
-`Warehouse.itemsBySku` là phía inverse của association. Nếu muốn chuyển một InventoryItem khỏi warehouse, code cần cập nhật **phía owner `InventoryItem.warehouse`**; chỉ xóa entry Map phía inverse không đủ để chỉ định thay đổi FK. Nếu entity con không thể tồn tại thiếu warehouse, cần quy tắc xóa/chuyển phù hợp với `nullable = false` và orphan removal khi có.
+`Warehouse.itemsBySku` is the inverse side of the association. To move an `InventoryItem` out of a warehouse, code must update **the owning side `InventoryItem.warehouse`**; merely removing the `Map` entry on the inverse side is insufficient to drive FK changes. If child entities cannot exist without a warehouse, align deletion/transfer rules with `nullable = false` and `orphanRemoval` where used.
 
-**Bài học:** Cần phân biệt **xóa Map entry**, **xóa association row**, **xóa entity value**, và **xóa entity key**. Đó là bốn thao tác có thể khác nhau.
+**Takeaway:** Distinguish **removing a `Map` entry**, **deleting an association row**, **deleting a value entity**, and **deleting a key entity**. Those are four potentially different operations.
 
-## 10. Sự ổn định của entity key trong `HashMap`
+## 10. Stability of Entity Keys in `HashMap`
 
-### 10.1. Vì sao `equals` và `hashCode` quan trọng?
+### 10.1. Why Do `equals` and `hashCode` Matter?
 
-`HashMap` dựa vào `hashCode()` để chọn bucket và `equals()` để xác định key tương đương. Một key phải có hash ổn định trong suốt thời gian nằm trong Map.
+`HashMap` relies on `hashCode()` to choose buckets and `equals()` to determine equivalent keys. A key must maintain a stable hash for as long as it remains in the `Map`.
 
-Ví dụ nguy hiểm với entity có ID tự sinh:
+Dangerous example with an auto-generated ID entity:
 
 ```java
 @Override
@@ -1044,68 +1044,68 @@ public int hashCode() {
 }
 ```
 
-Kịch bản:
+Scenario:
 
-1. Tạo `Region`, `id == null`.
-2. Dùng Region làm key trong `HashMap`.
-3. Persist Region; JPA cấp `id = 17`.
-4. `hashCode` thay đổi vì ID thay đổi.
-5. `map.get(region)` hoặc `map.remove(region)` có thể không tìm thấy entry đã chèn.
+1. Create `Region` with `id == null`.
+2. Use `Region` as a key in `HashMap`.
+3. Persist `Region`; JPA assigns `id = 17`.
+4. `hashCode` changes because ID changed.
+5. `map.get(region)` or `map.remove(region)` may fail to find the inserted entry.
 
-Đây là vấn đề **Java collection** trước khi là vấn đề SQL.
+This is a **Java collection** issue before it is even a SQL issue.
 
-### 10.2. Những hướng thiết kế equality
+### 10.2. Equality Design Approaches
 
-Một số chiến lược có thể cân nhắc:
+Several strategies can be considered:
 
-- **Business key bất biến, duy nhất:** ví dụ `Region.code` không đổi trong suốt vòng đời. Nếu thiết kế thật sự bảo đảm tính bất biến và duy nhất, có thể dùng business key cho equality.
-- **Database identity:** so sánh theo ID khi đã được gán, nhưng cần xử lý entity chưa persist, hashCode ổn định và proxy type phù hợp.
-- **Không dùng entity transient làm Map key:** chỉ đưa managed entity có ID ổn định vào Map, và không dựa vào value equality ngoài giới hạn lifecycle đã định.
-- **Dùng basic key thay entity key:** nếu chỉ cần lookup bằng `regionCode` hoặc `regionId`, đôi khi `Map<String, PricingRule>` hoặc query theo region là đơn giản hơn, tùy ý nghĩa quan hệ.
+- **Immutable, unique business key:** e.g., `Region.code` never changes over its lifetime. If the design genuinely guarantees immutability and uniqueness, the business key can power equality.
+- **Database identity:** comparing by ID once assigned, while properly handling unpersisted entities, stable `hashCode`, and proxy types.
+- **Never use transient entities as `Map` keys:** only put managed entities with stable IDs into the `Map`, and do not rely on value equality outside defined lifecycle boundaries.
+- **Use a basic key instead of an entity key:** if you only need lookup by `regionCode` or `regionId`, sometimes `Map<String, PricingRule>` or querying by region is simpler, depending on relationship semantics.
 
-Không có công thức `equals/hashCode` duy nhất tối ưu cho mọi entity JPA. Khi có Hibernate proxy hoặc nhiều persistence context, `getClass()`, `instanceof` và cách lấy ID cũng cần được xem xét trong chiến lược equality.
+There is no single `equals/hashCode` formula optimal for every JPA entity. With Hibernate proxies or multiple persistence contexts, `getClass()`, `instanceof`, and ID retrieval must also fit your equality strategy.
 
-### 10.3. Không dùng thuộc tính mutable làm hash key
+### 10.3. Do Not Use Mutable Attributes in Key Hashes
 
-Nếu `Region` được hash theo `displayName`:
+If `Region` hashes on `displayName`:
 
 ```java
-region.rename("Việt Nam – khu vực 1");
+region.rename("Vietnam – Region 1");
 ```
 
-sẽ làm hash thay đổi nếu tên hiển thị tham gia `hashCode`. Nên tránh dùng thuộc tính có thể chỉnh sửa làm thành phần equality của key.
+the hash changes if the display name contributes to `hashCode`. Avoid using editable attributes in key equality.
 
-Nếu khóa cần cập nhật thường xuyên, một basic key immutable hoặc một truy vấn tra cứu theo ID có thể phù hợp hơn việc giữ entity instance trong HashMap.
+If keys must update frequently, an immutable basic key or a lookup query by ID may fit better than holding entity instances in a `HashMap`.
 
-### 10.4. Entity khác instance nhưng cùng ID
+### 10.4. Different Instances with the Same ID
 
-Giả sử:
+Suppose:
 
 ```java
 Region managedRegion = entityManager.find(Region.class, 17L);
-Region detachedRegion = ...; // Cũng biểu diễn Region(id=17).
+Region detachedRegion = ...; // Also represents Region(id=17).
 ```
 
-Nếu equality của Region chỉ dùng object identity, `map.get(detachedRegion)` có thể không tìm thấy entry được nạp với `managedRegion`. Vì vậy, dù cả hai biểu diễn cùng database row, Map có thể xem chúng là hai key khác nhau.
+If `Region` equality uses only object identity, `map.get(detachedRegion)` may fail to find the entry populated with `managedRegion`. Thus, even though both represent the same database row, the `Map` treats them as two different keys.
 
-Cách dùng an toàn thường là:
+Safe practices generally include:
 
-- Dùng entity key được nạp trong **cùng persistence context** với Map đang thao tác.
-- Giải quyết request key ID thành managed reference phù hợp.
-- Định nghĩa equality ổn định nếu ứng dụng cần tra cứu qua các instance khác nhau.
-- Không tạo một Region mới chỉ gồm ID rồi coi nó đương nhiên là key tương đương trong mọi Map.
+- Using key entities loaded in **the same persistence context** as the `Map` being manipulated.
+- Resolving request key IDs to appropriate managed references.
+- Defining stable equality if lookups across distinct instances are required.
+- Not constructing a bare `Region` holding only an ID and assuming it automatically works as an equivalent key in every `Map`.
 
-## 11. Cập nhật Map key không giống cập nhật Map value
+## 11. Updating a Map Key Is Not Like Updating a Map Value
 
-Đối với Map basic:
+For a basic `Map`:
 
 ```java
 settings.put("theme", "light");
 ```
 
-Thay value cho key `"theme"`.
+replaces the value for key `"theme"`.
 
-Đổi khóa `theme` thành `ui-theme` nên được biểu diễn bằng:
+Changing key `theme` to `ui-theme` should be expressed as:
 
 ```java
 String value = settings.remove("theme");
@@ -1115,9 +1115,9 @@ if (value != null) {
 }
 ```
 
-Nếu null là giá trị hợp lệ, cần kiểm tra `containsKey` trước khi remove để phân biệt “không tồn tại” với “tồn tại nhưng có giá trị null”.
+If `null` is a valid value, check `containsKey` before removing to distinguish "absent" from "present with null value".
 
-Với entity key:
+With entity keys:
 
 ```java
 PricingRule rule = rulesByRegion.remove(oldRegion);
@@ -1127,23 +1127,23 @@ if (rule != null) {
 }
 ```
 
-Điều này **thay đổi liên kết key Region**. Nó không nên được triển khai bằng việc sửa `oldRegion.id` hoặc đổi business key của Region để “biến” nó thành vùng khác.
+This **changes the `Region` key link**. It should not be implemented by mutating `oldRegion.id` or changing `Region`'s business key to "turn" it into another region.
 
-**Định danh entity không nên bị tùy ý thay đổi.** Nếu cùng một PricingRule được áp dụng cho Region khác, hãy đổi Map entry/association theo nghiệp vụ; nếu cần giữ lịch sử, dùng entity liên kết chuyên dụng có thời điểm hiệu lực.
+**Entity identity should never be arbitrarily mutated.** If the same `PricingRule` now applies to a different `Region`, update the `Map` entry/association per business logic; if history must be preserved, use a dedicated association entity with effective dates.
 
-### 11.1. Thay value của cùng một entity key
+### 11.1. Replacing the Value for the Same Entity Key
 
 ```java
 plan.assignRule(region, newRule);
 ```
 
-Về trạng thái Map, Region vẫn là cùng key, nhưng value chuyển từ `oldRule` sang `newRule`. Khi persist, các thay đổi liên kết có thể tương ứng cập nhật cột `rule_id` trong join table hoặc thao tác xóa/chèn tùy provider.
+At the `Map` level, `Region` stays the same key while the value switches from `oldRule` to `newRule`. On persist, association changes may update the `rule_id` column in the join table or perform delete/insert operations depending on the provider.
 
-Nếu `PricingRule` chỉ thuộc một plan và có ràng buộc `UNIQUE(rule_id)`, service cần kiểm soát việc tái sử dụng `newRule` đang thuộc plan khác.
+If `PricingRule` belongs to only one plan and has `UNIQUE(rule_id)`, the service must guard against reusing a `newRule` already belonging to another plan.
 
-### 11.2. Không sửa trực tiếp collection từ ngoài entity
+### 11.2. Do Not Mutate Collections Directly from Outside the Entity
 
-Một setter như:
+A setter such as:
 
 ```java
 public void setRulesByRegion(Map<Region, PricingRule> newRules) {
@@ -1151,13 +1151,13 @@ public void setRulesByRegion(Map<Region, PricingRule> newRules) {
 }
 ```
 
-dễ khiến ứng dụng bỏ qua validation, quy tắc owner và cơ chế theo dõi collection của provider, đặc biệt nếu thay thế wrapper persistent đã được nạp.
+makes it easy for callers to bypass validation, ownership rules, and provider collection tracking—especially if replacing an already-loaded persistent wrapper.
 
-Nên tạo phương thức `assignRule`, `removeRegion` và, nếu cần thay toàn bộ, dùng phương thức **tính chênh lệch** rồi thêm/xóa entry dưới sự kiểm soát của entity/service.
+Provide `assignRule` and `removeRegion` methods, and if a full replacement is needed, implement a **diff-based** method adding/removing entries under entity/service control.
 
-## 12. Đồng bộ toàn bộ tập khóa với yêu cầu từ API
+## 12. Synchronizing the Full Key Set from an API Request
 
-Giả sử API gửi:
+Suppose an API sends:
 
 ```json
 {
@@ -1169,113 +1169,113 @@ Giả sử API gửi:
 }
 ```
 
-Đây là **mô tả mong muốn của client**, không phải các entity JPA để `merge` trực tiếp.
+This is **a description of client intent**, not JPA entities ready to `merge` directly.
 
-Service cần:
+The service must:
 
-1. Kiểm tra người gọi có quyền sửa plan.
-2. Tải `PricingPlan` đang managed trong transaction.
-3. Kiểm tra các `regionId` không trùng; mỗi Region là một key.
-4. Tải Region hợp lệ và PricingRule hợp lệ theo ID.
-5. Kiểm tra rule có được phép dùng trong plan/region.
-6. So sánh các key hiện tại với tập key mong muốn.
-7. Gọi helper remove/assign trên Map được JPA quản lý.
-8. Commit transaction; xử lý unique/FK/locking conflict nếu có.
+1. Verify the caller has permission to edit the plan.
+2. Load the managed `PricingPlan` in a transaction.
+3. Verify `regionId` values do not repeat; each `Region` is one key.
+4. Load valid `Region` and `PricingRule` entities by ID.
+5. Verify the rules are permitted for that plan/region.
+6. Compare current keys against the desired key set.
+7. Call remove/assign helpers on the JPA-managed `Map`.
+8. Commit the transaction; handle unique/FK/locking conflicts if any.
 
-Đoạn mô tả giả sử có danh sách `DesiredRuleAssignment` mang region ID và rule ID:
+This assumes a `DesiredRuleAssignment` list carrying region ID and rule ID:
 
 ```java
-// Pseudocode ở tầng service.
+// Service-layer pseudocode.
 Map<Long, Long> desiredRuleIdsByRegionId = ...;
 
-// 1) Lấy plan managed.
-// 2) Lấy Region và PricingRule managed theo ID.
-// 3) Đọc tập key regionId đang có.
-// 4) Xóa entry có regionId không nằm trong desired.
-// 5) Put/replace entry có value khác.
-// 6) Commit trong transaction.
+// 1) Load managed plan.
+// 2) Load managed Region and PricingRule by ID.
+// 3) Read existing regionId keys.
+// 4) Remove entries whose regionId is absent from desired.
+// 5) Put/replace entries whose value differs.
+// 6) Commit within transaction.
 ```
 
-Với Map key là entity, việc so sánh bằng ID trong tầng service có thể rõ ràng hơn việc so sánh detached key instances bằng `HashMap.equals`. Nhưng khi thao tác thực tế lên Map persistent, cần dùng những entity key phù hợp với quy tắc equality đã chọn.
+With entity-keyed `Map`s, comparing by ID in the service layer is often clearer than comparing detached key instances with `HashMap.equals`. Still, when modifying the persistent `Map`, use key entities conforming to your chosen equality rules.
 
-### 12.1. Vì sao không `merge` nguyên object graph từ JSON?
+### 12.1. Why Not `merge` the Whole Object Graph from JSON?
 
-Nếu client gửi nhiều object Region/PricingRule với các trường khác nhau, `merge` có thể làm nhiều thay đổi ngoài yêu cầu cập nhật liên kết, tùy cascade. Nó cũng khiến validation và authorization trở nên khó kiểm soát.
+If clients send nested `Region`/`PricingRule` objects with varying fields, `merge` can trigger unintended edits beyond updating links, depending on cascades. It also makes validation and authorization much harder to control.
 
-API nên truyền **ID hoặc mã tham chiếu**, còn service chuyển chúng thành entity reference an toàn và thao tác liên kết theo nghiệp vụ.
+APIs should pass **IDs or reference codes**, while services resolve them into safe entity references and update associations per business logic.
 
-## 13. Ràng buộc database với khóa Map
+## 13. Database Constraints for Map Keys
 
-### 13.1. Basic key: duy nhất theo owner và key
+### 13.1. Basic Keys: Unique per Owner and Key
 
-Với `account_preference`:
+With `account_preference`:
 
 ```sql
 PRIMARY KEY (account_id, preference_key)
 ```
 
-hoặc:
+or:
 
 ```sql
 UNIQUE (account_id, preference_key)
 ```
 
-đảm bảo một account không có hai preference cùng key.
+ensures an account cannot have two preferences with the same key.
 
-### 13.2. Entity key: duy nhất theo owner và entity key FK
+### 13.2. Entity Keys: Unique per Owner and Entity Key FK
 
-Với `pricing_plan_rule`:
+With `pricing_plan_rule`:
 
 ```sql
 UNIQUE (plan_id, region_id)
 ```
 
-đảm bảo trong một plan, một Region chỉ có một PricingRule. Quan hệ này tương đương ràng buộc về **key uniqueness** của Map ở database.
+ensures within a single plan, a `Region` has at most one `PricingRule`. This mirrors the `Map`'s **key uniqueness** constraint in the database.
 
-### 13.3. Foreign key bảo vệ tham chiếu entity key
+### 13.3. Foreign Keys Protecting Entity Key References
 
 ```sql
 FOREIGN KEY (region_id) REFERENCES region(id)
 ```
 
-bảo đảm key Region được tham chiếu tồn tại theo ràng buộc database. `@MapKeyJoinColumn` thể hiện ý định mapping entity key; schema migration phải duy trì FK phù hợp trong môi trường thực tế.
+guarantees the referenced `Region` key exists under database constraints. `@MapKeyJoinColumn` expresses the entity-key mapping intent; schema migrations must maintain the actual FKs in real environments.
 
-### 13.4. Có cần uniqueness của entity value không?
+### 13.4. Is Uniqueness of the Value Entity Needed?
 
-Điều đó phụ thuộc loại relationship của value:
+That depends on the value's relationship type:
 
-- `@OneToMany`: một value entity thường thuộc một owner trong cùng quan hệ, nên cần xử lý phù hợp để không được liên kết lặp sang owner khác.
-- `@ManyToMany`: value entity có thể được nhiều owner tham chiếu; bảng nối có cơ chế uniqueness khác.
-- Khi cùng một value entity có thể gắn với nhiều key trong cùng Map, cần cân nhắc liệu điều đó có đúng nghiệp vụ và không mâu thuẫn với mapping multiplicity.
+- `@OneToMany`: a value entity normally belongs to one owner within the same relationship, so prevent it from being linked to multiple owners.
+- `@ManyToMany`: value entities can be referenced by multiple owners; the join table uses a different uniqueness constraint.
+- When the same value entity can attach to multiple keys in the same `Map`, verify this matches business logic and does not conflict with mapping multiplicity.
 
-Không sao chép blindly mọi unique constraint giữa các model. Cần quyết định dựa trên tính một-nhiều/nhiều-nhiều của **entity value**, không chỉ từ kiểu `Map`.
+Do not copy unique constraints blindly across models. Decide based on one-to-many vs. many-to-many semantics of the **value entity**, not merely from the `Map` type.
 
-### 13.5. Concurrency và race condition
+### 13.5. Concurrency and Race Conditions
 
-Hai transaction có thể cùng thấy vùng `Region 2` chưa có rule trong `PricingPlan 5`, rồi đều thêm:
+Two transactions may both observe that `Region 2` has no rule in `PricingPlan 5`, then both insert one:
 
 ```text
 Transaction A                       Transaction B
 --------------------------------    --------------------------------
-Tải Plan 5                          Tải Plan 5
-Chưa có Region 2                    Chưa có Region 2
+Load Plan 5                         Load Plan 5
+No Region 2 yet                     No Region 2 yet
 Put(Region 2, Rule A)               Put(Region 2, Rule B)
 Flush                               Flush
-COMMIT                              COMMIT hoặc conflict/ghi đè
+COMMIT                              COMMIT or conflict/overwrite
 ```
 
-Kết quả còn tùy isolation, strategy của provider và khóa đang có. Nhưng **`HashMap` trong mỗi transaction không thể đảm bảo duy nhất giữa hai transaction**.
+The outcome depends on isolation level, provider strategy, and active locks. However, **a `HashMap` inside each transaction cannot guarantee uniqueness across two transactions**.
 
-Cần ràng buộc DB `UNIQUE(plan_id, region_id)`, và nếu nghiệp vụ cần tránh lost update hoặc áp quy tắc version, xem xét `@Version`, locking/transaction isolation phù hợp.
+Add `UNIQUE(plan_id, region_id)` in the DB, and if the business must prevent lost updates or enforce versioning rules, consider `@Version` and appropriate locking/transaction isolation.
 
-## 14. `@MapKeyJoinColumns` khi entity key có khóa ghép
+## 14. `@MapKeyJoinColumns` When the Entity Key Has a Composite Key
 
-Ví dụ entity `TaxJurisdiction` được định danh bởi hai thành phần:
+Suppose `TaxJurisdiction` is identified by two components:
 
 - `countryCode`.
 - `subdivisionCode`.
 
-Khóa ghép có thể biểu diễn bằng `@EmbeddedId`:
+The composite key can be represented with `@EmbeddedId`:
 
 ```java
 @Embeddable
@@ -1323,7 +1323,7 @@ public class TaxJurisdictionId
 }
 ```
 
-Entity key:
+Key entity:
 
 ```java
 @Entity
@@ -1339,7 +1339,7 @@ public class TaxJurisdiction {
 }
 ```
 
-Khi Map có key `TaxJurisdiction` là entity với **hai cột định danh**, join table có thể cần **hai FK columns**. Jakarta Persistence cung cấp `@MapKeyJoinColumns` để khai báo nhiều cột key join:
+When a `Map` uses `TaxJurisdiction`—an entity with **two identity columns**—as its key, the join table needs **two FK columns**. Jakarta Persistence provides `@MapKeyJoinColumns` to declare multiple key join columns:
 
 ```java
 @OneToMany
@@ -1361,7 +1361,7 @@ Khi Map có key `TaxJurisdiction` là entity với **hai cột định danh**, j
 private Map<TaxJurisdiction, PricingRule> taxRules;
 ```
 
-Đoạn này là **mẫu cấu trúc annotation**. Tên `referencedColumnName` phải khớp **tên cột database được ánh xạ trong entity key**, không chỉ tên field Java. Vì vậy nếu `TaxJurisdictionId` khai báo `@Column(name = "country_code")` và `@Column(name = "subdivision_code")`, thì phải dùng các tên cột đó tương ứng:
+This snippet is an **annotation structure template**. `referencedColumnName` must match the **mapped database column name in the key entity**, not just the Java field name. Thus, if `TaxJurisdictionId` declares `@Column(name = "country_code")` and `@Column(name = "subdivision_code")`, use those column names accordingly:
 
 ```java
 @MapKeyJoinColumns({
@@ -1376,19 +1376,19 @@ private Map<TaxJurisdiction, PricingRule> taxRules;
 })
 ```
 
-Khi dùng composite key, cả FK nhiều cột, thứ tự, nullable và unique constraints cần nhất quán với schema. Không dùng một `@MapKeyJoinColumn` đơn lẻ để tham chiếu một entity key có khóa ghép rồi giả định JPA sẽ tự chọn cột còn lại theo ý muốn.
+With composite keys, multi-column FKs, column order, nullability, and unique constraints must align with the schema. Do not use a single `@MapKeyJoinColumn` to reference a composite-key entity and assume JPA will guess the remaining column.
 
-### 14.1. Không nhầm `@MapKeyJoinColumns` với `@JoinColumns`
+### 14.1. Do Not Confuse `@MapKeyJoinColumns` with `@JoinColumns`
 
-- `@JoinColumns` thường cấu hình **nhiều cột FK của một association**.
-- `@MapKeyJoinColumns` xác định **nhiều cột của FK dùng cho entity key của Map**.
-- `@JoinTable.inverseJoinColumns` vẫn có vai trò liên kết entity **value** trong một association qua join table.
+- `@JoinColumns` normally configures **multiple FK columns of an association**.
+- `@MapKeyJoinColumns` specifies **multiple FK columns used for a `Map`'s entity key**.
+- `@JoinTable.inverseJoinColumns` still links the **value** entity in a join-table association.
 
-Một Map có **entity key composite** và **entity value composite** có thể cần nhiều nhóm cột khác nhau; luôn vẽ schema trước để không đảo vai trò key/value.
+A `Map` with both a **composite entity key** and a **composite entity value** may involve multiple column groups; always sketch the schema first so key and value roles are never swapped.
 
-## 15. Một Map key có thể là embeddable không?
+## 15. Can a Map Key Be an Embeddable?
 
-Có những Map muốn dùng key là một **value object gồm nhiều thành phần**, chẳng hạn:
+Some `Map`s want a key that is a **multi-component value object**, such as:
 
 ```java
 @Embeddable
@@ -1404,13 +1404,13 @@ public class LocaleKey {
         this.country = country;
     }
 
-    // Getter, equals, hashCode được định nghĩa phù hợp.
+    // Getters, equals, hashCode defined appropriately.
 }
 ```
 
-Nếu map key là **embeddable** thay vì entity, bạn **không** dùng `@MapKeyJoinColumn` chỉ vì nó có nhiều field. Embeddable key có ngữ nghĩa **giá trị**, không có entity ID riêng.
+If the map key is an **embeddable** rather than an entity, you **do not** use `@MapKeyJoinColumn` merely because it has multiple fields. An embeddable key has **value** semantics and no separate entity ID.
 
-Mapping các cột của embeddable key có thể dùng quy tắc attribute overrides dành cho Map key với đường dẫn `key.<attribute>`, ví dụ minh họa:
+Mapping the embeddable key's columns can use attribute-override rules for `Map` keys with `key.<attribute>` paths, as illustrated below:
 
 ```java
 @ElementCollection
@@ -1433,57 +1433,57 @@ private Map<LocaleKey, String> localizedSettings =
     new HashMap<>();
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `LocaleKey` được ánh xạ thành **hai basic columns**.
-- `@AttributeOverride(name = "key.language", ...)` và `key.country` chỉ tới thuộc tính **của map key embeddable**.
-- Không có bảng entity `LocaleKey` và không có FK tới nó.
-- Cần unique key theo `owner_id, language_code, country_code` nếu nghiệp vụ yêu cầu một giá trị trên mỗi locale.
+- `LocaleKey` is mapped into **two basic columns**.
+- `@AttributeOverride(name = "key.language", ...)` and `key.country` target attributes **of the embeddable map key**.
+- There is no `LocaleKey` entity table and no FK pointing to one.
+- Add a unique key on `owner_id, language_code, country_code` if business rules require one value per locale.
 
-Đây là một khác biệt quan trọng: **key nhiều cột** không đồng nghĩa **key là entity**.
+This is a critical distinction: **a multi-column key** does not imply **an entity key**.
 
-Nếu key là entity có khóa ghép, hãy dùng entity identity/`@MapKeyJoinColumns` theo cấu trúc phù hợp; nếu key là embeddable, dùng mapping các thuộc tính giá trị của embeddable.
+If the key is a composite-key entity, use entity identity/`@MapKeyJoinColumns` as appropriate; if the key is an embeddable, map the embeddable's value attributes.
 
-## 16. `@MapKeyClass` và thông tin generic type
+## 16. `@MapKeyClass` and Generic Type Information
 
-Trong Java, nên khai báo Map với generic:
+In Java, declare `Map` with generics:
 
 ```java
 private Map<Region, PricingRule> rulesByRegion;
 ```
 
-Khi đó JPA thường có thể suy ra K là `Region` và V là `PricingRule` từ metadata Java.
+Then JPA can usually infer `K` as `Region` and `V` as `PricingRule` from Java metadata.
 
-`@MapKeyClass` là annotation liên quan đến kiểu key trong một số mapping khi generic type không cung cấp đủ thông tin. Nó **không thay thế** `@MapKeyColumn` hoặc `@MapKeyJoinColumn`:
+`@MapKeyClass` relates to the key type in certain mappings where generic types do not provide sufficient information. It **does not replace** `@MapKeyColumn` or `@MapKeyJoinColumn`:
 
-- `@MapKeyClass` nói về **Java class của key**.
-- `@MapKeyColumn` nói về **cột key basic**.
-- `@MapKeyJoinColumn` nói về **FK key entity**.
-- `@MapKey` nói về **thuộc tính của entity value được dùng làm key**.
+- `@MapKeyClass` specifies the **Java class of the key**.
+- `@MapKeyColumn` specifies the **basic key column**.
+- `@MapKeyJoinColumn` specifies the **entity key FK**.
+- `@MapKey` specifies the **attribute on the value entity used as the key**.
 
-Nên ưu tiên generic rõ ràng trong code Java hiện đại. Việc dùng raw `Map` làm mất type-safety và khiến người đọc/provider khó xác định mapping hơn.
+Prefer explicit generics in modern Java code. Using raw `Map` sacrifices type safety and makes mappings harder for both readers and providers to resolve.
 
-## 17. Fetching và hiệu năng với Map
+## 17. Fetching and Performance with Maps
 
-### 17.1. Map là persistent collection
+### 17.1. Maps Are Persistent Collections
 
-Một Map được ánh xạ bằng `@ElementCollection`, `@OneToMany` hoặc `@ManyToMany` là **collection-valued attribute** trong JPA.
+A `Map` mapped with `@ElementCollection`, `@OneToMany`, or `@ManyToMany` is a **collection-valued attribute** in JPA.
 
-Ví dụ:
+Example:
 
 ```java
 PricingPlan plan =
     entityManager.find(PricingPlan.class, 5L);
 
-// Tùy fetch strategy/provider, truy cập collection
-// có thể kích hoạt SQL:
+// Depending on fetch strategy/provider, accessing the collection
+// may trigger SQL:
 Map<Region, PricingRule> entries =
     plan.getRulesByRegion();
 ```
 
-Mặc định, các collection relationship/element collection thường dùng `FetchType.LAZY` theo JPA, nhưng LAZY là một fetch hint và chi tiết SQL phụ thuộc provider. Với entity key, việc truy cập thuộc tính của key như `region.getCode()` có thể cần thêm SQL nếu key reference chưa khởi tạo đầy đủ.
+By default, collection relationships and element collections use `FetchType.LAZY` in JPA, though `LAZY` is a fetch hint and SQL details depend on the provider. With entity keys, accessing key properties like `region.getCode()` may require extra SQL if key references are not yet fully initialized.
 
-### 17.2. Không truy cập hàng loạt Map một cách vô thức
+### 17.2. Avoid Blindly Accessing Maps in Bulk
 
 ```java
 List<PricingPlan> plans = entityManager.createQuery(
@@ -1496,19 +1496,19 @@ for (PricingPlan plan : plans) {
 }
 ```
 
-Nếu mỗi Map được tải riêng, đây có thể là **N+1 SELECT**. Với Map có entity key và value đều cần đọc, số query bổ sung có thể phức tạp hơn do các entity liên kết.
+If each `Map` loads separately, this can produce **N+1 SELECTs**. With a `Map` where both entity keys and values must be read, additional queries can become even more complex due to linked entities.
 
-Hướng xử lý theo use case:
+Remedies by use case:
 
-- Query projection lấy dữ liệu đúng cột cần dùng.
-- `JOIN FETCH` nếu thật sự cần toàn bộ Map và có lượng row hợp lý.
-- Entity graph theo nhu cầu tải.
-- Batch fetching khi provider hỗ trợ.
-- Phân trang các entity chủ và tải collection theo chiến lược rõ ràng.
+- Query projections fetching only the needed columns.
+- `JOIN FETCH` when the entire `Map` is genuinely needed and row counts are reasonable.
+- Entity graphs matching loading needs.
+- Batch fetching where supported by the provider.
+- Paginating owning entities and loading collections with a clear strategy.
 
-### 17.3. Fetch join có thể nhân bản row
+### 17.3. Fetch Joins Can Multiply Rows
 
-Ví dụ:
+Example:
 
 ```java
 List<PricingPlan> plans = entityManager.createQuery(
@@ -1524,27 +1524,27 @@ List<PricingPlan> plans = entityManager.createQuery(
 .getResultList();
 ```
 
-Một plan có 20 key có thể xuất hiện trong 20 SQL result rows. Provider xử lý rows để dựng collection, nhưng lượng dữ liệu trao đổi có thể lớn. Fetch join collection với pagination cần thận trọng vì giới hạn SQL không còn tương ứng đơn giản với số entity chủ.
+A plan with 20 keys can appear in 20 SQL result rows. The provider reconstructs the collection from those rows, yet data transfer volume can grow large. Be careful combining collection fetch joins with pagination, because SQL limits no longer correspond directly to owning entity counts.
 
-**Đừng dùng EAGER mọi nơi chỉ để tránh N+1**. EAGER có thể gây tải dữ liệu không dùng đến hoặc secondary SELECT. Cần quan sát SQL thật và chọn fetch plan phù hợp.
+**Do not slap EAGER everywhere just to avoid N+1**. `EAGER` can load unused data or trigger secondary `SELECT`s. Inspect real SQL and pick an appropriate fetch plan.
 
-### 17.4. Không trả entity Map trực tiếp qua JSON
+### 17.4. Do Not Return Entity Maps Directly as JSON
 
-Nếu API serialize một entity có Map key là entity:
+If an API serializes an entity containing an entity-keyed `Map`:
 
 ```java
 Map<Region, PricingRule> rulesByRegion;
 ```
 
-có thể gặp vấn đề:
+problems arise:
 
-- JSON object key theo chuẩn biểu diễn tên property bằng chuỗi, không phải đối tượng entity Java tùy ý.
-- Serializer cần chọn cách chuyển Region thành chuỗi, có thể gọi `toString` hoặc cơ chế đặc thù, không ổn định như contract API.
-- Truy cập key/value có thể kích hoạt lazy loading.
-- Có thể tạo vòng lặp quan hệ khi entity key/value tham chiếu ngược.
-- Lộ các thuộc tính không định công bố ra ngoài.
+- Standard JSON object keys require string property names, not arbitrary Java entity objects.
+- The serializer must choose how to stringify `Region`, possibly calling `toString` or a custom mechanism, which is unstable as an API contract.
+- Accessing keys/values can trigger lazy loading.
+- Cyclic references can occur if key/value entities point back.
+- Unintended internal attributes may be exposed.
 
-API nên dùng DTO như:
+APIs should use DTOs such as:
 
 ```java
 public record PricingRuleResponse(
@@ -1560,13 +1560,13 @@ public record PricingPlanResponse(
 ) { }
 ```
 
-Tách representation HTTP khỏi persistent Map giúp kiểm soát rõ nội dung và tránh phụ thuộc vào cách JPA provider xây các entity key.
+Decoupling HTTP representation from the persistent `Map` explicitly controls exposed payloads and avoids relying on how the JPA provider constructs key entities.
 
-## 18. Map và quyền sở hữu association
+## 18. Maps and Association Ownership
 
-### 18.1. `@OneToMany(mappedBy = ...)` dùng Map vẫn là inverse side
+### 18.1. `@OneToMany(mappedBy = ...)` Using a Map Is Still the Inverse Side
 
-Ví dụ trước:
+Earlier example:
 
 ```java
 @OneToMany(mappedBy = "warehouse")
@@ -1574,7 +1574,7 @@ Ví dụ trước:
 private Map<String, InventoryItem> itemsBySku;
 ```
 
-Owner của **association Warehouse–InventoryItem** là:
+The owner of the **Warehouse–InventoryItem association** is:
 
 ```java
 @ManyToOne
@@ -1582,19 +1582,19 @@ Owner của **association Warehouse–InventoryItem** là:
 private Warehouse warehouse;
 ```
 
-`@MapKey(name = "sku")` chỉ xác định **key** cho Map, không chuyển ownership của FK về `Warehouse.itemsBySku`.
+`@MapKey(name = "sku")` only specifies the **`Map` key**; it does not transfer FK ownership to `Warehouse.itemsBySku`.
 
-Nếu code chỉ làm:
+If code only calls:
 
 ```java
 warehouse.getMutableItemsBySku().put(item.getSku(), item);
 ```
 
-mà không gán `item.warehouse = warehouse`, liên kết SQL có thể không được lưu đúng. Nên tạo helper cập nhật owning side và inverse Map, kiểm tra trùng SKU và các ràng buộc.
+without setting `item.warehouse = warehouse`, the SQL link may not be persisted properly. Provide helpers updating both the owning side and inverse `Map`, validating duplicate SKUs and constraints.
 
-### 18.2. Map dùng join table một chiều có owner ở collection
+### 18.2. Unidirectional Join-Table Maps Have Ownership on the Collection
 
-Với:
+With:
 
 ```java
 @OneToMany
@@ -1603,41 +1603,41 @@ Với:
 private Map<Region, PricingRule> rulesByRegion;
 ```
 
-collection là phía khai báo association qua join table. Thêm/xóa entry ở collection này có ý nghĩa ghi/xóa join row, khác trường hợp inverse Map dùng `mappedBy`.
+the collection declares the join-table association. Adding/removing entries on this collection writes/deletes join rows, unlike an inverse `Map` using `mappedBy`.
 
-### 18.3. Không trộn hai nghĩa của “key”
+### 18.3. Do Not Mix Up Different Meanings of "Key"
 
-Cần phân biệt:
+Distinguish:
 
-- **Map key `K`:** khóa tra cứu trong Java Map.
-- **Primary key của entity:** `@Id`.
-- **Foreign key trong SQL:** cột tham chiếu bảng khác.
-- **Khóa chính của join table:** một hoặc nhiều cột dùng để nhận diện row liên kết.
-- **Business key:** mã có ý nghĩa nghiệp vụ, ví dụ `Region.code`.
+- **Map key `K`:** lookup key in the Java `Map`.
+- **Entity primary key:** `@Id`.
+- **SQL foreign key:** column referencing another table.
+- **Join table primary key:** one or more columns identifying a join row.
+- **Business key:** domain-meaningful code, such as `Region.code`.
 
-Một entity key `Region` có primary key `id`, rồi được join table tham chiếu bằng FK `region_id`, và được Java Map dùng làm **key object**. Cả ba lớp khái niệm có liên quan nhưng không đồng nhất.
+An entity key `Region` has primary key `id`, is referenced in the join table by FK `region_id`, and serves in the Java `Map` as the **key object**. These three conceptual layers are connected, not identical.
 
-## 19. Khi nào nên bỏ Map và dùng entity liên kết?
+## 19. When Should You Drop Map and Use an Association Entity?
 
-Một Map như:
+A `Map` like:
 
 ```java
 Map<Region, PricingRule> rulesByRegion;
 ```
 
-hợp lý khi mỗi cặp plan–region chỉ cần liên kết tới một PricingRule. Nhưng nếu bản thân việc áp dụng rule cho region còn có:
+works well when each plan–region pair simply links to one `PricingRule`. However, if applying a rule to a region also carries:
 
-- `effectiveFrom` và `effectiveTo`.
-- Người phê duyệt.
-- Trạng thái chờ duyệt.
-- Thứ tự ưu tiên.
-- Phiên bản lịch sử.
-- Điều kiện giá theo kênh bán.
-- Nhiều rule đồng thời cho cùng một region.
+- `effectiveFrom` and `effectiveTo`.
+- Approver.
+- Pending approval status.
+- Priority order.
+- Historical versions.
+- Sales-channel pricing conditions.
+- Multiple concurrent rules for the same region.
 
-thì bảng nối đã mang **dữ liệu nghiệp vụ riêng**.
+then the join table carries **its own business data**.
 
-Ví dụ:
+Example:
 
 ```text
 pricing_plan_region_rule
@@ -1653,7 +1653,7 @@ pricing_plan_region_rule
 +---------------+----------------+
 ```
 
-Nên cân nhắc entity:
+Consider an entity:
 
 ```java
 @Entity
@@ -1685,116 +1685,116 @@ public class PricingPlanRegionRule {
 }
 ```
 
-Khi có nhiều rule trên một region theo thời gian, một Map đơn `Region -> PricingRule` không thể tự diễn đạt toàn bộ lịch sử. Có thể dùng `List<PricingPlanRegionRule>`, query theo vùng/thời gian hoặc cấu trúc domain riêng.
+When multiple rules apply to one region over time, a single `Map<Region, PricingRule>` cannot represent the full history. You can use `List<PricingPlanRegionRule>`, queries filtered by region/date, or a custom domain structure.
 
-**Không cố nhồi metadata của join row vào `@MapKeyJoinColumn`.** Annotation này chỉ định FK của entity key, không tạo entity cho chính liên kết.
+**Do not cram join-row metadata into `@MapKeyJoinColumn`.** This annotation specifies the key entity's FK; it does not turn the association itself into an entity.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Misconceptions
 
-### 20.1. “`@MapKeyColumn` là cách ánh xạ khóa Map cho mọi kiểu K”
+### 20.1. "`@MapKeyColumn` maps Map keys for every type K"
 
-**Sai.** Nó phù hợp với cột basic key. Nếu K là entity `Region`, cần mapping entity-key như `@MapKeyJoinColumn` hoặc `@MapKey` theo nguồn của key.
+**False.** It fits basic key columns. If `K` is entity `Region`, use an entity-key mapping like `@MapKeyJoinColumn` or `@MapKey` depending on the key's source.
 
-### 20.2. “`@MapKeyJoinColumn` là cột tham chiếu entity value”
+### 20.2. "`@MapKeyJoinColumn` is the column referencing the value entity"
 
-**Sai.** Nó dành cho **entity key**. Trong `@JoinTable`, `inverseJoinColumns` có thể ánh xạ FK tới entity value, còn `@MapKeyJoinColumn` ánh xạ FK tới entity key.
+**False.** It is for the **entity key**. Inside `@JoinTable`, `inverseJoinColumns` maps the FK to the value entity, while `@MapKeyJoinColumn` maps the FK to the key entity.
 
-### 20.3. “Map có hai entity thì chỉ cần hai FK”
+### 20.3. "A Map with two entities only needs two FKs"
 
-Chưa chắc. Trong ví dụ `PricingPlan` có `Map<Region, PricingRule>` dùng join table, hàng liên kết chứa FK tới **plan chủ**, **region key** và **pricing rule value**: ba vai trò tham chiếu khác nhau.
+Not necessarily. In `PricingPlan`'s join-table `Map<Region, PricingRule>`, each link row holds FKs to **the owning plan**, **the `Region` key**, and **the `PricingRule` value**: three distinct reference roles.
 
-### 20.4. “`@MapKey(name = "sku")` tạo thêm một cột map key”
+### 20.4. "`@MapKey(name = "sku")` creates an extra map key column"
 
-Không. Nó lấy key từ **thuộc tính persistent `sku` của entity value**. Nếu cột `sku` đã tồn tại, JPA có thể sử dụng chính nó làm key khi dựng Map.
+No. It derives the key from **the persistent `sku` attribute on the value entity**. If column `sku` already exists, JPA uses that very column when building the `Map`.
 
-### 20.5. “Sửa `item.sku` thì Map key tự thay đổi ngay”
+### 20.5. "Editing `item.sku` immediately updates the Map key"
 
-Không nên giả định. Key của Map đã được dựng từ property value có thể **không tự đồng bộ** khi property thay đổi. Cần helper hoặc key ổn định.
+Do not assume so. A `Map` key built from a value property may **not automatically synchronize** when that property changes. Use helpers or stable keys.
 
-### 20.6. “Map key là entity thì khóa không bao giờ đổi”
+### 20.6. "If the Map key is an entity, the key never changes"
 
-Identity của entity ổn định, nhưng object có thể có `hashCode` dựa trên thuộc tính mutable hoặc ID chưa được cấp. Dùng entity như key trong `HashMap` đòi hỏi equality/hash ổn định.
+Entity identity is stable, yet the object might have a `hashCode` based on mutable attributes or an unassigned ID. Using entities as `HashMap` keys requires stable equality and hashing.
 
-### 20.7. “Gắn `CascadeType.ALL` sẽ tự quản lý cả entity key và entity value”
+### 20.7. "Adding `CascadeType.ALL` automatically manages both key entities and value entities"
 
-Không nên dựa vào giả định đó. Cascade relationship Map cần được hiểu theo quy tắc cascade tới **giá trị entity**; entity key danh mục thường được quản lý riêng. Đặc biệt không tự xóa key Region khi remove entry.
+Do not rely on that assumption. Cascade on a `Map` relationship applies to **value entities**; catalog key entities are usually managed separately. Especially never auto-delete key `Region`s on entry removal.
 
-### 20.8. “Xóa Map entry chắc chắn xóa entity value và key”
+### 20.8. "Removing a Map entry definitely deletes both the value entity and the key entity"
 
-Sai. Với `@ElementCollection` là xóa collection value row; với join table là xóa liên kết theo mapping; entity key không tự bị xóa. Entity value có bị xóa hay không còn phụ thuộc cascade/orphan removal và nghiệp vụ.
+False. For `@ElementCollection`, it deletes the collection value row; for a join table, it deletes the association link per mapping; the key entity is not deleted automatically. Whether the value entity is deleted depends on cascade/orphan removal and business rules.
 
-### 20.9. “Đã dùng `HashMap` nên DB không cần UNIQUE”
+### 20.9. "Using `HashMap` means the DB does not need `UNIQUE`"
 
-Sai. `HashMap` chỉ ngăn trùng trong một instance Java theo equality. DB cần unique constraint để bảo vệ dữ liệu khi nhiều transaction cùng ghi.
+False. `HashMap` only prevents duplicates inside one Java instance via equality. The DB needs unique constraints to protect data under concurrent transactions.
 
-### 20.10. “`@MapKeyJoinColumn` giống hệt `@JoinColumn` của chủ Map”
+### 20.10. "`@MapKeyJoinColumn` is identical to the Map owner's `@JoinColumn`"
 
-Không. `@JoinColumn` trong `@JoinTable.joinColumns` tham chiếu **entity chủ Map**; `@MapKeyJoinColumn` tham chiếu **entity key**. Nhầm hai loại FK dẫn tới schema hoặc SQL sai.
+No. `@JoinColumn` inside `@JoinTable.joinColumns` references **the `Map`'s owning entity**; `@MapKeyJoinColumn` references **the key entity**. Confusing the two FKs produces broken schemas or SQL.
 
-### 20.11. “Key entity phải được serialize thành một JSON object key”
+### 20.11. "An entity key must be serialized as a JSON object key"
 
-Không. Map Java có thể dùng object làm key, JSON object thường cần tên property dạng chuỗi. Cần DTO/representation phù hợp ở biên API.
+No. Java `Map`s can use objects as keys, whereas JSON objects generally require string property names. Use proper DTOs/representations at API boundaries.
 
-### 20.12. “`Map.put` luôn tạo đúng một INSERT hoặc UPDATE”
+### 20.12. "`Map.put` always emits exactly one INSERT or UPDATE"
 
-Không được JPA bảo đảm. Provider quyết định chiến lược dirty checking/collection synchronization. Chỉ nên kỳ vọng trạng thái bền vững sau flush/commit hợp lệ, không phụ thuộc một số statement cố định.
+Not guaranteed by JPA. The provider chooses dirty-checking/collection-synchronization strategies. Expect only consistent persisted state after a valid flush/commit, not a fixed statement count.
 
-### 20.13. “Đặt `mappedBy` lên Map là đã đồng bộ cả hai phía”
+### 20.13. "Putting `mappedBy` on the Map already synchronizes both sides"
 
-Không. `mappedBy` xác định phía inverse của association; code vẫn phải đồng bộ owning reference/collection và inverse Map khi thay đổi liên kết hai chiều.
+No. `mappedBy` specifies the inverse side of an association; code must still synchronize the owning reference/collection and the inverse `Map` when modifying bidirectional links.
 
-### 20.14. “Key là embeddable nhiều cột thì dùng `@MapKeyJoinColumns`”
+### 20.14. "A multi-column embeddable key uses `@MapKeyJoinColumns`"
 
-Không. `@MapKeyJoinColumns` dành cho khóa **entity có composite identifier**. Key embeddable cần ánh xạ các thuộc tính basic của value object, có thể qua `@AttributeOverride` với đường dẫn `key.*`.
+No. `@MapKeyJoinColumns` is for **entities with composite identifiers**. Embeddable keys map basic attributes of the value object, e.g., via `@AttributeOverride` with `key.*` paths.
 
-### 20.15. “Có `@MapKeyJoinColumn` là JDBC/JPA tự tìm entity key hợp lệ từ mã người dùng”
+### 20.15. "Having `@MapKeyJoinColumn` means JDBC/JPA automatically looks up valid key entities from user codes"
 
-Không. Cần truy vấn hoặc lấy managed reference theo identity, kiểm tra tồn tại/authorization và xử lý FK. Annotation chỉ khai báo mapping, không thực hiện business validation.
+No. You must query or obtain managed references by identity, check existence/authorization, and handle FKs. Annotations declare mappings; they do not perform business validation.
 
-## 21. Quy trình thiết kế một Map trong JPA
+## 21. Process for Designing a Map in JPA
 
-Có thể dùng trình tự dưới đây khi gặp một `Map<K, V>` mới:
+Use the following sequence whenever encountering a new `Map<K, V>`:
 
-1. **Xác định Map phục vụ nghiệp vụ gì.** Có thực sự cần lookup theo key, hay chỉ cần List/Set và một query?
-2. **Phân loại K.** K là basic, enum, value object/embeddable hay entity?
-3. **Phân loại V.** V là basic/embeddable hay entity có identity?
-4. **Xác định nơi tồn tại của key.** Key là cột riêng của collection table, FK riêng tới entity, hay thuộc tính đã ánh xạ của entity value?
-5. **Chọn annotation.** `@MapKeyColumn`, `@MapKeyJoinColumn` hoặc `@MapKey(name=...)` theo đúng mô hình.
-6. **Chọn mapping collection.** `@ElementCollection`, `@OneToMany`, `@ManyToMany`; quyết định có `@CollectionTable`/`@JoinTable` hay FK ở bảng value.
-7. **Vẽ bảng và các FK.** Xác định cột owner, key, value; đừng dựa chỉ vào tên annotation.
-8. **Thiết lập ràng buộc duy nhất.** Một chủ sở hữu + một key chỉ có tối đa một value nếu đúng ngữ nghĩa Map.
-9. **Thiết kế equality ổn định.** Đặc biệt với entity key và ID được sinh sau persist.
-10. **Xác định cách cập nhật.** Thao tác trên managed entity trong transaction; dùng helper, tránh thay trực tiếp Map từ bên ngoài.
-11. **Quy định vòng đời.** Xóa entry có xóa value không? Key entity có phải danh mục dùng chung không? Có cascade hay orphan removal không?
-12. **Đo fetch và SQL thực tế.** Xem kích thước Map, lazy loading, join fetching và giới hạn DTO/API.
-13. **Khi liên kết có metadata riêng,** đánh giá chuyển sang một entity liên kết thay vì ép vào Map đơn.
+1. **Determine what business need the `Map` serves.** Do you truly need key lookup, or would `List`/`Set` plus a query suffice?
+2. **Classify `K`.** Is `K` basic, enum, value object/embeddable, or an entity?
+3. **Classify `V`.** Is `V` basic/embeddable or an entity with identity?
+4. **Determine where the key lives.** Is it a dedicated column in a collection table, a dedicated FK to an entity, or an already-mapped attribute of the value entity?
+5. **Choose the key annotation.** `@MapKeyColumn`, `@MapKeyJoinColumn`, or `@MapKey(name=...)` matching the model.
+6. **Choose the collection mapping.** `@ElementCollection`, `@OneToMany`, `@ManyToMany`; decide between `@CollectionTable`/`@JoinTable` or an FK on the value table.
+7. **Draw the tables and FKs.** Identify owner, key, and value columns; do not rely solely on annotation names.
+8. **Establish unique constraints.** One owner + one key has at most one value under `Map` semantics.
+9. **Design stable equality.** Especially for entity keys with post-persist generated IDs.
+10. **Define update workflows.** Mutate managed entities inside transactions; use helpers and avoid replacing the `Map` externally.
+11. **Specify lifecycles.** Does deleting an entry delete the value? Is the key entity a shared catalog? Is cascade or orphan removal needed?
+12. **Measure actual fetching and SQL.** Review `Map` size, lazy loading, join fetching, and DTO/API limits.
+13. **When the link has its own metadata,** evaluate switching to an association entity instead of forcing it into a plain `Map`.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```text
-                      Map<K, V> persistent
+                      Persistent Map<K, V>
                                |
                                v
-                         K là entity?
+                         Is K an entity?
                          /           \
-                       Không         Có
+                       No            Yes
                         |             |
                         v             v
-                 Key là basic      Key lấy từ property
-                 hay embeddable    của entity value V?
+                 Key is basic     Key comes from property
+                 or embeddable    of value entity V?
                         |             /        \
-                        |           Có         Không
+                        |           Yes        No
                         v            |           |
                Basic key column      v           v
                @MapKeyColumn      @MapKey     @MapKeyJoinColumn
-               (hoặc overrides)   (name=...)  (FK key entity)
+               (or overrides)   (name=...)  (key entity FK)
                         \            |           /
                          \           |          /
                           +----------+---------+
                                      |
                                      v
-                         V là basic/embeddable
-                         hay entity association?
+                         Is V basic/embeddable
+                         or an entity association?
                                      |
                          +-----------+-----------+
                          |                       |
@@ -1802,22 +1802,22 @@ Sơ đồ quyết định:
                   @ElementCollection      @OneToMany / @ManyToMany
                          |                       |
                          v                       v
-                  @CollectionTable         @JoinTable hoặc
-                  nếu cần                  FK/value table phù hợp
+                  @CollectionTable         @JoinTable or
+                  if needed                appropriate FK/value table
                          \                       /
                           +----------+----------+
                                      |
                                      v
                           Unique/FK constraints,
-                          equality, transaction,
-                          fetch và lifecycle
+                          equality, transactions,
+                          fetching, and lifecycle
 ```
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-### Bài tập 1: Đọc `@MapKeyColumn`
+### Exercise 1: Reading `@MapKeyColumn`
 
-Cho:
+Given:
 
 ```java
 @ElementCollection
@@ -1830,11 +1830,11 @@ Cho:
 private Map<String, String> attributes;
 ```
 
-**Câu hỏi:** Cột nào là khóa Map, cột nào là value, cột nào là FK tới chủ sở hữu?
+**Question:** Which column is the `Map` key, which is the value, and which is the FK to the owner?
 
-**Gợi ý:** `attribute_name` là key; `attribute_value` là value; `product_id` liên kết row collection với Product. Không cột nào trong `attribute_name` tự tham chiếu entity khác chỉ nhờ `@MapKeyColumn`.
+**Hint:** `attribute_name` is the key; `attribute_value` is the value; `product_id` links collection rows to `Product`. Nothing in `attribute_name` automatically references another entity merely because of `@MapKeyColumn`.
 
-### Bài tập 2: Entity làm key
+### Exercise 2: Entity as Key
 
 Map:
 
@@ -1842,13 +1842,13 @@ Map:
 private Map<Region, PricingRule> rulesByRegion;
 ```
 
-`Region` và `PricingRule` đều là entity, `PricingPlan` là chủ Map; schema có join table `plan_rule` với cột `plan_id`, `region_id` và `rule_id`.
+Both `Region` and `PricingRule` are entities, and `PricingPlan` owns the `Map`; the schema has join table `plan_rule` with columns `plan_id`, `region_id`, and `rule_id`.
 
-**Câu hỏi:** Annotation nào ánh xạ `region_id`? Annotation nào ánh xạ `rule_id`?
+**Question:** Which annotation maps `region_id`? Which annotation maps `rule_id`?
 
-**Gợi ý:** `@MapKeyJoinColumn(name = "region_id")` ánh xạ entity **key**. `@JoinTable.inverseJoinColumns = @JoinColumn(name = "rule_id")` ánh xạ entity **value**.
+**Hint:** `@MapKeyJoinColumn(name = "region_id")` maps the entity **key**. `@JoinTable.inverseJoinColumns = @JoinColumn(name = "rule_id")` maps the entity **value**.
 
-### Bài tập 3: Phân biệt `@MapKey`
+### Exercise 3: Distinguishing `@MapKey`
 
 ```java
 @OneToMany(mappedBy = "department")
@@ -1856,95 +1856,95 @@ private Map<Region, PricingRule> rulesByRegion;
 private Map<String, Employee> employeesByCode;
 ```
 
-**Câu hỏi:** Có nhất thiết một cột `map_key` riêng không?
+**Question:** Is a separate `map_key` column required?
 
-**Gợi ý:** Không. Key lấy từ thuộc tính `Employee.employeeCode` đã persistent. Mapping giá trị `Employee.department` nắm FK tới Department.
+**Hint:** No. The key comes from the already-persistent `Employee.employeeCode` attribute. The value mapping `Employee.department` holds the FK to `Department`.
 
-### Bài tập 4: Sửa key property sau khi load
+### Exercise 4: Editing a Key Property After Load
 
-`employeesByCode` chứa `"EMP-01" -> Employee X`. Code đổi `X.employeeCode` thành `"EMP-99"`.
+`employeesByCode` contains `"EMP-01" -> Employee X`. Code changes `X.employeeCode` to `"EMP-99"`.
 
-**Câu hỏi:** `employeesByCode.get("EMP-99")` có chắc trả X ngay không?
+**Question:** Is `employeesByCode.get("EMP-99")` guaranteed to return `X` immediately?
 
-**Gợi ý:** Không. JPA không bảo đảm key trong Map đang loaded tự đổi theo property mới. Dùng helper cập nhật key/entry có kiểm soát hoặc tránh sửa thuộc tính key.
+**Hint:** No. JPA does not guarantee keys in an already-loaded `Map` automatically update to the new property value. Use controlled key/entry-update helpers or avoid mutating key attributes.
 
-### Bài tập 5: Key enum
+### Exercise 5: Enum Keys
 
-Map `Map<CurrencyCode, BigDecimal> rates`, database cần lưu ký hiệu `USD`, `VND`.
+`Map<CurrencyCode, BigDecimal> rates`, and the database must store codes `"USD"`, `"VND"`.
 
-**Câu hỏi:** Annotation nào dành cho kiểu enum ở vị trí key?
+**Question:** Which annotation is for the enum in the key position?
 
-**Gợi ý:** `@MapKeyEnumerated(EnumType.STRING)` kết hợp `@MapKeyColumn` nếu muốn đặt tên cột key rõ ràng. Không nhầm với `@Enumerated` trên một thuộc tính enum đơn lẻ.
+**Hint:** `@MapKeyEnumerated(EnumType.STRING)` combined with `@MapKeyColumn` to name the key column explicitly. Do not confuse it with `@Enumerated` on a single enum attribute.
 
-### Bài tập 6: Key value object với converter
+### Exercise 6: Value Object Keys with a Converter
 
-`FeatureCode` là record bọc `String`, dùng làm key của `Map<FeatureCode, Boolean>`.
+`FeatureCode` is a record wrapping `String`, used as the key of `Map<FeatureCode, Boolean>`.
 
-**Câu hỏi:** Có cần entity `FeatureCode` để dùng `@MapKeyJoinColumn` không?
+**Question:** Does `FeatureCode` need to be an entity to use `@MapKeyJoinColumn`?
 
-**Gợi ý:** Không. Nếu là basic value type và có converter phù hợp, dùng `@MapKeyColumn` cho cột key và `@Convert(attributeName = "key", converter=...)` cho representation.
+**Hint:** No. If it is a basic value type with an appropriate converter, use `@MapKeyColumn` for the key column and `@Convert(attributeName = "key", converter=...)` for its representation.
 
-### Bài tập 7: Composite key entity
+### Exercise 7: Composite-Key Entity
 
-`TaxJurisdiction` có identity gồm `country_code`, `subdivision_code`. Map dùng `TaxJurisdiction` làm entity key.
+`TaxJurisdiction` has an identity consisting of `country_code` and `subdivision_code`. A `Map` uses `TaxJurisdiction` as its entity key.
 
-**Câu hỏi:** Dùng `@MapKeyJoinColumn` một cột là đủ không?
+**Question:** Is a single-column `@MapKeyJoinColumn` enough?
 
-**Gợi ý:** Cần ánh xạ đầy đủ các cột FK của composite identity; có thể dùng `@MapKeyJoinColumns` với từng `referencedColumnName` tương ứng các cột SQL của entity key.
+**Hint:** You must map all FK columns of the composite identifier; use `@MapKeyJoinColumns` with each `referencedColumnName` matching the SQL columns of the key entity.
 
-### Bài tập 8: Key embeddable
+### Exercise 8: Embeddable Keys
 
-`LocaleKey(language, country)` là `@Embeddable`, không phải entity. Map `Map<LocaleKey, String>` cần hai cột khóa.
+`LocaleKey(language, country)` is an `@Embeddable`, not an entity. `Map<LocaleKey, String>` needs two key columns.
 
-**Câu hỏi:** Nên dùng `@MapKeyJoinColumns` hay attribute overrides?
+**Question:** Should you use `@MapKeyJoinColumns` or attribute overrides?
 
-**Gợi ý:** Dùng mapping embeddable với `@AttributeOverride(name = "key.language", ...)` và `key.country`; không dùng entity-key FK annotation nếu không có entity key.
+**Hint:** Use embeddable mapping with `@AttributeOverride(name = "key.language", ...)` and `key.country`; do not use entity-key FK annotations when there is no entity key.
 
-### Bài tập 9: Concurrent update
+### Exercise 9: Concurrent Updates
 
-Hai request cùng `put` một Region key cho cùng PricingPlan, nhưng đặt hai PricingRule khác nhau.
+Two requests concurrently `put` the same `Region` key for the same `PricingPlan`, assigning two different `PricingRule`s.
 
-**Câu hỏi:** Map Java có bảo đảm DB chỉ còn một row đúng theo lựa chọn mong muốn không?
+**Question:** Does Java `Map` guarantee the DB retains only one row matching the intended choice?
 
-**Gợi ý:** Không. Mỗi transaction có Map riêng; cần unique constraint `(plan_id, region_id)`, chiến lược locking/concurrency và quy tắc giải quyết xung đột.
+**Hint:** No. Each transaction has its own `Map`; you need a unique constraint `(plan_id, region_id)`, a locking/concurrency strategy, and conflict-resolution rules.
 
-### Bài tập 10: Xóa entry
+### Exercise 10: Removing an Entry
 
-`Map<Region, PricingRule>` chứa Region `VN`. Service gọi `removeRegion(vn)`.
+`Map<Region, PricingRule>` contains `Region` `VN`. A service calls `removeRegion(vn)`.
 
-**Câu hỏi:** Entity `Region` có bị xóa không?
+**Question:** Is the `Region` entity deleted?
 
-**Gợi ý:** Không mặc định. Thao tác xóa liên kết Map trong join table; Region là entity key có vòng đời riêng. Có xóa PricingRule value hay không phụ thuộc mapping/lifecycle, không được suy ra chỉ từ `Map.remove`.
+**Hint:** Not by default. The operation deletes the `Map` link in the join table; `Region` is a key entity with its own lifecycle. Whether the `PricingRule` value is deleted depends on mapping/lifecycle, not merely `Map.remove`.
 
-### Bài tập 11: Chọn Map hay entity liên kết
+### Exercise 11: Choosing Map vs. Association Entity
 
-Một plan có **nhiều rule cho cùng Region**, mỗi rule có `validFrom` và `validTo`.
+A plan has **multiple rules for the same `Region`**, each with `validFrom` and `validTo`.
 
-**Câu hỏi:** `Map<Region, PricingRule>` có biểu diễn đủ không?
+**Question:** Is `Map<Region, PricingRule>` sufficient?
 
-**Gợi ý:** Không, một Map key chỉ trỏ tới một value trong mỗi thời điểm trong bộ nhớ. Cân nhắc entity liên kết `PricingPlanRegionRule` mang region, rule và khoảng hiệu lực, hoặc mô hình truy vấn khác.
+**Hint:** No; a `Map` key points to only one value at a time in memory. Consider an association entity `PricingPlanRegionRule` carrying `region`, `rule`, and effective period, or a different query model.
 
-### Bài tập 12: Phát hiện N+1
+### Exercise 12: Spotting N+1
 
-Service tải 200 PricingPlan rồi duyệt `rulesByRegion` của từng plan để tính số rule.
+A service loads 200 `PricingPlan`s and iterates over each plan's `rulesByRegion` to count rules.
 
-**Câu hỏi:** Vì sao có thể phát sinh nhiều SQL và cách thay thế đơn giản nếu chỉ cần số lượng?
+**Question:** Why can this emit many SQL statements, and what is a simple alternative if only counts are needed?
 
-**Gợi ý:** Map là lazy collection; mỗi plan có thể kích hoạt truy vấn riêng. Nếu chỉ cần count, dùng JPQL aggregate/projection theo plan thay vì load toàn bộ Map và từng entity key/value.
+**Hint:** `Map` is a lazy collection; each plan may trigger separate queries. When only counts are needed, use a JPQL aggregate/projection query per plan instead of loading entire `Map`s and key/value entities.
 
-## 23. Ghi nhớ cốt lõi
+## 23. Key Takeaways
 
-- **`@MapKeyColumn` dành cho cột key dạng basic/value**, ví dụ `Map<String, String>` ở `@ElementCollection`.
-- **`@MapKeyJoinColumn` dành cho key là entity**, ánh xạ FK tới entity key trong bảng liên kết phù hợp.
-- **`@MapKey(name = "...")` dùng thuộc tính persistent của entity value làm Map key**; key không nhất thiết có một cột riêng.
-- **`@MapKeyEnumerated`, `@MapKeyTemporal`, `@Convert(attributeName = "key")`** có vai trò riêng đối với những kiểu key basic; không đánh đồng chúng với entity-key association.
-- **Một Map có thể gồm entity chủ, entity key và entity value**: cần hiểu cả ba vai trò FK nếu dùng join table.
-- **Entity key có identity và lifecycle riêng.** Xóa Map entry không mặc định xóa entity key.
-- **Tính ổn định của `equals/hashCode` rất quan trọng**, nhất là khi key là entity có ID tự sinh, proxy hoặc thuộc tính mutable.
-- **Ràng buộc UNIQUE/PK/FK ở DB vẫn cần thiết** để bảo vệ semantics một key–một value khi có nhiều transaction.
-- **Thay property làm key qua `@MapKey` không tự đồng bộ key của Map đang loaded**; nên dùng key ổn định hoặc helper có kiểm soát.
-- **Quan hệ một-nhiều hai chiều vẫn có owner/inverse side**: `@MapKey` không thay vai trò `mappedBy` và `@ManyToOne`.
-- **Khi liên kết có dữ liệu riêng hoặc nhiều value cho một key**, cần cân nhắc entity liên kết thay vì cố ép vào một Map đơn.
-- **Fetch và API là các quyết định tách biệt**: Map key entity có thể gây thêm SQL và không nên serialize thẳng thành JSON object key.
+- **`@MapKeyColumn` is for basic/value key columns**, e.g., `Map<String, String>` in `@ElementCollection`.
+- **`@MapKeyJoinColumn` is for entity keys**, mapping the FK to the key entity in an appropriate join table.
+- **`@MapKey(name = "...")` uses a persistent attribute of the value entity as the `Map` key**; the key does not need its own separate column.
+- **`@MapKeyEnumerated`, `@MapKeyTemporal`, and `@Convert(attributeName = "key")`** handle specific basic key types; do not equate them with entity-key associations.
+- **A `Map` can involve an owning entity, a key entity, and a value entity**: understand all three FK roles when using a join table.
+- **Key entities have their own identity and lifecycle.** Deleting a `Map` entry does not delete the key entity by default.
+- **`equals/hashCode` stability is critical**, especially when keys are entities with auto-generated IDs, proxies, or mutable attributes.
+- **DB `UNIQUE`/`PK`/`FK` constraints remain necessary** to protect one-key–one-value semantics under concurrent transactions.
+- **Changing a property used as a `@MapKey` does not automatically synchronize keys in a loaded `Map`**; prefer stable keys or controlled helpers.
+- **Bidirectional one-to-many relationships still have an owner/inverse side**: `@MapKey` does not replace `mappedBy` and `@ManyToOne`.
+- **When an association has its own data or multiple values per key**, consider an association entity rather than forcing everything into a single `Map`.
+- **Fetching and APIs are separate decisions**: entity-keyed `Map`s can generate extra SQL and should not be serialized directly as JSON object keys.
 
-Khi gặp một thuộc tính `Map<K, V>` trong JPA, hãy **vẽ ra bảng lưu entry và khoanh rõ cột dành cho chủ Map, cột key K và cột/value V**. Nếu key là dữ liệu basic, nghĩ tới `@MapKeyColumn`; nếu key là entity độc lập, nghĩ tới `@MapKeyJoinColumn`; nếu key là thuộc tính của entity value, nghĩ tới `@MapKey`. Cách phân loại này giúp chọn đúng annotation, tránh nhầm khóa Map với khóa chính/khóa ngoại và duy trì dữ liệu nhất quán giữa Java và database.
+Whenever you encounter a `Map<K, V>` attribute in JPA, **sketch the entry storage table and highlight the owner column, the key `K` column, and the value `V` column(s)**. If the key is basic data, think `@MapKeyColumn`; if the key is an independent entity, think `@MapKeyJoinColumn`; if the key is an attribute of the value entity, think `@MapKey`. This classification helps pick the right annotation, avoid confusing `Map` keys with primary/foreign keys, and keep Java and database data consistent.

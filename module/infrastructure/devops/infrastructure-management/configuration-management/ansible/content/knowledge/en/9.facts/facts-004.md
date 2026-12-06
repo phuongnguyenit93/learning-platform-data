@@ -1,67 +1,67 @@
-# Sử dụng facts để điều chỉnh tác vụ theo hệ điều hành trong Ansible
+# Using Facts to Adapt Tasks by Operating System in Ansible
 
-Một playbook thường được áp dụng cho nhiều máy có hệ điều hành khác nhau. Nhóm máy web có thể gồm Ubuntu, Debian, Rocky Linux hoặc Red Hat Enterprise Linux (RHEL). Cùng là yêu cầu “cài đặt và khởi động dịch vụ”, nhưng **trình quản lý gói, tên dịch vụ, đường dẫn cấu hình và phiên bản phần mềm** có thể khác nhau. Nếu playbook luôn gọi `apt` hoặc mặc định mọi máy đều có đường dẫn `/etc/debian_version`, những host khác hệ điều hành sẽ thất bại hoặc bị cấu hình sai.
+A playbook is often applied to multiple machines running different operating systems. A web server group might include Ubuntu, Debian, Rocky Linux, or Red Hat Enterprise Linux (RHEL). Even with the same goal of "installing and starting a service," **package managers, service names, configuration paths, and software versions** can differ. If a playbook always calls `apt` or assumes every machine has `/etc/debian_version`, hosts running other operating systems will fail or be misconfigured.
 
-Ansible cung cấp **facts** — thông tin mô tả trạng thái và đặc điểm của host được thu thập qua các module. Facts về hệ điều hành giúp playbook **đưa ra quyết định dựa trên dữ liệu host thực tế**: chọn module cài đặt gói, chọn tên dịch vụ, đặt template đúng đường dẫn hoặc từ chối hệ điều hành chưa được hỗ trợ. Bài học này tập trung vào cách sử dụng facts để điều chỉnh tác vụ trong một hệ thống vận hành nhiều máy, kết hợp inventory, playbook, điều kiện `when`, Jinja2, role và kiểm tra thay đổi trước khi triển khai.
+Ansible provides **facts**—information describing a host's state and characteristics gathered via modules. Operating system facts allow a playbook to **make decisions based on actual host data**: choosing the package installation module, selecting the service name, placing templates at the right path, or rejecting unsupported operating systems. This lesson focuses on using facts to adapt tasks across a multi-host operations environment, combining inventory, playbooks, `when` conditionals, Jinja2, roles, and pre-deployment change verification.
 
-## 1. Facts là gì? Khác gì với biến inventory?
+## 1. What Are Facts? How Do They Differ from Inventory Variables?
 
-**Facts** là những thông tin mà Ansible có thể lấy từ host, thường trong giai đoạn `gather_facts` đầu mỗi play. Trên hệ thống Linux thông dụng, `ansible.builtin.setup` cung cấp phần lớn facts: họ hệ điều hành, bản phân phối, phiên bản, kiến trúc CPU, giao diện mạng, thông tin bộ nhớ và nhiều dữ liệu khác.
+**Facts** are information Ansible can retrieve from a host, typically during the `gather_facts` phase at the start of each play. On common Linux systems, `ansible.builtin.setup` provides most facts: OS family, distribution, version, CPU architecture, network interfaces, memory info, and many other details.
 
-**Biến inventory** là dữ liệu do người vận hành hoặc một nguồn inventory khai báo, chẳng hạn `ansible_host`, `ansible_user`, `app_environment` hoặc `app_port`. Chúng nói Ansible nên kết nối tới đâu và cấu hình ứng dụng thế nào. Facts mô tả những gì Ansible quan sát được từ máy đích tại thời điểm thu thập.
+**Inventory variables** are data declared by operators or an inventory source, such as `ansible_host`, `ansible_user`, `app_environment`, or `app_port`. They tell Ansible where to connect and how to configure the application. Facts describe what Ansible observes from the target machine at gathering time.
 
-| Nguồn | Ví dụ | Cách xuất hiện |
+| Source | Example | How It Appears |
 | --- | --- | --- |
-| Inventory / group vars | `ansible_host: 192.0.2.11`, `app_environment: staging` | Do người quản trị hoặc inventory plugin cung cấp |
-| Facts hệ điều hành | `ansible_facts['os_family']`, `ansible_facts['distribution']` | Thu thập từ host, thường qua `gather_facts` |
-| Biến do playbook tính toán | `service_name`, `config_path` | `vars`, `set_fact`, role hoặc template |
-| Kết quả task | `package_result['changed']` | Module trả về và lưu qua `register` |
+| Inventory / group vars | `ansible_host: 192.0.2.11`, `app_environment: staging` | Provided by an administrator or inventory plugin |
+| Operating system facts | `ansible_facts['os_family']`, `ansible_facts['distribution']` | Gathered from the host, usually via `gather_facts` |
+| Playbook-computed variables | `service_name`, `config_path` | `vars`, `set_fact`, role, or template |
+| Task results | `package_result['changed']` | Returned by a module and saved via `register` |
 
-Ví dụ, inventory có thể khai báo một máy là `web01`, nhưng host thực tế đang chạy Ubuntu. Sau khi thu thập facts, Ansible có thể biết máy đó thuộc họ `Debian`, sử dụng bản phân phối `Ubuntu` và có phiên bản cụ thể. Playbook sẽ dựa vào dữ liệu đó để chọn cách triển khai phù hợp.
+For example, the inventory might declare a machine as `web01`, while the actual host is running Ubuntu. After gathering facts, Ansible knows the machine belongs to the `Debian` family, runs the `Ubuntu` distribution, and has a specific version. The playbook then relies on that data to choose the appropriate deployment steps.
 
-> Facts phụ thuộc quyền truy cập, khả năng chạy module và dữ liệu thực tế trên máy. Chúng có thể thiếu, cũ hoặc không đại diện đầy đủ cho môi trường chạy trong container/chroot. Với thay đổi quan trọng, kiểm tra thêm **điều kiện hoạt động thực tế** thay vì chỉ dựa vào tên hệ điều hành.
+> Facts depend on permissions, module execution capability, and actual host data. They may be missing, stale, or incomplete for container/chroot runtime environments. For critical changes, check **actual runtime conditions** as well rather than relying solely on the OS name.
 
-## 2. Nhóm facts liên quan đến hệ điều hành
+## 2. Operating System-Related Fact Groups
 
-Sau khi thu thập thành công, bạn thường truy cập facts bằng dictionary `ansible_facts`:
+After successful gathering, you normally access facts using the `ansible_facts` dictionary:
 
-| Facts | Mục đích | Giá trị có thể gặp |
+| Fact | Purpose | Possible Values |
 | --- | --- | --- |
-| `ansible_facts['os_family']` | Xác định họ hệ điều hành để chọn nhánh xử lý chung | `Debian`, `RedHat` |
-| `ansible_facts['distribution']` | Xác định bản phân phối cụ thể | `Ubuntu`, `Debian`, `Rocky`, `RedHat` |
-| `ansible_facts['distribution_version']` | Xem phiên bản phân phối đầy đủ | Ví dụ `22.04` hoặc `9.4` |
-| `ansible_facts['distribution_major_version']` | So sánh nhánh phiên bản lớn | `22`, `9` |
-| `ansible_facts['system']` | Nhận diện hệ điều hành nền tảng | `Linux`, `FreeBSD` |
-| `ansible_facts['architecture']` | Kiến trúc máy đích | `x86_64`, `aarch64` |
-| `ansible_facts['pkg_mgr']` | Gợi ý trình quản lý gói được nhận diện | `apt`, `dnf` |
-| `ansible_facts['service_mgr']` | Gợi ý trình quản lý dịch vụ | `systemd`, `sysvinit` |
-| `ansible_facts['python']` | Thông tin Python được dùng trên máy đích | Dictionary chứa thông tin phiên bản, executable |
+| `ansible_facts['os_family']` | Identifies OS family for general branching | `Debian`, `RedHat` |
+| `ansible_facts['distribution']` | Identifies specific distribution | `Ubuntu`, `Debian`, `Rocky`, `RedHat` |
+| `ansible_facts['distribution_version']` | Shows full distribution version | For example, `22.04` or `9.4` |
+| `ansible_facts['distribution_major_version']` | Compares major version branches | `22`, `9` |
+| `ansible_facts['system']` | Identifies underlying OS | `Linux`, `FreeBSD` |
+| `ansible_facts['architecture']` | Target machine architecture | `x86_64`, `aarch64` |
+| `ansible_facts['pkg_mgr']` | Indicates detected package manager | `apt`, `dnf` |
+| `ansible_facts['service_mgr']` | Indicates service manager | `systemd`, `sysvinit` |
+| `ansible_facts['python']` | Info on Python used on target host | Dictionary containing version and executable info |
 
-Đây là **ví dụ giá trị**, không phải kết quả bắt buộc cho mọi bản phân phối, phiên bản Ansible hay hệ thống. Chẳng hạn Ubuntu có `os_family = Debian` nhưng `distribution = Ubuntu`; Rocky Linux thường thuộc họ `RedHat` nhưng tên phân phối là `Rocky`.
+These are **example values**, not guaranteed outputs for every distribution, Ansible version, or system. For instance, Ubuntu has `os_family = Debian` but `distribution = Ubuntu`; Rocky Linux typically belongs to the `RedHat` family while its distribution name is `Rocky`.
 
-### Chọn mức độ phân nhánh nào?
+### Which Branching Granularity Should You Choose?
 
-- Nếu **hai bản phân phối dùng cùng cơ chế**, ví dụ Debian và Ubuntu đều sử dụng APT, điều kiện theo `os_family` có thể đủ.
-- Nếu **tên gói, dịch vụ hoặc đường dẫn khác nhau theo distro**, kiểm tra `distribution` hoặc sử dụng bảng ánh xạ riêng.
-- Nếu một cách cấu hình **chỉ có từ phiên bản nhất định**, xét thêm `distribution_major_version` hoặc dữ liệu tương thích cụ thể.
-- Nếu hành vi phụ thuộc **trình quản lý gói/dịch vụ thực sự**, có thể cần xem `pkg_mgr` / `service_mgr` hoặc kiểm tra khả năng tương ứng, không chỉ suy từ họ OS.
+- If **two distributions share the same mechanism**—for example, both Debian and Ubuntu use APT—conditioning on `os_family` may be sufficient.
+- If **package names, service names, or paths differ by distro**, check `distribution` or use a dedicated mapping table.
+- If a configuration approach **only exists starting at a certain version**, also check `distribution_major_version` or specific compatibility data.
+- If behavior depends on the **actual package/service manager**, you may need to inspect `pkg_mgr` / `service_mgr` or verify the corresponding capability rather than inferring solely from OS family.
 
-Nên phân nhánh **ở mức đủ cụ thể để chính xác**. Phân nhánh quá rộng có thể bỏ sót ngoại lệ; phân nhánh từng phiên bản dù logic giống hệt sẽ làm playbook khó bảo trì.
+Branch **at a level specific enough to be accurate**. Branching too broadly can miss exceptions; branching per version when logic is identical makes playbooks hard to maintain.
 
-## 3. Thu thập và xem facts trước khi viết điều kiện
+## 3. Gathering and Inspecting Facts Before Writing Conditionals
 
-### 3.1. Thu thập tự động ở đầu play
+### 3.1. Automatic Gathering at Play Start
 
-Theo mặc định, Ansible thường thu thập facts khi bắt đầu mỗi play:
+By default, Ansible usually gathers facts at the beginning of each play:
 
 ```yaml
 ---
-- name: Quan sát facts của nhóm máy Linux
+- name: Inspect facts of Linux host group
   hosts: linux
   gather_facts: true
 
   tasks:
-    - name: In một số facts về hệ điều hành
+    - name: Print operating system facts
       ansible.builtin.debug:
         msg:
           - "OS family: {{ ansible_facts['os_family'] }}"
@@ -70,13 +70,13 @@ Theo mặc định, Ansible thường thu thập facts khi bắt đầu mỗi pl
           - "Package manager: {{ ansible_facts['pkg_mgr'] }}"
 ```
 
-`gather_facts: true` yêu cầu Ansible thu thập dữ liệu trước khi thực hiện các task trong `tasks`. Trên host Linux, việc này thường cần kết nối được và có môi trường thực thi module tương thích, bao gồm Python cho nhiều module. Nếu thu thập facts thất bại, những task cần facts sẽ không có dữ liệu mong đợi.
+`gather_facts: true` instructs Ansible to collect data before executing tasks under `tasks`. On Linux hosts, this typically requires connectivity and a compatible module execution environment, including Python for many modules. If fact gathering fails, tasks depending on facts will lack the expected data.
 
-Với nhóm `linux`, bạn phải có inventory đã khai báo group đó hoặc đổi `hosts: linux` thành tên group thực tế.
+For the `linux` group, you must have an inventory declaring that group or replace `hosts: linux` with your actual group name.
 
-### 3.2. Dùng lệnh ad hoc để khảo sát facts
+### 3.2. Using Ad Hoc Commands to Survey Facts
 
-Trước khi sửa playbook, có thể gọi module `setup` trên một host thử nghiệm:
+Before editing a playbook, you can call the `setup` module on a test host:
 
 ```bash
 ansible -i inventories/lab/hosts.yml linux \
@@ -85,7 +85,7 @@ ansible -i inventories/lab/hosts.yml linux \
   --limit web01
 ```
 
-Lệnh này lọc những facts mà module trả về có tên bắt đầu bằng `ansible_distribution`. Muốn xem đúng họ hệ điều hành:
+This command filters facts returned by the module whose names start with `ansible_distribution`. To view just the OS family:
 
 ```bash
 ansible -i inventories/lab/hosts.yml linux \
@@ -94,17 +94,17 @@ ansible -i inventories/lab/hosts.yml linux \
   --limit web01
 ```
 
-Kết quả của module `setup` thường chứa các khóa ở dạng `ansible_os_family` hoặc `ansible_distribution` **bên trong kết quả facts**. Khi dùng trong playbook, cách truy cập có namespace rõ ràng là `ansible_facts['os_family']` hoặc `ansible_facts['distribution']`.
+Output from the `setup` module normally contains keys shaped like `ansible_os_family` or `ansible_distribution` **inside the facts result**. When used inside a playbook, the clearly namespaced way to access them is `ansible_facts['os_family']` or `ansible_facts['distribution']`.
 
-Chỉ khảo sát facts trên máy được phép quản lý. Một số facts có thể chứa IP, tên thiết bị, biến môi trường hoặc chi tiết hạ tầng nội bộ; không đưa output đầy đủ vào log công khai.
+Only inspect facts on machines you are authorized to manage. Some facts may contain IPs, device names, environment variables, or internal infrastructure details; do not dump full output into public logs.
 
-### 3.3. Thu thập có chọn lọc khi cần
+### 3.3. Selective Gathering When Needed
 
-Việc gom toàn bộ facts trên một fleet lớn tốn thời gian và có thể cung cấp nhiều dữ liệu hơn playbook cần. Với dữ liệu OS cơ bản, có thể dùng tập facts tối thiểu:
+Collecting all facts across a large fleet takes time and may return more data than a playbook needs. For basic OS data, you can use the minimal fact set:
 
 ```yaml
 ---
-- name: Thu thập nhóm facts cơ bản
+- name: Gather basic fact group
   hosts: linux
   gather_facts: true
   gather_subset:
@@ -112,106 +112,106 @@ Việc gom toàn bộ facts trên một fleet lớn tốn thời gian và có th
     - min
 
   tasks:
-    - name: Hiển thị họ OS
+    - name: Display OS family
       ansible.builtin.debug:
-        msg: "Họ hệ điều hành: {{ ansible_facts['os_family'] }}"
+        msg: "OS family: {{ ansible_facts['os_family'] }}"
 ```
 
-`gather_subset` dùng để điều chỉnh nhóm dữ liệu thu thập. Tập `min` thường cung cấp thông tin hệ điều hành cơ bản; nếu playbook cần những facts ngoài subset đang dùng, phải mở rộng lựa chọn và kiểm chứng giá trị thực tế.
+`gather_subset` adjusts which data groups are gathered. The `min` set usually provides basic OS info; if the playbook needs facts outside the current subset, expand the selection and verify actual values.
 
-Một cách khác là **tắt thu thập tự động** và gọi `setup` đúng nơi cần:
+Another approach is to **disable automatic gathering** and invoke `setup` right where needed:
 
 ```yaml
 ---
-- name: Thu thập facts ở thời điểm được kiểm soát
+- name: Gather facts at a controlled point
   hosts: linux
   gather_facts: false
 
   tasks:
-    - name: Lấy facts tối thiểu
+    - name: Gather minimal facts
       ansible.builtin.setup:
         gather_subset:
           - '!all'
           - min
 
-    - name: Xác nhận họ OS
+    - name: Confirm OS family
       ansible.builtin.debug:
         var: ansible_facts['os_family']
 ```
 
-Ví dụ thứ hai phù hợp khi cần quyết định thời điểm và phạm vi thu thập. Với playbook đơn giản, `gather_facts: true` thường rõ ràng hơn.
+The second pattern suits cases where you need to control the timing and scope of gathering. For simple playbooks, `gather_facts: true` is usually clearer.
 
-## 4. Dùng `when` để chọn task theo hệ điều hành
+## 4. Using `when` to Select Tasks by Operating System
 
-Một điều kiện trong Ansible được viết bằng từ khóa `when`. **Không bao biểu thức trong `{{ ... }}`** vì `when` đã nhận biểu thức Jinja2.
+A conditional in Ansible is written with the `when` keyword. **Do not wrap expressions in `{{ ... }}`**, because `when` already accepts a Jinja2 expression.
 
-### 4.1. Phân nhánh theo họ OS
+### 4.1. Branching by OS Family
 
-Ví dụ thực hiện đúng module quản lý gói cho hai nhóm Linux:
+Example running the proper package management module for two Linux groups:
 
 ```yaml
 ---
-- name: Ví dụ chọn module cài đặt theo họ OS
+- name: Example selecting install module by OS family
   hosts: linux
   become: true
   gather_facts: true
 
   tasks:
-    - name: Cài curl trên Debian/Ubuntu
+    - name: Install curl on Debian/Ubuntu
       ansible.builtin.apt:
         name: curl
         state: present
       when: ansible_facts['os_family'] == 'Debian'
 
-    - name: Cài curl trên họ RedHat có DNF
+    - name: Install curl on RedHat family with DNF
       ansible.builtin.dnf:
         name: curl
         state: present
       when: ansible_facts['os_family'] == 'RedHat'
 ```
 
-Ví dụ giả định các máy thuộc họ RedHat có DNF khả dụng và đã cấu hình kho gói; điều này **không đúng với mọi phiên bản/hệ điều hành trong họ RedHat**. Trên hệ cũ có YUM hoặc môi trường tối giản, cần sử dụng module phù hợp. Mỗi task `when` được xét trên từng host bằng facts của chính host đó: task không thỏa điều kiện sẽ được báo là `skipped`.
+This example assumes RedHat-family machines have DNF available and package repositories configured; this is **not true for every version/OS in the RedHat family**. On older systems with YUM or minimal environments, use the appropriate module. Each `when` task is evaluated per host using that host's own facts: tasks whose condition is not met are reported as `skipped`.
 
-**Điểm cần chú ý:** playbook trên không có task xử lý các họ OS khác. Nếu inventory vô tình chứa máy không thuộc Debian/RedHat, cả hai task có thể bị skip mà lượt chạy trông vẫn thành công. Khi phạm vi hỗ trợ có giới hạn, nên **kiểm tra và dừng rõ ràng** trước khi thao tác.
+**Point to note:** the playbook above has no task handling other OS families. If the inventory accidentally contains a host outside Debian/RedHat, both tasks may be skipped while the run still looks successful. When support scope is limited, **check and fail explicitly** before acting.
 
-### 4.2. Kiểm tra tiền điều kiện bằng `assert`
+### 4.2. Checking Preconditions with `assert`
 
 ```yaml
 pre_tasks:
-  - name: Chỉ chấp nhận họ OS đã kiểm thử
+  - name: Accept only tested OS families
     ansible.builtin.assert:
       that:
         - ansible_facts['os_family'] in ['Debian', 'RedHat']
-      fail_msg: "Họ OS chưa được kiểm thử cho playbook này"
+      fail_msg: "OS family has not been tested for this playbook"
 ```
 
-Đặt đoạn trên trong play có `gather_facts: true` sẽ khiến host không nằm trong danh sách hỗ trợ dừng với thông báo có ý nghĩa. Nếu cần kiểm tra DNF, phiên bản tối thiểu hoặc gói có sẵn, thêm điều kiện phù hợp với thiết kế thực tế.
+Placing this block in a play with `gather_facts: true` causes hosts outside the supported list to stop with a meaningful message. If you need to check for DNF, a minimum version, or package availability, add conditions matching your actual design.
 
-### 4.3. Phân nhánh theo distro hoặc phiên bản
+### 4.3. Branching by Distro or Version
 
-Nếu chỉ áp dụng một task cho Ubuntu:
+If a task applies only to Ubuntu:
 
 ```yaml
-- name: Chạy tác vụ riêng cho Ubuntu
+- name: Run Ubuntu-specific task
   ansible.builtin.debug:
-    msg: "Đây là Ubuntu"
+    msg: "This is Ubuntu"
   when: ansible_facts['distribution'] == 'Ubuntu'
 ```
 
-Một yêu cầu theo phiên bản lớn, ví dụ Ubuntu từ phiên bản major 22 trở lên:
+A requirement by major version—for example, Ubuntu major version 22 or higher:
 
 ```yaml
-- name: Áp dụng nhánh dành cho Ubuntu phiên bản đã kiểm thử
+- name: Apply branch for tested Ubuntu versions
   ansible.builtin.debug:
-    msg: "Đang dùng nhánh Ubuntu 22+"
+    msg: "Using Ubuntu 22+ branch"
   when:
     - ansible_facts['distribution'] == 'Ubuntu'
     - ansible_facts['distribution_major_version'] | int >= 22
 ```
 
-`distribution_major_version` thường được lưu dưới dạng chuỗi. Filter `| int` tránh so sánh chuỗi từ điển như `'9' > '10'`. Ví dụ chỉ minh họa **cú pháp điều kiện**; trước khi chấp nhận Ubuntu 22+, cần kiểm tra phiên bản thật sự được hỗ trợ và những khác biệt của phần mềm đang cấu hình.
+`distribution_major_version` is typically stored as a string. The `| int` filter prevents lexicographical string comparisons such as `'9' > '10'`. The example only illustrates **conditional syntax**; before accepting Ubuntu 22+, verify which versions are genuinely supported and any differences in the software being configured.
 
-Khi cần so sánh phiên bản đầy đủ, dùng test `version` của Ansible với dữ liệu thích hợp thay vì tự chia chuỗi bằng dấu chấm:
+When comparing full version numbers, use Ansible's `version` test with appropriate data instead of splitting strings on dots manually:
 
 ```yaml
 when:
@@ -219,31 +219,31 @@ when:
   - ansible_facts['distribution_version'] is version('22.04', '>=')
 ```
 
-Test này có ích với các phiên bản theo quy ước thông dụng; đối với định dạng phiên bản đặc biệt hoặc nhà phân phối thay đổi quy tắc, cần xác nhận cách so sánh phù hợp.
+This test works well for standard version conventions; for non-standard formats or distributions that change versioning rules, verify the appropriate comparison method.
 
-## 5. Cách đơn giản hóa: module đa nền tảng và bảng ánh xạ
+## 5. Simplification Strategies: Cross-Platform Modules and Mapping Tables
 
-Có hai chiến lược khi muốn chạy cùng một ý định trên nhiều OS:
+There are two strategies for executing the same intent across multiple operating systems:
 
-1. **Module tổng quát**: dùng `ansible.builtin.package` thay vì tự chọn APT/DNF khi chỉ cần bảo đảm một gói hiện diện.
-2. **Bảng ánh xạ (*mapping*)**: đặt tên gói, dịch vụ, file và template theo OS vào một dictionary; task dùng chung tra giá trị theo facts.
+1. **Generic module**: use `ansible.builtin.package` instead of manually choosing APT/DNF when you only need to ensure a package is present.
+2. **Mapping table**: put OS-specific package names, service names, files, and templates into a dictionary; shared tasks look up values by facts.
 
-Ví dụ thông dụng với `package`:
+Common example with `package`:
 
 ```yaml
-- name: Bảo đảm curl đã được cài trên host được hỗ trợ
+- name: Ensure curl is installed on supported hosts
   ansible.builtin.package:
     name: curl
     state: present
 ```
 
-`package` là lớp trừu tượng cố gắng chọn trình quản lý gói thích hợp. Tuy nhiên, **tên gói có thể khác nhau**, kho gói có thể chưa cấu hình, và hành vi nâng cấp/cài đặt còn phụ thuộc backend. Module tổng quát không tự xóa hết khác biệt giữa các bản phân phối.
+`package` is an abstraction layer that attempts to choose the appropriate package manager. However, **package names may differ**, repositories may not be configured, and install/upgrade behavior still depends on the backend. Generic modules do not eliminate all differences across distributions.
 
-### Chọn tên dịch vụ bằng mapping
+### Selecting Service Names via a Mapping
 
-Dịch vụ đồng bộ thời gian `chrony` là ví dụ đơn giản: gói thường có tên `chrony`, nhưng tên service có thể là `chrony` trên Debian/Ubuntu và `chronyd` trên RHEL/Rocky. Tên và cách kích hoạt phải được kiểm chứng trên phiên bản OS được quản lý.
+The time-synchronization service `chrony` is a straightforward example: the package is typically named `chrony`, while the service name may be `chrony` on Debian/Ubuntu and `chronyd` on RHEL/Rocky. Names and activation behavior must be verified on managed OS versions.
 
-Đặt bảng ánh xạ trong play:
+Place the mapping table in the play:
 
 ```yaml
 vars:
@@ -256,32 +256,32 @@ vars:
       service: chronyd
 ```
 
-Trong task, chọn giá trị theo facts:
+In tasks, look up values using facts:
 
 ```yaml
-- name: Cài gói đồng bộ thời gian
+- name: Install time synchronization package
   ansible.builtin.package:
     name: "{{ chrony_by_os_family[ansible_facts['os_family']]['package'] }}"
     state: present
 
-- name: Đảm bảo dịch vụ đồng bộ thời gian hoạt động
+- name: Ensure time synchronization service is active
   ansible.builtin.service:
     name: "{{ chrony_by_os_family[ansible_facts['os_family']]['service'] }}"
     state: started
     enabled: true
 ```
 
-Bảng ánh xạ giúp **tách dữ liệu khác nhau theo OS khỏi logic thực thi chung**. Khi thêm một bản phân phối mới có khác biệt, bạn có thể thêm cấu hình tương ứng và bài kiểm tra phù hợp thay vì sao chép cả chuỗi task.
+A mapping table **separates OS-specific data from shared execution logic**. When adding a new distribution with differences, you can add the corresponding configuration and tests instead of duplicating an entire sequence of tasks.
 
-Với các thông số phụ thuộc **distro cụ thể**, có thể dùng mapping theo `ansible_facts['distribution']` thay vì `os_family`, hoặc mapping lồng theo family → distro → version nếu thật sự cần.
+For parameters depending on a **specific distro**, you can map by `ansible_facts['distribution']` instead of `os_family`, or nest mappings by family → distro → version if genuinely required.
 
-## 6. Playbook đầy đủ: cài và bật chrony trên Debian/RedHat
+## 6. Complete Playbook: Installing and Enabling chrony on Debian/RedHat
 
-Ví dụ sau dùng cả facts, validation và bảng ánh xạ. Tạo file `playbooks/manage-chrony.yml`:
+The following example combines facts, validation, and a mapping table. Create `playbooks/manage-chrony.yml`:
 
 ```yaml
 ---
-- name: Duy trì dịch vụ đồng bộ thời gian trên Linux
+- name: Maintain time synchronization service on Linux
   hosts: linux
   become: true
   gather_facts: true
@@ -297,15 +297,15 @@ Ví dụ sau dùng cả facts, validation và bảng ánh xạ. Tạo file `play
         service: chronyd
 
   pre_tasks:
-    - name: Xác minh họ hệ điều hành được hỗ trợ
+    - name: Verify OS family is supported
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in chrony_by_os_family
         fail_msg: >-
-          Không hỗ trợ họ OS {{ ansible_facts['os_family'] }}.
-          Hãy bổ sung mapping và kiểm thử trước khi triển khai.
+          Unsupported OS family {{ ansible_facts['os_family'] }}.
+          Add a mapping and test before deploying.
 
-    - name: Hiển thị lựa chọn dành cho host
+    - name: Display selection for host
       ansible.builtin.debug:
         msg:
           - "Host: {{ inventory_hostname }}"
@@ -314,51 +314,51 @@ Ví dụ sau dùng cả facts, validation và bảng ánh xạ. Tạo file `play
           - "Service: {{ chrony_by_os_family[ansible_facts['os_family']]['service'] }}"
 
   tasks:
-    - name: Bảo đảm gói chrony có mặt
+    - name: Ensure chrony package is present
       ansible.builtin.package:
         name: "{{ chrony_by_os_family[ansible_facts['os_family']]['package'] }}"
         state: present
 
-    - name: Bảo đảm chrony đang chạy và tự khởi động
+    - name: Ensure chrony is running and enabled on boot
       ansible.builtin.service:
         name: "{{ chrony_by_os_family[ansible_facts['os_family']]['service'] }}"
         state: started
         enabled: true
 ```
 
-### Vì sao playbook được tổ chức như vậy?
+### Why Is the Playbook Structured This Way?
 
-- `gather_facts: true` tạo dữ liệu đầu vào trước khi `assert` và các task truy cập `ansible_facts`.
-- `pre_tasks` kiểm tra họ OS nằm trong mapping. Host chưa hỗ trợ thất bại với thông báo rõ ràng, tránh “thành công” giả do tất cả task đều bị skip.
-- `debug` giúp người vận hành nhìn thấy lựa chọn gói và dịch vụ **của từng host**, thuận tiện khi làm việc với nhiều bản phân phối trong cùng inventory.
-- `package` cố gắng chọn package manager thích hợp; tên gói được lấy qua mapping dựa trên host.
-- `service` dùng tên dịch vụ phù hợp, bảo đảm `state: started` và `enabled: true`.
-- `serial: 2` triển khai từng batch tối đa hai host, giúp giảm phạm vi tác động đồng thời. Nó không tự cung cấp health check hoặc rollback.
+- `gather_facts: true` produces input data before `assert` and tasks access `ansible_facts`.
+- `pre_tasks` checks that the OS family is in the mapping. Unsupported hosts fail with a clear message, avoiding a false "success" where every task is skipped.
+- `debug` lets operators see the package and service choice **for each host**, convenient when working with multiple distributions in one inventory.
+- `package` attempts to pick the appropriate package manager; the package name comes from the host-based mapping.
+- `service` uses the appropriate service name, ensuring `state: started` and `enabled: true`.
+- `serial: 2` deploys in batches of at most two hosts, limiting concurrent blast radius. It does not by itself provide health checks or rollback.
 
-Đây là **playbook thực hành**. Trên một số hệ thống, chrony có thể xung đột với dịch vụ đồng bộ giờ khác; kho gói hoặc trình quản lý dịch vụ có thể khác giả định. Trước khi chạy thật, kiểm tra hệ thống đang dùng dịch vụ nào, cấu hình chính sách NTP nào và các gói nào được tổ chức cho phép.
+This is a **practice playbook**. On some systems, chrony may conflict with another time-sync service; package repos or service managers may differ from assumptions. Before running in production, inspect which service the system currently uses, which NTP policy is configured, and which packages are permitted by the organization.
 
-### Hành vi chạy lại
+### Re-Run Behavior
 
-Trên một host đủ điều kiện và có gói/dịch vụ đúng:
+On an eligible host with valid packages and services:
 
-| Lượt chạy | Trạng thái ban đầu | Kỳ vọng |
+| Run | Initial State | Expectation |
 | --- | --- | --- |
-| Lần 1 | Chưa có gói hoặc dịch vụ chưa chạy | Task cần sửa báo `changed` |
-| Lần 2 | Không thay đổi đầu vào hay cấu hình bên ngoài | Các task thường báo `ok`, không thay đổi thừa |
-| Lần 3 | Dịch vụ bị dừng ngoài quy trình | Task `service` có thể báo `changed` và đưa dịch vụ về trạng thái đang chạy |
+| Run 1 | Package missing or service stopped | Tasks needing changes report `changed` |
+| Run 2 | No changes to inputs or external config | Tasks normally report `ok`, without unnecessary changes |
+| Run 3 | Service stopped out-of-band | The `service` task may report `changed` and return the service to running |
 
-Kỳ vọng trên phụ thuộc các module, môi trường và trạng thái host thật. Đây là minh họa cho **idempotence** và **hội tụ**, không phải kết quả thử nghiệm đã chạy.
+These expectations depend on the modules, environment, and real host state. This illustrates **idempotence** and **convergence**, not observed test results.
 
-## 7. Khi đường dẫn và template khác nhau theo OS
+## 7. When Paths and Templates Differ by OS
 
-Không chỉ tên package/service, đường dẫn cấu hình cũng có thể khác nhau. Chẳng hạn, chrony thường dùng:
+Beyond package/service names, configuration paths can also differ. For instance, chrony often uses:
 
-| Họ OS | Đường dẫn cấu hình hay gặp |
+| OS Family | Common Configuration Path |
 | --- | --- |
 | Debian/Ubuntu | `/etc/chrony/chrony.conf` |
 | RHEL/Rocky | `/etc/chrony.conf` |
 
-Nếu cần quản lý file cấu hình, hãy thêm thuộc tính `config_path` và `template` vào mapping:
+If you need to manage the configuration file, add `config_path` and `template` attributes to the mapping:
 
 ```yaml
 chrony_by_os_family:
@@ -374,10 +374,10 @@ chrony_by_os_family:
     template: chrony-redhat.conf.j2
 ```
 
-Sau đó dùng mapping trong task:
+Then use the mapping in a task:
 
 ```yaml
-- name: Render cấu hình chrony cho từng họ OS
+- name: Render chrony configuration per OS family
   ansible.builtin.template:
     src: "{{ chrony_by_os_family[ansible_facts['os_family']]['template'] }}"
     dest: "{{ chrony_by_os_family[ansible_facts['os_family']]['config_path'] }}"
@@ -385,49 +385,49 @@ Sau đó dùng mapping trong task:
     group: root
     mode: '0644'
     backup: true
-  notify: Khởi động lại chrony
+  notify: Restart chrony
 ```
 
-Handler tương ứng (đặt dưới `handlers` của play):
+Corresponding handler (placed under the play's `handlers`):
 
 ```yaml
 handlers:
-  - name: Khởi động lại chrony
+  - name: Restart chrony
     ansible.builtin.service:
       name: "{{ chrony_by_os_family[ansible_facts['os_family']]['service'] }}"
       state: restarted
 ```
 
-**Lưu ý:** đây là **hai đoạn minh họa để ghép vào playbook**, không phải playbook đầy đủ có thể chạy ngay. Các file `chrony-debian.conf.j2` và `chrony-redhat.conf.j2` phải được tạo trước, kiểm tra cú pháp và đáp ứng yêu cầu NTP của tổ chức. Không ghi đè toàn bộ cấu hình dịch vụ trên production bằng một template chưa kiểm chứng; một file cấu hình không hợp lệ hoặc không có máy chủ NTP đúng có thể làm gián đoạn đồng bộ thời gian.
+**Note:** these are **two illustrative snippets to integrate into a playbook**, not a complete standalone playbook. `chrony-debian.conf.j2` and `chrony-redhat.conf.j2` must be created beforehand, syntax-checked, and compliant with organizational NTP requirements. Never overwrite an entire production service configuration with an unverified template; an invalid config file or missing valid NTP servers can disrupt time synchronization.
 
-### Vì sao nên dùng handler?
+### Why Use a Handler?
 
-Không nên restart chrony ở **mỗi lần** chạy playbook. Handler chỉ được thông báo khi task template báo thay đổi, giúp giảm tác động thừa. Tuy nhiên, `state: restarted` vẫn gây restart mỗi khi handler thực sự chạy; đây là hành vi có chủ đích sau khi nội dung cấu hình thay đổi.
+You should not restart chrony on **every** playbook run. A handler is notified only when the template task reports a change, reducing unnecessary disruption. However, `state: restarted` still triggers a restart whenever the handler actually runs; this is intentional after configuration content changes.
 
-Nếu dịch vụ hỗ trợ nạp lại cấu hình không gián đoạn, có thể cân nhắc reload theo khả năng thực tế. Đừng suy đoán mọi dịch vụ có thể reload hoặc dùng cùng một cách reload trên mọi bản phân phối.
+If a service supports non-disruptive configuration reloads, consider `reloaded` based on actual capabilities. Do not assume every service supports reload or uses the same reload mechanism across all distributions.
 
-## 8. Phân nhánh task theo OS bằng `include_tasks` và tổ chức role
+## 8. Branching Tasks by OS with `include_tasks` and Role Structure
 
-Khi hai hệ điều hành chỉ khác một tên gói, mapping là lựa chọn gọn. Nhưng nếu **trình tự nhiều bước khác nhau hoàn toàn**, đưa các bước vào những file task riêng sẽ dễ quản lý hơn.
+When two operating systems differ only in a package name, a mapping is concise. However, if **multi-step sequences differ completely**, putting steps into separate task files is easier to maintain.
 
-Ví dụ trong một playbook:
+Example inside a playbook:
 
 ```yaml
 tasks:
-  - name: Tác vụ riêng cho Debian family
+  - name: Tasks specific to Debian family
     ansible.builtin.include_tasks: tasks/debian.yml
     when: ansible_facts['os_family'] == 'Debian'
 
-  - name: Tác vụ riêng cho RedHat family
+  - name: Tasks specific to RedHat family
     ansible.builtin.include_tasks: tasks/redhat.yml
     when: ansible_facts['os_family'] == 'RedHat'
 ```
 
-`include_tasks` là include động: Ansible đánh giá điều kiện trên task include để quyết định có nạp các task bên trong hay không. Các file `tasks/debian.yml` và `tasks/redhat.yml` cần tồn tại, chứa **danh sách task hợp lệ** và có thể được dùng cùng với `pre_tasks` để từ chối hệ điều hành chưa hỗ trợ.
+`include_tasks` is a dynamic include: Ansible evaluates the condition on the include task to decide whether to load the tasks inside. `tasks/debian.yml` and `tasks/redhat.yml` must exist, contain **valid task lists**, and can be paired with `pre_tasks` to reject unsupported operating systems.
 
-Với `import_tasks` (import tĩnh), điều kiện và cách phân tích task có các chi tiết khác. Cần hiểu rõ sự khác nhau trước khi đổi loại include, nhất là khi task bên trong thay đổi biến dùng cho điều kiện.
+With `import_tasks` (static import), conditionals and task parsing have different semantics. Understand these differences before switching include types, especially if included tasks modify variables used in conditionals.
 
-Trong **role**, có thể dùng cấu trúc:
+Inside a **role**, you can use this structure:
 
 ```text
 roles/
@@ -445,64 +445,64 @@ roles/
       main.yml
 ```
 
-`tasks/main.yml` định tuyến logic theo facts; `defaults/main.yml` chứa tham số mặc định và mapping có thể được role sử dụng. Khi nhiều dự án chia sẻ role, collection giúp đóng gói và kiểm soát phiên bản. Dù tổ chức bằng cách nào, hãy giữ những nhánh OS **được hỗ trợ và kiểm thử rõ ràng**.
+`tasks/main.yml` routes logic by facts; `defaults/main.yml` holds default parameters and mappings that the role can use. When multiple projects share roles, collections help package and version them. Regardless of organization, keep OS branches **explicitly supported and tested**.
 
-## 9. Facts, thứ tự thực thi và những giới hạn cần hiểu
+## 9. Facts, Execution Order, and Limitations to Understand
 
-### 9.1. Facts chỉ có sau khi được thu thập hoặc có nguồn tương ứng
+### 9.1. Facts Exist Only After Gathering or via an Appropriate Source
 
-Playbook sau có nguy cơ thất bại:
+The following playbook risks failing:
 
 ```yaml
 ---
-- name: Ví dụ thiếu facts
+- name: Example missing facts
   hosts: linux
   gather_facts: false
 
   tasks:
-    - name: In OS family khi chưa thu thập facts
+    - name: Print OS family without gathering facts
       ansible.builtin.debug:
         msg: "{{ ansible_facts['os_family'] }}"
 ```
 
-Khi `gather_facts: false`, bạn **không thể mặc nhiên giả định** `ansible_facts['os_family']` tồn tại. Facts có thể được cung cấp qua cache hoặc một task khác, nhưng đó là điều kiện riêng phải được xác nhận.
+When `gather_facts: false`, you **cannot assume by default** that `ansible_facts['os_family']` exists. Facts might be supplied via cache or another task, but that is a separate condition that must be verified.
 
-Nếu bạn muốn tối ưu thời gian, hãy thu thập `min` bằng `setup` trước khi truy cập, hoặc thiết kế chiến lược cache phù hợp.
+If you want to optimize runtime, gather `min` via `setup` before accessing facts, or design an appropriate caching strategy.
 
-### 9.2. Facts của host khác có thể không sẵn
+### 9.2. Facts of Another Host May Not Be Available
 
-Biểu thức:
+The expression:
 
 ```jinja2
 {{ hostvars['db01']['ansible_facts']['distribution'] }}
 ```
 
-chỉ hợp lệ khi `db01` có trong inventory và facts cần thiết của máy đó đã được thu thập hoặc tải từ cache trong ngữ cảnh phù hợp. Không phải vì `db01` có trong inventory thì facts của nó tự động có đầy đủ. Một play giới hạn chỉ chạy trên `webservers` thường không tự đi thu thập facts của toàn bộ nhóm database.
+is valid only when `db01` is in the inventory and its needed facts have been gathered or loaded from cache in the proper context. Having `db01` in the inventory does not automatically populate its facts. A play limited to `webservers` does not automatically gather facts for the entire database group.
 
-Nếu cần đọc thông tin host khác, phải thiết kế thời điểm thu thập và quyền truy cập dữ liệu rõ ràng; tránh phụ thuộc vào facts chưa tồn tại.
+If you need to read another host's information, explicitly design when gathering occurs and how data is accessed; avoid depending on facts that do not yet exist.
 
-### 9.3. Facts có thể cũ hoặc thay đổi trong một lượt chạy
+### 9.3. Facts Can Become Stale or Change Within a Single Run
 
-Thông thường facts được lấy ở đầu play và dùng trong các task tiếp theo. Nếu playbook **nâng cấp OS**, thay đổi hostname, cấu hình giao diện mạng hoặc khởi động lại máy, những facts đã lấy trước thay đổi có thể không còn phản ánh đúng trạng thái mới.
+Normally, facts are captured at the start of a play and used in later tasks. If a playbook **upgrades the OS**, changes the hostname, configures network interfaces, or reboots the host, facts captured before the change may no longer reflect the new state.
 
-Bạn có thể thu thập lại khi thực sự cần:
+You can re-gather when genuinely necessary:
 
 ```yaml
-- name: Thu thập lại facts sau thay đổi có ảnh hưởng đến hệ thống
+- name: Re-gather facts after system-altering task
   ansible.builtin.setup:
 ```
 
-Không cần gọi `setup` lại sau mọi task; chỉ làm khi dữ liệu mới ảnh hưởng đến lựa chọn ở các bước tiếp theo.
+There is no need to call `setup` again after every task; do so only when fresh data affects choices in subsequent steps.
 
-### 9.4. Cache facts và kiểm soát độ tươi dữ liệu
+### 9.4. Fact Caching and Data Freshness Control
 
-Ansible có cơ chế fact cache để lưu facts qua nhiều lượt chạy khi được cấu hình. Cache hữu ích khi cần tái sử dụng dữ liệu đã thu thập nhưng có thể dẫn đến lựa chọn sai nếu máy được cài lại OS hoặc thay đổi phiên bản sau lần thu thập trước.
+Ansible provides a fact cache mechanism to persist facts across runs when configured. Caching helps reuse previously gathered data, but can lead to wrong choices if a machine was reinstalled or upgraded since the last collection.
 
-Khi quyết định một tác vụ nhạy cảm dựa trên OS, cần biết facts đến từ **lượt thu thập mới** hay **cache**, hiểu thời gian sống (TTL) và làm mới dữ liệu khi cần. Không coi cache là nguồn sự thật bất biến; cũng không nhầm fact cache với **inventory cache**, vốn lưu danh sách host/metadata từ inventory động.
+When making sensitive OS-based decisions, know whether facts come from a **fresh gathering pass** or a **cache**, understand the time-to-live (TTL), and refresh data when needed. Do not treat cache as an immutable source of truth, and do not confuse fact cache with **inventory cache**, which stores host lists/metadata from dynamic inventories.
 
-### 9.5. Fact injection và tên biến lịch sử
+### 9.5. Fact Injection and Legacy Variable Names
 
-Trong nhiều ví dụ cũ, bạn sẽ thấy:
+In many older examples, you will see:
 
 ```jinja2
 {{ ansible_os_family }}
@@ -510,23 +510,23 @@ Trong nhiều ví dụ cũ, bạn sẽ thấy:
 {{ ansible_distribution_major_version }}
 ```
 
-Đây là cách truy cập những biến ở dạng `ansible_*` được đưa vào không gian biến. Các thiết lập liên quan đến *fact injection* và cách nạp facts có thể ảnh hưởng khả năng sử dụng những tên này. **Ưu tiên `ansible_facts['os_family']` và `ansible_facts['distribution']`**, vì chúng cho thấy rõ dữ liệu đến từ facts và ít nhập nhằng với các biến khác.
+These access `ansible_*`-shaped variables injected into the variable namespace. Settings related to *fact injection* and how facts are loaded can affect whether these names are available. **Prefer `ansible_facts['os_family']` and `ansible_facts['distribution']`**, because they clearly show the data comes from facts and avoid ambiguity with other variables.
 
-Đừng tự ghi đè những key trong `ansible_facts` chỉ để làm một nhánh playbook chạy qua. Muốn kiểm thử quyết định theo OS mà không có host thật, nên thiết kế bảng ánh xạ và logic có thể được thử độc lập trong môi trường lab.
+Do not manually overwrite keys in `ansible_facts` just to force a playbook branch to run. To test OS-based decisions without real hosts, design mapping tables and logic that can be tested independently in a lab environment.
 
-## 10. Kiểm chứng trước khi áp dụng trên nhiều máy
+## 10. Verifying Before Applying Across Many Hosts
 
-Để điều chỉnh task theo OS một cách có kiểm soát, sử dụng quy trình theo mức tác động tăng dần:
+To adapt tasks by OS in a controlled way, follow a workflow with gradually increasing impact:
 
-1. **Liệt kê inventory**: xác nhận group, host và nguồn được chọn.
-2. **Lấy facts ở lab hoặc staging**: xem `os_family`, `distribution` và `pkg_mgr` trên các đại diện.
-3. **Kiểm tra điều kiện và mapping**: `assert` chặn OS không hỗ trợ; `debug` cho thấy package/service/path được chọn cho từng máy.
-4. **Kiểm tra cú pháp**: dùng `--syntax-check`.
-5. **Xem trước tác động**: chạy `--check --diff` trên một host thử nghiệm; ghi nhận giới hạn của check mode.
-6. **Chạy thật trên số ít host**: xác nhận gói, dịch vụ và kết quả vận hành.
-7. **Mở rộng theo đợt**: dùng `--limit` và `serial`, sau đó kiểm tra trạng thái và khả năng chạy lại.
+1. **List inventory**: confirm groups, hosts, and selected sources.
+2. **Gather facts in lab or staging**: inspect `os_family`, `distribution`, and `pkg_mgr` on representative hosts.
+3. **Verify conditionals and mappings**: `assert` blocks unsupported OSes; `debug` shows the chosen package/service/path per host.
+4. **Check syntax**: use `--syntax-check`.
+5. **Preview impact**: run `--check --diff` on a test host; note check-mode limitations.
+6. **Run for real on a few hosts**: confirm packages, services, and operational behavior.
+7. **Expand in waves**: use `--limit` and `serial`, then verify state and idempotence on re-runs.
 
-Ví dụ lệnh từ thư mục gốc dự án:
+Example commands from the project root directory:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -541,77 +541,77 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/manage-chrony.yml --limit web01 --check --diff
 ```
 
-`--check` cố mô phỏng thay đổi mà không áp dụng, nhưng không phải module nào cũng hỗ trợ đầy đủ. Với task phụ thuộc trạng thái vừa được tạo, dự đoán có thể khác chạy thật. `--diff` chỉ phát sinh khác biệt ở các module hỗ trợ và có thể hiển thị nội dung nhạy cảm; không bật nó một cách tùy tiện trong log công khai.
+`--check` attempts to simulate changes without applying them, though not all modules support it completely. For tasks depending on state created earlier in the run, predictions may differ from a real run. `--diff` only outputs differences on supporting modules and can reveal sensitive content; do not enable it indiscriminately in public logs.
 
-### Nhận diện OS không có nghĩa máy đủ điều kiện triển khai
+### Identifying the OS Does Not Mean the Host Is Ready for Deployment
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Facts nói “đây là Debian family”**: có thể gợi ý dùng `apt`.
-- **Máy thực tế có APT và kho gói phù hợp**: điều kiện để cài gói thành công.
-- **Dịch vụ có tên đúng và được hệ thống quản lý**: điều kiện để `service` vận hành như mong đợi.
-- **Hệ thống đáp ứng yêu cầu nghiệp vụ**: phải xác minh bằng kiểm thử hoặc health check thích hợp.
+- **Facts say "this is Debian family"**: may suggest using `apt`.
+- **Host actually has APT and valid package repos**: prerequisite for installing packages successfully.
+- **Service has the expected name and is managed by the system**: prerequisite for `service` to operate as expected.
+- **System meets business requirements**: must be verified with appropriate tests or health checks.
 
-Nếu một máy là container tối giản không có systemd hoặc không có package manager thông dụng, nó có thể cùng họ OS nhưng không thể chạy nguyên mẫu task như trên. Với nhiều loại host, đôi khi **khả năng thực tế** (*capability*) quan trọng hơn tên phân phối.
+If a host is a minimal container lacking systemd or a standard package manager, it may share the OS family yet fail to run task templates as written. For many host types, **actual capability** matters more than distribution name.
 
-## 11. Lỗi thường gặp khi dùng facts phân nhánh
+## 11. Common Errors When Branching on Facts
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `ansible_facts['os_family']` báo undefined | `gather_facts: false`, `setup` chưa chạy hoặc kết nối lỗi | Thu thập facts trước và kiểm tra lỗi gather |
-| Cả hai nhánh Debian/RedHat đều `skipped` | Host thuộc họ khác hoặc giá trị facts không như giả định | In facts và dùng `assert` để từ chối host chưa hỗ trợ |
-| Nhánh RedHat dùng DNF nhưng bị lỗi | Host không có DNF/phụ thuộc phù hợp | Kiểm tra `pkg_mgr`, phiên bản OS và chọn module tương ứng |
-| Chọn service đúng họ OS mà `service` báo không tìm thấy | Tên service khác theo distro/phiên bản hoặc không có service manager | Kiểm tra service thực tế và tinh chỉnh mapping |
-| So sánh version cho kết quả lạ | Dùng so sánh chuỗi hoặc dữ liệu version không chuẩn | Dùng `| int` cho major version hoặc test `version` phù hợp |
-| Truy cập `ansible_distribution` thất bại | Cách inject facts bị cấu hình khác | Dùng `ansible_facts['distribution']` |
-| Playbook áp dụng sai sau khi nâng cấp OS | Facts cache cũ hoặc facts được lấy trước thay đổi | Thu thập lại, xác minh TTL và source của facts |
-| Cấu hình Debian/Ubuntu bị ghi nhầm đường dẫn | Dùng mapping quá rộng hoặc bỏ qua distro cụ thể | Phân nhánh chi tiết tới distro/version khi cần |
-| `--check` báo thành công nhưng chạy thật lỗi | Module không hỗ trợ check mode đầy đủ hoặc dependency chỉ xuất hiện khi chạy thật | Kiểm tra trên staging và xác minh điều kiện thực tế |
-| Output facts làm lộ thông tin nội bộ | Debug toàn bộ `ansible_facts` vào CI | Chỉ in các trường cần thiết, hạn chế quyền truy cập log |
+| `ansible_facts['os_family']` reported undefined | `gather_facts: false`, `setup` did not run, or connection failed | Gather facts first and check gathering errors |
+| Both Debian and RedHat branches are `skipped` | Host belongs to another family or fact value differs from assumption | Print facts and use `assert` to reject unsupported hosts |
+| RedHat branch uses DNF and fails | Host lacks DNF or matching dependencies | Check `pkg_mgr`, OS version, and choose the appropriate module |
+| Right OS family service chosen, yet `service` reports not found | Service name differs by distro/version or no service manager exists | Check actual service on host and refine mapping |
+| Version comparison gives strange results | Using string comparison or non-standard version data | Use `| int` for major versions or the `version` test |
+| Accessing `ansible_distribution` fails | Fact injection configured differently | Use `ansible_facts['distribution']` |
+| Playbook applies wrong config after OS upgrade | Stale cached facts or facts gathered before change | Re-gather; verify TTL and fact source |
+| Debian/Ubuntu config written to wrong path | Mapping too broad or specific distro overlooked | Branch down to distro/version when needed |
+| `--check` passes yet real run fails | Module lacks full check-mode support or dependency appears only at runtime | Test in staging and verify real conditions |
+| Fact output leaks internal details | Dumping all of `ansible_facts` in CI debug | Print only needed fields; restrict log access |
 
-Khi một task OS-specific thất bại, hãy kiểm tra **facts đã thu thập → điều kiện được đánh giá → mapping/module được chọn → khả năng thực tế của host**. Quy trình đó thường hiệu quả hơn việc đổi `when` đến khi task tình cờ chạy qua.
+When an OS-specific task fails, inspect **gathered facts → evaluated conditional → chosen mapping/module → actual host capability**. That workflow is far more effective than tweaking `when` until a task happens to pass.
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-### Bài thực hành trên môi trường lab
+### Lab Practice Exercises
 
-Chuẩn bị ít nhất một máy thử nghiệm Debian/Ubuntu và, nếu có điều kiện, một máy thuộc họ RedHat. Cả hai cần quyền kết nối Ansible và quyền cài đặt gói phù hợp.
+Prepare at least one Debian/Ubuntu test host and, if possible, one RedHat-family host. Both need Ansible connectivity and appropriate package installation permissions.
 
-1. Tạo inventory với group `linux` và khai báo hai host lab. Xác nhận host bằng `ansible-inventory --graph`.
-2. Chạy `ansible.builtin.setup` với `filter=ansible_os_family` và `filter=ansible_distribution*`. Ghi lại kết quả từng host.
-3. Viết playbook chỉ có `debug` và `when` để hiển thị “nhánh Debian” hoặc “nhánh RedHat”. Dùng `assert` để phát hiện host chưa hỗ trợ.
-4. Chạy playbook `manage-chrony.yml` trong phần 6 trên staging sau khi kiểm tra trạng thái dịch vụ đồng bộ giờ hiện tại. Dùng `--limit` cho một host trước.
-5. Sau khi chạy thành công, chạy lại với cùng đầu vào và quan sát `ok`, `changed`. Nếu dịch vụ bị dừng ngoài quy trình trong môi trường lab, chạy lại để quan sát hội tụ.
-6. Thêm thuộc tính `config_path` vào mapping và tạo task `debug` in đường dẫn theo từng host, chưa cần thay file thật.
-7. Đặt `gather_facts: false` và chạy thử trong môi trường không có cache phù hợp để quan sát thiếu facts; sửa bằng một task `setup` trước task cần dữ liệu.
-8. Xây một role đơn giản chia tác vụ theo Debian/RedHat bằng `include_tasks` khi cần các bước khác nhau. Giữ điều kiện OS rõ ràng và chạy kiểm tra syntax.
+1. Create an inventory with the `linux` group and declare two lab hosts. Confirm hosts with `ansible-inventory --graph`.
+2. Run `ansible.builtin.setup` with `filter=ansible_os_family` and `filter=ansible_distribution*`. Record the output for each host.
+3. Write a playbook with only `debug` and `when` to display "Debian branch" or "RedHat branch." Use `assert` to catch unsupported hosts.
+4. Run `manage-chrony.yml` from Section 6 in staging after checking the current time-sync service state. Use `--limit` for a single host first.
+5. After a successful run, re-run with the same inputs and observe `ok` and `changed`. If the service is stopped out-of-band in the lab, re-run to observe convergence.
+6. Add `config_path` to the mapping and create a `debug` task printing the path per host without modifying real files yet.
+7. Set `gather_facts: false` and test in an environment without an active cache to observe missing facts; fix it by adding a `setup` task before the task needing data.
+8. Build a simple role splitting Debian/RedHat tasks via `include_tasks` when different steps are required. Keep OS conditionals clear and run syntax checks.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `ansible_facts['os_family']` khác `ansible_facts['distribution']` ở đâu?**  
-`os_family` là họ OS (ví dụ Debian), còn `distribution` là bản phân phối cụ thể (ví dụ Ubuntu).
+**1. How does `ansible_facts['os_family']` differ from `ansible_facts['distribution']`?**  
+`os_family` is the OS family (e.g., Debian), while `distribution` is the specific distribution (e.g., Ubuntu).
 
-**2. Vì sao nên viết `when: ansible_facts['os_family'] == 'Debian'` mà không dùng `{{ ... }}`?**  
-Vì `when` nhận trực tiếp một biểu thức Jinja2; lớp template trong dấu ngoặc nhọn không cần thiết và có thể dẫn đến lỗi hoặc cảnh báo.
+**2. Why should you write `when: ansible_facts['os_family'] == 'Debian'` without `{{ ... }}`?**  
+Because `when` directly evaluates a Jinja2 expression; wrapping it in curly braces is unnecessary and can cause errors or warnings.
 
-**3. Tại sao dùng `package` thay vì luôn viết hai task `apt`/`dnf`?**  
-`package` có thể trừu tượng hóa việc chọn trình quản lý gói khi ý định và tên gói tương tự giữa các hệ điều hành; cần kiểm tra backend và tên gói thực tế.
+**3. Why use `package` instead of always writing two `apt`/`dnf` tasks?**  
+`package` abstracts package manager selection when intent and package names align across operating systems; verify the actual backend and package name.
 
-**4. Bảng ánh xạ dịch vụ theo họ OS giúp gì?**  
-Giữ logic task dùng chung và lưu riêng khác biệt về package/service/path theo từng họ OS để dễ kiểm soát và mở rộng.
+**4. How does an OS-family service mapping table help?**  
+It keeps task logic shared and stores package/service/path differences separately per OS family for easier control and extension.
 
-**5. `gather_facts: false` có nghĩa không thể dùng facts ở mọi trường hợp?**  
-Không. Facts có thể đến từ cache hoặc một task `setup` riêng; nhưng không được mặc nhiên cho rằng dữ liệu đã tồn tại.
+**5. Does `gather_facts: false` mean facts can never be used?**  
+No. Facts may come from cache or an explicit `setup` task, though you must never assume data is already present.
 
-**6. Chỉ cần `os_family == 'RedHat'` đã đủ để chắc chắn task DNF chạy được chưa?**  
-Chưa. Phải xem trình quản lý gói có sẵn, phiên bản, repo và phụ thuộc thực tế của máy.
+**6. Is `os_family == 'RedHat'` alone enough to guarantee a DNF task will work?**  
+No. You must verify the available package manager, version, repos, and actual machine dependencies.
 
-**7. Vì sao phải có `assert` trong playbook chỉ hỗ trợ hai họ OS?**  
-Để phát hiện host không thuộc phạm vi hỗ trợ thay vì để toàn bộ task điều kiện bị skip mà người vận hành tưởng là thành công.
+**7. Why include `assert` in a playbook supporting only two OS families?**  
+To fail explicitly on hosts outside the supported scope rather than letting all conditional tasks skip while operators mistake the run for a success.
 
-Facts biến một playbook từ tập lệnh cố định thành quy trình **có thể thích ứng với hạ tầng**. Hãy thu thập facts đủ dùng, chọn mức phân nhánh chính xác, tách khác biệt về package/service/path thành mapping hoặc task file, và kiểm tra các giả định trước khi chạy trên nhiều máy. Khi kết hợp với inventory, Jinja2, roles, collections, Vault và các bước kiểm tra triển khai, cách này giúp Ansible duy trì cấu hình nhất quán dù máy đích có nhiều hệ điều hành khác nhau.
+Facts turn a playbook from a rigid script into a workflow that **adapts to infrastructure**. Gather just enough facts, choose the right branching level, separate package/service/path differences into mappings or task files, and validate assumptions before running across many hosts. Combined with inventory, Jinja2, roles, collections, Vault, and deployment checks, this approach helps Ansible maintain consistent configurations across diverse target operating systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html)
 - [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html)

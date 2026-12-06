@@ -1,48 +1,48 @@
-# Phân biệt địa chỉ API mà trình duyệt truy cập với địa chỉ dùng giữa container
+# Distinguishing Browser-Facing API Addresses from Inter-Container Addresses
 
-Trong chương **Ứng dụng nhiều tầng**, Docker Compose thường quản lý một stack gồm **frontend**, **API/backend** và **cơ sở dữ liệu**. Từ frontend trong trình duyệt, người dùng có thể gọi API bằng đường dẫn như `/api/info` hoặc địa chỉ `https://app.example.test/api/info`. Nhưng bên trong Docker network, reverse proxy hoặc service backend lại có thể gọi cùng API bằng hostname **`api`** và cổng **`8000`**. Hai cách gọi này thuộc **hai không gian mạng và hai ngữ cảnh phân giải tên khác nhau**.
+In the **Multi-tier Applications** chapter, Docker Compose typically manages a stack of **frontend**, **API/backend**, and **database**. From the frontend running in a browser, users may call the API via a path like `/api/info` or an address like `https://app.example.test/api/info`. Inside the Docker network, however, a reverse proxy or backend service may reach the same API using the hostname **`api`** and port **`8000`**. These two call paths belong to **two different network spaces and two different name-resolution contexts**.
 
-Một lỗi quen thuộc khi phát triển ứng dụng là viết trong JavaScript chạy ở trình duyệt:
+A classic mistake during application development is writing this in browser-executed JavaScript:
 
 ~~~javascript
 fetch("http://api:8000/info")
 ~~~
 
-Người viết Compose biết mình có service `api` nên tưởng hostname này luôn truy cập được. Thực tế, JavaScript đó được **trình duyệt trên máy người dùng** thực thi; trình duyệt không tự tham gia Docker network và thường **không phân giải được hostname nội bộ `api`**. Ngược lại, nếu container frontend gọi `http://localhost:8000`, `localhost` lại chỉ tới **chính container frontend**, không tới API ở container khác.
+The Compose author knows they defined an `api` service and assumes this hostname is universally reachable. In reality, that JavaScript runs inside the **browser on the user's machine**; the browser does not automatically join the Docker network and typically **cannot resolve the internal hostname `api`**. Conversely, if the frontend container calls `http://localhost:8000`, `localhost` points to **the frontend container itself**, not to the API in another container.
 
-Bài học hướng dẫn cách xác định **ai là client, client chạy ở đâu, hostname/cổng nào có ý nghĩa tại vị trí đó**, rồi tổ chức reverse proxy để trình duyệt truy cập API qua **cùng origin** với trang web. Bạn sẽ dựng một lab Docker Compose gồm Nginx frontend, Python API, PostgreSQL, các network có phạm vi riêng, named volume, secret và healthcheck; sau đó thử đúng/sai địa chỉ từ cả trình duyệt, host và container.
+This lesson shows how to identify **who the client is, where it runs, and which hostname/port makes sense at that location**, and then set up a reverse proxy so the browser accesses the API on the **same origin** as the web page. You will build a Docker Compose lab with an Nginx frontend, Python API, PostgreSQL, scoped networks, a named volume, a secret, and healthchecks, then test valid and invalid addresses from the browser, host, and containers.
 
-## 1. Ba đường đi không thể dùng một URL cho mọi nơi
+## 1. Three Paths That Cannot Share a Single URL Everywhere
 
-Cùng một ứng dụng có thể cần ba địa chỉ khác nhau:
+The same application may need three distinct addresses:
 
-| Nơi phát sinh request | Ví dụ địa chỉ | Địa chỉ có ý nghĩa với ai? |
+| Request origin | Example address | Who understands this address? |
 | --- | --- | --- |
-| **Trình duyệt** mở website từ máy host đang chạy Docker | `http://127.0.0.1:8080/` | Browser tới host port `8080` đã được Compose publish. |
-| **Trình duyệt** gọi API qua reverse proxy cùng website | `/api/info` → `http://127.0.0.1:8080/api/info` | Browser tới **cùng origin**; proxy quyết định chuyển tới API nào. |
-| **Container Nginx/frontend** gọi API trên network Compose | `http://api:8000/info` | Docker DNS phân giải `api` cho container có chung network với service API. |
-| **Container API** gọi PostgreSQL | `db:5432` | Docker DNS phân giải `db` trong network dữ liệu mà API và DB chia sẻ. |
-| **Ứng dụng chạy trực tiếp trên host** gọi API được publish riêng | Ví dụ `http://127.0.0.1:8081/info` | Chỉ hợp lệ nếu API được publish ở host port `8081`. |
-| **Người dùng ở thiết bị khác** mở website | Ví dụ `https://app.example.com/` | DNS/TLS/route bên ngoài hệ thống; không dùng `127.0.0.1` của host Docker một cách máy móc. |
+| **Browser** opening the site on the host running Docker | `http://127.0.0.1:8080/` | Browser reaching host port `8080` published by Compose. |
+| **Browser** calling the API via reverse proxy on the same site | `/api/info` → `http://127.0.0.1:8080/api/info` | Browser hitting the **same origin**; the proxy routes to the right API. |
+| **Nginx/frontend container** calling the API on a Compose network | `http://api:8000/info` | Docker DNS resolves `api` for containers sharing a network with the API service. |
+| **API container** calling PostgreSQL | `db:5432` | Docker DNS resolves `db` on the data network shared by API and DB. |
+| **App running directly on the host** calling a separately published API | E.g. `http://127.0.0.1:8081/info` | Valid only if the API publishes host port `8081`. |
+| **User on another device** opening the site | E.g. `https://app.example.com/` | External DNS/TLS/routing; never hard-code the Docker host's `127.0.0.1` blindly. |
 
-**Điểm khác biệt quyết định:** hostname `api` thuộc DNS do Docker cung cấp trong phạm vi mạng container; hostname `app.example.com` hoặc địa chỉ `127.0.0.1:8080` là một endpoint mà **trình duyệt** phải tiếp cận được từ máy người dùng.
+**Key distinction:** the hostname `api` belongs to DNS provided by Docker within the container network scope; `app.example.com` or `127.0.0.1:8080` is an endpoint the **browser** must be able to reach from the user's machine.
 
-### Sơ đồ đường đi
+### Path Diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph User["Máy người dùng"]
+    subgraph User["User's machine"]
         B["Browser<br/>GET /api/info"]
     end
     subgraph Host["Docker host: publish 127.0.0.1:8080"]
         P["Host port 8080"]
     end
     subgraph Engine["Docker Compose"]
-        subgraph FE["Network backend"]
+        subgraph FE["backend network"]
             N["frontend: Nginx :80<br/>proxy /api/"]
             A["api: Python :8000"]
         end
-        subgraph DATA["Network data"]
+        subgraph DATA["data network"]
             D["db: PostgreSQL :5432"]
             V[("Named volume db_data")]
         end
@@ -54,43 +54,43 @@ flowchart LR
     D --- V
 ~~~
 
-Trong sơ đồ, frontend **không trực tiếp kết nối database**. API tham gia cả network cho proxy và network dữ liệu; database chỉ tham gia network dữ liệu. Đây là một cách phân tầng quyền truy cập, không phải thay thế authentication hay network policy ở production.
+In the diagram, `frontend` **does not connect directly to the database**. `api` joins both the proxy-facing network and the data network; `db` joins only the data network. This separates access tiers, though it does not replace authentication or production network policies.
 
-## 2. “localhost” luôn phụ thuộc vào nơi chạy chương trình
+## 2. `localhost` Always Depends on Where the Program Runs
 
-`localhost` hoặc `127.0.0.1` thường chỉ **loopback của chính môi trường mạng đang thực thi chương trình**. Hãy hỏi “localhost của ai?” trước khi dùng.
+`localhost` or `127.0.0.1` generally refers to the **loopback interface of the network environment executing the program**. Ask "whose `localhost`?" before using it.
 
-- **Trình duyệt trên laptop** gọi `http://localhost:8080`: đó là loopback của **laptop**. Nếu Docker Engine/Desktop publish frontend ở laptop và cổng ấy khả dụng, request tới frontend.
-- **Container frontend** gọi `http://localhost:8000`: đó là loopback **bên trong container frontend**. Nó không tự trỏ sang container API.
-- **Container API** gọi `http://localhost:8000`: đó là chính API nếu tiến trình lắng nghe cổng `8000`.
-- **Container API** gọi PostgreSQL ở `localhost:5432`: thường sai khi database chạy trong **container db riêng**.
-- **Trình duyệt trên điện thoại** gọi `http://127.0.0.1:8080`: đó là loopback **của điện thoại**, không phải laptop đang chạy Docker.
+- **Browser on a laptop** calling `http://localhost:8080`: that is the **laptop's** loopback. If Docker Engine/Desktop publishes `frontend` on the laptop and that port is available, the request reaches `frontend`.
+- **Frontend container** calling `http://localhost:8000`: that is loopback **inside the frontend container**. It does not point to the API container.
+- **API container** calling `http://localhost:8000`: that is the API itself if the process listens on port `8000`.
+- **API container** calling PostgreSQL at `localhost:5432`: usually wrong when the database runs in a **separate `db` container**.
+- **Browser on a phone** calling `http://127.0.0.1:8080`: that is the **phone's** loopback, not the laptop running Docker.
 
-| Biểu thức | Browser trên host Docker | Nginx container | API container |
+| Expression | Browser on Docker host | Nginx container | API container |
 | --- | --- | --- | --- |
-| `localhost` | Máy host/thiết bị chạy browser | Chính container Nginx | Chính container API |
-| `api` | Thường **không resolve** bằng DNS của browser | Có thể resolve nếu cùng Docker network với API | Tên service API trong network Compose phù hợp |
-| `db` | Thường **không resolve** từ browser | Không resolve nếu Nginx không thuộc network của DB | Resolve được nếu API và DB cùng network dữ liệu |
-| `127.0.0.1:8080` | Host published port (khi Docker ở cùng máy) | Loopback container Nginx, không phải host port | Loopback container API, không phải host port |
+| `localhost` | Host/device running the browser | Nginx container itself | API container itself |
+| `api` | Typically **unresolved** by browser DNS | Resolves if sharing a Docker network with API | API service name on the matching Compose network |
+| `db` | Typically **unresolved** from browser | Unresolved if Nginx is not on the DB network | Resolves if API and DB share the data network |
+| `127.0.0.1:8080` | Host published port (when Docker is on the same host) | Nginx container loopback, not host port | API container loopback, not host port |
 
-**Ngoại lệ có thể tồn tại** nếu người vận hành tự cấu hình DNS, host networking, proxy hoặc routing đặc biệt. Nhưng đó không phải hành vi mặc định nên dựa vào khi thiết kế một Compose stack di động.
+**Exceptions can exist** if an operator configures custom DNS, host networking, proxies, or special routing. Still, those are not portable default behaviors to rely on when designing a Compose stack.
 
-### Đừng lấy URL trong cấu hình backend đưa thẳng vào JavaScript browser
+### Do Not Copy Backend Configuration URLs into Browser JavaScript
 
-Một biến `API_URL=http://api:8000` có thể hoàn toàn đúng cho một **server-side** process chạy trong Docker network, nhưng sai đối với **client-side** JavaScript được trình duyệt thực thi. Cùng tên biến “API_URL” cũng dễ gây lẫn lộn nếu vừa dùng lúc build frontend, vừa dùng khi browser chạy.
+A variable like `API_URL=http://api:8000` can be completely valid for a **server-side** process inside a Docker network, yet wrong for **client-side** JavaScript executed by a browser. Reusing the same variable name `API_URL` for both frontend build time and browser runtime also causes confusion.
 
-Hãy đặt tên tường minh theo ngữ cảnh, ví dụ:
+Use explicit context-specific names, such as:
 
 ~~~text
 INTERNAL_API_URL=http://api:8000
 PUBLIC_API_BASE=/api
 ~~~
 
-Giá trị đầu tiên dành cho reverse proxy hoặc server-side client trong Docker network; giá trị thứ hai dành cho JavaScript browser. Đây là **quy ước đặt tên**, không phải hai biến mà Docker tự hiểu; ứng dụng/proxy phải được lập trình sử dụng đúng.
+The first is for reverse proxies or server-side clients inside the Docker network; the second is for browser JavaScript. These are **naming conventions**, not magic Docker variables; your application/proxy must be written to use them properly.
 
-## 3. Tên service chỉ được Docker DNS phân giải trong phạm vi network
+## 3. Service Names Are Resolved by Docker DNS Within Network Scope
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -108,17 +108,17 @@ networks:
   backend: {}
 ~~~
 
-`frontend` có thể gọi `api` vì hai service cùng `backend`. Thông thường, không cần viết IP container và không cần khai báo `container_name` cố định. Docker Engine quản lý DNS/địa chỉ của các endpoint trong mạng này.
+`frontend` can reach `api` because both services share `backend`. Normally, you do not need container IPs or fixed `container_name` values. Docker Engine manages DNS and endpoint addresses on this network.
 
-Điều cần nhớ:
+Points to remember:
 
-1. **Tên service `api`** là hostname logic được các container cùng network phân giải.
-2. **Cổng `8000`** là cổng **API lắng nghe bên trong container**. Docker DNS không tự biết ứng dụng đang dùng cổng nào; client vẫn phải chỉ định đúng cổng/protocol.
-3. Nếu container bị tạo lại và IP đổi, hostname service vẫn là hợp đồng kết nối phù hợp hơn việc hard-code `172.x.x.x`.
-4. Nếu hai service không có network chung, tên service có thể không resolve từ nơi gọi.
-5. Nếu frontend reverse proxy giữ IP đã phân giải từ trước, việc API được recreate có thể đòi hỏi **proxy re-resolve/reload** tùy cấu hình. Không nên suy rằng DNS tự động cập nhật mọi connection/proxy cache đang hoạt động.
+1. **The service name `api`** is the logical hostname resolved by containers on the same network.
+2. **Port `8000`** is the port **the API listens on inside its container**. Docker DNS does not know which port an application uses; clients must still specify the right port/protocol.
+3. If a container is recreated and its IP changes, the service hostname remains a far more reliable connection contract than hardcoding `172.x.x.x`.
+4. If two services share no network, the service name may fail to resolve from the caller.
+5. If a frontend reverse proxy caches a previously resolved IP, recreating the API may require **proxy re-resolution/reload** depending on configuration. Do not assume DNS updates automatically refresh every active connection or proxy cache.
 
-### `expose` khác `ports`
+### `expose` Differs from `ports`
 
 ~~~yaml
 services:
@@ -127,9 +127,9 @@ services:
       - "8000"
 ~~~
 
-`expose` mô tả các cổng dự kiến phục vụ cho container khác; nó **không publish cổng ra host** và cũng không phải firewall cho phép/chặn traffic. Với user-defined network, container đủ điều kiện truy cập có thể gọi một cổng lắng nghe trên peer nếu routing và policy cho phép, kể cả khi không ghi `expose`. Đừng dùng `expose` làm bằng chứng API đã được khóa chỉ cho service được ủy quyền.
+`expose` documents ports intended for other containers; it **does not publish ports to the host** and is not a firewall permitting or blocking traffic. On a user-defined network, an eligible container can call a listening port on a peer if routing and policies allow it, even when `expose` is omitted. Never treat `expose` as proof that an API is locked down to authorized callers.
 
-Ngược lại:
+By contrast:
 
 ~~~yaml
 services:
@@ -138,44 +138,44 @@ services:
       - "127.0.0.1:8081:8000"
 ~~~
 
-`ports` tạo mapping **host loopback `8081` → container API `8000`**. Việc này làm API có thêm một đường vào từ host; không bắt buộc để frontend container gọi `api:8000`. Khi không có nhu cầu browser hoặc công cụ ngoài Compose truy cập trực tiếp, bỏ `ports` trên API là thiết kế đơn giản và ít bề mặt truy cập hơn.
+`ports` maps **host loopback `8081` → API container `8000`**. This gives the API an extra entry path from the host; it is not required for the frontend container to call `api:8000`. When browsers or tools outside Compose do not need direct access, omitting `ports` on the API keeps the design simpler with a smaller attack surface.
 
-## 4. Hai chiến lược để browser truy cập API
+## 4. Two Strategies for Browser Access to the API
 
-### Chiến lược A — Browser gọi API đã publish trực tiếp
+### Strategy A — Browser Calls a Directly Published API
 
-Giả sử frontend được publish tại:
+Suppose the frontend is published at:
 
 ~~~text
 http://127.0.0.1:8080
 ~~~
 
-và API được publish riêng:
+and the API is published separately at:
 
 ~~~text
 http://127.0.0.1:8081
 ~~~
 
-JavaScript browser có thể viết:
+Browser JavaScript could write:
 
 ~~~javascript
 fetch("http://127.0.0.1:8081/info");
 ~~~
 
-Cách này **có thể kết nối TCP** khi host đã publish API đúng, nhưng request là **cross-origin** vì port `8081` khác `8080`. Browser áp dụng chính sách CORS; API phải cấu hình header CORS hợp lệ cho frontend origin, và một số request có preflight `OPTIONS`. Nếu không, bạn có thể thấy lỗi CORS dù gọi cùng máy.
+This **can establish TCP** when the host publishes the API, but the request is **cross-origin** because port `8081` differs from `8080`. The browser enforces CORS policy; the API must return valid CORS headers for the frontend origin, and some requests trigger `OPTIONS` preflight checks. Otherwise, you will hit CORS errors even on the same machine.
 
-Mặt khác, khi frontend được người dùng truy cập từ **máy khác**, `127.0.0.1:8081` lại chỉ tới **máy của người dùng**, không phải host Docker. Nếu chuyển sang tên miền công cộng, cần cấu hình public API URL, TLS, firewall, xác thực và CORS đúng domain/port/scheme.
+Furthermore, when users open the frontend from **another machine**, `127.0.0.1:8081` points to **the user's machine**, not the Docker host. Moving to a public domain requires configuring a public API URL, TLS, firewall rules, authentication, and CORS matching the domain/port/scheme.
 
-**Chỉ nên chọn cách này có chủ đích**, chẳng hạn khi frontend và backend được phục vụ từ hai domain công khai độc lập.
+**Choose this approach deliberately**, such as when frontend and backend are served from two independent public domains.
 
-### Chiến lược B — Browser gọi đường dẫn tương đối qua reverse proxy
+### Strategy B — Browser Calls a Relative Path Through a Reverse Proxy
 
-Frontend và API được phục vụ với **cùng origin công khai**:
+Frontend and API are served under the **same public origin**:
 
 ~~~text
-Browser trang web:  http://127.0.0.1:8080/
-Browser API:        http://127.0.0.1:8080/api/info
-Reverse proxy nội bộ: http://api:8000/info
+Browser page:           http://127.0.0.1:8080/
+Browser API:            http://127.0.0.1:8080/api/info
+Internal reverse proxy: http://api:8000/info
 ~~~
 
 JavaScript:
@@ -184,57 +184,57 @@ JavaScript:
 fetch("/api/info");
 ~~~
 
-Nginx nằm trong container `frontend` nhận request ở `/api/info`, sau đó **proxy sang service API** bằng Docker DNS. Browser không cần biết hostname `api`, IP container, Docker network hay cổng nội bộ API. Hơn nữa, do request browser tới cùng scheme/host/port với website, đây là **same-origin request**, không cần cấu hình CORS chỉ để gọi API này.
+Nginx inside the `frontend` container receives the request at `/api/info` and **proxies it to the API service** via Docker DNS. The browser never needs to know the `api` hostname, container IPs, Docker networks, or internal API port. Moreover, because the browser request goes to the same scheme/host/port as the web page, it is a **same-origin request**, requiring no CORS configuration just to call this API.
 
-| Tiêu chí | Browser gọi public API trực tiếp | Browser gọi `/api` qua proxy cùng origin |
+| Criterion | Browser calls public API directly | Browser calls `/api` via same-origin proxy |
 | --- | --- | --- |
-| URL trong JavaScript | Thường phải có public host và port/domain | Có thể dùng đường dẫn tương đối `/api/info` |
-| Docker hostname `api` | Không được dùng trực tiếp trong browser mặc định | Chỉ Nginx/container dùng nội bộ |
-| CORS | Có thể cần nếu frontend và API khác origin | Thường không cần cho request same-origin |
-| Publish API ra host | Có thể cần nếu API phục vụ độc lập | Không cần; chỉ publish frontend/proxy |
-| TLS ở môi trường thật | Cần xử lý cho frontend và public API | Có thể terminate TLS tại edge/reverse proxy |
-| Quy tắc route | Browser gọi API endpoint trực tiếp | Proxy cần viết đúng path và header |
-| Điểm cần giám sát | Cả public frontend và public API | Public frontend/proxy, route backend và API |
+| URL in JavaScript | Usually needs a public host and port/domain | Can use a relative path `/api/info` |
+| Docker hostname `api` | Cannot be used directly in default browsers | Used internally by Nginx/containers only |
+| CORS | Needed if frontend and API have different origins | Usually not needed for same-origin requests |
+| Publish API to host | Needed if API is served independently | Not needed; publish only frontend/proxy |
+| TLS in production | Must be configured for both frontend and public API | Can terminate TLS at edge/reverse proxy |
+| Routing rules | Browser hits API endpoints directly | Proxy must configure path rewriting and headers accurately |
+| Monitoring points | Both public frontend and public API | Public frontend/proxy, backend routes, and API |
 
-Bài lab dùng **chiến lược B** vì nó phù hợp với một stack Compose phát triển/kiểm thử tích hợp gồm frontend, API và database.
+The lab uses **Strategy B** because it fits a dev/integration-testing Compose stack with frontend, API, and database.
 
-## 5. Hiểu origin và CORS trước khi sửa cấu hình
+## 5. Understand Origin and CORS Before Changing Configuration
 
-Đối với browser, một **origin** được xác định bằng bộ ba **scheme, hostname, port**. Vì vậy:
+To a browser, an **origin** is defined by the tuple **(scheme, hostname, port)**. Therefore:
 
-| URL trang | URL API | Same-origin? |
+| Page URL | API URL | Same-origin? |
 | --- | --- | --- |
-| `http://127.0.0.1:8080/` | `http://127.0.0.1:8080/api/info` | Có. |
-| `http://127.0.0.1:8080/` | `http://127.0.0.1:8081/info` | Không: khác port. |
-| `http://localhost:8080/` | `http://127.0.0.1:8080/api/info` | Không: khác hostname, dù thường về cùng máy. |
-| `https://app.example.com/` | `http://app.example.com/api/info` | Không: khác scheme, còn có vấn đề mixed content. |
-| `https://app.example.com/` | `https://api.example.com/info` | Không: khác hostname. |
-| `https://app.example.com/` | `https://app.example.com/api/info` | Có. |
+| `http://127.0.0.1:8080/` | `http://127.0.0.1:8080/api/info` | Yes. |
+| `http://127.0.0.1:8080/` | `http://127.0.0.1:8081/info` | No: different port. |
+| `http://localhost:8080/` | `http://127.0.0.1:8080/api/info` | No: different hostname, even if same machine. |
+| `https://app.example.com/` | `http://app.example.com/api/info` | No: different scheme, plus mixed-content blocking. |
+| `https://app.example.com/` | `https://api.example.com/info` | No: different hostname. |
+| `https://app.example.com/` | `https://app.example.com/api/info` | Yes. |
 
-**CORS không phải Docker networking.** CORS là cơ chế mà browser sử dụng để quyết định trang web có được đọc response cross-origin hay không. `curl` từ host hoặc từ container không áp dụng CORS theo cách browser làm, vì vậy:
+**CORS is not Docker networking.** CORS is a browser mechanism deciding whether a web page may read a cross-origin response. `curl` from the host or from a container does not enforce CORS like a browser does, so:
 
-- `curl` thành công nhưng browser báo CORS **không chứng minh Docker DNS sai**.
-- Browser báo `ERR_NAME_NOT_RESOLVED` khi gọi `http://api:8000` thường là vấn đề **hostname không tồn tại đối với browser**, xảy ra trước việc CORS có ý nghĩa.
-- Browser báo `Failed to fetch` là thông báo tổng quát; cần mở tab **Network/Console** để phân biệt DNS, kết nối, CORS, TLS và status HTTP.
-- Đặt `mode: "no-cors"` không biến response JSON của API khác origin thành dữ liệu JavaScript đọc được; response có thể bị opaque.
-- Với request có cookie/credentials cross-origin, không nên cấu hình wildcard origin vô điều kiện; cần chính sách cho phép origin và credentials đúng theo yêu cầu bảo mật.
+- `curl` succeeding while the browser reports CORS **does not prove Docker DNS is broken**.
+- A browser reporting `ERR_NAME_NOT_RESOLVED` on `http://api:8000` is a **hostname unknown to the browser** issue, happening before CORS even applies.
+- A browser reporting `Failed to fetch` is a generic message; check **Network/Console** in DevTools to distinguish DNS, connection, CORS, TLS, and HTTP status failures.
+- Setting `mode: "no-cors"` does not make a cross-origin JSON response readable by JavaScript; the response becomes opaque.
+- For cross-origin requests carrying cookies/credentials, never configure an unconditional wildcard origin; enforce explicit allowed origins and credentials policies per security requirements.
 
-Dùng reverse proxy same-origin có thể đơn giản hóa frontend routing, nhưng **không thay thế authentication, authorization, CSRF protection hoặc kiểm soát quyền truy cập** của backend.
+Using a same-origin reverse proxy simplifies frontend routing, but **does not replace backend authentication, authorization, CSRF protection, or access control**.
 
-## 6. Lab: frontend Nginx + API Python + PostgreSQL
+## 6. Lab: Nginx Frontend + Python API + PostgreSQL
 
-Ta triển khai ba tầng:
+We deploy three tiers:
 
-1. **`frontend`:** Nginx phục vụ trang `index.html` và nhận đường dẫn `/api/*` từ browser. Chỉ service này publish host port `8080`; Nginx gọi API qua `http://api:8000`.
-2. **`api`:** Python HTTP API chạy trên container port `8000`, không publish ra host; API ở cả `backend` và `data` network. Endpoint `/info` cho biết API được gọi tới đúng path và có mở được TCP tới PostgreSQL hay không.
-3. **`db`:** PostgreSQL 16, chỉ ở network `data`, dùng secret password và named volume dữ liệu.
-4. **`probe`:** Container curl chạy khi yêu cầu qua Compose profile `tools`, dùng để minh họa client **trong Docker network** gọi thẳng `api:8000`.
+1. **`frontend`:** Nginx serves `index.html` and handles `/api/*` from the browser. Only this service publishes host port `8080`; Nginx calls the API at `http://api:8000`.
+2. **`api`:** Python HTTP API running on container port `8000`, not published to the host; `api` sits on both `backend` and `data` networks. The `/info` endpoint confirms the API was reached on the expected path and whether TCP to PostgreSQL succeeds.
+3. **`db`:** PostgreSQL 16, only on the `data` network, using a secret password and a named data volume.
+4. **`probe`:** A curl container run on demand via Compose profile `tools`, demonstrating a client **inside the Docker network** calling `api:8000` directly.
 
-Mục tiêu chính là **địa chỉ/route giữa các tầng**. API chỉ mở socket TCP tới DB để kiểm tra reachability, **không chạy SQL và không chứng minh xác thực PostgreSQL**. Trong ứng dụng thật, API cần database driver, credential theo quyền tối thiểu, migration và kiểm thử truy vấn.
+The primary focus is **tier-to-tier addressing and routing**. The API only opens a TCP socket to the DB to verify reachability—it **runs no SQL and does not prove PostgreSQL authentication**. In a real application, the API needs a database driver, least-privilege credentials, migrations, and query tests.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
-Tạo thư mục lab:
+Create the lab directory:
 
 ~~~text
 browser-api-compose-lab/
@@ -249,7 +249,7 @@ browser-api-compose-lab/
     └── db_password.txt
 ~~~
 
-Chuẩn bị các thư mục/file này **trước khi khởi động** để bind mount không trỏ nhầm đường dẫn. Tệp secret phải được cấp từ một nguồn an toàn hoặc tạo riêng cho bài lab với mật khẩu thử nghiệm mạnh ở một dòng; **không tái sử dụng mật khẩu production, không commit secret lên Git và không in nội dung khi debug**.
+Prepare these directories/files **before starting** so bind mounts do not target missing paths. The secret file must come from a secure source or be generated specifically for this lab with a strong one-line test password; **never reuse production passwords, commit secrets to Git, or print secret contents during debugging**.
 
 `.env`:
 
@@ -257,9 +257,9 @@ Chuẩn bị các thư mục/file này **trước khi khởi động** để bin
 WEB_PORT=8080
 ~~~
 
-`WEB_PORT` là biến phục vụ **nội suy Compose host port**, không tự được chuyển vào environment của tất cả container.
+`WEB_PORT` is a variable for **Compose host-port interpolation**, and is not automatically injected into all containers' environments.
 
-### 6.2. File Nginx `frontend/nginx.conf`
+### 6.2. Nginx File `frontend/nginx.conf`
 
 ~~~nginx
 server {
@@ -284,18 +284,18 @@ server {
 }
 ~~~
 
-Đây là file Nginx được mount thay cho cấu hình server default của image. Các ý quan trọng:
+This Nginx file is mounted in place of the image's default server configuration. Key points:
 
-- `listen 80` là cổng **Nginx trong container**. Host port của frontend sẽ do Compose publish (mặc định `8080`).
-- `location /` phục vụ static website. `try_files ... /index.html` là mẫu hỗ trợ frontend route fallback cơ bản.
-- `location /api/` nhận request browser như `/api/info`.
-- **`proxy_pass http://api:8000/;` có dấu `/` cuối**. Với cách cấu hình `location /api/` này, Nginx thay tiền tố `/api/` bằng `/` khi chuyển tiếp, nên backend nhận **`/info`**.
-- `api` là hostname Docker DNS mà **container frontend** phân giải qua network `backend`; browser không nhìn thấy tên này.
-- `X-Forwarded-For`, `X-Forwarded-Proto` hỗ trợ ghi nhận thông tin proxy. Nếu ứng dụng dùng header forwarded để tạo URL hoặc xác định IP client, phải cấu hình danh sách proxy tin cậy; không tin mọi giá trị do client tự gửi.
+- `listen 80` is **Nginx's port inside the container**. The frontend host port is published by Compose (default `8080`).
+- `location /` serves the static website. `try_files ... /index.html` provides basic frontend route fallback.
+- `location /api/` matches browser requests like `/api/info`.
+- **`proxy_pass http://api:8000/;` has a trailing `/`**. With `location /api/`, Nginx replaces the `/api/` prefix with `/` when forwarding, so the backend receives **`/info`**.
+- `api` is the Docker DNS hostname resolved by the **frontend container** over the `backend` network; the browser never sees this name.
+- `X-Forwarded-For` and `X-Forwarded-Proto` forward proxy metadata. If an app uses forwarded headers to build URLs or identify client IPs, configure a trusted proxy list; never trust arbitrary client-supplied headers.
 
-### Chú ý dấu slash trong `proxy_pass`
+### Mind the Trailing Slash in `proxy_pass`
 
-Hai cấu hình Nginx trông giống nhau nhưng có thể chuyển request tới path khác:
+Two similar-looking Nginx configurations forward requests to different paths:
 
 ~~~nginx
 location /api/ {
@@ -303,9 +303,9 @@ location /api/ {
 }
 ~~~
 
-Với `GET /api/info`, backend nhận `GET /info`.
+For `GET /api/info`, the backend receives `GET /info`.
 
-Còn:
+Whereas:
 
 ~~~nginx
 location /api/ {
@@ -313,22 +313,22 @@ location /api/ {
 }
 ~~~
 
-Không có URI `/` sau host:port, backend thường nhận nguyên `GET /api/info`. Nếu API chỉ định nghĩa `/info`, request có thể trả `404` dù DNS, port và network đều đúng. Lab sử dụng **biến thể có dấu slash cuối**; khi thiết kế proxy production, phải kiểm tra cả URL rewrite, query string và router prefix của framework.
+Without a URI `/` after host:port, Nginx normally forwards the original request URI without stripping the prefix. For `GET /api/info`, the backend may receive `/api/info` and return `404` if its code only defines `/info`. The lab uses **the trailing-slash variant**; when designing production proxies, test URL rewriting, query strings, and framework router prefixes together.
 
-### 6.3. Trang web `frontend/index.html`
+### 6.3. Web Page `frontend/index.html`
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Browser API URL vs Docker service URL</title>
 </head>
 <body>
-  <h1>Frontend được phục vụ qua Nginx</h1>
-  <p>Browser gọi đường dẫn tương đối <code>/api/info</code>.</p>
-  <pre id="output">Đang gọi API...</pre>
+  <h1>Frontend served via Nginx</h1>
+  <p>The browser calls the relative path <code>/api/info</code>.</p>
+  <pre id="output">Calling API...</pre>
 
   <script>
     async function loadInfo() {
@@ -350,16 +350,16 @@ Không có URI `/` sau host:port, backend thường nhận nguyên `GET /api/inf
 </html>
 ~~~
 
-Điểm quyết định là **`fetch("/api/info")`**:
+The crucial detail is **`fetch("/api/info")`**:
 
-- Browser lấy origin từ trang đang mở, chẳng hạn `http://127.0.0.1:8080`.
-- Request thật của browser là `GET http://127.0.0.1:8080/api/info`.
-- Nginx chuyển tiếp nội bộ đến `http://api:8000/info`.
-- JavaScript không cần biết Docker network và **không hề gọi hostname `api` trực tiếp**.
+- The browser takes the origin of the currently open page, e.g. `http://127.0.0.1:8080`.
+- The actual browser request is `GET http://127.0.0.1:8080/api/info`.
+- Nginx proxies internally to `http://api:8000/info`.
+- JavaScript needs no knowledge of Docker networks and **never calls the `api` hostname directly**.
 
-**Không mở `index.html` trực tiếp bằng URL `file://` rồi kỳ vọng reverse proxy hoạt động.** Hãy mở trang thông qua Nginx `http://127.0.0.1:8080/`; chỉ lúc đó đường dẫn tương đối `/api/info` mới đi tới server/proxy đã cấu hình.
+**Do not open `index.html` directly via a `file://` URL and expect the reverse proxy to work.** Open the page through Nginx at `http://127.0.0.1:8080/`; only then does the relative path `/api/info` hit the configured server/proxy.
 
-### 6.4. API Python `api/app.py`
+### 6.4. Python API `api/app.py`
 
 ~~~python
 import json
@@ -424,13 +424,13 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-API thực thi trong container, vì thế `DB_HOST=db` được giải quyết qua Docker DNS của **network `data`** mà API và PostgreSQL cùng tham gia.
+Because the API executes inside a container, `DB_HOST=db` resolves via Docker DNS on the **`data` network** shared by `api` and PostgreSQL.
 
-API bind `0.0.0.0:8000` **bên trong container** để nhận kết nối từ Nginx và healthcheck. Điều đó **không tự publish host port `8000`**. Chỉ có `ports` (hoặc cơ chế mạng khác do người vận hành chọn) mới tạo đường truy cập từ host bên ngoài Docker network.
+The API binds `0.0.0.0:8000` **inside the container** to accept connections from Nginx and the healthcheck. That **does not publish host port `8000`**. Only `ports` (or another operator-chosen network mechanism) creates an access path from outside the Docker network.
 
-Response `database_tcp_reachable=true` chỉ chứng minh API mở được socket TCP tới `db:5432`; chưa chứng minh tài khoản SQL đăng nhập được, schema đúng hoặc database có quyền truy vấn. Bài này cố tình phân biệt **đường đi mạng** với **xác thực và nghiệp vụ database**.
+`database_tcp_reachable=true` only proves the API opened a TCP socket to `db:5432`; it does not prove SQL account login works, the schema matches, or query permissions exist. This lesson intentionally separates **network reachability** from **database authentication and business logic**.
 
-### 6.5. Compose YAML ba tầng
+### 6.5. Three-Tier Compose YAML
 
 `compose.yaml`:
 
@@ -531,30 +531,30 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**Trước khi chạy**, kiểm tra các file nguồn của bind mount `api/app.py`, `frontend/nginx.conf`, `frontend/index.html` và secret đã tồn tại. API được chạy non-root; file `app.py` trên host cần quyền đọc phù hợp với UID của tiến trình trong container.
+**Before running**, ensure the bind-mount source files `api/app.py`, `frontend/nginx.conf`, `frontend/index.html`, and the secret exist. `api` runs non-root; `app.py` on the host needs read permissions compatible with the container process's UID.
 
-### Bản đồ network của các service
+### Service Network Map
 
-| Service | Network tham gia | Đối tượng nó cần kết nối | Host port publish |
+| Service | Networks joined | Targets it needs to reach | Host port published |
 | --- | --- | --- | --- |
-| `frontend` | `edge`, `backend` | Gọi `api:8000` qua `backend` | `127.0.0.1:8080 → 80` (hoặc `WEB_PORT` khác) |
-| `api` | `backend`, `data` | Nhận từ frontend; gọi `db:5432` qua `data` | **Không có** |
-| `db` | `data` | Nhận từ API; ghi named volume `db_data` | **Không có** |
-| `probe` (profile `tools`) | `backend` | Gọi `api:8000` để kiểm thử | **Không có** |
+| `frontend` | `edge`, `backend` | Calls `api:8000` over `backend` | `127.0.0.1:8080 → 80` (or other `WEB_PORT`) |
+| `api` | `backend`, `data` | Receives from frontend; calls `db:5432` over `data` | **None** |
+| `db` | `data` | Receives from API; writes named volume `db_data` | **None** |
+| `probe` (`tools` profile) | `backend` | Calls `api:8000` for testing | **None** |
 
-`edge` ở lab là một mạng Compose được đặt tên để thể hiện ranh giới frontend; nó **không** tự đại diện Internet hay thêm chính sách an toàn. Đường vào từ browser thực sự đi qua **`ports` trên service frontend**. Network chỉ là một phần của mô hình cách ly; production còn cần xác thực, firewall và chính sách host.
+In this lab, `edge` is a Compose network named to represent the frontend boundary; it **does not** represent the Internet or add security policies on its own. Browser ingress actually enters through **`ports` on `frontend`**. Networks are only part of an isolation model; production also needs authentication, firewalls, and host policies.
 
-**Không đưa cả ba service vào mọi network chỉ để sửa lỗi DNS.** Nếu `frontend` được thêm vào `data`, nó có thể tiếp cận trực tiếp database qua Docker network, dù kiến trúc chỉ yêu cầu frontend nói chuyện với API.
+**Do not put all three services onto every network just to fix a DNS error.** If `frontend` were added to `data`, it could reach the database directly over the Docker network, even though the architecture expects `frontend` to speak only to `api`.
 
-### 6.6. Tại sao chỉ database nhận secret?
+### 6.6. Why Does Only the Database Receive the Secret?
 
-Lab cấp `db_password` cho `db` để PostgreSQL khởi tạo. API chỉ kiểm tra TCP reachability nên **không cần đọc password**. Đây là chủ đích về **least privilege**.
+The lab provides `db_password` to `db` so PostgreSQL can initialize. The API only tests TCP reachability, so it **does not need to read the password**. This follows **least privilege** intentionally.
 
-Với API production thực hiện truy vấn SQL, nó sẽ cần database credentials riêng, nên cấp secret **riêng đúng service**, không đưa password vào JavaScript browser và không gửi credential DB trong response `/info`. Bí mật truy cập database chỉ nên tồn tại ở phía server.
+For a production API running SQL queries, it needs its own database credentials, so grant the secret **only to the service that needs it**, never embed passwords in browser JavaScript, and never expose DB credentials in `/info` responses. Database credentials belong strictly server-side.
 
-### 6.7. Biến môi trường và service DNS
+### 6.7. Environment Variables and Service DNS
 
-`DB_HOST=db` và `DB_PORT=5432` là biến runtime của API, không phải frontend browser. Nginx dùng `proxy_pass http://api:8000/` trong file cấu hình của nó; JavaScript dùng `/api/info`. Ba giá trị có ý nghĩa khác nhau:
+`DB_HOST=db` and `DB_PORT=5432` are runtime variables for the API, not the browser frontend. Nginx uses `proxy_pass http://api:8000/` in its config file; JavaScript uses `/api/info`. The three values serve distinct contexts:
 
 ~~~text
 Browser API base:       /api
@@ -562,13 +562,13 @@ Nginx upstream API:     http://api:8000
 API database endpoint:  db:5432
 ~~~
 
-Không chuyển `http://api:8000` thành `window.API_URL` trong HTML hoặc bundle JavaScript chỉ vì nó là địa chỉ Nginx sử dụng được.
+Do not turn `http://api:8000` into `window.API_URL` in HTML or a JavaScript bundle just because Nginx can reach it.
 
-## 7. Preflight và chạy lab
+## 7. Preflight and Running the Lab
 
-### 7.1. Kiểm tra file nguồn và mô hình Compose
+### 7.1. Checking Source Files and the Compose Model
 
-Trong thư mục `browser-api-compose-lab`:
+Inside `browser-api-compose-lab`:
 
 ~~~bash
 test -f ./frontend/index.html
@@ -580,11 +580,11 @@ docker compose config -q
 docker compose config
 ~~~
 
-Các lệnh `test` ở shell tương tác chỉ trả exit code khác 0 nếu lỗi; trong CI hãy dùng script có kiểm tra thất bại hoặc `set -e` và **không tiếp tục `up` khi thiếu file**. `docker compose config` giúp kiểm tra cú pháp và nội suy `WEB_PORT`, nhưng không chứng minh Nginx proxy được tới API, API có quyền đọc file, hay PostgreSQL đã sẵn sàng.
+In an interactive shell, `test` only returns a non-zero exit code on failure; in CI, use scripts that fail on errors or `set -e` and **do not proceed with `up` if files are missing**. `docker compose config` validates syntax and `WEB_PORT` interpolation, though it does not prove Nginx can proxy to the API, that the API can read mounted files, or that PostgreSQL is ready.
 
-Nếu trên Windows PowerShell, có thể dùng `Test-Path -PathType Leaf` và kiểm tra `Length` của secret, hoặc chuẩn bị file bằng editor. Với Docker Desktop, mount đi qua cơ chế file sharing của VM; với remote Docker Engine, đường dẫn nguồn bind mount phải khả dụng theo môi trường daemon. Không tự suy ra host filesystem có cùng đường dẫn trên mọi nền tảng.
+On Windows PowerShell, you can use `Test-Path -PathType Leaf` and check the secret's `Length`, or prepare files with an editor. On Docker Desktop, mounts pass through VM file sharing; on a remote Docker Engine, bind-mount source paths must exist in the daemon's environment. Do not assume identical host filesystem paths across all platforms.
 
-### 7.2. Khởi động stack
+### 7.2. Starting the Stack
 
 ~~~bash
 docker compose up -d --wait
@@ -594,36 +594,36 @@ docker compose logs --tail=50 api
 docker compose logs --tail=50 frontend
 ~~~
 
-Trên Compose hỗ trợ `--wait`, lệnh đợi các service running/healthy theo healthcheck; nếu CLI cũ không hỗ trợ, dùng `docker compose up -d` rồi theo dõi `ps`/`logs`. Service `probe` thuộc profile `tools` nên **không được khởi động mặc định**.
+On Compose versions supporting `--wait`, the command waits for services to become running/healthy per healthchecks; on older CLIs, run `docker compose up -d` and monitor `ps`/`logs`. The `probe` service belongs to profile `tools` and **does not start by default**.
 
-Trình tự mong muốn:
+Expected sequence:
 
-1. PostgreSQL khởi tạo data directory nếu named volume trống, đọc secret password, rồi healthy.
-2. API khởi động sau khi DB healthy, mở port container `8000` và healthcheck kiểm tra `/health`.
-3. Nginx frontend khởi động sau khi API healthy, đọc cấu hình proxy và phục vụ trang ở cổng container `80`.
-4. Docker publish **chỉ** cổng frontend theo `WEB_PORT` qua `127.0.0.1` của host.
+1. PostgreSQL initializes the data directory if the named volume is empty, reads the secret password, and becomes healthy.
+2. API starts after DB is healthy, opens container port `8000`, and its healthcheck probes `/health`.
+3. Nginx frontend starts after API is healthy, loads the proxy config, and serves the page on container port `80`.
+4. Docker publishes **only** the frontend port per `WEB_PORT` on the host's `127.0.0.1`.
 
-Lưu ý: `depends_on` điều phối startup, **không** tạo retry liên tục cho mọi tình huống database/API ngắt sau khi stack đã chạy. Ứng dụng và reverse proxy thực tế vẫn cần timeout, retry/backoff, readiness và recovery phù hợp.
+Note: `depends_on` orders startup; it **does not** provide continuous retries for database/API outages after the stack is running. Real applications and reverse proxies still need proper timeouts, retry/backoff, readiness, and recovery.
 
-### 7.3. Kiểm tra Nginx config ở runtime
+### 7.3. Checking Nginx Config at Runtime
 
 ~~~bash
 docker compose exec frontend nginx -t
 ~~~
 
-Nginx cần cấu hình hợp lệ và có thể phân giải hostname API khi khởi động. Nếu config sai cú pháp, `frontend` có thể không start; nếu upstream `api` không resolve tại lúc Nginx đọc cấu hình, Nginx cũng có thể báo lỗi. Vì vậy đừng chỉ kiểm tra `docker compose config` rồi nghĩ Nginx đã chắc chắn hợp lệ.
+Nginx needs valid configuration and must be able to resolve the `api` hostname at startup. If config syntax is invalid, `frontend` may fail to start; if upstream `api` does not resolve when Nginx loads its config, Nginx may also error. Therefore, do not run only `docker compose config` and assume Nginx is guaranteed valid.
 
-## 8. Quan sát browser API URL và Docker API URL song song
+## 8. Observing the Browser API URL and Docker API URL Side by Side
 
-### 8.1. Từ browser: chỉ dùng URL public frontend
+### 8.1. From the Browser: Use Only the Public Frontend URL
 
-Mở:
+Open:
 
 ~~~text
 http://127.0.0.1:8080/
 ~~~
 
-Trang hiển thị JSON từ endpoint `/api/info`. Trong DevTools của browser, tab **Network**, xem request:
+The page displays JSON from `/api/info`. In the browser's DevTools **Network** tab, inspect the request:
 
 ~~~text
 Request URL: http://127.0.0.1:8080/api/info
@@ -631,9 +631,9 @@ Status:      200
 Origin:      http://127.0.0.1:8080
 ~~~
 
-Status và origin trên là **kết quả dự kiến khi lab hoạt động**; DevTools có thể không hiện một trường “Origin” riêng cho mọi GET same-origin. Bạn vẫn xác định được origin từ URL của trang và URL request.
+The status and origin above are **the expected results when the lab works**; DevTools may not display an explicit `Origin` request header for every same-origin GET. You can still confirm the origin from the page URL and request URL.
 
-JSON từ API có dạng:
+The API JSON looks like:
 
 ~~~json
 {
@@ -645,9 +645,9 @@ JSON từ API có dạng:
 }
 ~~~
 
-`request_path: "/info"` cho thấy Nginx đã **bỏ tiền tố `/api/`** trước khi chuyển tiếp. Nếu backend báo `request_path: "/api/info"` hoặc trả `404`, hãy kiểm tra dấu slash trong `proxy_pass`.
+`request_path: "/info"` shows Nginx **stripped the `/api/` prefix** before forwarding. If the backend reports `request_path: "/api/info"` or returns `404`, check the trailing slash in `proxy_pass`.
 
-Từ host cũng có thể thử:
+From the host you can also test:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/
@@ -656,27 +656,27 @@ curl -i http://127.0.0.1:8080/api/health
 docker compose port frontend 80
 ~~~
 
-Các lệnh này gửi request tới **host published port**; Docker chuyển vào Nginx rồi Nginx mới gọi API.
+These commands hit the **host published port**; Docker forwards to Nginx, which then calls the API.
 
-### 8.2. Từ container probe: dùng Docker service hostname
+### 8.2. From the Probe Container: Use the Docker Service Hostname
 
 ~~~bash
 docker compose --profile tools run --rm probe -fsS http://api:8000/info
 ~~~
 
-Lệnh tạo một container công cụ trên network `backend`, nơi hostname `api` được Docker DNS phân giải. Vì `probe` dùng image curl, phép thử trực tiếp này **không đi qua Nginx `/api/`**. Endpoint path đúng của API là `/info`, không phải `/api/info`.
+This creates a utility container on the `backend` network, where `api` is resolved by Docker DNS. Because `probe` uses the curl image, this direct test **bypasses Nginx `/api/`**. The API's own endpoint path is `/info`, not `/api/info`.
 
-Bạn có thể kiểm tra cùng đường đi từ container frontend:
+You can check the same path from inside the `frontend` container:
 
 ~~~bash
 docker compose exec frontend wget -qO- http://api:8000/info
 ~~~
 
-Nếu image Nginx đang dùng có BusyBox `wget` hỗ trợ các tùy chọn đó, nó sẽ in JSON từ API. Nếu image không có công cụ, dùng `probe` thay vì tự cài thêm gói trong container runtime.
+If the Nginx image includes BusyBox `wget` supporting those flags, it prints the JSON from the API. If an image lacks the tool, use `probe` instead of installing extra packages into a runtime container.
 
-**Kết luận:** request browser tới `127.0.0.1:8080/api/info` và request container tới `api:8000/info` cho cùng dữ liệu cuối, nhưng được **định tuyến qua các lớp khác nhau**. Đây là minh họa cốt lõi của bài.
+**Conclusion:** a browser request to `127.0.0.1:8080/api/info` and a container request to `api:8000/info` return the same final data, yet are **routed through different layers**. This is the core takeaway of the lesson.
 
-### 8.3. Từ container API: dùng `db:5432`
+### 8.3. From the API Container: Use `db:5432`
 
 ~~~bash
 docker compose exec api sh -c 'id; ls -ln /opt/app/app.py'
@@ -684,35 +684,35 @@ docker compose exec api python -c "import socket; print(socket.getaddrinfo('db',
 docker compose exec api python -c "import socket; s=socket.create_connection(('db',5432),timeout=3); print('db TCP connected'); s.close()"
 ~~~
 
-Lệnh đầu kiểm tra user/file runtime, hai lệnh sau kiểm tra DNS và TCP từ **container API** sang DB. Địa chỉ IP trả về có thể thay đổi theo lần tạo mạng/container; không ghi cố định IP đó trong cấu hình.
+The first command verifies runtime user/file permissions; the next two test DNS and TCP from the **API container** to the DB. The returned IP address can change across network/container recreations; never hardcode that IP in configs.
 
-Với thiết kế network của lab, frontend không tham gia network `data` nên không nên dùng trực tiếp `db:5432` từ frontend. API đóng vai trò tầng trung gian kiểm soát việc truy cập data.
+With the lab's network design, `frontend` is not on `data`, so `frontend` should not address `db:5432` directly. The API acts as the intermediary layer controlling data access.
 
-## 9. Thử các địa chỉ sai để biết lỗi ở đâu
+## 9. Testing Broken Addresses to See Where Failures Happen
 
-Đây là các phép thử có mục đích trên **lab tách biệt**, không phải cấu hình cần áp dụng vào ứng dụng thật.
+These are deliberate experiments in an **isolated lab**, not configurations to use in a real application.
 
-### Sai 1 — Browser gọi `http://api:8000/info`
+### Mistake 1 — Browser Calls `http://api:8000/info`
 
-Thay tạm dòng trong HTML:
+Temporarily change the line in HTML:
 
 ~~~javascript
 const response = await fetch("http://api:8000/info");
 ~~~
 
-Sau khi lưu và reload trang, trên một máy phát triển thông thường browser sẽ không phân giải được hostname `api` hoặc không route tới địa chỉ đó. API container có thể vẫn healthy, Nginx có thể proxy tốt, nhưng **request từ browser không đi qua Nginx nữa**.
+After saving and reloading the page, on a typical dev machine the browser will fail to resolve `api` or route to it. The API container may still be healthy and Nginx may proxy fine, yet **the browser request no longer goes through Nginx**.
 
-Cách đúng:
+Fix:
 
 ~~~javascript
 const response = await fetch("/api/info");
 ~~~
 
-Nếu dùng một hostname nội bộ trong browser mà doanh nghiệp có cấu hình DNS đặc biệt, kết quả có thể khác. Tuy nhiên đó không phải hợp đồng portable của Docker Compose, và còn nảy sinh chuyện public routing, TLS/CORS.
+If an internal hostname works in a browser because a company maintains custom DNS, results may differ. Still, that is not a portable Docker Compose contract, and raises public routing and TLS/CORS issues.
 
-### Sai 2 — Nginx gọi `localhost:8000`
+### Mistake 2 — Nginx Calls `localhost:8000`
 
-Thay tạm trong `nginx.conf`:
+Temporarily edit `nginx.conf`:
 
 ~~~nginx
 location /api/ {
@@ -720,9 +720,9 @@ location /api/ {
 }
 ~~~
 
-Nginx sẽ thử kết nối tới **loopback container Nginx** ở port `8000`. API lại chạy trong container `api`, vì vậy thường nhận `Connection refused` và browser có thể thấy **502 Bad Gateway**. Địa chỉ sai này **không sửa bằng cách đổi host published port**.
+Nginx will try to connect to **the Nginx container's loopback** on port `8000`. The API runs in the `api` container, so Nginx gets `Connection refused` and the browser sees **502 Bad Gateway**. This wrong address **cannot be fixed by changing the host published port**.
 
-Khôi phục:
+Restore:
 
 ~~~nginx
 location /api/ {
@@ -730,16 +730,16 @@ location /api/ {
 }
 ~~~
 
-Sau khi sửa Nginx config, cần **reload/restart hoặc recreate** Nginx để đọc config mới; chỉnh file bind mount không nhất thiết khiến Nginx tự reload. Ví dụ trong lab:
+After editing Nginx config, you must **reload/restart or recreate** Nginx to apply the changes; modifying a bind-mounted file does not make Nginx reload automatically. In the lab:
 
 ~~~bash
 docker compose exec frontend nginx -t
 docker compose exec frontend nginx -s reload
 ~~~
 
-Chạy `nginx -t` trước khi reload để tránh áp dụng một file lỗi cú pháp. Nếu frontend không chạy được do config sai, sửa file trên host rồi dùng `docker compose up -d frontend` hoặc `restart frontend` theo trạng thái thực tế.
+Run `nginx -t` before reloading to avoid applying a file with syntax errors. If `frontend` failed to start due to bad config, fix the file on the host and run `docker compose up -d frontend` or `restart frontend` depending on its state.
 
-### Sai 3 — Browser gọi `localhost:8000` vì API đang nghe cổng 8000
+### Mistake 3 — Browser Calls `localhost:8000` Because the API Listens on 8000
 
 JavaScript:
 
@@ -747,13 +747,13 @@ JavaScript:
 fetch("http://localhost:8000/info");
 ~~~
 
-Trong lab, API **không** khai báo `ports`, nên không có host port `8000` được publish bởi project này. Browser tới loopback **host** ở port `8000`, thường gặp lỗi kết nối nếu không có dịch vụ khác tình cờ lắng nghe. Nếu lại có một chương trình khác ở host port ấy, bạn còn có nguy cơ gọi **nhầm service**.
+In the lab, `api` declares **no `ports`**, so this project publishes no host port `8000`. The browser hits **host** loopback port `8000`, typically failing to connect unless some unrelated service happens to listen there—in which case you risk hitting the **wrong service**.
 
-Đừng khắc phục bằng cách publish API ra ngoài chỉ để browser gọi được; với proxy same-origin, dùng `fetch("/api/info")` là đủ.
+Do not work around this by publishing the API externally just for the browser; with a same-origin proxy, `fetch("/api/info")` is sufficient.
 
-### Sai 4 — Nginx proxy đúng hostname nhưng sai path
+### Mistake 4 — Nginx Proxies the Right Hostname but Wrong Path
 
-Giả sử bạn xóa dấu `/` cuối của `proxy_pass`:
+Suppose you remove the trailing `/` from `proxy_pass`:
 
 ~~~nginx
 location /api/ {
@@ -761,20 +761,20 @@ location /api/ {
 }
 ~~~
 
-Request `/api/info` có thể được giữ nguyên path khi chuyển sang API. API lab chỉ hỗ trợ `/info` nên trả **404**. Như vậy hostname `api` và cổng `8000` đã đúng, nhưng **routing** sai. Không đổ lỗi cho DNS hoặc healthcheck chỉ vì browser báo lỗi từ API.
+The `/api/info` path is preserved when forwarded to the API. The lab API only handles `/info`, so it returns **404**. Thus, hostname `api` and port `8000` are right, but **routing** is wrong. Do not blame DNS or healthchecks simply because the browser reports an error from the API.
 
-### Sai 5 — Cổng host và cổng container bị hoán đổi
+### Mistake 5 — Swapping Host Port and Container Port
 
-Lab dùng:
+The lab declares:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8080:80"
 ~~~
 
-đối với frontend. Điều đó **không** khiến Nginx phải `listen 8080`; Nginx vẫn lắng nghe **cổng 80 trong container**. Và API vẫn lắng nghe **8000 trong container API**. Nginx phải gọi `api:8000`, không phải `api:8080` hoặc `api:80` chỉ vì browser dùng `8080`.
+for `frontend`. That does **not** make Nginx `listen 8080`; Nginx still listens on **port 80 inside its container**. And the API still listens on **8000 inside the API container**. Nginx must call `api:8000`, not `api:8080` or `api:80` just because the browser uses `8080`.
 
-Một chuỗi cần ghi nhớ:
+Chain to remember:
 
 ~~~text
 Browser 127.0.0.1:8080
@@ -786,40 +786,40 @@ api :8000
 db :5432
 ~~~
 
-## 10. Nếu cần frontend và API dùng hai origin riêng
+## 10. When Frontend and API Must Use Two Separate Origins
 
-Có hệ thống chủ động triển khai frontend tại `https://app.example.com` và API tại `https://api.example.com`. Khi đó browser có thể fetch public API URL riêng, nhưng phải đáp ứng yêu cầu:
+Some systems intentionally deploy the frontend at `https://app.example.com` and the API at `https://api.example.com`. In that case, the browser can fetch the separate public API URL, provided these requirements are met:
 
-- **Public DNS** của `api.example.com` trỏ được từ thiết bị người dùng.
-- **TLS hợp lệ** cho API, không tạo mixed content khi frontend dùng HTTPS.
-- **CORS** chỉ cho phép frontend origins được tin cậy theo chính sách; với credential/cookie cần xử lý `Access-Control-Allow-Credentials` và allow-origin cụ thể.
-- **Authentication/authorization** ở API, không xem CORS như tường lửa; một công cụ không phải browser vẫn có thể gửi request.
-- **Cookie domain, SameSite, CSRF** và security headers được cân nhắc nếu phiên đăng nhập dựa vào cookie.
-- **API base URL được cấu hình theo môi trường browser**. Biến runtime của container frontend không tự thay giá trị đã được bundler nhúng vào JavaScript lúc build.
+- **Public DNS** for `api.example.com` resolves from user devices.
+- **Valid TLS** for the API, avoiding mixed content when the frontend uses HTTPS.
+- **CORS** allows only trusted frontend origins per policy; with credentials/cookies, configure `Access-Control-Allow-Credentials` and explicit allowed origins.
+- **Authentication/authorization** on the API—never treat CORS as a firewall; non-browser tools can still send requests.
+- **Cookie domain, `SameSite`, CSRF**, and security headers must be addressed if sessions rely on cookies.
+- **API base URL configured for the browser environment**. Runtime environment variables on a frontend container do not automatically rewrite values baked into JavaScript by a bundler at build time.
 
-Ví dụ JavaScript theo public API base:
+Example JavaScript using a public API base:
 
 ~~~javascript
 const PUBLIC_API_BASE = "https://api.example.com";
 const response = await fetch(PUBLIC_API_BASE + "/info");
 ~~~
 
-Đây là kiến trúc khác lab same-origin, không được hiểu là browser có thể gọi hostname Docker `api`. Với deployment đa môi trường, cần version/config cụ thể và kiểm thử trên URL thật người dùng sẽ mở.
+This is a different architecture from the same-origin lab and does not imply the browser can reach the Docker hostname `api`. For multi-environment deployments, use explicit versioning/config and test with the exact URL users open.
 
-### CORS có giải quyết lỗi Docker DNS không?
+### Does CORS Fix Docker DNS Errors?
 
-**Không.** Khi browser không phân giải được `api`, server chưa nhận được request để trả header CORS. Thêm `Access-Control-Allow-Origin: *` trên container API không giúp browser phân giải một hostname chỉ tồn tại trong Docker network. Sửa đúng **endpoint public/browser** trước, rồi mới đánh giá CORS nếu request thực sự đi qua hai origin khác nhau.
+**No.** When a browser cannot resolve `api`, the server never receives the request to return CORS headers. Adding `Access-Control-Allow-Origin: *` on the API container will not help the browser resolve a hostname that only exists inside a Docker network. Fix the **public/browser endpoint** first, then evaluate CORS if requests truly cross two origins.
 
-## 11. Vòng đời IP, DNS và reverse proxy khi container được tạo lại
+## 11. IP, DNS, and Reverse Proxy Lifecycle When Containers Are Recreated
 
-Dùng tên service thay IP giúp giảm phụ thuộc vào container ID và địa chỉ mạng. Tuy vậy, có một giới hạn quan trọng đối với reverse proxy:
+Using service names instead of IPs reduces coupling to container IDs and network addresses. Still, reverse proxies have an important caveat:
 
-- Nginx có thể phân giải hostname `api` tại thời điểm đọc cấu hình hoặc khởi động, rồi giữ địa chỉ đã phân giải.
-- Khi container API được recreate, Docker có thể cấp IP mới; một Nginx giữ IP cũ có thể bắt đầu trả 502 dù Docker DNS mới đã có bản ghi đúng.
-- Trong lab nhỏ, một cách quan sát và khôi phục là kiểm tra `docker compose logs frontend`, sau đó reload/restart frontend Nginx khi API đã healthy.
-- Với production, nên thiết kế **upstream DNS re-resolution**, cơ chế discovery/load balancing hoặc platform ingress phù hợp với phiên bản Nginx và topology triển khai, không phụ thuộc thao tác restart proxy thủ công mãi mãi.
+- Nginx may resolve the `api` hostname when loading config or starting up and cache the resolved address.
+- When the `api` container is recreated, Docker may assign a new IP; an Nginx instance holding the old IP can start returning 502 even though Docker DNS already holds the updated record.
+- In a small lab, you can check `docker compose logs frontend` and reload/restart Nginx once the API is healthy.
+- In production, design **upstream DNS re-resolution**, discovery/load-balancing mechanisms, or platform ingress suited to your Nginx version and deployment topology rather than relying on manual proxy restarts forever.
 
-Ví dụ tình huống lab:
+Lab scenario example:
 
 ~~~bash
 docker compose up -d --force-recreate api
@@ -827,7 +827,7 @@ docker compose ps -a
 curl -i http://127.0.0.1:8080/api/info
 ~~~
 
-Nếu API healthy nhưng Nginx trả 502, kiểm tra upstream DNS/cache/reload:
+If `api` is healthy yet Nginx returns 502, check upstream DNS/cache/reload:
 
 ~~~bash
 docker compose logs --tail=80 frontend
@@ -836,31 +836,31 @@ docker compose exec frontend nginx -s reload
 curl -i http://127.0.0.1:8080/api/info
 ~~~
 
-`--force-recreate` được dùng ở đây để **mô phỏng thay container**, không phải thao tác cần chạy mỗi lần sử dụng stack. Lệnh có thể gián đoạn request đang chạy. Không thử trên production nếu chưa có kế hoạch drain, triển khai không downtime và rollback.
+`--force-recreate` is used here to **simulate replacing a container**, not as a routine step every time you use the stack. It can interrupt in-flight requests. Do not run it in production without a drain, zero-downtime deployment, and rollback plan.
 
-### `depends_on` không có nghĩa frontend tự phục hồi mọi lỗi upstream
+### `depends_on` Does Not Make Frontend Auto-Recover Every Upstream Failure
 
-`depends_on: condition: service_healthy` giúp thứ tự **startup**; nó không bảo đảm Nginx liên tục cập nhật địa chỉ của API sau mọi lần recreate, cũng không khiến client request retry an toàn. Healthcheck frontend của lab chỉ kiểm tra static homepage; Nginx có thể healthy dù route `/api/info` bị lỗi. Do đó cần **phép thử end-to-end qua cùng URL browser dùng**.
+`depends_on: condition: service_healthy` controls **startup** order; it does not make Nginx continuously refresh the API's address after every recreate, nor does it retry client requests safely. The lab's frontend healthcheck only probes the static homepage; Nginx can report healthy while `/api/info` fails. Therefore, you need **end-to-end tests hitting the same URL the browser uses**.
 
-## 12. Kiểm thử từ ba vị trí để khoanh đúng lỗi
+## 12. Testing from Three Locations to Pinpoint Faults
 
-Một phép thử trong container API không đủ chứng minh browser route đúng. Nên có ít nhất ba điểm quan sát:
+A test inside the API container does not prove browser routing works. Maintain at least three observation points:
 
-| Vị trí kiểm thử | Ví dụ lệnh/URL | Chứng minh điều gì? |
+| Test location | Example command/URL | What it proves |
 | --- | --- | --- |
 | **Browser/host** | `curl -i http://127.0.0.1:8080/api/info` | Host port → Nginx → API rewrite/upstream. |
-| **Container frontend/probe** | `curl http://api:8000/info` | Docker DNS `api` và cổng nội bộ `8000`. |
-| **Container API** | TCP tới `db:5432` | API có route DNS/network tới database. |
+| **Frontend/probe container** | `curl http://api:8000/info` | Docker DNS `api` and internal port `8000`. |
+| **API container** | TCP to `db:5432` | API has a DNS/network path to the database. |
 
-Điều chưa được ba phép thử chứng minh:
+What these three checks do **not** prove yet:
 
-- User/role của PostgreSQL đã đăng nhập thành công hay chưa.
-- API có thể thực hiện truy vấn SQL đúng schema hay không.
-- Backend authentication/authorization có bảo vệ endpoint nhạy cảm hay không.
-- TLS và public DNS có đúng khi ứng dụng được triển khai ra môi trường thật không.
-- Healthcheck có bao phủ mọi thao tác nghiệp vụ quan trọng không.
+- Whether the PostgreSQL user/role can actually log in.
+- Whether the API can run SQL queries against the expected schema.
+- Whether backend authentication/authorization protects sensitive endpoints.
+- Whether TLS and public DNS are right when deployed to a real environment.
+- Whether healthchecks cover all critical business operations.
 
-### Một chuỗi chẩn đoán cơ bản
+### A Baseline Diagnostic Sequence
 
 ~~~bash
 docker compose config -q
@@ -875,11 +875,11 @@ docker compose --profile tools run --rm probe -fsS http://api:8000/info
 curl -i http://127.0.0.1:8080/api/info
 ~~~
 
-Nếu đường dẫn `probe → api:8000/info` thành công nhưng browser/proxy trả 502, nghi vấn thường nằm ở **Nginx upstream, DNS cache, đường truyền từ frontend, cấu hình proxy hoặc trạng thái frontend**. Nếu `probe` cũng thất bại, chuyển sang kiểm tra API process, network `backend` và cổng 8000. Nếu API trả thông tin DB unreachable, xem network `data`, PostgreSQL readiness, hostname `db` và credential nếu đã thực hiện SQL.
+If `probe → api:8000/info` succeeds while browser/proxy returns 502, suspect **Nginx upstream settings, DNS caching, frontend networking, proxy config, or frontend state**. If `probe` also fails, check the API process, `backend` network, and port 8000. If the API reports the DB unreachable, inspect the `data` network, PostgreSQL readiness, hostname `db`, and credentials if SQL is in use.
 
-## 13. Khi nào cần publish API port lên host?
+## 13. When Should You Publish the API Port to the Host?
 
-Trong một số workflow phát triển, developer muốn gọi API trực tiếp từ Insomnia/Postman hoặc một service **chạy trên host**, không qua Nginx. Khi đó có thể khai báo bổ sung host binding trong môi trường dev:
+In some dev workflows, a developer wants to call the API directly from Insomnia/Postman or a service **running on the host**, bypassing Nginx. You can add a host binding in a dev configuration:
 
 ~~~yaml
 services:
@@ -888,136 +888,136 @@ services:
       - "127.0.0.1:8081:8000"
 ~~~
 
-Đây là **biến thể tùy chọn**, không phải phần của `compose.yaml` lab chính. Khi áp dụng, API có hai đường vào:
+This is an **optional variant**, not part of the main lab `compose.yaml`. When applied, the API has two entry points:
 
 ~~~text
-Từ Nginx container:   http://api:8000/info
-Từ công cụ trên host: http://127.0.0.1:8081/info
-Từ browser same-origin: /api/info qua frontend :8080
+From Nginx container:     http://api:8000/info
+From host tools:          http://127.0.0.1:8081/info
+From same-origin browser: /api/info via frontend :8080
 ~~~
 
-Nếu browser chọn gọi trực tiếp `http://127.0.0.1:8081/info` trong trang đang ở `http://127.0.0.1:8080`, request sẽ **cross-origin** vì khác port. Không có gì sai với Docker port mapping, nhưng API phải có chính sách CORS phù hợp nếu muốn browser JavaScript đọc response.
+If the browser calls `http://127.0.0.1:8081/info` directly from a page at `http://127.0.0.1:8080`, the request becomes **cross-origin** due to the differing port. Nothing is wrong with the Docker port mapping, but the API needs an appropriate CORS policy for browser JavaScript to read the response.
 
-**Không publish DB port chỉ để giải quyết frontend gọi API.** Frontend Nginx chỉ cần giao tiếp với API; database chỉ nên tiếp nhận các client được phép trên network dữ liệu.
+**Never publish the DB port just to fix frontend-to-API calls.** Frontend Nginx only needs to reach the API; the database should only accept authorized clients on the data network.
 
-Đối với máy remote hoặc khi muốn truy cập từ điện thoại trong LAN, `127.0.0.1` bind trên host không cho client ở thiết bị khác truy cập theo cách thông thường. Nếu cần truy cập từ xa, phải chọn địa chỉ host/gateway phù hợp và kiểm soát TLS, firewall, identity và mạng; không tự đổi thành `0.0.0.0` trên dịch vụ chứa dữ liệu nhạy cảm.
+For remote hosts or testing from a phone on the LAN, `127.0.0.1` host binding does not accept connections from other devices normally. Remote access requires choosing an appropriate host/gateway address and enforcing TLS, firewalls, identity, and network controls—never casually switch sensitive services to `0.0.0.0`.
 
-## 14. Xác thực cấu hình sau khi thay đổi source, port hoặc network
+## 14. Validating Configuration After Source, Port, or Network Changes
 
-Không phải mọi thay đổi đều được áp dụng bằng cùng một lệnh:
+Not every change is applied by the same command:
 
-| Thay đổi | Việc cần làm trong lab | Vì sao? |
+| Change | Action needed in lab | Why |
 | --- | --- | --- |
-| Sửa `frontend/index.html` bind mount | Reload trang browser; kiểm tra file đã lưu | Browser phải tải lại HTML/JS mới. |
-| Sửa `frontend/nginx.conf` bind mount | `nginx -t` rồi `nginx -s reload` hoặc restart frontend | Nginx không nhất thiết tự đọc lại file cấu hình. |
-| Sửa `api/app.py` bind mount | Restart/recreate API process/container | Python server lab không có auto-reloader. |
-| Đổi `WEB_PORT` trong `.env` | `docker compose up -d frontend` | Host port mapping là cấu hình container; restart đơn thuần không tạo mapping mới. |
-| Đổi `api.environment`/`networks` | `docker compose up -d api` và kiểm tra recreate | Network/ENV mới phải áp dụng vào container runtime. |
-| Đổi `proxy_pass` sang backend khác | Validate/reload Nginx; kiểm tra network tương ứng | Hostname/path upstream thuộc ngữ cảnh proxy. |
-| Đổi image PostgreSQL | Kế hoạch upgrade/backup/migration dữ liệu phù hợp | Named volume không tự được migrate an toàn chỉ vì image đổi. |
-| Đổi password file của DB đã có dữ liệu | Rotation credential có kiểm soát | `POSTGRES_PASSWORD_FILE` không tự thay password role đã tồn tại. |
+| Edit bind-mounted `frontend/index.html` | Reload browser page; verify saved file | Browser must fetch the new HTML/JS. |
+| Edit bind-mounted `frontend/nginx.conf` | `nginx -t` then `nginx -s reload` or restart `frontend` | Nginx does not automatically reload config files on change. |
+| Edit bind-mounted `api/app.py` | Restart/recreate API process/container | The lab Python server has no auto-reloader. |
+| Change `WEB_PORT` in `.env` | `docker compose up -d frontend` | Host port mappings belong to container config; a plain restart does not update them. |
+| Change `api.environment`/`networks` | `docker compose up -d api` and verify recreate | New network/ENV settings must be applied to the runtime container. |
+| Point `proxy_pass` to another backend | Validate/reload Nginx; verify shared network | Upstream hostname/path belong to proxy context. |
+| Change PostgreSQL image | Follow an upgrade/backup/data-migration plan | Named volumes do not safely migrate automatically when changing images. |
+| Change password file for an initialized DB | Controlled credential rotation | `POSTGRES_PASSWORD_FILE` does not change existing role passwords. |
 
-**Đừng dùng `docker compose down --volumes` để sửa lỗi route/DNS/CORS.** Nó có thể xóa database và không thay đổi bản chất của lỗi frontend. Bảo toàn named volume và đọc log đúng service trước khi can thiệp.
+**Do not run `docker compose down --volumes` to fix routing/DNS/CORS issues.** That can wipe the database and does not change the root cause of a frontend bug. Preserve named volumes and read the right service logs before intervening.
 
-## 15. Sự cố thường gặp và cách chọn lớp xử lý
+## 15. Common Failures and Choosing the Right Layer to Fix
 
-| Triệu chứng | Lớp lỗi khả dĩ | Hướng kiểm tra |
+| Symptom | Likely failure layer | Where to inspect |
 | --- | --- | --- |
-| Browser báo `ERR_NAME_NOT_RESOLVED` với `http://api:8000` | Browser không có Docker DNS | Đổi sang `/api/info` hoặc public API URL thật, không sửa tên service ngẫu nhiên. |
-| `curl` ở container probe gọi `api:8000` được nhưng browser gọi `api` không được | Hai nơi chạy client có không gian DNS khác nhau | Đây là kết quả đúng; không coi là lỗi Docker network. |
-| Browser báo 502 khi gọi `/api/info` | Nginx không kết nối được upstream hoặc dùng IP cũ | Xem log frontend, `nginx -t`, DNS, trạng thái API và reload proxy. |
-| Browser báo 404 ở `/api/info`, probe `/info` được | Quy tắc rewrite path trong `proxy_pass` sai | Kiểm tra dấu slash cuối và route thực API nhận. |
-| Browser báo 404 ở URL `/info` trên host port 8080 | Request đi tới Nginx route static, không qua `/api/` | Dùng `/api/info` theo cấu hình frontend. |
-| Browser báo CORS ở cổng 8081, nhưng `curl` trả 200 | Frontend/API khác origin | Dùng same-origin proxy hoặc cấu hình CORS server đúng origin. |
-| Browser mở `file://index.html` nhưng fetch `/api/info` sai | Không có HTTP origin/proxy lab | Mở trang qua `http://127.0.0.1:8080/`. |
-| Browser trên điện thoại gọi `127.0.0.1:8080` không được | Loopback điện thoại, không phải Docker host | Dùng địa chỉ host được định tuyến và publish theo chính sách an toàn. |
-| Frontend healthy nhưng `/api/info` trả 502 | Healthcheck chỉ xác nhận static homepage | Thêm phép thử end-to-end và kiểm tra upstream. |
-| API healthy nhưng JSON báo DB unreachable | Network `data`/DB readiness/DNS có vấn đề | Xem `DB_HOST=db`, `DB_PORT=5432`, logs DB. |
-| API container dùng `DB_HOST=localhost` và không tới DB | Loopback API thay vì container DB | Đổi `DB_HOST=db`, kiểm tra network chung. |
-| Nginx gọi `api:8080` không được | Nhầm host port 8080 với API internal port 8000 | Dùng `api:8000` từ container. |
-| Nginx khởi động lỗi “host not found in upstream” | API chưa sẵn sàng/DNS sai/network không chung | Kiểm tra `depends_on`, networks, tên service, trạng thái runtime. |
-| API được recreate, Nginx vẫn trả 502 | Upstream IP cache/connection cũ | Reload Nginx hoặc dùng giải pháp DNS refresh phù hợp. |
-| Thay `nginx.conf` mà route không đổi | Nginx chưa reload config | Chạy `nginx -t` rồi `nginx -s reload`. |
-| Thay `app.py` mà API trả dữ liệu cũ | Process Python chưa restart | Restart/recreate API (hoặc dùng reloader dev thích hợp). |
-| Browser truy cập được website nhưng không gọi được API khi dùng HTTPS | Mixed content, TLS hoặc proxy/public URL sai | Dùng HTTPS cùng origin hoặc public API HTTPS hợp lệ. |
-| Dữ liệu PostgreSQL biến mất sau cleanup | Xóa/switch named volume | Kiểm tra project/volume, tránh `down --volumes` ngoài ý muốn. |
-| Cấu hình `ports` đúng nhưng host không bind được | Host port đã được process khác sử dụng | Chọn cổng trống, đổi `WEB_PORT` rồi áp dụng Compose. |
+| Browser reports `ERR_NAME_NOT_RESOLVED` for `http://api:8000` | Browser lacks Docker DNS | Switch to `/api/info` or a real public API URL; do not rename services randomly. |
+| `curl` in `probe` reaches `api:8000` but browser fails on `api` | Clients run in different DNS spaces | Expected behavior; not a Docker network bug. |
+| Browser gets 502 calling `/api/info` | Nginx cannot reach upstream or holds stale IP | Check `frontend` logs, `nginx -t`, DNS, API state, and reload proxy. |
+| Browser gets 404 on `/api/info`, `probe` works on `/info` | Wrong `proxy_pass` path rewriting | Check trailing slash and actual path received by API. |
+| Browser gets 404 on `/info` at host port 8080 | Request hits Nginx static route, missing `/api/` | Use `/api/info` per frontend setup. |
+| Browser hits CORS on port 8081 while `curl` returns 200 | Frontend/API have different origins | Use same-origin proxy or configure server CORS for the right origin. |
+| Browser opens `file://index.html` and `fetch("/api/info")` fails | No lab HTTP origin/proxy | Open the page at `http://127.0.0.1:8080/`. |
+| Browser on phone cannot reach `127.0.0.1:8080` | Phone's loopback, not Docker host | Use a routable host address published under proper security policy. |
+| Frontend healthy yet `/api/info` returns 502 | Healthcheck only verifies static homepage | Add end-to-end checks and inspect upstream. |
+| API healthy yet JSON reports DB unreachable | Issue with `data` network, DB readiness, or DNS | Check `DB_HOST=db`, `DB_PORT=5432`, DB logs. |
+| API uses `DB_HOST=localhost` and cannot reach DB | API's loopback instead of DB container | Change to `DB_HOST=db` and verify shared network. |
+| Nginx fails calling `api:8080` | Confused host port 8080 with API internal port 8000 | Use `api:8000` from containers. |
+| Nginx fails startup with "host not found in upstream" | API not ready/wrong DNS/no shared network | Check `depends_on`, networks, service names, runtime state. |
+| API recreated, Nginx keeps returning 502 | Cached upstream IP/old connections | Reload Nginx or implement dynamic DNS refresh. |
+| `nginx.conf` edited but routing unchanged | Nginx has not reloaded config | Run `nginx -t` then `nginx -s reload`. |
+| `app.py` edited yet API returns old data | Python process not restarted | Restart/recreate API (or use a suitable dev reloader). |
+| Browser loads site but API calls fail under HTTPS | Mixed content, TLS, or wrong proxy/public URL | Use same-origin HTTPS or a valid HTTPS public API. |
+| PostgreSQL data disappears after cleanup | Named volume deleted/switched | Check project/volume, avoid unintended `down --volumes`. |
+| `ports` looks right yet host fails to bind | Host port already in use by another process | Pick a free port, update `WEB_PORT`, and apply Compose. |
 
-### Phân biệt lỗi bằng status HTTP
+### Distinguishing Errors by HTTP Status
 
-- **502 Bad Gateway:** proxy không lấy được phản hồi hợp lệ từ upstream; kiểm tra Nginx → API.
-- **503 Service Unavailable:** backend hoặc proxy chủ động báo chưa sẵn sàng; xem health/dependency.
-- **404 Not Found:** request đã tới một HTTP server nhưng route/path có thể sai; kiểm tra rewrite `/api/`.
-- **200 OK nhưng dữ liệu sai:** request đã thành công ở HTTP; kiểm tra service trả response, bản code/container và nội dung nghiệp vụ.
-- **Browser network error không có HTTP status:** DNS, kết nối, TLS, policy browser/CORS có thể chặn trước khi ứng dụng nhận response.
+- **502 Bad Gateway:** proxy failed to get a valid response from upstream; check Nginx → API.
+- **503 Service Unavailable:** backend or proxy explicitly reports unavailability; check health/dependencies.
+- **404 Not Found:** request reached an HTTP server, but route/path may be wrong; check `/api/` rewrite.
+- **200 OK with wrong data:** HTTP succeeded; inspect which service answered, code/container version, and business logic.
+- **Browser network error with no HTTP status:** DNS, connection, TLS, or browser/CORS policy blocked the call before the app received a response.
 
-Không dùng cùng một cách sửa cho tất cả lỗi; phải xác định **request đi tới lớp nào rồi dừng**.
+Do not apply the same fix to every error; pinpoint **which layer the request reached before failing**.
 
-## 16. Triển khai thực tế: không mang hostname Docker vào bundle browser
+## 16. Real-World Deployment: Keep Docker Hostnames Out of Browser Bundles
 
-Trong dev, `http://127.0.0.1:8080/api/info` có thể là endpoint đủ dùng. Trong staging/production, browser có thể mở `https://portal.example.com`; khi đó `fetch("/api/info")` tự dùng origin tương ứng mà không hard-code host/port cho từng môi trường.
+In dev, `http://127.0.0.1:8080/api/info` works nicely. In staging/production, the browser may open `https://portal.example.com`, where `fetch("/api/info")` automatically uses that origin without hard-coding hosts/ports per environment.
 
-Đây là ưu điểm của **relative API path**:
+That is the strength of a **relative API path**:
 
 ~~~javascript
 const response = await fetch("/api/info");
 ~~~
 
-Tuy nhiên, nó chỉ đúng khi **edge reverse proxy của từng môi trường đều cung cấp route `/api/`**. Nếu production host frontend và API trên domain khác mà không có reverse proxy cùng origin, ứng dụng phải dùng một **public API base URL** hợp lệ, đồng thời xử lý CORS/TLS/credentials.
+However, it only works when **every environment's edge reverse proxy exposes `/api/`**. If production hosts frontend and API on different domains without a same-origin proxy, the app must use a valid **public API base URL** and handle CORS/TLS/credentials accordingly.
 
-### Vấn đề build-time so với runtime
+### Build-Time vs. Runtime Considerations
 
-Với frontend build bởi Vite/React/Next hoặc công cụ khác, biến như `VITE_API_URL` hoặc `NEXT_PUBLIC_API_URL` có thể được **nhúng vào bundle trong lúc build**, tùy framework. Việc đổi biến môi trường của **container Nginx phục vụ static files** sau khi build không tự thay URL đã nằm trong JS bundle. Muốn cấu hình runtime, cần một cơ chế explicit như file config JS/JSON được render lúc start hoặc route relative path dùng chung.
+For frontends built with Vite/React/Next or similar tools, variables like `VITE_API_URL` or `NEXT_PUBLIC_API_URL` can be **baked into the JS bundle at build time**, depending on the framework. Changing environment variables on the **Nginx container serving static files** after build does not rewrite URLs embedded inside the JS bundle. Runtime configuration requires an explicit mechanism such as a JS/JSON config file rendered at startup or a shared relative path.
 
-Không dùng `http://api:8000` làm public build-time URL chỉ vì build job chạy trong Docker network và gọi được hostname ấy. Bundle cuối chạy ở **trình duyệt người dùng**, nơi DNS và routing có thể hoàn toàn khác.
+Never use `http://api:8000` as a public build-time URL just because the CI build job runs inside a Docker network where that hostname resolves. The final bundle runs in **users' browsers**, where DNS and routing are completely different.
 
-### Security và các tầng tin cậy
+### Security and Trust Boundaries
 
-- Chỉ service edge/frontend nên publish port theo yêu cầu; API/DB có thể giữ internal-only.
-- API vẫn phải kiểm tra authentication và authorization cho mỗi endpoint; internal network không bảo đảm mọi caller đều đáng tin.
-- Không đưa password/token DB vào browser code, HTML, response API hoặc environment được expose phía client.
-- Với HTTPS, cấu hình TLS termination, forwarded headers và cookie security đúng tại edge.
-- Khi dùng proxy, bảo vệ khỏi client tự giả mạo `X-Forwarded-*` bằng cách thiết lập trusted proxies và xử lý header phù hợp.
-- Đặt timeout, giới hạn request body, bảo vệ upload, rate limit và ghi log có kiểm soát.
-- Đánh giá CSRF nếu dùng cookie/session; same-origin proxy không tự loại bỏ mọi nguy cơ.
-- Network `backend`/`data` giúp phân tách quyền tiếp cận, nhưng không thay firewall, secret store và quyền truy cập ứng dụng.
+- Only the edge/frontend service should publish ports as required; API/DB can remain internal-only.
+- The API must still enforce authentication and authorization on every endpoint; an internal network does not guarantee every caller is trusted.
+- Never place DB passwords/tokens in browser code, HTML, API responses, or client-exposed environments.
+- Under HTTPS, configure TLS termination, forwarded headers, and secure cookies properly at the edge.
+- Behind a proxy, prevent clients from spoofing `X-Forwarded-*` by configuring trusted proxies and validating headers appropriately.
+- Configure timeouts, request body limits, upload safeguards, rate limits, and controlled logging.
+- Evaluate CSRF if using cookie/session auth; a same-origin proxy does not eliminate all CSRF/XSS risks.
+- `backend`/`data` networks isolate reachability, but do not replace firewalls, secret stores, and application permissions.
 
-## 17. Bài tập thực hành và tự đánh giá
+## 17. Practice Exercises and Self-Assessment
 
-**Bài 1 — Xác định client ở đâu.** Từ sơ đồ, viết ba địa chỉ chính xác cho browser → Nginx, Nginx → API và API → PostgreSQL. Giải thích vì sao một chuỗi `localhost` không thể dùng cho cả ba chặng.
+**Exercise 1 — Identify where the client runs.** From the diagram, write the three exact addresses for browser → Nginx, Nginx → API, and API → PostgreSQL. Explain why a single `localhost` string cannot work for all three hops.
 
-**Bài 2 — Tự dựng stack.** Tạo `compose.yaml`, `nginx.conf`, `index.html`, `app.py` và secret source. Chạy `docker compose config -q`, `up -d --wait`, mở trang browser và chụp (hoặc ghi lại) URL thật của request `/api/info` trong DevTools.
+**Exercise 2 — Build the stack.** Create `compose.yaml`, `nginx.conf`, `index.html`, `app.py`, and the secret source. Run `docker compose config -q`, `up -d --wait`, open the page in a browser, and capture (or note) the actual URL of the `/api/info` request in DevTools.
 
-**Bài 3 — So hai URL API.** Dùng `curl http://127.0.0.1:8080/api/info` từ host và `docker compose --profile tools run --rm probe -fsS http://api:8000/info`. Hai request đi qua network/service nào? Vì sao path khác nhau nhưng response tương đương?
+**Exercise 3 — Compare two API URLs.** Run `curl http://127.0.0.1:8080/api/info` from the host and `docker compose --profile tools run --rm probe -fsS http://api:8000/info`. Which networks/services does each request traverse? Why do their paths differ while their responses match?
 
-**Bài 4 — Hostname Docker trong browser.** Đổi HTML fetch sang `http://api:8000/info`. Dự đoán lỗi và lý giải vì sao cấu hình thêm CORS không tự tạo DNS cho trình duyệt. Sau bài thử, khôi phục `fetch("/api/info")`.
+**Exercise 4 — Docker hostname in the browser.** Change the HTML fetch to `http://api:8000/info`. Predict the error and explain why adding CORS does not create browser DNS resolution. Restore `fetch("/api/info")` afterward.
 
-**Bài 5 — Localhost trong reverse proxy.** Thay upstream thành `http://127.0.0.1:8000/`, validate/reload Nginx và quan sát lỗi. Tại sao browser có thể thấy 502 dù API container vẫn healthy? Khôi phục `api:8000`.
+**Exercise 5 — `localhost` in the reverse proxy.** Change the upstream to `http://127.0.0.1:8000/`, validate/reload Nginx, and observe the failure. Why can the browser get 502 even though the API container is healthy? Restore `api:8000`.
 
-**Bài 6 — Rewrite tiền tố.** So `proxy_pass http://api:8000/;` với `proxy_pass http://api:8000;` trong `location /api/`. Backend nhận path nào khi browser gọi `/api/info`? Tại sao một cấu hình có thể trả 404?
+**Exercise 6 — Prefix rewriting.** Compare `proxy_pass http://api:8000/;` with `proxy_pass http://api:8000;` inside `location /api/`. Which path does the backend receive when the browser calls `/api/info`? Why can one configuration return 404?
 
-**Bài 7 — CORS.** Giả sử bạn publish API ở `127.0.0.1:8081` và browser ở `127.0.0.1:8080`. Vì sao khác origin dù cùng host? Khi nào browser cần preflight và vì sao `curl` không chứng minh CORS đã đúng?
+**Exercise 7 — CORS.** Suppose you publish the API on `127.0.0.1:8081` while the browser is on `127.0.0.1:8080`. Why are they different origins even on the same host? When does the browser send a preflight, and why does `curl` not prove CORS is configured correctly?
 
-**Bài 8 — Host port và container port.** Giữ Nginx container listen `80`, đổi `WEB_PORT=8085`. Browser cần URL nào? Nginx có cần đổi `proxy_pass http://api:8000/` không? Vì sao?
+**Exercise 8 — Host port vs. container port.** Keep Nginx listening on container port `80`, and change `WEB_PORT=8085`. Which URL does the browser use? Does Nginx need to change `proxy_pass http://api:8000/`? Why?
 
-**Bài 9 — Network segmentation.** Frontend chỉ tham gia `backend`, API tham gia `backend` và `data`, DB chỉ tham gia `data`. Service nào có thể resolve `db`? Vì sao không thêm DB vào network frontend khi không cần?
+**Exercise 9 — Network segmentation.** `frontend` joins only `backend`, `api` joins `backend` and `data`, and `db` joins only `data`. Which services can resolve `db`? Why shouldn't `db` be added to the frontend network unnecessarily?
 
-**Bài 10 — Healthcheck chưa đủ.** Giả sử Nginx healthy nhờ trả static index nhưng `/api/info` báo 502. Hãy viết ba phép thử ở host, probe và API để xác định lỗi nằm ở proxy, API hay database.
+**Exercise 10 — Healthchecks are not enough.** Suppose Nginx is healthy by serving the static index, yet `/api/info` returns 502. Write three checks across the host, probe, and API to determine whether the fault is in the proxy, API, or database.
 
-**Bài 11 — Recreate container API.** Dùng `docker compose up -d --force-recreate api` trong lab và kiểm tra URL browser. Nếu 502 xuất hiện nhưng probe gọi `api:8000` được, bước kiểm tra nào liên quan Nginx upstream IP/DNS cache? Làm thế nào reload an toàn?
+**Exercise 11 — Recreating the API container.** Run `docker compose up -d --force-recreate api` in the lab and check the browser URL. If 502 appears while `probe` reaches `api:8000`, which check involves Nginx upstream IP/DNS caching? How do you reload safely?
 
-**Bài 12 — Trình duyệt trên thiết bị khác.** Laptop chạy Docker và publish frontend `127.0.0.1:8080:80`. Điện thoại cùng Wi-Fi dùng `http://127.0.0.1:8080` có đúng không? Cần thay đổi những gì khi muốn cho truy cập LAN một cách có kiểm soát?
+**Exercise 12 — Browser on another device.** A laptop runs Docker and publishes `127.0.0.1:8080:80`. Is `http://127.0.0.1:8080` right for a phone on the same Wi-Fi? What changes are required to allow controlled LAN access?
 
-**Bài 13 — Build frontend.** Một SPA build với `PUBLIC_API_URL=http://api:8000` bên trong CI. Vì sao build có thể thành công nhưng browser của người dùng không gọi được API? Đề xuất relative path hoặc public URL/runtime config đúng.
+**Exercise 13 — Frontend builds.** An SPA is built with `PUBLIC_API_URL=http://api:8000` inside CI. Why can the build succeed while users' browsers fail to reach the API? Propose a relative path or valid public URL/runtime config.
 
-**Bài 14 — Database secret.** DB dùng `POSTGRES_PASSWORD_FILE` và named volume; tại sao browser không nên biết password? Tại sao API demo không được cấp secret dù có thể mở TCP tới DB? Trong API thật thực hiện SQL, bạn sẽ cấp credential thế nào?
+**Exercise 14 — Database secret.** `db` uses `POSTGRES_PASSWORD_FILE` and a named volume; why should the browser never know the password? Why isn't the demo API given the secret even though it opens TCP to `db`? In a real SQL API, how would you supply credentials?
 
-**Bài 15 — Route sai với dữ liệu đúng.** `GET /api/info` trả 404 nhưng `GET /info` từ probe trả 200. Hãy giải thích sự khác biệt giữa lỗi routing và lỗi networking. Kiểm tra cấu hình nào ở Nginx?
+**Exercise 15 — Wrong route with valid data.** `GET /api/info` returns 404 while `GET /info` from `probe` returns 200. Explain the difference between a routing error and a networking error. Which Nginx configuration should you check?
 
-**Bài 16 — Checklist vận hành.** Thiết kế một checklist triển khai đa tầng gồm: đúng public origin, route `/api`, upstream service DNS/port, network membership, TLS/CORS, auth, secret scope, health/end-to-end checks, data volume và cơ chế reload/recreate khi API thay IP.
+**Exercise 16 — Operational checklist.** Design a multi-tier deployment checklist covering: valid public origin, `/api` routing, upstream service DNS/port, network membership, TLS/CORS, auth, secret scope, health/end-to-end checks, data volumes, and reload/recreate handling when API IPs change.
 
-**Tiêu chí đạt:** bạn mô tả được **trình duyệt dùng địa chỉ public/cùng origin** còn **container dùng service DNS/cổng nội bộ**; phân biệt `localhost` ở các vị trí; viết được reverse proxy có path rewrite đúng; hiểu CORS không phải giải pháp cho hostname Docker; biết xác minh từ browser, proxy và API; và thiết kế network, secret, volume, healthcheck phù hợp cho một ứng dụng nhiều tầng.
+**Pass criteria:** You can explain that **browsers use public/same-origin addresses** while **containers use service DNS/internal ports**; distinguish `localhost` in each location; write a reverse proxy with proper path rewriting; understand that CORS does not solve Docker hostname resolution; verify from browser, proxy, and API; and design networks, secrets, volumes, and healthchecks appropriately for a multi-tier application.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Không có một API URL đúng cho mọi ngữ cảnh.** Browser chạy trên máy người dùng phải gọi **URL mà máy đó phân giải và route được**, thường là `/api/...` qua cùng origin với website hoặc một public API domain hợp lệ. Nginx/reverse proxy chạy trong container có thể dùng **`http://api:8000`** nhờ Docker DNS và network chung; API container lại dùng **`db:5432`** để kết nối cơ sở dữ liệu. `localhost` luôn phụ thuộc nơi tiến trình chạy, còn host published port không thay cổng nội bộ của service. Kiểm tra cả browser request, proxy upstream và container-to-container connection; giữ API/DB không publish khi không cần, bảo vệ secret và dữ liệu bền vững, và không xem CORS/healthcheck là cách sửa một đường đi mạng bị cấu hình sai.
+**There is no single API URL that fits every context.** A browser running on the user's machine must call a **URL that machine can resolve and route to**, typically `/api/...` on the website's own origin or a valid public API domain. Inside a container, Nginx/reverse proxy can call **`http://api:8000`** using Docker DNS and a shared network, while the API container calls **`db:5432`** to reach the database. `localhost` always depends on where the process executes, and host published ports do not change a service's internal container port. Test browser requests, proxy upstreams, and container-to-container connections; keep API/DB unpublished unless needed, protect secrets and persistent data, and never treat CORS or healthchecks as fixes for a misconfigured network path.

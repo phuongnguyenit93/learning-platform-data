@@ -1,52 +1,52 @@
-# Xử lý chuyển đổi qua `Calendar` khi cần tương thích API cũ trong JDBC
+# Handling Conversions via `Calendar` for Legacy JDBC API Compatibility
 
-Trong chương **Ngày giờ và múi giờ**, một tình huống dễ gây sai lệch là ứng dụng Java đã dùng `java.time` nhưng vẫn phải giao tiếp với thư viện cũ, driver JDBC cũ hoặc chữ ký phương thức nhận `java.util.Calendar`. Ví dụ, cùng thời điểm **02:30 UTC** có thể được hiển thị là **09:30 ở Việt Nam**. Nếu ứng dụng ghi dữ liệu bằng một múi giờ rồi đọc bằng múi giờ khác, kết quả có thể lệch nhiều giờ dù câu lệnh SQL chạy thành công.
+In the **Date, Time, and Timezones** chapter, a common source of skew occurs when a Java application already uses `java.time` yet still has to interact with legacy libraries, older JDBC drivers, or method signatures accepting `java.util.Calendar`. For instance, the same instant **02:30 UTC** can be displayed as **09:30 in Vietnam**. If an application writes data using one timezone and reads it back using another, results can be off by several hours even when the SQL executes without error.
 
-JDBC cung cấp những overload như `PreparedStatement.setTimestamp(..., Calendar)` và `ResultSet.getTimestamp(..., Calendar)` để chỉ định múi giờ mà driver dùng khi chuyển đổi giữa giá trị ngày giờ SQL và các kiểu `java.sql`. Bài này hướng dẫn dùng những overload ấy đúng mục đích, cách chuyển `Calendar` sang `java.time`, đồng thời phân biệt **thời điểm tuyệt đối** và **ngày/giờ địa phương** khi ứng dụng thực hiện CRUD qua `DataSource`, `PreparedStatement` và `ResultSet`.
+JDBC provides overloads such as `PreparedStatement.setTimestamp(..., Calendar)` and `ResultSet.getTimestamp(..., Calendar)` to specify the timezone the driver uses when converting between SQL date-time values and `java.sql` types. This lesson explains how to use these overloads intentionally, how to convert between `Calendar` and `java.time`, and how to distinguish **absolute instants** from **local dates/times** when performing CRUD operations via `DataSource`, `PreparedStatement`, and `ResultSet`.
 
-## 1. Phân biệt dữ liệu trước khi chọn API
+## 1. Distinguish Data Before Choosing an API
 
-Không phải kiểu ngày giờ nào cũng thể hiện một thời điểm trên dòng thời gian.
+Not every date-time type represents a point on the timeline.
 
-| Ý nghĩa nghiệp vụ | Ví dụ | Kiểu Java hiện đại | Kiểu SQL thường gặp |
+| Business meaning | Example | Modern Java type | Common SQL type |
 | --- | --- | --- | --- |
-| Chỉ có ngày, không có giờ hoặc múi giờ | Hạn thanh toán 17/11/2026 | `LocalDate` | `DATE` |
-| Giờ trên đồng hồ, không gắn ngày hay múi giờ | Cửa hàng mở lúc 09:00 | `LocalTime` | `TIME` |
-| Ngày và giờ địa phương, chưa xác định múi giờ | Lịch họp 09:30 ngày 17/11 | `LocalDateTime` | `TIMESTAMP` không kèm múi giờ |
-| Một thời điểm tuyệt đối | Sự kiện xảy ra lúc 02:30 UTC | `Instant` hoặc `OffsetDateTime` | Phụ thuộc thiết kế: `TIMESTAMP WITH TIME ZONE` hoặc `TIMESTAMP` theo quy ước UTC |
-| Thời điểm kèm vùng múi giờ có quy tắc lịch sử | 09:30 tại `Asia/Ho_Chi_Minh` | `ZonedDateTime` | Thường cần lưu thêm mã `ZoneId` nếu muốn giữ vùng gốc |
+| Date only, no time or timezone | Payment due date 2026-11-17 | `LocalDate` | `DATE` |
+| Time on a clock, no date or timezone | Store opens at 09:00 | `LocalTime` | `TIME` |
+| Local date and time, timezone unspecified | Meeting at 09:30 on Nov 17 | `LocalDateTime` | `TIMESTAMP` without time zone |
+| An absolute instant | Event occurred at 02:30 UTC | `Instant` or `OffsetDateTime` | Depends on design: `TIMESTAMP WITH TIME ZONE` or `TIMESTAMP` under UTC convention |
+| Instant paired with a region having historical rules | 09:30 in `Asia/Ho_Chi_Minh` | `ZonedDateTime` | Usually requires storing `ZoneId` separately if original region must be preserved |
 
-**Ba khái niệm quan trọng:**
+**Three core concepts:**
 
-- **`Instant`** xác định một thời điểm trên dòng thời gian, độc lập với múi giờ hiển thị.
-- **`ZoneId`** như `Asia/Ho_Chi_Minh` hoặc `America/New_York` xác định vùng và các quy tắc đổi giờ theo thời gian; **`ZoneOffset`** như `+07:00` chỉ là độ lệch UTC tại một thời điểm.
-- **`LocalDateTime`** chỉ chứa ngày và giờ hiển thị trên đồng hồ. Nếu chưa biết vùng múi giờ/offset, không thể suy ra một `Instant` duy nhất.
+- **`Instant`** identifies a point on the timeline, independent of display timezone.
+- **`ZoneId`** such as `Asia/Ho_Chi_Minh` or `America/New_York` identifies a region and its time-change rules over history; **`ZoneOffset`** such as `+07:00` is merely a UTC offset at a single point in time.
+- **`LocalDateTime`** holds only a date and clock time. Without knowing a timezone or offset, a unique `Instant` cannot be derived.
 
-`Calendar` chứa thông tin múi giờ và thời điểm biểu diễn bằng mili giây kể từ epoch, đồng thời cho phép truy cập các trường ngày giờ. Tuy nhiên, **tham số `Calendar` trong JDBC không tự tạo múi giờ cho một cột SQL vốn không lưu múi giờ**. Nó chỉ tham gia vào quá trình chuyển đổi mà driver thực hiện.
+`Calendar` holds timezone information and a point in time represented as milliseconds since the epoch, while also allowing access to calendar fields. However, **the `Calendar` parameter in JDBC does not magically give a timezone to a SQL column that does not store one**. It only participates in the conversion performed by the driver.
 
-## 2. Khi nào cần dùng `Calendar` với JDBC?
+## 2. When Should You Use `Calendar` with JDBC?
 
-Các overload legacy liên quan trực tiếp đến bài học:
+The legacy overloads directly relevant to this lesson:
 
-| Ghi vào `PreparedStatement` | Đọc từ `ResultSet` | Kiểu Java legacy |
+| Write to `PreparedStatement` | Read from `ResultSet` | Legacy Java type |
 | --- | --- | --- |
 | `setDate(index, date, calendar)` | `getDate(column, calendar)` | `java.sql.Date` |
 | `setTime(index, time, calendar)` | `getTime(column, calendar)` | `java.sql.Time` |
 | `setTimestamp(index, timestamp, calendar)` | `getTimestamp(column, calendar)` | `java.sql.Timestamp` |
 
-Theo hợp đồng JDBC, driver dùng `Calendar` được truyền vào để xác định cách chuyển đổi giá trị ngày giờ SQL, thay vì chỉ dựa vào múi giờ mặc định của JVM. Chi tiết với từng kiểu SQL, độ chính xác và cột có múi giờ vẫn có thể khác nhau giữa driver và hệ quản trị cơ sở dữ liệu.
+Under the JDBC contract, the driver uses the supplied `Calendar` to govern how SQL date-time values are converted, rather than relying solely on the JVM's default timezone. Exact details per SQL type, precision, and zoned columns can still vary across drivers and DBMSs.
 
-Dùng `Calendar` khi:
+Use `Calendar` when:
 
-1. API legacy bắt buộc nhận hoặc trả `Calendar`.
-2. Driver hoặc một lớp persistence cũ đang dùng `java.sql.Date`, `Time`, `Timestamp` và cần chỉ định múi giờ chuyển đổi.
-3. Hệ thống đã có hợp đồng rõ ràng rằng cột `TIMESTAMP` không kèm múi giờ được ghi và đọc theo cùng một múi giờ, ví dụ UTC.
+1. A legacy API strictly accepts or returns `Calendar`.
+2. An older driver or persistence layer uses `java.sql.Date`, `Time`, or `Timestamp` and requires specifying the conversion timezone.
+3. The system has an explicit contract that a timezone-less `TIMESTAMP` column is written and read in the same timezone, such as UTC.
 
-Khi ứng dụng và driver hỗ trợ JDBC 4.2 trở lên, nên ưu tiên ánh xạ `java.time` trực tiếp bằng `setObject`/`getObject` cho những kiểu SQL phù hợp. `Calendar` là cầu nối tương thích; không cần đưa nó vào mọi thao tác ngày giờ mới.
+When your application and driver support JDBC 4.2 or higher, prefer direct `java.time` mappings via `setObject`/`getObject` for suitable SQL types. `Calendar` is a compatibility bridge; there is no need to introduce it into every new date-time operation.
 
-## 3. Chuyển đổi đúng giữa `Calendar` và `java.time`
+## 3. Converting Correctly Between `Calendar` and `java.time`
 
-### Chuyển một thời điểm và vùng múi giờ thành `Calendar`
+### Converting an Instant and Timezone to `Calendar`
 
 ```java
 import java.time.Instant;
@@ -64,19 +64,19 @@ legacy.setTimeInMillis(eventInstant.toEpochMilli());
 System.out.println(legacy.get(Calendar.HOUR_OF_DAY)); // 9
 System.out.println(legacy.get(Calendar.MINUTE));      // 30
 
-// Chuyển lại: lấy cùng thời điểm tuyệt đối.
+// Convert back: retrieve the same absolute instant.
 Instant restoredInstant = Instant.ofEpochMilli(legacy.getTimeInMillis());
 ZonedDateTime displayed = restoredInstant.atZone(zone);
 System.out.println(displayed); // 2026-11-17T09:30+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- `legacy.getTimeInMillis()` là một thời điểm tuyệt đối theo mili giây; nó **không tăng thêm 7 giờ** chỉ vì `Calendar` hiển thị tại Việt Nam.
-- `Calendar` có độ phân giải mili giây. Chuyển một `Instant` có nano giây sang `Calendar` sẽ mất phần độ chính xác nhỏ hơn 1 mili giây.
-- `Calendar` có thể thay đổi trạng thái và không an toàn khi chia sẻ giữa các luồng. Hãy tạo đối tượng mới cho mỗi lần chuyển đổi hoặc mỗi thao tác JDBC.
+- `legacy.getTimeInMillis()` is an absolute point in time in milliseconds; it **does not add 7 hours** simply because `Calendar` displays in Vietnam time.
+- `Calendar` has millisecond resolution. Converting an `Instant` with nanoseconds to `Calendar` loses sub-millisecond precision.
+- `Calendar` is mutable and not thread-safe to share across threads. Create a new instance for each conversion or JDBC operation.
 
-Nếu đang có `ZonedDateTime` và cần `GregorianCalendar`, Java hỗ trợ chuyển trực tiếp:
+If you have a `ZonedDateTime` and need a `GregorianCalendar`, Java supports direct conversion:
 
 ```java
 import java.time.ZoneId;
@@ -91,23 +91,23 @@ GregorianCalendar legacyCalendar = GregorianCalendar.from(scheduled);
 ZonedDateTime restored = legacyCalendar.toZonedDateTime();
 ```
 
-Kết quả `restored` biểu diễn cùng thời điểm và vùng múi giờ ở độ phân giải mili giây. Trái lại, việc chỉ sao chép các trường năm/tháng/ngày/giờ nhưng bỏ `ZoneId` có thể biến một thời điểm thành thời điểm khác.
+`restored` represents the same instant and timezone at millisecond resolution. Conversely, copying only year/month/day/hour fields while dropping `ZoneId` can turn one instant into another.
 
-**Lưu ý khi làm việc với các trường `Calendar`:** tháng bắt đầu từ 0 (`Calendar.JANUARY == 0`), còn tháng trong `LocalDate`/`LocalDateTime` bắt đầu từ 1. `Calendar.HOUR` dùng đồng hồ 12 giờ, còn `Calendar.HOUR_OF_DAY` dùng đồng hồ 24 giờ.
+**Note when accessing `Calendar` fields:** months are 0-based (`Calendar.JANUARY == 0`), whereas months in `LocalDate`/`LocalDateTime` are 1-based. `Calendar.HOUR` uses a 12-hour clock, while `Calendar.HOUR_OF_DAY` uses a 24-hour clock.
 
-### Không âm thầm chấp nhận tên múi giờ sai
+### Do Not Silently Accept Invalid Timezone Names
 
-`TimeZone.getTimeZone("VietNam/TyPo")` có thể trả về múi giờ GMT khi ID không hợp lệ. Với tên vùng lấy từ cấu hình hoặc dữ liệu người dùng, hãy kiểm tra bằng `ZoneId.of(...)` trước:
+`TimeZone.getTimeZone("VietNam/TyPo")` can silently fall back to GMT when given an invalid ID. For region names coming from configuration or user input, validate with `ZoneId.of(...)` first:
 
 ```java
-ZoneId zone = ZoneId.of(configuredZoneId); // ID sai -> DateTimeException
+ZoneId zone = ZoneId.of(configuredZoneId); // Invalid ID -> DateTimeException
 TimeZone timeZone = TimeZone.getTimeZone(zone);
 Calendar calendar = Calendar.getInstance(timeZone);
 ```
 
-## 4. Ghi và đọc `TIMESTAMP` qua `Calendar` nhất quán
+## 4. Writing and Reading `TIMESTAMP` Consistently via `Calendar`
 
-Giả sử một hệ thống audit cũ dùng cột `TIMESTAMP` **không lưu múi giờ** và quy định mọi giá trị của cột đều được diễn giải theo UTC.
+Suppose a legacy audit system uses a **timezone-less** `TIMESTAMP` column and stipulates that every value in the column is interpreted in UTC.
 
 ```sql
 CREATE TABLE legacy_audit_event (
@@ -116,7 +116,7 @@ CREATE TABLE legacy_audit_event (
 );
 ```
 
-Một quy trình JDBC nhất quán là tạo `Timestamp` từ `Instant`, rồi dùng `Calendar` UTC cho **cả ghi lẫn đọc**:
+A consistent JDBC flow creates a `Timestamp` from an `Instant`, then uses a UTC `Calendar` for **both writing and reading**:
 
 ```java
 import java.sql.Connection;
@@ -139,7 +139,7 @@ public final class LegacyAuditRepository {
     }
 
     private static Calendar utcCalendar() {
-        // Đối tượng mới mỗi lần gọi; không chia sẻ Calendar giữa các luồng.
+        // Fresh instance on every call; never share Calendar across threads.
         return Calendar.getInstance(TimeZone.getTimeZone(ZoneOffset.UTC));
     }
 
@@ -173,7 +173,7 @@ public final class LegacyAuditRepository {
                 Timestamp raw =
                         result.getTimestamp("occurred_at", utcCalendar());
 
-                // Cột NOT NULL theo schema.
+                // NOT NULL column per schema.
                 return Optional.of(raw.toInstant());
             }
         }
@@ -181,21 +181,21 @@ public final class LegacyAuditRepository {
 }
 ```
 
-*Ví dụ dùng Java 15+ cho SQL text block; với Java cũ hơn có thể thay bằng chuỗi thông thường.* `DataSource` chịu trách nhiệm cấp kết nối, `PreparedStatement` tham số hóa câu SQL và `try-with-resources` đóng kết nối, statement, result set.
+*This example uses Java 15+ SQL text blocks; on older Java versions, replace with regular strings.* `DataSource` supplies connections, `PreparedStatement` parameterizes the SQL, and `try-with-resources` closes the connection, statement, and result set.
 
-Với `Instant.parse("2026-11-17T02:30:00Z")`, nếu driver tuân theo quy ước trên, cột `TIMESTAMP` sẽ lưu giá trị ngày giờ tương ứng với **2026-11-17 02:30:00** theo UTC. Khi đọc bằng cùng `Calendar` UTC, kết quả là cùng `Instant`.
+With `Instant.parse("2026-11-17T02:30:00Z")`, if the driver adheres to this convention, the `TIMESTAMP` column will store the date-time corresponding to **2026-11-17 02:30:00** in UTC. When read back with the same UTC `Calendar`, the result is the exact same `Instant`.
 
-Nếu ghi bằng UTC nhưng đọc bằng `Asia/Ho_Chi_Minh`, driver có thể diễn giải 02:30 là giờ Việt Nam, làm thời điểm kết quả lệch **7 giờ** trong ví dụ này. Mỗi phía phải dùng **cùng hợp đồng diễn giải thời gian**; không chỉ đơn giản dùng cùng tên hàm.
+If you write with UTC but read with `Asia/Ho_Chi_Minh`, the driver may interpret 02:30 as Vietnam time, shifting the resulting instant by **7 hours** in this example. Both sides must adhere to the **same time interpretation contract**, not merely call the same method names.
 
-> **Giới hạn quan trọng:** Hành vi `TIMESTAMP` còn phụ thuộc DB, loại cột thật, vùng giờ của phiên kết nối, driver và độ chính xác phần giây. Phải kiểm tra round-trip trên hệ quản trị đang dùng. Chỉ truyền `Calendar` UTC không tự bảo đảm mọi cơ sở dữ liệu đều lưu UTC.
+> **Important limitation:** `TIMESTAMP` behavior still depends on the DB, actual column type, connection session timezone, driver, and fractional-second precision. Always verify round-trips on your target DBMS. Passing a UTC `Calendar` alone does not guarantee every database stores UTC.
 
-## 5. Cẩn thận hơn với `DATE`: giữ nguyên ngày lịch
+## 5. Extra Care with `DATE`: Preserving the Calendar Date
 
-Một cột `DATE` đại diện cho **ngày lịch**, không phải thời điểm lúc 00:00 UTC. Do đó mục tiêu khi đọc/ghi `DATE` là giữ nguyên `LocalDate`, kể cả khi JVM chạy trong múi giờ khác.
+A `DATE` column represents a **calendar date**, not an instant at 00:00 UTC. Thus, the goal when reading/writing `DATE` is to keep `LocalDate` intact, even when the JVM runs in a different timezone.
 
-Trong API legacy, `java.sql.Date` vẫn giữ một giá trị mili giây bên trong. Lệnh `java.sql.Date.valueOf(localDate)` sử dụng quy ước chuyển đổi gắn với múi giờ mặc định của JVM. Nếu tạo `Date` theo mặc định JVM rồi lại truyền `Calendar` ở múi giờ khác vào `setDate`, ngày có thể bị dịch qua ngày trước hoặc ngày sau.
+In the legacy API, `java.sql.Date` still holds an internal millisecond value. `java.sql.Date.valueOf(localDate)` uses conversion rules tied to the JVM's default timezone. If you construct a `Date` using the JVM default and then pass a `Calendar` in a different timezone to `setDate`, the date can shift to the previous or next day.
 
-Ví dụ tương thích khi hợp đồng yêu cầu chuyển đổi `DATE` theo vùng `Asia/Ho_Chi_Minh`:
+Compatibility example when the contract requires converting `DATE` using `Asia/Ho_Chi_Minh`:
 
 ```java
 import java.sql.Date;
@@ -210,16 +210,16 @@ import java.util.TimeZone;
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 LocalDate dueDate = LocalDate.of(2026, 11, 17);
 
-// Tạo java.sql.Date từ mốc đầu ngày TRONG chính múi giờ dùng để bind.
+// Build java.sql.Date from start of day IN the same zone used for binding.
 long millis = dueDate.atStartOfDay(zone).toInstant().toEpochMilli();
 Date legacyDate = new Date(millis);
 Calendar writeCalendar =
         Calendar.getInstance(TimeZone.getTimeZone(zone));
 
-// Ví dụ: statement có tham số DATE tại vị trí 1.
+// Example: statement has a DATE parameter at index 1.
 statement.setDate(1, legacyDate, writeCalendar);
 
-// Ví dụ: result đang trỏ tới bản ghi có cột due_date.
+// Example: result points to a row with a due_date column.
 Calendar readCalendar =
         Calendar.getInstance(TimeZone.getTimeZone(zone));
 Date readDate = result.getDate("due_date", readCalendar);
@@ -235,13 +235,13 @@ if (readDate != null) {
 }
 ```
 
-Đoạn này là **mã minh họa dùng trong một phương thức đang có `statement` và `result`**; hai biến đó phải được tạo từ `PreparedStatement`/`ResultSet` phù hợp với câu SQL thật. Nó tránh việc `Date.valueOf` phụ thuộc múi giờ mặc định khi truyền một `Calendar` khác vào JDBC. Phương án thuận tiện hơn với driver hỗ trợ JDBC 4.2 là truyền trực tiếp `LocalDate`.
+This is an **illustrative snippet used inside a method with active `statement` and `result`**; both must come from a real `PreparedStatement`/`ResultSet` matching the SQL query. It avoids `Date.valueOf` depending on the JVM default timezone when passing another `Calendar` to JDBC. A cleaner approach on drivers supporting JDBC 4.2 is passing `LocalDate` directly.
 
-Tương tự, `TIME` chỉ mang giờ trong ngày. Nếu dùng `java.sql.Time` cùng `setTime/getTime` với `Calendar`, cần xác định rõ cách driver chuyển đổi khi không có ngày và offset; việc gắn một múi giờ có quy tắc DST vào một giờ độc lập với ngày có thể gây nhập nhằng. Với dữ liệu `TIME` thuần túy, ưu tiên `LocalTime` qua JDBC 4.2 nếu có thể.
+Similarly, `TIME` holds only time of day. If using `java.sql.Time` with `setTime/getTime` and `Calendar`, clarify how the driver converts without a date and offset; applying a DST-observing timezone to a date-less time can create ambiguity. For pure `TIME` data, prefer `LocalTime` via JDBC 4.2 whenever possible.
 
-## 6. Thay thế API cũ bằng ánh xạ `java.time` khi phù hợp
+## 6. Replacing Legacy APIs with `java.time` Mappings Where Appropriate
 
-JDBC 4.2 định nghĩa hỗ trợ những ánh xạ ngày giờ hiện đại thông dụng; driver và hệ quản trị cần thực hiện đúng chúng:
+JDBC 4.2 defines support for common modern date-time mappings; the driver and DBMS must implement them properly:
 
 ```java
 import java.time.LocalDate;
@@ -249,7 +249,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 
-// Các câu lệnh và kiểu cột tương ứng đã được chuẩn bị.
+// Statements and matching column types are already prepared.
 statement.setObject(1, LocalDate.of(2026, 11, 17));          // SQL DATE
 statement.setObject(2, LocalTime.of(9, 30));                // SQL TIME
 statement.setObject(3, LocalDateTime.of(2026, 11, 17, 9, 30)); // SQL TIMESTAMP
@@ -259,23 +259,23 @@ LocalTime time = result.getObject("opening_time", LocalTime.class);
 LocalDateTime localTimestamp =
         result.getObject("appointment_at", LocalDateTime.class);
 
-// Khi DB/driver hỗ trợ TIMESTAMP WITH TIME ZONE:
+// When DB/driver supports TIMESTAMP WITH TIME ZONE:
 OffsetDateTime recordedAt =
         result.getObject("recorded_at", OffsetDateTime.class);
 ```
 
-Trong ví dụ này, `statement` và `result` đại diện cho những truy vấn có đủ các tham số và cột tương ứng. Ánh xạ `OffsetDateTime` dùng khi kiểu SQL và driver hỗ trợ giá trị có offset. **`Instant` không phải ánh xạ JDBC 4.2 phổ quát có thể giả định mọi driver đều hỗ trợ bằng `setObject`/`getObject`.** Khi cần `Instant` với API cũ, dùng `Timestamp.from(instant)` và `timestamp.toInstant()` cùng hợp đồng múi giờ nhất quán như phần trên.
+In this example, `statement` and `result` represent queries with matching parameters and columns. The `OffsetDateTime` mapping applies when the SQL type and driver support offset values. **`Instant` is not a universal JDBC 4.2 mapping you can assume every driver supports via `setObject`/`getObject`.** When `Instant` is needed with legacy APIs, use `Timestamp.from(instant)` and `timestamp.toInstant()` under a consistent timezone contract as shown above.
 
-Một cột `TIMESTAMP WITH TIME ZONE` không nhất thiết giữ **tên vùng `ZoneId`** như `America/New_York`: nhiều hệ thống chỉ lưu thời điểm đã chuẩn hóa hoặc offset. Nếu yêu cầu mở lại cuộc hẹn theo quy tắc múi giờ địa phương, cần lưu riêng ID vùng, ví dụ cột `zone_id VARCHAR(64)`.
+A `TIMESTAMP WITH TIME ZONE` column does not necessarily retain a **`ZoneId` name** such as `America/New_York`: many systems store only a normalized instant or offset. If reopening an appointment under local timezone rules is required, store the zone ID separately, such as in a `zone_id VARCHAR(64)` column.
 
-## 7. Múi giờ có đổi giờ mùa hè (DST): `Calendar` không giải quyết được sự nhập nhằng
+## 7. Timezones with Daylight Saving Time (DST): `Calendar` Cannot Resolve Ambiguity
 
-Xét `America/New_York` trong năm 2026:
+Consider `America/New_York` in 2026:
 
-- Lúc chuyển sang giờ mùa hè, **02:30 ngày 08/03/2026** không tồn tại trên đồng hồ địa phương.
-- Lúc quay về giờ chuẩn, **01:30 ngày 01/11/2026** xảy ra hai lần với hai offset khác nhau.
+- During spring forward, **02:30 on 2026-03-08** does not exist on local clocks.
+- During fall back, **01:30 on 2026-11-01** occurs twice with two different offsets.
 
-Với dữ liệu `LocalDateTime`, cần đưa ra quy tắc khi giờ rơi vào khoảng không tồn tại hoặc bị lặp. `Calendar` có thể chuẩn hóa hoặc chọn một cách diễn giải mà ứng dụng không nhận thấy. Trước khi chuyển qua API legacy, hãy xác nhận offset:
+With `LocalDateTime` data, you must establish rules when a time falls into a nonexistent or repeated window. `Calendar` may normalize or pick an interpretation silently without the application noticing. Before converting to legacy APIs, validate the offset:
 
 ```java
 import java.time.LocalDateTime;
@@ -289,45 +289,45 @@ LocalDateTime local = LocalDateTime.of(2026, 11, 1, 1, 30);
 
 List<ZoneOffset> offsets = zone.getRules().getValidOffsets(local);
 if (offsets.size() == 0) {
-    throw new IllegalArgumentException("Giờ địa phương không tồn tại");
+    throw new IllegalArgumentException("Local time does not exist");
 }
 if (offsets.size() > 1) {
-    throw new IllegalArgumentException("Giờ địa phương bị lặp: cần chọn offset");
+    throw new IllegalArgumentException("Local time is repeated: offset must be chosen");
 }
 
 ZonedDateTime resolved =
         ZonedDateTime.ofStrict(local, offsets.get(0), zone);
 ```
 
-Với thời điểm bị lặp, một ứng dụng hợp lệ có thể **yêu cầu người dùng chọn offset** thay vì báo lỗi như mẫu trên. Sau khi quyết định rõ offset, mới chuyển `resolved.toInstant()` thành `Timestamp` hoặc `Calendar`. Quy tắc này đặc biệt quan trọng với đặt lịch, thanh toán theo thời điểm và audit.
+For repeated times, a valid application may **prompt the user to choose an offset** rather than throwing an error as in the sample above. Only after resolving the exact offset should you convert `resolved.toInstant()` to `Timestamp` or `Calendar`. This rule is critical for scheduling, time-sensitive payments, and auditing.
 
-## 8. Danh sách lỗi thường gặp và cách phòng tránh
+## 8. Common Pitfalls and How to Prevent Them
 
-| Lỗi | Vì sao xảy ra | Hướng xử lý |
+| Pitfall | Why it happens | How to handle |
 | --- | --- | --- |
-| `setTimestamp` với UTC, `getTimestamp` với múi giờ khác | Cùng giá trị `TIMESTAMP` được diễn giải theo hai vùng giờ | Định nghĩa rõ hợp đồng lưu trữ; dùng vùng giờ nhất quán hai chiều |
-| Không truyền `Calendar` vào API legacy | Driver có thể dùng múi giờ mặc định JVM | Dùng overload có `Calendar` khi hợp đồng chuyển đổi cần vùng giờ rõ ràng |
-| Dùng `LocalDateTime` như thể đã là `Instant` | Ngày giờ địa phương thiếu offset hoặc vùng | Xác định `ZoneId` và xử lý DST trước khi đổi sang `Instant` |
-| Dùng `TimeZone.getTimeZone` với chuỗi gõ sai | Có thể âm thầm chuyển thành GMT | Kiểm tra tên bằng `ZoneId.of` |
-| Chia sẻ một `Calendar` ở biến `static` giữa các luồng | `Calendar` thay đổi trạng thái, không thread-safe | Tạo đối tượng mới cho mỗi thao tác |
-| Dùng `Date.valueOf(LocalDate)` rồi bind bằng `Calendar` khác JVM | Có thể lệch ngày với cột `DATE` | Dùng JDBC 4.2 `LocalDate` hoặc tạo/chuyển legacy theo cùng một vùng |
-| Dựa vào `Calendar` để giữ nano giây | `Calendar` chỉ có mili giây | Giữ `Instant`/`Timestamp` khi cần nano giây; kiểm tra precision cột SQL |
-| Nhầm `TIMESTAMP` với `TIMESTAMP WITH TIME ZONE` | Khác ngữ nghĩa, quy tắc chuyển đổi giữa DB | Kiểm tra kiểu cột thật và hành vi của driver |
-| Không xử lý SQL `NULL` | Getter đối tượng có thể trả về `null` | Kiểm tra giá trị nhận được trước khi chuyển |
+| `setTimestamp` with UTC, `getTimestamp` with another timezone | The same `TIMESTAMP` value is interpreted in two timezones | Define storage contract clearly; use consistent timezone in both directions |
+| Omitting `Calendar` in legacy APIs | Driver may use the JVM default timezone | Use `Calendar` overloads when conversion contract needs an explicit timezone |
+| Treating `LocalDateTime` as if it were already `Instant` | Local date-time lacks offset or zone | Determine `ZoneId` and resolve DST before converting to `Instant` |
+| Calling `TimeZone.getTimeZone` with a typo | May silently fall back to GMT | Validate zone name using `ZoneId.of` |
+| Sharing a `static` `Calendar` across threads | `Calendar` is mutable and not thread-safe | Create a new instance per operation |
+| Using `Date.valueOf(LocalDate)` then binding with a non-JVM `Calendar` | Can shift dates on `DATE` columns | Use JDBC 4.2 `LocalDate` or construct/convert legacy objects in the same zone |
+| Relying on `Calendar` to preserve nanoseconds | `Calendar` only has millisecond resolution | Keep `Instant`/`Timestamp` when nanoseconds matter; verify SQL column precision |
+| Confusing `TIMESTAMP` with `TIMESTAMP WITH TIME ZONE` | Different semantics and conversion rules across DBs | Check the real column type and driver behavior |
+| Ignoring SQL `NULL` | Object getters can return `null` | Check retrieved values before converting |
 
-### Kiểm tra round-trip trên hệ thống thật
+### Round-Trip Verification on Real Systems
 
-Với driver JDBC đang dùng, hãy ghi → đọc → so sánh kết quả trong các tình huống sau:
+With your active JDBC driver, perform write → read → compare across these scenarios:
 
-1. Thời điểm gần nửa đêm UTC nhưng đã sang ngày mới tại Việt Nam; kiểm tra không lệch ngày/giờ.
-2. JVM chạy ở các múi giờ mặc định khác nhau; kết quả của cùng một bản ghi phải tuân theo hợp đồng đã chọn.
-3. `DATE` trước/sau ngày đổi giờ mùa hè ở vùng có DST; giá trị ngày phải giữ nguyên.
-4. Thời điểm ở vùng DST bị thiếu hoặc bị lặp; ứng dụng áp dụng đúng quy tắc xử lý.
-5. `NULL` và giá trị có phần giây nhỏ hơn mili giây; xác nhận cách driver và cột SQL giữ hoặc làm tròn độ chính xác.
+1. An instant near UTC midnight that has already crossed into the next day in Vietnam; verify no date/hour shift occurs.
+2. JVM running under different default timezones; results for the same record must obey the chosen contract.
+3. `DATE` right before/after a DST transition in a DST region; the date value must remain unchanged.
+4. Missing or repeated DST times; the application enforces the proper handling policy.
+5. `NULL` and values with sub-millisecond fractional seconds; confirm how the driver and SQL column retain or round precision.
 
-## 9. Tình huống thực hành
+## 9. Hands-On Scenario
 
-Một hệ thống JDBC cần vừa gọi API kiểm toán cũ nhận `Calendar`, vừa lưu sự kiện vào bảng `legacy_audit_event` theo quy ước UTC.
+A JDBC system must both call a legacy auditing API accepting `Calendar` and store events in the `legacy_audit_event` table under a UTC convention.
 
 ```java
 import java.time.Instant;
@@ -338,22 +338,22 @@ import java.util.TimeZone;
 Instant event = Instant.parse("2026-11-17T02:30:00Z");
 ZoneId displayZone = ZoneId.of("Asia/Ho_Chi_Minh");
 
-// Phục vụ API cũ hiển thị/nhận Calendar theo giờ Việt Nam.
+// Serve legacy API that displays/accepts Calendar in Vietnam time.
 Calendar forLegacyApi =
         Calendar.getInstance(TimeZone.getTimeZone(displayZone));
 forLegacyApi.setTimeInMillis(event.toEpochMilli());
 
-// Cần lưu lên DB: dùng chính Instant, không lấy các trường giờ từ Calendar
-// rồi tự trừ 7 giờ.
+// Need to save to DB: use the Instant directly, do not extract Calendar hour fields
+// and manually subtract 7 hours.
 Instant forDatabase = Instant.ofEpochMilli(forLegacyApi.getTimeInMillis());
 
-// Repository ở mục 4 sẽ bind Timestamp với Calendar UTC.
+// Repository in section 4 binds Timestamp with a UTC Calendar.
 repository.insert(42L, forDatabase);
 Instant restoredEvent = repository.findOccurredAt(42L).orElseThrow();
 
-System.out.println(restoredEvent.equals(event)); // true nếu DB giữ đủ độ chính xác
+System.out.println(restoredEvent.equals(event)); // true if DB keeps sufficient precision
 ```
 
-Đoạn minh họa giả định `repository` là một `LegacyAuditRepository` đã được khởi tạo với `DataSource` và có bản ghi chưa dùng khóa `42`. Việc so sánh chính xác phụ thuộc độ chính xác của cột/driver và hợp đồng múi giờ đã kiểm chứng.
+This snippet assumes `repository` is an initialized `LegacyAuditRepository` backed by a `DataSource` and key `42` is not yet used. Exact comparison depends on column/driver precision and the verified timezone contract.
 
-**Ghi nhớ:** Trong JDBC, `Calendar` là công cụ tương thích và xác định **ngữ cảnh múi giờ để chuyển đổi** ở các API `java.sql` cũ. Dùng `Instant` cho thời điểm tuyệt đối, `LocalDate`/`LocalTime` cho ngày và giờ thuần túy, `LocalDateTime` cho giờ địa phương, và `ZoneId` khi cần quy tắc vùng. Giữ một quy ước ghi/đọc rõ ràng, kiểm tra DST và đối chiếu với hành vi thực tế của driver trước khi triển khai.
+**Key takeaway:** In JDBC, `Calendar` is a compatibility tool for supplying **timezone conversion context** to legacy `java.sql` APIs. Use `Instant` for absolute instants, `LocalDate`/`LocalTime` for pure dates and times, `LocalDateTime` for local times, and `ZoneId` when regional rules apply. Maintain a clear read/write convention, validate DST transitions, and verify real driver behavior before deploying.

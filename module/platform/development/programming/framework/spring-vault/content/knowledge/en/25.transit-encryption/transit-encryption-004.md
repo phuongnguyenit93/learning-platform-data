@@ -1,61 +1,61 @@
-# Plaintext, Ciphertext và biểu diễn dữ liệu nhị phân
+# Plaintext, Ciphertext, and Binary Data Representations
 
-**Chương:** Mã hóa Transit  
+**Chapter:** Transit Encryption  
 **Module:** SPRING_VAULT
 
-## 1. Vì sao phải phân biệt dữ liệu gốc, dữ liệu mã hóa và cách biểu diễn?
+## 1. Why Distinguish Raw Data, Encrypted Data, and Representations?
 
-Trong ứng dụng Java, một giá trị cần bảo vệ có thể là chuỗi Unicode (họ tên, số định danh), một tài liệu PDF, ảnh, khóa ngẫu nhiên hoặc một dãy byte bất kỳ. Với **Spring Vault**, ứng dụng có thể dùng `VaultTemplate`/`VaultOperations` gọi **HashiCorp Vault Transit** để mã hóa trước khi lưu dữ liệu vào cơ sở dữ liệu hoặc truyền cho dịch vụ khác. Ứng dụng không cần trực tiếp quản lý khóa mã hóa Transit; Vault giữ và sử dụng khóa theo cấu hình, quyền của token và chính sách ACL.
+In a Java application, a value to protect might be a Unicode string (full name, identification number), a PDF document, an image, a random key, or an arbitrary sequence of bytes. With **Spring Vault**, the application can use `VaultTemplate`/`VaultOperations` to call **HashiCorp Vault Transit** to encrypt data before saving it to a database or transmitting it to another service. The application does not need to manage the Transit encryption key directly; Vault holds and uses the key according to its configuration, token permissions, and ACL policies.
 
-Để tích hợp đúng, phải tách biệt ba khái niệm:
+To integrate properly, separate three concepts:
 
-- **Plaintext:** dữ liệu đầu vào *chưa được mã hóa*. Dù tên gọi có chữ *text*, đối với Transit đây có thể là **mảng byte** bất kỳ.
-- **Ciphertext:** dữ liệu đầu ra sau thao tác mã hóa bằng khóa Transit; chỉ có thể khôi phục nếu có quyền gọi giải mã, khóa phù hợp và các tham số cần thiết.
-- **Biểu diễn dữ liệu:** cách chuyển byte thành chuỗi để vận chuyển qua giao diện JSON/HTTP, ví dụ UTF-8 và Base64. Đây là **mã hóa biểu diễn (encoding)**, không phải **mã hóa bảo mật (encryption)**.
+- **Plaintext:** the *unencrypted* input data. Despite containing the word *text*, to Transit this can be any **byte array**.
+- **Ciphertext:** the output data after encrypting with a Transit key; it can only be recovered given decryption permission, the right key, and any required parameters.
+- **Data representation:** how bytes are turned into strings for transport over JSON/HTTP, such as UTF-8 and Base64. This is **representation encoding**, not **security encryption**.
 
-Ví dụ điển hình là một hệ thống hồ sơ khách hàng: ứng dụng chuyển thông tin từ Java `String` thành UTF-8, gửi byte tới Transit, lưu lại `ciphertext`; khi cần đọc, ứng dụng gửi đúng chuỗi `ciphertext` cho Vault, nhận lại byte và giải mã UTF-8. Cơ sở dữ liệu chỉ lưu bản mã, còn việc cấp quyền giải mã phụ thuộc Vault policy và thông tin xác thực của workload.
+A typical example is a customer profile system: the application converts information from a Java `String` into UTF-8, sends bytes to Transit, and stores the `ciphertext`; when reading is needed, the application sends that exact `ciphertext` string to Vault, receives bytes back, and decodes UTF-8. The database stores only the ciphertext, while decryption authorization depends on Vault policies and workload authentication.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-1. Phân biệt plaintext, ciphertext, UTF-8, Base64, hex và dữ liệu nhị phân.
-2. Giải thích chính xác trường `plaintext`/`ciphertext` của Vault Transit HTTP API.
-3. Mã hóa/giải mã chuỗi Unicode và `byte[]` an toàn bằng Spring Vault.
-4. Nhận ra lỗi hỏng dữ liệu do charset, Base64, thao tác với chuỗi hoặc làm biến dạng ciphertext.
-5. Thiết kế lưu trữ và kiểm thử vòng đi về (round-trip) mà không để lộ dữ liệu nhạy cảm.
+1. Distinguish plaintext, ciphertext, UTF-8, Base64, hex, and binary data.
+2. Explain accurately the `plaintext`/`ciphertext` fields of the Vault Transit HTTP API.
+3. Encrypt/decrypt Unicode strings and `byte[]` safely using Spring Vault.
+4. Identify data corruption caused by charsets, Base64, string manipulation, or mutating ciphertext.
+5. Design storage and round-trip tests without leaking sensitive data.
 
-## 2. Các lớp dữ liệu trong hành trình mã hóa
+## 2. Data Layers in the Encryption Journey
 
-| Lớp | Ví dụ | Bản chất | Lưu ý |
+| Layer | Example | Nature | Notes |
 | --- | --- | --- | --- |
-| Giá trị nghiệp vụ | `"hello"`, `"Tiếng Việt"`, PDF | Ý nghĩa dữ liệu theo ứng dụng | Văn bản phải chọn charset; PDF cần giữ nguyên byte. |
-| Plaintext dưới dạng byte | `68 65 6c 6c 6f` (hex của `hello`) | Dãy byte gốc | Transit mã hóa byte, không đòi hỏi dữ liệu phải là chữ. |
-| `plaintext` trong JSON Transit | `"aGVsbG8="` | **Base64 của byte gốc** | Base64 không che giấu nội dung; có thể giải ngược ngay. |
-| `ciphertext` Vault trả về | `"vault:v1:..."` | Chuỗi bản mã có tiền tố định dạng/phiên bản khóa | Xem như giá trị opaque; giữ nguyên toàn bộ. |
-| `plaintext` trong JSON giải mã | `"aGVsbG8="` | Base64 của byte vừa được giải mã | Phải Base64-decode để thu được byte ban đầu. |
-| Giá trị sau cùng | `byte[]` hoặc `"hello"` | Byte đã khôi phục; có thể đổi thành String khi thật sự là văn bản | Đối chiếu byte để chứng minh bảo toàn dữ liệu. |
+| Business value | `"hello"`, `"Vietnamese"`, PDF | Data meaning per the application | Text requires choosing a charset; PDFs must preserve raw bytes. |
+| Plaintext as bytes | `68 65 6c 6c 6f` (hex of `hello`) | Original byte sequence | Transit encrypts bytes and does not require the data to be text. |
+| `plaintext` in Transit JSON | `"aGVsbG8="` | **Base64 of original bytes** | Base64 does not hide content; it can be reversed immediately. |
+| `ciphertext` returned by Vault | `"vault:v1:..."` | Ciphertext string with format/key-version prefix | Treat as an opaque value; keep it completely intact. |
+| `plaintext` in decrypt JSON | `"aGVsbG8="` | Base64 of newly decrypted bytes | Must Base64-decode to obtain original bytes. |
+| Final value | `byte[]` or `"hello"` | Recovered bytes; convertible to String only if truly text | Compare bytes to prove data preservation. |
 
-Hành trình với HTTP API:
+Journey with the HTTP API:
 
 ```mermaid
 flowchart TD
-    A["Giá trị ứng dụng<br/>String hoặc byte[]"] --> B["Chuyển thành byte[]<br/>UTF-8 nếu là văn bản"]
-    B --> C["Base64 encode<br/>trường plaintext trong JSON"]
-    C --> D["Vault Transit /encrypt/:key<br/>mã hóa bằng khóa trong Vault"]
-    D --> E["Chuỗi ciphertext<br/>vault:vN:..."]
-    E --> F["Lưu ciphertext nguyên vẹn<br/>DB / queue / object metadata"]
+    A["Application value<br/>String or byte[]"] --> B["Convert to byte[]<br/>UTF-8 if text"]
+    B --> C["Base64 encode<br/>plaintext field in JSON"]
+    C --> D["Vault Transit /encrypt/:key<br/>encrypts with key inside Vault"]
+    D --> E["Ciphertext string<br/>vault:vN:..."]
+    E --> F["Store ciphertext intact<br/>DB / queue / object metadata"]
     F --> G["Vault Transit /decrypt/:key"]
-    G --> H["Trường plaintext dạng Base64"]
-    H --> I["Base64 decode ra byte[]"]
-    I --> J["Giữ byte[] hoặc giải mã UTF-8<br/>nếu dữ liệu vốn là văn bản"]
+    G --> H["Base64 plaintext field"]
+    H --> I["Base64 decode to byte[]"]
+    I --> J["Keep byte[] or decode UTF-8<br/>if original data was text"]
 ```
 
-**Điểm then chốt:** với **HTTP API**, ứng dụng cần Base64-encode plaintext ở phía client trước khi gửi và Base64-decode kết quả sau khi giải mã. Với **`VaultTransitOperations` của Spring Vault**, thư viện thực hiện bước đóng gói và chuyển đổi Base64 của giao thức giúp bạn; các overload nhận `byte[]` làm việc trực tiếp với byte gốc.
+**Key point:** with the **HTTP API**, the application must Base64-encode plaintext on the client side before sending and Base64-decode the result after decryption. With Spring Vault's **`VaultTransitOperations`**, the library handles the protocol's Base64 packaging and conversion for you; overloads taking `byte[]` work directly with raw bytes.
 
-## 3. Plaintext: dữ liệu gốc là byte, không nhất thiết là chữ
+## 3. Plaintext: Raw Data Is Bytes, Not Necessarily Text
 
-### 3.1. Văn bản Unicode thành byte UTF-8
+### 3.1. Unicode Text to UTF-8 Bytes
 
-Trong Java, `String` biểu diễn ký tự Unicode, còn API mã hóa nhận byte. Chọn **UTF-8 rõ ràng** ở cả hai chiều để tránh lệ thuộc charset mặc định của hệ điều hành:
+In Java, `String` represents Unicode characters, whereas the encryption API takes bytes. Choose **explicit UTF-8** in both directions to avoid depending on the operating system's default charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -76,13 +76,13 @@ String roundTrip = new String(decodedBytes, StandardCharsets.UTF_8);
 // roundTrip.equals(text) == true
 ```
 
-Với `hello`, UTF-8 cho 5 byte với dạng hex `68 65 6C 6C 6F`. Base64 `aGVsbG8=` là một biểu diễn của **cùng 5 byte**, không phải bản mã. Ai có chuỗi Base64 đều có thể giải ngược ra `hello` mà không cần khóa.
+For `hello`, UTF-8 produces 5 bytes with hex representation `68 65 6C 6C 6F`. Base64 `aGVsbG8=` is a representation of **those exact 5 bytes**, not ciphertext. Anyone with the Base64 string can decode it back to `hello` without a key.
 
-Với tiếng Việt như `"Dữ liệu nhạy cảm"`, số byte UTF-8 có thể lớn hơn số ký tự hiển thị vì nhiều ký tự dùng nhiều byte. Java `String.length()` đếm đơn vị mã UTF-16; số byte thực cần tính bằng `text.getBytes(StandardCharsets.UTF_8).length`. Vì vậy, không dùng độ dài ký tự để ước lượng chính xác payload JSON, bộ đệm hay giới hạn kích thước.
+For Vietnamese text such as `"Dữ liệu nhạy cảm"`, the UTF-8 byte count can exceed the number of displayed characters because many characters use multiple bytes. Java `String.length()` counts UTF-16 code units; the actual byte count must be computed via `text.getBytes(StandardCharsets.UTF_8).length`. Therefore, never use character length to accurately estimate JSON payload sizes, buffers, or size limits.
 
-### 3.2. Dữ liệu nhị phân bất kỳ
+### 3.2. Arbitrary Binary Data
 
-Một tập tin, ảnh hoặc giá trị sinh ngẫu nhiên có thể chứa byte `0x00`, `0xFF` và nhiều chuỗi byte **không phải UTF-8 hợp lệ**. Nếu ép sang `String` rồi mã hóa lại, dữ liệu có thể bị thay thế hoặc sai lệch.
+A file, image, or randomly generated value can contain `0x00`, `0xFF` bytes and many byte sequences that are **not valid UTF-8**. Coercing them into a `String` and re-encoding can substitute bytes or corrupt the data.
 
 ```java
 import java.util.Arrays;
@@ -99,49 +99,49 @@ byte[] restored = Base64.getDecoder().decode(base64);
 boolean identical = Arrays.equals(binary, restored); // true
 ```
 
-Không sử dụng `new String(binary, UTF_8)` để “lưu tạm” byte tùy ý; khi giải mã UTF-8 sai, các byte không hợp lệ có thể biến thành ký tự thay thế `�`, khiến chuyển ngược sang byte không còn giống dữ liệu gốc.
+Do not use `new String(binary, UTF_8)` to "temporarily hold" arbitrary bytes; on invalid UTF-8 decoding, invalid bytes can turn into replacement characters ``, so converting back to bytes no longer matches the original data.
 
-### 3.3. Base64 và các kiểu biểu diễn thường gặp
+### 3.3. Base64 and Common Representations
 
-| Kiểu biểu diễn | Ví dụ của byte `hello` | Mục đích | Có bảo mật nội dung? |
+| Representation | Example for `hello` bytes | Purpose | Does it secure content? |
 | --- | --- | --- | --- |
-| UTF-8 | 5 byte có giá trị `68 65 6C 6C 6F` | Đổi văn bản thành byte | Không |
-| Hex | `68656c6c6f` | Hiển thị từng byte cho người đọc/debug | Không |
-| Base64 chuẩn | `aGVsbG8=` | Đưa byte vào trường chuỗi JSON | Không |
-| Base64URL | `aGVsbG8=` (ví dụ này trùng; nhiều dữ liệu khác khác ký tự) | Dùng trong URL/token khi giao thức yêu cầu | Không |
-| Vault Transit ciphertext | `vault:vN:<payload>` | Bản mã do Transit tạo, có phiên bản khóa | Có, khi dùng đúng khóa và chính sách |
+| UTF-8 | 5 bytes with values `68 65 6C 6C 6F` | Converting text to bytes | No |
+| Hex | `68656c6c6f` | Displaying individual bytes for humans/debugging | No |
+| Standard Base64 | `aGVsbG8=` | Putting bytes into a JSON string field | No |
+| Base64URL | `aGVsbG8=` (identical here; many inputs differ in characters) | Used in URLs/tokens when required by protocol | No |
+| Vault Transit ciphertext | `vault:vN:<payload>` | Ciphertext produced by Transit, with key version | Yes, when used with the right key and policy |
 
-Base64 chuẩn theo RFC 4648 dùng bảng ký tự có `+`, `/` và dấu đệm `=`; Base64URL dùng `-`, `_`. Khi gọi Transit HTTP API, dùng **Base64 chuẩn** theo định dạng API, không tự thay bằng hex hoặc Base64URL. Tránh cắt khoảng trắng, thêm ký tự xuống dòng, escape sai, hoặc encode Base64 hai lần.
+Standard Base64 per RFC 4648 uses an alphabet with `+`, `/`, and padding `=`; Base64URL uses `-`, `_`. When calling the Transit HTTP API, use **standard Base64** per the API specification—do not substitute hex or Base64URL. Avoid stripping whitespace, adding line breaks, improper escaping, or double-Base64-encoding.
 
-Kích thước chuỗi Base64 thông thường xấp xỉ **4/3 số byte gốc** (chính xác `4 × ceil(n / 3)` ký tự với dấu `=` đệm), chưa tính JSON, ciphertext và dữ liệu xác thực của thuật toán mã hóa. Chuyển đổi Base64 không giúp nén dữ liệu.
+A standard Base64 string is roughly **4/3 the original byte size** (precisely `4 × ceil(n / 3)` characters with `=` padding), excluding JSON, ciphertext framing, and cryptographic authentication data. Base64 conversion does not compress data.
 
-## 4. Ciphertext của Transit là gì?
+## 4. What Is Transit Ciphertext?
 
-Một phản hồi mã hóa điển hình chứa giá trị:
+A typical encryption response contains a value:
 
 ```text
 vault:v1:<opaque-payload>
 ```
 
-Ở đây `<opaque-payload>` chỉ là **ký hiệu minh họa**, không phải một ciphertext hợp lệ để gọi API. Giá trị thật do Vault sinh ra. Với định dạng thường gặp:
+Here `<opaque-payload>` is merely an **illustrative placeholder**, not a valid ciphertext for calling the API. Real values are generated by Vault. In the standard format:
 
-- `vault:` cho biết đây là chuỗi ciphertext theo định dạng Vault Transit.
-- `v1` cho biết **phiên bản khóa** đã mã hóa bản plaintext đó; sau khi quay vòng khóa, có thể thấy `v2`, `v3`...
-- Phần còn lại mang dữ liệu mã hóa được đóng gói theo định dạng của Vault; không tự chia tách, sửa hay tự giải mã phần này để khôi phục plaintext.
+- `vault:` indicates a ciphertext string in Vault Transit format.
+- `v1` indicates the **key version** that encrypted that plaintext; after key rotation, you may see `v2`, `v3`, etc.
+- The remainder carries encrypted data packaged in Vault's format; do not split, modify, or attempt to decrypt this portion yourself to recover plaintext.
 
-Với khóa đối xứng mặc định phổ biến (`aes256-gcm96`), Vault tạo dữ liệu mã hóa có tính xác thực; cùng plaintext có thể tạo ciphertext **khác nhau** ở các lần gọi nhờ nonce/IV. Vì vậy:
+With the common default symmetric key (`aes256-gcm96`), Vault produces authenticated encrypted data; identical plaintext can yield **different** ciphertexts across calls due to nonces/IVs. Therefore:
 
-- Không so sánh ciphertext để xác định hai plaintext có bằng nhau.
-- Không dùng ciphertext làm mã định danh ổn định, mã kiểm tra trùng lặp hay giá trị tìm kiếm theo nội dung.
-- Không giả định tiền tố `v1` có nghĩa là API v1, schema v1 của ứng dụng hoặc token phiên bản 1. Đó là **phiên bản khóa Transit**.
-- Không bỏ `vault:vN:` và chỉ lưu “phần Base64 phía sau”; Vault cần nguyên chuỗi để nhận biết định dạng và phiên bản khóa.
-- Không ghi ciphertext vào log mặc định hoặc để lộ cho bên không cần thiết; dù là bản mã, nó vẫn là dữ liệu cần bảo vệ theo chính sách của hệ thống.
+- Do not compare ciphertexts to determine whether two plaintexts are equal.
+- Do not use ciphertext as a stable identifier, deduplication token, or content-search value.
+- Do not assume the `v1` prefix means API v1, application schema v1, or token version 1. It is the **Transit key version**.
+- Do not strip `vault:vN:` and store only "the Base64 part after it"; Vault needs the full string to identify the format and key version.
+- Do not write ciphertext to default logs or expose it to unnecessary parties; even though it is encrypted, it remains data to be protected under system policy.
 
-**Khác biệt quan trọng với KV secrets engine:** Transit thực hiện phép mã hóa và trả ciphertext; Vault **không tự lưu bản plaintext hoặc ciphertext ứng dụng** để bạn truy vấn lại. Ứng dụng chịu trách nhiệm lưu ciphertext trong DB hoặc nơi phù hợp. Vault quản lý khóa/phiên bản, còn **KV** phục vụ lưu trữ secret như API key, không thay thế vai trò của Transit trong ví dụ này.
+**Important difference from the KV secrets engine:** Transit performs the encryption operation and returns ciphertext; Vault **does not store application plaintext or ciphertext** for you to query back later. The application is responsible for persisting ciphertext in a DB or suitable store. Vault manages keys/versions, while **KV** serves to store secrets like API keys and does not replace Transit's role in this example.
 
-## 5. Minh họa hợp đồng HTTP API
+## 5. HTTP API Contract Illustration
 
-Giả sử quản trị viên đã bật Transit, tạo khóa có tên `customer-pii` và workload Java có token được cấp quyền gọi các endpoint liên quan. Ví dụ dùng chữ `hello` để nhìn rõ quá trình biểu diễn.
+Assume an administrator has enabled Transit, created a key named `customer-pii`, and the Java workload has a token granted permission to call the relevant endpoints. The example uses the word `hello` to clearly show representation steps.
 
 ### 5.1. Encrypt
 
@@ -155,7 +155,7 @@ X-Vault-Token: <workload-token>
 }
 ```
 
-Vault giải Base64 thành byte `hello` trước khi mã hóa. Phản hồi rút gọn:
+Vault Base64-decodes `plaintext` into the bytes of `hello` before encrypting. Condensed response:
 
 ```json
 {
@@ -165,7 +165,7 @@ Vault giải Base64 thành byte `hello` trước khi mã hóa. Phản hồi rút
 }
 ```
 
-Giá trị `<opaque-payload>` là placeholder. Trong hệ thống thật, lưu đúng chuỗi mà Vault trả về ở `data.ciphertext`. **Đừng Base64-encode thêm toàn bộ chuỗi `vault:v1:...` để truyền lại cho `decrypt`**, vì API nhận trực tiếp định dạng ciphertext này.
+The value `<opaque-payload>` is a placeholder. In real systems, store the exact string Vault returns in `data.ciphertext`. **Do not Base64-encode the entire `vault:v1:...` string again when passing it back to `decrypt`**, because the API accepts this ciphertext format directly.
 
 ### 5.2. Decrypt
 
@@ -179,7 +179,7 @@ X-Vault-Token: <workload-token>
 }
 ```
 
-Phản hồi rút gọn khi giải mã thành công ciphertext thực:
+Condensed response when successfully decrypting a real ciphertext:
 
 ```json
 {
@@ -189,13 +189,13 @@ Phản hồi rút gọn khi giải mã thành công ciphertext thực:
 }
 ```
 
-Phải Base64-decode `data.plaintext` để lấy lại byte `hello`. Nếu plaintext gốc là byte ảnh/PDF, đầu ra cũng là byte ảnh/PDF: **không** ép đầu ra thành chuỗi UTF-8.
+You must Base64-decode `data.plaintext` to recover the bytes of `hello`. If the original plaintext was image/PDF bytes, the output is also image/PDF bytes: **do not** force the output into a UTF-8 string.
 
-Hai chiều dùng cùng tên khóa Transit và, nếu khóa được cấu hình **derived**, phải sử dụng đúng ngữ cảnh dẫn xuất `context` đã dùng lúc mã hóa. Tương tự, những tham số bổ sung của thuật toán/mode nếu có phải được cung cấp đúng theo yêu cầu của endpoint. `context` của Transit cũng có dạng Base64 trong HTTP API; đó là dữ liệu tham số, không phải ciphertext.
+Both directions use the same Transit key name and, if the key is configured as **derived**, must use the exact derivation `context` used during encryption. Similarly, any additional algorithm/mode parameters must be supplied according to endpoint requirements. Transit's `context` is also Base64-encoded in the HTTP API; it is parameter data, not ciphertext.
 
-## 6. Spring Vault: thao tác với byte[] mà không tự đóng gói Base64
+## 6. Spring Vault: Working with byte[] Without Manual Base64 Wrapping
 
-Khi đã cấu hình Vault endpoint, phương thức xác thực workload (ví dụ Kubernetes hoặc AppRole), chính sách token và bean `VaultOperations` cho ứng dụng, có thể dùng `VaultTransitOperations`. Lớp sau chủ động phân biệt byte nhị phân và văn bản UTF-8:
+Once the Vault endpoint, workload authentication method (e.g., Kubernetes or AppRole), token policies, and `VaultOperations` bean are configured for the application, you can use `VaultTransitOperations`. The class below explicitly separates binary bytes and UTF-8 text:
 
 ```java
 import java.nio.ByteBuffer;
@@ -219,13 +219,13 @@ public class TransitPayloadService {
         this.transit = vaultOperations.opsForTransit();
     }
 
-    // Mã hóa đúng dãy byte đã nhận; thư viện lo Base64 ở lớp HTTP.
+    // Encrypts the exact byte sequence received; the library handles Base64 at the HTTP layer.
     public String encryptBytes(byte[] plaintext) {
         return transit.encrypt(
             KEY_NAME, plaintext, VaultTransitContext.empty());
     }
 
-    // Trả lại đúng byte gốc, không ép kiểu String.
+    // Returns the exact original bytes without coercing to String.
     public byte[] decryptBytes(String vaultCiphertext) {
         return transit.decrypt(
             KEY_NAME, vaultCiphertext, VaultTransitContext.empty());
@@ -235,7 +235,7 @@ public class TransitPayloadService {
         return encryptBytes(value.getBytes(StandardCharsets.UTF_8));
     }
 
-    // Reject byte không phải UTF-8 hợp lệ, tránh thay thế âm thầm.
+    // Rejects invalid UTF-8 bytes to avoid silent replacement.
     public String decryptUtf8(String vaultCiphertext)
             throws CharacterCodingException {
 
@@ -249,42 +249,42 @@ public class TransitPayloadService {
 }
 ```
 
-Ví dụ tại tầng gọi nghiệp vụ:
+Example at the business calling layer:
 
 ```java
 String encryptedName = transitService.encryptUtf8("Nguyễn An");
-// Lưu encryptedName vào cột TEXT/VARCHAR đủ dài.
+// Store encryptedName in a sufficiently long TEXT/VARCHAR column.
 
 String originalName = transitService.decryptUtf8(encryptedName);
-// originalName.equals("Nguyễn An") là true.
+// originalName.equals("Nguyễn An") is true.
 
 byte[] signature = { 0x00, (byte) 0xFF, 0x10, 0x7F };
 String encryptedBinary = transitService.encryptBytes(signature);
 byte[] restoredSignature = transitService.decryptBytes(encryptedBinary);
-// java.util.Arrays.equals(signature, restoredSignature) là true.
+// java.util.Arrays.equals(signature, restoredSignature) is true.
 ```
 
-Trong ví dụ, `transitService` là instance của `TransitPayloadService` được inject; khóa `customer-pii` đã tồn tại và account của workload được phép gọi `encrypt`/`decrypt`. Với mount khác `transit`, khởi tạo bằng `vaultOperations.opsForTransit("ten-mount")`.
+In the example, `transitService` is an injected instance of `TransitPayloadService`; the `customer-pii` key already exists and the workload account is allowed to call `encrypt`/`decrypt`. For a mount other than `transit`, initialize using `vaultOperations.opsForTransit("mount-name")`.
 
-**Vì sao chọn API nhận `byte[]`?** Các overload tiện lợi `encrypt(String keyName, String plaintext)` và `decrypt(String keyName, String ciphertext)` dùng **charset mặc định** của môi trường Java để đổi `String` ↔ byte. Mã nghiệp vụ cần quy ước UTF-8 nhất quán, do đó dùng overload byte như trên hoặc các value object `Plaintext.of(text, StandardCharsets.UTF_8)`/`Ciphertext.of(ciphertext)` khi phù hợp. Spring Vault nhận và trả **ciphertext theo chuỗi định dạng của Vault**; bạn không cần tự encode/decode Base64 quanh lời gọi `VaultTransitOperations`.
+**Why choose the `byte[]` API?** The convenience overloads `encrypt(String keyName, String plaintext)` and `decrypt(String keyName, String ciphertext)` use the Java environment's **default charset** to convert `String` ↔ bytes. Business code requires a consistent UTF-8 convention, so use the byte overload above or the `Plaintext.of(text, StandardCharsets.UTF_8)`/`Ciphertext.of(ciphertext)` value objects when appropriate. Spring Vault accepts and returns **ciphertext in Vault's formatted string**; you do not need to Base64-encode/decode manually around `VaultTransitOperations` calls.
 
-## 7. Bảo toàn dữ liệu khi lưu, truyền và quay vòng khóa
+## 7. Preserving Data Across Storage, Transport, and Key Rotation
 
-### 7.1. Lưu ciphertext như giá trị opaque
+### 7.1. Storing Ciphertext as an Opaque Value
 
-Có thể lưu ciphertext Vault vào cột `TEXT` hoặc `VARCHAR` phù hợp với kích thước dữ liệu. Không dùng chiều dài cố định giả định cho bản mã: kích thước thay đổi theo dữ liệu đầu vào, thuật toán và thông tin kèm theo. Nếu lưu trong JSON hoặc message queue, truyền toàn chuỗi `vault:vN:...` bằng định dạng chuỗi chuẩn; tránh các phép xử lý như `trim()`, tách dấu `:`, chuyển chữ hoa/thường hoặc giải mã Base64 trên **toàn chuỗi ciphertext**.
+Vault ciphertext can be stored in a `TEXT` or `VARCHAR` column sized appropriately for the data. Do not assume a fixed length for ciphertext: size varies with input data, algorithm, and metadata. If storing in JSON or a message queue, transmit the full `vault:vN:...` string in standard string format; avoid operations like `trim()`, splitting on `:`, case conversion, or Base64-decoding on the **entire ciphertext string**.
 
-Nếu payload là tệp lớn, cân nhắc thiết kế **envelope encryption** với data key của Transit và mã hóa dữ liệu tại ứng dụng/lớp lưu trữ thay vì gửi toàn bộ tệp qua Transit. API HTTP của Vault có giới hạn kích thước request (mặc định được tài liệu nêu là 32 MB, tùy cấu hình listener), chưa kể Base64 làm tăng kích thước. Không tự chia plaintext thành nhiều khối mã hóa rồi ghép ciphertext nếu chưa xác định rõ mô hình bảo mật.
+If the payload is a large file, consider designing **envelope encryption** using a Transit data key and encrypting data in the application/storage layer instead of sending the whole file through Transit. Vault's HTTP API has a request size limit (documented default is 32 MB, depending on listener configuration), plus Base64 adds overhead. Do not split plaintext into blocks and concatenate ciphertexts yourself without a clearly defined security model.
 
-### 7.2. Phân biệt phiên bản khóa và việc rewrap
+### 7.2. Distinguishing Key Versions and Rewrap
 
-Sau khi rotate khóa Transit, ciphertext cũ với `vault:v1:...` vẫn có thể giải mã nếu phiên bản khóa tương ứng còn được Vault cho phép giải mã. Encrypt mới thường sử dụng phiên bản khóa mới, ví dụ `vault:v2:...`. Chức năng **rewrap** chuyển ciphertext sang phiên bản khóa mới mà không cần ứng dụng nhận plaintext; đó là một hành động mật mã khác với việc Base64 encode hoặc đổi định dạng chuỗi.
+After rotating a Transit key, old ciphertexts with `vault:v1:...` can still be decrypted as long as Vault allows decryption with that key version. New encryptions normally use the new key version, such as `vault:v2:...`. The **rewrap** operation transitions ciphertext to the new key version without returning plaintext to the application; that is a cryptographic action distinct from Base64 encoding or string reformatting.
 
-Việc rotate, quyền truy cập `rewrap` và `min_decryption_version` cần được vận hành theo chính sách quản lý khóa; bản thân tiền tố phiên bản khóa chỉ cung cấp metadata, không phải chứng cứ rằng dữ liệu đã được giải mã hay tái mã hóa thành công.
+Rotation, `rewrap` access, and `min_decryption_version` must be operated under key management policies; the key version prefix itself only provides metadata, not proof that data has been successfully decrypted or re-encrypted.
 
-### 7.3. Xác thực workload và phân quyền theo hành động
+### 7.3. Workload Authentication and Action-Level Authorization
 
-Tùy luồng nghiệp vụ, token của workload có thể chỉ cần quyền `update` tại `transit/encrypt/customer-pii`; dịch vụ phải đọc lại dữ liệu gốc mới cần quyền `update` trên `transit/decrypt/customer-pii`. Tránh cấp quyền tạo/xóa/xuất khóa, rotate hoặc giải mã cho mọi workload theo mặc định. Ví dụ policy tối thiểu cho dịch vụ **chỉ ghi dữ liệu mã hóa**:
+Depending on the business flow, a workload's token might only need `update` permission at `transit/encrypt/customer-pii`; only services that must read back original data need `update` on `transit/decrypt/customer-pii`. Avoid granting key create/delete/export, rotate, or decrypt permissions to all workloads by default. Example minimal policy for a service that **only writes encrypted data**:
 
 ```hcl
 path "transit/encrypt/customer-pii" {
@@ -292,26 +292,26 @@ path "transit/encrypt/customer-pii" {
 }
 ```
 
-Ứng dụng sử dụng chính cơ chế xác thực workload và quản lý vòng đời token/session trong Spring Vault; không nhúng token bí mật vào source code, tests, log hoặc ví dụ commit. Transit ciphertext không phải Vault lease, cũng không tự hết hạn chỉ vì token của phiên mã hóa hết hạn. Token còn hợp lệ và ACL thích hợp là điều kiện để gọi các thao tác trên Vault trong tương lai.
+The application uses Spring Vault's own workload authentication and token/session lifecycle management; never embed secret tokens in source code, tests, logs, or committed examples. Transit ciphertext is not a Vault lease and does not expire just because the encryption session's token expires. A valid token and appropriate ACLs are the conditions for calling Vault operations in the future.
 
-## 8. Lỗi thường gặp và cách nhận biết
+## 8. Common Errors and How to Recognize Them
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Transit trả lỗi đầu vào khi encrypt qua REST | `plaintext` là text thô, hex hoặc Base64 không hợp lệ | Chuyển byte gốc sang **Base64 chuẩn** trước khi gửi; với Spring Vault dùng overload byte. |
-| Dữ liệu tiếng Việt bị sai sau decrypt | Encode và decode bằng charset khác nhau | Quy định UTF-8 ở cả hai chiều; cân nhắc từ chối byte UTF-8 không hợp lệ. |
-| Ảnh/PDF khôi phục bị hỏng | Đã chuyển byte tùy ý thành String hoặc chỉnh newline | Giữ `byte[]` từ đầu đến cuối; kiểm tra bằng `Arrays.equals` hoặc checksum. |
-| Decrypt báo ciphertext không hợp lệ | Cắt tiền tố `vault:vN:`, sửa chuỗi, Base64-encode cả ciphertext hoặc dữ liệu hỏng | Lưu/truyền đúng ciphertext gốc; không tự phân tích payload. |
-| Decrypt không thành công sau rotate | Key phiên bản cũ bị vô hiệu hóa cho decrypt hoặc ciphertext bị truyền nhầm sang khóa khác | Kiểm tra key name, policy, `min_decryption_version` và quy trình rotate/rewrap. |
-| Encrypt thành công nhưng decrypt bị cấm | Workload chỉ được cấp quyền encrypt | Xác định rõ vai trò và cấp quyền `decrypt` cho đúng service; xem Vault audit log có kiểm soát. |
-| Hai lần encrypt cùng plaintext cho kết quả khác nhau | Mã hóa có tính ngẫu nhiên/nonce của thuật toán | Đây thường là hành vi mong đợi; xác nhận bằng phép decrypt và đối chiếu byte. |
-| Payload vượt giới hạn HTTP/request | File lớn cộng overhead Base64/JSON | Giới hạn kích thước đầu vào; cân nhắc envelope encryption cho dữ liệu lớn. |
+| Transit returns input error on REST encrypt | `plaintext` is raw text, hex, or invalid Base64 | Convert original bytes to **standard Base64** before sending; in Spring Vault use byte overloads. |
+| Vietnamese data is garbled after decrypt | Different charsets used for encode and decode | Enforce UTF-8 in both directions; consider rejecting invalid UTF-8 bytes. |
+| Recovered image/PDF is corrupted | Arbitrary bytes converted to String or newlines altered | Keep `byte[]` end-to-end; verify with `Arrays.equals` or checksums. |
+| Decrypt reports invalid ciphertext | Stripped `vault:vN:` prefix, modified string, double-Base64-encoded ciphertext, or corrupted data | Store/transmit exact original ciphertext; do not parse payload yourself. |
+| Decrypt fails after rotation | Old key version disabled for decrypt or ciphertext sent to wrong key | Check key name, policy, `min_decryption_version`, and rotate/rewrap workflow. |
+| Encrypt succeeds but decrypt is forbidden | Workload only granted encrypt permission | Clarify roles and grant `decrypt` to the proper service; inspect Vault audit logs under access control. |
+| Two encryptions of same plaintext yield different outputs | Randomized encryption / nonce per algorithm | Expected behavior; verify via decrypt and byte comparison. |
+| Payload exceeds HTTP/request limit | Large file plus Base64/JSON overhead | Enforce input size limits; consider envelope encryption for large data. |
 
-Lỗi HTTP `403` thường gợi ý thiếu quyền hoặc token không hợp lệ; lỗi `400` thường liên quan payload/định dạng/tham số. Cần xem mã trạng thái và thông tin lỗi thực tế thay vì suy luận chỉ từ một triệu chứng. Không in request plaintext, ciphertext đầy đủ, token hoặc khóa ra log khi debug; ưu tiên mã lỗi, loại thao tác, key alias đã được phép công khai, correlation ID và độ dài payload. Theo dõi latency, tỷ lệ lỗi và Vault audit theo chính sách an toàn dữ liệu.
+HTTP `403` errors usually indicate missing permissions or an invalid token; `400` errors usually relate to payload/format/parameters. Inspect actual status codes and error details instead of inferring from a single symptom. Do not print plaintext requests, full ciphertexts, tokens, or keys to logs while debugging; prefer error codes, operation type, publicly safe key aliases, correlation IDs, and payload lengths. Monitor latency, error rates, and Vault audits per data security policy.
 
-## 9. Kiểm thử round-trip và các trường hợp biên
+## 9. Round-Trip Testing and Edge Cases
 
-Khi có môi trường Vault thử nghiệm với khóa `customer-pii` và policy phù hợp, kiểm thử bản chất dữ liệu bằng phép đối chiếu **byte trước và sau decrypt**. Không assert rằng ciphertext phải giống một chuỗi cố định hoặc rằng hai lần encrypt cùng đầu vào trả về cùng ciphertext.
+When you have a test Vault environment with the `customer-pii` key and appropriate policies, test data integrity by comparing **bytes before and after decryption**. Do not assert that ciphertext must match a fixed string or that two encryptions of the same input return the same ciphertext.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -319,7 +319,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
-// Ví dụ ý tưởng kiểm thử tích hợp, giả sử đã inject transitService.
+// Example integration test idea, assuming transitService is injected.
 @Test
 void transitPreservesVietnameseUtf8() throws Exception {
     String source = "Dữ liệu 🔐 có dấu\nvà xuống dòng";
@@ -339,25 +339,25 @@ void transitPreservesArbitraryBinaryBytes() {
 }
 ```
 
-Các trường hợp nên bao phủ thêm: đầu vào có byte `0x00`, dấu xuống dòng `\r\n`/`\n`, ký tự tổ hợp Unicode, nhiều byte UTF-8, payload gần giới hạn kích thước ứng dụng, ciphertext hỏng, sai tên khóa, mất quyền `decrypt`, key đã rotate và context thiếu/sai với khóa dẫn xuất. Đối với văn bản, Unicode normalization có thể tạo hai dãy byte khác nhau trông giống nhau; chỉ chuẩn hóa nếu đã có **quy ước nghiệp vụ rõ ràng** và áp dụng đồng nhất trước khi mã hóa.
+Additional edge cases to cover: inputs containing `0x00` bytes, `\r\n`/`\n` line endings, Unicode combining characters, multi-byte UTF-8, payloads near application size limits, corrupted ciphertext, wrong key name, missing `decrypt` permission, rotated keys, and missing/wrong context on derived keys. For text, Unicode normalization can produce two different byte sequences that look identical; normalize only when there is an **explicit business convention** and apply it consistently before encryption.
 
-Có thể kiểm tra charset/Base64 ở unit test thuần Java mà không cần Vault. Kiểm thử thật của `VaultTransitOperations` nên chạy với môi trường Vault cô lập (ví dụ Dev/Testcontainers hoặc Vault thử nghiệm do tổ chức quản lý) để xác nhận auth, ACL, key và phản hồi HTTP. Tuyệt đối không dùng khóa sản xuất và dữ liệu khách hàng thật làm bộ mẫu thử.
+Charset/Base64 logic can be tested in pure Java unit tests without Vault. Real testing of `VaultTransitOperations` should run against an isolated Vault environment (e.g., Dev/Testcontainers or an organization-managed test Vault) to verify auth, ACLs, keys, and HTTP responses. Never use production keys and real customer data as test fixtures.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Vì sao chuỗi `aGVsbG8=` không được coi là đã mã hóa bảo mật?
-2. Khi Vault HTTP API trả `data.plaintext` sau decrypt, giá trị đó đại diện cho gì?
-3. Điều gì có thể xảy ra nếu dùng `new String(bytes, UTF_8)` với byte ảnh hoặc khóa ngẫu nhiên?
-4. Vì sao không nên loại bỏ phần `vault:v2:` để chỉ lưu đoạn Base64 phía sau?
-5. Nếu một service chỉ có quyền `transit/encrypt/...`, tại sao nó không thể đọc lại plaintext từ ciphertext đã lưu?
-6. Nên kiểm thử điều kiện nào để chứng minh vòng đi về đúng với tiếng Việt và dữ liệu nhị phân?
+1. Why is the string `aGVsbG8=` not considered securely encrypted?
+2. When the Vault HTTP API returns `data.plaintext` after decrypt, what does that value represent?
+3. What can happen if you use `new String(bytes, UTF_8)` with image bytes or a random key?
+4. Why should you not strip `vault:v2:` to store only the Base64 segment behind it?
+5. If a service only has `transit/encrypt/...` permission, why can it not read back plaintext from stored ciphertext?
+6. What conditions should be tested to prove a correct round-trip for Vietnamese text and binary data?
 
-**Gợi ý trả lời:** (1) Base64 đảo ngược được, không cần khóa; (2) Base64 của byte gốc; (3) có thể thay thế byte lỗi charset và làm hỏng dữ liệu; (4) mất định dạng/phiên bản khóa mà Vault cần để giải mã; (5) quyền encrypt không mặc nhiên trao quyền decrypt; (6) đối chiếu nội dung và mảng byte sau giải mã, gồm Unicode, byte không phải UTF-8 và ký tự điều khiển.
+**Answer hints:** (1) Base64 is reversible without any key; (2) Base64 of the original bytes; (3) invalid charset bytes may be replaced and corrupt the data; (4) loses format/key-version info Vault needs to decrypt; (5) encrypt permission does not implicitly grant decrypt permission; (6) compare content and byte arrays after decryption, including Unicode, non-UTF-8 bytes, and control characters.
 
-## Tài liệu tham khảo
+## References
 
-- [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit): luồng encrypt/decrypt, định dạng `vault:vN:...`, rotate/rewrap và trách nhiệm lưu ciphertext.
-- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): định dạng `plaintext` Base64, `ciphertext`, `context` và giới hạn request.
-- [Spring Vault — Transit backend](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): thao tác Transit qua Spring Vault.
-- [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): overload nhận `String`, `byte[]` và value object.
-- [Spring Vault — Plaintext API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Plaintext.html): biểu diễn plaintext an toàn nhị phân bằng `byte[]`.
+- [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit): encrypt/decrypt flows, `vault:vN:...` format, rotate/rewrap, and ciphertext storage responsibility.
+- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): Base64 `plaintext`, `ciphertext`, `context` format, and request limits.
+- [Spring Vault — Transit backend](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): Transit operations via Spring Vault.
+- [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): overloads accepting `String`, `byte[]`, and value objects.
+- [Spring Vault — Plaintext API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Plaintext.html): binary-safe plaintext representation using `byte[]`.

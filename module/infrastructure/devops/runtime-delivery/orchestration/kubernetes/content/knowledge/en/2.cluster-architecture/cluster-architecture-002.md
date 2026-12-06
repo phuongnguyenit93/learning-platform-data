@@ -1,56 +1,56 @@
-# etcd và dữ liệu trạng thái của control plane
+# etcd and Control Plane State Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích etcd lưu gì, vì sao Kubernetes cần một kho dữ liệu trạng thái bền vững và thành phần nào được phép trao đổi trực tiếp với etcd.
-- Theo dõi hành trình từ một thay đổi khai báo bằng Kubernetes API đến khi các controller, scheduler và kubelet đưa hệ thống về trạng thái mong muốn.
-- Phân biệt trạng thái mong muốn, trạng thái quan sát được, lịch sử thay đổi và trạng thái thực tế của tiến trình trên node.
-- Tính quorum, lý giải ảnh hưởng của việc mất thành viên etcd hoặc mất kết nối mạng lên khả năng vận hành cluster.
-- Biết các nguyên tắc cơ bản về bảo vệ, giám sát, sao lưu và khôi phục etcd; kiểm tra trạng thái qua các giao diện Kubernetes an toàn.
+- Explain what etcd stores, why Kubernetes needs a durable state store, and which components are permitted to communicate directly with etcd.
+- Trace the journey from a declarative change via the Kubernetes API until controllers, the scheduler, and the kubelet bring the system to the desired state.
+- Distinguish desired state, observed state, change history, and actual process state on nodes.
+- Calculate quorum and explain the impact of losing etcd members or network connectivity on cluster operations.
+- Know fundamental principles for securing, monitoring, backing up, and restoring etcd, and inspect status through safe Kubernetes interfaces.
 
-## 1. etcd đứng ở đâu trong kiến trúc Kubernetes?
+## 1. Where does etcd sit in Kubernetes architecture?
 
-**etcd** là kho dữ liệu khóa–giá trị phân tán, nhất quán, có khả năng lưu bền vững. Trong Kubernetes, đây là nơi lưu trạng thái được ghi nhận của phần lớn đối tượng API: Deployment, Pod, Service, ConfigMap, Secret, Node, Role, RoleBinding, Lease, các đối tượng tùy biến (custom resources), v.v.
+**etcd** is a distributed, consistent, durable key-value data store. In Kubernetes, it stores the persisted state of most API objects: Deployment, Pod, Service, ConfigMap, Secret, Node, Role, RoleBinding, Lease, custom resources, etc.
 
-Kubernetes vận hành theo mô hình **trạng thái mong muốn (desired state)**: người dùng khai báo hệ thống cần có gì, các thành phần control plane quan sát trạng thái hiện tại rồi liên tục thực hiện những thay đổi cần thiết để tiến gần cấu hình đã khai báo. etcd cung cấp bộ nhớ bền vững cho vòng lặp điều phối ấy.
+Kubernetes operates on a **desired state** model: users declare what the system should have, and control plane components observe the current state and continuously make the necessary changes to converge toward the declared configuration. etcd provides durable memory for that reconciliation loop.
 
 ~~~mermaid
 flowchart TB
-    Client["kubectl / CI-CD / người dùng / operator"]
-    API["kube-apiserver<br/>xác thực, phân quyền, kiểm tra, cung cấp API"]
-    ETCD[("Cụm etcd<br/>dữ liệu đối tượng API bền vững")]
+    Client["kubectl / CI-CD / users / operators"]
+    API["kube-apiserver<br/>authentication, authorization, validation, API serving"]
+    ETCD[("etcd cluster<br/>durable API object data")]
     CM["kube-controller-manager<br/>reconcile"]
-    SCHED["kube-scheduler<br/>chọn node"]
-    KUBE["kubelet trên các node<br/>thực thi và báo trạng thái"]
+    SCHED["kube-scheduler<br/>node selection"]
+    KUBE["kubelet on nodes<br/>execution and status reporting"]
 
     Client <-->|"HTTPS Kubernetes API"| API
     CM <-->|"LIST / WATCH / UPDATE"| API
     SCHED <-->|"WATCH / BIND"| API
     KUBE <-->|"WATCH / STATUS"| API
-    API <-->|"giao tiếp lưu trữ được cấu hình"| ETCD
+    API <-->|"configured storage communication"| ETCD
 ~~~
 
-Điểm mấu chốt: **kube-apiserver là cổng truy cập dữ liệu trạng thái cho các thành phần Kubernetes**. Controller, scheduler, kubelet và ứng dụng quản trị gọi Kubernetes API; thông thường chúng **không truy cập etcd trực tiếp**. kube-apiserver có lớp cache và cơ chế phục vụ yêu cầu đọc, vì vậy không phải mọi lệnh đọc API đều tương ứng với một lần đọc thẳng xuống etcd.
+Key takeaway: **kube-apiserver is the state data access gateway for Kubernetes components**. Controllers, the scheduler, kubelets, and management applications call the Kubernetes API; normally they **do not access etcd directly**. kube-apiserver has caching layers and read-serving mechanisms, so not every API read corresponds to a direct read from etcd.
 
-### etcd lưu gì và không lưu gì?
+### What does etcd store and what does it not store?
 
-| Loại thông tin | Có trong trạng thái Kubernetes được lưu qua API? | Ý nghĩa |
+| Information type | Included in Kubernetes state stored via API? | Meaning |
 |---|---|---|
-| Deployment: số replica mong muốn, image, chiến lược rollout | Có | Phần khai báo trong *spec*. |
-| Pod: định nghĩa Pod, node được gán, điều kiện và trạng thái container đã được báo cáo | Có | Pod là đối tượng API; *status* là lần quan sát gần nhất, có thể trễ so với thực tế. |
-| Service, EndpointSlice, ConfigMap, Secret | Có | Cấu hình mạng, endpoint và dữ liệu cấu hình do Kubernetes quản lý. |
-| Node, Namespace, RBAC, CRD và custom resources | Có | Thông tin và chính sách của cluster thể hiện dưới dạng đối tượng API. |
-| Lease | Có | Ví dụ phục vụ phối hợp và bầu chọn leader của các thành phần. |
-| Log ứng dụng, chỉ số Prometheus, nội dung dữ liệu trong PersistentVolume | Không phải dữ liệu lưu mặc định trong etcd | Các dữ liệu này thuộc hệ thống log/metrics/storage tương ứng. |
-| Tiến trình container đang chạy, bộ nhớ tiến trình, scheduler cache | Không | Đó là trạng thái thực tế hoặc trạng thái tạm thời của từng thành phần. |
+| Deployment: desired replica count, image, rollout strategy | Yes | Declared part in *spec*. |
+| Pod: Pod definition, assigned node, conditions, and reported container status | Yes | Pod is an API object; *status* is the latest observation and may lag behind reality. |
+| Service, EndpointSlice, ConfigMap, Secret | Yes | Network configuration, endpoints, and configuration data managed by Kubernetes. |
+| Node, Namespace, RBAC, CRDs, and custom resources | Yes | Cluster information and policies represented as API objects. |
+| Lease | Yes | Used, for example, for component coordination and leader election. |
+| Application logs, Prometheus metrics, data contents inside a PersistentVolume | Not stored in etcd by default | These data belong to their respective logging/metrics/storage systems. |
+| Running container processes, process memory, scheduler cache | No | Those are actual runtime state or ephemeral component state. |
 
-Không nên hiểu rằng etcd lưu *mọi thứ* trong cluster. etcd lưu trạng thái **được phản ánh thành đối tượng Kubernetes API**; các hoạt động bên ngoài API, như nội dung ổ đĩa của một cơ sở dữ liệu trong Pod, nằm ở nơi khác.
+Do not assume etcd stores *everything* in the cluster. etcd stores state **reflected as Kubernetes API objects**; activity outside the API, such as disk contents of a database inside a Pod, lives elsewhere.
 
-## 2. Từ thay đổi khai báo đến trạng thái hội tụ
+## 2. From declarative change to converged state
 
-Giả sử một Deployment tên *web* yêu cầu ba Pod. Người vận hành áp dụng tài nguyên sau:
+Suppose a Deployment named *web* requests three Pods. An operator applies the following resource:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -75,14 +75,14 @@ spec:
             - containerPort: 80
 ~~~
 
-Chuỗi xử lý được đơn giản hóa như sau:
+The simplified processing chain is as follows:
 
-1. Người vận hành dùng *kubectl apply* để gửi yêu cầu tới kube-apiserver. API server thực hiện xác thực, phân quyền, admission và kiểm tra tính hợp lệ trước khi ghi thay đổi.
-2. Trạng thái Deployment đã chấp nhận được lưu bền vững vào etcd. API server có thể thông báo thay đổi tới các client đang theo dõi qua cơ chế *watch*.
-3. Deployment controller quan sát Deployment và tạo/cập nhật ReplicaSet qua API. ReplicaSet controller tạo số đối tượng Pod cần thiết, cũng thông qua API.
-4. Scheduler theo dõi những Pod chưa được gán node, lựa chọn node phù hợp rồi ghi quyết định gán qua API.
-5. Kubelet của node được chọn nhận thông tin Pod, làm việc với container runtime để chạy container và cập nhật trạng thái Pod qua API.
-6. Các controller tiếp tục đối chiếu *spec* với *status* và những đối tượng liên quan. Nếu Pod lỗi hoặc bị xóa, hệ thống cố gắng tạo lại để đáp ứng yêu cầu ba replica, tùy các ràng buộc tài nguyên và chính sách.
+1. The operator uses *kubectl apply* to send a request to kube-apiserver. The API server performs authentication, authorization, admission, and validation before writing the change.
+2. The accepted Deployment state is persisted durably in etcd. The API server can notify watching clients via the *watch* mechanism.
+3. The Deployment controller observes the Deployment and creates/updates a ReplicaSet through the API. The ReplicaSet controller creates the required Pod objects, also through the API.
+4. The scheduler watches unassigned Pods, selects suitable nodes, and writes the binding decision via the API.
+5. The kubelet on each chosen node receives the Pod specification, works with the container runtime to run containers, and updates Pod status via the API.
+6. Controllers continue comparing *spec* against *status* and related objects. If a Pod fails or is deleted, the system attempts to recreate one to satisfy the three-replica requirement, subject to resource constraints and policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -94,39 +94,39 @@ sequenceDiagram
     participant K as Kubelet
 
     U->>A: Apply Deployment (replicas=3)
-    A->>E: Ghi trạng thái Deployment
-    E-->>A: Xác nhận ghi thành công
-    A-->>U: Phản hồi API
-    A-->>C: Watch: Deployment thay đổi
-    C->>A: Tạo ReplicaSet / Pods
-    A->>E: Ghi các đối tượng mới
-    A-->>S: Watch: Pods chưa gán node
-    S->>A: Gán Pod vào node
-    A-->>K: Watch: Pod được gán
-    K->>K: Khởi chạy container
-    K->>A: Cập nhật trạng thái Pod
-    A->>E: Lưu trạng thái đã báo cáo
+    A->>E: Persist Deployment state
+    E-->>A: Write confirmed
+    A-->>U: API response
+    A-->>C: Watch: Deployment changed
+    C->>A: Create ReplicaSet / Pods
+    A->>E: Persist new objects
+    A-->>S: Watch: Unassigned Pods
+    S->>A: Bind Pod to node
+    A-->>K: Watch: Pod assigned
+    K->>K: Start container
+    K->>A: Update Pod status
+    A->>E: Persist reported status
 ~~~
 
-**Phân biệt *spec* và *status*:**
+**Distinguishing *spec* and *status*:**
 
-- *spec* diễn tả trạng thái người dùng hoặc controller mong muốn, ví dụ *spec.replicas = 3*.
-- *status* diễn tả trạng thái do các thành phần quan sát và báo cáo, ví dụ *status.readyReplicas = 2*.
-- Trạng thái thực tế ở node có thể đã thay đổi nhưng *status* chưa kịp cập nhật do độ trễ mạng, lỗi API hoặc nhịp đồng bộ.
+- *spec* describes the state desired by a user or controller, e.g., *spec.replicas = 3*.
+- *status* describes the state observed and reported by components, e.g., *status.readyReplicas = 2*.
+- Actual state on a node may have changed while *status* has not yet updated due to network latency, API errors, or sync cadence.
 
-Nếu có ba Pod được yêu cầu nhưng chỉ hai Pod Ready, etcd vẫn có thể đang lưu cấu hình mong muốn là ba và trạng thái được báo gần nhất là hai. etcd **không tự tạo Pod**; các controller và kubelet mới là nơi thực thi quy trình điều phối.
+If three Pods are requested but only two Pods are Ready, etcd may still store the desired configuration of three and the latest reported status of two. etcd **does not create Pods itself**; controllers and the kubelet execute the orchestration process.
 
-## 3. etcd đảm bảo nhất quán thế nào?
+## 3. How does etcd ensure consistency?
 
-Một cụm etcd gồm nhiều **member**. etcd sử dụng thuật toán đồng thuận **Raft** để chọn leader và sao chép các thay đổi giữa thành viên. Một bản ghi chỉ được coi là đã cam kết khi được đa số thành viên của cụm chấp thuận (*quorum*). Cơ chế này cho phép các bản ghi đã cam kết không bị chia thành hai lịch sử hợp lệ khác nhau trong tình huống phân vùng mạng.
+An etcd cluster consists of multiple **members**. etcd uses the **Raft** consensus algorithm to elect a leader and replicate changes across members. An entry is considered committed only once approved by a majority of cluster members (*quorum*). This mechanism prevents committed entries from diverging into two valid conflicting histories during network partitions.
 
-Công thức quorum đối với cụm gồm *N* thành viên:
+Quorum formula for a cluster of *N* members:
 
 \[
 \mathrm{quorum} = \left\lfloor\frac{N}{2}\right\rfloor + 1
 \]
 
-| Số member | Quorum ghi | Số member có thể mất mà vẫn giữ quorum |
+| Member count | Write quorum | Members that can be lost while retaining quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -135,67 +135,67 @@ Công thức quorum đối với cụm gồm *N* thành viên:
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Vì vậy, thường chọn **3 hoặc 5 member** để cân bằng khả năng chịu lỗi với chi phí vận hành. Tăng từ 3 lên 4 member không tăng số lỗi đồng thời mà cụm có thể chịu; tăng member còn làm tăng chi phí đồng thuận. Một member thường có thư mục dữ liệu riêng và cần được bố trí trên các failure domain phù hợp, tránh để tất cả cùng mất điện hoặc mất kết nối.
+Therefore, **3 or 5 members** are typically chosen to balance fault tolerance against operational overhead. Increasing from 3 to 4 members does not increase the number of simultaneous failures the cluster can tolerate; adding members also increases consensus overhead. Each member typically has its own data directory and should be placed across appropriate failure domains so they do not all lose power or connectivity together.
 
-Ví dụ với cụm ba member A, B, C:
+Example with a three-member cluster A, B, C:
 
-- A mất kết nối, B và C vẫn liên lạc được: hai member tạo quorum; cụm tiếp tục chấp nhận ghi sau khi có leader.
-- A liên lạc được với B nhưng C cô lập: nhóm A+B vẫn đủ quorum, nhóm C không được tự chấp nhận ghi.
-- Chỉ còn A hoạt động: không có quorum; các yêu cầu cần đọc/ghi trạng thái nhất quán có thể lỗi hoặc treo chờ. Những Pod đang chạy trên node **không tự động dừng ngay**, nhưng việc tạo mới, cập nhật và điều phối workload sẽ bị ảnh hưởng.
+- A loses connectivity, while B and C can still communicate: two members form a quorum; the cluster continues accepting writes once a leader is present.
+- A can reach B, while C is isolated: group A+B retains quorum, while C cannot accept writes on its own.
+- Only A remains active: no quorum; requests needing consistent state reads/writes may fail or hang waiting. Running Pods on nodes **do not immediately stop**, but creating, updating, and scheduling workloads will be impacted.
 
-Mất leader có thể kích hoạt bầu chọn leader mới và gây gián đoạn ngắn. Nếu nhiều kube-apiserver cùng sử dụng một cụm etcd, việc tăng số API server **không thay thế** yêu cầu duy trì quorum của etcd.
+Losing the leader can trigger a new leader election and cause a brief disruption. When multiple kube-apiserver instances share one etcd cluster, scaling up the number of API servers **does not replace** the requirement to maintain etcd quorum.
 
-### Watch, revision và compaction
+### Watch, revision, and compaction
 
-etcd duy trì revision để nhận biết thay đổi và cho phép theo dõi các sự kiện khóa–giá trị. Kubernetes xây dựng các thao tác **LIST/WATCH** lên cơ chế lưu trữ của control plane để client đồng bộ dữ liệu hiệu quả.
+etcd maintains revisions to track changes and enable watching key-value events. Kubernetes builds **LIST/WATCH** operations on top of the control plane's storage layer so clients can synchronize data efficiently.
 
-- API trả về *metadata.resourceVersion* cho đối tượng/danh sách, dùng khi đồng bộ LIST và WATCH. Trong ứng dụng Kubernetes, hãy coi *resourceVersion* là **giá trị opaque** theo hợp đồng Kubernetes API; đừng tự cộng, trừ hoặc suy ra thứ tự giữa các loại tài nguyên.
-- Controller thường LIST trạng thái ban đầu, sau đó WATCH các thay đổi. Nếu lịch sử cần theo dõi đã bị thu gọn (*compaction*) và API báo resource version quá cũ, client cần LIST lại rồi thiết lập WATCH mới theo cách mà client library khuyến nghị.
-- etcd compaction loại bỏ các revision lịch sử không còn cần thiết cho truy vấn cũ; *defragmentation* là thao tác khác, dùng để thu hồi không gian tập tin cơ sở dữ liệu sau khi dữ liệu đã được loại bỏ. Cả hai đều cần chính sách vận hành phù hợp.
+- The API returns *metadata.resourceVersion* for objects/lists, used to coordinate LIST and WATCH. In Kubernetes applications, treat *resourceVersion* as an **opaque value** per the Kubernetes API contract; do not add, subtract, or infer ordering across different resource types.
+- Controllers typically LIST initial state, then WATCH changes. If the history needed for watching has been compacted (*compaction*) and the API reports the resource version is too old, the client must re-LIST and establish a new WATCH as recommended by client libraries.
+- etcd compaction removes historical revisions no longer needed for older queries; *defragmentation* is a separate operation used to reclaim database file space after data has been removed. Both require proper operational policies.
 
-Không nên xây dựng logic ứng dụng dựa trên đường dẫn khóa nội bộ trong etcd (chẳng hạn các khóa lịch sử dưới tiền tố */registry/*) hoặc dựa vào biểu diễn nhị phân của đối tượng. Đây là chi tiết lưu trữ nội bộ, không phải giao diện tương thích công khai của Kubernetes.
+Do not build application logic around internal etcd key paths (such as historical keys under the */registry/* prefix) or the binary encoding of objects. Those are internal storage details, not a stable public Kubernetes interface.
 
-## 4. Triển khai etcd trong control plane có tính sẵn sàng cao
+## 4. Deploying etcd in a high-availability control plane
 
-Kubernetes có thể dùng các bố trí khác nhau:
+Kubernetes can use different layouts:
 
-| Mô hình | Bố trí | Cân nhắc |
+| Model | Layout | Considerations |
 |---|---|---|
-| **Stacked etcd** | etcd chạy trên cùng các máy control-plane; thường gặp với cụm do kubeadm triển khai. | Gọn và ít máy hơn, nhưng một máy hỏng có thể làm mất đồng thời một API server và một member etcd. |
-| **External etcd** | Cụm etcd chạy trên các máy/VM tách khỏi các control-plane node. | Tách failure domain và tài nguyên tốt hơn; cần quản lý thêm mạng, TLS, sao lưu và vòng đời etcd. |
-| **Managed control plane** | Nhà cung cấp quản lý API server và kho trạng thái phía sau. | Giao diện Kubernetes API vẫn là nơi thao tác; khả năng xem member, snapshot và khôi phục phụ thuộc dịch vụ. |
+| **Stacked etcd** | etcd runs on the same control-plane machines; common with clusters deployed via kubeadm. | Compact and requires fewer machines, but losing one machine simultaneously loses an API server and an etcd member. |
+| **External etcd** | The etcd cluster runs on machines/VMs separated from control-plane nodes. | Better separation of failure domains and resources; requires managing additional networking, TLS, backups, and etcd lifecycle. |
+| **Managed control plane** | The provider manages the API server and backing state store. | The Kubernetes API remains the interface; visibility into members, snapshots, and restores depends on the service. |
 
-Số replica của kube-apiserver, số member etcd và số worker node phục vụ **những mục tiêu khác nhau**. Một cluster có ba kube-apiserver không nhất thiết có ba etcd member, và việc có nhiều worker không giúp etcd giữ quorum.
+The number of kube-apiserver replicas, the number of etcd members, and the number of worker nodes serve **different purposes**. A cluster with three kube-apiserver instances does not necessarily have three etcd members, and adding more workers does not help etcd maintain quorum.
 
-Trong kubeadm, etcd có thể chạy dưới dạng static Pod trên control-plane node; không nên suy rộng mô hình này sang mọi bản phân phối Kubernetes.
+In kubeadm, etcd can run as static Pods on control-plane nodes; do not generalize this pattern to every Kubernetes distribution.
 
-## 5. Bảo mật: etcd chứa dữ liệu nhạy cảm
+## 5. Security: etcd holds sensitive data
 
-etcd có thể chứa Secret và thông tin cấu hình hệ thống, nên người có quyền truy cập trực tiếp vào dữ liệu etcd có thể vượt qua các lớp kiểm soát vốn được áp dụng ở Kubernetes API.
+etcd can hold Secrets and system configuration data, so anyone with direct access to etcd data could bypass controls enforced at the Kubernetes API.
 
-1. **Giới hạn truy cập mạng.** Chỉ những thành phần được cấp quyền mới giao tiếp tới cổng client etcd (thường là TCP 2379) và cổng giao tiếp giữa member (thường là TCP 2380). Các cổng có thể khác nếu cấu hình thay đổi; không công bố chúng ra Internet.
-2. **Bảo vệ kết nối và danh tính.** Dùng TLS, thường là mutual TLS (mTLS) cho client và peer; quản lý chứng thư và khóa riêng theo nguyên tắc đặc quyền tối thiểu.
-3. **Phân biệt hai lớp phân quyền.** RBAC của Kubernetes áp dụng khi gọi kube-apiserver; nó **không** tự động kiểm soát người truy cập thẳng vào etcd. etcd cần biện pháp bảo vệ riêng.
-4. **Mã hóa dữ liệu khi lưu.** Secret không nên được mặc định xem là đã mã hóa trong etcd: cần kiểm tra chính sách **encryption at rest** của API server/nhà cung cấp. Trong cluster tự quản, có thể cấu hình EncryptionConfiguration với nhà cung cấp mã hóa phù hợp; đồng thời bảo vệ khóa mã hóa, ổ đĩa và bản sao lưu.
-5. **Kiểm soát bản sao lưu.** Snapshot chứa dữ liệu trạng thái nhạy cảm; mã hóa, giới hạn truy cập, giữ bản sao ở nơi độc lập và kiểm tra khả năng phục hồi.
+1. **Restrict network access.** Only authorized components should communicate with the etcd client port (commonly TCP 2379) and peer communication port (commonly TCP 2380). Ports may differ if reconfigured; never expose them to the Internet.
+2. **Protect connections and identity.** Use TLS, typically mutual TLS (mTLS) for clients and peers; manage certificates and private keys under least-privilege principles.
+3. **Distinguish the two authorization layers.** Kubernetes RBAC applies when calling kube-apiserver; it **does not** automatically control users accessing etcd directly. etcd needs its own protections.
+4. **Encrypt data at rest.** Do not assume Secrets are automatically encrypted in etcd: verify the API server/provider's **encryption at rest** policy. In self-managed clusters, EncryptionConfiguration can be configured with an appropriate encryption provider; also protect encryption keys, disks, and backups.
+5. **Control backups.** Snapshots contain sensitive state data; encrypt them, restrict access, keep copies in an independent location, and test restorability.
 
-**Không chỉnh sửa trực tiếp các khóa Kubernetes trong etcd** bằng lệnh ghi thô. Việc đó có thể phá vỡ bất biến của API, bỏ qua admission/RBAC và tạo trạng thái không nhất quán đối với controller. Quản lý tài nguyên Kubernetes qua kube-apiserver.
+**Never directly modify Kubernetes keys in etcd** using raw write commands. Doing so can break API invariants, bypass admission/RBAC, and create inconsistent state for controllers. Manage Kubernetes resources through kube-apiserver.
 
-## 6. Sao lưu, khôi phục và vận hành an toàn
+## 6. Backups, restoration, and safe operations
 
-Mất quorum tạm thời khác với **mất vĩnh viễn dữ liệu trạng thái**. Quorum giúp giữ nhất quán và tiếp tục hoạt động khi còn đa số thành viên; **quorum không thay cho backup** nếu dữ liệu bị xóa nhầm, hỏng hàng loạt, ransomware hoặc cần khôi phục về một thời điểm trước đó.
+Temporary loss of quorum is different from **permanent loss of state data**. Quorum preserves consistency and availability while a majority of members remain; **quorum does not replace backups** in case of accidental deletion, mass corruption, ransomware, or point-in-time recovery.
 
-### Quy trình sao lưu điển hình
+### Typical backup workflow
 
-1. Xác định mô hình triển khai và đường dẫn chứng thư qua tài liệu của cụm thực tế. Bảo đảm có quyền thích hợp nhưng hạn chế tối đa việc phân phối khóa riêng.
-2. Tạo snapshot nhất quán qua API bảo trì của etcd, ví dụ *etcdctl snapshot save* với chứng thư client hợp lệ. Tên endpoint, chứng thư và vị trí lưu tùy hệ thống.
-3. Kiểm tra metadata và tính sử dụng được của snapshot bằng công cụ tương ứng phiên bản etcd (ví dụ *etcdutl snapshot status* ở các phiên bản hỗ trợ).
-4. Lưu snapshot ở nơi tách biệt, mã hóa và thử diễn tập khôi phục trên môi trường riêng. Ghi lại thời điểm snapshot, phiên bản etcd/Kubernetes và quy trình tái tạo control plane.
+1. Identify the deployment model and certificate paths from the actual cluster documentation. Ensure appropriate permissions while minimizing distribution of private keys.
+2. Take a consistent snapshot via the etcd maintenance API, e.g., *etcdctl snapshot save* with valid client certificates. Endpoints, certificates, and output locations vary by system.
+3. Verify snapshot metadata and usability with the tool matching your etcd version (e.g., *etcdutl snapshot status* on supported versions).
+4. Store snapshots in a separate location, encrypt them, and rehearse restoration in an isolated environment. Record snapshot timestamps, etcd/Kubernetes versions, and control plane rebuild procedures.
 
-Ví dụ minh họa cho môi trường đã cấp sẵn công cụ và chứng thư (thay các đường dẫn theo cấu hình thực, không chạy nguyên xi trên production):
+Illustrative example for an environment with tools and certificates already provisioned (replace paths to match real configuration; do not run verbatim in production):
 
 ~~~bash
-# Snapshot nhất quán từ một endpoint etcd đang hoạt động
+# Consistent snapshot from a live etcd endpoint
 etcdctl \
   --endpoints=https://127.0.0.1:2379 \
   --cacert=/path/to/ca.crt \
@@ -203,58 +203,58 @@ etcdctl \
   --key=/path/to/client.key \
   snapshot save snapshot.db
 
-# Kiểm tra snapshot bằng etcdutl nếu phiên bản đang dùng hỗ trợ
+# Verify snapshot with etcdutl if supported by your version
 etcdutl snapshot status snapshot.db --write-out=table
 ~~~
 
-Việc copy tùy tiện thư mục dữ liệu của etcd khi server đang chạy **không tương đương** một snapshot nhất quán. Khôi phục disaster recovery là thao tác có khả năng thay thế trạng thái toàn cluster; thường cần dừng hoặc cách ly các tiến trình liên quan, khôi phục snapshot vào các data directory phù hợp, tái lập cấu hình member/cluster, xử lý revision và khởi động control plane theo runbook của đúng bản phân phối. **Không khôi phục trực tiếp lên cluster đang hoạt động chỉ để thử lệnh.**
+Arbitrarily copying the etcd data directory while the server is running is **not equivalent** to a consistent snapshot. Disaster recovery restoration is an operation capable of replacing entire cluster state; it typically requires stopping or isolating related processes, restoring the snapshot into appropriate data directories, re-establishing member/cluster configuration, handling revisions, and starting the control plane according to your distribution's runbook. **Do not restore directly onto a live cluster just to test commands.**
 
-### Cần giám sát tín hiệu nào?
+### Which signals should be monitored?
 
-| Tín hiệu | Vì sao quan trọng | Hướng kiểm tra |
+| Signal | Why it matters | What to check |
 |---|---|---|
-| Khả năng đạt quorum và tần suất bầu chọn leader | Mất quorum chặn các cập nhật trạng thái; bầu chọn liên tục gây chập chờn. | Member health, log etcd, sự cố mạng giữa các member. |
-| Độ trễ fsync/commit của ổ lưu trữ | etcd nhạy với độ trễ ghi đĩa; đĩa chậm làm tăng thời gian phản hồi API. | Metrics etcd, độ trễ disk I/O và dung lượng. |
-| Kích thước database, quota backend, cảnh báo *NOSPACE* | Hết quota có thể ngăn ghi dù node còn dung lượng hệ thống. | Metrics/alarm etcd, chính sách compaction và defragmentation có kiểm soát. |
-| Độ trễ và lỗi của kube-apiserver tới etcd | Đánh giá tác động trực tiếp lên yêu cầu Kubernetes API. | Log, metric API server và kiểm tra kết nối/TLS. |
-| Tuổi snapshot và kết quả diễn tập restore | Backup không kiểm thử chưa chứng minh được khả năng khôi phục. | Lịch sử snapshot, checksum, restore test trên môi trường cách ly. |
+| Quorum status and leader election frequency | Losing quorum blocks state updates; frequent elections cause instability. | Member health, etcd logs, network issues between members. |
+| Storage fsync/commit latency | etcd is sensitive to disk write latency; slow disks increase API response time. | etcd metrics, disk I/O latency, and capacity. |
+| Database size, backend quota, *NOSPACE* alarms | Exhausting quota can block writes even if node disk still has OS space. | etcd metrics/alarms, controlled compaction and defragmentation policies. |
+| kube-apiserver latency and errors to etcd | Measures direct impact on Kubernetes API requests. | API server logs, metrics, and connectivity/TLS checks. |
+| Snapshot age and restore drill results | Untested backups do not prove recoverability. | Snapshot history, checksums, restore tests in isolated environments. |
 
-Defragmentation có thể tiêu tốn tài nguyên và tạm chặn xử lý ở member được thao tác; cần thực hiện theo đúng hướng dẫn của phiên bản etcd, thường lần lượt từng member và trong khung bảo trì phù hợp.
+Defragmentation can consume significant resources and temporarily block processing on the target member; perform it according to your etcd version's guidance, typically one member at a time within an appropriate maintenance window.
 
-## 7. Nhận diện sự cố liên quan đến etcd
+## 7. Recognizing etcd-related incidents
 
-**Triệu chứng không đủ để kết luận nguyên nhân.** Lỗi *kubectl* có thể đến từ xác thực, kube-apiserver, đường mạng, DNS, RBAC, admission webhook hoặc etcd. Ưu tiên đối chiếu dữ liệu từ nhiều lớp.
+**Symptoms alone are not enough to conclude root cause.** *kubectl* errors can stem from authentication, kube-apiserver, network paths, DNS, RBAC, admission webhooks, or etcd. Prefer correlating evidence across multiple layers.
 
-| Triệu chứng | Khả năng liên quan đến etcd | Cách tiếp cận |
+| Symptom | Potential relation to etcd | Approach |
 |---|---|---|
-| Lệnh ghi/đọc API chậm hoặc timeout trên nhiều resource | etcd quá tải, mất kết nối, leader thay đổi hoặc không đạt quorum. | Xem readiness/log API server; đối chiếu metric, log và member health của etcd. |
-| Pod cũ vẫn chạy nhưng không tạo/sửa được Deployment | Control plane có thể không ghi được trạng thái mới. | Kiểm tra API server, quorum và lỗi truy cập dữ liệu; tránh xóa Pod đang chạy để “thử”. |
-| API server báo lỗi lưu trữ hoặc hết không gian | Quota backend, disk full, TLS hoặc endpoint etcd. | Kiểm tra dung lượng, cảnh báo *NOSPACE*, chứng thư và các log liên quan. |
-| Một controller không nhận thay đổi mới | WATCH mất đồng bộ, lỗi kết nối API hoặc resourceVersion hết hạn; không nhất thiết do etcd hỏng. | Kiểm tra controller, retry LIST/WATCH, lỗi API và tài nguyên đích. |
-| Một node báo NotReady | Có thể là kubelet hoặc mạng node; chưa đủ bằng chứng nói etcd lỗi. | Kiểm tra Node conditions, kubelet, node network và trạng thái control plane. |
+| API reads/writes slow or timing out across many resources | etcd overloaded, disconnected, leader changing, or lacking quorum. | Check API server readiness/logs; correlate etcd metrics, logs, and member health. |
+| Existing Pods keep running, but Deployments cannot be created/edited | Control plane may be unable to write new state. | Check API server, quorum, and storage access errors; avoid deleting running Pods "to test." |
+| API server reports storage errors or out-of-space | Backend quota, disk full, TLS, or etcd endpoint issues. | Check disk space, *NOSPACE* alarms, certificates, and relevant logs. |
+| One controller stops receiving new changes | WATCH desynchronization, API connection error, or expired resourceVersion; not necessarily etcd corruption. | Check controller, LIST/WATCH retries, API errors, and target resources. |
+| A node reports NotReady | Could be kubelet or node network; insufficient evidence to blame etcd. | Check Node conditions, kubelet, node network, and control plane status. |
 
-Trên cluster cho phép truy cập endpoint kiểm tra sức khỏe của kube-apiserver, có thể bắt đầu bằng:
+On clusters allowing access to kube-apiserver health endpoints, you can start with:
 
 ~~~bash
 kubectl get --raw='/readyz?verbose'
 kubectl get --raw='/livez?verbose'
 ~~~
 
-Trong kết quả *readyz*, các health check thường giúp khoanh vùng lỗi phụ thuộc lưu trữ (chẳng hạn *etcd*). Kết quả còn tùy phiên bản, cấu hình và quyền truy cập; một lệnh thất bại không tự chứng minh etcd lỗi.
+In *readyz* output, health checks often help isolate storage-dependency errors (such as *etcd*). Output depends on version, configuration, and permissions; a single failing command does not by itself prove etcd is broken.
 
-Ở cluster kubeadm với stacked etcd, có thể quan sát các mirror Pod nếu API còn phục vụ:
+On kubeadm clusters with stacked etcd, mirror Pods can be observed if the API is still serving:
 
 ~~~bash
 kubectl -n kube-system get pods -l component=etcd -o wide
 ~~~
 
-Lệnh này **không áp dụng cho mọi cluster**: external etcd và managed control plane có thể không hiển thị Pod etcd trong namespace *kube-system*. Khi Kubernetes API mất kết nối hoàn toàn, cần sử dụng đường quản trị control plane/etcd do đơn vị vận hành cung cấp.
+This command **does not apply to every cluster**: external etcd and managed control planes may not show etcd Pods in the *kube-system* namespace. When the Kubernetes API loses connectivity completely, use the control plane/etcd administrative access path provided by your operations team.
 
-## 8. Thực hành: quan sát dữ liệu trạng thái qua Kubernetes API
+## 8. Hands-on: observing state data through the Kubernetes API
 
-**Điều kiện:** một cluster thực hành (ví dụ kind hoặc minikube), cấu hình *kubectl* đã kết nối và quyền tạo/xóa namespace, Deployment. Bài thực hành **không cần** truy cập trực tiếp etcd.
+**Prerequisites:** a practice cluster (such as kind or minikube), connected *kubectl* configuration, and permissions to create/delete namespaces and Deployments. This lab **does not require** direct access to etcd.
 
-### Bước 1 — Tạo tài nguyên có trạng thái mong muốn
+### Step 1 — Create resources with desired state
 
 ~~~bash
 kubectl create namespace etcd-lab
@@ -262,9 +262,9 @@ kubectl -n etcd-lab create deployment web --image=nginx:stable --replicas=3
 kubectl -n etcd-lab get deployment web
 ~~~
 
-Trong kết quả của lệnh cuối, quan sát cột *READY* và thời điểm Pod được khởi chạy. Nếu image không kéo được hoặc node thiếu tài nguyên, Deployment có thể chưa đạt 3/3; sự chênh lệch đó là dữ liệu hữu ích để phân tích trạng thái.
+In the output of the last command, observe the *READY* column and when Pods start up. If the image cannot be pulled or nodes lack resources, the Deployment may not reach 3/3; that discrepancy is useful data for analyzing state.
 
-### Bước 2 — Phân biệt spec, status và resourceVersion
+### Step 2 — Distinguish spec, status, and resourceVersion
 
 ~~~bash
 kubectl -n etcd-lab get deployment web -o yaml
@@ -272,23 +272,23 @@ kubectl -n etcd-lab get replicaset
 kubectl -n etcd-lab get pods -o wide
 ~~~
 
-Trong YAML của Deployment, tìm:
+In the Deployment YAML, locate:
 
-- *spec.replicas*: số lượng replica được yêu cầu.
-- *status.replicas*, *status.readyReplicas*, *status.availableReplicas*: các số liệu controller ghi nhận. Một trường *status* có thể chưa xuất hiện khi chưa có giá trị.
-- *metadata.resourceVersion*: phiên bản tài nguyên do API cung cấp, dùng để phối hợp cập nhật/quan sát; không suy ra thời gian hoặc số lần rollout từ giá trị này.
+- *spec.replicas*: requested replica count.
+- *status.replicas*, *status.readyReplicas*, *status.availableReplicas*: figures recorded by controllers. A *status* field may not appear yet if it has no value.
+- *metadata.resourceVersion*: resource version provided by the API to coordinate updates/watches; do not infer timestamps or rollout counts from this value.
 
-Hãy so sánh các trường ấy với số Pod Ready trong danh sách. Đó là cách quan sát **trạng thái được lưu qua API** thay vì đoán từ số container đang chạy.
+Compare those fields against the count of Ready Pods in the list. This is how you observe **state persisted via the API** rather than guessing from running container counts.
 
-### Bước 3 — Thay đổi desired state và xem controller hội tụ
+### Step 3 — Change desired state and watch controller convergence
 
-Ở terminal thứ nhất:
+In the first terminal:
 
 ~~~bash
 kubectl -n etcd-lab get deployment web --watch
 ~~~
 
-Ở terminal thứ hai:
+In the second terminal:
 
 ~~~bash
 kubectl -n etcd-lab scale deployment/web --replicas=5
@@ -296,36 +296,36 @@ kubectl -n etcd-lab rollout status deployment/web
 kubectl -n etcd-lab get deployment web -o yaml
 ~~~
 
-Giải thích kết quả: thao tác *scale* thay đổi *spec.replicas* qua kube-apiserver; các controller phản ứng với thay đổi, tạo thêm Pod và cập nhật *status*. Watch cho phép thấy các trạng thái trung gian. Mọi giai đoạn này có thể mất thời gian, và nếu không đủ tài nguyên thì không nhất thiết đạt 5/5.
+Result explanation: the *scale* operation modifies *spec.replicas* through kube-apiserver; controllers react to the change, create additional Pods, and update *status*. Watch lets you see intermediate states. Every phase can take time, and if resources are insufficient, it may not reach 5/5.
 
-### Bước 4 — Dọn dẹp môi trường thực hành
+### Step 4 — Clean up the lab environment
 
-Dừng lệnh *--watch* bằng Ctrl+C, sau đó:
+Stop the *--watch* command with Ctrl+C, then:
 
 ~~~bash
 kubectl delete namespace etcd-lab
 ~~~
 
-Chỉ xóa namespace thực hành vừa tạo; lệnh này cũng xóa các tài nguyên trong namespace đó. Kiểm tra lại bằng *kubectl get namespace etcd-lab* nếu cần.
+Only delete the practice namespace you just created; this command also deletes resources inside that namespace. Double-check with *kubectl get namespace etcd-lab* if needed.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “etcd điều khiển Pod chạy.” | etcd lưu trạng thái; controller, scheduler, kubelet và runtime thực hiện điều phối. |
-| “Mọi lần chạy kubectl get đều đọc trực tiếp etcd.” | Truy cập thông qua kube-apiserver; API server có thể dùng cache và cơ chế đọc nhất quán thích hợp. |
-| “Cứ có nhiều API server là dữ liệu an toàn.” | Tính sẵn sàng của API server và quorum/bản sao lưu etcd là hai vấn đề riêng. |
-| “Ba member chịu lỗi ba máy.” | Cụm ba member cần quorum hai, nên chỉ chịu được một member mất kết nối/hỏng đồng thời. |
-| “status = thực tế tuyệt đối tại thời điểm truy vấn.” | Status là quan sát đã được báo cáo và lưu, có thể đến chậm so với node. |
-| “Secret mặc nhiên an toàn vì Kubernetes có RBAC.” | RBAC bảo vệ đường Kubernetes API; còn phải bảo vệ etcd, mã hóa at rest và backup. |
-| “Có quorum thì khỏi cần snapshot.” | Quorum giải quyết tính nhất quán/sẵn sàng trước một số lỗi; snapshot phục vụ phục hồi dữ liệu khi xảy ra mất mát hoặc xóa nhầm. |
+| "etcd controls running Pods." | etcd stores state; controllers, the scheduler, kubelet, and the runtime perform orchestration. |
+| "Every kubectl get reads directly from etcd." | Access goes through kube-apiserver; the API server may use caches and appropriate consistent-read mechanisms. |
+| "Having multiple API servers means data is safe." | API server availability and etcd quorum/backups are two separate concerns. |
+| "Three members tolerate losing three machines." | A three-member cluster requires a quorum of two, so it only tolerates one member losing connectivity or failing simultaneously. |
+| "status = absolute real-time truth at query time." | Status is reported and persisted observations, which can lag behind nodes. |
+| "Secrets are inherently safe because Kubernetes has RBAC." | RBAC protects the Kubernetes API path; you must still secure etcd, encryption at rest, and backups. |
+| "With quorum, snapshots aren't needed." | Quorum addresses consistency/availability under certain failures; snapshots provide data recovery after data loss or accidental deletion. |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Vì sao một controller của Kubernetes nên dùng LIST/WATCH qua kube-apiserver thay vì mở kết nối thẳng đến etcd?
-2. Một cụm etcd năm member cần bao nhiêu member còn liên lạc để ghi thành công? Vì sao việc mất ba member khiến control plane gặp vấn đề dù các Pod cũ có thể vẫn đang chạy?
-3. Deployment khai báo năm replica nhưng chỉ ba Pod Ready. Trường nào thể hiện số mong muốn, trường nào thể hiện trạng thái quan sát và ai thực hiện quá trình thu hẹp chênh lệch?
-4. Vì sao không nên diễn giải *resourceVersion* như một đồng hồ thời gian hoặc tự tính toán trên giá trị của nó?
-5. Nếu cần khôi phục cluster sau khi dữ liệu etcd bị xóa nhầm, tại sao backup cần được thử restore trên môi trường cách ly trước khi có sự cố?
+1. Why should a Kubernetes controller use LIST/WATCH via kube-apiserver instead of opening a direct connection to etcd?
+2. How many reachable members does a five-member etcd cluster need for writes to succeed? Why does losing three members impair the control plane even though existing Pods may keep running?
+3. A Deployment declares five replicas, yet only three Pods are Ready. Which field expresses the desired count, which expresses the observed status, and who drives closing the gap?
+4. Why should *resourceVersion* never be interpreted as a clock timestamp or used in arithmetic calculations?
+5. If a cluster must be restored after accidental deletion of etcd data, why must backups be restore-tested in an isolated environment before an incident occurs?
 
-**Ghi nhớ:** etcd là nền tảng lưu trữ trạng thái Kubernetes API, kube-apiserver là lớp giao tiếp chính thức, còn reconciliation là quá trình khiến thực tế tiến gần trạng thái mong muốn. Hiểu rõ ba vai trò này giúp triển khai, cập nhật, quan sát và xử lý sự cố Kubernetes an toàn hơn.
+**Remember:** etcd is the storage foundation for Kubernetes API state, kube-apiserver is the official communication layer, and reconciliation is the process that moves reality toward desired state. Understanding these three roles helps you deploy, update, observe, and troubleshoot Kubernetes more safely.

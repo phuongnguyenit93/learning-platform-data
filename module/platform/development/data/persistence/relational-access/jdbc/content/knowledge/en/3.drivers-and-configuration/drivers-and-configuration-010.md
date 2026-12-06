@@ -1,45 +1,45 @@
-# Quản lý JDBC driver trong môi trường có nhiều bộ nạp lớp
+# Managing JDBC Drivers in Multi-Classloader Environments
 
-## 1. Bài toán: thư viện driver đã có nhưng Java vẫn không kết nối được
+## 1. The Problem: Driver Library Is Present, Yet Java Still Fails to Connect
 
-**JDBC (Java Database Connectivity)** là API chuẩn giúp ứng dụng Java truy cập cơ sở dữ liệu quan hệ. Ứng dụng gọi các kiểu chung như `DriverManager`, `DataSource`, `Connection` và `PreparedStatement`, còn **JDBC driver** thực hiện phần giao tiếp cụ thể với PostgreSQL, MySQL, SQL Server hoặc hệ quản trị được chọn.
+**JDBC (Java Database Connectivity)** is the standard API enabling Java applications to access relational databases. Applications invoke standard types such as `DriverManager`, `DataSource`, `Connection`, and `PreparedStatement`, while the **JDBC driver** handles specific communication with PostgreSQL, MySQL, SQL Server, or the chosen DBMS.
 
-Trong một chương trình Java nhỏ, chỉ cần thêm JAR driver vào runtime classpath, cấu hình JDBC URL rồi gọi `DriverManager.getConnection(...)` thường là đủ. Nhưng trong **application server, ứng dụng web, hệ thống plugin, trình chạy nhiều module hoặc môi trường nạp lại ứng dụng**, cùng một JVM có thể có nhiều **class loader (bộ nạp lớp)**. Lúc này, việc một JAR tồn tại trên đĩa **không bảo đảm** đoạn mã gọi JDBC nhìn thấy driver đó.
+In a small standalone Java program, adding the driver JAR to the runtime classpath, setting the JDBC URL, and calling `DriverManager.getConnection(...)` is usually enough. However, in **application servers, web applications, plugin architectures, multi-module runners, or hot-redeploy environments**, a single JVM may host multiple **class loaders**. In that case, having a JAR on disk **does not guarantee** the JDBC-calling code can see that driver.
 
-Các dấu hiệu điển hình là:
+Typical symptoms include:
 
-- `java.sql.SQLException: No suitable driver found for jdbc:...` dù JAR driver đã được đóng gói;
-- `ClassNotFoundException` khi cố nạp tên class của driver;
-- ứng dụng A kết nối thành công nhưng ứng dụng B trong cùng application server thất bại;
-- sau khi redeploy nhiều lần, số lượng class loader, kết nối hoặc bộ nhớ tăng bất thường;
-- plugin có JDBC driver riêng nhưng tầng mã chung của host không chọn được driver của plugin.
+- `java.sql.SQLException: No suitable driver found for jdbc:...` even though the driver JAR is packaged;
+- `ClassNotFoundException` when attempting to load the driver class name;
+- application A connects fine while application B inside the same application server fails;
+- after several redeploys, class loader counts, connections, or memory usage grow abnormally;
+- a plugin bundles its own JDBC driver, yet shared host code cannot pick the plugin's driver.
 
-Muốn chẩn đoán đúng, cần phân biệt **driver được nạp (loaded)**, **driver được đăng ký (registered)**, **driver hiển thị đối với caller (visible/allowed)** và **driver thực sự chấp nhận JDBC URL**. Bốn điều kiện này liên quan nhưng không đồng nghĩa.
+To diagnose accurately, distinguish **driver loaded**, **driver registered**, **driver visible/allowed to caller**, and **driver actually accepting the JDBC URL**. These four conditions are related, yet not equivalent.
 
-## 2. Class loader quyết định lớp Java nào được nhìn thấy
+## 2. Class Loaders Determine Which Java Classes Are Visible
 
-Trong JVM, class loader chịu trách nhiệm tìm và định nghĩa class. Một lớp được xác định bằng **tên đầy đủ kết hợp với class loader đã định nghĩa nó**. Hai bộ nạp khác nhau có thể cùng nạp class tên `org.example.Driver` nhưng tạo ra hai kiểu runtime khác nhau.
+Inside the JVM, a class loader locates and defines classes. A class identity is defined by its **fully qualified name paired with its defining class loader**. Two different loaders can both load a class named `org.example.Driver` and produce two distinct runtime types.
 
-Các loại loader thường gặp:
+Common loader types:
 
-| Loader hoặc phạm vi | Vai trò tiêu biểu |
+| Loader or Scope | Typical Role |
 | --- | --- |
-| Bootstrap/platform class loader | Nạp các lớp nền tảng của Java theo cấu trúc runtime; các API JDBC chuẩn do JDK cung cấp. |
-| Application/system class loader | Nạp mã và thư viện trên classpath hoặc module path của ứng dụng Java thông thường. |
-| Loader của web application | Cô lập các thư viện nằm trong từng WAR hoặc vùng ứng dụng của container. |
-| Loader của plugin/module | Nạp thư viện riêng của một plugin, có thể không hiển thị với mã host. |
-| **Thread context class loader (TCCL)** | Loader gắn với thread, được một số API khám phá service dùng để tìm implementation trong ngữ cảnh ứng dụng. |
+| Bootstrap/platform class loader | Loads core Java platform classes per runtime structure; standard JDBC APIs come from the JDK. |
+| Application/system class loader | Loads code and libraries on the classpath or module path of a normal Java application. |
+| Web application loader | Isolates libraries inside each WAR or container application scope. |
+| Plugin/module loader | Loads a plugin's private libraries, which may be hidden from host code. |
+| **Thread context class loader (TCCL)** | A loader attached to a thread, used by certain service-discovery APIs to find implementations in application context. |
 
-Trong mô hình ủy quyền cha–con phổ biến, loader con thường nhìn thấy lớp do loader cha nạp, còn loader cha **không tự động nhìn thấy** lớp chỉ có trong loader con. Một số container sử dụng quy tắc ủy quyền riêng, vì vậy không được giả định mọi môi trường đều tuân theo một cách ưu tiên tìm class duy nhất.
+In the common parent–child delegation model, a child loader usually sees classes loaded by its parent, whereas the parent loader **does not automatically see** classes residing only in a child loader. Some containers use custom delegation rules, so never assume every environment follows a single class-lookup order.
 
 ```mermaid
 flowchart TD
-    P[JDK: java.sql.Driver và JDBC API]
-    C[Class loader của container / thư viện dùng chung]
-    A[Class loader ứng dụng A]
-    B[Class loader ứng dụng B]
-    PA[JDBC driver riêng của A]
-    PB[JDBC driver riêng của B]
+    P[JDK: java.sql.Driver and JDBC API]
+    C[Container / shared library class loader]
+    A[Application A class loader]
+    B[Application B class loader]
+    PA[App A's private JDBC driver]
+    PB[App B's private JDBC driver]
     P --> C
     C --> A
     C --> B
@@ -47,125 +47,125 @@ flowchart TD
     B --> PB
 ```
 
-Các mũi tên biểu thị quan hệ nạp/phụ thuộc khái niệm. Nếu driver nằm trong vùng thư viện dùng chung của container, cả A và B có thể nhìn thấy cùng một class driver. Nếu mỗi ứng dụng có bản JAR riêng, chúng có thể nạp hai class driver có cùng tên qua hai loader khác nhau.
+The arrows indicate conceptual loading/dependency relationships. If the driver sits in the container's shared library tier, both A and B can see the same driver class. If each application packages its own JAR, they can load two driver classes with the same name through two distinct loaders.
 
-## 3. Cơ chế phát hiện và đăng ký driver của JDBC
+## 3. JDBC Driver Discovery and Registration Mechanisms
 
-`java.sql.Driver` là interface mà một JDBC driver triển khai. `java.sql.DriverManager` quản lý các driver đã đăng ký trong JVM và cố tìm driver thích hợp khi ứng dụng gọi `getConnection(...)`.
+`java.sql.Driver` is the interface implemented by a JDBC driver. `java.sql.DriverManager` manages registered drivers in the JVM and attempts to find a suitable driver when an application calls `getConnection(...)`.
 
-### 3.1. Tự động khám phá bằng cơ chế Service Provider
+### 3.1. Automatic Discovery via Service Provider
 
-Từ **JDBC 4.0**, driver hiện đại thường công bố implementation qua cơ chế Java Service Provider. Với JAR trên classpath, thông tin service có thể nằm ở:
+Since **JDBC 4.0**, modern drivers usually publish their implementation via the Java Service Provider mechanism. For a JAR on the classpath, service metadata may reside at:
 
 ```text
 META-INF/services/java.sql.Driver
 ```
 
-Nội dung có thể là tên đầy đủ của class triển khai driver, ví dụ với PostgreSQL:
+Its content is the fully qualified name of the driver implementation class, for example with PostgreSQL:
 
 ```text
 org.postgresql.Driver
 ```
 
-Khi `DriverManager` được khởi tạo, nó dùng cơ chế khám phá service để tìm các JDBC driver có sẵn trong ngữ cảnh nạp lớp thích hợp. Trên module path, service còn có thể được công bố bằng khai báo `provides ... with ...` của module. Vì thế, với một driver được đóng gói chuẩn và có khả năng nhìn thấy, ứng dụng thường **không phải** tự gọi `Class.forName("...")` để nạp driver.
+When `DriverManager` initializes, it uses service discovery to locate available JDBC drivers within the appropriate class-loading context. On the module path, services can also be published via a module's `provides ... with ...` declaration. Hence, with a properly packaged and visible driver, applications normally **do not need** to call `Class.forName("...")` manually to load the driver.
 
-**Hai điểm dễ bỏ sót:**
+**Two easily overlooked caveats:**
 
-1. Cơ chế khám phá service phụ thuộc vào nơi có thể tìm thấy JAR/provider. Nếu đóng gói lại fat JAR mà làm mất hoặc ghi đè `META-INF/services/java.sql.Driver`, driver có thể không được tự phát hiện.
-2. `DriverManager` được khởi tạo tại một thời điểm trong JVM. Nếu một class loader plugin chỉ xuất hiện *sau khi* cơ chế khám phá ban đầu đã chạy, không nên kỳ vọng `DriverManager` tự khám phá lại mọi provider mới trong mọi tình huống.
+1. Service discovery depends on where JARs/providers can be located. If repackaging into a fat JAR drops or overwrites `META-INF/services/java.sql.Driver`, automatic discovery can fail.
+2. `DriverManager` initializes at a point in the JVM's lifetime. If a plugin class loader appears *after* initial discovery has already run, do not expect `DriverManager` to rescan new providers automatically in all scenarios.
 
-### 3.2. Đăng ký driver với `DriverManager`
+### 3.2. Registering Drivers with `DriverManager`
 
-Một driver có thể đăng ký thông qua `DriverManager.registerDriver(...)`; nhiều driver cũng tự đăng ký khi class driver được khởi tạo. Sau khi đăng ký, đối tượng driver có mặt trong registry do `DriverManager` quản lý.
+A driver can register via `DriverManager.registerDriver(...)`; many drivers also self-register when their driver class initializes. Once registered, the driver instance resides in the registry managed by `DriverManager`.
 
 ```java
-// Minh họa API: không nên đăng ký thủ công nếu driver đã được
-// khám phá và đăng ký đúng bằng cơ chế JDBC 4+.
+// API illustration: avoid manual registration if the driver is already
+// properly discovered and registered via JDBC 4+.
 DriverManager.registerDriver(new org.postgresql.Driver());
 ```
 
-Đăng ký thủ công có thể tạo **đăng ký trùng** nếu provider đã có trong registry. Hãy dùng một cơ chế đăng ký do thư viện/framework hỗ trợ, kiểm tra tài liệu driver, và chỉ dùng cách thủ công khi thực sự cần kiểm soát vòng đời. Có thể hủy một đăng ký hợp lệ bằng `DriverManager.deregisterDriver(driver)` khi thành phần sở hữu driver dừng hoạt động.
+Manual registration can create **duplicate registrations** if the provider is already registered. Use a registration mechanism supported by your library/framework, check driver documentation, and only register manually when lifecycle control genuinely demands it. A valid registration can be removed with `DriverManager.deregisterDriver(driver)` when the component owning the driver stops.
 
-### 3.3. `DriverManager` kiểm tra cả khả năng nhìn thấy từ caller
+### 3.3. `DriverManager` Also Checks Caller Visibility
 
-Registry có thể chứa driver của nhiều ứng dụng, nhưng `DriverManager` **không tự do trả mọi driver đã đăng ký cho mọi caller**. Khi lựa chọn driver, nó áp dụng cơ chế kiểm tra class loader của mã gọi để chỉ cho phép các driver mà caller có thể nhìn thấy theo quy tắc của JDBC.
+The registry may hold drivers from multiple applications, yet `DriverManager` **does not freely hand every registered driver to every caller**. When choosing a driver, it checks the calling code's class loader and allows only drivers visible to the caller according to JDBC rules.
 
-Do đó, một driver **đã đăng ký toàn JVM** vẫn có thể bị bỏ qua khi `DriverManager.getConnection(...)` được gọi từ đoạn mã thuộc class loader không nhìn thấy class driver tương ứng. Đây là nguyên nhân quan trọng của lỗi `No suitable driver` trong môi trường đa class loader.
+Consequently, a driver **registered JVM-wide** can still be skipped when `DriverManager.getConnection(...)` is invoked from code in a class loader that cannot see that driver class. This is a major cause of `No suitable driver` errors in multi-classloader environments.
 
-## 4. Phân biệt class loader của caller và TCCL
+## 4. Distinguishing the Caller's Class Loader from TCCL
 
-Hai loader dễ bị nhầm trong quá trình xử lý JDBC:
+Two loaders are frequently confused in JDBC troubleshooting:
 
-| Khái niệm | Được xác định như thế nào? | Liên quan JDBC ra sao? |
+| Concept | How It Is Determined | Relevance to JDBC |
 | --- | --- | --- |
-| **Loader của caller** | Loader định nghĩa class chứa lời gọi đến API nhạy cảm với caller. | `DriverManager.getConnection(...)` lọc các driver có thể dùng dựa trên khả năng nhìn thấy từ ngữ cảnh caller. |
-| **Thread context class loader (TCCL)** | Có thể xem qua `Thread.currentThread().getContextClassLoader()`. | Có thể ảnh hưởng quá trình khám phá service của `ServiceLoader`, trong đó có quá trình khởi tạo/khám phá driver. |
+| **Caller's class loader** | Loader defining the class making the caller-sensitive API call. | `DriverManager.getConnection(...)` filters eligible drivers based on visibility from the caller's context. |
+| **Thread context class loader (TCCL)** | Accessible via `Thread.currentThread().getContextClassLoader()`. | Can affect `ServiceLoader` discovery, including driver initialization/discovery. |
 
-Một số container thiết lập TCCL thành loader của ứng dụng khi thực thi request, nhờ đó code framework có thể tìm service trong các thư viện của ứng dụng. Tuy nhiên, **thay TCCL không bảo đảm sửa được mọi lỗi của `DriverManager.getConnection()`**: kiểm tra khả năng nhìn thấy từ caller và quá trình khám phá service là hai vấn đề khác nhau.
+Some containers set TCCL to the application's class loader while handling a request so framework code can locate services in application libraries. However, **changing TCCL does not guarantee fixing every `DriverManager.getConnection()` failure**: caller visibility checks and service discovery are two separate issues.
 
-Ví dụ: ứng dụng A dùng loader con có JAR PostgreSQL; một utility dùng chung nằm ở loader cha gọi trực tiếp `DriverManager.getConnection()`. Utility có thể không nhìn thấy class driver chỉ tồn tại ở A, ngay cả khi A đã khiến driver được đăng ký. Đổi TCCL của thread không tự động làm loader cha nhìn thấy class của loader con.
+For example: application A uses a child loader holding the PostgreSQL JAR; a shared utility in a parent loader directly calls `DriverManager.getConnection()`. That utility might not see a driver class residing solely in A, even if A already triggered driver registration. Changing the thread's TCCL does not automatically make parent loaders see child-loader classes.
 
 ```mermaid
 sequenceDiagram
-    participant APP as Mã ứng dụng trong loader con
-    participant UTIL as Utility trong loader cha
+    participant APP as App code in child loader
+    participant UTIL as Utility in parent loader
     participant DM as DriverManager
-    participant DR as Driver ở loader con
+    participant DR as Driver in child loader
     APP->>UTIL: openConnection()
     UTIL->>DM: getConnection(url)
-    Note over DM: Lọc driver theo ngữ cảnh caller
-    DM--xDR: Driver có thể không được phép sử dụng
+    Note over DM: Filters drivers by caller context
+    DM--xDR: Driver may be disallowed
     DM-->>UTIL: SQLException: No suitable driver
 ```
 
-Cách xử lý tốt hơn là đặt logic tạo kết nối trong một thành phần/`DataSource` được khởi tạo ở đúng phạm vi có thể nhìn thấy driver, rồi **truyền `DataSource` qua interface chung** đến mã cần sử dụng. Với application server, cũng có thể để container sở hữu driver và cấp `DataSource` được cấu hình theo cơ chế của server.
+A cleaner design is placing connection creation logic in a component/`DataSource` initialized in the scope that can see the driver, then **passing `DataSource` via a shared interface** to calling code. With application servers, you can also let the container own the driver and provide a server-configured `DataSource`.
 
-## 5. Ba cách bố trí driver thường gặp
+## 5. Three Common Driver Placement Layouts
 
-### 5.1. Driver nằm trong ứng dụng độc lập
+### 5.1. Driver Inside a Standalone Application
 
-Ở ứng dụng Java chạy riêng, driver JAR thường nằm trong runtime classpath hoặc module path của chính ứng dụng:
+In a standalone Java application, the driver JAR typically sits on the application's own runtime classpath or module path:
 
 ```text
-Ứng dụng Java
-  ├─ Các class ứng dụng
-  ├─ JDBC API từ JDK
+Java Application
+  ├─ Application classes
+  ├─ JDBC API from JDK
   └─ PostgreSQL JDBC driver JAR
 ```
 
-Trong cách bố trí đơn giản này, phần lớn lời gọi JDBC của ứng dụng và JAR driver đều nằm trong phạm vi hiển thị thích hợp. Với driver JDBC 4+ có service provider chuẩn, `DriverManager.getConnection(...)` thường hoạt động mà không cần nạp class driver thủ công.
+In this simple layout, most application JDBC calls and the driver JAR share the same visibility scope. With a JDBC 4+ driver having a standard service provider, `DriverManager.getConnection(...)` normally works without manual class loading.
 
-### 5.2. Driver nằm trong thư viện chung của application server
+### 5.2. Driver in an Application Server's Shared Library Tier
 
-Container có thể cung cấp driver trên loader dùng chung và cấu hình một `DataSource` qua cơ chế quản trị/JNDI. Nhiều ứng dụng truy cập cùng nguồn kết nối nhưng mỗi ứng dụng chỉ biết interface `javax.sql.DataSource`.
+The container provides the driver in a shared loader and configures a `DataSource` via admin tooling/JNDI. Multiple applications access the same connection source while knowing only the `javax.sql.DataSource` interface.
 
 ```text
-Container / loader chung
+Container / shared loader
   ├─ JDBC driver JAR
-  └─ DataSource do container quản lý
-       ├─ Ứng dụng A sử dụng
-       └─ Ứng dụng B sử dụng
+  └─ Container-managed DataSource
+       ├─ Used by Application A
+       └─ Used by Application B
 ```
 
-Đây là cấu hình phù hợp khi container cần tập trung quản trị pool, tài khoản, TLS hoặc transaction. Driver và pool do container sở hữu nên **ứng dụng không tự ý deregister hay đóng tài nguyên dùng chung của container** khi undeploy.
+This layout fits when the container centralizes pooling, credentials, TLS, or transaction management. Because the container owns the driver and pool, **applications must not deregister or close container-shared resources** upon undeploy.
 
-### 5.3. Mỗi ứng dụng hoặc plugin mang driver riêng
+### 5.3. Each Application or Plugin Bundles Its Own Driver
 
-Ví dụ ứng dụng A dùng driver PostgreSQL, ứng dụng B dùng MySQL, hoặc hai ứng dụng đóng gói các phiên bản driver khác nhau:
+For example, application A uses PostgreSQL, application B uses MySQL, or two applications bundle different driver versions:
 
 ```text
-Loader của ứng dụng A
+Application A loader
   └─ driver-postgresql.jar
 
-Loader của ứng dụng B
+Application B loader
   └─ driver-mysql.jar
 ```
 
-Khi đó mỗi loader chỉ nhìn thấy các thư viện nó được quyền truy cập. Để tránh lỗi lựa chọn driver, hoạt động tạo kết nối cần diễn ra trong ngữ cảnh phù hợp với loader sở hữu JAR driver. Khi ứng dụng hoặc plugin bị gỡ, cần dọn những tài nguyên chính nó đã tạo để tránh giữ tham chiếu tới loader cũ.
+Each loader only sees the libraries it has access to. To avoid driver selection errors, connection creation must execute in the context matching the loader owning the driver JAR. When an application or plugin is unloaded, clean up resources it created to avoid retaining references to the old loader.
 
-## 6. Quy trình chọn driver khi gọi `getConnection()`
+## 6. Driver Selection Flow When Calling `getConnection()`
 
-Khi gọi:
+When calling:
 
 ```java
 Connection connection = DriverManager.getConnection(
@@ -175,48 +175,48 @@ Connection connection = DriverManager.getConnection(
 );
 ```
 
-`DriverManager` xem xét các driver đã đăng ký mà caller được phép sử dụng. Driver sẽ nhận diện URL (thường qua `acceptsURL(...)` hoặc cơ chế `connect(...)`); driver phù hợp cố mở kết nối và trả về `Connection`. Driver không hỗ trợ URL có thể bỏ qua và để `DriverManager` thử driver khác.
+`DriverManager` evaluates registered drivers that the caller is permitted to use. Each driver recognizes the URL (typically via `acceptsURL(...)` or `connect(...)`); a matching driver attempts to open a connection and returns `Connection`. Drivers that do not support the URL skip it so `DriverManager` can try others.
 
 ```mermaid
 flowchart TD
-    A[DriverManager.getConnection URL] --> B[Danh sách driver đã đăng ký]
-    B --> C{Caller nhìn thấy driver?}
-    C -->|Không| D[Bỏ qua driver]
-    C -->|Có| E{Driver xử lý URL?}
-    E -->|Không| D
-    E -->|Có| F[Kết nối đến DBMS]
-    F --> G{Mở được kết nối?}
-    G -->|Có| H[Trả Connection]
-    G -->|Lỗi| I[SQLException]
-    D --> J{Còn driver khác?}
-    J -->|Có| C
-    J -->|Không| K[No suitable driver / lỗi phù hợp]
+    A[DriverManager.getConnection URL] --> B[Registered drivers list]
+    B --> C{Visible to caller?}
+    C -->|No| D[Skip driver]
+    C -->|Yes| E{Driver handles URL?}
+    E -->|No| D
+    E -->|Yes| F[Connect to DBMS]
+    F --> G{Connection opened?}
+    G -->|Yes| H[Return Connection]
+    G -->|Error| I[SQLException]
+    D --> J{More drivers?}
+    J -->|Yes| C
+    J -->|No| K[No suitable driver / matching error]
 ```
 
-Sơ đồ tập trung vào hai điều kiện dễ bị nhầm: **driver được phép dùng** và **driver hiểu URL**. Một URL sai prefix có thể thất bại dù driver đã nạp đúng. Ngược lại, URL chính xác vẫn thất bại nếu driver không hiển thị với caller.
+The diagram highlights two easily confused conditions: **the driver is permitted** and **the driver understands the URL**. A URL with the wrong prefix fails even if the driver loaded cleanly. Conversely, a valid URL still fails if the driver is invisible to the caller.
 
-Với một hệ quản trị cụ thể, dùng JDBC URL đúng theo tài liệu driver. Ví dụ:
+For a specific DBMS, use a JDBC URL matching its driver documentation. Examples:
 
-| Hệ quản trị | Dạng URL minh họa |
+| DBMS | Illustrative URL Format |
 | --- | --- |
 | PostgreSQL | `jdbc:postgresql://localhost:5432/shop_db` |
 | MySQL | `jdbc:mysql://localhost:3306/shop_db` |
 | SQL Server | `jdbc:sqlserver://localhost:1433;databaseName=shop_db` |
 
-Đây là các ví dụ cú pháp; các tùy chọn TLS, xác thực, ký tự đặc biệt, schema hoặc tài khoản cần tuân theo tài liệu driver tương ứng. **Không ghi mật khẩu trực tiếp vào bài log chẩn đoán** hoặc hiển thị toàn bộ URL nếu URL chứa thông tin nhạy cảm.
+These are syntax examples; TLS, authentication, special characters, schemas, and credential options must follow the corresponding driver's docs. **Never write passwords directly into diagnostic logs** or print full URLs if they contain sensitive data.
 
-## 7. Chẩn đoán `No suitable driver` ở đúng class loader
+## 7. Diagnosing `No suitable driver` in the Exact Class Loader
 
-Khi gặp `SQLException: No suitable driver found`, đừng chỉ hỏi “JAR đã được copy vào thư mục nào?”. Hãy kiểm tra lần lượt:
+When encountering `SQLException: No suitable driver found`, do not merely ask “which folder was the JAR copied into?”. Check sequentially:
 
-1. **Runtime dependency:** driver có nằm trong classpath/module path *của đúng tiến trình và đúng loader* không? Dependency khai báo chỉ dành cho compile/test có thể không có lúc chạy.
-2. **Metadata provider:** JAR có công bố `META-INF/services/java.sql.Driver` hoặc service tương đương, và quá trình đóng gói có bảo toàn metadata không?
-3. **Thời điểm khởi tạo:** loader chứa driver có tồn tại và đã khả dụng khi quá trình khám phá driver diễn ra không?
-4. **Caller:** lời gọi `DriverManager.getConnection(...)` thực sự thực hiện trong class nào và loader của class đó có thấy driver không?
-5. **JDBC URL:** prefix, tên database, thông số driver có đúng không? Nếu sai, driver có thể từ chối URL dù đã nạp/đăng ký.
-6. **Quản lý vòng đời:** có bản JAR trùng ở container và ứng dụng, hoặc driver của lần deploy cũ vẫn đăng ký nhưng không còn phù hợp với loader hiện tại không?
+1. **Runtime dependency:** is the driver on the classpath/module path *of the right process and right loader*? Dependencies scoped only for compile/test may be missing at runtime.
+2. **Provider metadata:** does the JAR declare `META-INF/services/java.sql.Driver` or an equivalent service, and did packaging preserve that metadata?
+3. **Initialization timing:** did the loader containing the driver exist and become available when driver discovery ran?
+4. **Caller:** which class actually invokes `DriverManager.getConnection(...)`, and can its loader see the driver?
+5. **JDBC URL:** are the prefix, database name, and driver parameters valid? If wrong, the driver may reject the URL despite being loaded/registered.
+6. **Lifecycle management:** are duplicate JARs present in both container and app, or is a driver from a previous deploy still registered yet incompatible with the current loader?
 
-Đoạn mã sau giúp kiểm tra **loader của lớp chẩn đoán**, **TCCL**, các driver được `DriverManager` cho phép liệt kê và driver phù hợp với URL. Nên gọi mã này từ **chính nơi tạo kết nối** trong ứng dụng đang gặp sự cố:
+The snippet below inspects the **diagnostic class's loader**, **TCCL**, drivers `DriverManager` permits listing, and the driver matching a URL. Call this code from the **exact site opening connections** in the failing app:
 
 ```java
 import java.sql.Driver;
@@ -253,34 +253,34 @@ public final class JdbcDriverDiagnostics {
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 JdbcDriverDiagnostics.inspect("jdbc:postgresql://localhost:5432/shop_db");
 ```
 
-`DriverManager.getDriver(url)` **chỉ xác định một driver hỗ trợ URL trong tập được phép nhìn thấy**; nó không mở kết nối đến database và không xác nhận tài khoản/mạng đang hoạt động. Nếu đã tìm được driver nhưng `getConnection()` vẫn lỗi, cần xem `SQLException` thật để phân biệt lỗi xác thực, SSL/TLS, DNS, cổng, timeout và quyền database.
+`DriverManager.getDriver(url)` **only identifies a driver supporting the URL among visible ones**; it does not open a database connection or verify credentials/network reachability. If a driver is found yet `getConnection()` still fails, inspect the actual `SQLException` to distinguish authentication, SSL/TLS, DNS, port, timeout, and database permission errors.
 
-`DriverManager.getDrivers()` cũng **không phải danh sách đầy đủ tuyệt đối của mọi driver trong JVM**. Nó chỉ cho thấy các driver thỏa kiểm tra khả năng nhìn thấy từ caller ở vị trí thực thi phương thức đó. Không thấy driver trong danh sách này chưa chứng minh driver chưa được đăng ký ở ngữ cảnh ứng dụng khác.
+`DriverManager.getDrivers()` is also **not an exhaustive list of every driver in the JVM**. It shows only drivers passing caller-visibility checks at that execution site. Absence from this list does not prove a driver is unregistered in another application context.
 
-## 8. `Class.forName(...)` hỗ trợ chẩn đoán nhưng không phải phép sửa vạn năng
+## 8. `Class.forName(...)` Aids Diagnostics, Not a Universal Fix
 
-Trong hệ thống cũ, có thể bắt gặp mã:
+In legacy codebases, you may encounter:
 
 ```java
 Class.forName("org.postgresql.Driver");
 ```
 
-Lệnh này tìm và khởi tạo class bằng cơ chế class loader áp dụng cho lời gọi. Nhiều driver truyền thống tự đăng ký với `DriverManager` trong lúc khởi tạo class, nên nó có thể khiến driver trở nên khả dụng nếu driver vốn đã nằm trong phạm vi hiển thị đúng.
+This finds and initializes the class using the class loader applicable to the call site. Many traditional drivers self-register with `DriverManager` during class initialization, making the driver available if it already resides within the proper visibility scope.
 
-Tuy nhiên:
+However:
 
-- `Class.forName(...)` ném `ClassNotFoundException` nếu loader của caller không tìm được class driver. Nó không tự thêm JAR vào classpath.
-- Một class được nạp thành công **không bảo đảm** `DriverManager` sẽ chọn được driver từ một caller thuộc loader khác.
-- Đăng ký tự động qua SPI vốn đã hoạt động thì gọi `Class.forName(...)` chỉ bổ sung thao tác không cần thiết.
-- Việc khởi tạo class có thể gây tác dụng phụ đăng ký driver mà ứng dụng cần dọn khi undeploy; đừng thử tải driver từ nhiều loader một cách tùy tiện.
+- `Class.forName(...)` throws `ClassNotFoundException` if the caller's loader cannot locate the driver class. It cannot add missing JARs to the classpath.
+- Successfully loading a class **does not guarantee** `DriverManager` can pick that driver from a caller in a different loader.
+- If automatic SPI registration already works, calling `Class.forName(...)` adds redundant overhead.
+- Initializing a class can cause driver-registration side effects that the application must clean up on undeploy; do not arbitrarily load drivers from multiple loaders.
 
-Nếu thực sự cần xác minh khả năng hiển thị của một loader cụ thể, có thể dùng overload có loader tường minh:
+If you genuinely need to check visibility in a specific loader, use the overload taking an explicit loader:
 
 ```java
 ClassLoader appLoader = SomeApplicationClass.class.getClassLoader();
@@ -290,53 +290,53 @@ Class<?> driverType = Class.forName(
 System.out.println(driverType.getClassLoader());
 ```
 
-Tham số `false` nghĩa là không yêu cầu khởi tạo class ngay trong lời gọi này; ví dụ chỉ dùng để **kiểm tra khả năng tìm class**, tránh vô tình thực hiện static initializer của driver. Cần bắt `ClassNotFoundException` khi triển khai. Việc in loader giúp tìm ra driver có được nạp ở loader dự kiến hay do một loader cha đảm nhiệm. Mã trên là một đoạn chẩn đoán bổ sung, không phải bước luôn cần trong ứng dụng JDBC hiện đại.
+Passing `false` means class initialization is not forced during this call; the snippet only **tests whether the class can be found**, avoiding unintended static initializer execution. Handle `ClassNotFoundException` in real code. Printing the loader reveals whether the driver loads in the expected loader or delegates to a parent loader. This code is a diagnostic helper, not a required step in modern JDBC applications.
 
-## 9. Tải driver cho hệ thống plugin và module động
+## 9. Loading Drivers in Plugin and Dynamic Module Systems
 
-Hệ thống plugin có một tình huống đặc biệt: host được khởi động trước, còn plugin mang driver có thể chỉ xuất hiện khi người dùng bật chức năng kết nối đến một DBMS nhất định.
+Plugin architectures present a special case: the host starts first, while a plugin carrying a driver may only load later when a user enables a connection to a specific DBMS.
 
 ```text
-Host application (loader cha)
-  ├─ API java.sql / javax.sql dùng chung
-  ├─ Plugin A (loader riêng) → PostgreSQL driver
-  └─ Plugin B (loader riêng) → MySQL driver
+Host application (parent loader)
+  ├─ Shared java.sql / javax.sql API
+  ├─ Plugin A (private loader) → PostgreSQL driver
+  └─ Plugin B (private loader) → MySQL driver
 ```
 
-Nếu host gọi `DriverManager.getConnection()` từ một class được định nghĩa bởi loader cha, nó có thể không dùng được driver chỉ có trong plugin con. **Thay TCCL sau đó không tự sửa quan hệ nhìn thấy class**. Hướng thiết kế vững hơn:
+If the host invokes `DriverManager.getConnection()` from a class defined by the parent loader, it may be unable to use a driver residing only inside a child plugin. **Changing TCCL afterward will not fix class visibility**. A sturdier design:
 
-- Định nghĩa interface chung ở vùng host (ví dụ factory trả về `DataSource` hoặc `Connection`).
-- Cho từng plugin tạo/điều khiển driver và `DataSource` của chính mình trong ngữ cảnh loader phù hợp.
-- Host gọi qua interface chung; logic tạo kết nối và dọn pool vẫn thuộc plugin hoặc thành phần được plugin ủy quyền.
-- Khi tháo plugin, ngừng các tác vụ mới, kết thúc các tác vụ đang dùng kết nối, đóng pool rồi dọn đúng các driver/đăng ký thuộc plugin.
+- Define a shared interface in the host layer (such as a factory returning `DataSource` or `Connection`).
+- Let each plugin create and manage its own driver and `DataSource` inside its appropriate loader context.
+- Have the host call through the shared interface; connection creation and pool cleanup remain with the plugin or a component delegated by it.
+- When unloading a plugin, reject new tasks, finish in-flight connection work, close the pool, and clean up registrations/drivers belonging to that plugin.
 
-Ở các hệ thống dùng Java Platform Module System (JPMS), còn phải xét module path, khai báo `requires`, `uses`, `provides` và module layer nơi provider được định nghĩa. Việc module JAR hiện diện ở một layer khác chưa bảo đảm service tự khả dụng trong mọi layer. Cách đóng gói và nạp provider cần bám theo tài liệu driver/module/framework đang dùng.
+In systems using the Java Platform Module System (JPMS), also account for the module path, `requires`, `uses`, `provides` clauses, and the module layer defining the provider. Having a module JAR in another layer does not ensure its service is automatically available across all layers. Packaging and provider loading should follow the active driver/module/framework documentation.
 
-## 10. Vấn đề redeploy: driver giữ lại class loader cũ
+## 10. Redeploy Pitfall: Drivers Retaining Old Class Loaders
 
-`DriverManager` là thành phần có vòng đời ở mức JVM. Nếu một JDBC driver được nạp bởi loader riêng của ứng dụng rồi **đăng ký** vào `DriverManager`, registry có thể tiếp tục giữ tham chiếu đến driver sau khi ứng dụng bị undeploy. Tham chiếu đó có thể ngăn JVM giải phóng class loader cũ cùng các class/tài nguyên của nó.
+`DriverManager` has a JVM-wide lifecycle. If a JDBC driver is loaded by an application's dedicated class loader and **registered** in `DriverManager`, the registry can keep holding a reference to the driver after the application is undeployed. That reference can prevent the JVM from garbage-collecting the old class loader along with its classes and resources.
 
 ```mermaid
 flowchart LR
-    DM[DriverManager registry - sống theo JVM]
+    DM[DriverManager registry - JVM lifetime]
     DR[Driver instance]
-    CL[WebApp ClassLoader cũ]
-    OBJ[Classes và static state cũ]
+    CL[Old WebApp ClassLoader]
+    OBJ[Old classes and static state]
     DM --> DR
     DR --> CL
     CL --> OBJ
 ```
 
-Trong thực tế, driver hoặc thư viện pool cũng có thể dùng thread nền, timer, `ThreadLocal` hay tài nguyên mạng. **Deregister driver không tự thay thế việc đóng pool, hủy thread và giải phóng các tài nguyên khác** do ứng dụng sở hữu.
+In practice, drivers or pool libraries may also spawn background threads, timers, `ThreadLocal` values, or network resources. **Deregistering a driver does not replace closing pools, stopping threads, and releasing other resources** owned by the application.
 
-Một quy trình dừng ứng dụng thường cần:
+An application shutdown sequence typically needs to:
 
-1. Ngăn phát sinh yêu cầu mới và kết thúc công việc đang dùng kết nối.
-2. Đóng `DataSource` có pool theo API triển khai và hoàn tất/rollback transaction còn dang dở.
-3. Dọn các driver **do chính application class loader sở hữu và đăng ký**, nếu ứng dụng chịu trách nhiệm vòng đời của chúng.
-4. Giải phóng các task/thread và tài nguyên còn lại do ứng dụng khởi tạo.
+1. Stop accepting new requests and drain in-flight connection work.
+2. Close pooled `DataSource` instances per implementation API and commit/rollback pending transactions.
+3. Deregister drivers **owned and registered by the application's own class loader**, if the application manages their lifecycle.
+4. Release remaining tasks/threads and resources started by the application.
 
-Ví dụ một phương thức dọn registry trong mã **thuộc class loader của ứng dụng**:
+Example registry cleanup method inside **code belonging to the application's class loader**:
 
 ```java
 import java.sql.Driver;
@@ -359,29 +359,29 @@ public final class JdbcDriverLifecycle {
 }
 ```
 
-**Phạm vi quan trọng:** Ví dụ chỉ xử lý driver có class được định nghĩa **trực tiếp bởi đúng loader `ownLoader`** và hiển thị cho code thực thi. Nó không bao quát tự động các loader con của plugin, không quản lý pool, và không thay thế cơ chế shutdown chính thức của container. Với driver do container cấp ở loader chung, **không gọi `deregisterDriver` thay container**. Với plugin nằm ở loader con, mỗi plugin cần quản lý tài nguyên và đăng ký theo phạm vi sở hữu của mình.
+**Important scope note:** This example only handles drivers whose class was defined **directly by `ownLoader`** and is visible to the executing code. It does not automatically cover child plugin loaders, does not manage pools, and does not replace official container shutdown hooks. For shared drivers provided by a container in a common loader, **never call `deregisterDriver` on the container's behalf**. For plugins in child loaders, each plugin must manage resources and registrations within its own ownership boundary.
 
-`DriverManager.deregisterDriver(...)` cũng thực hiện kiểm tra quyền truy cập/khả năng nhìn thấy, nên không phải đoạn mã ở loader bất kỳ đều có thể hủy mọi driver trong registry. Tốt nhất giữ trách nhiệm đăng ký và dọn dẹp gần nhau, đồng thời ưu tiên lifecycle hook của framework/container.
+`DriverManager.deregisterDriver(...)` also enforces access/visibility checks, so arbitrary code in any loader cannot deregister every driver in the registry. Keep registration and cleanup responsibilities close together, and prefer framework/container lifecycle hooks.
 
-## 11. Tránh JAR trùng, xung đột phiên bản và cấu hình sai runtime
+## 11. Avoiding Duplicate JARs, Version Conflicts, and Runtime Misconfiguration
 
-Một số lỗi không xuất phát từ SQL mà từ cách thư viện driver được triển khai:
+Some failures originate not from SQL, but from how the driver library is deployed:
 
-| Tình huống | Hệ quả có thể xảy ra | Hướng khắc phục |
+| Situation | Potential Consequence | Remedy |
 | --- | --- | --- |
-| Driver chỉ có trong dependency dùng để biên dịch | Runtime không tìm thấy provider/class. | Bảo đảm driver có trên **runtime classpath/module path** của đúng ứng dụng. |
-| Cùng JAR driver vừa ở container chung vừa trong WAR | Có thể nạp nhiều bản driver, gây nhầm class loader/lifecycle hoặc xung đột phiên bản. | Chọn rõ container quản lý hay ứng dụng tự quản lý, theo hợp đồng triển khai. |
-| Fat JAR làm mất file `META-INF/services/java.sql.Driver` | Cơ chế tự khám phá service có thể thất bại. | Cấu hình công cụ đóng gói bảo toàn/merge service descriptors. |
-| Chỉ đặt driver trong loader con nhưng factory JDBC nằm ở loader cha | Caller có thể không nhìn thấy driver dù đã đăng ký. | Đưa factory vào đúng phạm vi hoặc truyền `DataSource` do thành phần sở hữu driver tạo. |
-| Plugin được thêm sau khi DriverManager khởi tạo | Provider mới có thể chưa được tự khám phá. | Dùng lifecycle/factory chuyên trách của plugin; không dựa vào việc tự quét lại. |
-| Undeploy mà không đóng pool/driver | Rò rỉ tài nguyên hoặc class loader cũ. | Dọn đúng tài nguyên ứng dụng/plugin sở hữu trong shutdown hook. |
-| URL dùng sai scheme, ví dụ `jdbc:postgres://...` | Driver có thể từ chối URL. | Kiểm tra mẫu JDBC URL chính thức của driver. |
+| Driver only declared as a compile dependency | Runtime cannot find provider/class. | Ensure driver is on the **runtime classpath/module path** of the exact application. |
+| Same driver JAR in both shared container lib and WAR | May load multiple driver versions, causing class loader/lifecycle confusion or version conflicts. | Decide clearly whether the container or app manages it per deployment contract. |
+| Fat JAR loses `META-INF/services/java.sql.Driver` | Automatic service discovery fails. | Configure packaging tool to preserve/merge service descriptors. |
+| Driver placed in child loader while JDBC factory sits in parent loader | Caller cannot see driver even when registered. | Move factory into proper scope or pass a `DataSource` created by the driver-owning component. |
+| Plugin added after DriverManager initialized | New provider may not be auto-discovered. | Use plugin-specific lifecycle/factory; do not rely on automatic rescanning. |
+| Undeployed without closing pool/driver | Resource leaks or retained old class loaders. | Clean up app/plugin-owned resources in shutdown hooks. |
+| URL uses wrong scheme, e.g. `jdbc:postgres://...` | Driver rejects the URL. | Check the driver's official JDBC URL template. |
 
-Nếu môi trường dùng Gradle hoặc Maven, cần phân biệt phụ thuộc ở **compile time** và **runtime**. Đối với JDBC, ứng dụng thường biên dịch dựa vào `java.sql`/`javax.sql`, còn class của driver được sử dụng lúc chạy, nên driver có thể được khai báo ở phạm vi runtime thích hợp. Nếu mã Java tham chiếu trực tiếp class cụ thể của driver (ví dụ `org.postgresql.Driver`) thì còn phải có dependency tương ứng khi biên dịch mã đó. Chọn cấu hình dựa trên cơ chế build và framework của dự án.
+When using Gradle or Maven, separate **compile-time** and **runtime** dependencies. For JDBC, applications normally compile against `java.sql`/`javax.sql` while driver classes are used at runtime, so the driver can be declared in an appropriate runtime scope. If Java code directly references a concrete driver class (e.g., `org.postgresql.Driver`), that dependency must also be present at compile time. Choose configurations matching your project's build setup and framework.
 
-## 12. `DataSource` giúp giảm phụ thuộc vào `DriverManager`
+## 12. `DataSource` Reduces Coupling to `DriverManager`
 
-Trong ứng dụng có nhiều class loader, **tách phần mã nghiệp vụ khỏi cách tìm/đăng ký driver** thường là lựa chọn dễ bảo trì. Repository chỉ phụ thuộc vào interface chuẩn `DataSource`:
+In multi-classloader applications, **decoupling business code from driver lookup/registration** is generally easier to maintain. Repositories depend solely on the standard `DataSource` interface:
 
 ```java
 import java.sql.Connection;
@@ -406,7 +406,7 @@ public final class AccountReader {
 
             try (ResultSet results = statement.executeQuery()) {
                 if (!results.next()) {
-                    throw new SQLException("Khong tim thay tai khoan " + accountId);
+                    throw new SQLException("Account not found " + accountId);
                 }
                 return results.getInt("balance");
             }
@@ -415,39 +415,39 @@ public final class AccountReader {
 }
 ```
 
-Giả sử bảng `accounts` có `id` và `balance`. Lớp trên **không tham chiếu trực tiếp** class của PostgreSQL/MySQL driver và không biết driver nằm trong loader nào. Nguồn cấp `DataSource` được cấu hình tại ranh giới ứng dụng/container/plugin, nơi có thể nhìn thấy driver tương ứng. Khi `DataSource` sử dụng pool, việc đóng `Connection` theo `try-with-resources` thường trả lại kết nối logic cho pool.
+Assuming the `accounts` table has `id` and `balance`, this class **never directly references** PostgreSQL/MySQL driver classes and does not care which loader houses the driver. The `DataSource` provider is configured at the application/container/plugin boundary where the matching driver is visible. When `DataSource` uses a pool, closing `Connection` via `try-with-resources` normally returns the logical connection to the pool.
 
-Lưu ý: `DataSource` **không tự động giải quyết** mọi vấn đề class loader. Nếu mã tạo và cấu hình `DataSource` vẫn nằm trong loader không thể nhìn thấy implementation hoặc provider thì việc khởi tạo vẫn có thể lỗi. Giá trị chính của thiết kế này là **chuyển trách nhiệm cấp kết nối đến đúng thành phần sở hữu driver**, thay vì để repository tự tìm driver qua `DriverManager`.
+Note: `DataSource` **does not automatically solve** every class loader problem. If code creating and configuring the `DataSource` itself sits in a loader unable to see the implementation or provider, initialization can still fail. The main value of this design is **delegating connection provisioning to the component that owns the driver**, instead of having repositories look up drivers via `DriverManager`.
 
-## 13. Bảo mật và vận hành khi làm việc với nhiều driver
+## 13. Security and Operations When Working with Multiple Drivers
 
-- **Không để lộ thông tin xác thực:** lưu mật khẩu/secret ở cơ chế cấu hình an toàn; tránh ghi cả JDBC URL nếu có credential hoặc token.
-- **Chỉ tải driver đáng tin cậy:** driver là mã Java chạy trong tiến trình và có thể thực hiện tác vụ khi được khởi tạo. Không nạp JAR do người dùng không tin cậy chỉ để thử một JDBC URL.
-- **Giữ phiên bản tương thích:** dùng driver hỗ trợ phiên bản Java và DBMS đang triển khai, đồng thời theo dõi cập nhật bảo mật của nhà cung cấp.
-- **Kiểm soát quyền DB:** tài khoản dùng cho ứng dụng chỉ có quyền cần thiết, bất kể driver được đặt ở loader chung hay loader riêng.
-- **Theo dõi tài nguyên theo ứng dụng:** số pool active/idle, kết nối đang sử dụng, thread nền, lỗi khởi tạo và số lần redeploy giúp phát hiện rò rỉ sớm.
-- **Không sửa môi trường toàn JVM tùy tiện:** tránh thay global classpath, TCCL hoặc driver registry của ứng dụng khác khi chưa hiểu phạm vi sở hữu và ảnh hưởng tương thích.
+- **Do not expose credentials:** store passwords/secrets in a secure configuration mechanism; avoid logging full JDBC URLs if they include credentials or tokens.
+- **Load only trusted drivers:** drivers are Java code running in-process and can execute code upon initialization. Never load JARs supplied by untrusted users just to test a JDBC URL.
+- **Maintain compatible versions:** use drivers supporting your deployed Java and DBMS versions, and monitor vendor security updates.
+- **Control DB privileges:** application accounts should have only necessary permissions, whether drivers reside in shared or isolated loaders.
+- **Monitor per-application resources:** active/idle pool counts, checked-out connections, background threads, initialization failures, and redeploy counts help catch leaks early.
+- **Do not mutate JVM-wide state carelessly:** avoid altering the global classpath, TCCL, or another app's driver registry without understanding ownership and compatibility impact.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Exercises and Self-Check Questions
 
-### Bài tập 1: chẩn đoán từ log
+### Exercise 1: Diagnosing from Logs
 
-Ứng dụng web A chứa PostgreSQL JDBC driver trong `WEB-INF/lib`, trong khi class `SharedJdbcFactory` của container nằm ở loader cha và gọi `DriverManager.getConnection(...)`. Driver đã được ứng dụng A tự đăng ký, nhưng factory vẫn nhận `No suitable driver`.
+Web application A packages the PostgreSQL JDBC driver in `WEB-INF/lib`, while the container's `SharedJdbcFactory` class resides in a parent loader and calls `DriverManager.getConnection(...)`. Application A already triggered driver registration, yet the factory receives `No suitable driver`.
 
-Hãy giải thích tại sao **driver đã đăng ký** mà **factory không dùng được**, sau đó đề xuất bố trí driver ở loader chung của container **hoặc** để ứng dụng A sở hữu `DataSource` và truyền nó vào các thành phần cần dùng. Khi kiểm tra, đặt mã `JdbcDriverDiagnostics` ở đúng caller nghi ngờ và so sánh loader cùng danh sách driver hiển thị.
+Explain why **the driver is registered** yet **the factory cannot use it**, then propose placing the driver in the container's shared loader **or** letting application A own the `DataSource` and pass it to components that need it. While investigating, place `JdbcDriverDiagnostics` inside the exact suspected caller and compare its loader against visible drivers.
 
-### Bài tập 2: lỗi sau redeploy
+### Exercise 2: Issues After Redeploy
 
-Một web application được redeploy nhiều lần. Sau mỗi lần, bộ nhớ tăng và container cảnh báo JDBC driver do webapp đăng ký chưa được deregister. Hãy nêu kế hoạch shutdown gồm dừng request, đóng connection pool, hủy đúng driver do app sở hữu và giải phóng thread/tài nguyên còn lại. Giải thích tại sao **không** nên hủy driver do container dùng chung cấp cho nhiều ứng dụng.
+A web application is redeployed repeatedly. After each redeploy, memory grows and the container warns that a JDBC driver registered by the webapp was not deregistered. Outline a shutdown plan covering stopping requests, closing the connection pool, deregistering only app-owned drivers, and releasing remaining threads/resources. Explain why you must **not** deregister shared drivers supplied by the container for multiple applications.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Một JDBC driver JAR nằm trên đĩa có bảo đảm mọi class trong JVM sử dụng được không?** Không. JAR phải được nạp vào phạm vi class loader thích hợp, provider phải được tìm/đăng ký và caller phải nhìn thấy driver.
-2. **JDBC 4+ thường tìm driver bằng cơ chế nào?** Cơ chế Service Provider, thường qua `META-INF/services/java.sql.Driver` trên classpath hoặc provider module tương ứng.
-3. **`Class.forName("org.postgresql.Driver")` có tự sửa được class loader visibility không?** Không. Nó chỉ tìm class trong ngữ cảnh loader của lời gọi và có thể khởi tạo driver nếu tìm thấy.
-4. **TCCL và loader của caller có luôn giống nhau không?** Không. TCCL có thể được container đặt cho thread; loader của caller do class chứa lời gọi được định nghĩa.
-5. **Vì sao driver đã đăng ký vẫn có thể bị `DriverManager` bỏ qua?** Vì caller không được phép dùng driver theo kiểm tra khả năng nhìn thấy, hoặc vì driver không hỗ trợ URL yêu cầu.
-6. **Vì sao phải dọn driver khi undeploy?** Registry toàn JVM giữ tham chiếu driver có thể giữ luôn class loader cũ; cần dọn đúng đăng ký và các tài nguyên ứng dụng sở hữu.
-7. **Vì sao `DataSource` là ranh giới kiến trúc hữu ích?** Nó cho phép mã nghiệp vụ lấy `Connection` qua interface chung, còn container/ứng dụng/plugin kiểm soát việc chọn driver, pool và vòng đời ở nơi có quyền truy cập thích hợp.
+1. **Does a JDBC driver JAR sitting on disk guarantee every class in the JVM can use it?** No. The JAR must be loaded into an appropriate class loader scope, its provider must be discovered/registered, and the caller must see the driver.
+2. **How does JDBC 4+ normally discover drivers?** Via the Service Provider mechanism, typically through `META-INF/services/java.sql.Driver` on the classpath or a corresponding module provider declaration.
+3. **Does `Class.forName("org.postgresql.Driver")` automatically fix class loader visibility?** No. It only searches in the caller's loader context and may initialize the driver if found.
+4. **Are TCCL and the caller's class loader always identical?** No. TCCL may be set by a container on the thread; the caller's loader is whichever loader defined the class containing the call.
+5. **Why can an already registered driver still be skipped by `DriverManager`?** Because the caller is not allowed to use the driver under visibility checks, or because the driver rejects the requested URL.
+6. **Why clean up drivers on undeploy?** The JVM-wide registry holding a driver reference can retain the old class loader; clean up app-owned registrations and resources.
+7. **Why is `DataSource` a useful architectural boundary?** It lets business code obtain `Connection` objects via a common interface while the container/application/plugin controls driver selection, pooling, and lifecycle where appropriate access exists.
 
-Việc quản lý JDBC driver trong môi trường đa class loader trở nên rõ ràng khi kiểm tra theo thứ tự: **driver nằm ở loader nào → provider có được khám phá/đăng ký không → caller có nhìn thấy driver không → URL có được driver chấp nhận không → ai sở hữu vòng đời và trách nhiệm cleanup**. Làm rõ năm câu hỏi này giúp xử lý lỗi kết nối chính xác và tránh rò rỉ tài nguyên khi ứng dụng được thay thế hoặc nạp lại.
+Managing JDBC drivers across multiple class loaders becomes clear when checked in order: **which loader holds the driver → was the provider discovered/registered → can the caller see the driver → does the driver accept the URL → who owns lifecycle and cleanup**. Answering these five questions resolves connection failures accurately and prevents resource leaks when applications are replaced or reloaded.

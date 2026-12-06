@@ -1,56 +1,56 @@
-# Kiểm thử Reactor bằng StepVerifier trong Spring Vault
+# Testing Reactor with StepVerifier in Spring Vault
 
-## 1. Vì sao cần StepVerifier khi kiểm thử Spring Vault reactive?
+## 1. Why StepVerifier Is Needed When Testing Reactive Spring Vault
 
-Trong module **SPRING_VAULT**, ứng dụng Java có thể đọc KV secrets, quản lý token và lease, mã hóa bằng Transit hoặc xin chứng thư PKI từ HashiCorp Vault. Với cách lập trình phản ứng (reactive), thay vì nhận ngay một đối tượng từ `VaultTemplate` đồng bộ, ứng dụng thường làm việc với `ReactiveVaultTemplate` hoặc giao diện `ReactiveVaultOperations` và các publisher Reactor như `Mono<T>`, `Flux<T>`.
+In the **SPRING_VAULT** module, Java applications can read KV secrets, manage tokens and leases, encrypt with Transit, or request PKI certificates from HashiCorp Vault. With reactive programming, instead of immediately receiving a synchronous object from `VaultTemplate`, applications typically work with `ReactiveVaultTemplate` or the `ReactiveVaultOperations` interface and Reactor publishers such as `Mono<T>` and `Flux<T>`.
 
-Một phương thức trả `Mono<VaultResponse>` không có nghĩa request đã hoàn tất tại lúc phương thức được gọi. Publisher mô tả chuỗi xử lý; việc phát dữ liệu hoặc lỗi thường diễn ra sau **subscription**. Vì vậy một unit test chỉ so sánh `mono != null` hoặc chỉ gọi phương thức rồi kết thúc sẽ bỏ qua hành vi quan trọng nhất.
+A method returning `Mono<VaultResponse>` does not mean the request completed at method invocation time. A publisher describes a processing pipeline; emitting data or errors happens only upon **subscription**. Therefore, a unit test that merely asserts `mono != null` or invokes the method and returns misses the most critical behavior.
 
-**StepVerifier** (thuộc module `reactor-test`) tạo subscription và kiểm tra **tín hiệu Reactor** theo thứ tự: `onSubscribe`, `onNext`, `onError` và `onComplete`. Nó còn hỗ trợ virtual time, cancellation và kiểm tra request/backpressure khi phù hợp.
+**StepVerifier** (from `reactor-test`) creates a subscription and verifies **Reactor signals** in sequence: `onSubscribe`, `onNext`, `onError`, and `onComplete`. It also supports virtual time, cancellation, and request/backpressure verification when applicable.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Kiểm thử luồng `Mono` thành công, rỗng và lỗi trong service Spring Vault.
-2. Kiểm tra chuyển đổi cấu trúc response KV v2, bao gồm dữ liệu không hợp lệ.
-3. Xác minh logic retry/backoff và timeout bằng **virtual time**, không ngủ thật.
-4. Kiểm thử cancellation, tính lazy và phân biệt `Mono` với `Flux`.
-5. Biết phần nào dùng Mockito/unit test, phần nào cần Vault thật hoặc Testcontainers để kiểm tra auth, ACL và lease.
+1. Test success, empty, and error `Mono` flows in Spring Vault services.
+2. Verify KV v2 response structural mapping, including invalid data.
+3. Verify retry/backoff and timeout logic using **virtual time** without real sleeping.
+4. Test cancellation, laziness, and distinguish `Mono` from `Flux`.
+5. Know which parts suit Mockito/unit tests and which require a real Vault or Testcontainers to test auth, ACLs, and leases.
 
-## 2. Ôn tập tín hiệu Reactor trước khi viết test
+## 2. Reviewing Reactor Signals Before Writing Tests
 
-| Publisher | Dạng tín hiệu hợp lệ | Kiểm tra StepVerifier thường dùng |
+| Publisher | Valid Signal Sequence | Common StepVerifier Checks |
 | --- | --- | --- |
-| `Mono<T>` có giá trị | `onNext(value) → onComplete` | `expectNext(value).verifyComplete()` |
-| `Mono<T>` rỗng | `onComplete`, không có `onNext` | `verifyComplete()` |
-| `Mono<T>` lỗi | `onError(exception)`, không có `onComplete` sau đó | `expectError(...).verify()` |
-| `Flux<T>` | 0..N lần `onNext`, rồi complete **hoặc** error | `expectNextCount(n)`, `thenRequest(n)` khi kiểm tra demand |
-| Publisher bị cancel | Subscription kết thúc từ phía subscriber | `thenCancel().verify()` |
+| `Mono<T>` with value | `onNext(value) → onComplete` | `expectNext(value).verifyComplete()` |
+| Empty `Mono<T>` | `onComplete`, no `onNext` | `verifyComplete()` |
+| Error `Mono<T>` | `onError(exception)`, no subsequent `onComplete` | `expectError(...).verify()` |
+| `Flux<T>` | 0..N `onNext` signals, then complete **or** error | `expectNextCount(n)`, `thenRequest(n)` when testing demand |
+| Cancelled publisher | Subscription terminated by subscriber | `thenCancel().verify()` |
 
-**Một stream không thể đồng thời kết thúc bằng `onComplete` và `onError`**. Khi đã phát lỗi, các thao tác phía sau trong chuỗi thông thường sẽ không chạy, trừ khi có operator xử lý hoặc thay thế lỗi như `onErrorResume`.
+**A stream cannot terminate with both `onComplete` and `onError`.** Once an error is emitted, downstream operators in the pipeline normally do not run unless an error-handling or fallback operator like `onErrorResume` is present.
 
 ```mermaid
 flowchart TD
     A[StepVerifier.subscribe] --> B[Reactor Publisher]
-    B --> C{Kết quả}
-    C -->|Có giá trị| D[onNext]
+    B --> C{Outcome}
+    C -->|Has value| D[onNext]
     D --> E[onComplete]
-    C -->|Rỗng| E
-    C -->|Lỗi| F[onError]
-    C -->|Bị hủy| G[cancel]
-    E --> H[Kiểm tra thành công]
+    C -->|Empty| E
+    C -->|Error| F[onError]
+    C -->|Cancelled| G[cancel]
+    E --> H[Verification succeeds]
     F --> H
     G --> H
 ```
 
-Trong Spring Vault reactive, cần phân biệt **không có dữ liệu** và **lỗi**. Một response `Mono.empty()` có thể biểu thị không tìm thấy dữ liệu, nhưng HTTP 403 do token không hợp lệ hoặc thiếu ACL không nên được biến thành secret rỗng để ứng dụng tiếp tục chạy với giá trị mặc định thiếu an toàn.
+In reactive Spring Vault, distinguish **no data** from **error**. A `Mono.empty()` response may indicate data was not found, whereas HTTP 403 from an invalid token or missing ACL must never be turned into an empty secret causing the application to proceed with an unsafe default.
 
-## 3. Dependency và bố trí kiểm thử
+## 3. Dependencies and Test Layout
 
-Với Maven, dự án cần Reactor Test và JUnit/Mockito nếu dùng mock:
+With Maven, the project needs Reactor Test plus JUnit/Mockito if using mocks:
 
 ```xml
 <dependencies>
-    <!-- Reactor StepVerifier; phiên bản do BOM Spring/Reactor quản lý -->
+    <!-- Reactor StepVerifier; version managed by Spring/Reactor BOM -->
     <dependency>
         <groupId>io.projectreactor</groupId>
         <artifactId>reactor-test</artifactId>
@@ -64,7 +64,7 @@ Với Maven, dự án cần Reactor Test và JUnit/Mockito nếu dùng mock:
 </dependencies>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -73,21 +73,21 @@ dependencies {
 }
 ```
 
-Đây chỉ là **đoạn dependency minh họa**, không thay thế file build hiện tại. Dự án cần có Spring Vault và các thành phần reactive tương ứng trong dependencies ứng dụng. Nên sử dụng Spring Boot BOM hoặc dependency management để giữ phiên bản Reactor, Spring Vault và Spring Framework tương thích; không tự điền một phiên bản mới nhất tùy ý.
+This is an **illustrative dependency snippet**, not a replacement for your existing build file. The project also needs Spring Vault and the matching reactive dependencies in application dependencies. Use the Spring Boot BOM or dependency management to keep Reactor, Spring Vault, and Spring Framework versions compatible rather than picking an arbitrary latest version.
 
-Một cách phân lớp kiểm thử hiệu quả:
+An effective test layering strategy:
 
-| Loại test | Thành phần thật | Thành phần giả lập | Điều được kiểm tra |
+| Test Type | Real Components | Mocked/Simulated Components | What Is Verified |
 | --- | --- | --- | --- |
-| Unit test | Service có pipeline Reactor | `ReactiveVaultOperations` hoặc adapter | Mapping dữ liệu, tín hiệu empty/error, retry logic |
-| Contract/component test | HTTP client, serializer và adapter | HTTP server mô phỏng theo hợp đồng Vault | Method/path/JSON/status code và lỗi HTTP |
-| Integration test | Spring Vault reactive và Vault test | Secrets/roles dữ liệu thử nghiệm | Auth, ACL, KV v2, Transit/PKI, token/lease và sự kiện thực |
+| Unit test | Service with Reactor pipeline | `ReactiveVaultOperations` or adapter | Data mapping, empty/error signals, retry logic |
+| Contract/component test | HTTP client, serializer, and adapter | Simulated HTTP server per Vault contract | Method/path/JSON/status codes and HTTP errors |
+| Integration test | Reactive Spring Vault and test Vault | Test-data secrets/roles | Auth, ACLs, KV v2, Transit/PKI, real tokens/leases and events |
 
-StepVerifier **không thay thế** integration test: mock `Mono.just(...)` chỉ cho thấy pipeline xử lý đúng những tín hiệu giả định. Nó không chứng minh Vault API trả đúng schema, role có policy phù hợp hoặc token được renew thành công.
+StepVerifier **does not replace** integration tests: mocking `Mono.just(...)` only shows the pipeline handles simulated signals properly. It does not prove the Vault API returns that schema, that the role has the right policy, or that tokens renew successfully.
 
-## 4. Ví dụ service: đọc cờ tính năng trong KV v2
+## 4. Sample Service: Reading a Feature Flag in KV v2
 
-Giả sử KV v2 đã được mount tại `kv/`, ứng dụng cần đọc secret `orders/config` có dữ liệu JSON:
+Suppose KV v2 is mounted at `kv/` and the application reads secret `orders/config` with JSON payload:
 
 ```json
 {
@@ -95,9 +95,9 @@ Giả sử KV v2 đã được mount tại `kv/`, ứng dụng cần đọc secr
 }
 ```
 
-Ở API KV v2 cấp thấp, logical path đọc dữ liệu là `kv/data/orders/config`. Response Vault thường lồng dữ liệu thực ở `response.data.data` và metadata phiên bản ở `response.data.metadata`.
+In the low-level KV v2 API, the logical read path is `kv/data/orders/config`. Vault responses wrap actual data at `response.data.data` and version metadata at `response.data.metadata`.
 
-Ta xây một service Java 17+ sử dụng `ReactiveVaultOperations`, kiểm tra schema chặt chẽ và **không tự động trả `false` khi xảy ra lỗi**:
+We build a Java 17+ service using `ReactiveVaultOperations`, enforcing strict schema validation and **never defaulting to `false` on error**:
 
 ```java
 import java.util.Map;
@@ -146,13 +146,13 @@ public class FeatureFlagReader {
 }
 ```
 
-**Giả định của ví dụ:** response JSON đã được Spring Vault ánh xạ thành `VaultResponse`. Không có secret thực trong ví dụ. Trong ứng dụng thông thường, API KV chuyên biệt của Spring Vault có thể giúp xử lý version/path KV v2; dùng API tổng quát ở đây để dễ nhìn thấy kiểu dữ liệu đi qua `Mono`.
+**Example assumption:** JSON responses have already been mapped to `VaultResponse` by Spring Vault. No real secrets appear in the example. In typical applications, Spring Vault's specialized KV API can handle KV v2 versions/paths; the general API is used here so data types flowing through `Mono` stay visible.
 
-Do `map(this::extractEnabled)` chạy khi có tín hiệu dữ liệu, một exception ném từ `extractEnabled` sẽ đi xuống stream dưới dạng **`onError`**. Điều đó giúp kiểm tra cả dữ liệu sai schema bằng StepVerifier.
+Because `map(this::extractEnabled)` executes when a data signal arrives, an exception thrown inside `extractEnabled` propagates downstream as **`onError`**. That allows verifying invalid-schema handling with StepVerifier as well.
 
-## 5. Unit test đầu tiên: kỳ vọng onNext rồi onComplete
+## 5. First Unit Test: Expecting onNext Then onComplete
 
-Test với JUnit Jupiter và Mockito:
+Test using JUnit Jupiter and Mockito:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -210,15 +210,15 @@ class FeatureFlagReaderTest {
 }
 ```
 
-Mẫu `expectNext(true)` có hai khẳng định: stream phát chính xác giá trị `true` tại bước đó và sau đó kết thúc thành công. Nếu service phát `false`, không phát dữ liệu, phát thêm dữ liệu hoặc ném lỗi, StepVerifier báo test không đạt.
+`expectNext(true)` makes two assertions: the stream emits the exact value `true` at that step and then completes successfully. If the service emits `false`, emits nothing, emits extra items, or errors out, StepVerifier fails the test.
 
-Lệnh `verifyComplete()` **không chỉ so sánh một giá trị Java**: nó subscribe, chạy pipeline và đợi tín hiệu hoàn tất. Đây là khác biệt chính so với một test chỉ khẳng định publisher khác `null`.
+`verifyComplete()` **does more than compare a Java value**: it subscribes, executes the pipeline, and awaits the completion signal. That is the core difference compared to a test asserting only that the publisher is non-null.
 
-## 6. Kiểm thử empty, schema lỗi và onError
+## 6. Testing Empty, Invalid Schema, and onError
 
-### 6.1. Response rỗng phải được xử lý có chủ đích
+### 6.1. Empty responses must be handled intentionally
 
-Service đã định nghĩa thiếu cấu hình bắt buộc là lỗi. Vì vậy `Mono.empty()` phải tạo `onError`:
+The service defined missing required config as an error. Therefore `Mono.empty()` must produce `onError`:
 
 ```java
 @Test
@@ -234,9 +234,9 @@ void emptyVaultResultFailsClosed() {
 }
 ```
 
-Không dùng `expectNext(null)`: Reactor không cho phép một tín hiệu `onNext(null)`. Một `Mono` không có giá trị sẽ **complete rỗng**, không phát `null`. Khi API có quyền trả response vắng mặt, có thể kiểm thử trực tiếp bằng `StepVerifier.create(Mono.empty()).verifyComplete()`, nhưng service nghiệp vụ phải quyết định có chấp nhận vắng mặt hay không.
+Do not use `expectNext(null)`: Reactor forbids `onNext(null)` signals. A `Mono` with no value **completes empty** rather than emitting `null`. When an API legitimately permits absent responses, you can verify directly with `StepVerifier.create(Mono.empty()).verifyComplete()`, while the business service decides whether absence is acceptable.
 
-### 6.2. Schema KV v2 không đúng
+### 6.2. Invalid KV v2 schema
 
 ```java
 @Test
@@ -252,9 +252,9 @@ void unexpectedTypeProducesError() {
 }
 ```
 
-Ở ví dụ trên, string `"true"` không giống boolean JSON `true`. Test này bắt được lỗi mapping khi người viết code ép kiểu hoặc fallback không kiểm soát.
+In the example above, the string `"true"` is not JSON boolean `true`. This test catches mapping bugs when code performs unsafe type coercion or unchecked fallbacks.
 
-### 6.3. Lỗi Vault phải đi qua stream
+### 6.3. Vault errors must flow through the stream
 
 ```java
 @Test
@@ -271,18 +271,18 @@ void propagatesVaultFailure() {
 }
 ```
 
-Đây là lỗi mô phỏng nhằm kiểm tra pipeline, **không phải cách Spring Vault nhất thiết biểu diễn HTTP 403**. Trong integration test, nên dùng lỗi HTTP/exception đúng với thư viện đang chạy để kiểm tra cách phân loại authn, ACL denial, timeout và lỗi 5xx.
+This is a simulated error to test the pipeline, **not necessarily how Spring Vault represents HTTP 403**. In integration tests, use HTTP errors/exceptions matching the active library version to verify how authn, ACL denials, timeouts, and 5xx errors are classified.
 
-| Tình huống | Publisher giả lập | Kỳ vọng |
+| Scenario | Mocked Publisher | Expectation |
 | --- | --- | --- |
-| KV trả dữ liệu hợp lệ | `Mono.just(kvResponse(true))` | `expectNext(true).verifyComplete()` |
-| Endpoint không có dữ liệu | `Mono.empty()` | Service chuyển sang lỗi thiếu cấu hình |
-| Schema sai kiểu | `Mono.just(kvResponse("true"))` | `expectErrorMatches(...)` |
-| Vault từ chối hoặc lỗi hệ thống | `Mono.error(cause)` | Error được giữ/phân loại an toàn |
+| KV returns valid data | `Mono.just(kvResponse(true))` | `expectNext(true).verifyComplete()` |
+| Endpoint has no data | `Mono.empty()` | Service converts to missing-config error |
+| Schema wrong type | `Mono.just(kvResponse("true"))` | `expectErrorMatches(...)` |
+| Vault denies or system error | `Mono.error(cause)` | Error preserved/classified safely |
 
-## 7. Subscription, tính lazy và kiểm thử số lần gọi
+## 7. Subscription, Laziness, and Invocation Count Testing
 
-Một publisher Reactor thường là **cold**: không chạy phần việc bên trong đến khi được subscribe. Điều này rất quan trọng cho Vault, vì request đọc dynamic credential có thể tạo lease mới, còn một POST Transit/PKI có thể tạo tài nguyên.
+A Reactor publisher is normally **cold**: it performs no internal work until subscribed. This matters greatly for Vault, because a request reading dynamic credentials can allocate a new lease, while a Transit/PKI POST can create resources.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -314,15 +314,15 @@ void startsWorkOnlyOnSubscription() {
 }
 ```
 
-Ví dụ dùng `Mono.defer` để mô phỏng thao tác **phát sinh khi subscription xảy ra**. Việc Java gọi `vault.read(PATH)` để **tạo publisher** vẫn có thể xảy ra khi lắp pipeline; test đang đo công việc trong `defer`, không khẳng định phương thức `read` của mock chỉ được gọi tại subscription.
+The example uses `Mono.defer` to simulate work **triggered when subscription occurs**. Calling `vault.read(PATH)` in Java to **construct the publisher** can still happen during pipeline assembly; the test measures work inside `defer`, rather than claiming the mock's `read` method itself was only invoked at subscription time.
 
-Đừng dùng `subscribe()` trong service rồi trả một `Mono` khác: khó kiểm soát lỗi, cancellation, context và lifecycle. Hãy **trả publisher** cho caller và để lớp ngoài quản lý subscription.
+Never call `subscribe()` inside a service and return another `Mono`: it becomes hard to control errors, cancellation, context, and lifecycle. Always **return the publisher** to the caller and let the outer boundary manage subscription.
 
-## 8. Kiểm thử retry bằng StepVerifier.withVirtualTime
+## 8. Testing Retries with StepVerifier.withVirtualTime
 
-Khi Vault gặp lỗi tạm thời (mất kết nối, 429 hoặc 5xx), một pipeline có thể dùng Reactor `retryWhen(Retry.backoff(...))`. Kiểm thử bằng `Thread.sleep` vừa chậm vừa dễ flake.
+When Vault encounters transient errors (connection loss, 429, or 5xx), a pipeline may use Reactor `retryWhen(Retry.backoff(...))`. Testing with `Thread.sleep` is both slow and flaky.
 
-**Virtual time** thay thế scheduler hỗ trợ thời gian ảo trong quá trình verify. Ví dụ dưới đây giả lập hai lần lỗi tạm thời và lần thứ ba thành công; không hề gọi Vault thật:
+**Virtual time** replaces the scheduler with a virtual-time scheduler during verification. The example below simulates two transient failures followed by a third attempt succeeding, without calling a real Vault:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -360,27 +360,27 @@ void retriesTransientFailureWithVirtualTime() {
 }
 ```
 
-`Retry.backoff(2, 2 giây)` cho tối đa hai lần **retry sau lần gọi đầu tiên**. Khi jitter bị tắt cho test, lịch chờ minh họa là 2 giây rồi 4 giây, tổng cộng 6 giây **ảo**. Thời gian chính xác phụ thuộc cấu hình retry và scheduler; khi sửa cấu hình backoff, hãy cập nhật kỳ vọng test.
+`Retry.backoff(2, 2 seconds)` permits up to two **retries after the initial attempt**. With jitter disabled for testing, the illustrative wait schedule is 2 seconds then 4 seconds, totaling 6 **virtual** seconds. Exact timings depend on retry configuration and schedulers; when changing backoff settings, update test expectations.
 
-Các lưu ý:
+Notes:
 
-- Truyền **supplier** vào `withVirtualTime(() -> ...)` để publisher và các operator liên quan đến scheduler được tạo **sau khi virtual scheduler đã được cài**. Tạo pipeline hẹn giờ từ bên ngoài supplier có thể dẫn đến test vẫn đợi thời gian thật.
-- Dùng `jitter(0.0)` trong test thời gian để kết quả xác định. Trong production, jitter giúp giảm nguy cơ nhiều pod retry cùng nhịp.
-- Nếu test treo hoặc chạy thời gian thực bất ngờ, kiểm tra operator có dùng scheduler ngoài Reactor virtual time không.
-- Không coi ví dụ retry lỗi `TimeoutException` là policy áp dụng cho mọi endpoint Vault. Quyết định retry cần dựa trên mã lỗi, idempotency và mục đích nghiệp vụ.
+- Pass a **supplier** into `withVirtualTime(() -> ...)` so the publisher and time-based operators are created **after the virtual scheduler is installed**. Constructing a timed pipeline outside the supplier can cause the test to wait in real time.
+- Use `jitter(0.0)` in timing tests for deterministic outcomes. In production, jitter reduces the risk of multiple pods retrying in lockstep.
+- If a test hangs or unexpectedly runs in real time, check whether an operator specifies a scheduler outside Reactor virtual time.
+- Do not treat the `TimeoutException` retry example as a blanket policy for every Vault endpoint. Retry decisions must consider error codes, idempotency, and business semantics.
 
-### 8.1. Không retry ACL denial hay lỗi login cố định
+### 8.1. Do not retry ACL denials or permanent login errors
 
-HTTP 403 từ Vault có thể có hai nguyên nhân: token không được chấp nhận hoặc ACL thiếu quyền. **Không tự động retry vô hạn** và không dùng `retryWhen(Retry.backoff(...))` cho mọi `Throwable` trong pipeline:
+HTTP 403 from Vault has two possible causes: an unaccepted token or a missing ACL permission. **Never retry infinitely** and never apply `retryWhen(Retry.backoff(...))` to every `Throwable` in the pipeline:
 
-- Token hết hạn: session manager có thể reauthenticate theo workload khi được cấu hình hợp lệ và có giới hạn.
-- Token còn hợp lệ nhưng thiếu `read/update/list`: phải kiểm tra policy và logical path; retry không sửa được ACL.
-- Login với JWT/Secret ID không hợp lệ: gửi lặp lại credential cũ thường không giải quyết lỗi.
-- Request tạo credential/datakey/chứng thư: retry sau timeout có thể sinh nhiều tài nguyên hoặc lease.
+- Token expired: the session manager can re-authenticate as the workload when validly configured and bounded.
+- Valid token lacking `read/update/list`: check policies and logical paths; retrying will not fix ACLs.
+- Login with invalid JWT/SecretID: re-sending stale credentials rarely resolves the failure.
+- Requests creating credentials/datakeys/certificates: retrying after a timeout can allocate extra resources or leases.
 
-Nếu xây predicate retry, chỉ cho phép **nhóm lỗi đã được phân loại rõ là tạm thời**; luôn giới hạn số lần, timeout và backoff. Test cần chứng minh lỗi 403 không bị retry, nhưng không giả định chỉ cần đọc exception message là xác định được authn hay authz.
+If building a retry predicate, allow only **errors explicitly classified as transient**; always cap attempts, timeouts, and backoff. Tests should prove 403 errors are not retried, without assuming inspecting an exception message alone distinguishes authn from authz.
 
-### 8.2. Timeout bằng virtual time
+### 8.2. Timeouts with virtual time
 
 ```java
 import java.time.Duration;
@@ -402,11 +402,11 @@ void timeoutBecomesOnError() {
 }
 ```
 
-Đây là test operator Reactor, **không đo timeout kết nối TCP hoặc HTTP của Vault**. Với kết nối thật, vẫn phải cấu hình connect/read timeout của HTTP client, và integration test xử lý lỗi network phù hợp.
+This tests the Reactor operator, **not Vault TCP connection or HTTP timeouts**. For real connections, you must still configure HTTP client connect/read timeouts and verify network errors appropriately in integration tests.
 
-## 9. Cancellation, backpressure và tài nguyên
+## 9. Cancellation, Backpressure, and Resources
 
-### 9.1. Cancellation của publisher
+### 9.1. Publisher cancellation
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -432,11 +432,11 @@ void verifiesCancellationSignal() {
 }
 ```
 
-Ví dụ này chứng minh tín hiệu **cancel** lan qua publisher giả lập. Với Vault thật, việc client cancel không đồng nghĩa request đã được hủy trên server hoặc lease/tài nguyên đã được revoke. Nếu một lời gọi cấp dynamic credential được Vault xử lý trước khi cancel, credential có thể đã tồn tại; cần chiến lược quản lý lease/cleanup độc lập.
+This example proves the **cancel** signal propagates through the simulated publisher. With a real Vault, client cancellation does not automatically mean the request was aborted on the server or that leases/resources were revoked. If a dynamic credential issuance call was processed by Vault before cancellation, the credential may already exist; an independent lease/cleanup strategy is needed.
 
-### 9.2. Backpressure trên Flux
+### 9.2. Backpressure on Flux
 
-Các thao tác đơn lẻ của ReactiveVault thường dùng `Mono` nên chỉ phát tối đa một giá trị. Với một pipeline ứng dụng dùng `Flux`, StepVerifier có thể kiểm tra demand:
+Single ReactiveVault operations normally use `Mono` and emit at most one value. For application pipelines using `Flux`, StepVerifier can verify demand:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -455,19 +455,19 @@ void respectsRequestedDemand() {
 }
 ```
 
-Test này chứng minh cơ chế request của Reactor đối với `Flux.just`, **không chứng minh Vault tự hỗ trợ streaming hoặc server-side backpressure**. Nếu dùng `Flux.flatMap` để gọi nhiều path Vault song song, cần giới hạn concurrency, quản lý lease/tác dụng phụ và ngăn quá tải Vault.
+This test verifies Reactor's request mechanism on `Flux.just`; **it does not prove Vault natively supports streaming or server-side backpressure**. If using `Flux.flatMap` to call multiple Vault paths concurrently, bound concurrency, manage leases/side effects, and avoid overloading Vault.
 
-## 10. Tách logic retry khỏi API để kiểm thử an toàn
+## 10. Decoupling Retry Logic from APIs for Safe Testing
 
-Trong production, một service gọi Vault thường cần phân loại lỗi HTTP trước khi retry. Cách thiết kế dễ test là:
+In production, a service calling Vault typically classifies HTTP errors before retrying. A testable design is:
 
-1. Để adapter Spring Vault trả `Mono<T>` và không che giấu exception gốc trước tầng phân loại.
-2. Chuyển exception thành nhóm lỗi nội bộ có nghĩa (ví dụ `TEMPORARY_UNAVAILABLE`, `ACL_DENIED` hoặc `TOKEN_EXPIRED`) dựa trên thông tin endpoint/status đáng tin cậy.
-3. Áp dụng retry **chỉ** cho `TEMPORARY_UNAVAILABLE`, có budget và giới hạn concurrency.
-4. Dùng StepVerifier kiểm tra số subscription và hành vi cuối cùng.
-5. Dùng integration test Vault thật để xác minh mapping từ HTTP response sang nhóm lỗi.
+1. Let the Spring Vault adapter return `Mono<T>` without masking original exceptions prior to classification.
+2. Map exceptions into meaningful internal failure kinds (e.g., `TEMPORARY_UNAVAILABLE`, `ACL_DENIED`, or `TOKEN_EXPIRED`) using reliable endpoint/status information.
+3. Apply retries **only** to `TEMPORARY_UNAVAILABLE`, with a retry budget and concurrency cap.
+4. Use StepVerifier to assert subscription counts and final behavior.
+5. Use integration tests against a real Vault to verify HTTP-response-to-failure-kind mapping.
 
-Ví dụ predicate minh họa, dùng exception của **ứng dụng**, không tự suy từ một chuỗi message Vault:
+Illustrative predicate using **application** exceptions rather than parsing raw Vault message strings:
 
 ```java
 import java.time.Duration;
@@ -506,9 +506,9 @@ class VaultRetryPolicy {
 }
 ```
 
-Trong thực tế có thể phân loại dựa trên các exception/status mà phiên bản Spring Vault/Spring WebClient phát ra. Không trích nguyên `exception.getMessage()` làm tiêu chí hoặc ghi request/response thô ra log vì chúng có thể chứa đường dẫn và dữ liệu nhạy cảm.
+In practice, classify based on the exceptions/statuses emitted by your Spring Vault/Spring WebClient version. Never match on raw `exception.getMessage()` or log raw requests/responses as they may contain sensitive paths and data.
 
-### 10.1. Test chứng minh ACL denial không bị retry
+### 10.1. Test proving ACL denial is never retried
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -537,103 +537,103 @@ void doesNotRetryAclDenial() {
 }
 ```
 
-Test thành công nếu chỉ có một subscription và stream giữ nguyên lỗi ACL. Đây là thuộc tính bảo mật quan trọng: **không thể giải quyết thiếu policy bằng cách thử lại hoặc tự nâng quyền**.
+The test passes when only one subscription occurred and the stream preserves the ACL error. This is a key security property: **missing policies cannot be solved by retrying or self-escalating permissions**.
 
-## 11. Bảo mật trong StepVerifier và test fixture
+## 11. Security in StepVerifier and Test Fixtures
 
-Dù là test, response Vault và assertion message có thể bị ghi vào báo cáo CI/CD. Với secret thật, lỗi StepVerifier có thể in giá trị `onNext` thực tế khi expectation khác với kết quả.
+Even in tests, Vault responses and assertion messages can appear in CI/CD reports. With real secrets, StepVerifier failures can print actual `onNext` values when expectations mismatch.
 
-Thực hành an toàn:
+Safe practices:
 
-- Unit test dùng **secret giả vô hại**, không dùng token hoặc password production.
-- Không viết `assertNext(value -> System.out.println(value))` với `VaultResponse` chứa dữ liệu thật.
-- Không đưa Vault token, JWT Kubernetes, AppRole Secret ID, private key PKI hay plaintext Transit data key vào test report.
-- Khi kiểm tra lỗi 403, chỉ so sánh kiểu lỗi/nhóm lỗi/status đã chuẩn hóa; không snapshot toàn bộ HTTP response chứa metadata nhạy cảm.
-- Với dynamic secret, ghi nhận **lease lifecycle** trong integration test và revoke/cleanup tài nguyên do test tạo.
-- CI chạy Vault test với token phát hành riêng, TTL ngắn và mạng cô lập; không ghi token vào Git hoặc log build.
+- Unit tests use **harmless fake secrets**, never production tokens or passwords.
+- Never write `assertNext(value -> System.out.println(value))` on a `VaultResponse` carrying real data.
+- Never include Vault tokens, Kubernetes JWTs, AppRole SecretIDs, PKI private keys, or Transit data key plaintexts in test reports.
+- When verifying 403 errors, assert only normalized error types/categories/statuses; do not snapshot full HTTP responses containing sensitive metadata.
+- For dynamic secrets, track the **lease lifecycle** in integration tests and revoke/clean up test-created resources.
+- CI runs Vault tests with dedicated, short-TTL tokens on isolated networks; never commit tokens to Git or print them to build logs.
 
-### 11.1. Không nhầm lỗi ACL với lỗi token
+### 11.1. Never confuse ACL errors with token errors
 
-Các test tích hợp nên tạo **hai tình huống riêng**:
+Integration tests should create **two distinct scenarios**:
 
-| Tình huống | Kỳ vọng Reactor | Điều đang được kiểm tra |
+| Scenario | Reactor Expectation | What Is Being Tested |
 | --- | --- | --- |
-| Token hợp lệ nhưng thiếu `read` KV v2 | `Mono` kết thúc bằng `onError` | Vault ACL từ chối đúng path |
-| Login Kubernetes/AppRole sai thông tin | `Mono` kết thúc bằng lỗi trong giai đoạn lấy token | Xác thực không thành công |
-| Token hết TTL/bị revoke | `Mono` lỗi hoặc session làm mới theo cấu hình | Token lifecycle/reauthentication |
-| Vault tạm trả 5xx hoặc timeout | Pipeline có thể retry giới hạn | Resilience và backoff |
+| Valid token lacking KV v2 `read` | `Mono` terminates with `onError` | Vault ACL rejects the exact path |
+| Kubernetes/AppRole login with bad credentials | `Mono` errors during token acquisition | Authentication fails |
+| Token expired/revoked | `Mono` errors or session refreshes per config | Token lifecycle/re-authentication |
+| Vault temporarily returns 5xx or times out | Pipeline may perform bounded retries | Resilience and backoff |
 
-StepVerifier chỉ quan sát tín hiệu; để phân loại đúng cần biết **endpoint/giai đoạn** và logic adapter. Không kết luận `ACL_DENIED` chỉ vì thấy một `403` chung chung.
+StepVerifier only observes signals; accurate classification requires knowing the **endpoint/phase** and adapter logic. Never assume `ACL_DENIED` solely from seeing a generic `403`.
 
-## 12. Kiểm thử tích hợp với Vault test/Testcontainers
+## 12. Integration Testing with a Test Vault/Testcontainers
 
-Để kiểm tra behavior thực, có thể chạy HashiCorp Vault ở môi trường dev **cô lập** bằng Testcontainers hoặc một Vault test server. Cần giữ test độc lập với production và dọn sạch cấu hình sau test.
+To verify real behavior, run HashiCorp Vault in an **isolated** dev environment via Testcontainers or a test Vault server. Keep tests independent of production and clean up configuration afterward.
 
-Một kịch bản thực hành:
+A practical workflow:
 
-1. Khởi tạo Vault test với **image version được pin** và token test riêng (chỉ dành cho container).
-2. Bật KV v2 tại `kv/` và tạo secret `orders/config` có trường boolean `enabled`. Cấp policy chỉ đọc `kv/data/orders/*` cho token của client.
-3. Tạo `ReactiveVaultTemplate` hoặc `ReactiveVaultOperations` trỏ đến endpoint/port được container publish, với cơ chế auth và HTTP client phù hợp; xác nhận SSL/namespace nếu môi trường có.
-4. Dùng StepVerifier gọi service `FeatureFlagReader.enabled()` với token hợp lệ, kỳ vọng `true` và hoàn tất.
-5. Dùng token thiếu `read` trên path đó, xác nhận tín hiệu lỗi và không rơi vào `Mono.empty()` hay giá trị mặc định.
-6. Thử secret bị xóa, body/schema sai, token hết hạn hoặc bị revoke; kiểm tra tín hiệu và cách phân loại lỗi.
-7. Với engine khác, tạo role test cho Transit/PKI/Database và kiểm tra tín hiệu cùng tác dụng phụ thực tế; revoke lease/thu hồi tài nguyên trong teardown.
-8. Tắt Vault container/ngắt kết nối ở test dành riêng cho resilience để kiểm tra timeout và giới hạn retry.
+1. Start test Vault with a **pinned image version** and a dedicated test token (container-only).
+2. Enable KV v2 at `kv/` and create secret `orders/config` with boolean field `enabled`. Grant a read-only policy on `kv/data/orders/*` to the client token.
+3. Build `ReactiveVaultTemplate` or `ReactiveVaultOperations` pointing to the container's published endpoint/port with appropriate auth and HTTP client; configure SSL/namespace if the environment uses them.
+4. Use StepVerifier to invoke `FeatureFlagReader.enabled()` with a valid token, expecting `true` and completion.
+5. Use a token lacking `read` on that path, asserting an error signal without falling into `Mono.empty()` or default values.
+6. Test deleted secrets, malformed bodies/schemas, expired or revoked tokens; verify signals and error classification.
+7. For other engines, create test roles for Transit/PKI/Database and verify both signals and real side effects; revoke leases/clean up resources during teardown.
+8. Stop the Vault container / drop connections in dedicated resilience tests to verify timeouts and retry caps.
 
-Không cần `Thread.sleep` trong test operator khi có `withVirtualTime`, nhưng **integration test về network, TTL và lease thật** có thể phải đợi những sự kiện của hệ thống hoặc dùng cơ chế đồng bộ phù hợp. Virtual time của StepVerifier **không làm đồng hồ bên trong Vault server chạy nhanh hơn**.
+No `Thread.sleep` is needed for operator tests thanks to `withVirtualTime`, whereas **integration tests for networking, TTLs, and real leases** may have to wait on real system events or use proper synchronization mechanisms. StepVerifier's virtual time **does not make the clock inside the Vault server run faster**.
 
-### 12.1. Ma trận kiểm thử theo tính năng Spring Vault
+### 12.1. Testing matrix by Spring Vault feature
 
-| Tính năng | Test unit bằng StepVerifier | Test integration cần thêm |
+| Feature | Unit Test with StepVerifier | Additional Integration Test Needed |
 | --- | --- | --- |
-| KV v2 | Giá trị, empty, mapping sai, `onError` | Mount path, version, ACL, response thực |
-| Workload auth/token | Lỗi session được truyền đúng, fallback/retry giới hạn | Kubernetes/AppRole login, token TTL, renew/revoke |
-| Dynamic database credential | Dữ liệu trả về được parse, error handling | Lease được phát hành, TTL/renew, cleanup credential |
-| Transit | Ciphertext/response mapping và lỗi | Key/role tồn tại, quyền encrypt/decrypt, rotation |
-| PKI | Parse chứng thư/serial/expiry và errors | CSR, chain/role policy, ngày X.509 và revoke |
-| System API | Response tổng quát, thiếu dữ liệu, 403 | Quyền `sudo` khi cần, ACL path, mount/auth thực |
-| Resilience | Retry, virtual time, timeout/cancel | Rate limit, lỗi mạng và tác dụng phụ server |
+| KV v2 | Values, empty, bad mapping, `onError` | Mount path, version, ACLs, real responses |
+| Workload auth/tokens | Session errors propagated, bounded fallback/retry | Kubernetes/AppRole login, token TTLs, renew/revoke |
+| Dynamic database credentials | Returned data parsed, error handling | Lease issued, TTL/renew, credential cleanup |
+| Transit | Ciphertext/response mapping and errors | Key/role existence, encrypt/decrypt permissions, rotation |
+| PKI | Parse certificates/serial/expiry and errors | CSR, chain/role policy, X.509 dates, revocation |
+| System API | Generic responses, missing data, 403 | `sudo` permission when required, ACL paths, real mounts/auth |
+| Resilience | Retries, virtual time, timeout/cancel | Rate limits, network failures, and server side effects |
 
-## 13. Các bẫy thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Test chỉ `assertNotNull(mono)` | Không subscribe; không kiểm tra tín hiệu | Dùng StepVerifier để verify stream |
-| Kỳ vọng `Mono.empty()` phát `null` | Test không phản ánh Reactor contract | Dùng `verifyComplete()` với publisher rỗng |
-| Thiếu terminal assertion | Test có thể không xác minh complete/error | Kết thúc bằng `verifyComplete()` hoặc `expectError(...).verify()` |
-| Dùng `Thread.sleep` cho retry | Test chậm và dễ flake | `StepVerifier.withVirtualTime(...)`, xây publisher trong supplier |
-| Retry mọi exception | 403 bị retry, phát sinh thêm lease/keys | Phân loại lỗi và giới hạn retry |
-| Gọi `block()` bên trong pipeline reactive | Chặn luồng, mất lợi ích nonblocking | Chỉ subscribe ở boundary, giữ operator Reactor |
-| Chỉ dùng mock để “kiểm tra ACL” | Không kiểm tra Vault thật | Thêm integration test với policy/token test |
-| Dùng secret thật trong `expectNext(...)` | Lộ dữ liệu trong CI khi test fail | Dữ liệu giả, assert thuộc tính an toàn |
-| Cho rằng cancel thu hồi lease | Tài nguyên trên Vault có thể vẫn tồn tại | Quản lý lease/revoke theo quy trình backend |
-| Quên giới hạn `Flux.flatMap` | Tạo quá nhiều request cùng lúc | Giới hạn concurrency và theo dõi latency/429 |
+| Test only asserts `assertNotNull(mono)` | Never subscribes; checks zero signals | Use StepVerifier to verify the stream |
+| Expecting `Mono.empty()` to emit `null` | Test violates Reactor contract | Use `verifyComplete()` on empty publishers |
+| Missing terminal assertion | Test may skip verifying completion/error | End with `verifyComplete()` or `expectError(...).verify()` |
+| Using `Thread.sleep` for retries | Slow and flaky tests | `StepVerifier.withVirtualTime(...)`, build publisher inside supplier |
+| Retrying every exception | 403 gets retried; allocates extra leases/keys | Classify errors and bound retries |
+| Calling `block()` inside reactive pipelines | Blocks threads, loses non-blocking benefits | Subscribe only at boundaries; keep Reactor operators |
+| Using mocks alone to "test ACLs" | Does not test real Vault | Add integration tests with test policies/tokens |
+| Using real secrets in `expectNext(...)` | Leaks data in CI when tests fail | Use synthetic data; assert safe properties |
+| Assuming cancel revokes leases | Resources on Vault may still exist | Manage lease/revocation via backend procedures |
+| Forgetting to cap `Flux.flatMap` | Fires too many concurrent requests | Bound concurrency and monitor latency/429s |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Publisher rỗng:** Một repository trả `Mono.empty()` khi KV secret không tồn tại. Requirement: ứng dụng không được tiếp tục với cấu hình mặc định. Bạn nên dùng operator nào và StepVerifier nào?
+**Exercise 1 — Empty publisher:** A repository returns `Mono.empty()` when a KV secret does not exist. Requirement: the application must not continue with default configuration. Which operator and StepVerifier assertion should you use?
 
-**Gợi ý:** `switchIfEmpty(Mono.error(...))` ở service, sau đó `expectErrorMatches(...).verify()`.
+**Hint:** `switchIfEmpty(Mono.error(...))` in the service, then `expectErrorMatches(...).verify()`.
 
-**Bài 2 — Retry:** Vault trả lỗi tạm thời hai lần, lần thứ ba thành công. Bạn muốn kiểm thử backoff 2 giây rồi 4 giây mà không ngủ thật.
+**Exercise 2 — Retries:** Vault returns transient errors twice and succeeds on the third attempt. You want to test a 2-second then 4-second backoff without real sleeping.
 
-**Gợi ý:** Tạo publisher trong supplier của `withVirtualTime`, dùng `Mono.defer` đếm subscription và `Retry.backoff(2, Duration.ofSeconds(2)).jitter(0.0)`, sau đó `thenAwait(Duration.ofSeconds(6))` và `expectNext(...).verifyComplete()`.
+**Hint:** Create the publisher inside `withVirtualTime`'s supplier, use `Mono.defer` to count subscriptions with `Retry.backoff(2, Duration.ofSeconds(2)).jitter(0.0)`, then `thenAwait(Duration.ofSeconds(6))` and `expectNext(...).verifyComplete()`.
 
-**Bài 3 — ACL denial:** Token hợp lệ không có quyền `read` tại `kv/data/orders/config`. Dùng StepVerifier có thể chứng minh ACL Vault thật bị từ chối chỉ bằng `Mono.error(...)` được mock không?
+**Exercise 3 — ACL denial:** A valid token lacks `read` permission at `kv/data/orders/config`. Can StepVerifier prove the real Vault ACL rejects it using only a mocked `Mono.error(...)`?
 
-**Đáp án:** Không. Mock chỉ chứng minh pipeline phản ứng thế nào khi nhận lỗi giả. Để khẳng định Vault ACL thực thi đúng, cần integration test với token, policy và endpoint Vault thật.
+**Answer:** No. Mocks only prove how the pipeline reacts to a simulated error. To verify Vault ACL enforcement, you need integration tests with a real Vault token, policy, and endpoint.
 
-**Bài 4 — Cancellation:** Một GET cấp dynamic database credential đã đến Vault, sau đó subscriber cancel. Có thể chắc chắn tài khoản vừa cấp đã bị thu hồi không?
+**Exercise 4 — Cancellation:** A GET issuing dynamic database credentials reached Vault, and then the subscriber cancels. Can you be sure the newly created account was revoked?
 
-**Đáp án:** Không. Cancel là tín hiệu từ client Reactor, không phải lệnh revoke lease. Cần kiểm tra và dọn lease/credential theo API Vault và cơ chế backend.
+**Answer:** No. Cancel is a Reactor client signal, not a lease revocation command. You must inspect and clean up leases/credentials via Vault APIs and backend mechanisms.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**StepVerifier kiểm thử những gì một publisher phát ra, không chỉ giá trị trả về khi dựng publisher.** Trong Spring Vault reactive, hãy kiểm tra đầy đủ `onNext`, `onComplete`, `onError`, empty, retry, timeout và cancellation. Sử dụng virtual time cho operator dựa vào thời gian, mock adapter ở unit test, còn xác thực/ACL/token/lease/Transit/PKI thật phải kiểm tra bằng Vault test cô lập.
+**StepVerifier tests what a publisher emits, not just the return value from assembling the publisher.** In reactive Spring Vault, thoroughly verify `onNext`, `onComplete`, `onError`, empty, retries, timeouts, and cancellation. Use virtual time for time-based operators and mock adapters in unit tests, while real auth/ACLs/tokens/leases/Transit/PKI must be tested against an isolated test Vault.
 
-Thiết kế test tốt không chỉ giúp ứng dụng ổn định; nó còn duy trì **fail closed**, không retry lỗi quyền vô nghĩa, không lộ secret trong CI và không để test tạo tài nguyên Vault ngoài khả năng dọn dẹp.
+Good test design not only keeps applications stable; it enforces **fail-closed** behavior, avoids pointless retries on permission errors, prevents secret leaks in CI, and prevents tests from leaving unmanaged Vault resources behind.
 
-### Tài liệu tham khảo
+### References
 
 - [Project Reactor — Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Reactor Test — StepVerifier API](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html)

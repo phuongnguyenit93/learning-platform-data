@@ -1,12 +1,12 @@
-# Tránh chặn event loop khi gọi thư viện blocking
+# Avoiding Event Loop Blocking When Calling Blocking Libraries
 
-> **Module:** INTEGRATION_API_REST — học thiết kế REST API theo resource, URI, HTTP method/status và hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring.  
-> **Chương:** Spring WebFlux.  
-> **Trọng tâm:** Nhận diện các thao tác **blocking** trong chuỗi Reactor, bảo vệ Netty event loop bằng thành phần **non-blocking** hoặc cô lập blocking call đúng cách, kiểm soát tải, transaction, security và kiểm thử.
+> **Module:** `INTEGRATION_API_REST` — learn to design REST APIs around resources, URIs, HTTP methods/statuses, and explicit data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring.  
+> **Chapter:** Spring WebFlux.  
+> **Focus:** Identifying **blocking** operations inside Reactor chains, protecting the Netty event loop with **non-blocking** components or properly isolating blocking calls, controlling load, transactions, security, and testing.
 
-## 1. Vấn đề: một lệnh JDBC làm nhiều request cùng chậm
+## 1. Problem: One JDBC Call Slows Down Many Concurrent Requests
 
-Một REST API tìm đơn hàng:
+A REST API looks up an order:
 
 ```http
 GET /api/orders/ord-901 HTTP/1.1
@@ -14,7 +14,7 @@ Authorization: Bearer <token>
 Accept: application/json
 ```
 
-Server phản hồi thành công:
+The server responds successfully:
 
 ```http
 HTTP/1.1 200 OK
@@ -24,36 +24,36 @@ Cache-Control: no-store
 {"id":"ord-901","status":"PAID"}
 ```
 
-Tưởng tượng endpoint Spring WebFlux vẫn gọi Spring Data JPA đồng bộ:
+Imagine a Spring WebFlux endpoint still calling synchronous Spring Data JPA:
 
 ```java
 @GetMapping("/api/orders/{id}")
 Mono<OrderView> get(@PathVariable String id) {
-    // Sai: findById là truy vấn JDBC/JPA blocking.
+    // Wrong: findById is a blocking JDBC/JPA query.
     OrderEntity entity = jpaRepository.findById(id)
             .orElseThrow(OrderNotFoundException::new);
     return Mono.just(OrderView.from(entity));
 }
 ```
 
-Lời gọi `findById` chạy **ngay khi phương thức controller được thực thi**, trước khi tạo `Mono`. Nếu handler đang chạy trên Netty event loop, thread này sẽ chờ database. Trong lúc chờ, nó **không thể phục vụ các sự kiện socket khác** được gán cho cùng loop.
+The `findById` call executes **immediately when the controller method runs**, before the `Mono` is even created. If the handler executes on the Netty event loop, that thread waits on the database. While waiting, it **cannot serve other socket events** assigned to the same loop.
 
-Khi lưu lượng tăng, hậu quả thường là **độ trễ lan rộng, timeout, throughput giảm** dù CPU chưa sử dụng hết. Tên endpoint có `Mono` không tự làm JDBC trở thành non-blocking.
+Under higher traffic, the typical result is **cascading latency, timeouts, and falling throughput** even while CPU remains underutilized. Having `Mono` on an endpoint does not automatically make JDBC non-blocking.
 
-**Mục tiêu:** đọc được dòng nào đang blocking, di chuyển **chỉ phân đoạn blocking** sang scheduler phù hợp nếu chưa thể thay thư viện, quản lý giới hạn đồng thời, và chứng minh bằng test rằng HTTP request không làm nghẽn event loop.
+**Objective:** spot which lines are blocking, offload **only the blocking segment** onto an appropriate scheduler if the library cannot yet be replaced, enforce concurrency bounds, and prove via tests that HTTP requests do not stall the event loop.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt event loop, reactive publisher và thao tác blocking thực tế.
-2. Tránh các lỗi `Mono.just(blockingCall())`, `.block()`, `Thread.sleep()`, JDBC/JPA hay HTTP sync trên event loop.
-3. Dùng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` có kiểm soát.
-4. Biết khi nào thay bằng WebClient, R2DBC hoặc driver reactive thật.
-5. Giữ đúng ranh giới `@Transactional`, authorization và Reactor Context sau khi đổi scheduler.
-6. Thiết kế timeout, bulkhead, rate limit, HTTP status, metrics và tests về blocking/concurrency.
+1. Distinguish the event loop, reactive publishers, and actual blocking operations.
+2. Avoid mistakes such as `Mono.just(blockingCall())`, `.block()`, `Thread.sleep()`, or direct JDBC/JPA/sync HTTP on the event loop.
+3. Use `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` in a controlled manner.
+4. Know when to migrate to `WebClient`, R2DBC, or genuine reactive drivers.
+5. Preserve `@Transactional` boundaries, authorization, and Reactor Context across scheduler switches.
+6. Design timeouts, bulkheads, rate limits, HTTP statuses, metrics, and blocking/concurrency tests.
 
-## 2. Event loop, publisher và thread trong WebFlux
+## 2. Event Loops, Publishers, and Threads in WebFlux
 
-Với **Reactor Netty**, các event-loop threads (`reactor-http-nio-*`) điều phối I/O của nhiều kết nối. Mỗi callback cần trả quyền nhanh; một lần chờ JDBC 800 ms có thể giữ loop đang phục vụ những socket khác.
+With **Reactor Netty**, event-loop threads (`reactor-http-nio-*`) multiplex I/O across many connections. Every callback must yield quickly; an 800 ms JDBC wait can stall the loop serving other sockets.
 
 ```mermaid
 flowchart LR
@@ -65,37 +65,37 @@ flowchart LR
     N --> L
 ```
 
-`Mono`/`Flux` **không mặc nhiên đảm bảo** mọi thư viện trong pipeline non-blocking.
+`Mono`/`Flux` **do not automatically ensure** that every library in the pipeline is non-blocking.
 
-| Việc đang làm | Event loop có phù hợp? |
+| Work Being Performed | Suitable for the Event Loop? |
 |---|---|
-| `map`/`filter` tính toán nhỏ, không chờ | Thường có |
-| WebClient hoặc driver R2DBC reactive | Có, theo connector/driver |
-| JDBC/JPA, RestTemplate, sync SDK | **Không**, chờ thread |
-| `Thread.sleep`, `Future.get`, `Mono.block` | **Không** |
-| File I/O đồng bộ hoặc xử lý ảnh lớn | Tránh; dùng API async/worker phù hợp |
-| Hash/parse CPU-heavy | Dùng CPU worker/job pool có giới hạn |
+| Short `map`/`filter` computations without waiting | Usually yes |
+| `WebClient` or reactive R2DBC driver | Yes, depending on connector/driver |
+| JDBC/JPA, `RestTemplate`, sync SDKs | **No**, blocks threads |
+| `Thread.sleep`, `Future.get`, `Mono.block` | **No** |
+| Synchronous file I/O or large image processing | Avoid; use async APIs / dedicated workers |
+| CPU-heavy hashing/parsing | Use a bounded CPU worker/job pool |
 
-**Backpressure** điều phối tín hiệu/demand, không chuyển JDBC thành non-blocking. `Schedulers.parallel()` phù hợp CPU-bound được kiểm soát, **không** phù hợp chờ blocking I/O.
+**Backpressure** coordinates signals/demand—it does not convert JDBC into non-blocking I/O. `Schedulers.parallel()` fits bounded CPU-bound work, **not** blocking I/O waits.
 
-### 2.1. Lazy không đồng nghĩa đổi thread
+### 2.1. Lazy Does Not Mean Switching Threads
 
 ```java
-// Sai: Java tính đối số ngay, DB chạy trước khi dựng Mono.
+// Wrong: Java evaluates the argument eagerly; DB runs before building Mono.
 Mono<OrderView> wrong = Mono.just(blockingDao.load(id));
 
-// Lazy: chỉ gọi DB khi subscribe, nhưng vẫn có thể chạy trên loop.
+// Lazy: calls DB only on subscribe, yet may still run on the event loop.
 Mono<OrderView> lazy = Mono.fromCallable(
         () -> blockingDao.load(id));
 ```
 
-Publisher lazy chỉ quyết định **thời điểm chạy**, không phải **thread chạy**. Trong Reactor, callback `map`/`doOnNext` thường chạy trên thread upstream; hãy chỉ định scheduler ở **đúng đoạn blocking**, không giả định mọi callback tự được chuyển thread.
+A lazy Publisher determines **when** execution happens, not **which thread** runs it. In Reactor, `map`/`doOnNext` callbacks normally run on the upstream signaling thread; assign a scheduler explicitly at the **exact blocking segment**, rather than assuming callbacks automatically switch threads.
 
-## 3. Nhận diện dấu hiệu blocking trong WebFlux
+## 3. Identifying Blocking Signs in WebFlux
 
-Các nguồn phổ biến: `JpaRepository`/JDBC, `RestTemplate`/SDK HTTP sync, `Files.readAllBytes`, `Future.get`/`CompletableFuture.join`, `Mono.block`, `Thread.sleep`; CPU-heavy parsing/mã hóa cũng có thể giữ event loop quá lâu.
+Common culprits: `JpaRepository`/JDBC, `RestTemplate`/sync HTTP SDKs, `Files.readAllBytes`, `Future.get`/`CompletableFuture.join`, `Mono.block`, `Thread.sleep`; CPU-heavy parsing/encryption can also monopolize the event loop for too long.
 
-Ví dụ **sai** dù trả publisher:
+A **broken** example despite returning a publisher:
 
 ```java
 @GetMapping("/api/orders/{id}/shipping")
@@ -106,22 +106,22 @@ Mono<ShippingView> shipping(@PathVariable String id) {
 }
 ```
 
-`map` chạy trên thread phát tín hiệu upstream; nếu đó là event loop thì `RestTemplate` chặn nó. Các bẫy tương tự:
+`map` runs on the thread emitting the upstream signal; if that is the event loop, `RestTemplate` blocks it. Similar traps:
 
-| Biểu thức | Vì sao nguy hiểm? |
+| Expression | Why Is It Dangerous? |
 |---|---|
-| `Mono.just(jpaRepo.findById(id))` | Gọi JDBC trước khi dựng publisher |
-| `Mono.defer(() -> Mono.just(syncCall()))` | Lazy nhưng vẫn có thể chạy trên event loop |
-| `doOnNext(x -> syncAudit.write(x))` | Side effect blocking trong callback |
-| `.block()` hoặc `Future.get()` trong controller | Chiếm request thread; có thể bị Reactor cấm |
-| `parallel().runOn(Schedulers.parallel())` cho JDBC | Scheduler CPU không phù hợp blocking I/O |
-| `subscribe()` trong handler | Tách side effect/error/cancellation khỏi HTTP lifecycle |
+| `Mono.just(jpaRepo.findById(id))` | Invokes JDBC before building the publisher |
+| `Mono.defer(() -> Mono.just(syncCall()))` | Lazy, yet may still run on the event loop |
+| `doOnNext(x -> syncAudit.write(x))` | Blocking side effect inside a callback |
+| `.block()` or `Future.get()` in controller | Ties up a request thread; often forbidden by Reactor |
+| `parallel().runOn(Schedulers.parallel())` for JDBC | CPU scheduler is wrong for blocking I/O |
+| `subscribe()` inside a handler | Detaches side effects/errors/cancellation from HTTP lifecycle |
 
-Thư viện nào trông có interface “async” nhưng thực chất tạo một thread để gọi blocking cần được đánh giá riêng; đừng suy khả năng non-blocking chỉ từ tên phương thức.
+Libraries that expose an "async" interface but internally spawn a thread to perform blocking work must be evaluated individually; never infer non-blocking behavior solely from method signatures.
 
-## 4. Cô lập blocking call: fromCallable + boundedElastic
+## 4. Isolating Blocking Calls: `fromCallable` + `boundedElastic`
 
-Khi chưa thể thay thư viện đồng bộ:
+When synchronous libraries cannot be replaced immediately:
 
 ```java
 Mono<OrderView> result =
@@ -129,9 +129,9 @@ Mono<OrderView> result =
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` **trì hoãn** lời gọi tới lúc subscribe và đưa exception thành `onError`; `subscribeOn` bố trí chạy nguồn trên scheduler `boundedElastic` thích hợp cho blocking I/O. Chỉ dùng `Mono.just(blockingCall())` hoặc `defer` **không giải quyết** chuyện thread. `boundedElastic` có thread/queue giới hạn, không phải phép biến JDBC thành non-blocking.
+`fromCallable` **defers** invocation until subscription and turns thrown exceptions into `onError`; `subscribeOn` schedules the source on `boundedElastic`, which is suited for blocking I/O. Merely using `Mono.just(blockingCall())` or `defer` **does not solve** thread usage. `boundedElastic` has thread/queue bounds—it is not magic that makes JDBC non-blocking.
 
-### 4.1. Controller WebFlux dùng JPA legacy
+### 4.1. WebFlux Controller Using Legacy JPA
 
 ```java
 import org.springframework.http.*;
@@ -161,9 +161,9 @@ class OrderController {
 }
 ```
 
-Giả định Spring Security đã xác minh JWT; service vẫn phải kiểm tra quyền tenant/resource và thiếu claim. Không mang entity JPA sang HTTP converter.
+Assumes Spring Security has verified the JWT; the service must still enforce tenant/resource authorization and check for missing claims. Never pass JPA entities to HTTP converters.
 
-### 4.2. Gói transaction JPA đúng ranh giới thread
+### 4.2. Wrapping the JPA Transaction at the Right Thread Boundary
 
 ```java
 @Service
@@ -184,14 +184,14 @@ class BlockingOrderReader {
 }
 ```
 
-Các repository, DTO và exception là kiểu dự án. `@Transactional` imperative/JPA thường gắn với **thread**, nên gọi **method đồng bộ của bean được Spring proxy** bên trong `Callable`; convert DTO trong transaction. Không dùng `@Transactional` ở method trả `Mono` rồi mong transaction JPA tự bao quanh lần subscribe sau đó; không truyền entity lazy sang thread khác. R2DBC cần reactive transaction manager và ranh giới riêng.
+The repository, DTO, and exception types represent project types. Imperative/JPA `@Transactional` is typically **thread-bound**, so call a **synchronous method on a Spring-proxied bean** inside `Callable` and map to DTOs inside the transaction. Do not place `@Transactional` on a method returning `Mono` expecting a JPA transaction to wrap later subscription work, and never pass lazy entities across threads. R2DBC requires a reactive transaction manager and its own boundaries.
 
-### 4.3. subscribeOn, publishOn và đoạn blocking ở giữa
+### 4.3. `subscribeOn`, `publishOn`, and Blocking Steps in the Middle
 
-`subscribeOn` tác động tới nguồn/subscription phía upstream; `publishOn` đổi scheduler cho các tín hiệu downstream **sau vị trí operator**.
+`subscribeOn` affects the upstream source/subscription; `publishOn` switches the scheduler for downstream signals **after the operator's position**.
 
 ```java
-// Đúng: đoạn IO đồng bộ nằm trong inner publisher được offload.
+// Right: synchronous IO segment is inside an offloaded inner publisher.
 return reactiveOrderRepository.findByPublicId(id)
     .flatMap(order ->
         Mono.fromCallable(
@@ -199,11 +199,11 @@ return reactiveOrderRepository.findByPublicId(id)
             .subscribeOn(Schedulers.boundedElastic()));
 ```
 
-`publishOn(boundedElastic)` **sau một `map` đang blocking** không sửa được map phía trước. Ngược lại, chuyển cả pipeline non-blocking sang boundedElastic vô cớ làm tăng context switching.
+Placing `publishOn(boundedElastic)` **after an already-blocking `map`** cannot fix the preceding `map`. Conversely, moving an entire non-blocking pipeline onto `boundedElastic` unnecessarily increases context switching.
 
-### 4.4. Empty result, timeout và cancellation
+### 4.4. Empty Results, Timeouts, and Cancellation
 
-`Mono.fromCallable` trả **empty completion** khi Callable trả `null`; hãy chủ động chuyển “không tìm thấy” thành 404:
+`Mono.fromCallable` produces **empty completion** if the `Callable` returns `null`; explicitly convert "not found" into 404:
 
 ```java
 return Mono.fromCallable(() -> jpaReader.findOptional(tenant, id))
@@ -212,14 +212,14 @@ return Mono.fromCallable(() -> jpaReader.findOptional(tenant, id))
     .switchIfEmpty(Mono.error(new OrderNotFoundException()));
 ```
 
-Cancellation của publisher sau timeout **không bảo đảm ngắt tức thì** JDBC/socket sync đang chạy. Cần driver/query/read timeout thật, idempotency và xử lý kết quả chưa xác định. Không dùng `cancel()` làm bằng chứng database transaction đã rollback.
+Cancelling the publisher on timeout **does not guarantee immediate interruption** of an in-flight synchronous JDBC/socket call. You need real driver/query/read timeouts, idempotency, and handling for indeterminate outcomes. Never treat `cancel()` as proof that a database transaction rolled back.
 
-## 5. Khi có driver non-blocking, ưu tiên không offload
+## 5. Prefer Not Offloading When Non-Blocking Drivers Exist
 
-Offload là **cầu nối tương thích**, không phải đích kiến trúc duy nhất. Nếu toàn bộ luồng IO có reactive driver phù hợp, tiếp tục dùng publisher trực tiếp:
+Offloading is a **compatibility bridge**, not the sole architectural destination. When the full I/O path has appropriate reactive drivers, use publishers directly:
 
 ```java
-// Repository theo Spring Data R2DBC, dùng driver reactive thật.
+// Spring Data R2DBC repository using a genuine reactive driver.
 interface ReactiveOrderRepository
         extends ReactiveCrudRepository<OrderRow, Long> {
     Mono<OrderRow> findByTenantIdAndPublicId(
@@ -237,9 +237,9 @@ Mono<OrderView> get(@PathVariable String id,
 }
 ```
 
-R2DBC không phải “JPA reactive” theo nghĩa đầy đủ: nó có mô hình repository/transaction và khả năng mapping khác JPA, không tự cung cấp persistence context, lazy-loading và cache giống Hibernate. Migration cần đánh giá transaction, driver, connection pool, query semantics và consistency.
+R2DBC is not "reactive JPA" in the full sense: its repository/transaction model and mapping capabilities differ from JPA, without Hibernate's persistence context, lazy loading, or first-level cache. Migrations must evaluate transactions, drivers, connection pools, query semantics, and consistency.
 
-### 5.1. Gọi HTTP ngoài bằng WebClient
+### 5.1. Calling External HTTP APIs with `WebClient`
 
 ```java
 Mono<ShippingView> shipping = webClient.get()
@@ -249,44 +249,44 @@ Mono<ShippingView> shipping = webClient.get()
         .timeout(Duration.ofSeconds(2));
 ```
 
-`WebClient` với connector reactive cho phép xử lý I/O mà không chặn event loop. Không viết `.block()` để lấy `ShippingView` trước khi trả từ controller. Thiết kế error mapping cho 404, 429, 5xx, connection failure; không mặc định phản chiếu raw lỗi upstream hoặc tiết lộ endpoint nội bộ cho client.
+`WebClient` with a reactive connector handles I/O without blocking the event loop. Never write `.block()` to unwrap `ShippingView` before returning from a controller. Design explicit error mapping for 404, 429, 5xx, and connection failures; never reflect raw upstream errors or expose internal endpoints to clients.
 
-Nếu SDK ngoài **chỉ có API sync** và chưa thể thay thế, dùng `fromCallable + boundedElastic` rồi đo tải. Nếu SDK đã có async/Publisher API thì ưu tiên API đó thay vì bọc lời gọi sync.
+If an external SDK **only offers a sync API** and cannot yet be replaced, use `fromCallable + boundedElastic` and measure under load. If the SDK provides a genuine async/`Publisher` API, prefer that over wrapping sync calls.
 
-### 5.2. CPU-bound khác blocking I/O
+### 5.2. CPU-Bound Work vs. Blocking I/O
 
-Hash tệp lớn, nén ảnh hoặc tính toán dài không “đợi IO” nhưng vẫn giữ thread bận. `Schedulers.parallel()` phù hợp cho tác vụ CPU-bound ngắn/được giới hạn và chia nhỏ, không phải cho JDBC/network blocking. Tác vụ CPU cực nặng cần worker pool/job queue riêng và giới hạn tài nguyên, không đơn giản “chuyển hết sang parallel” làm API ổn định.
+Hashing large files, compressing images, or long computations do not "wait on I/O" yet still keep threads busy. `Schedulers.parallel()` suits short, bounded, partitioned CPU-bound tasks—not blocking JDBC/network calls. Very heavy CPU tasks need dedicated worker pools/job queues and resource limits rather than blindly offloading everything to `parallel`.
 
-## 6. Kiểm soát tải: boundedElastic không phải vô hạn
+## 6. Load Control: `boundedElastic` Is Not Infinite
 
-Giả sử JDBC pool chỉ có 12 connections. Nếu 300 request được offload cùng lúc, event loop không bị chặn nữa, nhưng 300 công việc vẫn tranh 12 connections. Nhiều task xếp hàng, chiếm bộ nhớ, timeout và tăng tail latency.
+Suppose the JDBC pool has only 12 connections. If 300 requests are offloaded concurrently, the event loop is no longer blocked, yet 300 tasks still contend for 12 connections. Tasks queue up, consume memory, time out, and inflate tail latency.
 
-Các giới hạn phải phối hợp:
+Limits must work together across layers:
 
-| Lớp | Ví dụ giới hạn | Điều gì xảy ra nếu quá tải? |
+| Layer | Example Limit | What Happens on Overload? |
 |---|---|---|
-| HTTP ingress | Tốc độ request và số kết nối | 429/503 theo policy |
-| Worker scheduler | Bounded thread/queue | Trì hoãn hoặc từ chối task |
-| Blocking dependency | JDBC pool, HTTP connection pool | Chờ connection, timeout |
-| Domain operation | Số thao tác/tenant/đơn | Tránh một tenant chiếm toàn hệ thống |
-| Response | Deadline client/gateway | Kết quả trả sau deadline không còn hữu ích |
+| HTTP ingress | Request rate and connection count | 429/503 per policy |
+| Worker scheduler | Bounded threads/queue | Delays or rejects tasks |
+| Blocking dependency | JDBC pool, HTTP connection pool | Waits for connection, times out |
+| Domain operation | Operations per tenant/order | Prevents one tenant from starving the system |
+| Response | Client/gateway deadline | Results returned past the deadline are useless |
 
-### 6.1. Giới hạn concurrency ở điểm cần thiết
+### 6.1. Bounding Concurrency Where Needed
 
 ```java
 Flux<OrderView> views = Flux.fromIterable(orderIds)
     .flatMap(id ->
         Mono.fromCallable(() -> jpaReader.findVisible(tenant, id))
             .subscribeOn(Schedulers.boundedElastic()),
-        8  // Tối đa 8 inner publishers đang active.
+        8  // At most 8 active inner publishers.
     );
 ```
 
-Con số 8 chỉ là **ví dụ**, phải chọn theo JDBC pool, số instance, latency và workload. Với `flatMap`, `concurrency` điều khiển số inner publisher active, không phải cơ chế rate limit toàn hệ thống. Nếu một request gọi 8 DB queries nhưng 100 request cùng lúc, tổng số công việc vẫn có thể vượt pool.
+`8` is only an **example**—choose it based on JDBC pool size, instance count, latency, and workload. In `flatMap`, `concurrency` bounds active inner publishers per operator, not system-wide rate. If each request runs 8 DB queries and 100 requests arrive concurrently, total work can still overwhelm the pool.
 
-Khi cần bulkhead toàn dịch vụ, dùng semaphore/queue giới hạn có semantics timeout/cancellation rõ, hoặc thư viện resilience đã được kiểm chứng. Tránh tự viết semaphore mà quên release khi publisher bị cancel trước lúc Callable chạy.
+For service-wide bulkheads, use a bounded semaphore/queue with clear timeout/cancellation semantics or a proven resilience library. Avoid hand-rolled semaphores that leak permits if the publisher cancels before the `Callable` runs.
 
-### 6.2. Deadline, timeout và retry
+### 6.2. Deadlines, Timeouts, and Retries
 
 ```java
 return Mono.fromCallable(
@@ -297,42 +297,42 @@ return Mono.fromCallable(
             ex -> new DependencyTimeoutException());
 ```
 
-`timeout` giới hạn **thời gian chờ của reactive pipeline**; nó không luôn ngắt được JDBC/socket sync đang kẹt. Cần kết hợp:
+`timeout` limits **how long the reactive pipeline waits**; it does not always abort a stuck synchronous JDBC/socket call. Combine it with:
 
-- JDBC driver/query timeout, connection pool acquisition timeout.
-- Connect/read/response timeout của HTTP SDK.
-- Request deadline ở gateway và client.
-- Giới hạn concurrency/queue (bulkhead), metrics/alerts khi bão hòa.
-- Retry có **backoff + jitter + giới hạn lần** và chỉ khi thao tác **retry-safe**.
+- JDBC driver/query timeouts and connection pool acquisition timeouts.
+- HTTP SDK connect/read/response timeouts.
+- Request deadlines at the gateway and client.
+- Concurrency/queue limits (bulkheads), plus metrics/alerts on saturation.
+- Retries with **backoff + jitter + attempt caps**, strictly for **retry-safe** operations.
 
-Đừng retry mù quáng `POST` ghi đơn/charge nếu không có idempotency key, business uniqueness hoặc cơ chế đối soát. `Mono.retryWhen(...)` có thể chạy lại lời gọi blocking và tạo side effect lần nữa.
+Never blindly retry order/charge `POST`s without an idempotency key, business uniqueness constraint, or reconciliation mechanism. `Mono.retryWhen(...)` can re-execute the blocking call and repeat side effects.
 
-### 6.3. Chọn status HTTP khi dependency chậm
+### 6.3. Choosing HTTP Statuses When Dependencies Are Slow
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Resource không có trong tenant | 404 theo policy |
-| DB/backend tạm không sẵn sàng | 503 Service Unavailable khi đúng ngữ nghĩa |
-| Upstream đã quá deadline của ứng dụng | 503 hoặc 504 theo vai trò gateway/contract |
-| Quá quota/rate limit cho caller | 429 Too Many Requests |
-| DB unique/idempotency conflict xác định | 409 Conflict; không đánh đồng timeout |
-| Không rõ thao tác ghi đã commit chưa | Không khởi động lại mù quáng; dùng idempotency/reconciliation |
+| Resource absent for tenant | 404 per policy |
+| DB/backend temporarily unavailable | 503 Service Unavailable when semantically accurate |
+| Upstream exceeded application deadline | 503 or 504 depending on gateway/contract role |
+| Caller exceeded quota/rate limit | 429 Too Many Requests |
+| Definite DB unique/idempotency conflict | 409 Conflict; do not conflate with timeout |
+| Unknown whether write committed | Do not blindly restart; use idempotency/reconciliation |
 
-Trả lỗi ở đúng tầng và đúng policy; không biến mọi `TimeoutException` thành `404` hay `400`. `Retry-After` có thể hữu ích cho 429/503 khi có thông tin thực tế, nhưng không là cam kết deadline hoàn tất.
+Return errors at the right layer per policy; do not turn every `TimeoutException` into `404` or `400`. `Retry-After` can be helpful on 429/503 when backed by real state, though it is not a completion guarantee.
 
-## 7. Security Context, ThreadLocal và quyền tenant
+## 7. Security Context, ThreadLocal, and Tenant Permissions
 
-Lỗi tinh vi khi offload: code sync đang dựa vào `SecurityContextHolder.getContext()` hoặc MDC ThreadLocal từ request thread. Trong WebFlux, **security context nằm trong Reactor Context**, không mặc nhiên được sao chép an toàn như ThreadLocal khi đổi scheduler.
+A subtle pitfall when offloading: synchronous code relying on `SecurityContextHolder.getContext()` or MDC `ThreadLocal` from the request thread. In WebFlux, **the security context lives in Reactor Context** and is not automatically copied safely like a `ThreadLocal` across scheduler switches.
 
-**Nên làm:**
+**Best practices:**
 
-1. Xác thực qua `SecurityWebFilterChain` và JWT/resource-server configuration.
-2. Lấy identity ở biên HTTP qua `@AuthenticationPrincipal Jwt` hoặc qua `ReactiveSecurityContextHolder`.
-3. Truyền **giá trị immutable đã kiểm tra** (tenant ID, subject, scope cần thiết) cho blocking service.
-4. Service vẫn kiểm tra authorization trên resource; không tin object ID thuộc tenant chỉ vì client gửi.
-5. Nếu cần MDC/tracing xuyên scheduler, cấu hình context propagation theo phiên bản Reactor/Micrometer và test; không viết logic quyền phụ thuộc ThreadLocal tình cờ.
+1. Authenticate via `SecurityWebFilterChain` and JWT/resource-server configuration.
+2. Extract identity at the HTTP boundary via `@AuthenticationPrincipal Jwt` or `ReactiveSecurityContextHolder`.
+3. Pass **validated immutable values** (tenant ID, subject, required scopes) to the blocking service.
+4. Have the service enforce resource authorization; never trust an object ID as belonging to a tenant just because the client sent it.
+5. If MDC/tracing is needed across schedulers, configure context propagation for your Reactor/Micrometer version and test it; never build authorization logic on incidental `ThreadLocal` state.
 
-Ví dụ lấy principal từ context thay vì `SecurityContextHolder`:
+Example reading the principal from Reactor Context instead of `SecurityContextHolder`:
 
 ```java
 Mono<OrderView> findOrder(String id) {
@@ -345,19 +345,19 @@ Mono<OrderView> findOrder(String id) {
 }
 ```
 
-Đoạn này giả định authentication thực sự là `JwtAuthenticationToken`; trong ứng dụng có nhiều cơ chế auth, cần type-check thay vì cast mù quáng. Không dùng `tenant_id` do client gửi qua header để bỏ qua việc xác thực tenant.
+This snippet assumes the authentication is actually a `JwtAuthenticationToken`; in apps supporting multiple auth schemes, perform a type check rather than blind casting. Never accept a client-supplied `tenant_id` header to bypass tenant verification.
 
-### 7.1. Lỗi bảo mật nằm trong reactive web filter chain
+### 7.1. Security Failures Occur in the Reactive Web Filter Chain
 
-Với WebFlux, những thành phần như `SecurityWebFilterChain`, `ServerAuthenticationEntryPoint` và `ServerAccessDeniedHandler` xử lý nhiều lỗi 401/403 trước controller. Chúng khác với `SecurityFilterChain`/`AuthenticationEntryPoint` của Servlet stack.
+In WebFlux, components such as `SecurityWebFilterChain`, `ServerAuthenticationEntryPoint`, and `ServerAccessDeniedHandler` handle many 401/403 responses before controllers run. They differ from Servlet's `SecurityFilterChain`/`AuthenticationEntryPoint`.
 
-Một `@RestControllerAdvice` trong WebFlux không được bảo đảm bắt toàn bộ lỗi từ security WebFilter. Nếu API dùng Problem Details, cấu hình error handling ở cả web framework và security chain, bảo toàn challenge `WWW-Authenticate` cho Bearer auth.
+A `@RestControllerAdvice` in WebFlux is not guaranteed to intercept all errors from security `WebFilter`s. If the API uses Problem Details, configure error handling in both the web framework and the security chain while preserving the `WWW-Authenticate` challenge for Bearer auth.
 
-Tuyệt đối không cấp scheduler pool riêng có quyền DB vượt scope chỉ vì WebFlux reactive. Bảo mật và phân quyền không giảm khi đổi thread.
+Never grant a dedicated scheduler pool overly broad DB privileges just because WebFlux is reactive. Security and authorization do not relax across thread switches.
 
-## 8. Lỗi, HTTP status và thời điểm response đã commit
+## 8. Errors, HTTP Statuses, and When Responses Commit
 
-Lỗi trong `Mono` được truyền như `onError`; WebFlux có thể map sang Problem Details **nếu response chưa commit**.
+Errors inside `Mono` propagate as `onError`; WebFlux can map them to Problem Details **if the response has not committed yet**.
 
 ```java
 @RestControllerAdvice
@@ -365,7 +365,7 @@ class OrderErrorAdvice {
     @ExceptionHandler(OrderNotFoundException.class)
     ResponseEntity<ProblemDetail> notFound(OrderNotFoundException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng.");
+                HttpStatus.NOT_FOUND, "Order not found.");
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-not-found"));
 
@@ -377,7 +377,7 @@ class OrderErrorAdvice {
 }
 ```
 
-Response mẫu:
+Sample response:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -386,16 +386,16 @@ Cache-Control: no-store
 
 {"type":"https://api.example.com/problems/order-not-found",
  "title":"Not Found","status":404,
- "detail":"Không tìm thấy đơn hàng."}
+ "detail":"Order not found."}
 ```
 
-Với `Flux` streaming, nếu response headers/body đã bắt đầu được gửi rồi xảy ra lỗi, server **không thể quay lại đổi status từ 200 sang 500** như chưa gửi bytes. Cần thiết kế giao thức sự kiện lỗi, kết thúc stream, metrics và cơ chế client reconnect/tiếp tục phù hợp. Đừng trả `Flux<...>` cho tác vụ blocking dài nếu không có hợp đồng streaming thật.
+For `Flux` streaming, if response headers/body have already started flushing when an error occurs, the server **cannot retroactively switch status 200 to 500** as if nothing were sent. Design an error-event protocol, stream termination, metrics, and client reconnect/resume behavior. Avoid returning `Flux<...>` for long blocking tasks without a genuine streaming contract.
 
-### 8.1. Đừng “subscribe fire-and-forget” trong controller
+### 8.1. Never "Subscribe Fire-and-Forget" in a Controller
 
 ```java
-// BAD: request có thể trả 202/200 trước khi biết side effect,
-// mất cancellation, lỗi không được phản ánh cho HTTP.
+// BAD: request may return 202/200 before side effects are known,
+// loses cancellation, and hides errors from HTTP.
 @PostMapping("/api/orders")
 Mono<Void> create(@RequestBody CreateOrder body) {
     Mono.fromRunnable(() -> legacyWriter.create(body))
@@ -405,35 +405,35 @@ Mono<Void> create(@RequestBody CreateOrder body) {
 }
 ```
 
-Nếu cần API bất đồng bộ, tạo **job resource** hoặc outbox có lưu bền, trả `202 Accepted + Location` chỉ khi đã tiếp nhận công việc an toàn. Không sử dụng `subscribe()` như task queue không được quản lý.
+If an asynchronous API is required, persist a **job resource** or outbox durably and return `202 Accepted + Location` only once the work is safely recorded. Never use `subscribe()` as an unmanaged task queue.
 
-## 9. Ranh giới đúng của một REST endpoint dùng thư viện legacy
+## 9. Proper Boundaries of a REST Endpoint Using Legacy Libraries
 
 ```text
 HTTP request
-  → WebFlux controller (xác thực, lấy tenant)
+  → WebFlux controller (authenticate, extract tenant)
   → Mono.fromCallable(() -> transactionalBlockingService.loadAndMapDTO())
   → subscribeOn(boundedElastic)
   → Mono<OrderView> / onError
-  → WebFlux HTTP 200 JSON hoặc 404 Problem Details
+  → WebFlux HTTP 200 JSON or 404 Problem Details
 ```
 
-Chỉ phần đồng bộ được offload, không giữ Netty thread đợi kết quả. Một service trả `OrderView` **sau khi kết thúc transaction**, không trả entity có lazy relation:
+Only the synchronous portion is offloaded without holding a Netty thread waiting for results. The service returns `OrderView` **after the transaction ends**, never an entity with lazy relations:
 
 ```java
-// Sai: DTO mapping lại đụng lazy relationship ngoài transaction.
+// Wrong: DTO mapping touches a lazy relationship outside the transaction.
 return Mono.fromCallable(() -> jpaRepository.findById(id))
     .subscribeOn(Schedulers.boundedElastic())
     .map(found -> found.orElseThrow().getItems().size());
 ```
 
-Hợp đồng HTTP vẫn quan trọng: GET cần 200/404 và tenant scope; POST retry cần idempotency; PATCH cần concurrency control (`If-Match`/ETag nếu hợp đồng yêu cầu); dữ liệu cá nhân nên dùng `no-store`/`private`. Schedulers không thay authorization, transaction hoặc semantics của REST API.
+HTTP contracts still matter: GET needs 200/404 and tenant scoping; POST retries need idempotency; PATCH needs concurrency control (`If-Match`/ETag if specified by the contract); personal data should use `no-store`/`private`. Schedulers do not replace authorization, transactions, or REST API semantics.
 
-## 10. Kiểm thử blocking, HTTP và tải đồng thời
+## 10. Testing Blocking Behavior, HTTP, and Concurrent Load
 
-Chỉ assert HTTP 200 **không chứng minh** Netty event loop không bị giữ. Kết hợp WebTestClient, StepVerifier, BlockHound nếu tương thích và đo latency dưới tải.
+Asserting HTTP 200 alone **does not prove** the Netty event loop is unblocked. Combine `WebTestClient`, `StepVerifier`, `BlockHound` where compatible, and latency measurements under load.
 
-### 10.1. WebTestClient: hợp đồng HTTP và tenant isolation
+### 10.1. `WebTestClient`: HTTP Contract and Tenant Isolation
 
 ```java
 @SpringBootTest(webEnvironment =
@@ -463,9 +463,9 @@ class OrderApiTest {
 }
 ```
 
-`validTestToken`/`otherTenantToken`, fixtures, imports và security config là phần dự án; **mẫu chưa chạy**. Test thực nên assert chính xác 403/404 theo policy, không chỉ 4xx.
+`validTestToken`/`otherTenantToken`, fixtures, imports, and security config belong to the project; **this sample is unexecuted**. Real tests should assert exact 403/404 per policy rather than broad `4xx`.
 
-### 10.2. StepVerifier: xác nhận scheduler
+### 10.2. `StepVerifier`: Verifying the Scheduler
 
 ```java
 @Test
@@ -480,14 +480,14 @@ void callableRunsOnBoundedElastic() {
 }
 ```
 
-Test tên thread chỉ phù hợp scheduler Reactor mặc định; với scheduler tùy chỉnh/virtual threads cần kiểm tra khác. Test này **không** phát hiện hết blocking IO ẩn trong application.
+Thread-name assertions work only with default Reactor schedulers; custom schedulers or virtual threads require different checks. This test **does not detect all hidden blocking I/O** in an application.
 
-### 10.3. BlockHound: phát hiện một số thao tác blocking
+### 10.3. `BlockHound`: Detecting Certain Blocking Calls
 
 ```java
 @BeforeAll
 static void installBlockHound() {
-    BlockHound.install(); // Test dependency/JVM tương thích.
+    BlockHound.install(); // Requires compatible test dependency/JVM.
 }
 
 @Test
@@ -496,7 +496,7 @@ void sleepOnNonBlockingThreadIsDetected() {
         .publishOn(Schedulers.parallel())
         .map(value -> {
             try {
-                Thread.sleep(10); // Cố ý sai để thử công cụ.
+                Thread.sleep(10); // Intentionally wrong to test the tool.
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(ex);
@@ -509,43 +509,43 @@ void sleepOnNonBlockingThreadIsDetected() {
 }
 ```
 
-BlockHound yêu cầu instrumentation/version JDK tương thích và **không phát hiện mọi** SDK/JDBC blocking. Không dùng kết quả “pass” làm bằng chứng hệ thống không bao giờ block.
+`BlockHound` requires compatible JDK instrumentation/versions and **does not catch every** blocking SDK/JDBC call. Do not treat a passing run as proof that the system never blocks.
 
-### 10.4. Integration/load tests
+### 10.4. Integration/Load Tests
 
-Giữ một số lời gọi JDBC giả lập chậm có kiểm soát, đồng thời gọi endpoint nhẹ qua HTTP thật: đo p95/p99 latency và event-loop delay, đối chiếu khi có/không offload. Không dùng `Thread.sleep` trong handler chỉ để đo bằng mắt.
+Hold several controlled slow simulated JDBC calls while calling a lightweight endpoint over real HTTP: measure p95/p99 latency and event-loop delay, comparing with and without offloading. Never use `Thread.sleep` inside handlers just to eyeball measurements.
 
-| Tình huống | Cần kiểm chứng |
+| Scenario | What to Verify |
 |---|---|
-| 20–100 GET có JDBC chậm | Health endpoint vẫn phản hồi tốt |
-| JDBC pool/boundedElastic bão hòa | Queue/bulkhead giới hạn, timeout/rejection rõ |
-| Dependency timeout, client cancel | Không suy ra blocking IO đã dừng hay side effect rollback |
-| Tenant sai/không JWT | 401/403/404 đúng, không lộ data |
-| JPA lazy field + DTO mapping | Không truy cập entity ngoài transaction |
-| Retry POST | Không nhân đôi effect |
-| Stream lỗi sau khi commit | Client xử lý kết thúc stream, không đòi đổi status |
-| WebClient/R2DBC | Không offload không cần thiết |
+| 20–100 GETs with slow JDBC | Health endpoint remains responsive |
+| JDBC pool / `boundedElastic` saturation | Bounded queue/bulkhead, clear timeouts/rejections |
+| Dependency timeout, client cancel | Do not assume blocking I/O stopped or side effects rolled back |
+| Wrong tenant / missing JWT | Accurate 401/403/404, no data leak |
+| JPA lazy field + DTO mapping | No entity access outside transaction |
+| POST retries | No duplicated effects |
+| Stream error after commit | Client handles stream termination without expecting status change |
+| `WebClient`/R2DBC | No unnecessary offloading |
 
-Quan sát `reactor-http-nio` delay, boundedElastic worker/queue, JDBC pool active/pending, connection timeouts và HTTP latency. Không kết luận API khỏe chỉ vì CPU thấp hoặc test đúng response JSON.
+Monitor `reactor-http-nio` lag, `boundedElastic` workers/queues, active/pending JDBC pool connections, connection timeouts, and HTTP latency. Never conclude an API is healthy merely because CPU is low or JSON response tests pass.
 
-## 11. Phản mẫu và cách thay
+## 11. Anti-Patterns and Replacements
 
-| Phản mẫu | Cách sửa |
+| Anti-Pattern | Fix |
 |---|---|
-| `Mono.just(syncCall())`; `defer` mà thiếu scheduler | `fromCallable` + `subscribeOn(boundedElastic)` |
-| `map`/`doOnNext` gọi sync IO | Dùng WebClient/driver reactive hoặc inner publisher offload |
-| `.block()` trong controller | Ghép publisher bằng `flatMap`/`zip` |
-| JDBC trên `Schedulers.parallel()` | BoundedElastic cho blocking I/O; parallel cho CPU work có giới hạn |
-| Offload rồi trả JPA entity lazy | Service transaction đồng bộ + mapping DTO |
-| Retry POST sau timeout không kiểm soát | Idempotency key, unique business ID, đối soát |
-| Timeout Mono = IO đã dừng | Driver/client timeout và cancellation policy |
-| Đọc tenant từ ThreadLocal sau scheduler switch | Reactor Context/principal đã xác thực |
-| `subscribe()` fire-and-forget trong controller | Trả publisher hoặc job resource/outbox |
-| BlockHound không phát hiện gì → coi như xong | Đo event-loop delay, DB pool, queue và load tests |
+| `Mono.just(syncCall())`; `defer` without scheduler | `fromCallable` + `subscribeOn(boundedElastic)` |
+| `map`/`doOnNext` calling sync I/O | Use `WebClient`/reactive driver or offload in an inner publisher |
+| `.block()` in controller | Compose publishers with `flatMap`/`zip` |
+| JDBC on `Schedulers.parallel()` | `boundedElastic` for blocking I/O; `parallel` for bounded CPU work |
+| Offloading then returning a lazy JPA entity | Synchronous transactional service + DTO mapping |
+| Uncontrolled POST retries after timeout | Idempotency key, unique business ID, reconciliation |
+| `Mono.timeout` = I/O has stopped | Driver/client timeouts and cancellation policy |
+| Reading tenant from `ThreadLocal` after scheduler switch | Reactor Context / verified principal |
+| Fire-and-forget `subscribe()` in controller | Return publisher or durable job resource/outbox |
+| `BlockHound` reports nothing -> assume done | Measure event-loop delay, DB pools, queues, and load tests |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### A — Sửa controller dùng JPA
+### A — Fix a Controller Using JPA
 
 ```java
 @GetMapping("/api/products/{id}")
@@ -555,39 +555,39 @@ Mono<ProductView> get(@PathVariable String id) {
 }
 ```
 
-Viết lại thành `Mono<ResponseEntity<ProductView>>`, dùng service `@Transactional(readOnly=true)` và `fromCallable + boundedElastic`; giữ tenant auth, 404 Problem Details và DTO an toàn.
+Rewrite it to return `Mono<ResponseEntity<ProductView>>`, using a `@Transactional(readOnly=true)` service and `fromCallable + boundedElastic`; preserve tenant auth, 404 Problem Details, and safe DTOs.
 
-### B — Chọn công cụ
+### B — Choose the Right Mechanism
 
-Phân loại WebClient call, SDK đọc PDF đồng bộ 300 MB, hash payload CPU-heavy, JPA query vào **reactive trực tiếp**, **boundedElastic**, **parallel có giới hạn** hoặc **job queue**. Nêu lý do, chi phí thread/bộ nhớ.
+Classify a `WebClient` call, a synchronous 300 MB PDF-reading SDK, CPU-heavy payload hashing, and a JPA query into **direct reactive**, **boundedElastic**, **bounded parallel**, or **job queue**. Justify thread and memory costs.
 
-### C — Quá tải/timeout
+### C — Overload and Timeouts
 
-DB pool 10 connections, mỗi query mất 1 giây nhưng API nhận 100 request/giây. Thiết kế concurrency limit, queue/rejection, JDBC timeout, HTTP deadline và 429/503 policy; test một endpoint nhẹ khi 20 tác vụ JDBC đang chờ.
+A DB pool has 10 connections, each query takes 1 second, and the API receives 100 requests/second. Design concurrency limits, queue/rejection rules, JDBC timeouts, HTTP deadlines, and a 429/503 policy; test a lightweight endpoint while 20 JDBC tasks are waiting.
 
-### D — Transaction, Security và test
+### D — Transactions, Security, and Tests
 
-Chỉ ra vì sao `@Transactional` trên method trả `Mono` không bao quanh JPA IO, và vì sao `SecurityContextHolder` ThreadLocal dễ sai sau offload. Viết WebTestClient test tenant isolation, BlockHound test `Thread.sleep` trong `parallel()` và load test chứng minh event loop không bị nghẽn.
+Explain why `@Transactional` on a method returning `Mono` does not wrap JPA I/O, and why `SecurityContextHolder` `ThreadLocal` breaks after offloading. Write a `WebTestClient` tenant-isolation test, a `BlockHound` test for `Thread.sleep` on `parallel()`, and a load test proving the event loop does not stall.
 
-## 13. Checklist trước production
+## 13. Pre-Production Checklist
 
-- [ ] Nhận diện tất cả blocking libraries: JDBC/JPA, RestTemplate, sync SDK, file IO, `Thread.sleep`, `Future.get`.
-- [ ] Không gọi `Mono.block()` hoặc `subscribe()` thủ công trong request handler.
-- [ ] Thư viện sync được cô lập bằng lazy `fromCallable`/`fromRunnable` và `subscribeOn(boundedElastic)`.
-- [ ] Ưu tiên WebClient, R2DBC hoặc driver reactive thật khi thích hợp.
-- [ ] Không đặt JDBC trên `Schedulers.parallel()` hoặc Netty event loop.
-- [ ] Gói toàn bộ transaction JPA và DTO mapping trong một blocking service method có Spring proxy; không trả lazy entity.
-- [ ] Security identity được lấy từ principal/Reactor Context, tenant và quyền được kiểm tra ở service.
-- [ ] Scheduler, DB pool, HTTP connections, per-tenant quotas và bulkheads có giới hạn tải.
-- [ ] Reactive timeout đi kèm timeout thật ở DB/SDK; cancellation không bị hiểu sai là rollback.
-- [ ] Retry tác vụ ghi có idempotency/reconciliation, không lặp side effects.
-- [ ] HTTP status/error body đúng policy; 401/403 bảo toàn security challenge.
-- [ ] Không trả lỗi streaming sau khi HTTP response đã commit như thể có thể đổi status.
-- [ ] Tests gồm WebTestClient, StepVerifier, BlockHound khi tương thích và load/concurrency tests.
-- [ ] Có metrics p95/p99 latency, event-loop delay, boundedElastic queue và DB pool.
+- [ ] Identified all blocking libraries: JDBC/JPA, `RestTemplate`, sync SDKs, file I/O, `Thread.sleep`, `Future.get`.
+- [ ] No `Mono.block()` or manual `subscribe()` in request handlers.
+- [ ] Sync libraries isolated using lazy `fromCallable`/`fromRunnable` and `subscribeOn(boundedElastic)`.
+- [ ] Preferred `WebClient`, R2DBC, or genuine reactive drivers where appropriate.
+- [ ] No JDBC placed on `Schedulers.parallel()` or the Netty event loop.
+- [ ] Entire JPA transaction and DTO mapping wrapped in a Spring-proxied blocking service method; no lazy entities returned.
+- [ ] Security identity extracted from principal/Reactor Context; tenant and permissions checked in the service.
+- [ ] Load limits enforced on schedulers, DB pools, HTTP connections, per-tenant quotas, and bulkheads.
+- [ ] Reactive timeouts paired with real DB/SDK timeouts; cancellation never mistaken for rollback.
+- [ ] Write retries protected by idempotency/reconciliation so side effects do not repeat.
+- [ ] HTTP statuses/error bodies match policy; 401/403 preserve security challenges.
+- [ ] No streaming errors handled after commit as if status codes could still be changed.
+- [ ] Tests include `WebTestClient`, `StepVerifier`, `BlockHound` where compatible, and load/concurrency tests.
+- [ ] Metrics track p95/p99 latency, event-loop delay, `boundedElastic` queue, and DB pools.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Event loop hiệu quả khi mỗi bước xử lý đều ngắn và không giữ thread để chờ I/O đồng bộ.** Một method trả `Mono` hoặc `Flux` **không đảm bảo** non-blocking nếu gọi JDBC/JPA, sync HTTP SDK hoặc `.block()` ngay trên loop. Giải pháp tốt nhất là dùng API reactive thật; khi thư viện cũ chưa thể thay, cô lập chính xác blocking segment bằng **`Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`**.
+**An event loop stays efficient only when every step on it is brief and never holds a thread waiting on synchronous I/O.** A method returning `Mono` or `Flux` **does not guarantee** non-blocking behavior if it invokes JDBC/JPA, sync HTTP SDKs, or `.block()` on the loop. The best solution is a genuine reactive API; when legacy libraries cannot yet be replaced, isolate the exact blocking segment with **`Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`**.
 
-Cô lập thread chỉ là **một phần** của tính đúng: cần giới hạn concurrency/queue, timeout ở dependency, transaction JPA đúng thread, tenant authorization qua Reactor Context/principal, idempotency khi retry và bằng chứng kiểm thử tải. Thiết kế WebFlux tốt nghĩa là **giữ HTTP contract và bảo mật như REST API thông thường, đồng thời bảo vệ event loop trước mọi chờ đợi không cần thiết**.
+Thread isolation is only **one part** of correctness: you also need concurrency/queue bounds, dependency timeouts, thread-aligned JPA transactions, tenant authorization via Reactor Context/principal, idempotency on retries, and load-test evidence. Good WebFlux design means **preserving standard REST HTTP contracts and security while shielding the event loop from unnecessary waits**.

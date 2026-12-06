@@ -1,18 +1,18 @@
-# Xuất bản thư viện bằng Maven rồi sử dụng từ dự án độc lập
+# Publishing a Library with Maven and Consuming It from an Independent Project
 
-Bài thực hành thuộc chương **Thực hành** của module `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`. Module hướng dẫn vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành, bao gồm hosted, proxy và group repository, các định dạng Maven, npm, Docker, chính sách lưu giữ, quyền truy cập, tích hợp CI/CD, sao lưu và xử lý sự cố.
+This hands-on lab belongs to the **Hands-On Labs** chapter of the `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` module. The module guides the operation of Sonatype Nexus Repository to manage, distribute, and govern artifacts across the build and release pipeline, covering hosted, proxy, and group repositories, Maven, npm, and Docker formats, retention policies, access control, CI/CD integration, backups, and troubleshooting.
 
-Trong bài này, bạn tạo một thư viện Java nhỏ, xuất bản JAR và POM lên Maven hosted repository trên Nexus, sau đó tạo một dự án Maven độc lập để tải và sử dụng thư viện qua group repository. Bài thực hành giúp bạn hiểu đường đi của artifact từ máy build đến kho lưu trữ dùng chung và cách Maven chọn repository khi publish hoặc resolve dependency.
+In this lab, you create a small Java library, publish its JAR and POM to a Maven hosted repository on Nexus, and then create an independent Maven project to download and use the library through a group repository. This exercise helps you understand the path an artifact takes from a build machine to a shared repository and how Maven selects repositories when publishing or resolving dependencies.
 
-## Mục tiêu và sơ đồ luồng
+## Objectives and Flow Diagram
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Phân biệt repository dùng để deploy artifact với repository dùng để tải dependency.
-- Cấu hình Maven `distributionManagement` và thông tin xác thực trong `settings.xml`.
-- Build, deploy và xác minh một phiên bản thư viện trên Nexus.
-- Cấu hình một dự án độc lập để tải dependency từ group repository và biên dịch mã sử dụng thư viện.
-- Nhận biết các lỗi thường gặp như sai repository ID, sai URL, thiếu quyền và không khớp release/snapshot policy.
+- Distinguish repositories used for deploying artifacts from repositories used for downloading dependencies.
+- Configure Maven `distributionManagement` and authentication credentials in `settings.xml`.
+- Build, deploy, and verify a library version on Nexus.
+- Configure an independent project to download dependencies from a group repository and compile code using the library.
+- Identify common errors such as mismatched repository IDs, wrong URLs, missing permissions, and release/snapshot policy mismatches.
 
 ```mermaid
 flowchart LR
@@ -22,35 +22,35 @@ flowchart LR
     D -->|dependency resolution| E[Independent consumer project]
 ```
 
-Maven deploy phải ghi vào repository hosted được cấu hình cho mục đích phát hành. Dự án tiêu thụ thư viện nên đọc qua group repository, nơi Nexus hợp nhất các hosted repository nội bộ với proxy tới Maven Central. Không deploy vào group hoặc proxy repository.
+Maven deploy must write to a hosted repository configured for release purposes. Projects consuming the library should read through a group repository, where Nexus merges internal hosted repositories with a proxy to Maven Central. Do not deploy to a group or proxy repository.
 
-## Chuẩn bị môi trường
+## Environment Setup
 
-Bạn cần có:
+You will need:
 
-- Một instance Sonatype Nexus Repository có thể truy cập qua HTTP hoặc HTTPS.
-- JDK 17 và Apache Maven 3.8 trở lên. Kiểm tra bằng `java -version` và `mvn -version`.
-- Quyền quản trị Nexus để tạo repository trong bước chuẩn bị, hoặc nhờ quản trị viên tạo sẵn các repository theo cấu hình dưới đây.
-- Một tài khoản riêng dành cho việc publish, có quyền deploy vào hosted repository mục tiêu. Tài khoản dùng để đọc dependency chỉ cần quyền đọc group repository.
+- A Sonatype Nexus Repository instance accessible over HTTP or HTTPS.
+- JDK 17 and Apache Maven 3.8 or higher. Verify with `java -version` and `mvn -version`.
+- Nexus administrative privileges to create repositories during preparation, or ask an administrator to pre-create the repositories configured below.
+- A dedicated publishing account with deploy permissions on the target hosted repository. The account used for reading dependencies only needs read permission on the group repository.
 
-Các URL và tên repository trong bài là ví dụ. Thay `nexus.example.com` bằng hostname và context path thực tế của môi trường. Không đưa mật khẩu, token hoặc thông tin xác thực thật vào file POM, mã nguồn hay Git.
+The URLs and repository names in this lab are examples. Replace `nexus.example.com` with your environment's actual hostname and context path. Do not place real passwords, tokens, or credentials into POM files, source code, or Git.
 
-## Phần A — Chuẩn bị repository trên Nexus
+## Part A — Prepare Repositories on Nexus
 
-Trong giao diện Nexus Repository, mở khu vực quản trị repository và tạo các repository Maven sau. Tên menu có thể thay đổi nhẹ theo phiên bản Nexus.
+In the Nexus Repository UI, open the repository administration area and create the following Maven repositories. Menu labels may vary slightly depending on the Nexus version.
 
-| Repository | Recipe | Version policy | Mục đích |
+| Repository | Recipe | Version policy | Purpose |
 |---|---|---|---|
-| `maven-releases` | Maven2 (hosted) | Release | Nhận các phiên bản phát hành ổn định |
-| `maven-snapshots` | Maven2 (hosted) | Snapshot | Nhận các phiên bản đang phát triển |
-| `maven-central` | Maven2 (proxy) | Release | Proxy Maven Central |
-| `maven-public` | Maven2 (group) | — | Cung cấp một URL đọc chung cho consumer |
+| `maven-releases` | Maven2 (hosted) | Release | Receives stable release versions |
+| `maven-snapshots` | Maven2 (hosted) | Snapshot | Receives in-development versions |
+| `maven-central` | Maven2 (proxy) | Release | Proxies Maven Central |
+| `maven-public` | Maven2 (group) | — | Provides a single read URL for consumers |
 
-Với `maven-central`, đặt Remote storage URL là `https://repo.maven.apache.org/maven2/`. Với `maven-public`, thêm `maven-releases`, `maven-snapshots` và `maven-central` vào danh sách member. Nếu tổ chức không cho consumer đọc snapshot, có thể bỏ `maven-snapshots` khỏi group công khai.
+For `maven-central`, set Remote storage URL to `https://repo.maven.apache.org/maven2/`. For `maven-public`, add `maven-releases`, `maven-snapshots`, and `maven-central` to the member list. If your organization does not allow consumers to read snapshots, omit `maven-snapshots` from the public group.
 
-Đối với `maven-releases`, chọn deployment policy ngăn ghi đè phiên bản đã phát hành, thường có nhãn **Disable redeploy**. Điều này giữ cho một tọa độ release luôn đại diện cùng một nội dung. Với `maven-snapshots`, chọn chính sách phù hợp với quy trình phát triển của nhóm; snapshot được Maven deploy dưới dạng phiên bản có timestamp và metadata tương ứng.
+For `maven-releases`, choose a deployment policy that prevents overwriting published versions, usually labeled **Disable redeploy**. This guarantees that a release coordinate always represents the same content. For `maven-snapshots`, choose a policy suitable for your team's development workflow; snapshots are deployed by Maven as timestamped versions with corresponding metadata.
 
-Ghi lại các URL repository, ví dụ:
+Record the repository URLs, for example:
 
 ```text
 Publish releases:
@@ -63,15 +63,15 @@ Consume dependencies:
 https://nexus.example.com/repository/maven-public/
 ```
 
-### Phân quyền
+### Permissions
 
-Tạo hoặc chọn một tài khoản dịch vụ dành cho Maven deploy. Cấp quyền đọc và deploy cần thiết trên `maven-releases` và `maven-snapshots` theo phạm vi sử dụng. Với tài khoản consumer, chỉ cấp quyền đọc repository group. Tránh dùng tài khoản `admin` trong máy phát triển hoặc pipeline CI/CD.
+Create or select a service account dedicated to Maven deployment. Grant the necessary read and deploy permissions on `maven-releases` and `maven-snapshots` according to usage scope. For the consumer account, grant read permission on the group repository only. Avoid using the `admin` account on developer workstations or in CI/CD pipelines.
 
-Nếu repository yêu cầu xác thực khi tải artifact, tài khoản consumer cũng cần thông tin đăng nhập riêng. Quyền deploy và quyền đọc nên được quản lý tách biệt để giới hạn ảnh hưởng khi một credential bị lộ.
+If repositories require authentication when downloading artifacts, the consumer account also needs separate login credentials. Deploy and read permissions should be managed separately to limit blast radius if a credential is exposed.
 
-## Phần B — Tạo thư viện Maven
+## Part B — Create the Maven Library
 
-Tạo thư mục `shared-greetings` với cấu trúc:
+Create a `shared-greetings` directory with the following structure:
 
 ```text
 shared-greetings/
@@ -85,9 +85,9 @@ shared-greetings/
                         └── Greeting.java
 ```
 
-### 1. Viết mã thư viện
+### 1. Write the library code
 
-Tạo `src/main/java/com/acme/platform/Greeting.java`:
+Create `src/main/java/com/acme/platform/Greeting.java`:
 
 ```java
 package com.acme.platform;
@@ -105,9 +105,9 @@ public final class Greeting {
 }
 ```
 
-### 2. Khai báo tọa độ và đích deploy
+### 2. Declare coordinates and deploy targets
 
-Tạo `pom.xml` ở thư mục gốc:
+Create `pom.xml` in the root directory:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -160,22 +160,22 @@ Tạo `pom.xml` ở thư mục gốc:
 </project>
 ```
 
-Thay hostname trong cả hai URL bằng địa chỉ Nexus thực tế. `groupId`, `artifactId` và `version` tạo thành tọa độ Maven của thư viện:
+Replace the hostname in both URLs with your actual Nexus address. `groupId`, `artifactId`, and `version` form the library's Maven coordinates:
 
 ```text
 com.acme.platform:shared-greetings:1.0.0
 ```
 
-Trong `distributionManagement`, `repository` là đích dành cho release; `snapshotRepository` là đích dành cho snapshot. Maven chọn đích dựa trên hậu tố `-SNAPSHOT` của version. Các giá trị `<id>` là khóa liên kết với credential trong Maven `settings.xml`.
+In `distributionManagement`, `repository` is the target for releases; `snapshotRepository` is the target for snapshots. Maven chooses the target based on the `-SNAPSHOT` suffix of the version. The `<id>` values serve as keys linking to credentials in Maven `settings.xml`.
 
-## Phần C — Cấu hình credential cho Maven deploy
+## Part C — Configure Credentials for Maven Deploy
 
-Maven đọc cấu hình người dùng từ `settings.xml`, thường nằm tại:
+Maven reads user configuration from `settings.xml`, typically located at:
 
 - Linux/macOS: `~/.m2/settings.xml`
 - Windows: `%USERPROFILE%\.m2\settings.xml`
 
-Tạo hoặc hợp nhất nội dung sau vào file đó. Nếu file đã có phần tử `settings`, hãy thêm các `<server>` vào đúng phần `<servers>` hiện hữu, không tạo một phần tử gốc thứ hai.
+Create or merge the following content into that file. If the file already has a `settings` element, add the `<server>` entries into the existing `<servers>` section rather than creating a second root element.
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -197,62 +197,62 @@ Tạo hoặc hợp nhất nội dung sau vào file đó. Nếu file đã có ph�
 </settings>
 ```
 
-Maven thay `${env.NEXUS_USER}` và `${env.NEXUS_PASSWORD}` bằng biến môi trường tại thời điểm chạy. Trong PowerShell, đặt biến cho phiên terminal hiện tại:
+Maven substitutes `${env.NEXUS_USER}` and `${env.NEXUS_PASSWORD}` with environment variables at runtime. In PowerShell, set the variables for the current terminal session:
 
 ```powershell
 $env:NEXUS_USER = "maven-publisher"
 $env:NEXUS_PASSWORD = "<credential-from-your-secret-store>"
 ```
 
-Trong Bash:
+In Bash:
 
 ```bash
 export NEXUS_USER='maven-publisher'
 export NEXUS_PASSWORD='<credential-from-your-secret-store>'
 ```
 
-Thay giá trị mẫu bằng credential được cấp qua secret manager hoặc cơ chế bảo mật của môi trường. Không commit `settings.xml` chứa credential vào repository mã nguồn. Trong CI/CD, lưu credential dưới dạng secret và cung cấp biến môi trường cho job deploy.
+Replace the sample values with credentials issued through your environment's secret manager or security mechanism. Do not commit a `settings.xml` containing credentials to a source code repository. In CI/CD, store credentials as secrets and expose them as environment variables to the deploy job.
 
-**Điểm cần khớp:** `<server><id>` trong `settings.xml` phải trùng chính xác với `<id>` của repository tương ứng trong `distributionManagement`. Nếu ID khác nhau, Maven có thể gửi request mà không dùng credential mong muốn.
+**Matching requirement:** `<server><id>` in `settings.xml` must match the `<id>` of the corresponding repository in `distributionManagement` exactly. If the IDs differ, Maven may send requests without using the intended credentials.
 
-## Phần D — Build và xuất bản thư viện
+## Part D — Build and Publish the Library
 
-Mở terminal tại thư mục `shared-greetings`.
+Open a terminal in the `shared-greetings` directory.
 
-### 1. Kiểm tra trước khi deploy
+### 1. Pre-deploy checks
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-Lệnh đầu xác nhận Maven đang dùng JDK phù hợp. `clean verify` biên dịch và kiểm tra project qua các phase trước deploy. Nếu build thất bại, xử lý lỗi biên dịch hoặc môi trường trước khi xuất bản.
+The first command confirms Maven is using the expected JDK. `clean verify` compiles and validates the project through the phases prior to deploy. If the build fails, resolve compilation or environment errors before publishing.
 
-### 2. Deploy lên Nexus
+### 2. Deploy to Nexus
 
 ```bash
 mvn -B clean deploy
 ```
 
-Maven chạy các phase của lifecycle đến `deploy`, tạo JAR và POM rồi tải chúng lên repository được chọn trong `distributionManagement`. Với version `1.0.0`, đích phải là `maven-releases`.
+Maven runs lifecycle phases through `deploy`, produces the JAR and POM, and uploads them to the repository selected in `distributionManagement`. With version `1.0.0`, the target must be `maven-releases`.
 
-Khi deploy thành công, đầu ra Maven thường có thông báo upload các file `.pom`, `.jar` và checksum. Lưu lại log của job cùng version đã phát hành để phục vụ kiểm toán và truy vết.
+Upon successful deployment, Maven output typically reports uploading the `.pom`, `.jar`, and checksum files. Keep the job log and published version for auditing and traceability.
 
-### 3. Xác minh trên Nexus
+### 3. Verify on Nexus
 
-Mở giao diện Nexus, vào Browse và chọn `maven-releases`. Tìm đường dẫn tương ứng với tọa độ:
+Open the Nexus UI, go to Browse, and select `maven-releases`. Locate the path matching the coordinates:
 
 ```text
 com/acme/platform/shared-greetings/1.0.0/
 ```
 
-Kiểm tra tối thiểu có POM và JAR của `shared-greetings-1.0.0`. Đối chiếu thời gian upload và version với log Maven. Nếu repository có hiển thị checksum, có thể dùng checksum để kiểm tra tính toàn vẹn của file đã tải xuống.
+Verify at minimum that the POM and JAR for `shared-greetings-1.0.0` are present. Cross-check the upload timestamp and version against the Maven log. If the repository displays checksums, you can use them to verify the integrity of downloaded files.
 
-Nếu artifact không xuất hiện, xem log deploy trước khi chạy lại. Repository release thường chặn ghi đè cùng một version; khi cần phát hành nội dung mới, tăng version, ví dụ `1.0.1`, rồi build và deploy lại.
+If the artifact does not appear, inspect the deploy log before retrying. Release repositories usually block overwriting the same version; when you need to publish new content, increment the version, such as `1.0.1`, then rebuild and deploy again.
 
-## Phần E — Tạo dự án độc lập để sử dụng thư viện
+## Part E — Create an Independent Project to Use the Library
 
-Tạo thư mục mới `greeting-consumer`, nằm ngoài `shared-greetings`:
+Create a new directory `greeting-consumer` outside `shared-greetings`:
 
 ```text
 greeting-consumer/
@@ -266,9 +266,9 @@ greeting-consumer/
                         └── App.java
 ```
 
-### 1. Khai báo group repository và dependency
+### 1. Declare the group repository and dependency
 
-Tạo `greeting-consumer/pom.xml`:
+Create `greeting-consumer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -313,13 +313,13 @@ Tạo `greeting-consumer/pom.xml`:
 </project>
 ```
 
-Thay URL bằng group URL của Nexus. Consumer chỉ khai báo tọa độ dependency; Maven đọc POM và JAR từ repository group. Group repository có thể tìm artifact nội bộ trong hosted member và tải artifact bên ngoài thông qua proxy member.
+Replace the URL with your Nexus group URL. The consumer only declares the dependency coordinates; Maven reads the POM and JAR from the group repository. The group repository can locate internal artifacts in hosted members and download external artifacts through proxy members.
 
-Nếu Nexus yêu cầu xác thực khi đọc group repository, thêm server có ID `nexus-public` vào `<servers>` trong `settings.xml` và cung cấp credential đọc. ID trong settings phải khớp với ID repository trong POM. Nếu plugin repository được bảo vệ riêng, thêm server có ID `nexus-public-plugins` tương ứng. Với môi trường nội bộ, quản trị viên cũng có thể cấu hình mirror trong `settings.xml` để chuyển các request repository về group URL tập trung; khi đó cần bảo đảm cấu hình mirror và server ID nhất quán.
+If Nexus requires authentication to read the group repository, add a server with ID `nexus-public` under `<servers>` in `settings.xml` and supply read credentials. The ID in settings must match the repository ID in the POM. If plugin repositories are protected separately, add a corresponding server with ID `nexus-public-plugins`. In internal environments, administrators may also configure a mirror in `settings.xml` to route repository requests to a centralized group URL; in that case, ensure the mirror and server IDs are consistent.
 
-### 2. Viết mã sử dụng thư viện
+### 2. Write code using the library
 
-Tạo `src/main/java/com/acme/demo/App.java`:
+Create `src/main/java/com/acme/demo/App.java`:
 
 ```java
 package com.acme.demo;
@@ -333,105 +333,105 @@ public class App {
 }
 ```
 
-Đây là dự án Maven độc lập: nó không tham chiếu đường dẫn source của `shared-greetings`, mà chỉ biết tọa độ dependency đã được xuất bản.
+This is an independent Maven project: it does not reference the source path of `shared-greetings`, only the published dependency coordinates.
 
-### 3. Tải dependency và biên dịch consumer
+### 3. Download the dependency and compile the consumer
 
-Tại thư mục `greeting-consumer`, dùng local repository riêng đặt cạnh `pom.xml`. Thư mục `.m2-lab` nằm ngoài `target` nên không bị xóa khi Maven chạy phase `clean`.
+Inside `greeting-consumer`, use a dedicated local repository placed next to `pom.xml`. The `.m2-lab` directory sits outside `target`, so it is not deleted when Maven runs the `clean` phase.
 
 ```bash
 mvn -U "-Dmaven.repo.local=$PWD/.m2-lab" clean package
 ```
 
-Trên PowerShell, dùng lệnh tương đương:
+In PowerShell, use the equivalent command:
 
 ```powershell
 $labRepo = Join-Path (Get-Location) ".m2-lab"
 mvn -U "-Dmaven.repo.local=$labRepo" clean package
 ```
 
-Local repository riêng giúp quan sát lần tải artifact mà không bị kết quả cache cũ che khuất. `-U` yêu cầu Maven kiểm tra lại các metadata và snapshot cần cập nhật. Lần build đầu tiên có thể tải thêm plugin và dependency của plugin qua group repository.
+A dedicated local repository lets you observe the artifact download without being masked by previously cached results. `-U` forces Maven to check for updated metadata and snapshots. The first build may also download plugins and plugin dependencies through the group repository.
 
-Để chạy ứng dụng bằng Exec Maven Plugin, thực hiện:
+To run the application using the Exec Maven Plugin, execute:
 
 ```bash
 mvn "-Dmaven.repo.local=$PWD/.m2-lab" org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=com.acme.demo.App
 ```
 
-Trong PowerShell, dùng lại biến `$labRepo` đã tạo ở bước build:
+In PowerShell, reuse the `$labRepo` variable created during the build step:
 
 ```powershell
 mvn "-Dmaven.repo.local=$labRepo" org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=com.acme.demo.App
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Xin chào, Nexus!
 ```
 
-Nếu lệnh chạy cần tải plugin nhưng bị từ chối, kiểm tra cấu hình `pluginRepositories`, quyền đọc group và server ID trong `settings.xml`. Có thể kiểm tra dependency tree bằng:
+If the run command needs to download the plugin and is rejected, check `pluginRepositories`, group read permissions, and the server ID in `settings.xml`. You can inspect the dependency tree using:
 
 ```bash
 mvn dependency:tree -Dincludes=com.acme.platform:shared-greetings
 ```
 
-Kết quả cần có `com.acme.platform:shared-greetings:jar:1.0.0` dưới dependency tree. Trên giao diện Nexus, có thể kiểm tra request hoặc Browse của `maven-public` để xác nhận consumer đang sử dụng group repository.
+The output should list `com.acme.platform:shared-greetings:jar:1.0.0` in the dependency tree. In the Nexus UI, you can check requests or Browse `maven-public` to confirm the consumer is using the group repository.
 
-## Phần F — Thử nghiệm với snapshot
+## Part F — Experiment with Snapshots
 
-Snapshot dùng cho phiên bản đang phát triển và có thể được cập nhật nhiều lần. Để thử luồng snapshot:
+Snapshots are used for in-development versions and can be updated repeatedly. To test the snapshot workflow:
 
-1. Đổi version trong POM thư viện thành `1.1.0-SNAPSHOT`.
-2. Chạy `mvn -B clean deploy` từ thư mục thư viện.
-3. Xác minh artifact xuất hiện trong `maven-snapshots` với metadata snapshot tương ứng.
-4. Trong POM consumer, đổi dependency version thành `1.1.0-SNAPSHOT` và bật snapshots cho repository `nexus-public`.
-5. Chạy lại build consumer với `-U` để Maven kiểm tra metadata snapshot mới.
+1. Change the version in the library POM to `1.1.0-SNAPSHOT`.
+2. Run `mvn -B clean deploy` from the library directory.
+3. Verify the artifact appears in `maven-snapshots` with the corresponding snapshot metadata.
+4. In the consumer POM, change the dependency version to `1.1.0-SNAPSHOT` and enable snapshots for the `nexus-public` repository.
+5. Rerun the consumer build with `-U` so Maven checks the new snapshot metadata.
 
-Maven thường triển khai snapshot với tên file có timestamp và build number; metadata giúp Maven xác định bản snapshot mới nhất. Không dùng snapshot làm phiên bản phát hành ổn định cho môi trường production. Khi nội dung đã sẵn sàng phát hành, chuyển sang version release không có hậu tố `-SNAPSHOT`.
+Maven typically deploys snapshots with timestamped filenames and build numbers; metadata helps Maven identify the latest snapshot. Do not use snapshots as stable release versions for production environments. When the content is ready for release, switch to a release version without the `-SNAPSHOT` suffix.
 
-## Kiểm tra kết quả thực hành
+## Lab Verification Checklist
 
-| Hạng mục | Kết quả cần xác nhận |
+| Item | Result to confirm |
 |---|---|
-| Repository cấu hình | Có hosted release, hosted snapshot, proxy Central và group repository |
-| Credential deploy | Maven dùng server ID khớp với `distributionManagement` |
-| Build thư viện | `mvn clean verify` thành công |
-| Publish release | `mvn deploy` tải JAR và POM lên `maven-releases` |
-| Kiểm tra Nexus | Tìm thấy tọa độ `com.acme.platform:shared-greetings:1.0.0` trong hosted repository |
-| Consumer độc lập | POM khai báo group URL và dependency đúng tọa độ |
-| Resolve và compile | `mvn -U ... clean package` thành công từ local repository thực hành mới |
-| Sử dụng thư viện | Ứng dụng in ra `Xin chào, Nexus!` |
+| Repository setup | Hosted release, hosted snapshot, Central proxy, and group repository exist |
+| Deploy credentials | Maven uses server IDs matching `distributionManagement` |
+| Library build | `mvn clean verify` succeeds |
+| Publish release | `mvn deploy` uploads JAR and POM to `maven-releases` |
+| Nexus check | Coordinates `com.acme.platform:shared-greetings:1.0.0` found in hosted repository |
+| Independent consumer | POM declares group URL and dependency with exact coordinates |
+| Resolve and compile | `mvn -U ... clean package` succeeds from a fresh lab local repository |
+| Library usage | Application prints `Xin chào, Nexus!` |
 
-## Xử lý lỗi thường gặp
+## Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | Resolution |
 |---|---|---|
-| `401 Unauthorized` khi deploy hoặc tải dependency | Thiếu credential, sai username/password hoặc Maven không dùng đúng server ID | Kiểm tra `<server><id>` trùng repository ID; xác nhận biến môi trường đã được cấp trong đúng terminal/job |
-| `403 Forbidden` | Tài khoản đã xác thực nhưng thiếu quyền trên repository | Nhờ quản trị viên cấp đúng quyền deploy hoặc read cho repository tương ứng |
-| `404 Not Found` khi deploy | URL sai, context path sai hoặc dùng nhầm group/proxy URL | Dùng URL của hosted repository đúng loại Maven2 trong `distributionManagement` |
-| `400 Bad Request` hoặc thông báo version policy | Đẩy release vào snapshot repository hoặc ngược lại | Đối chiếu hậu tố `-SNAPSHOT` với version policy và đúng block `repository`/`snapshotRepository` |
-| Không thể ghi đè release | Deployment policy chặn redeploy cùng version | Tăng version và phát hành phiên bản mới; không bật ghi đè chỉ để sửa một release đã công bố |
-| Deploy thành công nhưng consumer không tìm thấy artifact | Hosted repository chưa là member của group, consumer dùng sai URL hoặc sai version | Kiểm tra member của `maven-public`, dependency coordinates và đường dẫn Browse |
-| Consumer vẫn dùng artifact cũ | Maven local cache chứa artifact hoặc metadata cũ | Dùng local repository riêng cho bài lab; với snapshot, chạy `-U` để kiểm tra metadata mới |
-| Lỗi TLS hoặc không kết nối được | Chứng thư không được tin cậy, DNS, proxy hoặc firewall | Kiểm tra URL, truststore của JDK và kết nối tới Nexus; không tắt xác minh TLS để né lỗi |
+| `401 Unauthorized` when deploying or downloading dependencies | Missing credentials, wrong username/password, or Maven not using the right server ID | Verify `<server><id>` matches repository ID; confirm environment variables are set in the right terminal/job |
+| `403 Forbidden` | Account authenticated but lacks repository permissions | Ask an administrator to grant proper deploy or read permissions on the corresponding repository |
+| `404 Not Found` on deploy | Wrong URL, wrong context path, or accidentally using a group/proxy URL | Use the URL of the proper Maven2 hosted repository in `distributionManagement` |
+| `400 Bad Request` or version policy error | Pushing a release to a snapshot repository or vice versa | Match the `-SNAPSHOT` suffix against version policy and the correct `repository`/`snapshotRepository` block |
+| Cannot overwrite a release | Deployment policy blocks redeploying the same version | Increment the version and publish a new release; do not enable overwrite just to fix a published release |
+| Deploy succeeds but consumer cannot find artifact | Hosted repository not a member of the group, consumer using wrong URL, or wrong version | Check `maven-public` members, dependency coordinates, and Browse path |
+| Consumer still uses old artifact | Maven local cache contains old artifact or metadata | Use a separate local repository for the lab; for snapshots, pass `-U` to check new metadata |
+| TLS or connection error | Untrusted certificate, DNS, proxy, or firewall | Check URL, JDK truststore, and connectivity to Nexus; do not disable TLS verification to bypass errors |
 
-Khi chẩn đoán, giữ nguyên log Maven gồm URL repository, HTTP status và tọa độ artifact. Che username, password, token và header xác thực trước khi gửi log cho người hỗ trợ.
+When diagnosing, preserve the Maven logs including repository URL, HTTP status, and artifact coordinates. Redact usernames, passwords, tokens, and authorization headers before sending logs to support personnel.
 
-## Nguyên tắc vận hành khi đưa vào CI/CD
+## Operational Principles for CI/CD Integration
 
-- Chỉ pipeline phát hành đáng tin cậy mới nhận credential deploy; job build thông thường chỉ cần quyền đọc dependency.
-- Lưu credential trong secret store của CI/CD và truyền vào job dưới dạng biến môi trường. Không lưu mật khẩu trong POM hoặc repository mã nguồn.
-- Dùng version release duy nhất và không ghi đè artifact đã phát hành. Gắn version với tag hoặc release của source code để có thể truy vết.
-- Dùng snapshot cho nhánh phát triển hoặc môi trường thử nghiệm; quản lý chính sách dọn snapshot theo vòng đời phù hợp.
-- Cho consumer truy cập group repository để có một điểm cấu hình ổn định, đồng thời quản trị viên có thể thay đổi các member phía sau mà không phải sửa từng dự án.
-- Ghi lại kết quả deploy, tọa độ artifact, build number và nguồn commit trong log pipeline.
+- Only trusted release pipelines should receive deploy credentials; regular build jobs only need read permissions for dependencies.
+- Store credentials in the CI/CD secret store and pass them into jobs as environment variables. Never store passwords in POMs or source code repositories.
+- Use unique release versions and do not overwrite published artifacts. Tie versions to source code tags or releases for traceability.
+- Use snapshots for development branches or test environments; manage snapshot cleanup policies according to an appropriate lifecycle.
+- Have consumers access the group repository for a stable configuration endpoint, allowing administrators to modify underlying members without editing individual projects.
+- Record deploy outcomes, artifact coordinates, build numbers, and source commits in pipeline logs.
 
-## Bài tập mở rộng
+## Extension Exercises
 
-1. Tạo một release `1.0.1` với nội dung Greeting khác và xác minh consumer có thể chuyển dependency từ `1.0.0` sang `1.0.1`.
-2. Tạo một snapshot `1.1.0-SNAPSHOT`, deploy hai lần sau khi thay đổi mã, rồi quan sát metadata và tên file timestamp trong Nexus.
-3. Tạm thời dùng sai một server ID trong `settings.xml`, chạy deploy trong môi trường thử nghiệm và nhận diện lỗi xác thực. Khôi phục ID đúng sau khi hoàn thành.
-4. Gỡ `maven-releases` khỏi member của group trong môi trường lab, quan sát consumer không còn resolve được artifact nội bộ, sau đó thêm lại member và xác minh build thành công.
+1. Create a `1.0.1` release with a different Greeting message and verify that the consumer can switch the dependency from `1.0.0` to `1.0.1`.
+2. Create a `1.1.0-SNAPSHOT` snapshot, deploy twice after code changes, and observe the metadata and timestamped filenames in Nexus.
+3. Temporarily mismatch a server ID in `settings.xml`, run deploy in a test environment, and recognize the authentication error. Restore the correct ID when done.
+4. Remove `maven-releases` from the group members in the lab environment, observe that the consumer can no longer resolve the internal artifact, then re-add the member and verify the build succeeds again.
 
-Khi hoàn thành, bạn đã thực hiện được toàn bộ vòng đời cơ bản của một thư viện Maven: định danh bằng tọa độ, publish lên hosted repository, phân phối qua group repository và sử dụng từ một dự án độc lập. Đây là nền tảng để tích hợp Nexus vào pipeline build và phát hành của nhóm.
+Upon completion, you have executed the full basic lifecycle of a Maven library: identifying it by coordinates, publishing it to a hosted repository, distributing it through a group repository, and consuming it from an independent project. This forms the foundation for integrating Nexus into your team's build and release pipelines.

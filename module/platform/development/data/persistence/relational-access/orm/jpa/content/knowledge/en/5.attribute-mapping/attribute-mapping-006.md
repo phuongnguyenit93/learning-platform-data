@@ -1,23 +1,23 @@
-# Ánh xạ chuỗi, Unicode và giới hạn độ dài trong JPA
+# Mapping Strings, Unicode, and Length Limits in JPA
 
-Trong ứng dụng dùng **Java Persistence API (JPA)**, thuộc tính `String` thường biểu diễn tên người dùng, địa chỉ, tiêu đề, mã nghiệp vụ hoặc nội dung văn bản. Câu khai báo như `@Column(length = 100)` trông đơn giản, nhưng kết quả lưu trữ còn phụ thuộc vào nhiều tầng: ánh xạ ORM, kiểu cột SQL, bảng mã Unicode, collation của cơ sở dữ liệu và quy tắc kiểm tra dữ liệu đầu vào.
+In applications using **Java Persistence API (JPA)**, `String` attributes commonly represent user names, addresses, titles, business codes, or text content. A declaration such as `@Column(length = 100)` looks simple, yet storage results depend on multiple layers: ORM mapping, SQL column type, Unicode encoding, database collation, and input validation rules.
 
-Một ứng dụng có thể gặp các tình huống tưởng như mâu thuẫn:
+An application can encounter seemingly contradictory situations:
 
-- Chuỗi tiếng Việt được lưu đúng trong môi trường này nhưng bị biến thành dấu `?` ở môi trường khác.
-- `String.length()` trả về `2` cho một emoji mà người dùng nhìn thấy như một ký tự.
-- `@Column(length = 50)` đã khai báo nhưng một giá trị quá dài vẫn đi tới database và bị từ chối.
-- Hai chuỗi trông giống nhau có độ dài khác nhau và có thể so sánh khác nhau trong truy vấn.
-- Cùng mô hình JPA nhưng PostgreSQL, MySQL và SQL Server xử lý độ dài hoặc kiểu chuỗi khác nhau.
+- Vietnamese strings are stored properly in one environment yet turn into `?` marks in another.
+- `String.length()` returns `2` for an emoji that users perceive as a single character.
+- `@Column(length = 50)` is declared, yet an overly long value still reaches the database and gets rejected.
+- Two visually identical strings have different lengths and may compare differently in queries.
+- With the same JPA model, PostgreSQL, MySQL, and SQL Server handle lengths or string types differently.
 
-Bài học trình bày cách ánh xạ chuỗi, giải thích Unicode và các khái niệm độ dài, rồi kết nối chúng thành một cách thiết kế cột và validation nhất quán.
+This lesson explains how strings are mapped, clarifies Unicode and length concepts, and connects them into a consistent column and validation design.
 
-## 1. Chuỗi trong Java, JPA và cơ sở dữ liệu: Ba tầng khác nhau
+## 1. Strings in Java, JPA, and the Database: Three Different Layers
 
-Dòng dữ liệu có thể hình dung như sau:
+The data flow can be visualized as follows:
 
 ~~~text
-Ứng dụng Java
+Java Application
    String displayName = "Nguyễn An 🌿"
           |
           v
@@ -27,33 +27,33 @@ JPA Entity Mapping
           |
           v
 JPA Provider + JDBC Driver
-   bind tham số String và truyền đến DB
+   binds String parameter and sends to DB
           |
           v
 Database Column
-   ví dụ VARCHAR(120) với charset/collation thích hợp
+   e.g., VARCHAR(120) with appropriate charset/collation
           |
           v
-Bộ nhớ và chỉ mục của cơ sở dữ liệu
-   byte thực tế, quy tắc so sánh, giới hạn cột
+Database Storage and Indexes
+   actual bytes, comparison rules, column limits
 ~~~
 
-Phân biệt trách nhiệm:
+Distinguishing responsibilities:
 
-| Thành phần | Trách nhiệm chính | Không tự bảo đảm |
+| Component | Primary Responsibility | What It Does Not Guarantee Alone |
 |---|---|---|
-| `String` trong Java | Lưu dãy đơn vị mã UTF-16 và cung cấp API thao tác chuỗi | Số ký tự người dùng nhìn thấy bằng `length()` |
-| `@Column` của JPA | Ánh xạ property/field sang cột; cung cấp metadata phục vụ tạo schema | Tự chặn mọi chuỗi vượt độ dài trước SQL |
-| Bean Validation, ví dụ `@Size` | Ràng buộc kích thước giá trị theo thuật toán validator | Giới hạn byte/collation của mọi DB |
-| JDBC driver | Truyền giá trị giữa Java và database | Sửa cấu hình mã hóa sai của database |
-| Kiểu SQL `VARCHAR`/`NVARCHAR`/`TEXT` | Quy định lưu trữ và giới hạn theo DB | Cùng một ý nghĩa độ dài trên mọi hệ quản trị |
-| Charset và collation | Biểu diễn ký tự, so sánh, sắp xếp, đôi khi ảnh hưởng UNIQUE | Mọi chuỗi Unicode luôn được nhận diện như nhau |
+| `String` in Java | Stores a sequence of UTF-16 code units and provides string APIs | Number of user-perceived characters equaling `length()` |
+| JPA `@Column` | Maps property/field to a column; supplies metadata for schema generation | Automatically blocking every over-length string before SQL |
+| Bean Validation, e.g., `@Size` | Constrains value size according to validator algorithm | Byte/collation limits of every DB |
+| JDBC driver | Transmits values between Java and database | Fixing misconfigured database encodings |
+| SQL types `VARCHAR`/`NVARCHAR`/`TEXT` | Defines storage and limits per DB | Identical length meaning across all DBMSs |
+| Charset and collation | Character representation, comparison, sorting, sometimes affects `UNIQUE` | That all Unicode strings are always recognized identically |
 
-Vì thế, muốn thiết kế một cột văn bản đúng cần trả lời đồng thời: **dữ liệu có thể chứa ký tự gì, dài tối đa theo đơn vị nào, database sử dụng kiểu/charset nào và validation sẽ đo theo quy tắc nào?**
+Therefore, designing a text column properly requires answering simultaneously: **what characters can the data contain, what is the maximum length and in which unit, which type/charset does the database use, and by which rule will validation measure it?**
 
-## 2. Ánh xạ `String` cơ bản với `@Column`
+## 2. Basic `String` Mapping with `@Column`
 
-### 2.1. Ví dụ entity
+### 2.1. Entity Example
 
 ~~~java
 package com.example.shop.domain;
@@ -80,7 +80,7 @@ public class Customer {
     private String email;
 
     protected Customer() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Customer(String displayName, String email) {
@@ -110,80 +110,80 @@ public class Customer {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `@Column(name = "display_name")` khai báo tên cột SQL cho thuộc tính Java `displayName`.
-- `length = 120` gợi ý kích thước cột dạng chuỗi khi provider tạo DDL phù hợp.
-- `nullable = false` mô tả yêu cầu không nhận `NULL` trong metadata cột.
-- `email` không đặt `nullable = false` nên mặc định cho phép giá trị `NULL` theo metadata.
-- `@Id` xác định danh tính của entity và độc lập với ý nghĩa độ dài chuỗi.
+- `@Column(name = "display_name")` declares the SQL column name for the Java attribute `displayName`.
+- `length = 120` hints the string column size when the provider generates suitable DDL.
+- `nullable = false` expresses a non-null requirement in column metadata.
+- `email` omits `nullable = false`, so it defaults to allowing `NULL` in metadata.
+- `@Id` defines the entity's identity and is independent of string length semantics.
 
-Nếu không đặt `length`, giá trị mặc định của `@Column.length` trong JPA là **255**. Không khai báo `@Column` thì provider vẫn có thể ánh xạ một thuộc tính `String` persistent theo quy tắc mặc định.
+If `length` is omitted, the default value of `@Column.length` in JPA is **255**. If `@Column` is omitted, the provider can still map a persistent `String` attribute under default rules.
 
-### 2.2. `length` điều khiển điều gì?
+### 2.2. What Does `length` Control?
 
 ~~~java
 @Column(length = 120)
 private String displayName;
 ~~~
 
-Trong quá trình **schema generation**, provider sử dụng metadata này để chọn kiểu/độ dài cột tương ứng, ví dụ một dạng `VARCHAR(120)`. SQL thật phụ thuộc dialect, phiên bản provider và database.
+During **schema generation**, the provider uses this metadata to choose a corresponding column type/length, such as some form of `VARCHAR(120)`. Actual SQL depends on the dialect, provider version, and database.
 
-Điều `length` **không mặc nhiên làm**:
+What `length` **does not automatically do**:
 
-1. Không gọi `String.substring(...)` để cắt chuỗi dài.
-2. Không thay thế validation ở tầng giao diện/API và nghiệp vụ.
-3. Không tự đổi kích thước cột đã tồn tại khi cơ chế migration/schema update không chạy.
-4. Không thống nhất khái niệm “120 ký tự” cho mọi hệ quản trị và charset.
-5. Không tự quyết định một chuỗi tiếng Việt hay emoji có lưu chính xác hay không.
+1. It does not call `String.substring(...)` to truncate long strings.
+2. It does not replace validation at the UI/API and business layers.
+3. It does not automatically resize existing columns when migrations/schema updates are not run.
+4. It does not unify the meaning of "120 characters" across all DBMSs and charsets.
+5. It does not automatically determine whether a Vietnamese string or emoji stores accurately.
 
-Nếu cột database thực tế là `VARCHAR(40)` nhưng entity khai báo `length = 120`, kết quả ghi vẫn chịu giới hạn cột thật. JPA mapping và schema phải được đồng bộ bằng migration hoặc cơ chế quản lý schema thích hợp.
+If the actual database column is `VARCHAR(40)` while the entity declares `length = 120`, writes are still bound by the actual column limit. JPA mapping and schema must be kept synchronized via migrations or appropriate schema management mechanisms.
 
-### 2.3. `nullable`, `unique` và `columnDefinition`
+### 2.3. `nullable`, `unique`, and `columnDefinition`
 
-| Thuộc tính | Tác dụng thường gặp | Lưu ý |
+| Attribute | Common Effect | Notes |
 |---|---|---|
-| `name` | Đặt tên cột | Phân biệt tên field Java và cột SQL |
-| `length` | Metadata độ dài cho cột chuỗi | Chủ yếu có ý nghĩa trong DDL; mặc định 255 |
-| `nullable` | Metadata ràng buộc NULL | Không thay thế `@NotNull` trong Bean Validation |
-| `unique` | Metadata UNIQUE của cột | Cơ chế DDL; so sánh chịu ảnh hưởng collation DB |
-| `columnDefinition` | Chỉ định đoạn định nghĩa cột SQL dùng khi tạo DDL | Phụ thuộc dialect/DB, làm giảm tính di động |
-| `insertable`/`updatable` | Cho biết cột có tham gia SQL INSERT/UPDATE do JPA tạo | Không quyết định kiểu dữ liệu hoặc charset |
+| `name` | Sets column name | Distinguishes Java field name from SQL column |
+| `length` | Length metadata for string columns | Primarily meaningful in DDL; defaults to 255 |
+| `nullable` | NULL constraint metadata | Does not replace `@NotNull` in Bean Validation |
+| `unique` | Column UNIQUE metadata | DDL mechanism; comparisons are affected by DB collation |
+| `columnDefinition` | Specifies SQL column definition fragment used when generating DDL | Dialect/DB-dependent, reduces portability |
+| `insertable`/`updatable` | Indicates whether column participates in JPA-generated SQL INSERT/UPDATE | Does not determine data type or charset |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Column(name = "article_body", columnDefinition = "TEXT")
 private String body;
 ~~~
 
-`TEXT` là tên kiểu được nhiều DB hỗ trợ nhưng không đồng nhất hoàn toàn giữa các hệ. Khi sử dụng `columnDefinition`, ứng dụng đang đưa một phần quyết định DDL trực tiếp về phía database cụ thể. Nếu cần tính di động, ưu tiên cách ánh xạ chuẩn và quản lý schema bằng migration phù hợp môi trường.
+`TEXT` is a type name supported by many DBs but not completely uniform across all systems. When using `columnDefinition`, the application is delegating part of the DDL decision directly to a specific database. If portability is needed, prefer standard mappings and manage schemas using environment-appropriate migrations.
 
-## 3. Unicode là gì và vì sao không nên đếm “ký tự” theo cảm giác?
+## 3. What Is Unicode and Why Shouldn't You Count "Characters" by Intuition?
 
-Unicode xác định các *code point* (điểm mã) để biểu diễn ký tự, dấu, emoji và nhiều thành phần văn bản trên thế giới. Trong ứng dụng Java hiện đại, `String` sử dụng giao diện thao tác dựa trên **UTF-16 code units**, còn database thường lưu bằng UTF-8, UTF-16 hoặc encoding khác tùy hệ thống.
+Unicode defines *code points* to represent characters, diacritics, emojis, and numerous text components worldwide. In modern Java applications, `String` exposes operations based on **UTF-16 code units**, while databases typically store text in UTF-8, UTF-16, or another encoding depending on the system.
 
-Ba cách đếm sau có thể cho kết quả khác nhau:
+These three counts can yield different results:
 
-1. **Số UTF-16 code units:** giá trị trả về của `String.length()` trong Java.
-2. **Số Unicode code points:** có thể đếm bằng `String.codePointCount(...)`.
-3. **Số grapheme clusters:** cụm ký tự mà người dùng thường xem là một đơn vị hiển thị, chẳng hạn chữ có dấu hoặc một emoji ghép nhiều code points.
+1. **Number of UTF-16 code units:** the value returned by `String.length()` in Java.
+2. **Number of Unicode code points:** countable via `String.codePointCount(...)`.
+3. **Number of grapheme clusters:** character clusters a user perceives as a single display unit, such as an accented letter or an emoji composed of multiple code points.
 
-Ngoài ra còn có **số byte** sau khi mã hóa một chuỗi thành UTF-8 hoặc một encoding khác. Byte length liên quan đến lưu trữ, băng thông và giới hạn index, không đồng nghĩa độ dài hiển thị.
+Additionally, there is the **byte count** after encoding a string into UTF-8 or another encoding. Byte length matters for storage, bandwidth, and index limits, and is not synonymous with display length.
 
-### 3.1. Ví dụ cụ thể
+### 3.1. Concrete Examples
 
-| Chuỗi | UTF-16 code units trong Java | Unicode code points | Điều người dùng thường nhìn thấy |
+| String | UTF-16 code units in Java | Unicode code points | What Users Typically See |
 |---|---:|---:|---|
-| `A` | 1 | 1 | Một chữ A |
-| `é` (dạng ghép sẵn U+00E9) | 1 | 1 | Một chữ é |
-| `e\u0301` (chữ e + dấu sắc kết hợp) | 2 | 2 | Một chữ é |
-| `😀` | 2 | 1 | Một emoji |
-| `👍🏽` | 4 | 2 | Một emoji có tông màu da |
+| `A` | 1 | 1 | One letter A |
+| `é` (precomposed U+00E9) | 1 | 1 | One letter é |
+| `e\u0301` (letter e + combining acute accent) | 2 | 2 | One letter é |
+| `😀` | 2 | 1 | One emoji |
+| `👍🏽` | 4 | 2 | One skin-toned emoji |
 
-Dòng `e\u0301` trong bảng biểu thị chuỗi gồm chữ `e` và dấu kết hợp U+0301, tức hai code points, dù khi hiển thị thường trông như một chữ có dấu. Chuỗi emoji `👍🏽` gồm hai code points nằm ngoài Basic Multilingual Plane nên có tổng cộng bốn UTF-16 code units.
+The `e\u0301` row in the table represents a string consisting of the letter `e` and the combining mark U+0301—two code points—even though when rendered it typically looks like one accented letter. The `👍🏽` emoji string consists of two code points outside the Basic Multilingual Plane and therefore totals four UTF-16 code units.
 
-Trong Java:
+In Java:
 
 ~~~java
 String a = "é";
@@ -203,9 +203,9 @@ System.out.println(
 ); // 2
 ~~~
 
-**Quy tắc quan trọng:** Không dùng `String.length()` rồi khẳng định đó là số “ký tự người dùng nhìn thấy”. Với tên hiển thị hoặc văn bản đa ngôn ngữ, cần định nghĩa rõ đơn vị đo trước khi thiết kế giới hạn.
+**Important rule:** Do not use `String.length()` and claim it equals the number of "user-visible characters". For display names or multilingual text, define the measurement unit clearly before designing limits.
 
-### 3.2. Đếm byte UTF-8
+### 3.2. Counting UTF-8 Bytes
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -216,56 +216,56 @@ int codePoints = text.codePointCount(0, text.length()); // 1
 int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length; // 4
 ~~~
 
-Một ký tự Unicode có thể dùng một đến bốn byte trong UTF-8 đối với code point hợp lệ. Độ dài byte cần thiết cho cột hoặc index còn phụ thuộc cách database lưu và những giới hạn cụ thể của hệ DB.
+A Unicode character can take one to four bytes in UTF-8 for valid code points. The byte length required for a column or index also depends on how the database stores it and DB-specific limits.
 
-### 3.3. Grapheme cluster khó hơn code point
+### 3.3. Grapheme Clusters Are Harder Than Code Points
 
-Một emoji gia đình hoặc emoji có chuỗi ký tự liên kết bằng Zero Width Joiner có thể gồm nhiều code points nhưng hiển thị thành một hình. Vì thế `codePointCount` cũng chưa tương đương với số ký tự hiển thị.
+A family emoji or an emoji joined by a Zero Width Joiner may consist of many code points yet render as a single glyph. Hence `codePointCount` is not equivalent to the number of visible characters either.
 
-Nếu sản phẩm yêu cầu “tên tối đa 40 ký tự nhìn thấy” hoặc cần giới hạn độ dài tin nhắn theo cụm ký tự, hãy chọn một **bộ phân đoạn grapheme tuân theo Unicode** và quy định rõ phiên bản/thuật toán; các thư viện như ICU4J có thể phù hợp. API Java `BreakIterator` cũng cung cấp phân đoạn ký tự, nhưng hành vi chi tiết có thể thay đổi theo phiên bản Java/Unicode và locale.
+If a product requires "name up to 40 visible characters" or needs to bound message length by character clusters, choose a **Unicode-compliant grapheme segmenter** and specify the version/algorithm explicitly; libraries such as ICU4J may be suitable. Java's `BreakIterator` API also provides character segmentation, though exact behavior can vary across Java/Unicode versions and locales.
 
-Nếu yêu cầu là “tối đa 40 code points”, `String.codePointCount(...)` mới đúng đơn vị hơn `String.length()`. Nếu database giới hạn byte, phải kiểm tra độ dài sau mã hóa theo encoding tương ứng.
+If the requirement is "up to 40 code points", `String.codePointCount(...)` matches the unit better than `String.length()`. If the database enforces a byte limit, check the encoded length in the corresponding encoding.
 
-## 4. Charset, encoding và collation: Ba khái niệm không đồng nghĩa
+## 4. Charset, Encoding, and Collation: Three Non-Synonymous Concepts
 
-### 4.1. Charset/encoding
+### 4.1. Charset/Encoding
 
-*Charset* là tập ký tự hoặc cơ chế biểu diễn mà hệ thống hỗ trợ; *encoding* mô tả cách mã hóa các ký tự thành byte (thuật ngữ đôi khi được dùng gần nhau trong hệ quản trị). UTF-8 và UTF-16 là hai cách biểu diễn Unicode.
+*Charset* is the character set or representation repertoire a system supports; *encoding* describes how characters are encoded into bytes (the terms are sometimes used interchangeably in DBMSs). UTF-8 and UTF-16 are two representations of Unicode.
 
-Ví dụ byte UTF-8 của chuỗi:
+Example UTF-8 bytes of a string:
 
 ~~~java
 String vietnamese = "Tiếng Việt";
 byte[] bytes = vietnamese.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Không nên cho rằng vì Java dùng `String` nên mọi tầng ngoài Java đều lưu Unicode đúng. Nếu dữ liệu bị ép vào một encoding không biểu diễn được ký tự, thông tin có thể bị thay thế hoặc bị từ chối.
+Do not assume that because Java uses `String`, every layer outside Java stores Unicode properly. If data is forced into an encoding that cannot represent a character, information may be replaced or rejected.
 
 ### 4.2. Collation
 
-*Collation* xác định cách cơ sở dữ liệu so sánh hoặc sắp xếp văn bản, có thể bao gồm độ nhạy chữ hoa/chữ thường, dấu và quy tắc ngôn ngữ.
+*Collation* defines how a database compares or sorts text, which can include case sensitivity, diacritic sensitivity, and language-specific rules.
 
-Ví dụ, tùy collation:
+For example, depending on collation:
 
-- `"An"` và `"an"` có thể được coi là bằng nhau khi so sánh.
-- `"a"` và `"á"` có thể được xem là giống nhau trong một số phép so sánh không phân biệt dấu.
-- Sắp xếp tiếng Việt có thể khác thứ tự byte hoặc thứ tự code point.
-- Ràng buộc `UNIQUE` trên cột văn bản có thể coi hai giá trị là trùng nhau theo quy tắc so sánh của DB.
+- `"An"` and `"an"` may be considered equal in comparisons.
+- `"a"` and `"á"` may be treated as identical in certain accent-insensitive comparisons.
+- Vietnamese sorting may differ from byte order or code point order.
+- A `UNIQUE` constraint on a text column may treat two values as duplicates according to the DB's comparison rules.
 
-**Charset trả lời “lưu được ký tự nào?”; collation trả lời “so sánh/sắp xếp ký tự ra sao?”**. Cả hai tác động đến hành vi nhưng không phải một thuộc tính duy nhất của `@Column(length)`.
+**Charset answers "which characters can be stored?"; collation answers "how are characters compared/sorted?"** Both affect behavior, yet neither is a single attribute of `@Column(length)`.
 
-### 4.3. Unicode normalization
+### 4.3. Unicode Normalization
 
-Unicode cho phép một số nội dung có nhiều biểu diễn code point tương đương về mặt hiển thị. Chẳng hạn:
+Unicode allows some text to have multiple code point sequences that look visually identical. For instance:
 
 ~~~java
-String composed = "\u00E9";  // é: một code point
-String decomposed = "e\u0301"; // e + dấu kết hợp: hai code points
+String composed = "\u00E9";  // é: one code point
+String decomposed = "e\u0301"; // e + combining mark: two code points
 
 System.out.println(composed.equals(decomposed)); // false
 ~~~
 
-Nếu cần so sánh nhất quán theo một dạng Unicode, ứng dụng có thể chuẩn hóa bằng `java.text.Normalizer`:
+If consistent comparison under one Unicode form is needed, the application can normalize using `java.text.Normalizer`:
 
 ~~~java
 import java.text.Normalizer;
@@ -277,24 +277,24 @@ String normalized = Normalizer.normalize(
 System.out.println(composed.equals(normalized)); // true
 ~~~
 
-Các dạng normalization phổ biến gồm NFC/NFD (canonical) và NFKC/NFKD (compatibility). **Không nên áp dụng NFKC hoặc tự biến đổi chữ viết một cách mặc định** cho mọi trường hợp: phép chuẩn hóa tương thích có thể làm thay đổi những phân biệt mà ứng dụng muốn giữ. Với dữ liệu như mã định danh, tên hiển thị, tìm kiếm hoặc văn bản được ký số, quy tắc normalization phải được quyết định theo mục đích nghiệp vụ.
+Common normalization forms include NFC/NFD (canonical) and NFKC/NFKD (compatibility). **Do not apply NFKC or alter text representation by default** for every case: compatibility normalization can erase distinctions the application intends to preserve. For identifiers, display names, search, or digitally signed text, normalization rules must be decided according to business intent.
 
-Dù hai chuỗi hiển thị tương đương, việc `=` hoặc `UNIQUE` coi chúng là một còn phụ thuộc DB, collation và cách lưu; không được mặc định database luôn chuẩn hóa Unicode giúp ứng dụng.
+Even if two strings look identical, whether `=` or `UNIQUE` treats them as equal still depends on the DB, collation, and storage; do not assume the database automatically normalizes Unicode for the application.
 
-## 5. Giới hạn độ dài của các hệ cơ sở dữ liệu phổ biến
+## 5. Length Limits in Common Database Systems
 
-Dòng annotation JPA:
+The JPA annotation line:
 
 ~~~java
 @Column(length = 120)
 private String displayName;
 ~~~
 
-có thể được provider chuyển thành những kiểu SQL khác nhau theo dialect. Ý nghĩa của `120` phụ thuộc vào kiểu cột thật.
+may be translated by the provider into different SQL types depending on the dialect. The meaning of `120` depends on the actual column type.
 
 ### 5.1. PostgreSQL
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE customer (
@@ -303,11 +303,11 @@ CREATE TABLE customer (
 );
 ~~~
 
-Trong PostgreSQL, `VARCHAR(n)` áp dụng giới hạn theo **số ký tự** chứ không phải số byte UTF-8. Với database dùng UTF-8, emoji có thể chiếm nhiều byte nhưng không nhất thiết chiếm nhiều “ký tự” theo cách PostgreSQL đếm. Grapheme cluster vẫn có thể chứa nhiều code points.
+In PostgreSQL, `VARCHAR(n)` enforces the limit by **number of characters**, not UTF-8 bytes. On a UTF-8 database, an emoji may take multiple bytes without necessarily counting as multiple "characters" as PostgreSQL counts them. A grapheme cluster can still contain multiple code points.
 
-PostgreSQL còn có `TEXT` cho chuỗi độ dài biến đổi và `CHAR(n)` có cơ chế đệm khoảng trắng. `VARCHAR(n)` không tự bảo đảm giới hạn theo “ký tự người dùng nhìn thấy”.
+PostgreSQL also has `TEXT` for variable-length strings and `CHAR(n)` with blank padding. `VARCHAR(n)` does not automatically guarantee limits by "user-perceived characters".
 
-Khi cần quan sát:
+When inspecting:
 
 ~~~sql
 SELECT
@@ -315,11 +315,11 @@ SELECT
     octet_length('😀') AS byte_count;
 ~~~
 
-Trên cơ sở dữ liệu PostgreSQL UTF-8, kết quả minh họa là `1` ký tự và `4` byte. Với chuỗi kết hợp nhiều code points, `char_length` sẽ tính theo số ký tự ở mức biểu diễn của DB, không phải một bộ đếm grapheme tùy ý.
+On a UTF-8 PostgreSQL database, the illustrative result is `1` character and `4` bytes. For strings combining multiple code points, `char_length` counts characters at the DB's representation level, not an arbitrary grapheme counter.
 
 ### 5.2. MySQL
 
-Ví dụ trên MySQL 8 với Unicode đầy đủ:
+Example on MySQL 8 with full Unicode:
 
 ~~~sql
 CREATE TABLE customer (
@@ -331,16 +331,16 @@ CREATE TABLE customer (
 );
 ~~~
 
-Với `utf8mb4`, MySQL có thể biểu diễn các ký tự Unicode bao gồm emoji có code points ngoài BMP. Trong MySQL, `VARCHAR(120)` giới hạn theo số ký tự theo semantics của kiểu cột, nhưng dung lượng byte thực tế có thể nhiều hơn đáng kể; giới hạn row/index và cấu hình có thể tạo thêm ràng buộc.
+With `utf8mb4`, MySQL can represent Unicode characters including emojis with code points outside the BMP. In MySQL, `VARCHAR(120)` limits by character count per column type semantics, yet actual byte storage can be significantly higher; row/index limits and configuration can impose additional constraints.
 
-Một số điểm thực tế:
+Practical points:
 
-- `utf8mb4` thường là lựa chọn an toàn cho Unicode đầy đủ trong MySQL.
-- Tên `utf8` cũ trong một số phiên bản/cấu hình MySQL có thể chỉ khả năng 3 byte (`utf8mb3`); không nên dùng nếu cần emoji đầy đủ.
-- `utf8mb4_0900_ai_ci` là ví dụ collation của MySQL 8, có tính chất không phân biệt dấu/chữ hoa theo tên và quy tắc của nó; cần chọn collation theo nghiệp vụ.
-- Charset của cột, bảng, database và kết nối có thể tương tác với nhau; hãy xác minh kết quả thực tế thay vì chỉ đọc file cấu hình JPA.
+- `utf8mb4` is usually the safe choice for full Unicode in MySQL.
+- The legacy `utf8` name in some MySQL versions/configurations may only support 3 bytes (`utf8mb3`); do not use it if full emoji support is needed.
+- `utf8mb4_0900_ai_ci` is an example MySQL 8 collation that is accent-insensitive and case-insensitive by its name and rules; choose collation according to business needs.
+- Column, table, database, and connection charsets can interact; verify actual behavior rather than reading JPA configuration files alone.
 
-Ví dụ đo độ dài:
+Length measurement example:
 
 ~~~sql
 SELECT
@@ -348,11 +348,11 @@ SELECT
     LENGTH('😀') AS byte_count;
 ~~~
 
-Trong ngữ cảnh MySQL với chuỗi được xử lý bằng `utf8mb4`, giá trị tương ứng thường là `1` ký tự và `4` byte.
+In a MySQL context with the string processed as `utf8mb4`, the corresponding values are typically `1` character and `4` bytes.
 
 ### 5.3. SQL Server
 
-SQL Server có các kiểu như `VARCHAR(n)` và `NVARCHAR(n)` với hành vi Unicode/encoding phụ thuộc cấu hình. Khi muốn lưu văn bản Unicode đa ngôn ngữ, `NVARCHAR` là lựa chọn thường gặp:
+SQL Server has types such as `VARCHAR(n)` and `NVARCHAR(n)` with Unicode/encoding behavior depending on configuration. When storing multilingual Unicode text, `NVARCHAR` is a common choice:
 
 ~~~sql
 CREATE TABLE dbo.customer (
@@ -361,60 +361,60 @@ CREATE TABLE dbo.customer (
 );
 ~~~
 
-Ở SQL Server, tham số `n` của `NVARCHAR(n)` chỉ **số cặp byte** (*byte-pairs*), tối đa `2n` byte cho giá trị; nó **không luôn là số Unicode code points**. Ký tự bổ sung như emoji có thể chiếm hai cặp byte (tương ứng cặp surrogate UTF-16), nên `NVARCHAR(120)` không bảo đảm nhận 120 emoji ngoài BMP.
+In SQL Server, the parameter `n` in `NVARCHAR(n)` indicates the **number of byte-pairs**, up to `2n` bytes for the value; it is **not always the number of Unicode code points**. Supplementary characters such as emojis can occupy two byte-pairs (corresponding to a UTF-16 surrogate pair), so `NVARCHAR(120)` is not guaranteed to hold 120 non-BMP emojis.
 
-Khi viết literal Unicode trong T-SQL, tiền tố `N` thường quan trọng:
+When writing Unicode literals in T-SQL, the `N` prefix is often critical:
 
 ~~~sql
 INSERT INTO dbo.customer(display_name)
 VALUES (N'Nguyễn An 😀');
 ~~~
 
-Với các hệ/collation hỗ trợ UTF-8 trên `VARCHAR`, hành vi cũng có thể khác. Vì thế cần biết kiểu cột và collation cụ thể trước khi kết luận cách lưu Unicode.
+With collations/types supporting UTF-8 on `VARCHAR`, behavior can also differ. Therefore, you must know the exact column type and collation before concluding how Unicode is stored.
 
 ### 5.4. Oracle Database
 
-Trong Oracle, độ dài `VARCHAR2` có thể mang semantics theo **BYTE** hoặc **CHAR**:
+In Oracle, `VARCHAR2` length can carry **BYTE** or **CHAR** semantics:
 
 ~~~sql
 display_name VARCHAR2(120 CHAR)
 ~~~
 
-Cấu hình này yêu cầu giới hạn theo ký tự theo cơ chế của Oracle, thay vì `VARCHAR2(120 BYTE)`. Oracle còn có các kiểu national character như `NVARCHAR2`, với cách hỗ trợ và giới hạn riêng.
+This configuration requests a character-based limit under Oracle's mechanism, rather than `VARCHAR2(120 BYTE)`. Oracle also has national character types such as `NVARCHAR2`, with their own support and limits.
 
-Không nên sao chép `columnDefinition = "VARCHAR2(120 CHAR)"` sang một dự án dùng PostgreSQL hoặc SQL Server. Đây là SQL gắn với vendor. Khi cần hỗ trợ nhiều DB, nên kiểm soát schema theo từng dialect/migration.
+Do not copy `columnDefinition = "VARCHAR2(120 CHAR)"` into a project using PostgreSQL or SQL Server. That is vendor-tied SQL. When supporting multiple DBs, control schemas per dialect/migration.
 
-### 5.5. So sánh ngắn
+### 5.5. Brief Comparison
 
-| Hệ CSDL/kiểu cột | Đơn vị độ dài cần quan tâm | Lưu ý |
+| DBMS / Column Type | Length Unit to Watch | Notes |
 |---|---|---|
-| PostgreSQL `VARCHAR(n)` | Ký tự theo semantics PostgreSQL | Dữ liệu UTF-8 có thể chiếm nhiều byte; không tính grapheme |
-| MySQL `VARCHAR(n)` với `utf8mb4` | Ký tự theo semantics MySQL | Có giới hạn lưu trữ theo byte và ảnh hưởng index |
-| SQL Server `NVARCHAR(n)` | Cặp byte, tối đa `2n` byte | Emoji ngoài BMP thường dùng hai cặp byte |
-| Oracle `VARCHAR2(n BYTE)` | Byte | Ký tự nhiều byte khiến ít ký tự hơn giới hạn n |
-| Oracle `VARCHAR2(n CHAR)` | Ký tự theo semantics Oracle | Vẫn chịu giới hạn byte/kiểu của DB |
-| Java `String.length()` | UTF-16 code units | Không tương đương số code points hoặc graphemes |
+| PostgreSQL `VARCHAR(n)` | Characters per PostgreSQL semantics | UTF-8 data can occupy multiple bytes; does not count graphemes |
+| MySQL `VARCHAR(n)` with `utf8mb4` | Characters per MySQL semantics | Has byte storage limits and affects index sizing |
+| SQL Server `NVARCHAR(n)` | Byte-pairs, up to `2n` bytes | Non-BMP emojis typically use two byte-pairs |
+| Oracle `VARCHAR2(n BYTE)` | Bytes | Multi-byte characters reduce capacity below `n` characters |
+| Oracle `VARCHAR2(n CHAR)` | Characters per Oracle semantics | Still subject to DB byte/type limits |
+| Java `String.length()` | UTF-16 code units | Not equivalent to code points or graphemes |
 
-Bảng chỉ nói về đơn vị độ dài ở cấp khái niệm. Mỗi hệ DB còn có giới hạn giá trị/row/index, charset, phiên bản và chế độ cấu hình riêng.
+The table covers length units at a conceptual level. Each DBMS also has its own row/index/value limits, charsets, versions, and configuration modes.
 
-## 6. Ánh xạ Unicode trong JPA: Có cần annotation đặc biệt?
+## 6. Mapping Unicode in JPA: Are Special Annotations Needed?
 
-### 6.1. JPA chuẩn thường dùng `String` và `@Column`
+### 6.1. Standard JPA Typically Uses `String` and `@Column`
 
-Với PostgreSQL UTF-8 hoặc MySQL `utf8mb4` được cấu hình đúng, ứng dụng có thể ánh xạ:
+With properly configured UTF-8 PostgreSQL or `utf8mb4` MySQL, an application can map:
 
 ~~~java
 @Column(name = "full_name", length = 150, nullable = false)
 private String fullName;
 ~~~
 
-`String` trong Java biểu diễn Unicode; JPA provider và JDBC driver chịu trách nhiệm chuyển dữ liệu đến DB theo khả năng kết nối và kiểu cột. **Không có một annotation JPA chuẩn duy nhất có thể sửa mọi cấu hình charset sai của database.**
+`String` in Java represents Unicode; the JPA provider and JDBC driver are responsible for passing data to the DB according to connection capabilities and column type. **No single standard JPA annotation can fix every misconfigured database charset.**
 
-Nếu chuỗi tiếng Việt hoặc emoji bị sai khi đọc lại, cần kiểm tra cả dữ liệu đầu vào, JDBC driver, kiểu cột, connection charset và cấu hình database.
+If Vietnamese characters or emojis corrupt upon reading back, check input data, JDBC driver, column type, connection charset, and database configuration together.
 
-### 6.2. Hibernate `@Nationalized` là tiện ích của provider
+### 6.2. Hibernate `@Nationalized` Is a Provider Utility
 
-Trong môi trường sử dụng Hibernate, có thể thấy:
+In environments using Hibernate, you may encounter:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -434,17 +434,17 @@ public class LocalizedMessage {
 }
 ~~~
 
-`@Nationalized` là **annotation riêng Hibernate**, không thuộc `jakarta.persistence` chuẩn. Nó chỉ định ánh xạ đến các kiểu chuỗi “nationalized” khi dialect/database phân biệt nhóm kiểu này, chẳng hạn những kiểu `NCHAR`/`NVARCHAR` trong một số hệ.
+`@Nationalized` is a **Hibernate-specific annotation**, not part of standard `jakarta.persistence`. It directs mapping to "nationalized" string types when the dialect/database distinguishes this group of types, such as `NCHAR`/`NVARCHAR` types in certain systems.
 
-- Trên SQL Server, phân biệt `VARCHAR` và `NVARCHAR` có thể đặc biệt đáng chú ý.
-- Trên PostgreSQL UTF-8, thường không cần một kiểu nationalized riêng để biểu diễn Unicode.
-- Khi đổi Hibernate sang EclipseLink hoặc provider khác, annotation riêng này cần được rà soát.
+- On SQL Server, distinguishing `VARCHAR` and `NVARCHAR` can be especially notable.
+- On UTF-8 PostgreSQL, a separate nationalized type is generally unnecessary for Unicode representation.
+- When switching from Hibernate to EclipseLink or another provider, vendor-specific annotations like this must be reviewed.
 
-Dùng `@Nationalized` không thay thế việc chọn đúng charset/collation hoặc kiểm tra giới hạn cột thực tế.
+Using `@Nationalized` does not replace picking the right charset/collation or checking actual column limits.
 
-### 6.3. Không nhầm `@Column(length)` với `@Nationalized`
+### 6.3. Do Not Confuse `@Column(length)` with `@Nationalized`
 
-`length` mô tả giới hạn độ dài cột; `@Nationalized` (nếu provider hỗ trợ) tác động tới loại ánh xạ chuỗi. Hai thuộc tính giải quyết hai vấn đề riêng:
+`length` describes the column length limit; `@Nationalized` (if supported by the provider) affects the string mapping type. These two attributes solve two separate problems:
 
 ~~~java
 @Nationalized
@@ -452,22 +452,22 @@ Dùng `@Nationalized` không thay thế việc chọn đúng charset/collation h
 private String displayName;
 ~~~
 
-Đoạn này không có nghĩa là “luôn đúng 120 grapheme Unicode trên mọi DB”. Kiểu SQL được chọn, đơn vị độ dài và giới hạn byte vẫn phụ thuộc database.
+This snippet does not mean "always exactly 120 Unicode graphemes on every DB". The chosen SQL type, length unit, and byte limits still depend on the database.
 
-## 7. Validation: `@Column(length)` khác `@Size(max)`
+## 7. Validation: `@Column(length)` Differs from `@Size(max)`
 
-### 7.1. Vì sao cần kiểm tra đầu vào?
+### 7.1. Why Input Validation Is Needed
 
-Giả sử database có cột `VARCHAR(100)` và một request gửi chuỗi dài hơn giới hạn. Nếu ứng dụng chỉ có:
+Suppose the database has a `VARCHAR(100)` column and a request sends a longer string. If the application only has:
 
 ~~~java
 @Column(length = 100)
 private String title;
 ~~~
 
-provider có thể gửi SQL và database trả lỗi khi giá trị không vừa cột. `@Column(length)` không phải bộ kiểm tra đầu vào bắt buộc chạy trước mỗi setter hoặc mỗi lệnh ghi.
+the provider may send SQL and the database returns an error when the value does not fit the column. `@Column(length)` is not a mandatory input validator running before every setter or write statement.
 
-Với Jakarta Bean Validation, có thể khai báo thêm:
+With Jakarta Bean Validation, you can also declare:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -490,28 +490,28 @@ public class Article {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@Column(length = 100)` cung cấp metadata ánh xạ/DDL.
-- `@Size(max = 100)` yêu cầu validator kiểm tra độ dài của `CharSequence`.
-- `@NotBlank` yêu cầu chuỗi không `null` và có ít nhất một ký tự không phải khoảng trắng theo quy tắc validator.
-- `nullable = false` mô tả yêu cầu ở schema, không thay thế Bean Validation.
+- `@Column(length = 100)` provides mapping/DDL metadata.
+- `@Size(max = 100)` instructs the validator to check the `CharSequence` length.
+- `@NotBlank` requires the string to be non-`null` and contain at least one non-whitespace character per validator rules.
+- `nullable = false` expresses the schema requirement, not a substitute for Bean Validation.
 
-**Quan trọng:** Bean Validation dùng `CharSequence.length()` khi kiểm tra kích thước chuỗi; với `String` Java, đây là số UTF-16 code units. Do đó `@Size(max = 100)` không nhất thiết tương ứng với giới hạn 100 code points, 100 graphemes hoặc 100 byte của database.
+**Important:** Bean Validation uses `CharSequence.length()` when checking string size; for Java `String`, that is the count of UTF-16 code units. Therefore `@Size(max = 100)` does not necessarily match a limit of 100 code points, 100 graphemes, or 100 database bytes.
 
-Tích hợp validation vào vòng đời JPA còn phụ thuộc có Bean Validation provider, chế độ validation và môi trường triển khai hay không. Ở tầng API, có thể kích hoạt validation rõ ràng (ví dụ dùng `@Valid` với Spring MVC) để báo lỗi sớm, song cần hiểu đó là cơ chế của framework/validator.
+Integrating validation into the JPA lifecycle also depends on whether a Bean Validation provider, validation mode, and deployment environment are present. At the API layer, validation can be triggered explicitly (e.g., `@Valid` in Spring MVC) to fail fast, though understand that is a framework/validator mechanism.
 
-### 7.2. Trường hợp `@Size(max)` và độ dài database không trùng nhau
+### 7.2. Cases Where `@Size(max)` and Database Length Diverge
 
-Giả sử một cột `VARCHAR(10)` trên PostgreSQL UTF-8 có thể chứa 10 emoji đơn lẻ (với giả định mỗi emoji là một code point). Nhưng 10 emoji `😀` có `String.length() == 20` vì mỗi emoji cần hai UTF-16 code units. `@Size(max = 10)` sẽ từ chối giá trị dù giới hạn ký tự của cột PostgreSQL có thể vẫn cho phép.
+Suppose a `VARCHAR(10)` column on UTF-8 PostgreSQL can hold 10 standalone emojis (assuming each emoji is one code point). Yet 10 `😀` emojis have `String.length() == 20` because each emoji takes two UTF-16 code units. `@Size(max = 10)` will reject the value even though the PostgreSQL column's character limit would allow it.
 
-Chiều ngược lại: một cột giới hạn **10 byte** có thể không chứa 10 ký tự tiếng Việt trong UTF-8, dù Java `String.length()` trả `10`. Kiểm tra số UTF-16 code units không đủ để bảo vệ giới hạn byte.
+In the opposite direction: a column capped at **10 bytes** cannot hold 10 accented Vietnamese characters in UTF-8, even though Java `String.length()` returns `10`. Checking UTF-16 code units is not enough to protect a byte limit.
 
-Vì vậy, không nên suy ra rằng cùng một số `max = 100` ở mọi tầng là đủ bảo đảm đồng nhất.
+Hence, never deduce that putting the same number `max = 100` on every layer guarantees consistency.
 
-### 7.3. Nếu nghiệp vụ giới hạn code points
+### 7.3. If Business Rules Limit Code Points
 
-Ví dụ nghiệp vụ yêu cầu tên có tối đa 40 **Unicode code points**:
+Suppose business rules require a name to have at most 40 **Unicode code points**:
 
 ~~~java
 public final class UnicodeLimits {
@@ -538,15 +538,15 @@ public final class UnicodeLimits {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 UnicodeLimits.requireMaxCodePoints(name, 40, "name");
 ~~~
 
-Nếu giới hạn theo grapheme clusters, cần bộ đếm grapheme thích hợp thay cho `codePointCount`. Nếu giới hạn theo byte, cần mã hóa và đếm byte tương ứng; cũng phải xử lý dữ liệu Unicode không hợp lệ nếu nguồn đầu vào có thể chứa surrogate đơn lẻ.
+If bounding by grapheme clusters, use an appropriate grapheme counter instead of `codePointCount`. If bounding by bytes, encode and count bytes accordingly; also handle invalid Unicode input if the input source might contain unpaired surrogates.
 
-### 7.4. Nếu nghiệp vụ giới hạn byte UTF-8
+### 7.4. If Business Rules Limit UTF-8 Bytes
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -567,27 +567,27 @@ public static void requireMaxUtf8Bytes(
 }
 ~~~
 
-Đây chỉ là phép kiểm tra byte UTF-8 tại ứng dụng. Nó phù hợp khi hợp đồng dữ liệu quy định cụ thể giới hạn byte UTF-8; không nên dùng nguyên xi để phán đoán dung lượng `NVARCHAR` của SQL Server hoặc những kiểu cột có cách lưu trữ khác.
+This is strictly a UTF-8 byte check in the application. It is suitable when the data contract specifically mandates a UTF-8 byte limit; do not use it directly to estimate SQL Server `NVARCHAR` capacity or column types with different storage encodings.
 
-### 7.5. Một quy tắc thiết kế giới hạn có thể áp dụng
+### 7.5. A Practical Limit-Design Policy
 
-Nêu rõ trong đặc tả API và database:
+State clearly in both API and database specifications:
 
-- **Giới hạn nghiệp vụ:** ví dụ “tên hiển thị tối đa 40 Unicode code points”.
-- **Giới hạn lưu trữ:** kiểu cột, charset, collation, kích thước thực tế sau migration.
-- **Validation phía ứng dụng:** thuật toán đo độ dài khớp yêu cầu nghiệp vụ.
-- **Xử lý lỗi:** mã lỗi rõ ràng khi input quá dài; không âm thầm cắt dữ liệu.
-- **Quan sát production:** lưu log an toàn cho lỗi SQL truncation hoặc data validation mà không lộ dữ liệu nhạy cảm.
+- **Business limit:** e.g., "display name at most 40 Unicode code points."
+- **Storage limit:** column type, charset, collation, actual post-migration size.
+- **Application-side validation:** length-measuring algorithm matching the business requirement.
+- **Error handling:** clear error codes when input is too long; do not silently truncate data.
+- **Production observability:** log SQL truncation or data validation errors safely without exposing sensitive data.
 
-Nên để database tiếp tục bảo vệ constraint như lớp kiểm soát cuối cùng; validation ở ứng dụng giúp trả lỗi có ý nghĩa cho người dùng.
+Keep the database constraint as the final safeguard; application-layer validation helps return meaningful errors to users.
 
-## 8. Chuỗi dài: `VARCHAR`, `TEXT`, `@Lob` và `CLOB`
+## 8. Long Strings: `VARCHAR`, `TEXT`, `@Lob`, and `CLOB`
 
-Không phải chuỗi nào cũng phù hợp với `VARCHAR(255)`. Nội dung bài viết, mô tả sản phẩm dài hoặc tài liệu HTML có thể cần kiểu lưu trữ văn bản dung lượng lớn.
+Not every string fits `VARCHAR(255)`. Article bodies, long product descriptions, or HTML documents may require large text storage types.
 
-### 8.1. `@Lob` cho `String`
+### 8.1. `@Lob` for `String`
 
-JPA chuẩn cung cấp `@Lob` để đánh dấu dữ liệu lớn:
+Standard JPA provides `@Lob` to mark large data:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -610,20 +610,20 @@ public class Article {
 }
 ~~~
 
-Với `String`, `@Lob` thường biểu thị ánh xạ **character large object (CLOB)**. Loại SQL sinh ra, cách JDBC driver xử lý CLOB và cơ chế lưu trữ thực tế phụ thuộc provider/dialect/database.
+With `String`, `@Lob` usually indicates a **character large object (CLOB)** mapping. The generated SQL type, how the JDBC driver handles CLOBs, and actual storage mechanics depend on the provider/dialect/database.
 
-Cần phân biệt:
+Distinguish:
 
-- `String` + `@Column(length = 200)`: chuỗi ngắn với độ dài cột xác định.
-- `String` + `@Lob`: nội dung ký tự có thể lớn, ánh xạ kiểu LOB.
-- `String` + `@Column(columnDefinition = "TEXT")`: yêu cầu DDL kiểu `TEXT` cụ thể; phụ thuộc DB.
-- `byte[]` + `@Lob`: dữ liệu nhị phân lớn, ngữ nghĩa BLOB thay vì văn bản.
+- `String` + `@Column(length = 200)`: short string with a defined column length.
+- `String` + `@Lob`: potentially large character content, mapped as a LOB type.
+- `String` + `@Column(columnDefinition = "TEXT")`: requests a specific `TEXT` DDL type; DB-dependent.
+- `byte[]` + `@Lob`: large binary data, BLOB semantics rather than text.
 
-Không nên tự động dùng `@Lob` cho tất cả chuỗi “hơi dài”. Các kiểu LOB có thể có đặc tính truy vấn, streaming, transaction, fetching và index khác với `VARCHAR`/`TEXT` thông thường.
+Avoid automatically applying `@Lob` to every "somewhat long" string. LOB types may have different querying, streaming, transaction, fetching, and indexing characteristics than regular `VARCHAR`/`TEXT`.
 
-### 8.2. Ví dụ về kiểu cột khác nhau
+### 8.2. Examples of Different Column Types
 
-PostgreSQL có thể dùng:
+PostgreSQL can use:
 
 ~~~sql
 CREATE TABLE article (
@@ -633,36 +633,36 @@ CREATE TABLE article (
 );
 ~~~
 
-MySQL có các kiểu `TEXT`, `MEDIUMTEXT`, `LONGTEXT` với giới hạn và yêu cầu riêng. SQL Server thường dùng `NVARCHAR(MAX)` cho chuỗi Unicode dài. Oracle có `CLOB` và `NCLOB`.
+MySQL has `TEXT`, `MEDIUMTEXT`, and `LONGTEXT` with their own limits and requirements. SQL Server commonly uses `NVARCHAR(MAX)` for long Unicode strings. Oracle has `CLOB` and `NCLOB`.
 
-JPA có thể ánh xạ chuỗi lớn theo cách phù hợp từng dialect, nhưng nếu cần kiểu vật lý cụ thể, dùng migration và xác minh mapping với provider mục tiêu.
+JPA can map large strings in a dialect-appropriate way, though if a specific physical type is required, use migrations and verify the mapping against the target provider.
 
-### 8.3. Hiệu năng khi làm việc với văn bản dài
+### 8.3. Performance Considerations When Working with Long Text
 
-- Tránh đọc nguyên nội dung lớn nếu màn hình chỉ cần tiêu đề và vài trường metadata.
-- Các hint như `@Basic(fetch = FetchType.LAZY)` trên thuộc tính cơ bản có thể phụ thuộc khả năng hỗ trợ/enhancement của provider; không mặc định rằng chúng luôn trì hoãn tải `String` lớn.
-- Truy vấn tìm kiếm toàn văn thường cần full-text index hoặc dịch vụ tìm kiếm chuyên dụng, thay vì `LIKE '%keyword%'` trên một cột lớn.
-- Cẩn thận với giới hạn memory, streaming, log SQL và kích thước payload khi xử lý dữ liệu văn bản nhiều MB.
+- Avoid reading large content when a screen only needs titles and a few metadata fields.
+- Hints like `@Basic(fetch = FetchType.LAZY)` on basic attributes can depend on provider support/bytecode enhancement; do not assume they always defer loading large `String`s.
+- Full-text search queries usually need a full-text index or dedicated search service, rather than `LIKE '%keyword%'` on a large column.
+- Be mindful of memory limits, streaming, SQL logging, and payload sizes when handling multi-megabyte text data.
 
-## 9. Quy trình thiết kế một thuộc tính chuỗi từ yêu cầu nghiệp vụ
+## 9. Step-by-Step Design of a String Attribute from Business Requirements
 
-Giả sử ứng dụng thương mại điện tử có trường “Tên sản phẩm” cho phép tiếng Việt, tiếng Nhật và emoji; nghiệp vụ yêu cầu không quá 80 **Unicode code points**.
+Suppose an e-commerce application has a "Product Name" field allowing Vietnamese, Japanese, and emojis; business rules require no more than 80 **Unicode code points**.
 
-### Bước 1: Định nghĩa hợp đồng dữ liệu
+### Step 1: Define the Data Contract
 
-Ví dụ:
+For example:
 
-- Chuỗi không được rỗng hoặc chỉ gồm khoảng trắng.
-- Giới hạn hiển thị theo code points: 80.
-- Chấp nhận Unicode, bao gồm emoji ngoài BMP.
-- Định nghĩa rõ có hay không chuẩn hóa NFC ở biên nhập dữ liệu.
-- Tìm kiếm không phân biệt hoa/thường theo một collation phù hợp nhu cầu.
+- String must not be empty or whitespace-only.
+- Display limit in code points: 80.
+- Accepts Unicode, including non-BMP emojis.
+- Explicitly define whether or not NFC normalization is applied at input ingestion.
+- Case-insensitive search using a collation suited to the requirements.
 
-Mỗi quyết định phải được mô tả độc lập: giới hạn số code points không tự đặt collation, và charset không tự quyết định normalization.
+Each decision must be stated independently: a code point limit does not automatically set collation, and charset does not automatically determine normalization.
 
-### Bước 2: Chọn kiểu cột và charset
+### Step 2: Choose Column Type and Charset
 
-Nếu dùng PostgreSQL với database encoding UTF8:
+If using PostgreSQL with a UTF8 database encoding:
 
 ~~~sql
 CREATE TABLE product (
@@ -671,11 +671,11 @@ CREATE TABLE product (
 );
 ~~~
 
-Với PostgreSQL, giới hạn `VARCHAR(80)` theo số ký tự thường gần hơn với giới hạn code points so với `String.length()` trong Java. Tuy nhiên nếu ứng dụng muốn đếm graphemes hoặc áp dụng normalization riêng, cần thiết kế/kiểm tra bổ sung. Cũng cần lưu ý giới hạn byte ở những nơi khác trong kiến trúc.
+With PostgreSQL, a character-based `VARCHAR(80)` limit aligns closer to code point limits than Java's `String.length()`. However, if the application needs to count graphemes or apply custom normalization, additional design/validation is required. Also keep byte limits in mind elsewhere in the architecture.
 
-Nếu chuyển sang SQL Server, `NVARCHAR(80)` không tương đương hoàn toàn với “80 code points” khi chứa emoji ngoài BMP. Có thể chọn kích thước lưu trữ rộng hơn theo yêu cầu và vẫn áp dụng giới hạn nghiệp vụ bằng validation.
+If migrating to SQL Server, `NVARCHAR(80)` is not strictly equivalent to "80 code points" when containing non-BMP emojis. You may choose a wider storage size as needed while still enforcing the business limit via validation.
 
-### Bước 3: Khai báo entity nhất quán
+### Step 3: Declare the Entity Consistently
 
 ~~~java
 @Entity
@@ -702,9 +702,9 @@ public class Product {
 }
 ~~~
 
-`length = 80` trong ví dụ tương ứng mục tiêu schema PostgreSQL đã nêu. Nếu sử dụng nhiều DB, cấu hình DDL có thể cần khác; đừng buộc metadata `@Column` đóng vai trò xác minh đơn vị đo Unicode của nghiệp vụ.
+`length = 80` in the example matches the PostgreSQL schema target described above. If using multiple DBs, DDL configuration may differ; do not expect `@Column` metadata to validate business Unicode units.
 
-### Bước 4: Kiểm tra input tại API/service
+### Step 4: Validate Input at the API/Service Layer
 
 ~~~java
 public static String validateProductName(String rawName) {
@@ -727,9 +727,9 @@ public static String validateProductName(String rawName) {
 }
 ~~~
 
-Ví dụ này chủ động chọn `strip()` loại bỏ khoảng trắng đầu/cuối theo quy tắc Java. Với ứng dụng cần bảo toàn chính xác khoảng trắng hoặc ngôn ngữ đặc thù, phải xem lại chính sách này; việc trim/normalize là quyết định nghiệp vụ, không phải yêu cầu chung của JPA.
+This example deliberately uses `strip()` to remove leading/trailing whitespace per Java rules. For applications needing exact preservation of whitespace or specific scripts, review this policy; trimming/normalizing is a business decision, not a universal JPA requirement.
 
-### Bước 5: Lưu qua JPA và xử lý lỗi database
+### Step 5: Save via JPA and Handle Database Errors
 
 ~~~java
 @Transactional
@@ -740,7 +740,7 @@ public Product createProduct(String rawName) {
 }
 ~~~
 
-Đoạn trên minh họa lời gọi service trong môi trường có transaction manager như Spring; với entity mới, thao tác JPA điển hình là `entityManager.persist(product)`. Một phiên bản dùng `persist` sẽ rõ ý định hơn:
+The snippet above illustrates a service call in an environment with a transaction manager such as Spring; for a new entity, the typical JPA operation is `entityManager.persist(product)`. A version using `persist` states intent more clearly:
 
 ~~~java
 @Transactional
@@ -751,28 +751,28 @@ public Product createProduct(String rawName) {
 }
 ~~~
 
-`@Transactional` là annotation quản lý transaction của framework phù hợp, không phải annotation cốt lõi của JPA. Trong ứng dụng JPA thuần dùng resource-local transaction, cần điều phối `EntityTransaction` tương ứng.
+`@Transactional` is a transaction management annotation of an appropriate framework, not a core JPA annotation. In plain JPA applications using resource-local transactions, coordinate `EntityTransaction` accordingly.
 
-Ngay cả khi đã validate, database vẫn có thể từ chối dữ liệu do schema không khớp, constraint khác hoặc thay đổi cấu hình. Service nên chuyển lỗi persistence thành phản hồi hữu ích, đồng thời giữ nguyên rollback transaction khi cần.
+Even after validation, the database can still reject data due to schema mismatch, other constraints, or configuration changes. The service should translate persistence errors into useful feedback while keeping transaction rollback intact when needed.
 
-### Bước 6: Theo dõi schema qua migration
+### Step 6: Track Schema Changes via Migrations
 
-Không chỉ đổi `@Column(length = 80)` và giả định bảng thực tế sẽ cập nhật. Với schema đã triển khai, tạo migration tương ứng.
+Do not simply change `@Column(length = 80)` and assume the actual table will update. For deployed schemas, create the corresponding migration.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 ALTER TABLE product
     ALTER COLUMN product_name TYPE VARCHAR(80);
 ~~~
 
-Nếu đang thu hẹp độ dài, câu lệnh có thể thất bại vì dữ liệu hiện tại vượt giới hạn. Cần kiểm kê dữ liệu trước, quyết định chính sách xử lý và chạy migration ở quy trình quản trị phù hợp. Không tự cắt dữ liệu để migration chạy qua khi chưa có yêu cầu rõ ràng.
+If shrinking the length, the statement may fail because existing data exceeds the limit. Audit existing data first, decide on a handling policy, and run the migration through an appropriate governance workflow. Do not silently truncate data just to make a migration pass without explicit requirements.
 
-## 10. Các vấn đề với so sánh, tìm kiếm và chỉ mục chuỗi
+## 10. Issues with String Comparison, Search, and Indexing
 
-### 10.1. `LIKE`, `LOWER` và collation
+### 10.1. `LIKE`, `LOWER`, and Collation
 
-JPQL có thể truy vấn:
+JPQL can query:
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -783,58 +783,58 @@ List<Product> products = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Nhưng kết quả tìm kiếm tiếng Việt vẫn phụ thuộc cách DB xử lý `LOWER` và collation. Điều kiện trên không tự bảo đảm so khớp không phân biệt dấu hoặc tìm kiếm từ khóa đúng theo mọi locale. Việc bọc cột bằng function cũng có thể ảnh hưởng đến khả năng tận dụng index thông thường.
+However, Vietnamese search results still depend on how the DB handles `LOWER` and collation. The condition above does not automatically guarantee accent-insensitive matching or accurate keyword search across all locales. Wrapping a column in a function can also prevent using a standard index.
 
-### 10.2. Ràng buộc UNIQUE trên văn bản
+### 10.2. `UNIQUE` Constraints on Text
 
 ~~~java
 @Column(name = "email", length = 254, unique = true)
 private String email;
 ~~~
 
-Đây là metadata unique constraint cho việc tạo schema. Khi DB thực thi UNIQUE, các quy tắc về chữ hoa/thường, dấu, Unicode normalization và trailing spaces có thể ảnh hưởng đến việc hai giá trị được xem là trùng nhau.
+This is unique constraint metadata for schema generation. When the DB enforces `UNIQUE`, rules around case, accents, Unicode normalization, and trailing spaces can affect whether two values are treated as duplicates.
 
-Nếu nghiệp vụ yêu cầu email không trùng khi bỏ qua chữ hoa/thường, hãy xác định rõ canonicalization, collation/index/constraint và cách migration triển khai. Không suy ra `unique = true` luôn thực hiện đúng một định nghĩa “hai chuỗi giống nhau” ở mọi database.
+If business logic requires emails to be unique case-insensitively, explicitly define canonicalization, collation/index/constraint, and migration implementation. Do not assume `unique = true` enforces the same definition of "two identical strings" on every database.
 
-### 10.3. Chuỗi nhiều byte và index
+### 10.3. Multi-Byte Strings and Indexes
 
-Với UTF-8, một ký tự có thể chiếm nhiều byte. Index chứa cột văn bản phải tuân thủ giới hạn kích thước key/index của DB và cấu hình lưu trữ. Chẳng hạn, thay đổi một cột từ encoding 3 byte sang `utf8mb4` trên MySQL có thể tác động đến dung lượng index, nhất là trên những phiên bản/cấu hình cũ.
+With UTF-8, a single character can occupy multiple bytes. Indexes covering text columns must obey DB key/index size limits and storage configurations. For instance, changing a column from a 3-byte encoding to `utf8mb4` on MySQL can affect index capacity, especially on older versions/configurations.
 
-Các giải pháp có thể là điều chỉnh độ dài/index, sử dụng kiểu index thích hợp hoặc thiết kế khóa tìm kiếm riêng; không nên mặc định giảm `@Column(length)` là giải pháp đúng cho mọi trường hợp.
+Solutions may include adjusting prefix lengths/indexes, using suitable index types, or designing separate lookup keys; do not assume shrinking `@Column(length)` is the right fix in every case.
 
-## 11. Những lỗi phổ biến và cách xác định đúng tầng
+## 11. Common Issues and Identifying the Right Layer
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Causes to Investigate | Resolution |
 |---|---|---|
-| Tiếng Việt thành dấu hỏi khi lưu | Charset/driver/kiểu cột không hỗ trợ đầy đủ Unicode hoặc dữ liệu đã hỏng trước đó | Kiểm tra input, JDBC connection, charset DB và kiểu cột; sửa ngay tầng gây mất dữ liệu |
-| Emoji lưu thất bại trên MySQL | Charset/collation không hỗ trợ code point ngoài BMP | Kiểm tra sử dụng `utf8mb4` ở cột, bảng, DB và kết nối |
-| `@Column(length = 100)` mà DB báo quá dài | Schema thực tế khác metadata, hoặc quy tắc độ dài DB khác Java | Kiểm tra DDL thực tế và đơn vị đo; đồng bộ migration và validation |
-| `@Size(max = 10)` từ chối 10 emoji đơn | `String.length()` đếm 20 UTF-16 units | Xác định giới hạn theo code points/graphemes và dùng validator thích hợp |
-| Kết quả tìm kiếm/sắp xếp tiếng Việt bất ngờ | Collation hoặc chức năng so sánh không đúng kỳ vọng | Chọn collation và quy tắc tìm kiếm theo nghiệp vụ |
-| Hai tên trông giống nhau vẫn khác nhau | Unicode normalization, dấu, khoảng trắng hoặc ký tự ẩn | Xác định chính sách normalization và kiểm tra code points |
-| UNIQUE coi `An` và `an` là trùng | Collation không phân biệt hoa/thường | Thiết kế quy tắc định danh/collation/constraint phù hợp |
-| `@Lob` làm query chậm hoặc dùng nhiều memory | Tải văn bản lớn cùng entity, tối ưu fetch chưa phù hợp | Thiết kế truy vấn riêng, projection, streaming hoặc giải pháp lưu trữ thích hợp |
-| Đổi `length` nhưng DB không thay đổi | JPA không chạy migration/schema update | Áp dụng migration độc lập và xác minh schema |
-| `columnDefinition = "TEXT"` không chạy trên DB mới | SQL định nghĩa cột phụ thuộc vendor | Dùng mapping chuẩn hoặc migration theo dialect |
-| Chuỗi bị cắt mất ký tự | Ứng dụng hoặc lớp tích hợp đã truncate; đôi khi DB/driver có chế độ xử lý riêng | Tìm chỗ cắt dữ liệu, tránh silent truncation và báo lỗi rõ ràng |
+| Vietnamese turns into question marks when saved | Charset/driver/column type lacks full Unicode support or data was already corrupted | Check input, JDBC connection, DB charset, and column type; fix at the layer causing data loss |
+| Emojis fail to save on MySQL | Charset/collation does not support non-BMP code points | Verify `utf8mb4` on column, table, DB, and connection |
+| `@Column(length = 100)` yet DB reports value too long | Actual schema differs from metadata, or DB length unit differs from Java | Check actual DDL and length unit; synchronize migrations and validation |
+| `@Size(max = 10)` rejects 10 single emojis | `String.length()` counts 20 UTF-16 units | Define limits in code points/graphemes and use an appropriate validator |
+| Unexpected Vietnamese search/sort results | Collation or comparison functions do not match expectations | Choose collation and search rules per business needs |
+| Two visually identical names remain unequal | Unicode normalization, diacritics, whitespace, or hidden characters | Define normalization policy and inspect code points |
+| `UNIQUE` treats `An` and `an` as duplicates | Case-insensitive collation | Design appropriate identifier rules/collation/constraints |
+| `@Lob` makes queries slow or uses excessive memory | Loading large text along with entity, suboptimal fetch strategy | Use targeted queries, projections, streaming, or suitable storage |
+| Changed `length` yet DB did not change | JPA does not run migrations/schema updates | Apply standalone migrations and verify schema |
+| `columnDefinition = "TEXT"` fails on new DB | Vendor-specific column definition SQL | Use standard mappings or dialect-specific migrations |
+| Strings get truncated | Application or integration layer truncated; sometimes DB/driver has specific mode | Locate truncation point, avoid silent truncation, and report clear errors |
 
-### Khi debug, bắt đầu từ dữ liệu thật
+### When Debugging, Start from Real Data
 
-Ví dụ client gửi `"👍🏽"` và lỗi “value too long”:
+Suppose a client sends `"👍🏽"` and hits a "value too long" error:
 
-1. Ở Java, `String.length()` là 4; `codePointCount` là 2; grapheme hiển thị thường là 1.
-2. Ở UTF-8, chuỗi này có thể chiếm 8 byte.
-3. Cột `VARCHAR(3)` trên PostgreSQL UTF-8 có thể cho phép hai code points; cột `VARCHAR2(3 BYTE)` trên Oracle không đủ byte.
-4. Cột `NVARCHAR(3)` của SQL Server có thể không chứa đủ hai ký tự ngoài BMP vì cần 4 byte-pairs.
-5. Kết luận lỗi phải dựa trên kiểu cột/charset/validator thực tế, không chỉ đọc annotation.
+1. In Java, `String.length()` is 4; `codePointCount` is 2; displayed grapheme is typically 1.
+2. In UTF-8, this string can take 8 bytes.
+3. A `VARCHAR(3)` column on UTF-8 PostgreSQL may permit two code points; a `VARCHAR2(3 BYTE)` column on Oracle lacks enough bytes.
+4. A SQL Server `NVARCHAR(3)` column may not hold two non-BMP characters because 4 byte-pairs are needed.
+5. Diagnosing the error must be based on the actual column type/charset/validator, not merely reading annotations.
 
-Trường hợp này cho thấy vì sao một con số độ dài thiếu đơn vị đo có thể gây lỗi khi ứng dụng hỗ trợ Unicode đầy đủ.
+This case illustrates why a bare length number without a measurement unit can cause bugs when an application supports full Unicode.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1: Dự đoán độ dài trong Java
+### Exercise 1: Predict Java Lengths
 
-Cho đoạn code:
+Given the code:
 
 ~~~java
 String first = "Á";
@@ -846,9 +846,9 @@ System.out.println(second.length());
 System.out.println(third.length());
 ~~~
 
-**Đáp án:** `1`, `2`, `2`. `first` chứa một ký tự ghép sẵn, `second` chứa chữ A cùng dấu kết hợp và `third` là một code point ngoài BMP được biểu diễn bằng hai UTF-16 code units.
+**Answer:** `1`, `2`, `2`. `first` contains one precomposed character, `second` contains the letter A with a combining accent, and `third` is a non-BMP code point represented by two UTF-16 code units.
 
-### Bài 2: Phân biệt mapping và validation
+### Exercise 2: Distinguish Mapping and Validation
 
 ~~~java
 @Size(max = 60)
@@ -856,28 +856,28 @@ System.out.println(third.length());
 private String title;
 ~~~
 
-**Câu hỏi:** Có thể khẳng định chuỗi tối đa 60 Unicode code points sẽ luôn được chấp nhận trên mọi DB không?
+**Question:** Can we guarantee that any string up to 60 Unicode code points will always be accepted across every DB?
 
-**Trả lời:** Không. `@Size` đo độ dài `CharSequence`, thường là UTF-16 units đối với `String`; giới hạn cột thực tế còn tùy DB và encoding. `nullable = false` liên quan khả năng lưu `NULL`. Nếu nghiệp vụ nói rõ “60 Unicode code points”, cần validation theo code point và schema đáp ứng đơn vị đó.
+**Answer:** No. `@Size` measures `CharSequence` length, usually UTF-16 units for `String`; actual column limits also depend on the DB and encoding. `nullable = false` relates to allowing `NULL`. If business rules specify "60 Unicode code points", validate by code points and ensure the schema supports that unit.
 
-### Bài 3: Chọn kiểu chuỗi theo hệ quản trị
+### Exercise 3: Choose String Type by DBMS
 
-Yêu cầu: lưu tên khách hàng tiếng Việt và emoji, tối đa 100 Unicode code points.
+Requirement: store customer names with Vietnamese and emojis, up to 100 Unicode code points.
 
-- **PostgreSQL UTF-8:** có thể thiết kế `VARCHAR(100)`, đồng thời kiểm tra ở tầng ứng dụng theo yêu cầu và xác minh schema.
-- **MySQL:** cân nhắc `VARCHAR(100)` với `utf8mb4`, chọn collation thích hợp và chú ý giới hạn byte/index.
-- **SQL Server:** cân nhắc `NVARCHAR` với độ dài lưu trữ đủ cho các code points ngoài BMP; đừng đồng nhất n với số code points.
-- **Oracle:** chọn semantics CHAR/BYTE và kiểu Unicode phù hợp, kiểm tra giới hạn vật lý.
+- **UTF-8 PostgreSQL:** can design `VARCHAR(100)`, while validating at the application layer per requirements and verifying the schema.
+- **MySQL:** consider `VARCHAR(100)` with `utf8mb4`, pick an appropriate collation, and watch byte/index limits.
+- **SQL Server:** consider `NVARCHAR` with enough storage length for non-BMP code points; do not equate `n` with code point count.
+- **Oracle:** choose CHAR/BYTE semantics and an appropriate Unicode type, verifying physical limits.
 
-Không có một cách đặt `@Column(length = 100)` duy nhất chứng minh đúng cho cả bốn nền tảng mà không xét cách lưu trữ và validation.
+No single `@Column(length = 100)` setting proves valid across all four platforms without examining storage and validation.
 
-### Bài 4: Phát hiện lỗi cấu hình
+### Exercise 4: Spot the Configuration Mistake
 
-Một project dùng Hibernate với PostgreSQL UTF-8, trường `description` là chuỗi ngắn; người viết thêm `@Nationalized` vì nghĩ “JPA phải có annotation này mới lưu được tiếng Việt”.
+A project uses Hibernate with UTF-8 PostgreSQL, and the `description` field is a short string; a developer adds `@Nationalized` thinking "JPA requires this annotation to save Vietnamese text."
 
-**Nhận xét:** `@Nationalized` thuộc Hibernate, trong khi một cột PostgreSQL có encoding UTF-8 phù hợp đã có thể lưu tiếng Việt và emoji. Annotation vendor không thay thế cấu hình database; nếu yêu cầu chỉ là văn bản ngắn, có thể dùng `String` và `@Column` chuẩn. Việc cần `@Nationalized` nên dựa trên database/dialect thực tế.
+**Commentary:** `@Nationalized` belongs to Hibernate, whereas a PostgreSQL column with an appropriate UTF-8 encoding can already store Vietnamese and emojis. A vendor annotation does not replace database configuration; if the requirement is simply short text, standard `String` and `@Column` work. Whether `@Nationalized` is needed should be based on the actual database/dialect.
 
-### Bài 5: So sánh normalization
+### Exercise 5: Compare Normalization
 
 ~~~java
 String x = "\u00E9";
@@ -886,17 +886,17 @@ String y = "e\u0301";
 System.out.println(x.equals(y));
 ~~~
 
-**Đáp án:** `false` vì hai chuỗi chứa các dãy UTF-16 code units khác nhau. Nếu nghiệp vụ cần coi chúng tương đương, hãy định nghĩa rõ phép chuẩn hóa và áp dụng nhất quán tại vị trí thích hợp trong hệ thống, thay vì ngầm tin DB/JPA sẽ tự chuẩn hóa.
+**Answer:** `false` because the two strings contain different sequences of UTF-16 code units. If business rules must treat them as equivalent, explicitly define a normalization step and apply it consistently at the right place in the system, rather than silently trusting the DB/JPA to normalize automatically.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Key Principles to Remember
 
-1. **`String` là kiểu Java; `@Column` là metadata ánh xạ; kiểu SQL thực tế mới quyết định cách lưu ở database.**
-2. **`@Column(length = n)` chủ yếu hướng dẫn DDL**, không phải validation tự động hay thao tác cắt chuỗi.
-3. **Unicode có nhiều đơn vị đo:** UTF-16 code units, code points, grapheme clusters và byte. Chọn đúng đơn vị theo yêu cầu nghiệp vụ.
-4. **Java `String.length()` không đếm grapheme**; `codePointCount` đếm code points và cũng không đếm grapheme.
-5. **Charset/encoding quyết định biểu diễn dữ liệu; collation quyết định so sánh/sắp xếp.** Unicode normalization là vấn đề riêng.
-6. **Không đồng nhất `VARCHAR(n)` của mọi DB.** Đặc biệt lưu ý `NVARCHAR(n)` của SQL Server, semantics BYTE/CHAR của Oracle và `utf8mb4` của MySQL.
-7. **`@Nationalized` là phần mở rộng Hibernate; `@Lob` là annotation JPA chuẩn cho dữ liệu lớn.** Chọn chúng theo nhu cầu và dialect cụ thể.
-8. **Kết hợp validation nghiệp vụ với constraint database**, quản lý schema bằng migration và kiểm tra bằng dữ liệu Unicode đại diện trước khi triển khai.
+1. **`String` is a Java type; `@Column` is mapping metadata; the actual SQL type determines database storage.**
+2. **`@Column(length = n)` mainly guides DDL**, not automatic validation or string truncation.
+3. **Unicode has multiple measurement units:** UTF-16 code units, code points, grapheme clusters, and bytes. Pick the right unit for the business requirement.
+4. **Java `String.length()` does not count graphemes**; `codePointCount` counts code points and also does not count graphemes.
+5. **Charset/encoding governs character representation; collation governs comparison/sorting.** Unicode normalization is a separate concern.
+6. **Do not equate `VARCHAR(n)` across all DBs.** Pay special attention to SQL Server `NVARCHAR(n)`, Oracle BYTE/CHAR semantics, and MySQL `utf8mb4`.
+7. **`@Nationalized` is a Hibernate extension; `@Lob` is a standard JPA annotation for large data.** Choose them based on needs and specific dialects.
+8. **Combine business validation with database constraints**, manage schemas via migrations, and test with representative Unicode data before deployment.
 
-Một thiết kế ánh xạ chuỗi tốt bắt đầu từ câu hỏi “người dùng được phép nhập những gì và dài bao nhiêu theo đơn vị nào?”, sau đó mới đến annotation JPA, kiểu cột SQL và cấu hình database để giữ nguyên dữ liệu đó một cách an toàn.
+Good string mapping design starts with the question "what characters are users allowed to enter and up to what length in which unit?", and only then moves to JPA annotations, SQL column types, and database configuration to preserve that data safely.

@@ -1,14 +1,14 @@
-# Phân bố tải, throttling, TTL và chi phí đọc ghi
+# Load Distribution, Throttling, TTL, and Read/Write Cost
 
-## 1. Từ một truy vấn chạy được đến một mô hình tải vận hành được
+## 1. From a Working Query to an Operable Load Model
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, người học Java khảo sát document store với MongoDB, key-value với Redis, wide-column với Cassandra và graph với Neo4j. **Amazon DynamoDB** là một dịch vụ cơ sở dữ liệu NoSQL được quản lý, có mô hình truy cập theo khóa, bảng và chỉ mục. Khi ứng dụng mở rộng, ba câu hỏi liên quan chặt chẽ:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java learners explore document stores with MongoDB, key-value with Redis, wide-column with Cassandra, and graphs with Neo4j. **Amazon DynamoDB** is a managed NoSQL database service structured around keys, tables, and indexes. As applications scale, three questions intertwine closely:
 
-1. **Tải được phân bố tới đâu?** Partition key quyết định cách các item và request được phân phối trên các physical partitions; một khóa quá nóng có thể nghẽn dù tổng dung lượng bảng còn dư.
-2. **Tại sao request bị throttling?** Tốc độ đọc/ghi, kích thước item, loại đọc, provisioned/on-demand settings, giới hạn table/index và skew của traffic đều tác động.
-3. **Dữ liệu hết hạn và tiền dịch vụ được tính thế nào?** TTL là cơ chế dọn dẹp bất đồng bộ, còn phí read/write dựa trên lượng thao tác tính theo capacity units, kích thước và những thành phần phụ như index/stream/replication.
+1. **Where does load land?** The partition key governs how items and requests distribute across physical partitions; a single hot key can bottleneck even while total table capacity sits idle.
+2. **Why do requests throttle?** Read/write rates, item sizes, read modes, provisioned/on-demand settings, table/index limits, and traffic skew all contribute.
+3. **How are data expiration and service bills calculated?** TTL is an asynchronous cleanup mechanism, while read/write billing tracks operations in capacity units adjusted by item size and add-ons like indexes, streams, and replication.
 
-Hãy hình dung hệ thống Java ghi lượt xem bài viết:
+Consider a Java system recording article views:
 
 ```text
 TABLE: ArticleEvents
@@ -16,35 +16,35 @@ PK = ARTICLE#42
 SK = EVENT#<timeuuid>
 ```
 
-Một bài “viral” nhận hàng chục nghìn event/s, trong khi mọi bài khác chỉ có vài event/s. **Tổng WCU của bảng có thể lớn**, nhưng một logical partition key `ARTICLE#42` vẫn quá nóng. Nếu ta cố “chữa” bằng cách tăng TTL hoặc tăng số HTTP threads, có thể làm tình hình tệ hơn.
+One "viral" article receives tens of thousands of events/second, while all others get only a few events/second. **Aggregate table WCU may be huge**, yet a single logical partition key `ARTICLE#42` still melts down. Trying to "fix" this by tweaking TTL or adding HTTP threads can make things worse.
 
-### 1.1. Kết quả mong đợi
+### 1.1. Expected Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **logical partition key**, **sort key**, **physical partition** và chỉ mục GSI/LSI.
-2. Nhận biết **hot key/hot partition**, chọn time bucket hoặc write sharding với trade-off truy vấn.
-3. Giải thích **provisioned capacity**, **on-demand**, auto scaling và adaptive capacity mà không nhầm chúng với bảo đảm vô hạn.
-4. Tính đơn vị đọc/ghi từ kích thước item, mức nhất quán và transaction semantics.
-5. Phân biệt **throttling**, conditional conflict, timeout không chắc kết quả và lỗi cấu hình.
-6. Viết Java bằng **AWS SDK for Java 2.x** để query có phân trang, ghi có điều kiện, lưu TTL và phân loại lỗi.
-7. Dự trù chi phí bảng, GSI, read/write amplification, backup, streams và cross-region replication.
-8. Thiết kế benchmark, metric/alert và quy trình xử lý sự cố dựa trên capacity + traffic distribution.
+1. Distinguish **logical partition key**, **sort key**, **physical partition**, and GSI/LSI indexes.
+2. Identify **hot keys/hot partitions**, choosing time buckets or write sharding alongside query trade-offs.
+3. Explain **provisioned capacity**, **on-demand**, auto scaling, and adaptive capacity without mistaking them for infinite guarantees.
+4. Calculate read/write units from item size, consistency level, and transaction semantics.
+5. Separate **throttling**, conditional conflicts, uncertain-outcome timeouts, and configuration bugs.
+6. Write Java using **AWS SDK for Java 2.x** for paginated queries, conditional writes, TTL attributes, and error classification.
+7. Estimate costs across base tables, GSIs, read/write amplification, backups, streams, and cross-Region replication.
+8. Design benchmarks, metrics/alerts, and incident runbooks grounded in capacity and traffic distribution.
 
-### 1.2. Phạm vi và điều kiện thay đổi
+### 1.2. Scope and Variable Conditions
 
-Ví dụ dùng khái niệm DynamoDB ổn định và SDK Java 2.x. Hạn mức dịch vụ, cơ chế on-demand scaling, warm throughput, bảng giá theo Region, quota của account, tính năng managed service và API có thể thay đổi. Những mức capacity trong bài là **quy tắc tính toán và ví dụ minh họa**, không phải báo giá hay cam kết throughput của tài khoản hiện tại. Trước khi triển khai, đối chiếu chính sách AWS/DynamoDB áp dụng với Region và mode thực tế.
+Examples use core DynamoDB concepts and AWS SDK for Java 2.x. Service limits, on-demand scaling mechanics, warm throughput, Regional pricing, account quotas, managed features, and APIs can change over time. Capacity numbers in this lesson are **calculation rules and illustrative examples**, not quotes or throughput guarantees for your current account. Before deploying, verify AWS/DynamoDB policies for your exact Region and table mode.
 
-## 2. Bảng, khóa, logical partition và physical partition
+## 2. Tables, Keys, Logical Partitions, and Physical Partitions
 
-### 2.1. Primary key có hai dạng
+### 2.1. Two Forms of Primary Key
 
-DynamoDB hỗ trợ hai hình thức:
+DynamoDB supports two primary key schemas:
 
-- **Partition key only**: khóa chính chỉ có thuộc tính `PK`; mỗi item có giá trị PK khác nhau trong bảng.
-- **Composite primary key**: `PK + SK`, trong đó `PK` là partition key, `SK` là sort key; cùng `PK` có thể có nhiều item với `SK` khác nhau.
+- **Partition key only**: primary key consists solely of `PK`; each item in the table has a distinct PK value.
+- **Composite primary key**: `PK + SK`, where `PK` is the partition key and `SK` is the sort key; multiple items can share `PK` with distinct `SK` values.
 
-Ví dụ một bảng tổng hợp nhiều loại entity:
+Example table holding multiple entity types:
 
 ```text
 PK                     SK                       Data
@@ -55,9 +55,9 @@ USER#u-51              PROFILE                  displayName = "Bình"
 ARTICLE#a-42           VIEW#2026-11-29#00001   viewedAt = ...
 ```
 
-Với composite key, hai item có cùng `PK` nhưng khác `SK` là hai records khác nhau. Trong `Query`, một equality predicate trên partition key là trọng tâm và có thể thêm điều kiện trên sort key. Không thể mong query tùy ý tất cả attribute phi khóa với chi phí thấp như một công cụ tìm kiếm tổng quát.
+With a composite key, two items sharing `PK` with different `SK` are distinct records. In `Query`, an equality predicate on the partition key is central, optionally combined with sort-key conditions. You cannot expect arbitrary queries across non-key attributes to run cheaply like a general-purpose search engine.
 
-### 2.2. Một logical key khác với physical partition
+### 2.2. A Logical Key Differs from a Physical Partition
 
 ```mermaid
 flowchart LR
@@ -70,13 +70,13 @@ flowchart LR
     E --> H["Many item collections"]
 ```
 
-**Logical partition key** là giá trị khóa được application chọn, ví dụ `ARTICLE#a-42`. **Physical partition** là đơn vị hạ tầng của DynamoDB được dịch vụ quản lý để lưu/định tuyến dữ liệu và xử lý request. Nhiều logical partition keys có thể cùng thuộc một physical partition, và DynamoDB có thể tách/bố trí physical partitions khi dữ liệu và tải thay đổi.
+A **logical partition key** is the key value chosen by the application, such as `ARTICLE#a-42`. A **physical partition** is the underlying DynamoDB infrastructure unit managed by the service to store/route data and serve requests. Many logical partition keys can live on one physical partition, and DynamoDB can split/rebalance physical partitions as data and load evolve.
 
-Ứng dụng **không được** tự gán “PK bắt đầu bằng `A` chắc chắn ở physical partition 1” hoặc coi số partition vật lý là thông số cố định. DynamoDB quản lý placement; điều ứng dụng có thể thiết kế chủ yếu là **phân bố logical PK values và request rate trên chúng**.
+Applications **must never** hard-code assumptions like "PK starting with `A` always lives on physical partition 1" or treat physical partition count as fixed. DynamoDB owns placement; what the application primarily controls is **the distribution of logical PK values and request rates across them**.
 
-### 2.3. Sort key không phải khóa để tự chia tải ghi
+### 2.3. Sort Keys Do Not Automatically Shard Write Load
 
-Ví dụ:
+Example:
 
 ```text
 PK = ARTICLE#a-42
@@ -86,43 +86,43 @@ SK = VIEW#2026-11-29T10:00:00Z#0003
 ...
 ```
 
-SK khác nhau giúp sắp xếp và query một dải item, **nhưng không làm application tạo nhiều logical partition keys**. Trong một số điều kiện DynamoDB có khả năng split for heat bên trong một item collection, tuy nhiên có ngoại lệ như LSI, tính liên tục của sort key và các điều kiện dịch vụ. **Không nên thiết kế bằng giả định DynamoDB sẽ tự chia một hot PK/monotonic write stream theo ý muốn**.
+Distinct SKs help order and range-query items, **without creating distinct logical partition keys**. Under certain conditions DynamoDB can split for heat inside an item collection, yet exceptions exist (such as LSIs, contiguous sort-key ranges, and service constraints). **Never design assuming DynamoDB will split a hot PK or monotonic write stream exactly how you wish.**
 
-Nếu traffic vẫn tập trung vào một logical PK, cần xem xét sharding/bucketing ngay ở thiết kế truy cập, không chỉ tạo nhiều SK.
+If traffic hammers one logical PK, plan sharding/bucketing at the access design level rather than merely adding distinct SKs.
 
-### 2.4. Hot key và hot physical partition
+### 2.4. Hot Keys and Hot Physical Partitions
 
-Hai tình huống:
+Two scenarios:
 
-| Tình huống | Biểu hiện | Hướng phân tích |
+| Scenario | Symptom | Analytical Direction |
 |---|---|---|
-| Một PK nhận phần lớn request | `ARTICLE#a-42` chứa mọi event của bài viral | Phân mảnh PK theo time bucket hoặc shard |
-| Nhiều PK cùng rơi vào một physical partition/nhóm capacity | Tổng throughput không đều dù từng PK vừa phải | Theo dõi key range throttling, adaptive behavior, phân bố traffic |
-| Một GSI partition key quá ít giá trị | `status='PENDING'` gắn cho phần lớn orders | Đổi GSI key, thêm bucket/shard hoặc index theo query khác |
-| Một item bị UpdateItem liên tục | Global counter hoặc singleton settings | Cân nhắc distributed counter, conditional control và giới hạn update rate |
+| One PK receives most traffic | `ARTICLE#a-42` receives all viral article events | Split PK via time buckets or shards |
+| Multiple PKs share one physical partition/capacity slice | Uneven throughput even though individual PKs look moderate | Monitor key-range throttling, adaptive behavior, traffic distribution |
+| Low-cardinality GSI partition key | `status='PENDING'` matches most active orders | Change GSI key, add buckets/shards, or index for another query |
+| One item hammered by `UpdateItem` | Global counter or singleton settings | Consider distributed counters, conditional controls, and rate caps |
 
-**Hot key** là mô tả workload; **throttling** là hiện tượng request bị giới hạn. Không phải mọi hot key đều gây throttling, và không phải mọi throttling do hot key: table-level quota, GSI overload hoặc thiếu provisioned capacity cũng có thể là nguyên nhân.
+**Hot key** describes workload skew; **throttling** is the symptom of requests being rejected. Not every hot key triggers throttling, and not every throttle stems from a hot key: table-level quotas, GSI overload, or under-provisioned capacity can also cause it.
 
-## 3. Access pattern quyết định hình dạng khóa
+## 3. Access Patterns Dictate Key Shapes
 
-Trước khi chọn `PK` và `SK`, hãy liệt kê **query thật**:
+Before choosing `PK` and `SK`, list **real queries**:
 
-| Access pattern | Khóa/biểu diễn minh họa | Rủi ro nếu chọn sai |
+| Access Pattern | Illustrative Key/Representation | Risk If Chosen Poorly |
 |---|---|---|
-| Lấy profile một User | `PK=USER#u-42, SK=PROFILE` | Ít rủi ro nếu phân tán user IDs |
-| Lấy orders mới của User | `PK=USER#u-42, SK=ORDER#<time>#<id>` | User “siêu lớn” có item collection/hot key |
-| Lấy sự kiện một bài trong ngày | `PK=ARTICLE#a-42#DAY#2026-11-29` | Bài viral vẫn hot nếu chỉ có một bucket/ngày |
-| Đếm view toàn hệ | Một counter toàn cục | Singleton hot item; tranh chấp update |
-| Query đơn theo status | GSI có `status` làm partition key | Status phổ biến và writes dồn vào ít key |
-| TTL cleanup theo từng event | Thuộc tính `expiresAt` dạng epoch seconds | TTL xóa bất đồng bộ; chưa hết tải query ngay |
+| Fetch a User profile | `PK=USER#u-42, SK=PROFILE` | Low risk if user IDs distribute evenly |
+| Fetch User's recent orders | `PK=USER#u-42, SK=ORDER#<time>#<id>` | "Mega-user" creates huge item collection / hot key |
+| Fetch an article's daily events | `PK=ARTICLE#a-42#DAY#2026-11-29` | Viral article still runs hot in a single day bucket |
+| System-wide view counter | Single global counter item | Singleton hot item; update contention |
+| Query orders by status | GSI keyed by `status` alone | Common status concentrates writes on few keys |
+| Per-event TTL cleanup | Epoch seconds `expiresAt` attribute | TTL deletes asynchronously; expired rows still impact queries briefly |
 
-Hệ NoSQL **không bắt buộc phải một bảng cho mỗi class Java**, nhưng cũng không bắt buộc single-table design cho mọi ứng dụng. Hãy xem tần suất query, distribution của access keys, kích thước item, retention, tính nhất quán và khả năng vận hành.
+NoSQL systems **do not require one table per Java class**, nor do they force single-table design on every app. Weigh query frequency, key access distribution, item sizes, retention, consistency, and operability.
 
-### 3.1. Hãy đo phân bố, không chỉ cardinality
+### 3.1. Measure Distribution, Not Just Cardinality
 
-Có một triệu User IDs không có nghĩa tải phân bố đều nếu chỉ 1.000 Users chiếm 90% request. Với một bài viết hot, mọi event của bài có cùng `articleId` tạo phân bố lệch, dù trong hệ có hàng triệu article IDs.
+Having one million User IDs does not imply even load if 1,000 Users drive 90% of requests. With a viral article, every view shares the same `articleId`, creating severe skew despite millions of articles in the catalog.
 
-Một biểu đồ/metric hữu ích:
+A helpful metric breakdown:
 
 ```text
 Top logical PKs by writes/sec
@@ -131,15 +131,15 @@ Hot article key               30,000 req/s
 Others                        < 20 req/s
 ```
 
-Đây là ví dụ giả định, không phải quota DynamoDB. Trên production cần đo key distributions qua application metrics/sampling an toàn và quan sát cơ chế Contributor Insights hoặc công cụ tương đương. Không đưa PII hay raw customer IDs thành label metrics có cardinality vô hạn.
+These are hypothetical figures, not DynamoDB quotas. In production, measure key distributions via safe application metrics/sampling and Contributor Insights or equivalent tools. Never turn PII or raw customer IDs into unbounded-cardinality metric labels.
 
-## 4. Capacity modes: provisioned và on-demand
+## 4. Capacity Modes: Provisioned vs On-Demand
 
-### 4.1. Provisioned throughput
+### 4.1. Provisioned Throughput
 
-Trong **provisioned capacity mode**, bảng và các GSI provisioned có cấu hình năng lực đọc/ghi, thường diễn đạt bằng **RCU (Read Capacity Unit)** và **WCU (Write Capacity Unit)**. Với workload dự đoán được, bạn chủ động cấu hình mức capacity và có thể dùng auto scaling.
+In **provisioned capacity mode**, the table and provisioned GSIs configure explicit read/write capacity in **RCUs (Read Capacity Units)** and **WCUs (Write Capacity Units)**. For predictable workloads, you set baseline capacity and optionally enable auto scaling.
 
-Ví dụ:
+Example:
 
 ```text
 Table:
@@ -150,55 +150,55 @@ GSI_A:
   ProvisionedWriteCapacityUnits = 100
 ```
 
-Các giá trị chỉ để minh họa. WCU của GSI được dự trù riêng vì write vào base table có thể tạo hoặc thay đổi entry ở GSI. Nếu GSI bị thiếu write capacity, base table writes có liên quan có thể bị ảnh hưởng/throttled dù table WCU còn dư.
+Values are purely illustrative. GSI WCUs are provisioned separately because base-table writes create or update GSI entries. If a GSI runs out of write capacity, related base-table writes can be throttled even when table WCU has headroom.
 
-**Auto scaling không phải điều chỉnh capacity tức thời theo từng request.** Nó dùng metric/target và có độ trễ phát hiện, cooldown và giới hạn min/max. Với spike rất đột ngột, cần thiết kế headroom, phân phối khóa tốt và kiểm soát producer.
+**Auto scaling does not react instantaneously per request.** It relies on metrics/targets with detection lag, cooldowns, and min/max bounds. Sharp spikes need provisioned headroom, balanced key distribution, and producer throttling.
 
-### 4.2. On-demand capacity
+### 4.2. On-Demand Capacity
 
-Trong **on-demand mode**, DynamoDB tính phí request theo lượng read/write request units tiêu thụ, không yêu cầu provisioned RCU/WCU cố định theo cùng cách. Tuy nhiên:
+In **on-demand mode**, DynamoDB bills per consumed read/write request units without fixed pre-provisioned RCUs/WCUs. However:
 
-- **Không có nghĩa throughput vô hạn** hay mọi burst được chấp nhận ngay.
-- Thực tế chịu ràng buộc bởi table/index maximum throughput settings nếu cấu hình, quota, tốc độ scale dựa trên lịch sử/warm throughput và hot key/partition behavior.
-- Một workload tăng đột ngột vượt khả năng scale hoặc max setting vẫn có thể bị throttling.
-- Với lưu lượng cực kỳ ổn định, provisioned có thể kinh tế hơn; với tải biến động, on-demand có thể giảm việc điều hành capacity.
+- **It does not mean infinite throughput** or instant absorption of arbitrary bursts.
+- It remains constrained by configured maximum table/index throughput settings, quotas, history-based scaling/warm throughput, and hot key/partition limits.
+- Sudden spikes exceeding scaling bounds or configured caps still throttle.
+- For very steady workloads, provisioned capacity can be cheaper; for spiky loads, on-demand reduces capacity ops.
 
-AWS có các khái niệm **warm throughput** và cách xử lý tăng lưu lượng on-demand ở những phiên bản/tính năng dịch vụ tương ứng. Đừng biến một quy tắc số cố định về “tăng tối đa N lần trong M phút” thành cam kết cho mọi tài khoản: kiểm tra hướng dẫn/quota hiện hành và metrics của bảng thật.
+AWS offers **warm throughput** and specific on-demand scaling mechanics across supported service versions/features. Never treat a fixed rule like "doubles N times in M minutes" as a universal promise across every account: check current guidelines, quotas, and real table metrics.
 
-### 4.3. Chọn mode theo workload, không chỉ theo tiện lợi
+### 4.3. Pick Modes by Workload, Not Mere Convenience
 
-| Yếu tố | Provisioned | On-demand |
+| Factor | Provisioned | On-Demand |
 |---|---|---|
-| Workload ổn định, đo được | Có thể tối ưu bằng provisioned/autoscaling | Có thể đơn giản hơn nhưng cần so chi phí |
-| Workload bất thường theo giờ/ngày | Cần headroom và cơ chế scale | Thường thuận tiện hơn |
-| Chi phí khi rảnh | Capacity cấu hình có thể vẫn phát sinh phí | Tính theo request units thực tế, ngoài storage/các phí khác |
-| Kiểm soát throughput | Provisioned RCU/WCU và scaling policy | On-demand max throughput/quota và service scaling behavior |
-| Hot key/partition | Vẫn là vấn đề | **Vẫn là vấn đề** |
-| GSI thiếu capacity | GSI có capacity riêng | GSI vẫn có throughput constraints và write amplification |
-| Khả năng giải thích bill | Capacity-hours và phí phụ | Request units và phí phụ |
+| Predictable, steady workload | Can optimize cost with provisioned + autoscaling | Simpler ops, though compare cost |
+| Irregular hourly/daily spikes | Needs headroom and scaling policies | Usually more convenient |
+| Idle cost | Configured capacity still incurs charges | Billed by actual request units, aside from storage/add-ons |
+| Throughput controls | Provisioned RCU/WCU and scaling policies | On-demand max throughput/quotas and service scaling behavior |
+| Hot keys/partitions | Still a problem | **Still a problem** |
+| Under-capacity GSI | GSI carries dedicated capacity | GSI still has throughput limits and write amplification |
+| Bill predictability | Capacity-hours plus add-ons | Request units plus add-ons |
 
-Một quyết định hợp lý cần so sánh **dữ liệu trong nhiều tuần**, phân bố peak/off-peak, chi phí GSI/backup/streams và headroom. “On-demand không cần tính capacity” là cách hiểu nguy hiểm: bạn vẫn phải hiểu mỗi API tiêu thụ bao nhiêu units và giới hạn ở đâu.
+Sound decisions compare **multi-week traffic profiles**, peak/off-peak ratios, GSI/backup/stream costs, and headroom. "On-demand means no capacity math needed" is a dangerous myth: you still need to know unit costs per API and where ceilings sit.
 
-## 5. DynamoDB phân chia và thích ứng với tải: adaptive capacity
+## 5. How DynamoDB Splits and Adapts to Load: Adaptive Capacity
 
-DynamoDB tự quản lý physical partitions và có cơ chế **adaptive capacity** để phục vụ những truy cập không đều. Trong các điều kiện phù hợp, hệ thống có thể cấp nhiều khả năng phục vụ hơn cho key ranges nóng hoặc thực hiện split for heat.
+DynamoDB manages physical partitions automatically and applies **adaptive capacity** to absorb uneven access patterns. Under suitable conditions, it allocates extra serving capacity to hot key ranges or splits partitions for heat.
 
-Nhưng adaptive capacity **không** đồng nghĩa:
+Still, adaptive capacity **does not** mean:
 
-- Một logical PK bất kỳ có thể nhận lưu lượng vô hạn.
-- Một item singleton update liên tục sẽ được tự chia thành nhiều item độc lập.
-- Một GSI nóng luôn tự được “chữa” mà không cần đổi key design.
-- Đọc mạnh nhất quán từ mọi index, hoặc tất cả partition có chi phí như nhau.
+- Any single logical PK can sustain unlimited traffic.
+- One continuously updated singleton item splits into 16 independent items automatically.
+- A hot GSI heals itself without fixing key design.
+- Strong consistency becomes free across all indexes, or all partitions cost the same.
 
-### 5.1. Giới hạn per-physical-partition là ràng buộc thiết kế
+### 5.1. Per-Physical-Partition Limits Are a Design Constraint
 
-Trong các tài liệu DynamoDB capacity thông dụng, một physical partition được mô tả với mức phục vụ tham chiếu cỡ **3.000 strongly consistent read units/s** hoặc **1.000 write units/s** (và giới hạn tổng khi trộn đọc/ghi). Các con số này phải được hiểu cùng với item size, nhất quán, mode, service behavior và quyền hạn tại thời điểm sử dụng; **không dùng làm phép tính chứng minh throughput được bảo đảm cho một hot PK**.
+Standard DynamoDB capacity documentation cites reference throughput per physical partition around **3,000 strongly consistent read units/s** or **1,000 write units/s** (and combined read/write caps). Interpret these figures alongside item sizes, consistency, mode, service mechanics, and current limits—**never use them as a formula proving guaranteed throughput for one hot PK**.
 
-Ví dụ một bài viết nhận 8.000 writes/s, mỗi event 800 byte. Nếu tất cả writes nhắm vào **một PK/monotonic key range** mà service chưa thể hoặc không thể tách hiệu quả, việc cấp table WCU lên 20.000 **không tự đảm bảo** mọi request được xử lý. Cần phân phối key hoặc thay access pattern.
+Suppose an article receives 8,000 writes/s of 800-byte events. If all writes target **one PK or monotonic key range** that cannot split effectively, setting table WCU to 20,000 **will not guarantee** every request succeeds. Distribute keys or redesign the access pattern.
 
-### 5.2. Adaptive capacity không sửa logical contention
+### 5.2. Adaptive Capacity Does Not Cure Logical Contention
 
-Giả sử mọi request thực hiện:
+Suppose every request executes:
 
 ```text
 UpdateItem
@@ -206,123 +206,123 @@ Key: PK="GLOBAL#COUNTER", SK="TODAY"
 ADD viewCount :one
 ```
 
-Một item đang chịu cạnh tranh và tốc độ update rất cao. Service không thể tự tách **một item với một giá trị viewCount có tính nguyên tử** sang 16 physical partitions như 16 counters riêng mà vẫn giữ nguyên semantics. Nếu cần phân tán, application phải tạo các **counter shards** và chấp nhận chi phí tổng hợp.
+A single item suffers heavy contention and update rate. The service cannot transparently split **one atomic item holding one viewCount** across 16 physical partitions as 16 separate counters while keeping identical semantics. To distribute writes, the application must introduce **sharded counters** and accept aggregation cost.
 
-### 5.3. LSI có thể giới hạn khả năng chia một item collection
+### 5.3. LSIs Can Restrict Splitting an Item Collection
 
-**Local Secondary Index (LSI)** có cùng partition key với base table và sort key khác; LSI được tạo khi tạo table và có hạn chế đặc thù về item collection. Khi thiết kế một logical PK phát triển lớn, cần chú ý **giới hạn kích thước item collection liên quan LSI**, thường được tài liệu mô tả ở mức 10 GB per partition-key item collection, cũng như khả năng chia để cân bằng heat.
+A **Local Secondary Index (LSI)** shares the base table's partition key with an alternate sort key; LSIs are defined at table creation and impose item-collection constraints. When a logical PK grows large, observe the **LSI item collection size limit**—commonly documented as 10 GB per partition-key item collection—as well as constraints on splitting for heat.
 
-Không dùng LSI như GSI có partition key hoàn toàn độc lập. Nếu dự kiến một user/tenant/item collection có thể rất lớn, phải đánh giá LSI constraints ngay từ đầu; không thể thêm LSI tùy ý vào bảng đã tạo như GSI.
+Never treat an LSI like a GSI with an independent partition key. If a user/tenant/item collection can grow very large, evaluate LSI limits upfront; unlike GSIs, LSIs cannot be added later to an existing table.
 
-### 5.4. Đọc và ghi nóng có hình dạng khác nhau
+### 5.4. Hot Reads and Hot Writes Have Different Shapes
 
-Một logical PK có thể có một triệu items nhưng request luôn GET vài SK khác nhau; một PK khác có 20 items nhưng chỉ một item được UPDATE hàng nghìn lần mỗi giây. **Số items không quyết định toàn bộ heat**. Cần xem:
+One logical PK can hold a million items while reads hit just a few SKs; another PK can hold 20 items while a single item gets UPDATED thousands of times per second. **Item count alone does not dictate heat.** Inspect:
 
-- Cardinality của partition keys được truy cập.
-- Phân bố read/write ops theo key và sort-key range.
-- Kích thước bytes và loại thao tác.
-- Xu hướng append vào SK tăng đơn điệu.
-- Mức nhất quán của reads và số GSIs được cập nhật.
-- Thời điểm TTL/stream consumer tạo lại load sau khi xóa.
+- Cardinality of accessed partition keys.
+- Distribution of read/write ops across keys and sort-key ranges.
+- Byte sizes and operation types.
+- Monotonically appending into ascending SK ranges.
+- Read consistency levels and number of GSIs updated.
+- Post-deletion load spikes from TTL or stream consumers.
 
-## 6. Throttling: lỗi “quá tải” có nhiều nguyên nhân
+## 6. Throttling: "Overload" Errors Have Multiple Causes
 
-Throttling xảy ra khi một thao tác không được phục vụ vì vượt khả năng hoặc giới hạn hiện hành. Mã lỗi cụ thể và chi tiết như **ThrottlingReason** có thể chỉ ra table/index, read/write và nguyên nhân quota/provisioned/key-range theo API/phiên bản.
+Throttling occurs when an operation cannot be served within current capacity or limits. Error codes and details such as **`ThrottlingReason`** can pinpoint table vs index, read vs write, and quota/provisioned/key-range causes depending on API/version.
 
-### 6.1. Bốn nhóm nguyên nhân cần phân biệt
+### 6.1. Four Root-Cause Categories to Distinguish
 
-| Nhóm | Ví dụ | Điều cần làm |
+| Category | Example | Action Needed |
 |---|---|---|
-| **Table-level capacity** | Provisioned WCU không đủ trước spike | Tối ưu workload, tăng capacity/autoscaling hoặc chuyển mode nếu phù hợp |
-| **GSI-level capacity** | GSI write capacity thấp hơn tốc độ index update | Điều chỉnh GSI, giảm index fanout/projection, tối ưu key |
-| **Hot key/key range** | Một `ARTICLE#viral` nhận phần lớn writes | Time bucket/write sharding, đổi access pattern |
-| **Service/account/table quotas** | On-demand max throughput hoặc account quota | Xác minh quota/settings, request tăng hạn mức nếu phù hợp |
+| **Table-level capacity** | Provisioned WCU too low for burst | Tune workload, raise capacity/autoscaling, or switch modes if appropriate |
+| **GSI-level capacity** | GSI write capacity lags index update rate | Scale GSI, trim index fan-out/projections, optimize keys |
+| **Hot key/key range** | One `ARTICLE#viral` absorbs most writes | Time buckets/write sharding, revise access pattern |
+| **Service/account/table quotas** | On-demand max throughput or account quota | Verify quotas/settings, request limit increase if justified |
 
-Không trả lời mọi throttling bằng “tăng table WCU”: nếu vấn đề nằm tại GSI hoặc một hot key, tăng bảng chính có thể tăng phí mà ít cải thiện.
+Never respond to every throttle with "bump table WCU": if the bottleneck sits in a GSI or one hot key, raising base-table WCU raises costs with little relief.
 
-### 6.2. Lỗi SDK không phải lúc nào cũng giống nhau
+### 6.2. SDK Exceptions Are Not All Identical
 
-Trong Java SDK v2, cần phân biệt:
+In Java SDK v2, separate:
 
-- `ProvisionedThroughputExceededException`: một kiểu lỗi cho tình huống capacity không đủ.
-- `ThrottlingException` hoặc lỗi dịch vụ liên quan throttling theo API/version: tín hiệu request bị hạn chế.
-- `RequestLimitExceededException`: có thể liên quan limit/quota ở phạm vi account/service.
-- `ConditionalCheckFailedException`: điều kiện cập nhật **không thỏa**, thường là domain conflict, không phải thiếu WCU.
-- `ValidationException`/lỗi input/schema: payload/key/query không hợp lệ.
-- `SdkClientException` hoặc timeout network: có thể chưa xác định write đã thành công hay chưa.
+- `ProvisionedThroughputExceededException`: insufficient capacity error type.
+- `ThrottlingException` or throttling-related service errors per API/version: rate-limiting signal.
+- `RequestLimitExceededException`: account/service-scope quota limits.
+- `ConditionalCheckFailedException`: write precondition **unmet**—domain conflict, not missing WCU.
+- `ValidationException`/input/schema errors: malformed payload/key/query.
+- `SdkClientException` or network timeouts: write outcome may be unknown.
 
-Một số SDK service exception trả thêm `awsErrorDetails().errorCode()`, `statusCode()`, request ID và thông tin throttling. Không nên hardcode logic chỉ dựa vào chữ “throttle” trong message; dùng class/code có cấu trúc khi có, còn metrics và reason cần kiểm chứng theo API thực tế.
+Service exceptions often expose `awsErrorDetails().errorCode()`, `statusCode()`, request IDs, and throttling details. Never branch logic by substring-matching `"throttle"` in messages; match structured classes/codes and verify real API metrics and reasons.
 
-### 6.3. Throttling reason là chỉ dấu điều tra
+### 6.3. Throttling Reasons Guide Investigation
 
-Mô hình reason có thể chứa các thành phần chỉ ra **Table/Index**, **Read/Write** và **ProvisionedThroughputExceeded/KeyRangeThroughputExceeded/AccountLimitExceeded/MaxOnDemandThroughputExceeded** hay nhóm nguyên nhân được hỗ trợ. Tên reason thay đổi theo API và tính năng; nên parse có cấu trúc, giữ fallback và không coi chuỗi reason là hợp đồng do ứng dụng tự phát minh.
+Reason structures can encode **Table/Index**, **Read/Write**, and categories like **ProvisionedThroughputExceeded/KeyRangeThroughputExceeded/AccountLimitExceeded/MaxOnDemandThroughputExceeded** where supported. Exact reason strings vary across APIs and features; parse structurally with safe fallbacks rather than inventing your own rigid string contract.
 
-Ví dụ logic:
+Diagnostic logic example:
 
 ```text
 Throttling + TableWriteProvisionedThroughputExceeded
-  -> xem provisioned table WCU/autoscaling, key heat.
+  -> check provisioned table WCU/autoscaling, key heat.
 
 Throttling + IndexWriteKeyRangeThroughputExceeded
-  -> xem phân bố GSI key và write pattern.
+  -> check GSI key distribution and write patterns.
 
 Throttling + TableReadMaxOnDemandThroughputExceeded
-  -> xem max on-demand setting + read rate.
+  -> check max on-demand cap + read rate.
 
 Throttling + AccountLimitExceeded
-  -> kiểm tra account/Region quota.
+  -> check account/Region quotas.
 ```
 
-Không phải mọi mã reason trong ví dụ được mọi API gửi ở mọi version. Bắt đầu từ **thao tác thất bại**, resource ARN, reason, mode, metrics, rồi mới đề xuất remediation.
+Not every example reason code appears across all APIs or versions. Start from **the failing operation**, resource ARN, reason, capacity mode, and metrics before proposing remediation.
 
-### 6.4. Tăng retries có thể tạo retry storm
+### 6.4. Excessive Retries Trigger Retry Storms
 
-Ví dụ:
+Example:
 
 ```text
-1.000 requests/s bình thường.
-10% bị throttled.
-Service retry ngay 5 lần không backoff.
-Lưu lượng thứ cấp có thể tăng đột ngột,
-gây thêm throttling và kéo dài sự cố.
+1,000 requests/s normally.
+10% get throttled.
+Service immediately retries 5 times without backoff.
+Secondary traffic surges abruptly,
+triggering worse throttling and prolonging the outage.
 ```
 
-Để tránh:
+To prevent this:
 
-1. Dùng **exponential backoff có jitter**, giới hạn attempts và deadline.
-2. Giới hạn in-flight requests, áp **backpressure** upstream.
-3. Tách lỗi có thể thử lại khỏi lỗi nghiệp vụ/validation.
-4. Giữ **operation ID, business key và payload** ổn định khi retry.
-5. Theo dõi retry rate, queue age, errors và p95/p99.
-6. Khi tắc nghẽn kéo dài, **giảm tải producer** hoặc tạm ngừng các tác vụ ít ưu tiên.
+1. Use **exponential backoff with jitter**, capped attempts, and deadlines.
+2. Cap in-flight requests and apply upstream **backpressure**.
+3. Separate retryable failures from business/validation failures.
+4. Keep **operation ID, business key, and payload** unchanged across retries.
+5. Monitor retry rates, queue age, errors, and p95/p99.
+6. Under sustained congestion, **shed producer load** or pause low-priority jobs.
 
-SDK v2 có retry strategies/modes tích hợp. Không chồng một vòng `while(true)` không giới hạn ở application lên SDK retries rồi mong hệ thống hồi phục nhanh.
+SDK v2 ships built-in retry strategies/modes. Never layer an unbounded `while(true)` loop around SDK retries expecting faster recovery.
 
-### 6.5. Retry idempotent và outcome chưa xác định
+### 6.5. Idempotent Retries and Uncertain Outcomes
 
-Một request `PutItem` với key ổn định và cùng nội dung có thể hội tụ về cùng trạng thái cuối (dù TTL, streams, updatedAt hoặc side effects vẫn phải xét). Ngược lại:
+A `PutItem` with a stable key and identical payload may converge to the same state (accounting for TTL, streams, updatedAt, or downstream effects). Conversely:
 
 ```text
 UpdateItem
 ADD viewCount :one
 ```
 
-đã chạy rồi timeout, nếu gửi lại sẽ có nguy cơ **cộng thêm lần thứ hai**. Hãy dùng event ledger/idempotency receipt hoặc thiết kế shard-based counter với ID ổn định và dedup nếu yêu cầu đúng một lần.
+succeeding before timing out will **increment a second time** if retried. Use event ledgers/idempotency receipts or sharded counters with stable deduplicated IDs when exact-once counts matter.
 
-Trong DynamoDB, `ConditionExpression` trên một item có thể hỗ trợ CAS; `TransactWriteItems` có **client request token** cho tính idempotency trong phạm vi/điều kiện/cửa sổ của API, nhưng không nên mặc định token giữ hiệu lực vĩnh viễn. Với workflows lâu dài, cần operation ledger/nguồn có thẩm quyền bền vững.
+In DynamoDB, single-item `ConditionExpression` supports CAS; `TransactWriteItems` provides a **client request token** for idempotency within its documented API window, yet tokens should not be assumed permanent forever. Long-running workflows require durable operation ledgers or authoritative records.
 
-## 7. Tách hot partition key bằng time bucket và write sharding
+## 7. Breaking Hot Partition Keys with Time Buckets and Write Sharding
 
-### 7.1. Time bucket theo ngày/giờ
+### 7.1. Daily/Hourly Time Buckets
 
-Thiết kế ban đầu:
+Initial design:
 
 ```text
 PK = ARTICLE#a-42
 SK = VIEW#2026-11-29T10:00:00Z#req-1
 ```
 
-Một thiết kế có bucket:
+Bucketed design:
 
 ```text
 PK = ARTICLE#a-42#DAY#2026-11-29
@@ -332,11 +332,11 @@ PK = ARTICLE#a-42#DAY#2026-11-30
 SK = VIEW#2026-11-30T08:00:00Z#req-2
 ```
 
-Lợi ích: item collection được giới hạn theo thời gian, truy vấn một ngày rõ và retention có thể được quản lý. Tuy nhiên, **trong chính ngày đang hot, mọi writes vẫn dồn vào một PK**, nên time bucket đơn lẻ chưa đủ cho bài viral cần rất nhiều writes/s.
+Benefits: item collections stay bounded in time, single-day queries are clean, and retention is easy to manage. Still, **within an active hot day, all writes still hit one PK**, so time bucketing alone cannot save a viral article receiving massive writes/s.
 
-### 7.2. Write sharding thêm shard ID
+### 7.2. Write Sharding Adds a Shard ID
 
-Phân chia theo ngày và shard:
+Partition by day and shard:
 
 ```text
 PK = ARTICLE#a-42#DAY#2026-11-29#SHARD#00
@@ -345,7 +345,7 @@ PK = ARTICLE#a-42#DAY#2026-11-29#SHARD#01
 PK = ARTICLE#a-42#DAY#2026-11-29#SHARD#15
 ```
 
-Khi ghi, application chọn shard ổn định hoặc phân bố đều:
+When writing, choose a stable, evenly spread shard:
 
 ```text
 shard = stableHash(eventId) mod 16
@@ -353,23 +353,23 @@ PK = article + day + shard
 SK = timestamp + eventId
 ```
 
-**Không dùng một nguồn random không ổn định giữa các attempts** nếu cần kiểm tra/retry cùng event. Hash của event ID đã được cấp trước lần đầu giúp cùng logical event vào đúng cùng shard sau retry.
+**Never use unstable randomness across attempts** if events may be checked or retried. Hashing the pre-assigned event ID routes retries of the same logical event to the exact same shard.
 
-### 7.3. Cái giá của write sharding là fan-out read
+### 7.3. The Price of Write Sharding Is Read Fan-Out
 
-Query 100 events gần nhất trong ngày với 16 shards:
+Querying the 100 newest events today across 16 shards:
 
-1. Phải query nhiều PKs, có thể chạy song song với **bounded concurrency**.
-2. Mỗi query trả kết quả theo sort key của shard đó.
-3. Java thực hiện merge/top-K trên kết quả.
-4. Cần giải quyết paging/cursor cho **từng shard**, không dùng một `LastEvaluatedKey` đơn nhất như thể mọi shard là một partition.
-5. Phải xét độ trễ/partial errors nếu một shard query thất bại.
+1. Must query all 16 PKs, potentially in parallel with **bounded concurrency**.
+2. Each query returns results sorted by that shard's sort key.
+3. Java merges/top-K sorts the combined results.
+4. Must track pagination/cursors **per shard**, rather than pretending one `LastEvaluatedKey` spans all partitions.
+5. Must handle latency tails and partial failures if one shard query fails.
 
-Write sharding tăng khả năng phân bố write nhưng khiến read/aggregation phức tạp và có thể tiêu thụ thêm RCUs. Không chọn 1.024 shards chỉ vì con số lớn: mỗi shard phải được query/maintain, item nhỏ và sparse có thể gây phí overhead.
+Write sharding improves write distribution while complicating reads/aggregations and potentially consuming extra RCUs. Never pick 1,024 shards just to pick a big number: every shard adds query fan-out and sparse maintenance overhead.
 
-### 7.4. Counter sharding
+### 7.4. Counter Sharding
 
-Để đếm lượt xem:
+To count views:
 
 ```text
 PK = ARTICLE#a-42
@@ -378,7 +378,7 @@ SK = COUNT#SHARD#01
 ...
 ```
 
-Đây vẫn là **một logical PK**. Nếu mục tiêu là phân tải across physical partitions, nên cân nhắc shard **ở partition key**:
+This remains **one logical PK**. To spread write load across physical partitions, put the shard **in the partition key**:
 
 ```text
 PK = ARTICLE#a-42#COUNT#SHARD#00 ; SK = STATE
@@ -386,11 +386,11 @@ PK = ARTICLE#a-42#COUNT#SHARD#01 ; SK = STATE
 ...
 ```
 
-Mỗi request chỉ update một shard. Tổng count cần đọc/sum nhiều items hoặc dựng summary định kỳ. Giới hạn: nhiều shard counters không tự cung cấp snapshot tổng nguyên tử, retry `ADD` có thể tăng lặp, và chuyển số shards cần quy tắc versioning.
+Each request updates one shard. Total count requires reading/summing shards or building periodic summaries. Limitations: sharded counters do not provide an atomic total snapshot, retried `ADD` calls can double-count, and changing shard count requires strategy versioning.
 
-### 7.5. Chọn số shard có căn cứ
+### 7.5. Sizing Shard Counts Grounded in Data
 
-Một cách ước lượng để **đặt giả thuyết benchmark**:
+A sizing estimate to **form a benchmark hypothesis**:
 
 ```text
 peakWriteUnitsPerSecondForHotEntity = 8_000
@@ -398,15 +398,15 @@ targetWriteUnitsPerShardPerSecond   =   500
 candidateShardCount = ceil(8_000 / 500) = 16
 ```
 
-Đây là **mô hình sizing sơ bộ**, không phải throughput guarantee per shard. Giá trị 500 là ngân sách thử nghiệm có headroom do đội vận hành chọn. Phải xét actual item size, burst, GSI, retry, hot physical partition, quota, distribution quality và p99.
+This is a **preliminary sizing model**, not a per-shard throughput guarantee. The 500 target is an operator-chosen headroom budget. Account for actual item sizes, bursts, GSIs, retries, hot physical partitions, quotas, hash uniformity, and p99.
 
-**Thử tải có phân bố lệch**: nhiều shard key không đảm bảo đều nếu hàm hash hoặc event IDs gây skew, và số request cao có thể làm một vài physical partitions nóng.
+**Load test with skewed data**: many shard keys still won't balance if the hash function or event IDs skew, and heavy volume can still heat up shared physical partitions.
 
-## 8. DynamoDB TTL: thời hạn logic khác thời điểm xóa vật lý
+## 8. DynamoDB TTL: Logical Expiration vs Physical Deletion Time
 
-**Time to Live (TTL)** cho phép DynamoDB đánh dấu item đủ điều kiện được hệ thống tự xóa sau một thời điểm. Mỗi item có một attribute TTL do table cấu hình, ví dụ `expiresAt`, với giá trị **Number biểu diễn Unix epoch time tính bằng giây**.
+**Time to Live (TTL)** lets DynamoDB mark items eligible for automatic deletion after a designated timestamp. Each item carries a table-configured TTL attribute, e.g., `expiresAt`, holding a **Number representing Unix epoch time in seconds**.
 
-Ví dụ item:
+Example item:
 
 ```json
 {
@@ -417,11 +417,11 @@ Ví dụ item:
 }
 ```
 
-Con số chỉ minh họa một epoch-second hợp lệ; application nên sinh thời điểm bằng thư viện time, không tự tính bằng chuỗi hoặc nhầm milliseconds.
+The number illustrates a valid epoch-second value; applications should compute timestamps using standard time libraries rather than string math or accidentally passing milliseconds.
 
-### 8.1. TTL không có nghĩa item biến mất đúng giây hết hạn
+### 8.1. TTL Does Not Vanish Items at the Exact Expiration Second
 
-Vòng đời có thể diễn ra:
+Typical lifecycle:
 
 ```mermaid
 flowchart LR
@@ -432,30 +432,30 @@ flowchart LR
     E --> F[Optional stream record / downstream consumers]
 ```
 
-Điểm bắt buộc:
+Mandatory rules:
 
-- TTL deletion là **asynchronous/best-effort**; item có thể tồn tại sau thời điểm hết hạn, thường thêm nhiều thời gian, không có SLA xóa đúng giờ.
-- Item hết hạn **có thể vẫn được GetItem/Query/Scan trả về** trước khi bị xóa vật lý.
-- Application không được dùng “không thấy item sau TTL” như một bất biến bảo mật hoặc điều kiện session/OTP hết hạn.
-- Các item chưa bị xóa vẫn có thể góp phần vào **storage và read cost** tùy request.
-- Item hết hạn vẫn có thể được một writer cập nhật trước khi TTL deletion xử lý; cần bảo vệ logic version/expiry theo domain.
+- TTL deletion is **asynchronous/best-effort**; items often persist well past expiration, with no exact-hour deletion SLA.
+- Expired items **can still be returned by `GetItem`/`Query`/`Scan`** prior to physical deletion.
+- Applications must never treat "absence after TTL" as a security invariant or sole session/OTP expiry check.
+- Undeleted expired items can still contribute to **storage and read costs** depending on queries.
+- Expired items can still be updated by writers before TTL deletes them; protect domain state with version/expiry conditions.
 
-Ví dụ xác thực session phải kiểm tra:
+For example, session validation must check:
 
 ```text
-1. Đọc Session theo key.
-2. Nếu item không tồn tại -> từ chối.
-3. Nếu expiresAt <= applicationNowEpochSeconds -> từ chối.
-4. Nếu đã revoked -> từ chối.
-5. Nếu cần chống race/thu hồi quyền, kiểm tra state ở nguồn tin cậy
-   và consistency contract phù hợp.
+1. Read Session by key.
+2. If item absent -> reject.
+3. If expiresAt <= applicationNowEpochSeconds -> reject.
+4. If revoked -> reject.
+5. If revocation races matter, check authoritative source
+   with appropriate consistency contract.
 ```
 
-**TTL là cơ chế dọn dẹp dữ liệu, không phải một security authorization check**.
+**TTL is a housekeeping mechanism, not a security authorization check.**
 
-### 8.2. Giá trị TTL là epoch seconds, không phải milliseconds
+### 8.2. TTL Value Is Epoch Seconds, Not Milliseconds
 
-Trong Java:
+In Java:
 
 ```java
 import java.time.Duration;
@@ -466,18 +466,18 @@ long expiresAt = Instant.now()
     .getEpochSecond();
 ```
 
-Sai:
+Wrong:
 
 ```java
 long expiresAtWrong = System.currentTimeMillis();
-// Epoch milliseconds, lớn hơn epoch seconds ~1000 lần.
+// Epoch milliseconds, ~1000x larger than epoch seconds.
 ```
 
-Giá trị sai kiểu hoặc sai đơn vị có thể khiến TTL không hoạt động như mong đợi. Attribute TTL phải được cấu hình/enabled cho table, và giá trị trên item phải có kiểu DynamoDB **Number** với epoch-second thích hợp.
+Wrong types or wrong units prevent TTL from expiring items when expected. The TTL attribute must be enabled on the table, and the item's attribute value must be a DynamoDB **Number** holding valid epoch seconds.
 
-### 8.3. TTL attribute không phải partition key
+### 8.3. TTL Attribute Is Not a Partition Key
 
-Ví dụ:
+Example:
 
 ```text
 PK = SESSION#s-42
@@ -485,9 +485,9 @@ SK = STATE
 expiresAt = 1795946400
 ```
 
-`expiresAt` là attribute dùng cho lifecycle, không tự tạo một index để có thể “lấy tất cả session hết hạn theo thời gian” bằng Query. Nếu nghiệp vụ cần dashboard dọn theo ngày hoặc tìm item gần hết hạn, thiết kế index/read model riêng (và chi phí) thay vì giả định TTL giúp query nhanh theo `expiresAt`.
+`expiresAt` is a lifecycle attribute and does not automatically create an index to "Query all sessions expiring by time". If business logic needs an expiration cleanup dashboard or expiring-soon queries, design a dedicated index/read model (accounting for cost) rather than assuming TTL enables fast `expiresAt` queries.
 
-### 8.4. Query chỉ item chưa hết hạn: vì sao FilterExpression chưa đủ?
+### 8.4. Querying Non-Expired Items Only: Why `FilterExpression` Falls Short
 
 ```text
 PK = USER#u-42
@@ -495,59 +495,59 @@ SK = SESSION#s-1, expiresAt = past
 SK = SESSION#s-2, expiresAt = future
 ```
 
-Để API chỉ trả session chưa hết hạn, có thể thêm:
+To return only unexpired sessions, an API might add:
 
 ```text
 FilterExpression: expiresAt > :now
 ```
 
-Nhưng DynamoDB **đọc các item matching KeyConditionExpression trước**, rồi áp filter; capacity đọc có thể đã tiêu thụ cho item bị loại. Do đó:
+However, DynamoDB **reads items matching `KeyConditionExpression` first**, then applies the filter; read capacity is already spent on filtered items. Thus:
 
-- FilterExpression bảo vệ kết quả logic ở thời điểm query, **không giúp giảm read units tỷ lệ tương ứng với số item bị lọc**.
-- Nếu 99% sessions đã hết hạn nhưng chưa bị TTL dọn, query còn có thể rất tốn.
-- Với use case thường xuyên query theo thời gian, hãy xem sort key/time bucket, archival hoặc GSI phù hợp.
-- Nếu expiry thay đổi giữa lúc query và lúc API sử dụng kết quả, cần định nghĩa điều kiện thời gian/validation thêm tại business layer.
+- `FilterExpression` protects logical output at query time without **reducing read units proportionally to filtered items**.
+- If 99% of sessions are expired yet not TTL-deleted, queries become very expensive.
+- For frequent time-filtered queries, evaluate sort keys/time buckets, archival, or suitable GSIs.
+- If expiration can occur between query and usage, validate timestamps again at the business layer.
 
-### 8.5. TTL với Streams và xử lý sự kiện
+### 8.5. TTL with Streams and Event Processing
 
-Khi DynamoDB Streams được bật phù hợp, xóa tự động do TTL có thể được nhận diện qua thông tin record liên quan đến service deletion trong những điều kiện/Region được hỗ trợ. Nhưng:
+When DynamoDB Streams is enabled appropriately, automatic TTL deletions can be identified via service-deletion metadata on stream records in supported conditions/Regions. Still:
 
-- **DynamoDB Streams không tự bật chỉ vì TTL được bật**; phải cấu hình stream view type khi có consumer.
-- TTL deletion stream record đến **bất đồng bộ**; consumer không nên coi thời điểm event là thời điểm session hết hiệu lực.
-- Trong Global Tables, cách nhận diện/lan truyền stream record TTL ở replica Regions có khác biệt; cần kiểm tra quy tắc service.
-- Consumer có thể bị retry/deliver lại, phải idempotent.
-- Không thiết kế cron scheduling chính xác dựa vào “khi TTL event đến”.
+- **DynamoDB Streams does not enable automatically with TTL**; configure the stream view type when consumers need it.
+- TTL deletion stream records arrive **asynchronously**; consumers must never treat stream arrival time as session expiration time.
+- In Global Tables, TTL stream record visibility/propagation across replica Regions differs; check service documentation.
+- Consumers can see retries/redeliveries and must be idempotent.
+- Never build exact-time cron scheduling around "when the TTL event arrives".
 
-Nếu cần thực hiện một hành động đúng thời điểm (ví dụ “gửi email khi hợp đồng hết hạn”), dùng scheduler/workflow có xác nhận và state check riêng. TTL chỉ hỗ trợ housekeeping của item.
+If an action must trigger at an exact time (e.g., "send contract expiration email"), use a dedicated scheduler/workflow with confirmation and state checks. TTL handles item housekeeping only.
 
-### 8.6. Global Tables và TTL replicated deletes
+### 8.6. Global Tables and Replicated TTL Deletes
 
-Với DynamoDB Global Tables:
+In DynamoDB Global Tables:
 
-- TTL delete phát sinh ở **Region nguồn** có thể không tiêu thụ WCU thông thường của TTL delete tại Region đó theo pricing semantics dịch vụ.
-- **Replicated writes/deletes ở các replica Regions** có thể tiêu thụ capacity/bị tính phí theo cơ chế replicated write của Global Tables.
-- Latency replication và conflict handling cần được xem xét; các Regions không tự có một snapshot đồng bộ tức thời.
-- TTL hết hạn tại một Region không có nghĩa mọi API ở Region khác đã thấy item biến mất cùng lúc.
+- TTL deletes originating in the **source Region** may not consume regular WCUs in that Region per service pricing semantics.
+- **Replicated writes/deletes in replica Regions** can consume capacity or incur replicated-write charges per Global Tables billing rules.
+- Account for replication latency and conflict handling; Regions do not share an instantaneous synchronized snapshot.
+- TTL expiring in one Region does not mean APIs in other Regions see the item vanish simultaneously.
 
-Không kết luận “TTL luôn miễn phí trên tất cả Regions” hoặc “khi TTL xóa item mọi secondary index/stream/backup hoàn toàn không có phí liên quan”. Cần phân loại **base TTL deletion** với replication, storage, stream, backup và downstream processing.
+Never claim "TTL is always free across all Regions" or "TTL deletions incur zero downstream costs across indexes/streams/backups". Separate **base TTL deletion** from replication, storage, streams, backups, and downstream consumer load.
 
-### 8.7. TTL có thể làm dữ liệu sống lâu hơn API mong đợi
+### 8.7. TTL Can Keep Data Alive Longer Than APIs Expect
 
-Nếu một user yêu cầu xóa dữ liệu theo chính sách privacy, không nên chỉ đặt `expiresAt = now` rồi chờ TTL background deletion nếu cần chứng minh xóa/thu hồi đúng hạn. Cần quy trình explicit delete, kiểm tra trạng thái, xử lý các bản sao/index/cache/backups theo chính sách giữ/xóa được áp dụng.
+When a user requests data deletion under privacy regulations, never merely set `expiresAt = now` and wait for background TTL if timely verifiable deletion/revocation is mandated. Run explicit deletion workflows verifying state and handling copies, indexes, caches, and backups per retention/deletion policies.
 
-Một số dữ liệu còn phải được giữ lại vì audit/legal hold; không áp TTL tùy tiện chỉ vì chi phí. **Retention là chính sách nghiệp vụ và tuân thủ**, TTL chỉ là một cơ chế thực hiện một phần chính sách đó.
+Some data must also be retained for audits or legal holds; never attach TTL blindly just to trim storage bills. **Retention is a business and compliance policy**; TTL only automates part of cleanup.
 
-## 9. Quy tắc tính read units: RCU và RRU
+## 9. Read Unit Rules: RCU and RRU
 
-### 9.1. Provisioned RCU cơ bản
+### 9.1. Baseline Provisioned RCU
 
-Với một item được đọc bằng một **GetItem** trong chế độ provisioned:
+For a single-item **`GetItem`** in provisioned mode:
 
-- Một **strongly consistent read** tiêu thụ 1 RCU cho tối đa **4 KB** dữ liệu, làm tròn theo block 4 KB.
-- Một **eventually consistent read** tiêu thụ 0,5 RCU cho tối đa **4 KB** dữ liệu, tức cùng provisioned RCU/s có thể phục vụ gấp đôi số reads nhỏ so với strong, trong điều kiện khác như nhau.
-- Một **transactional read** được tính theo mức cao hơn, thường **2 RCUs cho tối đa 4 KB**.
+- One **strongly consistent read** consumes 1 RCU per up to **4 KB** of item data, rounded up to 4 KB blocks.
+- One **eventually consistent read** consumes 0.5 RCU per up to **4 KB**, meaning the same RCU/s serves twice as many small reads compared to strong, all else equal.
+- A **transactional read** costs more, typically **2 RCUs per up to 4 KB**.
 
-Mô hình tính cho một GetItem:
+`GetItem` calculation model:
 
 \[
 \text{blocks4KB} = \left\lceil\frac{\text{itemBytes}}{4096}\right\rceil
@@ -562,56 +562,56 @@ Mô hình tính cho một GetItem:
 \text{transactional read RCU}=2\times\text{blocks4KB}
 \]
 
-Đây là **ước tính theo item size của GetItem**. Với Query/Scan/BatchGet, DynamoDB có cách tính capacity trên tập item/bytes được xử lý theo semantics API, bao gồm rounding và minimum charge; không cộng máy móc từng item nếu operation gom nhiều item rồi cho rằng luôn khớp bill chính xác. Dùng `ReturnConsumedCapacity` để kiểm chứng.
+This is a **per-item size estimate for `GetItem`**. For `Query`/`Scan`/`BatchGet`, DynamoDB calculates capacity across evaluated item aggregates/bytes per API semantics, including rounding and minimum charges; never sum individual item figures mechanically expecting exact invoice parity on multi-item operations. Verify with `ReturnConsumedCapacity`.
 
-### 9.2. Bảng minh họa GetItem
+### 9.2. Illustrative `GetItem` Table
 
-| Kích thước item | Strongly consistent | Eventually consistent | Transactional read |
+| Item Size | Strongly Consistent | Eventually Consistent | Transactional Read |
 |---|---:|---:|---:|
-| 1 KB | 1 RCU | 0,5 RCU | 2 RCUs |
-| 4 KB | 1 RCU | 0,5 RCU | 2 RCUs |
-| 4,1 KB | 2 RCUs | 1 RCU | 4 RCUs |
-| 10 KB | 3 RCUs | 1,5 RCUs | 6 RCUs |
+| 1 KB | 1 RCU | 0.5 RCU | 2 RCUs |
+| 4 KB | 1 RCU | 0.5 RCU | 2 RCUs |
+| 4.1 KB | 2 RCUs | 1 RCU | 4 RCUs |
+| 10 KB | 3 RCUs | 1.5 RCUs | 6 RCUs |
 | 16 KB | 4 RCUs | 2 RCUs | 8 RCUs |
 
-Kích thước item để tính phí **không chỉ bằng payload JSON hiển thị**; tên attributes, types, encoding và cấu trúc storage tham gia tính item size theo DynamoDB rules. Với null/empty/complex attributes, phải kiểm tra giới hạn dữ liệu và encoding thực tế.
+Billed item size **is not merely the pretty-printed JSON payload**; attribute names, type tags, encodings, and storage structures count toward item size per DynamoDB rules. Check limits and actual encodings for null/empty/complex attributes.
 
-### 9.3. On-demand RRU
+### 9.3. On-Demand RRU
 
-Trong on-demand, **Read Request Unit (RRU)** mô tả lượng read work được tính phí với quy tắc tương ứng: strongly consistent tối đa 4 KB khoảng 1 RRU, eventually consistent tối đa 4 KB khoảng 0,5 RRU và transactional read cao hơn. Khác biệt chính là **cách mua và tính phí theo units thực sự tiêu thụ**, không phải nguyên lý “eventual/strong có cùng giá”.
+In on-demand mode, a **Read Request Unit (RRU)** measures billed read work under the corresponding rules: strongly consistent up to 4 KB is ~1 RRU, eventually consistent up to 4 KB is ~0.5 RRU, and transactional reads cost higher. The core difference lies in **how capacity is purchased and billed per actual unit consumed**, not any notion that eventual and strong reads cost the same.
 
-Tên RCU/RRU xuất hiện ở context billing/mode khác nhau; khi quan sát `ConsumedCapacity.capacityUnits` phải biết request mode và read consistency, không dùng một con số rời rạc để suy hóa đơn.
+RCU/RRU terminology appears across different billing modes; when observing `ConsumedCapacity.capacityUnits`, always note the request mode and read consistency rather than estimating bills from isolated numbers.
 
-### 9.4. Strong consistency không áp dụng mọi chỉ mục
+### 9.4. Strong Consistency Does Not Apply to Every Index
 
-| Đường đọc | Mức nhất quán cần biết |
+| Read Path | Consistency Behavior to Know |
 |---|---|
-| Base table GetItem/Query/Scan | Hỗ trợ strong hoặc eventual theo API/setting |
-| LSI Query | Có thể hỗ trợ strong consistency theo semantics DynamoDB |
-| GSI Query | **Eventually consistent**; không yêu cầu strong `ConsistentRead=true` |
-| DynamoDB Streams | Bất đồng bộ từ writes, không phải read-after-write point lookup |
-| Global Tables giữa Regions | Replication bất đồng bộ; không suy strong consistency xuyên Regions theo mặc định |
+| Base table `GetItem`/`Query`/`Scan` | Supports strong or eventual per API/flag |
+| LSI `Query` | Supports strong consistency per DynamoDB semantics |
+| GSI `Query` | **Eventually consistent**; cannot request strong `ConsistentRead=true` |
+| DynamoDB Streams | Asynchronous change feed, not a point read-after-write lookup |
+| Global Tables across Regions | Asynchronous replication by default; never assume cross-Region strong consistency without explicit mode support |
 
-Nếu một payment workflow cần read-after-write chính xác, không thiết kế để query GSI ngay sau PutItem rồi coi “không thấy” là chưa ghi. Cân nhắc đọc base table bằng key và consistency phù hợp, hoặc một workflow dựa trên state/condition.
+If a payment workflow needs exact read-after-write, never query a GSI right after `PutItem` and treat absence as unwritten. Read the base table by key with appropriate consistency, or build a state/condition-driven workflow.
 
-### 9.5. ProjectionExpression không tự tiết kiệm RCU
+### 9.5. `ProjectionExpression` Does Not Automatically Save RCUs
 
-Ví dụ:
+Example:
 
 ```text
 GetItem PK = ARTICLE#a-42, SK = SUMMARY
 ProjectionExpression = title, authorId
 ```
 
-Trả ít fields có thể giảm **network bytes, deserialize cost và payload trả về**, nhưng read capacity của base table thường dựa trên **kích thước item được đọc**, không phải chỉ kích thước fields được projection trả về. **Đừng mặc định cắt 90% JSON fields sẽ giảm 90% RCU**.
+Returning fewer fields trims **network bytes, deserialization overhead, and response payload**, yet base-table read capacity still bills by **total read item size**, not projected output size. **Never assume dropping 90% of JSON fields cuts 90% of RCUs.**
 
-Trên **GSI**, index item có projection được lưu vật lý riêng, vì vậy lựa chọn projection **có thể ảnh hưởng kích thước index entry và chi phí đọc/ghi GSI**. Đó là tradeoff khác, không nên nhầm với ProjectionExpression của một GetItem trên base table.
+On a **GSI**, index items physically store projected attributes only, so index projection choices **do affect index entry size and GSI read/write costs**. That is a schema-level trade-off distinct from `ProjectionExpression` on a base-table `GetItem`.
 
-## 10. Quy tắc tính write units: WCU và WRU
+## 10. Write Unit Rules: WCU and WRU
 
-### 10.1. WCU cơ bản
+### 10.1. Baseline WCU
 
-Trong provisioned mode, một write thông thường như PutItem/UpdateItem có mức tính **1 WCU cho mỗi block tới 1 KB** của item, làm tròn lên. Transactional writes có mức tính cao hơn, thường **2 WCUs cho mỗi block 1 KB**.
+In provisioned mode, a standard write like `PutItem`/`UpdateItem` consumes **1 WCU per up to 1 KB** of item size, rounded up. Transactional writes cost more, typically **2 WCUs per 1 KB block**.
 
 \[
 \text{blocks1KB}=\left\lceil\frac{\text{itemBytes}}{1024}\right\rceil
@@ -622,90 +622,90 @@ Trong provisioned mode, một write thông thường như PutItem/UpdateItem có
 \text{transactional WCU}=2\times\text{blocks1KB}
 \]
 
-Ví dụ:
+Examples:
 
-| Kích thước item | PutItem thông thường | Transactional write |
+| Item Size | Standard `PutItem` | Transactional Write |
 |---|---:|---:|
 | 800 bytes | 1 WCU | 2 WCUs |
 | 1 KB | 1 WCU | 2 WCUs |
-| 1,1 KB | 2 WCUs | 4 WCUs |
-| 2,9 KB | 3 WCUs | 6 WCUs |
+| 1.1 KB | 2 WCUs | 4 WCUs |
+| 2.9 KB | 3 WCUs | 6 WCUs |
 | 10 KB | 10 WCUs | 20 WCUs |
 
-Các con số mô tả write trên **một item** và không bao gồm index updates, Global Tables replicated writes, Streams processing hoặc các phí phụ khác.
+Figures cover **one item write** excluding index updates, Global Tables replicated writes, Streams processing, or auxiliary charges.
 
-### 10.2. UpdateItem không mặc nhiên chỉ trả phí field thay đổi
+### 10.2. `UpdateItem` Does Not Bill Only for the Modified Field
 
-Nếu item từ 900 bytes tăng thành 2,1 KB do cập nhật một field, **capacity của UpdateItem được xác định dựa trên kích thước item trước hoặc sau (phía lớn hơn) theo quy tắc service**, không chỉ vài byte của field vừa đổi. Ví dụ một list attribute tăng dần có thể làm WCU tăng theo các ngưỡng 1 KB.
+If an item grows from 900 bytes to 2.1 KB when updating one field, **`UpdateItem` capacity is determined by the larger of the pre-update or post-update item size per service rules**, not the handful of changed bytes. A steadily growing list attribute pushes WCU consumption up across 1 KB boundaries.
 
-Khi item có payload lớn được cập nhật với tần suất cao, cân nhắc tách:
+When a large-payload item has a high-frequency hot field, split them:
 
 ```text
-PK=USER#u-42, SK=PROFILE     -> dữ liệu ít thay đổi, 12 KB
-PK=USER#u-42, SK=PRESENCE    -> trạng thái tạm, <1 KB
+PK=USER#u-42, SK=PROFILE     -> infrequently changed data, 12 KB
+PK=USER#u-42, SK=PRESENCE    -> ephemeral status, <1 KB
 ```
 
-Hai items cùng logical PK chưa chắc giúp phân tán heat, nhưng việc tách item nhỏ có thể giảm **write units** cho các thay đổi presence. Nếu presence cực nóng, còn phải xét sharding/TTL và contention riêng.
+Sharing the same logical PK does not automatically spread partition heat, yet splitting out the tiny item slashes **write units** on presence updates. If presence updates run extremely hot, consider sharding/TTL and contention separately.
 
-### 10.3. Một item có giới hạn kích thước
+### 10.3. Per-Item Size Limit
 
-DynamoDB giới hạn kích thước mỗi item, thường **400 KB**. Không coi DynamoDB item là một document blob vô hạn hoặc chèn thêm hàng triệu events vào một List attribute. Ngoài failure vì item too large, sửa một item lớn liên tục còn khiến WCU tăng và làm rủi ro hot item lớn hơn.
+DynamoDB caps item size, typically at **400 KB**. Never treat a DynamoDB item as an unbounded document blob or append millions of events into a List attribute. Beyond failing at the size cap, repeatedly mutating huge items inflates WCUs and worsens hot-item contention.
 
-Một mẫu tốt hơn cho event history là nhiều items theo partition+sort key với bucket/shard phù hợp, có retention và access pattern rõ. Với dữ liệu object rất lớn, có thể lưu payload ở object storage và giữ metadata/locator trong DynamoDB, nhưng phải thiết kế lifecycle và transaction boundary của hai dịch vụ.
+A better pattern for event history stores multiple items under partition+sort keys with appropriate buckets/shards, clear retention, and matching access patterns. Very large blobs can live in object storage with metadata/locators in DynamoDB, managing lifecycle and cross-service boundaries explicitly.
 
-### 10.4. Conditional write cũng có chi phí
+### 10.4. Conditional Writes Also Incur Cost
 
 ```text
 UpdateItem with ConditionExpression:
     attribute_exists(PK) AND quantity >= :required
 ```
 
-Khi condition thành công, DynamoDB thực hiện write và tính write units tương ứng. Khi condition **không thỏa**, request có thể tiêu thụ **read capacity để kiểm tra điều kiện**; nó không “miễn phí chỉ vì không ghi”, và còn có network/latency. Không dùng conditional conflicts như một vòng polling quá nhanh.
+When the condition passes, DynamoDB executes the write and charges corresponding write units. When the condition **fails**, the request can still consume **read/write capacity for checking the condition**; failed conditional writes are not "free because nothing changed", and still incur network/latency. Never use conditional conflicts as a tight polling loop.
 
-Với một use case inventory có nhiều concurrent writers trên cùng item, bản thân contention có thể tạo latency/throttling và domain conflicts. Cần phân biệt `ConditionalCheckFailedException` với capacity throttling để tránh retry tất cả lỗi.
+In inventory scenarios with many concurrent writers on one item, contention itself drives latency, throttling, and domain conflicts. Separate `ConditionalCheckFailedException` from capacity throttling so you never blindly retry every error.
 
-### 10.5. On-demand WRU
+### 10.5. On-Demand WRU
 
-**Write Request Units (WRU)** trong on-demand dùng nguyên lý lượng write work theo block 1 KB và chi phí transactional writes tương ứng; tiền thường tính trên tổng units. Một PutItem 2,1 KB sẽ không được tính như 1 write unit chỉ vì đó là “một API call”.
+**Write Request Units (WRU)** in on-demand mode follow the same 1 KB block model and higher transactional write multiplier; billing aggregates consumed units. A 2.1 KB `PutItem` never bills as 1 write unit just because it is "one API call".
 
-Các Region, loại bảng, pricing tiers, reserved/promo conditions và replicated writes có thể tạo mức giá khác nhau. **Không đưa một giá USD cố định cho WCU/WRU như thể áp dụng toàn cầu**.
+Regions, table classes, pricing tiers, reserved/promotional rates, and replicated writes produce differing rates. **Never state one fixed USD price for WCU/WRU as globally applicable.**
 
-## 11. Bài toán tính capacity từ một workload cụ thể
+## 11. Worked Capacity Calculation from a Sample Workload
 
-### 11.1. Workload giả định
+### 11.1. Assumed Workload
 
-Một service Product Catalog có:
+A Product Catalog service handles:
 
 ```text
-60.000 GetItem/s, mỗi item 2 KB, eventual consistency.
-5.000 PutItem/s, mỗi item 1,5 KB.
-2.000 UpdateItem/s, mỗi item lớn hơn (trước/sau) 3 KB.
-Một GSI nhận một số writes từ hai nhóm trên.
+60,000 GetItem/s, each item 2 KB, eventual consistency.
+5,000 PutItem/s, each item 1.5 KB.
+2,000 UpdateItem/s, larger (pre/post) size 3 KB.
+One GSI receives updates from a subset of those writes.
 ```
 
-Chỉ xét **base table**, ước lượng:
+Looking at **base table only**, estimated needs:
 
-1. GetItem 2 KB eventual → 0,5 RCU mỗi read → **30.000 RCU/s**.
-2. PutItem 1,5 KB → 2 WCU mỗi write → **10.000 WCU/s**.
-3. UpdateItem 3 KB → 3 WCU mỗi update → **6.000 WCU/s**.
-4. Tổng base table **16.000 WCU/s**, **30.000 RCU/s** lý thuyết, chưa kể index, burst, retry và capacity headroom.
+1. 2 KB eventual GetItem → 0.5 RCU per read → **30,000 RCU/s**.
+2. 1.5 KB PutItem → 2 WCU per write → **10,000 WCU/s**.
+3. 3 KB UpdateItem → 3 WCU per update → **6,000 WCU/s**.
+4. Total theoretical base-table **16,000 WCU/s**, **30,000 RCU/s**, before indexes, bursts, retries, and capacity headroom.
 
-**Không dùng tổng số này để khẳng định workload chạy được** nếu 60.000 reads/s đều dồn một key hoặc GSI bị hot. Capacity cần đúng **cả tổng lượng và phân bố theo partitions**.
+**Never cite these totals as proof the workload will run** if all 60,000 reads/s hammer one key or the GSI runs hot. Capacity must work **both in aggregate and across partition distribution**.
 
-### 11.2. Hai thay đổi làm hóa đơn khác hẳn
+### 11.2. Two Changes That Dramatically Alter the Bill
 
-Nếu 60.000 reads chuyển sang **strongly consistent**, base read needs xấp xỉ **60.000 RCU/s** thay vì 30.000, trước các chi tiết khác. Nếu một GSI được thêm để đọc theo category:
+Switching those 60,000 reads to **strongly consistent** roughly doubles base read demand to **60,000 RCU/s** instead of 30,000 before other factors. Adding a GSI to query by category adds:
 
-- GSI có storage của index entries.
-- Những base writes làm thay đổi index entries tạo thêm index write units.
-- Query GSI tiêu thụ read units ở **GSI**, không miễn phí vì “đã trả WCU cho table”.
-- Index key skew có thể gây throttling và kéo chậm các writes ở base table.
+- Index storage for GSI entries.
+- Extra index write units whenever base writes alter indexed attributes.
+- GSI read units on index Queries—they are not free just because "we already paid table WCU".
+- Potential index key skew throttling and back-pressuring base-table writes.
 
-Một chiến lược tối ưu phải xét **chi phí và tính đúng**: đổi strong sang eventual tiết kiệm capacity nhưng có thể làm sai nghiệp vụ cần read-after-write.
+Optimization must weigh **cost against correctness**: switching strong to eventual saves capacity yet breaks workflows requiring read-after-write.
 
-### 11.3. Provisioned billing khác on-demand billing
+### 11.3. Provisioned Billing vs On-Demand Billing
 
-Nếu throughput provisioned cố định theo giờ, chi phí capacity thường liên quan **capacity-hours** của bảng/GSI, không chỉ số request thực sự chạy. Trong on-demand, chi phí request là **tổng read/write request units thực tế**. Công thức tổng quát:
+In hourly fixed provisioned throughput, capacity bills by **provisioned capacity-hours** across tables/GSIs rather than only executed requests. In on-demand, request bills follow **actual consumed read/write request units**. General structure:
 
 \[
 \text{Estimated monthly cost} =
@@ -715,13 +715,13 @@ Nếu throughput provisioned cố định theo giờ, chi phí capacity thườn
 + \text{Streams/replication/backup/other applicable features}.
 \]
 
-Không nhân “số lệnh HTTP” với “giá 1 request” nếu item sizes, consistency, transaction hoặc index writes khác nhau. Dùng billing/cost allocation tags, AWS pricing calculator và metrics của Region đang dùng để lập dự toán thực tế.
+Never multiply "HTTP call count" by "price of 1 request" when item sizes, consistency, transactions, or index writes vary. Use cost-allocation tags, the AWS Pricing Calculator, and Region metrics for real estimates.
 
-## 12. Query, Scan, FilterExpression và phân trang tác động tới read cost
+## 12. How `Query`, `Scan`, `FilterExpression`, and Pagination Affect Read Cost
 
-### 12.1. Query dùng khóa và sort key, không tự tìm theo mọi thuộc tính
+### 12.1. `Query` Uses Keys and Sort Keys, Not Arbitrary Attributes
 
-Giả sử bảng:
+Suppose table:
 
 ```text
 Table UserEvents
@@ -729,30 +729,30 @@ PK = USER#u-42
 SK = EVENT#2026-11-29T10:00:00Z#event-42
 ```
 
-Một query truy cập tập key có cấu trúc:
+A key-structured query:
 
 ```text
 KeyConditionExpression:
     PK = :pk AND begins_with(SK, :prefix)
 ```
 
-DynamoDB có thể định vị item collection theo PK và điều kiện SK được hỗ trợ. **KeyConditionExpression** không phải nơi đặt điều kiện tùy ý trên field không phải key. Điều kiện theo property khác thường nằm trong FilterExpression hoặc cần một index/access pattern khác.
+DynamoDB locates the item collection by PK and supported SK conditions. **`KeyConditionExpression` is not for arbitrary non-key predicates.** Conditions on regular properties belong in `FilterExpression` or require a separate index/access pattern.
 
-### 12.2. Scan đọc cả vùng dữ liệu phù hợp phạm vi quét
+### 12.2. `Scan` Reads the Entire Scanned Scope
 
-Một `Scan` trên bảng lớn đọc qua items của bảng/index theo cơ chế Scan, không phải “Query không cần PK nhưng vẫn hiệu quả như nhau”. `Scan` có thể hữu ích cho maintenance, backfill hoặc phân tích nhỏ, nhưng nếu nằm trong request HTTP cần p99 thấp thì thường là dấu hiệu access pattern chưa được thiết kế.
+A `Scan` on a large table traverses table/index items mechanically—not "a `Query` without a PK that costs the same". `Scan` fits maintenance, backfills, or small analytics, whereas seeing it on low-p99 HTTP request paths usually signals a missing access pattern design.
 
-| API | Thường dùng khi | Chi phí/rủi ro |
+| API | Typical Use | Cost/Risk |
 |---|---|---|
-| `GetItem` | Biết đầy đủ primary key | Đọc một item; size/consistency quyết định units |
-| `Query` | Biết PK; lọc SK bằng điều kiện được hỗ trợ | Đọc items trong key range; FilterExpression không giảm work đã đọc |
-| `Scan` | Duyệt table/index, job admin/ETL nhỏ có giới hạn | Có thể đọc rất nhiều items trước khi lọc |
-| `BatchGetItem` | Biết nhiều primary keys | Nhiều key reads; yêu cầu xử lý UnprocessedKeys |
-| `TransactGetItems` | Cần transactional read theo phạm vi service hỗ trợ | Chi phí reads cao hơn, giới hạn số items/request |
+| `GetItem` | Full primary key known | Reads one item; size/consistency set units |
+| `Query` | PK known; filter SK by supported conditions | Reads range within key; `FilterExpression` does not reduce read work |
+| `Scan` | Traverse table/index, bounded admin/ETL jobs | Can read massive items pre-filter |
+| `BatchGetItem` | Multiple full primary keys known | Multi-key reads; must handle `UnprocessedKeys` |
+| `TransactGetItems` | Transactional multi-item read within service scope | Higher read unit cost, item count limits |
 
-### 12.3. FilterExpression áp dụng sau đọc
+### 12.3. `FilterExpression` Applies Post-Read
 
-Ví dụ Query tất cả orders của User rồi lọc `status='PENDING'`:
+Example querying all User orders and filtering `status='PENDING'`:
 
 ```text
 PK = USER#u-42
@@ -760,45 +760,45 @@ FilterExpression = #s = :pending
 ExpressionAttributeNames: {"#s":"status"}
 ```
 
-Giả sử user có 1.000 orders, chỉ 10 orders PENDING. Query có thể vẫn phải đọc một lượng lớn items trong PK rồi filter, nên trả về 10 items **không có nghĩa chỉ bị tính read capacity cho 10 items**.
+Suppose the user has 1,000 orders and only 10 are PENDING. The Query may still read large numbers of items under that PK before filtering, so returning 10 items **does not mean paying read capacity for only 10 items**.
 
-Nếu query pending orders là core access pattern, cân nhắc:
+If pending-order queries are a core access pattern, consider:
 
-- Sort key prefix cho trạng thái nếu việc cập nhật state/ordering cho phép.
-- GSI có key tương ứng query, nhưng phải đánh giá cardinality và hot key.
-- Materialized read model theo User+Status hoặc bucket, có cơ chế cập nhật/idempotency.
+- Encoding status in sort-key prefixes when state transitions and ordering allow.
+- A GSI keyed to the query, evaluating cardinality and hot keys.
+- A materialized read model by User+Status or bucket with idempotent updates.
 
-### 12.4. Giới hạn 1 MB mỗi trang Query/Scan
+### 12.4. 1 MB Cap per `Query`/`Scan` Page
 
-Một lần Query/Scan thông thường xử lý tối đa khoảng **1 MB dữ liệu trước FilterExpression** (hoặc điều kiện limit/response tương ứng). Có thể trả ít hoặc **không có item nào** sau filter nhưng vẫn có `LastEvaluatedKey` vì còn dữ liệu trong query range.
+A single `Query`/`Scan` processes up to roughly **1 MB of data before `FilterExpression`** (or stops at limit/response thresholds). It can return few or **zero items** post-filter while still returning `LastEvaluatedKey` because more items remain in range.
 
-**Không dừng phân trang chỉ vì `items().isEmpty()`**. Tiếp tục khi `LastEvaluatedKey` còn ý nghĩa, cho đến khi hết dữ liệu hoặc đã đạt ngân sách request.
+**Never stop paginating solely because `items().isEmpty()`.** Continue while `LastEvaluatedKey` is meaningful until traversal finishes or the request budget runs out.
 
 ```text
-page 1: scanned 1 MB, filter trả 0 items, LastEvaluatedKey != null
-page 2: scanned 1 MB, filter trả 3 items, LastEvaluatedKey != null
-page 3: scanned 0.2 MB, filter trả 1 item, LastEvaluatedKey empty
+page 1: scanned 1 MB, filter returned 0 items, LastEvaluatedKey != null
+page 2: scanned 1 MB, filter returned 3 items, LastEvaluatedKey != null
+page 3: scanned 0.2 MB, filter returned 1 item, LastEvaluatedKey empty
 ```
 
-Mỗi page vẫn tiêu thụ capacity/latency. Nếu API cần kết quả nhanh, phải giới hạn số pages/bytes và chuẩn bị cursor cho trang sau.
+Every page consumes capacity and latency. For fast APIs, cap pages/bytes and return a cursor for subsequent requests.
 
-### 12.5. Limit không phải giới hạn tổng cost toàn request
+### 12.5. `Limit` Does Not Cap Total Request Cost
 
-`Limit=20` trên Query giới hạn số items được **đánh giá trong một page** theo semantics API, không phải câu lệnh “đọc đúng 20 items có status=PENDING miễn phí mọi item khác”. Nếu FilterExpression loại 19/20 items, một page có thể chỉ trả một item; nếu Java tiếp tục fetch cho đủ 20 items, tổng work có thể lớn.
+`Limit=20` on `Query` caps items **evaluated in a single page** per API semantics—not "read 20 `status=PENDING` items without charging for skipped items". If `FilterExpression` drops 19 of 20 items, one page returns 1 item; if Java loops to gather 20 matches, total work multiplies.
 
-Với `Scan` song song theo segments, tốc độ có thể tăng nhưng cũng có thể gây **capacity contention/throttling** và ảnh hưởng traffic production. Dùng rate limiting cho backfill, không dùng Parallel Scan như một shortcut cho OLTP query cần index.
+Parallel `Scan` across segments speeds up traversal at the risk of **capacity contention/throttling** harming production traffic. Rate-limit backfills and never use Parallel Scan as a shortcut for OLTP queries needing an index.
 
-### 12.6. Consistency và ordering
+### 12.6. Consistency and Ordering
 
-`Query` theo một PK với SK có thứ tự hữu ích trong range đó; thứ tự sort key phụ thuộc kiểu dữ liệu/representation (String theo thứ tự byte/lexicographic, Number theo giá trị số). Nếu muốn event mới nhất, thiết kế SK encoding phù hợp và có thể dùng `ScanIndexForward=false` trong Query.
+`Query` within one PK orders usefully by SK according to key type/encoding (Strings by byte/lexicographic order, Numbers numerically). For newest-first events, design SK encoding accordingly and set `ScanIndexForward=false` in `Query`.
 
-Không dựa vào ordering giữa **nhiều PK shards** hay giữa nhiều GSIs như một thứ tự toàn cục. Java phải merge theo timestamp/ID và định nghĩa tie-breaker. Khi có writes concurrent, pagination giữa nhiều requests không tự giữ snapshot bất biến.
+Never expect automatic global ordering across **multiple PK shards** or GSIs. Java must merge by timestamp/ID with explicit tie-breakers. Under concurrent writes, multi-request pagination does not hold an immutable snapshot.
 
-## 13. GSI, LSI và chi phí khuếch đại ghi
+## 13. GSIs, LSIs, and Write Amplification Cost
 
-### 13.1. GSI có key và capacity riêng
+### 13.1. GSIs Have Independent Keys and Capacity
 
-Một Global Secondary Index (GSI) cho phép truy cập theo partition/sort key khác base table:
+A Global Secondary Index (GSI) enables queries by partition/sort keys distinct from the base table:
 
 ```text
 Base table:
@@ -813,17 +813,17 @@ GSI OrdersByCustomer:
   GSI1SK = ORDER#<createdAt>#o-42
 ```
 
-Khi ghi hoặc thay đổi item ở base table:
+When inserting or updating base-table items:
 
-- Nếu item thuộc GSI, DynamoDB duy trì **index entry**.
-- Index item được tính **storage và read/write units** riêng theo capacity mode của index.
-- Đổi GSI partition/sort key có thể tạo công việc xóa index entry cũ và thêm entry mới.
-- GSI được cập nhật bất đồng bộ, nên Query GSI có thể **chưa thấy write mới** ngay sau PutItem.
-- **Throttled GSI writes** có thể ảnh hưởng writes của base table do backpressure.
+- If the item qualifies for the GSI, DynamoDB maintains an **index entry**.
+- Index entries consume separate **storage and read/write units** per index capacity mode.
+- Modifying a GSI partition/sort key can trigger deleting the old index entry and inserting a new one.
+- GSIs update asynchronously, so GSI Queries may **miss recent writes** immediately after `PutItem`.
+- **Throttled GSI writes** can back-pressure and throttle base-table writes.
 
-### 13.2. Chọn projection có tác dụng lên giá
+### 13.2. Projection Choices Directly Affect Price
 
-Các lựa chọn projection của secondary index gồm key-only, include một số properties hoặc all properties theo khả năng DynamoDB. Một GSI có projection quá rộng:
+Secondary index projections support keys-only, include selected attributes, or all attributes per DynamoDB capabilities. An overly wide GSI projection:
 
 ```text
 GSI per entry:
@@ -831,98 +831,98 @@ GSI per entry:
   shippingAddress, largeDescription, metadata ...
 ```
 
-có thể chiếm nhiều storage, cần write units cao hơn và tăng bytes đọc. Nhưng projection quá hẹp khiến ứng dụng **phải GetItem base table cho từng kết quả** để lấy field còn thiếu, phát sinh round trips/RCUs.
+inflates storage, write units, and read bytes. Conversely, an overly narrow projection forces the application to **`GetItem` the base table for every hit** to fetch missing fields, multiplying round-trips and RCUs.
 
-Đánh đổi phải đo trên truy vấn thật:
+Measure trade-offs on real queries:
 
-| Thiết kế | Ưu điểm | Nhược điểm |
+| Design | Pros | Cons |
 |---|---|---|
-| GSI KEYS_ONLY | Index nhỏ, giảm index write/storage work | Cần GetItem base cho phần lớn field |
-| GSI INCLUDE những field hiển thị | Cân bằng cho list API có projection ổn định | Thay đổi field UI có thể cần đổi projection |
-| GSI ALL | Query có thể trả nhiều fields ngay | Index storage/write overhead cao |
-| Không có GSI | Giảm write amplification | Có thể không hỗ trợ access pattern hoặc buộc Scan |
+| GSI `KEYS_ONLY` | Compact index, low index write/storage cost | Requires base `GetItem` for most display fields |
+| GSI `INCLUDE` display fields | Balanced for stable list APIs | UI field changes may require index replacement |
+| GSI `ALL` | Queries return full fields directly | High index storage and write overhead |
+| No GSI | Minimal write amplification | May fail access pattern or force Scans |
 
-### 13.3. GSI có thể nóng dù base table phân tán
+### 13.3. A GSI Can Run Hot Even When the Base Table Is Balanced
 
-Ví dụ:
+Example:
 
 ```text
-Base PK = ORDER#<orderId>  -- nhiều IDs, tương đối đều
-GSI PK  = status          -- chỉ "PENDING"/"PAID"/"FAILED"
+Base PK = ORDER#<orderId>  -- many IDs, fairly uniform
+GSI PK  = status          -- only "PENDING"/"PAID"/"FAILED"
 ```
 
-Hàng nghìn writes đồng thời vào `GSI PK='PENDING'` có thể tạo **hot GSI key/range**. Base key distribution tốt **không tự bảo đảm** GSI distribution tốt.
+Thousands of concurrent writes updating `GSI PK='PENDING'` create a **hot GSI key/range**. Good base-key spread **never guarantees** good GSI spread.
 
-Các cách cải thiện tùy query:
+Remedies depending on query needs:
 
-- GSI key theo `tenantId + state + timeBucket`.
-- Thêm shard khi hot write rate thực sự quá lớn, chấp nhận query fan-out.
-- Index **sparse** chỉ chứa items cần query thường xuyên (đặt GSI key attributes trên tập phù hợp).
-- Dùng state transition event/read model riêng khi GSI updates quá thường xuyên.
+- Key GSIs by `tenantId + state + timeBucket`.
+- Add shards when write rates truly demand it, accepting read fan-out.
+- Use **sparse** indexes covering only items queried frequently (populating GSI keys selectively).
+- Move high-churn transitions to event-driven read models instead of constant GSI key flips.
 
-Không thiết kế GSI chỉ theo “thuộc tính mà UI filter” mà bỏ qua **cardinality, access skew, item size và write frequency**.
+Never design a GSI solely from "the UI filters on this field" while ignoring **cardinality, access skew, item size, and write rate**.
 
-### 13.4. Sparse GSI không tự giải quyết mọi chi phí
+### 13.4. Sparse GSIs Do Not Eliminate All Costs
 
-Nếu chỉ Pending orders có `GSI_PENDING_PK`, items không có attribute GSI key sẽ không xuất hiện trong index. Điều này giảm số index entries nhưng khi state chuyển Pending→Paid, ứng dụng phải xóa/đổi thuộc tính GSI key ở base item đúng semantics. Nếu quên, GSI có thể giữ một entry không còn phản ánh business status.
+If only Pending orders carry `GSI_PENDING_PK`, items missing the GSI key attribute stay out of the index. That shrinks index entries, yet transitioning Pending→Paid requires the application to cleanly remove/change the GSI key on the base item. Forgetting leaves stale entries in the GSI that disagree with business state.
 
-Sự kiện cập nhật GSI là bất đồng bộ, nên API vẫn phải xử lý khoảng thời gian **index stale**. Sparse index giúp chi phí và query selectivity, không tự tạo strong consistency.
+Because GSI updates run asynchronously, APIs must still handle **index staleness** windows. Sparse indexes optimize cost and selectivity without providing strong consistency.
 
-### 13.5. LSI không phải GSI
+### 13.5. LSIs Are Not GSIs
 
-LSI dùng **cùng partition key base table** nhưng sort key khác, được định nghĩa từ lúc tạo table và có giới hạn item collection. Nó có thể hỗ trợ strong consistency, trong khi GSI có partition key khác và đọc eventual.
+LSIs share the **base table's partition key** with a different sort key, must be defined at table creation, and impose item-collection size caps. They support strong consistency, whereas GSIs allow independent partition keys with eventual reads.
 
-Không chọn LSI chỉ vì muốn “index miễn phí khi đọc”; LSI cũng có storage/capacity implications theo đường base table và hạn chế schema. Hãy đánh giá query access patterns, hot key và giới hạn item collection trước khi chọn.
+Never pick an LSI thinking it is a "free read index"; LSIs carry base-table storage/capacity costs and rigid schema constraints. Evaluate query patterns, hot keys, and item collection limits before choosing.
 
-## 14. Batch và transaction trong DynamoDB không phải bulk write vô hạn
+## 14. Batches and Transactions Are Not Infinite Bulk Writers
 
-### 14.1. BatchWriteItem
+### 14.1. `BatchWriteItem`
 
-`BatchWriteItem` thường cho phép gửi tối đa **25 PutRequest/DeleteRequest** trong một request, giới hạn request size khoảng **16 MB**, và mỗi item vẫn chịu giới hạn **400 KB**. Đây là API hữu ích cho import các thao tác độc lập, nhưng:
+`BatchWriteItem` sends up to **25 `PutRequest`/`DeleteRequest` items** per call, capped around **16 MB** request size and **400 KB** per item. It works well for importing independent operations, yet:
 
-- Không hỗ trợ `UpdateItem` hoặc condition expressions theo cách PutItem riêng.
-- **Không phải atomic all-or-nothing transaction** cho cả batch.
-- Có thể trả về **UnprocessedItems** dù API trả HTTP thành công.
-- Application phải retry **chính UnprocessedItems** với backoff/jitter, không tự gửi lại toàn bộ batch vì một phần chưa xử lý.
-- Mỗi write vẫn tính theo write units của item và GSI updates tương ứng.
+- Supports neither `UpdateItem` nor single-item condition expressions.
+- **Is not an atomic all-or-nothing transaction** across the batch.
+- Can return **`UnprocessedItems`** even on HTTP success responses.
+- Applications must retry **only `UnprocessedItems`** with backoff/jitter instead of resending the entire batch.
+- Every write still bills write units for the item and any impacted GSI updates.
 
-Đừng hiểu “đóng gói 25 writes” là “được tính tiền như một WCU”.
+Never think "packing 25 writes" means "billed as one WCU".
 
-### 14.2. BatchGetItem
+### 14.2. `BatchGetItem`
 
-`BatchGetItem` thường giới hạn **100 keys** và tổng response tới khoảng **16 MB**; có thể có **UnprocessedKeys** vì capacity, kích thước hoặc xử lý chưa hoàn tất. Response items **không bảo đảm theo thứ tự key đầu vào**, và item không tồn tại có thể không xuất hiện.
+`BatchGetItem` caps at **100 keys** and ~**16 MB** total response; it can return **`UnprocessedKeys`** due to capacity, size limits, or incomplete processing. Returned items **do not guarantee input key order**, and missing keys simply omit entries.
 
-Ứng dụng nên:
+Applications should:
 
-1. Giữ map business key ↔ request key.
-2. Tách reads theo số keys và ngân sách throughput.
-3. Retry UnprocessedKeys có backoff, không retry những keys đã đọc thành công.
-4. Phân biệt “không có item” với “item chưa được xử lý”.
-5. Không dùng BatchGet như cách tạo snapshot transaction xuyên nhiều keys.
+1. Maintain business key ↔ request key mappings.
+2. Chunk reads by key counts and throughput budgets.
+3. Retry `UnprocessedKeys` with backoff without re-reading already-fetched keys.
+4. Separate "item absent" from "key unprocessed".
+5. Never treat BatchGet as a multi-key transactional snapshot.
 
-### 14.3. TransactWriteItems và TransactGetItems
+### 14.3. `TransactWriteItems` and `TransactGetItems`
 
-DynamoDB hỗ trợ transactional APIs cho một tập item/operations có giới hạn, phù hợp khi cần tính nguyên tử/điều kiện giữa nhiều items thuộc phạm vi một tài khoản/Region theo semantics API:
+DynamoDB offers transactional APIs across bounded item sets when atomicity/conditions span multiple items in one account/Region per API semantics:
 
-- `TransactWriteItems` hỗ trợ tối đa **100 actions** và tổng dữ liệu lên tới khoảng **4 MB**, với các giới hạn khác như không có nhiều actions nhắm cùng item trong cùng transaction.
-- `TransactGetItems` hỗ trợ tập item có hạn mức tương ứng và reads transactional.
-- Transaction có **chi phí units cao hơn** standard reads/writes.
-- Transaction có thể bị hủy do conditional conflict, contention hoặc validation; không phải mọi lỗi là throttling.
-- `ClientRequestToken` hỗ trợ idempotency cho TransactWriteItems trong cửa sổ được API quy định; token không thay thế ledger nghiệp vụ vô hạn.
+- `TransactWriteItems` supports up to **100 actions** and ~**4 MB** total data, prohibiting multiple actions on the same item in one transaction.
+- `TransactGetItems` supports matching item limits for transactional reads.
+- Transactions carry **higher unit costs** than standard reads/writes.
+- Transactions can cancel due to conditional conflicts, contention, or validation—not every failure is throttling.
+- `ClientRequestToken` provides `TransactWriteItems` idempotency within its documented API window without replacing durable business ledgers indefinitely.
 
-Nếu một payment workflow cần cập nhật tồn kho và ghi receipt tại cùng table/account/Region trong một transaction phù hợp, transaction có thể có giá trị. Nhưng nó **không tự commit MongoDB, Redis, Cassandra hoặc Neo4j** cùng với DynamoDB. Cần source of truth và workflow phân tán riêng.
+When a payment workflow must update stock and write a receipt inside one account/Region table scope, transactions fit cleanly. Yet they **never commit MongoDB, Redis, Cassandra, or Neo4j atomically** with DynamoDB—distributed workflows require explicit sources of truth.
 
-### 14.4. Kết quả partial và double charge
+### 14.4. Partial Outcomes and Double Charges
 
-Khi `BatchWriteItem` trả UnprocessedItems, các writes đã xử lý **có thể đã tiêu thụ capacity**. Gửi lại mọi request như mới có thể tăng chi phí, ghi đè items, tạo stream events hoặc nhân side effects downstream. Đối với counter/increment hoặc giao dịch có điều kiện, dùng API/phương pháp khác phù hợp để bảo vệ idempotency.
+When `BatchWriteItem` returns `UnprocessedItems`, already-processed writes **consumed capacity**. Re-sending everything duplicates cost, overwrites concurrent updates, refires stream events, and doubles downstream side effects. For counters, increments, or conditional state changes, use APIs/patterns protecting idempotency.
 
-Trong một import, phải đo **logical items thực sự đã ghi thành công**, không chỉ số batch method calls. Batch APIs giảm round-trip ứng dụng nhưng không bãi bỏ giới hạn partition throughput hoặc unit billing.
+Measure **logical items confirmed written**, not just batch call counts. Batch APIs cut HTTP round-trips without bypassing partition throughput ceilings or unit billing.
 
-## 15. Java AWS SDK 2.x: cấu hình client và đọc có kiểm soát
+## 15. Java AWS SDK 2.x: Client Setup and Bounded Reads
 
-Ví dụ dưới đây dùng **AWS SDK for Java 2.x** theo package `software.amazon.awssdk.*` và Java 17+. Tên bảng/Region là thông số cấu hình, không hardcode access key trong source.
+Examples use **AWS SDK for Java 2.x** (`software.amazon.awssdk.*`) on Java 17+. Externalize table names and Regions in config; never hardcode access keys in source.
 
-### 15.1. Tạo DynamoDbClient một lần
+### 15.1. Create `DynamoDbClient` Once
 
 ```java
 import software.amazon.awssdk.regions.Region;
@@ -937,13 +937,13 @@ public final class DynamoClientFactory {
 }
 ```
 
-SDK dùng **default credentials provider chain** nếu không cấu hình provider khác. Trên production, nên dùng IAM role/identity được cấp quyền tối thiểu, TLS, endpoint đúng Region, và secret/role management của môi trường. Không commit AWS access key/secret key trong `application.yml` hoặc code.
+The SDK uses the **default credentials provider chain** when none is passed. In production, use least-privilege IAM roles/identities, TLS, Region-matched endpoints, and environment secret management. Never commit AWS access keys/secrets in `application.yml` or source.
 
-`DynamoDbClient` dùng lại cho nhiều requests; quản lý vòng đời để `close()` khi ứng dụng dừng. Không tạo client mới cho từng item trong vòng lặp 100.000 writes.
+Reuse `DynamoDbClient` across requests and close it on shutdown. Never instantiate a new client per item inside a 100,000-write loop.
 
-### 15.2. Query nhiều trang, chỉ khi còn LastEvaluatedKey
+### 15.2. Paginating Queries Only While `LastEvaluatedKey` Remains
 
-Giả sử table `UserEvents` có primary key `PK` (String) và `SK` (String). Java:
+Assuming `UserEvents` has String `PK` and `SK`:
 
 ```java
 import java.util.ArrayList;
@@ -1001,7 +1001,7 @@ final class UserEventReader {
             if (response.consumedCapacity() != null) {
                 double units =
                     response.consumedCapacity().capacityUnits();
-                // Gửi units tới metrics có cardinality thấp.
+                // Emit units to low-cardinality metrics.
                 recordReadUnits(units);
             }
 
@@ -1014,24 +1014,24 @@ final class UserEventReader {
     }
 
     private void recordReadUnits(double units) {
-        // Minh họa điểm chèn metrics; triển khai theo hệ thống thật.
+        // Illustrative metrics hook; implement per monitoring stack.
     }
 }
 ```
 
-Những điều quan trọng:
+Key takeaways:
 
-- Query có **equality PK** và điều kiện `begins_with(SK, prefix)`; không Scan toàn bảng.
-- `limit(100)` là giới hạn items evaluated per page, **không phải đảm bảo trả đúng 100 kết quả cuối**.
-- Trả về hết `maxPages` có thể là **kết quả chưa đầy đủ**; một API thật nên trả cả cursor/trạng thái `hasMore` thay vì giả định danh sách đã đủ.
-- Tên `PK`/`SK` được alias bằng `ExpressionAttributeNames`; values truyền bằng `AttributeValue` thay vì nối raw input vào expression.
-- `ReturnConsumedCapacity.TOTAL` giúp kiểm chứng capacity trên response; không nên log raw event payload hoặc high-cardinality PK.
-- `consistentRead(false)` phù hợp read eventual theo yêu cầu minh họa; không đổi sang strong mà không xem access pattern, cost và trường hợp dùng GSI.
-- Code gom tất cả items vào list **chỉ phù hợp khi page budget/response có giới hạn nhỏ**. Với exports lớn, streaming/paginator/iterator có backpressure và checkpoint sẽ an toàn hơn.
+- Query uses **PK equality** and `begins_with(SK, prefix)`—never a full-table Scan.
+- `limit(100)` caps evaluated items per page, **not guaranteeing 100 final items**.
+- Hitting `maxPages` may return **incomplete data**; real APIs should expose a cursor or `hasMore` flag instead of pretending the list is complete.
+- `PK`/`SK` are aliased via `ExpressionAttributeNames`; values pass through `AttributeValue` rather than raw string concatenation.
+- `ReturnConsumedCapacity.TOTAL` monitors per-call cost; avoid logging raw event payloads or high-cardinality PKs.
+- `consistentRead(false)` requests eventual reads as illustrated; do not flip to strong without weighing access patterns, cost, and GSI constraints.
+- Collecting all items in a list **fits only small bounded page budgets**. Large exports need streaming/paginators/iterators with backpressure and checkpoints.
 
-### 15.3. GetItem strong consistency khi cần
+### 15.3. Strongly Consistent `GetItem` When Needed
 
-Một item theo đúng key:
+Single item by exact key:
 
 ```java
 import java.util.Map;
@@ -1051,29 +1051,29 @@ GetItemResponse read = dynamo.getItem(
         .build());
 
 if (!read.item().isEmpty()) {
-    // Có item. Kiểm tra authorization và schema trước khi dùng.
+    // Item present. Enforce authorization and schema checks before use.
 }
 ```
 
-`consistentRead(true)` dùng trên **base table** có semantics strong read của DynamoDB trong phạm vi được hỗ trợ; không sử dụng tùy tiện với GSI. Strong read không tự tạo transaction giữa DynamoDB và Redis/MongoDB.
+`consistentRead(true)` on a **base table** provides DynamoDB strong-read semantics within supported scope; never enable it carelessly on GSIs. Strong reads never create cross-store transactions between DynamoDB and Redis/MongoDB.
 
-### 15.4. Không gọi Scan trong vòng lặp request HTTP
+### 15.4. Never Call `Scan` Inside HTTP Request Loops
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// KHÔNG làm trong endpoint nóng:
+// NEVER do this on a hot endpoint:
 // dynamo.scan(ScanRequest.builder()
 //     .tableName("Orders")
 //     .filterExpression("#s = :pending")
 //     .build());
 ```
 
-Nếu traffic cao, mỗi request có thể làm nhiều reads cho các items không được trả về, tăng read cost và gây throttling tới cả workload khác. Thay vì Scan, cần xây GSI/read model phục vụ chính access pattern, đồng thời đo index write amplification.
+Under high traffic, each request reads massive numbers of non-matching items, inflating read costs and throttling unrelated workloads. Build a GSI/read model serving the access pattern while accounting for index write amplification.
 
-## 16. Java: PutItem với TTL và cập nhật có điều kiện
+## 16. Java: `PutItem` with TTL and Conditional Updates
 
-### 16.1. Put item có expiresAt là Number epoch seconds
+### 16.1. Putting an Item with Epoch-Second Number `expiresAt`
 
 ```java
 import java.time.Duration;
@@ -1123,16 +1123,16 @@ final class SessionWriter {
 }
 ```
 
-Ở đây:
+Notes:
 
-- `expiresAt` có type DynamoDB Number, không phải String.
-- TTL table **phải đã bật** cho attribute `expiresAt` qua infrastructure/configuration; viết một field có tên đó **không tự kích hoạt TTL**.
-- Conditional Put bảo vệ tình huống key đã tồn tại; `ConditionalCheckFailedException` là outcome nghiệp vụ, không phải lỗi capacity.
-- Nếu TTL đã hết hạn nhưng item chưa được dọn, condition vẫn có thể từ chối tạo mới **vì item vẫn còn**. Cần định nghĩa chính sách reuse session ID, không xóa item cũ mù quáng.
-- `Instant.now()` được gọi trong method, nên lần retry có thể tạo `expiresAt` khác. Với yêu cầu **idempotent create**, nên tính `expiresAt` một lần ở command gốc và reuse cùng ID/payload/TTL qua retries.
-- Trong production, không log session ID/token raw và không coi DynamoDB TTL là cơ chế xác thực hết hạn đúng giờ.
+- `expiresAt` is a DynamoDB Number, not a String.
+- Table TTL **must be enabled** on `expiresAt` via infrastructure/config; writing that field alone **does not activate TTL**.
+- Conditional Put prevents overwriting existing keys; `ConditionalCheckFailedException` is a business outcome, not a capacity error.
+- If TTL has passed while the item awaits deletion, the condition still rejects re-creation **because the item remains stored**. Define a session-ID reuse policy instead of blindly overwriting old items.
+- Calling `Instant.now()` inside this method produces a different `expiresAt` on retries. For **idempotent creation**, compute `expiresAt` once on the original command and reuse the same ID/payload/TTL across retries.
+- In production, never log raw session IDs/tokens and never rely on DynamoDB TTL for exact-time expiration enforcement.
 
-### 16.2. Đọc Session và kiểm tra hạn dùng ở application
+### 16.2. Reading Sessions and Checking Expiration in Application Code
 
 ```java
 import java.time.Instant;
@@ -1161,7 +1161,7 @@ boolean sessionUsable(
     try {
         expiry = Long.parseLong(item.get("expiresAt").n());
     } catch (RuntimeException invalidSchema) {
-        return false; // Cần metric/cảnh báo dữ liệu sai schema.
+        return false; // Emit schema-mismatch metric/alert.
     }
     return expiry > Instant.now().getEpochSecond()
         && !"REVOKED".equals(
@@ -1171,11 +1171,11 @@ boolean sessionUsable(
 }
 ```
 
-Đoạn code minh họa **expiry logic**, không phải một hệ thống session authentication hoàn chỉnh. Trong production cần kiểm tra principal, token hash, revocation, quyền, clock source/skew và yêu cầu bảo mật. Khi có lỗi network, không mặc định `catch(Exception) { return true; }` vì đó là fail-open nghiêm trọng.
+This illustrates **expiry checks**, not a complete session authentication system. Production must check principals, token hashes, revocation, permissions, clock skew, and security rules. Never fail open (`catch(Exception) { return true; }`) on network errors.
 
-### 16.3. Atomic conditional update trên một item
+### 16.3. Atomic Conditional Update on One Item
 
-Một thao tác giảm tồn kho:
+Deducting stock:
 
 ```java
 import java.util.Map;
@@ -1222,11 +1222,11 @@ final class InventoryWriter {
 }
 ```
 
-Đây là **atomic conditional update cho một item**, không cho phép quantity xuống dưới số cần trừ khi dữ liệu type/validation đúng. Tuy nhiên **không idempotent khi retry không rõ outcome**: nếu giảm 2 đã thành công nhưng client timeout, gọi lại `reserve(sku, 2)` có thể giảm thêm 2 khi vẫn còn stock.
+This is a **single-item atomic conditional update**, preventing quantity from dropping below zero when types and inputs are validated. Still, it is **not idempotent under unknown-outcome retries**: if deducting 2 succeeded and the client timed out, calling `reserve(sku, 2)` again deducts 2 more whenever stock remains.
 
-Với nghiệp vụ đặt hàng quan trọng, cần operation ID và receipt hoặc transaction cập nhật stock+receipt trong phạm vi được DynamoDB hỗ trợ, xác minh semantics khi concurrent reservations và xử lý release/compensation. Không dùng một câu `UpdateItem` để tuyên bố có exactly-once của toàn order/payment workflow.
+For critical order flows, pair operation IDs and receipts or transactions updating stock+receipt within DynamoDB limits, testing concurrent reservations and release/compensation paths. Never claim one `UpdateItem` gives an entire order/payment workflow exactly-once execution.
 
-### 16.4. Lỗi condition khác lỗi throttling
+### 16.4. Condition Errors Differ from Throttling Errors
 
 ```java
 import software.amazon.awssdk.services.dynamodb.model
@@ -1234,20 +1234,20 @@ import software.amazon.awssdk.services.dynamodb.model
 
 try {
     long remaining = inventoryWriter.reserve("p-42", 2);
-    // Tiếp tục workflow theo remaining.
+    // Continue workflow using remaining stock.
 } catch (ConditionalCheckFailedException conflict) {
-    // Hết hàng, item không có hoặc condition không đạt.
-    // Không retry bằng exponential backoff như lỗi hạ tầng.
+    // Out of stock, missing item, or condition failed.
+    // Do not retry with exponential backoff like infrastructure errors.
 }
 ```
 
-Để phân biệt **item thiếu** và **stock không đủ**, có thể đọc lại tại thời điểm phù hợp hoặc thiết kế domain status riêng. Đừng rò rỉ chi tiết tồn kho/người dùng nếu caller không được phép.
+To distinguish **missing item** from **insufficient stock**, re-read when appropriate or model explicit domain statuses. Never leak inventory or user details to unauthorized callers.
 
-## 17. Java: xử lý throttling, kết quả không chắc chắn và BatchWriteItem
+## 17. Java: Handling Throttling, Uncertain Outcomes, and `BatchWriteItem`
 
-### 17.1. Phân loại lỗi trước khi retry
+### 17.1. Classifying Errors Before Retrying
 
-Một bộ phân loại minh họa (không thay toàn bộ SDK retry strategy):
+Illustrative classifier (does not replace full SDK retry strategies):
 
 ```java
 import software.amazon.awssdk.core.exception.SdkClientException;
@@ -1284,35 +1284,35 @@ final class DynamoWriteClassifier {
     static WriteOutcome classifyClientFailure(
             SdkClientException failure) {
         // Network timeout / connection reset:
-        // server có thể đã áp dụng write.
+        // server may have already applied the write.
         return WriteOutcome.UNKNOWN;
     }
 }
 ```
 
-Một service thật sẽ dùng exception types, error code, status và **throttling reasons** đã có trong phiên bản SDK/server, cũng như metrics/request IDs. Ví dụ trên không phân loại tất cả trường hợp (transaction cancellation, resource not found, schema mismatch, credential, item collection limits). Đặc biệt:
+Real services inspect full exception types, error codes, status codes, **throttling reasons** available in the SDK/server version, plus metrics and request IDs. The example omits several cases (transaction cancellations, resource not found, schema mismatches, credential errors, item collection limits). Specifically:
 
-- `UNKNOWN` **không có nghĩa thất bại chắc chắn**.
-- `THROTTLED` có thể retry **khi command idempotent hoặc có receipt**, với backoff/jitter, deadline và budget.
-- `CONDITION_FAILED` thường yêu cầu quyết định nghiệp vụ, không retry tự động.
-- `PERMANENT_FAILURE` cần logging/alert phù hợp; không “cứ 5xx là retry không giới hạn” hoặc bỏ qua lỗi.
+- `UNKNOWN` **never means definitive failure**.
+- `THROTTLED` can retry **when commands are idempotent or receipt-backed**, with jittered backoff, deadlines, and budgets.
+- `CONDITION_FAILED` typically calls for business decisions, not blind automatic retries.
+- `PERMANENT_FAILURE` needs proper logging/alerting; never "retry every 5xx infinitely" or swallow errors.
 
-### 17.2. AWS SDK đã có retry mechanism
+### 17.2. AWS SDK Built-In Retries
 
-AWS SDK v2 hỗ trợ các retry strategies/modes (như standard/adaptive tùy version và configuration). Không tự viết một retry loop không giới hạn **bên trên SDK retries** cho mọi method. Nếu ứng dụng thêm retry ngoài SDK:
+AWS SDK v2 supports retry strategies/modes (standard/adaptive per version and config). Never blindly wrap unbounded retry loops **on top of SDK retries** for every method. When adding application retries outside the SDK:
 
-1. Xác định tổng số attempts thực tế và overall request deadline.
-2. Có backoff, jitter, concurrency/bulkhead control.
-3. Phân loại **idempotent vs non-idempotent operations**.
-4. Không tạo business ID mới khi thử lại.
-5. Có circuit breaker/bounded queue khi DynamoDB đang quá tải.
-6. Cập nhật metric mỗi lần retry và mỗi outcome chưa xác định.
+1. Compute true total attempts and overall request deadline.
+2. Apply backoff, jitter, and concurrency/bulkhead limits.
+3. Separate **idempotent vs non-idempotent operations**.
+4. Never generate fresh business IDs on retries.
+5. Add circuit breakers/bounded queues when DynamoDB degrades.
+6. Emit metrics per retry and per unknown outcome.
 
-SDK giúp xử lý tạm thời ở tầng request nhưng **không biết business side effects** của một workflow. Retry một `ADD count :one` có thể nhân tác dụng nếu ACK thất lạc; không có cấu hình SDK nào biến nó thành phép đúng một lần theo nghĩa nghiệp vụ.
+The SDK handles transient transport/request retries without understanding **business side effects**. Retrying `ADD count :one` can double-increment on a lost ACK; no SDK setting turns it into a business-level once-only operation.
 
-### 17.3. BatchWriteItem và UnprocessedItems: ví dụ Java
+### 17.3. `BatchWriteItem` and `UnprocessedItems`: Java Example
 
-Một batch có tối đa 25 write requests. Ở đây danh sách đầu vào đã được giới hạn <=25 items, mỗi item có business key ổn định và không có condition:
+A batch holds at most 25 write requests. Here the input is capped at `<=25` items with stable business keys and no conditions:
 
 ```java
 import java.util.ArrayList;
@@ -1362,7 +1362,7 @@ final class SmallBatchWriter {
 
             pending = response.unprocessedItems();
             if (pending == null || pending.isEmpty()) {
-                return Map.of(); // Tất cả đã được xử lý.
+                return Map.of(); // All items processed.
             }
 
             if (attempt == maxRetries) {
@@ -1371,107 +1371,107 @@ final class SmallBatchWriter {
             long capMillis = Math.min(2000L, 100L << attempt);
             long delay = ThreadLocalRandom.current()
                 .nextLong(capMillis + 1);
-            Thread.sleep(delay); // Demo synchronous job; không block event loop.
+            Thread.sleep(delay); // Sync job demo; never block event loops.
         }
-        return pending; // Caller phải persist/requeue, không bỏ qua.
+        return pending; // Caller must persist/requeue, never ignore.
     }
 }
 ```
 
-**Ràng buộc quan trọng:**
+**Important caveats:**
 
-- Bài tập chỉ minh họa **UnprocessedItems** khi DynamoDB trả về response bình thường. Nếu SDK ném exception toàn request, phải xử lý **unknown outcome** của writes có thể đã được áp dụng, không tự kết luận tất cả chưa ghi.
-- Các items trong một BatchWriteItem phải tuân thủ giới hạn request/item và các giới hạn khác (ví dụ không ghi trùng khóa theo các điều kiện API). Input validation phải có trước.
-- Bảng có thể bị throttling bởi GSI dù base WCU còn dư.
-- Lệnh PutItem là write có thể overwrite item; nếu business cần “create if not exists”, BatchWriteItem **không hỗ trợ condition** như PutItem riêng.
-- Phải dùng IDs ổn định/đảm bảo side effects phù hợp trước retry; response `UnprocessedItems` xác định những requests chưa xử lý trong phản hồi đó.
-- Một importer async/production nên có **queue/ledger bền vững**, rate limit và scheduler; phương thức sleep blocking là minh họa đơn giản cho một batch job, không phải mẫu hiệu năng tối ưu.
+- This only demonstrates **`UnprocessedItems`** when DynamoDB returns a normal response. If the SDK throws an exception for the whole request, handle **unknown outcomes** of writes that may have landed—never assume none applied.
+- Items in `BatchWriteItem` must obey request/item size and API rules (no duplicate keys per API restrictions). Validate inputs upfront.
+- Tables can throttle via GSIs even with spare base WCU.
+- `PutRequest` can overwrite existing items; when business rules need "create if absent", `BatchWriteItem` **lacks conditions** unlike standalone `PutItem`.
+- Ensure stable IDs and safe side effects prior to retries; `UnprocessedItems` lists unexecuted requests from that response.
+- Production async importers need **durable queues/ledgers**, rate limits, and schedulers; blocking sleep suits simple batch demos rather than high-performance async pipelines.
 
-### 17.4. Một SDK call thất bại khác với một item thất bại
+### 17.4. An SDK Call Failure Differs from an Item Failure
 
-Với BatchWriteItem:
+With `BatchWriteItem`:
 
 ```text
-Case A: SDK trả response, UnprocessedItems chứa 4 writes.
-  -> 21 writes còn lại có thể đã được xử lý.
-  -> Retry đúng 4 requests còn lại với backoff.
+Case A: SDK returns response, UnprocessedItems holds 4 writes.
+  -> The other 21 writes may already have applied.
+  -> Retry only the remaining 4 requests with backoff.
 
-Case B: Client timeout trước khi nhận response.
-  -> Không biết server đã xử lý 0, vài hay tất cả writes.
-  -> Phải đối chiếu business keys/idempotency trước khi retry có side effect.
+Case B: Client times out before receiving a response.
+  -> Unknown whether the server processed 0, some, or all writes.
+  -> Reconcile business keys/idempotency before retrying side effects.
 
-Case C: ValidationException vì request vượt giới hạn.
-  -> Sửa request/chia batch; không tăng retries.
+Case C: ValidationException because request exceeded limits.
+  -> Fix request/chunking; do not increase retries.
 ```
 
-Không dùng số thành công “response API returned” làm số logical records thành công khi chưa kiểm tra `UnprocessedItems`.
+Never count "API call returned" as all logical records written without checking `UnprocessedItems`.
 
-### 17.5. Async client và backpressure
+### 17.5. Async Clients and Backpressure
 
-Trong hệ high throughput, có thể dùng `DynamoDbAsyncClient` hoặc AWS SDK enhanced async client, kết hợp bounded in-flight operations thay vì tạo vô hạn futures:
+For high throughput, use `DynamoDbAsyncClient` or Enhanced Async Client with bounded in-flight operations rather than spawning infinite futures:
 
 ```text
-Kafka / source of events
+Kafka / event source
     -> bounded buffer
     -> max N DynamoDB requests in flight
     -> collect response + consumed capacity
     -> classify processed / throttled / unknown
-    -> checkpoint source when recoverable
+    -> checkpoint source once recoverable
 ```
 
-Nếu `N` quá lớn, có thể gây network saturation, tăng SDK retries, chi phí cao hơn và throttle liên tục. Một adaptive concurrency controller có thể giảm N khi error rate/latency tăng; tăng lại từ từ sau khi quan sát ổn định.
+If `N` is too large, network saturation, SDK retries, cost, and sustained throttling spike. An adaptive concurrency controller lowers `N` as error rates/latency climb and gently ramps back up once stable.
 
-Đừng checkpoint nguồn như “đã ghi” ngay lúc gửi `CompletableFuture`; phải đợi confirmed success hoặc bảo đảm có durable retry/compensation path.
+Never checkpoint the source as "written" upon firing a `CompletableFuture`; wait for confirmed success or a durable retry/compensation guarantee.
 
-## 18. Chi phí thực tế: unit billing chỉ là một phần
+## 18. Real-World Cost: Unit Billing Is Only One Component
 
-Một báo cáo phí DynamoDB thường cần ít nhất các thành phần sau:
+A DynamoDB cost breakdown usually includes at least:
 
-| Nhóm phí | Nguồn chi phí | Cách giảm khi phù hợp |
+| Cost Category | Driver | Optimization When Appropriate |
 |---|---|---|
-| Base table reads | GetItem/Query/Scan, strong/eventual/transaction | Chọn key đúng, cache có kiểm soát, tránh Scan/filter cost |
-| Base table writes | Put/Update/Delete, item size, transactional writes | Giảm item size, tách field nóng, tránh update không cần |
-| GSI reads/writes/storage | Query index, maintaining projected index entries | Index chọn lọc, projection gọn, tránh GSI nóng |
-| Base table storage | Bytes được lưu theo thời gian | Retention policy, TTL và archival; nhớ TTL xóa bất đồng bộ |
-| Backups/PITR/on-demand restore | Chính sách backup/khôi phục | Định nghĩa RPO/RTO phù hợp, không tắt bảo vệ chỉ để giảm bill |
-| DynamoDB Streams/change data capture | Kích hoạt stream, đọc/consumer, tích hợp | Chỉ bật tính năng cần thiết, consumer batch/idempotent |
-| Global Tables | Replicated write, storage ở nhiều Regions, cross-region behavior | Chỉ replicate theo SLA, xét TTL replicated deletes |
-| Export/import/ETL | Export, backups, data movement và dịch vụ liên quan | Chọn cơ chế dữ liệu khối lượng lớn, tránh Scan production |
-| Network và services ngoài DynamoDB | Cross-region transfers, Lambda, queues, logs | Đặt workload gần dữ liệu, giảm retries/log payload |
+| Base table reads | `GetItem`/`Query`/`Scan`, strong/eventual/transactions | Right keys, controlled caching, avoid Scan/filter waste |
+| Base table writes | `Put`/`Update`/`Delete`, item sizes, transactional writes | Shrink items, split hot fields, skip redundant updates |
+| GSI reads/writes/storage | Index queries, maintaining projected index entries | Selective indexes, lean projections, avoid hot GSIs |
+| Base table storage | Stored bytes over time | Retention policies, TTL, archival (remember TTL lag) |
+| Backups/PITR/on-demand restores | Backup/recovery policies | Match RPO/RTO; never drop protection blindly for savings |
+| DynamoDB Streams / CDC | Stream enabled, reader/consumer load, integrations | Enable only needed streams, batch/idempotent consumers |
+| Global Tables | Replicated writes, multi-Region storage, cross-Region traffic | Replicate per SLA; watch replicated TTL deletes |
+| Export/import/ETL | Exports, backups, data movement, related services | Use bulk export mechanisms instead of production Scans |
+| Network and external services | Cross-Region transfers, Lambda, queues, logs | Co-locate workloads, trim retries and verbose logs |
 
-Các dòng có thể phát sinh hay không phụ thuộc tính năng/Region/pricing. **Không giả định mọi loại phí luôn có mặt**, cũng không bỏ qua phí chỉ vì công thức RCU/WCU đã được tính.
+Whether each line item applies depends on enabled features, Region, and pricing models. **Never assume every charge always applies**, nor ignore auxiliary costs just because RCU/WCU math was done.
 
-### 18.1. Một index “tiện” có thể đắt hơn dữ liệu gốc
+### 18.1. One "Convenient" Index Can Cost More Than the Base Data
 
-Ví dụ:
+Example:
 
 ```text
-Base table mỗi write = 1 KB -> khoảng 1 WCU.
-Hai GSI projected entries, mỗi entry >1 KB và <=2 KB.
-Nếu cùng write làm cập nhật cả hai index:
-    GSI1: có thể khoảng 2 WCUs
-    GSI2: có thể khoảng 2 WCUs
-Tổng work: table 1 + GSI 2 + GSI 2 = khoảng 5 WCUs.
+Base table per write = 1 KB -> ~1 WCU.
+Two GSIs with projected entries >1 KB and <=2 KB each.
+If one write updates both indexes:
+    GSI1: ~2 WCUs
+    GSI2: ~2 WCUs
+Total work: table 1 + GSI 2 + GSI 2 = ~5 WCUs.
 ```
 
-Đây chỉ là **một ví dụ write amplification**, chưa xét thay key index, deletes, transactions hoặc version cụ thể. Nó minh họa vì sao một product item nhỏ nhưng duy trì nhiều GSIs có thể có chi phí ghi lớn hơn một bảng không index phụ.
+This is purely **a write-amplification illustration**, omitting index-key moves, deletes, transactions, or version specifics. It shows why a small product item carrying several GSIs costs far more to write than an unindexed table.
 
-Nếu GSI entries nhỏ hơn khi projection chọn lọc, mức phí có thể giảm. Nhưng bỏ field cần thiết có thể tăng base table lookups khi đọc; phải tính **toàn bộ workload**, không chỉ riêng writes.
+Leaner GSI projections shrink write costs, yet omitting needed fields increases base-table read lookups; model **the entire workload**, not writes alone.
 
-### 18.2. TTL tiết kiệm storage trễ, không làm Query miễn phí
+### 18.2. TTL Saves Storage Late and Never Makes Queries Free
 
-Giả sử 10 triệu sessions đã hết hạn trong ngày:
+Suppose 10 million sessions expire in a day:
 
-- TTL có thể dọn dần; storage của items chưa bị xóa vẫn tồn tại trong giai đoạn chờ.
-- Query/Scan trên dữ liệu đang chờ dọn vẫn có thể tiêu thụ RCUs.
-- TTL delete tại source Region có pricing đặc thù, nhưng GSI/Streams/Global Tables/downstream workload vẫn phải được xét.
-- Nếu business cần cleanup tức thì, explicit deletes có thể phát sinh WCU và vận hành chi phí khác.
+- TTL cleans up gradually; unpurged items still occupy storage while waiting.
+- `Query`/`Scan` reading expired-but-unpurged items still consumes RCUs.
+- Source-Region TTL deletes follow specific pricing rules, yet GSI, Streams, Global Tables, and downstream effects still matter.
+- If business logic requires immediate cleanup, explicit deletes consume WCUs and operational work.
 
-Không dự toán “expiresAt = 00:00” nghĩa là “storage giảm chính xác lúc 00:00”. Hãy đo `TimeToLiveDeletedItemCount`/item count/storage metrics và retention behavior thật.
+Never budget assuming "`expiresAt = 00:00` means storage drops at `00:00`". Measure `TimeToLiveDeletedItemCount`, item counts, storage trends, and real retention lag.
 
-### 18.3. Chọn cache Redis có kinh tế hơn không?
+### 18.3. Is a Redis Cache More Economical?
 
-Với một Product item được đọc rất nhiều lần nhưng ít đổi, Redis có thể giảm số DynamoDB reads:
+For a heavily read, rarely updated Product item, Redis can cut DynamoDB reads:
 
 ```text
 Client -> API -> Redis cache
@@ -1480,295 +1480,295 @@ Client -> API -> Redis cache
                DynamoDB
 ```
 
-Tuy nhiên, cache không miễn phí:
+Yet caches are not free:
 
-- Redis memory, network, persistence/replication và vận hành.
-- Cache miss/stampede sau restart.
-- Invalidation race làm stale data.
-- TTL cache không thay consistency khi order/payment đòi giá trị hiện tại.
-- Nếu tỉ lệ cache hit thấp hoặc data nhỏ, thêm cache có thể tăng tổng chi phí/hệ thống.
+- Redis memory, networking, persistence/replication, and ops.
+- Cold misses and stampedes after restarts.
+- Invalidation races serving stale data.
+- Cache TTL cannot replace strong consistency where orders/payments require current values.
+- Low hit ratios or tiny payloads can make caching costlier overall.
 
-Quyết định dùng Redis phải so sánh **DynamoDB read units tiết kiệm được** với **chi phí cache và độ phức tạp nhất quán**. Với dữ liệu mang tính quyết định như tồn kho đặt hàng, vẫn cần conditional write hoặc source-of-truth check ở DynamoDB.
+Compare **saved DynamoDB read units** against **cache cost and consistency complexity**. For authoritative decisions like order inventory, still enforce conditional writes or source-of-truth checks in DynamoDB.
 
-### 18.4. So sánh DynamoDB với MongoDB, Cassandra và Neo4j
+### 18.4. Comparing DynamoDB with MongoDB, Cassandra, and Neo4j
 
-| Access pattern | DynamoDB phù hợp khi | Kho khác có thể phù hợp hơn khi |
+| Access Pattern | DynamoDB Fits When | Another Store May Fit Better When |
 |---|---|---|
-| Lookup/key-range theo PK/SK | Key pattern và distribution rõ, managed scaling mong muốn | MongoDB khi cần filter/ad-hoc queries đa thuộc tính |
-| Event timeline khối lượng lớn | Item collection được bucket/shard, retention và query theo key | Cassandra khi yêu cầu partition/clustering/throughput tùy hạ tầng |
-| Cache key-value latency thấp | Có thể dùng DynamoDB làm store bền vững | Redis khi workload chủ yếu là cache/tạm thời, data structure/TTL cụ thể |
-| Relationship 2–5 hop, shortest path | Chỉ với read model rất cụ thể và quy mô được tính trước | Neo4j phù hợp cho traversal/graph query |
-| Multi-record transactions | Trong phạm vi TransactWriteItems được hỗ trợ | MongoDB/JPA SQL hoặc thiết kế khác khi transactional joins/ràng buộc phức tạp |
+| Lookup/key-range by PK/SK | Clear key patterns/distribution and managed scaling desired | MongoDB for ad-hoc multi-attribute filters/queries |
+| High-volume event timelines | Bucketed/sharded item collections with key-based retention/queries | Cassandra when custom partition/clustering/infrastructure tuning is needed |
+| Low-latency key-value cache | DynamoDB works as durable backing store | Redis for ephemeral caching, specialized structures, and tight TTLs |
+| 2–5 hop relationships, shortest path | Only for highly specific pre-computed read models | Neo4j for general graph traversals |
+| Multi-record transactions | Within `TransactWriteItems` boundaries | MongoDB/JPA SQL when complex joins or multi-record constraints dominate |
 
-DynamoDB không phải “Cassandra có API khác” hay “Redis bền vững hơn”. Nó có **mô hình capacity, indexing, consistency, managed scaling và pricing** riêng. Chọn theo yêu cầu truy cập thực tế, không theo việc SDK Java có sẵn.
+DynamoDB is neither "Cassandra with a different API" nor "durable Redis". It has its own **capacity, indexing, consistency, managed scaling, and pricing model**. Choose by real access needs rather than SDK availability.
 
-## 19. Observability: đo đúng resource, units và nguyên nhân
+## 19. Observability: Measuring Resources, Units, and Root Causes
 
-Muốn xác định “tại sao DynamoDB tốn tiền” hoặc “vì sao Java bị throttling”, cần nhìn **hai lớp dữ liệu đồng thời**:
+To diagnose "why is DynamoDB expensive?" or "why is Java throttling?", inspect **both layers simultaneously**:
 
-- **Client/application:** operation, table/index, estimated/consumed capacity, latency, retry count, status/error code, in-flight operations, queue backlog, distribution của logical PKs.
-- **DynamoDB/CloudWatch:** table/GSI read/write consumed capacity, provisioned capacity (nếu có), throttled requests/events, successful request latency, service/system errors, item count/storage, TTL deletions và các metrics theo tính năng.
+- **Client/application:** operation, table/index, estimated/consumed capacity, latency, retry counts, status/error codes, in-flight ops, queue backlogs, logical PK distribution.
+- **DynamoDB/CloudWatch:** table/GSI consumed read/write capacity, provisioned capacity (if any), throttled requests/events, successful request latency, service/system errors, item counts/storage, TTL deletions, and feature metrics.
 
-### 19.1. Bộ dashboard tối thiểu
+### 19.1. Minimum Dashboard Panels
 
-| Dashboard panel | Metrics/câu hỏi |
+| Dashboard Panel | Metrics / Questions |
 |---|---|
-| Throughput theo table và GSI | ConsumedReadCapacityUnits, ConsumedWriteCapacityUnits, requests/s |
-| Throttling | Read/Write throttling theo resource, reason; có tăng cùng retry rate? |
-| Provisioned vs consumed | Có saturate WCU/RCU của table/GSI không? Auto scaling có đủ nhanh? |
-| On-demand max/warm settings | Có gặp configured max, account limit hay spike lớn không? |
-| Latency | DynamoDB service latency, Java end-to-end p50/p95/p99 và SDK attempts |
-| Hot keys | Top key families/keys theo throughput qua sampling/Contributor Insights khi phù hợp |
-| GSI replication/write pressure | GSI có key skew, throttling hoặc write amplification? |
-| TTL | Item hết hạn/TTL deletions, tồn đọng retention, storage trend |
-| Cost | Read/write request units hoặc provisioned capacity-hours, storage, index, global tables |
-| Backlog | Queue age, retry queue, pending UnprocessedItems và checkpoint lag |
+| Throughput by table & GSI | `ConsumedReadCapacityUnits`, `ConsumedWriteCapacityUnits`, requests/s |
+| Throttling | Read/Write throttling by resource and reason; correlates with retry rate? |
+| Provisioned vs consumed | Saturating table/GSI WCU/RCU? Auto scaling fast enough? |
+| On-demand max/warm settings | Hitting configured caps, account limits, or steep bursts? |
+| Latency | DynamoDB service latency, Java end-to-end p50/p95/p99, SDK attempts |
+| Hot keys | Top key families/keys via safe sampling / Contributor Insights where appropriate |
+| GSI replication/write pressure | Key skew, throttling, or write amplification on GSIs? |
+| TTL | Expired items / TTL deletions, retention backlog, storage trends |
+| Cost | Read/write request units or provisioned capacity-hours, storage, indexes, global tables |
+| Backlog | Queue age, retry queue, pending `UnprocessedItems`, checkpoint lag |
 
-Tên metric/đơn vị/dimension cần được kiểm tra theo CloudWatch/service của deployment đang dùng. Ví dụ `ConsumedReadCapacityUnits` có thể được xuất theo **tổng units trên interval**; khi vẽ “units per second”, phải chia cho chiều dài interval hoặc dùng statistic/rate phù hợp, không so trực tiếp tổng một phút với RCU/s.
+Verify exact metric names, units, and dimensions in your deployment's CloudWatch/monitoring setup. For example, `ConsumedReadCapacityUnits` is often emitted as **summed units over an interval**; to plot "units per second", divide by interval seconds or use the appropriate rate statistic instead of comparing 1-minute sums directly against RCU/s.
 
-### 19.2. ReturnConsumedCapacity giúp đo từng access pattern
+### 19.2. `ReturnConsumedCapacity` Measures Individual Access Patterns
 
-Trong các ví dụ Java, tùy API có thể đặt:
+In Java requests, set where supported:
 
 ```java
 .returnConsumedCapacity(ReturnConsumedCapacity.TOTAL)
 ```
 
-hoặc chọn mức báo cáo chi tiết hơn khi API hỗ trợ (ví dụ phân chia table và indexes). Điều này giúp đo Query theo key, consistency, item size và so với estimate. **Không bật logging raw payload/keys cho mọi request production** chỉ để gắn units với PII. Dùng operation name, table/index alias, kích thước item bin và metrics sampled phù hợp.
+or request finer breakdown (splitting table vs indexes) when supported. This validates Queries by key, consistency, and item size against estimates. **Never enable logging of raw payloads/keys on every production request** just to tie units to PII. Use operation names, table/index aliases, item-size buckets, and safe sampled metrics.
 
-### 19.3. Contributor Insights và quyền riêng tư
+### 19.3. Contributor Insights and Privacy
 
-Cơ chế phân tích các key/access patterns nóng có thể giúp nhận diện hot PK/KeyRange trong DynamoDB. Tuy nhiên, **giá trị key đôi khi chứa thông tin có thể định danh người dùng**. Khi cấu hình log/Contributor Insights/metric labels, cần đánh giá chính sách dữ liệu:
+Mechanisms analyzing hot keys/access patterns help pinpoint hot PKs and key ranges. However, **key values sometimes carry user-identifying info**. When configuring logs, Contributor Insights, or metric labels:
 
-- Tránh raw email, access token, session ID, số điện thoại trong key.
-- Không xuất mọi PK làm một label metrics dài hạn: cardinality cao và rủi ro riêng tư.
-- Nếu cần biết key nóng, dùng sampling, hash/alias có kiểm soát và phân quyền truy cập dashboard.
-- Đừng log full AWS credentials hoặc response item payload khi gặp throttling.
+- Avoid raw emails, access tokens, session IDs, or phone numbers inside keys.
+- Never emit every PK as a long-term metric label: high cardinality and privacy risk.
+- To spot hot keys, use controlled sampling, hashed/aliased tokens, and restricted dashboard access.
+- Never log AWS credentials or response payloads during throttling errors.
 
-### 19.4. Runbook: request bị throttled dù còn WCU
+### 19.4. Runbook: Requests Throttling Despite Remaining Table WCU
 
-Một quy trình:
+Checklist:
 
-1. **Xác nhận lỗi:** SDK exception/code, ThrottlingReason, operation, resource ARN, Region và thời điểm.
-2. **Xác định mode:** provisioned, on-demand, GSI riêng, configured max throughput/account quota.
-3. **Đối chiếu bảng/GSI:** consumed vs provisioned; có một GSI nóng không?
-4. **Kiểm tra phân bố PK:** một article/customer/status key có áp đảo write/read rate không?
-5. **Xem item size và GSI write amplification:** request count không đủ để ước lượng WCU.
-6. **Quan sát retries:** SDK/application có đang nhân tải do retry storm không?
-7. **Mitigate phù hợp:** giảm producer, queue/backpressure, tăng capacity/quota nếu đúng nguyên nhân, hoặc phân shard key.
-8. **Đánh giá nhất quán sau lỗi:** timeout/partial batches có thể đã áp dụng một phần; không retry side effect với ID mới.
-9. **Theo dõi phục hồi:** retry rate, queue lag, p99, consumed units, throttling events, correctness.
-10. **Post-incident:** cập nhật benchmark, alert threshold, key distribution test và runbook.
+1. **Confirm the error:** SDK exception/code, `ThrottlingReason`, operation, resource ARN, Region, and timestamp.
+2. **Check mode:** provisioned, on-demand, separate GSI limits, configured max throughput/account quotas.
+3. **Compare table vs GSI:** consumed vs provisioned; is a GSI running hot?
+4. **Inspect PK distribution:** does one article/customer/status key dominate read/write rates?
+5. **Inspect item sizes and GSI write amplification:** request counts alone understate WCUs.
+6. **Check retries:** are SDK/application retries amplifying load into a retry storm?
+7. **Mitigate cleanly:** throttle producers, buffer/backpressure, raise capacity/quotas on the true bottleneck, or shard keys.
+8. **Verify consistency post-error:** timeouts/partial batches may have partially applied; never retry side effects with fresh IDs.
+9. **Monitor recovery:** retry rate, queue lag, p99, consumed units, throttling events, and correctness.
+10. **Post-incident:** update benchmarks, alert thresholds, key-distribution tests, and runbooks.
 
-Không tăng table WCU trước khi xem GSI hoặc hot key; cũng không chuyển tất cả read sang eventual consistency nếu nghiệp vụ đòi strong read.
+Never raise table WCU before inspecting GSIs and hot keys; nor switch all reads to eventual consistency if business logic requires strong reads.
 
-### 19.5. Runbook: TTL không xóa item đúng giờ
+### 19.5. Runbook: TTL Not Deleting Items on Time
 
-Khi item có `expiresAt` trong quá khứ nhưng GetItem vẫn trả về:
+When items with past `expiresAt` still return from `GetItem`:
 
-1. Xác minh TTL **đã enabled** trên đúng table/attribute.
-2. Xác minh attribute là **Number epoch seconds**, không phải String hoặc milliseconds.
-3. Kiểm tra thời điểm expiration và clock consistency.
-4. Xác nhận application vẫn **lọc theo expiresAt** khi dùng dữ liệu.
-5. Theo dõi TTL deletion trend/latency và storage usage.
-6. Nếu cần revocation/hard delete, thực hiện quy trình xóa chủ động có quyền và xác nhận, không phụ thuộc TTL background.
-7. Nếu dùng Global Tables, xem replicated delete status/cost và nguồn read ở Region khác.
+1. Verify TTL **is enabled** on the exact table and attribute name.
+2. Verify the attribute is a **Number in epoch seconds**, not String or milliseconds.
+3. Verify expiration timestamps and clock consistency.
+4. Confirm the application still **filters by `expiresAt`** when reading data.
+5. Check TTL deletion trends/latency and storage metrics.
+6. If revocation/hard deletion is mandatory, execute an authorized active deletion workflow rather than waiting for background TTL.
+7. Under Global Tables, inspect replicated delete status/costs and cross-Region read sources.
 
-**Không bật một cron Scan toàn bộ bảng mỗi giây** để “chữa” TTL trễ; việc đó có thể gây thêm read cost/throttling. Nếu cần dọn nhanh, thiết kế bounded cleanup/read model dựa trên time key hoặc workflow khác.
+**Never schedule a table-wide `Scan` every second** to "fix" delayed TTL; that creates massive read cost and throttling. For fast cleanup, design bounded time-keyed cleanups or separate workflows.
 
-## 20. Kiểm thử và benchmark: đúng dữ liệu trước khi tối ưu chi phí
+## 20. Testing and Benchmarking: Correctness Before Cost Optimization
 
-### 20.1. Ma trận kiểm thử tính đúng
+### 20.1. Correctness Test Matrix
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 |---|---|
-| PutItem với một PK/SK hợp lệ | Đọc lại được item bằng đúng key |
-| Two writes dùng cùng logical event ID | Không tạo hai events nếu API quy định một event duy nhất |
-| Conditional Put trùng key | `ConditionalCheckFailedException` được phân loại thành conflict |
-| UpdateItem trừ stock không đủ | Không đưa quantity xuống âm |
-| UpdateItem đã thành công nhưng response timeout | Retry không trừ lần hai nếu business yêu cầu idempotency |
-| TTL expiresAt epoch seconds | Item được ứng dụng coi hết hạn đúng giờ |
-| TTL item còn lưu sau hạn | GetItem có thể thấy item; application vẫn từ chối session |
-| TTL attribute là String/milliseconds | Test phát hiện cấu hình/schema sai |
-| Query có FilterExpression loại hết items | Không cho rằng read cost bằng 0 |
-| Query trả 0 items nhưng có LastEvaluatedKey | Client tiếp tục/đưa cursor theo policy |
-| Query GSI ngay sau write | Không dựa vào strong read-after-write trên GSI |
-| BatchWriteItem trả UnprocessedItems | Retry đúng phần chưa xử lý, có giới hạn attempts |
-| BatchGetItem trả UnprocessedKeys | Không coi key đó là dữ liệu không tồn tại |
-| Global Tables TTL delete | Xác minh replicated deletion behavior và chi phí |
-| Table throughput đủ, GSI hot | Test nhận diện GSI throttling thay vì tăng table WCU mù |
-| Một PK hot và nhiều PK cold | Đo skew, hotspot và keyrange throttling |
+| `PutItem` with valid PK/SK | Item readable by exact key |
+| Two writes sharing logical event ID | No duplicate events when API specifies once-only |
+| Conditional Put duplicate key | `ConditionalCheckFailedException` classified as conflict |
+| `UpdateItem` deducting insufficient stock | Quantity never drops negative |
+| `UpdateItem` succeeded before timeout | Retries do not deduct twice when idempotency required |
+| TTL `expiresAt` epoch seconds | App treats item as expired on time |
+| TTL item lingering post-expiry | `GetItem` can return item; app still rejects expired session |
+| TTL attribute as String/milliseconds | Test catches misconfiguration/wrong schema |
+| `Query` with `FilterExpression` dropping all items | Never assumes read cost is 0 |
+| `Query` returns 0 items with `LastEvaluatedKey` | Client continues or returns cursor per policy |
+| `Query` GSI right after write | Does not rely on strong read-after-write on GSI |
+| `BatchWriteItem` returns `UnprocessedItems` | Retries only unprocessed subset within attempt cap |
+| `BatchGetItem` returns `UnprocessedKeys` | Never treats unread keys as non-existent |
+| Global Tables TTL delete | Verifies replicated deletion behavior and cost |
+| Sufficient table throughput, hot GSI | Test catches GSI throttling instead of blindly raising table WCU |
+| One hot PK + many cold PKs | Measures skew, hotspots, and key-range throttling |
 
-### 20.2. Ma trận benchmark throughput/cost
+### 20.2. Throughput/Cost Benchmark Matrix
 
-| Thử nghiệm | Thiết kế A | Thiết kế B | Chỉ số |
+| Test | Design A | Design B | Metrics |
 |---|---|---|---|
-| Event write nóng | Một PK cho bài viral | 16 PK shards theo event ID | Successful writes/s, throttling, p99, fan-out read cost |
-| Đọc profile | Strong GetItem | Eventual GetItem | Read units, latency, độ mới dữ liệu |
-| Cập nhật presence | Một item profile 12 KB | Item presence <1 KB | WCU per update, p99, TTL |
-| Query orders pending | Query tất cả rồi FilterExpression | Sparse GSI theo trạng thái | Read units, index write units, stale reads |
-| Import data | Scan rồi PutItem từng request | Backpressure + BatchWriteItem phù hợp | Units, success, unprocessed/retry rate |
-| Cache | DynamoDB trực tiếp | Redis read-through | Total cost, hit rate, miss storm, độ mới |
+| Hot event writes | Single PK for viral article | 16 PK shards by event ID | Successful writes/s, throttling, p99, fan-out read cost |
+| Profile reads | Strong `GetItem` | Eventual `GetItem` | Read units, latency, data freshness |
+| Presence updates | Single 12 KB profile item | Separate <1 KB presence item | WCU per update, p99, TTL |
+| Query pending orders | Query all + `FilterExpression` | Sparse GSI by status | Read units, index write units, stale reads |
+| Data import | Scan + individual `PutItem` | Backpressure + `BatchWriteItem` | Units, success, unprocessed/retry rate |
+| Caching | Direct DynamoDB | Redis read-through | Total cost, hit rate, miss storms, freshness |
 
-Đừng benchmark chỉ với phân bố key đều. Chạy cả **uniform distribution** và **Zipf/skewed distribution** (1–5% keys chiếm phần lớn reads/writes); hot key chính là vấn đề cần đánh giá.
+Never benchmark solely with uniform key distribution. Run both **uniform** and **Zipf/skewed distributions** (1–5% of keys taking most reads/writes); hot keys are the real stress test.
 
-### 20.3. Tạo workload có dữ liệu lệch
+### 20.3. Generating a Skewed Workload
 
-Ví dụ test:
+Test setup:
 
 ```text
 100,000 user keys
 1,000 article keys
-10 article keys chiếm 80% events
-  5-minute burst x5 write rate
-  writes 0.8 KB, 1.5 KB, 3 KB
-  reads eventual / strong
-  GSI projection KEYS_ONLY / INCLUDE
-  one-day TTL / seven-day TTL
+10 article keys receive 80% of events
+  5-minute x5 write-rate burst
+  0.8 KB, 1.5 KB, 3 KB writes
+  eventual / strong reads
+  KEYS_ONLY / INCLUDE GSI projections
+  1-day TTL / 7-day TTL
 ```
 
-Thử từng mode (provisioned với autoscaling, on-demand), cố định topology/Region/size assumptions và chạy đủ thời gian để nhận thấy scaling/retention behavior.
+Run across modes (provisioned with autoscaling, on-demand), fix topology/Region/size assumptions, and run long enough to observe scaling and retention behavior.
 
-Đo:
+Measure:
 
-- Logical writes/s và reads/s được xác nhận.
-- Requested/consumed capacity units theo table và GSI.
-- Throttled requests/errors, SDK retry count, end-to-end latency.
-- Memory/network/thread pressure của Java producer.
-- Hot key distribution, số shards và số Query fan-out khi đọc.
-- TTL item tồn tại sau expiry, deletion lag và storage trend.
-- Chi phí dự toán theo request units/capacity-hours và phí index/storage/phụ trợ.
+- Confirmed logical writes/s and reads/s.
+- Requested/consumed capacity units per table and GSI.
+- Throttled requests/errors, SDK retry counts, end-to-end latency.
+- Java producer memory/network/thread pressure.
+- Hot-key distribution, shard count, and read fan-out Query counts.
+- Post-expiry TTL item persistence, deletion lag, and storage trends.
+- Estimated cost across request units/capacity-hours, indexes, storage, and add-ons.
 
-### 20.4. Kiểm thử lỗi có kiểm soát
+### 20.4. Controlled Fault Testing
 
-Trong staging/test environment:
+In staging/test environments:
 
-1. Giới hạn capacity hoặc tạo hot key có kiểm soát để quan sát throttling và SDK retry/backoff.
-2. Cố tình có một GSI nóng để thấy base table writes bị ảnh hưởng.
-3. Tạo BatchWriteItem vượt throughput để kiểm tra UnprocessedItems; không bỏ sót records.
-4. Dùng proxy/fault injection mô phỏng response lost sau UpdateItem; xác minh idempotency/receipt.
-5. Ghi item TTL đã hết hạn, kiểm tra ứng dụng không tin vào TTL deletion synchronous.
-6. Query nhiều pages kèm FilterExpression; xác minh empty page vẫn giữ cursor.
-7. Benchmark strong vs eventual và giới hạn consistency đúng index type.
-8. Test global table replication nếu hệ thống thật sử dụng multi-Region; không mô phỏng bằng cách giả định hai bảng độc lập có cùng semantics.
+1. Cap capacity or drive a controlled hot key to observe throttling and SDK retries/backoff.
+2. Intentionally bottleneck a GSI to observe base-table write back-pressure.
+3. Exceed throughput on `BatchWriteItem` to test `UnprocessedItems` without losing records.
+4. Use a proxy/fault injection to drop the response after `UpdateItem` to test idempotency/receipts.
+5. Write expired TTL items and confirm the app does not trust synchronous TTL deletion.
+6. Paginate multi-page `FilterExpression` Queries to confirm empty pages keep cursors.
+7. Benchmark strong vs eventual reads and confirm index consistency boundaries.
+8. Test global-table replication when using multi-Region deployments rather than simulating with two independent tables.
 
-Không gây tải/giới hạn capacity và không thực hiện fault injection trực tiếp trên production khi chưa có kế hoạch, quyền vận hành và mức an toàn được phê duyệt.
+Never induce capacity limits, load bursts, or fault injection directly against production without approved plans, permissions, and safety controls.
 
-### 20.5. DynamoDB Local và mock không chứng minh mọi đặc tính dịch vụ
+### 20.5. DynamoDB Local and Mocks Do Not Prove Every Service Characteristic
 
-DynamoDB Local hoặc mock SDK có thể hữu ích để kiểm tra key schema, expression, serialization và logic đọc/ghi. Nhưng chúng **không mô phỏng đầy đủ**:
+DynamoDB Local and SDK mocks help verify key schemas, expressions, serialization, and read/write logic. Yet they **do not fully simulate**:
 
-- Physical partition placement, adaptive capacity và service throttling thực tế.
-- On-demand warm throughput/quotas và autoscaling CloudWatch.
-- TTL background deletion latency và Global Tables replication.
-- Bảng giá/charge theo Region và feature.
+- Physical partition placement, adaptive capacity, and real service throttling.
+- On-demand warm throughput/quotas and CloudWatch autoscaling.
+- TTL background deletion latency and Global Tables replication.
+- Regional and feature-specific billing/pricing.
 
-Vì vậy test cục bộ chỉ là một phần; những giả định về performance/cost cần được kiểm chứng trên **môi trường DynamoDB AWS được quản lý, an toàn và có chi phí kiểm soát**. Đừng phát biểu “DynamoDB không bao giờ throttles” chỉ vì DynamoDB Local xử lý được 10.000 writes ở laptop.
+Treat local tests as one layer; verify performance and cost assumptions in a **controlled, budgeted managed AWS DynamoDB test environment**. Never claim "DynamoDB never throttles" just because DynamoDB Local ran 10,000 writes on a laptop.
 
-## 21. Những nhầm lẫn thường gặp và cách sửa
+## 21. Common Misconceptions and Corrections
 
-| Nhầm lẫn/anti-pattern | Hệ quả | Cách sửa |
+| Misconception / Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| “Table có 20.000 WCU thì một PK có thể ghi 20.000 item/s” | Hot key/range vẫn throttled | Xem distribution, physical partition limits, shard/bucket PK |
-| “Sort key khác nhau nghĩa là mỗi write vào shard khác” | Cùng logical PK, vẫn có nguy cơ hot | Đưa shard vào PK, tính read fan-out |
-| “Adaptive capacity loại bỏ mọi hot key” | Singleton item vẫn có bottleneck | Thiết kế counter shards hoặc nguồn điều phối khác |
-| “On-demand throughput là vô hạn” | Spike, quota, configured maximum vẫn throttled | Hiểu scaling/warm throughput/quota và test burst |
-| “Provisioned auto scaling phản hồi tức thời” | Spike trước khi scale vẫn lỗi | Headroom, queue/backpressure, dự báo load |
-| “Throttling luôn do table WCU thấp” | Có thể do GSI, hot key, account quota | Đọc ThrottlingReason và metrics theo resource |
-| “GSI dùng capacity miễn phí của bảng” | Underestimate write/read/storage cost | Tính riêng GSI entry units và projection |
-| “GSI PK=status tốt vì query theo status” | Ít giá trị, hot index | Thêm tenant/time bucket/shard, sparse GSI có mục đích |
-| “ProjectionExpression chỉ lấy 2 fields nên đọc 2 bytes” | RCU vẫn dựa vào item/bytes được đọc | Dùng projection để giảm payload; tối ưu item/index structure |
-| “FilterExpression làm giảm read cost tuyến tính” | Query/Scan vẫn đọc dữ liệu rồi lọc | Thiết kế key/index theo access pattern |
-| “LIMIT 10 nghĩa là đã có 10 matches” | Item bị filter, page rỗng, cursor còn | Xử lý LastEvaluatedKey và page budget |
-| “Scan nhỏ vì API chỉ trả 20 items” | Scan vẫn đọc nhiều items | Query/Index, rate-limit backfill |
-| “Strong read áp dụng được cho GSI” | GSI là eventual consistency | Đọc base table bằng key/strong khi cần |
-| “TTL xóa đúng giây expiresAt” | Item còn tồn tại, có thể được query | Application kiểm tra expiresAt, không dựa TTL cho auth |
-| “TTL là String ISO hoặc epoch milliseconds” | DynamoDB TTL không xử lý đúng | Number epoch seconds, cấu hình attribute |
-| “TTL là hard-delete tức thì theo privacy request” | Deletion lag/replicas/backups | Explicit delete/workflow tuân thủ, validation |
-| “TTL miễn phí mọi nơi” | Replicated TTL deletes và dịch vụ phụ có phí | Xem Global Tables/Streams/storage/backup |
-| “Một 5 KB update chỉ đổi 10 bytes nên tính vài bytes WCU” | Giá write dựa item size, không chỉ diff | Tách hot field item hoặc read model |
-| “BatchWriteItem chỉ tốn 1 WCU cho cả batch” | Mỗi write vẫn tiêu thụ capacity | Tính units/item, GSI updates và retry |
-| “BatchWriteItem response OK nghĩa là mọi item đã được ghi” | UnprocessedItems bị bỏ qua | Retry đúng phần chưa xử lý, durable queue |
-| “BatchGetItem trả items theo thứ tự keys” | Mapping IDs sai | Ghép kết quả bằng primary key |
-| “Request timeout nghĩa là chưa ghi” | Non-idempotent ADD có thể bị lặp | Operation ID, receipt, đối chiếu trạng thái |
-| “ConditionalCheckFailed là lỗi throttling” | Retry loop làm tăng tải mà không giải quyết | Phân loại domain conflict và thông báo phù hợp |
-| “Mỗi retry tạo một eventId mới là bình thường” | Duplicate events, số liệu sai, tăng phí | Stable ID/fingerprint theo logical event |
-| “DynamoDB Local test được partition behavior AWS thật” | Bỏ sót hot key/scaling/TTL lag | Benchmark/test an toàn trên AWS |
+| "Table has 20,000 WCU so one PK can write 20,000 items/s." | Hot key/range still throttles | Inspect distribution, physical partition limits, shard/bucket PK |
+| "Different sort keys mean writes go to different shards." | Same logical PK still runs hot | Put shard in PK and account for read fan-out |
+| "Adaptive capacity removes all hot keys." | Singleton items still bottleneck | Use sharded counters or different coordination |
+| "On-demand throughput is infinite." | Spikes, quotas, and configured caps still throttle | Understand scaling/warm throughput/quotas and test bursts |
+| "Provisioned autoscaling reacts instantaneously." | Spikes fail before scaling catches up | Keep headroom, queues/backpressure, load forecasts |
+| "Throttling always means low table WCU." | Can stem from GSI, hot key, or account quota | Inspect `ThrottlingReason` and per-resource metrics |
+| "GSIs use table capacity for free." | Underestimates write/read/storage cost | Account separately for GSI entry units and projections |
+| "GSI PK=status is good because we query by status." | Low cardinality, hot index | Add tenant/time bucket/shard, or purpose-built sparse GSI |
+| "ProjectionExpression takes 2 fields so it reads 2 bytes." | RCUs still bill by read items/bytes | Use projections for payload reduction; optimize item/index layout |
+| "FilterExpression lowers read cost linearly." | Query/Scan still reads items before filtering | Design keys/indexes to match access patterns |
+| "LIMIT 10 means I'll get 10 matches." | Items filtered out, empty page, cursor remains | Handle `LastEvaluatedKey` and page budgets |
+| "Scan is small because the API returned 20 items." | Scan still read vast items | Use Query/Index, rate-limit backfills |
+| "Strong reads work on GSIs." | GSIs are eventual only | Read base table by key/strong when needed |
+| "TTL deletes on the exact `expiresAt` second." | Expired items linger and remain queryable | Check `expiresAt` in app; never trust TTL for auth |
+| "TTL uses ISO Strings or epoch milliseconds." | DynamoDB TTL ignores invalid formats | Number in epoch seconds, enabled on table |
+| "TTL is instant hard-delete for privacy requests." | Deletion lag across replicas/backups | Explicit delete/compliance workflows and validation |
+| "TTL is free everywhere." | Replicated TTL deletes and add-ons incur cost | Account for Global Tables/Streams/storage/backups |
+| "Updating 10 bytes in a 5 KB item costs 10 bytes of WCU." | Write cost tracks full item size, not diff size | Split hot fields into separate items or read models |
+| "BatchWriteItem costs 1 WCU for the whole batch." | Every write consumes capacity | Calculate units per item, GSI updates, and retries |
+| "BatchWriteItem HTTP OK means all items saved." | `UnprocessedItems` silently ignored | Retry only unprocessed subset, durable queues |
+| "BatchGetItem returns items in key order." | ID mapping breaks | Correlate results by primary key |
+| "Request timeout means nothing wrote." | Non-idempotent ADD can repeat | Operation IDs, receipts, state reconciliation |
+| "ConditionalCheckFailed is a throttling error." | Retry loops spike load needlessly | Classify as domain conflict and handle cleanly |
+| "Generating a new eventId per retry is fine." | Duplicate events, bad metrics, higher bills | Stable ID/fingerprint per logical event |
+| "DynamoDB Local proves real AWS partition behavior." | Misses hot keys, scaling, TTL lag | Safe benchmarks/tests on AWS |
 
-## 22. Bài tập thực hành
+## 22. Hands-on Exercises
 
-### Bài tập 1 — Tính RCU, WCU và lựa chọn consistency
+### Exercise 1 — Calculating RCU, WCU, and Choosing Consistency
 
-Một service đọc Product theo đầy đủ key:
+A service reads Products by full key:
 
 ```text
-15.000 GetItem/s, mỗi item 3 KB.
-2.000 PutItem/s, mỗi item 1,5 KB.
-500 UpdateItem/s, item size lớn hơn trước/sau = 3,1 KB.
+15,000 GetItem/s, each item 3 KB.
+2,000 PutItem/s, each item 1.5 KB.
+500 UpdateItem/s, larger pre/post item size = 3.1 KB.
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Tính provisioned capacity units trên **base table** nếu GetItem dùng strong consistency.
-2. Tính lại khi GetItem dùng eventual consistency.
-3. Tính WCU/s cho PutItem và UpdateItem; chú ý làm tròn 1 KB.
-4. Nếu thêm một GSI projected entry 1,2 KB cho mỗi write, hãy ước tính index write units của một trường hợp index update đơn giản, nêu điều kiện giới hạn của ước lượng.
-5. Giải thích tại sao tổng capacity tính được **không bảo đảm** chạy được nếu tất cả writes dồn một PK.
+1. Calculate **base-table** provisioned capacity units if GetItem uses strong consistency.
+2. Recalculate when GetItem uses eventual consistency.
+3. Calculate WCU/s for PutItem and UpdateItem; note 1 KB rounding.
+4. Adding a GSI whose projected entry is 1.2 KB per write, estimate index write units for a simple index update and state the estimate's assumptions.
+5. Explain why calculated aggregate capacity **does not guarantee** execution if all writes hit one PK.
 
-**Gợi ý kiểm tra:** GetItem 3 KB → 1 RCU strong hoặc 0,5 RCU eventual; PutItem 1,5 KB → 2 WCU; UpdateItem 3,1 KB → 4 WCU. Kiểm tra item size, mode và GSI behavior nếu so với metric thật.
+**Check hints:** 3 KB GetItem → 1 RCU strong or 0.5 RCU eventual; 1.5 KB PutItem → 2 WCU; 3.1 KB UpdateItem → 4 WCU. Check item size, mode, and GSI behavior against real metrics.
 
-### Bài tập 2 — Một bài viết viral
+### Exercise 2 — A Viral Article
 
-Bài `a-42` nhận 12.000 events/s, mỗi event 900 bytes. Ban đầu:
+Article `a-42` receives 12,000 events/s at 900 bytes each. Initially:
 
 ```text
 PK = ARTICLE#a-42
 SK = VIEW#<timestamp>#<eventId>
 ```
 
-Hãy:
+Tasks:
 
-1. Giải thích vì sao khác SK chưa bảo đảm phân tải ghi.
-2. Đề xuất key với day bucket và 16 shards.
-3. Viết hàm Java chọn shard ổn định theo eventId; bảo đảm retry cùng event không đổi shard.
-4. Thiết kế query trả 100 events mới nhất bằng fan-out + merge across shards.
-5. Đo thêm RCU, latency, số Query calls và cursor complexity.
-6. Xác định trường hợp 16 shards còn thiếu hoặc quá nhiều.
+1. Explain why distinct SKs do not distribute write load.
+2. Propose keys with daily buckets and 16 shards.
+3. Write a Java function picking a deterministic shard by `eventId`; ensure retries of the same event stay on the same shard.
+4. Design a query returning the 100 newest events via fan-out + merge across shards.
+5. Measure added RCUs, latency, Query count, and cursor complexity.
+6. Identify when 16 shards are too few or too many.
 
-### Bài tập 3 — Điều tra throttling
+### Exercise 3 — Investigating Throttling
 
-Giả định:
+Assumptions:
 
 ```text
 Table Provisioned WCU: 8,000
-Table Consumed WCU: 3,000 (trung bình trên 1 phút)
+Table Consumed WCU: 3,000 (1-minute average)
 GSI Provisioned WCU: 1,000
-GSI key status=PENDING có lượng update rất cao.
-Java logs: throttling errors tăng, retry attempts tăng.
+GSI key status=PENDING receives very high update rate.
+Java logs: throttling errors rising, retry attempts rising.
 ```
 
-1. Tại sao không nên kết luận “table chưa đầy nên DynamoDB lỗi”?
-2. Những bảng/index/keyrange metrics và ThrottlingReasons nào cần kiểm tra?
-3. Nêu cách giảm hot GSI key mà vẫn hỗ trợ query Pending orders.
-4. Thiết kế backpressure và capped retries ở producer.
-5. Chọn ba alerts để biết đã hồi phục.
-6. Thử A/B với index khác key và so write/read cost.
+1. Why should you not conclude "table isn't full so DynamoDB is broken"?
+2. Which table/index/key-range metrics and `ThrottlingReasons` should you inspect?
+3. Propose ways to relieve the hot GSI key while still supporting Pending order queries.
+4. Design producer backpressure and capped retries.
+5. Pick three alerts confirming recovery.
+6. A/B test an alternate index key and compare write/read cost.
 
-### Bài tập 4 — Session TTL và quyền truy cập
+### Exercise 4 — Session TTL and Access Control
 
-Một Session có TTL 30 phút:
+A Session has a 30-minute TTL:
 
-1. Viết Java dùng `Instant.now().plus(Duration.ofMinutes(30)).getEpochSecond()`.
-2. Lưu `expiresAt` là DynamoDB Number.
-3. Bật TTL attribute trong cấu hình table (theo môi trường thực hành).
-4. Sau thời điểm hết hạn, giả lập DynamoDB vẫn trả về item; application phải làm gì?
-5. So sánh FilterExpression với kiểm tra expiry ở application về độ đúng và cost.
-6. Nếu User revoke session ngay lập tức, vì sao không thể chỉ chờ background TTL delete?
-7. Nếu hệ dùng Global Tables, giải thích replica consistency và replicated TTL delete cost.
+1. Write Java using `Instant.now().plus(Duration.ofMinutes(30)).getEpochSecond()`.
+2. Store `expiresAt` as a DynamoDB Number.
+3. Enable the TTL attribute in table config (per lab environment).
+4. Past expiration, simulate DynamoDB still returning the item; what must the app do?
+5. Compare `FilterExpression` vs application-side expiry checks on correctness and cost.
+6. If a User revokes a session immediately, why can't you wait for background TTL deletion?
+7. With Global Tables, explain replica consistency and replicated TTL delete costs.
 
-### Bài tập 5 — Query với nhiều trang và FilterExpression
+### Exercise 5 — Multi-Page Queries and `FilterExpression`
 
-Bảng Orders có:
+Orders table:
 
 ```text
 PK = USER#u-42
@@ -1776,153 +1776,153 @@ SK = ORDER#<time>#<orderId>
 state = PENDING / PAID / CANCELLED
 ```
 
-Yêu cầu lấy 50 PENDING orders:
+Requirement: fetch 50 PENDING orders:
 
-1. Viết Query theo PK, có FilterExpression trên state.
-2. Chứng minh một page có thể trả 0 items nhưng LastEvaluatedKey vẫn còn.
-3. Viết Java loop phân trang với maxPages, deadline và cursor trả về client.
-4. Đo ConsumedCapacity; tại sao 50 returned items không thể dùng để suy 50 read units?
-5. Đề xuất GSI/sparse index cho Pending orders theo User+time; xét GSI eventual consistency.
-6. Kiểm tra index key không nóng khi có một tenant chứa phần lớn orders.
+1. Write a `Query` by PK with `FilterExpression` on state.
+2. Demonstrate a page returning 0 items while `LastEvaluatedKey` remains.
+3. Write a Java pagination loop with `maxPages`, deadline, and client cursor.
+4. Measure `ConsumedCapacity`; why can 50 returned items not imply 50 read units?
+5. Propose a GSI/sparse index for Pending orders by User+time, noting GSI eventual consistency.
+6. Verify index keys do not run hot when one tenant owns most orders.
 
-### Bài tập 6 — BatchWriteItem, retry và idempotency
+### Exercise 6 — `BatchWriteItem`, Retries, and Idempotency
 
-Nhập 2.000 audit events độc lập với event ID ổn định:
+Import 2,000 independent audit events with stable event IDs:
 
-1. Chia thành nhiều BatchWriteItem requests không quá 25 writes/request.
-2. Nếu một response có 7 UnprocessedItems, chỉ retry 7 items đó.
-3. Thiết kế exponential backoff + jitter, max attempts và retry queue bền vững.
-4. Nếu client timeout khi response chưa đến, giải thích unknown outcome và cách chống duplicate.
-5. Đối chiếu trạng thái cuối bằng event ID, không chỉ đếm number of batch calls.
-6. Đo WCU, GSI amplification và error rate dưới tải skewed.
+1. Split into `BatchWriteItem` requests of at most 25 writes/request.
+2. If a response returns 7 `UnprocessedItems`, retry only those 7 items.
+3. Design exponential backoff + jitter, max attempts, and a durable retry queue.
+4. If the client times out before receiving a response, explain unknown outcomes and duplicate prevention.
+5. Reconcile final state by event ID rather than counting batch calls.
+6. Measure WCU, GSI amplification, and error rates under skewed load.
 
-### Bài tập 7 — Inventory có điều kiện
+### Exercise 7 — Conditional Inventory
 
-Một SKU có quantity 10; hai HTTP requests đồng thời muốn trừ 8:
+An SKU has quantity 10; two concurrent HTTP requests try to deduct 8:
 
-1. Viết `UpdateItem` với `ConditionExpression quantity >= :amount`.
-2. Giải thích vì sao không thể cả hai cùng thành công nếu dùng một item/condition đúng.
-3. Khi điều kiện thất bại, trả domain conflict thay vì throttle retry.
-4. Khi request đầu timeout sau khi update thành công, tại sao retry trừ tiếp 8 có thể sai nếu số lượng sau update vẫn đủ?
-5. Thiết kế operation ID và `TransactWriteItems` cập nhật inventory + receipt trong phạm vi AWS hỗ trợ, cân nhắc client token.
-6. Nếu order chính được lưu MongoDB, xác định transaction boundary và outbox/saga cần thiết.
+1. Write `UpdateItem` with `ConditionExpression quantity >= :amount`.
+2. Explain why both cannot succeed with a valid single item and condition.
+3. When the condition fails, return domain conflict rather than throttle retries.
+4. When the first request times out after succeeding, why is retrying another deduction of 8 wrong if remaining stock still covers 8?
+5. Design an operation ID and `TransactWriteItems` updating inventory + receipt within AWS scope, evaluating client tokens.
+6. If authoritative orders live in MongoDB, define transaction boundaries and required outboxes/sagas.
 
-### Bài tập 8 — Dự toán chi phí tổng thể
+### Exercise 8 — Overall Cost Estimation
 
-Một ứng dụng Java có ba loại dữ liệu:
-
-```text
-Profiles: 1,000,000 items, 2 KB/item, cập nhật ít.
-Sessions: 5,000,000 items, 0.8 KB/item, TTL 24 giờ.
-Events: 10,000,000 items/ngày, 1.1 KB/item, giữ 7 ngày.
-GSI_1: dự kiến một entry 0.9 KB cho mỗi Event.
-```
-
-1. Ước lượng WCU/WRU cần khi nhập Events theo số events/s thực tế.
-2. Ước lượng GSI write units và storage riêng.
-3. Tính approximate steady-state storage từ retention **sau khi** TTL cleanup hoạt động, lưu ý overhead và deletion lag.
-4. So sánh provisioned với on-demand cho tải phẳng và tải chỉ tập trung 2 giờ/ngày.
-5. Cộng yếu tố backup/PITR, Streams, Global Tables nếu được bật.
-6. Nếu mục tiêu giảm phí 30%, chọn thay đổi theo dữ liệu đo được, không chỉ giảm TTL bừa bãi.
-
-### Bài tập 9 — So sánh với kho khác trong module
-
-Giả sử nền tảng cần:
+A Java app holds three datasets:
 
 ```text
-User document đa thuộc tính          -> ?
-Product cache với TTL vài phút      -> ?
-Audit events theo user và ngày      -> ?
-Social graph 3 hop                  -> ?
-Order state lookup theo key         -> ?
+Profiles: 1,000,000 items, 2 KB/item, rarely updated.
+Sessions: 5,000,000 items, 0.8 KB/item, 24-hour TTL.
+Events: 10,000,000 items/day, 1.1 KB/item, 7-day retention.
+GSI_1: projected 0.9 KB entry per Event.
 ```
 
-Với mỗi trường hợp:
+1. Estimate required WCU/WRU when ingesting Events based on real events/s.
+2. Estimate separate GSI write units and storage.
+3. Estimate approximate steady-state storage from retention **after** TTL cleanup catches up, noting overhead and deletion lag.
+4. Compare provisioned vs on-demand for flat load vs load concentrated into 2 hours/day.
+5. Factor in backups/PITR, Streams, and Global Tables if enabled.
+6. If tasked with cutting cost by 30%, choose data-driven optimizations instead of blindly slashing TTLs.
 
-1. Đề xuất DynamoDB, MongoDB, Redis, Cassandra hoặc Neo4j dựa trên access patterns.
-2. Nêu điểm mạnh và chi phí/độ phức tạp của lựa chọn.
-3. Nếu dùng DynamoDB, thiết kế PK/SK, GSI cần thiết và TTL policy.
-4. Giải thích consistency và idempotency requirements.
-5. Nếu có projection qua nhiều kho, xác định source of truth, outbox và cách rebuild.
+### Exercise 9 — Comparing with Other Module Stores
 
-### Câu hỏi tự kiểm tra
+Suppose the platform needs:
 
-1. DynamoDB logical partition key và physical partition khác nhau như thế nào?
-2. Sort key khác nhau có tự phân tải ghi sang nhiều physical partitions không?
-3. Một bài viral có thể bị throttled dù table còn dư capacity không? Vì sao?
-4. Adaptive capacity giải quyết được điều gì và không thể đảm bảo điều gì?
-5. Provisioned mode và on-demand mode khác nhau trong cách mua/tính phí?
-6. Vì sao on-demand vẫn có thể throttling?
-7. Throttling từ GSI ảnh hưởng base table writes thế nào?
-8. ThrottlingReason giúp xác định điều gì?
-9. Tại sao jitter và backpressure cần đi cùng retry?
-10. Một GetItem 5 KB strong/eventual tiêu thụ đơn vị đọc nào theo quy tắc?
-11. Một PutItem 1,5 KB dùng bao nhiêu WCU?
-12. UpdateItem chỉ thay 10 bytes có được tính tiền theo 10 bytes không?
-13. ProjectionExpression có giảm RCU của GetItem theo số fields trả về không?
-14. FilterExpression có làm DynamoDB đọc ít items trước filter không?
-15. Vì sao Query/Scan trả 0 items vẫn có thể có LastEvaluatedKey?
-16. DynamoDB GSI có hỗ trợ strongly consistent reads không?
-17. TTL attribute cần là String ISO, Number milliseconds hay Number epoch seconds?
-18. Vì sao TTL không được dùng như kiểm tra session expiration duy nhất?
-19. TTL deletes và replicated TTL deletes có cùng billing behavior không?
-20. BatchWriteItem hỗ trợ condition và transaction all-or-nothing không?
-21. UnprocessedItems khác với client timeout trước response ở chỗ nào?
-22. Một conditional update thành công rồi timeout có thể bị xử lý lặp ra sao?
-23. Tại sao một index trên status có thể là hot index?
-24. Write sharding giúp ghi và làm khó đọc như thế nào?
-25. DynamoDB Local có kiểm thử được warm throughput, adaptive capacity và TTL deletion timing của AWS thật không?
+```text
+Multi-attribute user document         -> ?
+Product cache with few-minute TTL     -> ?
+Audit events by user and day          -> ?
+3-hop social graph                    -> ?
+Order state lookup by key             -> ?
+```
 
-## 23. Checklist thiết kế trước khi triển khai và kết luận
+For each case:
 
-### 23.1. Từ access pattern đến phân bố tải
+1. Recommend DynamoDB, MongoDB, Redis, Cassandra, or Neo4j based on access patterns.
+2. State strengths and operational/cost trade-offs.
+3. Where DynamoDB applies, design PK/SK, required GSIs, and TTL policies.
+4. Explain consistency and idempotency requirements.
+5. If projecting across stores, identify the source of truth, outbox, and rebuild path.
+
+### Self-Check Questions
+
+1. How do a DynamoDB logical partition key and a physical partition differ?
+2. Do distinct sort keys automatically distribute writes across multiple physical partitions?
+3. Can a viral article throttle even while the table has remaining capacity? Why?
+4. What does adaptive capacity solve, and what can it never guarantee?
+5. How do provisioned mode and on-demand mode differ in purchasing and billing?
+6. Why can on-demand still throttle?
+7. How does GSI throttling affect base-table writes?
+8. What does `ThrottlingReason` help identify?
+9. Why must jitter and backpressure accompany retries?
+10. Which read units does a 5 KB strong/eventual `GetItem` consume under the sizing rules?
+11. How many WCUs does a 1.5 KB `PutItem` consume?
+12. Is an `UpdateItem` changing 10 bytes billed for only 10 bytes?
+13. Does `ProjectionExpression` shrink `GetItem` RCUs proportionally to returned fields?
+14. Does `FilterExpression` make DynamoDB read fewer items pre-filter?
+15. Why can `Query`/`Scan` return 0 items while still carrying `LastEvaluatedKey`?
+16. Do DynamoDB GSIs support strongly consistent reads?
+17. Should a TTL attribute be ISO String, epoch milliseconds Number, or epoch seconds Number?
+18. Why must TTL never be the sole check for session expiration?
+19. Do source TTL deletes and replicated TTL deletes have identical billing behavior?
+20. Does `BatchWriteItem` support conditions and all-or-nothing transactions?
+21. How does `UnprocessedItems` differ from a pre-response client timeout?
+22. How can a conditional update succeeding before timeout get misprocessed on retry?
+23. Why can an index on status become a hot index?
+24. How does write sharding help writes while complicating reads?
+25. Can DynamoDB Local test real AWS warm throughput, adaptive capacity, and TTL deletion timing?
+
+## 23. Pre-Deployment Design Checklist and Conclusion
+
+### 23.1. From Access Pattern to Load Distribution
 
 ```mermaid
 flowchart TD
-    A[Liệt kê truy vấn và business invariants] --> B[Chọn PK/SK và kích thước item]
-    B --> C[Ước lượng traffic/key distribution]
-    C --> D{Hot key hoặc range?}
-    D -->|Có| E[Time bucket / write sharding / thay access pattern]
-    D -->|Không| F[Đánh giá table và GSI capacity]
+    A[List queries and business invariants] --> B[Choose PK/SK and item size]
+    B --> C[Estimate traffic and key distribution]
+    C --> D{Hot key or range?}
+    D -->|Yes| E[Time buckets / write sharding / revise access pattern]
+    D -->|No| F[Size table and GSI capacity]
     E --> F
-    F --> G[Chọn provisioned/on-demand + quota/headroom]
-    G --> H[Thiết kế retry, idempotency, backpressure]
-    H --> I[Retention/TTL và consistency contract]
-    I --> J[Ước lượng read/write/index/storage cost]
-    J --> K[Benchmark skew/burst, TTL, throttling]
-    K --> L[Dashboard, alert, runbook và production rollout]
+    F --> G[Pick provisioned/on-demand + quotas/headroom]
+    G --> H[Design retries, idempotency, backpressure]
+    H --> I[Retention/TTL and consistency contracts]
+    I --> J[Estimate read/write/index/storage costs]
+    J --> K[Benchmark skew/bursts, TTL, throttling]
+    K --> L[Dashboards, alerts, runbooks, production rollout]
 ```
 
-### 23.2. Checklist giao bài cho đội Java và vận hành
+### 23.2. Handoff Checklist for Java and Operations Teams
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 |---|---|
-| API query bằng những key nào? | Danh sách access patterns, PK/SK/GSI query examples |
-| Partition key có phân bố đều ở peak không? | Key distribution histogram, hot key tests |
-| Một hot item có thể bị update quá thường xuyên không? | Per-entity write rates, contention tests |
-| Nếu dùng sharding, read path ra sao? | Fan-out/merge/pagination strategy và chi phí |
-| Chọn provisioned hay on-demand vì sao? | Thống kê peak/off-peak, cost + capacity model |
-| GSI có key skew hoặc write amplification không? | GSI consumed units, size/projection, bottleneck test |
-| Throttling được phân loại đúng resource không? | Error reasons, operation metrics và runbook |
-| SDK retry có idempotent không? | Stable event ID/token/receipt và timeout fault test |
-| Có backpressure khi quá tải không? | Bounded queue/in-flight requests và queue age metrics |
-| TTL có đúng type và đã enabled chưa? | Number epoch seconds, table configuration, test expiry logic |
-| Security session có phụ thuộc xóa TTL tức thì không? | Business expiry check, revocation semantics |
-| Query/Scan có page/cost budget không? | LastEvaluatedKey handling, ReturnConsumedCapacity metrics |
-| Chi phí đã gồm indexes/replication/storage chưa? | Estimate theo Region, mode, resources và feature |
-| Có test trên môi trường gần AWS thật không? | Throttling, burst, GSI, retention và skewed workload |
-| Có thể khôi phục sau lỗi multi-store không? | Source of truth, outbox, idempotent projection consumers |
+| Which keys do APIs query with? | Access pattern list, PK/SK/GSI query examples |
+| Are partition keys balanced at peak? | Key distribution histogram, hot-key tests |
+| Can a single hot item receive excessive updates? | Per-entity write rates, contention tests |
+| If sharded, how does the read path work? | Fan-out/merge/pagination strategy and cost |
+| Why provisioned vs on-demand? | Peak/off-peak stats, cost + capacity model |
+| Do GSIs have key skew or write amplification? | GSI consumed units, sizes/projections, bottleneck tests |
+| Is throttling classified by resource? | Error reasons, operation metrics, runbooks |
+| Are SDK retries idempotent? | Stable event IDs/tokens/receipts and timeout fault tests |
+| Is backpressure active under overload? | Bounded queues/in-flight limits and queue-age metrics |
+| Is TTL properly typed and enabled? | Number epoch seconds, table configuration, expiry logic tests |
+| Do security sessions avoid trusting instant TTL purge? | Business expiry checks, revocation semantics |
+| Do Query/Scan paths enforce page/cost budgets? | `LastEvaluatedKey` handling, `ReturnConsumedCapacity` metrics |
+| Do cost estimates include indexes/replication/storage? | Estimates per Region, mode, resources, and features |
+| Tested in an AWS-like environment? | Throttling, bursts, GSIs, retention, skewed workloads |
+| Can multi-store failures recover cleanly? | Source of truth, outboxes, idempotent projection consumers |
 
-### 23.3. Những nguyên tắc không thể bỏ qua
+### 23.3. Non-Negotiable Principles
 
-**Thứ nhất, tối ưu phân bố tải trước khi chỉ tăng capacity.** Một bảng nhiều WCU nhưng có một hot PK/GSI key vẫn có thể throttling. Dùng time bucket, shard và thiết kế access patterns khi cần; ghi rõ chi phí query fan-out đổi lại.
+**First, optimize load distribution before merely raising capacity.** A table with high WCU yet one hot PK/GSI key will still throttle. Apply time buckets, shards, and access-pattern redesigns when needed, explicitly accounting for read fan-out costs.
 
-**Thứ hai, phân biệt write/read work với số API calls.** Một GetItem 8 KB không có cùng units như GetItem 1 KB; một UpdateItem lớn không được tính theo số bytes field đổi; BatchWriteItem gồm 25 items vẫn tiêu thụ capacity theo từng write.
+**Second, distinguish read/write work from API call counts.** An 8 KB `GetItem` does not cost the same units as a 1 KB `GetItem`; a large `UpdateItem` bills by item size rather than diff bytes; a 25-item `BatchWriteItem` still bills capacity per write.
 
-**Thứ ba, TTL là công cụ retention bất đồng bộ, không phải cơ chế xóa tức thì hoặc bảo mật.** Application phải kiểm tra `expiresAt`, policy revocation và độ trễ khi Global Tables hoặc downstream consumers liên quan.
+**Third, TTL is an asynchronous retention tool, never instant deletion or a security guard.** Applications must enforce `expiresAt`, revocation policies, and lag across Global Tables or downstream consumers.
 
-**Thứ tư, throttling cần chẩn đoán theo table, GSI, keyrange và quota.** Hãy đo units, retries, hot keys, p99 và error reasons. Exponential backoff có jitter phải đi cùng **bounded concurrency**; retry không được tạo business ID mới hoặc nhân tác dụng của counter/stock decrement.
+**Fourth, throttling must be diagnosed across table, GSI, key range, and quotas.** Measure units, retries, hot keys, p99, and error reasons. Jittered exponential backoff must pair with **bounded concurrency**; retries must never mint new business IDs or double-apply counter/stock deductions.
 
-**Thứ năm, chi phí tổng thể không chỉ gồm RCU/WCU của base table.** Index projection, GSI writes, on-demand vs provisioned, storage, TTL lag, backup/restore, Streams, replicated writes và các service tích hợp đều có thể ảnh hưởng hóa đơn.
+**Fifth, total cost extends well beyond base-table RCU/WCU.** Index projections, GSI writes, on-demand vs provisioned, storage, TTL lag, backups/restores, Streams, replicated writes, and integrated services all shape the bill.
 
-**Kết luận:** Thiết kế DynamoDB đúng trong ứng dụng Java không dừng ở việc PutItem/GetItem chạy thành công. Phải lựa chọn khóa theo truy vấn, đo phân bố traffic, nhận biết giới hạn service và tính consistency phù hợp. Khi ứng dụng còn dùng MongoDB, Redis, Cassandra và Neo4j, hãy giữ nguồn dữ liệu có thẩm quyền và business IDs ổn định, chọn công cụ theo workload và thiết kế idempotent recovery giữa các kho. **Một thiết kế tốt vừa không bị nghẽn ở hot key, vừa giới hạn chi phí đọc/ghi, vừa đúng khi TTL trễ hoặc request bị throttled/timeout.**
+**Conclusion:** Sound DynamoDB design in Java goes far beyond getting `PutItem`/`GetItem` to succeed. You must choose keys from queries, measure traffic distribution, respect service limits, and select matching consistency guarantees. When applications also integrate MongoDB, Redis, Cassandra, and Neo4j, preserve clear authoritative sources and stable business IDs, pick the right store per workload, and design idempotent cross-store recovery. **A solid design avoids hot-key bottlenecks, bounds read/write cost, and remains accurate even when TTL lags or requests throttle and time out.**

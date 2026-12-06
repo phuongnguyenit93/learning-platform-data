@@ -1,113 +1,113 @@
-# Vai trò của bên cung cấp, bên tiêu thụ và chủ sở hữu API
+# Roles of API Provider, API Consumer, and API Owner
 
-## 1. API là hợp đồng giữa những ai?
+## 1. Who Is an API Contract Between?
 
-Trong một hệ thống bán hàng, ứng dụng web cần hỏi dịch vụ kho xem sản phẩm có thể bán hay không. Nhóm phát triển dịch vụ kho tạo endpoint, nhóm phát triển ứng dụng web gọi endpoint, còn một đầu mối chịu trách nhiệm quyết định API này phục vụ nhu cầu nào, được hỗ trợ đến bao giờ và thay đổi thế nào. Ba vai trò đó lần lượt là **bên cung cấp API**, **bên tiêu thụ API** và **chủ sở hữu API**.
+In a sales system, the web application needs to ask the inventory service whether a product can be sold. The inventory service team builds the endpoint, the web application team calls the endpoint, and a point of contact is responsible for deciding which needs this API serves, how long it is supported, and how it evolves. Those three roles are the **API provider**, the **API consumer**, and the **API owner**.
 
-Thiết kế API cho tích hợp là thiết kế **một hợp đồng giao tiếp có người chịu trách nhiệm ở cả hai phía**. Một đặc tả request/response dù chính xác vẫn khó vận hành lâu dài nếu không rõ ai phê duyệt thay đổi, ai thông báo ngừng hỗ trợ, ai sửa lỗi, ai cập nhật ứng dụng phụ thuộc và ai quyết định ưu tiên khi nhu cầu hai bên xung đột.
+Designing an API for integration means designing **a communication contract with accountable people on both sides**. Even an accurate request/response specification is hard to operate long-term if it is unclear who approves changes, who announces deprecations, who fixes bugs, who updates dependent applications, and who decides priorities when the two sides' needs conflict.
 
-Trong bài này, các vai trò được hiểu theo **trách nhiệm thực hiện**, không nhất thiết là chức danh hay ba nhóm tách biệt. Một kỹ sư có thể vừa làm API của mình vừa sử dụng API của nhóm khác; một đội nhỏ có thể đồng thời là bên cung cấp và chủ sở hữu API. Ngay cả khi một người đảm nhiệm nhiều vai trò, các quyết định và nghĩa vụ vẫn cần được phân định rõ.
+In this lesson, these roles are understood in terms of **execution responsibilities**, not necessarily job titles or three separate teams. One engineer may build their own API while consuming another team's API; a small team may simultaneously be both the API provider and the API owner. Even when one person wears multiple hats, decisions and obligations still need to be clearly delineated.
 
-| Vai trò | Câu hỏi cốt lõi | Kết quả phải bảo đảm |
+| Role | Core Question | Outcome to Ensure |
 | --- | --- | --- |
-| **Bên cung cấp** (*API provider*) | “Làm sao thực hiện và vận hành khả năng đã công bố?” | API thực thi đúng hợp đồng, bảo mật, có thể theo dõi và xử lý lỗi. |
-| **Bên tiêu thụ** (*API consumer*) | “Làm sao dùng API đúng để đạt mục tiêu của ứng dụng?” | Gửi yêu cầu hợp lệ, sử dụng dữ liệu đúng ngữ nghĩa và chịu được những trạng thái đã công bố. |
-| **Chủ sở hữu** (*API owner*) | “Vì sao API tồn tại, phục vụ ai, thay đổi và được duy trì thế nào?” | Có mục tiêu, người chịu trách nhiệm, chính sách vòng đời và quyết định về tương thích. |
+| **API provider** | "How do we implement and operate the published capability?" | The API executes according to the contract, is secure, observable, and handles errors properly. |
+| **API consumer** | "How do we use the API properly to achieve the application's goal?" | Sends valid requests, uses data with the right semantics, and tolerates published states. |
+| **API owner** | "Why does the API exist, whom does it serve, and how is it changed and maintained?" | Establishes goals, accountability, lifecycle policies, and compatibility decisions. |
 
-**Phân biệt quan trọng:** bên cung cấp thường chịu trách nhiệm kỹ thuật cho dịch vụ đang chạy; chủ sở hữu chịu trách nhiệm cuối cùng về hướng phát triển và vòng đời hợp đồng. Trong nhiều tổ chức, cả hai cùng một đội, nhưng **cùng một đội không có nghĩa là cùng một loại trách nhiệm**.
+**Key distinction:** the provider typically bears technical responsibility for the running service; the owner bears ultimate accountability for the direction and lifecycle of the contract. In many organizations, both belong to the same team, yet **being on the same team does not mean having the same kind of responsibility**.
 
-## 2. Bên cung cấp API: công bố và thực hiện cam kết
+## 2. API Provider: Publishing and Fulfilling Commitments
 
-Bên cung cấp là đội hoặc hệ thống **triển khai, công bố và vận hành** khả năng mà hệ thống khác gọi tới. Với API truy vấn kho, bên cung cấp có thể là đội Inventory Service. Họ biết cách tính tồn kho thực tế, xử lý xác thực và vận hành máy chủ; bên gọi không cần biết cơ sở dữ liệu hoặc thuật toán nội bộ.
+The provider is the team or system that **implements, publishes, and operates** the capability that other systems call. For an inventory lookup API, the provider might be the Inventory Service team. They know how to calculate real stock, handle authentication, and run the servers; callers do not need to know the internal database or algorithms.
 
-### 2.1. Trước khi công bố API
+### 2.1. Before Publishing the API
 
-Bên cung cấp phối hợp với chủ sở hữu và các bên tiêu thụ để:
+The provider collaborates with the owner and consumers to:
 
-1. Làm rõ hành vi nghiệp vụ: “còn hàng” tính theo tồn vật lý hay tồn sau khi trừ số lượng đã đặt giữ?
-2. Thiết kế giao diện: tài nguyên, HTTP method, đường dẫn, tham số, schema và cách biểu diễn ngày giờ, tiền tệ, đơn vị đo.
-3. Nêu điều kiện thành công và thất bại: mã HTTP, mã lỗi ổn định, điều kiện xác thực và phân quyền.
-4. Đánh giá giới hạn kỹ thuật: số lượng yêu cầu, kích thước dữ liệu, độ trễ, phân trang, độ tươi dữ liệu, khả năng retry.
-5. Tạo tài liệu, ví dụ request/response và các kiểm thử chứng minh phần triển khai làm đúng điều đã công bố.
+1. Clarify business behavior: is "in stock" calculated from physical stock or stock after subtracting reserved quantities?
+2. Design the interface: resources, HTTP methods, paths, parameters, schemas, and representations for dates, currencies, and units of measure.
+3. Specify success and failure conditions: HTTP status codes, stable error codes, authentication, and authorization requirements.
+4. Evaluate technical limits: request volume, payload sizes, latency, pagination, data freshness, and retryability.
+5. Produce documentation, request/response examples, and tests proving the implementation matches what was published.
 
-Nếu sử dụng OpenAPI, bên cung cấp thường duy trì các mô tả endpoint, schema và phản hồi. Các quy tắc nghiệp vụ không biểu diễn đủ bằng schema cần được giải thích bằng văn bản và ví dụ. **Tệp OpenAPI là một phần biểu đạt hợp đồng, không thay thế mọi trao đổi giữa các bên**.
+If OpenAPI is used, the provider usually maintains endpoint, schema, and response descriptions. Business rules that cannot be sufficiently expressed in schemas must be explained in prose and examples. **An OpenAPI file is one part of expressing the contract, not a replacement for all communication between parties**.
 
-### 2.2. Khi API hoạt động
+### 2.2. While the API Is Operating
 
-Bên cung cấp thường đảm nhiệm vận hành: đo tỷ lệ lỗi và độ trễ, theo dõi khả năng sẵn sàng, cấu hình xác thực, ngăn lộ dữ liệu, điều tra sự cố và khôi phục dịch vụ. Khi hợp đồng có cam kết về độ tươi dữ liệu hay giới hạn hiệu năng, phần triển khai và giám sát phải giúp xác minh được cam kết ấy.
+The provider typically handles operations: measuring error rates and latency, monitoring availability, configuring authentication, preventing data leaks, investigating incidents, and recovering the service. When the contract commits to data freshness or performance limits, the implementation and monitoring must make it possible to verify those commitments.
 
-Khi xảy ra lỗi, bên cung cấp cần cung cấp **tín hiệu hữu ích cho bên gọi**: mã trạng thái phù hợp, mã lỗi có cấu trúc, `requestId` hoặc correlation ID; thông báo không nên tiết lộ bí mật, thông tin cá nhân hay chi tiết hạ tầng. Với lỗi có thể thử lại, API có thể công bố cách retry và header `Retry-After` khi phù hợp.
+When errors occur, the provider must supply **useful signals to the caller**: appropriate status codes, structured error codes, and a `requestId` or correlation ID; messages should not expose secrets, personal data, or infrastructure details. For retryable errors, the API can publish retry guidance and a `Retry-After` header where appropriate.
 
-Quyền của bên cung cấp cũng có giới hạn: không nên tự ý thay đổi ý nghĩa trường, loại bỏ endpoint hoặc siết yêu cầu đầu vào làm hỏng client đang tuân thủ hợp đồng mà không có quyết định quản lý vòng đời phù hợp.
+The provider's authority also has bounds: they should not arbitrarily alter field meanings, remove endpoints, or tighten input requirements in ways that break contract-compliant clients without an appropriate lifecycle management decision.
 
-## 3. Bên tiêu thụ API: tích hợp đúng và xử lý điều kiện thực tế
+## 3. API Consumer: Integrating Properly and Handling Real-World Conditions
 
-Bên tiêu thụ là ứng dụng, dịch vụ, đối tác hoặc nhóm viết chương trình **gọi API để phục vụ nhu cầu của mình**. Ví dụ, ứng dụng thanh toán có thể tiêu thụ API đơn hàng; một dịch vụ xuất báo cáo có thể tiêu thụ API thanh toán. Một dịch vụ vừa cung cấp API cho hệ thống khác vừa tiêu thụ API của hệ thống thứ ba là điều bình thường.
+The consumer is the application, service, partner, or team writing code that **calls the API to serve its own needs**. For example, a checkout application may consume an orders API; a reporting service may consume a payments API. It is completely normal for one service to both provide an API to other systems and consume an API from a third system.
 
-### 3.1. Trước khi tích hợp
+### 3.1. Before Integrating
 
-Bên tiêu thụ cần đọc và xác nhận những phần mình thực sự phụ thuộc:
+The consumer needs to read and confirm the parts it genuinely depends on:
 
-- **Dữ liệu:** trường nào bắt buộc, trường nào tùy chọn, dữ liệu có thể thiếu hoặc `null` không, đơn vị đo và ý nghĩa nghiệp vụ là gì?
-- **Luồng xử lý:** thao tác nào được phép gọi lặp, thao tác nào có tác dụng phụ, thành công và lỗi phải hiển thị cho người dùng như thế nào?
-- **Quyền truy cập:** token lấy ở đâu, quyền tối thiểu cần có là gì, bí mật được lưu và làm mới thế nào?
-- **Giới hạn:** timeout, rate limit, phân trang, kích thước phản hồi, độ tươi dữ liệu và thời gian đồng bộ có đáp ứng nhu cầu không?
-- **Phiên bản:** hiện dùng phiên bản nào, khi thay đổi thì theo dõi thông báo ở đâu và ai chịu trách nhiệm nâng cấp?
+- **Data:** which fields are required, which are optional, can data be missing or `null`, and what are the units and business meaning?
+- **Processing flow:** which operations may be retried, which have side effects, and how should successes and failures be surfaced to users?
+- **Access rights:** where are tokens obtained, what minimum permissions are required, and how are secrets stored and refreshed?
+- **Limits:** do timeouts, rate limits, pagination, response sizes, data freshness, and sync times meet the requirements?
+- **Versions:** which version is currently used, where are change announcements tracked, and who is responsible for upgrading?
 
-Bên tiêu thụ phải kiểm tra **tính phù hợp với nhu cầu**. Ví dụ, dữ liệu tồn kho cập nhật mỗi 30 giây có thể đủ để hiển thị trang sản phẩm, nhưng có thể không đủ để chốt đơn. Khi ấy cần thỏa thuận một API giữ hàng hoặc xác nhận đơn với ràng buộc mạnh hơn, thay vì suy diễn API đọc tồn kho có thể bảo đảm không bán vượt số lượng.
+The consumer must check **fitness for purpose**. For example, inventory data refreshed every 30 seconds may suffice to display a product page, but may not be sufficient to finalize an order. In that case, a reservation or order-confirmation API with stronger guarantees should be agreed upon, rather than assuming a read-only inventory API can prevent overselling.
 
-### 3.2. Khi gọi API
+### 3.2. When Calling the API
 
-Bên tiêu thụ có trách nhiệm gửi yêu cầu hợp lệ, bảo quản thông tin xác thực, tránh gửi dữ liệu không cần thiết và tuân thủ giới hạn đã công bố. Mã lỗi cần được xử lý như một phần bình thường của tích hợp.
+The consumer is responsible for sending valid requests, safeguarding credentials, avoiding unnecessary data transmission, and respecting published limits. Error codes must be handled as a normal part of integration.
 
-Ví dụ, bên gọi không nên coi `200` với `availableQuantity: 0` là “lỗi máy chủ”; cũng không nên thử lại vô hạn khi nhận `401`, `403` hoặc `400` mà không thay đổi yêu cầu. Với `429` hoặc `503`, có thể retry nếu hợp đồng và ngữ nghĩa thao tác cho phép, sử dụng giới hạn số lần thử và backoff để không tăng tải khi dịch vụ suy yếu.
+For example, the caller should not treat `200` with `availableQuantity: 0` as a "server error"; nor should it retry infinitely upon receiving `401`, `403`, or `400` without changing the request. For `429` or `503`, retries may be performed if the contract and operation semantics allow, using bounded attempts and backoff so as not to amplify load on a degraded service.
 
-Đặc biệt, nếu gửi `POST` tạo đơn nhưng kết nối bị ngắt trước khi nhận phản hồi, bên gọi **không thể suy ra đơn đã tạo hay chưa**. Tự động gửi lại có thể tạo đơn trùng. Để hỗ trợ thử lại an toàn, cả hai bên có thể thỏa thuận **idempotency key**: bên gọi gửi một khóa ổn định cho cùng thao tác, bên cung cấp lưu và xử lý yêu cầu lặp theo hợp đồng đã công bố. Phạm vi, thời hạn giữ khóa và cách xử lý payload khác nhau dùng cùng khóa đều phải được xác định rõ.
+In particular, if a `POST` to create an order is sent and the connection drops before receiving a response, the caller **cannot infer whether the order was created**. Automatically resending could create a duplicate order. To support safe retries, both sides can agree on an **idempotency key**: the caller sends a stable key for the same operation, and the provider stores and handles duplicate requests per the published contract. The scope, retention period of the key, and handling of different payloads reusing the same key must all be clearly defined.
 
-### 3.3. Khi API thay đổi
+### 3.3. When the API Changes
 
-Bên tiêu thụ cần biết mình đang dùng những endpoint và trường nào; kiểm thử tích hợp với các thay đổi đã được thông báo; nâng cấp trước hạn dừng hỗ trợ. Khi phát hiện hành vi khác hợp đồng, bên tiêu thụ cần cung cấp ví dụ tái hiện, thời điểm, mã lỗi và `requestId` (nếu có), đồng thời bảo vệ bí mật và dữ liệu cá nhân trong báo cáo sự cố.
+The consumer needs to know which endpoints and fields it uses, test integrations against announced changes, and upgrade before end-of-support deadlines. When behavior diverges from the contract, the consumer should provide reproducible examples, timestamps, error codes, and `requestId` (if available), while protecting secrets and personal data in incident reports.
 
-Bên tiêu thụ có thể đề xuất hợp đồng mới, nhưng không mặc nhiên quyết định mọi thay đổi theo nhu cầu của mình khi API còn phục vụ các khách hàng khác.
+The consumer can propose contract changes, but does not unilaterally dictate changes for its own needs when the API also serves other clients.
 
-## 4. Chủ sở hữu API: chịu trách nhiệm về sản phẩm và vòng đời hợp đồng
+## 4. API Owner: Accountable for the Product and Contract Lifecycle
 
-Chủ sở hữu API là **đầu mối có trách nhiệm giải trình** về việc API có mục đích rõ ràng, phục vụ đúng đối tượng và phát triển theo một quy trình thống nhất. Đây có thể là product owner, trưởng nhóm nghiệp vụ, trưởng đội nền tảng hoặc nhóm quản trị API, tùy tổ chức. Điều quan trọng là quyền quyết định và kênh liên hệ được công bố.
+The API owner is the **accountable point of contact** responsible for ensuring the API has a clear purpose, serves the right audience, and evolves under a consistent process. This may be a product owner, business lead, platform team lead, or API governance group, depending on the organization. What matters is that decision-making authority and contact channels are published.
 
-### 4.1. Những quyết định chủ sở hữu cần dẫn dắt
+### 4.1. Decisions the Owner Must Lead
 
-- **Phạm vi và giá trị:** API cung cấp nghiệp vụ nào, ai là người dùng chính, những yêu cầu nào nằm ngoài phạm vi?
-- **Ưu tiên:** khi nhiều bên muốn bổ sung trường, tăng giới hạn hoặc đổi hành vi, quyết định nào mang lại giá trị và chấp nhận được về chi phí/rủi ro?
-- **Hợp đồng và phiên bản:** thay đổi nào cần phiên bản mới, cần duy trì phiên bản cũ bao lâu, ai thông báo và theo dõi việc chuyển đổi?
-- **Chính sách truy cập:** nhóm đối tượng nào được phép đăng ký sử dụng; quyền, phân loại dữ liệu và quy định bảo mật nào cần được phê duyệt với đội chuyên trách?
-- **Chất lượng dịch vụ:** yêu cầu về tính sẵn sàng, độ trễ, dữ liệu, hỗ trợ và các thước đo phù hợp; ai chịu trách nhiệm đáp ứng hoặc đàm phán các mức cam kết?
-- **Chủ quyền và bàn giao:** nếu đội triển khai đổi người hoặc API chuyển sang nền tảng khác, ai bảo đảm còn đầu mối bảo trì và hỗ trợ bên tiêu thụ?
+- **Scope and value:** what business capability does the API provide, who are the primary users, and which requests are out of scope?
+- **Prioritization:** when multiple parties request new fields, higher limits, or behavior changes, which decisions deliver value at an acceptable cost and risk?
+- **Contract and versioning:** which changes require a new version, how long must the old version remain supported, and who announces and tracks migrations?
+- **Access policy:** which audiences are permitted to register; what permissions, data classifications, and security policies require approval from specialized teams?
+- **Service quality:** requirements for availability, latency, data quality, support, and appropriate metrics; who is responsible for meeting or negotiating commitment levels?
+- **Ownership and handover:** if the implementation team changes members or the API moves to another platform, who ensures continuity of maintenance and consumer support?
 
-**Chủ sở hữu không nhất thiết tự viết code hoặc trực tiếp trực ca sự cố.** Họ cần bảo đảm có đội phụ trách những việc đó, có cơ chế xử lý ưu tiên và đưa ra quyết định khi lợi ích các bên xung đột. Cơ chế phê duyệt phải phù hợp tổ chức; không nên mặc định chủ sở hữu có quyền đơn phương bỏ qua các yêu cầu an toàn, pháp lý hoặc vận hành đã được xác lập.
+**The owner does not necessarily write code or take on-call incident shifts directly.** They must ensure teams are assigned to those duties, establish mechanisms for prioritization, and make decisions when stakeholder interests conflict. Approval processes must fit the organization; the owner should not be assumed to have unilateral authority to bypass established security, legal, or operational requirements.
 
-### 4.2. Phân biệt chủ sở hữu API và chủ sở hữu hệ thống
+### 4.2. Distinguishing the API Owner from the System Owner
 
-Đội vận hành hệ thống kho có thể sở hữu hạ tầng và cơ sở dữ liệu, nhưng một API chung cho nhiều kênh bán hàng cần có người chịu trách nhiệm **cam kết công khai với các bên gọi**. Hai loại ownership có thể trùng nhau, song một việc thay đổi bảng dữ liệu nội bộ và một việc đổi ý nghĩa `availableQuantity` là hai quyết định có phạm vi ảnh hưởng khác nhau.
+The team operating the inventory system may own the infrastructure and database, but an API shared across multiple sales channels needs someone accountable for **public commitments to callers**. The two forms of ownership may overlap, yet changing an internal database table and changing the meaning of `availableQuantity` are two decisions with different blast radii.
 
-Đối với API của bên thứ ba, tổ chức sử dụng API không trở thành chủ sở hữu của API bên ngoài. Tổ chức vẫn nên xác định **chủ sở hữu tích hợp nội bộ**: người theo dõi hợp đồng, chi phí, khóa truy cập, phụ thuộc và kế hoạch khi nhà cung cấp ngừng hỗ trợ phiên bản.
+For third-party APIs, the organization consuming the API does not become the owner of the external API. The organization should still designate an **internal integration owner**: someone who tracks the contract, costs, access keys, dependencies, and plans for when the vendor deprecates a version.
 
-## 5. Cùng một yêu cầu, ba góc nhìn khác nhau
+## 5. One Request, Three Different Perspectives
 
-Giả sử một sàn thương mại điện tử cần hiển thị tồn kho theo từng kho. Đội Inventory xây API, đội Checkout tiêu thụ API; một owner của năng lực tồn kho chịu trách nhiệm chính sách dữ liệu và vòng đời.
+Suppose an e-commerce platform needs to display stock per warehouse. The Inventory team builds the API, the Checkout team consumes the API, and an owner of the inventory capability is responsible for data policy and lifecycle.
 
 ```mermaid
 flowchart LR
-    O["Chủ sở hữu API<br/>mục tiêu, hợp đồng, vòng đời"]
-    P["Bên cung cấp<br/>Inventory Service"]
-    C["Bên tiêu thụ<br/>Checkout Service"]
-    O -. "định hướng và phê duyệt thay đổi" .-> P
-    C -. "nhu cầu và phản hồi" .-> O
+    O["API Owner<br/>goals, contract, lifecycle"]
+    P["API Provider<br/>Inventory Service"]
+    C["API Consumer<br/>Checkout Service"]
+    O -. "guides and approves changes" .-> P
+    C -. "needs and feedback" .-> O
     C -->|"GET /v1/inventory/{sku}"| P
-    P -->|"HTTP + JSON + mã lỗi"| C
-    C -. "báo lỗi, đề xuất thay đổi" .-> P
+    P -->|"HTTP + JSON + error codes"| C
+    C -. "reports errors, proposes changes" .-> P
 ```
 
-Một yêu cầu minh họa:
+An illustrative request:
 
 ```http
 GET /v1/inventory/SKU-1024?warehouseId=HCM-01 HTTP/1.1
@@ -116,7 +116,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -130,112 +130,112 @@ Content-Type: application/json
 }
 ```
 
-Thay vì chỉ hỏi “API có trả về JSON không?”, cả ba vai trò cần thống nhất thêm các câu hỏi:
+Instead of merely asking "does the API return JSON?", all three roles must align on additional questions:
 
-| Vấn đề | Bên cung cấp cần làm | Bên tiêu thụ cần làm | Chủ sở hữu cần quyết định/điều phối |
+| Topic | What the Provider Must Do | What the Consumer Must Do | What the Owner Must Decide/Coordinate |
 | --- | --- | --- | --- |
-| Ý nghĩa `availableQuantity` | Tính đúng theo định nghĩa, kiểm thử trường hợp hàng đã giữ chỗ | Dùng đúng cho chức năng hiển thị hoặc đặt hàng | Chốt định nghĩa nghiệp vụ chung giữa các kênh |
-| Độ tươi dữ liệu `asOf` | Công bố và đáp ứng độ trễ làm mới đã thống nhất | Kiểm tra độ mới trước khi áp dụng cho nghiệp vụ nhạy cảm | Chọn mức độ tươi phù hợp giá trị và chi phí |
-| `404` hoặc `503` | Trả mã và nội dung lỗi theo hợp đồng | Phân biệt dữ liệu không tồn tại với dịch vụ tạm lỗi | Thống nhất cách thông báo sự cố tới các bên liên quan |
-| Quyền đọc theo kho | Kiểm tra quyền phía máy chủ | Chỉ dùng token có phạm vi cần thiết | Phê duyệt nguyên tắc cấp quyền và dữ liệu chia sẻ |
-| Thêm thông tin mới | Đánh giá kỹ thuật, cập nhật schema và kiểm thử | Xác nhận nhu cầu và thử tích hợp | Ưu tiên và điều phối lịch phát hành |
+| Meaning of `availableQuantity` | Compute accurately per definition, test reserved stock cases | Use appropriately for display or ordering | Finalize the shared business definition across channels |
+| Data freshness `asOf` | Publish and meet the agreed refresh latency | Check freshness before applying to sensitive workflows | Choose freshness level balancing value and cost |
+| `404` or `503` | Return codes and error payloads per contract | Distinguish nonexistent data from temporary service failure | Align on incident communication to stakeholders |
+| Per-warehouse read access | Enforce authorization server-side | Use tokens with only the necessary scopes | Approve authorization principles and shared data |
+| Adding new information | Evaluate technical impact, update schema and tests | Confirm need and test integration | Prioritize and coordinate release schedule |
 
-Một bản hợp đồng có thể được biểu đạt qua tài liệu và OpenAPI, nhưng việc **ai chịu trách nhiệm giữ hợp đồng luôn đúng và còn được hỗ trợ** cần đi kèm với tài liệu kỹ thuật.
+A contract can be expressed via documentation and OpenAPI, but **who is accountable for keeping the contract accurate and supported** must accompany the technical documentation.
 
-## 6. Ai làm gì trong vòng đời API?
+## 6. Who Does What Across the API Lifecycle?
 
-Bảng dưới là **phân công tham khảo**, không phải một chuẩn tổ chức bắt buộc. “Dẫn dắt” là vai trò chủ trì công việc; những bên khác vẫn phải tham gia hoặc phê duyệt trong phạm vi trách nhiệm của mình.
+The table below is a **reference allocation**, not a mandatory organizational standard. "Lead" indicates the role driving the activity; the other parties still participate or approve within their scope of responsibility.
 
-| Giai đoạn | Bên cung cấp | Bên tiêu thụ | Chủ sở hữu |
+| Phase | Provider | Consumer | Owner |
 | --- | --- | --- | --- |
-| Khảo sát nhu cầu | Đánh giá tính khả thi, chi phí kỹ thuật | Mô tả luồng nghiệp vụ, dữ liệu và giới hạn cần thiết | **Dẫn dắt** xác định mục tiêu, phạm vi và mức ưu tiên |
-| Thiết kế hợp đồng | **Dẫn dắt** thiết kế endpoint, schema, lỗi, đặc tính kỹ thuật | Rà soát khả năng dùng được, trường hợp biên | Chốt ngữ nghĩa nghiệp vụ và nguyên tắc tương thích |
-| Xây dựng và thử nghiệm | **Dẫn dắt** triển khai, kiểm thử và tài liệu | Tích hợp thử, kiểm tra kỳ vọng của mình | Quyết định tiêu chí đủ điều kiện công bố |
-| Phát hành | Triển khai, quan sát và sẵn sàng xử lý lỗi | Cấu hình và phát hành phía client | Phối hợp kế hoạch và thông báo tới bên sử dụng |
-| Vận hành | **Dẫn dắt** giám sát, khắc phục sự cố kỹ thuật | Theo dõi lỗi ảnh hưởng ứng dụng, xử lý suy giảm | Quản lý ưu tiên sự cố và thông tin ảnh hưởng nghiệp vụ |
-| Thay đổi hoặc ngừng phiên bản | Xây dựng phiên bản mới, duy trì và rút phiên bản cũ | Kiểm thử, nâng cấp và xác nhận di trú | **Dẫn dắt** chính sách phiên bản, lịch chuyển đổi và thông báo |
+| Requirements discovery | Assess feasibility and technical cost | Describe business flows, data, and needed limits | **Lead** defining goals, scope, and priority |
+| Contract design | **Lead** designing endpoints, schemas, errors, technical traits | Review usability and edge cases | Finalize business semantics and compatibility principles |
+| Build and test | **Lead** implementation, testing, and documentation | Run test integrations, verify own expectations | Decide release readiness criteria |
+| Release | Deploy, observe, and stand ready for error handling | Configure and release on the client side | Coordinate plan and notify consumers |
+| Operations | **Lead** monitoring and technical incident resolution | Monitor errors affecting the app, handle degradation | Manage incident priority and business impact comms |
+| Change or deprecate version | Build new version, maintain and retire old version | Test, upgrade, and confirm migration | **Lead** versioning policy, transition schedule, and notices |
 
-### 6.1. Điểm kiểm soát trước khi công bố
+### 6.1. Pre-Publish Checkpoints
 
-Trước khi một API phục vụ hệ thống khác, nhóm liên quan nên có ít nhất:
+Before an API serves another system, the parties involved should have at least:
 
-1. **Đầu mối rõ ràng:** tên API, người/chức năng chủ sở hữu, kênh hỗ trợ, đội cung cấp và các bên gọi chính.
-2. **Hợp đồng có thể kiểm chứng:** mô tả đầu vào/đầu ra, ý nghĩa dữ liệu, lỗi, xác thực, phân quyền, giới hạn và ví dụ.
-3. **Kiểm thử đủ cho tích hợp:** kiểm tra request/response, hành vi nghiệp vụ quan trọng, trường hợp biên và quyền truy cập.
-4. **Phương án vận hành:** theo dõi lỗi/độ trễ, quy trình xử lý sự cố và trách nhiệm liên hệ khi API gây gián đoạn.
-5. **Quy tắc phát triển:** cách đề xuất thay đổi, đánh giá tương thích, thông báo phiên bản và quản lý thời hạn hỗ trợ.
+1. **Clear points of contact:** API name, owner person/function, support channel, provider team, and primary callers.
+2. **Verifiable contract:** descriptions of inputs/outputs, data meaning, errors, authentication, authorization, limits, and examples.
+3. **Sufficient integration tests:** checks for request/response, key business behavior, edge cases, and access permissions.
+4. **Operational plan:** error/latency monitoring, incident response process, and contact responsibilities when the API causes disruption.
+5. **Evolution rules:** how changes are proposed, compatibility assessment, version notices, and support window management.
 
-Đây là các câu hỏi giúp nhóm làm việc hiệu quả; quy trình cụ thể có thể nhẹ hoặc chặt tùy API nội bộ, API công khai, mức độ nhạy cảm của dữ liệu và hậu quả khi tích hợp sai.
+These are questions to help teams work effectively; specific processes can be lightweight or strict depending on whether the API is internal or public, data sensitivity, and the consequences of integration errors.
 
-## 7. Khi có yêu cầu thay đổi hoặc sự cố, trách nhiệm dịch chuyển ra sao?
+## 7. When Change Requests or Incidents Occur, How Do Responsibilities Shift?
 
-### Tình huống A: muốn bổ sung trường thông tin
+### Scenario A: Requesting an Additional Field
 
-Checkout đề xuất thêm `reservedQuantity` vào phản hồi tồn kho. Bên tiêu thụ nêu mục đích và cách dùng; bên cung cấp đánh giá có tính chính xác được trường mới hay không, tác động hiệu năng và khả năng công bố schema; chủ sở hữu xem nhu cầu này có đúng phạm vi API và có làm lộ thông tin không phù hợp hay không.
+Checkout proposes adding `reservedQuantity` to the inventory response. The consumer explains the purpose and usage; the provider evaluates whether the new field can be computed accurately, performance impact, and schema publication; the owner reviews whether this fits the API's scope and whether it exposes inappropriate information.
 
-Nếu trường mới **tùy chọn**, được thêm theo quy tắc mở rộng đã công bố và client chấp nhận trường lạ, thay đổi thường tương thích ngược. Nhưng nếu client kiểm tra JSON theo tập trường cố định hoặc cách tính trường cũ bị đổi, vẫn có rủi ro. Bên cung cấp cần kiểm thử thực tế; chủ sở hữu điều phối thông báo; bên tiêu thụ thử phiên bản mới ở môi trường tích hợp.
+If the new field is **optional**, added per published extensibility rules, and clients accept unknown fields, the change is usually backward-compatible. However, if clients validate JSON against a fixed field set or the calculation of existing fields changes, risk remains. The provider must run real tests; the owner coordinates announcements; the consumer tests the new version in an integration environment.
 
-### Tình huống B: đổi nghĩa trường hiện có
+### Scenario B: Changing the Meaning of an Existing Field
 
-Đội kho muốn `availableQuantity` chuyển từ **số sản phẩm** sang **số thùng hàng**, trong khi tên trường và kiểu `integer` giữ nguyên. Đây là **thay đổi phá vỡ hợp đồng về ngữ nghĩa**: Checkout có thể bán sai số lượng dù request và response vẫn đúng schema.
+The inventory team wants `availableQuantity` to switch from **number of items** to **number of cartons**, while keeping the field name and `integer` type unchanged. This is a **semantic breaking change**: Checkout could sell wrong quantities even though requests and responses still pass schema validation.
 
-Bên cung cấp phải cảnh báo tác động; bên tiêu thụ cung cấp những luồng đang phụ thuộc vào đơn vị cũ; chủ sở hữu quyết định một phương án như thêm trường mới có tên/đơn vị rõ ràng hoặc công bố phiên bản mới, đồng thời xác định thời gian chuyển đổi. Không nên để một thay đổi triển khai nội bộ âm thầm biến thành thay đổi nghiệp vụ bên ngoài.
+The provider must warn about the impact; the consumer identifies flows relying on the old unit; the owner decides on an approach such as adding a new field with a clear name/unit or publishing a new version, while setting a transition timeline. An internal implementation change must not silently turn into an external business change.
 
-### Tình huống C: dịch vụ trả nhiều lỗi `503`
+### Scenario C: Service Returns High Rates of `503` Errors
 
-Giả sử Checkout có tỷ lệ lỗi truy vấn kho tăng cao:
+Suppose Checkout sees elevated error rates when querying inventory:
 
-- **Bên tiêu thụ**: ghi nhận yêu cầu bị ảnh hưởng, áp dụng timeout/retry có kiểm soát khi an toàn, hiển thị trạng thái phù hợp và cung cấp `requestId` để điều tra.
-- **Bên cung cấp**: kiểm tra log và chỉ số, tìm nguyên nhân, giảm tải hoặc khôi phục dịch vụ, công bố tình trạng kỹ thuật và thời điểm cập nhật tiếp theo theo quy trình vận hành.
-- **Chủ sở hữu**: xác định mức ảnh hưởng nghiệp vụ, phối hợp ưu tiên khắc phục và liên lạc đến các bên phụ thuộc, quyết định việc thay đổi hợp đồng nếu sự cố bộc lộ giới hạn thiết kế kéo dài.
+- **Consumer**: log affected requests, apply bounded timeouts/retries where safe, show an appropriate status, and supply `requestId` for investigation.
+- **Provider**: check logs and metrics, identify root cause, shed load or restore service, and publish technical status and next update time per operational procedures.
+- **Owner**: determine business impact, coordinate remediation priority and communications to dependent parties, and decide on contract changes if the incident exposes a long-term design limit.
 
-Một lỗi triển khai thường được kỹ sư bên cung cấp xử lý trực tiếp; nhưng nếu không có chủ sở hữu và kênh trao đổi, các đội tiêu thụ khó biết tình trạng chung và quyết định phương án nghiệp vụ.
+An implementation bug is typically resolved directly by provider engineers; however, without an owner and communication channel, consumer teams struggle to know overall status and decide business fallbacks.
 
-### Tình huống D: ngừng hỗ trợ `/v1`
+### Scenario D: Deprecating `/v1`
 
-Chủ sở hữu cần duy trì danh sách bên sử dụng hoặc ít nhất một kênh liên hệ; cùng bên cung cấp xác định hành vi của `/v2`, đánh giá thay đổi phá vỡ hợp đồng, lịch hỗ trợ song song và thông báo mốc ngừng `/v1`. Bên tiêu thụ có trách nhiệm thử tương thích, nâng cấp và xác nhận không còn sử dụng `/v1` trước thời hạn đã thống nhất.
+The owner needs to maintain a list of consumers or at least a contact channel; work with the provider to define `/v2` behavior, assess breaking changes, set a parallel support schedule, and announce `/v1` retirement milestones. The consumer is responsible for compatibility testing, upgrading, and confirming it no longer uses `/v1` before the agreed deadline.
 
-Đánh số phiên bản mới không tự bảo đảm quá trình di trú an toàn. Cần tính đến các client ít được cập nhật, tác vụ chạy theo lịch và tích hợp của bên thứ ba; chủ sở hữu nên dựa vào dữ liệu sử dụng (nếu có) cùng phản hồi từ consumer trước khi rút phiên bản cũ.
+Assigning a new version number does not itself guarantee a safe migration. Rarely updated clients, scheduled batch jobs, and third-party integrations must be accounted for; the owner should rely on usage data (if available) and consumer feedback before retiring the old version.
 
-## 8. Trách nhiệm phối hợp về bảo mật, độ tin cậy và hiệu năng
+## 8. Shared Responsibilities for Security, Reliability, and Performance
 
-### Bảo mật: kiểm soát từ nhiều phía
+### Security: Multi-Party Controls
 
-**Bên cung cấp** thực thi xác thực và phân quyền phía máy chủ, kiểm tra đầu vào, giảm lộ dữ liệu và bảo vệ hệ thống. **Bên tiêu thụ** cất giữ token an toàn, cấp quyền tối thiểu, không ghi bí mật vào log và không chuyển dữ liệu sang nơi không được phép. **Chủ sở hữu** cùng các bộ phận có thẩm quyền xác định đối tượng được truy cập, mức độ nhạy cảm của dữ liệu, quy tắc cấp/thu hồi quyền và chính sách chia sẻ.
+The **provider** enforces server-side authentication and authorization, validates inputs, minimizes data exposure, and protects the system. The **consumer** stores tokens securely, requests least privilege, avoids logging secrets, and does not transfer data to unauthorized locations. The **owner** works with authorized stakeholders to define who may access the API, data sensitivity levels, permission grant/revocation rules, and sharing policies.
 
-Nếu token bị lộ, phía tiêu thụ phải ngừng sử dụng và thay token; phía cung cấp có thể cần thu hồi credential, rà soát truy cập và hỗ trợ kiểm soát tác động; chủ sở hữu phối hợp thông báo và khắc phục theo mức độ ảnh hưởng. Không một vai trò nào tự mình giải quyết toàn bộ vấn đề bảo mật.
+If a token leaks, the consumer must stop using and rotate the token; the provider may need to revoke credentials, audit access, and help contain impact; the owner coordinates notifications and remediation proportional to impact. No single role solves security entirely on its own.
 
-### Độ tin cậy: cam kết và hành vi của client phải tương thích
+### Reliability: Commitments and Client Behavior Must Match
 
-**Bên cung cấp** định nghĩa rõ thao tác có thể được gọi lặp, phản hồi khi giới hạn yêu cầu hoặc dịch vụ lỗi, và chỉ tiêu dịch vụ đã được thống nhất. **Bên tiêu thụ** thiết kế timeout, backoff, cơ chế ngắt mạch hoặc dự phòng nghiệp vụ khi phù hợp; không mặc định mọi `POST` có thể retry. **Chủ sở hữu** thống nhất nhu cầu cấp dịch vụ tương ứng với rủi ro nghiệp vụ và chi phí duy trì.
+The **provider** clearly defines which operations are retryable, how responses behave under rate limits or service errors, and any agreed service targets. The **consumer** designs timeouts, backoff, circuit breakers, or business fallbacks as appropriate; it must not assume every `POST` can be retried. The **owner** aligns service levels with business risk and maintenance cost.
 
-Ví dụ, màn hình gợi ý sản phẩm có thể tạm hiển thị dữ liệu cũ trong thời gian ngắn, trong khi một bước trừ tiền cần yêu cầu xác nhận kết quả rõ ràng và hạn chế tạo giao dịch trùng. Sự khác biệt về mức yêu cầu phải được đưa vào thiết kế API thay vì để mỗi bên tự đoán.
+For instance, a product recommendation screen may briefly display stale data, whereas a payment-capture step requires explicit outcome verification and guards against duplicate transactions. Differences in requirement levels must be built into the API design rather than left for each side to guess.
 
-### Hiệu năng: hai phía cùng tạo nên tải
+### Performance: Both Sides Generate Load
 
-**Bên cung cấp** quản lý truy vấn, bộ nhớ đệm, phân trang, giới hạn tải và quan sát độ trễ. **Bên tiêu thụ** không gọi API thừa, áp dụng cache theo chỉ dẫn, phân trang đúng và kiểm soát số kết nối đồng thời. **Chủ sở hữu** cân nhắc mục tiêu trải nghiệm với chi phí, thỏa thuận ngưỡng hoặc SLA khi cần thiết. Mức “nhanh” hoặc “ổn định” chỉ đo được khi các bên thống nhất chỉ số, cách đo và phạm vi áp dụng.
+The **provider** manages queries, caching, pagination, load limits, and latency observability. The **consumer** avoids redundant API calls, honors cache directives, paginates properly, and bounds concurrent connections. The **owner** weighs experience goals against cost, agreeing on thresholds or SLAs when necessary. "Fast" or "stable" can only be measured when all parties agree on metrics, measurement methods, and scope.
 
-## 9. Những hiểu lầm thường gây xung đột giữa các bên
+## 9. Misconceptions That Frequently Cause Friction Between Teams
 
-| Hiểu lầm | Hệ quả | Cách xử lý |
+| Misconception | Consequence | Remedy |
 | --- | --- | --- |
-| “Đội viết code sở hữu mọi quyết định về API.” | Thay đổi vì thuận tiện nội bộ có thể làm hỏng các hệ thống phụ thuộc. | Phân biệt trách nhiệm triển khai với quyết định về hợp đồng và vòng đời. |
-| “Có API owner thì đội cung cấp không cần trao đổi với consumer.” | Thiết kế hợp đồng thiếu ca sử dụng thực tế và các trường hợp biên. | Review hợp đồng với bên tiêu thụ và chia sẻ phản hồi trực tiếp. |
-| “Bên tiêu thụ chỉ cần gọi endpoint và đọc `200`.” | Lỗi quyền, hết hạn token, timeout hoặc dữ liệu khác nghĩa gây sai nghiệp vụ. | Đọc và kiểm thử đủ phản hồi thành công, thất bại và giới hạn. |
-| “Đã có OpenAPI thì không cần nêu trách nhiệm hỗ trợ.” | Khi lỗi hoặc ngừng phiên bản, không có người quyết định và phối hợp. | Ghi đầu mối owner/provider, quy trình thay đổi và kênh liên hệ. |
-| “Thêm một phiên bản mới nghĩa là có thể xóa phiên bản cũ ngay.” | Consumer chưa nâng cấp bị gián đoạn. | Có chính sách hỗ trợ, cảnh báo, hướng dẫn di trú và theo dõi mức sử dụng. |
-| “Một nhóm nhỏ không cần phân vai.” | Việc xác định ai quyết định và ai chịu trách nhiệm dễ bị bỏ sót khi nhóm lớn lên. | Có thể một người kiêm nhiều vai trò, nhưng vẫn ghi rõ các nghĩa vụ. |
+| "The team writing code owns all API decisions." | Changes made for internal convenience can break dependent systems. | Separate implementation responsibility from contract and lifecycle decisions. |
+| "With an API owner, the provider team does not need to talk to consumers." | Contract design misses real use cases and edge cases. | Review contracts with consumers and share direct feedback. |
+| "Consumers only need to call the endpoint and read `200`." | Permission errors, expired tokens, timeouts, or semantic mismatches cause business errors. | Read and thoroughly test success, failure, and limit responses. |
+| "Having OpenAPI removes the need to state support responsibilities." | During outages or version retirement, nobody decides or coordinates. | Document owner/provider contacts, change process, and communication channels. |
+| "Adding a new version means the old version can be deleted immediately." | Unupgraded consumers suffer outages. | Establish support policies, warnings, migration guides, and usage tracking. |
+| "A small team does not need role separation." | Clarity on who decides and who is accountable gets lost as the team grows. | One person may hold multiple roles, yet each obligation should still be documented. |
 
-## 10. Bài tập tự kiểm tra trách nhiệm
+## 10. Self-Check Exercise on Responsibilities
 
-Xét một API `POST /v1/orders` do đội Orders xây dựng, được ứng dụng Mobile và website cùng sử dụng. Một đối tác đề xuất thay đổi để bắt buộc thêm trường `campaignCode` cho **mọi** yêu cầu tạo đơn.
+Consider an API `POST /v1/orders` built by the Orders team and used by both the Mobile app and the website. A partner proposes a change making a `campaignCode` field mandatory for **every** order creation request.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Ai cần nêu nhu cầu và chứng minh lợi ích của `campaignCode`? **Bên tiêu thụ** có yêu cầu, phối hợp với chủ sở hữu để làm rõ mục tiêu.
-2. Ai đánh giá phương án bắt buộc trường mới có làm hỏng các client cũ? **Bên cung cấp** phân tích tương thích kỹ thuật và kiểm thử; **các bên tiêu thụ** cung cấp hành vi client thực tế.
-3. Ai quyết định chính sách phát hành và chuyển đổi nếu thay đổi bắt buộc là cần thiết? **Chủ sở hữu**, trong phạm vi quy trình phê duyệt và ràng buộc liên quan.
-4. Giải pháp ít gây gián đoạn hơn có thể là gì? Cân nhắc trường tùy chọn với quy tắc mặc định rõ ràng, hoặc endpoint/phiên bản mới khi ý nghĩa nghiệp vụ yêu cầu thay đổi không tương thích.
-5. Ai xác nhận Mobile và website tiếp tục tạo đơn đúng sau khi phát hành? **Mỗi bên tiêu thụ** kiểm thử luồng của mình, trong khi **bên cung cấp** bảo đảm phần triển khai đáp ứng hợp đồng.
+1. Who needs to state the requirement and justify the benefit of `campaignCode`? The **consumer** requesting it, working with the owner to clarify the goal.
+2. Who evaluates whether making the new field mandatory will break older clients? The **provider** analyzes technical compatibility and runs tests; **consumers** provide actual client behavior.
+3. Who decides the release and transition policy if a mandatory change is necessary? The **owner**, within relevant approval workflows and constraints.
+4. What less disruptive alternative could there be? Consider an optional field with clear default rules, or a new endpoint/version when business semantics require an incompatible change.
+5. Who verifies that Mobile and the website continue creating orders properly after release? **Each consumer** tests its own flow, while the **provider** ensures the implementation satisfies the contract.
 
-Khi xem xét một API như **hợp đồng giao tiếp giữa các hệ thống**, hãy luôn xác định đủ ba góc nhìn: **ai tạo và giữ lời hứa kỹ thuật, ai dựa vào lời hứa đó để xây dựng ứng dụng, và ai chịu trách nhiệm các quyết định xuyên suốt vòng đời của lời hứa**. Phân vai rõ giúp thiết kế request/response, xử lý lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng thành những cam kết có thể thực hiện được.
+When viewing an API as a **communication contract between systems**, always identify all three perspectives: **who makes and keeps the technical promise, who relies on that promise to build applications, and who is accountable for decisions across the promise's lifecycle**. Clear role assignment turns request/response design, error handling, versioning, security, reliability, and performance into actionable commitments.

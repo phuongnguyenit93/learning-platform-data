@@ -1,12 +1,12 @@
-# Kiểm chứng chữ ký, mã hóa, UsernameToken và timestamp giữa hai phía
+# Verifying Signatures, Encryption, UsernameToken, and Timestamps Between Both Sides
 
-Một SOAP message có thể đi qua HTTPS nhưng vẫn cần WS-Security để bảo vệ ở tầng message. XML Signature xác minh tính toàn vẹn của các phần được ký và danh tính signer theo trust policy; XML Encryption bảo vệ nội dung khỏi người không có khóa giải mã; UsernameToken mang thông tin xác thực theo profile; Timestamp giới hạn thời gian message được chấp nhận. Tuy nhiên, cấu hình chạy được ở client chưa chứng minh server xác minh đúng, và server cấu hình đúng cũng chưa chứng minh client hiểu response. **Kiểm thử tích hợp phải kiểm tra cả hai phía trên cùng một hợp đồng bảo mật và message thực tế được truyền đi.**
+A SOAP message may travel over HTTPS yet still require WS-Security for message-layer protection. XML Signature verifies the integrity of signed parts and the signer's identity per trust policy; XML Encryption protects content from anyone lacking the decryption key; `UsernameToken` carries authentication credentials per profile; and `Timestamp` bounds the acceptance window of a message. However, a working client configuration does not prove the server validates properly, and a properly configured server does not prove the client understands the response. **Integration tests must verify both sides against the same security contract and actual transmitted messages.**
 
-Bài thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_SERVICES**. Module học SOAP contract-first, XSD/WSDL, JAXB, endpoint và SOAP client, SOAP Fault, interceptor, XML security, WS-Security, certificates và kiểm thử tương thích doanh nghiệp. Bài đi sâu vào cách chứng minh client/server thống nhất về chữ ký, mã hóa, UsernameToken, Timestamp, truststore, thuật toán và replay policy.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_SERVICES** module. The module covers contract-first SOAP, XSD/WSDL, JAXB, endpoints and SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing. This lesson delves into proving that client and server agree on signatures, encryption, `UsernameToken`, `Timestamp`, truststores, algorithms, and replay policies.
 
-Ví dụ sử dụng Java 17+, Spring-WS, WSS4J và JUnit 5. Setter/property cụ thể phụ thuộc phiên bản Spring-WS/WSS4J; cần đối chiếu dependency thực tế. Certificate/key trong bài là test fixture, không phải vật liệu production.
+Examples use Java 17+, Spring-WS, WSS4J, and JUnit 5. Specific setters/properties depend on the Spring-WS/WSS4J version; cross-check against your actual dependencies. Certificates/keys in this lesson are test fixtures, not production material.
 
-## 1. Mục tiêu bảo mật của hai phía
+## 1. Security Objectives of Both Sides
 
 ```mermaid
 sequenceDiagram
@@ -28,41 +28,41 @@ sequenceDiagram
     C->>C: Unmarshal response and correlate
 ```
 
-Đây là một profile minh họa. Thứ tự ký/mã hóa thực tế phụ thuộc WS-Security policy/profile và cấu hình hai bên. Không mặc định mọi hệ thống phải ký rồi mã hóa theo cùng một thứ tự. Phải xác định message parts, transforms, references và processing order đã thỏa thuận.
+This is an illustrative profile. The actual signing/encryption order depends on the WS-Security policy/profile and both parties' configurations. Do not assume every system must sign and then encrypt in the same order. You must determine the agreed-upon message parts, transforms, references, and processing order.
 
-Các câu hỏi cốt lõi:
+Core questions:
 
-1. Client tạo đúng UsernameToken, Timestamp và security headers?
-2. Server giải mã được phần mã hóa bằng private key đúng?
-3. Server xác minh chữ ký bằng trust policy đúng và kiểm **chính Body/Header mà ứng dụng tiêu thụ**?
-4. UsernameToken được xác minh theo PasswordType/profile và account policy?
-5. Timestamp được kiểm validity window, clock skew và replay?
-6. Response server ký/mã hóa đúng và client xác minh độc lập?
-7. Khi một lớp bảo mật sai, request có bị từ chối trước business side effect?
+1. Does the client generate the right `UsernameToken`, `Timestamp`, and security headers?
+2. Can the server decrypt the encrypted parts with the right private key?
+3. Does the server verify the signature using the proper trust policy and check **the exact Body/Header consumed by the application**?
+4. Is `UsernameToken` verified according to `PasswordType`/profile and account policy?
+5. Is `Timestamp` checked for validity window, clock skew, and replay?
+6. Does the server sign/encrypt responses properly, and does the client verify them independently?
+7. When any security layer fails, is the request rejected before business side effects occur?
 
-## 2. Phân vai khóa và trust
+## 2. Key Roles and Trust Separation
 
-| Bên | Tác vụ | Vật liệu khóa thường dùng |
+| Side | Task | Key Material Typically Used |
 | --- | --- | --- |
-| Client ký request | Chứng minh message được ký bởi client signer | Private signing key client |
-| Server xác minh request | Xác minh signature và trust signer | Client public certificate/CA trust |
-| Client mã hóa request cho server | Chỉ server dự kiến giải mã được | Server public certificate |
-| Server giải mã request | Khôi phục nội dung | Server private decryption key |
-| Server ký response | Chứng minh response từ server tin cậy | Private signing key server |
-| Client xác minh response | Kiểm signer server | Server public certificate/CA trust |
-| Server mã hóa response cho client | Chỉ client dự kiến giải mã | Client public certificate |
-| Client giải mã response | Khôi phục nội dung | Client private decryption key |
+| Client signs request | Proves the message was signed by the client signer | Client private signing key |
+| Server verifies request | Verifies signature and trusts signer | Client public certificate/CA trust |
+| Client encrypts request for server | Only the intended server can decrypt | Server public certificate |
+| Server decrypts request | Recovers plaintext content | Server private decryption key |
+| Server signs response | Proves the response comes from a trusted server | Server private signing key |
+| Client verifies response | Checks server signer | Server public certificate/CA trust |
+| Server encrypts response for client | Only the intended client can decrypt | Client public certificate |
+| Client decrypts response | Recovers plaintext content | Client private decryption key |
 
-Signing key và encryption key có thể là key pair/certificate riêng để tách trách nhiệm, rotation và KeyUsage. Không giả định một certificate dùng được cho mọi action; phải kiểm KeyUsage, EKU, CA policy và yêu cầu đối tác.
+Signing keys and encryption keys can be separate key pairs/certificates to separate responsibilities, rotation, and `KeyUsage`. Do not assume one certificate works for every action; check `KeyUsage`, EKU, CA policy, and partner requirements.
 
-### 2.1. Keystore và truststore
+### 2.1. Keystore and Truststore
 
-- **Keystore** giữ private key cùng certificate chain mà một phía sở hữu để ký hoặc giải mã.
-- **Truststore** giữ trust anchors/certificates dùng để xác minh peer theo policy.
-- Certificate gửi trong BinarySecurityToken hoặc KeyInfo là dữ liệu của message; sự hiện diện của nó **không tự biến certificate thành trust anchor**.
-- Trust có thể qua PKIX chain validation, pinning hoặc partner certificate registry; cần ghi rõ phương thức.
+- **Keystore** holds the private key and certificate chain owned by one party for signing or decryption.
+- **Truststore** holds trust anchors/certificates used to verify the peer per policy.
+- A certificate sent in `BinarySecurityToken` or `KeyInfo` is message data; its presence **does not automatically make that certificate a trust anchor**.
+- Trust may operate via PKIX chain validation, pinning, or a partner certificate registry; explicitly document the method.
 
-Fixture có thể tổ chức riêng:
+Fixtures can be organized separately:
 
 ```text
 src/test/resources/ws-security/
@@ -74,34 +74,34 @@ src/test/resources/ws-security/
   client-trust-server-test.jks
 ```
 
-Tên trên chỉ minh họa. Private key chỉ dùng cho test, không tái sử dụng production và không ghi password thật vào log.
+The names above are illustrative only. Private keys are for tests only—never reuse production keys and never write real passwords to logs.
 
-## 3. Viết rõ security policy trước khi test
+## 3. Documenting the Security Policy Before Testing
 
-| Thành phần | Ví dụ yêu cầu cần thống nhất |
+| Component | Example Requirement to Align On |
 | --- | --- |
-| SOAP version | SOAP 1.1 hoặc SOAP 1.2 |
-| WS-Security profile | Namespace/profile/version tương thích |
-| UsernameToken | PasswordDigest, Created/Nonce required |
-| Timestamp | Created + Expires, lifetime tối đa |
-| Signature | Ký SOAP Body và Header bắt buộc |
-| Encryption | Encrypt Body hoặc sensitive elements |
-| Signature algorithm | Bộ thuật toán hai stack hỗ trợ |
-| Digest algorithm | Bộ digest được cho phép |
-| Key transport | RSA-OAEP hoặc lựa chọn policy |
-| Symmetric encryption | AES theo policy |
+| SOAP version | SOAP 1.1 or SOAP 1.2 |
+| WS-Security profile | Compatible namespace/profile/version |
+| `UsernameToken` | `PasswordDigest`, `Created`/`Nonce` required |
+| `Timestamp` | `Created` + `Expires`, maximum lifetime |
+| Signature | Sign SOAP Body and required Headers |
+| Encryption | Encrypt Body or sensitive elements |
+| Signature algorithm | Algorithm suite supported by both stacks |
+| Digest algorithm | Permitted digest algorithms |
+| Key transport | RSA-OAEP or policy choice |
+| Symmetric encryption | AES per policy |
 | Certificate trust | Chain/issuer/partner mapping |
-| Replay | Nonce cache và/hoặc MessageID cache |
-| Clock skew | Chênh lệch đồng hồ cho phép |
-| Response security | Response phải ký/mã hóa thế nào |
+| Replay | `Nonce` cache and/or `MessageID` cache |
+| Clock skew | Allowed clock drift |
+| Response security | How responses must be signed/encrypted |
 
-Đây là template, không phải giá trị mặc định cho mọi hệ thống. Giá trị cụ thể phải đến từ hợp đồng với đối tác, WS-SecurityPolicy hoặc security profile được hai bên phê duyệt. Không hạ algorithm để test pass.
+This is a template, not default values for every system. Concrete values must come from the partner contract, WS-SecurityPolicy, or an approved bilateral security profile. Never downgrade algorithms just to make tests pass.
 
-## 4. WSS4J ở server và client
+## 4. WSS4J on Server and Client
 
-Spring-WS tích hợp WSS4J qua Wss4jSecurityInterceptor để xử lý WS-Security ở SOAP message layer. Inbound thường validate; outbound tạo token/signature/encryption. Client và server có vai trò đảo ngược nhau.
+Spring-WS integrates WSS4J via `Wss4jSecurityInterceptor` to handle WS-Security at the SOAP message layer. Inbound typically validates; outbound generates tokens/signatures/encryption. Client and server have mirrored roles.
 
-### 4.1. Server xác minh request
+### 4.1. Server Validating Requests
 
 ```java
 @Bean
@@ -118,35 +118,35 @@ Wss4jSecurityInterceptor inboundSecurity(
 }
 ```
 
-Đây là cấu hình khung. Tên setter và action string cần xác minh theo phiên bản Spring-WS/WSS4J dự án dùng. UsernameToken callback/validator phải kiểm password theo profile, không chỉ kiểm sự hiện diện của element. Signature validation cần trust, required signed parts, algorithm policy và replay/time checks; chỉ khai báo validation actions **chưa chứng minh mọi phần tử quan trọng đều đã được ký**.
+This is a skeleton configuration. Verify setter names and action strings for the project's Spring-WS/WSS4J version. The `UsernameToken` callback/validator must verify passwords per profile rather than only checking element presence. Signature validation requires trust, required signed parts, algorithm policy, and replay/time checks; declaring validation actions alone **does not prove all critical elements were signed**.
 
-### 4.2. Client tạo request security
+### 4.2. Client Generating Request Security
 
-Outbound client profile cần định nghĩa:
+The outbound client profile must define:
 
-- Action list và processing order.
-- Signature user/alias và Crypto dùng private key ký.
-- Encryption recipient/alias trỏ tới certificate của server.
-- Encryption Crypto cung cấp certificate recipient.
-- Password callback cung cấp password keystore/private key hoặc UsernameToken secret theo action.
-- Timestamp lifetime, nonce, algorithm và signature parts.
+- Action list and processing order.
+- Signature user/alias and `Crypto` using the signing private key.
+- Encryption recipient/alias pointing to the server's certificate.
+- Encryption `Crypto` providing the recipient certificate.
+- Password callback supplying keystore/private key passwords or `UsernameToken` secrets per action.
+- `Timestamp` lifetime, nonce, algorithms, and signature parts.
 
-Không dùng một callback/password map không phân biệt partner nếu nó có thể trả secret của nhiều đối tác. Chọn profile immutable theo peer đã được xác minh.
+Do not use a partner-agnostic password callback/map if it could return another partner's secret. Select an immutable profile per verified peer.
 
-### 4.3. Ma trận hai phía
+### 4.3. Bilateral Matrix
 
-| Phía | Outbound | Inbound |
+| Side | Outbound | Inbound |
 | --- | --- | --- |
-| Client | UsernameToken, Timestamp, ký request, encrypt cho server | Decrypt response, verify server signature/timestamp |
-| Server | Ký response, encrypt cho client | Decrypt request, verify client signature/UsernameToken/Timestamp |
+| Client | `UsernameToken`, `Timestamp`, sign request, encrypt for server | Decrypt response, verify server signature/timestamp |
+| Server | Sign response, encrypt for client | Decrypt request, verify client signature/`UsernameToken`/`Timestamp` |
 
-Server outbound cần private signing key server và public encryption certificate client. Client inbound cần trust server certificate và private decryption key client. Lỗi thường gặp là đảo certificate recipient hoặc dùng nhầm key của bên gửi để encrypt.
+Server outbound needs the server's private signing key and the client's public encryption certificate. Client inbound needs to trust the server certificate and hold the client's private decryption key. A common mistake is swapping recipient certificates or accidentally encrypting with the sender's own key.
 
-## 5. XML Signature: kiểm chính xác parts được ký
+## 5. XML Signature: Verifying the Exact Signed Parts
 
-Một XML Signature đúng toán học chưa chứng minh application xử lý đúng nội dung được ký. Policy phải quy định Body, Action, To, MessageID, ReplyTo, custom business Header và Timestamp nào bắt buộc ký.
+A mathematically valid XML Signature does not prove the application processes the exact content that was signed. Policy must specify which Body, Action, To, MessageID, ReplyTo, custom business Headers, and Timestamp are mandatory to sign.
 
-Ví dụ:
+Example:
 
 ```text
 Signed:
@@ -158,81 +158,81 @@ Not signed:
   ctx:RequestedRole = ADMIN
 ```
 
-Nếu application dùng RequestedTenant để chọn data scope, Header ấy phải được integrity-protected theo policy. Ngay cả khi đã ký, server vẫn kiểm partner có quyền tenant đó; chữ ký không cấp quyền nghiệp vụ.
+If the application uses `RequestedTenant` to select data scope, that Header must be integrity-protected per policy. Even when signed, the server must still verify the partner is authorized for that tenant; a signature does not grant business authorization.
 
-### 5.1. Negative test: Body không được ký
+### 5.1. Negative Test: Unsigned Body
 
-Tạo fixture có signer certificate hợp lệ, nhưng signature chỉ bảo vệ Timestamp hoặc Header không đủ theo policy. Kỳ vọng:
+Create a fixture with a valid signer certificate, where the signature only protects `Timestamp` or insufficient Headers under the policy. Expect:
 
-- Security validation từ chối vì thiếu required signed part.
-- Endpoint/application service không được gọi.
-- Không có repository write/callback side effect.
-- Fault/log không lộ certificate secret hoặc raw SOAP message.
+- Security validation rejects because a required signed part is missing.
+- Endpoint/application service is not invoked.
+- Zero repository writes or callback side effects.
+- Faults/logs do not leak certificate secrets or raw SOAP messages.
 
-Test này có giá trị hơn chỉ assert message có ds:Signature.
+This test is far more valuable than merely asserting that a `ds:Signature` element is present.
 
 ### 5.2. XML Signature Wrapping
 
-Tạo negative fixtures cho duplicate wsu:Id, Body/Header trùng QName ở vị trí khác, signed element bị bọc trong cấu trúc không dự kiến, local name giống nhưng namespace khác. Kỳ vọng reject ambiguity và bảo đảm **node được xử lý chính là node đã được xác minh**, không chỉ so chuỗi ID/local name.
+Create negative fixtures for duplicate `wsu:Id`, duplicate Body/Header QNames in unexpected locations, signed elements wrapped inside unexpected structures, and matching local names with different namespaces. Expect ambiguity to be rejected and ensure **the node processed is the exact node that was verified**, rather than matching solely by ID string or local name.
 
-## 6. XML Encryption và kiểm tra recipient
+## 6. XML Encryption and Recipient Verification
 
-Test cần xác minh:
+Tests must verify:
 
-1. Body hoặc sensitive element bắt buộc có EncryptedData/EncryptedKey theo policy.
-2. Encryption recipient đúng public certificate của peer.
-3. Chỉ peer có private decryption key tương ứng giải mã được.
-4. Peer khác hoặc certificate sai không giải mã được.
-5. Sau decrypt, XML khôi phục đúng QName/namespace/value.
-6. Không còn plaintext copy của sensitive element ngoài vùng được phép.
-7. Signature/encryption order và reference coverage đúng policy.
+1. Body or sensitive elements carry required `EncryptedData`/`EncryptedKey` per policy.
+2. Encryption recipient matches the peer's public certificate.
+3. Only the peer holding the matching private decryption key can decrypt.
+4. Other peers or wrong certificates fail to decrypt.
+5. After decryption, XML restores the exact QName/namespace/value.
+6. No plaintext copy of sensitive elements remains outside allowed regions.
+7. Signature/encryption order and reference coverage match the policy.
 
-### 6.1. Encryption không xác thực sender
+### 6.1. Encryption Does Not Authenticate the Sender
 
-Nếu client encrypt Body cho server bằng public certificate server, bất kỳ ai có public key đều có thể tạo ciphertext gửi server. **Encryption cho recipient không xác minh identity sender.** Cần signature và/hoặc token authentication theo policy. Chữ ký cũng không giữ bí mật nội dung; payload nhạy cảm có thể cần encryption và TLS.
+If a client encrypts the Body for the server using the server's public certificate, anyone possessing that public key can craft ciphertext and send it to the server. **Encrypting for a recipient does not verify sender identity.** Signatures and/or token authentication are required per policy. Conversely, a signature does not keep content confidential; sensitive payloads may require encryption and TLS.
 
-### 6.2. Round-trip hai phía
+### 6.2. Bilateral Round-Trip
 
-Integration test phải dùng client WSS4J thật gọi server WSS4J thật trong test context. Server xử lý message sau decrypt/unmarshal; sau đó server tạo response security và client validate/decrypt. Không dùng một helper giải mã phía client để tuyên bố server sẽ giải mã giống hệt; hai cấu hình cần được kiểm độc lập.
+Integration tests must use a real WSS4J client calling a real WSS4J server inside the test context. The server processes the message after decryption/unmarshalling; then the server builds response security and the client validates/decrypts it. Do not use a client-side decryption helper to claim the server will decrypt identically; both configurations must be tested independently.
 
-## 7. UsernameToken: password type, nonce và verifier
+## 7. UsernameToken: Password Type, Nonce, and Verifier
 
-Hai chế độ thường gặp:
+Two common modes:
 
-- **PasswordText:** Password được biểu diễn trong token. Chỉ dùng nếu policy cho phép và có bảo vệ phù hợp; không log/lưu token thô.
-- **PasswordDigest:** Digest được tính từ nonce, created và password theo profile. Password không được gửi trực tiếp trong trường Password; digest không thay TLS hoặc replay prevention.
+- **`PasswordText`:** The password appears directly in the token. Use only if allowed by policy with appropriate transport protection; never log/store raw tokens.
+- **`PasswordDigest`:** A digest computed from nonce, created timestamp, and password per profile. The password is not transmitted directly in the `Password` field; digest does not replace TLS or replay prevention.
 
-Server cần xác minh username tồn tại, account được phép dùng operation, PasswordType khớp policy, Nonce/Created đúng format và freshness, password verifier phù hợp, token chưa bị replay và account chưa bị disabled/expired.
+The server must verify that the username exists, the account is permitted to call the operation, `PasswordType` matches policy, `Nonce`/`Created` have valid format and freshness, the password verifier matches, the token has not been replayed, and the account is not disabled/expired.
 
-Một lưu ý triển khai: xác minh PasswordDigest cần server có cách tính expected digest từ secret phù hợp. Password hash one-way thông thường không phải lúc nào cũng đủ để tái tính digest theo profile. Thiết kế credential storage và UsernameToken validation phải tính tới điều đó.
+An implementation note: verifying `PasswordDigest` requires the server to compute the expected digest from an appropriate secret representation. Standard one-way password hashes are not always sufficient to recompute the profile digest. Credential storage design and `UsernameToken` validation must account for this.
 
-### 7.1. Ma trận UsernameToken
+### 7.1. UsernameToken Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected Outcome |
 | --- | --- |
-| Username + PasswordDigest đúng, nonce mới | Accept nếu authorization cho phép |
-| Password sai | Reject |
-| Unknown username | Reject, không tiết lộ account enumeration |
-| PasswordText khi policy chỉ Digest | Reject |
-| Digest khi policy chỉ Text | Reject |
-| Thiếu Nonce/Created khi required | Reject |
-| Nonce trùng trong replay window | Reject |
-| Created quá cũ | Reject |
-| Created ở tương lai ngoài skew | Reject |
+| Valid username + `PasswordDigest`, fresh nonce | Accept if authorization permits |
+| Wrong password | Reject |
+| Unknown username | Reject without leaking account enumeration |
+| `PasswordText` when policy requires Digest only | Reject |
+| Digest when policy requires Text only | Reject |
+| Missing `Nonce`/`Created` when required | Reject |
+| Duplicate nonce within replay window | Reject |
+| `Created` too old | Reject |
+| `Created` in future beyond skew | Reject |
 | Account disabled/expired | Reject |
-| Token malformed/duplicate | Reject |
+| Malformed/duplicate token | Reject |
 
-### 7.2. Password callback
+### 7.2. Password Callback
 
-WSS4J có thể dùng CallbackHandler để cung cấp/kiểm password hoặc keystore secret tùy action/profile. Test bằng secret giả lập và xác minh callback được gọi với đúng identifier/action. Không log password; tránh callback mặc định trả một password giống nhau cho mọi username nếu production có nhiều principal.
+WSS4J can use a `CallbackHandler` to supply/verify passwords or keystore secrets depending on action/profile. Test with synthetic secrets and verify the callback is invoked with the right identifier/action. Never log passwords; avoid a default callback returning the same password for every username if production has multiple principals.
 
-## 8. Timestamp, clock skew và freshness
+## 8. Timestamp, Clock Skew, and Freshness
 
-WS-Security Timestamp thường chứa Created và Expires. Server so sánh thời gian message với clock hiện tại theo lifetime/skew policy. Clock lệch có thể làm message hợp lệ bị reject; cửa sổ quá rộng tăng cơ hội replay.
+A WS-Security `Timestamp` typically contains `Created` and `Expires`. The server compares the message timestamps against the current clock per lifetime/skew policy. Clock drift can cause valid messages to be rejected; overly wide windows increase replay risk.
 
-Policy phải xác định Timestamp bắt buộc không, lifetime tối đa, skew, Created/Expires, Timestamp có phải được ký, replay key/cache và hành vi khi đồng hồ mất đồng bộ.
+Policy must specify whether `Timestamp` is mandatory, max lifetime, skew, `Created`/`Expires`, whether `Timestamp` must be signed, replay key/cache, and behavior when clocks desynchronize.
 
-### 8.1. Inject Clock cho domain freshness policy
+### 8.1. Injecting Clock for Domain Freshness Policy
 
 ```java
 import java.time.Clock;
@@ -264,62 +264,62 @@ public final class TimestampPolicy {
 }
 ```
 
-Đây là domain policy minh họa, **không thay WSS4J Timestamp validator**. Khi WSS4J tự validate Timestamp, cấu hình TTL/skew ở security engine và test bằng harness/fixture phù hợp. Tránh hai Timestamp policies không đồng bộ; nếu có thêm business freshness check, phải quy định rõ trách nhiệm.
+This is an illustrative domain policy, **not a replacement for the WSS4J Timestamp validator**. When WSS4J validates `Timestamp` itself, configure TTL/skew on the security engine and test using an appropriate harness/fixture. Avoid two unsynchronized Timestamp policies; if an additional business freshness check exists, clearly separate responsibilities.
 
-### 8.2. Timestamp test matrix
+### 8.2. Timestamp Test Matrix
 
-| Fixture | Kết quả |
+| Fixture | Outcome |
 | --- | --- |
-| Created gần hiện tại, Expires trong lifetime | Accept |
-| Created quá cũ | Reject |
-| Expires đã qua | Reject |
-| Created tương lai ngoài skew | Reject |
-| Expires trước Created | Reject |
-| Lifetime vượt giới hạn | Reject |
-| Đúng boundary skew | Hành vi inclusive/exclusive được đặc tả |
-| Thiếu Created/Expires khi required | Reject |
-| Timestamp/nonce đã dùng | Replay reject |
+| `Created` near current time, `Expires` within lifetime | Accept |
+| `Created` too old | Reject |
+| `Expires` in the past | Reject |
+| `Created` in future beyond skew | Reject |
+| `Expires` before `Created` | Reject |
+| Lifetime exceeds limit | Reject |
+| Exactly at skew boundary | Inclusive/exclusive behavior specified |
+| Missing `Created`/`Expires` when required | Reject |
+| Reused timestamp/nonce | Reject replay |
 
-Kiểm boundary ở skew-epsilon, đúng ngưỡng và skew+epsilon để tránh lỗi off-by-one.
+Test boundaries at `skew - epsilon`, exact threshold, and `skew + epsilon` to prevent off-by-one bugs.
 
-## 9. Chống replay: Timestamp một mình chưa đủ
+## 9. Replay Protection: Timestamp Alone Is Insufficient
 
-Message có signature hợp lệ và Timestamp còn hạn vẫn có thể được gửi lại trong cửa sổ hiệu lực. Anti-replay có thể dùng UsernameToken Nonce + Created + identity, WS-A MessageID + partner identity, token identifier hoặc business idempotency key cho operation có side effect.
+A message with a valid signature and an unexpired `Timestamp` can still be replayed within its validity window. Anti-replay can use `UsernameToken` `Nonce` + `Created` + identity, WS-A `MessageID` + partner identity, token identifiers, or business idempotency keys for operations with side effects.
 
-Replay store phải dùng chung giữa các instance nếu chạy cluster, TTL phù hợp, concurrency atomic và không phụ thuộc memory riêng node.
+The replay store must be shared across instances in clustered deployments, use appropriate TTLs, provide atomic concurrency checks, and not rely on node-local memory.
 
-Khi duplicate bị phát hiện, security replay policy có thể reject. Business retry với idempotency contract có thể trả acknowledgement mà không lặp side effect. Hai semantics khác nhau: cùng nonce/token bị phát lại phải theo replay policy; request retry có MessageID mới nhưng cùng business idempotency key có thể hợp lệ theo hợp đồng.
+When a duplicate is detected, the security replay policy may reject it. A business retry under an idempotency contract may return an acknowledgment without repeating side effects. These are two different semantics: replaying the exact same nonce/token must obey the replay policy, whereas a retry request with a fresh `MessageID` but the same business idempotency key may be valid per contract.
 
-## 10. Certificate chain, rotation và trust
+## 10. Certificate Chain, Rotation, and Trust
 
-| Certificate case | Kỳ vọng |
+| Certificate Case | Expected Outcome |
 | --- | --- |
-| Trusted signer, đúng usage, còn hạn | Accept |
-| Self-signed/untrusted CA | Reject nếu không được trust |
-| Certificate hết hạn/chưa hiệu lực | Reject |
-| Chain sai/thiếu intermediate | Reject theo PKIX policy |
-| Identity không map partner | Reject/unknown principal |
-| KeyUsage/EKU không phù hợp | Reject |
-| Certificate revoked | Reject nếu revocation checking được yêu cầu và trạng thái có thể xác minh |
-| Certificate mới trong overlap rotation | Accept theo rollout policy |
-| Certificate cũ sau overlap | Reject |
-| Response signer khác server đã đăng ký | Client reject |
+| Trusted signer, valid usage, within validity | Accept |
+| Self-signed/untrusted CA | Reject if not trusted |
+| Expired/not-yet-valid certificate | Reject |
+| Broken chain/missing intermediate | Reject per PKIX policy |
+| Identity does not map to a partner | Reject/unknown principal |
+| Inappropriate `KeyUsage`/EKU | Reject |
+| Revoked certificate | Reject if revocation checking is required and status can be verified |
+| New certificate during overlap rotation | Accept per rollout policy |
+| Old certificate after overlap | Reject |
+| Response signer differs from registered server | Client rejects |
 
-Không chỉ assert Subject CN. Mapping identity nên dựa issuer + serial/fingerprint hoặc registry key rõ ràng, tùy PKI design; Subject có thể không duy nhất. Client và server có thể deploy certificate mới ở thời điểm khác nhau nên rotation là integration concern.
+Do not assert only Subject CN. Identity mapping should rely on issuer + serial/fingerprint or an explicit key registry depending on PKI design; Subject names may not be unique. Client and server may deploy new certificates at different times, making rotation an integration concern.
 
-### 10.1. Kiểm tra hai chiều riêng
+### 10.1. Testing Both Directions Separately
 
-1. Server trust client signer; reject signer lạ.
-2. Client trust server signer; reject response ký bởi certificate lạ.
-3. Client encrypt cho server; server giải mã.
-4. Server encrypt cho client; client giải mã.
-5. Rotation overlap được chấp nhận đúng policy.
+1. Server trusts client signer; rejects unknown signers.
+2. Client trusts server signer; rejects responses signed by unknown certificates.
+3. Client encrypts for server; server decrypts.
+4. Server encrypts for client; client decrypts.
+5. Rotation overlap is accepted according to policy.
 
-Tách fixture/truststore hai phía để phát hiện đảo key hoặc trust nhầm.
+Keep key fixtures/truststores separate per side to detect swapped keys or misconfigured trust.
 
-## 11. Integration test hai phía
+## 11. Bilateral Integration Testing
 
-Mục tiêu là dùng **client outbound security thật**, gọi **server inbound security thật**, rồi nhận response qua **client inbound validation thật**.
+The goal is to use **real client outbound security**, invoke **real server inbound security**, and receive responses via **real client inbound validation**.
 
 ```mermaid
 flowchart LR
@@ -333,23 +333,23 @@ flowchart LR
     CI --> R["Verified JAXB response"]
 ```
 
-Test kiểm security pipeline trong test environment, không tự chứng minh CA, gateway hoặc partner production.
+Tests verify the security pipeline inside the test environment; they do not by themselves prove production CAs, gateways, or partners.
 
-### 11.1. Happy path
+### 11.1. Happy Path
 
-- Client gửi UsernameToken PasswordDigest đúng profile.
-- Timestamp có Created/Expires trong window.
-- Client ký Body và Header policy yêu cầu.
-- Client mã hóa đúng parts cho certificate server.
-- Server decrypt và validate trust/signature/UsernameToken/Timestamp.
-- Endpoint nhận payload sau security processing.
-- Server ký/mã hóa response cho client.
-- Client decrypt và verify server signer.
-- JAXB response và business result đúng.
+- Client sends `UsernameToken` `PasswordDigest` matching the profile.
+- `Timestamp` has `Created`/`Expires` within the window.
+- Client signs the Body and policy-required Headers.
+- Client encrypts the required parts for the server certificate.
+- Server decrypts and validates trust/signature/`UsernameToken`/`Timestamp`.
+- Endpoint receives the payload after security processing.
+- Server signs/encrypts the response for the client.
+- Client decrypts and verifies the server signer.
+- JAXB response and business result are valid.
 
-Chỉ assert HTTP 200 chưa đủ; HTTP response có thể chứa SOAP Fault.
+Asserting HTTP 200 alone is insufficient; the HTTP response might contain a SOAP Fault.
 
-### 11.2. Test skeleton với embedded application
+### 11.2. Test Skeleton with Embedded Application
 
 ```java
 @SpringBootTest(
@@ -370,58 +370,58 @@ class WsSecurityRoundTripIntegrationTest {
 }
 ```
 
-Đây là skeleton. SecureOrderSoapClient phải dùng WebServiceTemplate có outbound WSS4J; endpoint URL phải trỏ embedded server; test profile phải đăng ký inbound/outbound interceptors với test keystores/truststores. Đảm bảo URL random port thực sự được sử dụng.
+This is a skeleton. `SecureOrderSoapClient` must use a `WebServiceTemplate` with outbound WSS4J; the endpoint URL must point to the embedded server; the test profile must register inbound/outbound interceptors with test keystores/truststores. Ensure the random port URL is actually used.
 
-### 11.3. Không thay security interceptor bằng no-op
+### 11.3. Do Not Replace Security Interceptors with No-Ops
 
-Một test profile có thể thay external IdP hoặc secret provider, nhưng test round-trip phải dùng WSS4J thật và test certificate. Nếu @Profile("test") thay WSS4J bằng no-op interceptor, test đó không chứng minh WS-Security interoperability.
+A test profile may substitute an external IdP or secret provider, but round-trip tests must use real WSS4J and test certificates. If `@Profile("test")` swaps WSS4J for a no-op interceptor, that test proves nothing about WS-Security interoperability.
 
-## 12. Negative integration tests
+## 12. Negative Integration Tests
 
-| Lỗi request client | Server mong đợi | Business side effect |
+| Client Request Fault | Expected Server Behavior | Business Side Effect |
 | --- | --- | --- |
-| Signature bị sửa sau ký | Reject signature | Không gọi service |
-| Signer cert không trusted | Reject trust | Không gọi service |
-| Body chưa ký khi policy yêu cầu | Reject signed-parts | Không gọi service |
-| Header quan trọng chưa ký | Reject integrity | Không gọi service |
-| Encrypted key dành cho cert khác | Decrypt failure/reject | Không gọi service |
-| Username/password sai | Reject UsernameToken | Không gọi service |
-| PasswordText trong policy chỉ Digest | Reject | Không gọi service |
-| Nonce trùng | Reject replay | Không lặp side effect |
-| Timestamp expired | Reject | Không gọi service |
-| Timestamp quá tương lai | Reject | Không gọi service |
-| Lifetime quá dài | Reject | Không gọi service |
-| Duplicate wsu:Id/wrapped element | Reject ambiguity | Không gọi service |
-| Action mismatch | Reject/dispatch error | Không gọi operation khác |
-| Response signer không trusted | Client reject | Không mark success |
-| Response Body bị sửa | Client signature reject | Không trả data |
-| Response encrypt cho recipient khác | Client decrypt fail | Không trả plaintext |
+| Signature tampered after signing | Reject signature | Service not invoked |
+| Signer cert untrusted | Reject trust | Service not invoked |
+| Body unsigned when required by policy | Reject signed-parts | Service not invoked |
+| Critical header unsigned | Reject integrity | Service not invoked |
+| Encrypted key intended for another cert | Decrypt failure/reject | Service not invoked |
+| Wrong username/password | Reject `UsernameToken` | Service not invoked |
+| `PasswordText` under Digest-only policy | Reject | Service not invoked |
+| Duplicate nonce | Reject replay | No repeated side effects |
+| Expired `Timestamp` | Reject | Service not invoked |
+| Future `Timestamp` beyond skew | Reject | Service not invoked |
+| Excessive lifetime | Reject | Service not invoked |
+| Duplicate `wsu:Id`/wrapped element | Reject ambiguity | Service not invoked |
+| Action mismatch | Reject/dispatch error | Other operation not invoked |
+| Untrusted response signer | Client rejects | Not marked successful |
+| Tampered response Body | Client signature rejects | No data returned |
+| Response encrypted for another recipient | Client decrypt fails | No plaintext returned |
 
-Mỗi test kiểm cả Fault/protocol result và **không có side effect**. Reject sau khi business đã ghi dữ liệu vẫn là lỗi bảo mật.
+Every test checks both the Fault/protocol outcome and **zero side effects**. Rejecting after business logic has already persisted data is still a security bug.
 
-## 13. Kiểm response security phía client
+## 13. Checking Client-Side Response Security
 
-Client cũng là security boundary:
+The client is also a security boundary:
 
-- Server response phải ký khi policy yêu cầu.
-- Signer certificate phải được trust và map đúng server.
-- Response Body/Header nằm trong signed parts.
-- Timestamp response được kiểm freshness.
-- EncryptedData giải mã bằng client private key.
-- Action/RelatesTo khớp request.
-- Client reject response thiếu security header khi policy required.
+- Server responses must be signed when required by policy.
+- Signer certificate must be trusted and mapped to the expected server.
+- Response Body/Headers must be included in signed parts.
+- Response `Timestamp` is checked for freshness.
+- `EncryptedData` is decrypted using the client's private key.
+- `Action`/`RelatesTo` match the request.
+- Client rejects responses missing security headers when required by policy.
 
-Negative fixtures: unsigned response, signer lạ, Body bị sửa, signature chỉ ký Timestamp, response expired, encrypted sai recipient, RelatesTo mismatch, duplicate Header/XML Signature Wrapping. Không fallback parse plaintext khi security validation fail; phải fail closed.
+Negative fixtures: unsigned response, unknown signer, tampered Body, signature covering only `Timestamp`, expired response, encrypted for wrong recipient, `RelatesTo` mismatch, duplicate Header/XML Signature Wrapping. Never fall back to parsing plaintext when security validation fails; always fail closed.
 
-## 14. SOAP version và interoperability
+## 14. SOAP Version and Interoperability
 
-Kiểm SOAP 1.1/1.2 Envelope namespace, content type, Fault shape; WS-Security namespace/profile/version; canonicalization; signature/digest algorithm URI; key transport; symmetric encryption; inclusive/exclusive namespaces; certificate token reference style (IssuerSerial, KeyIdentifier, DirectReference); Timestamp precision/timezone; UsernameToken PasswordType; SOAP Header role/actor và mustUnderstand.
+Verify SOAP 1.1/1.2 Envelope namespace, content type, and Fault shape; WS-Security namespace/profile/version; canonicalization; signature/digest algorithm URIs; key transport; symmetric encryption; inclusive/exclusive namespaces; certificate token reference style (`IssuerSerial`, `KeyIdentifier`, `DirectReference`); `Timestamp` precision/timezone; `UsernameToken` `PasswordType`; and SOAP Header `role`/`actor` and `mustUnderstand`.
 
-Không chuyển sang thuật toán yếu hơn chỉ để tránh lỗi interoperability. Nếu đối tác không hỗ trợ profile hiện tại, hai bên phải thỏa thuận profile/version tương thích, đánh giá rủi ro và giới hạn migration.
+Never downgrade to weaker algorithms just to avoid interoperability errors. If a partner does not support the current profile, both sides must agree on a compatible profile/version, assess the risk, and bound any migration window.
 
-## 15. Quan sát và chẩn đoán không lộ secret
+## 15. Observability and Diagnostics Without Leaking Secrets
 
-Log nội bộ đã sanitize có thể như:
+A sanitized internal log might look like:
 
 ```text
 event=WS_SECURITY_VALIDATION_FAILED
@@ -433,94 +433,94 @@ correlationId=corr-1001
 decision=REJECT
 ```
 
-Không log password/PasswordDigest, raw UsernameToken, private key, keystore/truststore password, raw JWT, toàn SOAP Envelope chứa PII, decrypted payload nhạy cảm hoặc key material. Có thể log fingerprint/serial chỉ khi policy cho phép. Tách lỗi signature, trust, decryption, UsernameToken, Timestamp, replay, action mapping và authorization ở telemetry nội bộ; Fault công khai không tiết lộ thông tin account/certificate.
+Never log passwords/`PasswordDigest`, raw `UsernameToken`, private keys, keystore/truststore passwords, raw JWTs, full SOAP Envelopes containing PII, decrypted sensitive payloads, or key material. Fingerprints/serial numbers may be logged only if permitted by policy. Separate signature, trust, decryption, `UsernameToken`, `Timestamp`, replay, action mapping, and authorization failures in internal telemetry; public Faults must not expose account/certificate details.
 
-## 16. Lỗi triển khai thường gặp
+## 16. Common Implementation Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xác minh |
+| Symptom | Cause | How to Verify |
 | --- | --- | --- |
-| Server reject signature | Truststore, signed parts hoặc canonicalization sai | WSS4J validation fixture |
-| Signature hợp lệ nhưng Body không được bảo vệ | Body không nằm trong References | Negative signed-parts test |
-| Server decrypt fail | Encrypt sai recipient/certificate | So public key/alias hai bên |
-| UsernameToken bị reject | PasswordType/callback/verifier lệch | Test profile/password callback |
-| Timestamp chập chờn | Clock skew/NTP/lifetime không thống nhất | Fixed Clock và clock monitoring |
-| Replay lọt qua node khác | Replay cache chỉ local memory | Shared replay store/concurrency test |
-| Client không verify response | Server signer không trusted | Truststore/rotation integration |
-| Client trả plaintext dù signature fail | Fallback parse không an toàn | Fail-closed response test |
-| Test pass dù security disabled | Test profile dùng no-op | Kiểm bean/interceptor thực tế |
-| Partner stack khác không tương thích | Algorithm/reference/profile lệch | Wire fixtures/interoperability matrix |
-| Fault lộ secret | Raw exception/security detail phản chiếu | Fault sanitization test |
+| Server rejects signature | Wrong truststore, signed parts, or canonicalization | WSS4J validation fixture |
+| Signature valid yet Body unprotected | Body omitted from `References` | Negative signed-parts test |
+| Server decryption fails | Encrypted for wrong recipient/certificate | Compare public key/alias on both sides |
+| `UsernameToken` rejected | Mismatched `PasswordType`/callback/verifier | Profile/password callback test |
+| `Timestamp` intermittent failures | Misaligned clock skew/NTP/lifetime | Fixed `Clock` and clock monitoring |
+| Replay slips past another node | Local in-memory replay cache | Shared replay store/concurrency test |
+| Client fails to verify response | Server signer untrusted | Truststore/rotation integration |
+| Client returns plaintext despite signature failure | Unsafe fallback parsing | Fail-closed response test |
+| Tests pass even with security disabled | Test profile uses no-op | Inspect actual bean/interceptor wiring |
+| Cross-vendor partner stack incompatible | Mismatched algorithms/references/profiles | Wire fixtures/interoperability matrix |
+| Fault leaks secrets | Raw exception/security details reflected | Fault sanitization test |
 
-## 17. Quy trình một vòng integration test
+## 17. End-to-End Integration Test Workflow
 
-1. Chốt policy WS-Security: actions, parts, algorithms, token profile, Timestamp TTL/skew, trust và replay.
-2. Tạo test PKI riêng cho client/server signing và encryption.
-3. Cấu hình client outbound và server inbound theo policy.
-4. Cấu hình server outbound và client inbound để test response hai chiều.
-5. Gửi message qua embedded HTTP server hoặc transport integration thật.
-6. Assert JAXB payload và application result sau security processing.
-7. Chạy negative matrix: signature mutation, missing signed part, wrong cert/key, UsernameToken, expired/future timestamp, replay và response tampering.
-8. Assert request reject trước business side effect.
-9. Chạy replay/concurrency test nếu service nhiều instance.
-10. Ghi profile/algorithm/test certificate version để tái lập interoperability.
+1. Lock down WS-Security policy: actions, parts, algorithms, token profile, `Timestamp` TTL/skew, trust, and replay.
+2. Generate separate test PKIs for client/server signing and encryption.
+3. Configure client outbound and server inbound per policy.
+4. Configure server outbound and client inbound to test bilateral responses.
+5. Send messages through an embedded HTTP server or real transport integration.
+6. Assert JAXB payloads and application outcomes after security processing.
+7. Run the negative matrix: signature tampering, missing signed parts, wrong certs/keys, `UsernameToken`, expired/future timestamps, replay, and response tampering.
+8. Assert requests are rejected before business side effects.
+9. Run replay/concurrency tests if the service runs multiple instances.
+10. Record profile/algorithm/test certificate versions for reproducible interoperability.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Câu 1.** Client ký request bằng private key client; server cần khóa nào để verify?
+**Q1.** The client signs the request with the client's private key; which key does the server need to verify it?
 
-**Đáp án:** Public certificate/key của client cùng trust policy, không cần private key client.
+**Answer:** The client's public certificate/key along with the trust policy—not the client's private key.
 
-**Câu 2.** Client encrypt request cho server bằng certificate server; ai decrypt?
+**Q2.** The client encrypts the request for the server using the server's certificate; who decrypts it?
 
-**Đáp án:** Server dùng private key tương ứng với public certificate recipient.
+**Answer:** The server, using the private key matching the recipient public certificate.
 
-**Câu 3.** Chỉ có XML Encryption, server có biết chắc ai gửi message?
+**Q3.** With XML Encryption alone, does the server know for certain who sent the message?
 
-**Đáp án:** Không. Encryption không xác thực sender; cần signature/token/mTLS theo policy.
+**Answer:** No. Encryption does not authenticate the sender; signatures/tokens/mTLS are needed per policy.
 
-**Câu 4.** Có ds:Signature nghĩa là Body đã ký?
+**Q4.** Does the presence of `ds:Signature` mean the Body is signed?
 
-**Đáp án:** Không. Phải xác minh References/signed parts và node application tiêu thụ.
+**Answer:** No. You must verify the `References`/signed parts and the exact node consumed by the application.
 
-**Câu 5.** PasswordDigest có thay replay cache không?
+**Q5.** Does `PasswordDigest` replace a replay cache?
 
-**Đáp án:** Không. Nonce/Created cần kiểm và replay state phải được quản lý.
+**Answer:** No. `Nonce`/`Created` must be verified and replay state must be managed.
 
-**Câu 6.** Timestamp còn hạn có đảm bảo message chưa được dùng?
+**Q6.** Does an unexpired `Timestamp` guarantee a message has not been used before?
 
-**Đáp án:** Không. Cần nonce/MessageID replay tracking hoặc idempotency phù hợp.
+**Answer:** No. Nonce/`MessageID` replay tracking or appropriate idempotency is required.
 
-**Câu 7.** Certificate trong message có tự trở thành trust anchor?
+**Q7.** Does a certificate inside a message automatically become a trust anchor?
 
-**Đáp án:** Không. Phải xác minh chain/identity theo trust policy.
+**Answer:** No. Chain/identity must be verified against the trust policy.
 
-**Câu 8.** Vì sao test phải kiểm response security?
+**Q8.** Why must tests verify response security?
 
-**Đáp án:** Client cũng phải xác minh server signer, signed parts, Timestamp và decrypt đúng recipient.
+**Answer:** The client must also verify the server signer, signed parts, `Timestamp`, and decrypt using the intended recipient key.
 
-**Câu 9.** Clock skew quá lớn gây vấn đề gì?
+**Q9.** What problem does excessive clock skew cause?
 
-**Đáp án:** Mở rộng cửa sổ chấp nhận và tăng nguy cơ replay.
+**Answer:** It widens the acceptance window and increases replay exposure.
 
-**Câu 10.** Mock no-op interceptor có chứng minh WS-Security hai phía tương thích?
+**Q10.** Does a mock no-op interceptor prove bilateral WS-Security compatibility?
 
-**Đáp án:** Không. Cần WSS4J thật ở hai phía, test keys/certificates và message qua integration transport.
+**Answer:** No. You need real WSS4J on both sides, test keys/certificates, and messages flowing over an integration transport.
 
-**Câu 11.** Vì sao negative signature test phải kiểm repository không được gọi?
+**Q11.** Why must negative signature tests verify the repository was not called?
 
-**Đáp án:** Reject sau khi business đã tạo side effect vẫn là lỗi bảo mật.
+**Answer:** Rejecting after business logic has already caused side effects is still a security vulnerability.
 
-**Câu 12.** Client/server unit tests đều pass nhưng signature interoperability fail, cần kiểm gì?
+**Q12.** Client and server unit tests pass, yet signature interoperability fails—what should you inspect?
 
-**Đáp án:** Signed parts/reference, canonicalization, namespace, algorithm URI, certificate token reference, KeyUsage và version/profile trên wire.
+**Answer:** Signed parts/references, canonicalization, namespaces, algorithm URIs, certificate token references, `KeyUsage`, and wire version/profile.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Kiểm thử WS-Security cần cả hai chiều:** client outbound/server inbound và server outbound/client inbound.
-- **Signature kiểm integrity/signer; encryption bảo vệ nội dung; UsernameToken xác thực theo profile; Timestamp giới hạn freshness.** Không cơ chế nào thay thế toàn bộ cơ chế khác.
-- Keystore, truststore, certificate identity và key purpose phải tách rõ theo vai trò client/server.
-- Chữ ký tồn tại không chứng minh Body/Header được ký; kiểm actual signed parts và đúng node application xử lý để phòng XML Signature Wrapping.
-- UsernameToken phải kiểm PasswordType, verifier, nonce, Created và account state.
-- Timestamp còn hạn không tự chống replay; cần replay cache/nonce tracking với TTL và concurrency semantics phù hợp.
-- Integration test phải dùng WSS4J thật và test PKI riêng, không thay security interceptor bằng no-op.
-- Mỗi negative test phải chứng minh request bị từ chối trước business side effect; client cũng fail closed khi response security validation không đạt.
+- **WS-Security testing requires both directions:** client outbound/server inbound and server outbound/client inbound.
+- **Signatures verify integrity/signer; encryption protects confidentiality; `UsernameToken` authenticates per profile; `Timestamp` bounds freshness.** No single mechanism replaces the others.
+- Keystores, truststores, certificate identities, and key purposes must be cleanly separated between client and server roles.
+- The presence of a signature does not prove the Body/Headers were signed; verify actual signed parts and the exact node processed by the application to prevent XML Signature Wrapping.
+- `UsernameToken` must verify `PasswordType`, verifier, nonce, `Created`, and account state.
+- An unexpired `Timestamp` does not prevent replays on its own; use a replay cache/nonce tracking with appropriate TTL and concurrency semantics.
+- Integration tests must use real WSS4J and dedicated test PKI rather than replacing security interceptors with no-ops.
+- Every negative test must prove the request is rejected before business side effects; the client must also fail closed when response security validation fails.

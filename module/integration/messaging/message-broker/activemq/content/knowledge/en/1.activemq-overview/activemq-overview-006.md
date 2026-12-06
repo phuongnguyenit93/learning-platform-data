@@ -1,76 +1,76 @@
-# Phân biệt JMS/Jakarta Messaging, giao thức truyền tin và sản phẩm broker
+# Distinguishing JMS/Jakarta Messaging, Wire Protocols, and Broker Products
 
-> **Chương:** Tổng quan ActiveMQ  
-> **Phạm vi:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis và các ứng dụng Java trao đổi thông điệp bất đồng bộ.
+> **Chapter:** ActiveMQ Overview  
+> **Scope:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis, and Java applications exchanging asynchronous messages.
 
-Khi bắt đầu làm việc với ActiveMQ, người học thường gặp ba kiểu câu hỏi:
+When starting with ActiveMQ, learners often run into three kinds of questions:
 
-- “Ứng dụng của tôi dùng **JMS** hay **Jakarta Messaging**?”
-- “Hai hệ thống trao đổi qua **OpenWire, AMQP, STOMP, MQTT** hay một giao thức khác?”
-- “Máy chủ tiếp nhận và lưu thông điệp là **ActiveMQ Classic** hay **ActiveMQ Artemis**?”
+- “Does my application use **JMS** or **Jakarta Messaging**?”
+- “Do the two systems communicate over **OpenWire, AMQP, STOMP, MQTT**, or another protocol?”
+- “Is the server receiving and storing messages **ActiveMQ Classic** or **ActiveMQ Artemis**?”
 
-Ba câu hỏi này thuộc **ba tầng khác nhau**. JMS/Jakarta Messaging là **API và đặc tả lập trình của Java**; OpenWire, AMQP, STOMP, MQTT và Artemis Core là **giao thức trao đổi dữ liệu trên đường truyền**; ActiveMQ Classic và Artemis là **sản phẩm phần mềm broker** triển khai việc nhận, định tuyến, lưu trữ và phân phối thông điệp. Nhận diện đúng tầng giúp chọn client, cấu hình kết nối, thiết kế queue/topic và xử lý sự cố mà không nhầm lẫn trách nhiệm.
+These three questions belong to **three different layers**. JMS/Jakarta Messaging is a **Java API and programming specification**; OpenWire, AMQP, STOMP, MQTT, and Artemis Core are **wire protocols for data exchange on the network**; ActiveMQ Classic and Artemis are **broker software products** implementing message ingestion, routing, storage, and delivery. Identifying the right layer helps you choose clients, configure connections, design queues/topics, and troubleshoot without mixing up responsibilities.
 
-## 1. Bức tranh tổng thể: API, giao thức và broker
+## 1. The Big Picture: API, Protocol, and Broker
 
-Xét hệ thống đặt hàng: dịch vụ Order phát sự kiện khi tạo đơn; dịch vụ Inventory tiếp nhận rồi trừ tồn kho. Hai dịch vụ cần tiếp tục chạy độc lập, nên Order gửi thông điệp vào broker thay vì gọi Inventory đồng bộ.
+Consider an ordering system: the Order service emits an event when an order is created; the Inventory service receives it and deducts stock. Both services must continue running independently, so Order sends messages to a broker instead of calling Inventory synchronously.
 
 ```mermaid
 flowchart LR
     A["Order Service (Java)"] --> B["JMS/Jakarta Messaging API"]
-    B --> C["Client library của provider"]
-    C -- "Artemis Core qua TCP; TLS nếu cấu hình" --> D["ActiveMQ Artemis broker"]
+    B --> C["Provider client library"]
+    C -- "Artemis Core over TCP; TLS if configured" --> D["ActiveMQ Artemis broker"]
     D --> E["Queue: orders"]
     E -- "Artemis Core" --> F["Inventory Consumer (Java)"]
-    G["Ứng dụng ngôn ngữ khác"] -- "AMQP 1.0 hoặc STOMP, nếu được cấu hình" --> D
+    G["App in another language"] -- "AMQP 1.0 or STOMP, if configured" --> D
 ```
 
-| Tầng | Trả lời câu hỏi | Ví dụ | Ai quy định? |
+| Layer | Answers the Question | Examples | Who Defines It? |
 |---|---|---|---|
-| **API / programming model** | Code Java gửi, nhận, xác nhận, giao dịch thông điệp bằng cách nào? | `jakarta.jms.ConnectionFactory`, `JMSContext`, `JMSProducer`, `Queue`, `Topic` | Đặc tả JMS/Jakarta Messaging; provider triển khai |
-| **Wire protocol** | Client và broker mã hóa, trao đổi frame, mở phiên và xác nhận trên mạng bằng định dạng nào? | Artemis Core, OpenWire, AMQP 1.0, STOMP, MQTT | Định nghĩa riêng của từng giao thức |
-| **Broker product** | Tiến trình nào giữ kết nối, quản lý địa chỉ/queue, lưu dữ liệu, điều phối consumer và phục hồi lỗi? | Apache ActiveMQ Classic, Apache ActiveMQ Artemis | Phần mềm broker và cấu hình vận hành |
-| **Transport / bảo mật đường truyền** | Dữ liệu đi qua kênh vật lý và được bảo vệ thế nào? | TCP, TLS, WebSocket | Tầng vận chuyển và bảo mật |
+| **API / programming model** | How does Java code send, receive, acknowledge, and transact messages? | `jakarta.jms.ConnectionFactory`, `JMSContext`, `JMSProducer`, `Queue`, `Topic` | JMS/Jakarta Messaging specification; implemented by provider |
+| **Wire protocol** | How do client and broker encode frames, open sessions, and acknowledge over the network? | Artemis Core, OpenWire, AMQP 1.0, STOMP, MQTT | Each protocol's own specification |
+| **Broker product** | Which process holds connections, manages addresses/queues, stores data, dispatches to consumers, and recovers from errors? | Apache ActiveMQ Classic, Apache ActiveMQ Artemis | Broker software and operational configuration |
+| **Transport / link security** | Through which physical channel does data travel and how is it protected? | TCP, TLS, WebSocket | Transport and security layer |
 
-Một chương trình có thể **viết bằng API Jakarta Messaging**, nhưng client của nó **nói giao thức Artemis Core** với **broker Artemis** qua **TCP được bảo vệ bởi TLS**. Không có mâu thuẫn nào: mỗi khái niệm mô tả một tầng.
+A program can be **written against the Jakarta Messaging API**, while its client **speaks the Artemis Core protocol** to an **Artemis broker** over **TLS-protected TCP**. There is no contradiction: each term describes a separate layer.
 
-**Quy tắc cốt lõi:** nhìn thấy `import jakarta.jms.*` chỉ cho biết API mà chương trình biên dịch cùng; nó **không** tự cho biết giao thức trên mạng hay sản phẩm broker phía sau.
+**Core rule:** seeing `import jakarta.jms.*` only tells you which API the program compiles against; it does **not** by itself reveal the wire protocol on the network or the broker product behind it.
 
-## 2. JMS và Jakarta Messaging thực chất là gì?
+## 2. What Are JMS and Jakarta Messaging Really?
 
-**JMS (Java Message Service)** là đặc tả API cho ứng dụng Java trao đổi thông điệp thông qua một *messaging provider*. API chuẩn hóa những khái niệm như kết nối, destination, message, producer, consumer, acknowledgment, selector và giao dịch phiên. Ứng dụng gọi các interface của API; thư viện client do provider cung cấp thực hiện các thao tác thực tế.
+**JMS (Java Message Service)** is an API specification for Java applications exchanging messages through a *messaging provider*. The API standardizes concepts like connections, destinations, messages, producers, consumers, acknowledgments, selectors, and session transactions. The application calls API interfaces; the client library supplied by the provider performs the real operations.
 
-Sau khi Java EE chuyển sang hệ sinh thái Jakarta EE, đặc tả mang tên **Jakarta Messaging**. Đổi tên đặc tả và đổi namespace Java là hai mốc riêng biệt:
+After Java EE transitioned to the Jakarta EE ecosystem, the specification was renamed **Jakarta Messaging**. Renaming the specification and changing the Java package namespace happened at two separate milestones:
 
-| Dòng đặc tả | Namespace thường gặp | Điểm cần nhớ |
+| Specification Line | Common Namespace | Key Point |
 |---|---|---|
-| JMS 1.1 | `javax.jms.*` | API cổ điển dùng `Connection`, `Session`, `MessageProducer`, `MessageConsumer` |
-| JMS 2.0 | `javax.jms.*` | Bổ sung API đơn giản hóa như `JMSContext`, `JMSProducer` và hỗ trợ shared subscription |
-| Jakarta Messaging 2.0 (Jakarta EE 8) | `javax.jms.*` | Tên đặc tả đã thuộc Jakarta nhưng package vẫn là `javax.jms` |
-| Jakarta Messaging 3.0 trở lên (từ Jakarta EE 9) | `jakarta.jms.*` | Namespace chuyển sang `jakarta.jms`; cần thư viện client tương thích |
+| JMS 1.1 | `javax.jms.*` | Classic API using `Connection`, `Session`, `MessageProducer`, `MessageConsumer` |
+| JMS 2.0 | `javax.jms.*` | Adds simplified APIs like `JMSContext`, `JMSProducer`, and shared subscription support |
+| Jakarta Messaging 2.0 (Jakarta EE 8) | `javax.jms.*` | Specification name moved to Jakarta while package remained `javax.jms` |
+| Jakarta Messaging 3.0+ (from Jakarta EE 9) | `jakarta.jms.*` | Namespace moved to `jakarta.jms`; requires compatible client libraries |
 
-Do đó, **JMS 2.0 không đồng nghĩa với `jakarta.jms`**, và “đã dùng Jakarta Messaging” cũng chưa đủ để suy ra namespace nếu không biết phiên bản. Một ứng dụng import `javax.jms.ConnectionFactory` không thể trực tiếp gán cho đối tượng chỉ triển khai `jakarta.jms.ConnectionFactory`: đó là các kiểu Java khác nhau. Khi di chuyển ứng dụng, phải đồng bộ **API dependency, client library, framework và runtime**.
+Therefore, **JMS 2.0 does not mean `jakarta.jms`**, and “using Jakarta Messaging” alone is not enough to infer the namespace without knowing the version. An application importing `javax.jms.ConnectionFactory` cannot directly assign an object implementing only `jakarta.jms.ConnectionFactory`: they are distinct Java types. When migrating an application, align the **API dependency, client library, framework, and runtime**.
 
-### 2.1. Những thành phần API quan trọng
+### 2.1. Important API Components
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `ConnectionFactory` | Tạo kết nối/ngữ cảnh đến messaging provider; interface chuẩn nhưng cách khởi tạo, URL và lựa chọn giao thức thường phụ thuộc client |
-| `JMSContext` | API đơn giản hóa từ JMS 2.0, gộp vai trò connection/session và hỗ trợ `AutoCloseable` |
-| `Queue` | Destination kiểu point-to-point: mỗi thông điệp được xử lý bởi một consumer trong nhóm nhận cạnh tranh, với điều kiện phân phối thành công |
-| `Topic` | Destination kiểu publish/subscribe: các subscription phù hợp có thể nhận mỗi sự kiện |
-| `Message`, `TextMessage`, `BytesMessage` | Thông điệp và kiểu payload; property và header chứa metadata |
-| `JMSProducer`, `JMSConsumer` | Gửi và nhận thông điệp bằng API đơn giản hóa |
-| `JMSMessageID`, `JMSCorrelationID` | Header hỗ trợ định danh thông điệp và liên kết các thông điệp trong một luồng trao đổi |
-| `Message Selector` | Biểu thức lọc theo header/property, chẳng hạn `eventType = 'OrderCreated'` |
+| `ConnectionFactory` | Creates connections/contexts to a messaging provider; standard interface, though instantiation, URLs, and protocol selection are usually client-specific |
+| `JMSContext` | Simplified API introduced in JMS 2.0, combining connection/session roles and supporting `AutoCloseable` |
+| `Queue` | Point-to-point destination: each message is processed by one consumer among competing consumers, upon successful delivery |
+| `Topic` | Publish/subscribe destination: matching subscriptions can each receive events |
+| `Message`, `TextMessage`, `BytesMessage` | Message and payload types; properties and headers carry metadata |
+| `JMSProducer`, `JMSConsumer` | Send and receive messages via the simplified API |
+| `JMSMessageID`, `JMSCorrelationID` | Headers supporting message identification and correlating messages within an exchange flow |
+| `Message Selector` | Filter expression over headers/properties, such as `eventType = 'OrderCreated'` |
 
-Ví dụ, code Java có thể phụ thuộc vào interface `ConnectionFactory` mà không cần biết broker cụ thể ở phần lớn logic nghiệp vụ. Tuy nhiên việc tạo factory, cấu hình retry/failover, destination và một số tính năng quản trị vẫn phụ thuộc **provider**. “API chuẩn” không có nghĩa là mọi cấu hình, mọi extension hoặc mọi hành vi broker đều giống nhau.
+For example, Java code can depend on the `ConnectionFactory` interface without knowing the specific broker across most business logic. Yet creating the factory, configuring retries/failover, destinations, and administrative features remain **provider-dependent**. A “standard API” does not make every configuration, extension, or broker behavior identical.
 
-### 2.2. Queue và topic là mô hình phân phối, không phải tên giao thức
+### 2.2. Queue and Topic Are Distribution Models, Not Protocol Names
 
-Với **queue**, hai consumer `C1` và `C2` cùng đọc `orders` thường chia nhau công việc: một bản thông điệp được gửi cho **một** consumer xử lý thành công. Nếu consumer gặp lỗi trước khi xác nhận, broker có thể phân phối lại tùy chính sách.
+With a **queue**, two consumers `C1` and `C2` reading `orders` normally split the work: one message copy goes to **one** consumer that processes it successfully. If a consumer errors before acknowledgment, the broker may redeliver per policy.
 
-Với **topic**, một event `OrderCreated` có thể được chuyển tới cả subscription của Inventory lẫn Analytics. Một subscription không bền (*non-durable*) thường chỉ nhận các thông điệp xuất hiện khi đang hoạt động; **durable subscription** giúp lưu thông điệp phù hợp trong lúc subscriber tạm ngắt kết nối, theo cấu hình và giới hạn lưu giữ của broker. JMS 2.0 cũng có shared subscription, vì vậy không thể hiểu topic là “mọi tiến trình consumer đều luôn nhận một bản riêng” trong mọi cấu hình.
+With a **topic**, an `OrderCreated` event can be forwarded to both Inventory and Analytics subscriptions. A *non-durable* subscription usually receives only messages published while active; a **durable subscription** retains matching messages while the subscriber is temporarily disconnected, subject to broker configuration and retention limits. JMS 2.0 also has shared subscriptions, so topics cannot be simplified to “every consumer process always gets its own copy” under every setup.
 
 ```mermaid
 flowchart TB
@@ -82,74 +82,74 @@ flowchart TB
     T --> S2["Subscription Analytics"]
 ```
 
-Trong Artemis, cấu trúc broker thường mô tả bằng **address**, **queue** và **routing type**:
+In Artemis, broker structure is typically described using **address**, **queue**, and **routing type**:
 
-- **Anycast:** thông điệp được định tuyến tới một queue phù hợp; nhiều consumer trên queue cạnh tranh nhận công việc.
-- **Multicast:** thông điệp được định tuyến tới các queue subscription phù hợp; mỗi subscription có thể nhận một bản.
+- **Anycast:** messages are routed to one eligible queue; multiple consumers on that queue compete for work.
+- **Multicast:** messages are routed to matching subscription queues; each subscription can receive a copy.
 
-JMS `Queue` thường tương ứng với kiểu phân phối anycast và JMS `Topic` với multicast trong cấu hình Artemis phù hợp. Đây là **ánh xạ giữa mô hình JMS và mô hình routing nội bộ của Artemis**, không phải định nghĩa hai loại giao thức mới. Việc một lời gọi `context.createQueue("orders")` tạo đối tượng destination bên Java cũng **không bảo đảm** queue đã tồn tại trên broker: broker có thể yêu cầu khai báo trước hoặc cho phép tự tạo theo cấu hình.
+JMS `Queue` usually corresponds to anycast distribution and JMS `Topic` to multicast in an appropriate Artemis setup. This is a **mapping between the JMS model and Artemis's internal routing model**, not a definition of two new protocols. Calling `context.createQueue("orders")` creates a Java-side destination object and **does not guarantee** the queue already exists on the broker: the broker may require pre-provisioning or allow auto-creation per config.
 
-## 3. Giao thức truyền tin: dữ liệu chạy trên mạng như thế nào?
+## 3. Wire Protocols: How Does Data Travel Over the Network?
 
-**Wire protocol** quy định cách client và broker trao đổi frame/gói tin, metadata, kết nối, xác nhận và tín hiệu điều khiển. Hai client cùng cung cấp API JMS có thể dùng **hai giao thức khác nhau**. Ngược lại, một ứng dụng không viết bằng Java vẫn có thể gửi tới broker nếu có client giao thức mà broker hỗ trợ.
+A **wire protocol** specifies how client and broker exchange frames/packets, metadata, connections, acknowledgments, and control signals. Two clients both exposing the JMS API can use **two different protocols**. Conversely, a non-Java application can still publish to the broker if it has a client for a protocol the broker supports.
 
-| Giao thức | Đặc trưng chính | Quan hệ với ActiveMQ và JMS | Tình huống thường gặp |
+| Protocol | Key Characteristics | Relationship to ActiveMQ and JMS | Common Use Cases |
 |---|---|---|---|
-| **OpenWire** | Giao thức nhị phân gắn với ActiveMQ Classic | Protocol quen thuộc của client ActiveMQ Classic; Artemis có thể bật hỗ trợ tương thích OpenWire, nhưng không đồng nghĩa tương thích hoàn toàn mọi tính năng Classic | Hệ Java đang chạy với ActiveMQ Classic hoặc cần kết nối client Classic |
-| **Artemis Core** | Giao thức nhị phân native của ActiveMQ Artemis | Thường được dùng bởi client Artemis JMS/Jakarta Messaging; đây là giao thức triển khai, không phải một phiên bản JMS | Ứng dụng Java kết nối trực tiếp Artemis |
-| **AMQP 1.0** | Chuẩn giao thức messaging mở, có cơ chế link, transfer và settlement | Artemis có thể tiếp nhận AMQP 1.0; client hỗ trợ JMS qua AMQP (ví dụ một phiên bản phù hợp của Apache Qpid JMS) có thể cung cấp API JMS/Jakarta Messaging trên giao thức này | Tích hợp đa ngôn ngữ hoặc hệ sinh thái có client AMQP 1.0 |
-| **STOMP** | Giao thức text-frame đơn giản | Artemis và Classic có thể hỗ trợ nếu bật connector/acceptor; STOMP tự nó không cung cấp toàn bộ API JMS | Script, ứng dụng đơn giản, client hỗ trợ STOMP |
-| **MQTT** | Giao thức nhẹ cho mô hình publish/subscribe, có QoS và topic riêng | Artemis có thể hỗ trợ MQTT; QoS MQTT không ánh xạ một-một với acknowledgment hay transaction JMS | Thiết bị, telemetry, IoT |
+| **OpenWire** | Binary protocol associated with ActiveMQ Classic | Native protocol of ActiveMQ Classic clients; Artemis can enable OpenWire compatibility, though that does not imply 100% parity with every Classic feature | Existing Java systems on ActiveMQ Classic or needing Classic clients |
+| **Artemis Core** | Native binary protocol of ActiveMQ Artemis | Commonly used by Artemis JMS/Jakarta Messaging clients; an implementation protocol, not a JMS version | Java applications connecting directly to Artemis |
+| **AMQP 1.0** | Open messaging protocol standard with links, transfers, and settlements | Artemis can accept AMQP 1.0; a JMS-over-AMQP client (e.g., an appropriate version of Apache Qpid JMS) can expose the JMS/Jakarta Messaging API over this protocol | Polyglot integration or ecosystems with AMQP 1.0 clients |
+| **STOMP** | Simple text-frame protocol | Supported by Artemis and Classic if connector/acceptor enabled; STOMP itself does not provide the full JMS API | Scripts, simple apps, STOMP clients |
+| **MQTT** | Lightweight publish/subscribe protocol with QoS and its own topics | Supported by Artemis; MQTT QoS does not map one-to-one to JMS acknowledgments or transactions | Devices, telemetry, IoT |
 
-**Không đánh đồng AMQP 1.0 và AMQP 0-9-1.** Chúng là các phiên bản giao thức khác nhau, không tương thích wire trực tiếp. Chẳng hạn RabbitMQ thường được biết đến với AMQP 0-9-1, còn một kết nối Artemis qua AMQP 1.0 phải sử dụng client nói **AMQP 1.0**. Tên “AMQP” một mình là chưa đủ để quyết định tương thích.
+**Do not equate AMQP 1.0 with AMQP 0-9-1.** They are different protocol versions and are not wire-compatible with each other. For example, RabbitMQ is widely known for AMQP 0-9-1, whereas connecting to Artemis over AMQP 1.0 requires a client speaking **AMQP 1.0**. Saying “AMQP” alone is insufficient to verify compatibility.
 
-Tương tự, **TCP** là kênh vận chuyển, **TLS** bảo vệ kênh và **WebSocket** có thể đóng vai trò phương tiện chuyên chở giao thức ứng dụng. Chúng không phải bản thay thế cho JMS, OpenWire hoặc AMQP. URL kiểu `tcp://broker:61616` chỉ mô tả endpoint và transport; **không đủ để khẳng định** một cổng đang dùng giao thức nào, bởi broker có thể cấu hình acceptor nhận một hoặc nhiều protocol.
+Similarly, **TCP** is the transport channel, **TLS** secures the channel, and **WebSocket** can carry an application protocol. They are not substitutes for JMS, OpenWire, or AMQP. A URL like `tcp://broker:61616` describes only the endpoint and transport; it **cannot confirm** which protocol a port speaks, because a broker acceptor can be configured for one or several protocols.
 
-### 3.1. Giao thức không tự quyết định mọi hành vi nghiệp vụ
+### 3.1. A Protocol Does Not Determine All Business Behavior
 
-Giả sử Order gửi thông điệp `OrderCreated` qua AMQP 1.0 và Inventory dùng JMS để nhận qua Artemis Core. Broker **có thể** phối hợp hai kết nối này nếu giao thức, địa chỉ, routing, định dạng nội dung, kiểu message và mapping metadata tương thích. Tuy nhiên cần kiểm thử thực tế:
+Suppose Order sends `OrderCreated` over AMQP 1.0 and Inventory uses JMS over Artemis Core to receive it. The broker **can** bridge these two connections if protocol, address, routing, content format, message type, and metadata mapping align. Still, verify in testing:
 
-1. Tên destination hoặc địa chỉ có ánh xạ về đúng address/queue không?
-2. Content type, encoding và kiểu body có được consumer hiểu đúng không?
-3. Header, property, selector, expiration, priority, transaction và cơ chế xác nhận có được chuyển nghĩa nhất quán không?
-4. Subscription, durable storage và retry có hoạt động như yêu cầu không?
+1. Do destination names or addresses map to the exact same address/queue?
+2. Are content type, encoding, and body type understood properly by the consumer?
+3. Are headers, properties, selectors, expiration, priority, transactions, and acknowledgments translated consistently?
+4. Do subscriptions, durable storage, and retries work as required?
 
-Việc broker “hỗ trợ AMQP và JMS” **không** bảo đảm mọi kiểu thông điệp, mọi property và mọi extension được chuyển đổi trọn vẹn.
+Broker “support for AMQP and JMS” **does not** guarantee lossless conversion of every message type, property, and extension.
 
-## 4. ActiveMQ Classic và ActiveMQ Artemis: hai sản phẩm broker
+## 4. ActiveMQ Classic and ActiveMQ Artemis: Two Broker Products
 
-**Apache ActiveMQ Classic** và **Apache ActiveMQ Artemis** đều thuộc hệ sinh thái Apache ActiveMQ, nhưng là **hai dòng broker với kiến trúc, cấu hình và client native khác nhau**. Không nên xem “Artemis = đổi tên hoặc tăng phiên bản của Classic”.
+**Apache ActiveMQ Classic** and **Apache ActiveMQ Artemis** both belong to the Apache ActiveMQ ecosystem, yet they are **two broker lines with distinct architectures, configuration, and native clients**. Never treat “Artemis = renamed or newer version of Classic”.
 
-| Tiêu chí | ActiveMQ Classic | ActiveMQ Artemis |
+| Criterion | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Bản chất | Broker lâu đời trong dòng ActiveMQ Classic | Broker có kiến trúc riêng trong dòng Artemis |
-| Giao thức native tiêu biểu | OpenWire | Artemis Core |
-| Hỗ trợ protocol khác | Có các transport/protocol tùy cấu hình và phiên bản, như AMQP, STOMP, MQTT | Có khả năng hỗ trợ Artemis Core, AMQP 1.0, STOMP, MQTT và OpenWire qua acceptor phù hợp |
-| Cách mô hình hóa destination | Khái niệm queue/topic kiểu ActiveMQ Classic và các chính sách đi kèm | Address, queue, routing type anycast/multicast; cung cấp ánh xạ JMS queue/topic |
-| Thư viện client Java điển hình | Các client do ActiveMQ Classic cung cấp, với API namespace tùy phiên bản/artifact | Các client Artemis tương ứng `javax.jms` hoặc `jakarta.jms` tùy artifact/phiên bản |
-| Di chuyển hệ thống | Cần kiểm tra URI, protocol, security, persistence, destination, policy, plugin và các tính năng đang dùng | Có thể nhận kết nối OpenWire ở mức tương thích, nhưng vẫn phải kiểm tra tính năng và vận hành thực tế |
+| Nature | Long-established broker in the ActiveMQ Classic line | Broker with its own architecture in the Artemis line |
+| Typical native protocol | OpenWire | Artemis Core |
+| Other protocol support | Supports transports/protocols depending on config and version, such as AMQP, STOMP, MQTT | Supports Artemis Core, AMQP 1.0, STOMP, MQTT, and OpenWire via matching acceptors |
+| Destination modeling | ActiveMQ Classic queue/topic concepts and associated policies | Addresses, queues, anycast/multicast routing types; provides JMS queue/topic mapping |
+| Typical Java client libraries | Clients provided by ActiveMQ Classic, with API namespace per version/artifact | Artemis clients for `javax.jms` or `jakarta.jms` depending on artifact/version |
+| System migration | Must verify URIs, protocols, security, persistence, destinations, policies, plugins, and used features | Can accept OpenWire connections for compatibility, yet real behavior and operations must still be tested |
 
-Tên package Java thường thấy cũng khác:
+Common Java package names also differ:
 
 ```text
 ActiveMQ Classic: org.apache.activemq.ActiveMQConnectionFactory
 ActiveMQ Artemis: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
 ```
 
-Hai class có cùng tên đơn giản `ActiveMQConnectionFactory` nhưng **khác package**. Ngoài việc biết class này thuộc sản phẩm nào, còn phải kiểm tra artifact phiên bản đang dùng triển khai `javax.jms.ConnectionFactory` hay `jakarta.jms.ConnectionFactory`.
+Both classes share the simple name `ActiveMQConnectionFactory` while residing in **different packages**. Beyond identifying which product a class belongs to, verify whether your artifact version implements `javax.jms.ConnectionFactory` or `jakarta.jms.ConnectionFactory`.
 
-Một broker chạy trong tiến trình riêng và thực hiện nhiều việc nằm **ngoài** đặc tả API JMS: quản lý file lưu trữ, quota, địa chỉ, permissions, retry/redelivery, dead-letter queue (DLQ), clustering, high availability, giám sát, nâng cấp và sao lưu. JMS định nghĩa cách ứng dụng tương tác với provider, còn cách cấu hình các phần này phụ thuộc sản phẩm và phiên bản broker.
+A broker runs as its own process and handles many responsibilities **outside** the JMS API specification: storage file management, quotas, addresses, permissions, retry/redelivery, dead-letter queues (DLQ), clustering, high availability, monitoring, upgrades, and backups. JMS defines how applications interact with the provider; configuring all those features depends on the broker product and version.
 
-## 5. Ví dụ Java: Jakarta Messaging API trên ActiveMQ Artemis
+## 5. Java Example: Jakarta Messaging API on ActiveMQ Artemis
 
-Mục tiêu của ví dụ là thấy rõ **ba tầng trong một đoạn code**: chương trình import `jakarta.jms` (API), khởi tạo `ActiveMQConnectionFactory` của Artemis (client provider) và gửi/nhận qua một broker Artemis đã chạy (thường dùng Artemis Core trên endpoint TCP được cấu hình).
+This example highlights **three layers in one program**: importing `jakarta.jms` (API), instantiating Artemis's `ActiveMQConnectionFactory` (client provider), and sending/receiving through a running Artemis broker (typically speaking Artemis Core over a configured TCP endpoint).
 
-**Điều kiện thực hành:**
+**Prerequisites:**
 
-- Dùng JDK tương thích với client Artemis đã chọn; dự án có dependency `org.apache.activemq:artemis-jakarta-client` với phiên bản phù hợp.
-- Có broker Artemis đang chạy và lắng nghe endpoint được khai báo trong `BROKER_URL`; ví dụ `tcp://localhost:61616` chỉ áp dụng nếu broker thực sự cấu hình cổng đó.
-- Có người dùng được cấp quyền gửi và tiêu thụ trên destination `orders`. Queue phải được tạo trước hoặc broker cho phép tự tạo theo chính sách.
-- Đặt `BROKER_USER` và `BROKER_PASSWORD` trong môi trường chạy; ví dụ không nhúng bí mật trực tiếp trong source.
+- A JDK compatible with your chosen Artemis client; project dependency `org.apache.activemq:artemis-jakarta-client` at a matching version.
+- A running Artemis broker listening at the endpoint set in `BROKER_URL`; `tcp://localhost:61616` only applies if the broker actually configures that port.
+- A user granted send and consume permissions on the `orders` destination. The queue must be pre-created or allowed by the broker's auto-create policy.
+- Set `BROKER_USER` and `BROKER_PASSWORD` in the runtime environment; never embed secrets in source code.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -165,7 +165,7 @@ public class OrderMessagingDemo {
     public static void main(String[] args) throws Exception {
         if (args.length != 1 ||
                 (!"send".equals(args[0]) && !"receive".equals(args[0]))) {
-            throw new IllegalArgumentException("Chon send hoac receive");
+            throw new IllegalArgumentException("Choose send or receive");
         }
 
         String brokerUrl = System.getenv().getOrDefault(
@@ -174,10 +174,10 @@ public class OrderMessagingDemo {
         String password = System.getenv("BROKER_PASSWORD");
         if (user == null || password == null) {
             throw new IllegalStateException(
-                    "Can BROKER_USER va BROKER_PASSWORD");
+                    "Need BROKER_USER and BROKER_PASSWORD");
         }
 
-        // Factory thuộc Artemis; kiểu biến là interface của Jakarta Messaging.
+        // Factory belongs to Artemis; variable type is the Jakarta Messaging interface.
         ConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl);
 
         try (JMSContext context = factory.createContext(
@@ -191,20 +191,20 @@ public class OrderMessagingDemo {
                 context.createProducer()
                         .setDeliveryMode(DeliveryMode.PERSISTENT)
                         .send(orders, message);
-                System.out.println("Da gui don O-1001");
+                System.out.println("Sent order O-1001");
             } else {
-                // Selector loc theo message property, khong loc JSON body.
+                // Selector filters by message property, not JSON body.
                 JMSConsumer consumer = context.createConsumer(
                         orders, "eventType = 'OrderCreated'");
                 Message message = consumer.receive(10_000L);
 
                 if (message instanceof TextMessage) {
                     String body = ((TextMessage) message).getText();
-                    System.out.println("Da nhan: " + body);
+                    System.out.println("Received: " + body);
                 } else if (message == null) {
-                    System.out.println("Het thoi gian cho, chua co message");
+                    System.out.println("Timed out, no message yet");
                 } else {
-                    System.out.println("Nhan message khac kieu TextMessage");
+                    System.out.println("Received non-TextMessage");
                 }
             }
         }
@@ -212,39 +212,39 @@ public class OrderMessagingDemo {
 }
 ```
 
-Chạy chế độ `send` để tạo thông điệp, sau đó chạy `receive` ở một tiến trình khác để nhận. Nếu queue trống thì `receive(10_000L)` trả về `null` sau tối đa 10 giây chờ. Có thể chạy nhiều consumer đồng thời để quan sát cách queue phân phối công việc.
+Run in `send` mode to produce a message, then run `receive` in another process to consume it. If the queue is empty, `receive(10_000L)` returns `null` after waiting up to 10 seconds. You can run multiple consumers concurrently to observe queue work distribution.
 
-Đọc ví dụ theo từng tầng:
+Reading the example by layer:
 
-1. **API:** `ConnectionFactory`, `JMSContext`, `Queue`, `TextMessage` và `JMSConsumer` đều thuộc `jakarta.jms`.
-2. **Provider/client:** `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` là phần triển khai do Artemis cung cấp.
-3. **Giao thức/transport:** client Artemis kết nối đến URL của broker; trong cấu hình thông thường client native giao tiếp bằng **Artemis Core qua TCP**. Kết nối TLS yêu cầu URL/chứng chỉ và acceptor tương ứng.
-4. **Broker:** tiến trình Artemis chịu trách nhiệm xác thực, cấp quyền, tìm queue `orders`, lưu và phân phối thông điệp.
+1. **API:** `ConnectionFactory`, `JMSContext`, `Queue`, `TextMessage`, and `JMSConsumer` all belong to `jakarta.jms`.
+2. **Provider/client:** `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` is the Artemis-supplied implementation.
+3. **Protocol/transport:** the Artemis client connects to the broker URL; in typical configurations the native client communicates via **Artemis Core over TCP**. TLS connections require the matching URL/certificates and acceptor.
+4. **Broker:** the Artemis process handles authentication, authorization, resolving the `orders` queue, storage, and dispatch.
 
-**Hai giới hạn quan trọng:** `DeliveryMode.PERSISTENT` là yêu cầu về chế độ phân phối bền vững, nhưng mức an toàn dữ liệu cuối cùng còn phụ thuộc persistence, cấu hình broker và tình huống lỗi. `AUTO_ACKNOWLEDGE` thích hợp để minh họa API; với `receive()` đồng bộ, acknowledgment có thể được thực hiện khi lời gọi nhận thành công **trước** khi nghiệp vụ phía sau xử lý xong. Vì thế không nên xem việc in ra console trong ví dụ như một workflow xử lý đơn hàng tin cậy đầy đủ.
+**Two important limitations:** `DeliveryMode.PERSISTENT` requests durable delivery, yet final data safety depends on persistence, broker configuration, and failure scenarios. `AUTO_ACKNOWLEDGE` works well to illustrate the API; with synchronous `receive()`, acknowledgment may happen once the receive call succeeds **before** downstream business logic finishes. Therefore, do not treat printing to the console in this demo as a full reliable order-processing workflow.
 
-### 5.1. Nếu thay đổi broker hoặc giao thức thì code thay đổi ở đâu?
+### 5.1. If You Change Broker or Protocol, Where Does Code Change?
 
-Nếu chuyển từ Artemis client native sang một JMS client sử dụng AMQP 1.0, ứng dụng **có thể giữ** nhiều phần logic dựa trên `jakarta.jms`, nhưng phải đổi **client dependency, factory và cấu hình endpoint**. Với ActiveMQ Classic cũng cần chọn đúng client artifact, namespace và giao thức tương thích. Có trường hợp ứng dụng dùng lại interface nhưng hành vi destination, failover, selector hoặc policy vẫn cần điều chỉnh và kiểm thử.
+If you switch from the native Artemis client to a JMS client speaking AMQP 1.0, the application **can keep** most logic built against `jakarta.jms`, while swapping the **client dependency, factory, and endpoint configuration**. Moving to ActiveMQ Classic likewise requires picking the right client artifact, namespace, and compatible protocol. Even when reusing interfaces, destination behavior, failover, selectors, or policies still need verification and testing.
 
-Ngược lại, nếu giữ broker Artemis nhưng thay ứng dụng Java bằng JavaScript hay Python dùng STOMP/AMQP, phía client **không cần** `jakarta.jms`. Nó gọi API của thư viện ngôn ngữ đó và trao đổi bằng protocol mà hai đầu cùng hỗ trợ.
+Conversely, if you keep the Artemis broker and replace the Java app with JavaScript or Python using STOMP/AMQP, the client **does not use** `jakarta.jms` at all. It calls that language library's own API and speaks a protocol supported by both sides.
 
-## 6. Acknowledgment, transaction, redelivery và DLQ nằm ở tầng nào?
+## 6. Which Layer Do Acknowledgment, Transaction, Redelivery, and DLQ Belong To?
 
-Đây là chỗ dễ nhầm nhất khi thiết kế hệ thống tin cậy. **API JMS** có khái niệm acknowledgment và transaction; **wire protocol** có lệnh/khung truyền tương ứng; **broker** quyết định cách lưu trạng thái và thực thi chính sách redelivery, retry, DLQ. Các tầng phối hợp với nhau nhưng không đồng nhất.
+This is the easiest place to get confused when designing reliable systems. The **JMS API** defines acknowledgment and transaction concepts; the **wire protocol** defines matching commands/frames; the **broker** determines state persistence and enforces redelivery, retry, and DLQ policies. The layers cooperate without being identical.
 
-| Cơ chế | Phần thuộc API JMS/Jakarta Messaging | Điều vẫn phụ thuộc broker/client |
+| Mechanism | Part Belonging to JMS/Jakarta Messaging API | What Still Depends on Broker/Client |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Session/context tự xác nhận khi hoạt động nhận thành công theo ngữ nghĩa JMS | Thời điểm xử lý nội bộ, khôi phục khi mất mạng và chính sách phát lại |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` | Trong session, lệnh này thường xác nhận **toàn bộ** các thông điệp chưa được ack mà session đã tiêu thụ, không mặc nhiên chỉ một message |
-| `DUPS_OK_ACKNOWLEDGE` | Cho phép xác nhận trì hoãn, nên có thể nhận trùng | Mức độ trì hoãn và vận hành phục hồi |
-| `SESSION_TRANSACTED` | `commit()` xác nhận các thao tác JMS trong transaction của session; `rollback()` hủy và đưa thông điệp vào luồng phân phối lại | Backoff, lần redelivery tối đa, nơi gửi sau khi vượt ngưỡng, journal/persistence |
-| **DLQ** | Không phải một kiểu destination hoặc hành vi được chuẩn JMS quy định thống nhất | Tên DLQ, policy dead-letter, loại lỗi, số lần thử và cách xử lý hoàn toàn theo sản phẩm/cấu hình |
+| `AUTO_ACKNOWLEDGE` | Session/context auto-acknowledges on successful receive per JMS semantics | Internal timing, network-drop recovery, and redelivery policy |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` | Within a session, this normally acks **all** unacked messages consumed by that session, not inherently one message |
+| `DUPS_OK_ACKNOWLEDGE` | Allows deferred acknowledgment, permitting duplicates | Degree of deferral and recovery behavior |
+| `SESSION_TRANSACTED` | `commit()` confirms JMS operations in the session transaction; `rollback()` aborts and makes messages eligible for redelivery | Backoff, max redelivery attempts, post-threshold routing, journal/persistence |
+| **DLQ** | Not a standardized destination type or behavior defined uniformly by JMS | DLQ name, dead-letter policy, error types, attempt counts, and handling are completely product/config-specific |
 
-Với consumer cần xử lý nghiệp vụ trước khi xác nhận, có thể dùng context giao dịch:
+For a consumer needing to run business logic before confirming, use a transacted context:
 
 ```java
-// Minh hoa luong xu ly; factory, user va password duoc tao nhu vi du tren.
+// Illustrates processing flow; factory, user, and password created as above.
 try (JMSContext ctx = factory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
     Queue queue = ctx.createQueue("orders");
@@ -252,93 +252,93 @@ try (JMSContext ctx = factory.createContext(
 
     if (message != null) {
         try {
-            // Thuc hien logic nghiep vu co kiem tra trung lap tai day.
+            // Execute business logic with duplicate checking here.
             processOrderIdempotently(message);
-            ctx.commit();   // Xac nhan transaction JMS sau khi xu ly.
+            ctx.commit();   // Confirm JMS transaction after processing.
         } catch (Exception ex) {
-            ctx.rollback(); // Message co the duoc giao lai theo chinh sach.
+            ctx.rollback(); // Message may be redelivered per policy.
             throw ex;
         }
     }
 }
 ```
 
-Đây là **đoạn minh họa luồng xử lý**, trong đó `processOrderIdempotently` là hàm nghiệp vụ cần tự triển khai. `ctx.commit()` chỉ bảo đảm transaction **trong phạm vi JMS session**. Nếu hàm nghiệp vụ ghi vào một database riêng, commit JMS và commit database **không tự động là một transaction nguyên tử**. Hệ thống nên thiết kế idempotency bằng mã đơn hàng/message ID nghiệp vụ, hoặc áp dụng một chiến lược transaction/outbox/inbox phù hợp.
+This is a **flow illustration**, where `processOrderIdempotently` is a business method you implement yourself. `ctx.commit()` ensures transactionality **only within the JMS session scope**. If your business logic writes to a separate database, the JMS commit and database commit **do not automatically form an atomic transaction**. Design idempotency using order IDs/business message IDs, or adopt an appropriate transaction/outbox/inbox strategy.
 
-Ví dụ sự cố:
+Failure scenario:
 
-1. Consumer đọc `O-1001` và ghi kết quả vào database.
-2. Tiến trình chết **trước** khi commit transaction JMS.
-3. Broker có thể redeliver `O-1001` cho consumer khác.
-4. Nếu không kiểm tra trùng lặp, hệ thống có thể trừ tồn kho hai lần.
+1. Consumer reads `O-1001` and writes the result to the database.
+2. The process dies **before** committing the JMS transaction.
+3. The broker may redeliver `O-1001` to another consumer.
+4. Without deduplication, the system could deduct stock twice.
 
-Đó là lý do “broker hỗ trợ persistent delivery” hoặc “MQTT QoS 2” **không** đủ để suy ra **exactly-once processing** xuyên suốt ứng dụng và database. Khi vận hành, cần kiểm tra retry/redelivery policy, DLQ, thời hạn lưu thông điệp, monitoring queue depth, consumer lag, xác thực, TLS và quyền gửi/nhận theo đúng broker đang dùng.
+That is why “broker supports persistent delivery” or “MQTT QoS 2” is **not** enough to deduce **exactly-once processing** end-to-end across application and database. In operations, verify retry/redelivery policy, DLQ, message retention lifetime, queue depth monitoring, consumer lag, authentication, TLS, and send/receive permissions on your actual broker.
 
-## 7. Đọc sơ đồ kiến trúc và lỗi kết nối bằng đúng thuật ngữ
+## 7. Reading Architecture Diagrams and Connection Errors with Precise Terminology
 
-### 7.1. Ba kiến trúc minh họa
+### 7.1. Four Illustrative Architectures
 
-| Kiến trúc | API ứng dụng | Wire protocol tiêu biểu | Broker |
+| Architecture | Application API | Typical Wire Protocol | Broker |
 |---|---|---|---|
-| Java producer/consumer với Classic client | JMS qua `javax.jms` hoặc API tương thích theo artifact | OpenWire | ActiveMQ Classic |
-| Java producer/consumer với Artemis Jakarta client | Jakarta Messaging qua `jakarta.jms` | Artemis Core | ActiveMQ Artemis |
-| Java application dùng một JMS client dựa trên AMQP 1.0 | JMS/Jakarta Messaging tương ứng phiên bản client | AMQP 1.0 | Broker hỗ trợ AMQP 1.0, ví dụ Artemis |
-| Một dịch vụ Python/JavaScript dùng STOMP client | API riêng của thư viện STOMP, **không phải JMS Java** | STOMP | Broker được bật hỗ trợ STOMP |
+| Java producer/consumer with Classic client | JMS via `javax.jms` or artifact-matching API | OpenWire | ActiveMQ Classic |
+| Java producer/consumer with Artemis Jakarta client | Jakarta Messaging via `jakarta.jms` | Artemis Core | ActiveMQ Artemis |
+| Java app using an AMQP 1.0–based JMS client | JMS/Jakarta Messaging per client version | AMQP 1.0 | Broker supporting AMQP 1.0, e.g., Artemis |
+| A Python/JavaScript service using a STOMP client | STOMP library's own API, **not Java JMS** | STOMP | Broker with STOMP enabled |
 
-Mỗi hàng là một **cách kết hợp hợp lệ khi chọn đúng phiên bản và cấu hình**, không phải tuyên bố mọi broker đều hỗ trợ mọi tổ hợp mặc định.
+Each row is a **valid combination when choosing matching versions and configuration**, not a claim that every broker enables every combination by default.
 
-### 7.2. Chẩn đoán theo tầng
+### 7.2. Troubleshooting by Layer
 
-| Triệu chứng | Nên kiểm tra tầng nào trước? | Hướng xác minh |
+| Symptom | Which Layer to Check First? | What to Verify |
 |---|---|---|
-| Lỗi compiler: `javax.jms` không chuyển thành `jakarta.jms` | **API/dependency** | Namespace của source, API jar, client artifact, version framework |
-| Không bắt tay được hoặc kết nối bị ngắt ngay | **Protocol/transport** | URL, cổng, acceptor, giao thức được bật, TCP/TLS, chứng chỉ và credentials |
-| Producer gửi thành công nhưng consumer không nhận | **Destination/routing** | Queue/topic, Artemis address, anycast/multicast, auto-create, selector, subscription và quyền |
-| Message được nhận lại sau khi consumer gặp lỗi | **Acknowledgment/transaction** | Commit/rollback, thời điểm ack, redelivery policy, idempotency |
-| Message bị chuyển sang DLQ | **Broker policy** | Số lần thử, lỗi consumer, dead-letter address, độ trễ và cơ chế xử lý lại |
-| Ứng dụng Classic chuyển sang Artemis nhưng không giữ nguyên hành vi | **Client + broker semantics** | Tính năng OpenWire tương thích, virtual destinations, selectors, persistence, security và failover |
+| Compiler error: `javax.jms` does not convert to `jakarta.jms` | **API/dependency** | Source imports, API jar, client artifact, framework version |
+| Handshake fails or connection drops immediately | **Protocol/transport** | URL, port, acceptor, enabled protocols, TCP/TLS, certificates, and credentials |
+| Producer sends successfully but consumer receives nothing | **Destination/routing** | Queue/topic, Artemis address, anycast/multicast, auto-create, selector, subscription, and permissions |
+| Message redelivered after consumer errors | **Acknowledgment/transaction** | Commit/rollback, ack timing, redelivery policy, idempotency |
+| Message moved to DLQ | **Broker policy** | Attempt count, consumer error, dead-letter address, delay, and replay mechanism |
+| Classic app moved to Artemis behaves differently | **Client + broker semantics** | OpenWire compatibility features, virtual destinations, selectors, persistence, security, and failover |
 
-Ví dụ về ngôn ngữ chính xác khi ghi tài liệu:
+Examples of precise phrasing in documentation:
 
-- Mơ hồ: “Dịch vụ kết nối JMS trên cổng 61616.”
-- Rõ hơn: “Dịch vụ Java dùng API Jakarta Messaging, client Artemis giao tiếp bằng Artemis Core qua endpoint TCP do broker Artemis cấu hình.”
-- Mơ hồ: “Cứ dùng AMQP là tự tương thích với JMS.”
-- Rõ hơn: “Client hỗ trợ AMQP 1.0 và broker có acceptor AMQP 1.0; nếu ứng dụng dùng JMS thì cần thêm thư viện triển khai API JMS và kiểm tra việc ánh xạ destination/message.”
+- Vague: “The service connects to JMS on port 61616.”
+- Clearer: “The Java service uses the Jakarta Messaging API with the Artemis client speaking Artemis Core over a TCP endpoint configured on the Artemis broker.”
+- Vague: “Just use AMQP and it's automatically compatible with JMS.”
+- Clearer: “The client supports AMQP 1.0 and the broker exposes an AMQP 1.0 acceptor; if the app uses JMS, it needs a JMS client library implementing that API and verified destination/message mapping.”
 
-## 8. Chọn công nghệ theo yêu cầu thực tế
+## 8. Choosing Technology from Real Requirements
 
-Không nên bắt đầu bằng câu “JMS hay ActiveMQ?” vì chúng không phải hai lựa chọn loại trừ nhau. Hãy ra quyết định lần lượt:
+Do not start with “JMS or ActiveMQ?” because they are not mutually exclusive choices. Decide step by step:
 
-1. **Ứng dụng dùng ngôn ngữ và API nào?** Nếu là Java cần lập trình theo chuẩn, chọn `jakarta.jms` (hoặc `javax.jms` cho hệ cũ) và client hỗ trợ đúng namespace.
-2. **Những bên nào phải giao tiếp với nhau?** Java-only có thể dùng native client. Hệ nhiều ngôn ngữ có thể ưu tiên giao thức mở như AMQP 1.0, nhưng cần xác minh hỗ trợ của từng client và broker.
-3. **Broker nào phù hợp?** Đánh giá Classic hoặc Artemis theo hệ thống hiện có, tính năng thật sự sử dụng, hỗ trợ giao thức, mô hình queue/topic, performance, persistence, HA, công cụ quản trị và chi phí di chuyển.
-4. **Thế nào là xử lý thành công?** Xác định lúc nào được ack/commit, có chấp nhận trùng lặp không, timeout/retry, DLQ và chiến lược chống xử lý lặp.
-5. **Hệ thống vận hành ra sao?** Kiểm tra phân quyền, TLS, giới hạn tài nguyên, capacity, backlog, metrics, backup/restore và thử nghiệm failover trước khi đưa vào production.
+1. **Which language and API does the app use?** If Java needs standard messaging, choose `jakarta.jms` (or `javax.jms` for legacy systems) and a client supporting that namespace.
+2. **Which parties must communicate?** Java-only can use the native client. Polyglot setups may favor open protocols like AMQP 1.0, verifying support on every client and broker.
+3. **Which broker fits?** Evaluate Classic vs. Artemis based on existing systems, features actually needed, protocol support, queue/topic model, performance, persistence, HA, management tooling, and migration cost.
+4. **What defines successful processing?** Specify when ack/commit happens, whether duplicates are tolerated, timeouts/retries, DLQs, and deduplication strategy.
+5. **How will it operate?** Verify authorization, TLS, resource limits, capacity, backlogs, metrics, backup/restore, and failover testing before production.
 
-Đối với bài toán đặt hàng, cấu hình hợp lý có thể là **Java + Jakarta Messaging + client Artemis + Artemis Core + ActiveMQ Artemis**, producer phát thông điệp persistent tới queue, consumer dùng transaction/idempotency, và operator theo dõi backlog cùng DLQ. Nếu có dịch vụ khác ngôn ngữ, có thể bổ sung acceptor AMQP 1.0 và kiểm thử mapping thay vì buộc dịch vụ đó dùng JMS.
+For the order-processing problem, a solid setup might be **Java + Jakarta Messaging + Artemis client + Artemis Core + ActiveMQ Artemis**, with producers sending persistent messages to queues, consumers using transactions/idempotency, and operators monitoring backlogs and DLQs. If a non-Java service joins, add an AMQP 1.0 acceptor and test mapping instead of forcing that service onto JMS.
 
-## 9. Những ngộ nhận cần tránh
+## 9. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “JMS là giao thức TCP.” | JMS/Jakarta Messaging là API và đặc tả; client triển khai protocol wire cụ thể. |
-| “`jakarta.jms` là JMS 2.0.” | JMS 2.0 dùng `javax.jms`; namespace `jakarta.jms` xuất hiện từ Jakarta Messaging 3.0. |
-| “Artemis chỉ là ActiveMQ Classic phiên bản mới.” | Hai dòng broker khác kiến trúc và mô hình cấu hình; migration cần kiểm thử. |
-| “Queue chính là address Artemis.” | JMS Queue là destination API; Artemis phân biệt address, queue và routing type. |
-| “Cổng 61616 cho biết chắc chắn đó là OpenWire.” | Cổng chỉ là endpoint; giao thức phụ thuộc acceptor và thư viện client. |
-| “Có AMQP là mọi client AMQP đều nói chuyện được.” | Phải kiểm tra đúng phiên bản giao thức, ví dụ AMQP 1.0 khác AMQP 0-9-1. |
-| “Persistent message bảo đảm nghiệp vụ không mất, không xử lý trùng.” | Persistence giúp chịu lỗi ở tầng broker theo cấu hình; vẫn phải quản lý ack, transaction, idempotency và độ bền dữ liệu bên ngoài. |
-| “Client gọi `createQueue` thì broker chắc chắn tạo queue.” | Lời gọi tạo đối tượng destination ở API; việc tạo tài nguyên broker tùy chính sách auto-create/provisioning. |
+| “JMS is a TCP protocol.” | JMS/Jakarta Messaging is an API specification; the client implements a concrete wire protocol. |
+| “`jakarta.jms` is JMS 2.0.” | JMS 2.0 uses `javax.jms`; the `jakarta.jms` namespace arrived in Jakarta Messaging 3.0. |
+| “Artemis is just a newer version of ActiveMQ Classic.” | They are two broker lines with different architectures and config models; migration requires testing. |
+| “A Queue is the same as an Artemis address.” | JMS Queue is an API destination; Artemis distinguishes addresses, queues, and routing types. |
+| “Port 61616 guarantees OpenWire.” | A port is just an endpoint; protocol depends on the acceptor and client library. |
+| “AMQP means any AMQP client can talk to any AMQP broker.” | You must match protocol versions, e.g., AMQP 1.0 differs from AMQP 0-9-1. |
+| “Persistent messages guarantee zero business loss and zero duplicates.” | Persistence provides broker-level crash durability per config; you still must manage acks, transactions, idempotency, and external durability. |
+| “Calling `createQueue` ensures the broker creates the queue.” | The call creates an API destination handle; broker resource creation depends on auto-create/provisioning policies. |
 
-## 10. Ghi nhớ khi đọc tài liệu hoặc thiết kế tích hợp
+## 10. Checklist When Reading Docs or Designing Integrations
 
-Khi thấy thuật ngữ bất kỳ, hãy xác định nó trả lời câu hỏi nào:
+Whenever you encounter a term, identify which question it answers:
 
-- **JMS/Jakarta Messaging:** *Ứng dụng Java lập trình bằng interface nào?*
-- **OpenWire/Artemis Core/AMQP 1.0/STOMP/MQTT:** *Các endpoint trao đổi frame theo quy tắc nào?*
-- **ActiveMQ Classic/ActiveMQ Artemis:** *Phần mềm nào nhận, giữ, định tuyến và giao message?*
-- **TCP/TLS/WebSocket:** *Thông điệp được vận chuyển và bảo vệ qua kênh nào?*
-- **Queue/topic và anycast/multicast:** *Thông điệp được phân phối cho những nhóm consumer nào?*
-- **Ack/commit/redelivery/DLQ:** *Hệ thống xử lý thành công, lỗi và phát lại bằng cách nào?*
+- **JMS/Jakarta Messaging:** *Which Java interfaces does the application program against?*
+- **OpenWire/Artemis Core/AMQP 1.0/STOMP/MQTT:** *Which frame rules do endpoints exchange?*
+- **ActiveMQ Classic/ActiveMQ Artemis:** *Which software process ingests, stores, routes, and delivers messages?*
+- **TCP/TLS/WebSocket:** *Over which channel are messages carried and secured?*
+- **Queue/topic and anycast/multicast:** *Which consumer groups receive copies or compete for messages?*
+- **Ack/commit/redelivery/DLQ:** *How does the system handle success, errors, and redelivery?*
 
-Muốn kết nối đáng tin cậy, phải mô tả **đủ cả API, phiên bản client, giao thức, endpoint, broker, topology và chính sách lỗi**. Đó là nền tảng để tiếp tục học producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành ActiveMQ Classic hoặc Artemis trong hệ thống bất đồng bộ.
+For reliable integration, document **all of the API, client version, protocol, endpoint, broker, topology, and failure policy**. That foundation prepares you for building Java producers/consumers, handling acknowledgments, transactions, redelivery, DLQs, security, and operating ActiveMQ Classic or Artemis in asynchronous systems.

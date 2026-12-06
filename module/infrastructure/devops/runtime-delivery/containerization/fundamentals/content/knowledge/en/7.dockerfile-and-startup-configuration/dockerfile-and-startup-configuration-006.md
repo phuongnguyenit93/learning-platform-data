@@ -1,12 +1,12 @@
-# Phân biệt shell form với exec form trong Dockerfile
+# Distinguishing Shell Form and Exec Form in a Dockerfile
 
-Trong chương **Viết Dockerfile và cấu hình khởi chạy ứng dụng**, shell form và exec form là hai cách khai báo lệnh cho các chỉ thị RUN, CMD và ENTRYPOINT. Cú pháp nhìn gần giống nhau nhưng cách Docker thực thi khác nhau: shell form chạy lệnh thông qua một shell, còn exec form gọi trực tiếp chương trình với danh sách đối số đã khai báo.
+In the **Writing Dockerfiles and Startup Configuration** chapter, shell form and exec form are two ways to declare commands for the RUN, CMD, and ENTRYPOINT instructions. While their syntax looks similar, Docker executes them differently: shell form runs the command through a shell, whereas exec form invokes the program directly with the declared argument list.
 
-Sự khác biệt này ảnh hưởng đến việc mở rộng biến môi trường, sử dụng pipe và redirect, truyền tham số khi khởi chạy container, nhận tín hiệu dừng và quản lý tiến trình PID 1. Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nắm vững hai dạng này giúp xây dựng image có thể tái tạo, khởi chạy ứng dụng đúng cách và quản lý vòng đời container an toàn.
+This difference affects environment variable expansion, using pipes and redirections, passing runtime arguments when starting containers, receiving stop signals, and managing the PID 1 process. In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, mastering these two forms helps build reproducible images, launch applications properly, and manage container lifecycles safely.
 
-## 1. Hai dạng cú pháp trong Dockerfile
+## 1. Two syntax forms in a Dockerfile
 
-Shell form viết lệnh dưới dạng chuỗi thông thường:
+Shell form writes the command as a plain string:
 
 ~~~dockerfile
 RUN apt-get update
@@ -14,9 +14,9 @@ CMD echo "Application started"
 ENTRYPOINT java -jar /app/app.jar
 ~~~
 
-Docker thực thi shell form thông qua shell mặc định. Trên Linux, mặc định thường là **/bin/sh -c**; trên Windows, shell mặc định thường là **cmd /S /C**. Có thể thay đổi shell mặc định bằng chỉ thị SHELL.
+Docker executes shell form through the default shell. On Linux, the default is typically **/bin/sh -c**; on Windows, the default shell is typically **cmd /S /C**. You can change the default shell using the SHELL instruction.
 
-Exec form viết lệnh dưới dạng JSON array, trong đó phần tử đầu tiên là executable và các phần tử tiếp theo là đối số:
+Exec form writes the command as a JSON array, where the first element is the executable and subsequent elements are arguments:
 
 ~~~dockerfile
 RUN ["apt-get", "update"]
@@ -24,145 +24,145 @@ CMD ["java", "-jar", "/app/app.jar"]
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Docker gọi executable trực tiếp, không tự khởi chạy shell. Vì vậy, các chức năng của shell như mở rộng biến, pipe, redirect, command substitution và globbing không tự động có hiệu lực trong exec form.
+Docker invokes the executable directly without launching a shell. Consequently, shell features such as variable expansion, pipes, redirections, command substitution, and globbing do not take effect automatically in exec form.
 
-| Đặc điểm | Shell form | Exec form |
+| Feature | Shell form | Exec form |
 |---|---|---|
-| Cú pháp | Chuỗi lệnh | JSON array |
-| Cách chạy | Qua shell mặc định | Gọi executable trực tiếp |
-| Shell expansion | Có, nếu shell hỗ trợ | Không tự động |
-| Pipe và redirect | Dùng trực tiếp | Cần gọi shell tường minh nếu cần |
-| Truyền tín hiệu | Shell có thể trở thành tiến trình chính và không chuyển tiếp signal như mong muốn | Chương trình được gọi trực tiếp và thường trở thành tiến trình chính |
-| Đối số runtime | Phụ thuộc chỉ thị và shell | Có quy tắc ghép CMD/ENTRYPOINT rõ ràng |
-| Phù hợp | Lệnh build cần cú pháp shell hoặc wrapper ngắn | Chạy ứng dụng chính và khai báo tham số rõ ràng |
+| Syntax | Command string | JSON array |
+| Execution | Via default shell | Direct executable invocation |
+| Shell expansion | Yes, if supported by the shell | Not automatic |
+| Pipes and redirection | Usable directly | Must explicitly invoke a shell if needed |
+| Signal delivery | Shell may become main process and not forward signals as desired | Program is called directly and usually becomes main process |
+| Runtime arguments | Depends on instruction and shell | Clear CMD/ENTRYPOINT combination rules |
+| Best suited for | Build commands needing shell syntax or short wrappers | Running main applications and explicit argument lists |
 
-Cả hai dạng đều hợp lệ. Lựa chọn phụ thuộc vào chỉ thị đang dùng và hành vi mong muốn.
+Both forms are valid. The choice depends on the instruction being used and the desired behavior.
 
-## 2. Shell form được thực thi như thế nào?
+## 2. How is shell form executed?
 
-Với shell form, Docker yêu cầu shell chạy chuỗi lệnh. Ví dụ:
+With shell form, Docker asks the shell to run the command string. Example:
 
 ~~~dockerfile
 CMD echo "Hello from container"
 ~~~
 
-Trên Linux, hành vi tương đương khái quát với:
+On Linux, the behavior is conceptually equivalent to:
 
 ~~~bash
 /bin/sh -c 'echo "Hello from container"'
 ~~~
 
-Shell phân tích chuỗi lệnh và thực hiện các chức năng như:
+The shell parses the command string and performs operations such as:
 
-- Mở rộng biến môi trường, ví dụ **$HOME**.
-- Chuyển hướng đầu ra bằng **>**, **2>** hoặc **>>**.
-- Nối lệnh bằng **&&**, **||** hoặc **;**.
-- Dùng pipe bằng **|**.
-- Thay thế kết quả lệnh bằng cú pháp command substitution.
-- Mở rộng wildcard như **\*.log**, nếu shell hỗ trợ và có file phù hợp.
+- Expanding environment variables, such as **$HOME**.
+- Redirecting output with **>**, **2>**, or **>>**.
+- Chaining commands with **&&**, **||**, or **;**.
+- Piping output with **|**.
+- Substituting command output using command substitution syntax.
+- Expanding wildcards such as **\*.log**, if supported by the shell and matching files exist.
 
-Ví dụ một lệnh build cần pipe:
+Example of a build command needing a pipe:
 
 ~~~dockerfile
 RUN find /var/log -type f | sort > /tmp/log-files.txt
 ~~~
 
-Shell form phù hợp vì lệnh sử dụng pipe và redirect. Nếu viết cùng chuỗi đó trong exec form mà không gọi shell, Docker sẽ không tự phân tích các toán tử shell.
+Shell form fits here because the command uses a pipe and redirection. If the same string were written in exec form without invoking a shell, Docker would not parse those shell operators.
 
-Shell form cũng có thể dùng biến:
+Shell form can also use variables:
 
 ~~~dockerfile
 ENV APP_HOME=/opt/app
 RUN mkdir -p "$APP_HOME"
 ~~~
 
-Ở đây shell mở rộng biến APP_HOME khi thực thi lệnh RUN. Lưu ý Docker có cơ chế thay thế biến cho một số chỉ thị Dockerfile; điều đó khác với việc shell tự mở rộng biến trong chuỗi lệnh.
+Here the shell expands the `APP_HOME` variable while running the RUN command. Note that Docker has its own variable substitution mechanism for certain Dockerfile instructions; that is separate from the shell expanding variables inside a command string.
 
-## 3. Exec form được thực thi như thế nào?
+## 3. How is exec form executed?
 
-Exec form biểu diễn lệnh thành executable và từng đối số riêng biệt:
+Exec form represents a command as an executable and separate individual arguments:
 
 ~~~dockerfile
 CMD ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Docker gọi Java trực tiếp với các đối số tương ứng. Không có shell trung gian để phân tích chuỗi. Điều này giúp tránh việc shell diễn giải ký tự đặc biệt hoặc thay đổi cách truyền tham số.
+Docker invokes Java directly with the corresponding arguments. There is no intermediate shell parsing the string. This prevents the shell from interpreting special characters or altering how arguments are passed.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD ["echo", "Hello from container"]
 ~~~
 
-Docker gọi chương trình echo và truyền chuỗi còn lại làm đối số. Nếu một đối số chứa dấu cách, nó vẫn là một đối số duy nhất vì JSON array đã xác định ranh giới phần tử.
+Docker calls the `echo` program and passes the remaining string as an argument. If an argument contains spaces, it remains a single argument because the JSON array defines element boundaries.
 
-Exec form phải tuân theo cú pháp JSON:
+Exec form must follow valid JSON syntax:
 
-- Dùng dấu ngoặc vuông để khai báo array.
-- Dùng dấu ngoặc kép cho tên executable và mọi chuỗi.
-- Dùng dấu phẩy để phân tách các phần tử.
-- Escape ký tự đặc biệt theo quy tắc JSON.
-- Không viết đối số dạng shell tách rời ngoài array.
+- Use square brackets to declare the array.
+- Use double quotes for the executable name and every string.
+- Use commas to separate elements.
+- Escape special characters according to JSON rules.
+- Do not write unquoted shell-style arguments outside the array.
 
-Ví dụ đúng:
+Valid example:
 
 ~~~dockerfile
 CMD ["python", "-m", "http.server", "8080"]
 ~~~
 
-Ví dụ sai:
+Invalid example:
 
 ~~~dockerfile
 CMD [python, -m, http.server, 8080]
 ~~~
 
-Dạng sai không phải JSON hợp lệ vì các chuỗi không được đặt trong dấu ngoặc kép.
+The invalid form is not valid JSON because strings are not enclosed in double quotes.
 
-## 4. Khác biệt về mở rộng biến và cú pháp shell
+## 4. Differences in variable expansion and shell syntax
 
-Một lỗi thường gặp là kỳ vọng exec form tự mở rộng biến môi trường:
+A common mistake is expecting exec form to expand environment variables automatically:
 
 ~~~dockerfile
 ENV APP_HOME=/opt/app
 CMD ["sh", "-c", "echo $APP_HOME"]
 ~~~
 
-Ví dụ này vẫn mở rộng biến vì lệnh đã gọi shell tường minh bằng **sh -c**. Ngược lại:
+This example still expands the variable because the command explicitly invokes a shell with **sh -c**. By contrast:
 
 ~~~dockerfile
 ENV APP_HOME=/opt/app
 CMD ["echo", "$APP_HOME"]
 ~~~
 
-Exec form gọi echo trực tiếp. Giá trị **$APP_HOME** được truyền như chuỗi đối số; Docker không tự chạy shell để thay thế nó.
+Exec form invokes `echo` directly. The literal **$APP_HOME** is passed as an argument string; Docker does not start a shell to substitute it.
 
-Nếu cần dùng biến môi trường trong exec form, có thể để chính ứng dụng đọc biến, hoặc gọi shell rõ ràng:
+If you need environment variables in exec form, either let the application itself read environment variables, or invoke a shell explicitly:
 
 ~~~dockerfile
 CMD ["sh", "-c", "echo \"$APP_HOME\""]
 ~~~
 
-Trong ví dụ này, shell là một phần của danh sách executable và đối số được khai báo. Người viết chủ động yêu cầu shell diễn giải chuỗi.
+In this example, the shell is part of the declared executable and argument list. The author explicitly instructs the shell to interpret the string.
 
-Tương tự, pipe và redirect cũng cần shell:
+Similarly, pipes and redirections also require a shell:
 
 ~~~dockerfile
 CMD ["sh", "-c", "echo ready > /tmp/status.txt"]
 ~~~
 
-Nếu viết:
+If you write:
 
 ~~~dockerfile
 CMD ["echo", "ready", ">", "/tmp/status.txt"]
 ~~~
 
-thì ký tự **>** chỉ là đối số của echo. Không có file redirect nào được tạo.
+then **>** is just an argument to `echo`. No output redirection file is created.
 
-Khi cần thực thi một lệnh phức tạp, hãy cân nhắc đưa logic vào script có tên rõ ràng, lưu script trong repository và gọi script bằng exec form. Cách này giúp quy trình dễ review và kiểm thử hơn một chuỗi shell dài nằm trong Dockerfile.
+When complex command logic is needed, consider placing the logic in a clearly named script stored in the repository and invoking that script with exec form. This makes the workflow easier to review and test than a long shell string embedded in the Dockerfile.
 
-## 5. Shell form và exec form trong RUN
+## 5. Shell form and exec form in RUN
 
-Chỉ thị RUN thực thi lệnh trong giai đoạn build image. Nó không phải lệnh khởi chạy ứng dụng khi container được tạo.
+The RUN instruction executes commands during the image build phase. It is not the startup command run when a container is created.
 
 Shell form:
 
@@ -170,7 +170,7 @@ Shell form:
 RUN apt-get update && apt-get install -y curl
 ~~~
 
-Shell xử lý toán tử **&&**. Nếu lệnh apt-get update thất bại, lệnh cài đặt phía sau không chạy và bước build báo lỗi.
+The shell handles the **&&** operator. If `apt-get update` fails, the subsequent install command does not run and the build step fails.
 
 Exec form:
 
@@ -178,17 +178,17 @@ Exec form:
 RUN ["apt-get", "update"]
 ~~~
 
-Docker gọi apt-get trực tiếp. Không có shell trung gian, nên không thể viết nhiều lệnh với **&&** trong array theo cách shell form vẫn làm.
+Docker calls `apt-get` directly. Without an intermediate shell, you cannot chain multiple commands using **&&** inside the array the way shell form does.
 
-Nếu cần nhiều lệnh và vẫn muốn dùng exec form, có thể gọi shell một cách tường minh:
+If multiple commands are needed while still using exec form, explicitly invoke a shell:
 
 ~~~dockerfile
 RUN ["/bin/sh", "-c", "apt-get update && apt-get install -y curl"]
 ~~~
 
-Tuy nhiên, nếu chỉ cần một lệnh đơn giản, exec form có thể làm rõ executable và đối số. Nếu cần pipe, redirect hoặc điều kiện shell, shell form thường ngắn gọn và dễ đọc hơn.
+However, for a single simple command, exec form makes the executable and arguments explicit. When pipes, redirections, or shell conditionals are needed, shell form is usually shorter and easier to read.
 
-Với image dựa trên Debian hoặc Ubuntu, một mẫu RUN phổ biến là:
+For Debian or Ubuntu-based images, a common RUN pattern is:
 
 ~~~dockerfile
 RUN apt-get update \
@@ -196,170 +196,170 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Việc ghép cập nhật package index, cài package và dọn cache trong cùng RUN giúp tránh giữ lại package index trong layer cuối cùng. Đây là vấn đề quản lý image layers và dung lượng, không phải khác biệt về vòng đời PID 1 vì RUN diễn ra trong quá trình build.
+Combining package index updates, package installation, and cache cleanup in the same RUN prevents retaining package lists in the final layer. This is about image layer and size management, not PID 1 lifecycle differences, since RUN executes during build time.
 
-## 6. Shell form và exec form trong CMD
+## 6. Shell form and exec form in CMD
 
-CMD xác định lệnh mặc định hoặc các đối số mặc định cho container khi không có lệnh thay thế từ lúc chạy.
+CMD specifies the default command or default arguments for a container when no override command is provided at runtime.
 
 ### 6.1. CMD shell form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD echo "Container is running"
 ~~~
 
-Docker chạy chuỗi qua shell mặc định. Cách này tiện cho lệnh ngắn cần shell expansion hoặc toán tử shell.
+Docker runs the string via the default shell. This is convenient for short commands requiring shell expansion or shell operators.
 
-Tuy nhiên, khi CMD shell form được dùng làm lệnh chính, shell có thể trở thành PID 1. Ứng dụng được gọi từ shell có thể là tiến trình con. Tín hiệu dừng gửi tới container sẽ được gửi tới tiến trình chính; shell không nhất thiết chuyển tiếp tín hiệu tới ứng dụng con như mong muốn.
+However, when shell-form CMD acts as the main command, the shell can become PID 1. The application launched by the shell may be a child process. Stop signals sent to the container go to the main process; the shell does not necessarily forward signals to the child application as expected.
 
 ### 6.2. CMD exec form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD ["nginx", "-g", "daemon off;"]
 ~~~
 
-Docker gọi nginx trực tiếp. Nginx trở thành tiến trình chính trong container và nhận tín hiệu dừng theo cơ chế runtime. Với dịch vụ server, đây thường là cách khai báo rõ ràng hơn.
+Docker invokes `nginx` directly. Nginx becomes the main process inside the container and receives stop signals per runtime behavior. For server services, this is usually the clearer declaration.
 
-Một ví dụ cho ứng dụng Java:
+An example for a Java application:
 
 ~~~dockerfile
 CMD ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker run my-java-app java -jar /app/app.jar --spring.profiles.active=prod
 ~~~
 
-Vì image chỉ khai báo CMD mà không có ENTRYPOINT, nội dung sau tên image thay thế toàn bộ CMD mặc định. Do đó, lệnh trên cung cấp lại executable và các đối số đầy đủ. Nếu muốn giữ executable cố định rồi chỉ thay đối số, hãy kết hợp ENTRYPOINT exec form với CMD exec form như phần tiếp theo.
+Because the image only declares CMD without ENTRYPOINT, everything after the image name replaces the entire default CMD. Thus, the command above supplies the full executable and arguments again. If you want to keep the executable fixed and only swap arguments, combine exec-form ENTRYPOINT with exec-form CMD as shown next.
 
-### 6.3. CMD không phải cơ chế chạy nhiều lệnh độc lập
+### 6.3. CMD is not a mechanism to run multiple independent commands
 
-CMD chỉ xác định một lệnh mặc định cho container. Nếu cần chuẩn bị môi trường rồi chạy ứng dụng, hãy dùng script entrypoint hoặc đóng gói bước chuẩn bị vào build. Tránh dùng một chuỗi shell dài trong CMD để làm nhiều công việc không liên quan.
+CMD specifies only one default command for the container. If you need environment preparation before running the application, use an entrypoint script or move preparation steps into the build. Avoid stuffing long shell strings into CMD to perform unrelated tasks.
 
-Nếu cần shell form, hãy giữ chuỗi ngắn, kiểm soát lỗi rõ ràng và bảo đảm tiến trình cuối cùng được thay thế bằng exec khi phù hợp.
+If shell form is required, keep the string concise, handle errors explicitly, and ensure the final process replaces the shell with `exec` where appropriate.
 
-## 7. Shell form và exec form trong ENTRYPOINT
+## 7. Shell form and exec form in ENTRYPOINT
 
-ENTRYPOINT xác định executable chính mà image được thiết kế để chạy. Nó thường dùng để đóng gói một dịch vụ hoặc một công cụ có mục đích cụ thể.
+ENTRYPOINT specifies the main executable the image is designed to run. It is commonly used when packaging a dedicated service or single-purpose tool.
 
 ### 7.1. ENTRYPOINT exec form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker run catalog-api
 ~~~
 
-Docker khởi chạy Java với các đối số đã khai báo.
+Docker launches Java with the declared arguments.
 
-Có thể truyền thêm đối số:
+Additional arguments can be passed:
 
 ~~~bash
 docker run catalog-api --spring.profiles.active=prod
 ~~~
 
-Các đối số bổ sung được nối vào sau ENTRYPOINT exec form. Ứng dụng nhận chúng như đối số dòng lệnh.
+The extra arguments are appended after the exec-form ENTRYPOINT. The application receives them as command-line arguments.
 
 ### 7.2. ENTRYPOINT shell form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ~~~
 
-Docker chạy lệnh thông qua shell mặc định. Shell có thể trở thành PID 1 và Java trở thành tiến trình con. Điều này có thể làm việc nhận và chuyển tiếp SIGTERM không như mong muốn.
+Docker executes the command via the default shell. The shell can become PID 1 with Java as a child process. This can prevent SIGTERM reception and forwarding from behaving as expected.
 
-Một hệ quả khác là shell form ENTRYPOINT không sử dụng CMD hoặc đối số dòng lệnh của docker run theo cách kết hợp thông thường. Nếu cần kết hợp một executable cố định với đối số mặc định có thể thay đổi, hãy dùng ENTRYPOINT exec form cùng CMD exec form.
+Another consequence is that shell-form ENTRYPOINT does not combine with CMD or `docker run` command-line arguments in the usual way. If you need to pair a fixed executable with overridable default arguments, use exec-form ENTRYPOINT together with exec-form CMD.
 
-### 7.3. Kết hợp ENTRYPOINT và CMD
+### 7.3. Combining ENTRYPOINT and CMD
 
-Mẫu thường dùng:
+Common pattern:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-m", "http.server"]
 CMD ["8080"]
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker run web-server
 ~~~
 
-lệnh thực thi tương đương:
+the executed command is equivalent to:
 
 ~~~bash
 python -m http.server 8080
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker run web-server 9000
 ~~~
 
-CMD mặc định được thay bằng đối số **9000**, tạo lệnh:
+The default CMD is replaced by the argument **9000**, producing:
 
 ~~~bash
 python -m http.server 9000
 ~~~
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- ENTRYPOINT exec form xác định chương trình chính.
-- CMD exec form cung cấp đối số mặc định cho ENTRYPOINT.
-- Đối số được truyền sau tên image khi chạy container thay thế CMD mặc định.
-- Nếu dùng shell form ENTRYPOINT, không dựa vào CMD hoặc đối số runtime để cấu hình chương trình như mẫu trên.
+- Exec-form ENTRYPOINT specifies the main program.
+- Exec-form CMD supplies default arguments to ENTRYPOINT.
+- Arguments passed after the image name when running the container replace the default CMD.
+- If using shell-form ENTRYPOINT, do not rely on CMD or runtime arguments to configure the program as in the pattern above.
 
-| Khai báo | Vai trò |
+| Declaration | Role |
 |---|---|
-| Chỉ có CMD | Lệnh mặc định của container |
-| Chỉ có ENTRYPOINT exec form | Chương trình cố định; có thể nhận đối số khi chạy |
-| ENTRYPOINT exec form + CMD exec form | Chương trình cố định cùng đối số mặc định có thể thay thế |
-| ENTRYPOINT shell form | Chuỗi chạy qua shell; hạn chế khả năng ghép CMD và đối số runtime |
+| CMD only | Default command of the container |
+| Exec-form ENTRYPOINT only | Fixed program; can receive arguments at runtime |
+| Exec-form ENTRYPOINT + exec-form CMD | Fixed program with overridable default arguments |
+| Shell-form ENTRYPOINT | String executed via shell; limits combining CMD and runtime arguments |
 
-## 8. Tác động tới tín hiệu và PID 1
+## 8. Impact on signals and PID 1
 
-Đây là khác biệt quan trọng nhất giữa hai dạng khi khai báo lệnh chạy ứng dụng.
+This is the most critical difference between the two forms when declaring the application startup command.
 
-Khi container chạy, tiến trình chính thường có PID 1 trong PID namespace của container. Docker stop gửi tín hiệu dừng tới tiến trình chính, mặc định thường là SIGTERM. Nếu tiến trình không kết thúc trong thời gian chờ, Docker gửi SIGKILL.
+When a container runs, the main process typically has PID 1 inside the container's PID namespace. `docker stop` sends a stop signal to the main process, usually SIGTERM by default. If the process does not exit within the timeout, Docker sends SIGKILL.
 
-Với exec form:
+With exec form:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Java được gọi trực tiếp làm tiến trình chính. Ứng dụng có thể nhận SIGTERM và thực hiện shutdown hook, đóng kết nối, hoàn tất request đang xử lý và flush dữ liệu.
+Java is invoked directly as the main process. The application can receive SIGTERM and run shutdown hooks, close connections, drain in-flight requests, and flush data.
 
-Với shell form:
+With shell form:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ~~~
 
-shell được khởi chạy để thực thi chuỗi. Nếu shell vẫn là PID 1 và Java là tiến trình con, tín hiệu gửi tới PID 1 có thể không được chuyển tiếp như ứng dụng mong đợi. Khi hết thời gian chờ, Docker có thể buộc dừng tiến trình bằng SIGKILL.
+A shell is launched to execute the string. If the shell remains PID 1 and Java is a child process, signals sent to PID 1 may not be forwarded as the application expects. Once the timeout expires, Docker may forcibly terminate the process with SIGKILL.
 
-Điều này không có nghĩa shell form luôn thất bại trong mọi trường hợp. Một số shell hoặc cách viết lệnh có thể thay thế shell bằng tiến trình cuối cùng, nhưng không nên dựa vào tối ưu hóa hoặc hành vi riêng của shell để bảo đảm quản lý tín hiệu. Exec form thể hiện rõ ý định chạy ứng dụng trực tiếp.
+This does not mean shell form fails in every case. Certain shells or command forms may replace the shell with the final process, yet you should not rely on shell-specific optimizations or quirks to guarantee signal handling. Exec form clearly expresses the intent to run the application directly.
 
-## 9. Dùng exec trong entrypoint script
+## 9. Using exec in an entrypoint script
 
-Đôi khi ứng dụng cần script chuẩn bị trước khi khởi chạy: kiểm tra cấu hình, tạo thư mục, chờ một dependency hoặc chuyển đổi tham số. Có thể dùng shell script làm ENTRYPOINT, rồi dùng lệnh exec để thay thế shell bằng ứng dụng.
+Sometimes an application needs a preparation script before starting: validating configuration, creating directories, waiting on a dependency, or transforming parameters. You can use a shell script as ENTRYPOINT and use `exec` to replace the shell with the application.
 
-Ví dụ file entrypoint:
+Example entrypoint file:
 
 ~~~sh
 #!/bin/sh
@@ -384,17 +384,17 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Khi container chạy, entrypoint script thực hiện phần chuẩn bị. Sau đó **exec "$@"** thay thế shell bằng chương trình và các đối số được cung cấp qua CMD hoặc dòng lệnh runtime. Ứng dụng trở thành tiến trình chính và nhận tín hiệu trực tiếp hơn.
+When the container starts, the entrypoint script performs setup. Then **exec "$@"** replaces the shell with the program and arguments provided by CMD or the runtime command line. The application becomes the main process and receives signals directly.
 
-Script phải được lưu với line ending và quyền thực thi phù hợp. Nếu script được tạo trên Windows, cần chú ý line ending CRLF có thể làm shebang không hoạt động như mong đợi trong Linux container. Dùng LF và kiểm tra executable permission khi build.
+Scripts must be saved with appropriate line endings and execute permissions. If a script is created on Windows, watch out for CRLF line endings, which can prevent the shebang from working as expected inside a Linux container. Use LF and verify executable permissions during the build.
 
-Không phải mọi script đều cần exec. Nếu script phải tiếp tục giám sát child process hoặc quản lý nhiều tiến trình, nó cần triển khai xử lý tín hiệu, wait và truyền mã thoát rõ ràng. Với container chạy một ứng dụng chính, exec thường là lựa chọn đơn giản.
+Not every script needs `exec`. If a script must continue supervising child processes or managing multiple processes, it needs explicit signal handling, waiting, and exit code propagation. For a container running a single main application, `exec` is usually the simplest option.
 
-## 10. Chỉ thị SHELL và môi trường Windows
+## 10. The SHELL instruction and Windows environments
 
-Chỉ thị SHELL thay đổi shell được sử dụng cho các chỉ thị shell form tiếp theo, gồm RUN, CMD và ENTRYPOINT.
+The SHELL instruction changes the shell used for subsequent shell-form instructions, including RUN, CMD, and ENTRYPOINT.
 
-Trên Linux, có thể chọn Bash nếu image có cài Bash:
+On Linux, you can select Bash if the image includes Bash:
 
 ~~~dockerfile
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -404,84 +404,84 @@ RUN set -euo pipefail \
     && printf '%s\n' "Build completed"
 ~~~
 
-Ở đây shell form của RUN dùng Bash theo cấu hình SHELL. Tùy chọn pipefail giúp pipeline trả lỗi nếu một lệnh trong pipe thất bại, thay vì chỉ dựa vào mã thoát của lệnh cuối.
+Here, shell-form RUN uses Bash as configured by SHELL. The `pipefail` option makes pipelines return an error if any command in the pipe fails, rather than relying only on the exit code of the last command.
 
-Trên Windows, shell mặc định thường là cmd. Có thể cấu hình PowerShell cho shell form:
+On Windows, the default shell is typically `cmd`. You can configure PowerShell for shell form:
 
 ~~~dockerfile
 SHELL ["powershell", "-Command"]
 RUN Write-Host "Building image"
 ~~~
 
-Exec form vẫn gọi executable trực tiếp và không tự dùng SHELL để phân tích chuỗi. Nếu cần PowerShell trong exec form, phải khai báo PowerShell như executable và truyền các đối số cần thiết trong JSON array.
+Exec form still invokes executables directly and does not automatically use SHELL to parse strings. If PowerShell is needed in exec form, declare PowerShell as the executable and pass the required arguments in the JSON array.
 
-SHELL không biến exec form thành shell form. Nó chỉ thay đổi shell được dùng cho các chỉ thị đang ở shell form.
+SHELL does not turn exec form into shell form. It only changes the shell used by instructions written in shell form.
 
-## 11. Chọn dạng phù hợp theo từng chỉ thị
+## 11. Choosing the right form for each instruction
 
-Có thể dùng các quy tắc thực tế sau:
+Apply these practical rules:
 
-| Tình huống | Cách khai báo nên cân nhắc | Lý do |
+| Scenario | Recommended form | Reason |
 |---|---|---|
-| RUN một executable và đối số đơn giản | Exec form hoặc shell form | Chọn dạng rõ ràng theo nhu cầu |
-| RUN có pipe, redirect hoặc điều kiện shell | Shell form | Shell xử lý cú pháp trực tiếp |
-| CMD chạy ứng dụng server | Exec form | Ứng dụng làm tiến trình chính |
-| ENTRYPOINT chạy ứng dụng chính | Exec form | Truyền tín hiệu và đối số rõ ràng |
-| ENTRYPOINT cần chuẩn bị môi trường | Script + exec | Script chuẩn bị rồi thay thế chính nó bằng ứng dụng |
-| ENTRYPOINT cố định và CMD là đối số mặc định | Cả hai dùng exec form | Quy tắc ghép đối số dễ dự đoán |
-| Lệnh cần shell expansion khi chạy | Shell form hoặc gọi shell tường minh | Biến và toán tử được shell diễn giải |
+| RUN a simple executable and arguments | Exec form or shell form | Choose whichever is clearest for the need |
+| RUN with pipes, redirections, or shell conditionals | Shell form | Shell processes the syntax directly |
+| CMD running a server application | Exec form | Application runs as the main process |
+| ENTRYPOINT running the main application | Exec form | Clear signal delivery and argument passing |
+| ENTRYPOINT needing environment setup | Script + exec | Script prepares environment then replaces itself with the application |
+| Fixed ENTRYPOINT with default CMD arguments | Both in exec form | Predictable argument combination rules |
+| Command needing shell expansion at runtime | Shell form or explicit shell invocation | Variables and operators are interpreted by the shell |
 
-Một nguyên tắc hữu ích là chọn cú pháp làm rõ executable và ranh giới đối số. Dùng shell khi thực sự cần tính năng shell; với tiến trình chính của container, ưu tiên exec form hoặc wrapper kết thúc bằng exec.
+A helpful rule of thumb is choosing syntax that makes the executable and argument boundaries obvious. Use a shell when shell features are genuinely needed; for the container's main process, prefer exec form or a wrapper ending with `exec`.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-**Dùng exec form nhưng mong biến tự mở rộng.** Trong array, chuỗi chứa $HOME được truyền nguyên dạng nếu không có shell hoặc ứng dụng xử lý nó. Hãy gọi shell tường minh hoặc để ứng dụng đọc biến môi trường.
+**Using exec form while expecting variables to expand automatically.** Inside the array, strings containing `$HOME` are passed verbatim unless a shell or the application evaluates them. Invoke a shell explicitly or let the application read environment variables.
 
-**Dùng pipe trong exec form như thể đang viết shell.** Các ký tự pipe và redirect chỉ là đối số nếu không có shell. Hãy chuyển lệnh sang shell form hoặc gọi shell với tham số phù hợp.
+**Using pipes in exec form as if writing shell.** Pipe and redirection characters are treated as literal arguments when no shell is present. Switch to shell form or invoke a shell with appropriate flags.
 
-**Dùng shell form ENTRYPOINT rồi mong CMD thay đổi đối số.** Shell form ENTRYPOINT không kết hợp CMD và đối số runtime theo quy tắc thông thường. Dùng ENTRYPOINT và CMD đều ở exec form nếu cần cấu trúc chương trình cố định cùng đối số mặc định.
+**Using shell-form ENTRYPOINT and expecting CMD to supply arguments.** Shell-form ENTRYPOINT does not combine with CMD and runtime arguments under standard rules. Use exec form for both ENTRYPOINT and CMD when needing a fixed program with default arguments.
 
-**Dùng shell form để chạy server rồi bỏ qua tín hiệu dừng.** Shell có thể giữ vai trò PID 1 và không chuyển tiếp SIGTERM tới ứng dụng con. Dùng exec form hoặc script kết thúc bằng exec.
+**Using shell form to run a server and losing stop signals.** The shell can stay PID 1 and fail to forward SIGTERM to child processes. Use exec form or a script ending with `exec`.
 
-**Viết JSON array không hợp lệ.** Exec form yêu cầu chuỗi có dấu ngoặc kép và escape đúng quy tắc JSON. Kiểm tra dấu phẩy, dấu ngoặc và dấu gạch chéo ngược.
+**Writing invalid JSON arrays.** Exec form requires double-quoted strings and proper JSON escaping. Check commas, brackets, and backslashes.
 
-**Đặt nhiều dịch vụ trong một chuỗi CMD dài.** Một container thường nên có một tiến trình chính rõ ràng. Nếu cần nhiều tiến trình, hãy dùng supervisor phù hợp hoặc tách dịch vụ thành các container riêng.
+**Putting multiple services into a long CMD string.** A container should normally have one clear main process. If multiple processes are required, use a proper supervisor or split services into separate containers.
 
-**Cho rằng RUN exec form làm thay đổi cách ứng dụng chạy sau khi container khởi động.** RUN chỉ chạy trong giai đoạn build. CMD và ENTRYPOINT mới xác định lệnh khởi chạy mặc định khi tạo container.
+**Assuming exec-form RUN changes how the application runs after container startup.** RUN executes only during the build stage. CMD and ENTRYPOINT determine the default startup command when creating containers.
 
-## 13. Bài thực hành: quan sát khác biệt giữa hai dạng
+## 13. Lab: observing differences between the two forms
 
-Bài thực hành dùng Alpine để so sánh shell expansion và hành vi của tiến trình chính.
+This lab uses Alpine to compare shell expansion and main process behavior.
 
-### 13.1. Quan sát mở rộng biến
+### 13.1. Observing variable expansion
 
-Chạy shell form:
+Run shell form:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'export APP_MODE=training; echo "$APP_MODE"'
 ~~~
 
-Kết quả in ra giá trị của APP_MODE do shell mở rộng.
+The output prints the value of `APP_MODE` expanded by the shell.
 
-Chạy một lệnh exec form trực tiếp:
+Run a direct exec-form command:
 
 ~~~bash
 docker run --rm alpine:3.20 echo '$APP_MODE'
 ~~~
 
-Lệnh echo nhận chuỗi **$APP_MODE** như một đối số. Docker không tự mở rộng biến trong chuỗi này.
+The `echo` command receives the string **$APP_MODE** as a literal argument. Docker does not automatically expand variables in this string.
 
-Gọi shell tường minh trong exec form:
+Invoke a shell explicitly in exec form:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'APP_MODE=training; echo "$APP_MODE"'
 ~~~
 
-Lúc này shell thực hiện mở rộng biến vì chính lệnh đã yêu cầu chạy sh.
+Now the shell expands the variable because the command explicitly requested running `sh`.
 
-### 13.2. So sánh CMD trong Dockerfile
+### 13.2. Comparing CMD in a Dockerfile
 
-Tạo một Dockerfile thử nghiệm với shell form:
+Create a test Dockerfile with shell form:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -489,14 +489,14 @@ ENV APP_MODE=training
 CMD echo "mode=$APP_MODE"
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker build -t form-shell .
 docker run --rm form-shell
 ~~~
 
-Tạo Dockerfile khác dùng exec form:
+Create another Dockerfile using exec form:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -504,32 +504,32 @@ ENV APP_MODE=training
 CMD ["echo", "mode=$APP_MODE"]
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker build -t form-exec .
 docker run --rm form-exec
 ~~~
 
-Ở image thứ hai, echo nhận chuỗi chứa biến chưa được shell mở rộng. Có thể sửa thành CMD gọi sh tường minh nếu muốn shell thực hiện việc mở rộng.
+In the second image, `echo` receives the string with the unexpanded variable. You can change CMD to invoke `sh` explicitly if shell expansion is desired.
 
-### 13.3. Quan sát tín hiệu dừng
+### 13.3. Observing stop signals
 
-Tạo Dockerfile:
+Create a Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["sh", "-c", "trap 'echo received TERM; exit 0' TERM; while :; do sleep 1; done"]
 ~~~
 
-Build và chạy container:
+Build and run the container:
 
 ~~~bash
 docker build -t signal-lab .
 docker run -d --name signal-lab signal-lab
 ~~~
 
-Dừng container:
+Stop the container:
 
 ~~~bash
 docker stop --time 5 signal-lab
@@ -537,31 +537,31 @@ docker logs signal-lab
 docker inspect --format '{{.State.ExitCode}}' signal-lab
 ~~~
 
-Ở ví dụ này, shell được gọi tường minh và làm tiến trình chính. Shell script có trap để xử lý SIGTERM. Quan sát log và exit code để thấy ứng dụng có thể kết thúc có kiểm soát khi nhận tín hiệu.
+In this example, the shell is invoked explicitly as the main process. The shell script sets a `trap` to handle SIGTERM. Inspect the logs and exit code to observe how an application can shut down gracefully when receiving a signal.
 
-Thử thay CMD bằng một chương trình chạy trực tiếp ở exec form, hoặc dùng entrypoint script kết thúc bằng exec. So sánh cách tiến trình chính nhận tín hiệu và kết thúc.
+Try replacing CMD with a program launched directly in exec form, or use an entrypoint script ending with `exec`. Compare how the main process receives signals and exits.
 
-Dọn container sau khi quan sát:
+Clean up the container after observing:
 
 ~~~bash
 docker rm signal-lab
 ~~~
 
-## 14. Checklist trước khi hoàn thiện Dockerfile
+## 14. Checklist before finalizing a Dockerfile
 
-- [ ] Đã xác định chỉ thị đang khai báo là RUN, CMD hay ENTRYPOINT.
-- [ ] Đã chọn shell form khi cần shell syntax hoặc exec form khi cần gọi trực tiếp.
-- [ ] Exec form là JSON array hợp lệ, dùng dấu ngoặc kép đúng chuẩn.
-- [ ] Không kỳ vọng exec form tự mở rộng biến, pipe hoặc redirect.
-- [ ] Nếu cần shell trong exec form, đã gọi shell tường minh.
-- [ ] Tiến trình chính của container được xác định rõ và có thể nhận tín hiệu dừng.
-- [ ] ENTRYPOINT và CMD được kết hợp theo quy tắc đối số mong muốn.
-- [ ] Wrapper script dùng exec khi chỉ cần chuẩn bị rồi chạy một ứng dụng chính.
-- [ ] Shell mặc định phù hợp với hệ điều hành base image và chỉ thị SHELL nếu có.
-- [ ] Đã kiểm tra hành vi start, stop, exit code và log trong môi trường thử nghiệm.
+- [ ] Identified whether the instruction being declared is RUN, CMD, or ENTRYPOINT.
+- [ ] Chose shell form when shell syntax is needed, or exec form when direct invocation is needed.
+- [ ] Exec form is a valid JSON array with properly double-quoted strings.
+- [ ] Not expecting exec form to expand variables, pipes, or redirections automatically.
+- [ ] If a shell is needed in exec form, invoked the shell explicitly.
+- [ ] Container's main process is clearly defined and can receive stop signals.
+- [ ] ENTRYPOINT and CMD are combined according to desired argument rules.
+- [ ] Wrapper scripts use `exec` when merely preparing the environment before launching a single main application.
+- [ ] Default shell matches the base image OS and any SHELL instruction used.
+- [ ] Verified start, stop, exit code, and log behavior in a test environment.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Shell form yêu cầu shell phân tích và chạy chuỗi lệnh. Nó thuận tiện khi cần biến môi trường, pipe, redirect hoặc điều kiện shell. Exec form gọi executable trực tiếp với các đối số được khai báo rõ ràng, không tự mở rộng cú pháp shell và thường phù hợp hơn cho CMD hoặc ENTRYPOINT chạy ứng dụng chính.
+Shell form asks a shell to parse and run a command string. It is convenient when environment variables, pipes, redirections, or shell conditionals are needed. Exec form invokes the executable directly with explicitly declared arguments, does not expand shell syntax automatically, and is generally better suited for CMD or ENTRYPOINT running the main application.
 
-Trong Dockerfile, RUN thực hiện công việc ở giai đoạn build, còn CMD và ENTRYPOINT quyết định cách container khởi chạy. Khi kết hợp ENTRYPOINT exec form với CMD exec form, có thể định nghĩa chương trình cố định và đối số mặc định dễ thay thế. Nếu cần script chuẩn bị môi trường, hãy để script kết thúc bằng exec để ứng dụng trở thành tiến trình chính. Những lựa chọn này giúp container nhận tín hiệu đúng cách, trả exit code đáng tin cậy và có vòng đời dễ vận hành.
+In a Dockerfile, RUN performs work at build time, while CMD and ENTRYPOINT decide how containers start. Combining exec-form ENTRYPOINT with exec-form CMD lets you define a fixed program and easily overridable default arguments. When an environment setup script is needed, end the script with `exec` so the application becomes the main process. These choices help containers handle signals properly, return reliable exit codes, and remain straightforward to operate.

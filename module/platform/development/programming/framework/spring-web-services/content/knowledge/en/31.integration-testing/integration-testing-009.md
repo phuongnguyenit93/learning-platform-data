@@ -1,25 +1,25 @@
-# Mô phỏng kết nối chậm, lỗi giữa chừng và giới hạn kích thước
+# Simulating Slow Connections, Mid-Stream Failures, and Size Limits
 
-Một SOAP integration test cần kiểm tra điều gì xảy ra khi mạng và đối tác không hoạt động theo kịch bản lý tưởng. Partner có thể nhận request nhưng trả response rất chậm; response có thể đến từng chunk rồi dừng giữa chừng; server có thể reset kết nối khi client đang đọc; request hoặc response có thể vượt giới hạn dung lượng; hoặc proxy từ chối body trước khi Spring-WS nhìn thấy SOAP Envelope.
+A SOAP integration test must verify what happens when the network and partner deviate from the happy path. A partner may accept a request yet return a response very slowly; a response may arrive in chunks and stall mid-stream; the server may reset the connection while the client is reading; a request or response may exceed size limits; or a proxy may reject the body before Spring-WS ever sees the SOAP Envelope.
 
-Bài này thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_SERVICES**, tập trung mô phỏng **kết nối chậm, lỗi giữa chừng và giới hạn kích thước**. Ta sử dụng WebServiceTemplate làm SOAP client, HTTP mock server như WireMock để tạo network behavior, và embedded Spring-WS server để kiểm các giới hạn ở phía nhận. Bài học kết hợp contract-first XSD/WSDL, JAXB marshalling/unmarshalling, SOAP Fault, HTTP transport, WS-Security và MTOM attachments.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_SERVICES** module, focusing on simulating **slow connections, mid-stream failures, and size limits**. We use `WebServiceTemplate` as the SOAP client, an HTTP mock server such as WireMock to create network behaviors, and an embedded Spring-WS server to verify receiving-side limits. The lesson brings together contract-first XSD/WSDL, JAXB marshalling/unmarshalling, SOAP Faults, HTTP transport, WS-Security, and MTOM attachments.
 
-Một MockWebServiceServer của Spring-WS client rất hữu ích để tạo SOAP payload/Fault in-process, nhưng nó không mở HTTP socket. Muốn kiểm read timeout, partial response, connection reset, chunked transfer, TLS hoặc byte limits thực tế, dùng mock HTTP server và chính HTTP message sender mà ứng dụng dùng ở production. WireMock hỗ trợ fixed delays, random delays, chunked dribble và malformed/reset responses. [WireMock: Simulating Faults](https://wiremock.org/docs/simulating-faults/)
+Spring-WS's client-side `MockWebServiceServer` is very useful for generating SOAP payloads/Faults in-process, but it does not open an HTTP socket. To test real read timeouts, partial responses, connection resets, chunked transfer, TLS, or byte limits, use a mock HTTP server alongside the exact HTTP message sender used in production. WireMock supports fixed delays, random delays, chunked dribble, and malformed/reset responses. [WireMock: Simulating Faults](https://wiremock.org/docs/simulating-faults/)
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-1. Phân biệt connection timeout, read timeout, response delay và slow-dribble response.
-2. Dựng mock HTTP endpoint để giả lập partner SOAP chậm.
-3. Mô phỏng response bị cắt cụt, malformed chunk và connection reset.
-4. Kiểm SOAP client xử lý timeout/IO failure mà không tạo business success giả.
-5. Đo và kiểm request/response bytes theo giới hạn đã định.
-6. Kiểm request body lớn, SOAP XML lớn và MTOM attachments.
-7. Phân biệt giới hạn ở client, proxy, servlet container, message factory và application.
-8. Kiểm retry/idempotency khi response bị mất sau khi partner đã xử lý request.
-9. Dùng test HTTP thật cho transport behavior và mock message tests cho contract behavior.
-10. Xây ma trận fault-injection có thể chạy lặp lại, không phụ thuộc timing ngẫu nhiên.
+1. Distinguish connection timeout, read timeout, response delay, and slow-dribble response.
+2. Stand up a mock HTTP endpoint to simulate a slow SOAP partner.
+3. Simulate truncated responses, malformed chunks, and connection resets.
+4. Test SOAP client timeout/IO failure handling without producing fake business success.
+5. Measure and verify request/response bytes against configured limits.
+6. Test large request bodies, large SOAP XML, and MTOM attachments.
+7. Distinguish limits across the client, proxy, servlet container, message factory, and application.
+8. Test retry/idempotency when a response is lost after the partner already processed the request.
+9. Use real HTTP tests for transport behavior and mock message tests for contract behavior.
+10. Build a repeatable fault-injection matrix that does not depend on random timing.
 
-## 2. Bản đồ tầng lỗi trong SOAP integration
+## 2. Failure Layer Map in SOAP Integration
 
 ~~~mermaid
 flowchart TD
@@ -41,39 +41,39 @@ flowchart TD
     B --> A
 ~~~
 
-| Tầng | Ví dụ failure | Công cụ/kiểm thử |
+| Layer | Failure Example | Tool / Test |
 |---|---|---|
-| Client configuration | Connect/read timeout sai | HTTP mock + config test |
+| Client configuration | Wrong connect/read timeout | HTTP mock + config test |
 | HTTP sender | Pool exhausted, acquisition timeout | HTTP mock/load test |
 | TCP/TLS | Refused/reset/certificate failure | Local HTTP/HTTPS server |
 | Proxy/gateway | 413/502/503/504/idle timeout | Proxy integration |
 | Servlet container | Request-size/connector timeout | Embedded server test |
 | SOAP/MIME parser | Malformed XML/MIME | SOAP/MIME test |
-| Application | Slow operation, Fault sau xử lý | Endpoint test |
-| Client mapping | Exception bị map sai | Client façade test |
+| Application | Slow operation, Fault after processing | Endpoint test |
+| Client mapping | Exception misclassified | Client façade test |
 
-HTTP error có thể xảy ra trước SOAP parsing và không có SOAP Envelope. SOAP Fault là message-level response hợp lệ, cần phân biệt với transport failure.
+An HTTP error can occur before SOAP parsing and carry no SOAP Envelope. A SOAP Fault is a valid message-level response and must be distinguished from a transport failure.
 
-## 3. Timeout có nhiều ý nghĩa
+## 3. Timeouts Have Multiple Meanings
 
-| Timeout | Bắt đầu tính từ | Điều nó giới hạn |
+| Timeout | Starts Counting From | What It Bounds |
 |---|---|---|
-| DNS/name resolution | Khi resolve host | Tìm địa chỉ |
-| Connect timeout | Khi mở TCP | Thiết lập kết nối |
-| TLS handshake timeout | Khi thương lượng TLS | Secure channel |
-| Pool acquisition timeout | Khi mượn connection | Chờ connection rảnh |
-| Write timeout | Khi ghi request | Gửi bytes |
-| Read/response timeout | Khi chờ/đọc response | Chờ dữ liệu |
-| Proxy upstream timeout | Proxy đợi backend | Gateway chờ upstream |
-| Overall operation deadline | Toàn bộ call | Tổng thời gian cho phép |
+| DNS/name resolution | When resolving host | Address lookup |
+| Connect timeout | When opening TCP | Establishing connection |
+| TLS handshake timeout | When negotiating TLS | Secure channel |
+| Pool acquisition timeout | When borrowing a connection | Waiting for an idle connection |
+| Write timeout | When writing request | Sending bytes |
+| Read/response timeout | When waiting/reading response | Waiting for data |
+| Proxy upstream timeout | Proxy waiting on backend | Gateway waiting on upstream |
+| Overall operation deadline | Entire call | Total allowed time |
 
-Partner có thể accept TCP nhanh nhưng không trả byte nào lâu; đó là read timeout, không phải connect timeout. Partner khác trả byte đầu nhanh rồi gửi từng phần rất chậm; tùy HTTP client, read timeout có thể đo idle-read gap thay vì tổng thời gian. Cần mô phỏng cả hai.
+A partner may accept TCP quickly yet send no bytes for a long time; that is a read timeout, not a connect timeout. Another partner may send the first bytes quickly and then trickle data very slowly; depending on the HTTP client, the read timeout may measure the idle-read gap rather than total duration. Both must be simulated.
 
-## 4. Cấu hình timeout cho WebServiceTemplate
+## 4. Configuring Timeouts for WebServiceTemplate
 
-WebServiceTemplate ủy thác HTTP I/O cho WebServiceMessageSender. Cách đặt timeout phụ thuộc sender và HTTP client implementation. Không giả định một setter chung của template điều khiển mọi timeout.
+`WebServiceTemplate` delegates HTTP I/O to `WebServiceMessageSender`. How timeouts are configured depends on the sender and HTTP client implementation. Do not assume a single generic setter on the template controls all timeouts.
 
-Với Spring Boot version có WebServiceTemplateBuilder và HttpClientSettings, có thể cấu hình connect/read timeout bằng builder:
+On Spring Boot versions providing `WebServiceTemplateBuilder` and `HttpClientSettings`, you can configure connect/read timeouts via the builder:
 
 ~~~java
 import java.time.Duration;
@@ -104,9 +104,9 @@ public class PartnerSoapClientConfiguration {
 }
 ~~~
 
-Package/builder methods phụ thuộc Spring Boot version. Nếu project không có builder API trên, cấu hình sender implementation trực tiếp theo version đang dùng. Kiểm BOM/Javadoc của HTTP sender thật. Spring Boot Web Services reference mô tả builder và việc tùy chỉnh connect/read timeouts: https://docs.spring.io/spring-boot/reference/io/webservices.html
+Package/builder methods depend on the Spring Boot version. If your project lacks the builder API above, configure the sender implementation directly for your version. Check the BOM/Javadoc of your actual HTTP sender. The Spring Boot Web Services reference documents the builder and customizing connect/read timeouts: https://docs.spring.io/spring-boot/reference/io/webservices.html
 
-### 4.1. Deadline budget
+### 4.1. Deadline Budget
 
 ~~~text
 Connect timeout:       2 s
@@ -116,15 +116,15 @@ Caller request budget: 8 s
 Proxy upstream budget: 9 s
 ~~~
 
-Giá trị chỉ là ví dụ. Tổng budget cần xét pool acquisition, DNS/TLS, retry và serialize response. Hai lần retry với read timeout 4 giây có thể vượt caller budget nếu không quản lý deadline tổng.
+Values are illustrative only. The total budget must account for pool acquisition, DNS/TLS, retries, and response serialization. Two retries with a 4-second read timeout can exceed the caller budget if the overall deadline is not managed.
 
-### 4.2. Read timeout không phải overall deadline
+### 4.2. Read Timeout Is Not an Overall Deadline
 
-Một số HTTP clients định nghĩa read timeout là thời gian chờ lần đọc hoặc khoảng không có dữ liệu. Response liên tục gửi chunk nhỏ có thể không kích hoạt idle timeout dù tổng thời gian lâu. Nếu cần giới hạn tổng call, dùng deadline/cancellation policy riêng và kiểm semantics của HTTP client.
+Some HTTP clients define read timeout as the wait per read or gap without data. A response continuously sending small chunks may never trigger an idle timeout even if total elapsed time is huge. If you need to bound the total call, enforce a separate deadline/cancellation policy and verify your HTTP client's semantics.
 
-## 5. Dựng HTTP fault server bằng WireMock
+## 5. Building an HTTP Fault Server with WireMock
 
-WireMock chạy như HTTP server thật, nên SOAP client dùng sender production vẫn gửi request qua socket. Có thể khởi chạy WireMock embedded trong JUnit, Testcontainers hoặc test service riêng.
+WireMock runs as a real HTTP server, so a SOAP client using the production sender still sends requests over a socket. WireMock can be started embedded inside JUnit, Testcontainers, or a dedicated test service.
 
 ~~~java
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -151,15 +151,15 @@ class PartnerTransportTest {
 }
 ~~~
 
-Port 0 yêu cầu server chọn port trống; test lấy URL thực qua baseUrl(). Test chạy song song cần server/stub state độc lập. Không dùng fixed port dễ va chạm tiến trình khác.
+Port `0` asks the server to pick an ephemeral free port; tests fetch the actual URL via `baseUrl()`. Parallel tests require isolated server/stub state. Avoid fixed ports that collide with other processes.
 
-### 5.1. Đưa URL mock vào client configuration
+### 5.1. Wiring the Mock URL into Client Configuration
 
-Không thay endpoint production bằng sửa source code. Dùng test property hoặc constructor/configuration override để đưa partner URL sang WireMock. Kiểm request journal để chắc request đến đúng path và HTTP method. Test nên fail fast nếu URI vẫn trỏ tới partner production.
+Do not swap the production endpoint by editing source code. Use a test property or constructor/configuration override to point the partner URL to WireMock. Inspect the request journal to confirm requests hit the right path and HTTP method. Tests should fail fast if the URI still points to the production partner.
 
-## 6. Mô phỏng partner chậm trước khi trả response
+## 6. Simulating a Partner Slow to Respond
 
-WireMock withFixedDelay(milliseconds) khiến server đợi trước khi gửi response. Đây là cách kiểm read timeout khi peer accept request nhưng response bắt đầu muộn.
+WireMock's `withFixedDelay(milliseconds)` causes the server to wait before sending the response. This tests read timeouts when the peer accepts the request yet starts the response late.
 
 ~~~java
 wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
@@ -170,22 +170,22 @@ wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
         .withFixedDelay(1500)));
 ~~~
 
-Nếu client read timeout là 300 ms, test mong đợi transport/read timeout. Nếu timeout là 3 giây, response có thể về bình thường. Không dùng Thread.sleep() trong test để đợi request; cấu hình delay ngay ở mock server.
+If the client read timeout is 300 ms, the test expects a transport/read timeout. If the timeout is 3 seconds, the response should arrive normally. Never call `Thread.sleep()` in tests to stall requests; configure the delay directly on the mock server.
 
-### 6.1. Test hai phía ngưỡng timeout
+### 6.1. Testing Both Sides of the Timeout Threshold
 
-| Test | WireMock delay | Client read timeout | Kỳ vọng |
+| Test | WireMock Delay | Client Read Timeout | Expected Outcome |
 |---|---:|---:|---|
-| Dưới ngưỡng | 100 ms | 1.000 ms | Nhận response |
-| Trên ngưỡng | 1.500 ms | 300 ms | Read timeout |
-| Sát ngưỡng | 800 ms | 800 ms | Tránh; dễ phụ thuộc scheduler |
-| Timeout tăng | 1.500 ms | 3.000 ms | Nhận response |
+| Below threshold | 100 ms | 1,000 ms | Receives response |
+| Above threshold | 1,500 ms | 300 ms | Read timeout |
+| Near threshold | 800 ms | 800 ms | Avoid; scheduler-dependent |
+| Increased timeout | 1,500 ms | 3,000 ms | Receives response |
 
-Không test sát đúng ranh giới millisecond; CI runner và scheduler làm timing thay đổi. Dùng khoảng cách đủ rộng để test ổn định.
+Do not test right on the exact millisecond boundary; CI runners and OS schedulers introduce timing variance. Use a wide enough margin for deterministic tests.
 
-## 7. Mô phỏng response nhỏ giọt theo chunk
+## 7. Simulating Chunked Dribble Responses
 
-Một response có thể bắt đầu đúng hạn nhưng truyền body từng phần rất chậm. WireMock withChunkedDribbleDelay(numberOfChunks, totalDuration) chia body thành nhiều chunks trong khoảng thời gian quy định.
+A response may start on time yet stream the body in tiny fragments very slowly. WireMock's `withChunkedDribbleDelay(numberOfChunks, totalDuration)` splits the body into chunks over the specified duration.
 
 ~~~java
 wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
@@ -196,17 +196,17 @@ wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
         .withChunkedDribbleDelay(8, 2400)));
 ~~~
 
-Tám chunks trong 2,4 giây cho phép quan sát read timeout semantics của HTTP sender. Đừng giả định toàn bộ 2,4 giây tính như một lần read timeout. Nếu client reset idle timer mỗi khi bytes đến, response có thể hoàn tất. Nếu application có overall deadline, deadline vẫn phải được enforce riêng.
+Eight chunks over 2.4 seconds lets you observe the HTTP sender's read timeout semantics. Do not assume the full 2.4 seconds counts as a single read timeout. If the client resets its idle timer whenever bytes arrive, the response may finish. If the application enforces an overall deadline, that deadline must still trigger separately.
 
-### 7.1. Assert điều gì?
+### 7.1. What to Assert?
 
-Đo elapsed duration trong khoảng rộng, kiểm response không được trả thành công sớm và capture exception/cause nếu timeout. Không assert millisecond chính xác. Với low-level socket semantics, dùng HTTP mock server phù hợp và test đúng sender đang dùng ở production.
+Measure elapsed duration within a wide band, confirm no premature success response is returned, and capture exceptions/causes on timeout. Do not assert exact milliseconds. For low-level socket semantics, use an appropriate HTTP mock server and test with the exact sender deployed in production.
 
-## 8. Mô phỏng response bị lỗi giữa chừng
+## 8. Simulating Mid-Stream Response Failures
 
-Lỗi giữa chừng khác server trả HTTP 500: peer có thể gửi status/header hợp lệ, gửi một phần XML rồi đóng socket. Client có thể nhận truncated response hoặc I/O exception khi parse.
+A mid-stream failure differs from the server returning HTTP 500: the peer may send valid status/headers, transmit part of the XML, and then close the socket. The client may receive a truncated response or an I/O exception while parsing.
 
-WireMock hỗ trợ các fault modes như malformed response chunk, random data then close, empty response và connection reset:
+WireMock supports fault modes such as malformed response chunks, random data then close, empty responses, and connection resets:
 
 ~~~java
 import static com.github.tomakehurst.wiremock.client.Fault.MALFORMED_RESPONSE_CHUNK;
@@ -215,7 +215,7 @@ wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
     .willReturn(aResponse().withFault(MALFORMED_RESPONSE_CHUNK)));
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 import static com.github.tomakehurst.wiremock.client.Fault.RANDOM_DATA_THEN_CLOSE;
@@ -224,54 +224,54 @@ wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
     .willReturn(aResponse().withFault(RANDOM_DATA_THEN_CLOSE)));
 ~~~
 
-Fault modes phụ thuộc OS/network stack. Tài liệu WireMock ghi nhận CONNECTION_RESET_BY_PEER có thể hoạt động khác trên Windows; không dùng nó làm test duy nhất. Ưu tiên malformed/truncated response portable và đánh dấu reset test theo platform.
+Fault modes depend on the OS/network stack. WireMock documentation notes that `CONNECTION_RESET_BY_PEER` may behave differently on Windows; do not rely on it as the sole test. Prefer portable malformed/truncated responses and tag reset tests per platform.
 
-### 8.1. Assert điều gì?
+### 8.1. What to Assert?
 
-- Client không trả success object với fields mặc định.
-- Lỗi được phân loại là transport/protocol response failure phù hợp.
-- Không retry không giới hạn.
-- HTTP connection và response stream được giải phóng.
-- Correlation ID/operation metadata có trong diagnostic logs.
-- Không log SOAP payload nhạy cảm hoặc WS-Security Header.
+- The client does not return a success object with default fields.
+- The error is classified as an appropriate transport/protocol response failure.
+- No unbounded retries occur.
+- HTTP connections and response streams are released.
+- Correlation ID/operation metadata appear in diagnostic logs.
+- Sensitive SOAP payloads or WS-Security Headers are not logged.
 
-Exception cụ thể khác nhau giữa URLConnection, Apache HttpClient và JDK HttpClient. Assert exception category/cause semantics thay vì hard-code implementation exception khi project chưa cam kết sender đó.
+Exact exception types vary across `URLConnection`, Apache `HttpClient`, and JDK `HttpClient`. Assert exception category/cause semantics rather than hardcoding implementation-specific exceptions unless the project locks down that sender.
 
-## 9. Phân biệt HTTP error response với truncated response
+## 9. Distinguishing HTTP Error Responses from Truncated Responses
 
-| Kịch bản | HTTP headers | Body | Kết quả client thường gặp |
+| Scenario | HTTP Headers | Body | Typical Client Outcome |
 |---|---|---|---|
-| SOAP Sender Fault | Có thể HTTP 500 | SOAP Fault đầy đủ | SoapFaultClientException |
+| SOAP Sender Fault | Often HTTP 500 | Complete SOAP Fault | `SoapFaultClientException` |
 | Gateway 502 | HTTP 502 | HTML/JSON | HTTP/transport error |
-| Empty response | Có thể status 200 | Rỗng | Empty/malformed response |
-| Truncated SOAP | Status/header hợp lệ | XML chưa đóng | I/O/XML parse error |
-| Reset trước headers | Không có response | Không có | Connection exception |
-| Read timeout | Chưa có response hoàn chỉnh | Có thể một phần | Read timeout/I/O error |
+| Empty response | May be status 200 | Empty | Empty/malformed response |
+| Truncated SOAP | Valid status/headers | Unclosed XML | I/O/XML parse error |
+| Reset before headers | None | None | Connection exception |
+| Read timeout | Incomplete response | Possibly partial | Read timeout/I/O error |
 
-Không ánh xạ tất cả vào PaymentRejected. SOAP Sender Fault biểu thị remote endpoint trả message-level Fault; connection reset có thể khiến outcome chưa biết.
+Do not map all of these into `PaymentRejected`. A SOAP Sender Fault means the remote endpoint returned a message-level Fault; a connection reset can leave the outcome unknown.
 
-## 10. Giả lập lỗi khi request đang được gửi
+## 10. Simulating Failures While Uploading the Request
 
-Một số lỗi xảy ra trong giai đoạn client upload body: server đọc một phần request rồi đóng connection, hoặc proxy từ chối sau khi đọc header/body limit. Điều này quan trọng với SOAP/MTOM lớn vì marshalling có thể đã tạo body dài.
+Some failures happen while the client is uploading the body: the server reads part of the request and closes the connection, or a proxy rejects after reading header/body limits. This matters for large SOAP/MTOM payloads because marshalling may produce a long body.
 
-Các kịch bản cần có:
+Scenarios to include:
 
-1. Server accept connection rồi đóng trước khi đọc body.
-2. Server đọc một phần body rồi đóng.
-3. Server đọc hết request nhưng đóng trước response.
-4. Server trả HTTP 413 khi body vượt ngưỡng.
-5. Proxy timeout khi upload chậm.
-6. Client write timeout hoặc connection reset khi stream request.
+1. Server accepts the connection and closes before reading the body.
+2. Server reads part of the body and closes.
+3. Server reads the entire request and closes before responding.
+4. Server returns HTTP 413 when the body exceeds the threshold.
+5. Proxy times out during a slow upload.
+6. Client write timeout or connection reset while streaming the request.
 
-WireMock fault simulation chủ yếu hữu ích cho HTTP stub behavior. Để kiểm chính xác partial request consumption, viết local socket/HTTP test server hoặc dùng fault proxy có thể điều khiển inbound stream. Malformed response chunk không mô phỏng mọi dạng client upload failure.
+WireMock fault simulation is mainly tailored for HTTP stub behavior. To test exact partial request consumption, write a local socket/HTTP test server or use a fault proxy capable of controlling the inbound stream. Malformed response chunks do not simulate every client upload failure.
 
-### 10.1. Phân biệt upload chưa hết và server đã commit
+### 10.1. Distinguishing Incomplete Upload from Server Commit
 
-Nếu peer ngắt sau khi đọc đủ request, nó có thể đã xử lý/commit nghiệp vụ trước khi response bị mất. Client không thể kết luận transaction chưa chạy chỉ dựa IOException. Dùng idempotency key/requestId và status reconciliation.
+If the peer disconnects after reading the full request, it may have already processed/committed business logic before the response was lost. The client cannot conclude the transaction did not run solely from an `IOException`. Use an idempotency key/`requestId` and status reconciliation.
 
-## 11. Giới hạn kích thước có nhiều lớp
+## 11. Multi-Layered Size Limits
 
-Một SOAP message có thể bị giới hạn ở nhiều thành phần:
+A SOAP message can hit limits across multiple components:
 
 ~~~mermaid
 flowchart LR
@@ -282,107 +282,107 @@ flowchart LR
     E --> F["Application quota"]
 ~~~
 
-| Vị trí | Dữ liệu đo | Mục đích |
+| Location | Measured Data | Purpose |
 |---|---|---|
-| Client marshalling | XML bytes tạo ra | Tránh tạo request quá lớn |
-| Client attachment source | Raw file/stream bytes | Quota trước upload |
-| Proxy/gateway | HTTP body bytes | Chặn oversized request ở edge |
-| Servlet connector | Request bytes/buffering | Bảo vệ server resources |
-| SOAP/MIME parser | Envelope + MIME part sizes | Giới hạn XML/MIME processing |
+| Client marshalling | Generated XML bytes | Avoid building oversized requests |
+| Client attachment source | Raw file/stream bytes | Pre-upload quota |
+| Proxy/gateway | HTTP body bytes | Block oversized requests at the edge |
+| Servlet connector | Request bytes/buffering | Protect server resources |
+| SOAP/MIME parser | Envelope + MIME part sizes | Bound XML/MIME processing |
 | Application | Document/business size | Business quota |
-| Client response reader | Response bytes | Chặn partner response quá lớn |
-| Temp storage | Attachment/temp file bytes | Tránh disk exhaustion |
+| Client response reader | Response bytes | Block oversized partner responses |
+| Temp storage | Attachment/temp file bytes | Prevent disk exhaustion |
 
-Giới hạn tại proxy có thể trả HTTP 413 trước khi SOAP Dispatcher chạy. Giới hạn trong application có thể trả SOAP Sender/Client Fault nếu Envelope đã parse đủ. Cần xác định layer chịu trách nhiệm và response mong đợi.
+Limits at the proxy can return HTTP 413 before the SOAP Dispatcher runs. Limits in the application can return a SOAP Sender/Client Fault if the Envelope parsed far enough. Identify the enforcing layer and expected response.
 
-## 12. Kiểm request body size phía client
+## 12. Checking Request Body Size on the Client Side
 
-Khi client marshal object thành SOAP XML hoặc gửi MTOM, đo kích thước bytes thực tế, không phải số ký tự Java String. UTF-8 có thể dùng nhiều bytes cho một ký tự; MIME boundary, headers và SOAP Envelope cũng làm tổng body lớn hơn payload text.
+When the client marshals objects to SOAP XML or sends MTOM, measure actual bytes, not Java `String` character count. UTF-8 can take multiple bytes per character; MIME boundaries, headers, and the SOAP Envelope also make the total body larger than the payload text.
 
-Với mock HTTP server, kiểm recorded request body. Pseudocode:
+With a mock HTTP server, inspect the recorded request body. Pseudocode:
 
 ~~~java
-// Pseudocode: RecordedRequest thuộc mock server cụ thể,
-// không phải Spring-WS API chung.
+// Pseudocode: RecordedRequest belongs to a specific mock server,
+// not a general Spring-WS API.
 RecordedRequest recorded = mockServer.takeRequest();
 byte[] requestBytes = recorded.getBody().readByteArray();
 
 assertTrue(requestBytes.length <= configuredMaxRequestBytes);
 ~~~
 
-Đối chiếu byte length với limit và xác minh Content-Length/chunked behavior. Nếu body streamed, không buffer vô hạn chỉ để đo; dùng bounded counting stream hoặc server-side byte counter.
+Compare byte length against the limit and check `Content-Length`/chunked behavior. If the body is streamed, do not buffer unboundedly just to measure it; use a bounded counting stream or server-side byte counter.
 
-### 12.1. Kiểm oversized request bị từ chối
+### 12.1. Verifying Oversized Requests Are Rejected
 
-Một server nhận SOAP request nên có acceptance boundary rõ: kích thước tối đa và status/Fault khi vượt ngưỡng. Test gửi:
+A server receiving SOAP requests should have a clear acceptance boundary: max size and status/Fault when exceeded. Test sending:
 
-- Body nhỏ hơn limit: endpoint được gọi.
-- Body đúng limit: behavior theo quy định inclusive/exclusive.
-- Body lớn hơn limit 1 byte: bị reject.
-- Chunked body không khai Content-Length: vẫn enforce actual bytes.
-- Multipart MTOM có attachment vượt per-part limit.
-- Tổng attachments vượt total quota.
+- Body below limit: endpoint is invoked.
+- Body at exact limit: behavior follows inclusive/exclusive specification.
+- Body 1 byte over limit: rejected.
+- Chunked body without `Content-Length`: actual bytes still enforced.
+- MTOM multipart with an attachment exceeding per-part limit.
+- Total attachments exceeding aggregate quota.
 
-Đừng chỉ kiểm Content-Length header; client có thể dùng chunked transfer hoặc header không đáng tin.
+Do not inspect only the `Content-Length` header; clients can use chunked transfer or untrusted headers.
 
-## 13. Kiểm request limit trên embedded Spring-WS server
+## 13. Testing Request Limits on an Embedded Spring-WS Server
 
-Để kiểm giới hạn thật, chạy Spring Boot embedded server ở random port và gửi HTTP SOAP POST lớn. Không dùng MockWebServiceClient cho test này vì nó bỏ qua socket/connector.
+To test real limits, run a Spring Boot embedded server on a random port and send large HTTP SOAP POSTs. Do not use `MockWebServiceClient` for this test because it bypasses sockets/connectors.
 
-Test fixture phải biết giới hạn đặt ở đâu: reverse proxy, server connector, filter, multipart resolver, SOAP message factory hay application. Một assertion đúng có thể là HTTP 413 từ connector/proxy; nếu application parse được Envelope thì có thể trả SOAP Fault theo contract. Đừng giả định mọi layer đều trả cùng response.
+The test fixture must know where the limit is enforced: reverse proxy, server connector, filter, multipart resolver, SOAP message factory, or application. A valid assertion may be HTTP 413 from the connector/proxy; if the application parses the Envelope, it may return a SOAP Fault per contract. Do not assume every layer returns the same response.
 
-### 13.1. Đếm side effect
+### 13.1. Counting Side Effects
 
-Ngoài status, dùng spy/counter hoặc repository fixture để xác nhận oversized request không vào business service và không ghi dữ liệu. Nếu connector/proxy chặn trước servlet, endpoint invocation count phải bằng zero. Nếu application từ chối sau parse, transaction không được commit.
+Beyond status, use spies/counters or repository fixtures to confirm oversized requests do not enter the business service and write no data. If the connector/proxy blocks before the servlet, endpoint invocation count must be zero. If the application rejects after parsing, the transaction must not commit.
 
-### 13.2. Chunked body
+### 13.2. Chunked Bodies
 
-Gửi chunked request không có Content-Length tường minh để xác minh byte-limit thực tế. Một implementation chỉ check Content-Length có thể bị bypass. Dùng HTTP client hỗ trợ streaming/chunked và server thật; mock transport không chứng minh framing behavior.
+Send a chunked request without an explicit `Content-Length` to verify real byte-limit enforcement. An implementation checking only `Content-Length` can be bypassed. Use an HTTP client supporting streaming/chunked transfer and a real server; mock transports do not prove framing behavior.
 
-## 14. Giới hạn SOAP XML và parser resources
+## 14. SOAP XML and Parser Resource Limits
 
-HTTP body size không phải giới hạn duy nhất. Một XML nhỏ theo bytes có thể lồng rất sâu hoặc có nhiều elements/attributes; do đó cần giới hạn depth/node count/parser complexity theo XML stack và threat model.
+HTTP body size is not the only limit. An XML small in bytes can be deeply nested or contain huge numbers of elements/attributes; therefore, enforce depth/node count/parser complexity limits matching the XML stack and threat model.
 
-Kiểm:
+Check:
 
 - Max Envelope size.
 - Max element depth.
 - Max attributes/nodes/text length.
 - DTD/external entities disabled.
 - XSD import/include catalog allowlist.
-- Processing time và parser memory.
+- Processing time and parser memory.
 - SOAP Header count/size.
-- Không parse cùng body nhiều lần không cần thiết.
+- No unnecessary repeated parsing of the same body.
 
-Một Envelope dưới HTTP body limit vẫn có thể gây memory/CPU pressure nếu cấu trúc XML cực đoan. Test XML depth/node limits riêng với security/contract validation.
+An Envelope below the HTTP body limit can still cause severe memory/CPU pressure if the XML structure is pathological. Test XML depth/node limits alongside security/contract validation.
 
-## 15. MTOM: giới hạn part và tổng attachment
+## 15. MTOM: Per-Part and Total Attachment Limits
 
-MTOM truyền binary qua multipart/related, SOAP Body tham chiếu binary bằng xop:Include và Content-ID. Các giới hạn cần phân biệt:
+MTOM carries binaries via `multipart/related`, with the SOAP Body referencing binaries using `xop:Include` and `Content-ID`. Distinguish these limits:
 
 - SOAP Envelope bytes.
-- Số MIME parts.
-- Kích thước từng part.
-- Tổng kích thước attachments.
-- MIME header/Content-ID length.
-- Temp disk bytes và thời gian giữ file.
-- Số uploads đồng thời.
+- Number of MIME parts.
+- Size of each individual part.
+- Aggregate size of attachments.
+- MIME header/`Content-ID` length.
+- Temp disk bytes and retention time.
+- Concurrent upload count.
 
-Kiểm Content-ID thiếu/trùng, XOP reference không tìm thấy part, attachment vượt per-part limit và nhiều parts vượt tổng quota. Nếu WS-Security ký attachments, xác minh đúng profile/bytes; không chỉ assert Body có XOP element.
+Test missing/duplicate `Content-ID`, `XOP` references with no matching part, attachments exceeding per-part limits, and multiple parts exceeding aggregate quota. If WS-Security signs attachments, verify the exact profile/bytes; do not just assert the Body contains an XOP element.
 
-### 15.1. Không biến large attachment thành byte[] mặc định
+### 15.1. Do Not Convert Large Attachments to byte[] by Default
 
-Buffer toàn bộ binary vào heap có thể tăng allocation/GC và gây OOM dưới concurrency. Nếu contract/workload cần file lớn, dùng streaming hoặc bounded temporary storage và kiểm cleanup sau success, Fault, timeout, disconnect và shutdown.
+Buffering entire binaries on the heap increases allocations/GC and risks OOM under concurrency. If the contract/workload involves large files, use streaming or bounded temporary storage and verify cleanup across success, Faults, timeouts, disconnects, and shutdown.
 
-## 16. Giới hạn response body phía client
+## 16. Client-Side Response Body Limits
 
-Partner có thể trả response XML/MTOM quá lớn dù request nhỏ. SOAP client cần policy giới hạn response bytes/attachment total. Nhiều HTTP sender không có một property chung bao phủ toàn bytes sau khi nhận; kiểm khả năng của HTTP client, bounded stream wrapper hoặc custom message sender/receiver.
+A partner can return an oversized XML/MTOM response even for a tiny request. SOAP clients need a policy bounding response bytes/total attachments. Many HTTP senders lack a single generic property covering total received bytes; inspect your HTTP client capabilities, bounded stream wrappers, or custom message senders/receivers.
 
-Test response dưới limit thành công, response vượt limit bị từ chối trước khi JAXB unmarshalling tạo graph quá lớn. Với MTOM, tính cả MIME parts chứ không chỉ SOAP Body. Nếu HTTP client buffer toàn response trước khi ứng dụng thấy message, giới hạn phải đặt đủ sớm ở transport layer.
+Test responses under the limit succeeding, and responses over the limit rejected before JAXB unmarshalling builds an oversized object graph. With MTOM, count MIME parts as well, not just the SOAP Body. If the HTTP client buffers the entire response before the application sees the message, the limit must be enforced earlier at the transport layer.
 
-## 17. Fault injection với WireMock
+## 17. Fault Injection with WireMock
 
-Một test có thể đổi stub behavior để mô phỏng HTTP error:
+A test can switch stub behavior to simulate HTTP errors:
 
 ~~~java
 wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
@@ -411,32 +411,32 @@ wireMock.stubFor(post(urlPathEqualTo("/soap/payments"))
         .withFault(Fault.MALFORMED_RESPONSE_CHUNK)));
 ~~~
 
-Đây là các scenario riêng. Không đăng ký stub chồng chéo mà không reset state. Dùng scenario names hoặc reset mappings giữa tests, kiểm request journal để biết call đã tới mock server chưa.
+These are separate scenarios. Do not register overlapping stubs without resetting state. Use scenario names or reset mappings between tests, and inspect the request journal to confirm calls reached the mock server.
 
-## 18. Test cùng HTTP sender production
+## 18. Testing with the Production HTTP Sender
 
-Một fault test chỉ có giá trị nếu dùng cùng loại HTTP sender, pool configuration, TLS settings và timeout policy như production. Nếu test dùng URLConnection nhưng production dùng Apache HttpClient/JDK HttpClient, exception, timeout semantics, pooling và connection reuse có thể khác.
+A fault test is only valid if it uses the same HTTP sender type, pool configuration, TLS settings, and timeout policy as production. If tests use `URLConnection` while production uses Apache `HttpClient`/JDK `HttpClient`, exceptions, timeout semantics, pooling, and connection reuse may differ.
 
-Tạo template qua cùng configuration factory/bean, chỉ override URI sang mock host. Không mock WebServiceMessageSender nếu mục tiêu là transport fault. Mock message layer và real HTTP layer là hai cấp test khác nhau.
+Build the template through the exact same configuration factory/bean, overriding only the URI to point to the mock host. Do not mock `WebServiceMessageSender` when the goal is transport fault testing. Mocking the message layer and testing the real HTTP layer are two distinct test levels.
 
-## 19. Retry, circuit breaker và idempotency
+## 19. Retries, Circuit Breakers, and Idempotency
 
-Slow/partial response có thể khiến outcome không rõ. Nếu client gửi payment, partner commit thành công rồi response bị reset, retry lần hai có thể double charge nếu server không idempotent.
+Slow/partial responses can leave the outcome ambiguous. If a client sends a payment, the partner commits successfully, and then the response resets, a second retry can double-charge if the server is not idempotent.
 
-| Failure | Retry? | Điều kiện |
+| Failure | Retry? | Condition |
 |---|---|---|
-| Connect refused trước khi gửi | Có thể | Retry budget, partner availability |
-| Read timeout sau khi gửi | Không retry mù | Idempotency key và reconcile |
-| Truncated response | Không retry mù | Unknown outcome |
-| HTTP 429/503 | Có thể | Retry-After/backoff/idempotency |
-| SOAP Sender/Client Fault | Thường không | Request cần sửa |
-| SOAP Receiver Fault | Tùy | Fault code và partner policy |
-| TLS certificate invalid | Không retry liên tục | Sửa trust/config |
-| Request/response quá lớn | Không retry nguyên trạng | Thay payload/contract |
+| Connect refused before sending | Possible | Retry budget, partner availability |
+| Read timeout after sending | Do not blindly retry | Idempotency key and reconciliation |
+| Truncated response | Do not blindly retry | Unknown outcome |
+| HTTP 429/503 | Possible | `Retry-After`/backoff/idempotency |
+| SOAP Sender/Client Fault | Usually no | Request needs fixing |
+| SOAP Receiver Fault | Depends | Fault code and partner policy |
+| Invalid TLS certificate | Do not keep retrying | Fix trust/config |
+| Request/response too large | Do not retry as-is | Change payload/contract |
 
-Circuit breaker giúp ngừng gửi khi partner fail liên tục; nó không thay timeout hoặc idempotency. Retry cần tổng deadline, exponential backoff, jitter, max attempts và phân loại lỗi.
+A circuit breaker stops sending when a partner fails continuously; it does not replace timeouts or idempotency. Retries need an overall deadline, exponential backoff, jitter, max attempts, and error classification.
 
-## 20. Logging và đo đạc fault tests
+## 20. Logging and Measuring Fault Tests
 
 ~~~text
 partner=payments-partner
@@ -451,205 +451,205 @@ outcome=TRANSPORT_FAILURE
 correlationId=test-corr-001
 ~~~
 
-Không log raw SOAP Envelope, UsernameToken, PasswordText, WS-Security signatures/private keys, payment details hoặc attachment bytes. Trong test, payload fixtures synthetic và logs có thể kiểm nội dung redacted.
+Never log raw SOAP Envelopes, `UsernameToken`, `PasswordText`, WS-Security signatures/private keys, payment details, or attachment bytes. In tests, payload fixtures are synthetic and logs can be checked for proper redaction.
 
-Metrics nên có timeout counts theo connect/read/pool, reset/truncated response count, 413 count, request/response bytes, MTOM part counts, upload duration, active connections và client pool saturation.
+Metrics should include timeout counts by connect/read/pool, reset/truncated response counts, 413 counts, request/response bytes, MTOM part counts, upload durations, active connections, and client pool saturation.
 
-## 21. Determinism: làm fault test ổn định trên CI
+## 21. Determinism: Keeping Fault Tests Stable in CI
 
-- Fixed delay có khoảng cách rộng so với timeout assertion.
-- Tránh test đúng bằng timeout boundary.
-- Dùng port tự chọn và teardown server trong finally/AfterEach.
-- Không dùng Thread.sleep để đồng bộ test.
-- Dùng bounded test-level timeout lớn hơn client timeout.
-- Reset stub mappings/request journal giữa scenario.
-- Phân loại OS-sensitive reset tests.
-- Dùng isolated fixture nếu test chạy song song.
-- Lặp test để phát hiện resource leakage.
+- Fixed delays should have a wide margin relative to timeout assertions.
+- Avoid testing right on the timeout boundary.
+- Use dynamic ports and tear down servers in `finally`/`AfterEach`.
+- Never use `Thread.sleep` to synchronize tests.
+- Use a bounded test-level timeout larger than the client timeout.
+- Reset stub mappings/request journals between scenarios.
+- Tag OS-sensitive reset tests.
+- Use isolated fixtures when tests run in parallel.
+- Repeat tests to catch resource leaks.
 
-WireMock ghi nhận CONNECTION_RESET_BY_PEER có thể hoạt động khác trên Windows; ưu tiên malformed chunk portable và tách reset test theo platform. https://wiremock.org/docs/simulating-faults/
+WireMock notes that `CONNECTION_RESET_BY_PEER` may behave differently on Windows; prefer portable malformed chunks and isolate reset tests by platform. https://wiremock.org/docs/simulating-faults/
 
-## 22. Bộ kiểm thử tích hợp trên embedded server
+## 22. Embedded Server Integration Test Suite
 
-Một test server thật cần kiểm:
+A real test server should verify:
 
-1. HTTP request dưới size limit đi tới SOAP endpoint.
-2. Request vượt limit bị reject trước business side effect.
-3. Chunked body vượt limit vẫn bị chặn theo actual bytes.
-4. Malformed XML không tới business operation.
-5. MTOM attachment vượt per-part/aggregate limit bị từ chối.
-6. Slow upload được giới hạn theo policy phù hợp.
-7. Proxy 413/504 được phân loại là transport error, không parse thành SOAP Fault.
-8. SOAP Fault hợp lệ vẫn được parse khi Envelope đúng.
-9. Connection disconnect không để lại partial database transaction.
-10. Temp attachment files được cleanup ở success/failure.
-11. Health/readiness/shutdown không làm request treo vô hạn.
+1. HTTP requests under the size limit reach the SOAP endpoint.
+2. Requests over the limit are rejected before business side effects.
+3. Chunked bodies over the limit are still blocked based on actual bytes.
+4. Malformed XML does not reach the business operation.
+5. MTOM attachments exceeding per-part/aggregate limits are rejected.
+6. Slow uploads are bounded per policy.
+7. Proxy 413/504 responses are classified as transport errors, not parsed as SOAP Faults.
+8. Valid SOAP Faults still parse when the Envelope is valid.
+9. Connection disconnects leave no partial database transactions.
+10. Temp attachment files are cleaned up on both success and failure.
+11. Health/readiness/shutdown do not hang requests indefinitely.
 
-Dùng random-port embedded server và HTTP thật. Nếu production đi qua ingress, ít nhất một test environment cần chạy qua proxy/config gần production; embedded-only test không chứng minh edge policies.
+Use a random-port embedded server and real HTTP. If production sits behind an ingress, at least one test environment must run through a production-like proxy/config; embedded-only tests do not prove edge policies.
 
-## 23. Test matrix: slow network, midstream failure và size limits
+## 23. Test Matrix: Slow Network, Mid-Stream Failures, and Size Limits
 
-| ID | Fault scenario | Layer | Expected result |
+| ID | Fault Scenario | Layer | Expected Result |
 |---|---|---|---|
-| N01 | Delay dưới read timeout | HTTP client | Success |
-| N02 | Delay trên read timeout | HTTP client | Read timeout |
-| N03 | Response dribble từng chunk | HTTP client | Theo read/overall deadline |
+| N01 | Delay below read timeout | HTTP client | Success |
+| N02 | Delay above read timeout | HTTP client | Read timeout |
+| N03 | Chunked dribble response | HTTP client | Per read/overall deadline |
 | N04 | HTTP 504 | Gateway/client | Communication error |
 | N05 | Empty HTTP response | HTTP/message parser | Empty/truncated error |
 | N06 | Malformed response chunk | TCP/HTTP | I/O/protocol error |
-| N07 | Reset trước response headers | TCP | Connection error |
-| N08 | Close sau một phần XML | HTTP/XML | Truncated response, no success |
-| N09 | Server nhận request nhưng không trả lời | Application/HTTP | Timeout, unknown outcome |
-| N10 | Client write chậm bị server đóng | Upload/network | Write/connection error |
-| S01 | Request dưới max bytes | Server/proxy | Accept |
-| S02 | Request đúng ngưỡng | Size policy | Policy-defined boundary |
-| S03 | Request vượt max một byte | Server/proxy | Reject |
-| S04 | Chunked request vượt max | Connector/application | Reject theo actual bytes |
-| S05 | SOAP XML vượt Envelope limit | Parser | Reject trước business |
-| S06 | XML depth/node vượt limit | Parser | Reject an toàn |
-| S07 | MIME part vượt per-part max | MIME layer | Reject |
-| S08 | Tổng MTOM parts vượt quota | MIME/application | Reject |
-| S09 | Body nhỏ, attachment lớn | MIME layer | Reject |
-| S10 | Partner response vượt max bytes | Client transport | Abort/fail safely |
-| S11 | MTOM response vượt aggregate limit | Client MIME | Reject |
-| R01 | Partner commit rồi response reset | Business/retry | Unknown outcome, reconcile |
-| R02 | Retry cùng requestId | Idempotency | Không duplicate |
-| R03 | Retry vượt deadline budget | Resilience | Stop retry |
-| R04 | Repeated delay/failure | Circuit breaker | Open/half-open theo policy |
-| C01 | Partial upload rồi disconnect | Server/application | Không commit partial document |
-| C02 | Temp file còn sau failure | Storage | Cleanup/recovery |
+| N07 | Reset before response headers | TCP | Connection error |
+| N08 | Close after partial XML | HTTP/XML | Truncated response, no success |
+| N09 | Server reads request then stays silent | Application/HTTP | Timeout, unknown outcome |
+| N10 | Slow client write closed by server | Upload/network | Write/connection error |
+| S01 | Request under max bytes | Server/proxy | Accept |
+| S02 | Request at exact threshold | Size policy | Policy-defined boundary |
+| S03 | Request 1 byte over max | Server/proxy | Reject |
+| S04 | Chunked request over max | Connector/application | Reject by actual bytes |
+| S05 | SOAP XML exceeds Envelope limit | Parser | Reject before business logic |
+| S06 | XML depth/node count exceeds limit | Parser | Safe rejection |
+| S07 | MIME part exceeds per-part max | MIME layer | Reject |
+| S08 | Total MTOM parts exceed quota | MIME/application | Reject |
+| S09 | Small body, large attachment | MIME layer | Reject |
+| S10 | Partner response exceeds max bytes | Client transport | Abort/fail safely |
+| S11 | MTOM response exceeds aggregate limit | Client MIME | Reject |
+| R01 | Partner commits then response resets | Business/retry | Unknown outcome, reconcile |
+| R02 | Retry with same `requestId` | Idempotency | No duplicate |
+| R03 | Retries exceed deadline budget | Resilience | Stop retrying |
+| R04 | Repeated delays/failures | Circuit breaker | Open/half-open per policy |
+| C01 | Partial upload then disconnect | Server/application | Do not commit partial document |
+| C02 | Temp file remains after failure | Storage | Cleanup/recovery |
 | C03 | Request size rejected | Endpoint | Business invocation count = 0 |
-| C04 | SOAP Fault body hợp lệ | SOAP client | Map SoapFaultClientException |
-| C05 | HTTP error body là HTML | SOAP client | Không coi là SOAP Fault |
+| C04 | Valid SOAP Fault body | SOAP client | Maps `SoapFaultClientException` |
+| C05 | HTTP error body is HTML | SOAP client | Never treated as SOAP Fault |
 
 ## 24. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Delay test không timeout | Sender read timeout khác config test | Inspect effective sender/client |
-| Test thành connect timeout | Mock server chưa start hoặc connect budget thấp | Assert server started/port |
-| Dribble response vẫn success | Read timeout là idle-read timeout | Kiểm overall deadline |
-| Reset test treo Windows | OS socket reset behavior | Dùng malformed chunk portable |
-| Exception khác dự kiến | HTTP sender khác nhau | Inspect cause chain |
-| Request-size test không trả 413 | Limit ở layer khác/app trả Fault | Xác định enforcement layer |
-| Chunked request bypass limit | Chỉ check Content-Length | Đếm actual bytes |
-| MTOM upload OOM | Buffering/byte[]/raw logging | Streaming/storage quotas |
-| Response quá lớn vào JAXB | Limit đặt quá muộn | Enforce trước unmarshal |
-| Retry tạo duplicate | Outcome unknown, thiếu idempotency | requestId/reconcile |
-| SOAP Fault thành transport error | Proxy rewrite hoặc Content-Type | Kiểm Envelope/headers |
-| HTTP 500 HTML bị map thành Fault | Mapper quá rộng | Kiểm body và Fault resolver |
-| Temp files leak | Cleanup chỉ ở happy path | Test Fault/reset/shutdown |
-| Test flaky | Timing sát threshold/shared port | Margin/dynamic port/lifecycle |
+| Delay test never times out | Sender read timeout differs from test config | Inspect effective sender/client |
+| Test hits connect timeout | Mock server not started or connect budget too low | Assert server started/port |
+| Dribble response succeeds | Read timeout is idle-read timeout | Check overall deadline |
+| Reset test hangs on Windows | OS socket reset behavior | Use portable malformed chunk |
+| Unexpected exception type | Different HTTP senders | Inspect cause chain |
+| Request-size test does not return 413 | Limit enforced at another layer/app returns Fault | Identify enforcement layer |
+| Chunked request bypasses limit | Only `Content-Length` checked | Count actual bytes |
+| MTOM upload OOM | Buffering/`byte[]`/raw logging | Streaming/storage quotas |
+| Oversized response reaches JAXB | Limit applied too late | Enforce before unmarshalling |
+| Retry creates duplicates | Unknown outcome, missing idempotency | `requestId`/reconciliation |
+| SOAP Fault turns into transport error | Proxy rewrite or `Content-Type` | Inspect Envelope/headers |
+| HTTP 500 HTML mapped to Fault | Overly broad mapper | Inspect body and Fault resolver |
+| Temp files leak | Cleanup only on happy path | Test Fault/reset/shutdown |
+| Flaky tests | Timing near threshold/shared port | Margins/dynamic port/lifecycle |
 
-## 25. Bài thực hành: mô phỏng partner thanh toán không ổn định
+## 25. Hands-On Exercise: Simulating an Unstable Payment Partner
 
-**Bối cảnh:** Spring-WS client gửi SubmitPayment qua HTTPS tới partner. Request gồm requestId, account, amount và có thể attachment. Client dùng WebServiceTemplate với connect/read timeouts. Partner đôi lúc trả response chậm, đôi lúc commit xong rồi connection reset. Gateway giới hạn 2 MiB cho HTTP request; mỗi attachment tối đa 1 MiB.
+**Context:** A Spring-WS client sends `SubmitPayment` over HTTPS to a partner. The request includes `requestId`, `account`, `amount`, and an optional attachment. The client uses `WebServiceTemplate` with connect/read timeouts. The partner occasionally responds slowly, or commits and then resets the connection. The gateway enforces a 2 MiB limit on HTTP requests and 1 MiB per attachment.
 
-### Nhiệm vụ
+### Tasks
 
-1. Cấu hình WebServiceTemplate theo HTTP sender production.
-2. Đặt connect/read timeout và tổng deadline.
-3. Dựng WireMock local server trên dynamic port.
-4. Test delay 100 ms trả response thành công.
-5. Test delay dài hơn read timeout và assert communication timeout.
-6. Test chunked dribble để xác định read-timeout semantics.
-7. Test malformed response chunk và partial SOAP XML.
-8. Test empty response, HTTP 504 và HTML error response.
-9. Test request body dưới 2 MiB, đúng ngưỡng và vượt ngưỡng.
-10. Test chunked transfer vượt limit không có Content-Length.
-11. Test MTOM một attachment dưới 1 MiB, đúng ngưỡng và quá ngưỡng.
-12. Test tổng nhiều attachments vượt quota nếu contract có nhiều parts.
-13. Test SOAP XML depth/node limit.
-14. Dùng embedded server thật xác minh request lớn không vào business service.
-15. Dùng partner simulator mô phỏng commit rồi reset response.
-16. Retry với requestId cũ và xác nhận không có payment duplicate.
-17. Xác minh timeout/partial response không tạo default success object.
-18. Kiểm temp files/streams cleanup ở mọi failure branch.
-19. Đảm bảo logs không chứa credentials/token/payment payload.
-20. Chạy suite trên CI và đánh dấu reset-by-peer test theo platform nếu cần.
+1. Configure `WebServiceTemplate` using the production HTTP sender.
+2. Set connect/read timeouts and an overall deadline.
+3. Start a local WireMock server on a dynamic port.
+4. Test a 100 ms delay returning a successful response.
+5. Test a delay longer than the read timeout and assert a communication timeout.
+6. Test chunked dribble to verify read-timeout semantics.
+7. Test malformed response chunks and partial SOAP XML.
+8. Test empty responses, HTTP 504, and HTML error responses.
+9. Test request bodies under 2 MiB, at the threshold, and over the threshold.
+10. Test chunked transfers over the limit without `Content-Length`.
+11. Test MTOM with a single attachment under 1 MiB, at the threshold, and over the threshold.
+12. Test multiple attachments exceeding aggregate quota if the contract allows multiple parts.
+13. Test SOAP XML depth/node limits.
+14. Use a real embedded server to verify oversized requests do not enter the business service.
+15. Use a partner simulator to simulate commit followed by response reset.
+16. Retry with the prior `requestId` and confirm no duplicate payment occurs.
+17. Verify timeouts/partial responses never produce a default success object.
+18. Verify temp files/streams are cleaned up across every failure branch.
+19. Ensure logs contain no credentials/tokens/payment payloads.
+20. Run the suite in CI and tag reset-by-peer tests by platform if necessary.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Connect timeout khác read timeout thế nào?
-2. Tại sao response dribble có thể không kích hoạt idle read timeout?
-3. Fixed delay phù hợp test trường hợp nào?
-4. Chunked dribble kiểm behavior nào?
-5. Malformed response chunk khác HTTP 500 SOAP Fault thế nào?
-6. Vì sao MockWebServiceServer không chứng minh socket reset?
-7. Request size nên đo bằng ký tự hay bytes?
-8. Vì sao không chỉ tin Content-Length?
-9. Proxy trả 413 có cần SOAP Envelope không?
-10. SOAP parser limit khác HTTP body limit ra sao?
-11. MTOM có per-part và aggregate limits nào?
-12. Vì sao response limit cần đặt trước unmarshalling?
-13. Timeout sau SubmitPayment có chứng minh partner chưa commit?
-14. Retry idempotent nên giữ hay đổi requestId?
-15. Vì sao test tránh đúng timeout boundary?
-16. Reset test có thể khác trên Windows vì sao?
-17. SOAP Fault khác transport failure ra sao?
-18. Khi nào cần test qua ingress thay vì embedded server?
-19. Làm sao chứng minh oversized request không có business side effect?
-20. Vì sao không buffer attachment lớn vào heap mặc định?
+1. How does connect timeout differ from read timeout?
+2. Why might a dribble response fail to trigger an idle read timeout?
+3. Which case is fixed delay suited to test?
+4. Which behavior does chunked dribble verify?
+5. How does a malformed response chunk differ from an HTTP 500 SOAP Fault?
+6. Why does `MockWebServiceServer` not prove socket reset handling?
+7. Should request size be measured in characters or bytes?
+8. Why should you not trust `Content-Length` alone?
+9. Does a proxy returning 413 require a SOAP Envelope?
+10. How do SOAP parser limits differ from HTTP body limits?
+11. Which per-part and aggregate limits apply to MTOM?
+12. Why should response limits be enforced before unmarshalling?
+13. Does a timeout after `SubmitPayment` prove the partner did not commit?
+14. Should an idempotent retry keep or change `requestId`?
+15. Why should tests avoid sitting right on the timeout boundary?
+16. Why can reset tests behave differently on Windows?
+17. How does a SOAP Fault differ from a transport failure?
+18. When should you test via ingress instead of only an embedded server?
+19. How do you prove an oversized request produced zero business side effects?
+20. Why not buffer large attachments onto the heap by default?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Đáp án |
+| Question | Answer |
 |---|---|
-| 1 | Connect giới hạn mở kết nối; read giới hạn chờ/đọc response theo semantics sender. |
-| 2 | Bytes đến liên tục có thể reset idle timer dù tổng response kéo dài. |
-| 3 | Server accept request nhưng trì hoãn byte response đầu tiên. |
-| 4 | Response body gửi từng chunk theo thời lượng. |
-| 5 | SOAP Fault là Envelope hợp lệ; malformed chunk không tạo message hoàn chỉnh. |
-| 6 | MockWebServiceServer dispatch in-process, không có TCP socket. |
-| 7 | Bytes thực tế của encoding/stream. |
-| 8 | Chunked transfer/header giả có thể không phản ánh bytes thực. |
-| 9 | Không; proxy có thể chặn trước SOAP parsing. |
-| 10 | HTTP limit chặn tổng body; XML limit chặn cấu trúc/complexity. |
-| 11 | Part count, per-part size, total size, headers và temp storage. |
-| 12 | Tránh JAXB/DOM materialize dữ liệu quá lớn vào memory. |
-| 13 | Không; partner có thể commit rồi mất response. |
-| 14 | Giữ cùng key cho cùng business operation. |
-| 15 | Scheduler/CI timing làm outcome flaky ở ranh giới. |
-| 16 | Socket reset/linger behavior của OS khác nhau. |
-| 17 | Fault là SOAP message; transport failure là lỗi truyền/nhận. |
-| 18 | Khi kiểm routing, forwarded headers, edge limits, proxy timeout/TLS. |
-| 19 | Assert endpoint invocation count bằng zero và DB không commit. |
-| 20 | Tránh heap pressure, GC pauses và OOM dưới concurrency. |
+| 1 | Connect bounds opening the connection; read bounds waiting/reading responses per sender semantics. |
+| 2 | Continuously arriving bytes may reset the idle timer even though total response duration is long. |
+| 3 | Server accepts the request yet delays the first response bytes. |
+| 4 | Response body delivered chunk by chunk over a duration. |
+| 5 | A SOAP Fault is a valid Envelope; malformed chunks fail to form a complete message. |
+| 6 | `MockWebServiceServer` dispatches in-process with no TCP socket. |
+| 7 | Actual bytes of the encoding/stream. |
+| 8 | Chunked transfers or spoofed headers may not reflect actual bytes. |
+| 9 | No; a proxy can reject before SOAP parsing. |
+| 10 | HTTP limits bound total body size; XML limits bound structure/complexity. |
+| 11 | Part count, per-part size, total size, headers, and temp storage. |
+| 12 | Prevents JAXB/DOM from materializing oversized data in memory. |
+| 13 | No; the partner may have committed before the response was lost. |
+| 14 | Keep the same key for the same business operation. |
+| 15 | Scheduler/CI timing makes outcomes flaky at the exact boundary. |
+| 16 | OS socket reset/linger behaviors differ. |
+| 17 | A Fault is a SOAP message; a transport failure is a send/receive I/O error. |
+| 18 | When testing routing, forwarded headers, edge limits, and proxy timeouts/TLS. |
+| 19 | Assert endpoint invocation count equals zero and the DB did not commit. |
+| 20 | Avoids heap pressure, GC pauses, and OOM under concurrency. |
 
-## 26. Checklist trước production
+## 26. Pre-Production Checklist
 
-- [ ] Connect, pool-acquisition, read/write và overall deadline được phân biệt.
-- [ ] HTTP sender test là sender đang dùng ở production.
-- [ ] Fixed delay test dưới/trên ngưỡng có margin ổn định.
-- [ ] Chunked dribble test xác minh timeout semantics.
-- [ ] Partial/truncated/malformed response xử lý an toàn.
-- [ ] HTTP 413/502/503/504 không bị coi nhầm là SOAP Fault.
-- [ ] Request max bytes enforce với Content-Length và chunked stream.
-- [ ] Response max bytes enforce trước JAXB unmarshalling.
-- [ ] XML Envelope size/depth/node limits phù hợp threat model.
-- [ ] MIME per-part/aggregate/count/header limits được cấu hình.
-- [ ] MTOM streaming/temp storage có quota và cleanup.
-- [ ] Oversized/malformed request không tạo business side effects.
-- [ ] Transport failure sau gửi request được xem là unknown outcome khi cần.
-- [ ] Retry có max attempts, backoff/jitter, deadline và idempotency key.
-- [ ] Circuit breaker không che lỗi contract permanent.
-- [ ] Mock HTTP server dùng cùng HTTP sender configuration production.
-- [ ] Embedded server và ingress/proxy có integration tests riêng.
-- [ ] Reset-by-peer test xét khác biệt Windows/Unix.
-- [ ] Logs/metrics chỉ chứa metadata an toàn, không raw SOAP/token/attachment.
-- [ ] Fault suite deterministic, dynamic port và teardown ổn định.
-- [ ] Temp files/connections/streams đóng trong cả success/failure.
-- [ ] Partner/contract versions có fixture interoperability.
+- [ ] Connect, pool-acquisition, read/write, and overall deadlines are distinguished.
+- [ ] Tests use the exact HTTP sender deployed in production.
+- [ ] Fixed delay tests below/above thresholds have stable margins.
+- [ ] Chunked dribble tests verify timeout semantics.
+- [ ] Partial/truncated/malformed responses are handled safely.
+- [ ] HTTP 413/502/503/504 are never mistaken for SOAP Faults.
+- [ ] Request max bytes are enforced for both `Content-Length` and chunked streams.
+- [ ] Response max bytes are enforced prior to JAXB unmarshalling.
+- [ ] XML Envelope size/depth/node limits match the threat model.
+- [ ] MIME per-part/aggregate/count/header limits are configured.
+- [ ] MTOM streaming/temp storage has quotas and cleanup.
+- [ ] Oversized/malformed requests produce zero business side effects.
+- [ ] Transport failures after sending requests are treated as unknown outcomes when appropriate.
+- [ ] Retries have max attempts, backoff/jitter, deadlines, and idempotency keys.
+- [ ] Circuit breakers do not mask permanent contract errors.
+- [ ] Mock HTTP server tests use the same HTTP sender configuration as production.
+- [ ] Embedded servers and ingress/proxies have separate integration tests.
+- [ ] Reset-by-peer tests account for Windows/Unix differences.
+- [ ] Logs/metrics contain only safe metadata, no raw SOAP/tokens/attachments.
+- [ ] Fault suite is deterministic with dynamic ports and reliable teardown.
+- [ ] Temp files/connections/streams close across both success and failure paths.
+- [ ] Partner/contract versions have interoperability fixtures.
 
-## 27. Tổng kết
+## 27. Summary
 
-Kiểm thử tích hợp SOAP cần chủ động tạo điều kiện mạng và payload xấu mà partner thật khó tái hiện đúng lúc. **Fixed delay** mô phỏng response bắt đầu muộn; **chunked dribble** mô phỏng dữ liệu đến từng phần; **malformed/truncated/reset faults** mô phỏng response hỏng hoặc kết nối dừng giữa chừng. Những thử nghiệm này cần dùng HTTP mock server và cùng loại HTTP message sender như production để quan sát đúng timeout, exception và connection lifecycle.
+SOAP integration testing must proactively reproduce adverse network and payload conditions that real partners are hard to trigger on demand. **Fixed delays** simulate late responses; **chunked dribble** simulates trickled data; **malformed/truncated/reset faults** simulate broken responses or mid-stream disconnects. These experiments require an HTTP mock server and the same HTTP message sender as production to observe accurate timeouts, exceptions, and connection lifecycles.
 
-Giới hạn dung lượng phải được thực thi ở nhiều lớp: client request generation, proxy, servlet connector, SOAP/MIME parser, application quota và client response reader. Đo bytes thực, không chỉ ký tự hoặc Content-Length; kiểm chunked transfer, SOAP XML complexity và MTOM per-part/aggregate limits. HTTP 413 ở proxy có thể xảy ra trước SOAP Envelope, còn response Fault hợp lệ cần map theo SOAP contract.
+Size limits must be enforced at multiple layers: client request generation, proxy, servlet connector, SOAP/MIME parser, application quota, and client response reader. Measure actual bytes rather than characters or `Content-Length` alone; test chunked transfers, SOAP XML complexity, and MTOM per-part/aggregate limits. HTTP 413 at a proxy can happen before any SOAP Envelope exists, whereas valid Fault responses must map per the SOAP contract.
 
-Cuối cùng, lỗi sau khi gửi request có thể để lại **unknown outcome**. Đừng retry mù payment/document submission chỉ vì response bị timeout/reset. Giữ idempotency key, reconcile trạng thái và kiểm không có partial side effects. Kết hợp WireMock fault injection, embedded-server size tests, proxy tests và observability metadata-only giúp dịch vụ Spring Web Services chịu latency, disconnect và dữ liệu lớn mà vẫn bảo vệ tính đúng đắn nghiệp vụ.
+Finally, failures after sending a request can leave an **unknown outcome**. Never blindly retry payments or document submissions just because a response timed out or reset. Preserve idempotency keys, reconcile state, and verify zero partial side effects. Combining WireMock fault injection, embedded-server size tests, proxy tests, and metadata-only observability keeps Spring Web Services resilient to latency, disconnects, and large payloads while safeguarding business correctness.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Web Services: WebServiceTemplateBuilder and HTTP client timeouts](https://docs.spring.io/spring-boot/reference/io/webservices.html)
 - [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/)

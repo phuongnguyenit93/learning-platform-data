@@ -1,49 +1,49 @@
-# Phân biệt flow execution redirect, flow redirect và externalRedirect trong Spring Web Flow
+# Distinguishing Flow Execution Redirect, Flow Redirect, and `externalRedirect` in Spring Web Flow
 
-Khi một hành trình đặt phòng kết thúc, ứng dụng có thể cần hiển thị lại bước hiện tại sau khi xử lý POST, chuyển người dùng sang flow thanh toán, hoặc đưa họ về trang danh sách đặt phòng trong Spring MVC. Cả ba tình huống đều có thể nhìn thấy như một lần trình duyệt điều hướng, nhưng **đích đến và vòng đời flow khác nhau**.
+When a booking journey ends or advances, the application may need to re-display the current step after handling a POST, move the user to a payment flow, or send them back to a booking list page in Spring MVC. All three scenarios may look like a browser navigation, yet **their targets and flow lifecycles differ**.
 
-Spring Web Flow (SWF) có ba cơ chế cần phân biệt:
+Spring Web Flow (SWF) has three mechanisms to distinguish:
 
-- **Flow execution redirect**: chuyển hướng tới URL của **execution đang chạy**, thường để thực hiện POST-REDIRECT-GET sau khi flow xử lý một event.
-- **Flow redirect** (`flowRedirect:`): kết thúc flow hiện tại và khởi chạy **một flow definition khác** bằng execution mới, có thể truyền input.
-- **External redirect** (`externalRedirect:`): chuyển trình duyệt tới URI của tài nguyên nằm ngoài flow, chẳng hạn Spring MVC controller, trang khác trong ứng dụng hoặc website bên ngoài.
+- **Flow execution redirect**: redirects to the URL of **the running execution**, typically to perform POST-REDIRECT-GET after the flow handles an event.
+- **Flow redirect** (`flowRedirect:`): ends the current flow and launches **another flow definition** with a new execution, optionally passing inputs.
+- **External redirect** (`externalRedirect:`): sends the browser to a URI of a resource outside the flow, such as a Spring MVC controller, another page in the application, or an external website.
 
-Bài thuộc chương **URL và điều hướng** của module `SPRING_WEB_FLOW`. Ta sẽ xem từng cơ chế hoạt động ra sao, khi nào chọn loại nào, cách khai báo trong flow XML, cách truyền dữ liệu qua redirect, cách tích hợp Spring MVC và cách kiểm thử để tránh mất execution hoặc lộ dữ liệu.
+This lesson belongs to the **URLs and Navigation** chapter of the `SPRING_WEB_FLOW` module. We will see how each mechanism works, when to pick each one, how to declare them in flow XML, how to pass data across redirects, how Spring MVC integrates with them, and how to test to avoid losing executions or leaking data.
 
-## 1. So sánh nhanh ba cơ chế
+## 1. Quick Comparison of the Three Mechanisms
 
-| Cơ chế | Đích điều hướng | Flow hiện tại | Execution ở đích |
+| Mechanism | Navigation target | Current flow | Execution at target |
 |---|---|---|---|
-| **Flow execution redirect** | URL tiếp tục execution hiện tại, có flow execution key | Vẫn hoạt động | Tiếp tục cùng execution |
-| **Flow redirect** (`flowRedirect:`) | URL khởi chạy flow ID khác | Kết thúc theo end-state phát redirect | Tạo execution mới cho flow đích |
-| **External redirect** (`externalRedirect:`) | URI của tài nguyên bên ngoài flow | Nếu dùng ở end-state thì flow kết thúc | Không tự tạo execution Web Flow mới |
+| **Flow execution redirect** | Continuation URL of current execution, with flow execution key | Remains active | Resumes the same execution |
+| **Flow redirect** (`flowRedirect:`) | Launch URL for another flow ID | Ends at the end-state emitting the redirect | Creates a new execution for the target flow |
+| **External redirect** (`externalRedirect:`) | URI of a resource outside the flow | If used at an end-state, the flow ends | Does not automatically create a new Web Flow execution |
 
-Có thể nhớ bằng ba câu hỏi:
+You can remember them with three questions:
 
-1. **Còn đang ở cùng hành trình không?** Chọn flow execution redirect.
-2. **Muốn chuyển sang một hành trình Web Flow khác?** Chọn `flowRedirect:`.
-3. **Muốn rời Web Flow để tới controller, trang web hoặc hệ thống khác?** Chọn `externalRedirect:`.
+1. **Are we still in the same journey?** Choose flow execution redirect.
+2. **Do we want to move to a different Web Flow journey?** Choose `flowRedirect:`.
+3. **Do we want to leave Web Flow for a controller, web page, or another system?** Choose `externalRedirect:`.
 
 ~~~mermaid
 flowchart TD
-    A["Flow xử lý một request/event"] --> B{"Đích tiếp theo là gì?"}
-    B -->|"Tiếp tục cùng execution"| C["Flow execution redirect"]
-    C --> D["URL chứa execution key"]
-    D --> E["Cùng flow execution được resume"]
-    B -->|"Khởi chạy flow khác"| F["flowRedirect:targetFlow"]
-    F --> G["Kết thúc flow hiện tại"]
-    G --> H["Tạo execution mới cho targetFlow"]
-    B -->|"Rời Web Flow"| I["externalRedirect:URI"]
-    I --> J["Trình duyệt tới tài nguyên đích"]
+    A["Flow handles a request/event"] --> B{"What is the next target?"}
+    B -->|"Continue same execution"| C["Flow execution redirect"]
+    C --> D["URL containing execution key"]
+    D --> E["Same flow execution is resumed"]
+    B -->|"Launch another flow"| F["flowRedirect:targetFlow"]
+    F --> G["Current flow ends"]
+    G --> H["New execution created for targetFlow"]
+    B -->|"Leave Web Flow"| I["externalRedirect:URI"]
+    I --> J["Browser goes to target resource"]
 ~~~
 
-Cả ba có thể tạo ra một phản hồi HTTP redirect ở tầng web, nhưng **không có cùng ngữ nghĩa flow**. Không nên chỉ nhìn thấy trình duyệt đổi URL rồi cho rằng mọi redirect đều giữ lại cùng trạng thái.
+All three can produce an HTTP redirect response at the web layer, but **they do not share the same flow semantics**. Do not see the browser URL change and assume every redirect preserves the same state.
 
-## 2. Flow execution redirect: tiếp tục đúng execution đang chạy
+## 2. Flow Execution Redirect: Resuming the Exact Running Execution
 
-Flow execution redirect là cơ chế mặc định của SWF khi flow đi tới view-state và cần hiển thị view. Sau khi xử lý request/event, framework chuyển trình duyệt tới **URL riêng của execution hiện tại**, rồi mới render view ở request kế tiếp. Đây là mẫu **POST-REDIRECT-GET (PRG)**.
+Flow execution redirect is SWF's default mechanism when a flow reaches a view-state and needs to render a view. After processing the request/event, the framework redirects the browser to **the current execution's dedicated URL**, then renders the view on the next request. This is the **POST-REDIRECT-GET (PRG)** pattern.
 
-Ví dụ flow:
+Example flow:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -65,79 +65,79 @@ Ví dụ flow:
 </flow>
 ~~~
 
-Khi người dùng submit form ở `enterDetails`:
+When the user submits the form in `enterDetails`:
 
-1. Trình duyệt gửi POST event `review`.
-2. SWF xử lý event và chuyển state sang `reviewBooking`.
-3. SWF yêu cầu client redirect tới URL execution hiện tại.
-4. Trình duyệt gửi GET tới URL đó.
-5. SWF khôi phục **cùng flow execution** và render `booking/review`.
+1. The browser sends a POST with event `review`.
+2. SWF processes the event and transitions to `reviewBooking`.
+3. SWF instructs the client to redirect to the current execution URL.
+4. The browser sends a GET to that URL.
+5. SWF restores **the same flow execution** and renders `booking/review`.
 
-Sơ đồ request:
+Request sequence diagram:
 
 ~~~mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant MVC as Spring MVC / FlowHandlerAdapter
     participant Executor as FlowExecutor
     participant Repo as FlowExecutionRepository
     Browser->>MVC: POST event=review + execution key
     MVC->>Executor: Resume execution
-    Executor->>Repo: Khôi phục execution
-    Repo-->>Executor: State và flow scope hiện tại
-    Executor->>Executor: Transition sang reviewBooking
-    Executor-->>MVC: Yêu cầu flow execution redirect
-    MVC-->>Browser: Redirect tới execution URL
+    Executor->>Repo: Restore execution
+    Repo-->>Executor: Current state and flow scope
+    Executor->>Executor: Transition to reviewBooking
+    Executor-->>MVC: Request flow execution redirect
+    MVC-->>Browser: Redirect to execution URL
     Browser->>MVC: GET execution URL
-    MVC->>Executor: Resume cùng execution
+    MVC->>Executor: Resume same execution
     Executor-->>MVC: Render review view
     MVC-->>Browser: HTML review
 ~~~
 
-### 2.1. flowExecutionUrl trong view
+### 2.1. `flowExecutionUrl` in views
 
-SWF cung cấp biến EL `flowExecutionUrl` để view tạo URL tiếp tục execution hiện tại. Ví dụ JSP:
+SWF supplies the EL variable `flowExecutionUrl` so views can build URLs that continue the current execution. JSP example:
 
 ~~~jsp
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_review">Xem lại</button>
+    <button type="submit" name="_eventId_review">Review</button>
 </form>
 ~~~
 
-Hoặc một liên kết phát event:
+Or a link that fires an event:
 
 ~~~jsp
-<a href="${flowExecutionUrl}&_eventId=back">Quay lại</a>
+<a href="${flowExecutionUrl}&_eventId=back">Back</a>
 ~~~
 
-Trong JSP, EL expression `flowExecutionUrl` được Web Flow cung cấp cho URL execution hiện tại. URL này chứa thông tin để SWF tìm đúng execution/snapshot. Hãy dùng URL do framework cung cấp, không tự ghép flow ID hoặc đoán execution key.
+In JSP, the `flowExecutionUrl` EL expression is provided by Web Flow for the current execution URL. This URL contains the information SWF needs to locate the right execution/snapshot. Use the URL supplied by the framework rather than assembling flow IDs manually or guessing execution keys.
 
-### 2.2. Vì sao flow execution redirect hữu ích?
+### 2.2. Why is flow execution redirect useful?
 
-- **Tránh gửi lại POST khi Refresh:** sau POST, trình duyệt đã được chuyển sang GET để render view.
-- **Giảm cảnh báo gửi lại biểu mẫu:** Refresh thường tải lại view GET thay vì hỏi người dùng có gửi lại POST hay không.
-- **Hỗ trợ Back/Forward:** execution URL cho biết continuation point của flow; repository có thể dùng snapshot để phục hồi trạng thái tương ứng.
-- **Giữ nguyên flow scope:** dữ liệu của execution hiện tại được giữ qua request theo cơ chế repository.
+- **Avoids resending POST on Refresh:** after the POST, the browser has already been redirected to a GET to render the view.
+- **Reduces form resubmission warnings:** Refresh typically reloads the GET view instead of asking the user whether to resubmit the POST.
+- **Supports Back/Forward:** the execution URL identifies the flow's continuation point; the repository can use snapshots to restore the corresponding state.
+- **Preserves flow scope:** the current execution's data is kept across requests per the repository mechanism.
 
-PRG giảm khả năng người dùng vô tình gửi lại form khi refresh, nhưng **không thay thế idempotency**. Hai POST giống nhau vẫn có thể được gửi đồng thời hoặc gửi lại do mạng; thao tác thanh toán/đặt hàng vẫn cần kiểm soát trùng lặp ở service và database.
+PRG reduces the chance of users accidentally resubmitting forms on refresh, yet **it does not replace idempotency**. Two identical POSTs can still be sent concurrently or retried due to network issues; payment/order actions still need duplicate protection in services and the database.
 
-### 2.3. Redirect khi vẫn ở cùng view-state
+### 2.3. Redirecting while remaining in the same view-state
 
-SWF cũng có thể redirect sau một request mà flow vẫn ở cùng view-state, chẳng hạn validation thất bại hoặc paging. Với request HTTP thông thường, hành vi này giúp Refresh/Back không phát lại POST. Trong các request Ajax, hành vi redirect có thể khác để tránh tải lại toàn trang.
+SWF can also redirect after a request where the flow stays in the same view-state, such as validation failures or pagination. For standard HTTP requests, this prevents Refresh/Back from replaying the POST. In Ajax requests, redirect behavior may differ to avoid reloading the entire page.
 
-Nếu flow được nhúng trong một vùng trang và cập nhật bằng Ajax, có thể khởi chạy flow ở chế độ embedded bằng input `mode=embedded`:
+If a flow is embedded inside a page region and updated via Ajax, it can be launched in embedded mode using input `mode=embedded`:
 
 ~~~text
 /booking?mode=embedded
 ~~~
 
-Trong chế độ này, SWF không thực hiện flow execution redirect cho Ajax request theo cách mặc định của flow top-level. Client cần dùng Ajax và chỉ render phần giao diện cần cập nhật. Đây là lựa chọn dành cho flow embedded; không bật chỉ vì muốn bỏ qua PRG ở một form thông thường.
+In this mode, SWF does not perform the default top-level flow execution redirect for Ajax requests. The client needs to use Ajax and update only the relevant UI fragment. This option is meant for embedded flows; do not enable it merely to bypass PRG on a regular form.
 
-## 3. Flow redirect: kết thúc flow hiện tại và khởi chạy flow khác
+## 3. Flow Redirect: Ending the Current Flow and Launching Another
 
-`flowRedirect:` là view selector dùng để yêu cầu trình duyệt chuyển tới **một flow definition khác**. Đây là kiểu điều hướng dạng chuỗi: flow hiện tại hoàn thành một phần công việc, sau đó flow tiếp theo bắt đầu một execution độc lập.
+`flowRedirect:` is a view selector used to instruct the browser to navigate to **another flow definition**. This is chained navigation: the current flow finishes one part of the work, and the next flow starts an independent execution.
 
-Ví dụ: sau khi xác nhận thông tin đặt phòng, flow `booking` chuyển sang flow `payment` để thanh toán:
+Example: after confirming booking details, the `booking` flow transitions to the `payment` flow for checkout:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -157,7 +157,7 @@ Ví dụ: sau khi xác nhận thông tin đặt phòng, flow `booking` chuyển 
 </flow>
 ~~~
 
-Flow đích `payment` khai báo input tương ứng:
+The target `payment` flow declares the corresponding input:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -177,68 +177,68 @@ Flow đích `payment` khai báo input tương ứng:
 </flow>
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Flow `booking` kết thúc ở end-state `bookingComplete`.
-- `flowRedirect:payment` chỉ định flow ID đích là `payment`.
-- `bookingId=#{flowScope.booking.id}` truyền dữ liệu cần thiết để khởi chạy flow đích.
-- Flow `payment` nhận giá trị đó qua input `bookingId` và tạo trạng thái riêng trong flow scope của execution mới.
+- The `booking` flow ends at end-state `bookingComplete`.
+- `flowRedirect:payment` specifies the target flow ID as `payment`.
+- `bookingId=#{flowScope.booking.id}` passes the data needed to launch the target flow.
+- The `payment` flow receives that value via input `bookingId` and builds its own state in the new execution's flow scope.
 
-Flow redirect không tiếp tục flow `booking` ở một state khác. Nó tạo **execution mới** cho flow `payment`; dữ liệu không tự động được chia sẻ như thể hai flow là một. Chỉ truyền các input cần thiết hoặc lưu dữ liệu nghiệp vụ bền vững ở service/database.
+A flow redirect does not continue the `booking` flow in another state. It creates a **new execution** for the `payment` flow; data is not automatically shared as though the two flows were one. Pass only necessary inputs or persist durable business data in a service/database.
 
-### 3.1. Truyền input sang flow đích
+### 3.1. Passing inputs to the target flow
 
-Các giá trị query trong URL khởi chạy flow có thể được xử lý như flow input theo cơ chế mặc định của Spring MVC FlowHandlerAdapter. Flow đích nên khai báo input rõ ràng:
+Query values in a flow launch URL can be treated as flow inputs under Spring MVC `FlowHandlerAdapter`'s default mechanism. The target flow should declare inputs explicitly:
 
 ~~~xml
 <input name="bookingId" type="long" required="true" />
 ~~~
 
-Nếu dùng custom `FlowHandler` hoặc custom `createExecutionInputMap(...)`, cách lấy input có thể được thay đổi. Vì vậy hãy kiểm tra hợp đồng input ở cả flow đích và FlowHandler đang dùng.
+If using a custom `FlowHandler` or custom `createExecutionInputMap(...)`, how inputs are extracted may change. Therefore, verify the input contract in both the target flow and the `FlowHandler` in use.
 
-Không đưa toàn bộ object lớn vào query string. URL có thể xuất hiện trong browser history, access log, proxy log và referrer. Với dữ liệu nhạy cảm hoặc nhiều thuộc tính, chỉ truyền một ID không bí mật, sau đó flow đích tải dữ liệu từ service và kiểm tra quyền sở hữu.
+Do not place large objects into query strings. URLs can appear in browser history, access logs, proxy logs, and referrers. For sensitive data or rich objects, pass only a non-secret ID, then have the target flow load the data from a service and verify ownership.
 
-### 3.2. Khi nào dùng flow redirect?
+### 3.2. When to use flow redirect?
 
-- Kết thúc wizard thông tin rồi chuyển sang wizard thanh toán.
-- Hoàn tất đăng ký rồi khởi chạy flow xác minh bổ sung.
-- Chuyển từ một flow top-level sang một hành trình độc lập khác.
-- Bắt đầu một conversation mới với input được xác định rõ.
+- Finishing an information wizard and moving to a payment wizard.
+- Completing registration and launching a follow-up verification flow.
+- Transitioning from one top-level flow to another independent journey.
+- Starting a new conversation with well-defined inputs.
 
-Nếu mục tiêu chỉ là gọi một subflow rồi quay về flow cha, hãy cân nhắc `subflow-state` và input/output mapping. Subflow chạy trong cùng flow execution stack và trả outcome về cha; `flowRedirect:` khởi chạy một flow độc lập thông qua redirect của trình duyệt.
+If the goal is simply to invoke a subflow and return to the parent flow, consider `subflow-state` with input/output mappings. A subflow runs inside the same flow execution stack and returns an outcome to the parent; `flowRedirect:` launches an independent flow via a browser redirect.
 
-## 4. External redirect: rời flow để tới một URI khác
+## 4. External Redirect: Leaving the Flow for Another URI
 
-`externalRedirect:` yêu cầu SWF chuyển trình duyệt tới một tài nguyên URI nằm ngoài flow hiện tại. “External” ở đây có nghĩa là **ngoài điều khiển của flow**, không nhất thiết là một website khác. Đích có thể là Spring MVC controller trong cùng ứng dụng, một servlet resource, một đường dẫn khác hoặc website bên ngoài.
+`externalRedirect:` instructs SWF to redirect the browser to a URI resource outside the current flow. “External” here means **outside the flow's control**, not necessarily another website. The target can be a Spring MVC controller in the same application, a servlet resource, another path, or an external website.
 
-Ví dụ flow kết thúc và chuyển người dùng tới trang tóm tắt đặt phòng của ứng dụng:
+Example where a flow finishes and sends the user to the application's booking summary page:
 
 ~~~xml
 <end-state id="bookingComplete"
            view="externalRedirect:contextRelative:/booking/summary?bookingId=#{flowScope.booking.id}" />
 ~~~
 
-Một số dạng URI được hỗ trợ:
+Supported URI forms include:
 
-| Prefix / URI | Ý nghĩa | Ví dụ |
+| Prefix / URI | Meaning | Example |
 |---|---|---|
-| `servletRelative:` | Tương đối với servlet mapping hiện tại | `externalRedirect:servletRelative:/summary` |
-| `contextRelative:` | Tương đối với web application context path | `externalRedirect:contextRelative:/booking/summary` |
-| `serverRelative:` | Tương đối với server root | `externalRedirect:serverRelative:/help` |
-| `http://` hoặc `https://` | URI đầy đủ | `externalRedirect:https://example.org/terms` |
+| `servletRelative:` | Relative to current servlet mapping | `externalRedirect:servletRelative:/summary` |
+| `contextRelative:` | Relative to web application context path | `externalRedirect:contextRelative:/booking/summary` |
+| `serverRelative:` | Relative to server root | `externalRedirect:serverRelative:/help` |
+| `http://` or `https://` | Full URI | `externalRedirect:https://example.org/terms` |
 
-Ví dụ chuyển tới website khác:
+Example redirecting to another website:
 
 ~~~xml
 <end-state id="termsAccepted"
            view="externalRedirect:https://example.org/terms" />
 ~~~
 
-Có thể dùng `externalRedirect:` trên `view-state` hoặc `end-state`. Nếu người dùng đã hoàn thành flow và không cần tiếp tục execution, nên đặt redirect ở `end-state` để kết thúc flow một cách rõ ràng.
+`externalRedirect:` can be used on a `view-state` or an `end-state`. When the user has completed the flow and no further execution continuation is needed, place the redirect on an `end-state` to terminate the flow cleanly.
 
-### 4.1. External redirect tới Spring MVC controller
+### 4.1. External redirect to a Spring MVC controller
 
-Một use case phổ biến là flow xử lý nghiệp vụ xong rồi chuyển sang controller hiển thị trang summary:
+A common use case is finishing business processing in a flow and redirecting to a controller that renders a summary page:
 
 ~~~xml
 <end-state id="completed"
@@ -247,7 +247,7 @@ Một use case phổ biến là flow xử lý nghiệp vụ xong rồi chuyển 
 </end-state>
 ~~~
 
-Nếu muốn controller đọc flow output từ Spring MVC flash scope, Spring Web Flow 2.4+ hỗ trợ `saveOutputToFlashScopeOnRedirect` trên `FlowHandlerAdapter`:
+If you want the controller to read flow output from Spring MVC flash scope, Spring Web Flow 2.4+ supports `saveOutputToFlashScopeOnRedirect` on `FlowHandlerAdapter`:
 
 ~~~xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerAdapter">
@@ -256,47 +256,47 @@ Nếu muốn controller đọc flow output từ Spring MVC flash scope, Spring W
 </bean>
 ~~~
 
-Khi bật cấu hình này, flow output có thể được đưa vào MVC flash scope trước internal redirect để controller đích đọc ở request tiếp theo. Chỉ bật khi controller thật sự cần output; tránh truyền dữ liệu nhạy cảm qua query string nếu flash scope là lựa chọn phù hợp hơn.
+When enabled, flow outputs can be placed into MVC flash scope before an internal redirect so the target controller can read them on the next request. Enable this only when the controller genuinely needs outputs; avoid passing sensitive data in query strings when flash scope is a better fit.
 
-### 4.2. External redirect không phải cơ chế bảo mật
+### 4.2. External redirect is not a security mechanism
 
-Nếu URL đích được tạo từ dữ liệu người dùng, không ghép trực tiếp `requestParameters.nextUrl` vào `externalRedirect:`. Một URL do client kiểm soát có thể đưa người dùng tới website giả mạo (open redirect).
+If the target URL is built from user input, never interpolate `requestParameters.nextUrl` directly into `externalRedirect:`. A client-controlled URL can send users to a malicious site (open redirect).
 
-Hãy dùng danh sách đích được phép hoặc một mã lựa chọn đã được server kiểm tra, rồi để service tạo URI hợp lệ. Không đưa password, session ID, access token hoặc thông tin cá nhân nhạy cảm vào query string.
+Use an allowlist of permitted destinations or a server-validated selection code, and let the service build a valid URI. Never put passwords, session IDs, access tokens, or sensitive personal information in query strings.
 
-## 5. Đặt ba loại redirect cạnh nhau trong cùng một hành trình
+## 5. Placing All Three Redirect Types Side by Side in One Journey
 
-Ví dụ đặt phòng có ba nhu cầu:
+A booking example with three needs:
 
-1. Sau POST nhập chi tiết, hiển thị màn hình review của cùng flow.
-2. Sau khi hoàn tất review, chuyển sang flow thanh toán độc lập.
-3. Sau khi thanh toán hoàn tất, rời flow để tới trang MVC hiển thị hóa đơn.
+1. After POSTing details, show the review screen of the same flow.
+2. After completing review, move to an independent payment flow.
+3. After payment succeeds, leave the flow for an MVC receipt page.
 
 ~~~mermaid
 flowchart TD
     A["booking: enterDetails"] -->|"POST review"| B["Flow execution redirect"]
-    B --> C["booking: reviewBooking (cùng execution)"]
+    B --> C["booking: reviewBooking (same execution)"]
     C -->|"confirm"| D["booking: bookingComplete"]
-    D -->|"flowRedirect:payment"| E["payment execution mới"]
+    D -->|"flowRedirect:payment"| E["New payment execution"]
     E --> F["payment: enterPayment"]
     F -->|"payment success"| G["payment: completed"]
     G -->|"externalRedirect:/orders/receipt"| H["MVC receipt controller"]
 ~~~
 
-| Tình huống | Nên dùng | Lý do |
+| Scenario | What to use | Reason |
 |---|---|---|
-| Sau POST form, cần render view tiếp theo của flow hiện tại | Flow execution redirect | PRG và giữ execution |
-| Validation lỗi nhưng vẫn ở cùng view-state | Flow execution redirect mặc định (với request thường) | Refresh không gửi lại POST |
-| Booking kết thúc và bắt đầu thanh toán | `flowRedirect:` | Flow đích có execution riêng |
-| Flow kết thúc và hiển thị trang MVC summary | `externalRedirect:` | Rời Web Flow tới controller |
-| Flow kết thúc và chuyển sang website điều khoản | `externalRedirect:` với HTTPS | Đích là tài nguyên ngoài flow |
-| Chỉ gọi một subflow rồi tiếp tục flow cha | `subflow-state` | Không cần redirect tạo execution mới |
+| After form POST, render next view of current flow | Flow execution redirect | PRG and preserves execution |
+| Validation error yet staying in same view-state | Default flow execution redirect (for normal requests) | Refresh does not resend POST |
+| Booking finishes and starts payment | `flowRedirect:` | Target flow gets its own execution |
+| Flow finishes and renders MVC summary page | `externalRedirect:` | Leaves Web Flow for a controller |
+| Flow finishes and redirects to terms website | `externalRedirect:` with HTTPS | Target is an external resource outside the flow |
+| Simply invoke a subflow and return to parent | `subflow-state` | No redirect creating a new execution needed |
 
-## 6. Redirect và FlowHandler: một extension point khác
+## 6. Redirects and `FlowHandler`: Another Extension Point
 
-Ngoài các view selector trong flow definition, Spring MVC integration còn cho phép cài đặt `FlowHandler` để xử lý kết quả khi flow kết thúc.
+Beyond view selectors inside flow definitions, Spring MVC integration also allows implementing `FlowHandler` to handle outcomes when a flow ends.
 
-Một `FlowHandler` có thể override `handleExecutionOutcome(...)` để chọn URL đích dựa trên outcome:
+A `FlowHandler` can override `handleExecutionOutcome(...)` to pick the target URL based on the outcome:
 
 ~~~java
 public class BookingFlowHandler extends AbstractFlowHandler {
@@ -315,26 +315,26 @@ public class BookingFlowHandler extends AbstractFlowHandler {
 }
 ~~~
 
-Đây là một cách điều hướng sau khi flow kết thúc, được quyết định ở lớp tích hợp MVC thay vì gắn URL cụ thể vào flow XML. Bean handler được đăng ký với tên trùng flow ID mà nó xử lý.
+This handles post-flow navigation at the MVC integration layer instead of hardcoding specific URLs into flow XML. The handler bean is registered under a name matching the flow ID it handles.
 
-| Cách làm | URL đích được quyết định ở đâu? | Phù hợp khi |
+| Approach | Where is target URL decided? | Best suited when |
 |---|---|---|
-| `externalRedirect:` | Flow definition, thường tại end-state | URL là một phần của hành vi flow |
-| `FlowHandler.handleExecutionOutcome(...)` | Java FlowHandler trong Spring MVC | Muốn mapping outcome → controller route ở lớp MVC |
-| `flowRedirect:` | Flow definition chỉ định flow ID đích | Muốn khởi chạy flow khác |
-| Flow execution redirect | Cơ chế pause/render mặc định của SWF | Muốn tiếp tục cùng execution |
+| `externalRedirect:` | Flow definition, usually at end-state | URL is part of the flow's behavior |
+| `FlowHandler.handleExecutionOutcome(...)` | Java `FlowHandler` in Spring MVC | You want outcome → controller route mapping in MVC layer |
+| `flowRedirect:` | Flow definition naming target flow ID | You want to launch another flow |
+| Flow execution redirect | SWF's default pause/render mechanism | You want to resume the same execution |
 
-Không cần tạo custom FlowHandler chỉ để thay đổi một URL tĩnh nếu `externalRedirect:` đã diễn đạt rõ hành vi. Ngược lại, nếu nhiều outcome cần chuyển tới các controller khác nhau hoặc URL phụ thuộc logic MVC, FlowHandler là extension point phù hợp.
+There is no need to write a custom `FlowHandler` just to change a static URL if `externalRedirect:` already expresses the behavior clearly. Conversely, if multiple outcomes need to route to different controllers or URLs depend on MVC logic, `FlowHandler` is the right extension point.
 
-## 7. Điều khiển redirect trong một số trường hợp đặc biệt
+## 7. Controlling Redirects in Special Cases
 
-### 7.1. Embedded mode và Ajax
+### 7.1. Embedded mode and Ajax
 
-Khi flow được nhúng vào một trang lớn, redirect toàn trang sau mỗi Ajax event có thể phá vỡ giao diện bao quanh. Có thể khởi chạy flow với input `mode=embedded` và sử dụng Ajax partial rendering. Chế độ này tác động tới flow execution redirect trong Ajax request; nó không biến `flowRedirect:` hoặc `externalRedirect:` thành một cập nhật fragment.
+When a flow is embedded inside a larger page, a full-page redirect after every Ajax event can break the surrounding layout. You can launch the flow with input `mode=embedded` and use Ajax partial rendering. This mode affects flow execution redirects in Ajax requests; it does not turn `flowRedirect:` or `externalRedirect:` into fragment updates.
 
-### 7.2. Redirect khi vẫn ở cùng view-state
+### 7.2. Redirecting while in the same view-state
 
-Trong một số môi trường, đặc biệt một số tích hợp JSF, redirect khi flow vẫn ở cùng view-state có thể không mong muốn. Flow executor cho phép điều chỉnh `redirect-in-same-state`:
+In some environments, especially certain JSF integrations, redirecting when the flow remains in the same view-state may be undesirable. The flow executor lets you tune `redirect-in-same-state`:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor">
@@ -344,37 +344,37 @@ Trong một số môi trường, đặc biệt một số tích hợp JSF, redir
 </webflow:flow-executor>
 ~~~
 
-Đây là cấu hình đặc biệt; mặc định redirect cùng state hữu ích cho PRG và hành vi Back/Refresh. Chỉ thay đổi sau khi xác định được vấn đề cụ thể trong view technology hoặc Ajax integration.
+This is a special setting; by default, redirecting in the same state helps with PRG and Back/Refresh behavior. Change it only after identifying a specific issue in your view technology or Ajax integration.
 
-### 7.3. Redirect không đồng nghĩa với lưu dữ liệu
+### 7.3. Redirecting does not mean persisting data
 
-Redirect chỉ quyết định trình duyệt được điều hướng tới đâu. Nó không tự:
+A redirect only determines where the browser is navigated. By itself, it does not:
 
-- Commit hoặc rollback transaction nghiệp vụ.
-- Persist các biến trong flow scope thành dữ liệu lâu dài.
-- Xác minh người dùng có quyền truy cập flow đích.
-- Đảm bảo request chỉ được xử lý một lần.
+- Commit or roll back business transactions.
+- Persist variables in flow scope into durable storage.
+- Verify the user has permission to access the target flow.
+- Guarantee a request is processed only once.
 
-Hãy thực hiện thao tác ghi ở service/action có transaction, kiểm tra quyền trước khi chuyển dữ liệu và dùng idempotency/concurrency control cho thao tác nhạy cảm.
+Perform writes inside transactional services/actions, check permissions before passing data, and use idempotency/concurrency control for sensitive operations.
 
-## 8. Bảo mật và dữ liệu truyền qua redirect
+## 8. Security and Data Passed Across Redirects
 
-URL thường xuất hiện trong browser history, access log, proxy log và có thể được gửi trong HTTP referrer tùy chính sách trình duyệt. Vì vậy:
+URLs commonly appear in browser history, access logs, proxy logs, and may be sent in HTTP referrers depending on browser policies. Therefore:
 
-- Chỉ truyền ID tham chiếu không bí mật qua `flowRedirect:` hoặc `externalRedirect:`.
-- Không đưa session identifier, token xác thực, password hoặc dữ liệu thanh toán vào query string.
-- Flow đích phải xác minh quyền truy cập đối với ID nhận được; biết `bookingId` không có nghĩa người dùng sở hữu booking.
-- External redirect tới domain ngoài cần allowlist; không tin URL tùy ý từ request.
-- Dùng HTTPS khi điều hướng qua mạng công cộng.
-- Nếu dữ liệu lớn hoặc nhạy cảm, lưu ở server-side service/database và truyền một mã tham chiếu ngắn.
+- Pass only non-secret reference IDs via `flowRedirect:` or `externalRedirect:`.
+- Never place session identifiers, auth tokens, passwords, or payment details in query strings.
+- The target flow must verify access permissions for the received ID; knowing a `bookingId` does not mean the user owns the booking.
+- External redirects to external domains require an allowlist; never trust arbitrary URLs from requests.
+- Use HTTPS when navigating over public networks.
+- When data is large or sensitive, store it in a server-side service/database and pass a short reference code.
 
-Đặc biệt, `flowRedirect:` tạo execution mới nên flow đích cần có input contract rõ ràng. Đừng dựa vào việc flow trước để lại object trong `flowScope`; scope đó thuộc execution khác.
+In particular, `flowRedirect:` creates a new execution, so the target flow needs a clear input contract. Never rely on the previous flow leaving objects in `flowScope`; that scope belonged to a different execution.
 
-## 9. Kiểm thử ba loại redirect
+## 9. Testing the Three Redirect Types
 
-Flow test nên kiểm tra **loại redirect được yêu cầu**, flow execution có kết thúc hay vẫn hoạt động và flow ID/input đích. Đừng chỉ assert rằng không có exception.
+Flow tests should check **the requested redirect type**, whether the flow execution ended or remained active, and the target flow ID/inputs. Do not merely assert that no exception occurred.
 
-`MockExternalContext` trong test support SWF cung cấp các thông tin để quan sát redirect, ví dụ:
+`MockExternalContext` in SWF test support provides inspection methods for observing redirects, such as:
 
 - `getFlowExecutionRedirectRequested()`
 - `getFlowDefinitionRedirectRequested()`
@@ -383,7 +383,7 @@ Flow test nên kiểm tra **loại redirect được yêu cầu**, flow executio
 - `getExternalRedirectRequested()`
 - `getExternalRedirectUrl()`
 
-Ví dụ kiểm thử flow redirect bằng test support SWF:
+Example testing flow redirect with SWF test support:
 
 ~~~java
 public void testRedirectsToPaymentFlow() {
@@ -403,9 +403,9 @@ public void testRedirectsToPaymentFlow() {
 }
 ~~~
 
-Ví dụ trên giả định fixture đã cung cấp booking có ID `42` và flow kết thúc ở end-state có `view="flowRedirect:payment?bookingId=..."`. Tên API và package cần đối chiếu với phiên bản SWF/test support đang dùng.
+The example assumes the test fixture provides a booking with ID `42` and the flow ends at an end-state with `view="flowRedirect:payment?bookingId=..."`. Verify exact API and package names against your SWF/test support version.
 
-Một test external redirect có thể kiểm tra URL được yêu cầu:
+An external redirect test can inspect the requested URL:
 
 ~~~java
 public void testRedirectsToReceiptController() {
@@ -421,77 +421,77 @@ public void testRedirectsToReceiptController() {
 }
 ~~~
 
-Với flow execution redirect, có thể kiểm tra flag `getFlowExecutionRedirectRequested()` trên mock context sau khi flow pause tại view-state. Hãy xác minh URL thực tế qua Spring MVC integration test vì flow unit test không chạy servlet redirect, URL rewriting, context path hoặc filter chain như một container thật.
+For flow execution redirects, you can check `getFlowExecutionRedirectRequested()` on the mock context after the flow pauses at a view-state. Verify real URLs via Spring MVC integration tests because flow unit tests do not run servlet redirects, URL rewriting, context paths, or filter chains like a real container.
 
-### 9.1. Ma trận test tối thiểu
+### 9.1. Minimum test matrix
 
-| Ca test | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Vào view-state sau khi start flow | Có flow execution redirect theo cấu hình mặc định |
-| POST event sang view-state tiếp theo | Redirect tiếp tục cùng flow ID/execution |
-| Validation lỗi nhưng vẫn ở view-state | Redirect same-state theo chính sách đang cấu hình |
-| End-state dùng `flowRedirect:` | Có flow definition redirect và đúng flow ID |
-| Flow redirect có query input | Flow đích nhận đúng input attribute |
-| End-state dùng `externalRedirect:` | Có external redirect và URI đã resolve đúng |
-| External redirect với `contextRelative:` | URI đích có context path phù hợp trong MVC integration |
-| Event kết thúc flow | Execution cũ kết thúc đúng outcome |
-| Gửi ID của người khác vào flow đích | Service từ chối truy cập trái quyền |
-| Redirect URL không nằm allowlist | Request bị từ chối hoặc dùng route an toàn |
-| Ajax trong embedded mode | Không điều hướng toàn trang ngoài chủ đích |
+| Entering view-state after flow start | Flow execution redirect occurs per default config |
+| POST event to next view-state | Redirect continues same flow ID/execution |
+| Validation error staying in view-state | Same-state redirect per configured policy |
+| End-state using `flowRedirect:` | Flow definition redirect occurs with exact target flow ID |
+| Flow redirect with query input | Target flow receives exact input attribute |
+| End-state using `externalRedirect:` | External redirect occurs and URI resolves properly |
+| External redirect with `contextRelative:` | Target URI includes matching context path in MVC integration |
+| Event ending flow | Old execution ends with exact outcome |
+| Passing someone else's ID to target flow | Service rejects unauthorized access |
+| Redirect URL not in allowlist | Request rejected or routed safely |
+| Ajax in embedded mode | No unintended full-page navigation |
 
-### 9.2. Unit test không thay thế HTTP integration test
+### 9.2. Unit tests do not replace HTTP integration tests
 
-Mock context có thể xác minh flow yêu cầu loại redirect nào, nhưng không đủ để chứng minh:
+Mock contexts can verify which redirect type a flow requested, but cannot prove that:
 
-- `FlowHandlerAdapter` gửi response redirect đúng status/headers.
-- `FlowUrlHandler` tạo URL đúng khi ứng dụng có context path hoặc servlet mapping khác.
-- `FlowHandlerMapping` chọn đúng flow ID.
-- Cookie/session và execution repository khôi phục đúng qua nhiều HTTP request.
-- Spring Security filter chain, CSRF và allowlist external host hoạt động đúng.
+- `FlowHandlerAdapter` sends the redirect response with proper status/headers.
+- `FlowUrlHandler` builds the right URL under custom context paths or servlet mappings.
+- `FlowHandlerMapping` selects the right flow ID.
+- Cookies/sessions and the execution repository restore properly across multiple HTTP requests.
+- The Spring Security filter chain, CSRF, and external host allowlist work properly.
 
-Dùng MockMvc hoặc test tích hợp servlet cho các ranh giới đó. Với flow redirect và external redirect, kiểm tra cả URL cuối cùng sau khi expression được đánh giá, không chỉ chuỗi template trong XML.
+Use `MockMvc` or servlet integration tests for those boundaries. For flow redirects and external redirects, verify the final evaluated URL after expressions resolve, not just the XML template string.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Refresh khiến trình duyệt hỏi gửi lại form | PRG/flow execution redirect bị tắt hoặc request không đi qua SWF đúng cách | Kiểm tra `FlowHandlerAdapter`, execution URL và redirect policy |
-| URL có execution key cũ không tiếp tục được | Execution đã kết thúc, hết hạn hoặc snapshot không còn | Khởi chạy flow mới hoặc phục hồi dữ liệu nghiệp vụ qua service |
-| Flow đích báo thiếu input | Query parameter không khớp tên input hoặc custom FlowHandler thay cách tạo input map | Kiểm tra flowRedirect URL, `<input>` và `createExecutionInputMap` |
-| Flow đích không được tìm thấy | Sai flow ID hoặc chưa đăng ký trong registry | Kiểm tra registry và flow ID đích |
-| Redirect về sai đường dẫn trong ứng dụng | Nhầm servlet-relative với context-relative | Chọn prefix rõ ràng và kiểm tra servlet mapping |
-| Redirect tới domain khác không hoạt động | URI không hợp lệ hoặc host bị giới hạn bởi cấu hình | Kiểm tra URL, `FlowHandlerAdapter` và allowed hosts |
-| Dữ liệu trong flow cũ không có ở flow mới | Flow redirect tạo execution độc lập | Truyền input hoặc tải dữ liệu từ service |
-| Ajax làm tải lại toàn trang | Flow không được khởi chạy ở embedded mode hoặc Ajax handler không phù hợp | Kiểm tra `mode=embedded`, AjaxHandler và fragment rendering |
-| Redirect lặp liên tục | URL đích lại điều hướng về cùng flow hoặc handler tạo vòng lặp | Kiểm tra mapping/outcome và đường kết thúc |
-| Người dùng truy cập được ID không thuộc sở hữu | Chỉ tin ID truyền qua query | Kiểm tra authorization trong service tại flow đích |
+| Refresh makes browser prompt to resubmit form | PRG/flow execution redirect disabled or request bypassed SWF | Check `FlowHandlerAdapter`, execution URL, and redirect policy |
+| URL with old execution key cannot resume | Execution ended, expired, or snapshot evicted | Start a new flow or restore business data via service |
+| Target flow reports missing input | Query param mismatches input name or custom FlowHandler alters input map | Check `flowRedirect` URL, `<input>`, and `createExecutionInputMap` |
+| Target flow not found | Wrong flow ID or not registered in registry | Check registry and target flow ID |
+| Redirects to wrong path inside application | Confusing servlet-relative with context-relative | Pick explicit prefix and check servlet mapping |
+| Redirect to another domain fails | Invalid URI or host blocked by configuration | Check URL, `FlowHandlerAdapter`, and allowed hosts |
+| Data from old flow missing in new flow | Flow redirect creates an independent execution | Pass inputs or load data from service |
+| Ajax reloads the whole page | Flow not launched in embedded mode or wrong Ajax handler | Check `mode=embedded`, `AjaxHandler`, and fragment rendering |
+| Endless redirect loop | Target URL routes back to same flow or handler loops | Check mappings/outcomes and termination path |
+| User accesses unowned ID | Trusting ID passed in query alone | Enforce authorization in service inside target flow |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Xây dựng hành trình mua vé gồm ba flow độc lập:
+Build a ticket purchasing journey with three independent flows:
 
-- `ticketBooking`: chọn chuyến và xác nhận thông tin.
-- `ticketPayment`: thanh toán bằng mã booking được truyền vào.
-- `ticketReceipt`: flow hoặc controller hiển thị biên nhận cuối.
+- `ticketBooking`: select trip and confirm details.
+- `ticketPayment`: pay using the passed booking ID.
+- `ticketReceipt`: flow or controller displaying the final receipt.
 
-Yêu cầu:
+Requirements:
 
-1. Sau khi POST event `review` ở flow `ticketBooking`, xác minh flow execution redirect đưa trình duyệt về URL của cùng execution.
-2. Khi người dùng xác nhận booking, kết thúc flow bằng `flowRedirect:ticketPayment?bookingId=...`.
-3. Khai báo input `bookingId` bắt buộc trong `ticketPayment`, tải booking qua service và kiểm tra quyền sở hữu.
-4. Khi thanh toán thành công, dùng `externalRedirect:` tới trang biên nhận hoặc controller trong ứng dụng.
-5. So sánh việc dùng `externalRedirect:` với một `FlowHandler.handleExecutionOutcome(...)` tùy chỉnh.
-6. Viết test xác minh redirect flag, flow ID, input map và URI đích.
-7. Thử truyền một URL external không nằm trong allowlist và xác minh ứng dụng không mở redirect tùy ý.
-8. Thử Refresh/Back sau POST và gửi lại event xác nhận; bảo đảm thao tác nghiệp vụ không bị ghi trùng.
+1. After POSTing the `review` event in `ticketBooking`, verify the flow execution redirect sends the browser back to the URL of the same execution.
+2. When the user confirms booking, end the flow with `flowRedirect:ticketPayment?bookingId=...`.
+3. Declare a required `bookingId` input in `ticketPayment`, load the booking via a service, and verify ownership.
+4. When payment succeeds, use `externalRedirect:` to the receipt page or controller inside the application.
+5. Compare using `externalRedirect:` against a custom `FlowHandler.handleExecutionOutcome(...)`.
+6. Write tests verifying redirect flags, flow ID, input map, and target URI.
+7. Try passing an external URL not in the allowlist and verify the application does not open-redirect arbitrarily.
+8. Test Refresh/Back after POST and re-sending the confirm event; ensure the business operation does not write duplicates.
 
-**Tiêu chí hoàn thành:** bạn có thể giải thích redirect đang giữ execution hiện tại, tạo execution mới hay rời flow; xác định dữ liệu nào được truyền sang đích; và chứng minh bằng test rằng trình duyệt được chuyển tới đúng nơi. Khi hiểu đúng ba cơ chế, điều hướng sau POST, chuyển giữa các flow và rời ứng dụng có thể được thiết kế rõ ràng, dễ kiểm thử và an toàn hơn.
+**Completion criteria:** you can explain whether a redirect preserves the current execution, creates a new execution, or leaves the flow; identify which data is passed to the target; and prove with tests that the browser lands in the right place. Mastering all three mechanisms makes post-POST navigation, cross-flow transitions, and exiting the flow explicit, testable, and safer.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 2.5.1 Reference Guide — [Spring MVC Integration, Flow Handling Workflow](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): flow execution redirect mặc định, FlowHandler và redirect prefixes.
-- Spring Web Flow 2.5.1 Reference Guide — [Embedding a Flow on a Page](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): PRG, Ajax và embedded mode.
-- Spring Web Flow API — [ServletExternalContext](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/ServletExternalContext.html): các yêu cầu và trạng thái flow execution, flow definition và external redirect.
-- Spring Web Flow API — [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): xử lý redirect ở lớp Spring MVC.
+- Spring Web Flow 2.5.1 Reference Guide — [Spring MVC Integration, Flow Handling Workflow](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): default flow execution redirect, `FlowHandler`, and redirect prefixes.
+- Spring Web Flow 2.5.1 Reference Guide — [Embedding a Flow on a Page](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): PRG, Ajax, and embedded mode.
+- Spring Web Flow API — [ServletExternalContext](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/ServletExternalContext.html): flow execution, flow definition, and external redirect requests and state.
+- Spring Web Flow API — [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): redirect handling at the Spring MVC layer.
 
-*Ghi chú tương thích:* Các ví dụ dựa trên Spring Web Flow 2.5.x. Cú pháp expression trong `view` phụ thuộc expression parser đã cấu hình; ví dụ dùng Spring EL với template expression `#{...}`. Kiểm tra namespace/schema, Servlet API (`javax.servlet` hoặc `jakarta.servlet`) và API test tương ứng với phiên bản thư viện của dự án.
+*Compatibility note:* Examples are based on Spring Web Flow 2.5.x. Expression syntax in `view` depends on the configured expression parser; examples use Spring EL with template expressions `#{...}`. Verify namespaces/schemas, Servlet API (`javax.servlet` or `jakarta.servlet`), and test APIs against your project's library version.

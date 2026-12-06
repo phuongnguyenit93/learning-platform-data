@@ -1,51 +1,51 @@
-# Thiết kế tài khoản riêng cho máy build và tự động hóa
+# Designing Dedicated Accounts for Build Machines and Automation
 
-## 1. Vì sao CI/CD cần danh tính riêng?
+## 1. Why Does CI/CD Need Dedicated Identities?
 
-Trong chuỗi build và phát hành, nhiều tiến trình cần truy cập **Sonatype Nexus Repository** mà không có người trực tiếp đăng nhập: máy build tải dependency, pipeline phát hành package, job kiểm tra image, công cụ đồng bộ artifact hoặc tác vụ bảo trì. Nếu tất cả dùng tài khoản quản trị hoặc credential cá nhân của developer, việc kiểm soát quyền, truy vết và thu hồi sẽ khó khăn.
+In a build and release chain, many processes need to access **Sonatype Nexus Repository** without a human logging in interactively: build machines downloading dependencies, pipelines publishing packages, image scanning jobs, artifact sync tools, or maintenance tasks. If all of them use an administrator account or a developer's personal credentials, controlling permissions, tracing actions, and revoking access become difficult.
 
-Một credential dùng chung cho nhiều pipeline tạo ra ba vấn đề:
+A single credential shared across multiple pipelines creates three problems:
 
-- Không biết pipeline/job nào đã thực hiện thao tác khi sự cố xảy ra.
-- Một job chỉ cần tải package có thể vô tình sở hữu quyền publish hoặc xóa artifact.
-- Khi nhân sự đổi vai trò hoặc token bị lộ, việc thu hồi có thể làm gián đoạn nhiều hệ thống cùng lúc.
+- You cannot tell which pipeline/job performed an action when an incident occurs.
+- A job that only needs to download packages may accidentally hold publish or delete permissions.
+- When personnel change roles or a token is exposed, revoking it can disrupt multiple systems at once.
 
-Giải pháp là thiết kế **danh tính dành riêng cho máy build và tự động hóa**. Mỗi danh tính đại diện cho một workload cụ thể, có chủ sở hữu, mục đích, role, repository scope, thời hạn credential và quy trình thu hồi rõ ràng.
+The solution is to design **dedicated identities for build machines and automation**. Each identity represents a specific workload with a clear owner, purpose, role, repository scope, credential expiration, and revocation procedure.
 
-Bài học nằm trong chương **Xác thực**, thuộc module học vận hành Nexus Repository để quản lý, phân phối và kiểm soát artifact trong build/release. Nội dung tập trung vào cách thiết kế service identity, phân quyền tối thiểu, cấp và sử dụng token, quản lý bí mật trong CI, xoay vòng credential và xử lý khi pipeline bị lộ.
+This lesson is part of the **Authentication** chapter in the Nexus Repository operations learning module for managing, distributing, and controlling artifacts in build/release workflows. The content focuses on designing service identities, least-privilege permissions, issuing and using tokens, managing secrets in CI, rotating credentials, and responding when a pipeline is compromised.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt user của Nexus, service account token và tài khoản hệ điều hành chạy Nexus.
-2. Xác định workload nào cần đọc, publish, quản trị hoặc chỉ tra cứu metadata.
-3. Tạo role hẹp và danh tính riêng cho từng pipeline/environment.
-4. Chọn service account token hay user token theo phiên bản, edition và client.
-5. Lưu credential trong secret manager, cấp vào job đúng lúc và không làm lộ qua log/cache.
-6. Xây quy trình rotate, revoke, audit và khôi phục pipeline sau sự cố.
+1. Distinguish Nexus users, service account tokens, and the OS account running Nexus.
+2. Determine which workloads need read, publish, administration, or metadata-only lookup permissions.
+3. Create narrow roles and dedicated identities per pipeline/environment.
+4. Choose between service account tokens and user tokens based on version, edition, and client.
+5. Store credentials in a secret manager, inject them into jobs just-in-time, and prevent leaks via logs/caches.
+6. Build procedures to rotate, revoke, audit, and recover pipelines after incidents.
 
-> **Phạm vi:** Bài dùng Nexus Repository 3 self-hosted làm ví dụ. Một số tính năng service account token phụ thuộc edition và phiên bản; Sonatype đánh dấu tính năng này từ 3.97.0 cho các edition được hỗ trợ. Hãy đối chiếu release/edition thực tế trước khi triển khai.
+> **Scope:** This lesson uses self-hosted Nexus Repository 3 as the baseline. Some service account token features depend on edition and version; Sonatype marks this feature as available starting in 3.97.0 for supported editions. Always check your actual release/edition before implementing.
 
-## 2. Phân biệt các loại danh tính
+## 2. Distinguishing Identity Types
 
-Một hệ thống build có thể chứa nhiều identity khác nhau. Không nên gọi tất cả là “service account” rồi cấp quyền giống nhau.
+A build system may involve several different identities. Do not label them all "service account" and grant them identical permissions.
 
-| Danh tính | Tồn tại ở đâu | Dùng để làm gì | Ví dụ |
+| Identity | Where It Exists | What It Is Used For | Example |
 |---|---|---|---|
-| **Nexus user** | Security realm của Nexus, local hoặc LDAP/IdP | Xác thực người dùng hay workload theo user account và role | ci-nexus-reader |
-| **Nexus service account token** | Nexus Repository | Token có tên, gắn với role, dành cho automation/CI | gh-payments-release |
-| **Nexus user token** | Gắn với một Nexus user | Credential thay thế password của user trong một số client/format | User token của ci-nexus-reader |
-| **OS service account** | Hệ điều hành host/container chạy Nexus | Chạy tiến trình Nexus với quyền file/process cần thiết | Linux user nexus |
-| **CI runner identity** | GitHub Actions/GitLab/Jenkins hoặc nền tảng CI | Xác định runner/job được phép lấy secret và thực hiện pipeline | GitLab protected runner |
-| **Workload identity của cloud** | Cloud IAM/OIDC provider | Cho phép runner lấy quyền truy cập tài nguyên cloud | OIDC role của release runner |
+| **Nexus user** | Nexus security realm, local or LDAP/IdP | Authenticating a user or workload via user account and roles | ci-nexus-reader |
+| **Nexus service account token** | Nexus Repository | Named token bound to a role, intended for automation/CI | gh-payments-release |
+| **Nexus user token** | Bound to a Nexus user | Credential replacing a user's password in certain clients/formats | User token of ci-nexus-reader |
+| **OS service account** | Host/container OS running Nexus | Running the Nexus process with required file/process permissions | Linux user nexus |
+| **CI runner identity** | GitHub Actions/GitLab/Jenkins or CI platform | Identifying runners/jobs permitted to fetch secrets and execute pipelines | GitLab protected runner |
+| **Cloud workload identity** | Cloud IAM/OIDC provider | Allowing runners to obtain access to cloud resources | OIDC role of release runner |
 
-**Hai danh tính không được nhầm lẫn:**
+**Two identities that must never be confused:**
 
-- Tài khoản hệ điều hành chạy Nexus cần quyền đọc/ghi thư mục cài đặt và data directory theo yêu cầu vận hành. Nó không phải tài khoản mà Maven, npm, dotnet hay Docker dùng để tải package.
-- Nexus service account/token dùng để gọi repository API hoặc download/upload artifact. Nó không cần quyền shell, quyền quản trị máy chủ hay quyền đọc trực tiếp blob store.
+- The OS account running Nexus needs read/write permissions on the installation and data directories for operational needs. It is not the account Maven, npm, dotnet, or Docker uses to download packages.
+- A Nexus service account/token is used to call repository APIs or download/upload artifacts. It does not need shell access, server admin rights, or direct read access to the blob store.
 
-### 2.1. Mô hình danh tính theo luồng công việc
+### 2.1. Identity Model Along the Workflow
 
 ~~~mermaid
 flowchart TD
@@ -58,71 +58,71 @@ flowchart TD
     OS["OS account: nexus"] -->|"process/file permissions"| PROCESS["Nexus process and data directory"]
 ~~~
 
-Developer, runner, job, Nexus token và OS process là những lớp riêng. Mỗi lớp cần xác thực và quyền tối thiểu phù hợp với trách nhiệm của nó.
+Developers, runners, jobs, Nexus tokens, and the OS process are separate layers. Each layer needs authentication and least-privilege permissions suited to its responsibility.
 
-## 3. Thiết kế identity từ workload
+## 3. Designing Identities from Workloads
 
-Trước khi tạo tài khoản, hãy ghi nhận **workload** nào sẽ dùng nó. Một token nên đại diện cho một mục đích có thể giải thích và thu hồi độc lập.
+Before creating an account, document which **workload** will use it. One token should represent one explainable, independently revocable purpose.
 
-### 3.1. Phân nhóm workload thường gặp
+### 3.1. Common Workload Groups
 
-| Workload | Tác vụ | Quyền Nexus thường cần |
+| Workload | Task | Typical Nexus Permissions Needed |
 |---|---|---|
-| CI build application | Restore dependency Maven/npm/NuGet/PyPI qua group | Read trên group cần dùng |
-| CI build container | Pull base image và dependency | Read trên Docker group/proxy |
-| Release pipeline | Publish package/image vào kho release | Add trên hosted target; read nếu cần verify |
-| Snapshot/nightly build | Publish artifact thử nghiệm | Add vào hosted snapshot riêng |
-| Security scanner | Đọc image/package để quét | Read trên repository được kiểm tra |
-| Promotion job | Đọc artifact nguồn và ghi repository đích hoặc gọi quy trình promotion | Read nguồn và add/write đích theo cơ chế được phê duyệt |
-| Metadata/reporting job | Search/browse component metadata | Search/browse privileges thích hợp, không tự động cấp download |
-| Repository operator automation | Tạo/sửa repository, group, cleanup task | Privilege quản trị cụ thể; tách khỏi pipeline build |
+| CI build application | Restore Maven/npm/NuGet/PyPI dependencies via group | Read on required groups |
+| CI build container | Pull base images and dependencies | Read on Docker group/proxy |
+| Release pipeline | Publish packages/images to release repo | Add on target hosted; read if verification needed |
+| Snapshot/nightly build | Publish experimental artifacts | Add to dedicated snapshot hosted repo |
+| Security scanner | Read images/packages for scanning | Read on inspected repositories |
+| Promotion job | Read source artifacts and write target repo or invoke promotion workflow | Read source and add/write target via approved mechanism |
+| Metadata/reporting job | Search/browse component metadata | Appropriate search/browse privileges without automatically granting download |
+| Repository operator automation | Create/edit repositories, groups, cleanup tasks | Specific admin privileges; separated from build pipelines |
 
-Không phải job nào cũng cần cùng một credential. Một build job restore dependency không cần quyền publish; release job không cần sửa repository configuration; scanner không cần quyền xóa artifact.
+Not every job needs the same credential. A build job restoring dependencies does not need publish permission; a release job does not need to modify repository configuration; a scanner does not need permission to delete artifacts.
 
-### 3.2. Ví dụ ma trận identity
+### 3.2. Example Identity Matrix
 
-| Service identity | Mục đích | Role | Môi trường |
+| Service Identity | Purpose | Role | Environment |
 |---|---|---|---|
-| ci-payments-read | Restore dependency của Payments | role-payments-read | CI build |
-| ci-payments-release | Publish bản release Payments | role-payments-publish | Protected release |
-| ci-payments-snapshot | Publish snapshot/nightly | role-payments-snapshot | Nightly |
-| scan-images-read | Pull image để quét | role-container-scan-read | Security scan |
-| nexus-audit-read | Đọc metadata phục vụ inventory | role-nexus-audit-read | Reporting |
+| ci-payments-read | Restore Payments dependencies | role-payments-read | CI build |
+| ci-payments-release | Publish Payments releases | role-payments-publish | Protected release |
+| ci-payments-snapshot | Publish snapshots/nightlies | role-payments-snapshot | Nightly |
+| scan-images-read | Pull images for scanning | role-container-scan-read | Security scan |
+| nexus-audit-read | Read metadata for inventory | role-nexus-audit-read | Reporting |
 
-Tên chỉ là ví dụ. Điều quan trọng là nhìn tên có thể biết owner, hệ thống và mục đích; không dùng tên chung như jenkins, build-user hoặc automation cho mọi workload.
+Names are examples only. What matters is being able to tell the owner, system, and purpose from the name; do not use generic names like jenkins, build-user, or automation across all workloads.
 
-### 3.3. Quy tắc một danh tính cho một ranh giới vận hành
+### 3.3. Rule: One Identity per Operational Boundary
 
-Nên tách identity khi có một trong các khác biệt sau:
+Separate identities whenever any of the following differ:
 
-- Project/team có quyền đọc hoặc publish khác nhau.
-- Build và release có mức tin cậy khác nhau.
-- Development, staging và production có vòng đời/approval khác nhau.
-- Runner do team khác quản lý.
-- Token cần thu hồi mà không làm gián đoạn workload còn lại.
-- Log/audit phải xác định được pipeline sở hữu hành động.
+- Projects/teams have different read or publish permissions.
+- Builds and releases have different trust levels.
+- Development, staging, and production have different lifecycles/approvals.
+- Runners are managed by different teams.
+- A token must be revocable without disrupting remaining workloads.
+- Logs/audits must identify which pipeline owns an action.
 
-Có thể dùng chung một role template nếu quyền giống nhau, nhưng tạo token/account riêng theo workload để việc thu hồi và truy vết độc lập.
+You may share a role template if permissions are identical, while creating separate tokens/accounts per workload for independent revocation and traceability.
 
-## 4. Thiết kế role theo least privilege
+## 4. Designing Least-Privilege Roles
 
-Nexus sử dụng mô hình role-based access control (RBAC). Privilege được gom vào role, role được gán cho user/service account. Quyền đã được cấp thường **cộng dồn** qua các role; một role hẹp không thể dùng để phủ định quyền rộng đã cấp từ role khác.
+Nexus uses a role-based access control (RBAC) model. Privileges are grouped into roles, and roles are assigned to users/service accounts. Granted permissions are typically **additive** across roles; a narrow role cannot negate broader permissions granted by another role.
 
-### 4.1. Tách action
+### 4.1. Separating Actions
 
-| Action | Ý nghĩa | Workload thường cần |
+| Action | Meaning | Workloads Typically Needing It |
 |---|---|---|
-| read | Download nội dung/artifact theo repository view | Build, scanner, developer |
-| browse | Duyệt nội dung theo khả năng của format/UI | Operator, inventory |
-| add | Thêm nội dung vào repository theo format | Publisher |
-| edit | Sửa nội dung đã có nếu format/policy cho phép | Một số quy trình quản trị artifact |
-| delete | Xóa nội dung | Operator/cleanup có kiểm soát |
-| Repository admin | Tạo/sửa/xóa repository và cấu hình/group | Repository administrator |
-| Search | Tìm kiếm metadata | Inventory/reporting |
+| read | Download content/artifacts via repository view | Builds, scanners, developers |
+| browse | Navigate content per format/UI capabilities | Operators, inventory |
+| add | Add content to repository per format | Publishers |
+| edit | Modify existing content if format/policy allows | Certain artifact management workflows |
+| delete | Remove content | Controlled operators/cleanup |
+| Repository admin | Create/edit/delete repositories and group configurations | Repository administrators |
+| Search | Search metadata | Inventory/reporting |
 
-Từ Nexus 3.76.0, chức năng search/browse có thể được cấp qua nx-search-read và privilege browse tương ứng mà không cần cấp read/download chỉ để xem kết quả. Điều này hữu ích cho inventory/reporting chỉ cần metadata.
+Starting in Nexus 3.76.0, search/browse capabilities can be granted via nx-search-read and corresponding browse privileges without granting read/download just to view results. This is useful for inventory/reporting that only needs metadata.
 
-Ví dụ privilege view (cần xác nhận tên format/repository trong instance):
+Example view privileges (confirm exact format/repository names in your instance):
 
 ~~~text
 nx-repository-view-maven2-maven-public-read
@@ -131,9 +131,9 @@ nx-repository-view-maven2-payments-snapshots-add
 nx-repository-view-docker-docker-team-a-read
 ~~~
 
-### 4.2. Thiết kế role theo job
+### 4.2. Job-Based Role Design
 
-**Role read-only**
+**Read-only role**
 
 ~~~text
 role-payments-read
@@ -142,124 +142,124 @@ role-payments-read
   - read: nuget-group
 ~~~
 
-**Role publisher**
+**Publisher role**
 
 ~~~text
 role-payments-publish
   - add: payments-releases
-  - read: payments-releases (nếu cần verify)
+  - read: payments-releases (if verification is needed)
 ~~~
 
-**Role snapshot publisher**
+**Snapshot publisher role**
 
 ~~~text
 role-payments-snapshot
   - add: payments-snapshots
-  - read: payments-snapshots (nếu cần verify)
+  - read: payments-snapshots (if verification is needed)
 ~~~
 
-**Role metadata auditor**
+**Metadata auditor role**
 
 ~~~text
 role-nexus-audit-read
   - nx-search-read
-  - browse: repositories được duyệt
+  - browse: approved repositories
 ~~~
 
-Đây là mô hình quyền minh họa, không phải cú pháp để paste nguyên vào role editor. Khi tạo role, chọn privilege đúng format, repository và action từ giao diện/API của phiên bản đang chạy.
+These are illustrative permission models, not syntax to paste verbatim into a role editor. When creating roles, select privileges with the exact format, repository, and action from your running version's UI/API.
 
-### 4.3. Không cấp wildcard để “làm cho pipeline chạy”
+### 4.3. Do Not Grant Wildcards Just to "Make the Pipeline Run"
 
-Các privilege rộng như read trên mọi repository, wildcard add, repository admin hoặc nx-admin có thể khiến một token bị lộ gây ảnh hưởng toàn bộ instance. Nếu pipeline bị 403:
+Broad privileges such as read on all repositories, wildcard add, repository admin, or nx-admin mean a single leaked token can affect the entire instance. If a pipeline gets a 403:
 
-1. Xác định endpoint mà client thực sự gọi.
-2. Xác định action (read, add, browse, search).
-3. Xác định repository/format cụ thể.
-4. Cấp privilege hẹp đúng use case.
-5. Kiểm thử lại cả request được phép và request phải bị từ chối.
+1. Identify the endpoint the client actually calls.
+2. Identify the action (read, add, browse, search).
+3. Identify the specific repository/format.
+4. Grant the narrow privilege matching the use case.
+5. Re-test both allowed requests and requests that must be denied.
 
-Không giải quyết lỗi permission bằng cách gán administrator role nếu chưa hiểu nguyên nhân.
+Do not resolve permission errors by assigning an administrator role without understanding the cause.
 
-### 4.4. Group repository cũng là ranh giới quyền
+### 4.4. Group Repositories Are Also Permission Boundaries
 
-Nếu một service identity có read trên group, nội dung của member có thể được đọc **qua group endpoint**, bao gồm member lồng nhau theo cơ chế group. Quyền group không tự cấp quyền gọi direct URL của member, nhưng private member đặt trong group được đọc rộng có thể xuất hiện qua group.
+If a service identity has read access on a group, member content can be read **via the group endpoint**, including nested members per group mechanics. Group permissions do not automatically grant access to a member's direct URL, but private members placed inside a broadly readable group become exposed through that group.
 
-Vì vậy không đưa private repository vào group public/team-wide nếu các team đó không được phép xem nội dung; tách group theo team/environment/data classification; duyệt nested group trước khi gán read; kiểm thử cả group URL lẫn member URL.
+Therefore, do not put private repositories into public/team-wide groups if those teams should not see the content; separate groups by team/environment/data classification; review nested groups before granting read; and test both the group URL and member URLs.
 
-Nguồn: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Privileges](https://help.sonatype.com/en/privileges.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
+Sources: [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html), [Privileges](https://help.sonatype.com/en/privileges.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
 
-## 5. Chọn loại credential: service account token hay user token?
+## 5. Choosing Credential Type: Service Account Token or User Token?
 
-### 5.1. Nexus service account token
+### 5.1. Nexus Service Account Token
 
-Service account token là credential có tên, gắn với một Nexus role, được thiết kế cho application, automation và CI/CD mà không cần dùng credential của một cá nhân. Sonatype đánh dấu tính năng này **mới từ Nexus Repository 3.97.0** và chỉ có trên các edition/deployment được hỗ trợ.
+A service account token is a named credential bound to a Nexus role, designed for applications, automation, and CI/CD without using an individual's credentials. Sonatype marks this feature as **new in Nexus Repository 3.97.0** and available only on supported editions/deployments.
 
-Đặc điểm:
+Characteristics:
 
-- Mỗi token có tên và role được gán.
-- Có thể đặt expiration date hoặc chọn Never.
-- Token được hiển thị **một lần** sau khi tạo; không thể xem lại giá trị sau khi đóng dialog.
-- Token có thể được revoke; sau khi revoke, nó không còn xác thực được.
-- Trang quản lý hiển thị tên, role, người tạo, ngày hết hạn và Last Used.
-- Audit event được tạo khi token được tạo, revoke hoặc bị dọn bởi expiration cleanup.
+- Each token has a name and an assigned role.
+- Can set an expiration date or choose Never.
+- The token is displayed **once** upon creation; its value cannot be viewed again after closing the dialog.
+- Tokens can be revoked; once revoked, they can no longer authenticate.
+- The management page shows name, role, creator, expiration date, and Last Used.
+- Audit events are generated when tokens are created, revoked, or removed by expiration cleanup.
 
-Nexus service account token có dạng giá trị bắt đầu bằng sat. Khi dùng Basic auth, username là service account name và password là token; khi format/client hỗ trợ Bearer, gửi token trong Authorization header.
+Nexus service account token values start with sat. When using Basic auth, the username is the service account name and the password is the token; when the format/client supports Bearer, send the token in the Authorization header.
 
-### 5.2. Nexus user token
+### 5.2. Nexus User Token
 
-User token gắn với một user Nexus (local/LDAP tùy cấu hình), thường được dùng thay username/password thông thường trong các client hỗ trợ user-token flow. Credential kế thừa role của user nên quyền có thể rộng hơn dự kiến nếu user đang giữ nhiều role.
+A user token is bound to a Nexus user (local/LDAP depending on configuration) and is typically used in place of regular username/password in clients supporting the user-token flow. The credential inherits the user's roles, so permissions may be broader than intended if the user holds multiple roles.
 
-User token có thể là lựa chọn tương thích cho client/format cũ, hoặc khi edition/version không có service account token. Nhưng nếu dùng một user chung cho nhiều pipeline, khả năng thu hồi và truy vết vẫn kém hơn identity riêng.
+A user token can be a compatible choice for older clients/formats, or when your edition/version lacks service account tokens. However, if a single user is shared across many pipelines, revocation and traceability remain weaker than dedicated identities.
 
-### 5.3. So sánh
+### 5.3. Comparison
 
-| Tiêu chí | Service account token | User token |
+| Criterion | Service Account Token | User Token |
 |---|---|---|
-| Identity | Token có tên gắn role độc lập | Token gắn Nexus user |
-| Quyền | Role được chọn cho token | Kế thừa role của user |
-| Tên workload | Có thể đặt riêng cho CI/job | Thường là username của user |
-| Expiration | Chọn khi tạo theo tùy chọn Nexus | Theo cơ chế user-token của instance |
-| Revoke | Revoke đúng token độc lập | Reset/revoke token của user theo phạm vi API/realm |
-| Phù hợp | CI/CD, automation, bot | Tương thích client cũ hoặc trường hợp cần user token |
-| Điều kiện | Edition/version hỗ trợ, Service Account Realm | User-token support và client tương thích |
+| Identity | Named token bound independently to a role | Token bound to a Nexus user |
+| Permissions | Role chosen for the token | Inherits the user's roles |
+| Workload name | Can be named specifically per CI/job | Usually the user's username |
+| Expiration | Chosen at creation from Nexus options | Per the instance's user-token mechanism |
+| Revoke | Revoke exact token independently | Reset/revoke user's token per API/realm scope |
+| Suitable for | CI/CD, automation, bots | Legacy client compatibility or cases needing user tokens |
+| Prerequisites | Supported edition/version, Service Account Realm | User-token support and compatible client |
 
-**Khuyến nghị:** Nếu Nexus deployment hỗ trợ service account token và client tương thích, ưu tiên tạo token riêng theo workload. Nếu không, dùng một Nexus technical user chuyên biệt có role hẹp và user token riêng; tránh dùng tài khoản cá nhân hay admin.
+**Recommendation:** If your Nexus deployment supports service account tokens and the client is compatible, prefer creating dedicated tokens per workload. Otherwise, use a dedicated Nexus technical user with narrow roles and a separate user token; avoid using personal or admin accounts.
 
-## 6. Bật và quản lý Service Account Realm
+## 6. Enabling and Managing the Service Account Realm
 
-### 6.1. Điều kiện
+### 6.1. Prerequisites
 
-Trên self-hosted deployment, administrator cần bật **Service Account Realm** trong Security → Realms và đưa vào Active Realms. Theo tài liệu Sonatype, thay đổi này có hiệu lực ngay và không cần restart. Với Nexus Repository Cloud, realm có thể đã active sẵn.
+On self-hosted deployments, an administrator must enable the **Service Account Realm** under Security → Realms and place it in Active Realms. Per Sonatype documentation, this change takes effect immediately without requiring a restart. On Nexus Repository Cloud, the realm may already be active.
 
-Người quản trị thao tác token cũng cần quyền xem/tạo/quản lý service account tương ứng:
+Administrators managing tokens also need the corresponding service account view/create/manage privileges:
 
-| Privilege | Khả năng |
+| Privilege | Capability |
 |---|---|
-| nx-sa-viewer | Xem service account và token |
-| nx-sa-admin | Tạo, xem và revoke service account token |
-| nx-roles-read | Xem danh sách role có thể gán trong luồng tạo token |
+| nx-sa-viewer | View service accounts and tokens |
+| nx-sa-admin | Create, view, and revoke service account tokens |
+| nx-roles-read | View list of assignable roles in the token creation flow |
 
-Không cấp nx-sa-admin cho pipeline build. Quyền này là quyền quản lý credential, không phải quyền download artifact.
+Do not grant nx-sa-admin to build pipelines. This is a credential management permission, not an artifact download permission.
 
-### 6.2. Tạo token trong giao diện
+### 6.2. Creating a Token in the UI
 
-Quy trình khái quát theo Nexus UI:
+General workflow per Nexus UI:
 
-1. Mở **Settings → Security → Service Account Tokens**.
-2. Chọn **Create Token**.
-3. Đặt tên token theo workload, ví dụ gh-payments-release.
-4. Chọn role hẹp đã được review.
-5. Chọn expiration.
-6. Ghi mô tả gồm owner/team, pipeline và môi trường.
-7. Tạo token.
-8. Copy token ngay tại màn hình hiển thị và lưu trực tiếp vào secret manager.
-9. Đóng dialog sau khi đã xác nhận token được lưu an toàn.
+1. Open **Settings → Security → Service Account Tokens**.
+2. Select **Create Token**.
+3. Name the token after the workload, e.g., gh-payments-release.
+4. Select the reviewed narrow role.
+5. Select an expiration.
+6. Write a description including owner/team, pipeline, and environment.
+7. Create the token.
+8. Copy the token immediately from the display screen and store it directly in your secret manager.
+9. Close the dialog only after confirming the token is safely saved.
 
-Giá trị chỉ hiển thị một lần. Nếu thất lạc, phải tạo token mới và xử lý token cũ theo quy trình; không có nút xem lại giá trị.
+The value is shown only once. If lost, you must create a new token and handle the old token per procedure; there is no option to view the value again.
 
-### 6.3. Quy tắc đặt tên
+### 6.3. Naming Rules
 
-Sonatype quy định tên service account token tối đa 128 ký tự, dùng chữ cái, chữ số, dấu gạch ngang và underscore. Nên áp dụng thêm quy ước nội bộ:
+Sonatype specifies service account token names may be up to 128 characters using letters, digits, hyphens, and underscores. Apply an additional internal convention:
 
 ~~~text
 <ci-platform>-<team>-<project>-<purpose>-<environment>
@@ -269,36 +269,36 @@ gitlab-platform-release-staging
 jenkins-security-scan-prod
 ~~~
 
-Tên phải xác định được owner và purpose. Không đưa secret, hostname nhạy cảm hoặc thông tin cá nhân vào tên.
+Names must identify the owner and purpose. Do not include secrets, sensitive hostnames, or personal data in names.
 
-### 6.4. Chọn expiration
+### 6.4. Choosing Expiration
 
-UI của Nexus cung cấp các lựa chọn expiration được tài liệu hóa như 30 ngày, 60 ngày, 90 ngày, 1 năm và Never. Hãy chọn thời hạn theo chu kỳ release, mức độ nhạy cảm và khả năng rotate.
+The Nexus UI provides documented expiration options such as 30 days, 60 days, 90 days, 1 year, and Never. Choose the lifetime based on release cycles, sensitivity, and rotation capability.
 
-| Workload | Thời hạn gợi ý để bắt đầu |
+| Workload | Suggested Starting Lifetime |
 |---|---|
-| Pull-only CI chạy thường xuyên | 90 ngày hoặc ngắn hơn theo chính sách |
-| Release credential | 30–90 ngày, gắn approval và rotation |
-| Thử nghiệm tạm thời | 30 ngày hoặc ngắn hơn |
-| Automation ổn định, ít thay đổi | 90 ngày/1 năm nếu quy trình rotation đã có |
-| Never expire | Chỉ ngoại lệ được owner/security phê duyệt, có rà soát định kỳ |
+| Frequently running pull-only CI | 90 days or shorter per policy |
+| Release credential | 30–90 days, tied to approval and rotation |
+| Temporary experimentation | 30 days or shorter |
+| Stable automation with few changes | 90 days/1 year if rotation process exists |
+| Never expire | Only by owner/security-approved exception, with periodic review |
 
-Đây là gợi ý thiết kế, không phải expiration mặc định bắt buộc. Tài liệu Sonatype nêu expired-token cleanup task chạy hằng ngày theo mặc định; token Never expire không nằm trong cleanup này.
+These are design suggestions, not mandatory defaults. Sonatype documentation notes that the expired-token cleanup task runs daily by default; Never expire tokens are excluded from this cleanup.
 
-## 7. Dùng service account token trong client
+## 7. Using Service Account Tokens in Clients
 
-### 7.1. Basic authentication
+### 7.1. Basic Authentication
 
-Khi client hỗ trợ username/password, cấu hình:
+When a client supports username/password, configure:
 
 ~~~text
 Username: <service-account-name>
 Password: sat.<token-value>
 ~~~
 
-HTTP Basic sẽ encode cặp username/password vào Authorization header. Vì header có thể bị lộ qua proxy/debug log, chỉ dùng HTTPS và không in header ra log.
+HTTP Basic encodes the username/password pair into the Authorization header. Because headers can leak via proxies or debug logs, use HTTPS only and never print headers to logs.
 
-Ví dụ kiểm tra endpoint đọc bằng curl:
+Example checking a read endpoint with curl:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -306,17 +306,17 @@ curl --fail --silent --show-error \
   https://nexus.example.com/repository/maven-public/
 ~~~
 
-Đặt NEXUS_SERVICE_ACCOUNT và NEXUS_SERVICE_TOKEN trong secret manager/CI environment. Không viết token literal vào câu lệnh hoặc file source. Với một số format, URL cần thêm path cụ thể để kiểm tra metadata/component.
+Store NEXUS_SERVICE_ACCOUNT and NEXUS_SERVICE_TOKEN in a secret manager/CI environment. Do not write literal tokens into commands or source files. For some formats, the URL requires a specific path to check metadata/components.
 
-### 7.2. Bearer authentication
+### 7.2. Bearer Authentication
 
-Khi format/client hỗ trợ Bearer:
+When the format/client supports Bearer:
 
 ~~~http
 Authorization: Bearer sat.<token-value>
 ~~~
 
-Ví dụ curl:
+Curl example:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -324,43 +324,43 @@ curl --fail --silent --show-error \
   https://nexus.example.com/repository/go-proxy/
 ~~~
 
-Không tự chọn Bearer chỉ vì một client có cờ token; một số client dùng token theo định dạng riêng hoặc chỉ hỗ trợ Basic. Kiểm tra ma trận service account token theo format, tài liệu client và request thực tế.
+Do not pick Bearer solely because a client has a token flag; some clients use tokens in a proprietary format or only support Basic. Check the service account token compatibility matrix by format, client documentation, and live requests.
 
-### 7.3. Format/client compatibility
+### 7.3. Format/Client Compatibility
 
-Sonatype công bố bảng khả năng sử dụng Basic/Bearer cho standard client tooling. Theo bảng hiện hành:
+Sonatype publishes a Basic/Bearer support table for standard client tooling. Per current tables:
 
 | Format | Basic | Bearer |
 |---|---:|---:|
-| Cargo | Có | Có |
-| Composer | Có | Có |
-| Docker | Có | Không |
-| Go | Có | Có |
-| Helm | Có | Không |
-| Maven | Có | Có |
-| npm | Có | Có |
-| NuGet | Có | Không |
-| PyPI | Có | Không |
-| Raw | Có | Có |
-| RubyGems | Có | Không |
-| Terraform | Không | Có |
-| Yum | Có | Không |
+| Cargo | Yes | Yes |
+| Composer | Yes | Yes |
+| Docker | Yes | No |
+| Go | Yes | Yes |
+| Helm | Yes | No |
+| Maven | Yes | Yes |
+| npm | Yes | Yes |
+| NuGet | Yes | No |
+| PyPI | Yes | No |
+| Raw | Yes | Yes |
+| RubyGems | Yes | No |
+| Terraform | No | Yes |
+| Yum | Yes | No |
 
-Danh sách chỉ trích các format quen thuộc; xem bảng đầy đủ trong tài liệu Sonatype cho các định dạng khác. Hỗ trợ phía Nexus không thay thế bước kiểm tra client: client phải thực sự gửi header/credential theo cách Nexus mong đợi.
+This list extracts familiar formats; consult the full table in Sonatype documentation for other formats. Nexus-side support does not replace client testing: the client must actually send headers/credentials the way Nexus expects.
 
-**Một số ví dụ đặc thù:**
+**Specific examples:**
 
-- Maven/Gradle thường cấu hình user/password trong settings.xml/repository credentials; token service account có thể đặt làm password cho Basic.
-- Docker standard CLI dùng Basic credential để đăng nhập registry; registry có thể trả Bearer challenge riêng trong protocol flow. Không nhầm challenge đó với việc tự gửi service account token qua Bearer.
-- Terraform/OpenTofu dùng Bearer token trong credentials block, không dùng username/password pair cho service account token.
-- Go có thể dùng .netrc/GOAUTH cho Basic hoặc helper command để trả header Bearer, tùy phiên bản Go.
-- PyPI/Twine, Helm, NuGet theo bảng chuẩn client dùng Basic; cấu hình đúng file/source credential của client.
+- Maven/Gradle typically configure user/password in settings.xml/repository credentials; a service account token can be placed as the password for Basic.
+- Standard Docker CLI uses Basic credentials to log in to the registry; the registry may return a separate Bearer challenge in the protocol flow. Do not confuse that challenge with sending the service account token directly via Bearer.
+- Terraform/OpenTofu uses a Bearer token in a credentials block, not a username/password pair for service account tokens.
+- Go can use .netrc/GOAUTH for Basic or a helper command to return a Bearer header, depending on Go version.
+- PyPI/Twine, Helm, and NuGet use Basic per the standard client table; configure the client's appropriate credential file/source.
 
-Nguồn: [Sonatype – Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
+Source: [Sonatype – Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
 
-## 8. Thiết kế tài khoản cho pipeline CI/CD
+## 8. Designing Accounts for CI/CD Pipelines
 
-### 8.1. Tách build reader và release publisher
+### 8.1. Separating Build Reader and Release Publisher
 
 ~~~mermaid
 flowchart LR
@@ -372,11 +372,11 @@ flowchart LR
     SECRET -.-> RELEASE
 ~~~
 
-Build job chỉ cần đọc group. Release job đọc dependency và ghi vào đúng hosted release. Nếu build thường và release dùng chung token có add quyền, một script bị chiếm quyền trong build cũng có thể publish artifact giả mạo.
+The build job only needs to read the group. The release job reads dependencies and writes to the exact release hosted repo. If regular builds and releases share a token with add permission, a hijacked script in a build could also publish forged artifacts.
 
-### 8.2. Ví dụ Maven settings.xml
+### 8.2. Maven settings.xml Example
 
-Ví dụ file settings.xml chỉ chứa placeholder tên biến; pipeline tạo file thực tế từ secret store:
+An example settings.xml containing only variable name placeholders; the pipeline renders the actual file from the secret store:
 
 ~~~xml
 <settings>
@@ -395,11 +395,11 @@ Ví dụ file settings.xml chỉ chứa placeholder tên biến; pipeline tạo 
 </settings>
 ~~~
 
-Repository/mirror ID trong POM hoặc mirror config phải khớp chính xác server.id. Pipeline thay placeholder trong file tạm bằng secret runtime; không commit file đã render có token. Với service account token dùng Basic, username là account name và password là token bắt đầu bằng sat.
+Repository/mirror IDs in the POM or mirror config must match server.id exactly. The pipeline substitutes placeholders in a temporary file with runtime secrets; never commit a rendered file containing tokens. For service account tokens using Basic, the username is the account name and the password is the token starting with sat.
 
-### 8.3. Ví dụ Docker login
+### 8.3. Docker Login Example
 
-Tránh truyền token bằng tham số hiển thị trong shell history. Dùng stdin:
+Avoid passing tokens via parameters visible in shell history. Use stdin:
 
 ~~~bash
 printf '%s' "$NEXUS_SERVICE_TOKEN" |
@@ -408,11 +408,11 @@ printf '%s' "$NEXUS_SERVICE_TOKEN" |
     --password-stdin
 ~~~
 
-Docker login sẽ lưu credential trong Docker config/credential helper của user runner. Với runner dùng lại, cần xóa credential sau job hoặc dùng ephemeral home/credential helper phù hợp. Không upload thư mục .docker vào build artifact.
+Docker login stores credentials in the runner user's Docker config/credential helper. On reused runners, clean up credentials after the job or use an ephemeral home/appropriate credential helper. Never upload the .docker directory as a build artifact.
 
-### 8.4. Ví dụ Terraform
+### 8.4. Terraform Example
 
-Terraform dùng Bearer token cho service account:
+Terraform uses a Bearer token for service accounts:
 
 ~~~hcl
 credentials "nexus.example.com" {
@@ -420,25 +420,25 @@ credentials "nexus.example.com" {
 }
 ~~~
 
-Trong pipeline, tạo Terraform CLI config tạm từ secret store hoặc dùng credential helper được hỗ trợ; không commit file .terraformrc có token. Không cấu hình user/password pair cho service account token của Terraform.
+In pipelines, generate a temporary Terraform CLI config from the secret store or use a supported credential helper; never commit a .terraformrc file containing tokens. Do not configure a user/password pair for Terraform service account tokens.
 
 ### 8.5. GitLab/Jenkins/GitHub Actions
 
-Không phụ thuộc tên nền tảng CI; áp dụng các nguyên tắc:
+Regardless of CI platform name, apply these principles:
 
-- Lưu token trong protected/masked secret hoặc credentials vault.
-- Chỉ inject token publisher vào protected release job.
-- Không cấp token cho pull request từ fork hoặc code chưa tin cậy.
-- Giới hạn runner có thể đọc secret; ưu tiên ephemeral runner.
-- Chỉ bật environment/release approval cho job ghi production.
-- Không cho người không tin cậy thay đổi script có quyền đọc secret production.
-- Dọn credential file, Docker config và package manager config sau job.
+- Store tokens in protected/masked secrets or a credentials vault.
+- Inject publisher tokens only into protected release jobs.
+- Do not supply tokens to pull requests from forks or untrusted code.
+- Restrict which runners can read secrets; prefer ephemeral runners.
+- Enable environment/release approvals for jobs writing to production.
+- Do not allow untrusted users to modify scripts that have permission to read production secrets.
+- Clean up credential files, Docker configs, and package manager configs after jobs.
 
-Nếu CI platform hỗ trợ OIDC/workload identity, có thể dùng để xác thực runner với secret manager mà không lưu cloud credential dài hạn. Tuy nhiên, không mặc định Nexus tự chấp nhận OIDC của CI làm Nexus credential; token Nexus vẫn cần được cấp qua cơ chế được Nexus/edition hỗ trợ.
+If your CI platform supports OIDC/workload identity, you can use it to authenticate runners to a secret manager without storing long-lived cloud credentials. However, do not assume Nexus automatically accepts CI OIDC as a Nexus credential; Nexus tokens still must be issued through a mechanism supported by your Nexus version/edition.
 
-## 9. Quản lý vòng đời token
+## 9. Managing the Token Lifecycle
 
-### 9.1. Tạo – sử dụng – kiểm tra – thu hồi
+### 9.1. Create – Use – Review – Revoke
 
 ~~~mermaid
 stateDiagram-v2
@@ -448,56 +448,56 @@ stateDiagram-v2
     Created --> Stored
     Stored --> Active
     Active --> Rotating
-    Rotating --> Active: Token mới đã kiểm thử
-    Active --> Revoked: Workload nghỉ hoặc sự cố
-    Rotating --> Revoked: Token cũ
-    Active --> Expired: Hết hạn
+    Rotating --> Active: New token tested
+    Active --> Revoked: Workload retired or incident
+    Rotating --> Revoked: Old token
+    Active --> Expired: Expired
     Revoked --> [*]
     Expired --> [*]
 ~~~
 
-Một token chỉ nên active khi workload còn tồn tại, owner chịu trách nhiệm và quyền được rà soát.
+A token should remain active only while the workload exists, an owner is accountable, and permissions are reviewed.
 
-### 9.2. Quy trình cấp mới
+### 9.2. New Provisioning Procedure
 
-1. Workload owner gửi mục đích, project, repository cần truy cập, môi trường và thời hạn.
-2. Nexus operator kiểm tra role/privilege, group membership và endpoint.
-3. Security/owner review nếu token có quyền publish/delete/admin.
-4. Tạo token với tên và expiration theo chuẩn.
-5. Lưu secret vào đúng project/environment trong secret manager.
-6. Thử bằng account đó: read thành công; publish chỉ trong repository đã cấp.
-7. Ghi lại token ID/name, owner, role, expiry và vị trí secret (không ghi giá trị token).
+1. The workload owner submits purpose, project, required repositories, environment, and lifetime.
+2. The Nexus operator checks roles/privileges, group membership, and endpoints.
+3. Security/owner reviews if the token has publish/delete/admin permissions.
+4. Create the token with standard naming and expiration.
+5. Save the secret into the right project/environment in the secret manager.
+6. Test with that account: read succeeds; publish succeeds only in the granted repository.
+7. Record token ID/name, owner, role, expiry, and secret location (never record the token value).
 
-### 9.3. Rotation chủ động
+### 9.3. Proactive Rotation
 
-Nếu có thể duy trì hai credential trong thời gian chuyển tiếp:
+When two credentials can coexist during a transition period:
 
-1. Tạo token mới với cùng role hẹp và expiration phù hợp.
-2. Cập nhật secret manager.
-3. Chạy một pipeline canary/read-only để xác nhận credential mới.
-4. Chạy release test có kiểm soát nếu token publish.
-5. Thu hồi token cũ.
-6. Kiểm tra Last Used và audit event.
+1. Create a new token with the same narrow role and appropriate expiration.
+2. Update the secret manager.
+3. Run a canary/read-only pipeline to confirm the new credential.
+4. Run a controlled release test if it is a publish token.
+5. Revoke the old token.
+6. Check Last Used and audit events.
 
-Nếu Nexus/format chỉ cho một token cùng loại hoặc rotation có thể ảnh hưởng ngay, lập change window và runbook rollback trước khi revoke.
+If Nexus/the format only allows one token of a kind or rotation could have immediate impact, schedule a change window and rollback runbook before revoking.
 
-### 9.4. Revoke khi sự cố
+### 9.4. Revocation During an Incident
 
-Thu hồi token ngay khi token xuất hiện trong Git/CI log/ticket/chat/artifact, runner bị compromise, owner không còn phụ trách workload, job bị xóa hoặc token có hoạt động bất thường.
+Revoke a token immediately if it appears in Git/CI logs/tickets/chat/artifacts, a runner is compromised, the owner is no longer responsible for the workload, the job is deleted, or the token shows anomalous activity.
 
-Service account token có thể được revoke từ Settings → Security → Service Account Tokens; thao tác này làm token mất hiệu lực xác thực. Xóa secret ở CI mà không revoke trên Nexus chưa đủ.
+Service account tokens can be revoked from Settings → Security → Service Account Tokens; this action invalidates the token for authentication. Deleting the secret in CI without revoking it in Nexus is not sufficient.
 
-### 9.5. Token hết hạn và cleanup
+### 9.5. Expired Tokens and Cleanup
 
-Nexus có expiration cleanup task chạy hằng ngày theo mặc định. Token hết hạn sẽ không còn dùng để xác thực; token Never expire không được cleanup tự động. Vì vậy không dựa riêng vào cleanup hằng ngày để xử lý token đã lộ; dùng revoke ngay cho sự cố; rà soát token Never expire định kỳ; theo dõi expiry sắp tới để cập nhật CI secret trước hạn.
+Nexus has an expiration cleanup task that runs daily by default. Expired tokens can no longer authenticate; Never expire tokens are not automatically cleaned up. Therefore, do not rely solely on daily cleanup to handle exposed tokens; revoke immediately for incidents; periodically review Never expire tokens; and monitor upcoming expirations to update CI secrets before expiry.
 
-## 10. Audit và theo dõi hoạt động
+## 10. Auditing and Monitoring Activity
 
-### 10.1. Trường dữ liệu cần theo dõi
+### 10.1. Fields to Track
 
-Tạo inventory token gồm:
+Maintain a token inventory containing:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Token/service identity | gh-payments-release |
 | Owner/team | Payments Platform |
@@ -508,36 +508,36 @@ Tạo inventory token gồm:
 | CI project/workflow | payments-api / release.yml |
 | Created by | Nexus operator |
 | Created at | Timestamp |
-| Expires | Ngày hết hạn |
-| Last used | Theo trang quản lý nếu có |
-| Secret location | Secret path/variable name, không phải giá trị |
-| Rotation contact | Team/owner chịu trách nhiệm |
+| Expires | Expiration date |
+| Last used | Per management page if available |
+| Secret location | Secret path/variable name, not the value |
+| Rotation contact | Responsible team/owner |
 
-Không ghi token value vào inventory, CMDB, ticket hoặc audit note.
+Never write token values into inventories, CMDBs, tickets, or audit notes.
 
-### 10.2. Audit event
+### 10.2. Audit Events
 
-Sonatype nêu audit event cho service account token khi token được tạo, revoke hoặc xóa bởi expiration cleanup. Audit log là bằng chứng quan trọng sau revoke vì token không còn khả năng xác thực và không thể lấy lại giá trị. Định kỳ đối chiếu sự kiện create/revoke với change ticket và inventory để phát hiện token không có owner hoặc token bị bỏ quên.
+Sonatype notes audit events for service account tokens when a token is created, revoked, or deleted by expiration cleanup. Audit logs are vital evidence after revocation because the token can no longer authenticate and its value cannot be retrieved. Periodically reconcile create/revoke events against change tickets and the inventory to spot ownerless or forgotten tokens.
 
-### 10.3. Last Used không thay thế access review
+### 10.3. Last Used Does Not Replace Access Reviews
 
-Last Used giúp nhận biết token có hoạt động gần đây, nhưng không chứng minh mọi request của token đều hợp lệ; không cho biết token chỉ truy cập đúng namespace nếu log không ghi chi tiết request; một token không được dùng trong thời gian ngắn có thể thuộc workload theo lịch tháng/quý.
+Last Used helps indicate recent activity, but it does not prove all token requests were legitimate; it does not show whether the token accessed only the right namespace if logs lack request details; and a token unused for a short period may belong to a monthly/quarterly scheduled workload.
 
-Kết hợp token inventory, CI run history, Nexus request/audit log, permission review và lịch release để quyết định giữ, hạ quyền hay revoke.
+Combine token inventory, CI run history, Nexus request/audit logs, permission reviews, and release schedules to decide whether to keep, downgrade, or revoke.
 
-## 11. Quản lý token bằng REST API
+## 11. Managing Tokens via REST API
 
-Tùy Nexus version/edition, service account token có REST API riêng. Tài liệu hiện hành công bố các route dưới /v1/security/service-account-tokens:
+Depending on Nexus version/edition, service account tokens have a dedicated REST API. Current documentation publishes routes under /v1/security/service-account-tokens:
 
-| Method | Path | Permission API |
+| Method | Path | API Permission |
 |---|---|---|
 | GET | /v1/security/service-account-tokens | nexus:service-accounts:read |
 | POST | /v1/security/service-account-tokens | nexus:service-accounts:create |
 | DELETE | /v1/security/service-account-tokens/{id} | nexus:service-accounts:delete |
 
-Tên permission API không nhất thiết là tên privilege UI; dùng đúng OpenAPI/API Reference của Nexus đang chạy để xem payload, authentication và field.
+API permission names are not necessarily UI privilege names; consult the exact OpenAPI/API Reference of your running Nexus instance for payloads, authentication, and fields.
 
-### 11.1. Liệt kê token
+### 11.1. Listing Tokens
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -545,150 +545,150 @@ curl --fail --silent --show-error \
   https://nexus.example.com/v1/security/service-account-tokens
 ~~~
 
-Đây là ví dụ minh họa; tài khoản gọi API cần quyền quản lý service account/token phù hợp. Hạn chế output vì response có thể chứa metadata nhạy cảm về identity/role. Không export token secret (giá trị token không thể đọc lại).
+This is an illustrative example; the account calling the API needs appropriate service account/token management permissions. Restrict output because responses may contain sensitive identity/role metadata. Token secrets are not exported (token values cannot be read back).
 
-### 11.2. Tạo và revoke qua API
+### 11.2. Creating and Revoking via API
 
-Trước khi tự động hóa POST/DELETE:
+Before automating POST/DELETE:
 
-1. Đọc OpenAPI của đúng version/edition.
-2. Xác nhận payload fields, enum expiration và role ID/name.
-3. Thử tạo token lab trong staging.
-4. Đảm bảo response token chỉ được ghi vào secret manager, không log.
-5. Revoke bằng ID đúng; xác minh request tiếp theo bị 401.
+1. Read the OpenAPI spec for the exact version/edition.
+2. Confirm payload fields, expiration enums, and role IDs/names.
+3. Test creating a lab token in staging.
+4. Ensure the token response is written only to a secret manager, never logged.
+5. Revoke using the exact ID; verify subsequent requests receive 401.
 
-Không tự suy ra request body từ tên route. Sai payload hoặc nhầm token ID có thể gây tạo credential không đúng hoặc thu hồi nhầm workload.
+Do not guess request bodies from route names. Wrong payloads or mistaken token IDs can create misconfigured credentials or revoke the wrong workload.
 
-### 11.3. Phân quyền quản trị API
+### 11.3. Administrative API Permissions
 
-Tài khoản tạo/revoke token là danh tính quản trị credential. Tách nó khỏi các identity build/read/publish; build pipeline không cần quyền tạo token hoặc gọi API quản lý token.
+Accounts that create/revoke tokens are credential-management identities. Separate them from build/read/publish identities; build pipelines do not need permissions to create tokens or call token management APIs.
 
-Nguồn: [Sonatype – Service Account Tokens REST API](https://help.sonatype.com/en/service-account-tokens-905815.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
+Sources: [Sonatype – Service Account Tokens REST API](https://help.sonatype.com/en/service-account-tokens-905815.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm sai | Rủi ro | Cách thiết kế lại |
+| Wrong Practice | Risk | Redesign |
 |---|---|---|
-| Dùng admin cho mọi pipeline | Token bị lộ có thể quản trị/xóa/sửa toàn Nexus | Role riêng theo job và repository |
-| Một token dùng cho dev, staging và prod | Khó revoke riêng; quyền và log bị trộn | Tách token theo environment |
-| Dùng một tài khoản cá nhân làm CI identity | Phụ thuộc nhân sự, quyền cá nhân có thể rộng | Service account/user chuyên biệt |
-| Cấp wildcard read/write để chữa 403 | Mở rộng quyền ngoài mục tiêu | Kiểm tra endpoint/action rồi cấp privilege hẹp |
-| Dùng cùng token read và publish | Build job có thể phát hành package giả mạo | Tách reader và publisher |
-| Không đặt expiry | Token bị bỏ quên lâu dài | Expiry ngắn hợp lý, rotation có lịch |
-| Chỉ xóa secret trong CI khi token lộ | Token vẫn hợp lệ ở Nexus | Revoke server-side và kiểm tra audit |
-| Ghi token trong npmrc, settings.xml, docker config đã commit | Credential nằm trong Git history/fork | Secret manager + file tạm |
-| Dùng token Basic như Bearer hoặc ngược lại | Client 401 dù token đúng | Theo format/client compatibility |
-| Dùng chung account để tạo token và build | Build job có quyền quản lý credential | Tách admin workflow |
-| Đưa private member vào group công khai | User group có thể đọc package riêng tư qua group | Tách group theo ranh giới dữ liệu |
-| Không kiểm tra owner/Last Used | Credential orphan tồn tại lâu dài | Inventory và access review định kỳ |
+| Using admin for all pipelines | Compromised token can administer/delete/modify all of Nexus | Dedicated roles per job and repository |
+| One token across dev, staging, and prod | Hard to revoke individually; permissions and logs mixed | Separate tokens by environment |
+| Using a personal account as CI identity | Dependent on HR changes, personal permissions may be broad | Dedicated service account/user |
+| Granting wildcard read/write to fix 403 | Expands permissions beyond target | Inspect endpoint/action then grant narrow privilege |
+| Using same token for read and publish | Build job can publish forged packages | Separate reader and publisher |
+| Setting no expiry | Forgotten token persists indefinitely | Reasonable short expiry, scheduled rotation |
+| Only deleting CI secret on token leak | Token remains valid on Nexus | Revoke server-side and check audit |
+| Committing tokens in npmrc, settings.xml, docker config | Credentials sit in Git history/forks | Secret manager + temporary files |
+| Using Basic token as Bearer or vice versa | Client gets 401 despite valid token | Follow format/client compatibility |
+| Sharing account to create tokens and run builds | Build job gains credential management rights | Separate admin workflows |
+| Placing private member in public group | Group users can read private packages via group | Separate groups by data boundary |
+| Not checking owners/Last Used | Orphan credentials persist long-term | Inventory and periodic access reviews |
 
-## 13. Runbook xử lý token bị lộ
+## 13. Runbook for Compromised Tokens
 
-### 13.1. Phản ứng ban đầu
+### 13.1. Initial Response
 
-1. Xác định token name, workload, owner, role và repository scope. Không copy giá trị token vào ticket.
-2. Revoke token tại Nexus càng sớm càng tốt.
-3. Khóa/thu hồi bản secret tương ứng ở CI secret manager.
-4. Xác định thời điểm đầu tiên token có thể bị lộ và các job đã chạy sau thời điểm đó.
-5. Kiểm tra Nexus audit/request log, CI logs, Git history, artifact, cache và runner.
+1. Identify token name, workload, owner, role, and repository scope. Do not copy the token value into the ticket.
+2. Revoke the token in Nexus as soon as possible.
+3. Lock/revoke the corresponding secret in the CI secret manager.
+4. Determine the earliest time the token could have been exposed and jobs that ran after that time.
+5. Inspect Nexus audit/request logs, CI logs, Git history, artifacts, caches, and runners.
 
-### 13.2. Đánh giá tác động
+### 13.2. Impact Assessment
 
-| Câu hỏi | Bằng chứng cần thu thập |
+| Question | Evidence to Collect |
 |---|---|
-| Token có quyền gì? | Role snapshot/privileges tại thời điểm lộ |
-| Token có truy cập repository nào? | Request logs, repository names và timestamp |
-| Có publish package/image mới không? | Component created/modified, version/tag/digest |
-| Có xóa/thay artifact không? | Audit event và repository operation logs |
-| Có lộ package private không? | Group membership, request history, account scope |
-| Secret có nằm trong Git/log/cache không? | Commit, pipeline artifact, runner filesystem |
-| Có credential upstream bên trong artifact không? | Scan package/image và secret scanning |
+| What permissions did the token have? | Role snapshot/privileges at time of exposure |
+| Which repositories did the token access? | Request logs, repository names, and timestamps |
+| Were new packages/images published? | Components created/modified, versions/tags/digests |
+| Were artifacts deleted/replaced? | Audit events and repository operation logs |
+| Were private packages exposed? | Group memberships, request history, account scope |
+| Is the secret in Git/logs/caches? | Commits, pipeline artifacts, runner filesystems |
+| Are upstream credentials inside artifacts? | Package/image scans and secret scanning |
 
-Nếu token chỉ có read, nguy cơ chính là truy cập trái phép vào artifact/metadata. Nếu có add/edit/delete hoặc repository admin, phải đánh giá khả năng supply-chain tampering và thay thế package.
+If the token only had read access, the primary risk is unauthorized access to artifacts/metadata. If it had add/edit/delete or repository admin, assess potential supply-chain tampering and package replacement.
 
-### 13.3. Khôi phục
+### 13.3. Recovery
 
-1. Sửa nguyên nhân khiến token bị lộ (log masking, file permission, runner trust, commit).
-2. Tạo token mới với role tối thiểu và expiry.
-3. Cập nhật secret trong protected environment.
-4. Chạy canary read/publish theo quy trình release.
-5. Kiểm tra artifact mới bằng checksum/digest và provenance khi có.
-6. Kiểm tra các pipeline liên quan không còn sử dụng token cũ.
-7. Cập nhật inventory, audit note và post-incident action.
+1. Fix the root cause of the leak (log masking, file permissions, runner trust, commit).
+2. Create a new token with least-privilege role and expiry.
+3. Update the secret in the protected environment.
+4. Run canary read/publish per release procedure.
+5. Verify new artifacts via checksums/digests and provenance where available.
+6. Confirm related pipelines are no longer using the old token.
+7. Update inventory, audit notes, and post-incident actions.
 
-### 13.4. Kiểm thử thu hồi
+### 13.4. Testing Revocation
 
-Với một token lab, sau khi revoke:
+With a lab token, after revoking:
 
-- Request trước revoke phải thành công với quyền phù hợp.
-- Revoke token trên Nexus.
-- Request tiếp theo bằng token cũ phải nhận 401 Unauthorized.
-- Token mới (nếu đã cấp) phải hoạt động theo role mới.
-- Build/read token không được phép publish vào hosted.
+- Requests before revocation must succeed with appropriate permissions.
+- Revoke the token on Nexus.
+- Subsequent requests with the old token must receive 401 Unauthorized.
+- The new token (if issued) must work per the new role.
+- A build/read token must not be allowed to publish to hosted.
 
-Không thử revoke token production đang phục vụ pipeline nếu chưa có change/incident procedure phù hợp.
+Do not test revoking a production token serving live pipelines without an appropriate change/incident procedure.
 
-## 14. Lab: thiết kế reader và publisher cho một project
+## 14. Lab: Designing a Reader and Publisher for a Project
 
-### Điều kiện
+### Prerequisites
 
-- Có Nexus staging hoặc môi trường lab được phê duyệt.
-- Có hosted và group repository thử nghiệm.
-- Có quyền quản trị tạo role/service account token.
-- Có CI secret store hoặc môi trường shell có kiểm soát.
-- Không dùng package/image nhạy cảm hoặc tài khoản admin cho request thử.
+- Approved Nexus staging or lab environment.
+- Test hosted and group repositories.
+- Admin permissions to create roles/service account tokens.
+- CI secret store or controlled shell environment.
+- Do not use sensitive packages/images or admin accounts for test requests.
 
-### Bước 1 — Xác định workload
+### Step 1 — Identify Workloads
 
-Project payments-api có hai workload:
+Project payments-api has two workloads:
 
-| Job | Nhu cầu |
+| Job | Need |
 |---|---|
-| Pull request/build | Restore package từ maven-public |
-| Release tag | Restore package và publish vào payments-releases |
+| Pull request/build | Restore packages from maven-public |
+| Release tag | Restore packages and publish to payments-releases |
 
-### Bước 2 — Tạo role
+### Step 2 — Create Roles
 
-Tạo role-payments-read có read trên group cần dùng. Tạo role-payments-publish có read group và add hosted release nếu release job cần restore dependency trước publish.
+Create role-payments-read with read on required groups. Create role-payments-publish with group read and hosted release add if the release job must restore dependencies before publishing.
 
-Không gán nx-admin, wildcard add hoặc delete.
+Do not assign nx-admin, wildcard add, or delete.
 
-### Bước 3 — Tạo token riêng
+### Step 3 — Create Separate Tokens
 
 | Name | Role | Expiration | Secret |
 |---|---|---|---|
-| ci-payments-read | role-payments-read | 90 ngày | NEXUS_PAYMENTS_READ_TOKEN |
-| ci-payments-release | role-payments-publish | 60 ngày | NEXUS_PAYMENTS_RELEASE_TOKEN |
+| ci-payments-read | role-payments-read | 90 days | NEXUS_PAYMENTS_READ_TOKEN |
+| ci-payments-release | role-payments-publish | 60 days | NEXUS_PAYMENTS_RELEASE_TOKEN |
 
-Copy giá trị token một lần vào secret store. Không lưu token trong Markdown, ticket hoặc file source.
+Copy token values once into the secret store. Do not store tokens in Markdown, tickets, or source files.
 
-### Bước 4 — Kiểm thử âm tính/dương tính
+### Step 4 — Positive/Negative Testing
 
-| Kiểm thử | Read token | Release token |
+| Test | Read Token | Release Token |
 |---|---|---|
-| GET group artifact | Cho phép | Cho phép |
-| GET direct hosted nếu không có direct read | Không mặc định cho phép | Theo role được gán |
-| Publish hosted release | Từ chối | Cho phép |
-| Delete artifact | Từ chối | Từ chối |
-| Sửa repository/group config | Từ chối | Từ chối |
+| GET group artifact | Allowed | Allowed |
+| GET direct hosted without direct read | Not allowed by default | Per assigned role |
+| Publish hosted release | Denied | Allowed |
+| Delete artifact | Denied | Denied |
+| Modify repository/group config | Denied | Denied |
 
-Kết quả phụ thuộc đúng endpoint, repository/format và các role khác của account. Kiểm tra effective privileges, anonymous access và group membership để tránh kết quả giả do quyền được cấp ở nơi khác.
+Results depend on exact endpoints, repositories/formats, and any other roles on the account. Check effective privileges, anonymous access, and group memberships to avoid false positives from permissions granted elsewhere.
 
-### Bước 5 — Đưa vào pipeline
+### Step 5 — Integrate into Pipeline
 
-Build job chỉ nhận NEXUS_PAYMENTS_READ_TOKEN. Release job chỉ nhận token release ở protected tag/environment. Cả hai lấy credential từ secret store tại runtime và cleanup config file sau job.
+The build job receives only NEXUS_PAYMENTS_READ_TOKEN. The release job receives the release token only on protected tags/environments. Both fetch credentials from the secret store at runtime and clean up config files after the job.
 
-### Bước 6 — Rotate/revoke
+### Step 6 — Rotate/Revoke
 
-Tạo token mới, cập nhật secret, chạy canary, revoke token cũ. Dùng credential cũ thử request để xác nhận 401; ghi lại expiry, last-used và owner.
+Create a new token, update the secret, run a canary, and revoke the old token. Test a request with the old credential to confirm 401; record expiry, last-used, and owner.
 
-### Mẫu biên bản nghiệm thu
+### Acceptance Report Template
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Project/team | |
 | Workload/CI project | |
-| Nexus URL và version/edition | |
+| Nexus URL and version/edition | |
 | Token name | |
 | Role/privileges | |
 | Repository scope | |
@@ -700,81 +700,81 @@ Tạo token mới, cập nhật secret, chạy canary, revoke token cũ. Dùng c
 | Rotation/revoke test | |
 | Owner/review date | |
 
-Không ghi token value vào biên bản.
+Do not write token values into the report.
 
-## 15. Checklist vận hành
+## 15. Operations Checklist
 
-### Danh tính
+### Identity
 
-- [ ] Mỗi pipeline/workload có identity riêng theo ranh giới tin cậy.
-- [ ] Không dùng admin hoặc tài khoản cá nhân cho CI.
-- [ ] Tách OS account chạy Nexus khỏi repository service identity.
-- [ ] Có owner/team, project, purpose và environment rõ ràng cho từng token.
+- [ ] Each pipeline/workload has a dedicated identity per trust boundary.
+- [ ] Admin or personal accounts are never used for CI.
+- [ ] OS account running Nexus is separated from repository service identities.
+- [ ] Owner/team, project, purpose, and environment are clear for every token.
 
-### Quyền
+### Permissions
 
-- [ ] Role chỉ chứa privilege cần thiết theo format/repository/action.
-- [ ] Reader không có add/edit/delete.
-- [ ] Publisher chỉ ghi vào hosted target đã duyệt.
-- [ ] Token manager/admin không được gắn vào build job.
-- [ ] Group và nested member không làm lộ private repository.
-- [ ] Đã kiểm tra toàn bộ role cộng dồn, wildcard privilege và anonymous access.
+- [ ] Roles contain only required privileges by format/repository/action.
+- [ ] Readers have no add/edit/delete permissions.
+- [ ] Publishers write only to approved hosted targets.
+- [ ] Token manager/admin roles are not attached to build jobs.
+- [ ] Groups and nested members do not expose private repositories.
+- [ ] Cumulative roles, wildcard privileges, and anonymous access have been checked.
 
-### Credential
+### Credentials
 
-- [ ] Service Account Realm được bật nếu dùng Nexus service account token.
-- [ ] Edition/version hỗ trợ và client có đúng Basic/Bearer behavior.
-- [ ] Token value chỉ được copy một lần vào secret manager.
-- [ ] Token có expiration phù hợp; Never expire có phê duyệt ngoại lệ.
-- [ ] Không commit token/config đã render; không log Authorization header.
-- [ ] Token cũ được revoke server-side khi rotation/incident.
+- [ ] Service Account Realm is enabled if using Nexus service account tokens.
+- [ ] Edition/version supports the feature and clients use exact Basic/Bearer behavior.
+- [ ] Token values copied once into a secret manager.
+- [ ] Tokens have appropriate expiration; Never expire has an exception approval.
+- [ ] No committed tokens/rendered configs; Authorization headers are not logged.
+- [ ] Old tokens are revoked server-side during rotation/incidents.
 
-### Audit và phục hồi
+### Auditing and Recovery
 
-- [ ] Có inventory token với owner, role, expiry, Last Used và secret path.
-- [ ] Audit event create/revoke/expiration cleanup được theo dõi.
-- [ ] Có lịch access review và kiểm tra token không còn owner/workload.
-- [ ] Đã kiểm thử dương tính/âm tính cho reader và publisher.
-- [ ] Có runbook revoke, rotate, khôi phục và đánh giá artifact bị ảnh hưởng.
+- [ ] Token inventory exists with owner, role, expiry, Last Used, and secret path.
+- [ ] Audit events for create/revoke/expiration cleanup are monitored.
+- [ ] Access review schedule exists to catch ownerless or unused tokens.
+- [ ] Positive/negative tests executed for readers and publishers.
+- [ ] Runbooks exist for revoking, rotating, recovering, and assessing impacted artifacts.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Vì sao tài khoản hệ điều hành chạy Nexus không nên được dùng làm credential cho Maven/npm/Docker client?
+**Q1.** Why shouldn't the OS account running Nexus be used as a credential for Maven/npm/Docker clients?
 
-*Gợi ý:* OS account quản lý process và filesystem; client repository cần identity Nexus có role theo repository/action.
+*Hint:* The OS account manages processes and the filesystem; repository clients need a Nexus identity with repository/action-based roles.
 
-**Câu 2.** Một build job chỉ chạy package và tải dependency có cần quyền add vào hosted release không?
+**Q2.** Does a build job that only packages code and downloads dependencies need add permission on hosted release repositories?
 
-*Gợi ý:* Không. Build reader chỉ cần read trên group/repository được duyệt; publish là trách nhiệm của release job.
+*Hint:* No. A build reader only needs read on approved groups/repositories; publishing is the release job's responsibility.
 
-**Câu 3.** Một service account token có role read-only nhưng vẫn nhận 403 khi tải package. Cần kiểm tra gì trước khi gán admin?
+**Q3.** A service account token has a read-only role but still receives 403 when downloading packages. What should you check before granting admin?
 
-*Gợi ý:* Endpoint/format, repository scope, auth method, group membership, anonymous/role và privilege thực tế.
+*Hint:* Endpoint/format, repository scope, auth method, group membership, anonymous/roles, and actual privileges.
 
-**Câu 4.** Sau khi xóa token khỏi CI secret store, token cũ có còn dùng được không?
+**Q4.** After deleting a token from the CI secret store, can the old token still be used?
 
-*Gợi ý:* Có thể còn. Phải revoke token tại Nexus để chặn xác thực server-side.
+*Hint:* Possibly yes. You must revoke the token in Nexus to block authentication server-side.
 
-**Câu 5.** Vì sao một token cho cả staging và production gây khó khăn?
+**Q5.** Why does sharing one token for both staging and production cause problems?
 
-*Gợi ý:* Không thể thu hồi hoặc giới hạn một môi trường độc lập; sự cố staging có thể ảnh hưởng production.
+*Hint:* You cannot revoke or scope one environment independently; a staging incident can impact production.
 
-**Câu 6.** Khi nào cần Basic, khi nào cần Bearer cho service account token?
+**Q6.** When is Basic needed, and when is Bearer needed for service account tokens?
 
-*Gợi ý:* Theo compatibility matrix của Sonatype và khả năng của client/format; không chọn theo phỏng đoán.
+*Hint:* Follow Sonatype's compatibility matrix and the client/format's capabilities; never choose by guessing.
 
-### Ghi nhớ cuối bài
+### Key Takeaway
 
-Tài khoản riêng cho máy build và tự động hóa phải đại diện cho **một workload rõ ràng**, có owner, role hẹp, repository scope và thời hạn credential. Tách build reader khỏi release publisher; tách token manager khỏi pipeline; lưu token trong secret manager và chỉ inject khi job cần. Với Nexus service account token, bật realm đúng điều kiện, chọn Basic/Bearer theo format/client, copy token một lần, theo dõi audit/Last Used và revoke ngay khi không còn cần hoặc nghi ngờ lộ. Một hệ thống an toàn phải kiểm tra cả thao tác được phép lẫn thao tác bị từ chối.
+Dedicated accounts for build machines and automation must represent **one clear workload**, with an owner, narrow role, repository scope, and credential lifetime. Separate build readers from release publishers; separate token managers from pipelines; store tokens in a secret manager and inject them only when jobs need them. With Nexus service account tokens, enable the realm under proper prerequisites, choose Basic/Bearer by format/client, copy the token once, monitor audit/Last Used, and revoke immediately when no longer needed or suspected exposed. A secure system verifies both allowed and denied operations.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Sonatype – Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html): tạo, expiration, xác thực Basic/Bearer, revoke và audit.
-2. [Sonatype – Service Account Tokens REST API](https://help.sonatype.com/en/service-account-tokens-905815.html): endpoint quản lý token và permissions.
-3. [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): least privilege, role, permission và access review.
-4. [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): repository read/browse/add/edit/delete và role assignment.
-5. [Sonatype – Roles](https://help.sonatype.com/en/roles.html): gộp privilege và gán role.
-6. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): hosted/proxy/group và quyền qua group.
-7. [Sonatype – Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html): bảo vệ instance và OS service account.
-8. [Sonatype – User Tokens](https://help.sonatype.com/en/user-tokens.html): user token và reset/revocation.
-9. [Sonatype Support – Troubleshooting service account token role options](https://support.sonatype.com/hc/en-us/articles/57178295528979-Troubleshooting-service-account-token-role-options-in-Nexus-Repository): lưu ý UI role list ở một số phiên bản/LDAP.
+1. [Sonatype – Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html): creation, expiration, Basic/Bearer auth, revocation, and auditing.
+2. [Sonatype – Service Account Tokens REST API](https://help.sonatype.com/en/service-account-tokens-905815.html): token management endpoints and permissions.
+3. [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): least privilege, roles, permissions, and access reviews.
+4. [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): repository read/browse/add/edit/delete and role assignment.
+5. [Sonatype – Roles](https://help.sonatype.com/en/roles.html): grouping privileges and assigning roles.
+6. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): hosted/proxy/group and permissions via groups.
+7. [Sonatype – Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html): protecting the instance and OS service account.
+8. [Sonatype – User Tokens](https://help.sonatype.com/en/user-tokens.html): user tokens and reset/revocation.
+9. [Sonatype Support – Troubleshooting service account token role options](https://support.sonatype.com/hc/en-us/articles/57178295528979-Troubleshooting-service-account-token-role-options-in-Nexus-Repository): UI role list notes on certain versions/LDAP setups.

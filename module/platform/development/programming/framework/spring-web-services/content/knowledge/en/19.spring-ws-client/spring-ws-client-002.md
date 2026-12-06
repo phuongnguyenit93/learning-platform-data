@@ -1,52 +1,52 @@
-# Cấu hình URI mặc định và lựa chọn đích cho từng lời gọi
+# Configuring the Default URI and Selecting Per-Call Destinations
 
-Trong ứng dụng tích hợp SOAP theo hướng **contract-first**, client Java thường có một hợp đồng XSD/WSDL ổn định nhưng phải gọi nhiều môi trường: phát triển, kiểm thử, production, vùng dự phòng hoặc những đối tác khác nhau. Với **Spring Web Services (Spring-WS)**, `WebServiceTemplate` hỗ trợ hai cách chọn điểm đến: cấu hình **URI mặc định** cho nhiều lời gọi và truyền **URI cụ thể** tại từng lần gọi. Chọn đúng cơ chế giúp code đơn giản, dễ kiểm thử, nhưng cần hiểu rõ các ảnh hưởng lên bảo mật, định tuyến, timeout và khả năng tương thích SOAP.
+In **contract-first** SOAP integration applications, a Java client often works against a stable XSD/WSDL contract while needing to call multiple environments: development, testing, production, disaster-recovery sites, or different partners. With **Spring Web Services (Spring-WS)**, `WebServiceTemplate` supports two ways to choose a destination: configuring a **default URI** for most calls and passing a **specific URI** on individual calls. Choosing the right mechanism keeps code simple and testable, though you need to understand its impact on security, routing, timeouts, and SOAP compatibility.
 
-Bài thuộc chương **Máy khách Spring-WS** trong module `SPRING_WEB_SERVICES`. Nội dung đi từ vai trò của `defaultUri` và các overload `marshalSendAndReceive` đến cách xây một client dùng JAXB, thiết kế danh mục endpoint được phép gọi, tránh thay đổi trạng thái shared bean, điều phối `SOAPAction`/WS-Addressing, xử lý SOAP Fault, kiểm thử URI thật và vận hành sau reverse proxy, TLS, chứng chỉ và WS-Security.
+This lesson belongs to the **Spring-WS Client** chapter in the `SPRING_WEB_SERVICES` module. It moves from the role of `defaultUri` and `marshalSendAndReceive` overloads to building a JAXB-based client, designing an allowlisted endpoint catalog, avoiding shared-bean state mutation, coordinating `SOAPAction`/WS-Addressing, handling SOAP Faults, testing real URIs, and operating behind reverse proxies, TLS, certificates, and WS-Security.
 
-> **Ghi nhớ:** URI của `WebServiceTemplate` là **địa chỉ gửi thông điệp SOAP**, thông thường bằng HTTP POST. Nó **không phải** URL GET tài liệu WSDL, không phải QName của payload và cũng không tự quyết định operation.
+> **Remember:** The URI on `WebServiceTemplate` is **the address where SOAP messages are sent**, typically via HTTP POST. It is **not** the URL to GET the WSDL document, not the payload QName, and it does not determine the operation by itself.
 
-## 1. Một SOAP client phải quyết định những gì trước khi gửi?
+## 1. What must a SOAP client decide before sending?
 
-Khi client gửi yêu cầu `GetOrderRequest`, tối thiểu cần có bốn quyết định độc lập:
+When a client sends a `GetOrderRequest`, at least four independent decisions are required:
 
-1. **Đến đâu?** URI đích, ví dụ `https://orders.partner.example/ws`.
-2. **Gửi gì?** SOAP Body có phần tử đầu vào đúng QName và cấu trúc XSD, ví dụ `{https://example.com/orders/v1}GetOrderRequest`.
-3. **Gọi operation nào?** SOAPAction của SOAP 1.1, action của SOAP 1.2 hoặc `wsa:Action` nếu profile/WSDL quy định; các giá trị này không được suy bừa từ URI.
-4. **Gửi an toàn thế nào?** Transport/message sender, TLS, chứng chỉ, xác thực, WS-Security, giới hạn thời gian và chính sách retry.
+1. **Where to send?** Target URI, e.g., `https://orders.partner.example/ws`.
+2. **What to send?** A SOAP Body whose input element has the right QName and XSD structure, e.g., `{https://example.com/orders/v1}GetOrderRequest`.
+3. **Which operation to call?** SOAP 1.1 SOAPAction, SOAP 1.2 action, or `wsa:Action` if specified by the profile/WSDL; never guess these values from the URI.
+4. **How to send safely?** Transport/message sender, TLS, certificates, authentication, WS-Security, timeouts, and retry policy.
 
 ```mermaid
 flowchart TD
-    A["Application service cần gọi SOAP"] --> B["Tạo JAXB request từ XSD"]
-    A --> C{"Lựa chọn đích"}
-    C -->|"Không nêu URI"| D["WebServiceTemplate.defaultUri"]
-    C -->|"Nêu URI cụ thể"| E["URI của lần gọi hiện tại"]
+    A["Application service needs to call SOAP"] --> B["Create JAXB request from XSD"]
+    A --> C{"Destination choice"}
+    C -->|"No URI specified"| D["WebServiceTemplate.defaultUri"]
+    C -->|"Explicit URI"| E["URI for the current call"]
     D --> F["WebServiceMessageSender / HTTPS"]
     E --> F
     B --> G["SOAP Body / SOAPAction / Header"]
     G --> F
-    F --> H["SOAP endpoint ở hệ thống đối tác"]
-    H --> I{"Phản hồi"}
-    I -->|"SOAP Body thường"| J["JAXB unmarshal response"]
-    I -->|"SOAP Fault"| K["Fault handling / mã lỗi nghiệp vụ"]
+    F --> H["Partner SOAP endpoint"]
+    H --> I{"Response"}
+    I -->|"Normal SOAP Body"| J["JAXB unmarshal response"]
+    I -->|"SOAP Fault"| K["Fault handling / business error code"]
     I -->|"Transport error"| L["Timeout/TLS/HTTP exception"]
 ```
 
-**Chọn endpoint không tự chọn hợp đồng.** Hai URI có thể cung cấp cùng operation và namespace; nhưng hai endpoint khác phiên bản WSDL, khác SOAPAction hoặc yêu cầu WS-Security khác nhau không thể hoán đổi chỉ bằng sửa URL.
+**Choosing an endpoint does not choose the contract.** Two URIs may expose the same operation and namespace; however, two endpoints with different WSDL versions, SOAPActions, or WS-Security requirements cannot be swapped just by changing a URL.
 
-## 2. Phân biệt SOAP endpoint URI, WSDL URL và XSD URL
+## 2. Distinguishing SOAP endpoint URI, WSDL URL, and XSD URL
 
-Ví dụ một đối tác công bố:
+Suppose a partner publishes:
 
-| Tài nguyên | URI minh họa | Cách sử dụng |
+| Resource | Illustrative URI | Usage |
 | --- | --- | --- |
-| **SOAP endpoint** | `https://api.partner.example/orders/ws` | Client gửi SOAP Envelope bằng POST |
-| **WSDL document** | `https://api.partner.example/orders/ws/orders.wsdl` | GET để đọc hợp đồng operation, binding và `soap:address` |
-| **XSD document** | `https://api.partner.example/orders/ws/orders.xsd` | Schema phục vụ sinh mã, validate XML và giải quyết import |
-| **SOAPAction** | `urn:partner:orders:v1:GetOrder` | Giá trị action của operation, **không** phải URL để POST |
-| **Payload QName** | `{https://example.com/orders/v1}GetOrderRequest` | Tên phần tử XML trong SOAP Body |
+| **SOAP endpoint** | `https://api.partner.example/orders/ws` | Client sends SOAP Envelopes via POST |
+| **WSDL document** | `https://api.partner.example/orders/ws/orders.wsdl` | GET to read operation contracts, bindings, and `soap:address` |
+| **XSD document** | `https://api.partner.example/orders/ws/orders.xsd` | Schema for code generation, XML validation, and resolving imports |
+| **SOAPAction** | `urn:partner:orders:v1:GetOrder` | Operation action value, **not** a URL to POST to |
+| **Payload QName** | `{https://example.com/orders/v1}GetOrderRequest` | XML element name inside the SOAP Body |
 
-Trong WSDL 1.1, địa chỉ để gọi dịch vụ có thể xuất hiện ở `soap:address`:
+In WSDL 1.1, the service call address can appear in `soap:address`:
 
 ```xml
 <wsdl:service name="OrdersService"
@@ -60,22 +60,22 @@ Trong WSDL 1.1, địa chỉ để gọi dịch vụ có thể xuất hiện ở
 </wsdl:service>
 ```
 
-Đây chỉ là **fragment WSDL minh họa**; binding và các phần khác phải được khai báo trong WSDL hoàn chỉnh. Trong cấu hình client, `defaultUri` thường được đặt thành **`soap:address/@location` thực sự có thể truy cập**, chứ không phải URL tải `orders.wsdl`.
+This is only an **illustrative WSDL fragment**; bindings and other sections must be declared in a complete WSDL. In client configuration, `defaultUri` is typically set to the **actually reachable `soap:address/@location`**, not the URL used to download `orders.wsdl`.
 
-### URI trong WSDL có phải lúc nào cũng dùng nguyên vẹn?
+### Should the URI in the WSDL always be used verbatim?
 
-Không. WSDL ở staging có thể mô tả hostname nội bộ hoặc một endpoint chung, trong khi client cần gọi qua gateway public. Một số hệ thống cho phép override endpoint URI bằng cấu hình triển khai. Nhưng khi override phải xác nhận:
+No. A staging WSDL may advertise an internal hostname or generic endpoint while the client must call through a public gateway. Some systems allow overriding the endpoint URI via deployment configuration. When overriding, verify that:
 
-- Host và đường dẫn mới thực sự nhận cùng SOAP operation.
-- XSD, namespace, SOAP binding và action không khác phiên bản.
-- Chính sách HTTPS, mTLS và WS-Security đáp ứng yêu cầu của đối tác.
-- Không trỏ nhầm sang endpoint của tenant/đối tác khác.
+- The new host and path actually accept the same SOAP operation.
+- The XSD, namespace, SOAP binding, and action match the version.
+- HTTPS, mTLS, and WS-Security policies meet the partner's requirements.
+- It does not accidentally point to another tenant's or partner's endpoint.
 
-**`WebServiceTemplate` không tự GET WSDL, chọn `soap:address` và sinh JAXB model ở từng lần gửi.** Đây là một SOAP message template; code và cấu hình client đã phải biết hợp đồng và đích phù hợp.
+**`WebServiceTemplate` does not fetch the WSDL, pick `soap:address`, or generate a JAXB model per send.** It is a SOAP message template; client code and configuration must already know the contract and appropriate target.
 
-## 3. `WebServiceTemplate#setDefaultUri` là gì?
+## 3. What is `WebServiceTemplate#setDefaultUri`?
 
-`WebServiceTemplate` thuộc gói `org.springframework.ws.client.core` và là thành phần phổ biến của Spring-WS client. Khi cấu hình URI mặc định, những thao tác gửi **không truyền URI cụ thể** sẽ sử dụng đích mặc định được cấu hình phù hợp.
+`WebServiceTemplate` belongs to `org.springframework.ws.client.core` and is a core component of Spring-WS clients. When a default URI is configured, send operations that **do not pass an explicit URI** use the configured default destination.
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -83,26 +83,26 @@ import org.springframework.ws.client.core.WebServiceTemplate;
 WebServiceTemplate template = new WebServiceTemplate();
 template.setDefaultUri("https://api.partner.example/orders/ws");
 
-// Khi marshaller/unmarshaller đã được cấu hình đúng:
+// Once marshaller/unmarshaller are properly configured:
 // Object response = template.marshalSendAndReceive(jaxbRequest);
 ```
 
-Đoạn code mới minh họa lựa chọn URI; để gọi `marshalSendAndReceive` thực sự, cần gắn marshaller/unmarshaller và chuẩn bị request JAXB có root mapping đúng hợp đồng.
+This snippet only illustrates URI selection; to actually call `marshalSendAndReceive`, you must configure the marshaller/unmarshaller and prepare a JAXB request whose root mapping matches the contract.
 
-Các dạng gọi cần phân biệt:
+Call forms to distinguish:
 
-| API sử dụng | URI được dùng | Ghi chú |
+| API used | URI used | Notes |
 | --- | --- | --- |
-| `marshalSendAndReceive(request)` | URI mặc định hoặc cơ chế cung cấp destination tương ứng | Cần có một đích khả dụng |
-| `marshalSendAndReceive(request, callback)` | URI mặc định | Callback thường dùng để thêm SOAPAction/Header |
-| `marshalSendAndReceive(uri, request)` | **URI được truyền cho lời gọi này** | Không cần thay cấu hình mặc định |
-| `marshalSendAndReceive(uri, request, callback)` | **URI của lời gọi này** | Kết hợp override đích và metadata SOAP |
+| `marshalSendAndReceive(request)` | Default URI or equivalent destination provider | A usable destination must be configured |
+| `marshalSendAndReceive(request, callback)` | Default URI | Callback is often used to add SOAPAction/Headers |
+| `marshalSendAndReceive(uri, request)` | **URI passed to this call** | Does not change the default configuration |
+| `marshalSendAndReceive(uri, request, callback)` | **URI for this call** | Combines destination override and SOAP metadata |
 
-Các overload gửi `Source` hoặc dùng `WebServiceMessageCallback` cũng tuân theo ý tưởng tách **đích mặc định** và **đích cung cấp cho operation** khi API cụ thể hỗ trợ. Hãy tham khảo signature của phiên bản Spring-WS đang dùng nếu dự án sử dụng những nhóm overload khác.
+Overloads that send `Source` or use `WebServiceMessageCallback` follow the same principle of separating the **default destination** from a **per-operation destination** where the specific API supports it. Check the method signatures for your Spring-WS version if your project uses other overload groups.
 
-### Thứ tự ưu tiên
+### Precedence order
 
-Với các overload ở bảng trên, nếu truyền một URI tường minh, **lời gọi đó không dùng `defaultUri` để quyết định đích**. Những lời gọi khác không truyền URI tiếp tục dùng mặc định. Việc override **không làm thay đổi giá trị cấu hình chung**.
+With the overloads in the table above, if an explicit URI is passed, **that call does not use `defaultUri` to choose its destination**. Other calls without a URI continue using the default. The override **does not mutate the shared configuration value**.
 
 ```text
 Client template:
@@ -119,11 +119,11 @@ Call C: marshalSendAndReceive(request)
         -> https://orders-primary.example/ws
 ```
 
-Nếu template chưa có URI mặc định và lời gọi không cung cấp đích qua một cơ chế tương ứng, client sẽ không có nơi gửi. Tránh phụ thuộc một exception cụ thể để phát hiện trường hợp đó; nên kiểm tra cấu hình đầu vào khi ứng dụng khởi động.
+If the template has no default URI and a call supplies no destination through an equivalent mechanism, the client has nowhere to send. Avoid relying on a specific exception type to catch that at runtime; validate input configuration at application startup.
 
-## 4. Ví dụ hợp đồng XSD cho SOAP client
+## 4. Sample XSD contract for a SOAP client
 
-Giả sử đối tác công bố dịch vụ tra cứu đơn hàng ở namespace `https://example.com/orders/v1`. XSD rút gọn:
+Suppose a partner publishes an order-lookup service in namespace `https://example.com/orders/v1`. Abbreviated XSD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -151,7 +151,7 @@ Giả sử đối tác công bố dịch vụ tra cứu đơn hàng ở namespac
 </xs:schema>
 ```
 
-SOAP Body request phải chứa QName `{https://example.com/orders/v1}GetOrderRequest`. Một SOAP 1.1 message đầy đủ:
+The request SOAP Body must contain QName `{https://example.com/orders/v1}GetOrderRequest`. A complete SOAP 1.1 message:
 
 ```xml
 <soap:Envelope
@@ -166,13 +166,13 @@ SOAP Body request phải chứa QName `{https://example.com/orders/v1}GetOrderRe
 </soap:Envelope>
 ```
 
-Từ XSD có thể dùng XJC tạo Java model trong package `com.acme.orders.soap.v1`. Ví dụ tiếp theo **giả định** đã có `GetOrderRequest`, `GetOrderResponse` với getter/setter tương ứng và root mapping như thường gặp khi XSD định nghĩa global element với anonymous complex type.
+From the XSD, XJC can generate the Java model in package `com.acme.orders.soap.v1`. The following examples **assume** `GetOrderRequest` and `GetOrderResponse` exist with their getters/setters and root mappings as commonly produced when an XSD defines global elements with anonymous complex types.
 
-Nếu XJC sinh named complex type mà **không có `@XmlRootElement`**, request có thể cần bọc trong `JAXBElement<T>` qua `ObjectFactory`. Điều này phụ thuộc binding JAXB, **không phụ thuộc URI đích**.
+If XJC generates a named complex type **without `@XmlRootElement`**, the request may need wrapping in `JAXBElement<T>` via `ObjectFactory`. That depends on the JAXB binding, **not on the target URI**.
 
-## 5. Cấu hình `Jaxb2Marshaller` và URI mặc định trong Spring
+## 5. Configuring `Jaxb2Marshaller` and the default URI in Spring
 
-Một cấu hình Spring Boot/Spring-WS có thể cung cấp marshaller và template như các bean singleton:
+A Spring Boot/Spring-WS configuration can expose the marshaller and template as singleton beans:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -205,7 +205,7 @@ public class OrdersClientConfiguration {
 }
 ```
 
-Ví dụ cấu hình ngoài code:
+External configuration example:
 
 ```yaml
 integration:
@@ -213,21 +213,21 @@ integration:
     default-uri: https://orders-test.partner.example/ws
 ```
 
-Ở production, giá trị `integration.orders.default-uri` có thể đến từ môi trường, secret/config management hoặc profile triển khai, theo quy ước dự án. **Không hard-code hostname production vào logic nghiệp vụ** và không dùng một biến cấu hình cho cả đích SOAP lẫn URL tải WSDL.
+In production, `integration.orders.default-uri` can come from environment variables, secret/config management, or deployment profiles per project conventions. **Do not hardcode production hostnames in business logic**, and do not reuse a single property for both the SOAP destination and the WSDL download URL.
 
-Để cấu hình thực sự hoạt động:
+For this configuration to actually work:
 
-1. Spring application phải nạp bean `OrdersClientConfiguration`.
-2. Package JAXB phải tồn tại và có thông tin cần cho `JAXBContext`.
-3. JAXB API/runtime phải tương thích với phiên bản Spring đang dùng: `jakarta.xml.bind` ở nhánh hiện đại, `javax.xml.bind` ở nhánh cũ.
-4. URI cấu hình phải là đích được phép sử dụng và có transport/message sender hỗ trợ.
-5. Client gọi **đúng bean** `ordersWebServiceTemplate`, không tạo một `new WebServiceTemplate()` khác mà quên cấu hình.
+1. The Spring application must load the `OrdersClientConfiguration` bean.
+2. The JAXB package must exist and contain the metadata needed for `JAXBContext`.
+3. The JAXB API/runtime must match the Spring version in use: `jakarta.xml.bind` on modern branches, `javax.xml.bind` on legacy branches.
+4. The configured URI must be an allowed destination with a supporting transport/message sender.
+5. The client must invoke the **configured `ordersWebServiceTemplate` bean**, rather than creating another `new WebServiceTemplate()` that misses the configuration.
 
-`setDefaultUri` chỉ chọn địa chỉ. Nó không thiết lập thời gian kết nối, chứng chỉ TLS, HTTP authentication, SOAPAction, WS-Security hoặc schema validation; các thành phần đó phải được cấu hình riêng.
+`setDefaultUri` only selects the address. It does not configure timeouts, TLS certificates, HTTP authentication, SOAPAction, WS-Security, or schema validation; those must be configured separately.
 
-## 6. Sử dụng URI mặc định với `marshalSendAndReceive`
+## 6. Using the default URI with `marshalSendAndReceive`
 
-Ví dụ Spring service gửi SOAP request dựa trên template đã cấu hình:
+Example Spring service sending a SOAP request with the configured template:
 
 ```java
 import java.math.BigInteger;
@@ -261,15 +261,15 @@ public final class OrdersClient {
 }
 ```
 
-Code giả định kiểu `orderId` được XJC sinh là `BigInteger` (một cách ánh xạ thường gặp cho `xs:positiveInteger`) và response root có thể unmarshal trực tiếp thành `GetOrderResponse`. Nếu binding khác, thay bằng kiểu thực tế được sinh hoặc giải bọc `JAXBElement` đúng cách; không cast mù quáng trong ứng dụng thật.
+This code assumes `orderId` is generated by XJC as `BigInteger` (a common mapping for `xs:positiveInteger`) and that the response root unmarshals directly to `GetOrderResponse`. If the binding differs, use the actual generated type or unwrap `JAXBElement` properly; never cast blindly in real applications.
 
-**Lời gọi trên không chứa URI**, vì vậy nó dùng destination mặc định của template. `SoapActionCallback` đặt action theo hợp đồng SOAP 1.1; nó **không thay URI**. Mã `GetOrderRequest` và giá trị SOAPAction phải khớp WSDL/XSD của endpoint.
+**The call above omits a URI**, so it uses the template's default destination. `SoapActionCallback` sets the action per the SOAP 1.1 contract; it **does not change the URI**. The `GetOrderRequest` element and SOAPAction value must match the endpoint's WSDL/XSD.
 
-Khi client cần gửi SOAP 1.2 hoặc WS-Addressing, việc đặt action sẽ phụ thuộc binding/profile và message factory; không thể chỉ đổi URI sang cùng host rồi coi SOAP 1.1 callback đáp ứng mọi cơ chế.
+When the client needs to send SOAP 1.2 or WS-Addressing, setting the action depends on the binding/profile and message factory; you cannot simply switch the URI on the same host and assume a SOAP 1.1 callback covers every mechanism.
 
-## 7. Lựa chọn đích tường minh cho một lời gọi
+## 7. Selecting an explicit destination for a single call
 
-Nếu chỉ một số lời gọi cần chuyển sang endpoint khác có **cùng hợp đồng**, dùng overload nhận URI:
+If only certain calls must route to another endpoint sharing **the same contract**, use the URI overload:
 
 ```java
 public GetOrderResponse getOrderAt(
@@ -287,31 +287,31 @@ public GetOrderResponse getOrderAt(
 }
 ```
 
-Đoạn này minh họa **overload API**, không phải hướng dẫn chấp nhận trực tiếp `endpointUri` từ người dùng hoặc từ SOAP Header. Trong code sản xuất, URI phải được lấy từ **danh sách đích đã duyệt** hoặc cấu hình đáng tin cậy. Đồng thời hàm phải kiểm tra `orderId > 0` như ví dụ trước, và xử lý lỗi/cast phù hợp binding.
+This snippet illustrates the **API overload**, not permission to accept `endpointUri` directly from users or a SOAP Header. In production code, the URI must come from an **approved destination list** or trusted configuration. The method must also validate `orderId > 0` as in the previous example and handle errors/casts matching the binding.
 
-### Vì sao không thay `defaultUri` trước mỗi lần gửi?
+### Why not mutate `defaultUri` before each send?
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// KHÔNG nên làm khi WebServiceTemplate là bean dùng chung.
+// DO NOT do this when WebServiceTemplate is a shared bean.
 template.setDefaultUri(uriForRequestA);
 template.marshalSendAndReceive(requestA);
 
-// Một thread khác có thể thay đổi defaultUri ở giữa hai dòng.
+// Another thread can overwrite defaultUri between these two lines.
 template.setDefaultUri(uriForRequestB);
 template.marshalSendAndReceive(requestB);
 ```
 
-Khi `WebServiceTemplate` được chia sẻ, thay đổi cấu hình trong lúc xử lý các request đồng thời có thể khiến lời gọi A đi nhầm đích B. Đây là **lỗi trạng thái chia sẻ**, đặc biệt nguy hiểm khi hệ thống có nhiều tenant, vùng dữ liệu hoặc đối tác.
+When `WebServiceTemplate` is shared, mutating its configuration while processing concurrent requests can send call A to target B. This is a **shared-state race condition**, especially dangerous in systems with multiple tenants, data regions, or partners.
 
-**Giải pháp:** cấu hình mặc định **một lần** khi khởi tạo và dùng overload `marshalSendAndReceive(uri, ...)` để thay đích ở **mỗi lời gọi**, hoặc tạo các template/client riêng biệt được cấu hình bất biến cho từng endpoint cố định.
+**Solution:** configure the default **once** at initialization and use the `marshalSendAndReceive(uri, ...)` overload to pick destinations **per call**, or create separate immutably configured templates/clients for each fixed endpoint.
 
-## 8. `WebServiceGatewaySupport` là lớp tiện ích, không phải một HTTP route
+## 8. `WebServiceGatewaySupport` is a utility base class, not an HTTP route
 
-Spring-WS có `WebServiceGatewaySupport` để triển khai client gateway bao quanh `WebServiceTemplate`. Nó giúp gom phần cấu hình marshaller/unmarshaller, template và các phương thức thao tác nghiệp vụ.
+Spring-WS provides `WebServiceGatewaySupport` for implementing a client gateway wrapping `WebServiceTemplate`. It groups marshaller/unmarshaller configuration, the template, and business-facing methods.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ws.client.core.support.WebServiceGatewaySupport;
@@ -335,7 +335,7 @@ public class OrdersGateway extends WebServiceGatewaySupport {
 }
 ```
 
-Cấu hình gateway theo mô hình thông dụng:
+Common gateway configuration pattern:
 
 ```java
 @Bean
@@ -348,13 +348,13 @@ public OrdersGateway ordersGateway(Jaxb2Marshaller marshaller) {
 }
 ```
 
-Đoạn `@Bean` nằm trong class `@Configuration` phù hợp. Cần lựa chọn **một cách tổ chức client** nhất quán: dùng gateway hoặc inject template trực tiếp, tránh tạo nhiều template với cấu hình security khác nhau mà không biết. `WebServiceGatewaySupport` **không phải endpoint server** và không tự tạo một URI để hệ thống khác gọi.
+This `@Bean` method belongs in an appropriate `@Configuration` class. Choose **one consistent client organization style**—either gateway inheritance or direct template injection—to avoid accidentally spawning multiple templates with differing security configurations. `WebServiceGatewaySupport` **is not a server endpoint** and does not expose a URI for external systems to call.
 
-## 9. Thiết kế danh mục đích được phép thay vì nhận URL tùy ý
+## 9. Designing an allowlisted destination catalog instead of accepting arbitrary URLs
 
-Một yêu cầu nghiệp vụ phổ biến là: “Nếu site chính không hoạt động, gửi đến site dự phòng”, hoặc “Tenant thuộc khu vực EU phải gọi endpoint EU”. Không nên cho UI/API nhận trực tiếp một chuỗi URL bất kỳ rồi truyền vào `marshalSendAndReceive(uri, ...)`, vì điều đó tạo nguy cơ **Server-Side Request Forgery (SSRF)**.
+A common business requirement is: "If the primary site is down, send to the disaster-recovery site," or "Tenants in the EU region must call the EU endpoint." Never let a UI or API accept an arbitrary URL string and pass it directly into `marshalSendAndReceive(uri, ...)`, as that introduces **Server-Side Request Forgery (SSRF)** risks.
 
-Thay vào đó, ứng dụng chọn từ tập đích đã được quản trị:
+Instead, let the application select from a managed set of destinations:
 
 ```java
 import java.net.URI;
@@ -387,9 +387,9 @@ public final class OrdersDestinationRegistry {
 }
 ```
 
-Đây là code minh họa một registry **tĩnh và do ứng dụng quản lý**. Trong production, danh mục thường nằm ở cấu hình triển khai và phải được **xác thực khi nạp**; việc kiểm tra scheme trong code **không đủ** nếu cho phép tự do nhập hostname. Cần giới hạn host/port/path, chính sách DNS/egress, redirect và security policy tương ứng.
+This code illustrates a **static, application-managed** registry. In production, the catalog usually comes from deployment configuration and must be **validated on load**; checking the scheme in code is **insufficient** if arbitrary hostnames can be supplied. You must also restrict host/port/path, DNS/egress policies, redirects, and security policies accordingly.
 
-Khi gọi:
+When invoking:
 
 ```java
 String destination = registry.resolve(
@@ -401,142 +401,142 @@ Object response = template.marshalSendAndReceive(
         new SoapActionCallback("urn:example:orders:v1:GetOrder"));
 ```
 
-**Ranh giới tin cậy:** input bên ngoài nên chỉ chọn một **mã đích nghiệp vụ** đã được phép dùng, không cung cấp raw URI. Nếu client có quyền chọn region hoặc tenant, phải kiểm tra **principal–tenant–operation–region** trước khi chọn. Cùng một hợp đồng SOAP không đồng nghĩa bất kỳ caller nào cũng có quyền gửi dữ liệu sang region khác.
+**Trust boundary:** external input should only pick an approved **business destination key**, never provide a raw URI. If a caller can choose a region or tenant, enforce **principal–tenant–operation–region** authorization before resolving. Sharing the same SOAP contract does not mean every caller is authorized to send data to another region.
 
-## 10. Lựa chọn nhiều môi trường, khu vực và tenant
+## 10. Selecting across environments, regions, and tenants
 
-Ba bài toán định tuyến không hoàn toàn giống nhau:
+These three routing scenarios are not identical:
 
-| Bài toán | Nên lấy quyết định từ đâu? | Điều cần kiểm tra |
+| Scenario | Where should the decision come from? | What to verify |
 | --- | --- | --- |
-| **dev/test/prod** | Cấu hình triển khai, profile/secret management | Tránh production gọi nhầm môi trường test, hoặc ngược lại |
-| **Region/site** | Registry chính thức, định tuyến hoạt động được giám sát | Data residency, certificate và contract version tại site |
-| **Tenant/đối tác** | Tenant registry server-side và entitlement đã xác minh | Không sử dụng `X-Tenant-ID`/SOAP Header như chỉ thị URL đáng tin |
-| **Dự phòng (DR)** | Chính sách failover đã phê duyệt | Idempotency, trạng thái giao dịch sau timeout |
-| **Migration từ v1 sang v2** | Versioning có kiểm soát | Namespace XSD, SOAPAction, WSDL và JAXB model có thể đổi |
+| **dev/test/prod** | Deployment configuration, profiles/secret management | Prevent production from accidentally calling test, or vice versa |
+| **Region/site** | Authoritative registry, monitored operational routing | Data residency, certificates, and contract version at the site |
+| **Tenant/partner** | Server-side tenant registry and verified entitlements | Never trust `X-Tenant-ID`/SOAP Headers as raw URL directives |
+| **Disaster recovery (DR)** | Approved failover policy | Idempotency and transaction state after timeouts |
+| **Migration from v1 to v2** | Controlled versioning | XSD namespaces, SOAPAction, WSDL, and JAXB models may change |
 
-### Tình huống multi-tenant
+### Multi-tenant scenario
 
-Giả sử tài khoản tích hợp có quyền với tenant A và B, nhưng tenant A phải gọi endpoint ở Việt Nam và tenant B gọi endpoint EU. Một cách thiết kế:
+Suppose an integration account has access to tenants A and B, where tenant A must call a Vietnam endpoint and tenant B must call an EU endpoint. One design approach:
 
-1. Xác thực principal và lấy danh sách tenant được phép.
-2. Đọc tenant mục tiêu ở nghiệp vụ rồi kiểm tra authorization.
-3. Tra tenant → đích SOAP trong **registry đáng tin cậy**, không lấy URL thẳng từ request.
-4. Kiểm tra operation đang gọi được hỗ trợ ở region đó với cùng contract/policy.
-5. Gọi `marshalSendAndReceive(uri, request, callback)`.
-6. Log nội bộ mã đích/region và correlation ID, **không log token** hoặc payload nhạy cảm.
+1. Authenticate the principal and retrieve authorized tenants.
+2. Read the target tenant in business context and check authorization.
+3. Look up tenant → SOAP destination in a **trusted registry**; never take a URL straight from the request.
+4. Verify the operation is supported in that region under the same contract/policy.
+5. Call `marshalSendAndReceive(uri, request, callback)`.
+6. Log internal destination/region codes and correlation IDs; **never log tokens** or sensitive payloads.
 
-Chỉ cần lỗi chọn đích cũng có thể gây **rò rỉ dữ liệu chéo tenant** dù SOAP Body hoàn toàn hợp lệ theo XSD. Do vậy lựa chọn destination phải là một phần của **chính sách bảo mật và data residency**, không chỉ một tiện ích tiện đường.
+Even a simple destination-selection bug can cause **cross-tenant data leaks** even when the SOAP Body is completely valid per the XSD. Destination selection must therefore be part of **security and data-residency policy**, not just a convenience helper.
 
-## 11. Default URI không phải SOAPAction, QName hoặc WS-Addressing `To`
+## 11. Default URI is not SOAPAction, QName, or WS-Addressing `To`
 
-Bốn giá trị độc lập có thể có mặt trong một SOAP call:
+Four independent values can appear in a single SOAP call:
 
 ```text
 Destination URI: https://orders-primary.partner.example/ws
 SOAP 1.1 Action: urn:example:orders:v1:GetOrder
 Request QName : {https://example.com/orders/v1}GetOrderRequest
-WS-A wsa:To   : URI định tuyến WS-Addressing nếu profile yêu cầu
+WS-A wsa:To   : WS-Addressing routing URI if required by profile
 ```
 
-Đặc điểm cần nhớ:
+Key properties to remember:
 
-- `defaultUri` hoặc URI của overload xác định **đích transport**.
-- `@SoapAction` ở server có thể định tuyến theo action trong binding SOAP 1.1; `SoapActionCallback` bên client hỗ trợ đặt giá trị đó.
-- `@PayloadRoot` ở server có thể định tuyến dựa trên QName của request trong SOAP Body.
-- `wsa:To` và `wsa:Action` là **SOAP Header của WS-Addressing**, khác HTTP SOAPAction. Khi chuyển endpoint, nếu profile yêu cầu WS-Addressing thì giá trị `To` có thể cần điều chỉnh riêng.
-- HTTP `Host`, SNI và TLS certificate xác định/kiểm tra kết nối transport, không thay cho QName nghiệp vụ.
+- `defaultUri` or the overload URI determines the **transport destination**.
+- `@SoapAction` on the server routes by the action in the SOAP 1.1 binding; `SoapActionCallback` on the client sets that value.
+- `@PayloadRoot` on the server routes by the QName of the request inside the SOAP Body.
+- `wsa:To` and `wsa:Action` are **WS-Addressing SOAP Headers**, separate from HTTP SOAPAction. When switching endpoints, if the profile requires WS-Addressing, `wsa:To` may need to be updated separately.
+- HTTP `Host`, SNI, and the TLS certificate identify/verify the transport connection; they do not replace the business QName.
 
-**Đổi URI không tự sửa SOAP Header WS-Addressing, không cập nhật SOAPAction, không thay JAXB namespace.** Nếu những giá trị phải khớp chính sách của một đối tác, client phải cấu hình từng thành phần một cách nhất quán.
+**Changing the URI does not automatically update WS-Addressing SOAP Headers, SOAPAction, or JAXB namespaces.** When those values must align with a partner's policy, the client must configure each piece consistently.
 
-### Vì sao không nên “tự động suy SOAPAction từ URL”?
+### Why shouldn't you “infer SOAPAction from the URL”?
 
-Một SOAP endpoint URL có thể phục vụ nhiều operation như `GetOrder`, `CancelOrder` và `UpdateOrder`. Chúng gửi đến cùng URL nhưng có request QName và SOAPAction khác nhau. Chọn URI theo route không chứng minh đã chọn đúng operation.
+One SOAP endpoint URL can serve multiple operations such as `GetOrder`, `CancelOrder`, and `UpdateOrder`. They go to the same URL yet have different request QNames and SOAPActions. Choosing a route URI does not determine the operation.
 
-Ngược lại, cùng operation `GetOrder` có thể được cung cấp tại hai host độc lập. Trong trường hợp chúng triển khai **cùng hợp đồng**, SOAPAction và payload QName giữ nguyên dù transport URI thay đổi.
+Conversely, the same `GetOrder` operation may be hosted on two independent hosts. If they implement **the same contract**, SOAPAction and payload QName stay unchanged even though the transport URI changes.
 
-## 12. HTTPS, chứng chỉ và message sender đi cùng lựa chọn đích
+## 12. HTTPS, certificates, and message senders tied to destination selection
 
-Một `WebServiceTemplate` sử dụng `WebServiceMessageSender` để gửi SOAP message qua transport được hỗ trợ. Với HTTPS, đích ảnh hưởng đến:
+`WebServiceTemplate` uses a `WebServiceMessageSender` to send SOAP messages over supported transports. With HTTPS, destination choice affects:
 
-- **TLS hostname verification:** chứng chỉ server phải phù hợp hostname thực sự được kết nối.
-- **Truststore:** certificate chain của đích phải được tin cậy theo policy.
-- **mTLS:** nếu yêu cầu client certificate, credential dùng với đích phải được kiểm soát; không chia sẻ cùng private key cho đối tác khác nếu chính sách không cho phép.
-- **HTTP authentication:** Basic, bearer token, proxy credentials hoặc cơ chế tương ứng cần gắn đúng đích và phạm vi.
-- **WS-Security:** chữ ký XML, mã hóa, token và truststore của SOAP Header có thể khác nhau theo đối tác.
-- **Proxy/firewall/egress:** endpoint có thể truy cập được từ máy dev nhưng bị chặn ở container hoặc mạng production.
+- **TLS hostname verification:** the server certificate must match the actual connected hostname.
+- **Truststore:** the destination's certificate chain must be trusted per policy.
+- **mTLS:** if client certificates are required, credentials used per destination must be controlled; never share the same private key across partners unless policy permits.
+- **HTTP authentication:** Basic auth, bearer tokens, proxy credentials, or similar mechanisms must be scoped to the right destination.
+- **WS-Security:** XML Signatures, encryption, tokens, and SOAP Header truststores can differ per partner.
+- **Proxy/firewall/egress:** an endpoint reachable from a developer laptop may be blocked inside a container or production network.
 
-Một template **dùng chung** có thể dùng chung transport/security configuration. Nếu các đích đòi **chứng chỉ hoặc credential khác nhau**, không nên chỉ truyền URI khác vào một template mà bỏ qua security context. Có thể cần **nhiều template/gateway được cấu hình riêng theo đối tác** hoặc một message sender/credential selection được thiết kế và kiểm thử đúng.
+A **shared** template shares transport/security configuration. If destinations require **different certificates or credentials**, do not just pass different URIs into one template while ignoring the security context. You may need **separate templates/gateways configured per partner or policy**, or a properly designed and tested message sender/credential selector.
 
-Không dùng cách “bỏ kiểm tra certificate” hoặc “trust all HTTPS” để chữa lỗi hostname không khớp. Điều đó khiến client không thể chứng minh mình kết nối đúng server.
+Never work around hostname mismatches by "disabling certificate validation" or "trusting all HTTPS". That prevents the client from proving it is talking to the right server.
 
-### Proxy, forwarded headers và URL public
+### Proxies, forwarded headers, and public URLs
 
-Một WSDL tải từ `https://partner.example/ws/orders.wsdl` đôi khi công bố `soap:address` nội bộ như `http://orders-internal:8080/ws` nếu reverse proxy cấu hình sai. Client cần sử dụng **URL public được đối tác xác nhận**, không cố gọi hostname nội bộ hoặc tắt TLS vì WSDL ghi HTTP.
+A WSDL downloaded from `https://partner.example/ws/orders.wsdl` sometimes advertises an internal `soap:address` like `http://orders-internal:8080/ws` if a reverse proxy is misconfigured. Clients must use the **public URL confirmed by the partner**, never attempting to call internal hostnames or disable TLS just because the WSDL says HTTP.
 
-Hãy thông báo lỗi WSDL publication cho đối tác, đối chiếu contract và cấu hình URI trong môi trường triển khai. Không tự tin rằng một địa chỉ ngoài WSDL bất kỳ có thể thay thế endpoint chính thức.
+Report WSDL publication issues to the partner, verify against the contract, and configure the URI in deployment settings. Never assume an arbitrary address outside the WSDL can substitute for the official endpoint.
 
-## 13. Timeout không phải SOAP Fault; retry cần idempotency
+## 13. Timeouts are not SOAP Faults; retries require idempotency
 
-Một lời gọi `marshalSendAndReceive` có thể thất bại ở nhiều thời điểm:
+A `marshalSendAndReceive` call can fail at several points:
 
 ```mermaid
 flowchart TD
-    A["WebServiceTemplate gửi request"] --> B{"Mở kết nối?"}
-    B -->|"Không"| C["DNS / TCP / TLS / connect timeout"]
-    B -->|"Có"| D["Gửi SOAP request"]
-    D --> E{"Nhận response?"}
-    E -->|"Không / timeout"| F["Kết quả server có thể chưa xác định"]
-    E -->|"SOAP Fault"| G["Phân tích fault code/detail"]
-    E -->|"SOAP Body thường"| H["JAXB unmarshal response"]
-    F --> I{"Operation có thể lặp an toàn?"}
-    I -->|"Có / policy cho phép"| J["Retry có backoff và giới hạn"]
-    I -->|"Không rõ"| K["Kiểm tra trạng thái hoặc idempotency key"]
+    A["WebServiceTemplate sends request"] --> B{"Connection opened?"}
+    B -->|"No"| C["DNS / TCP / TLS / connect timeout"]
+    B -->|"Yes"| D["Send SOAP request"]
+    D --> E{"Response received?"}
+    E -->|"No / timeout"| F["Server outcome may be uncertain"]
+    E -->|"SOAP Fault"| G["Analyze fault code/detail"]
+    E -->|"Normal SOAP Body"| H["JAXB unmarshal response"]
+    F --> I{"Is operation safely repeatable?"}
+    I -->|"Yes / policy permits"| J["Retry with backoff and limits"]
+    I -->|"Uncertain"| K["Check status or idempotency key"]
 ```
 
-| Lỗi | Nơi phát sinh | Cách xử lý |
+| Error | Where it occurs | How to handle |
 | --- | --- | --- |
-| Connect timeout | Trước khi kết nối TCP/SSL hoàn tất | Kiểm tra DNS/network; retry theo chính sách nếu an toàn |
-| Read timeout | Sau khi gửi/đang chờ response | Không biết chắc server đã thực thi hay chưa |
-| TLS handshake failure | Trust/cert/protocol | Sửa cấu hình certificate/trust, không retry mù |
-| HTTP 401/403 | Gateway/transport authentication | Kiểm tra credential/quyền |
-| SOAP Fault `Sender/Client` | SOAP message đã bị từ chối hoặc không hợp lệ | Thường cần sửa request/policy |
-| SOAP Fault `Receiver/Server` | Lỗi bên nhận | Phân biệt lỗi tạm thời với lỗi cấu hình trước khi retry |
-| JAXB marshal failure | Client chưa tạo được XML hợp lệ | Sửa model/binding, không thay URI để che lỗi |
-| JAXB unmarshal failure | Client không đọc được response | So WSDL/XSD/client version, không mặc định lỗi network |
+| Connect timeout | Before TCP/SSL connection completes | Check DNS/network; retry per policy if safe |
+| Read timeout | After sending / while awaiting response | Uncertain whether server executed the operation |
+| TLS handshake failure | Trust/cert/protocol | Fix certificate/trust configuration; do not retry blindly |
+| HTTP 401/403 | Gateway/transport authentication | Verify credentials/permissions |
+| SOAP Fault `Sender/Client` | SOAP message was rejected or invalid | Usually requires fixing the request/policy |
+| SOAP Fault `Receiver/Server` | Receiver-side failure | Distinguish transient errors from configuration errors before retrying |
+| JAXB marshal failure | Client could not produce valid XML | Fix model/binding; never switch URIs to mask it |
+| JAXB unmarshal failure | Client could not read response | Check WSDL/XSD/client version; do not assume a network error |
 
-**Không tự động chuyển sang site DR sau mọi timeout.** Với operation thay đổi trạng thái (đặt hàng, thanh toán, hủy đơn), site chính có thể đã xử lý request trước khi client mất kết nối. Nếu gửi lại site khác mà không có idempotency/distributed coordination, có thể tạo giao dịch trùng hoặc trạng thái mâu thuẫn.
+**Do not automatically fail over to a DR site on every timeout.** For state-changing operations (placing an order, payment, cancellation), the primary site may have processed the request before the connection dropped. Resending to another site without idempotency/distributed coordination can cause duplicate transactions or conflicting state.
 
-Thời gian kết nối/đọc được cấu hình trên **message sender/HTTP client** tương thích với Spring-WS và version đang dùng, không phải chỉ thông qua `setDefaultUri`. Tên setter và kiểu tham số (số mili giây, `Duration`, HTTP client riêng) có thể thay đổi theo sender/phiên bản; cần kiểm tra API của implementation thực tế.
+Connect/read timeouts are configured on the **message sender/HTTP client** compatible with your Spring-WS version, not via `setDefaultUri`. Setter names and parameter types (milliseconds, `Duration`, dedicated HTTP client objects) vary by sender and version; check the API of the implementation you use.
 
-## 14. Không có URI mặc định hoặc URI không hợp lệ
+## 14. Missing or invalid default URIs
 
-Có bốn dạng lỗi cấu hình dễ gặp:
+Four common configuration errors:
 
-**1. URI thiếu hoàn toàn.** Client gọi overload không nhận URI, trong khi không có default destination phù hợp. Nên phát hiện khi startup bằng kiểm tra cấu hình; đừng đợi request production đầu tiên thất bại.
+**1. URI completely missing.** The client calls an overload without a URI while no default destination is set. Catch this at startup via configuration validation; do not wait for the first production request to fail.
 
-**2. URI trỏ nhầm URL WSDL.** Ví dụ `.../orders.wsdl` có thể trả XML WSDL khi GET, nhưng POST SOAP tới đó không có nghĩa sẽ được dispatcher xử lý.
+**2. URI points to the WSDL URL by mistake.** For example, `.../orders.wsdl` may return WSDL XML on GET, but POSTing SOAP there does not mean the dispatcher will handle it.
 
-**3. URI không được sender hỗ trợ.** Một template dùng HTTP sender không thể tùy ý gửi tới `jms:`, `file:` hoặc scheme bất kỳ nếu không có transport sender/adapter tương ứng. Với HTTP, thường chọn URI tuyệt đối `https://...`.
+**3. URI uses a scheme unsupported by the sender.** A template using an HTTP sender cannot arbitrarily send to `jms:`, `file:`, or other schemes without a corresponding transport sender/adapter. For HTTP, use an absolute `https://...` URI.
 
-**4. URI hợp lệ về cú pháp nhưng sai đích.** Host/proxy có thể trả HTTP 200 với HTML login page, HTTP 404/405, hoặc SOAP Fault từ một service khác. Cần phân biệt **parse response** và **định tuyến sai**.
+**4. Syntactically valid URI pointing to the wrong target.** A host/proxy may return HTTP 200 with an HTML login page, HTTP 404/405, or a SOAP Fault from a different service. Distinguish **response parsing** from **misrouting**.
 
-### Cần kiểm tra gì ngay khi startup?
+### What to verify at startup?
 
-- Có giá trị destination cho tất cả các route được sử dụng.
-- Scheme, host, port và path phù hợp allowlist/policy.
-- Không có user-info hoặc fragment; tránh query string chứa secret.
-- Những template dành cho đối tác khác nhau có credential/certificate tương ứng.
-- URI của production không lẫn hostname dev/test.
-- Với route có nhiều phiên bản, WSDL/XSD và JAXB model khớp đích đã chọn.
+- Every active route has a non-empty destination.
+- Scheme, host, port, and path conform to allowlists/policies.
+- No user-info or fragments; avoid secrets in query strings.
+- Templates for different partners have their corresponding credentials/certificates.
+- Production URIs do not mix in dev/test hostnames.
+- On multi-version routes, WSDL/XSD and JAXB models match the chosen target.
 
-**Đừng lấy URI từ một SOAP Header như `ReplyTo` rồi gửi request mới đến đó mà không kiểm soát**; nếu dùng giá trị này để tạo outbound request, nó có thể dẫn đến SSRF. Callback bất đồng bộ cần policy riêng về đích và egress.
+**Do not extract a URI from a SOAP Header like `ReplyTo` and fire a new outbound request to it without strict controls**; using unvalidated header values for outbound requests can lead to SSRF. Asynchronous callbacks require dedicated destination and egress policies.
 
-## 15. Cách kiểm thử URI mặc định và URI override
+## 15. How to test the default URI and URI overrides
 
-Kiểm thử phải chứng minh **đích transport thực sự được chọn**, không chỉ kiểm tra business method trả dữ liệu đúng. Với Spring-WS Test, `MockWebServiceServer` có thể gắn vào `WebServiceTemplate` để xác minh outgoing request và trả payload giả lập.
+Tests must prove that **the actual transport destination is selected**, not merely that a business method returns expected data. With Spring-WS Test, `MockWebServiceServer` attaches to `WebServiceTemplate` to verify outgoing requests and return mock payloads.
 
-Một ví dụ minh họa ý tưởng (tùy phiên bản Spring-WS Test có thể cần điều chỉnh matcher/API):
+Illustrative concept example (matchers/APIs may need adjustment for your Spring-WS Test version):
 
 ```java
 import static org.springframework.ws.test.client.RequestMatchers.connectionTo;
@@ -547,7 +547,7 @@ import org.springframework.xml.transform.StringSource;
 import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.test.client.MockWebServiceServer;
 
-// template đã cấu hình JAXB và defaultUri
+// template already configured with JAXB and defaultUri
 MockWebServiceServer server =
         MockWebServiceServer.createServer(template);
 
@@ -567,15 +567,15 @@ server.expect(connectionTo("https://orders-test.partner.example/ws"))
       .andExpect(payload(new StringSource(requestXml)))
       .andRespond(withPayload(new StringSource(responseXml)));
 
-// Lệnh không truyền URI: dùng defaultUri.
+// Call without URI: uses defaultUri.
 template.marshalSendAndReceive(validJaxbRequest);
 
 server.verify();
 ```
 
-`validJaxbRequest` là object JAXB đã được chuẩn bị từ XSD, chưa được định nghĩa trong fragment. Đây là **mẫu kiểm thử**, không phải code độc lập có thể chạy ngay. Cần kiểm tra matcher `connectionTo` và các overload của Spring-WS Test đang dùng, cũng như root QName của generated JAXB class.
+`validJaxbRequest` is a JAXB object prepared from the XSD, not defined in this fragment. This is a **test pattern**, not standalone runnable code. Check `connectionTo` matchers and overloads in your Spring-WS Test version, as well as the root QName of your generated JAXB class.
 
-Với overload URI tường minh, tạo expectation ở đích mới:
+For the explicit URI overload, expect the new destination:
 
 ```java
 server.expect(connectionTo("https://orders-dr.partner.example/ws"))
@@ -589,123 +589,123 @@ template.marshalSendAndReceive(
 server.verify();
 ```
 
-Đây là **ca độc lập** hoặc phải tạo mock server mới/cấu hình expectation phù hợp theo thứ tự nếu chạy cùng test; không reuse server đã verify từ ví dụ trước mà không quản lý expectations. Một test quan trọng nữa là **sau khi gọi override**, lần gọi kế tiếp không truyền URI vẫn phải đi đích mặc định.
+Run this as an **independent test case** or create a fresh mock server / configure expectations in order if within the same test; do not reuse an already verified server from the previous example without managing expectations. Another important test is verifying that **after an override call**, the next call without a URI still goes to the default destination.
 
-### Mock client không đủ để chứng minh TLS và proxy
+### Mock clients are not enough to prove TLS and proxies
 
-`MockWebServiceServer` giúp kiểm tra request URI/payload/action ở cấp client template, nhưng không chạy TLS handshake thật hoặc DNS/proxy của production. Do đó cần thêm **HTTP integration test** tới staging/mock HTTP server có kiểm soát, kiểm tra:
+`MockWebServiceServer` verifies request URI/payload/action at the client template level, but does not run a real TLS handshake or production DNS/proxies. Therefore, add **HTTP integration tests** against a controlled staging or mock HTTP server to verify:
 
-- URL thực tế của request trên wire, method POST và HTTP headers.
-- HTTP authentication và scope credential.
-- Chứng chỉ TLS/mTLS, hostname verification và truststore.
-- SOAPAction, WS-Addressing `To` nếu có.
-- SOAP Fault response, HTTP status và unmarshalling.
-- Timeout, redirect, failover có idempotency.
+- Actual wire request URL, POST method, and HTTP headers.
+- HTTP authentication and credential scoping.
+- TLS/mTLS certificates, hostname verification, and truststores.
+- SOAPAction and WS-Addressing `To` if applicable.
+- SOAP Fault responses, HTTP statuses, and unmarshalling.
+- Timeouts, redirects, and idempotent failover.
 
-Không cho bài kiểm thử chạy tự động vô tình gửi lệnh thay đổi dữ liệu tới production endpoint; dùng môi trường test có isolation và dữ liệu kiểm soát.
+Ensure automated tests never accidentally send state-changing commands to production endpoints; use isolated test environments and controlled test data.
 
-## 16. Ma trận kiểm thử lựa chọn destination
+## 16. Destination-selection testing matrix
 
-| Ca | Tình huống | Kết quả kỳ vọng |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| U01 | `defaultUri` hợp lệ, gọi không truyền URI | Request đến đúng URI mặc định |
-| U02 | Có `defaultUri`, gọi overload nhận URI khác | Request chỉ đi URI truyền tường minh |
-| U03 | Sau U02, gọi lại không truyền URI | Quay về đúng URI mặc định, không bị mutate |
-| U04 | Hai request đồng thời tới hai URI khác nhau | Không xảy ra cross-route do shared `setDefaultUri` |
-| U05 | Không có đích mặc định nhưng dùng overload không URI | Báo lỗi cấu hình/gửi phù hợp, không gọi đích tùy ý |
-| U06 | URI mặc định là URL `.wsdl` | Test phát hiện sai địa chỉ POST SOAP |
-| U07 | URI cú pháp sai hoặc thiếu scheme/host | Bị từ chối trước khi gửi theo validation policy |
-| U08 | URI dùng scheme không được sender hỗ trợ | Không cố gửi qua transport sai |
-| U09 | Registry không có destination cho route | Fail closed, không fallback sang một tenant khác |
-| U10 | Raw URL từ client được truyền vào mà không allowlist | Security test phải phát hiện và chặn |
-| U11 | Endpoint cùng contract ở site primary và DR | Cùng JAXB QName, SOAPAction, WSDL binding được hiểu |
-| U12 | Site DR triển khai schema cũ | Contract test từ chối trước khi bật failover |
-| U13 | SOAPAction đúng URI nhưng sai operation | Server không xử lý như request hợp lệ |
-| U14 | Override URI nhưng WS-Addressing `wsa:To` vẫn trỏ site cũ | Test phát hiện mismatch nếu profile yêu cầu |
-| U15 | HTTPS hostname không khớp certificate | TLS validation thất bại an toàn |
-| U16 | Chuyển sang partner khác cần client cert khác | Client dùng đúng cấu hình credential theo đích |
-| U17 | HTTP 401 do gateway | Phân loại transport/auth, không nhầm SOAP Fault |
-| U18 | SOAP Fault `Sender/Client` ở URI override | Client đọc đúng fault code/detail |
-| U19 | SOAP Fault `Receiver/Server` do upstream unavailable | Retry theo policy, không vô hạn |
-| U20 | Read timeout khi gọi operation tạo giao dịch | Không retry/failover mù; dùng idempotency/status lookup |
-| U21 | Response có QName/schema không khớp JAXB | Unmarshal/validation báo lỗi, không đổi URI để che lỗi |
-| U22 | SOAP 1.1/1.2 khác Content-Type/Envelope | Message factory đúng phiên bản theo contract |
-| U23 | Reverse proxy trả WSDL có nội bộ hostname | Dùng/công bố URI public được đối tác xác minh |
-| U24 | API gateway redirect tới host không allowlist | Không gửi token/credential đến đích ngoài policy |
-| U25 | Tenant A cố chọn URI của tenant B | Authorization/registry chặn trước khi gửi |
-| U26 | URI đích chứa user-info/query có secret | Startup validation từ chối theo policy |
-| U27 | Client Java và .NET gọi cùng WSDL | Payload, action và endpoint interoperable |
-| U28 | Production config vô tình trỏ staging | Kiểm tra triển khai cảnh báo/từ chối trước publish |
-| U29 | Concurrent load qua nhiều route | Theo dõi latency, pool, timeout và không lẫn credential |
-| U30 | Mock test PASS, staging có TLS failure | Integration test phân biệt transport thật với logic template |
+| U01 | Valid `defaultUri`, call without URI | Request goes to exact default URI |
+| U02 | `defaultUri` set, call overload with another URI | Request goes only to explicit URI |
+| U03 | After U02, call again without URI | Reverts cleanly to default URI, no mutation |
+| U04 | Two concurrent requests to two different URIs | No cross-routing from shared `setDefaultUri` |
+| U05 | No default destination, overload without URI called | Fails cleanly at config/send stage, no arbitrary target |
+| U06 | Default URI is a `.wsdl` URL | Test catches invalid SOAP POST address |
+| U07 | Malformed URI or missing scheme/host | Rejected prior to sending per validation policy |
+| U08 | URI uses scheme unsupported by sender | Never attempts wrong transport |
+| U09 | Registry has no destination for route | Fails closed, never falls back to another tenant |
+| U10 | Raw URL from client passed without allowlist | Security test detects and blocks it |
+| U11 | Same contract on primary and DR endpoints | Same JAXB QName, SOAPAction, WSDL binding understood |
+| U12 | DR site runs older schema | Contract test rejects before enabling failover |
+| U13 | Correct URI but wrong operation SOAPAction | Server rejects or refuses to process as valid |
+| U14 | URI overridden but WS-Addressing `wsa:To` points to old site | Test catches mismatch when profile requires consistency |
+| U15 | HTTPS hostname mismatches certificate | TLS validation fails securely |
+| U16 | Switching to another partner requiring different client cert | Client uses correct credential config per destination |
+| U17 | HTTP 401 from gateway | Classified as transport/auth, not SOAP Fault |
+| U18 | SOAP Fault `Sender/Client` at override URI | Client extracts fault code/detail properly |
+| U19 | SOAP Fault `Receiver/Server` due to upstream unavailable | Retries per policy, never unbounded |
+| U20 | Read timeout on state-creating operation | No blind retry/failover; uses idempotency/status lookup |
+| U21 | Response QName/schema mismatches JAXB | Unmarshal/validation fails; never switch URI to hide it |
+| U22 | SOAP 1.1/1.2 Content-Type/Envelope difference | Message factory matches contract version |
+| U23 | Reverse proxy returns WSDL with internal hostname | Uses/publishes partner-verified public URI |
+| U24 | API gateway redirects to non-allowlisted host | Does not forward tokens/credentials outside policy |
+| U25 | Tenant A attempts to pick Tenant B's URI | Authorization/registry blocks before sending |
+| U26 | Target URI contains user-info or secret in query | Startup validation rejects per policy |
+| U27 | Java and .NET clients call the same WSDL | Payloads, actions, and endpoints are interoperable |
+| U28 | Production config accidentally points to staging | Deployment check warns/blocks prior to publish |
+| U29 | Concurrent load across multiple routes | Monitors latency, pool, timeouts without credential leaks |
+| U30 | Mock tests PASS, staging hits TLS failure | Integration test separates real transport from template logic |
 
-**Tối thiểu**, một bài kiểm thử API cần assert đúng URI gửi đi, action/QName và message outcome, không chỉ xác nhận `marshalSendAndReceive` trả một object. Với client nhiều tenant, cần assert **đích được ủy quyền** chứ không chỉ chuỗi URL có trong allowlist.
+**At a minimum**, an API test should assert the outgoing URI, action/QName, and message outcome—not merely that `marshalSendAndReceive` returned an object. For multi-tenant clients, assert **destination authorization**, not just URL presence in an allowlist.
 
-## 17. Chẩn đoán các lỗi "đã cấu hình URI mà vẫn không gọi được"
+## 17. Diagnosing "URI is configured yet calls still fail"
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Troubleshooting step |
 | --- | --- | --- |
-| Client báo không có destination | Chưa gọi `setDefaultUri`, sai bean/template | Kiểm tra wiring và overload thực tế |
-| Gửi sai host dù đã set default | Lời gọi truyền explicit URI khác | Ghi nhận effective URI ở transport/test |
-| Nhiều request đi nhầm môi trường | Mutate `setDefaultUri` trên singleton | Chuyển sang overload URI hoặc template per-target |
-| HTTP 404/405 | Sai context path/servlet URL hoặc POST vào WSDL URL | Đối chiếu `soap:address` và method |
-| HTTP 200 nhưng JAXB unmarshal hỏng | Nhận HTML login hoặc XML của service khác | Kiểm tra Content-Type, Envelope, QName response |
-| `SSLHandshakeException` | Certificate/truststore/TLS version | Sửa trust chain/mTLS, không tắt kiểm tra chứng chỉ |
-| Hostname mismatch | URI đang gọi không khớp certificate SAN | Dùng endpoint/certificate đúng |
-| Connect timeout | DNS/port/network/proxy | Kiểm tra từ môi trường chạy thực tế |
-| Read timeout | Upstream chậm hoặc đã xử lý nhưng chưa trả | Kiểm tra idempotency/status trước retry |
-| SOAP Fault `Client/Sender` | Request/schema/action/security sai | Sửa contract/policy, không chỉ đổi URL |
-| SOAP Fault `Server/Receiver` | Lỗi upstream/ứng dụng đối tác | Điều tra correlation ID, retry có giới hạn |
-| Không gửi SOAPAction đúng | Callback không được truyền hoặc action sai | So WSDL binding và header được gửi |
-| Response QName sai sau chuyển site | Site dùng contract version khác | Không failover tới site chưa tương thích |
-| Chỉ fail khi qua gateway | Rewrite path/proxy auth/redirect | Kiểm tra URL public và đường đi HTTP |
-| Lỗi chỉ khi chạy song song | Shared mutable config/credential context | Dùng immutable routing và per-target security |
+| Client reports no destination | `setDefaultUri` never called, wrong bean/template | Check wiring and actual overload invoked |
+| Sends to wrong host despite default set | Call passes explicit different URI | Inspect effective URI at transport/test layer |
+| Requests randomly hit wrong environment | Mutating `setDefaultUri` on singleton | Switch to URI overload or per-target templates |
+| HTTP 404/405 | Wrong context path/servlet URL or POSTing to WSDL URL | Compare `soap:address` and HTTP method |
+| HTTP 200 yet JAXB unmarshal breaks | Received HTML login page or another service's XML | Check Content-Type, Envelope, and response QName |
+| `SSLHandshakeException` | Certificate/truststore/TLS version | Fix trust chain/mTLS; never disable certificate checks |
+| Hostname mismatch | Target URI doesn't match certificate SAN | Use matching endpoint/certificate |
+| Connect timeout | DNS/port/network/proxy | Test connectivity from actual runtime environment |
+| Read timeout | Slow upstream or processed without reply | Check idempotency/status before retrying |
+| SOAP Fault `Client/Sender` | Invalid request/schema/action/security | Fix contract/policy, not just URL |
+| SOAP Fault `Server/Receiver` | Partner upstream/application error | Correlate via ID; bounded retry if safe |
+| Missing/wrong SOAPAction | Callback omitted or wrong action | Compare WSDL binding and sent headers |
+| Wrong response QName after site switch | Site runs different contract version | Do not fail over to incompatible site |
+| Fails only through gateway | Path rewrite/proxy auth/redirect | Check public URL and full HTTP hop chain |
+| Fails only under concurrency | Shared mutable config/credential context | Use immutable routing and per-target security |
 
-### Trình tự điều tra gợi ý
+### Suggested investigation order
 
-1. Kiểm tra caller thực sự dùng **overload nào**: có truyền URI hay không?
-2. Xác minh `defaultUri` được set trên **đúng instance `WebServiceTemplate`** và không bị code khác thay đổi khi runtime.
-3. Ghi **effective destination** dưới dạng metadata đã lọc; không log URL chứa credential hoặc toàn SOAP Body.
-4. So URI với `soap:address` trong WSDL công bố và route của gateway.
-5. Kiểm tra transport: DNS, TLS, certificate, proxy và HTTP status.
-6. Kiểm tra SOAP-specific: Content-Type/Envelope, SOAPAction, QName, WS-Security và Fault.
-7. Kiểm tra generated JAXB classes, XSD version, response unmarshaller khi kết nối đã thành công.
-8. Bổ sung regression test: default, override, concurrent và failover.
+1. Check **which overload** the caller actually invokes: does it pass a URI or not?
+2. Verify `defaultUri` is set on the **exact `WebServiceTemplate` instance** and never mutated at runtime.
+3. Log the **effective destination** as sanitized metadata; never log URLs containing credentials or full SOAP Bodies.
+4. Compare the URI against `soap:address` in the published WSDL and gateway routes.
+5. Check transport: DNS, TLS, certificates, proxy, and HTTP status.
+6. Check SOAP specifics: Content-Type/Envelope, SOAPAction, QName, WS-Security, and Faults.
+7. Check generated JAXB classes, XSD version, and response unmarshaller once connectivity succeeds.
+8. Add regression tests: default, override, concurrent, and failover cases.
 
-## 18. Bài tập: sai route do thay `defaultUri` trong đa luồng
+## 18. Exercise: misrouting caused by mutating `defaultUri` across threads
 
-**Bối cảnh:** Một ứng dụng Spring Boot có bean singleton `WebServiceTemplate` với `defaultUri=https://orders-a.example/ws`. Mỗi HTTP request đầu vào chỉ định tenant, code thay `template.setDefaultUri(...)` theo tenant rồi gọi `marshalSendAndReceive(request)`. Dưới tải đồng thời, một số lệnh thuộc tenant A được gửi tới endpoint tenant B.
+**Context:** A Spring Boot application has a singleton `WebServiceTemplate` bean with `defaultUri=https://orders-a.example/ws`. Each incoming HTTP request specifies a tenant; the code calls `template.setDefaultUri(...)` for that tenant and then `marshalSendAndReceive(request)`. Under concurrent load, some commands for tenant A get sent to tenant B's endpoint.
 
-**Yêu cầu:** tìm nguyên nhân, viết hướng sửa và bộ test tối thiểu.
+**Task:** Identify the root cause, design the fix, and define a minimal test suite.
 
-**Phân tích:**
+**Analysis:**
 
-1. `setDefaultUri` thay đổi **trạng thái chung** của template. Hai thread có thể xen kẽ thay URI giữa bước cấu hình và gửi request.
-2. Cách sửa căn bản là **không mutate template trên mỗi request**. Lấy URI qua registry đáng tin và gọi `marshalSendAndReceive(uri, request, callback)`.
-3. Nếu mỗi tenant dùng truststore/chứng chỉ hoặc WS-Security khác, tạo gateway/template **theo đối tác hoặc policy** thay vì chỉ override URI trong một template dùng chung.
-4. Kiểm tra principal có quyền thao tác trên tenant đã yêu cầu, và đảm bảo registry không cho caller chọn hostname tùy ý.
-5. Test song song nhiều request A/B và assert URI đích đúng; test lần gọi override không thay default; test SOAPAction/QName và credential không bị trộn.
-6. Với operation thay đổi trạng thái, kiểm tra idempotency và trạng thái giao dịch trước khi thử route dự phòng.
+1. `setDefaultUri` mutates **shared state** on the template. Two threads can interleave and overwrite the URI between configuration and sending.
+2. The fundamental fix is to **never mutate the template per request**. Resolve the URI from a trusted registry and call `marshalSendAndReceive(uri, request, callback)`.
+3. If tenants require different truststores/certificates or WS-Security, create dedicated gateways/templates **per partner or policy** rather than just overriding the URI on a single shared template.
+4. Authorize that the principal is allowed to act on the requested tenant, and ensure the registry never lets callers specify arbitrary hostnames.
+5. Test concurrent A/B requests and assert target URIs; test that override calls do not alter the default; test that SOAPAction/QName and credentials never mix.
+6. For state-changing operations, verify idempotency and transaction status before retrying an alternate route.
 
-**Điểm học tập:** Lỗi route sai không nhất thiết là bug SOAP protocol. Nó có thể là **race condition ở lớp cấu hình client**, gây hậu quả bảo mật nghiêm trọng khi người gọi thuộc nhiều tenant.
+**Key takeaway:** Misrouting is not always a SOAP protocol bug. It can be a **race condition in the client configuration layer**, causing severe security consequences in multi-tenant systems.
 
-## 19. Checklist triển khai Spring-WS client có lựa chọn URI
+## 19. Checklist for implementing a Spring-WS client with URI selection
 
-1. **Phân biệt SOAP endpoint POST và WSDL/XSD GET**, dùng đúng địa chỉ được đối tác công bố/xác nhận.
-2. **Hiểu `setDefaultUri`** là cấu hình mặc định của template, không phải QName, action hoặc WSDL resolver.
-3. **Biết overload nào có URI cụ thể** và khi nào lời gọi sử dụng default URI.
-4. **Không gọi `setDefaultUri` theo request trên bean dùng chung**; dùng overload `marshalSendAndReceive(uri, ...)`.
-5. **Marshaller/unmarshaller JAXB đúng XSD/WSDL**, xử lý `JAXBElement` khi generated model yêu cầu.
-6. **URI được chọn từ registry đáng tin cậy**, không từ raw URL, SOAP Header hoặc user input chưa kiểm soát.
-7. **Kiểm tra quyền trên tenant/region/operation**, không coi một route tồn tại là quyền được gửi dữ liệu.
-8. **Đồng bộ SOAPAction/QName/WS-Addressing** với endpoint được chọn; chọn URI không tự thay chúng.
-9. **TLS, mTLS, truststore, credential, WS-Security** đúng theo đối tác và destination thực tế.
-10. **Phân biệt lỗi transport, SOAP Fault, JAXB/OXM và contract mismatch** trong xử lý ngoại lệ.
-11. **Timeout và retry được cấu hình ở message sender/client policy**, không suy từ URI hoặc faultcode.
-12. **Không failover mù quáng operation thay đổi trạng thái**; cần idempotency/status reconciliation.
-13. **Có test URI default và explicit**, gồm test sau override, đa luồng, route trái quyền và endpoint sai version.
-14. **Có integration test qua gateway/proxy/TLS**, không chỉ mock template.
-15. **Không log secret, token, SOAP Body nhạy cảm hoặc URL chứa credential**, bảo vệ correlation metadata.
-16. **Tái kiểm tra khi nâng cấp Spring-WS/JAXB và thay endpoint**, đặc biệt message sender, HTTP client và SOAP binding version.
+1. **Distinguish SOAP POST endpoints from WSDL/XSD GET URLs**, using the address published/confirmed by the partner.
+2. **Understand `setDefaultUri`** as the template's default destination—not a QName, action, or WSDL resolver.
+3. **Know which overloads take an explicit URI** and when calls fall back to the default URI.
+4. **Never call `setDefaultUri` per request on a shared bean**; use the `marshalSendAndReceive(uri, ...)` overload.
+5. **Align the JAXB marshaller/unmarshaller with XSD/WSDL**, handling `JAXBElement` when the generated model requires it.
+6. **Select URIs from a trusted registry**, never from raw URLs, SOAP Headers, or unvalidated user input.
+7. **Enforce tenant/region/operation authorization**; the mere existence of a route does not grant permission to send data.
+8. **Keep SOAPAction/QName/WS-Addressing synchronized** with the selected endpoint; changing the URI does not update them automatically.
+9. **Align TLS, mTLS, truststores, credentials, and WS-Security** with each real partner and destination.
+10. **Separate transport errors, SOAP Faults, JAXB/OXM errors, and contract mismatches** in exception handling.
+11. **Configure timeouts and retries on the message sender/client policy**, never inferring them from URIs or fault codes.
+12. **Never blindly fail over state-changing operations**; require idempotency and status reconciliation.
+13. **Test both default and explicit URIs**, including post-override calls, concurrency, unauthorized routes, and version mismatches.
+14. **Include integration tests through gateways/proxies/TLS**, not just template mocks.
+15. **Never log secrets, tokens, sensitive SOAP Bodies, or URLs with credentials**; protect correlation metadata.
+16. **Re-verify when upgrading Spring-WS/JAXB or changing endpoints**, especially message senders, HTTP clients, and SOAP binding versions.
 
-**Kết luận:** `WebServiceTemplate#setDefaultUri` phù hợp khi phần lớn SOAP request đi tới một đích ổn định, còn overload nhận URI cho phép chọn **destination riêng theo lời gọi mà không thay cấu hình dùng chung**. Nhưng lựa chọn đích chỉ giải quyết câu hỏi *gửi đến đâu*; contract-first còn cần đúng JAXB/XSD/WSDL, SOAPAction, WS-Addressing, chứng chỉ, WS-Security và Fault handling. Với hệ thống nhiều môi trường, khu vực hay tenant, hãy dùng **registry đích được kiểm soát, cấu hình bảo mật đúng theo endpoint, test default/override và chính sách retry có idempotency** để tránh gửi sai dữ liệu và bảo đảm tích hợp doanh nghiệp ổn định.
+**Conclusion:** `WebServiceTemplate#setDefaultUri` fits well when most SOAP requests target one stable destination, while the URI-parameterized overload lets you pick **a per-call destination without mutating shared configuration**. Yet destination selection only answers *where to send*; contract-first integration still requires matching JAXB/XSD/WSDL, SOAPAction, WS-Addressing, certificates, WS-Security, and Fault handling. For systems spanning multiple environments, regions, or tenants, combine a **controlled destination registry, endpoint-specific security configuration, default/override tests, and idempotent retry policies** to prevent misrouted data and ensure reliable enterprise integration.

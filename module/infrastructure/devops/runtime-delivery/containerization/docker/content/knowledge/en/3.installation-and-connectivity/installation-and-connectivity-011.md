@@ -1,77 +1,77 @@
-# Phân biệt cấu hình CLI, cấu hình daemon và cấu hình ứng dụng
+# Distinguishing CLI Configuration, Daemon Configuration, and Application Configuration
 
-## 1. Vì sao cần tách ba lớp cấu hình?
+## 1. Why Separate the Three Configuration Layers?
 
-Lệnh `docker run -e APP_MODE=staging nginx:alpine` được gõ trong terminal nhưng giá trị `APP_MODE` không phải cấu hình của chương trình Docker CLI. CLI chỉ là nơi nhận lệnh và gửi yêu cầu; Docker daemon quản lý Engine; container nhận biến môi trường; còn ứng dụng bên trong container quyết định cách sử dụng giá trị này.
+`docker run -e APP_MODE=staging nginx:alpine` is typed in a terminal, yet `APP_MODE` is not a setting of the Docker CLI program. The CLI simply accepts commands and dispatches requests; the Docker daemon manages the Engine; the container receives environment variables; and the application inside the container decides how to use that value.
 
-Nhầm các lớp cấu hình là nguyên nhân phổ biến của những tình huống: đổi Docker context nhưng ứng dụng vẫn kết nối sai database; chỉnh `daemon.json` rồi chờ container cũ nhận biến môi trường mới; sửa `.env` nhưng tiến trình vẫn chạy với cấu hình được chốt từ lần tạo container trước; hoặc đặt proxy trong container rồi thắc mắc vì sao Engine không kéo được image.
+Confusing configuration layers causes many common pitfalls: switching Docker contexts yet wondering why the app still connects to the wrong database; editing `daemon.json` and expecting existing containers to pick up new env vars; changing `.env` while a running process keeps configuration locked in when its container was created; or setting proxy variables inside a container and wondering why the Engine fails to pull images.
 
-Trong chương **Cài đặt và kết nối** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, bài học này cung cấp nền tảng để vận hành Docker Engine, image, container, network, volume, Dockerfile, BuildKit và Compose, đồng thời hỗ trợ tối ưu tài nguyên, bảo mật chuỗi cung ứng và xử lý sự cố triển khai.
+In the **Installation and Connectivity** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, this lesson builds the foundation for operating Docker Engine, images, containers, networks, volumes, Dockerfiles, BuildKit, and Compose, while supporting resource optimization, supply chain security, and deployment troubleshooting.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định **ai đọc**, **đọc ở đâu**, **áp dụng cho phạm vi nào** và **có hiệu lực lúc nào** đối với một thiết lập Docker.
-- Phân biệt `~/.docker/config.json` và Docker context với `daemon.json`, `compose.yaml`, Dockerfile và tệp cấu hình ứng dụng.
-- Sử dụng lệnh kiểm tra CLI, Engine và container để xác định chính xác tầng gặp lỗi.
-- Giải thích sự khác nhau giữa biến môi trường của tiến trình CLI, daemon và ứng dụng.
-- Chọn cách thay đổi cấu hình an toàn, tái lập được giữa môi trường phát triển, kiểm thử và sản xuất.
+- Identify **who reads**, **where it is read from**, **what scope it applies to**, and **when it takes effect** for any Docker setting.
+- Distinguish `~/.docker/config.json` and Docker contexts from `daemon.json`, `compose.yaml`, Dockerfiles, and application config files.
+- Use inspection commands for CLI, Engine, and containers to pinpoint the exact layer experiencing an issue.
+- Explain the difference between environment variables for the CLI process, the daemon, and the application.
+- Apply configuration changes safely and reproducibly across development, testing, and production.
 
-## 2. Mô hình ba tầng
+## 2. The Three-Layer Model
 
 ```mermaid
 flowchart TB
-    U["Người dùng hoặc CI"] --> CLI["Docker CLI / plugin"]
+    U["User or CI"] --> CLI["Docker CLI / plugins"]
     CLICFG["CLI: flags, context, DOCKER_HOST, DOCKER_CONFIG, config.json"] --> CLI
     CLI -->|"Docker Engine API"| D["Docker daemon (dockerd)"]
     DCFG["Daemon: daemon.json, service flags, daemon environment"] --> D
-    D -->|"Tạo / quản lý"| C["Container và runtime config"]
+    D -->|"Creates / manages"| C["Container and runtime config"]
     APP["Dockerfile ENV, -e, --env-file, Compose, app config, secrets"] --> C
-    C --> PROC["Tiến trình ứng dụng"]
-    D --> R["Network / volume / logging / image management"]
+    C --> PROC["Application process"]
+    D --> R["Networks / volumes / logging / image management"]
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Tiêu chí | Cấu hình CLI | Cấu hình daemon | Cấu hình ứng dụng/container |
+| Criterion | CLI configuration | Daemon configuration | Application / container configuration |
 | --- | --- | --- | --- |
-| Ai đọc? | Tiến trình `docker` hoặc plugin CLI | Tiến trình `dockerd` ở Engine server | Runtime khi tạo container và/hoặc tiến trình ứng dụng |
-| Nhằm mục đích gì? | Chọn endpoint, context, xác thực client, định dạng hiển thị | Quy tắc mặc định và chính sách vận hành Engine | Khởi chạy workload, biến môi trường, file, network/mount, tham số chương trình |
-| Ở đâu? | Máy chạy CLI, hồ sơ người dùng hoặc phiên shell | Máy chạy daemon/Engine | Tệp triển khai, image và cấu hình container/ứng dụng |
-| Ví dụ | `docker --context staging ps`, `DOCKER_HOST` | `/etc/docker/daemon.json`, cấu hình systemd của Docker | `docker run -e`, `compose.yaml`, `ENV`, file `config.yaml` |
-| Kiểm tra | `docker context show`, `docker context ls` | `docker info`, trạng thái/log dịch vụ | `docker inspect`, `docker compose config`, log và hành vi ứng dụng |
-| Khi nào đổi có hiệu lực? | Thường ở các lệnh CLI kế tiếp | Sau khi daemon nhận cấu hình, có thể cần reload/restart | Thường khi tạo lại container hoặc khi ứng dụng đọc/reload cấu hình |
+| Who reads it? | `docker` process or CLI plugins | `dockerd` process on the Engine server | Runtime on container creation and/or application process |
+| Purpose? | Choose endpoint, context, client auth, output formatting | Engine defaults and operational policies | Workload launch, env vars, files, networks/mounts, program arguments |
+| Where is it located? | Machine running CLI, user profile, or shell session | Machine running the daemon/Engine | Deployment files, images, and container/app configs |
+| Examples | `docker --context staging ps`, `DOCKER_HOST` | `/etc/docker/daemon.json`, Docker systemd config | `docker run -e`, `compose.yaml`, `ENV`, `config.yaml` file |
+| How to check | `docker context show`, `docker context ls` | `docker info`, service status/logs | `docker inspect`, `docker compose config`, app logs and behavior |
+| When do changes apply? | Usually on subsequent CLI commands | Once daemon loads config (may need reload/restart) | Usually when recreating containers or when the app reads/reloads config |
 
-**Một lệnh CLI có thể chứa tham số thuộc tầng khác.** `docker run --memory 512m -e APP_MODE=prod ...` là CLI chuyển thông số giới hạn tài nguyên và biến môi trường vào yêu cầu tạo container. Nó không sửa file cấu hình CLI hoặc thay đổi mặc định toàn cục của daemon.
+**One CLI command can carry arguments belonging to a different layer.** In `docker run --memory 512m -e APP_MODE=prod ...`, the CLI forwards resource limits and environment variables into a container-creation request. It does not edit CLI config files or change daemon-wide defaults.
 
-**Một máy CLI có thể điều khiển nhiều Engine**, kể cả Engine từ xa. Khi dùng Docker Desktop, Engine chạy trong môi trường do Desktop quản lý; đường dẫn cấu hình daemon Linux không nhất thiết nằm trên hệ điều hành host đang chạy terminal.
+**One CLI machine can control multiple Engines**, including remote Engines. With Docker Desktop, the Engine runs inside a Desktop-managed environment; Linux daemon config paths do not necessarily sit on the host OS running your terminal.
 
-## 3. Cấu hình Docker CLI
+## 3. Docker CLI Configuration
 
-### 3.1 CLI là chương trình phía client
+### 3.1 CLI Is a Client Program
 
-Docker CLI nhận lệnh, chọn endpoint và gọi Docker Engine API. Nó không trực tiếp làm nhiệm vụ chạy container hoặc quản lý các file dữ liệu của daemon. Hai lệnh sau trả lời những câu hỏi khác nhau:
+The Docker CLI parses commands, picks an endpoint, and calls the Docker Engine API. It does not run containers directly or manage daemon storage files. These two commands answer different questions:
 
 ```bash
 docker --version
 docker version
 ```
 
-`docker --version` xác nhận CLI có mặt và cho biết phiên bản **client** ngay cả khi không kết nối được daemon. `docker version` có thể cho biết cả **Client** và **Server** khi giao tiếp với Engine thành công. Có phần Client nhưng không có Server là dấu hiệu cần xem kết nối, quyền truy cập hoặc trạng thái daemon.
+`docker --version` confirms the CLI is present and prints the **client** version even without a reachable daemon. `docker version` reports both **Client** and **Server** when communication with the Engine succeeds. Seeing Client without Server means you must check connectivity, access permissions, or daemon status.
 
-### 3.2 Nguồn cấu hình CLI
+### 3.2 Sources of CLI Configuration
 
-| Nguồn | Ví dụ | Tác động |
+| Source | Examples | Effect |
 | --- | --- | --- |
-| Tùy chọn dòng lệnh | `docker --context staging ps` | Chọn Engine cho lệnh cụ thể |
-| Biến môi trường CLI | `DOCKER_HOST`, `DOCKER_CONTEXT` | Chọn endpoint hoặc context khi chạy lệnh |
-| Biến/chỉ định thư mục cấu hình | `DOCKER_CONFIG` hoặc `docker --config ...` | Chọn nơi CLI đọc cấu hình của người dùng |
-| Docker context | `default`, `desktop-linux` hoặc context tự tạo | Gom thông tin endpoint/cách kết nối tới Engine |
-| Tệp cấu hình client | `~/.docker/config.json` | Tùy biến hành vi CLI, thông tin credential helper, định dạng đầu ra |
-| Plugin CLI | `docker compose`, `docker buildx` | Có thêm tệp dự án và cấu hình riêng theo plugin/builder |
+| Command-line flags | `docker --context staging ps` | Selects Engine for that specific command |
+| CLI environment variables | `DOCKER_HOST`, `DOCKER_CONTEXT` | Selects endpoint or context when running commands |
+| Config directory var/flag | `DOCKER_CONFIG` or `docker --config ...` | Selects where the CLI reads user configuration |
+| Docker context | `default`, `desktop-linux`, or custom contexts | Bundles endpoint and connection settings to an Engine |
+| Client config file | `~/.docker/config.json` | Customizes CLI behavior, credential helpers, output formats |
+| CLI plugins | `docker compose`, `docker buildx` | Have additional project files and plugin/builder configs |
 
-Trên Windows, vị trí mặc định thường tương ứng `%USERPROFILE%\.docker\config.json`. Trên Linux và macOS, vị trí mặc định thường là `~/.docker/config.json`. Nội dung context có thể được lưu trong cấu trúc riêng dưới thư mục Docker config; không giả định tất cả thông tin nằm trong một JSON duy nhất.
+On Windows, the default location corresponds to `%USERPROFILE%\.docker\config.json`. On Linux and macOS, it is typically `~/.docker/config.json`. Context definitions live in separate subdirectories under the Docker config folder; do not assume all settings reside in a single JSON file.
 
-Ví dụ **một khóa** trong cấu hình client dùng để đổi cách in danh sách container:
+Example of **a single key** in client config to customize container listing format:
 
 ```json
 {
@@ -79,9 +79,9 @@ Ví dụ **một khóa** trong cấu hình client dùng để đổi cách in da
 }
 ```
 
-Ví dụ minh họa `config.json` không phải toàn bộ nội dung cần ghi đè: khi có cấu hình thực tế, phải giữ các khóa đang sử dụng khác, đặc biệt phần credential helper và context. `psFormat` là tùy chọn phía CLI, không thay đổi hành vi lưu trữ container của Engine.
+This `config.json` snippet illustrates syntax and must not overwrite your real config: keep existing keys intact, especially credential helpers and context data. `psFormat` is a CLI-side display setting and does not alter how the Engine stores containers.
 
-### 3.3 Kiểm tra Docker context
+### 3.3 Checking Docker Context
 
 ```bash
 docker context ls
@@ -89,42 +89,42 @@ docker context show
 docker context inspect default
 ```
 
-- `docker context ls` hiển thị các context và đánh dấu context đang được chọn.
-- `docker context show` in tên context hiện tại.
-- `docker context inspect default` mô tả context tên `default`; thay bằng tên khác khi cần kiểm tra endpoint đích khác. Đầu ra có thể chứa thông tin kết nối cần giới hạn người xem.
+- `docker context ls` lists contexts and marks the active one.
+- `docker context show` prints the active context name.
+- `docker context inspect default` describes the `default` context; substitute another name to inspect a different target endpoint. Output may contain connection details that should not be shared publicly.
 
-Ví dụ, nếu đã được cấp context `staging`:
+For example, if provisioned with a `staging` context:
 
 ```bash
 docker --context staging ps
 ```
 
-Lệnh gửi yêu cầu tới **Engine mà context staging trỏ đến**. Nó không đổi `APP_MODE` và không khiến ứng dụng tự dùng cơ sở dữ liệu staging. Các biến `DOCKER_HOST`, `DOCKER_CONTEXT` và cờ CLI có thể ảnh hưởng endpoint được chọn; nên tránh thiết lập mâu thuẫn và kiểm tra đầu ra trước khi chạy lệnh thay đổi tài nguyên. Không kết hợp `--host` với `--context` cho cùng một lệnh.
+This sends requests to the **Engine targeted by the staging context**. It does not alter `APP_MODE` or make an app automatically connect to a staging database. `DOCKER_HOST`, `DOCKER_CONTEXT`, and CLI flags all influence endpoint selection; avoid conflicting overrides and verify output before running mutating commands. Do not combine `--host` and `--context` in the same command.
 
-### 3.4 Registry credentials không đồng nghĩa quyền vào daemon
+### 3.4 Registry Credentials Are Not Daemon Access Rights
 
-`docker login` liên quan tới việc xác thực với **container registry**. CLI có thể dùng credential helper/store để lưu bí mật riêng. Nếu không dùng cơ chế lưu phù hợp, một phần thông tin xác thực có thể nằm trong `config.json` ở dạng mã hóa đảo ngược được, không phải lưu trữ bí mật an toàn độc lập.
+`docker login` authenticates against a **container registry**. The CLI can use a credential helper/store to save secrets securely. Without a proper credential helper, some credentials may reside in `config.json` in reversibly encoded form rather than secure standalone storage.
 
-Đăng nhập registry thành công không chứng minh daemon đã kết nối được; ngược lại, `docker ps` thành công không có nghĩa bạn được phép kéo mọi image private. Cần phân biệt **tài khoản chạy CLI**, **quyền truy cập Docker API** và **tài khoản registry**.
+Logging in to a registry does not prove the daemon is reachable; conversely, `docker ps` working does not mean you have permission to pull every private image. Separate **the CLI user**, **Docker API access rights**, and **registry accounts**.
 
-## 4. Cấu hình Docker daemon
+## 4. Docker Daemon Configuration
 
-### 4.1 Daemon nhận cấu hình ở đâu?
+### 4.1 Where Does the Daemon Read Configuration?
 
-`dockerd` là tiến trình dịch vụ phía **Engine server**. Nó thường nhận cấu hình từ tệp JSON, cờ khởi động dịch vụ và biến môi trường của tiến trình daemon.
+`dockerd` is the **Engine server** service process. It typically reads settings from a JSON config file, service startup flags, and daemon process environment variables.
 
-| Môi trường | Vị trí/cách cấu hình phổ biến |
+| Environment | Common config location / mechanism |
 | --- | --- |
-| Linux Engine rootful | `/etc/docker/daemon.json` |
-| Linux rootless | Thường là `~/.config/docker/daemon.json` của tài khoản chạy daemon, phụ thuộc `XDG_CONFIG_HOME` nếu có |
-| Windows Server Docker Engine | Thường là `C:\ProgramData\docker\config\daemon.json` |
-| Docker Desktop | Cài đặt Engine thông qua giao diện Desktop và cơ chế do Desktop quản lý, tùy phiên bản |
+| Rootful Linux Engine | `/etc/docker/daemon.json` |
+| Rootless Linux Engine | Usually `~/.config/docker/daemon.json` under the daemon account, honoring `XDG_CONFIG_HOME` if set |
+| Windows Server Docker Engine | Usually `C:\ProgramData\docker\config\daemon.json` |
+| Docker Desktop | Engine settings via the Desktop UI and Desktop-managed mechanisms, depending on version |
 
-Nếu CLI trên laptop điều khiển daemon qua SSH ở máy chủ, sửa `/etc/docker/daemon.json` trên **laptop** không làm thay đổi daemon ở máy chủ đó. Cần xác định đúng host và cơ chế quản lý dịch vụ trước khi thao tác.
+If a CLI on your laptop controls a remote daemon on a server over SSH, editing `/etc/docker/daemon.json` on your **laptop** will not change the server's daemon. Confirm the exact target host and service manager before editing.
 
-### 4.2 Ví dụ thiết lập logging mặc định
+### 4.2 Example Default Logging Configuration
 
-Một ví dụ phần nội dung `daemon.json` dành cho logging driver `json-file`:
+Sample `daemon.json` snippet for the `json-file` logging driver:
 
 ```json
 {
@@ -136,18 +136,18 @@ Một ví dụ phần nội dung `daemon.json` dành cho logging driver `json-fi
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `log-driver` chỉ định logging driver mặc định cho **container mới**.
-- `max-size` giới hạn dung lượng file log trước khi xoay vòng theo driver.
-- `max-file` xác định số file giữ lại khi xoay vòng.
-- Giá trị của `log-opts` trong JSON là **chuỗi**, kể cả giá trị trông như số.
+- `log-driver` sets the default logging driver for **newly created containers**.
+- `max-size` caps each log file's size before rotation per the driver.
+- `max-file` sets how many rotated log files are retained.
+- Values inside `log-opts` in JSON are **strings**, even when they look numeric.
 
-Đây là ví dụ để hiểu cú pháp, không phải chỉ dẫn ghi đè `daemon.json` hiện có. Các container đã được tạo trước khi daemon áp dụng logging mặc định mới thường **không** tự cập nhật logging driver và các tùy chọn đã chốt.
+This illustrates syntax only, not an instruction to overwrite an existing `daemon.json`. Containers created before the daemon applied new logging defaults generally **retain** their original logging driver and options.
 
-Sau khi sửa cấu hình daemon, có tham số có thể reload, có tham số cần restart; khả năng này phụ thuộc từng khóa và phiên bản Docker. Phải xác thực cấu hình và tránh xung đột với cờ khởi động `dockerd`: nếu một tùy chọn được chỉ định cả trong JSON và flags, daemon có thể từ chối khởi động.
+After editing daemon configuration, some settings can be reloaded while others require a daemon restart depending on the key and Docker version. Validate the config and avoid conflicts with `dockerd` startup flags: specifying the same option in both JSON and CLI flags can prevent the daemon from starting.
 
-### 4.3 Kiểm tra trạng thái và mặc định của daemon
+### 4.3 Checking Daemon State and Defaults
 
 ```bash
 docker info
@@ -155,50 +155,50 @@ docker info --format '{{.LoggingDriver}}'
 docker version
 ```
 
-`docker info` trả dữ liệu của **Engine đang được CLI chọn**, kể cả khi đó là Engine từ xa. `LoggingDriver` thể hiện driver mặc định do daemon báo cáo, còn container cụ thể có thể có cấu hình logging riêng.
+`docker info` returns data from the **Engine currently selected by the CLI**, even if remote. `LoggingDriver` shows the daemon's reported default driver, while individual containers may override logging settings.
 
-Trên Linux host có systemd và Docker Engine được quản lý như dịch vụ:
+On a Linux host with systemd managing Docker Engine as a service:
 
 ```bash
 systemctl status docker
 ```
 
-Lệnh này kiểm tra **dịch vụ cục bộ của Linux host**; nó không tự truy vấn daemon từ xa mà CLI đang dùng. Không thể áp dụng nguyên xi lệnh này trên Windows/macOS chạy Docker Desktop.
+This checks the **local Linux host service**; it does not query a remote daemon that the CLI happens to target. This command does not apply directly on Windows/macOS running Docker Desktop.
 
-### 4.4 Những gì thường thuộc daemon
+### 4.4 What Typically Belongs to the Daemon?
 
-| Nhóm | Ví dụ | Tác động |
+| Category | Examples | Effect |
 | --- | --- | --- |
-| Logging mặc định | `log-driver`, `log-opts` | Quy tắc log cho container tạo mới |
-| Mạng Engine | Default address pools, bridge và thiết lập DNS được hỗ trợ | Cách Engine cung cấp network |
-| Registry | Mirror, proxy hoặc cài đặt tin cậy TLS theo cơ chế được hỗ trợ | Cách daemon liên lạc với nguồn image |
-| Lưu trữ Engine | Data root, một số thiết lập storage | Nơi daemon quản lý image/metadata và filesystem của container |
-| Kết nối API | Socket, TLS, các tùy chọn lắng nghe | Cách client được phép truy cập daemon |
-| Chế độ chạy daemon | Rootless/rootful và cài đặt dịch vụ | Quyền và mô hình vận hành của Engine |
+| Default logging | `log-driver`, `log-opts` | Logging rules for newly created containers |
+| Engine networking | Default address pools, bridge, and supported DNS options | How the Engine provisions networks |
+| Registries | Mirrors, proxies, or supported TLS trust settings | How the daemon communicates with image sources |
+| Engine storage | Data root and selected storage options | Where the daemon manages images/metadata and container filesystems |
+| API listeners | Sockets, TLS, listen options | How clients are allowed to reach the daemon |
+| Daemon execution mode | Rootless/rootful and service unit settings | Engine privileges and operational model |
 
-Không phải mọi giới hạn tài nguyên container đều phải khai báo trong `daemon.json`. Ví dụ `--memory` hay giới hạn CPU thường là **cấu hình của workload cụ thể** được truyền khi tạo container, rồi daemon/runtime áp dụng.
+Not all container resource limits are declared in `daemon.json`. Flags like `--memory` or CPU limits are typically **per-workload settings** passed at container creation time and enforced by the daemon/runtime.
 
-## 5. Cấu hình ứng dụng và container
+## 5. Application and Container Configuration
 
-### 5.1 Biến môi trường runtime
+### 5.1 Runtime Environment Variables
 
-Lệnh dưới đây tạo một container tạm từ Alpine và truyền một biến môi trường **vào container**:
+The command below launches a temporary Alpine container and passes an environment variable **into the container**:
 
 ```bash
 docker run --rm --name config-demo-011 -e APP_MODE=staging alpine:3.21 printenv APP_MODE
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 staging
 ```
 
-`-e APP_MODE=staging` không thay đổi `DOCKER_CONTEXT`, `DOCKER_HOST` hay môi trường của tiến trình `dockerd`. Nó là tham số tạo **container**, dù được người dùng nhập thông qua CLI. `--rm` khiến Docker xóa container khi tiến trình kết thúc; image Alpine đã pull có thể vẫn được giữ ở Engine.
+`-e APP_MODE=staging` does not alter `DOCKER_CONTEXT`, `DOCKER_HOST`, or `dockerd`'s process environment. It is a **container creation parameter**, even though invoked via the CLI. `--rm` removes the container once the process exits; the pulled Alpine image remains cached in the Engine.
 
-### 5.2 Dockerfile ARG và ENV
+### 5.2 Dockerfile `ARG` and `ENV`
 
-Một Dockerfile minh họa:
+An illustrative Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -207,18 +207,18 @@ ENV APP_MODE=production
 CMD ["printenv", "APP_MODE"]
 ```
 
-- `ARG BUILD_VARIANT` là build argument phục vụ quá trình dựng image; nó không mặc nhiên tồn tại trong môi trường runtime.
-- `ENV APP_MODE=production` được lưu thành **giá trị mặc định trong image** và container tạo từ image có thể kế thừa nó.
-- `docker run -e APP_MODE=staging image-name` sẽ ghi đè giá trị ENV mặc định khi **tạo container**.
-- `ARG` và `ENV` không thích hợp để giữ mật khẩu hoặc token. Với BuildKit, dùng secret mount/SSH mount thích hợp cho các bước build cần quyền truy cập bí mật.
+- `ARG BUILD_VARIANT` is a build-time argument used while building the image; it does not persist automatically into the runtime environment.
+- `ENV APP_MODE=production` is persisted as a **default value inside the image**, inherited by containers created from it.
+- `docker run -e APP_MODE=staging image-name` overrides the default `ENV` value when **creating the container**.
+- `ARG` and `ENV` are unsuitable for passwords or tokens. With BuildKit, use secret mounts or SSH mounts for build steps needing secret access.
 
-Build lại image sau khi sửa Dockerfile không làm container đang chạy tự nhận image hoặc ENV mới. Triển khai bản mới cần cập nhật image và **tạo lại container** bằng quy trình phù hợp.
+Rebuilding an image after editing a Dockerfile does not cause already-running containers to adopt the new image or `ENV`. Deploying the change requires updating the image and **recreating containers** via an appropriate deployment workflow.
 
-### 5.3 Compose là công cụ CLI; compose.yaml chứa mô tả workload
+### 5.3 Compose Is a CLI Tool; `compose.yaml` Describes the Workload
 
-`docker compose` là plugin phía client, đọc mô hình trong `compose.yaml` và gọi Docker API để tạo các đối tượng như container, network và volume. Những khóa như `environment`, `command`, `ports`, `volumes` mô tả **cấu hình runtime ứng dụng**, không phải cấu hình của tiến trình `dockerd`.
+`docker compose` is a client-side plugin that reads a model from `compose.yaml` and calls the Docker API to create containers, networks, and volumes. Keys like `environment`, `command`, `ports`, and `volumes` describe **application runtime configuration**, not `dockerd` daemon settings.
 
-Ví dụ `compose.yaml`:
+Example `compose.yaml`:
 
 ```yaml
 services:
@@ -229,13 +229,13 @@ services:
       APP_MODE: ${APP_MODE:-development}
 ```
 
-Tệp `.env` trong cùng dự án:
+`.env` file in the same project:
 
 ```dotenv
 APP_MODE=staging
 ```
 
-Quan sát mô hình và chạy tác vụ:
+Inspect the resolved model and run the task:
 
 ```bash
 docker compose config
@@ -243,89 +243,89 @@ docker compose run --rm demo
 docker compose down
 ```
 
-Khi không có nguồn nào ưu tiên hơn ghi đè, Compose nội suy biến `APP_MODE` từ `.env` thành `staging`. Container nhận biến đó vì mô hình đã khai báo trong `environment`. Lệnh `docker compose run --rm demo` in `staging` rồi xóa container chạy tạm.
+Without a higher-precedence override, Compose interpolates `APP_MODE` from `.env` as `staging`. The container receives that variable because the service explicitly declares it under `environment`. `docker compose run --rm demo` prints `staging` and removes the temporary container.
 
-**Ba khái niệm dễ nhầm:**
+**Three easily confused concepts:**
 
-1. Tệp **`.env` của Compose** thường cung cấp biến cho **nội suy mô hình**. Có biến trong `.env` không có nghĩa mọi container đều tự nhận biến đó.
-2. Thuộc tính **`env_file:` của một service** là cách đưa biến từ file chỉ định vào **môi trường container**.
-3. Thuộc tính **`environment:`** khai báo trực tiếp biến trong mô hình service; với cùng một khóa trong `environment` và `env_file`, `environment` thường có quyền ưu tiên theo ngữ nghĩa Compose.
+1. Compose's **`.env` file** primarily supplies variables for **model interpolation**. Defining a variable in `.env` does not inject it automatically into every container.
+2. A service's **`env_file:`** attribute injects variables from the specified file into the **container's environment**.
+3. A service's **`environment:`** attribute declares variables directly in the service definition; when the same key appears in both `environment` and `env_file`, `environment` generally takes precedence under Compose rules.
 
-Biến môi trường của tiến trình chạy Compose cũng có thể ưu tiên hơn giá trị trong `.env` khi nội suy. Vì vậy cùng một `compose.yaml` nhưng CI và laptop có thể cho ra cấu hình khác nhau. `docker compose config` hữu ích để quan sát mô hình đã xử lý, nhưng đầu ra có thể chứa giá trị nhạy cảm: không đăng lên log công khai.
+Environment variables in the shell invoking Compose can also take precedence over `.env` during interpolation. Consequently, the same `compose.yaml` can resolve differently in CI vs. on a laptop. `docker compose config` is handy for inspecting the resolved model, yet its output may expose sensitive values—never post it to public logs.
 
-### 5.4 Tệp cấu hình ứng dụng và bind mount
+### 5.4 Application Config Files and Bind Mounts
 
-Ứng dụng cũng có thể đọc file YAML/JSON riêng, secret hoặc flags của chính chương trình. Ví dụ một host Linux đã có file `/srv/myapp/config.yaml`, có thể gắn file đó vào container dưới dạng chỉ đọc:
+Applications can also read their own YAML/JSON config files, secrets, or command-line flags. For example, if a Linux host already holds `/srv/myapp/config.yaml`, you can mount it read-only into a container:
 
 ```bash
 docker run --rm --mount type=bind,src=/srv/myapp/config.yaml,dst=/app/config.yaml,readonly my-app-image:1.0
 ```
 
-`my-app-image:1.0` chỉ là tên image minh họa, muốn thực thi cần có image và ứng dụng phù hợp. Đường dẫn nguồn bind mount nằm trên **host chạy daemon**, không mặc nhiên là đường dẫn laptop chạy CLI. Read-only hạn chế sửa file từ container, nhưng không thay thế việc bảo vệ dữ liệu bí mật.
+`my-app-image:1.0` is an illustrative image name; running it requires an actual matching image and app. The bind mount source path lives on **the host running the daemon**, not automatically on the laptop running the CLI. Read-only mode prevents the container from modifying the file, though it does not replace proper secret protection.
 
-Nếu ứng dụng chỉ đọc file một lần khi startup, việc thay nội dung file host không đảm bảo ứng dụng nhận thay đổi. Ứng dụng có thể cần tín hiệu reload, restart hoặc tạo lại container, tùy cơ chế hỗ trợ.
+If the application reads its config file only once at startup, editing the host file does not guarantee the app notices the change. The app may need a reload signal, restart, or container recreation depending on what it supports.
 
-### 5.5 Biến môi trường, config file và secrets khác nhau
+### 5.5 Environment Variables, Config Files, and Secrets Differ
 
-Biến môi trường thuận tiện cho cấu hình không nhạy cảm nhưng có thể hiện trong output inspect, log, báo cáo sự cố hoặc hệ thống giám sát nếu xử lý không cẩn thận. Secret nên được cấp qua cơ chế được hỗ trợ và kiểm soát quyền đọc. Không xem `-e PASSWORD=...` là cách bảo vệ bí mật đủ an toàn chỉ vì giá trị không nằm trong source code.
+Environment variables are convenient for non-sensitive settings, yet they can surface in inspect output, logs, crash reports, or monitoring tools if mishandled. Secrets should be delivered through supported secret mechanisms with strict read permissions. Never consider `-e PASSWORD=...` secure merely because the value is absent from source code.
 
-Các thuộc tính container như network, mounts, CPU/RAM limit, published port cũng là **cấu hình của workload**, được Engine thực hiện khi tạo/chạy container. Nội dung config ứng dụng, chẳng hạn tên database hoặc cổng mà chương trình lắng nghe, lại cần được chính ứng dụng hiểu và áp dụng.
+Container attributes such as networks, mounts, CPU/RAM limits, and published ports are likewise **workload settings**, enforced by the Engine when creating/running the container. Application-internal settings, such as a database hostname or the port the app listens on, must be understood and applied by the application itself.
 
-## 6. Hiệu lực và thứ tự ưu tiên
+## 6. Effective Scope and Precedence
 
-Ba tầng không có một “thứ tự ưu tiên chung” vì mỗi tầng trả lời câu hỏi riêng:
+The three layers do not share a single global precedence order because each answers a different question:
 
-- CLI trả lời: **“Gửi yêu cầu tới Engine nào?”**
-- Daemon trả lời: **“Engine vận hành như thế nào?”**
-- Container/ứng dụng trả lời: **“Chạy workload với cấu hình gì?”**
+- CLI answers: **"Which Engine receives the request?"**
+- Daemon answers: **"How does the Engine operate?"**
+- Container/app answers: **"With what configuration does this workload run?"**
 
-Trong từng tầng có thể có nguồn ghi đè nhau:
+Within each layer, multiple sources can override one another:
 
-| Tình huống | Nguồn chi phối | Kết quả |
+| Scenario | Controlling source | Result |
 | --- | --- | --- |
-| Context mặc định đang là `dev`, lệnh dùng `--context staging` | Tham số CLI của lệnh | Yêu cầu gửi tới Engine staging đã khai báo |
-| CLI có `DOCKER_HOST` hoặc `DOCKER_CONTEXT` trong phiên shell | Biến môi trường và tùy chọn CLI theo quy tắc chọn endpoint | Có thể dùng endpoint khác context ghi trong cấu hình mặc định |
-| Daemon đặt driver log mặc định; container tạo với `--log-driver` khác | Tùy chọn tạo container so với mặc định daemon | Container có thể có driver log riêng |
-| Dockerfile đặt `ENV APP_MODE=production`, `docker run -e APP_MODE=staging` | Giá trị runtime khi tạo container | Ứng dụng nhận `staging` |
-| Compose dùng `environment: APP_MODE: ${APP_MODE}` và `.env` | Nội suy Compose rồi tạo container | Giá trị nội suy được gửi tới container |
-| App lắng nghe cổng 8080, Docker publish `-p 9090:8080` | Cấu hình ứng dụng và kết nối host riêng biệt | Container nghe 8080; host có thể nhận truy cập qua 9090 khi mạng cho phép |
+| Default context is `dev`, command passes `--context staging` | Command-line CLI flag | Request goes to the declared staging Engine |
+| Shell has `DOCKER_HOST` or `DOCKER_CONTEXT` set | Environment variables and CLI flags per endpoint selection rules | May target a different endpoint than the saved default context |
+| Daemon sets default log driver; container sets `--log-driver` | Container creation flag vs. daemon default | Container gets its own log driver |
+| Dockerfile sets `ENV APP_MODE=production`, `docker run -e APP_MODE=staging` | Runtime value at container creation | App sees `staging` |
+| Compose uses `environment: APP_MODE: ${APP_MODE}` and `.env` | Compose interpolation, then container creation | Interpolated value reaches the container |
+| App listens on port 8080; Docker publishes `-p 9090:8080` | App config and host port mapping independently | Container listens on 8080; host exposes 9090 where networking permits |
 
-### 6.1 Thay đổi lúc nào mới có tác dụng?
+### 6.1 When Do Changes Take Effect?
 
-| Thay đổi | Thường có hiệu lực khi |
+| Change | Typically takes effect when |
 | --- | --- |
-| `docker context use ...` | Các lệnh CLI tiếp theo nếu không bị nguồn khác ghi đè |
-| Cấu hình `~/.docker/config.json` | CLI mới đọc lại cấu hình liên quan |
-| `daemon.json` | Daemon nhận cấu hình qua reload/restart khi khóa và phiên bản hỗ trợ |
-| Logging mặc định daemon | Container tạo **sau khi** cấu hình được áp dụng; container cũ thường giữ thiết lập trước |
-| `-e` hoặc `--env-file` của `docker run` | Tạo **container mới** với giá trị mới |
-| `compose.yaml` hoặc `.env` | Compose tái áp dụng mô hình và tái tạo container khi cần |
-| Dockerfile `ENV` | Build image mới rồi triển khai container mới từ image đó |
-| Tệp config được bind mount | Dữ liệu trong container có thể thay đổi; ứng dụng có nhận hay không tùy cách đọc/reload |
+| `docker context use ...` | Subsequent CLI commands, unless overridden by higher-priority sources |
+| `~/.docker/config.json` | New CLI invocations reading the relevant settings |
+| `daemon.json` | Daemon loads config via reload/restart as supported by the key and version |
+| Daemon default logging | Containers created **after** config applies; existing containers keep prior settings |
+| `-e` or `--env-file` in `docker run` | Creating a **new container** with the new values |
+| `compose.yaml` or `.env` | Compose reapplies the model and recreates containers as needed |
+| Dockerfile `ENV` | Building a new image, then deploying a new container from it |
+| Bind-mounted config file | Contents inside container reflect changes; app pickup depends on reload/restart behavior |
 
-`docker restart <container>` chỉ khởi động lại **container hiện có**, không giúp nạp một tập tham số `docker run -e` mới. Để đổi ENV hoặc cấu hình tạo container, thường phải thay container bằng một container được tạo với thông số mới. Tương tự, Docker Compose có thể tái tạo service container khi cấu hình khai báo thay đổi và chạy lệnh áp dụng phù hợp.
+`docker restart <container>` only restarts **the existing container**; it does not load a new set of `docker run -e` flags. Changing `ENV` or container creation settings typically requires replacing the container with a newly created one. Similarly, Docker Compose recreates service containers when declared config changes and you apply it.
 
-## 7. Trường hợp dễ nhầm: proxy
+## 7. A Classic Pitfall: Proxies
 
-Proxy thể hiện rõ sự độc lập giữa các tầng.
+Proxies illustrate the independence of the three layers clearly.
 
-| Cấu hình | Ai áp dụng? | Tác dụng |
+| Setting | Who applies it? | Effect |
 | --- | --- | --- |
-| `HTTP_PROXY` / `HTTPS_PROXY` đặt cho tiến trình `dockerd` theo cơ chế hỗ trợ | Daemon | Daemon dùng proxy khi cần liên lạc ra ngoài, chẳng hạn với registry |
-| Proxy dành cho builder theo driver và cấu hình liên quan | Builder/BuildKit | Các bước build hoặc nguồn dữ liệu có thể sử dụng proxy được cấp |
-| Mục `proxies` trong `~/.docker/config.json` | Docker CLI truyền thiết lập phù hợp cho container/build | Hỗ trợ biến proxy cho container/build; **không** đồng nghĩa cấu hình proxy của daemon |
-| `docker run -e HTTP_PROXY=...` | Tiến trình trong container | Chỉ ảnh hưởng chương trình trong container có đọc biến proxy đó |
-| Proxy của terminal chạy CLI | Tiến trình client có hỗ trợ các biến đó | Phạm vi khác daemon và app |
+| `HTTP_PROXY` / `HTTPS_PROXY` set for `dockerd` via supported mechanism | Daemon | Daemon uses proxy for outbound calls, such as contacting registries |
+| Proxy configured for builder per driver and settings | Builder/BuildKit | Build steps or source fetches can use the provided proxy |
+| `proxies` section in `~/.docker/config.json` | Docker CLI injects settings for containers/builds | Supplies proxy vars to containers/builds; **does not** set daemon proxy |
+| `docker run -e HTTP_PROXY=...` | Processes inside the container | Affects only programs inside that container honoring those env vars |
+| Proxy vars in the terminal running CLI | Client programs supporting those vars | Separate scope from both daemon and app |
 
-Nếu `docker pull` thất bại vì daemon không truy cập được registry, chỉ thêm `HTTP_PROXY` vào **container ứng dụng** không giải quyết đường mạng của tiến trình thực hiện pull. Nếu ứng dụng trong container không gọi được API ngoài, daemon có thể vẫn kéo image bình thường; cần kiểm tra proxy tại tầng ứng dụng.
+If `docker pull` fails because the daemon cannot reach a registry, adding `HTTP_PROXY` to the **application container** does not fix the pull process's network path. Conversely, if an app inside a container cannot call an external API, the daemon may still pull images fine—inspect proxy config at the app layer.
 
-Cách khai báo proxy daemon và builder khác nhau theo phiên bản, hệ điều hành và driver. Xác định **tiến trình thực hiện kết nối mạng** trước khi sửa cấu hình.
+How daemon and builder proxies are declared varies by version, OS, and driver. Identify **which process opens the network connection** before editing settings.
 
-## 8. Thực hành: kiểm tra ba phạm vi mà không sửa daemon
+## 8. Practice: Inspecting All Three Scopes Without Editing the Daemon
 
-Điều kiện: CLI đã cài, truy cập được Engine thử nghiệm và có thể pull image `alpine:3.21` nếu chưa lưu. Các lệnh dưới đây chỉ đọc thông tin hoặc tạo container tạm rồi tự xóa; không yêu cầu sửa `daemon.json`.
+Prerequisites: Docker CLI installed, access to a test Engine, and ability to pull `alpine:3.21` if not cached. These commands only read state or run temporary auto-removed containers; they do not require editing `daemon.json`.
 
-### Bước 1 — Xem cấu hình CLI và kết nối
+### Step 1 — Inspect CLI Config and Connectivity
 
 ```bash
 docker --version
@@ -334,26 +334,26 @@ docker context show
 docker version
 ```
 
-Ghi lại tên context, endpoint dự kiến và trạng thái Client/Server. Nếu phần Server báo lỗi, phải xử lý kết nối hoặc quyền truy cập daemon trước khi thử tạo container.
+Record the context name, expected endpoint, and Client/Server status. If Server errors, resolve connectivity or daemon permissions before attempting to run containers.
 
-### Bước 2 — Xem daemon đích
+### Step 2 — Inspect the Target Daemon
 
 ```bash
 docker info
 docker info --format '{{.LoggingDriver}}'
 ```
 
-Đây là thông tin từ **Engine được CLI chọn**. Nếu sử dụng Engine từ xa, lệnh không kiểm tra daemon cục bộ của laptop.
+This comes from the **Engine selected by the CLI**. If targeting a remote Engine, it does not inspect your laptop's local daemon.
 
-### Bước 3 — Cấu hình ứng dụng lần thứ nhất
+### Step 3 — Application Config Run #1
 
 ```bash
 docker run --rm -e APP_MODE=practice alpine:3.21 printenv APP_MODE
 ```
 
-Kết quả dự kiến: `practice`.
+Expected output: `practice`.
 
-### Bước 4 — Chỉ đổi cấu hình ứng dụng
+### Step 4 — Change Only Application Config
 
 ```bash
 docker run --rm -e APP_MODE=review alpine:3.21 printenv APP_MODE
@@ -361,72 +361,71 @@ docker context show
 docker info --format '{{.LoggingDriver}}'
 ```
 
-Kết quả đầu tiên dự kiến: `review`. Context và logging driver của Engine không đổi chỉ vì bạn đã thay giá trị một biến môi trường trong container mới.
+Expected first output: `review`. Context and Engine logging driver do not change just because you changed an environment variable in a new container.
 
-### Bước 5 — Câu hỏi dự đoán
+### Step 5 — Prediction Question
 
-Nếu một container đang chạy đã có `APP_MODE=practice` và bạn gõ `docker restart` mà không tạo lại container, nó có nhận `APP_MODE=review` không? **Không.** Restart dùng cấu hình của chính container đã được tạo. Muốn đổi môi trường runtime cần tạo lại với cấu hình mới.
+If a running container already has `APP_MODE=practice` and you run `docker restart` without recreating the container, will it pick up `APP_MODE=review`? **No.** Restart reuses the configuration of the already-created container. Changing runtime environment requires recreating the container with the new configuration.
 
-## 9. Chẩn đoán lỗi theo tầng cấu hình
+## 9. Diagnosing Errors by Configuration Layer
 
-| Triệu chứng | Nên kiểm tra trước | Cách khoanh vùng |
+| Symptom | Where to check first | How to isolate |
 | --- | --- | --- |
-| Không có lệnh `docker` | CLI | Kiểm tra cài đặt và `PATH` |
-| `docker --version` hoạt động nhưng `docker ps` không kết nối | Endpoint/daemon/quyền | `docker context show`, `docker version`, trạng thái daemon đích |
-| `docker ps` trả về container của “nhầm máy” | CLI | Kiểm tra context, `DOCKER_HOST`, `DOCKER_CONTEXT` và cờ lệnh |
-| `docker login` thành công nhưng pull image private thất bại | Registry/daemon/builder | Kiểm tra danh tính registry, tên image, mạng từ phía thực hiện pull |
-| Sửa `daemon.json` khiến daemon không khởi động | Daemon | Kiểm tra cú pháp JSON, cờ trùng nhau, log dịch vụ và khả năng hỗ trợ |
-| Đổi logging mặc định mà container cũ vẫn không đổi | Daemon và cấu hình container | Xem `HostConfig.LogConfig` trong `docker inspect`; đánh giá việc tạo lại |
-| Sửa `.env`/Compose nhưng ứng dụng vẫn nhận biến cũ | Compose/container | `docker compose config`, xác nhận service đã được tái tạo |
-| Container gọi DB ở `localhost` nhưng thất bại | Ứng dụng/network | `localhost` bên trong container thường là chính container; kiểm tra DNS/tên dịch vụ và network |
-| Docker pull lỗi khi chỉ thiết lập proxy bằng `docker run -e` | Daemon/builder | Kiểm tra proxy của tiến trình thực hiện pull |
-| Thay file bind mount mà ứng dụng vẫn dùng giá trị cũ | Ứng dụng | Kiểm tra ứng dụng có hỗ trợ reload hay phải restart, cùng đường dẫn/quyền đọc |
-| CI chạy khác laptop dù dùng cùng compose.yaml | CLI/Compose/daemon | So sánh context, builder, shell environment, `.env` và secrets cấp cho workload |
+| `docker` command missing | CLI | Check installation and `PATH` |
+| `docker --version` works, `docker ps` fails to connect | Endpoint/daemon/permissions | `docker context show`, `docker version`, target daemon status |
+| `docker ps` shows containers from the "wrong host" | CLI | Check context, `DOCKER_HOST`, `DOCKER_CONTEXT`, and flags |
+| `docker login` succeeds, private image pull fails | Registry/daemon/builder | Check registry identity, image name, and network path from the puller |
+| Editing `daemon.json` breaks daemon startup | Daemon | Check JSON syntax, duplicate flags, service logs, and option support |
+| Changing default logging leaves old containers unchanged | Daemon and container config | Check `HostConfig.LogConfig` in `docker inspect`; evaluate recreation |
+| Editing `.env`/Compose leaves app using old variables | Compose/container | `docker compose config`, confirm service container was recreated |
+| Container calls DB on `localhost` and fails | App/network | `localhost` inside a container is the container itself; check DNS/service name and network |
+| Pull fails when proxy is only set via `docker run -e` | Daemon/builder | Check proxy settings of the process performing the pull |
+| Editing bind-mounted file leaves app using stale values | Application | Check whether app supports hot reload or needs restart, plus mount path/read rights |
+| CI behaves differently from laptop using the same `compose.yaml` | CLI/Compose/daemon | Compare context, builder, shell env, `.env`, and secrets supplied to workload |
 
-Quy trình chẩn đoán thực tế:
+Practical diagnostic checklist:
 
-1. **CLI đang kết nối Engine nào?** Chạy `docker context show`, `docker version`.
-2. **Daemon đó có phản hồi không?** Chạy `docker info`; nếu lỗi, kiểm tra quyền, endpoint và dịch vụ.
-3. **Container thực tế nhận cấu hình nào?** Xem `docker inspect <container>` ở trường `Config`, `HostConfig`, `Mounts`, `NetworkSettings`. Không công khai ENV có secrets.
-4. **Ứng dụng lấy cấu hình ở đâu?** Đối chiếu biến môi trường, file, secret, tham số chương trình và thứ tự ưu tiên của chính ứng dụng.
-5. **Thành phần nào cần được reload hoặc tái tạo?** Đổi context, sửa daemon, đổi image hay sửa Compose dẫn tới hành động khác nhau.
+1. **Which Engine is the CLI targeting?** Run `docker context show`, `docker version`.
+2. **Is that daemon responsive?** Run `docker info`; if it fails, check permissions, endpoint, and service status.
+3. **What config did the container actually receive?** Check `Config`, `HostConfig`, `Mounts`, and `NetworkSettings` in `docker inspect <container>`. Never expose env vars holding secrets.
+4. **Where does the application read its config?** Cross-check env vars, files, secrets, CLI flags, and the app's own precedence order.
+5. **Which component needs reloading or recreating?** Switching contexts, editing the daemon, rebuilding images, or updating Compose each imply different actions.
 
-## 10. Bảo mật và quản trị cấu hình
+## 10. Security and Configuration Governance
 
-**CLI:** bảo vệ thư mục cấu hình người dùng, khóa SSH và credential store/helper. Quyền truy cập Docker API cần được kiểm soát riêng; với daemon rootful, quyền dùng Docker socket có thể tương đương đặc quyền rất cao trên host.
+**CLI:** protect user config directories, SSH keys, and credential stores/helpers. Docker API access must be controlled separately; on a rootful daemon, Docker socket access can equate to very high host privilege.
 
-**Daemon:** quản lý `daemon.json` và cài đặt dịch vụ theo quy trình thay đổi, kiểm tra trước khi restart; tránh mở Docker API qua TCP không xác thực/không mã hóa hoặc cấp quyền socket tùy tiện. Khi cần truy cập từ xa, ưu tiên SSH hoặc TLS phù hợp.
+**Daemon:** manage `daemon.json` and service settings through change control and validate before restarting; avoid unauthenticated/unencrypted TCP APIs or arbitrary socket permissions. Prefer SSH or properly verified TLS for remote access.
 
-**Ứng dụng:** phiên bản hóa cấu hình không nhạy cảm trong Compose và repository; đưa secret qua cơ chế quản lý bí mật được hỗ trợ. Tránh commit `.env` có mật khẩu, nhúng thông tin mật vào Dockerfile `ARG`/`ENV`, ghi secret vào log hoặc build cache. Mount chỉ đọc cho cấu hình tĩnh khi phù hợp và bảo vệ quyền trên host.
+**Application:** version-control non-sensitive configs in Compose and repositories; supply secrets via supported secret managers. Avoid committing `.env` files containing passwords, baking secrets into Dockerfile `ARG`/`ENV`, or leaking secrets into logs or build caches. Use read-only mounts for static configs where practical and guard host file permissions.
 
-**Triển khai:** cấu hình cần tái tạo được qua image, Compose/pipeline và hệ thống quản lý cấu hình. Không coi những thay đổi thủ công bên trong container đang chạy là nguồn cấu hình lâu dài.
+**Deployment:** configurations must be reproducible through images, Compose/pipelines, and configuration management. Never treat manual edits inside a running container as a durable configuration source.
 
-### Chọn đúng vị trí cấu hình
+### Choosing the Right Configuration Layer
 
-| Nhu cầu | Tầng cần sửa |
+| Need | Layer to modify |
 | --- | --- |
-| Chuyển từ Engine dev sang staging | CLI context/endpoint |
-| Định dạng cách `docker ps` hiển thị | CLI config hoặc flag |
-| Logging mặc định cho container mới | Daemon |
-| Nơi lưu image và dữ liệu Engine | Daemon/storage và quy trình migration |
-| `APP_MODE=production` cho dịch vụ | Cấu hình container/ứng dụng |
-| Địa chỉ DB ứng dụng sử dụng | Cấu hình ứng dụng và network phù hợp |
-| Mount file cấu hình cho ứng dụng | Cấu hình container/Compose |
-| Cấu hình proxy để daemon pull image | Daemon và kết nối registry |
-| Cấu hình proxy trong bước dựng image | Builder/BuildKit/build |
-| Xác thực tài khoản registry khi dùng CLI | CLI credential helper và cơ chế registry |
+| Switch from dev Engine to staging | CLI context/endpoint |
+| Change how `docker ps` formats output | CLI config or flag |
+| Default logging for new containers | Daemon |
+| Where Engine stores images and data | Daemon/storage and migration procedure |
+| `APP_MODE=production` for a service | Container/app configuration |
+| Database address used by the app | App configuration and appropriate network |
+| Mount a config file for the app | Container/Compose configuration |
+| Configure proxy for daemon image pulls | Daemon and registry connectivity |
+| Configure proxy during image build steps | Builder/BuildKit/build args |
+| Authenticate to a registry from the CLI | CLI credential helper and registry auth |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **Đổi context từ dev sang staging có tự thay `APP_MODE` không?** Không. Context chọn Engine; ứng dụng nhận giá trị riêng khi container được tạo.
-2. **`docker --version` thành công nhưng `docker ps` lỗi chứng minh điều gì?** CLI hiện diện, còn kết nối Engine hoặc quyền API chưa bảo đảm.
-3. **`~/.docker/config.json` có thay thế `daemon.json` không?** Không. Hai file do hai tiến trình khác nhau đọc, có thể nằm ở hai máy khác nhau.
-4. **Đổi `ENV` trong Dockerfile rồi build lại có làm container cũ nhận giá trị mới không?** Không; cần triển khai image mới và tạo lại container nếu muốn thay cấu hình image/runtime.
-5. **Biến trong `.env` của Compose có tự vào mọi container không?** Không. Biến chủ yếu phục vụ nội suy; phải được mô hình truyền vào container khi cần.
-6. **Đặt proxy trong `docker run -e` có giúp daemon kéo image không?** Không. Biến đó dành cho tiến trình container, không phải môi trường của daemon.
-7. **Sửa logging mặc định daemon có làm mọi container đang chạy đổi driver không?** Thông thường không. Container cũ giữ cấu hình đã chốt khi tạo.
-8. **Ứng dụng không kết nối được database thì nên sửa gì?** Kiểm tra cấu hình địa chỉ DB, quyền/secret, network và cách ứng dụng nạp cấu hình; không mặc định lỗi ở CLI hoặc `daemon.json`.
-9. **Vì sao không nên đăng toàn bộ `docker compose config` hay `docker inspect` lên kênh công khai?** Đầu ra có thể chứa biến môi trường, thông tin kết nối hoặc dữ liệu nhạy cảm.
+1. **Does switching context from dev to staging automatically change `APP_MODE`?** No. Context selects the Engine; the app gets its own config when the container is created.
+2. **What does `docker --version` succeeding while `docker ps` fails prove?** The CLI is present, while Engine connectivity or API permissions are not established.
+3. **Does `~/.docker/config.json` replace `daemon.json`?** No. Two different processes read them, potentially on two different machines.
+4. **Does changing `ENV` in a Dockerfile and rebuilding make existing containers pick up the new value?** No; you must deploy the new image and recreate containers to change image/runtime settings.
+5. **Do variables in Compose's `.env` automatically enter every container?** No. They primarily drive interpolation; the service definition must pass them into the container when needed.
+6. **Does setting proxy variables in `docker run -e` help the daemon pull images?** No. Those variables apply to the container's process, not the daemon's environment.
+7. **Does changing the daemon's default logging driver switch existing running containers?** Generally no. Existing containers keep the config fixed at creation time.
+8. **If an app fails to connect to its database, what should you fix?** Check database address config, credentials/secrets, networking, and how the app loads config—do not assume the CLI or `daemon.json` is at fault.
+9. **Why shouldn't you post full `docker compose config` or `docker inspect` output to public channels?** Output can expose environment variables, connection strings, or sensitive secrets.
 
-**Ghi nhớ:** **CLI** xác định cách gửi yêu cầu và Engine đích; **daemon** quyết định cách Engine hoạt động; **cấu hình container/ứng dụng** xác định workload. Khi có một thay đổi, hãy hỏi **ai đọc giá trị, đọc tại đâu, có hiệu lực khi nào và thành phần nào phải được reload hoặc tạo lại**.
-
+**Key takeaway:** **CLI** determines how requests are sent and which Engine receives them; **daemon** determines how the Engine operates; **container/app config** defines the workload. Whenever changing a setting, ask **who reads the value, where it is read from, when it takes effect, and which component must be reloaded or recreated**.

@@ -1,35 +1,35 @@
-# Theo dõi, quản trị và kiểm thử share group
+# Monitoring, Administering, and Testing Share Groups
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka Share Groups cho phép một nhóm consumer cùng chia sẻ công việc đọc record. Khác với consumer group truyền thống, nơi mỗi partition tại một thời điểm được giao cho một consumer member, nhiều share consumer trong cùng share group có thể cùng đọc từ một partition. Broker dùng acquisition lock theo từng record để một record đang được xử lý không được giao đồng thời cho consumer khác trong thời gian lock còn hiệu lực.
+Kafka Share Groups allow a group of consumers to share the work of reading records. Unlike traditional consumer groups, where each partition is assigned to one consumer member at a time, multiple share consumers in the same share group can read from the same partition concurrently. The broker uses per-record acquisition locks so a record being processed is not simultaneously handed to another consumer while the lock remains valid.
 
-Mô hình này phù hợp với workload cần chia việc theo record, xử lý song song các record trong cùng partition và chấp nhận thứ tự xử lý linh hoạt hơn. Nó đòi hỏi cách theo dõi, xác nhận xử lý, retry và quản trị khác với committed offset của consumer group thông thường.
+This model suits workloads that need per-record work distribution, parallel record processing within the same partition, and more flexible processing order. It requires different monitoring, processing confirmation, retry, and administration approaches compared to the committed offsets of ordinary consumer groups.
 
-Bài học hướng dẫn theo dõi member, state và tiến độ share group; quản trị bằng Kafka CLI; cấu hình acquisition lock, delivery limit và dead-letter queue; viết consumer bằng KafkaShareConsumer; và kiểm thử cạnh tranh, redelivery, timeout cùng lỗi xử lý.
+This lesson covers monitoring share group members, states, and progress; administering via the Kafka CLI; configuring acquisition locks, delivery limits, and dead-letter queues; writing consumers with `KafkaShareConsumer`; and testing contention, redelivery, timeouts, and processing failures.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt share group với consumer group.
-- Giải thích record acquisition lock và vòng đời ACCEPT, RELEASE, REJECT, RENEW.
-- Chọn implicit hoặc explicit acknowledgement phù hợp.
-- Hiểu delivery count, lock duration, polling và liveness.
-- Theo dõi share group bằng CLI, metrics và broker state.
-- Reset share group offsets, xóa topic offsets và xóa group an toàn.
-- Cấu hình retry và dead-letter queue theo feature level hỗ trợ.
-- Viết consumer Java bằng KafkaShareConsumer.
-- Kiểm thử nhiều consumer chia sẻ cùng partition và các tình huống redelivery.
-- Nhận biết giới hạn về ordering, idempotency, transactional records và version compatibility.
+- Distinguish share groups from consumer groups.
+- Explain record acquisition locks and the `ACCEPT`, `RELEASE`, `REJECT`, `RENEW` lifecycle.
+- Choose between implicit and explicit acknowledgement appropriately.
+- Understand delivery counts, lock durations, polling, and liveness.
+- Monitor share groups using the CLI, metrics, and broker state.
+- Safely reset share group offsets, delete topic offsets, and delete groups.
+- Configure retries and dead-letter queues per supported feature level.
+- Write Java consumers with `KafkaShareConsumer`.
+- Test multiple consumers sharing the same partition and redelivery scenarios.
+- Recognize limitations regarding ordering, idempotency, transactional records, and version compatibility.
 
-## 1. Share group giải quyết bài toán nào?
+## 1. What Problem Do Share Groups Solve?
 
-Với consumer group truyền thống, Kafka phân phối partition giữa các member. Nếu topic có bốn partition và group có tám consumer, tối đa bốn consumer có thể được gán partition; các consumer còn lại không có partition để đọc. Một partition không được chia cho hai member cùng group tại cùng thời điểm.
+With traditional consumer groups, Kafka distributes partitions among members. If a topic has four partitions and the group has eight consumers, at most four consumers can be assigned partitions; the remaining consumers have no partitions to read. A single partition cannot be shared by two members of the same group simultaneously.
 
-Share group thay đổi đơn vị chia việc từ partition sang record. Nhiều consumer trong cùng group có thể cùng nhận record từ một partition, miễn là record đó chưa được một consumer khác acquire.
+Share groups change the unit of work distribution from partition to record. Multiple consumers in the same group can concurrently receive records from one partition, provided each record is not already acquired by another consumer.
 
 ~~~mermaid
 flowchart TB
-    subgraph CG["Consumer group truyền thống"]
+    subgraph CG["Traditional consumer group"]
         T1["orders-0"] --> C1["Consumer A"]
         T2["orders-1"] --> C2["Consumer B"]
         T3["orders-2"] --> C2
@@ -44,56 +44,56 @@ flowchart TB
     end
 ~~~
 
-Trong share group, các consumer là một pool cùng làm việc trên tập topic đăng ký. Một record chỉ được giao cho một consumer tại một thời điểm khi acquisition lock còn hiệu lực. Khi record được ACCEPT, RELEASE, REJECT hoặc lock hết hạn, broker cập nhật trạng thái và quyết định record có thể được giao lại hay không.
+In a share group, consumers act as a pool working together on the subscribed topic set. A record is handed to only one consumer at a time while its acquisition lock remains active. When a record is `ACCEPTED`, `RELEASED`, `REJECTED`, or its lock expires, the broker updates state and decides whether the record can be redelivered.
 
-### 1.1. So sánh consumer group và share group
+### 1.1. Comparing Consumer Groups and Share Groups
 
-| Tiêu chí | Consumer group | Share group |
+| Criterion | Consumer group | Share group |
 |---|---|---|
-| Đơn vị phân phối | Partition | Record |
-| Một partition có thể phục vụ bao nhiêu member trong cùng group? | Một member tại một thời điểm | Nhiều member có thể cùng chia sẻ |
-| Cơ chế giữ quyền xử lý | Partition assignment | Record acquisition lock có thời hạn |
-| Xác nhận xử lý | Commit offset | Acknowledge trạng thái từng record |
-| Retry một record | Thường dựa vào offset, seek hoặc retry topic | RELEASE hoặc để lock hết hạn |
-| Loại bỏ record lỗi vĩnh viễn | DLQ/retry framework hoặc skip theo offset | REJECT; có thể cấu hình native share-group DLQ |
-| Ordering | Thứ tự đọc trong partition; thường dễ giữ thứ tự xử lý nếu xử lý tuần tự | Không bảo đảm thứ tự hoàn tất giữa nhiều consumer cùng partition |
-| Phù hợp | Event processing cần partition ownership và ordering | Work queue, task processing và record-level parallelism |
+| Distribution unit | Partition | Record |
+| How many members in the same group can a partition serve? | One member at a time | Multiple members can share concurrently |
+| Mechanism holding processing rights | Partition assignment | Time-bounded record acquisition lock |
+| Processing confirmation | Commit offset | Acknowledge each record's state |
+| Retrying a single record | Usually relies on offsets, seek, or retry topics | `RELEASE` or let the lock expire |
+| Discarding permanently failing records | DLQ/retry framework or skip by offset | `REJECT`; native share-group DLQ can be configured |
+| Ordering | Read order within the partition; easier to preserve processing order when sequential | Completion order across multiple consumers on the same partition is not guaranteed |
+| Best suited for | Event processing requiring partition ownership and ordering | Work queues, task processing, and record-level parallelism |
 
-Share group và consumer group có thể đọc cùng một topic độc lập. Chúng không chia sẻ trạng thái tiêu thụ với nhau.
+Share groups and consumer groups can read the same topic independently. They do not share consumption state with each other.
 
-### 1.2. Share group không phải một queue riêng
+### 1.2. A Share Group Is Not a Separate Queue
 
-Record vẫn được lưu trong Kafka topic và giữ partition/offset ban đầu. Share group lưu trạng thái delivery/acquisition riêng cho nhóm, thay vì tạo một queue vật lý mới.
+Records remain stored in the Kafka topic and keep their original partitions and offsets. The share group stores separate delivery/acquisition state for the group rather than creating a new physical queue.
 
-Một topic có thể được nhiều share group đọc độc lập. Mỗi group có trạng thái xử lý riêng; ACCEPT trong group A không làm group B bỏ qua record đó.
+A single topic can be read independently by multiple share groups. Each group maintains its own processing state; `ACCEPT` in group A does not cause group B to skip that record.
 
-## 2. Phiên bản và feature level
+## 2. Versions and Feature Levels
 
-Share Groups là tính năng phát triển qua nhiều phiên bản Kafka. Kafka 4.0 Java API đánh dấu share consumer là API evolving/early access. Kafka 4.1 phát hành share groups ở dạng preview và không bật mặc định. Tài liệu Kafka 4.4 mô tả KafkaShareConsumer là public API và cung cấp công cụ quản trị share group, metrics và DLQ.
+Share Groups are a feature evolved across multiple Kafka versions. The Kafka 4.0 Java API marked the share consumer as an evolving/early-access API. Kafka 4.1 released share groups in preview, disabled by default. Kafka 4.4 documentation describes `KafkaShareConsumer` as a public API and provides share group administration tools, metrics, and DLQs.
 
-Không chỉ dựa vào phiên bản client JAR để kết luận cluster hỗ trợ mọi API. Client có thể kết nối broker hỗ trợ share groups nhưng nhận UnsupportedVersionException nếu gọi API chưa được broker version/feature level hỗ trợ.
+Do not rely solely on the client JAR version to conclude the cluster supports all APIs. A client can connect to a broker supporting share groups yet receive `UnsupportedVersionException` if invoking an API unsupported by the broker's version or feature level.
 
-Kiểm tra feature level trên cluster:
+Check cluster feature levels:
 
 ~~~bash
 kafka-features.sh --bootstrap-server localhost:9092 describe
 ~~~
 
-Tìm feature share.version trong kết quả. Feature level cần thiết phụ thuộc chức năng muốn dùng; ví dụ native share-group DLQ trong tài liệu Kafka 4.4 yêu cầu share.version ít nhất bằng 2.
+Locate the `share.version` feature in the output. The required feature level depends on the functionality you want to use; for example, native share-group DLQs in Kafka 4.4 documentation require `share.version` at least 2.
 
-Trước khi bật hoặc nâng feature level:
+Before enabling or upgrading a feature level:
 
-- Kiểm tra broker version và feature level hiện tại.
-- Đọc release notes và hướng dẫn upgrade của đúng Kafka version.
-- Xác nhận mọi broker/controller đã tương thích.
-- Lập kế hoạch rollback/upgrade theo quy trình quản trị cluster.
-- Thử trên staging với client version sẽ triển khai.
+- Verify current broker versions and feature levels.
+- Read the release notes and upgrade guide for the exact Kafka version.
+- Confirm all brokers/controllers are compatible.
+- Plan rollback/upgrades per cluster administration procedures.
+- Test in staging with the exact client version to be deployed.
 
-Không chạy lệnh nâng feature level trên production chỉ để thử một ví dụ trong bài học.
+Do not run feature-level upgrade commands in production just to test a lesson example.
 
-## 3. Record acquisition lock và vòng đời delivery
+## 3. Record Acquisition Locks and Delivery Lifecycle
 
-Khi share consumer gọi poll, broker trả về các record phù hợp với subscription. Mỗi record được acquire cho một consumer bằng lock có thời hạn. Trong thời gian lock còn hiệu lực, record đó không được giao cho consumer khác trong cùng share group.
+When a share consumer calls `poll`, the broker returns records matching its subscription. Each record is acquired for one consumer with a time-bounded lock. While the lock remains valid, that record is not delivered to another consumer in the same share group.
 
 ~~~mermaid
 stateDiagram-v2
@@ -108,75 +108,75 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-Các trạng thái:
+States:
 
-- **Available**: record có thể được giao cho một share consumer.
-- **Acquired**: record đang được một consumer giữ lock để xử lý.
-- **Accepted**: consumer xác nhận xử lý thành công.
-- **Released**: consumer nhả record để group có thể thử giao lại.
-- **Rejected**: consumer xác nhận record không thể xử lý và không cần giao lại.
-- **Renewed**: consumer gia hạn lock khi vẫn đang xử lý record.
+- **Available**: the record can be delivered to a share consumer.
+- **Acquired**: a consumer currently holds the lock to process the record.
+- **Accepted**: the consumer confirmed successful processing.
+- **Released**: the consumer returned the record so the group can try redelivering it.
+- **Rejected**: the consumer confirmed the record cannot be processed and needs no redelivery.
+- **Renewed**: the consumer extended the lock while still processing the record.
 
-### 3.1. Lock duration
+### 3.1. Lock Duration
 
-Trong cấu hình Kafka 4.4, thời gian acquisition lock mặc định là 30 giây. Group có thể cấu hình share.record.lock.duration.ms trong giới hạn broker cho phép.
+In Kafka 4.4 configuration, the default acquisition lock duration is 30 seconds. Groups can configure `share.record.lock.duration.ms` within broker-allowed bounds.
 
-Nếu consumer không acknowledge record, lock sẽ tự hết hạn và record có thể được giao lại. Cơ chế này giúp hệ thống tiếp tục tiến triển khi process chết hoặc không còn xử lý record.
+If the consumer fails to acknowledge a record, the lock expires automatically and the record can be redelivered. This lets the system keep making progress if a process crashes or stops processing the record.
 
-Lock timeout không chứng minh consumer cũ đã dừng. Nếu consumer cũ vẫn đang chạy nhưng xử lý quá lâu, consumer khác có thể nhận lại record sau khi lock hết hạn. Hai lần xử lý có thể chồng lấn, vì vậy side effect cần idempotent.
+A lock timeout does not prove the old consumer has stopped. If the old consumer is still running but processing too slowly, another consumer may receive the record again after the lock expires. Two executions can overlap, so side effects must be idempotent.
 
-### 3.2. Giới hạn số record đang được acquire
+### 3.2. Limit on Acquired Records
 
-Broker giới hạn số record có thể được acquire trên mỗi topic-partition trong một share group. Tài liệu Kafka 4.4 có cấu hình broker group.share.partition.max.record.locks, mặc định 2000 trong cấu hình được công bố.
+The broker limits how many records can be acquired per topic-partition in a share group. Kafka 4.4 documentation lists broker config `group.share.partition.max.record.locks`, defaulting to 2000 in published configurations.
 
-Khi đạt giới hạn, fetch có thể tạm thời không trả thêm record từ partition đó cho đến khi số record đang acquire giảm xuống. Điều này bảo vệ coordinator và giới hạn lượng công việc đang chờ xác nhận.
+When the limit is reached, fetches may temporarily stop returning records from that partition until the acquired record count drops. This protects the coordinator and bounds pending unconfirmed work.
 
-### 3.3. Delivery count
+### 3.3. Delivery Count
 
-Share group theo dõi số lần record được giao. Kafka 4.4 có broker config group.share.delivery.count.limit, mặc định 5 lần; giới hạn tối đa mà group config có thể chọn còn phụ thuộc group.share.max.delivery.count.limit.
+The share group tracks how many times a record is delivered. Kafka 4.4 has broker config `group.share.delivery.count.limit`, defaulting to 5 attempts; the maximum selectable by group configs also depends on `group.share.max.delivery.count.limit`.
 
-Khi một record liên tục được giao lại, delivery count tăng. Cần theo dõi record có delivery count cao để phát hiện poison message hoặc consumer lỗi. Không giả định một record có thể được retry vô hạn.
+As a record is repeatedly redelivered, its delivery count increases. Monitor records with high delivery counts to spot poison messages or failing consumers. Do not assume a record can be retried infinitely.
 
-## 4. Acknowledgement: ACCEPT, RELEASE, REJECT và RENEW
+## 4. Acknowledgements: ACCEPT, RELEASE, REJECT, and RENEW
 
-Share consumer có acknowledgement theo record:
+Share consumers use per-record acknowledgements:
 
-| Acknowledge type | Ý nghĩa | Trường hợp dùng |
+| Acknowledge type | Meaning | When to use |
 |---|---|---|
-| ACCEPT | Xác nhận xử lý thành công | Business operation hoàn tất |
-| RELEASE | Nhả record để có thể được giao lại | Lỗi tạm thời, dependency đang lỗi |
-| REJECT | Từ chối record, không yêu cầu giao lại | Payload sai vĩnh viễn hoặc vi phạm contract |
-| RENEW | Gia hạn acquisition lock | Xử lý lâu hơn lock duration |
+| `ACCEPT` | Confirms processing succeeded | Business operation completed |
+| `RELEASE` | Releases record for possible redelivery | Temporary error, failing dependency |
+| `REJECT` | Rejects record, requests no redelivery | Permanently invalid payload or contract violation |
+| `RENEW` | Extends the acquisition lock | Processing takes longer than lock duration |
 
-Phân loại lỗi là quyết định nghiệp vụ. Không REJECT mọi exception; lỗi database timeout hoặc service tạm unavailable thường cần RELEASE để thử lại. Record sai schema hoặc vi phạm quy tắc vĩnh viễn có thể cần REJECT và DLQ/audit.
+Error classification is a business decision. Do not `REJECT` every exception; database timeouts or temporarily unavailable services typically require `RELEASE` to retry. Records with invalid schemas or permanent rule violations may require `REJECT` and DLQ/audit handling.
 
-### 4.1. Implicit acknowledgement
+### 4.1. Implicit Acknowledgement
 
-share.acknowledgement.mode mặc định là implicit. Trong mode này, consumer không gọi acknowledge():
+`share.acknowledgement.mode` defaults to `implicit`. In this mode, the consumer does not call `acknowledge()`:
 
-- Gọi poll() tiếp theo sẽ ngầm acknowledge các record đã trả ở poll trước và gửi trạng thái lên Kafka theo cơ chế bất đồng bộ.
-- Gọi commitSync() hoặc commitAsync() sẽ ngầm xác nhận các record đã trả thành công.
-- Gọi close() sẽ cố gắng giải phóng các record đang acquire mà chưa được xác nhận.
+- Calling the next `poll()` implicitly acknowledges records returned by the previous poll and sends state to Kafka asynchronously.
+- Calling `commitSync()` or `commitAsync()` implicitly confirms returned records as successful.
+- Calling `close()` attempts to release acquired records that have not yet been confirmed.
 
-Implicit mode phù hợp với xử lý đơn giản, nơi toàn bộ batch được xem là thành công khi vòng xử lý hoàn tất. Nếu một record lỗi nhưng consumer vẫn poll tiếp, việc implicit acknowledge có thể xác nhận nhầm record đó.
+Implicit mode fits simple processing where the entire batch is considered successful once the processing loop finishes. If one record fails yet the consumer polls again, implicit acknowledgement can mistakenly confirm that failed record.
 
-### 4.2. Explicit acknowledgement
+### 4.2. Explicit Acknowledgement
 
-Đặt:
+Set:
 
 ~~~properties
 share.acknowledgement.mode=explicit
 ~~~
 
-Trong mode này, ứng dụng phải acknowledge từng record được trả về trước lần poll kế tiếp. Nếu còn record chưa acknowledge, lần poll tiếp theo có thể ném IllegalStateException.
+In this mode, the application must acknowledge every returned record before the next poll. If unacknowledged records remain, the next poll can throw `IllegalStateException`.
 
-acknowledge(record, type) chỉ cập nhật trạng thái acknowledgement cục bộ trong consumer. Trạng thái được gửi đến Kafka khi gọi commitSync(), commitAsync() hoặc lần poll() tiếp theo sau khi đã acknowledge toàn bộ record.
+`acknowledge(record, type)` only updates acknowledgement state locally in the consumer. State is sent to Kafka when calling `commitSync()`, `commitAsync()`, or on the next `poll()` after all records have been acknowledged.
 
-Kafka áp dụng acknowledgement của các record trong một batch theo từng topic-partition một cách nguyên tử. Vì vậy, khi xử lý lỗi trong batch, hãy xác định rõ trạng thái của từng record trước khi commit; không xem mỗi lần gọi acknowledge là một request độc lập đã được broker lưu ngay.
+Kafka applies acknowledgements for records in a batch atomically per topic-partition. Therefore, when handling errors in a batch, clearly determine each record's state before committing; do not treat each `acknowledge` call as an independent request immediately persisted by the broker.
 
-Với xử lý nghiệp vụ có thể thất bại theo từng record, explicit mode thường dễ kiểm soát hơn.
+For business processing that can fail on individual records, explicit mode is usually easier to control.
 
-### 4.3. Ví dụ explicit acknowledgement
+### 4.3. Explicit Acknowledgement Example
 
 ~~~java
 import java.time.Duration;
@@ -228,7 +228,7 @@ public class ImageShareWorker {
                             record,
                             AcknowledgeType.ACCEPT
                         );
-                    } catch (TransientProcessingException ex) {
+                    } catch (TemporaryProcessingException ex) {
                         consumer.acknowledge(
                             record,
                             AcknowledgeType.RELEASE
@@ -259,111 +259,111 @@ public class ImageShareWorker {
     }
 
     private static void resizeImage(String payload) {
-        // Gọi xử lý ảnh của ứng dụng.
+        // Invoke application image processing.
     }
 }
 ~~~
 
-TransientProcessingException và InvalidImageException là exception minh họa của ứng dụng. Trong thực tế cần phân loại lỗi rõ ràng; exception không dự kiến không nên tự động REJECT nếu có khả năng đó là lỗi hạ tầng tạm thời.
+`TransientProcessingException` and `InvalidImageException` are illustrative application exceptions. In practice, classify errors clearly; unexpected exceptions should not automatically `REJECT` if they might be temporary infrastructure failures.
 
-### 4.4. Vì sao commitSync vẫn cần thiết?
+### 4.4. Why Is commitSync Still Necessary?
 
-Trong explicit mode, gọi acknowledge chưa có nghĩa broker đã lưu trạng thái. Nếu ứng dụng kết thúc trước khi commit acknowledgement, broker có thể giao lại record khi lock hết hạn hoặc consumer khác tiếp quản.
+In explicit mode, calling `acknowledge` does not mean the broker has persisted the state. If the application terminates before committing acknowledgements, the broker may redeliver the records when locks expire or another consumer takes over.
 
-Commit acknowledgement sau khi xử lý xong giúp broker cập nhật trạng thái delivery. Nếu commit lỗi, ứng dụng cần log, metric và xử lý retry phù hợp; không được ghi nhận business operation đã được xác nhận ở Kafka khi chưa có bằng chứng commit.
+Committing acknowledgements after processing lets the broker update delivery state. If committing fails, the application needs logs, metrics, and appropriate retry handling; never treat a business operation as confirmed in Kafka without commit confirmation.
 
-Khi close consumer ở explicit mode, client cố gắng commit acknowledgement đang chờ và giải phóng các record chưa được acknowledge. Vì vậy, shutdown cần có thời gian đóng consumer hợp lý; nếu process bị kill đột ngột, lock sẽ hết hạn theo broker policy.
+When closing a consumer in explicit mode, the client attempts to commit pending acknowledgements and releases unacknowledged records. Therefore, shutdown needs adequate time to close the consumer; if the process is killed abruptly, locks expire according to broker policy.
 
-### 4.5. RENEW khi xử lý lâu
+### 4.5. RENEW for Long Processing
 
-Nếu thời gian xử lý có thể vượt share.record.lock.duration.ms, explicit acknowledgement hỗ trợ AcknowledgeType.RENEW.
+If processing time may exceed `share.record.lock.duration.ms`, explicit acknowledgement supports `AcknowledgeType.RENEW`.
 
-Consumer cần tiếp tục gọi poll() để duy trì membership và gửi RENEW trong vòng lặp khi record chưa hoàn tất. Record được renew thành công có thể xuất hiện lại trong kết quả poll tiếp theo. RENEW không phải cách thay thế cho việc quản lý timeout vô hạn; nó làm tăng thời gian record bị giữ và có thể ảnh hưởng tiến độ giao record khác.
+The consumer must continue calling `poll()` to maintain membership and send `RENEW` in the loop while the record is still incomplete. Successfully renewed records may reappear in the next poll results. `RENEW` is not a substitute for managing unbounded timeouts; it lengthens how long records are held and can affect delivery progress for other records.
 
-Chỉ dùng RENEW cho công việc thực sự cần thời gian dài. Nếu xử lý có thể chia nhỏ, cân nhắc tách thành nhiều bước để không giữ record quá lâu.
+Only use `RENEW` for tasks genuinely needing long durations. If processing can be split, consider breaking it into smaller steps to avoid holding records too long.
 
-## 5. Polling, batching và liveness
+## 5. Polling, Batching, and Liveness
 
-Share consumer phải tiếp tục gọi poll() để duy trì membership và nhận record. Consumer không poll trong thời gian vượt max.poll.interval.ms có thể rời share group. Session timeout và heartbeat được dùng để phát hiện consumer không còn hoạt động.
+Share consumers must continue calling `poll()` to maintain membership and receive records. A consumer failing to poll longer than `max.poll.interval.ms` may leave the share group. Session timeouts and heartbeats detect inactive consumers.
 
-Consumer tự join group khi gọi poll lần đầu sau subscribe. Coordinator kích hoạt rebalance khi member tham gia/rời group, member bị phát hiện lỗi, số partition của topic thay đổi hoặc topic được tạo/xóa. Khi một member lỗi, partition được phân phối lại cho các member còn lại; record chưa được xác nhận có thể được giao lại sau khi acquisition lock kết thúc.
+The consumer automatically joins the group on the first `poll` after `subscribe`. The coordinator triggers a rebalance when members join/leave the group, a member is detected as failed, topic partition counts change, or topics are created/deleted. When a member fails, partitions are redistributed to surviving members; unconfirmed records can be redelivered once acquisition locks end.
 
-Hai cấu hình quan trọng:
+Two important configurations:
 
-| Config | Vai trò |
+| Config | Role |
 |---|---|
-| share.acknowledgement.mode | Chọn implicit hoặc explicit ack |
-| share.acquire.mode | Chọn cách broker acquire record theo batch hoặc giới hạn số record |
+| `share.acknowledgement.mode` | Selects `implicit` or `explicit` ack |
+| `share.acquire.mode` | Selects whether the broker acquires records by batch or capped by record count |
 
-share.acquire.mode có hai giá trị:
+`share.acquire.mode` has two values:
 
-- batch_optimized (mặc định): tối ưu theo ranh giới batch; số record trả về có thể vượt max.poll.records và client có thể prefetch.
-- record_limit: số record mỗi poll không vượt max.poll.records, không prefetch; phù hợp khi cần kiểm soát số record và thời điểm acquisition lock bắt đầu chặt hơn.
+- `batch_optimized` (default): optimizes along batch boundaries; returned records can exceed `max.poll.records`, and the client can prefetch.
+- `record_limit`: records per poll never exceed `max.poll.records`, no prefetch; suitable when tighter control over record count and acquisition lock start timing is needed.
 
-Khi xử lý có latency biến động, record_limit giúp dự đoán số record đang giữ và thời gian xử lý mỗi batch tốt hơn, đổi lại có thể giảm throughput.
+When processing latency fluctuates, `record_limit` makes the number of held records and per-batch processing time more predictable, at the cost of potentially lower throughput.
 
-### 5.1. Tách polling khỏi xử lý nghiệp vụ
+### 5.1. Decoupling Polling from Business Processing
 
-Không chặn consumer thread quá lâu nếu điều đó khiến poll interval vượt giới hạn. Nếu chuyển record sang executor:
+Do not block the consumer thread so long that the poll interval exceeds its limit. If offloading records to an executor:
 
-- Phải acknowledge từng record sau khi worker hoàn tất.
-- Duy trì poll để heartbeat/liveness.
-- Dùng RENEW nếu lock cần được kéo dài và API/version hỗ trợ.
-- Giới hạn queue để không acquire nhiều record hơn khả năng xử lý.
-- Bảo đảm shutdown chờ công việc đang chạy hoặc để lock hết hạn có kiểm soát.
-- Dùng idempotency vì record có thể được giao lại sau timeout.
+- Must acknowledge each record after the worker finishes.
+- Keep polling for heartbeat/liveness.
+- Use `RENEW` if locks need extension and the API/version supports it.
+- Bound the queue so you do not acquire more records than processing capacity.
+- Ensure shutdown waits for running work or lets locks expire cleanly.
+- Use idempotency because records can be redelivered after timeouts.
 
-Không acknowledge ACCEPT ngay khi vừa submit task vào executor. Điều đó xác nhận thành công trước khi nghiệp vụ thực sự hoàn tất.
+Never acknowledge `ACCEPT` immediately upon submitting a task to an executor. That confirms success before business work actually completes.
 
-### 5.2. Thread safety
+### 5.2. Thread Safety
 
-KafkaShareConsumer không thread-safe. Chỉ một thread nên gọi các API consumer như poll, acknowledge, commit và subscribe. Nếu cần yêu cầu shutdown từ thread khác, có thể dùng wakeup() để đánh thức thao tác đang chờ; không chia sẻ consumer cho nhiều worker thread cùng gọi API.
+`KafkaShareConsumer` is not thread-safe. Only one thread should invoke consumer APIs such as `poll`, `acknowledge`, `commit`, and `subscribe`. To request shutdown from another thread, `wakeup()` can interrupt a waiting call; do not share a consumer across multiple worker threads invoking its APIs concurrently.
 
-## 6. Ordering và concurrency
+## 6. Ordering and Concurrency
 
-Share group ưu tiên chia việc theo record, do đó không giữ được cùng mức ordering như consumer group xử lý tuần tự theo partition.
+Share groups prioritize per-record work distribution, and therefore do not preserve the same level of ordering as consumer groups processing sequentially per partition.
 
-Kafka trả các record trong một ConsumerRecords cho một topic-partition theo thứ tự offset tăng dần. Tuy nhiên, hai share consumer khác nhau có thể cùng nhận record của partition đó và xử lý song song. Record offset lớn hơn có thể hoàn tất trước record offset nhỏ hơn.
+Kafka returns records within a single `ConsumerRecords` for a topic-partition in ascending offset order. However, two different share consumers can receive records from that partition and process them concurrently. A higher-offset record can finish before a lower-offset record.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partition 0:
-offset 10 -> Consumer A -> xử lý 8 giây
-offset 11 -> Consumer B -> xử lý 1 giây
-offset 11 có thể hoàn tất trước offset 10
+offset 10 -> Consumer A -> takes 8 seconds
+offset 11 -> Consumer B -> takes 1 second
+offset 11 may finish before offset 10
 ~~~
 
-Nếu nghiệp vụ yêu cầu ordering theo aggregate:
+If business logic requires per-aggregate ordering:
 
-- Dùng consumer group truyền thống nếu partition-level ordering là yêu cầu bắt buộc.
-- Hoặc thêm sequence/version nghiệp vụ và kiểm tra thứ tự ở consumer.
-- Không để hai record cùng aggregate gây side effect không thể đảo ngược khi xử lý song song.
-- Dùng idempotency key và optimistic concurrency ở database.
+- Use a traditional consumer group if partition-level ordering is a strict requirement.
+- Or add a business sequence/version and verify order at the consumer.
+- Never let two records for the same aggregate cause irreversible side effects when processed concurrently.
+- Use idempotency keys and optimistic concurrency in the database.
 
-Share group phù hợp khi record độc lập hoặc nghiệp vụ chấp nhận xử lý không theo thứ tự. Nó không phải cách tăng concurrency miễn phí cho mọi topic.
+Share groups fit when records are independent or the business tolerates out-of-order processing. They are not a free concurrency boost for every topic.
 
-## 7. Theo dõi share group bằng Kafka CLI
+## 7. Monitoring Share Groups via Kafka CLI
 
-Kafka cung cấp công cụ riêng kafka-share-groups.sh. Có thể dùng kafka-groups.sh để xem tất cả group type và công cụ share group để xem chi tiết.
+Kafka provides a dedicated tool `kafka-share-groups.sh`. `kafka-groups.sh` can list all group types, and the share group tool inspects details.
 
-### 7.1. Liệt kê mọi group
+### 7.1. List All Groups
 
 ~~~bash
 kafka-groups.sh --bootstrap-server localhost:9092 --list
 ~~~
 
-Kết quả có thể hiển thị group ID và loại group, ví dụ Consumer hoặc Share.
+Output can display group IDs and group types, such as `Consumer` or `Share`.
 
-### 7.2. Liệt kê share group
+### 7.2. List Share Groups
 
 ~~~bash
 kafka-share-groups.sh --bootstrap-server localhost:9092 --list
 ~~~
 
-Dùng lệnh này để kiểm tra share group đã tồn tại trong cluster.
+Use this command to verify share groups existing in the cluster.
 
-### 7.3. Xem start offset và lag
+### 7.3. View Start Offset and Lag
 
 ~~~bash
 kafka-share-groups.sh \
@@ -372,7 +372,7 @@ kafka-share-groups.sh \
   --group image-resize-workers
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~text
 GROUP                 TOPIC   PARTITION  START-OFFSET  LAG
@@ -380,11 +380,11 @@ image-resize-workers  images  0          120           35
 image-resize-workers  images  1          98            12
 ~~~
 
-START-OFFSET của share group là offset nhỏ nhất của các record đang in-flight được đánh giá để giao cho share consumer. Một số record có offset lớn hơn start offset có thể đã xử lý xong. Vì vậy, không diễn giải start offset như committed offset tuần tự của consumer group truyền thống.
+A share group's `START-OFFSET` is the lowest offset among in-flight records being evaluated for delivery to share consumers. Some records at offsets higher than start offset may already be finished. Therefore, do not interpret start offset as a sequential committed offset from a traditional consumer group.
 
-LAG cần được đọc cùng số record đang in-flight, delivery count và trạng thái consumer. Nếu có record bị giữ lock lâu, start offset có thể đứng lại dù một số record phía sau đã được xử lý.
+`LAG` must be read alongside the in-flight record count, delivery counts, and consumer health. If a record holds a lock for a long time, start offset can stall even though subsequent records have finished processing.
 
-### 7.4. Xem active members
+### 7.4. View Active Members
 
 ~~~bash
 kafka-share-groups.sh \
@@ -394,9 +394,9 @@ kafka-share-groups.sh \
   --members
 ~~~
 
-Kết quả cho biết consumer ID, host, client ID, số partition và assignment. Nhiều member có thể cùng hiển thị một partition trong assignment vì họ đang chia sẻ partition đó.
+Output shows consumer ID, host, client ID, partition count, and assignments. Multiple members can show the same partition in their assignments because they share that partition.
 
-### 7.5. Xem trạng thái group
+### 7.5. View Group State
 
 ~~~bash
 kafka-share-groups.sh \
@@ -406,13 +406,13 @@ kafka-share-groups.sh \
   --state
 ~~~
 
-Trạng thái group và số member giúp phát hiện group không có member, đang thay đổi membership hoặc gặp vấn đề coordinator. Khi dùng lệnh admin để xem share group offsets, principal cần quyền DESCRIBE trên group và các topic mà group sử dụng.
+Group state and member count help spot groups with zero members, fluctuating membership, or coordinator issues. When using admin commands to view share group offsets, the principal needs `DESCRIBE` permission on the group and the topics it uses.
 
-### 7.6. ACL cho share consumer và quản trị viên
+### 7.6. ACLs for Share Consumers and Administrators
 
-Share consumer cần quyền READ trên group và các topic được subscribe. Các thao tác SHARE_FETCH và SHARE_ACK được authorize trên cả Group resource và Topic resource. Admin cần quyền DESCRIBE trên group/topic để xem trạng thái và offsets.
+Share consumers need `READ` permission on the group and subscribed topics. `SHARE_FETCH` and `SHARE_ACK` operations are authorized against both the `Group` resource and `Topic` resource. Admins need `DESCRIBE` on the group/topics to view state and offsets.
 
-Ví dụ cấp quyền READ cho principal ứng dụng:
+Example granting `READ` permission to an application principal:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server localhost:9092 \
@@ -424,7 +424,7 @@ kafka-acls.sh --bootstrap-server localhost:9092 \
   --operation Read --topic images
 ~~~
 
-Ví dụ cấp quyền DESCRIBE cho principal vận hành để xem group và topic:
+Example granting `DESCRIBE` permission to an operator principal to inspect the group and topic:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server localhost:9092 \
@@ -436,15 +436,15 @@ kafka-acls.sh --bootstrap-server localhost:9092 \
   --operation Describe --topic images
 ~~~
 
-Chỉ cấp quyền trên resource cần thiết. Các lệnh reset/delete offsets và xóa group cần quyền bổ sung tương ứng với thao tác quản trị; kiểm tra authorizer và ACL thực tế của cluster.
+Grant permissions only on necessary resources. Resetting/deleting offsets and deleting groups require additional permissions matching those administrative operations; check the cluster's actual authorizer and ACLs.
 
-## 8. Reset, xóa offsets và xóa share group
+## 8. Resetting, Deleting Offsets, and Deleting Share Groups
 
-Đây là các thao tác quản trị có thể làm record được giao lại hoặc bỏ qua. Hãy dừng hoặc điều phối consumer theo change plan trước khi chạy.
+These are administrative operations that can cause records to be redelivered or skipped. Stop or coordinate consumers per a change plan before running them.
 
-### 8.1. Dry-run reset offsets
+### 8.1. Dry-Run Reset Offsets
 
---dry-run cho biết offset mới mà không áp dụng:
+`--dry-run` shows the new offsets without applying them:
 
 ~~~bash
 kafka-share-groups.sh \
@@ -456,9 +456,9 @@ kafka-share-groups.sh \
   --dry-run
 ~~~
 
-### 8.2. Thực thi reset
+### 8.2. Execute Reset
 
-Chỉ chạy sau khi review kết quả dry-run:
+Run only after reviewing the dry-run output:
 
 ~~~bash
 kafka-share-groups.sh \
@@ -470,9 +470,9 @@ kafka-share-groups.sh \
   --execute
 ~~~
 
-Các lựa chọn reset được hỗ trợ gồm to-earliest, to-latest, to-datetime, to-offset, to-current và from-file tùy phiên bản. Reset có thể khiến record cũ được giao lại hoặc record trước đó không còn được xét giao.
+Supported reset options include `to-earliest`, `to-latest`, `to-datetime`, `to-offset`, `to-current`, and `from-file` depending on version. Resetting can cause older records to be redelivered or previously pending records to be skipped.
 
-### 8.3. Xóa offsets của một topic trong group
+### 8.3. Delete Offsets for a Topic in a Group
 
 ~~~bash
 kafka-share-groups.sh \
@@ -482,9 +482,9 @@ kafka-share-groups.sh \
   --topic images
 ~~~
 
-Xóa offsets của topic làm thay đổi trạng thái tiêu thụ của group cho topic đó. Chỉ thực hiện khi đã hiểu cách group sẽ tiếp tục đọc sau thao tác.
+Deleting topic offsets alters the group's consumption state for that topic. Perform only when you understand how the group will resume reading afterward.
 
-### 8.4. Xóa share group
+### 8.4. Delete a Share Group
 
 ~~~bash
 kafka-share-groups.sh \
@@ -493,11 +493,11 @@ kafka-share-groups.sh \
   --group image-resize-workers
 ~~~
 
-Chỉ xóa được share group không còn active members. Xóa group là thao tác quản trị có tác động đến trạng thái delivery của nhóm; không dùng như cách khắc phục lag thông thường.
+Only a share group with no active members can be deleted. Deleting a group is an administrative operation affecting the group's delivery state; do not use it as a routine way to resolve lag.
 
-## 9. Cấu hình share group
+## 9. Configuring Share Groups
 
-Có thể xem cấu hình group bằng:
+View group configuration with:
 
 ~~~bash
 kafka-configs.sh \
@@ -507,37 +507,37 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Một số group config trong Kafka 4.4:
+Selected group configs in Kafka 4.4:
 
-| Config | Ý nghĩa |
+| Config | Meaning |
 |---|---|
-| share.record.lock.duration.ms | Thời gian acquisition lock |
-| share.delivery.count.limit | Giới hạn số lần giao record |
-| share.partition.max.record.locks | Số record tối đa được acquire trên mỗi partition |
-| share.heartbeat.interval.ms | Chu kỳ heartbeat |
-| share.session.timeout.ms | Thời gian phát hiện consumer mất kết nối |
-| share.isolation.level | Cách đọc record transactional |
-| share.renew.acknowledge.enable | Cho phép RENEW acknowledgement |
+| `share.record.lock.duration.ms` | Acquisition lock duration |
+| `share.delivery.count.limit` | Maximum record deliveries |
+| `share.partition.max.record.locks` | Maximum acquired records per partition |
+| `share.heartbeat.interval.ms` | Heartbeat interval |
+| `share.session.timeout.ms` | Timeout to detect disconnected consumers |
+| `share.isolation.level` | How transactional records are read |
+| `share.renew.acknowledge.enable` | Enables `RENEW` acknowledgements |
 
-Giá trị mặc định và min/max có thể thay đổi theo broker version và dynamic config. Broker áp giới hạn tối đa/tối thiểu cho group config; không giả định mọi giá trị đều có thể tùy chỉnh tùy ý.
+Defaults and min/max values can vary by broker version and dynamic configs. Brokers enforce min/max limits on group configs; do not assume every value can be set arbitrarily.
 
-### 9.1. Điều chỉnh lock duration
+### 9.1. Tuning Lock Duration
 
-Lock ngắn giúp record lỗi được giao lại nhanh khi consumer chết, nhưng có thể gây redelivery nếu xử lý bình thường lâu hơn dự kiến. Lock dài giảm redelivery giả nhưng làm chậm phục hồi khi consumer thực sự chết.
+Short locks let failed records redeliver quickly when a consumer dies, but can cause false redeliveries if normal processing runs longer than expected. Long locks reduce spurious redeliveries but slow recovery when a consumer actually dies.
 
-Chọn duration dựa trên p95/p99 processing time và thời gian phát hiện lỗi. Nếu công việc có thời gian xử lý rất biến động, dùng RENEW khi phù hợp thay vì đặt lock rất dài cho mọi record.
+Choose duration based on p95/p99 processing times and failure detection times. If work has highly variable durations, use `RENEW` where appropriate instead of setting a very long lock for every record.
 
-### 9.2. Delivery count limit
+### 9.2. Delivery Count Limit
 
-Giới hạn delivery count bảo vệ group khỏi một record poison được giao lại vô hạn. Đặt quá thấp có thể đẩy record lỗi tạm thời sang trạng thái không còn được retry; đặt quá cao làm tăng chi phí và thời gian xử lý poison message.
+The delivery count limit protects the group from a poison record being redelivered forever. Setting it too low can push transient errors out of retry prematurely; setting it too high increases the cost and time spent on poison messages.
 
-Kết hợp delivery limit với phân loại exception, RELEASE, REJECT, DLQ và quy trình replay.
+Combine delivery limits with exception classification, `RELEASE`, `REJECT`, DLQ, and replay procedures.
 
-## 10. Dead-letter queue cho share group
+## 10. Dead-Letter Queue for Share Groups
 
-Kafka 4.4 hỗ trợ cấu hình native share-group DLQ khi share.version đạt ít nhất level 2. Tính năng và các config liên quan cần được xác minh trên broker đang chạy.
+Kafka 4.4 supports configuring a native share-group DLQ when `share.version` reaches at least level 2. Verify the feature and related configs on the running broker.
 
-### 10.1. Gán DLQ topic cho group
+### 10.1. Assigning a DLQ Topic to a Group
 
 ~~~bash
 kafka-configs.sh \
@@ -548,7 +548,7 @@ kafka-configs.sh \
   --entity-name image-resize-workers
 ~~~
 
-Mặc định broker không tự tạo DLQ topic. Nếu muốn cho phép auto-create DLQ topic, cần bật broker config:
+By default, brokers do not auto-create DLQ topics. To allow auto-creating DLQ topics, enable the broker config:
 
 ~~~bash
 kafka-configs.sh \
@@ -559,7 +559,7 @@ kafka-configs.sh \
   --entity-default
 ~~~
 
-Nếu tự tạo DLQ topic, bật config topic phù hợp:
+If creating the DLQ topic manually, enable the matching topic config:
 
 ~~~bash
 kafka-configs.sh \
@@ -570,9 +570,9 @@ kafka-configs.sh \
   --entity-name dlq.images
 ~~~
 
-### 10.2. Nội dung DLQ
+### 10.2. DLQ Contents
 
-Theo mặc định, record được ghi vào DLQ chỉ chứa metadata nguồn như topic, partition và offset. Nếu cần copy key/value của record nguồn, bật:
+By default, records written to the DLQ contain only source metadata such as topic, partition, and offset. To copy the source record's key/value, enable:
 
 ~~~bash
 kafka-configs.sh \
@@ -583,104 +583,104 @@ kafka-configs.sh \
   --entity-name image-resize-workers
 ~~~
 
-DLQ có thể chứa dữ liệu nhạy cảm. Cần cấu hình ACL, retention, encryption và quy trình truy cập phù hợp. Không bật copy payload nếu người vận hành DLQ không được phép đọc dữ liệu gốc.
+DLQs may contain sensitive data. Configure appropriate ACLs, retention, encryption, and access procedures. Do not enable payload copying if DLQ operators are not authorized to read the original data.
 
-### 10.3. Quy trình xử lý DLQ
+### 10.3. DLQ Handling Workflow
 
-Một quy trình vận hành nên gồm:
+An operational workflow should include:
 
-1. Alert khi DLQ rate tăng hoặc có record mới.
-2. Ghi nhận source topic, partition, offset và delivery metadata.
-3. Phân loại lỗi do dữ liệu, contract, dependency hay bug.
-4. Sửa nguyên nhân và kiểm tra trên staging.
-5. Quyết định replay record bằng công cụ có kiểm soát hoặc đánh dấu đã xử lý theo chính sách nghiệp vụ.
-6. Theo dõi duplicate và side effect sau replay.
+1. Alert when DLQ rate rises or new records arrive.
+2. Record source topic, partition, offset, and delivery metadata.
+3. Classify the error as data, contract, dependency, or bug.
+4. Fix the root cause and verify in staging.
+5. Decide whether to replay records using a controlled tool or mark them resolved per business policy.
+6. Monitor duplicates and side effects after replay.
 
-DLQ không thay thế idempotency. Record được replay có thể tạo side effect lặp nếu consumer không kiểm soát event ID. Kết hợp delivery count limit với DLQ để record vượt số lần giao được chuyển sang luồng điều tra; xác minh hành vi cụ thể trên đúng share.version và broker release đang chạy.
+A DLQ does not replace idempotency. Replayed records can cause duplicate side effects if consumers do not check event IDs. Combine delivery count limits with DLQs so records exceeding delivery attempts move to an investigation flow; verify exact behavior on your running `share.version` and broker release.
 
-## 11. Transactional records và isolation level
+## 11. Transactional Records and Isolation Level
 
-Share group dùng group-level config share.isolation.level để quyết định cách đọc transactional records. Đây là cấu hình áp dụng cho cả share group, không phải mỗi consumer member.
+Share groups use the group-level config `share.isolation.level` to decide how transactional records are read. This applies to the entire share group, not individual consumer members.
 
-- read_uncommitted: có thể đọc transactional record kể cả transaction đã abort; giới hạn đọc theo high watermark.
-- read_committed: chỉ giao record non-transactional và transactional đã commit; giới hạn đọc theo last stable offset. Transaction đang mở có thể chặn tiến độ.
+- `read_uncommitted`: can read transactional records including aborted transactions; read bound is the high watermark.
+- `read_committed`: delivers only non-transactional records and committed transactional records; read bound is the last stable offset. Open transactions can block progress.
 
-Không nhầm share-group acknowledgement với Kafka transaction của producer. Acknowledge record không tự tạo một distributed transaction giữa Kafka và database.
+Do not confuse share-group acknowledgements with producer Kafka transactions. Acknowledging a record does not automatically create a distributed transaction between Kafka and a database.
 
-Nếu consumer thực hiện side effect ở database:
+If a consumer performs database side effects:
 
-- Ghi event ID vào inbox/processed table trong cùng DB transaction với business update.
-- Commit DB transaction trước khi acknowledge ACCEPT.
-- Nếu DB commit thành công nhưng acknowledgement commit thất bại, record có thể được giao lại; inbox giúp tránh side effect lặp.
-- Nếu DB rollback, RELEASE để record có thể được thử lại.
+- Write the event ID to an inbox/processed table in the same DB transaction as the business update.
+- Commit the DB transaction before acknowledging `ACCEPT`.
+- If DB commit succeeds but acknowledgement commit fails, the record may be redelivered; the inbox prevents duplicate side effects.
+- If DB rolls back, `RELEASE` so the record can be retried.
 
-## 12. Theo dõi metrics và cảnh báo
+## 12. Monitoring Metrics and Alerting
 
-Kafka 4.4 công bố metrics riêng cho share group ở broker và client. Tên MBean và metric phụ thuộc version; cần kiểm tra exporter đang dùng.
+Kafka 4.4 exposes dedicated share group metrics on brokers and clients. Specific MBean and metric names depend on version; check the exporter in use.
 
-### 12.1. Broker metrics
+### 12.1. Broker Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signals to investigate |
 |---|---|---|
-| TotalShareFetchRequestsPerSec | Tốc độ share fetch request | Fetch rate giảm bất thường |
-| FailedShareFetchRequestsPerSec | Fetch request lỗi | Tăng liên tục |
-| TotalShareAcknowledgementRequestsPerSec | Tốc độ acknowledgement request | Thấp bất thường so với xử lý |
-| FailedShareAcknowledgementRequestsPerSec | Acknowledgement request lỗi | Tăng hoặc có spike |
-| RecordAcknowledgementsPerSec | Rate theo ACCEPT/RELEASE/REJECT/RENEW | RELEASE/REJECT tăng đột biến |
-| share-group-rebalance-rate | Tốc độ rebalance | Group thay đổi member liên tục |
-| share-group-rebalance-count | Tổng số rebalance | Tăng nhanh bất thường |
-| partition-load-time-max | Thời gian load share-group state partition | Coordinator state load chậm |
-| partition-load-time-avg | Thời gian load trung bình | Xu hướng tăng |
+| `TotalShareFetchRequestsPerSec` | Share fetch request rate | Abnormal drop in fetch rate |
+| `FailedShareFetchRequestsPerSec` | Failed fetch requests | Steady increase |
+| `TotalShareAcknowledgementRequestsPerSec` | Acknowledgement request rate | Abnormally low relative to processing |
+| `FailedShareAcknowledgementRequestsPerSec` | Failed acknowledgement requests | Rising or spiking |
+| `RecordAcknowledgementsPerSec` | Rate by `ACCEPT`/`RELEASE`/`REJECT`/`RENEW` | Sudden spike in `RELEASE`/`REJECT` |
+| `share-group-rebalance-rate` | Rebalance rate | Group membership churning |
+| `share-group-rebalance-count` | Total rebalances | Rapid abnormal increase |
+| `partition-load-time-max` | Max time to load share-group state partition | Slow coordinator state loading |
+| `partition-load-time-avg` | Average load time | Upward trend |
 
-### 12.2. Client metrics
+### 12.2. Client Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signals to investigate |
 |---|---|---|
-| last-poll-seconds-ago | Số giây từ lần poll gần nhất | Tăng gần max.poll.interval |
-| time-between-poll-avg | Khoảng cách poll trung bình | Lớn hơn ngân sách |
-| time-between-poll-max | Khoảng cách poll lớn nhất | Có spike |
-| poll-idle-ratio-avg | Tỷ lệ thời gian poll chờ record | Quá cao có thể ít việc hoặc assignment/traffic bất thường |
-| heartbeat-response-time-max | Thời gian phản hồi heartbeat lớn nhất | Tăng do network/coordinator |
+| `last-poll-seconds-ago` | Seconds since last poll | Approaching `max.poll.interval` |
+| `time-between-poll-avg` | Average time between polls | Exceeds budget |
+| `time-between-poll-max` | Maximum time between polls | Spikes |
+| `poll-idle-ratio-avg` | Fraction of poll time spent waiting for records | Too high may indicate low work or abnormal assignments/traffic |
+| `heartbeat-response-time-max` | Max heartbeat response time | Rising due to network/coordinator issues |
 
-### 12.3. Alert thực tế
+### 12.3. Practical Alerts
 
-- Failed share fetch hoặc acknowledgement rate vượt ngưỡng.
-- RELEASE/REJECT tăng đột biến.
-- RENEW tăng cao và processing time vượt SLA.
-- Share group không có member trong khi backlog còn.
-- Lag hoặc tuổi record in-flight vượt SLA.
-- Rebalance liên tục.
-- Client không poll trong thời gian gần max.poll.interval.ms.
-- DLQ có record mới hoặc DLQ rate tăng.
-- Share coordinator load time tăng.
+- Failed share fetch or acknowledgement rate exceeding threshold.
+- Sudden spikes in `RELEASE`/`REJECT`.
+- High `RENEW` rate and processing time exceeding SLO.
+- Share group having zero members while backlog remains.
+- Lag or in-flight record age exceeding SLO.
+- Continuous rebalancing.
+- Client failing to poll within a duration close to `max.poll.interval.ms`.
+- New records in DLQ or rising DLQ rate.
+- Increasing share coordinator load times.
 
-Đọc metrics cùng CLI và application logs. Chỉ số start offset/lag không thể cho biết toàn bộ record đã hoàn tất vì các record có thể hoàn thành ngoài thứ tự.
+Interpret metrics alongside CLI output and application logs. Start offset/lag alone cannot indicate all records are complete because records can finish out of order.
 
-## 13. Share coordinator và internal state topic
+## 13. Share Coordinator and the Internal State Topic
 
-Broker duy trì trạng thái share group trong internal share-group state topic, thường có tên __share_group_state. Topic này được Kafka quản lý; không tạo, xóa hoặc thay đổi partition count bằng tay.
+The broker maintains share group state in an internal share-group state topic, typically named `__share_group_state`. This topic is managed by Kafka; never manually create, delete, or alter its partition count.
 
-Một số broker configs quan trọng trong Kafka 4.4:
+Key broker configs in Kafka 4.4:
 
-| Broker config | Vai trò |
+| Broker config | Role |
 |---|---|
-| share.coordinator.state.topic.replication.factor | Replication factor của share-group state topic |
-| share.coordinator.state.topic.min.isr | min ISR của state topic |
-| share.coordinator.state.topic.num.partitions | Số partition state topic; nên giữ ổn định sau deployment |
-| share.coordinator.write.timeout.ms | Timeout ghi state của coordinator |
-| share.coordinator.threads | Số thread share coordinator |
+| `share.coordinator.state.topic.replication.factor` | Replication factor of the share-group state topic |
+| `share.coordinator.state.topic.min.isr` | min ISR of the state topic |
+| `share.coordinator.state.topic.num.partitions` | Partition count of the state topic; keep stable after deployment |
+| `share.coordinator.write.timeout.ms` | Coordinator state write timeout |
+| `share.coordinator.threads` | Number of share coordinator threads |
 
-Trong cấu hình Kafka 4.4 được công bố, replication factor mặc định của state topic là 3 và min ISR là 2. Cluster cần đủ broker đáp ứng replication factor trước khi share group state topic có thể được tạo.
+In published Kafka 4.4 configurations, the state topic defaults to replication factor 3 and min ISR 2. The cluster must have enough brokers to satisfy the replication factor before the share group state topic can be created.
 
-Không chỉnh __share_group_state như một topic nghiệp vụ. Nếu state topic không khả dụng, điều tra coordinator, broker, ISR, disk và controller thay vì can thiệp trực tiếp vào nội dung topic.
+Never edit `__share_group_state` like a business topic. If the state topic is unavailable, investigate coordinators, brokers, ISR, disk, and controllers rather than intervening directly in topic contents.
 
-## 14. Kiểm thử share group
+## 14. Testing Share Groups
 
-Kiểm thử share group cần broker có hỗ trợ feature level tương ứng. Unit test có thể kiểm tra logic phân loại lỗi và acknowledgement bằng mock, nhưng chỉ integration test với Kafka broker mới xác minh được record acquisition lock, coordinator state, redelivery và CLI.
+Testing share groups requires a broker supporting the corresponding feature level. Unit tests can verify error-classification and acknowledgement logic via mocks, but only integration tests against a Kafka broker verify record acquisition locks, coordinator state, redelivery, and CLI behavior.
 
-### 14.1. Unit test logic xử lý
+### 14.1. Unit Testing Processing Logic
 
-Tách business processing khỏi Kafka consumer loop:
+Decouple business processing from the Kafka consumer loop:
 
 ~~~java
 public AcknowledgeType process(ImageJob job) {
@@ -695,185 +695,185 @@ public AcknowledgeType process(ImageJob job) {
 }
 ~~~
 
-Unit test kiểm tra:
+Unit tests verify:
 
-- Job hợp lệ trả ACCEPT.
-- Lỗi dependency tạm thời trả RELEASE.
-- Payload không hợp lệ trả REJECT.
-- Exception không phân loại được không bị âm thầm coi là thành công.
+- Valid jobs return `ACCEPT`.
+- Temporary dependency failures return `RELEASE`.
+- Invalid payloads return `REJECT`.
+- Unclassified exceptions are not silently treated as successes.
 
-Kafka 4.4 cung cấp MockShareConsumer để kiểm thử code dùng ShareConsumer mà không cần broker. Mock này không thread-safe và không mô phỏng đầy đủ coordinator, acquisition lock, rebalance hay feature level; dùng nó để kiểm tra logic client-side, còn các semantics broker phải được kiểm thử bằng integration test.
+Kafka 4.4 provides `MockShareConsumer` for testing code using `ShareConsumer` without a broker. This mock is not thread-safe and does not fully simulate coordinators, acquisition locks, rebalances, or feature levels; use it to test client-side logic, while testing broker semantics with integration tests.
 
-### 14.2. Integration test với hai consumer
+### 14.2. Integration Test with Two Consumers
 
-Thiết lập:
+Setup:
 
-1. Tạo topic có một partition.
-2. Khởi động hai KafkaShareConsumer với cùng group.id.
-3. Cả hai subscribe cùng topic.
-4. Publish một batch record.
-5. Quan sát hai consumer cùng nhận record từ partition đó.
-6. Acknowledge từng record và commit.
+1. Create a topic with one partition.
+2. Start two `KafkaShareConsumer` instances with the same `group.id`.
+3. Subscribe both to the same topic.
+4. Publish a batch of records.
+5. Observe both consumers concurrently receiving records from that partition.
+6. Acknowledge every record and commit.
 
-Xác minh:
+Verify:
 
-- Một record đang có lock không được giao đồng thời cho member khác khi lock còn hiệu lực.
-- Nhiều record trong cùng partition có thể được chia cho các consumer.
-- Không giả định record hoàn tất theo thứ tự offset trên toàn group.
-- Một share group khác vẫn có thể đọc độc lập cùng topic.
+- A locked record is not simultaneously handed to another member while the lock remains valid.
+- Multiple records within the same partition can be divided among consumers.
+- Do not assume records complete in offset order across the group.
+- Another share group can still read the same topic independently.
 
-### 14.3. Kiểm thử RELEASE và redelivery
+### 14.3. Testing RELEASE and Redelivery
 
-1. Consumer A nhận record và gọi RELEASE.
-2. Commit acknowledgement.
-3. Consumer B hoặc A poll lại.
-4. Xác minh record có thể được giao lại.
-5. Kiểm tra delivery count tăng.
-6. Acknowledge ACCEPT ở lần xử lý thành công.
+1. Consumer A receives a record and calls `RELEASE`.
+2. Commit the acknowledgement.
+3. Consumer B or A polls again.
+4. Verify the record can be redelivered.
+5. Verify the delivery count increments.
+6. Acknowledge `ACCEPT` on the successful attempt.
 
-Test nên dùng timeout hữu hạn và chờ trạng thái thực tế thay vì Thread.sleep cố định.
+Tests should use bounded timeouts and await actual state rather than fixed `Thread.sleep` calls.
 
-### 14.4. Kiểm thử lock expiration
+### 14.4. Testing Lock Expiration
 
-1. Cấu hình lock duration ngắn trong môi trường test.
-2. Consumer A acquire record nhưng không acknowledge.
-3. Đợi lock hết hạn.
-4. Consumer B poll và nhận lại record.
-5. Xác minh application idempotent khi lần xử lý A vẫn có thể đang chạy.
+1. Configure a short lock duration in the test environment.
+2. Consumer A acquires a record without acknowledging it.
+3. Wait for the lock to expire.
+4. Consumer B polls and receives the record again.
+5. Verify the application remains idempotent even if Consumer A's execution might still be running.
 
-Không dùng cấu hình lock ngắn trong production chỉ để làm test dễ hơn.
+Never use short lock configurations in production just to make testing easier.
 
-### 14.5. Kiểm thử RENEW
+### 14.5. Testing RENEW
 
-1. Bật explicit acknowledgement.
-2. Consumer nhận record có thời gian xử lý dài hơn lock mặc định.
-3. Poll đều đặn và gửi RENEW theo chu kỳ.
-4. Xác minh record không bị giao lại khi renew thành công.
-5. Dừng renew để kiểm tra lock hết hạn và redelivery.
+1. Enable explicit acknowledgement.
+2. Consumer receives a record with processing time longer than the default lock.
+3. Poll regularly and send `RENEW` periodically.
+4. Verify the record is not redelivered while renewal succeeds.
+5. Stop renewing to verify lock expiration and redelivery.
 
-### 14.6. Kiểm thử REJECT và DLQ
+### 14.6. Testing REJECT and DLQ
 
-1. Gửi một record không hợp lệ.
-2. Acknowledge REJECT.
-3. Xác minh record không được giao lại theo semantics reject.
-4. Bật share.version phù hợp và cấu hình DLQ.
-5. Gửi record vượt điều kiện chuyển DLQ theo cấu hình.
-6. Xác minh metadata nguồn và payload copy policy.
+1. Send an invalid record.
+2. Acknowledge `REJECT`.
+3. Verify the record is not redelivered per reject semantics.
+4. Enable appropriate `share.version` and configure DLQ.
+5. Send a record triggering DLQ routing per config.
+6. Verify source metadata and payload copy policy.
 
-### 14.7. Kiểm thử consumer failure
+### 14.7. Testing Consumer Failures
 
-- Kill consumer sau khi acquire nhưng trước ACK.
-- Ngắt network khi commit acknowledgement.
-- Restart broker/share coordinator trong môi trường test.
-- Kiểm tra member được phát hiện mất kết nối.
-- Kiểm tra lock hết hạn và record được giao lại.
-- Xác minh duplicate không làm side effect lặp.
+- Kill a consumer after acquiring but before `ACK`.
+- Interrupt the network during acknowledgement commit.
+- Restart a broker/share coordinator in the test environment.
+- Verify the member is detected as disconnected.
+- Verify locks expire and records are redelivered.
+- Verify duplicates do not cause repeated side effects.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| UnsupportedVersionException | Broker hoặc feature level chưa hỗ trợ API | Kiểm tra broker version và share.version |
-| Hai consumer không cùng nhận một partition | Chưa dùng KafkaShareConsumer hoặc không cùng group.id | Kiểm tra client class, group ID và CLI --members |
-| Record bị giao lại nhiều lần | Consumer không ACK, RELEASE hoặc lock hết hạn | Kiểm tra lock duration, processing time và delivery count |
-| Consumer B nhận record khi A vẫn xử lý | Lock A đã hết hạn hoặc A mất kết nối | Kiểm tra RENEW, poll interval và idempotency |
-| Poll trả ít record hơn mong đợi | Partition lock limit đã đạt hoặc backlog ít | Kiểm tra share.partition.max.record.locks và in-flight records |
-| Explicit mode ném IllegalStateException | Có record chưa được acknowledge trước poll kế tiếp | Theo dõi mọi record trong batch và đảm bảo ack đầy đủ |
-| RELEASE tăng cao | Dependency lỗi hoặc business processing không ổn định | Kiểm tra downstream latency/error |
-| REJECT tăng cao | Payload lỗi hoặc exception mapping sai | Kiểm tra schema, validation và exception classification |
-| DLQ không có record | Feature level chưa đủ hoặc group/topic config thiếu | Kiểm tra share.version, group config và topic config |
-| CLI không mô tả được group | Thiếu DESCRIBE ACL hoặc group/topic không tồn tại | Kiểm tra principal, topic subscription và group ID |
-| Share coordinator state load chậm | Internal state topic hoặc broker gặp vấn đề | Kiểm tra ISR, disk, controller và coordinator metrics |
-| Lag đứng nhưng record phía sau đã xử lý | Start offset là earliest in-flight, không phải sequential committed offset | Kết hợp --describe, member state và application metrics |
+| `UnsupportedVersionException` | Broker or feature level does not yet support the API | Check broker version and `share.version` |
+| Two consumers do not share one partition | Not using `KafkaShareConsumer` or mismatched `group.id` | Check client class, group ID, and CLI `--members` |
+| Records redelivered repeatedly | Consumer not acknowledging, `RELEASE`, or lock expired | Check lock duration, processing time, and delivery count |
+| Consumer B receives record while A is still processing | A's lock expired or A lost connection | Check `RENEW`, poll interval, and idempotency |
+| Poll returns fewer records than expected | Partition lock limit reached or small backlog | Check `share.partition.max.record.locks` and in-flight records |
+| Explicit mode throws `IllegalStateException` | Unacknowledged records remained before next poll | Track every record in batch and ensure full acks |
+| High `RELEASE` rate | Dependency failures or unstable business processing | Check downstream latency/errors |
+| High `REJECT` rate | Invalid payloads or wrong exception mapping | Check schemas, validation, and exception classification |
+| DLQ has no records | Insufficient feature level or missing group/topic configs | Check `share.version`, group configs, and topic configs |
+| CLI cannot describe group | Missing `DESCRIBE` ACL or group/topic does not exist | Check principal, topic subscription, and group ID |
+| Share coordinator state loads slowly | Internal state topic or broker issues | Check ISR, disk, controller, and coordinator metrics |
+| Lag stalls while later records are processed | Start offset is earliest in-flight, not sequential committed offset | Combine `--describe`, member state, and application metrics |
 
-## 16. Checklist triển khai production
+## 16. Production Deployment Checklist
 
-- Broker và client version hỗ trợ share groups.
-- share.version được kiểm tra và nâng theo quy trình cluster.
-- Chọn share group chỉ khi record-level parallelism phù hợp nghiệp vụ.
-- Chọn explicit acknowledgement nếu cần phân loại thành công, retry và reject theo record.
-- Mọi record trong poll batch được acknowledge trước lần poll tiếp theo ở explicit mode.
-- Poll loop đáp ứng max.poll.interval.ms.
-- Lock duration phù hợp p95/p99 processing time.
-- Dùng RENEW cho xử lý dài và theo dõi ảnh hưởng delivery progress.
-- Side effect có idempotency vì lock expiry và retry có thể gây duplicate.
-- Ordering requirement được đánh giá rõ; không giả định ordering toàn partition.
-- Delivery count limit, RELEASE/REJECT và DLQ có policy.
-- DLQ có ACL, retention, encryption và quy trình replay.
-- Share group CLI được dùng để kiểm tra member/state/start offset/lag.
-- Broker/client metrics được export và có alert.
-- __share_group_state có replication/min ISR phù hợp và không bị chỉnh thủ công.
-- Có integration test cho redelivery, lock expiration, renew, reject, DLQ và restart.
+- Broker and client versions support share groups.
+- `share.version` verified and upgraded per cluster procedures.
+- Share group chosen only when record-level parallelism fits business logic.
+- Explicit acknowledgement chosen if per-record success, retry, and reject classification is needed.
+- Every record in a poll batch is acknowledged before the next poll in explicit mode.
+- Poll loop meets `max.poll.interval.ms`.
+- Lock duration matches p95/p99 processing times.
+- `RENEW` used for long processing while monitoring impact on delivery progress.
+- Side effects are idempotent because lock expiry and retries can cause duplicates.
+- Ordering requirements clearly evaluated; full-partition ordering not assumed.
+- Delivery count limits, `RELEASE`/`REJECT`, and DLQ have clear policies.
+- DLQ has ACLs, retention, encryption, and replay procedures.
+- Share group CLI used to inspect members/state/start offset/lag.
+- Broker/client metrics exported with alerts.
+- `__share_group_state` has proper replication/min ISR and is not edited manually.
+- Integration tests cover redelivery, lock expiration, renew, reject, DLQ, and restarts.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1: Quan sát share group
+### Exercise 1: Observe a Share Group
 
-1. Tạo topic image-jobs có một partition.
-2. Chạy hai share consumer cùng group ID.
-3. Dùng kafka-share-groups.sh --describe --members xem assignment.
-4. Xác nhận cả hai member có thể cùng share partition.
-5. Dùng --state kiểm tra số member và coordinator.
+1. Create topic `image-jobs` with one partition.
+2. Run two share consumers with the same group ID.
+3. Use `kafka-share-groups.sh --describe --members` to view assignments.
+4. Confirm both members can share the partition concurrently.
+5. Use `--state` to inspect member count and coordinator.
 
-### Bài tập 2: Explicit acknowledgement
+### Exercise 2: Explicit Acknowledgement
 
-1. Cấu hình share.acknowledgement.mode=explicit.
-2. Gửi record hợp lệ, lỗi tạm thời và payload sai.
-3. Dùng ACCEPT, RELEASE và REJECT tương ứng.
-4. Commit acknowledgement.
-5. Quan sát record nào được giao lại.
+1. Configure `share.acknowledgement.mode=explicit`.
+2. Send valid records, temporary errors, and invalid payloads.
+3. Use `ACCEPT`, `RELEASE`, and `REJECT` accordingly.
+4. Commit acknowledgements.
+5. Observe which records are redelivered.
 
-### Bài tập 3: Lock expiration và RENEW
+### Exercise 3: Lock Expiration and RENEW
 
-1. Cấu hình lock duration phù hợp trong môi trường test.
-2. Giữ một record lâu hơn lock duration.
-3. Quan sát redelivery khi không renew.
-4. Thử RENEW và poll đều đặn.
-5. So sánh delivery count và thời gian xử lý.
+1. Configure an appropriate lock duration in the test environment.
+2. Hold a record longer than the lock duration.
+3. Observe redelivery when not renewing.
+4. Try `RENEW` and regular polling.
+5. Compare delivery counts and processing durations.
 
-### Bài tập 4: Quản trị offsets
+### Exercise 4: Offset Administration
 
-1. Chạy --describe để xem start offset và lag.
-2. Chạy reset --dry-run.
-3. Review kết quả.
-4. Reset --execute trong group lab.
-5. Xóa offsets một topic và quan sát group.
+1. Run `--describe` to inspect start offset and lag.
+2. Run `reset --dry-run`.
+3. Review the output.
+4. Run `reset --execute` in the lab group.
+5. Delete offsets for a topic and observe the group.
 
-### Bài tập 5: DLQ và metrics
+### Exercise 5: DLQ and Metrics
 
-1. Kiểm tra share.version.
-2. Cấu hình DLQ topic cho group.
-3. Gửi record lỗi và quan sát delivery attempts.
-4. Kiểm tra DLQ metadata và copy payload policy.
-5. Thu thập broker metrics và client metrics.
+1. Check `share.version`.
+2. Configure a DLQ topic for the group.
+3. Send failing records and observe delivery attempts.
+4. Check DLQ metadata and payload-copy policy.
+5. Collect broker metrics and client metrics.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Share group khác consumer group ở đơn vị phân phối nào?
-2. Vì sao nhiều share consumer có thể cùng đọc một partition?
-3. Acquisition lock ngăn điều gì và không bảo đảm điều gì?
-4. ACCEPT, RELEASE và REJECT khác nhau thế nào?
-5. Vì sao explicit acknowledgement phải xử lý đủ record trước lần poll kế tiếp?
-6. Khi nào nên dùng RENEW?
-7. share.acquire.mode=record_limit khác batch_optimized ra sao?
-8. Vì sao share group không bảo đảm thứ tự hoàn tất giữa các consumer?
-9. START-OFFSET của share group có giống committed offset của consumer group không?
-10. Cần quyền gì để admin mô tả share group và topic?
-11. Khi nào có thể xóa share group?
-12. Feature level nào được yêu cầu cho native share-group DLQ trong Kafka 4.4?
-13. Vì sao consumer vẫn cần idempotency dù record đang có acquisition lock?
-14. __share_group_state được dùng làm gì và vì sao không chỉnh thủ công?
-15. Những metrics nào giúp phát hiện acknowledgement failure và share group rebalance?
+1. How does a share group differ from a consumer group in distribution unit?
+2. Why can multiple share consumers read from one partition concurrently?
+3. What does an acquisition lock prevent and what does it not guarantee?
+4. How do `ACCEPT`, `RELEASE`, and `REJECT` differ?
+5. Why must explicit acknowledgement handle all records before the next poll?
+6. When should `RENEW` be used?
+7. How does `share.acquire.mode=record_limit` differ from `batch_optimized`?
+8. Why do share groups not guarantee completion order across consumers?
+9. Is a share group's `START-OFFSET` the same as a consumer group's committed offset?
+10. What permissions does an admin need to describe share groups and topics?
+11. When can a share group be deleted?
+12. Which feature level is required for native share-group DLQs in Kafka 4.4?
+13. Why do consumers still need idempotency even when records hold acquisition locks?
+14. What is `__share_group_state` used for and why must it not be edited manually?
+15. Which metrics help detect acknowledgement failures and share group rebalances?
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 – KafkaShareConsumer Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaShareConsumer.html)
 - [Apache Kafka 4.4 – MockShareConsumer Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/MockShareConsumer.html)
-- [Apache Kafka 4.4 – Basic Kafka Operations, Managing Share Groups và DLQ](https://kafka.apache.org/44/operations/basic-kafka-operations/)
+- [Apache Kafka 4.4 – Basic Kafka Operations, Managing Share Groups and DLQ](https://kafka.apache.org/44/operations/basic-kafka-operations/)
 - [Apache Kafka 4.4 – Consumer and Share Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
 - [Apache Kafka 4.4 – Group Configs](https://kafka.apache.org/44/configuration/group-configs/)
 - [Apache Kafka 4.4 – Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/)
 - [Apache Kafka 4.4 – Monitoring, Share Group Metrics](https://kafka.apache.org/44/operations/monitoring/)
 - [Apache Kafka 4.4 – Authorization and ACLs](https://kafka.apache.org/44/security/authorization-and-acls/)
 
-Share group là lựa chọn cho bài toán chia sẻ công việc theo record. Theo dõi đúng member, start offset, in-flight lock, acknowledgement và delivery count giúp phân biệt backlog thật với record đang được xử lý; kiểm thử lock expiry, RELEASE, RENEW và duplicate giúp bảo đảm ứng dụng phục hồi an toàn khi consumer hoặc broker gặp sự cố.
+Share groups are the right choice for per-record work-sharing problems. Properly monitoring members, start offsets, in-flight locks, acknowledgements, and delivery counts helps distinguish true backlogs from records currently being processed; testing lock expiry, `RELEASE`, `RENEW`, and duplicates ensures the application recovers safely when consumers or brokers encounter failures.

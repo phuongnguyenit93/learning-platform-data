@@ -1,30 +1,30 @@
-# Kiểm soát trường lọc và trường sắp xếp động bằng danh sách cho phép
+# Controlling Dynamic Filter and Sort Fields with an Allowlist
 
-Trong các ứng dụng JPA, API liệt kê dữ liệu thường cần cho phép người dùng **lọc (*filter*)** và **sắp xếp (*sort*)** linh hoạt:
+In JPA applications, data-listing APIs often need to allow users to **filter** and **sort** flexibly:
 
 ```http
 GET /api/orders?status=PAID&createdFrom=2026-01-01T00:00:00Z&sort=-createdAt,id&page=0&size=20
 ```
 
-Tính năng tưởng đơn giản này có thể tạo lỗ hổng nếu server lấy trực tiếp tên trường hoặc cú pháp `ORDER BY` từ request để ghép vào JPQL/SQL, hoặc chuyển tất cả tham số sort/filter tới JPA mà không giới hạn. Hậu quả không chỉ là **SQL/JPQL injection** mà còn là **rò rỉ dữ liệu**, bỏ qua bộ lọc tenant, truy vấn trên trường nhạy cảm, tạo join đắt đỏ và từ chối dịch vụ do truy vấn quá phức tạp.
+This seemingly simple feature can create vulnerabilities if the server takes field names or `ORDER BY` syntax directly from the request and concatenates them into JPQL/SQL, or passes all sort/filter parameters straight to JPA without restriction. The consequences are not limited to **SQL/JPQL injection**, but also **data leakage**, bypassing tenant filters, querying sensitive fields, creating expensive joins, and denial of service through overly complex queries.
 
-Giải pháp cốt lõi là **danh sách cho phép (*allowlist*)**: server công bố một tập tên trường API hợp lệ, toán tử lọc hợp lệ, kiểu dữ liệu, hướng sắp xếp và giới hạn tài nguyên. Những tên đó được **ánh xạ tới thuộc tính JPA hoặc Criteria expressions cố định do server định nghĩa**, không được dùng trực tiếp như mảnh cú pháp truy vấn.
+The core solution is an **allowlist**: the server publishes a set of valid API field names, valid filter operators, data types, sort directions, and resource limits. Those names are **mapped to fixed JPA attributes or Criteria expressions defined by the server**, never used directly as query syntax fragments.
 
-Bài **“Kiểm soát trường lọc và trường sắp xếp động bằng danh sách cho phép”** thuộc chương **Bảo mật dữ liệu** của module **Data Persistence Relational Access ORM JPA**. Nội dung sử dụng Jakarta Persistence, JPQL, Criteria API và ví dụ Spring Data JPA.
+The lesson **“Controlling Dynamic Filter and Sort Fields with an Allowlist”** belongs to the **Data Security** chapter of the **Data Persistence Relational Access ORM JPA** module. It uses Jakarta Persistence, JPQL, Criteria API, and Spring Data JPA examples.
 
-> **Nguyên tắc:** Bind các **giá trị**; allowlist và ánh xạ tường minh các **cấu trúc truy vấn** như tên trường, phép so sánh, direction, join, expression. Đồng thời áp dụng những điều kiện **tenant/authorization** do server kiểm soát, không để người dùng xóa hoặc ghi đè chúng.
+> **Principle:** Bind **values**; allowlist and explicitly map **query structures** such as field names, comparison operators, directions, joins, and expressions. At the same time, enforce **tenant/authorization** conditions controlled by the server so users cannot remove or override them.
 
 ---
 
-## 1. Vấn đề xuất phát từ một API truy vấn linh hoạt
+## 1. The problem starts with a flexible query API
 
-Một API cho phép:
+An API allows:
 
 ```http
 GET /api/orders?filterField=status&filterValue=PAID&sortField=createdAt&sortDirection=desc
 ```
 
-Nếu lập trình viên xây:
+If a developer builds:
 
 ```java
 String jpql =
@@ -38,23 +38,23 @@ TypedQuery<PurchaseOrder> query =
 query.setParameter("value", filterValue);
 ```
 
-thì chỉ `filterValue` được bind. Ba chuỗi `filterField`, `sortField`, `sortDirection` được đưa vào **cấu trúc JPQL**.
+then only `filterValue` is bound. The three strings `filterField`, `sortField`, and `sortDirection` are inserted into the **JPQL structure**.
 
-Vấn đề:
+Problems:
 
-- Request quyết định những thuộc tính nào có thể truy vấn.
-- Tên field có thể không tồn tại hoặc thuộc vùng dữ liệu không cho phép.
-- Cú pháp sort có thể bị biến đổi thành expression/query fragment nguy hiểm tùy cách tạo câu query.
-- User có thể chọn trường nhạy cảm dù API không trả trường đó.
-- User có thể làm query có join lớn hoặc ordering tốn tài nguyên.
+- The request decides which attributes can be queried.
+- The field name may not exist or may belong to a disallowed data area.
+- Sort syntax can be turned into dangerous expressions/query fragments depending on how the query is constructed.
+- Users can pick sensitive fields even if the API does not return those fields.
+- Users can trigger queries with large joins or expensive ordering.
 
-**Không dùng một phần request chưa được kiểm soát làm JPQL/SQL identifier hay expression.**
+**Never use an uncontrolled part of the request as a JPQL/SQL identifier or expression.**
 
-## 2. SQL injection và JPQL injection khác gì?
+## 2. How do SQL injection and JPQL injection differ?
 
-SQL injection xảy ra khi dữ liệu ngoài bị diễn giải thành cú pháp SQL. JPQL injection có ý tưởng tương tự nhưng thông qua ngôn ngữ truy vấn entity của JPA.
+SQL injection occurs when external data is interpreted as SQL syntax. JPQL injection follows the same idea, but via JPA's entity query language.
 
-Ví dụ nguy cơ:
+Risk example:
 
 ```java
 String sql =
@@ -63,20 +63,20 @@ String sql =
 em.createNativeQuery(sql).getResultList();
 ```
 
-Đây là cách ghép **cấu trúc truy vấn** từ input.
+This concatenates **query structure** from input.
 
-JPQL cũng nguy hiểm nếu ghép:
+JPQL is also dangerous if concatenated:
 
 ```java
 String jpql =
     "select o from PurchaseOrder o order by o." + requestSort;
 ```
 
-Chỉ vì dùng ORM/JPA không có nghĩa việc ghép chuỗi trở nên an toàn. Ngay cả khi một dạng payload bị provider từ chối bởi parser, việc để client điều khiển query structure vẫn là thiết kế thiếu kiểm soát.
+Using ORM/JPA does not make string concatenation safe. Even if a payload form is rejected by the provider parser, letting the client control query structure is an uncontrolled design.
 
-## 3. Vì sao setParameter() không bind tên cột?
+## 3. Why doesn't `setParameter()` bind column names?
 
-JPA parameters dùng cho **giá trị**, chẳng hạn:
+JPA parameters are for **values**, such as:
 
 ```java
 TypedQuery<PurchaseOrder> q = em.createQuery(
@@ -86,7 +86,7 @@ TypedQuery<PurchaseOrder> q = em.createQuery(
 q.setParameter("status", OrderStatus.PAID);
 ```
 
-Nhưng không thể viết:
+But you cannot write:
 
 ```jpql
 select o
@@ -94,47 +94,47 @@ from PurchaseOrder o
 order by :columnName
 ```
 
-rồi hy vọng:
+and expect:
 
 ```java
 query.setParameter("columnName", "createdAt");
 ```
 
-sẽ trở thành:
+to become:
 
 ```jpql
 order by o.createdAt
 ```
 
-Một bind parameter biểu diễn **giá trị** chứ không phải tên thuộc tính, identifier, direction hay JPQL fragment. Tùy provider, dạng query có thể bị từ chối hoặc được hiểu là sort theo hằng số, **không phải sort theo cột mong muốn**.
+A bind parameter represents a **value**, not an attribute name, identifier, direction, or JPQL fragment. Depending on the provider, that query form may be rejected or interpreted as sorting by a constant, **not sorting by the desired column**.
 
-Vì vậy:
+Therefore:
 
-- Giá trị `PAID` → bind.
-- Giá trị thời gian `Instant` → bind.
-- Field `createdAt` → chọn từ allowlist server.
-- Operator `>=` → chọn từ tập enum do server cho phép.
-- Direction `ASC/DESC` → chọn từ enum.
-- Join tới `customer` → phải là đường dẫn được thiết kế trước.
+- Value `PAID` → bind.
+- Timestamp value `Instant` → bind.
+- Field `createdAt` → select from server allowlist.
+- Operator `>=` → select from server-allowed enum set.
+- Direction `ASC/DESC` → select from enum.
+- Join to `customer` → must be a pre-designed path.
 
-## 4. Danh sách cho phép khác danh sách cấm
+## 4. Allowlist vs. denylist
 
 **Denylist:**
 
 ```java
 if (!sort.contains(";")
         && !sort.contains("--")) {
-    // Tưởng an toàn.
+    // Assumed safe.
 }
 ```
 
-không đủ vì:
+is insufficient because:
 
-- Cú pháp JPQL/SQL có nhiều dạng.
-- Có encoding/case/whitespace khác nhau.
-- Một tên field hợp lệ về cú pháp vẫn có thể là trường không được phép.
-- Một expression được framework hỗ trợ có thể rất tốn chi phí.
-- Một input không có ký tự “nguy hiểm” vẫn có thể trỏ tới `passwordHash`.
+- JPQL/SQL syntax has many forms.
+- There are encoding/case/whitespace variations.
+- A syntactically valid field name can still be a disallowed field.
+- A framework-supported expression can be very expensive.
+- An input with no “dangerous” characters can still point to `passwordHash`.
 
 **Allowlist:**
 
@@ -146,15 +146,15 @@ if (!ALLOWED_SORTS.containsKey(clientField)) {
 }
 ```
 
-là cách ưu tiên: chỉ tên đã được server phê duyệt mới được chuyển thành thuộc tính truy vấn.
+is preferred: only server-approved names are translated into query attributes.
 
-Không dùng regex tên biến như `[A-Za-z_][A-Za-z0-9_]*` làm biện pháp duy nhất. Regex chỉ giới hạn **hình thức**, không quyết định **quyền và ý nghĩa** của field.
+Do not use identifier regexes like `[A-Za-z_][A-Za-z0-9_]*` as the sole safeguard. A regex only constrains **shape**, not the **permission and semantics** of a field.
 
-## 5. “Allowlist field” phải gồm cả quyền truy cập
+## 5. A “field allowlist” must include access permissions
 
-Một field tồn tại trong entity chưa chắc nên được client dùng làm filter/sort.
+Just because a field exists on an entity does not mean clients should be allowed to filter/sort by it.
 
-Ví dụ entity có:
+Suppose an entity has:
 
 ```text
 PurchaseOrder
@@ -169,89 +169,89 @@ PurchaseOrder
   deletedAt
 ```
 
-Ngay cả khi API không trả `paymentRiskScore`, client có thể dùng field này để đoán điểm rủi ro qua việc lọc:
+Even if the API does not return `paymentRiskScore`, a client can use this field to guess the risk score via filtering:
 
 ```http
 GET /api/orders?paymentRiskScoreMin=80
 ```
 
-Nếu response có số lượng hoặc danh sách khớp, thông tin nhạy cảm có thể bị suy ra.
+If the response includes counts or matching lists, sensitive information can be inferred.
 
-**Được phép trả trường trong response, được phép filter theo trường, và được phép sort theo trường là ba quyền khác nhau.**
+**Permission to return a field in the response, permission to filter by a field, and permission to sort by a field are three distinct permissions.**
 
 ---
 
-## 6. Thiết kế hợp đồng API trước khi viết Criteria
+## 6. Design the API contract before writing Criteria
 
-Ví dụ API Order cho phép:
+Example Order API permissions:
 
-| Public field | Filter | Operators | Sort | Đối tượng |
+| Public field | Filter | Operators | Sort | Audience |
 |---|---|---|---|---|
-| `status` | Có | `eq`, `in` | Có thể không | Người dùng tenant |
-| `createdAt` | Có | `gte`, `lt` | Có | Người dùng tenant |
-| `total` | Có | `gte`, `lte` | Có | Người dùng tenant |
-| `id` | Có | `eq` | Có | Người dùng tenant |
-| `customerName` | Theo quyền | `contains` | Theo quyền | Support role |
-| `tenantId` | Không từ client | Server-enforced equality | Không | Hạ tầng |
-| `deletedAt` | Không từ client | Server-enforced null check | Không | Hạ tầng |
-| `paymentRiskScore` | Không | — | Không | Internal only |
+| `status` | Yes | `eq`, `in` | Maybe not | Tenant user |
+| `createdAt` | Yes | `gte`, `lt` | Yes | Tenant user |
+| `total` | Yes | `gte`, `lte` | Yes | Tenant user |
+| `id` | Yes | `eq` | Yes | Tenant user |
+| `customerName` | By permission | `contains` | By permission | Support role |
+| `tenantId` | Not from client | Server-enforced equality | No | Infrastructure |
+| `deletedAt` | Not from client | Server-enforced null check | No | Infrastructure |
+| `paymentRiskScore` | No | — | No | Internal only |
 
-Tên field public **không cần trùng** JPA property. Ví dụ client dùng `total`, entity lưu `totalAmount`.
+Public field names **do not have to match** JPA properties. For example, clients use `total`, while the entity stores `totalAmount`.
 
-Nhờ tách tên public khỏi persistence path, API có thể duy trì hợp đồng ổn định khi Java entity được refactor.
+By separating public names from persistence paths, the API can maintain a stable contract when the Java entity is refactored.
 
-## 7. Phân tách filter và sort allowlists
+## 7. Separate filter and sort allowlists
 
-Không nên dùng một danh sách field duy nhất rồi cho tất cả operations.
+Do not use a single field list and allow all operations on it.
 
-Ví dụ `notes` có thể lọc chứa từ khóa nhưng sort trên cột văn bản dài tốn chi phí. Một trường tính toán có thể sort được nhưng không nên cho arbitrary comparison.
+For example, `notes` might be filterable for keyword containment, while sorting on a long text column is expensive. A computed field might be sortable, but should not allow arbitrary comparisons.
 
-Thiết kế nên có:
+The design should include:
 
 - `filterAllowedFields`.
-- `filterAllowedOperators` theo từng field.
+- `filterAllowedOperators` per field.
 - `sortAllowedFields`.
-- Role/tenant scope cho từng capability.
-- Query cost limits theo field.
-- Một số field chỉ được sử dụng khi có index hoặc giới hạn khoảng thời gian.
+- Role/tenant scope for each capability.
+- Query cost limits per field.
+- Certain fields usable only when backed by an index or bounded time range.
 
-**Field được phép lọc không mặc nhiên được phép sắp xếp.**
+**A field allowed for filtering is not automatically allowed for sorting.**
 
-## 8. Ví dụ request contract
+## 8. Request contract example
 
-Một cú pháp đơn giản:
+A simple syntax:
 
 ```http
 GET /api/orders?status=PAID&createdFrom=2026-01-01T00:00:00Z&totalMin=100000&sort=-createdAt,id&page=0&size=25
 ```
 
-Các quy tắc:
+Rules:
 
-- `status`: một giá trị trong enum public.
-- `createdFrom`: thời điểm ISO-8601 hợp lệ.
-- `totalMin`: số tiền Decimal không âm, dưới giới hạn hợp lý.
-- `sort`: danh sách public names có thể mang dấu `-` chỉ DESC.
-- `page`: số nguyên không âm, có trần.
-- `size`: từ 1 đến 100 chẳng hạn.
-- `tenantId`: **không nhận từ request**, lấy từ principal đã xác thực.
-- Không cho unknown query keys.
+- `status`: one value from the public enum.
+- `createdFrom`: valid ISO-8601 timestamp.
+- `totalMin`: non-negative Decimal money amount, below a reasonable cap.
+- `sort`: list of public names optionally prefixed with `-` for DESC.
+- `page`: non-negative integer, capped.
+- `size`: e.g., from 1 to 100.
+- `tenantId`: **not accepted from the request**, taken from the authenticated principal.
+- Reject unknown query keys.
 
-Các số giới hạn là ví dụ; production phải cân theo dữ liệu, index và SLA.
+Limit numbers are examples; production must tune them to data volume, indexes, and SLAs.
 
-## 9. Không cho query param override bắt buộc
+## 9. Do not let query params override mandatory conditions
 
-Một lỗi nguy hiểm:
+A dangerous mistake:
 
 ```java
 Map<String, String> filters = new HashMap<>();
 filters.put("tenantId", authenticatedTenant);
 
-filters.putAll(request.getParameterMap()); // Client ghi đè tenantId?
+filters.putAll(request.getParameterMap()); // Client overwrites tenantId?
 ```
 
-Dù ví dụ có khác kiểu `Map` theo API thực tế, ý tưởng anti-pattern là rõ: merge params từ client lên bộ lọc bắt buộc.
+Even though the `Map` types differ in a real API, the anti-pattern is clear: merging client params on top of mandatory filters.
 
-Một query an toàn phải **xây predicates bắt buộc từ server**, chẳng hạn:
+A safe query must **build mandatory predicates on the server**, such as:
 
 ```java
 Predicate tenantPredicate =
@@ -261,11 +261,11 @@ Predicate notDeleted =
     cb.isNull(root.get("deletedAt"));
 ```
 
-Sau đó nối thêm filter do user yêu cầu bằng AND. Không đưa `tenantId`/`deletedAt` vào allowlist như các field mà client có thể sửa.
+Then combine user-requested filters with AND. Never place `tenantId`/`deletedAt` into the allowlist as fields clients can modify.
 
 ---
 
-## 10. Entity mẫu
+## 10. Sample entity
 
 ```java
 import jakarta.persistence.*;
@@ -317,13 +317,13 @@ public enum OrderStatus {
 }
 ```
 
-Đây là entity mẫu, không phải toàn bộ application. Nếu cần lọc `customerName` từ relation Customer thay vì một scalar column, phải định nghĩa join rõ ở layer Criteria và đánh giá cardinality/performance; không tự cho client gửi đường dẫn tùy ý.
+This is a sample entity, not a full application. If filtering `customerName` from a Customer relation instead of a scalar column, the join must be explicitly defined in the Criteria layer with cardinality/performance evaluated; never let clients send arbitrary paths.
 
-## 11. DTO tách khỏi entity
+## 11. Separate DTOs from entities
 
-Đừng bind HTTP request trực tiếp thành JPA entity hoặc `Path<?>`.
+Never bind an HTTP request directly into a JPA entity or `Path<?>`.
 
-Một request DTO:
+A request DTO:
 
 ```java
 public record OrderSearchRequest(
@@ -336,7 +336,7 @@ public record OrderSearchRequest(
 ) {}
 ```
 
-Sau parse/validation, chuyển sang kiểu đã kiểm soát:
+After parsing/validation, convert to a controlled type:
 
 ```java
 public record ValidatedOrderSearch(
@@ -356,9 +356,9 @@ public record SortTerm(
 ) {}
 ```
 
-Không để `String` chưa kiểm tra chạy sâu tới query builder.
+Do not let unvalidated `String` values flow deep into the query builder.
 
-## 12. Field enum mang ý nghĩa public
+## 12. Field enum representing public names
 
 ```java
 public enum OrderSortField {
@@ -385,9 +385,9 @@ public enum OrderSortField {
 }
 ```
 
-Những public names là constants từ server. Người dùng chỉ chọn được một thành viên của enum.
+Public names are server constants. Users can only choose a member of the enum.
 
-Không tạo một enum case kiểu `ARBITRARY("...")` nhận raw expression từ request.
+Never create an enum case like `ARBITRARY("...")` that accepts a raw expression from the request.
 
 ## 13. Direction enum
 
@@ -407,11 +407,11 @@ public enum SortDirection {
 }
 ```
 
-Chỉ có hai giá trị được phép. Không nối trực tiếp một string `sortDirection` vào `ORDER BY`.
+Only two values are allowed. Never concatenate a `sortDirection` string directly into `ORDER BY`.
 
-Có thể chấp nhận uppercase/lowercase bằng normalization có kiểm soát, nhưng không chấp nhận arbitrary suffixes như SQL fragments.
+Uppercase/lowercase can be accepted via controlled normalization, but arbitrary suffixes such as SQL fragments must be rejected.
 
-## 14. Cú pháp sort bằng dấu trừ
+## 14. Sort syntax using a minus prefix
 
 Request:
 
@@ -473,20 +473,20 @@ static List<SortTerm> parseSort(String raw) {
 }
 ```
 
-Các imports `java.util.*` cần thêm. Parser có các thuộc tính:
+Add the required `java.util.*` imports. The parser has these properties:
 
-- Giới hạn số sort terms.
-- Không dùng raw field để tạo Criteria.
-- Không cho field lặp.
-- Không cho chuỗi rỗng.
-- Direction được xác định bằng cú pháp nhỏ đã công bố.
-- Unknown name bị từ chối.
+- Caps the number of sort terms.
+- Does not use raw fields to construct Criteria.
+- Disallows duplicate fields.
+- Disallows empty strings.
+- Direction is determined by a small published grammar.
+- Unknown names are rejected.
 
-Tùy API có thể dùng `sort=createdAt:desc` thay cho dấu `-`; quan trọng là grammar **nhỏ, tường minh**.
+Depending on the API, `sort=createdAt:desc` can be used instead of `-`; what matters is a **small, explicit** grammar.
 
-## 15. Không mặc định unknown sort thành createdAt
+## 15. Do not default unknown sort to createdAt
 
-Một pattern che lỗi:
+An error-hiding pattern:
 
 ```java
 OrderSortField safeField;
@@ -497,37 +497,37 @@ try {
 }
 ```
 
-Tuy không chắc tạo injection, cách này gây:
+While unlikely to create injection, this causes:
 
-- Client tưởng server đã sort theo field được yêu cầu.
-- Lỗi chính tả không được phát hiện.
-- Monitoring khó biết client đang gửi field sai.
-- Có thể khiến pagination sai kỳ vọng.
-- Hợp đồng API thiếu rõ ràng.
+- Clients to think the server sorted by their requested field.
+- Typos to go undetected.
+- Monitoring to miss that clients are sending invalid fields.
+- Pagination to behave unexpectedly.
+- An unclear API contract.
 
-Nên **fail closed với 400 Bad Request** cho unknown/unauthorized sort field, ngoại trừ khi API đã định nghĩa fallback rõ ràng.
+You should **fail closed with 400 Bad Request** for unknown/unauthorized sort fields, unless the API explicitly defines a documented fallback.
 
-## 16. Giới hạn và khử trùng có ý nghĩa khác nhau
+## 16. Limits and sanitization mean different things
 
-Các giới hạn cần thiết:
+Necessary limits:
 
-- Max length của `sort`.
+- Max length of `sort`.
 - Max number of sort fields.
 - Max filter count.
 - Max IN-list size.
 - Max page size/offset.
-- Max string length và date range.
-- Max nested depth nếu có AST.
+- Max string length and date range.
+- Max nested depth if an AST is supported.
 
-Những giới hạn này giảm denial-of-service và giúp parse predictably, nhưng **không thay allowlist**. Một chuỗi identifier rất ngắn vẫn có thể trỏ tới field nhạy cảm nếu server cho phép.
+These limits reduce denial-of-service and make parsing predictable, but **do not replace the allowlist**. A very short identifier string can still point to a sensitive field if the server permits it.
 
 ---
 
-## 17. Criteria API: query structure từ constants
+## 17. Criteria API: query structure from constants
 
-JPA CriteriaBuilder cung cấp cách dựng query với expression objects thay vì ghép JPQL string.
+JPA `CriteriaBuilder` provides a way to build queries using expression objects rather than concatenating JPQL strings.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -541,17 +541,17 @@ Root<PurchaseOrder> root =
 cq.select(root);
 ```
 
-Nhưng Criteria **không tự biến mọi input thành an toàn**. Nếu viết:
+However, Criteria **does not automatically make every input safe**. Writing:
 
 ```java
 root.get(untrustedField)
 ```
 
-thì client vẫn đang quyết định path được truy cập. Nó có thể gây exception, truy vấn trường không được phép hoặc trigger joins/provider behavior không mong muốn.
+still lets the client decide which path is accessed. It can cause exceptions, query disallowed fields, or trigger unwanted joins/provider behaviors.
 
-Cần mapping từ enum đã allowlist sang **expression được viết tường minh**.
+You must map from the allowlisted enum to **explicitly written expressions**.
 
-## 18. Chọn sort path từ enum
+## 18. Selecting the sort path from an enum
 
 ```java
 static Path<?> sortPath(
@@ -566,11 +566,11 @@ static Path<?> sortPath(
 }
 ```
 
-Ở đây `"createdAt"`, `"totalAmount"` và `"id"` là **constants trong code server**, không đến từ query string.
+Here `"createdAt"`, `"totalAmount"`, and `"id"` are **constants in server code**, not from the query string.
 
-Dù dùng literal JPA property names trong source, rủi ro injection từ client đã được loại bỏ ở bước mapping. Nếu thay đổi entity field, code cần được cập nhật và integration test phát hiện mapping lỗi.
+Even though literal JPA property names appear in source, client injection risk is eliminated at the mapping step. If an entity field changes, the code is updated and integration tests catch broken mappings.
 
-## 19. Dựng ORDER BY an toàn
+## 19. Building ORDER BY safely
 
 ```java
 static List<Order> buildOrderBy(
@@ -599,46 +599,46 @@ static List<Order> buildOrderBy(
 }
 ```
 
-Các điểm bảo vệ:
+Protections:
 
-- `terms` đã được parse/allowlist.
-- Không đưa raw property string từ client vào `root.get()`.
-- Direction là enum.
-- `id` tie-breaker được thêm khi chưa có, giúp sort ổn định hơn khi nhiều rows có cùng `createdAt` hoặc `totalAmount`.
+- `terms` have already been parsed/allowlisted.
+- Raw property strings from the client are never passed to `root.get()`.
+- Direction is an enum.
+- An `id` tie-breaker is added when absent, making sorting more stable when many rows share the same `createdAt` or `totalAmount`.
 
-Nếu `id` không unique trong scope bảng hoặc có composite key, cần tie-breaker bảo đảm thứ tự duy nhất theo mapping thực tế.
+If `id` is not unique within the table scope or there is a composite key, choose a tie-breaker that guarantees a unique order under the actual mapping.
 
-## 20. Vì sao cần tie-breaker?
+## 20. Why is a tie-breaker needed?
 
-Giả sử 10.000 Orders có cùng `createdAt` do batch import, API sort chỉ:
+Suppose 10,000 Orders share the same `createdAt` from a batch import, and the API sorts only by:
 
 ```sql
 ORDER BY created_at DESC
 ```
 
-Database không có nghĩa vụ giữ thứ tự cố định giữa rows bằng nhau. Khi dùng `OFFSET/LIMIT`, các pages có thể bị lặp hoặc bỏ sót khi query execution order thay đổi.
+The database is not obligated to maintain a fixed order among equal rows. When using `OFFSET/LIMIT`, pages can duplicate or skip items when query execution order shifts.
 
-Thêm:
+Adding:
 
 ```sql
 ORDER BY created_at DESC, id ASC
 ```
 
-tạo total order khi ID unique.
+establishes a total order when ID is unique.
 
-**Lưu ý:** Stable tie-breaker không ngăn mọi vấn đề pagination khi dữ liệu được insert/delete giữa các page requests; snapshot consistency hoặc keyset pagination cần xét riêng.
+**Note:** A stable tie-breaker does not prevent all pagination issues when data is inserted/deleted between page requests; snapshot consistency or keyset pagination requires separate consideration.
 
-## 21. Multi-sort không đồng nghĩa arbitrary expression
+## 21. Multi-sort does not mean arbitrary expressions
 
-API có thể cho:
+The API can allow:
 
 ```text
 sort=-createdAt,total,id
 ```
 
-nhưng chỉ những terms được allowlist.
+but only allowlisted terms.
 
-Không cho:
+Disallow:
 
 ```text
 sort=lower(customerName)
@@ -646,17 +646,17 @@ sort=customer.orders.total
 sort=someFunction(...)
 ```
 
-trừ khi server định nghĩa riêng **một public capability** ánh xạ tường minh tới expression đã đánh giá bảo mật/hiệu năng.
+unless the server explicitly defines **a public capability** mapped explicitly to an expression evaluated for security and performance.
 
-Một danh sách cho phép các JPA paths không tự cho phép mọi function, join hay subquery do client gợi ý.
+An allowlist of JPA paths does not automatically allow arbitrary functions, joins, or subqueries suggested by the client.
 
 ---
 
-## 22. Filter allowlist và toán tử tương ứng
+## 22. Filter allowlist and corresponding operators
 
-Ví dụ bộ lọc Order:
+Order filter example:
 
-| Public filter key | JPA field | Operator do server chọn | Kiểu |
+| Public filter key | JPA field | Server-chosen operator | Type |
 |---|---|---|---|
 | `status` | `status` | equals | `OrderStatus` |
 | `createdFrom` | `createdAt` | greater/equal | `Instant` |
@@ -666,33 +666,33 @@ Ví dụ bộ lọc Order:
 | `customerNameContains` | `customerName` | LIKE with escape | String |
 | `id` | `id` | equals | Long |
 
-Không lấy input `operator` rồi ghép:
+Do not take an `operator` input and concatenate:
 
 ```java
 "where o." + field + " " + operator + " :value"
 ```
 
-Thay vào đó, mỗi public filter key có một semantics xác định hoặc một tập operators enum riêng được kiểm soát.
+Instead, each public filter key has fixed semantics or a dedicated, controlled enum set of operators.
 
-## 23. Parse filter fields trước khi build query
+## 23. Parse filter fields before building the query
 
-Một API có thể dùng:
+An API can accept:
 
 ```java
 Map<String, String> filters;
 ```
 
-nhưng chỉ sau khi đã:
+but only after:
 
-1. Kiểm HTTP parameter names thuộc allowlist.
-2. Từ chối những key xuất hiện nhiều lần nếu API chỉ chấp nhận một giá trị.
-3. Giới hạn số lượng và chiều dài.
-4. Phân biệt unknown filter và query controls như `page`, `size`, `sort`.
-5. Parse giá trị sang kiểu Java phù hợp.
+1. Checking that HTTP parameter names belong to the allowlist.
+2. Rejecting keys that appear multiple times if the API only accepts a single value.
+3. Limiting count and length.
+4. Distinguishing unknown filters from query controls such as `page`, `size`, and `sort`.
+5. Parsing values into appropriate Java types.
 
-Không dùng một `Map<String,Object>` từ JSON request làm query expressions trực tiếp.
+Never use a `Map<String,Object>` from a JSON request directly as query expressions.
 
-## 24. Từ chối field không được hỗ trợ
+## 24. Reject unsupported fields
 
 ```java
 private static final Set<String> FILTER_KEYS =
@@ -716,7 +716,7 @@ static void validateFilterNames(Set<String> names) {
 }
 ```
 
-Không dùng:
+Do not use:
 
 ```java
 if (requestField.startsWith("order.")) {
@@ -724,11 +724,11 @@ if (requestField.startsWith("order.")) {
 }
 ```
 
-Vì prefix check vẫn để user quyết định arbitrary attribute sau prefix.
+Because a prefix check still lets users choose arbitrary attributes after the prefix.
 
-## 25. Parse enum an toàn
+## 25. Parse enums safely
 
-Giá trị status nên được parse sang enum có rule rõ:
+Status values should be parsed into an enum with clear rules:
 
 ```java
 static OrderStatus parseStatus(String raw) {
@@ -742,11 +742,11 @@ static OrderStatus parseStatus(String raw) {
 }
 ```
 
-Cần quyết định có cho case-insensitive input không. Nếu muốn, normalize bằng `toUpperCase(Locale.ROOT)` rồi parse; không gửi raw string vào concatenated JPQL.
+Decide whether to allow case-insensitive input. If desired, normalize with `toUpperCase(Locale.ROOT)` before parsing; never send raw strings into concatenated JPQL.
 
-Quan trọng: một status enum hợp lệ về Java vẫn có thể **không được phép cho user role này**. Ví dụ status nội bộ `UNDER_FRAUD_REVIEW` cần capability riêng hoặc không công khai.
+Important: an `OrderStatus` enum value valid in Java may still **not be permitted for this user role**. For example, an internal status `UNDER_FRAUD_REVIEW` needs a separate capability or should remain non-public.
 
-## 26. Parse thời gian
+## 26. Parse timestamps
 
 ```java
 static Instant parseInstant(String raw) {
@@ -760,26 +760,26 @@ static Instant parseInstant(String raw) {
 }
 ```
 
-Đừng concat raw time vào JPQL/SQL; dùng parameter binding.
+Never concatenate raw time strings into JPQL/SQL; use parameter binding.
 
-Một API cần thống nhất:
+An API must standardize:
 
 - UTC/offset support.
 - Inclusive/exclusive range boundaries.
 - Precision (millisecond/microsecond).
-- Default timezone nếu chấp nhận local date.
-- Không tạo một range quá lớn nếu truy vấn dữ liệu lớn.
+- Default timezone if local dates are accepted.
+- Disallowing overly large ranges when querying large datasets.
 
-Ví dụ tốt khi filter timestamp:
+Good timestamp filter example:
 
 ```text
 createdAt >= from
 AND createdAt < before
 ```
 
-Nửa khoảng [from, before) giảm lỗi “23:59:59.999” khi database precision khác nhau.
+The half-open interval `[from, before)` reduces “23:59:59.999” bugs when database precision differs.
 
-## 27. Parse số tiền
+## 27. Parse monetary amounts
 
 ```java
 static BigDecimal parseMoney(String raw) {
@@ -808,19 +808,19 @@ static BigDecimal parseMoney(String raw) {
 }
 ```
 
-Giới hạn scale/maximum chỉ minh họa, phải khớp currency, schema và domain policy. Không dùng `double` khi yêu cầu so sánh tiền chính xác.
+Scale/maximum limits are illustrative and must match currency, schema, and domain policy. Do not use `double` when exact monetary comparisons are required.
 
-Nếu API cho phép filter theo currency, tiền phải đi cùng currency context hoặc dữ liệu chuẩn hóa; so sánh 100 USD và 100 VND bằng một field không có currency sẽ sai nghiệp vụ.
+If the API allows filtering by currency, amounts must include currency context or normalized data; comparing 100 USD and 100 VND on a currency-less field is a business logic error.
 
-## 28. Kiểm khoảng lọc hợp lệ
+## 28. Validate filter ranges
 
-Một request có thể gửi:
+A request may send:
 
 ```http
 ?createdFrom=2026-12-01T00:00:00Z&createdBefore=2026-01-01T00:00:00Z
 ```
 
-Từ lớn hơn trước. Server nên trả 400, không chạy một query bất ngờ luôn rỗng rồi che lỗi client.
+`from` is after `before`. The server should return 400 rather than running an unexpectedly always-empty query that hides the client error.
 
 ```java
 if (from != null && before != null
@@ -831,11 +831,11 @@ if (from != null && before != null
 }
 ```
 
-Có thể yêu cầu maximum range như 90 ngày cho endpoint báo cáo có index hạn chế. Giới hạn đó là **cost policy**, không phải SQL injection defense.
+A maximum range such as 90 days can be required for reporting endpoints with limited indexes. That limit is a **cost policy**, not SQL injection defense.
 
-## 29. Dựng Criteria predicates chỉ từ fields đã biết
+## 29. Build Criteria predicates only from known fields
 
-Ví dụ:
+Example:
 
 ```java
 static List<Predicate> filters(
@@ -846,7 +846,7 @@ static List<Predicate> filters(
 
     List<Predicate> p = new ArrayList<>();
 
-    // Hai điều kiện server-enforced.
+    // Two server-enforced conditions.
     p.add(cb.equal(
         root.get("tenantId"),
         authenticatedTenant
@@ -878,11 +878,11 @@ static List<Predicate> filters(
 }
 ```
 
-Đây là ví dụ Criteria với request typed. Các conditions đều do server chọn; chỉ **values** đến từ request, sau parse/validation.
+This is a Criteria example with a typed request. All conditions are chosen by the server; only **values** come from the request, after parsing/validation.
 
-Không đưa property path hay operator chưa xác minh từ client vào `root.get()`.
+Never pass unverified client property paths or operators into `root.get()`.
 
-## 30. Query hoàn chỉnh có filter và sort
+## 30. Complete query with filter and sort
 
 ```java
 public List<PurchaseOrder> search(
@@ -920,13 +920,13 @@ public List<PurchaseOrder> search(
 }
 ```
 
-Giả sử `request.page()/size()` đã được giới hạn, `Math.multiplyExact` giúp tránh integer overflow. Production cần xem xét giới hạn maximum offset; không cho page lên hàng triệu chỉ vì phép nhân chưa overflow.
+Assuming `request.page()/size()` are already bounded, `Math.multiplyExact` prevents integer overflow. Production still needs a maximum offset limit; do not allow pages in the millions simply because the multiplication did not overflow.
 
-Query return entity chỉ phù hợp khi API/service không serialize trực tiếp các trường nhạy cảm; thường nên map sang **DTO projection** theo role.
+Returning entities directly is only appropriate when the API/service does not serialize sensitive fields; usually you should map to a role-appropriate **DTO projection**.
 
-## 31. Count query phải xây predicates trên root mới
+## 31. Count queries must build predicates on a new root
 
-Nếu API trả tổng số rows, cần count query:
+If the API returns total rows, a count query is needed:
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -948,21 +948,21 @@ long total = em
     .getSingleResult();
 ```
 
-**Không tái sử dụng `Predicate` objects gắn với `root` của query đầu** cho một CriteriaQuery khác. Xây predicates mới dựa trên countRoot.
+**Do not reuse `Predicate` objects bound to the first query's `root`** for another `CriteriaQuery`. Build fresh predicates based on `countRoot`.
 
-Khi có joins hoặc `distinct`, count semantics cần được thiết kế riêng; không mặc định `count(root)` chính xác cho mọi query có to-many join.
+When joins or `distinct` are present, count semantics must be designed separately; do not assume `count(root)` is accurate for every query with a to-many join.
 
 ---
 
-## 32. Không nhận arbitrary nested property path
+## 32. Do not accept arbitrary nested property paths
 
-Nguy hiểm nếu API cho:
+Dangerous if the API allows:
 
 ```http
 ?sort=customer.account.owner.department.name
 ```
 
-rồi server làm:
+and the server does:
 
 ```java
 String[] path = raw.split("\\.");
@@ -973,19 +973,19 @@ for (String segment : path) {
 }
 ```
 
-Ngay cả khi không có injection text fragments, nó:
+Even without text fragment injection, this:
 
-- Cho client điều khiển association traversal.
-- Có thể gây join phức tạp hoặc lỗi ORM.
-- Có thể truy cập field nhạy cảm ở quan hệ khác.
-- Tăng N+1/query cost và cardinality bất ngờ.
-- Không có bảo đảm authorization trên related entities.
+- Lets clients control association traversal.
+- Can cause complex joins or ORM errors.
+- Can access sensitive fields on other relations.
+- Increases N+1/query cost and unexpected cardinality.
+- Gives no authorization guarantee on related entities.
 
-**Không cho user tự truyền arbitrary entity navigation path.**
+**Never let users pass arbitrary entity navigation paths.**
 
-## 33. Cho phép một nested field cụ thể
+## 33. Allowing a specific nested field
 
-Nếu nghiệp vụ cần sort theo customer name, định nghĩa public capability `customerName` và mapping riêng:
+If business logic needs sorting by customer name, define a public capability `customerName` and an explicit mapping:
 
 ```java
 static Expression<String> customerNameSort(
@@ -998,53 +998,53 @@ static Expression<String> customerNameSort(
 }
 ```
 
-Lúc này:
+Here:
 
-- Chỉ join `customer` đã biết.
-- Chỉ lấy `displayName` đã biết.
-- Join type do server chọn.
-- Server có thể kiểm role trước khi cho sort.
-- Có thể đánh giá index/query plan.
+- Only the known `customer` association is joined.
+- Only the known `displayName` is selected.
+- The join type is chosen by the server.
+- The server can check roles before allowing the sort.
+- Indexes/query plans can be evaluated.
 
-Nếu `PurchaseOrder` mẫu chỉ có scalar `customerName`, dùng `root.get("customerName")` thay vì đoạn này. Hai ví dụ thuộc **hai mapping alternatives**.
+If the sample `PurchaseOrder` only has a scalar `customerName`, use `root.get("customerName")` instead of this snippet. The two examples show **two mapping alternatives**.
 
-## 34. Authorization cho related entity
+## 34. Authorization for related entities
 
-Một join tới Customer phải xét:
+A join to Customer must check:
 
-- Customer thuộc cùng tenant?
-- Relationship có tenant invariant không?
-- User có quyền xem/sort theo Customer?
-- Có private customer fields?
-- Có soft-deleted Customer cần loại bỏ?
-- Có policies nào chỉ áp trong repository Customer nhưng không tự áp khi join từ Order?
+- Does Customer belong to the same tenant?
+- Does the relationship have a tenant invariant?
+- Does the user have permission to view/sort by Customer?
+- Are there private customer fields?
+- Are there soft-deleted Customers to exclude?
+- Are there policies applied in the Customer repository that are not automatically applied when joining from Order?
 
-Một join được allowlist về cú pháp **chưa đủ** nếu nó bỏ qua access-control policy của related entity.
+A syntactically allowlisted join is **not enough** if it bypasses the related entity's access-control policy.
 
-## 35. To-many join gây duplicate rows
+## 35. To-many joins cause duplicate rows
 
-Ví dụ filter Order theo OrderLine.productCategory.
+For example, filtering Orders by `OrderLine.productCategory`:
 
 ```java
 Join<PurchaseOrder, OrderLine> lines =
     root.join("lines", JoinType.INNER);
 ```
 
-Một Order có 3 Lines matching sẽ xuất hiện 3 SQL join rows. Kết quả pagination/count có thể bị trùng hoặc lệch.
+An Order with 3 matching Lines will produce 3 SQL join rows. Pagination/count results can be duplicated or skewed.
 
-Cần cân nhắc:
+Consider:
 
-- `criteria.distinct(true)`, nhưng có trade-offs.
-- `EXISTS` subquery để kiểm tồn tại match thay vì nhân bản root.
-- Count distinct khi thích hợp.
-- Không dùng fetch join to-many với OFFSET/LIMIT mà không hiểu provider behavior.
-- Index join/filter columns.
+- `criteria.distinct(true)`, though it has trade-offs.
+- `EXISTS` subquery to check match existence instead of multiplying roots.
+- Count distinct where appropriate.
+- Avoiding to-many fetch joins with OFFSET/LIMIT without understanding provider behavior.
+- Indexing join/filter columns.
 
-**Một nested field được phép lọc vẫn có thể cần query strategy riêng để giữ semantics của pagination.**
+**An allowlisted nested filter field may still need a separate query strategy to preserve pagination semantics.**
 
-## 36. Chọn EXISTS cho quan hệ nhiều phần tử
+## 36. Choose EXISTS for multi-valued relationships
 
-Ý tưởng: “Order có ít nhất một Line thuộc category X”.
+Intent: “Orders that have at least one Line in category X”.
 
 ```java
 Subquery<Long> sub =
@@ -1069,15 +1069,15 @@ sub.where(
 predicates.add(cb.exists(sub));
 ```
 
-`allowedCategory` là giá trị đã parse/bind. Các tên properties là constants. Cần mapping thật cho `OrderLine.order/category`.
+`allowedCategory` is a parsed/bound value. Property names are constants. Real mappings for `OrderLine.order/category` are required.
 
-EXISTS thường tránh duplicate root rows do to-many join. Hiệu năng thực tế cần kiểm bằng indexes và execution plan.
+`EXISTS` typically avoids duplicating root rows caused by to-many joins. Actual performance must be checked with indexes and execution plans.
 
 ---
 
-## 37. LIKE là một ranh giới riêng
+## 37. LIKE is a separate boundary
 
-Một filter chứa keyword thường viết:
+A keyword contains filter is often written as:
 
 ```java
 cb.like(
@@ -1086,20 +1086,20 @@ cb.like(
 );
 ```
 
-Nếu keyword chứa `%` hoặc `_`, các ký tự đó là wildcard của SQL LIKE. Điều này không nhất thiết là SQL injection, nhưng có thể khiến filter **rộng hơn kỳ vọng** và tiêu thụ tài nguyên.
+If `keyword` contains `%` or `_`, those characters are SQL LIKE wildcards. This is not necessarily SQL injection, yet it can make the filter **broader than intended** and consume resources.
 
-Phải quyết định:
+Decide:
 
-- API cho phép wildcards hay chỉ **literal substring**?
-- Có min/max keyword length?
-- Có limit đối với `contains` trên bảng lớn?
-- Có index/full-text search thay thế không?
+- Does the API allow wildcards or only **literal substrings**?
+- Is there a min/max keyword length?
+- Is there a limit on `contains` over large tables?
+- Is an index/full-text search alternative available?
 
-Nếu API hứa “tìm chuỗi literal”, hãy escape LIKE wildcard characters.
+If the API promises “search literal string”, escape LIKE wildcard characters.
 
-## 38. Escape ký tự LIKE
+## 38. Escaping LIKE characters
 
-Ví dụ helper:
+Helper example:
 
 ```java
 static String escapeLikeLiteral(String input) {
@@ -1110,7 +1110,7 @@ static String escapeLikeLiteral(String input) {
 }
 ```
 
-Sau đó Criteria:
+Then Criteria:
 
 ```java
 String pattern =
@@ -1123,13 +1123,13 @@ Predicate nameMatches = cb.like(
 );
 ```
 
-Ở đây `'\\'` được thể hiện theo syntax Java trong code block: literal char của backslash được viết bằng `'\\'` ở source. Khi sử dụng thực tế phải bảo đảm JPA provider/DB dialect hỗ trợ escape character và test với `%`, `_`, `\\`.
+Here `'\\'` follows Java syntax in the code block: the backslash literal char is written as `'\\'` in source. In practice, ensure the JPA provider/DB dialect supports the escape character and test with `%`, `_`, and `\\`.
 
-Nếu dùng parameter query, bind `pattern` như một value. Escape LIKE giải quyết **wildcard semantics**; parameter binding giải quyết **query injection**; allowlist quyết định **field nào được search**.
+If using a parameterized query, bind `pattern` as a value. LIKE escaping addresses **wildcard semantics**; parameter binding addresses **query injection**; the allowlist determines **which fields can be searched**.
 
-## 39. Filter case-insensitive có cost riêng
+## 39. Case-insensitive filters have their own cost
 
-Có thể:
+You can write:
 
 ```java
 Predicate p = cb.like(
@@ -1141,49 +1141,49 @@ Predicate p = cb.like(
 );
 ```
 
-Nhưng:
+However:
 
-- Lowercase/collation có vấn đề locale và Unicode.
-- Function trên column có thể ngăn dùng index thông thường.
-- DB-specific collation/citext/function index có thể phù hợp hơn.
-- Không cho client tự chọn arbitrary functions.
-- Keyword length/contains query cost vẫn cần giới hạn.
+- Lowercasing/collation has locale and Unicode issues.
+- A function on a column can prevent normal index usage.
+- DB-specific collation/citext/function indexes may fit better.
+- Do not let clients choose arbitrary functions.
+- Keyword length/contains query cost still needs limits.
 
-Một public filter `customerNameContains` nên ánh xạ tới một implementation đã đo performance, không một raw user expression.
+A public filter `customerNameContains` should map to an implementation whose performance has been measured, not a raw user expression.
 
-## 40. Empty string, NULL và SQL 3-valued logic
+## 40. Empty strings, NULL, and SQL 3-valued logic
 
 ```jpql
 where o.customerName = :name
 ```
 
-với `name = null` không có nghĩa `IS NULL` theo SQL semantics thông thường.
+with `name = null` does not mean `IS NULL` under standard SQL semantics.
 
-Nếu API hỗ trợ filter null, nên có một capability rõ:
+If the API supports null filtering, expose an explicit capability:
 
 ```text
 customerNameIsNull=true
 ```
 
-được ánh xạ thành:
+mapped to:
 
 ```java
 cb.isNull(root.get("customerName"))
 ```
 
-Đừng dùng client operator `=null` hoặc ghép `IS NULL` tùy ý vào query.
+Do not use a client operator `=null` or concatenate `IS NULL` arbitrarily into the query.
 
-Cũng phải quyết định empty string có nghĩa “không filter”, literal empty value hay invalid request; tránh parser silently bỏ qua điều kiện bảo mật quan trọng.
+Also decide whether an empty string means “no filter”, a literal empty value, or an invalid request; avoid parsers silently dropping important security conditions.
 
-## 41. IN-list cần số phần tử tối đa
+## 41. IN-lists need a maximum element count
 
-Nếu API cho:
+If the API allows:
 
 ```http
 GET /api/orders?statusIn=NEW,PAID
 ```
 
-server parse thành list enum an toàn:
+the server parses into a safe enum list:
 
 ```java
 List<OrderStatus> statuses =
@@ -1198,19 +1198,19 @@ if (statuses.isEmpty() || statuses.size() > 5) {
 predicates.add(root.get("status").in(statuses));
 ```
 
-Không ghép:
+Do not concatenate:
 
 ```java
 "where status in (" + rawStatuses + ")"
 ```
 
-Dùng collection values qua Criteria/query binding và giới hạn số lượng để tránh queries phình to.
+Pass collection values via Criteria/query binding and cap the count to prevent bloated queries.
 
-Đồng thời quyết định semantics của list rỗng: trả empty result hay 400; không vô tình bỏ filter và trả **toàn bộ** dữ liệu.
+Also define empty-list semantics: return empty results or 400; never accidentally drop the filter and return **all** data.
 
-## 42. Toán tử so sánh nên gắn với field type
+## 42. Comparison operators should match field types
 
-Một API biểu thức linh hoạt có thể cho:
+A flexible expression API might allow:
 
 ```json
 {
@@ -1221,7 +1221,7 @@ Một API biểu thức linh hoạt có thể cho:
 }
 ```
 
-Không cho `op` tùy ý. Cần allowlist theo field:
+Do not allow arbitrary `op`. Allowlist per field:
 
 ```text
 total:
@@ -1237,7 +1237,7 @@ customerName:
   contains
 ```
 
-Một `gt` trên enum hoặc `contains` trên `BigDecimal` không nên được tự động chuyển kiểu.
+A `gt` on an enum or `contains` on `BigDecimal` should not be coerced automatically.
 
 ## 43. Operator enum
 
@@ -1247,13 +1247,13 @@ public enum FilterOperator {
 }
 ```
 
-Mỗi `FilterField` xác định tập operators được phép. Khi build Criteria, dùng `switch(field, operator)` hoặc handler registry **được server khởi tạo**, không dùng raw operation string thành expression.
+Each `FilterField` defines its allowed operator set. When building Criteria, use `switch(field, operator)` or a **server-initialized** handler registry, never turning raw operation strings into expressions.
 
-Không public các SQL operators đặc thù như regexp hoặc user-defined functions trừ khi đã đánh giá security, complexity và indexing.
+Do not expose specialized SQL operators such as regexp or user-defined functions unless security, complexity, and indexing have been evaluated.
 
-## 44. AST filter phải có giới hạn độ sâu
+## 44. Filter ASTs must have depth limits
 
-Nếu API nhận:
+If the API accepts:
 
 ```json
 {
@@ -1267,9 +1267,9 @@ Nếu API nhận:
 }
 ```
 
-thì không nên cho nested AND/OR vô hạn.
+do not allow unbounded nested AND/OR trees.
 
-Cần:
+Require:
 
 - Max AST depth.
 - Max total nodes/conditions.
@@ -1278,9 +1278,9 @@ Cần:
 - Max string lengths.
 - Max joins/subqueries.
 - Operator whitelist per field.
-- Mandatory tenant/access predicates ở ngoài toàn bộ user expression.
+- Mandatory tenant/access predicates outside the entire user expression.
 
-Ví dụ tổng hợp an toàn:
+Safe composition example:
 
 ```text
 WHERE tenant_id = :trustedTenant
@@ -1288,11 +1288,11 @@ WHERE tenant_id = :trustedTenant
   AND (userAllowedExpression)
 ```
 
-Không để user expression có thể `OR true` thoát ra ngoài tenant guard.
+Never let a user expression `OR true` its way out of the tenant guard.
 
-## 45. Nhóm OR sai có thể làm lộ tenant
+## 45. Incorrect OR grouping can leak tenants
 
-Anti-pattern logic:
+Logic anti-pattern:
 
 ```sql
 WHERE tenant_id = :tenant
@@ -1300,16 +1300,16 @@ WHERE tenant_id = :tenant
   OR status = 'NEW'
 ```
 
-Do `AND` ưu tiên trước `OR`, kết quả có thể gồm **mọi tenant có status NEW**.
+Because `AND` has higher precedence than `OR`, the result can include **all tenants with status NEW**.
 
-Đúng:
+Right:
 
 ```sql
 WHERE tenant_id = :tenant
   AND (status = 'PAID' OR status = 'NEW')
 ```
 
-Trong Criteria API:
+In the Criteria API:
 
 ```java
 Predicate userChoice = cb.or(
@@ -1324,39 +1324,39 @@ Predicate secure = cb.and(
 );
 ```
 
-Tách **mandatory security predicates** khỏi AST user-supplied giúp giảm nguy cơ precedence bugs.
+Separating **mandatory security predicates** from the user-supplied AST reduces precedence bugs.
 
-## 46. Không cho client nhập raw JPQL/WHERE
+## 46. Do not let clients pass raw JPQL/WHERE
 
-Một số “generic search APIs” nhận:
+Some “generic search APIs” accept:
 
 ```json
 {"where": "status = 'PAID' OR 1=1"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"orderBy": "createdAt DESC"}
 ```
 
-rồi nối trực tiếp vào JPQL.
+and concatenate them directly into JPQL.
 
-Đây là bề mặt injection rộng, khó audit và không có capability model. Không nên xây public API kiểu “client gửi một phần SQL/JPQL”.
+This creates a wide injection surface, is hard to audit, and lacks a capability model. Do not build public APIs where “the client sends a SQL/JPQL fragment”.
 
-Thay bằng **DSL nhỏ có typed fields/operators/values**; server sở hữu toàn bộ query syntax.
+Replace it with a **small DSL with typed fields/operators/values**; the server owns all query syntax.
 
 ---
 
-## 47. Sắp xếp theo expression tính toán
+## 47. Sorting by computed expressions
 
-Nhu cầu hợp lệ:
+Valid need:
 
 ```text
 sort=customerNameNormalized
 ```
 
-Server có thể định nghĩa:
+The server can define:
 
 ```java
 Expression<String> normalized =
@@ -1365,75 +1365,75 @@ Expression<String> normalized =
 Order order = cb.asc(normalized);
 ```
 
-Nếu đây là một **public enum sort option**, an toàn hơn nhiều so với để client nhập `lower(customerName)`.
+If this is a **public enum sort option**, it is far safer than letting clients enter `lower(customerName)`.
 
-Cần đánh giá:
+Evaluate:
 
 - DB index/collation.
-- NULL order.
-- Tính portable giữa providers/dialects.
-- Trường có chứa sensitive signal không.
-- Có mất tính stable order khi các values bằng nhau không.
+- NULL ordering.
+- Portability across providers/dialects.
+- Whether the field carries sensitive signals.
+- Whether stable ordering is preserved when values tie.
 
-## 48. Alias public không phải JPQL expression
+## 48. Public aliases are not JPQL expressions
 
-Ví dụ public name `total` có thể trỏ tới `totalAmount` hoặc một calculated expression do server định nghĩa. Việc refactor database column sau này không bắt buộc thay API name.
+For example, the public name `total` can point to `totalAmount` or a server-defined calculated expression. Refactoring the database column later does not force changing the API name.
 
-Không để client gửi underlying SQL column như `total_amount` chỉ vì bảng có column đó. JPA property names và database column names thuộc hai tầng khác nhau.
+Do not let clients send underlying SQL column names like `total_amount` just because the table has that column. JPA property names and database column names belong to different layers.
 
-**Một mapping layer tường minh là nơi quản lý quyền, tính ổn định và portability.**
+**An explicit mapping layer is where permissions, stability, and portability are managed.**
 
-## 49. Null ordering cần chính sách rõ
+## 49. Null ordering needs an explicit policy
 
-Một sort field có thể NULL:
+A sort field can be NULL:
 
 ```text
 customerName = null
 ```
 
-Thứ tự NULL khi `ASC/DESC` phụ thuộc DB/dialect hoặc cấu hình.
+Null placement in `ASC/DESC` depends on the DB/dialect or configuration.
 
-Nếu API yêu cầu nhất quán:
+If the API requires consistency:
 
-- Định nghĩa `NULLS FIRST/LAST` ở contract.
-- Dùng Criteria CASE expression hoặc provider-supported null handling khi cần.
-- Bảo đảm tie-breaker unique.
-- Viết integration tests trên database mục tiêu.
+- Define `NULLS FIRST/LAST` in the contract.
+- Use a Criteria CASE expression or provider-supported null handling when needed.
+- Ensure a unique tie-breaker.
+- Write integration tests against the target database.
 
-Không nhận raw `NULLS LAST` từ client rồi concat vào SQL. Nếu muốn client chọn null ordering, dùng enum allowlist riêng với giới hạn.
+Never accept raw `NULLS LAST` from the client and concatenate it into SQL. If clients should choose null ordering, use a separate bounded enum allowlist.
 
-## 50. Collation, locale và tính ổn định
+## 50. Collation, locale, and stability
 
-Sort tên người dùng có thể khác giữa:
+Sorting user names can differ across:
 
-- Case-sensitive vs insensitive collation.
-- Accent-sensitive vs insensitive.
+- Case-sensitive vs. case-insensitive collation.
+- Accent-sensitive vs. accent-insensitive.
 - Unicode normalization.
-- DBMS và locale.
+- DBMS and locale.
 - Postgres/MySQL/SQL Server.
 
-Nếu API cam kết thứ tự tiếng Việt, có thể cần collation/index phù hợp, không chỉ gọi `lower()` trên mọi database. Client không được tùy ý chỉ định một collation name nếu chưa được allowlist và đánh giá.
+If the API guarantees Vietnamese ordering, appropriate collation/indexes may be needed rather than calling `lower()` on every database. Clients must not arbitrarily specify a collation name unless it is allowlisted and evaluated.
 
-## 51. Mọi sort phải xét query cost
+## 51. Every sort must consider query cost
 
-Một trường có index như `createdAt` thường dễ dùng cho pagination hơn một expression `lower(longText)`.
+An indexed field like `createdAt` is usually easier to paginate than an expression `lower(longText)`.
 
-Khi expose sort field, review:
+When exposing a sort field, review:
 
-- Index có hỗ trợ WHERE + ORDER BY không?
-- Sort trên function có cần functional index?
-- Cardinality và dữ liệu NULL?
-- OFFSET/LIMIT có yêu cầu sort toàn bảng không?
-- Join path có nhân rows không?
-- Có làm lộ thông tin qua relative order không?
+- Does an index support WHERE + ORDER BY?
+- Does sorting on a function need a functional index?
+- Cardinality and NULL distribution?
+- Does OFFSET/LIMIT require sorting the whole table?
+- Does a join path multiply rows?
+- Does relative ordering leak information?
 
-**Allowlist là security policy và cũng là resource policy.**
+**The allowlist is both a security policy and a resource policy.**
 
 ---
 
-## 52. Spring Data Sort không phải allowlist
+## 52. Spring Data Sort is not an allowlist
 
-Spring Data có:
+Spring Data provides:
 
 ```java
 Sort sort = Sort.by(
@@ -1441,15 +1441,15 @@ Sort sort = Sort.by(
 );
 ```
 
-API tốt nếu property name là server constant.
+This is fine when the property name is a server constant.
 
-Nguy hiểm khi:
+Dangerous when:
 
 ```java
 Sort sort = Sort.by(rawClientProperty);
 ```
 
-hoặc:
+or:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -1457,9 +1457,9 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-mà `requestSort` chưa qua allowlist. Spring có thể validate property paths ở một số ngữ cảnh, nhưng **không quyết định field nào user được phép sử dụng**. Validation framework không thay access-control policy.
+when `requestSort` has not passed through an allowlist. Spring may validate property paths in some contexts, yet **does not decide which fields a user is allowed to use**. A validation framework does not replace an access-control policy.
 
-## 53. Mapping public name sang Spring Sort
+## 53. Mapping public names to Spring Sort
 
 ```java
 private static final Map<String, String> SORT_FIELDS =
@@ -1506,9 +1506,9 @@ static Sort safeSort(List<SortTermInput> inputs) {
 }
 ```
 
-`SortTermInput` là request DTO, còn `SORT_FIELDS` do server khai báo. Mọi property string được chuyển vào `Sort.Order` đều lấy từ **map constant**, không phải input nguyên trạng.
+`SortTermInput` is the request DTO, while `SORT_FIELDS` is declared by the server. Every property string passed into `Sort.Order` comes from a **constant map**, never verbatim input.
 
-## 54. Pageable phải giới hạn page size
+## 54. Pageable must bound page size
 
 ```java
 int page = Math.max(0, requestPage);
@@ -1522,27 +1522,27 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-Đoạn trên minh họa giới hạn nhưng **clamping âm thành 0 có thể che request sai**. API bảo mật/nhất quán thường nên trả 400 cho `page < 0`, `size <= 0` hoặc `size > MAX`, trừ khi contract công bố chính sách clamp.
+The snippet above illustrates bounding, yet **clamping negative values to 0 can hide invalid requests**. Secure/consistent APIs generally return 400 for `page < 0`, `size <= 0`, or `size > MAX`, unless the contract explicitly documents clamping.
 
-Với số trang cực lớn, vẫn có thể gây expensive OFFSET. Nên có max offset hoặc keyset pagination.
+Extremely large page numbers can still cause expensive OFFSETs. Enforce a max offset or use keyset pagination.
 
-## 55. JpaSort.unsafe cần tránh ở public input
+## 55. `JpaSort.unsafe` must be avoided on public input
 
-Spring Data JPA có những phương tiện sắp xếp bằng expression đặc thù, chẳng hạn `JpaSort.unsafe(...)`.
+Spring Data JPA offers expression-based sorting helpers such as `JpaSort.unsafe(...)`.
 
-Chúng phục vụ trường hợp developer **cố ý** dùng expression được kiểm soát, không phải cách cho client gửi arbitrary SQL/JPQL function.
+They exist for cases where a developer **intentionally** uses a controlled expression, not as a way for clients to send arbitrary SQL/JPQL functions.
 
-Không viết:
+Never write:
 
 ```java
 JpaSort.unsafe(untrustedRequestSort)
 ```
 
-Vì đã bỏ qua ý tưởng property-path validation. Nếu thật sự dùng unsafe expression, nó phải là **hằng số server-chosen** tương ứng một enum value đã review.
+because it bypasses property-path validation. If an unsafe expression is truly needed, it must be a **server-chosen constant** corresponding to a reviewed enum value.
 
-## 56. Spring Data Specification không cấp quyền tự động
+## 56. Spring Data Specification does not grant authorization automatically
 
-Một pattern:
+A pattern:
 
 ```java
 Specification<PurchaseOrder> spec =
@@ -1559,27 +1559,27 @@ Specification<PurchaseOrder> spec =
     );
 ```
 
-Rồi:
+Then:
 
 ```java
 repository.findAll(spec, pageable);
 ```
 
-Nếu `validatedStatus` đã parse và `pageable` dùng safe Sort thì pattern có thể phù hợp.
+If `validatedStatus` is already parsed and `pageable` uses a safe Sort, the pattern can be appropriate.
 
-Nhưng `Specification` không tự:
+However, `Specification` does not automatically:
 
-- Kiểm authorization.
-- Kiểm user field allowlist.
-- Giới hạn nested joins.
-- Chống query complexity.
-- Bảo vệ count query khỏi duplicate rows.
+- Check authorization.
+- Check user field allowlists.
+- Limit nested joins.
+- Prevent query complexity.
+- Protect count queries from duplicate rows.
 
-**Specification là công cụ cấu trúc code, không phải security policy.**
+**`Specification` is a code-structuring tool, not a security policy.**
 
-## 57. Tránh repository API nhận raw Sort từ controller
+## 57. Avoid repository APIs accepting raw Sort from controllers
 
-Một service interface dễ bị misuse:
+A service interface prone to misuse:
 
 ```java
 Page<PurchaseOrder> search(
@@ -1588,9 +1588,9 @@ Page<PurchaseOrder> search(
 );
 ```
 
-nếu bất kỳ controller nào có thể tạo Sort từ request trước khi validation.
+if any controller can build a `Sort` from the request before validation.
 
-Tốt hơn:
+Better:
 
 ```java
 Page<OrderView> search(
@@ -1599,44 +1599,44 @@ Page<OrderView> search(
 );
 ```
 
-Application service nhận **typed validated capability request**, rồi build JPA query. Return `OrderView` DTO theo quyền thay vì entity đầy đủ.
+The application service receives a **typed validated capability request**, then builds the JPA query. Return `OrderView` DTOs according to permissions instead of full entities.
 
-## 58. Static JPA metamodel giảm lỗi refactor
+## 58. Static JPA metamodel reduces refactoring errors
 
-Nếu dự án có generated static metamodel, Criteria có thể dùng:
+If the project generates the static metamodel, Criteria can use:
 
 ```java
 root.get(PurchaseOrder_.createdAt)
 ```
 
-thay:
+instead of:
 
 ```java
 root.get("createdAt")
 ```
 
-Ưu điểm:
+Benefits:
 
-- Giảm lỗi gõ sai property names.
-- Phát hiện sai mapping sớm qua compiler.
-- Giữ type information.
-- Cùng với enum allowlist, mapping rõ ràng.
+- Reduces property name typos.
+- Catches mapping errors early at compile time.
+- Preserves type information.
+- Combined with an enum allowlist, the mapping is clear.
 
-Nhưng generated metamodel **không thay allowlist**. Một user không được phép chọn mọi attribute chỉ vì chúng có trong `PurchaseOrder_`.
+However, the generated metamodel **does not replace an allowlist**. Users are not permitted to select every attribute just because it exists in `PurchaseOrder_`.
 
 ---
 
-## 59. Phân quyền theo vai trò
+## 59. Role-based permissions
 
-Giả sử:
+Suppose:
 
-- CUSTOMER được filter/sort theo `createdAt`, `status`, `total`.
-- SUPPORT được filter thêm theo `customerName` sau khi check scope.
-- RISK_ANALYST có thể dùng một số risk fields nhưng chỉ trong một endpoint riêng.
+- CUSTOMER can filter/sort by `createdAt`, `status`, `total`.
+- SUPPORT can additionally filter by `customerName` after scope checks.
+- RISK_ANALYST can use certain risk fields, but only on a dedicated endpoint.
 
-Không nên thêm tất cả fields vào global map rồi hy vọng controller không expose.
+Do not put all fields into a global map and hope controllers won't expose them.
 
-Có thể mô hình hóa capability:
+Capabilities can be modeled as:
 
 ```java
 record SortCapability(
@@ -1645,7 +1645,7 @@ record SortCapability(
 ) {}
 ```
 
-Khi parse:
+When parsing:
 
 ```java
 if (!capability.roles().contains(actor.role())) {
@@ -1653,58 +1653,58 @@ if (!capability.roles().contains(actor.role())) {
 }
 ```
 
-Cũng cần kiểm tenant/record-level authorization. Role đơn lẻ không nhất thiết đủ.
+Tenant/record-level authorization must also be checked. A role alone is not necessarily sufficient.
 
-## 60. Filter field có thể rò dữ liệu dù không trả field
+## 60. Filter fields can leak data even when not returned
 
-Ví dụ response chỉ có:
+Suppose the response only contains:
 
 ```json
 {"orderId":100,"status":"NEW"}
 ```
 
-Nhưng API cho filter `paymentRiskScore > 80`. Client thử các ngưỡng và xem có bao nhiêu records khớp, từ đó suy ra field nội bộ.
+But the API allows filtering `paymentRiskScore > 80`. The client tests thresholds and observes how many records match, inferring the internal field.
 
-Thậm chí cho sort theo risk score cũng có thể tiết lộ relative ranking giữa Orders.
+Even allowing sorting by risk score can reveal relative rankings among Orders.
 
-Vì vậy đánh giá security của filter/sort fields phải xét **inference attacks**, không chỉ xem response DTO có ẩn field hay không.
+Therefore, security reviews of filter/sort fields must consider **inference attacks**, not only whether the response DTO hides the field.
 
-## 61. Response count cũng cần được phân quyền
+## 61. Response counts also need authorization
 
-Nếu query có:
+If a query accepts:
 
 ```http
 GET /api/orders?customerEmailContains=example.com
 ```
 
-và trả:
+and returns:
 
 ```json
 {"totalElements":12345}
 ```
 
-thì total count có thể tiết lộ thông tin về tập dữ liệu nhạy cảm.
+the total count can reveal information about a sensitive dataset.
 
-Bộ lọc tenant/ownership phải áp dụng cho cả **data query và count query**. Nếu policy yêu cầu không tiết lộ số lượng chính xác, có thể dùng response không có exact count hoặc endpoint khác phù hợp.
+Tenant/ownership filters must apply to both the **data query and count query**. If policy requires hiding exact counts, omit exact counts or use an appropriate endpoint.
 
-Không xây count query bỏ điều kiện tenant vì “chỉ đếm, không trả records”.
+Never build a count query without tenant conditions just because “it only counts, without returning records”.
 
-## 62. Mandatory security filter phải có trong cả export
+## 62. Mandatory security filters must also be in exports
 
-Lỗi thường gặp:
+Common bugs:
 
-- API search áp `tenantId`.
-- API export CSV gọi repository khác không áp `tenantId`.
-- Frontend chỉ ẩn trường, backend vẫn nhận sort/filter.
-- Background report chạy một query với pagination parameters nhưng không scope auth.
+- Search API applies `tenantId`.
+- CSV export API calls a different repository without `tenantId`.
+- Frontend merely hides a field while backend still accepts sort/filter.
+- Background report runs a query with pagination parameters without auth scoping.
 
-Nếu dữ liệu nhiều tenant, mọi entrypoint đọc (list, count, export, admin, batch preview) cần enforcement nhất quán.
+In multi-tenant systems, every read entrypoint (list, count, export, admin, batch preview) needs consistent enforcement.
 
-Tốt nhất là có một policy/criteria builder trung tâm **mà API không thể vô hiệu hóa**, kết hợp DB RLS khi threat model yêu cầu.
+Ideally, a central policy/criteria builder **that APIs cannot disable** is paired with DB RLS when required by the threat model.
 
-## 63. Client không được điều khiển thuộc tính tenant
+## 63. Clients must not control tenant attributes
 
-Không đưa các keys sau vào public allowlist khi caller không có quyền:
+Keep these keys out of the public allowlist unless the caller is authorized:
 
 ```text
 tenantId
@@ -1715,49 +1715,49 @@ permissionMask
 accessScope
 ```
 
-Ngay cả nếu client gửi giá trị giống session hiện tại, server không nên dùng request value làm nguồn authority.
+Even if the client sends a value matching the current session, the server must not treat the request value as authoritative.
 
-Nếu admin được lọc theo tenant khác, tạo **admin-specific capability** với authorization/audit rõ ràng, không mở chung cho mọi user.
+If admins are allowed to filter across tenants, build an **admin-specific capability** with explicit authorization/auditing rather than opening it to all users.
 
-## 64. Soft delete là predicate bắt buộc
+## 64. Soft delete is a mandatory predicate
 
-Khi entity có `deletedAt`:
+When an entity has `deletedAt`:
 
 ```java
 cb.isNull(root.get("deletedAt"))
 ```
 
-cần được áp dụng nếu API chỉ trả active records.
+must be applied if the API only returns active records.
 
-Không cho client gửi:
+Do not let clients send:
 
 ```http
 ?deletedAtIsNull=false
 ```
 
-rồi vô hiệu hóa visibility policy, trừ khi endpoint và vai trò đã được thiết kế cho “include deleted”.
+and disable the visibility policy, unless the endpoint and role are explicitly designed for “include deleted”.
 
-ORM filters/provider-specific soft delete annotations có thể hỗ trợ, nhưng direct JPQL/native SQL và một số join paths vẫn cần kiểm tra.
+ORM filters/provider-specific soft-delete annotations can help, but direct JPQL/native SQL and some join paths still require verification.
 
-## 65. Database Row-Level Security là lớp bổ sung
+## 65. Database Row-Level Security is an extra layer
 
-Một DBMS hỗ trợ RLS có thể giới hạn rows theo tenant/user/session context ngay tại database.
+A DBMS supporting RLS can restrict rows by tenant/user/session context directly at the database.
 
-RLS có ích khi có nhiều code paths nhưng cần chú ý:
+RLS helps when many code paths exist, with important caveats:
 
-- Database role và session variable phải được set an toàn.
-- Connection pooling phải reset context đúng.
-- Admin/migration roles có thể bypass RLS.
-- JPA Criteria vẫn cần filter/sort allowlist để hạn chế fields và query cost.
-- Test multi-tenant với connection reuse.
+- Database roles and session variables must be set safely.
+- Connection pooling must reset context properly.
+- Admin/migration roles may bypass RLS.
+- JPA Criteria still needs filter/sort allowlists to limit fields and query cost.
+- Test multi-tenancy with connection reuse.
 
-**RLS không thay allowlist của API**, vì RLS bảo vệ rows, không nhất thiết bảo vệ expressions hoặc lượng tài nguyên query.
+**RLS does not replace API allowlists**, because RLS protects rows, not necessarily expressions or query resource consumption.
 
 ---
 
-## 66. Không để arbitrary JSON property names thành entity paths
+## 66. Do not turn arbitrary JSON property names into entity paths
 
-Một REST endpoint kiểu:
+A REST endpoint like:
 
 ```json
 {
@@ -1770,9 +1770,9 @@ Một REST endpoint kiểu:
 }
 ```
 
-có thể hợp lý nếu parser validate schema và allowlist.
+can be reasonable if the parser validates schema and allowlists.
 
-Nhưng không nên deserialise một object map rồi lặp:
+However, never deserialize an object map and loop:
 
 ```java
 for (String field : filters.keySet()) {
@@ -1783,30 +1783,30 @@ for (String field : filters.keySet()) {
 }
 ```
 
-Field names phải đi qua **validation + mapping** trước query construction.
+Field names must go through **validation + mapping** before query construction.
 
-## 67. Trường computed hoặc JSONB cần review riêng
+## 67. Computed or JSONB fields need separate review
 
-Nếu entity lưu JSONB metadata và API cho filter:
+If an entity stores JSONB metadata and the API allows filtering:
 
 ```text
 metadata.someUserSelectedKey
 ```
 
-thì dynamic path có thể làm query complexity và policy phức tạp.
+dynamic paths can complicate query complexity and policy enforcement.
 
-Có thể định nghĩa một số keys public đã biết:
+You can define known public keys:
 
 ```text
 deliveryCity
 salesChannel
 ```
 
-và mapping server-generated expressions với named parameters. Không cho client tự nhập arbitrary JSON path hoặc SQL function name, trừ khi có sandbox DSL với bảo vệ chuyên biệt đã thiết kế và test.
+and map them to server-generated expressions with named parameters. Do not let clients supply arbitrary JSON paths or SQL function names, unless a sandboxed DSL with dedicated protections has been designed and tested.
 
-## 68. Không dùng reflection để expose toàn bộ fields
+## 68. Do not use reflection to expose all fields
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 for (Field field : PurchaseOrder.class.getDeclaredFields()) {
@@ -1814,80 +1814,80 @@ for (Field field : PurchaseOrder.class.getDeclaredFields()) {
 }
 ```
 
-Khi developer thêm `fraudScore` hoặc `internalReviewReason` vào entity, API vô tình công bố capability mới.
+When a developer adds `fraudScore` or `internalReviewReason` to the entity, the API accidentally publishes a new capability.
 
-Một allowlist nên được **review cố ý**, không tự expand mỗi khi entity schema đổi.
+An allowlist should be **intentionally reviewed**, not auto-expanded whenever the entity schema changes.
 
-Có thể generate documentation từ allowlist, nhưng không generate allowlist từ toàn bộ model mà không có security classification.
+Documentation can be generated from the allowlist, rather than generating the allowlist from the whole model without security classification.
 
-## 69. Mặc định khóa khi thêm field mới
+## 69. Fail closed when adding new fields
 
-Khi entity thêm property:
+When an entity adds a property:
 
 ```java
 private String internalInvestigationNote;
 ```
 
-field đó **không tự được filter/sort** vì không có trong enum/mapping.
+that field is **not automatically filterable/sortable** because it is absent from the enum/mapping.
 
-Đó là đặc tính “fail closed” tốt. Muốn expose, developer phải:
+That is a good “fail closed” property. To expose it, the developer must:
 
-1. Đánh giá sensitivity.
-2. Chọn public name.
-3. Xác định role/tenant.
-4. Đánh giá query cost/indexes.
-5. Thêm parser/mapping.
-6. Viết tests và API docs.
+1. Assess sensitivity.
+2. Pick a public name.
+3. Define roles/tenants.
+4. Evaluate query cost/indexes.
+5. Add parser/mapping.
+6. Write tests and API docs.
 
-## 70. Version hóa API sort fields
+## 70. Version API sort fields
 
-Nếu public field `total` từng là `totalAmount` rồi đổi thành `totalAfterDiscount`, dù tên request không đổi, **ngữ nghĩa sort đã thay**.
+If public field `total` used to map to `totalAmount` and later changes to `totalAfterDiscount`, even though the request name stays the same, **the sort semantics changed**.
 
-Cần xem xét:
+Consider:
 
-- API version.
+- API versioning.
 - Backward compatibility.
-- Old clients dùng key cũ.
+- Old clients using old keys.
 - Deprecation strategy.
-- Pagination cursors còn hợp lệ không.
-- Metric về field usage.
+- Whether pagination cursors remain valid.
+- Field usage metrics.
 
-Allowlist vừa là security boundary vừa là public API contract.
+An allowlist is both a security boundary and a public API contract.
 
 ---
 
-## 71. Pagination và giới hạn tài nguyên
+## 71. Pagination and resource limits
 
-Ngay cả khi field/direction hợp lệ:
+Even when field/direction are valid:
 
 ```http
 GET /api/orders?sort=-createdAt&page=99999999&size=10000
 ```
 
-có thể khiến query dùng OFFSET rất lớn.
+can make the query use a huge OFFSET.
 
-Cần:
+Require:
 
-- Size min/max.
-- Page/offset max.
-- Total sort terms max.
-- Filter count max.
+- Min/max size.
+- Max page/offset.
+- Max total sort terms.
+- Max filter count.
 - Statement/transaction timeout.
 - Rate limits.
 - Query-specific indexes.
-- Keyset/cursor pagination cho deep browsing.
+- Keyset/cursor pagination for deep browsing.
 
-Allowlist không tự bảo vệ hệ thống khỏi truy vấn tốn kém.
+An allowlist alone does not protect the system from expensive queries.
 
 ## 72. Keyset pagination
 
-Với sort:
+With sort:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-trang kế tiếp có thể dùng cursor của row cuối:
+the next page can use a cursor from the last row:
 
 ```sql
 WHERE tenant_id = :trustedTenant
@@ -1902,29 +1902,29 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size;
 ```
 
-Đây là SQL minh họa cho keyset pagination. Nếu public API cho ASC/DESC phối hợp nhiều fields, cursor predicate phải được xây đúng cho từng direction, NULL semantics và tie-breaker.
+This is illustrative SQL for keyset pagination. If the public API allows mixed ASC/DESC across multiple fields, the cursor predicate must be built accurately for each direction, NULL semantics, and tie-breaker.
 
-Cursor cần được validate và có thể ký/HMAC nếu không muốn client sửa internal state; **cursor không thay authorization và tenant filtering**.
+Cursors must be validated and can be signed/HMAC-protected if you want to prevent clients from altering internal state; **cursors do not replace authorization and tenant filtering**.
 
-## 73. Cursor phải gắn với filter/sort contract
+## 73. Cursors must bind to the filter/sort contract
 
-Nếu page 1 dùng:
+If page 1 uses:
 
 ```text
 status=PAID
 sort=-createdAt,id
 ```
 
-mà page 2 nhận cursor cũ trong request:
+and page 2 receives the old cursor on a request with:
 
 ```text
 status=NEW
 sort=total
 ```
 
-thì cursor boundary không còn diễn giải chính xác.
+then the cursor boundary is no longer interpreted accurately.
 
-Có thể gắn vào cursor:
+You can bind into the cursor:
 
 - API version.
 - Canonical filter fingerprint.
@@ -1933,36 +1933,36 @@ Có thể gắn vào cursor:
 - Tenant scope.
 - Expiry.
 
-Server phải check cursor khớp request hiện tại; không tin cursor tự khai tenant hoặc role.
+The server must verify the cursor matches the current request; never trust a cursor's self-declared tenant or role.
 
-## 74. Không fetch join to-many tùy tiện khi phân trang
+## 74. Do not fetch-join to-many arbitrarily when paginating
 
-Một query `JOIN FETCH o.lines` với pagination có thể tạo duplicate root rows hoặc pagination trong memory tùy provider. Với ORDER BY dynamic, vấn đề càng phức tạp.
+A `JOIN FETCH o.lines` query with pagination can create duplicate root rows or in-memory pagination depending on the provider. With dynamic `ORDER BY`, the problem gets even trickier.
 
-Một pattern thực dụng:
+A pragmatic pattern:
 
-1. Query IDs được filter/sort/paginate.
-2. Load những entities/DTO cần hiển thị theo ID list.
-3. Khôi phục đúng thứ tự ở response layer khi cần.
+1. Query filtered/sorted/paginated IDs.
+2. Load the entities/DTOs needed for display by that ID list.
+3. Restore the exact order in the response layer when needed.
 
-Phải bảo vệ tenant/authorization ở cả hai bước. Cân nhắc transaction snapshot nếu yêu cầu consistency mạnh giữa hai reads.
+Tenant/authorization must be enforced in both steps. Consider transaction snapshots if strong consistency between the two reads is required.
 
-## 75. Count query có thể là bottleneck
+## 75. Count queries can become bottlenecks
 
-`select count(...)` trên query có nhiều joins/filter có thể tốn hơn data query.
+`select count(...)` on queries with many joins/filters can cost more than the data query.
 
-Một số API chỉ cần:
+Some APIs only need:
 
 - `hasNext`.
-- Một trang dữ liệu + 1 row.
+- One page of data + 1 row.
 - Approximate count.
 - Asynchronous analytics endpoint.
 
-Không bắt buộc trả exact total count nếu security, latency hoặc product requirement không cần. Nhưng nếu công bố `totalElements`, phải đúng scope và consistency contract.
+Returning an exact total count is not mandatory if security, latency, or product requirements do not demand it. But if `totalElements` is exposed, it must match the scope and consistency contract.
 
-## 76. Query timeouts là lớp bảo vệ sau cùng
+## 76. Query timeouts are a last line of defense
 
-Có thể cấu hình query timeout hint/DB statement timeout phù hợp provider:
+You can configure a provider-appropriate query timeout hint/DB statement timeout:
 
 ```java
 typedQuery.setHint(
@@ -1971,41 +1971,41 @@ typedQuery.setHint(
 );
 ```
 
-Ý tưởng: giới hạn thời gian chạy (giá trị thường tính theo milliseconds theo JPA hint semantics; behavior thực tế phụ thuộc provider/DB).
+Idea: limit execution time (value is usually in milliseconds per JPA hint semantics; actual behavior depends on provider/DB).
 
-Timeout không thay:
+Timeouts do not replace:
 
-- Allowlist.
+- Allowlists.
 - Indexes.
 - Rate limits.
-- Max predicates/IN-list.
+- Max predicates/IN-lists.
 - Resource pools.
 - Proper cancellation/rollback handling.
 
-Một query đã timeout có thể ảnh hưởng transaction state; cần xử lý lỗi như một persistence operation failure phù hợp.
+A timed-out query can affect transaction state; handle the error as an appropriate persistence operation failure.
 
 ---
 
-## 77. Contract lỗi: 400, 403, 422
+## 77. Error contract: 400, 403, 422
 
-Một policy tham khảo:
+A reference policy:
 
-| Tình huống | Response có thể chọn |
+| Scenario | Possible response |
 |---|---|
 | Unknown filter field | 400 Bad Request |
 | Unknown sort field | 400 Bad Request |
-| Direction khác asc/desc | 400 Bad Request |
-| Sai định dạng Instant/BigDecimal | 400 Bad Request |
-| Too many filters/sort terms | 400 Bad Request hoặc 422 theo API |
-| Field tồn tại nhưng role không được phép dùng | 403 Forbidden hoặc 400 generic để tránh field enumeration |
-| Page size vượt limit | 400 hoặc clamp nếu API công bố |
-| Resource không thuộc tenant | Trả theo authorization/not-found policy |
+| Direction other than asc/desc | 400 Bad Request |
+| Invalid Instant/BigDecimal format | 400 Bad Request |
+| Too many filters/sort terms | 400 Bad Request or 422 per API |
+| Field exists but role is not allowed | 403 Forbidden or generic 400 to avoid field enumeration |
+| Page size exceeds limit | 400 or clamp if API documents it |
+| Resource outside tenant | Return per authorization/not-found policy |
 
-Không công bố stack trace, JPQL string hoặc database column details trong client error.
+Never expose stack traces, JPQL strings, or database column details in client errors.
 
-## 78. Error response không tiết lộ schema nội bộ
+## 78. Error responses must not leak internal schema
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -2017,26 +2017,26 @@ Ví dụ:
 }
 ```
 
-Nên tránh:
+Avoid:
 
 ```text
 Unknown property PurchaseOrder.internalFraudScore
 Did you mean paymentRiskScore?
 ```
 
-vì có thể tiết lộ schema/field nội bộ. API docs có thể liệt kê **các public fields được cấp quyền**.
+because it can leak internal schemas/fields. API docs can list **the authorized public fields**.
 
-## 79. Fail closed không phải tự động trả 500
+## 79. Fail closed does not mean automatically returning 500
 
-Một field từ client không nằm trong allowlist là **validation error dự đoán được**, không phải internal server error.
+A client field not in the allowlist is a **predictable validation error**, not an internal server error.
 
-Nên chuyển thành 400/appropriate response ở boundary. Logging có thể ghi field name đã giới hạn/escaped để debug, nhưng tránh echo raw attacker-controlled strings ở logs mà không chuẩn hóa.
+Translate it into 400/appropriate response at the boundary. Logging can record a bounded/escaped field name for debugging, while avoiding echoing raw attacker-controlled strings into logs unnormalized.
 
-Nếu một mapping constant trong code bị sai sau refactor, đó mới là **server programming/configuration error** cần internal diagnostics và integration test.
+If a constant mapping in code breaks after a refactor, that is a **server programming/configuration error** requiring internal diagnostics and integration tests.
 
-## 80. Ghi log an toàn
+## 80. Safe logging
 
-Nên log:
+Log:
 
 ```json
 {
@@ -2050,9 +2050,9 @@ Nên log:
 }
 ```
 
-Không log toàn bộ query params nếu chúng chứa email/phone/PII hay ký tự control. Dùng bounded lengths và structured fields, tránh log injection.
+Do not log full query params if they contain email/phone/PII or control characters. Use bounded lengths and structured fields to avoid log injection.
 
-Metrics có thể đo tần suất unknown-field rejection, slow queries và expensive filters để cập nhật allowlist/index policy.
+Metrics can track unknown-field rejection rates, slow queries, and expensive filters to refine allowlist/index policies.
 
 ---
 
@@ -2064,13 +2064,13 @@ Request:
 GET /api/orders?sort=-createdAt,id
 ```
 
-Kỳ vọng:
+Expected:
 
-- Parser tạo `CREATED_AT DESC, ID ASC`.
-- Criteria expression dùng known JPA properties.
-- Không có raw expression từ request.
-- Các Orders cùng createdAt được tie-break bằng ID.
-- Response vẫn tenant-scoped.
+- Parser produces `CREATED_AT DESC, ID ASC`.
+- Criteria expression uses known JPA properties.
+- No raw expression from the request.
+- Orders with the same `createdAt` are tie-broken by ID.
+- Response remains tenant-scoped.
 
 ## 82. Test 2: unknown sort field
 
@@ -2078,71 +2078,71 @@ Kỳ vọng:
 GET /api/orders?sort=internalFraudFlag
 ```
 
-Kỳ vọng 400/forbidden theo policy; không query trường nội bộ và không tạo `ORDER BY` từ raw string.
+Expect 400/forbidden per policy; do not query the internal field and do not build `ORDER BY` from the raw string.
 
-Nếu entity thật có field tên đó, test vẫn phải từ chối vì **không thuộc allowlist**.
+Even if the real entity has a field with that name, the test must reject it because it is **outside the allowlist**.
 
-## 83. Test 3: ký tự cấu trúc trong sort
+## 83. Test 3: structural characters in sort
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/orders?sort=createdAt%20desc
 ```
 
-Nếu API grammar chỉ hỗ trợ `-createdAt` hoặc `createdAt`, input `createdAt desc` phải bị từ chối. Không tự “dọn” string rồi concat phần còn lại.
+If the API grammar only supports `-createdAt` or `createdAt`, input `createdAt desc` must be rejected. Do not “clean up” the string and concatenate the rest.
 
-Test thêm:
+Also test:
 
-- Dấu phẩy liên tiếp.
-- Blank term.
-- Field lặp.
-- Direction lạ.
-- Quá nhiều terms.
-- Chuỗi quá dài.
-- Dấu chấm path traversal.
+- Consecutive commas.
+- Blank terms.
+- Duplicate fields.
+- Unknown directions.
+- Too many terms.
+- Overly long strings.
+- Dot path traversal.
 
-## 84. Test 4: filter unknown field
+## 84. Test 4: filtering unknown fields
 
 ```http
 GET /api/orders?paymentRiskScoreMin=80
 ```
 
-Kỳ vọng từ chối hoặc không nhận capability này; không chạy query và không trả count cho field nhạy cảm.
+Expect rejection or non-acceptance of this capability; do not run the query and do not return counts for sensitive fields.
 
-Nếu admin role được phép dùng, test riêng **admin endpoint + authority + tenant scope**, không chỉ hidden frontend control.
+If an admin role is allowed to use it, test the **admin endpoint + authority + tenant scope** separately, not just a hidden frontend control.
 
-## 85. Test 5: tenant predicate không bị override
+## 85. Test 5: tenant predicate cannot be overridden
 
-User tenant A gửi:
+A tenant A user sends:
 
 ```http
 GET /api/orders?tenantId=B&status=PAID
 ```
 
-Kỳ vọng request bị từ chối do `tenantId` không nằm trong public filter set; query không bao giờ dùng tenant B từ client.
+Expect rejection because `tenantId` is not in the public filter set; the query must never use tenant B from the client.
 
-Dùng DB seed A/B để xác minh không có records của B trong data, count hoặc export.
+Use an A/B seeded DB to verify zero records from B appear in data, counts, or exports.
 
 ## 86. Test 6: OR grouping
 
-Yêu cầu:
+Requirement:
 
 ```text
 tenant=A AND (status=NEW OR status=PAID)
 ```
 
-Test với dataset của tenant B có status NEW và PAID.
+Test with tenant B dataset having statuses NEW and PAID.
 
-Kỳ vọng không có dữ liệu B. Nếu Criteria AST accidentally tạo:
+Expect zero data from B. If the Criteria AST accidentally generates:
 
 ```text
 (tenant=A AND status=NEW) OR status=PAID
 ```
 
-test phải phát hiện leak.
+the test must catch the leak.
 
-## 87. Test 7: LIKE wildcard literal
+## 87. Test 7: LIKE literal wildcards
 
 Keyword:
 
@@ -2150,9 +2150,9 @@ Keyword:
 50%_sale
 ```
 
-Nếu API cam kết literal contains, kết quả chỉ match string chứa đúng dấu percent và underscore, không coi chúng là wildcards.
+If the API promises literal contains, results match only strings actually containing the percent and underscore characters, not treating them as wildcards.
 
-Thử thêm backslash, Unicode, chuỗi rỗng, max length; xác minh actual SQL dialect/escape behavior.
+Also test backslash, Unicode, empty strings, and max length; verify actual SQL dialect/escape behavior.
 
 ## 88. Test 8: range/timezone
 
@@ -2162,13 +2162,13 @@ Requests:
 ?createdFrom=2026-01-01T00:00:00Z&createdBefore=2026-02-01T00:00:00Z
 ```
 
-Xác minh:
+Verify:
 
 - Inclusive lower, exclusive upper.
-- Đúng boundary với precision của DB.
-- Input thiếu timezone bị reject nếu contract yêu cầu Instant.
-- From >= before bị reject.
-- Không cho range quá lớn nếu có policy.
+- Accurate boundaries at DB precision.
+- Missing timezone rejected if contract requires `Instant`.
+- `from >= before` rejected.
+- Overly large ranges rejected if policy exists.
 
 ## 89. Test 9: duplicate query parameters
 
@@ -2176,139 +2176,139 @@ Xác minh:
 GET /api/orders?status=NEW&status=PAID
 ```
 
-Nếu API chỉ cho một `status`, phải từ chối thay vì để framework tùy ý chọn đầu/cuối. Nếu cho multi-value, quy định rõ semantics và parser riêng với max count.
+If the API only allows a single `status`, reject instead of letting the framework arbitrarily pick first/last. If multi-value is allowed, define explicit semantics and a dedicated parser with max count.
 
-## 90. Test 10: SQL injection dưới dạng giá trị
+## 90. Test 10: SQL injection as a value
 
-Input filter value chứa ký tự SQL/JPQL đặc biệt, ví dụ apostrophe hoặc backslash.
+Filter value input containing SQL/JPQL special characters, e.g., apostrophes or backslashes.
 
-Kỳ vọng:
+Expected:
 
-- Query vẫn được tạo từ Criteria constants.
-- Giá trị được bind/literal-safe theo API.
-- Không thay đổi cấu trúc WHERE.
-- Không lộ data ngoài tenant.
-- Không có lỗi parser do concatenated input.
+- Query is still built from Criteria constants.
+- Value is bound/literal-safe per the API.
+- `WHERE` structure is unchanged.
+- No out-of-tenant data leaks.
+- No parser error from concatenated input.
 
-Không cần tạo payload tấn công phức tạp; test cần chứng minh **data stays data**.
+No complex attack payload is needed; the test just proves **data stays data**.
 
-## 91. Test 11: nested path không được khai báo
+## 91. Test 11: undeclared nested path
 
 ```http
 GET /api/orders?sort=customer.account.owner.name
 ```
 
-Kỳ vọng reject; không tự tạo association traversal. Nếu `customerName` đã được allowlist, server dùng mapping cố định tương ứng.
+Expect rejection; do not create association traversal automatically. If `customerName` is allowlisted, the server uses the corresponding fixed mapping.
 
-## 92. Test 12: join cardinality và pagination
+## 92. Test 12: join cardinality and pagination
 
-Với to-many relation:
+With a to-many relation:
 
-- Order#1 có 3 matching Lines.
-- Order#2 có 1 matching Line.
+- Order#1 has 3 matching Lines.
+- Order#2 has 1 matching Line.
 
-Filter “có Line thuộc category X” phải trả **2 Orders** chứ không 4 row duplicates. Count và paging phải theo Order identity, không raw join row count.
+Filtering “has Line in category X” must return **2 Orders**, not 4 duplicate rows. Counts and paging must follow Order identity, not raw join row counts.
 
-Dùng EXISTS hoặc chiến lược distinct phù hợp, test trên DB mục tiêu.
+Use `EXISTS` or an appropriate distinct strategy, tested on the target DB.
 
 ## 93. Test 13: sort stability
 
-Seed nhiều Orders cùng `createdAt`, yêu cầu `sort=-createdAt`.
+Seed multiple Orders with the same `createdAt`, request `sort=-createdAt`.
 
-Kỳ vọng thêm tie-breaker ID. Lặp query với cùng snapshot cho kết quả stable. Nếu có concurrent inserts/deletes, đánh giá keyset/snapshot semantics riêng.
+Expect an ID tie-breaker to be added. Repeating the query against the same snapshot yields stable results. If concurrent inserts/deletes happen, evaluate keyset/snapshot semantics separately.
 
 ## 94. Test 14: resource limits
 
-Thử:
+Test:
 
 - `size=1000000`.
 - `page=99999999`.
 - 50 sort terms.
-- IN-list rất dài.
-- Keyword chứa hàng nghìn ký tự.
-- AST depth vượt giới hạn.
+- Very long IN-list.
+- Keyword of thousands of characters.
+- AST depth beyond limit.
 - Many OR branches.
 
-Kỳ vọng server từ chối trước khi query DB hoặc áp policy an toàn; không để request chiếm tài nguyên không giới hạn.
+Expect the server to reject before querying the DB or apply a safe policy; never let a request consume unbounded resources.
 
-## 95. Test 15: field capability theo role
+## 95. Test 15: field capabilities by role
 
-CUSTOMER yêu cầu sort `customerName` hoặc risk field; SUPPORT yêu cầu same field trong allowed tenant scope.
+CUSTOMER requests sorting by `customerName` or a risk field; SUPPORT requests the same field within the allowed tenant scope.
 
-Kỳ vọng:
+Expected:
 
-- Role restrictions được enforcement ở service/backend.
-- Data và count không rò ra ngoài quyền.
-- Không có endpoint khác như export bỏ qua policy.
-- Không rely vào frontend ẩn option.
+- Role restrictions are enforced on the backend/service.
+- Data and counts do not leak beyond permissions.
+- No other endpoint such as export bypasses the policy.
+- No reliance on the frontend hiding options.
 
 ## 96. Test 16: Spring Data direct Sort bypass
 
-Gọi repository integration với `safeSort(...)` và cùng endpoint đã thử raw property injection trước đó.
+Call repository integration with `safeSort(...)` and the same endpoint where raw property injection was attempted earlier.
 
-Kỳ vọng code path production **không nhận Sort từ HTTP binder nguyên trạng**, và các helpers chỉ đưa constant-mapped properties vào `Sort.Order`.
+Expect production code paths **not to accept `Sort` directly from the HTTP binder**, and helpers to pass only constant-mapped properties into `Sort.Order`.
 
-Không chỉ test `OrderSortField.fromPublicName()` unit; cần kiểm end-to-end request → service → SQL với DB thật.
+Do not only unit-test `OrderSortField.fromPublicName()`; test end-to-end request → service → SQL on a real DB.
 
 ---
 
-## 97. Bảng lỗi thường gặp
+## 97. Common mistakes table
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Sort injection | Nối raw sort string vào JPQL/SQL | Enum allowlist + Criteria expression |
-| `setParameter("field", ...)` không sort | Parameters không là identifiers | Mapping fixed paths |
-| Người dùng lọc được trường nhạy cảm | Expose toàn bộ entity fields | Field-level capability allowlist |
-| Thêm entity field làm API lộ field | Reflection tạo allowlist tự động | Danh sách cố định review rõ |
-| Trường ngoài allowlist bị bỏ qua lặng lẽ | Fallback/silent ignore | 400 fail closed |
-| Query chọn cột nhầm | Public/API name trùng field SQL không ổn | Mapping public → JPA path |
-| Filter giá trị có apostrophe gây JPQL lỗi | Ghép value vào query | Parameter binding |
-| LIKE tìm `%` nhưng trả mọi record | Không escape wildcard | Escape LIKE + size limit |
-| CustomerName sort gây query chậm | Lower/function/join thiếu index | Review plan/index/capability |
-| Nested path lạ gây join lớn | root.get(userPath) | Fixed join handlers |
-| Count trả tổng của toàn tenant khác | Bỏ tenant ở count query | Shared mandatory predicates |
-| `OR` lọt ngoài tenant guard | Grouping sai | AND(tenant, userExpression) |
-| Soft-deleted rows xuất hiện | Không áp deletedAt predicate | Server-enforced visibility |
-| Multi-sort không ổn định | Không có unique tie-breaker | Thêm ID tie-break |
-| Pagination lặp/mất rows | Equal sort values/concurrent changes | Stable order, cursor/snapshot |
-| Query result có duplicates | To-many join | EXISTS/distinct/count design |
-| Too many query filters | Không cost budget | Max conditions/depth/IN/size |
-| `JpaSort.unsafe(raw)` gây risk | Raw expression từ client | Chỉ server constants |
-| Unknown status enum gây 500 | Parse không handle | Validation 400 |
-| Date range sai | Không kiểm from/before | Typed range validation |
-| JSON query tự do quá mạnh | Public raw WHERE/AST không giới hạn | Restricted typed DSL |
-| 403 field policy chỉ ở UI | Backend không check role | Authorization ở service |
-| RLS có nhưng filter vẫn tốn tài nguyên | RLS chỉ bảo vệ rows | Allowlist + query limits |
-| Count exact tiết lộ thông tin | Field/aggregate inference | Scope count và role |
-| Dynamic identifier regex vẫn lộ field | Regex chỉ kiểm hình thức | Semantic allowlist |
-| Query code khó refactor | String field names rải rác | Central mapping/static metamodel |
-| Export bỏ qua tenant | Entry points không dùng chung policy | Test/search/export scopes |
-| L2/cache trả data sai | Cache keys không chứa tenant/filter | Cache namespace + invalidation |
-| Cursor dùng lại với sort khác | Cursor không gắn query contract | Cursor fingerprint validation |
-| Null ordering khác DB | Không có null policy | Explicit mapping/test dialect |
-| Query timeout ném exception | Query quá nặng/timeout chưa handle | Limits/index/rollback policy |
+| Sort injection | Concatenating raw sort string into JPQL/SQL | Enum allowlist + Criteria expression |
+| `setParameter("field", ...)` does not sort | Parameters are not identifiers | Map fixed paths |
+| Users filter sensitive fields | Exposing all entity fields | Field-level capability allowlist |
+| Adding an entity field exposes it in API | Reflection auto-generates allowlist | Fixed, explicitly reviewed list |
+| Out-of-allowlist field silently ignored | Fallback/silent ignore | 400 fail closed |
+| Query picks wrong column | Public/API name clashes with unstable SQL field | Map public → JPA path |
+| Filter value with apostrophe breaks JPQL | Concatenating value into query | Parameter binding |
+| LIKE search for `%` returns all records | Wildcards not escaped | Escape LIKE + size limit |
+| `customerName` sort causes slow queries | Lower/function/join lacks index | Review plan/index/capability |
+| Unknown nested path causes big join | `root.get(userPath)` | Fixed join handlers |
+| Count returns total across other tenants | Omitting tenant in count query | Shared mandatory predicates |
+| `OR` escapes tenant guard | Wrong grouping | `AND(tenant, userExpression)` |
+| Soft-deleted rows appear | `deletedAt` predicate missing | Server-enforced visibility |
+| Multi-sort unstable | No unique tie-breaker | Add ID tie-break |
+| Pagination duplicates/skips rows | Equal sort values/concurrent changes | Stable order, cursor/snapshot |
+| Query results have duplicates | To-many join | `EXISTS`/distinct/count design |
+| Too many query filters | No cost budget | Max conditions/depth/IN/size |
+| `JpaSort.unsafe(raw)` creates risk | Raw expression from client | Server constants only |
+| Unknown status enum causes 500 | Unhandled parse | Validation 400 |
+| Invalid date range | No `from`/`before` check | Typed range validation |
+| Overly powerful free-form JSON query | Unbounded public raw WHERE/AST | Restricted typed DSL |
+| 403 field policy only in UI | Backend lacks role check | Authorization in service |
+| RLS active yet filter still expensive | RLS only protects rows | Allowlist + query limits |
+| Exact count leaks information | Field/aggregate inference | Scope counts and roles |
+| Dynamic identifier regex still leaks fields | Regex only checks shape | Semantic allowlist |
+| Query code hard to refactor | String field names scattered | Central mapping/static metamodel |
+| Export bypasses tenant | Entry points do not share policy | Test/search/export scopes |
+| L2/cache returns wrong data | Cache keys lack tenant/filter | Cache namespace + invalidation |
+| Cursor reused with different sort | Cursor not bound to query contract | Cursor fingerprint validation |
+| Null ordering differs by DB | No null policy | Explicit mapping/dialect test |
+| Query timeout throws exception | Heavy query/unhandled timeout | Limits/index/rollback policy |
 
 ---
 
-## 98. Bài tập 1: vì sao bind sort không hoạt động?
+## 98. Exercise 1: why doesn't binding sort work?
 
-Developer thử:
+A developer tries:
 
 ```jpql
 select o from PurchaseOrder o order by :field
 ```
 
-và bind `field="createdAt"`.
+and binds `field="createdAt"`.
 
-**Đáp án:** Parameter là giá trị, không được diễn giải thành JPA attribute path. Chọn expression từ allowlist rồi dùng Criteria/JPA structure cố định.
+**Answer:** A parameter is a value, not interpreted as a JPA attribute path. Choose an expression from an allowlist and use a fixed Criteria/JPA structure.
 
-## 99. Bài tập 2: regex field name đủ chưa?
+## 99. Exercise 2: is a field-name regex enough?
 
-API chấp nhận mọi field khớp `[A-Za-z_]+`.
+An API accepts any field matching `[A-Za-z_]+`.
 
-**Đáp án:** Chưa. `paymentRiskScore` hoàn toàn hợp regex nhưng có thể là thông tin nhạy cảm. Phải allowlist theo capability/role.
+**Answer:** No. `paymentRiskScore` completely matches the regex yet may be sensitive data. Use a capability/role-based allowlist.
 
-## 100. Bài tập 3: tenant OR precedence
+## 100. Exercise 3: tenant OR precedence
 
 Query:
 
@@ -2317,123 +2317,123 @@ WHERE tenant_id = :tenant AND status = 'NEW'
    OR status = 'PAID'
 ```
 
-**Đáp án:** Có thể trả PAID rows của tenant khác. Cần `tenant_id = :tenant AND (status=NEW OR status=PAID)` và test cross-tenant.
+**Answer:** Can return PAID rows from other tenants. Use `tenant_id = :tenant AND (status=NEW OR status=PAID)` and test cross-tenant.
 
-## 101. Bài tập 4: sort theo status internal
+## 101. Exercise 4: sorting by an internal status
 
-Field `riskScore` không có trong Order DTO nhưng client được sort theo nó.
+`riskScore` is absent from the Order DTO, but clients can sort by it.
 
-**Đáp án:** Relative ordering có thể tiết lộ thông tin. Không cho sort/filter field nhạy cảm chỉ vì response không hiển thị trực tiếp.
+**Answer:** Relative ordering can leak information. Never allow sorting/filtering on sensitive fields just because the response omits them.
 
-## 102. Bài tập 5: LIKE special characters
+## 102. Exercise 5: LIKE special characters
 
-User tìm literal `50%_sale` nhưng server dùng `LIKE '%50%_sale%'`.
+A user searches for literal `50%_sale`, but the server uses `LIKE '%50%_sale%'`.
 
-**Đáp án:** `%` và `_` mang nghĩa wildcard. Escape literal LIKE characters và bind pattern; kiểm dialect/escape.
+**Answer:** `%` and `_` are wildcards. Escape literal LIKE characters and bind the pattern; verify dialect/escape.
 
-## 103. Bài tập 6: unknown sort silently ignored
+## 103. Exercise 6: unknown sort silently ignored
 
-Request `sort=cretaedAt` bị sai chính tả, server tự dùng `id` mà không báo.
+Request `sort=cretaedAt` has a typo; the server quietly uses `id` without reporting an error.
 
-**Đáp án:** Có thể không gây injection nhưng làm contract mơ hồ và pagination sai kỳ vọng. Trả validation error theo API policy.
+**Answer:** It may not cause injection, yet makes the contract ambiguous and pagination unexpected. Return a validation error per API policy.
 
-## 104. Bài tập 7: raw JpaSort.unsafe
+## 104. Exercise 7: raw JpaSort.unsafe
 
-Controller gọi `JpaSort.unsafe(request.getSort())`.
+A controller calls `JpaSort.unsafe(request.getSort())`.
 
-**Đáp án:** Không phù hợp với untrusted input. Unsafe expression chỉ được tạo từ server constants đã review, không từ client string.
+**Answer:** Unsuitable for untrusted input. Unsafe expressions must only be built from reviewed server constants, never client strings.
 
-## 105. Bài tập 8: count query thiếu tenant
+## 105. Exercise 8: count query missing tenant
 
-Data query có `tenantId`, count query không có.
+The data query has `tenantId`; the count query does not.
 
-**Đáp án:** Count rò thông tin và pagination metadata sai. Count query phải xây lại cùng mandatory security predicates trên root mới.
+**Answer:** Counts leak information and pagination metadata is wrong. Count queries must rebuild the same mandatory security predicates on a new root.
 
-## 106. Bài tập 9: to-many join
+## 106. Exercise 9: to-many join
 
-Order#1 có 3 Lines phù hợp, Order#2 có 1. Query join trả 4 rows.
+Order#1 has 3 matching Lines, Order#2 has 1. The join query returns 4 rows.
 
-**Đáp án:** Query cần tính theo Orders, không theo join rows. Dùng EXISTS hoặc distinct/count strategy phù hợp.
+**Answer:** The query must count/paginate by Orders, not join rows. Use `EXISTS` or an appropriate distinct/count strategy.
 
-## 107. Bài tập 10: phân trang sâu
+## 107. Exercise 10: deep pagination
 
-Request `page=10000000&size=100` dù sort/filters đều allowlist.
+Request `page=10000000&size=100` even though sort/filters are allowlisted.
 
-**Đáp án:** Vẫn có nguy cơ query cost lớn. Giới hạn offset/page và cân nhắc keyset pagination.
+**Answer:** Still carries high query cost risk. Limit offset/page and consider keyset pagination.
 
-## 108. Bài tập 11: thêm entity field mới
+## 108. Exercise 11: adding a new entity field
 
-Developer thêm `internalComment` vào entity. Tên tự xuất hiện trong filter options vì reflection.
+A developer adds `internalComment` to the entity. Its name automatically appears in filter options due to reflection.
 
-**Đáp án:** Đó là rủi ro expose capabilities ngoài ý muốn. Allowlist nên được review và cập nhật chủ động.
+**Answer:** That risks exposing unintended capabilities. Allowlists must be actively reviewed and updated.
 
-## 109. Bài tập 12: cursor của sort cũ
+## 109. Exercise 12: cursor from an old sort
 
-Client dùng cursor từ `sort=-createdAt` cho `sort=total`.
+A client uses a cursor from `sort=-createdAt` for `sort=total`.
 
-**Đáp án:** Không được dùng như cùng một continuation. Cursor phải gắn với query/sort fingerprint và scope, hoặc trả invalid cursor.
+**Answer:** Must not be treated as the same continuation. Cursors must bind to query/sort fingerprints and scope, or return invalid cursor.
 
 ---
 
-## 110. Checklist triển khai
+## 110. Implementation checklist
 
-**Thiết kế API:**
+**API design:**
 
-- Có danh sách public filter names rõ chưa?
-- Mỗi field có toán tử/kiểu/giới hạn riêng chưa?
-- Sort fields có danh sách độc lập với filter fields chưa?
-- Public names đã tách khỏi JPA/SQL properties chưa?
-- Có định nghĩa grammar direction/multi-sort chưa?
-- Unknown/unauthorized fields bị từ chối không?
-- Có role-level field capability và tenant ownership không?
+- Is there a clear list of public filter names?
+- Does each field have its own operators/types/limits?
+- Is the sort field list independent of the filter field list?
+- Are public names decoupled from JPA/SQL properties?
+- Is direction/multi-sort grammar defined?
+- Are unknown/unauthorized fields rejected?
+- Are role-level field capabilities and tenant ownership enforced?
 
-**Bảo vệ truy vấn:**
+**Query protection:**
 
-- Values được bind/typed đúng không?
-- Field/path/expression đều từ constants do server định nghĩa không?
-- Không ghép raw request vào JPQL/SQL/ORDER BY không?
-- Mandatory tenant/soft-delete được AND bên ngoài user expression không?
-- Cả data/count/export queries dùng cùng security scope không?
-- Nested joins/collection filters có review cardinality không?
-- LIKE wildcard có escaped theo contract không?
-- NULL, enum, date/time, Decimal được parse đúng không?
+- Are values properly bound/typed?
+- Do all fields/paths/expressions come from server-defined constants?
+- Is raw request text never concatenated into JPQL/SQL/ORDER BY?
+- Are mandatory tenant/soft-delete predicates ANDed outside user expressions?
+- Do data/count/export queries share the same security scope?
+- Are nested joins/collection filters reviewed for cardinality?
+- Are LIKE wildcards escaped per contract?
+- Are NULL, enum, date/time, and Decimal parsed properly?
 
-**Độ ổn định và hiệu năng:**
+**Stability and performance:**
 
-- Có unique tie-breaker không?
-- Có max sort terms/filter count/IN-list/size/page không?
-- Có giới hạn AST depth nếu API hỗ trợ AND/OR lồng nhau không?
-- Có index hỗ trợ fields đã allowlist không?
-- Query count/fetch join pagination có được xem xét không?
-- Có query timeout/rate limit/slow query telemetry không?
-- Cursors có gắn filter/sort/tenant fingerprint không?
+- Is there a unique tie-breaker?
+- Are there max sort terms/filter count/IN-list/size/page limits?
+- Is AST depth limited if nested AND/OR is supported?
+- Do indexes support allowlisted fields?
+- Have count queries and fetch-join pagination been reviewed?
+- Are query timeouts/rate limits/slow-query telemetry in place?
+- Are cursors bound to filter/sort/tenant fingerprints?
 
-**Kiểm thử:**
+**Testing:**
 
-- Unknown field, sensitive field, nested path bị reject?
-- Same input có sort ổn định?
-- Cross-tenant data/count/export không rò?
-- OR grouping chính xác?
-- Wildcards/Unicode/NULL/ranges?
-- Concurrent inserts và deep pages?
-- Queries có joins to-many có duplicate rows không?
-- Role changes/permission revocation có được áp không?
-- Spring Sort/JpaSort.unsafe không bypass validation?
-- Tests chạy trên database/dialect thật?
+- Are unknown fields, sensitive fields, and nested paths rejected?
+- Does the same input produce stable sorting?
+- Do cross-tenant data/count/export queries never leak?
+- Is OR grouping accurate?
+- Are wildcards/Unicode/NULL/ranges tested?
+- Are concurrent inserts and deep pages tested?
+- Do to-many join queries avoid duplicate rows?
+- Are role changes/permission revocations enforced?
+- Do Spring Sort/JpaSort.unsafe paths not bypass validation?
+- Do tests run against a real database/dialect?
 
-## 111. Sơ đồ quyết định
+## 111. Decision flowchart
 
 ```mermaid
 flowchart TD
     A[HTTP filter/sort request] --> B[Parse restricted grammar]
-    B --> C{Names thuộc allowlist?}
-    C -->|Không| X[400 / reject]
-    C -->|Có| D{Field capability phù hợp role?}
-    D -->|Không| Y[403 hoặc policy error]
-    D -->|Có| E[Parse typed values và operators]
-    E --> F{Ranges/limits hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G[Resolve field enum sang fixed JPA expressions]
+    B --> C{Names in allowlist?}
+    C -->|No| X[400 / reject]
+    C -->|Yes| D{Field capability allowed for role?}
+    D -->|No| Y[403 or policy error]
+    D -->|Yes| E[Parse typed values and operators]
+    E --> F{Ranges/limits valid?}
+    F -->|No| X
+    F -->|Yes| G[Resolve field enum to fixed JPA expressions]
     G --> H[AND mandatory tenant/visibility predicates]
     H --> I[Build safe ORDER BY + unique tie-break]
     I --> J[Apply bounded pagination]
@@ -2442,40 +2442,40 @@ flowchart TD
     L --> M[Return result]
 ```
 
-Lưu ý: bảo mật thực tế còn phụ thuộc hệ thống authentication/authorization, database roles, soft-delete policy, encryption và kiểm soát dữ liệu tại các entrypoints khác. Allowlist là **một lớp** quan trọng, không phải toàn bộ mô hình bảo mật.
+Note: real-world security also depends on authentication/authorization systems, database roles, soft-delete policies, encryption, and data controls at other entrypoints. The allowlist is **one important layer**, not the entire security model.
 
-## 112. Tổng kết
+## 112. Summary
 
-Trong ORM/JPA, một search API có thể linh hoạt mà không cho client kiểm soát cấu trúc truy vấn tùy ý.
+In ORM/JPA, a search API can be flexible without giving clients arbitrary control over query structure.
 
-Phân biệt cốt lõi:
+Core distinction:
 
 ```java
-// Đúng: bind value
+// Right: bind value
 cb.equal(root.get("status"), validatedStatus);
 
-// Không đúng: đưa client field trực tiếp vào path
+// Wrong: pass client field directly into path
 root.get(untrustedField);
 
-// Đúng: chọn field từ enum/mapping server
+// Right: pick field from server enum/mapping
 sortPath(root, validatedSortField);
 ```
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Parameter binding bảo vệ giá trị, không bind identifiers/ORDER BY expressions**.
-2. **Allowlist field thay vì denylist hoặc regex hình thức**; một field hợp lệ cú pháp chưa chắc được phép truy vấn.
-3. **Phân biệt filter allowlist và sort allowlist**, kèm operators, types và roles.
-4. **Map public names sang JPA paths/Criteria expressions cố định**; không đưa raw request vào `root.get()`, JPQL concat hay `JpaSort.unsafe`.
-5. **Tenant/authorization/soft-delete predicates phải do server kiểm soát**, được AND đúng với user filters và áp dụng ở data/count/export.
-6. **Không expose sensitive fields qua filtering, sorting hoặc counts** dù response DTO không hiển thị field.
-7. **Nested paths và joins phải là capabilities được định nghĩa trước**, có kiểm soát permission, cardinality và query plan.
-8. **LIKE escaping khác query parameter binding**; cần cả hai khi API tìm substring literal.
-9. **Typed parsing cho enum, Instant, Decimal, null và range** giúp tránh query mơ hồ và lỗi mapping.
-10. **Sort ổn định cần unique tie-breaker**; deep pagination còn cần max offset hoặc keyset.
-11. **Giới hạn độ phức tạp**: số filter, số sort, size, IN-list, AST depth, query timeouts và rate limits.
-12. **Spring Data Sort/Pageable/Specification không tự thực thi security allowlist**; các objects phải được tạo từ validated capabilities.
-13. **Thêm field vào entity không được tự mở capability mới**; allowlist cần review chủ động.
-14. **Integration tests phải chứng minh cả bảo mật lẫn semantics**, đặc biệt cross-tenant, OR grouping, LIKE, count và pagination.
+1. **Parameter binding protects values; it does not bind identifiers or ORDER BY expressions.**
+2. **Allowlist fields instead of using denylists or syntactic regexes**; a syntactically valid field is not necessarily authorized to query.
+3. **Separate filter allowlists and sort allowlists**, along with operators, types, and roles.
+4. **Map public names to fixed JPA paths/Criteria expressions**; never pass raw request input to `root.get()`, JPQL concatenation, or `JpaSort.unsafe`.
+5. **Tenant/authorization/soft-delete predicates must be server-controlled**, properly ANDed with user filters, and applied across data/count/export.
+6. **Do not expose sensitive fields via filtering, sorting, or counts** even if the response DTO hides the field.
+7. **Nested paths and joins must be pre-defined capabilities**, with permission, cardinality, and query plan controls.
+8. **LIKE escaping differs from query parameter binding**; both are needed when an API searches literal substrings.
+9. **Typed parsing for enums, Instant, Decimal, null, and ranges** prevents ambiguous queries and mapping bugs.
+10. **Stable sorting requires a unique tie-breaker**; deep pagination also requires max offset or keyset.
+11. **Limit complexity**: filter count, sort count, size, IN-list, AST depth, query timeouts, and rate limits.
+12. **Spring Data Sort/Pageable/Specification do not enforce security allowlists automatically**; those objects must be built from validated capabilities.
+13. **Adding an entity field must not automatically open a new capability**; allowlists require deliberate review.
+14. **Integration tests must verify both security and semantics**, especially cross-tenant access, OR grouping, LIKE, counts, and pagination.
 
-Thiết kế tốt không yêu cầu hy sinh tính linh hoạt của người dùng. Nó chuyển quyền quyết định **trường nào, phép so sánh nào, cách sắp xếp nào và phạm vi dữ liệu nào được phép** về phía server. Khi mọi cấu trúc truy vấn đều xuất phát từ allowlist và policy đáng tin cậy, JPA có thể cung cấp filter/sort động mà không biến API thành cánh cửa cho client tự điều khiển JPQL/SQL hoặc truy cập dữ liệu vượt quyền.
+Good design does not require sacrificing user flexibility. It moves the authority to decide **which fields, which comparisons, which sort orders, and which data scopes are allowed** onto the server. When every query structure originates from trusted allowlists and policies, JPA can provide dynamic filtering and sorting without turning the API into a door for clients to control JPQL/SQL or access unauthorized data.

@@ -1,58 +1,58 @@
-# Tính tùy chọn của quan hệ và dữ liệu không tồn tại
+# Optional Relationships and Absent Data
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java học cách truy cập MongoDB, Redis, Cassandra và Neo4j, đồng thời cân nhắc mô hình dữ liệu, nhất quán, giao dịch, mở rộng và lỗi. Ở chương **Neo4j căn bản**, một khác biệt quan trọng của graph database là **node, quan hệ và thuộc tính không nhất thiết luôn hiện diện**. Việc đọc một node có thể thành công dù node đó không có quan hệ nào thuộc loại ứng dụng quan tâm; một quan hệ có thể tồn tại nhưng node đích lại thiếu thuộc tính hiển thị.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications learn to access MongoDB, Redis, Cassandra, and Neo4j while weighing data modeling, consistency, transactions, scaling, and failures. In the **Neo4j Foundations** chapter, an important distinction of graph databases is that **nodes, relationships, and properties do not always exist**. Reading a node can succeed even if that node has no relationships of interest; a relationship may exist while the target node lacks a display property.
 
-Ví dụ, một `Customer` có thể chưa từng đặt hàng, một `Order` có thể chưa có địa chỉ giao hàng và một hồ sơ có thể không khai báo số điện thoại. Nếu dùng `MATCH` cho toàn bộ chuỗi quan hệ, Cypher có thể **loại bỏ hoàn toàn hàng kết quả** khi một đoạn không tồn tại. Nếu dùng `OPTIONAL MATCH`, Cypher có thể **giữ lại dữ liệu phần bắt buộc và đưa `null` cho phần tùy chọn**. Nhưng nếu đặt `WHERE`, phép tổng hợp hoặc biến đổi danh sách sai chỗ, những hàng được giữ lại vẫn có thể biến mất.
+For example, a `Customer` may never have placed an order, an `Order` may have no shipping address yet, and a profile may omit a phone number. Using `MATCH` across the entire chain causes Cypher to **drop the row completely** if any segment is missing. Using `OPTIONAL MATCH` lets Cypher **preserve the mandatory portion and fill `null` for the optional portion**. Yet placing `WHERE`, aggregations, or list transforms in the wrong spot can still make preserved rows vanish.
 
-Mục tiêu của bài là phân biệt chính xác:
+This lesson aims to distinguish accurately:
 
-- **Node gốc không tồn tại** với **node gốc tồn tại nhưng không có quan hệ**.
-- **Quan hệ không tồn tại** với **quan hệ có mặt nhưng thuộc tính ở node/relationship thiếu**.
-- **Giá trị Cypher `null`** với danh sách rỗng `[]`, giá trị mặc định và chuỗi rỗng.
-- **Điều kiện của mẫu OPTIONAL MATCH** với **bộ lọc loại bỏ hàng** sau khi đã match.
-- **Kết quả truy vấn không có record** với **record có field `null`** trong Java Neo4j Driver.
+- **Missing root node** vs. **root node exists without relationships**.
+- **Missing relationship** vs. **relationship exists while a property on the node or relationship is missing**.
+- **Cypher `null`** vs. empty list `[]`, default values, and empty strings.
+- **Conditions inside an `OPTIONAL MATCH` pattern** vs. **post-match filters dropping rows**.
+- **Query result with zero records** vs. **a record containing a `null` field** in the Neo4j Java Driver.
 
-Bài sử dụng Cypher phổ biến của Neo4j 5 và Java Driver 5.x làm nền tảng minh họa; một số tính năng được giới thiệu ở các phiên bản mới có thể khác. Ví dụ tạo dữ liệu và constraint chỉ dành cho **database học tập cô lập**, không chạy trên môi trường có dữ liệu thật khi chưa có kế hoạch migration.
+This lesson uses common Cypher from Neo4j 5 and Java Driver 5.x for illustration; features in newer releases may differ. Data-creation and constraint examples are strictly for **isolated learning databases**—never run them against live data without a migration plan.
 
-## 1. Mô hình đồ thị: không có cạnh không có nghĩa không có node
+## 1. Graph Model: No Edge Does Not Mean No Node
 
-Một graph cho ứng dụng thương mại:
+An e-commerce graph:
 
 ~~~mermaid
 flowchart LR
     A["Customer: Alice"] -->|PLACED| O1["Order: O-101 / PAID"]
     A -->|PLACED| O2["Order: O-102 / NEW"]
-    O1 -->|SHIPS_TO| AD["Address: Đà Nẵng"]
+    O1 -->|SHIPS_TO| AD["Address: Da Nang"]
     B["Customer: Bob"]
     C["Customer: Chi"] -->|PLACED| O3["Order: O-103 / PAID"]
 ~~~
 
-Từ sơ đồ này:
+From this diagram:
 
-- **Alice** tồn tại và có hai quan hệ `PLACED` tới hai đơn.
-- Đơn **O-101** có quan hệ `SHIPS_TO` tới một `Address`.
-- Đơn **O-102** và **O-103** chưa có quan hệ `SHIPS_TO`.
-- **Bob** tồn tại nhưng không có quan hệ `PLACED`.
-- Khách hàng ID **missing-999** hoàn toàn không có node tương ứng.
+- **Alice** exists and has two `PLACED` relationships to two orders.
+- Order **O-101** has a `SHIPS_TO` relationship to an `Address`.
+- Orders **O-102** and **O-103** do not yet have `SHIPS_TO` relationships.
+- **Bob** exists yet has no `PLACED` relationships.
+- Customer ID **missing-999** has no node at all.
 
-**Bob không có đơn không đồng nghĩa Bob không tồn tại.** API đọc hồ sơ khách phải trả được Bob cùng danh sách đơn rỗng. Ngược lại, khi truy vấn khách `missing-999`, kết quả cần biểu thị node gốc không tồn tại; không nên trả một hồ sơ “tự dựng” có tên rỗng rồi coi là thành công.
+**Bob having no orders does not mean Bob does not exist.** A profile API must return Bob with an empty order list. Conversely, querying `missing-999` must indicate the root node does not exist—never fabricate a blank profile and treat it as success.
 
-### 1.1. Node, relationship, property là ba loại hiện diện độc lập
+### 1.1. Nodes, Relationships, and Properties Have Independent Presence
 
-| Câu hỏi | Đối tượng cần kiểm tra | Ví dụ kết quả |
+| Question | Element to Inspect | Example Outcome |
 | --- | --- | --- |
-| Khách hàng có tồn tại? | Node `(:Customer)` theo khóa hợp lệ | Có / không |
-| Khách hàng có đơn nào không? | Mẫu `(c)-[:PLACED]->(:Order)` | 0, 1 hoặc nhiều |
-| Một đơn đã có địa chỉ giao? | Mẫu `(o)-[:SHIPS_TO]->(:Address)` | Có / không |
-| Node `Order` có `trackingCode`? | Property `o.trackingCode` | Giá trị hoặc `null` khi không có |
-| Quan hệ `PLACED` có `channel`? | Property trên relationship `r.channel` | Giá trị hoặc `null` |
-| Đơn có tồn tại nhưng thuộc tenant khác? | Node theo identity kèm authorization | Không được để lộ bằng phản hồi API |
+| Does the customer exist? | `(:Customer)` node by valid key | Yes / no |
+| Does the customer have any orders? | Pattern `(c)-[:PLACED]->(:Order)` | 0, 1, or many |
+| Does an order have a shipping address? | Pattern `(o)-[:SHIPS_TO]->(:Address)` | Yes / no |
+| Does `Order` have `trackingCode`? | Property `o.trackingCode` | Value or `null` when absent |
+| Does `PLACED` have `channel`? | Relationship property `r.channel` | Value or `null` |
+| Order exists in another tenant? | Node by identity plus authorization | Must not leak through API responses |
 
-Trong Neo4j, một node có thể mang nhiều label và không cần tất cả node cùng label có cùng tập property, trừ khi có schema constraint tương ứng. Không nên coi quan hệ tùy chọn như một foreign key nullable mà không xác định chiều cạnh, tính duy nhất và chính sách xóa.
+In Neo4j, nodes can carry multiple labels and nodes with the same label need not share identical properties unless schema constraints enforce them. Do not treat an optional relationship like a nullable foreign key without defining edge direction, uniqueness, and deletion policies.
 
-### 1.2. Một bộ dữ liệu để tự chạy các truy vấn
+### 1.2. A Sample Dataset for Running Queries Yourself
 
-Trong database **trống dành riêng cho bài tập**, chạy:
+In an **empty database dedicated to this exercise**, run:
 
 ~~~cypher
 CREATE
@@ -75,18 +75,18 @@ CREATE
   (o103:Order {
     tenantId: 'shop-a', orderId: 'O-103', status: 'PAID'
   }),
-  (address:Address {city: 'Đà Nẵng'}),
+  (address:Address {city: 'Da Nang'}),
   (alice)-[:PLACED {channel: 'WEB'}]->(o101),
   (alice)-[:PLACED]->(o102),
   (chi)-[:PLACED]->(o103),
   (o101)-[:SHIPS_TO]->(address);
 ~~~
 
-Các mã Order và Customer là **ví dụ String**, không phải `elementId` nội bộ của Neo4j. Ứng dụng thực tế nên có khóa nghiệp vụ ổn định, ràng buộc uniqueness và tenant scoping. Tập dữ liệu phía trên cố ý để thiếu `trackingCode` trên O-102/O-103 và thiếu `channel` trên một số quan hệ để học cách phân biệt trường hợp vắng mặt.
+These Customer and Order codes are **String examples**, not Neo4j internal `elementId`s. Production applications need stable business keys, uniqueness constraints, and tenant scoping. This dataset deliberately omits `trackingCode` on O-102/O-103 and `channel` on some edges so you can distinguish absent properties.
 
-## 2. Cypher chạy theo dòng kết quả: `MATCH` bắt buộc
+## 2. Cypher Processes Row Streams: Mandatory `MATCH`
 
-Cypher xử lý truy vấn như **chuỗi các mệnh đề chuyển tiếp tập hàng**. Mỗi hàng gắn biến như `c`, `o`, `r` với node/relationship/value. Khi một mệnh đề `MATCH` không tìm được mẫu phù hợp, hàng đầu vào đó **không đi tiếp**.
+Cypher evaluates a query as **a pipeline of clauses transforming row streams**. Each row binds variables like `c`, `o`, and `r` to nodes, relationships, or values. When a `MATCH` clause finds no match, that input row **drops out of the pipeline**.
 
 ~~~cypher
 MATCH (c:Customer {
@@ -97,11 +97,11 @@ MATCH (c)-[:PLACED]->(o:Order)
 RETURN c.customerId AS customerId, o.orderId AS orderId;
 ~~~
 
-Đối với Bob, `MATCH` đầu tiên tìm thấy node `c`. `MATCH` thứ hai yêu cầu **bắt buộc có quan hệ `PLACED` và node Order ở đầu kia**; vì không có, truy vấn trả **0 record**.
+For Bob, the first `MATCH` locates node `c`. The second `MATCH` **requires a `PLACED` relationship and an Order node at the far end**; since none exists, the query returns **0 records**.
 
-Khi chỉ nhìn kết quả 0 record, Java không thể biết “Bob không tồn tại” hay “Bob có nhưng không có đơn”. **Lỗi không nằm ở Java mapping** mà ở cách truy vấn yêu cầu một mẫu tùy chọn như điều kiện bắt buộc.
+Seeing 0 records alone, Java cannot tell "Bob does not exist" from "Bob exists with no orders". **The bug is not in Java mapping**—it lies in treating an optional pattern as mandatory in the query.
 
-### 2.1. MATCH trên toàn bộ chuỗi có thể loại bỏ dữ liệu hợp lệ
+### 2.1. Chained MATCH Can Drop Valid Data
 
 ~~~cypher
 MATCH (c:Customer {
@@ -110,19 +110,19 @@ MATCH (c:Customer {
 RETURN c.customerId, o.orderId, a.city;
 ~~~
 
-Alice có **hai đơn**, nhưng chỉ O-101 có địa chỉ; truy vấn trên chỉ trả **O-101**. O-102 biến mất khỏi result không phải vì đơn không tồn tại, mà vì mẫu bắt buộc còn yêu cầu `SHIPS_TO`.
+Alice has **two orders**, yet only O-101 has an address; this query returns **only O-101**. O-102 disappears not because the order is absent, but because the mandatory chain also required `SHIPS_TO`.
 
-Tình huống tương tự xảy ra với đồ thị User–Profile–Avatar, Project–Member–Role, Product–Category–Review hoặc Account–Subscription–PaymentMethod: nếu phần cuối là tùy chọn, **không nối tất cả bằng các `MATCH` bắt buộc**.
+The same issue occurs in graphs like User–Profile–Avatar, Project–Member–Role, Product–Category–Review, or Account–Subscription–PaymentMethod: if the tail is optional, **never chain everything inside mandatory `MATCH`es**.
 
-### 2.2. Bắt buộc và tùy chọn phải theo hợp đồng nghiệp vụ
+### 2.2. Mandatory vs. Optional Must Follow the Business Contract
 
-Một số quan hệ nên **bắt buộc**: ví dụ API “tìm các Order đã có Customer owner” có thể loại những node Order mồ côi nếu thiết kế quy định như vậy. Nhưng nếu API “hiển thị Customer cùng các Order nếu có”, `PLACED` là **tùy chọn** cho mục đích đọc.
+Some links should be **mandatory**: e.g., an API "find Orders that have an owning Customer" may exclude orphan Order nodes if designed that way. Yet if the API is "show Customer along with Orders if any", `PLACED` is **optional** for reading.
 
-Đừng sử dụng `OPTIONAL MATCH` cho mọi thứ chỉ để không bị kết quả rỗng; nó có thể che **dữ liệu hỏng** ở những liên kết đáng ra bắt buộc. Đầu tiên xác định “đối tượng gốc có bắt buộc tồn tại?” và “cạnh nào có thể thiếu theo nghiệp vụ?”.
+Do not slap `OPTIONAL MATCH` on everything just to avoid empty results; that can hide **corrupted data** on links that ought to be mandatory. First decide: "must the root entity exist?" and "which edges may legitimately be absent?"
 
-## 3. `OPTIONAL MATCH`: giữ hàng và điền `null` cho phần không khớp
+## 3. `OPTIONAL MATCH`: Keep Rows and Fill `null` for Unmatched Parts
 
-Thay `MATCH` thứ hai bằng `OPTIONAL MATCH`:
+Replace the second `MATCH` with `OPTIONAL MATCH`:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -134,20 +134,20 @@ RETURN c.customerId AS customerId,
        type(r) AS relationshipType;
 ~~~
 
-Kết quả cho Bob có **một hàng**:
+For Bob, this returns **one row**:
 
 | customerId | orderId | relationshipType |
 | --- | --- | --- |
 | `cust-2` | `null` | `null` |
 
-Ý nghĩa:
+Explanation:
 
-1. `MATCH` gốc tìm thấy Bob.
-2. `OPTIONAL MATCH` thử tìm mẫu `(c)-[r:PLACED]->(o)`.
-3. Vì không có, Cypher **không loại hàng của Bob**; các biến chỉ xuất hiện trong mẫu tùy chọn (`r`, `o`) được điền `null`.
-4. `o.orderId` và `type(r)` được tính trên giá trị null nên trả null.
+1. The root `MATCH` finds Bob.
+2. `OPTIONAL MATCH` attempts to match `(c)-[r:PLACED]->(o)`.
+3. Because none exists, Cypher **keeps Bob's row**; variables introduced only in the optional pattern (`r`, `o`) become `null`.
+4. `o.orderId` and `type(r)` evaluate on `null`, returning `null`.
 
-Khi query Alice:
+When querying Alice:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -159,22 +159,22 @@ RETURN c.customerId AS customerId,
 ORDER BY orderId;
 ~~~
 
-Kết quả có **hai hàng**, O-101 và O-102. `OPTIONAL MATCH` không biến quan hệ một-nhiều thành danh sách tự động: **một match tạo một hàng**. Nếu không có match, có **một hàng null-extended** theo từng hàng đầu vào; nếu có nhiều match, có nhiều hàng.
+This returns **two rows**, O-101 and O-102. `OPTIONAL MATCH` does not automatically collapse a one-to-many relation into a list: **one match produces one row**. With zero matches, it produces **one null-extended row** per input row; with multiple matches, multiple rows.
 
-### 3.1. OPTIONAL MATCH tương tự outer join nhưng không hoàn toàn là ORM relation
+### 3.1. OPTIONAL MATCH Resembles an Outer Join, Not an ORM Collection
 
-Tư duy hữu ích:
+A helpful mental model:
 
 ~~~text
 MATCH Customer -> zero or more root rows
 OPTIONAL MATCH Order ->
-    có N related Orders: N output rows
-    không có related Orders: 1 output row, Order = null
+    N related Orders: N output rows
+    0 related Orders: 1 output row, Order = null
 ~~~
 
-Hãy nhớ Cypher đang xử lý **mẫu đồ thị và dòng kết quả**, không phải tự materialize một `Customer.orders` Java List. Tầng Java cần tự gom hàng hoặc dùng Cypher `collect(...)` để trả danh sách.
+Remember Cypher processes **graph patterns and result rows**, rather than materializing a Java `Customer.orders` `List` automatically. Java must group rows or use Cypher `collect(...)` to build a list.
 
-### 3.2. Không tìm được node gốc vẫn là 0 record
+### 3.2. Missing Root Node Still Produces 0 Records
 
 ~~~cypher
 MATCH (c:Customer {
@@ -184,22 +184,22 @@ OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
 RETURN c.customerId, o.orderId;
 ~~~
 
-Không có node Customer gốc nên `MATCH` đầu vào đã tạo **0 hàng**. `OPTIONAL MATCH` ở sau **không thể “hồi sinh” một hàng chưa từng tồn tại**. Do đó:
+Because the root Customer node is absent, the initial `MATCH` produces **0 rows**. The subsequent `OPTIONAL MATCH` **cannot resurrect a row that never entered it**. Hence:
 
-| Đối tượng Customer | Quan hệ PLACED | Trạng thái Cypher |
+| Customer Node | PLACED Relationship | Cypher Outcome |
 | --- | --- | --- |
-| Có Bob | Không | 1 record với `o = null` |
-| Có Alice | 2 Order | 2 records với `o` cụ thể |
-| Không có khách `missing-999` | Không có đầu vào | **0 records** |
+| Bob exists | None | 1 record with `o = null` |
+| Alice exists | 2 Orders | 2 records with concrete `o` |
+| `missing-999` absent | No input row | **0 records** |
 
-Đây là nền tảng để API trả **404 khi Customer gốc vắng mặt** nhưng **200 và danh sách `orders=[]` khi Customer tồn tại mà chưa có đơn**.
+This is the basis for APIs returning **404 when the root Customer is missing**, yet **200 with `orders=[]` when the Customer exists without orders**.
 
-## 4. OPTIONAL MATCH theo từng chặng: tránh mất cả đoạn mẫu
+## 4. Staged OPTIONAL MATCH: Avoid Dropping Partial Matches
 
-Giả sử API muốn lấy Customer, mỗi Order và Address nếu có. Có hai cách viết **khác ngữ nghĩa**:
+Suppose an API wants a Customer, each Order, and its Address if present. Two ways differ **semantically**:
 
 ~~~cypher
-// Không phù hợp nếu muốn giữ Order thiếu địa chỉ:
+// Unsuitable if Orders without addresses must be kept:
 MATCH (c:Customer {
   tenantId: 'shop-a', customerId: 'cust-1'
 })
@@ -207,9 +207,9 @@ OPTIONAL MATCH (c)-[:PLACED]->(o:Order)-[:SHIPS_TO]->(a:Address)
 RETURN o.orderId AS orderId, a.city AS city;
 ~~~
 
-Toàn bộ mẫu trong một `OPTIONAL MATCH` phải khớp. Nếu O-102 không có `SHIPS_TO`, mẫu dài đó **không thể trả O-102**. Chỉ O-101 xuất hiện vì có cả hai cạnh.
+The entire pattern inside one `OPTIONAL MATCH` must match together. Since O-102 lacks `SHIPS_TO`, that long pattern **fails to return O-102**. Only O-101 appears because it has both edges.
 
-Viết theo từng chặng:
+Staged form:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -223,24 +223,24 @@ ORDER BY orderId;
 
 | orderId | city |
 | --- | --- |
-| `O-101` | `Đà Nẵng` |
+| `O-101` | `Da Nang` |
 | `O-102` | `null` |
 
-Ở truy vấn thứ hai, `OPTIONAL MATCH` thứ nhất ràng buộc `o` cho từng đơn, thứ hai chỉ tìm Address nếu có. Nếu không có Address, `o` **vẫn được giữ**, `a` thành null. Đây là một kỹ thuật quan trọng để hiển thị một aggregate có nhiều liên kết tùy chọn.
+In the second query, the first `OPTIONAL MATCH` binds `o` for each order, and the second looks up Address if present. Without an Address, `o` **is preserved** and `a` becomes null. This is essential for loading aggregates with multiple optional hops.
 
-### 4.1. Khi chặng đầu không có match
+### 4.1. When the First Stage Has No Match
 
-Với Bob, `o = null` ngay sau optional đầu. Mẫu `(o)-[:SHIPS_TO]->(a)` không tìm được Address, nhưng Cypher tiếp tục giữ hàng Bob với `a = null`. Không dùng `MATCH (o)-[:SHIPS_TO]->(a)` bắt buộc ngay sau optional nếu muốn giữ Bob.
+For Bob, `o = null` right after the first optional match. `(o)-[:SHIPS_TO]->(a)` finds no Address, yet Cypher preserves Bob's row with `a = null`. Never place a mandatory `MATCH (o)-[:SHIPS_TO]->(a)` after an optional match if you want to keep Bob.
 
-### 4.2. Cardinality không bị giới hạn một-một bởi OPTIONAL MATCH
+### 4.2. OPTIONAL MATCH Does Not Enforce 1:1 Cardinality
 
-Nếu Order có ba Address hoặc ba relationship `SHIPS_TO` (dữ liệu không hợp lệ theo nghiệp vụ nhưng graph cho phép nếu không ràng buộc), optional thứ hai tạo ba hàng cho Order đó. `OPTIONAL MATCH` **không đảm bảo chỉ một node đích**. Nếu yêu cầu một địa chỉ hiện hành, phải mô hình hóa một quan hệ duy nhất, thời gian hiệu lực, điều kiện và constraint/transaction được thiết kế phù hợp; không trông chờ `single()` ở Java giải quyết dữ liệu duplicate.
+If an Order has three Addresses or three `SHIPS_TO` edges (invalid by business rules, yet allowed by unconstrained graphs), the second optional match emits three rows for that Order. `OPTIONAL MATCH` **does not guarantee a single target node**. When a current shipping address must be unique, enforce a single relationship, validity timestamps, conditions, and proper constraints/transactions rather than hoping `single()` in Java handles duplicate data.
 
-## 5. `WHERE` đi với `OPTIONAL MATCH` hay `WITH` tạo kết quả khác nhau
+## 5. `WHERE` on `OPTIONAL MATCH` vs. `WITH` Yields Different Results
 
-Đây là điểm gây lỗi phổ biến nhất. Trong Cypher, `WHERE` **ngay sau `OPTIONAL MATCH`** là **bộ phận của điều kiện tìm mẫu tùy chọn**, không phải một filter chung dùng sau khi đã tạo hàng null-extended.
+This is the most common source of bugs. In Cypher, a `WHERE` **immediately following `OPTIONAL MATCH`** is **part of the optional pattern's match condition**, not a global post-filter applied after null-extended rows are created.
 
-Mục tiêu: liệt kê Customer kể cả chưa có Order `PAID`.
+Goal: list all Customers, even those with no `PAID` Order.
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -251,7 +251,7 @@ RETURN c.customerId AS customerId,
 ORDER BY customerId, paidOrderId;
 ~~~
 
-Với dữ liệu mẫu:
+With the sample dataset:
 
 | customerId | paidOrderId |
 | --- | --- |
@@ -259,9 +259,9 @@ Với dữ liệu mẫu:
 | `cust-2` | `null` |
 | `cust-3` | `O-103` |
 
-Điều kiện status/tenant làm hẹp **mẫu Order mà OPTIONAL MATCH cố gắng tìm**; Bob vẫn có hàng null. Một Customer chỉ có đơn `NEW` cũng vẫn xuất hiện với `paidOrderId = null`.
+The status/tenant predicate narrows **which Orders `OPTIONAL MATCH` looks for**; Bob still receives a null row. A Customer who has only `NEW` orders also appears with `paidOrderId = null`.
 
-### 5.1. Đưa filter sang WITH sẽ loại mất các hàng null
+### 5.1. Moving the Filter After WITH Drops Null Rows
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -272,39 +272,39 @@ RETURN c.customerId AS customerId,
        o.orderId AS paidOrderId;
 ~~~
 
-`WITH ... WHERE` là **lọc các hàng đã có**. Với Bob, `o=null` nên biểu thức `o.status = 'PAID'` là `null` chứ không phải true; hàng Bob bị loại. Kết quả sẽ **không** chứa Bob. Tùy yêu cầu API, đó là lỗi nghiệp vụ.
+`WITH ... WHERE` **filters already-produced rows**. For Bob, `o=null`, so `o.status = 'PAID'` evaluates to `null` rather than `true`, dropping Bob's row. Bob **disappears** from the results—a business logic bug if the API expects all customers.
 
-Điểm cần thuộc:
+Rule to memorize:
 
 ~~~text
 OPTIONAL MATCH pattern
-WHERE predicate              -> predicate thuộc mẫu optional;
-                                root row được giữ nếu không khớp
+WHERE predicate              -> predicate belongs to optional match;
+                                root row stays if nothing matches
 
 OPTIONAL MATCH pattern
 WITH root, optionalValue
-WHERE predicate              -> lọc hàng sau optional;
-                                có thể xóa root row có optionalValue=null
+WHERE predicate              -> filters rows after optional match;
+                                can drop root rows where optionalValue=null
 ~~~
 
-### 5.2. Điều kiện thuộc mẫu nào phải đứng cùng MATCH đó
+### 5.2. Keep Each Predicate Attached to Its Own MATCH
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
 OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
   WHERE o.status = 'PAID'
 OPTIONAL MATCH (o)-[:SHIPS_TO]->(a:Address)
-  WHERE a.city = 'Đà Nẵng'
+  WHERE a.city = 'Da Nang'
 RETURN c.customerId, o.orderId, a.city;
 ~~~
 
-`WHERE o.status='PAID'` thuộc optional thứ nhất; `WHERE a.city='Đà Nẵng'` thuộc optional thứ hai. Nếu muốn tìm **Order thuộc cùng tenant** và Address phù hợp theo quyền truy cập, phải đặt các predicate đó vào đúng mẫu/query scope tương ứng.
+`WHERE o.status='PAID'` belongs to the first optional match; `WHERE a.city='Da Nang'` belongs to the second. If you also enforce **same-tenant Orders** and authorized Address access, attach those predicates to their respective patterns/scopes.
 
-Không tùy tiện thêm `WHERE` sau `WITH` mà không nghĩ tới `null`. Cũng không chuyển mọi filter sang optional để giữ record nếu use case thực sự **muốn loại Customers không có đơn phù hợp**.
+Never add `WHERE` after `WITH` carelessly without considering `null`. Equally, never move filters into `OPTIONAL MATCH` just to keep rows when the use case genuinely **wants to exclude Customers lacking matching Orders**.
 
-## 6. Cypher `null`: giá trị không xác định khác với false và danh sách rỗng
+## 6. Cypher `null`: Unknown Value, Not `false` or an Empty List
 
-Cypher dùng `null` để biểu diễn giá trị vắng mặt/chưa xác định. Khi đọc property không tồn tại hoặc biến node từ `OPTIONAL MATCH` không khớp, truy cập property có thể cho `null`. Nhưng `null` **không phải** một chuỗi rỗng, số không, Boolean false hay một node “trống”.
+Cypher uses `null` to represent an absent or unknown value. Reading a non-existent property or accessing a property on an unmatched `OPTIONAL MATCH` variable yields `null`. Still, `null` **is not** an empty string, zero, Boolean `false`, or an "empty" node.
 
 ~~~cypher
 RETURN
@@ -314,9 +314,9 @@ RETURN
   coalesce(null, 'N/A')  AS fallback;
 ~~~
 
-Kết quả khái niệm:
+Conceptual results:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `null = null` | `null` |
 | `null IS NULL` | `true` |
@@ -325,11 +325,11 @@ Kết quả khái niệm:
 | `'x' <> null` | `null` |
 | `1 + null` | `null` |
 
-Lỗi phổ biến là kiểm tra `WHERE o.trackingCode = null`. Trong Cypher, so sánh với `null` bằng `=`/`<>` không trả Boolean true như người viết kỳ vọng; hãy dùng **`IS NULL` và `IS NOT NULL`**.
+A frequent bug is checking `WHERE o.trackingCode = null`. In Cypher, comparing with `=`/`<>` against `null` does not yield Boolean `true`; always use **`IS NULL` and `IS NOT NULL`**.
 
-### 6.1. Ba giá trị logic
+### 6.1. Three-Valued Logic
 
-Một số ví dụ:
+Examples:
 
 ~~~cypher
 RETURN
@@ -340,7 +340,7 @@ RETURN
   (NOT null)        AS e;
 ~~~
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `true AND null` | `null` |
 | `false AND null` | `false` |
@@ -348,36 +348,36 @@ RETURN
 | `false OR null` | `null` |
 | `NOT null` | `null` |
 
-Trong `WHERE` dùng để lọc hàng, chỉ predicate đánh giá thành **`true`** mới giữ hàng; `false` và `null` đều không giữ. Đó là lý do `WHERE o.status = 'PAID'` sau `WITH` có thể loại khách không có đơn.
+In a `WHERE` filter, only rows evaluating to **`true`** pass; both `false` and `null` are discarded. That is why `WHERE o.status = 'PAID'` after `WITH` drops customers without orders.
 
-### 6.2. Mẫu lọc đúng với nullable property
+### 6.2. Proper Filter Patterns for Nullable Properties
 
 ~~~cypher
-// Chỉ các Order có trackingCode:
+// Only Orders with trackingCode:
 MATCH (o:Order {tenantId: 'shop-a'})
 WHERE o.trackingCode IS NOT NULL
 RETURN o.orderId, o.trackingCode;
 ~~~
 
 ~~~cypher
-// Các Order thiếu trackingCode:
+// Orders missing trackingCode:
 MATCH (o:Order {tenantId: 'shop-a'})
 WHERE o.trackingCode IS NULL
 RETURN o.orderId;
 ~~~
 
-Với dữ liệu mẫu, O-101 có trackingCode; O-102 và O-103 không có. Khi một property không tồn tại, `o.trackingCode` đọc ra `null`. Nếu schema có **property existence constraint** phù hợp, trường hợp thiếu có thể bị chặn ngay khi ghi; nhưng các tính năng constraint và edition được hỗ trợ khác nhau.
+In the sample data, O-101 has `trackingCode`; O-102 and O-103 do not. When a property is absent, `o.trackingCode` evaluates to `null`. A supported **property existence constraint** can reject missing values at write time, though constraint features vary by Neo4j edition.
 
-### 6.3. `NOT o.status = 'PAID'` khác với yêu cầu “không có trạng thái PAID”
+### 6.3. `NOT o.status = 'PAID'` Differs from "Status Is Not PAID"
 
-Nếu `o` hoặc `o.status` là null:
+If `o` or `o.status` is null:
 
 ~~~cypher
 RETURN NOT (null = 'PAID') AS notPaid;
-// null, không phải true
+// null, not true
 ~~~
 
-Muốn chấp nhận cả trạng thái không khai báo, hãy viết hợp đồng rõ:
+To accept missing statuses explicitly, state the contract clearly:
 
 ~~~cypher
 MATCH (o:Order {tenantId: 'shop-a'})
@@ -385,11 +385,11 @@ WHERE o.status IS NULL OR o.status <> 'PAID'
 RETURN o.orderId;
 ~~~
 
-**Nhưng không mặc định coi trạng thái thiếu là “chưa thanh toán”.** Nếu `status` là field bắt buộc về nghiệp vụ, thiếu field là lỗi dữ liệu cần phát hiện, không phải một trạng thái hợp lệ để cho phép chuyển tiếp.
+**Never silently treat a missing status as "unpaid".** When `status` is a mandatory business field, a missing property is a data error to detect, not a valid state for workflow transitions.
 
-## 7. Property thiếu, relationship thiếu và node null không giống nhau
+## 7. Missing Property, Missing Relationship, and Null Node Are Different
 
-Truy vấn sau có thể trả cùng chuỗi `null` cho nhiều nguyên nhân khác nhau:
+This query can produce identical `null` columns for entirely different reasons:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -400,7 +400,7 @@ RETURN o.orderId AS id,
        o.trackingCode AS trackingCode;
 ~~~
 
-Với Alice, O-101 có trackingCode và O-102 không có; cả hai Order vẫn tồn tại. Với Bob, `o` không tồn tại trong mẫu nên cả `id` và `trackingCode` đều là null. Để phân biệt:
+For Alice, O-101 has `trackingCode` while O-102 lacks it; both Orders exist. For Bob, `o` does not exist in the match, so both `id` and `trackingCode` are `null`. To distinguish them:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -415,15 +415,15 @@ RETURN c.customerId AS customerId,
        o.trackingCode AS trackingCode;
 ~~~
 
-| Khách | hasOrder | hasPlacedRelationship | hasTrackingCode |
+| Customer | hasOrder | hasPlacedRelationship | hasTrackingCode |
 | --- | --- | --- | --- |
 | Bob | `false` | `false` | `false` |
 | Alice/O-101 | `true` | `true` | `true` |
 | Alice/O-102 | `true` | `true` | `false` |
 
-Nếu bạn chỉ trả `trackingCode` và bỏ `hasOrder`/`orderId`, client không biết `null` đến từ “chưa có Order” hay “Order chưa được cấp mã vận chuyển”. API cần đủ thông tin để diễn đạt ý nghĩa dữ liệu.
+Returning only `trackingCode` without `hasOrder`/`orderId` leaves clients unable to tell "no Order" from "Order has no tracking code yet". APIs must expose enough fields to express presence cleanly.
 
-### 7.1. Thuộc tính trên chính quan hệ cũng có thể thiếu
+### 7.1. Properties on Relationships Can Also Be Missing
 
 ~~~cypher
 MATCH (c:Customer {
@@ -436,11 +436,11 @@ RETURN o.orderId AS orderId,
        (r.channel IS NOT NULL) AS channelExists;
 ~~~
 
-Kết quả O-101 có `channel='WEB'`, O-102 có `r` tồn tại nhưng `r.channel` không có. Đừng biến “channel không được ghi trên edge” thành “edge không tồn tại”.
+O-101 returns `channel='WEB'`, while O-102 has `r` present yet `r.channel` absent. Never conflate "channel was not recorded on the edge" with "the edge does not exist".
 
-### 7.2. Neo4j không lưu property có giá trị null như một field thông thường
+### 7.2. Neo4j Does Not Store Null Properties Like Document Fields
 
-Nếu property optional chưa có và code thực hiện:
+If an optional property exists and code runs:
 
 ~~~cypher
 MATCH (o:Order {
@@ -450,18 +450,18 @@ SET o.trackingCode = null
 RETURN o.trackingCode;
 ~~~
 
-Neo4j xử lý việc đặt property thành `null` như **loại bỏ property**. Trong graph, điều đó khác một document MongoDB có thể phân biệt field **vắng mặt** và field có BSON `null`. Nếu ứng dụng cần biết ba trạng thái “chưa được cung cấp”, “đã xác nhận không áp dụng” và “đã có giá trị”, không dùng một property nullable để gói cả ba ý nghĩa.
+Neo4j treats setting a property to `null` as **deleting the property**. Unlike MongoDB documents—which can distinguish an **absent field** from a field holding BSON `null`—a graph does not store null properties. If the application needs three states ("not yet provided", "confirmed not applicable", "assigned"), do not pack all three into one nullable property.
 
-Có thể biểu diễn rõ bằng một **status** riêng, ví dụ:
+Model an explicit **status** instead:
 
 ~~~text
 trackingStatus = NOT_REQUESTED | NOT_APPLICABLE | ASSIGNED
-trackingCode   = chỉ có khi ASSIGNED
+trackingCode   = present only when ASSIGNED
 ~~~
 
-Một số trường hợp phù hợp mô hình graph hơn nếu dùng **một node/quan hệ mô tả trạng thái** thay vì nhiều property nullable. Nhưng thêm node cho mọi field cũng có chi phí traversal và quản lý; chọn mô hình theo access pattern và invariant.
+Sometimes modeling a **status node/relationship** fits the graph better than many nullable properties, though adding nodes introduces traversal and management overhead; pick based on access patterns and invariants.
 
-### 7.3. `properties(n)` và `keys(n)` cho kiểm tra dữ liệu
+### 7.3. `properties(n)` and `keys(n)` for Data Inspection
 
 ~~~cypher
 MATCH (o:Order {
@@ -471,22 +471,22 @@ RETURN keys(o) AS presentKeys,
        properties(o) AS presentProperties;
 ~~~
 
-`keys(o)` cho các property keys thực sự hiện diện; `properties(o)` cho map hiện có. Đây là công cụ hữu ích khi phân tích dữ liệu legacy và migration. Không phát tán `properties(o)` ra API công khai vì nó có thể chứa nhiều field nhạy cảm hơn DTO được phép trả.
+`keys(o)` lists property keys physically present; `properties(o)` returns the property map. Useful for analyzing legacy data and migrations, yet never expose `properties(o)` directly in public APIs where it could leak sensitive internal fields outside the DTO contract.
 
-## 8. `coalesce` và giá trị mặc định: hiển thị khác với sự thật dữ liệu
+## 8. `coalesce` and Defaults: Display Values vs. Data Truth
 
-`coalesce(a, b, c)` chọn giá trị đầu tiên không null. Ví dụ hiển thị:
+`coalesce(a, b, c)` picks the first non-null argument. Display example:
 
 ~~~cypher
 MATCH (o:Order {tenantId: 'shop-a'})
 RETURN o.orderId AS orderId,
-       coalesce(o.trackingCode, 'Chưa cấp mã') AS trackingDisplay
+       coalesce(o.trackingCode, 'Not assigned') AS trackingDisplay
 ORDER BY orderId;
 ~~~
 
-Kết quả cho O-102/O-103 có chuỗi “Chưa cấp mã”. Đây là **giá trị hiển thị suy ra**, không có nghĩa Neo4j đã lưu chuỗi đó vào property.
+O-102 and O-103 receive `'Not assigned'`. This is a **derived display string**, not a value stored by Neo4j on the node.
 
-### 8.1. Coalesce không làm node tùy chọn xuất hiện
+### 8.1. Coalesce Does Not Conjure an Optional Node
 
 ~~~cypher
 MATCH (c:Customer {
@@ -496,9 +496,9 @@ OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
 RETURN coalesce(o.orderId, 'NO_ORDER') AS orderIdView;
 ~~~
 
-Bob nhận `'NO_ORDER'`. Nhưng nếu `Order` tồn tại mà `orderId` thiếu, biểu thức **cũng** trả `'NO_ORDER'`. Vì vậy **không** dùng string fallback để phân biệt quan hệ thiếu, node không có ID và đơn hàng thật chưa cấp ID.
+Bob receives `'NO_ORDER'`. Yet if an `Order` exists while missing `orderId`, the expression **also** returns `'NO_ORDER'`. Never use fallback strings to tell apart missing relationships, key-less nodes, and unassigned IDs.
 
-Tốt hơn:
+Better:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -509,26 +509,26 @@ RETURN (o IS NOT NULL) AS hasOrder,
        o.orderId AS orderId;
 ~~~
 
-Java có thể xây DTO với `hasOrder` và nullable `orderId`, hoặc trả một danh sách Order rỗng trong Customer DTO.
+Java can populate a DTO with `hasOrder` and a nullable `orderId`, or return an empty Orders list in the Customer DTO.
 
-### 8.2. Giá trị mặc định trong API phải có kiểu và nghĩa
+### 8.2. API Defaults Must Preserve Type and Meaning
 
-Không nên trả:
+Never return:
 
 ~~~json
 {"orderCount": null}
 ~~~
 
-chỉ vì không có đơn, nếu hợp đồng quy định `orderCount` là số đếm có thể bằng `0`. Ngược lại, nếu trường `paidAt` chưa tồn tại, `0` hoặc epoch time không phải là một thời điểm thanh toán hợp lệ. Hãy quyết định:
+merely because no orders exist when the contract defines `orderCount` as a count starting at `0`. Conversely, when `paidAt` does not exist yet, `0` or epoch time is not a valid payment timestamp. Guidelines:
 
-- **Số đếm:** thường là `0` khi không có bản ghi liên quan.
-- **Danh sách:** thường là `[]` khi node gốc tồn tại nhưng không có phần tử.
-- **Trường ngày/giờ hoặc giá trị tùy chọn:** có thể là JSON `null` khi chưa có; không tự bịa.
-- **Node gốc không tồn tại:** là kết quả NotFound, không phải DTO mặc định.
+- **Counts:** normally `0` when zero related items exist.
+- **Lists:** normally `[]` when the root node exists with zero elements.
+- **Timestamps or optional scalars:** JSON `null` when absent; never fabricate values.
+- **Missing root node:** return NotFound, not a defaulted DTO.
 
-## 9. Tìm **có** hoặc **không có** quan hệ bằng `EXISTS` subquery
+## 9. Checking Presence or Absence of Relationships with `EXISTS` Subqueries
 
-Nếu chỉ cần biết “khách hàng có ít nhất một đơn PAID không?”, không nhất thiết mở rộng mọi Order thành nhiều hàng rồi đếm:
+If you only need "does the customer have at least one PAID order?", you do not need to expand every Order into rows and count them:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -547,9 +547,9 @@ ORDER BY customerId;
 | `cust-2` | `false` |
 | `cust-3` | `true` |
 
-`EXISTS { ... }` là biểu thức Boolean kiểm tra liệu mẫu bên trong có **ít nhất một hàng**; không phải `OPTIONAL MATCH` trả node tùy chọn. Các biến như `c` ở bên ngoài có thể được tham chiếu bên trong để **correlate** theo từng customer. Các biến mới chỉ tồn tại trong phạm vi subquery.
+`EXISTS { ... }` is a Boolean expression checking whether the inner pattern matches **at least one row**; it is not an `OPTIONAL MATCH` returning optional nodes. Outer variables like `c` are visible inside to **correlate** per customer, while newly introduced variables stay scoped inside the subquery.
 
-### 9.1. Tìm Customer **không có Order**
+### 9.1. Finding Customers **Without Orders**
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -560,9 +560,9 @@ WHERE NOT EXISTS {
 RETURN c.customerId AS customerWithoutOrder;
 ~~~
 
-Kết quả chỉ có `cust-2` trong dữ liệu mẫu.
+Returns only `cust-2` on the sample dataset.
 
-So với:
+Compare with:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -573,14 +573,14 @@ WHERE o IS NULL
 RETURN c.customerId;
 ~~~
 
-Cả hai có thể cho kết quả tương ứng với tập dữ liệu đơn giản, nhưng `NOT EXISTS` diễn đạt trực tiếp mục tiêu **phủ định sự tồn tại của một pattern**. Khi một node có nhiều quan hệ, mở rộng rồi lọc có thể làm query plan lớn hơn cần thiết. Chọn cách nào tốt hơn dựa trên `PROFILE` và workload.
+Both return the same results on simple data, yet `NOT EXISTS` directly expresses **negating pattern existence**. When a node has many relationships, expanding all edges only to filter afterward can yield a heavier plan. Choose using `PROFILE` and workload benchmarks.
 
-### 9.2. Tránh nhầm "không có Order PAID" với "có Order chưa PAID"
+### 9.2. Avoid Confusing "Has No PAID Order" with "Has an Unpaid Order"
 
-Đây là hai yêu cầu **khác nhau**:
+These are **two different requirements**:
 
 ~~~cypher
-// A. Khách KHÔNG có bất kỳ Order PAID nào:
+// A. Customers with ZERO PAID Orders:
 MATCH (c:Customer {tenantId: 'shop-a'})
 WHERE NOT EXISTS {
   MATCH (c)-[:PLACED]->(o:Order)
@@ -590,7 +590,7 @@ RETURN c.customerId;
 ~~~
 
 ~~~cypher
-// B. Khách CÓ ít nhất một Order không phải PAID:
+// B. Customers with AT LEAST ONE non-PAID Order:
 MATCH (c:Customer {tenantId: 'shop-a'})
 WHERE EXISTS {
   MATCH (c)-[:PLACED]->(o:Order)
@@ -599,15 +599,15 @@ WHERE EXISTS {
 RETURN c.customerId;
 ~~~
 
-Với dữ liệu mẫu, **A** trả Bob; **B** trả Alice (vì Alice có O-102 NEW) dù Alice cũng có đơn PAID. Đây là khác biệt giữa **`NOT EXISTS(PAID)`** và **`EXISTS(NOT PAID)`**; không được biến đổi tùy tiện khi viết rule bảo mật/khuyến mãi.
+On our sample data, **A** returns Bob; **B** returns Alice (because Alice has `NEW` order O-102) even though Alice also has a `PAID` order. This is the difference between **`NOT EXISTS(PAID)`** and **`EXISTS(NOT PAID)`**—never rewrite one into the other casually in security or promotion rules.
 
-### 9.3. Điều kiện tenant trong EXISTS cũng là ranh giới bảo mật
+### 9.3. Tenant Checks Inside EXISTS Remain a Security Boundary
 
-Khi `EXISTS` nối Customer và Order, truy vấn phải đảm bảo scope của Order, ví dụ `o.tenantId = c.tenantId` nếu schema sử dụng tenant ở cả hai node. **Không giả định chỉ vì Customer thuộc shop-a thì mọi Order nối từ nó cũng thuộc shop-a**: dữ liệu legacy hoặc một lỗi ghi edge có thể tạo cross-tenant relationship. Cần bảo vệ ở read query, write path và kiểm thử dữ liệu bất thường.
+When `EXISTS` links Customer and Order, enforce Order's tenant scope—e.g., `o.tenantId = c.tenantId` if both nodes carry tenant IDs. **Never assume that because Customer belongs to `shop-a`, every linked Order also belongs to `shop-a`**: legacy bugs or faulty writes can create cross-tenant edges. Guard read queries, write paths, and anomalous-data tests.
 
-## 10. Đếm và gom danh sách: `count(*)` khác `count(o)`
+## 10. Counting and Collecting Lists: `count(*)` vs. `count(o)`
 
-Với Bob:
+For Bob:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -620,21 +620,21 @@ RETURN c.customerId AS customerId,
        collect(o.orderId) AS orderIds;
 ~~~
 
-Kết quả:
+Results:
 
 | customerId | rowCount | orderCount | orderIds |
 | --- | ---: | ---: | --- |
 | `cust-2` | 1 | 0 | `[]` |
 
-Giải thích:
+Explanation:
 
-- `count(*)` đếm **số hàng**, bao gồm hàng `o = null` do `OPTIONAL MATCH` tạo.
-- `count(o)` đếm **giá trị `o` không null**, nên bằng 0.
-- `collect(o.orderId)` gom những giá trị không null; với Bob tạo **danh sách rỗng**.
+- `count(*)` counts **rows**, including the null-extended row `o = null` from `OPTIONAL MATCH`.
+- `count(o)` counts **non-null `o` values**, yielding `0`.
+- `collect(o.orderId)` collects non-null values; for Bob it yields an **empty list**.
 
-Nếu dùng `count(*)` làm số đơn, Bob sẽ bị đếm thành **1 đơn ảo**. Hãy chọn `count(o)` hoặc `count(DISTINCT o)` tùy đường traversal/có duplicate.
+Using `count(*)` for order count would falsely give Bob **1 phantom order**. Choose `count(o)` or `count(DISTINCT o)` depending on traversal paths and possible duplicate edges.
 
-### 10.1. Gom Order của mỗi Customer thành một List
+### 10.1. Collecting Each Customer's Orders into a List
 
 ~~~cypher
 MATCH (c:Customer {
@@ -650,7 +650,7 @@ RETURN c.customerId AS customerId,
        }) AS orders;
 ~~~
 
-Kết quả khái niệm:
+Conceptual output:
 
 ~~~json
 {
@@ -659,13 +659,13 @@ Kết quả khái niệm:
 }
 ~~~
 
-Với Alice, `orders` là danh sách hai map (O-101 và O-102). `collect(null)` cho ra `[]`, nên khách có 0 đơn vẫn nhận record chứa danh sách rỗng. Nếu Customer gốc không tồn tại, **không có nhóm `c` để trả**, vì thế kết quả là 0 record.
+For Alice, `orders` is a list of two maps (O-101 and O-102). `collect(null)` yields `[]`, so a customer with zero orders still receives a record containing an empty list. If the root Customer does not exist, **there is no `c` group to return**, so the query produces 0 records.
 
-**Cảnh báo:** sử dụng `collect` trên khách có hàng triệu Order có thể xây một list khổng lồ, tiêu tốn memory phía Neo4j và Java. Với API danh sách nhiều phần tử, dùng **phân trang theo order key/time** và giới hạn; không lấy toàn bộ rồi cắt trong Java.
+**Warning:** running `collect` on a customer with millions of Orders builds a massive in-memory list in both Neo4j and Java. For large lists, **paginate by order key/time** with limits rather than collecting everything and slicing in Java.
 
-### 10.2. Hai OPTIONAL MATCH độc lập có thể nhân số hàng
+### 10.2. Two Independent OPTIONAL MATCHes Multiply Rows
 
-Giả sử Customer có 2 Order và 3 địa chỉ liên hệ:
+Suppose a Customer has 2 Orders and 3 Contacts:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -676,9 +676,9 @@ RETURN c.customerId,
        count(contact) AS contactCount;
 ~~~
 
-Đối với customer đó có thể có **2 × 3 = 6 hàng**, làm `count(o)` và `count(contact)` đều thành 6. Đây là **row multiplication** do ghép hai tập quan hệ một-nhiều trong cùng dòng kết quả.
+For that customer, Cypher produces **2 × 3 = 6 rows**, inflating both `count(o)` and `count(contact)` to 6. This is **row multiplication** from combining two independent one-to-many branches in the same row stream.
 
-Biện pháp:
+Fix:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: 'shop-a'})
@@ -690,26 +690,26 @@ RETURN c.customerId AS customerId,
        count(DISTINCT contact) AS contactCount;
 ~~~
 
-`DISTINCT` giúp tránh đếm lặp theo node khi traversal nhân hàng; `WITH` gom Order trước khi mở rộng tập Contact. Tuy nhiên `DISTINCT` và các phép aggregate cũng có chi phí. Với các collection độc lập rất lớn, có thể thiết kế **subqueries riêng**/projection phù hợp để giữ cardinality có kiểm soát.
+`DISTINCT` avoids double-counting nodes multiplied by traversal; `WITH` aggregates Orders before expanding Contacts. Note `DISTINCT` and aggregations carry overhead; for very large independent collections, consider **separate subqueries** or projections to keep cardinality controlled.
 
-### 10.3. Phân biệt empty list và thiếu property trong JSON
+### 10.3. Distinguish Empty Lists from Missing Properties in JSON
 
-`collect(...) = []` thể hiện **có thực hiện truy vấn danh sách và không có phần tử hợp lệ**. `null` trên `shippingCity` thể hiện “không có giá trị được xác định cho field đó”. Không đổi tất cả trường không hiện diện thành `[]` vì một trường scalar như tên khách hoặc ngày thanh toán không phải list.
+`collect(...) = []` means **the list query ran and found zero matching items**. `null` on `shippingCity` means "no value exists for this scalar field". Never turn every missing field into `[]`, because scalar fields like customer name or payment timestamp are not lists.
 
-## 11. Java Neo4j Driver: 0 record khác với record chứa `null`
+## 11. Neo4j Java Driver: 0 Records vs. a Record Containing `null`
 
-Trong Java Neo4j Driver, truy vấn trả về `Result` gồm các `Record`. Một `Record` có thể chứa các `Value` là null theo ngữ nghĩa Cypher. Hai tình huống này **không được gộp làm một**:
+In the Neo4j Java Driver, queries return a `Result` of `Record`s. A `Record` can hold `Value`s that are null under Cypher semantics. Never collapse these two cases:
 
 ~~~text
-MATCH Customer không tìm thấy
-  -> Result không có Record
+MATCH Customer finds nothing
+  -> Result has 0 Records
 
-MATCH Customer tìm thấy
-OPTIONAL MATCH Order không tìm thấy
-  -> Result có Record, Value của o = NULL
+MATCH Customer finds node
+OPTIONAL MATCH Order finds nothing
+  -> Result has 1 Record, Value of o = NULL
 ~~~
 
-Ví dụ dùng Java Driver 5.x:
+Java Driver 5.x example:
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -748,17 +748,17 @@ public final class Neo4jReadDemo {
                   .list()
             );
 
-            // Bob: rows.size() == 1 và orderId là Neo4j NULL.
-            // Customer không tồn tại: rows.isEmpty() == true.
+            // Bob: rows.size() == 1 and orderId is Neo4j NULL.
+            // Missing Customer: rows.isEmpty() == true.
             System.out.println("rows: " + rows.size());
         }
     }
 }
 ~~~
 
-`Driver` thường được tạo **một lần theo vòng đời application** và chia sẻ giữa các threads; `Session` là đơn vị công việc ngắn, cần đóng đúng cách và **không dùng đồng thời bởi nhiều threads**. Ví dụ `Driver` được mở và đóng trong `main` cho dễ hiểu, không phải thiết kế mở kết nối mới cho mỗi HTTP request.
+`Driver` should be created **once per application lifecycle** and shared across threads; `Session` is a short-lived unit of work, closed properly and **never shared concurrently across threads**. Opening and closing `Driver` inside `main` is just for standalone illustration, not for per-request connections.
 
-### 11.1. Đọc nullable value an toàn
+### 11.1. Reading Nullable Values Safely
 
 ~~~java
 import org.neo4j.driver.Record;
@@ -777,27 +777,27 @@ Result result = tx.run("""
     """, Map.of("tenantId", tenantId, "customerId", customerId));
 
 if (!result.hasNext()) {
-    // Không có Customer gốc khớp tenant + ID.
+    // No root Customer matched tenant + ID.
 } else {
     Record record = result.next();
     Value orderNode = record.get("orderNode");
     if (orderNode.isNull()) {
-        // Có Customer nhưng không có Order cho hàng này.
+        // Customer exists without an Order on this row.
     } else {
-        // Có Order. Đọc property có thể vẫn là null.
+        // Order exists. Property itself may still be null.
         Value orderId = record.get("orderId");
         String id = orderId.isNull() ? null : orderId.asString();
     }
 }
 ~~~
 
-Đoạn trên giả định đang ở **trong callback transaction `tx`** và chỉ minh họa cách phân loại từng Record; nếu Customer có nhiều Order, phải duyệt toàn bộ `Result` hoặc aggregate trong Cypher, không gọi `next()` một lần rồi âm thầm bỏ các đơn còn lại.
+This snippet assumes execution **inside a transaction callback `tx`** and demonstrates inspecting one `Record`; if a Customer has multiple Orders, iterate the full `Result` or aggregate in Cypher rather than calling `next()` once and silently dropping remaining orders.
 
-**Không gọi `record.get("orderNode").asNode()` khi `isNull() == true`**: chuyển đổi một Neo4j NULL sang Node hoặc String không hợp lệ có thể ném exception. Tương tự, khi query chỉ trả `orderId`, giá trị `null` chưa nói được nguyên nhân, trừ khi đã giữ lại biến/flag thể hiện node có tồn tại hay không.
+**Never call `record.get("orderNode").asNode()` when `isNull() == true`**: converting a Neo4j NULL to a Node or String throws an exception. Likewise, projecting only `orderId` leaves `null` ambiguous unless you also project a node/flag indicating whether the entity exists.
 
-### 11.2. Map kết quả thành DTO có hợp đồng rõ
+### 11.2. Mapping Results into Explicit DTO Contracts
 
-API thường muốn trả:
+APIs typically want:
 
 ~~~json
 {
@@ -806,7 +806,7 @@ API thường muốn trả:
 }
 ~~~
 
-Thay vì trả một list record thô với `orderId=null`, hãy gom danh sách trong Cypher và dùng DTO Java:
+Instead of returning raw records with `orderId=null`, collect the list in Cypher and map to Java DTOs:
 
 ~~~java
 import java.util.List;
@@ -815,7 +815,7 @@ record OrderSummary(String orderId, String status) {}
 record CustomerOrders(String customerId, List<OrderSummary> orders) {}
 ~~~
 
-Ví dụ adapter:
+Adapter example:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -859,8 +859,8 @@ final class CustomerGraphReader {
                     return Optional.<CustomerOrders>empty();
                 }
 
-                // Với unique business key, query trả đúng một hàng
-                // aggregate cho Customer. Duplicate node là lỗi dữ liệu.
+                // With unique business keys, query returns one aggregate
+                // row per Customer. Duplicate nodes are a data error.
                 Record record = result.single();
                 List<OrderSummary> orders = new ArrayList<>();
                 List<Map<String, Object>> rawOrders =
@@ -883,32 +883,32 @@ final class CustomerGraphReader {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `MATCH` phần Customer quyết định **NotFound**. Nếu không có Customer hợp lệ trong tenant, `Optional.empty()`.
-- `OPTIONAL MATCH` giữ Customer khi không có Order; `collect(...)` tạo list rỗng.
-- `WHERE o.tenantId = c.tenantId` gắn với mẫu tùy chọn để ngăn trả Order khác tenant.
-- Nếu có các Order nhưng property `status` vắng mặt, adapter giữ `status = null` (hoặc chủ động báo lỗi nếu domain bắt buộc), **không** tự xem Order như vắng mặt.
-- `Result.single()` chỉ hợp lệ khi khóa Customer đảm bảo duy nhất; nếu có dữ liệu trùng, nó có thể ném exception, đúng hơn là âm thầm chọn một bản.
-- Kết quả được **materialize và map trong callback**; không trả raw `Result` ra ngoài transaction sau khi session đã đóng.
+- The Customer `MATCH` determines **NotFound**. When absent in the tenant, return `Optional.empty()`.
+- `OPTIONAL MATCH` keeps Customer without Orders; `collect(...)` yields an empty list.
+- `WHERE o.tenantId = c.tenantId` stays inside the optional pattern to prevent returning another tenant's Order.
+- If an Order exists without `status`, the adapter keeps `status = null` (or throws if domain-required), **never** pretending the Order doesn't exist.
+- `Result.single()` is valid only when Customer keys are unique; if duplicates exist, throwing is far better than silently picking one.
+- Results are **materialized and mapped inside the callback**; never return raw `Result` after closing the session.
 
-Đoạn Java dùng `record` của Java 17 và driver syntax phù hợp Java 17/Neo4j Driver 5.x. Trong dự án thật nên dùng type mapper, validation và metrics nhất quán, không copy logic đọc bản ghi thiếu vào mỗi controller.
+This Java uses Java 17 `record`s and Java 17/Neo4j Driver 5.x syntax. Real projects should centralize type mappers, validation, and metrics rather than duplicating null-handling logic across controllers.
 
-### 11.3. Không biến mọi lỗi driver thành Optional.empty
+### 11.3. Never Turn All Driver Exceptions into Optional.empty
 
 ~~~java
 try {
     return reader.findCustomerOrders(tenantId, customerId);
 } catch (Exception ignored) {
-    return Optional.empty(); // SAI
+    return Optional.empty(); // WRONG
 }
 ~~~
 
-Nếu connection bị ngắt, server không có quorum, query sai cú pháp hoặc dữ liệu map sai, `Optional.empty()` sẽ khiến API **trả 404 giả**. Với nguồn dữ liệu có thẩm quyền, đây là lỗi nghiêm trọng. Phải phân loại NotFound, BadInput, AccessDenied, DataIntegrityError, TransientFailure và outcome chưa chắc chắn riêng.
+If the connection drops, the cluster loses quorum, Cypher syntax is broken, or mapping fails, returning `Optional.empty()` makes the API **return a fake 404**. For authoritative reads, that is a severe bug. Classify `NotFound`, `BadInput`, `AccessDenied`, `DataIntegrityError`, `TransientFailure`, and uncertain outcomes separately.
 
-## 12. Giữ dữ liệu tùy chọn khi Java cần nhiều mức quan hệ
+## 12. Preserving Optional Data Across Multiple Levels in Java
 
-Giả sử API cần Order kèm Address nếu có. Cypher nên đặt `MATCH` trên Order vì Order là đối tượng gốc:
+Suppose an API needs an Order along with its Address if present. Put `MATCH` on `Order` since Order is the root entity:
 
 ~~~cypher
 MATCH (o:Order {
@@ -921,7 +921,7 @@ RETURN o.orderId AS orderId,
        (a IS NOT NULL) AS hasShippingAddress;
 ~~~
 
-Nếu O-102 tồn tại nhưng chưa có Address, câu query trả:
+If O-102 exists without an Address, the query returns:
 
 ~~~json
 {
@@ -932,7 +932,7 @@ Nếu O-102 tồn tại nhưng chưa có Address, câu query trả:
 }
 ~~~
 
-Nếu `Order` không tồn tại theo tenant/key, câu query trả **0 record**. Java:
+If `Order` does not exist for that tenant/key, the query returns **0 records**. In Java:
 
 ~~~java
 record OrderDetails(
@@ -968,11 +968,11 @@ Optional<OrderDetails> loadOrder(
 }
 ~~~
 
-Ví dụ giả định **tối đa một Address cho Order** và `status` bắt buộc. Nếu có hai `SHIPS_TO` relationships, `Result.single()` có thể ném; đó là dấu hiệu data-integrity/thiết kế graph cần sửa, không nên `LIMIT 1` tùy tiện để che. Muốn chọn địa chỉ có hiệu lực, hãy mô hình hóa `effectiveFrom`/`isCurrent` và query/constraint phù hợp.
+This assumes **at most one Address per Order** and mandatory `status`. If two `SHIPS_TO` edges exist, `Result.single()` throws—signaling a data-integrity/modeling issue to repair, not something to mask with `LIMIT 1`. To select an active address, model `effectiveFrom`/`isCurrent` with supporting queries and constraints.
 
-### 12.1. Khi không muốn trả boolean thừa
+### 12.1. Avoiding Redundant Booleans When Modeling Nested DTOs
 
-Nếu hợp đồng API quy định `shippingAddress` là một object nullable, có thể trả:
+If the API contract models `shippingAddress` as a nullable object, it can return:
 
 ~~~json
 {
@@ -981,30 +981,30 @@ Nếu hợp đồng API quy định `shippingAddress` là một object nullable,
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
   "orderId": "O-101",
   "shippingAddress": {
-    "city": "Đà Nẵng"
+    "city": "Da Nang"
   }
 }
 ~~~
 
-Tuy nhiên chỉ dùng `shippingCity=null` thì không thể phân biệt “có Address nhưng chưa ghi city” với “chưa có Address”. DTO tùy chọn theo **entity Address** thường diễn đạt tốt hơn nếu client cần sự phân biệt ấy.
+Returning only `shippingCity=null` cannot distinguish "Address exists without city" from "no Address yet". A nullable **`Address` entity DTO** expresses this distinction cleanly when callers care.
 
-### 12.2. Đừng mở transaction chỉ để gọi một query rồi giữ Result ra ngoài
+### 12.2. Do Not Leak an Open Result Outside Its Transaction
 
-Neo4j Driver `Result` xử lý dữ liệu theo cursor/stream; cần tiêu thụ/mapping đúng **trong thời gian session/transaction còn sống**. Không trả raw Result ra controller rồi đóng `Session` ở repository, vì lúc đó lazy result chưa chắc được lấy hết. Nếu tập bản ghi lớn, dùng streaming có giới hạn và lifecycle rõ, hoặc phân trang thay vì `list()` tất cả.
+Neo4j Driver `Result` is cursor/stream-backed and must be consumed/mapped **while the session and transaction are still active**. Never return a raw `Result` to a controller after closing `Session` in the repository, as lazy records may fail to stream. For large bounded datasets, use explicit streaming scopes or pagination rather than `list()`.
 
-## 13. Kiểm tra quan hệ không có mà không vô tình thêm quan hệ
+## 13. Checking Missing Relationships Without Accidentally Creating Nodes
 
-Một yêu cầu nghiệp vụ:
+A business requirement:
 
-> Tạo quan hệ `PLACED` giữa Customer và Order khi cả hai node hợp lệ, nhưng đừng tạo Customer hay Order mới chỉ vì quan hệ chưa có.
+> Create a `PLACED` relationship between Customer and Order when both valid nodes exist, without creating a new Customer or Order merely because the link was missing.
 
-Đầu tiên **MATCH hai node gốc**:
+First **MATCH both root nodes**:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -1019,9 +1019,9 @@ RETURN c.customerId AS customerId,
        type(r) AS relationshipType;
 ~~~
 
-Nếu Customer hoặc Order không tồn tại, `MATCH` không cho hàng đi tiếp, nên `MERGE` không được thực thi cho cặp ấy. Đây có thể là lựa chọn hợp lý khi một use case yêu cầu **không tạo node ngầm**.
+If either Customer or Order is absent, `MATCH` drops the row so `MERGE` never runs for that pair. This fits use cases prohibiting **implicit stub-node creation**.
 
-**Không** viết:
+**Never** write:
 
 ~~~cypher
 OPTIONAL MATCH (c:Customer {
@@ -1033,19 +1033,19 @@ OPTIONAL MATCH (o:Order {
 MERGE (c)-[:PLACED]->(o);
 ~~~
 
-Nếu `c` hoặc `o` là null, `MERGE` không thể tạo quan hệ giữa hai endpoint null như một “liên kết tùy chọn”; câu query có thể lỗi. **Optional chỉ thuộc logic đọc/matching**, không có nghĩa `CREATE`/`MERGE` chấp nhận endpoint null.
+If `c` or `o` is null, `MERGE` cannot create a relationship involving null endpoints like an "optional link"; the statement fails. **Optional matching belongs to read logic**, never expecting `CREATE`/`MERGE` to accept null endpoints.
 
-### 13.1. MERGE khác MATCH và OPTIONAL MATCH
+### 13.1. MERGE Differs from MATCH and OPTIONAL MATCH
 
-| Cypher | Khi không tìm thấy pattern | Có thay đổi dữ liệu? |
+| Cypher | When Pattern Is Not Found | Modifies Data? |
 | --- | --- | --- |
-| `MATCH` | Loại hàng đó | Không |
-| `OPTIONAL MATCH` | Giữ hàng, thêm null cho phần chưa khớp | Không |
-| `MERGE` | Match pattern hiện có hoặc cố tạo pattern mới theo semantics của MERGE | **Có thể** |
+| `MATCH` | Drops the row | No |
+| `OPTIONAL MATCH` | Keeps row, fills `null` for unmatched variables | No |
+| `MERGE` | Matches existing pattern or creates missing pattern per `MERGE` semantics | **Possibly** |
 
-`MERGE` không phải một phép `OPTIONAL MATCH` nâng cao. Nếu dùng `MERGE` với business key không được unique constraint bảo vệ, requests đồng thời có thể tạo dữ liệu không mong muốn. Với source-of-truth về Order, việc tạo node/quan hệ phải tuân thủ event/operation ID và transaction authority của domain.
+`MERGE` is not an enhanced `OPTIONAL MATCH`. Using `MERGE` on business keys lacking unique constraints allows concurrent requests to insert unwanted records. With MongoDB as the order source of truth, node and edge writes must follow event/operation IDs and domain transaction authority.
 
-### 13.2. Xóa quan hệ không đồng nghĩa xóa node
+### 13.2. Deleting a Relationship Does Not Delete Nodes
 
 ~~~cypher
 MATCH (o:Order {
@@ -1054,7 +1054,7 @@ MATCH (o:Order {
 DELETE r;
 ~~~
 
-Lệnh xóa **relationship `SHIPS_TO`** chứ không tự xóa Order hay Address. Sau đó:
+This removes **the `SHIPS_TO` relationship** without deleting Order or Address. Afterward:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1064,11 +1064,11 @@ OPTIONAL MATCH (o)-[:SHIPS_TO]->(a:Address)
 RETURN o.orderId, a.city;
 ~~~
 
-Vẫn có Order với `a.city = null`. Nếu ứng dụng dùng `DETACH DELETE o`, hậu quả sẽ là xóa node và những relationships của nó; đây là **thao tác hoàn toàn khác**, cần authorization, retention và consistency rules riêng.
+Order remains with `a.city = null`. By contrast, `DETACH DELETE o` deletes the Order node and all of its attached edges—an **entirely different operation** requiring separate authorization, retention, and consistency policies.
 
-## 14. Schema constraints: phân biệt tính tùy chọn hợp lệ và dữ liệu sai
+## 14. Schema Constraints: Distinguishing Valid Optionality from Corrupt Data
 
-Neo4j là property graph linh hoạt, nhưng không nên để các identity fields quan trọng hoàn toàn tùy chọn. Với ví dụ multi-tenant, có thể dùng **composite uniqueness constraints** trên Customer và Order:
+Neo4j's property graph is flexible, yet critical identity fields should never be treated as optional. In multi-tenant models, declare **composite uniqueness constraints** on Customer and Order:
 
 ~~~cypher
 CREATE CONSTRAINT customer_tenant_identity IF NOT EXISTS
@@ -1080,32 +1080,32 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Các constraint này bảo vệ **tính duy nhất của cặp property khi có các giá trị thích hợp**, nhưng **không tự bắt buộc mọi node Customer/Order luôn có đủ các property** ở mọi edition/constraint type. Nếu cần vừa uniqueness vừa property existence, nghiên cứu **node key constraints** hoặc các property existence constraints phù hợp với **edition/version**; một số constraint tiên tiến chỉ có ở Neo4j Enterprise.
+These protect **key uniqueness when values are present**, yet **do not force every Customer/Order node to carry all key properties** across all editions and constraint types. When both uniqueness and existence are required, evaluate **node key constraints** or property existence constraints for your **edition and version**; certain advanced constraints require Neo4j Enterprise.
 
-### 14.1. Không đánh đồng unique với existence
+### 14.1. Do Not Equate Uniqueness with Existence
 
-Giả sử có một node `(:Customer {name:'NoId'})` chưa có `customerId`. Một uniqueness constraint đơn thuần không nhất thiết chặn được bản ghi thiếu ID. Nếu adapter Java không kiểm tra định danh bắt buộc, có thể tạo dữ liệu khó đọc lại bằng business key.
+Suppose a node `(:Customer {name:'NoId'})` lacks `customerId`. A plain uniqueness constraint may not block key-less records. If the Java adapter skips mandatory-ID validation, unqueryable nodes enter the graph.
 
-Nếu business rule quy định “Customer phải có tenantId và customerId”, cần thực thi nó ở **write validation + schema constraints hỗ trợ**. Với những property thực sự tùy chọn như `phone`, `avatarUrl` hay tracking code, hãy chấp nhận vắng mặt và định nghĩa hiển thị phù hợp.
+If business rules dictate "every Customer must have `tenantId` and `customerId`", enforce it via **write validation plus supported schema constraints**. For genuinely optional fields like `phone`, `avatarUrl`, or `trackingCode`, allow absence and define clear presentation rules.
 
-### 14.2. Không có relationship-existence constraint tổng quát thay mọi business rule
+### 14.2. No Generic Relationship-Existence Constraint Replaces All Business Rules
 
-Một uniqueness constraint trên node không có nghĩa:
+A node uniqueness constraint does not mean:
 
-- Mỗi Customer nhất thiết có Order.
-- Mỗi Order nhất thiết có đúng một `SHIPS_TO`.
-- Không ai được tạo `PLACED` trỏ sang tenant khác.
-- Một Customer không thể có nhiều `PLACED` edges tới cùng Order trong mọi trường hợp.
+- Every Customer must have an Order.
+- Every Order has exactly one `SHIPS_TO`.
+- Nobody can create a `PLACED` edge pointing across tenants.
+- A Customer cannot have multiple `PLACED` edges to the same Order in all cases.
 
-Graph relationship cardinality và cross-node invariants thường đòi hỏi **write transactions, authorization, kiến trúc command/event và tests**, không thể mặc định suy ra từ một index/constraint đơn lẻ.
+Relationship cardinality and cross-node invariants require **write transactions, authorization, command/event design, and tests**, never inferred from a single node index or constraint.
 
-## 15. Hiệu năng của OPTIONAL MATCH: index, số hàng và query plan
+## 15. OPTIONAL MATCH Performance: Indexes, Row Counts, and Query Plans
 
-`OPTIONAL MATCH` làm rõ semantics nhưng không tự rẻ về chi phí. Nếu truy vấn bắt đầu bằng `MATCH (c:Customer)` trên toàn database rồi mở rộng nhiều mối quan hệ, số hàng trung gian có thể tăng rất nhanh. Hãy **xác định node gốc bằng khóa/index**, chọn cạnh đúng chiều, chỉ mở các quan hệ cần thiết và giới hạn số phần tử khi trả API.
+`OPTIONAL MATCH` clarifies semantics, yet is not automatically cheap. Starting with an unconstrained `MATCH (c:Customer)` across the whole database and expanding multiple optional branches causes intermediate row counts to explode. Always **anchor the root node via keys/indexes**, traverse in the right direction, expand only required edges, and limit API responses.
 
-### 15.1. Tìm anchor bằng business key
+### 15.1. Anchoring via Business Key
 
-Tốt:
+Good:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -1117,9 +1117,9 @@ WHERE o.tenantId = c.tenantId
 RETURN c.customerId, count(o) AS totalOrders;
 ~~~
 
-Khi có composite index/unique constraint hỗ trợ `(tenantId,customerId)`, Neo4j có thể xác định **một Customer cụ thể**, sau đó traverse những cạnh `PLACED` liên quan. Không cần quét mọi Customer rồi lọc ở Java.
+With a composite index/unique constraint on `(tenantId,customerId)`, Neo4j locates **one specific Customer** and traverses only its `PLACED` edges instead of scanning all Customers.
 
-Không phù hợp cho API tìm một khách:
+Unsuitable for looking up a single customer:
 
 ~~~cypher
 MATCH (c:Customer)
@@ -1129,9 +1129,9 @@ WHERE c.customerId = $customerId
 RETURN c, r, other;
 ~~~
 
-Việc expand tất cả loại relationship trước khi lọc theo ID có thể tăng lượng dữ liệu xử lý. Cypher optimizer có thể sắp xếp một số predicate, nhưng không được giả định nó luôn sửa được mọi query shape tệ. Thực tế cần xem plan.
+Expanding every relationship before filtering by ID inflates processed rows. The Cypher optimizer may reorder certain predicates, yet never rely on it rescuing poor query shapes; inspect the plan.
 
-### 15.2. Dùng EXPLAIN và PROFILE
+### 15.2. Using EXPLAIN and PROFILE
 
 ~~~cypher
 EXPLAIN
@@ -1143,36 +1143,36 @@ OPTIONAL MATCH (c)-[:PLACED]->(o:Order)
 RETURN c.customerId, o.orderId;
 ~~~
 
-`EXPLAIN` cho plan mà không thực thi nội dung đọc/ghi của câu query tương ứng; `PROFILE` thực thi câu query và hiển thị số hàng/DB hits theo operator. Với **câu query ghi**, cần thận trọng khi dùng `PROFILE` vì truy vấn có thể thật sự sửa dữ liệu; ví dụ phía trên là read-only.
+`EXPLAIN` prints the plan without executing the query body; `PROFILE` executes the query and reports per-operator rows and DB hits. For **write queries**, exercise extreme caution with `PROFILE` because it actually mutates data; the example above is read-only.
 
-Quan sát:
+Inspect:
 
-- Plan có dùng `NodeIndexSeek` hoặc operator tương đương để tìm Customer theo identity hay không.
-- Có mở rộng đúng `PLACED` thay vì tất cả relationship types.
-- Số hàng **Rows** trước và sau mỗi `OPTIONAL MATCH`; dấu hiệu bùng nổ khi mở nhiều liên kết một-nhiều.
-- DB hits, memory, sort/aggregation, độ sâu traversal và query latency.
-- Chi phí `DISTINCT`, `collect`, `ORDER BY` và những tập nhiều quan hệ.
+- Whether the plan uses `NodeIndexSeek` (or equivalent) to find Customer by identity.
+- Whether it expands only `PLACED` rather than all relationship types.
+- **Rows** before and after each `OPTIONAL MATCH`, checking for explosion across multiple one-to-many links.
+- DB hits, memory, sorting/aggregation, traversal depth, and latency.
+- Cost of `DISTINCT`, `collect`, and `ORDER BY` on high-degree sets.
 
-### 15.3. Tránh ép full graph vào một API response
+### 15.3. Avoid Cramming an Entire Subgraph into One API Response
 
-Một khách có 100.000 Order, mỗi Order có 5 Addresses/Events; ngay cả khi query đúng, tải toàn bộ có thể gây:
+A customer with 100,000 Orders and 5 Addresses/Events per Order, even with a clean query, produces:
 
 ~~~text
 1 Customer
  x 100000 Orders
  x 5 optional child records
- = 500000 intermediate rows (trước khi aggregate)
+ = 500000 intermediate rows (before aggregation)
 ~~~
 
-Một `collect(DISTINCT ...)` cuối query có thể phải giữ khối lượng lớn trong bộ nhớ. Với các use case thực tế, nên:
+A trailing `collect(DISTINCT ...)` buffers massive data in memory. In production:
 
-1. Có endpoint/DTO riêng cho Customer summary.
-2. Phân trang Order theo `createdAt/orderId` hoặc cursor ổn định; chọn index/ordering hỗ trợ.
-3. Chỉ expand relationship mà UI thực sự cần, không trả toàn bộ graph.
-4. Dùng `EXISTS { ... }` cho câu hỏi yes/no thay vì expand mọi path rồi đếm.
-5. Với tập lớn, xem xét subquery hoặc read model/aggregation theo khả năng phục hồi, thay vì một Cypher trả tất cả vào Java.
+1. Expose a dedicated endpoint/DTO for Customer summaries.
+2. Paginate Orders by `createdAt/orderId` or a stable cursor backed by supporting indexes/ordering.
+3. Expand only relationships the UI actually renders rather than the whole graph.
+4. Use `EXISTS { ... }` for yes/no questions instead of expanding and counting every path.
+5. For huge collections, consider subqueries or resilient read models/aggregations rather than pulling everything into Java in one Cypher call.
 
-### 15.4. OPTIONAL MATCH và biến chưa ràng buộc
+### 15.4. OPTIONAL MATCH Followed by Mandatory MATCH
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -1181,11 +1181,11 @@ MATCH (o)-[:SHIPS_TO]->(a:Address)
 RETURN c.customerId, o.orderId, a.city;
 ~~~
 
-`MATCH` cuối là bắt buộc, nên dù trước đó `o=null` thì hàng của Bob lại bị loại. Không dùng cách này nếu mục tiêu là “trả mọi Customer, kèm Order và Address nếu có”. Một phép match thêm có thể đổi semantics toàn bộ pipeline. Phải xem toàn query, không chỉ dòng có `OPTIONAL MATCH`.
+The final `MATCH` is mandatory, so Bob's `o=null` row is dropped anyway. Never write this when intending "return every Customer, with Order and Address if present". A single downstream `MATCH` changes semantics for the whole pipeline. Always read the entire query, not just the `OPTIONAL MATCH` line.
 
-## 16. Tenant isolation, graph integrity và nguồn dữ liệu có thẩm quyền
+## 16. Tenant Isolation, Graph Integrity, and Authoritative Data Sources
 
-Trong một hệ multi-tenant, chỉ filter Customer theo `tenantId` là chưa đủ nếu một lỗi dữ liệu cho phép nó nối sang Order của tenant khác. Truy vấn đọc phải có điều kiện **scope của cả node đầu và node đích**:
+In multi-tenant systems, filtering only the Customer by `tenantId` is insufficient if a write bug linked it to another tenant's Order. Read queries must **scope both source and target nodes**:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -1198,15 +1198,15 @@ RETURN c.customerId AS customerId,
        collect(o{.orderId, .status}) AS orders;
 ~~~
 
-`$tenantId` phải xuất phát từ ngữ cảnh authorization đã được kiểm tra. Một client tự gửi `tenantId` trong query parameter không tự tạo quyền đọc tenant đó.
+`$tenantId` must come from a verified authorization context. A client supplying `tenantId` in a query parameter does not prove permission to read that tenant.
 
-### 16.1. Không dùng OPTIONAL MATCH để che vi phạm liên kết bắt buộc
+### 16.1. Do Not Use OPTIONAL MATCH to Hide Broken Mandatory Links
 
-Giả sử nghiệp vụ quy định:
+Suppose business rules state:
 
-> Mỗi Order đã `PAID` phải có đúng một Customer thuộc cùng tenant.
+> Every `PAID` Order must belong to exactly one Customer in the same tenant.
 
-Nếu:
+If:
 
 ~~~cypher
 MATCH (o:Order {status: 'PAID'})
@@ -1214,11 +1214,11 @@ OPTIONAL MATCH (c:Customer)-[:PLACED]->(o)
 RETURN o.orderId, c.customerId;
 ~~~
 
-đầu ra có `c.customerId=null`, đó có thể là **data-integrity incident**, không phải “người dùng chưa khai báo Customer”. Adapter đọc cần biết field nào **được phép tùy chọn** và field nào **bắt buộc theo invariant**, từ đó phát cảnh báo hoặc trả lỗi phù hợp. Một câu query giữ được hàng không tự bảo đảm dữ liệu hợp lệ.
+returns `c.customerId=null`, that is a **data-integrity incident**, not "a customer wasn't specified". Read adapters must distinguish **legitimately optional** fields from **invariant-mandatory** fields, alerting or raising errors accordingly. Keeping a row with `OPTIONAL MATCH` does not validate data integrity.
 
-### 16.2. Đọc projection Neo4j có thể trễ so với dữ liệu nguồn
+### 16.2. Neo4j Projections Can Lag Behind Authoritative Data
 
-Trong module này, MongoDB có thể là nơi giữ Order gốc, Redis làm cache, Cassandra giữ lịch sử và Neo4j giữ graph Customer–Order. Khi MongoDB xác nhận đơn mới, cập nhật Neo4j có thể diễn ra **bất đồng bộ** qua event/outbox:
+In this module, MongoDB may hold authoritative Orders, Redis holds caches, Cassandra holds history, and Neo4j holds the Customer–Order graph. Once MongoDB commits a new order, updating Neo4j happens **asynchronously** via events/outbox:
 
 ~~~text
 MongoDB Order committed
@@ -1234,32 +1234,32 @@ MongoDB Order committed
                     Projection lag
 ~~~
 
-Nếu một truy vấn Neo4j không tìm thấy Order hoặc relationship ngay sau khi MongoDB commit, chưa chắc Order gốc không tồn tại. Khi API yêu cầu xác nhận trạng thái đơn có độ tin cậy cao, hãy truy vấn **nguồn có thẩm quyền** hoặc trả freshness/lag theo contract; không biến graph projection lag thành HTTP 404 “đơn hàng không tồn tại” nếu đó không phải nguồn quyết định.
+If a Neo4j query misses an Order or relationship right after a MongoDB commit, that does not prove the source Order is absent. When APIs need high-freshness confirmation of order state, query **the authoritative source** or expose freshness/lag metadata per contract; never turn graph projection lag into HTTP 404 "Order not found" when Neo4j is not the source of truth.
 
-### 16.3. Quan hệ tùy chọn không tạo transaction phân tán
+### 16.3. Optional Relationships Do Not Create Distributed Transactions
 
-Ví dụ application service:
+Application service example:
 
 ~~~java
-// PSEUDOCODE: bốn lời gọi không tự thuộc một transaction.
+// PSEUDOCODE: four calls not sharing a single transaction.
 mongoOrders.create(order);
 redisCache.put(orderView);
 cassandraHistory.append(orderCreatedEvent);
 neo4jGraph.linkCustomerToOrder(customerId, orderId);
 ~~~
 
-Giả sử MongoDB và Redis thành công nhưng Neo4j timeout: Neo4j có thể đã thực thi `MERGE` rồi mất phản hồi. Nếu retry toàn bộ method, Order có nguy cơ được tạo/đánh dấu lại và những side effects khác bị lặp. Phải có **operation ID, idempotent consumers, unique business keys và reconciliation** theo phạm vi của mỗi kho; `OPTIONAL MATCH` chỉ là kỹ thuật đọc, không phải giao thức bền dữ liệu xuyên kho.
+Suppose MongoDB and Redis succeed while Neo4j times out: Neo4j may have executed `MERGE` and lost the reply. Retrying the entire method risks re-creating the Order and repeating side effects. Use **operation IDs, idempotent consumers, unique business keys, and store-scoped reconciliation**; `OPTIONAL MATCH` is a read construct, not a cross-store durability protocol.
 
-### 16.4. Không phân biệt “không truy cập được” và “không tồn tại” bằng truy vấn thiếu scope
+### 16.4. Distinguish "No Access" from "Not Found" Without Unscoped Queries
 
-Một truy vấn:
+This query:
 
 ~~~cypher
 MATCH (o:Order {orderId: $orderId})
 RETURN o.tenantId;
 ~~~
 
-có thể làm lộ tenant khác nếu ID không globally unique hoặc người dùng không có quyền. Trong API đa tenant, query theo scope:
+can leak another tenant's existence if IDs are not globally unique or callers lack access. Multi-tenant APIs must query within scope:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1269,17 +1269,17 @@ MATCH (o:Order {
 RETURN o.orderId;
 ~~~
 
-Và lựa chọn phản hồi NotFound/Forbidden phù hợp chính sách tránh lộ sự tồn tại. Việc không có record trong scope người dùng có quyền xem **không** chứng minh không có node tương ứng ở tenant khác — và cũng không nên cố khám phá tenant khác chỉ để cho client biết.
+and return NotFound/Forbidden per security policy to avoid existence disclosure. Absence inside the caller's authorized scope **does not** prove no node exists in another tenant—nor should queries probe other tenants just to report the difference.
 
-## 17. Transaction Java, retry và kết quả đọc chưa chắc chắn
+## 17. Java Transactions, Retries, and Uncertain Read Results
 
-Java Neo4j Driver hỗ trợ **managed transactions** như `session.executeRead(...)` và `session.executeWrite(...)`. Driver có thể **retry callback** khi gặp lỗi tạm thời được phân loại là retryable. Vì vậy callback nên:
+The Neo4j Java Driver provides **managed transactions** via `session.executeRead(...)` and `session.executeWrite(...)`. The driver may **retry callbacks** upon transient retryable failures. Callbacks should therefore:
 
-- Làm việc với database trong phạm vi transaction.
-- Không gọi email/payment bên ngoài như một side effect khó lặp.
-- Không dựa vào state mutable toàn cục bị sửa mỗi lần callback được chạy lại.
-- Tiêu thụ/mapping `Result` trước khi rời callback.
-- Có transaction timeout/retry deadline được cấu hình theo workload.
+- Perform only database work belonging to that transaction.
+- Avoid external calls like email/payment with non-idempotent side effects.
+- Avoid mutating shared external state across callback invocations.
+- Consume and map `Result` before exiting the callback.
+- Apply transaction timeouts and retry deadlines suited to the workload.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -1314,83 +1314,83 @@ Optional<String> findCustomerName(
 }
 ~~~
 
-Nếu Customer không tồn tại, trả Optional.empty. Nếu Customer có nhưng thiếu `name` (đã xác định là required), **báo lỗi data-integrity**. Nếu Neo4j connection/query lỗi, exception được truyền ra để tầng ứng dụng phân loại; không biến thành Optional.empty.
+If Customer is missing, return `Optional.empty()`. If Customer exists yet lacks `name` (defined as required), **raise a data-integrity error**. If the Neo4j connection/query fails, let the exception propagate so the application classifies it rather than returning `Optional.empty()`.
 
-### 17.1. Neo4j read query không thành công khác với MATCH trả 0 record
+### 17.1. Failed Read Queries Differ from MATCH Returning 0 Records
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Scenario | Signal | Handling |
 | --- | --- | --- |
-| `MATCH` Customer không tìm thấy | Result không có record | NotFound trong scope đọc được |
-| Customer có, optional edge thiếu | Record có; `Value.isNull()==true` | Dữ liệu tùy chọn hợp lệ, theo DTO |
-| Customer có, property bắt buộc thiếu | Record có, field null | Data integrity/schema error |
-| Query sai Cypher, label/property typing sai | Driver/Neo4j exception | Sửa query/mapper, không retry vô hạn |
-| Neo4j không sẵn sàng/timeout | Transient/connection/timeout error | Retry có giới hạn nếu hợp lệ; không trả 404 |
-| Transaction bị retry | Callback có thể chạy nhiều lần | Tránh side effect ngoài DB và phụ thuộc state mutable |
-| Projection chưa nhận event | Record/link có thể chưa được tạo | Xác định freshness và nguồn quyết định |
+| `MATCH` Customer not found | Result has zero records | NotFound within readable scope |
+| Customer present, optional edge missing | Record present; `Value.isNull()==true` | Valid optional absence per DTO |
+| Customer present, mandatory property missing | Record present, field null | Data integrity / schema error |
+| Bad Cypher syntax or mistyped label/property | Driver/Neo4j exception | Fix query/mapper; do not retry infinitely |
+| Neo4j unavailable / timeout | Transient/connection/timeout error | Bounded retry if appropriate; never return 404 |
+| Transaction retried | Callback runs multiple times | Avoid external side effects and mutable state |
+| Projection has not received event yet | Record/link absent | Report freshness or consult authoritative source |
 
-Neo4j Graph/Driver error codes và các lớp exception tùy version, nên ứng dụng cần phân loại **theo mã/lớp lỗi có cấu trúc**, không dựa trên một đoạn message tiếng Anh của server để quyết định 404.
+Neo4j Graph/Driver error codes and exception hierarchies vary across versions, so classify **using structured error codes/classes** rather than parsing English server messages to decide 404.
 
-### 17.2. Nếu kết quả của MERGE chưa chắc chắn, làm gì?
+### 17.2. What If a MERGE Outcome Is Uncertain?
 
-Khi `MERGE` được gửi từ Java và server đã ghi nhưng response bị mất, callback/transaction có thể gặp lỗi hoặc retry. Dùng **constraint cho business identity, query pattern tường minh và operation ID** để tránh tạo dữ liệu hoặc side effects lặp:
+When Java sends `MERGE` and the server commits while the reply drops, the callback/transaction can fail or retry. Rely on **business-identity constraints, explicit patterns, and operation IDs** to avoid duplicating data or side effects:
 
 ~~~text
 Neo4j write committed
    |
-   +-- ACK mất -> Java thấy timeout
+   +-- ACK lost -> Java sees timeout
    |
-   +-- retry phải kiểm tra node/relationship
-       theo business key/operation ID, không tự
-       tạo UUID mới hay phát lại email vô điều kiện
+   +-- retry must inspect node/relationship
+       by business key/operation ID, never generating
+       a fresh UUID or resending emails blindly
 ~~~
 
-`MERGE` có thể giúp tránh tạo duplicate relationship theo pattern đã match trong trường hợp phù hợp, nhưng **không phải bảo đảm idempotency xuyên MongoDB, Redis và các side effects**. Cần thiết kế transaction boundary và unique constraints đúng.
+`MERGE` helps avoid duplicate relationships matching the pattern in normal cases, yet **does not guarantee idempotency across MongoDB, Redis, and external side effects**. Enforce proper transaction boundaries and unique constraints.
 
-### 17.3. Khi query có thể trả nhiều hàng, đừng dùng single tùy tiện
+### 17.3. Avoid Result.single() When Multiple Rows Can Return
 
-`Result.single()` thích hợp khi truy vấn **được thiết kế để chỉ có đúng một record**. Với query `MATCH Customer OPTIONAL MATCH Order`, Customer có thể có N Orders. Nếu gọi `single()` trong trường hợp N lớn hơn 1, driver có thể ném lỗi; nếu gọi `next()` rồi bỏ phần còn lại, API mất dữ liệu.
+`Result.single()` fits queries **designed to yield exactly one record**. With `MATCH Customer OPTIONAL MATCH Order`, a Customer may have N Orders. If N > 1, `single()` throws; calling `next()` and discarding the rest silently drops data.
 
-Chọn một trong các cách:
+Choose appropriately:
 
-- Trả `Result.list()` khi kết quả **đã được giới hạn nhỏ** và mapping trong transaction.
-- Duyệt Result/stream có lifecycle rõ với tập lớn có giới hạn.
-- `collect(...)` khi muốn một danh sách nhỏ với một record/Customer.
-- Phân trang/đọc theo keyset khi số Order lớn.
+- Return `Result.list()` when results **are tightly bounded** and mapped inside the transaction.
+- Stream `Result` within a clear lifecycle for larger bounded sets.
+- Use `collect(...)` when returning one small list per Customer record.
+- Use keyset pagination when Order counts are large.
 
-Đừng `LIMIT 1` chỉ để làm `single()` hết lỗi nếu nghiệp vụ yêu cầu phát hiện duplicate relationship hoặc trả đủ items.
+Never slap on `LIMIT 1` just to silence `single()` when business rules require detecting duplicate links or returning all items.
 
-## 18. Kiểm thử dữ liệu thiếu và quan hệ tùy chọn
+## 18. Testing Missing Data and Optional Relationships
 
-Kiểm thử ở tầng Java chỉ dùng mock `Result` có thể kiểm tra mapping, nhưng **không chứng minh** cách Neo4j thực thi `OPTIONAL MATCH`, `WHERE`/`WITH`, `EXISTS` và aggregation. Nên có **integration tests với Neo4j server thật**, trong database cô lập, với các fixtures có cả quan hệ, không quan hệ và dữ liệu bất thường.
+Java unit tests mocking `Result` verify mapping logic, yet **cannot verify** how Neo4j executes `OPTIONAL MATCH`, `WHERE`/`WITH`, `EXISTS`, and aggregations. Write **integration tests against a real Neo4j server** in an isolated database, with fixtures covering connected, disconnected, and corrupt data.
 
-### 18.1. Ma trận test theo hợp đồng
+### 18.1. Contract Test Matrix
 
-| Ca kiểm thử | Dữ liệu | Kết quả cần xác nhận |
+| Test Case | Fixture Data | Expected Outcome |
 | --- | --- | --- |
-| Customer gốc không tồn tại | `missing-999` | `MATCH` gốc trả **0 record**; API xử lý NotFound |
-| Customer tồn tại, không có Order | Bob | `OPTIONAL MATCH` trả **1 record**, `o=null`; DTO `orders=[]` |
-| Customer có hai Order | Alice | Hai record nếu không aggregate; list đúng 2 khi `collect` |
-| Một Order không có Address | O-102 | Order vẫn xuất hiện, `a=null` khi optional theo từng chặng |
-| Full optional pattern dài | Alice có Order có/không Address | Query dài chỉ trả những path khớp đủ; kiểm tra không nhầm với nhiều optional tách riêng |
-| Property Order thiếu | O-102 thiếu trackingCode | `o` có nhưng `o.trackingCode=null`, không bị coi là không có Order |
-| Relationship property thiếu | `PLACED` của O-102 không có channel | `r` có, `r.channel=null` |
-| Query `WHERE` gắn optional | Bob không có Order PAID | Bob vẫn có record null |
-| Query `WITH ... WHERE` | Bob và các Customer thiếu Order PAID | Row có `o=null` bị lọc |
-| Kiểm tra `IS NULL` | O-102/O-103 | Lấy đúng property thiếu, không dùng `= null` |
-| `EXISTS` có quan hệ | Alice/Chi | hasPaidOrder true |
-| `NOT EXISTS` không quan hệ | Bob | Chỉ Bob nếu không có Order của tenant |
-| `NOT EXISTS(PAID)` so với `EXISTS(NOT PAID)` | Alice có cả PAID và NEW | Hai kết quả khác nhau đúng logic |
-| `count(*)` so với `count(o)` | Bob | 1 so với 0 |
-| Hai optional mở hai tập | 2 Order × 3 Contact | Phát hiện 6 intermediate rows, tránh double count |
-| Relationship liên tenant | Edge từ shop-a tới Order shop-b | Truy vấn tenant không rò dữ liệu |
-| Trùng business key | Hai Customer cùng tenant/ID trong fixture hỏng | Constraint hoặc adapter phát hiện, không chọn ngẫu nhiên |
-| Hai SHIPS_TO | Một Order có hai Address | Không im lặng lấy `LIMIT 1` nếu invariant quy định duy nhất |
-| Neo4j connection timeout | Không truy vấn thành công | Không trả 404 hoặc danh sách rỗng giả |
-| Projection lag | Order gốc có trong MongoDB nhưng Neo4j chưa đồng bộ | API phân biệt nguồn có thẩm quyền và read model |
+| Root Customer absent | `missing-999` | Root `MATCH` yields **0 records**; API handles NotFound |
+| Customer exists, no Orders | Bob | `OPTIONAL MATCH` yields **1 record**, `o=null`; DTO `orders=[]` |
+| Customer with two Orders | Alice | Two rows if unaggregated; list of 2 with `collect` |
+| Order without Address | O-102 | Order still appears, `a=null` in staged optional matches |
+| Long single optional pattern | Alice with Orders with/without Address | Long pattern returns only full matches; distinct from staged |
+| Missing Order property | O-102 lacks `trackingCode` | `o` present with `o.trackingCode=null`, not treated as no Order |
+| Missing relationship property | O-102 `PLACED` lacks `channel` | `r` present with `r.channel=null` |
+| `WHERE` attached to optional | Bob lacks PAID Orders | Bob still appears with null Order |
+| `WITH ... WHERE` | Bob and Customers lacking PAID Orders | Rows with `o=null` dropped |
+| `IS NULL` check | O-102/O-103 | Finds missing properties without `= null` |
+| `EXISTS` relation present | Alice/Chi | `hasPaidOrder = true` |
+| `NOT EXISTS` relation absent | Bob | Returns Bob if he has no tenant Orders |
+| `NOT EXISTS(PAID)` vs. `EXISTS(NOT PAID)` | Alice has both PAID and NEW | Two logically distinct results |
+| `count(*)` vs. `count(o)` | Bob | `1` vs. `0` |
+| Two independent optionals | 2 Orders × 3 Contacts | Catches 6 intermediate rows, avoids double-counting |
+| Cross-tenant relationship | Edge from `shop-a` to `shop-b` Order | Tenant-scoped query leaks zero cross-tenant data |
+| Duplicate business key | Corrupt fixture with two Customers sharing key | Constraint or adapter catches it, never picks randomly |
+| Two `SHIPS_TO` edges | One Order with two Addresses | Never silenced via `LIMIT 1` if invariant requires one |
+| Neo4j connection timeout | Query fails to complete | Never turns into 404 or fake empty list |
+| Projection lag | Order exists in MongoDB, absent in Neo4j | API distinguishes authoritative source from read model |
 
-### 18.2. Một integration test về Bob và missing Customer
+### 18.2. Integration Test for Bob and Missing Customer
 
-Giả định fixture ở mục 1 đã được seed **đúng một lần** trong test database cô lập. Ví dụ với JUnit 5:
+Assuming the fixture from Section 1 is seeded **once** in an isolated test database. With JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1401,7 +1401,7 @@ import org.neo4j.driver.SessionConfig;
 import java.util.Map;
 
 class OptionalRelationshipIntegrationTest {
-    private final Driver driver; // Test fixture inject Driver đã cấu hình.
+    private final Driver driver; // Test fixture injects configured Driver.
 
     OptionalRelationshipIntegrationTest(Driver driver) {
         this.driver = driver;
@@ -1454,11 +1454,11 @@ class OptionalRelationshipIntegrationTest {
 }
 ~~~
 
-Đây là **mẫu assertions**, không phải cấu hình JUnit/Testcontainers hoàn chỉnh. Một test framework thực tế sẽ tạo/đóng Driver theo test lifecycle, seed dữ liệu trong database riêng và không có constructor injection tự động nếu chưa đăng ký JUnit extension thích hợp. Nếu bạn dùng Spring Boot hoặc Testcontainers, cấu hình phần khởi tạo tùy dự án nhưng semantics kiểm thử giữ nguyên.
+This shows **assertion structure**, not complete JUnit/Testcontainers wiring. A full test creates/closes `Driver` per test lifecycle, seeds an isolated database, and avoids constructor injection unless a JUnit extension supplies it. With Spring Boot or Testcontainers, configure lifecycle per your stack while keeping the assertion semantics identical.
 
-### 18.3. Kiểm thử tính duy nhất của quan hệ
+### 18.3. Testing Relationship Uniqueness
 
-Nếu một Order chỉ được phép có một Address:
+If an Order may have at most one Address:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1468,9 +1468,9 @@ OPTIONAL MATCH (o)-[:SHIPS_TO]->(a:Address)
 RETURN count(a) AS addressCount;
 ~~~
 
-Kỳ vọng theo rule: `0` khi chưa có Address, `1` khi đã có. `addressCount > 1` báo vi phạm invariant. Nhưng nếu query bắt đầu từ `Order` gốc không tồn tại mà không có grouping key, aggregate có thể trả một hàng số đếm `0` trên tập hàng rỗng tùy dạng truy vấn. **Đếm 0 không tự chứng minh Order tồn tại.** Khi phải phân biệt, query cần giữ `o.orderId` làm grouping key hoặc kiểm tra `MATCH` gốc trước.
+Expected per rule: `0` when absent, `1` when present, and `addressCount > 1` indicates an invariant violation. Note that if the root `Order` is missing and no grouping key is returned, pure aggregation can still return a single row with count `0` over an empty stream depending on query shape. **A count of 0 alone does not prove the Order exists.** Keep `o.orderId` as a grouping key or verify the root `MATCH` first.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1481,23 +1481,23 @@ RETURN o.orderId AS orderId,
        count(a) AS addressCount;
 ~~~
 
-Nếu Order gốc vắng, không có nhóm `o` và query không trả record; nếu Order có nhưng chưa có Address, trả `addressCount=0`. Đây là cách phân biệt rõ NotFound với empty optional relationship.
+If the root Order is absent, no `o` group exists and zero records return; if the Order exists without an Address, it returns `addressCount=0`. This cleanly separates NotFound from empty optional links.
 
-### 18.4. Những trường hợp cần fault testing
+### 18.4. Fault Testing Scenarios
 
-Trong staging:
+In staging:
 
-1. Tạo một query trả nhiều rows, dừng connection khi Java chưa consume hết `Result`; kiểm tra exception và resource cleanup.
-2. Thử transient error khiến managed transaction callback có thể chạy lại; bảo đảm callback không gửi email hoặc ghi side effect bên ngoài.
-3. Tạo projection lag có kiểm soát giữa MongoDB và Neo4j; xem API có nhầm missing relationship với missing Order nguồn hay không.
-4. Tạo cross-tenant edge trong fixture bất thường và xác nhận query không trả node thuộc tenant khác.
-5. Thử nhiều clients cùng `MERGE` cùng business key; quan sát constraint behavior, duplicate handling và kiểm tra graph sau cùng.
+1. Run a multi-row query and drop the connection mid-stream before Java finishes consuming `Result`; verify exception handling and cleanup.
+2. Inject a transient error triggering a managed transaction callback retry; verify no emails or external side effects fire twice.
+3. Simulate controlled projection lag between MongoDB and Neo4j; confirm the API does not mistake a missing edge for a missing source Order.
+4. Seed a cross-tenant edge in a fault fixture and verify tenant-scoped queries never return the foreign node.
+5. Race multiple clients running `MERGE` on the same business key; inspect constraint behavior, duplicates, and final graph state.
 
-Không dùng fault tests để xóa/sửa dữ liệu production; chỉ chạy trên môi trường test được cách ly và có quyền phù hợp.
+Never run destructive fault tests against production data; keep them strictly in isolated test environments with appropriate permissions.
 
-## 19. Bài tập thực hành: API Customer–Order–Address
+## 19. Hands-On Exercise: Customer–Order–Address API
 
-Thiết kế một Java service dùng Neo4j để cung cấp các endpoint:
+Design a Java service backed by Neo4j exposing:
 
 ~~~text
 GET /customers/{customerId}/orders
@@ -1506,7 +1506,7 @@ GET /customers?hasPaidOrder=false
 POST /customers/{customerId}/orders/{orderId}/link
 ~~~
 
-Mô hình:
+Model:
 
 ~~~text
 (Customer)-[:PLACED]->(Order)
@@ -1514,41 +1514,41 @@ Mô hình:
 (Customer)-[:HAS_CONTACT]->(Contact)
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo fixture chứa **Alice có 2 Order**, **Bob không có Order**, **Chi có 1 Order**, O-101 có Address, O-102 không có Address. Thêm một Order thiếu `trackingCode` và một relationship `PLACED` thiếu `channel`.
-2. Viết `MATCH` bắt buộc cho Customer, `OPTIONAL MATCH` cho `PLACED`. Ghi rõ số hàng với Alice, Bob và customer không tồn tại.
-3. Viết truy vấn lấy mỗi Order kèm Address mà **không làm rơi Order thiếu Address**; so sánh một optional pattern dài với hai optional patterns.
-4. Viết hai truy vấn lọc Order `PAID`: một đặt `WHERE` ngay sau `OPTIONAL MATCH`, một đặt sau `WITH`. Giải thích Customer nào biến mất.
-5. Dùng `IS NULL` và `IS NOT NULL` để tìm Order thiếu tracking code. Giải thích vì sao `o.trackingCode = null` không đúng.
-6. Trả API một DTO `CustomerOrders` với `orders=[]` cho Bob. Khác biệt với 404 khi Customer ID không có.
-7. Viết `EXISTS { MATCH ... WHERE ... }` cho `hasPaidOrder` và `NOT EXISTS` cho những Customer chưa từng có Order; kiểm tra khác nhau giữa “không có Order PAID” và “có Order không PAID”.
-8. Thử `count(*)`, `count(o)` và `collect(o.orderId)` cho Bob; giải thích `1, 0, []`.
-9. Thêm ba `HAS_CONTACT` cho Alice và chạy hai `OPTIONAL MATCH` độc lập; xác định số hàng trung gian và sửa bằng `WITH`/`DISTINCT` hoặc subqueries.
-10. Viết Java Driver adapter dùng `session.executeRead`, `Result.hasNext()`, `Record.get()` và `Value.isNull()`; giữ riêng NotFound, empty relations và missing properties.
-11. Cố ý tạo hai Address cho một Order để chứng minh `Result.single()` không phải giải pháp duy nhất về cardinality. Đề xuất write invariant thực sự.
-12. Thêm composite uniqueness constraints cho `tenantId/customerId`, `tenantId/orderId`; giải thích vì sao unique không đồng nghĩa mọi property bắt buộc hiện diện.
-13. Tạo một cross-tenant relationship trong test; viết query có tenant scoping ở cả anchor và node đích; chứng minh không rò Order khác tenant.
-14. Sử dụng `EXPLAIN` và `PROFILE` cho một query đọc; quan sát index seek, expand, intermediate rows và aggregate costs trước/sau tối ưu.
-15. Mô phỏng MongoDB đã có Order nguồn nhưng Neo4j read model chưa nhận event; thiết kế phản hồi API/freshness không đánh đồng projection lag với Order NotFound.
-16. Bổ sung unit tests và integration tests cho zero record, null-extended record, null property, duplicated relationships, transient errors và driver retry.
+1. Build a fixture with **Alice (2 Orders)**, **Bob (0 Orders)**, **Chi (1 Order)**, O-101 with Address, O-102 without Address. Omit `trackingCode` on one Order and `channel` on one `PLACED` edge.
+2. Write mandatory `MATCH` for Customer and `OPTIONAL MATCH` for `PLACED`. Record row counts for Alice, Bob, and a missing customer.
+3. Write a query fetching every Order with its Address **without dropping Orders missing an Address**; contrast one long optional pattern against two staged optional patterns.
+4. Write two queries filtering `PAID` Orders: one with `WHERE` right after `OPTIONAL MATCH`, one after `WITH`. Explain which Customers vanish.
+5. Use `IS NULL` and `IS NOT NULL` to find Orders lacking tracking codes. Explain why `o.trackingCode = null` is wrong.
+6. Return a `CustomerOrders` DTO with `orders=[]` for Bob, contrasting it with 404 when the Customer ID is missing.
+7. Write `EXISTS { MATCH ... WHERE ... }` for `hasPaidOrder` and `NOT EXISTS` for Customers with zero Orders; test the difference between "has no PAID Order" and "has a non-PAID Order".
+8. Test `count(*)`, `count(o)`, and `collect(o.orderId)` for Bob; explain `1, 0, []`.
+9. Add three `HAS_CONTACT` links for Alice and run two independent `OPTIONAL MATCH`es; identify row multiplication and fix it via `WITH`/`DISTINCT` or subqueries.
+10. Implement a Java Driver adapter using `session.executeRead`, `Result.hasNext()`, `Record.get()`, and `Value.isNull()`; keep NotFound, empty links, and missing properties distinct.
+11. Intentionally create two Addresses for one Order to show why `Result.single()` is not a complete cardinality solution. Propose a real write invariant.
+12. Add composite uniqueness constraints for `tenantId/customerId` and `tenantId/orderId`; explain why uniqueness does not enforce property existence on all nodes.
+13. Create a cross-tenant relationship in tests; write queries scoping both anchor and target nodes; prove foreign Orders do not leak.
+14. Run `EXPLAIN` and `PROFILE` on a read query; inspect index seeks, expansions, intermediate rows, and aggregation costs before and after tuning.
+15. Simulate MongoDB holding a newly created Order before Neo4j receives the event; design API responses/freshness so projection lag is not reported as Order NotFound.
+16. Add unit and integration tests for zero records, null-extended records, null properties, duplicate relationships, transient errors, and driver retries.
 
-Một lời giải tốt không chỉ cho ra một danh sách đúng khi dữ liệu đầy đủ, mà còn **giữ đúng node gốc khi thiếu cạnh**, phân biệt **missing node/edge/property**, không làm sai số lượng vì nhân hàng, không rò tenant, và không che lỗi Neo4j thành “không tìm thấy”.
+A strong solution does more than return right lists on complete data—it **preserves root nodes when edges are absent**, distinguishes **missing nodes/edges/properties**, avoids count inflation from row multiplication, prevents tenant leaks, and never masks Neo4j failures as "not found".
 
-## 20. Nguyên tắc ghi nhớ và tài liệu tham khảo
+## 20. Key Principles and References
 
-**`MATCH`** yêu cầu pattern bắt buộc: không khớp thì hàng bị loại. **`OPTIONAL MATCH`** giữ hàng đầu vào và gắn `null` cho phần pattern tùy chọn không khớp. Một đoạn path trong một `OPTIONAL MATCH` thường phải khớp **toàn bộ mẫu**; nếu nhiều chặng đều tùy chọn độc lập, tách chúng ra để giữ phần đã khớp.
+**`MATCH`** enforces mandatory patterns: unmatched rows are dropped. **`OPTIONAL MATCH`** keeps input rows and binds `null` to unmatched optional variables. A multi-hop pattern inside one `OPTIONAL MATCH` normally matches **all or nothing**; when stages are independently optional, split them to preserve partial matches.
 
-**`WHERE` gắn ngay với `OPTIONAL MATCH`** lọc các pattern được phép tìm, vẫn giữ hàng gốc khi không có match; **`WITH ... WHERE`** lọc hàng đã được tạo, có thể xóa hàng null. Trong logic ba giá trị, `null = null` không phải true; dùng `IS NULL`/`IS NOT NULL`, và dùng `EXISTS`/`NOT EXISTS` khi mục tiêu là kiểm tra sự tồn tại của một mẫu.
+**`WHERE` directly on `OPTIONAL MATCH`** filters candidate optional patterns while preserving unmatched root rows; **`WITH ... WHERE`** filters produced rows and can drop null-extended rows. Under three-valued logic, `null = null` is not true; use `IS NULL`/`IS NOT NULL`, and use `EXISTS`/`NOT EXISTS` when testing pattern existence.
 
-**`count(*)` đếm cả hàng null-extended, `count(o)` bỏ qua null**, `collect(null)` trở thành danh sách rỗng. Hai `OPTIONAL MATCH` độc lập trên các mối quan hệ một-nhiều có thể nhân hàng; cần cân nhắc `DISTINCT`, `WITH` và query plan.
+**`count(*)` counts null-extended rows while `count(o)` skips nulls**, and `collect(null)` returns an empty list. Two independent `OPTIONAL MATCH`es over one-to-many links multiply rows; apply `DISTINCT`, `WITH`, and plan inspection.
 
-Trong Java Neo4j Driver, **Result không có Record** khác với **Record có Value null**. Trả `Optional.empty()` khi đối tượng gốc thật sự không tìm thấy trong nguồn/scope cho phép, trả DTO với danh sách rỗng khi chỉ thiếu quan hệ, và báo lỗi khi database/mapper không hoạt động. Một projection Neo4j trễ so với MongoDB hay một transaction retry chưa chắc chắn không được biến thành NotFound.
+In the Neo4j Java Driver, **Result with 0 Records** differs from **a Record containing a null Value**. Return `Optional.empty()` when the root entity is truly absent in authorized scope, return DTOs with empty lists when only relationships are missing, and surface errors when the database or mapper fails. Never convert Neo4j projection lag behind MongoDB or uncertain transaction retries into NotFound.
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official Version-Verification References
 
 - [Neo4j Cypher Manual — OPTIONAL MATCH](https://neo4j.com/docs/cypher-manual/current/clauses/optional-match/).
-- [Neo4j Cypher Manual — WHERE và phạm vi predicate](https://neo4j.com/docs/cypher-manual/current/clauses/where/).
+- [Neo4j Cypher Manual — WHERE and predicate scoping](https://neo4j.com/docs/cypher-manual/current/clauses/where/).
 - [Neo4j Cypher Manual — Working with null](https://neo4j.com/docs/cypher-manual/current/values-and-types/working-with-null/).
 - [Neo4j Cypher Manual — EXISTS subqueries](https://neo4j.com/docs/cypher-manual/current/subqueries/existential/).
 - [Neo4j Cypher Manual — Aggregating functions](https://neo4j.com/docs/cypher-manual/current/functions/aggregating/).
@@ -1556,4 +1556,4 @@ Trong Java Neo4j Driver, **Result không có Record** khác với **Record có V
 - [Neo4j Java Driver Manual — Managed transactions](https://neo4j.com/docs/java-manual/current/transactions/).
 - [Neo4j Cypher Manual — Query tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/query-tuning/).
 
-**Kết luận:** Khi dữ liệu graph không đầy đủ, truy vấn đúng không phải truy vấn “không trả null”, mà là truy vấn trả **đúng ý nghĩa của sự hiện diện và vắng mặt**. Xác định đối tượng bắt buộc, đặt quan hệ tùy chọn và điều kiện lọc ở đúng chặng, rồi ánh xạ chính xác các trường hợp ấy sang kết quả Java và hợp đồng API.
+**Conclusion:** When graph data is incomplete, the right query is not one that "never returns null", but one that returns **the exact meaning of presence and absence**. Identify mandatory root entities, place optional relationships and filters in their proper stages, and map those distinctions faithfully into Java results and API contracts.

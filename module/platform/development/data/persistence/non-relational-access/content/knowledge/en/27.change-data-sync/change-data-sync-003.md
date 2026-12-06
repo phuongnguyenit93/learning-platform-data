@@ -1,108 +1,108 @@
-# Lưu con trỏ tiếp tục và xử lý gián đoạn kết nối
+# Persisting Resume Cursors and Handling Connection Interruptions
 
-## 1. Mở đầu: kết nối lại chưa đủ để không mất dữ liệu
+## 1. Introduction: Reconnecting Alone Is Not Enough to Prevent Data Loss
 
-Giả sử một dịch vụ Java đồng bộ thay đổi tài liệu từ MongoDB sang Redis, Cassandra hoặc Neo4j. Dịch vụ lắng nghe change stream, xử lý sự kiện rồi ghi một **con trỏ tiếp tục** (resume token/checkpoint) để có thể khởi động lại sau lỗi.
+Suppose a Java service synchronizes document changes from MongoDB to Redis, Cassandra, or Neo4j. The service listens to a change stream, processes events, and writes a **resume cursor** (resume token/checkpoint) so it can restart after failures.
 
-Một chuỗi sự kiện dễ gặp:
+A common failure sequence:
 
 ```text
-Nguồn MongoDB: event E100, E101, E102, E103...
+MongoDB source: events E100, E101, E102, E103...
 
-Worker nhận E101
-  -> lưu token E101
-  -> bắt đầu cập nhật kho đích
-  -> mất kết nối trước khi kho đích commit
+Worker receives E101
+  -> saves token E101
+  -> starts updating destination store
+  -> loses connection before destination commits
 
-Worker khởi động lại:
+Worker restarts:
   -> resumeAfter(E101)
-  -> nhận E102 trở đi
+  -> receives E102 onward
 
-E101 đã bị bỏ qua vĩnh viễn ở đích.
+E101 was permanently skipped at the destination.
 ```
 
-Lỗi không nằm ở việc “không biết kết nối lại”, mà ở **thời điểm checkpoint**. Để giữ dữ liệu, con trỏ phải đại diện cho **ranh giới xử lý đã hoàn tất một cách bền vững**, không đơn giản là bản ghi vừa đọc.
+The bug is not "not knowing how to reconnect", but **when the checkpoint is written**. To preserve data, the cursor must represent a **durably completed processing boundary**, not simply the record just read.
 
-Ngược lại, nếu ghi thành công rồi crash trước khi lưu checkpoint:
+Conversely, if the write succeeds and then the process crashes before saving the checkpoint:
 
 ```text
-Worker nhận E101
-  -> cập nhật đích thành công
-  -> crash trước khi lưu checkpoint
+Worker receives E101
+  -> updates destination successfully
+  -> crashes before saving checkpoint
 
-Khởi động lại từ E100:
-  -> E101 được phát lại
-  -> kho đích có thể nhận thao tác lần hai
+Restarts from E100:
+  -> E101 is replayed
+  -> destination store may receive the operation a second time
 ```
 
-Vì vậy thiết kế thực tế thường hướng tới **at-least-once delivery + idempotent processing**. Nếu muốn end-to-end exactly-once effect, phải chứng minh một giao thức giao dịch, deduplication hoặc source/sink atomic coordination cụ thể—không suy từ tên công nghệ “CDC” hay “resume token”.
+Therefore, practical designs usually target **at-least-once delivery + idempotent processing**. To claim end-to-end exactly-once effects, you must prove a concrete transaction protocol, deduplication, or source/sink atomic coordination—never infer it from buzzwords like "CDC" or "resume token".
 
-Bài **“Lưu con trỏ tiếp tục và xử lý gián đoạn kết nối”** thuộc chương **Thay đổi và đồng bộ** của dịch vụ học tập `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi module là cách Java truy cập các mô hình NoSQL document, key-value, wide-column và graph (MongoDB, Redis, Cassandra, Neo4j), cùng các vấn đề consistency, transaction, mở rộng và xử lý lỗi. Trong bài này, **độ bền checkpoint, phát lại, gap detection và vận hành khi disconnect** là trung tâm.
+The lesson **"Persisting Resume Cursors and Handling Connection Interruptions"** belongs to the **Change and Data Synchronization** chapter of the learning service `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module scope covers how Java accesses NoSQL document, key-value, wide-column, and graph models (MongoDB, Redis, Cassandra, Neo4j), along with consistency, transactions, scaling, and error handling. In this lesson, **checkpoint durability, replay, gap detection, and disconnect handling** are central.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt resume token, stream ID, partition offset, CDC change ID, cursor phân trang và bookmark nhân quả.
-2. Chọn nơi lưu checkpoint và ranh giới commit đúng cho từng workflow.
-3. Thiết kế at-least-once replay với operation ID, version guard và checkpoint bền.
-4. Phục hồi sau timeout, disconnect, leader election, consumer restart và hết hạn lịch sử nguồn.
-5. Sử dụng MongoDB change streams, Redis Streams consumer groups, Neo4j CDC và Cassandra CDC đúng đặc tính.
-6. Kết hợp snapshot ban đầu với dòng sự kiện thay đổi không tạo khoảng trống.
-7. Viết Java adapter có retry budget, lease/fencing, xử lý theo partition và observability.
-8. Kiểm thử lỗi ngay trước/sau commit, trước/sau checkpoint, nguồn đã xóa lịch sử và các trường hợp race.
+1. Distinguish resume tokens, stream IDs, partition offsets, CDC change IDs, pagination cursors, and causal bookmarks.
+2. Choose where to store checkpoints and the right commit boundaries for each workflow.
+3. Design at-least-once replay with operation IDs, version guards, and durable checkpoints.
+4. Recover from timeouts, disconnects, leader elections, consumer restarts, and source history expiration.
+5. Use MongoDB change streams, Redis Streams consumer groups, Neo4j CDC, and Cassandra CDC according to their characteristics.
+6. Combine an initial snapshot with a change stream without creating gaps.
+7. Write Java adapters with retry budgets, leases/fencing, per-partition processing, and observability.
+8. Test failures right before/after commit, before/after checkpoint, when the source has purged history, and race conditions.
 
-## 2. “Con trỏ tiếp tục” có nhiều hình thức, không thể hoán đổi
+## 2. "Resume Cursors" Come in Many Forms and Are Not Interchangeable
 
-Một con trỏ có thể biểu diễn vị trí trong một **dòng thay đổi**, trong một **truy vấn phân trang**, hoặc trạng thái nhân quả; chúng không cùng contract.
+A cursor can represent a position in a **change stream**, in a **paginated query**, or causal state; they do not share the same contract.
 
-| Hệ/cơ chế | Vị trí được lưu | Ý nghĩa chính | Không phải |
+| System / Mechanism | Stored Position | Primary Meaning | What It Is Not |
 | --- | --- | --- | --- |
-| MongoDB change streams | `BsonDocument` resume token | Tiếp tục event stream sau mốc được giữ | Timestamp tùy ý hay document `_id` |
-| Redis Streams `XREAD` | Entry ID `milliseconds-sequence` | Vị trí đọc entry của một stream | ACK đã xử lý |
-| Redis consumer groups | Group last-delivered ID + PEL | Phân phối và theo dõi entry chưa ACK | Durable sink commit |
-| Kafka Connect / Debezium | Offset do connector quản lý | Source-log snapshot/stream progress | Business exactly-once tự động |
-| Neo4j CDC | Change identifier dạng opaque string | Đọc changes sau một mốc của database | Neo4j causal bookmark |
-| Cassandra built-in CDC | CommitLog segment/position qua CDC consumer | Đọc mutation log khi được cấu hình | CQL paging state |
-| DynamoDB Streams | Per-shard sequence number + topology | Đọc tiếp records từ shard | Snapshot toàn bảng |
-| Database Query paging | Next page token, paging state | Tiếp tục duyệt kết quả query | CDC checkpoint |
-| Neo4j bookmark | Causal dependency giữa transactions | Read-after-write theo dependency | Event offset / page cursor |
+| MongoDB change streams | `BsonDocument` resume token | Resume event stream after a retained point | An arbitrary timestamp or document `_id` |
+| Redis Streams `XREAD` | Entry ID `milliseconds-sequence` | Read position of an entry in one stream | Processed ACK |
+| Redis consumer groups | Group last-delivered ID + PEL | Distributes and tracks unACKed entries | Durable sink commit |
+| Kafka Connect / Debezium | Connector-managed offset | Source-log snapshot/stream progress | Automatic business exactly-once |
+| Neo4j CDC | Change identifier as an opaque string | Read changes after a point in a database | Neo4j causal bookmark |
+| Cassandra built-in CDC | CommitLog segment/position via CDC consumer | Read mutation log when configured | CQL paging state |
+| DynamoDB Streams | Per-shard sequence number + topology | Continue reading records from a shard | Full-table snapshot |
+| Database Query paging | Next page token, paging state | Continue iterating query results | CDC checkpoint |
+| Neo4j bookmark | Causal dependency across transactions | Read-after-write by dependency | Event offset / page cursor |
 
-**Nguyên tắc:** token chỉ có nghĩa với **nguồn, phạm vi, query/options, phiên bản/protocol và lịch sử giữ lại** mà đã sinh nó. Không lấy token MongoDB của collection A để mở stream collection B, hoặc dùng Neo4j bookmark thay `db.cdc.query` change ID.
+**Rule:** a token is meaningful only for the **source, scope, query/options, version/protocol, and retained history** that produced it. Do not take a MongoDB token from collection A to open a stream on collection B, or pass a Neo4j bookmark to `db.cdc.query` as a change ID.
 
-### 2.1. Read cursor khác applied checkpoint
+### 2.1. Read Cursor Differs from Applied Checkpoint
 
-Một worker có thể có hai mốc:
+A worker may have two positions:
 
 ```text
-READ_POSITION    = event 105 vừa được nhận
-APPLIED_POSITION = event 102 đã ghi xong vào kho đích
+READ_POSITION    = event 105 just received
+APPLIED_POSITION = event 102 finished writing to destination store
 ```
 
-Chỉ `APPLIED_POSITION` mới đủ điều kiện làm checkpoint để resume **trên cơ sở không bỏ sót**. Khoảng cách giữa hai mốc là số công việc đang xử lý. Mỗi lần crash, các sự kiện từ mốc applied có thể phải chạy lại.
+Only `APPLIED_POSITION` qualifies as the checkpoint to resume **without missing events**. The gap between the two positions is in-flight work. On every crash, events from the applied mark onward may need to re-run.
 
-### 2.2. Durable không đồng nghĩa không thể sai
+### 2.2. Durable Does Not Mean Impossible to Get Wrong
 
-Một token lưu vào Redis/SQL/MongoDB thành công nhưng được **cập nhật quá sớm** vẫn gây mất dữ liệu. Correctness cần đồng thời:
+A token written durably to Redis/SQL/MongoDB can still cause data loss if **updated too early**. Correctness requires all of:
 
-- Chọn đúng vị trí token.
-- Chỉ advance sau effect đã bền.
-- Ghi token đủ bền và có ownership/ordering.
-- Biết replay có thể lặp.
-- Không tiếp tục khi lịch sử nguồn không còn.
+- Choosing the right token position.
+- Advancing only after the effect is durable.
+- Writing the token durably with ownership/ordering.
+- Knowing replay can repeat.
+- Not continuing when source history is gone.
 
-### 2.3. Các trạng thái cần phân biệt
+### 2.3. States That Must Be Distinguished
 
-- `RECEIVED`: event đã tới Java.
-- `PROCESSING`: tác vụ đang chạy.
-- `APPLIED`: sink xác nhận write bền theo contract.
-- `CHECKPOINTED`: trạng thái resume tiến tới event đã applied.
-- `ACKNOWLEDGED`: với nguồn có ACK riêng (Redis Streams/Kafka), nguồn nhận ACK theo protocol.
-- `UNKNOWN`: client mất kết quả quyết định của write/ACK.
-- `DEAD_LETTERED`: event không thể áp dụng theo policy; chỉ skip khi đã có quyết định bền rõ.
-- `GAP_DETECTED`: không còn đủ lịch sử để replay.
+- `RECEIVED`: event arrived in Java.
+- `PROCESSING`: work is running.
+- `APPLIED`: sink confirmed a durable write per contract.
+- `CHECKPOINTED`: resume state advanced to the applied event.
+- `ACKNOWLEDGED`: for sources with separate ACKs (Redis Streams/Kafka), the source received the protocol ACK.
+- `UNKNOWN`: client lost the decisive outcome of a write/ACK.
+- `DEAD_LETTERED`: event cannot be applied per policy; skip only after an explicit durable decision.
+- `GAP_DETECTED`: insufficient history remains to replay.
 
-Không tự đồng nhất `RECEIVED = APPLIED = ACKNOWLEDGED`.
+Never equate `RECEIVED = APPLIED = ACKNOWLEDGED`.
 
-## 3. Vòng đời một sự kiện được xử lý an toàn
+## 3. Lifecycle of a Safely Processed Event
 
 ```mermaid
 sequenceDiagram
@@ -120,78 +120,78 @@ sequenceDiagram
     Note over APP: E101 safe to replay or skip on restart
 ```
 
-Thứ tự trên là **baseline an toàn cho at-least-once**, không khẳng định tất cả các bước có một transaction chung. Nếu checkpoint store/sink/ACK là các hệ độc lập, bất kỳ ngắt kết nối nào giữa chúng cũng có thể gây replay—do đó sink phải idempotent.
+The order above is a **safe baseline for at-least-once**, not a claim that all steps share one transaction. When the checkpoint store/sink/ACK are independent systems, any disconnect between them can cause replay—hence the sink must be idempotent.
 
-### 3.1. Ma trận crash
+### 3.1. Crash Matrix
 
-| Điểm crash | Sink có effect? | Checkpoint có tiến? | Restart cần làm gì? |
+| Crash Point | Does Sink Have Effect? | Did Checkpoint Advance? | What Must Restart Do? |
 | --- | --- | --- | --- |
-| Trước khi nhận event | Không | Không | Đọc từ checkpoint cũ |
-| Sau nhận, trước write | Không | Không | Phát lại event |
-| Sau write gửi đi, chưa ACK | **Có thể** | Không | Đối soát/ghi idempotent |
-| Sau sink commit, trước checkpoint | Có | Không | Phát lại, dedup |
-| Sau checkpoint commit, trước source ACK | Có | Có | Source có thể redeliver pending; dedup rồi ACK |
-| Sau source ACK | Có | Có | Hoàn tất theo policy |
-| Checkpoint advance trước sink commit | Không chắc | Có | **Rủi ro mất dữ liệu** |
+| Before receiving event | No | No | Read from old checkpoint |
+| After receive, before write | No | No | Replay event |
+| After write sent, before ACK | **Possibly** | No | Reconcile/write idempotently |
+| After sink commit, before checkpoint | Yes | No | Replay, deduplicate |
+| After checkpoint commit, before source ACK | Yes | Yes | Source may redeliver pending; dedup then ACK |
+| After source ACK | Yes | Yes | Complete per policy |
+| Checkpoint advances before sink commit | Uncertain | Yes | **Data loss risk** |
 
-### 3.2. Tại sao checkpoint sớm là lỗi nghiêm trọng?
+### 3.2. Why Is Early Checkpointing a Critical Bug?
 
-Nếu lưu mốc `E101` rồi dùng `resumeAfter(E101)`, nguồn sẽ phát từ **sau E101**, trong khi sink có thể chưa có E101. Đây là **data loss**, không thể sửa bằng retry một event không còn được nguồn gửi lại theo mốc đã chọn.
+If you save position `E101` and then call `resumeAfter(E101)`, the source emits starting **after E101**, while the sink may not have E101. This is **data loss**, which cannot be fixed by retrying an event the source will no longer send from the chosen position.
 
-### 3.3. Checkpoint muộn là lỗi cần chấp nhận và xử lý
+### 3.3. Late Checkpointing Is an Acceptable Failure Mode to Handle
 
-Nếu sink đã commit E101 nhưng checkpoint vẫn E100, khi reconnect E101 có thể lặp. Với operation ID/revision guard, duplicate application có thể không tạo thêm business effect. Vì vậy **checkpoint muộn + idempotency** thường an toàn hơn **checkpoint sớm**.
+If the sink committed E101 while the checkpoint remained at E100, E101 can repeat on reconnect. With operation IDs/revision guards, duplicate application creates no additional business effect. Therefore, **late checkpoint + idempotency** is usually safer than **early checkpoint**.
 
-## 4. Delivery guarantee: at-most-once, at-least-once và exactly-once effect
+## 4. Delivery Guarantees: At-Most-Once, At-Least-Once, and Exactly-Once Effect
 
-| Mức | Quy tắc cơ bản | Rủi ro |
+| Level | Basic Rule | Risk |
 | --- | --- | --- |
-| **At-most-once** | Advance/ACK trước xử lý hoặc không replay | Có thể mất event khi crash |
-| **At-least-once** | Process bền trước checkpoint/ACK | Event có thể chạy lặp |
-| **Exactly-once processing effect** | Dedupe/giao dịch đảm bảo một business intent có hiệu lực đúng một lần | Cần phối hợp transaction, idempotency và retention |
+| **At-most-once** | Advance/ACK before processing or no replay | Can lose events on crash |
+| **At-least-once** | Durable processing before checkpoint/ACK | Events may execute repeatedly |
+| **Exactly-once processing effect** | Dedup/transactions ensure a business intent takes effect once | Requires coordinating transactions, idempotency, and retention |
 
-Một hệ có thể phát event **nhiều lần** nhưng cập nhật projection **một lần về mặt logic**. Đây là hiệu quả mong muốn trong nhiều CDC pipelines.
+A system can emit an event **multiple times** yet update a projection **once logically**. That is the desired outcome in many CDC pipelines.
 
-### 4.1. Exactly-once trong phạm vi nào?
+### 4.1. Exactly-Once Within What Scope?
 
-Phải nêu rõ:
+State clearly:
 
-- Exactly-once **ghi vào cùng database** nếu sink write + checkpoint dùng cùng transaction phù hợp?
-- Exactly-once **Kafka processing** trong phạm vi transaction/offset cụ thể?
-- Exactly-once **HTTP email gửi cho khách**? Khó hơn vì hệ mail không tham gia transaction.
-- Exactly-once **update Redis + Neo4j + MongoDB**? Không có một transaction chung mặc định.
+- Exactly-once **writing to the same database** if sink write + checkpoint use the right shared transaction?
+- Exactly-once **Kafka processing** within specific transaction/offset boundaries?
+- Exactly-once **sending an HTTP email to a customer**? Harder because the mail system does not join the transaction.
+- Exactly-once **updating Redis + Neo4j + MongoDB**? No default shared transaction exists.
 
-Không ghi một dòng “CDC bảo đảm exactly-once” khi chưa mô tả transaction boundary và các failure cases.
+Never write a blanket line "CDC guarantees exactly-once" without describing the transaction boundary and failure cases.
 
-### 4.2. Operation ID không thay source position
+### 4.2. Operation ID Does Not Replace Source Position
 
-`eventId` hoặc `sourceId + revision` là khóa phát hiện duplicate. `resumeToken` là vị trí trong stream. Cả hai cần được lưu theo vai trò riêng:
+`eventId` or `sourceId + revision` is the duplicate detection key. `resumeToken` is the stream position. Both must be stored in their separate roles:
 
 ```text
 resumeToken = "opaque-position-from-source"
 eventId     = "tenant-A:order-701:revision-42"
 ```
 
-Nếu chỉ lưu eventId, không có cách hợp lệ suy ra token chính xác để hỏi MongoDB change stream. Nếu chỉ lưu token, replay có thể ghi hai lần vì sink không có dedupe.
+If you store only `eventId`, there is no valid way to derive the exact token to ask a MongoDB change stream. If you store only the token, replay can write twice because the sink lacks dedup.
 
-## 5. Chọn nơi lưu checkpoint
+## 5. Choosing Where to Store Checkpoints
 
-Một checkpoint cần survive restart/pod deletion và đáp ứng reliability/latency đã chọn. Có thể lưu:
+A checkpoint must survive restarts/pod deletions and meet the chosen reliability/latency requirements. Storage options:
 
-| Vị trí | Khi phù hợp | Cần cẩn trọng |
+| Location | When Appropriate | Caution Needed |
 | --- | --- | --- |
-| Cùng database với projection sink | Có thể gói sink update + checkpoint trong một transaction | Source token có type khác, transaction size/contention |
-| RDBMS checkpoint table | Dễ làm CAS/lease/audit | Không atomic với một sink Mongo/Redis độc lập |
-| MongoDB checkpoint collection | BSON token lưu nguyên dạng, session transaction khả dụng | Cần đúng replica set/transaction semantics |
-| Redis durable keys/streams | Latency thấp, có expiry/streams | Persistence/eviction/replication policy, không mặc định bền như RDBMS |
-| Kafka Connect offset store | Phù hợp với Debezium/Kafka Connect | Không sửa offset tùy ý bỏ qua connector protocol |
-| Distributed KV/config store | Có lease/CAS nếu engine hỗ trợ | Tách biệt với sink, cần fencing |
-| File local pod | Chỉ cho demo/test | Pod replacement mất file, multi-instance không chia sẻ |
-| In-memory AtomicReference | Theo dõi trạng thái tạm trong worker | Không phải checkpoint bền |
+| Same database as projection sink | Can wrap sink update + checkpoint in one transaction | Source token has different type; transaction size/contention |
+| RDBMS checkpoint table | Easy CAS/leases/auditing | Not atomic with an independent Mongo/Redis sink |
+| MongoDB checkpoint collection | BSON tokens stored intact; session transactions available | Requires proper replica set/transaction semantics |
+| Redis durable keys/streams | Low latency; expiry/streams available | Persistence/eviction/replication policy; not durable like RDBMS by default |
+| Kafka Connect offset store | Suits Debezium/Kafka Connect | Do not arbitrarily edit offsets bypassing connector protocol |
+| Distributed KV/config store | Supports lease/CAS if engine provides it | Separate from sink; needs fencing |
+| Pod local file | Demo/test only | Pod replacement loses file; not shared across instances |
+| In-memory AtomicReference | Tracks transient worker state | Not a durable checkpoint |
 
-### 5.1. Checkpoint nên có bản ghi điều khiển đầy đủ
+### 5.1. Checkpoints Should Carry Complete Control Records
 
-Một ví dụ:
+Example:
 
 ```json
 {
@@ -211,44 +211,44 @@ Một ví dụ:
 }
 ```
 
-Ví dụ này là **định dạng nội bộ**, không phải token gửi ra client hay JSON chuẩn chung mọi kho. Với các hệ cung cấp token BSON/binary, cần serialization chính xác và không chỉnh sửa token.
+This example is an **internal format**, not a client-facing token or a universal cross-store JSON standard. For systems issuing BSON/binary tokens, exact serialization without altering the token is required.
 
-### 5.2. Những trường không nên thiếu
+### 5.2. Fields That Should Not Be Missing
 
 - **Source identity + scope**: cluster/database/collection/stream/group.
-- **Partition/shard identity**: nếu có nhiều nguồn độc lập.
-- **Opaque position**: không biến thành integer tùy tiện.
-- **Pipeline/filter/version fingerprint**: tránh resume với truy vấn thay nghĩa.
-- **Lease owner/fencing epoch**: tránh hai worker cùng advance.
-- **Checkpoint schema version**: để nâng cấp serialization.
-- **Audit timestamp/progress**: phục vụ lag metrics, không thay source order.
+- **Partition/shard identity**: if there are multiple independent sources.
+- **Opaque position**: never convert arbitrarily into an integer.
+- **Pipeline/filter/version fingerprint**: prevents resuming with a changed query meaning.
+- **Lease owner/fencing epoch**: prevents two workers from advancing together.
+- **Checkpoint schema version**: supports serialization upgrades.
+- **Audit timestamp/progress**: for lag metrics, not replacing source order.
 - **Status/recovery mode**: RUNNING, REPLAYING, GAP_DETECTED, REBUILDING.
 
-### 5.3. Dùng mã hóa/truy cập giới hạn khi cần
+### 5.3. Use Encryption/Restricted Access When Needed
 
-Resume tokens đôi khi chứa metadata cụ thể của source. Không đưa token thô vào public URL, log không được bảo vệ hoặc telemetry labels; giới hạn IAM/DB permissions cho checkpoint store. Nếu có multi-tenant worker, khóa checkpoint phải bao tenant/scope để không dùng mốc tenant A cho tenant B.
+Resume tokens sometimes contain source-specific metadata. Do not expose raw tokens in public URLs, unprotected logs, or telemetry labels; restrict IAM/DB permissions on the checkpoint store. With multi-tenant workers, checkpoint keys must include tenant/scope so tenant A's position is never used for tenant B.
 
-## 6. Checkpoint tăng theo thứ tự, không theo thời gian hoàn tất
+## 6. Checkpoints Advance by Order, Not Completion Time
 
-Một sai lầm khi xử lý concurrent:
+A mistake under concurrent processing:
 
 ```text
 Source order: E100, E101, E102
-Worker A xử lý E100 chậm
-Worker B xử lý E101 nhanh
-Worker C xử lý E102 nhanh
+Worker A processes E100 slowly
+Worker B processes E101 quickly
+Worker C processes E102 quickly
 
-Worker C lưu checkpoint E102
-Worker A crash trước khi sink commit E100
+Worker C saves checkpoint E102
+Worker A crashes before sink commits E100
 
-Restart sau E102 -> mất E100.
+Restart after E102 -> E100 lost.
 ```
 
-Nếu checkpoint biểu thị **mốc mọi event trước đó đã xử lý bền**, chỉ được advance một **contiguous prefix**.
+If a checkpoint denotes **a point through which all prior events are durably processed**, it may advance only across a **contiguous prefix**.
 
-### 6.1. Một thuật toán cơ bản
+### 6.1. A Basic Algorithm
 
-Giả sử source event sequence tăng và có thể so sánh trong **cùng partition**:
+Suppose source event sequences increase and are comparable within the **same partition**:
 
 ```text
 appliedThrough = 99
@@ -259,11 +259,11 @@ E100 finishes -> completeSet = {100,101}, checkpoint = 101
 E102 finishes -> completeSet = {102}, checkpoint = 102
 ```
 
-Nếu token là opaque không cho so sánh số học, consumer vẫn phải giữ **thứ tự giao nhận** nội bộ hoặc serialize per partition để checkpoint hợp lệ. Đừng parse MongoDB resume token để suy "E101 > E100" như offset.
+If tokens are opaque and do not permit arithmetic comparison, the consumer must still preserve internal **delivery order** or serialize per partition to checkpoint validly. Never parse a MongoDB resume token to deduce "E101 > E100" like an offset.
 
-### 6.2. Đơn giản hơn: xử lý tuần tự per source partition
+### 6.2. Simpler: Sequential Processing per Source Partition
 
-Một cách an toàn:
+A safe approach:
 
 ```java
 Flux<ChangeEvent> events = source.events();
@@ -274,11 +274,11 @@ return events.concatMap(event ->
 );
 ```
 
-Đây là **pseudocode Reactor**: `source`/`checkpoints`/`ChangeEvent` là interfaces ứng dụng. Nó bảo đảm thứ tự trong **một subscription**, không bảo đảm distributed ownership hoặc atomicity với sink. Khi cần throughput, partition theo khóa aggregate rồi xử lý song song **giữa các partitions**, giữ order trong từng partition.
+This is **Reactor pseudocode**: `source`/`checkpoints`/`ChangeEvent` are application interfaces. It preserves order within **one subscription**, not distributed ownership or sink atomicity. When throughput is needed, partition by aggregate key and process concurrently **across partitions**, preserving order within each partition.
 
-### 6.3. Không có thứ tự toàn cục thì cần vector offsets
+### 6.3. Without Global Order, Vector Offsets Are Required
 
-Một topic có 8 partitions cần trạng thái offset theo partition. Không gom thành một số `max(offset)` toàn cục. Event E100 ở partition 0 và E100 ở partition 7 không phải cùng vị trí.
+A topic with 8 partitions needs per-partition offset state. Do not collapse them into one global `max(offset)`. Event E100 on partition 0 and E100 on partition 7 are not the same position.
 
 ```json
 {
@@ -290,11 +290,11 @@ Một topic có 8 partitions cần trạng thái offset theo partition. Không g
 }
 ```
 
-Checkpoint thực tế phải giữ đúng type/format của hệ nguồn, không dùng các chuỗi minh họa trên để gọi SDK.
+Actual checkpoints must preserve the source system's exact types/formats; do not pass illustrative strings like those above into SDK calls.
 
-## 7. Atomic sink write và checkpoint: có thể giảm cửa sổ lỗi ở đâu?
+## 7. Atomic Sink Write and Checkpoint: Where Can the Failure Window Shrink?
 
-Nếu sink update và checkpoint nằm trong **cùng database transaction**, có thể ghi chung:
+If the sink update and checkpoint live in the **same database transaction**, they can be written together:
 
 ```text
 BEGIN transaction
@@ -303,38 +303,38 @@ BEGIN transaction
 COMMIT
 ```
 
-Khi commit thành công, hai effect có thể cùng bền theo isolation/transaction guarantee của database. Nếu commit response mất, client vẫn có thể cần **reconcile**. Đặt transaction còn phải tuân thủ giới hạn kích thước, lifetime và topology.
+When commit succeeds, both effects become durable together per the database's isolation/transaction guarantees. If the commit response is lost, the client may still need to **reconcile**. Transactions must also obey size, lifetime, and topology limits.
 
-### 7.1. Nếu sink và checkpoint là hai kho khác nhau
+### 7.1. If Sink and Checkpoint Are Two Different Stores
 
-Ví dụ sink Neo4j còn checkpoint MongoDB:
+For example, Neo4j sink and MongoDB checkpoint:
 
 ```text
 Neo4j commit succeeds
 MongoDB checkpoint write fails
 ```
 
-Không có atomic transaction chung mặc định. Phải chấp nhận replay và dùng `eventId`/source revision để không ghi lặp sai nghiệp vụ.
+There is no default shared atomic transaction. You must accept replay and use `eventId`/source revision to avoid erroneous duplicate business writes.
 
-### 7.2. Checkpoint transaction không thay ACK của nguồn
+### 7.2. A Checkpoint Transaction Does Not Replace Source ACK
 
-Ngay cả khi sink+checkpoint atomic, Redis Streams vẫn cần `XACK` hoặc broker offset commit riêng. ACK thất bại có thể làm message được redeliver. Đó là trạng thái **bình thường của at-least-once**, không phải cơ sở bỏ idempotency.
+Even if sink+checkpoint is atomic, Redis Streams still requires a separate `XACK` or broker offset commit. ACK failure can cause message redelivery. That is **normal behavior under at-least-once**, not a reason to drop idempotency.
 
-### 7.3. Không dùng distributed lock để thay idempotency
+### 7.3. Do Not Use a Distributed Lock to Replace Idempotency
 
-Lease/lock giúp tránh hai workers cùng xử lý một partition, nhưng:
+Leases/locks help prevent two workers from processing one partition simultaneously, yet:
 
-- Pod có thể bị pause, mất lease rồi tiếp tục ghi.
-- Network partitions có thể khiến owner cũ tưởng mình vẫn là owner.
-- Sink write đã gửi trước khi lock expire có thể commit sau worker mới.
+- A pod can pause, lose its lease, and continue writing.
+- Network partitions can leave an old owner believing it still holds ownership.
+- A sink write sent before lock expiry can commit after a new worker takes over.
 
-Cần **fencing epochs và revision guards** ở nơi quyết định effect/checkpoint, hoặc thiết kế processor chịu replay an toàn.
+You need **fencing epochs and revision guards** where effects/checkpoints are decided, or a processor designed to handle replay safely.
 
-## 8. Snapshot ban đầu + CDC: bootstrap không được có khoảng trống
+## 8. Initial Snapshot + CDC: Bootstrapping Without Gaps
 
-Một bảng hiện có 5 triệu tài liệu. Nếu chỉ bắt đầu từ change stream mới, projection thiếu dữ liệu lịch sử. Nếu chỉ scan bảng, những writes xảy ra trong 3 giờ backfill có thể bị bỏ sót.
+An existing table has 5 million documents. Starting only from a new change stream leaves the projection missing historical data. Scanning the table alone can miss writes occurring during the 3-hour backfill.
 
-Một kế hoạch:
+A plan:
 
 ```mermaid
 flowchart TD
@@ -347,13 +347,13 @@ flowchart TD
     G --> H["Continuous CDC from committed checkpoint"]
 ```
 
-### 8.1. Hai cách thường gặp
+### 8.1. Two Common Approaches
 
-**Snapshot nhất quán + CDC boundary**: dùng cơ chế source có thể gắn snapshot với một log position, đọc snapshot rồi replay mọi change sau boundary.
+**Consistent snapshot + CDC boundary**: use a source mechanism that ties a snapshot to a log position, read the snapshot, then replay all changes after the boundary.
 
-**Capture-first + quét/reconcile**: mở và duy trì lưu changes trước khi quét, dùng source revision/guard để chống event cũ ghi đè event mới, rồi replay và kiểm định; nếu không có snapshot mạnh, phải xác định giới hạn/đối soát rõ.
+**Capture-first + scan/reconcile**: open and durably persist changes before scanning, use source revisions/guards to stop old events from overwriting newer ones, then replay and verify; without a strong snapshot, state limits/reconciliation explicitly.
 
-### 8.2. Không mở change stream sau khi scan xong
+### 8.2. Do Not Open the Change Stream After Scanning Finishes
 
 ```text
 T0 scan begins
@@ -364,34 +364,34 @@ T4 CDC stream starts at now
 => A update between T1-T4 can be lost
 ```
 
-Cần snapshot-log boundary có bằng chứng hoặc capture changes trước/đồng thời với scan; không đơn giản lưu `Instant.now()` trước scan rồi giả định mọi nguồn đều có cursor theo timestamp đó.
+You need a provable snapshot-log boundary or capture changes before/concurrently with scanning; do not simply save `Instant.now()` before scanning and assume every source accepts a cursor at that timestamp.
 
-### 8.3. Không lấy số lượng bản ghi làm bằng chứng hoàn chỉnh
+### 8.3. Do Not Use Record Count as Proof of Completeness
 
-Backfill 5 triệu documents, target có 5 triệu items không chứng minh:
+Backfilling 5 million documents and seeing 5 million items in the target does not prove:
 
-- Đủ source IDs/revisions.
-- Không có tombstones/deleted docs còn sống.
-- Không có duplicate điểm.
-- Đã bắt kịp source watermark.
-- ACL/tenant metadata cập nhật.
-- Model/index/schema version khớp.
+- All source IDs/revisions match.
+- No tombstones/deleted docs remain alive.
+- No duplicate entries exist.
+- Source watermark has been caught up.
+- ACL/tenant metadata is current.
+- Model/index/schema versions match.
 
-Cần đối chiếu theo ID/revision, source offsets và domain invariants.
+Reconcile by ID/revision, source offsets, and domain invariants.
 
-## 9. Khi token hết hạn: lịch sử nguồn có thể không còn
+## 9. When Tokens Expire: Source History May No Longer Exist
 
-Resume tokens không phải “vé quay lại bất cứ lúc nào”. Một số nguồn chỉ giữ lịch sử hữu hạn:
+Resume tokens are not "tickets to rewind anytime". Sources retain finite history:
 
-- MongoDB cần oplog còn đủ history để tìm event/time tương ứng.
-- Redis Streams có thể bị trim/xóa entries; group còn PEL nhưng payload đã không còn.
-- Cassandra built-in CDC cần raw commitlog segments được collector xử lý trước khi vượt storage/retention policy.
-- Neo4j CDC cần transaction logs chứa change ID.
-- DynamoDB Streams có thời hạn lưu records hữu hạn.
+- MongoDB needs the oplog to still hold sufficient history to locate the corresponding event/time.
+- Redis Streams entries can be trimmed/deleted; the group may keep PEL entries whose payloads are gone.
+- Cassandra built-in CDC requires raw commitlog segments to be collected before exceeding storage/retention policies.
+- Neo4j CDC needs transaction logs containing the change ID.
+- DynamoDB Streams retains records for a finite period.
 
-Một lỗi dạng `ResumeTokenExpired` hoặc “cannot find log entry” không nên được xử lý bằng cách **đọc từ hiện tại** rồi báo success: việc đó có thể bỏ qua toàn bộ những sự kiện trong khoảng mất.
+An error like `ResumeTokenExpired` or "cannot find log entry" must not be handled by **reading from now** and reporting success: that skips all events across the lost window.
 
-### 9.1. Quy trình khi phát hiện gap
+### 9.1. Procedure When a Gap Is Detected
 
 ```text
 1. Stop advancing checkpoint
@@ -404,9 +404,9 @@ Một lỗi dạng `ResumeTokenExpired` hoặc “cannot find log entry” khôn
 8. Cut over only after quality/coverage/watermark gates
 ```
 
-### 9.2. Giữ lịch sử nhiều hơn thời gian phục hồi dự kiến
+### 9.2. Retain More History Than Expected Recovery Time
 
-Một ngân sách retention nên lớn hơn:
+A retention budget should exceed:
 
 ```text
 worst expected downtime
@@ -416,9 +416,9 @@ worst expected downtime
 + safety margin
 ```
 
-Dù vậy, retention dài không tạo snapshot tự động và có chi phí lưu trữ. Theo dõi **lag theo thời gian còn trước khi log bị loại**, không chỉ lag theo số events.
+Even so, long retention does not create automatic snapshots and carries storage costs. Monitor **time lag remaining before log eviction**, not just event-count lag.
 
-## 10. Sơ đồ trạng thái kết nối và phục hồi
+## 10. Connection and Recovery State Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -443,39 +443,39 @@ stateDiagram-v2
     STOPPED --> [*]
 ```
 
-### 10.1. Retry chỉ nên diễn ra khi có căn cứ
+### 10.1. Retry Only When Justified
 
-- Kết nối bị reset, leader election, timeout đọc: có thể reconnect theo capability driver.
-- Cấu hình sai/authentication failure: thường không retry vô hạn; sửa credentials/quyền.
-- Invalid token/scope: không thử lại với cùng token vô hạn.
-- History trimmed: cần rebuild, không lặp `resumeAfter` mãi.
-- Validation/schema incompatibility: tạm dừng/quarantine, không bỏ event.
-- Sink write timeout: có thể UNKNOWN, đối soát khi retry.
+- Connection reset, leader election, read timeout: reconnect per driver capability.
+- Misconfiguration/authentication failure: usually do not retry indefinitely; fix credentials/permissions.
+- Invalid token/scope: do not retry with the same token forever.
+- History trimmed: rebuild needed; do not loop `resumeAfter` endlessly.
+- Validation/schema incompatibility: pause/quarantine; do not drop events.
+- Sink write timeout: outcome may be UNKNOWN; reconcile on retry.
 
-### 10.2. Không ngủ vô hạn trong một loop
+### 10.2. Do Not Sleep Forever in a Loop
 
-Chọn retry policy có:
+Choose a retry policy with:
 
-- Max attempts hoặc max elapsed budget.
-- Exponential backoff và jitter.
-- Per-request connect/read/write timeout.
+- Max attempts or max elapsed budget.
+- Exponential backoff and jitter.
+- Per-request connect/read/write timeouts.
 - Shutdown cancellation.
-- Circuit breaker hoặc admission control để tránh retry storm.
-- Metrics và operator alert khi budget hết.
+- Circuit breakers or admission control to avoid retry storms.
+- Metrics and operator alerts when budget is exhausted.
 
-Nếu nguồn trở lại sau khoảng downtime vượt retention, chỉ retry liên tục khiến lịch sử càng dễ hết hạn.
+If the source comes back after downtime exceeding retention, endlessly retrying only makes history even more likely to expire.
 
-## 11. Hai lớp tự phục hồi: driver retry và application replay
+## 11. Two Recovery Layers: Driver Retry and Application Replay
 
-Một MongoDB driver có thể tự resume một số change stream errors. Kafka Connect/Debezium cũng có offset handling. Nếu application thêm `retryWhen` bên ngoài, phải xác định **ai sở hữu reconnect** và **mốc checkpoint nào** là authoritative.
+A MongoDB driver can automatically resume certain change stream errors. Kafka Connect/Debezium also has offset handling. If the application wraps an outer `retryWhen`, specify **who owns reconnect** and **which checkpoint** is authoritative.
 
-### 11.1. Driver-level resume không thay app checkpoint
+### 11.1. Driver-Level Resume Does Not Replace App Checkpoints
 
-Driver có thể nhớ token trong một cursor/session sống và xử lý failover ngắn. Nhưng khi JVM/pod chết, **state in-memory biến mất**. Application vẫn cần checkpoint durable hoặc connector offset store đáng tin.
+The driver can remember a token inside a live cursor/session and survive brief failovers. However, when the JVM/pod dies, **in-memory state vanishes**. The application still needs a durable checkpoint or reliable connector offset store.
 
-### 11.2. Application-level resubscribe có thể chạy lại side effect
+### 11.2. Application-Level Resubscribe Can Re-Run Side Effects
 
-Nếu Reactor `Flux` được tạo từ cold change stream publisher:
+If a Reactor `Flux` is built from a cold change stream publisher:
 
 ```java
 Flux<ChangeEvent> stream = createChangeStream();
@@ -483,28 +483,28 @@ Flux<ChangeEvent> stream = createChangeStream();
 stream.retryWhen(retryPolicy);
 ```
 
-Retry có thể mở một subscription mới. Nếu checkpoint bị lưu sớm hoặc pipeline có duplicate side effect trước error, hệ có thể mất/nhân events. Nên **tách source subscription, idempotent apply và commit checkpoint**; khi reconnect, đọc checkpoint bền, không dựa vào operator retry tự động để biết “đã xử lý tới đâu”.
+Retry can open a new subscription. If checkpoints were saved early or the pipeline has duplicate side effects before the error, the system can lose/multiply events. **Separate source subscription, idempotent apply, and checkpoint commit**; on reconnect, load the durable checkpoint rather than relying on an automatic retry operator to remember "how far we processed".
 
-### 11.3. Chặn concurrent reconnect sessions
+### 11.3. Block Concurrent Reconnect Sessions
 
-Một retry timer cũ và một supervisor mới có thể cùng mở consumer trên một partition sau network flap. Lease/fencing cùng ownership, cancellation và deadline giúp tránh multiple owners; sink revision/idempotency vẫn là tầng bảo vệ cuối.
+An old retry timer and a new supervisor can both open consumers on one partition after a network flap. Leases/fencing with ownership, cancellation, and deadlines help avoid multiple owners; sink revisions/idempotency remain the last line of defense.
 
-## 12. Lưu con trỏ phải kèm bảo vệ theo owner và generation
+## 12. Saving Cursors Must Include Owner and Generation Protection
 
-Một worker có lease epoch 5, worker mới có epoch 6. Nếu worker cũ tỉnh lại và ghi checkpoint cao hơn mà chưa xử lý đủ, có thể làm mất event.
+Worker A holds lease epoch 5; a new worker holds epoch 6. If the old worker wakes up and writes a higher checkpoint without having processed everything, events can be lost.
 
 ```text
 Worker A: epoch=5, lastApplied=E101
 A paused; lease expires
 
-Worker B: epoch=6, replay E102 safely
+Worker B: epoch=6, replays E102 safely
 B writes checkpoint E102
 
 A wakes and attempts checkpoint E110
   -> must be rejected due to stale epoch
 ```
 
-### 12.1. CAS checkpoint
+### 12.1. CAS Checkpoint
 
 Pseudocode:
 
@@ -517,21 +517,21 @@ WHERE consumer_id = :id
   AND position = :expectedPreviousPosition
 ```
 
-Ngoài owner epoch, cần đảm bảo position advance hợp lệ theo **source order**, không so sánh opaque tokens tùy ý. Nếu nguồn không cho so sánh mốc bằng phép toán, sử dụng expected-position equality + serialized worker progress.
+Beyond owner epoch, ensure position advancement follows **source order** without comparing opaque tokens arbitrarily. If the source does not support numeric position comparison, use expected-position equality + serialized worker progress.
 
-### 12.2. Lease expiry không hủy lệnh đã gửi
+### 12.2. Lease Expiry Does Not Cancel Already-Sent Commands
 
-Worker A có thể gửi sink write trước khi mất lease, rồi response về sau B đã thay nó. Nếu sink không có epoch/revision guard hoặc stable event ID, side effect của A có thể làm hỏng state. Checkpoint CAS bảo vệ **checkpoint**, nhưng không tự bảo vệ **sink**.
+Worker A might send a sink write before losing its lease, with the response returning after B replaces it. Without an epoch/revision guard or stable event ID at the sink, A's side effect can corrupt state. Checkpoint CAS protects the **checkpoint**, not automatically the **sink**.
 
-### 12.3. Multi-tenant checkpoint isolation
+### 12.3. Multi-Tenant Checkpoint Isolation
 
-Khóa consumer/partition nên bao source dataset, tenant/scope cần thiết và pipeline version khi đổi semantics. Không để worker tenant B vô tình lấy checkpoint của tenant A, hoặc reusing token từ filter cũ sau khi mở rộng phạm vi watch.
+The consumer/partition key should include source dataset, required tenant/scope, and pipeline version when semantics change. Do not let a tenant B worker accidentally pick up tenant A's checkpoint, or reuse a token from an old filter after widening watch scope.
 
-## 13. MongoDB change streams: lưu đúng BSON resume token
+## 13. MongoDB Change Streams: Store BSON Resume Tokens Intact
 
-MongoDB change streams cho phép ứng dụng Java theo dõi các cập nhật của collection, database hoặc deployment khi cấu hình replica set/sharded cluster đáp ứng yêu cầu. Mỗi change event mang **resume token** ở `_id` của event; Java Driver cung cấp `ChangeStreamDocument.getResumeToken()`.
+MongoDB change streams let Java applications watch updates on a collection, database, or deployment when replica set/sharded cluster requirements are met. Each change event carries a **resume token** in the event's `_id`; the Java Driver exposes `ChangeStreamDocument.getResumeToken()`.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -545,17 +545,17 @@ Ví dụ rút gọn:
 }
 ```
 
-Đây là JSON minh họa, không phải bản EJSON đầy đủ. Token thực tế có thể có các trường BSON khác; **không** suy ra token từ `documentKey._id`, `updatedAt` hoặc giải mã `_data` thành timestamp tùy ý.
+This is illustrative JSON, not full EJSON. Actual tokens can carry other BSON fields; **never** derive tokens from `documentKey._id`, `updatedAt`, or decoding `_data` into an arbitrary timestamp.
 
-### 13.1. Event token và high-watermark
+### 13.1. Event Tokens and High-Watermarks
 
-MongoDB có **event resume token** và **post-batch resume token** có thể đại diện một mốc tiến độ khi không có event mới. Một consumer có thể checkpoint high-watermark nếu driver/server hỗ trợ, nhưng chỉ khi **mọi event đứng trước mốc đó đã được áp dụng bền**. Không lấy high-watermark mới khi còn event cũ in-flight rồi coi hoàn tất.
+MongoDB has **event resume tokens** and **post-batch resume tokens** that can represent progress when no new events match. A consumer can checkpoint a high-watermark if supported by driver/server, but only when **every event before that point has been durably applied**. Never grab a newer high-watermark while older events are still in-flight and treat them as complete.
 
-### 13.2. Token phụ thuộc phạm vi watch và options
+### 13.2. Tokens Depend on Watch Scope and Options
 
-MongoDB khuyến cáo giữ nguyên scope, pipeline và options của change stream khi resume. Nếu đổi filter, `fullDocument` hoặc source deployment mà vẫn dùng token cũ, có thể gây lỗi hoặc thay đổi tập sự kiện. Lưu `pipelineFingerprint` cùng checkpoint và có protocol rebuild khi thay đổi contract.
+MongoDB recommends keeping the change stream's scope, pipeline, and options consistent when resuming. Changing filters, `fullDocument`, or source deployment while reusing an old token can cause errors or alter the event set. Store `pipelineFingerprint` alongside the checkpoint and enforce a rebuild protocol when the contract changes.
 
-### 13.3. BSON round-trip
+### 13.3. BSON Round-Trip
 
 ```java
 import org.bson.BsonDocument;
@@ -567,11 +567,11 @@ BsonDocument decoded = BsonDocument.parse(encoded);
 org.junit.jupiter.api.Assertions.assertEquals(token, decoded);
 ```
 
-`event` là `ChangeStreamDocument` trong ví dụ kiểm thử. Nên lưu BSON/EJSON đầy đủ (và định dạng/version) hoặc lưu BSON subdocument trong checkpoint collection; không chỉ tách chuỗi `_data` rồi vứt các fields khác.
+`event` is a `ChangeStreamDocument` in this test example. Persist full BSON/EJSON (with format/version) or store a BSON subdocument in the checkpoint collection; do not extract only `_data` and discard other fields.
 
-## 14. MongoDB Java Sync Driver: đọc, ghi đích, checkpoint
+## 14. MongoDB Java Sync Driver: Read, Write Destination, Checkpoint
 
-Ví dụ Java Sync Driver theo hướng **xử lý tuần tự**:
+Java Sync Driver example using **sequential processing**:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -613,7 +613,7 @@ public final class MongoConsumer {
                 var event = cursor.tryNext();
 
                 if (event == null) {
-                    // Một lần poll idle, không phải hết lịch sử.
+                    // An idle poll, not the end of history.
                     continue;
                 }
 
@@ -632,54 +632,54 @@ public final class MongoConsumer {
 }
 ```
 
-`MongoCheckpointStore`, `ProjectionSink` và `StopSignal` là interfaces của project. Ví dụ chưa bao gồm retry supervisor, multi-worker lease/fencing, kiểm tra token validity, timeout và runbook xử lý gap.
+`MongoCheckpointStore`, `ProjectionSink`, and `StopSignal` are project interfaces. The example omits retry supervisors, multi-worker lease/fencing, token validity checks, timeouts, and gap-handling runbooks.
 
-### 14.1. `tryNext()==null` không có nghĩa luồng đã hoàn tất
+### 14.1. `tryNext()==null` Does Not Mean the Stream Has Finished
 
-Một change stream có thể không có event mới trong lần kiểm tra này nhưng tiếp tục phát ở tương lai. Đừng đánh dấu `COMPLETED` hoặc xóa checkpoint khi query tạm yên lặng.
+A change stream may have no new events in the current poll yet continue emitting in the future. Do not mark `COMPLETED` or delete the checkpoint when the query goes temporarily quiet.
 
-### 14.2. Đừng ghi token trước sink commit
+### 14.2. Do Not Write the Token Before Sink Commit
 
 ```java
-// Sai: khi sink fail, event đã bị skip sau resumeAfter.
+// Wrong: if sink fails, the event is skipped after resumeAfter.
 checkpoints.saveToken(consumerId, event.getResumeToken());
 sink.applyIdempotently(event);
 ```
 
-Đúng thứ tự: sink xác nhận bền, rồi checkpoint. Crash ở giữa sẽ làm replay, do đó sink phải dedupe.
+Correct order: sink confirms durability, then checkpoint. A crash in between causes replay, so the sink must deduplicate.
 
-### 14.3. Không tự tạo resume token từ đồng hồ Java
+### 14.3. Do Not Forge Resume Tokens from the Java Clock
 
-Một high-watermark resume token là token do server phát theo protocol. Không tự dùng `Instant.now()` hoặc tự tính mốc từ `clusterTime` nếu không có một giao thức bootstrap/retention được chứng minh.
+A high-watermark resume token is a protocol token issued by the server. Never use `Instant.now()` or compute positions from `clusterTime` without a proven bootstrap/retention protocol.
 
-## 15. MongoDB: `resumeAfter`, `startAfter` và `startAtOperationTime`
+## 15. MongoDB: `resumeAfter`, `startAfter`, and `startAtOperationTime`
 
-| Cách | Ý nghĩa | Dùng khi nào |
+| Option | Meaning | When to Use |
 | --- | --- | --- |
-| `resumeAfter(token)` | Tiếp tục sau event với token | Reconnect thông thường |
-| `startAfter(token)` | Khởi tạo stream mới sau event, kể cả sau invalidate | Khi xử lý `invalidate` phù hợp |
-| `startAtOperationTime(ts)` | Bắt đầu từ timestamp máy chủ đã định | Bootstrap có lịch sử còn giữ |
-| Không có tham số | Bắt đầu theo default của watch | Chỉ khi không cần events lịch sử |
+| `resumeAfter(token)` | Continue after the event with this token | Normal reconnects |
+| `startAfter(token)` | Start a new stream after the event, including after invalidate | When handling `invalidate` appropriately |
+| `startAtOperationTime(ts)` | Start from the specified server timestamp | Bootstrapping while history is retained |
+| No parameter | Start per watch default | Only when historical events are unneeded |
 
-Ba lựa chọn không sử dụng cùng lúc trên một change stream.
+These three options cannot be combined simultaneously on one change stream.
 
-### 15.1. Invalidate và collection lifecycle
+### 15.1. Invalidate and Collection Lifecycle
 
-Nếu collection bị drop/rename, stream có thể phát `invalidate`. Không dùng `resumeAfter` sau token của invalidate event; MongoDB cung cấp `startAfter` để tạo stream mới sau đó. Tuy nhiên việc tiếp tục notification không **tự rebuild projection** từ collection mới: phải xác minh namespace, collection identity, source schema và quyền.
+If a collection is dropped/renamed, the stream may emit `invalidate`. Do not pass an invalidate event's token to `resumeAfter`; MongoDB provides `startAfter` to open a new stream afterward. However, resuming notifications does **not automatically rebuild the projection** from the new collection: verify namespace, collection identity, source schema, and permissions.
 
-### 15.2. Oplog history phải còn
+### 15.2. Oplog History Must Remain
 
-Token lưu đúng vẫn không giúp nếu MongoDB đã trim oplog history tương ứng. Không đổi sang `startAtOperationTime(now)` để che khoảng mất; đánh dấu `GAP_DETECTED`, chạy snapshot+CDC hoặc reconciliation có bằng chứng.
+A validly stored token still fails if MongoDB has trimmed the corresponding oplog history. Never switch to `startAtOperationTime(now)` to hide the lost window; mark `GAP_DETECTED` and run a provable snapshot+CDC or reconciliation.
 
-### 15.3. `fullDocument(UPDATE_LOOKUP)` không phải post-image lịch sử tuyệt đối
+### 15.3. `fullDocument(UPDATE_LOOKUP)` Is Not an Absolute Historical Post-Image
 
-Lookup có thể lấy phiên bản document **mới hơn** so với update event đang xử lý. Với pipeline cần mọi state transition, dùng source revision/guard và pre/post-image policy theo khả năng server; đừng coi mỗi `fullDocument` là ảnh chụp chính xác tại thời điểm event.
+Lookup can fetch a document version **newer** than the update event being processed. For pipelines needing every state transition, use source revisions/guards and pre/post-image policies per server capability; do not assume every `fullDocument` is an exact snapshot at the moment of the event.
 
-### 15.4. Driver tự resume không thay checkpoint bền
+### 15.4. Driver Auto-Resume Does Not Replace Durable Checkpoints
 
-Java Driver có thể tự resume một số transient change stream errors trong process, nhưng khi JVM/pod chết thì state in-memory biến mất. Checkpoint repository vẫn bắt buộc nếu cần replay sau restart.
+The Java Driver can automatically resume some transient change stream errors in-process, yet when the JVM/pod dies, in-memory state is lost. A checkpoint repository remains mandatory if replay across restarts is needed.
 
-## 16. MongoDB Reactive Streams với Reactor: `concatMap`
+## 16. MongoDB Reactive Streams with Reactor: `concatMap`
 
 ```java
 import com.mongodb.reactivestreams.client.MongoCollection;
@@ -718,67 +718,67 @@ public Mono<Void> consume(
 }
 ```
 
-`AsyncSink` và `AsyncCheckpointStore` trả `Mono<Void>`; đây là skeleton composition. Change stream dài hạn thường không `onComplete` tự nhiên; worker phải có shutdown/cancel/reconnect supervisor.
+`AsyncSink` and `AsyncCheckpointStore` return `Mono<Void>`; this is a composition skeleton. Long-lived change streams do not naturally `onComplete`; workers need a shutdown/cancel/reconnect supervisor.
 
-### 16.1. Vì sao `concatMap`?
+### 16.1. Why `concatMap`?
 
-Nó giữ thứ tự xử lý và checkpoint trong một subscription. `flatMap` không giới hạn có thể ghi checkpoint của event E105 trước khi E103 hoàn tất. Khi cần xử lý song song, phải quản lý **contiguous completed prefix** và phân vùng event, không chỉ chọn offset lớn nhất.
+It preserves processing and checkpoint order within one subscription. Unbounded `flatMap` can write checkpoint E105 before E103 completes. When parallel processing is needed, manage a **contiguous completed prefix** and partition events rather than just picking the largest offset.
 
-### 16.2. Reload checkpoint khi reconnect
+### 16.2. Reload Checkpoint on Reconnect
 
-Một `Flux` được tạo từ token E100 rồi `retryWhen` có thể retry bằng token **E100** dù đã checkpoint E150. Supervisor nên load checkpoint bền sau mỗi disconnect rồi tạo **một publisher mới**, và dừng/rebuild khi token invalid hoặc lịch sử đã hết.
+A `Flux` created from token E100 and wrapped with `retryWhen` can retry using token **E100** even after checkpointing E150. The supervisor should load the durable checkpoint after each disconnect and create **a new publisher**, stopping/rebuilding when the token is invalid or history is exhausted.
 
-## 17. MongoDB restore, schema changes và poison events
+## 17. MongoDB Restores, Schema Changes, and Poison Events
 
-Khi database được restore, collection bị thay thế, watch pipeline đổi hoặc source incarnation khác, một token cũ có thể không còn hợp lệ. Phải xác minh token/scope, giữ checkpoint để điều tra, và chọn bootstrap lại khi cần.
+When a database is restored, a collection is replaced, a watch pipeline changes, or source incarnation differs, an old token may no longer be valid. Verify token/scope, preserve the checkpoint for investigation, and re-bootstrap when needed.
 
-Một event có schema mới hoặc codec lỗi có thể khiến worker liên tục fail ở cùng token. Không tự “skip event và tiến checkpoint” nếu chưa có chính sách xử lý poison event:
+An event with a new schema or codec error can cause the worker to fail repeatedly at the same token. Do not blindly "skip the event and advance the checkpoint" without a poison event policy:
 
-1. Quarantine raw event/metadata an toàn.
-2. Ghi nguyên nhân và evidence durable.
-3. Quyết định retry sau sửa code/schema, hoặc skip được phê duyệt.
-4. Chỉ tiến checkpoint sau quyết định và business reconciliation.
+1. Safely quarantine the raw event/metadata.
+2. Durably record the cause and evidence.
+3. Decide to retry after a code/schema fix, or execute an approved skip.
+4. Advance the checkpoint only after the decision and business reconciliation.
 
-Nếu chỉ `onErrorResume(e -> Mono.empty())` cho mọi lỗi codec, pipeline có thể mất events mà monitoring không phát hiện.
+Using `onErrorResume(e -> Mono.empty())` across all codec errors can silently drop events without monitoring noticing.
 
-## 18. Redis Streams: ID, group offset và Pending Entries List
+## 18. Redis Streams: IDs, Group Offsets, and Pending Entries List
 
-Trong Redis Streams consumer groups, cần phân biệt:
+In Redis Streams consumer groups, distinguish:
 
-- **Stream entry ID** `milliseconds-sequence` do `XADD` sinh ra.
-- **Group last-delivered ID** do Redis quản lý.
-- **PEL (Pending Entries List)** chứa entry đã giao nhưng chưa `XACK`.
-- **Consumer owner** đang phụ trách entry.
-- **Sink ledger** ghi business event nào đã apply.
-- **`XAUTOCLAIM` cursor** là mốc quét PEL, không phải source checkpoint.
+- **Stream entry ID** `milliseconds-sequence` generated by `XADD`.
+- **Group last-delivered ID** managed by Redis.
+- **PEL (Pending Entries List)** holding delivered entries not yet `XACK`ed.
+- **Consumer owner** currently assigned the entry.
+- **Sink ledger** recording which business events were applied.
+- **`XAUTOCLAIM` cursor** is a PEL scan cursor, not a source checkpoint.
 
-### 18.1. Group bắt đầu từ đâu?
+### 18.1. Where Does a Group Start?
 
 ```redis
 XGROUP CREATE orders-events orders-projector $ MKSTREAM
 ```
 
-`$` bắt đầu từ stream tail hiện tại, không tự xử lý những entries cũ. Nếu muốn duyệt lịch sử còn giữ:
+`$` starts from the current stream tail and does not automatically process older entries. To traverse retained history:
 
 ```redis
 XGROUP CREATE orders-events orders-projector 0-0 MKSTREAM
 ```
 
-Nếu xây projection mới, chọn start boundary bằng snapshot+stream protocol thay vì mặc định `$` và bỏ dữ liệu cũ.
+When building a new projection, pick the start boundary via a snapshot+stream protocol rather than defaulting to `$` and skipping existing data.
 
-### 18.2. `XREADGROUP ... >` không lấy pending cũ
+### 18.2. `XREADGROUP ... >` Does Not Fetch Old Pending Entries
 
 ```redis
 XREADGROUP GROUP orders-projector consumer-A COUNT 10 BLOCK 2000 STREAMS orders-events >
 ```
 
-`>` thường lấy những entries **chưa từng được giao** cho group; không tự lấy pending của pod đã chết. Với Redis versions mới có tùy chọn claim khác, phải kiểm tra capability.
+`>` normally fetches entries **never yet delivered** to the group; it does not automatically pick up pending entries from a dead pod. In newer Redis versions offering other claim options, check capabilities.
 
-### 18.3. Pending ≠ processed
+### 18.3. Pending ≠ Processed
 
-Một entry trong PEL có thể chưa được sink áp dụng, hoặc đã áp dụng nhưng ACK mất. `XACK` phải dựa trên durable sink success, không chỉ dựa trên event đã được delivered.
+An entry in the PEL might not have been applied to the sink yet, or it might have been applied while the ACK was lost. `XACK` must be based on durable sink success, not merely event delivery.
 
-## 19. Redis Streams: ACK sau sink commit
+## 19. Redis Streams: ACK After Sink Commit
 
 ```mermaid
 sequenceDiagram
@@ -796,13 +796,13 @@ sequenceDiagram
 XACK orders-events orders-projector 1795953600000-0
 ```
 
-`XACK` xóa ID khỏi **PEL**, không xóa entry khỏi Redis Stream. Trim/`XDEL` là thao tác khác và có thể làm payload biến mất trước khi consumer xử lý.
+`XACK` removes the ID from the **PEL**, not from the Redis Stream. Trimming/`XDEL` is a separate operation and can remove payloads before consumers process them.
 
-### 19.1. Crash sau sink commit, trước ACK
+### 19.1. Crash After Sink Commit, Before ACK
 
-Event có thể được reclaim và xử lý lại. Sink idempotency theo event ID/revision giúp không tạo double-effect; sau khi xác minh ALREADY_APPLIED, consumer mới có thể ACK.
+The event can be reclaimed and reprocessed. Sink idempotency by event ID/revision prevents double effects; only after verifying `ALREADY_APPLIED` may the consumer `XACK`.
 
-### 19.2. ACK trước sink commit gây data loss
+### 19.2. ACK Before Sink Commit Causes Data Loss
 
 ```text
 XREADGROUP E101
@@ -810,44 +810,44 @@ XACK E101
 sink.apply(E101) -> failure
 ```
 
-PEL không còn E101. Nếu không có một durable log/ledger khác, không thể đơn giản recover entry. `NOACK` chỉ nên dùng khi nghiệp vụ chấp nhận occasional loss.
+The PEL no longer holds E101. Without another durable log/ledger, the entry cannot easily be recovered. `NOACK` should only be used when business rules tolerate occasional loss.
 
-### 19.3. XACK trả 0 cần kiểm tra
+### 19.3. `XACK` Returning 0 Needs Inspection
 
-XACK có thể trả 0 khi ID không nằm trong PEL, ví dụ đã ACK hoặc không tồn tại. Không map mọi trường hợp thành lỗi kết nối rồi retry business mutation mù; tra group/sink state.
+`XACK` can return 0 when the ID is not in the PEL—for instance, already ACKed or nonexistent. Do not map every case to a connection error and blindly retry the business mutation; inspect group/sink state.
 
-## 20. Redis pending recovery: `XPENDING` và `XAUTOCLAIM`
+## 20. Redis Pending Recovery: `XPENDING` and `XAUTOCLAIM`
 
-Một consumer đọc pending entries của **chính nó** bằng ID `0`:
+A consumer reads **its own** pending entries using ID `0`:
 
 ```redis
 XREADGROUP GROUP orders-projector consumer-A STREAMS orders-events 0
 ```
 
-Nếu pod mới consumer-B thay consumer-A đã chết, dùng claim/reclaim:
+If a new pod `consumer-B` replaces dead `consumer-A`, use claim/reclaim:
 
 ```redis
 XPENDING orders-events orders-projector
 XAUTOCLAIM orders-events orders-projector consumer-B 60000 0-0 COUNT 100
 ```
 
-`XAUTOCLAIM` (Redis 6.2+) chọn entries pending đủ idle, chuyển ownership và trả cursor để quét tiếp. Cursor trả `0-0` nghĩa là kết thúc **lượt quét**, không chứng minh không còn pending mới đủ điều kiện ở lần sau.
+`XAUTOCLAIM` (Redis 6.2+) selects pending entries idle long enough, transfers ownership, and returns a cursor to keep scanning. Returning cursor `0-0` means the **scan pass** ended, not that no eligible pending items remain next time.
 
-### 20.1. Claim sớm gây concurrent processing
+### 20.1. Early Claiming Causes Concurrent Processing
 
-Nếu A đang xử lý E101 lâu nhưng B claim sau min-idle-time quá ngắn, A/B có thể cùng apply E101. Min-idle và lease settings giảm trùng, nhưng **không thay sink idempotency**.
+If A is taking a long time on E101 and B claims after too short a min-idle-time, A and B can apply E101 concurrently. Min-idle and lease settings reduce overlap, yet **they do not replace sink idempotency**.
 
-### 20.2. Trim/DEL entries trong PEL
+### 20.2. Trim/DEL Entries in the PEL
 
-Nếu Redis Stream bị trim, một PEL entry có thể không còn payload. Redis versions hỗ trợ cleanup các IDs thiếu khi reclaim; **không suy rằng cleanup PEL = business event đã xử lý**. Phải quan sát missing history và reconcile với source/ledger có thẩm quyền.
+If the Redis Stream is trimmed, a PEL entry may lack its payload. Redis versions support cleaning up missing IDs during reclaim; **do not equate PEL cleanup with "business event processed"**. Observe missing history and reconcile against the authoritative source/ledger.
 
-### 20.3. Redis versions có recovery syntax khác nhau
+### 20.3. Redis Versions Differ in Recovery Syntax
 
-Tính năng `XREADGROUP CLAIM`/`XNACK` được bổ sung ở các dòng Redis mới. Không copy cú pháp mới cho Redis 6/7; pin version và kiểm tra API.
+Features like `XREADGROUP CLAIM`/`XNACK` were added in newer Redis releases. Do not copy newer syntax for Redis 6/7; pin versions and verify APIs.
 
-## 21. Java Spring Data Redis: read, apply, ACK
+## 21. Java Spring Data Redis: Read, Apply, ACK
 
-Một worker dùng Spring Data Redis blocking template (không chạy trên event-loop):
+A worker using the Spring Data Redis blocking template (do not run on an event loop):
 
 ```java
 import java.time.Duration;
@@ -896,25 +896,25 @@ public final class RedisGroupConsumer {
 }
 ```
 
-`ReadOffset.lastConsumed()` và group có mapping theo Spring Data Redis/Redis protocol; kiểm chứng đúng phiên bản dependency. Code chưa có pending recovery, grace shutdown, lease, error mapping hay retries. Nếu dùng Spring ReactiveRedisTemplate, không bridge blocking code trực tiếp lên Netty event loop.
+`ReadOffset.lastConsumed()` and groups map per Spring Data Redis/Redis protocol; verify against the exact dependency version. This code omits pending recovery, graceful shutdown, leases, error mapping, and retries. If using `ReactiveRedisTemplate`, do not bridge blocking code directly onto the Netty event loop.
 
-### 21.1. Startup và kiểm tra pending
+### 21.1. Startup and Checking Pending Entries
 
-- Query PEL để biết backlog.
-- Claim entries thuộc consumer cũ sau idle threshold.
+- Query the PEL to inspect the backlog.
+- Claim entries from old consumers past the idle threshold.
 - Apply idempotently + ACK.
-- Tiếp tục đọc entries mới.
-- Lặp pending recovery định kỳ, không chỉ một lần lúc startup.
+- Resume reading new entries.
+- Repeat pending recovery periodically, not only once at startup.
 
-### 21.2. Giữ stream history phù hợp
+### 21.2. Maintain Adequate Stream History
 
-Nếu `XTRIM` xóa E101 khi PEL chưa được áp dụng, recovery không tạo lại payload đã mất. Retention, persistence/replication và max memory policy phải phù hợp recovery budget.
+If `XTRIM` deletes E101 while still pending in the PEL, recovery cannot recreate the lost payload. Retention, persistence/replication, and maxmemory policies must match your recovery budget.
 
-## 22. Cassandra CDC: checkpoint thuộc commitlog collector, không phải CQL paging
+## 22. Cassandra CDC: Checkpoints Belong to the Commitlog Collector, Not CQL Paging
 
-Apache Cassandra built-in Change Data Capture hoạt động qua **commitlog segments** và khu vực `cdc_raw` trong cấu hình được hỗ trợ. Không có một API CQL chung kiểu `WATCH table RESUME AFTER token` như MongoDB.
+Apache Cassandra's built-in Change Data Capture operates via **commitlog segments** and the `cdc_raw` area in supported configurations. There is no universal CQL API like `WATCH table RESUME AFTER token` as in MongoDB.
 
-Một collector phải biết:
+A collector must track:
 
 ```text
 source cluster/node identity
@@ -927,48 +927,48 @@ applied sink checkpoint
 lease owner/fencing epoch
 ```
 
-Định dạng vị trí thực phụ thuộc collector/connector, không phải một số offset global trên toàn cluster.
+The actual position format depends on the collector/connector, rather than a cluster-wide global offset integer.
 
-### 22.1. Mỗi node có lịch sử thấp tầng của chính nó
+### 22.1. Each Node Has Its Own Low-Level History
 
-Cassandra có nhiều nodes/replicas; một logical mutation có thể xuất hiện trên nhiều commitlogs tùy replication/connector. Không lấy thứ tự file segment của node A để suy thứ tự mutation toàn cluster, và không tin source CDC tự dedupe theo business event ID.
+Cassandra has multiple nodes/replicas; one logical mutation can appear across multiple commitlogs depending on replication/connector. Do not take node A's segment file order as cluster-wide mutation order, and do not assume source CDC automatically deduplicates by business event ID.
 
-### 22.2. Khi dọn `cdc_raw`?
+### 22.2. When to Clean Up `cdc_raw`?
 
-Nếu collector xóa segment sau khi **đọc** nhưng trước khi sink commit, crash có thể làm mất replay. Nếu không dọn, CDC disk quota tăng; Cassandra có thể **từ chối writes đối với CDC-enabled tables** khi không còn capacity theo cấu hình.
+If the collector deletes a segment after **reading** it yet before the sink commits, a crash can lose replay. If left uncleaned, CDC disk quota fills up; Cassandra can **reject writes to CDC-enabled tables** once capacity runs out per config.
 
-Một runbook phải có cả:
+A runbook must include:
 
-- Giới hạn dung lượng và cảnh báo CDC directory.
-- Retention/backlog budget so với tốc độ consumer.
-- Durable collector checkpoint và sink ACK.
-- Quy trình xóa segment an toàn.
-- Phục hồi khi segment thiếu/damaged.
-- Test schema change và tombstones.
+- Size limits and alerts on the CDC directory.
+- Retention/backlog budget relative to consumer speed.
+- Durable collector checkpoints and sink ACKs.
+- Safe segment deletion procedures.
+- Recovery when segments are missing/damaged.
+- Schema change and tombstone testing.
 
-### 22.3. CQL paging state không phải CDC cursor
+### 22.3. CQL Paging State Is Not a CDC Cursor
 
-`AsyncResultSet.fetchNextPage()` hoặc `PagingState` là vị trí trong một query result, không đại diện log mutation. Nó không bảo đảm snapshot từ đầu tới cuối khi nguồn có concurrent writes, và không có chức năng resume CDC event history.
+`AsyncResultSet.fetchNextPage()` or `PagingState` is a position within a single query result, not a mutation log. It does not guarantee a consistent end-to-end snapshot under concurrent writes, nor can it resume CDC event history.
 
-### 22.4. Connector riêng có contract riêng
+### 22.4. Dedicated Connectors Have Their Own Contracts
 
-Nếu dùng một collector kiểu DataStax CDC, Debezium hoặc tự đẩy commitlogs vào Kafka, **offset store của connector** trở thành tầng đáng tin tương ứng. Không tự dựng token bằng timestamp Java và ghi đè offset do connector quản lý.
+If using a collector such as DataStax CDC, Debezium, or shipping commitlogs to Kafka, the **connector's offset store** becomes the corresponding source of truth for progress. Do not fabricate timestamp-based tokens in Java and overwrite connector-managed offsets.
 
-## 23. Neo4j CDC: change ID khác transaction bookmark
+## 23. Neo4j CDC: Change IDs Differ from Transaction Bookmarks
 
-Neo4j CDC cung cấp procedures trên các edition/deployment/version được hỗ trợ, trả **opaque change identifiers**. Change ID gắn với một database cụ thể.
+Neo4j CDC provides procedures on supported editions/deployments/versions returning **opaque change identifiers**. A change ID is tied to a specific database.
 
 ```cypher
 CALL db.cdc.earliest()
 ```
 
-Lấy earliest change ID còn khả dụng.
+Retrieves the earliest available change ID.
 
 ```cypher
 CALL db.cdc.current()
 ```
 
-Lấy current change ID theo semantics của procedure.
+Retrieves the current change ID per procedure semantics.
 
 ```cypher
 CALL db.cdc.query($from)
@@ -977,9 +977,9 @@ RETURN id, txId, seq, metadata, event
 LIMIT $limit
 ```
 
-`db.cdc.query` trả changes **sau** `from`. Khi sink applied một event, lưu `id` được trả về; không tự parse thành timestamp/transaction counter để tính ID tiếp.
+`db.cdc.query` returns changes **after** `from`. Once the sink applies an event, persist the returned `id`; do not parse it into timestamps/transaction counters to compute the next ID.
 
-### 23.1. Java query và lưu ID
+### 23.1. Java Query and Saving the ID
 
 ```java
 try (var session = driver.session(
@@ -1007,51 +1007,51 @@ try (var session = driver.session(
 }
 ```
 
-Code minh họa, chưa có polling, retry supervisor, stream initialization, lease/fencing, batching. Nếu `lastCommittedId` là null, chọn boundary theo `db.cdc.earliest/current` hoặc snapshot+CDC protocol; không tự truyền null rồi coi đã lấy đủ lịch sử.
+Illustrative code; omits polling, retry supervisor, stream initialization, leases/fencing, and batching. If `lastCommittedId` is null, pick the boundary via `db.cdc.earliest/current` or a snapshot+CDC protocol; do not blindly pass null and assume full history was read.
 
-### 23.2. Retention và backup restore
+### 23.2. Retention and Backup Restores
 
-Khi transaction logs chứa change ID đã bị dọn, CDC có thể báo `ScanFailure`/`InvalidIdentifier`. Change ID từ database A không dùng cho B; restore backup có thể thay incarnation. Không reset sang `db.cdc.current()` để “khởi động lại nhanh” rồi bỏ qua changes.
+When transaction logs containing a change ID have been pruned, CDC can raise `ScanFailure`/`InvalidIdentifier`. Change IDs from database A do not work on B; backup restores can change incarnation. Do not reset to `db.cdc.current()` to "restart quickly" and skip changes.
 
-### 23.3. Bookmark ≠ change ID
+### 23.3. Bookmark ≠ Change ID
 
-Neo4j bookmark giúp giữ causal consistency giữa transactions. CDC change ID định vị event stream. Dùng bookmark làm tham số `from` của `db.cdc.query` là sai.
+Neo4j bookmarks preserve causal consistency across transactions. CDC change IDs locate positions in the event stream. Passing a bookmark as `$from` to `db.cdc.query` is wrong.
 
-### 23.4. CDC không clone metadata nguyên dạng
+### 23.4. CDC Does Not Clone Metadata Verbatim
 
-CDC phù hợp đồng bộ sự kiện nodes/relationships, không tái tạo toàn bộ database metadata/internal IDs trong mọi trường hợp. Nếu cần exact copy, backup/cluster/restore có contract khác.
+CDC is suitable for syncing node/relationship events, not reproducing all database metadata/internal IDs in every scenario. When an exact copy is needed, backup/cluster/restore has a different contract.
 
-## 24. DynamoDB Streams: per-shard checkpoint, iterator ngắn hạn
+## 24. DynamoDB Streams: Per-Shard Checkpoints, Short-Lived Iterators
 
-DynamoDB Streams bổ sung ví dụ managed CDC. Consumer phải:
+DynamoDB Streams provides another managed CDC example. Consumers must:
 
-1. Khám phá shards theo stream ARN.
-2. Lấy shard iterator ở vị trí phù hợp.
-3. `GetRecords` để nhận batch.
-4. Áp dụng sink/ledger bền.
-5. Lưu **sequence number đã applied** theo shard.
-6. Theo dõi closed/child shards và tiếp tục đọc.
-7. Xử lý iterator expiry bằng cách lấy iterator mới.
+1. Discover shards via the stream ARN.
+2. Obtain a shard iterator at the right position.
+3. Call `GetRecords` to receive a batch.
+4. Apply durably to the sink/ledger.
+5. Save the **applied sequence number** per shard.
+6. Track closed/child shards and continue reading.
+7. Handle iterator expiry by requesting a fresh iterator.
 
-### 24.1. Shard iterator không phải durable checkpoint
+### 24.1. A Shard Iterator Is Not a Durable Checkpoint
 
-Shard iterator có thời hạn. Không lưu iterator làm resume token qua downtime dài; lưu stream identity, shard ID, last successfully applied sequence number. Khi hồi phục, tạo iterator mới tại `AFTER_SEQUENCE_NUMBER` hoặc chiến lược equivalent theo contract, không tự tạo sequence number từ timestamp.
+Shard iterators expire. Do not persist an iterator as a resume token across long downtimes; save stream identity, shard ID, and last successfully applied sequence number. On recovery, obtain a new iterator at `AFTER_SEQUENCE_NUMBER` or equivalent per contract; never fabricate sequence numbers from timestamps.
 
-### 24.2. Retention chỉ 24 giờ
+### 24.2. Retention Is Only 24 Hours
 
-DynamoDB Streams giữ events trong khoảng **24 giờ**; records cũ hơn có thể bị trim. Nếu worker mất kết nối dài hơn cửa sổ, cần rebuild/reconcile từ bảng nguồn hoặc một log bền khác—không thể replay history đã mất chỉ vì vẫn có checkpoint.
+DynamoDB Streams retains events for roughly **24 hours**; older records can be trimmed. If a worker disconnects longer than this window, rebuild/reconcile from the source table or another durable log—retained checkpoints cannot replay pruned history.
 
-### 24.3. Không có offset global cho mọi shards
+### 24.3. No Global Offset Across All Shards
 
-Shards có sequence order riêng, có thể split/close và sinh child shards. Một `lastSequenceNumber` duy nhất cho cả table không đủ. Giữ per-shard offsets, lineage và owner checkpoint để không bỏ shard mới.
+Shards have independent sequence orders and can split/close into child shards. One table-wide `lastSequenceNumber` is insufficient. Maintain per-shard offsets, lineage, and owner checkpoints so new child shards are not missed.
 
-### 24.4. Table scan pagination không thay stream sequence
+### 24.4. Table Scan Pagination Does Not Replace Stream Sequences
 
-`LastEvaluatedKey`/`ExclusiveStartKey` của Query/Scan là vị trí duyệt data, không phải event sequence và không tạo snapshot nhất quán của cả bảng. Bootstrap+stream cần giao thức ghép hai nguồn quan sát khác nhau.
+`LastEvaluatedKey`/`ExclusiveStartKey` from Query/Scan is a data-traversal cursor, not an event sequence, and does not create a consistent table-wide snapshot. Bootstrap+stream needs a protocol bridging both observation sources.
 
-## 25. Debezium/Kafka Connect: tách source offset khỏi sink consumer offset
+## 25. Debezium/Kafka Connect: Separating Source Offsets from Sink Consumer Offsets
 
-Một kiến trúc thường có hai giai đoạn:
+An architecture often has two stages:
 
 ```mermaid
 flowchart LR
@@ -1063,26 +1063,26 @@ flowchart LR
     W --> O2["Consumer group offset / checkpoint"]
 ```
 
-**Hai offsets không đồng nghĩa**:
+**These two offsets are not synonymous**:
 
-- Connector offset biểu thị tiến độ source capture thành Kafka theo protocol của connector.
-- Java consumer offset biểu thị tiến độ xử lý Kafka records ở sink.
+- Connector offset tracks source capture progress into Kafka per the connector's protocol.
+- Java consumer offset tracks processing progress of Kafka records at the sink.
 
-Nếu connector đã publish event E101 vào Kafka nhưng Java chưa apply, consumer offset không được advance qua E101.
+If the connector published event E101 to Kafka while Java has not yet applied it, the consumer offset must not advance past E101.
 
-### 25.1. Kafka Connect flush interval và replay
+### 25.1. Kafka Connect Flush Interval and Replay
 
-Một connector có thể phát events sau last flushed offset nhưng crash trước khi durable offset mới được ghi. Sau restart, connector có thể emit lại một số events. Đây là lý do **at-least-once downstream processing** và sink idempotency vẫn quan trọng.
+A connector can emit events after its last flushed offset and crash before writing the new durable offset. On restart, the connector can re-emit some events. That is why **at-least-once downstream processing** and sink idempotency remain essential.
 
-### 25.2. Debezium MongoDB source metadata
+### 25.2. Debezium MongoDB Source Metadata
 
-Ở các phiên bản Debezium tương ứng, event metadata có thể mang `source.resume_token` của MongoDB dưới dạng Extended JSON, trong khi connector lưu internal offset theo format riêng. Không sửa/parse tùy tiện internal offset Kafka Connect rồi coi nó như một MongoDB driver token.
+In corresponding Debezium versions, event metadata may carry MongoDB's `source.resume_token` as Extended JSON, while the connector stores internal offsets in its own format. Never arbitrarily edit/parse Kafka Connect internal offsets and treat them like MongoDB driver tokens.
 
-Các snapshot read events không nhất thiết có resume token riêng cho mỗi document như change-stream event; connector có giao thức snapshot boundary của nó. Không coi null token trên snapshot record là “metadata bị mất”.
+Snapshot read events do not necessarily carry per-document resume tokens like change-stream events; the connector uses its own snapshot boundary protocol. Do not treat a null token on a snapshot record as "lost metadata".
 
-### 25.3. Commit Kafka consumer offset sau sink durability
+### 25.3. Commit Kafka Consumer Offset After Sink Durability
 
-Một consumer processing model:
+A consumer processing model:
 
 ```text
 poll Kafka partition P, offset 100
@@ -1091,15 +1091,15 @@ receive durable ACK
 commit offset 101 as next position
 ```
 
-Nếu consumer group coordinator giao lại partition do rebalance, worker cũ phải dừng và không advance checkpoint/side effects trái owner; event replay vẫn phải an toàn.
+If the consumer group coordinator reassigns a partition due to rebalance, the old worker must stop and not advance checkpoints/side effects against the new owner; event replay must remain safe.
 
-### 25.4. Một Kafka topic nhiều partitions không có global order
+### 25.4. One Multi-Partition Kafka Topic Has No Global Order
 
-Ordering trong Kafka theo partition. Nếu cần giữ thứ tự cập nhật của cùng aggregate, chọn key/partitioning nhất quán và revision guard. Không trộn offsets từ P0/P1 thành max global.
+Ordering in Kafka is per partition. To preserve update order for the same aggregate, choose consistent keys/partitioning and revision guards. Do not merge offsets from P0/P1 into a global max.
 
-## 26. Thiết kế Java: tách `SourcePosition`, `EventId` và `Checkpoint`
+## 26. Java Design: Separating `SourcePosition`, `EventId`, and `Checkpoint`
 
-Một interface đa nguồn không nên giả vờ mọi position là `long`.
+A multi-source interface should not pretend every position is a `long`.
 
 ```java
 public sealed interface SourcePosition
@@ -1133,9 +1133,9 @@ public record DynamoShardPosition(
 ) implements SourcePosition {}
 ```
 
-**Ý tưởng thiết kế**: dùng sealed types để ngăn truyền nhầm token giữa adapters. Nó không cố định serialization format cho connector thật—ví dụ Cassandra connector có thể dùng offset schema khác byte offset.
+**Design idea**: use sealed types to prevent passing the wrong token across adapters. It does not dictate the serialization format for real connectors—for instance, a Cassandra connector may use an offset schema other than a byte offset.
 
-### 26.1. Một envelope sự kiện chuẩn hóa có provenance
+### 26.1. A Normalized Event Envelope with Provenance
 
 ```java
 public record ChangeEnvelope<T>(
@@ -1150,9 +1150,9 @@ public record ChangeEnvelope<T>(
 ) {}
 ```
 
-Nếu nguồn không có `entityRevision`, không tùy tiện lấy timestamp local thay thế. Cần source-specific ordering/operation identity hoặc source snapshot/fence ở tầng ứng dụng. `eventId` phải ổn định qua replay.
+If the source lacks `entityRevision`, do not substitute a local timestamp arbitrarily. Use source-specific ordering/operation identity or application-level source snapshot/fencing. `eventId` must stay stable across replays.
 
-### 26.2. Tách source reader và sink writer
+### 26.2. Separating Source Reader and Sink Writer
 
 ```java
 public interface ChangeSource<T> {
@@ -1186,15 +1186,15 @@ public enum ApplyOutcome {
 }
 ```
 
-`Checkpoint` là type ứng dụng chứa source identity, current position, fencing epoch và audit metadata. `persistApplied` phải có **CAS/fencing semantics** thay vì blind overwrite khi chạy multi-instance, và trả lại **Checkpoint mới đã commit** để worker sử dụng làm expected state của event tiếp theo.
+`Checkpoint` is an application type holding source identity, current position, fencing epoch, and audit metadata. `persistApplied` must enforce **CAS/fencing semantics** instead of blind overwrites under multi-instance execution, returning the **newly committed Checkpoint** for the worker to pass as expected state on the next event.
 
-### 26.3. Giao diện không tạo ra guarantees giống nhau
+### 26.3. Interfaces Do Not Create Identical Guarantees
 
-`ChangeSource.streamFrom` phải có implementation riêng cho MongoDB token, Redis group PEL, Neo4j CDC, Cassandra collector hoặc Kafka offsets; không suy một `Flux` chung nghĩa là mọi source có cùng retry/resume behavior.
+`ChangeSource.streamFrom` requires distinct implementations for MongoDB tokens, Redis group PELs, Neo4j CDC, Cassandra collectors, or Kafka offsets; do not assume one shared `Flux` gives every source identical retry/resume behavior.
 
-## 27. Java Reactor pipeline: commit thứ tự trong một partition
+## 27. Java Reactor Pipeline: Ordered Commit Within a Partition
 
-Với một partition do **một subscription/worker sở hữu**, ví dụ xử lý tuần tự và giữ checkpoint mới nhất:
+For a partition owned by **one subscription/worker**, sequential processing keeping the latest checkpoint:
 
 ```java
 public Mono<Void> runPartition(
@@ -1204,7 +1204,7 @@ public Mono<Void> runPartition(
     return checkpointStore.load(consumerId, partitionId)
         .flatMapMany(initial ->
             Flux.defer(() -> {
-                // State chỉ thuộc subscription này.
+                // State belongs strictly to this subscription.
                 var progress =
                     new java.util.concurrent.atomic.AtomicReference<>(initial);
 
@@ -1235,11 +1235,11 @@ public Mono<Void> runPartition(
 }
 ```
 
-**Quan trọng:** `concatMap` giữ các cập nhật `progress` theo thứ tự trong subscription này; sau mỗi `persistApplied` thành công, giá trị expected cho event tiếp theo được lấy từ **checkpoint vừa được lưu**, không phải initial checkpoint. Code vẫn chỉ là skeleton: phải có lease/fencing, kiểm tra source identity, driver cleanup, reconnect supervisor và CAS ở checkpoint store. Không chia `progress` cho nhiều partitions/subscriptions hoặc đổi sang `flatMap` đồng thời rồi giả định thứ tự vẫn đúng.
+**Important:** `concatMap` keeps `progress` updates in order within this subscription; after each successful `persistApplied`, the expected value for the next event comes from the **just-persisted checkpoint**, not the initial one. This remains a skeleton: add leases/fencing, source identity checks, driver cleanup, a reconnect supervisor, and CAS in the checkpoint store. Never share `progress` across multiple partitions/subscriptions or switch to concurrent `flatMap` assuming order holds.
 
-### 27.1. Một stateful consumer đúng hơn
+### 27.1. A Clearer Stateful Consumer
 
-Pseudocode rõ ý định:
+Intent-clarifying pseudocode:
 
 ```text
 checkpoint = checkpointStore.load()
@@ -1255,34 +1255,34 @@ while lease remains valid:
         pause and require repair
 ```
 
-Với Reactor có thể implement bằng state carrier trong `concatMap` hoặc một actor/partition worker có serialized state. Không làm shared mutable `AtomicReference` rồi chạy `flatMap` concurrent mà mất kiểm soát thứ tự.
+In Reactor, implement with a state carrier inside `concatMap` or an actor/partition worker with serialized state. Never use a shared mutable `AtomicReference` with concurrent `flatMap` losing ordering control.
 
-### 27.2. Đừng gọi `subscribe()` nội bộ rồi ACK ngay
+### 27.2. Do Not Call `subscribe()` Internally and ACK Immediately
 
 ```java
-// SAI: subscribe là fire-and-forget.
+// WRONG: subscribe is fire-and-forget.
 sink.applyIdempotently(event).subscribe();
 return checkpointStore.persistApplied(
     currentCheckpoint, event.position()
 );
 ```
 
-`persistApplied` có thể hoàn tất trước write. Đúng là **compose publishers** bằng `then(...)`, không subscribe riêng khiến lifecycle tách khỏi checkpoint.
+`persistApplied` can complete before the write. Properly **compose publishers** via `then(...)` rather than subscribing separately and detaching lifecycle from checkpointing.
 
-### 27.3. Source reconnect cần reload state
+### 27.3. Source Reconnect Must Reload State
 
-Với `retryWhen` thông thường, upstream resubscribe có thể bắt đầu tại token đã capture trước. Một supervisor nên:
+With a standard `retryWhen`, upstream resubscribe may restart from an earlier captured token. A supervisor should:
 
-1. Catch lỗi được phép retry.
-2. Cancel/close source subscription cũ.
-3. Bounded backoff/jitter.
-4. **Reload persisted checkpoint**, kiểm tra lease/epoch.
-5. Mở stream mới tại mốc phù hợp.
-6. Dedupe mọi event được phát lại.
+1. Catch retryable errors.
+2. Cancel/close the old source subscription.
+3. Apply bounded backoff/jitter.
+4. **Reload the persisted checkpoint**, checking lease/epoch.
+5. Open a new stream at the appropriate mark.
+6. Deduplicate any replayed events.
 
-## 28. Transactional checkpointing và fencing trong cùng sink
+## 28. Transactional Checkpointing and Fencing Inside the Same Sink
 
-Nếu sink là MongoDB, một transaction có thể cập nhật projection và checkpoint collection **trong cùng MongoDB transaction** theo deployment support. Pseudocode:
+If the sink is MongoDB, a transaction can update the projection and checkpoint collection **in the same MongoDB transaction** per deployment support. Pseudocode:
 
 ```text
 begin MongoDB transaction
@@ -1294,70 +1294,70 @@ begin MongoDB transaction
 commit
 ```
 
-Nếu commit ACK mất, chỉ có thể xác minh qua ledger/checkpoint, không đơn giản coi rollback. Transaction size/lifetime, write conflicts và multi-document transaction constraints phải được kiểm tra.
+If the commit ACK is lost, verify via the ledger/checkpoint rather than simply assuming rollback. Transaction size/lifetime, write conflicts, and multi-document transaction limits must be checked.
 
-### 28.1. Không đòi một transaction chung giữa nhiều NoSQL
+### 28.1. Do Not Expect a Single Transaction Across Multiple NoSQL Stores
 
-Khi MongoDB là source, Neo4j là projection và Redis là checkpoint:
+When MongoDB is source, Neo4j is projection, and Redis is checkpoint:
 
 ```text
 Mongo CDC -> Neo4j apply -> Redis checkpoint
 ```
 
-Không có transaction ACID chung mặc định. Dùng idempotent Neo4j `MERGE`/uniqueness/operation ledger, Redis checkpoint có persistence/lease, và reconcile khi một phase fail.
+No default shared ACID transaction exists. Use idempotent Neo4j `MERGE`/uniqueness/operation ledgers, Redis checkpoints with persistence/leases, and reconcile when a phase fails.
 
-### 28.2. Outbox pattern giúp liên kết source write với event
+### 28.2. Outbox Pattern Links Source Writes to Events
 
-Nếu application trực tiếp kiểm soát source writes, có thể tạo business record + outbox event trong cùng transaction của **source database**. Connector đọc outbox và fan-out; điều này giảm dual-write gap giữa source record và event creation.
+If the application controls source writes directly, it can write the business record + outbox event in the same **source database** transaction. A connector reads the outbox and fans out; this closes the dual-write gap between source record and event creation.
 
-Tuy vậy outbox chưa làm consumer Kafka/Redis/Neo4j exactly-once. Downstream vẫn cần idempotency/ack discipline.
+Still, an outbox does not make Kafka/Redis/Neo4j consumers exactly-once. Downstream still requires idempotency/ack discipline.
 
-### 28.3. Dedupe ledger cần retention
+### 28.3. Dedup Ledgers Need Retention
 
-Một operation ID có thể được retry sau nhiều ngày. Nếu dedupe ledger bị xóa trước cửa sổ replay tối đa, event cũ có thể được áp dụng lần nữa. Chọn retention dựa trên source history, queue redelivery, DR/rebuild và business requirements.
+An operation ID can be retried days later. If the dedup ledger is purged before the maximum replay window, old events can re-apply. Size retention around source history, queue redelivery, DR/rebuilds, and business requirements.
 
-## 29. Xử lý disconnect: ai quyết định thời điểm thử lại?
+## 29. Handling Disconnects: Who Decides When to Retry?
 
-Một chiến lược reconnect nên có:
+A reconnect strategy should specify:
 
-| Loại lỗi | Retry? | Cần làm gì trước resume? |
+| Error Type | Retry? | What to Do Before Resuming? |
 | --- | --- | --- |
-| Connection reset/read timeout | Có thể, bounded | Close cursor, reload checkpoint |
-| Primary failover/election | Có thể, driver-aware | Kiểm tra owner/source identity |
-| Auth expired | Sau refresh credentials | Không bỏ qua security |
-| Permission revoked | Không mù | Sửa IAM/role |
-| Invalid token/source scope | Không | Dừng và điều tra/bootstrap |
-| History trimmed | Không replay từ mốc cũ | Gap/reconciliation/rebuild |
-| Sink throttled/transient 5xx | Có thể | Idempotency, bounded backoff |
-| Sink validation/schema fail | Không mù | Quarantine/repair |
-| Checkpoint CAS stale owner | Không | Release ownership/reload lease |
-| Write timeout after send | Outcome UNKNOWN | Reconcile eventId/revision |
+| Connection reset/read timeout | Yes, bounded | Close cursor, reload checkpoint |
+| Primary failover/election | Yes, driver-aware | Verify owner/source identity |
+| Auth expired | After refreshing credentials | Do not bypass security |
+| Permission revoked | Not blindly | Fix IAM/roles |
+| Invalid token/source scope | No | Stop and investigate/bootstrap |
+| History trimmed | Do not replay from old mark | Gap/reconciliation/rebuild |
+| Sink throttled/transient 5xx | Yes | Idempotency, bounded backoff |
+| Sink validation/schema fail | Not blindly | Quarantine/repair |
+| Checkpoint CAS stale owner | No | Release ownership/reload lease |
+| Write timeout after send | Outcome UNKNOWN | Reconcile `eventId`/revision |
 
-### 29.1. Retry budget phải nhỏ hơn retention risk
+### 29.1. Retry Budget Must Be Smaller Than Retention Risk
 
-Nếu event log chỉ giữ một ngày, một reconnect loop thử lại theo cùng lỗi suốt 36 giờ khiến history biến mất. Sau số lần/time budget, pipeline nên **pause và alert**, không im lặng “đang retry” vĩnh viễn.
+If the event log holds only one day, a reconnect loop retrying the same failure for 36 hours lets history vanish. Once attempt/time budgets expire, the pipeline should **pause and alert**, not silently spin in "retrying" forever.
 
-### 29.2. Tránh retry storm khi source hồi phục
+### 29.2. Avoid Retry Storms When the Source Recovers
 
-100 pods cùng reconnect vào MongoDB/Redis có thể gây đột biến tải. Dùng exponential backoff+jitter, giới hạn connection attempts và resource pools; rate limit cleanup/recreation để không làm tăng backlog.
+100 pods reconnecting simultaneously to MongoDB/Redis can cause a load spike. Use exponential backoff+jitter, cap connection attempts and resource pools, and rate-limit cleanup/recreation so backlogs do not worsen.
 
-### 29.3. Circuit breaker không xóa backlog
+### 29.3. Circuit Breakers Do Not Pause Backlog Aging
 
-Breaker giúp bảo vệ tài nguyên khi sink unavailable nhưng source retention vẫn trôi. Khi breaker mở quá lâu, phải cảnh báo **remaining retention headroom** và quyết định chuyển sang durable buffer hoặc rebuild.
+Circuit breakers protect resources when a sink is unavailable, yet source retention keeps advancing. When a breaker stays open too long, alert on **remaining retention headroom** and switch to durable buffering or rebuild.
 
-## 30. Hủy subscription, shutdown và source cursor lifecycle
+## 30. Subscription Cancellation, Shutdown, and Source Cursor Lifecycle
 
-Một `Flux` đang chạy có thể bị cancel khi:
+A running `Flux` can be cancelled when:
 
-- Pod nhận SIGTERM.
-- Worker mất lease.
-- Circuit breaker/supervisor ngừng source.
-- HTTP client disconnect.
-- Reactor timeout operator chuyển sang fallback.
+- The pod receives SIGTERM.
+- The worker loses its lease.
+- A circuit breaker/supervisor stops the source.
+- An HTTP client disconnects.
+- A Reactor timeout operator switches to fallback.
 
-**Cancel** là yêu cầu dừng đọc/chạy tiếp, không chứng minh lệnh ghi đã gửi bị rollback.
+**Cancel** asks the stream to stop reading/running; it does not prove in-flight writes were rolled back.
 
-### 30.1. Graceful shutdown đúng thứ tự
+### 30.1. Graceful Shutdown in the Right Order
 
 ```text
 STOP accepting new work
@@ -1371,25 +1371,25 @@ RELEASE lease/ownership
 EXIT
 ```
 
-Nếu deadline tới trước khi hết in-flight, giữ checkpoint cũ và cho replay; không advance mốc chỉ để shutdown “sạch”.
+If the deadline hits before in-flight work completes, keep the old checkpoint and allow replay; never advance the mark merely for a "clean" shutdown.
 
-### 30.2. HTTP subscriber không nên sở hữu durable CDC worker
+### 30.2. HTTP Subscribers Must Not Own Durable CDC Workers
 
-Một SSE subscription phục vụ UI có thể bị cancel khi browser đóng tab. Nếu CDC worker chỉ chạy trong `GET /events` response, user disconnect có thể làm dừng đồng bộ nghiệp vụ. Tách worker/source processor có lifecycle riêng khỏi luồng hiển thị.
+An SSE subscription serving a UI gets cancelled when the user closes a browser tab. If the CDC worker only runs inside a `GET /events` response, user disconnects halt business synchronization. Separate workers/source processors with independent lifecycles from display streams.
 
-### 30.3. Resource cleanup thuộc cả ba đường
+### 30.3. Resource Cleanup Covers All Three Paths
 
-Với Reactor, `usingWhen` có thể quản lý cleanup async cho complete/error/cancel; `doFinally` ghi outcome. Cần test:
+With Reactor, `usingWhen` can manage async cleanup for complete/error/cancel, while `doFinally` records outcomes. Test:
 
-- Query cursor đóng sau error.
-- Retry không giữ cursor cũ song song.
-- Session/connection lease trả về pool.
-- Pending events chưa applied vẫn có thể replay.
-- Lease không được release trước khi hoàn tất/abandon in-flight sink calls theo policy.
+- Query cursor closes after an error.
+- Retries do not keep an old cursor alive concurrently.
+- Session/connection leases return to the pool.
+- Unapplied pending events can still replay.
+- Leases are not released before finishing/abandoning in-flight sink calls per policy.
 
-## 31. Thứ tự per-key, tombstones và version guard
+## 31. Per-Key Ordering, Tombstones, and Version Guards
 
-CDC không chỉ cần “mỗi event được thấy”, mà còn cần áp dụng **đúng version**.
+CDC does not just need "every event seen"—it needs **the right version** applied.
 
 ```text
 E100: order-701 revision 10 -> PENDING
@@ -1397,21 +1397,21 @@ E101: order-701 revision 11 -> PAID
 E102: order-701 revision 12 -> DELETED
 ```
 
-Nếu E102 được apply trước nhưng E101 retry sau, một sink đơn giản `upsert(status=PAID)` có thể hồi sinh record đã xóa. Cần:
+If E102 applies first and E101 retries later, a naive `upsert(status=PAID)` can resurrect the deleted record. Needed:
 
-- Version monotonic authoritative.
-- Per-key ordered processing hoặc atomic revision CAS.
-- Tombstone/deletion ledger với version.
-- Idempotency key stable.
-- Query filter loại deleted revisions.
+- Authoritative monotonic versions.
+- Per-key ordered processing or atomic revision CAS.
+- Tombstones/deletion ledgers with version.
+- Stable idempotency keys.
+- Query filters excluding deleted revisions.
 
-### 31.1. Không dùng wall-clock thay source revision tùy ý
+### 31.1. Do Not Arbitrarily Replace Source Revisions with Wall Clocks
 
-Nhiều nguồn/hosts có clock skew. `Instant.now()` của worker không bảo đảm E101 xảy ra trước E102. Nếu source không có revision, chọn một sequence/protocol có chứng minh ordering, hoặc coi conflict cần reconciliation.
+Multiple sources/hosts suffer clock skew. A worker's `Instant.now()` does not guarantee E101 happened before E102. If the source has no revision, choose a sequence/protocol with provable ordering or treat conflicts as needing reconciliation.
 
-### 31.2. Độ bao phủ checkpoint khác correctness của materialized view
+### 31.2. Checkpoint Coverage Differs from Materialized View Correctness
 
-Một worker có thể checkpoint E102 trong khi sink vẫn chứa `PAID` vì đã bỏ qua delete handler. Checkpoint hợp lệ ở mức xử lý không chứng minh business projection đúng; thêm audit/invariant tests:
+A worker can checkpoint E102 while the sink still holds `PAID` because it skipped the delete handler. A valid processing checkpoint does not prove the business projection is right; add audit/invariant tests:
 
 ```text
 source says DELETED rev12
@@ -1419,27 +1419,27 @@ target must not expose order-701
 ledger must report applied rev12
 ```
 
-### 31.3. Rebuild không được làm revive deleted content
+### 31.3. Rebuilds Must Never Resurrect Deleted Content
 
-Trong snapshot+CDC, một backfill worker có thể đang embed/index revision cũ khi delete event mới đã xử lý. Revision fence và deletion ledger phải áp dụng cả trong giai đoạn dựng index mới, không chỉ steady-state.
+During snapshot+CDC, a backfill worker may be indexing an old revision right when a newer delete event already processed. Revision fences and deletion ledgers must apply during new index construction as well, not only in steady state.
 
-## 32. Vận hành đa consumer: lease, rebalance và ownership
+## 32. Multi-Consumer Operations: Leases, Rebalances, and Ownership
 
-Khi scale 10 workers cho 100 partitions, cần quản lý:
+Scaling 10 workers across 100 partitions requires managing:
 
-- Phân công partition cho owner.
-- Lease timeout/heartbeat.
-- Fencing epoch tăng khi đổi owner.
-- In-flight drain và checkpoint commit.
-- Rebalance safe handoff.
-- Quy tắc tránh two-active writers.
-- Idempotency và source revision guards.
+- Partition-to-owner assignment.
+- Lease timeouts/heartbeats.
+- Monotonically increasing fencing epochs on ownership changes.
+- In-flight draining and checkpoint commits.
+- Safe handoff during rebalances.
+- Rules preventing two active writers.
+- Idempotency and source revision guards.
 
-### 32.1. Rebalance là một loại disconnect bình thường
+### 32.1. Rebalance Is a Normal Disconnect
 
-Kafka consumer group rebalance, Redis worker replacement hay shard reassignment đều làm ownership đổi. Không log tất cả như “database corruption”; nhưng cần chắc chắn owner cũ không checkpoint trái epoch.
+Kafka consumer group rebalances, Redis worker replacements, and shard reassignments all shift ownership. Do not log every rebalance as "database corruption", yet ensure old owners cannot checkpoint against a stale epoch.
 
-### 32.2. Lease phải có fencing
+### 32.2. Leases Must Have Fencing
 
 ```text
 worker A epoch=20
@@ -1453,118 +1453,118 @@ A wakes with E210 and stale epoch 20
   sink writes must be fenced or idempotent
 ```
 
-Một distributed lock không có fencing vẫn có thể để owner cũ thực hiện write muộn.
+A distributed lock without fencing still lets an old owner execute a late write.
 
-### 32.3. Không tách ownership khỏi sink correctness
+### 32.3. Do Not Separate Ownership from Sink Correctness
 
-Checkpoint CAS ngăn mốc tiến sai, nhưng nếu sink đã nhận write cũ thì business state vẫn có thể bị ghi lùi. Có thêm source revision CAS, deterministic event IDs, hoặc single-writer ownership được enforcement tại sink.
+Checkpoint CAS prevents wrong cursor advances, yet if the sink already received an old write, business state can still regress. Enforce source revision CAS, deterministic event IDs, or sink-enforced single-writer ownership.
 
-## 33. Bảo mật checkpoint và phục hồi
+## 33. Checkpoint Security and Recovery
 
-Một resume token/offset có thể chứa metadata nguồn; một checkpoint có thể tiết lộ tenant/source identity hoặc gắn với quyền đọc dữ liệu. Cần:
+A resume token/offset can contain source metadata; a checkpoint can reveal tenant/source identity or tie to data-read privileges. Required:
 
-- Mã hóa connection và checkpoint storage.
-- Giới hạn quyền đọc/sửa checkpoint cho đúng service role.
-- Không đưa raw tokens vào URL công khai/metrics labels.
-- Validate source scope, tenant và pipeline fingerprint trước resume.
-- Audit những lần reset/rebuild/chuyển owner.
-- Không tự thực hiện `start at latest` để che permission errors.
-- Khi xóa dữ liệu theo yêu cầu riêng tư, bảo đảm replay không hồi sinh tài liệu đã bị thu hồi.
-- Phân biệt checkpoint corruption và invalid credentials; không ghi đè checkpoint để tự “sửa”.
+- Encrypt connections and checkpoint storage.
+- Restrict read/write permissions on checkpoints to the exact service role.
+- Never place raw tokens into public URLs or metric labels.
+- Validate source scope, tenant, and pipeline fingerprint before resuming.
+- Audit manual resets, rebuilds, and ownership transfers.
+- Never silently run `start at latest` to mask permission errors.
+- On privacy-mandated deletions, ensure replays do not resurrect revoked documents.
+- Distinguish checkpoint corruption from invalid credentials; do not overwrite checkpoints to "fix" errors.
 
-### 33.1. Không xem token là credential nhưng vẫn bảo vệ
+### 33.1. Do Not Treat Tokens as Credentials, Yet Protect Them
 
-Token có thể không đủ để truy cập nguồn khi không có IAM/DB credentials, nhưng nó có thể làm lộ thông tin môi trường hoặc giúp hướng truy vấn; xử lý như operational secret/metadata có ACL, không public.
+A token alone might not grant source access without IAM/DB credentials, but it can leak environment details or guide queries; treat it as an ACL-protected operational secret/metadata, never public.
 
-### 33.2. Kiểm soát tenant trong retry
+### 33.2. Enforce Tenant Context Across Retries
 
-Một worker đọc checkpoint tenant A rồi retry request với context tenant B vì mutable global state có thể làm sink/cursor truy xuất sai dữ liệu. Lấy tenant từ principal/job manifest được tin cậy và gắn vào checkpoint key + query/filter ở mọi lần reconnect.
+A worker reading tenant A's checkpoint and retrying with tenant B's context due to mutable global state can read/write the wrong tenant's data. Derive the tenant from a trusted principal/job manifest and bind it to both the checkpoint key and every query/filter across all reconnects.
 
-## 34. Quan sát tiến độ bằng chỉ số nào?
+## 34. Metrics for Observing Progress
 
-| Nhóm | Metric gợi ý | Ý nghĩa |
+| Group | Suggested Metric | Meaning |
 | --- | --- | --- |
-| Source ingest | `events_read_total` | Đã nhận bao nhiêu events |
-| Sink application | `events_applied_total` | Bao nhiêu effect bền |
-| Duplicate detection | `events_already_applied_total` | Replay/idempotency |
-| Checkpoint | `checkpoint_committed_total` | Mốc đã advance |
-| Last applied | `applied_source_position` (opaque trong log) | Mốc bền theo partition |
-| Lag | `cdc_lag_seconds` / source sequence delta | Nguy cơ vượt retention |
-| Retention | `history_headroom_seconds` | Còn bao lâu trước trim |
-| Reconnect | `reconnect_attempts_total` | Chất lượng kết nối |
-| Retry | `retry_budget_exhausted_total` | Cần operator |
-| Gap | `source_gap_detected_total` | Phải rebuild |
-| PEL | `redis_pending_entries` | Entries chưa XACK |
-| Cassandra CDC | `cdc_raw_bytes` | Nguy cơ chặn writes |
-| Lease | `stale_fencing_attempts_total` | Hai owners tranh chấp |
-| Security | `cursor_scope_mismatch_total` | Sai tenant/source/pipeline |
-| Deletions | `tombstone_application_lag` | Rủi ro dữ liệu bị hồi sinh |
-| Outcome unknown | `write_unknown_total` | Cần reconciliation |
+| Source ingest | `events_read_total` | How many events received |
+| Sink application | `events_applied_total` | How many durable effects |
+| Duplicate detection | `events_already_applied_total` | Replay/idempotency hits |
+| Checkpoint | `checkpoint_committed_total` | Advances persisted |
+| Last applied | `applied_source_position` (opaque in logs) | Durable mark per partition |
+| Lag | `cdc_lag_seconds` / source sequence delta | Risk of exceeding retention |
+| Retention | `history_headroom_seconds` | Time left before trimming |
+| Reconnect | `reconnect_attempts_total` | Connection health |
+| Retry | `retry_budget_exhausted_total` | Needs operator intervention |
+| Gap | `source_gap_detected_total` | Rebuild required |
+| PEL | `redis_pending_entries` | Un-XACKed entries |
+| Cassandra CDC | `cdc_raw_bytes` | Write-blocking risk |
+| Lease | `stale_fencing_attempts_total` | Contending owners |
+| Security | `cursor_scope_mismatch_total` | Wrong tenant/source/pipeline |
+| Deletions | `tombstone_application_lag` | Resurrection risk |
+| Outcome unknown | `write_unknown_total` | Needs reconciliation |
 
-### 34.1. Không dùng token raw làm label
+### 34.1. Never Use Raw Tokens as Labels
 
-Opaque resume tokens có cardinality lớn và có thể nhạy cảm. Metric labels nên dùng store, partition class, operation type, error class, deployment; token chi tiết ở secured logs/traces khi thực sự cần.
+Opaque resume tokens have high cardinality and may be sensitive. Metric labels should use store, partition class, operation type, error class, and deployment; detailed tokens belong in secured logs/traces only when truly needed.
 
-### 34.2. Theo dõi retention headroom
+### 34.2. Monitor Retention Headroom
 
-Một pipeline vẫn “running” nhưng applied lag 22 giờ trong DynamoDB Streams 24 giờ là cảnh báo nghiêm trọng. Đo headroom dựa trên source retention, throughput tiêu thụ và checkpoint đã applied, không chỉ đếm số reconnects.
+A pipeline still marked "running" with 22 hours of applied lag on a 24-hour DynamoDB Stream is a critical warning. Measure headroom from source retention, consumption throughput, and applied checkpoints—not just reconnect counts.
 
-### 34.3. Xác minh kết quả bằng reconciliation
+### 34.3. Verify Outcomes via Reconciliation
 
-Không chỉ dựa vào counters pipeline:
+Do not rely solely on pipeline counters:
 
-- Số source entities eligible vs target distinct IDs.
-- Revision watermark đã applied.
-- Tombstones/deletes đã phản ánh.
-- Không thiếu events qua từng partition.
+- Count of eligible source entities vs. target distinct IDs.
+- Applied revision watermark.
+- Tombstones/deletes reflected.
+- Zero missing events across every partition.
 - No duplicate business side effects.
 - ACL/tenant invariants.
-- Tỷ lệ poison/DLQ unresolved.
+- Unresolved poison/DLQ rate.
 
-## 35. Ma trận kiểm thử gián đoạn kết nối và checkpoint
+## 35. Disconnect and Checkpoint Test Matrix
 
-Một unit test chỉ chứng minh `sink.applyIdempotently` được gọi chưa đủ. Cần kiểm thử từng khoảng thời gian trong vòng đời một event.
+A unit test merely verifying `sink.applyIdempotently` was called is insufficient. Test each interval in an event's lifecycle.
 
-| Mã | Fault/điều kiện | Kết quả phải chứng minh |
+| Code | Fault / Condition | Result to Prove |
 | --- | --- | --- |
-| T01 | Consumer chưa nhận event thì crash | Restart từ last committed checkpoint |
-| T02 | Đã nhận E101, crash trước sink call | E101 được replay |
-| T03 | Sink call gửi đi, response mất trước ACK | UNKNOWN; idempotency/reconcile |
-| T04 | Sink commit, checkpoint chưa ghi | E101 replay nhưng không double effect |
-| T05 | Checkpoint commit, Redis XACK chưa gọi | E101 pending/reclaim, dedupe rồi ACK |
-| T06 | Redis XACK trước sink write | Test phát hiện thiết kế mất event, sửa thứ tự |
-| T07 | MongoDB watch không có event trong một poll | Không coi là stream complete |
-| T08 | MongoDB resumeAfter token hợp lệ | Nhận events sau checkpoint |
-| T09 | MongoDB invalidate event | Không dùng resumeAfter qua invalidate |
-| T10 | Mongo oplog không còn token | GAP_DETECTED, không start from now |
-| T11 | Mongo watch pipeline fingerprint đổi | Reject/rebootstrap hợp lệ |
-| T12 | Mongo token BSON có fields khác `_data` | Serialize/deserialize nguyên vẹn |
-| T13 | Redis worker chết với pending E101 | XAUTOCLAIM rồi apply + ACK |
-| T14 | Redis idle threshold thấp, hai workers claim | Không double business effect |
-| T15 | Redis PEL entry đã bị trim | Gap alert/reconcile, không im lặng ACK |
-| T16 | Neo4j database restore/token sai database | Invalid change ID được phát hiện |
-| T17 | Neo4j CDC log retention expired | Không tự reset current ID |
-| T18 | Cassandra CDC collector lag/disk quota | Cảnh báo trước khi source writes bị chặn |
-| T19 | Cassandra segment xử lý dở rồi restart | Resume/dedupe theo connector protocol |
-| T20 | DynamoDB shard iterator hết hạn | Recreate iterator từ checkpoint sequence |
-| T21 | DynamoDB Streams vượt 24h retention | Gap/rebuild |
-| T22 | Child shard sau parent close | Không bỏ sót shard lineage |
-| T23 | Kafka connector crash trước offset flush | Có thể replay, sink idempotent |
-| T24 | Kafka consumer rebalance khi in-flight | Old owner fenced, checkpoint đúng |
-| T25 | E102 hoàn tất trước E101 | Checkpoint không vượt E101 |
-| T26 | Worker epoch cũ tỉnh lại | CAS checkpoint bị reject |
-| T27 | Worker cũ ghi sink muộn sau delete | Revision/tombstone fence chặn |
-| T28 | Checkpoint store unavailable | Không ACK source sớm |
-| T29 | Source reconnect 100 pods đồng thời | Backoff/jitter, không storm |
-| T30 | Auth/permission bị thu hồi | Fail closed; không đổi token để lách |
-| T31 | Shutdown giữa 100 in-flight events | Bounded drain; remainder replay |
-| T32 | Delete event khi backfill đang chạy | Không hồi sinh deleted entity |
-| T33 | Snapshot+CDC có inserts/updates giữa scan | Không gap; coverage đúng |
-| T34 | Poison event không decode được | Quarantine/repair, checkpoint không nhảy bừa |
-| T35 | Query index/cursor dùng sai tenant | Scope mismatch bị reject |
-| T36 | Replay sau DLQ retention hết | Runbook quyết định xử lý gap minh bạch |
+| T01 | Consumer crashes before receiving event | Restarts from last committed checkpoint |
+| T02 | Received E101, crashes before sink call | E101 replayed |
+| T03 | Sink call sent, response lost before ACK | UNKNOWN; idempotency/reconcile |
+| T04 | Sink commits, checkpoint not yet written | E101 replayed with no double effect |
+| T05 | Checkpoint committed, Redis XACK not called | E101 pending/reclaimed, deduped then ACKed |
+| T06 | Redis XACK before sink write | Test catches data-loss design; fix order |
+| T07 | MongoDB watch has no events in one poll | Not treated as stream complete |
+| T08 | MongoDB `resumeAfter` valid token | Receives events after checkpoint |
+| T09 | MongoDB `invalidate` event | Does not use `resumeAfter` across invalidate |
+| T10 | Mongo oplog lacks token | `GAP_DETECTED`, never start from now |
+| T11 | Mongo watch pipeline fingerprint changed | Validly rejected/re-bootstrapped |
+| T12 | Mongo BSON token has fields besides `_data` | Serialized/deserialized intact |
+| T13 | Redis worker dies with pending E101 | `XAUTOCLAIM` then apply + ACK |
+| T14 | Low Redis idle threshold, two workers claim | No double business effect |
+| T15 | Redis PEL entry trimmed | Gap alert/reconcile; never silently ACK |
+| T16 | Neo4j database restore/wrong DB token | Invalid change ID detected |
+| T17 | Neo4j CDC log retention expired | Does not reset to current ID automatically |
+| T18 | Cassandra CDC collector lag/disk quota | Alert before source writes blocked |
+| T19 | Cassandra segment partially processed then restart | Resumes/dedups per connector protocol |
+| T20 | DynamoDB shard iterator expired | Recreates iterator from checkpoint sequence |
+| T21 | DynamoDB Streams exceeds 24h retention | Gap/rebuild |
+| T22 | Child shard after parent closes | No missed shard lineage |
+| T23 | Kafka connector crashes before offset flush | Replay possible; sink idempotent |
+| T24 | Kafka consumer rebalance while in-flight | Old owner fenced, checkpoint accurate |
+| T25 | E102 completes before E101 | Checkpoint does not jump past E101 |
+| T26 | Stale-epoch worker wakes up | CAS checkpoint rejected |
+| T27 | Old worker writes sink late after delete | Revision/tombstone fence blocks it |
+| T28 | Checkpoint store unavailable | Does not ACK source prematurely |
+| T29 | 100 pods reconnect simultaneously | Backoff/jitter; no storm |
+| T30 | Auth/permission revoked | Fail closed; do not swap tokens to bypass |
+| T31 | Shutdown mid-100 in-flight events | Bounded drain; remainder replays |
+| T32 | Delete event during active backfill | Deleted entity not resurrected |
+| T33 | Snapshot+CDC with concurrent inserts/updates | Zero gaps; coverage accurate |
+| T34 | Unparseable poison event | Quarantined/repaired; checkpoint does not skip blindly |
+| T35 | Index/cursor queried under wrong tenant | Scope mismatch rejected |
+| T36 | Replay after DLQ retention expires | Runbook resolves gap transparently |
 
-### 35.1. Test phải có điểm rơi lỗi cụ thể
+### 35.1. Tests Need Exact Fault Injection Points
 
 ```mermaid
 flowchart LR
@@ -1578,24 +1578,24 @@ flowchart LR
     D -. Fault4 .-> F4["Pending redelivery"]
 ```
 
-Fault **sau commit trước response** khác fault **trước khi gửi** dù Java cùng thấy timeout. Dùng proxy/test harness có điều khiển hoặc fault-injection hook trong staging, không gây sự cố lên production.
+A fault **after commit before response** differs from a fault **before sending**, even though Java observes a timeout in both. Use a controlled proxy/test harness or fault-injection hooks in staging—never cause failures in production.
 
-### 35.2. Verify source và sink state, không chỉ API response
+### 35.2. Verify Source and Sink State, Not Only API Responses
 
-Một test nên đọc lại:
+A test should read back:
 
-- Source event ID/revision tồn tại.
-- Sink state đúng, không duplicate/không stale.
-- Durable checkpoint thực tế đã lưu tới đâu.
-- PEL/committed consumer offset tương ứng (nếu nguồn có ACK).
-- Số lần apply thực tế/ledger entries.
-- Recovery state/alert khi gap.
+- Source event ID/revision exists.
+- Sink state is correct, with no duplicates/staleness.
+- Where the durable checkpoint was actually saved.
+- Corresponding PEL/committed consumer offset (if source has ACK).
+- Actual application count/ledger entries.
+- Recovery state/alerts on gaps.
 
-Nếu chỉ `StepVerifier.verifyComplete()` trên một fake publisher, chưa chứng minh transaction và ACK ở external stores.
+Merely calling `StepVerifier.verifyComplete()` on a fake publisher does not prove transactions and ACKs in external stores.
 
-## 36. Ví dụ bài test Java cho thứ tự commit và replay
+## 36. Java Test Example for Commit Order and Replay
 
-Giả sử có interface:
+Given interfaces:
 
 ```java
 public interface Sink {
@@ -1607,7 +1607,7 @@ public interface CursorStore {
 }
 ```
 
-Một test dùng Reactor `PublisherProbe` để điều khiển completion của sink:
+A test using Reactor `Sinks.One` to control sink completion:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1652,9 +1652,9 @@ void doesNotCheckpointBeforeSinkAcknowledges() {
 }
 ```
 
-Đây là unit test **ordering of publishers**, không phải bằng chứng sink commit bền trên database thật. `Sinks.One` sống trong memory; integration test phải giả lập commit đã xảy ra nhưng ACK bị drop.
+This is a unit test of **publisher ordering**, not proof of durable sink commit on a real database. `Sinks.One` lives in memory; integration tests must simulate a commit happening while the ACK is dropped.
 
-### 36.1. Test replay sau checkpoint failure
+### 36.1. Testing Replay After Checkpoint Failure
 
 ```text
 Initial checkpoint: TOKEN_E100
@@ -1667,9 +1667,9 @@ Checkpoint advances TOKEN_E101
 Final state: one logical effect
 ```
 
-Cần kiểm tra count effects, không chỉ count calls: sink có thể nhận hai requests nhưng business state đúng một lần.
+Assert the effect count, not just call count: the sink may receive two requests while business state reflects exactly one execution.
 
-### 36.2. Test contiguous progress
+### 36.2. Testing Contiguous Progress
 
 ```text
 E100 processing slow
@@ -1681,237 +1681,237 @@ E100 completes
 Checkpoint may advance through E102
 ```
 
-Nếu source token opaque, test dùng **ordinals nội bộ của batch** chỉ để track contiguous ack, không serialize ordinal thành thay thế cho token nguồn.
+If source tokens are opaque, the test uses **internal batch ordinals** strictly to track contiguous acks, never serializing ordinals as substitutes for source tokens.
 
-### 36.3. Test reconnect không dùng checkpoint stale
+### 36.3. Testing Reconnect Does Not Use a Stale Checkpoint
 
-Lần đầu worker mở từ TOKEN_E100, sau đó apply E101/E102 và ghi TOKEN_E102. Khi socket reset, supervisor phải load TOKEN_E102 từ durable store, không tiếp tục tạo publisher mới bằng TOKEN_E100 đã capture ở closure cũ.
+The worker initially opens from `TOKEN_E100`, applies E101/E102, and persists `TOKEN_E102`. When the socket resets, the supervisor must reload `TOKEN_E102` from the durable store instead of creating a new publisher with `TOKEN_E100` captured in an old closure.
 
-## 37. Bài tập tình huống
+## 37. Scenario Exercises
 
-### A. Checkpoint trước khi ghi sink
+### A. Checkpoint Before Sink Write
 
-Worker nhận E101, lưu resume token ngay rồi mới cập nhật Neo4j. Neo4j trả timeout và worker restart.
+A worker receives E101, immediately saves the resume token, and then updates Neo4j. Neo4j times out and the worker restarts.
 
-**Câu hỏi:** event có thể mất không? Cần sửa thế nào?
+**Question:** can the event be lost? How should it be fixed?
 
-**Gợi ý:** checkpoint trước durable sink tạo gap. Lưu sau commit, dùng sink idempotency cho trường hợp ACK mất.
+**Hint:** checkpointing before durable sink creates a gap. Save after commit, and rely on sink idempotency when ACKs are lost.
 
-### B. Không có event trong 30 giây
+### B. No Events for 30 Seconds
 
-Mongo change stream `tryNext()` trả null. Worker coi như `onComplete` và đóng job.
+Mongo change stream `tryNext()` returns null. The worker treats it as `onComplete` and shuts down the job.
 
-**Gợi ý:** null ở một lần poll là idle; stream dài hạn tiếp tục chờ, có shutdown signal/health checks. Có thể cập nhật high-watermark token nếu driver hỗ trợ và safe boundary.
+**Hint:** null on a poll is idle; long-lived streams continue waiting, governed by shutdown signals/health checks. High-watermark tokens can be updated when supported by the driver on safe boundaries.
 
-### C. Retry MongoDB sau drop collection
+### C. Retrying MongoDB After Collection Drop
 
-Change stream nhận invalidate khi collection bị drop rồi tạo lại. Worker chỉ gọi `resumeAfter(invalidateToken)`.
+The change stream receives `invalidate` when a collection is dropped and recreated. The worker simply calls `resumeAfter(invalidateToken)`.
 
-**Gợi ý:** `startAfter` dùng qua invalidate cho stream mới; nhưng còn phải kiểm chứng source identity, content reconstruction và projection rebuild.
+**Hint:** `startAfter` crosses `invalidate` to open a new stream; however, you must still verify source identity, content reconstruction, and projection rebuild.
 
-### D. Token BSON bị cắt
+### D. Truncated BSON Token
 
-Checkpoint store chỉ lưu `token._data` và bỏ `_typeBits`. Sau upgrade driver, resume thất bại.
+The checkpoint store only saves `token._data` and drops `_typeBits`. After a driver upgrade, resuming fails.
 
-**Gợi ý:** lưu **BsonDocument** nguyên dạng, có serialization version và round-trip tests.
+**Hint:** store **`BsonDocument`** intact, with serialization versioning and round-trip tests.
 
-### E. Redis group chỉ đọc `>` sau restart
+### E. Redis Group Reading Only `>` After Restart
 
-Consumer-A đã nhận E101 nhưng chưa XACK rồi chết. Consumer-B chỉ đọc `XREADGROUP ... >` và không bao giờ thấy E101.
+Consumer-A received E101 without XACKing and crashed. Consumer-B only reads `XREADGROUP ... >` and never sees E101.
 
-**Gợi ý:** PEL recovery bằng XPENDING/XAUTOCLAIM/XCLAIM, apply idempotently rồi ACK.
+**Hint:** PEL recovery via `XPENDING`/`XAUTOCLAIM`/`XCLAIM`, idempotent apply, then ACK.
 
-### F. Redis XAUTOCLAIM quá sớm
+### F. Redis `XAUTOCLAIM` Too Early
 
-E101 cần 2 phút để apply, nhưng min-idle-time chỉ 10 giây. Hai consumers xử lý đồng thời.
+E101 needs 2 minutes to apply, yet min-idle-time is only 10 seconds. Two consumers process it concurrently.
 
-**Gợi ý:** capacity/idle timeout đúng SLA, heartbeat/ownership, idempotent sink. Claim không phải distributed exactly-once lock.
+**Hint:** align capacity/idle timeouts with SLAs, use heartbeats/ownership, and enforce an idempotent sink. Claim is not a distributed exactly-once lock.
 
-### G. Neo4j change ID từ database khác
+### G. Neo4j Change ID from Another Database
 
-Một worker lưu CDC ID từ `neo4j` rồi dùng trên `tenant_b` sau khi đổi database config.
+A worker saves a CDC ID from `neo4j` and uses it on `tenant_b` after changing database config.
 
-**Gợi ý:** change IDs database-local; checkpoint key/scope validation, abort/rebootstrap. Neo4j bookmark không thể thay change ID.
+**Hint:** change IDs are database-local; validate checkpoint key/scope and abort/re-bootstrap. Neo4j bookmarks cannot substitute for change IDs.
 
-### H. Cassandra CDC disk quota đầy
+### H. Cassandra CDC Disk Quota Full
 
-Collector bị lỗi ba ngày, directory `cdc_raw` phình to, Cassandra bắt đầu từ chối writes.
+The collector fails for three days, `cdc_raw` fills up, and Cassandra begins rejecting writes.
 
-**Gợi ý:** cảnh báo headroom, tăng/thiết kế capacity, phục hồi collector, không xóa segments chưa xử lý để chữa lỗi nhanh.
+**Hint:** alert on headroom, size/design capacity, restore the collector, and never delete unprocessed segments as a quick fix.
 
-### I. DynamoDB Streams nghỉ quá 24 giờ
+### I. DynamoDB Streams Down Over 24 Hours
 
-Một app giữ last sequence number nhưng downtime 48 giờ.
+An app holds the last sequence number, yet experiences 48 hours of downtime.
 
-**Gợi ý:** records có thể đã trim. Không thể resume dữ liệu đã mất; cần rebuild/snapshot/reconcile và stream boundary mới.
+**Hint:** records may have been trimmed. Lost data cannot be resumed; rebuild/snapshot/reconcile and establish a new stream boundary.
 
-### J. Hai partitions cùng số offset
+### J. Two Partitions Share the Same Offset Number
 
-Kafka P0 và P1 đều có offset 100. Ứng dụng lưu một số max=100 cho cả topic.
+Kafka P0 and P1 both have offset 100. The app saves a single `max=100` for the whole topic.
 
-**Gợi ý:** offset theo partition; không gộp thành global position.
+**Hint:** offsets are per-partition; never merge into a global position.
 
-### K. Checkpoint cao nhất từ task xong nhanh
+### K. Highest Checkpoint from Fast Task
 
-E101 và E102 hoàn tất; E100 còn đang apply. Java lưu E102.
+E101 and E102 finish; E100 is still applying. Java saves E102.
 
-**Gợi ý:** contiguous prefix, không checkpoint qua E100 chưa applied.
+**Hint:** contiguous prefix; never checkpoint past unapplied E100.
 
-### L. Một pod mất lease nhưng chưa biết
+### L. A Pod Loses Its Lease Unknowingly
 
-Worker A epoch=5 bị pause, worker B epoch=6 nhận partition. A tỉnh lại và lưu checkpoint E200.
+Worker A epoch=5 pauses; worker B epoch=6 takes the partition. A wakes up and saves checkpoint E200.
 
-**Gợi ý:** CAS/fencing epoch chặn A; sink cần idempotency/revision guard để A không ghi lùi.
+**Hint:** CAS/fencing epoch rejects A; the sink needs idempotency/revision guards so A cannot regress state.
 
-### M. Poision event schema thay đổi
+### M. Schema-Change Poison Event
 
-Một event E101 không parse được sau schema migration. Worker ghi checkpoint E101 và xử lý tiếp.
+Event E101 fails to parse after a schema migration. The worker saves checkpoint E101 and moves on.
 
-**Gợi ý:** mất event. Quarantine bền, sửa decoder hoặc quyết định skip được phê duyệt/kiểm toán.
+**Hint:** event loss. Durable quarantine, fix decoder, or execute an approved/audited skip decision.
 
-### N. Backfill rồi mới bật stream
+### N. Backfill First, Enable Stream Later
 
-Job scan 2 triệu records trong 3 giờ, chỉ sau khi scan xong mới mở change stream.
+A job scans 2 million records over 3 hours, opening the change stream only after the scan completes.
 
-**Gợi ý:** gap giữa scan và stream; capture-first hoặc snapshot+log boundary được source bảo đảm, rồi replay/verify.
+**Hint:** gap between scan and stream; capture first or use a source-guaranteed snapshot+log boundary, then replay/verify.
 
-### O. Sink đã commit nhưng app thấy timeout
+### O. Sink Committed Yet App Saw Timeout
 
-Redis INCR hoặc Neo4j CREATE commit, ACK mất; worker retry và tăng lần hai.
+Redis `INCR` or Neo4j `CREATE` committed, ACK lost; worker retries and increments a second time.
 
-**Gợi ý:** UNKNOWN, operation ID cố định, ledger, conditional writes, `MERGE`/constraints theo business invariant, không retry mù.
+**Hint:** `UNKNOWN`, stable operation IDs, ledgers, conditional writes, `MERGE`/constraints per business invariant; never retry blindly.
 
-### P. HTTP client disconnect làm dừng job
+### P. HTTP Client Disconnect Stops Job
 
-Một WebFlux endpoint chạy cả CDC projector bên trong request. Browser đóng tab và toàn bộ pipeline bị cancel.
+A WebFlux endpoint runs the entire CDC projector inside the request. Closing the browser tab cancels the whole pipeline.
 
-**Gợi ý:** tách durable worker lifecycle khỏi HTTP subscriber; SSE chỉ nhận thông tin read/status.
+**Hint:** decouple durable worker lifecycle from HTTP subscribers; SSE should only stream read/status updates.
 
-## 38. Anti-pattern và cách khắc phục
+## 38. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Thay bằng |
+| Anti-pattern | Consequence | Replace With |
 | --- | --- | --- |
-| Lưu token ngay khi đọc | Có thể skip event chưa applied | Commit checkpoint sau sink ACK |
-| Không có event thì complete | Chết consumer khi nguồn idle | Long-lived polling + lifecycle |
-| Token chỉ là timestamp Java | Không thuộc source protocol | Opaque source resume token |
-| Parse/token increment thủ công | Mốc không còn hợp lệ | Giữ nguyên BSON/ID/offset |
-| Dùng paging state làm CDC offset | Không theo thay đổi dữ liệu | CDC-specific position |
-| Retry reconnect mà không reload checkpoint | Phát lại rất nhiều event/stale state | Reload durable applied cursor |
-| Một offset cho nhiều partitions | Bỏ sót events | Per-shard/per-partition offsets |
-| Checkpoint max finished ID | Bỏ qua in-flight event nhỏ hơn | Contiguous completed prefix |
-| Không pin source pipeline/options | Resume sai scope | Checkpoint fingerprint |
-| Mongo resumeAfter qua invalidate | Invalid stream resume | startAfter + rebuild policy |
-| Token expired thì start “now” | Mất history im lặng | GAP_DETECTED + rebootstrap |
-| Redis chỉ đọc `>` | Pending orphan messages | XPENDING/XAUTOCLAIM recovery |
-| Redis XACK trước commit | Data loss | Durable sink then ACK |
-| Redis XTRIM không xét consumers | Event payload mất | Retention/reconciliation |
-| Redis XAUTOCLAIM minIdle quá ngắn | Two consumers cùng xử lý | Ownership + idempotency |
-| Cassandra CDC segments bị giữ vô hạn | CDC disk đầy, write failures | Collector capacity/runbook |
-| Neo4j bookmark thay change ID | Cursor sai loại | db.cdc.query ID |
-| Dùng checkpoint MongoDB trên tenant khác | Cross-tenant leak | Source/tenant scoped keys |
-| Không có fencing cho lease | Old worker ghi checkpoint muộn | Epoch CAS, sink revision guards |
-| Mỗi retry tạo random event ID | Không dedupe được | Stable intent/event ID |
-| Dedupe ledger hết hạn trước replay window | Old event double applied | Retention theo recovery policy |
-| Retry mọi error không giới hạn | Retry storm, history trim | Error classification + bounded budget |
-| `subscribe()` async write rồi checkpoint ngay | Checkpoint trước sink | Compose Mono/Flux với then/concatMap |
-| Một transaction xuyên Redis+Neo4j+Mongo | Giả atomicity | At-least-once/outbox/ledger |
-| Checkpoint đã tiến nên coi target đúng | Deletes/schema có thể sai | Business reconciliation |
-| Backfill trước, CDC sau | Bỏ writes trong khoảng trống | Snapshot+CDC boundary |
-| Không test lost ACK | Double side effects production | Fault injection sau commit |
-| Không tách durable worker và HTTP | User disconnect làm ngưng đồng bộ | Worker independent lifecycle |
+| Save token right on read | Can skip unapplied events | Commit checkpoint after sink ACK |
+| Complete stream on empty poll | Consumer dies when source idles | Long-lived polling + lifecycle |
+| Token is just a Java timestamp | Outside source protocol | Opaque source resume token |
+| Parse/increment token manually | Invalid cursor | Keep BSON/ID/offset intact |
+| Use paging state as CDC offset | Does not track mutations | CDC-specific position |
+| Reconnect retry without reloading checkpoint | Replays huge history/stale state | Reload durable applied cursor |
+| One offset for multiple partitions | Skips events | Per-shard/per-partition offsets |
+| Checkpoint max finished ID | Skips smaller in-flight events | Contiguous completed prefix |
+| Don't pin source pipeline/options | Resumes wrong scope | Checkpoint fingerprint |
+| Mongo `resumeAfter` across invalidate | Invalid stream resume | `startAfter` + rebuild policy |
+| Expired token starts at "now" | Silently loses history | `GAP_DETECTED` + rebootstrap |
+| Redis reads only `>` | Orphaned pending messages | `XPENDING`/`XAUTOCLAIM` recovery |
+| Redis `XACK` before commit | Data loss | Durable sink then ACK |
+| Redis `XTRIM` ignoring consumers | Lost event payloads | Retention/reconciliation |
+| Redis `XAUTOCLAIM` minIdle too short | Two consumers process together | Ownership + idempotency |
+| Cassandra CDC segments kept unbounded | CDC disk full, write failures | Collector capacity/runbook |
+| Neo4j bookmark as change ID | Wrong cursor type | `db.cdc.query` ID |
+| Use MongoDB checkpoint on another tenant | Cross-tenant leak | Source/tenant scoped keys |
+| No fencing on leases | Old worker writes late checkpoint | Epoch CAS, sink revision guards |
+| Random event ID per retry | Cannot deduplicate | Stable intent/event ID |
+| Dedup ledger expires before replay window | Old event double applied | Retention matching recovery policy |
+| Unlimited retries on every error | Retry storm, history trim | Error classification + bounded budget |
+| `subscribe()` async write then checkpoint immediately | Checkpoint before sink | Compose `Mono`/`Flux` via `then`/`concatMap` |
+| One transaction across Redis+Neo4j+Mongo | Fake atomicity | At-least-once/outbox/ledger |
+| Checkpoint moved means target is right | Deletes/schemas may still be wrong | Business reconciliation |
+| Backfill first, CDC later | Misses writes in gap | Snapshot+CDC boundary |
+| Never test lost ACKs | Double side effects in production | Fault injection after commit |
+| Don't decouple durable worker from HTTP | User disconnect stops sync | Independent worker lifecycle |
 
-## 39. Checklist code review và triển khai
+## 39. Code Review and Deployment Checklist
 
-### 39.1. Source và cursor
+### 39.1. Source and Cursor
 
-- [ ] Đã xác định source scope, database, collection/stream/table và deployment identity?
-- [ ] Token/ID/offset được giữ **opaque** theo đúng source SDK?
-- [ ] Đã phân biệt source CDC cursor với query paging cursor?
-- [ ] Có pipeline/options fingerprint và checkpoint schema version?
-- [ ] Có thể serialize/deserialize token nguyên vẹn qua restart?
-- [ ] Nếu nhiều partitions/shards, có checkpoint riêng theo từng partition?
-- [ ] Có chiến lược bootstrap, snapshot+CDC boundary không tạo gap?
-- [ ] Có hiểu invalidate/history retention của nguồn cụ thể?
-- [ ] Có policy khi token expired, không âm thầm start latest?
+- [ ] Identified source scope, database, collection/stream/table, and deployment identity?
+- [ ] Tokens/IDs/offsets preserved **opaque** per the source SDK?
+- [ ] Distinguished source CDC cursors from query paging cursors?
+- [ ] Included pipeline/options fingerprint and checkpoint schema version?
+- [ ] Can serialize/deserialize tokens intact across restarts?
+- [ ] If multiple partitions/shards exist, tracked separate checkpoints per partition?
+- [ ] Bootstrap strategy with gap-free snapshot+CDC boundary?
+- [ ] Understood invalidation/history retention of the specific source?
+- [ ] Policy for expired tokens without silently starting at latest?
 
-### 39.2. Sink, checkpoint và ACK
+### 39.2. Sink, Checkpoint, and ACK
 
-- [ ] Sink write idempotent theo event ID/aggregate revision?
-- [ ] Có guard để event cũ không overwrite revision mới?
-- [ ] Có tombstone/deletion ledger chống hồi sinh deleted entities?
-- [ ] Checkpoint chỉ advance **sau** durable sink acknowledgment?
-- [ ] Có contiguous-prefix commit khi concurrency >1?
-- [ ] Nếu sink và checkpoint cùng transaction, đã kiểm tra isolation/limits?
-- [ ] Nếu khác stores, đã chấp nhận replay với dedupe?
-- [ ] Redis XACK hoặc broker commit được thực hiện sau sink/checkpoint theo policy?
-- [ ] Có xử lý ACK/checkpoint timeout với UNKNOWN outcome?
-- [ ] Dedupe retention phủ mọi retry/redelivery/rebuild window?
+- [ ] Sink writes idempotent by event ID/aggregate revision?
+- [ ] Guards prevent older events from overwriting newer revisions?
+- [ ] Tombstones/deletion ledgers prevent resurrecting deleted entities?
+- [ ] Checkpoints advance **only after** durable sink acknowledgment?
+- [ ] Contiguous-prefix commits when concurrency > 1?
+- [ ] If sink and checkpoint share a transaction, isolation/limits verified?
+- [ ] If in different stores, replay handled via deduplication?
+- [ ] Redis `XACK` or broker commits executed after sink/checkpoint per policy?
+- [ ] `ACK`/checkpoint timeouts handled via `UNKNOWN` outcome?
+- [ ] Dedup retention covers full retry/redelivery/rebuild window?
 
-### 39.3. Reconnect, ownership và operations
+### 39.3. Reconnect, Ownership, and Operations
 
-- [ ] Có retry owner, backoff/jitter, time budget và error classification?
-- [ ] Mỗi reconnect có reload last **applied** checkpoint?
-- [ ] Có đóng source cursor/session cũ khi mở kết nối mới?
-- [ ] Có lease/fencing cho multi-worker/partition ownership?
-- [ ] Old worker không được advance checkpoint hoặc ghi lùi sink?
-- [ ] Có graceful drain và replay unfinished in-flight work?
-- [ ] Có giám sát lag, retention headroom, stuck pending và CDC disk?
-- [ ] Có runbook GAP_DETECTED và rebuild/restore?
-- [ ] Có fault injection trước/sau sink commit và checkpoint?
-- [ ] Có test failover, rebalances và pod restart trên topology thật?
+- [ ] Retry owner, backoff/jitter, time budgets, and error classification defined?
+- [ ] Each reconnect reloads the last **applied** checkpoint?
+- [ ] Old source cursors/sessions closed before opening new connections?
+- [ ] Leases/fencing for multi-worker/partition ownership?
+- [ ] Old workers prevented from advancing checkpoints or regressing sink?
+- [ ] Graceful drain and replay of unfinished in-flight work?
+- [ ] Monitoring for lag, retention headroom, stuck pending items, and CDC disk?
+- [ ] `GAP_DETECTED` and rebuild/restore runbooks?
+- [ ] Fault injection before/after sink commits and checkpoints?
+- [ ] Failover, rebalances, and pod restarts tested on realistic topology?
 
-### 39.4. Bảo mật và độ đúng nghiệp vụ
+### 39.4. Security and Business Correctness
 
-- [ ] Checkpoint store có ACL/tenant isolation và TLS?
-- [ ] Không log raw tokens/PII vào metric labels?
-- [ ] Auth/permissions được kiểm tra khi reconnect?
-- [ ] Không replay tạo lại dữ liệu đã bị privacy-erased?
-- [ ] Có source/target revision reconciliation và delete verification?
-- [ ] Có audit trail cho manual cursor reset/skip/rebuild?
-- [ ] Biết rõ delivery guarantee theo từng connector/engine version?
-- [ ] Đã ghi hạn chế của Redis Pub/Sub, Cassandra paging, Mongo updateLookup?
+- [ ] Checkpoint store has ACL/tenant isolation and TLS?
+- [ ] Raw tokens/PII excluded from metric labels?
+- [ ] Auth/permissions re-verified on reconnect?
+- [ ] Replays cannot recreate privacy-erased data?
+- [ ] Source/target revision reconciliation and delete verification?
+- [ ] Audit trail for manual cursor resets/skips/rebuilds?
+- [ ] Delivery guarantees documented per connector/engine version?
+- [ ] Limitations of Redis Pub/Sub, Cassandra paging, and Mongo `updateLookup` documented?
 
-## 40. Runbook ngắn cho on-call khi consumer bị gián đoạn
+## 40. Brief On-Call Runbook When a Consumer Is Interrupted
 
-Khi giám sát báo CDC lag tăng, reconnect loops hoặc token invalid, xử lý theo thứ tự:
+When monitoring alerts on rising CDC lag, reconnect loops, or invalid tokens, proceed in order:
 
-1. **Xác nhận nguồn và phạm vi**: connector, database/tenant, partition, pipeline version; tránh can thiệp nhầm consumer.
-2. **Đọc trạng thái checkpoint**: last applied position, owner epoch, cập nhật lần cuối và source history headroom; không chỉnh token thủ công.
-3. **Phân loại lỗi**: network transient, auth, schema, invalid cursor, trimmed history, sink/CP failure.
-4. **Kiểm tra sink**: business revision/tombstone/ledger có applied events gần mốc checkpoint chưa.
-5. **Bảo đảm ownership**: release stale owner, fencing epoch, không để hai workers cùng commit mốc.
-6. **Nếu lỗi tạm thời**: bounded reconnect, reload checkpoint bền, idempotent replay và theo dõi lag.
-7. **Nếu thiếu lịch sử**: mark GAP_DETECTED, dừng auto reset, xác định snapshot+CDC/reconciliation plan.
-8. **Kiểm tra deletion/ACL**: bảo đảm source deletes không bị hồi sinh bởi backfill/replay.
-9. **Xác minh catch-up**: source head/target watermark, per-partition coverage, duplicates, pending backlog.
-10. **Ghi audit**: mốc trước/sau, root cause, operator action và proof of recovery.
+1. **Confirm source and scope**: connector, database/tenant, partition, pipeline version; avoid touching the wrong consumer.
+2. **Read checkpoint state**: last applied position, owner epoch, last updated time, and source history headroom; do not edit tokens manually.
+3. **Classify error**: transient network, auth, schema, invalid cursor, trimmed history, sink/CP failure.
+4. **Inspect sink**: check whether business revisions/tombstones/ledgers show applied events near the checkpoint.
+5. **Enforce ownership**: release stale owners, bump fencing epochs, ensure two workers are not committing the same mark.
+6. **If transient**: bounded reconnect, reload durable checkpoint, idempotent replay, monitor lag.
+7. **If history missing**: mark `GAP_DETECTED`, halt auto-resets, initiate snapshot+CDC/reconciliation plan.
+8. **Verify deletions/ACLs**: ensure source deletes are not resurrected by backfill/replay.
+9. **Verify catch-up**: source head/target watermark, per-partition coverage, duplicates, pending backlog.
+10. **Record audit**: before/after positions, root cause, operator actions, and proof of recovery.
 
-Không sửa `status=RUNNING` hay xóa checkpoint để dashboard xanh trở lại nếu chưa chứng minh target đồng bộ đúng.
+Never flip `status=RUNNING` or delete checkpoints to turn dashboards green without proving the target is accurately synchronized.
 
-## 41. Ghi nhớ
+## 41. Takeaways
 
-- **Resume token là vị trí nguồn; checkpoint là vị trí đã xử lý bền.** Hai giá trị chỉ trùng khi không còn event đang xử lý và checkpoint đã commit.
-- **Ghi sink trước, lưu checkpoint sau** là quy tắc nền tảng để không bỏ qua events. Nếu crash sau sink nhưng trước checkpoint, phải chấp nhận replay.
-- **At-least-once + idempotency** thường là lựa chọn thực dụng. Exactly-once effect cần transaction/fencing/dedup rõ ràng, không đến tự động từ Reactor hoặc CDC.
-- **Nguồn khác nhau có cursor khác nhau**: MongoDB BSON token, Redis group/PEL, Neo4j CDC change ID, Cassandra CDC commitlogs, DynamoDB Streams shard sequence number.
-- **MongoDB `resumeAfter` khác `startAfter`**, và token chỉ có ích khi oplog còn lịch sử và pipeline/options tương thích.
-- **Redis `XREADGROUP ... >` không tự reclaim pending**; cần XPENDING/XAUTOCLAIM và XACK sau durable sink.
-- **Neo4j change ID không phải causal bookmark**, Cassandra paging state không phải CDC offset, DynamoDB shard iterator tạm thời không phải checkpoint lâu dài.
-- **Không checkpoint vượt qua event còn in-flight**: xử lý tuần tự per partition hoặc dùng contiguous-prefix commit.
-- **Khi history bị trim, không start “now” một cách im lặng**; mark GAP_DETECTED và chạy rebuild/reconciliation.
-- **Lease cần fencing và sink revision guards** để worker cũ không ghi muộn sau khi mất ownership.
-- **Client cancel/timeout không chứng minh write rollback**. Lost ACK làm outcome UNKNOWN; dùng operation ledger và idempotency.
-- **Snapshot+CDC cần boundary không gap**, nhất là trong thời gian backfill dài.
-- **Đo correctness cùng lag**: source revisions, delete/ACL state, pending entries, retry budget và retention headroom.
+- **A resume token is a source position; a checkpoint is a durably processed position.** The two match only when no events remain in flight and the checkpoint has committed.
+- **Write sink first, save checkpoint after** is the foundational rule to avoid skipping events. Crashing after sink but before checkpoint requires accepting replay.
+- **At-least-once + idempotency** is usually the pragmatic choice. Exactly-once effects require explicit transactions/fencing/dedup—they do not come automatically from Reactor or CDC.
+- **Different sources have different cursors**: MongoDB BSON tokens, Redis groups/PELs, Neo4j CDC change IDs, Cassandra CDC commitlogs, DynamoDB Streams shard sequence numbers.
+- **MongoDB `resumeAfter` differs from `startAfter`**, and tokens only work while oplog history remains and pipeline/options match.
+- **Redis `XREADGROUP ... >` does not reclaim pending entries**; you need `XPENDING`/`XAUTOCLAIM` and `XACK` after durable sink writes.
+- **Neo4j change IDs are not causal bookmarks**, Cassandra paging states are not CDC offsets, and temporary DynamoDB shard iterators are not long-term checkpoints.
+- **Never checkpoint past in-flight events**: process sequentially per partition or commit via a contiguous prefix.
+- **When history is trimmed, never silently start at "now"**; mark `GAP_DETECTED` and run rebuild/reconciliation.
+- **Leases need fencing and sink revision guards** so old workers cannot write late after losing ownership.
+- **Client cancels/timeouts do not prove write rollback**. Lost ACKs leave outcomes `UNKNOWN`; use operation ledgers and idempotency.
+- **Snapshot+CDC needs a gap-free boundary**, especially across long backfills.
+- **Measure correctness alongside lag**: source revisions, delete/ACL state, pending entries, retry budgets, and retention headroom.
 
-## 42. Tài liệu tham khảo chính thức
+## 42. Official References
 
-Những API, defaults, edition limits và error codes có thể thay đổi theo phiên bản; đối chiếu đúng driver/server đang dùng:
+APIs, defaults, edition limits, and error codes vary by version; verify against your exact driver/server:
 
 - [MongoDB Change Streams — Resume tokens, resumeAfter/startAfter, postBatchResumeToken](https://www.mongodb.com/docs/manual/changestreams/)
 - [MongoDB Java Sync Driver — Change Streams](https://www.mongodb.com/docs/drivers/java/sync/current/logging-monitoring/change-streams/)
 - [MongoDB Java Reactive Streams Driver — Change Streams](https://www.mongodb.com/docs/languages/java/reactive-streams-driver/current/logging-monitoring/change-streams/)
-- [Redis — XREADGROUP và Pending Entries List](https://redis.io/docs/latest/commands/xreadgroup/)
+- [Redis — XREADGROUP and Pending Entries List](https://redis.io/docs/latest/commands/xreadgroup/)
 - [Redis — XACK](https://redis.io/docs/latest/commands/xack/)
 - [Redis — XPENDING](https://redis.io/docs/latest/commands/xpending/)
 - [Redis — XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
@@ -1923,4 +1923,4 @@ Những API, defaults, edition limits và error codes có thể thay đổi theo
 - [Spring Data Redis — Redis Streams](https://docs.spring.io/spring-data/redis/reference/redis/redis-streams.html)
 - [Reactor — Error Handling and Testing](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
 
-**Phạm vi kiểm chứng:** Bài này diễn giải thiết kế, ví dụ Java, recovery strategy và test scenarios ở bước viết Knowledge. Ví dụ source/sink checkpoint interfaces chỉ là minh họa và cần được triển khai theo engine/version cụ thể. Việc chạy integration tests, fault injection trên cluster thật và kiểm định nội dung học thuật chuyên sâu nằm ở bước Content QA tiếp theo.
+**Verification scope:** This lesson covers design, Java examples, recovery strategies, and test scenarios at the Knowledge authoring stage. Source/sink checkpoint interfaces are illustrative and must be implemented for your specific engine/version. Running integration tests, fault injection on real clusters, and deeper academic content validation belong to the subsequent Content QA stage.

@@ -1,94 +1,94 @@
-# Lựa chọn một-một, đối tượng nhúng hoặc gộp cùng entity
+# Choosing Between One-to-One, Embedded Objects, or Merging into the Same Entity
 
-Khi thiết kế một mô hình dữ liệu với JPA/Hibernate, hai nhóm thuộc tính có quan hệ rất chặt chẽ chưa chắc cần hai entity và một quan hệ `@OneToOne`. Đôi khi chúng chỉ tạo thành **một giá trị thuộc về entity khác**, thích hợp với `@Embeddable` và `@Embedded`. Có trường hợp đơn giản hơn nữa: các thuộc tính nên nằm thẳng trong cùng entity, không cần một kiểu Java riêng.
+When designing a data model with JPA/Hibernate, two closely related groups of attributes do not necessarily require two entities and a `@OneToOne` relationship. Sometimes they simply form **a value belonging to another entity**, well suited to `@Embeddable` and `@Embedded`. In even simpler cases, the attributes should sit directly inside the same entity without introducing a separate Java type.
 
-Ba lựa chọn thường gặp:
+Three common options:
 
-1. **Hai entity liên kết một-một bằng `@OneToOne`:** có hai đối tượng có identity riêng trong mô hình persistence, có thể có hai bảng và ràng buộc khóa ngoại duy nhất.
-2. **Một entity chứa value object `@Embedded`:** có một entity với các thuộc tính được nhóm thành kiểu Java có ý nghĩa, thường lưu trong **cùng hàng của bảng owner**.
-3. **Gộp thuộc tính vào cùng entity:** vẫn một entity, nhưng các field được khai báo trực tiếp mà không tạo lớp con.
+1. **Two entities linked one-to-one via `@OneToOne`:** two objects with separate identities in the persistence model, typically two tables and a unique foreign key constraint.
+2. **One entity containing an `@Embedded` value object:** a single entity whose attributes are grouped into a meaningful Java type, usually stored in **the same row of the owner table**.
+3. **Merging attributes into the same entity:** still one entity, with fields declared directly without creating a sub-class.
 
-Để chọn đúng, phải bắt đầu từ **identity, vòng đời, các bất biến nghiệp vụ, cách truy cập, ràng buộc database và khả năng mô hình thay đổi**, thay vì chỉ dựa vào việc trong sơ đồ có đúng một đối tượng A cho một đối tượng B.
+To choose correctly, start from **identity, lifecycle, business invariants, access patterns, database constraints, and likelihood of model evolution**, rather than merely noting that the diagram shows one object A per object B.
 
-## 1. Bài toán ví dụ: tài khoản, hồ sơ và địa chỉ
+## 1. Example Problem: Account, Profile, and Address
 
-Giả sử xây ứng dụng quản lý tài khoản khách hàng, cần lưu:
+Suppose we are building a customer account management application that needs to store:
 
-- `Account`: ID, email, trạng thái tài khoản.
-- `AccountProfile`: tên hiển thị, tiểu sử, ảnh đại diện; có thể được tạo sau khi khách hàng đăng ký.
-- `Address`: đường phố, thành phố, mã bưu chính, quốc gia; một tài khoản có thể có địa chỉ thanh toán và giao hàng.
-- `marketingOptIn`: lựa chọn nhận thông tin quảng bá, luôn là một phần của trạng thái tài khoản.
+- `Account`: ID, email, account status.
+- `AccountProfile`: display name, biography, avatar; may be created after the customer registers.
+- `Address`: street, city, postal code, country; an account can have billing and shipping addresses.
+- `marketingOptIn`: choice to receive promotional info, always part of the account's state.
 
-Ba phần thông tin bổ sung có những đặc điểm khác nhau:
+The three pieces of supplementary information have different characteristics:
 
-| Thông tin | Câu hỏi nghiệp vụ | Lựa chọn ban đầu |
+| Information | Business Question | Initial Choice |
 |---|---|---|
-| Hồ sơ cá nhân | Hồ sơ có thể được tạo/xóa, quản lý riêng, có chính sách đọc/ghi riêng không? | Cân nhắc entity `AccountProfile` liên kết `@OneToOne` |
-| Địa chỉ | Có cần ID độc lập hay chỉ là một giá trị gồm nhiều trường gắn với tài khoản? | `@Embeddable Address` và `@Embedded` |
-| Lựa chọn marketing | Chỉ một cờ đơn giản, không cần một object có ngữ nghĩa riêng? | Field trực tiếp trong `Account` |
+| Personal profile | Can profile be created/deleted/managed independently, with separate read/write policies? | Consider `AccountProfile` entity linked via `@OneToOne` |
+| Address | Does it need an independent ID, or is it just a multi-field value attached to the account? | `@Embeddable Address` and `@Embedded` |
+| Marketing choice | Just a simple flag needing no separate semantic object? | Direct field in `Account` |
 
-Những lựa chọn này **không loại trừ lẫn nhau**: cùng một `Account` có thể có hai `Address` được nhúng, một cờ `marketingOptIn` trực tiếp và một quan hệ một-một tới `AccountProfile`.
+These choices are **not mutually exclusive**: the same `Account` can have two embedded `Address` values, a direct `marketingOptIn` flag, and a one-to-one relationship to `AccountProfile`.
 
-### 1.1. Quan hệ nghiệp vụ “một-một” không đủ để quyết định @OneToOne
+### 1.1. A "One-to-One" Business Relationship Is Not Enough to Pick @OneToOne
 
-Một tài khoản có **một cài đặt nhận email** không đồng nghĩa cài đặt đó phải là entity riêng. Một tài khoản có **một địa chỉ thanh toán** cũng chưa đủ để tạo bảng `addresses` với khóa chính độc lập. Nếu không có identity, vòng đời hoặc nhu cầu quản lý riêng, việc tạo entity con có thể chỉ làm tăng số bảng, join và mã đồng bộ.
+An account having **one email preference** does not mean that preference must be a separate entity. An account having **one billing address** is also not enough reason to create an `addresses` table with an independent primary key. Without separate identity, lifecycle, or management needs, creating a child entity can just add extra tables, joins, and synchronization code.
 
-Ngược lại, một hồ sơ có thể cần được tải riêng, tồn tại tùy chọn, có quyền truy cập hoặc vòng đời riêng. Khi đó một entity liên kết một-một có thể mang lại lợi ích thực sự.
+Conversely, a profile might need to be loaded separately, exist optionally, or have its own access permissions or lifecycle. In that case, an entity linked one-to-one brings real benefits.
 
-## 2. Nhìn nhanh ba lựa chọn
+## 2. Quick Comparison of the Three Options
 
-| Tiêu chí | `@OneToOne` giữa hai entity | `@Embedded` value object | Field trực tiếp trong một entity |
+| Criterion | `@OneToOne` Between Two Entities | `@Embedded` Value Object | Direct Fields in One Entity |
 |---|---|---|---|
-| Số entity JPA | Hai | Một | Một |
-| Entity con có `@Id` riêng? | Có, hoặc dùng shared primary key | Không | Không có entity con |
-| Nơi lưu phổ biến | Hai bảng với FK unique hoặc shared PK | Cùng bảng owner | Cùng bảng owner |
-| Có identity persistence độc lập? | Có cho cả hai entity | Không | Không |
-| Có thể truy vấn trực tiếp như entity? | Có | Không tự đứng thành root entity JPQL | Truy vấn qua owner |
-| Vòng đời | Có thể quản lý riêng hoặc cascade theo chính sách | Đi cùng owner | Đi cùng owner |
-| Có thể gắn quan hệ entity riêng? | Có | Có một số mapping cho embeddable nhưng cần cân nhắc; không phải entity độc lập | Thuộc tính trên owner |
-| Có thể tái sử dụng cấu trúc nhiều nơi? | Có, nhưng mỗi instance mang identity riêng | Rất phù hợp để tái sử dụng kiểu giá trị | Thường phải lặp lại field |
-| Cần join để lấy dữ liệu? | Thường có nếu ở hai bảng | Không cần join riêng vì cùng hàng | Không |
-| Khi phù hợp | Hai đối tượng có identity/lifecycle hoặc chính sách quản lý riêng | Nhóm thuộc tính tạo thành một giá trị có nghĩa | Vài thuộc tính đơn giản của chính entity |
+| Number of JPA entities | Two | One | One |
+| Does child entity have its own `@Id`? | Yes, or uses shared primary key | No | No child entity |
+| Common storage | Two tables with unique FK or shared PK | Same owner table | Same owner table |
+| Independent persistence identity? | Yes for both entities | No | No |
+| Can be queried directly as an entity? | Yes | Cannot stand alone as a JPQL root entity | Queried via owner |
+| Lifecycle | Can be managed independently or cascaded by policy | Lives with owner | Lives with owner |
+| Can attach separate entity relationships? | Yes | Some mappings exist for embeddables with caveats; not an independent entity | Properties on owner |
+| Reusable structure across places? | Yes, though each instance carries its own identity | Very suitable for reusing value types | Usually requires duplicating fields |
+| Join needed to fetch data? | Usually yes if across two tables | No separate join since same row | No |
+| When it fits | Two objects with separate identity/lifecycle or management policies | Group of attributes forming a meaningful value | A few simple attributes of the entity itself |
 
-Cần phân biệt **mô hình Java** và **mô hình quan hệ**. `@Embedded` và field gộp đều có thể tạo cùng một schema vật lý. `@OneToOne` thường dùng hai bảng, nhưng bản chất của annotation là quan hệ giữa **hai entity**, không phải lời hứa rằng một bảng thứ hai luôn bắt buộc trong mọi kiểu mapping.
+Distinguish the **Java model** from the **relational model**. `@Embedded` and merged fields can produce the exact same physical schema. `@OneToOne` usually uses two tables, yet the essence of the annotation is a relationship between **two entities**, not a promise that a second table is always mandatory in every mapping style.
 
-## 3. Câu hỏi then chốt: đối tượng này có identity riêng không?
+## 3. The Key Question: Does This Object Have Its Own Identity?
 
-Trong JPA, entity có identity được xác định bằng kiểu entity và giá trị định danh theo `@Id` hoặc `@EmbeddedId`. Hai entity có thể được quản lý riêng trong persistence context.
+In JPA, an entity's identity is defined by its entity type and identifier value per `@Id` or `@EmbeddedId`. Two entities can be managed separately inside the persistence context.
 
-Giả sử:
+Suppose:
 
 ~~~java
 Account account = entityManager.find(Account.class, 10L);
 AccountProfile profile = entityManager.find(AccountProfile.class, 20L);
 ~~~
 
-`AccountProfile` có entity identity riêng, thường tương ứng với một hàng trong bảng hồ sơ. Ngay cả khi mỗi tài khoản chỉ có tối đa một hồ sơ, đây vẫn là hai entity.
+`AccountProfile` has its own entity identity, typically corresponding to a row in the profiles table. Even if each account has at most one profile, these are still two entities.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 Account account = entityManager.find(Account.class, 10L);
 Address billing = account.getBillingAddress();
 ~~~
 
-Nếu `Address` là `@Embeddable`, `billing` **không có entity identity độc lập**. Không có lời gọi chuẩn như `entityManager.find(Address.class, ...)` vì `Address` không phải entity. Sự tồn tại của nó được diễn giải trong ngữ cảnh entity owner.
+If `Address` is `@Embeddable`, `billing` **has no independent entity identity**. There is no standard call like `entityManager.find(Address.class, ...)` because `Address` is not an entity. Its existence is interpreted within the context of its owner entity.
 
-### 3.1. Kiểm tra bằng ngôn ngữ nghiệp vụ
+### 3.1. Testing with Domain Language
 
-Hãy thử các câu hỏi:
+Try these questions:
 
-- “Hồ sơ của tài khoản A” có thể là một bản ghi quản trị riêng, được tạo sau, bị xóa hoặc audit độc lập không?
-- “Địa chỉ thanh toán của tài khoản A” có phải là **một giá trị của A** hơn là một đối tượng cần ID riêng?
-- “Người dùng đồng ý nhận marketing” có phải chỉ là một trạng thái của tài khoản?
-- Đối tượng có xuất hiện trong API hoặc nghiệp vụ như tài nguyên với ID riêng không?
-- Có thể thay toàn bộ đối tượng bằng giá trị mới mà không cần giữ lịch sử/identity của bản cũ không?
+- Can "Account A's profile" be a separate administrative record, created later, deleted, or audited independently?
+- Is "Account A's billing address" **a value belonging to A** rather than an object needing its own ID?
+- Is "user opted into marketing" merely a state of the account?
+- Does the object appear in APIs or business logic as a resource with its own ID?
+- Can the entire object be replaced by a new value without preserving the history/identity of the old version?
 
-Nếu câu trả lời chủ yếu là “đây chỉ là giá trị của owner”, `@Embedded` hoặc field gộp thường đơn giản hơn. **Có nhiều thuộc tính không tự tạo ra nhu cầu entity identity**; một địa chỉ gồm sáu trường vẫn có thể là value object.
+If the answers are mostly "this is just a value of the owner," `@Embedded` or merged fields are usually simpler. **Having many attributes does not by itself create a need for entity identity**; an address with six fields can still be a value object.
 
-## 4. Lựa chọn thứ nhất: @OneToOne với hai entity
+## 4. First Option: `@OneToOne` with Two Entities
 
-Giả sử `AccountProfile` được tạo sau khi đăng ký, có thể được sửa/xóa riêng. Mô hình database gồm hai bảng:
+Suppose `AccountProfile` is created after registration and can be edited/deleted separately. The database model consists of two tables:
 
 ~~~text
 accounts
@@ -106,21 +106,21 @@ account_profiles
 | 20 | 10         | An           | Java developer  |
 +----+------------+--------------+-----------------+
 
-accounts.id = 11 chưa có profile.
-account_profiles.account_id tham chiếu accounts.id và UNIQUE.
+accounts.id = 11 does not have a profile yet.
+account_profiles.account_id references accounts.id and is UNIQUE.
 ~~~
 
-Các ràng buộc quan trọng:
+Key constraints:
 
-- Mỗi hồ sơ thuộc **đúng một tài khoản**: `account_id NOT NULL` và foreign key.
-- Mỗi tài khoản có **tối đa một hồ sơ**: unique constraint trên `account_id`.
-- Một tài khoản có thể **chưa có hồ sơ**: bảng `accounts` không nhất thiết có hàng tương ứng trong `account_profiles`.
+- Each profile belongs to **exactly one account**: `account_id NOT NULL` and foreign key.
+- Each account has **at most one profile**: unique constraint on `account_id`.
+- An account may **not have a profile yet**: the `accounts` table does not necessarily have a matching row in `account_profiles`.
 
-Lưu ý: *one-to-one* thường là **một-đến-không-hoặc-một** từ phía tài khoản, nếu hồ sơ là tùy chọn. Unique foreign key không thể tự bảo đảm mọi hàng ở bảng cha đều có bản ghi con.
+Note: *one-to-one* is often **one-to-zero-or-one** from the account side if profile is optional. A unique foreign key cannot by itself guarantee every row in the parent table has a child record.
 
-### 4.1. Schema với foreign key unique
+### 4.1. Schema with a Unique Foreign Key
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -140,11 +140,11 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-`account_profiles.id` là primary key của hồ sơ; `account_profiles.account_id` là foreign key **duy nhất**. Nếu thiếu `UNIQUE(account_id)`, database có thể nhận nhiều hồ sơ cùng tham chiếu một tài khoản; đó là quan hệ nhiều-một ở mức dữ liệu dù mã Java có khai báo `@OneToOne`.
+`account_profiles.id` is the profile's primary key; `account_profiles.account_id` is a **unique** foreign key. Without `UNIQUE(account_id)`, the database could accept multiple profiles referencing the same account; that is a many-to-one relationship at the data level even if Java declares `@OneToOne`.
 
-### 4.2. Mapping JPA hai chiều
+### 4.2. Bidirectional JPA Mapping
 
-Code minh họa trong package `com.example.identity`:
+Illustrative code in package `com.example.identity`:
 
 ~~~java
 import jakarta.persistence.*;
@@ -182,7 +182,7 @@ public class Account {
         String bio
     ) {
         if (profile != null) {
-            throw new IllegalStateException("Đã có profile");
+            throw new IllegalStateException("Already has a profile");
         }
 
         AccountProfile created =
@@ -202,7 +202,7 @@ public class Account {
 }
 ~~~
 
-Entity hồ sơ:
+Profile entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -260,18 +260,18 @@ public class AccountProfile {
 }
 ~~~
 
-Các quyết định trong mapping:
+Mapping decisions:
 
-1. **Phía sở hữu quan hệ** là `AccountProfile.account`, vì thuộc tính này có `@JoinColumn(name = "account_id")` và quản lý foreign key.
-2. **Phía nghịch đảo** là `Account.profile` với `mappedBy = "account"`; không khai báo thêm một `@JoinColumn` khác trên phía này.
-3. `optional = false` trên `AccountProfile.account` thể hiện hồ sơ phải có tài khoản; `nullable = false` tương ứng với ràng buộc cột.
-4. `unique = true` và ràng buộc `UNIQUE(account_id)` của schema mới cưỡng chế “tối đa một hồ sơ” ở DB.
-5. `cascade = ALL` cùng `orphanRemoval = true` mô tả chính sách cho hồ sơ phụ thuộc vòng đời tài khoản trong **ví dụ này**. Không tự dùng cùng cascade cho mọi quan hệ một-một.
-6. `fetch = LAZY` là một yêu cầu/gợi ý chiến lược fetch; đặc biệt với phía nghịch đảo của one-to-one, hành vi lazy thực tế còn tùy provider và bytecode enhancement.
+1. **Owning side** is `AccountProfile.account`, because this property carries `@JoinColumn(name = "account_id")` and manages the foreign key.
+2. **Inverse side** is `Account.profile` with `mappedBy = "account"`; do not declare another `@JoinColumn` on this side.
+3. `optional = false` on `AccountProfile.account` indicates a profile must have an account; `nullable = false` corresponds to the column constraint.
+4. `unique = true` and the schema's `UNIQUE(account_id)` constraint enforce "at most one profile" in the DB.
+5. `cascade = ALL` together with `orphanRemoval = true` expresses the policy for a profile dependent on the account lifecycle in **this example**. Do not automatically apply the same cascades to every one-to-one relationship.
+6. `fetch = LAZY` is a fetch strategy request/hint; especially on the inverse side of a one-to-one, actual lazy behavior depends on provider and bytecode enhancement.
 
-### 4.3. Duy trì hai phía của quan hệ
+### 4.3. Maintaining Both Sides of the Relationship
 
-Trong quan hệ hai chiều, Java object graph cần nhất quán:
+In a bidirectional relationship, the Java object graph must stay consistent:
 
 ~~~java
 Account account = new Account("a@example.com");
@@ -280,21 +280,21 @@ account.createProfile("An", "Java developer");
 entityManager.persist(account);
 ~~~
 
-`createProfile(...)` đặt `AccountProfile.account` và `Account.profile`. Nhờ cascade PERSIST từ tài khoản, `persist(account)` kéo theo hồ sơ. Nếu bỏ cascade, ứng dụng cần persist hồ sơ theo đúng thứ tự/transaction và quan hệ tương ứng.
+`createProfile(...)` sets both `AccountProfile.account` and `Account.profile`. Thanks to PERSIST cascade from account, `persist(account)` brings along the profile. Without cascade, the application must persist profile in the proper order/transaction and relationship.
 
-**Database cập nhật foreign key dựa trên phía sở hữu.** Nếu chỉ đặt `account.profile = someProfile` ở phía `mappedBy`, nhưng `someProfile.account` không đúng, kết quả persist có thể khác mong muốn.
+**The database updates the foreign key based on the owning side.** If you only set `account.profile = someProfile` on the `mappedBy` side while `someProfile.account` is wrong, persistence results may not match expectations.
 
-Khi hỗ trợ thay hoặc xóa profile, nên xây method nghiệp vụ thống nhất và giữ hai phía cùng thay đổi. `orphanRemoval = true` cho phép xóa entity con khi nó bị gỡ khỏi quan hệ sở hữu, nhưng cần xét cách provider xử lý thay thế đối tượng, flush, unique constraint và việc hồ sơ có thực sự thuộc vòng đời owner. Không dùng nó với đối tượng được chia sẻ hoặc cần giữ lịch sử độc lập.
+When supporting profile replacement or deletion, build unified business methods keeping both sides synchronized. `orphanRemoval = true` allows deleting the child entity when detached from its owning relationship, yet consider how the provider handles object replacement, flush order, unique constraints, and whether the profile truly belongs to the owner's lifecycle. Do not use it with shared objects or ones requiring independent history retention.
 
-### 4.4. Khi nào không nên cascade REMOVE?
+### 4.4. When Should You Not Cascade REMOVE?
 
-Nếu profile được lưu để audit, hoặc entity liên kết có vòng đời độc lập, xóa tài khoản không nhất thiết được xóa profile ngay. Khi đó cần quy tắc ẩn danh hóa, soft delete, archive hoặc xử lý riêng.
+If profiles are retained for audit, or the linked entity has an independent lifecycle, deleting an account should not necessarily delete the profile immediately. Anonymization rules, soft deletes, archiving, or separate handling are needed instead.
 
-Tương tự, nếu quan hệ một-một là `Employee → Office`, xóa nhân viên **không được xóa văn phòng** vì văn phòng không thuộc sở hữu vòng đời của nhân viên. `@OneToOne` không mang nghĩa mặc định “tự xóa object bên kia”.
+Similarly, if the one-to-one relationship is `Employee → Office`, deleting an employee **must not delete the office** because the office does not belong to the employee's lifecycle ownership. `@OneToOne` does not implicitly mean "auto-delete the object on the other side."
 
-## 5. Biến thể @OneToOne: shared primary key với @MapsId
+## 5. `@OneToOne` Variant: Shared Primary Key with `@MapsId`
 
-Khi entity con chỉ tồn tại để mở rộng entity cha và không cần một chuỗi ID riêng, có thể dùng **shared primary key**: khóa chính của hồ sơ cũng là khóa ngoại trỏ tới tài khoản.
+When the child entity exists solely to extend the parent entity and needs no separate ID sequence, a **shared primary key** can be used: the profile's primary key is also the foreign key pointing to the account.
 
 ~~~text
 accounts
@@ -304,7 +304,7 @@ account_profiles
   account_id = 10 (PRIMARY KEY + FOREIGN KEY -> accounts.id)
 ~~~
 
-Schema ví dụ:
+Example schema:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -321,7 +321,7 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-Entity hồ sơ:
+Profile entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -362,9 +362,9 @@ public class AccountProfile {
 }
 ~~~
 
-Với `@MapsId`, provider ánh xạ giá trị ID của hồ sơ từ khóa của `Account` được tham chiếu. **Không đặt thêm `@GeneratedValue` riêng cho ID hồ sơ** trong kiểu shared PK này.
+With `@MapsId`, the provider maps the profile's ID value from the referenced `Account`'s key. **Do not add a separate `@GeneratedValue` for the profile's ID** in this shared PK style.
 
-Phía Account có thể giữ:
+The Account side can keep:
 
 ~~~java
 @OneToOne(
@@ -376,33 +376,33 @@ Phía Account có thể giữ:
 private AccountProfile profile;
 ~~~
 
-Cách shared PK có lợi khi:
+The shared PK approach helps when:
 
-- Hồ sơ không có ID tự sinh độc lập;
-- quan hệ là một hồ sơ cho tối đa một account;
-- muốn sử dụng một cột vừa làm PK vừa làm FK, không phải thêm cột `id` và `account_id UNIQUE`;
-- vòng đời hồ sơ gắn mạnh với tài khoản.
+- The profile has no independently generated ID;
+- the relationship is at most one profile per account;
+- you want a single column serving as both PK and FK without adding both `id` and `account_id UNIQUE`;
+- profile lifecycle is tightly coupled to the account.
 
-Nhưng shared PK **vẫn là hai entity và hai bảng**. Cùng ID không biến profile thành `@Embeddable`. Nó cũng không bắt buộc mọi `Account` có profile: một account có thể không có hàng child tương ứng nếu schema và nghiệp vụ cho phép.
+Still, shared PK **remains two entities and two tables**. Sharing an ID does not turn profile into an `@Embeddable`. Nor does it force every `Account` to have a profile: an account can still lack a matching child row if schema and business rules allow.
 
-### 5.1. Chọn FK unique hay shared PK?
+### 5.1. Choosing Unique FK vs. Shared PK?
 
-| Yếu tố | PK riêng + FK unique | Shared PK với `@MapsId` |
+| Factor | Separate PK + Unique FK | Shared PK with `@MapsId` |
 |---|---|---|
-| PK của bảng con | `id` riêng | `account_id` vừa PK vừa FK |
-| FK tới bảng cha | `account_id UNIQUE NOT NULL` | `account_id PRIMARY KEY REFERENCES ...` |
-| ID của con | Có thể độc lập với ID cha | Cùng giá trị ID cha |
-| Khi phù hợp | Con cần ID và khả năng tham chiếu riêng rõ ràng | Con là phần mở rộng định danh của cha |
-| Độ phức tạp | Dễ hiểu khi hệ thống đã có PK riêng | Cần hiểu `@MapsId` và lifecycle cấp ID |
-| Số bảng/nhu cầu join | Vẫn hai bảng | Vẫn hai bảng |
+| Child table PK | Separate `id` | `account_id` is both PK and FK |
+| FK to parent table | `account_id UNIQUE NOT NULL` | `account_id PRIMARY KEY REFERENCES ...` |
+| Child's ID | Independent of parent ID | Same value as parent ID |
+| Fits when | Child needs clear separate ID and referencing capability | Child is an identity extension of parent |
+| Complexity | Easy to grasp when system already has separate PKs | Requires understanding `@MapsId` and ID-assignment lifecycle |
+| Table count/join need | Still two tables | Still two tables |
 
-Nếu schema có sẵn PK riêng của profile, đừng vội đổi sang shared PK chỉ vì nó gọn hơn: việc đổi có thể ảnh hưởng foreign key ở các bảng khác và dữ liệu đã được tham chiếu bên ngoài.
+If the schema already has a separate PK on profile, do not rush to switch to a shared PK just because it looks tidier: switching can affect foreign keys in other tables and externally referenced data.
 
-## 6. Lựa chọn thứ hai: @Embeddable và @Embedded
+## 6. Second Option: `@Embeddable` and `@Embedded`
 
-Một **value object** thường được xác định bởi nội dung, không phải identity riêng. Ví dụ địa chỉ gồm đường, thành phố, mã bưu chính, quốc gia. Một địa chỉ trong tài khoản không nhất thiết là thực thể độc lập cần repository hoặc ID.
+A **value object** is typically defined by its content rather than a separate identity. For example, an address consists of street, city, postal code, and country. An address on an account is not necessarily an independent entity needing its own repository or ID.
 
-Khai báo:
+Declaration:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -454,9 +454,9 @@ public class Address {
 }
 ~~~
 
-`@Embeddable` đánh dấu một lớp dùng làm component/giá trị được nhúng. Nó **không có `@Entity` và không có `@Id`**. Lớp này có thể có constructor không tham số `protected` để provider khởi tạo, cùng constructor nghiệp vụ để sử dụng trong code.
+`@Embeddable` marks a class used as an embedded component/value. It **has no `@Entity` and no `@Id`**. The class can have a `protected` no-arg constructor for provider instantiation alongside a business constructor for code usage.
 
-Trong `Account`:
+In `Account`:
 
 ~~~java
 @Embedded
@@ -502,13 +502,13 @@ private Address billingAddress;
 private Address shippingAddress;
 ~~~
 
-Đoạn trên là phần field bổ sung của entity `Account`, không phải một class mới độc lập.
+The snippet above represents additional fields on the `Account` entity, not an independent new class.
 
-**Tại sao cần `@AttributeOverride`?** Vì cùng kiểu `Address` được dùng hai lần. Nếu provider mặc định dùng cùng tên cột `street`, `city` cho cả hai, sẽ bị xung đột hoặc mapping mơ hồ. Override cho phép ánh xạ cùng cấu trúc Java tới các nhóm cột riêng.
+**Why is `@AttributeOverride` needed?** Because the same `Address` type is used twice. If the provider defaulted to the same `street` and `city` column names for both, a collision or ambiguous mapping would occur. Overrides allow mapping the same Java structure to distinct column groups.
 
-### 6.1. Schema khi sử dụng embedded
+### 6.1. Schema When Using Embedded
 
-Các trường của cả hai `Address` nằm **trong một bảng `accounts`**:
+The fields of both `Address` instances reside **inside the single `accounts` table**:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -527,37 +527,37 @@ CREATE TABLE accounts (
 );
 ~~~
 
-Schema trên cho phép địa chỉ tùy chọn nên các cột đều nullable. Nếu muốn một địa chỉ là bắt buộc, cần thiết kế constraint và validation tương ứng; không lấy mặc định `nullable = false` trong ví dụ `Address` rồi kỳ vọng cùng class có thể vừa bắt buộc vừa tùy chọn khi dùng nhiều lần. Có thể dùng `@AttributeOverride` phù hợp, Bean Validation và ràng buộc database rõ ràng theo từng nhóm field.
+The schema above allows optional addresses, so all those columns are nullable. If one address should be mandatory, design appropriate constraints and validation; do not leave default `nullable = false` in `Address` and expect the same class to be both mandatory and optional when reused multiple times. You can use `@AttributeOverride` appropriately, Bean Validation, and explicit database constraints per field group.
 
-Ở một số provider, một component có tất cả cột null có thể được khôi phục thành `null` thay vì một instance `Address` rỗng. Không nên dựa vào chi tiết khôi phục “toàn null” nếu quy tắc nghiệp vụ cần phân biệt một địa chỉ rỗng với không có địa chỉ.
+In some providers, a component whose columns are all null may be hydrated as `null` instead of an empty `Address` instance. Do not rely on "all-null" hydration behavior if business rules must distinguish an empty address from no address.
 
-### 6.2. Vì sao embedded không phải @OneToOne?
+### 6.2. Why Is Embedded Not `@OneToOne`?
 
-Với `Address` nhúng:
+With an embedded `Address`:
 
-- Không có bảng `addresses` riêng chỉ vì dùng `@Embedded`.
-- Không có primary key hay foreign key để trỏ đến địa chỉ như một entity.
-- Không thể gọi `entityManager.find(Address.class, id)`.
-- Không có lifecycle `persist/remove` độc lập cho Address.
-- Khi owner được tải, các cột địa chỉ là một phần của hàng owner, không có join sang bảng component.
-- Việc sửa địa chỉ tạo thay đổi trạng thái của **Account**, được provider đồng bộ khi transaction flush.
+- There is no separate `addresses` table just from using `@Embedded`.
+- There is no primary key or foreign key pointing to an address as an entity.
+- You cannot call `entityManager.find(Address.class, id)`.
+- There is no independent `persist/remove` lifecycle for Address.
+- When the owner is loaded, address columns are part of the owner's row, with no join to a component table.
+- Editing an address modifies the state of **Account**, synchronized by the provider when the transaction flushes.
 
-Ví dụ cập nhật:
+Update example:
 
 ~~~java
 Account account = em.find(Account.class, accountId);
 
-// Phương thức nghiệp vụ đặt giá trị Address mới trên Account.
+// Business method assigns a new Address value on Account.
 account.changeShippingAddress(
     new Address("12 Nguyen Hue", "Ho Chi Minh City", "700000", "VN")
 );
 ~~~
 
-Ví dụ giả định `Account` có method `changeShippingAddress(Address)` thay thế giá trị thuộc tính nhúng. Đây là cách tiếp cận dễ kiểm soát: value object được thay nguyên khối khi địa chỉ thay đổi, thay vì phát sinh ID mới hoặc lưu component độc lập.
+The example assumes `Account` has a `changeShippingAddress(Address)` method replacing the embedded property value. This is an easy-to-control approach: the value object is replaced wholesale when the address changes, without generating new IDs or saving an independent component.
 
-### 6.3. Truy vấn trường nằm trong embeddable
+### 6.3. Querying Fields Inside an Embeddable
 
-JPQL có thể điều hướng theo đường thuộc tính:
+JPQL can navigate along the property path:
 
 ~~~java
 List<Account> accounts = em.createQuery(
@@ -571,17 +571,17 @@ List<Account> accounts = em.createQuery(
     .getResultList();
 ~~~
 
-Tại tầng SQL, provider có thể truy vấn trực tiếp cột `billing_city` của bảng `accounts`. `Address` không trở thành JPQL root entity được truy vấn bằng `FROM Address a`.
+At the SQL level, the provider can query the `billing_city` column of the `accounts` table directly. `Address` does not become a JPQL root entity queried with `FROM Address a`.
 
-### 6.4. Value object nên có ngữ nghĩa giá trị
+### 6.4. Value Objects Should Have Value Semantics
 
-Một `Address` thường có ý nghĩa theo nội dung: hai địa chỉ có cùng đường, thành phố, mã bưu chính và quốc gia có thể được coi là bằng nhau theo quy tắc nghiệp vụ. Trong Java, có thể định nghĩa `equals()` và `hashCode()` theo các trường ổn định khi thiết kế value object.
+An `Address` usually derives its meaning from its content: two addresses with the same street, city, postal code, and country can be considered equal by business rules. In Java, `equals()` and `hashCode()` can be defined based on stable fields when designing value objects.
 
-Không tự áp dụng cách so sánh theo ID của entity lên Address vì Address **không có ID**. Đối với embeddable JPA, nếu viết class bất biến ở tầng nghiệp vụ, cần bảo đảm provider vẫn có cơ chế khởi tạo/đọc field hợp lệ theo phiên bản hỗ trợ. Không dùng constructor chỉ có tham số mà quên điều kiện khởi tạo cần thiết cho provider.
+Do not apply entity ID-based equality to Address, because Address **has no ID**. For a JPA embeddable, if writing an immutable class at the business layer, ensure the provider still has a valid way to instantiate/read fields per your supported version. Do not provide only a parameterized constructor while omitting the instantiation requirements needed by the provider.
 
-### 6.5. @EmbeddedId cũng dùng embeddable, nhưng mục đích khác
+### 6.5. `@EmbeddedId` Also Uses Embeddable, Yet Serves a Different Purpose
 
-JPA còn có `@EmbeddedId` để ánh xạ **khóa chính ghép**:
+JPA also provides `@EmbeddedId` to map **composite primary keys**:
 
 ~~~java
 @Embeddable
@@ -591,7 +591,7 @@ public class EnrollmentId implements Serializable {
 
     protected EnrollmentId() {}
 
-    // equals, hashCode theo hai thành phần và các accessor...
+    // equals, hashCode on both components and accessors...
 }
 
 @Entity
@@ -601,15 +601,15 @@ public class Enrollment {
 }
 ~~~
 
-`EnrollmentId` là embeddable về mặt cú pháp, nhưng được dùng làm **ID của entity Enrollment**. Điều này khác với `@Embedded Address` thường dùng để nhóm các thuộc tính giá trị thông thường.
+`EnrollmentId` is syntactically an embeddable, yet is used as the **ID of the Enrollment entity**. This differs from `@Embedded Address`, which is normally used to group regular value attributes.
 
-Không nhầm `@Embedded` dùng value object với `@MapsId` dùng chung khóa của hai entity trong quan hệ một-một.
+Do not confuse `@Embedded` for value objects with `@MapsId` for sharing keys between two entities in a one-to-one relationship.
 
-## 7. Lựa chọn thứ ba: gộp các thuộc tính trong cùng entity
+## 7. Third Option: Merging Attributes into the Same Entity
 
-Không phải mọi nhóm field đều cần một class `@Embeddable`. Nếu thuộc tính nhỏ, được đọc và sửa cùng entity, không có khái niệm giá trị độc lập, khai báo trực tiếp sẽ dễ hiểu.
+Not every group of fields needs an `@Embeddable` class. If attributes are small, read and edited with the entity, and form no independent value concept, declaring them directly is easier to understand.
 
-Ví dụ trong `Account`:
+Example inside `Account`:
 
 ~~~java
 @Entity
@@ -646,7 +646,7 @@ public class Account {
 }
 ~~~
 
-Trong schema:
+In the schema:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -657,31 +657,31 @@ CREATE TABLE accounts (
 );
 ~~~
 
-Hai trường `marketingOptIn` và `preferredLanguage` là dữ liệu thuộc tài khoản, không cần identity riêng, quan hệ SQL hay value object nếu nghiệp vụ chưa có nhu cầu gom chúng.
+The two fields `marketingOptIn` and `preferredLanguage` are account data needing no separate identity, SQL relationship, or value object unless business logic needs to bundle them.
 
-### 7.1. Vậy lúc nào gộp, lúc nào @Embedded?
+### 7.1. So When to Merge vs. When to Use `@Embedded`?
 
-Cả hai có thể dùng cùng schema nhưng tác động khác tới cấu trúc Java:
+Both can use the exact same schema, yet impact Java structure differently:
 
-| Trường hợp | Field trực tiếp | `@Embedded` |
+| Case | Direct Fields | `@Embedded` |
 |---|---|---|
-| Một cờ `marketingOptIn` | Gọn và rõ | Có thể quá phức tạp |
-| Hai trường đơn giản không tạo một khái niệm domain | Hợp lý | Chưa cần thiết |
-| Địa chỉ có bốn đến sáu thành phần | Entity nhiều field liên quan | Có một kiểu `Address` rõ nghĩa |
-| Hai địa chỉ billing/shipping cùng cấu trúc | Phải nhân đôi field và method | Tái sử dụng một `Address` và override tên cột |
-| Cần validation và thao tác như `address.isValidForShipping()` | Logic dễ rải rác trong owner | Có thể gom logic vào value object |
-| Cần thay cả nhóm như một giá trị | Nhiều setter gây trạng thái dở dang | Có thể thay object nhúng bằng một thao tác |
-| Cần dùng trong nhiều entity | Dễ lặp lại | Embeddable tái sử dụng được |
+| A single `marketingOptIn` flag | Concise and clear | Potentially over-engineered |
+| Two simple fields not forming a domain concept | Reasonable | Unnecessary yet |
+| An address with four to six components | Entity gets cluttered with related fields | Gives a meaningful `Address` type |
+| Two billing/shipping addresses with identical structure | Must duplicate fields and methods | Reuse one `Address` and override column names |
+| Needs validation/methods like `address.isValidForShipping()` | Logic easily scattered across owner | Can encapsulate logic inside the value object |
+| Needs replacing the whole group as one value | Multiple setters invite partial states | Can swap embedded object in one operation |
+| Used across multiple entities | Easy to duplicate | Embeddable is reusable |
 
-Điểm quyết định không phải số lượng field tuyệt đối, mà là **nhóm thuộc tính có cùng tạo thành một khái niệm domain cần được đặt tên và bảo vệ bất biến hay không**.
+The deciding factor is not the absolute number of fields, but **whether the group of attributes together forms a domain concept worth naming and protecting invariants for**.
 
-Ví dụ `Money(amount, currency)` có thể là value object, vì một số tiền thường có ý nghĩa khi đi kèm loại tiền tệ. Nhưng hai trường audit `lastEditedBy` và `lastEditedAt` có thể để trực tiếp nếu phạm vi dự án nhỏ và không cần abstraction riêng.
+For example, `Money(amount, currency)` makes sense as a value object because an amount is only meaningful alongside its currency. Meanwhile, two audit fields `lastEditedBy` and `lastEditedAt` can remain direct fields if project scope is small and needs no separate abstraction.
 
-## 8. So sánh ba lựa chọn bằng cùng một use case
+## 8. Comparing the Three Options on the Same Use Case
 
-Giả sử yêu cầu: “Mỗi tài khoản có thể lưu một địa chỉ liên hệ gồm street và city.”
+Suppose the requirement is: "Each account can store one contact address consisting of street and city."
 
-### Phương án A: entity riêng @OneToOne
+### Option A: Separate Entity `@OneToOne`
 
 ~~~text
 accounts                  contact_addresses
@@ -693,7 +693,7 @@ accounts                  contact_addresses
                                account_id UNIQUE NOT NULL
 ~~~
 
-Mã Java:
+Java code:
 
 ~~~java
 @Entity
@@ -711,9 +711,9 @@ class ContactAddress {
 }
 ~~~
 
-Phù hợp nếu địa chỉ là **tài nguyên có ID riêng**, thay đổi/được xác thực độc lập hoặc phục vụ nhiều workflow. Nhưng phải quản lý hai entity, ràng buộc unique, cascade, transaction và join.
+Fits if the address is a **resource with its own ID**, modified/verified independently or serving multiple workflows. However, you must manage two entities, unique constraints, cascades, transactions, and joins.
 
-### Phương án B: value object @Embedded
+### Option B: Value Object `@Embedded`
 
 ~~~text
 accounts
@@ -724,7 +724,7 @@ accounts
 +----+------------+----------------+--------------+
 ~~~
 
-Mã Java:
+Java code:
 
 ~~~java
 @Embeddable
@@ -755,9 +755,9 @@ class Account {
 }
 ~~~
 
-Phù hợp khi địa chỉ là **một giá trị thuộc tài khoản**. Không có bảng địa chỉ riêng; thay address là thay trạng thái Account.
+Fits when the address is **a value belonging to the account**. No separate address table; changing the address changes Account's state.
 
-### Phương án C: field trực tiếp
+### Option C: Direct Fields
 
 ~~~java
 @Entity
@@ -773,17 +773,17 @@ class Account {
 }
 ~~~
 
-Có thể tạo đúng **cùng cấu trúc bảng** như B. Phù hợp khi chỉ vài field và không muốn thêm abstraction Java. Nếu sau này xuất hiện nhiều địa chỉ, validation phức tạp hoặc sử dụng cùng kiểu trong các entity khác, có thể refactor thành embeddable.
+Can produce the **exact same table structure** as B. Fits when there are just a few fields and no extra Java abstraction is wanted. If multiple addresses, complex validation, or reuse across entities arise later, it can be refactored into an embeddable.
 
-### 8.1. Điều gì thực sự thay đổi?
+### 8.1. What Actually Changes?
 
-- Chuyển từ **C sang B** chủ yếu là refactor mô hình Java nếu giữ nguyên tên/kiểu cột: nhóm field thành `@Embeddable` và cấu hình `@AttributeOverride`; database không nhất thiết phải đổi.
-- Chuyển từ **B/C sang A** là thay đổi schema và lifecycle: tách cột sang bảng mới, tạo FK/unique, migrate dữ liệu và thay cách truy cập.
-- Chuyển từ **A sang B/C** cần gộp dữ liệu của bảng con vào bảng cha, xử lý account không có record con, xác minh uniqueness rồi điều chỉnh truy vấn.
+- Moving from **C to B** is mainly a Java model refactoring if column names/types stay unchanged: group fields into `@Embeddable` and configure `@AttributeOverride`; the database does not necessarily have to change.
+- Moving from **B/C to A** is a schema and lifecycle change: split columns into a new table, create FK/unique, migrate data, and change access patterns.
+- Moving from **A to B/C** requires merging child table data into the parent table, handling accounts without child records, verifying uniqueness, and adjusting queries.
 
-## 9. Một-một có thực sự là một-một không?
+## 9. Is One-to-One Truly One-to-One?
 
-Trong database quan hệ, một hàng con có FK tới một hàng cha **không tự tạo quan hệ 1:1**. Nếu FK không unique:
+In a relational database, a child row having an FK to a parent row **does not automatically create a 1:1 relationship**. Without a unique FK:
 
 ~~~sql
 CREATE TABLE account_profiles (
@@ -792,14 +792,14 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-Hai hồ sơ vẫn có thể cùng `account_id = 10`. Muốn tối đa một hồ sơ:
+Two profiles can still share `account_id = 10`. To enforce at most one profile:
 
 ~~~sql
 ALTER TABLE account_profiles
 ADD CONSTRAINT uq_profile_account UNIQUE (account_id);
 ~~~
 
-Với shared PK:
+With a shared PK:
 
 ~~~sql
 CREATE TABLE account_profiles (
@@ -807,30 +807,30 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-Cột `account_id` đồng thời là PK nên mặc nhiên unique.
+The `account_id` column is simultaneously the PK and therefore implicitly unique.
 
-### 9.1. optional=false và nullable=false khác nhau
+### 9.1. `optional=false` and `nullable=false` Differ
 
-- `@OneToOne(optional = false)` mô tả association phải có giá trị ở mức mô hình JPA/provider.
-- `@JoinColumn(nullable = false)` mô tả tính không-null của cột join trong mapping/DDL.
-- `NOT NULL` ở database là ràng buộc vật lý thực tế.
-- `UNIQUE` ở database bảo đảm một account không có hai profile.
+- `@OneToOne(optional = false)` states the association must have a value at the JPA/provider model level.
+- `@JoinColumn(nullable = false)` describes non-nullability of the join column in mapping/DDL.
+- `NOT NULL` in the database is the actual physical constraint.
+- `UNIQUE` in the database ensures one account does not have two profiles.
 
-Ngay cả khi tất cả các điều kiện trên được đặt ở phía `AccountProfile.account`, **không có ràng buộc đơn giản nào bắt buộc mọi Account phải có một Profile**. Muốn “mỗi Account phải có chính xác một Profile”, cần thiết kế thêm quy tắc tạo đồng thời, validation hoặc cơ chế ràng buộc thích hợp.
+Even with all of the above placed on `AccountProfile.account`, **no simple constraint forces every Account to have a Profile**. To enforce "every Account must have exactly one Profile," design simultaneous creation rules, validation, or appropriate constraint mechanisms.
 
-### 9.2. Một-một trong nghiệp vụ có thể thay đổi thành một-nhiều
+### 9.2. A Business One-to-One May Become One-to-Many
 
-Ví dụ “một tài khoản có đúng một địa chỉ giao hàng” hôm nay, nhưng sáu tháng sau cần nhiều địa chỉ đã lưu. Nếu địa chỉ là entity có identity riêng từ đầu, chuyển sang `@OneToMany` có thể thuận lợi về mô hình. Nếu nó là embedded, cần chuyển dữ liệu sang bảng `addresses` và tạo quan hệ mới.
+For example, "an account has exactly one shipping address" today, yet six months later multiple saved addresses are needed. If the address was an entity with its own identity from the start, transitioning to `@OneToMany` can be smoother at the model level. If it was embedded, data must be migrated to an `addresses` table and a new relationship created.
 
-Không có đáp án mặc định cho mọi dự án: hãy cân nhắc **khả năng nhiều giá trị phát sinh thật sự** và chi phí phải trả hiện tại. Đừng tạo bảng/entity riêng cho mọi thuộc tính chỉ dựa vào giả thuyết có thể mở rộng.
+There is no one-size-fits-all default: weigh **realistic likelihood of multiple values emerging** against current overhead. Do not create separate tables/entities for every attribute solely on hypothetical future extensibility.
 
-## 10. Ảnh hưởng tới fetch và hiệu năng truy vấn
+## 10. Impact on Fetching and Query Performance
 
-### 10.1. @OneToOne có thể phát sinh join hoặc truy vấn bổ sung
+### 10.1. `@OneToOne` Can Cause Joins or Extra Queries
 
-Nếu profile nằm ở bảng riêng, việc lấy account cùng profile thường cần join hoặc một truy vấn tiếp theo.
+If the profile sits in a separate table, fetching account alongside profile usually requires a join or a follow-up query.
 
-Ví dụ JPQL chủ động tải profile:
+Example JPQL proactively fetching profile:
 
 ~~~java
 Account account = em.createQuery(
@@ -846,19 +846,19 @@ Account account = em.createQuery(
     .getSingleResult();
 ~~~
 
-Đây là một truy vấn cụ thể được thiết kế cho màn hình cần profile. Với màn hình chỉ cần email, không nhất thiết phải tải mọi thông tin profile.
+This is a specific query tailored for a screen needing the profile. For a screen needing only email, loading all profile details is unnecessary.
 
-Tuy nhiên, **`fetch = FetchType.LAZY` trên `@OneToOne` không phải bảo đảm SQL sẽ luôn trì hoãn**. Đặc biệt ở phía `mappedBy`, provider có thể phải kiểm tra xem bản ghi con có tồn tại hay không, hoặc cần cơ chế bytecode enhancement để trì hoãn hiệu quả tùy cấu hình. Với Hibernate, cần quan sát SQL thực tế thay vì suy ra từ annotation.
+However, **`fetch = FetchType.LAZY` on `@OneToOne` is not a guarantee SQL will always be deferred**. Especially on the `mappedBy` side, the provider may need to check whether a child record exists, or require bytecode enhancement to defer effectively depending on configuration. With Hibernate, inspect actual SQL rather than inferring from annotations.
 
-### 10.2. Embedded và field trực tiếp cùng hàng dữ liệu
+### 10.2. Embedded and Direct Fields Share the Same Row
 
-Một `Address` được nhúng và các field trực tiếp có chung đặc điểm: dữ liệu thường nằm trên hàng `accounts`. Vì vậy, tải owner có thể kéo theo các cột ấy trong câu SELECT tương ứng, dù caller không sử dụng.
+An embedded `Address` and direct fields share a trait: the data sits on the `accounts` row. Thus, loading the owner may pull those columns in the corresponding SELECT even if the caller never uses them.
 
-Nếu bảng có rất nhiều cột lớn ít được dùng, một entity/table riêng có thể hữu ích cho tách dữ liệu và tối ưu truy vấn. Nhưng đó không phải lý do đủ để mặc định một-một **luôn nhanh hơn**: split table tạo join, kế hoạch truy vấn, index và chi phí ghi khác nhau. Cần đo workload thực tế.
+If a table has many large, rarely used columns, a separate entity/table can help split data and optimize queries. Still, that is not reason enough to assume one-to-one is **always faster**: splitting tables introduces different joins, query plans, indexes, and write costs. Measure your actual workload.
 
-### 10.3. Projection/DTO để kiểm soát lượng dữ liệu
+### 10.3. Projections/DTOs to Control Data Volume
 
-Cho màn hình chỉ hiển thị email và tên hiển thị, có thể dùng projection:
+For a screen showing only email and display name, use a projection:
 
 ~~~java
 public record AccountSummary(Long id, String email, String displayName) {}
@@ -878,24 +878,24 @@ List<AccountSummary> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Ví dụ giả định `AccountSummary` được khai báo trong package `com.example.dto`. Projection cho phép lấy đúng trường cần hiển thị thay vì tải cả entity graph. Tùy provider và mapping, đường truy vấn có thể khác; vẫn nên kiểm tra SQL và execution plan.
+The example assumes `AccountSummary` is declared in package `com.example.dto`. Projections fetch the exact fields needed for display instead of loading the entire entity graph. Depending on provider and mapping, SQL paths can vary; inspect SQL and execution plans anyway.
 
-### 10.4. @Basic(fetch = LAZY) không biến field gộp thành bảng độc lập
+### 10.4. `@Basic(fetch = LAZY)` Does Not Turn Merged Fields into an Independent Table
 
-Một số developer muốn trì hoãn một trường lớn trong cùng bảng bằng:
+Some developers try to defer a large field in the same table using:
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
 private String biography;
 ~~~
 
-Đây thường là một gợi ý cho provider, có thể đòi hỏi bytecode enhancement và không bảo đảm luôn tránh tải cột. Nó không tạo nên lifecycle hoặc identity độc lập giống hai entity `@OneToOne`. Nếu vấn đề chính là dữ liệu lớn ít dùng, hãy đánh giá thiết kế bảng và truy vấn, không chỉ đổi annotation.
+This is generally a hint to the provider, may require bytecode enhancement, and is not guaranteed to always avoid loading the column. It does not create independent lifecycle or identity like two `@OneToOne` entities. If large, rarely accessed data is the main problem, evaluate table and query design rather than just swapping annotations.
 
-## 11. Transaction, dirty checking và concurrency
+## 11. Transactions, Dirty Checking, and Concurrency
 
-### 11.1. Với field trực tiếp hoặc @Embedded
+### 11.1. With Direct Fields or `@Embedded`
 
-Khi `Account` là managed, sửa field trực tiếp hoặc thay `Address` nhúng sẽ thay đổi trạng thái của **Account**. Provider dùng dirty checking để đồng bộ các cột tương ứng vào bảng owner trong transaction.
+When `Account` is managed, editing a direct field or replacing an embedded `Address` alters the state of **Account**. The provider uses dirty checking to flush corresponding columns to the owner table inside the transaction.
 
 ~~~java
 @Transactional
@@ -907,17 +907,17 @@ public void changeShippingAddress(
         .orElseThrow();
 
     account.changeShippingAddress(newAddress);
-    // Đổi trạng thái Account; không cần persist một Address riêng.
+    // Changes Account state; no need to persist a separate Address.
 }
 ~~~
 
-Ví dụ dùng `@Transactional` của Spring và giả định entity có method nghiệp vụ. `@Embedded` không cần `CascadeType.PERSIST` từ Account sang Address vì Address không phải entity.
+The example uses Spring's `@Transactional` and assumes the entity has a business method. `@Embedded` needs no `CascadeType.PERSIST` from Account to Address because Address is not an entity.
 
-Nếu `Account` có `@Version`, các thay đổi thuộc tính nhúng thường nằm trong cơ chế optimistic locking của cùng owner.
+If `Account` has `@Version`, changes to embedded attributes normally participate in the same owner's optimistic locking mechanism.
 
-### 11.2. Với @OneToOne
+### 11.2. With `@OneToOne`
 
-`Account` và `AccountProfile` là **hai entity riêng**. Nếu sửa profile, dirty checking áp dụng cho `AccountProfile` managed; bảng profile có thể được UPDATE độc lập với bảng account. Nếu có version:
+`Account` and `AccountProfile` are **two separate entities**. Modifying profile triggers dirty checking on the managed `AccountProfile`; the profile table can be updated independently of the account table. If versioned:
 
 ~~~java
 @Entity
@@ -932,13 +932,13 @@ class AccountProfile {
 }
 ~~~
 
-Version trên profile giúp phát hiện xung đột cập nhật **profile**, nhưng không tự bảo đảm các thay đổi trên Account và Profile luôn cùng một version domain. Nếu thao tác nghiệp vụ cần bất biến bắc qua cả hai entity, phải tổ chức transaction/locking phù hợp; không nên cho rằng có `@OneToOne` thì mọi cập nhật đều tự động dùng chung optimistic lock.
+Version on profile detects concurrent update conflicts on **profile**, yet does not automatically ensure changes across Account and Profile share a single domain version. If a business operation needs an invariant spanning both entities, organize transactions/locking accordingly; do not assume `@OneToOne` makes all updates share an optimistic lock automatically.
 
-Hai bảng vẫn có thể được ghi trong **cùng một transaction database** qua một EntityManager khi cấu hình đúng. Tách entity không đồng nghĩa bắt buộc tách transaction hoặc microservice.
+Both tables can still be written within **the same database transaction** through one EntityManager when configured properly. Splitting entities does not imply splitting transactions or microservices.
 
-## 12. Xóa, thay thế và quản lý vòng đời
+## 12. Deletion, Replacement, and Lifecycle Management
 
-Một giá trị embedded được thay:
+An embedded value is replaced:
 
 ~~~java
 account.changeBillingAddress(
@@ -946,190 +946,190 @@ account.changeBillingAddress(
 );
 ~~~
 
-Không có entity Address cũ cần `remove()`. Các cột thuộc Account được cập nhật theo transaction.
+There is no old Address entity needing `remove()`. Columns on Account are updated within the transaction.
 
-Với one-to-one, cần chọn rõ:
+With one-to-one, decide clearly:
 
-| Quan hệ nghiệp vụ | Cấu hình vòng đời thường cần xem xét |
+| Business Relationship | Lifecycle Configuration to Consider |
 |---|---|
-| Profile không thể tồn tại nếu Account bị xóa | Có thể cascade PERSIST/REMOVE và orphanRemoval theo quy tắc thực tế |
-| Profile cần giữ lịch sử sau khi tài khoản bị vô hiệu hóa | Không tự xóa; cân nhắc soft delete, archive và chính sách dữ liệu |
-| Tham chiếu tới đối tượng độc lập như phòng làm việc | Không cascade REMOVE sang đối tượng độc lập |
-| Hồ sơ có thể thay thế bằng entity khác | Xác định semantics của replace, khóa unique, orphanRemoval và flush order |
-| Account có thể không có Profile | Thiết kế optional và truy vấn LEFT JOIN phù hợp |
+| Profile cannot exist if Account is deleted | Possibly cascade PERSIST/REMOVE and orphanRemoval per actual rules |
+| Profile must retain history after account deactivation | Do not auto-delete; consider soft delete, archiving, and data policies |
+| Reference to an independent object like an office room | Do not cascade REMOVE to the independent object |
+| Profile can be replaced by another entity | Define replacement semantics, unique keys, orphanRemoval, and flush order |
+| Account may lack a Profile | Design optionality and appropriate LEFT JOIN queries |
 
-**Không dùng `CascadeType.ALL` như một mặc định vô điều kiện cho mọi `@OneToOne`.** Cascade là lựa chọn về vòng đời, cần căn cứ quyền sở hữu nghiệp vụ chứ không phải chỉ theo bội số.
+**Do not use `CascadeType.ALL` unconditionally as a default for every `@OneToOne`.** Cascade is a lifecycle choice that must rest on business ownership rather than multiplicity alone.
 
-## 13. Tác động tới schema migration
+## 13. Impact on Schema Migrations
 
-### 13.1. Từ field gộp sang @Embedded
+### 13.1. From Merged Fields to `@Embedded`
 
-Nếu hai field `billingCity` và `billingStreet` đang được lưu ở `billing_city`, `billing_street`, có thể tạo `Address` rồi override tên cột đúng như cũ.
+If two fields `billingCity` and `billingStreet` are stored in `billing_city` and `billing_street`, you can extract `Address` and override the column names to match the existing columns.
 
 ~~~text
-Trước:
+Before:
 Account.billingStreet -> accounts.billing_street
 Account.billingCity   -> accounts.billing_city
 
-Sau:
+After:
 Account.billingAddress.street -> accounts.billing_street
 Account.billingAddress.city   -> accounts.billing_city
 ~~~
 
-Ở trường hợp này schema có thể giữ nguyên. Nhưng phải thay code truy cập, JPQL/Spring Data repository property path, serialization DTO và validation tương ứng.
+In this case the schema can stay unchanged. However, you must update accessor code, JPQL/Spring Data repository property paths, DTO serialization, and validation accordingly.
 
-### 13.2. Từ @Embedded sang @OneToOne
+### 13.2. From `@Embedded` to `@OneToOne`
 
-Nếu cần biến địa chỉ thành entity riêng, các bước phổ biến là:
+If an address must become a separate entity, common steps are:
 
-1. Thiết kế bảng con có PK/FK và UNIQUE theo quan hệ mới.
-2. Thêm bảng cùng index, constraint và quy tắc nullability.
-3. Backfill dữ liệu từ các cột trên bảng Account sang bảng con.
-4. Xác định những Account chưa có địa chỉ và cách biểu diễn trạng thái không có bản ghi con.
-5. Cập nhật mapping, repository, transaction, query và các API đọc/ghi.
-6. Trong giai đoạn chuyển đổi, nếu hai phiên bản ứng dụng cùng chạy, định nghĩa chiến lược đọc/ghi để không mất dữ liệu.
-7. Chỉ bỏ cột cũ sau khi xác thực luồng dữ liệu mới và hoàn tất migration có kiểm soát.
+1. Design the child table with PK/FK and UNIQUE matching the new relationship.
+2. Add the table along with indexes, constraints, and nullability rules.
+3. Backfill data from columns on the Account table into the child table.
+4. Identify Accounts lacking an address and how missing child records are represented.
+5. Update mappings, repositories, transactions, queries, and read/write APIs.
+6. During transition, if two application versions run concurrently, define read/write strategies to avoid losing data.
+7. Drop old columns only after verifying the new data flow and completing controlled migration.
 
-Không chỉ thêm `@OneToOne` rồi kỳ vọng Hibernate tự di chuyển dữ liệu giữa hai bảng. Schema auto-update không thay thế data migration.
+Do not simply add `@OneToOne` and expect Hibernate to migrate data between two tables. Schema auto-update does not replace data migration.
 
-### 13.3. Từ @OneToOne sang gộp cùng entity
+### 13.3. From `@OneToOne` to Merging into the Same Entity
 
-Cần chuyển cột từ bảng Profile sang bảng Account, giải quyết hàng Profile không có hoặc dữ liệu không đồng nhất. Nếu có FK ở các bảng khác tham chiếu `AccountProfile.id`, phải xử lý các quan hệ đó trước khi xóa bảng con.
+You must move columns from the Profile table into the Account table, resolving missing Profile rows or inconsistent data. If other tables hold FKs referencing `AccountProfile.id`, handle those links before dropping the child table.
 
-Nếu hồ sơ từng có ID công khai, việc xóa entity riêng có thể thay đổi contract API hoặc log/audit. Đây là **thay đổi mô hình identity**, không đơn thuần là đổi tên field Java.
+If profile ever had a public ID, removing the separate entity can break API contracts or logs/audits. This is an **identity model change**, not merely renaming Java fields.
 
-### 13.4. Đừng để @OneToOne thay cho constraint database
+### 13.4. Do Not Let `@OneToOne` Substitute for Database Constraints
 
-Dù mapping có `@JoinColumn(unique = true)`, môi trường production có thể tắt Hibernate DDL generation và quản lý schema bằng Flyway/Liquibase. Khi đó chính migration phải thực sự tạo UNIQUE/FK/NOT NULL cần thiết.
+Even when mappings have `@JoinColumn(unique = true)`, production environments may disable Hibernate DDL generation and manage schemas via Flyway/Liquibase. In that case, migrations themselves must actually create the needed UNIQUE/FK/NOT NULL constraints.
 
-## 14. Null, optional và dữ liệu không đầy đủ
+## 14. Nulls, Optionality, and Incomplete Data
 
-Địa chỉ có thể vắng mặt toàn bộ hoặc chỉ thiếu một số trường. Mô hình cần phân biệt hai trường hợp.
+An address might be wholly absent or only missing some fields. The model needs to distinguish the two cases.
 
-Với `@Embedded`:
+With `@Embedded`:
 
 ~~~java
 @Embedded
-private Address billingAddress; // Có thể null nếu nghiệp vụ cho phép.
+private Address billingAddress; // Can be null if business rules allow.
 ~~~
 
-Nếu toàn bộ cột địa chỉ trong DB là NULL, một số provider có thể trả `null` thay vì object Address có các field null. Vì vậy, nếu ứng dụng cần phân biệt “chưa nhập địa chỉ” với “địa chỉ đã tạo nhưng thiếu thông tin”, hãy thiết kế trạng thái riêng thay vì dựa vào việc provider có khởi tạo embedded object rỗng.
+If all address columns in the DB are NULL, some providers may return `null` instead of an Address object with null fields. Thus, if the application needs to distinguish "address not entered yet" from "address created yet incomplete," design an explicit state rather than relying on whether the provider instantiates an empty embedded object.
 
-Với `@OneToOne`:
+With `@OneToOne`:
 
 ~~~java
 @OneToOne(mappedBy = "account")
 private AccountProfile profile;
 ~~~
 
-Không có hàng trong `account_profiles` nghĩa là chưa có Profile. Cách này thể hiện một trạng thái tùy chọn rõ ở cấu trúc dữ liệu, nhưng kéo theo chi phí quản lý bảng/quan hệ.
+No row in `account_profiles` means no Profile yet. This expresses an optional state cleanly at the data-structure level, at the cost of managing extra tables/relationships.
 
-Với field gộp:
+With merged fields:
 
 ~~~java
 private String billingStreet;
 private String billingCity;
 ~~~
 
-Cả hai null cũng có thể nghĩa là chưa có địa chỉ, nhưng nếu chỉ một trường null, cần validation nghiệp vụ để tránh trạng thái dở dang. Đóng gói thành `Address` có thể giúp kiểm soát bất biến này ở tầng Java, dù schema vẫn phải có constraint thích hợp.
+Both being null can signify no address, yet if only one field is null, business validation is needed to prevent half-populated states. Encapsulating into `Address` helps enforce this invariant at the Java layer, though the schema should still carry appropriate constraints.
 
-## 15. Quan hệ một-một và bảo mật dữ liệu
+## 15. One-to-One Relationships and Data Security
 
-Tách bảng `account_profiles` khỏi `accounts` có thể hữu ích nếu các nhóm dữ liệu có yêu cầu truy cập hoặc vận hành khác nhau. Ví dụ chứa thông tin nhạy cảm, có thể cần phân quyền đọc ở mức database/table, schema hoặc service.
+Splitting `account_profiles` out from `accounts` can help when groups of data have different access or operational requirements. For example, sensitive data might require read authorization at the database/table, schema, or service level.
 
-Tuy nhiên, **tách bảng không tự tạo ranh giới bảo mật**. Nếu cùng application user vẫn có quyền đọc cả hai bảng, nếu API trả quá nhiều trường, hoặc nếu log ghi nội dung nhạy cảm, dữ liệu vẫn có thể bị lộ.
+However, **splitting tables does not automatically create a security boundary**. If the same application user still has read access to both tables, if APIs return too many fields, or if logs record sensitive content, data can still leak.
 
-Tương tự, gộp trong một entity không tự đồng nghĩa mọi API phải trả toàn bộ field. Có thể dùng DTO/projection, authorization và chính sách logging phù hợp. Quyết định bảo mật cần được thiết kế trực tiếp, không suy từ `@OneToOne` hay `@Embedded`.
+Similarly, merging into one entity does not mean every API must return every field. Use DTOs/projections, authorization, and appropriate logging policies. Security decisions must be designed explicitly, not inferred from `@OneToOne` or `@Embedded`.
 
-## 16. Checklist quyết định cho bài toán thực tế
+## 16. Practical Decision Checklist
 
-Trước khi thêm một `@OneToOne`, hãy trả lời các câu hỏi:
+Before adding a `@OneToOne`, answer these questions:
 
-1. **Đối tượng con có identity độc lập không?** Có cần ID riêng, history, repository, API resource hoặc lifecycle tách biệt?
-2. **Nó có thể tồn tại nếu owner biến mất không?** Nếu có, không nên mặc định cascade REMOVE/orphanRemoval.
-3. **Thông tin có được đọc/ghi cùng owner gần như mọi lúc không?** Nếu có, bảng riêng có thể làm tăng join không cần thiết.
-4. **Nhóm thuộc tính có tạo thành một giá trị domain có nghĩa không?** Nếu có, cân nhắc `@Embeddable`.
-5. **Giá trị có thể tái sử dụng ở nhiều nơi không?** Một `Address` có thể dùng cho billing và shipping trong cùng entity.
-6. **Chỉ là một hoặc hai thuộc tính đơn giản?** Có thể gộp thẳng vào entity.
-7. **Có cần bảo đảm một-một ở database không?** Nếu dùng hai bảng, phải có UNIQUE FK hoặc shared PK thực sự.
-8. **Đối tượng có thể không tồn tại không?** Thiết kế 0..1, nullability và cách query phù hợp.
-9. **Có cần thay đổi bội số sang 1..n trong tương lai gần không?** Cân nhắc chi phí migration với dữ liệu thật.
-10. **Truy vấn phổ biến cần những trường nào?** Xem xét JOIN FETCH, projection, indexing, N+1 và lazy one-to-one thực tế.
-11. **Có cần versioning/transaction độc lập không?** Entity riêng có thể có `@Version` riêng nhưng bất biến xuyên hai entity vẫn cần transaction.
-12. **Schema hiện có và chi phí migration thế nào?** Đừng thay đổi identity, constraint, API hoặc quan hệ đã triển khai mà không tính đến dữ liệu lịch sử.
+1. **Does the child object have an independent identity?** Does it need its own ID, history, repository, API resource, or separate lifecycle?
+2. **Can it exist if the owner disappears?** If so, do not default to REMOVE cascade/orphanRemoval.
+3. **Is the info read/written alongside the owner almost every time?** If so, a separate table can introduce unnecessary joins.
+4. **Does the group of attributes form a meaningful domain value?** If so, consider `@Embeddable`.
+5. **Can the value be reused in multiple places?** One `Address` can serve billing and shipping within the same entity.
+6. **Is it just one or two simple attributes?** Merge directly into the entity.
+7. **Must one-to-one be enforced in the database?** If using two tables, there must be an actual UNIQUE FK or shared PK.
+8. **Can the object be absent?** Design 0..1, nullability, and appropriate queries.
+9. **Could multiplicity change to 1..n in the near future?** Weigh migration cost against real data.
+10. **What fields do common queries need?** Evaluate JOIN FETCH, projections, indexing, N+1, and real lazy one-to-one behavior.
+11. **Is independent versioning/transaction control needed?** A separate entity can have its own `@Version`, though cross-entity invariants still need transactions.
+12. **What are the existing schema and migration costs?** Never alter identity, constraints, APIs, or deployed relationships without accounting for historical data.
 
-### 16.1. Cây quyết định đơn giản
+### 16.1. Simple Decision Tree
 
 ~~~text
-Thông tin bổ sung cho Account
+Supplementary information for Account
           |
           v
-Có identity/lifecycle/quyền quản lý riêng?
+Separate identity/lifecycle/management rules?
      |                        |
-    Có                       Không
+    Yes                       No
      |                        |
      v                        v
-  @OneToOne             Có tạo thành value object
-  + DB UNIQUE FK         có ý nghĩa, cần tái sử dụng
-  hoặc shared PK          hoặc bảo vệ bất biến?
+  @OneToOne             Forms a meaningful value
+  + DB UNIQUE FK         object, reusable, or
+  or shared PK           protects invariants?
                            |             |
-                          Có            Không
+                          Yes            No
                            |             |
                            v             v
-                       @Embedded       Field trực tiếp
-                       @Embeddable     trong Account
+                       @Embedded       Direct fields
+                       @Embeddable     in Account
 ~~~
 
-Cây trên là hướng dẫn khởi đầu. Những yếu tố như performance thực tế, schema hiện có, ràng buộc production, security và thay đổi nghiệp vụ có thể khiến quyết định cuối khác đi.
+The tree above is a starting guide. Real-world performance, existing schemas, production constraints, security, and evolving business needs may lead to a different final choice.
 
-## 17. Tình huống tự luyện
+## 17. Self-Practice Scenarios
 
-### Tình huống A: ngày sinh và tên hiển thị
+### Scenario A: Birth Date and Display Name
 
-Mỗi `Customer` có `birthDate` và `displayName`. Chúng không có ID hay vòng đời riêng, thường được cập nhật cùng customer. Chọn phương án nào?
+Each `Customer` has `birthDate` and `displayName`. They have no separate ID or lifecycle and are usually updated with customer. Which option should be chosen?
 
-**Gợi ý:** field trực tiếp trong Customer thường đủ. Không tạo `@OneToOne CustomerDetails` nếu chưa có yêu cầu nghiệp vụ hoặc kiến trúc khác.
+**Hint:** Direct fields inside Customer usually suffice. Do not create `@OneToOne CustomerDetails` unless other business or architectural requirements exist.
 
-### Tình huống B: hai loại địa chỉ
+### Scenario B: Two Types of Addresses
 
-Một `Account` có `billingAddress` và `shippingAddress`, mỗi cái gồm street, city, postalCode, countryCode. Hai giá trị có cấu trúc và validation giống nhau, không cần ID.
+An `Account` has `billingAddress` and `shippingAddress`, each consisting of street, city, postalCode, and countryCode. Both values share structure and validation, needing no ID.
 
-**Gợi ý:** dùng `@Embeddable Address` hai lần với `@Embedded` và `@AttributeOverride`. Schema có hai nhóm cột; không có bảng Address độc lập.
+**Hint:** Use `@Embeddable Address` twice with `@Embedded` and `@AttributeOverride`. The schema gets two groups of columns; no standalone Address table is needed.
 
-### Tình huống C: hồ sơ phụ có thể tạo sau
+### Scenario C: Supplementary Profile Created Later
 
-Một `Account` được tạo ngay lúc đăng ký, nhưng `Profile` chỉ được tạo khi hoàn thiện thông tin. Mỗi Account tối đa một Profile, và Profile được quản lý riêng.
+An `Account` is created at registration, while `Profile` is created only when completing details. Each Account has at most one Profile, and Profile is managed separately.
 
-**Gợi ý:** `@OneToOne` với bảng Profile có unique FK hoặc shared PK; phân biệt 0..1 và 1..1. Nếu profile thật sự là phần phụ thuộc, có thể cân nhắc `@MapsId`.
+**Hint:** `@OneToOne` with a Profile table having a unique FK or shared PK; distinguish 0..1 vs. 1..1. If profile is truly dependent, `@MapsId` can be considered.
 
-### Tình huống D: thẻ nhân viên và phòng ban
+### Scenario D: Employee Access Card
 
-Mỗi nhân viên đang được gán một thẻ ra vào, thẻ có mã định danh vật lý riêng, ngày cấp và vòng đời thu hồi; mỗi thẻ chỉ thuộc một nhân viên ở một thời điểm.
+Each employee is assigned an access card; the card has its own physical identifier, issue date, and revocation lifecycle; each card belongs to at most one employee at a time.
 
-**Gợi ý:** có cơ sở để dùng entity `AccessCard` riêng với quan hệ một-một, vì thẻ có identity và workflow riêng. Không cascade REMOVE thẻ một cách vô điều kiện nếu thẻ cần được ghi nhận lịch sử/thu hồi.
+**Hint:** There are strong grounds for a separate `AccessCard` entity with a one-to-one relationship, because the card has its own identity and workflow. Do not unconditionally cascade REMOVE to the card if card history/revocation must be recorded.
 
-### Tình huống E: người dùng có nhiều số điện thoại
+### Scenario E: User with Multiple Phone Numbers
 
-Hệ thống ban đầu lưu một `phoneNumber`, sau đó yêu cầu nhiều số, mỗi số có thể được xác thực và đặt làm mặc định.
+The system initially stored one `phoneNumber`, then later required multiple numbers, each individually verifiable and selectable as default.
 
-**Gợi ý:** yêu cầu mới không còn là một-một. Cân nhắc entity `PhoneNumber` một-nhiều, hoặc `@ElementCollection` nếu thật sự chỉ là tập giá trị không có identity riêng. Đừng ép dữ liệu nhiều-số vào một field chuỗi phân tách dấu phẩy.
+**Hint:** The new requirement is no longer one-to-one. Consider a one-to-many `PhoneNumber` entity, or `@ElementCollection` if truly just a set of values without separate identities. Do not cram multi-number data into a comma-separated string field.
 
-### Tình huống F: bảng hồ sơ đã có shared PK
+### Scenario F: Existing Profile Table with Shared PK
 
-Có hai bảng `users(id PK)` và `user_profiles(user_id PK FK -> users.id)`. Chọn annotation nào trong JPA?
+Two tables exist: `users(id PK)` and `user_profiles(user_id PK FK -> users.id)`. Which JPA annotations should be chosen?
 
-**Gợi ý:** `@OneToOne` kèm `@MapsId` trên entity UserProfile; không thêm IDENTITY riêng trên child.
+**Hint:** `@OneToOne` paired with `@MapsId` on the UserProfile entity; do not add a separate IDENTITY generator on the child.
 
-## 18. Ghi nhớ khi lựa chọn
+## 18. Key Takeaways When Choosing
 
-- **`@OneToOne` dành cho quan hệ giữa hai entity**, có identity riêng ở tầng JPA. Dùng UNIQUE FK hoặc shared PK để thực thi “tối đa một” ở database.
-- **`@Embeddable` và `@Embedded` dành cho nhóm thuộc tính có ngữ nghĩa giá trị**, không có entity ID; các cột thường nằm cùng bảng owner.
-- **Gộp trực tiếp vào entity** phù hợp với các thuộc tính nhỏ, ít logic riêng, không cần một value object độc lập.
-- **Bội số một-một không đủ để chọn annotation.** Phải xét identity, lifecycle, optionality, transaction, cách truy vấn và schema.
-- `mappedBy` mô tả phía nghịch đảo; phía có `@JoinColumn` mới nắm cột foreign key.
-- `cascade` và `orphanRemoval` thể hiện quyền sở hữu vòng đời, **không phải tính năng bắt buộc của mọi `@OneToOne`**.
-- Shared PK với `@MapsId` vẫn là hai entity; nó khác `@Embedded`.
-- `fetch = LAZY` trên quan hệ một-một có giới hạn phụ thuộc provider; phải quan sát SQL thực tế.
-- Chuyển giữa ba lựa chọn có thể thay đổi identity, số bảng, API và dữ liệu lịch sử; cần migration có kiểm soát khi schema thay đổi.
+- **`@OneToOne` is for relationships between two entities**, each having its own identity at the JPA layer. Use a UNIQUE FK or shared PK to enforce "at most one" in the database.
+- **`@Embeddable` and `@Embedded` are for attribute groups with value semantics**, having no entity ID; columns typically reside in the owner's table.
+- **Merging directly into the entity** fits small attributes with little standalone logic that do not need an independent value object.
+- **One-to-one multiplicity alone is not enough to pick annotations.** Consider identity, lifecycle, optionality, transactions, query patterns, and schema.
+- `mappedBy` describes the inverse side; the side with `@JoinColumn` holds the foreign key column.
+- `cascade` and `orphanRemoval` express lifecycle ownership, **not a mandatory feature of every `@OneToOne`**.
+- Shared PK with `@MapsId` still involves two entities; it is distinct from `@Embedded`.
+- `fetch = LAZY` on one-to-one relationships has provider-dependent limitations; inspect actual SQL.
+- Switching among the three options can alter identity, table counts, APIs, and historical data; perform controlled migrations whenever schemas change.
 
-Trong thiết kế JPA, **entity identity dùng để quản lý thực thể, value object dùng để diễn đạt giá trị, còn field trực tiếp diễn đạt trạng thái đơn giản của chính thực thể**. Chọn đúng mô hình giúp dữ liệu phản ánh nghiệp vụ, giảm join và cascade không cần thiết, đồng thời giữ được không gian mở rộng khi vòng đời hoặc quan hệ thật sự thay đổi.
+In JPA design, **entity identity manages real-world entities, value objects express values, and direct fields express simple state of the entity itself**. Choosing the right model keeps data aligned with the domain, avoids needless joins and cascades, and leaves room to evolve when lifecycles or relationships genuinely change.

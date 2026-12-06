@@ -1,223 +1,223 @@
-# Phân biệt giảm thiểu tạm thời với sửa lỗi lâu dài
+# Distinguishing Temporary Mitigation from a Permanent Fix
 
-Trong quản lý sự cố dịch vụ (Incident Management), mục tiêu trước mắt là **giảm thiểu tác động lên người dùng và khôi phục khả năng cung cấp dịch vụ an toàn**. Việc tìm ra và loại bỏ nguyên nhân sâu xa vẫn cần thiết, nhưng thường không phải điều kiện để bắt đầu giảm thiểu thiệt hại. Phân biệt hai loại công việc này giúp đội ứng trực chọn hành động đúng thời điểm, tránh kéo dài thời gian gián đoạn vì mải tìm lời giải hoàn hảo hoặc tuyên bố sự cố đã xử lý dứt điểm khi chỉ mới che được triệu chứng.
+In incident management, the immediate goal is to **reduce user impact and restore safe service delivery**. Finding and eliminating the root cause remains necessary, but it is usually not a prerequisite for starting to mitigate damage. Distinguishing between these two types of work helps the on-call team choose the right action at the right time, avoiding prolonged outages spent chasing a perfect solution or declaring an incident fully resolved when only the symptoms have been masked.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích được **giảm thiểu tạm thời** (*temporary mitigation/workaround*), **khôi phục dịch vụ** (*recovery*) và **sửa lỗi lâu dài** (*permanent fix*) khác nhau ở mục tiêu, bằng chứng và rủi ro còn lại.
-- Chọn một biện pháp giảm thiểu phù hợp với mức độ ảnh hưởng, tính an toàn và khả năng hoàn tác.
-- Đặt tiêu chí kiểm chứng dịch vụ đã khôi phục, kể cả tính đúng đắn của dữ liệu và giao dịch.
-- Chuyển biện pháp tình thế thành công việc kỹ thuật có người chịu trách nhiệm, điều kiện hoàn tất và thời hạn xem xét.
+- Explain how **temporary mitigation/workaround**, **recovery**, and **permanent fix** differ in goal, evidence, and remaining risk.
+- Choose a mitigation measure suited to impact severity, safety, and reversibility.
+- Set verification criteria confirming the service has recovered, including data and transaction correctness.
+- Turn a stopgap measure into engineering work with an owner, completion criteria, and a review deadline.
 
-## 1. Ba khái niệm thường bị nhầm lẫn
+## 1. Three Commonly Confused Concepts
 
-### Giảm thiểu tạm thời: hạn chế tổn thất ngay trong sự cố
+### Temporary Mitigation: Limiting Damage During the Incident
 
-**Giảm thiểu** là hành động làm giảm phạm vi, cường độ hoặc thời gian ảnh hưởng của sự cố. Biện pháp này có thể xử lý một triệu chứng, cô lập thành phần lỗi hoặc chuyển lưu lượng sang đường hoạt động khác; **không nhất thiết loại bỏ nguyên nhân gốc**.
+**Mitigation** is an action that reduces the scope, intensity, or duration of an incident's impact. This measure may address a symptom, isolate a failing component, or shift traffic to another healthy path; it **does not necessarily eliminate the root cause**.
 
-Ví dụ:
+Examples:
 
-- Tắt tạm một tính năng không thiết yếu bằng *feature flag* để luồng thanh toán chính tiếp tục hoạt động.
-- Quay lại phiên bản triển khai ổn định trước đó (*rollback*) khi lỗi xuất hiện ngay sau một đợt phát hành.
-- Giới hạn lưu lượng, số công việc chạy đồng thời hoặc áp dụng cơ chế *load shedding* để tránh hệ thống quá tải dây chuyền.
-- Chuyển sang vùng phục vụ dự phòng (*failover*) sau khi xác minh dữ liệu và tuyến phụ có thể tiếp nhận yêu cầu.
-- Tạm đưa tác vụ không gấp vào hàng đợi có giới hạn, với thông báo rõ ràng rằng quá trình xử lý sẽ chậm.
+- Temporarily disabling a non-essential feature with a *feature flag* so the main checkout flow continues operating.
+- Reverting to a previously stable deployment version (*rollback*) when errors appear right after a release.
+- Limiting traffic, concurrent jobs, or applying *load shedding* to prevent cascading system overload.
+- Switching to a standby serving region (*failover*) after verifying data and that the secondary path can handle requests.
+- Temporarily queuing non-urgent tasks in a bounded queue, with clear communication that processing will be delayed.
 
-Các biện pháp này đều có **đổi chác**: tắt tính năng làm giảm trải nghiệm; giới hạn lưu lượng có thể từ chối yêu cầu; failover có nguy cơ sai lệch dữ liệu; thêm tài nguyên có thể chỉ kéo dài thời gian trước khi lỗi tái phát. Vì vậy, giảm thiểu cần kèm người chịu trách nhiệm, cách đo hiệu quả và kế hoạch kết thúc.
+All of these measures carry **trade-offs**: disabling a feature degrades the experience; rate limiting may reject requests; failover risks data divergence; adding resources may only buy time before the failure recurs. Therefore, mitigation needs an owner, a way to measure effectiveness, and an exit plan.
 
-### Khôi phục: trạng thái dịch vụ đã được kiểm chứng
+### Recovery: A Verified Service State
 
-**Khôi phục** là kết quả được xác nhận bằng tín hiệu vận hành và trải nghiệm thực tế, không đơn thuần là việc đã chạy thành công một lệnh. Ví dụ, tỉ lệ lỗi API giảm sau rollback là tín hiệu tốt, nhưng vẫn phải kiểm tra giao dịch bị treo, hàng đợi chưa xử lý, dữ liệu ghi trùng và các luồng người dùng quan trọng.
+**Recovery** is an outcome confirmed by operational signals and real user experience, not merely the successful execution of a command. For example, a drop in API error rates after a rollback is a good signal, but you must still check stuck transactions, unprocessed queues, duplicate writes, and critical user flows.
 
-Khôi phục có thể đạt được **nhờ biện pháp tạm thời**. Khi đó, sự cố vận hành có thể được chuyển sang giai đoạn theo dõi hoặc kết thúc theo quy trình của tổ chức, trong khi rủi ro tái phát và công việc sửa lỗi vẫn còn mở.
+Recovery can be achieved **through a temporary measure**. In that case, the operational incident can move to a monitoring phase or close according to the organization's process, while recurrence risk and remediation work remain open.
 
-### Sửa lỗi lâu dài: xử lý cơ chế gây sự cố và khả năng tái diễn
+### Permanent Fix: Addressing the Failure Mechanism and Recurrence
 
-**Sửa lỗi lâu dài** giải quyết nguyên nhân kỹ thuật đã được xác minh và/hoặc bổ sung các lớp bảo vệ cần thiết để cùng kiểu sự cố không tiếp tục gây tác động tương tự. Công việc có thể là sửa mã nguồn, điều chỉnh cấu hình, thiết kế lại luồng phụ thuộc, thay đổi vận hành hoặc bổ sung kiểm thử, cảnh báo, giới hạn an toàn.
+A **permanent fix** resolves the verified technical cause and/or adds the safeguards needed so the same class of failure does not continue causing similar impact. The work may involve code fixes, configuration adjustments, redesigning dependency flows, operational changes, or adding tests, alerts, and safety limits.
 
-Một bản vá nhỏ vẫn có thể là sửa lỗi lâu dài nếu nó thực sự giải quyết nguyên nhân và được kiểm chứng. Ngược lại, một thay đổi mã nguồn triển khai rất nhanh vẫn chỉ là *workaround* nếu nó che triệu chứng, phụ thuộc thao tác thủ công hoặc để nguyên cơ chế gây lỗi.
+A small patch can still be a permanent fix if it genuinely resolves the cause and is verified. Conversely, a rapidly deployed code change is still just a *workaround* if it masks symptoms, depends on manual intervention, or leaves the underlying failure mechanism intact.
 
-> **Quy tắc phân loại:** Đừng dựa vào công cụ được dùng (rollback, hotfix, tăng tài nguyên hay đổi cấu hình). Hãy hỏi: **hành động này có giải quyết nguyên nhân đã chứng minh, tồn tại an toàn trong vận hành thường ngày và được kiểm chứng để ngăn tái diễn không?**
+> **Classification rule:** Do not judge by the tool used (rollback, hotfix, scaling resources, or changing config). Ask: **does this action resolve the proven cause, operate safely in day-to-day operations, and have verification that prevents recurrence?**
 
-## 2. So sánh hai loại hành động
+## 2. Comparing the Two Types of Actions
 
-| Tiêu chí | Giảm thiểu tạm thời | Sửa lỗi lâu dài |
+| Criterion | Temporary Mitigation | Permanent Fix |
 |---|---|---|
-| Câu hỏi trung tâm | “Làm gì an toàn nhất để giảm tác động **ngay bây giờ**?” | “Điều gì gây lỗi và thay đổi nào khiến sự cố khó tái diễn?” |
-| Mục tiêu | Giảm lỗi, giảm phạm vi ảnh hưởng, phục hồi chức năng trọng yếu | Loại bỏ hoặc kiểm soát cơ chế lỗi và các yếu tố góp phần |
-| Thời điểm | Ưu tiên khi tác động vẫn đang diễn ra | Thường sau khi ổn định; có thể nghiên cứu song song nếu đủ nhân lực |
-| Ví dụ | Rollback, tắt feature flag, rate limit, chuyển vùng, xử lý suy giảm có chủ đích | Sửa rò rỉ kết nối, cải tiến timeout/retry, phân tách phụ thuộc, bổ sung giới hạn tải và kiểm thử |
-| Tiêu chí thành công | Chỉ số người dùng và dịch vụ phục hồi; không phát sinh tổn hại lớn hơn | Nguyên nhân được giải quyết, vượt kiểm thử liên quan, triển khai an toàn và được theo dõi sau phát hành |
-| Rủi ro tồn dư | Nguyên nhân có thể chưa được sửa; workaround có giới hạn và chi phí | Thay đổi mới có rủi ro hồi quy; phải kiểm soát bằng thử nghiệm và triển khai từng bước |
-| Theo dõi | Nhật ký sự cố, người trực, thời điểm đánh giá lại, điều kiện hoàn tác | Ticket theo dõi, chủ sở hữu kỹ thuật, tiêu chí nghiệm thu, cập nhật runbook và postmortem |
+| Core question | "What is the safest thing to do to reduce impact **right now**?" | "What caused the failure, and what change makes recurrence unlikely?" |
+| Goal | Reduce errors, shrink blast radius, restore critical functionality | Eliminate or control the failure mechanism and contributing factors |
+| Timing | Prioritized while impact is ongoing | Usually after stabilization; can be investigated in parallel if staffing allows |
+| Examples | Rollback, disabling a feature flag, rate limiting, region failover, intentional degradation | Fixing a connection leak, improving timeouts/retries, decoupling dependencies, adding load limits and tests |
+| Success criteria | User and service metrics recover; no greater harm is introduced | Cause is resolved, relevant tests pass, deployed safely and monitored post-release |
+| Residual risk | Root cause may remain unfixed; workaround has limits and cost | New changes carry regression risk; must be controlled via testing and staged rollout |
+| Tracking | Incident log, on-call owner, re-evaluation time, rollback conditions | Follow-up ticket, technical owner, acceptance criteria, runbook and postmortem updates |
 
-**Một sự cố có thể cần nhiều biện pháp giảm thiểu nhưng chỉ một số sửa lỗi lâu dài.** Hai loại công việc cũng có thể chồng lấn: rollback một bản phát hành lỗi vừa giảm tác động vừa loại bỏ phiên bản lỗi khỏi môi trường hiện tại, nhưng vẫn cần sửa và kiểm tra bản phát hành trước khi đưa lại vào sử dụng.
+**A single incident may require multiple mitigation measures but only a few permanent fixes.** The two types of work can also overlap: rolling back a faulty release both reduces impact and removes the buggy version from the current environment, yet the release still needs to be fixed and tested before being shipped again.
 
-## 3. Chọn biện pháp theo ưu tiên quản lý sự cố
+## 3. Choosing Actions by Incident Management Priority
 
-Khi dịch vụ đang suy giảm, đội ứng trực cần cân bằng **thời gian giảm tác động** và **rủi ro của chính hành động khắc phục**. Một phương án nhanh nhưng có khả năng mất dữ liệu, tính phí trùng hoặc làm tăng phạm vi ảnh hưởng không phải phương án tốt.
+When a service is degraded, the on-call team must balance **time to mitigate** against **the risk of the remediation action itself**. A fast option that risks data loss, double-charging, or expanding the blast radius is not a good option.
 
-### Quy trình ra quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Phát hiện và đánh giá tác động"] --> B{"Dịch vụ đang gây ảnh hưởng đáng kể?"}
-    B -->|Có| C["Chọn biện pháp giảm thiểu an toàn, có thể kiểm chứng"]
-    B -->|Không| H["Điều tra, ưu tiên theo mức rủi ro"]
-    C --> D["Triển khai có người phụ trách và đường hoàn tác"]
-    D --> E{"Dịch vụ phục hồi và dữ liệu an toàn?"}
-    E -->|Chưa| F["Hoàn tác hoặc đổi phương án"]
+    A["Detect and assess impact"] --> B{"Is the service causing significant impact?"}
+    B -->|Yes| C["Select a safe, verifiable mitigation"]
+    B -->|No| H["Investigate and prioritize by risk level"]
+    C --> D["Deploy with an owner and rollback path"]
+    D --> E{"Has the service recovered and is data safe?"}
+    E -->|Not yet| F["Roll back or switch approach"]
     F --> C
-    E -->|Có| G["Theo dõi ổn định, cập nhật truyền thông"]
+    E -->|Yes| G["Monitor stability, update communications"]
     G --> H
-    H --> I["Xác minh nguyên nhân và sửa lỗi lâu dài"]
-    I --> J["Kiểm thử, triển khai dần, đo kết quả"]
-    J --> K["Gỡ workaround, đóng công việc và cải tiến runbook"]
+    H --> I["Verify root cause and implement permanent fix"]
+    I --> J["Test, roll out gradually, measure results"]
+    J --> K["Remove workaround, close work, and improve runbook"]
 ```
 
-**Bước 1 — Xác định tác động thực tế.** Xác nhận người dùng/khách hàng nào bị ảnh hưởng, chức năng thiết yếu nào hỏng, phạm vi theo vùng hoặc nhóm khách hàng, thời điểm bắt đầu và mức nghiêm trọng theo thang phân cấp của tổ chức. Dùng các tín hiệu như tỉ lệ lỗi, độ trễ, thông lượng, số giao dịch thành công, hàng đợi chờ và phản ánh từ hỗ trợ khách hàng. Không suy từ một cảnh báo đơn lẻ rằng toàn bộ dịch vụ đã ngừng.
+**Step 1 — Determine actual impact.** Confirm which users/customers are affected, which critical functions are broken, the scope by region or customer segment, start time, and severity per the organization's severity scale. Use signals such as error rate, latency, throughput, successful transaction count, queue backlog, and customer support reports. Do not infer from a single alert that the entire service is down.
 
-**Bước 2 — Liệt kê vài phương án có thể thực hiện.** Với mỗi phương án, hỏi:
+**Step 2 — List a few viable options.** For each option, ask:
 
-1. Mất bao lâu để giảm tác động, và cần quyền/thao tác nào?
-2. Có **hoàn tác an toàn** được không? Điều gì kích hoạt hoàn tác?
-3. Rủi ro đến tính toàn vẹn dữ liệu, bảo mật, giao dịch hoặc phụ thuộc hạ nguồn là gì?
-4. Có làm tăng *blast radius* — phạm vi chịu ảnh hưởng — hay đẩy tải sang thành phần khác không?
-5. Đo thành công bằng tín hiệu nào, theo dõi trong bao lâu và ai quyết định tiếp tục?
+1. How long will it take to reduce impact, and what permissions/actions are needed?
+2. Can it be **safely rolled back**? What triggers a rollback?
+3. What are the risks to data integrity, security, transactions, or downstream dependencies?
+4. Will it expand the *blast radius*—the affected scope—or push load onto another component?
+5. Which signals measure success, how long do we monitor, and who decides to proceed?
 
-**Bước 3 — Chọn và phối hợp có kiểm soát.** *Incident Commander* (IC) điều phối ưu tiên, quyết định và mốc cập nhật. Người phụ trách kỹ thuật thực hiện thay đổi, ghi thời điểm, cấu hình/phiên bản trước và sau, kết quả quan sát; người phụ trách truyền thông cập nhật cho các bên liên quan. Tổ chức có thể phân vai khác nhau, nhưng luôn cần chỉ rõ **ai ra quyết định, ai thao tác và ai xác minh**. Hạn chế nhiều người cùng sửa một thành phần không qua phối hợp.
+**Step 3 — Choose and coordinate under control.** The *Incident Commander* (IC) coordinates priorities, decisions, and update checkpoints. The technical lead executes the change and records the timestamp, before/after configuration or version, and observed results; the communications lead updates stakeholders. Organizations may assign roles differently, but it must always be clear **who decides, who operates, and who verifies**. Avoid having multiple people edit the same component without coordination.
 
-**Bước 4 — Xác minh phục hồi và kiểm tra tác dụng phụ.** So sánh số liệu trước/sau trên cùng phạm vi, xác minh bằng yêu cầu thử nghiệm hoặc luồng người dùng thật, kiểm tra lỗi tồn đọng và quan sát trong một cửa sổ ổn định phù hợp. Nếu không cải thiện hoặc gây lỗi mới, áp dụng phương án hoàn tác đã định.
+**Step 4 — Verify recovery and check for side effects.** Compare before/after metrics across the same scope, verify with test requests or real user flows, check remaining errors, and observe over an appropriate stability window. If there is no improvement or new errors appear, apply the predefined rollback plan.
 
-**Bước 5 — Tách cuộc điều tra chuyên sâu khỏi ứng cứu khẩn cấp.** Sau khi tác động được kiểm soát, bảo toàn log, trace, mốc thời gian và thay đổi liên quan để tìm nguyên nhân. Có thể bắt đầu điều tra ngay trong sự cố nếu đủ người, nhưng không nên trì hoãn một biện pháp an toàn có khả năng phục hồi dịch vụ chỉ vì chưa đủ bằng chứng về nguyên nhân gốc.
+**Step 5 — Separate deep investigation from emergency response.** Once impact is controlled, preserve logs, traces, timelines, and related changes to find the cause. Investigation can start during the incident if enough people are available, but do not delay a safe action capable of restoring service just because root-cause evidence is incomplete.
 
-### Giới hạn an toàn
+### Safety Boundaries
 
-Không đánh đổi tính toàn vẹn dữ liệu, xác thực, phân quyền hay các kiểm soát bảo vệ quan trọng lấy một chỉ số “xanh” trên dashboard. Không tắt cảnh báo để biến sự cố thành “đã hết lỗi”. Nếu buộc phải suy giảm một phần dịch vụ, cần công bố phạm vi suy giảm và có kế hoạch khôi phục đầy đủ. Trong hệ thống giao dịch, thanh toán hay dữ liệu nhạy cảm, **xác nhận không mất/nhân đôi dữ liệu** quan trọng ngang với việc giảm lỗi HTTP.
+Do not trade away data integrity, authentication, authorization, or critical protective controls for a "green" dashboard metric. Do not silence alerts to make an incident look "error-free." If partial service degradation is unavoidable, announce the degraded scope and establish a plan for full restoration. In transactional, payment, or sensitive-data systems, **confirming no data loss or duplication** is just as important as reducing HTTP errors.
 
-## 4. Ví dụ xuyên suốt: API thanh toán hết kết nối cơ sở dữ liệu
+## 4. End-to-End Example: Payment API Exhausts Database Connections
 
-Giả sử một phiên bản mới của dịch vụ *checkout* có lỗi không giải phóng kết nối cơ sở dữ liệu sau một nhánh xử lý thất bại. Khi lưu lượng tăng, connection pool cạn kiệt và nhiều yêu cầu đặt hàng không hoàn tất.
+Suppose a new release of the *checkout* service has a bug that fails to release database connections after a failed processing branch. As traffic increases, the connection pool is exhausted and many order requests fail to complete.
 
-Các số liệu sau **chỉ dùng để minh họa**, không phải ngưỡng vận hành chuẩn cho mọi hệ thống.
+The following numbers are **for illustration only**, not standard operational thresholds for every system.
 
-| Mốc | Quan sát và quyết định | Ý nghĩa |
+| Time | Observation and Decision | Meaning |
 |---|---|---|
-| 10:02 | Cảnh báo: tỉ lệ HTTP 5xx của checkout khoảng 18%, độ trễ p95 trên 8 giây, kết nối DB đang dùng chạm giới hạn | Xác nhận tác động người dùng và dữ kiện ban đầu; chưa vội khẳng định nguyên nhân |
-| 10:07 | IC phân công một người kiểm tra phát hành gần nhất, một người xác minh an toàn dữ liệu và tính khả thi của rollback | Giảm thời gian ra quyết định nhưng vẫn giữ kiểm soát thay đổi |
-| 10:10 | Rollback phiên bản checkout vừa phát hành; tạm hạn chế số tác vụ nền tranh chấp kết nối | **Giảm thiểu:** đưa tải về trạng thái phiên bản từng ổn định, giảm áp lực lên DB |
-| 10:19 | Tỉ lệ 5xx giảm dưới 0,5%, p95 dưới 800 ms; đối soát các đơn chưa hoàn tất và theo dõi thêm 20 phút | **Xác minh khôi phục:** số liệu API tốt lên và giao dịch được kiểm tra |
-| Sau ổn định | Tái hiện lỗi rò rỉ kết nối, sửa nhánh xử lý để luôn trả kết nối về pool; thêm kiểm thử tải và cảnh báo mức sử dụng pool | **Sửa lỗi lâu dài:** xử lý cơ chế lỗi và cải thiện khả năng phát hiện |
-| Trước phát hành lại | Kiểm thử tình huống lỗi, tải kéo dài và đối soát giao dịch; canary theo từng nhóm lưu lượng với ngưỡng dừng rõ ràng | Xác minh bản sửa không tái gây cạn pool hoặc lỗi hồi quy |
+| 10:02 | Alert: checkout HTTP 5xx rate ~18%, p95 latency over 8 seconds, active DB connections hitting limit | Confirm user impact and initial facts; do not rush to assert root cause |
+| 10:07 | IC assigns one person to check the latest release and one to verify data safety and rollback feasibility | Speeds up decision-making while keeping change control intact |
+| 10:10 | Roll back the newly released checkout version; temporarily throttle background jobs competing for connections | **Mitigation:** returns load to a previously stable version and relieves DB pressure |
+| 10:19 | 5xx rate drops below 0.5%, p95 below 800 ms; reconcile incomplete orders and monitor for 20 more minutes | **Verify recovery:** API metrics improve and transactions are checked |
+| After stabilization | Reproduce the connection leak, fix the error branch so connections always return to the pool; add load tests and pool-usage alerts | **Permanent fix:** resolves failure mechanism and improves detection |
+| Before re-release | Test failure cases, sustained load, and transaction reconciliation; canary by traffic slice with clear stop thresholds | Verifies the fix does not re-trigger pool exhaustion or regressions |
 
-Nếu chỉ tăng kích thước pool hoặc tăng số instance, lỗi rò rỉ kết nối có thể vẫn xảy ra; còn có nguy cơ làm cạn tổng số kết nối tối đa của database. Vì vậy đây nhiều khả năng chỉ là biện pháp kéo dài thời gian, cần đo tác động lên hạ tầng hạ nguồn. Rollback trong ví dụ cũng chưa đồng nghĩa đã sửa mã lỗi: khi phát hành lại tính năng, điều kiện gây sự cố có thể xuất hiện lần nữa.
+Simply increasing pool size or instance count may allow the connection leak to continue, and even risks exhausting the database's maximum total connections. Thus, it is likely only a stopgap that buys time and requires measuring impact on downstream infrastructure. Similarly, rolling back in this example does not mean the buggy code is fixed: when the feature is released again, the incident conditions can reappear.
 
-### Một biện pháp có thể đổi loại theo bối cảnh
+### The Same Measure Can Change Category by Context
 
-Xem xét hành động “tăng giới hạn connection pool”:
+Consider the action "increase connection pool limit":
 
-- Nếu chỉ tăng giới hạn để trì hoãn cạn kiệt do rò rỉ kết nối, đó là **giảm thiểu tạm thời**.
-- Nếu điều tra xác định giới hạn cũ thấp hơn nhu cầu tải hợp lệ, giới hạn mới đã được kiểm thử theo sức chịu đựng của database, có cảnh báo và dự phòng năng lực phù hợp, thay đổi đó **có thể là một phần sửa lỗi lâu dài**.
+- If you only raise the limit to delay exhaustion caused by a connection leak, that is a **temporary mitigation**.
+- If investigation determines the old limit was below legitimate load demand, and the new limit has been tested against database capacity with appropriate alerts and headroom, that change **can be part of a permanent fix**.
 
-Tính “tạm thời” hay “lâu dài” nằm ở **cơ chế lỗi được giải quyết và bằng chứng kiểm chứng**, không nằm ở tên lệnh hoặc độ lớn của thay đổi.
+Whether an action is "temporary" or "permanent" lies in **the failure mechanism addressed and the verification evidence**, not in the command name or size of the change.
 
-## 5. Chọn phương án trong những tình huống khác
+## 5. Choosing Options in Other Scenarios
 
-| Tình huống | Giảm thiểu có thể cân nhắc | Sửa lỗi lâu dài cần đánh giá | Rủi ro phải kiểm tra |
+| Scenario | Candidate Mitigations | Permanent Fixes to Evaluate | Risks to Check |
 |---|---|---|---|
-| Phát hành mới làm tăng lỗi 5xx | Rollback hoặc tắt tính năng mới | Sửa lỗi đã tái hiện; bổ sung test và canary có điểm dừng | Tương thích schema, dữ liệu được ghi bởi phiên bản mới |
-| Bên cung cấp thanh toán ngoài bị gián đoạn | Chuyển qua nhà cung cấp dự phòng đã kiểm thử hoặc tạm dừng xác nhận đơn với thông báo rõ | Thiết kế dự phòng, timeout, circuit breaker, cơ chế xử lý lại và đối soát | Trừ tiền hai lần, mất trạng thái giao dịch, thông báo sai cho người mua |
-| Dịch vụ bị quá tải do lưu lượng tăng bất thường | Rate limit, load shedding, giảm chức năng không thiết yếu | Lập kế hoạch năng lực, tối ưu điểm nghẽn, autoscaling, kiểm thử tải | Lưu lượng dồn sang dịch vụ phụ thuộc, chặn nhầm khách hàng hợp lệ |
-| Hàng đợi tác vụ tăng nhanh | Giới hạn tốc độ nhận, ưu tiên tác vụ quan trọng, tạm ngừng xử lý phụ | Sửa xử lý chậm/lỗi retry, bổ sung backpressure, dead-letter queue và quan sát độ trễ | Mất tác vụ, xử lý trùng, vượt thời hạn lưu giữ |
-| Một vùng triển khai không khả dụng | Failover sang vùng dự phòng đã xác minh | Loại bỏ điểm lỗi đơn, tập dượt chuyển vùng, cải thiện khả năng chịu lỗi | Độ trễ sao chép, mất dữ liệu, năng lực vùng dự phòng |
+| New release increases 5xx errors | Rollback or disable the new feature | Fix the reproduced bug; add tests and canary with stop gates | Schema compatibility, data written by the new version |
+| External payment provider outage | Switch to a tested backup provider or pause order confirmation with clear notice | Redundancy design, timeouts, circuit breakers, retry handling, reconciliation | Double-charging, lost transaction state, inaccurate buyer notifications |
+| Service overloaded by abnormal traffic spike | Rate limiting, load shedding, degrading non-essential functionality | Capacity planning, bottleneck optimization, autoscaling, load testing | Shifting traffic to dependent services, blocking legitimate customers |
+| Task queue growing rapidly | Limit intake rate, prioritize critical tasks, pause secondary processing | Fix slow processing/retry bugs, add backpressure, dead-letter queue, latency observability | Dropped tasks, duplicate processing, exceeding retention TTL |
+| Deployment region unavailable | Failover to a verified standby region | Remove single points of failure, practice region failover, improve fault tolerance | Replication lag, data loss, standby region capacity |
 
-Những phương án trên là **ứng viên**, không phải mệnh lệnh áp dụng. Mỗi hệ thống có ràng buộc riêng về độ nhất quán, trách nhiệm pháp lý, mức suy giảm chấp nhận được và khả năng hoàn tác.
+These options are **candidates**, not mandatory prescriptions. Every system has its own constraints regarding consistency, legal obligations, acceptable degradation, and rollback capability.
 
-## 6. Khi nào được nói “đã giảm tác động” hoặc “đã khắc phục hoàn toàn”?
+## 6. When Can You Say "Mitigated" or "Fully Resolved"?
 
-Phân biệt ba cột mốc trong sổ sự cố:
+Distinguish three milestones in the incident log:
 
-1. **Mitigated — đã giảm thiểu:** xu hướng tác động giảm rõ rệt nhờ hành động đã ghi nhận, nhưng có thể còn chức năng suy giảm, hàng đợi tồn và rủi ro quay lại.
-2. **Recovered/Resolved — dịch vụ đã khôi phục:** các luồng quan trọng hoạt động trong ngưỡng chấp nhận được, hệ thống giữ ổn định qua thời gian quan sát phù hợp và những hậu quả còn tồn đã được xử lý hoặc có kế hoạch được chấp nhận. Cách dùng nhãn `resolved` tùy quy trình tổ chức; phải nói rõ rủi ro còn mở.
-3. **Permanent fix verified — sửa lỗi lâu dài đã kiểm chứng:** nguyên nhân/chế độ lỗi được xác minh; bản sửa đã qua kiểm thử liên quan, triển khai có kiểm soát và không còn cần workaround. Các hành động phòng ngừa liên quan được theo dõi đến khi hoàn tất.
+1. **Mitigated:** the impact trend has clearly declined due to a recorded action, though degraded functionality, backlog queues, and recurrence risk may remain.
+2. **Recovered/Resolved:** critical flows operate within acceptable thresholds, the system stays stable over an appropriate observation window, and remaining consequences have been addressed or have an accepted plan. Use of the `resolved` label depends on organizational process; open risks must be stated clearly.
+3. **Permanent fix verified:** the cause/failure mode is verified; the fix passed relevant tests, rolled out under control, and the workaround is no longer needed. Related preventive actions are tracked to completion.
 
-Để xác nhận dịch vụ khôi phục, kiểm tra ít nhất bốn nhóm bằng chứng:
+To confirm service recovery, check at least four groups of evidence:
 
-- **Độ sẵn sàng và hiệu năng:** tỉ lệ lỗi, độ trễ (ví dụ p95/p99), thông lượng, khả năng hoàn tất luồng người dùng chính; so sánh với SLI/SLO và đường nền phù hợp.
-- **Công việc tồn:** kích thước và tuổi hàng đợi, backlog xử lý bù, tác vụ retry, yêu cầu hết hạn.
-- **Tính đúng đắn:** kiểm tra đối soát, đơn hàng/giao dịch bị treo hoặc trùng, tính nhất quán dữ liệu, thông tin khách hàng nhìn thấy.
-- **Độ ổn định và phụ thuộc:** tài nguyên, mức sử dụng pool, lỗi downstream, ảnh hưởng vùng khác; tiếp tục theo dõi đủ để phát hiện tái phát.
+- **Availability and performance:** error rate, latency (e.g., p95/p99), throughput, completion of primary user flows; compare against SLIs/SLOs and an appropriate baseline.
+- **Backlog:** queue depth and age, catch-up processing backlog, retrying tasks, expired requests.
+- **Correctness:** reconciliation checks, stuck or duplicate orders/transactions, data consistency, information visible to customers.
+- **Stability and dependencies:** resources, pool utilization, downstream errors, impact on other regions; continue monitoring long enough to catch recurrence.
 
-Không nên kết luận “đã xử lý dứt điểm” chỉ vì dashboard trở lại màu xanh, một instance được khởi động lại thành công, hoặc cảnh báo ngừng bắn.
+Do not conclude "completely resolved" just because a dashboard turns green, an instance restarts successfully, or an alert stops firing.
 
-## 7. Ghi lại workaround để không trở thành nợ vận hành vô thời hạn
+## 7. Documenting Workarounds So They Do Not Become Indefinite Operational Debt
 
-Mỗi biện pháp giảm thiểu cần một bản ghi ngắn trong incident log hoặc runbook. Nó giúp người tiếp nhận ca trực biết hệ thống đang ở trạng thái khác bình thường, vì sao trạng thái đó tồn tại và phải làm gì khi tác động tái diễn.
+Every mitigation measure needs a brief record in the incident log or runbook. It helps the incoming on-call engineer know the system is in an abnormal state, why that state exists, and what to do if impact recurs.
 
-Ví dụ mẫu **minh họa**, không phải cấu hình để chạy trực tiếp:
+**Illustrative** template example, not a configuration to run directly:
 
 ```yaml
 incident: INC-EXAMPLE-001
 service: checkout
 kind: temporary_mitigation
-action: "Rollback phiên bản checkout lỗi về phiên bản đã kiểm chứng"
+action: "Roll back faulty checkout version to verified version"
 decision_owner: "Incident Commander"
 executor: "On-call checkout"
-started_at: "10:10 (giờ địa phương, ghi kèm ngày thực tế)"
-reason: "5xx tăng mạnh, connection pool cạn sau phát hành"
-expected_effect: "Khôi phục tỉ lệ thanh toán thành công"
+started_at: "10:10 (local time, record with actual date)"
+reason: "5xx spiked, connection pool exhausted after release"
+expected_effect: "Restore checkout payment success rate"
 validation:
-  - "Theo dõi tỉ lệ lỗi, p95 và kết nối DB"
-  - "Đối soát đơn hàng treo/trùng; kiểm tra luồng checkout"
-  - "Theo dõi độ ổn định trong cửa sổ đã thống nhất"
+  - "Monitor error rate, p95, and DB connections"
+  - "Reconcile stuck/duplicate orders; test checkout flow"
+  - "Monitor stability over agreed window"
 rollback_or_stop_condition:
-  - "Lỗi tăng hoặc phát hiện sai lệch dữ liệu mới"
-residual_risk: "Phiên bản lỗi chưa được sửa để phát hành lại"
-review_time: "Tại bàn giao ca trực và khi bản sửa sẵn sàng"
-follow_up: "Ticket sửa rò rỉ kết nối + kiểm thử tải"
+  - "Errors increase or new data divergence detected"
+residual_risk: "Faulty version not yet fixed for re-release"
+review_time: "At shift handoff and when fix is ready"
+follow_up: "Ticket to fix connection leak + load testing"
 ```
 
-Với trường hợp tắt feature flag, cần ghi **giá trị cũ, giá trị mới, nhóm người dùng chịu tác động và điều kiện bật lại**. Với failover, ghi vùng nguồn/đích, kiểm tra đồng bộ dữ liệu và điều kiện chuyển về. Nếu phát hiện workaround gây chi phí, rủi ro hoặc suy giảm kéo dài, phải chủ động đánh giá lại, không để mặc qua nhiều ca trực.
+When disabling a feature flag, record the **old value, new value, affected user group, and re-enable conditions**. For failover, record source/target regions, data sync verification, and failback conditions. If a workaround causes ongoing cost, risk, or prolonged degradation, proactively re-evaluate it rather than leaving it untouched across multiple shifts.
 
-## 8. Chuyển từ ứng cứu sang sửa lỗi lâu dài
+## 8. Transitioning from Emergency Response to a Permanent Fix
 
-Sau khi dịch vụ ổn định, đội ngũ thực hiện điều tra và *postmortem không đổ lỗi* (*blameless postmortem*). Mục tiêu là hiểu **hệ thống và điều kiện dẫn tới sự cố**, không quy trách nhiệm cá nhân.
+After the service stabilizes, the team conducts an investigation and a *blameless postmortem*. The goal is to understand **the system and conditions that led to the incident**, not to assign personal blame.
 
-Một quy trình gọn:
+A concise workflow:
 
-1. **Dựng dòng thời gian dựa trên bằng chứng:** cảnh báo đầu tiên, thay đổi gần thời điểm lỗi, biểu hiện, quyết định ứng cứu, thời điểm giảm tác động, xác minh khôi phục.
-2. **Tách triệu chứng, cơ chế lỗi và yếu tố góp phần:** chẳng hạn triệu chứng là HTTP 5xx; cơ chế lỗi là không trả kết nối về pool; yếu tố góp phần là thiếu kiểm thử đường thất bại và thiếu cảnh báo tài nguyên.
-3. **Đặt giả thuyết và kiểm chứng:** dùng log, trace, metric, tái hiện trên môi trường kiểm soát; không biến sự trùng hợp thời gian thành kết luận chắc chắn.
-4. **Thiết kế bản sửa và lớp phòng vệ:** sửa điều kiện phát sinh, bổ sung giới hạn/tự bảo vệ khi phụ thuộc lỗi, khả năng quan sát, kiểm thử đường biên và kịch bản rollback.
-5. **Phát hành với tiêu chí dừng:** kiểm thử chức năng, hồi quy, tải, khả năng chịu lỗi; triển khai canary/rolling khi phù hợp, theo dõi tín hiệu người dùng và trạng thái dữ liệu.
-6. **Đóng vòng lặp:** gỡ workaround khi an toàn, cập nhật runbook, diễn tập lại nếu cần; giao action item cho người phụ trách với tiêu chí nghiệm thu và mốc xem xét.
+1. **Build an evidence-based timeline:** first alert, changes near the failure time, symptoms, response decisions, mitigation time, recovery verification.
+2. **Separate symptoms, failure mechanism, and contributing factors:** for example, the symptom is HTTP 5xx; the failure mechanism is not returning connections to the pool; contributing factors are missing failure-path tests and missing resource alerts.
+3. **Form hypotheses and verify:** use logs, traces, metrics, and reproduction in a controlled environment; do not turn temporal coincidence into a definitive conclusion.
+4. **Design the fix and defense layers:** fix the triggering condition, add limits/self-protection when dependencies fail, observability, edge-case tests, and rollback scenarios.
+5. **Release with stop criteria:** functional, regression, load, and fault-tolerance testing; canary/rolling rollout when appropriate, monitoring user signals and data state.
+6. **Close the loop:** remove the workaround when safe, update the runbook, rehearse again if needed; assign action items to owners with acceptance criteria and review dates.
 
-Một action item như “cải thiện độ ổn định database” quá mơ hồ. Có thể viết cụ thể hơn: “Bổ sung kiểm thử luồng checkout khi DB trả lỗi; xác nhận connection pool trở về mức nền sau 1.000 yêu cầu lỗi giả lập; người phụ trách: nhóm Checkout; nghiệm thu qua CI và quan sát canary.” Giá trị và kịch bản kiểm thử phải dựa trên đặc tính hệ thống thực tế.
+An action item like "improve database stability" is too vague. It can be written more specifically: "Add checkout flow tests when the DB returns errors; verify the connection pool returns to baseline after 1,000 simulated failed requests; owner: Checkout team; acceptance via CI and canary observation." Test values and scenarios must be based on actual system characteristics.
 
-**Giải pháp lâu dài không đồng nghĩa chỉ có một thay đổi mã nguồn.** Có thể cần nhiều biện pháp phối hợp: sửa lỗi, thêm *circuit breaker*, điều chỉnh timeout/retry có giới hạn, chuẩn hóa idempotency, phát hiện suy giảm sớm và luyện tập tình huống. Các hành động này giảm xác suất sự cố, giảm phạm vi ảnh hưởng hoặc rút ngắn thời gian khôi phục; không nên hứa “không bao giờ tái diễn”.
+**A permanent solution does not mean only a single code change.** Multiple coordinated measures may be needed: fixing bugs, adding a *circuit breaker*, tuning bounded timeouts/retries, standardizing idempotency, early degradation detection, and scenario drills. These actions reduce incident probability, shrink blast radius, or shorten recovery time; never promise "it will never recur."
 
-## 9. Sai lầm thường gặp và cách nhận ra
+## 9. Common Mistakes and How to Spot Them
 
-| Nhận định sai | Vì sao nguy hiểm | Cách làm phù hợp |
+| Misconception | Why It Is Dangerous | Appropriate Approach |
 |---|---|---|
-| “Rollback xong, lỗi đã được sửa tận gốc.” | Phiên bản lỗi có thể quay lại ở lần phát hành kế tiếp. | Tạo công việc sửa bản phát hành và kiểm chứng trước khi phát hành lại. |
-| “Phải tìm đúng root cause rồi mới khôi phục.” | Người dùng chịu ảnh hưởng lâu hơn trong khi có phương án giảm thiểu an toàn. | Ưu tiên phương án có thể hoàn tác, đo được kết quả; điều tra sâu khi đã ổn định. |
-| “Tăng tài nguyên là giải pháp bền vững.” | Có thể che lỗi rò rỉ, tăng chi phí hoặc làm quá tải database. | Xác minh điểm nghẽn và năng lực hạ nguồn trước khi coi tăng tài nguyên là bản sửa. |
-| “Hết cảnh báo nghĩa là dữ liệu không còn vấn đề.” | Hàng đợi, đối soát và giao dịch trùng có thể chưa được xử lý. | Xác nhận luồng người dùng và tính đúng đắn nghiệp vụ bên cạnh metric hạ tầng. |
-| “Workaround chạy được thì cứ để nguyên.” | Đội trực sau không biết giới hạn, chủ sở hữu hay khi nào gỡ. | Ghi sổ thay đổi, chỉ định owner, rủi ro, điều kiện gỡ và mốc đánh giá lại. |
+| "Rollback is done, so the bug is fixed at the root." | The faulty version can return in the next release. | Create work to fix the release and verify before shipping again. |
+| "We must find the exact root cause before recovering." | Users suffer longer while a safe mitigation is available. | Prioritize reversible, measurable actions; investigate deeply once stable. |
+| "Adding resources is a sustainable solution." | Can mask resource leaks, raise costs, or overload the database. | Verify the bottleneck and downstream capacity before treating scaling as a fix. |
+| "No more alerts means no more data issues." | Queues, reconciliation, and duplicate transactions may still be unhandled. | Verify user flows and business correctness alongside infrastructure metrics. |
+| "If the workaround works, just leave it as is." | Subsequent on-call shifts won't know limits, owner, or when to remove it. | Log the change, assign an owner, risks, removal conditions, and re-evaluation date. |
 
-## 10. Tự kiểm tra cách phân loại
+## 10. Self-Check on Classification
 
-**Tình huống A:** Một endpoint bị lỗi khi tính năng gợi ý sản phẩm mới được bật. Đội trực tắt feature flag, doanh thu qua luồng đặt hàng trở lại bình thường; lỗi mã nguồn chưa được sửa. **Phân loại:** giảm thiểu tạm thời và có thể đã khôi phục chức năng cốt lõi, **chưa** có sửa lỗi lâu dài. Cần theo dõi phạm vi tính năng bị tắt và tạo công việc sửa/kiểm thử trước khi bật lại.
+**Scenario A:** An endpoint fails when a new product recommendation feature is enabled. The on-call team disables the feature flag, revenue through the order flow returns to normal; the source code bug is not yet fixed. **Classification:** temporary mitigation and possibly core functionality recovery, **not yet** a permanent fix. Monitor the scope of the disabled feature and create fix/test work before re-enabling.
 
-**Tình huống B:** Sau postmortem, nhóm xác nhận retry không có giới hạn làm quá tải phụ thuộc khi nó chậm. Nhóm bổ sung exponential backoff có jitter, số lần thử tối đa, timeout và kiểm thử tình huống phụ thuộc suy giảm; triển khai canary thành công và gỡ giới hạn lưu lượng tình thế. **Phân loại:** một phần sửa lỗi lâu dài đã được kiểm chứng, với điều kiện các ràng buộc dữ liệu và ngưỡng tải thực tế đều đạt.
+**Scenario B:** After a postmortem, the team confirms unbounded retries overload a dependency when it is slow. The team adds exponential backoff with jitter, a max retry count, timeouts, and tests for degraded dependency scenarios; canary deployment succeeds and temporary rate limits are removed. **Classification:** part of a verified permanent fix, provided real data constraints and load thresholds are met.
 
-**Tình huống C:** Dịch vụ báo lỗi ít hơn vì đội trực tắt toàn bộ alert checkout, nhưng khách hàng vẫn không đặt hàng được. **Phân loại:** không phải giảm thiểu thành công; chỉ thay đổi khả năng quan sát. Cần khôi phục giám sát và đo lại tác động thực tế.
+**Scenario C:** The service reports fewer errors because the on-call team silenced all checkout alerts, yet customers still cannot place orders. **Classification:** not a successful mitigation; only observability was altered. Restore monitoring and re-measure actual impact.
 
-## Ghi nhớ
+## Takeaways
 
-- **Giảm thiểu tạm thời** trả lời: *Giảm thiệt hại cho người dùng một cách an toàn ngay lúc này bằng cách nào?*
-- **Khôi phục** trả lời: *Bằng chứng nào cho thấy dịch vụ và dữ liệu đã trở lại trạng thái chấp nhận được?*
-- **Sửa lỗi lâu dài** trả lời: *Nguyên nhân/cơ chế lỗi nào đã được xử lý và điều gì chứng minh thay đổi đó bền vững?*
+- **Temporary mitigation** answers: *How do we safely reduce harm to users right now?*
+- **Recovery** answers: *What evidence shows the service and data have returned to an acceptable state?*
+- **Permanent fix** answers: *What root cause/failure mechanism was addressed and what proves the change is durable?*
 
-Trong thực hành Incident Command, hãy **ổn định dịch vụ, xác minh phục hồi, truyền thông rõ ràng, rồi đóng vòng lặp điều tra và cải tiến**. Một workaround được ghi chép, giám sát và gỡ đúng lúc là công cụ ứng cứu hữu ích; một workaround bị quên có thể trở thành nguồn của sự cố tiếp theo.
+In Incident Command practice, **stabilize the service, verify recovery, communicate clearly, then close the investigation and improvement loop**. A documented, monitored, and timely-removed workaround is a valuable response tool; a forgotten workaround can become the source of the next incident.

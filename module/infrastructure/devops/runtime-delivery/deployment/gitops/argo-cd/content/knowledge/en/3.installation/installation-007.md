@@ -1,39 +1,39 @@
-# Truy cập UI bằng port-forward trong phòng lab
+# Accessing the UI Using Port-Forward in a Lab
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể mở Argo CD UI qua một cổng local bằng `kubectl port-forward`, giải thích ánh xạ cổng, đăng nhập vào bản cài lab và phân biệt lỗi kết nối, TLS, xác thực với lỗi vận hành Application.
+After this lesson, you will be able to open the Argo CD UI on a local port using `kubectl port-forward`, explain port mapping, log into a lab installation, and distinguish connection, TLS, and authentication errors from Application operational errors.
 
-Bài thuộc chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Ví dụ dùng context `kind-argocd-lab`, namespace `argocd` và Service `argocd-server` của bản cài có API/UI. Thay các tên này nếu môi trường của bạn dùng cấu hình khác.
+This lesson belongs to the **Installation** chapter of the `DEVOPS_ARGO_CD` module. Examples use context `kind-argocd-lab`, namespace `argocd`, and the `argocd-server` Service of an install that includes API/UI. Substitute these names if your environment uses a different setup.
 
-## 1. Port-forward giải quyết nhu cầu nào?
+## 1. What Need Does Port-Forward Solve?
 
-Trong lab, bạn cần truy cập UI nhưng chưa nhất thiết muốn cài ingress, tên miền ngoài hoặc LoadBalancer. `kubectl port-forward` tạo một đường chuyển tiếp từ cổng trên máy chạy lệnh tới một cổng của Pod được chọn trong cluster. Argo CD hướng dẫn sử dụng cách này để truy cập API server mà không phải công khai Service ra ngoài. [Getting Started của Argo CD](https://argo-cd.readthedocs.io/en/stable/getting_started/).
+In a lab, you need UI access without necessarily setting up an ingress, external domain name, or LoadBalancer. `kubectl port-forward` creates a forwarding tunnel from a port on the command-running machine to a port on a selected Pod in the cluster. Argo CD recommends this method to reach the API server without exposing the Service externally. [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/).
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt: HTTPS 127.0.0.1:8080] --> L[kubectl nghe tại cổng local 8080]
-    L --> API[Kubernetes API của cluster lab]
-    API --> P[Pod argocd-server được chọn]
-    S[Service argocd-server: cổng 443] -.->|Dùng để xác định Pod và target port| P
+    B[Browser: HTTPS 127.0.0.1:8080] --> L[kubectl listening on local port 8080]
+    L --> API[Lab cluster Kubernetes API]
+    API --> P[Selected argocd-server Pod]
+    S[Service argocd-server: port 443] -.->|Used to resolve Pod and target port| P
 ```
 
-Sơ đồ là mô hình logic. Khi forward theo Service, `kubectl` chọn Pod phù hợp rồi chuyển tiếp tới cổng của Pod đó; đây không phải một lần xuất bản Service thành endpoint mạng công cộng. [Tham chiếu kubectl port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+This diagram is a logical model. When forwarding via a Service, `kubectl` picks a matching Pod and forwards to that Pod's port; this does not publish the Service as a public network endpoint. [kubectl port-forward reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-Port-forward tồn tại cùng tiến trình đang chạy. Đóng terminal hoặc dừng lệnh sẽ đóng đường truy cập local, còn Argo CD và các ứng dụng trong cluster vẫn tiếp tục theo trạng thái riêng.
+Port-forward lives as long as its running process. Closing the terminal or stopping the command closes local access, while Argo CD and cluster applications continue running in their own state.
 
-## 2. Điều kiện trước khi mở cổng
+## 2. Prerequisites Before Opening the Port
 
-Cần có:
+You need:
 
-- `kubectl` và kubeconfig truy cập được cluster cài Argo CD.
-- Đúng context và namespace.
-- Bản cài có API server/UI; bản Argo CD Core không cung cấp UI theo mô hình đầy đủ.
-- Service `argocd-server` và Pod phục vụ nó đang tồn tại.
-- Quyền đọc tài nguyên và mở port-forward theo chính sách cluster.
-- Một cổng local chưa bị tiến trình khác sử dụng.
+- `kubectl` and a kubeconfig able to reach the cluster hosting Argo CD.
+- The right context and namespace.
+- An installation with the API server/UI; Argo CD Core does not provide the full Web UI.
+- An existing `argocd-server` Service and healthy backing Pod.
+- Permissions to read resources and open port-forward per cluster policy.
+- A local port not already occupied by another process.
 
-Kiểm tra context và tài nguyên:
+Verify context and resources:
 
 ```bash
 kubectl config get-contexts
@@ -42,187 +42,187 @@ kubectl --context kind-argocd-lab -n argocd get service argocd-server
 kubectl --context kind-argocd-lab -n argocd get pods -l app.kubernetes.io/name=argocd-server
 ```
 
-Label trong ví dụ theo cài đặt thông dụng. Nếu chart hoặc overlay đổi label, đọc selector của Service để xác định đúng Pod.
+Labels in the example follow standard installations. If a chart or overlay changes labels, inspect the Service selector to identify matching Pods.
 
-Nếu dùng Deployment tên tiêu chuẩn, chờ rollout cài đặt hoàn tất:
+If using the standard Deployment name, wait for rollout completion:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd rollout status deployment/argocd-server --timeout=180s
 ```
 
-Lệnh chờ thất bại không được sửa bằng việc đổi cổng local. Khi Pod chưa sẵn sàng, cần xem sự kiện, logs và tài nguyên của bản cài trước.
+A failed wait command cannot be fixed by changing the local port. When Pods are unready, check events, logs, and installation resources first.
 
-## 3. Mở đường truy cập chỉ trên loopback
+## 3. Opening Access on Loopback Only
 
-Trong terminal thứ nhất, chạy:
+In the first terminal, run:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8080:443
 ```
 
-Giải thích từng phần:
+Breakdown of the command:
 
-| Phần lệnh | Ý nghĩa |
+| Command Part | Meaning |
 | --- | --- |
-| `--context kind-argocd-lab` | Chọn cluster từ kubeconfig |
-| `-n argocd` | Tìm Service trong namespace cài đặt |
-| `svc/argocd-server` | Dùng Service để chọn Pod và cổng đích |
-| `--address 127.0.0.1` | Nghe trên địa chỉ loopback IPv4 của máy chạy lệnh |
-| `8080:443` | Cổng local 8080 ánh xạ tới cổng Service 443, rồi tới target port tương ứng |
+| `--context kind-argocd-lab` | Selects cluster from kubeconfig |
+| `-n argocd` | Finds Service in the install namespace |
+| `svc/argocd-server` | Uses the Service to resolve Pod and target port |
+| `--address 127.0.0.1` | Listens on the IPv4 loopback address of the local machine |
+| `8080:443` | Maps local port 8080 to Service port 443, then to the corresponding target port |
 
-Service có thể chuyển cổng 443 tới một cổng số khác bên trong Pod. Vì vậy không cần suy rằng tiến trình trong container nhất thiết nghe trực tiếp tại 443. [Ánh xạ cổng theo Service](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+A Service can map port 443 to a different port number inside the Pod. Do not assume the container process necessarily listens directly on 443. [Port mapping by Service](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-Output có dạng minh họa:
+Example output:
 
 ```text
-Forwarding from 127.0.0.1:8080 -> <cổng đích đã resolve>
+Forwarding from 127.0.0.1:8080 -> <resolved target port>
 ```
 
-Con số sau mũi tên phụ thuộc cấu hình Service/Pod. Điều quan trọng là listener local đã được tạo và lệnh tiếp tục chạy. Khi trình duyệt gửi request, terminal có thể xuất thêm thông báo xử lý kết nối.
+The number after the arrow depends on the Service/Pod config. What matters is that the local listener is active and the command keeps running. As the browser sends requests, the terminal may print connection handling messages.
 
-Giữ terminal này mở. Dùng terminal khác cho các lệnh kiểm tra hoặc lấy thông tin đăng nhập.
+Keep this terminal open. Use a second terminal for verification commands or credential retrieval.
 
-## 4. Mở đúng URL và hiểu HTTPS
+## 4. Opening the Right URL and Understanding HTTPS
 
-Trong trình duyệt trên máy có listener local, mở:
+In a browser on the machine running the local listener, open:
 
 ```text
 https://127.0.0.1:8080
 ```
 
-Cổng local là 8080 nhưng giao thức vẫn là HTTPS trong ví dụ. Cổng số 8080 không tự có nghĩa phải dùng HTTP.
+The local port is 8080, yet the protocol remains HTTPS in this example. Port 8080 does not automatically imply plain HTTP.
 
-Ở bản cài lab mặc định, Argo CD có thể dùng chứng chỉ tự ký nên trình duyệt hiển thị cảnh báo về độ tin cậy hoặc tên chứng chỉ. Đây là lỗi xác minh TLS khác với lỗi không kết nối được cổng. Argo CD hỗ trợ cấu hình chứng chỉ TLS riêng; mặc định chưa cấu hình đầy đủ có thể dùng chứng chỉ tự ký. [TLS configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/).
+In a default lab installation, Argo CD may use a self-signed certificate, causing the browser to display a trust or hostname warning. This is a TLS verification issue, distinct from failing to connect to the port. Argo CD supports custom TLS certificates; by default without full configuration it can use a self-signed cert. [TLS configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/).
 
-Với lab do bạn kiểm soát, xác nhận đây là đúng đường forward tới instance vừa cài và kiểm tra thông tin chứng chỉ. Có thể chấp nhận ngoại lệ cho endpoint lab theo chính sách môi trường hoặc cấu hình chứng chỉ được tin cậy phù hợp. Khi dùng endpoint chung của tổ chức, cần xử lý trust và hostname theo cấu hình được quản lý.
+In a lab you control, verify this is the exact forward to your freshly installed instance and inspect the certificate details. You may accept a lab exception per environment policy or configure a trusted certificate properly. For shared organizational endpoints, configure trust and hostnames per managed policies.
 
-Phân biệt ba lớp:
+Distinguish three layers:
 
 ```text
-Kết nối tới local port được chưa?
+Can we connect to the local port?
               ↓
-TLS có được trình duyệt chấp nhận chưa?
+Does the browser accept TLS?
               ↓
-Argo CD có chấp nhận đăng nhập không?
+Does Argo CD accept the login?
 ```
 
-Một cảnh báo chứng chỉ không có nghĩa sai mật khẩu. Một lỗi `Connection refused` cũng chưa liên quan đến tài khoản `admin`.
+A certificate warning does not mean wrong password. Likewise, `Connection refused` has nothing to do with the `admin` account.
 
-### Nếu cổng 8080 đang được dùng
+### If Port 8080 Is Already in Use
 
-Dừng lần chạy không thành công, chọn một cổng local khác:
+Stop the failed attempt and pick another local port:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8443:443
 ```
 
-Khi đó URL là:
+The URL becomes:
 
 ```text
 https://127.0.0.1:8443
 ```
 
-Phần bên trái thay đổi; cổng Service bên phải vẫn là 443. Đừng mở URL cũ rồi kết luận lệnh mới không hoạt động.
+Only the left side changes; the right-side Service port stays 443. Do not keep opening the old URL and assume the new command failed.
 
-## 5. Đăng nhập UI của bản cài lab
+## 5. Logging Into the Lab UI
 
-Với bản cài mới dùng tài khoản quản trị local mặc định, tên đăng nhập là `admin`. Mật khẩu ban đầu được tạo và lưu trong Secret `argocd-initial-admin-secret` tại namespace cài đặt. Có thể đọc bằng Argo CD CLI. [Đăng nhập lần đầu](https://argo-cd.readthedocs.io/en/stable/getting_started/).
+On a fresh install using the default local admin account, the username is `admin`. The initial password is generated and stored in Secret `argocd-initial-admin-secret` in the install namespace. It can be read with the Argo CD CLI. [First Login](https://argo-cd.readthedocs.io/en/stable/getting_started/).
 
-Trong terminal thứ hai, dùng đúng context Kubernetes:
+In the second terminal, using the exact Kubernetes context:
 
 ```bash
 argocd admin initial-password --context kind-argocd-lab -n argocd
 ```
 
-`--context` ở lệnh quản trị này là kubeconfig context dùng để đọc dữ liệu từ cluster. Nó không phải tên Application hay tên cluster đích được Application lựa chọn. [Tham chiếu initial-password](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_initial-password/).
+`--context` in this admin command is the kubeconfig context used to read from the cluster. It is not an Application name or destination cluster name. [initial-password reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_initial-password/).
 
-Các bước trên UI:
+Steps in the UI:
 
-1. Mở URL đang được forward.
-2. Xác nhận đã tới trang đăng nhập Argo CD.
-3. Nhập tài khoản `admin` và mật khẩu ban đầu của đúng instance.
-4. Đăng nhập và kiểm tra trang Applications hoặc khu vực điều hướng chính.
-5. Đổi mật khẩu ban đầu qua chức năng tài khoản hoặc quy trình CLI phù hợp; sau khi đổi, xử lý Secret mật khẩu ban đầu theo hướng dẫn của Argo CD.
+1. Open the forwarded URL.
+2. Confirm you reached the Argo CD login page.
+3. Enter `admin` and the initial password for that exact instance.
+4. Log in and inspect the Applications page or main navigation area.
+5. Change the initial password via account settings or the CLI workflow; afterward, handle the initial password Secret per Argo CD guidance.
 
-Thông tin mật khẩu chỉ nên dùng cho phiên quản trị của bạn. Không đưa nội dung này vào ảnh chụp màn hình, ghi chú chia sẻ hoặc commit Git.
+Passwords should be used solely for your administrative session. Never include them in screenshots, shared notes, or Git commits.
 
-Nếu Secret không tồn tại, không tự suy rằng mật khẩu là tên Pod hoặc một giá trị phổ biến. Có thể tài khoản đã được cấu hình trước, mật khẩu đã đổi và Secret đã được xóa, admin local bị tắt hoặc hệ thống sử dụng SSO. Kiểm tra đúng kiểu cài và quy trình tài khoản hiện tại.
+If the Secret does not exist, do not guess that the password is the Pod name or a common default. The account may have been preconfigured, rotated and deleted, local admin disabled, or SSO enabled. Check the actual installation type and account workflow.
 
-Mật khẩu ban đầu không phải cơ chế reset mật khẩu. Khi cần khôi phục tài khoản, dùng hướng dẫn riêng của đúng phiên bản và mô hình xác thực. [FAQ về mật khẩu admin](https://argo-cd.readthedocs.io/en/stable/faq/).
+The initial password is not a password reset mechanism. When account recovery is needed, follow the guide specific to your version and authentication model. [Admin password FAQ](https://argo-cd.readthedocs.io/en/stable/faq/).
 
-## 6. Xác nhận đã truy cập đúng instance
+## 6. Confirming You Reached the Right Instance
 
-Mở được trang đăng nhập chưa đủ để biết bạn đang nhìn đúng cluster lab, đặc biệt khi có nhiều cửa sổ terminal hoặc nhiều lần forward.
+Opening a login page is not enough to know you are looking at the right lab cluster, especially with multiple terminal windows or multiple port-forwards.
 
-Có thể đối chiếu:
+Cross-check:
 
-- Context và namespace ở lệnh port-forward.
-- Service/Pod được lấy từ đúng cluster quản lý.
-- URL/cổng local trong trình duyệt.
-- Phiên bản và thông tin hiển thị của instance khi có.
-- Các Application dự kiến tồn tại trong instance đó.
+- Context and namespace in the port-forward command.
+- Service/Pod pulled from the right management cluster.
+- Local URL/port in the browser.
+- Version and instance details displayed, if visible.
+- Applications expected to exist in that instance.
 
-Nếu lab mới chưa tạo Application, danh sách trống là bình thường. UI trống không phải bằng chứng rằng đường truy cập bị lỗi.
+In a brand-new lab with no Applications yet, an empty list is normal. An empty UI is not proof that the access path failed.
 
-Khi đã có Application, chỉ cần đọc thông tin để xác nhận luồng quan sát. Không cần bấm Sync hoặc tạo một ứng dụng production chỉ để thử xem UI có kết nối được hay không.
+When Applications exist, read-only inspection suffices to confirm the observation path. There is no need to click Sync or create a production app just to test UI connectivity.
 
-Cũng cần tách hai đối tượng:
+Also separate two targets:
 
 ```text
-Cluster chứa argocd-server → nơi đường port-forward đi tới
-Cluster của Application    → đích mà ứng dụng sẽ được phân phối
+Cluster hosting argocd-server → where port-forward connects
+Application destination       → where applications get delivered
 ```
 
-Port-forward tới UI không tự đăng ký cluster ngoài và không thay đổi destination của Application.
+Port-forwarding to the UI does not register external clusters or alter Application destinations.
 
-## 7. Vòng đời phiên port-forward
+## 7. Port-Forward Session Lifecycle
 
-Theo cơ chế của `kubectl`, nếu có nhiều Pod phù hợp, một Pod sẽ được chọn. Khi Pod đó kết thúc, phiên forward kết thúc và cần chạy lại lệnh để tiếp tục. [Vòng đời phiên port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+By `kubectl` design, if multiple matching Pods exist, one Pod is chosen. When that Pod terminates, the port-forward session ends and must be restarted to continue. [Port-forward session lifecycle](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-Điều này tạo ra một số hành vi dễ gặp:
+This produces common behaviors:
 
-| Sự kiện | Kết quả có thể thấy |
+| Event | Observed Result |
 | --- | --- |
-| Đóng terminal hoặc nhấn Ctrl+C | Local listener dừng, trình duyệt không gọi API qua cổng đó được |
-| Laptop ngủ hoặc mất đường tới Kubernetes API | Phiên chuyển tiếp có thể bị ngắt |
-| Pod server được thay trong rollout | Phiên đang gắn với Pod cũ có thể kết thúc |
-| Service có nhiều replica khỏe | Không có nghĩa phiên forward hiện tại tự chuyển sang Pod khác |
-| Chạy lại lệnh thành công trên cùng cổng | Có thể tải lại trang để tiếp tục sử dụng |
+| Close terminal or press Ctrl+C | Local listener stops, browser cannot call API on that port |
+| Laptop sleeps or loses path to Kubernetes API | Forwarding session may drop |
+| Server Pod replaced during rollout | Session attached to old Pod may terminate |
+| Service has multiple healthy replicas | Existing forward does not fail over automatically to another Pod |
+| Re-run command successfully on same port | Refreshing the page resumes usage |
 
-Dừng port-forward không phải lệnh logout, không dừng controller và không xóa workload. Nếu trang đang có nội dung đã tải, nó có thể còn hiển thị nhưng các request tiếp theo sẽ lỗi khi đường kết nối không còn.
+Stopping port-forward is not a logout command, does not stop controllers, and does not delete workloads. Already-loaded page content may remain visible, while subsequent requests fail once the tunnel disappears.
 
-Khi hoàn thành phiên lab, đăng xuất UI nếu cần theo quy trình tài khoản rồi nhấn Ctrl+C trong terminal forward. Không cần xóa Service, Deployment hoặc namespace để đóng đường truy cập local.
+When finishing a lab session, log out of the UI if needed per account policy, then press Ctrl+C in the forward terminal. Do not delete the Service, Deployment, or namespace to close local access.
 
-## 8. Chạy lệnh ở máy nào thì loopback thuộc máy đó
+## 8. Loopback Belongs to the Machine Running the Command
 
-`127.0.0.1` là địa chỉ loopback của môi trường đang chạy listener. Nếu chạy `kubectl` trong một máy ảo, máy từ xa, container hoặc môi trường WSL, cần hiểu đường đi từ trình duyệt tới listener đó.
+`127.0.0.1` is the loopback address of the environment running the listener. If running `kubectl` inside a VM, remote host, container, or WSL, trace the path from the browser to that listener.
 
-Ví dụ:
+For example:
 
 ```text
-kubectl chạy trên laptop      → trình duyệt cùng laptop thường truy cập loopback trực tiếp
-kubectl chạy trên máy SSH xa  → 127.0.0.1 của laptop không tự là listener trên máy xa
+kubectl runs on laptop      → browser on same laptop reaches loopback directly
+kubectl runs on remote SSH  → laptop's 127.0.0.1 is not the remote host's listener
 ```
 
-Trong trường hợp dùng máy xa, cần một đường chuyển tiếp bổ sung được thiết kế phù hợp hoặc chạy `kubectl` tại máy có trình duyệt. Không nên đổi sang bind mọi interface chỉ vì chưa xác định listener đang ở đâu.
+When using a remote host, establish an appropriate secondary tunnel or run `kubectl` on the machine with the browser. Do not switch to binding all interfaces just because you have not located the listener yet.
 
-Với WSL và các công cụ desktop, hành vi forwarding giữa môi trường có thể phụ thuộc cấu hình. Trước tiên hãy kiểm tra lệnh báo nghe ở đâu, trình duyệt chạy ở đâu và cổng local có thực sự được tới từ môi trường đó không.
+With WSL and desktop tools, cross-environment port forwarding depends on configuration. First verify where the command reports listening, where the browser runs, and whether the local port is actually reachable from that environment.
 
-## 9. Chẩn đoán từ ngoài vào trong
+## 9. Diagnosing From Outside In
 
-### 9.1. Không tạo được listener local
+### 9.1. Cannot Create Local Listener
 
-Triệu chứng: lệnh báo cổng đã được sử dụng hoặc không bind được.
+Symptom: command reports address already in use or cannot bind.
 
-- Chọn cổng local khác như 8443.
-- Kiểm tra terminal cũ có đang giữ cổng không.
-- Xác nhận địa chỉ bind phù hợp môi trường chạy lệnh.
+- Choose another local port such as 8443.
+- Check if an older terminal is still holding the port.
+- Confirm the bind address is valid for the command environment.
 
-Lỗi này xảy ra trước khi trình duyệt đăng nhập; thay mật khẩu không giải quyết được.
+This happens before browser login; changing passwords will not resolve it.
 
-### 9.2. Không tìm được Service hoặc Pod
+### 9.2. Cannot Find Service or Pod
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd get services
@@ -230,89 +230,89 @@ kubectl --context kind-argocd-lab -n argocd get pods -o wide
 kubectl --context kind-argocd-lab -n argocd describe service argocd-server
 ```
 
-Nếu Service đổi tên do chart hoặc release name, dùng tên thật. Nếu selector không chọn Pod phù hợp, cần xử lý cấu hình Service/workload thay vì chỉ thử lại lệnh forward.
+If the Service was renamed by a chart or release name, use the actual name. If the selector matches no Pods, fix the Service/workload config instead of retrying port-forward.
 
-Nếu Pod Pending hoặc không sẵn sàng:
+If Pods are Pending or unready:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd get events --sort-by=.lastTimestamp
 kubectl --context kind-argocd-lab -n argocd logs deployment/argocd-server --since=10m
 ```
 
-Tên Deployment có thể khác theo cài đặt. Khi có nhiều replica hoặc container, chọn Pod/container liên quan để xem logs đầy đủ.
+Deployment names may vary by installation. With multiple replicas or containers, pick the relevant Pod/container to read complete logs.
 
-### 9.3. Kubernetes từ chối port-forward
+### 9.3. Kubernetes Denies Port-Forward
 
-Nếu báo `Forbidden`, kiểm tra credential và quyền với subresource liên quan:
+If `Forbidden` is returned, check credentials and permissions on the relevant subresource:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd auth can-i create pods/portforward
 ```
 
-Quyền port-forward là quyền Kubernetes, khác với quyền đăng nhập UI Argo CD. Người mở tunnel có thể chưa có tài khoản ứng dụng; người có tài khoản ứng dụng có thể không có quyền mở tunnel.
+Port-forward permission is a Kubernetes permission, separate from Argo CD UI login permission. Someone allowed to open a tunnel may lack an app account; someone with an app account may lack tunnel permission.
 
-### 9.4. Có listener nhưng trình duyệt không mở được trang
+### 9.4. Listener Exists, Browser Cannot Open Page
 
-Đối chiếu lần lượt:
+Check step by step:
 
-1. Lệnh còn chạy hay đã kết thúc?
-2. Browser có đúng `https`, địa chỉ bind và cổng local không?
-3. Trình duyệt và listener có cùng môi trường truy cập không?
-4. Terminal có báo lỗi kết nối tới Pod không?
-5. Server có dùng TLS theo cấu hình lab mặc định hay đã được tùy chỉnh cho topology khác?
+1. Is the command still running or has it exited?
+2. Does the browser use `https`, the right bind address, and the local port?
+3. Are the browser and listener in the same reachable environment?
+4. Does the terminal show errors connecting to the Pod?
+5. Is the server using default lab TLS or customized for another topology?
 
-Nếu cài đặt đã thay đổi chế độ TLS hoặc base path, phải đọc cấu hình thật. Lệnh mẫu được viết cho luồng lab tiêu chuẩn, không phải mọi ingress/SSO tùy chỉnh.
+If the installation altered TLS mode or base path, inspect the actual configuration. Example commands assume a standard lab flow, not every custom ingress/SSO setup.
 
-### 9.5. Tới trang đăng nhập nhưng không đăng nhập được
+### 9.5. Reached Login Page, Cannot Log In
 
-Đường chuyển tiếp có thể đã hoạt động. Tiếp tục kiểm tra tài khoản, mật khẩu của đúng instance, cấu hình admin local/SSO và logs xác thực phù hợp. Không cần tạo lại cluster chỉ vì một thông tin đăng nhập không đúng.
+The forwarding tunnel is likely working. Proceed to check username, password for that exact instance, local admin/SSO configuration, and authentication logs. Do not rebuild the cluster over an incorrect credential.
 
-SSO có thể cần hostname và redirect URI đã đăng ký. Đăng nhập local qua port-forward và kiểm thử SSO với URL production là hai kịch bản khác nhau; một URL loopback bất kỳ không tự trở thành redirect URI hợp lệ.
+SSO may require registered hostnames and redirect URIs. Logging in locally over port-forward and testing SSO against a production URL are two different scenarios; an arbitrary loopback URL does not become a valid redirect URI automatically.
 
-## 10. Bảng phân biệt lỗi nhanh
+## 10. Quick Fault-Isolation Table
 
-| Triệu chứng | Lớp cần kiểm tra trước |
+| Symptom | Layer to Check First |
 | --- | --- |
-| `address already in use` | Cổng và tiến trình local |
-| Không tìm thấy `argocd-server` | Context, namespace và tên Service |
-| Chờ Pod quá thời gian | Tình trạng workload server và sự kiện Kubernetes |
-| `Forbidden` khi mở tunnel | Kubernetes RBAC |
-| Trình duyệt báo không kết nối được | Listener, URL, môi trường host và phiên forward |
-| Trình duyệt cảnh báo chứng chỉ | TLS trust/hostname |
-| UI từ chối mật khẩu | Tài khoản và xác thực Argo CD |
-| SSO redirect sai địa chỉ | URL ngoài và cấu hình identity provider |
-| UI hiện nhưng Application lỗi render | Source và repo-server, ngoài phạm vi đường truy cập UI |
-| UI hiện nhưng sync bị từ chối | Policy/quyền triển khai, ngoài phạm vi tunnel |
+| `address already in use` | Local ports and processes |
+| `argocd-server` not found | Context, namespace, and Service name |
+| Timed out waiting for Pod | Server workload health and Kubernetes events |
+| `Forbidden` opening tunnel | Kubernetes RBAC |
+| Browser reports connection failure | Listener, URL, host environment, and active forward session |
+| Browser warns about certificate | TLS trust/hostname |
+| UI rejects password | Argo CD account and authentication |
+| SSO redirects to wrong address | External URL and identity provider config |
+| UI loads, Application render fails | Source and repo-server, outside UI access path scope |
+| UI loads, sync denied | Deployment policy/permissions, outside tunnel scope |
 
-Port-forward không thay đổi Secret, RBAC, sync policy hay nội dung Git. Nó chỉ cung cấp một đường truy cập tới endpoint được chọn.
+Port-forward does not alter Secrets, RBAC, sync policies, or Git contents. It simply provides a path to the selected endpoint.
 
-## 11. Giới hạn của phương thức lab
+## 11. Limitations of the Lab Method
 
-Port-forward phù hợp để học hoặc chẩn đoán có kiểm soát. Phiên làm việc phụ thuộc vào tiến trình client và Pod được chọn, không cung cấp một endpoint dùng chung lâu dài như thiết kế ingress hoặc load balancer.
+Port-forward is suited for learning or controlled diagnostics. Sessions depend on a client process and a selected Pod, providing no persistent shared endpoint like an ingress or load balancer design.
 
-Nó cũng không đại diện đầy đủ cho đường mạng production. UI hoạt động qua port-forward chưa chứng minh DNS ngoài, ingress, certificate chain hoặc SSO redirect của endpoint chính thức đã đúng.
+It also does not fully represent production networking. A working UI over port-forward does not prove external DNS, ingress, certificate chains, or official endpoint SSO redirects are valid.
 
-Khi chuyển sang truy cập dùng chung, cần thiết kế tên miền, TLS, xác thực, quyền và tính sẵn sàng theo nhu cầu. Không cần giải quyết toàn bộ các phần đó chỉ để hoàn thành bài lab port-forward đầu tiên.
+When moving to shared access, design domains, TLS, authentication, permissions, and availability per requirements. You do not need to solve all of those just to complete your first port-forward lab.
 
-## 12. Bài thực hành kiểm chứng
+## 12. Verification Exercise
 
-Thực hiện trong lab của bạn:
+Run in your lab:
 
-1. Xác nhận context, namespace, Service và Pod server.
-2. Mở forward tại `127.0.0.1:8080` tới Service 443.
-3. Truy cập đúng HTTPS URL và xử lý trust của chứng chỉ lab theo cấu hình.
-4. Đăng nhập bằng tài khoản được chuẩn bị cho instance.
-5. Ghi nhận rằng UI đã hiển thị đúng instance, không ghi mật khẩu vào kết quả bài học.
-6. Dừng forward bằng Ctrl+C, quan sát các request mới không còn đi qua cổng đó.
-7. Chạy lại lệnh trên cổng 8443 và truy cập URL tương ứng.
+1. Verify context, namespace, Service, and server Pod.
+2. Open a forward from `127.0.0.1:8080` to Service port 443.
+3. Open the exact HTTPS URL and handle lab certificate trust per configuration.
+4. Log in with the account prepared for the instance.
+5. Confirm the UI displays the right instance without recording passwords in lesson notes.
+6. Stop the forward with Ctrl+C and observe new requests failing on that port.
+7. Restart the command on port 8443 and visit the corresponding URL.
 
-Tự trả lời:
+Answer for yourself:
 
-- `8443:443` có thay cổng Service trong Kubernetes không?
-- Đóng forward có làm Application ngừng được controller quản lý không?
-- Vì sao hai server replica vẫn có thể yêu cầu chạy lại phiên forward khi Pod được chọn kết thúc?
-- Vì sao cảnh báo chứng chỉ và sai mật khẩu cần xử lý ở hai lớp khác nhau?
+- Does `8443:443` alter the Service port in Kubernetes?
+- Does stopping port-forward stop the controller from managing Applications?
+- Why might having two server replicas still require restarting port-forward when the selected Pod exits?
+- Why must certificate warnings and invalid passwords be resolved at two separate layers?
 
-Gợi ý: cổng bên trái thuộc client; tài nguyên và controller trong cluster vẫn tồn tại; phiên forward gắn với một Pod; TLS diễn ra trước xác thực tài khoản ứng dụng.
+Hint: the left-side port is client-side; cluster resources and controllers remain active; a forward session binds to a single Pod; TLS happens before application account authentication.
 
-Hoàn thành bài khi bạn mở được UI đúng instance, hiểu đường ánh xạ **local port → Service/Pod server**, đăng nhập bằng tài khoản phù hợp và có thể đóng/mở lại phiên mà không thay đổi cấu hình triển khai.
+You complete this lesson when you can open the UI for the right instance, understand the **local port → Service/server Pod** mapping, log in with an appropriate account, and stop/restart sessions without changing deployment configuration.

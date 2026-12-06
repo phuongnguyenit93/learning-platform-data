@@ -1,10 +1,10 @@
-# Tạo SELECT, JOIN, WHERE và ORDER BY bằng SQL builder
+# Creating SELECT, JOIN, WHERE, and ORDER BY with the SQL Builder
 
-Lớp `org.apache.ibatis.jdbc.SQL` của MyBatis giúp xây dựng một câu SQL theo từng phần. Thay vì tự ghép dấu phẩy, thêm từ khóa `WHERE` hoặc nối `AND`, ứng dụng gọi các phương thức như `SELECT`, `LEFT_OUTER_JOIN`, `WHERE`, `ORDER_BY` rồi lấy chuỗi cuối cùng bằng `toString()`.
+MyBatis's `org.apache.ibatis.jdbc.SQL` class helps build an SQL statement piece by piece. Instead of manually concatenating commas, adding the `WHERE` keyword, or joining `AND`, the application calls methods such as `SELECT`, `LEFT_OUTER_JOIN`, `WHERE`, and `ORDER_BY`, then obtains the final string with `toString()`.
 
-Builder tổ chức **cấu trúc SQL**, không tự mở kết nối, đọc schema hay bind tham số. Câu lệnh tạo ra vẫn cần được MyBatis hoặc cơ chế thực thi thích hợp phân tích và chạy. Bài học dùng builder trong SQL Provider để giữ rõ mối quan hệ giữa truy vấn Java, placeholder và đối tượng nhận kết quả.
+The builder organizes **SQL structure**; it does not open connections, read schemas, or bind parameters. The generated statement still must be parsed and executed by MyBatis or an appropriate execution mechanism. This lesson uses the builder inside a SQL Provider to keep the relationship clear between the Java query, placeholders, and result objects.
 
-## 1. Bắt đầu bằng một SELECT đơn giản
+## 1. Starting with a Simple SELECT
 
 ```java
 import org.apache.ibatis.jdbc.SQL;
@@ -17,7 +17,7 @@ String sql = new SQL()
         .toString();
 ```
 
-Kết quả có ý nghĩa tương đương:
+Equivalent result:
 
 ```sql
 SELECT o.id, o.status, o.total
@@ -26,15 +26,15 @@ WHERE o.tenant_id = #{tenantId}
 ORDER BY o.id ASC
 ```
 
-Ở bước này, `#{tenantId}` vẫn là placeholder của MyBatis. Chỉ khi statement được MyBatis xử lý, nó mới trở thành dấu `?` cùng một giá trị bind trong prepared statement.
+At this step, `#{tenantId}` is still a MyBatis placeholder. Only when the statement is processed by MyBatis does it become `?` along with a bound value in a prepared statement.
 
-Không gửi trực tiếp chuỗi còn `#{...}` vào JDBC rồi kỳ vọng driver hiểu cú pháp MyBatis. Nếu dùng JDBC thuần, cần một hợp đồng dấu `?` và gán tham số riêng.
+Do not send a string still containing `#{...}` directly to JDBC and expect the driver to understand MyBatis syntax. If using plain JDBC, you need a `?` contract and separate parameter binding.
 
-Các ví dụ dùng lớp `SQL` dạng instance, không dùng các API cũ `SqlBuilder`/`SelectBuilder` đã bị đánh dấu deprecated. Xem [tài liệu SQL Builder của MyBatis](https://mybatis.org/mybatis-3/statement-builders.html).
+The examples use the instance-based `SQL` class rather than the deprecated `SqlBuilder`/`SelectBuilder` APIs. See the [MyBatis SQL Builder documentation](https://mybatis.org/mybatis-3/statement-builders.html).
 
-## 2. SELECT thêm cột, không tự ánh xạ đối tượng
+## 2. SELECT Adds Columns, Does Not Map Objects Automatically
 
-Có thể thêm danh sách cột bằng một lần hoặc nhiều lần gọi:
+You can add column lists in one call or across multiple calls:
 
 ```java
 SQL sql = new SQL()
@@ -43,9 +43,9 @@ SQL sql = new SQL()
         .FROM("purchase_order o");
 ```
 
-`SELECT` lần sau bổ sung vào danh sách đã có, không thay toàn bộ danh sách trước. Không thêm dấu phẩy cuối fragment chỉ để chuẩn bị cho lần gọi tiếp theo; builder quản lý phần phân cách giữa các mục.
+Subsequent `SELECT` calls append to the existing list rather than replacing it. Do not add trailing commas to fragments just to prepare for the next call; the builder manages item separators.
 
-Alias cột giúp tạo hợp đồng kết quả rõ ràng:
+Column aliases help establish a clear result contract:
 
 ```text
 order_id     -> orderId
@@ -53,15 +53,15 @@ order_status -> status
 order_total  -> total
 ```
 
-Builder không tự biết các tên Java phía bên phải. Nếu trả DTO, Mapper vẫn cần auto-mapping phù hợp hoặc result mapping tường minh.
+The builder does not automatically know the Java names on the right-hand side. If returning a DTO, the Mapper still needs compatible auto-mapping or explicit result mapping.
 
-Với truy vấn có nhiều bảng, nên nêu tên cột cần lấy thay vì `SELECT *`. Cách đó giúp tránh tên cột trùng và giảm phụ thuộc vào thay đổi schema. Biểu thức tính toán cũng có thể được đưa vào `SELECT`, nhưng ý nghĩa và cú pháp của biểu thức vẫn do người viết chịu trách nhiệm.
+For multi-table queries, list the required columns explicitly instead of `SELECT *`. This avoids column name collisions and reduces coupling to schema changes. Computed expressions can also be placed in `SELECT`, though the expression's semantics and syntax remain the author's responsibility.
 
-Nếu cần `DISTINCT`, có thể dùng `SELECT_DISTINCT`. Tuy nhiên, thêm `DISTINCT` để che các dòng nhân lên do join sai không thay thế việc hiểu quan hệ và cardinality của truy vấn.
+If `DISTINCT` is needed, you can use `SELECT_DISTINCT`. However, adding `DISTINCT` to hide multiplied rows caused by an incorrect join does not substitute for understanding the query's relationships and cardinality.
 
-## 3. JOIN cần khai báo đầy đủ bảng và điều kiện ON
+## 3. JOIN Must Explicitly Declare Tables and ON Conditions
 
-Giả sử dữ liệu thuộc nhiều tenant:
+Suppose data belongs to multiple tenants:
 
 ```text
 purchase_order
@@ -71,7 +71,7 @@ customer
   tenant_id, id, name
 ```
 
-Trong ví dụ, định danh khách hàng được phân biệt trong từng tenant. Điều kiện join phải giữ cả tenant và customer ID:
+In this example, customer identifiers are scoped within each tenant. The join condition must include both tenant and customer ID:
 
 ```java
 SQL sql = new SQL()
@@ -83,30 +83,30 @@ SQL sql = new SQL()
         .WHERE("o.tenant_id = #{tenantId}");
 ```
 
-Nếu chỉ viết `c.id = o.customer_id`, một khách hàng cùng ID ở tenant khác có thể làm kết quả sai hoặc nhân số dòng. Builder không suy ra điều kiện khóa ngoại để bổ sung phần thiếu.
+If you only write `c.id = o.customer_id`, a customer with the same ID in another tenant could corrupt the result or multiply rows. The builder does not infer foreign key constraints to fill in missing parts.
 
-| Phương thức | Fragment quan hệ được tạo |
+| Method | Generated Relationship Fragment |
 |---|---|
-| `JOIN(...)` | `JOIN` thông thường |
+| `JOIN(...)` | Standard `JOIN` |
 | `INNER_JOIN(...)` | `INNER JOIN` |
 | `LEFT_OUTER_JOIN(...)` | `LEFT OUTER JOIN` |
 | `RIGHT_OUTER_JOIN(...)` | `RIGHT OUTER JOIN` |
 
-Đối số chứa phần sau từ khóa join, ví dụ `customer c ON ...`; không cần tự thêm `LEFT OUTER JOIN` vào chính đối số của `LEFT_OUTER_JOIN`.
+The argument holds the part after the join keyword, such as `customer c ON ...`; do not prepend `LEFT OUTER JOIN` inside the argument to `LEFT_OUTER_JOIN`.
 
-Chọn loại join theo ý nghĩa dữ liệu:
+Choose the join type according to data semantics:
 
-- `INNER_JOIN` chỉ giữ đơn hàng có bản ghi khách hàng khớp.
-- `LEFT_OUTER_JOIN` giữ đơn hàng ngay cả khi không có khách hàng khớp, và các cột khách hàng có thể là null.
+- `INNER_JOIN` keeps only orders with a matching customer record.
+- `LEFT_OUTER_JOIN` keeps orders even when no customer matches, and customer columns may be null.
 
-Cú pháp join còn phải được database đích hỗ trợ. Builder không chuyển một loại join thành một phương án tương đương cho hệ quản trị không hỗ trợ nó.
+The join syntax must also be supported by the target database. The builder does not rewrite a join type into an equivalent form for a database management system that does not support it.
 
-### Điều kiện trên bảng bên phải nằm ở ON hay WHERE?
+### Does a Condition on the Right Table Belong in ON or WHERE?
 
-Hai câu sau không có cùng ý nghĩa:
+These two statements do not have the same meaning:
 
 ```sql
--- Giữ đơn hàng; chỉ ghép khách hàng có tên phù hợp.
+-- Keep orders; only match customers with the matching name.
 LEFT JOIN customer c
   ON c.tenant_id = o.tenant_id
  AND c.id = o.customer_id
@@ -114,16 +114,16 @@ LEFT JOIN customer c
 ```
 
 ```sql
--- Lọc kết quả sau join; các đơn hàng không có c.name phù hợp bị loại.
+-- Filter results after the join; orders without a matching c.name are excluded.
 LEFT JOIN customer c
   ON c.tenant_id = o.tenant_id
  AND c.id = o.customer_id
 WHERE c.name = ?
 ```
 
-Không chuyển một điều kiện từ `ON` sang `WHERE` chỉ để đặt mọi bộ lọc vào cùng một phương thức builder. Vị trí điều kiện là một phần logic của SQL.
+Do not move a condition from `ON` to `WHERE` just to put every filter into the same builder method. Condition placement is part of SQL logic.
 
-## 4. WHERE liên tiếp được kết hợp bằng AND
+## 4. Consecutive WHERE Calls Combine with AND
 
 ```java
 SQL sql = new SQL()
@@ -134,7 +134,7 @@ SQL sql = new SQL()
         .WHERE("o.total >= #{minimumTotal}");
 ```
 
-Có ý nghĩa:
+Meaning:
 
 ```sql
 WHERE o.tenant_id = ?
@@ -142,14 +142,14 @@ WHERE o.tenant_id = ?
   AND o.total >= ?
 ```
 
-Không viết fragment bắt đầu bằng `WHERE` hoặc `AND` trong từng lời gọi:
+Do not start fragments with `WHERE` or `AND` in individual calls:
 
 ```java
-// Không nên: builder đã quản lý từ khóa và phép nối.
+// Avoid: the builder already manages keywords and conjunctions.
 sql.WHERE("AND o.status = #{status}");
 ```
 
-Để thêm điều kiện động, dùng logic Java:
+To add dynamic conditions, use Java logic:
 
 ```java
 if (query.getStatus() != null) {
@@ -160,29 +160,29 @@ if (query.getMinimumTotal() != null) {
 }
 ```
 
-Kiểm tra null quyết định điều kiện có xuất hiện. Nó không có nghĩa SQL so sánh `= NULL`. Nếu nghiệp vụ cần tìm các dòng có một cột null, phải sinh điều kiện `IS NULL` tương ứng và có đầu vào biểu đạt rõ yêu cầu đó.
+Checking for null decides whether the condition appears. It does not mean an SQL `= NULL` comparison. If business logic requires finding rows where a column is null, generate the corresponding `IS NULL` condition with an input that explicitly expresses that requirement.
 
-Với điều kiện phạm vi như tenant, không biến nó thành bộ lọc tùy chọn. Đầu vào tenant không hợp lệ phải bị từ chối thay vì tạo một truy vấn thiếu điều kiện.
+For scope conditions such as tenant, do not make them optional filters. Invalid tenant inputs must be rejected rather than generating a query missing the condition.
 
-## 5. Nhóm AND/OR phải theo đúng ý định nghiệp vụ
+## 5. AND/OR Grouping Must Match Business Intent
 
-Builder có `OR()` để phân tách các nhóm điều kiện, nhưng nó không tự biết nhóm nào phải nằm trong ngoặc.
+The builder provides `OR()` to separate condition groups, but it does not automatically know which groups belong inside parentheses.
 
-Giả sử cần tìm các đơn hàng của một tenant có trạng thái `NEW` hoặc `PAID`. Ý định là:
+Suppose you need to find a tenant's orders with status `NEW` or `PAID`. The intent is:
 
 ```sql
 WHERE o.tenant_id = ?
   AND (o.status = 'NEW' OR o.status = 'PAID')
 ```
 
-Cách rõ ràng với nhóm cố định:
+Clear form for a fixed group:
 
 ```java
 sql.WHERE("o.tenant_id = #{tenantId}");
 sql.WHERE("(o.status = 'NEW' OR o.status = 'PAID')");
 ```
 
-Một cách viết dễ làm sai là thêm tenant và trạng thái đầu, gọi `OR()` rồi thêm trạng thái sau:
+An error-prone approach is adding the tenant and first status, calling `OR()`, and then adding the second status:
 
 ```java
 sql.WHERE("o.tenant_id = #{tenantId}");
@@ -191,48 +191,48 @@ sql.OR();
 sql.WHERE("o.status = 'PAID'");
 ```
 
-Cách phân nhóm đó mang ý nghĩa dạng:
+That grouping carries a meaning like:
 
 ```sql
 WHERE (o.tenant_id = ? AND o.status = 'NEW')
    OR (o.status = 'PAID')
 ```
 
-Nó có thể nhận đơn hàng `PAID` của tenant khác. Đây là lỗi logic, không phải lỗi dấu phẩy hay từ khóa mà builder có thể tự sửa.
+It can include `PAID` orders from other tenants. This is a logic bug, not a comma or keyword issue that the builder can fix automatically.
 
-Với nhóm nhỏ, fragment có ngoặc cùng placeholder là lựa chọn dễ kiểm tra:
+For small groups, a parenthesized fragment with placeholders is easy to verify:
 
 ```java
 sql.WHERE("(o.status = #{firstStatus} OR o.status = #{secondStatus})");
 ```
 
-Không ghép trực tiếp giá trị trạng thái từ đầu vào vào fragment. Với logic Boolean phức tạp hơn, hãy kiểm chứng kết quả theo các tổ hợp dữ liệu và cân nhắc cách biểu đạt khác nếu chuỗi ngoặc đã khó theo dõi.
+Do not concatenate status values directly from input into the fragment. For more complex Boolean logic, verify results across data combinations and consider alternative expressions if nested parentheses become hard to follow.
 
-## 6. ORDER BY bổ sung mục sắp xếp, không bind tên cột
+## 6. ORDER BY Appends Sort Items, Does Not Bind Column Names
 
 ```java
 sql.ORDER_BY("o.created_at DESC");
 sql.ORDER_BY("o.id DESC");
 ```
 
-Hai lần gọi tạo danh sách sắp xếp tương đương:
+The two calls generate a sort list equivalent to:
 
 ```sql
 ORDER BY o.created_at DESC, o.id DESC
 ```
 
-Cột `id` đóng vai trò phân biệt khi nhiều bản ghi có cùng thời điểm tạo. Điều này đặc biệt hữu ích khi cần kết quả có thứ tự xác định hoặc chuẩn bị phân trang.
+The `id` column acts as a tie-breaker when multiple records share the same creation timestamp. This is especially useful when deterministic result ordering is required or when preparing pagination.
 
-Không dùng placeholder giá trị làm tên cột:
+Do not use a value placeholder as a column name:
 
 ```java
-// Không tạo ORDER BY theo identifier mà người gọi truyền vào.
+// Do not build ORDER BY from a caller-supplied identifier.
 sql.ORDER_BY("#{sortColumn}");
 ```
 
-Cũng không đưa một chuỗi sắp xếp tùy ý từ request thẳng vào `ORDER_BY`. Builder nhận fragment SQL, không tự kiểm tra đó có phải một tên cột được phép hay không.
+Nor should you pass an arbitrary sort string from a request straight into `ORDER_BY`. The builder accepts an SQL fragment; it does not check whether that is an allowed column name.
 
-Một enum là hợp đồng dễ kiểm soát:
+An enum provides an easily controlled contract:
 
 ```java
 package com.example.orders;
@@ -244,13 +244,13 @@ public enum OrderSort {
 }
 ```
 
-Provider chuyển lựa chọn này thành các fragment cố định. Nếu muốn thêm chiều tăng/giảm tùy chọn, cũng cần ánh xạ lựa chọn đó sang `ASC`/`DESC` được mã nguồn kiểm soát, không nối nguyên văn chuỗi từ request.
+The provider translates this choice into fixed fragments. If you also want an optional ascending/descending direction, map that choice to code-controlled `ASC`/`DESC` rather than concatenating raw strings from the request.
 
-Thứ tự của null khác nhau giữa các database. Khi sắp xếp theo tên khách hàng có thể bị thiếu sau `LEFT JOIN`, hãy chọn chính sách rõ, chẳng hạn dùng biểu thức `CASE` cố định để đưa null xuống cuối như ví dụ đầy đủ tiếp theo.
+Null ordering varies across databases. When sorting by a customer name that may be missing after a `LEFT JOIN`, choose an explicit policy, such as using a fixed `CASE` expression to place nulls last as shown in the full example below.
 
-## 7. Ví dụ đầy đủ: tìm đơn hàng với join, bộ lọc và sắp xếp
+## 7. Complete Example: Searching Orders with Join, Filters, and Sorting
 
-### 7.1. Đối tượng đầu vào
+### 7.1. Input Object
 
 ```java
 package com.example.orders;
@@ -338,9 +338,9 @@ public final class OrderSqlProvider {
 }
 ```
 
-Trong phương thức này, dữ liệu người dùng chỉ tác động tới việc nhánh lọc có xuất hiện và lựa chọn sắp xếp nào được dùng. Giá trị lọc vẫn ở trong placeholder. Các tên bảng, tên cột và fragment `ORDER BY` đều do mã nguồn xác định.
+In this method, user input only determines whether filter branches appear and which sort option is used. Filter values remain inside placeholders. Table names, column names, and `ORDER BY` fragments are all determined by source code.
 
-### 7.3. Mô hình kết quả
+### 7.3. Result Model
 
 ```java
 package com.example.orders;
@@ -366,7 +366,7 @@ public class OrderRow {
 }
 ```
 
-`customerName` được phép null vì truy vấn giữ đơn hàng không có khách hàng khớp.
+`customerName` is allowed to be null because the query retains orders without a matching customer.
 
 ### 7.4. Mapper
 
@@ -391,9 +391,9 @@ public interface OrderMapper {
 }
 ```
 
-Provider nhận đối tượng nằm dưới tên `query`, còn các placeholder dùng `query.tenantId`, `query.status`, `query.minimumTotal`. Tên phải thống nhất với cấu trúc tham số của Mapper. Builder không tự thêm hay bỏ tiền tố này.
+The provider receives the object under the name `query`, and placeholders use `query.tenantId`, `query.status`, and `query.minimumTotal`. Names must match the Mapper parameter structure. The builder does not add or remove this prefix automatically.
 
-Cách gọi:
+Invocation:
 
 ```java
 OrderSearch query = new OrderSearch(
@@ -401,7 +401,7 @@ OrderSearch query = new OrderSearch(
 List<OrderRow> rows = orderMapper.search(query);
 ```
 
-SQL sau MyBatis phân tích có dạng:
+After MyBatis parses it, the SQL takes the form:
 
 ```sql
 SELECT o.id AS order_id,
@@ -417,56 +417,56 @@ WHERE o.tenant_id = ?
 ORDER BY o.total DESC, o.id DESC
 ```
 
-## 8. Builder không tự giải quyết cardinality của JOIN
+## 8. The Builder Does Not Resolve JOIN Cardinality Automatically
 
-Ví dụ chính giả định một đơn hàng chỉ khớp tối đa một khách hàng theo cặp khóa tenant/id. Nếu đổi sang join `order_line`, một đơn hàng có ba dòng hàng có thể xuất hiện ba lần trong tập kết quả SQL.
+The main example assumes an order matches at most one customer by the tenant/id key pair. If you switch to joining `order_line`, an order with three line items can appear three times in the SQL result set.
 
-`SELECT` và `JOIN` không tự gom ba dòng đó thành một `OrderRow` có danh sách con. Có thể cần:
+`SELECT` and `JOIN` do not automatically collapse those three rows into a single `OrderRow` with a child list. You may need:
 
-- Projection phù hợp với từng dòng kết quả.
-- Tổng hợp theo đúng nghiệp vụ.
-- Result map lồng nhau có định danh cha/con.
-- Truy vấn theo tập khóa rồi nhóm kết quả ở tầng ứng dụng.
+- A projection tailored to each result row.
+- Aggregation matching business semantics.
+- A nested result map with parent/child identifiers.
+- Querying by a set of keys and grouping results in the application layer.
 
-Không thêm `DISTINCT` một cách máy móc. Nếu có các cột con khác nhau, các dòng vẫn có thể khác nhau; nếu bỏ cột con để DISTINCT, truy vấn lại mang một hợp đồng khác.
+Do not add `DISTINCT` mechanically. If child columns differ, rows may still differ; if you drop child columns to make `DISTINCT` work, the query takes on a different contract.
 
-Tương tự, nếu thêm giới hạn số dòng vào một truy vấn join một-nhiều, số dòng SQL không mặc nhiên bằng số đối tượng cha cần trả. Cần thiết kế phân trang theo đúng đơn vị dữ liệu.
+Similarly, if you add a row limit to a one-to-many join query, the SQL row count does not inherently equal the number of parent objects to return. Pagination must be designed around the right data unit.
 
-## 9. Các giới hạn cần nhớ khi dùng builder
+## 9. Limits to Remember When Using the Builder
 
-| Builder hỗ trợ | Ứng dụng vẫn phải quyết định |
+| Builder Assists With | Application Must Still Decide |
 |---|---|
-| Tập hợp các cột SELECT | Cột nào cần lấy, alias nào đúng với mapping |
-| Tạo fragment JOIN | Loại join, khóa ghép và cardinality |
-| Nối các điều kiện WHERE | Quy tắc null, điều kiện bắt buộc, nhóm AND/OR |
-| Ghép danh sách ORDER BY | Tập cách sắp xếp được phép và thứ tự phân biệt khi bằng nhau |
-| Trả chuỗi SQL | Cách bind, thực thi, giao dịch và mapping kết quả |
+| Assembling SELECT columns | Which columns to fetch and which aliases match the mapping |
+| Generating JOIN fragments | Join type, join keys, and cardinality |
+| Joining WHERE conditions | Null rules, mandatory conditions, and AND/OR grouping |
+| Building the ORDER BY list | Allowed sort options and tie-breaker ordering |
+| Returning an SQL string | Binding, execution, transactions, and result mapping |
 
-Lớp `SQL` không phải một ORM tự suy ra quan hệ và cũng không phải trình xác minh schema. Gõ sai `o.totla` thay cho `o.total` vẫn có thể biên dịch Java thành công rồi lỗi khi database chạy statement.
+The `SQL` class is not an ORM that infers relationships, nor is it a schema validator. Mistyping `o.totla` instead of `o.total` still compiles in Java and fails only when the database executes the statement.
 
-Builder core này cũng khác thư viện MyBatis Dynamic SQL có DSL riêng. Không nên kỳ vọng mọi fragment viết bằng chuỗi trong `org.apache.ibatis.jdbc.SQL` được kiểm tra kiểu như một mô hình cột có cấu trúc.
+This core builder also differs from the MyBatis Dynamic SQL library, which has its own DSL. Do not expect every string fragment written in `org.apache.ibatis.jdbc.SQL` to be type-checked like a structured column model.
 
-Không dùng một builder mutable làm field dùng chung hoặc tái sử dụng sau khi đã bổ sung điều kiện cho request trước. Tạo instance cục bộ giúp mỗi truy vấn giữ đúng tập cột, join, điều kiện và sắp xếp của lần gọi đó.
+Do not use a mutable builder as a shared field or reuse it after adding conditions for a previous request. Creating a local instance ensures each query keeps only the columns, joins, conditions, and sorting for that invocation.
 
-## 10. Kiểm chứng bằng dữ liệu và SQL thật
+## 10. Verifying with Real Data and SQL
 
-Các tình huống nên được kiểm chứng với Mapper đăng ký thật:
+Scenarios that should be verified against a real registered Mapper:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Không có bộ lọc tùy chọn | Vẫn có tenant, đúng sort mặc định |
-| Chỉ status | Không thêm điều kiện tổng tiền ngoài ý muốn |
-| Chỉ minimumTotal | Dùng đúng phép `>=` và kiểu số thập phân |
-| Cả hai bộ lọc | Kết hợp bằng AND đúng hợp đồng |
-| Hai tenant có customer cùng id | JOIN không ghép sang tenant khác |
-| Đơn hàng không có customer khớp | LEFT JOIN vẫn giữ dòng, customerName là null |
-| Hai đơn hàng có total bằng nhau | Mục sắp xếp id làm kết quả phân biệt rõ |
-| Chọn CUSTOMER_NAME | Null theo chính sách đã chọn, các mục cùng tên có tie-breaker |
-| Nhóm NEW hoặc PAID | Không nhận đơn hàng tenant khác vì nhóm OR sai |
-| Alias bị thay đổi | Kiểm thử mapping phát hiện thuộc tính không được nạp đúng |
+| No optional filters | Tenant remains present, default sort applies |
+| Status only | No unintended minimum total condition added |
+| minimumTotal only | Correct `>=` operator and decimal type used |
+| Both filters | Combined with AND as contracted |
+| Two tenants with customers sharing an ID | JOIN does not match across tenants |
+| Order without a matching customer | LEFT JOIN keeps the row, customerName is null |
+| Two orders with equal total | Tie-breaker `id` keeps ordering deterministic |
+| CUSTOMER_NAME selected | Nulls follow chosen policy, equal names have tie-breaker |
+| NEW or PAID group | Does not match orders from other tenants due to wrong OR grouping |
+| Alias changed | Mapping test detects property not populated properly |
 
-Có thể xem chuỗi SQL do Provider trả về để kiểm tra cấu trúc, rồi xem `BoundSql` để xác nhận placeholder đã được MyBatis phân tích. Tuy nhiên, chỉ so sánh chuỗi không chứng minh ngữ nghĩa join hay thứ tự kết quả đúng. Dữ liệu kiểm thử cần có tenant khác, giá trị bằng nhau và trường hợp thiếu quan hệ để bộc lộ lỗi.
+You can inspect the SQL string returned by the Provider to verify structure, then inspect `BoundSql` to confirm placeholders were parsed by MyBatis. However, string comparison alone does not prove join semantics or result ordering are correct. Test data needs other tenants, tied values, and missing relationships to expose bugs.
 
-Về hiệu năng, hãy quan sát execution plan, index trên các cột join/lọc, số dòng đọc và lượng dữ liệu trả về. Builder giúp viết câu lệnh có cấu trúc, nhưng không tự chọn index hoặc làm một join sai trở nên hiệu quả.
+For performance, examine the execution plan, indexes on join/filter columns, rows scanned, and amount of data returned. The builder helps write structured statements, but it does not select indexes or make an improper join efficient.
 
-Mục tiêu khi dùng SQL builder là làm lộ cấu trúc truy vấn: cột nào được chọn, bảng nào được ghép, điều kiện nào luôn tồn tại và thứ tự nào được áp dụng. Khi các quyết định ấy rõ ràng, MyBatis có thể đảm nhiệm binding và mapping một cách nhất quán mà người viết vẫn kiểm soát đầy đủ SQL.
+The goal of using the SQL builder is to make query structure explicit: which columns are selected, which tables are joined, which conditions always apply, and which order is enforced. When those decisions are clear, MyBatis can handle binding and mapping consistently while the author retains full control over the SQL.

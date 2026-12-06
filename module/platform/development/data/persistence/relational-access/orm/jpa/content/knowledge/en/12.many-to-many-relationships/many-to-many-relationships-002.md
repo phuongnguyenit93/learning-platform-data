@@ -1,24 +1,24 @@
-# Lựa chọn phía sở hữu và đồng bộ tập liên kết trong quan hệ nhiều-nhiều JPA
+# Choosing the Owning Side and Synchronizing Link Collections in JPA Many-to-Many Relationships
 
-Quan hệ nhiều-nhiều (*many-to-many*) xuất hiện khi **một entity có thể liên kết với nhiều entity khác và mỗi entity ở phía đối diện cũng có thể liên kết với nhiều entity phía đầu**. Ví dụ: sinh viên đăng ký nhiều khóa học, khóa học có nhiều sinh viên; tác giả viết nhiều cuốn sách, một cuốn sách có nhiều tác giả; nhân viên tham gia nhiều dự án, dự án có nhiều nhân viên.
+A many-to-many relationship occurs when **one entity can be linked to multiple other entities, and each entity on the opposite side can also be linked to multiple entities on the first side**. For example: a student enrolls in multiple courses, and a course has multiple students; an author writes multiple books, and a book has multiple authors; an employee participates in multiple projects, and a project has multiple employees.
 
-Trong Java, hai phía thường giữ một tập tham chiếu tới nhau. Trong cơ sở dữ liệu quan hệ, liên kết nhiều-nhiều thông thường được biểu diễn bằng **bảng nối** (*join table*) chứa khóa ngoại tham chiếu cả hai bảng. Với JPA, phải xác định rõ **phía sở hữu quan hệ** (*owning side*) và, nếu mapping hai chiều, **phía nghịch đảo** (*inverse side*) qua `mappedBy`.
+In Java, both sides often hold a collection of references to each other. In a relational database, a many-to-many association is normally represented by a **join table** containing foreign keys referencing both tables. With JPA, you must clearly define the **owning side** and, if the mapping is bidirectional, the **inverse side** via `mappedBy`.
 
-Bài học tập trung vào hai quyết định luôn đi cùng nhau:
+This lesson focuses on two decisions that always go together:
 
-1. **Chọn phía sở hữu:** phía nào định nghĩa bảng nối và quyết định các liên kết cần ghi hoặc xóa ở database?
-2. **Đồng bộ tập liên kết:** khi thêm hoặc bỏ một quan hệ, làm thế nào để hai collection của object graph Java luôn phản ánh cùng một sự thật?
+1. **Choosing the owning side:** which side defines the join table and determines which links are written to or deleted from the database?
+2. **Synchronizing link collections:** when adding or removing a relationship, how do we keep both collections in the Java object graph reflecting the same truth?
 
-Một điểm quan trọng: **sở hữu quan hệ trong JPA không đồng nghĩa sở hữu vòng đời entity, quyền truy cập dữ liệu hay trách nhiệm nghiệp vụ**. Cần xem xét các khái niệm này riêng biệt khi thiết kế.
+An important point: **owning a relationship in JPA does not equate to owning entity lifecycles, data access rights, or business responsibility**. These concepts should be considered separately during design.
 
-## 1. Từ quan hệ miền nghiệp vụ đến bảng nối
+## 1. From domain relationship to join table
 
-Giả sử trường học có hai entity:
+Suppose a school has two entities:
 
-- `Student`: sinh viên, có `id`, `studentCode` và `fullName`.
-- `Course`: khóa học, có `id`, `courseCode` và `title`.
+- `Student`: student, with `id`, `studentCode`, and `fullName`.
+- `Course`: course, with `id`, `courseCode`, and `title`.
 
-Một sinh viên có thể học nhiều khóa; mỗi khóa có thể có nhiều sinh viên:
+A student can take many courses; each course can have many students:
 
 ```text
        Student (N)                       Course (N)
@@ -38,7 +38,7 @@ Một sinh viên có thể học nhiều khóa; mỗi khóa có thể có nhiề
                +------------------+
 ```
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE student (
@@ -68,48 +68,48 @@ CREATE TABLE student_course (
 );
 ```
 
-Cú pháp tạo khóa tự sinh sẽ khác theo hệ quản trị; ví dụ SQL cố ý tách phần đó khỏi cấu trúc quan hệ.
+Auto-generated key syntax varies by database management system; the SQL example intentionally separates that from the relational structure.
 
-Dữ liệu giả định:
+Sample data:
 
-**Bảng `student`**
+**`student` table**
 
 | id | student_code | full_name |
 |---:|---|---|
 | 1 | ST-001 | Nguyễn An |
 | 2 | ST-002 | Trần Bình |
 
-**Bảng `course`**
+**`course` table**
 
 | id | course_code | title |
 |---:|---|---|
 | 10 | JAVA-CORE | Java căn bản |
 | 20 | JPA-ORM | Lập trình JPA |
 
-**Bảng `student_course`**
+**`student_course` table**
 
-| student_id | course_id | Ý nghĩa |
+| student_id | course_id | Meaning |
 |---:|---:|---|
-| 1 | 10 | An học Java căn bản |
-| 1 | 20 | An học JPA |
-| 2 | 20 | Bình học JPA |
+| 1 | 10 | An takes Java Core |
+| 1 | 20 | An takes JPA |
+| 2 | 20 | Bình takes JPA |
 
-Bảng nối lưu **một dòng cho mỗi cặp liên kết**. Khóa chính ghép hai cột ngăn ghi trùng một cặp sinh viên–khóa học ở mức database.
+The join table stores **one row per link pair**. The composite primary key across both columns prevents recording duplicate student–course pairs at the database level.
 
-Ở mức Java, chúng ta muốn điều hướng:
+At the Java level, we want to navigate:
 
 ```java
-student.getCourses(); // Các khóa của một sinh viên.
-course.getStudents(); // Các sinh viên của một khóa.
+student.getCourses(); // Courses of a student.
+course.getStudents(); // Students of a course.
 ```
 
-Hai collection này mô tả **cùng một tập liên kết**, nên phải được cấu hình nhất quán.
+These two collections describe **the exact same set of links**, so they must be configured consistently.
 
-## 2. Owning side và inverse side trong `@ManyToMany`
+## 2. Owning side and inverse side in `@ManyToMany`
 
-### 2.1. Phía sở hữu quản lý bảng nối
+### 2.1. The owning side manages the join table
 
-JPA sử dụng **owning side** làm nguồn thông tin để cập nhật liên kết ở bảng `student_course`. Ở phía này, chúng ta thường khai báo:
+JPA uses the **owning side** as the source of truth to update links in the `student_course` table. On this side, we typically declare:
 
 ```java
 @ManyToMany
@@ -121,77 +121,77 @@ JPA sử dụng **owning side** làm nguồn thông tin để cập nhật liên
 private Set<Course> courses = new HashSet<>();
 ```
 
-Giả sử đoạn trên nằm trong `Student`, thì `Student.courses` là **phía sở hữu**.
+Assuming the snippet above is in `Student`, `Student.courses` is the **owning side**.
 
-Hai nhóm cột trong `@JoinTable` có ý nghĩa:
+The two column groups in `@JoinTable` mean:
 
-- `joinColumns`: khóa ngoại trong bảng nối tham chiếu **entity chứa owning attribute**, ở đây là `Student`.
-- `inverseJoinColumns`: khóa ngoại trong bảng nối tham chiếu **entity ở phía còn lại**, ở đây là `Course`.
+- `joinColumns`: foreign key in the join table referencing **the entity containing the owning attribute**, here `Student`.
+- `inverseJoinColumns`: foreign key in the join table referencing **the entity on the opposite side**, here `Course`.
 
-Các từ “join” và “inverse join” mô tả chiều của mapping đối với **chủ sở hữu bảng nối**, không phải yêu cầu thứ tự cột trong bảng SQL.
+The terms "join" and "inverse join" describe the direction of the mapping relative to **the owner of the join table**, not a requirement on SQL table column order.
 
-### 2.2. Phía nghịch đảo dùng `mappedBy`
+### 2.2. The inverse side uses `mappedBy`
 
-Phía `Course` định nghĩa:
+The `Course` side defines:
 
 ```java
 @ManyToMany(mappedBy = "courses")
 private Set<Student> students = new HashSet<>();
 ```
 
-`mappedBy = "courses"` có nghĩa là:
+`mappedBy = "courses"` means:
 
-> Collection `Course.students` là chiều ngược lại của quan hệ mà **thuộc tính Java `Student.courses`** đang sở hữu.
+> The `Course.students` collection is the reverse side of the relationship owned by the **Java attribute `Student.courses`**.
 
-Không có bảng nối thứ hai. Cả hai phía dùng cùng `student_course`.
+There is no second join table. Both sides use the same `student_course` table.
 
-**`mappedBy` là tên thuộc tính Java phía owner**, không phải:
+**`mappedBy` is the Java attribute name on the owner side**, not:
 
-- Tên bảng `student_course`.
-- Tên cột `student_id` hay `course_id`.
-- Tên class `Student`.
-- Tên khóa ngoại hoặc tên constraint.
+- The table name `student_course`.
+- The column name `student_id` or `course_id`.
+- The class name `Student`.
+- A foreign key name or constraint name.
 
-Ví dụ:
+Examples:
 
 ```java
-// ĐÚNG: thuộc tính Java của Student.
+// CORRECT: Java attribute on Student.
 @ManyToMany(mappedBy = "courses")
 private Set<Student> students;
 
-// SAI: dùng tên bảng nối.
+// INCORRECT: using the join table name.
 @ManyToMany(mappedBy = "student_course")
 private Set<Student> students;
 
-// SAI: dùng tên cột FK.
+// INCORRECT: using the FK column name.
 @ManyToMany(mappedBy = "student_id")
 private Set<Student> students;
 ```
 
-### 2.3. Phía inverse vẫn là một quan hệ có thể đọc
+### 2.3. The inverse side is still a readable relationship
 
-Phía nghịch đảo không có nghĩa collection chỉ dùng để hiển thị hoặc bị cấm thay đổi trong Java. Ta vẫn có thể:
+Being the inverse side does not mean the collection is only for display or forbidden from being modified in Java. You can still do:
 
 ```java
 course.getStudents();
 ```
 
-hoặc query qua `Course.students` trong JPQL. Phía inverse chỉ **không phải nguồn quyết định việc cập nhật bảng nối** khi lưu liên kết.
+or query via `Course.students` in JPQL. The inverse side simply **is not the authoritative source for updating the join table** when saving links.
 
-Nếu chỉ sửa `Course.students` mà không sửa `Student.courses`, JPA không có cam kết sẽ ghi row liên kết theo ý muốn. Hơn nữa, object graph đang sống có thể trở nên lệch giữa hai phía.
+If you only modify `Course.students` without modifying `Student.courses`, JPA has no obligation to write the link row as intended. Moreover, the live object graph can become out of sync between the two sides.
 
-## 3. Có bắt buộc phải chọn Student làm owner?
+## 3. Must Student always be chosen as the owner?
 
-**Không.** Trong quan hệ nhiều-nhiều hai chiều, về mặt mapping JPA, cả hai phía đều có thể được chọn làm owner, miễn cấu hình nhất quán và chỉ có **một phía** quản lý liên kết.
+**No.** In a bidirectional many-to-many relationship, from a JPA mapping perspective, either side can be chosen as the owner, provided the configuration is consistent and only **one side** manages the link.
 
-Phương án A – `Student` sở hữu:
+Option A – `Student` owns:
 
 ```text
 Student.courses
     @ManyToMany
     @JoinTable(name="student_course", ...)
           |
-          | sở hữu liên kết
+          | owns the link
           v
      student_course
           ^
@@ -200,14 +200,14 @@ Course.students
     @ManyToMany(mappedBy="courses")
 ```
 
-Phương án B – `Course` sở hữu:
+Option B – `Course` owns:
 
 ```text
 Course.students
     @ManyToMany
     @JoinTable(name="student_course", ...)
           |
-          | sở hữu liên kết
+          | owns the link
           v
      student_course
           ^
@@ -216,35 +216,35 @@ Student.courses
     @ManyToMany(mappedBy="students")
 ```
 
-Dữ liệu cuối cùng trong bảng nối có thể giống nhau nếu hai cấu hình `@JoinTable` tương ứng được khai báo đúng.
+The resulting data in the join table can be identical if the two `@JoinTable` configurations are declared properly.
 
-**Không chọn owner theo chiều “một” hoặc “nhiều”** như quan hệ một-nhiều; ở many-to-many, cả hai bên đều là “nhiều”. Cũng không có quy tắc bắt buộc entity được tạo trước, có ID nhỏ hơn, hoặc đứng bên trái sơ đồ phải là owner.
+**Do not choose the owner by "one" vs. "many"** as in a one-to-many relationship; in many-to-many, both sides are "many". There is also no rule requiring the entity created first, with the smaller ID, or on the left side of a diagram to be the owner.
 
-### 3.1. Tiêu chí thực tế để lựa chọn
+### 3.1. Practical criteria for choosing
 
-| Câu hỏi | Ý nghĩa đối với quyết định |
+| Question | Implication for the decision |
 |---|---|
-| Luồng nghiệp vụ thường **thêm/xóa liên kết từ đâu**? | Chọn phía mà service hoặc aggregate thường thao tác là owner sẽ giúp cập nhật tự nhiên hơn |
-| Entity nào giữ phương thức điều phối liên kết? | Đặt helper method công khai tại nơi có trách nhiệm nghiệp vụ rõ ràng |
-| API phổ biến là “sinh viên đăng ký khóa” hay “khóa học nhận sinh viên”? | Giúp chọn API nhất quán; không phải quy tắc cứng |
-| Schema đã có bảng nối và tên FK chưa? | Cần giữ `@JoinTable` khớp schema và migration đang chạy |
-| Có một phía được cập nhật thường xuyên hơn? | Cân nhắc chi phí tải collection và kiểm soát concurrency của phía đó |
-| Liên kết có dữ liệu như ngày đăng ký, điểm số? | Có thể cần **entity trung gian** thay vì `@ManyToMany` trực tiếp |
-| Cần quản lý liên kết từ cả hai use case? | Vẫn chọn một owner và để phía còn lại **ủy quyền** thay đổi về owner |
+| Where does the business flow usually **add/remove links**? | Choosing the side that the service or aggregate usually manipulates as the owner makes updates more natural |
+| Which entity holds the link coordination methods? | Place public helper methods where business responsibility is clearest |
+| Is the common API "student enrolls in course" or "course accepts student"? | Helps choose a consistent API; not a hard rule |
+| Does the schema already have a join table and FK names? | Keep `@JoinTable` aligned with the schema and running migrations |
+| Is one side updated more frequently? | Consider the collection loading cost and concurrency control on that side |
+| Does the link carry data such as enrollment date or grade? | An **intermediate entity** may be needed instead of direct `@ManyToMany` |
+| Do you need to manage links from both use cases? | Still pick one owner and have the other side **delegate** changes to the owner |
 
-Một hướng dễ hiểu trong ví dụ trường học là chọn `Student.courses` làm owner vì nghiệp vụ diễn đạt “sinh viên đăng ký/hủy đăng ký khóa học”. Nhưng nếu mô hình tập trung vào khóa học và quản lý sĩ số bằng `Course.addStudent(student)`, hoàn toàn có thể chọn Course làm owner.
+An intuitive direction in the school example is choosing `Student.courses` as the owner because the domain expresses "a student enrolls/withdraws from a course". However, if the model centers on courses and manages capacity via `Course.addStudent(student)`, choosing Course as the owner is completely valid.
 
-Điều quan trọng hơn “chọn phía nào” là **mọi thao tác cập nhật đều đi qua phía đã chọn** và cả hai collection được đồng bộ trong bộ nhớ.
+More important than "which side to choose" is that **all update operations go through the chosen side** and both collections stay synchronized in memory.
 
-### 3.2. Không dựa vào cascade để chọn owner
+### 3.2. Do not rely on cascade to choose the owner
 
-Một phía có `cascade = CascadeType.PERSIST` không tự trở thành owner. Cascade là việc truyền thao tác lifecycle entity; owner là việc **ai ghi liên kết của bảng nối**.
+A side having `cascade = CascadeType.PERSIST` does not automatically make it the owner. Cascade propagates entity lifecycle operations; ownership determines **who writes the join table links**.
 
-Tương tự, `fetch = FetchType.LAZY`, `@OrderBy` và các yếu tố presentation không quyết định ownership.
+Similarly, `fetch = FetchType.LAZY`, `@OrderBy`, and presentation concerns do not determine ownership.
 
-## 4. Mapping hai chiều hoàn chỉnh
+## 4. Complete bidirectional mapping
 
-Dưới đây là hai entity có thể dùng làm điểm xuất phát trong ứng dụng. Chúng dùng Jakarta Persistence với field access. Mỗi entity giữ `Set` riêng và chỉ cho phép bên ngoài thay đổi quan hệ qua helper method.
+Below are two entities that can serve as a starting point in an application. They use Jakarta Persistence with field access. Each entity keeps its own `Set` and only allows external code to modify the relationship through helper methods.
 
 ### 4.1. `Student` – owning side
 
@@ -289,7 +289,7 @@ public class Student {
     private Set<Course> courses = new HashSet<>();
 
     protected Student() {
-        // Constructor cần thiết cho JPA.
+        // Constructor required by JPA.
     }
 
     public Student(String studentCode, String fullName) {
@@ -327,16 +327,16 @@ public class Student {
 }
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `Student.courses` mang `@JoinTable` nên là **owner**.
-- `Set<Course>` biểu diễn tập liên kết không có thứ tự nghiệp vụ và không muốn thêm trùng theo ngữ nghĩa `Set`.
-- `enroll` cập nhật `Student.courses` trước, rồi báo cho phía `Course.students`.
-- `withdraw` xóa khỏi phía owner và phía inverse.
-- `Collections.unmodifiableSet` ngăn code bên ngoài thay đổi collection trực tiếp, bỏ qua helper.
-- Không khai báo `CascadeType.REMOVE` hoặc `CascadeType.ALL`: khóa học tồn tại độc lập với sinh viên.
+- `Student.courses` carries `@JoinTable`, so it is the **owner**.
+- `Set<Course>` represents an unordered link set from a business perspective and avoids duplicate additions according to `Set` semantics.
+- `enroll` updates `Student.courses` first, then notifies the `Course.students` side.
+- `withdraw` removes from both the owning side and the inverse side.
+- `Collections.unmodifiableSet` prevents external code from mutating the collection directly and bypassing the helpers.
+- `CascadeType.REMOVE` or `CascadeType.ALL` is not declared: courses exist independently of students.
 
-Bản thân code chưa hiện thực `equals/hashCode` cho entity. Khi dùng `Set` với entity được load từ các persistence context khác nhau hoặc proxy, ứng dụng cần một **chiến lược equality nhất quán**; phần sau giải thích chi tiết. Trong cùng một persistence context, JPA thường quản lý một instance cho mỗi entity type + ID, nên ví dụ phục vụ minh họa tốt cho thao tác liên kết managed entity.
+The code itself does not implement `equals/hashCode` on the entities yet. When using `Set` with entities loaded from different persistence contexts or proxies, the application needs a **consistent equality strategy**; a later section explains this in detail. Within the same persistence context, JPA normally manages a single instance per entity type + ID, so the example works well to demonstrate link operations on managed entities.
 
 ### 4.2. `Course` – inverse side
 
@@ -393,18 +393,18 @@ public class Course {
         return Collections.unmodifiableSet(students);
     }
 
-    // Để hỗ trợ use case bắt đầu từ Course:
+    // To support use cases starting from Course:
     public void register(Student student) {
         Objects.requireNonNull(student, "student");
-        student.enroll(this); // Ủy quyền cho owning side.
+        student.enroll(this); // Delegate to the owning side.
     }
 
     public void unregister(Student student) {
         Objects.requireNonNull(student, "student");
-        student.withdraw(this); // Ủy quyền cho owning side.
+        student.withdraw(this); // Delegate to the owning side.
     }
 
-    // Chỉ Student.enroll/withdraw gọi hai phương thức này.
+    // Only Student.enroll/withdraw call these two methods.
     void addStudentInternal(Student student) {
         students.add(student);
     }
@@ -415,27 +415,27 @@ public class Course {
 }
 ```
 
-Điểm đáng chú ý: dù code có thể bắt đầu ở `course.register(student)`, phương thức vẫn gọi `student.enroll(this)`, là nơi **cập nhật tập owner**. Việc chuyển tiếp giúp mọi use case sử dụng cùng một quy tắc thay đổi liên kết.
+Notably, even though code may start at `course.register(student)`, the method still calls `student.enroll(this)`, which is where **the owner collection is updated**. This forwarding ensures all use cases apply the same link-mutation rule.
 
-Hai helper nội bộ không gọi ngược `student.enroll()` để tránh đệ quy vô hạn.
+The two internal helpers do not call back into `student.enroll()` to avoid infinite recursion.
 
-## 5. Từng bước thêm một liên kết
+## 5. Step-by-step: adding a link
 
-Giả sử Student 1 và Course 20 đã có trong database.
+Suppose Student 1 and Course 20 already exist in the database.
 
-Trong một transaction:
+Inside a transaction:
 
 ```java
 Student student = entityManager.find(Student.class, 1L);
 Course course = entityManager.find(Course.class, 20L);
 
-// Hàm helper sửa cả hai collection trong Java.
+// The helper method modifies both collections in Java.
 student.enroll(course);
 
-// Khi flush/commit, JPA đồng bộ owning collection.
+// On flush/commit, JPA synchronizes the owning collection.
 ```
 
-Object graph sau `enroll`:
+Object graph after `enroll`:
 
 ```text
 student(id=1)
@@ -445,40 +445,40 @@ student(id=1)
           - student(id=1)
 ```
 
-JPA đọc sự thay đổi ở owning attribute `Student.courses` và có thể phát lệnh SQL tương đương:
+JPA detects the change on the owning attribute `Student.courses` and can issue an equivalent SQL statement:
 
 ```sql
 INSERT INTO student_course(student_id, course_id)
 VALUES (1, 20);
 ```
 
-Lệnh SQL chính xác và thời điểm thực thi phụ thuộc provider, flush mode, transaction và dữ liệu đã có. `student.enroll(course)` **chỉ thay đổi trạng thái Java ngay lập tức**; không đồng nghĩa một lệnh INSERT đã được gửi và commit ngay tại dòng đó.
+The exact SQL statement and execution timing depend on the provider, flush mode, transaction, and existing data. `student.enroll(course)` **only changes Java state immediately**; it does not mean an INSERT statement has already been sent and committed on that line.
 
-### 5.1. Vì sao cần cập nhật cả hai collection?
+### 5.1. Why update both collections?
 
-Vì ở Java, hai tham chiếu cần kể cùng một câu chuyện:
+Because in Java, both references need to tell the same story:
 
 ```java
 boolean inOwner = student.getCourses().contains(course);
 boolean inInverse = course.getStudents().contains(student);
 
-// Sau helper đúng, cả hai được kỳ vọng là true.
+// After a proper helper call, both are expected to be true.
 ```
 
-Nếu chỉ cập nhật phía owner, JPA có thể lưu bảng nối đúng nhưng `course.getStudents()` đã được tải trước đó có thể vẫn không chứa student. Đó là **object graph thiếu nhất quán** trong cùng phiên làm việc.
+If only the owning side is updated, JPA can save the join table properly, but a previously loaded `course.getStudents()` may still not contain the student. That is an **inconsistent object graph** within the same session.
 
-Nếu chỉ cập nhật inverse, object graph cũng thiếu nhất quán, đồng thời JPA có thể **không ghi row bảng nối** vì owner không đổi.
+If only the inverse side is updated, the object graph is also inconsistent, and JPA may **not write the join table row** because the owner did not change.
 
-Vì vậy helper phải bảo đảm hai việc:
+Therefore, helpers must ensure two things:
 
-1. **Persistence correctness:** cập nhật owning collection.
-2. **In-memory consistency:** cập nhật collection inverse tương ứng.
+1. **Persistence correctness:** update the owning collection.
+2. **In-memory consistency:** update the corresponding inverse collection.
 
-Hai yêu cầu này độc lập về bản chất, nhưng đều cần trong một mapping hai chiều đáng tin cậy.
+These two requirements are independent in nature, yet both are needed in a reliable bidirectional mapping.
 
-### 5.2. Tạo mới cả hai entity không có cascade
+### 5.2. Creating both entities without cascade
 
-Trong ví dụ mapping trên, `@ManyToMany` không cấu hình cascade. Hãy persist từng entity mới trước khi transaction kết thúc:
+In the mapping example above, `@ManyToMany` configures no cascade. Persist each new entity before the transaction ends:
 
 ```java
 Student student = new Student("ST-003", "Lê Chi");
@@ -489,26 +489,26 @@ entityManager.persist(course);
 
 student.enroll(course);
 
-// Trong transaction, JPA xử lý thứ tự ghi entity và bảng nối.
-// Với IDENTITY, provider có thể cần INSERT để lấy ID trước
-// khi ghi student_course.
+// Within the transaction, JPA handles the write ordering of entities and join table.
+// With IDENTITY, the provider may need to INSERT to obtain IDs before
+// writing student_course.
 ```
 
-Vì không có cascade, `persist(student)` không tự tạo `Course` độc lập nếu nó chưa được persist. Việc liên kết hai entity mới chưa managed mà bỏ qua persist/cascade có thể dẫn tới lỗi về trạng thái transient hoặc FK.
+Because there is no cascade, `persist(student)` does not automatically create an independent `Course` if it has not been persisted. Linking two new unmanaged entities while skipping persist/cascade can lead to transient-state or FK errors.
 
-Trong service dùng Spring hay Jakarta EE, transaction có thể do container/framework quản lý; đoạn code chỉ mô tả thao tác entity, không giả định cụ thể cách mở/đóng transaction.
+In services using Spring or Jakarta EE, transactions may be managed by the container/framework; the code snippet only describes entity operations and makes no specific assumption about how transactions are opened/closed.
 
-### 5.3. Kiểm tra thêm trùng
+### 5.3. Checking for duplicate additions
 
-`Set.add(course)` trả `false` khi collection đã chứa phần tử bằng nhau theo chính sách equality. Helper đã viết tránh cập nhật inverse một cách thừa khi không thêm phần tử mới.
+`Set.add(course)` returns `false` when the collection already contains an equal element according to the equality policy. The written helper avoids redundantly updating the inverse side when no new element was added.
 
-Tuy nhiên, **`Set` chỉ chống trùng trong bộ nhớ theo `equals/hashCode`**, không phải ràng buộc toàn cục giữa hai transaction. Cần **khóa chính ghép hoặc unique constraint** trên `(student_id, course_id)` để ngăn cặp trùng trong database.
+However, **`Set` only prevents duplicates in memory via `equals/hashCode`**, not globally across two transactions. A **composite primary key or unique constraint** on `(student_id, course_id)` is required to prevent duplicate pairs in the database.
 
-Nếu hai request cùng đăng ký một khóa cho một sinh viên, có thể xảy ra race condition. Service phải quyết định cách xử lý vi phạm unique, kiểm soát concurrency hoặc logic idempotency phù hợp.
+If two requests simultaneously enroll a student in a course, a race condition can occur. The service must decide how to handle unique violations, concurrency control, or appropriate idempotency logic.
 
-## 6. Từng bước xóa một liên kết
+## 6. Step-by-step: removing a link
 
-Giả sử Student 1 không còn học Course 20:
+Suppose Student 1 is no longer taking Course 20:
 
 ```java
 Student student = entityManager.find(Student.class, 1L);
@@ -517,12 +517,12 @@ Course course = entityManager.find(Course.class, 20L);
 student.withdraw(course);
 ```
 
-Trong Java:
+In Java:
 
-- `student.courses` không còn `course`.
-- `course.students` không còn `student`.
+- `student.courses` no longer contains `course`.
+- `course.students` no longer contains `student`.
 
-JPA có thể đồng bộ bằng SQL tương đương:
+JPA can synchronize with equivalent SQL:
 
 ```sql
 DELETE FROM student_course
@@ -530,85 +530,85 @@ WHERE student_id = 1
   AND course_id = 20;
 ```
 
-**Không phải**:
+**Not**:
 
 ```sql
 DELETE FROM course WHERE id = 20;
 ```
 
-Việc rút khỏi khóa học chỉ **xóa liên kết**, không xóa bản thân khóa học. Course 20 có thể vẫn được nhiều sinh viên khác sử dụng.
+Withdrawing from a course only **deletes the link**, not the course itself. Course 20 may still be used by many other students.
 
-Cũng không tự xóa Student 1. `@ManyToMany` là quan hệ giữa **hai entity có vòng đời độc lập** trong ví dụ này.
+Nor does it automatically delete Student 1. `@ManyToMany` is a relationship between **two entities with independent lifecycles** in this example.
 
-### 6.1. Nếu chỉ sửa inverse thì sao?
+### 6.1. What if only the inverse side is modified?
 
-Đoạn sai ý định:
+Misintended code:
 
 ```java
-// Giả sử code cho phép thao tác trực tiếp collection.
+// Suppose code allows direct collection manipulation.
 course.getMutableStudents().remove(student);
 
-// Chưa sửa student.courses.
+// student.courses has not been modified.
 ```
 
-Với mapping `Student.courses` là owner, yêu cầu xóa liên kết trong database không được biểu đạt bằng cách sửa inverse collection đơn lẻ. Dù in-memory `course.students` đã mất phần tử, row `student_course` có thể vẫn tồn tại sau commit.
+With `Student.courses` mapped as the owner, the request to delete the link in the database is not expressed by modifying the inverse collection alone. Even though `course.students` in memory lost the element, the `student_course` row may still exist after commit.
 
-Hãy gọi:
+Call:
 
 ```java
 course.unregister(student);
 ```
 
-Phương thức này ủy quyền về owner và đồng bộ cả hai phía.
+This method delegates to the owner and synchronizes both sides.
 
-### 6.2. Nếu chỉ sửa owning side thì sao?
+### 6.2. What if only the owning side is modified?
 
 ```java
 student.getMutableCourses().remove(course);
 ```
 
-Owner đã đổi nên JPA có thể xóa join row. Tuy nhiên, nếu `course.students` đã load, collection đó có thể vẫn chứa student. Sau khi làm mới state hoặc mở persistence context mới, dữ liệu phản ánh database, nhưng **trong context hiện tại** code có thể đưa ra quyết định dựa trên object graph sai.
+The owner changed, so JPA can delete the join row. However, if `course.students` is already loaded, that collection may still contain the student. After refreshing state or opening a new persistence context, the data reflects the database, but **in the current context** code may make decisions based on an incorrect object graph.
 
-Thêm/xóa bằng helper là cách đơn giản để tránh trạng thái lệch ngay trong ứng dụng.
+Adding/removing via helpers is a simple way to avoid stale/divergent state within the application.
 
-## 7. Mối quan hệ giữa owner, `mappedBy` và tên cột
+## 7. Relationship between owner, `mappedBy`, and column names
 
-Đặt các khái niệm cạnh nhau:
+Comparing the concepts side by side:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Owning attribute | `Student.courses` | Nguồn cập nhật tập liên kết |
-| Inverse attribute | `Course.students` | Cách điều hướng ngược trong object graph |
-| `mappedBy` | `"courses"` | Tên thuộc tính Java ở owning side |
-| Join table | `student_course` | Bảng chứa các cặp quan hệ |
-| `joinColumns` | `student_id` | FK từ join table tới entity owning side |
-| `inverseJoinColumns` | `course_id` | FK từ join table tới entity phía đối diện |
-| Khóa chính/unique | `(student_id, course_id)` | Ngăn trùng liên kết ở DB |
-| Cascade | Ví dụ `PERSIST` hoặc `MERGE` | Lan truyền thao tác lifecycle entity; không quyết định owner |
-| Fetch | `LAZY` hoặc `EAGER` | Điều khiển yêu cầu tải dữ liệu; không quyết định owner |
+| Owning attribute | `Student.courses` | Source of updates for the link set |
+| Inverse attribute | `Course.students` | Reverse navigation path in the object graph |
+| `mappedBy` | `"courses"` | Java attribute name on the owning side |
+| Join table | `student_course` | Table containing the relationship pairs |
+| `joinColumns` | `student_id` | FK from the join table to the owning-side entity |
+| `inverseJoinColumns` | `course_id` | FK from the join table to the opposite-side entity |
+| Primary key/unique | `(student_id, course_id)` | Prevents duplicate links in the DB |
+| Cascade | E.g., `PERSIST` or `MERGE` | Propagates entity lifecycle operations; does not determine owner |
+| Fetch | `LAZY` or `EAGER` | Controls data loading requests; does not determine owner |
 
-Đặc biệt, nếu đổi tên Java field:
+Specifically, if you rename the Java field:
 
 ```java
-// Trước:
+// Before:
 private Set<Course> courses;
 
-// Sau:
+// After:
 private Set<Course> enrolledCourses;
 ```
 
-thì phía inverse phải đổi thành:
+then the inverse side must change to:
 
 ```java
 @ManyToMany(mappedBy = "enrolledCourses")
 private Set<Student> students;
 ```
 
-Cột SQL `student_id`, `course_id` không cần đổi chỉ vì tên Java field được refactor.
+The SQL columns `student_id` and `course_id` do not need to change simply because the Java field name was refactored.
 
-## 8. Vì sao không khai báo hai phía đều là owner?
+## 8. Why not declare both sides as owners?
 
-Một lỗi thường gặp là viết:
+A common mistake is writing:
 
 ```java
 // Student.java
@@ -622,40 +622,40 @@ private Set<Course> courses;
 private Set<Student> students;
 ```
 
-Với hai annotation không có `mappedBy`, JPA được mô tả **hai association sở hữu độc lập**, dù chúng có thể tình cờ dùng cùng một tên bảng nối. Điều này tạo mapping mâu thuẫn hoặc các thao tác SQL không như mong đợi, tùy provider và cấu hình.
+With two annotations lacking `mappedBy`, JPA is given **two independent owning associations**, even though they happen to share the same join table name. This creates conflicting mappings or unexpected SQL operations, depending on the provider and configuration.
 
-Sửa bằng cách:
+Fix by:
 
-- Giữ `@JoinTable` tại **một** bên owner.
-- Bên còn lại dùng `@ManyToMany(mappedBy = "...")` trỏ chính xác tới attribute owner.
-- Đồng bộ hai collection thông qua helper.
+- Keeping `@JoinTable` on **one** owning side.
+- Having the other side use `@ManyToMany(mappedBy = "...")` pointing accurately to the owner attribute.
+- Synchronizing both collections via helpers.
 
-**Không tạo thêm `@JoinTable` ở phía inverse** cho cùng một quan hệ hai chiều. Nếu cần hai quan hệ nhiều-nhiều thực sự khác nhau giữa cùng hai entity, hãy đặt tên thuộc tính và bảng nối riêng biệt với ý nghĩa nghiệp vụ rõ ràng.
+**Do not create an extra `@JoinTable` on the inverse side** for the same bidirectional relationship. If you truly need two distinct many-to-many relationships between the same two entities, give them separate property names and join tables with clear business meanings.
 
-Ví dụ một ứng dụng có thể có cả `Project.members` và `Project.reviewers` đều trỏ tới `Employee`, nhưng đó là **hai quan hệ riêng**. Mỗi quan hệ cần cấu hình mapping và bảng nối tương ứng; không dùng chung `mappedBy` một cách tùy tiện.
+For example, an application might have both `Project.members` and `Project.reviewers` pointing to `Employee`, but those are **two separate relationships**. Each relationship needs its own mapping configuration and join table; do not reuse `mappedBy` arbitrarily.
 
-## 9. `Set`, `List` và tính đúng đắn của liên kết
+## 9. `Set`, `List`, and link correctness
 
-### 9.1. Vì sao thường chọn `Set`?
+### 9.1. Why is `Set` usually chosen?
 
-Một quan hệ “sinh viên đã đăng ký khóa học hay chưa” có ngữ nghĩa **membership**: hoặc có, hoặc không. `Set` phù hợp vì:
+A "whether a student is enrolled in a course" relationship has **membership** semantics: either present or absent. `Set` fits because:
 
-- Không mong muốn hai phần tử giống nhau theo `equals`.
-- Có thể diễn đạt thêm/bỏ bằng `add` và `remove`.
-- Không mặc định yêu cầu thứ tự đăng ký.
-- Phù hợp với unique key cho cặp `(student_id, course_id)`.
+- Duplicate elements according to `equals` are undesirable.
+- Addition/removal can be expressed using `add` and `remove`.
+- Enrollment order is not implicitly required.
+- It aligns with a unique key on the `(student_id, course_id)` pair.
 
-Ví dụ:
+Example:
 
 ```java
 private Set<Course> courses = new HashSet<>();
 ```
 
-Nhưng `Set` chỉ phát huy hiệu quả nếu **`equals/hashCode` ổn định và đúng**. Nếu equality của entity thay đổi sau khi thêm vào Set, `remove` có thể không tìm thấy phần tử.
+However, `Set` only works effectively if **`equals/hashCode` are stable and correct**. If entity equality changes after adding to the Set, `remove` may fail to find the element.
 
-### 9.2. Có thể dùng `List` không?
+### 9.2. Can `List` be used?
 
-Có:
+Yes:
 
 ```java
 @ManyToMany
@@ -663,21 +663,21 @@ Có:
 private List<Course> courses = new ArrayList<>();
 ```
 
-Nhưng cần xác định ý nghĩa:
+But you must be clear on the semantics:
 
-- `List` cho phép trùng phần tử ở cấp Java.
-- Một `List` không có `@OrderColumn` không mặc nhiên lưu thứ tự chèn một cách portable.
-- `@OrderBy` yêu cầu sắp xếp dựa trên thuộc tính entity khi đọc, khác với việc lưu vị trí của từng quan hệ.
-- `@OrderColumn` dùng cho các mapping collection thích hợp khi muốn giữ thứ tự bền vững, có ảnh hưởng schema và SQL.
-- Trong các provider, collection dạng bag/list có thể khiến thao tác xóa/thêm và fetch join có hành vi hoặc chi phí khác với Set.
+- `List` allows duplicate elements at the Java level.
+- A `List` without `@OrderColumn` does not implicitly preserve insertion order in a portable manner.
+- `@OrderBy` requests sorting based on an entity attribute on read, which differs from storing the position of each link.
+- `@OrderColumn` is used for collection mappings when persistent ordering is desired, affecting the schema and SQL.
+- Across providers, bag/list collections can cause add/remove operations and fetch joins to behave or perform differently than `Set`.
 
-Nếu nghiệp vụ chỉ cần “có đăng ký hay không”, **`Set` và unique constraint** thường mô tả chính xác ý nghĩa hơn.
+If the business requirement is simply "enrolled or not", **`Set` and a unique constraint** usually express the meaning more accurately.
 
-### 9.3. Equality của entity là vấn đề thực tế
+### 9.3. Entity equality is a practical issue
 
-Giả sử `Course.id` được database tạo khi persist. Trước persist, `id == null`; sau persist, `id` có giá trị.
+Suppose `Course.id` is generated by the database on persist. Before persist, `id == null`; after persist, `id` has a value.
 
-Một cách triển khai nguy hiểm:
+A dangerous implementation:
 
 ```java
 @Override
@@ -686,26 +686,26 @@ public int hashCode() {
 }
 ```
 
-Nếu thêm Course vào `HashSet` khi `id` chưa được gán, rồi ID xuất hiện làm hash thay đổi, object có thể nằm sai bucket. Khi đó:
+If a Course is added to a `HashSet` before `id` is assigned, and then the ID appears and changes the hash, the object can end up in the wrong bucket. Then:
 
 ```java
 student.getCourses().contains(course);
 student.getCourses().remove(course);
 ```
 
-có thể trả kết quả không mong đợi. Lỗi này ảnh hưởng trực tiếp đến helper đồng bộ liên kết.
+may return unexpected results. This bug directly affects link-synchronization helpers.
 
-Một số hướng thiết kế equality:
+Some equality design approaches:
 
-- Dựa trên **business key duy nhất, ổn định và bất biến** (nếu thực sự đáp ứng các điều kiện này).
-- Dựa trên database ID cho entity đã persist, kèm chiến lược `hashCode` ổn định và xử lý `null`/proxy thích hợp.
-- Dùng object identity trong phạm vi rõ ràng, ví dụ cùng một persistence context, và không giả định so sánh có hiệu lực giữa các detached instance.
+- Based on a **unique, stable, and immutable business key** (if it truly meets these criteria).
+- Based on the database ID for persisted entities, paired with a stable `hashCode` strategy and proper `null`/proxy handling.
+- Using object identity within a clear scope, such as a single persistence context, without assuming comparisons hold across detached instances.
 
-Không có một mẫu `equals/hashCode` phù hợp mọi entity, đặc biệt khi có proxy hoặc ID tự sinh. Tránh sinh `equals/hashCode` từ **toàn bộ collection quan hệ**.
+There is no single `equals/hashCode` pattern suitable for every entity, especially with proxies or auto-generated IDs. Avoid generating `equals/hashCode` from **entire relationship collections**.
 
-### 9.4. Không đưa hai collection vào `toString()` hoặc `equals()`
+### 9.4. Do not include both collections in `toString()` or `equals()`
 
-Với quan hệ hai chiều:
+In a bidirectional relationship:
 
 ```text
 Student.toString()
@@ -716,27 +716,27 @@ Student.toString()
                   -> ...
 ```
 
-Có nguy cơ đệ quy vô hạn, `StackOverflowError` hoặc kích hoạt hàng loạt lazy loading. Một số annotation sinh tự động từ Lombok như `@Data` có thể đưa association vào các phương thức này nếu không cấu hình loại trừ.
+There is a risk of infinite recursion, `StackOverflowError`, or triggering cascading lazy loading. Some auto-generated Lombok annotations like `@Data` can include associations in these methods unless explicitly excluded.
 
-Nên giữ `toString` ở các trường scalar cần thiết; định nghĩa equality theo identity phù hợp với entity, không so sánh cả object graph.
+Keep `toString` to necessary scalar fields; define equality according to entity identity appropriate for the entity, rather than comparing the entire object graph.
 
-### 9.5. Giữ nguyên collection persistent đang được JPA quản lý
+### 9.5. Preserve the persistent collection managed by JPA
 
-Sau khi tải một entity, provider có thể thay collection bằng wrapper phục vụ theo dõi thay đổi. Tránh viết setter tùy ý thay thế hẳn collection:
+After loading an entity, the provider may replace the collection with a wrapper for change tracking. Avoid writing arbitrary setters that replace the entire collection:
 
 ```java
 public void setCourses(Set<Course> newCourses) {
-    this.courses = newCourses; // Dễ bỏ qua đồng bộ inverse.
+    this.courses = newCourses; // Easy to skip inverse synchronization.
 }
 ```
 
-Ngay cả nếu provider vẫn phát hiện thay đổi, code này không cập nhật `Course.students` và có thể khiến logic membership, orphan/link tracking hay lazy loading khó kiểm soát.
+Even if the provider still detects changes, this code does not update `Course.students` and can make membership logic, orphan/link tracking, or lazy loading hard to control.
 
-Một cách rõ ràng hơn là gọi helper thêm/bỏ có kiểm soát, hoặc thực hiện thao tác đồng bộ tập hợp bằng cách so sánh các phần tử cần thêm và cần xóa.
+A clearer approach is to call controlled add/remove helpers, or perform set synchronization by diffing elements to add and elements to remove.
 
-## 10. Đồng bộ một tập liên kết với danh sách mới
+## 10. Synchronizing a link set with a new list
 
-Nghiệp vụ thường không chỉ thêm/bỏ một course, mà nhận cả danh sách course ID mới từ giao diện:
+Business workflows often do not just add/remove one course, but receive an entire new list of course IDs from the UI:
 
 ```json
 {
@@ -745,9 +745,9 @@ Nghiệp vụ thường không chỉ thêm/bỏ một course, mà nhận cả da
 }
 ```
 
-Với JPA, không nên tạo các entity giả chỉ gồm ID rồi thay nguyên collection mà không kiểm tra tồn tại. Service có thể tải các `Course` tương ứng và áp dụng thay đổi qua helper.
+With JPA, you should not construct dummy entities containing only IDs and replace the entire collection without verifying existence. The service can load the corresponding `Course` instances and apply changes via helpers.
 
-Giả sử `desiredCourses` là một `Set<Course>` đã được giải quyết từ ID trong transaction, và các entity nằm trong persistence context thích hợp:
+Suppose `desiredCourses` is a `Set<Course>` resolved from IDs within the transaction, and the entities are in the appropriate persistence context:
 
 ```java
 public void replaceEnrollments(
@@ -770,36 +770,36 @@ public void replaceEnrollments(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Tạo bản sao `current` để tránh sửa trực tiếp một collection đang được duyệt.
-2. Bỏ liên kết không còn nằm trong tập mong muốn.
-3. Thêm các liên kết mới.
-4. Giữ nguyên các liên kết không đổi.
-5. Mọi thay đổi đi qua helper, đảm bảo owner và inverse nhất quán.
+1. Create a copy `current` to avoid mutating a collection while iterating over it.
+2. Remove links no longer in the desired set.
+3. Add new links.
+4. Keep unchanged links intact.
+5. All changes go through helpers, ensuring owner and inverse consistency.
 
-**Điều kiện:** `equals/hashCode` của `Course` phải phù hợp để `contains` hoạt động. Với các entity khác instance nhưng cùng ID, so sánh theo object identity có thể không đủ. Trong nhiều ứng dụng, so sánh theo **ID ổn định** ở tầng service rồi gọi helper trên các managed entity sẽ dễ kiểm soát hơn.
+**Condition:** `Course`'s `equals/hashCode` must be suitable for `contains` to work. For entities that are different instances with the same ID, comparing by object identity may not suffice. In many applications, comparing by **stable ID** at the service layer and calling helpers on managed entities is easier to control.
 
-### 10.1. So sánh theo ID khi nhận input từ API
+### 10.1. Comparing by ID when receiving API input
 
-Một hướng ở service:
+A service-layer approach:
 
 ```java
 Set<Long> desiredIds = new HashSet<>(request.courseIds());
 
-// Bước 1: xác thực ID, quyền đăng ký và khóa học tồn tại.
-// Bước 2: tải các Course cần dùng trong transaction.
-// Bước 3: so sánh theo Course.id và gọi helper enroll/withdraw.
-// Bước 4: để JPA flush/commit các thay đổi của owning collection.
+// Step 1: validate IDs, enrollment permissions, and course existence.
+// Step 2: load required Courses within the transaction.
+// Step 3: compare by Course.id and call enroll/withdraw helpers.
+// Step 4: let JPA flush/commit changes on the owning collection.
 ```
 
-Không nhận các đối tượng `Course` tùy ý do client gửi rồi gọi `merge` hàng loạt chỉ để xây liên kết. Entity manager cần biết các tham chiếu đúng, còn service phải kiểm tra quyền và quy tắc đăng ký.
+Do not accept arbitrary `Course` objects sent by clients and batch-call `merge` just to build links. The entity manager needs proper references, and the service must enforce permissions and enrollment rules.
 
-### 10.2. Bất biến nghiệp vụ trong thao tác đồng bộ
+### 10.2. Business invariants in synchronization operations
 
-Ví dụ một khóa học có giới hạn 30 chỗ, không cho đăng ký sau hạn và chỉ người đủ điều kiện mới được tham gia. Helper `enroll` thuần liên kết chưa giải quyết các quy tắc đó.
+For example, a course has a 30-seat limit, disallows enrollment after a deadline, and only eligible students may join. A pure link-management helper like `enroll` does not resolve those rules.
 
-Có thể tổ chức service:
+The service can be structured as:
 
 ```java
 @Transactional
@@ -816,13 +816,13 @@ public void enrollStudent(Long studentId, Long courseId) {
 }
 ```
 
-Đây là minh họa theo Spring Data/JPA; `@Transactional` và repository là thành phần Spring, không phải cú pháp bắt buộc của Jakarta Persistence. Kiểm tra sĩ số trong nhiều transaction đồng thời cần chiến lược khóa hoặc constraint phù hợp để tránh vượt giới hạn, không chỉ `Set.add`.
+This is a Spring Data/JPA illustration; `@Transactional` and repositories are Spring components, not mandatory Jakarta Persistence syntax. Checking seat capacity across multiple concurrent transactions requires an appropriate locking strategy or constraint to avoid exceeding limits, not just `Set.add`.
 
-## 11. Quan hệ một chiều và hai chiều: có cần `mappedBy` không?
+## 11. Unidirectional vs. bidirectional relationships: is `mappedBy` always needed?
 
-Nếu ứng dụng **chỉ cần truy vấn từ Student sang Course**, không nhất thiết phải khai báo `Course.students`.
+If the application **only needs to query from Student to Course**, it is not strictly necessary to declare `Course.students`.
 
-Ví dụ một chiều:
+Unidirectional example:
 
 ```java
 @Entity
@@ -844,31 +844,31 @@ public class Student {
 }
 ```
 
-Trong cách này:
+In this approach:
 
-- `Student.courses` là phía duy nhất khai báo association.
-- Không có inverse collection, nên **không có `mappedBy`**.
-- Không cần helper sửa `Course.students` vì property đó không tồn tại.
-- Bảng nối vẫn được quản lý bởi mapping của `Student.courses`.
+- `Student.courses` is the only side declaring the association.
+- There is no inverse collection, so **there is no `mappedBy`**.
+- No helper is needed to update `Course.students` because that property does not exist.
+- The join table is still managed by the `Student.courses` mapping.
 
-**Quan hệ một chiều không làm thay đổi bản chất nhiều-nhiều trong database.** Nó chỉ thu hẹp đường điều hướng trong mô hình Java.
+**A unidirectional relationship does not change the many-to-many nature in the database.** It simply narrows the navigation paths in the Java model.
 
-Nên cân nhắc **hai chiều** khi truy vấn từ cả hai phía là nhu cầu thường xuyên, hoặc logic nghiệp vụ cần giữ hai collection tương ứng. Quan hệ hai chiều làm mô hình tiện điều hướng nhưng cũng tăng trách nhiệm đồng bộ và có nguy cơ vòng lặp JSON/`toString`.
+Consider **bidirectional** when querying from both sides is a frequent requirement, or business logic needs to maintain both collections. Bidirectional mapping makes navigation convenient, but also increases synchronization responsibility and introduces JSON/`toString` circular-reference risks.
 
-Một khi đã có hai phía, không được coi chúng là hai association độc lập chỉ vì code muốn đi hai chiều.
+Once both sides exist, never treat them as two independent associations merely because code wants to traverse in both directions.
 
-## 12. Chọn lại phía sở hữu sau khi hệ thống đã có dữ liệu
+## 12. Re-choosing the owning side after the system already has data
 
-Về lý thuyết có thể đổi từ `Student.courses` owner sang `Course.students` owner. Nhưng trong dự án đang vận hành, phải xem xét:
+In theory, you can switch ownership from `Student.courses` to `Course.students`. However, in a running project, you must consider:
 
-- Tên bảng nối đã được tạo hoặc migration đã kiểm soát.
-- Hướng `joinColumns` và `inverseJoinColumns`.
-- Tên FK, unique constraint và thứ tự cột.
-- Những service/helper hiện đang cập nhật owning collection.
-- Truy vấn, entity graph và test phụ thuộc tên attribute.
-- Cách provider theo dõi thay đổi collection.
+- The existing join table name or migration-controlled schema.
+- The direction of `joinColumns` and `inverseJoinColumns`.
+- FK names, unique constraints, and column ordering.
+- Services/helpers currently updating the owning collection.
+- Queries, entity graphs, and tests depending on attribute names.
+- How the provider tracks collection changes.
 
-Ví dụ trước đổi:
+Example before switching:
 
 ```java
 // Student (owner)
@@ -881,10 +881,10 @@ Ví dụ trước đổi:
 private Set<Course> courses;
 ```
 
-Sau đổi, nếu muốn `Course.students` thành owner:
+After switching, if you want `Course.students` to become the owner:
 
 ```java
-// Course (owner mới)
+// Course (new owner)
 @ManyToMany
 @JoinTable(
     name = "student_course",
@@ -893,24 +893,24 @@ Sau đổi, nếu muốn `Course.students` thành owner:
 )
 private Set<Student> students;
 
-// Student (inverse mới)
+// Student (new inverse)
 @ManyToMany(mappedBy = "students")
 private Set<Course> courses;
 ```
 
-**Lưu ý hướng cột đã đảo:** ở phía Course mới, `joinColumns` phải tham chiếu Course, nên là `course_id`.
+**Note the reversed column direction:** on the new Course side, `joinColumns` must reference Course, so it is `course_id`.
 
-Nếu giữ tên bảng và cột giống schema cũ, có thể không cần đổi dữ liệu bảng nối. Nhưng code thay đổi owner và luồng cập nhật; nếu mapping tự sinh schema, thiếu cấu hình tường minh có thể khiến provider chọn tên mặc định khác.
+If you keep the same table and column names as the old schema, you may not need to alter the join table data. However, code changes the owner and update flows; if mappings auto-generate the schema, omitting explicit configuration may cause the provider to choose different default names.
 
-Nên xem đây là **thay đổi mapping có ảnh hưởng ứng dụng**, cần migration hoặc xác nhận schema tương ứng trong quy trình phát hành. Không sửa mỗi `mappedBy` rồi cho rằng hành vi không đổi.
+Treat this as an **application-impacting mapping change** requiring migration or schema verification during release. Do not simply edit `mappedBy` and assume behavior remains unchanged.
 
-## 13. Cascade và việc xóa entity liên quan
+## 13. Cascade and deleting related entities
 
-### 13.1. Cascade khác ownership
+### 13.1. Cascade differs from ownership
 
-Các loại cascade của JPA như `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH` được dùng để truyền thao tác lifecycle sang entity liên quan.
+JPA cascade types such as `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH` are used to propagate lifecycle operations to related entities.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToMany(cascade = {
@@ -920,13 +920,13 @@ Ví dụ:
 private Set<Course> courses;
 ```
 
-Cấu hình trên cho phép lan truyền persist/merge trong những trường hợp phù hợp. Nó **không** làm phía này thành owner nếu nó đã được đánh dấu `mappedBy`, và cũng **không đồng nghĩa** thêm phần tử vào inverse collection sẽ được ghi sang join table.
+This configuration allows propagating persist/merge in appropriate cases. It **does not** make this side the owner if it is already marked with `mappedBy`, nor does it mean adding elements to the inverse collection will write to the join table.
 
-Khi hai entity độc lập như `Student` và `Course`, nhiều dự án chọn **không cascade** hoặc chỉ cascade rất hạn chế để tránh tạo/xóa ngoài ý muốn.
+When two entities are independent like `Student` and `Course`, many projects choose **no cascade** or very limited cascade to prevent unintended creations/deletions.
 
-### 13.2. Vì sao tránh `CascadeType.REMOVE` trong many-to-many?
+### 13.2. Why avoid `CascadeType.REMOVE` in many-to-many?
 
-Giả sử:
+Suppose:
 
 ```text
 Student An  ------+
@@ -936,38 +936,38 @@ Student An  ------+
 Student Bình -----+
 ```
 
-Nếu xóa Student An, điều hợp lý là xóa các dòng nối `student_course` của An, không xóa `Course JPA` vì Bình vẫn đang học.
+If Student An is deleted, it makes sense to delete An's `student_course` join rows, not `Course JPA`, because Bình is still enrolled.
 
-Nếu cấu hình:
+If configured as:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Course> courses;
 ```
 
-thì `ALL` gồm cả `REMOVE`, có thể khiến việc xóa Student cố gắng xóa các Course liên quan. Điều này nguy hiểm với entity được nhiều bên tham chiếu, có thể thất bại vì FK hoặc phá dữ liệu nếu schema cho phép.
+`ALL` includes `REMOVE`, which can cause deleting a Student to attempt deleting related Courses. This is dangerous for entities referenced by multiple parties; it can fail due to FKs or corrupt data if the schema allows it.
 
-**Khuyến nghị cho hai entity độc lập:** không cascade remove xuyên quan hệ nhiều-nhiều. Quản lý vòng đời của Student và Course riêng; bảng nối bị xóa theo thao tác liên kết hoặc khi xóa entity theo cơ chế JPA/DB phù hợp.
+**Recommendation for two independent entities:** do not cascade remove across a many-to-many relationship. Manage Student and Course lifecycles separately; join table rows are deleted via link operations or entity deletion according to appropriate JPA/DB mechanisms.
 
-### 13.3. `orphanRemoval` không áp dụng cho `@ManyToMany`
+### 13.3. `orphanRemoval` does not apply to `@ManyToMany`
 
-`orphanRemoval` là thuộc tính của những mapping như `@OneToOne` và `@OneToMany`; **`@ManyToMany` không có phần tử `orphanRemoval`**.
+`orphanRemoval` is an attribute of mappings like `@OneToOne` and `@OneToMany`; **`@ManyToMany` has no `orphanRemoval` element**.
 
-Xóa một Course khỏi `student.courses` có nghĩa là **xóa quan hệ**, không phải “Course trở thành orphan và phải bị xóa”.
+Removing a Course from `student.courses` means **deleting the relationship**, not "the Course has become an orphan and must be deleted".
 
-Nếu đối tượng liên kết không có vòng đời độc lập, nên đánh giá lại liệu đây có thật sự là quan hệ nhiều-nhiều giữa hai entity độc lập hay nên dùng một entity liên kết.
+If the linked object does not have an independent lifecycle, re-evaluate whether this is truly a many-to-many relationship between two independent entities or whether an association entity should be used.
 
-## 14. Khi bảng nối có dữ liệu riêng: dùng entity trung gian
+## 14. When the join table has its own data: use an intermediate entity
 
-Trong nhiều hệ thống, “đăng ký khóa học” không chỉ là cặp ID. Nó có thể chứa:
+In many systems, "course enrollment" is not just an ID pair. It may contain:
 
-- Thời điểm đăng ký.
-- Trạng thái được duyệt, đang học, đã hủy.
-- Điểm thi.
-- Người phê duyệt.
-- Giá học phí hoặc lịch sử thay đổi.
+- Enrollment timestamp.
+- Status: approved, active, cancelled.
+- Exam grade.
+- Approver.
+- Tuition price or change history.
 
-Khi đó bảng nối có thêm thuộc tính:
+Then the join table has additional attributes:
 
 ```sql
 CREATE TABLE enrollment (
@@ -983,7 +983,7 @@ CREATE TABLE enrollment (
 );
 ```
 
-Bảng `enrollment` lúc này có **dữ liệu và quy tắc nghiệp vụ riêng**. Mô hình hóa nó như entity `Enrollment` thường rõ hơn:
+The `enrollment` table now has **its own business data and rules**. Modeling it as an `Enrollment` entity is usually clearer:
 
 ```text
 Student (1) ------------ (N) Enrollment (N) ------------ (1) Course
@@ -993,7 +993,7 @@ Student (1) ------------ (N) Enrollment (N) ------------ (1) Course
                                 +-- grade
 ```
 
-### 14.1. Ví dụ `Enrollment` dùng khóa ghép
+### 14.1. Example `Enrollment` using a composite key
 
 ```java
 @Embeddable
@@ -1059,7 +1059,7 @@ public class Enrollment {
         this.course = java.util.Objects.requireNonNull(course);
         this.enrolledAt = java.time.Instant.now();
         this.status = EnrollmentStatus.ACTIVE;
-        // ID được ánh xạ từ các association qua @MapsId.
+        // ID is mapped from associations via @MapsId.
     }
 }
 
@@ -1069,16 +1069,16 @@ enum EnrollmentStatus {
 }
 ```
 
-Ví dụ này tập trung vào cấu trúc mapping. Để dùng trong ứng dụng thực tế, cần thiết kế đầy đủ cách khởi tạo/đồng bộ khóa ghép, vòng đời entity và helper ở hai phía, nhất là trước khi ID của Student/Course được cấp. `@MapsId` cho phép các thành phần khóa dẫn xuất từ ID của các association.
+This example focuses on mapping structure. For real applications, properly design composite key initialization/synchronization, entity lifecycles, and helpers on both sides, especially before Student/Course IDs are assigned. `@MapsId` allows key components to be derived from the IDs of the associations.
 
-Có thể thay khóa ghép bằng surrogate ID `Long` và unique constraint `(student_id, course_id)` khi nghiệp vụ thuận lợi hơn.
+You can replace the composite key with a surrogate `Long` ID and a `(student_id, course_id)` unique constraint when the business model benefits from it.
 
-### 14.2. Lúc này ownership nằm ở đâu?
+### 14.2. Where does ownership reside now?
 
-Ta không còn dùng một `@ManyToMany` trực tiếp. Thay vào đó có hai quan hệ:
+We no longer use a direct `@ManyToMany`. Instead, there are two relationships:
 
 ```java
-// Trong Enrollment
+// In Enrollment
 @ManyToOne
 @MapsId("studentId")
 private Student student;
@@ -1088,29 +1088,29 @@ private Student student;
 private Course course;
 ```
 
-Các `@ManyToOne` trong `Enrollment` là owning sides của liên kết với `Student` và `Course`.
+The `@ManyToOne` fields in `Enrollment` are the owning sides of the links to `Student` and `Course`.
 
-Nếu muốn điều hướng từ Student/Course:
+If navigation from Student/Course is needed:
 
 ```java
-// Trong Student
+// In Student
 @OneToMany(mappedBy = "student")
 private Set<Enrollment> enrollments;
 
-// Trong Course
+// In Course
 @OneToMany(mappedBy = "course")
 private Set<Enrollment> enrollments;
 ```
 
-`mappedBy` lúc này trỏ tới `Enrollment.student` và `Enrollment.course`, không còn trỏ tới một `Set<Course>`/`Set<Student>` trực tiếp.
+`mappedBy` now points to `Enrollment.student` and `Enrollment.course`, no longer directly to a `Set<Course>`/`Set<Student>`.
 
-**Tín hiệu cần dùng entity trung gian:** khi “liên kết” cần được tìm kiếm, phê duyệt, đánh giá, ghi lịch sử hoặc sửa trạng thái như một khái niệm nghiệp vụ độc lập, `Enrollment` thường hợp lý hơn `@ManyToMany` thuần túy.
+**Signal to use an intermediate entity:** when a "link" needs to be searched, approved, graded, historized, or have its status modified as an independent business concept, `Enrollment` is usually more appropriate than pure `@ManyToMany`.
 
-## 15. Giao dịch và trạng thái entity khi đồng bộ collection
+## 15. Transactions and entity state when synchronizing collections
 
-### 15.1. Thao tác trên entity managed
+### 15.1. Operating on managed entities
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 Student student = entityManager.find(Student.class, studentId);
@@ -1119,115 +1119,115 @@ Course course = entityManager.find(Course.class, courseId);
 student.enroll(course);
 
 // JPA dirty checking/collection tracking.
-// Khi flush/commit, bảng nối được đồng bộ.
+// On flush/commit, the join table is synchronized.
 ```
 
-Provider có thể quản lý collection qua wrapper, snapshot hoặc cơ chế theo dõi thay đổi. Không bắt buộc phải gọi `entityManager.persist(student)` lại khi `student` đang managed.
+The provider may manage collections via wrappers, snapshots, or change-tracking mechanisms. Calling `entityManager.persist(student)` again is unnecessary when `student` is already managed.
 
-`flush()` **không phải `commit()`**: SQL có thể đã chạy trong transaction nhưng kết quả còn có thể rollback.
+`flush()` **is not `commit()`**: SQL may have executed inside the transaction, yet the outcome can still be rolled back.
 
-### 15.2. Thao tác trên entity detached
+### 15.2. Operating on detached entities
 
-Giả sử entity đã tách khỏi persistence context:
+Suppose an entity has detached from the persistence context:
 
 ```java
-Student detachedStudent = ...; // Được lấy từ request/cached object.
+Student detachedStudent = ...; // Obtained from a request/cached object.
 detachedStudent.enroll(detachedCourse);
 ```
 
-Việc sửa detached object **không tự ghi database**. Có thể dùng `merge` để sao chép state vào managed instance trong trường hợp phù hợp, nhưng đây không phải lựa chọn an toàn mặc định cho mọi request cập nhật collection.
+Modifying a detached object **does not automatically write to the database**. `merge` can be used to copy state onto a managed instance in appropriate cases, but it is not a safe default for every collection update request.
 
-Đối với thao tác “đăng ký khóa học ID 20”, cách dễ kiểm soát hơn thường là:
+For an "enroll in course ID 20" operation, a more controllable approach is usually:
 
-1. Trong transaction, tìm `Student` managed theo ID.
-2. Tìm `Course` managed hoặc reference phù hợp.
-3. Xác thực quyền và điều kiện nghiệp vụ.
-4. Gọi `student.enroll(course)`.
-5. Commit transaction và xử lý xung đột/constraint nếu có.
+1. Within a transaction, find the managed `Student` by ID.
+2. Find the managed `Course` or an appropriate reference.
+3. Validate permissions and business conditions.
+4. Call `student.enroll(course)`.
+5. Commit the transaction and handle conflicts/constraints if any occur.
 
-Không để client gửi một graph entity lớn rồi `merge` không kiểm soát, vì có thể vô tình thêm/xóa nhiều liên kết hoặc ghi đè những thuộc tính không thuộc quyền sửa của client.
+Do not let clients submit a large entity graph and blindly `merge` it, as this can accidentally add/remove multiple links or overwrite properties the client should not modify.
 
-### 15.3. Kết quả `merge` là managed instance
+### 15.3. The result of `merge` is a managed instance
 
-Nếu dùng `merge`:
+If using `merge`:
 
 ```java
 Student managedStudent = entityManager.merge(detachedStudent);
 ```
 
-Instance trả về mới là đối tượng managed theo hợp đồng JPA; `detachedStudent` vẫn detached. Cách xử lý các collection và cascade cần đúng mapping; không coi `merge` như “ghi trực tiếp mọi thứ từ DTO”.
+The returned instance is the managed object under the JPA contract; `detachedStudent` remains detached. Handling collections and cascades must align with the mapping; do not treat `merge` as "directly save everything from a DTO".
 
-### 15.4. Xóa entity và dọn bảng nối
+### 15.4. Deleting an entity and cleaning up the join table
 
-Khi xóa một Student có liên kết tới Course, hệ thống phải bảo đảm các dòng nối không còn tham chiếu Student đã bị xóa. Provider có thể dọn join table trong quá trình remove; DB cũng có thể có `ON DELETE CASCADE` nếu schema được cấu hình như vậy.
+When deleting a Student linked to Courses, the system must ensure join rows no longer reference the deleted Student. The provider may clean up the join table during removal; the DB may also have `ON DELETE CASCADE` if the schema is configured that way.
 
-Cần xác định chính sách xóa tương ứng với database và JPA provider. **Không nên tự coi việc xóa Student là lý do xóa Course**. Ngoài ra, nếu dùng SQL trực tiếp để xóa hoặc bulk operation, persistence context có thể còn state stale và không tự đồng bộ object graph đang managed.
+Determine the deletion policy consistently across the database and JPA provider. **Do not treat deleting a Student as a reason to delete a Course**. Additionally, if native SQL or bulk operations are used to delete, the persistence context may retain stale state and fail to automatically synchronize managed object graphs.
 
-## 16. Concurrency và ràng buộc tính duy nhất
+## 16. Concurrency and uniqueness constraints
 
-### 16.1. Hai transaction cùng thêm một liên kết
+### 16.1. Two transactions adding the same link concurrently
 
-Giả sử hai request cùng lúc muốn đăng ký:
+Suppose two requests try to enroll at the same time:
 
 ```text
-Transaction A                 Transaction B
--------------------------     -------------------------
-Đọc Student 1                Đọc Student 1
-Kiểm tra chưa học Course 20  Kiểm tra chưa học Course 20
-Thêm Course 20 vào Set       Thêm Course 20 vào Set
-INSERT join row              INSERT join row
-COMMIT                       COMMIT hoặc conflict
+Transaction A                  Transaction B
+-------------------------      -------------------------
+Read Student 1                 Read Student 1
+Check not in Course 20         Check not in Course 20
+Add Course 20 to Set           Add Course 20 to Set
+INSERT join row                INSERT join row
+COMMIT                         COMMIT or conflict
 ```
 
-`Set` trong từng transaction có thể đều thấy “chưa có”. Không thể dùng riêng `Set.contains` để ngăn trùng trong hệ thống nhiều transaction.
+The `Set` in each transaction may both see "not present yet". `Set.contains` alone cannot prevent duplicates in a multi-transaction system.
 
-Cần:
+Required:
 
-- Khóa chính ghép hoặc unique constraint trên `(student_id, course_id)`.
-- Xử lý lỗi uniqueness phù hợp và xác định thao tác có nên idempotent không.
-- Nếu phải kiểm tra sĩ số hoặc một điều kiện tổng hợp, dùng transaction isolation/locking phù hợp để tránh vượt invariant.
+- A composite primary key or unique constraint on `(student_id, course_id)`.
+- Appropriate handling of uniqueness errors and deciding whether the operation should be idempotent.
+- If seat capacity or an aggregate condition must be checked, appropriate transaction isolation/locking to prevent violating invariants.
 
-### 16.2. `@Version` có tự giải quyết mọi race condition?
+### 16.2. Does `@Version` automatically solve all race conditions?
 
-Có thể cấu hình optimistic locking trên entity:
+Optimistic locking can be configured on an entity:
 
 ```java
 @Version
 private long version;
 ```
 
-Nhưng tác động của thay đổi association collection đối với version của owner có thể phụ thuộc vào mapping và cơ chế provider, đặc biệt với bulk SQL hoặc thay đổi qua quan hệ inverse.
+However, the effect of modifying an association collection on the owner's version can depend on the mapping and provider mechanics, especially with bulk SQL or inverse-side changes.
 
-**Đừng giả định chỉ có `@Version` là bảng nối được bảo vệ toàn diện khỏi mọi insert trùng và vi phạm sĩ số.** Unique constraint và chiến lược transaction vẫn cần thiết.
+**Do not assume `@Version` alone comprehensively protects the join table from all duplicate inserts and seat-limit violations.** Unique constraints and transaction strategies are still necessary.
 
-### 16.3. Xóa cùng một liên kết hai lần
+### 16.3. Deleting the same link twice
 
-Hai request cùng rút một sinh viên khỏi cùng khóa có thể cùng quan sát liên kết đã tồn tại. Tùy transaction, request thứ hai có thể thấy collection đã đổi hoặc gặp tình huống cạnh tranh.
+Two requests simultaneously withdrawing a student from the same course may both observe the link as existing. Depending on transaction execution, the second request may see an already modified collection or encounter contention.
 
-Service nên xác định semantics:
+The service should define semantics:
 
-- **Idempotent withdrawal:** nếu liên kết đã không tồn tại, coi trạng thái mong muốn đã đạt.
-- **Strict validation:** nếu không có đăng ký thì trả lỗi nghiệp vụ.
-- **Audit:** nếu cần ghi nhận từng thao tác hủy, entity trung gian có trạng thái/lịch sử có thể phù hợp hơn xóa row join thuần túy.
+- **Idempotent withdrawal:** if the link no longer exists, consider the desired state achieved.
+- **Strict validation:** if the enrollment does not exist, return a business error.
+- **Audit:** if each cancellation action must be recorded, an intermediate entity with status/history may be more suitable than deleting a plain join row.
 
-Đây là quyết định nghiệp vụ, không phải hành vi do `mappedBy` tự xác định.
+This is a business decision, not behavior dictated by `mappedBy`.
 
-## 17. Tải dữ liệu nhiều-nhiều và N+1
+## 17. Loading many-to-many data and N+1
 
-### 17.1. `@ManyToMany` mặc định LAZY
+### 17.1. `@ManyToMany` defaults to LAZY
 
-Nếu không chỉ định:
+If unspecified:
 
 ```java
 @ManyToMany
 private Set<Course> courses;
 ```
 
-mapping collection có **`FetchType.LAZY` mặc định** theo JPA. Điều đó có nghĩa dữ liệu collection được yêu cầu tải lazily theo cơ chế provider; thời điểm SQL thực tế còn phụ thuộc fetch plan, truy vấn và persistence context.
+the collection mapping has **`FetchType.LAZY` by default** in JPA. This means collection data is requested to load lazily according to the provider's mechanism; actual SQL timing still depends on the fetch plan, queries, and persistence context.
 
-Đừng chỉ để phục vụ API mà trả trực tiếp entity sau khi transaction đóng rồi mong serializer tự đọc `courses`. Có thể gặp lazy initialization error hoặc truy vấn bất ngờ nếu context còn mở.
+Do not return entities directly from an API after the transaction closes expecting a serializer to automatically read `courses`. This can cause lazy initialization errors or unexpected queries if the context remains open.
 
-### 17.2. N+1 khi duyệt nhiều Student
+### 17.2. N+1 when iterating over multiple Students
 
 ```java
 List<Student> students = entityManager.createQuery(
@@ -1240,17 +1240,17 @@ for (Student student : students) {
 }
 ```
 
-Nếu provider phải tải collection riêng cho mỗi student, một query danh sách có thể kéo theo nhiều query bảng nối/khóa học. Đây là một biểu hiện của **N+1**.
+If the provider must load the collection separately for each student, one list query can trigger multiple join-table/course queries. This is a manifestation of **N+1**.
 
-Giải pháp phụ thuộc use case:
+The solution depends on the use case:
 
-- `JOIN FETCH` khi cần graph entity cùng collection, chú ý nhân bản row khi join.
-- Entity graph để diễn đạt fetch plan.
-- DTO projection khi chỉ cần vài cột hoặc số lượng liên kết.
-- Query aggregate như `COUNT` khi chỉ cần tổng số khóa.
-- Batch fetching nếu provider hỗ trợ và workload phù hợp.
+- `JOIN FETCH` when the entity graph with its collection is needed, noting row multiplication on join.
+- Entity graph to express the fetch plan.
+- DTO projection when only a few columns or link counts are needed.
+- Aggregate queries like `COUNT` when only the total course count is needed.
+- Batch fetching if supported by the provider and suited to the workload.
 
-Ví dụ chỉ lấy số khóa học:
+Example getting only course counts:
 
 ```java
 List<Object[]> rows = entityManager.createQuery(
@@ -1264,9 +1264,9 @@ List<Object[]> rows = entityManager.createQuery(
 ).getResultList();
 ```
 
-Query này không cần load toàn bộ `Course` entity chỉ để đếm. Đây là ví dụ về **truy vấn theo dữ liệu cần thiết**, tách khỏi vấn đề owner của quan hệ.
+This query does not need to load entire `Course` entities just to count them. This is an example of **querying for the required data**, separate from the relationship ownership concern.
 
-### 17.3. Fetch join có thể nhân bản row
+### 17.3. Fetch join can multiply rows
 
 ```java
 List<Student> students = entityManager.createQuery(
@@ -1282,15 +1282,15 @@ List<Student> students = entityManager.createQuery(
 .getResultList();
 ```
 
-Một Student có 10 Course có thể xuất hiện 10 dòng trong SQL result set. JPA/provider phải xử lý các row này để dựng entity và collection. `DISTINCT` ở JPQL diễn đạt kết quả root entity không trùng; cách SQL/provider xử lý chi tiết có thể khác.
+A Student with 10 Courses can appear in 10 rows of the SQL result set. JPA/the provider must process these rows to construct the entities and collections. `DISTINCT` in JPQL expresses non-duplicated root entity results; exact SQL/provider handling may vary.
 
-Với pagination, fetch join collection cần đặc biệt thận trọng vì việc nhân bản row có thể làm giới hạn SQL không còn tương ứng số Student mong muốn. Một chiến lược phổ biến là phân trang Student ID trước, rồi query các Course cần thiết theo các ID đó.
+With pagination, collection fetch joins require special care because row multiplication can make SQL limits no longer match the desired number of Students. A common strategy is to paginate Student IDs first, then query the required Courses for those IDs.
 
-Ownership và fetch là hai mối quan tâm khác nhau. Đổi owning side không phải cách tự động loại bỏ N+1.
+Ownership and fetching are two distinct concerns. Switching the owning side is not an automatic way to eliminate N+1.
 
-## 18. Tương tác với API và serialization
+## 18. API interaction and serialization
 
-Một DTO đầu vào nên biểu diễn yêu cầu nghiệp vụ, ví dụ:
+An input DTO should express the business request, for example:
 
 ```java
 public record ReplaceStudentCoursesRequest(
@@ -1299,7 +1299,7 @@ public record ReplaceStudentCoursesRequest(
 }
 ```
 
-Một DTO đầu ra:
+An output DTO:
 
 ```java
 public record CourseSummary(
@@ -1316,9 +1316,9 @@ public record StudentCourseResponse(
 }
 ```
 
-DTO không phải JPA entity; nó giúp API kiểm soát những trường được công bố. Service có trách nhiệm chuyển các Course ID thành entity và áp dụng thay đổi qua helper.
+DTOs are not JPA entities; they allow the API to control exposed fields. The service is responsible for resolving Course IDs into entities and applying changes via helpers.
 
-Không nên trả trực tiếp cả `Student` lẫn `Course` với hai collection hai chiều cho JSON serializer. Có thể dẫn tới:
+Do not return both `Student` and `Course` with bidirectional collections directly to a JSON serializer. That can lead to:
 
 ```text
 Student
@@ -1328,130 +1328,130 @@ Student
               -> ...
 ```
 
-Ngoài vòng lặp, serializer có thể kích hoạt lazy loading lớn hoặc trả dữ liệu ngoài hợp đồng API.
+Besides infinite loops, serializers can trigger heavy lazy loading or expose data outside the API contract.
 
-Dùng DTO hoặc cấu hình serialization có chủ đích; không thay đổi `mappedBy` chỉ để giải quyết vòng tham chiếu JSON.
+Use DTOs or deliberate serialization configurations; do not change `mappedBy` merely to fix JSON circular references.
 
-## 19. Những nhầm lẫn và lỗi triển khai thường gặp
+## 19. Common misconceptions and implementation mistakes
 
-### 19.1. “Entity cha phải là owner”
+### 19.1. "The parent entity must be the owner"
 
-Trong nhiều-nhiều, không có phía “một” để xác định owner theo FK. Student hoặc Course đều có thể là owner. Hãy chọn theo API cập nhật, schema và tính nhất quán, không theo thứ tự khai báo.
+In many-to-many, there is no "one" side to determine ownership by FK. Either Student or Course can be the owner. Choose based on update flows, schema, and consistency, not declaration order.
 
-### 19.2. “`mappedBy` phải bằng tên bảng nối”
+### 19.2. "`mappedBy` must equal the join table name"
 
-Sai. `mappedBy` cần **tên persistent attribute Java** trên owning entity. Trong ví dụ, `mappedBy = "courses"`, còn bảng nối tên `student_course`.
+False. `mappedBy` requires **the Java persistent attribute name** on the owning entity. In the example, `mappedBy = "courses"`, while the join table is named `student_course`.
 
-### 19.3. “Có `@JoinTable` trên cả hai phía càng chắc chắn”
+### 19.3. "Having `@JoinTable` on both sides is safer"
 
-Sai. Hai phía cùng quản lý một association có thể tạo mapping mâu thuẫn. Chỉ một phía sở hữu; phía inverse dùng `mappedBy`.
+False. Two sides managing the same association can create conflicting mappings. Only one side owns; the inverse side uses `mappedBy`.
 
-### 19.4. “Chỉ thêm vào phía inverse là JPA sẽ ghi liên kết”
+### 19.4. "Adding to the inverse side alone makes JPA write the link"
 
-Không được bảo đảm. Phía owner mới là nguồn cập nhật join table. Gọi helper đảm bảo sửa owner và inverse.
+Not guaranteed. The owning side is the source for updating the join table. Call helpers that ensure both owner and inverse are modified.
 
-### 19.5. “Chỉ sửa owner là ứng dụng đã hoàn toàn nhất quán”
+### 19.5. "Modifying only the owner makes the application completely consistent"
 
-Database có thể được cập nhật đúng, nhưng inverse collection đã loaded trong cùng context có thể stale. Đồng bộ cả hai phía để code nghiệp vụ có graph nhất quán.
+The database may be updated correctly, but an already-loaded inverse collection in the same context can become stale. Synchronize both sides so business code has a consistent graph.
 
-### 19.6. “`CascadeType.ALL` là lựa chọn an toàn mặc định”
+### 19.6. "`CascadeType.ALL` is a safe default"
 
-Không. `ALL` gồm `REMOVE`, có thể cố xóa Course khi xóa Student. Với hai entity độc lập, không cascade remove chỉ vì có many-to-many.
+No. `ALL` includes `REMOVE`, which can try to delete Courses when deleting a Student. With two independent entities, do not cascade remove merely because a many-to-many exists.
 
-### 19.7. “Xóa khỏi collection đồng nghĩa xóa entity đích”
+### 19.7. "Removing from the collection deletes the target entity"
 
-Không. Trong quan hệ nhiều-nhiều thuần, xóa khỏi owning collection có nghĩa xóa **dòng nối**, không xóa Course hay Student.
+No. In a pure many-to-many relationship, removing from the owning collection deletes the **join row**, not the Course or Student.
 
-### 19.8. “`orphanRemoval = true` dùng được trên `@ManyToMany`”
+### 19.8. "`orphanRemoval = true` works on `@ManyToMany`"
 
-Không. Annotation `@ManyToMany` không có thuộc tính `orphanRemoval`. Nếu liên kết có vòng đời riêng, xem xét entity trung gian.
+No. The `@ManyToMany` annotation has no `orphanRemoval` attribute. If links have their own lifecycle, consider an intermediate entity.
 
-### 19.9. “Dùng `Set` là DB không bao giờ có cặp trùng”
+### 19.9. "Using `Set` means the DB will never have duplicate pairs"
 
-Không. Hai transaction có thể thêm đồng thời; cần PK ghép hoặc unique constraint trong DB.
+No. Two transactions can insert concurrently; a composite PK or unique constraint in the DB is required.
 
-### 19.10. “Mọi entity có ID tự sinh đều có thể dùng `Objects.hash(id)`”
+### 19.10. "Every entity with an auto-generated ID can use `Objects.hash(id)`"
 
-Không an toàn nếu hash của một object đổi sau khi ID xuất hiện. Điều này làm việc thêm/bỏ trong `HashSet` sai. Cần equality ổn định với vòng đời entity.
+Unsafe if an object's hash changes after the ID appears. This breaks `HashSet` membership and removal. Equality must be stable across the entity lifecycle.
 
-### 19.11. “`List` luôn bảo toàn thứ tự chèn xuống database”
+### 19.11. "`List` always preserves insertion order in the database"
 
-Không mặc định. Cần phân biệt `@OrderBy` và `@OrderColumn`, cũng như ý nghĩa business order của collection.
+Not by default. Distinguish between `@OrderBy` and `@OrderColumn`, as well as the business meaning of collection order.
 
-### 19.12. “`@ManyToMany(fetch = EAGER)` sẽ chạy nhanh hơn”
+### 19.12. "`@ManyToMany(fetch = EAGER)` runs faster"
 
-Không thể kết luận. EAGER có thể tải số lượng lớn row hoặc phát secondary selects. Đo SQL và chỉ tải tập liên kết khi use case cần.
+Cannot be assumed. EAGER can load huge numbers of rows or trigger secondary selects. Measure SQL and load link collections only when the use case requires it.
 
-### 19.13. “Thay cả `Set` bằng một Set mới là cách tốt nhất để cập nhật”
+### 19.13. "Replacing the entire `Set` with a new Set is the best way to update"
 
-Có thể phá tính nhất quán inverse, phụ thuộc wrapper provider hoặc gây nhiều SQL không cần. Thao tác thêm/bỏ qua helper, hoặc tính chênh lệch tập hợp, thường rõ ràng hơn.
+This can break inverse consistency, depend on provider wrappers, or produce unnecessary SQL. Using add/remove helpers, or computing set diffs, is usually clearer.
 
-### 19.14. “`mappedBy` làm inverse side trở thành read-only”
+### 19.14. "`mappedBy` makes the inverse side read-only"
 
-Inverse vẫn có thể được dùng để đọc, query và giữ object graph. Nó chỉ không quyết định các thay đổi join table khi ghi.
+The inverse side can still be used for reading, querying, and maintaining the object graph. It simply does not drive join table changes on write.
 
-### 19.15. “Khi thêm metadata vào bảng nối, chỉ cần thêm `@Column` vào `@ManyToMany`”
+### 19.15. "When adding metadata to the join table, just add `@Column` to `@ManyToMany`"
 
-Không phù hợp. `@ManyToMany` trực tiếp chủ yếu mô tả liên kết hai entity; khi link có thuộc tính riêng, dùng entity trung gian như `Enrollment` với hai `@ManyToOne` thường diễn đạt đầy đủ hơn.
+Inappropriate. Direct `@ManyToMany` primarily describes a link between two entities; when the link has its own attributes, an intermediate entity like `Enrollment` with two `@ManyToOne` associations expresses it more completely.
 
-### 19.16. “Cứ gọi `merge` một detached Student là mọi liên kết sẽ đúng”
+### 19.16. "Just calling `merge` on a detached Student makes all links right"
 
-Không chắc. `merge` có quy tắc cascade, state graph và đối tượng managed trả về. Service nên thao tác trên managed Student và Course trong transaction để kiểm soát thay đổi cụ thể.
+Not guaranteed. `merge` has rules for cascades, state graphs, and the returned managed object. Services should operate on managed Student and Course instances within a transaction to control specific changes.
 
-## 20. Quy trình lựa chọn và triển khai
+## 20. Selection and implementation workflow
 
-Khi thiết kế một quan hệ nhiều-nhiều JPA, có thể đi theo quy trình sau:
+When designing a JPA many-to-many relationship, follow this workflow:
 
-1. **Xác định bản chất nghiệp vụ:** hai phía có vòng đời độc lập không? Liên kết có thuộc tính riêng không?
-2. **Kiểm tra schema:** cần bảng nối nào, FK nào, unique/primary key cho cặp nào?
-3. **Quyết định chiều điều hướng:** một chiều có đủ không, hay cần hai chiều?
-4. **Chọn owner:** bên thường chịu trách nhiệm thêm/bỏ liên kết trong service/aggregate.
-5. **Khai báo `@JoinTable` tại owner:** đặt đúng `joinColumns` và `inverseJoinColumns`.
-6. **Khai báo `mappedBy` ở inverse:** trỏ tới tên Java attribute của owner, không trỏ tới tên cột SQL.
-7. **Tạo helper method đồng bộ:** mỗi thao tác thêm/bỏ phải sửa owning collection và inverse collection tương ứng.
-8. **Chọn collection có ngữ nghĩa phù hợp:** thường `Set` cho membership; xây equality ổn định nếu cần.
-9. **Cân nhắc cascade:** tránh `REMOVE` giữa hai entity độc lập; không tìm `orphanRemoval` ở `@ManyToMany`.
-10. **Kiểm soát transaction và concurrency:** thao tác trên managed entity, bảo vệ PK/unique constraint, xác định semantics của xung đột.
-11. **Kiểm soát fetch và API:** tránh trả object graph hai chiều trực tiếp, sử dụng projection/DTO hoặc fetch plan theo use case.
-12. **Nếu link có metadata/lifecycle riêng:** cân nhắc thay `@ManyToMany` bằng entity trung gian.
+1. **Identify business nature:** do both sides have independent lifecycles? Does the link have its own attributes?
+2. **Check schema:** which join table, which FKs, and which unique/primary key on the pair?
+3. **Decide navigation direction:** is unidirectional sufficient, or is bidirectional required?
+4. **Choose the owner:** the side typically responsible for adding/removing links in the service/aggregate.
+5. **Declare `@JoinTable` on the owner:** set `joinColumns` and `inverseJoinColumns` properly.
+6. **Declare `mappedBy` on the inverse side:** point to the owner's Java attribute name, not SQL column names.
+7. **Create synchronizing helper methods:** every add/remove operation must update the owning collection and the corresponding inverse collection.
+8. **Choose a collection with fitting semantics:** usually `Set` for membership; build stable equality if needed.
+9. **Evaluate cascade:** avoid `REMOVE` between independent entities; do not look for `orphanRemoval` on `@ManyToMany`.
+10. **Control transactions and concurrency:** operate on managed entities, protect with PK/unique constraints, and define conflict semantics.
+11. **Control fetching and APIs:** avoid returning bidirectional object graphs directly; use projections/DTOs or use-case fetch plans.
+12. **If links have their own metadata/lifecycle:** consider replacing `@ManyToMany` with an intermediate entity.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```text
-                  Hai entity liên kết N:N?
+                  Two entities linked N:N?
                             |
                             v
-           Bảng nối có thuộc tính/lifecycle riêng?
+           Does the join table have its own attributes/lifecycle?
                     /                 \
-                  Có                 Không
+                  Yes                  No
                    |                   |
                    v                   v
-           Entity liên kết       @ManyToMany trực tiếp
-           (hai @ManyToOne)             |
-                                        v
-                             Cần điều hướng hai chiều?
+          Association entity     Direct @ManyToMany
+          (two @ManyToOne)             |
+                                       v
+                            Need bidirectional navigation?
                                 /             \
-                              Không           Có
+                              No              Yes
                                |               |
                                v               v
-                       Một bên @JoinTable   Chọn một owner
-                       không mappedBy            |
-                                                v
-                                   Owner: @JoinTable
-                                   Inverse: mappedBy
-                                                |
-                                                v
-                                   Helper thêm/bỏ cập nhật
-                                   cả owning và inverse Set
-                                                |
-                                                v
-                                   Ràng buộc UNIQUE/PK +
-                                   transaction + fetch plan
+                       One side @JoinTable   Choose an owner
+                       no mappedBy             |
+                                               v
+                                  Owner: @JoinTable
+                                  Inverse: mappedBy
+                                               |
+                                               v
+                                  Add/remove helpers update
+                                  both owning and inverse Sets
+                                               |
+                                               v
+                                  UNIQUE/PK constraint +
+                                  transaction + fetch plan
 ```
 
-## 21. Bài tập vận dụng
+## 21. Applied exercises
 
-### Bài 1: Chỉ ra owning side
+### Exercise 1: Identify the owning side
 
 ```java
 @Entity
@@ -1472,25 +1472,25 @@ class Book {
 }
 ```
 
-**Câu hỏi:** Ai sở hữu quan hệ? `mappedBy` trỏ tới đâu?
+**Question:** Who owns the relationship? What does `mappedBy` point to?
 
-**Đáp án:** `Author.books` sở hữu join table `author_book`. `Book.authors` là inverse và `mappedBy = "books"` trỏ tới tên thuộc tính `Author.books`.
+**Answer:** `Author.books` owns the `author_book` join table. `Book.authors` is the inverse side and `mappedBy = "books"` points to the `Author.books` attribute name.
 
-### Bài 2: Thêm liên kết từ inverse side
+### Exercise 2: Adding a link from the inverse side
 
-Developer viết:
+A developer writes:
 
 ```java
 book.getAuthors().add(author);
 ```
 
-**Câu hỏi:** Liệu có chắc một dòng `author_book` được tạo?
+**Question:** Is a row in `author_book` guaranteed to be created?
 
-**Đáp án:** Không, nếu chỉ sửa inverse side. Cần cập nhật owning collection `author.books`; đồng thời giữ `book.authors` đồng bộ. Nên dùng helper `author.addBook(book)` hoặc `book.addAuthor(author)` ủy quyền tới owner.
+**Answer:** No, if only the inverse side is modified. You must update the owning collection `author.books` while keeping `book.authors` synchronized. Use a helper like `author.addBook(book)` or `book.addAuthor(author)` that delegates to the owner.
 
-### Bài 3: Giải thích `joinColumns` và `inverseJoinColumns`
+### Exercise 3: Explain `joinColumns` and `inverseJoinColumns`
 
-Trong `Author.books`:
+In `Author.books`:
 
 ```java
 @JoinTable(
@@ -1500,20 +1500,20 @@ Trong `Author.books`:
 )
 ```
 
-**Câu hỏi:** Tại sao `author_id` là `joinColumns`?
+**Question:** Why is `author_id` in `joinColumns`?
 
-**Đáp án:** Vì `Author` chứa owning attribute. `joinColumns` là FK trong bảng nối tham chiếu owning entity; `inverseJoinColumns` trỏ tới entity đích `Book`.
+**Answer:** Because `Author` holds the owning attribute. `joinColumns` is the FK in the join table referencing the owning entity; `inverseJoinColumns` points to the target entity `Book`.
 
-### Bài 4: Đổi owner sang Book
+### Exercise 4: Switch owner to Book
 
-Muốn `Book.authors` trở thành owner.
+You want `Book.authors` to become the owner.
 
-**Yêu cầu:** Đổi hai khai báo.
+**Task:** Update both declarations.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```java
-// Book (owner mới)
+// Book (new owner)
 @ManyToMany
 @JoinTable(
     name = "author_book",
@@ -1522,80 +1522,80 @@ Muốn `Book.authors` trở thành owner.
 )
 private Set<Author> authors;
 
-// Author (inverse mới)
+// Author (new inverse)
 @ManyToMany(mappedBy = "authors")
 private Set<Book> books;
 ```
 
-Phải chỉnh helper và mọi luồng cập nhật để chúng sửa `Book.authors` làm nguồn chính.
+You must update helpers and all update flows so they modify `Book.authors` as the primary source.
 
-### Bài 5: Xóa sinh viên khỏi khóa học
+### Exercise 5: Removing a student from a course
 
-`Student.courses` là owner. Một ứng dụng gọi:
+`Student.courses` is the owner. An application calls:
 
 ```java
 student.withdraw(course);
 ```
 
-**Câu hỏi:** Bảng nào nên được thay đổi, những entity nào được giữ lại?
+**Question:** Which table should change, and which entities are kept?
 
-**Đáp án:** Xóa cặp `(student_id, course_id)` trong bảng `student_course`. Row `student` và `course` vẫn còn; course có thể tiếp tục được sinh viên khác sử dụng.
+**Answer:** Delete the `(student_id, course_id)` pair in the `student_course` table. The `student` and `course` rows remain; the course can continue to be used by other students.
 
-### Bài 6: Có nên dùng `CascadeType.ALL`?
+### Exercise 6: Should `CascadeType.ALL` be used?
 
-`Course` có 100 sinh viên. Một người đề xuất:
+`Course` has 100 students. Someone proposes:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Course> courses;
 ```
 
-**Câu hỏi:** Nguy cơ khi xóa Student là gì?
+**Question:** What is the risk when deleting a Student?
 
-**Đáp án:** `ALL` có `REMOVE`; provider có thể cố xóa Course thay vì chỉ xóa join row. Điều đó không phù hợp khi Course tồn tại độc lập và đang được sinh viên khác tham chiếu.
+**Answer:** `ALL` includes `REMOVE`; the provider might try to delete the Course instead of just deleting the join row. That is inappropriate when Course exists independently and is referenced by other students.
 
-### Bài 7: Vì sao cần unique constraint?
+### Exercise 7: Why is a unique constraint needed?
 
-Hai request cùng đăng ký Student 1 vào Course 10. Mỗi transaction kiểm tra Set và thấy chưa có liên kết.
+Two requests simultaneously enroll Student 1 in Course 10. Each transaction checks its Set and sees no existing link.
 
-**Câu hỏi:** `Set` có ngăn được cặp trùng trong DB không?
+**Question:** Can `Set` prevent duplicate pairs in the DB?
 
-**Đáp án:** Không. Hai transaction có trạng thái riêng. Dùng PK ghép hoặc `UNIQUE(student_id, course_id)` tại DB, và thiết kế service xử lý thao tác đồng thời.
+**Answer:** No. Two transactions have separate state. Use a composite PK or `UNIQUE(student_id, course_id)` in the DB, and design the service to handle concurrent operations.
 
-### Bài 8: Chuyển many-to-many thành entity liên kết
+### Exercise 8: Converting many-to-many to an association entity
 
-Bảng `student_course` được bổ sung `enrolled_at` và `grade`.
+The `student_course` table gains `enrolled_at` and `grade`.
 
-**Câu hỏi:** Nên ánh xạ thế nào?
+**Question:** How should it be mapped?
 
-**Đáp án:** Tạo entity `Enrollment` chứa dữ liệu liên kết và hai `@ManyToOne` tới Student, Course. Có thể dùng khóa ghép qua `@EmbeddedId`/`@MapsId` hoặc surrogate ID với unique key phù hợp.
+**Answer:** Create an `Enrollment` entity containing the link data and two `@ManyToOne` associations to Student and Course. You can use a composite key via `@EmbeddedId`/`@MapsId` or a surrogate ID with an appropriate unique key.
 
-### Bài 9: Thứ tự của quan hệ
+### Exercise 9: Relationship ordering
 
-UI cần hiển thị khóa học theo thời điểm đăng ký. Collection `Set<Course>` không có metadata thời điểm.
+The UI needs to display courses by enrollment timestamp. The `Set<Course>` collection has no timestamp metadata.
 
-**Câu hỏi:** `@OrderBy("title")` có diễn đạt đúng không?
+**Question:** Does `@OrderBy("title")` express this accurately?
 
-**Đáp án:** Không, nó sắp theo thuộc tính title của Course, không theo thời điểm đăng ký. Nếu thời điểm là thuộc tính của liên kết, nên cân nhắc `Enrollment.enrolledAt` và query order theo field đó.
+**Answer:** No, it sorts by Course's `title` attribute, not by enrollment timestamp. If the timestamp is an attribute of the link, consider `Enrollment.enrolledAt` and query ordered by that field.
 
-### Bài 10: Khi nào không cần mapping hai chiều?
+### Exercise 10: When is bidirectional mapping not needed?
 
-Ứng dụng chỉ có use case lấy các quyền (Role) của User, không cần truy cập từ Role về tập User qua object model.
+The application only has a use case to fetch the Roles of a User, and never needs to navigate from Role to its set of Users via the object model.
 
-**Câu hỏi:** Có cần `Role.users` và `mappedBy` không?
+**Question:** Are `Role.users` and `mappedBy` needed?
 
-**Đáp án:** Không bắt buộc. Có thể dùng `@ManyToMany` một chiều ở `User.roles` với `@JoinTable`. Bảng nối vẫn biểu diễn many-to-many; tránh tạo collection inverse khi không cần thiết.
+**Answer:** Not required. You can use a unidirectional `@ManyToMany` on `User.roles` with `@JoinTable`. The join table still represents many-to-many; avoid creating an inverse collection when unnecessary.
 
-## 22. Ghi nhớ cốt lõi
+## 22. Core takeaways
 
-- Trong `@ManyToMany` hai chiều, **chỉ một phía là owning side**. Phía đó định nghĩa `@JoinTable` và quản lý việc thêm/xóa liên kết ở bảng nối.
-- Phía inverse dùng **`mappedBy` trỏ tới tên thuộc tính Java phía owner**. Nó không trỏ tới tên bảng hay tên cột SQL.
-- Có thể chọn **một trong hai phía** làm owner. Lựa chọn nên phù hợp với luồng cập nhật nghiệp vụ và schema, rồi được sử dụng nhất quán.
-- Khi sửa quan hệ hai chiều, hãy cập nhật **owning collection** để JPA ghi liên kết và **inverse collection** để object graph Java đúng ngay trong transaction.
-- **`Set` không thay thế unique constraint**; equality của entity phải phù hợp nếu dùng `HashSet`, nhất là khi ID sinh tự động hoặc entity detached.
-- Thêm/xóa một liên kết many-to-many thường chỉ thêm/xóa **row bảng nối**, không tự xóa entity ở phía bên kia.
-- **Không tùy ý cascade REMOVE** qua many-to-many giữa entity độc lập; `@ManyToMany` cũng không hỗ trợ `orphanRemoval`.
-- Nếu liên kết có dữ liệu hoặc vòng đời riêng, hãy cân nhắc **entity trung gian** như `Enrollment` với hai `@ManyToOne`.
-- Fetch strategy, transaction, concurrency và DTO/API là các mối quan tâm riêng, cần xử lý cùng thiết kế mà không nhầm với ownership.
+- In a bidirectional `@ManyToMany`, **only one side is the owning side**. That side defines `@JoinTable` and manages adding/removing links in the join table.
+- The inverse side uses **`mappedBy` pointing to the Java attribute name on the owning side**. It does not point to SQL table or column names.
+- **Either side** can be chosen as the owner. The choice should align with business update flows and the schema, and then be applied consistently.
+- When modifying a bidirectional relationship, update the **owning collection** so JPA writes the link and the **inverse collection** so the Java object graph is immediately accurate within the transaction.
+- **`Set` does not replace a unique constraint**; entity equality must be appropriate when using `HashSet`, especially with auto-generated IDs or detached entities.
+- Adding/removing a many-to-many link normally only adds/deletes a **join table row**, without deleting the entity on the opposite side.
+- **Do not arbitrarily cascade `REMOVE`** across many-to-many relationships between independent entities; `@ManyToMany` also does not support `orphanRemoval`.
+- If the link has its own data or lifecycle, consider an **intermediate entity** like `Enrollment` with two `@ManyToOne` associations.
+- Fetch strategies, transactions, concurrency, and DTOs/APIs are separate concerns that must be handled alongside the design without confusing them with ownership.
 
-Khi cần quyết định một quan hệ nhiều-nhiều trong JPA, hãy bắt đầu từ **bảng nối lưu gì và thao tác nghiệp vụ nào làm thay đổi cặp khóa ngoại**. Sau đó chọn một owning attribute, để phía còn lại tham chiếu bằng `mappedBy` và triển khai helper thống nhất. Cách này giữ **schema, trạng thái Java và hành vi persistence** cùng biểu diễn một tập liên kết chính xác.
+When making decisions for a many-to-many relationship in JPA, start from **what the join table stores and which business operation changes the foreign key pair**. Then choose an owning attribute, have the other side reference it via `mappedBy`, and implement consistent helpers. This keeps **the schema, Java state, and persistence behavior** accurately representing the same set of links.

@@ -1,104 +1,104 @@
-# Destination policy và cách khớp chính sách theo tên
+# Destination policies and name-based policy matching
 
-> **Chương:** Định tuyến Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic**, tập trung vào `destinationPolicy`, `policyMap` và `policyEntry` trong `activemq.xml`. Bài sử dụng cú pháp wildcard của **Classic** và ví dụ JMS Java; không áp dụng nguyên xi cấu hình này cho ActiveMQ Artemis.
+> **Chapter:** Classic Routing  
+> **Scope:** Apache ActiveMQ **Classic**, focusing on `destinationPolicy`, `policyMap`, and `policyEntry` in `activemq.xml`. This lesson uses **Classic** wildcard syntax and Java JMS examples; do not apply this configuration verbatim to ActiveMQ Artemis.
 
-## 1. Bài toán: cùng một broker, mỗi destination cần chính sách khác nhau
+## 1. Problem: one broker, each destination needs different policies
 
-Giả sử một hệ thống xử lý đơn hàng dùng ActiveMQ Classic. Producer gửi công việc vào các JMS queue:
+Suppose an order processing system uses ActiveMQ Classic. Producers send work into JMS queues:
 
-- `ORDERS.NORMAL`: đơn thường, lưu lượng lớn.
-- `ORDERS.HIGH`: đơn ưu tiên, muốn giới hạn bộ nhớ riêng để không bị một queue chiếm quá nhiều tài nguyên.
-- `ORDERS.RETRY.PAYMENT`: công việc thanh toán cần thử lại.
-- `AUDIT.LOG`: ghi nhật ký tác vụ, không thuộc nhóm `ORDERS`.
+- `ORDERS.NORMAL`: normal orders, high traffic.
+- `ORDERS.HIGH`: priority orders, needing a dedicated memory limit so no single queue consumes too many resources.
+- `ORDERS.RETRY.PAYMENT`: payment tasks requiring retry.
+- `AUDIT.LOG`: task audit logging, outside the `ORDERS` group.
 
-Ứng dụng còn publish sự kiện vào JMS topic `EVENTS.ORDER.CREATED`.
+The application also publishes events to the JMS topic `EVENTS.ORDER.CREATED`.
 
-Các destination này có cùng broker nhưng tính chất tải khác nhau. ActiveMQ Classic cho phép **gán cấu hình theo loại destination và tên destination** bằng một tập hợp các `policyEntry`. Chẳng hạn, mọi queue nhận giới hạn bộ nhớ cơ bản, các queue có tiền tố `ORDERS.` nhận chính sách riêng, và `ORDERS.HIGH` được xử lý đặc biệt hơn.
+These destinations share the same broker but have different load characteristics. ActiveMQ Classic lets you **assign configuration by destination type and destination name** using a set of `policyEntry` rules. For example, all queues receive a baseline memory limit, queues prefixed with `ORDERS.` receive their own policy, and `ORDERS.HIGH` is handled even more specifically.
 
-Điểm quan trọng: **destination policy quyết định broker áp dụng cấu hình gì cho destination đã được chọn; nó không quyết định producer gửi message đến destination nào.** Producer vẫn phải gửi tới tên queue/topic thích hợp. Việc khai báo chính sách cho `ORDERS.>` không tự tạo ra queue `ORDERS.HIGH`, không chuyển hướng message và không tự làm fan-out.
+Key point: **a destination policy determines what configuration the broker applies to an already-chosen destination; it does not determine which destination a producer sends a message to.** The producer must still send to the appropriate queue/topic name. Declaring a policy for `ORDERS.>` does not automatically create the `ORDERS.HIGH` queue, does not redirect messages, and does not perform fan-out.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Đọc được cấu trúc `destinationPolicy → policyMap → policyEntries → policyEntry`.
-2. Giải thích chính xác `queue`, `topic`, dấu chấm `.`, ký tự `*` và `>` trong tên khớp chính sách.
-3. Tìm chính sách có độ cụ thể cao nhất khi một tên khớp nhiều quy tắc.
-4. Dự đoán trường hợp **không khớp**, sai chữ hoa/chữ thường và nhầm queue với topic.
-5. Nhận ra vì sao chính sách cụ thể hơn **không tự động kế thừa** toàn bộ thuộc tính từ chính sách bao quát.
-6. Viết một bài thử JMS để tạo destination có tên khác nhau và xác minh cấu hình đang có hiệu lực.
+1. Read the `destinationPolicy → policyMap → policyEntries → policyEntry` structure.
+2. Accurately explain `queue`, `topic`, the dot `.`, `*`, and `>` in policy name matching.
+3. Find the most specific matching policy when a name matches multiple rules.
+4. Predict **non-matching** cases, case mismatches, and queue-versus-topic confusion.
+5. Recognize why a more specific policy **does not automatically inherit** all attributes from a broader policy.
+6. Write a JMS test to create differently named destinations and verify the effective configuration.
 
-## 2. Destination trong Classic và vị trí của policy
+## 2. Destinations in Classic and where policies sit
 
-Trong JMS, `Destination` là giao diện trừu tượng; hai kiểu thường dùng là:
+In JMS, `Destination` is an abstract interface; the two commonly used types are:
 
-- `Queue`: message được xử lý bởi một trong các consumer cạnh tranh đọc cùng queue.
-- `Topic`: message được phân phối cho các subscription phù hợp của topic.
+- `Queue`: each message is processed by one of the competing consumers reading the same queue.
+- `Topic`: messages are delivered to matching subscriptions on the topic.
 
-ActiveMQ Classic quản lý queue và topic theo **physical destination name**. Hai tên giống nhau về chuỗi ký tự nhưng khác loại vẫn là hai destination khác nhau:
+ActiveMQ Classic manages queues and topics by **physical destination name**. Two names with identical character strings but different types are still two separate destinations:
 
 ~~~text
 JMS Queue: ORDERS.NORMAL
 JMS Topic: ORDERS.NORMAL
 ~~~
 
-Một `policyEntry queue="ORDERS.NORMAL"` áp dụng cho **queue** tên đó; nó không đồng thời áp dụng cho **topic** cùng tên. Muốn cấu hình topic, phải có `policyEntry topic="..."` phù hợp hoặc dùng mặc định dành cho topic.
+A `policyEntry queue="ORDERS.NORMAL"` applies to the **queue** of that name; it does not simultaneously apply to a **topic** with the same name. To configure a topic, you must have a matching `policyEntry topic="..."` or rely on topic defaults.
 
-Một `policyEntry` mô tả các thông số quản lý destination, ví dụ:
+A `policyEntry` describes destination management parameters, for example:
 
-| Nhóm hành vi | Thuộc tính hoặc thành phần thường gặp trong Classic | Ý nghĩa khái quát |
+| Behavior group | Common Classic attribute or element | General meaning |
 |---|---|---|
-| Sử dụng bộ nhớ | `memoryLimit` | Giới hạn phần memory usage của destination, trong khuôn khổ usage chung của broker |
-| Điều tiết producer | `producerFlowControl` | Cho phép broker gây backpressure khi gặp điều kiện thiếu tài nguyên |
-| Paging/dispatch | `maxPageSize` và các policy liên quan | Điều chỉnh số message được đưa vào vùng xử lý/dispatch theo cơ chế tương ứng |
-| Đọc trước | `queuePrefetch`, `topicPrefetch` hoặc cấu hình client | Ảnh hưởng số message consumer có thể được cấp trước; phải xem precedence của client |
-| Message quá hạn/lỗi | `expireMessagesPeriod`, `deadLetterStrategy` | Kiểm soát quét expiration hoặc chọn DLQ theo policy |
-| Subscription/chậm tiêu thụ | Các pending-message/slow-consumer policies | Hỗ trợ quản lý backlog và subscriber chậm, với semantics riêng cho queue/topic |
+| Memory usage | `memoryLimit` | Caps the destination's memory usage within the broker's overall usage budget |
+| Producer throttling | `producerFlowControl` | Allows the broker to apply backpressure under resource-shortage conditions |
+| Paging/dispatch | `maxPageSize` and related policies | Adjusts how many messages are brought into processing/dispatch per mechanism |
+| Prefetch | `queuePrefetch`, `topicPrefetch`, or client config | Affects how many messages a consumer can be pre-dispatched; check client precedence |
+| Expired/failed messages | `expireMessagesPeriod`, `deadLetterStrategy` | Controls expiration scanning or DLQ selection per policy |
+| Subscriptions/slow consumers | Pending-message/slow-consumer policies | Helps manage backlogs and slow subscribers, with distinct queue/topic semantics |
 
-Các thuộc tính được hỗ trợ và giá trị mặc định có thể khác nhau theo **phiên bản ActiveMQ Classic**. Bài này dùng `memoryLimit` và `producerFlowControl` để giải thích cơ chế **khớp tên**; việc tuning thực tế cần xem chính xác bản Classic đang chạy.
+Supported attributes and default values may differ across **ActiveMQ Classic versions**. This lesson uses `memoryLimit` and `producerFlowControl` to explain **name matching**; actual tuning must reference the exact Classic version running.
 
-### 2.1. Cơ chế nhìn từ broker
+### 2.1. Mechanism seen from the broker
 
 ~~~mermaid
 flowchart TD
-    A["Producer/consumer dùng JMS Destination"] --> B["Broker xác định loại và physical name"]
-    B --> C{"Queue hay topic?"}
-    C -->|Queue| D["Xét các policyEntry queue=..."]
-    C -->|Topic| E["Xét các policyEntry topic=..."]
-    D --> F["Khớp tên theo exact / wildcard"]
+    A["Producer/consumer uses JMS Destination"] --> B["Broker identifies type and physical name"]
+    B --> C{"Queue or topic?"}
+    C -->|Queue| D["Evaluate policyEntry queue=... rules"]
+    C -->|Topic| E["Evaluate policyEntry topic=... rules"]
+    D --> F["Match name by exact / wildcard"]
     E --> F
-    F --> G{"Có policy phù hợp?"}
-    G -->|Có| H["Chọn policy phù hợp cụ thể nhất"]
-    G -->|Không| I["Dùng hành vi mặc định của broker"]
-    H --> J["Destination vận hành theo policy đã chọn"]
+    F --> G{"Matching policy found?"}
+    G -->|Yes| H["Select most specific matching policy"]
+    G -->|No| I["Use broker default behavior"]
+    H --> J["Destination operates under selected policy"]
     I --> J
 ~~~
 
-Đây là sơ đồ tư duy cho **cấu hình destination**. Nó không mô tả đường đi từng message: sau khi destination được thiết lập, broker xử lý send, enqueue, dispatch, acknowledgment và persistence theo cơ chế riêng.
+This is a mental model for **destination configuration**. It does not describe per-message routing: once a destination is configured, the broker handles send, enqueue, dispatch, acknowledgment, and persistence via separate mechanisms.
 
-## 3. Cấu trúc cấu hình `destinationPolicy`
+## 3. `destinationPolicy` configuration structure
 
-Trong phân phối ActiveMQ Classic dùng Spring/XBean XML, các phần tử dưới đây thường nằm **bên trong phần tử `broker`** của `conf/activemq.xml`:
+In an ActiveMQ Classic distribution using Spring/XBean XML, the elements below usually sit **inside the `broker` element** of `conf/activemq.xml`:
 
 ~~~xml
 <destinationPolicy>
   <policyMap>
     <policyEntries>
-      <!-- Chính sách cho mọi queue -->
+      <!-- Policy for all queues -->
       <policyEntry queue=">"
                    producerFlowControl="true"
                    memoryLimit="32mb"/>
 
-      <!-- Chính sách cho nhóm queue ORDERS có tên phân cấp -->
+      <!-- Policy for hierarchical ORDERS queue group -->
       <policyEntry queue="ORDERS.>"
                    producerFlowControl="true"
                    memoryLimit="64mb"/>
 
-      <!-- Chính sách riêng cho queue ORDERS.HIGH -->
+      <!-- Dedicated policy for ORDERS.HIGH queue -->
       <policyEntry queue="ORDERS.HIGH"
                    producerFlowControl="true"
                    memoryLimit="16mb"/>
 
-      <!-- Chính sách cho các topic sự kiện -->
+      <!-- Policy for event topics -->
       <policyEntry topic="EVENTS.>"
                    producerFlowControl="true"
                    memoryLimit="8mb"/>
@@ -107,37 +107,37 @@ Trong phân phối ActiveMQ Classic dùng Spring/XBean XML, các phần tử dư
 </destinationPolicy>
 ~~~
 
-Đây là **đoạn cấu hình**, không phải toàn bộ tệp `activemq.xml` có thể tự chạy. Nó giả định broker đã có bộ khung XML/XBean hợp lệ, transport connector, persistence và tài nguyên hệ thống phù hợp. `memoryLimit` dùng cú pháp dung lượng được Classic hỗ trợ như `32mb`.
+This is a **configuration snippet**, not a complete runnable `activemq.xml` file. It assumes the broker already has a valid XML/XBean skeleton, transport connectors, persistence, and appropriate system resources. `memoryLimit` uses Classic-supported size syntax such as `32mb`.
 
-Tách riêng vai trò của từng lớp:
+Separating the role of each layer:
 
-- `destinationPolicy`: gắn bộ policy của broker với các destination.
-- `policyMap`: cấu trúc chọn chính sách theo destination.
-- `policyEntries`: tập các quy tắc có điều kiện khớp tên.
-- `policyEntry`: **một cấu hình hoàn chỉnh** cho một kiểu và mẫu tên destination.
+- `destinationPolicy`: attaches the broker's policy set to destinations.
+- `policyMap`: lookup structure selecting a policy for a destination.
+- `policyEntries`: collection of rules with name-matching patterns.
+- `policyEntry`: **one complete configuration** for a destination type and name pattern.
 
-Từ đoạn XML trên, `ORDERS.HIGH` và `ORDERS.NORMAL` đều là queue trong cùng một nhóm tiền tố, nhưng không nhất thiết được áp dụng cùng `memoryLimit`.
+From the XML snippet above, `ORDERS.HIGH` and `ORDERS.NORMAL` are both queues under the same prefix group, yet they do not necessarily receive the same `memoryLimit`.
 
-### 3.1. Một policy không phải là một destination
+### 3.1. A policy is not a destination
 
-Đoạn này:
+This snippet:
 
 ~~~xml
 <policyEntry queue="ORDERS.>" memoryLimit="64mb"/>
 ~~~
 
-có nghĩa: “với **queue** có tên khớp mẫu `ORDERS.>`, dùng cấu hình này nếu nó là entry được chọn”. Nó **không có nghĩa**:
+means: “for a **queue** whose name matches the pattern `ORDERS.>`, use this configuration if it is the selected entry”. It **does not mean**:
 
-- Tạo một queue tên `ORDERS.>` rồi chứa mọi message của `ORDERS.NORMAL`.
-- Chuyển message `ORDERS.NORMAL` tới `ORDERS.HIGH`.
-- Tạo topic hay subscription cho mọi hậu tố.
-- Tạo trước tất cả queue tương lai có tên khớp mẫu.
+- Create a queue named `ORDERS.>` and store all `ORDERS.NORMAL` messages in it.
+- Route `ORDERS.NORMAL` messages to `ORDERS.HIGH`.
+- Create topics or subscriptions for every suffix.
+- Pre-create all future queues matching the pattern.
 
-Các tên wildcard trong policy là **mẫu khớp**, còn queue/topic mà JMS client sử dụng vẫn là destination thật với tên cụ thể.
+Wildcard names in policies are **matching patterns**, whereas the queues/topics used by JMS clients remain real destinations with concrete names.
 
-## 4. Ngữ pháp tên và wildcard của ActiveMQ Classic
+## 4. ActiveMQ Classic naming grammar and wildcards
 
-ActiveMQ Classic dùng dấu chấm `.` để chia tên destination thành các thành phần (segment). Ví dụ:
+ActiveMQ Classic uses dots `.` to split a destination name into segments. For example:
 
 ~~~text
 ORDERS.RETRY.PAYMENT
@@ -146,39 +146,39 @@ ORDERS  |  RETRY  |  PAYMENT
 segment1   segment2   segment3
 ~~~
 
-Các mẫu thường dùng:
+Common patterns:
 
-| Mẫu | Ý nghĩa | Ví dụ khớp | Ví dụ không khớp |
+| Pattern | Meaning | Matching examples | Non-matching examples |
 |---|---|---|---|
-| `queue="ORDERS.HIGH"` | Khớp tên cụ thể | Queue `ORDERS.HIGH` | `ORDERS.NORMAL` |
-| `queue=">"` | Wildcard rộng cho mọi tên queue | `AUDIT.LOG`, `ORDERS.HIGH` | Topic cùng tên |
-| `queue="ORDERS.>"` | Các queue có phần tên tiếp sau tiền tố `ORDERS.` | `ORDERS.NORMAL`, `ORDERS.RETRY.PAYMENT` | `AUDIT.LOG` |
-| `queue="ORDERS.*"` | Một segment ngay sau `ORDERS` | `ORDERS.NORMAL`, `ORDERS.HIGH` | `ORDERS.RETRY.PAYMENT` |
-| `queue="PAYMENTS.*.RETRY"` | Đúng một segment tại vị trí `*` | `PAYMENTS.EU.RETRY` | `PAYMENTS.EU.SEPA.RETRY` |
-| `queue="Consumer.*.VirtualTopic.>"` | Một segment nhóm consumer, sau đó là hậu tố sự kiện | `Consumer.Billing.VirtualTopic.OrderCreated` | `Consumer.Billing.Team.VirtualTopic.OrderCreated` |
-| `topic="EVENTS.>"` | Các topic có tiền tố phân cấp `EVENTS.` | `EVENTS.ORDER.CREATED` | Queue `EVENTS.ORDER.CREATED` |
+| `queue="ORDERS.HIGH"` | Exact name match | Queue `ORDERS.HIGH` | `ORDERS.NORMAL` |
+| `queue=">"` | Broad wildcard for all queue names | `AUDIT.LOG`, `ORDERS.HIGH` | Topic of the same name |
+| `queue="ORDERS.>"` | Queues having name parts following the `ORDERS.` prefix | `ORDERS.NORMAL`, `ORDERS.RETRY.PAYMENT` | `AUDIT.LOG` |
+| `queue="ORDERS.*"` | One segment immediately after `ORDERS` | `ORDERS.NORMAL`, `ORDERS.HIGH` | `ORDERS.RETRY.PAYMENT` |
+| `queue="PAYMENTS.*.RETRY"` | Exactly one segment at the `*` position | `PAYMENTS.EU.RETRY` | `PAYMENTS.EU.SEPA.RETRY` |
+| `queue="Consumer.*.VirtualTopic.>"` | One consumer-group segment, followed by the event suffix | `Consumer.Billing.VirtualTopic.OrderCreated` | `Consumer.Billing.Team.VirtualTopic.OrderCreated` |
+| `topic="EVENTS.>"` | Topics with hierarchical prefix `EVENTS.` | `EVENTS.ORDER.CREATED` | Queue `EVENTS.ORDER.CREATED` |
 
-Quy tắc quan trọng:
+Key rules:
 
-1. **`*` khớp đúng một segment** (giới hạn bởi dấu chấm). Nó không tự nuốt nhiều cấp phân cấp.
-2. **`>` khớp phần tên nhiều cấp phía sau**, thường dùng cuối mẫu. `queue=">"` là mẫu bao phủ toàn bộ queue.
-3. **`queue=` và `topic=` là hai miền khớp khác nhau**. Không có bước tự đổi topic thành queue trong policy.
-4. **Tên có phân biệt chữ hoa/chữ thường**. `ORDERS.HIGH` khác `orders.high`.
-5. **Dấu chấm có ý nghĩa cấu trúc** khi dùng wildcard. `ORDERS.*` không tương đương một phép tìm chuỗi kiểu “bắt đầu bằng ORDERS”.
-6. Đối với **tên đúng bằng tiền tố mà không có segment phía sau** (ví dụ queue chỉ tên `ORDERS`), nên khai báo/kiểm thử riêng thay vì suy diễn từ `ORDERS.>`; cách đọc rõ ràng nhất trong ví dụ là dùng tên có hậu tố như `ORDERS.NORMAL`.
+1. **`*` matches exactly one segment** (delimited by dots). It does not swallow multiple hierarchy levels.
+2. **`>` matches multi-level trailing name parts**, typically used at the end of a pattern. `queue=">"` is the catch-all queue pattern.
+3. **`queue=` and `topic=` are two separate matching domains**. There is no automatic conversion between topics and queues in policies.
+4. **Names are case-sensitive**. `ORDERS.HIGH` differs from `orders.high`.
+5. **Dots have structural meaning** with wildcards. `ORDERS.*` is not equivalent to a string search like “starts with ORDERS”.
+6. For a **name equal to just the prefix with no trailing segment** (for example a queue simply named `ORDERS`), declare/test it explicitly rather than assuming from `ORDERS.>`; the clearest convention in examples is using suffixed names such as `ORDERS.NORMAL`.
 
-**Không sử dụng wildcard ở tên thật của queue chỉ để “kế thừa cấu hình”.** App gửi tới `ORDERS.NORMAL`, không gửi tới “queue wildcard” `ORDERS.>`. Ở phía consumer, Classic cũng có tính năng wildcard subscriptions, nhưng đó là một **tình huống sử dụng khác** với wildcard trong `policyEntry`.
+**Do not use wildcards in actual queue names just to “inherit configuration”.** Apps send to `ORDERS.NORMAL`, not to a “wildcard queue” `ORDERS.>`. On the consumer side, Classic also supports wildcard subscriptions, which is a **different use case** from wildcards in `policyEntry`.
 
-### 4.1. Ví dụ đọc mẫu bằng cách tách segment
+### 4.1. Example of reading patterns by splitting segments
 
-Xét hai mẫu:
+Consider two patterns:
 
 ~~~text
 queue="PAYMENTS.*.RETRY"
 queue="PAYMENTS.>"
 ~~~
 
-Các queue:
+And the queues:
 
 ~~~text
 PAYMENTS.EU.RETRY
@@ -186,13 +186,13 @@ PAYMENTS.ASIA.RETRY
 PAYMENTS.EU.SEPA.RETRY
 ~~~
 
-Mẫu thứ nhất chỉ khớp hai tên đầu (đúng ba segment); mẫu thứ hai khớp cả ba vì phần sau `PAYMENTS.` có độ sâu khác nhau.
+The first pattern matches only the first two names (exactly three segments); the second pattern matches all three because the part after `PAYMENTS.` varies in depth.
 
-Từ đó có một quy tắc đặt tên hữu ích: **quy ước segment chính là một phần của thiết kế policy**. Nếu nhóm phát triển tự do đặt tên `PAYMENTS_EU_RETRY`, `payments.eu.retry` và `PAYMENTS.EU.RETRY`, chúng sẽ không được khớp như nhau.
+This yields a useful naming rule: **segment conventions are part of policy design**. If developers freely name queues `PAYMENTS_EU_RETRY`, `payments.eu.retry`, and `PAYMENTS.EU.RETRY`, they will not match identically.
 
-## 5. Khi nhiều `policyEntry` cùng khớp: độ cụ thể quyết định
+## 5. When multiple `policyEntry` rules match: specificity wins
 
-Một destination có thể khớp nhiều mẫu trong `policyMap`. Với đoạn cấu hình ở mục 3, queue `ORDERS.HIGH` khớp cả:
+A destination can match multiple patterns in `policyMap`. With the configuration in section 3, queue `ORDERS.HIGH` matches all of:
 
 ~~~text
 queue=">"
@@ -200,11 +200,11 @@ queue="ORDERS.>"
 queue="ORDERS.HIGH"
 ~~~
 
-Đây là các mẫu có mức cụ thể phân biệt rõ: entry tên **chính xác** là lựa chọn cụ thể nhất; mẫu tiền tố `ORDERS.>` cụ thể hơn mẫu toàn cục `>`.
+These patterns have clear levels of specificity: an **exact** name entry is the most specific choice; the prefix pattern `ORDERS.>` is more specific than the global wildcard `>`.
 
-Bảng xác định kết quả của **cấu hình đã khai báo ở mục 3**:
+Lookup table for the **configuration declared in section 3**:
 
-| Destination thật | Các entry phù hợp | Policy được chọn | `memoryLimit` |
+| Actual destination | Matching entries | Selected policy | `memoryLimit` |
 |---|---|---|---|
 | Queue `ORDERS.HIGH` | `>`, `ORDERS.>`, `ORDERS.HIGH` | `queue="ORDERS.HIGH"` | `16mb` |
 | Queue `ORDERS.NORMAL` | `>`, `ORDERS.>` | `queue="ORDERS.>"` | `64mb` |
@@ -212,33 +212,33 @@ Bảng xác định kết quả của **cấu hình đã khai báo ở mục 3**
 | Queue `AUDIT.LOG` | `>` | `queue=">"` | `32mb` |
 | Queue `EVENTS.ORDER.CREATED` | `>` | `queue=">"` | `32mb` |
 | Topic `EVENTS.ORDER.CREATED` | `topic="EVENTS.>"` | `topic="EVENTS.>"` | `8mb` |
-| Topic `ORDERS.NORMAL` | Không có topic entry khớp | Mặc định của broker | Không lấy `64mb` từ queue policy |
+| Topic `ORDERS.NORMAL` | No matching topic entry | Broker default | Does not take `64mb` from queue policy |
 | Queue `orders.high` | `>` | `queue=">"` | `32mb` |
 
-**Lưu ý về thứ tự XML:** không nên coi “entry nào viết sau cùng thì thắng”. Cách lập luận đúng là kiểm tra kiểu destination và mức độ cụ thể của mẫu. Đối với các mẫu chồng chéo nhưng **không có quan hệ bao hàm rõ ràng**, chẳng hạn hai wildcard ràng buộc các segment khác nhau, đừng dựa vào cảm giác hay thứ tự trong `policyEntries`: hãy loại bỏ sự mơ hồ khi thiết kế, hoặc kiểm thử trên chính phiên bản Classic đang dùng.
+**Note on XML ordering:** do not assume “whichever entry is written last wins”. The right way to reason is to check destination type and pattern specificity. For overlapping patterns that **do not have a clear subset relationship**, such as two wildcards constraining different segments, never rely on intuition or order in `policyEntries`: eliminate ambiguity by design, or test on the exact Classic version in use.
 
-### 5.1. Trường hợp khó: hai wildcard chéo nhau
+### 5.1. Tricky case: two crossing wildcards
 
-Giả sử có:
+Suppose you have:
 
 ~~~xml
 <policyEntry queue="ORDERS.*.RETRY" memoryLimit="32mb"/>
 <policyEntry queue="ORDERS.EU.>"    memoryLimit="48mb"/>
 ~~~
 
-Queue `ORDERS.EU.RETRY` khớp **cả hai**. Hai policy mô tả hai chiều phân loại khác nhau: một bên nhắm tới trạng thái RETRY, bên kia nhắm tới vùng EU. Đây là kiểu cấu hình khó đọc, dễ tạo kết quả ngoài dự đoán khi chỉnh sửa policy hoặc đổi phiên bản.
+Queue `ORDERS.EU.RETRY` matches **both**. The two policies describe two different classification dimensions: one targets RETRY state, the other targets the EU region. This kind of configuration is hard to read and prone to unexpected results when editing policies or upgrading versions.
 
-Cách làm rõ ý định là thêm một entry khớp chính xác:
+To clarify intent, add an exact-match entry:
 
 ~~~xml
 <policyEntry queue="ORDERS.EU.RETRY" memoryLimit="24mb"/>
 ~~~
 
-hoặc đổi quy ước tên / tách chính sách để các nhóm không còn đè nhau. Khi sửa ví dụ này trong cấu hình thực tế, phải giữ các entry đang dùng khác và kiểm thử trạng thái effective policy. **Chỉ dựa vào việc XML hợp lệ là chưa đủ.**
+or revise naming conventions / split policies so groups no longer overlap. When modifying this in a real configuration, keep existing active entries intact and test the effective policy state. **Relying solely on valid XML is not enough.**
 
-### 5.2. Không có cơ chế cộng dồn toàn bộ thuộc tính từ ba entry
+### 5.2. No cumulative merging of all attributes across three entries
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <policyEntry queue=">" producerFlowControl="true"
@@ -247,9 +247,9 @@ Giả sử:
 <policyEntry queue="ORDERS.>" memoryLimit="64mb"/>
 ~~~
 
-Với queue `ORDERS.NORMAL`, policy cụ thể cho `ORDERS.>` được chọn. **Không mặc định hiểu** cấu hình hiệu lực là `memoryLimit="64mb"` từ entry thứ hai và `producerFlowControl="true"` kế thừa từ entry thứ nhất. `PolicyEntry` cụ thể là một cấu hình riêng, và những thuộc tính không chỉ định sẽ theo cách khởi tạo/mặc định của loại entry đó trong phiên bản hiện tại.
+For queue `ORDERS.NORMAL`, the more specific policy for `ORDERS.>` is chosen. **Do not automatically assume** the effective configuration is `memoryLimit="64mb"` from the second entry plus `producerFlowControl="true"` inherited from the first. A specific `PolicyEntry` is a separate configuration object, and unspecified attributes follow the entry type's defaults/initialization in the current version.
 
-Nếu cần bảo đảm `producerFlowControl="true"` ở nhóm `ORDERS.>`, hãy khai báo trực tiếp tại entry này:
+If you need to guarantee `producerFlowControl="true"` for the `ORDERS.>` group, declare it directly on that entry:
 
 ~~~xml
 <policyEntry queue="ORDERS.>"
@@ -257,60 +257,60 @@ Nếu cần bảo đảm `producerFlowControl="true"` ở nhóm `ORDERS.>`, hãy
              producerFlowControl="true"/>
 ~~~
 
-Đây là khác biệt quan trọng giữa **chọn một policy** và **kế thừa theo kiểu CSS**. Đừng thiết kế policy với giả định mọi thuộc tính từ entry rộng sẽ hợp nhất vào entry hẹp.
+This is an important distinction between **selecting one policy** and **CSS-style inheritance**. Never design policies assuming every attribute from a broad entry merges into a narrower entry.
 
-## 6. Policy được chọn ảnh hưởng gì ở runtime?
+## 6. How does the selected policy affect runtime?
 
-Bài này chỉ chọn hai ví dụ thông số để theo sát cơ chế khớp tên.
+This lesson selects only two parameters to stay focused on name matching.
 
-### 6.1. `memoryLimit` là hạn mức memory usage theo destination
+### 6.1. `memoryLimit` is a per-destination memory usage limit
 
-Ví dụ `memoryLimit="16mb"` cho `ORDERS.HIGH` nhằm kiểm soát phần bộ nhớ của destination này trong hệ thống quản lý tài nguyên Classic. Nó **không phải**:
+Setting `memoryLimit="16mb"` for `ORDERS.HIGH` controls this destination's share of memory inside Classic's resource management system. It is **not**:
 
-- Giới hạn kích thước tối đa của **một** message là 16 MB.
-- Giới hạn dung lượng file KahaDB trên đĩa đúng 16 MB.
-- Cam kết rằng tổng RAM của broker bằng tổng `memoryLimit` tất cả queues.
-- Cam kết message sẽ bị xóa khi backlog vượt 16 MB.
+- A maximum size limit of 16 MB for **one** message.
+- A 16 MB limit on KahaDB file size on disk.
+- A guarantee that total broker RAM equals the sum of `memoryLimit` across all queues.
+- A guarantee that messages will be deleted when the backlog exceeds 16 MB.
 
-Classic còn có các giới hạn tổng theo `systemUsage`, cursor/persistence, store usage và các chính sách flow control. Khi destination bắt đầu thiếu tài nguyên, hành vi cụ thể phụ thuộc cả **loại message, persistence, memory/store usage và chính sách producer**.
+Classic also enforces global limits via `systemUsage`, cursors/persistence, store usage, and flow control policies. When a destination begins running low on resources, exact behavior depends on **message type, persistence, memory/store usage, and producer policy**.
 
-### 6.2. `producerFlowControl` liên quan backpressure
+### 6.2. `producerFlowControl` relates to backpressure
 
-Khi áp lực tài nguyên tăng, cấu hình `producerFlowControl="true"` cho phép cơ chế flow control của Classic tác động tới producer trong các tình huống thích hợp. Producer có thể chờ hoặc nhận tín hiệu lỗi/timeout tùy đường truyền, loại message và lựa chọn của client/broker.
+When resource pressure rises, `producerFlowControl="true"` lets Classic's flow control mechanism throttle producers in appropriate scenarios. A producer may block or receive an error/timeout signal depending on transport, message type, and client/broker options.
 
-**Không** kiểm thử bằng cách gửi đúng một message nhỏ rồi kết luận `producerFlowControl` không hoạt động. Cần tải đủ lớn, consumer chậm hoặc tạm ngắt, store và memory usage được quan sát đồng thời.
+**Do not** test by sending a single small message and concluding `producerFlowControl` does not work. You need sufficient load, a slow or paused consumer, and simultaneous observation of store and memory usage.
 
-**Không** tắt flow control chỉ để producer “không bị chặn” mà chưa thiết kế giới hạn disk, backlog và đường phục hồi. Việc producer tiếp tục gửi nhanh hơn consumer trong thời gian dài sẽ làm tăng tồn đọng ở một nơi khác.
+**Do not** disable flow control just so producers “do not block” without designing disk limits, backlog limits, and a recovery path. Allowing producers to send faster than consumers over long periods pushes the backlog somewhere else.
 
-### 6.3. Cùng tên queue nhưng thuộc nhóm nào?
+### 6.3. Same queue name, which group does it belong to?
 
-Giả sử Java code tạo:
+Suppose Java code creates:
 
 ~~~java
 Queue target = session.createQueue("ORDERS.HIGH");
 producer.send(target, message);
 ~~~
 
-Broker chọn chính sách của queue `ORDERS.HIGH`, dựa trên **loại Queue** và **physical name**. Thuộc tính `JMSPriority`, `JMSCorrelationID` hoặc message selector của consumer không khiến broker chọn sang `queue="ORDERS.NORMAL"`. Những thông tin đó liên quan gửi/nhận message, không phải điều kiện `policyEntry` theo tên.
+The broker selects the policy for queue `ORDERS.HIGH`, based on **Queue type** and **physical name**. `JMSPriority`, `JMSCorrelationID`, or a consumer's message selector do not make the broker switch to `queue="ORDERS.NORMAL"`. Those fields govern message delivery/consumption, not name-based `policyEntry` matching.
 
-Tương tự, hai producer khác nhau cùng gửi vào `ORDERS.HIGH` sử dụng policy của destination đó; policy không chọn riêng theo user ID của từng producer. Quyền gửi/nhận phải cấu hình qua **security/authorization**, là một cơ chế khác.
+Likewise, two different producers sending to `ORDERS.HIGH` share that destination's policy; policies are not selected per producer user ID. Send/receive permissions must be configured via **security/authorization**, which is a separate mechanism.
 
-## 7. Trường hợp Classic hay gặp: Virtual Topic và tên queue nhóm nhận
+## 7. Common Classic case: Virtual Topics and consumer-group queue names
 
-**Virtual Topics** là một tính năng quen thuộc của ActiveMQ Classic: producer gửi tới topic logic, trong khi các nhóm consumer có thể đọc từ các queue theo quy ước. Ví dụ:
+**Virtual Topics** are a well-known ActiveMQ Classic feature: producers send to a logical topic, while consumer groups read from queues by naming convention. For example:
 
 ~~~text
-Producer gửi topic:
+Producer sends to topic:
   VirtualTopic.OrderCreated
 
-Billing đọc queue:
+Billing reads queue:
   Consumer.Billing.VirtualTopic.OrderCreated
 
-Email đọc queue:
+Email reads queue:
   Consumer.Email.VirtualTopic.OrderCreated
 ~~~
 
-Nếu mục tiêu là áp dụng memory policy cho **queue nhóm nhận** của Virtual Topic, phải khớp **queue name**:
+If the goal is to apply a memory policy to Virtual Topic **consumer-group queues**, you must match the **queue name**:
 
 ~~~xml
 <policyEntry queue="Consumer.*.VirtualTopic.>"
@@ -318,16 +318,16 @@ Nếu mục tiêu là áp dụng memory policy cho **queue nhóm nhận** của 
              producerFlowControl="true"/>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Consumer` là segment cố định đầu tiên.
-- `*` là tên một nhóm như `Billing` hoặc `Email`.
-- `VirtualTopic` là segment cố định tiếp theo.
-- `>` bao phủ phần đuôi tên sự kiện.
+- `Consumer` is the fixed first segment.
+- `*` is a single group name such as `Billing` or `Email`.
+- `VirtualTopic` is the next fixed segment.
+- `>` covers the trailing event name.
 
-Policy này có thể khớp queue `Consumer.Billing.VirtualTopic.OrderCreated` và `Consumer.Email.VirtualTopic.OrderCreated`. Nó không áp dụng trực tiếp cho topic producer `VirtualTopic.OrderCreated`, vì đó là **Topic**, còn entry khai báo `queue`.
+This policy matches queues `Consumer.Billing.VirtualTopic.OrderCreated` and `Consumer.Email.VirtualTopic.OrderCreated`. It does not apply directly to the producer topic `VirtualTopic.OrderCreated`, because that is a **Topic** whereas the entry specifies `queue`.
 
-Nếu cần policy dành cho **topic producer**, có thể viết entry khác:
+If you also need a policy for the **producer topic**, write a separate entry:
 
 ~~~xml
 <policyEntry topic="VirtualTopic.>"
@@ -335,24 +335,24 @@ Nếu cần policy dành cho **topic producer**, có thể viết entry khác:
              producerFlowControl="true"/>
 ~~~
 
-**Một lỗi rất phổ biến:** chỉ cấu hình `topic="VirtualTopic.>"` rồi kỳ vọng các queue `Consumer.Billing.VirtualTopic.*` cũng bị giới hạn cùng thông số. Đó là hai loại destination khác nhau. Hệ thống có thể xuất hiện backlog chủ yếu tại queue nhóm nhận, vì vậy cần kiểm soát các queue này một cách tường minh.
+**A very common mistake:** configuring only `topic="VirtualTopic.>"` and expecting `Consumer.Billing.VirtualTopic.*` queues to be capped by the same parameters. Those are two different destination types. Backlogs often accumulate primarily in consumer-group queues, so those queues must be governed explicitly.
 
-Cũng cần phân biệt **policy name matching** và **quy tắc Virtual Topic routing**. Entry `Consumer.*.VirtualTopic.>` chỉ chọn cấu hình cho queue nào đã được tạo/được broker quản lý; nó không tự cài đặt cơ chế Virtual Topic hay tự sinh nhóm consumer.
+Also distinguish **policy name matching** from **Virtual Topic routing rules**. Entry `Consumer.*.VirtualTopic.>` only selects configuration for queues already created/managed by the broker; it does not enable Virtual Topics or auto-create consumer groups.
 
-## 8. Thay đổi policy ảnh hưởng tới DLQ, subscription và prefetch thế nào?
+## 8. How policy changes affect DLQs, subscriptions, and prefetch
 
-Các chức năng này có thể được điều khiển qua `policyEntry`, nhưng **điểm cần nhớ ở bài này vẫn là cách khớp tên**.
+These features can be controlled via `policyEntry`, but **the focus in this lesson remains name matching**.
 
-### 8.1. DLQ là một destination có tên riêng
+### 8.1. A DLQ is a separate destination with its own name
 
-Giả sử queue `ORDERS.HIGH` có chính sách dead-letter chuyển message không xử lý được sang `DLQ.ORDERS.HIGH`. Khi message đã nằm trong DLQ, đó là **một queue khác**.
+Suppose queue `ORDERS.HIGH` has a dead-letter policy moving unprocessable messages to `DLQ.ORDERS.HIGH`. Once a message is in the DLQ, that is **a different queue**.
 
-- `queue="ORDERS.>"` khớp `ORDERS.HIGH`.
-- `queue="ORDERS.>"` **không khớp** `DLQ.ORDERS.HIGH`.
-- `queue="DLQ.>"` mới là một mẫu có thể khớp queue DLQ này.
-- `queue=">"` vẫn có thể là policy dự phòng áp dụng cho DLQ nếu không có entry cụ thể hơn.
+- `queue="ORDERS.>"` matches `ORDERS.HIGH`.
+- `queue="ORDERS.>"` **does not match** `DLQ.ORDERS.HIGH`.
+- `queue="DLQ.>"` is a pattern that can match this DLQ.
+- `queue=">"` can still act as the fallback policy for the DLQ if no more specific entry matches.
 
-Ví dụ một entry dành cho **source queue**, dùng chiến lược DLQ riêng của Classic:
+Example of an entry for **source queues**, using Classic's per-queue DLQ strategy:
 
 ~~~xml
 <policyEntry queue="ORDERS.>"
@@ -366,34 +366,34 @@ Ví dụ một entry dành cho **source queue**, dùng chiến lược DLQ riên
 </policyEntry>
 ~~~
 
-Đây là ví dụ **thay thế** entry `queue="ORDERS.>"` ở mục 3, không thêm song song hai entry có cùng mẫu. Nếu trong cấu hình vẫn tồn tại entry cụ thể hơn `queue="ORDERS.HIGH"`, hãy kiểm tra/khai báo dead-letter strategy tại entry cụ thể đó theo yêu cầu nghiệp vụ: **không giả định phần tử `deadLetterStrategy` từ `ORDERS.>` sẽ tự cộng dồn**.
+This example **replaces** the `queue="ORDERS.>"` entry from section 3 rather than adding two parallel entries with the same pattern. If a more specific entry `queue="ORDERS.HIGH"` also exists in the configuration, inspect/declare `deadLetterStrategy` on that specific entry according to business needs: **do not assume the `<deadLetterStrategy>` element from `ORDERS.>` will automatically carry over**.
 
-Cơ chế retry/redelivery của Classic còn có thể phụ thuộc client ActiveMQ và các tùy chọn khác; riêng việc đặt DLQ strategy không đồng nghĩa đã chỉ định đầy đủ số lần retry.
+Classic's retry/redelivery behavior also depends on the ActiveMQ client and other options; setting a DLQ strategy alone does not specify the full retry count.
 
-### 8.2. Durable topic subscriber và chính sách topic
+### 8.2. Durable topic subscribers and topic policies
 
-Một topic có nhiều durable subscribers vẫn là **topic destination** khi xét `topic="EVENTS.>"`. Nhưng cấu hình pending-message cursor, sự tồn đọng của từng subscription và hành vi durable subscription có đặc thù riêng; không suy từ queue `EVENTS.ORDER.CREATED` cùng tên.
+A topic with multiple durable subscribers is still a **topic destination** when evaluating `topic="EVENTS.>"`. However, pending-message cursors, per-subscription backlogs, and durable subscription behavior have their own characteristics; do not infer them from a queue named `EVENTS.ORDER.CREATED`.
 
-Nếu muốn quản lý backlog độc lập bằng queue nhóm nhận, Classic Virtual Topics là một thiết kế cần cân nhắc, nhưng không phải thay thế tự động của durable subscriptions. Trong cả hai cách, **đối tượng được policy áp dụng** phải được xác định rõ là topic hay queue.
+If you want to manage backlogs independently using consumer-group queues, Classic Virtual Topics are a design worth considering, though not an automatic drop-in replacement for durable subscriptions. In either design, **the target of the policy** must be clearly identified as a topic or a queue.
 
-### 8.3. Client destination options khác broker destination policy
+### 8.3. Client destination options differ from broker destination policies
 
-ActiveMQ Classic Java client có hỗ trợ một số **destination options** qua tên destination, ví dụ:
+The ActiveMQ Classic Java client supports certain **destination options** embedded in the destination name, for example:
 
 ~~~java
 Queue queue = session.createQueue(
         "ORDERS.HIGH?consumer.prefetchSize=20");
 ~~~
 
-Trong client Classic hỗ trợ cú pháp này, phần `consumer.prefetchSize=20` là tùy chọn phía consumer/destination client, **không phải** khai báo một entry mới trong `policyMap`. Tùy chọn như vậy có thể tương tác với prefetch do broker policy/default định nghĩa; cần kiểm tra thứ tự ưu tiên và client library đang dùng.
+In Classic clients supporting this syntax, `?consumer.prefetchSize=20` is a client-side consumer/destination option, **not** a new entry declaration in `policyMap`. Such options can interact with prefetch defined by broker policies/defaults; check precedence and the exact client library used.
 
-Không đưa dấu `?consumer.prefetchSize=20` vào `policyEntry queue="..."` để tìm cách khớp queue: policy phải nhắm tới physical name `ORDERS.HIGH`.
+Do not put `?consumer.prefetchSize=20` into `policyEntry queue="..."` to try to match the queue: the policy must target the physical name `ORDERS.HIGH`.
 
-## 9. Ví dụ Java JMS kiểm chứng tên queue và topic
+## 9. Java JMS example to verify queue and topic names
 
-Chương trình dưới đây dùng **ActiveMQ Classic 5.x với client truyền thống `org.apache.activemq:activemq-client` và API `javax.jms`**. Đây là ví dụ gửi message để **tạo/sử dụng destination có tên cụ thể**, sau đó đối chiếu broker console/JMX với bảng ở mục 5. Với bản Classic hoặc client chuyển sang namespace `jakarta.jms`, phải chọn lại dependency/import tương ứng; không trộn hai namespace.
+The program below uses **ActiveMQ Classic 5.x with the traditional `org.apache.activemq:activemq-client` and the `javax.jms` API**. It sends messages to **create/use destinations with concrete names**, so you can cross-check the broker console/JMX against the table in section 5. For Classic versions or clients using the `jakarta.jms` namespace, choose matching dependencies/imports; do not mix the two namespaces.
 
-**Chuẩn bị:** một broker Classic đang chạy tại `tcp://localhost:61616`; cấu hình policy ở mục 3 đã được nạp; user `app` có quyền gửi tới queue/topic thử nghiệm. Mật khẩu trong code chỉ là giá trị lab, không dùng trong production.
+**Setup:** a Classic broker running at `tcp://localhost:61616`; the policy configuration from section 3 loaded; user `app` has permission to send to the test queues/topics. Passwords in code are lab values only, never for production.
 
 ~~~java
 import javax.jms.Connection;
@@ -423,8 +423,8 @@ public final class ClassicDestinationPolicyProbe {
         Connection connection =
                 factory.createConnection("app", "lab-secret");
         try {
-            // Producer có thể gửi mà không cần connection.start():
-            // start() dùng để bắt đầu delivery cho consumer.
+            // Producer can send without connection.start():
+            // start() starts delivery to consumers.
             Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
             try {
@@ -459,7 +459,7 @@ public final class ClassicDestinationPolicyProbe {
 }
 ~~~
 
-Ví dụ cách chạy **sau khi build bằng dependency Classic/JMS tương thích**:
+Example invocations **after building with compatible Classic/JMS dependencies**:
 
 ~~~text
 java ClassicDestinationPolicyProbe queue ORDERS.NORMAL
@@ -469,111 +469,111 @@ java ClassicDestinationPolicyProbe topic EVENTS.ORDER.CREATED
 java ClassicDestinationPolicyProbe topic ORDERS.NORMAL
 ~~~
 
-Tùy hệ thống build, lệnh chạy thực tế cần classpath chứa ứng dụng và JMS/ActiveMQ client. Chuỗi lệnh trên trình bày **đối số**, không thay thế cấu hình Maven/Gradle hoặc classpath.
+Depending on your build system, the actual command requires a classpath containing the application and JMS/ActiveMQ client. The command lines above illustrate **arguments**, not a replacement for Maven/Gradle or classpath configuration.
 
-Quan sát các điểm sau:
+Observe the following points:
 
-1. Hai destination `Queue ORDERS.NORMAL` và `Topic ORDERS.NORMAL` là hai đối tượng khác loại.
-2. `ORDERS.HIGH` phải được xem dưới nhóm Queue; entry exact có mức cụ thể cao nhất trong cấu hình mục 3.
-3. `AUDIT.LOG` không bắt đầu bằng `ORDERS.` nên chỉ nhận entry queue rộng `>`.
-4. Topic `EVENTS.ORDER.CREATED` được khớp bởi `topic="EVENTS.>"`.
-5. Topic `ORDERS.NORMAL` **không** lấy `memoryLimit="64mb"` từ `queue="ORDERS.>"`.
+1. `Queue ORDERS.NORMAL` and `Topic ORDERS.NORMAL` are two destinations of different types.
+2. `ORDERS.HIGH` must be checked under Queues; the exact entry has the highest specificity in section 3's configuration.
+3. `AUDIT.LOG` does not start with `ORDERS.`, so it only receives the broad queue entry `>`.
+4. Topic `EVENTS.ORDER.CREATED` is matched by `topic="EVENTS.>"`.
+5. Topic `ORDERS.NORMAL` **does not** take `memoryLimit="64mb"` from `queue="ORDERS.>"`.
 
-**Hạn chế quan trọng:** ba message nhỏ gửi thành công **không trực tiếp chứng minh** limit hay flow control đang được áp dụng; chúng chỉ tạo/tác động các destination có tên dự kiến. Cần quan sát cấu hình runtime qua JMX/Web Console hoặc tạo tải có kiểm soát mới xác minh chính sách thực sự.
+**Important limitation:** sending three small messages successfully **does not directly prove** that limits or flow control are enforced; it only creates/touches destinations with the expected names. You must inspect runtime configuration via JMX/Web Console or generate controlled load to verify the active policy.
 
-### 9.1. Khi cần kiểm chứng cả consumer
+### 9.1. When you also need to verify the consumer
 
-Một consumer JMS queue có thể được viết ngắn như sau; đoạn code giả định đã có `Connection connection` và `Session session` hợp lệ:
+A JMS queue consumer can be written concisely as follows; the snippet assumes a valid `Connection connection` and `Session session` already exist:
 
 ~~~java
-// Khởi tạo consumer trên queue cụ thể; không dùng tên wildcard policy.
+// Create consumer on a concrete queue; do not use a wildcard policy name.
 javax.jms.Queue queue = session.createQueue("ORDERS.HIGH");
 javax.jms.MessageConsumer consumer = session.createConsumer(queue);
 try {
     connection.start();
     javax.jms.Message received = consumer.receive(5_000L);
     if (received != null) {
-        process(received);      // Logic nghiệp vụ phải hỗ trợ idempotency.
-        received.acknowledge(); // Dùng khi session là CLIENT_ACKNOWLEDGE.
+        process(received);      // Business logic must support idempotency.
+        received.acknowledge(); // Used when session is CLIENT_ACKNOWLEDGE.
     }
 } finally {
     consumer.close();
 }
 ~~~
 
-Đoạn này **chỉ là minh họa**, không đặt vào cùng session `AUTO_ACKNOWLEDGE` của producer nếu muốn kiểm soát ACK thủ công. Với `CLIENT_ACKNOWLEDGE`, `acknowledge()` có phạm vi session theo JMS, không nhất thiết chỉ ACK duy nhất message đó. Trong ví dụ kiểm chứng policy, **consumer không thay đổi entry đã chọn theo tên queue**.
+This snippet is **illustrative only**; do not place it in the producer's `AUTO_ACKNOWLEDGE` session if you want manual ACK control. With `CLIENT_ACKNOWLEDGE`, `acknowledge()` is session-scoped per JMS, not necessarily acknowledging only that single message. In policy verification tests, **the consumer does not change which entry is selected by queue name**.
 
-## 10. Quy trình xác minh policy có thực sự được áp dụng
+## 10. Procedure to verify a policy is actually applied
 
-Chỉ nhìn XML chưa đủ, nhất là khi broker chạy với cấu hình tùy biến hoặc nhiều instance. Có thể kiểm tra theo quy trình sau.
+Reading XML alone is not enough, especially when brokers run custom configurations or multiple instances. You can verify using the following procedure.
 
-### Bước 1 — Xác định broker và tệp cấu hình
+### Step 1 — Identify the broker and configuration file
 
-Ghi lại phiên bản Classic, thư mục cấu hình/broker instance, broker name, port và cách khởi động. Xác nhận tiến trình đang chạy thật sự sử dụng `activemq.xml` chứa `destinationPolicy` đã sửa.
+Record the Classic version, config/broker instance directory, broker name, port, and startup method. Confirm the running process actually uses the `activemq.xml` containing the modified `destinationPolicy`.
 
-Đừng chỉnh một bản `activemq.xml` trong package hoặc thư mục development rồi mặc định production instance sử dụng bản đó.
+Do not edit an `activemq.xml` inside a package or development folder and assume the production instance uses that copy.
 
-### Bước 2 — Rà soát toàn bộ entry đang có
+### Step 2 — Review all existing entries
 
-Lập bảng `(queue/topic, pattern, thuộc tính)`; đánh dấu entry rộng `>`, entry tiền tố, entry exact và các wildcard giao nhau. Đừng chỉ xem entry mới thêm mà bỏ qua entry cụ thể hơn vốn có.
+Tabulate `(queue/topic, pattern, attributes)`; mark broad `>` entries, prefix entries, exact entries, and crossing wildcards. Do not inspect only the newly added entry while overlooking an existing more specific entry.
 
-Nếu hai entry có **cùng pattern và cùng loại** nhưng cấu hình khác nhau, đó là tín hiệu cần hợp nhất/sửa: việc dựa vào vị trí trong XML để “override” không phải quy ước quản trị an toàn.
+If two entries share the **same pattern and same type** with different configurations, that is a signal to merge/fix them: relying on XML position to “override” is not a safe administrative practice.
 
-### Bước 3 — Khớp tên bằng tay
+### Step 3 — Match the name manually
 
-Với một destination thử nghiệm:
+For a test destination:
 
-1. Ghi chính xác **loại** Queue hay Topic.
-2. Ghi chính xác **physical name**, kể cả chữ hoa và dấu chấm.
-3. Lọc các `policyEntry` cùng loại.
-4. Tách tên và mẫu theo dấu chấm, kiểm tra exact, `*` và `>`.
-5. Với các mẫu phân cấp rõ ràng, chọn entry cụ thể nhất; với wildcard chéo nhau, xem lại thiết kế và kiểm chứng runtime.
-6. Ghi bảng thông số dự kiến của **entry được chọn**, không trộn thuộc tính từ các entry khác.
+1. Record the exact **type** (Queue or Topic).
+2. Record the exact **physical name**, including uppercase letters and dots.
+3. Filter `policyEntry` rules of the same type.
+4. Split name and pattern by dots, checking exact, `*`, and `>`.
+5. For clearly nested patterns, pick the most specific entry; for crossing wildcards, revisit the design and verify at runtime.
+6. Write down the expected parameters from **the selected entry only**, without mixing attributes from other entries.
 
-### Bước 4 — Nạp lại cấu hình theo cơ chế phiên bản đang dùng
+### Step 4 — Reload configuration per your version's mechanism
 
-Trong vận hành thông thường, thay `activemq.xml` có thể cần **khởi động lại broker** theo quy trình có kiểm soát; đừng mặc định mọi thay đổi `policyMap` tự áp dụng nóng cho destination đã tồn tại. Nếu nền tảng có cơ chế reload riêng, phải chứng minh loại cấu hình nào được reload và destination nào được tái áp dụng policy.
+In normal operations, changing `activemq.xml` may require **restarting the broker** under a controlled procedure; do not assume every `policyMap` change hot-reloads onto existing destinations. If your platform has a reload mechanism, prove which configuration types reload and which destinations receive updated policies.
 
-Với hệ thống đang có message PERSISTENT, restart/failover cần kế hoạch tránh gián đoạn dịch vụ và kiểm tra backlog sau khi broker trở lại.
+For systems holding `PERSISTENT` messages, restarts/failovers need a plan to avoid service disruption and verify backlogs after the broker comes back.
 
-### Bước 5 — Đối chiếu runtime bằng JMX hoặc console
+### Step 5 — Cross-check runtime via JMX or console
 
-Dùng Web Console/JMX của chính broker để kiểm tra:
+Use the broker's own Web Console/JMX to verify:
 
-- Queue/topic có đúng tên và loại.
-- Thuộc tính runtime tương ứng (nếu phiên bản/MBean cung cấp), chẳng hạn memory limit, memory usage, producer flow control hoặc các dấu hiệu policy.
-- Độ sâu queue, số consumer và số message in-flight khi thử gửi.
-- Broker log có cảnh báo về cấu hình, store/memory hoặc producer flow control không.
+- Queue/topic has the exact name and type.
+- Corresponding runtime attributes (if exposed by the version/MBean), such as memory limit, memory usage, producer flow control, or policy indicators.
+- Queue depth, consumer count, and in-flight message count during test sends.
+- Whether broker logs show warnings about configuration, store/memory, or producer flow control.
 
-**Không có mặt một thuộc tính trên Web Console không chứng minh policy không áp dụng**: bộ UI/MBean có thể không hiển thị mọi giá trị. Khi cần, dùng MBean hoặc thí nghiệm tải để kiểm chứng.
+**The absence of an attribute in the Web Console does not prove a policy is inactive**: the UI/MBean might not display every field. When needed, inspect MBeans directly or run load experiments.
 
-### Bước 6 — Kiểm thử giới hạn theo tải và theo tên
+### Step 6 — Test limits by load and by name
 
-Để phân biệt `ORDERS.HIGH` (16 MB) với `ORDERS.NORMAL` (64 MB), dùng payload có kích thước thực tế, tạm làm chậm consumer, ghi lại enqueue rate, broker memory/store usage, producer latency/timeout và recovery khi consumer trở lại. Dừng thử trước khi đầy disk hoặc gây lỗi dịch vụ khác.
+To distinguish `ORDERS.HIGH` (16 MB) from `ORDERS.NORMAL` (64 MB), use realistic payload sizes, temporarily slow down consumers, and record enqueue rate, broker memory/store usage, producer latency/timeouts, and recovery once consumers resume. Stop the test before filling disk or impacting other services.
 
-Cần tách yếu tố **per-destination limit** khỏi **system-wide limit**. Nếu giới hạn tổng của broker thấp hơn hoặc tình trạng disk đã đầy, hai queue có thể cùng bị điều tiết bởi tài nguyên chung, khiến thí nghiệm không phân biệt được chính sách theo tên.
+Separate **per-destination limits** from **system-wide limits**. If the broker's global limit is lower or disk is already full, both queues may be throttled together by shared resources, preventing the experiment from distinguishing name-based policies.
 
-## 11. Các sai lầm hay gặp và cách sửa
+## 11. Common mistakes and fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Dùng `queue="ORDERS.*"` cho cả `ORDERS.RETRY.PAYMENT` | `*` chỉ là một segment | Dùng `ORDERS.>` nếu muốn nhiều cấp |
-| Dùng `topic="EVENTS.>"` rồi mong queue `EVENTS.ORDER.CREATED` nhận policy | Queue/topic là hai loại destination khác nhau | Tạo `policyEntry queue=...` riêng nếu cần |
-| Ghi `queue="orders.>"` nhưng app dùng `ORDERS.NORMAL` | Tên phân biệt hoa/thường | Chuẩn hóa naming convention |
-| Dùng entry cụ thể chỉ ghi `memoryLimit` và nghĩ các thuộc tính từ `queue=">"` tự được kế thừa | `PolicyEntry` được chọn theo entry, không phải merge thuộc tính | Khai báo tường minh các thông số quan trọng ở entry cụ thể |
-| Coi `memoryLimit="16mb"` là kích cỡ tối đa của một message | Memory usage và message size khác nhau | Theo dõi memory/store và message size riêng |
-| Coi `producerFlowControl` là routing | Flow control là điều tiết tài nguyên | Phân biệt chính sách tài nguyên với destination của producer |
-| Gửi tới `ORDERS.>` với ý định tạo “queue nhóm” | Wildcard trong policy là mẫu khớp, không phải queue tổng hợp | Gửi tới queue thật như `ORDERS.HIGH` |
-| Áp `topic="VirtualTopic.>"` để kiểm soát queue `Consumer.Billing.VirtualTopic.*` | Queue consumer có tên khác và loại khác | Dùng queue pattern `Consumer.*.VirtualTopic.>` |
-| Nghĩ XML entry viết sau cùng chắc chắn thắng | Matching dựa theo loại và mức cụ thể | Tránh overlap mơ hồ, kiểm thử effective policy |
-| Thử gửi ba message rồi kết luận flow control đúng | Chưa đủ áp lực để kích hoạt limit | Đo tải và metric broker có kiểm soát |
-| Đổi XML mà không kiểm tra broker instance đang chạy | Có thể sửa sai tệp hoặc policy chưa được nạp | Xác định runtime configuration và kiểm tra sau reload/restart |
+| Using `queue="ORDERS.*"` expecting to match `ORDERS.RETRY.PAYMENT` | `*` is a single segment only | Use `ORDERS.>` for multiple levels |
+| Using `topic="EVENTS.>"` expecting queue `EVENTS.ORDER.CREATED` to inherit the policy | Queues and topics are different destination types | Add a separate `policyEntry queue=...` if needed |
+| Writing `queue="orders.>"` while the app uses `ORDERS.NORMAL` | Names are case-sensitive | Standardize naming conventions |
+| Putting only `memoryLimit` in a specific entry and assuming attributes from `queue=">"` inherit automatically | A `PolicyEntry` is selected per entry, not merged attribute-by-attribute | Explicitly declare key parameters in the specific entry |
+| Treating `memoryLimit="16mb"` as the max size of a single message | Memory usage and message size are different | Track memory/store usage and message size separately |
+| Treating `producerFlowControl` as routing | Flow control is resource throttling | Separate resource policies from producer target destinations |
+| Sending to `ORDERS.>` intending to target a “group queue” | Wildcards in policies are matching patterns, not aggregate queues | Send to real queues like `ORDERS.HIGH` |
+| Applying `topic="VirtualTopic.>"` to control `Consumer.Billing.VirtualTopic.*` queues | Consumer queues have different names and a different type | Use queue pattern `Consumer.*.VirtualTopic.>` |
+| Assuming the last XML entry always wins | Matching is based on type and specificity | Avoid ambiguous overlaps; verify effective policy |
+| Sending three messages and concluding flow control works | Not enough pressure to trigger limits | Measure controlled load and broker metrics |
+| Editing XML without checking the running broker instance | May edit the wrong file or policy not loaded | Verify runtime configuration and check after reload/restart |
 
-## 12. Bài thực hành có đáp án giải thích
+## 12. Hands-on exercises with explained solutions
 
-### Thực hành 1 — Dự đoán entry được chọn
+### Practice 1 — Predict the selected entry
 
-Giả định broker có các entry:
+Assume the broker has these entries:
 
 ~~~xml
 <policyEntry queue=">" memoryLimit="24mb"/>
@@ -582,7 +582,7 @@ Giả định broker có các entry:
 <policyEntry topic="PAYMENTS.>" memoryLimit="6mb"/>
 ~~~
 
-Hãy xác định policy cho:
+Determine the policy for:
 
 1. Queue `PAYMENTS.US.NEW`.
 2. Queue `PAYMENTS.EU.RETRY`.
@@ -590,40 +590,40 @@ Hãy xác định policy cho:
 4. Topic `PAYMENTS.EU.RETRY`.
 5. Topic `AUDIT.LOG`.
 
-**Đáp án:**
+**Answers:**
 
-| Destination | Entry được chọn | Giải thích |
+| Destination | Selected entry | Explanation |
 |---|---|---|
-| Queue `PAYMENTS.US.NEW` | `queue="PAYMENTS.>"`, 48 MB | Khớp tiền tố và entry rộng, chọn tiền tố |
-| Queue `PAYMENTS.EU.RETRY` | `queue="PAYMENTS.EU.RETRY"`, 12 MB | Tên exact cụ thể nhất |
-| Queue `AUDIT.LOG` | `queue=">"`, 24 MB | Không thuộc nhóm `PAYMENTS` |
-| Topic `PAYMENTS.EU.RETRY` | `topic="PAYMENTS.>"`, 6 MB | Topic không lấy chính sách queue exact |
-| Topic `AUDIT.LOG` | Không có entry topic phù hợp | Sử dụng cấu hình mặc định của broker |
+| Queue `PAYMENTS.US.NEW` | `queue="PAYMENTS.>"`, 48 MB | Matches prefix and catch-all; prefix is more specific |
+| Queue `PAYMENTS.EU.RETRY` | `queue="PAYMENTS.EU.RETRY"`, 12 MB | Exact name is most specific |
+| Queue `AUDIT.LOG` | `queue=">"`, 24 MB | Not in the `PAYMENTS` group |
+| Topic `PAYMENTS.EU.RETRY` | `topic="PAYMENTS.>"`, 6 MB | Topic does not use exact queue policy |
+| Topic `AUDIT.LOG` | No matching topic entry | Uses broker default configuration |
 
-### Thực hành 2 — Phát hiện sai lầm wildcard
+### Practice 2 — Spot the wildcard mistake
 
-Cho mẫu:
+Given pattern:
 
 ~~~xml
 <policyEntry queue="NOTIFY.*" memoryLimit="8mb"/>
 ~~~
 
-Người phát triển cho rằng nó khớp cả `NOTIFY.EMAIL` lẫn `NOTIFY.EMAIL.RETRY`.
+A developer expects it to match both `NOTIFY.EMAIL` and `NOTIFY.EMAIL.RETRY`.
 
-**Phân tích:** `NOTIFY.EMAIL` có hai segment, phù hợp với một `*`; `NOTIFY.EMAIL.RETRY` có ba segment, nên không khớp mẫu đó. Nếu muốn xử lý nhóm tên dài hơn, cân nhắc `NOTIFY.>` hoặc thêm entry cụ thể.
+**Analysis:** `NOTIFY.EMAIL` has two segments, matching one `*`; `NOTIFY.EMAIL.RETRY` has three segments, so it does not match that pattern. To cover deeper name hierarchies, consider `NOTIFY.>` or add a dedicated entry.
 
-### Thực hành 3 — Sửa cấu hình Virtual Topic
+### Practice 3 — Fix a Virtual Topic configuration
 
-Một broker dùng queue `Consumer.Billing.VirtualTopic.OrderCreated`. Admin cấu hình:
+A broker uses queue `Consumer.Billing.VirtualTopic.OrderCreated`. An admin configures:
 
 ~~~xml
 <policyEntry topic="Consumer.*.VirtualTopic.>"
              memoryLimit="16mb"/>
 ~~~
 
-**Lỗi:** entry khai báo `topic` nhưng destination thật là **queue**.
+**Error:** the entry declares `topic` whereas the actual destination is a **queue**.
 
-**Sửa:**
+**Fix:**
 
 ~~~xml
 <policyEntry queue="Consumer.*.VirtualTopic.>"
@@ -631,11 +631,11 @@ Một broker dùng queue `Consumer.Billing.VirtualTopic.OrderCreated`. Admin c�
              producerFlowControl="true"/>
 ~~~
 
-Sau khi sửa, cần kiểm tra broker đã nạp cấu hình và queue thực tế khớp theo phiên bản hiện tại.
+After fixing, verify the broker loaded the configuration and that the real queue matches under the running version.
 
-### Thực hành 4 — Không được suy cơ chế kế thừa
+### Practice 4 — Do not assume inheritance
 
-Có:
+Given:
 
 ~~~xml
 <policyEntry queue=">" memoryLimit="32mb"
@@ -643,26 +643,26 @@ Có:
 <policyEntry queue="INVOICE.>" memoryLimit="64mb"/>
 ~~~
 
-**Câu hỏi:** Có chắc `INVOICE.NEW` dùng `producerFlowControl=true` chỉ vì entry `queue=">"` có cấu hình này không?
+**Question:** Is it guaranteed that `INVOICE.NEW` uses `producerFlowControl=true` solely because `queue=">"` sets it?
 
-**Đáp án:** **Không.** Entry cụ thể `INVOICE.>` là nơi khai báo cần xem; các thuộc tính không chỉ định được xác định bởi mặc định/cách khởi tạo của entry, không tự merge từ entry rộng. Muốn bảo đảm thì khai báo `producerFlowControl="true"` trực tiếp ở `INVOICE.>`.
+**Answer:** **No.** The specific entry `INVOICE.>` is the declaration to inspect; unspecified attributes are determined by the entry's defaults/initialization, not automatically merged from broader entries. To guarantee it, declare `producerFlowControl="true"` directly on `INVOICE.>`.
 
-## 13. Checklist trước khi đưa policy theo tên vào production
+## 13. Pre-production checklist for name-based policies
 
-- Đã xác định **physical name** của từng queue/topic từ mã producer/consumer?
-- Naming convention dùng segment nhất quán, phân biệt hoa/thường và được review?
-- Mọi policy pattern đều dùng đúng `queue` hoặc `topic`?
-- Đã kiểm tra `*` (một segment) và `>` (phần hậu tố nhiều cấp), đặc biệt với queue có nhiều dấu chấm?
-- Đã có quy tắc exact cho destination đặc biệt, và tránh các wildcard chéo nhau gây mơ hồ?
-- Các thuộc tính quan trọng được khai báo đầy đủ trong **entry thực sự được chọn**, không dựa vào “kế thừa” ngầm?
-- Đã phân biệt `memoryLimit` với giới hạn tổng broker, store/disk và giới hạn kích cỡ message?
-- Nếu dùng Virtual Topics, đã thiết kế policy cho **queue nhóm nhận** và **topic producer** theo nhu cầu thực?
-- Đã kiểm tra broker instance nạp đúng `activemq.xml`, có kế hoạch reload/restart, và đối chiếu bằng JMX/console?
-- Đã thử tên chính xác, wildcard và một trường hợp **không khớp**, cả queue lẫn topic?
-- Đã thử tải có kiểm soát và theo dõi backpressure, backlog, latency, disk, memory?
+- Have you confirmed the **physical name** of every queue/topic from producer/consumer code?
+- Does the naming convention use consistent segments, case sensitivity, and undergo review?
+- Does every policy pattern specify the right `queue` or `topic`?
+- Have you checked `*` (single segment) and `>` (multi-level suffix), especially for queues with multiple dots?
+- Are exact rules defined for special destinations, avoiding ambiguous crossing wildcards?
+- Are critical attributes declared completely inside **the entry actually selected**, without relying on implicit “inheritance”?
+- Have you distinguished `memoryLimit` from broker-wide limits, store/disk limits, and max message size?
+- If using Virtual Topics, have you designed policies for both **consumer-group queues** and **producer topics** as needed?
+- Have you verified the broker instance loads the right `activemq.xml`, planned reload/restart, and cross-checked via JMX/console?
+- Have you tested exact names, wildcards, and a **non-matching** case for both queues and topics?
+- Have you run controlled load tests monitoring backpressure, backlog, latency, disk, and memory?
 
-## 14. Kết luận kỹ thuật
+## 14. Technical conclusion
 
-Trong ActiveMQ Classic, `destinationPolicy` cung cấp **cấu hình theo loại và tên destination**. `policyMap` chọn `policyEntry` theo quy tắc tên, trong đó `*` đại diện **một segment**, còn `>` đại diện phần hậu tố có nhiều cấp. Với các mẫu lồng nhau rõ ràng, entry có tên cụ thể nhất là entry cần xem trước; kiểu **Queue** và **Topic** được đối chiếu riêng.
+In ActiveMQ Classic, `destinationPolicy` provides **configuration by destination type and name**. `policyMap` selects a `policyEntry` by naming rules, where `*` represents **one segment** and `>` represents a multi-level suffix. For clearly nested patterns, the most specific entry is the one to inspect first; **Queue** and **Topic** types are matched separately.
 
-Ba nguyên tắc giúp tránh lỗi cấu hình là: **(1)** định nghĩa naming convention trước khi viết wildcard, **(2)** coi mỗi `policyEntry` là một cấu hình riêng thay vì chồng/merge thuộc tính từ entry rộng, và **(3)** kiểm chứng kết quả với chính broker đang chạy. Làm đúng ba việc này giúp giới hạn tài nguyên và điều tiết producer đúng nhóm queue/topic, mà không nhầm cơ chế cấu hình destination với việc định tuyến message hoặc quản lý subscription.
+Three principles help avoid configuration mistakes: **(1)** define naming conventions before writing wildcards, **(2)** treat each `policyEntry` as an independent configuration rather than merging attributes from broader entries, and **(3)** verify the outcome against the actual running broker. Doing these three things right lets you enforce resource limits and producer throttling on the right queue/topic groups without confusing destination configuration with message routing or subscription management.

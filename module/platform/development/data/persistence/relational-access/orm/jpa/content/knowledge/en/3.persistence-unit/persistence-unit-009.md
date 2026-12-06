@@ -1,17 +1,17 @@
-# Phân biệt thuộc tính cấu hình chuẩn và thuộc tính riêng của provider trong Persistence Unit
+# Distinguishing Standard Configuration Properties and Provider-Specific Properties in a Persistence Unit
 
-Khi cấu hình JPA, ta thường thấy các tên như `jakarta.persistence.jdbc.url`, `jakarta.persistence.schema-generation.database.action`, `hibernate.jdbc.batch_size` hay `eclipselink.logging.level` nằm cạnh nhau trong `persistence.xml`. Chúng đều có thể được truyền tới bộ triển khai JPA, nhưng **không thuộc cùng một tiêu chuẩn**.
+When configuring JPA, we often see names like `jakarta.persistence.jdbc.url`, `jakarta.persistence.schema-generation.database.action`, `hibernate.jdbc.batch_size`, or `eclipselink.logging.level` sitting side by side in `persistence.xml`. All of them can be passed to the JPA implementation, yet they **do not belong to the same standard**.
 
-- **Thuộc tính cấu hình chuẩn** được Jakarta Persistence/JPA đặc tả: có tên, kiểu giá trị và ý nghĩa được chuẩn hóa trong phạm vi đặc tả. Mục tiêu là viết cấu hình có khả năng chuyển đổi giữa các provider phù hợp.
-- **Thuộc tính riêng của provider** do một bộ triển khai cụ thể định nghĩa, chẳng hạn Hibernate hoặc EclipseLink. Chúng điều khiển những khả năng, tối ưu và hành vi đặc thù; provider khác không có nghĩa vụ hiểu chúng.
+- **Standard configuration properties** are specified by Jakarta Persistence/JPA: their names, value types, and meanings are standardized within the specification. The goal is writing configuration that is portable across compliant providers.
+- **Provider-specific properties** are defined by a particular implementation, such as Hibernate or EclipseLink. They control specialized capabilities, optimizations, and behaviors; other providers are not obligated to understand them.
 
-Phân biệt hai loại này là kỹ năng quan trọng khi thiết kế **Persistence Unit**, đọc `persistence.xml`, di chuyển từ Hibernate sang EclipseLink, nâng cấp Jakarta Persistence, hoặc tìm nguyên nhân tại sao một thiết lập không phát huy tác dụng.
+Distinguishing between these two categories is an essential skill when designing a **Persistence Unit**, reading `persistence.xml`, migrating from Hibernate to EclipseLink, upgrading Jakarta Persistence, or diagnosing why a setting has no effect.
 
-## 1. Persistence Unit và các tầng cấu hình
+## 1. Persistence Unit and Configuration Layers
 
-### Persistence Unit là gì?
+### What Is a Persistence Unit?
 
-*Persistence Unit* (PU) là một đơn vị cấu hình JPA có tên, xác định tập entity, tài nguyên dữ liệu, kiểu quản lý giao dịch và các thiết lập dành cho quá trình persistence. Trong Java SE, một PU thường được khai báo trong:
+A *Persistence Unit* (PU) is a named JPA configuration unit specifying the set of entities, data resources, transaction management type, and persistence settings. In Java SE, a PU is normally declared in:
 
 ~~~text
 src/main/resources/
@@ -19,7 +19,7 @@ src/main/resources/
     └── persistence.xml
 ~~~
 
-Ví dụ một ứng dụng khai báo PU tên `shopPU`, sau đó bootstrap:
+For example, an application declares a PU named `shopPU`, then bootstraps it:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -29,13 +29,13 @@ EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("shopPU");
 ~~~
 
-`EntityManagerFactory` được tạo theo cấu hình của PU. Từ đó ứng dụng tạo/lấy `EntityManager` để quản lý entity. PU không phải một entity, và cũng không phải một JDBC connection.
+`EntityManagerFactory` is created according to the PU configuration. From it, the application creates/obtains `EntityManager` instances to manage entities. A PU is neither an entity nor a JDBC connection.
 
-### Ba tầng thường xuất hiện trong cùng dự án
+### Three Layers Often Appearing in the Same Project
 
 ~~~text
-Cấu hình ứng dụng / framework
-   ví dụ spring.datasource.*, spring.jpa.*
+Application / framework configuration
+   e.g., spring.datasource.*, spring.jpa.*
                     |
                     v
 Jakarta Persistence / JPA
@@ -47,51 +47,51 @@ JPA provider
    EclipseLink: eclipselink.*
                     |
                     v
-Driver JDBC, connection pool, cơ sở dữ liệu
+JDBC driver, connection pool, database
 ~~~
 
-Tầng phía trên có thể chuyển đổi cấu hình thành thuộc tính hoặc đối tượng mà tầng dưới hiểu được. Vì thế không nên phân loại một khóa chỉ bằng việc nó nằm trong file nào. **Tên thuộc tính và bên định nghĩa ý nghĩa của nó** mới là tiêu chí phân biệt.
+Upper layers can translate settings into properties or objects that lower layers understand. Therefore, do not classify a key purely by which file it sits in. **The property name and who defines its meaning** are the distinguishing criteria.
 
-Ví dụ `spring.jpa.properties.hibernate.jdbc.batch_size` là khóa cấu hình của Spring Boot; phần `hibernate.jdbc.batch_size` mới là thuộc tính được chuyển cho Hibernate. Nó không trở thành thuộc tính chuẩn JPA chỉ vì được viết trong cấu hình ứng dụng Spring Boot.
+For example, `spring.jpa.properties.hibernate.jdbc.batch_size` is a Spring Boot configuration key; the `hibernate.jdbc.batch_size` portion is the property forwarded to Hibernate. It does not become a standard JPA property simply because it is written in Spring Boot application configuration.
 
-## 2. Thuộc tính cấu hình chuẩn: hợp đồng chung của Jakarta Persistence
+## 2. Standard Configuration Properties: The Shared Jakarta Persistence Contract
 
-Một thuộc tính thuộc nhóm chuẩn khi đặc tả Jakarta Persistence quy định nó và provider phù hợp được kỳ vọng xử lý theo các quy tắc của đặc tả. Với Jakarta Persistence 3.x, nhiều thuộc tính chuẩn dùng tiền tố `jakarta.persistence.`.
+A property belongs to the standard set when the Jakarta Persistence specification defines it and compliant providers are expected to process it per specification rules. In Jakarta Persistence 3.x, many standard properties use the `jakarta.persistence.` prefix.
 
-Các nhóm tiêu biểu:
+Representative groups:
 
-| Nhóm | Tên chuẩn | Vai trò |
+| Group | Standard Name | Role |
 |---|---|---|
-| Kết nối JDBC | `jakarta.persistence.jdbc.driver` | Tên lớp JDBC driver khi kết nối bằng thông tin JDBC |
-| Kết nối JDBC | `jakarta.persistence.jdbc.url` | JDBC URL |
-| Kết nối JDBC | `jakarta.persistence.jdbc.user` | Tên người dùng cơ sở dữ liệu |
-| Kết nối JDBC | `jakarta.persistence.jdbc.password` | Mật khẩu cơ sở dữ liệu |
-| Tạo schema | `jakarta.persistence.schema-generation.database.action` | Chọn hành động tạo/xóa schema trong cơ sở dữ liệu |
-| Tạo script DDL | `jakarta.persistence.schema-generation.scripts.action` | Chọn hành động sinh script DDL |
-| Nguồn schema | `jakarta.persistence.schema-generation.create-source` | Chọn nguồn dùng khi tạo schema, chẳng hạn metadata hoặc script |
-| Nguồn schema | `jakarta.persistence.schema-generation.drop-source` | Chọn nguồn dùng khi xóa schema |
-| Validation | `jakarta.persistence.validation.mode` | Điều khiển chế độ Bean Validation khi tích hợp validation |
-| Timeout (hint) | `jakarta.persistence.query.timeout` | Gợi ý timeout thực thi truy vấn, thường tính bằng mili giây |
-| Timeout (hint) | `jakarta.persistence.lock.timeout` | Gợi ý thời gian chờ khóa, tính bằng mili giây |
+| JDBC connection | `jakarta.persistence.jdbc.driver` | JDBC driver class name when connecting with JDBC details |
+| JDBC connection | `jakarta.persistence.jdbc.url` | JDBC URL |
+| JDBC connection | `jakarta.persistence.jdbc.user` | Database username |
+| JDBC connection | `jakarta.persistence.jdbc.password` | Database password |
+| Schema generation | `jakarta.persistence.schema-generation.database.action` | Selects schema creation/drop action in the database |
+| DDL script generation | `jakarta.persistence.schema-generation.scripts.action` | Selects DDL script generation action |
+| Schema source | `jakarta.persistence.schema-generation.create-source` | Selects source used when creating schema, e.g., metadata or scripts |
+| Schema source | `jakarta.persistence.schema-generation.drop-source` | Selects source used when dropping schema |
+| Validation | `jakarta.persistence.validation.mode` | Controls Bean Validation mode during validation integration |
+| Timeout (hint) | `jakarta.persistence.query.timeout` | Query execution timeout hint, usually in milliseconds |
+| Timeout (hint) | `jakarta.persistence.lock.timeout` | Lock wait timeout hint, in milliseconds |
 
-**Lưu ý về phạm vi:** Hai khóa `jakarta.persistence.query.timeout` và `jakarta.persistence.lock.timeout` cũng được dùng làm *query hints* trong khi chạy chương trình. Tính chuẩn của tên hint không bảo đảm mọi database/driver hỗ trợ và thực thi timeout giống hệt nhau. Tùy đặc tả và provider, hint không được hỗ trợ có thể bị bỏ qua.
+**Note on scope:** `jakarta.persistence.query.timeout` and `jakarta.persistence.lock.timeout` are also used as *query hints* at runtime. Standardization of a hint name does not guarantee every database/driver supports and enforces timeouts identically. Depending on specification and provider, unsupported hints may be ignored.
 
-Có những cơ chế chuẩn khác được khai báo bằng **phần tử XML**, không nhất thiết là một thuộc tính có tên `jakarta.persistence.*`. Ví dụ:
+Other standard mechanisms are declared as **XML elements**, not necessarily properties named `jakarta.persistence.*`. For example:
 
-| Phần tử trong `persistence.xml` | Ý nghĩa |
+| Element in `persistence.xml` | Meaning |
 |---|---|
-| `<persistence-unit name="...">` | Đặt tên PU |
-| `<provider>` | Chọn lớp triển khai PersistenceProvider |
-| `<jta-data-source>` / `<non-jta-data-source>` | Chỉ định nguồn kết nối được quản lý phù hợp |
-| `<class>` | Đăng ký lớp entity |
-| `<mapping-file>` | Khai báo tài liệu ORM mapping XML |
-| `<shared-cache-mode>` | Chính sách shared cache chuẩn |
-| `<validation-mode>` | Chế độ Bean Validation |
-| `<properties>` / `<property>` | Nơi khai báo các cặp tên–giá trị |
+| `<persistence-unit name="...">` | Names the PU |
+| `<provider>` | Selects the `PersistenceProvider` implementation class |
+| `<jta-data-source>` / `<non-jta-data-source>` | Specifies the appropriate managed connection source |
+| `<class>` | Registers an entity class |
+| `<mapping-file>` | Declares an XML ORM mapping document |
+| `<shared-cache-mode>` | Standard shared cache policy |
+| `<validation-mode>` | Bean Validation mode |
+| `<properties>` / `<property>` | Where name–value pairs are declared |
 
-Nói cách khác, **cấu trúc `persistence.xml` cũng do đặc tả JPA quy định**, dù nội dung một số `<property>` bên trong có thể là phần mở rộng của provider.
+In other words, **the structure of `persistence.xml` itself is defined by the JPA specification**, even though some `<property>` entries inside may be provider extensions.
 
-### 2.1. Ví dụ cấu hình chuẩn trong `persistence.xml`
+### 2.1. Standard Configuration Example in `persistence.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,17 +120,17 @@ Nói cách khác, **cấu trúc `persistence.xml` cũng do đặc tả JPA quy �
 </persistence>
 ~~~
 
-Những điểm cần chú ý:
+Points to note:
 
-1. `<persistence>`, `<persistence-unit>`, `<class>`, `<shared-cache-mode>` và `<properties>` là các thành phần của định dạng chuẩn.
-2. `jakarta.persistence.jdbc.*` và `jakarta.persistence.schema-generation.database.action` là tên thuộc tính chuẩn.
-3. `org.postgresql.Driver` và chuỗi JDBC URL mô tả **driver/database cụ thể**; việc tên thuộc tính là chuẩn không có nghĩa giá trị kết nối dùng được với mọi DB.
-4. Cấu hình dùng `RESOURCE_LOCAL` để minh họa bootstrap Java SE. Trong môi trường JTA/container, cách khai báo datasource và quản lý giao dịch có thể khác.
-5. Tài khoản và mật khẩu được cố ý bỏ khỏi XML ví dụ. Trong ứng dụng thực, nên đưa thông tin nhạy cảm qua cơ chế cấu hình an toàn của môi trường triển khai.
+1. `<persistence>`, `<persistence-unit>`, `<class>`, `<shared-cache-mode>`, and `<properties>` are elements of the standard format.
+2. `jakarta.persistence.jdbc.*` and `jakarta.persistence.schema-generation.database.action` are standard property names.
+3. `org.postgresql.Driver` and the JDBC URL string describe **a specific driver/database**; having a standard property name does not mean the connection value works on every DB.
+4. The config uses `RESOURCE_LOCAL` to illustrate Java SE bootstrap. In a JTA/container environment, datasource declarations and transaction management may differ.
+5. Username and password are intentionally omitted from the example XML. In real applications, supply sensitive credentials via the deployment environment's secure configuration mechanism.
 
-`version="3.1"` ở đây là ví dụ cho Jakarta Persistence 3.1. Khi triển khai thực tế, lựa chọn phiên bản schema XML, API và provider tương thích với nhau; không nâng version của XML bằng cách đoán tên thuộc tính.
+`version="3.1"` here is an example for Jakarta Persistence 3.1. In real deployments, choose compatible XML schema, API, and provider versions; do not bump the XML version by guessing property names.
 
-### 2.2. Ví dụ cấu hình tạo schema theo chuẩn
+### 2.2. Standard Schema Generation Configuration Example
 
 ~~~xml
 <properties>
@@ -145,32 +145,32 @@ Những điểm cần chú ý:
 </properties>
 ~~~
 
-Ý định của đoạn này là **không thực hiện DDL lên database** (`database.action=none`) nhưng yêu cầu provider sinh script tạo schema. Các giá trị action chuẩn thường gặp là `none`, `create`, `drop` và `drop-and-create`; không phải tùy chọn vendor nào cũng nằm trong tập giá trị chuẩn.
+The intent here is **not executing DDL against the database** (`database.action=none`) while asking the provider to generate a schema creation script. Common standard action values are `none`, `create`, `drop`, and `drop-and-create`; not every vendor option belongs to the standard value set.
 
-Với `create-source` hoặc `drop-source`, ta còn có thể điều khiển nguồn tạo DDL từ metadata và/hoặc script theo đặc tả. Đường dẫn script, định dạng và khả năng xử lý DDL phụ thuộc ngữ cảnh triển khai, provider và database.
+With `create-source` or `drop-source`, you can also control DDL generation sources from metadata and/or scripts per the specification. Script paths, formatting, and DDL handling depend on deployment context, provider, and database.
 
-Tạo schema tự động thường chỉ phù hợp cho học tập, thử nghiệm hoặc quá trình chuẩn bị môi trường được kiểm soát. Đối với schema production, nhiều dự án dùng công cụ migration như Flyway hoặc Liquibase để quản lý phiên bản thay đổi.
+Automatic schema generation is usually suitable only for learning, testing, or controlled environment provisioning. For production schemas, many projects use migration tools like Flyway or Liquibase to version changes.
 
-## 3. Thuộc tính riêng của provider: phần mở rộng không di động mặc định
+## 3. Provider-Specific Properties: Extensions Not Portable by Default
 
-*Provider* là bộ triển khai JPA, ví dụ Hibernate ORM và EclipseLink. Bên cạnh API chuẩn, provider cung cấp các thuộc tính riêng nhằm bật các tính năng hoặc tinh chỉnh hiệu năng.
+A *provider* is a JPA implementation such as Hibernate ORM or EclipseLink. Alongside standard APIs, providers supply vendor-specific properties to enable features or tune performance.
 
-### 3.1. Ví dụ Hibernate
+### 3.1. Hibernate Examples
 
-| Thuộc tính Hibernate | Mục đích thường gặp |
+| Hibernate Property | Common Purpose |
 |---|---|
-| `hibernate.dialect` | Điều chỉnh cách tạo SQL theo dialect database; nhiều phiên bản Hibernate hiện đại có thể tự phát hiện |
-| `hibernate.show_sql` | In SQL ra đầu ra thông thường, chủ yếu phục vụ phát triển |
-| `hibernate.format_sql` | Định dạng SQL được in/log để dễ đọc |
-| `hibernate.jdbc.batch_size` | Cấu hình batch cho các thao tác JDBC đủ điều kiện |
-| `hibernate.order_inserts` | Sắp xếp các INSERT để tăng cơ hội batching |
-| `hibernate.order_updates` | Sắp xếp các UPDATE theo một thứ tự có ích cho batching |
-| `hibernate.default_batch_fetch_size` | Đặt kích thước mặc định cho một số thao tác batch fetching |
-| `hibernate.generate_statistics` | Thu thập thống kê hoạt động Hibernate |
-| `hibernate.hbm2ddl.auto` | Điều khiển các thao tác xử lý schema của Hibernate như validate, update, create |
-| `hibernate.cache.use_second_level_cache` | Điều khiển hành vi cache cấp hai theo cấu hình Hibernate |
+| `hibernate.dialect` | Tunes SQL generation to the database dialect; modern Hibernate versions can often auto-detect it |
+| `hibernate.show_sql` | Prints SQL to standard output, primarily for development |
+| `hibernate.format_sql` | Formats printed/logged SQL for readability |
+| `hibernate.jdbc.batch_size` | Configures batching for eligible JDBC operations |
+| `hibernate.order_inserts` | Orders INSERTs to increase batching opportunities |
+| `hibernate.order_updates` | Orders UPDATEs in a way beneficial for batching |
+| `hibernate.default_batch_fetch_size` | Sets default size for certain batch-fetching operations |
+| `hibernate.generate_statistics` | Collects Hibernate operational statistics |
+| `hibernate.hbm2ddl.auto` | Controls Hibernate schema actions such as `validate`, `update`, `create` |
+| `hibernate.cache.use_second_level_cache` | Controls second-level cache behavior per Hibernate configuration |
 
-Ví dụ trong cùng PU:
+Example in the same PU:
 
 ~~~xml
 <properties>
@@ -186,21 +186,21 @@ Ví dụ trong cùng PU:
 </properties>
 ~~~
 
-Dòng JDBC URL là **thuộc tính chuẩn JPA**; ba dòng `hibernate.*` là **thuộc tính riêng Hibernate**. Chúng có thể cùng nằm trong `<properties>` vì cấu trúc XML chỉ định nơi chuyển các cặp tên/giá trị cho provider. **Vị trí trong XML không biến phần mở rộng Hibernate thành chuẩn JPA.**
+The JDBC URL line is a **standard JPA property**; the three `hibernate.*` lines are **Hibernate-specific properties**. They can coexist inside `<properties>` because the XML structure simply specifies where name/value pairs are passed to the provider. **Placement inside XML does not turn Hibernate extensions into JPA standards.**
 
-Các khóa vendor có thể thay đổi hoặc khác ý nghĩa giữa các phiên bản. Ví dụ batch size là mong muốn tối ưu, không bảo đảm mọi lệnh INSERT sẽ được batch: chiến lược sinh ID, loại lệnh, driver và mapping có thể làm thay đổi kết quả thực tế.
+Vendor keys can change or carry different meanings across versions. For example, batch size is an optimization preference, not a guarantee every `INSERT` will be batched: ID generation strategy, statement type, driver, and mapping can all affect the actual outcome.
 
-### 3.2. Ví dụ EclipseLink
+### 3.2. EclipseLink Examples
 
-| Thuộc tính EclipseLink | Mục đích thường gặp |
+| EclipseLink Property | Common Purpose |
 |---|---|
-| `eclipselink.target-database` | Cấu hình nền tảng cơ sở dữ liệu được EclipseLink nhắm đến |
-| `eclipselink.logging.level` | Chọn mức ghi log trong EclipseLink |
-| `eclipselink.ddl-generation` | Cấu hình việc tạo/xóa DDL theo cơ chế EclipseLink |
-| `eclipselink.weaving` | Điều chỉnh cơ chế weaving/enhancement hỗ trợ các tính năng ORM |
-| `eclipselink.jdbc.batch-writing` | Điều chỉnh batching ghi JDBC theo cơ chế EclipseLink |
+| `eclipselink.target-database` | Configures the database platform EclipseLink targets |
+| `eclipselink.logging.level` | Sets EclipseLink's logging level |
+| `eclipselink.ddl-generation` | Configures DDL create/drop via EclipseLink's mechanism |
+| `eclipselink.weaving` | Tunes weaving/enhancement supporting ORM features |
+| `eclipselink.jdbc.batch-writing` | Tunes JDBC write batching via EclipseLink's mechanism |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -214,27 +214,27 @@ Ví dụ:
 </properties>
 ~~~
 
-Tên `eclipselink.*` không tương đương một-một với tên `hibernate.*`. Hai provider có thể cung cấp tính năng giống mục đích, nhưng giá trị, thuật toán, giới hạn và điều kiện áp dụng khác nhau. Khi đổi provider, cần chọn cấu hình tương ứng dựa vào tài liệu của phiên bản đích.
+`eclipselink.*` names do not map one-to-one to `hibernate.*` names. Two providers may offer features serving similar goals, yet values, algorithms, limits, and conditions differ. When switching providers, select matching settings based on the target version's documentation.
 
-### 3.3. Bảng so sánh khái quát
+### 3.3. General Comparison Table
 
-| Tiêu chí | Thuộc tính chuẩn JPA | Thuộc tính riêng provider |
+| Criterion | Standard JPA Properties | Provider-Specific Properties |
 |---|---|---|
-| Bên định nghĩa | Đặc tả JPA/Jakarta Persistence | Nhà phát triển Hibernate, EclipseLink, … |
-| Tiền tố thường gặp | `jakarta.persistence.*` trong Jakarta Persistence 3.x | `hibernate.*`, `eclipselink.*`, … |
-| Tính di động | Được chuẩn hóa trong phạm vi đặc tả | Cần xử lý khi chuyển provider |
-| Phạm vi tính năng | Kết nối, validation, schema generation, hints và các khả năng mà đặc tả định nghĩa | Tuning batching, log, dialect, cache, schema tools và các khả năng riêng |
-| Đảm bảo hoạt động | Theo ngữ nghĩa đặc tả, có xét điều kiện hỗ trợ được đặc tả cho phép | Theo phiên bản và tài liệu vendor |
-| Khi nâng cấp | Đối chiếu phiên bản API/đặc tả JPA | Đối chiếu thêm tài liệu nâng cấp của provider |
-| Khi đổi provider | Có khả năng giữ lại nhiều tên và giá trị chuẩn | Cần rà soát, thay thế hoặc bỏ đi |
+| Defined by | JPA/Jakarta Persistence specification | Maintainers of Hibernate, EclipseLink, etc. |
+| Common prefix | `jakarta.persistence.*` in Jakarta Persistence 3.x | `hibernate.*`, `eclipselink.*`, etc. |
+| Portability | Standardized within specification scope | Must be addressed when switching providers |
+| Feature scope | Connections, validation, schema generation, hints, and spec-defined capabilities | Batching tuning, logging, dialect, cache, schema tools, and proprietary capabilities |
+| Behavior guarantee | Per specification semantics, subject to spec-allowed support conditions | Per vendor version and documentation |
+| When upgrading | Check JPA API/specification version | Also check provider upgrade guides |
+| When switching providers | Likely able to keep many standard names and values | Must review, replace, or remove |
 
-Không nên suy ra **“chuẩn” đồng nghĩa với “có cùng mọi hiệu ứng trên mọi database”**. Chẳng hạn, cú pháp DDL, khóa và timeout còn chịu ảnh hưởng của database, driver và những khoảng linh hoạt trong đặc tả.
+Do not infer that **"standard" means "identical effects on every database"**. For instance, DDL syntax, locking, and timeouts are still influenced by the database, driver, and areas of flexibility in the specification.
 
-## 4. Phân biệt tên chuẩn, tên cũ và tên framework
+## 4. Distinguishing Standard Names, Legacy Names, and Framework Names
 
-### 4.1. `javax.persistence.*` và `jakarta.persistence.*`
+### 4.1. `javax.persistence.*` vs. `jakarta.persistence.*`
 
-Một nguồn nhầm lẫn lớn là sự chuyển đổi namespace từ Java Persistence API/JPA 2.x sang Jakarta Persistence 3.x:
+A major source of confusion is the namespace transition from Java Persistence API / JPA 2.x to Jakarta Persistence 3.x:
 
 ~~~text
 JPA 2.x (Java EE / javax)
@@ -248,13 +248,13 @@ Jakarta Persistence 3.x (Jakarta EE / jakarta)
     jakarta.persistence.query.timeout
 ~~~
 
-Tương tự, code entity và `EntityManager` ở thế hệ mới sử dụng `jakarta.persistence.Entity`, `jakarta.persistence.EntityManager`, thay cho `javax.persistence.*`.
+Similarly, entity and `EntityManager` code in the new generation uses `jakarta.persistence.Entity` and `jakarta.persistence.EntityManager` instead of `javax.persistence.*`.
 
-Điều cần làm là **đồng bộ API, thư viện provider và cấu hình theo cùng thế hệ**. Không nên trộn các namespace vì một khóa cũ có thể không còn được nhận diện, hoặc chỉ được hỗ trợ qua cơ chế tương thích riêng. Những thuộc tính `hibernate.*` hoặc `eclipselink.*` không tự đổi tiền tố thành `jakarta.persistence.*` trong quá trình nâng cấp.
+What you must do is **align APIs, provider libraries, and configuration to the same generation**. Do not mix namespaces because legacy keys may no longer be recognized, or may only work via specific compatibility mechanisms. Properties like `hibernate.*` or `eclipselink.*` do not change prefixes to `jakarta.persistence.*` during upgrades.
 
-### 4.2. Thuộc tính Spring Boot không phải thuộc tính JPA chuẩn
+### 4.2. Spring Boot Properties Are Not Standard JPA Properties
 
-Ví dụ file `application.properties` của Spring Boot:
+Example Spring Boot `application.properties`:
 
 ~~~properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/shop
@@ -266,40 +266,40 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Phân loại:
+Classification:
 
-- `spring.datasource.*`: cấu hình ứng dụng của **Spring Boot** để thiết lập `DataSource`.
-- `spring.datasource.hikari.maximum-pool-size`: cấu hình pool HikariCP thông qua Spring Boot.
-- `spring.jpa.properties.hibernate.jdbc.batch_size`: khóa **Spring Boot** có cơ chế chuyển phần `hibernate.jdbc.batch_size` sang Hibernate.
-- `spring.jpa.hibernate.ddl-auto`: tiện ích cấu hình của **Spring Boot cho Hibernate**; không phải `jakarta.persistence.schema-generation.database.action`.
+- `spring.datasource.*`: **Spring Boot** application configuration for setting up the `DataSource`.
+- `spring.datasource.hikari.maximum-pool-size`: HikariCP pool configuration through Spring Boot.
+- `spring.jpa.properties.hibernate.jdbc.batch_size`: **Spring Boot** key with a mechanism forwarding `hibernate.jdbc.batch_size` to Hibernate.
+- `spring.jpa.hibernate.ddl-auto`: **Spring Boot convenience configuration for Hibernate**; not `jakarta.persistence.schema-generation.database.action`.
 
-Do đó, phải đọc tài liệu đúng tầng. Một khóa hợp lệ trong `application.properties` chưa chắc là khóa có thể sao chép nguyên vẹn vào `persistence.xml`, và ngược lại.
+Therefore, read documentation for the right layer. A valid key in `application.properties` is not necessarily a key you can copy verbatim into `persistence.xml`, and vice versa.
 
-### 4.3. `DataSource`/connection pool là tầng riêng
+### 4.3. `DataSource`/Connection Pool Is a Separate Layer
 
-Chẳng hạn:
+For instance:
 
 ~~~xml
 <persistence-unit name="shopJtaPU" transaction-type="JTA">
     <jta-data-source>java:comp/env/jdbc/ShopDS</jta-data-source>
-    <!-- Entities, mapping và properties khác -->
+    <!-- Entities, mapping, and other properties -->
 </persistence-unit>
 ~~~
 
-`<jta-data-source>` là phần tử chuẩn trỏ đến một nguồn kết nối do môi trường cung cấp, nhưng cách cấu hình pool, timeout mượn connection và giới hạn connection thuộc container/pool/framework. Không có quy tắc “mọi tùy chọn của pool đều có bản sao `jakarta.persistence.*`”.
+`<jta-data-source>` is a standard element pointing to an environment-supplied connection source, yet configuring pool size, borrow timeouts, and connection limits belongs to the container/pool/framework. There is no rule saying "every pool option has a `jakarta.persistence.*` counterpart".
 
-Khi đã giao nguồn kết nối cho container, phải xem xét việc có cần đặt thêm `jakarta.persistence.jdbc.url`, `user` hoặc `password` hay không; tránh cấu hình hai nguồn có thể xung đột. Cơ chế ưu tiên dữ liệu kết nối phải theo môi trường triển khai và provider được sử dụng.
+Once connection management is handed over to the container, evaluate whether `jakarta.persistence.jdbc.url`, `user`, or `password` should be included at all; avoid configuring two conflicting sources. Connection precedence follows the deployment environment and provider in use.
 
-## 5. Cách provider đọc cấu hình của Persistence Unit
+## 5. How the Provider Reads Persistence Unit Configuration
 
-Một chương trình JPA có thể gửi các thuộc tính cho provider qua nhiều kênh:
+A JPA program can pass properties to the provider through multiple channels:
 
-1. `persistence.xml`: khai báo tĩnh và chọn PU bằng tên.
-2. Bản đồ thuộc tính truyền lúc tạo `EntityManagerFactory` bằng `Persistence.createEntityManagerFactory(...)` trong cách bootstrap Java SE.
-3. Cấu hình của container/framework: chuyển đổi thông tin thành PU, datasource, transaction manager hoặc thuộc tính provider.
-4. Một số cấu hình/hint có thể đặt ở cấp `EntityManager` hoặc `Query` khi API cho phép.
+1. `persistence.xml`: static declaration and selecting a PU by name.
+2. Property map passed when creating `EntityManagerFactory` via `Persistence.createEntityManagerFactory(...)` in Java SE bootstrap.
+3. Container/framework configuration: translating settings into PU, datasource, transaction manager, or provider properties.
+4. Certain settings/hints can be applied at the `EntityManager` or `Query` level when permitted by the API.
 
-Ví dụ truyền cấu hình lúc bootstrap:
+Example passing settings at bootstrap:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -318,11 +318,11 @@ public class JpaBootstrap {
 
         Map<String, Object> overrides = new HashMap<>();
 
-        // Thuộc tính chuẩn Jakarta Persistence
+        // Standard Jakarta Persistence properties
         overrides.put("jakarta.persistence.jdbc.user", "shop_app");
         overrides.put("jakarta.persistence.jdbc.password", password);
 
-        // Thuộc tính riêng Hibernate (chỉ dùng khi chọn Hibernate)
+        // Hibernate-specific property (only use when Hibernate is selected)
         overrides.put("hibernate.jdbc.batch_size", "30");
 
         return Persistence.createEntityManagerFactory(
@@ -331,13 +331,13 @@ public class JpaBootstrap {
 }
 ~~~
 
-Đoạn code giả định `shopPU` có URL/driver tương thích đã được cung cấp và ứng dụng sử dụng bootstrap `RESOURCE_LOCAL`. Khi ứng dụng kết thúc, cần gọi `EntityManagerFactory.close()` ở điểm quản lý vòng đời thích hợp.
+The snippet assumes `shopPU` already has a compatible URL/driver configured and uses `RESOURCE_LOCAL` bootstrap. When the application shuts down, call `EntityManagerFactory.close()` at the appropriate lifecycle point.
 
-Thông thường, thuộc tính truyền lúc bootstrap có thể ghi đè giá trị tương ứng trong XML theo cơ chế JPA; tuy nhiên cách hợp nhất từ framework, nguồn cấu hình bên ngoài và các tiện ích vendor còn phụ thuộc vào môi trường. Không nên mặc định một thứ tự ưu tiên thống nhất cho mọi lớp cấu hình của mọi sản phẩm.
+Normally, properties passed at bootstrap can override corresponding values in XML per JPA rules; however, how settings from frameworks, external config sources, and vendor utilities merge depends on the environment. Do not assume one universal precedence order across every configuration layer of every product.
 
-### Phân biệt thiết lập cấp PU với query hint
+### Distinguishing PU-Level Settings from Query Hints
 
-Một số khóa chuẩn còn tồn tại dưới dạng hint điều chỉnh hành vi truy vấn:
+Some standard keys also appear as hints adjusting query behavior:
 
 ~~~java
 var customers = entityManager
@@ -346,84 +346,84 @@ var customers = entityManager
         .getResultList();
 ~~~
 
-Ở đây `jakarta.persistence.query.timeout` là tên hint chuẩn được gắn cho truy vấn cụ thể, thời lượng tính bằng mili giây. Provider hoặc database có thể không hỗ trợ hoàn toàn, nên cần xác minh hành vi và quan sát timeout thực tế. Đây là thiết lập thuộc phạm vi truy vấn; không phải lúc nào cũng là một giá trị cấu hình PU mặc định có hiệu lực cho mọi query.
+Here `jakarta.persistence.query.timeout` is a standard hint name attached to a specific query, with duration in milliseconds. The provider or database may not support it fully, so verify behavior and observe actual timeouts. This is a query-scoped setting; it is not automatically a default PU configuration affecting every query.
 
-## 6. Tình huống lựa chọn: cùng một nhu cầu, hai cách cấu hình
+## 6. Decision Scenarios: Same Need, Two Ways to Configure
 
-### 6.1. Nhu cầu: điều khiển DDL
+### 6.1. Need: Controlling DDL
 
-**Cách chuẩn JPA:**
+**Standard JPA way:**
 
 ~~~xml
 <property name="jakarta.persistence.schema-generation.database.action"
           value="create"/>
 ~~~
 
-**Cách riêng của Hibernate:**
+**Hibernate-specific way:**
 
 ~~~xml
 <property name="hibernate.hbm2ddl.auto"
           value="create"/>
 ~~~
 
-Cả hai có thể hướng tới việc tạo schema, nhưng **khác hợp đồng cấu hình**. Hibernate còn có các lựa chọn vendor như `validate` và `update`, không nên đưa nguyên những giá trị đó vào thuộc tính action chuẩn rồi kỳ vọng được hiểu.
+Both aim at schema generation, yet **they follow different configuration contracts**. Hibernate also has vendor choices like `validate` and `update`; do not pass those values verbatim into the standard action property expecting them to be understood.
 
-**Tránh khai báo cả hai cơ chế schema generation với hành động mâu thuẫn**, chẳng hạn chuẩn yêu cầu `none` trong khi vendor yêu cầu `update`. Cách provider giải quyết xung đột giữa các thiết lập không phải một chính sách di động; hãy chọn một hướng chính, xác minh phiên bản và thử ở môi trường phù hợp.
+**Avoid declaring both schema generation mechanisms with conflicting actions**, such as standard requesting `none` while vendor requests `update`. How providers resolve conflicts between settings is not a portable policy; pick one primary approach, verify the version, and test in a suitable environment.
 
-### 6.2. Nhu cầu: xem SQL đã phát sinh
+### 6.2. Need: Viewing Generated SQL
 
 ~~~xml
 <property name="hibernate.show_sql" value="true"/>
 <property name="hibernate.format_sql" value="true"/>
 ~~~
 
-Đây là tính năng quan sát của Hibernate, **không có một cặp khóa chuẩn `jakarta.persistence.show_sql` và `jakarta.persistence.format_sql` tương ứng trong JPA**. Nếu dùng EclipseLink, phải chọn công cụ logging/cấu hình khác. Khi gỡ lỗi ứng dụng thực tế, logging SQL cùng tham số cần tuân thủ chính sách dữ liệu nhạy cảm.
+This is a Hibernate observability feature—**there is no corresponding standard pair `jakarta.persistence.show_sql` and `jakarta.persistence.format_sql` in JPA**. If using EclipseLink, choose its own logging tools/configuration. When debugging real applications, logging SQL and parameters must comply with sensitive-data policies.
 
-### 6.3. Nhu cầu: tối ưu batch insert
+### 6.3. Need: Optimizing Batch Inserts
 
 ~~~xml
 <property name="hibernate.jdbc.batch_size" value="50"/>
 <property name="hibernate.order_inserts" value="true"/>
 ~~~
 
-Hai thuộc tính trên có thể giúp Hibernate tối ưu số lần round-trip JDBC trong các trường hợp đủ điều kiện. Chúng không quy định số lần `persist()` được gọi và không biến một transaction thành 50 transaction. Nếu đổi provider, hãy tìm tùy chọn batching tương ứng của provider mới, sau đó đo số SQL/round-trip và hiệu năng bằng dữ liệu thực tế.
+These two properties can help Hibernate reduce JDBC round-trips when eligible. They do not dictate how many times `persist()` is called and do not turn one transaction into 50 transactions. If switching providers, find the new provider's batching options, then measure SQL counts/round-trips and performance with real data.
 
-### 6.4. Nhu cầu: bật Bean Validation
+### 6.4. Need: Enabling Bean Validation
 
 ~~~xml
 <validation-mode>AUTO</validation-mode>
 ~~~
 
-Đây là phần tử chuẩn trong `persistence.xml`. Trong trường hợp phù hợp, `AUTO` cho phép tích hợp Bean Validation theo đặc tả nếu có validation provider; `CALLBACK` và `NONE` là các chế độ chuẩn khác. Chế độ validation không giống với quy tắc SQL `NOT NULL` hoặc việc tạo schema database.
+This is a standard element in `persistence.xml`. Where applicable, `AUTO` enables Bean Validation integration per the specification if a validation provider is present; `CALLBACK` and `NONE` are the other standard modes. Validation mode is not the same as SQL `NOT NULL` rules or database schema generation.
 
-## 7. Cách nhận diện một thuộc tính khi gặp trong dự án
+## 7. How to Identify an Unfamiliar Property in a Project
 
-Khi đọc một dòng cấu hình chưa quen, hãy kiểm tra theo trình tự:
+When reading an unfamiliar configuration line, check in order:
 
-1. **Nó được khai báo ở đâu?** `persistence.xml`, `application.properties`, cấu hình container hay code `setHint`?
-2. **Ai định nghĩa tên khóa?** Đặc tả Jakarta Persistence, tài liệu Hibernate, EclipseLink, Spring Boot, HikariCP hay một thư viện khác?
-3. **Tên có đúng với phiên bản đang dùng?** Nhất là `javax.persistence.*` so với `jakarta.persistence.*` hoặc thay đổi giữa các phiên bản Hibernate.
-4. **Phạm vi hiệu lực là gì?** Toàn PU/`EntityManagerFactory`, datasource, transaction, `EntityManager` hay chỉ một query?
-5. **Giá trị được chấp nhận và mặc định là gì?** Không suy đoán vì trông tương tự một key của vendor khác.
-6. **Có tính di động hoặc yêu cầu hỗ trợ đặc biệt không?** Một tên chuẩn vẫn có thể chịu giới hạn từ database/driver; một key vendor chỉ có tác dụng trong provider thích hợp.
+1. **Where is it declared?** `persistence.xml`, `application.properties`, container config, or `setHint` code?
+2. **Who defines the key name?** The Jakarta Persistence specification, Hibernate docs, EclipseLink, Spring Boot, HikariCP, or another library?
+3. **Does the name match the version in use?** Especially `javax.persistence.*` vs. `jakarta.persistence.*` or changes across Hibernate versions.
+4. **What is its effective scope?** Entire PU/`EntityManagerFactory`, datasource, transaction, `EntityManager`, or a single query?
+5. **What are the accepted values and defaults?** Do not guess because it resembles another vendor's key.
+6. **Is it portable or does it require special support?** A standard name can still face database/driver limits; a vendor key only works in the matching provider.
 
-Nếu tài liệu nói “JPA property” một cách chung chung, hãy xem kỹ nó thực sự thuộc đặc tả hay chỉ là một cấu hình được nhà cung cấp cho phép truyền qua JPA.
+If documentation loosely refers to a "JPA property", verify whether it truly belongs to the specification or is simply a vendor setting passed through JPA.
 
-### Một số lỗi cấu hình thường gặp
+### Some Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng kiểm tra |
+| Symptom | Causes to Consider | How to Check |
 |---|---|---|
-| Tùy chọn batching không có tác dụng sau khi đổi provider | Vẫn giữ `hibernate.jdbc.batch_size` khi không còn dùng Hibernate | Tra tài liệu provider hiện tại; bỏ hoặc thay thuộc tính |
-| Schema bất ngờ bị thay đổi khi chạy ứng dụng | Cấu hình schema generation của JPA và vendor chồng lấn hoặc chọn action nguy hiểm | Kiểm tra cả `jakarta.persistence.schema-generation.*` lẫn `hibernate.hbm2ddl.auto`/tương đương |
-| Đặt một key nhưng provider dường như bỏ qua | Sai chính tả, sai namespace, sai phạm vi hoặc key không được hỗ trợ | Đối chiếu tài liệu theo phiên bản, bật log cấu hình và kiểm tra kết quả |
-| Chuyển sang Jakarta Persistence 3.x rồi không nhận cấu hình cũ | Vẫn dùng tiền tố `javax.persistence.*` trong môi trường không có tương thích | Đồng bộ namespace API, XML và tên property chuẩn |
-| Pool không tăng kích thước dù sửa JPA property | Điều chỉnh nhầm tầng ORM thay vì DataSource/pool | Xem cấu hình pool thực sự đang dùng, ví dụ HikariCP |
-| Query timeout không hoạt động như dự kiến | Provider, driver hoặc database không thực thi timeout như kỳ vọng | Xem hỗ trợ hint và kiểm thử timeout thực tế |
-| Dùng `create` hoặc `update` trên database có dữ liệu | Tưởng mọi cơ chế migration/schema đều tương đương | Dùng quy trình migration quản lý schema ở môi trường thật |
+| Batching option stops working after switching providers | Still keeping `hibernate.jdbc.batch_size` when no longer using Hibernate | Consult current provider docs; remove or replace property |
+| Schema unexpectedly modified at runtime | JPA and vendor schema-generation settings overlap or dangerous action selected | Check both `jakarta.persistence.schema-generation.*` and `hibernate.hbm2ddl.auto`/equivalent |
+| Key set but seemingly ignored by provider | Typo, wrong namespace, wrong scope, or unsupported key | Check version-specific docs, enable configuration logging, and inspect results |
+| Upgraded to Jakarta Persistence 3.x and old config is ignored | Still using `javax.persistence.*` prefix in an environment without compatibility mapping | Align API namespaces, XML, and standard property names |
+| Pool size does not increase despite editing JPA property | Adjusting the wrong layer (ORM instead of DataSource/pool) | Inspect the actual pool configuration in use, e.g., HikariCP |
+| Query timeout does not behave as expected | Provider, driver, or database does not enforce timeout as anticipated | Check hint support and test real timeout behavior |
+| Using `create` or `update` on a database with existing data | Assuming all schema/migration mechanisms behave the same | Use controlled schema migration workflows in real environments |
 
-### Nếu đổi từ Hibernate sang EclipseLink
+### If Switching from Hibernate to EclipseLink
 
-Giả sử PU đang có:
+Suppose a PU currently has:
 
 ~~~xml
 <properties>
@@ -440,33 +440,33 @@ Giả sử PU đang có:
 </properties>
 ~~~
 
-Cách phân tích:
+How to analyze it:
 
-- Ba khóa `jakarta.persistence.*` là phần cấu hình theo đặc tả; có thể giữ trong môi trường provider mới phù hợp, sau khi kiểm tra kết nối và hỗ trợ thực tế.
-- Ba khóa `hibernate.*` là phần phụ thuộc Hibernate; phải đánh giá nhu cầu tương ứng theo EclipseLink, không tự động thay tiền tố.
-- Ngoài thuộc tính, vẫn cần rà soát `<provider>`, thư viện trong classpath/module path, cách bootstrap, annotation/extension riêng và khác biệt SQL. Đổi các key chưa đủ chứng minh ứng dụng hoàn toàn di động.
+- The three `jakarta.persistence.*` keys are spec-defined settings; they can be kept in a compliant new provider environment after verifying connectivity and actual support.
+- The three `hibernate.*` keys are Hibernate-dependent; evaluate matching requirements in EclipseLink rather than mechanically swapping prefixes.
+- Beyond properties, also review `<provider>`, libraries on the classpath/module path, bootstrap method, vendor annotations/extensions, and SQL differences. Changing keys alone does not prove the application is fully portable.
 
-Có thể nhóm cấu hình theo mục đích ngay trong file:
+You can group settings by purpose directly inside the file:
 
 ~~~xml
 <properties>
-    <!-- Chuẩn Jakarta Persistence -->
+    <!-- Jakarta Persistence standard -->
     <property name="jakarta.persistence.schema-generation.database.action"
               value="none"/>
 
-    <!-- Chỉ dành cho Hibernate; rà soát khi thay provider -->
+    <!-- Hibernate-only; review when changing providers -->
     <property name="hibernate.jdbc.batch_size" value="30"/>
     <property name="hibernate.generate_statistics" value="false"/>
 </properties>
 ~~~
 
-Nhận xét ngay cạnh nhóm vendor giúp người bảo trì nhận ra sự phụ thuộc mà không cần đoán từ tên file.
+Comments placed next to vendor sections help maintainers spot dependencies without guessing from the filename.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-### Bài tập 1: phân loại từng dòng
+### Exercise 1: Classify Each Line
 
-Cho các khóa sau:
+Given these keys:
 
 ~~~properties
 jakarta.persistence.jdbc.url=jdbc:postgresql://localhost:5432/shop
@@ -477,43 +477,43 @@ jakarta.persistence.schema-generation.database.action=none
 spring.jpa.properties.hibernate.jdbc.batch_size=25
 ~~~
 
-Phân loại:
+Classification:
 
-| Dòng | Kết luận |
+| Line | Conclusion |
 |---|---|
-| `jakarta.persistence.jdbc.url` | Thuộc tính chuẩn Jakarta Persistence |
-| `hibernate.show_sql` | Thuộc tính riêng Hibernate |
-| `eclipselink.weaving` | Thuộc tính riêng EclipseLink |
-| `spring.datasource.hikari.maximum-pool-size` | Thuộc tính Spring Boot cấu hình HikariCP |
-| `jakarta.persistence.schema-generation.database.action` | Thuộc tính chuẩn Jakarta Persistence |
-| `spring.jpa.properties.hibernate.jdbc.batch_size` | Khóa Spring Boot chuyển một thuộc tính riêng Hibernate xuống provider |
+| `jakarta.persistence.jdbc.url` | Standard Jakarta Persistence property |
+| `hibernate.show_sql` | Hibernate-specific property |
+| `eclipselink.weaving` | EclipseLink-specific property |
+| `spring.datasource.hikari.maximum-pool-size` | Spring Boot property configuring HikariCP |
+| `jakarta.persistence.schema-generation.database.action` | Standard Jakarta Persistence property |
+| `spring.jpa.properties.hibernate.jdbc.batch_size` | Spring Boot key forwarding a Hibernate-specific property to the provider |
 
-### Bài tập 2: dự đoán tính di động
+### Exercise 2: Predict Portability
 
-PU sử dụng Hibernate và chỉ có các key:
+A PU uses Hibernate and has only these keys:
 
 ~~~xml
 <property name="jakarta.persistence.jdbc.url" value="jdbc:h2:mem:demo"/>
 <property name="hibernate.format_sql" value="true"/>
 ~~~
 
-Hỏi: khi thay Hibernate bằng một provider khác tương thích Jakarta Persistence, có thể giữ nguyên cả hai không?
+Question: when replacing Hibernate with another Jakarta Persistence-compliant provider, can both be kept unchanged?
 
-**Gợi ý trả lời:** `jakarta.persistence.jdbc.url` là tên thuộc tính chuẩn, nhưng JDBC URL và driver vẫn phải hợp lệ với môi trường; `hibernate.format_sql` là phần mở rộng không được provider mới cam kết xử lý. Cần tìm cấu hình log của provider mới nếu vẫn muốn định dạng SQL.
+**Suggested answer:** `jakarta.persistence.jdbc.url` is a standard property name, though the JDBC URL and driver must still be valid for the environment; `hibernate.format_sql` is an extension that the new provider is not obligated to process. Look up the new provider's logging configuration if formatted SQL is still desired.
 
-### Bài tập 3: xác định phạm vi
+### Exercise 3: Identify Scope
 
-Một lập trình viên đặt `spring.datasource.hikari.maximum-pool-size=20` và khẳng định đó là “JPA quy định dùng tối đa 20 entity đồng thời”.
+A developer sets `spring.datasource.hikari.maximum-pool-size=20` and claims this means "JPA limits concurrent entities to at most 20".
 
-**Giải thích:** thuộc tính này cấu hình kích thước tối đa của HikariCP qua Spring Boot. Nó liên quan pool connection, không phải số entity mà persistence context được phép quản lý.
+**Explanation:** This property configures HikariCP's maximum pool size via Spring Boot. It governs connection pooling, not how many entities a persistence context is allowed to manage.
 
-## 9. Nguyên tắc ghi nhớ
+## 9. Principles to Remember
 
-- **Chuẩn JPA xác định hợp đồng; provider hiện thực hợp đồng và có thể bổ sung phần mở rộng.**
-- **`persistence.xml` là định dạng chuẩn**, nhưng những cặp `name=value` trong `<properties>` có thể là chuẩn hoặc vendor-specific.
-- **Namespace cần khớp thế hệ API:** `javax.persistence.*` thường thuộc JPA 2.x; `jakarta.persistence.*` thuộc Jakarta Persistence 3.x.
-- **Không trộn phạm vi:** thuộc tính Spring Boot, DataSource/pool, JPA, provider và query hint có vai trò khác nhau.
-- **Tính di động cần xét cả tên, giá trị, phiên bản và nền tảng thực thi.** Dùng key chuẩn giúp giảm phụ thuộc, nhưng không loại bỏ hoàn toàn khác biệt giữa provider và database.
-- **Khi thay provider, ưu tiên giữ phần chuẩn và rà soát từng phần mở rộng**, đặc biệt với schema generation, batching, caching và logging.
+- **The JPA specification defines the contract; providers implement the contract and may add extensions.**
+- **`persistence.xml` is a standard format**, yet `name=value` pairs inside `<properties>` can be either standard or vendor-specific.
+- **Namespaces must match the API generation:** `javax.persistence.*` normally belongs to JPA 2.x; `jakarta.persistence.*` belongs to Jakarta Persistence 3.x.
+- **Do not mix scopes:** Spring Boot properties, DataSource/pool settings, JPA, providers, and query hints serve different roles.
+- **Portability requires checking names, values, versions, and execution platforms.** Standard keys reduce lock-in, but do not eliminate all differences across providers and databases.
+- **When changing providers, keep standard settings where valid and audit every extension**, especially schema generation, batching, caching, and logging.
 
-Nhờ phân loại từ đầu, một Persistence Unit sẽ dễ bảo trì hơn: người viết biết cấu hình nào là hợp đồng chung của Jakarta Persistence, cấu hình nào tối ưu cho provider đang dùng, và chỗ nào cần thay đổi khi nâng cấp hoặc di chuyển hệ thống.
+Classifying properties from the start makes a Persistence Unit far easier to maintain: you know which settings are the shared Jakarta Persistence contract, which optimize the current provider, and what must change when upgrading or migrating systems.

@@ -1,94 +1,94 @@
-# Timeout do tác vụ chặn trên event loop
+# Timeouts Caused by Blocking Operations on the Event Loop
 
-Một ứng dụng RSocket có thể trả timeout hàng loạt dù server vẫn chạy và CPU chưa chắc đã đạt 100%. Nguyên nhân thường gặp là một tác vụ blocking chạy trên event loop của Reactor Netty. Event loop vốn phải xử lý I/O cho nhiều kết nối; nếu một callback gọi database đồng bộ, đọc file, chờ `Future.get()` hoặc ngủ bằng `Thread.sleep()`, thread đó không thể tiếp tục đọc frame, gửi response hay xử lý KEEPALIVE cho các kết nối khác được gán vào nó.
+An RSocket application can suffer widespread timeouts even while the server is running and CPU has not hit 100%. A common cause is a blocking operation running on a Reactor Netty event-loop thread. Event loops must handle I/O for many connections; if one callback runs a synchronous database query, reads a file, blocks on `Future.get()`, or sleeps via `Thread.sleep()`, that thread cannot read frames, send responses, or process KEEPALIVE for other connections assigned to it.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, Spring handler thường trả `Mono` hoặc `Flux`, nhưng việc trả về một reactive type không tự làm cho đoạn code bên trong trở nên non-blocking. Một lời gọi đồng bộ trước khi publisher được tạo, hoặc một operator thực hiện blocking trên thread subscribe, vẫn có thể chặn event loop. Bài viết này giải thích cách nhận diện event-loop starvation, cách chuyển phần blocking sang scheduler có giới hạn hoặc thay bằng API reactive, và cách kiểm thử để timeout không lan sang các stream khác.
+In module `INTEGRATION_REALTIME_RSOCKET`, Spring handlers typically return `Mono` or `Flux`, yet returning a reactive type does not automatically make the code inside non-blocking. A synchronous call before the publisher is built, or an operator performing blocking work on the subscribing thread, can still stall the event loop. This article explains how to spot event-loop starvation, move blocking work onto bounded schedulers or switch to reactive APIs, and test that timeouts do not cascade across streams.
 
-## 1. Event loop làm gì trong RSocket?
+## 1. What Does the Event Loop Do in RSocket?
 
-Reactor Netty dùng event loop để xử lý các sự kiện I/O của kết nối TCP và WebSocket. Một event-loop thread thường phục vụ nhiều channel thay vì dành riêng một thread cho từng request. RSocket chạy trên transport đó; khi frame đến, các callback và reactive pipeline có thể tiếp tục trên thread đang xử lý sự kiện nếu chưa có scheduler boundary.
+Reactor Netty uses event loops to handle I/O events for TCP and WebSocket connections. A single event-loop thread usually serves many channels rather than dedicating one thread per request. RSocket runs on top of that transport; when frames arrive, callbacks and reactive pipelines continue executing on the event-handling thread unless a scheduler boundary is introduced.
 
 ```text
 Event loop thread
-  ├─ đọc frame từ connection A
+  ├─ read frames from connection A
   ├─ dispatch RSocket request A
-  ├─ đọc frame từ connection B
-  ├─ xử lý KEEPALIVE / CANCEL
-  ├─ ghi response cho connection C
-  └─ nhận dữ liệu từ connection D
+  ├─ read frames from connection B
+  ├─ process KEEPALIVE / CANCEL
+  ├─ write response for connection C
+  └─ receive data from connection D
 
-Nếu một callback chạy blocking trong 2 giây:
-  └─ các công việc khác trên event loop phải chờ
+If a callback blocks for 2 seconds:
+  └─ other tasks on the event loop must wait
 ```
 
-Điểm quan trọng là một event loop có thể phục vụ nhiều kết nối. Nếu thread đó bị chặn, các stream không liên quan về mặt nghiệp vụ vẫn có thể bị ảnh hưởng vì chúng dùng chung event-loop thread. Mức độ ảnh hưởng phụ thuộc số event loop, cách phân phối channel và thời gian blocking.
+The key point is that one event loop serves multiple connections. If that thread is blocked, unrelated business streams can still be impacted because they share the same event-loop thread. Impact scope depends on event-loop count, channel distribution, and blocking duration.
 
-## 2. Dấu hiệu timeout do event-loop starvation
+## 2. Symptoms of Timeouts from Event-Loop Starvation
 
-Các triệu chứng thường xuất hiện cùng lúc:
+Symptoms typically appear together:
 
-- Nhiều route hoặc nhiều client khác nhau tăng latency/timeout trong cùng khoảng thời gian.
-- Request đơn giản cũng chậm dù dependency của route đó vẫn khỏe.
-- KEEPALIVE, response và cancellation đến muộn.
-- Khi một tác vụ blocking kết thúc, nhiều request đang chờ có thể được xử lý dồn dập.
-- Thread dump cho thấy `reactor-tcp-nio-*`, `reactor-http-nio-*` hoặc thread event-loop tương ứng đang nằm trong JDBC, file I/O, `Future.get()`, `Thread.sleep()` hay lock contention.
-- CPU có thể thấp nếu thread đang chờ I/O; CPU có thể cao nếu event loop chạy vòng lặp tính toán nặng.
+- Latency spikes and timeouts hit multiple unrelated routes or clients simultaneously.
+- Simple requests slow down even when their own dependencies are healthy.
+- KEEPALIVE frames, responses, and cancellations arrive late.
+- Once a blocking task finishes, a burst of queued requests processes all at once.
+- Thread dumps show `reactor-tcp-nio-*`, `reactor-http-nio-*`, or matching event-loop threads stuck in JDBC, file I/O, `Future.get()`, `Thread.sleep()`, or lock contention.
+- CPU may stay low if threads are blocked waiting on I/O, or spike high if the event loop runs tight computation loops.
 
-Một dấu hiệu hữu ích là timeout lan sang những route không dùng chung database hoặc dịch vụ downstream. Nếu một lời gọi blocking trên event loop giữ thread, các channel khác do thread đó phục vụ cũng bị trì hoãn.
+A telling clue is timeouts spreading to routes that share no database or downstream service. When a blocking call on the event loop pins a thread, every other channel served by that thread stalls too.
 
-Không phải mọi timeout đều do event loop. Cũng cần loại trừ pool cạn, downstream chậm, proxy idle timeout, DNS, packet loss, GC pause và queue quá tải. Thread dump cùng thời điểm timeout là bằng chứng quan trọng để phân biệt.
+Not every timeout comes from the event loop. Also rule out pool exhaustion, slow downstreams, proxy idle timeouts, DNS, packet loss, GC pauses, and overloaded queues. Thread dumps captured during the timeout window are vital evidence to distinguish them.
 
-## 3. Những thao tác thường vô tình chặn event loop
+## 3. Operations That Accidentally Block the Event Loop
 
-Các ví dụ phổ biến:
+Common culprits:
 
-| Thao tác | Vì sao blocking hoặc gây starvation |
+| Operation | Why it blocks or causes starvation |
 |---|---|
-| JDBC/JPA/Hibernate đồng bộ | Chờ database socket và thực thi truy vấn trên thread gọi. |
-| `RestTemplate` hoặc HTTP client đồng bộ | Thread chờ response từ dịch vụ khác. |
-| `Files.readAllBytes`, `FileInputStream.read` | Chờ filesystem hoặc storage. |
-| `Future.get()`, `CompletableFuture.join()` | Chờ một tác vụ khác hoàn thành. |
-| `Thread.sleep()` | Giữ thread mà không làm công việc hữu ích. |
-| `CountDownLatch.await()`, semaphore acquire không giới hạn | Chờ đồng bộ trên thread xử lý I/O. |
-| `Mono.block()`, `blockFirst()`, `blockLast()` | Chờ reactive publisher đồng bộ; trên non-blocking thread có thể bị Reactor từ chối. |
-| Synchronized lock hoặc lock contention | Chờ thread khác nhả khóa. |
-| Logging/appender đồng bộ chậm | Có thể chờ file, console hoặc network sink. |
-| Vòng lặp CPU dài / serialize dữ liệu khổng lồ | Không nhất thiết là blocking I/O nhưng vẫn chiếm event loop quá lâu. |
+| Synchronous JDBC/JPA/Hibernate | Waits on the database socket and executes queries on the calling thread. |
+| `RestTemplate` or synchronous HTTP client | Thread waits for a response from another service. |
+| `Files.readAllBytes`, `FileInputStream.read` | Waits on the filesystem or storage. |
+| `Future.get()`, `CompletableFuture.join()` | Blocks waiting for another task to finish. |
+| `Thread.sleep()` | Pins the thread without doing useful work. |
+| `CountDownLatch.await()`, unbounded semaphore acquire | Synchronously waits on an I/O-handling thread. |
+| `Mono.block()`, `blockFirst()`, `blockLast()` | Blocks on a reactive publisher synchronously; Reactor may throw on non-blocking threads. |
+| Synchronized locks or lock contention | Waits for another thread to release a lock. |
+| Slow synchronous logging/appenders | May block on file, console, or network sinks. |
+| Long CPU loops / huge serialization | Not I/O blocking per se, yet hogs the event loop for too long. |
 
-`block()` trên Reactor non-blocking thread thường gây `IllegalStateException` để cảnh báo. Nhưng JDBC, `Thread.sleep()` hoặc một thư viện đồng bộ khác không nhất thiết ném lỗi ngay; chúng có thể âm thầm giữ event loop. Vì vậy, không thấy `block()` exception không có nghĩa pipeline an toàn.
+Calling `block()` on a Reactor non-blocking thread usually triggers an `IllegalStateException` warning. However, JDBC, `Thread.sleep()`, and other synchronous libraries do not necessarily throw immediately; they silently hold the event loop. Therefore, the absence of `block()` exceptions does not guarantee a pipeline is safe.
 
-## 4. Reactive type không tự biến lời gọi đồng bộ thành non-blocking
+## 4. Reactive Types Do Not Make Synchronous Calls Non-Blocking
 
-Đây là một lỗi phổ biến trong handler Spring RSocket:
+This is a widespread mistake in Spring RSocket handlers:
 
 ```java
 @MessageMapping("inventory.lookup")
 public Mono<Item> lookup(@Payload LookupRequest request) {
-    // Lời gọi này chạy ngay khi method được gọi.
+    // This call runs immediately when the method is invoked.
     Item item = blockingRepository.findById(request.itemId());
 
     return Mono.just(item);
 }
 ```
 
-Method trả về `Mono<Item>`, nhưng `findById(...)` đã chạy đồng bộ trước khi `Mono.just(...)` được tạo. Nếu method được gọi trên event-loop thread, event loop đã bị chặn trước khi Reactor có thể điều phối publisher.
+The method returns `Mono<Item>`, yet `findById(...)` already executed synchronously before `Mono.just(...)` was constructed. If the method runs on an event-loop thread, the event loop is blocked before Reactor can schedule the publisher.
 
-Một biến có kiểu `Mono` hoặc `Flux` không bảo đảm mọi công việc bên trong là non-blocking. Cần kiểm tra thread thực thi tại đúng vị trí lời gọi nguồn.
+A `Mono` or `Flux` return type does not guarantee the work inside is non-blocking. Inspect the execution thread at the exact site of the source call.
 
-Một biến thể cũng sai là gọi blocking trong lambda của `map` mà không chuyển scheduler:
+Another wrong variation is calling blocking code inside a `map` lambda without switching schedulers:
 
 ```java
 return requestMono
     .map(request -> blockingRepository.findById(request.itemId()));
 ```
 
-`map` chạy trên thread phát tín hiệu upstream. Nếu upstream phát trên event loop, lời gọi repository cũng chạy trên event loop.
+`map` runs on whichever thread emits the upstream signal. If upstream emits on the event loop, the repository call runs on the event loop too.
 
-## 5. Cách sửa tốt nhất: dùng API reactive end-to-end
+## 5. Best Fix: Use Reactive APIs End-to-End
 
-Nếu có thể, thay blocking driver/client bằng API reactive để thread không phải chờ I/O.
+Whenever possible, replace blocking drivers/clients with reactive APIs so threads never wait idly for I/O.
 
-Ví dụ với repository reactive:
+Example with a reactive repository:
 
 ```java
 @MessageMapping("inventory.lookup")
@@ -101,20 +101,20 @@ public Mono<Item> lookup(@Payload LookupRequest request) {
 }
 ```
 
-Trong ví dụ này, repository trả `Mono<Item>` và dùng driver reactive. Khi database chưa có kết quả, thread không phải ngồi chờ đồng bộ; publisher sẽ phát tín hiệu khi I/O hoàn tất. `timeout` giới hạn thời gian chờ kết quả ở tầng reactive, còn database/client vẫn cần timeout riêng để giới hạn tài nguyên ở tầng kết nối.
+In this example, the repository returns `Mono<Item>` using a reactive driver. While the database has not returned yet, no thread sits blocked synchronously; the publisher signals once I/O finishes. `timeout` caps the reactive caller's wait time, while the database/client still needs its own timeouts to cap connection-layer resources.
 
-Ví dụ nguồn reactive thường gặp:
+Common reactive sources:
 
-- R2DBC thay cho JDBC khi database và driver hỗ trợ.
-- Reactive HTTP client thay cho client đồng bộ.
-- Reactive Redis/MongoDB client thay cho API đồng bộ.
-- API filesystem/reactive stream phù hợp nếu thư viện và hệ điều hành hỗ trợ.
+- R2DBC instead of JDBC when database and driver support it.
+- Reactive HTTP clients instead of synchronous clients.
+- Reactive Redis/MongoDB clients instead of synchronous APIs.
+- Appropriate reactive filesystem/stream APIs where supported by libraries and OS.
 
-Không bọc một API vốn đã reactive vào `Mono.fromCallable()` chỉ để “đưa lên scheduler”. Hãy trả publisher gốc để giữ được cancellation, demand và error propagation.
+Do not wrap an already-reactive API inside `Mono.fromCallable()` just to "move it onto a scheduler." Return the native publisher directly to preserve cancellation, demand, and error propagation.
 
-## 6. Khi phải dùng thư viện blocking: boundedElastic
+## 6. When Blocking Libraries Are Unavoidable: boundedElastic
 
-Nếu chưa thể thay JDBC/JPA hoặc SDK đồng bộ, hãy cô lập phần blocking trên scheduler dành cho blocking work. `Schedulers.boundedElastic()` là lựa chọn Reactor phổ biến cho tác vụ blocking có thời gian chờ, với số thread và hàng đợi được giới hạn theo cấu hình của scheduler.
+If JDBC/JPA or a synchronous SDK cannot be replaced yet, isolate the blocking portion onto a scheduler designed for blocking work. `Schedulers.boundedElastic()` is Reactor's standard choice for blocking I/O waits, with thread counts and queues capped by scheduler settings.
 
 ```java
 @MessageMapping("inventory.lookup")
@@ -130,11 +130,11 @@ public Mono<Item> lookup(@Payload LookupRequest request) {
 }
 ```
 
-`Mono.fromCallable(...)` trì hoãn lời gọi cho tới lúc subscribe. `subscribeOn(boundedElastic())` chuyển việc subscribe và thực thi callable sang scheduler dành cho blocking work. Nhờ vậy, event loop có thể tiếp tục xử lý các connection khác trong khi thread boundedElastic chờ database.
+`Mono.fromCallable(...)` defers execution until subscription. `subscribeOn(boundedElastic())` shifts subscription and callable execution onto the blocking-work scheduler. Thus the event loop stays free to serve other connections while a boundedElastic thread waits on the database.
 
-### 6.1. Vì sao phải dùng fromCallable?
+### 6.1. Why Must You Use fromCallable?
 
-Không viết:
+Do not write:
 
 ```java
 Item item = blockingRepository.findById(id).orElseThrow();
@@ -142,20 +142,20 @@ return Mono.just(item)
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Lời gọi repository đã xảy ra trước khi `subscribeOn` được gắn vào publisher. Scheduler không thể di chuyển một thao tác đã chạy xong sang thread khác.
+The repository call already ran before `subscribeOn` was attached to the publisher. A scheduler cannot move an operation that already completed onto another thread.
 
-Phải đưa chính lời gọi blocking vào callable:
+Wrap the blocking call itself inside the callable:
 
 ```java
 return Mono.fromCallable(() -> blockingRepository.findById(id))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`Mono.defer(() -> Mono.just(blockingCall()))` chỉ trì hoãn lời gọi tới lúc subscribe; nếu subscriber vẫn là event loop, lời gọi vẫn chặn event loop. `defer` không tự chọn scheduler.
+`Mono.defer(() -> Mono.just(blockingCall()))` only defers execution until subscription; if the subscriber is still the event loop, the call still blocks the event loop. `defer` does not choose a scheduler by itself.
 
-### 6.2. Dùng scheduler riêng khi cần giới hạn theo dependency
+### 6.2. Use Dedicated Schedulers to Cap Per-Dependency Contention
 
-`boundedElastic` dùng chung có thể phù hợp với ứng dụng nhỏ, nhưng nhiều loại blocking dependency có thể tranh chấp cùng tài nguyên. Có thể tạo scheduler riêng với giới hạn thread và queue rõ ràng:
+Shared `boundedElastic` works for small apps, yet multiple blocking dependencies can contend for the same pool. You can create a dedicated scheduler with explicit thread and queue caps:
 
 ```java
 @Configuration
@@ -172,7 +172,7 @@ public class BlockingSchedulerConfig {
 }
 ```
 
-Sử dụng scheduler được quản lý theo lifecycle của ứng dụng:
+Use the lifecycle-managed scheduler:
 
 ```java
 @Service
@@ -197,20 +197,20 @@ public class InventoryService {
 }
 ```
 
-Thread cap cần phù hợp với connection pool và khả năng của dependency. Nếu JDBC pool chỉ có 10 connection, tạo 100 thread blocking thường chỉ làm tăng số thread chờ connection. Queue cũng phải hữu hạn; khi đầy, hệ thống nên từ chối hoặc áp dụng backpressure/load shedding theo chính sách thay vì giữ request vô hạn.
+Thread caps should match connection pool capacity and dependency limits. If a JDBC pool has only 10 connections, creating 100 blocking threads mainly increases threads waiting for a connection. Queues must also be bounded; when full, reject or apply backpressure/load shedding per policy rather than queuing requests indefinitely.
 
-Không tạo scheduler mới cho mỗi request. Scheduler là tài nguyên dùng chung và phải được dispose khi ứng dụng shutdown.
+Never create a new scheduler per request. Schedulers are shared resources that must be disposed on application shutdown.
 
-## 7. Phân biệt subscribeOn và publishOn
+## 7. Distinguish subscribeOn and publishOn
 
-Hai operator đều ảnh hưởng thread thực thi nhưng có vị trí tác động khác nhau:
+Both operators affect execution threads, yet they apply at different positions:
 
-| Operator | Tác động | Dùng khi |
+| Operator | Effect | Use when |
 |---|---|---|
-| `subscribeOn(scheduler)` | Điều phối quá trình subscribe và thực thi nguồn upstream trên scheduler đó. | Cô lập một nguồn blocking được tạo bằng `fromCallable`, `fromRunnable` hoặc publisher deferred. |
-| `publishOn(scheduler)` | Chuyển các signal và operator downstream sau vị trí đặt nó sang scheduler đó. | Chuyển một đoạn xử lý downstream, ví dụ xử lý CPU hoặc một hàm blocking phía sau. |
+| `subscribeOn(scheduler)` | Schedules subscription and upstream source execution onto that scheduler. | Isolating a blocking source created with `fromCallable`, `fromRunnable`, or a deferred publisher. |
+| `publishOn(scheduler)` | Switches downstream signals and operators after its position onto that scheduler. | Moving a downstream stage, such as CPU processing or a subsequent blocking step. |
 
-Ví dụ `subscribeOn` phù hợp cho nguồn blocking:
+Example where `subscribeOn` fits a blocking source:
 
 ```java
 Mono<Item> item = Mono.fromCallable(() -> blockingRepository.find(id))
@@ -218,7 +218,7 @@ Mono<Item> item = Mono.fromCallable(() -> blockingRepository.find(id))
     .map(this::toResponse);
 ```
 
-Ví dụ `publishOn` chuyển một bước xử lý phía sau:
+Example where `publishOn` switches a downstream step:
 
 ```java
 Mono<Response> response = reactiveRepository.findById(id)
@@ -226,22 +226,22 @@ Mono<Response> response = reactiveRepository.findById(id)
     .map(entity -> legacyFormatter.formatBlocking(entity));
 ```
 
-Ở ví dụ thứ hai, repository reactive vẫn chạy theo cơ chế của nó; bước `legacyFormatter` phía sau `publishOn` chạy trên boundedElastic. Nếu blocking nằm trong source trước `publishOn`, operator này không bảo vệ source.
+In the second example, the reactive repository runs natively; the `legacyFormatter` step after `publishOn` runs on boundedElastic. If blocking happens inside the source before `publishOn`, `publishOn` does not protect the source.
 
-Ví dụ sai thường gặp:
+Common mistake:
 
 ```java
 Mono<Item> item = Mono.fromCallable(() -> blockingRepository.find(id))
     .publishOn(Schedulers.boundedElastic());
 ```
 
-Callable có thể đã chạy trên thread subscribe trước khi `publishOn` chuyển signal downstream. Hãy dùng `subscribeOn` cho source blocking.
+The callable may already run on the subscribing thread before `publishOn` switches downstream signals. Use `subscribeOn` for blocking sources.
 
-## 8. CPU-bound work cũng có thể làm event loop đói
+## 8. CPU-Bound Work Can Starve the Event Loop Too
 
-Không phải chỉ I/O mới gây timeout. Một vòng lặp tính toán dài, mã hóa dữ liệu rất lớn, nén/giải nén nặng hoặc xử lý ảnh trên event loop cũng chiếm thread trong thời gian dài.
+I/O is not the only cause of timeouts. Long computation loops, huge payload encryption, heavy compression/decompression, or image processing on the event loop also monopolize the thread.
 
-Với công việc CPU-bound có thể chia nhỏ hoặc thực thi độc lập, dùng `Schedulers.parallel()` hoặc scheduler CPU riêng có giới hạn:
+For CPU-bound work that can be split or run independently, use `Schedulers.parallel()` or a bounded CPU scheduler:
 
 ```java
 return reactiveRepository.findById(id)
@@ -249,35 +249,35 @@ return reactiveRepository.findById(id)
     .map(this::expensiveCalculation);
 ```
 
-`parallel()` phù hợp cho công việc CPU-bound không blocking. Không dùng nó cho JDBC hoặc `Thread.sleep()`: các thread parallel là non-blocking worker và blocking ở đó cũng có thể làm cạn scheduler hoặc bị BlockHound phát hiện.
+`parallel()` suits non-blocking CPU-bound work. Do not use it for JDBC or `Thread.sleep()`: parallel threads are non-blocking workers, and blocking there can starve the scheduler or trigger BlockHound errors.
 
-Nếu tính toán rất dài, hãy chia batch hoặc giới hạn concurrency để một tác vụ không chiếm CPU quá lâu. Tăng số event-loop thread không phải cách sửa gốc cho một callback chạy quá lâu.
+If computation is very long, chunk work or cap concurrency so one task does not hog CPU too long. Increasing event-loop thread counts is not the root fix for an overlong callback.
 
-## 9. Timeout không tự ngắt một lời gọi blocking
+## 9. Timeouts Do Not Automatically Interrupt Blocking Calls
 
-Một điểm dễ hiểu nhầm là thêm `.timeout(Duration.ofSeconds(2))` không bảo đảm một lời gọi blocking sẽ dừng sau hai giây.
+A common misconception is thinking `.timeout(Duration.ofSeconds(2))` guarantees a blocking call stops after two seconds.
 
-### 9.1. Blocking trước khi publisher được trả về
+### 9.1. Blocking Before the Publisher Is Returned
 
 ```java
 public Mono<Item> lookup(String id) {
-    Item item = blockingRepository.find(id); // chặn ngay tại đây
+    Item item = blockingRepository.find(id); // blocks right here
     return Mono.just(item).timeout(Duration.ofSeconds(2));
 }
 ```
 
-`timeout` chưa thể hoạt động vì method còn chưa trả publisher về cho caller. Nếu lời gọi mất 10 giây, thread gọi method có thể bị giữ 10 giây trước khi operator timeout được thiết lập.
+`timeout` cannot act because the method has not even returned a publisher to the caller yet. If the call takes 10 seconds, the calling thread stays pinned for 10 seconds before the timeout operator is even assembled.
 
-### 9.2. Blocking bên trong fromCallable nhưng chưa chuyển scheduler
+### 9.2. Blocking Inside fromCallable Without Switching Schedulers
 
 ```java
 return Mono.fromCallable(() -> blockingRepository.find(id))
     .timeout(Duration.ofSeconds(2));
 ```
 
-Callable được thực thi khi subscribe. Nếu subscription xảy ra trên event loop, event loop vẫn bị chặn. Timer của `timeout` có thể phát timeout ở scheduler khác, nhưng nó không thể buộc một API đồng bộ bất kỳ dừng ngay lập tức. Thread đang thực hiện blocking call có thể tiếp tục giữ tài nguyên cho tới khi lời gọi trả về hoặc chính API có timeout/cancellation hỗ trợ.
+The callable executes at subscription time. If subscription happens on the event loop, the event loop still blocks. `timeout`'s timer may fire on another scheduler, yet it cannot force an arbitrary synchronous API to halt immediately. The thread running the blocking call may remain tied up until the call returns or the API itself enforces timeout/cancellation.
 
-### 9.3. Timeout sau khi đã chuyển sang boundedElastic
+### 9.3. Timeout After Offloading to boundedElastic
 
 ```java
 return Mono.fromCallable(() -> blockingRepository.find(id))
@@ -285,47 +285,47 @@ return Mono.fromCallable(() -> blockingRepository.find(id))
     .timeout(Duration.ofSeconds(2));
 ```
 
-Event loop không còn bị giữ bởi lời gọi đồng bộ. Nếu quá hai giây, downstream có thể nhận `TimeoutException` và subscription bị cancel. Tuy nhiên, cancellation không bảo đảm driver JDBC hoặc SDK đã dừng thao tác ngay lập tức. Hãy cấu hình query timeout/socket timeout ở chính dependency và đóng tài nguyên theo lifecycle.
+The event loop is no longer held by the synchronous call. After two seconds, downstream receives `TimeoutException` and the subscription cancels. However, cancellation does not guarantee a JDBC driver or SDK aborts mid-flight immediately. Configure native query/socket timeouts on the dependency itself and clean up resources via lifecycle hooks.
 
-Timeout có hai mục đích khác nhau:
+Timeouts serve two distinct goals:
 
-- **Giới hạn thời gian chờ của reactive caller:** ngừng chờ kết quả và phát lỗi timeout.
-- **Giới hạn thời gian chạy của dependency:** yêu cầu database/HTTP/SDK dừng thao tác theo timeout riêng của nó.
+- **Cap reactive caller wait time:** stop waiting for results and emit a timeout error.
+- **Cap dependency execution time:** tell the database/HTTP client/SDK to abort via its native timeout.
 
-Cần cả hai khi dùng blocking client. Nếu chỉ có timeout reactive, thread boundedElastic có thể tiếp tục bị chiếm sau khi caller đã timeout.
+Both are needed with blocking clients. With only a reactive timeout, boundedElastic threads can remain pinned long after the caller timed out.
 
-## 10. Thread pool, connection pool và bulkhead
+## 10. Thread Pools, Connection Pools, and Bulkheads
 
-Chuyển blocking sang boundedElastic bảo vệ event loop, nhưng không làm tài nguyên vô hạn. Cần phối hợp các giới hạn:
+Moving blocking work to boundedElastic protects the event loop, yet resources remain finite. Coordinate limits across layers:
 
-| Tài nguyên | Cần giới hạn | Nếu không giới hạn |
+| Resource | Must bound | If unbounded |
 |---|---|---|
-| Blocking scheduler threads | Số thread tối đa | Quá nhiều thread, context switch và memory tăng. |
-| Scheduler queue | Số task chờ | Request tích lũy, latency tăng và timeout hàng loạt. |
-| JDBC connection pool | Số connection | Thread chờ connection và chiếm scheduler. |
-| Downstream concurrency | Số lời gọi đồng thời | Dependency bị quá tải và retry storm. |
-| Payload/buffer | Kích thước và số phần tử | Heap/direct memory tăng, GC pause và OOM. |
+| Blocking scheduler threads | Max thread count | Thread explosion, heavy context switching, high memory. |
+| Scheduler queue | Max queued tasks | Request pile-up, rising latency, cascading timeouts. |
+| JDBC connection pool | Max connections | Threads stall waiting for connections and pin the scheduler. |
+| Downstream concurrency | Concurrent calls | Dependency overload and retry storms. |
+| Payloads/buffers | Size and item count | Heap/direct memory growth, GC pauses, OOM. |
 
-Một thiết kế thực tế thường đặt concurrency của blocking database work không vượt quá năng lực connection pool, có bounded queue và deadline. Khi scheduler queue đầy, nên trả lỗi quá tải có kiểm soát hoặc dùng bulkhead thay vì tiếp tục xếp hàng.
+A practical design keeps blocking database concurrency within connection pool capacity, enforces bounded queues, and sets deadlines. When the scheduler queue fills, fail fast with controlled overload errors or use a bulkhead instead of queuing indefinitely.
 
-## 11. Chẩn đoán bằng thread dump và BlockHound
+## 11. Diagnose with Thread Dumps and BlockHound
 
-### 11.1. Lấy thread dump khi đang có timeout
+### 11.1. Capture Thread Dumps During Timeouts
 
-Lấy một vài thread dump cách nhau một khoảng ngắn trong lúc sự cố diễn ra. Kiểm tra event-loop thread:
+Take several thread dumps spaced closely apart during the incident. Inspect event-loop threads:
 
-- Thread có tên gợi ý event loop, ví dụ `reactor-tcp-nio-*` hoặc `reactor-http-nio-*` tùy transport/version.
-- Stack trace có nằm trong JDBC driver, HTTP client đồng bộ, filesystem, `Future.get()`, `Thread.sleep()` hoặc lock không?
-- Cùng một stack trace có lặp lại qua nhiều dump không?
-- Có nhiều event-loop thread cùng bị giữ bởi một loại lời gọi không?
+- Look for event-loop thread names such as `reactor-tcp-nio-*` or `reactor-http-nio-*` depending on transport/version.
+- Are stack traces sitting in JDBC drivers, synchronous HTTP clients, filesystem calls, `Future.get()`, `Thread.sleep()`, or locks?
+- Does the exact same stack trace repeat across consecutive dumps?
+- Are multiple event-loop threads pinned by the same call path?
 
-Nếu stack trace thay đổi liên tục trong đoạn tính toán CPU nặng, đó có thể là CPU starvation thay vì I/O blocking. Dùng Java Flight Recorder hoặc profiler để xem thread state, CPU hotspot và lock contention.
+If stack traces change continuously inside heavy CPU computation, that suggests CPU starvation rather than I/O blocking. Use Java Flight Recorder or a profiler to inspect thread states, CPU hotspots, and lock contention.
 
-Tên thread thay đổi theo Reactor Netty version và cấu hình. Hãy nhận diện dựa vào stack trace và thread factory thực tế, không phụ thuộc một prefix cố định.
+Thread names vary with Reactor Netty versions and configuration. Identify threads by stack traces and actual thread factories rather than relying on one fixed prefix.
 
-### 11.2. Dùng BlockHound trong test
+### 11.2. Use BlockHound in Tests
 
-BlockHound phát hiện nhiều thao tác blocking khi chúng chạy trên thread được đánh dấu non-blocking, đặc biệt hữu ích với Reactor. Cài đặt và kích hoạt trong test suite hoặc môi trường phát triển theo hướng dẫn tương thích phiên bản:
+BlockHound detects many blocking operations running on threads marked non-blocking, making it especially useful with Reactor. Install and enable it in test suites or dev environments per version-compatibility instructions:
 
 ```java
 @BeforeAll
@@ -334,7 +334,7 @@ static void installBlockHound() {
 }
 ```
 
-Một test minh họa:
+Illustrative test:
 
 ```java
 StepVerifier.create(
@@ -347,29 +347,29 @@ StepVerifier.create(
     .verify(Duration.ofSeconds(3));
 ```
 
-Test này cố ý chạy `Thread.sleep()` trên scheduler non-blocking để xác nhận BlockHound phát hiện. Với code production, không thêm `allowBlockingCallsInside(...)` chỉ để làm test xanh nếu thao tác thực sự vẫn chặn event loop. Chỉ cho phép một lời gọi đặc biệt khi đã hiểu rõ hành vi, giới hạn và lý do thư viện cần ngoại lệ.
+This test deliberately executes `Thread.sleep()` on a non-blocking scheduler to confirm BlockHound catches it. For production code, do not add `allowBlockingCallsInside(...)` just to turn tests green if the operation actually blocks the event loop. Only allowlist an exception when you fully understand its behavior, bounds, and why the library requires it.
 
-BlockHound không phát hiện mọi dạng starvation hoặc mọi thư viện native. Kết hợp nó với thread dump, metrics và integration test.
+BlockHound does not catch every form of starvation or every native library. Combine it with thread dumps, metrics, and integration tests.
 
-### 11.3. Metrics cần quan sát
+### 11.3. Metrics to Monitor
 
-Theo dõi:
+Track:
 
-- Event-loop pending tasks/queue nếu transport expose metric tương ứng.
-- Thời gian xử lý handler và latency theo route/interaction model.
-- Số tác vụ đang chạy và đang chờ trong boundedElastic/dedicated scheduler.
-- JDBC connection pool active/idle/pending và acquisition time.
-- Timeout, cancellation và lỗi downstream.
-- CPU, GC pause, heap/direct memory và thread count.
-- Số stream đang mở và thời gian từ client cancel tới source cleanup.
+- Event-loop pending tasks/queue depth if exposed by the transport.
+- Handler execution time and latency by route/interaction model.
+- Active and queued tasks on boundedElastic/dedicated schedulers.
+- JDBC connection pool active/idle/pending counts and acquisition time.
+- Timeouts, cancellations, and downstream errors.
+- CPU, GC pauses, heap/direct memory, and thread counts.
+- Open stream count and latency from client cancel to source cleanup.
 
-Tên metric cụ thể phụ thuộc phiên bản Reactor Netty, Micrometer và cấu hình metrics. Hãy xác minh metric có được bật và tag theo route/service có cardinality thấp; không đưa ID người dùng hoặc token vào metric label.
+Exact metric names depend on Reactor Netty, Micrometer, and metrics configuration. Confirm metrics are enabled and tagged with low-cardinality route/service tags; never put user IDs or tokens into metric labels.
 
-## 12. Kiểm thử để chứng minh event loop không bị chặn
+## 12. Testing to Prove the Event Loop Is Not Blocked
 
-Unit test cho publisher giúp xác minh scheduler, nhưng nên có integration test qua RSocket để kiểm tra tác động lên kết nối khác.
+Publisher unit tests verify scheduler switching, yet integration tests over RSocket are needed to verify impact on other connections.
 
-### 12.1. Kiểm tra thread thực thi
+### 12.1. Verify Execution Thread
 
 ```java
 AtomicReference<String> threadName = new AtomicReference<>();
@@ -386,70 +386,70 @@ StepVerifier.create(result)
 assertThat(threadName.get()).contains("boundedElastic");
 ```
 
-Assertion tên thread có thể phụ thuộc scheduler/thread factory và phiên bản. Trong test bền vững hơn, có thể kiểm tra thread không thuộc nhóm event loop đã biết hoặc dùng scheduler test riêng được đặt tên.
+Asserting thread names can depend on scheduler/thread-factory naming and versions. For more resilient tests, assert the thread does not belong to known event-loop groups or use a dedicated named test scheduler.
 
-### 12.2. Kiểm tra một request chậm không chặn route khác
+### 12.2. Verify One Slow Request Does Not Block Other Routes
 
-Tạo hai route:
+Create two routes:
 
-- `legacy.lookup`: dùng blocking repository nhưng được chuyển sang boundedElastic.
-- `health.ping`: trả kết quả reactive nhanh.
+- `legacy.lookup`: uses a blocking repository offloaded to boundedElastic.
+- `health.ping`: returns a fast reactive response.
 
-Cho `legacy.lookup` chờ một latch trong test fixture, sau đó gọi `health.ping` trên một kết nối RSocket khác. Xác nhận `health.ping` vẫn trả kết quả trong deadline khi lookup còn đang chờ. Sau đó nhả latch và xác nhận lookup hoàn tất.
+Have `legacy.lookup` wait on a latch in a test fixture, then call `health.ping` on another RSocket connection. Assert `health.ping` responds within its deadline while the lookup is still waiting. Then release the latch and confirm the lookup completes.
 
-Test này chứng minh blocking work đã được cô lập khỏi event loop. Nếu cả hai route cùng timeout, kiểm tra scheduler boundary và xem có blocking code nào vẫn chạy trước `subscribeOn` hay không.
+This test proves blocking work is isolated off the event loop. If both routes time out together, inspect scheduler boundaries and check whether any blocking code still runs before `subscribeOn`.
 
-### 12.3. Kiểm tra timeout và cancellation
+### 12.3. Verify Timeouts and Cancellation
 
-- Tạo blocking call có timeout phía driver dài hơn timeout reactive.
-- Xác nhận client nhận timeout đúng theo deadline.
-- Xác nhận event-loop thread vẫn xử lý route khác.
-- Quan sát blocking worker còn chạy hay đã dừng; không giả định cancel tự interrupt được SDK.
-- Xác nhận driver timeout cuối cùng giải phóng thread và connection.
-- Kiểm tra cancellation được truyền tới nguồn reactive nếu nguồn hỗ trợ.
+- Configure a blocking call whose driver timeout exceeds the reactive timeout.
+- Confirm the client receives the timeout on deadline.
+- Confirm event-loop threads keep serving other routes.
+- Observe whether the blocking worker stops or keeps running; do not assume cancel automatically interrupts SDKs.
+- Confirm the driver timeout eventually releases the worker thread and connection.
+- Verify cancellation propagates to reactive sources when supported.
 
-## 13. Quy trình xử lý sự cố theo thứ tự
+## 13. Ordered Troubleshooting Workflow
 
-1. **Xác nhận phạm vi:** timeout xảy ra trên một route hay nhiều route/kết nối cùng lúc?
-2. **Lấy thread dump:** thu thập trong lúc latency đang cao; tìm event-loop thread đang chờ I/O, lock hoặc tính toán.
-3. **Tìm lời gọi đồng bộ:** kiểm tra JDBC/JPA, HTTP client, filesystem, `block()`, `Future.get()` và logging.
-4. **Xác định điểm chạy:** lời gọi xảy ra trước khi publisher được tạo, trong source callable hay trong operator downstream?
-5. **Chọn cách sửa:** ưu tiên reactive API; nếu chưa có, bọc đúng lời gọi bằng `fromCallable` và `subscribeOn` với scheduler có giới hạn.
-6. **Đặt timeout ở đúng tầng:** timeout reactive cho caller và timeout native cho database/HTTP/SDK.
-7. **Giới hạn tài nguyên:** thread cap, queue cap, connection pool, concurrency và deadline.
-8. **Kiểm thử chéo:** một request blocking không làm route khác timeout; cancellation và cleanup hoạt động.
-9. **Theo dõi sau triển khai:** latency, pending tasks, scheduler queue, pool wait và timeout rate.
+1. **Confirm scope:** do timeouts affect one route or multiple routes/connections simultaneously?
+2. **Capture thread dumps:** collect dumps while latency is elevated; look for event-loop threads waiting on I/O, locks, or computation.
+3. **Find synchronous calls:** inspect JDBC/JPA, HTTP clients, filesystem I/O, `block()`, `Future.get()`, and logging.
+4. **Pinpoint execution site:** does the call run before the publisher is built, inside a source callable, or inside a downstream operator?
+5. **Apply the right fix:** prefer reactive APIs; otherwise wrap the exact call in `fromCallable` with `subscribeOn` onto a bounded scheduler.
+6. **Set layered timeouts:** reactive timeout for callers and native timeouts for databases/HTTP/SDKs.
+7. **Bound resources:** thread caps, queue caps, connection pools, concurrency, and deadlines.
+8. **Cross-test:** verify one blocking request does not stall fast routes, and verify cancellation/cleanup.
+9. **Monitor post-deploy:** latency, pending tasks, scheduler queues, pool waits, and timeout rates.
 
-Không chữa sự cố bằng cách tăng timeout hoặc tăng event-loop thread trước khi tìm blocking call. Tăng timeout chỉ khiến caller chờ lâu hơn; tăng event loop có thể che triệu chứng tạm thời nhưng không sửa việc chặn thread.
+Do not attempt to fix this by raising timeouts or adding event-loop threads before hunting down blocking calls. Raising timeouts only makes callers wait longer; adding event-loop threads may temporarily mask symptoms without fixing thread starvation.
 
-## 14. Những lỗi sửa sai thường gặp
+## 14. Common Wrong Fixes
 
-- **Chỉ đổi method trả về `Mono`:** lời gọi blocking đã chạy trước khi publisher được tạo.
-- **Dùng `Mono.just(blockingCall())`:** tham số được tính ngay, nên vẫn blocking.
-- **Đặt `publishOn` sau source blocking:** source có thể đã chạy trên event loop trước khi scheduler đổi thread.
-- **Dùng `Mono.defer` mà không đổi scheduler:** chỉ trì hoãn lời gọi, không chuyển thread.
-- **Dùng `Schedulers.parallel()` cho JDBC:** scheduler CPU-bound bị chiếm bởi blocking I/O.
-- **Tạo scheduler cho mỗi request:** tăng thread và không quản lý được lifecycle.
-- **Tăng boundedElastic thread vô hạn:** chuyển starvation từ event loop sang thread/memory/connection pool.
-- **Chỉ đặt `.timeout(...)`:** caller có thể timeout trong khi blocking call vẫn giữ worker.
-- **Giả định cancellation rollback side effect:** cancel không hoàn tác transaction đã commit.
-- **Dùng BlockHound allowlist quá rộng:** che mất lỗi blocking thực tế.
+- **Merely changing return type to `Mono`:** the blocking call already ran before the publisher was created.
+- **Using `Mono.just(blockingCall())`:** the argument evaluates eagerly, so it still blocks.
+- **Placing `publishOn` after a blocking source:** the source already ran on the event loop before the scheduler switched threads.
+- **Using `Mono.defer` without switching schedulers:** defers invocation, yet keeps it on the same thread.
+- **Using `Schedulers.parallel()` for JDBC:** CPU-bound workers get pinned by blocking I/O.
+- **Creating a new scheduler per request:** leaks threads and loses lifecycle management.
+- **Scaling boundedElastic threads without limits:** shifts starvation from the event loop to threads/memory/connection pools.
+- **Adding only `.timeout(...)`:** the caller times out while the blocking call keeps pinning a worker.
+- **Assuming cancellation rolls back side effects:** cancel does not undo committed transactions.
+- **Over-broad BlockHound allowlists:** masks real blocking bugs.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- Handler RSocket không gọi JDBC/JPA/HTTP/filesystem đồng bộ trực tiếp trên event loop.
-- Không gọi `block()`, `Future.get()`, `join()` hoặc `Thread.sleep()` trong reactive callback.
-- Ưu tiên reactive driver/client end-to-end.
-- Blocking legacy được bọc trong `Mono.fromCallable`/`Flux.defer` phù hợp và `subscribeOn` scheduler dành cho blocking.
-- Scheduler có giới hạn thread và queue; được tái sử dụng và dispose theo lifecycle.
-- Concurrency phù hợp với connection pool và năng lực downstream.
-- Có timeout native cho database/HTTP/SDK cùng timeout reactive cho caller.
-- CPU-bound work được chuyển khỏi event loop và có giới hạn concurrency.
-- Có BlockHound hoặc test tương đương để phát hiện blocking trong non-blocking thread.
-- Có integration test chứng minh route nhanh không bị route blocking làm chậm.
-- Có thread dump/metrics để chẩn đoán khi production gặp timeout.
-- Cancellation, timeout và cleanup không bị nhầm với rollback nghiệp vụ.
+- RSocket handlers never invoke synchronous JDBC/JPA/HTTP/filesystem APIs directly on the event loop.
+- No `block()`, `Future.get()`, `join()`, or `Thread.sleep()` inside reactive callbacks.
+- Reactive drivers/clients are preferred end-to-end.
+- Legacy blocking code is wrapped in `Mono.fromCallable`/`Flux.defer` appropriately and moved via `subscribeOn` onto a blocking-dedicated scheduler.
+- Schedulers have thread and queue caps, are reused, and are disposed on lifecycle shutdown.
+- Concurrency matches connection pool and downstream capacity.
+- Native timeouts exist for databases/HTTP/SDKs alongside reactive caller timeouts.
+- CPU-bound work is offloaded from the event loop with bounded concurrency.
+- BlockHound or equivalent tests detect blocking on non-blocking threads.
+- Integration tests prove fast routes are not stalled by blocking routes.
+- Thread dumps/metrics are ready to diagnose production timeouts.
+- Cancellation, timeout, and cleanup are not confused with business rollback.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Timeout do tác vụ blocking trên event loop xảy ra vì một thread I/O dùng chung bị giữ trong khi chờ database, HTTP, file, lock hoặc công việc đồng bộ khác. Reactive return type không tự làm lời gọi blocking trở nên non-blocking. Ưu tiên reactive API; nếu phải dùng thư viện blocking, đặt lời gọi bên trong `Mono.fromCallable(...)` và chuyển source bằng `subscribeOn(Schedulers.boundedElastic())` hoặc scheduler riêng có giới hạn. `publishOn` chỉ chuyển các bước downstream sau vị trí đặt nó, còn `timeout` và cancellation không bảo đảm ngắt ngay một lời gọi đồng bộ. Dùng thread dump, BlockHound, metrics và integration test để xác nhận event loop tiếp tục phục vụ các kết nối khác khi blocking work đang chạy.
+Timeouts from event-loop blocking happen because a shared I/O thread gets held waiting on databases, HTTP, files, locks, or other synchronous work. A reactive return type does not automatically make blocking calls non-blocking. Prefer reactive APIs; when legacy blocking libraries are required, place the call inside `Mono.fromCallable(...)` and shift the source with `subscribeOn(Schedulers.boundedElastic())` or a bounded dedicated scheduler. `publishOn` only shifts downstream steps after its placement, and `timeout` or cancellation cannot guarantee immediate interruption of synchronous calls. Use thread dumps, BlockHound, metrics, and integration tests to ensure the event loop continues serving other connections while blocking work runs.

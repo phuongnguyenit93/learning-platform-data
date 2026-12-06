@@ -1,16 +1,16 @@
-# Sử dụng moved block để ghi nhận thay đổi địa chỉ tài nguyên
+# Using moved Blocks to Record Resource Address Changes
 
-Trong Terraform, địa chỉ resource là một phần của danh tính mà Terraform dùng để liên kết cấu hình với đối tượng được quản lý trong state. Khi đổi tên resource, chuyển resource vào module con hoặc đổi tên module, địa chỉ trong HCL có thể thay đổi dù đối tượng trên cloud vẫn là cùng một đối tượng. Nếu Terraform không biết hai địa chỉ cũ và mới đại diện cho cùng một đối tượng, plan có thể đề xuất xóa resource cũ và tạo resource mới.
+In Terraform, a resource address is part of the identity Terraform uses to link configuration to a managed object in state. When renaming a resource, moving a resource into a child module, or renaming a module, the address in HCL can change even though the object in the cloud remains the same object. If Terraform does not know that the old and new addresses represent the same object, the plan may propose destroying the old resource and creating a new one.
 
-Khối `moved` cho phép khai báo tường minh rằng một địa chỉ Terraform trước đây đã được chuyển sang địa chỉ mới. Terraform dùng thông tin này để cập nhật binding trong state trước khi lập kế hoạch cho cấu hình mới. Nhờ đó, việc tổ chức lại mã nguồn có thể được thực hiện mà không buộc hạ tầng phải bị thay thế chỉ vì tên hoặc vị trí resource thay đổi.
+The `moved` block lets you explicitly declare that a previous Terraform address has been moved to a new address. Terraform uses this information to update the binding in state before planning for the new configuration. As a result, source code reorganization can be carried out without forcing infrastructure to be replaced simply because a resource name or location changed.
 
-Bài này trình bày cấu trúc địa chỉ Terraform, cú pháp `moved` block, các trường hợp đổi tên và di chuyển resource/module, cách xử lý `count` và `for_each`, quy trình review plan, cũng như cách duy trì tương thích khi phát hành module dùng chung.
+This lesson covers Terraform address structure, `moved` block syntax, cases for renaming and moving resources/modules, handling `count` and `for_each`, the plan review workflow, and maintaining compatibility when publishing shared modules.
 
-## 1. Địa chỉ Terraform xác định vị trí của resource trong cấu hình
+## 1. Terraform Addresses Identify a Resource's Location in Configuration
 
-Terraform không chỉ nhận diện một đối tượng bằng ID do cloud provider cấp. Terraform còn quản lý một địa chỉ cấu hình để biết đối tượng đó thuộc resource block nào và thuộc module instance nào.
+Terraform does not identify an object solely by the ID issued by the cloud provider. Terraform also manages a configuration address to know which resource block and which module instance the object belongs to.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -19,13 +19,13 @@ resource "aws_instance" "application" {
 }
 ```
 
-Địa chỉ của resource này trong root module là:
+The address of this resource in the root module is:
 
 ```text
 aws_instance.application
 ```
 
-Nếu resource nằm trong module:
+If the resource lives inside a module:
 
 ```hcl
 module "compute" {
@@ -33,13 +33,13 @@ module "compute" {
 }
 ```
 
-và module con khai báo `aws_instance.server`, địa chỉ đầy đủ có dạng:
+and the child module declares `aws_instance.server`, the full address takes the form:
 
 ```text
 module.compute.aws_instance.server
 ```
 
-Khi module hoặc resource có `count`/`for_each`, địa chỉ còn có instance key, ví dụ:
+When a module or resource uses `count`/`for_each`, the address also includes an instance key, for example:
 
 ```text
 aws_instance.application[0]
@@ -47,11 +47,11 @@ aws_instance.application["api"]
 module.compute["primary"].aws_instance.server
 ```
 
-Địa chỉ này là khóa liên kết giữa cấu hình và state. Đổi tên block hoặc chuyển vị trí có thể làm địa chỉ thay đổi dù ID cloud không đổi. Đây là lý do cần một cơ chế ghi nhận việc di chuyển.
+This address is the linking key between configuration and state. Renaming a block or changing its location can change the address even if the cloud ID does not change. This is why a mechanism to record moves is needed.
 
-## 2. Vì sao cần moved block?
+## 2. Why Are moved Blocks Needed?
 
-Giả sử resource ban đầu có tên `aws_instance.web`, sau đó nhóm muốn đổi tên thành `aws_instance.application` để thống nhất quy ước:
+Suppose a resource was originally named `aws_instance.web`, and then the team wants to rename it to `aws_instance.application` to standardize conventions:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -60,7 +60,7 @@ resource "aws_instance" "web" {
 }
 ```
 
-Sau refactor:
+After refactoring:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -69,9 +69,9 @@ resource "aws_instance" "application" {
 }
 ```
 
-Nếu chỉ đổi tên mà không cung cấp thông tin di chuyển, Terraform có thể hiểu `aws_instance.web` đã bị loại bỏ và `aws_instance.application` là resource mới. Plan khi đó có thể hiển thị destroy/create.
+If you only rename it without providing move information, Terraform may interpret `aws_instance.web` as removed and `aws_instance.application` as a new resource. The plan could then show a destroy/create.
 
-Thêm `moved` block:
+Add a `moved` block:
 
 ```hcl
 moved {
@@ -80,13 +80,13 @@ moved {
 }
 ```
 
-Khối này thông báo cho Terraform rằng địa chỉ cũ `aws_instance.web` được chuyển sang `aws_instance.application`. Terraform cập nhật địa chỉ binding trong state rồi tiếp tục so sánh cấu hình mới với đối tượng đã có.
+This block informs Terraform that the old address `aws_instance.web` is moved to `aws_instance.application`. Terraform updates the binding address in state and then proceeds to compare the new configuration against the existing object.
 
-`moved` block không tạo một resource mới trên cloud và cũng không tự thay đổi thuộc tính của resource. Nó ghi nhận thay đổi địa chỉ trong Terraform state. Plan vẫn có thể đề xuất update hoặc replace nếu các thuộc tính HCL thực sự thay đổi.
+A `moved` block does not create a new resource in the cloud and does not itself modify the resource's attributes. It records an address change in Terraform state. The plan may still propose updates or replacements if HCL attributes actually changed.
 
-## 3. Cú pháp và phiên bản Terraform
+## 3. Syntax and Terraform Version
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```hcl
 moved {
@@ -95,9 +95,9 @@ moved {
 }
 ```
 
-`from` và `to` là địa chỉ Terraform, không phải chuỗi được đặt trong dấu ngoặc kép. Chúng phải là các địa chỉ tĩnh mà Terraform có thể xác định khi phân tích cấu hình.
+`from` and `to` are Terraform addresses, not quoted strings. They must be static addresses that Terraform can resolve when parsing configuration.
 
-`moved` block được hỗ trợ từ Terraform 1.1.0. Root module hoặc module công bố block này cần khai báo phiên bản tối thiểu phù hợp:
+`moved` blocks have been supported since Terraform 1.1.0. A root module or published module using this block should declare an appropriate minimum version:
 
 ```hcl
 terraform {
@@ -105,11 +105,11 @@ terraform {
 }
 ```
 
-Không đặt biểu thức động, biến hoặc hàm vào `from`/`to`. `moved` block là chỉ dẫn migration tĩnh để Terraform có thể xác định quan hệ giữa địa chỉ cũ và mới trước khi lập kế hoạch.
+Do not put dynamic expressions, variables, or functions in `from`/`to`. A `moved` block is a static migration directive so Terraform can determine the relationship between old and new addresses before planning.
 
-## 4. Đổi tên một resource trong cùng module
+## 4. Renaming a Resource Within the Same Module
 
-Đây là trường hợp đơn giản nhất. Ban đầu:
+This is the simplest case. Initially:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -117,7 +117,7 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Sau khi đổi tên block:
+After renaming the block:
 
 ```hcl
 resource "aws_s3_bucket" "audit_logs" {
@@ -130,15 +130,15 @@ moved {
 }
 ```
 
-Terraform tìm binding cũ và chuyển nó sang địa chỉ mới. Nếu thuộc tính cấu hình không đổi, plan thường cho biết resource đã được chuyển và không đề xuất thay thế chỉ vì tên block thay đổi.
+Terraform finds the old binding and moves it to the new address. If configuration attributes have not changed, the plan usually indicates the resource has moved and does not propose replacement just because the block name changed.
 
-Đổi tên block không đổi tên bucket trên AWS. Tên bucket là thuộc tính cấu hình và chịu quy tắc riêng của dịch vụ. `moved` block chỉ xử lý địa chỉ Terraform.
+Renaming the block does not rename the bucket on AWS. The bucket name is a configuration attribute subject to the service's own rules. The `moved` block only handles the Terraform address.
 
-## 5. Đổi tên module call
+## 5. Renaming a Module Call
 
-Địa chỉ resource bao gồm tên module call. Vì vậy, đổi tên module cũng có thể làm thay đổi địa chỉ của tất cả resource bên trong module.
+A resource address includes the module call name. Therefore, renaming a module can also change the addresses of all resources inside that module.
 
-Trước refactor:
+Before refactoring:
 
 ```hcl
 module "app" {
@@ -146,7 +146,7 @@ module "app" {
 }
 ```
 
-Sau refactor:
+After refactoring:
 
 ```hcl
 module "application" {
@@ -159,13 +159,13 @@ moved {
 }
 ```
 
-Di chuyển toàn bộ module instance bằng một `moved` block ở root module giúp Terraform chuyển các địa chỉ con theo module path mới. Không cần khai báo riêng một block cho từng resource con khi ý định là chuyển cả module instance.
+Moving an entire module instance with a single `moved` block in the root module lets Terraform move child addresses along the new module path. You do not need to declare a separate block for each child resource when the intent is to move the whole module instance.
 
-Nếu module call dùng `count` hoặc `for_each`, địa chỉ module cũng có instance key. Khi chuyển toàn bộ module collection, hãy kiểm tra địa chỉ cũ/mới và plan của từng instance; nếu chỉ một số instance được đổi key, cần khai báo ánh xạ cụ thể cho những instance đó.
+If the module call uses `count` or `for_each`, the module address also has an instance key. When moving an entire module collection, check the old/new addresses and the plan for each instance; if only some instances have their keys changed, declare specific mappings for those instances.
 
-## 6. Chuyển resource từ root module vào module con
+## 6. Moving a Resource from the Root Module Into a Child Module
 
-Khi một cấu hình lớn được chia thành module chuyên trách, resource có thể chuyển từ root module vào module con. Ví dụ ban đầu:
+As a large configuration is split into specialized modules, a resource may move from the root module into a child module. Initial example:
 
 ```hcl
 resource "aws_instance" "api" {
@@ -175,7 +175,7 @@ resource "aws_instance" "api" {
 }
 ```
 
-Sau refactor, root module gọi module compute:
+After refactoring, the root module calls the compute module:
 
 ```hcl
 module "compute" {
@@ -192,7 +192,7 @@ moved {
 }
 ```
 
-Trong module con `modules/compute`, resource được khai báo:
+Inside the child module `modules/compute`, the resource is declared:
 
 ```hcl
 resource "aws_instance" "server" {
@@ -202,27 +202,27 @@ resource "aws_instance" "server" {
 }
 ```
 
-Địa chỉ cũ ở root module được chuyển sang địa chỉ có tiền tố `module.compute`. Terraform có thể tiếp tục quản lý cùng instance trên cloud nếu loại resource và dữ liệu state tương thích.
+The old address in the root module is moved to an address prefixed with `module.compute`. Terraform can continue managing the same cloud instance if the resource type and state data are compatible.
 
-Khi thực hiện, cần kiểm tra các tham chiếu tới resource cũ trong output, policy, data flow và các module khác. Chuyển địa chỉ state không tự sửa những tham chiếu HCL đã đổi tên.
+When doing this, check references to the old resource in outputs, policies, data flows, and other modules. Moving the state address does not automatically fix renamed HCL references.
 
-## 7. Chuyển resource giữa các module con
+## 7. Moving a Resource Between Child Modules
 
-Một trường hợp khác là resource đang nằm trong module tổng hợp nhưng sau đó được chuyển sang module chuyên trách.
+Another case is a resource currently inside an umbrella module that is later moved to a specialized module.
 
-Ví dụ địa chỉ cũ:
+Example old address:
 
 ```text
 module.platform.aws_db_instance.primary
 ```
 
-Địa chỉ mới:
+New address:
 
 ```text
 module.database.aws_db_instance.primary
 ```
 
-Ở root module, khai báo:
+In the root module, declare:
 
 ```hcl
 moved {
@@ -231,13 +231,13 @@ moved {
 }
 ```
 
-Module đích phải được khai báo và chứa resource tại địa chỉ mới. Terraform dùng block ở root module để nhận diện việc di chuyển giữa hai nhánh module trong cùng cấu hình/state.
+The target module must be declared and contain the resource at the new address. Terraform uses the block in the root module to recognize the move between two module branches within the same configuration/state.
 
-Nếu module cũ và mới được phát hành như hai module độc lập cho các nhóm khác nhau, cần xác định rõ nơi đặt migration block. Migration phải được khai báo trong cấu hình có thể nhìn thấy cả địa chỉ cũ và địa chỉ mới của cùng state.
+If the old and new modules are published as two independent modules for different teams, clearly determine where to place the migration block. The migration must be declared in a configuration that can see both the old address and the new address of the same state.
 
-## 8. Di chuyển resource có count
+## 8. Moving Resources With count
 
-Resource dùng `count` có địa chỉ instance theo chỉ số số nguyên. Ví dụ:
+Resources using `count` have integer-indexed instance addresses. For example:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -247,14 +247,14 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Địa chỉ các instance có dạng:
+The instance addresses look like:
 
 ```text
 aws_instance.worker[0]
 aws_instance.worker[1]
 ```
 
-Nếu đổi tên resource block nhưng vẫn giữ cách đánh chỉ số, có thể khai báo di chuyển cả resource:
+If renaming the resource block while keeping the same indexing scheme, you can declare a move for the whole resource:
 
 ```hcl
 resource "aws_instance" "batch_worker" {
@@ -269,7 +269,7 @@ moved {
 }
 ```
 
-Terraform chuyển các instance từ địa chỉ resource cũ sang resource mới tương ứng. Nếu chỉ muốn di chuyển một instance cụ thể, có thể dùng địa chỉ có index ở cả hai đầu:
+Terraform moves the instances from the old resource address to the corresponding new resource. If you only want to move a specific instance, you can use indexed addresses on both ends:
 
 ```hcl
 moved {
@@ -278,13 +278,13 @@ moved {
 }
 ```
 
-Khi thay đổi số lượng hoặc thứ tự phần tử, không nên mặc định rằng index cũ vẫn đại diện cùng một máy chủ. Hãy đối chiếu từng instance với ý nghĩa thực tế và kiểm tra plan để tránh gán nhầm state.
+When changing the item count or order, do not assume the old index still represents the same server. Cross-reference each instance with its actual identity and check the plan to avoid misassigning state.
 
-## 9. Chuyển từ count sang for_each
+## 9. Converting from count to for_each
 
-Chuyển từ `count` sang `for_each` thường giúp địa chỉ instance ổn định hơn vì key có ý nghĩa thay vì phụ thuộc vị trí trong list.
+Converting from `count` to `for_each` generally gives more stable instance addresses because keys are meaningful rather than dependent on list position.
 
-Trước:
+Before:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -294,7 +294,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Sau:
+After:
 
 ```hcl
 variable "workers" {
@@ -308,7 +308,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Nếu instance cũ ở index 0 tương ứng với worker key `api`, cần ánh xạ chính xác:
+If the old instance at index 0 corresponds to worker key `api`, map it accurately:
 
 ```hcl
 moved {
@@ -317,7 +317,7 @@ moved {
 }
 ```
 
-Lặp lại cho các instance còn lại, với key phản ánh đúng đối tượng đang tồn tại:
+Repeat for the remaining instances, with keys reflecting the actual existing objects:
 
 ```hcl
 moved {
@@ -326,18 +326,18 @@ moved {
 }
 ```
 
-Không suy ra key chỉ từ thứ tự list nếu list có thể thay đổi. Nên tạo bảng đối chiếu index cũ với key mới dựa trên thuộc tính ổn định như instance ID, vai trò hoặc tên workload. Mỗi instance phải được ánh xạ đúng một lần.
+Do not infer keys solely from list order if the list could have changed. Build a lookup table mapping old indices to new keys based on stable attributes such as instance ID, role, or workload name. Each instance must be mapped exactly once.
 
-## 10. Di chuyển instance khi đổi key for_each
+## 10. Moving Instances When Changing for_each Keys
 
-Resource dùng `for_each` có địa chỉ instance theo key:
+Resources using `for_each` have keyed instance addresses:
 
 ```text
 aws_instance.service["frontend"]
 aws_instance.service["backend"]
 ```
 
-Nếu nhóm đổi key từ `frontend` sang `web`, có thể khai báo:
+If the team changes the key from `frontend` to `web`, you can declare:
 
 ```hcl
 moved {
@@ -346,59 +346,59 @@ moved {
 }
 ```
 
-Block này giữ binding của instance khi key thay đổi. Cần cập nhật mọi tham chiếu dùng key cũ, chẳng hạn `aws_instance.service["frontend"].id`, sang key mới.
+This block preserves the instance's binding when the key changes. Update all references using the old key, such as `aws_instance.service["frontend"].id`, to the new key.
 
-Nếu đổi nhiều key, khai báo một block cho mỗi ánh xạ. `moved` block không hỗ trợ vòng lặp để sinh migration tự động từ map; các địa chỉ cần được viết tường minh và review được.
+If changing multiple keys, declare one block per mapping. `moved` blocks do not support loops to automatically generate migrations from maps; addresses must be written explicitly and remain reviewable.
 
-Không dùng một moved block có địa chỉ nguồn và đích trùng hoặc tạo chuỗi ánh xạ mâu thuẫn. Một địa chỉ đích không nên được nhận đồng thời từ nhiều địa chỉ nguồn.
+Do not use a moved block with identical source and destination addresses or create conflicting mapping chains. A single destination address should not receive bindings from multiple source addresses simultaneously.
 
-## 11. Đổi cả địa chỉ resource và kiểu resource
+## 11. Changing Both Resource Address and Resource Type
 
-Phần lớn refactor chỉ đổi tên hoặc module path trong khi resource type vẫn giữ nguyên. Một số tình huống nâng cao có thể chuyển state giữa hai resource type khác nhau, nhưng chỉ thực hiện được khi provider hỗ trợ cơ chế chuyển đổi state tương ứng và phiên bản Terraform/provider có hỗ trợ.
+Most refactors only rename or change the module path while keeping the resource type unchanged. Some advanced scenarios can move state between two different resource types, but only when the provider supports the corresponding state conversion mechanism and the Terraform/provider versions support it.
 
-Không giả định rằng có thể chuyển tùy ý `aws_instance` thành một resource type khác chỉ bằng cách sửa `from` và `to`. Trước khi thực hiện:
+Do not assume you can arbitrarily convert `aws_instance` into another resource type simply by editing `from` and `to`. Before proceeding:
 
-- Kiểm tra tài liệu của Terraform và provider về resource state move.
-- Xác nhận hai resource type có thể chuyển đổi state an toàn.
-- Đọc hướng dẫn migration và giới hạn phiên bản.
-- Tạo backup state theo quy trình backend.
-- Thử trong môi trường có state đại diện và review plan.
+- Check Terraform and provider documentation on resource state moves.
+- Confirm the two resource types can safely convert state.
+- Read migration guides and version limitations.
+- Create a state backup per backend procedures.
+- Test in an environment with representative state and review the plan.
 
-Nếu provider không hỗ trợ chuyển đổi, cần thiết kế migration khác. Có thể phải tạo resource mới, chuyển dữ liệu hoặc traffic, xác nhận hoạt động rồi mới loại bỏ resource cũ. Không dùng moved block để che giấu một thay đổi kiến trúc không tương thích.
+If the provider does not support conversion, design a different migration. You may need to create the new resource, migrate data or traffic, verify operation, and only then remove the old resource. Do not use moved blocks to mask an incompatible architectural change.
 
-## 12. Terraform xử lý moved block trong plan như thế nào?
+## 12. How Does Terraform Process moved Blocks During Plan?
 
-Khi chạy plan, Terraform đọc các `moved` block và so sánh địa chỉ cũ với địa chỉ mới trong state. Nếu tìm thấy binding tại địa chỉ nguồn, Terraform chuyển binding sang địa chỉ đích trước khi tính toán những thay đổi còn lại.
+When running plan, Terraform reads `moved` blocks and matches old addresses against new addresses in state. If it finds a binding at the source address, Terraform moves the binding to the destination address before computing remaining changes.
 
-Quy trình khái quát:
+General workflow:
 
-1. Đọc cấu hình và xác định các địa chỉ resource/module hiện tại.
-2. Tìm state binding theo địa chỉ cũ được khai báo trong `from`.
-3. Chuyển binding sang địa chỉ `to` nếu phù hợp.
-4. Refresh và so sánh thuộc tính với cấu hình mới.
-5. Tạo plan cho những thay đổi thuộc tính còn lại.
+1. Read configuration and determine current resource/module addresses.
+2. Locate state bindings matching old addresses declared in `from`.
+3. Move bindings to `to` addresses if applicable.
+4. Refresh and compare attributes against the new configuration.
+5. Generate the plan for remaining attribute changes.
 
-Plan có thể hiển thị thông báo resource đã được moved từ địa chỉ cũ sang địa chỉ mới. Khi refactor chỉ thay đổi địa chỉ, mục tiêu là không có hành động destroy/create ngoài dự kiến.
+The plan may display notices that resources have moved from old addresses to new addresses. When refactoring only changes addresses, the goal is zero unintended destroy/create actions.
 
-Việc chuyển binding là thao tác state; apply kế hoạch đã duyệt sẽ ghi nhận state theo địa chỉ mới. Nếu plan đồng thời có update thuộc tính, đó là thay đổi riêng cần review.
+Moving bindings is a state operation; applying the approved plan records state under the new addresses. If the plan also includes attribute updates, those are separate changes that need review.
 
-## 13. Quy trình sử dụng moved block an toàn
+## 13. Safe Workflow for Using moved Blocks
 
-Một quy trình refactor có thể thực hiện theo các bước:
+A refactoring workflow can follow these steps:
 
-1. Xác định địa chỉ hiện tại bằng `terraform state list` và đối chiếu với HCL.
-2. Ghi lại địa chỉ đích dự kiến sau refactor.
-3. Tạo backup state theo quy trình của backend trước thay đổi có rủi ro.
-4. Di chuyển hoặc đổi tên resource/module trong HCL.
-5. Thêm `moved` block ánh xạ từ địa chỉ cũ sang địa chỉ mới.
-6. Chạy `terraform fmt` và `terraform validate`.
-7. Tạo plan và kiểm tra thông báo moved.
-8. Xác nhận không có destroy/create ngoài ý định; xem riêng mọi update/replace khác.
-9. Review pull request và phê duyệt theo quy trình môi trường.
-10. Apply plan đã duyệt và kiểm tra state sau migration.
-11. Kiểm tra output, dependency và hành vi ứng dụng.
+1. Identify current addresses with `terraform state list` and cross-reference with HCL.
+2. Record expected target addresses after refactoring.
+3. Create a state backup per backend procedures before risky changes.
+4. Move or rename the resource/module in HCL.
+5. Add `moved` blocks mapping old addresses to new addresses.
+6. Run `terraform fmt` and `terraform validate`.
+7. Generate a plan and verify the moved notices.
+8. Confirm no unintended destroy/create; inspect any other updates/replacements separately.
+9. Review the pull request and approve per environment workflow.
+10. Apply the approved plan and verify state after migration.
+11. Verify outputs, dependencies, and application behavior.
 
-Ví dụ các lệnh quan sát:
+Example observation commands:
 
 ```bash
 terraform state list
@@ -407,37 +407,37 @@ terraform show refactor.tfplan
 terraform state list
 ```
 
-Không chạy `terraform state mv` cùng lúc với một `moved` block cho cùng một ánh xạ. Chọn một cơ chế migration phù hợp và tránh để hai thao tác cùng cố chuyển một binding.
+Do not run `terraform state mv` simultaneously with a `moved` block for the same mapping. Choose one appropriate migration mechanism and avoid having two operations try to move the same binding.
 
-## 14. Đọc plan để phát hiện migration sai
+## 14. Reading the Plan to Detect Incorrect Migrations
 
-Sau khi thêm `moved` block, không chỉ tìm từ khóa “moved” rồi kết luận thành công. Hãy kiểm tra:
+After adding `moved` blocks, do not just look for the keyword "moved" and conclude success. Check:
 
-- Địa chỉ nguồn có đúng với state hiện tại không?
-- Địa chỉ đích có khớp resource/module mới trong HCL không?
-- Resource có được chuyển đúng instance key không?
-- Có resource nào bị destroy hoặc create vì thiếu mapping không?
-- Có resource nào bị replace do thuộc tính cấu hình thay đổi không?
-- Output và các tham chiếu downstream có được cập nhật không?
-- Plan có tác động ngoài phạm vi refactor không?
+- Does the source address match the current state?
+- Does the destination address match the new resource/module in HCL?
+- Was the resource moved to the right instance key?
+- Is any resource being destroyed or created due to a missing mapping?
+- Is any resource being replaced due to changed configuration attributes?
+- Have outputs and downstream references been updated?
+- Does the plan affect anything outside the refactoring scope?
 
-Nếu Terraform báo địa chỉ nguồn không tồn tại, có thể state đã được di chuyển trước đó, workspace đang dùng khác, hoặc địa chỉ cũ không chính xác. Kiểm tra state và workspace trước khi sửa migration block.
+If Terraform reports the source address does not exist, the state may have already been moved, a different workspace may be selected, or the old address may be inaccurate. Check state and workspace before editing migration blocks.
 
-Nếu địa chỉ đích đã có một object khác trong state, Terraform không thể tùy tiện ghi đè binding. Cần xác minh object nào là chủ sở hữu và lập kế hoạch xử lý xung đột trước khi tiếp tục.
+If the destination address already holds another object in state, Terraform cannot arbitrarily overwrite the binding. Verify which object owns it and plan conflict resolution before continuing.
 
-## 15. moved block và terraform state mv khác nhau thế nào?
+## 15. How Do moved Blocks and terraform state mv Differ?
 
-Hai cách đều có thể thay đổi địa chỉ binding trong state nhưng phục vụ quy trình khác nhau:
+Both approaches can change binding addresses in state, but they serve different workflows:
 
-| Tiêu chí | `moved` block | `terraform state mv` |
+| Criterion | `moved` block | `terraform state mv` |
 | --- | --- | --- |
-| Cách khai báo | Trong HCL, có thể review cùng pull request | Lệnh CLI chạy trực tiếp trên state |
-| Khả năng lặp lại | Có, mọi state dùng cấu hình có thể áp dụng migration | Cần chạy riêng cho từng state |
-| Lưu dấu migration trong repository | Có | Không tự tạo migration block |
-| Phù hợp | Refactor có kiểm soát, module dùng chung, nhiều workspace | Thao tác state thủ công hoặc migration đặc biệt |
-| Kiểm tra | Thể hiện trong plan trước apply | Cần backup và xác minh kết quả state sau lệnh |
+| How declared | In HCL, reviewable with the pull request | CLI command run directly against state |
+| Repeatability | Yes, any state using the configuration can apply the migration | Must be run separately for each state |
+| Recorded in repository | Yes | Does not automatically create migration blocks |
+| Best suited for | Controlled refactors, shared modules, multiple workspaces | Manual state operations or special migrations |
+| Verification | Shown in plan before apply | Requires backup and verifying state after command |
 
-Ví dụ lệnh CLI:
+Example CLI command:
 
 ```bash
 terraform state mv \
@@ -445,60 +445,60 @@ terraform state mv \
   aws_instance.application
 ```
 
-Lệnh này thực hiện thay đổi địa chỉ state ngay khi chạy. Trong khi đó, `moved` block ghi migration vào cấu hình và Terraform xử lý nó trong quy trình plan/apply.
+This command changes the state address immediately when run. In contrast, a `moved` block records the migration in configuration and Terraform processes it during the plan/apply workflow.
 
-Với module tái sử dụng được nhiều nhóm gọi, `moved` block thường thuận tiện hơn vì migration đi cùng phiên bản module. Với thao tác một lần trên state cụ thể, `state mv` có thể phù hợp nếu đã có backup, khóa state và quy trình phê duyệt.
+For reusable modules called by multiple teams, `moved` blocks are usually more convenient because the migration travels with the module version. For one-off operations on a specific state, `state mv` can be appropriate given backups, state locking, and an approval process.
 
-## 16. Giữ moved block để hỗ trợ state cũ
+## 16. Keeping moved Blocks to Support Older States
 
-Một `moved` block có thể là một phần của hợp đồng nâng cấp module. Giả sử phiên bản 1 của module dùng địa chỉ `aws_instance.web`; phiên bản 2 đổi thành `aws_instance.application` và thêm moved block.
+A `moved` block can be part of a module's upgrade contract. Suppose version 1 of a module uses `aws_instance.web`; version 2 renames it to `aws_instance.application` and adds a moved block.
 
-Người dùng module nâng cấp lên phiên bản 2 có state cũ sẽ được Terraform hướng dẫn chuyển địa chỉ. Nếu nhà cung cấp module xóa moved block quá sớm, người dùng có state chưa được nâng cấp có thể gặp plan destroy/create khi chuyển sang phiên bản mới.
+Module users upgrading to version 2 with old state will have Terraform guide the address transition. If the module publisher deletes the moved block too early, users with un-upgraded state may get a destroy/create plan when moving to the new version.
 
-Vì vậy:
+Therefore:
 
-- Giữ moved block trong các phiên bản module tiếp theo theo chính sách tương thích.
-- Chỉ cân nhắc loại bỏ khi đã có cơ sở rằng các state được hỗ trợ đều đã đi qua migration.
-- Với module công khai hoặc dùng chung, ưu tiên giữ migration history lâu dài nếu chi phí duy trì thấp.
-- Ghi rõ phiên bản module nào giới thiệu thay đổi địa chỉ.
-- Cung cấp hướng dẫn nếu người dùng bỏ qua nhiều phiên bản module.
+- Keep moved blocks across subsequent module versions according to your compatibility policy.
+- Only consider removing them once there is basis that supported states have gone through the migration.
+- For public or shared modules, prefer retaining migration history long-term if maintenance cost is low.
+- Clearly document which module version introduced the address change.
+- Provide instructions if users skip multiple module versions.
 
-Mỗi root module/workspace có state riêng. Một nhóm có thể đã nâng cấp staging nhưng production vẫn còn state cũ; việc giữ moved block giúp production vẫn có đường migration khi được nâng cấp sau.
+Each root module/workspace has its own state. One team may have upgraded staging while production still has old state; keeping the moved block ensures production still has a migration path when upgraded later.
 
-## 17. moved block không thay thế quy trình chuyển state giữa backend
+## 17. moved Blocks Do Not Replace Cross-Backend State Transfers
 
-`moved` block xử lý thay đổi địa chỉ trong phạm vi state mà cấu hình đang quản lý. Nó không tự chuyển state từ backend này sang backend khác, không hợp nhất hai state và không chuyển ownership giữa hai hệ thống Terraform độc lập.
+A `moved` block handles address changes within the state managed by the configuration. It does not automatically move state from one backend to another, merge two states, or transfer ownership between two independent Terraform systems.
 
-Nếu cần chuyển resource từ một state sang state khác, phải có quy trình migration riêng:
+If you need to move a resource from one state to another, use a separate migration workflow:
 
-- Xác định state nguồn và state đích.
-- Ngăn các pipeline hoặc người vận hành cùng ghi hai state trong thời gian chuyển.
-- Backup cả hai state.
-- Chuyển binding bằng công cụ/quy trình phù hợp, hoặc import vào state đích và loại binding khỏi state nguồn theo thứ tự đã thiết kế.
-- Kiểm tra không có hai state cùng quản lý một đối tượng.
-- Tạo plan ở cả hai phía trước khi tiếp tục apply.
+- Identify source state and destination state.
+- Prevent pipelines or operators from writing to either state during the transfer.
+- Back up both states.
+- Transfer the binding using an appropriate tool/workflow, or import into the destination state and remove the binding from the source state in the designed order.
+- Verify no two states manage the same object.
+- Generate plans on both sides before continuing to apply.
 
-Không dùng `moved` block để giải quyết việc một resource được chuyển sang repository hoặc backend độc lập mà không có quan hệ state chung.
+Do not use `moved` blocks to solve moving a resource into an independent repository or backend that shares no common state.
 
-## 18. Các giới hạn và lỗi thường gặp
+## 18. Common Limitations and Errors
 
-Một số trường hợp cần chú ý:
+Watch out for these cases:
 
-- `from` không khớp địa chỉ đang có trong state.
-- `to` chưa tồn tại trong cấu hình mới.
-- Hai địa chỉ nguồn cùng trỏ tới một đích.
-- Địa chỉ đích đã có binding của đối tượng khác.
-- Instance key bị ánh xạ sai khi đổi `count` sang `for_each`.
-- Module/resource mới có thuộc tính khác và plan cần update hoặc replace.
-- Người dùng module đang chạy phiên bản Terraform thấp hơn 1.1.
-- Migration được thêm vào một root module nhưng plan thực tế chạy ở root module khác.
-- State đã được di chuyển thủ công nhưng moved block vẫn mô tả một mapping không còn phù hợp với các state còn lại.
+- `from` does not match an address present in state.
+- `to` does not yet exist in the new configuration.
+- Two source addresses point to the same destination.
+- The destination address already has a binding to another object.
+- Instance keys mapped incorrectly when converting `count` to `for_each`.
+- The new module/resource has different attributes and the plan needs an update or replace.
+- Module users are running a Terraform version older than 1.1.
+- The migration was added to one root module while the actual plan runs in another root module.
+- State was moved manually, yet a moved block still describes a mapping no longer valid for remaining states.
 
-Khi gặp lỗi, hãy kiểm tra địa chỉ và state trước. Không xóa resource khỏi state hoặc thêm `-target` chỉ để làm plan hết lỗi mà chưa hiểu nguyên nhân.
+When encountering errors, inspect addresses and state first. Do not remove a resource from state or add `-target` just to make the plan error-free without understanding the cause.
 
-## 19. Ví dụ refactor hoàn chỉnh: đổi tên resource và module
+## 19. Complete Refactoring Example: Renaming Both Resource and Module
 
-Giả sử root module ban đầu:
+Suppose the root module initially has:
 
 ```hcl
 module "app" {
@@ -506,7 +506,7 @@ module "app" {
 }
 ```
 
-Trong module application có:
+Inside the application module:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -515,7 +515,7 @@ resource "aws_instance" "web" {
 }
 ```
 
-Nhóm muốn đổi tên module thành `application` và resource thành `server`. Cấu hình sau refactor:
+The team wants to rename the module to `application` and the resource to `server`. Configuration after refactoring:
 
 ```hcl
 module "application" {
@@ -528,7 +528,7 @@ moved {
 }
 ```
 
-Trong module application, resource đổi thành:
+Inside the application module, the resource becomes:
 
 ```hcl
 resource "aws_instance" "server" {
@@ -542,37 +542,37 @@ moved {
 }
 ```
 
-Ở root module, block đầu tiên chuyển toàn bộ module instance từ `module.app` sang `module.application`. Trong module con, block thứ hai chuyển địa chỉ resource bên trong module từ `aws_instance.web` sang `aws_instance.server`.
+In the root module, the first block moves the entire module instance from `module.app` to `module.application`. Inside the child module, the second block moves the resource address within the module from `aws_instance.web` to `aws_instance.server`.
 
-Trước khi apply, cần chạy plan ở root module sử dụng module này. Kiểm tra toàn bộ địa chỉ được chuyển, không có destroy/create ngoài dự kiến và các output của module vẫn được root module sử dụng đúng.
+Before applying, run a plan in the root module that uses this module. Verify all addresses moved, there are no unintended destroy/create actions, and module outputs remain properly used by the root module.
 
-## 20. Checklist review moved block
+## 20. moved Block Review Checklist
 
-- [ ] Đã xác định địa chỉ cũ từ state thực tế.
-- [ ] Địa chỉ mới tồn tại trong HCL sau refactor.
-- [ ] `from` và `to` là địa chỉ tĩnh, chính xác.
-- [ ] Resource/module type và khả năng chuyển state tương thích.
-- [ ] Instance key được ánh xạ đúng khi dùng `count` hoặc `for_each`.
-- [ ] Không có mapping xung đột hoặc nhiều nguồn về một đích.
-- [ ] Có backup state theo quy trình trước migration rủi ro.
-- [ ] Plan hiển thị move như dự kiến.
-- [ ] Không có destroy/create ngoài ý định.
-- [ ] Mọi update/replace còn lại đã được giải thích và review.
-- [ ] Output, tham chiếu và dependency downstream đã được cập nhật.
-- [ ] Moved block được giữ đủ lâu để hỗ trợ state cũ ở các workspace/module consumer.
-- [ ] CI chạy đúng root module, Terraform version và workspace.
+- [ ] Old address identified from actual state.
+- [ ] New address exists in HCL after refactoring.
+- [ ] `from` and `to` are static, accurate addresses.
+- [ ] Resource/module type and state transition capability are compatible.
+- [ ] Instance keys are mapped accurately when using `count` or `for_each`.
+- [ ] No conflicting mappings or multiple sources to one destination.
+- [ ] State backup created per procedure before risky migrations.
+- [ ] Plan shows the move as expected.
+- [ ] No unintended destroy/create/replace.
+- [ ] Any remaining updates/replacements are explained and reviewed.
+- [ ] Outputs, references, and downstream dependencies are updated.
+- [ ] Moved blocks are retained long enough to support old state in consumer workspaces/modules.
+- [ ] CI runs against the right root module, Terraform version, and workspace.
 
-## 21. Tự kiểm tra mức độ hiểu bài
+## 21. Self-Check
 
-1. Vì sao đổi tên resource block có thể khiến Terraform đề xuất destroy/create?
-2. `moved` block khai báo điều gì qua `from` và `to`?
-3. Vì sao `moved` block không thay đổi tên hoặc thuộc tính resource trên cloud?
-4. Khi nào có thể chuyển toàn bộ module bằng một moved block?
-5. Cần làm gì khi chuyển resource từ `count` sang `for_each`?
-6. Vì sao mapping instance key cần dựa trên danh tính thực tế thay vì thứ tự list?
-7. `moved` block và `terraform state mv` khác nhau ở cách review và áp dụng như thế nào?
-8. Vì sao module dùng chung nên giữ migration block qua nhiều phiên bản?
-9. `moved` block có thể chuyển state giữa hai backend độc lập không?
-10. Những dấu hiệu nào trong plan cho thấy migration chưa đúng?
+1. Why can renaming a resource block cause Terraform to propose destroy/create?
+2. What does a `moved` block declare via `from` and `to`?
+3. Why does a `moved` block not change the resource's name or attributes in the cloud?
+4. When can an entire module be moved with a single moved block?
+5. What needs to be done when converting a resource from `count` to `for_each`?
+6. Why should instance key mapping be based on actual identity rather than list order?
+7. How do `moved` blocks and `terraform state mv` differ in review and application?
+8. Why should shared modules retain migration blocks across multiple versions?
+9. Can a `moved` block transfer state between two independent backends?
+10. What signs in a plan indicate an incorrect migration?
 
-Khi trả lời được các câu hỏi này, người học có thể thay đổi cấu trúc Terraform configuration mà vẫn duy trì liên kết giữa địa chỉ cũ và mới, đọc plan để phát hiện migration sai và thiết kế quy trình refactor có thể review, lặp lại và tương thích với state cũ.
+Once able to answer these questions, learners can restructure Terraform configurations while maintaining links between old and new addresses, read plans to catch faulty migrations, and design refactoring workflows that are reviewable, repeatable, and compatible with older state.

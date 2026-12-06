@@ -1,32 +1,32 @@
-# Nhận diện cấu hình phụ thuộc phía client hoặc phía broker
+# Identifying Client-Side vs. Broker-Side Configurations
 
-Kafka consumer group rebalance là quá trình coordinator phân phối lại partition cho các consumer member. Một lần rebalance có thể bắt đầu vì consumer tham gia hoặc rời group, heartbeat bị mất, xử lý vượt thời gian cho phép, subscription thay đổi hoặc topic được thêm partition.
+A Kafka consumer group rebalance is the process where the coordinator redistributes partitions among consumer members. A rebalance can begin when consumers join or leave a group, heartbeats are lost, processing exceeds the allowed time, subscriptions change, or partitions are added to a topic.
 
-Khi điều tra rebalance, cần phân biệt **cấu hình do consumer client gửi và thực thi** với **cấu hình broker dùng để giới hạn, điều phối hoặc áp dụng chính sách cho group**. Nhiều tham số có tên gần nhau nhưng thuộc hai phía khác nhau. Ví dụ, client khai báo `session.timeout.ms`, còn broker đặt giới hạn chấp nhận qua `group.min.session.timeout.ms` và `group.max.session.timeout.ms` trong classic group protocol.
+When investigating rebalances, it is essential to distinguish **configurations sent and enforced by the consumer client** from **broker configurations used to constrain, coordinate, or apply policies to the group**. Many parameters have similar names yet belong to opposite sides. For example, the client declares `session.timeout.ms`, while the broker sets acceptance bounds via `group.min.session.timeout.ms` and `group.max.session.timeout.ms` in the classic group protocol.
 
-Bài này giúp xác định cấu hình nằm ở đâu, ai chịu trách nhiệm, cách các giá trị phối hợp với nhau và cách kiểm tra khi consumer group rebalance liên tục hoặc giữ partition quá lâu.
+This article helps determine where configurations live, who owns them, how values interact, and how to inspect them when a consumer group rebalances continuously or holds partitions for too long.
 
-## 1. Rebalance được điều phối như thế nào?
+## 1. How Is Rebalancing Coordinated?
 
-Một consumer group có một group coordinator trên broker. Coordinator theo dõi membership, heartbeat, trạng thái group và assignment của partition. Consumer client tham gia group, gửi heartbeat, gọi poll và thực thi phần xử lý record. Broker điều phối thay đổi group dựa trên giao thức và chính sách đã cấu hình.
+A consumer group has a group coordinator on a broker. The coordinator tracks membership, heartbeats, group state, and partition assignments. The consumer client joins the group, sends heartbeats, calls poll, and executes record processing. The broker coordinates group changes based on the configured protocol and policies.
 
-Có thể hình dung hai phía phối hợp:
+You can visualize the two sides working together:
 
 ~~~mermaid
 flowchart TB
-    subgraph Client["Phía consumer client"]
+    subgraph Client["Consumer client side"]
       C1["group.id / group.instance.id"]
       C2["session / heartbeat"]
       C3["max.poll.interval.ms"]
       C4["subscription / assignor"]
-      C5["poll và xử lý record"]
+      C5["poll and record processing"]
     end
-    subgraph Broker["Phía Kafka broker"]
+    subgraph Broker["Kafka broker side"]
       B1["Group coordinator"]
       B2["Session timeout bounds"]
       B3["Initial rebalance delay"]
       B4["Maximum group size"]
-      B5["Group protocol và assignment policy"]
+      B5["Group protocol and assignment policy"]
     end
     C1 --> B1
     C2 --> B1
@@ -40,234 +40,234 @@ flowchart TB
     B1 --> A["Partition assignment / rebalance"]
 ~~~
 
-Client và broker không hoạt động độc lập. Client gửi thông tin và hành vi tham gia group; broker xác thực các giá trị được phép, theo dõi member và thực hiện điều phối. Một số giá trị client cấu hình có thể bị giới hạn bởi broker, còn một số chính sách do broker quyết định hoàn toàn.
+The client and broker do not operate independently. The client sends group-join information and behavior; the broker validates permitted values, tracks members, and performs coordination. Some client-configured values can be constrained by the broker, while certain policies are decided entirely by the broker.
 
-## 2. Bảng phân biệt nhanh cấu hình client và broker
+## 2. Quick Comparison Table of Client and Broker Configurations
 
-| Mục tiêu | Phía client | Phía broker |
+| Goal | Client Side | Broker Side |
 |---|---|---|
-| Nhận diện group và instance | `group.id`, `group.instance.id`, `client.id` | Coordinator lưu membership theo group |
-| Heartbeat và session trong classic protocol | `session.timeout.ms`, `heartbeat.interval.ms` | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` giới hạn session timeout |
-| Phát hiện consumer không gọi poll | `max.poll.interval.ms`, `max.poll.records` | Coordinator xử lý member mất tiến triển theo protocol |
-| Phân phối partition trong classic protocol | `partition.assignment.strategy` | Coordinator phối hợp các member và áp dụng protocol/assignor được thống nhất |
-| Trì hoãn lần rebalance đầu | Không có tham số client tương đương trực tiếp | `group.initial.rebalance.delay.ms` |
-| Giới hạn số member trong group | Client chọn có tham gia group hay không | `group.max.size` |
-| Consumer group protocol mới | `group.protocol=consumer` để chọn protocol nếu phiên bản hỗ trợ | Các cấu hình `group.consumer.*` điều khiển heartbeat, session và assignor phía broker |
+| Group and instance identification | `group.id`, `group.instance.id`, `client.id` | Coordinator stores membership per group |
+| Heartbeat and session in classic protocol | `session.timeout.ms`, `heartbeat.interval.ms` | `group.min.session.timeout.ms`, `group.max.session.timeout.ms` constrain session timeout |
+| Detecting consumers not calling poll | `max.poll.interval.ms`, `max.poll.records` | Coordinator handles stalled members according to protocol |
+| Partition distribution in classic protocol | `partition.assignment.strategy` | Coordinator coordinates members and applies the agreed protocol/assignor |
+| Delaying the initial rebalance | No direct client-side equivalent | `group.initial.rebalance.delay.ms` |
+| Limiting group member count | Client decides whether to join the group | `group.max.size` |
+| New consumer group protocol | `group.protocol=consumer` to select the protocol if supported | `group.consumer.*` configs control heartbeat, session, and broker-side assignor |
 
-Bảng này là định hướng. Tên cấu hình và khả năng hỗ trợ thay đổi theo phiên bản Kafka client/broker. Đặc biệt, không áp dụng các tham số classic một cách máy móc cho consumer group protocol mới.
+This table is a guide. Configuration names and support vary by Kafka client/broker version. In particular, do not blindly apply classic parameters to the new consumer group protocol.
 
-## 3. Cấu hình thuộc phía consumer client
+## 3. Consumer Client-Side Configurations
 
 ### 3.1. group.id
 
-`group.id` xác định consumer group mà instance tham gia. Các consumer có cùng group ID cùng chia sẻ partition của topic đã subscribe. Consumer dùng group ID khác sẽ có tiến độ đọc và assignment độc lập.
+`group.id` identifies the consumer group an instance joins. Consumers sharing the same group ID share partitions of subscribed topics. Consumers using different group IDs maintain independent reading progress and assignments.
 
 ~~~properties
 group.id=orders-projection
 ~~~
 
-Đây là cấu hình phía client. Broker dùng giá trị nhận được để định tuyến request đến group coordinator và quản lý group tương ứng.
+This is a client-side configuration. The broker uses the received value to route requests to the group coordinator and manage the corresponding group.
 
-Nếu hai ứng dụng vô tình dùng cùng `group.id`, chúng có thể chia nhau partition thay vì mỗi ứng dụng đọc toàn bộ topic. Đây là lỗi cấu hình thường gặp khi một consumer phục vụ dashboard và một consumer khác phục vụ nghiệp vụ nhưng lại dùng chung group ID.
+If two applications accidentally use the same `group.id`, they will split partitions instead of each application reading the full topic. This is a common misconfiguration when one consumer serves a dashboard and another serves business logic, yet both share a group ID.
 
 ### 3.2. group.instance.id
 
-`group.instance.id` là định danh ổn định của một static member. Client cung cấp giá trị này để coordinator nhận diện logical instance qua các lần restart ngắn.
+`group.instance.id` is the stable identifier of a static member. The client supplies this value so the coordinator recognizes the logical instance across short restarts.
 
 ~~~properties
 group.instance.id=orders-projection-0
 ~~~
 
-Mỗi instance trong cùng group phải có ID riêng. Cùng một ID được dùng đồng thời bởi hai process có thể dẫn đến fencing và lỗi membership.
+Each instance in the same group must have a unique ID. Simultaneous use of the same ID by two processes can cause fencing and membership errors.
 
-Static membership giúp tránh một số rebalance do restart ngắn, nhưng không loại bỏ rebalance khi topology, subscription hoặc partition thay đổi. Nó cũng có thể làm coordinator chờ session timeout trước khi giải phóng partition của một instance mất tích.
+Static membership avoids some rebalances caused by short restarts, but does not eliminate rebalances when topology, subscriptions, or partitions change. It can also cause the coordinator to wait for the session timeout before releasing partitions of a missing instance.
 
-### 3.3. session.timeout.ms trong classic group protocol
+### 3.3. session.timeout.ms in the Classic Group Protocol
 
-Với classic protocol, consumer client gửi `session.timeout.ms` khi tham gia group. Đây là khoảng thời gian coordinator chờ heartbeat trước khi xem member mất kết nối.
+In the classic protocol, the consumer client sends `session.timeout.ms` when joining the group. This is the duration the coordinator waits for heartbeats before considering the member disconnected.
 
 ~~~properties
 session.timeout.ms=45000
 ~~~
 
-Giá trị client gửi phải nằm trong giới hạn broker cho phép:
+The client-sent value must fall within the bounds permitted by the broker:
 
 ~~~properties
 group.min.session.timeout.ms=6000
 group.max.session.timeout.ms=1800000
 ~~~
 
-Hai giá trị broker ở trên là ví dụ theo cấu hình phổ biến; hãy kiểm tra giá trị hiệu lực của cluster đang chạy. Nếu client yêu cầu session timeout nhỏ hơn min hoặc lớn hơn max, broker có thể từ chối yêu cầu tham gia group.
+The two broker values above are examples of common settings; check the effective values on your running cluster. If a client requests a session timeout below the min or above the max, the broker may reject the join-group request.
 
-Tăng session timeout giúp chịu được gián đoạn heartbeat lâu hơn, nhưng làm chậm việc phát hiện consumer chết. Giảm session timeout giúp phát hiện nhanh hơn nhưng dễ loại consumer khi mạng chập chờn hoặc broker quá tải.
+Increasing session timeout helps tolerate longer heartbeat interruptions, but delays detection of dead consumers. Decreasing session timeout detects failures faster, but risks evicting consumers during network jitter or broker overload.
 
-### 3.4. heartbeat.interval.ms trong classic group protocol
+### 3.4. heartbeat.interval.ms in the Classic Group Protocol
 
-`heartbeat.interval.ms` xác định khoảng thời gian client gửi heartbeat trong classic protocol:
+`heartbeat.interval.ms` specifies how often the client sends heartbeats in the classic protocol:
 
 ~~~properties
 heartbeat.interval.ms=15000
 ~~~
 
-Giá trị này thường nhỏ hơn đáng kể so với `session.timeout.ms`; một quy tắc cấu hình phổ biến là khoảng một phần ba session timeout. Cần tuân thủ giới hạn và khuyến nghị của phiên bản client/broker.
+This value is typically significantly lower than `session.timeout.ms`; a common rule of thumb is roughly one-third of the session timeout. Follow the bounds and recommendations for your client/broker version.
 
-Heartbeat cho coordinator biết consumer còn hoạt động trong group. Nó không chứng minh ứng dụng đã xử lý xong record. Consumer vẫn có thể gửi heartbeat trong khi một luồng nghiệp vụ khác bị nghẽn, vì vậy cần theo dõi cả poll progress và thời gian xử lý.
+Heartbeats tell the coordinator the consumer is active in the group. They do not prove the application has finished processing records. A consumer can keep sending heartbeats while another business thread is stuck, so you must monitor both poll progress and processing time.
 
 ### 3.5. max.poll.interval.ms
 
-`max.poll.interval.ms` là cấu hình phía client, giới hạn thời gian tối đa giữa các lần gọi `poll()`:
+`max.poll.interval.ms` is a client-side setting limiting the maximum time between `poll()` calls:
 
 ~~~properties
 max.poll.interval.ms=300000
 max.poll.records=100
 ~~~
 
-Nếu ứng dụng lấy một batch rồi xử lý quá lâu trước lần poll tiếp theo, consumer có thể bị xem là không còn tiến triển và rời group hoặc ngừng heartbeat theo semantics của protocol. Group sau đó có thể rebalance.
+If the application fetches a batch and takes too long processing it before the next poll, the consumer may be considered stalled and leave the group or stop sending heartbeats per protocol semantics. The group may then rebalance.
 
-`max.poll.records` giới hạn số record trả về trong một lần poll. Giảm số record có thể rút ngắn thời gian xử lý batch; tăng nó có thể tăng throughput nhưng cũng kéo dài thời gian xử lý và tăng bộ nhớ.
+`max.poll.records` caps the number of records returned in a single poll. Reducing the record count can shorten batch processing time; increasing it can raise throughput but also lengthens processing time and increases memory usage.
 
-Không nên chỉ tăng `max.poll.interval.ms` để che giấu handler chậm. Hãy đo thời gian xử lý batch, đặt timeout cho downstream và chọn số record phù hợp.
+Do not simply raise `max.poll.interval.ms` to mask slow handlers. Measure batch processing times, set downstream timeouts, and choose an appropriate record count.
 
 ### 3.6. partition.assignment.strategy
 
-Trong classic protocol, `partition.assignment.strategy` xác định assignor mà consumer client hỗ trợ:
+In the classic protocol, `partition.assignment.strategy` specifies the assignors supported by the consumer client:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Một số assignor phổ biến:
+Common assignors include:
 
-- `RangeAssignor`: phân chia partition theo range cho consumer.
-- `RoundRobinAssignor`: phân phối lần lượt các partition.
-- `StickyAssignor`: cố gắng cân bằng tải và giữ assignment ổn định.
-- `CooperativeStickyAssignor`: chuyển partition theo từng phần để giảm việc thu hồi toàn bộ assignment trong một lần rebalance.
+- `RangeAssignor`: divides partitions among consumers by contiguous ranges.
+- `RoundRobinAssignor`: distributes partitions in a round-robin fashion.
+- `StickyAssignor`: aims to balance load and keep assignments stable.
+- `CooperativeStickyAssignor`: transfers partitions incrementally to avoid revoking the entire assignment during a rebalance.
 
-Các member trong cùng group cần thống nhất protocol và có assignor tương thích. Nếu rollout client với danh sách assignor không tương thích, group có thể không chọn được chiến lược chung hoặc phát sinh thay đổi assignment.
+Members of the same group must agree on the protocol and have compatible assignors. Rolling out a client with an incompatible assignor list can prevent the group from selecting a common strategy or trigger assignment changes.
 
-Với consumer group protocol mới, cơ chế assignor được điều phối khác và không nên giả định `partition.assignment.strategy` vẫn có cùng vai trò.
+With the new consumer group protocol, assignor coordination works differently, and you should not assume `partition.assignment.strategy` plays the same role.
 
-## 4. Cấu hình thuộc phía broker
+## 4. Broker-Side Configurations
 
-### 4.1. group.min.session.timeout.ms và group.max.session.timeout.ms
+### 4.1. group.min.session.timeout.ms and group.max.session.timeout.ms
 
-Hai cấu hình broker này đặt khoảng session timeout mà classic consumer được phép yêu cầu:
+These two broker configurations define the session timeout range that classic consumers are permitted to request:
 
 ~~~properties
 group.min.session.timeout.ms=6000
 group.max.session.timeout.ms=1800000
 ~~~
 
-Broker dùng chúng như guardrail cho giá trị `session.timeout.ms` do client gửi. Chúng không phải giá trị session timeout mặc định mà mọi consumer tự động dùng.
+The broker uses them as guardrails for the `session.timeout.ms` sent by clients. They are not default session timeouts automatically applied to all consumers.
 
-Ví dụ:
+Example:
 
-| Broker min | Broker max | Client yêu cầu | Kết quả |
+| Broker Min | Broker Max | Client Request | Result |
 |---:|---:|---:|---|
-| 6 giây | 30 phút | 45 giây | Trong giới hạn |
-| 6 giây | 30 phút | 3 giây | Thấp hơn min |
-| 6 giây | 30 phút | 40 phút | Cao hơn max |
+| 6 seconds | 30 minutes | 45 seconds | Within bounds |
+| 6 seconds | 30 minutes | 3 seconds | Below min |
+| 6 seconds | 30 minutes | 40 minutes | Above max |
 
-Nếu cần thay đổi khả năng phát hiện member mất kết nối, hãy xem cả client session timeout và broker bounds. Chỉ tăng broker max không làm consumer tự động dùng timeout mới; client vẫn gửi giá trị của nó.
+If you need to adjust detection of disconnected members, check both client session timeouts and broker bounds. Raising broker max alone does not make consumers automatically use the new timeout; clients still send their own configured values.
 
 ### 4.2. group.initial.rebalance.delay.ms
 
-Đây là cấu hình broker xác định thời gian coordinator trì hoãn lần rebalance ban đầu để có cơ hội nhận thêm member:
+This is a broker configuration specifying how long the coordinator delays the initial rebalance to give additional members a chance to join:
 
 ~~~properties
 group.initial.rebalance.delay.ms=3000
 ~~~
 
-Trong lúc group mới hình thành, coordinator có thể chờ một khoảng ngắn trước khi chốt assignment. Điều này hữu ích khi nhiều consumer khởi động gần nhau: thay vì rebalance liên tiếp mỗi khi một member đến, group có thể gom các member vào lần phân phối ban đầu.
+When a new group is forming, the coordinator can wait briefly before finalizing assignments. This helps when multiple consumers start close together: instead of rebalancing repeatedly as each member arrives, the group can batch those members into the initial distribution.
 
-Đánh đổi là thời gian group bắt đầu xử lý có thể tăng. Tham số này chủ yếu ảnh hưởng lần rebalance ban đầu; không phải cách sửa mọi rebalance liên tục trong suốt vòng đời group.
+The trade-off is that time until the group begins processing may increase. This parameter primarily affects the initial rebalance; it is not a fix for ongoing rebalances throughout the group's lifecycle.
 
 ### 4.3. group.max.size
 
-`group.max.size` giới hạn số member tối đa mà một group có thể có trên broker:
+`group.max.size` limits the maximum number of members a single group can have on the broker:
 
 ~~~properties
 group.max.size=2147483647
 ~~~
 
-Giá trị ví dụ trên là mức trần lớn theo cấu hình phổ biến. Trong môi trường có nhiều tenant hoặc nhiều ứng dụng, có thể đặt giới hạn thấp hơn để bảo vệ coordinator và kiểm soát số member.
+The example value above is a large ceiling from common defaults. In multi-tenant or multi-application environments, lower limits may be set to protect the coordinator and control member counts.
 
-Khi group đạt giới hạn, member mới có thể không tham gia được và nhận lỗi tương ứng. Tăng số consumer vượt quá số partition cũng không làm tăng mức song song hữu ích của group, vì mỗi partition chỉ được giao cho tối đa một consumer trong group tại một thời điểm.
+When a group reaches the limit, new members cannot join and receive a corresponding error. Increasing consumer count beyond the partition count also does not increase useful group parallelism, because each partition is assigned to at most one consumer in the group at a time.
 
-### 4.4. Group coordinator và trạng thái broker
+### 4.4. Group Coordinator and Broker State
 
-Coordinator là vai trò broker quản lý group state, membership, generation và offset. Không có một thuộc tính client nào thay thế coordinator. Khi coordinator broker thay đổi hoặc broker gặp sự cố, client cần tìm coordinator mới và tham gia lại theo protocol.
+The coordinator is the broker role managing group state, membership, generations, and offsets. No client property replaces the coordinator. When the coordinator broker changes or fails, clients must locate the new coordinator and rejoin per the protocol.
 
-Khi chẩn đoán, cần kiểm tra log coordinator trên broker đang giữ vai trò đó, trạng thái group, heartbeat và lỗi JoinGroup/SyncGroup/Heartbeat. Việc chỉ xem log của ứng dụng consumer có thể bỏ sót nguyên nhân do broker từ chối session timeout hoặc group đạt giới hạn member.
+When diagnosing, inspect coordinator logs on the broker holding that role, group state, heartbeats, and `JoinGroup`/`SyncGroup`/`Heartbeat` errors. Checking only consumer application logs can miss causes such as the broker rejecting a session timeout or the group hitting its member limit.
 
-## 5. Classic protocol và consumer group protocol mới
+## 5. Classic Protocol and New Consumer Group Protocol
 
-Kafka có nhiều thế hệ consumer group protocol. Cấu hình heartbeat/session không hoàn toàn giống nhau giữa classic protocol và consumer protocol mới.
+Kafka has multiple generations of the consumer group protocol. Heartbeat/session configurations are not identical between the classic protocol and the new consumer protocol.
 
-### 5.1. Classic protocol
+### 5.1. Classic Protocol
 
-Với classic protocol, consumer client thường điều khiển các giá trị:
+With the classic protocol, the consumer client typically controls these values:
 
 - `session.timeout.ms`
 - `heartbeat.interval.ms`
 - `max.poll.interval.ms`
 - `partition.assignment.strategy`
 
-Broker xác thực session timeout bằng:
+The broker validates session timeouts using:
 
 - `group.min.session.timeout.ms`
 - `group.max.session.timeout.ms`
 
-Đây là mô hình nhiều ứng dụng Kafka đã sử dụng lâu nay.
+This is the model many Kafka applications have long used.
 
-### 5.2. Consumer group protocol mới
+### 5.2. New Consumer Group Protocol
 
-Các phiên bản Kafka mới hỗ trợ consumer group protocol mới, được chọn ở client bằng:
+Newer Kafka versions support the new consumer group protocol, selected on the client via:
 
 ~~~properties
 group.protocol=consumer
 ~~~
 
-Trong protocol này, một số chính sách heartbeat và session được chuyển sang broker. Các cấu hình broker thường gặp có tiền tố `group.consumer.`, chẳng hạn:
+In this protocol, several heartbeat and session policies move to the broker. Common broker configurations use the `group.consumer.` prefix, such as:
 
 ~~~properties
 group.consumer.heartbeat.interval.ms=5000
 group.consumer.session.timeout.ms=45000
 ~~~
 
-Các giá trị trên chỉ là ví dụ; mặc định, giới hạn và danh sách cấu hình hợp lệ phụ thuộc phiên bản Kafka. Client không điều khiển heartbeat/session theo cùng cách classic; hãy kiểm tra tài liệu phiên bản đang chạy để biết thuộc tính nào được hỗ trợ hoặc không còn áp dụng khi `group.protocol=consumer`.
+The values above are examples only; defaults, limits, and valid property lists depend on the Kafka version. Clients do not control heartbeats/sessions in the same classic way; consult the documentation for your running version to see which properties are supported or no longer apply when `group.protocol=consumer`.
 
-Consumer protocol mới cũng thay đổi cách assignment được phối hợp. Không sao chép nguyên cấu hình classic sang protocol mới mà không kiểm tra compatibility giữa broker, Java client và framework.
+The new consumer protocol also changes how assignments are coordinated. Do not copy classic configurations directly into the new protocol without verifying compatibility across brokers, Java clients, and frameworks.
 
-### 5.3. Chọn protocol nào?
+### 5.3. Which Protocol to Choose?
 
-| Tiêu chí | Classic | Consumer protocol mới |
+| Criterion | Classic | New Consumer Protocol |
 |---|---|---|
-| Cấu hình heartbeat/session | Chủ yếu do client gửi, broker áp dụng giới hạn | Nhiều chính sách do broker quản lý |
-| Assignment | Consumer hỗ trợ assignor và phối hợp qua group protocol | Có cơ chế điều phối assignment phía broker theo protocol mới |
-| Tương thích | Hỗ trợ rộng trong các phiên bản Kafka | Cần broker/client phiên bản hỗ trợ |
-| Thay đổi cấu hình | Dùng các tham số classic | Phải kiểm tra nhóm `group.consumer.*` và thuộc tính client tương ứng |
+| Heartbeat/session configuration | Primarily sent by client, broker enforces bounds | Many policies managed by broker |
+| Assignment | Consumers support assignors and coordinate via group protocol | Broker-side assignment coordination under the new protocol |
+| Compatibility | Broadly supported across Kafka versions | Requires supporting broker/client versions |
+| Config changes | Uses classic parameters | Must check `group.consumer.*` group and corresponding client properties |
 
-Khi nâng cấp, cần triển khai có kế hoạch. Không chuyển protocol chỉ để xử lý một lỗi rebalance chưa được chẩn đoán.
+When upgrading, deploy with a plan. Do not switch protocols merely to work around an undiagnosed rebalance error.
 
-## 6. Bảng đối chiếu theo triệu chứng
+## 6. Symptom-Based Reference Table
 
-| Triệu chứng | Cấu hình client cần kiểm tra | Cấu hình broker cần kiểm tra |
+| Symptom | Client Configs to Check | Broker Configs to Check |
 |---|---|---|
-| Consumer bị loại dù mạng chỉ gián đoạn ngắn | `session.timeout.ms`, heartbeat, static membership | Min/max session timeout; coordinator logs |
-| Rebalance vì xử lý batch quá lâu | `max.poll.interval.ms`, `max.poll.records`, thời gian handler | Coordinator logs và group state |
-| Consumer group khởi động chậm | Thời điểm các instance start, subscription | `group.initial.rebalance.delay.ms` |
-| Member mới không tham gia được | `group.id`, `group.instance.id`, protocol | `group.max.size`, session timeout bounds, coordinator logs |
-| Partition assignment thay đổi quá nhiều | `partition.assignment.strategy`, subscription, static identity | Protocol compatibility và group coordinator |
-| FencedInstanceIdException | `group.instance.id` bị trùng | Coordinator log xác nhận member fencing |
-| Client không dùng được session timeout mong muốn | Giá trị `session.timeout.ms` thực tế | `group.min.session.timeout.ms` và `group.max.session.timeout.ms` |
-| Consumer protocol mới có heartbeat/session khác dự kiến | `group.protocol` và client version | `group.consumer.heartbeat.interval.ms`, `group.consumer.session.timeout.ms` |
+| Consumer evicted despite brief network hiccup | `session.timeout.ms`, heartbeat, static membership | Min/max session timeout; coordinator logs |
+| Rebalance due to slow batch processing | `max.poll.interval.ms`, `max.poll.records`, handler duration | Coordinator logs and group state |
+| Slow consumer group startup | Instance start timings, subscriptions | `group.initial.rebalance.delay.ms` |
+| New member cannot join | `group.id`, `group.instance.id`, protocol | `group.max.size`, session timeout bounds, coordinator logs |
+| Excessive partition assignment churn | `partition.assignment.strategy`, subscriptions, static identity | Protocol compatibility and group coordinator |
+| `FencedInstanceIdException` | Duplicate `group.instance.id` | Coordinator logs confirming member fencing |
+| Client cannot use desired session timeout | Actual `session.timeout.ms` value | `group.min.session.timeout.ms` and `group.max.session.timeout.ms` |
+| New consumer protocol has unexpected heartbeat/session | `group.protocol` and client version | `group.consumer.heartbeat.interval.ms`, `group.consumer.session.timeout.ms` |
 
-Bảng này chỉ ra nơi bắt đầu điều tra. Một triệu chứng có thể do nhiều nguyên nhân kết hợp, chẳng hạn batch quá lớn cộng với downstream chậm và broker coordinator đang quá tải.
+This table points to where to start investigating. A symptom can stem from combined causes, such as oversized batches paired with slow downstreams and an overloaded coordinator broker.
 
-## 7. Ví dụ cấu hình classic cho Java consumer
+## 7. Classic Configuration Example for Java Consumers
 
-Ví dụ client:
+Client example:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092
@@ -283,7 +283,7 @@ enable.auto.commit=false
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Ví dụ broker:
+Broker example:
 
 ~~~properties
 group.min.session.timeout.ms=6000
@@ -292,9 +292,9 @@ group.initial.rebalance.delay.ms=3000
 group.max.size=1000
 ~~~
 
-Các giá trị chỉ để minh họa cho một triển khai classic. Cần kiểm tra cấu hình hiệu lực, giới hạn broker và version client thực tế.
+These values only illustrate a classic deployment. Always verify effective configurations, broker limits, and actual client versions.
 
-Cấu hình Spring Boot có thể truyền client properties như sau:
+Spring Boot can pass client properties as follows:
 
 ~~~properties
 spring.kafka.consumer.group-id=orders-projection
@@ -305,13 +305,13 @@ spring.kafka.consumer.properties[max.poll.interval.ms]=300000
 spring.kafka.consumer.properties[max.poll.records]=100
 ~~~
 
-Nếu có nhiều replica, mỗi instance cần một `group.instance.id` riêng. Với Spring listener concurrency lớn hơn một, xác minh cách phiên bản Spring Kafka đang dùng tạo identity cho các child consumer.
+If running multiple replicas, each instance needs its own `group.instance.id`. With Spring listener concurrency greater than one, verify how your Spring Kafka version generates identities for child consumers.
 
-## 8. Cách kiểm tra cấu hình broker và client
+## 8. How to Inspect Broker and Client Configurations
 
-### 8.1. Kiểm tra broker configuration
+### 8.1. Inspecting Broker Configuration
 
-Có thể xem cấu hình broker qua CLI:
+You can inspect broker configuration via the CLI:
 
 ~~~bash
 kafka-configs.sh \
@@ -321,9 +321,9 @@ kafka-configs.sh \
   --describe --all
 ~~~
 
-Lệnh hiển thị cấu hình broker theo phiên bản và quyền truy cập. Một số cấu hình có thể đến từ file tĩnh, một số có thể được override động. Cần phân biệt giá trị mặc định, giá trị trong file cấu hình và dynamic override.
+This command displays broker configurations depending on version and permissions. Some settings come from static files, while others may be dynamically overridden. Distinguish between default values, config-file values, and dynamic overrides.
 
-Để kiểm tra cấu hình mặc định của broker, cú pháp hỗ trợ `--entity-default` tùy phiên bản CLI:
+To check broker default configs, syntax supports `--entity-default` depending on CLI version:
 
 ~~~bash
 kafka-configs.sh \
@@ -333,11 +333,11 @@ kafka-configs.sh \
   --describe --all
 ~~~
 
-Nếu CLI của bản phân phối không hỗ trợ tùy chọn này, xem `--help` và tài liệu phiên bản đang dùng.
+If your distribution's CLI does not support this option, check `--help` and your version's documentation.
 
-### 8.2. Kiểm tra consumer group
+### 8.2. Inspecting Consumer Groups
 
-Xem trạng thái và lag:
+Check status and lag:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -346,7 +346,7 @@ kafka-consumer-groups.sh \
   --group orders-projection
 ~~~
 
-Nếu phiên bản CLI hỗ trợ, có thể xem member và assignment:
+If supported by your CLI version, inspect members and assignments:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -356,7 +356,7 @@ kafka-consumer-groups.sh \
   --members --verbose
 ~~~
 
-Có thể xem group state:
+Check group state:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -366,76 +366,76 @@ kafka-consumer-groups.sh \
   --state
 ~~~
 
-Các tùy chọn và trường output thay đổi theo phiên bản. Dùng `--help` nếu CLI không nhận một tham số.
+Options and output fields vary by version. Use `--help` if the CLI does not accept an argument.
 
-### 8.3. Kiểm tra cấu hình client thực tế
+### 8.3. Inspecting Actual Client Configurations
 
-Client configuration nên được xác minh tại đúng process đang chạy, không chỉ nhìn file mẫu. Có thể:
+Client configurations should be verified on the running process itself, not just by reading template files. You can:
 
-- Bật log cấu hình consumer khi khởi động trong môi trường an toàn.
-- Ghi lại các giá trị quan trọng đã resolve sau khi nạp environment/config.
-- Kiểm tra command line, biến môi trường, Spring profile và ConfigMap/Secret.
-- Ghi log group ID, client ID, group instance ID và protocol.
-- Đối chiếu phiên bản `kafka-clients` mà ứng dụng thực sự nạp.
+- Enable consumer config logging at startup in a safe environment.
+- Log resolved key values after loading environment variables/configs.
+- Check command-line flags, environment variables, Spring profiles, and ConfigMaps/Secrets.
+- Log the group ID, client ID, group instance ID, and protocol.
+- Cross-check the exact `kafka-clients` version actually loaded by the application.
 
-Không log credential, password, JAAS config hoặc dữ liệu nhạy cảm khi dump cấu hình.
+Never log credentials, passwords, JAAS configs, or sensitive data when dumping configurations.
 
-## 9. Quy trình chẩn đoán rebalance theo từng bước
+## 9. Step-by-Step Rebalance Diagnostic Workflow
 
-Khi consumer group rebalance liên tục, hãy làm theo thứ tự:
+When a consumer group rebalances continuously, follow this order:
 
-1. **Xác nhận protocol:** kiểm tra client đang dùng classic hay consumer group protocol mới.
-2. **Xác nhận group identity:** kiểm tra `group.id`, `group.instance.id` và số member thực tế.
-3. **Kiểm tra poll progress:** đo khoảng cách giữa các lần poll và thời gian xử lý batch.
-4. **Kiểm tra heartbeat/session:** đối chiếu heartbeat, session timeout và giới hạn broker tương ứng.
-5. **Kiểm tra assignment:** xem assignor, subscription và số partition.
-6. **Kiểm tra broker coordinator:** tìm log JoinGroup, SyncGroup, heartbeat, fencing và coordinator movement.
-7. **Kiểm tra tải hệ thống:** đo CPU, network, GC, downstream latency và consumer lag.
-8. **Thử nghiệm một thay đổi:** chỉ thay một nhóm cấu hình mỗi lần để biết nguyên nhân và tác động.
-9. **Xác minh sau thay đổi:** theo dõi rebalance count, partition assignment, lag và thời gian phục hồi.
+1. **Confirm protocol:** check whether the client uses classic or the new consumer group protocol.
+2. **Confirm group identity:** verify `group.id`, `group.instance.id`, and actual member count.
+3. **Check poll progress:** measure gaps between polls and batch processing times.
+4. **Check heartbeat/session:** compare heartbeats, session timeouts, and corresponding broker bounds.
+5. **Check assignments:** review assignors, subscriptions, and partition counts.
+6. **Check broker coordinator:** look for JoinGroup, SyncGroup, heartbeat, fencing, and coordinator movement logs.
+7. **Check system load:** measure CPU, network, GC, downstream latency, and consumer lag.
+8. **Test one change:** modify only one configuration group at a time to isolate cause and effect.
+9. **Verify after change:** monitor rebalance count, partition assignments, lag, and recovery time.
 
-Không tăng tất cả timeout cùng lúc. Nếu vấn đề do handler bị treo, tăng session timeout và max poll interval có thể chỉ làm partition bị giữ lâu hơn.
+Do not raise all timeouts simultaneously. If the problem is a hung handler, raising session timeout and max poll interval may only keep partitions stuck longer.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-### session.timeout.ms là cấu hình broker
+### session.timeout.ms is a broker configuration
 
-Không đúng trong classic protocol. Đây là cấu hình client gửi trong quá trình tham gia group; broker có min/max để giới hạn. Với consumer protocol mới, heartbeat/session được điều khiển theo cấu hình broker tương ứng.
+False in the classic protocol. It is a client configuration sent when joining the group; the broker defines min/max limits. With the new consumer protocol, heartbeats/sessions are governed by corresponding broker configurations.
 
-### max.poll.interval.ms được đặt ở broker
+### max.poll.interval.ms is configured on the broker
 
-Không đúng. Đây là cấu hình client quyết định khoảng cách tối đa giữa các lần poll. Broker phản ứng khi member không còn đáp ứng tiến độ group theo protocol.
+False. It is a client configuration controlling the maximum gap between polls. The broker reacts when a member no longer meets group progress requirements per the protocol.
 
-### group.initial.rebalance.delay.ms sửa được mọi rebalance
+### group.initial.rebalance.delay.ms fixes all rebalances
 
-Không đúng. Nó chủ yếu trì hoãn lần rebalance ban đầu để gom member mới. Nó không sửa được heartbeat bị mất, handler quá chậm, duplicate static ID hoặc subscription thay đổi liên tục.
+False. It primarily delays the initial rebalance to batch arriving members. It does not fix lost heartbeats, overly slow handlers, duplicate static IDs, or constantly changing subscriptions.
 
-### Tăng session timeout luôn làm group ổn định hơn
+### Increasing session timeout always makes a group more stable
 
-Không đúng. Timeout lớn giảm nguy cơ loại member do gián đoạn ngắn, nhưng làm chậm phát hiện member chết. Chọn theo mục tiêu phục hồi và thời gian chấp nhận partition không được xử lý.
+False. Larger timeouts reduce the risk of evicting members due to brief interruptions, but delay detection of dead consumers. Choose based on recovery targets and acceptable unhandled-partition duration.
 
-### Tăng số consumer luôn tăng throughput
+### Adding more consumers always increases throughput
 
-Không đúng. Một partition trong cùng group chỉ được giao cho tối đa một consumer tại một thời điểm. Consumer vượt số partition có thể không nhận assignment.
+False. A partition within the same group is assigned to at most one consumer at a time. Consumers exceeding the partition count may receive no assignment.
 
-### Static membership loại bỏ hoàn toàn rebalance
+### Static membership completely eliminates rebalances
 
-Không đúng. `group.instance.id` giảm rebalance do restart ngắn của cùng logical instance. Thay đổi topology, subscription, partition hoặc assignor vẫn có thể làm group rebalance.
+False. `group.instance.id` reduces rebalances caused by short restarts of the same logical instance. Changes to topology, subscriptions, partitions, or assignors can still cause the group to rebalance.
 
-## 11. Checklist xác định đúng phía cấu hình
+## 11. Checklist for Identifying the Right Configuration Side
 
-- [ ] Đã xác định client dùng classic hay consumer group protocol mới.
-- [ ] `group.id` đúng với luồng xử lý và không vô tình dùng chung giữa ứng dụng độc lập.
-- [ ] `group.instance.id` ổn định, duy nhất nếu dùng static membership.
-- [ ] Với classic protocol, `session.timeout.ms` nằm trong broker min/max.
-- [ ] Với classic protocol, `heartbeat.interval.ms` phù hợp session timeout.
-- [ ] `max.poll.interval.ms` phù hợp thời gian xử lý batch thực tế.
-- [ ] `max.poll.records` không làm batch vượt giới hạn xử lý.
-- [ ] Assignor tương thích giữa các member trong classic protocol.
-- [ ] `group.initial.rebalance.delay.ms` chỉ được điều chỉnh cho mục tiêu initial rebalance.
-- [ ] `group.max.size` đủ cho số member dự kiến.
-- [ ] Nếu dùng consumer protocol mới, đã kiểm tra cấu hình `group.consumer.*` trên broker.
-- [ ] Đã đối chiếu cấu hình runtime, broker effective config và log coordinator.
-- [ ] Đã đo rebalance, lag, poll interval và thời gian xử lý trước khi thay đổi.
+- [ ] Confirmed whether clients use classic or the new consumer group protocol.
+- [ ] `group.id` matches the processing pipeline and is not accidentally shared across independent applications.
+- [ ] `group.instance.id` is stable and unique if using static membership.
+- [ ] In classic protocol, `session.timeout.ms` is within broker min/max bounds.
+- [ ] In classic protocol, `heartbeat.interval.ms` is appropriate for the session timeout.
+- [ ] `max.poll.interval.ms` fits actual batch processing times.
+- [ ] `max.poll.records` does not cause batches to exceed processing limits.
+- [ ] Assignors are compatible across members in the classic protocol.
+- [ ] `group.initial.rebalance.delay.ms` is tuned only for initial rebalance goals.
+- [ ] `group.max.size` suffices for the expected number of members.
+- [ ] If using the new consumer protocol, broker `group.consumer.*` configs have been checked.
+- [ ] Runtime configs, broker effective configs, and coordinator logs have been cross-checked.
+- [ ] Rebalances, lag, poll intervals, and processing times were measured before making changes.
 
-Rebalance là kết quả phối hợp giữa consumer client và group coordinator. Client quyết định cách tham gia, heartbeat, poll và subscription; broker xác thực giới hạn, giữ trạng thái group và thực hiện điều phối. Xác định đúng phía sở hữu từng cấu hình giúp thay đổi có mục tiêu, tránh chỉnh nhầm tham số và làm sự cố kéo dài hơn.
+Rebalancing is the outcome of coordination between consumer clients and the group coordinator. Clients govern how they join, heartbeat, poll, and subscribe; brokers enforce limits, store group state, and execute coordination. Identifying which side owns each configuration enables targeted changes and prevents adjusting the wrong parameters and prolonging incidents.

@@ -1,14 +1,14 @@
-# Xử lý xung đột tên thuộc tính sau khi làm phẳng
+# Handling Property Name Collisions After Flattening
 
-Jackson có thể đưa các thuộc tính của một object con lên cùng cấp với thuộc tính của object cha bằng annotation @JsonUnwrapped. Kỹ thuật này tạo JSON phẳng, thuận tiện cho một số API hoặc định dạng trao đổi cũ. Tuy nhiên, khi object cha và object con có thuộc tính trùng tên, quá trình làm phẳng có thể tạo ra hai field cùng tên trong một JSON object.
+Jackson can promote properties of a child object to the same level as properties of the parent object using the @JsonUnwrapped annotation. This technique produces flat JSON, which is convenient for certain APIs or legacy interchange formats. However, when the parent object and child object have properties with the same name, flattening can produce two fields with the same name inside a single JSON object.
 
-Ví dụ, object cha có id của đơn hàng, còn object con có id của khách hàng. Nếu cả hai cùng được làm phẳng mà không đổi tên, JSON có thể chứa hai thuộc tính id. Điều đó làm dữ liệu khó hiểu và khiến việc deserialize không còn xác định rõ giá trị thuộc về đối tượng nào.
+For example, the parent object has the order's id, while the child object has the customer's id. If both are flattened without renaming, the JSON may contain two id properties. This makes the data ambiguous and prevents deserialization from clearly determining which object a value belongs to.
 
-Cách xử lý là thiết kế tên wire sao cho duy nhất sau khi áp dụng mọi quy tắc ánh xạ. Jackson hỗ trợ prefix và suffix trên @JsonUnwrapped; ngoài ra có thể đổi tên bằng @JsonProperty, giữ object lồng nhau, hoặc tự làm phẳng bằng tree model với bước kiểm tra collision.
+The solution is to design wire names to be unique after applying all mapping rules. Jackson supports prefix and suffix attributes on @JsonUnwrapped; additionally, you can rename with @JsonProperty, keep nested objects, or flatten manually using the tree model with a collision check step.
 
-## 1. Làm phẳng object bằng @JsonUnwrapped
+## 1. Flattening Objects with @JsonUnwrapped
 
-Thông thường, một object Java lồng nhau được serialize thành một JSON object con:
+Normally, a nested Java object is serialized into a child JSON object:
 
 ~~~java
 public class ContactInfo {
@@ -22,7 +22,7 @@ public class CustomerResponse {
 }
 ~~~
 
-Dữ liệu JSON có dạng:
+The JSON data has the form:
 
 ~~~json
 {
@@ -34,7 +34,7 @@ Dữ liệu JSON có dạng:
 }
 ~~~
 
-Nếu hợp đồng yêu cầu các thuộc tính của contact xuất hiện trực tiếp ở cấp ngoài, có thể dùng @JsonUnwrapped:
+If the contract requires contact properties to appear directly at the outer level, you can use @JsonUnwrapped:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
@@ -47,7 +47,7 @@ public class CustomerResponse {
 }
 ~~~
 
-Kết quả được làm phẳng:
+Flattened result:
 
 ~~~json
 {
@@ -57,13 +57,13 @@ Kết quả được làm phẳng:
 }
 ~~~
 
-Jackson lấy các property của ContactInfo và ghi chúng ở cùng cấp với id. Khi deserialize, các field tương ứng được gom lại để tạo ContactInfo.
+Jackson takes the properties of ContactInfo and writes them at the same level as id. During deserialization, the corresponding fields are collected to construct ContactInfo.
 
-Kỹ thuật này hữu ích khi phải tuân theo một wire format phẳng nhưng vẫn muốn mô hình Java được tổ chức thành các object có trách nhiệm riêng.
+This technique is useful when adhering to a flat wire format while still keeping the Java model organized into objects with distinct responsibilities.
 
-## 2. Vì sao làm phẳng có thể tạo xung đột tên?
+## 2. Why Can Flattening Cause Name Collisions?
 
-Giả sử response có id riêng của đơn hàng và object customer cũng có id:
+Suppose a response has the order's own id and the customer object also has an id:
 
 ~~~java
 public class CustomerInfo {
@@ -78,7 +78,7 @@ public class OrderResponse {
 }
 ~~~
 
-Cả hai thuộc tính Java đều được ánh xạ thành tên JSON id. Output có thể chứa hai field cùng tên:
+Both Java properties map to the JSON name id. The output may contain two fields with the same name:
 
 ~~~json
 {
@@ -88,23 +88,23 @@ Cả hai thuộc tính Java đều được ánh xạ thành tên JSON id. Outpu
 }
 ~~~
 
-Một JSON object nên có tên member duy nhất. RFC 8259 khuyến nghị tên trong object là duy nhất; khi tên bị lặp, hành vi của các consumer có thể khác nhau. Một parser có thể giữ giá trị cuối, parser khác có thể giữ giá trị đầu, báo lỗi hoặc biểu diễn cả hai trong mô hình nội bộ.
+A JSON object should have unique member names. RFC 8259 recommends that names within an object be unique; when names are repeated, consumer behavior can vary. One parser might keep the last value, while another might keep the first value, raise an error, or represent both in an internal model.
 
-Do đó, không nên dựa vào thứ tự field để giải quyết collision. Dù Jackson có thể ghi hoặc đọc một số trường hợp như vậy, output không còn là một hợp đồng rõ ràng và có khả năng tương thích tốt.
+Therefore, do not rely on field ordering to resolve collisions. Even though Jackson may write or read certain cases like this, the output is no longer a clear and interoperable contract.
 
-Xung đột có thể xuất hiện giữa:
+Collisions can occur between:
 
-- Property của object cha và property của object con được unwrapped.
-- Hai object con cùng được unwrapped vào một cấp.
-- Property được đổi tên bằng @JsonProperty và property khác có cùng tên wire.
-- Property sau khi áp dụng naming strategy.
-- Property tĩnh và field động do @JsonAnyGetter đưa vào output.
+- A parent object property and a property of an unwrapped child object.
+- Two child objects unwrapped into the same level.
+- A property renamed via @JsonProperty and another property with the same wire name.
+- Properties after applying a naming strategy.
+- Static properties and dynamic fields emitted into the output by @JsonAnyGetter.
 
-Điều cần kiểm tra là tên JSON cuối cùng, không chỉ tên field hoặc getter trong Java.
+What must be checked is the final JSON name, not just field or getter names in Java.
 
-## 3. Dùng prefix để tạo namespace cho property được làm phẳng
+## 3. Using Prefix to Create a Namespace for Flattened Properties
 
-Cách phổ biến nhất là thêm prefix vào mọi property của object con:
+The most common approach is adding a prefix to every property of the child object:
 
 ~~~java
 public class OrderResponse {
@@ -115,7 +115,7 @@ public class OrderResponse {
 }
 ~~~
 
-Với CustomerInfo có id và displayName, JSON sẽ có dạng:
+With CustomerInfo having id and displayName, the JSON will look like:
 
 ~~~json
 {
@@ -125,17 +125,17 @@ Với CustomerInfo có id và displayName, JSON sẽ có dạng:
 }
 ~~~
 
-Tên id của order được giữ nguyên, còn các field của customer có prefix customer_. Nhờ vậy, tên wire không còn trùng nhau.
+The order's id name is preserved, while customer fields carry the customer_ prefix. As a result, wire names no longer collide.
 
-Prefix có thể mô tả vai trò của object con:
+A prefix can describe the role of the child object:
 
-- customer_ cho thông tin khách hàng.
-- billing_ cho địa chỉ thanh toán.
-- shipping_ cho địa chỉ giao hàng.
-- audit_ cho metadata kiểm toán.
-- payment_ cho thông tin thanh toán.
+- customer_ for customer information.
+- billing_ for billing address.
+- shipping_ for shipping address.
+- audit_ for audit metadata.
+- payment_ for payment information.
 
-Ví dụ hai object con cùng có field id:
+Example of two child objects both having an id field:
 
 ~~~java
 public class AddressInfo {
@@ -166,11 +166,11 @@ Output:
 }
 ~~~
 
-Prefix không chỉ tránh collision mà còn giúp consumer hiểu field thuộc nhóm dữ liệu nào.
+Prefixes not only avoid collisions but also help consumers understand which data group a field belongs to.
 
-## 4. Dùng suffix khi wire format yêu cầu tên kết thúc theo quy ước
+## 4. Using Suffix When Wire Format Requires Convention-Based Endings
 
-@JsonUnwrapped cũng hỗ trợ suffix:
+@JsonUnwrapped also supports suffix:
 
 ~~~java
 public class OrderResponse {
@@ -181,9 +181,9 @@ public class OrderResponse {
 }
 ~~~
 
-Nếu CustomerInfo có id và displayName, tên JSON trở thành id_customer và displayName_customer.
+If CustomerInfo has id and displayName, the JSON names become id_customer and displayName_customer.
 
-Có thể kết hợp cả prefix và suffix:
+Both prefix and suffix can be combined:
 
 ~~~java
 public class OrderResponse {
@@ -197,7 +197,7 @@ public class OrderResponse {
 }
 ~~~
 
-Ví dụ kết quả:
+Example result:
 
 ~~~json
 {
@@ -207,11 +207,11 @@ Ví dụ kết quả:
 }
 ~~~
 
-Prefix và suffix là quy tắc đổi tên áp dụng cho các property được unwrapped. Hãy chọn quy ước dễ đọc và thống nhất giữa producer với consumer. Tránh prefix/suffix quá chung chung hoặc có thể đụng với tên field khác trong object cha.
+Prefix and suffix are renaming rules applied to unwrapped properties. Choose a readable and consistent convention between producer and consumer. Avoid overly generic prefixes/suffixes or ones that could collide with other field names in the parent object.
 
-## 5. Đổi tên riêng một property bằng @JsonProperty
+## 5. Renaming a Specific Property with @JsonProperty
 
-Nếu chỉ có một hoặc vài field gây xung đột, có thể đổi tên wire của property cụ thể:
+If only one or a few fields cause a collision, you can rename the wire name of that specific property:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -231,7 +231,7 @@ public class OrderResponse {
 }
 ~~~
 
-JSON kết quả:
+Resulting JSON:
 
 ~~~json
 {
@@ -241,23 +241,23 @@ JSON kết quả:
 }
 ~~~
 
-Cách này phù hợp khi tên wire cần theo một hợp đồng đã tồn tại hoặc từng field có quy ước riêng.
+This approach fits when wire names must match an existing contract or when individual fields follow separate conventions.
 
-Cần phân biệt tên Java với tên wire:
+Distinguish Java names from wire names:
 
-| Tên Java | Tên JSON |
+| Java Name | JSON Name |
 |---|---|
 | OrderResponse.id | id |
 | CustomerInfo.id | customer_id |
 | CustomerInfo.displayName | displayName |
 
-Jackson dùng tên property sau khi áp dụng annotation và các quy tắc cấu hình để serialize/deserialize. Khi thiết kế, hãy lập danh sách tên JSON cuối cùng và xác nhận không có hai property cùng dùng một tên.
+Jackson uses property names after applying annotations and configuration rules for serialization/deserialization. During design, list all final JSON names and verify that no two properties share the same name.
 
-Nếu đổi tên một property trong object con, hãy kiểm tra cả chiều deserialize. @JsonProperty xác định tên wire chính cho property đó; consumer phải gửi đúng tên đã công bố.
+If you rename a property in a child object, test deserialization as well. @JsonProperty defines the primary wire name for that property; consumers must send the exact published name.
 
-## 6. Giữ object lồng nhau nếu không bắt buộc phải làm phẳng
+## 6. Keeping Nested Objects When Flattening Is Not Required
 
-Không phải lúc nào cũng cần @JsonUnwrapped. Nếu hợp đồng API cho phép object lồng nhau, cấu trúc sau thường rõ ràng hơn:
+@JsonUnwrapped is not always necessary. If the API contract allows nested objects, the following structure is often clearer:
 
 ~~~json
 {
@@ -278,19 +278,19 @@ public class OrderResponse {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tên id có thể tồn tại ở nhiều cấp mà không xung đột.
-- Cấu trúc JSON thể hiện rõ quan hệ cha/con.
-- Dễ mở rộng object con mà không thêm nhiều field ở root.
-- Consumer có thể ánh xạ từng object vào DTO riêng.
-- Ít phụ thuộc vào quy tắc unwrapping của Jackson.
+- The name id can exist at multiple levels without colliding.
+- The JSON structure clearly expresses the parent/child relationship.
+- Child objects are easy to extend without adding many fields at the root.
+- Consumers can map each object into a separate DTO.
+- Less reliance on Jackson's unwrapping rules.
 
-Nếu đang thiết kế API mới, hãy ưu tiên cấu trúc lồng nhau khi nó phản ánh đúng mô hình dữ liệu. Chỉ làm phẳng khi wire contract yêu cầu, khi cần tương thích với định dạng hiện có hoặc khi cấu trúc phẳng thực sự có lợi cho consumer.
+When designing a new API, prefer nested structures when they accurately reflect the data model. Flatten only when required by the wire contract, when compatibility with an existing format is needed, or when a flat structure genuinely benefits consumers.
 
-## 7. Xung đột sau khi áp dụng naming strategy
+## 7. Collisions After Applying a Naming Strategy
 
-Tên Java có thể khác tên JSON do naming strategy. Ví dụ, mapper dùng SNAKE_CASE:
+Java names can differ from JSON names due to a naming strategy. For example, a mapper using SNAKE_CASE:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -298,23 +298,23 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Property Java customerId có thể được ghi thành customer_id. Nếu một property khác đã được đặt tên tường minh thành customer_id, hai tên wire có thể đụng nhau.
+The Java property customerId may be written as customer_id. If another property has already been explicitly named customer_id, two wire names can collide.
 
-Tương tự, @JsonProperty có thể ghi đè tên mặc định của naming strategy. Vì vậy, kiểm tra tên field Java bằng mắt là chưa đủ.
+Similarly, @JsonProperty can override the default name produced by a naming strategy. Therefore, inspecting Java field names visually is not enough.
 
-Một quy trình kiểm tra nên xem xét:
+A verification checklist should examine:
 
-1. Tên property được Jackson phát hiện từ field, getter, setter hoặc creator.
-2. Tên bị thay đổi bởi @JsonProperty hay naming strategy.
-3. Prefix/suffix được áp dụng bởi @JsonUnwrapped.
-4. Tên động được thêm bởi @JsonAnyGetter.
-5. Các tên cuối cùng có duy nhất trong cùng object hay không.
+1. Property names discovered by Jackson from fields, getters, setters, or creators.
+2. Names modified by @JsonProperty or a naming strategy.
+3. Prefixes/suffixes applied by @JsonUnwrapped.
+4. Dynamic names added by @JsonAnyGetter.
+5. Whether the final names are unique within the same object.
 
-Nếu hai property có cùng tên sau khi áp dụng các quy tắc này, hãy đổi một tên bằng annotation hoặc prefix/suffix. Không dùng @JsonPropertyOrder để xử lý vì annotation đó chỉ điều khiển thứ tự, không đổi tên và không loại bỏ collision.
+If two properties share the same name after applying these rules, rename one via annotation or prefix/suffix. Do not use @JsonPropertyOrder to handle this, because that annotation only controls ordering—it neither renames properties nor eliminates collisions.
 
-## 8. Hai object con được unwrapped cùng lúc
+## 8. Two Child Objects Unwrapped Simultaneously
 
-Một response có thể flatten nhiều object con:
+A response may flatten multiple child objects:
 
 ~~~java
 public class AuditInfo {
@@ -350,15 +350,15 @@ JSON:
 }
 ~~~
 
-Nếu cả hai object con không có prefix, chúng cùng đưa id lên root và tạo collision. Prefix riêng tạo namespace cho từng nhóm.
+Without prefixes on both child objects, both promote id to the root and cause a collision. Distinct prefixes create a namespace for each group.
 
-Khi có nhiều lớp unwrapped lồng nhau, hãy tính tên cuối cùng xuyên suốt tất cả cấp. Đừng chỉ kiểm tra từng object con riêng lẻ: hai nhánh có thể không trùng tên bên trong nhưng vẫn trùng sau khi cùng được đưa lên một parent.
+When there are multiple levels of nested unwrapping, compute the final names across all levels. Do not inspect each child object in isolation: two branches might not clash internally yet still collide once promoted to the same parent.
 
-Với cấu trúc lồng sâu hoặc nhiều nhóm dữ liệu, một quy ước prefix thống nhất giúp tránh phải đổi tên thủ công từng field.
+With deep structures or multiple data groups, a consistent prefix convention avoids having to rename fields manually one by one.
 
-## 9. @JsonAnyGetter và @JsonAnySetter cũng có thể tạo collision
+## 9. @JsonAnyGetter and @JsonAnySetter Can Also Cause Collisions
 
-@JsonUnwrapped phù hợp với một POJO con có cấu trúc đã biết. Nếu cần đưa các field động từ Map lên root object, Jackson có @JsonAnyGetter:
+@JsonUnwrapped fits a child POJO with a known structure. If you need to promote dynamic fields from a Map to the root object, Jackson offers @JsonAnyGetter:
 
 ~~~java
 public class ExtensibleResponse {
@@ -378,11 +378,11 @@ public class ExtensibleResponse {
 }
 ~~~
 
-@JsonAnyGetter ghi các entry của Map như các property cùng cấp với id. @JsonAnySetter nhận những property chưa được ánh xạ vào property thông thường khi deserialize.
+@JsonAnyGetter writes Map entries as sibling properties alongside id. @JsonAnySetter captures properties not mapped to regular properties during deserialization.
 
-Nhưng nếu Map attributes chứa key id, output có thể có tên id trùng với property id của class. Vì vậy, field động cũng cần namespace hoặc danh sách tên bị cấm.
+However, if the attributes Map contains the key id, the output may have an id name colliding with the class's id property. Thus, dynamic fields also need a namespace or a list of forbidden names.
 
-Ví dụ kiểm tra tên dành riêng trước khi thêm:
+Example of checking reserved names before adding:
 
 ~~~java
 private static final Set<String> RESERVED_NAMES =
@@ -399,25 +399,25 @@ public void addAttribute(String name, Object value) {
 }
 ~~~
 
-Trong hệ thống thực tế, hãy kiểm tra tên sau khi áp dụng quy tắc chuẩn hóa tương ứng. Nếu tên field động có thể đến từ đối tác, có thể dùng prefix như ext_ để tránh va chạm với property tĩnh.
+In production systems, validate names after applying the corresponding normalization rules. If dynamic field names may come from partners, a prefix such as ext_ can help avoid colliding with static properties.
 
-@JsonAnyGetter và @JsonAnySetter giải quyết field động; chúng không phải cách thay thế trực tiếp cho @JsonUnwrapped trên một POJO có schema cố định.
+@JsonAnyGetter and @JsonAnySetter handle dynamic fields; they are not a direct replacement for @JsonUnwrapped on a fixed-schema POJO.
 
-## 10. @JsonUnwrapped không phải cách flatten mọi loại dữ liệu
+## 10. @JsonUnwrapped Cannot Flatten Every Data Type
 
-@JsonUnwrapped được thiết kế chủ yếu để làm phẳng property của POJO. Không nên mặc định annotation này có thể làm phẳng mọi cấu trúc như Map, JsonNode, array hoặc collection.
+@JsonUnwrapped is primarily designed to flatten POJO properties. Do not assume this annotation can flatten any structure such as Map, JsonNode, array, or collection.
 
-Nếu dữ liệu con là Map động, cân nhắc @JsonAnyGetter hoặc tự đưa các entry vào ObjectNode. Nếu dữ liệu là JsonNode, tree model cho phép kiểm tra và đổi tên field rõ ràng trước khi gắn vào output.
+If child data is a dynamic Map, consider @JsonAnyGetter or inserting entries directly into an ObjectNode. If data is a JsonNode, the tree model lets you inspect and rename fields explicitly before attaching them to the output.
 
-Nếu kiểu dữ liệu có custom serializer hoặc cấu trúc đặc biệt, hãy kiểm tra khả năng hỗ trợ của phiên bản Jackson đang dùng. Một số cách ánh xạ phức tạp, đặc biệt creator-based immutable object, có thể có giới hạn với unwrapped properties. Không nên giả định mọi tổ hợp @JsonUnwrapped, constructor @JsonCreator và custom deserializer đều hoạt động giống nhau trên mọi phiên bản.
+If a data type uses a custom serializer or special structure, verify support in the Jackson version in use. Some complex mappings, particularly creator-based immutable objects, may have limitations with unwrapped properties. Do not assume every combination of @JsonUnwrapped, @JsonCreator constructors, and custom deserializers behaves identically across versions.
 
-Với DTO bất biến dùng constructor creator, hãy viết test trên phiên bản Jackson thực tế. Nếu binding unwrapped không được hỗ trợ theo cách cần thiết, các lựa chọn an toàn là dùng wrapper DTO có setter, đọc JsonNode rồi chuyển đổi, hoặc viết custom deserializer.
+For immutable DTOs using constructor creators, write tests on your actual Jackson version. If unwrapped binding is not supported as needed, safe alternatives include using a wrapper DTO with setters, reading into JsonNode and converting, or writing a custom deserializer.
 
-## 11. Tự làm phẳng bằng ObjectNode khi cần kiểm soát collision
+## 11. Manual Flattening with ObjectNode When Collision Control Is Needed
 
-Khi quy tắc flatten phức tạp hoặc cần xử lý field động, có thể tạo JSON output bằng tree model. Cách này cho phép kiểm tra tên trước khi gắn property.
+When flattening rules are complex or dynamic fields must be handled, you can build JSON output using the tree model. This lets you check names before attaching properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectNode flattenOrder(
@@ -453,25 +453,25 @@ private static void putUnique(
 }
 ~~~
 
-Hàm putUnique từ chối tên đã tồn tại thay vì ghi đè âm thầm. Khi thêm một object con khác, dùng prefix riêng và cùng hàm kiểm tra.
+The putUnique helper rejects an already existing name instead of silently overwriting it. When adding another child object, use a distinct prefix and the same check function.
 
-Trong code thực tế, nếu value là Java null, hãy chuyển rõ thành NullNode hoặc dùng putNull thay vì truyền Java null cho set(). Cũng cần kiểm tra order.customer() có null hay không trước khi gọi valueToTree.
+In production code, if value is Java null, explicitly convert it to NullNode or use putNull instead of passing Java null to set(). Also check whether order.customer() is null before calling valueToTree.
 
-Tree model đặc biệt hữu ích khi:
+The tree model is especially useful when:
 
-- Prefix phụ thuộc dữ liệu hoặc loại message.
-- Một số field cần được đổi tên theo quy tắc riêng.
-- Có nhiều nguồn dữ liệu động cùng được gộp.
-- Cần báo lỗi rõ khi hai nguồn tạo cùng tên.
-- Muốn kiểm tra và loại bỏ các field bị cấm trước khi serialize.
+- Prefixes depend on data or message type.
+- Specific fields must be renamed by custom rules.
+- Multiple dynamic data sources are merged together.
+- An explicit error is needed when two sources produce the same name.
+- Forbidden fields must be inspected and stripped before serialization.
 
-Nếu cần deserialize lại output phẳng, có thể tách các field theo prefix, tạo subtree rồi dùng treeToValue để ánh xạ vào DTO con. Cần kiểm tra các field bắt buộc và từ chối tên không hợp lệ theo hợp đồng.
+If flat output must be deserialized back, you can split fields by prefix, build subtrees, and use treeToValue to map into child DTOs. Validate required fields and reject invalid names per the contract.
 
-## 12. Collision không được giải quyết bằng thứ tự field
+## 12. Collisions Are Not Resolved by Field Order
 
-Một số người cố đưa field cha lên trước hoặc sau field con bằng @JsonPropertyOrder, với hy vọng consumer sẽ lấy đúng giá trị. Cách này không an toàn.
+Some attempt to place the parent field before or after the child field using @JsonPropertyOrder, hoping consumers will pick the right value. This approach is unsafe.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -480,29 +480,29 @@ Ví dụ:
 }
 ~~~
 
-Đổi thứ tự hai field không làm tên trở nên duy nhất. Consumer vẫn phải quyết định xử lý duplicate name như thế nào, và các parser có thể khác nhau.
+Changing the order of two fields does not make their names unique. Consumers still have to decide how to handle duplicate names, and parsers can differ.
 
-Các cơ chế sau không giải quyết collision:
+The following mechanisms do not resolve collisions:
 
-- @JsonPropertyOrder: chỉ điều khiển thứ tự ghi.
-- INDENT_OUTPUT: chỉ thay đổi khoảng trắng và cách trình bày.
-- ORDER_MAP_ENTRIES_BY_KEYS: chỉ sắp xếp entry của Map.
-- SORT_PROPERTIES_ALPHABETICALLY: chỉ sắp xếp property, không đổi tên trùng.
-- @JsonAlias: bổ sung tên được chấp nhận khi đọc, không tạo namespace cho hai giá trị cùng tên.
+- @JsonPropertyOrder: controls write order only.
+- INDENT_OUTPUT: changes whitespace and formatting only.
+- ORDER_MAP_ENTRIES_BY_KEYS: sorts Map entries only.
+- SORT_PROPERTIES_ALPHABETICALLY: sorts properties only; does not rename duplicates.
+- @JsonAlias: adds accepted input names when reading; does not namespace two values sharing the same name.
 
-Cần đổi tên, thêm prefix/suffix, giữ cấu trúc lồng nhau hoặc từ chối dữ liệu có collision.
+You must rename, add a prefix/suffix, keep a nested structure, or reject colliding data.
 
-## 13. Kiểm thử serialize và deserialize sau khi làm phẳng
+## 13. Testing Serialization and Deserialization After Flattening
 
-Một test nên xác nhận cả hai chiều:
+A test should verify both directions:
 
-- Output có tên property duy nhất.
-- Prefix/suffix được áp dụng đúng.
-- Giá trị của object cha không bị nhầm với object con.
-- Deserialize tạo lại đúng object con.
-- Các field không biết hoặc field động được xử lý theo hợp đồng.
+- Output has unique property names.
+- Prefix/suffix is applied properly.
+- Parent object values are not confused with child object values.
+- Deserialization reconstructs the child object accurately.
+- Unknown or dynamic fields are handled per the contract.
 
-Ví dụ với mutable bean:
+Example with mutable beans:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -561,11 +561,11 @@ class UnwrappedCollisionTest {
 }
 ~~~
 
-Test này dùng class mutable có constructor không tham số để minh họa binding unwrapped thông thường. Nếu dự án dùng record hoặc constructor @JsonCreator, hãy kiểm tra riêng trên đúng phiên bản Jackson vì khả năng hỗ trợ creator property có thể khác.
+This test uses mutable classes with no-arg constructors to illustrate standard unwrapped binding. If your project uses records or @JsonCreator constructors, test specifically on your exact Jackson version because creator property support can vary.
 
-Ngoài round-trip test, nên kiểm tra tên JSON bằng tree hoặc parser. Nếu chỉ deserialize rồi so sánh object, một số trường hợp duplicate key có thể bị parser xử lý theo một quy tắc cụ thể và test không phát hiện output không rõ ràng.
+Beyond round-trip tests, inspect JSON names using a tree or parser. If you only deserialize and compare objects, some duplicate key cases might be resolved by the parser under a specific rule and the test will miss ambiguous output.
 
-Có thể kiểm tra duplicate field trong quá trình parse bằng cơ chế STRICT_DUPLICATE_DETECTION của JsonParser:
+You can check for duplicate fields during parsing using JsonParser's STRICT_DUPLICATE_DETECTION mechanism:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -575,24 +575,24 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper strictMapper = new ObjectMapper(factory);
 ~~~
 
-Khi parser gặp tên field lặp trong một object, strict duplicate detection có thể báo lỗi. Hãy dùng nó trong test hoặc tại ranh giới nhận dữ liệu nếu hợp đồng yêu cầu từ chối duplicate names. Nó giúp phát hiện vấn đề, nhưng không thay thế việc thiết kế tên property duy nhất khi serialize.
+When the parser encounters a repeated field name inside an object, strict duplicate detection can raise an error. Use it in tests or at the data intake boundary if the contract requires rejecting duplicate names. It helps detect issues, though it does not replace designing unique property names during serialization.
 
-## 14. Quy trình xử lý xung đột tên sau khi flatten
+## 14. Workflow for Handling Name Collisions After Flattening
 
-Khi thêm một property unwrapped, hãy xác định tất cả tên wire có thể được tạo ra:
+When adding an unwrapped property, determine all wire names that can be generated:
 
-1. Liệt kê property của object cha.
-2. Liệt kê property của từng object con được unwrapped.
-3. Áp dụng @JsonProperty và naming strategy.
-4. Thêm prefix/suffix của từng nhánh.
-5. Thêm các field động do @JsonAnyGetter hoặc custom serializer tạo ra.
-6. Kiểm tra tên cuối cùng có duy nhất trong cùng object hay không.
-7. Kiểm tra cả serialize và deserialize.
-8. Thử input có field thiếu, null, field lạ và duplicate name nếu những trường hợp đó thuộc phạm vi hợp đồng.
+1. List properties of the parent object.
+2. List properties of each unwrapped child object.
+3. Apply @JsonProperty and any naming strategy.
+4. Add the prefix/suffix of each branch.
+5. Add dynamic fields emitted by @JsonAnyGetter or custom serializers.
+6. Verify that the final names are unique within the same object.
+7. Test both serialization and deserialization.
+8. Test inputs with missing fields, nulls, unknown fields, and duplicate names if those cases fall within the contract scope.
 
-Có thể lập bảng tên wire:
+You can create a wire name table:
 
-| Nguồn | Property Java | Tên JSON cuối cùng |
+| Source | Java Property | Final JSON Name |
 |---|---|---|
 | OrderResponse | id | id |
 | CustomerInfo | id | customer_id |
@@ -600,26 +600,25 @@ Có thể lập bảng tên wire:
 | PaymentInfo | id | payment_id |
 | PaymentInfo | status | payment_status |
 
-Bảng này làm lộ collision trước khi triển khai. Nó cũng là tài liệu hữu ích cho consumer của API.
+This table exposes collisions before implementation. It also serves as useful documentation for API consumers.
 
-Nếu hai nguồn vẫn tạo cùng tên, hãy dừng quá trình tạo output và báo lỗi cấu hình hoặc dữ liệu. Không âm thầm ghi đè một giá trị bằng giá trị khác vì như vậy có thể làm mất thông tin.
+If two sources still produce the same name, halt output generation and report a configuration or data error. Never silently overwrite one value with another, as doing so can cause data loss.
 
-## 15. Chọn giải pháp theo loại cấu trúc
+## 15. Choosing a Solution by Structure Type
 
-| Tình huống | Cách xử lý phù hợp |
+| Scenario | Appropriate Approach |
 |---|---|
-| Một POJO con có vài field trùng tên với cha | @JsonUnwrapped(prefix = "...") hoặc suffix. |
-| Chỉ một property con cần tên wire khác | @JsonProperty trên property con. |
-| Nhiều POJO con được flatten | Dùng prefix riêng cho từng nhánh. |
-| Map chứa field động | @JsonAnyGetter/@JsonAnySetter và kiểm tra tên dành riêng. |
-| JsonNode cần flatten có kiểm soát | Dùng ObjectNode, đổi tên từng field và từ chối collision. |
-| API cho phép cấu trúc lồng nhau | Giữ object con thay vì flatten. |
-| Immutable creator có unwrapped property | Xác nhận hỗ trợ trên phiên bản thực tế; cân nhắc wrapper DTO hoặc custom deserializer. |
-| Tên bị trùng sau naming strategy | Đổi tên wire tường minh hoặc thay quy tắc đặt tên. |
+| One child POJO has a few fields matching parent names | @JsonUnwrapped(prefix = "...") or suffix. |
+| Only one child property needs a different wire name | @JsonProperty on that child property. |
+| Multiple child POJOs are flattened | Use a distinct prefix for each branch. |
+| Map contains dynamic fields | @JsonAnyGetter/@JsonAnySetter and check reserved names. |
+| JsonNode requires controlled flattening | Use ObjectNode, rename each field, and reject collisions. |
+| API permits nested structures | Keep child objects instead of flattening. |
+| Immutable creator with unwrapped property | Verify support on actual version; consider wrapper DTO or custom deserializer. |
+| Names collide after naming strategy | Rename wire names explicitly or adjust naming rules. |
 
-## Kết luận
+## Conclusion
 
-Làm phẳng object bằng @JsonUnwrapped đưa property của object con lên cùng cấp với object cha. Nếu hai nguồn có tên JSON giống nhau, output có thể chứa duplicate member và consumer không còn cách diễn giải nhất quán.
+Flattening objects with @JsonUnwrapped brings child object properties to the same level as the parent object. If two sources share identical JSON names, the output may contain duplicate members and consumers lose a consistent interpretation.
 
-Hãy dùng prefix hoặc suffix để tạo namespace, đổi tên field bằng @JsonProperty khi cần, hoặc giữ object lồng nhau nếu hợp đồng cho phép. Với Map và dữ liệu động, dùng @JsonAnyGetter hoặc tree model cùng kiểm tra collision. Đánh giá tên sau khi áp dụng annotation, naming strategy và mọi quy tắc flatten; kiểm thử cả hai chiều để bảo đảm mỗi property có một tên wire duy nhất.
-
+Use prefix or suffix to create namespaces, rename fields with @JsonProperty when needed, or keep nested objects if the contract allows. For Maps and dynamic data, use @JsonAnyGetter or the tree model with collision checks. Evaluate names after applying annotations, naming strategies, and all flattening rules; test both directions to ensure every property has a unique wire name.

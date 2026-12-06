@@ -1,76 +1,76 @@
-# Điều chỉnh tài nguyên máy ảo của Docker Desktop
+# Tuning Docker Desktop Virtual Machine Resources
 
-Một laptop Windows hoặc macOS có 16 GB RAM và 8 CPU logic. Bạn chạy `docker compose up` cho một API Java, PostgreSQL và Redis, rồi thấy quá trình build chậm, container bị dừng với lỗi thiếu bộ nhớ hoặc Docker Desktop báo không còn đủ dung lượng ổ đĩa. Có người đề xuất thêm `--memory=8g` khi tạo container; người khác muốn tăng CPU/RAM của **máy ảo Docker Desktop**. Hai thao tác này **không cùng phạm vi**.
+A Windows or macOS laptop has 16 GB of RAM and 8 logical CPUs. You run `docker compose up` for a Java API, PostgreSQL, and Redis, and notice slow builds, containers exiting with out-of-memory errors, or Docker Desktop reporting insufficient disk space. One teammate suggests adding `--memory=8g` when creating containers; another wants to increase CPU/RAM on the **Docker Desktop virtual machine**. Those two actions **do not operate at the same scope**.
 
-Docker Desktop chạy Linux containers thông qua một môi trường Linux do Docker quản lý, thường là **VM hoặc WSL 2** tùy hệ điều hành và backend. Bạn cần phân biệt rõ **tài nguyên vật lý của máy**, **tài nguyên được cho phép hoặc phân bổ cho môi trường Linux**, và **giới hạn từng container/cgroup**. Nếu VM chỉ được phép dùng 4 GB RAM, việc đặt `mem_limit: 8g` cho một service không tạo thêm 4 GB RAM vật lý cho VM.
+Docker Desktop runs Linux containers inside a Docker-managed Linux environment, typically a **VM or WSL 2** depending on the OS and backend. You must clearly separate **physical machine hardware**, **resources permitted or allocated to the Linux environment**, and **per-container/cgroup limits**. If the VM is only allowed 4 GB of RAM, setting `mem_limit: 8g` on a service does not create an extra 4 GB of physical RAM for the VM.
 
-Bài thuộc chương **Giới hạn tài nguyên** trong module Docker về Docker Engine, image, container, network, volume, Dockerfile, BuildKit, Compose, tối ưu build và vận hành. Mục tiêu là biết cách xem và điều chỉnh đúng **CPU, RAM, swap và không gian đĩa** của Docker Desktop trên macOS/Windows (và nhận biết biến thể Linux), đặc biệt phân biệt Windows **WSL 2** với các backend VM khác; sau đó kiểm chứng bằng Docker CLI, theo dõi tác động, tránh làm mất dữ liệu hoặc gián đoạn workload.
+This lesson belongs to the **Resource Limits** chapter of the Docker module covering Docker Engine, images, containers, networking, volumes, Dockerfiles, BuildKit, Compose, build optimization, and operations. The goal is to know how to inspect and adjust **CPU, RAM, swap, and disk space** on Docker Desktop for macOS/Windows (and recognize the Linux variant), especially distinguishing Windows **WSL 2** from separate VM backends; then verify with the Docker CLI, observe impact, and avoid data loss or workload disruption.
 
-> **Nguyên tắc xuyên suốt:** tăng hạn mức VM **không nâng cấp phần cứng** của laptop. VM và container vẫn chia sẻ năng lực thực với hệ điều hành host và các ứng dụng khác; thay đổi phải dựa trên số liệu, không phải chọn giá trị càng lớn càng tốt.
+> **Core Principle:** raising VM limits **does not upgrade your laptop's hardware**. The VM and containers still share real capacity with the host OS and other applications; every adjustment should rely on metrics rather than picking the largest numbers possible.
 
-## 1. Ba tầng tài nguyên: host → Linux VM/WSL → container
+## 1. Three Resource Layers: Host → Linux VM/WSL → Container
 
-### 1.1. Kiến trúc cần hình dung
+### 1.1. Architecture to Keep in Mind
 
 ~~~mermaid
 flowchart TB
-    HW["Máy vật lý<br/>Windows/macOS, CPU/RAM/SSD"] --> VM["Linux VM hoặc WSL 2 utility VM<br/>CPU/RAM/swap/disk theo backend"]
-    VM --> ENG["Docker Engine + BuildKit<br/>image store, network, volume"]
-    ENG --> CGA["Cgroup container A<br/>--cpus, --memory, --pids-limit"]
-    ENG --> CGB["Cgroup container B<br/>Compose cpus, mem_limit"]
-    VM --> SYS["Linux kernel, page cache,<br/>filesystem và dịch vụ hệ thống"]
-    HW --> APPS["Ứng dụng host<br/>IDE, browser, hệ điều hành"]
+    HW["Physical Machine<br/>Windows/macOS, CPU/RAM/SSD"] --> VM["Linux VM or WSL 2 utility VM<br/>CPU/RAM/swap/disk per backend"]
+    VM --> ENG["Docker Engine + BuildKit<br/>image store, network, volumes"]
+    ENG --> CGA["Container A cgroup<br/>--cpus, --memory, --pids-limit"]
+    ENG --> CGB["Container B cgroup<br/>Compose cpus, mem_limit"]
+    VM --> SYS["Linux kernel, page cache,<br/>filesystem, and system services"]
+    HW --> APPS["Host applications<br/>IDE, browser, host OS"]
 ~~~
 
-**Tầng 1 — Host vật lý:** CPU, RAM, SSD có thật. Máy có 16 GB RAM thì Docker Desktop không thể biến nó thành 24 GB RAM vật lý. Host còn cần tài nguyên cho Windows/macOS, IDE, trình duyệt và các dịch vụ khác.
+**Layer 1 — Physical Host:** real CPU, RAM, and SSD. If the machine has 16 GB of RAM, Docker Desktop cannot turn it into 24 GB of physical RAM. The host also needs resources for Windows/macOS, your IDE, browsers, and other background services.
 
-**Tầng 2 — Môi trường Linux của Docker Desktop:** được một backend VM/WSL quản lý. Backend có thể cấu hình số vCPU, giới hạn memory, swap và dung lượng tối đa dành cho disk image. Việc thay đổi các giá trị này ảnh hưởng **toàn bộ Docker Engine trong môi trường đó**, không chỉ một container.
+**Layer 2 — Docker Desktop's Linux Environment:** managed by a VM/WSL backend. The backend configures vCPU count, memory cap, swap, and maximum disk image size. Changing these affects **the entire Docker Engine inside that environment**, not just one container.
 
-**Tầng 3 — Container:** kernel Linux dùng cgroup để hạn chế một nhóm tiến trình theo CPU, memory, PIDs... Các tham số `docker run --cpus`, `docker run --memory` hoặc Compose `cpus`, `mem_limit` kiểm soát container; chúng **không thay đổi cấu hình cấp VM**.
+**Layer 3 — Container:** the Linux kernel uses cgroups to constrain a process group by CPU, memory, PIDs, etc. Flags like `docker run --cpus`, `docker run --memory`, or Compose `cpus` and `mem_limit` control the container; they **do not alter VM-level settings**.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Phạm vi | CPU | RAM | Bạn thay đổi ở đâu? |
+| Scope | CPU | RAM | Where Do You Change It? |
 |---|---:|---:|---|
-| Máy vật lý | 8 CPU logic | 16 GB | Phần cứng và hệ điều hành host |
-| Linux VM/WSL của Docker Desktop | Tối đa 4 vCPU | Tối đa 6 GB | Docker Desktop Resources hoặc cấu hình WSL, tùy backend |
-| Container API | CPU quota tương đương 1 CPU | `--memory=768m` | Docker run hoặc Compose |
-| Container database | CPU quota tương đương 2 CPU | `--memory=2g` | Docker run hoặc Compose |
+| Physical machine | 8 logical CPUs | 16 GB | Hardware and host OS |
+| Docker Desktop Linux VM/WSL | Max 4 vCPUs | Max 6 GB | Docker Desktop Resources or WSL config, depending on backend |
+| API container | CPU quota equivalent to 1 CPU | `--memory=768m` | `docker run` or Compose |
+| Database container | CPU quota equivalent to 2 CPUs | `--memory=2g` | `docker run` or Compose |
 
-**Các số chỉ là ví dụ**, không phải cấu hình khuyến nghị cho mọi máy. 4 vCPU của VM có thể được lập lịch trên CPU logic vật lý theo hypervisor; một quota 1 CPU trong container không đặt riêng hẳn một core. Bộ nhớ mà VM được phép dùng cũng không nhất thiết được giữ/cấp phát vật lý toàn bộ ngay khi khởi động.
+**These numbers are strictly illustrative**, not a universal recommendation. A VM's 4 vCPUs are scheduled across physical logical CPUs by the hypervisor; a 1-CPU quota inside a container does not reserve one exclusive core. Memory permitted to the VM is also not necessarily pre-allocated physically at startup.
 
-### 1.2. “Tăng VM limit” khác “tăng limit container”
+### 1.2. "Raising the VM Limit" vs. "Raising a Container Limit"
 
-Giả sử VM được phép dùng tối đa 4 GB RAM:
+Suppose the VM is permitted up to 4 GB of RAM:
 
-- **Tăng container từ `--memory=512m` lên `--memory=2g`:** tăng trần memory **của container đó**. VM vẫn có trần cấp VM như trước.
-- **Tăng VM memory từ 4 GB lên 8 GB:** cho môi trường Linux dùng tối đa nhiều RAM host hơn theo backend; container vẫn giữ giới hạn riêng nếu bạn không thay đổi nó.
-- **Tăng CPU VM từ 2 lên 4 vCPU:** Engine có thể có thêm CPU time để lập lịch, nhưng các container có CPU quota riêng vẫn chịu quota đó.
-- **Tăng disk image limit:** cho Docker Engine có khả năng lưu nhiều image/layer/volume/cache hơn nếu host có dung lượng; không tăng RAM hay CPU.
+- **Raising a container from `--memory=512m` to `--memory=2g`:** raises **that container's** memory ceiling. The VM keeps the same VM-level ceiling as before.
+- **Raising VM memory from 4 GB to 8 GB:** lets the Linux environment consume more host RAM per backend rules; individual containers retain their own limits unless you change them too.
+- **Raising VM CPUs from 2 to 4 vCPUs:** the Engine gains more CPU time to schedule across, while containers with CPU quotas remain bound by their quotas.
+- **Raising the disk image limit:** lets Docker Engine store more images/layers/volumes/cache if the host disk has space; it adds neither RAM nor CPU.
 
-Vì thế, khi service bị OOM, phải xem **OOM ở cgroup của container, ở VM hay toàn host**. Nếu container chỉ được 512 MiB trong khi VM có 8 GB, tăng VM memory không tự sửa được hard limit 512 MiB.
+Therefore, when a service OOMs, identify whether **the OOM happened in the container cgroup, inside the VM, or across the host**. If a container is capped at 512 MiB while the VM has 8 GB, raising VM memory alone will not lift that 512 MiB hard limit.
 
-### 1.3. Cgroup không biến một VM thành nhiều máy vật lý
+### 1.3. Cgroups Do Not Turn One VM Into Multiple Physical Machines
 
-Trên một Docker Engine, nhiều container dùng chung Linux kernel của VM. Cgroup là cơ chế theo dõi/điều tiết tài nguyên tiến trình, không tạo thêm thanh RAM hoặc core CPU mới.
+Within one Docker Engine, all containers share the VM's Linux kernel. Cgroups monitor and throttle process resources; they do not manufacture new RAM DIMMs or CPU cores.
 
-Tổng memory limits của nhiều container có thể lớn hơn memory VM; đó là **nhiều mức trần độc lập**, không phải lời hứa rằng tất cả container cùng đạt trần mà không tranh chấp.
+The sum of memory limits across multiple containers can exceed VM memory; those are **independent ceilings**, not a promise that every container can hit its ceiling simultaneously without contention.
 
-## 2. Xác định Docker Desktop đang dùng backend nào trước khi chỉnh
+## 2. Identify Which Backend Docker Desktop Uses Before Tuning
 
-Không nên vào một màn hình Settings rồi mặc định máy nào cũng có cùng thanh trượt CPU và RAM. Cách cấu hình phụ thuộc **hệ điều hành, phiên bản Docker Desktop và Virtual Machine Manager (VMM)**.
+Never open a Settings screen assuming every machine has identical CPU and RAM sliders. Configuration depends on **operating system, Docker Desktop version, and Virtual Machine Manager (VMM)**.
 
-| Nền tảng / backend | Nơi cấu hình CPU/RAM/swap chủ yếu | Ghi chú |
+| Platform / Backend | Primary Location for CPU/RAM/Swap Settings | Notes |
 |---|---|---|
-| **macOS** chạy Linux containers | Docker Desktop → **Settings → Resources → Advanced** (khi backend/phiên bản hiển thị) | Có thể chọn VMM được hỗ trợ trong Settings; thay đổi có thể cần Apply & restart |
-| **Windows – WSL 2 backend** | **WSL Settings** hoặc `%UserProfile%\.wslconfig` | CPU/RAM/swap của WSL 2 utility VM áp dụng cho các distro WSL 2, không chỉ Docker |
-| **Windows – Hyper-V backend** | Docker Desktop → **Settings → Resources → Advanced** | Docker có Linux VM riêng; không dùng `.wslconfig` để giới hạn VM Hyper-V của Docker |
-| **Windows – Docker VMM** (nếu phiên bản hỗ trợ) | Docker Desktop → **Settings → Resources → Advanced** | VM Docker riêng; khác WSL 2; tính năng/điều kiện tùy phiên bản |
-| **Docker Desktop trên Linux** | Docker Desktop → **Settings → Resources → Advanced** khi có | Desktop Linux khác với chỉ cài Docker Engine native trên Linux |
+| **macOS** running Linux containers | Docker Desktop → **Settings → Resources → Advanced** (when shown by backend/version) | Supports choosing a VMM in Settings; changes usually require Apply & restart |
+| **Windows – WSL 2 backend** | **WSL Settings** or `%UserProfile%\.wslconfig` | WSL 2 utility VM CPU/RAM/swap applies to all WSL 2 distros, not only Docker |
+| **Windows – Hyper-V backend** | Docker Desktop → **Settings → Resources → Advanced** | Docker runs a dedicated Linux VM; `.wslconfig` does not govern Docker's Hyper-V VM |
+| **Windows – Docker VMM** (where version supports it) | Docker Desktop → **Settings → Resources → Advanced** | Dedicated Docker VM; distinct from WSL 2; availability/requirements vary by version |
+| **Docker Desktop on Linux** | Docker Desktop → **Settings → Resources → Advanced** where present | Desktop on Linux differs from installing native Docker Engine directly on Linux |
 
-**Lưu ý về phiên bản:** Docker Desktop có nhiều VMM, gồm cả Docker VMM ở một số bản mới. Không phải mọi bản đều có tùy chọn hoặc tên menu giống nhau. Hãy xác định **backend đang dùng thực tế**, thay vì copy một ảnh màn hình hoặc hướng dẫn của bản khác.
+**Version note:** Docker Desktop supports multiple VMMs, including Docker VMM in newer releases. Menu names and toggles vary across versions. Always check **which backend is actually active**, rather than blindly following screenshots from a different release.
 
-### 2.1. Kiểm tra Docker CLI đang nối tới Engine nào
+### 2.1. Verify Which Engine the Docker CLI Targets
 
 ~~~bash
 docker context show
@@ -78,89 +78,89 @@ docker version
 docker info --format 'engine={{.Name}} cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
 ~~~
 
-Giải thích:
+Explanation:
 
-- `docker context show`: xác định context hiện hành. Nếu trỏ sang **remote Engine**, thay đổi Docker Desktop trên laptop có thể **không ảnh hưởng** lệnh Docker đang chạy.
-- `docker version`: xem CLI/Engine version; việc CLI chạy được không chứng minh Engine là Desktop local.
-- `docker info .NCPU` và `.MemTotal`: tổng CPU/RAM **mà Engine báo cho môi trường của nó**; trên Docker Desktop thường phản ánh Linux VM/WSL, không nhất thiết toàn bộ host vật lý.
+- `docker context show`: checks the active context. If pointing to a **remote Engine**, changing local Docker Desktop settings will **not affect** those Docker commands.
+- `docker version`: shows CLI/Engine versions; a working CLI does not prove the Engine is local Desktop.
+- `docker info .NCPU` and `.MemTotal`: total CPU/RAM **reported by the Engine for its environment**; on Docker Desktop this generally reflects the Linux VM/WSL, not necessarily total physical host hardware.
 
-Trên Windows PowerShell và macOS Terminal, ba lệnh trên chạy tương tự nếu Docker CLI đã được cài đặt và Engine hoạt động.
+On Windows PowerShell and macOS Terminal, all three commands work similarly once the Docker CLI is installed and the Engine is running.
 
-### 2.2. Phân biệt WSL Integration với nguồn cấp CPU/RAM
+### 2.2. Distinguish WSL Integration From CPU/RAM Allocation
 
-Trên Windows, Docker Desktop có mục **WSL Integration** để các distro như Ubuntu dùng Docker CLI/Engine theo cấu hình tích hợp. Mục đó **không phải thanh cấp RAM riêng cho Ubuntu**.
+On Windows, Docker Desktop includes **WSL Integration** so distros like Ubuntu can invoke the integrated Docker CLI/Engine. That toggle **is not a per-distro RAM slider for Ubuntu**.
 
-Khi Docker Desktop dùng **WSL 2 backend**, giới hạn ở cấp WSL 2 utility VM là phạm vi **chung** cho các WSL 2 distro liên quan. Thay đổi `.wslconfig` không chỉ áp dụng cho một container Docker và có thể ảnh hưởng cả Ubuntu, Debian hay công cụ phát triển khác chạy bằng WSL 2.
+When Docker Desktop uses the **WSL 2 backend**, WSL 2 utility VM limits are **shared** across active WSL 2 distros. Editing `.wslconfig` affects more than Docker containers—it impacts Ubuntu, Debian, and any other tools running inside WSL 2.
 
-Khi dùng backend **Hyper-V hoặc Docker VMM** tách biệt, các WSL distro và VM Docker có thể có **hai nhóm hạn mức khác nhau**. Nếu cả hai cùng chạy, phải chừa tài nguyên vật lý cho cả chúng và Windows.
+When using a separate **Hyper-V or Docker VMM** backend, WSL distros and the Docker VM have **two separate resource budgets**. If both run simultaneously, leave enough physical capacity for both plus Windows itself.
 
-## 3. macOS và backend VM độc lập: chỉnh trong Docker Desktop
+## 3. macOS and Standalone VM Backends: Tuning Inside Docker Desktop
 
-Với backend cung cấp cấu hình tài nguyên qua Docker Desktop:
+On backends exposing resource controls inside Docker Desktop:
 
-1. Mở Docker Desktop Dashboard.
-2. Mở **Settings** (biểu tượng bánh răng).
-3. Chọn **Resources → Advanced**.
-4. Quan sát các mục hiện có: **CPU limit**, **Memory limit**, **Swap**, **Disk usage limit** và **Disk image location**. Tùy VMM/phiên bản, không phải mọi mục đều xuất hiện như nhau.
-5. Ghi lại giá trị cũ, chọn giá trị mới phù hợp host và workload.
-6. Dùng **Apply & restart** hoặc nút áp dụng mà giao diện thực tế cung cấp; Docker Desktop có thể cần khởi động lại Linux VM.
-7. Sau khi Engine chạy lại, dùng `docker info`, `docker stats`, kiểm tra service và disk usage để xác minh.
+1. Open the Docker Desktop Dashboard.
+2. Open **Settings** (gear icon).
+3. Select **Resources → Advanced**.
+4. Inspect available fields: **CPU limit**, **Memory limit**, **Swap**, **Disk usage limit**, and **Disk image location**. Depending on VMM/version, not all fields look identical.
+5. Record the previous values, then choose new values aligned with host capacity and workload needs.
+6. Click **Apply & restart** (or the equivalent apply control in your UI); Docker Desktop may restart the Linux VM.
+7. Once the Engine comes back up, run `docker info`, `docker stats`, and check services and disk usage to verify.
 
-**Không có một giá trị “tốt nhất” cho mọi máy.** Ví dụ trên laptop 16 GB đang mở IDE, browser và database local, tăng Docker memory lên gần 16 GB có thể làm host bị áp lực RAM/swap, dù container hoạt động nhanh hơn trong thời gian ngắn.
+**There is no single "best" setting for every machine.** For example, on a 16 GB laptop running an IDE, browser, and local database, pushing Docker memory near 16 GB can trigger host RAM/swap pressure even if containers briefly run faster.
 
-### 3.1. CPU limit
+### 3.1. CPU Limit
 
-Mục CPU trong Settings đặt số CPU logic/vCPU tối đa VM Docker được sử dụng theo backend.
+The CPU slider/field sets the maximum logical CPUs/vCPUs the Docker VM may use per backend.
 
-- Tăng CPU có thể giúp **Maven/Gradle**, biên dịch, BuildKit song song hoặc nhiều service chạy đồng thời khi đang bị thiếu CPU.
-- Tăng CPU không giúp tác vụ chỉ chờ network/disk hoặc bị lock trong ứng dụng.
-- Nếu một container đã giới hạn `--cpus=0.5`, tăng vCPU của VM **không tự bỏ quota** ấy.
-- Đặt ít vCPU quá có thể khiến tất cả container, Docker daemon và builder cùng phải tranh CPU.
+- Adding CPUs can speed up **Maven/Gradle**, compilation, parallel BuildKit stages, or many concurrent services when CPU-starved.
+- Adding CPUs will not speed up tasks blocked on network/disk I/O or application locks.
+- If a container already has `--cpus=0.5`, raising VM vCPUs **does not remove that quota**.
+- Setting vCPUs too low forces all containers, the Docker daemon, and builders to contend sharply.
 
-Quan sát tổng CPU của Engine sau khi áp dụng bằng `docker info --format '{{.NCPU}}'`; còn giới hạn từng container xem ở `docker inspect`.
+Check total Engine CPUs afterward via `docker info --format '{{.NCPU}}'`; check per-container limits via `docker inspect`.
 
-### 3.2. Memory limit
+### 3.2. Memory Limit
 
-Mục Memory đặt mức RAM mà Linux VM Docker **được phép dùng** theo cấu hình backend. Nó không có nghĩa toàn bộ lượng này lập tức bị “khóa” khỏi macOS/Windows ở mọi VMM; cơ chế cấp phát và thu hồi bộ nhớ phụ thuộc hypervisor/backend.
+The Memory setting sets the RAM ceiling the Docker Linux VM is **permitted to use** per backend mechanics. It does not necessarily lock away that entire amount from macOS/Windows immediately on all VMMs; allocation and reclaim depend on the hypervisor/backend.
 
-Khi cân nhắc tăng:
+Before raising it:
 
-- Kiểm tra **memory pressure** của host, không chỉ số RAM “free”.
-- Cộng nhu cầu thực tế của các service: JVM heap/native, PostgreSQL shared buffers/cache, Redis data, cache của build tool và Linux kernel.
-- Chừa RAM cho host và phần mềm khác; tăng từng bước và đo.
-- Nếu chỉ một container OOM do `mem_limit` thấp, xem xét limit của container trước khi tăng VM.
+- Check host **memory pressure**, not merely "free" RAM.
+- Sum real service needs: JVM heap/native, PostgreSQL shared buffers/cache, Redis datasets, build-tool caches, and the Linux kernel.
+- Leave headroom for the host and desktop apps; increase incrementally and measure.
+- If only one container OOMs from a low `mem_limit`, inspect the container limit before enlarging the VM.
 
-Một VM nhiều RAM nhưng host thiếu RAM vật lý có thể khiến host phải swap và toàn bộ máy chậm đi.
+Giving a VM too much RAM on a memory-tight host forces the host to swap and slows the entire machine down.
 
 ### 3.3. Swap
 
-Swap là không gian dự phòng lưu một số trang bộ nhớ trên ổ đĩa khi memory pressure, không thay RAM vật lý. Docker Desktop có thể cho chỉnh swap file của VM; tăng swap **không biến SSD thành RAM có cùng hiệu năng**.
+Swap is overflow backing on disk used under memory pressure, not a substitute for physical RAM. Docker Desktop may let you adjust VM swap size; increasing swap **does not make an SSD perform like RAM**.
 
-- Swap có thể giúp tránh một số lỗi allocation ngắn hạn nhưng đổi lại độ trễ I/O.
-- Workload database hoặc latency-sensitive có thể bị ảnh hưởng rõ khi swap nhiều.
-- Cấu hình swap của VM **khác** `--memory-swap` của một container.
-- Nếu host/VM quá tải, chỉ tăng swap thường không giải quyết nguyên nhân gốc.
+- Swap can prevent some brief allocation failures at the cost of I/O latency.
+- Databases and latency-sensitive workloads can degrade noticeably under heavy swapping.
+- VM swap configuration is **separate** from a single container's `--memory-swap`.
+- If the host/VM is chronically overcommitted, raising swap alone rarely fixes the root cause.
 
-### 3.4. Disk usage limit và vị trí disk image
+### 3.4. Disk Usage Limit and Disk Image Location
 
-Docker Desktop thường lưu image/layer, writable container filesystem, named volume và build cache vào một **disk image** của Linux VM.
+Docker Desktop typically stores images/layers, writable container filesystems, named volumes, and build cache inside a Linux VM **disk image**.
 
-Hai con số khác nhau:
+Keep two numbers distinct:
 
-1. **Maximum disk image size / Disk usage limit:** trần dung lượng mà vùng lưu trữ VM được phép phát triển.
-2. **Actual host disk usage:** không gian vật lý disk image đang chiếm trên ổ của macOS/Windows, có thể khác dung lượng tối đa được cấu hình.
+1. **Maximum disk image size / Disk usage limit:** the ceiling up to which VM storage is permitted to grow.
+2. **Actual host disk usage:** physical space the disk image file currently occupies on the macOS/Windows drive, which can differ from the configured maximum.
 
-Tăng maximum disk image size **không thêm dung lượng vật lý** cho SSD và không làm `docker system df` tự giảm. Giảm trần đĩa xuống dưới nhu cầu lưu trữ thực có thể gây lỗi hoặc yêu cầu xử lý đặc biệt.
+Raising the maximum disk image size **does not add physical SSD space** and does not shrink `docker system df`. Lowering the disk ceiling below real stored data can cause errors or require special handling.
 
-Nếu cần chuyển nơi lưu image sang ổ khác, hãy dùng **Settings → Resources → Advanced → Disk image location** theo khả năng giao diện. **Không kéo, đổi tên hoặc xóa trực tiếp disk image VM bằng Finder/File Explorer**: Docker Desktop có thể mất liên kết với dữ liệu hoặc không khởi động được.
+To relocate storage to another drive, use **Settings → Resources → Advanced → Disk image location** where supported by the UI. **Never drag, rename, or delete the VM disk image manually in Finder/File Explorer**: Docker Desktop may lose track of data or fail to boot.
 
-## 4. Windows WSL 2 backend: chỉnh WSL, không tìm thanh trượt Docker VM
+## 4. Windows WSL 2 Backend: Configure WSL, Not a Nonexistent Docker VM Slider
 
-Đây là trường hợp dễ nhầm nhất. Với Docker Desktop **sử dụng WSL 2 backend**, CPU, memory và swap của utility VM được quản lý bằng **WSL Settings** hoặc cấu hình `%UserProfile%\.wslconfig`. Một hướng dẫn chỉ nói “vào Docker Desktop, kéo thanh RAM” có thể **không phù hợp với backend WSL 2**.
+This is the single most common point of confusion. When Docker Desktop uses the **WSL 2 backend**, CPU, memory, and swap for the utility VM are governed by **WSL Settings** or `%UserProfile%\.wslconfig`. A guide saying "open Docker Desktop and drag the RAM slider" **may not apply to the WSL 2 backend**.
 
-### 4.1. Xác nhận môi trường trước
+### 4.1. Verify Your Environment First
 
-Mở **PowerShell trên Windows**:
+Open **PowerShell on Windows**:
 
 ~~~powershell
 wsl --status
@@ -170,25 +170,25 @@ docker context show
 docker info --format 'cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
 ~~~
 
-Các lệnh WSL cho biết bản WSL, những distro cài đặt và WSL 1/2. `wsl --version` có thể không có trên bản WSL cũ; không phải mọi máy đều in cùng định dạng.
+The WSL commands show the WSL version, installed distros, and WSL 1 vs. 2. `wsl --version` may not exist on older WSL builds, and output formats vary across machines.
 
-Còn phải kiểm tra **Docker Desktop → Settings → General / Virtual Machine Manager** (tên mục tùy phiên bản) để xác minh Docker thực sự dùng WSL 2 thay vì Hyper-V hoặc Docker VMM. Chỉ thấy WSL 2 được cài trên Windows **không chứng minh Docker Desktop đang dùng WSL backend**.
+Also check **Docker Desktop → Settings → General / Virtual Machine Manager** (exact label varies by version) to confirm Docker actually uses WSL 2 rather than Hyper-V or Docker VMM. Seeing WSL 2 installed on Windows **does not by itself prove Docker Desktop is using the WSL backend**.
 
-### 4.2. Vị trí và phạm vi của `.wslconfig`
+### 4.2. Location and Scope of `.wslconfig`
 
-Đường dẫn:
+Path:
 
 ~~~text
 %UserProfile%\.wslconfig
 ~~~
 
-Ví dụ Windows profile:
+Example Windows user profile path:
 
 ~~~text
 C:\Users\your-user\.wslconfig
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $configPath = Join-Path $env:USERPROFILE '.wslconfig'
@@ -199,46 +199,46 @@ if (Test-Path -LiteralPath $configPath) {
 }
 ~~~
 
-`.wslconfig` **không tồn tại theo mặc định** trên mọi máy. Nếu file có, **đọc và sao lưu nội dung trước khi chỉnh**, vì có thể đã chứa nhiều mục ngoài memory/CPU/swap. Không nhầm với `/etc/wsl.conf` trong một distro Linux: `wsl.conf` cấu hình **riêng distro**, còn `.wslconfig` cấu hình **utility VM dùng chung cho WSL 2**.
+`.wslconfig` **does not exist by default** on every machine. If it exists, **read and back up its contents before editing**, as it may already define keys beyond memory/CPU/swap. Do not confuse it with `/etc/wsl.conf` inside a Linux distro: `wsl.conf` configures **one specific distro**, whereas `.wslconfig` configures **the shared WSL 2 utility VM**.
 
-### 4.3. Ví dụ nội dung `.wslconfig`
+### 4.3. Example `.wslconfig` Contents
 
 ~~~ini
 # Windows: %UserProfile%\.wslconfig
-# MINH HỌA cho máy có đủ tài nguyên, không phải preset chung.
+# ILLUSTRATIVE for a machine with sufficient headroom, not a universal preset.
 [wsl2]
 memory=6GB
 processors=4
 swap=2GB
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `memory=6GB`: giới hạn memory cho WSL 2 VM theo cơ chế WSL.
-- `processors=4`: số processor logic mà WSL 2 VM được phép dùng.
-- `swap=2GB`: dung lượng swap file của VM WSL.
-- Các giá trị là **ví dụ** để đối chiếu, phải chọn theo CPU/RAM host, WSL workload và Docker Engine thực tế.
+- `memory=6GB`: memory limit for the WSL 2 VM per WSL mechanics.
+- `processors=4`: number of logical processors the WSL 2 VM may use.
+- `swap=2GB`: swap file size for the WSL VM.
+- These values are **examples** for reference; pick numbers matching your actual host CPU/RAM, WSL workloads, and Docker Engine needs.
 
-Nếu file đã tồn tại, **chèn/chỉnh các khóa trong phần `[wsl2]` sẵn có**, tránh ghi đè toàn bộ hoặc lặp nhiều phần mâu thuẫn. Dùng đúng định dạng INI, tên file không bị biến thành `.wslconfig.txt`. Máy do doanh nghiệp quản lý có thể dùng WSL Settings hoặc policy riêng; tuân thủ quy định đó trước.
+If the file already exists, **edit/insert keys inside the existing `[wsl2]` section** rather than overwriting the whole file or duplicating conflicting sections. Use valid INI syntax and make sure the filename isn't accidentally saved as `.wslconfig.txt`. Corporate-managed machines may enforce WSL Settings or group policies; follow organizational policies first.
 
-Microsoft cung cấp giao diện **WSL Settings** ở các phiên bản tương ứng và khuyến khích chỉnh ở đó khi có. Bạn có thể chọn GUI hoặc file, nhưng cần hiểu cùng một phạm vi cấu hình WSL 2 VM.
+Microsoft provides a **WSL Settings** GUI in supported versions and recommends configuring there when available. Whether using the GUI or editing the file, both govern the same WSL 2 VM scope.
 
-### 4.4. Áp dụng thay đổi WSL: tác động lớn hơn một container
+### 4.4. Applying WSL Changes: Impact Extends Beyond One Container
 
-Sau khi chỉnh cấu hình, WSL cần **dừng hoàn toàn và khởi động lại utility VM** để nhận giới hạn mới. Lệnh phổ biến trong PowerShell:
+After editing configuration, WSL requires **shutting down and restarting the utility VM** to pick up the new limits. The common PowerShell command is:
 
 ~~~powershell
 wsl --shutdown
 ~~~
 
-**Đây không phải lệnh kiểm tra vô hại.** Nó dừng **toàn bộ các WSL distro đang chạy và utility VM**, có thể gián đoạn Docker Desktop WSL backend, database và tiến trình chưa lưu dữ liệu. Chỉ chạy khi đã:
+**This is not a harmless inspection command.** It terminates **every running WSL distro and the utility VM**, disrupting the Docker Desktop WSL backend, databases, and unsaved work. Run it only after:
 
-1. Lưu mã nguồn và công việc trong tất cả WSL distro.
-2. Dừng dịch vụ/container cần graceful shutdown và bảo vệ dữ liệu, ví dụ database đang ghi.
-3. Thống nhất thời điểm nếu máy đang được người khác/quy trình tự động sử dụng.
-4. Lưu lại cấu hình WSL trước thay đổi để có thể rollback.
+1. Saving source code and work across all WSL distros.
+2. Stopping services/containers cleanly for graceful shutdown, especially active databases.
+3. Coordinating timing if the machine is shared or runs automated jobs.
+4. Backing up the prior WSL configuration for rollback.
 
-Sau đó khởi động lại Docker Desktop/WSL distro, kiểm tra:
+Then restart Docker Desktop/WSL distros and verify:
 
 ~~~powershell
 wsl --list --running
@@ -246,72 +246,72 @@ docker info --format 'cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
 docker ps -a
 ~~~
 
-`wsl --list --running` chỉ hiện những distro đang chạy **ở thời điểm gọi**, không phải công cụ đánh giá tự động rằng cấu hình đúng. Hãy so sánh số liệu Engine trước/sau và kiểm tra workload cụ thể.
+`wsl --list --running` lists only distros active **at the moment of execution**, not an automated check that configuration took effect. Compare Engine metrics before and after and verify your workloads.
 
-**Không chỉnh `.wslconfig` để tác động một container đơn lẻ.** Nếu chỉ API cần ít RAM, dùng `--memory` hoặc Compose `mem_limit`; nếu cả Docker/WSL thiếu CPU/RAM, mới xem xét cấu hình VM.
+**Never edit `.wslconfig` to tune a single container.** If only an API needs less RAM, use `--memory` or Compose `mem_limit`; adjust VM configuration only when Docker/WSL as a whole lacks CPU/RAM.
 
-### 4.5. Vì sao đóng Docker Desktop không giải phóng hết RAM WSL?
+### 4.5. Why Doesn't Closing Docker Desktop Immediately Free All WSL RAM?
 
-WSL 2 và Linux kernel dùng bộ nhớ cho process **và page cache**. Sau khi ứng dụng ngừng chạy, bộ nhớ có thể còn nằm trong cache hoặc VM chưa trả ngay về Windows; điều đó không nhất thiết là Docker “memory leak”.
+WSL 2 and the Linux kernel use memory for both processes **and page cache**. After applications stop, memory can stay in cache or remain uncommitted by the VM temporarily; that does not automatically indicate a Docker "memory leak."
 
-Một số phiên bản WSL hỗ trợ cơ chế **auto memory reclaim** hoặc chính sách thu hồi cache. Khả năng và tên tùy chọn phụ thuộc phiên bản WSL; không thêm cấu hình thử nghiệm vào máy production chỉ vì thấy tiến trình `VmmemWSL` dùng nhiều RAM.
+Some WSL releases support **auto memory reclaim** or cache-reclamation policies. Support and exact setting names depend on the WSL version; do not apply experimental options to production machines simply because `VmmemWSL` shows high RAM.
 
-Khi chẩn đoán, so sánh task/process bên trong WSL, Docker container usage và memory pressure trên Windows. Cần phân biệt **RAM hiện đang được kernel tái sử dụng trong VM** với **RAM thực sự không thể thu hồi do workload**.
+When diagnosing, compare tasks/processes inside WSL, Docker container usage, and Windows memory pressure. Distinguish **RAM currently cached/reusable inside the VM** from **unreclaimable RAM pinned by active workloads**.
 
-### 4.6. Nếu dùng Hyper-V hoặc Docker VMM thì sao?
+### 4.6. What If You Use Hyper-V or Docker VMM?
 
-Nếu Docker Desktop đang sử dụng backend **Hyper-V hoặc Docker VMM riêng**, thay đổi `.wslconfig` chỉ dành cho WSL 2, **không phải cách đặt giới hạn VM Docker riêng ấy**. Trong các backend VM độc lập, thường dùng `Settings → Resources → Advanced` của Docker Desktop.
+If Docker Desktop uses **Hyper-V or its standalone Docker VMM backend**, `.wslconfig` applies only to WSL 2, **not to that standalone Docker VM**. On standalone VM backends, use Docker Desktop's `Settings → Resources → Advanced`.
 
-Một số bản Docker Desktop mới còn cho **đổi Virtual Machine Manager**. Việc chuyển giữa WSL 2, Hyper-V hoặc Docker VMM có thể sử dụng **disk image/image store khác nhau**: image, container và volume của backend cũ **không tự xuất hiện trong backend mới**. Không dùng việc đổi backend như một cách “sửa lỗi RAM” nếu chưa sao lưu dữ liệu, nắm giới hạn tính năng và có kế hoạch quay lại.
+Recent Docker Desktop versions also allow **switching the Virtual Machine Manager**. Switching among WSL 2, Hyper-V, or Docker VMM can point to **separate disk images/image stores**: images, containers, and volumes from the old backend **do not automatically appear in the new backend**. Never switch backends as a "RAM fix" without backing up data, reviewing feature differences, and planning a rollback.
 
-## 5. Chọn CPU/RAM/swap/disk theo nhu cầu thực, không theo cảm tính
+## 5. Choosing CPU/RAM/Swap/Disk From Real Demand, Not Guesswork
 
-### 5.1. Lập ngân sách tài nguyên
+### 5.1. Build a Resource Budget
 
-Trước khi điều chỉnh, lập bảng nhu cầu:
+Before adjusting settings, list your consumers:
 
-| Thành phần | Nguồn tiêu thụ | Cách đo/gợi ý |
+| Component | Sources of Consumption | How to Measure / Estimate |
 |---|---|---|
-| Host Windows/macOS | OS, browser, IDE, trình họp, antivirus | Task Manager / Activity Monitor |
-| Linux VM/WSL | Linux kernel, filesystem cache, Docker daemon, BuildKit | `docker info`, công cụ VM/WSL và host |
-| API Java | Heap, metaspace, thread stack, native memory, request buffer | JVM metrics, `docker stats` |
-| PostgreSQL | Buffer/cache, worker, WAL, I/O | DB metrics, volume/disk usage |
+| Windows/macOS host | OS, browser, IDE, video calls, antivirus | Task Manager / Activity Monitor |
+| Linux VM/WSL | Linux kernel, filesystem cache, Docker daemon, BuildKit | `docker info`, VM/WSL and host tools |
+| Java API | Heap, metaspace, thread stacks, native memory, request buffers | JVM metrics, `docker stats` |
+| PostgreSQL | Buffers/cache, workers, WAL, I/O | DB metrics, volume/disk usage |
 | Redis | Dataset, allocator overhead, replication buffers | Redis metrics, `docker stats` |
-| Build Maven/Gradle/Node | Compiler, package cache, parallel workers, linking | Đo peak khi build, BuildKit logs |
-| Disk image Docker | Base image, layers, build cache, volumes, container logs | `docker system df -v`, Docker Desktop disk UI |
+| Maven/Gradle/Node builds | Compilers, package caches, parallel workers, linking | Measure peak during builds, BuildKit logs |
+| Docker disk image | Base images, layers, build cache, volumes, container logs | `docker system df -v`, Docker Desktop disk UI |
 
-**Không cộng các memory limit rồi kết luận đó là lượng RAM đã cấp phát.** Các limit chỉ là trần theo cgroup. Nhưng tổng nhu cầu đỉnh của các process có thể gây host/VM pressure; cần đo peak và giữ headroom.
+**Never sum memory limits and assume that much RAM is pre-allocated.** Limits are cgroup ceilings. However, combined peak demand across processes can still cause host/VM pressure; measure peaks and preserve headroom.
 
-### 5.2. Một tình huống tham khảo: laptop 16 GB RAM
+### 5.2. Reference Scenario: A 16 GB RAM Laptop
 
-Giả sử người học dùng laptop 16 GB, IDE chiếm vài GB, browser thường mở nhiều tab, chạy một database và API bằng Docker. Có thể **thử** đặt memory VM ở mức trung bình, chẳng hạn khoảng 6 GB, rồi đo hiệu năng và memory pressure của host.
+Suppose a learner uses a 16 GB laptop where an IDE takes several GB, a browser holds many tabs open, and Docker runs a database and API. You might **try** setting VM memory to a moderate value such as roughly 6 GB, then measure performance and host memory pressure.
 
-Đây **không phải khuyến nghị cố định 6 GB**. Nếu build Java lớn, 6 GB có thể thiếu; nếu chỉ chạy một server nhỏ, nó có thể thừa. Trên WSL 2, hạn mức mới còn chia sẻ cho các distro WSL khác. Trên backend VM riêng, WSL và Docker VM có thể tiêu thụ RAM song song.
+This **is not a fixed 6 GB recommendation**. Large Java builds may outgrow 6 GB; running one tiny server may need less. On WSL 2, the cap is shared with other WSL distros. On standalone VM backends, WSL and the Docker VM can consume RAM concurrently.
 
-Một cách chọn đúng là:
+A sound tuning workflow:
 
-1. Đo hiện tại khi workload nghỉ và khi hoạt động cao.
-2. Xác định CPU throttling/container OOM/VM memory pressure hoặc disk full thực sự.
-3. Tăng **một thông số** mỗi lần, chừa RAM cho host.
-4. Build/chạy lại cùng workload; so sánh peak và thời gian hoàn thành.
-5. Giữ thay đổi nếu thực sự cải thiện, nếu không thì rollback.
+1. Measure baseline while idle and under active workload.
+2. Confirm whether CPU throttling, container OOM, VM memory pressure, or disk exhaustion is actually occurring.
+3. Adjust **one parameter** at a time while leaving host RAM headroom.
+4. Rebuild/re-run the exact same workload; compare peak usage and completion time.
+5. Keep the change only if it measurably helps; otherwise roll back.
 
-### 5.3. Khi nào tăng CPU, khi nào tăng RAM?
+### 5.3. When to Raise CPU vs. When to Raise RAM?
 
-| Triệu chứng | Nên kiểm tra trước | Có thể điều chỉnh |
+| Symptom | Check First | Possible Adjustment |
 |---|---|---|
-| Build Java/Go chậm, các core VM bận liên tục | CPU VM, CPU quota của builder/container, nhiệt/host pressure | CPU VM hoặc parallelism build |
-| OOM trong một container nhưng Engine còn memory | `mem_limit`/cgroup memory events, application heap | Memory limit container hoặc app memory |
-| Nhiều container đồng loạt OOM, VM thiếu RAM | `docker stats`, RAM VM, host RAM, swap | Memory VM nếu host còn headroom, hoặc giảm workload |
-| Host laptop chậm sau khi tăng Docker RAM | Host memory pressure, WSL/VM memory usage | Giảm RAM VM, điều chỉnh workload/cache |
-| Container làm host CPU cao nhưng không bị quota | Workload, concurrency, CPUShares/quota | Giới hạn CPU container hoặc giảm tải |
-| “No space left on device” khi build/pull | Disk image max, host free disk, build cache/volume/log | Dọn đúng dữ liệu hoặc tăng disk limit/chuyển ổ theo GUI |
-| Ứng dụng I/O chậm khi bind mount source | File sharing backend, vị trí source, antivirus, filesystem | Xem file sharing/performance, không chỉ tăng RAM |
-| Swap cao và latency tăng | RAM VM, memory usage, page cache, áp lực host | Giảm demand, điều chỉnh RAM; swap chỉ là hỗ trợ |
+| Java/Go build slow while VM cores stay pegged | VM CPUs, builder/container CPU quota, thermals/host pressure | VM CPUs or build parallelism |
+| One container OOMs while Engine still has memory | `mem_limit`/cgroup memory events, app heap | Container memory limit or app memory tuning |
+| Multiple containers OOM together; VM short on RAM | `docker stats`, VM RAM, host RAM, swap | VM memory if host has headroom, or reduce workload |
+| Host laptop slows down after raising Docker RAM | Host memory pressure, WSL/VM memory usage | Lower VM RAM, trim workloads/caches |
+| Container spikes host CPU without a quota | Workload, concurrency, `CpuShares`/quota | Cap container CPU or shed load |
+| `No space left on device` during build/pull | Disk image max, host free disk, build cache/volumes/logs | Clean verified artifacts or grow/move disk via GUI |
+| Slow app I/O on bind-mounted source | File-sharing backend, source location, antivirus, filesystem | Optimize file sharing/location, not just RAM |
+| High swap and rising latency | VM RAM, memory usage, page cache, host pressure | Reduce demand, adjust RAM; swap is only a buffer |
 
-## 6. Kiểm tra cấu hình và sử dụng trước khi thay đổi
+## 6. Inspect Config and Usage Before Making Changes
 
-Các lệnh dưới đây chỉ quan sát Docker Engine theo **context hiện tại**:
+These commands inspect the Docker Engine for your **active context**:
 
 ~~~bash
 docker context show
@@ -321,27 +321,27 @@ docker stats --no-stream
 docker system df -v
 ~~~
 
-**Phân biệt số liệu:**
+**Distinguish the metrics:**
 
-- `.NCPU` và `.MemTotal` trong `docker info`: năng lực CPU/memory mà **Docker Engine** nhìn thấy.
-- `docker stats`: **usage/limit của container**. CPU% có cách quy đổi theo nhiều core; không tự bằng %CPU toàn host.
-- `docker system df -v`: mức sử dụng object/layer/cache/volume do Docker quản lý; không phải toàn bộ disk space của Windows/macOS.
-- Task Manager/Activity Monitor: áp lực tài nguyên của **host**, bao gồm nhiều process ngoài Docker.
+- `.NCPU` and `.MemTotal` in `docker info`: CPU/memory capacity visible to **Docker Engine**.
+- `docker stats`: **container usage/limits**. CPU% scales across multiple cores and does not equal % of total host CPU.
+- `docker system df -v`: Docker-managed objects/layers/cache/volumes; not total Windows/macOS disk space.
+- Task Manager/Activity Monitor: **host** resource pressure, including processes outside Docker.
 
-Nếu Docker Desktop dùng remote context, `docker info` không thể xác nhận VM local đang được chỉnh. Trước khi đo/đổi, chọn đúng context và không tự chuyển ngữ cảnh của dự án người khác.
+If Docker Desktop targets a remote context, `docker info` will not verify local VM edits. Select the right context first without altering someone else's project context.
 
-### 6.1. Kiểm tra thông số từng container
+### 6.1. Inspecting Individual Container Settings
 
 ~~~bash
 docker inspect CONTAINER_NAME \
   --format 'memory={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}} pids={{.HostConfig.PidsLimit}}'
 ~~~
 
-Thay `CONTAINER_NAME` bằng tên container có thật. `Memory` thường tính bằng **byte**; `NanoCpus` có thang quy đổi 1 CPU = 1.000.000.000 NanoCpus khi cấu hình theo `--cpus`. Các trường này ghi **cấu hình container** chứ không phải giới hạn VM.
+Replace `CONTAINER_NAME` with an existing container name. `Memory` is normally in **bytes**; `NanoCpus` uses 1 CPU = 1,000,000,000 NanoCpus when configured via `--cpus`. These fields show **container config**, not VM limits.
 
-Ví dụ VM được 4 vCPU, nhưng container inspect có `NanoCpus=500000000` thì container đang có CPU quota tương đương 0,5 CPU. Tăng VM lên 8 vCPU không làm giá trị `NanoCpus` của container đổi thành 8 CPU.
+For instance, if the VM has 4 vCPUs yet container inspect shows `NanoCpus=500000000`, the container has a 0.5-CPU quota. Raising the VM to 8 vCPUs does not change the container's `NanoCpus` to 8 CPUs.
 
-### 6.2. Lệnh trong container có thể làm bạn hiểu sai
+### 6.2. Commands Inside a Container That Can Mislead You
 
 ~~~bash
 docker run --rm alpine:3.21 sh -c '
@@ -352,29 +352,29 @@ docker run --rm alpine:3.21 sh -c '
 '
 ~~~
 
-Đây là phép quan sát **kernel của Linux VM/WSL** theo procfs. Đừng lấy `/proc/meminfo` để kết luận container không bị memory limit, vì procfs có thể phản ánh VM/host. Nếu ứng dụng nằm dưới cgroup memory limit, cần xem chính cgroup tương ứng hoặc `docker stats`/`docker inspect`.
+This inspects **the Linux VM/WSL kernel** via procfs. Never read `/proc/meminfo` and conclude a container has no memory limit, because procfs often reflects the VM/host. To check cgroup memory limits, inspect the cgroup directly or check `docker stats`/`docker inspect`.
 
-## 7. Lab A — Đo Docker Engine trước và sau thay đổi VM
+## 7. Lab A — Measuring Docker Engine Before and After a VM Change
 
-Lab này là cách **quan sát có kiểm soát**, không cố tình chạy stress hoặc xóa dữ liệu. Có thể thực hiện trên macOS/Windows/Linux Docker Desktop có quyền chỉnh cấu hình.
+This lab uses **controlled observation** without running stress tests or deleting data. It works on macOS/Windows/Linux Docker Desktop where you have permission to adjust settings.
 
-### 7.1. Bước 1: xác định phạm vi đang dùng
+### 7.1. Step 1: Identify Your Active Scope
 
-Ghi vào ghi chú cá nhân:
+Record in your personal notes:
 
 ~~~text
 Operating system:        (macOS / Windows / Linux)
-Docker Desktop version:  (xem About)
-Docker backend/VMM:      (WSL 2 / Hyper-V / Docker VMM / backend khác)
+Docker Desktop version:  (see About)
+Docker backend/VMM:      (WSL 2 / Hyper-V / Docker VMM / other backend)
 Docker context:          (docker context show)
-CPU/memory VM hiện tại:  (Settings hoặc WSL)
+Current VM CPU/memory:   (Settings or WSL)
 Disk image max/usage:    (Settings)
 Host RAM/CPU:            (Task Manager / Activity Monitor)
 ~~~
 
-Không cần tạo tệp mới trong module học. Đây chỉ là danh sách thông tin người học có thể ghi lại khi tự thực hành.
+Do not create new files inside the learning module; this checklist is simply for your personal lab notes.
 
-Chạy:
+Run:
 
 ~~~bash
 docker info --format 'cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
@@ -382,25 +382,25 @@ docker stats --no-stream
 docker system df
 ~~~
 
-Lưu output để đối chiếu sau. Nếu máy chưa có container, `docker stats` có thể không in dòng container nào; đó là trạng thái bình thường.
+Save the output for later comparison. If no containers are running yet, `docker stats` will print only headers; that is normal.
 
-### 7.2. Bước 2: chọn thay đổi nhỏ và an toàn
+### 7.2. Step 2: Pick One Small, Safe Adjustment
 
-- **macOS/Hyper-V/Docker VMM:** vào Settings → Resources → Advanced, chỉ tăng **một bước nhỏ** của CPU hoặc memory trong giới hạn host.
-- **Windows WSL 2:** chọn sửa qua WSL Settings hoặc `.wslconfig` theo quy trình mục 4; nhớ phạm vi ảnh hưởng **toàn bộ WSL 2**.
-- Không thay đổi VMM/backend, vị trí disk image hoặc swap chỉ để hoàn thành bước lab này.
-- Nếu máy không cho phép chỉnh setting, **chỉ hoàn thành bước quan sát**; đừng tìm cách vượt policy.
+- **macOS / Hyper-V / Docker VMM:** go to Settings → Resources → Advanced, and increase **one small step** of either CPU or memory within host headroom.
+- **Windows WSL 2:** edit via WSL Settings or `.wslconfig` per section 4; remember the scope affects **all of WSL 2**.
+- Do not switch VMM/backends, relocate disk images, or alter swap just for this lab step.
+- If your machine locks down settings by policy, **complete only the observation steps**; never attempt to bypass policies.
 
-### 7.3. Bước 3: áp dụng khi workload đã dừng an toàn
+### 7.3. Step 3: Apply Safely After Stopping Workloads
 
-Trước khi Apply/restart hoặc `wsl --shutdown`:
+Before clicking Apply/restart or running `wsl --shutdown`:
 
-1. Dừng tác vụ biên dịch đang chạy.
-2. Kiểm tra DB/volume của container và thực hiện graceful shutdown nếu cần.
-3. Lưu công việc trong distro WSL khác.
-4. Có bản ghi giá trị cũ để rollback.
+1. Stop active compilation jobs.
+2. Check container DBs/volumes and perform graceful shutdowns as needed.
+3. Save work across any other WSL distros.
+4. Keep the previous values recorded for rollback.
 
-Sau khi Docker Engine sẵn sàng trở lại:
+Once Docker Engine is ready again:
 
 ~~~bash
 docker info --format 'cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
@@ -408,28 +408,28 @@ docker ps -a
 docker stats --no-stream
 ~~~
 
-Khi đã xác nhận Engine đang dùng tài nguyên mới, mới chạy lại workload thật để đo hiệu quả.
+Only after confirming the Engine sees the new capacity should you re-run your workload to measure improvement.
 
-### 7.4. Bước 4: so sánh kết quả
+### 7.4. Step 4: Compare Results
 
-| Quan sát | Trước | Sau | Diễn giải |
+| Observation | Before | After | Interpretation |
 |---|---|---|---|
-| `docker info .NCPU` | Ghi số thực | Ghi số thực | Engine có nhìn thấy thay đổi CPU không? |
-| `docker info .MemTotal` | Ghi byte | Ghi byte | VM/WSL limit có thực sự được áp dụng? |
-| Memory usage container | Ghi peak | Ghi peak | Ứng dụng có thực sự dùng thêm memory không? |
-| CPU throttling/latency | Ghi metrics | Ghi metrics | Hiệu năng cải thiện hay vẫn bị quota container? |
-| Host memory pressure | Ghi mức thực | Ghi mức thực | Tăng Docker RAM có làm host chậm hơn không? |
-| Build time | Cùng bài build | Cùng bài build | Kết quả có bị ảnh hưởng bởi cache hay tải mạng không? |
+| `docker info .NCPU` | Record value | Record value | Did the Engine pick up the CPU change? |
+| `docker info .MemTotal` | Record bytes | Record bytes | Did the VM/WSL limit actually apply? |
+| Container memory usage | Record peak | Record peak | Did the app actually use more memory? |
+| CPU throttling/latency | Record metrics | Record metrics | Did performance improve or hit a container quota? |
+| Host memory pressure | Record level | Record level | Did raising Docker RAM slow down the host? |
+| Build time | Same build task | Same build task | Was timing skewed by cache hits or network speed? |
 
-Không so sánh một lần build cache rỗng với lần build cache hit rồi kết luận tăng RAM làm build nhanh gấp nhiều lần. Khi benchmark, nên cố gắng giữ đầu vào, cache, network và mức tải ngoài tương đương.
+Never compare a cold-cache build against a warm-cache build and conclude raising RAM sped up builds severalfold. Keep inputs, caches, network, and background load comparable when benchmarking.
 
-## 8. Lab B — Windows WSL 2 và file .wslconfig
+## 8. Lab B — Windows WSL 2 and `.wslconfig`
 
-Lab này là **quy trình có tác động tới hệ thống** nên chia thành hai pha: quan sát an toàn và thao tác đổi cấu hình có điều kiện. Chỉ áp dụng khi Docker Desktop thực sự dùng WSL 2 backend.
+This lab involves **system-wide changes**, split into two phases: safe inspection and conditional modification. Follow this only if Docker Desktop genuinely uses the WSL 2 backend.
 
-### 8.1. Quan sát an toàn
+### 8.1. Safe Inspection
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 wsl --list --verbose
@@ -440,7 +440,7 @@ Test-Path -LiteralPath $cfg
 docker info --format 'cpus={{.NCPU}} memory_bytes={{.MemTotal}}'
 ~~~
 
-Nếu có file, xem nội dung:
+If the file exists, inspect its contents:
 
 ~~~powershell
 if (Test-Path -LiteralPath $cfg) {
@@ -448,24 +448,24 @@ if (Test-Path -LiteralPath $cfg) {
 }
 ~~~
 
-Không đăng nội dung `.wslconfig` lên kênh công khai khi nó chứa đường dẫn hoặc chính sách quản trị cần bảo vệ.
+Do not post `.wslconfig` publicly if it contains internal paths or managed corporate policies.
 
-### 8.2. Thay đổi có điều kiện
+### 8.2. Conditional Modification
 
-Giả sử máy có đủ headroom và được phép điều chỉnh:
+Assuming the machine has sufficient headroom and modification is permitted:
 
-1. Sao lưu file `%UserProfile%\.wslconfig` nếu đã có; nếu chưa có, ghi lại rằng cấu hình đang dùng mặc định.
-2. Trong **WSL Settings** hoặc file `.wslconfig`, đặt ví dụ `memory=6GB` và `processors=4` trong `[wsl2]`. Không chép đè khóa có sẵn của đội vận hành.
-3. Lưu thay đổi; xác minh file đúng tên, syntax và không bị extension `.txt`.
-4. Dừng container/distro một cách an toàn; chỉ sau đó cân nhắc `wsl --shutdown` theo mục 4.4.
-5. Khởi động lại Docker Desktop và ghi lại `docker info`.
-6. Nếu không cải thiện hoặc phát sinh lỗi, khôi phục cấu hình cũ, restart WSL trong khung bảo trì và kiểm tra lại.
+1. Back up `%UserProfile%\.wslconfig` if present; if absent, note that defaults are active.
+2. In **WSL Settings** or `.wslconfig`, configure e.g. `memory=6GB` and `processors=4` under `[wsl2]`. Never overwrite existing ops-managed keys.
+3. Save the file; verify exact filename, valid INI syntax, and no trailing `.txt` extension.
+4. Shut down containers/distros gracefully; only then consider `wsl --shutdown` per section 4.4.
+5. Restart Docker Desktop and record `docker info`.
+6. If things get worse or fail, restore the backup config, restart WSL during a safe window, and re-verify.
 
-**Kết quả kỳ vọng:** Engine dùng WSL backend nhìn thấy CPU/RAM theo mức utility VM mới cho phép. Nếu `docker info` không thay đổi, hãy kiểm tra backend thực, vị trí `.wslconfig`, phạm vi policy và việc WSL đã restart hoàn toàn hay chưa. Không lập tức chỉnh Linux kernel hay xóa data store Docker.
+**Expected result:** an Engine using the WSL backend reports CPU/RAM matching the new utility VM allowance. If `docker info` stays unchanged, verify the active backend, `.wslconfig` path, policy overrides, and whether WSL actually shut down completely. Never jump straight to modifying the Linux kernel or wiping Docker's data store.
 
-## 9. Lab C — Chứng minh VM nhiều tài nguyên không bỏ qua limit của container
+## 9. Lab C — Proving a Larger VM Does Not Bypass Container Limits
 
-Giả sử Docker Engine nhìn thấy nhiều hơn 1 CPU và nhiều hơn 256 MiB RAM. Ta chạy một container Alpine chỉ ngủ, đặt giới hạn nhỏ:
+Suppose Docker Engine reports more than 1 CPU and more than 256 MiB of RAM. Run a sleeping Alpine container with small explicit limits:
 
 ~~~bash
 docker run -d \
@@ -476,7 +476,7 @@ docker run -d \
   alpine:3.21 sleep 120
 ~~~
 
-Quan sát:
+Inspect:
 
 ~~~bash
 docker info --format 'engine_cpus={{.NCPU}} engine_memory_bytes={{.MemTotal}}'
@@ -485,24 +485,24 @@ docker inspect desktop-limit-lab \
 docker stats --no-stream desktop-limit-lab
 ~~~
 
-Từ kết quả có thể rút ra:
+Takeaways from the output:
 
-- Engine có CPU/RAM tổng thể lớn hơn một container.
-- Container chỉ `sleep` nên tiêu thụ thực thấp; **limit không phải reservation**.
-- Các thông số `HostConfig` do Docker lưu vẫn là 0,5 CPU và 128 MiB, dù bạn đã tăng tài nguyên VM.
-- Nếu Engine thật sự nhỏ hơn yêu cầu hoặc cgroup không hỗ trợ tính năng, container có thể lỗi hoặc cấu hình giới hạn không được áp dụng như kỳ vọng; cần đọc thông báo/warning.
+- The Engine's total CPU/RAM is larger than the single container's limits.
+- Because the container only runs `sleep`, actual consumption stays low; **limits are not reservations**.
+- Docker's stored `HostConfig` remains 0.5 CPU and 128 MiB regardless of how large the VM is.
+- If the Engine itself is smaller than requested or lacks cgroup support, the container may error or fail to enforce limits as expected; always check messages and warnings.
 
-Dọn riêng container lab:
+Clean up only the lab container:
 
 ~~~bash
 docker rm -f desktop-limit-lab
 ~~~
 
-Chỉ xóa nếu container `desktop-limit-lab` là đối tượng của bài thực hành. Lab không tạo named volume và không sử dụng stress CPU/OOM.
+Delete only if `desktop-limit-lab` is the container from this lab. The lab creates no named volumes and triggers no CPU/OOM stress.
 
-### 9.1. Cgroup v2 là một bằng chứng bổ sung
+### 9.1. Cgroup v2 as Additional Evidence
 
-Nếu Linux Engine dùng cgroup v2 và controller được mount trong container, có thể quan sát:
+If the Linux Engine uses cgroup v2 and exposes controllers inside containers, inspect:
 
 ~~~bash
 docker run --rm --cpus=0.50 --memory=128m alpine:3.21 sh -c '
@@ -515,11 +515,11 @@ docker run --rm --cpus=0.50 --memory=128m alpine:3.21 sh -c '
 '
 ~~~
 
-Với v2, `cpu.max` thường tương ứng quota/period của 0,5 CPU, `memory.max` biểu diễn byte của 128 MiB. Các file có thể có vị trí/khả năng truy cập khác theo cgroup v1, rootless, namespace hoặc backend; không cần chạy privileged container để mở file chỉ nhằm mục đích lab.
+On v2, `cpu.max` reflects the quota/period for 0.5 CPU and `memory.max` shows 128 MiB in bytes. File paths/accessibility vary under cgroup v1, rootless mode, namespaces, or backends; never run a `--privileged` container solely to read files in a lab.
 
-## 10. Docker Compose: VM limit khác resource limits của service
+## 10. Docker Compose: VM Limits vs. Service Resource Limits
 
-Ví dụ một Compose service dùng Python HTTP server:
+Example Compose service running a Python HTTP server:
 
 ~~~yaml
 services:
@@ -540,15 +540,15 @@ services:
     restart: unless-stopped
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **`cpus: 0.50`** là CPU quota của **container service**, không phải giá trị CPU VM Docker Desktop.
-- **`mem_limit: 256m`** là memory cgroup limit của container, không tự tăng RAM của VM.
-- **`pids_limit: 64`** là giới hạn task, không thay đổi số thread tối đa của toàn host.
-- **`ports`** publish trên loopback host, không mở ra Internet khi backend tuân thủ binding như mô tả.
-- **`restart`** không sửa vấn đề OOM hay VM thiếu RAM; một lỗi cấu hình có thể dẫn đến restart loop.
+- **`cpus: 0.50`** is the **service container's** CPU quota, not Docker Desktop's VM CPU setting.
+- **`mem_limit: 256m`** is the container's memory cgroup limit; it does not raise VM RAM.
+- **`pids_limit: 64`** is the container task ceiling; it does not change host thread limits.
+- **`ports`** binds to the host loopback interface, avoiding Internet exposure when the backend honors the bind address.
+- **`restart`** does not fix OOM or an undersized VM; misconfiguration can trigger a restart loop.
 
-Chạy trong thư mục bài lab riêng:
+Run inside a dedicated lab directory:
 
 ~~~bash
 docker compose config
@@ -558,7 +558,7 @@ docker compose logs --tail 20 web
 docker stats --no-stream
 ~~~
 
-Nếu muốn xem cấu hình container:
+To inspect the container configuration:
 
 ~~~bash
 docker compose ps -q web
@@ -566,46 +566,46 @@ docker inspect YOUR_CONTAINER_ID \
   --format 'memory={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}}'
 ~~~
 
-Thay `YOUR_CONTAINER_ID` bằng ID thực. Khi kết thúc:
+Replace `YOUR_CONTAINER_ID` with the real ID. When finished:
 
 ~~~bash
 docker compose down
 ~~~
 
-Không thêm `--volumes` chỉ để dọn bài lab nếu sau này dự án có named volumes cần giữ.
+Do not add `--volumes` to tear down a lab if a project later holds named volumes you want to preserve.
 
-### 10.1. Khi bạn thay VM memory, Compose có tự đổi `mem_limit` không?
+### 10.1. When You Change VM Memory, Does Compose Automatically Update `mem_limit`?
 
-Không. Những giá trị service-level đã khai báo vẫn giữ nguyên theo cấu hình Compose. Bạn có thể tăng VM từ 4 lên 8 GB nhưng một container đang có `mem_limit: 256m` vẫn bị giới hạn ở khoảng đó khi kernel thực thi.
+No. Service-level Compose declarations stay fixed per your Compose file. Raising the VM from 4 to 8 GB leaves a container with `mem_limit: 256m` capped at 256 MiB when enforced by the kernel.
 
-Ngược lại, tăng `mem_limit` trong Compose lên 8 GB khi VM chỉ được khoảng 4 GB **không tạo thêm RAM vật lý**. Có thể gặp OOM ở tầng VM/host khi nhiều workload tranh bộ nhớ.
+Conversely, raising `mem_limit` in Compose to 8 GB when the VM only has ~4 GB **does not conjure extra physical RAM**. You can hit VM/host-level OOM when multiple workloads contend for memory.
 
-### 10.2. `deploy.resources` và reservation
+### 10.2. `deploy.resources` and Reservations
 
-Compose và các orchestrator còn có các trường `deploy.resources.limits`/`reservations`. Ngữ nghĩa áp dụng phụ thuộc chế độ triển khai và phiên bản; **reservation không đồng nghĩa cấp phát sẵn RAM vật lý**. Trên môi trường một host, cần xác minh giá trị cuối trong `docker inspect`/cgroup thay vì suy từ YAML.
+Compose and orchestrators also define `deploy.resources.limits`/`reservations`. Enforcement semantics depend on deployment mode and version; **a reservation does not pre-allocate physical RAM**. On single-host setups, verify final applied limits in `docker inspect`/cgroups instead of assuming from YAML.
 
-Không sử dụng đồng thời nhiều cơ chế limit mâu thuẫn nhau mà không hiểu thứ tự ưu tiên trong công cụ triển khai.
+Never combine multiple conflicting limit styles simultaneously without understanding precedence in your deployment tool.
 
-## 11. RAM VM đầy, RAM container đầy và host RAM đầy: chẩn đoán khác nhau
+## 11. VM RAM Full, Container RAM Full, and Host RAM Full: Distinct Diagnoses
 
-### 11.1. Triệu chứng và nguyên nhân gợi ý
+### 11.1. Symptoms and Likely Causes
 
-| Triệu chứng | Khả năng thường gặp | Cần kiểm tra gì trước? |
+| Symptom | Likely Cause | What to Check First? |
 |---|---|---|
-| Một container chết, `OOMKilled=true` | Memory cgroup quá thấp, ứng dụng tăng usage bất thường | `docker inspect`, `docker stats`, memory events và logs |
-| Nhiều container cùng bị ảnh hưởng | Linux VM/WSL thiếu RAM, disk/swap pressure hoặc hệ thống chung | Engine memory, host pressure, VM swap, workload peak |
-| Docker Engine báo memory thấp bất ngờ | VM cap đang thấp, backend khác dự kiến hoặc WSL config không áp dụng | `docker info`, Docker Desktop VMM, `.wslconfig` |
-| Windows `VmmemWSL` dùng RAM cao | WSL process/cache đang dùng hoặc chưa thu hồi memory | WSL distro/process, Docker stats, cache/host pressure |
-| macOS chậm sau khi tăng VM RAM | Host memory pressure/swap tăng | Activity Monitor, RAM VM, browser/IDE và workload |
-| CPU của host còn rảnh nhưng API chậm | CPU quota container hoặc I/O bottleneck | `docker stats`, cgroup CPU throttling, latency, storage |
-| Docker build `no space left on device` | Disk image VM đạt trần hoặc host hết dung lượng; build cache lớn | Docker Desktop disk settings, `docker system df -v` |
-| Không thấy image sau khi đổi VMM | Backend khác dùng image store khác | VMM hiện tại, disk image của backend trước, backup |
-| File bind mount chậm | File sharing host↔VM, antivirus hoặc filesystem | Loại mount, vị trí source, backend và build context |
-| WSL đã sửa config nhưng CPU/RAM vẫn cũ | File sai vị trí/syntax, WSL chưa dừng hẳn hoặc Docker dùng VMM khác | WSL settings/config, backend, restart, `docker info` |
-| Swap nhiều dù còn trống RAM theo tool khác | Cách kế toán cache/swap khác nhau, áp lực cục bộ | VM metrics, application usage, host memory pressure |
-| Một workload ngừng chạy nhưng host RAM chưa giảm ngay | Linux page cache, memory reclaim/VM behavior | WSL/VMM policy, áp lực host, thời gian quan sát |
+| One container dies with `OOMKilled=true` | Container memory cgroup too small, or app memory spike | `docker inspect`, `docker stats`, memory events, and logs |
+| Multiple containers fail together | Linux VM/WSL short on RAM, disk/swap pressure, or shared issue | Engine memory, host pressure, VM swap, workload peaks |
+| Docker Engine shows unexpectedly low memory | Low VM cap, unexpected backend, or unapplied WSL config | `docker info`, Docker Desktop VMM, `.wslconfig` |
+| Windows `VmmemWSL` shows high RAM | WSL processes/page cache active or not yet reclaimed | WSL distros/processes, `docker stats`, cache/host pressure |
+| macOS feels sluggish after raising VM RAM | Host memory pressure/swap increased | Activity Monitor, VM RAM, browser/IDE, and workloads |
+| Host CPU is idle yet API is slow | Container CPU quota or I/O bottleneck | `docker stats`, cgroup CPU throttling, latency, storage |
+| Docker build hits `no space left on device` | VM disk image hit cap, host disk full, or huge build cache | Docker Desktop disk settings, `docker system df -v` |
+| Images missing after switching VMM | Different backends use separate image stores | Active VMM, prior backend disk image, backups |
+| Bind-mounted file access is slow | Host↔VM file sharing, antivirus, or filesystem | Mount type, source path, backend, and build context |
+| Edited WSL config yet CPU/RAM stayed old | Wrong path/syntax, WSL not fully shut down, or Docker uses another VMM | WSL settings/config, backend, restart, `docker info` |
+| High swap despite "free RAM" in another tool | Different cache/swap accounting or localized pressure | VM metrics, app usage, host memory pressure |
+| Workload stopped yet host RAM did not drop immediately | Linux page cache, VM memory reclaim behavior | WSL/VMM policies, host pressure, observation window |
 
-### 11.2. Kiểm tra OOM đúng cách
+### 11.2. Checking OOM Properly
 
 ~~~bash
 docker inspect CONTAINER_NAME \
@@ -613,21 +613,21 @@ docker inspect CONTAINER_NAME \
 docker logs --tail 50 CONTAINER_NAME
 ~~~
 
-**Exit code 137 không tự chứng minh OOM**, vì cũng có thể do `SIGKILL` từ nguyên nhân khác. Ngược lại, `OOMKilled=true` là bằng chứng Docker ghi nhận OOM kill ở container nhưng vẫn nên đối chiếu với thời gian, kernel events và workload.
+**Exit code 137 does not prove OOM on its own**, since other `SIGKILL` causes produce 137 too. Conversely, `OOMKilled=true` indicates Docker recorded a container OOM kill, though you should still correlate timestamps, kernel events, and workload activity.
 
-Với Java, Python hoặc Node, còn phải đo heap/native memory, thread stacks và cached data của ứng dụng. Tăng VM memory không chữa được memory leak hoặc cấu hình heap vượt cgroup hard limit.
+For Java, Python, or Node, also measure heap/native memory, thread stacks, and cached data. Raising VM memory will not cure a memory leak or a heap sized larger than the cgroup hard limit.
 
-### 11.3. Vì sao disk image lớn dù đã xóa image trong Docker?
+### 11.3. Why Can the Disk Image Stay Large Even After Deleting Docker Images?
 
-Một số lý do:
+Common reasons:
 
-- Named volumes/database/log vẫn giữ dữ liệu.
-- BuildKit cache và intermediate layers vẫn chiếm chỗ.
-- Không gian bên trong Linux filesystem được giải phóng nhưng **file disk image trên host chưa thu nhỏ tương ứng ngay**.
-- Registry image hoặc build context tải nhiều dữ liệu không cần thiết.
-- Disk image khác của backend VMM trước còn nằm trên host.
+- Named volumes, databases, and logs still hold data.
+- BuildKit cache and intermediate layers still occupy space.
+- Space was freed inside the Linux filesystem, yet **the host disk image file has not shrunk immediately**.
+- Registry images or oversized build contexts pulled extra data.
+- A disk image from a previously used VMM backend still sits on the host.
 
-Lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 docker system df
@@ -635,162 +635,162 @@ docker system df -v
 docker buildx du
 ~~~
 
-`docker buildx du` phụ thuộc phiên bản/driver Buildx; nếu không được hỗ trợ, không xem đó là lỗi về memory VM.
+`docker buildx du` depends on the Buildx version/driver; if unsupported, do not confuse that with a VM memory issue.
 
-**Cẩn trọng khi dọn:** `docker system prune -a --volumes` có thể xóa tài nguyên và dữ liệu không còn được container tham chiếu. Không dùng để “khắc phục nhanh” thiếu disk trên máy dùng chung. Hãy kiểm kê và backup volume quan trọng; dọn đúng artifact/cache được phép xóa.
+**Be careful when cleaning up:** `docker system prune -a --volumes` can delete unreferenced resources and data. Never run it as a "quick disk fix" on a shared machine. Inventory and back up important volumes first, and prune only approved artifacts/caches.
 
-### 11.4. Có nên chuyển disk image sang ổ khác không?
+### 11.4. Should You Move the Disk Image to Another Drive?
 
-Khi host SSD gần đầy, có thể chuyển dữ liệu Docker qua cơ chế **Disk image location** của Docker Desktop theo backend hỗ trợ. Trước khi chuyển:
+When the host SSD nears full, you can move Docker data using Docker Desktop's **Disk image location** setting where supported by your backend. Before moving:
 
-1. Đánh giá dung lượng đích đủ cho image/volume/cache và tăng trưởng tương lai.
-2. Backup theo quy trình của Docker Desktop, đặc biệt với named volumes chứa dữ liệu.
-3. Dừng tác vụ ghi vào image/container/volume; dùng UI được hỗ trợ.
-4. Xác nhận backend VMM đang hoạt động và đường dẫn mới là đúng.
-5. Sau khi chuyển, kiểm tra `docker ps -a`, `docker image ls`, `docker volume ls` và dữ liệu ứng dụng.
+1. Verify the destination drive has ample room for images, volumes, cache, and future growth.
+2. Back up per Docker Desktop guidance, especially named volumes holding valuable data.
+3. Stop active writes to images/containers/volumes; perform the move through the supported UI.
+4. Confirm the active VMM backend and verify the new destination path.
+5. Afterward, verify `docker ps -a`, `docker image ls`, `docker volume ls`, and application data integrity.
 
-**Không tự cắt-dán file VM disk bằng công cụ quản lý file** trong khi Docker Desktop chạy, và không chọn tùy tiện tùy chọn **replace existing disk image** nếu chưa hiểu tác động dữ liệu.
+**Never cut-and-paste VM disk files manually** while Docker Desktop is running, and never pick **replace existing disk image** lightly without understanding data loss implications.
 
-## 12. BuildKit, Java và workload thực tế: chọn tài nguyên đúng lớp
+## 12. BuildKit, Java, and Real Workloads: Sizing the Right Layer
 
-### 12.1. Docker build cũng chia tài nguyên VM
+### 12.1. `docker build` Also Shares VM Resources
 
-Khi chạy `docker buildx build`, BuildKit/compiler/Maven/Gradle/npm có thể tiêu thụ CPU, RAM, disk và network đáng kể trong môi trường builder. Tùy Buildx driver, builder có thể là process của Engine hoặc một container/VM riêng.
+When running `docker buildx build`, BuildKit, compilers, Maven/Gradle, and npm can consume substantial CPU, RAM, disk, and network inside the builder environment. Depending on the Buildx driver, the builder runs as an Engine process or a separate container/VM.
 
-Tăng CPU/RAM của **Docker Desktop VM** có thể giúp khi builder đang thật sự bị thiếu tài nguyên cấp VM. Tuy nhiên:
+Raising CPU/RAM on the **Docker Desktop VM** helps when the builder is genuinely starved at the VM level. However:
 
-- Build cache hit có thể làm build nhanh hơn mà không cần thay VM.
-- Một bước Java build có thể có giới hạn heap hoặc thread riêng.
-- Docker build có thể bottleneck bởi tải dependency/network hoặc bind mount I/O.
-- Nếu dùng **remote Buildx builder**, tăng VM Docker Desktop local không làm remote builder mạnh hơn.
-- Multi-stage build giúp runtime image gọn, nhưng có thể vẫn cần builder nhiều RAM để compile/test.
+- Build cache hits speed up builds without resizing the VM.
+- A Java build step may have its own heap or thread cap.
+- Builds may bottleneck on dependency downloads or bind-mount I/O.
+- If using a **remote Buildx builder**, enlarging your local Docker Desktop VM will not speed up the remote builder.
+- Multi-stage builds keep runtime images slim, yet the builder may still need substantial RAM to compile and test.
 
-Không lấy `docker run --memory=2g` áp dụng cho container runtime rồi mặc định BuildKit builder sẽ được cấp đúng 2 GB đó.
+Do not set `docker run --memory=2g` for a runtime container assuming the BuildKit builder gets that exact 2 GB limit.
 
-### 12.2. Java: heap khác memory VM và cgroup
+### 12.2. Java: Heap vs. VM Memory vs. Cgroup
 
-Giả sử Java API chạy bằng Compose `mem_limit: 1g`, JVM có `-Xmx768m`, Docker Desktop VM có 6 GB RAM. Ba con số không cùng phạm vi:
+Suppose a Java API runs with Compose `mem_limit: 1g`, JVM `-Xmx768m`, and a 6 GB Docker Desktop VM. Those three numbers apply to different scopes:
 
-- **6 GB VM memory cap:** tài nguyên cho Linux VM và mọi workload dùng môi trường đó.
-- **1 GB container memory cap:** ngưỡng memory controller cho nhóm process của API.
-- **768 MiB JVM max heap:** chỉ phần heap Java, chưa gồm metaspace, thread stack, native memory, page cache và các process phụ.
+- **6 GB VM memory cap:** budget for the Linux VM and every workload inside it.
+- **1 GB container memory cap:** memory controller ceiling for the API's process group.
+- **768 MiB JVM max heap:** Java heap alone, excluding metaspace, thread stacks, native memory, page cache, and helper processes.
 
-Tăng VM lên 10 GB không tự tăng `-Xmx` và không bỏ `mem_limit: 1g`. Nếu API OOM do native memory, phải xem toàn bộ memory usage và cấu hình JVM, không chỉ nâng heap.
+Raising the VM to 10 GB does not raise `-Xmx` or lift `mem_limit: 1g`. If the API OOMs from native memory, inspect total memory consumption and JVM options rather than blindly enlarging the heap.
 
-### 12.3. PostgreSQL và Redis: chú ý dữ liệu bền vững
+### 12.3. PostgreSQL and Redis: Protecting Persistent Data
 
-Khi thay tài nguyên VM hoặc đổi backend, database cần graceful shutdown và dữ liệu bền vững trong volume. Dừng Docker Desktop/WSL đột ngột khi DB đang ghi có thể gây recovery dài hoặc rủi ro mất dữ liệu tùy engine, storage và trạng thái transaction.
+When resizing VM resources or switching backends, databases need graceful shutdowns and durable volume protection. Abruptly halting Docker Desktop/WSL mid-write can trigger lengthy recovery or risk data loss depending on engine, storage, and transaction state.
 
-Named volume giúp dữ liệu tồn tại khi container được recreate trong cùng environment, **không tự trở thành backup và không tự chuyển giữa các VMM khác nhau**. Trước khi chuyển backend, reset hay reinstall Docker Desktop, phải có phương án backup/restore và kiểm tra tính nhất quán.
+Named volumes preserve data across container recreations within the same environment, yet **do not act as backups and do not migrate automatically across different VMMs**. Before switching backends, resetting, or reinstalling Docker Desktop, complete backups/restores and verify data consistency.
 
-## 13. Quy trình thay đổi tài nguyên VM có kiểm soát
+## 13. Controlled Process for Changing VM Resources
 
-### 13.1. Checklist trước thay đổi
+### 13.1. Pre-Change Checklist
 
-- [ ] Xác định đang dùng **Docker Desktop local** chứ không phải remote Docker context.
-- [ ] Xác định hệ điều hành, Docker Desktop version và **WSL 2/Hyper-V/Docker VMM**.
-- [ ] Ghi giá trị CPU/RAM/swap/disk hiện tại.
-- [ ] Đo **CPU/RAM host**, **Docker Engine capacity**, **container usage**, build cache và disk free.
-- [ ] Đánh giá nhu cầu workload đang chạy và số lượng WSL distro.
-- [ ] Kiểm tra dữ liệu quan trọng trong volume và kế hoạch backup.
-- [ ] Chọn **một** thông số cần thay và mục tiêu đo được.
-- [ ] Xác định thời điểm Apply/restart hoặc WSL shutdown an toàn.
-- [ ] Chuẩn bị cấu hình cũ để rollback.
+- [ ] Confirmed targeting **local Docker Desktop** rather than a remote Docker context.
+- [ ] Identified OS, Docker Desktop version, and **WSL 2 / Hyper-V / Docker VMM**.
+- [ ] Recorded current CPU/RAM/swap/disk values.
+- [ ] Measured **host CPU/RAM**, **Docker Engine capacity**, **container usage**, build cache, and free disk.
+- [ ] Evaluated needs of running workloads and active WSL distros.
+- [ ] Verified backups for critical volume data.
+- [ ] Picked **one** setting to adjust with a measurable objective.
+- [ ] Scheduled a safe window for Apply/restart or WSL shutdown.
+- [ ] Saved prior configuration for rollback.
 
-### 13.2. Các bước thực thi
+### 13.2. Execution Steps
 
-1. **Quan sát:** ghi baseline bằng `docker info`, `docker stats`, host monitor và workload metrics.
-2. **Chọn lớp cần sửa:** VM cap, container cgroup, app runtime hay disk storage; không chỉnh mọi thứ cùng lúc.
-3. **Áp dụng theo backend:** Docker Desktop Resources → Advanced hoặc WSL Settings/`.wslconfig`.
-4. **Restart đúng phạm vi:** tránh `wsl --shutdown` khi có distro/workload khác chưa lưu; dùng bảo trì có kiểm soát.
-5. **Xác minh:** `docker info` thể hiện Engine capacity mong muốn; `docker inspect` cho thấy giới hạn container không bị đổi ngoài ý muốn.
-6. **Kiểm thử workload:** chạy lại cùng tác vụ, theo dõi latency, build time, OOM/throttling và host memory pressure.
-7. **Đánh giá rollback:** nếu host chậm hơn hoặc service lỗi, khôi phục giới hạn cũ theo đúng backend.
-8. **Ghi tài liệu vận hành:** version Docker/WSL, backend, trước/sau, lý do và kết quả.
+1. **Observe:** record baselines via `docker info`, `docker stats`, host monitor, and workload metrics.
+2. **Select the right layer:** VM cap, container cgroup, app runtime, or disk storage; avoid changing everything at once.
+3. **Apply per backend:** Docker Desktop Resources → Advanced or WSL Settings/`.wslconfig`.
+4. **Restart scoped cleanly:** avoid `wsl --shutdown` while unsaved distro/workload state exists; perform controlled maintenance.
+5. **Verify:** confirm `docker info` shows expected Engine capacity and `docker inspect` shows container limits remain intact.
+6. **Test workload:** re-run the same job, watching latency, build time, OOM/throttling, and host memory pressure.
+7. **Evaluate rollback:** if the host slows down or services fail, revert the backend setting.
+8. **Document the change:** Docker/WSL versions, backend, before/after values, rationale, and results.
 
-### 13.3. Đừng vượt ranh giới giữa “đổi cấu hình” và “reset dữ liệu”
+### 13.3. Never Cross the Line From "Configuration Change" to "Data Reset"
 
-Các nút/hành động có tính phá dữ liệu như **factory reset**, xóa VM disk, remove volumes, prune không phải thao tác cần thiết để **tăng CPU/RAM của VM**. Chỉ dùng khi đã chấp nhận phạm vi xóa, có backup và quy trình khôi phục rõ ràng.
+Destructive actions like **factory reset**, deleting the VM disk, removing volumes, or aggressive pruning are not required to **increase VM CPU/RAM**. Use them only when you accept wiping data, have backups, and follow a recovery plan.
 
-**Thay đổi VMM** cũng là thay đổi môi trường lưu trữ; không thể mặc định image/containers/volumes được di chuyển và nhìn thấy ngay ở backend mới.
+**Switching VMM** also changes the storage environment; never assume images, containers, and volumes migrate automatically to the new backend.
 
-## 14. Những lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Vấn đề | Nguyên nhân có khả năng | Cách xử lý có kiểm chứng |
+| Issue | Likely Cause | Verified Remediation |
 |---|---|---|
-| Không thấy CPU/RAM sliders trong Docker Desktop Windows | Đang dùng WSL 2 backend | Dùng WSL Settings hoặc `.wslconfig`, đừng sửa Hyper-V settings |
-| Chỉnh `.wslconfig` không ảnh hưởng Docker Engine | Docker dùng Hyper-V/Docker VMM, file sai vị trí hoặc WSL chưa restart | Xác nhận VMM, path `%UserProfile%`, WSL restart và `docker info` |
-| Chỉnh Resources nhưng `docker info` không đổi | Chưa Apply & restart, nhầm context hoặc setting bị policy quản lý | Kiểm tra restart, local context, managed settings |
-| Tăng VM RAM nhưng container vẫn OOM | `mem_limit`/heap/ứng dụng là nút thắt | `docker inspect`, logs, memory events, đo heap/native |
-| Tăng vCPU VM nhưng CPU throttling không giảm | Container có `--cpus` quota riêng hoặc builder throttle | Cgroup quota/cpu.stat, Docker inspect, builder driver |
-| Host máy chậm rõ sau khi tăng memory Docker | Host OS/browser/IDE thiếu RAM, swap tăng | Giảm VM cap, đo memory pressure, tối ưu workload |
-| Docker Desktop không khởi động sau chỉnh WSL config | Syntax sai hoặc cấu hình vượt khả năng host/policy | Khôi phục backup, kiểm tra định dạng `[wsl2]`, log |
-| WSL dùng nhiều RAM dù container ít | WSL distro khác/page cache hoặc memory reclaim policy | Đo các distro, VM/cache/host pressure, không vội reset |
-| `docker stats` tổng thấp nhưng máy vẫn thiếu RAM | Linux kernel/cache, builder, VM overhead hoặc app ngoài Docker | Host monitor, WSL/VM memory, builder usage |
-| Disk image chạm limit | Image/layer/cache/volume/log hoặc max disk thấp | `docker system df -v`, UI disk, dọn đúng artifact được phép |
-| Disk image file không nhỏ ngay sau cleanup | Sparse disk/VM reclaim chưa hoàn tất | Theo tài liệu backend, không tự sửa VHDX/qcow2 khi Docker đang chạy |
-| Đổi VMM rồi thấy mất image/volume | Backend dùng image store/disk riêng | Chuyển lại backend cũ nếu phù hợp; backup/restore theo quy trình |
-| `wsl --shutdown` làm ngắt DB/distro khác | Lệnh dừng toàn bộ WSL 2 utility VM | Lập kế hoạch graceful stop, backup, bảo trì |
-| BuildKit vẫn thiếu tài nguyên sau khi tăng limit service | Buildx builder có phạm vi khác với runtime container | Kiểm tra driver/host builder và metrics tại nơi build |
-| Mac memory pressure cao | VM Docker + host apps cùng tranh RAM | Điều chỉnh VM memory, đóng workload không cần, theo dõi host |
-| Python/Java container báo OOM với free memory lớn | Procfs báo host/VM, cgroup cap thấp | Xem cgroup `memory.max`/inspect thay vì `free` |
+| No CPU/RAM sliders visible in Windows Docker Desktop | Running WSL 2 backend | Use WSL Settings or `.wslconfig`; do not look for Hyper-V sliders |
+| Editing `.wslconfig` does not affect Docker Engine | Docker uses Hyper-V/Docker VMM, wrong file path, or WSL not restarted | Check VMM, `%UserProfile%` path, restart WSL, verify `docker info` |
+| Changed Resources yet `docker info` stays unchanged | Forgot Apply & restart, wrong context, or managed policy | Verify restart, local context, and managed settings |
+| Raised VM RAM yet container still OOMs | `mem_limit`, heap, or app memory is the bottleneck | Check `docker inspect`, logs, memory events, heap/native metrics |
+| Raised VM vCPUs yet CPU throttling persists | Container has its own `--cpus` quota or builder throttling | Check cgroup quota/`cpu.stat`, `docker inspect`, builder driver |
+| Laptop slows markedly after raising Docker memory | Host OS/browser/IDE starved of RAM; swapping increased | Lower VM cap, measure memory pressure, trim workloads |
+| Docker Desktop fails to start after WSL config edit | Syntax error or setting exceeds host/policy bounds | Restore backup, check `[wsl2]` INI format and logs |
+| WSL uses high RAM despite few running containers | Other WSL distros, page cache, or memory reclaim behavior | Inspect distros, VM/cache/host pressure; avoid hasty resets |
+| Low `docker stats` total yet machine runs out of RAM | Linux kernel/cache, builder, VM overhead, or non-Docker apps | Check host monitor, WSL/VM memory, and builder usage |
+| Disk image hits limit | Images/layers/cache/volumes/logs, or low max disk setting | `docker system df -v`, Desktop disk UI, clean approved items |
+| Disk image file stays large right after cleanup | Sparse disk / VM space reclamation not yet compacted | Follow backend docs; never edit VHDX/qcow2 while Docker runs |
+| Switched VMM and images/volumes vanished | Backends use separate image stores/disks | Switch back if needed; follow backup/restore workflow |
+| `wsl --shutdown` interrupted DBs or other distros | Command halts the entire WSL 2 utility VM | Schedule graceful stops, backups, and maintenance |
+| BuildKit still starved after raising service limits | Buildx builder uses a separate scope from runtime containers | Check builder driver/host and metrics during builds |
+| High Mac memory pressure | Docker VM + host apps competing for RAM | Lower VM memory, close idle apps, monitor host |
+| Python/Java container OOMs despite large free memory | Procfs shows host/VM RAM while cgroup cap is low | Check cgroup `memory.max`/inspect instead of `free` |
 
-### 14.1. Trình tự điều tra ngắn
+### 14.1. Short Investigation Sequence
 
-1. **Docker đang chạy ở đâu?** `docker context show`.
-2. **Backend/VMM nào?** Docker Desktop Settings/WSL.
-3. **Engine được báo có bao nhiêu CPU/RAM?** `docker info`.
-4. **Container có cap nào?** `docker inspect`/Compose.
-5. **Usage nào chạm ngưỡng?** Docker stats, cgroup events, host monitor.
-6. **Disk image max hay host disk thực bị đầy?** Docker Desktop disk UI, `docker system df`, host free space.
-7. **Thay đổi có được áp dụng sau restart đúng lớp chưa?** Docker Desktop Apply hoặc WSL restart.
-8. **Tác động lên dữ liệu khác ra sao?** DB volumes, WSL distro khác, backend image store, backup.
+1. **Where is Docker running?** `docker context show`.
+2. **Which backend/VMM?** Docker Desktop Settings / WSL.
+3. **How much CPU/RAM does Engine report?** `docker info`.
+4. **What caps does the container have?** `docker inspect` / Compose.
+5. **Which resource hit its threshold?** `docker stats`, cgroup events, host monitor.
+6. **Is the VM disk image cap or physical host disk full?** Docker Desktop disk UI, `docker system df`, host free space.
+7. **Were changes applied after the right restart?** Docker Desktop Apply or WSL restart.
+8. **What is the impact on other data?** DB volumes, other WSL distros, backend image stores, backups.
 
-Đừng coi `docker info .MemTotal` bằng RAM vật lý laptop là “chuẩn” cho mọi hệ thống. Trên Docker Desktop, đó là góc nhìn của Linux Engine đang chạy trong một VM/WSL và có thể được giới hạn.
+Never assume `docker info .MemTotal` equals physical laptop RAM everywhere. On Docker Desktop, it reflects the Linux Engine inside a VM/WSL, which may itself be capped.
 
-## 15. Bài tập tổng hợp và câu hỏi tự đánh giá
+## 15. Capstone Exercise and Self-Assessment
 
-**Tình huống:** laptop Windows có 16 GB RAM và 8 CPU logic, Docker Desktop đang chạy WSL 2 backend, đồng thời người học mở Ubuntu trong WSL. Docker Engine báo 4 CPU và khoảng 6 GB RAM. Một API Java có `mem_limit: 512m`, `cpus: 0.5`, và thường OOM khi import dữ liệu. Người học đề xuất tăng `memory=12GB` trong `.wslconfig`, chuyển VMM và chạy `docker system prune -a --volumes` cùng lúc.
+**Scenario:** A Windows laptop has 16 GB of RAM and 8 logical CPUs. Docker Desktop runs the WSL 2 backend while the user also runs Ubuntu in WSL. Docker Engine reports 4 CPUs and roughly 6 GB of RAM. A Java API configured with `mem_limit: 512m` and `cpus: 0.5` frequently OOMs during data imports. The learner proposes setting `memory=12GB` in `.wslconfig`, switching the VMM, and running `docker system prune -a --volumes` all at once.
 
-### 15.1. Nhiệm vụ thực hành
+### 15.1. Practice Tasks
 
-| Bước | Minh chứng | Câu hỏi cần trả lời |
+| Step | Evidence | Question to Answer |
 |---|---|---|
-| 1 | Vẽ host → WSL VM → Docker Engine → container | Giới hạn nào thuộc phần cứng, VM và cgroup? |
-| 2 | `docker context show` và `docker info` | Đang xem local Desktop hay remote Engine? |
-| 3 | `docker inspect` API container | Vì sao VM 6 GB vẫn có thể thấy container OOM ở 512 MiB? |
-| 4 | `docker stats` và JVM memory metrics | Mức dùng thực khác hard limit và heap thế nào? |
-| 5 | Đọc `%UserProfile%\.wslconfig` nếu có | Nó áp dụng cho Docker/Ubuntu WSL 2 hay chỉ API? |
-| 6 | Chọn thay đổi tối thiểu | Nên xử lý app/`mem_limit` trước hay VM cap, và dựa trên số liệu nào? |
-| 7 | Xây quy trình an toàn cho `wsl --shutdown` | Vì sao phải lưu công việc trong Ubuntu và dừng DB gracefully? |
-| 8 | Kiểm tra disk image và named volumes | Vì sao prune/reset không phải cách chỉnh CPU/RAM? |
-| 9 | So sánh backend WSL 2 và Docker VMM | Vì sao đổi VMM có thể khiến image không xuất hiện ở backend mới? |
-| 10 | Lập kế hoạch đo sau thay đổi | CPU/RAM Engine, app OOM, host pressure và build time có cải thiện không? |
+| 1 | Diagram host → WSL VM → Docker Engine → container | Which limits belong to hardware, VM, and cgroups? |
+| 2 | `docker context show` and `docker info` | Are we inspecting local Desktop or a remote Engine? |
+| 3 | `docker inspect` the API container | Why can a container still OOM at 512 MiB on a 6 GB VM? |
+| 4 | `docker stats` and JVM memory metrics | How does actual usage differ from hard limit and heap? |
+| 5 | Inspect `%UserProfile%\.wslconfig` if present | Does it apply to Docker + Ubuntu WSL 2 or just the API? |
+| 6 | Choose the minimal change | Should we address the app/`mem_limit` first or the VM cap, and using what metrics? |
+| 7 | Plan a safe `wsl --shutdown` procedure | Why save Ubuntu work and gracefully stop DBs first? |
+| 8 | Inspect disk image and named volumes | Why aren't prune/reset ways to tune CPU/RAM? |
+| 9 | Compare WSL 2 and Docker VMM backends | Why can switching VMM hide images in the new backend? |
+| 10 | Plan post-change verification | Did Engine CPU/RAM, app OOMs, host pressure, and build times improve? |
 
-### 15.2. Câu hỏi tự kiểm tra
+### 15.2. Self-Check Questions
 
-- **Tăng memory VM có tăng RAM vật lý laptop không?** Không; nó thay giới hạn sử dụng RAM host của môi trường Linux Docker Desktop.
-- **`docker run --memory=1g` có tăng RAM Docker Desktop VM không?** Không; nó đặt hard limit cho một container.
-- **Windows dùng Docker Desktop WSL 2 nên sửa ở đâu?** WSL Settings hoặc `%UserProfile%\.wslconfig` cho CPU/RAM/swap của WSL 2 utility VM.
-- **Thay `.wslconfig` có chỉ ảnh hưởng container Docker không?** Không; nó áp dụng cho các WSL 2 distro theo phạm vi WSL.
-- **Nếu Docker dùng Hyper-V/Docker VMM, `.wslconfig` có phải nơi chỉnh VM Docker không?** Không; dùng Resources settings của Docker Desktop cho VM riêng ấy.
-- **Vì sao cần `docker info` trước và sau khi đổi?** Để xác minh Engine thật sự nhìn thấy CPU/RAM mới, không chỉ nhìn số đã nhập trong UI.
-- **`MemTotal` trong Docker Engine có phải RAM toàn máy vật lý không?** Không nhất thiết; Desktop Engine chạy trong VM/WSL.
-- **`docker stats` dưới memory limit có nghĩa host không thiếu RAM không?** Không; vẫn có kernel/cache/builder/host apps tiêu thụ tài nguyên.
-- **Tăng disk image limit có tăng dung lượng SSD vật lý không?** Không; nó chỉ nâng trần vùng lưu trữ của VM nếu host đủ không gian.
-- **`wsl --shutdown` có chỉ restart Docker không?** Không; nó dừng toàn bộ WSL distro/utility VM, cần lập kế hoạch.
-- **Đổi Virtual Machine Manager có tự di chuyển mọi image/volume không?** Không; từng backend có thể dùng disk image/image store riêng.
-- **Làm sao phân biệt bottleneck CPU VM và CPU quota container?** So `docker info` với `HostConfig.NanoCpus`/cgroup CPU throttling và metrics CPU/latency.
-- **Tại sao tăng memory đôi khi làm máy chậm hơn?** Docker/WSL có thể tranh RAM với hệ điều hành host và ứng dụng khác, gây memory pressure/swap.
-- **Có nên xóa tất cả volume để sửa lỗi thiếu CPU?** Không; volume có thể chứa dữ liệu cần giữ và không liên quan đến số CPU VM.
+- **Does raising VM memory increase the laptop's physical RAM?** No; it changes how much host RAM the Docker Desktop Linux environment is permitted to use.
+- **Does `docker run --memory=1g` expand Docker Desktop VM RAM?** No; it sets a hard limit on one container.
+- **Where do you tune CPU/RAM/swap for Windows Docker Desktop with WSL 2?** WSL Settings or `%UserProfile%\.wslconfig` for the WSL 2 utility VM.
+- **Does editing `.wslconfig` affect only Docker containers?** No; it applies across WSL 2 distros within WSL's scope.
+- **If Docker uses Hyper-V or Docker VMM, is `.wslconfig` where you tune the Docker VM?** No; use Docker Desktop's Resources settings for that standalone VM.
+- **Why run `docker info` before and after making changes?** To verify the Engine actually sees the updated CPU/RAM rather than trusting UI inputs alone.
+- **Is `MemTotal` in Docker Engine always total physical machine RAM?** Not necessarily; Desktop's Engine runs inside a VM/WSL.
+- **If `docker stats` stays below memory limits, does that guarantee the host has plenty of RAM?** No; the kernel, caches, builders, and host apps also consume RAM.
+- **Does raising the disk image limit add physical SSD capacity?** No; it only raises the VM storage ceiling if the host drive has free space.
+- **Does `wsl --shutdown` restart only Docker?** No; it shuts down all WSL distros and the utility VM, requiring planning.
+- **Does switching Virtual Machine Manager migrate all images/volumes automatically?** No; each backend can maintain its own disk image/image store.
+- **How do you distinguish a VM CPU bottleneck from a container CPU quota bottleneck?** Compare `docker info` against `HostConfig.NanoCpus`, cgroup CPU throttling, and CPU/latency metrics.
+- **Why can raising memory sometimes slow the machine down?** Docker/WSL may compete for RAM with the host OS and other apps, triggering memory pressure and swapping.
+- **Should you delete all volumes to fix a CPU shortage?** No; volumes may hold vital data and have nothing to do with VM CPU count.
 
-**Kết luận:** **Điều chỉnh tài nguyên máy ảo Docker Desktop** là quyết định ở tầng hạ tầng Linux VM/WSL, còn `--cpus`/`--memory`/Compose kiểm soát từng container qua cgroup. Muốn giải quyết thiếu tài nguyên, hãy xác định đúng backend, đo năng lực Engine và mức dùng thực, thay một giới hạn phù hợp, áp dụng/restart an toàn rồi kiểm chứng lại. CPU/RAM/swap/disk được cấu hình hợp lý sẽ hỗ trợ BuildKit, ứng dụng và Docker Compose ổn định mà không đánh đổi dữ liệu hoặc làm host kiệt tài nguyên.
+**Conclusion:** **Tuning Docker Desktop VM resources** happens at the Linux VM/WSL infrastructure layer, whereas `--cpus`/`--memory`/Compose govern individual containers via cgroups. To resolve resource shortages, verify the active backend, measure Engine capacity and real usage, adjust one targeted limit, apply/restart safely, and re-verify. Well-calibrated CPU/RAM/swap/disk settings keep BuildKit, applications, and Docker Compose stable without sacrificing data or starving the host.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Change Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): vị trí và phạm vi **Resources → Advanced**, disk image và Resource Saver.
-- [Docker Docs — Virtual Machine Manager](https://docs.docker.com/desktop/features/vmm/): phân biệt WSL 2, Hyper-V và Docker VMM, các giới hạn và dữ liệu khi đổi backend.
-- [Microsoft Learn — Advanced settings configuration in WSL](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): `%UserProfile%\.wslconfig`, `[wsl2]`, memory/processors/swap và phạm vi ảnh hưởng.
-- [Docker Docs — Backup and restore data](https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/): lưu ý sao lưu image/volume/disk trước các thao tác nguy cơ cao.
+- [Docker Docs — Change Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): location and scope of **Resources → Advanced**, disk images, and Resource Saver.
+- [Docker Docs — Virtual Machine Manager](https://docs.docker.com/desktop/features/vmm/): distinguishing WSL 2, Hyper-V, and Docker VMM, plus backend-switching data caveats.
+- [Microsoft Learn — Advanced settings configuration in WSL](https://learn.microsoft.com/en-us/windows/wsl/wsl-config): `%UserProfile%\.wslconfig`, `[wsl2]`, memory/processors/swap, and scope.
+- [Docker Docs — Backup and restore data](https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/): backing up images, volumes, and disk data before high-risk operations.
 
-Tên màn hình, khả năng hỗ trợ VMM và hành vi thu hồi bộ nhớ có thể thay đổi theo phiên bản Docker Desktop, WSL hoặc host. Khi làm trên hệ thống thật, ưu tiên kiểm chứng với tài liệu phiên bản đang cài và quy định vận hành của tổ chức.
+Screen names, VMM availability, and memory reclamation behavior vary across Docker Desktop, WSL, and host versions. On real systems, consult documentation for your exact installed version and organizational operating policies.

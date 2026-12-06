@@ -1,55 +1,55 @@
-# Quản lý bí mật của nguồn và nơi ghi ngoài mã chương trình
+# Managing Source and Sink Secrets Outside Application Code
 
-## 1. Vì sao pipeline xử lý dữ liệu cần quản lý bí mật riêng?
+## 1. Why Does a Data Processing Pipeline Need Dedicated Secret Management?
 
-Một pipeline dữ liệu thường phải kết nối đến **nguồn (source)** để đọc dữ liệu và **đích ghi (sink)** để lưu hoặc phát kết quả. Ví dụ, một tác vụ batch đọc đơn hàng từ PostgreSQL, chuẩn hóa và lọc dữ liệu bằng Java Collections/Stream API, gom nhóm theo khách hàng rồi ghi bảng tổng hợp vào database khác. Một tác vụ streaming có thể đọc message từ broker và ghi xuống object storage, một topic khác hoặc API bên ngoài.
+A data pipeline typically connects to **sources** to read data and **sinks** to store or emit results. For example, a batch job reads orders from PostgreSQL, normalizes and filters them using Java Collections/the Stream API, groups by customer, and writes summary tables into another database. A streaming job may read messages from a broker and write to object storage, another topic, or an external API.
 
-Các kết nối này có thể cần **bí mật (secret)**: mật khẩu database, API key, access token, client secret, khóa riêng TLS, thông tin xác thực đến broker hoặc dịch vụ đám mây. Nếu đặt bí mật trực tiếp vào source code, file cấu hình được commit, Docker image hoặc log, người có quyền đọc những nơi đó có thể dùng bí mật để truy cập dữ liệu ngoài ý muốn.
+These connections often require **secrets**: database passwords, API keys, access tokens, client secrets, TLS private keys, and authentication credentials for brokers or cloud services. If secrets are placed directly in source code, committed config files, Docker images, or logs, anyone with read access to those artifacts can use them to access data beyond intended boundaries.
 
-Bài học thuộc chương **Bảo mật** của module **DATA_PROCESSING**, nơi người học thiết kế các bước chuẩn hóa, lọc, biến đổi, join và tổng hợp cho batch, streaming và xử lý phân tán; đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả. Nội dung tập trung vào **đưa bí mật của source và sink ra ngoài mã chương trình, giới hạn quyền sử dụng và vận hành an toàn trong suốt vòng đời pipeline**.
+This lesson belongs to the **Security** chapter of the **DATA_PROCESSING** module, where learners design normalization, filtering, transformation, joining, and aggregation steps for batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and result verification. It focuses on **keeping source and sink secrets outside application code, scoping permissions, and operating securely throughout the pipeline lifecycle**.
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Nhận diện thông tin xác thực nào phải được quản lý như bí mật trong pipeline.
-- Phân biệt **giá trị secret**, **tham chiếu secret** và **cấu hình không nhạy cảm**.
-- Tách danh tính/quyền đọc source và quyền ghi sink theo nguyên tắc quyền tối thiểu.
-- Tiêm bí mật vào ứng dụng Java qua cấu hình runtime hoặc nhà cung cấp bí mật, không hard-code.
-- Xây dựng quy trình kiểm thử, xoay vòng, thu hồi bí mật và xử lý lỗi xác thực mà không làm rò rỉ giá trị.
+- Identify which credentials must be managed as secrets in a pipeline.
+- Distinguish between **secret values**, **secret references**, and **non-sensitive configuration**.
+- Separate source-reading identities/permissions from sink-writing identities/permissions under least privilege.
+- Inject secrets into Java applications via runtime configuration or secret providers without hardcoding.
+- Build workflows for testing, rotation, revocation, and handling authentication errors without leaking secret values.
 
-## 2. Nhận diện bí mật và các vị trí dễ lộ
+## 2. Identifying Secrets and Common Exposure Points
 
-| Thành phần pipeline | Ví dụ thông tin cần bảo vệ | Quyền nên cấp |
+| Pipeline Component | Examples of Protected Info | Recommended Permissions |
 | --- | --- | --- |
-| Source database | Mật khẩu tài khoản đọc, token IAM, khóa xác thực | `SELECT` trên bảng/view cần thiết |
-| Source Kafka/message broker | SASL password, OAuth client secret, private key | Đọc topic và consumer group được giao |
-| Source object storage | Access key/secret key, credential tạm thời | Chỉ đọc bucket/prefix đầu vào |
-| Sink database | Mật khẩu tài khoản ghi, token | `INSERT`/`UPDATE` trên schema/bảng đích cần thiết |
-| Sink Kafka/message broker | Producer credential hoặc token | Chỉ ghi topic đích |
-| Sink REST API | API key, bearer token, client certificate | Chỉ gọi endpoint/phạm vi nghiệp vụ được phép |
-| Hệ thống quản lý secret | Danh tính workload để lấy bí mật | Chỉ được đọc đúng secret của môi trường |
+| Source database | Reader password, IAM token, authentication key | `SELECT` on required tables/views |
+| Source Kafka/message broker | SASL password, OAuth client secret, private key | Read assigned topics and consumer group |
+| Source object storage | Access key/secret key, temporary credentials | Read-only on input bucket/prefix |
+| Sink database | Writer password, token | `INSERT`/`UPDATE` on required target schema/tables |
+| Sink Kafka/message broker | Producer credentials or token | Write-only to target topic |
+| Sink REST API | API key, bearer token, client certificate | Call only authorized endpoints/business scopes |
+| Secret management system | Workload identity to fetch secrets | Read only the environment's assigned secrets |
 
-**Secret không nhất thiết chỉ là chuỗi mật khẩu.** Private key, refresh token, certificate kèm khóa riêng và chuỗi kết nối có embedded password đều phải được bảo vệ. Endpoint, tên database và tên topic thường là cấu hình không nhạy cảm; tuy nhiên địa chỉ nội bộ hoặc thông tin định tuyến có thể cần giới hạn truy cập theo chính sách tổ chức.
+**Secrets are not limited to password strings.** Private keys, refresh tokens, certificates bundled with private keys, and connection strings with embedded passwords must all be protected. Endpoints, database names, and topic names are usually non-sensitive configuration; however, internal addresses or routing info may still require restricted access per organizational policy.
 
-Không đặt bí mật ở những vị trí dễ sao chép hay bị lưu lâu dài:
+Never place secrets in locations easily copied or retained long-term:
 
-- Hằng số Java, source code, unit test fixture, notebook hoặc file `.properties`/`.yaml` được commit.
-- Tham số trong URL như `jdbc:...?...password=...`; URI chứa token có thể đi vào log, exception, monitoring.
-- Lệnh shell có bí mật dưới dạng tham số CLI, vì có thể bị lưu trong history hoặc hiển thị trong thông tin tiến trình.
-- Dockerfile `ENV`/`ARG` chứa credential thực, image layer hoặc cấu hình image.
-- Log debug, stack trace tùy tiện, message lỗi trả về client, trace baggage, span attribute, metric label.
-- File checkpoint/state snapshot, dead-letter queue (DLQ), file tạm hoặc bản dump bộ nhớ nếu ghi kèm credential.
+- Java constants, source code, unit test fixtures, notebooks, or committed `.properties`/`.yaml` files.
+- URL parameters such as `jdbc:...?...password=...`; URIs containing tokens can enter logs, exceptions, and monitoring tools.
+- Shell commands passing secrets as CLI arguments, which can persist in history or appear in process listings.
+- Dockerfile `ENV`/`ARG` instructions holding real credentials, image layers, or image configs.
+- Debug logs, arbitrary stack traces, client error messages, trace baggage, span attributes, or metric labels.
+- Checkpoint/state snapshot files, dead-letter queues (DLQs), temp files, or memory dumps if credentials are included.
 
-**Nguyên tắc:** mã nguồn và artifact triển khai chỉ nên chứa **cách lấy bí mật** hoặc **tham chiếu đến bí mật**, không chứa **giá trị bí mật thật**.
+**Principle:** source code and deployment artifacts should contain only **how to retrieve a secret** or **a reference to a secret**, never **actual secret values**.
 
-## 3. Ba lớp cấu hình: ứng dụng, tham chiếu và bí mật thực
+## 3. Three Configuration Layers: Application, Reference, and Actual Secret
 
-Một thiết kế dễ kiểm soát tách ba lớp:
+A controllable design separates three layers:
 
-1. **Cấu hình ứng dụng:** tên topic, URL không chứa mật khẩu, kích thước batch, cửa sổ thời gian, timeout, số lần retry.
-2. **Tham chiếu secret:** định danh logic như `data-processing/prod/source-db-reader`; không phải mật khẩu. Chỉ thị nơi runtime tìm secret.
-3. **Giá trị secret:** được cung cấp tại runtime qua hệ thống quản lý bí mật hoặc danh tính ngắn hạn; truy cập hạn chế và không ghi log.
+1. **Application configuration:** topic names, passwordless URLs, batch sizes, time windows, timeouts, retry counts.
+2. **Secret reference:** a logical identifier like `data-processing/prod/source-db-reader`; not a password. Indicates where runtime looks up the secret.
+3. **Secret value:** supplied at runtime via a secret management system or short-lived identity; restricted access and never logged.
 
-Ví dụ cấu hình mang ý nghĩa mô tả, **không phải một chuẩn URL secret chung**:
+Illustrative configuration example—**not a universal secret URL standard**:
 
 ~~~yaml
 pipeline:
@@ -63,25 +63,25 @@ pipeline:
   batchSize: 1000
 ~~~
 
-Trên môi trường local, tham chiếu có thể được ánh xạ đến biến môi trường dành cho phát triển; trên production, một adapter có thể đọc từ secret manager dựa trên workload identity. File cấu hình trên không đủ để truy cập database vì không có secret thực. Cần kiểm soát quyền đọc cả cấu hình nếu tên nội bộ có tính nhạy cảm.
+Locally, references can map to development environment variables; in production, an adapter can read from a secret manager using workload identity. The config file above is insufficient to access the database because it contains no real secrets. Restrict read access to config files as well if internal hostnames are sensitive.
 
-### Sơ đồ đường đi của bí mật
+### Secret Flow Diagram
 
 ~~~mermaid
 flowchart LR
-    Deploy["Cấu hình: endpoint + secret reference"] --> App["Java data processing pipeline"]
-    Identity["Danh tính workload"] --> Manager["Secret manager / identity service"]
-    Manager -->|"Giá trị bí mật qua kênh được bảo vệ"| App
-    App -->|"Chỉ đọc"| Source[("Source")]
-    App -->|"Chỉ ghi"| Sink[("Sink")]
-    App --> Telemetry["Metrics/log đã lọc dữ liệu nhạy cảm"]
+    Deploy["Config: endpoint + secret reference"] --> App["Java data processing pipeline"]
+    Identity["Workload identity"] --> Manager["Secret manager / identity service"]
+    Manager -->|"Secret value over protected channel"| App
+    App -->|"Read-only"| Source[("Source")]
+    App -->|"Write-only"| Sink[("Sink")]
+    App --> Telemetry["Metrics/logs with sensitive data filtered"]
 ~~~
 
-Runtime phải xác thực được danh tính của workload với kho secret; bản thân việc biết `credentialsRef` không được đủ để tải bí mật. Cần mã hóa khi truyền (TLS), cơ chế cấp quyền, nhật ký truy cập secret và quy trình thu hồi.
+Runtime must authenticate the workload's identity with the secret store; merely knowing `credentialsRef` must not suffice to fetch the secret. Require encryption in transit (TLS), authorization controls, secret-access audit logs, and a revocation process.
 
-## 4. Ví dụ Java: lấy credential ở runtime
+## 4. Java Example: Fetching Credentials at Runtime
 
-Ví dụ này minh họa nguyên tắc **không hard-code** mật khẩu vào Java. Để dễ chạy ở máy phát triển, adapter `EnvironmentSecretProvider` nhận bí mật từ biến môi trường. Trong production, có thể thay adapter bằng client của secret manager hoặc cơ chế xác thực dựa trên danh tính workload mà không đổi logic xử lý.
+This example demonstrates **not hardcoding** passwords in Java. For local development convenience, `EnvironmentSecretProvider` reads secrets from environment variables. In production, the adapter can be swapped for a secret manager client or workload-identity authentication without changing processing logic.
 
 ~~~java
 import java.sql.Connection;
@@ -97,7 +97,7 @@ final class EnvironmentSecretProvider implements SecretProvider {
     public String required(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            // Chỉ nêu tên cấu hình bị thiếu; không in secret.
+            // Report only the missing setting name; never print secrets.
             throw new IllegalStateException("Missing required setting: " + key);
         }
         return value;
@@ -117,7 +117,7 @@ final class PipelineConnections {
         String password = secrets.required("SOURCE_DB_PASSWORD");
 
         Connection connection = DriverManager.getConnection(url, user, password);
-        connection.setReadOnly(true); // Gợi ý driver; quyền DB mới là bảo vệ chính.
+        connection.setReadOnly(true); // Driver hint; DB privileges are the primary guard.
         return connection;
     }
 
@@ -131,7 +131,7 @@ final class PipelineConnections {
 }
 ~~~
 
-Ví dụ cách dùng kết nối với `try-with-resources`:
+Example using connections with `try-with-resources`:
 
 ~~~java
 SecretProvider provider = new EnvironmentSecretProvider();
@@ -139,23 +139,23 @@ PipelineConnections connections = new PipelineConnections(provider);
 
 try (Connection source = connections.openSource();
      Connection sink = connections.openSink()) {
-    // Đọc dữ liệu từ source, chuẩn hóa/lọc/tổng hợp,
-    // rồi ghi vào sink qua câu lệnh có tham số (PreparedStatement).
-    // Không ghi user/password vào log hoặc payload kết quả.
+    // Read data from source, normalize/filter/aggregate,
+    // then write to sink via parameterized statements (PreparedStatement).
+    // Never write user/password to logs or output payloads.
 }
 ~~~
 
-Một số lưu ý quan trọng:
+Important notes:
 
-- `SOURCE_DB_USER` và `SINK_DB_USER` phải thuộc **hai danh tính riêng**, với quyền đọc và ghi phù hợp. `setReadOnly(true)` là hint/đặc tính kết nối; nó **không thay thế** quyền `GRANT`/`REVOKE` ở database.
-- `System.getenv` là cách tiêm cấu hình đơn giản, nhưng **biến môi trường vẫn chứa secret dạng rõ trong tiến trình** và có thể bị lộ qua công cụ quản trị, lỗi cấu hình hoặc process dump. Môi trường được quản lý nên ưu tiên workload identity, short-lived credentials hoặc secret manager nếu nền tảng hỗ trợ.
-- Java `String` là immutable, không thể xóa nội dung trong bộ nhớ theo cách đáng tin cậy. Tránh giữ, sao chép hoặc truyền password qua nhiều thành phần không cần thiết. Khi cơ chế xác thực hỗ trợ token ngắn hạn hoặc kết nối không cần mật khẩu lâu dài, nên ưu tiên.
-- `DriverManager` phù hợp làm ví dụ, nhưng ứng dụng thực thường dùng connection pool. Khi xoay vòng credential, cần có cách cập nhật hoặc tái tạo các kết nối trong pool.
-- Không nhầm việc tách secret khỏi source code với việc **mã hóa dữ liệu** đang truyền hoặc lưu trữ; cả xác thực, phân quyền và TLS đều cần được thiết kế riêng.
+- `SOURCE_DB_USER` and `SINK_DB_USER` must be **two separate identities** with appropriate read and write privileges. `setReadOnly(true)` is a connection hint/property; it **does not replace** database `GRANT`/`REVOKE` permissions.
+- `System.getenv` is a simple config-injection mechanism, but **environment variables still hold plaintext secrets in the process environment** and can be exposed via admin tools, misconfigurations, or process dumps. Managed environments should prefer workload identity, short-lived credentials, or secret managers when supported.
+- Java `String` is immutable and cannot be reliably wiped from memory. Avoid keeping, copying, or passing passwords across unnecessary components. When authentication supports short-lived tokens or passwordless connections, prefer those.
+- `DriverManager` works well for examples, whereas real applications usually use connection pools. During credential rotation, pools must be able to refresh or recreate connections.
+- Do not confuse separating secrets from source code with **encrypting data** in transit or at rest; authentication, authorization, and TLS must each be designed explicitly.
 
-### Tiêm nguồn secret để kiểm thử
+### Injecting a Secret Provider for Testing
 
-Việc dùng interface `SecretProvider` giúp unit test truyền **giá trị giả** mà không cần truy cập credential thật:
+Using the `SecretProvider` interface lets unit tests supply **dummy values** without accessing real credentials:
 
 ~~~java
 import java.util.Map;
@@ -187,120 +187,120 @@ SecretProvider fake = new FakeSecretProvider(Map.of(
 ));
 ~~~
 
-Các giá trị `dummy-...` chỉ là dữ liệu giả cho môi trường thử nghiệm. Không chạy `openSource()`/`openSink()` với fixture này nếu chưa có database test được cấu hình tương ứng. Khi test logic xử lý dữ liệu, có thể mock việc kết nối để không cần database; khi integration test, dùng tài khoản test có quyền hạn riêng.
+The `dummy-...` values are fake test data only. Do not call `openSource()`/`openSink()` with this fixture unless a matching test database is configured. When testing data-processing logic, mock connections so no database is required; for integration tests, use dedicated test accounts with scoped privileges.
 
-## 5. Chiến lược quản lý bí mật theo môi trường
+## 5. Secret Management Strategies by Environment
 
-### 5.1. Local development
+### 5.1. Local Development
 
-- Dùng credential chỉ dành cho database/broker **phát triển**, không sao chép tài khoản production.
-- Có thể nạp secret từ file local nằm ngoài version control, biến môi trường hoặc công cụ quản lý secret của nhóm. Thêm file local vào quy tắc bỏ qua commit, nhưng nhớ rằng `.gitignore` không gỡ secret đã từng được commit.
-- Cung cấp mẫu `.env.example` hoặc tài liệu **chỉ có tên biến và placeholder**, tuyệt đối không đưa giá trị thật vào mẫu.
-- Không dùng tài khoản quản trị database để chạy ví dụ xử lý dữ liệu thường ngày.
+- Use credentials dedicated strictly to **development** databases/brokers; never copy production accounts.
+- Load secrets from a local file outside version control, environment variables, or team secret tooling. Add local files to ignore rules, remembering `.gitignore` does not remove secrets previously committed.
+- Provide `.env.example` or documentation containing **only variable names and placeholders**—never real values.
+- Never use database admin accounts to run everyday data-processing examples.
 
-### 5.2. CI/CD và kiểm thử tự động
+### 5.2. CI/CD and Automated Testing
 
-- Lưu secret ở kho bí mật của CI/CD hoặc lấy credential tạm bằng cơ chế danh tính tích hợp; giới hạn scope theo environment/job.
-- Chỉ cấp secret cho job cần dùng; tránh cấp cho build hoặc test không cần kết nối thật.
-- Không in toàn bộ environment, file cấu hình, request header có authorization hoặc stack trace chứa connection string ra log job.
-- Với pull request từ mã không tin cậy, không tự động cung cấp quyền truy cập credential production.
-- Khi tạo artifact/container image, kiểm tra không đóng gói file secret hoặc output debug nhạy cảm.
+- Store secrets in the CI/CD secret store or fetch temporary credentials via integrated workload identity; scope by environment/job.
+- Grant secrets only to jobs that need them; avoid supplying them to builds or tests that do not connect to real systems.
+- Never print the full environment, config files, authorization headers, or stack traces containing connection strings to job logs.
+- Never automatically expose production credentials to pull requests from untrusted code.
+- When building artifacts/container images, verify no secret files or sensitive debug outputs are packaged inside.
 
-### 5.3. Staging và production
+### 5.3. Staging and Production
 
-- Ưu tiên **managed identity / workload identity** và credential có thời hạn ngắn khi source/sink hỗ trợ.
-- Nếu buộc dùng mật khẩu hoặc API key dài hạn, lưu tại secret manager có mã hóa, kiểm soát quyền truy cập, audit và chính sách rotation.
-- Ánh xạ riêng theo ứng dụng, môi trường, source và sink; không tái sử dụng một tài khoản cho mọi pipeline.
-- Với container orchestration, secret được mount thành file hoặc inject qua môi trường đều đòi hỏi kiểm soát runtime. Việc mount file giúp thay đổi giá trị trên đĩa tùy nền tảng, nhưng **ứng dụng/pool phải chủ động nạp lại**; không thể mặc định rằng đang mở kết nối sẽ tự đổi credential.
-- Cần bảo vệ cả quyền đọc secret trên cluster, quyền truy cập node, nhật ký và bản sao lưu.
+- Prefer **managed identities / workload identities** and short-lived credentials whenever sources/sinks support them.
+- If long-lived passwords or API keys are unavoidable, store them in an encrypted secret manager with access controls, auditing, and rotation policies.
+- Map identities separately per application, environment, source, and sink; never reuse one account across all pipelines.
+- In container orchestration, both mounted secret files and injected environment variables require runtime controls. Mounted files allow platforms to update values on disk, but **the application/pool must actively reload them**; never assume open connections automatically pick up rotated credentials.
+- Protect secret-reading permissions on the cluster, node access, logs, and backups.
 
-| Lựa chọn | Ưu điểm | Giới hạn cần hiểu |
+| Option | Advantages | Limitations to Understand |
 | --- | --- | --- |
-| Biến môi trường runtime | Đơn giản, tiện cho local/ứng dụng nhỏ | Giá trị hiện diện trong môi trường tiến trình; khó tự cập nhật khi rotation |
-| File secret được mount hạn chế quyền | Tách khỏi image; có thể thay thế file tại runtime | Phụ thuộc quyền file, cách mount và cơ chế reload |
-| Secret manager qua SDK | Quản lý phiên bản, audit, policy và rotation tập trung | Cần bootstrap danh tính, TLS, cache, xử lý lỗi dịch vụ |
-| Workload identity/token ngắn hạn | Giảm lưu credential dài hạn | Phụ thuộc cơ chế IAM của source/sink, refresh token và quyền cấu hình |
-| Mật khẩu/khóa hard-code | Không phù hợp | Khó thu hồi, dễ rò rỉ và khó tách môi trường |
+| Runtime environment variables | Simple, convenient for local/small apps | Values exist in process environment; hard to refresh on rotation |
+| Permission-restricted mounted secret files | Decoupled from image; file can be swapped at runtime | Depends on file permissions, mount setup, and reload mechanism |
+| Secret manager via SDK | Centralized versioning, audit, policy, and rotation | Requires bootstrap identity, TLS, caching, and outage handling |
+| Workload identity / short-lived tokens | Reduces long-lived stored credentials | Depends on source/sink IAM support, token refresh, and config |
+| Hardcoded passwords/keys | Unacceptable | Hard to revoke, easy to leak, and blurs environments |
 
-## 6. Phân quyền tối thiểu cho source và sink
+## 6. Least-Privilege Access for Sources and Sinks
 
-Tách quyền không dừng ở việc có hai biến password. Mỗi tài khoản cần đúng quyền phục vụ chức năng:
+Separating permissions goes beyond having two password variables. Each account needs only the permissions required for its role:
 
-| Danh tính | Quyền đủ dùng | Quyền không nên có |
+| Identity | Sufficient Permissions | Permissions to Withhold |
 | --- | --- | --- |
-| `orders-reader` ở source database | `SELECT` trên bảng/view được phép đọc | `INSERT`, `UPDATE`, `DELETE`, thay schema, quyền admin |
-| `metrics-writer` ở sink database | `INSERT`/`UPDATE` vào bảng tổng hợp cần ghi | Đọc bảng chứa PII ngoài phạm vi, xóa schema, admin |
-| `events-consumer` ở broker | Consume topic đầu vào, dùng consumer group tương ứng | Publish topic bất kỳ, sửa cấu hình cluster |
-| `results-producer` ở broker | Produce vào topic đích | Read topic nhạy cảm hoặc quản trị broker |
-| `archive-writer` ở object storage | Ghi vào bucket/prefix kết quả | Đọc hoặc xóa toàn bộ bucket dữ liệu nguồn |
+| `orders-reader` on source database | `SELECT` on permitted tables/views | `INSERT`, `UPDATE`, `DELETE`, schema changes, admin privileges |
+| `metrics-writer` on sink database | `INSERT`/`UPDATE` on target summary tables | Reading out-of-scope PII tables, dropping schemas, admin |
+| `events-consumer` on broker | Consume input topics, use assigned consumer group | Publishing to arbitrary topics, modifying cluster config |
+| `results-producer` on broker | Produce to target topic | Reading sensitive topics or administering broker |
+| `archive-writer` on object storage | Write to output bucket/prefix | Reading or deleting the entire source bucket |
 
-Trong pipeline **phân tán**, nhiều worker cùng chạy có thể dùng cùng danh tính workload theo thiết kế, nhưng quyền của danh tính đó vẫn phải được giới hạn chính xác. Với yêu cầu isolation giữa tenant hoặc nhóm dữ liệu, cân nhắc tách danh tính theo tenant, namespace hoặc tài nguyên, tránh một lỗi ở worker cho phép đọc hoặc ghi mọi dữ liệu.
+In **distributed** pipelines, multiple workers may share a workload identity by design, yet that identity's permissions must still be precisely scoped. Where isolation between tenants or datasets is required, consider separating identities by tenant, namespace, or resource so a bug in one worker cannot read or overwrite all data.
 
-Khi nguồn chứa dữ liệu nhạy cảm, giới hạn **dữ liệu được phép đọc** bằng view/row-level policy nếu phù hợp. Khi sink ghi dữ liệu đã tổng hợp, kiểm soát bảng đích và chính sách giữ lại dữ liệu để tránh biến quyền ghi thành con đường rò rỉ dữ liệu.
+When sources contain sensitive data, restrict **readable data** via views or row-level policies where suitable. When sinks store aggregated data, control destination tables and retention policies so write permissions do not become a data-exfiltration path.
 
-## 7. Xoay vòng, hết hạn và thu hồi bí mật
+## 7. Secret Rotation, Expiration, and Revocation
 
-**Rotation** là thay secret cũ bằng secret mới theo lịch hoặc khi nghi ngờ lộ. Nếu thay mật khẩu mà pipeline vẫn giữ connection pool cũ, tác vụ có thể thất bại ngay trong giờ xử lý. Quy trình cần tính đến các kết nối đang tồn tại và khả năng replay:
+**Rotation** replaces old secrets with new ones on a schedule or upon suspected compromise. If a password is changed while a pipeline still holds an old connection pool, jobs can fail mid-run. Procedures must account for active connections and replayability:
 
-1. **Chuẩn bị:** xác định source/sink dùng secret nào, ai sở hữu, thời hạn token, chu kỳ chạy batch và checkpoint/offset của streaming.
-2. **Cấp phiên bản mới:** cập nhật ở hệ thống nguồn và kho secret. Khi hệ thống hỗ trợ song song hai credential, có thể tạo giai đoạn chuyển tiếp có kiểm soát.
-3. **Triển khai làm mới:** client tải credential mới, làm mới pool/producer/consumer theo khả năng của thư viện và khôi phục kết nối đã mất.
-4. **Kiểm chứng:** kết nối với quyền tối thiểu, xử lý một lô thử, kiểm tra độ chính xác tổng hợp và tác dụng phụ ở sink.
-5. **Thu hồi:** vô hiệu hóa credential cũ khi ứng dụng đã chuyển hoàn toàn; xác nhận không còn workload cũ phụ thuộc nó.
-6. **Quan sát:** theo dõi tỷ lệ lỗi xác thực, retry, hàng chờ, độ trễ, lag và số checkpoint/offset được commit.
+1. **Prepare:** identify which sources/sinks use the secret, who owns it, token lifetimes, batch schedules, and streaming checkpoints/offsets.
+2. **Provision new version:** update the target system and secret store. Where dual active credentials are supported, create a controlled overlap window.
+3. **Roll out refresh:** clients fetch new credentials, refresh pools/producers/consumers per library capability, and recover dropped connections.
+4. **Verify:** connect under least privilege, process a test batch, and verify aggregation accuracy and sink side effects.
+5. **Revoke:** disable the old credential once workloads have fully migrated; confirm no old workload still depends on it.
+6. **Observe:** monitor auth failure rates, retries, queues, latency, lag, and committed checkpoints/offsets.
 
-Không tự động xoay bằng cách thay secret ở một nơi rồi giả định mọi JVM đang chạy đều đọc lại. Nhiều connection pool, HTTP client và broker client giữ credential trong object hoặc connection cho đến khi tái tạo. Token ngắn hạn cũng cần cơ chế refresh và xử lý clock skew phù hợp.
+Never rotate by updating a secret in one place and assuming every running JVM reloads it automatically. Many connection pools, HTTP clients, and broker clients cache credentials in objects or connections until recreated. Short-lived tokens also require refresh logic and clock-skew handling.
 
-Khi nghi ngờ **secret bị rò rỉ**, ưu tiên thu hồi/đổi credential, rà soát audit truy cập và đánh giá dữ liệu có thể đã bị truy cập. Việc chỉ xóa chuỗi khỏi commit mới không làm credential đã phát tán trở nên an toàn. Nếu từng đưa vào git, cần phối hợp xử lý lịch sử theo quy trình của kho mã, nhưng **rotation/thu hồi** là bước bảo vệ trực tiếp trước.
+When **secret exposure** is suspected, prioritize revoking/rotating the credential, reviewing access audits, and assessing what data may have been accessed. Removing a string from a new commit does not make an already-exposed credential safe. If it was ever committed to git, follow repository history-cleanup procedures too, but **rotation/revocation** is the immediate primary defense.
 
-## 8. Xử lý lỗi xác thực mà không làm lộ bí mật
+## 8. Handling Authentication Errors Without Leaking Secrets
 
-Pipeline cần phân biệt lỗi **cấu hình thiếu**, **credential không hợp lệ/đã bị thu hồi**, **hết hạn token**, **không đủ quyền**, **mất kết nối tạm thời** và **đích quá tải**. Chúng có hành vi xử lý khác nhau.
+A pipeline must distinguish **missing configuration**, **invalid/revoked credentials**, **expired tokens**, **insufficient privileges**, **transient connectivity drops**, and **overloaded sinks**. Each requires different handling.
 
-| Tình huống | Phản ứng phù hợp | Điều cần tránh |
+| Situation | Appropriate Response | What to Avoid |
 | --- | --- | --- |
-| Thiếu tham chiếu hoặc secret bắt buộc | Fail fast; báo tên key cấu hình bị thiếu | In toàn bộ map môi trường hoặc password |
-| Password/token bị từ chối | Đánh dấu lỗi xác thực, kiểm tra rotation/quyền; dừng hoặc retry có giới hạn khi có khả năng làm mới credential | Retry vô hạn với cùng mật khẩu sai |
-| Token hết hạn | Refresh từ identity provider khi được hỗ trợ, retry có giới hạn | Ghi token cũ/mới ra log |
-| Không đủ quyền ở source/sink | Báo lỗi phân quyền, chặn thao tác không được phép | Tự nâng quyền lên tài khoản admin |
-| Secret manager tạm thời không sẵn sàng | Backoff có giới hạn; dùng cache ngắn hạn nếu chính sách cho phép và còn hiệu lực | Dùng credential lỗi thời vô hạn hoặc fallback sang bí mật hard-code |
-| Lỗi mạng tạm thời | Retry có backoff, jitter và giới hạn tải | Tạo retry storm gây backpressure |
+| Required reference or secret missing | Fail fast; report missing config key name | Printing the entire environment map or passwords |
+| Password/token rejected | Flag auth error, inspect rotation/permissions; stop or bounded-retry if credential refresh is possible | Retrying forever with the same wrong password |
+| Expired token | Refresh from identity provider when supported; bounded retry | Logging old or new tokens |
+| Insufficient privileges at source/sink | Report authorization error, block unauthorized action | Escalating to an admin account |
+| Secret manager temporarily unavailable | Bounded backoff; use short-lived cache if policy permits and still valid | Reusing stale credentials indefinitely or falling back to hardcoded secrets |
+| Transient network error | Retry with backoff, jitter, and load caps | Triggering a retry storm causing backpressure |
 
-Các thông báo vận hành nên chứa **mã lỗi**, **tên kết nối logic** và **correlation ID** thay vì credential. Ví dụ:
+Operational messages should include **error code**, **logical connection name**, and **correlation ID** instead of credentials. For example:
 
 ~~~text
 WARN pipeline=orders-daily component=source-db
      code=AUTH_REFRESH_FAILED attempt=2 correlationId=7b2f...
 ~~~
 
-Không gửi log chứa `Authorization` header, JDBC connection string có password, payload chứng chỉ hoặc token. Chú ý: một số exception do thư viện bên thứ ba tạo ra có thể chứa endpoint, URL hoặc tham số nhạy cảm. Trước khi đưa lỗi vào log tập trung, cần cấu hình redaction, kiểm soát mức log và xem xét cách ghi exception.
+Never emit `Authorization` headers, JDBC connection strings with passwords, certificate payloads, or tokens into logs. Note that some third-party library exceptions include endpoints, URLs, or sensitive parameters. Before forwarding errors to centralized logging, configure redaction, control log levels, and review how exceptions are formatted.
 
-### Liên hệ với tính đúng của batch và streaming
+### Impact on Batch and Streaming Correctness
 
-- Nếu **source** không xác thực được, không nên ghi một kết quả tổng hợp trống vào sink rồi coi là thành công: đây là kết quả sai do thiếu dữ liệu.
-- Nếu **sink** từ chối quyền ghi, cần giữ cơ chế checkpoint/offset và retry phù hợp với hợp đồng xử lý để không âm thầm mất bản ghi.
-- Nếu sink đã ghi thành công nhưng client không nhận ACK do timeout, retry có thể ghi trùng. Cần kiểm soát idempotency/upsert/transaction/outbox tùy kiến trúc; quản lý secret tốt không tự giải quyết vấn đề duplicate.
-- Với window có trạng thái, việc restart sau rotation phải khôi phục state/checkpoint nhất quán; không đưa token, password vào state hay checkpoint.
-- Trong pipeline phân tán, một pod/worker lỗi xác thực không nên liên tục retry đến mức gây quá tải source/sink; dùng backoff và giới hạn đồng thời.
+- If the **source** fails authentication, never write an empty summary to the sink and mark it successful: that produces false results due to missing data.
+- If the **sink** rejects write permissions, preserve checkpoint/offset and retry mechanisms consistent with the processing contract so records are not silently lost.
+- If the sink succeeded but the client missed the ACK due to timeout, retries can write duplicates. Enforce idempotency/upserts/transactions/outbox per architecture; good secret management does not solve duplicate writes on its own.
+- With stateful windows, restarting after rotation must restore state/checkpoints consistently; never store tokens or passwords inside state or checkpoints.
+- In distributed pipelines, an auth-failing pod/worker must not tight-loop retry and overload sources/sinks; use backoff and concurrency caps.
 
-## 9. Kiểm thử quản lý bí mật trong pipeline
+## 9. Testing Pipeline Secret Management
 
-Các trường hợp nên có trong bộ test phù hợp:
+Include the following cases in an appropriate test suite:
 
-| Nhóm kiểm thử | Đầu vào/mô phỏng | Kết quả mong đợi |
+| Test Group | Input / Simulation | Expected Outcome |
 | --- | --- | --- |
-| Thiếu secret | `SOURCE_DB_PASSWORD` không tồn tại | Lỗi cấu hình rõ ràng, không có secret trong log |
-| Secret rỗng | Provider trả chuỗi trắng | Từ chối trước khi mở kết nối |
-| Tách danh tính | Fake provider cấp hai bộ credential khác nhau | Source dùng key SOURCE, sink dùng key SINK |
-| Phân quyền nguồn | Tài khoản read-only thử chạy thao tác ghi | Database từ chối dù Java gọi `setReadOnly` hay không |
-| Phân quyền sink | Tài khoản sink thử truy cập tài nguyên ngoài scope | Access denied |
-| Secret manager tạm lỗi | Provider ném lỗi tạm thời | Retry giới hạn, metric có mã lỗi, không lộ credential |
-| Rotation | Provider chuyển từ phiên bản A sang B | Kết nối mới dùng B sau reload, không dùng A mãi |
-| Token hết hạn | Client nhận lỗi expired/unauthorized | Làm mới nếu hợp đồng cho phép, không loop vô hạn |
-| Kiểm tra log | Thử lỗi DB hoặc API và ghi log | Không chứa password, token, header nhạy cảm |
-| Xử lý lại sau lỗi sink | Ghi thành công nhưng ACK bị mất | Không tăng sai số lượng hoặc tác dụng phụ nghiệp vụ |
+| Missing secret | `SOURCE_DB_PASSWORD` absent | Clear config error, no secrets in logs |
+| Empty secret | Provider returns blank string | Rejected before opening connection |
+| Identity separation | Fake provider supplies two distinct credential sets | Source uses SOURCE keys, sink uses SINK keys |
+| Source permissions | Read-only account attempts a write | Database rejects regardless of Java `setReadOnly` |
+| Sink permissions | Sink account accesses out-of-scope resource | Access denied |
+| Secret manager transient error | Provider throws transient failure | Bounded retry, error-coded metric, no credential leak |
+| Rotation | Provider switches from version A to B | New connections use B after reload, never stuck on A |
+| Token expiration | Client receives expired/unauthorized error | Refreshes if contract permits, no infinite loop |
+| Log inspection | Trigger DB or API failure and log | Zero passwords, tokens, or sensitive headers present |
+| Reprocessing after sink error | Write succeeds but ACK lost | No inflated counts or duplicate business side effects |
 
-Một unit test rất nhỏ cho provider có thể dùng dữ liệu giả và kiểm tra trường hợp thiếu key:
+A small unit test for the provider can use fake data and verify missing-key errors:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -333,38 +333,38 @@ class SecretProviderTest {
 }
 ~~~
 
-`FakeSecretProvider` là lớp giả đã trình bày ở mục 4, dùng cùng một package trong project thử nghiệm. Test này xác nhận cách đọc cấu hình giả và thông báo lỗi; nó **chưa chứng minh** credential thực sự an toàn trên hạ tầng. Cần kết hợp kiểm thử tích hợp quyền database/broker, kiểm tra log, cấu hình CI và kịch bản xoay vòng.
+`FakeSecretProvider` is the mock class shown in Section 4, placed in the same test package. This test verifies mock config retrieval and error messaging; it **does not prove** credentials are secure in infrastructure. Combine it with integration tests of database/broker privileges, log inspection, CI configuration checks, and rotation drills.
 
-## 10. Checklist triển khai và sai lầm thường gặp
+## 10. Deployment Checklist and Common Mistakes
 
-Trước khi đưa một pipeline Java vào môi trường có dữ liệu thật, đối chiếu:
+Before deploying a Java pipeline to an environment with real data, check:
 
-1. **Phát hiện secret:** kiểm tra mã nguồn, cấu hình, file test, log và image không có credential thật; có thể dùng công cụ secret scanning trong CI.
-2. **Cấp quyền:** source và sink dùng danh tính phù hợp với nhiệm vụ, phân tách môi trường và tài nguyên; không dùng tài khoản quản trị cho job thường.
-3. **Tiêm tại runtime:** adapter lấy từ workload identity/secret manager hoặc cơ chế runtime đã kiểm soát; giá trị không nằm trong mã đã build.
-4. **Truyền và lưu trữ:** dùng TLS khi kết nối, kiểm soát quyền đọc file/socket/secret store, hạn chế cache và vùng nhớ chứa secret.
-5. **Vận hành:** có quy trình rotation/revocation, cơ chế reload connection pool/client, audit truy cập và cảnh báo hết hạn.
-6. **Xử lý lỗi:** không ghi secret ra log/metric/tracing, không retry mãi khi credential sai, không bỏ qua lỗi thiếu dữ liệu.
-7. **Tính đúng pipeline:** đo và kiểm thử chạy lại, checkpoint, commit sink, khả năng phục hồi sau rotation và tránh tác dụng phụ trùng.
-8. **Tài liệu:** ghi tên biến/tham chiếu, quyền cần có và cách cấu hình môi trường thử nghiệm; không ghi giá trị bí mật trong tài liệu.
+1. **Secret detection:** verify source code, configs, test files, logs, and images contain no real credentials; use secret scanning in CI.
+2. **Authorization:** source and sink use identities tailored to their tasks, separated across environments and resources; no admin accounts for routine jobs.
+3. **Runtime injection:** adapters fetch from workload identity/secret managers or controlled runtime mechanisms; values never reside in built artifacts.
+4. **Transit and storage:** enforce TLS on connections, restrict read permissions on files/sockets/secret stores, and minimize caching/memory residency of secrets.
+5. **Operations:** rotation/revocation procedures, pool/client reload mechanisms, access auditing, and expiration alerts are active.
+6. **Error handling:** never write secrets to logs/metrics/traces, never retry invalid credentials indefinitely, and never ignore missing-data failures.
+7. **Pipeline correctness:** measure and test reruns, checkpoints, sink commits, post-rotation recovery, and duplicate side-effect prevention.
+8. **Documentation:** list variable/reference names, required permissions, and test-environment setup; never put actual secret values in docs.
 
-Các lỗi dễ mắc cần tránh:
+Common pitfalls to avoid:
 
-- Chuyển password từ file Java sang một `application.yml` vẫn được commit, rồi tưởng đã bảo vệ.
-- Dùng một credential có mọi quyền cho cả source, sink và tác vụ quản trị.
-- Đưa password vào JDBC URL để “tiện debug” hoặc log nguyên cấu hình khi startup.
-- Để token tồn tại vô hạn trong biến static, pool kết nối và bản checkpoint, khiến rotation không có tác dụng.
-- Chạy integration test bằng dữ liệu production và credential production chỉ để tiết kiệm thời gian tạo fixture.
-- Chỉ kiểm tra kết nối hoạt động mà bỏ qua quyền tối thiểu, lỗi thu hồi và khả năng phục hồi.
+- Moving a password from a Java file into a still-committed `application.yml` and assuming it is protected.
+- Using one all-powerful credential for source, sink, and administrative tasks.
+- Putting passwords inside JDBC URLs for "easy debugging" or logging full configs at startup.
+- Keeping tokens indefinitely in static variables, connection pools, and checkpoints, rendering rotation ineffective.
+- Running integration tests against production data and production credentials just to save fixture setup time.
+- Testing only that connections work while ignoring least privilege, revocation failures, and recovery.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercises
 
-**Bài tập 1 — cấu hình source và sink.** Với pipeline đọc bảng đơn hàng, lọc và tổng hợp bằng Java Stream rồi ghi bảng báo cáo, liệt kê các biến/tham chiếu cấu hình cần có. Phân chia thành cấu hình thông thường và secret; mô tả hai danh tính database với quyền tối thiểu.
+**Exercise 1 — Source and sink configuration.** For a pipeline reading an orders table, filtering and aggregating via Java Streams, and writing a summary table, list the required config variables/references. Separate ordinary config from secrets, and describe two least-privilege database identities.
 
-**Bài tập 2 — refactor mã không an toàn.** Từ đoạn code chứa `DriverManager.getConnection("jdbc:...","admin","password123")`, thay bằng `SecretProvider` và hai kết nối source/sink riêng biệt. Bảo đảm mọi giá trị mật khẩu thật chỉ được cấp ở runtime.
+**Exercise 2 — Refactor insecure code.** Given code containing `DriverManager.getConnection("jdbc:...","admin","password123")`, replace it with `SecretProvider` and separate source/sink connections. Ensure real password values are supplied strictly at runtime.
 
-**Bài tập 3 — xử lý lỗi rotation.** Thiết kế kịch bản một consumer streaming bị thu hồi token khi đang xử lý cửa sổ thời gian. Trình bày cách tải token mới, khởi tạo lại client, giữ checkpoint nhất quán, retry có giới hạn và không làm tăng số bản ghi/tác dụng phụ ở sink.
+**Exercise 3 — Rotation error handling.** Design a scenario where a streaming consumer's token is revoked mid-window. Show how to fetch a new token, reinitialize the client, keep checkpoints consistent, perform bounded retries, and avoid inflating counts/side effects at the sink.
 
-**Bài tập 4 — kiểm thử.** Dùng `FakeSecretProvider` viết test trường hợp thiếu secret, secret rỗng, tách source/sink và thông báo lỗi không lộ giá trị. Nếu có database test, xác nhận quyền read-only/read-write bị giới hạn đúng như thiết kế.
+**Exercise 4 — Testing.** Using `FakeSecretProvider`, write tests for missing secrets, blank secrets, source/sink separation, and non-leaking error messages. If a test database is available, confirm read-only/read-write permissions are enforced as designed.
 
-**Tiêu chí đạt:** Người học có thể chạy pipeline với credential được cấp từ bên ngoài mã chương trình; trình bày rõ cách quản lý từng secret của source/sink, nguyên tắc quyền tối thiểu, kế hoạch rotation/thu hồi và các kiểm thử bảo đảm không lộ bí mật cũng như không làm hỏng kết quả xử lý khi gặp lỗi xác thực.
+**Completion criteria:** learners can run a pipeline with credentials supplied externally from application code; clearly explain secret management per source/sink, least privilege, rotation/revocation plans, and tests ensuring neither secrets leak nor results corrupt upon authentication failures.

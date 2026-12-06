@@ -1,8 +1,8 @@
-# Content-Length: độ dài theo byte và giới hạn khi tính từ chuỗi ký tự
+# Content-Length: Byte Length and the Limits of Computing from Strings
 
-## 1. Vấn đề: cùng một nội dung, vì sao số ký tự khác số byte?
+## 1. The problem: why does the same content have a different character count and byte count?
 
-Một client gửi JSON tới API:
+A client sends JSON to an API:
 
 ```http
 POST /v1/products HTTP/1.1
@@ -13,31 +13,31 @@ Content-Length: 22
 {"name":"Sổ tay A5"}
 ```
 
-Khi đọc đoạn body `{"name":"Sổ tay A5"}`, người học có thể thấy **20 ký tự** rồi hỏi: “Tại sao `Content-Length` lại bằng **22**?”. Câu trả lời: **HTTP quan tâm số byte (octet) của content được truyền, không đếm ký tự mà người dùng nhìn thấy.** Chữ `ổ` chiếm 3 byte trong UTF-8, trong khi nhiều ký tự ASCII chỉ chiếm 1 byte.
+When reading the body `{"name":"Sổ tay A5"}`, a learner may count **20 characters** and ask: "Why is `Content-Length` equal to **22**?" The answer: **HTTP cares about the number of bytes (octets) of the transmitted content, not the characters visible to a human reader.** The letter `ổ` takes 3 bytes in UTF-8, whereas many ASCII characters take only 1 byte.
 
-Số `22` chỉ đúng khi **body chính xác là chuỗi JSON trên, được mã hóa UTF-8, không nén, không thêm newline cuối và không thêm byte khác**. Dòng xuống hàng trong phần trình bày Markdown không được mặc nhiên hiểu là một byte thuộc body thực trên đường truyền.
+The number `22` is only accurate when **the body is literally the JSON string above, UTF-8 encoded, uncompressed, with no trailing newline and no extra bytes**. Line breaks in Markdown presentation must not be assumed to be bytes in the actual on-the-wire body.
 
-> **Nguyên tắc nền tảng:** hãy **tạo chính xác chuỗi byte sẽ gửi trước**, rồi mới xác định độ dài. Đừng suy `Content-Length` trực tiếp từ số ký tự hiển thị, `String.length()` của Java, `string.length` của JavaScript hay kích thước đối tượng dữ liệu trước khi serialize.
+> **Foundational rule:** **construct the exact byte sequence to be sent first**, and only then determine its length. Never derive `Content-Length` directly from visible character counts, Java's `String.length()`, JavaScript's `string.length`, or the size of an in-memory data object before serialization.
 
-Bài này thuộc chương **Truyền nội dung** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trọng tâm của module là hành trình request–response qua URL, method, status, header, body, phiên bản HTTP và kết nối; `Content-Length` chính là một mắt xích giúp bên nhận biết body **đã đủ byte để hoàn thành thông điệp** hay chưa.
+This lesson belongs to the **Content Transfer** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module focuses on the request–response journey across URLs, methods, status codes, headers, bodies, HTTP versions, and connections; `Content-Length` is a key link helping the receiver know whether the body **has enough bytes to complete the message**.
 
-### Kết quả cần đạt
+### Intended learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nói rõ `Content-Length` đếm cái gì và **không** đếm cái gì.
-2. Tính đúng số byte UTF-8 cho các chuỗi có dấu tiếng Việt, emoji và JSON.
-3. Giải thích vì sao Java `String.length()` và JavaScript `string.length` có thể đánh lừa người viết HTTP client.
-4. Phân biệt độ dài **body sau serialization/encoding** với độ dài **content sau compression**.
-5. Đọc đúng `Content-Length` trong HTTP/1.1, HTTP/2, HTTP/3 và các response đặc biệt như `HEAD`/`304`.
-6. Nhận ra lỗi body bị cắt cụt, sai độ dài, framing mâu thuẫn và cách xử lý an toàn.
-7. Để HTTP library quản lý framing, chỉ tự tính byte khi có mục đích hợp lệ như kiểm thử hay giới hạn tải lên.
+1. State clearly what `Content-Length` counts and what it does **not** count.
+2. Accurately compute UTF-8 byte counts for strings with Vietnamese diacritics, emojis, and JSON.
+3. Explain why Java `String.length()` and JavaScript `string.length` can mislead HTTP client authors.
+4. Distinguish **body length after serialization/encoding** from **content length after compression**.
+5. Correctly interpret `Content-Length` in HTTP/1.1, HTTP/2, HTTP/3, and special responses like `HEAD`/`304`.
+6. Recognize truncated bodies, wrong lengths, conflicting framing, and safe handling practices.
+7. Let the HTTP library manage framing, calculating bytes manually only for valid purposes like testing or upload limits.
 
-## 2. `Content-Length` đang mô tả độ dài của cái gì?
+## 2. What length does `Content-Length` describe?
 
-`Content-Length` là một **HTTP field** cung cấp thông tin về độ dài content, theo đơn vị **octet (byte)**, được biểu diễn bằng **số nguyên thập phân không âm**. Trong một HTTP/1.1 message thông thường không bị quy tắc ưu tiên khác chi phối, bên nhận có thể dùng giá trị đó để xác định **cần đọc thêm bao nhiêu byte sau header section**.
+`Content-Length` is an **HTTP field** providing content length information in **octets (bytes)**, represented as a **non-negative decimal integer**. In a normal HTTP/1.1 message not governed by a higher-precedence rule, the receiver can use that value to determine **how many more bytes to read after the header section**.
 
-Xét hai message:
+Consider two messages:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -56,46 +56,46 @@ Content-Length: 5
 hello
 ```
 
-Body JSON `{"sku":"P-42","quantity":2}` có đúng **27 byte UTF-8** vì toàn bộ ký tự trong body đều thuộc ASCII. Body `hello` đúng **5 byte**.
+The JSON body `{"sku":"P-42","quantity":2}` is exactly **27 UTF-8 bytes** because every character in the body is ASCII. The body `hello` is exactly **5 bytes**.
 
-**Các byte không nằm trong số đếm này:**
+**Bytes NOT included in this count:**
 
-- Request line hoặc status line.
-- Các dòng header và dòng trống tách header khỏi body.
-- Kích thước của TCP header, TLS record, QUIC packet hoặc HTTP/2 frame.
-- Các byte phụ dùng riêng cho **chunked transfer coding** của HTTP/1.1, nếu cơ chế đó đang được sử dụng.
+- The request line or status line.
+- Header lines and the empty line separating headers from the body.
+- Sizes of TCP headers, TLS records, QUIC packets, or HTTP/2 frames.
+- Extra bytes used specifically for HTTP/1.1 **chunked transfer coding**, if that mechanism is in use.
 
-**Các byte được tính:** toàn bộ **content bytes** của message theo representation/content coding thực được gửi. Nếu có nén `Content-Encoding: gzip`, byte sau nén là nội dung content đang được truyền; không đếm chuỗi JSON gốc chưa nén.
+**Bytes included:** all **content bytes** of the message according to the actual representation/content coding being sent. If `Content-Encoding: gzip` is applied, the post-compression bytes are the content being transmitted; do not count the original uncompressed JSON string.
 
-### Một phép đếm phải có điều kiện rõ ràng
+### A count requires clear conditions
 
-Khi thấy `Content-Length: 22`, đừng chỉ hỏi “JSON có bao nhiêu ký tự?” mà phải hỏi:
+When you see `Content-Length: 22`, do not only ask "how many characters are in the JSON?" — ask:
 
-1. Đã serialize thành JSON hay mới là object trong bộ nhớ?
-2. JSON dùng UTF-8, hay có biến thể mã hóa được hợp đồng cho phép?
-3. Serializer có escape Unicode thành chuỗi ASCII như `\u1ed5` không?
-4. Có thêm dấu xuống dòng `\n` hoặc khoảng trắng ở cuối không?
-5. Body có được nén hoặc biến đổi bởi một lớp khác trước khi gửi không?
-6. Có đang dùng cơ chế framing đặc biệt làm ý nghĩa `Content-Length` khác một body HTTP/1.1 thông thường không?
+1. Has it been serialized to JSON or is it still an in-memory object?
+2. Does the JSON use UTF-8, or an encoding variant allowed by the contract?
+3. Does the serializer escape Unicode into ASCII sequences like `\u1ed5`?
+4. Is a trailing newline `\n` or whitespace appended?
+5. Is the body compressed or transformed by another layer before sending?
+6. Is a special framing mechanism in use that gives `Content-Length` a different meaning from an ordinary HTTP/1.1 body?
 
-Trả lời được sáu câu hỏi này mới có thể so sánh một cách có nghĩa giữa số đo nội bộ và header thực nhận.
+Only by answering these six questions can you meaningfully compare an internal measurement with the received header.
 
-## 3. Vì sao “ký tự”, “code point”, “code unit” và “byte” không giống nhau?
+## 3. Why aren't "character", "code point", "code unit", and "byte" the same?
 
-Khi nói “chuỗi dài 5”, lập trình viên có thể đang đếm những thứ khác nhau:
+When saying "a string of length 5," developers may be counting different things:
 
-| Đơn vị | Mô tả | Ví dụ |
+| Unit | Description | Example |
 |---|---|---|
-| **Ký tự người dùng nhìn thấy (grapheme cluster)** | Một đơn vị hiển thị có thể gồm nhiều Unicode code point | Chữ có dấu tổ hợp hoặc emoji ghép |
-| **Unicode code point** | Giá trị mã Unicode, ví dụ U+00E1 cho `á` | `á` là một code point ở dạng dựng sẵn |
-| **UTF-16 code unit** | Đơn vị 16 bit mà Java/JavaScript dùng trong biểu diễn chuỗi phổ biến | Emoji `😊` chiếm hai UTF-16 code unit |
-| **UTF-8 byte** | Đơn vị 8 bit truyền trong content UTF-8 | Emoji `😊` chiếm bốn byte |
+| **User-perceived character (grapheme cluster)** | A display unit that can consist of multiple Unicode code points | Letters with combining diacritics or combined emojis |
+| **Unicode code point** | A Unicode code value, e.g., U+00E1 for `á` | `á` is one code point in precomposed form |
+| **UTF-16 code unit** | A 16-bit unit used by Java/JavaScript in common string representations | Emoji `😊` occupies two UTF-16 code units |
+| **UTF-8 byte** | An 8-bit unit transmitted in UTF-8 content | Emoji `😊` occupies four bytes |
 
-HTTP dùng **byte**, không dùng bất kỳ loại “số ký tự” nào trong ba loại đầu.
+HTTP uses **bytes**, not any of the first three kinds of "character count."
 
-### Một vài giá trị đã tính theo UTF-8
+### Some pre-calculated UTF-8 values
 
-| Nội dung chính xác | UTF-16 code units | Unicode code points | UTF-8 bytes |
+| Exact content | UTF-16 code units | Unicode code points | UTF-8 bytes |
 |---|---:|---:|---:|
 | `A` | 1 | 1 | 1 |
 | `á` (U+00E1) | 1 | 1 | **2** |
@@ -104,50 +104,50 @@ HTTP dùng **byte**, không dùng bất kỳ loại “số ký tự” nào tro
 | `Sổ tay A5` | 9 | 9 | **11** |
 | `{"name":"Sổ tay A5"}` | 20 | 20 | **22** |
 
-Những số liệu này giả định Unicode đã ở dạng ký tự hiển thị trên bảng, được serialize trực tiếp và encode UTF-8. Thêm dấu ngoặc kép, escape, khoảng trắng hay newline sẽ làm thay đổi byte length.
+These numbers assume Unicode is in the form displayed in the table, serialized directly, and UTF-8 encoded. Adding quotation marks, escapes, spaces, or newlines changes the byte length.
 
-### Cùng nhìn như một chữ `á` nhưng số byte cũng có thể khác
+### Even characters that look like the same `á` can have different byte counts
 
-Unicode cho phép nhiều cách biểu diễn một hình hiển thị:
+Unicode allows multiple ways to represent one visual glyph:
 
-- **Dạng dựng sẵn:** `á` = U+00E1 → UTF-8 `C3 A1` → **2 byte**.
-- **Dạng tổ hợp:** `a` (U+0061) + dấu sắc kết hợp U+0301 → UTF-8 `61 CC 81` → **3 byte**.
+- **Precomposed form:** `á` = U+00E1 → UTF-8 `C3 A1` → **2 bytes**.
+- **Decomposed form:** `a` (U+0061) + combining acute accent U+0301 → UTF-8 `61 CC 81` → **3 bytes**.
 
-Về mặt hiển thị chúng có thể trông giống nhau, nhưng **chuỗi byte khác nhau**. Chuẩn hóa Unicode như NFC có thể đổi representation trong bộ nhớ. Nếu ứng dụng normalize chuỗi trước khi gửi, phải tính byte **sau khi normalize**, không dùng kích thước của giá trị trước đó.
+Visually they may look identical, yet their **byte sequences differ**. Unicode normalization such as NFC can alter the in-memory representation. If an application normalizes strings before sending, you must compute bytes **after normalization**, not use the prior value's size.
 
-## 4. Ranh giới HTTP/1.1: dòng trống chỉ kết thúc header, không kết thúc body
+## 4. HTTP/1.1 boundaries: the empty line only ends headers, not the body
 
-Một thông điệp HTTP/1.1 có dạng logic:
+An HTTP/1.1 message has the logical form:
 
 ```text
-request-line hoặc status-line CRLF
+request-line or status-line CRLF
 header-field CRLF
 header-field CRLF
 ...
 CRLF
-[content bytes, nếu có]
+[content bytes, if present]
 ```
 
-`CRLF` là cặp byte `\r\n`. Dòng trống sau header cuối cùng kết thúc **header section**. Nhưng nếu message có body, bên nhận vẫn cần biết **bao nhiêu byte body thuộc message hiện tại**.
+`CRLF` is the byte pair `\r\n`. The empty line after the last header ends the **header section**. However, if the message has a body, the receiver still needs to know **how many body bytes belong to the current message**.
 
 ```mermaid
 flowchart TD
-    A["Nhận bytes từ kết nối"] --> B["Đọc request/status line"]
-    B --> C["Đọc headers tới dòng trống CRLF"]
-    C --> D["Áp dụng quy tắc message framing"]
-    D --> E{"Content-Length N hợp lệ, đang áp dụng?"}
-    E -- "Có" --> F["Đọc chính xác N byte content"]
-    E -- "Không" --> G["Áp dụng quy tắc khác: chunked, body 0, close, stream"]
-    F --> H["Chuyển content đầy đủ tới parser JSON/HTML/..."]
+    A["Receive bytes from connection"] --> B["Read request/status line"]
+    B --> C["Read headers until empty line CRLF"]
+    C --> D["Apply message framing rules"]
+    D --> E{"Valid, applicable Content-Length N?"}
+    E -- "Yes" --> F["Read exact N content bytes"]
+    E -- "No" --> G["Apply other rule: chunked, 0 body, close, stream"]
+    F --> H["Pass complete content to JSON/HTML/... parser"]
 ```
 
-**TCP là byte stream**, không cung cấp ranh giới message theo lần `read()`. Server có thể nhận 22 byte body qua nhiều lần đọc; nó cũng có thể nhận body và một phần request kế tiếp trong cùng buffer. Nếu `Content-Length` áp dụng với giá trị 22, parser phải **dừng sau đúng 22 byte** dù socket còn dữ liệu.
+**TCP is a byte stream**; it does not supply message boundaries per `read()` call. A server may receive a 22-byte body across multiple reads; it may also receive the body plus part of the next request in the same buffer. If `Content-Length` applies with a value of 22, the parser must **stop after exactly 22 bytes** even if more data remains on the socket.
 
-Vì thế, không thể thay `Content-Length` bằng một quy tắc tự viết kiểu “đọc tới khi thấy `}` của JSON” hoặc “đọc hết một TCP packet”. JSON có thể chứa `}` trong string, body có thể là ảnh, và TCP không gói dữ liệu theo message HTTP.
+Therefore, `Content-Length` cannot be replaced by a custom rule like "read until JSON's `}`" or "read one TCP packet." JSON can contain `}` inside a string, a body can be an image, and TCP does not packetize data around HTTP messages.
 
-## 5. Tính byte của JSON: một ví dụ xuyên suốt với tiếng Việt
+## 5. Calculating JSON bytes: a walkthrough example with Vietnamese
 
-Xét object nghiệp vụ:
+Consider the business object:
 
 ```json
 {
@@ -155,30 +155,30 @@ Xét object nghiệp vụ:
 }
 ```
 
-Đây là JSON **định dạng đẹp (pretty-printed)**. Nó không có cùng kích thước với JSON compact nếu giữ các khoảng trắng và newline. Khi ứng dụng serialize compact, body có thể là:
+This is **pretty-printed JSON**. It does not have the same size as compact JSON if whitespace and newlines are retained. When an application serializes compactly, the body might be:
 
 ```json
 {"name":"Sổ tay A5"}
 ```
 
-Phân tích:
+Breakdown:
 
-| Phần | Byte UTF-8 |
+| Part | UTF-8 bytes |
 |---|---:|
 | `{"name":"` | 9 |
 | `S` | 1 |
 | `ổ` | 3 |
 | ` tay A5` | 7 |
 | `"}` | 2 |
-| **Tổng** | **22** |
+| **Total** | **22** |
 
-Số **22** là kích thước body compact trên **không có newline ở cuối**. Nếu thêm đúng một byte LF `\n` ở cuối, `Content-Length` thành **23**. Nếu thêm CRLF `\r\n` thì thành **24**. Dấu xuống dòng trong source code hoặc Markdown không tự cho biết body thực chứa ký tự nào.
+The number **22** is the size of the compact body above **without a trailing newline**. If a single LF byte `\n` is appended, `Content-Length` becomes **23**. If CRLF `\r\n` is appended, it becomes **24**. Line breaks in source code or Markdown do not tell you which characters are in the actual body.
 
-**Lưu ý phạm vi:** phần nội dung JSON hiển thị ở trên là ví dụ. Một serializer có thể chọn cách escape Unicode hoặc định dạng khoảng trắng khác, nên **đừng chép số 22 sang payload khác** nếu chưa tính lại.
+**Scope note:** the JSON content shown above is an example. A serializer might choose to escape Unicode or format whitespace differently, so **do not copy the number 22 to another payload** without recalculating.
 
-### Vì sao JSON escape cũng làm đổi số byte?
+### Why does JSON escaping also change byte counts?
 
-Hai JSON sau có thể parse thành cùng giá trị trường `name`:
+The following two JSON strings parse to the same value for the `name` field:
 
 ```json
 {"name":"Sổ tay A5"}
@@ -188,50 +188,50 @@ Hai JSON sau có thể parse thành cùng giá trị trường `name`:
 {"name":"S\u1ed5 tay A5"}
 ```
 
-Nhưng byte trên dây khác nhau:
+Yet the bytes on the wire differ:
 
-| JSON compact chính xác | Số ký tự ASCII/UTF-16 | Số byte UTF-8 |
-|---|---:|---:|
+| Exact compact JSON | ASCII/UTF-16 character count | UTF-8 byte count |
+|---|---|---:|
 | `{"name":"Sổ tay A5"}` | 20 UTF-16 units | **22** |
 | `{"name":"S\u1ed5 tay A5"}` | 25 UTF-16 units | **25** |
 
-Khi dùng chuỗi literal trong Java hoặc JavaScript, cần hiểu có hai mức escaping: **escape trong mã nguồn** để tạo string ở runtime và **escape trong JSON text** được gửi. Số byte phải tính từ **JSON text thực tế sau serialization**, không tính từ hình thức viết mã nguồn.
+When using string literals in Java or JavaScript, understand that there are two levels of escaping: **escaping in source code** to create the string at runtime and **escaping in the JSON text** being sent. Byte count must be computed from the **actual JSON text after serialization**, not from how it looks in source code.
 
-## 6. Quy trình đúng: object → JSON text → encoding → bytes → Content-Length
+## 6. The right pipeline: object → JSON text → encoding → bytes → Content-Length
 
 ```mermaid
 flowchart LR
-    A["Object nghiệp vụ"] --> B["Serializer tạo JSON text"]
-    B --> C["Chuẩn hóa / escape nếu có"]
+    A["Business object"] --> B["Serializer produces JSON text"]
+    B --> C["Normalize / escape if any"]
     C --> D["Encode UTF-8"]
     D --> E["Content bytes"]
-    E --> F{"Có Content-Encoding?"}
-    F -- "Không" --> G["Dùng byte length hiện tại"]
-    F -- "Có, ví dụ gzip" --> H["Nén thành bytes mới"]
+    E --> F{"Has Content-Encoding?"}
+    F -- "No" --> G["Use current byte length"]
+    F -- "Yes, e.g., gzip" --> H["Compress into new bytes"]
     H --> G
-    G --> I["HTTP client chọn framing phù hợp"]
+    G --> I["HTTP client chooses appropriate framing"]
 ```
 
-Một quy trình có thể có bước normalize trước serializer, nhưng **nguyên tắc bất biến** là: đo kích thước **đúng byte array cuối cùng mà tầng HTTP coi là content**. Nếu đã serialize lại, bổ sung chữ ký, nén hay đổi encoding sau khi đo, số đo cũ không còn chắc đúng.
+A pipeline may include normalization before the serializer, but the **invariant rule** is: measure the size of **the exact final byte array that the HTTP layer treats as content**. If you re-serialize, add a signature, compress, or change encoding after measuring, the old measurement is no longer reliable.
 
-### Các biến đổi dễ làm lệch byte length
+### Transformations that easily skew byte length
 
-| Biến đổi | Ví dụ | Rủi ro khi tự khai báo CL |
+| Transformation | Example | Risk when declaring CL manually |
 |---|---|---|
-| Serialize với khoảng trắng/newline | JSON đẹp ↔ JSON compact | Khác tổng số byte |
-| Unicode escaping | `ổ` ↔ `\u1ed5` | Hai representation khác byte |
-| Thêm newline cuối | `...}` ↔ `...}\n` | Thêm 1 byte LF hoặc 2 byte CRLF |
-| Unicode normalization | `á` dựng sẵn ↔ `a + U+0301` | Byte khác dù hiển thị tương tự |
-| Đổi charset | UTF-8 ↔ UTF-16 trong ngữ cảnh cho phép | Cách encode và byte length khác |
-| Nén nội dung | `Content-Encoding: gzip` | Content bytes sau nén có kích thước khác |
-| Thêm tiền tố/metadata nội dung | Multipart boundary, dữ liệu ký số nằm trong body | Phải tính tất cả content bytes cuối cùng |
-| Tạo luồng theo thời gian | Stream chưa biết tổng byte | Có thể không có CL ngay khi bắt đầu |
+| Serializing with whitespace/newlines | Pretty JSON ↔ compact JSON | Different total byte count |
+| Unicode escaping | `ổ` ↔ `\u1ed5` | Two representations have different bytes |
+| Appending trailing newline | `...}` ↔ `...}\n` | Adds 1 byte LF or 2 bytes CRLF |
+| Unicode normalization | Precomposed `á` ↔ `a + U+0301` | Different bytes despite similar appearance |
+| Changing charset | UTF-8 ↔ UTF-16 where permitted | Different encoding and byte length |
+| Compressing content | `Content-Encoding: gzip` | Post-compression content bytes have a different size |
+| Adding prefixes/content metadata | Multipart boundary, signed payload inside body | Must count all final content bytes |
+| Streaming generation over time | Stream with unknown total bytes | May not have CL at start |
 
-HTTP library thông thường có quyền chọn **cách framing phù hợp**, kể cả khi không biết trước tổng độ dài. Ứng dụng không nên ép tạo header `Content-Length` giả định chỉ để “đủ header”.
+A standard HTTP library has the authority to pick an **appropriate framing method**, including when the total length is unknown upfront. Applications should not force a dummy `Content-Length` header just to "have a header."
 
-## 7. Java: `String.length()` không phải độ dài UTF-8
+## 7. Java: `String.length()` is not UTF-8 length
 
-Trong Java, `String.length()` trả về **số UTF-16 code unit**. Với dữ liệu ASCII đơn giản, số này tình cờ bằng số byte UTF-8; khi có dấu tiếng Việt hoặc emoji, kết quả có thể khác.
+In Java, `String.length()` returns the **number of UTF-16 code units**. For plain ASCII data, this number happens to equal the UTF-8 byte count; when Vietnamese diacritics or emojis are present, the results can differ.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -260,20 +260,20 @@ public class ContentLengthUtf8Demo {
 }
 ```
 
-**Hai chỗ dễ sai:**
+**Two common pitfalls:**
 
-1. `String.length()` **không** phải byte length.
-2. `codePointCount(...)` **cũng không** phải byte length: số Unicode code point khác kích thước UTF-8.
+1. `String.length()` is **not** byte length.
+2. `codePointCount(...)` is **also not** byte length: the number of Unicode code points differs from the UTF-8 byte size.
 
-Hãy dùng `getBytes(StandardCharsets.UTF_8).length` khi cần kiểm tra một chuỗi **sẽ thực sự được mã hóa bằng UTF-8**. Với code thực tế, hãy lấy bytes từ serializer/publisher cuối cùng và để HTTP client quản lý framing.
+Use `getBytes(StandardCharsets.UTF_8).length` when you need to check a string **that will actually be UTF-8 encoded**. In real code, obtain bytes from the final serializer/publisher and let the HTTP client manage framing.
 
-### Java có nên dùng `getBytes()` không truyền charset?
+### Should Java use `getBytes()` without passing a charset?
 
-Không nên dựa vào default charset của môi trường khi bạn cần byte length chính xác theo hợp đồng. Sử dụng `StandardCharsets.UTF_8` rõ ràng giúp hành vi nhất quán. Nếu API sử dụng serializer JSON, hãy cấu hình serializer/encoding nhất quán thay vì ghép string và đo theo một charset khác.
+Do not rely on the environment's default charset when you need exact byte length under a contract. Using `StandardCharsets.UTF_8` explicitly keeps behavior consistent. If the API uses a JSON serializer, configure the serializer/encoding consistently rather than concatenating strings and measuring in a different charset.
 
-## 8. Java HttpClient: cung cấp body, không tự nhét Content-Length
+## 8. Java HttpClient: supply the body, do not inject Content-Length manually
 
-Java 11+ có `java.net.http.HttpClient` và `HttpRequest.BodyPublishers`. Ví dụ gửi JSON đã được encode thành byte array:
+Java 11+ includes `java.net.http.HttpClient` and `HttpRequest.BodyPublishers`. Example sending JSON already encoded into a byte array:
 
 ```java
 import java.net.URI;
@@ -308,22 +308,22 @@ public class ProductPostDemo {
 }
 ```
 
-Ở đây:
+Here:
 
-- Ứng dụng tạo **bytes thực sự sẽ gửi**: 22 byte UTF-8.
-- `BodyPublishers.ofByteArray(...)` cho HTTP client một body có kích thước biết trước.
-- `HttpClient` chọn cách tạo HTTP request và framing phù hợp với phiên bản/kết nối được thương lượng.
-- **Không cần và không nên tự gọi `.header("Content-Length", "...")`.** HTTP client quản lý các trường framing/restricted headers; ép chúng có thể bị từ chối hoặc gây không nhất quán.
+- The application creates **the exact bytes to be sent**: 22 UTF-8 bytes.
+- `BodyPublishers.ofByteArray(...)` gives the HTTP client a body of known size.
+- `HttpClient` chooses how to construct the HTTP request and framing suited to the negotiated version/connection.
+- **You do not need to and should not call `.header("Content-Length", "...")`.** The HTTP client manages framing/restricted headers; forcing them may be rejected or cause inconsistencies.
 
-Tên miền `api.shop.example` là địa chỉ **minh họa** và không phải dịch vụ thật. Ví dụ tập trung vào byte length, chưa gồm xử lý exception, xác thực, schema response hoặc chính sách retry production.
+The domain `api.shop.example` is an **illustrative** address and not a live service. The example focuses on byte length and omits exception handling, authentication, response schemas, or production retry policies.
 
-### Dùng `BodyPublishers.ofString` thì sao?
+### What about using `BodyPublishers.ofString`?
 
-`BodyPublishers.ofString(json, StandardCharsets.UTF_8)` cũng phù hợp khi body là string UTF-8. Hãy sử dụng encoding được cấu hình cho body publisher, không lấy số code unit rồi đưa vào header. Một body publisher streaming có thể **không biết trước kích thước**; khi đó giao thức có những lựa chọn framing khác tùy phiên bản.
+`BodyPublishers.ofString(json, StandardCharsets.UTF_8)` is also suitable when the body is a UTF-8 string. Use the encoding configured on the body publisher rather than taking the code-unit count and placing it in a header. A streaming body publisher may **not know the size upfront**; in that case, the protocol has other framing options depending on the version.
 
-## 9. JavaScript: `string.length` cũng không phải số byte UTF-8
+## 9. JavaScript: `string.length` is also not UTF-8 byte count
 
-Trong browser JavaScript, `string.length` thường đếm **UTF-16 code units**. Để lấy số byte UTF-8, dùng `TextEncoder`:
+In browser JavaScript, `string.length` typically counts **UTF-16 code units**. To get the UTF-8 byte count, use `TextEncoder`:
 
 ```javascript
 const name = "Sổ tay A5";
@@ -342,11 +342,11 @@ console.log([...emoji].length);             // 1 (Unicode code point)
 console.log(new TextEncoder().encode(emoji).length); // 4 (UTF-8 bytes)
 ```
 
-**Điểm rất dễ bỏ sót:** `JSON.stringify(obj)` là bước serialization. Nếu bạn đếm `Object.keys(obj).length`, số thuộc tính hay chuỗi hiển thị trên giao diện, con số đó **không liên quan** trực tiếp tới số byte cuối cùng của JSON body.
+**An easily missed point:** `JSON.stringify(obj)` is the serialization step. Counting `Object.keys(obj).length`, property counts, or UI display strings has **no direct relation** to the final byte count of the JSON body.
 
-Trong môi trường Node.js có thể dùng `Buffer.byteLength(json, "utf8")`; trong browser dùng `TextEncoder`. Đừng dùng các API dành riêng cho Node trong browser mà chưa có thư viện hỗ trợ.
+In Node.js environments you can use `Buffer.byteLength(json, "utf8")`; in the browser use `TextEncoder`. Do not use Node-specific APIs in the browser without library support.
 
-### Browser `fetch` thường không yêu cầu bạn đặt Content-Length
+### Browser `fetch` generally does not require setting Content-Length
 
 ```javascript
 async function createProduct(name) {
@@ -370,33 +370,33 @@ async function createProduct(name) {
 }
 ```
 
-Browser/Fetch HTTP stack quản lý framing và thường **không cho script tùy tiện đặt `Content-Length`**. Hãy dùng giá trị byte length để học, kiểm thử, đo payload hoặc giới hạn kích thước, **không dùng nó để override header framing**.
+The browser/Fetch HTTP stack manages framing and usually **does not allow scripts to arbitrarily set `Content-Length`**. Use the byte length value for learning, testing, measuring payloads, or enforcing size limits, **not to override framing headers**.
 
-`response.json()` cũng không cho biết số byte đã truyền bằng cách đếm ký tự. Nó parse representation sau khi HTTP stack đã xử lý truyền tải và các bước decoding thích hợp.
+Nor does `response.json()` tell you how many bytes were transmitted by counting characters. It parses the representation after the HTTP stack has handled transport and appropriate decoding steps.
 
-## 10. UTF-8, emoji và Unicode normalization: ba bài kiểm tra hữu ích
+## 10. UTF-8, emojis, and Unicode normalization: three useful checks
 
-### 10.1. Dấu tiếng Việt
+### 10.1. Vietnamese diacritics
 
-Với `Xin chào`:
+For `Xin chào`:
 
 ```text
-Xin       = 3 byte ASCII
-dấu cách  = 1 byte
-chào      = c (1) + h (1) + à (2) + o (1) = 5 byte
-Tổng      = 9 byte UTF-8
-Số UTF-16 code units = 8
+Xin       = 3 ASCII bytes
+space     = 1 byte
+chào      = c (1) + h (1) + à (2) + o (1) = 5 bytes
+Total     = 9 UTF-8 bytes
+UTF-16 code units = 8
 ```
 
-### 10.2. Emoji
+### 10.2. Emojis
 
-Emoji `😊` là **một Unicode code point** nhưng chiếm **2 UTF-16 code units**, **4 byte UTF-8**. Emoji có biến thể màu da, dấu nối zero-width hoặc nhiều phần có thể là **nhiều code point** nhưng hiển thị như một hình; byte length càng không thể đo từ số biểu tượng mắt thấy.
+The emoji `😊` is **one Unicode code point** yet takes **2 UTF-16 code units** and **4 UTF-8 bytes**. Emojis with skin-tone modifiers, zero-width joiners, or multiple parts can consist of **multiple code points** while displaying as one glyph; byte length can never be measured from visible icons.
 
 ### 10.3. Normalization
 
 ```javascript
-const composed = "\u00E1";    // á dựng sẵn
-const decomposed = "a\u0301";  // a + dấu sắc kết hợp
+const composed = "\u00E1";    // precomposed á
+const decomposed = "a\u0301";  // a + combining acute accent
 
 const bytes = value => new TextEncoder().encode(value).length;
 console.log(bytes(composed));                // 2
@@ -404,11 +404,11 @@ console.log(bytes(decomposed));              // 3
 console.log(bytes(decomposed.normalize("NFC"))); // 2
 ```
 
-Đừng tự động chuẩn hóa mọi chuỗi đầu vào mà không có lý do nghiệp vụ: việc normalize có thể tác động logic so sánh/chữ ký. Nhưng nếu ứng dụng **có** normalize, tính `Content-Length` **sau khi nội dung đã được xác định cuối cùng**.
+Do not automatically normalize every input string without a business reason: normalization can affect comparison or signature logic. However, if the application **does** normalize, compute `Content-Length` **after the content has been finalized**.
 
-## 11. Content-Encoding: tại sao nén làm Content-Length thay đổi?
+## 11. Content-Encoding: why does compression change Content-Length?
 
-Đọc một HTTP response:
+Read an HTTP response:
 
 ```http
 HTTP/1.1 200 OK
@@ -416,37 +416,37 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 138
 
-[138 byte gzip, không phải JSON văn bản]
+[138 gzip bytes, not textual JSON]
 ```
 
-Đây là một ví dụ **sơ đồ**: dòng trong ngoặc vuông là lời mô tả, không phải nội dung gzip thật. Khi `Content-Encoding: gzip` được áp dụng, representation content đang được truyền là **byte gzip**. Nếu `Content-Length: 138` áp dụng, con số 138 phải ứng với **138 byte content nén** được truyền, dù JSON sau giải nén có thể lớn hoặc nhỏ hơn.
+This is a **schematic** example: the line in square brackets is a description, not real gzip content. When `Content-Encoding: gzip` is applied, the representation content being transmitted is **gzip bytes**. If `Content-Length: 138` applies, the number 138 must correspond to the **138 compressed content bytes** transmitted, even though the decompressed JSON may be larger or smaller.
 
-Quy trình ở phía nhận:
+Process on the receiving side:
 
 ```mermaid
 flowchart LR
-    A["HTTP framing: đọc đủ content bytes"] --> B["Content decoding: gzip nếu có"]
-    B --> C["Character decoding: UTF-8 nếu là text"]
-    C --> D["JSON parser / ứng dụng"]
+    A["HTTP framing: read complete content bytes"] --> B["Content decoding: gzip if present"]
+    B --> C["Character decoding: UTF-8 if text"]
+    C --> D["JSON parser / application"]
 ```
 
-**Không nhầm các header:**
+**Do not confuse the headers:**
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| `Content-Type: application/json` | Media type của representation |
-| `Content-Encoding: gzip` | Cách content đã được mã hóa/nén |
-| `Accept-Encoding: gzip` | Client có thể nhận dạng content coding đó |
-| `Content-Length: 138` | Số byte content đã mã hóa, trong điều kiện field áp dụng |
-| `Transfer-Encoding: chunked` | Transfer coding/framing của HTTP/1.1, **khác** content coding |
+| `Content-Type: application/json` | Media type of the representation |
+| `Content-Encoding: gzip` | How the content was encoded/compressed |
+| `Accept-Encoding: gzip` | Client can accept that content coding |
+| `Content-Length: 138` | Number of encoded content bytes, when the field applies |
+| `Transfer-Encoding: chunked` | HTTP/1.1 transfer coding/framing, **different** from content coding |
 
-Nếu server nén dữ liệu nhưng vẫn gửi giá trị CL tính từ JSON **chưa nén**, bên nhận có thể đọc thiếu/quá byte hoặc báo lỗi framing. Nếu proxy giải nén hay nén lại response, nó phải điều chỉnh các metadata liên quan theo quy tắc HTTP, bao gồm độ dài nếu có và validator khi cần.
+If the server compresses data yet sends a CL value calculated from the **uncompressed** JSON, the receiver may read too few or too many bytes or report a framing error. If a proxy decompresses or recompresses a response, it must adjust related metadata per HTTP rules, including length if present and validators when needed.
 
-## 12. Khi chưa biết độ dài trước: chunked, streaming và đóng kết nối
+## 12. When length is not known upfront: chunked, streaming, and connection close
 
-Trong HTTP/1.1, `Content-Length` không phải cách framing duy nhất. Nếu body được tạo dần, sender có thể dùng `Transfer-Encoding: chunked` để phân định các phần data mà không phải biết tổng số byte từ đầu.
+In HTTP/1.1, `Content-Length` is not the only framing method. If the body is generated incrementally, the sender can use `Transfer-Encoding: chunked` to delimit data parts without knowing the total byte count upfront.
 
-Ví dụ content `hello world`:
+Example with content `hello world`:
 
 ```http
 HTTP/1.1 200 OK
@@ -461,62 +461,62 @@ hello
 
 ```
 
-Đọc đúng:
+Reading it properly:
 
-1. Chunk size `5` là **hexadecimal** → 5 byte `hello`.
-2. Chunk size `6` → 6 byte ` world`.
-3. Chunk `0` và trailer kết thúc đánh dấu **hết chunked message body**.
-4. Những byte thể hiện chunk size và dấu CRLF **không phải content** `hello world`.
+1. Chunk size `5` is **hexadecimal** → 5 bytes `hello`.
+2. Chunk size `6` → 6 bytes ` world`.
+3. Chunk `0` and terminating trailer mark **the end of the chunked message body**.
+4. The bytes representing chunk sizes and CRLFs are **not part of the content** `hello world`.
 
-**Không gửi đồng thời `Content-Length` và `Transfer-Encoding` trong một HTTP/1.1 message do sender tạo ra**; việc này tạo thông điệp framing không hợp lệ và có thể gây khác biệt diễn giải ở proxy/origin. Nếu có nhiều giá trị CL mâu thuẫn, parser phải xử lý như lỗi framing, không chọn ngẫu nhiên.
+**Do not send both `Content-Length` and `Transfer-Encoding` in an HTTP/1.1 message generated by a sender**; doing so creates an invalidly framed message and can cause proxy/origin parsing discrepancies. If conflicting CL values are present, the parser must treat it as a framing error rather than picking one randomly.
 
-### Close-delimited response
+### Close-delimited responses
 
-Một số response HTTP/1.1 không có framing khác có thể dùng **đóng kết nối** để báo body end. Điểm yếu: nếu kết nối ngắt trước khi dữ liệu đáng lẽ đã gửi hết, bên nhận khó biết liệu đó là kết thúc hợp lệ hay truyền tải lỗi.
+Some HTTP/1.1 responses without other framing can use **connection close** to signal body end. Weakness: if the connection drops before all data was supposed to be sent, the receiver has trouble telling whether it was a valid completion or a failed transfer.
 
-**Request HTTP/1.1 không có CL và TE** có độ dài body mặc định là **0 byte** theo quy tắc framing; không được mặc định đọc tới EOF cho request. Với response, còn phải xét các trường hợp đặc biệt như HEAD/204/304.
+**An HTTP/1.1 request without CL and TE** has a default body length of **0 bytes** under framing rules; you must not default to reading until EOF for a request. For responses, special cases such as HEAD/204/304 must also be checked.
 
-### Ứng dụng streaming có thể không biết trước tổng byte
+### Streaming applications may not know total bytes upfront
 
-Một file được sinh theo luồng hoặc một luồng SSE có thể kéo dài. Không phải lúc nào cũng nên buffer toàn bộ nội dung chỉ để tính CL. Chọn cách stream phù hợp và xử lý backpressure, timeout và giới hạn bộ nhớ. HTTP/2/3 sử dụng stream framing riêng, **không dùng chunked**.
+A streamed file or an SSE stream may be long-lived. Buffering the entire content just to compute CL is not always advisable. Choose appropriate streaming methods and handle backpressure, timeouts, and memory limits. HTTP/2 and HTTP/3 use their own stream framing and **do not use chunked**.
 
-## 13. Thứ tự ưu tiên khi đọc Content-Length trong HTTP/1.1
+## 13. Precedence order when reading Content-Length in HTTP/1.1
 
-Không thể chỉ thấy header `Content-Length` rồi tuyên bố “server sẽ đọc N byte trong mọi trường hợp”. Parser phải xét **loại thông điệp và quy tắc framing**.
+You cannot simply see a `Content-Length` header and declare "the server will read N bytes in all cases." The parser must examine **the message type and framing rules**.
 
 ```mermaid
 flowchart TD
-    A["Đã parse headers HTTP/1.1"] --> B{"Response thuộc trường hợp không có body?"}
-    B -- "HEAD; 1xx; 204; 304" --> Z["Không đọc body"]
-    B -- "Không" --> C{"Response 2xx cho CONNECT?"}
-    C -- "Có" --> T["Tunnel sau headers; không đọc body HTTP thông thường"]
-    C -- "Không" --> D{"Có Transfer-Encoding?"}
-    D -- "Có" --> E["Áp dụng quy tắc TE; từ chối framing mơ hồ"]
-    D -- "Không" --> F{"Content-Length hợp lệ?"}
-    F -- "Có" --> G["Đọc đúng N byte"]
-    F -- "Không có field, là request" --> H["Request body = 0 byte"]
-    F -- "Không có field, là response thường" --> I["Body đến lúc connection close"]
-    F -- "Field sai / mâu thuẫn" --> J["Framing error"]
+    A["HTTP/1.1 headers parsed"] --> B{"Response falls under no-body case?"}
+    B -- "HEAD; 1xx; 204; 304" --> Z["Do not read body"]
+    B -- "No" --> C{"2xx response to CONNECT?"}
+    C -- "Yes" --> T["Tunnel after headers; do not read ordinary HTTP body"]
+    C -- "No" --> D{"Transfer-Encoding present?"}
+    D -- "Yes" --> E["Apply TE rules; reject ambiguous framing"]
+    D -- "No" --> F{"Valid Content-Length?"}
+    F -- "Yes" --> G["Read exact N bytes"]
+    F -- "No field, is request" --> H["Request body = 0 bytes"]
+    F -- "No field, is ordinary response" --> I["Body lasts until connection close"]
+    F -- "Invalid / conflicting field" --> J["Framing error"]
 ```
 
-Đây là sơ đồ học thuật giản lược. HTTP/1.1 có các quy tắc cụ thể cho TE được xếp cuối bằng `chunked` hoặc không, duplicate CL và response đặc biệt. **Không dùng sơ đồ để tự viết parser production**; hãy dựa vào HTTP stack chuẩn và xử lý thông điệp mơ hồ một cách an toàn.
+This is a simplified educational diagram. HTTP/1.1 has specific rules for TE ending with `chunked` or not, duplicate CLs, and special responses. **Do not use the diagram to write a production parser from scratch**; rely on a standard HTTP stack and handle ambiguous messages safely.
 
-### Nếu độ dài khai báo sai, bên nhận gặp gì?
+### What happens to the receiver if the declared length is wrong?
 
-| Khai báo | Thực tế | Hệ quả có thể |
+| Declared | Actual | Possible consequence |
 |---|---|---|
-| CL = 27 | Body có đúng 27 byte | Body kết thúc rõ ràng |
-| CL = 27 | Mới nhận 20 byte rồi kết nối đóng | Body **chưa hoàn chỉnh** |
-| CL = 27 | Chỉ gửi 20 byte rồi giữ kết nối mở | Bên nhận chờ thêm 7 byte cho đến timeout/hủy |
-| CL = 20 | Gửi 27 byte vào kết nối còn mở | 7 byte dư **không được coi là body** của message; có thể gây lỗi parser/request kế |
-| CL không phải số hợp lệ | Không có độ dài hợp lệ để tin | Phải từ chối hoặc xử lý như lỗi giao thức theo chuẩn |
-| CL bị lặp với giá trị khác nhau | Framing mâu thuẫn | Không được đoán một con số |
+| CL = 27 | Body has exact 27 bytes | Body ends cleanly |
+| CL = 27 | Only 20 bytes received before connection closes | Body is **incomplete** |
+| CL = 27 | Only 20 bytes sent and connection kept open | Receiver waits for remaining 7 bytes until timeout/cancellation |
+| CL = 20 | 27 bytes sent on open connection | Remaining 7 bytes **are not treated as the message's body**; may break parser or next request |
+| CL is not a valid number | No valid length to trust | Must reject or handle as protocol error per standard |
+| CL repeated with different values | Conflicting framing | Must not guess a number |
 
-HTTP status `200 OK` trong phần headers **không chứng minh body đã đến đầy đủ**. Bên nhận phải đọc message đến điểm kết thúc hợp lệ.
+An HTTP status `200 OK` in the headers **does not prove the body arrived in full**. The receiver must read the message to a valid termination point.
 
-## 14. Response đặc biệt: Content-Length không luôn là byte sẽ theo ngay sau header
+## 14. Special responses: Content-Length is not always bytes immediately following headers
 
-Trong các response đặc biệt, **ngữ nghĩa status/method ưu tiên** so với giả định thông thường về body.
+In special responses, **status/method semantics take precedence** over ordinary assumptions about bodies.
 
 ### `HEAD`
 
@@ -534,7 +534,7 @@ ETag: "p42-v8"
 
 ```
 
-Response cho `HEAD` **không có message body**. Nếu server gửi CL, nó phải thể hiện độ dài mà representation của một `GET` tương ứng **có thể đã có**, chứ không có nghĩa client cần đọc 120 byte ngay sau dòng trống này.
+A response to `HEAD` **has no message body**. If the server sends CL, it must represent the length that a corresponding `GET` representation **would have had**, not that the client should read 120 bytes immediately after this empty line.
 
 ### `304 Not Modified`
 
@@ -545,43 +545,43 @@ Cache-Control: private, max-age=30
 
 ```
 
-`304` không có body; client/cache dùng lại representation trước đó. Khi `Content-Length` xuất hiện trong `304`, chỉ được dùng với ý nghĩa độ dài của representation mà `200 OK` tương ứng sẽ mang, **không phải một body mới sau header**.
+`304` has no body; the client/cache reuses the prior representation. When `Content-Length` appears in a `304`, it may only be used with the meaning of the content length of the corresponding `200 OK` response, **not a new body following the headers**.
 
-### `1xx` và `204 No Content`
+### `1xx` and `204 No Content`
 
-`1xx` là thông tin tạm; `204` biểu thị thành công không có content. Những response này **không có message body**; sender không được phát `Content-Length` cho `1xx` hoặc `204` theo quy tắc HTTP.
+`1xx` is provisional information; `204` indicates success without content. These responses **have no message body**; senders must not emit `Content-Length` for `1xx` or `204` per HTTP rules.
 
-### `CONNECT 2xx` trong HTTP/1.1
+### `CONNECT 2xx` in HTTP/1.1
 
-Khi một request `CONNECT` thông thường được proxy chấp nhận với response `2xx`, kết nối chuyển sang **tunnel** sau header; các byte tiếp theo không còn là body response HTTP được định độ dài bằng CL. Sender không được gửi CL/TE trong response tunnel thành công; client phải bỏ qua các trường này nếu xuất hiện.
+When a conventional `CONNECT` request is accepted by a proxy with a `2xx` response, the connection switches to a **tunnel** after the headers; subsequent bytes are no longer an HTTP response body sized by CL. Senders must not send CL/TE in a successful tunnel response; clients must ignore these fields if present.
 
-### Tóm tắt
+### Summary
 
-| Loại response | Đọc N byte body vì thấy CL? |
+| Response type | Read N body bytes upon seeing CL? |
 |---|---|
-| `GET 200 OK` thông thường có CL hợp lệ, không có TE | **Có**, N byte content |
-| Response của `HEAD` | **Không**, không có body |
-| `304 Not Modified` | **Không**, không có body |
-| `204 No Content` | **Không**, không có body; không được tạo CL |
-| `1xx Informational` | **Không**, không có body; không được tạo CL |
-| `CONNECT 2xx` tunnel ở HTTP/1.1 | **Không**, byte sau header là tunnel |
+| Ordinary `GET 200 OK` with valid CL, no TE | **Yes**, N content bytes |
+| Response to `HEAD` | **No**, no body |
+| `304 Not Modified` | **No**, no body |
+| `204 No Content` | **No**, no body; must not emit CL |
+| `1xx Informational` | **No**, no body; must not emit CL |
+| `CONNECT 2xx` tunnel in HTTP/1.1 | **No**, bytes after headers are the tunnel |
 
-Đây là lý do client phải dựa trên **HTTP library có nhận thức về status/method** thay vì tự đọc socket cho đến số CL ở mọi response.
+This is why clients must rely on a **status/method-aware HTTP library** rather than reading socket bytes up to CL on every response.
 
-## 15. HTTP/2 và HTTP/3: CL là metadata được kiểm tra, không thay stream framing
+## 15. HTTP/2 and HTTP/3: CL is checked metadata, not a replacement for stream framing
 
-HTTP/2 và HTTP/3 vẫn giữ ngữ nghĩa `Content-Length`, nhưng cách phân định message body khác HTTP/1.1:
+HTTP/2 and HTTP/3 retain `Content-Length` semantics, yet message body delimitation differs from HTTP/1.1:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Framing trên dây | Header section văn bản + quy tắc CL/TE/close | Frame HEADERS/DATA, `END_STREAM` | Frame HEADERS/DATA trên QUIC stream, kết thúc stream |
-| CL có thể xuất hiện? | Có, trong trường hợp hợp lệ | Có | Có |
-| CL quyết định trực tiếp điểm ngắt connection/stream? | Có thể quyết định số byte body của message | **Không**, stream framing xác định kết thúc | **Không**, QUIC stream framing xác định kết thúc |
-| Nếu CL hiện diện nhưng không khớp dữ liệu? | Message length sai/framing error theo quy tắc | Message được coi là malformed theo quy tắc HTTP/2 | Message được coi là malformed theo quy tắc HTTP/3 |
-| Có dùng `Transfer-Encoding: chunked`? | Có | **Không** | **Không** |
-| Một kết nối chứa nhiều message? | Có thể tái sử dụng theo quy tắc | Nhiều stream đồng thời | Nhiều QUIC stream đồng thời |
+| Wire framing | Textual header section + CL/TE/close rules | HEADERS/DATA frames, `END_STREAM` | HEADERS/DATA frames on QUIC stream, stream end |
+| Can CL appear? | Yes, in valid cases | Yes | Yes |
+| Does CL directly determine connection/stream cutoff? | Can determine message body byte count | **No**, stream framing determines end | **No**, QUIC stream framing determines end |
+| If CL is present but mismatches data? | Wrong message length / framing error per rules | Message considered malformed per HTTP/2 rules | Message considered malformed per HTTP/3 rules |
+| Uses `Transfer-Encoding: chunked`? | Yes | **No** | **No** |
+| One connection holds multiple messages? | Reusable per rules | Multiple concurrent streams | Multiple concurrent QUIC streams |
 
-### HTTP/2: END_STREAM không phải đóng TCP
+### HTTP/2: END_STREAM is not closing TCP
 
 ```mermaid
 sequenceDiagram
@@ -589,24 +589,24 @@ sequenceDiagram
     participant S as Server
     C->>S: HEADERS :method=GET :path=/v1/products/P-42, END_STREAM
     S-->>C: HEADERS :status=200, content-length=22
-    S-->>C: DATA: các content bytes
-    S-->>C: DATA: kết thúc + END_STREAM
-    Note over C: So sánh tổng data với CL nếu có
+    S-->>C: DATA: content bytes
+    S-->>C: DATA: end + END_STREAM
+    Note over C: Compare total data against CL if present
 ```
 
-Giá trị `Content-Length` (nếu có) phải nhất quán với lượng content data được truyền cho message, với những trường hợp response đặc biệt theo chuẩn. **Không gửi HTTP/1.1 chunk-size lines** trong HTTP/2 DATA. Stream A đã kết thúc không có nghĩa stream B dùng chung TCP connection cũng kết thúc.
+The `Content-Length` value (if present) must be consistent with the amount of content data transmitted for the message, subject to standard special-response cases. **Do not send HTTP/1.1 chunk-size lines** inside HTTP/2 DATA. Stream A ending does not mean stream B sharing the TCP connection also ends.
 
-### HTTP/3: QUIC FIN và DATA frames
+### HTTP/3: QUIC FIN and DATA frames
 
-HTTP/3 dùng QUIC stream và có frame HEADERS/DATA. Khi stream kết thúc hợp lệ, HTTP/3 biết message đã hết mà không phải đợi đóng toàn bộ QUIC connection. Nếu CL có mặt, HTTP/3 vẫn có quy tắc nhất quán về độ dài content. **Kết thúc stream không hợp lệ hoặc bị reset** không được xem là response hoàn tất.
+HTTP/3 uses QUIC streams and has HEADERS/DATA frames. When a stream terminates validly, HTTP/3 knows the message has ended without waiting for the entire QUIC connection to close. If CL is present, HTTP/3 still enforces content-length consistency rules. **An invalid or reset stream termination** must not be treated as a complete response.
 
-### Cảnh báo khi gateway chuyển đổi phiên bản
+### Warning when gateways convert versions
 
-Một API gateway có thể nhận HTTP/2 ở phía client rồi gửi HTTP/1.1 sang upstream. Nó phải **tạo lại framing hợp lệ** và bảo đảm content length nhất quán, thay vì sao chép một cách mù quáng header mâu thuẫn. Không được coi những quy tắc truyền tải khác phiên bản là tương đương ở mức byte.
+An API gateway may accept HTTP/2 on the client side and send HTTP/1.1 upstream. It must **reconstruct valid framing** and ensure consistent content length, rather than blindly copying conflicting headers. Transport rules across different versions must not be treated as byte-level equivalents.
 
-## 16. Content-Length với response tải một phần: `206 Partial Content`
+## 16. Content-Length with partial download responses: `206 Partial Content`
 
-Khi dùng range request, kích thước **phần content trả về** có thể nhỏ hơn tài nguyên đầy đủ. Ví dụ client xin một dải 100 byte từ file dài 1.000 byte:
+When using range requests, the size of the **returned content portion** can be smaller than the full resource. For example, a client requests a 100-byte range from a 1,000-byte file:
 
 ```http
 GET /v1/files/F-1 HTTP/1.1
@@ -621,96 +621,96 @@ Content-Type: application/octet-stream
 Content-Range: bytes 100-199/1000
 Content-Length: 100
 
-[100 byte dữ liệu của dải, không phải dòng chú thích này]
+[100 bytes of range data, not this comment line]
 ```
 
-Ví dụ minh họa body bằng lời mô tả trong ngoặc, **không phải một response byte-for-byte hợp lệ**. Khi server thực sự gửi 100 byte dữ liệu range, `Content-Length: 100` mô tả **100 byte content trả lần này**, còn `Content-Range` cho biết dải và độ dài representation hoàn chỉnh trong ngữ cảnh này.
+This example illustrates the body with a bracketed description, **not a valid byte-for-byte response**. When the server actually sends 100 bytes of range data, `Content-Length: 100` describes the **100 content bytes returned this time**, while `Content-Range` indicates the range and total representation length in this context.
 
-Đừng nhầm:
+Do not confuse them:
 
-- **Content-Length:** bao nhiêu byte thuộc **body response hiện tại**.
-- **Content-Range:** phần nào của representation gốc đang được trả và tổng kích thước (nếu biết).
-- **File size trên ổ đĩa:** kích thước tài nguyên lưu trữ, có thể khác content sau xử lý/encoding.
+- **Content-Length:** how many bytes belong to the **current response body**.
+- **Content-Range:** which part of the original representation is being returned and the total size (if known).
+- **File size on disk:** size of the stored resource, which may differ from content after processing/encoding.
 
-Nếu server trả nhiều range dưới dạng `multipart/byteranges`, body còn gồm boundary và header từng part. Khi có CL, nó phải tính **toàn bộ multipart body thực gửi**, không chỉ cộng kích thước payload của từng dải.
+If the server returns multiple ranges as `multipart/byteranges`, the body also includes boundaries and per-part headers. When CL is present, it must count the **entire actual multipart body sent**, not just sum the payload sizes of individual ranges.
 
-## 17. Multipart/form-data: boundary bên trong body không thay HTTP framing
+## 17. Multipart/form-data: internal boundaries do not replace HTTP framing
 
-Khi upload file từ form, `Content-Type: multipart/form-data; boundary=...` mô tả **cách phân tách các phần dữ liệu bên trong content**. HTTP message vẫn cần được xác định độ dài theo framing của phiên bản giao thức.
+When uploading files from a form, `Content-Type: multipart/form-data; boundary=...` describes **how data parts are separated inside the content**. The HTTP message still needs its length determined according to the protocol version's framing.
 
 ```text
 HTTP/1.1 message
 ├── request line + headers
 │   ├── Content-Type: multipart/form-data; boundary=BOUNDARY123
-│   └── Content-Length: N  (nếu biết trước)
-└── N byte body
+│   └── Content-Length: N  (if known upfront)
+└── N body bytes
     ├── --BOUNDARY123
-    ├── headers của part 1 + dữ liệu part 1
+    ├── part 1 headers + part 1 data
     ├── --BOUNDARY123
-    ├── headers của part 2 + dữ liệu part 2
+    ├── part 2 headers + part 2 data
     └── --BOUNDARY123--
 ```
 
-**Boundary của multipart khác message framing**. Nếu bạn chỉ cộng kích thước file upload, bạn sẽ bỏ sót byte của các delimiter, header từng part và CRLF. HTTP client/form-data library nên làm công việc này. Có thể dùng stream và không cần biết toàn bộ CL trước khi gửi, tùy phiên bản và client.
+**Multipart boundaries differ from message framing.** If you only sum the sizes of uploaded files, you will miss the bytes of delimiters, per-part headers, and CRLFs. The HTTP client/form-data library should do this work. Streaming may be used without needing the total CL upfront, depending on the version and client.
 
-## 18. Body lớn: giới hạn tài nguyên trước khi parse hoặc nén
+## 18. Large bodies: resource limits before parsing or compression
 
-Biết byte length không chỉ để framing. Server thường đặt giới hạn **request body size** nhằm tránh dùng hết bộ nhớ, CPU hoặc dung lượng lưu trữ.
+Knowing byte length is not just for framing. Servers often set **request body size** limits to avoid exhausting memory, CPU, or storage.
 
-| Trường hợp | Xử lý hợp lý |
+| Case | Reasonable handling |
 |---|---|
-| CL lớn hơn giới hạn được cấu hình | Có thể từ chối sớm và trả `413 Content Too Large` nếu có thể; xử lý kết nối an toàn |
-| Không có CL nhưng body được stream | Đếm byte thực nhận và dừng khi vượt giới hạn |
-| CL nhỏ nhưng body giải nén cực lớn | Đặt giới hạn **sau decompression** nữa, tránh decompression bomb |
-| Body đa phần rác nhưng tổng byte hợp lệ | Validate media type và schema; CL không xác nhận nội dung có ý nghĩa |
-| Body thiếu byte do EOF hoặc timeout | Đánh dấu chưa hoàn chỉnh, không parse/cam kết tác động giả |
-| CL sai kiểu hoặc mâu thuẫn | Xử lý lỗi framing theo HTTP stack, không “sửa đại” |
+| CL exceeds configured limit | Can reject early and return `413 Content Too Large` if possible; handle connection safely |
+| No CL, but body is streamed | Count actual received bytes and stop when limit is exceeded |
+| Small CL, yet decompressed body is huge | Enforce a limit **after decompression** as well, preventing decompression bombs |
+| Body is mostly garbage, yet total bytes are valid | Validate media type and schema; CL does not validate meaningful content |
+| Body missing bytes due to EOF or timeout | Mark incomplete; do not parse or commit false side effects |
+| CL has wrong type or conflicts | Handle framing error via HTTP stack, do not "guess-fix" |
 
-**Có CL hợp lệ không nghĩa nội dung an toàn.** Ví dụ body 22 byte có thể vẫn là JSON không đúng schema, hoặc một payload bất hợp lệ về nghiệp vụ. Framing đúng là **điều kiện cần**, không phải xác thực dữ liệu.
+**Having a valid CL does not mean the content is safe.** For example, a 22-byte body can still be schema-invalid JSON or a business-invalid payload. Proper framing is a **necessary condition**, not data validation.
 
-### Đọc body streaming không có nghĩa đọc không giới hạn
+### Reading a streaming body does not mean reading without limits
 
-Nếu dùng stream để tránh giữ file lớn trong RAM, vẫn phải kiểm soát:
+If streaming is used to avoid holding large files in RAM, you must still control:
 
-1. Tổng byte trước/sau decoding.
-2. Timeout nhận dữ liệu và tốc độ client quá chậm.
-3. Kích thước từng buffer và số stream đồng thời.
-4. Việc đóng/hủy stream khi gặp lỗi.
-5. Giới hạn lưu trữ và quyền truy cập.
+1. Total bytes before and after decoding.
+2. Data reception timeouts and overly slow client rates.
+3. Per-buffer sizes and concurrent stream counts.
+4. Closing/canceling the stream on error.
+5. Storage limits and access permissions.
 
-## 19. Sai Content-Length gây những loại lỗi nào?
+## 19. What types of errors does an incorrect Content-Length cause?
 
-### Trường hợp A: khai báo thiếu so với dữ liệu gửi
+### Case A: declaring fewer bytes than actually sent
 
-Sender gửi **30 byte** nhưng khai báo `Content-Length: 22` trong một HTTP/1.1 message. Parser hợp lệ chỉ coi **22 byte đầu** là content của message. Tám byte còn lại không thuộc body ấy; chúng có thể bị hiểu là bắt đầu message kế hoặc gây lỗi parsing.
+The sender transmits **30 bytes** yet declares `Content-Length: 22` in an HTTP/1.1 message. A compliant parser treats only the **first 22 bytes** as the message content. The remaining eight bytes do not belong to that body; they may be interpreted as the start of the next message or cause parsing errors.
 
-**Không nên tự động thêm tám byte đó vào body** vì “có vẻ JSON chưa đủ”: làm vậy phá ranh giới giao thức.
+**Never automatically append those eight bytes to the body** just because "the JSON looks unfinished": doing so violates protocol boundaries.
 
-### Trường hợp B: khai báo nhiều hơn dữ liệu gửi
+### Case B: declaring more bytes than actually sent
 
-Sender khai báo 30 byte nhưng chỉ gửi 22 byte rồi kết nối đóng. Bên nhận biết message **chưa đủ**. Nếu connection không đóng nhưng client dừng gửi, bên nhận có thể chờ tới khi timeout.
+The sender declares 30 bytes, sends only 22 bytes, and closes the connection. The receiver knows the message is **incomplete**. If the connection stays open while the client stops sending, the receiver may wait until timeout.
 
-### Trường hợp C: các tầng trung gian hiểu khác nhau
+### Case C: intermediate layers interpret differently
 
-Nếu proxy, gateway và origin parser diễn giải một request không hợp lệ theo các quy tắc khác nhau, ranh giới của message có thể lệch, gây nguy cơ **HTTP request smuggling**. Các đầu vào nguy hiểm điển hình gồm:
+If proxies, gateways, and origin parsers interpret an invalid request using different rules, message boundaries can drift, introducing **HTTP request smuggling** risk. Typical dangerous inputs include:
 
-- Có đồng thời `Content-Length` và `Transfer-Encoding`.
-- Nhiều CL với giá trị không khớp.
-- Header framing bị biến đổi, whitespace hoặc cú pháp được parser chấp nhận khác nhau.
-- Chuyển đổi HTTP/2 hoặc HTTP/3 sang HTTP/1.1 không nhất quán về độ dài.
+- Both `Content-Length` and `Transfer-Encoding` present.
+- Multiple CLs with mismatching values.
+- Altered framing headers, whitespace, or syntax accepted differently across parsers.
+- Inconsistent HTTP/2 or HTTP/3 to HTTP/1.1 length translation.
 
 ```mermaid
 flowchart LR
-    A["Client gửi request framing không rõ ràng"] --> B["Front proxy hiểu điểm kết thúc X"]
-    B --> C["Origin hiểu điểm kết thúc Y khác X"]
-    C --> D["Ranh giới request bị lệch → nguy cơ bảo mật"]
+    A["Client sends ambiguous framing request"] --> B["Front proxy interprets endpoint X"]
+    B --> C["Origin interprets endpoint Y different from X"]
+    C --> D["Request boundaries misaligned → security risk"]
 ```
 
-Hướng phòng vệ: **từ chối framing mơ hồ**, dùng parser/gateway chuẩn đã cập nhật, không tự định nghĩa cách đo body khác nhau giữa các hop, áp dụng giới hạn và timeout, kiểm thử đường chuyển HTTP version, và không cho phép giá trị CL mâu thuẫn vượt qua proxy.
+Defensive approach: **reject ambiguous framing**, use up-to-date standard parsers/gateways, avoid custom differing body measurement across hops, enforce limits and timeouts, test HTTP version-translation paths, and never let conflicting CL values pass through a proxy.
 
-## 20. Content-Length và xử lý lỗi khi response đã bắt đầu
+## 20. Content-Length and error handling once a response has started
 
-Một server có thể gửi headers trước khi hoàn tất toàn bộ content. Client đã thấy `200 OK` nhưng body đang được truyền thì kết nối ngắt. **Không thể kết luận representation đã tải đầy đủ chỉ vì có status 200.**
+A server can send headers before completing all content. The client already sees `200 OK`, yet the connection drops while the body is transmitting. **You cannot conclude the representation downloaded completely just because status is 200.**
 
 ```mermaid
 sequenceDiagram
@@ -719,33 +719,33 @@ sequenceDiagram
     participant S as Server
     C->>S: GET /v1/reports/R-1/download
     S-->>C: 200 OK + Content-Length: 1000
-    S-->>C: 600 byte đầu
-    S--xC: Kết nối bị ngắt
-    Note over C: Body thiếu 400 byte: response chưa hoàn chỉnh
+    S-->>C: First 600 bytes
+    S--xC: Connection dropped
+    Note over C: Body missing 400 bytes: incomplete response
 ```
 
-Các cách xử lý:
+Handling approaches:
 
-- HTTP client báo lỗi incomplete/truncated body hoặc lỗi đọc stream.
-- Không cache dữ liệu thiếu như một representation thành công.
-- Với file, xem xét resume bằng Range/validator nếu API và client hỗ trợ; kiểm tra độ chính xác/nhất quán.
-- Với `GET`, retry có thể phù hợp theo giới hạn và chính sách.
-- Với `POST` tạo đơn, **response body bị mất không chứng minh thao tác chưa được server xử lý**. Phải tra cứu kết quả hoặc dùng idempotency theo hợp đồng trước khi gửi lại.
+- HTTP client reports an incomplete/truncated body or stream read error.
+- Do not cache incomplete data as a successful representation.
+- For files, consider resuming with Range/validators if supported by API and client; verify accuracy/consistency.
+- For `GET`, retrying may be appropriate within limits and policy.
+- For an order-creating `POST`, **a lost response body does not prove the server did not process the operation**. Look up the result or use contract-defined idempotency before resending.
 
-**Client timeout không phải HTTP `504 Gateway Timeout`**: `504` là response do gateway gửi, còn timeout phía client có thể xảy ra mà không có HTTP response. Dù có hay không có response, kết quả nghiệp vụ của thao tác ghi vẫn có thể chưa rõ.
+**Client timeout is not HTTP `504 Gateway Timeout`**: `504` is a response sent by a gateway, whereas a client-side timeout can occur without any HTTP response. With or without a response, the business outcome of a write operation may still be unknown.
 
-## 21. Content-Length và cache, redirect, content negotiation
+## 21. Content-Length and caching, redirects, and content negotiation
 
-| Cơ chế | Vì sao CL có thể khác? | Cần phân biệt |
+| Mechanism | Why can CL differ? | What to distinguish |
 |---|---|---|
-| **Content negotiation** | `Accept` chọn JSON/HTML; `Accept-Language` chọn ngôn ngữ; representation khác byte | Cùng URI không có nghĩa body length cố định |
-| **Content-Encoding** | `gzip`/`br` làm đổi byte content | Đếm bytes sau content coding, không đếm JSON gốc |
-| **Cache validation** | `304 Not Modified` không mang content mới | Có thể có metadata về representation, nhưng không phải N byte theo sau |
-| **Redirect** | Một response `307` có thể body rỗng; sau đó client gọi URI mới | CL của từng response riêng, không cộng các lượt |
-| **HEAD** | Trả metadata nhưng không có response content | CL (nếu có) có ngữ nghĩa của GET tương ứng |
-| **Range request** | `206` trả chỉ một phần của representation | CL là phần hiện tại; Content-Range nói vị trí trong toàn bộ |
+| **Content negotiation** | `Accept` picks JSON/HTML; `Accept-Language` picks language; representations differ in bytes | Same URI does not mean a fixed body length |
+| **Content-Encoding** | `gzip`/`br` changes content bytes | Count bytes after content coding, not raw JSON |
+| **Cache validation** | `304 Not Modified` carries no new content | May include representation metadata, but not N bytes following |
+| **Redirect** | A `307` response may have an empty body; then client calls a new URI | CL belongs to each individual response, do not sum turns |
+| **HEAD** | Returns metadata without response content | CL (if present) carries the corresponding GET's semantics |
+| **Range request** | `206` returns only part of the representation | CL is the current part; Content-Range states position within the whole |
 
-Ví dụ khi client yêu cầu:
+Example when a client requests:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -755,22 +755,22 @@ Accept-Encoding: gzip
 
 ```
 
-Server có thể chọn JSON nén, trả `Content-Encoding: gzip` và CL phù hợp với bytes gzip nếu biết độ dài. Một client không chấp nhận gzip có thể nhận response không nén với **Content-Length khác**. Nếu có cache, `Vary: Accept-Encoding` giúp phân biệt các biến thể khi server lựa chọn representation dựa trên header đó.
+The server may choose compressed JSON, returning `Content-Encoding: gzip` and a CL matching the gzip bytes if the length is known. A client that does not accept gzip may receive an uncompressed response with a **different Content-Length**. With caching, `Vary: Accept-Encoding` helps distinguish variants when the server selects representations based on that header.
 
-## 22. Thực hành bằng curl: quan sát Content-Length, đừng đoán từ output
+## 22. Practice with curl: observe Content-Length, do not guess from output
 
-Các lệnh dưới đây dùng miền giả định `api.shop.example`, chỉ để minh họa. Khi thực hành, hãy thay bằng test API được cấp quyền.
+The commands below use the fictitious domain `api.shop.example` for illustration only. When practicing, replace it with an authorized test API.
 
-### 22.1. Xem headers của response
+### 22.1. Viewing response headers
 
 ```bash
 curl --http1.1 -i 'https://api.shop.example/v1/products/P-42' \
   -H 'Accept: application/json'
 ```
 
-Tìm `Content-Length`, `Content-Type`, `Content-Encoding`, `Transfer-Encoding` và status. **Không mặc định response nào cũng phải có CL**.
+Look for `Content-Length`, `Content-Type`, `Content-Encoding`, `Transfer-Encoding`, and status. **Do not assume every response must have CL**.
 
-### 22.2. Gửi JSON tiếng Việt
+### 22.2. Sending Vietnamese JSON
 
 ```bash
 curl --http1.1 -i 'https://api.shop.example/v1/products' \
@@ -779,34 +779,34 @@ curl --http1.1 -i 'https://api.shop.example/v1/products' \
   --data-binary '{"name":"Sổ tay A5"}'
 ```
 
-Trong môi trường shell/terminal xử lý đối số UTF-8 đúng, body compact trên là **22 byte UTF-8**. Nếu dùng môi trường khác encoding hoặc thay đổi quoting/escaping, bytes thực gửi có thể khác. `curl` sẽ thiết lập framing phù hợp; không tự thêm header `Content-Length: 22` nếu chưa kiểm tra bytes.
+In a shell/terminal environment handling UTF-8 arguments properly, the compact body above is **22 UTF-8 bytes**. In an environment with a different encoding or altered quoting/escaping, the actual sent bytes may differ. `curl` will set appropriate framing; do not manually add `Content-Length: 22` without checking the bytes.
 
-`--data-binary` được dùng vì mục tiêu giữ nguyên data bytes của body; `--data` có hành vi khác khi đọc từ file. Với nội dung lớn, nên dùng file UTF-8 có nội dung xác định rồi để công cụ upload theo contract.
+`--data-binary` is used to preserve exact body data bytes; `--data` behaves differently when reading from files. For large content, use a UTF-8 file with deterministic content and let the tool upload per contract.
 
-### 22.3. Quan sát hoạt động của client
+### 22.3. Observing client behavior
 
 ```bash
 curl --http1.1 -v 'https://api.shop.example/v1/products/P-42'
 ```
 
-`-v` hỗ trợ quan sát request/response headers, kết nối/TLS và phiên bản HTTP. Nó không đảm bảo phơi bày mọi byte framing thô như packet capture, vì thư viện HTTP có thể đã giải mã transfer coding khi hiển thị body. Không chia sẻ token/cookie từ log verbose.
+`-v` helps inspect request/response headers, connection/TLS, and HTTP version. It does not guarantee exposing every raw framing byte like a packet capture, since the HTTP library may have decoded transfer coding when displaying the body. Do not share tokens/cookies from verbose logs.
 
-### 22.4. So sánh HEAD và GET
+### 22.4. Comparing HEAD and GET
 
 ```bash
 curl -I 'https://api.shop.example/v1/products/P-42'
 curl -i 'https://api.shop.example/v1/products/P-42'
 ```
 
-`-I` yêu cầu HEAD. Server có thể trả CL cho metadata của GET tương ứng nhưng **không gửi response body cho HEAD**. Phân biệt điều đó với GET bình thường.
+`-I` requests HEAD. The server may return CL for the corresponding GET's metadata yet **send no response body for HEAD**. Distinguish that from an ordinary GET.
 
-### 22.5. Quan sát hai encoding
+### 22.5. Observing two encodings
 
-Một API hỗ trợ gzip có thể trả length khác giữa các biến thể. Hãy kiểm tra `Content-Encoding`, `Vary` và nội dung thực nhận trước khi so sánh. Đừng chỉ dùng số ký tự của body đã được công cụ **giải nén** rồi đối chiếu trực tiếp với CL của response nén.
+An API supporting gzip may return different lengths across variants. Check `Content-Encoding`, `Vary`, and actual received content before comparing. Do not take the character count of a body **decompressed** by the tool and compare it directly against the CL of a compressed response.
 
-## 23. Thực hành tự tính bytes mà không cần gửi request
+## 23. Practice computing bytes yourself without sending a request
 
-Trước khi chạm vào môi trường thật, hãy tính từ chính payload đã serialize.
+Before touching a live environment, calculate from the exact serialized payload.
 
 ### Java
 
@@ -835,14 +835,14 @@ public class CompareByteLengths {
         String json = "{\"name\":\"Sổ tay A5\"}";
         byte[] content = json.getBytes(StandardCharsets.UTF_8);
         System.out.println("Bytes for HTTP content: " + content.length);
-        // Không dùng json.length() làm Content-Length.
+        // Do not use json.length() as Content-Length.
     }
 }
 ```
 
-Ví dụ cố ý chỉ tính số byte thực tế, không tự viết header HTTP. Điều cần rút ra là **cùng một chuỗi Unicode**, các cách đếm có thể cho kết quả khác nhau, còn HTTP phải sử dụng byte length theo encoding của content đã chọn.
+The example intentionally only computes the actual byte count without writing HTTP headers manually. The takeaway is that **for the exact same Unicode string**, different counting methods give different results, whereas HTTP must use the byte length under the chosen content encoding.
 
-### JavaScript browser
+### Browser JavaScript
 
 ```javascript
 const samples = ["A", "á", "😊", "Xin chào", '{"name":"Sổ tay A5"}'];
@@ -856,135 +856,135 @@ for (const sample of samples) {
 }
 ```
 
-Tự đoán kết quả trước, sau đó đối chiếu với bảng ở mục 3. Đây là cách tách biệt **bài toán mã hóa bytes** khỏi các vấn đề mạng như DNS, TLS, gateway hoặc CORS.
+Predict the output first, then compare with the table in section 3. This isolates **byte encoding problems** from network concerns like DNS, TLS, gateways, or CORS.
 
-## 24. Sai lầm thường gặp và cách sửa
+## 24. Common mistakes and fixes
 
-| Nhận định sai | Vì sao sai | Cách làm đúng |
+| Mistaken belief | Why it is wrong | Right approach |
 |---|---|---|
-| “`Content-Length` là số ký tự của JSON.” | Unicode và serialization làm byte length khác char count | Encode bytes cuối rồi đếm |
-| “Java `String.length()` là kích thước HTTP body.” | Đếm UTF-16 code units | `getBytes(UTF_8).length` khi body UTF-8 |
-| “JavaScript `string.length` đủ để tính CL.” | Emoji và ký tự có dấu có byte dài hơn | `TextEncoder().encode(...).byteLength` |
-| “Số Unicode code point bằng số byte.” | UTF-8 dùng 1–4 byte/code point | Đếm byte thực |
-| “Hai chuỗi nhìn giống nhau luôn có byte giống nhau.” | Unicode normalization có thể khác | Xác định normalization và bytes cuối |
-| “JSON có `\u...` luôn cùng size với JSON chữ thật.” | Escaping đổi representation byte | Đo JSON text đã serialize |
-| “CL bằng kích thước object trước JSON.stringify.” | Object không phải byte stream | Serialize trước rồi encode |
-| “Content-Encoding gzip không ảnh hưởng CL.” | Body nén có số byte khác | Đếm bytes sau nén |
-| “Chunked phải kèm CL.” | TE:chunked tự định ranh giới trong HTTP/1.1 | Không gửi CL cùng TE |
-| “HTTP/2 yêu cầu CL để biết stream end.” | END_STREAM/stream framing xác định end | CL nếu có chỉ là metadata được kiểm tra |
-| “HEAD có CL thì vẫn cần đọc body.” | HEAD không có response body | Không đọc body |
-| “204/304 chắc có JSON vì có Content-Type.” | Status không mang content | Dựa vào method/status |
-| “Nhận HTTP 200 là đã nhận đủ body.” | Đọc body có thể bị ngắt | Kiểm tra hoàn tất framing |
-| “Server có CL thì không cần giới hạn body.” | CL có thể sai/không có; body giải nén rất lớn | Giới hạn cả byte nhận và byte sau decoding |
-| “Sai CL chỉ gây lỗi JSON.” | Byte dư có thể làm lệch ranh giới request | Parser chuẩn, loại bỏ framing mơ hồ |
+| "`Content-Length` is the character count of JSON." | Unicode and serialization make byte length differ from char count | Encode final bytes then count |
+| "Java `String.length()` is the HTTP body size." | Counts UTF-16 code units | `getBytes(UTF_8).length` when body is UTF-8 |
+| "JavaScript `string.length` is enough to compute CL." | Emojis and accented characters take more bytes | `TextEncoder().encode(...).byteLength` |
+| "Unicode code point count equals byte count." | UTF-8 uses 1–4 bytes/code point | Count actual bytes |
+| "Two strings that look identical always have identical bytes." | Unicode normalization can differ | Determine normalization and final bytes |
+| "JSON with `\u...` always has the same size as literal characters." | Escaping changes byte representation | Measure serialized JSON text |
+| "CL equals object size before JSON.stringify." | An object is not a byte stream | Serialize first, then encode |
+| "`Content-Encoding: gzip` does not affect CL." | Compressed body has a different byte count | Count post-compression bytes |
+| "Chunked must include CL." | TE:chunked delimits itself in HTTP/1.1 | Do not send CL alongside TE |
+| "HTTP/2 requires CL to know stream end." | END_STREAM/stream framing determines end | CL if present is only checked metadata |
+| "If HEAD has CL, you still must read a body." | HEAD has no response body | Do not read a body |
+| "204/304 must have JSON because Content-Type is present." | These statuses carry no content | Rely on method/status |
+| "Receiving HTTP 200 means the entire body arrived." | Reading the body can be interrupted | Verify framing completion |
+| "With CL, the server needs no body limits." | CL can be wrong/absent; decompressed body can be huge | Limit both received bytes and post-decoding bytes |
+| "Wrong CL only causes JSON errors." | Extra bytes can misalign request boundaries | Standard parser; reject ambiguous framing |
 
-## 25. Bài tập tự kiểm tra và đáp án
+## 25. Self-check exercises and answers
 
-### Bài 1 — chữ có dấu
+### Exercise 1 — accented characters
 
-Body chỉ là `á` ở dạng U+00E1, mã hóa UTF-8. CL bằng 1 hay 2?
+The body is only `á` in U+00E1 form, UTF-8 encoded. Is CL 1 or 2?
 
-**Đáp án:** **2** byte: `C3 A1`. Không phải số Unicode code point hay UTF-16 code unit.
+**Answer:** **2** bytes: `C3 A1`. Neither the Unicode code point count nor the UTF-16 code unit count.
 
-### Bài 2 — emoji
+### Exercise 2 — emoji
 
-Body chỉ có `😊`, không nén, gửi UTF-8. Java `String.length()` bằng bao nhiêu và CL đúng là bao nhiêu?
+The body contains only `😊`, uncompressed, sent as UTF-8. What is Java `String.length()` and what is the correct CL?
 
-**Đáp án:** `String.length() == 2` UTF-16 code units, còn UTF-8 byte length là **4**.
+**Answer:** `String.length() == 2` UTF-16 code units, while the UTF-8 byte length is **4**.
 
-### Bài 3 — JSON tiếng Việt
+### Exercise 3 — Vietnamese JSON
 
-Body compact chính xác là `{"name":"Sổ tay A5"}`, UTF-8, không thêm byte cuối. CL?
+The exact compact body is `{"name":"Sổ tay A5"}`, UTF-8, with no trailing bytes. CL?
 
-**Đáp án:** **22** byte. `String.length()` là 20 code units, nhưng `ổ` chiếm 3 byte.
+**Answer:** **22** bytes. `String.length()` is 20 code units, but `ổ` occupies 3 bytes.
 
-### Bài 4 — thêm newline
+### Exercise 4 — adding a newline
 
-Nếu thêm **một byte LF** sau body ở bài 3, CL thay đổi thế nào?
+If **one LF byte** is added after the body in Exercise 3, how does CL change?
 
-**Đáp án:** Thành **23** byte. Nếu thêm CRLF thì thành 24.
+**Answer:** Becomes **23** bytes. Adding CRLF makes it 24.
 
-### Bài 5 — Unicode escaping
+### Exercise 5 — Unicode escaping
 
-So sánh byte length UTF-8 của `{"name":"Sổ tay A5"}` và `{"name":"S\u1ed5 tay A5"}`.
+Compare the UTF-8 byte lengths of `{"name":"Sổ tay A5"}` and `{"name":"S\u1ed5 tay A5"}`.
 
-**Đáp án:** **22** và **25** byte. Hai JSON text khác bytes dù parse thành cùng giá trị trường.
+**Answer:** **22** and **25** bytes. Two JSON texts have different bytes even though they parse to the same field value.
 
-### Bài 6 — normalization
+### Exercise 6 — normalization
 
-`á` dựng sẵn và `a` + U+0301 có byte length bằng nhau không?
+Do precomposed `á` and `a` + U+0301 have the same byte length?
 
-**Đáp án:** Không. Dạng dựng sẵn có **2 byte**; dạng tổ hợp **3 byte** ở UTF-8.
+**Answer:** No. The precomposed form is **2 bytes**; the decomposed form is **3 bytes** in UTF-8.
 
-### Bài 7 — response gzip
+### Exercise 7 — gzip response
 
-JSON gốc có 500 byte, sau gzip còn 180 byte. HTTP/1.1 response dùng `Content-Encoding: gzip` và CL áp dụng; CL nên tính theo kích thước nào?
+Original JSON is 500 bytes; after gzip it is 180 bytes. The HTTP/1.1 response uses `Content-Encoding: gzip` and applicable CL; which size should CL use?
 
-**Đáp án:** **180 byte** content gzip thực gửi, không lấy 500 byte JSON chưa nén.
+**Answer:** **180 bytes** of actual transmitted gzip content, not the 500 bytes of uncompressed JSON.
 
-### Bài 8 — response HEAD
+### Exercise 8 — HEAD response
 
-Response HEAD có `Content-Length: 120`. Client có đọc 120 byte body ngay sau headers không?
+A HEAD response has `Content-Length: 120`. Does the client read 120 body bytes immediately after headers?
 
-**Đáp án:** **Không.** HEAD không có response body. CL (nếu được gửi đúng) mô tả độ dài response GET tương ứng.
+**Answer:** **No.** HEAD has no response body. CL (when sent properly) describes the length of the corresponding GET response.
 
-### Bài 9 — response 304
+### Exercise 9 — 304 response
 
-`304 Not Modified` chứa ETag và có thể có CL theo điều kiện cho phép. Có content mới để parse không?
+`304 Not Modified` contains an ETag and may include CL under permitted conditions. Is there new content to parse?
 
-**Đáp án:** Không. Cache dùng representation đã lưu; response `304` không có body.
+**Answer:** No. The cache reuses the stored representation; a `304` response has no body.
 
-### Bài 10 — khai báo thiếu
+### Exercise 10 — under-declared length
 
-Sender gửi 40 byte nhưng `Content-Length: 30`. Mười byte cuối có tự được cộng vào body đang đọc không?
+The sender transmits 40 bytes yet declares `Content-Length: 30`. Are the last ten bytes automatically added to the body being read?
 
-**Đáp án:** **Không.** Với framing CL đang áp dụng, body là 30 byte. Byte dư có thể làm hỏng request tiếp theo hoặc gây sai lệch parsing.
+**Answer:** **No.** Under active CL framing, the body is 30 bytes. Extra bytes can corrupt the next request or cause parsing discrepancies.
 
-### Bài 11 — khai báo dư
+### Exercise 11 — over-declared length
 
-CL = 50, server mới nhận 20 byte rồi connection đóng. Body có hoàn chỉnh không?
+CL = 50, the server receives only 20 bytes and the connection closes. Is the body complete?
 
-**Đáp án:** Không. Thiếu **30 byte**. Đây là lỗi truyền tải/framing, không thể coi JSON đã gửi xong.
+**Answer:** No. Missing **30 bytes**. This is a transport/framing error; the JSON cannot be treated as fully delivered.
 
-### Bài 12 — HTTP/2
+### Exercise 12 — HTTP/2
 
-HTTP/2 có `Content-Length: 22` và kết thúc stream hợp lệ nhưng chỉ có 20 byte content. Có được chấp nhận không?
+HTTP/2 has `Content-Length: 22` and a valid stream end, yet only 20 content bytes. Should it be accepted?
 
-**Đáp án:** Không. Content length không khớp là trường hợp message malformed theo quy tắc HTTP/2.
+**Answer:** No. Content length mismatch is a malformed message case under HTTP/2 rules.
 
-### Bài 13 — range
+### Exercise 13 — range
 
-File dài 1.000 byte, response `206 Partial Content` trả dải 100–199 với body đúng 100 byte. CL là 1.000 hay 100?
+A file is 1,000 bytes long; a `206 Partial Content` response returns range 100–199 with an exact 100-byte body. Is CL 1,000 or 100?
 
-**Đáp án:** **100**. `Content-Range` thể hiện vị trí và tổng kích thước, còn CL mô tả body được gửi lần này.
+**Answer:** **100**. `Content-Range` shows the position and total size, while CL describes the body sent this time.
 
-### Bài 14 — chunked
+### Exercise 14 — chunked
 
-Response dùng `Transfer-Encoding: chunked`. Có nên gửi thêm `Content-Length` do đã biết tổng JSON text?
+A response uses `Transfer-Encoding: chunked`. Should `Content-Length` also be sent since total JSON text length is known?
 
-**Đáp án:** Không. Sender HTTP/1.1 không được tạo message với cả hai trường framing.
+**Answer:** No. An HTTP/1.1 sender must not construct a message with both framing fields.
 
-### Bài 15 — sai lầm bảo mật
+### Exercise 15 — security mistake
 
-Proxy và origin xử lý hai giá trị Content-Length mâu thuẫn theo cách khác nhau. Điều gì có thể xảy ra?
+A proxy and origin handle two conflicting Content-Length values differently. What can happen?
 
-**Đáp án:** Ranh giới request có thể bị lệch, mở ra rủi ro request smuggling. Cần từ chối framing mơ hồ và dùng HTTP stack/gateway đúng chuẩn.
+**Answer:** Request boundaries can become misaligned, opening a request smuggling risk. Reject ambiguous framing and use a standard HTTP stack/gateway.
 
-## 26. Checklist khi tính hoặc chẩn đoán Content-Length
+## 26. Checklist when calculating or diagnosing Content-Length
 
-1. **Nội dung chính xác:** request/response body là chuỗi hoặc byte array nào sau serialization?
-2. **Charset:** byte được tạo bằng UTF-8 hay encoding hợp lệ khác? Đã tính byte hay chỉ đếm ký tự?
-3. **Unicode:** có emoji, ký tự tổ hợp, normalization hoặc JSON escaping làm thay đổi byte không?
-4. **Newline:** có thêm LF, CRLF, BOM hay whitespace không dự kiến vào body không?
-5. **Nén:** content coding có thay đổi bytes không? CL có phản ánh bytes đã encode?
-6. **Framing phiên bản:** đang dùng HTTP/1.1, HTTP/2 hay HTTP/3; cách xác định message end là gì?
-7. **TE/CL:** HTTP/1.1 có sử dụng chunked không? Có tạo field mâu thuẫn hoặc duplicate không?
-8. **Response đặc biệt:** có phải HEAD, 1xx, 204, 304 hoặc CONNECT 2xx không?
-9. **Range/multipart:** CL đang đếm body của response hiện tại, bao gồm boundary/part headers khi có, hay bị nhầm với file size gốc?
-10. **Giới hạn:** hệ thống có kiểm tra tổng bytes nhận và bytes sau giải nén không?
-11. **Lỗi truyền tải:** thiếu byte do EOF/timeout đã được báo lỗi, không ghi nhận là content hoàn tất?
-12. **An toàn thao tác ghi:** nếu response POST bị cắt cụt, có cơ chế tra cứu trạng thái hoặc idempotency trước retry không?
-13. **Thư viện HTTP:** đã để client/server framework quản lý restricted framing headers thay vì tự ghép CL?
-14. **Quan sát:** có đọc headers thật, xác minh bytes và phân biệt content đã decode với bytes trên đường truyền không?
+1. **Exact content:** What string or byte array is the request/response body after serialization?
+2. **Charset:** Are bytes created using UTF-8 or another valid encoding? Did you count bytes or just characters?
+3. **Unicode:** Are there emojis, combining characters, normalization, or JSON escaping changing byte counts?
+4. **Newlines:** Are unexpected LF, CRLF, BOM, or whitespace added to the body?
+5. **Compression:** Does content coding alter bytes? Does CL reflect the encoded bytes?
+6. **Version framing:** Using HTTP/1.1, HTTP/2, or HTTP/3; how is message end determined?
+7. **TE/CL:** Does HTTP/1.1 use chunked? Are conflicting or duplicate fields generated?
+8. **Special responses:** Is it HEAD, 1xx, 204, 304, or CONNECT 2xx?
+9. **Range/multipart:** Is CL counting the current response body, including boundaries/part headers when present, rather than being confused with original file size?
+10. **Limits:** Does the system enforce limits on total bytes received and post-decompression bytes?
+11. **Transport errors:** Are missing bytes from EOF/timeout reported as errors rather than recorded as complete content?
+12. **Write safety:** If a POST response is truncated, is there status lookup or idempotency before retrying?
+13. **HTTP library:** Did you let the client/server framework manage restricted framing headers instead of setting CL manually?
+14. **Observation:** Did you inspect actual headers, verify bytes, and distinguish decoded content from wire bytes?
 
-**Điểm cần ghi nhớ:** `Content-Length` mô tả **số octet của content theo ngữ nghĩa HTTP**, không phải độ dài của chuỗi ký tự hiển thị. Với tiếng Việt, emoji, JSON escaping, Unicode normalization hoặc nén, số byte có thể khác xa `String.length()` và `string.length`. Cần xác định **payload bytes cuối cùng**, hiểu ngoại lệ theo method/status và phiên bản HTTP, rồi để HTTP stack chọn framing hợp lệ. Đếm đúng byte giúp bên nhận nhận đủ thông điệp, phát hiện nội dung bị cắt cụt và tránh những sai lệch nguy hiểm giữa proxy và origin.
+**Key takeaway:** `Content-Length` describes **the number of content octets per HTTP semantics**, not the display length of a character string. With Vietnamese text, emojis, JSON escaping, Unicode normalization, or compression, the byte count can differ greatly from `String.length()` and `string.length`. Determine **the final payload bytes**, understand exceptions by method/status and HTTP version, and let the HTTP stack choose valid framing. Counting bytes accurately helps receivers obtain the whole message, detect truncated content, and avoid dangerous discrepancies between proxies and origins.

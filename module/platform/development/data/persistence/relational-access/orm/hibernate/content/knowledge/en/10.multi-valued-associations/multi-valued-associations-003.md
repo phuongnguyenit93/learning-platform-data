@@ -1,43 +1,43 @@
-# @ManyToMany và cấu trúc bảng liên kết
+# `@ManyToMany` and Join Table Structure
 
-Trong mô hình dữ liệu quan hệ, nhiều thực thể có thể liên quan đến nhiều thực thể khác: **một tác giả viết nhiều cuốn sách và một cuốn sách có thể có nhiều tác giả**; **một sinh viên học nhiều môn và một môn có nhiều sinh viên**; **một người dùng có nhiều vai trò và một vai trò thuộc nhiều người dùng**. Đây là những ví dụ của quan hệ **nhiều–nhiều (many-to-many, N:N)**.
+In relational data modeling, many entities can be associated with many other entities: **an author writes many books and a book can have many authors**; **a student takes many courses and a course has many students**; **a user has many roles and a role belongs to many users**. These are examples of **many-to-many (N:N)** relationships.
 
-Trong JPA/Hibernate, `@ManyToMany` mô tả quan hệ giữa **hai tập hợp entity**. Cơ sở dữ liệu quan hệ thường không đặt một danh sách khóa ngoại trong một cột của mỗi bảng; thay vào đó, nó dùng **bảng liên kết (join table / association table)** chứa hai khóa ngoại. Hiểu được cấu trúc bảng này, phía sở hữu quan hệ và cách cập nhật tập hợp là điều kiện để sử dụng `@ManyToMany` chính xác.
+In JPA/Hibernate, `@ManyToMany` describes a relationship between **two sets of entities**. Relational databases typically do not put a list of foreign keys inside a single column of each table; instead, they use a **join table / association table** containing two foreign keys. Understanding this table structure, the owning side of the relationship, and how collections are updated is a prerequisite for using `@ManyToMany` properly.
 
-Bài học dùng Jakarta Persistence (`jakarta.persistence.*`) với Hibernate ORM, các ví dụ SQL được minh họa theo PostgreSQL. Phần lớn khái niệm áp dụng cho các cơ sở dữ liệu quan hệ khác, dù cú pháp DDL và SQL Hibernate phát ra có thể khác theo cấu hình.
+This lesson uses Jakarta Persistence (`jakarta.persistence.*`) with Hibernate ORM, and SQL examples are illustrated in PostgreSQL. Most concepts apply to other relational databases, though DDL syntax and SQL emitted by Hibernate may vary by configuration.
 
-## 1. Quan hệ nhiều–nhiều là gì?
+## 1. What is a many-to-many relationship?
 
-Hãy xem hệ thống quản lý tác giả và sách.
+Consider a system managing authors and books.
 
 ~~~text
-Tác giả                              Sách
+Authors                              Books
 ┌──────────────┐                    ┌─────────────────────┐
-│ 1: Nguyễn An │ ──────────────┐    │ 10: Java cơ bản     │
-│ 2: Trần Bình │ ──────────┐   ├──► │ 11: Hibernate      │
-│ 3: Lê Chi    │ ───────┐  └───┘    │ 12: JPA nâng cao    │
+│ 1: Nguyen An │ ──────────────┐    │ 10: Core Java       │
+│ 2: Tran Binh │ ──────────┐   ├──► │ 11: Hibernate       │
+│ 3: Le Chi    │ ───────┐  └───┘    │ 12: Advanced JPA    │
 └──────────────┘        └──────────►└─────────────────────┘
 ~~~
 
-Một tác giả có thể tham gia nhiều sách; một sách cũng có thể có nhiều tác giả. Nếu chỉ đặt `book.author_id` thì mỗi sách chỉ tham chiếu được **một** tác giả tại một thời điểm, phù hợp quan hệ nhiều–một, không đủ cho nhiều–nhiều.
+An author can contribute to many books; a book can also have many authors. If you only placed `book.author_id`, each book could reference only **one** author at a time, which fits many-to-one, not many-to-many.
 
-Giải pháp trong cơ sở dữ liệu quan hệ là thêm **bảng trung gian**:
+The solution in a relational database is adding an **intermediate table**:
 
 ~~~text
 authors                    author_books                     books
-+----+----------+           +-----------+---------+          +----+----------------+
-| id | name     |           | author_id | book_id |          | id | title          |
-+----+----------+           +-----------+---------+          +----+----------------+
-|  1 | Nguyễn An| <---------|     1     |   10    |--------->| 10 | Java cơ bản    |
-|  2 | Trần Bình| <---------|     2     |   10    |--------->| 11 | Hibernate      |
-|  3 | Lê Chi   |           |     1     |   11    |          | 12 | JPA nâng cao   |
-+----+----------+           |     3     |   12    |          +----+----------------+
++----+-----------+          +-----------+---------+          +----+----------------+
+| id | name      |          | author_id | book_id |          | id | title          |
++----+-----------+          +-----------+---------+          +----+----------------+
+|  1 | Nguyen An |<---------|     1     |   10    |--------->| 10 | Core Java      |
+|  2 | Tran Binh |<---------|     2     |   10    |--------->| 11 | Hibernate      |
+|  3 | Le Chi    |          |     1     |   11    |          | 12 | Advanced JPA   |
++----+-----------+          |     3     |   12    |          +----+----------------+
                             +-----------+---------+
 ~~~
 
-Mỗi hàng của `author_books` biểu thị **một liên kết** giữa một tác giả và một cuốn sách. Ví dụ cặp `(author_id=1, book_id=10)` có nghĩa tác giả 1 tham gia sách 10.
+Each row of `author_books` represents **one link** between an author and a book. For example, the pair `(author_id=1, book_id=10)` means author 1 participated in book 10.
 
-Ở Java, ta có thể biểu diễn:
+In Java, we can represent this as:
 
 ~~~java
 Author author = ...;
@@ -47,11 +47,11 @@ Book book = ...;
 Set<Author> authors = book.getAuthors();
 ~~~
 
-Nhưng ở database, hai `Set` không được lưu như những ô chứa collection. Hibernate dùng `JOIN` qua `author_books` để tái tạo quan hệ.
+However, in the database, those two `Set`s are not stored as cells containing collections. Hibernate uses `JOIN`s through `author_books` to reconstruct the relationship.
 
-## 2. Cấu trúc của bảng liên kết
+## 2. Structure of the join table
 
-Một thiết kế schema minh họa:
+An illustrative schema design:
 
 ~~~sql
 CREATE TABLE authors (
@@ -82,23 +82,23 @@ CREATE INDEX ix_author_books_book_id
     ON author_books(book_id);
 ~~~
 
-Bảng `author_books` có hai khóa ngoại:
+The `author_books` table has two foreign keys:
 
-- `author_id` tham chiếu `authors.id`.
-- `book_id` tham chiếu `books.id`.
+- `author_id` references `authors.id`.
+- `book_id` references `books.id`.
 
-Cặp `(author_id, book_id)` đồng thời là **khóa chính ghép**. Nhờ đó cùng một liên kết không thể xuất hiện hai lần: hai hàng `(1,10)` là trùng khóa và sẽ bị database từ chối. Nếu không muốn dùng khóa ghép làm PK, có thể dùng một khóa `id` riêng và đặt `UNIQUE(author_id, book_id)`; với quan hệ thuần túy, khóa ghép thường gọn hơn.
+The pair `(author_id, book_id)` also serves as the **composite primary key**. As a result, the exact same link cannot appear twice: two rows with `(1,10)` are duplicate keys and will be rejected by the database. If you do not want a composite key as the PK, you can use a separate `id` key and place `UNIQUE(author_id, book_id)`; for a pure association, a composite key is usually more compact.
 
-Chỉ mục trên `book_id` có thể hữu ích cho truy vấn đi từ sách sang tác giả. Khóa chính ghép theo thứ tự `(author_id, book_id)` thường hỗ trợ tốt việc lọc theo `author_id`; hiệu quả thực tế của chỉ mục phụ thuộc database và kế hoạch truy vấn. Không nên tạo chỉ mục trùng lặp một cách máy móc.
+An index on `book_id` can help queries navigating from books to authors. The composite primary key ordered as `(author_id, book_id)` typically supports filtering by `author_id` well; actual index effectiveness depends on the database and query plan. Do not create duplicate indexes mechanically.
 
-### Vì sao cần hai khóa ngoại?
+### Why are two foreign keys needed?
 
-Quan hệ N:N được phân rã thành hai quan hệ N:1 từ bảng liên kết:
+An N:N relationship is decomposed into two N:1 relationships from the join table:
 
 ~~~mermaid
 erDiagram
-    AUTHORS ||--o{ AUTHOR_BOOKS : "co"
-    BOOKS ||--o{ AUTHOR_BOOKS : "co"
+    AUTHORS ||--o{ AUTHOR_BOOKS : "has"
+    BOOKS ||--o{ AUTHOR_BOOKS : "has"
     AUTHORS {
         bigint id PK
         varchar name
@@ -113,19 +113,19 @@ erDiagram
     }
 ~~~
 
-Từ cấu trúc này, cơ sở dữ liệu có thể kiểm tra rằng một liên kết chỉ tham chiếu đến các tác giả và sách **đã tồn tại**. Ràng buộc FK bảo vệ tính toàn vẹn tham chiếu ngay cả khi dữ liệu được ghi bằng công cụ SQL không đi qua Hibernate.
+With this structure, the database can enforce that a link only references **existing** authors and books. FK constraints protect referential integrity even when data is written by SQL tools bypassing Hibernate.
 
-### Bảng liên kết khác bảng entity thông thường thế nào?
+### How does a join table differ from a regular entity table?
 
-Một bảng liên kết thuần túy chỉ lưu mối quan hệ; bản thân hàng liên kết thường **không có đối tượng entity riêng** khi dùng `@ManyToMany`. JPA nhìn nó như metadata của association. Nếu mỗi quan hệ cần thêm thông tin như ngày tham gia, vai trò của tác giả trong sách hoặc trạng thái duyệt, bảng đó đã mang **dữ liệu nghiệp vụ riêng**; về sau ta sẽ thấy khi nào nên ánh xạ nó thành entity trung gian.
+A pure join table only stores the relationship; the link row itself usually **has no separate entity object** when using `@ManyToMany`. JPA views it as association metadata. If each link needs extra information such as join date, the author's role in the book, or approval status, that table now carries **its own business data**; later we will see when to map it as an intermediate entity.
 
-## 3. Ánh xạ hai chiều bằng `@ManyToMany`
+## 3. Bidirectional mapping with `@ManyToMany`
 
-Ta muốn duyệt từ tác giả sang sách **và** từ sách sang tác giả. Đây là **bidirectional many-to-many**.
+We want to navigate from author to books **and** from book to authors. This is a **bidirectional many-to-many** association.
 
-Hai lớp cần xác định một phía **sở hữu quan hệ** (*owning side*) và một phía **ngược lại** (*inverse side*). Chỉ một phía khai báo bảng liên kết và tên các cột khóa ngoại. Phía còn lại chỉ dẫn đến thuộc tính sở hữu thông qua `mappedBy`.
+The two classes must designate an **owning side** and an **inverse side**. Only one side declares the join table and the foreign key column names. The other side points to the owning property via `mappedBy`.
 
-### 3.1. Phía sở hữu: `Author`
+### 3.1. Owning side: `Author`
 
 **`Author.java`:**
 
@@ -163,7 +163,7 @@ public class Author {
     private Set<Book> books = new HashSet<>();
 
     protected Author() {
-        // Constructor không tham số cho JPA.
+        // No-argument constructor for JPA.
     }
 
     public Author(String name) {
@@ -196,21 +196,21 @@ public class Author {
 }
 ~~~
 
-Những annotation quan trọng:
+Key annotations:
 
-| Annotation/thành phần | Ý nghĩa |
+| Annotation/component | Meaning |
 | --- | --- |
-| `@ManyToMany` | Thuộc tính là quan hệ giữa nhiều `Author` và nhiều `Book` |
-| `fetch = FetchType.LAZY` | Yêu cầu nạp quan hệ khi cần; đây cũng là mặc định của `@ManyToMany` theo JPA |
-| `@JoinTable(name = "author_books")` | Chỉ bảng trung gian được dùng cho quan hệ |
-| `joinColumns = @JoinColumn(name = "author_id")` | Cột FK trỏ tới entity ở phía khai báo, tức `Author` |
-| `inverseJoinColumns = @JoinColumn(name = "book_id")` | Cột FK trỏ tới entity ở phía còn lại, tức `Book` |
-| `Set<Book>` | Biểu diễn membership không lặp theo quy tắc equality của Java |
-| `addBook()/removeBook()` | Phương thức giúp giữ đồng bộ hai collection ở hai phía |
+| `@ManyToMany` | The property is a relationship between many `Author`s and many `Book`s |
+| `fetch = FetchType.LAZY` | Requests lazy loading when needed; this is also the JPA default for `@ManyToMany` |
+| `@JoinTable(name = "author_books")` | Specifies the intermediate table used for the relationship |
+| `joinColumns = @JoinColumn(name = "author_id")` | FK column pointing to the entity on the declaring side, i.e., `Author` |
+| `inverseJoinColumns = @JoinColumn(name = "book_id")` | FK column pointing to the entity on the other side, i.e., `Book` |
+| `Set<Book>` | Represents non-duplicate membership per Java equality rules |
+| `addBook()/removeBook()` | Helper methods keeping both collections on both sides synchronized |
 
-Mặc định `@ManyToMany` không cascade thao tác persistence. Ví dụ chưa thêm `cascade` vì tác giả và sách có **vòng đời độc lập**; việc thêm mối liên kết không nên tự động tạo hoặc xóa tùy ý hai thực thể.
+By default `@ManyToMany` does not cascade persistence operations. The example omits `cascade` because authors and books have **independent lifecycles**; adding a link should not automatically create or arbitrarily delete either entity.
 
-### 3.2. Phía ngược: `Book`
+### 3.2. Inverse side: `Book`
 
 **`Book.java`:**
 
@@ -269,39 +269,39 @@ public class Book {
 }
 ~~~
 
-`mappedBy = "books"` tham chiếu **tên field Java `books` trong lớp `Author`**, không phải tên bảng `author_books` và không phải tên cột SQL. Hai lớp ở ví dụ nằm cùng package, nên phương thức `addAuthorInternal`/`removeAuthorInternal` có thể để mức truy cập package-private và được gọi bởi `Author`.
+`mappedBy = "books"` references **the Java field name `books` in class `Author`**, not the table name `author_books` and not an SQL column name. Both classes in the example are in the same package, so `addAuthorInternal`/`removeAuthorInternal` can have package-private visibility and be called by `Author`.
 
-Các phương thức tiện ích giúp hai phía luôn hiển thị cùng quan hệ trong bộ nhớ:
+Helper methods keep both sides showing the same relationship in memory:
 
 ~~~java
 author.addBook(book);
 
-// Sau lời gọi này:
+// After this call:
 author.getBooks().contains(book); // true
 book.getAuthors().contains(author); // true
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~java
 author.removeBook(book);
 
-// Cả hai collection cùng được cập nhật trong bộ nhớ.
+// Both collections are updated together in memory.
 ~~~
 
-Nếu ứng dụng chỉ gọi:
+If the application only calls:
 
 ~~~java
 book.getAuthors().add(author);
 ~~~
 
-thì đang sửa **collection phía inverse**. Đây không phải cách đáng tin để Hibernate ghi thêm hàng vào `author_books`, vì phía sở hữu quan hệ là `Author.books`. Nên thao tác qua phương thức điều phối phía sở hữu, và tránh để mã bên ngoài tùy ý sửa một collection mà bỏ qua collection còn lại.
+it is mutating **the inverse-side collection**. This is not a reliable way to have Hibernate insert a row into `author_books`, because the owning side of the relationship is `Author.books`. Operate through coordinating methods on the owning side, and avoid letting external code arbitrarily mutate one collection while ignoring the other.
 
-## 4. Phía sở hữu quan hệ quyết định cập nhật bảng liên kết
+## 4. The owning side determines join table updates
 
-Trong association hai chiều, **owning side** không có nghĩa “đối tượng nào quan trọng hơn” hoặc “lớp nào có khóa chính được chọn đầu tiên”. Nó là phía mà provider dùng để xác định các thay đổi cần ghi vào **cấu trúc quan hệ**.
+In a bidirectional association, **owning side** does not mean “which object is more important” or “which class had its primary key chosen first”. It is the side the provider uses to determine what changes must be written to the **relationship structure**.
 
-Với ví dụ:
+In the example:
 
 ~~~java
 // Author
@@ -314,12 +314,12 @@ private Set<Book> books;
 private Set<Author> authors;
 ~~~
 
-`Author.books` là owning side, còn `Book.authors` là inverse side.
+`Author.books` is the owning side, and `Book.authors` is the inverse side.
 
 ~~~text
 Author.books (owning side)
     |
-    | mapping @JoinTable
+    | @JoinTable mapping
     v
 author_books (author_id, book_id)
     ^
@@ -327,26 +327,26 @@ author_books (author_id, book_id)
 Book.authors (inverse side, mappedBy="books")
 ~~~
 
-Các tình huống:
+Scenarios:
 
-| Thao tác | Ảnh hưởng mong muốn |
+| Operation | Expected effect |
 | --- | --- |
-| `author.addBook(book)` | Thêm membership vào owning collection, đồng bộ collection ngược |
-| `author.removeBook(book)` | Bỏ membership, đồng bộ collection ngược |
-| Chỉ sửa `book.getAuthors()` | Có thể làm bộ nhớ lệch với quan hệ thực sự được ghi |
-| Ghi một hàng SQL vào `author_books` bên ngoài Hibernate | Database có quan hệ mới, nhưng persistence context đang mở có thể giữ collection cũ trong bộ nhớ |
+| `author.addBook(book)` | Adds membership to owning collection, syncs reverse collection |
+| `author.removeBook(book)` | Removes membership, syncs reverse collection |
+| Modifying only `book.getAuthors()` | Can cause memory to diverge from the relationship actually persisted |
+| Inserting an SQL row into `author_books` outside Hibernate | Database has the new link, but an open persistence context may still hold the old collection in memory |
 
-**Quan hệ trong database** và **đồ thị object trong bộ nhớ** là hai biểu diễn của cùng dữ liệu. Với bidirectional relationship, JPA không tự động sửa hai collection Java giúp bạn mỗi khi một phía bị thay đổi. Đó là lý do phương thức tiện ích cần đồng bộ cả hai phía.
+**The relationship in the database** and **the object graph in memory** are two representations of the same data. For bidirectional relationships, JPA does not automatically fix both Java collections for you whenever one side is mutated. That is why helper methods must synchronize both sides.
 
-### Khi nào thứ tự `joinColumns` và `inverseJoinColumns` đảo ngược?
+### When does the order of `joinColumns` and `inverseJoinColumns` flip?
 
-Các cột được hiểu theo **phía đang khai báo `@JoinTable`**. Nếu quyết định để `Book` làm owning side thay vì `Author`, thì `joinColumns` ở `Book` sẽ trỏ đến `books.id`, còn `inverseJoinColumns` trỏ đến `authors.id`. Không nên sao chép nguyên annotation khi chuyển vị trí owning side mà quên đảo vai trò hai khóa.
+The columns are interpreted relative to **the side declaring `@JoinTable`**. If you decide to make `Book` the owning side instead of `Author`, then `joinColumns` on `Book` will point to `books.id`, and `inverseJoinColumns` will point to `authors.id`. Do not copy the annotation verbatim when moving the owning side and forget to swap the roles of the two keys.
 
-## 5. Quan hệ một chiều: chỉ cần `@ManyToMany` ở một lớp
+## 5. Unidirectional relationship: `@ManyToMany` on only one class
 
-Đôi khi ứng dụng chỉ cần hỏi “một bài học có những nhãn nào?”, nhưng không bao giờ cần đi ngược từ nhãn tới danh sách bài học. Khi đó dùng **unidirectional many-to-many** để giảm số collection phải duy trì.
+Sometimes an application only needs to ask “which tags does a lesson have?”, and never needs to go backward from a tag to the list of lessons. In that case use **unidirectional many-to-many** to reduce the number of collections to maintain.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -373,9 +373,9 @@ public class Lesson {
 }
 ~~~
 
-`Tag` là một entity riêng với `@Entity`, `@Id` và constructor JPA phù hợp; nó **không cần** khai báo `Set<Lesson> lessons` nếu ứng dụng không dùng chiều ngược.
+`Tag` is a separate entity with `@Entity`, `@Id`, and an appropriate JPA constructor; it **does not need** to declare `Set<Lesson> lessons` if the application does not use the reverse direction.
 
-Lược đồ:
+Schema:
 
 ~~~text
 lessons (id, ...)
@@ -383,15 +383,15 @@ tags (id, ...)
 lesson_tags (lesson_id FK, tag_id FK)
 ~~~
 
-Trong quan hệ một chiều, collection `Lesson.tags` cũng chính là phía quản lý join table. Không có `mappedBy` bởi vì không có collection ngược.
+In a unidirectional relationship, the `Lesson.tags` collection is also the side managing the join table. There is no `mappedBy` because there is no reverse collection.
 
-**Tính hai chiều là đặc điểm của object model, không yêu cầu database phải có hai bảng liên kết.** Cả một chiều và hai chiều đều có thể dùng **một** join table duy nhất.
+**Bidirectionality is a property of the object model; it does not require the database to have two join tables.** Both unidirectional and bidirectional can use **one** single join table.
 
-## 6. Khi nào Hibernate ghi vào `author_books`?
+## 6. When does Hibernate write to `author_books`?
 
-Hibernate theo dõi thay đổi trên collection của entity **managed**. Sau khi collection thay đổi trong một transaction hợp lệ, Hibernate sẽ đồng bộ join table khi flush hoặc commit.
+Hibernate tracks changes on collections of **managed** entities. After a collection changes inside a valid transaction, Hibernate synchronizes the join table at flush or commit.
 
-Giả sử `EntityManagerFactory emf` đã được khởi tạo, và hai bản ghi `Author id=1` và `Book id=10` đã tồn tại:
+Suppose `EntityManagerFactory emf` has been initialized, and two records `Author id=1` and `Book id=10` already exist:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -407,7 +407,7 @@ try {
     Book book = em.find(Book.class, 10L);
 
     if (author == null || book == null) {
-        throw new IllegalArgumentException("Author hoặc Book không tồn tại");
+        throw new IllegalArgumentException("Author or Book does not exist");
     }
 
     author.addBook(book);
@@ -423,16 +423,16 @@ try {
 }
 ~~~
 
-Về mặt SQL, Hibernate có thể phát thao tác tương đương:
+In SQL terms, Hibernate can emit an equivalent operation:
 
 ~~~sql
 INSERT INTO author_books(author_id, book_id)
 VALUES (1, 10);
 ~~~
 
-Nếu trong bảng đã có cặp `(1,10)` và Java `Set`/mapping xử lý membership như dự kiến, lệnh thêm có thể không cần phát sinh. Tuy nhiên, kiểm soát trùng ở tầng database bằng khóa ghép hoặc `UNIQUE` vẫn quan trọng: entity detached khác instance, equality không phù hợp hoặc các luồng ghi SQL khác có thể khiến việc kiểm tra trùng trong Java không đủ.
+If the pair `(1,10)` already exists in the table and Java `Set`/mapping handles membership as expected, the insert statement may not be needed. However, duplicate protection at the database layer via a composite key or `UNIQUE` remains important: detached entities with different instances, unsuitable equality, or other SQL write paths can make Java-side duplicate checks insufficient.
 
-### Xóa một mối liên kết
+### Removing a link
 
 ~~~java
 tx.begin();
@@ -445,26 +445,26 @@ author.removeBook(book);
 tx.commit();
 ~~~
 
-Hibernate sẽ đồng bộ thay đổi, có thể bằng:
+Hibernate will synchronize the change, potentially with:
 
 ~~~sql
 DELETE FROM author_books
 WHERE author_id = 1 AND book_id = 10;
 ~~~
 
-Điều này **không có nghĩa xóa hàng `authors.id=1` hoặc `books.id=10`**. Ta chỉ bỏ một cạnh trong quan hệ; hai entity vẫn tồn tại.
+This **does not mean deleting rows `authors.id=1` or `books.id=10`**. We only removed an edge in the relationship; both entities still exist.
 
-Với những kiểu collection hoặc mapping khác, Hibernate có thể chọn nhiều câu SQL hơn, thậm chí xóa và tạo lại các hàng association của owner. Không nên giả định mọi thao tác `add`/`remove` ánh xạ một-một với một lệnh SQL; điều quan trọng là kết quả quan hệ sau khi commit.
+With other collection types or mappings, Hibernate may choose more SQL statements, even deleting and recreating the owner's association rows. Do not assume every `add`/`remove` operation maps one-to-one to a single SQL statement; what matters is the resulting relationship state after commit.
 
-### `flush` và `commit`
+### `flush` and `commit`
 
-- `flush` đồng bộ các thao tác đang chờ trong persistence context xuống DB; có thể thực hiện `INSERT`/`DELETE` trên join table.
-- `commit` xác nhận giao dịch. Một thao tác liên kết đã được flush vẫn có thể bị rollback nếu transaction chưa commit.
-- Việc sửa collection của một entity **detached** sau khi `EntityManager` đóng không tự động ghi vào DB; cần thao tác trong persistence context mới theo mô hình cập nhật thích hợp.
+- `flush` synchronizes pending operations in the persistence context to the DB; it may execute `INSERT`/`DELETE` on the join table.
+- `commit` confirms the transaction. A link operation that has already been flushed can still be rolled back if the transaction has not committed.
+- Modifying the collection of a **detached** entity after `EntityManager` closes does not automatically write to the DB; it must be performed in a new persistence context under an appropriate update model.
 
-## 7. Thêm hai entity mới rồi liên kết
+## 7. Adding two new entities and then linking them
 
-Nếu cả tác giả và sách đều mới, cần lưu cả hai trước hoặc cùng với việc lưu liên kết, theo transaction phù hợp.
+If both author and book are new, both must be persisted before or together with saving the link, in an appropriate transaction.
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -473,8 +473,8 @@ EntityTransaction tx = em.getTransaction();
 try {
     tx.begin();
 
-    Author author = new Author("Nguyễn An");
-    Book book = new Book("Hibernate cơ bản");
+    Author author = new Author("Nguyen An");
+    Book book = new Book("Hibernate Basics");
 
     em.persist(author);
     em.persist(book);
@@ -492,58 +492,58 @@ try {
 }
 ~~~
 
-Trong ví dụ trên, ta chủ động `persist` hai thực thể. Hibernate sẽ cần tạo các hàng `authors` và `books`, lấy/gán khóa chính phù hợp rồi chèn hàng `author_books` tham chiếu chúng.
+In the snippet above, we explicitly `persist` both entities. Hibernate will need to create the `authors` and `books` rows, obtain/assign appropriate primary keys, and then insert the `author_books` row referencing them.
 
-Nếu không có `cascade = CascadeType.PERSIST` mà chỉ `persist(author)` trong khi `book` còn transient, Hibernate không có hợp đồng phải tự lưu `book`. Tùy mapping và thời điểm flush, ứng dụng có thể gặp lỗi tham chiếu entity chưa lưu.
+Without `cascade = CascadeType.PERSIST`, calling only `persist(author)` while `book` is still transient gives Hibernate no contract to automatically save `book`. Depending on mapping and flush timing, the application may encounter an error referencing an unsaved entity.
 
-**Sử dụng cascade là quyết định về vòng đời**, không phải cách mặc định cần có để tạo join table.
+**Using cascade is a lifecycle decision**, not a default prerequisite for creating a join table.
 
-## 8. `cascade` trên `@ManyToMany`: đặc biệt thận trọng với REMOVE
+## 8. `cascade` on `@ManyToMany`: be especially careful with REMOVE
 
-Với quan hệ nhiều–nhiều, hai entity thường có vòng đời **độc lập**. Một cuốn sách có thể có nhiều tác giả; một vai trò có thể gán cho nhiều người dùng. Vì vậy xóa một phía không nhất thiết đồng nghĩa phải xóa mọi entity ở phía còn lại.
+In a many-to-many relationship, both entities usually have **independent** lifecycles. A book can have many authors; a role can be assigned to many users. Therefore, deleting one side does not necessarily mean deleting all entities on the other side.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tác giả An ──── Sách Hibernate
-Tác giả Bình ──┘
+Author An   ──── Book Hibernate
+Author Binh ──┘
 ~~~
 
-Nếu xóa tác giả An, sách Hibernate vẫn thuộc tác giả Bình. Xóa cả sách sẽ làm mất dữ liệu được chia sẻ.
+If Author An is deleted, Book Hibernate still belongs to Author Binh. Deleting the book as well would destroy shared data.
 
-Các chế độ cascade đáng chú ý:
+Notable cascade modes:
 
-| Cascade | Ý nghĩa | Cân nhắc với N:N |
+| Cascade | Meaning | Consideration for N:N |
 | --- | --- | --- |
-| `PERSIST` | Lan truyền persist sang entity liên quan | Có thể hữu ích cho trường hợp tạo đồng thời, nhưng dễ tạo entity ngoài ý muốn |
-| `MERGE` | Lan truyền merge trạng thái | Cần đánh giá detached graph, xung đột và phạm vi thay đổi |
-| `REFRESH` | Lan truyền refresh | Có thể gây tải lại nhiều entity |
-| `DETACH` | Lan truyền detach | Ảnh hưởng phạm vi quản lý của các entity liên quan |
-| `REMOVE` | Lan truyền thao tác xóa **entity phía kia** | **Rất nguy hiểm** nếu entity được chia sẻ |
-| `ALL` | Bao gồm các loại trên, kể cả `REMOVE` | Thường không phù hợp cho N:N giữa hai entity độc lập |
+| `PERSIST` | Propagates persist to related entities | Can be useful for simultaneous creation, but easy to create entities unintentionally |
+| `MERGE` | Propagates state merge | Requires evaluating detached graph, conflicts, and change scope |
+| `REFRESH` | Propagates refresh | Can trigger reloading many entities |
+| `DETACH` | Propagates detach | Affects management scope of related entities |
+| `REMOVE` | Propagates delete operation to **the other-side entity** | **Very dangerous** if entities are shared |
+| `ALL` | Includes all types above, including `REMOVE` | Usually unsuitable for N:N between two independent entities |
 
-Nên tránh mẫu:
+Avoid the pattern:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Book> books;
 ~~~
 
-nếu `Book` có thể gắn với nhiều tác giả. `CascadeType.ALL` bao gồm `REMOVE`; xóa một tác giả có thể yêu cầu xóa các sách liên quan, gây mất dữ liệu hoặc vi phạm FK do sách còn được tham chiếu nơi khác.
+if `Book` can be associated with multiple authors. `CascadeType.ALL` includes `REMOVE`; deleting one author may request deleting associated books, causing data loss or FK violations because the book is still referenced elsewhere.
 
-Trong mô hình tác giả/sách, **không cascade** thường là lựa chọn an toàn dễ hiểu: khi tạo, lưu hai entity riêng; khi sửa quan hệ, thêm/xóa link; khi xóa entity, xử lý links theo transaction và ràng buộc schema.
+In the author/book model, **no cascade** is usually a safe, easy-to-reason-about choice: on creation, persist both entities separately; when editing the relationship, add/remove links; when deleting an entity, handle links according to transactions and schema constraints.
 
-### CascadeType.REMOVE khác với xóa hàng ở join table
+### CascadeType.REMOVE differs from deleting rows in the join table
 
-Khi `author.removeBook(book)`, ứng dụng yêu cầu bỏ quan hệ; đó là chỉnh **membership**. Khi `em.remove(book)`, ứng dụng yêu cầu xóa **entity `Book`**. Nếu `REMOVE` được cascade từ `Author` sang `Book`, thao tác có thể lan đến hàng `books`. Không nhầm ba việc này.
+When calling `author.removeBook(book)`, the application requests removing the relationship; that is modifying **membership**. When calling `em.remove(book)`, the application requests deleting the **`Book` entity**. If `REMOVE` is cascaded from `Author` to `Book`, the operation can propagate to the `books` row. Do not confuse these three things.
 
-### `orphanRemoval` không phải công cụ cho `@ManyToMany`
+### `orphanRemoval` is not a tool for `@ManyToMany`
 
-JPA không định nghĩa `orphanRemoval` cho `@ManyToMany` như ở `@OneToMany` và `@OneToOne`. Vì nhiều–nhiều cho phép entity phía kia được chia sẻ, một entity vừa mất một liên kết **không tự trở thành “mồ côi”**. Nếu cần xóa entity dựa trên quy tắc không còn được tham chiếu, hãy thực hiện nghiệp vụ riêng có kiểm tra điều kiện và transaction phù hợp.
+JPA does not define `orphanRemoval` for `@ManyToMany` as it does for `@OneToMany` and `@OneToOne`. Because many-to-many allows the other-side entity to be shared, an entity that just lost one link **does not automatically become an “orphan”**. If entities must be deleted based on a rule that they are no longer referenced, implement dedicated business logic with proper condition checks and transactions.
 
-## 9. `ON DELETE CASCADE` trong SQL khác cascade của JPA
+## 9. `ON DELETE CASCADE` in SQL differs from JPA cascade
 
-Database có thể cho phép khai báo:
+The database may allow declaring:
 
 ~~~sql
 FOREIGN KEY (author_id)
@@ -551,76 +551,76 @@ REFERENCES authors(id)
 ON DELETE CASCADE
 ~~~
 
-Khi **xóa hàng `authors`**, database sẽ tự xóa những hàng `author_books` tham chiếu author đó. Đây là hành động **trên khóa ngoại tại database**. Nó **không xóa hàng `books`**, vì FK đang được định nghĩa trên join table.
+When **deleting an `authors` row**, the database automatically deletes the `author_books` rows referencing that author. This is an action **on the foreign key at the database level**. It **does not delete `books` rows**, because the FK is defined on the join table.
 
-Ngược lại, `CascadeType.REMOVE` trong JPA biểu thị sự lan truyền thao tác **xóa entity** qua association. Hai cơ chế thuộc hai tầng và có hậu quả khác nhau.
+Conversely, `CascadeType.REMOVE` in JPA expresses propagation of the **entity delete** operation across the association. The two mechanisms belong to different layers and have different consequences.
 
-Nếu ứng dụng dùng database cascade trực tiếp hoặc câu `DELETE` native/bulk, persistence context/cache của Hibernate có thể chưa phản ánh các hàng liên kết đã bị xóa. Cần hiểu rõ chiến lược cache, đóng hoặc làm mới context theo thiết kế. Không nên trộn cập nhật join table bằng SQL ngoài Hibernate với collection managed đang được dùng mà không đồng bộ lại trạng thái.
+If the application uses database cascade directly or native/bulk `DELETE` statements, Hibernate's persistence context/cache may not reflect the deleted link rows yet. Understand the caching strategy, and close or refresh the context per your design. Do not mix join-table updates via SQL outside Hibernate with an active managed collection without resynchronizing state.
 
-## 10. Ngữ nghĩa `Set`, `List` và bag trong quan hệ nhiều–nhiều
+## 10. Semantics of `Set`, `List`, and bag in many-to-many relationships
 
-JPA cho phép collection association bằng nhiều kiểu collection. Với quan hệ N:N, `Set` là lựa chọn phổ biến khi **một cặp entity chỉ được liên kết một lần**.
+JPA allows collection associations with several collection types. For N:N relationships, `Set` is a common choice when **a pair of entities should only be linked once**.
 
 ~~~java
 @ManyToMany
 private Set<Book> books = new HashSet<>();
 ~~~
 
-Một `Set` thể hiện membership: “Tác giả có tham gia cuốn sách này không?”. Nhưng `Set` chỉ loại phần tử trùng theo `equals`/`hashCode` của Java.
+A `Set` expresses membership: “Did the author contribute to this book?”. However, `Set` only deduplicates elements according to Java `equals`/`hashCode`.
 
-Nếu dùng `List<Book>` không có cột chỉ số:
+If using `List<Book>` without an index column:
 
 ~~~java
 @ManyToMany
 private List<Book> books = new ArrayList<>();
 ~~~
 
-thì Hibernate có thể diễn giải nó theo **bag semantics**, tùy phiên bản/cấu hình. Một bag cho phép phần tử xuất hiện lặp, không có cột index bền vững. Điều này dễ xung đột với thiết kế join table có `PRIMARY KEY(author_id, book_id)`, vì bảng không thể chứa hai hàng liên kết có cùng cặp FK.
+Hibernate may interpret it using **bag semantics**, depending on version/configuration. A bag allows duplicate elements without a persistent index column. This easily conflicts with a join table design having `PRIMARY KEY(author_id, book_id)`, because the table cannot hold two link rows with the same FK pair.
 
-Nếu cần lưu **thứ tự xuất hiện của sách đối với từng tác giả**, có thể dùng indexed list với `@OrderColumn` trong mapping phù hợp, hoặc mô hình hóa thực thể liên kết có trường `position`. Việc reorder có thể khiến ORM cập nhật nhiều hàng; phải cân nhắc ràng buộc và chi phí SQL.
+If you need to store **the appearance order of books per author**, you can use an indexed list with `@OrderColumn` in an appropriate mapping, or model an association entity with a `position` field. Reordering can cause the ORM to update many rows; weigh constraints and SQL cost.
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Usually appropriate choice |
 | --- | --- |
-| Một tác giả và một sách chỉ liên kết một lần | `Set<Book>` + khóa duy nhất cho cặp FK |
-| Một tác giả có danh sách sách theo `title` | Sắp xếp khi đọc (`@OrderBy` hoặc query) |
-| Người dùng kéo thả thứ tự các sách yêu thích | Indexed list hoặc entity liên kết có vị trí |
-| Một cặp tác giả–sách có nhiều vai trò hoặc lần cộng tác | Entity liên kết chứa thuộc tính nghiệp vụ |
-| Cần cho phép trùng cặp FK với ý nghĩa riêng | Không nên chỉ dùng N:N thuần; cần identity cho từng liên kết |
+| An author and a book link at most once | `Set<Book>` + unique key on FK pair |
+| An author has a list of books ordered by `title` | Sort on read (`@OrderBy` or query) |
+| User drags and drops the order of favorite books | Indexed list or association entity with position |
+| One author–book pair has multiple roles or collaborations | Association entity containing business attributes |
+| Need to allow duplicate FK pairs with distinct meanings | Should not use pure N:N alone; need identity per link |
 
-**`@OrderBy` khác `@OrderColumn`.** `@OrderBy("title ASC")` sắp xếp theo dữ liệu của `Book` khi nạp, còn `@OrderColumn` lưu vị trí cụ thể của từng phần tử. Việc đổi thứ tự một `List` trong bộ nhớ không tự thay tiêu đề của sách, nên `@OrderBy` không phải cách lưu thao tác kéo thả.
+**`@OrderBy` differs from `@OrderColumn`.** `@OrderBy("title ASC")` sorts by `Book` data when loading, whereas `@OrderColumn` stores the specific position of each element. Reordering a `List` in memory does not change a book's title, so `@OrderBy` is not a way to persist drag-and-drop actions.
 
-## 11. `equals()` và `hashCode()` có ảnh hưởng thế nào?
+## 11. How do `equals()` and `hashCode()` affect things?
 
-Trong ví dụ, các entity sử dụng `Set`. Nếu entity không tự override `equals/hashCode`, Java dùng định danh **đối tượng trong bộ nhớ**; cùng hàng SQL được biểu diễn bởi hai instance ở hai persistence context có thể không được `HashSet` coi là bằng nhau.
+In the example, the entities use `Set`. If an entity does not override `equals/hashCode`, Java uses **in-memory object** identity; the same SQL row represented by two instances across two persistence contexts may not be considered equal by a `HashSet`.
 
-Nếu override `equals/hashCode` dựa trên ID sinh tự động, cần xử lý khoảng thời gian ID còn `null` và sự thay đổi hash khi provider gán ID. Nếu `hashCode` đổi sau khi đối tượng đã được thêm vào `HashSet`, `contains` hoặc `remove` có thể không tìm được phần tử.
+If overriding `equals/hashCode` based on an auto-generated ID, handle the period when the ID is still `null` and the hash change when the provider assigns the ID. If `hashCode` changes after an object has already been added to a `HashSet`, `contains` or `remove` may fail to locate the element.
 
-Ví dụ tình huống nguy hiểm:
+Dangerous scenario example:
 
 ~~~java
 Book book = new Book("JPA");
 
 Set<Book> selected = new HashSet<>();
-selected.add(book);            // book.id có thể null.
+selected.add(book);            // book.id may be null.
 
-em.persist(book);             // Generated ID được gán.
+em.persist(book);             // Generated ID is assigned.
 
-selected.contains(book);      // Có thể false nếu hashCode thay đổi.
+selected.contains(book);      // May be false if hashCode changed.
 ~~~
 
-**Không có một công thức equals/hashCode chung cho mọi entity.** Khi thiết kế collection N:N, cần cân nhắc:
+**There is no single universal equals/hashCode formula for every entity.** When designing N:N collections, consider:
 
-- Generated ID hay ID được cấp trước khi persist.
-- Business key có thực sự bất biến và duy nhất không.
-- Hibernate proxy và entity detached.
-- Trạng thái hash của phần tử khi đang nằm trong `HashSet`.
-- Hai entity từ các context khác nhau cùng biểu diễn một hàng.
+- Generated ID vs. ID assigned before persist.
+- Whether a business key is truly immutable and unique.
+- Hibernate proxies and detached entities.
+- Hash state of elements while sitting inside a `HashSet`.
+- Two entities from different contexts representing the same row.
 
-Đừng mặc định rằng Lombok `@Data`, tạo `equals/hashCode` trên toàn bộ field hoặc đưa `books`/`authors` vào `toString()` là phù hợp. Quan hệ hai chiều có thể gây đệ quy vô hạn và việc truy cập collection có thể kích hoạt lazy loading.
+Do not assume Lombok `@Data`, generating `equals/hashCode` over all fields, or including `books`/`authors` in `toString()` is appropriate. Bidirectional relationships can cause infinite recursion and accessing collections can trigger lazy loading.
 
-## 12. Truy vấn SQL qua bảng liên kết
+## 12. SQL queries through the join table
 
-Lấy tất cả sách của tác giả `id=1`:
+Get all books by author `id=1`:
 
 ~~~sql
 SELECT b.id, b.title
@@ -630,7 +630,7 @@ WHERE ab.author_id = 1
 ORDER BY b.title;
 ~~~
 
-Lấy tất cả tác giả của sách `id=10`:
+Get all authors of book `id=10`:
 
 ~~~sql
 SELECT a.id, a.name
@@ -640,7 +640,7 @@ WHERE ab.book_id = 10
 ORDER BY a.name;
 ~~~
 
-Đếm số sách của mỗi tác giả:
+Count the number of books per author:
 
 ~~~sql
 SELECT a.id, a.name, COUNT(ab.book_id) AS book_count
@@ -650,15 +650,15 @@ GROUP BY a.id, a.name
 ORDER BY book_count DESC;
 ~~~
 
-Với thiết kế khóa ghép, mỗi cặp liên kết chỉ xuất hiện một lần, nên `COUNT(ab.book_id)` có ý nghĩa đếm số liên kết sách cho một tác giả. Nếu schema cho phép cặp trùng, cách đếm sẽ khác hoặc cần `DISTINCT` tùy mục tiêu.
+With a composite-key design, each link pair appears only once, so `COUNT(ab.book_id)` meaningfully counts the book links for an author. If the schema allows duplicate pairs, counting differs or needs `DISTINCT` depending on the goal.
 
-### SQL không đòi hỏi ứng dụng khai báo hai collection
+### SQL does not require the application to declare two collections
 
-Ngay cả khi Java chỉ có `Author.books` mà không có `Book.authors`, database vẫn có hai khóa ngoại. SQL vẫn truy vấn được từ sách sang tác giả qua join table. Một chiều/hai chiều chủ yếu quyết định **API điều hướng object** và mapping ORM, không giới hạn khả năng `JOIN` của SQL.
+Even when Java only has `Author.books` without `Book.authors`, the database still has both foreign keys. SQL can still query from books to authors through the join table. Unidirectional vs. bidirectional primarily determines the **object navigation API** and ORM mapping, not SQL's `JOIN` capabilities.
 
-## 13. Truy vấn JPQL/HQL theo quan hệ đã ánh xạ
+## 13. JPQL/HQL queries over the mapped relationship
 
-Sau khi khai báo `@ManyToMany`, ta có thể viết JPQL theo **tên entity và tên thuộc tính Java** mà không cần nhắc tên bảng trung gian:
+After declaring `@ManyToMany`, you can write JPQL using **entity names and Java property names** without mentioning the intermediate table name:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -669,9 +669,9 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-Hibernate dùng metadata `@JoinTable` để sinh SQL qua `author_books`.
+Hibernate uses `@JoinTable` metadata to generate SQL through `author_books`.
 
-Truy vấn từ sách sang tác giả:
+Querying from book to authors:
 
 ~~~java
 List<Author> authors = em.createQuery(
@@ -682,15 +682,15 @@ List<Author> authors = em.createQuery(
     .getResultList();
 ~~~
 
-Đoạn thứ hai cần collection `Book.authors` được khai báo; nếu mapping một chiều chỉ có `Author.books` thì không có path `b.authors` để truy vấn theo cách này. Khi ấy có thể viết query qua `Author.books` hoặc dùng SQL phù hợp.
+The second snippet requires the `Book.authors` collection to be declared; if a unidirectional mapping only has `Author.books`, there is no `b.authors` path to query this way. In that case, you can write the query via `Author.books` or use appropriate SQL.
 
-### `JOIN` và `JOIN FETCH` có mục tiêu khác nhau
+### `JOIN` and `JOIN FETCH` have different goals
 
 ~~~java
 select a from Author a join a.books b where b.title = :title
 ~~~
 
-`join` thường dùng để lọc/chiếu dữ liệu theo quan hệ. Nó không đồng nghĩa Hibernate phải nạp sẵn toàn bộ collection `a.books`.
+`join` is usually used to filter/project data along the relationship. It does not imply Hibernate must eagerly load the entire `a.books` collection.
 
 ~~~java
 select distinct a
@@ -699,13 +699,13 @@ left join fetch a.books
 where a.id = :authorId
 ~~~
 
-`join fetch` yêu cầu nạp collection `books` cùng với entity `Author` trong truy vấn. Dữ liệu SQL có thể có nhiều dòng cho cùng tác giả, vì mỗi sách tạo một dòng trong kết quả join. Khi trả về root entity, cần hiểu cơ chế loại trùng kết quả của phiên bản Hibernate; ở Hibernate 6, root duplicates do collection fetch join thường được loại tự động trong bộ nhớ. Sử dụng `distinct` trong JPQL có thể giúp diễn đạt ý định nhưng không thay đổi bản chất số dòng trung gian.
+`join fetch` requests loading the `books` collection alongside the `Author` entity in the query. The SQL data can have multiple rows for the same author, because each book produces a row in the join result. When returning root entities, understand your Hibernate version's result deduplication behavior; in Hibernate 6, root duplicates from collection fetch joins are typically removed automatically in memory. Using `distinct` in JPQL can help express intent, though it does not change the underlying intermediate row count.
 
-## 14. Lazy loading và vấn đề N+1
+## 14. Lazy loading and the N+1 problem
 
-`@ManyToMany` mặc định có `fetch = FetchType.LAZY` theo JPA. Hibernate thường tải các entity chính trước và chỉ tải collection khi thực sự truy cập.
+`@ManyToMany` defaults to `fetch = FetchType.LAZY` per JPA. Hibernate usually loads the root entities first and only loads the collection when actually accessed.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Author> authors = em.createQuery(
@@ -717,21 +717,21 @@ for (Author author : authors) {
 }
 ~~~
 
-Nếu có 100 tác giả và Hibernate cần query riêng cho `books` của từng tác giả, ứng dụng có thể gặp **N+1 query**: một query lấy tác giả và nhiều query bổ sung lấy collection.
+If there are 100 authors and Hibernate needs separate queries for each author's `books`, the application can hit **N+1 queries**: one query fetching authors and many extra queries fetching collections.
 
-Các hướng xử lý:
+Approaches to handle this:
 
-- Với một tác giả và số sách vừa phải, có thể dùng `join fetch`.
-- Với danh sách nhiều tác giả, cân nhắc batch fetching, truy vấn theo đợt hoặc DTO projection chỉ lấy dữ liệu cần hiển thị.
-- Với trang thống kê chỉ cần số sách, có thể truy vấn `COUNT` thay vì tải toàn bộ sách.
-- Giữ truy cập lazy collection trong phạm vi persistence context phù hợp; sau khi đóng session, truy cập collection chưa tải có thể ném `LazyInitializationException`.
-- Không chuyển mọi quan hệ sang `EAGER` chỉ để tránh N+1; nạp sớm có thể tạo số query hoặc số dòng lớn hơn.
+- For a single author and a moderate number of books, `join fetch` can be used.
+- For a list of many authors, consider batch fetching, batched queries, or DTO projections fetching only the data needed for display.
+- For a statistics page needing only book counts, query `COUNT` instead of loading all books.
+- Keep lazy collection access within an appropriate persistence context scope; after closing the session, accessing an unloaded collection can throw `LazyInitializationException`.
+- Do not switch every association to `EAGER` just to avoid N+1; eager fetching can generate even more queries or larger row counts.
 
-### Cẩn trọng với phân trang collection fetch join
+### Be careful with paginating a collection fetch join
 
-Nếu truy vấn có `join fetch` một collection và đồng thời phân trang bằng `setFirstResult`/`setMaxResults`, một entity gốc có thể chiếm nhiều hàng SQL. Hibernate có thể phải phân trang ở bộ nhớ hoặc từ chối tùy cấu hình, dẫn đến hiệu năng rất xấu.
+If a query has `join fetch` on a collection while paginating with `setFirstResult`/`setMaxResults`, one root entity can occupy multiple SQL rows. Hibernate may have to paginate in memory or reject the query depending on configuration, leading to very poor performance.
 
-Cách tiếp cận thường tốt hơn là phân trang **ID entity gốc trước**, sau đó nạp dữ liệu liên quan cho tập ID được chọn bằng query thứ hai hoặc batch fetching.
+A usually better approach is to paginate **the root entity IDs first**, then load the related data for the selected set of IDs with a second query or batch fetching.
 
 ~~~java
 List<Long> pageIds = em.createQuery(
@@ -753,35 +753,35 @@ List<Author> authors = pageIds.isEmpty()
     .getResultList();
 ~~~
 
-Đoạn này là minh họa kỹ thuật hai truy vấn, không bảo đảm truy vấn thứ hai giữ nguyên thứ tự `pageIds`. Nếu cần hiển thị đúng thứ tự trang, sắp lại kết quả theo thứ tự ID đã lấy, và chọn một chiến lược nhất quán trước các thay đổi dữ liệu đồng thời.
+This snippet illustrates the two-query technique and does not guarantee the second query preserves the order of `pageIds`. If exact page ordering must be displayed, re-sort the result according to the fetched ID order, and choose a consistency strategy in the face of concurrent data changes.
 
-## 15. Không fetch join nhiều collection một cách tùy ý
+## 15. Do not fetch-join multiple collections arbitrarily
 
-Giả sử một tác giả có 10 sách và 5 giải thưởng. Nếu fetch join cả `books` và `awards` trong cùng SQL, kết quả trung gian có thể có:
+Suppose an author has 10 books and 5 awards. If you fetch-join both `books` and `awards` in the same SQL, the intermediate result can contain:
 
 ~~~text
-1 tác giả × 10 sách × 5 giải thưởng = 50 dòng
+1 author × 10 books × 5 awards = 50 rows
 ~~~
 
-Với nhiều collection, số dòng có thể tăng rất nhanh và khiến ORM tốn thời gian đọc dữ liệu, loại trùng và dựng object.
+With multiple collections, row counts can grow rapidly and make the ORM spend significant time reading data, deduplicating, and building objects.
 
-Nếu collection là bag (ví dụ một `List` được ánh xạ không có index), Hibernate còn có thể báo `MultipleBagFetchException` khi đồng thời fetch nhiều bag do không phân biệt được bản sao thật với bản sao sinh ra từ phép JOIN.
+If the collections are bags (e.g., an unindexed `List` mapping), Hibernate can also throw `MultipleBagFetchException` when fetching multiple bags simultaneously because it cannot distinguish true duplicates from duplicates produced by the JOIN.
 
-Thay bag bằng `Set` chỉ để làm lỗi biến mất có thể đổi ngữ nghĩa dữ liệu và **không giải quyết hoàn toàn vấn đề nhân số dòng SQL**. Cần thiết kế fetch theo nhu cầu: tách truy vấn, batch fetch, projection, paging hoặc thay đổi mô hình quan hệ khi nghiệp vụ yêu cầu.
+Switching bags to `Set` merely to make the error disappear can change data semantics and **does not completely solve SQL row multiplication**. Design fetching around actual needs: separate queries, batch fetch, projections, paging, or changing the relationship model when required by the domain.
 
-## 16. Vì sao bảng liên kết cần ràng buộc và chỉ mục?
+## 16. Why does the join table need constraints and indexes?
 
-Mô hình Java với `@ManyToMany` không tự bảo đảm schema thực tế được bảo vệ nếu bảng do migration hoặc công cụ khác tạo ra.
+A Java model with `@ManyToMany` does not guarantee the actual schema is protected if tables are created by migrations or other tools.
 
-Một bảng liên kết thuần thường cần:
+A pure join table typically needs:
 
-1. Hai FK đúng bảng/khóa được tham chiếu.
-2. `NOT NULL` trên hai FK nếu không cho phép liên kết khuyết.
-3. `PRIMARY KEY(author_id, book_id)` hoặc `UNIQUE(author_id, book_id)` để loại bỏ liên kết trùng khi nghiệp vụ yêu cầu.
-4. Chỉ mục phục vụ cả hai hướng truy vấn phổ biến.
-5. Quy tắc xóa phù hợp: `RESTRICT`/`NO ACTION` hoặc `ON DELETE CASCADE` tại FK tùy thiết kế.
+1. Two FKs pointing to the correct referenced tables/keys.
+2. `NOT NULL` on both FKs if incomplete links are disallowed.
+3. `PRIMARY KEY(author_id, book_id)` or `UNIQUE(author_id, book_id)` to prevent duplicate links when required by business rules.
+4. Indexes supporting both common query directions.
+5. Appropriate delete rules: `RESTRICT`/`NO ACTION` or `ON DELETE CASCADE` on the FKs depending on design.
 
-Ví dụ một bảng **không** có unique pair:
+Example of a table **without** a unique pair:
 
 ~~~sql
 CREATE TABLE author_books_without_unique (
@@ -790,29 +790,29 @@ CREATE TABLE author_books_without_unique (
 );
 ~~~
 
-Cho phép:
+Allows:
 
 ~~~sql
 INSERT INTO author_books_without_unique(author_id, book_id)
 VALUES (1, 10), (1, 10);
 ~~~
 
-Nếu nghiệp vụ coi một cặp tác giả–sách chỉ có một mối liên kết, đây là dữ liệu trùng. `Set<Book>` ở một instance Java không đảm bảo chống trùng cho mọi đường ghi vào bảng.
+If the business considers one author–book pair to have only a single link, this is duplicate data. `Set<Book>` in a single Java instance does not guarantee uniqueness across all write paths into the table.
 
-### Ràng buộc khóa ghép và thao tác DELETE
+### Composite key constraint and DELETE operations
 
-Khi xóa một liên kết có khóa ghép `(author_id, book_id)`, điều kiện trên cả hai cột xác định duy nhất cặp cần xóa:
+When deleting a link with composite key `(author_id, book_id)`, filtering on both columns uniquely identifies the pair to delete:
 
 ~~~sql
 DELETE FROM author_books
 WHERE author_id = 1 AND book_id = 10;
 ~~~
 
-Nếu muốn tìm tất cả sách của tác giả, lọc `author_id`. Nếu muốn tìm tất cả tác giả của sách, lọc `book_id`. Cấu trúc chỉ mục vì thế nên phù hợp cả hai chiều điều hướng nếu cả hai đều có tải đáng kể.
+To find all books by an author, filter by `author_id`. To find all authors of a book, filter by `book_id`. The index structure should therefore fit both navigation directions if both carry significant load.
 
-## 17. Khi nào `@ManyToMany` không còn là lựa chọn tốt?
+## 17. When is `@ManyToMany` no longer a good choice?
 
-Hãy xét bài toán **sinh viên đăng ký môn học**. Ban đầu, có thể biểu diễn:
+Consider the **student course enrollment** problem. Initially, it could be represented as:
 
 ~~~java
 @ManyToMany
@@ -824,23 +824,23 @@ Hãy xét bài toán **sinh viên đăng ký môn học**. Ban đầu, có thể
 private Set<Course> courses;
 ~~~
 
-Nếu bảng `enrollments` chỉ có `student_id` và `course_id`, `@ManyToMany` thuần túy khá tự nhiên.
+If the `enrollments` table only has `student_id` and `course_id`, pure `@ManyToMany` is quite natural.
 
-Nhưng sau đó nghiệp vụ cần thêm:
+Later, however, the business needs to add:
 
-- Thời điểm sinh viên đăng ký.
-- Trạng thái: đang học, rút môn, hoàn thành.
-- Điểm cuối kỳ.
-- Học kỳ hoặc đợt học.
-- Người phê duyệt.
-- Quy tắc có được đăng ký lại cùng môn ở học kỳ khác hay không.
+- When the student enrolled.
+- Status: active, withdrawn, completed.
+- Final grade.
+- Term or cohort.
+- Approver.
+- Rule on whether re-enrolling in the same course in another term is allowed.
 
-Lúc đó **mối liên kết tự mang dữ liệu và vòng đời nghiệp vụ**. Thay vì cố “gắn thêm field” trực tiếp lên `@ManyToMany`, thường nên tạo một **entity trung gian** như `Enrollment` và phân rã quan hệ N:N thành hai quan hệ N:1.
+At that point **the link itself carries data and a business lifecycle**. Rather than trying to “attach extra fields” directly onto `@ManyToMany`, it is usually better to create an **intermediate entity** like `Enrollment` and decompose the N:N relationship into two N:1 relationships.
 
 ~~~mermaid
 erDiagram
-    STUDENTS ||--o{ ENROLLMENTS : "dang_ky"
-    COURSES ||--o{ ENROLLMENTS : "duoc_dang_ky"
+    STUDENTS ||--o{ ENROLLMENTS : "enrolls"
+    COURSES ||--o{ ENROLLMENTS : "receives"
     STUDENTS {
         bigint id PK
         varchar name
@@ -858,11 +858,11 @@ erDiagram
     }
 ~~~
 
-**Bảng trung gian có các thuộc tính nghiệp vụ là một khái niệm thực thể riêng**, không chỉ là join table vô danh của collection.
+**An intermediate table with business attributes is its own entity concept**, not just an anonymous collection join table.
 
-## 18. Ánh xạ bảng liên kết thành entity `Enrollment`
+## 18. Mapping the join table as an `Enrollment` entity
 
-Giả sử mỗi sinh viên chỉ được có một bản ghi đăng ký cho một môn trong mô hình giản lược. Ta chọn khóa thay thế `id` cho `Enrollment` và ràng buộc `UNIQUE(student_id, course_id)`.
+Suppose each student can have only one enrollment record per course in a simplified model. We choose a surrogate key `id` for `Enrollment` and a `UNIQUE(student_id, course_id)` constraint.
 
 ~~~sql
 CREATE TABLE students (
@@ -963,9 +963,9 @@ public class Enrollment {
 }
 ~~~
 
-Ở đây `Student` và `Course` là entity riêng có `@Id` hợp lệ, được đăng ký trong persistence unit. Có thể chỉ ánh xạ một chiều ở `Enrollment`, hoặc khai báo collection `@OneToMany(mappedBy = "student")` và `@OneToMany(mappedBy = "course")` nếu thật sự cần điều hướng ngược.
+Here `Student` and `Course` are separate entities with valid `@Id`s registered in the persistence unit. You can map only unidirectionally on `Enrollment`, or declare `@OneToMany(mappedBy = "student")` and `@OneToMany(mappedBy = "course")` collections if reverse navigation is genuinely needed.
 
-Khi đó thao tác nghiệp vụ có thể là:
+Then the business operation can be:
 
 ~~~java
 Student student = em.find(Student.class, studentId);
@@ -980,85 +980,85 @@ Enrollment enrollment = new Enrollment(
 em.persist(enrollment);
 ~~~
 
-Đoạn mã được thực hiện trong transaction thích hợp; biến `studentId`/`courseId` cần trỏ tới entity tồn tại và `LocalDate` được import từ `java.time`. Nếu cùng cặp đã có, unique constraint bảo vệ tính duy nhất. Nếu mô hình cho phép đăng ký cùng môn ở nhiều học kỳ, cần **đưa học kỳ vào định danh nghiệp vụ/ràng buộc unique** phù hợp, chẳng hạn `(student_id, course_id, term_id)`.
+The snippet runs within an appropriate transaction; `studentId`/`courseId` must point to existing entities and `LocalDate` is imported from `java.time`. If the same pair already exists, the unique constraint protects uniqueness. If the model allows enrolling in the same course across multiple terms, **include term in the business identity/unique constraint**, such as `(student_id, course_id, term_id)`.
 
-### So sánh `@ManyToMany` thuần và entity liên kết
+### Comparing pure `@ManyToMany` and an association entity
 
-| Tiêu chí | `@ManyToMany` | Entity liên kết như `Enrollment` |
+| Criterion | `@ManyToMany` | Association entity like `Enrollment` |
 | --- | --- | --- |
-| Bảng trung gian | Hibernate quản lý qua collection association | Được ánh xạ thành entity riêng |
-| Chỉ chứa hai FK | Phù hợp | Có thể, nhưng đôi khi dư mô hình |
-| Có `enrolledAt`, `status`, `grade` | Không biểu đạt trực tiếp như một thuộc tính của cạnh | Biểu đạt tự nhiên thành field của entity |
-| Cần truy vấn/đổi trạng thái của từng liên kết | Bất tiện | Thuận tiện |
-| Muốn nhiều liên kết giữa cùng cặp theo kỳ khác nhau | Không tự giải quyết | Có thể dùng ID và unique key theo ngữ cảnh |
-| Cần `@Version` trên liên kết | Không có entity liên kết để version trực tiếp | Có thể thêm `@Version` |
-| Vòng đời liên kết độc lập | Hạn chế | Đầy đủ hơn, cần quản lý rõ ràng |
+| Intermediate table | Managed by Hibernate via collection association | Mapped as a dedicated entity |
+| Contains only two FKs | Suitable | Possible, though sometimes over-modeled |
+| Has `enrolledAt`, `status`, `grade` | Cannot express directly as edge attributes | Expressed naturally as entity fields |
+| Need to query/update state of individual links | Awkward | Convenient |
+| Want multiple links between same pair across terms | Not handled automatically | Can use ID and context-scoped unique key |
+| Need `@Version` on the link | No association entity to version directly | Can add `@Version` |
+| Independent link lifecycle | Limited | Richer, requires explicit management |
 
-Một cách khác là dùng **khóa ghép** `(student_id, course_id)` cho `Enrollment` qua `@EmbeddedId` và `@MapsId`. Cách đó phù hợp khi cặp FK thật sự là định danh ổn định của hàng liên kết; khóa thay thế trong ví dụ giúp mã minh họa ngắn hơn và dễ bổ sung thuộc tính riêng.
+Another option is using a **composite key** `(student_id, course_id)` for `Enrollment` via `@EmbeddedId` and `@MapsId`. That approach works well when the FK pair is truly the stable identifier of the link row; the surrogate key in the example keeps the sample code shorter and makes adding extra attributes easier.
 
-## 19. Điều gì xảy ra khi xóa một entity đang có liên kết?
+## 19. What happens when deleting an entity that still has links?
 
-Giả sử tác giả `id=1` liên quan đến các sách 10 và 11. Khi yêu cầu xóa tác giả:
+Suppose author `id=1` is linked to books 10 and 11. When deleting the author:
 
 ~~~java
 Author author = em.find(Author.class, 1L);
 em.remove(author);
 ~~~
 
-Muốn transaction thành công, hệ thống phải bảo đảm những hàng liên kết có `author_id=1` không còn vi phạm FK sau khi hàng `authors.id=1` bị xóa. Hibernate có thể xóa join table rows khi đồng bộ xóa entity/collection; database cũng có thể xử lý tùy lựa chọn FK `ON DELETE CASCADE`. Hành vi chính xác phụ thuộc mapping và DDL.
+For the transaction to succeed, the system must ensure link rows with `author_id=1` will no longer violate FKs after row `authors.id=1` is deleted. Hibernate may delete join table rows when synchronizing entity/collection deletion; the database may also handle it depending on FK `ON DELETE CASCADE` choices. Exact behavior depends on mapping and DDL.
 
-Hai nguyên tắc cần giữ:
+Two rules to preserve:
 
-1. **Xóa Author không có nghĩa phải xóa Book.** Sách có vòng đời riêng và có thể liên quan tác giả khác.
-2. Nếu tự viết SQL hoặc xử lý bulk delete, phải đảm bảo **ràng buộc FK trên join table** được giải quyết và trạng thái persistence context/cache không còn dựa trên liên kết cũ.
+1. **Deleting an Author does not mean deleting Books.** Books have their own lifecycle and may involve other authors.
+2. If writing SQL manually or using bulk delete, ensure **FK constraints on the join table** are satisfied and the persistence context/cache state no longer relies on the old links.
 
-Với các nghiệp vụ cần “ẩn sách”, “hủy đăng ký”, “ngừng vai trò” nhưng phải giữ lịch sử, đừng xóa link ngay nếu lịch sử là dữ liệu quan trọng. Đó là dấu hiệu nên dùng entity liên kết có trạng thái hoặc thời hạn hiệu lực, thay vì join table thuần.
+For business cases requiring “hide book”, “cancel enrollment”, or “revoke role” while preserving history, do not delete the link immediately if history is important data. That is a sign to use an association entity with a status or effective period rather than a pure join table.
 
-## 20. Tránh cập nhật hai phía không nhất quán
+## 20. Avoiding inconsistent updates across both sides
 
-Trong quan hệ hai chiều, một lỗi khó phát hiện là cập nhật mỗi bên tại một thời điểm khác nhau:
+In a bidirectional relationship, a subtle bug is updating each side at different times:
 
 ~~~java
-// Không nên:
+// Avoid:
 book.getAuthors().add(author);
 
-// Sau đó ở một nơi khác, có thể rất muộn:
+// Later somewhere else, possibly much later:
 author.getBooks().add(book);
 ~~~
 
-Giữa hai thao tác, đồ thị Java không nhất quán. Nếu flush xảy ra hoặc logic kiểm tra membership chạy xen vào, dữ liệu có thể không phản ánh mong muốn.
+Between the two operations, the Java graph is inconsistent. If a flush occurs or membership-checking logic intervenes, data may not reflect what was intended.
 
-Một cách thiết kế rõ ràng là giới hạn việc thay đổi association qua phương thức ở owning side:
+A cleaner design is restricting association mutations through methods on the owning side:
 
 ~~~java
 author.addBook(book);
 author.removeBook(book);
 ~~~
 
-Phương thức helper cập nhật cả hai collection trong cùng lần gọi, giúp code nghiệp vụ dễ đọc và giảm nguy cơ quên phía inverse.
+Helper methods update both collections in a single call, making business code easier to read and reducing the risk of forgetting the inverse side.
 
-Nếu muốn áp dụng helper cho hai đối tượng từ **hai persistence context khác nhau**, cần cân nhắc trạng thái managed/detached. Một entity mới nạp trong context hiện tại và một object detached cùng ID không nhất thiết là cùng Java instance. Tránh đưa object detached không được xử lý vào collection managed rồi mong ORM luôn suy ra đúng kết quả; khi cần, lấy managed reference hoặc nạp entity trong transaction hiện hành.
+If you want to apply a helper to two objects from **two different persistence contexts**, consider managed/detached states. A newly loaded entity in the current context and a detached object with the same ID are not necessarily the same Java instance. Avoid passing an unhandled detached object into a managed collection expecting the ORM to always deduce the right outcome; when needed, obtain a managed reference or load the entity in the active transaction.
 
-## 21. Lỗi và hiểu nhầm thường gặp
+## 21. Common errors and misconceptions
 
-| Biểu hiện | Nguyên nhân/cách hiểu | Hướng xử lý |
+| Symptom | Cause/misconception | Resolution |
 | --- | --- | --- |
-| Sửa `Book.authors` nhưng join table không đổi | Chỉ sửa phía inverse của quan hệ hai chiều | Thao tác trên owning side, đồng bộ hai phía |
-| Có hai join table khác nhau ngoài ý muốn | Khai báo `@ManyToMany` hai phía nhưng không dùng `mappedBy` để nối thành một association | Chỉ một phía sở hữu, phía kia ghi `mappedBy` đúng tên field |
-| `mappedBy` báo tên thuộc tính không tồn tại | Dùng tên bảng/cột thay vì tên property Java | Chỉ tên thuộc tính owning side, ví dụ `"books"` |
-| Chèn liên kết bị lỗi FK | Author/Book chưa tồn tại hoặc chưa được persist đúng | Persist entity mới, bảo đảm thứ tự và transaction |
-| Chèn liên kết bị lỗi unique/PK | Cặp FK đã tồn tại | Kiểm tra membership và ràng buộc cặp duy nhất |
-| Xóa Author làm xóa cả Book | CascadeType.REMOVE hoặc ALL lan sang entity được chia sẻ | Tránh REMOVE cascade trong N:N độc lập |
-| Xóa một link nhưng các entity vẫn còn | Hành vi đúng của relation removal | Chỉ dùng `em.remove` nếu thật sự muốn xóa entity |
-| Collection ngoài session báo `LazyInitializationException` | Collection lazy chưa nạp, context đã đóng | Thiết kế fetch trong phạm vi xử lý phù hợp |
-| Trang danh sách chậm hoặc quá nhiều SQL | N+1 hay fetch join nhiều collection | Xem query plan, batch/projection/phân trang |
-| Thêm cùng Book vào `Set` hai lần vẫn khó kiểm soát | Equality/hashCode của entity chưa phù hợp hoặc nhiều context | Hiểu ID/equals, bảo vệ cặp FK bằng DB constraint |
-| Muốn thêm field ngày đăng ký vào join table | `@ManyToMany` thuần không có entity cho link | Chuyển sang entity liên kết |
-| Xóa link bằng SQL mà Java vẫn hiện link | Persistence context/cache đang giữ bản cũ | Đồng bộ/clear/refresh khi thích hợp |
+| Modifying `Book.authors` does not change join table | Only mutated inverse side of bidirectional relationship | Operate on owning side, synchronize both sides |
+| Two unexpected join tables exist | Declared `@ManyToMany` on both sides without `mappedBy` connecting them into one association | Only one side owns; other side specifies `mappedBy` with exact field name |
+| `mappedBy` reports nonexistent property | Used table/column name instead of Java property name | Specify owning-side property name, e.g. `"books"` |
+| Inserting link fails with FK error | Author/Book does not exist or not properly persisted | Persist new entities, ensure ordering and transaction |
+| Inserting link fails with unique/PK error | FK pair already exists | Check membership and unique pair constraint |
+| Deleting Author deletes Book too | CascadeType.REMOVE or ALL propagates to shared entity | Avoid REMOVE cascade on independent N:N |
+| Removing a link leaves both entities intact | Expected behavior of relation removal | Only use `em.remove` if you truly want to delete the entity |
+| Collection outside session throws `LazyInitializationException` | Unloaded lazy collection, context already closed | Design fetching within the appropriate processing scope |
+| List page is slow or runs too many SQL queries | N+1 or fetch-joining multiple collections | Inspect query plan, batch/projection/pagination |
+| Adding same Book to `Set` twice is hard to control | Entity equality/hashCode unsuitable or multiple contexts | Understand ID/equals, guard FK pair with DB constraint |
+| Need to add enrollment date column to join table | Pure `@ManyToMany` has no entity for the link | Switch to an association entity |
+| Deleted link via SQL but Java still shows it | Persistence context/cache holds stale copy | Sync/clear/refresh when appropriate |
 
-### Lưu ý về tên và cấu trúc bảng mặc định
+### Note on default table names and structures
 
-JPA/Hibernate có quy tắc đặt tên mặc định cho join table và FK nếu không khai báo `@JoinTable`/`@JoinColumn`. Tên thực tế còn có thể bị ảnh hưởng bởi physical/implicit naming strategy. Vì vậy, với ứng dụng đã có schema hoặc quản lý bằng migration, nên khai báo rõ:
+JPA/Hibernate has default naming rules for join tables and FKs when `@JoinTable`/`@JoinColumn` are omitted. Actual names can also be affected by physical/implicit naming strategies. Therefore, in applications with existing schemas or migration-managed schemas, declare them explicitly:
 
 ~~~java
 @JoinTable(
@@ -1068,53 +1068,53 @@ JPA/Hibernate có quy tắc đặt tên mặc định cho join table và FK nế
 )
 ~~~
 
-Như vậy mapping thể hiện đúng cấu trúc bảng đã thống nhất, tránh lệ thuộc vào dự đoán tên mặc định của từng môi trường.
+This way the mapping reflects the agreed-upon table structure rather than relying on predicting environment-specific defaults.
 
-### Phân biệt JOIN TABLE và JOIN COLUMN
+### Distinguishing JOIN TABLE and JOIN COLUMN
 
-- `@JoinColumn` đặt tên **một cột khóa ngoại**.
-- `@JoinTable` đặt tên **bảng liên kết** và mô tả các FK đi qua bảng đó.
-- `mappedBy` chỉ **thuộc tính Java quản lý quan hệ ở phía còn lại**.
-- `@ManyToMany` diễn tả **bội số** của quan hệ, không thay cho khóa hay bảng cụ thể.
+- `@JoinColumn` names **a foreign key column**.
+- `@JoinTable` names **a join table** and describes the FKs passing through that table.
+- `mappedBy` identifies **the Java property managing the relationship on the other side**.
+- `@ManyToMany` expresses the **multiplicity** of the relationship, not a substitute for specific keys or tables.
 
-Một entity có thể tham gia nhiều `@ManyToMany` khác nhau, mỗi association dùng bảng liên kết riêng nếu nghiệp vụ là các quan hệ độc lập.
+One entity can participate in multiple distinct `@ManyToMany` associations, each using its own join table if they represent independent relationships.
 
-## 22. Lộ trình từ yêu cầu nghiệp vụ tới mapping
+## 22. Roadmap from business requirements to mapping
 
-Xem ba yêu cầu minh họa:
+Consider three illustrative requirements:
 
-**Yêu cầu A:** “Người dùng có nhiều vai trò; một vai trò được gán cho nhiều người dùng. Không có trạng thái riêng cho mỗi lần gán.”
+**Requirement A:** “A user has many roles; a role is assigned to many users. There is no separate state per assignment.”
 
-- Hai entity `User` và `Role`.
-- Một bảng `user_roles(user_id, role_id)`.
-- `@ManyToMany` với `Set<Role>`, unique trên cặp FK.
-- Chọn owning side rõ ràng và tránh cascade REMOVE sang vai trò dùng chung.
+- Two entities: `User` and `Role`.
+- One table `user_roles(user_id, role_id)`.
+- `@ManyToMany` with `Set<Role>`, unique on FK pair.
+- Choose a clear owning side and avoid cascade REMOVE onto shared roles.
 
-**Yêu cầu B:** “Sinh viên đăng ký môn học; cần lưu ngày đăng ký, điểm và học kỳ.”
+**Requirement B:** “A student enrolls in courses; we must store enrollment date, grade, and term.”
 
-- Hai entity `Student` và `Course`.
-- Một entity `Enrollment` có quan hệ `@ManyToOne` tới cả hai.
-- Bảng `enrollments` có các field nghiệp vụ và ràng buộc unique theo sinh viên, môn, học kỳ.
-- Thao tác thay trạng thái/điểm trực tiếp trên `Enrollment`.
+- Two entities: `Student` and `Course`.
+- One `Enrollment` entity having `@ManyToOne` relationships to both.
+- The `enrollments` table has business fields and a unique constraint on student, course, term.
+- Operations update status/grade directly on `Enrollment`.
 
-**Yêu cầu C:** “Tác giả có nhiều sách nhưng hệ thống chỉ cần duyệt từ tác giả đến sách.”
+**Requirement C:** “An author has many books, but the system only needs to navigate from author to books.”
 
-- Có thể dùng unidirectional `@ManyToMany`.
-- Không cần thêm collection `Book.authors` nếu không có use case thực sự.
-- Database vẫn có bảng `author_books` và vẫn có thể truy vấn hai chiều bằng SQL.
+- Can use unidirectional `@ManyToMany`.
+- No need to add `Book.authors` collection without a real use case.
+- The database still has `author_books` and can still query both directions via SQL.
 
-Các ví dụ cho thấy **tính hai chiều của Java API** và **có nên đặt entity trung gian** là hai quyết định khác nhau. Một quan hệ chỉ có hai FK vẫn có thể là hai chiều; một entity liên kết mang nhiều thuộc tính vẫn có thể chỉ có quan hệ điều hướng một chiều trong mã ứng dụng.
+These examples show that **bidirectionality of the Java API** and **whether to introduce an intermediate entity** are two separate decisions. A relationship with only two FKs can still be bidirectional; an association entity carrying many attributes can still have only unidirectional navigation in application code.
 
-## 23. Thực hành đọc và dự đoán SQL
+## 23. Practice reading and predicting SQL
 
-Giả sử database ban đầu:
+Suppose the initial database state is:
 
 **`authors`**
 
 | id | name |
 | ---: | --- |
 | 1 | An |
-| 2 | Bình |
+| 2 | Binh |
 
 **`books`**
 
@@ -1131,76 +1131,76 @@ Giả sử database ban đầu:
 | 1 | 11 |
 | 2 | 10 |
 
-### Bài 1: đọc quan hệ từ tác giả
+### Exercise 1: reading the relationship from author
 
-Gọi:
+Call:
 
 ~~~java
 Author a = em.find(Author.class, 1L);
 Set<Book> books = a.getBooks();
 ~~~
 
-**Đáp án:** Tác giả 1 liên kết tới sách 10 và 11. Việc lấy collection có thể kích hoạt một truy vấn SQL khi lazy loading; thứ tự duyệt `Set` không được bảo đảm nếu không có mapping thứ tự phù hợp.
+**Answer:** Author 1 links to books 10 and 11. Accessing the collection may trigger an SQL query via lazy loading; `Set` iteration order is not guaranteed without an appropriate ordering mapping.
 
-### Bài 2: bỏ một liên kết
+### Exercise 2: removing a link
 
-Trong transaction, gọi `a.removeBook(book10)` rồi commit.
+In a transaction, call `a.removeBook(book10)` and commit.
 
-**Đáp án:** Bảng liên kết còn các cặp `(1,11)` và `(2,10)`. Bảng `books` vẫn có cả sách 10 và 11. Tác giả 2 vẫn liên kết với sách 10.
+**Answer:** The join table keeps pairs `(1,11)` and `(2,10)`. The `books` table still has both books 10 and 11. Author 2 is still linked to book 10.
 
-### Bài 3: thêm liên kết trùng
+### Exercise 3: inserting a duplicate link
 
-Thực hiện SQL:
+Execute SQL:
 
 ~~~sql
 INSERT INTO author_books(author_id, book_id)
 VALUES (1, 11);
 ~~~
 
-trong khi cặp `(1,11)` đã tồn tại.
+while pair `(1,11)` already exists.
 
-**Đáp án:** Database từ chối vì `PRIMARY KEY(author_id, book_id)` đã có cặp đó. Java `Set` không phải yếu tố trực tiếp gây lỗi SQL; ràng buộc khóa của bảng mới bảo vệ dữ liệu ở database.
+**Answer:** The database rejects it because `PRIMARY KEY(author_id, book_id)` already has that pair. Java `Set` is not what directly causes the SQL error; the table's key constraint is what protects database data.
 
-### Bài 4: đổi chỉ một phía trong bộ nhớ
+### Exercise 4: changing only one side in memory
 
-Chỉ gọi:
+Call only:
 
 ~~~java
 book10.getAuthors().add(author1);
 ~~~
 
-trong mô hình `Book.authors` là inverse side.
+in a model where `Book.authors` is the inverse side.
 
-**Đáp án:** Đây không phải cách đúng để yêu cầu ghi membership, vì phía sở hữu đang là `Author.books`. Sử dụng `author1.addBook(book10)` giúp cập nhật đúng owning collection và cả inverse collection.
+**Answer:** This is not the right way to request writing membership, because the owning side is `Author.books`. Using `author1.addBook(book10)` updates both the owning collection and the inverse collection properly.
 
-### Bài 5: thêm thời gian tham gia
+### Exercise 5: adding participation start date
 
-Nghiệp vụ yêu cầu “mỗi tác giả có vai trò chính/phụ và ngày bắt đầu tham gia từng sách”.
+The business requires “each author has a primary/secondary role and a start date for each book”.
 
-**Đáp án:** Mối liên kết đã có dữ liệu riêng. Tạo entity như `BookContribution` chứa `author`, `book`, `role` và `startedAt` rồi ánh xạ hai `@ManyToOne` thường phù hợp hơn `@ManyToMany` thuần.
+**Answer:** The link now carries its own data. Creating an entity like `BookContribution` containing `author`, `book`, `role`, and `startedAt` and mapping two `@ManyToOne`s is usually more suitable than pure `@ManyToMany`.
 
-### Bài 6: chọn kiểu tập hợp
+### Exercise 6: choosing the collection type
 
-Một user không thể có hai lần cùng một role `ADMIN` tại một thời điểm.
+A user cannot hold the same `ADMIN` role twice at the same time.
 
-**Đáp án:** `Set<Role>` giúp biểu diễn membership không lặp trong Java; bảng `user_roles` cần unique/PK trên cặp `(user_id, role_id)` để bảo vệ tính duy nhất thật sự.
+**Answer:** `Set<Role>` expresses non-duplicate membership in Java; the `user_roles` table needs a unique/PK constraint on `(user_id, role_id)` to truly enforce uniqueness.
 
-## 24. Tổng hợp cách ra quyết định
+## 24. Summary of decision-making
 
 ~~~mermaid
 flowchart TD
-    A["Có quan hệ nhiều-nhiều giữa hai entity?"] --> B{"Mỗi liên kết có thuộc tính nghiệp vụ?"}
-    B -- "Có" --> C["Tạo entity liên kết và hai @ManyToOne"]
-    B -- "Không" --> D{"Cần điều hướng từ cả hai phía?"}
-    D -- "Không" --> E["Unidirectional @ManyToMany"]
-    D -- "Có" --> F["Bidirectional @ManyToMany: owning side và mappedBy"]
-    E --> G["Định nghĩa @JoinTable và hai FK"]
+    A["Many-to-many relationship between two entities?"] --> B{"Does each link have business attributes?"}
+    B -- "Yes" --> C["Create an association entity and two @ManyToOne"]
+    B -- "No" --> D{"Need navigation from both sides?"}
+    D -- "No" --> E["Unidirectional @ManyToMany"]
+    D -- "Yes" --> F["Bidirectional @ManyToMany: owning side and mappedBy"]
+    E --> G["Define @JoinTable and two FKs"]
     F --> G
-    G --> H["Ràng buộc duy nhất cặp FK, chỉ mục phù hợp"]
-    H --> I["Chọn Set/List theo ngữ nghĩa dữ liệu"]
-    I --> J["Xem cascade, fetch, transaction và helper methods"]
+    G --> H["Unique constraint on FK pair, suitable indexes"]
+    H --> I["Choose Set/List per data semantics"]
+    I --> J["Review cascade, fetch, transaction, and helper methods"]
 ~~~
 
-Trong một mô hình `@ManyToMany` thuần, **bảng liên kết là nơi lưu những cặp khóa ngoại**, `@JoinTable` mô tả cách đi qua bảng ấy, và **owning side** quyết định các thay đổi association nào được Hibernate đồng bộ. Phía inverse dùng `mappedBy` để chia sẻ cùng một mapping, thay vì tạo quan hệ độc lập khác. Việc thêm hoặc xóa một mối liên kết chỉ thay đổi **hàng ở join table**, không mặc định tạo hoặc xóa entity ở hai đầu.
+In a pure `@ManyToMany` model, **the join table stores the foreign-key pairs**, `@JoinTable` describes how to traverse that table, and **the owning side** determines which association changes Hibernate synchronizes. The inverse side uses `mappedBy` to share the same mapping rather than creating a separate independent relationship. Adding or removing a link only modifies **rows in the join table**, without creating or deleting the entities at either end by default.
 
-Khi một mối liên kết cần thuộc tính, trạng thái hoặc vòng đời riêng, hãy biến nó thành **entity trung gian**. Quyết định này giúp schema phản ánh đúng nghiệp vụ, hỗ trợ truy vấn và cập nhật rõ ràng, đồng thời tránh lạm dụng cascade, collection semantics và fetch của `@ManyToMany`.
+When a relationship needs its own attributes, state, or lifecycle, turn it into an **intermediate entity**. That decision makes the schema reflect the domain accurately, supports clear querying and updating, and avoids misusing cascade, collection semantics, and fetching of `@ManyToMany`.

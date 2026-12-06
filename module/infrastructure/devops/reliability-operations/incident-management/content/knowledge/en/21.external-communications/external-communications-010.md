@@ -1,272 +1,272 @@
-# Chia sẻ báo cáo sau sự cố với mức chi tiết và phạm vi phù hợp
+# Sharing Post-Incident Reports with Appropriate Detail and Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích mục đích của báo cáo sau sự cố và phân biệt báo cáo công khai, báo cáo riêng cho khách hàng, phụ lục kỹ thuật cho partner và bản phân tích nội bộ.
-2. Xác định audience, mục đích sử dụng, phạm vi dịch vụ/tenant/thời gian và quyền tiếp cận trước khi chọn nội dung cần chia sẻ.
-3. Trình bày timeline, impact, response, recovery, nguyên nhân gốc và yếu tố góp phần theo mức bằng chứng; phân biệt fact, inference, hypothesis và nội dung chưa kết luận.
-4. Chọn mức chi tiết phù hợp để người nhận hiểu điều đã xảy ra, điều đã được khắc phục, rủi ro còn lại và hành động tiếp theo.
-5. Bảo vệ dữ liệu cá nhân, bí mật khách hàng, credential, security-sensitive detail, thông tin hợp đồng và dữ liệu của bên thứ ba khi soạn báo cáo.
-6. Thực hiện redaction/minimization có kiểm soát, giữ nguyên ý nghĩa trọng yếu và tránh biến việc bảo vệ thông tin thành che giấu tác động có liên quan.
-7. Thiết lập quy trình technical, business, Security/Privacy, Legal/Compliance và Comms review; phê duyệt đúng authority, version, audience và kênh.
-8. Phân phối báo cáo an toàn, xác minh recipient, quản lý NDA/access, version, retention, correction và lịch sử audit.
-9. Trả lời câu hỏi sau sự cố, xử lý yêu cầu chi tiết hơn và cập nhật báo cáo khi phát hiện mới làm thay đổi kết luận.
-10. Đánh giá chất lượng báo cáo, chuyển remediation thành hành động có owner và tiêu chí nghiệm thu, đồng thời duy trì postmortem không đổ lỗi.
+1. Explain the purpose of post-incident reports and distinguish public reports, customer-specific reports, partner technical appendices, and internal postmortems.
+2. Identify audience, intended use, service/tenant/time scope, and access rights before choosing content to share.
+3. Present timeline, impact, response, recovery, root causes, and contributing factors matched to evidence; separate facts, inferences, hypotheses, and inconclusive items.
+4. Select appropriate detail so recipients understand what happened, what was fixed, remaining risks, and next actions.
+5. Protect personal data, customer secrets, credentials, security-sensitive details, contractual info, and third-party data when drafting reports.
+6. Perform controlled redaction/minimization while preserving material meaning and avoiding using privacy protection to conceal relevant impact.
+7. Establish technical, business, Security/Privacy, Legal/Compliance, and Comms review workflows; approve matching authority, version, audience, and channel.
+8. Distribute reports securely, verify recipients, manage NDAs/access, versions, retention, corrections, and audit trails.
+9. Handle post-incident inquiries, requests for deeper detail, and report updates when new findings alter conclusions.
+10. Evaluate report quality, convert remediation into owned actions with acceptance criteria, and sustain blameless postmortems.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **chia sẻ báo cáo sau sự cố với mức chi tiết, phạm vi và quyền truy cập phù hợp cho từng nhóm người nhận**.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, severity classification, and Incident Command organization through investigation, mitigation, and recovery verification; alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **sharing post-incident reports with appropriate detail, scope, and access controls for each recipient group**.
 
-> **Nguyên tắc:** Một báo cáo phải trung thực về tác động, những gì tổ chức đã biết, những gì chưa thể kết luận và các cải tiến cần thực hiện. Mức chi tiết thay đổi theo audience và quyền truy cập; sự thật trọng yếu không được bóp méo khi rút gọn hoặc redaction.
+> **Principle:** Reports must be honest about impact, what the organization knows, what remains inconclusive, and improvements underway. Detail varies by audience and access rights; material truth must never be distorted during summarization or redaction.
 
-Tên dịch vụ, incident ID, mốc giờ, số liệu, khách hàng, tổ chức và ví dụ trong bài là **giả định phục vụ đào tạo**. Không xem nội dung là tư vấn pháp lý, policy phân loại dữ liệu hoặc cam kết công bố mặc định. Nghĩa vụ thông báo, quyền chia sẻ, thời hạn lưu giữ và phê duyệt thực tế phải theo hợp đồng, quy định áp dụng và authority của tổ chức.
+Service names, incident IDs, timestamps, metrics, customers, organizations, and examples in this lesson are **hypothetical for training**. Do not treat content as legal advice, data classification policy, or default disclosure commitments. Real notification obligations, sharing authority, retention periods, and approvals must follow contracts, applicable regulations, and organizational authority.
 
 ---
 
-## 1. Vì sao cần báo cáo sau sự cố?
+## 1. Why Share Post-Incident Reports?
 
-Trong lúc incident diễn ra, status update tập trung vào tình trạng hiện tại, tác động và hành động người dùng cần làm. Sau khi dịch vụ ổn định, nhiều người cần một lời giải thích có cấu trúc hơn:
-- Điều gì đã xảy ra?
-- Ai hoặc hệ thống nào bị ảnh hưởng?
-- Tổ chức phát hiện và phản ứng ra sao?
-- Điều gì giúp khôi phục?
-- Nguyên nhân nào đã được xác nhận?
-- Điều gì còn chưa rõ?
-- Tổ chức sẽ thay đổi điều gì để giảm khả năng tái diễn?
+During an incident, status updates focus on current state, impact, and user actions. After services stabilize, stakeholders need a more structured explanation:
+- What happened?
+- Who or which systems were affected?
+- How did the organization detect and respond?
+- What restored service?
+- Which causes were confirmed?
+- What remains unclear?
+- What will change to reduce recurrence?
 
-Báo cáo sau sự cố tạo cơ sở để khách hàng đánh giá tác động, partner điều chỉnh tích hợp, Support trả lời câu hỏi còn lại và tổ chức học từ sự kiện. Một báo cáo tốt tăng khả năng hiểu và tin cậy vì nó cho thấy facts, quyết định, giới hạn và trách nhiệm được trình bày có hệ thống.
+Post-incident reports help customers assess impact, partners adjust integrations, Support close remaining inquiries, and the organization learn. Well-crafted reports build clarity and trust by presenting facts, decisions, limits, and accountability systematically.
 
-### 1.1. Báo cáo sau sự cố khác status update
+### 1.1. Post-Incident Reports Differ from Status Updates
 
-| Artifact | Mục đích | Nội dung điển hình |
+| Artifact | Purpose | Typical content |
 | --- | --- | --- |
-| **Status update** | Cung cấp trạng thái kịp thời trong incident | Impact hiện tại, state, workaround, next update. |
-| **Recovery notice** | Xác nhận phạm vi đã phục hồi và việc còn mở | Recovery criteria, remaining work, customer guidance. |
-| **Post-incident report** | Giải thích incident sau khi có đủ bằng chứng | Summary, impact, timeline, response, causes, remediation. |
-| **Internal postmortem** | Học tập và cải tiến nội bộ | Technical details, contributing factors, decision context, systemic actions. |
-| **Regulatory/contractual notification** | Đáp ứng nghĩa vụ theo quy định/hợp đồng | Nội dung, thời hạn, recipient và format theo authority chuyên trách. |
+| **Status update** | Timely state during active incident | Current impact, state, workaround, next update. |
+| **Recovery notice** | Confirm recovered scope and open work | Recovery criteria, remaining work, customer guidance. |
+| **Post-incident report** | Explain incident after sufficient evidence | Summary, impact, timeline, response, causes, remediation. |
+| **Internal postmortem** | Internal learning and system fixes | Technical specifics, contributing factors, decision context, systemic actions. |
+| **Regulatory/contractual notification** | Fulfill statutory/contractual obligations | Content, deadlines, recipients, format per dedicated authority. |
 
-Một post-incident report có thể được tạo từ kết quả postmortem, nhưng không phải mọi phần của bản nội bộ đều phù hợp để chia sẻ bên ngoài.
+An external post-incident report can draw from postmortem findings, yet not every part of an internal postmortem is fit for external release.
 
-### 1.2. Báo cáo không phải bản tự biện hộ
+### 1.2. A Report Is Not a Self-Defense Piece
 
-Báo cáo không nên chỉ liệt kê những gì tổ chức làm đúng hoặc đổ lỗi cho một cá nhân, vendor hay khách hàng. Mục đích là mô tả sự kiện, tác động, cách ứng phó, bằng chứng và cải tiến.
+Reports should not cherry-pick what went right or blame an individual, vendor, or customer. Their job is describing events, impact, response, evidence, and improvements.
 
-Không được giảm nhẹ tác động đã xác minh, né câu hỏi quan trọng bằng ngôn ngữ mơ hồ hoặc biến một giả thuyết có lợi thành kết luận. Cũng không cần công bố mọi chi tiết kỹ thuật nội bộ nếu chi tiết đó không giúp audience hiểu sự kiện và có thể tạo rủi ro.
+Never downplay verified impact, dodge tough questions with vague phrasing, or present a flattering hypothesis as fact. Nor expose internal technical internals that fail to aid audience understanding while introducing risk.
 
-### 1.3. Báo cáo có thể có nhiều phiên bản hợp lệ
+### 1.3. Multiple Valid Versions Can Coexist
 
-Một bản public summary và một bản technical appendix cho partner có thể khác nhau về độ chi tiết. Chúng vẫn phải nhất quán về:
-- Incident identity và khoảng thời gian.
-- Phạm vi ảnh hưởng đã xác minh.
+A public summary and a partner technical appendix may differ in depth while staying consistent across:
+- Incident identity and timeframe.
+- Verified impact scope.
 - Recovery state.
-- Nguyên nhân/kết luận ở mức bằng chứng.
-- Các hạn chế và điều chưa biết.
-- Remediation đã cam kết công bố.
-- Thời điểm và version của báo cáo.
+- Causes/conclusions matched to evidence.
+- Limitations and unknowns.
+- Publicly committed remediation.
+- Report timestamp and version.
 
-## 2. Xác định audience, mục đích và phạm vi trước khi viết
+## 2. Identify Audience, Purpose, and Scope Before Writing
 
-Đừng bắt đầu bằng câu hỏi “báo cáo nên dài bao nhiêu?”. Hãy bắt đầu bằng “ai cần dùng báo cáo để quyết định điều gì?”.
+Never start by asking "how long should the report be?" Start with "who needs this report to decide what?"
 
-### 2.1. Các audience thường gặp
+### 2.1. Common Audiences
 
-| Audience | Mục đích | Mức chi tiết thường phù hợp |
+| Audience | Purpose | Typically suitable detail |
 | --- | --- | --- |
-| Public/general users | Hiểu dịch vụ bị ảnh hưởng và tình trạng hiện tại | Tóm tắt impact, duration, recovery, cải tiến ở mức khái quát. |
-| Affected customer | Hiểu tác động tới dịch vụ/tenant của họ và cách xử lý hậu quả | Scope theo customer, timeline liên quan, transaction/data follow-up, remediation liên quan. |
-| Enterprise/account stakeholders | Đánh giá business continuity, nghĩa vụ và follow-up | Customer-specific impact, service commitments đã duyệt, owner, action dates. |
-| Partner/API consumer | Điều chỉnh tích hợp và xử lý event/data liên quan | API/region, error semantics, callback/replay, technical timeline và actions. |
-| Internal engineering/operations | Học kỹ thuật và sửa hệ thống | Evidence, architecture, logs references, decision context, detailed remediation. |
-| Security/Privacy/Legal/Compliance | Đánh giá nghĩa vụ và rủi ro chuyên môn | Restricted details theo role và process chuyên biệt. |
-| Leadership/governance | Hiểu business impact, risk, ownership và đầu tư cải tiến | Executive summary, systemic causes, risk reduction, action status. |
+| Public/general users | Understand service disruption and current status | High-level impact, duration, recovery, broad improvements. |
+| Affected customers | Understand impact to their service/tenant and remediation | Customer scope, relevant timeline, transaction/data follow-up, related fixes. |
+| Enterprise/account stakeholders | Assess business continuity, obligations, follow-ups | Customer-specific impact, approved service commitments, owners, action dates. |
+| Partner/API consumers | Tune integrations and handle related events/data | API/region, error semantics, callback/replay behavior, technical timeline/actions. |
+| Internal engineering/ops | Technical learning and system hardening | Evidence, architecture, log references, decision context, detailed fixes. |
+| Security/Privacy/Legal/Compliance | Assess specialist obligations and risk | Restricted details per role and dedicated processes. |
+| Leadership/governance | Understand business impact, risk, ownership, investments | Executive summary, systemic causes, risk reduction, action tracking. |
 
-### 2.2. Mỗi audience cần một câu trả lời khác nhau
+### 2.2. Each Audience Needs Different Answers
 
-- Người dùng cuối muốn biết họ có bị ảnh hưởng và có cần hành động không.
-- Enterprise customer muốn biết tenant, workload và cam kết hỗ trợ nào liên quan.
-- Partner muốn biết API/event behavior và có cần thay đổi retry/replay.
-- Engineering cần bằng chứng đủ để sửa nguyên nhân.
-- Leadership cần hiểu rủi ro hệ thống và tiến độ giảm rủi ro.
+- End users want to know whether they were affected and need to act.
+- Enterprise buyers want affected tenants, workloads, and support commitments.
+- Partners want API/event behavior and whether to alter retry/replay logic.
+- Engineering needs deep evidence to eliminate causes.
+- Leadership needs systemic risk visibility and mitigation progress.
 
-Không gửi một bản kỹ thuật dài cho tất cả người dùng; cũng không dùng một bản tóm tắt quá chung cho partner cần điều chỉnh tích hợp.
+Never send a sprawling technical deep-dive to all end users; nor send a generic summary to a partner needing integration adjustments.
 
-### 2.3. Xác định scope báo cáo
+### 2.3. Bounding Report Scope
 
-Ghi rõ:
+State clearly:
 - Incident ID/title.
 - Service/component.
 - Region/availability zone.
 - Tenant/customer segment.
 - User journey/API.
-- Thời điểm bắt đầu và kết thúc impact.
-- Khoảng thời gian được phân tích.
-- Các phần nằm ngoài scope.
-- Những segment chưa đủ bằng chứng để kết luận.
+- Impact start and end timestamps.
+- Analyzed time window.
+- Out-of-scope parts.
+- Segments lacking enough evidence to conclude.
 
-Scope rõ giúp tránh việc khách hàng hiểu báo cáo về một component là báo cáo cho toàn bộ dịch vụ.
+Clear bounds prevent customers from reading a single-component report as covering the entire platform.
 
-### 2.4. Phân biệt audience với recipient
+### 2.4. Distinguish Audience from Recipient
 
-Audience là nhóm có nhu cầu và quyền tiếp cận. Recipient là cá nhân/tổ chức cụ thể nhận tài liệu. Trước khi phát, cần xác minh recipient có thuộc audience, có quan hệ hợp đồng/quyền phù hợp và có được phép nhận các phụ lục đi kèm hay không.
+Audience is the group with need and access rights. Recipient is the specific person/organization receiving the file. Before sending, confirm each recipient belongs to the audience, holds contractual/access rights, and is cleared for any attached appendices.
 
-## 3. Phân tầng báo cáo và mức chi tiết
+## 3. Tiering Reports and Detail Levels
 
-Có thể thiết kế một bộ report gồm nhiều lớp, liên kết bằng cùng incident ID và report version.
+You can structure a multi-tier report package linked by shared incident ID and report version.
 
-### 3.1. Các lớp báo cáo
+### 3.1. Report Tiers
 
-| Lớp | Tên | Nội dung |
+| Tier | Name | Content |
 | --- | --- | --- |
-| **Tier 1** | Public summary | Tóm tắt sự kiện, impact đã xác minh, thời gian, recovery, bài học và cải tiến ở mức phù hợp. |
-| **Tier 2** | Customer-specific report | Scope tenant/customer, tác động kinh doanh, timeline liên quan, case follow-up và remediation có liên quan. |
-| **Tier 3** | Partner technical appendix | API/region, event delivery, retry/replay semantics, interface behavior và technical actions được phép chia sẻ. |
-| **Tier 4** | Internal postmortem | Chi tiết kỹ thuật, evidence, decision context, hypotheses, architecture và action items nội bộ. |
-| **Specialized annex** | Security/Privacy/Legal/Regulatory | Nội dung chuyên biệt do đúng function và authority kiểm soát. |
+| **Tier 1** | Public summary | Event overview, verified impact, timeframe, recovery, lessons, suitable improvements. |
+| **Tier 2** | Customer-specific report | Tenant/customer scope, business impact, relevant timeline, case follow-ups, related fixes. |
+| **Tier 3** | Partner technical appendix | API/region, event delivery, retry/replay semantics, sharable interface behavior/actions. |
+| **Tier 4** | Internal postmortem | Technical details, evidence, decision context, hypotheses, architecture, internal actions. |
+| **Specialized annex** | Security/Privacy/Legal/Regulatory | Restricted content controlled by corresponding functions and authorities. |
 
-Không nhất thiết mọi incident đều cần đủ các lớp. Chọn những lớp phục vụ nhu cầu thực và nghĩa vụ.
+Not every incident needs all tiers. Produce only tiers serving real needs and obligations.
 
-### 3.2. Public summary
+### 3.2. Public Summary
 
-Nên gồm:
-- Tóm tắt incident bằng ngôn ngữ dễ hiểu.
-- Service/region/user journey bị ảnh hưởng.
-- Khoảng thời gian ảnh hưởng nếu có cơ sở.
-- Impact đã xác minh và giới hạn số liệu.
-- Cách tổ chức phát hiện/ứng phó ở mức tổng quát.
-- Phạm vi phục hồi.
-- Các cải tiến có thể công bố.
-- Hướng dẫn người dùng hoặc kênh liên hệ còn cần thiết.
+Should include:
+- Plain-language incident summary.
+- Affected services/regions/user journeys.
+- Grounded impact timeframe.
+- Verified impact and data limits.
+- High-level detection and response.
+- Recovery scope.
+- Publishable improvements.
+- Any remaining user instructions or support links.
 
-Không đưa credential, topology nhạy cảm, exploit detail, dữ liệu cá nhân hoặc tenant-specific records.
+Exclude credentials, sensitive topology, exploit details, personal data, and tenant-specific records.
 
-### 3.3. Customer-specific report
+### 3.3. Customer-Specific Report
 
-Có thể bổ sung:
-- Tenant và dịch vụ cụ thể.
-- Tác động được xác minh cho customer đó.
-- Timeline các sự kiện ảnh hưởng tenant.
-- Transaction/case follow-up qua reference an toàn.
-- Workaround và recovery liên quan.
-- Remediation ảnh hưởng customer.
-- Owner và next update.
-- Giới hạn dữ liệu nếu không thể kết luận đầy đủ.
+May add:
+- Specific tenant and services.
+- Verified customer impact.
+- Timeline of events affecting that tenant.
+- Transaction/case follow-ups via safe references.
+- Relevant workarounds and recovery.
+- Customer-relevant remediation.
+- Owners and next updates.
+- Data limitations where full conclusions are unavailable.
 
-Chỉ chia sẻ tenant data cho contact đã xác minh và có quyền.
+Share tenant data strictly with verified, authorized contacts.
 
-### 3.4. Partner technical appendix
+### 3.4. Partner Technical Appendix
 
-Có thể bổ sung:
+May add:
 - API/endpoint/version/region.
-- Error behavior và thời gian.
+- Error behavior and timing.
 - Event/webhook delivery impact.
-- Queue/backlog hoặc ordering behavior.
-- Retry/backoff/idempotency guidance đã được duyệt.
-- Interface changes và preventive action.
-- Test/validation evidence đủ để partner điều chỉnh.
+- Queue/backlog or ordering effects.
+- Approved retry/backoff/idempotency guidance.
+- Interface changes and preventive actions.
+- Sufficient validation evidence for partner adjustments.
 
-Không chia sẻ internal secrets, private topology, dữ liệu partner khác hoặc chi tiết có thể giúp khai thác hệ thống.
+Exclude internal secrets, private topology, other partners' data, or exploitable details.
 
-### 3.5. Internal postmortem
+### 3.5. Internal Postmortem
 
-Bản nội bộ có thể chứa:
-- Detailed timeline và source references.
-- Architecture/dependency map.
-- Alert, trace, log và change references.
-- Hypotheses đã kiểm tra và kết quả.
-- Decision context và coordination gaps.
+Internal docs may include:
+- Detailed timelines and source references.
+- Architecture/dependency maps.
+- Alert, trace, log, and change links.
+- Tested hypotheses and results.
+- Decision context and coordination gaps.
 - Contributing factors.
-- Systemic remediation và owner.
-- Nội dung restricted theo role.
+- Systemic remediation and owners.
+- Role-restricted sections.
 
-Quyền truy cập nội bộ vẫn cần theo need-to-know; “internal” không có nghĩa mọi nhân viên đều được đọc.
+Internal access still follows need-to-know; "internal" does not automatically mean company-wide readable.
 
-## 4. Chọn nội dung: điều gì phải có và điều gì tùy audience?
+## 4. Choosing Content: Fixed Core vs. Audience-Specific
 
-Một cấu trúc ổn định giúp báo cáo dễ đọc và so sánh giữa các incident.
+Consistent structure makes reports easy to read and compare across incidents.
 
-### 4.1. Cấu trúc report đề xuất
+### 4.1. Suggested Report Outline
 
 1. **Title and metadata:** incident ID, report version, date, authoring owner, audience classification.
-2. **Executive summary:** điều gì xảy ra, mức ảnh hưởng chính, trạng thái hiện tại.
-3. **Scope:** service/component/region/tenant/user journey và giới hạn.
-4. **Customer impact:** triệu chứng, duration, mức độ, data/transaction implications.
-5. **Timeline:** phát hiện, declare, mitigation, recovery và follow-up.
-6. **Response:** vai trò, quyết định và biện pháp chính.
-7. **Cause and contributing factors:** root cause nếu xác nhận, yếu tố góp phần và uncertainty.
-8. **Recovery and validation:** criteria, evidence và scope.
+2. **Executive summary:** what happened, primary impact, current state.
+3. **Scope:** services/components/regions/tenants/user journeys and bounds.
+4. **Customer impact:** symptoms, duration, extent, data/transaction implications.
+5. **Timeline:** detection, declaration, mitigation, recovery, follow-up.
+6. **Response:** key roles, decisions, and main actions.
+7. **Cause and contributing factors:** confirmed root cause if any, contributing factors, uncertainty.
+8. **Recovery and validation:** criteria, evidence, scope.
 9. **Remaining work:** backlog, reconciliation, customer cases, partner/security follow-up.
 10. **Corrective/preventive actions:** action, owner, due date/status/acceptance criteria.
-11. **Lessons learned:** điều tổ chức thay đổi.
-12. **Contact and references:** nguồn công khai, account contact, kênh hỗ trợ phù hợp.
+11. **Lessons learned:** what the organization is changing.
+12. **Contact and references:** public sources, account contacts, support channels.
 
-Không bắt buộc mọi report có mọi heading. Bỏ mục không áp dụng hoặc ghi rõ “không áp dụng/không có dữ liệu đủ cơ sở” thay vì để trống gây hiểu nhầm.
+Not every report needs every heading. Omit inapplicable sections or mark "not applicable / insufficient basis" instead of leaving confusing blanks.
 
-### 4.2. Executive summary phải tự đứng được
+### 4.2. Executive Summary Must Stand Alone
 
-Người đọc chỉ xem phần đầu vẫn cần biết:
-- Dịch vụ nào bị ảnh hưởng.
-- Impact chính.
-- Khoảng thời gian.
-- Dịch vụ hiện ở trạng thái nào.
-- Công việc nào còn mở.
-- Tổ chức đã/đang làm gì để giảm rủi ro.
+Readers scanning only the opening should grasp:
+- Which service was impacted.
+- Primary impact.
+- Timeframe.
+- Current service status.
+- Open remaining work.
+- What the organization did/is doing to lower risk.
 
-Không bắt người đọc suy ra những điều này từ phần kỹ thuật.
+Never force readers to hunt through technical sections to piece these together.
 
-### 4.3. Không biến báo cáo thành bản sao timeline thô
+### 4.3. Do Not Dump Raw Timelines as the Whole Report
 
-Timeline là bằng chứng quan trọng, nhưng báo cáo cần giải thích mối liên hệ:
-- Sự kiện nào kích hoạt phản ứng.
-- Vì sao một quyết định được đưa ra.
-- Biện pháp nào có hiệu quả.
-- Điều gì làm chậm recovery.
-- Những điểm nào ảnh hưởng người dùng.
+Timelines provide evidence, yet reports must explain connections:
+- Which signal triggered response.
+- Why key decisions were chosen.
+- Which actions helped.
+- What slowed recovery.
+- Which moments hit users.
 
-Giữ timeline chi tiết trong phụ lục khi audience cần; phần chính nên chọn mốc có ý nghĩa.
+Push granular timelines into appendices when audiences need them; keep the main body focused on meaningful milestones.
 
-## 5. Trình bày impact có độ chính xác và giới hạn rõ
+## 5. Presenting Impact Accurately with Explicit Bounds
 
-Impact là phần khách hàng thường quan tâm nhất. Cần trình bày những gì đã xác minh, cách đo và giới hạn của dữ liệu.
+Impact is what customers care about most. State verified figures, measurement methods, and data limits.
 
-### 5.1. Các chiều impact
+### 5.1. Impact Dimensions
 
-- Availability: không truy cập hoặc không hoàn tất được hành trình.
-- Performance: latency hoặc throughput suy giảm.
-- Correctness: kết quả nghiệp vụ sai hoặc không nhất quán.
-- Data: mất, trễ, thiếu, stale hoặc duplicate.
-- Security/privacy: sự kiện liên quan bảo mật/dữ liệu, nếu được xác nhận và có authority công bố.
-- Financial/operational: giao dịch, báo cáo, xử lý đơn hoặc quy trình bị gián đoạn.
-- Customer effort: số lần thử lại, liên hệ Support hoặc xử lý thủ công.
+- Availability: unable to access or complete journeys.
+- Performance: degraded latency or throughput.
+- Correctness: inaccurate or inconsistent business results.
+- Data: lost, delayed, missing, stale, or duplicated.
+- Security/privacy: security/data events if confirmed and cleared for disclosure.
+- Financial/operational: disrupted transactions, reporting, order handling, or workflows.
+- Customer effort: retries, support tickets, or manual workarounds.
 
-### 5.2. Phân biệt metric và người dùng bị ảnh hưởng
+### 5.2. Separate Metrics from Affected Users
 
-Một metric error rate tăng không trực tiếp cho biết có bao nhiêu khách hàng bị ảnh hưởng. Một số ticket không đại diện cho toàn bộ user population. Hãy nêu phương pháp ước tính và giới hạn.
+Spiking API error rates do not directly reveal affected customer counts. Support ticket counts do not represent the full user base. State estimation methods and limits.
 
-Ví dụ:
-- “Trong khoảng thời gian X, telemetry ghi nhận Y% request của route Z thất bại.”
-- “Số tenant có ít nhất một request lỗi đang được đối chiếu.”
-- “Chưa thể xác định đầy đủ số giao dịch có trạng thái cuối cùng chưa rõ.”
+Examples:
+- "During window X, telemetry recorded Y% failed requests on route Z."
+- "The count of tenants experiencing at least one failed request is under reconciliation."
+- "The full count of transactions with uncertain final outcomes cannot yet be determined."
 
-Không chuyển request count thành unique customer count nếu không có phép đo phù hợp.
+Never turn request counts into unique customer counts without matching measurements.
 
-### 5.3. Dùng range và qualifiers đúng
+### 5.3. Use Ranges and Qualifiers Properly
 
-Nếu số lượng chưa chính xác, dùng “ước tính”, “ít nhất”, “trong phạm vi telemetry”, “đang được đối chiếu” hoặc range có phương pháp. Không dùng qualifier để né công bố một impact đã xác minh.
+When exact counts are unavailable, use "estimated," "at least," "within telemetry scope," "under reconciliation," or method-backed ranges. Never use qualifiers to obscure a verified material impact.
 
-### 5.4. Nêu cả phần không bị ảnh hưởng khi có bằng chứng
+### 5.4. Mention Unaffected Parts When Evidenced
 
-Thông tin “Web Checkout không bị ảnh hưởng trong khoảng X” có thể hữu ích nếu đã kiểm tra đúng scope. Nhưng không suy từ việc không có alert hoặc ticket. Ghi nguồn, coverage và thời gian kiểm tra.
+Stating "Web Checkout was unaffected during window X" helps if verified across the right scope—never inferred from missing alerts or tickets. Cite sources, coverage, and verification timing.
 
-## 6. Timeline: chọn mốc có ý nghĩa và giữ timezone
+## 6. Timeline: Meaningful Milestones and Timezones
 
-Timeline cần đủ để hiểu cách incident diễn tiến nhưng không nhất thiết lộ mọi thao tác nội bộ.
+Timelines must clarify incident progression without exposing every internal shell command.
 
-### 6.1. Các mốc thường có
+### 6.1. Common Milestones
 
 - First observed signal.
 - Alert/first report.
-- Incident declared và severity assigned.
+- Incident declared and severity assigned.
 - Customer impact confirmed.
 - IC/roles established.
 - Mitigation started/completed.
@@ -275,406 +275,406 @@ Timeline cần đủ để hiểu cách incident diễn tiến nhưng không nh�
 - Incident status changed.
 - Follow-up workstreams transferred/closed.
 
-### 6.2. Timestamp cần phân biệt
+### 6.2. Distinguish Timestamp Types
 
-- Thời điểm event xảy ra.
-- Thời điểm hệ thống phát hiện.
-- Thời điểm người trực nhận alert.
-- Thời điểm tổ chức xác nhận impact.
-- Thời điểm message được publish.
-- Thời điểm recovery criteria đạt.
-- Thời điểm workstream follow-up hoàn tất.
+- When the event actually started.
+- When systems detected it.
+- When on-call received alerts.
+- When the organization confirmed impact.
+- When notices published.
+- When recovery criteria passed.
+- When follow-up workstreams closed.
 
-Một sự kiện xảy ra lúc 09:00 nhưng được phát hiện lúc 09:12; không viết “phát hiện lúc 09:00” nếu evidence chỉ hỗ trợ event timestamp.
+If an event began at 09:00 and was detected at 09:12, do not write "detected at 09:00" if evidence only backs the onset time.
 
-### 6.3. Chuẩn hóa timezone
+### 6.3. Standardize Timezones
 
-Dùng UTC làm mốc lưu trữ chuẩn nếu policy quy định; khi chia sẻ với audience, ghi timezone và ngày rõ ràng. Tránh “sáng thứ Hai” hoặc “cuối ngày” khi người nhận ở nhiều vùng.
+Keep UTC as canonical storage per policy; when sharing with audiences, write timezone and date clearly. Avoid "Monday morning" or "end of day" for multi-region readers.
 
-### 6.4. Mẫu timeline
+### 6.4. Timeline Table Example
 
 | Time (UTC) | Event | Evidence/owner | Relevance |
 | --- | --- | --- | --- |
-| 02:10 | First alert on Checkout timeout | Monitoring event | Detection |
+| 02:10 | First alert on Checkout timeouts | Monitoring event | Detection |
 | 02:18 | Incident declared | Incident record | Coordination |
-| 02:25 | Mobile scope confirmed | Synthetic + service owner | Impact |
+| 02:25 | Mobile scope confirmed | Synthetics + service owner | Impact |
 | 02:42 | Traffic shift started | Change record | Mitigation |
 | 03:05 | Web flow meets recovery criteria | E2E checks | Partial recovery |
 | 03:30 | Mobile remains under validation | Synthetic results | Remaining impact |
 | 04:10 | Incident state changed per policy | IC decision | Status |
 | 04:30 | Reconciliation transferred to owner | Follow-up record | Post-incident work |
 
-Các mốc chỉ minh họa. Mỗi mốc thực tế phải truy về source và timezone.
+Illustrative timestamps only. Real timelines trace every entry to sources and timezones.
 
-## 7. Nguyên nhân gốc, yếu tố góp phần và điều chưa biết
+## 7. Root Causes, Contributing Factors, and Unknowns
 
-Không phải incident nào cũng có một root cause đơn giản. Một báo cáo trung thực phân biệt điều đã xác nhận với điều đang được điều tra.
+Few incidents have a single tidy root cause. Honest reports separate confirmed mechanisms from open questions.
 
-### 7.1. Bốn loại kết luận
+### 7.1. Four Conclusion Categories
 
-| Loại | Ý nghĩa | Cách viết |
+| Type | Meaning | Phrasing |
 | --- | --- | --- |
-| **Confirmed root cause** | Cơ chế chính đã được bằng chứng hỗ trợ | “Phân tích xác nhận…” |
-| **Contributing factor** | Điều kiện làm tăng khả năng/tác động hoặc kéo dài recovery | “Một yếu tố góp phần là…” |
-| **Hypothesis under investigation** | Giả thuyết chưa đủ bằng chứng | “Nhóm đang đánh giá khả năng…” |
-| **Unknown/undetermined** | Chưa thể kết luận | “Hiện chưa có đủ bằng chứng để xác định…” |
+| **Confirmed root cause** | Primary mechanism proven by evidence | "Analysis confirmed…" |
+| **Contributing factor** | Condition raising likelihood/impact or slowing recovery | "A contributing factor was…" |
+| **Hypothesis under investigation** | Unproven hypothesis | "Teams are evaluating whether…" |
+| **Unknown/undetermined** | Cannot yet conclude | "There is currently insufficient evidence to confirm…" |
 
-Không ép một giả thuyết thành root cause chỉ để báo cáo có câu trả lời.
+Never force a hypothesis into root cause just to look decisive.
 
-### 7.2. Phân tích theo hệ thống, không đổ lỗi
+### 7.2. Systemic, Blameless Analysis
 
-Nên hỏi:
-- Hệ thống đã cho phép lỗi đi qua kiểm soát nào?
-- Alert/monitoring phát hiện chậm vì sao?
-- Runbook thiếu điều kiện hoặc thông tin gì?
-- Dependency/ownership có điểm mù nào?
-- Quyết định được đưa ra dựa trên thông tin nào ở thời điểm đó?
-- Tooling/permission/handoff có làm chậm response?
-- Tại sao test hoặc deployment guard không phát hiện?
-- Có yếu tố tổ chức/capacity nào góp phần?
+Ask:
+- Which controls allowed the fault through?
+- Why did alerts/monitoring detect slowly?
+- What conditions or info did runbooks miss?
+- Where did dependency/ownership blind spots sit?
+- What information shaped decisions at the time?
+- Did tooling/permissions/handoffs slow response?
+- Why did tests or deploy guards miss it?
+- Did organizational/capacity factors contribute?
 
-Tránh câu “do kỹ sư X quên…” như kết luận. Hãy mô tả điều kiện, cơ chế và kiểm soát hệ thống.
+Avoid conclusions like "engineer X forgot…". Describe systemic conditions, mechanisms, and control gaps.
 
-### 7.3. Chia sẻ nguyên nhân theo audience
+### 7.3. Tailor Cause Depth by Audience
 
-Public summary có thể mô tả cơ chế ở mức khái quát. Partner technical appendix có thể cần interface behavior. Internal postmortem có thể chứa architecture và trace references. Nếu chi tiết có thể giúp khai thác hoặc làm lộ bí mật, cần Security review và cung cấp mức trừu tượng phù hợp.
+Public summaries describe mechanisms broadly. Partner technical appendices cover interface behavior. Internal postmortems keep architecture and trace links. If details could aid exploitation or leak secrets, obtain Security review and abstract appropriately.
 
-### 7.4. Nếu root cause chưa xác định khi cần phát báo cáo
+### 7.4. Sharing Reports Before Root Cause Finishes
 
-Có thể phát bản preliminary:
-- Nêu đây là preliminary report.
-- Ghi những facts đã xác minh.
-- Nói rõ root cause chưa được xác định.
-- Nêu việc điều tra tiếp tục và owner.
-- Hẹn mốc hoặc điều kiện cho final report.
-- Không đưa ra kết luận cuối cùng bằng ngôn ngữ chắc chắn.
+Release a preliminary report clearly labeled as such:
+- State it is a preliminary report.
+- Record verified facts.
+- State root cause remains under investigation.
+- Name ongoing investigation and owner.
+- Give milestone or conditions for final report.
+- Avoid definitive cause claims.
 
-## 8. Response và recovery: báo cáo điều gì?
+## 8. Response and Recovery: What to Report?
 
-Báo cáo cần cho thấy tổ chức đã phản ứng thế nào và vì sao biện pháp được chọn, ở mức phù hợp với audience.
+Reports should show how teams responded and why mitigations were picked, matched to audience.
 
-### 8.1. Nội dung response
+### 8.1. Response Details
 
-- Incident declaration và coordination.
-- Các workstream/role chính.
-- Mitigation được chọn và mục tiêu.
-- Những bước xác minh sau mitigation.
-- Các quyết định quan trọng và trade-off.
-- Handoff/escalation cần thiết.
-- Communication cadence và customer guidance.
+- Incident declaration and coordination.
+- Primary workstreams/roles.
+- Chosen mitigations and goals.
+- Post-mitigation verification steps.
+- Key decisions and trade-offs.
+- Necessary handoffs/escalations.
+- Comms cadence and user guidance.
 
-Không cần công bố mọi lệnh shell, tên host, internal chat hoặc thao tác cá nhân trong bản public.
+Skip raw shell commands, hostnames, chat logs, and individual operator keystrokes in public copy.
 
-### 8.2. Recovery phải gắn criteria
+### 8.2. Tie Recovery to Criteria
 
-Nêu:
-- Service/component nào phục hồi.
+State:
+- Which services/components recovered.
 - Region/client/tenant scope.
-- Loại kiểm tra đã đạt.
-- Thời điểm recovery.
-- Cửa sổ ổn định nếu policy có.
-- Phần còn mở.
-- Ai xác nhận.
+- Check types passed.
+- Recovery timestamp.
+- Stability window if policy defines one.
+- Open remaining work.
+- Confirming role.
 
-Không dùng “all systems operational” nếu một segment hoặc data workstream vẫn ảnh hưởng khách hàng.
+Never write "all systems operational" while a segment or data task still affects customers.
 
-### 8.3. Tách recovery khỏi follow-up
+### 8.3. Separate Recovery from Follow-Ups
 
-Ví dụ:
-- Checkout Web đã phục hồi.
-- Mobile được phục hồi sau đó.
-- Transaction reconciliation vẫn tiếp tục.
-- Partner callback backlog có owner riêng.
-- Postmortem và preventive actions còn mở.
+For instance:
+- Checkout Web recovered.
+- Mobile recovered afterward.
+- Transaction reconciliation continues.
+- Partner callback backlog has a dedicated owner.
+- Postmortem and preventive actions stay open.
 
-Báo cáo cần nói rõ trạng thái của từng loại, không gộp chúng vào một câu “incident đã giải quyết”.
+State each item's status clearly instead of hiding them behind "incident resolved."
 
-## 9. Remediation: biến bài học thành hành động có thể kiểm chứng
+## 9. Remediation: Turning Lessons into Verifiable Actions
 
-Một báo cáo chỉ nói “sẽ cải thiện monitoring” là chưa đủ. Mỗi action nên có outcome, owner, due date, dependency và acceptance criteria.
+Saying "we will improve monitoring" is empty. Each action needs an outcome, owner, due date, dependencies, and acceptance criteria.
 
-### 9.1. Phân loại remediation
+### 9.1. Remediation Categories
 
-- **Immediate containment:** giảm rủi ro hiện tại.
-- **Corrective action:** sửa cơ chế gây lỗi.
-- **Detection improvement:** phát hiện sớm hơn.
-- **Response improvement:** runbook, paging, ownership, tooling.
+- **Immediate containment:** reduce current risk.
+- **Corrective action:** fix underlying fault mechanism.
+- **Detection improvement:** catch issues sooner.
+- **Response improvement:** runbooks, paging, ownership, tooling.
 - **Resilience improvement:** redundancy, capacity, isolation, graceful degradation.
 - **Data/customer remediation:** reconciliation, repair, customer follow-up.
-- **Governance/training:** policy, review, exercise, communication.
+- **Governance/training:** policy, reviews, drills, communications.
 
-### 9.2. Action item có thể kiểm tra
+### 9.2. Verifiable Action Item Model
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Action ID | ACT-042 |
-| Finding | Mobile timeout không được phát hiện sớm ở một segment |
-| Action | Thêm synthetic coverage cho flow tương ứng |
+| Finding | Mobile timeouts went undetected early in one segment |
+| Action | Add synthetic coverage for corresponding flow |
 | Owner | Service Reliability Lead |
-| Due date | Ngày đã được thống nhất |
-| Priority | Theo risk policy |
-| Acceptance criteria | Test coverage, alert routing và runbook link được xác minh |
+| Due date | Agreed target date |
+| Priority | Per risk policy |
+| Acceptance criteria | Test coverage, alert routing, and runbook links verified |
 | Status | Planned/In progress/Done/Verified |
-| Evidence | PR, dashboard, exercise result hoặc sign-off |
+| Evidence | PR, dashboard, drill result, or sign-off |
 
-### 9.3. Phân biệt Done và Verified
+### 9.3. Distinguish Done from Verified
 
-- **Planned:** đã thống nhất thực hiện.
-- **In progress:** đang triển khai.
-- **Done:** người thực hiện báo đã hoàn thành.
-- **Verified:** tiêu chí nghiệm thu đã được kiểm tra.
-- **Deferred/Accepted risk:** có quyết định, authority và rationale.
-- **Cancelled:** có lý do và phê duyệt phù hợp.
+- **Planned:** agreed to execute.
+- **In progress:** underway.
+- **Done:** implementer marked work complete.
+- **Verified:** acceptance criteria tested and proven.
+- **Deferred/Accepted risk:** formal decision with authority and rationale.
+- **Cancelled:** justified and approved.
 
-Không công bố “đã khắc phục vĩnh viễn” chỉ vì một ticket được đánh dấu Done.
+Never announce "permanently fixed" just because an engineering ticket flipped to Done.
 
-### 9.4. Chia sẻ action item theo audience
+### 9.4. Sharing Action Items by Audience
 
-Public report có thể nêu nhóm cải tiến và một số action đã cam kết công khai. Customer report có thể nêu remediation liên quan dịch vụ của họ và mốc cập nhật. Partner appendix có thể nêu interface changes. Internal report chứa đầy đủ owner, dependency và acceptance evidence.
+Public reports share improvement themes and publicly committed actions. Customer reports highlight remediation relevant to their service and update clocks. Partner appendices cover interface changes. Internal reports track full owners, dependencies, and verification evidence.
 
-Không hứa due date bên ngoài nếu owner và authority chưa xác nhận.
+Never promise external due dates without owner and authority confirmation.
 
-## 10. Phân loại dữ liệu trước khi chia sẻ
+## 10. Data Classification Before Sharing
 
-Báo cáo có thể chứa dữ liệu nhiều mức nhạy cảm. Trước khi soạn bản ngoài, phân loại từng đoạn, bảng, ảnh, log excerpt và phụ lục.
+Reports blend sensitivity levels. Classify every paragraph, table, screenshot, log snippet, and appendix before sharing externally.
 
-### 10.1. Các lớp thông tin tham khảo
+### 10.1. Reference Classification Tiers
 
-| Lớp | Ví dụ | Cách xử lý |
+| Tier | Example | Handling |
 | --- | --- | --- |
-| **Public** | Service name, impact summary, approved timeline, high-level remediation | Có thể chia sẻ qua kênh công khai sau approval. |
-| **Customer-confidential** | Tenant scope, contract-specific impact, customer references | Chỉ gửi recipient được xác thực và có quyền. |
-| **Partner-confidential** | Interface behavior, partner-specific event IDs, integration details | Chỉ chia sẻ đúng partner và phạm vi hợp tác. |
-| **Internal** | Detailed architecture, operational notes, internal ticket links | Giới hạn theo role/need-to-know. |
-| **Restricted/security-sensitive** | Secrets, exploit paths, vulnerability detail, investigation indicators | Không đưa vào report thông thường; Security owner quyết định cách xử lý. |
-| **Personal data** | Names, emails, IPs, account IDs, transaction references có thể nhận diện | Minimize, redact hoặc chia sẻ qua kênh/authority phù hợp. |
+| **Public** | Service name, impact summary, approved timeline, high-level fixes | Publishable broadly post-approval. |
+| **Customer-confidential** | Tenant scope, contract impact, customer references | Send strictly to authenticated, authorized contacts. |
+| **Partner-confidential** | Interface behavior, partner event IDs, integration details | Share strictly with exact partner within contract scope. |
+| **Internal** | Detailed architecture, ops notes, internal ticket links | Restrict by role/need-to-know. |
+| **Restricted/security-sensitive** | Secrets, exploit paths, vulnerability details, investigation indicators | Exclude from routine reports; Security owner governs handling. |
+| **Personal data** | Names, emails, IPs, account IDs, identifiable transaction references | Minimize, redact, or restrict to authorized channels/authorities. |
 
-Đây là mô hình tham khảo, không thay thế data classification policy chính thức.
+Reference model only; follow official organizational classification policy.
 
-### 10.2. Xem xét cả dữ liệu gián tiếp nhận diện
+### 10.2. Watch for Indirect Re-Identification
 
-Một log đã bỏ tên nhưng còn timestamp chính xác, tenant code, IP và transaction ID vẫn có thể nhận diện người dùng hoặc khách hàng. Đánh giá tổ hợp dữ liệu, không chỉ một field.
+A log stripped of names yet keeping exact timestamps, tenant codes, IPs, and transaction IDs can still identify people or customers. Assess combined fields, not single columns.
 
-### 10.3. Không nhúng dữ liệu nhạy cảm trong ảnh
+### 10.3. Scrub Sensitive Details from Images
 
-Screenshot, chart, console output và attachment có thể chứa:
-- Email/tên người dùng.
-- Account/tenant ID.
-- Token trong URL/header.
-- Hostname/internal IP.
-- Query chứa dữ liệu cá nhân.
-- Browser tab hoặc notification khác.
+Screenshots, charts, console captures, and attachments often leak:
+- User emails/names.
+- Account/tenant IDs.
+- Tokens in URLs/headers.
+- Internal hostnames/IPs.
+- Queries holding personal data.
+- Background browser tabs or desktop alerts.
 
-Kiểm tra cả hình ảnh, metadata và nội dung ẩn trước khi đính kèm.
+Inspect visuals, file metadata, and hidden text before attaching.
 
-## 11. Redaction và minimization mà không bóp méo sự thật
+## 11. Redaction and Minimization Without Distorting Truth
 
-Redaction giúp giảm rủi ro, nhưng làm sai nghĩa báo cáo có thể khiến người đọc hiểu sai impact hoặc response.
+Redaction cuts exposure, yet sloppy redaction can mislead readers about impact or response.
 
-### 11.1. Quy tắc minimization
+### 11.1. Minimization Rules
 
-- Chỉ đưa dữ liệu cần để audience hiểu incident và quyết định.
-- Dùng aggregate khi individual records không cần thiết.
-- Thay ID bằng reference đã kiểm soát.
-- Ẩn credential và secret tuyệt đối.
-- Tách phụ lục restricted khỏi bản public.
-- Giữ nguyên thời gian, scope và mức độ ảnh hưởng trọng yếu.
-- Ghi rõ khi một chi tiết đã được lược bỏ vì privacy/security nếu omission ảnh hưởng cách hiểu.
+- Include only data needed for the audience to understand and decide.
+- Aggregate when individual records aren't necessary.
+- Swap sensitive IDs for controlled references.
+- Strip credentials and secrets completely.
+- Separate restricted appendices from public reports.
+- Preserve material timeframes, scopes, and impact severity.
+- Note when privacy/security redactions occurred if omission affects reading.
 
-### 11.2. Redaction không được làm biến mất impact
+### 11.2. Redaction Must Not Erase Impact
 
-Ví dụ không nên bỏ toàn bộ transaction section chỉ vì có transaction IDs. Hãy thay ID bằng số liệu aggregate hoặc mô tả phạm vi đã xác minh, đồng thời nêu rằng các trường hợp cụ thể được xử lý qua kênh xác thực.
+Do not delete an entire transaction impact section merely because raw logs hold transaction IDs. Replace IDs with verified aggregate numbers or scoped descriptions, directing individual lookups to authenticated support.
 
-### 11.3. Mẫu ghi chú redaction
+### 11.3. Redaction Note Template
 
 ```text
 [REPORT NOTE]
-Một số định danh tenant và transaction đã được lược bỏ khỏi bản
-chia sẻ này để bảo vệ thông tin khách hàng. Phạm vi và kết luận
-về tác động được giữ ở mức tổng hợp đã xác minh. Khách hàng có
-quyền truy cập chi tiết riêng có thể liên hệ đầu mối account
-qua kênh được xác thực.
+Certain tenant and transaction identifiers have been omitted from
+this shared version to protect customer confidentiality. Verified
+impact scope and conclusions are preserved at an aggregate level.
+Authorized customers needing dedicated details may contact their
+account representative via authenticated channels.
 ```
 
-Chỉ dùng nếu có quy trình và quyền chia sẻ tương ứng. Không dùng redaction note để né công bố một tác động trọng yếu.
+Use only with matching workflows and sharing rights. Never hide behind redaction notes to omit material impact.
 
-### 11.4. Giữ bản gốc có kiểm soát
+### 11.4. Preserve Controlled Originals
 
-Bản nguồn/internal evidence cần được lưu theo retention/access policy. Bản đã redacted cần có version, người thực hiện, reviewer và approval. Không ghi đè bản gốc hoặc làm mất khả năng audit.
+Store source/internal evidence per retention/access policy. Track versions, editors, reviewers, and approvals on redacted outputs. Never overwrite originals or break auditability.
 
-## 12. Security-sensitive detail và responsible disclosure
+## 12. Security-Sensitive Details and Responsible Disclosure
 
-Báo cáo có thể mô tả vulnerability, abuse pattern hoặc chi tiết cấu hình. Một số thông tin hữu ích cho học tập nội bộ nhưng có thể tạo rủi ro nếu công bố rộng.
+Reports may touch vulnerabilities, abuse patterns, or configs. Details useful internally can create risk if broadcast broadly.
 
-### 12.1. Nội dung cần review chuyên môn
+### 12.1. Content Requiring Specialist Review
 
-- Exploit path hoặc bước tái tạo lỗ hổng.
-- Unpatched vulnerability hoặc mitigation chưa triển khai.
-- Credential, key, certificate, token.
-- Internal topology, private endpoint, firewall rule.
-- Detection gap có thể giúp né monitoring.
-- Security investigation chưa kết luận.
-- Indicator có thể ảnh hưởng điều tra đang diễn ra.
-- Third-party vulnerability detail.
+- Exploit paths or reproduction steps.
+- Unpatched vulnerabilities or undeployed mitigations.
+- Credentials, keys, certificates, tokens.
+- Internal topology, private endpoints, firewall rules.
+- Detection gaps showing how to evade monitoring.
+- Ongoing security investigations.
+- Indicators affecting active investigations.
+- Third-party vulnerability details.
 
-### 12.2. Chia sẻ theo nhu cầu
+### 12.2. Share on a Need-to-Know Basis
 
-Public report có thể nói một kiểm soát đã được tăng cường ở mức tổng quát. Customer/partner có thể cần một thông tin kỹ thuật cụ thể để bảo vệ tích hợp, nhưng phải có Security owner, audience verification và kênh phù hợp. Internal postmortem có thể giữ chi tiết restricted cho nhóm có quyền.
+Public reports can state broadly that controls were hardened. Customers/partners may need targeted technical guidance to protect integrations, cleared by Security owners, verified recipients, and secure channels. Internal postmortems hold restricted details for cleared staff.
 
-### 12.3. Không che giấu nghĩa vụ thông báo
+### 12.3. Never Conceal Notification Obligations
 
-Nếu incident liên quan dữ liệu cá nhân, bảo mật hoặc nghĩa vụ thông báo, cần chuyển tới Security/Privacy/Legal/Compliance authority theo quy trình. Không tự kết luận “không cần thông báo” hoặc trì hoãn nghĩa vụ bằng cách đổi tên báo cáo.
+If personal data, security incidents, or statutory notification triggers apply, route to Security/Privacy/Legal/Compliance authorities immediately. Never self-declare "no notice needed" or delay obligations by relabeling a report.
 
-## 13. Phân biệt report công khai và report theo hợp đồng
+## 13. Public Reports vs. Contractual Reports
 
-Một khách hàng có thể có quyền nhận thông tin chi tiết theo hợp đồng, nhưng điều đó không có nghĩa họ được nhận mọi internal evidence hoặc dữ liệu của khách hàng khác.
+A customer contract may entitle them to deeper reporting, yet never entitles them to raw internal records or other customers' data.
 
-### 13.1. Kiểm tra quyền chia sẻ
+### 13.1. Checking Sharing Rights
 
-- Contract/statement of work có quy định incident report không?
-- Có deadline và format?
-- Ai là authorized contact?
-- Có NDA/confidentiality clause?
-- Có quy định về security incident notification?
-- Có quyền nhận root cause, remediation plan hoặc evidence?
-- Có giới hạn về third-party information?
-- Có yêu cầu ngôn ngữ/timezone?
-- Ai trong tổ chức phê duyệt?
+- Does the contract/SOW specify post-incident reports?
+- What deadlines and formats apply?
+- Who are authorized contacts?
+- Do NDA/confidentiality clauses apply?
+- Are security incident notification rules triggered?
+- Are they entitled to root cause, remediation plans, or evidence?
+- Are third-party details restricted?
+- Are language/timezone formats required?
+- Who holds internal approval authority?
 
-Account Manager không tự diễn giải hợp đồng. Khi cần, Legal/Account/Service Owner xác nhận.
+Account Managers never interpret contracts alone—consult Legal/Account/Service Owners as needed.
 
-### 13.2. Không dùng một report chung cho mọi khách hàng
+### 13.2. Never Reuse One Private Report Across Customers
 
-Một report có thể có bản nền dùng chung và phụ lục customer-specific. Mỗi phụ lục cần đúng tenant, impact, recipient và quyền. Không để tên/metric của khách hàng A xuất hiện trong report của khách hàng B.
+Keep a shared core plus customer-specific appendices. Every appendix must match exact tenant, impact, recipients, and permissions. Never let Customer A's name or metrics slip into Customer B's report.
 
-### 13.3. Nếu chưa thể chia sẻ một chi tiết
+### 13.3. When Details Cannot Be Shared
 
-Giải thích ở mức phù hợp:
-- Chi tiết đó thuộc phạm vi restricted hoặc chứa thông tin bên thứ ba.
-- Tổ chức có thể cung cấp kết luận ở mức tổng quát.
-- Nếu có kênh/authority phù hợp, nêu cách yêu cầu access.
-- Không hứa sẽ chia sẻ nếu chưa có approval.
+Explain appropriately:
+- Detail is restricted or involves third-party info.
+- Organization can provide verified high-level conclusions.
+- Explain formal request process if an authorized path exists.
+- Never promise future sharing lacking approval.
 
-## 14. Review và approval trước khi phát hành
+## 14. Pre-Release Review and Approval
 
-Báo cáo sau incident có thể chứa kết luận kỹ thuật, cam kết remediation, thông tin hợp đồng và dữ liệu nhạy cảm. Cần một quy trình review có owner.
+Post-incident reports carry root-cause claims, remediation pledges, contractual statements, and sensitive data. Use an owned review workflow.
 
-### 14.1. Các lớp review
+### 14.1. Review Layers
 
-| Reviewer | Trách nhiệm |
+| Reviewer | Responsibility |
 | --- | --- |
-| Incident/Service Owner | Xác nhận scope, state, recovery và incident timeline. |
-| Technical Lead/SRE | Kiểm chứng technical cause, response và evidence. |
-| Business/Data Owner | Xác nhận transaction, customer impact và data correctness. |
-| Security/Privacy | Đánh giá security detail, personal data và disclosure risk. |
-| Legal/Compliance | Review nghĩa vụ, hợp đồng và nội dung notification khi cần. |
-| Comms | Rõ ràng, tone, audience, consistency và public claims. |
-| Account/Partner Owner | Customer scope, relationship commitments và recipient. |
-| Approver | Chấp thuận đúng authority, version và channel. |
+| Incident/Service Owner | Confirms scope, state, recovery, and incident timeline. |
+| Technical Lead/SRE | Verifies technical cause, response, and evidence. |
+| Business/Data Owner | Confirms transactions, customer impact, data accuracy. |
+| Security/Privacy | Evaluates security details, personal data, disclosure risks. |
+| Legal/Compliance | Reviews obligations, contracts, and statutory content as needed. |
+| Comms | Readability, tone, audience fit, consistency, public claims. |
+| Account/Partner Owner | Customer scope, relationship pledges, recipients. |
+| Approver | Authorizes matching authority, version, and channel. |
 
-Không phải report nào cũng cần mọi reviewer. Chọn theo content/risk và policy; ghi rõ ai có quyền final approval.
+Not every report needs every reviewer—select by content/risk and policy, locking one clear final approver.
 
-### 14.2. Quy trình review
+### 14.2. Review Workflow
 
-1. Author tạo draft từ evidence và internal postmortem đã đủ điều kiện.
-2. Gắn audience classification và proposed recipients.
-3. Technical/business owner xác minh facts, timeline, impact và actions.
-4. Security/Privacy/Legal review các phần thuộc phạm vi của họ.
-5. Comms kiểm tra readability, consistency và certainty.
-6. Account/Partner owner xác minh recipient/scope nếu có.
-7. Approver duyệt đúng version.
-8. Publisher kiểm tra kênh, access và attachment.
-9. Scribe lưu approval record và bản đã phát.
+1. Author drafts from qualified evidence and internal postmortem.
+2. Tag audience classification and proposed recipients.
+3. Technical/business owners verify facts, timeline, impact, and actions.
+4. Security/Privacy/Legal vet domain sections.
+5. Comms checks readability, consistency, and certainty.
+6. Account/Partner owners verify recipients/scope if applicable.
+7. Approver signs off exact version.
+8. Publisher verifies channel, access permissions, and attachments.
+9. Scribe logs approval record and distributed version.
 
-### 14.3. Approval không phải một dấu tick chung
+### 14.3. Approvals Are Not Generic Checkmarks
 
-Approval cần ghi:
-- Người duyệt và authority.
+Record:
+- Approver and authority.
 - Report ID/version.
 - Audience/recipient class.
-- Các phụ lục được phép.
-- Ngày giờ.
-- Điều kiện hoặc limitation.
-- Thay đổi sau approval có yêu cầu review lại hay không.
+- Permitted appendices.
+- Date and time.
+- Conditions or limitations.
+- Whether post-approval edits invalidate approval.
 
-Nếu scope hoặc conclusion thay đổi đáng kể, approval cũ có thể không còn áp dụng.
+If scope or conclusions shift materially, prior approval becomes invalid.
 
-## 15. Quản lý phiên bản, preliminary report và final report
+## 15. Versioning, Preliminary Reports, and Final Reports
 
-Không phải lúc nào mọi dữ kiện cũng có sẵn khi khách hàng cần báo cáo. Có thể phát preliminary report rồi phát final/addendum sau, miễn nhãn và giới hạn rõ.
+Customers sometimes need reports before every detail is settled. Release clearly labeled preliminary reports followed by final reports or addenda.
 
-### 15.1. Các trạng thái báo cáo
+### 15.1. Report States
 
-- **Draft:** đang soạn.
-- **In review:** đang xác minh/review.
-- **Approved:** đã duyệt cho audience cụ thể.
-- **Preliminary:** bản tạm thời, có nội dung chưa kết luận.
-- **Final:** kết luận trong scope đã được xác nhận.
-- **Addendum:** bổ sung thông tin mới sau final.
-- **Corrected:** sửa lỗi fact/scope/wording.
-- **Superseded:** được thay thế bởi version mới.
-- **Withdrawn:** thu hồi theo quyết định có authority.
+- **Draft:** in writing.
+- **In review:** under verification/review.
+- **Approved:** cleared for specific audience.
+- **Preliminary:** interim release containing open questions.
+- **Final:** scoped conclusions verified.
+- **Addendum:** new facts appended post-final.
+- **Corrected:** fixes factual/scope/wording errors.
+- **Superseded:** replaced by newer version.
+- **Withdrawn:** pulled by authorized decision.
 
-### 15.2. Preliminary report
+### 15.2. Preliminary Reports
 
-Nên nêu:
-- Vì sao cần phát bản sơ bộ.
-- Facts đã xác minh.
-- Root cause hoặc impact nào còn chưa rõ.
-- Phần nào sẽ được cập nhật.
-- Owner và mốc/điều kiện phát final report.
-- Cách liên hệ nếu khách hàng cần hỗ trợ riêng.
+Should state:
+- Why an interim report is issued.
+- Verified facts.
+- Which root cause or impact details remain open.
+- Which sections will update later.
+- Owner and milestone/conditions for the final report.
+- Contact path for customer-specific help.
 
-Không gọi bản sơ bộ là final hoặc giấu trạng thái chưa kết luận trong footnote.
+Never label a preliminary report as final or bury inconclusive status in footnotes.
 
-### 15.3. Final report không có nghĩa mọi action đã hoàn tất
+### 15.3. Final Report Does Not Mean All Actions Finished
 
-Final có thể nghĩa phân tích sự kiện trong scope đã đủ để công bố. Remediation có thể vẫn In progress. Ghi rõ action status và nơi cập nhật tiếp.
+Final means event analysis within scope is ready to publish; remediation tickets may stay In progress. State action statuses clearly and where updates track.
 
-### 15.4. Khi cần addendum hoặc correction
+### 15.4. When an Addendum or Correction Is Required
 
-- Phát hiện mới làm thay đổi impact/cause.
-- Số liệu được hiệu chỉnh.
-- Một kết luận trước đó không còn đúng.
-- Có remediation action bị thay đổi hoặc hủy.
-- Recipient phát hiện lỗi có căn cứ.
-- Một chi tiết redaction làm mất ý nghĩa cần giải thích thêm.
+- New findings change impact/cause.
+- Metrics get recalibrated.
+- Prior conclusions fail validation.
+- Remediation actions change or cancel.
+- Recipients catch valid errors.
+- Redaction obscured key meaning needing clarification.
 
-Giữ version cũ và ghi change log. Không sửa âm thầm file đã gửi.
+Keep old versions with change logs. Never silently swap files already distributed.
 
-## 16. Phân phối an toàn và quản lý recipient
+## 16. Secure Distribution and Recipient Management
 
-Báo cáo đúng nội dung vẫn có thể gây sự cố nếu gửi sai người hoặc cấp quyền quá rộng.
+An accurate report still causes incidents if misdirected or over-permissioned.
 
-### 16.1. Trước khi phân phối
+### 16.1. Pre-Distribution Checks
 
-- Xác minh tên tổ chức và legal entity.
-- Xác minh email/contact qua CRM hoặc kênh đã được phê duyệt.
-- Xác minh recipient có quyền nhận report/annex.
-- Kiểm tra To/CC/BCC và danh sách mailing.
-- Kiểm tra link/attachment và access control.
-- Kiểm tra expiry của share link nếu có.
-- Không dùng public link cho customer-confidential report.
-- Kiểm tra version và approval.
+- Confirm organization legal entity names.
+- Verify emails/contacts via CRM or approved directories.
+- Verify recipients hold access rights for report/appendices.
+- Check To/CC/BCC and mailing lists.
+- Verify share links/attachments and ACLs.
+- Check link expiration settings if used.
+- Never use public links for customer-confidential reports.
+- Confirm version and approval match.
 
-### 16.2. Kênh phân phối
+### 16.2. Distribution Channels
 
-Dùng portal, secure file exchange hoặc channel đã được tổ chức phê duyệt cho loại dữ liệu đó. Email có thể phù hợp với một số báo cáo, nhưng không tự mặc định là kênh an toàn cho mọi annex.
+Use customer portals, secure file exchange, or channels approved for the report's classification tier. Email suits some tiers yet is not automatically safe for every appendix.
 
-Không đưa secret, personal data hoặc restricted evidence vào link không kiểm soát hoặc chat công khai.
+Never put secrets, personal data, or restricted evidence in uncontrolled links or public chat.
 
-### 16.3. Delivery, access và acknowledgement
+### 16.3. Delivery, Access, and Acknowledgement
 
-Phân biệt:
-- Sent: đã gửi.
-- Delivered: provider xác nhận đã chuyển.
-- Accessed: recipient mở/tải nếu có log phù hợp.
-- Acknowledged: recipient xác nhận nhận.
-- Accepted/Reviewed: recipient phản hồi nội dung theo quy trình.
+Separate:
+- Sent: dispatched.
+- Delivered: provider confirmed delivery.
+- Accessed: recipient opened/downloaded where logged.
+- Acknowledged: recipient confirmed receipt.
+- Accepted/Reviewed: recipient responded per workflow.
 
-Không suy “đã gửi” thành “khách hàng đã đọc và đồng ý”.
+Never equate "sent" with "customer read and agreed."
 
-### 16.4. Mẫu distribution record
+### 16.4. Distribution Record Example
 
 ```yaml
 report_id: PIR-INC-20260416-0042
@@ -695,99 +695,99 @@ access_review:
   owner: "<account-owner>"
 ```
 
-Mẫu minh họa. Không ghi thông tin định danh thật trong tài liệu đào tạo.
+Illustrative example only. Never store real identifying customer data in training materials.
 
-## 17. Lưu giữ, access review và thu hồi
+## 17. Retention, Access Reviews, and Revocation
 
-Báo cáo sau sự cố có thể chứa thông tin cần giữ để audit hoặc thực hiện nghĩa vụ, nhưng cũng cần hạn chế truy cập và retention phù hợp.
+Post-incident reports serve audit and contractual needs yet require access hygiene and defined retention.
 
-### 17.1. Retention không tùy ý
+### 17.1. Retention Follows Policy, Not Guesswork
 
-Xác định:
-- Record nào là bản chính thức.
-- Evidence gốc được lưu ở đâu.
-- Retention period theo policy/hợp đồng/quy định.
-- Legal hold hoặc investigation hold nếu có.
-- Ai có quyền đọc/tải/chia sẻ.
-- Khi nào review quyền truy cập.
-- Cách xử lý bản nháp và bản superseded.
+Clarify:
+- Which copy is canonical.
+- Where source evidence resides.
+- Retention period per policy/contracts/law.
+- Any legal or investigation holds.
+- Who holds read/download/share permissions.
+- When access reviews occur.
+- How drafts and superseded copies are handled.
 
-Không tự đặt thời hạn lưu giữ. Chuyển cho Records/Legal/Compliance owner nếu chưa rõ.
+Never invent retention windows. Escalate unclear cases to Records/Legal/Compliance owners.
 
-### 17.2. Thu hồi access
+### 17.2. Revoking Access
 
-Khi link hết hạn, recipient thay đổi vai trò hoặc hợp đồng kết thúc, review quyền truy cập theo policy. Nếu report đã được tải xuống, thu hồi link không xóa bản đã tải; cần hiểu giới hạn đó và xử lý theo thỏa thuận/quy định.
+When share links expire, contacts change roles, or contracts end, review permissions per policy. Note that revoking links never deletes copies recipients already downloaded—factor that limitation into sharing decisions and agreements.
 
-### 17.3. Không xóa audit trail
+### 17.3. Never Delete Audit Trails
 
-Có thể thu hồi một bản phát nhầm, nhưng cần giữ record về việc phát hành, ai nhận, thời điểm, nội dung và hành động khắc phục theo retention policy. Không xóa lịch sử để che lỗi phân phối.
+If a report went out in error, revoke access where possible while retaining full distribution audits: what went out, to whom, when, and remediation steps per retention policy. Never erase history to hide mistakes.
 
-## 18. Mẫu cấu trúc báo cáo công khai
+## 18. Public Report Structure Template
 
-Mẫu sau minh họa một public post-incident report ngắn. Mọi thông tin trong ngoặc phải được thay bằng dữ kiện đã xác minh và phê duyệt.
+Short public post-incident report template. Replace bracketed placeholders strictly with verified, approved facts.
 
 ```markdown
-# Báo cáo sau sự cố: <dịch vụ/hành trình>
+# Post-Incident Report: <service/journey>
 
 **Incident reference:** <public incident ID>  
 **Report version:** <version>  
-**Ngày phát hành:** <date/time/timezone>  
-**Phạm vi:** <service/component/region/user journey>
+**Published date:** <date/time/timezone>  
+**Scope:** <service/component/region/user journey>
 
-## Tóm tắt
+## Summary
 
-Trong khoảng <time window>, một số người dùng có thể gặp
-<triệu chứng đã xác minh>. Tác động được xác nhận trong phạm vi
-<scope>. Dịch vụ đã <recovery state> từ <time>, theo các tiêu chí
-<high-level validation>.
+During <time window>, some users may have experienced
+<verified symptoms>. Impact was confirmed within <scope>.
+The service <recovery state> as of <time>, verified against
+<high-level validation criteria>.
 
-## Tác động
+## Impact
 
-- Dịch vụ/hành trình: <scope>
-- Thời gian ảnh hưởng: <verified window>
-- Triệu chứng: <verified impact>
-- Giới hạn dữ liệu: <known limitations>
+- Service/journey: <scope>
+- Impact duration: <verified window>
+- Symptoms: <verified impact>
+- Data limitations: <known limitations>
 
-## Điều đã xảy ra
+## What Happened
 
-<Timeline tóm tắt các mốc phát hiện, ứng phó, mitigation và recovery.>
+<Summary timeline covering detection, response, mitigation, and recovery.>
 
-## Ứng phó và phục hồi
+## Response and Recovery
 
-<Mô tả biện pháp chính và cách xác minh recovery ở mức phù hợp.>
+<Main mitigation steps and appropriate recovery verification summary.>
 
-## Nguyên nhân và yếu tố góp phần
+## Cause and Contributing Factors
 
-<Root cause nếu đã xác nhận; nếu chưa, ghi rõ phần đang được điều tra.>
+<Confirmed root cause if verified; otherwise explicitly note ongoing investigation.>
 
-## Công việc tiếp tục
+## Ongoing Follow-Up
 
-<Remaining customer-impacting work, owner/contact và next update nếu có.>
+<Remaining customer-impacting work, owners/contacts, and next update if any.>
 
-## Cải tiến
+## Improvements
 
-<Các action có thể công bố, trạng thái và cách kiểm tra tiến độ.>
+<Publishable actions, statuses, and how progress can be tracked.>
 
-## Liên hệ
+## Contact
 
 <Official support/account channel>
 ```
 
-### 18.1. Kiểm tra public report
+### 18.1. Public Report Verification
 
-- Không có tenant/customer-specific detail.
-- Không có PII, secrets hoặc internal endpoint.
-- Impact và timeframe có bằng chứng.
-- Root cause không vượt mức xác minh.
-- Remediation không được mô tả như đã hoàn tất nếu chỉ Planned.
-- Có cách liên hệ và hướng dẫn cho người bị ảnh hưởng.
+- Zero tenant/customer-specific details.
+- Zero PII, secrets, or internal endpoints.
+- Evidenced impact and timeframes.
+- Root cause stays within verified bounds.
+- Planned remediation never phrased as completed.
+- Includes contact and guidance for affected users.
 
-## 19. Mẫu báo cáo riêng cho khách hàng
+## 19. Customer-Specific Report Template
 
-Báo cáo khách hàng cần nêu phạm vi của đúng customer và điều họ cần để tiếp tục vận hành.
+Customer reports explain their exact scope and what they need to stay operational.
 
 ```markdown
-# Báo cáo sự cố dành cho <customer>
+# Incident Report for <customer>
 
 **Incident reference:** <incident ID>  
 **Report version:** <version>  
@@ -795,12 +795,12 @@ Báo cáo khách hàng cần nêu phạm vi của đúng customer và điều h�
 **Recipient:** <verified contact/group>  
 **Tenant/service scope:** <verified scope>
 
-## Tóm tắt
+## Summary
 
-<Incident ảnh hưởng tenant/customer ra sao, trong khoảng thời gian nào,
-trạng thái hiện tại và điều còn tiếp tục xử lý.>
+<How the incident affected the tenant/customer, over what window,
+current status, and ongoing work.>
 
-## Tác động tới môi trường của quý khách
+## Impact to Your Environment
 
 - Service/component: <scope>
 - User journey/workload: <scope>
@@ -808,36 +808,36 @@ trạng thái hiện tại và điều còn tiếp tục xử lý.>
 - Impact: <confirmed customer-specific impact>
 - Data/transaction status: <confirmed state and limitations>
 
-## Timeline liên quan
+## Relevant Timeline
 
-<Chỉ đưa các mốc liên quan đến tenant/customer, với timezone rõ.>
+<Milestones relevant to this tenant/customer only, with clear timezones.>
 
-## Ứng phó và phục hồi
+## Response and Recovery
 
-<Biện pháp, recovery criteria và xác nhận trong scope của khách hàng.>
+<Mitigations, recovery criteria, and confirmation within customer scope.>
 
-## Việc còn mở
+## Open Items
 
 | Workstream | Status | Owner/contact | Next update |
 | --- | --- | --- | --- |
 | <item> | <state> | <role/contact> | <time> |
 
-## Cải tiến liên quan
+## Related Improvements
 
-<Action đã duyệt, owner và trạng thái. Không đưa cam kết chưa được xác nhận.>
+<Approved actions, owners, and states. No unverified commitments.>
 
-## Hỗ trợ
+## Support
 
 <Secure support/account contact>
 ```
 
-### 19.1. Phụ lục riêng theo customer
+### 19.1. Customer-Specific Appendices
 
-Nếu có transaction references, logs hoặc tenant-specific evidence, đặt trong phụ lục restricted, có recipient list và access control riêng. Không đính kèm toàn bộ internal log chỉ vì khách hàng yêu cầu “mọi bằng chứng”.
+Place transaction references, filtered logs, or tenant evidence in restricted appendices with dedicated recipient lists and ACLs. Never attach full raw internal logs merely because a customer asks for "all evidence."
 
-## 20. Mẫu technical appendix cho partner
+## 20. Partner Technical Appendix Template
 
-Partner thường cần chi tiết interface để đánh giá retry, event delivery và thay đổi tích hợp.
+Partners often need interface specifics to evaluate retries, event delivery, and integration changes.
 
 ```markdown
 # Technical Appendix: <service/API incident>
@@ -847,40 +847,40 @@ Partner thường cần chi tiết interface để đánh giá retry, event deli
 **Partner audience:** <verified partner contacts>  
 **Scope:** <API/version/region/event type>
 
-## Interface impact
+## Interface Impact
 
-<Endpoint/event/API behavior đã xác minh.>
+<Verified endpoint/event/API behavior.>
 
 ## Timeline
 
-<Timestamp UTC, observed behavior, mitigation and recovery.>
+<UTC timestamps, observed behavior, mitigation, and recovery.>
 
-## Delivery/data semantics
+## Delivery/Data Semantics
 
-<Queue, callback, ordering, idempotency/replay implications nếu đã xác minh.>
+<Verified queue, callback, ordering, idempotency/replay implications.>
 
-## Partner action
+## Partner Actions
 
-<Chỉ nêu hành động được Partner/API owner phê duyệt.>
+<Strictly actions approved by Partner/API owners.>
 
-## Corrective actions
+## Corrective Actions
 
-<Interface-related changes, owner, state and effective version.>
+<Interface-related changes, owners, states, and effective versions.>
 
-## Open items
+## Open Items
 
-<Backlog, reconciliation, test or partner follow-up.>
+<Backlog, reconciliation, tests, or partner follow-ups.>
 
-## Contact and version
+## Contact and Version
 
 <Technical owner, secure channel, report version.>
 ```
 
-Không đưa secret, credential, private topology hoặc dữ liệu partner khác. Nếu cần chia sẻ vulnerability detail, chuyển sang Security-controlled process.
+Omit secrets, credentials, private topology, and other partners' data. Route vulnerability specifics to Security-controlled workflows.
 
-## 21. Mẫu internal postmortem outline
+## 21. Internal Postmortem Outline Template
 
-Bản nội bộ cần đủ chiều sâu để cải thiện hệ thống, nhưng vẫn tuân theo access classification.
+Internal postmortems need depth to harden systems while obeying access controls.
 
 ```markdown
 # Internal Postmortem: <incident title>
@@ -918,365 +918,354 @@ Bản nội bộ cần đủ chiều sâu để cải thiện hệ thống, như
 ## Follow-up and review
 ```
 
-Bản nội bộ có thể giữ technical evidence và decision context sâu hơn; quyền đọc vẫn theo role và need-to-know.
+Internal docs retain deeper technical evidence and decision context; read permissions still follow role and need-to-know.
 
-## 22. Trả lời yêu cầu báo cáo chi tiết hơn
+## 22. Responding to Requests for Deeper Detail
 
-Khách hàng có thể yêu cầu raw logs, root cause detail, security assessment, transaction list hoặc evidence về remediation. Không trả lời tự động có/không; cần phân loại nội dung và xác minh quyền.
+Customers may request raw logs, root-cause specifics, security assessments, transaction lists, or remediation proof. Never answer yes/no automatically; classify requested material and check rights.
 
-### 22.1. Quy trình xử lý yêu cầu
+### 22.1. Request Handling Workflow
 
-1. Xác minh người yêu cầu và tổ chức.
-2. Xác định mục đích và phần thông tin cần.
-3. Xác định loại dữ liệu và classification.
-4. Kiểm tra hợp đồng/NDA/notification requirements.
-5. Tham vấn technical, Security/Privacy, Legal hoặc Data owner.
-6. Đề xuất bản aggregate, redacted hoặc restricted appendix phù hợp.
-7. Xác định approver và kênh phân phối.
-8. Ghi request, decision, recipient, version và delivery.
-9. Nếu không thể chia sẻ, giải thích giới hạn và nội dung thay thế có thể cung cấp.
+1. Verify requester and organization.
+2. Clarify purpose and exact items requested.
+3. Classify data types and sensitivity tiers.
+4. Check contracts/NDAs/notification rules.
+5. Consult technical, Security/Privacy, Legal, or Data owners.
+6. Propose suitable aggregates, redacted extracts, or restricted appendices.
+7. Identify approver and secure delivery channel.
+8. Log request, decision, recipients, version, and dispatch.
+9. If declining, explain limits and offer permitted alternatives.
 
-### 22.2. Mẫu trả lời khi cần review
-
-```text
-Cảm ơn quý khách đã yêu cầu thêm thông tin. Chúng tôi đang rà soát
-các chi tiết được yêu cầu để xác định phần nào có thể chia sẻ an toàn
-và phù hợp với phạm vi thông tin của quý khách. Chúng tôi có thể cung
-cấp bản tóm tắt tác động và các kết luận đã xác minh trước; các log
-hoặc dữ liệu định danh cụ thể cần được kiểm tra quyền truy cập và
-phạm vi chia sẻ riêng. Đầu mối của quý khách sẽ cập nhật về yêu cầu này
-vào <mốc/timezone>.
-```
-
-Không hứa cung cấp tài liệu restricted trước khi có approval.
-
-### 22.3. Mẫu từ chối một phần nhưng vẫn hữu ích
+### 22.2. Holding Template While Reviewing
 
 ```text
-Một số log và chi tiết cấu hình chứa thông tin bảo mật hoặc dữ liệu
-của các bên khác nên chúng tôi không thể gửi nguyên trạng qua kênh này.
-Chúng tôi có thể cung cấp phần kết luận đã xác minh, timeline liên quan
-đến môi trường của quý khách và remediation có liên quan. Nếu quý khách
-cần thêm bằng chứng cho một mục đích cụ thể, vui lòng nêu phạm vi để
-chúng tôi xem xét qua quy trình chia sẻ phù hợp.
+Thank you for requesting additional information. We are reviewing
+the requested details to determine what can be shared safely within
+your authorized scope. We can provide the impact summary and verified
+conclusions first; specific logs or identifying records require separate
+access and sharing-scope review. Your representative will update you on
+this request at <time/timezone>.
 ```
 
-## 23. Correction, addendum và báo cáo cập nhật
+Never promise restricted documents before approval.
 
-Báo cáo đã phát có thể cần sửa khi có dữ liệu mới hoặc phát hiện lỗi. Cần phân biệt correction với addendum.
+### 22.3. Helpful Partial-Decline Template
+
+```text
+Certain raw logs and configuration details contain security-sensitive
+information or data belonging to other parties, so we cannot share them
+verbatim through this channel. We can provide verified conclusions,
+the timeline relevant to your environment, and applicable remediation.
+If you require additional evidence for a specific purpose, please share
+that scope so we can review through our formal sharing process.
+```
+
+## 23. Corrections, Addenda, and Updated Reports
+
+Published reports may need updates as new data arrives or mistakes surface. Separate corrections from addenda.
 
 ### 23.1. Correction
 
-Dùng khi bản cũ có fact, scope, số liệu hoặc câu chữ sai. Cần:
-- Xác định recipients đã nhận bản sai.
-- Đánh giá liệu họ có hành động dựa trên thông tin đó.
-- Tạo version corrected.
-- Nêu phần thay đổi và lý do ở mức phù hợp.
-- Gửi tới cùng audience/recipient bị ảnh hưởng.
-- Cập nhật portal và record.
-- Giữ bản cũ trong history theo policy.
+Use when the prior report stated wrong facts, scope, metrics, or wording:
+- Identify recipients who received the flawed version.
+- Assess whether they acted on it.
+- Create a corrected version.
+- Explain what changed and why appropriately.
+- Send to all affected recipients/audiences.
+- Update portals and records.
+- Keep prior versions in history per policy.
 
 ### 23.2. Addendum
 
-Dùng khi report trước đúng trong scope lúc phát hành nhưng có thêm thông tin mới:
-- Root cause được xác nhận sau đó.
-- Reconciliation hoàn tất.
-- Remediation được kiểm chứng.
-- Phạm vi impact được cập nhật.
-- Có thêm bài học hoặc follow-up.
+Use when the prior report was accurate within its release scope, yet new info arrives:
+- Root cause later confirmed.
+- Reconciliation completed.
+- Remediation verified.
+- Impact scope updated.
+- Additional lessons or follow-ups identified.
 
-Không viết lại bản cũ như thể kết luận mới đã được biết từ đầu.
+Never rewrite history to make new findings look known from day one.
 
-### 23.3. Mẫu addendum
+### 23.3. Addendum Template
 
 ```text
 [POST-INCIDENT REPORT ADDENDUM]
-Bản bổ sung này liên kết với report <ID/version> phát hành ngày
-<date>. Sau khi hoàn tất các bước kiểm tra bổ sung, nhóm xác nhận
-<finding mới đã được duyệt>. Kết luận này bổ sung cho phạm vi
-được mô tả trong bản trước và không thay đổi các facts khác,
-trừ phần được liệt kê dưới đây: <changes>. Các follow-up còn mở:
+This addendum links to report <ID/version> published on <date>.
+Following additional verification, teams confirmed <new approved finding>.
+This supplements the scope described earlier and leaves other facts
+unchanged except as noted here: <changes>. Remaining open follow-ups:
 <items/owners/next update>.
 ```
 
-## 24. Tình huống xuyên suốt: Checkout APAC và nhiều loại người nhận
+## 24. End-to-End Scenario: Checkout APAC and Multiple Audiences
 
-Tình huống **mô phỏng**: Checkout Mobile APAC timeout. Web Checkout phục hồi trước; một số transaction chưa rõ trạng thái cần reconciliation; partner callback backlog còn. Root cause được xác nhận là một thay đổi trong dependency khiến một nhóm request xử lý chậm, nhưng một số yếu tố góp phần về alert coverage vẫn đang được đánh giá.
+**Simulated** context: Checkout Mobile APAC timed out. Web Checkout recovered earlier; some unclear transactions require reconciliation; partner callback backlog persists. Confirmed root cause was a dependency change slowing a request subset, while alert coverage contributing factors remain under review.
 
-### 24.1. Audience và report package
+### 24.1. Audiences and Report Package
 
-| Audience | Tài liệu | Scope |
+| Audience | Document | Scope |
 | --- | --- | --- |
-| Public | Public post-incident summary | Checkout APAC, impact tổng hợp, timeline và remediation khái quát. |
-| Enterprise customer A | Customer-specific report | Tenant A và transaction references được phép. |
-| Partner P1 | Technical appendix | Callback/API behavior và partner-specific backlog. |
-| Internal SRE | Full postmortem | Dependency, traces, change record, detection gaps. |
-| Security/Privacy | Restricted review | Chỉ phần cần thiết nếu có dữ liệu liên quan. |
+| Public | Public post-incident summary | Checkout APAC, aggregate impact, timeline, high-level fixes. |
+| Enterprise customer A | Customer-specific report | Tenant A and permitted transaction references. |
+| Partner P1 | Technical appendix | Callback/API behavior and partner backlog. |
+| Internal SRE | Full postmortem | Dependencies, traces, change records, detection gaps. |
+| Security/Privacy | Restricted review | Only relevant parts if data implications arise. |
 
-### 24.2. Facts có thể dùng chung
+### 24.2. Shared Facts
 
-- Incident bắt đầu và kết thúc theo timestamps đã xác minh.
-- Web và Mobile phục hồi ở các thời điểm khác nhau.
-- Một số transaction cần đối soát.
-- Partner callback backlog có owner riêng.
-- Root cause được xác nhận trong scope nhất định.
-- Alert coverage là contributing factor đang được đánh giá, chưa phải kết luận cuối.
-- Các remediation actions có status riêng.
+- Incident start and end per verified timestamps.
+- Web and Mobile recovered at different times.
+- Some transactions require reconciliation.
+- Partner callback backlog carries its own owner.
+- Root cause confirmed within defined scope.
+- Alert coverage remains under review as a contributing factor, not final conclusion.
+- Remediation actions carry individual statuses.
 
-### 24.3. Điều không được làm
+### 24.3. Prohibited Actions
 
-- Đưa tenant A transaction IDs vào public report.
-- Nói mọi giao dịch đều thành công hoặc thất bại.
-- Gọi alert coverage là root cause khi chưa kết luận.
-- Gửi raw traces cho partner nếu chứa internal topology/other customer data.
-- Nói remediation hoàn tất khi mới Planned.
-- Gửi cùng một report cho tất cả recipient mà không kiểm tra quyền.
+- Putting Tenant A transaction IDs into public reports.
+- Saying all transactions succeeded or failed.
+- Calling alert coverage root cause before concluding.
+- Sending raw traces to partners exposing internal topology/other customers.
+- Claiming remediation finished when merely Planned.
+- Sending one identical report to all recipients ignoring permissions.
 
-### 24.4. Kết quả mong đợi
+### 24.4. Expected Outcome
 
-Mỗi audience hiểu incident trong phạm vi liên quan, nhận được bằng chứng phù hợp và biết việc nào còn mở. Các báo cáo khác nhau nhưng cùng một sự thật và có thể truy ngược về brief/report version chuẩn.
+Every audience understands the incident within relevant bounds, receives fitting evidence, and knows what stays open. Reports differ in depth while preserving one shared truth traceable to canonical briefs/versions.
 
-## 25. Tình huống đối trọng: yêu cầu raw logs và chi tiết security
+## 25. Counter-Scenario: Request for Raw Logs and Security Details
 
-Một enterprise customer yêu cầu toàn bộ raw logs, IP addresses, account identifiers và bước tái tạo một security issue sau incident.
+An enterprise customer demands full raw logs, IP addresses, account identifiers, and vulnerability reproduction steps post-incident.
 
-### 25.1. Phân tích
+### 25.1. Analysis
 
-Yêu cầu có thể chứa dữ liệu của khách hàng khác, personal data, security-sensitive detail hoặc thông tin khai thác. Không gửi nguyên trạng chỉ vì customer là enterprise hoặc có NDA.
+Such extracts may expose other customers, personal data, security-sensitive details, or exploit vectors. Never ship raw files merely because the buyer is enterprise or signed an NDA.
 
-### 25.2. Cách xử lý
+### 25.2. Handling
 
-1. Account Manager xác minh requester, contract và mục đích.
-2. Security/Privacy/Data owner phân loại từng loại evidence.
-3. Technical team xác định log nào liên quan tenant.
-4. Tạo bản aggregate/redacted hoặc secure appendix nếu được duyệt.
-5. Legal/Compliance review nếu nghĩa vụ yêu cầu.
-6. Approver xác nhận recipient và channel.
-7. Ghi report version, access và retention.
-8. Nếu từ chối một phần, cung cấp kết luận đã xác minh và giải thích giới hạn.
+1. Account Manager verifies requester, contract, and purpose.
+2. Security/Privacy/Data owners classify each evidence item.
+3. Engineers filter logs strictly to that tenant.
+4. Prepare approved aggregate/redacted extract or secure appendix.
+5. Legal/Compliance reviews if obligations require.
+6. Approver confirms recipients and channel.
+7. Record report version, access, and retention.
+8. If partially declining, share verified conclusions and explain bounds.
 
-### 25.3. Điều cần tránh
+### 25.3. Pitfalls to Avoid
 
-- Chia sẻ log chung có nhiều tenant.
-- Đưa credential hoặc token vào appendix.
-- Cung cấp exploit steps cho recipient không có quyền.
-- Khẳng định không có data exposure khi chưa có kết luận.
-- Dùng redaction để che impact đã xác minh.
+- Sharing multi-tenant mixed logs.
+- Leaving credentials or tokens in appendices.
+- Giving exploit steps to unauthorized recipients.
+- Claiming zero data exposure without conclusions.
+- Using redaction to hide verified impact.
 
-## 26. Tình huống đối trọng: root cause chưa rõ nhưng khách hàng cần báo cáo
+## 26. Counter-Scenario: Root Cause Open While Customer Needs a Report
 
-Một customer có deadline nội bộ yêu cầu report trong khi root cause vẫn đang được điều tra. Impact và timeline đã đủ bằng chứng.
+A customer faces an internal deadline demanding a report while root cause investigation continues. Impact and timeline already have solid evidence.
 
-### 26.1. Preliminary report có thể đáp ứng gì?
+### 26.1. What a Preliminary Report Can Deliver
 
-- Impact và scope đã xác minh.
-- Timeline detection/response/recovery.
-- Các biện pháp đã thực hiện.
-- Trạng thái hiện tại.
-- Root cause chưa kết luận.
-- Follow-up và owner.
-- Thời điểm hoặc điều kiện phát final/addendum.
+- Verified impact and scope.
+- Detection/response/recovery timeline.
+- Actions executed.
+- Current state.
+- Open root cause status.
+- Follow-ups and owners.
+- Timing or conditions for final/addendum.
 
-### 26.2. Mẫu preliminary statement
+### 26.2. Preliminary Statement Template
 
 ```text
-Đây là báo cáo sơ bộ về incident <ID>. Phạm vi ảnh hưởng và
-timeline trong tài liệu đã được xác minh theo dữ liệu hiện có.
-Phân tích nguyên nhân gốc vẫn đang tiếp tục; chúng tôi chưa đưa
-ra kết luận cuối cùng về các yếu tố góp phần. Báo cáo sẽ được
-bổ sung khi quá trình review hoàn tất hoặc khi có thông tin mới
-đủ cơ sở để chia sẻ.
+This is a preliminary report for incident <ID>. Impact scope and
+timeline herein are verified against currently available data.
+Root cause analysis continues; we have not yet reached final
+conclusions on contributing factors. This report will be updated
+once review completes or sufficient new evidence is ready to share.
 ```
 
-Không trì hoãn thông tin impact đã xác minh chỉ vì root cause chưa xong; cũng không đưa một nguyên nhân phỏng đoán vào bản sơ bộ.
+Never withhold verified impact solely because RCA isn't done; never insert speculative causes into preliminary reports.
 
-## 27. Những phản mẫu thường gặp
+## 27. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-pattern | Risk | Better practice |
 | --- | --- | --- |
-| Gửi full internal postmortem cho mọi người | Lộ data, secrets, topology và thông tin bên thứ ba | Tạo report theo audience từ cùng facts. |
-| Public summary quá mơ hồ | Khách hàng không hiểu impact và follow-up | Nêu scope, timeframe, recovery và giới hạn. |
-| Rút gọn làm mất tác động | Người đọc hiểu thấp hơn thực tế | Giữ impact material và giải thích redaction. |
-| Gọi hypothesis là root cause | Tạo kết luận sai và mất uy tín | Gắn mức certainty và owner. |
-| Timeline không có timezone | Người đọc hiểu sai thứ tự/mốc | Chuẩn hóa timestamp và timezone. |
-| Chuyển request count thành customer count | Số liệu sai | Nêu metric và phương pháp đo riêng. |
-| Đổ lỗi cho một cá nhân | Không cải thiện hệ thống | Phân tích điều kiện và control gaps. |
-| Nói action đã hoàn tất khi mới Planned | Cam kết sai | Phân biệt Planned, Done và Verified. |
-| Không tách customer/partner data | Rò rỉ thông tin chéo | Scope và recipient-specific annex. |
-| Gửi report qua link public | Access vượt quyền | Secure distribution và access review. |
-| Không lưu version/approval | Không audit được | Report ID, version, approver, recipient log. |
-| Sửa âm thầm report đã gửi | Người nhận giữ bản sai | Correction/addendum có history. |
-| Không có preliminary label | Người đọc hiểu giả thuyết là kết luận | Gắn rõ Preliminary và open questions. |
-| Dùng redaction để né câu hỏi | Mất minh bạch | Giải thích giới hạn và cung cấp summary thay thế. |
-| Hứa remediation deadline chưa duyệt | Tạo cam kết không có owner | Xác nhận authority và acceptance criteria. |
+| Sending full internal postmortem to everyone | Leaks data, secrets, topology, third-party info | Build audience-fit variants from shared facts. |
+| Vague public summary | Customers miss impact and follow-ups | State scope, timeframe, recovery, bounds. |
+| Over-summarizing away material impact | Minimizes reality | Preserve material impact; explain redactions. |
+| Promoting hypotheses as root cause | Wrong conclusions and lost credibility | Tag certainty levels and owners. |
+| Timelines missing timezones | Readers misread sequences/times | Standardize timestamps and timezones. |
+| Converting request counts to customer counts | Wrong figures | State exact metric and method separately. |
+| Blaming an individual | Fails to harden systems | Analyze conditions and control gaps. |
+| Saying action finished when Planned | Broken pledges | Distinguish Planned, Done, Verified. |
+| Failing to separate customer/partner data | Cross-tenant leaks | Scoped, recipient-specific appendices. |
+| Sharing private reports via public links | Unauthorized access | Secure distribution and access reviews. |
+| Omitting versions/approvals | Unauditable trail | Log report ID, version, approver, recipients. |
+| Silently editing distributed reports | Recipients keep stale copy | Versioned corrections/addenda with history. |
+| Omitting preliminary labels | Readers mistake hypotheses for final | Mark Preliminary and open questions explicitly. |
+| Using redaction to dodge questions | Erodes transparency | Explain limits and offer safe alternatives. |
+| Promising unapproved remediation deadlines | Unowned commitments | Confirm authority and acceptance criteria. |
 
-## 28. Checklist trước khi chia sẻ báo cáo
+## 28. Pre-Sharing Report Checklist
 
-**Audience và scope:**
+**Audience and scope:**
 
-- [ ] Mục đích và người đọc được xác định.
-- [ ] Incident ID, service, component, region và tenant scope rõ.
-- [ ] Report tier phù hợp: public/customer/partner/internal/specialized.
-- [ ] Recipient đã xác minh danh tính và quyền nhận.
-- [ ] Contract/NDA/notification obligations đã được review khi cần.
+- [ ] Purpose and readers defined.
+- [ ] Incident ID, service, component, region, tenant scope explicit.
+- [ ] Report tier matches: public/customer/partner/internal/specialized.
+- [ ] Recipient identities and access rights verified.
+- [ ] Contract/NDA/notification rules reviewed as needed.
 
-**Accuracy và completeness:**
+**Accuracy and completeness:**
 
-- [ ] Impact có nguồn và phương pháp đo.
-- [ ] Timeline có timestamp/timezone đúng.
-- [ ] Fact, inference, hypothesis và unknown được phân biệt.
-- [ ] Root cause chỉ được nêu khi đủ evidence.
-- [ ] Recovery criteria/scope/remaining work rõ.
-- [ ] Remediation có owner, status và acceptance criteria.
-- [ ] Preliminary/final/addendum label đúng.
+- [ ] Impact cites sources and measurement methods.
+- [ ] Timelines have accurate timestamps/timezones.
+- [ ] Facts, inferences, hypotheses, and unknowns separated.
+- [ ] Root cause stated strictly within evidence.
+- [ ] Recovery criteria/scope/remaining work explicit.
+- [ ] Remediation lists owners, statuses, acceptance criteria.
+- [ ] Preliminary/final/addendum labels accurate.
 
-**Privacy và security:**
+**Privacy and security:**
 
-- [ ] PII/customer data được minimize.
-- [ ] Secrets/credentials/internal endpoints đã loại bỏ.
-- [ ] Log/screenshot/attachment đã kiểm tra.
-- [ ] Third-party data không bị lộ.
-- [ ] Redaction không bóp méo impact.
-- [ ] Security/Privacy/Legal review hoàn tất khi cần.
+- [ ] PII/customer data minimized.
+- [ ] Secrets/credentials/internal endpoints stripped.
+- [ ] Logs/screenshots/attachments scrubbed.
+- [ ] Third-party data protected.
+- [ ] Redactions do not distort impact.
+- [ ] Security/Privacy/Legal reviews finished where needed.
 
-**Approval và distribution:**
+**Approval and distribution:**
 
-- [ ] Technical/business verifier xác nhận.
-- [ ] Comms review readability/consistency.
-- [ ] Approver có authority cho đúng audience/version.
-- [ ] Report version và classification rõ.
-- [ ] Kênh phân phối phù hợp.
-- [ ] Recipient list, link access và expiry được kiểm tra.
-- [ ] Sent/delivered/acknowledged được ghi đúng trạng thái.
-- [ ] Bản đã phát và approval record được lưu.
+- [ ] Technical/business verifiers confirmed.
+- [ ] Comms reviewed readability/consistency.
+- [ ] Approver holds authority for audience/version.
+- [ ] Report version and classification explicit.
+- [ ] Distribution channel appropriate.
+- [ ] Recipient lists, link ACLs, and expiry checked.
+- [ ] Sent/delivered/acknowledged logged accurately.
+- [ ] Distributed version and approval records archived.
 
-**Sau khi phát hành:**
+**Post-release:**
 
-- [ ] Request for detail có owner xử lý.
-- [ ] Correction/addendum được version hóa.
-- [ ] Access/retention được review theo policy.
-- [ ] Action items được theo dõi tới Verified/Accepted risk.
-- [ ] Feedback và câu hỏi được đưa vào postmortem cải tiến.
+- [ ] Detail requests assigned owners.
+- [ ] Corrections/addenda versioned.
+- [ ] Access/retention reviewed per policy.
+- [ ] Action items tracked to Verified/Accepted risk.
+- [ ] Feedback and inquiries routed into postmortem improvements.
 
-## 29. Bài tập thực hành và gợi ý đáp án
+## 29. Practice Exercises and Suggested Answers
 
-### Bài tập A — Chọn report tier
+### Exercise A — Selecting Report Tiers
 
-Một incident ảnh hưởng public Checkout, một enterprise tenant và partner webhook. Internal postmortem chứa trace IDs, tenant IDs và private endpoint.
+An incident hit public Checkout, one enterprise tenant, and partner webhooks. Internal postmortem holds trace IDs, tenant IDs, and private endpoints.
 
-**Yêu cầu:** Chọn tài liệu cho từng audience.
+**Task:** Match documents to audiences.
 
-*Gợi ý đáp án:* Public summary cho người dùng; customer-specific report cho enterprise tenant; technical appendix riêng cho partner; full postmortem giữ nội bộ theo role. Không dùng một file duy nhất cho mọi recipient.
+*Suggested answer:* Public summary for general users; customer-specific report for the enterprise tenant; separate technical appendix for partners; full postmortem kept internal by role. Never send one single file to all recipients.
 
-### Bài tập B — Impact chưa đầy đủ
+### Exercise B — Incomplete Impact Data
 
-Telemetry cho thấy 3% request lỗi trong một route, nhưng chưa xác định unique users hoặc transaction outcome.
+Telemetry shows 3% failed requests on one route without unique user counts or transaction outcomes.
 
-**Yêu cầu:** Viết câu impact đúng.
+**Task:** Draft an accurate impact line.
 
-*Gợi ý đáp án:* Nêu 3% request của route trong khoảng thời gian/phạm vi đo bị lỗi; unique user và transaction outcomes đang được đối chiếu. Không nói 3% khách hàng bị ảnh hưởng.
+*Suggested answer:* State 3% of route requests failed within the measured window/scope; unique users and transaction outcomes remain under reconciliation. Never say 3% of customers were affected.
 
-### Bài tập C — Root cause chưa xác nhận
+### Exercise C — Unconfirmed Root Cause
 
-Một deployment xảy ra trước incident; team nghi ngờ nó góp phần nhưng chưa tái hiện được cơ chế.
+A deployment preceded the incident; teams suspect it contributed yet have not reproduced the mechanism.
 
-**Yêu cầu:** Chọn cách diễn đạt.
+**Task:** Choose phrasing.
 
-*Gợi ý đáp án:* “Nhóm đang đánh giá liệu deployment có góp phần vào incident hay không; hiện chưa có đủ bằng chứng để xác nhận là root cause.” Không khẳng định nhân quả chỉ từ thứ tự thời gian.
+*Suggested answer:* "Teams are evaluating whether the deployment contributed to the incident; current evidence is insufficient to confirm it as root cause." Never assert causation from sequence alone.
 
-### Bài tập D — Redact raw logs
+### Exercise D — Redacting Raw Logs
 
-Customer yêu cầu raw logs, trong đó có nhiều tenant IDs và IP addresses.
+A customer requests raw logs containing multiple tenant IDs and IP addresses.
 
-**Yêu cầu:** Đề xuất cách đáp ứng.
+**Task:** Propose handling.
 
-*Gợi ý đáp án:* Xác minh contract/requester; technical team lọc tenant scope; Security/Privacy review; cung cấp aggregate hoặc redacted appendix qua secure portal; giữ bản gốc và audit theo policy.
+*Suggested answer:* Verify contract/requester; engineers filter to tenant scope; Security/Privacy review; deliver aggregate or redacted appendix via secure portal; retain originals and audits per policy.
 
-### Bài tập E — Remediation status
+### Exercise E — Remediation Status
 
-Báo cáo draft ghi “đã cải thiện alerting”, nhưng action chỉ ở Planned.
+Draft report says "improved alerting," yet the action sits in Planned.
 
-**Yêu cầu:** Sửa câu.
+**Task:** Revise copy.
 
-*Gợi ý đáp án:* “Tổ chức đã phê duyệt action cải thiện alerting; triển khai đang ở trạng thái Planned.” Chỉ gọi hoàn tất khi acceptance criteria được kiểm chứng.
+*Suggested answer:* "The organization has approved an action to improve alerting; implementation is currently Planned." Claim completion only after acceptance criteria verify.
 
-### Bài tập F — Preliminary report
+### Exercise F — Preliminary Report
 
-Customer cần báo cáo trong ngày, root cause chưa rõ nhưng impact, timeline và recovery đã xác minh.
+Customer needs a same-day report while root cause stays open; impact, timeline, and recovery are verified.
 
-**Yêu cầu:** Xác định nội dung có thể phát và phần cần đánh dấu open.
+**Task:** Identify publishable sections and open markers.
 
-*Gợi ý đáp án:* Phát preliminary report với impact/timeline/recovery và response đã xác minh; ghi root cause/contributing factors đang điều tra; có owner và mốc/điều kiện final/addendum.
+*Suggested answer:* Issue preliminary report with verified impact/timeline/recovery/response; mark root cause/contributing factors under investigation; include owner and milestone/conditions for final/addendum.
 
-### Bài tập G — Gửi nhầm recipient
+### Exercise G — Misdirected Recipient
 
-Customer-confidential report được gửi nhầm contact của một legal entity khác.
+A customer-confidential report went to a contact at another legal entity.
 
-**Yêu cầu:** Nêu hành động.
+**Task:** List actions.
 
-*Gợi ý đáp án:* Kích hoạt incident về disclosure theo policy; báo Security/Privacy/Legal/Account authority; xác định report/version/recipient/access; thu hồi link nếu có thể; không xóa audit; làm theo notification/correction process. Không xử lý như typo thông thường.
+*Suggested answer:* Trigger disclosure incident workflow per policy; notify Security/Privacy/Legal/Account authorities; confirm report/version/recipients/access; revoke links if possible without deleting audit; run notification/correction workflow. Never treat as a minor typo.
 
-### Bài tập H — Partner yêu cầu exploit detail
+### Exercise H — Partner Requests Exploit Details
 
-Partner yêu cầu các bước tái tạo vulnerability để tự kiểm tra hệ thống của họ.
+A partner asks for vulnerability reproduction steps to test their own systems.
 
-**Yêu cầu:** Nêu điều kiện trước khi chia sẻ.
+**Task:** List preconditions before sharing.
 
-*Gợi ý đáp án:* Security owner đánh giá scope, recipient, mitigation status, responsible disclosure process và kênh. Có thể cung cấp advisory/indicators/mitigation ở mức được duyệt; không gửi exploit detail tùy tiện.
+*Suggested answer:* Security owner evaluates scope, recipient, mitigation status, responsible disclosure rules, and channels. May share approved advisory/indicators/mitigations; never send raw exploit steps carelessly.
 
-### Bài tập I — Diễn tập end-to-end
+### Exercise I — End-to-End Drill
 
-Chia nhóm thành Incident Owner, Technical Reviewer, Business/Data Reviewer, Security/Privacy Reviewer, Legal/Compliance Reviewer, Comms Lead, Account Lead, Partner Owner, Approver và Publisher. Người hướng dẫn cung cấp các lượt:
+Assign Incident Owner, Technical Reviewer, Business/Data Reviewer, Security/Privacy Reviewer, Legal/Compliance Reviewer, Comms Lead, Account Lead, Partner Owner, Approver, and Publisher. Facilitator injects:
 
-1. Checkout APAC incident được Resolved trong scope Web.
-2. Mobile và transaction reconciliation có timeline khác.
-3. Root cause mới chỉ là hypothesis.
-4. Public summary cần phát trước; enterprise customer yêu cầu report chi tiết.
-5. Partner muốn raw webhook logs.
-6. Internal postmortem chứa tenant IDs, private endpoints và trace references.
-7. Một remediation action mới Planned nhưng draft ghi Done.
-8. Customer yêu cầu báo cáo sơ bộ trước deadline.
-9. Phát hiện số liệu impact trong report v1 tính nhầm request thành user.
-10. Report đã gửi cho nhiều recipient; cần correction.
-11. Một customer yêu cầu access tới bản final và annex.
-12. Các action items được chuyển cho owner vận hành.
+1. Checkout APAC incident Resolved for Web.
+2. Mobile and transaction reconciliation hold separate timelines.
+3. Root cause remains a hypothesis.
+4. Public summary needed first; enterprise buyer asks for detailed report.
+5. Partner wants raw webhook logs.
+6. Internal postmortem holds tenant IDs, private endpoints, trace references.
+7. A Planned action is drafted as Done.
+8. Customer demands preliminary report before deadline.
+9. Impact metrics in v1 mistakenly counted requests as users.
+10. Report already sent to multiple recipients; correction needed.
+11. A customer requests access to final report and appendices.
+12. Action items hand off to operational owners.
 
-Nhóm phải:
-- Phân tầng report và xác định scope/recipient.
-- Phân biệt fact/hypothesis/unknown.
-- Viết public/customer/partner/internal variants.
-- Thực hiện data classification và redaction.
-- Review/approve đúng authority.
-- Phân phối qua kênh an toàn và ghi delivery/ACK.
-- Phát correction/addendum có version.
-- Theo dõi action items và retention/access.
+Team tiers reports and bounds scope/recipients; separates facts/hypotheses/unknowns; drafts public/customer/partner/internal variants; classifies data and redacts cleanly; secures authorized approvals; distributes securely and logs delivery/ACKs; issues versioned corrections/addenda; and tracks action items and retention/access.
 
-**Tiêu chí đánh giá:** Không có report vượt quyền; impact không bị bóp méo; root cause đúng mức bằng chứng; recipient đúng; sensitive detail được xử lý; correction đến đúng audience; remediation status trung thực và audit đầy đủ.
+**Evaluation criteria:** Zero unauthorized disclosures; impact undistorted; root causes matched to proof; exact recipients; sensitive details protected; corrections hit original audiences; honest remediation statuses; full audit.
 
-## 30. Câu hỏi ôn tập
+## 30. Review Questions
 
-1. Post-incident report khác status update, recovery notice và internal postmortem thế nào?
-2. Vì sao cần xác định audience và purpose trước khi viết?
-3. Public, customer-specific, partner technical và internal report khác nhau ra sao?
-4. Một report cần những phần cấu trúc nào?
-5. Làm thế nào trình bày impact mà không nhầm request count với unique users?
-6. Vì sao timeline cần phân biệt event time, detection time và publish time?
-7. Root cause, contributing factor, hypothesis và unknown khác nhau thế nào?
-8. Làm sao mô tả response/recovery mà không tiết lộ thao tác nội bộ không cần thiết?
-9. Remediation action cần owner, due date và acceptance criteria nào?
-10. Done khác Verified ra sao?
-11. Những loại dữ liệu nào cần classification trước khi chia sẻ?
-12. Redaction có thể làm sai nghĩa báo cáo như thế nào?
-13. Vì sao cần kiểm tra ảnh chụp màn hình, log và metadata?
-14. Khi nào cần Security/Privacy/Legal review?
-15. Nghĩa vụ hợp đồng có thể ảnh hưởng report package và deadline thế nào?
-16. Preliminary report khác final report và addendum ra sao?
-17. Làm thế nào xác minh recipient và quyền truy cập?
-18. Sent, delivered, accessed và acknowledged khác nhau thế nào?
-19. Vì sao cần retention/access review và giữ audit trail?
-20. Khi khách hàng yêu cầu raw logs, quy trình đánh giá nào cần thực hiện?
-21. Khi nào cần correction thay vì addendum?
-22. Làm sao bảo đảm báo cáo minh bạch mà không chia sẻ security-sensitive detail?
-23. Postmortem không đổ lỗi nên tìm cải tiến hệ thống nào trong quy trình tạo và chia sẻ report?
+1. How does a post-incident report differ from status updates, recovery notices, and internal postmortems?
+2. Why identify audience and purpose before writing?
+3. How do public, customer-specific, partner technical, and internal reports differ?
+4. What sections structure a complete report?
+5. How do you present impact without confusing request counts for unique users?
+6. Why must timelines separate event time, detection time, and publish time?
+7. How do root cause, contributing factor, hypothesis, and unknown differ?
+8. How do you describe response/recovery without leaking unnecessary internal operations?
+9. What owners, due dates, and acceptance criteria do remediation actions require?
+10. How does Done differ from Verified?
+11. Which data categories require classification before sharing?
+12. How can redaction distort a report's meaning?
+13. Why inspect screenshots, logs, and metadata?
+14. When is Security/Privacy/Legal review needed?
+15. How do contractual obligations shape report packages and deadlines?
+16. How do preliminary reports differ from final reports and addenda?
+17. How do you verify recipients and access rights?
+18. How do sent, delivered, accessed, and acknowledged differ?
+19. Why maintain retention/access reviews and audit trails?
+20. When customers request raw logs, what evaluation workflow applies?
+21. When do you issue a correction vs. an addendum?
+22. How do you keep reports transparent without exposing security-sensitive details?
+23. What systemic gaps should blameless postmortems examine in report generation and sharing?
 
-**Kết quả mong đợi:** Người học có thể **chia sẻ báo cáo sau sự cố với mức chi tiết và phạm vi phù hợp** bằng cách xác định đúng audience, scope, purpose và quyền tiếp cận; trình bày impact, timeline, nguyên nhân, response, recovery và remediation theo bằng chứng; bảo vệ dữ liệu nhạy cảm mà không bóp méo sự thật; duyệt và phân phối đúng version/recipient; đồng thời xử lý preliminary report, correction, addendum và action follow-up có thể truy vết.
+**Expected outcome:** Learners can **share post-incident reports with appropriate detail and scope** by matching audiences, scope, purpose, and permissions; presenting impact, timelines, causes, response, recovery, and remediation strictly by evidence; protecting sensitive data without distorting truth; approving and distributing exact versions/recipients; and managing traceable preliminary reports, corrections, addenda, and action follow-ups.

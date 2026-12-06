@@ -1,62 +1,62 @@
-# Thay đổi binding và chuyển topology mà không làm gián đoạn xử lý trong RabbitMQ
+# Changing Bindings and Migrating Topology Without Disrupting Processing in RabbitMQ
 
-## 1. Bối cảnh và kết quả cần đạt
+## 1. Context and Expected Outcomes
 
-Một hệ thống RabbitMQ thường phát triển theo thời gian. Ban đầu Billing Service chỉ nghe sự kiện `order.created` qua một **direct exchange** và queue `billing.orders`. Sau vài tháng, hệ thống cần thêm nhóm event `order.payment.*`, chuẩn hóa routing key mới, chuyển queue sang quorum hoặc tách subscriber theo miền nghiệp vụ.
+A RabbitMQ system typically evolves over time. Initially Billing Service listens only to `order.created` via a **direct exchange** and queue `billing.orders`. After a few months, the system needs to add the `order.payment.*` event family, standardize a new routing key, migrate the queue to quorum, or split subscribers by business domain.
 
-Nếu thao tác vội vàng — xóa binding cũ trước khi tạo binding mới, đổi publisher trước khi consumer sẵn sàng hoặc xóa queue cũ khi còn message chưa ACK — ứng dụng có thể **bỏ lỡ message**, gây xử lý lặp hoặc ngừng xử lý trong thời gian triển khai.
+If done hastily—deleting the old binding before creating the new binding, switching publishers before consumers are ready, or deleting the old queue while unacked messages remain—applications can **drop messages**, cause duplicate processing, or stall during deployment.
 
-Bài thuộc chương **Topology và định tuyến** trong module xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ. Mục tiêu là xây dựng quy trình **thay đổi binding và di chuyển topology từng bước**, giảm khoảng trống nhận message, tiếp tục xử lý backlog và có đường rollback khi xảy ra lỗi. Nội dung sử dụng cả RabbitMQ Java Client và Spring AMQP; đồng thời liên hệ publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Topology and Routing** chapter in the module on building asynchronous messaging systems with RabbitMQ. The goal is to build a step-by-step process for **changing bindings and migrating topology** that avoids message-receipt gaps, drains existing backlogs, and provides a rollback path on error. Examples use both RabbitMQ Java Client and Spring AMQP, and connect to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thay **binding** với chuyển **queue**, **exchange**, **routing key** và **queue type**.
-2. Dùng chiến lược **bind-before-unbind** để tránh khoảng trống routing khi đổi binding.
-3. Chuẩn bị topology mới và consumer mới trước khi chuyển publisher.
-4. Giải thích rủi ro **duplicate**, **split traffic** và **in-flight messages** trong giai đoạn song song.
-5. Xác định khi nào được dừng consumer cũ, bỏ binding cũ và xóa queue cũ.
-6. Tổ chức rollout/rollback có publisher confirms, mandatory returns, ACK/NACK và idempotency.
-7. Theo dõi hiệu quả migration bằng số liệu RabbitMQ và log ứng dụng.
+1. Distinguish changing a **binding** from migrating a **queue**, **exchange**, **routing key**, and **queue type**.
+2. Use the **bind-before-unbind** strategy to prevent routing gaps when changing bindings.
+3. Prepare new topology and new consumers before cutting over publishers.
+4. Explain risks of **duplicates**, **split traffic**, and **in-flight messages** during parallel operation.
+5. Determine when it is safe to stop old consumers, remove old bindings, and delete old queues.
+6. Organize rollouts/rollbacks with publisher confirms, mandatory returns, ACK/NACK, and idempotency.
+7. Monitor migration progress using RabbitMQ metrics and application logs.
 
-> **Phạm vi của “không gián đoạn”:** Mục tiêu là duy trì đường đi hợp lệ và khả năng xử lý trong quá trình chuyển đổi. Không có một lệnh đổi binding nào tự bảo đảm *zero loss, zero duplication, exactly-once business processing* trong mọi sự cố mạng hoặc tiến trình. Các bảo đảm thực tế phải được thiết kế và kiểm chứng ở nhiều lớp.
+> **Scope of "non-disruptive":** The goal is maintaining valid routing paths and processing continuity during transitions. No single binding-change command automatically guarantees *zero loss, zero duplication, and exactly-once business processing* across arbitrary network or process failures. Real guarantees must be designed and verified across multiple layers.
 
-## 2. Topology RabbitMQ gồm những tài nguyên nào?
+## 2. Which Resources Make Up a RabbitMQ Topology?
 
-Topology là tập các **exchange, queue, binding và policy/arguments** cho phép broker định tuyến message.
+A topology is the set of **exchanges, queues, bindings, and policies/arguments** that enable the broker to route messages.
 
 ~~~mermaid
 flowchart LR
     P["Order Service<br/>publisher"] -->|"exchange=orders.events<br/>routingKey=order.created"| EX["Exchange<br/>orders.events"]
     EX -->|"binding: order.created"| Q["Queue<br/>billing.orders"]
     Q --> C["Billing consumer"]
-    Q -.->|"DLX khi lỗi theo cấu hình"| DX["Dead-letter exchange"]
+    Q -.->|"DLX on error per config"| DX["Dead-letter exchange"]
     DX --> DQ["Dead-letter queue"]
 ~~~
 
-| Tài nguyên | Khi thay đổi | Rủi ro điển hình |
+| Resource | When changed | Typical risks |
 | --- | --- | --- |
-| **Binding** | Thêm/bỏ quy tắc nối exchange với queue | Message mới không còn được route, hoặc nhận nhiều loại message hơn |
-| **Routing key publisher** | `order.created` thành `order.v2.created` | Consumer/topology chưa hỗ trợ key mới |
-| **Queue name** | `billing.orders` thành `billing.orders.v2` | Backlog cũ không tự chuyển, hai queue có thể cùng xử lý một event |
-| **Exchange name/type** | Đổi từ `orders.events` sang `commerce.events` hoặc direct sang topic | Producer và consumer chuyển lệch thời điểm; exchange type không đổi tại chỗ |
-| **Queue type** | Classic sang quorum | Không thể tùy tiện sửa type của queue đã tồn tại |
-| **DLX/retry policy** | Thay đường đi của message lỗi | Retry đang chờ có thể quay lại topology cũ hoặc bị route sai |
-| **Consumer group** | Nhiều consumer cùng queue thành các queue riêng | Khác biệt giữa competing consumers và mỗi subscriber nhận một bản |
+| **Binding** | Add/remove rule connecting exchange to queue | New messages stop routing, or unintended message types arrive |
+| **Publisher routing key** | `order.created` becomes `order.v2.created` | Consumers/topology do not support the new key yet |
+| **Queue name** | `billing.orders` becomes `billing.orders.v2` | Old backlog does not move automatically; two queues may process the same event |
+| **Exchange name/type** | Switching `orders.events` to `commerce.events` or direct to topic | Producers and consumers switch at different times; exchange type cannot change in-place |
+| **Queue type** | Classic to quorum | Cannot arbitrarily alter the type of an existing queue |
+| **DLX/retry policy** | Changing error-message paths | Waiting retries may return to old topology or route incorrectly |
+| **Consumer group** | Multiple consumers on one queue into separate queues | Difference between competing consumers and each subscriber receiving a copy |
 
-### 2.1. Routing key không phải binding key
+### 2.1. Routing Key Is Not Binding Key
 
-Publisher truyền **routing key ở mỗi lần publish**:
+Publishers pass the **routing key on each publish**:
 
 ~~~java
 channel.basicPublish(
     "orders.events",
-    "order.created",  // routing key trong lần publish này
+    "order.created",  // routing key for this publish
     properties,
     body
 );
 ~~~
 
-Binding key được khai báo trong topology:
+Binding keys are declared in the topology:
 
 ~~~java
 channel.queueBind(
@@ -66,135 +66,135 @@ channel.queueBind(
 );
 ~~~
 
-Với direct exchange, hai key phải bằng nhau; với topic exchange, binding có thể dùng pattern như `order.*` hoặc `order.#`. Thay một phía mà bỏ quên phía kia là nguyên nhân quen thuộc của message không vào queue.
+With a direct exchange, both keys must be identical; with a topic exchange, bindings can use patterns like `order.*` or `order.#`. Changing one side while forgetting the other is a classic cause of messages failing to enter queues.
 
-## 3. Phân loại thay đổi trước khi chọn chiến lược
+## 3. Classify the Change Before Choosing a Strategy
 
-Không nên gọi mọi công việc là “đổi binding”, bởi các kịch bản có mức rủi ro khác nhau.
+Do not label every task "changing a binding", since scenarios carry different risk profiles.
 
-| Kịch bản | Tài nguyên đích thay đổi? | Có backlog cũ cần xử lý? | Chiến lược nền |
+| Scenario | Does destination resource change? | Is there old backlog to handle? | Baseline strategy |
 | --- | --- | --- | --- |
-| **A. Đổi binding key, giữ nguyên queue** | Không | Backlog vẫn ở cùng queue | **Add new binding → kiểm tra → remove old binding** |
-| **B. Đổi routing key producer** | Thường không | Có thể còn producer gửi key cũ | Consumer tương thích cả hai → binding cả hai → chuyển producer |
-| **C. Đổi tên queue** | Có | **Có**, queue cũ giữ message cũ | Tạo queue mới → consumer mới → chuyển routing → drain queue cũ |
-| **D. Đổi exchange** | Có | Phụ thuộc queue đích | Dựng exchange mới → bridge/dual publish có kiểm soát → chuyển producer |
-| **E. Chuyển classic sang quorum** | Có | **Có** | Tạo quorum queue mới → chuyển đường nhận → drain/cutover |
-| **F. Thay retry/DLX** | Có thể nhiều chặng | **Có**, kể cả message đang chờ TTL | Chuyển cả tuyến normal/retry/DLQ có thứ tự |
+| **A. Change binding key, keep same queue** | No | Backlog stays in the same queue | **Add new binding → verify → remove old binding** |
+| **B. Change producer routing key** | Usually no | Old producers may still send old key | Consumer compatible with both → bind both → switch producers |
+| **C. Rename queue** | Yes | **Yes**, old queue holds old messages | Create new queue → new consumer → switch routing → drain old queue |
+| **D. Change exchange** | Yes | Depends on destination queues | Build new exchange → controlled bridge/dual publish → switch producers |
+| **E. Classic to quorum** | Yes | **Yes** | Create new quorum queue → switch incoming route → drain/cut over |
+| **F. Change retry/DLX** | Possibly multi-hop | **Yes**, including messages waiting on TTL | Migrate normal/retry/DLQ paths in order |
 
-Trước khi thực hiện, cần trả lời:
+Before executing, answer:
 
-- Message nào **bắt buộc phải được xử lý**?
-- Có chấp nhận xử lý lặp không, hay có thể làm side effect idempotent?
-- Có thể tạm dừng producer không? Nếu không, cần một đường nhận **liên tục** trong rollout.
-- Có đủ dung lượng cho hai queue/consumer chạy song song không?
-- DLX, delayed retry, alternate exchange, policy và scheduler có phụ thuộc tên cũ không?
-- Có thể rollback nếu một phần topology đã thay đổi không?
+- Which messages **must strictly be processed**?
+- Is duplicate processing tolerable, or can side effects be made idempotent?
+- Can producers pause? If not, a **continuous** receiving path is needed during rollout.
+- Is there enough capacity for two queues/consumers to run in parallel?
+- Do DLXs, delayed retries, alternate exchanges, policies, and schedulers depend on old names?
+- Can you roll back if only part of the topology has changed?
 
-## 4. Năm bất biến an toàn trong migration
+## 4. Five Safety Invariants in Migration
 
-### Bất biến 1 — Không để khoảng trống routing
+### Invariant 1 — Leave No Routing Gap
 
-Với message quan trọng, tại mỗi thời điểm rollout phải có **ít nhất một đường đi hợp lệ** từ exchange đang nhận publish tới queue có thể xử lý. Ví dụ, thêm binding mới **trước** khi xóa binding cũ.
+For critical messages, at every instant of rollout there must be **at least one valid path** from the exchange receiving publishes to a queue capable of processing them. For example, add the new binding **before** removing the old binding.
 
-### Bất biến 2 — Có consumer tương thích trước khi có message mới
+### Invariant 2 — Have Compatible Consumers Before New Messages Arrive
 
-Đừng phát `order.v2.created` nếu consumer đang chạy chỉ parse được payload v1. Consumer phiên bản mới cần hỗ trợ cả định dạng cũ và mới trong giai đoạn chuyển tiếp; sau khi producer cũ được rút và backlog cũ đã hết, mới bỏ hỗ trợ cũ.
+Never emit `order.v2.created` while running consumers can only parse v1 payloads. New consumer versions must support both old and new formats during transition; drop legacy support only after old producers are retired and old backlogs are drained.
 
-### Bất biến 3 — Không coi binding là lệnh chuyển dữ liệu
+### Invariant 3 — Do Not Treat Binding Commands as Data-Move Commands
 
-`queueBind` và `queueUnbind` chỉ tác động tới **message được định tuyến sau thời điểm thay đổi có hiệu lực**. Chúng **không di chuyển** message đã nằm trong queue cũ sang queue mới và **không tự ACK** backlog.
+`queueBind` and `queueUnbind` affect only **messages routed after the change takes effect**. They **do not move** messages already sitting in an old queue into a new queue and **do not ACK** backlogs.
 
-### Bất biến 4 — Chấp nhận khả năng message lặp và xử lý an toàn
+### Invariant 4 — Expect Potential Duplicates and Handle Them Safely
 
-Giai đoạn dual-route hoặc producer retry có thể tạo thêm bản xử lý. Consumer nên có **idempotency key** như event ID hoặc business operation ID. Không dựa riêng vào delivery tag, vì tag chỉ có ý nghĩa trong channel giao message.
+Dual-routing phases or producer retries can create extra processing attempts. Consumers should use an **idempotency key** such as an event ID or business operation ID. Never rely solely on delivery tags, since tags are valid only within the delivering channel.
 
-### Bất biến 5 — Quan sát và rollback được
+### Invariant 5 — Remain Observable and Rollback-Capable
 
-Phải có dấu hiệu rõ ràng để quyết định **tiếp tục / tạm dừng / rollback**: tốc độ publish, queue ready/unacked, consumer ack, publisher returns, lỗi parse, DLQ và lag. Lưu cấu hình topology/version để có thể phục hồi đường cũ.
+Define clear signals to **proceed / pause / roll back**: publish rates, queue ready/unacked, consumer ACKs, publisher returns, parse errors, DLQs, and lag. Save topology definitions/versions so old routes can be restored.
 
-## 5. Chiến lược A: bind-before-unbind trên cùng queue
+## 5. Strategy A: Bind-Before-Unbind on the Same Queue
 
-Giả sử Billing Service đang dùng **topic exchange** `orders.events` và queue `billing.orders`:
+Suppose Billing Service uses **topic exchange** `orders.events` and queue `billing.orders`:
 
 ~~~text
-Ban đầu:
+Initial:
 orders.events --[order.created]--> billing.orders
 
-Đích:
+Target:
 orders.events --[order.v2.created]--> billing.orders
 ~~~
 
-Nếu chạy `queueUnbind` trước rồi mới chạy `queueBind`, sẽ có khoảng thời gian **không binding nào khớp** với key mà publisher đang sử dụng. Message ở khoảng đó có thể bị trả về hoặc không vào queue nào, tùy `mandatory` và alternate exchange.
+If you run `queueUnbind` first and then `queueBind`, there is a window where **no binding matches** the key publishers are actively sending. Messages in that window can be returned or dropped depending on `mandatory` and alternate exchanges.
 
-### 5.1. Các giai đoạn an toàn
+### 5.1. Safe Phases
 
 ~~~mermaid
 flowchart TB
-    A["T0 — Chỉ binding cũ<br/>order.created"] --> B["T1 — Add binding mới<br/>order.created + order.v2.created"]
-    B --> C["T2 — Deploy consumer tương thích<br/>và xác minh key mới"]
-    C --> D["T3 — Publisher chuyển dần<br/>sang order.v2.created"]
-    D --> E["T4 — Giám sát, hết producer key cũ<br/>và thời gian retry còn liên quan"]
-    E --> F["T5 — Unbind key cũ<br/>chỉ giữ order.v2.created"]
+    A["T0 — Old binding only<br/>order.created"] --> B["T1 — Add new binding<br/>order.created + order.v2.created"]
+    B --> C["T2 — Deploy compatible consumer<br/>and verify new key"]
+    C --> D["T3 — Gradually switch publishers<br/>to order.v2.created"]
+    D --> E["T4 — Monitor, wait for old-key producers<br/>and relevant retry windows to finish"]
+    E --> F["T5 — Unbind old key<br/>keep only order.v2.created"]
 ~~~
 
-**Quy tắc:** Giữ binding cũ cho tới khi không còn producer/đường retry nào dự kiến gửi key cũ. Nếu có thể deploy consumer tương thích trước bước thêm binding mới, nên làm trước để tránh message v2 được xử lý bởi code cũ.
+**Rule:** Keep the old binding until no producer or retry path is expected to emit the old key. If compatible consumers can be deployed before adding the new binding, do so beforehand so v2 messages are never hit by old code.
 
-Bảng trạng thái:
+State table:
 
-| Giai đoạn | Binding `order.created` | Binding `order.v2.created` | Producer | Consumer |
+| Phase | Binding `order.created` | Binding `order.v2.created` | Producer | Consumer |
 | --- | :---: | :---: | --- | --- |
-| T0 | Có | Không | Old key | V1 |
-| T1 | Có | Có | Old key | Đã sẵn sàng V1/V2 |
-| T2 | Có | Có | Old/new để thử | V1/V2 |
-| T3 | Có | Có | New key tăng dần | V1/V2 |
-| T4 | Có | Có | New key chính thức | V1/V2 |
-| T5 | Không | Có | New key | Có thể bỏ V1 theo kế hoạch |
+| T0 | Yes | No | Old key | V1 |
+| T1 | Yes | Yes | Old key | Ready for V1/V2 |
+| T2 | Yes | Yes | Old/new for testing | V1/V2 |
+| T3 | Yes | Yes | Increasing new key | V1/V2 |
+| T4 | Yes | Yes | Officially new key | V1/V2 |
+| T5 | No | Yes | New key | Can retire V1 per plan |
 
-### 5.2. Nhiều binding khớp **cùng queue** có bị trùng không?
+### 5.2. Do Multiple Bindings Matching the **Same Queue** Cause Duplicates?
 
-Giả sử queue `billing.orders` có cả binding `order.#` và `order.created`. Một lần publish `order.created` khớp cả hai, nhưng RabbitMQ định tuyến **một bản logic vào cùng queue** cho lần publish đó, không hai bản chỉ vì hai binding cùng khớp.
+Suppose queue `billing.orders` has both `order.#` and `order.created` bindings. One publish of `order.created` matches both, yet RabbitMQ routes **one logical copy into that queue** for that publish, not two copies just because two bindings matched.
 
-Điều này **khác** với publisher gọi `basicPublish` hai lần hoặc một message được route tới **hai queue riêng**. Những trường hợp đó có thể tạo hai lần xử lý nghiệp vụ.
+This **differs** from a publisher calling `basicPublish` twice or a message routing to **two separate queues**. Those cases can produce two business executions.
 
-### 5.3. Lợi ích và giới hạn
+### 5.3. Benefits and Limitations
 
-Ưu điểm:
+Benefits:
 
-- Không cần tạo queue mới hay chuyển backlog.
-- Consumer tiếp tục đọc cùng queue.
-- Dễ rollback: binding cũ vẫn tồn tại trong giai đoạn song song.
+- No need to create a new queue or migrate backlog.
+- Consumers continue reading from the same queue.
+- Easy rollback: the old binding stays active throughout the parallel phase.
 
-Giới hạn:
+Limitations:
 
-- Nếu binding mới quá rộng, queue có thể nhận nhiều message hơn dự kiến và consumer phải hiểu schema mới.
-- Thêm binding không phải bước atomically cập nhật đồng thời mọi publisher/consumer.
-- Nếu producer mới được bật trước khi binding mới đã có hiệu lực, vẫn có khoảng trống.
-- Nếu topology cũ chỉ là **direct exchange** và binding mới cần wildcard, không thể dùng `*`/`#` như topic wildcard; cần đổi exchange strategy.
+- If the new binding is too broad, the queue may receive more message types than expected and consumers must understand the new schema.
+- Adding a binding does not atomically update every publisher/consumer simultaneously.
+- If new producers are enabled before the new binding is live, a gap still occurs.
+- If the old topology is a **direct exchange** and the new binding needs wildcards, `*`/`#` cannot behave like topic wildcards; an exchange strategy change is needed.
 
-## 6. Chiến lược B: đổi routing key và hợp đồng event
+## 6. Strategy B: Changing Routing Keys and Event Contracts
 
-Ví dụ thay `order.created` bằng `order.v2.created` để thể hiện schema mới.
+For example, replacing `order.created` with `order.v2.created` to represent a new schema.
 
-**Không đánh đồng đổi routing key với đổi payload schema.** Bạn có thể đổi key nhưng giữ body cũ, hoặc giữ key nhưng thay body. Nếu schema breaking change, cần có cách version rõ ràng và rollout consumer-first.
+**Do not equate changing a routing key with changing a payload schema.** You can change the key while keeping the old body, or keep the key while changing the body. For breaking schema changes, use explicit versioning and consumer-first rollout.
 
-### 6.1. Kế hoạch consumer-first
+### 6.1. Consumer-First Plan
 
-1. Consumer triển khai bản hiểu được **cả v1 và v2** hoặc xử lý theo `type`/`schemaVersion`.
-2. Tạo binding cho `order.created` và `order.v2.created` trên cùng queue nếu phù hợp.
-3. Kiểm thử publish v2 bằng message mẫu, đọc đúng body và ACK.
-4. Chuyển từng nhóm publisher sang key mới; giám sát returns, confirms, lỗi consumer.
-5. Chờ publisher cũ, outbox cũ và các lần retry cũ không còn tạo key cũ.
-6. Bỏ binding cũ, sau đó mới bỏ code parse schema cũ.
+1. Deploy consumers capable of understanding **both v1 and v2**, or dispatching on `type`/`schemaVersion`.
+2. Add bindings for both `order.created` and `order.v2.created` on the same queue if appropriate.
+3. Test publishing a sample v2 message, reading the body properly, and ACKing.
+4. Migrate publisher groups gradually to the new key; monitor returns, confirms, and consumer errors.
+5. Wait until old publishers, old outbox rows, and old retries stop emitting the old key.
+6. Remove the old binding, then retire old schema-parsing code.
 
-### 6.2. Đừng nhầm “hỗ trợ hai key” với “gửi hai bản”
+### 6.2. Do Not Confuse "Supporting Two Keys" with "Sending Two Copies"
 
-Đối với **cùng queue**, giữ hai binding không tự gây trùng khi publisher chỉ gửi **một message với một routing key**.
+For **the same queue**, keeping two bindings does not cause duplicates when publishers send **one message with one routing key**.
 
-Nhưng nếu publisher tự **dual-publish** cùng logical event dưới cả `order.created` và `order.v2.created`, consumer đọc cùng queue có thể nhận **hai message**. Cần xác định dual-publish có thật sự cần thiết và bảo vệ bằng event ID không đổi.
+However, if a publisher intentionally **dual-publishes** the same logical event under both `order.created` and `order.v2.created`, consumers reading the same queue will receive **two messages**. Verify whether dual-publishing is truly needed and protect with an invariant event ID.
 
-### 6.3. Khi nào sử dụng event version?
+### 6.3. When to Version Events?
 
-Có thể dùng:
+You can use:
 
 ~~~text
 routing key = order.created
@@ -202,83 +202,83 @@ type        = order.created.v2
 headers     = schemaVersion: 2
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 routing key = order.v2.created
 type        = order.created.v2
 ~~~
 
-Cả hai đều có thể hợp lệ nếu **hợp đồng giữa các service thống nhất**. Nên ưu tiên duy trì ý nghĩa ổn định của routing key và thay đổi schema tương thích ngược khi có thể, thay vì bắt mọi subscriber sửa binding cho mỗi lần thêm trường.
+Both are valid if **inter-service contracts agree**. Prefer keeping routing key semantics stable and evolving schemas in a backwards-compatible way whenever possible, rather than forcing every subscriber to edit bindings for every added field.
 
-## 7. Chiến lược C: chuyển từ queue cũ sang queue mới
+## 7. Strategy C: Migrating from an Old Queue to a New Queue
 
-Ví dụ Billing Service đang consume `billing.orders.v1` và cần chuyển sang `billing.orders.v2`.
+Suppose Billing Service consumes `billing.orders.v1` and must move to `billing.orders.v2`.
 
 ~~~mermaid
 flowchart LR
     P["Publisher"] --> EX["Topic exchange<br/>orders.events"]
-    EX -->|"binding cũ"| O["billing.orders.v1"]
-    EX -->|"binding mới"| N["billing.orders.v2"]
+    EX -->|"old binding"| O["billing.orders.v1"]
+    EX -->|"new binding"| N["billing.orders.v2"]
     O --> C1["Consumer V1<br/>drain backlog"]
-    N --> C2["Consumer V2<br/>sẵn sàng"]
+    N --> C2["Consumer V2<br/>ready"]
 ~~~
 
-Đây là trường hợp khó hơn đổi binding trên cùng queue, bởi **queue mới rỗng không đồng nghĩa backlog cũ đã được xử lý**.
+This is harder than changing a binding on the same queue, because **an empty new queue does not mean the old backlog has been processed**.
 
-### 7.1. Các bước chuyển
+### 7.1. Migration Steps
 
-1. **Prepare:** Khai báo queue mới có tên, type, durable, arguments và policy phù hợp; tạo binding mới.
-2. **Consumer readiness:** Khởi chạy consumer V2, xác nhận kết nối, permissions, ACK và schema.
-3. **Cutover:** Bảo đảm mọi publish mới có đường đến queue mới (theo binding hoặc chuyển routing/exchange).
-4. **Observe:** Theo dõi cả queue cũ và mới, và phân biệt message nhận song song có phải cùng event không.
-5. **Drain:** Giữ consumer V1 hoạt động cho tới khi backlog V1 và các tác vụ in-flight hoàn tất.
-6. **Finalize:** Bỏ binding cũ sau khi producer/retry không còn dùng đường cũ; chỉ xóa queue V1 khi đã kiểm tra không còn message cần giữ.
-7. **Cleanup:** Gỡ consumer/config/policy cũ, cập nhật dashboard, runbook và DLX/retry.
+1. **Prepare:** Declare the new queue with proper name, type, durability, arguments, and policies; create new bindings.
+2. **Consumer readiness:** Start V2 consumers and verify connections, permissions, ACKs, and schemas.
+3. **Cutover:** Ensure all new publishes have a path to the new queue (via binding or routing/exchange switch).
+4. **Observe:** Monitor both old and new queues, and track whether parallel deliveries represent the same event.
+5. **Drain:** Keep V1 consumers running until V1 backlog and in-flight work finish.
+6. **Finalize:** Remove old bindings once producers/retries stop using the old path; delete queue V1 only after confirming no needed messages remain.
+7. **Cleanup:** Remove old consumers/configs/policies and update dashboards, runbooks, and DLX/retry rules.
 
-**Thứ tự chính xác của các bước sẽ thay đổi theo cách cutover**. Nếu cùng một exchange và cùng một routing key được bind vào **cả hai queue**, **mỗi publish mới có thể vào hai queue** cho tới khi bỏ binding cũ. Điều đó tạo hai bản phân phối và có thể tạo **hai lần xử lý nghiệp vụ**.
+**Exact step ordering changes with cutover approach.** If the same exchange and same routing key are bound to **both queues**, **each new publish enters both queues** until the old binding is removed. That produces two deliveries and can trigger **two business executions**.
 
-### 7.2. Hai mô hình chuyển an toàn tương đối
+### 7.2. Two Relatively Safe Cutover Models
 
-| Mô hình | Đường message mới khi chuyển | Ưu điểm | Đổi lại |
+| Model | Path of new messages during cutover | Advantage | Trade-off |
 | --- | --- | --- | --- |
-| **Dual-route tạm thời** | Mỗi publish vào queue cũ **và** queue mới | Cả hai đường đều nhận; test đầy đủ end-to-end | Duplicate processing nếu cả hai consumer thực thi side effect |
-| **Cutover có điều phối** | Tạo queue mới, consumer sẵn sàng, rồi chuyển đích nhận; queue cũ chỉ drain | Hạn chế trùng message mới | Cần kiểm soát thời điểm binding/producer switch và sự cố ngay tại ranh giới |
-| **Shadow consumer** | Queue mới nhận message nhưng chỉ validate/log, không tạo side effect | Dễ kiểm chứng schema và throughput | Vẫn tiêu tốn queue/storage/network; không thay việc chuyển consumer chính thức |
+| **Temporary dual-route** | Each publish enters old queue **and** new queue | Both paths receive; full end-to-end verification | Duplicate processing if both consumers execute side effects |
+| **Coordinated cutover** | Create new queue, ready consumers, then switch target; old queue only drains | Minimizes duplicate new messages | Must tightly control binding/producer switch timing and boundary failures |
+| **Shadow consumer** | New queue receives messages yet only validates/logs without side effects | Easy schema and throughput verification | Still consumes queue/storage/network; does not replace final consumer cutover |
 
-Khi dùng dual-route, có thể chạy V2 ở **shadow mode** và chỉ bật thực thi side effect sau cutover. Hoặc cả V1/V2 cùng xử lý nhưng **idempotency** đảm bảo cùng event ID chỉ tạo một thay đổi nghiệp vụ. Không đơn giản cho hai hệ thống tính tiền/gửi email độc lập rồi mong broker chỉ chọn một.
+With dual-routing, V2 can run in **shadow mode** and enable side effects only after cutover. Alternatively, both V1 and V2 process while **idempotency** ensures one event ID produces at most one business mutation. Never let two billing/email systems run independently and hope the broker picks only one.
 
-### 7.3. Message đã nằm trong queue cũ đi đâu?
+### 7.3. Where Do Messages Already in the Old Queue Go?
 
-Không có lệnh `queueBind` nào tự “copy backlog từ V1 sang V2”. Các message ấy tiếp tục chờ ở `billing.orders.v1` cho tới khi consumer V1 xử lý và ACK, hoặc được di chuyển bằng một quy trình **consume–republish có kiểm soát**.
+No `queueBind` command "copies backlog from V1 to V2". Those messages stay in `billing.orders.v1` until V1 consumers process and ACK them, or until moved by a **controlled consume–republish process**.
 
-Nếu dùng một migration consumer để republish message cũ:
+If using a migration consumer to republish old messages:
 
-1. Đọc message cũ với **manual acknowledgement**.
-2. Publish sang đích mới bằng routing key và properties phù hợp.
-3. **Chờ publisher confirm** cho bản publish mới và kiểm tra tình huống unroutable.
-4. Chỉ ACK message cũ khi bản publish mới được xác nhận theo chính sách tin cậy.
-5. Nếu mất kết nối sau confirm nhưng trước ACK cũ, message có thể được giao lại: cần idempotency/deduplication.
+1. Read old messages with **manual acknowledgement**.
+2. Publish to the new destination with appropriate routing key and properties.
+3. **Await publisher confirm** for the new publish and check unroutable conditions.
+4. ACK the old message only after the new publish is confirmed per reliability policy.
+5. If connection drops after confirm yet before old ACK, the message may redeliver: idempotency/deduplication is required.
 
-Mẫu này có ngữ nghĩa **at-least-once trong các điều kiện vận hành đã kiểm soát**, không tự tạo giao dịch nguyên tử giữa hai queue. Phải xét retry, DLX, TTL, ordering và tính bền vững của đích mới.
+This pattern provides **at-least-once semantics under controlled operational conditions**, not an atomic cross-queue transaction. Account for retries, DLX, TTL, ordering, and target durability.
 
-## 8. Chiến lược D: chuyển exchange hoặc exchange type
+## 8. Strategy D: Migrating Exchanges or Exchange Types
 
-### 8.1. Không đổi type của exchange tại chỗ
+### 8.1. Do Not Change Exchange Type In-Place
 
-RabbitMQ không cho khai báo lại một exchange **cùng tên** nhưng với type/thuộc tính không tương thích. Ví dụ chuyển `orders.events` từ direct sang topic bằng cách `exchangeDeclare` lại cùng tên có thể gây `PRECONDITION_FAILED` và đóng channel.
+RabbitMQ forbids re-declaring an exchange **with the same name** but incompatible type/attributes. For instance, trying to turn `orders.events` from direct into topic via `exchangeDeclare` on the same name triggers `PRECONDITION_FAILED` and closes the channel.
 
-Cách thông thường:
+Standard approach:
 
-1. Tạo **exchange mới** `commerce.events.v2` kiểu topic.
-2. Khai báo/bind các queue cần nhận từ exchange mới.
-3. Đảm bảo consumer sẵn sàng và publisher có quyền write exchange mới.
-4. Chuyển producer theo từng đợt hoặc cấu hình bridge/dual publish đã được đánh giá.
-5. Xác nhận không còn publish qua exchange cũ rồi mới bỏ exchange/binding cũ.
+1. Create a **new exchange** `commerce.events.v2` of type topic.
+2. Declare/bind queues that need to receive from the new exchange.
+3. Verify consumers are ready and publishers hold write permission on the new exchange.
+4. Migrate producers in waves or configure an evaluated bridge/dual-publish.
+5. Confirm no publishes remain on the old exchange before removing old exchanges/bindings.
 
-### 8.2. Hai cơ chế hỗ trợ giai đoạn song song
+### 8.2. Two Mechanisms Supporting a Parallel Phase
 
-**Producer dual-publish:** producer phát cùng logical event vào exchange cũ và mới.
+**Producer dual-publish:** producers emit the same logical event to both old and new exchanges.
 
 ~~~text
 Producer
@@ -286,9 +286,9 @@ Producer
   └── basic.publish(commerce.events.v2, "order.created")
 ~~~
 
-Điều này có thể khiến cùng event vào **cùng queue hoặc hai queue**, tùy topology. Mỗi publish là operation riêng với confirm riêng; một lần thành công, một lần thất bại là trạng thái có thể xảy ra. Khi cần phối hợp với database, cân nhắc outbox và dispatcher quản lý nhiều đích, đồng thời lưu event ID ổn định.
+This can send the same event into **the same queue or two queues**, depending on topology. Each publish is a separate operation with its own confirm; one succeeding while one fails is possible. When coordinating with a database, consider an outbox and a multi-target dispatcher keeping a stable event ID.
 
-**Exchange-to-exchange binding (E2E):** RabbitMQ hỗ trợ bind một exchange đích với exchange nguồn trong topology được quản lý. Ví dụ Java Client:
+**Exchange-to-exchange binding (E2E):** RabbitMQ supports binding a destination exchange to a source exchange in managed topologies. Java Client example:
 
 ~~~java
 // destination, source, routingKey
@@ -299,37 +299,37 @@ channel.exchangeBind(
 );
 ~~~
 
-Với binding phù hợp và loại exchange tương ứng, message publish vào exchange nguồn có thể được route qua exchange đích. Cần kiểm tra topology graph, khả năng trùng khi cùng queue có nhiều đường và tính năng E2E theo RabbitMQ hiện hành. **Không đồng thời bật dual-publish và bridge một cách tùy tiện**, vì chúng có thể làm tăng số lần nhận và khó đối soát.
+With compatible bindings and exchange types, messages published to the source exchange route onward through the destination exchange. Inspect the topology graph, duplicate possibilities when multiple paths reach one queue, and E2E behavior on your RabbitMQ version. **Do not arbitrarily enable dual-publish and an E2E bridge simultaneously**, as that inflates delivery counts and complicates reconciliation.
 
-### 8.3. Chú ý với default exchange
+### 8.3. Notes on the Default Exchange
 
-Default exchange có tên `""` và các queue tự động có binding theo tên queue. Nó hữu ích khi publish command trực tiếp tới queue, nhưng không thay thế một topology exchange riêng có quản lý.
+The default exchange is named `""`, and queues automatically bind to it by queue name. It is handy for sending commands straight to a queue, but does not replace a managed custom exchange topology.
 
-Khi chuyển từ publish qua default exchange sang topic/direct exchange riêng:
+When moving from publishing via the default exchange to a dedicated topic/direct exchange:
 
-- Khai báo exchange và binding mới **trước**.
-- Chuyển dần publisher sang exchange mới.
-- Giữ queue cũ hoặc chuyển queue theo kế hoạch riêng.
-- Kiểm tra mandatory returns cho routing key không khớp.
-- Không giả định đổi `exchange=""` thành `exchange="orders.commands"` sẽ tự tạo tuyến đích.
+- Declare the new exchange and bindings **first**.
+- Gradually switch publishers to the new exchange.
+- Keep the old queue or migrate queues under a separate plan.
+- Check mandatory returns for unmatched routing keys.
+- Never assume changing `exchange=""` to `exchange="orders.commands"` automatically creates destination bindings.
 
-## 9. Chuyển queue type: classic sang quorum
+## 9. Changing Queue Type: Classic to Quorum
 
-Quorum queue có cơ chế replicated log và điều kiện vận hành khác classic queue. **Không thể chuyển một queue classic hiện hữu thành quorum bằng cách sửa `x-queue-type` khi declare lại cùng tên.** Kiểu queue là phần của hợp đồng khai báo không được thay đổi như một flag đơn giản.
+Quorum queues have replicated logs and operational rules different from classic queues. **You cannot convert an existing classic queue into a quorum queue by changing `x-queue-type` while re-declaring the same name.** Queue type is part of the declaration contract, not a toggleable flag.
 
-Một kế hoạch hợp lý:
+A sound plan:
 
-| Bước | Thực hiện |
+| Step | Action |
 | --- | --- |
-| Chuẩn bị | Kiểm tra phiên bản RabbitMQ, cluster node count, disk, quotas, loại message và chính sách replication |
-| Tạo mới | Khai báo `billing.orders.quorum` với `x-queue-type=quorum`, durable, non-exclusive |
-| Route | Tạo binding đến queue mới; chọn cutover hoặc dual-route có idempotency |
-| Consumer | Khởi chạy listener mới, kiểm tra prefetch, ack, poison messages và DLQ |
-| Drain | Tiếp tục tiêu thụ dữ liệu từ classic queue cũ |
-| Xác minh | Theo dõi confirm latency, follower/leader health, disk, ready/unacked và backlog bytes |
-| Hoàn tất | Bỏ binding cũ và xóa classic queue **chỉ sau khi dữ liệu đã được xử lý/đối soát** |
+| Prepare | Verify RabbitMQ version, cluster node count, disk, quotas, message types, and replication policy |
+| Create new | Declare `billing.orders.quorum` with `x-queue-type=quorum`, durable, non-exclusive |
+| Route | Add bindings to the new queue; choose coordinated cutover or dual-route with idempotency |
+| Consumer | Start new listeners; verify prefetch, ACKs, poison messages, and DLQ |
+| Drain | Keep consuming remaining data from the old classic queue |
+| Verify | Monitor confirm latency, follower/leader health, disk, ready/unacked, and backlog bytes |
+| Finalize | Remove old bindings and delete classic queue **only after data is processed/reconciled** |
 
-Ví dụ Java Client tạo quorum queue mới:
+Java Client example creating a new quorum queue:
 
 ~~~java
 Map<String, Object> args = new HashMap<>();
@@ -344,59 +344,59 @@ channel.queueDeclare(
 );
 ~~~
 
-Các đoạn mã đầy đủ cần import `java.util.Map` và `java.util.HashMap`. Quorum queue phải được triển khai trên cluster với số replica và tài nguyên phù hợp nếu yêu cầu chịu lỗi node. Tạo một quorum queue trên broker một node không tự tạo khả năng chịu lỗi node.
+Full code must import `java.util.Map` and `java.util.HashMap`. Quorum queues must be deployed on a cluster with sufficient replicas and resources if node fault tolerance is required. Creating a quorum queue on a single-node broker does not provide node fault tolerance.
 
-Không chỉ thay tên queue mà bỏ quên dead-letter, retry, delivery-limit, security permissions hay resource limits; chính sách của loại queue mới có thể khác queue cũ.
+Do not swap only the queue name while forgetting dead-lettering, retries, delivery limits, security permissions, or resource limits; policies for the new queue type may differ from the old queue.
 
-## 10. Quy trình rollout tổng quát: expand → migrate → contract
+## 10. General Rollout Workflow: Expand → Migrate → Contract
 
-Một quy trình có thể áp dụng cho nhiều kịch bản:
+A process applicable across many scenarios:
 
-### Giai đoạn 0 — Khảo sát trạng thái hiện tại
+### Phase 0 — Survey Current State
 
-Thu thập:
+Gather:
 
-- Danh sách exchange, queue, binding, virtual host, queue type và arguments.
-- Danh sách publisher đang dùng exchange/routing key cũ, kể cả batch jobs/outbox/retry dispatcher.
-- Danh sách consumer đang đọc queue cũ; trạng thái ready/unacked và tần suất redelivery.
-- DLX, retry queues, queue TTL, max-length, alternate exchanges, policy và permissions.
-- Consumer hiện tại có hỗ trợ schema mới không; mức độ idempotency và các side effect.
-- Baseline throughput, publish confirms latency, queue depth, disk và memory.
+- Lists of exchanges, queues, bindings, virtual hosts, queue types, and arguments.
+- Publishers using the old exchange/routing key, including batch jobs/outbox/retry dispatchers.
+- Consumers reading the old queue; ready/unacked counts and redelivery frequency.
+- DLX, retry queues, queue TTL, max-length, alternate exchanges, policies, and permissions.
+- Whether current consumers support the new schema; idempotency readiness and side effects.
+- Baseline throughput, publish confirm latency, queue depth, disk, and memory.
 
-### Giai đoạn 1 — Expand
+### Phase 1 — Expand
 
-Khai báo topology mới **mà chưa xóa topology cũ**. Triển khai consumer mới có thể xử lý cả v1/v2 nếu cần. Kiểm tra queue mới tồn tại, binding hợp lệ và consumer bắt đầu nhận/ACK message test.
+Declare the new topology **without deleting the old topology**. Deploy updated consumers supporting both v1/v2 if needed. Verify the new queue exists, bindings are valid, and consumers receive/ACK test messages.
 
-### Giai đoạn 2 — Migrate
+### Phase 2 — Migrate
 
-Chuyển publisher hoặc binding **từng bước**, giám sát liên tục. Nếu hai đường cùng hoạt động, dùng shadow processing hoặc idempotency và kiểm soát tải. Ghi rõ mốc bắt đầu/cắt hoàn toàn luồng cũ.
+Shift publishers or bindings **incrementally**, monitoring continuously. If both paths run concurrently, use shadow processing or idempotency and cap load. Record exact start/full-cutover timestamps for the old flow.
 
-### Giai đoạn 3 — Drain
+### Phase 3 — Drain
 
-Tiếp tục vận hành consumer cũ để xử lý message đang chờ và unacked. Kiểm tra retry có thể quay về đường cũ không; giám sát queue ổn định, không chỉ nhìn một snapshot.
+Keep old consumers running to clear waiting and unacked messages. Check whether retries can loop back into the old path; monitor queue stability over time rather than a single snapshot.
 
-### Giai đoạn 4 — Contract
+### Phase 4 — Contract
 
-Sau khi đủ điều kiện:
+Once criteria are met:
 
-- Bỏ binding cũ.
-- Bỏ publisher/consumer code cũ.
-- Cập nhật policies và dashboards.
-- Xóa queue/exchange cũ theo change ticket riêng, có kiểm tra retention/backups.
-- Theo dõi sát trong giai đoạn sau cutover.
+- Remove old bindings.
+- Retire old publisher/consumer code.
+- Update policies and dashboards.
+- Delete old queues/exchanges under a dedicated change ticket, checking retention/backups.
+- Monitor closely post-cutover.
 
-**Không có yêu cầu tất cả giai đoạn phải xong trong một deployment.** Với hệ thống nhiều instance, tách các bước giúp quan sát và rollback an toàn hơn.
+**There is no requirement to finish every phase in a single deployment.** In multi-instance systems, separating steps makes observation and rollback far safer.
 
-## 11. Java Client: công cụ đổi binding theo giai đoạn
+## 11. Java Client: Phased Binding Migration Tool
 
-Đây là một ví dụ dành cho **kịch bản A/B: cùng queue nhưng đổi binding key**, không phải tool tự động migrate queue hoặc di chuyển backlog. Chạy trên broker lab và chỉ thực hiện `finalize` khi đã xác minh điều kiện.
+This example targets **Scenarios A/B: same queue, changing binding key**, not an automated queue or backlog migrator. Run on a lab broker and execute `finalize` only after verifying conditions.
 
-Giả sử:
+Assume:
 
 - Topic exchange: `lab.orders.events`.
 - Queue: `lab.billing.orders`.
-- Binding cũ: `order.created`.
-- Binding mới: `order.v2.created`.
+- Old binding: `order.created`.
+- New binding: `order.v2.created`.
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -443,21 +443,21 @@ public final class BindingMigrationTool {
                 channel.queueDeclare(
                     QUEUE, true, false, false, null);
 
-                // Add old + new bindings; KHONG xoa old.
+                // Add old + new bindings; DO NOT delete old.
                 channel.queueBind(QUEUE, EXCHANGE, OLD_KEY);
                 channel.queueBind(QUEUE, EXCHANGE, NEW_KEY);
                 System.out.println("PREPARED: both bindings present");
 
             } else if ("verify".equals(phase)) {
-                // Passive declare: kiem tra queue dang ton tai,
-                // khong tao queue moi neu no khong ton tai.
+                // Passive declare: checks whether queue exists,
+                // does not create a new queue if missing.
                 channel.queueDeclarePassive(QUEUE);
                 System.out.println(
                     "Queue exists. Inspect bindings and consumers separately.");
 
             } else {
-                // NGUY HIEM NEU CHUA DRAIN/VERIFY:
-                // chi chay sau khi moi producer/retry da bo old key.
+                // DANGEROUS IF NOT DRAINED/VERIFIED:
+                // run only after all producers/retries dropped old key.
                 channel.queueUnbind(QUEUE, EXCHANGE, OLD_KEY);
                 System.out.println("FINALIZED: old binding removed");
             }
@@ -466,35 +466,35 @@ public final class BindingMigrationTool {
 }
 ~~~
 
-### 11.1. Thực thi theo quy trình
+### 11.1. Executing the Workflow
 
-1. **Deploy consumer hiểu cả hai loại event trước.**
-2. Chạy `BindingMigrationTool prepare` và kiểm tra binding trên Management UI.
-3. Publish message test với **cả hai routing key**; xác minh message tới queue và consumer ACK.
-4. Chuyển publisher dần sang key mới, theo dõi confirms/returns.
-5. Chờ outbox/retry/publisher cũ hoàn tất; nhìn metrics ít nhất qua cửa sổ thời gian phù hợp với hệ thống.
-6. Chạy `verify` để xác nhận queue còn tồn tại; **vẫn phải kiểm tra binding bằng UI/CLI**.
-7. Chỉ khi đủ điều kiện, chạy `finalize` để xóa binding cũ.
-8. Nếu cần rollback trước khi `finalize`, chỉ cần chuyển publisher về key cũ khi consumer còn hỗ trợ nó. Sau `finalize`, phải **tạo lại binding cũ trước khi publisher rollback**.
+1. **Deploy consumers supporting both event types first.**
+2. Run `BindingMigrationTool prepare` and verify bindings in the Management UI.
+3. Publish test messages with **both routing keys**; confirm messages enter the queue and consumers ACK.
+4. Shift publishers gradually to the new key, monitoring confirms/returns.
+5. Wait for outbox/retries/old publishers to drain; observe metrics across an interval appropriate to the system.
+6. Run `verify` to confirm the queue still exists; **still inspect bindings via UI/CLI**.
+7. Only when criteria pass, run `finalize` to remove the old binding.
+8. To roll back before `finalize`, simply revert publishers to the old key while consumers still support it. After `finalize`, **re-create the old binding before rolling back publishers**.
 
-### 11.2. Những giới hạn của công cụ
+### 11.2. Tool Limitations
 
-- `queueDeclarePassive` chỉ kiểm tra sự tồn tại/thuộc tính cơ bản của queue; **không xác minh** binding đã đúng hay consumer có xử lý thành công.
-- `queueBind`/`queueUnbind` là lệnh quản lý topology, không di chuyển/ACK message cũ.
-- Không có **transaction toàn cục** bao trùm đổi binding, deploy producer, deploy consumer và cơ sở dữ liệu nghiệp vụ.
-- Việc remove binding có thể bị tự động **tái tạo** nếu ứng dụng khác dùng RabbitAdmin/topology recovery vẫn khai báo binding cũ. Phải đồng bộ cấu hình chủ sở hữu topology.
-- Ví dụ không tự giới hạn quyền thay đổi binding; tài khoản thực hiện migration phải được cấp quyền phù hợp và được audit.
+- `queueDeclarePassive` only checks basic queue existence/attributes; it **does not verify** bindings are right or consumers succeed.
+- `queueBind`/`queueUnbind` are topology management commands, not tools to move/ACK older messages.
+- There is no **global transaction** spanning binding changes, producer deploys, consumer deploys, and business databases.
+- Removing a binding can be automatically **re-created** if another app using RabbitAdmin/topology recovery still declares the old binding. Keep the topology owner's configuration in sync.
+- The example does not enforce authorization boundaries itself; migration accounts must have scoped permissions and auditing.
 
-## 12. Java Client: kiểm chứng publish sang key mới
+## 12. Java Client: Verifying Publishing to the New Key
 
-Sau khi `prepare`, có thể phát một message thử với `mandatory=true` và publisher confirms:
+After `prepare`, send a test message with `mandatory=true` and publisher confirms:
 
 ~~~java
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.MessageProperties;
 import java.nio.charset.StandardCharsets;
 
-// Chay trong context da co Channel hop le va topology da prepare.
+// Run inside a context with a valid Channel and prepared topology.
 channel.addReturnListener(returned -> {
     System.err.println("UNROUTABLE key=" +
         returned.getRoutingKey() +
@@ -510,7 +510,7 @@ byte[] payload = """
 channel.basicPublish(
     "lab.orders.events",
     "order.v2.created",
-    true,  // mandatory: can xem return neu khong co route
+    true,  // mandatory: watch for return if unroutable
     MessageProperties.PERSISTENT_TEXT_PLAIN,
     payload
 );
@@ -518,21 +518,21 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(5_000);
 ~~~
 
-Đây là **đoạn minh họa**, yêu cầu Java 15+ cho text block; có thể thay payload bằng chuỗi JSON thông thường khi dùng Java cũ hơn. Trong ứng dụng thật:
+This is an **illustrative snippet** requiring Java 15+ for text blocks; use a normal JSON string on older Java versions. In real applications:
 
-- Nên dùng `content_type=application/json` thay vì `PERSISTENT_TEXT_PLAIN` khi body là JSON.
-- Cần quản lý return/confirm **theo từng message ID hoặc correlation ID**, không chỉ ghi log.
-- Một confirm ACK không chứng minh message đã được consumer xử lý.
-- Timeout hoặc mất kết nối sau publish có thể để trạng thái **không chắc chắn**; retry phải giữ event ID ổn định.
-- Chỉ kiểm tra “không có return” là chưa đủ nếu callback bất đồng bộ chưa được xử lý hoàn tất; cần theo dõi kết quả qua cơ chế publisher returns/confirms đúng API.
+- Use `content_type=application/json` rather than `PERSISTENT_TEXT_PLAIN` when bodies are JSON.
+- Correlate returns/confirms **per message ID or correlation ID**, instead of just logging.
+- A confirm ACK does not prove a consumer processed the message.
+- Timeouts or disconnects after publishing can leave state **uncertain**; retries must preserve a stable event ID.
+- Checking only "no return seen" is insufficient if async callbacks have not settled; inspect outcomes via the proper publisher returns/confirms APIs.
 
-Nếu message được gửi vào exchange hợp lệ nhưng không match queue nào, `mandatory` giúp broker có thể trả về unroutable theo cơ chế tương ứng; cần xét cả alternate exchange nếu được cấu hình.
+If a message goes to a valid exchange without matching any queue, `mandatory` triggers an unroutable return per protocol; account for alternate exchanges if configured.
 
-## 13. Spring AMQP: chuyển topology bằng nhiều lần triển khai
+## 13. Spring AMQP: Migrating Topology Across Deployments
 
-Trong Spring Boot với `spring-boot-starter-amqp`, `RabbitAdmin` có thể khai báo topology từ các bean khi kết nối.
+In Spring Boot with `spring-boot-starter-amqp`, `RabbitAdmin` can declare topology from beans when connecting.
 
-### 13.1. Phiên bản chuẩn bị — giữ cả hai binding
+### 13.1. Preparation Version — Keep Both Bindings
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -563,9 +563,9 @@ class BillingRoutingConfiguration {
 }
 ~~~
 
-Đây là cấu hình cho giai đoạn **expand**. Cả hai routing key sẽ đưa message vào cùng queue nếu producer dùng đúng exchange.
+This configures the **expand** phase. Both routing keys feed the same queue as long as producers target the right exchange.
 
-### 13.2. Consumer hỗ trợ schema trong thời gian chuyển
+### 13.2. Consumer Supporting Both Schemas During Transition
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -600,26 +600,26 @@ class BillingEventsListener {
 }
 ~~~
 
-Đoạn trên là skeleton, các method xử lý **chưa có nghiệp vụ thực**. Khi listener trả về bình thường, Spring listener container ở `acknowledge-mode=AUTO` thường gửi consumer ACK theo cấu hình; nếu ném exception, hành vi requeue/DLX phụ thuộc loại exception và listener container policy. Không để lỗi dữ liệu không thể sửa quay vòng vô hạn.
+The snippet above is a skeleton whose handlers **contain no real business logic yet**. When the listener returns normally, a Spring listener container at `acknowledge-mode=AUTO` normally sends a consumer ACK per configuration; if it throws an exception, requeue/DLX behavior depends on exception type and container policy. Never let permanently invalid payloads loop indefinitely.
 
-Trong production, nên phân biệt version qua hợp đồng `type`/`schemaVersion`, validate payload, đảm bảo idempotency và tách parse lỗi khỏi lỗi tạm thời của database/API.
+In production, distinguish versions via `type`/`schemaVersion` contracts, validate payloads, enforce idempotency, and separate parse errors from transient DB/API errors.
 
-### 13.3. Finalize: remove bean không đồng nghĩa unbind trên broker
+### 13.3. Finalize: Removing a Bean Does Not Unbind on the Broker
 
-Sau cutover, có thể cập nhật `Declarables` để **chỉ khai báo binding mới**. Tuy nhiên:
+After cutover, you can update `Declarables` to **declare only the new binding**. However:
 
-**Xóa một bean `Binding` khỏi mã Spring không tự gửi lệnh `queue.unbind` để gỡ binding đã tồn tại trên broker.**
+**Removing a `Binding` bean from Spring code does not automatically send `queue.unbind` to remove the existing binding on the broker.**
 
-Vì vậy cần:
+Therefore:
 
-1. Deploy mọi instance của ứng dụng với cấu hình **không còn khai báo binding cũ**, nếu đây là topology owner.
-2. Gỡ binding cũ trên broker bằng RabbitAdmin/management CLI/API hoặc automation được kiểm soát.
-3. Xác minh binding cũ không bị instance vẫn chạy phiên bản cũ **khai báo lại** trong quá trình reconnect/restart.
-4. Kiểm tra dashboard, chính sách DLX/retry và rollback path.
+1. Deploy all application instances with configuration **no longer declaring the old binding**, if the app owns topology.
+2. Remove the old binding on the broker via RabbitAdmin/management CLI/API or controlled automation.
+3. Verify the old binding is not **re-declared** by any lingering old-version instance during reconnect/restart.
+4. Inspect dashboards, DLX/retry policies, and rollback paths.
 
-**Tránh xóa trực tiếp binding trên broker khi nhiều instance Spring cũ còn chạy**, vì chúng có thể tái khai báo và khiến migration liên tục “đổi qua đổi lại”.
+**Avoid deleting a binding manually on the broker while older Spring instances are still running**, because they can re-declare it and make the topology "flip-flop".
 
-### 13.4. Publisher đổi routing key
+### 13.4. Publisher Switching Routing Key
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -643,65 +643,65 @@ class OrderPublisher {
 }
 ~~~
 
-Cấu hình publisher confirms/returns trong Spring cần được bật và kết quả phải được xử lý khi nghiệp vụ đòi hỏi. Chỉ đổi chuỗi routing key trong method không bảo đảm consumer đang sẵn sàng hay schema v2 hợp lệ.
+Spring publisher confirms/returns must be enabled and their results handled when business logic requires it. Simply changing the routing key string in a method does not prove consumers are ready or v2 schemas are valid.
 
-## 14. Quản lý message đang xử lý: ACK, drain và graceful shutdown
+## 14. Managing In-Flight Messages: ACK, Drain, and Graceful Shutdown
 
-Trong lúc migrate, một queue có thể có:
+During migration, a queue can contain:
 
-- `messages_ready`: message còn chờ giao.
-- `messages_unacknowledged`: đã giao cho consumer nhưng broker chưa nhận ACK.
-- `consumers`: số subscription đang nhận message.
-- Message còn nằm trong **retry queue**, delayed message system hoặc outbox chưa được publish.
+- `messages_ready`: messages waiting to be delivered.
+- `messages_unacknowledged`: delivered to consumers, awaiting broker receipt of ACK.
+- `consumers`: active subscriptions receiving messages.
+- Messages sitting in **retry queues**, delayed message systems, or unpublished outboxes.
 
-**Không xóa queue cũ chỉ vì `messages_ready=0`.** Có thể còn message đang `unacknowledged` hoặc retry sẽ quay lại sau.
+**Never delete an old queue just because `messages_ready=0`.** Unacknowledged messages or delayed retries returning later may still exist.
 
-### 14.1. Tiêu chí drain thực tế
+### 14.1. Practical Drain Criteria
 
-Đối với queue `billing.orders.v1`, nên:
+For `billing.orders.v1`:
 
-1. Xác nhận publisher mới không còn route thêm message vào V1.
-2. Xác nhận các publisher/outbox/cron jobs/consumer DLX có thể gửi theo tuyến cũ đã được xử lý.
-3. Chờ `messages_ready=0` và `messages_unacknowledged=0`.
-4. Theo dõi trạng thái ổn định trong **khoảng thời gian đủ dài** để bao phủ retry/backoff và batch lịch sử quan trọng.
-5. Đối soát số message nghiệp vụ hoặc event IDs đã xử lý với nguồn authoritative khi yêu cầu.
-6. Dừng consumer V1 theo cơ chế graceful shutdown; kiểm tra không còn in-flight xử lý.
-7. Giữ queue cũ ở trạng thái quan sát thêm nếu chính sách cho phép, rồi mới xóa.
+1. Verify new publishers no longer route messages into V1.
+2. Verify legacy publishers/outbox/cron jobs/DLX consumers feeding the old path have finished.
+3. Wait for `messages_ready=0` and `messages_unacknowledged=0`.
+4. Observe stability across a **long enough time window** to cover relevant retry/backoff delays and legacy batch jobs.
+5. Reconcile processed business message counts or event IDs against authoritative sources when required.
+6. Gracefully shut down V1 consumers; verify zero in-flight work remains.
+7. Keep the old queue in observation state if policy permits before deleting it.
 
-Các con số Ready/Unacked chỉ là snapshot tại broker, không tự chứng minh không còn producer nào đang chuẩn bị publish.
+Ready/Unacked numbers are broker snapshots and do not prove no producer is about to publish to the old route.
 
-### 14.2. Khi shutdown consumer
+### 14.2. Shutting Down Consumers Cleanly
 
-Consumer manual ACK nên:
+Manual-ACK consumers should:
 
-- Ngừng nhận nhiệm vụ mới (`basicCancel` hoặc listener container stop).
-- Chờ các handler đang chạy hoàn tất trong timeout phù hợp.
-- Gửi ACK/NACK trên **channel hợp lệ** trước khi đóng channel.
-- Nếu không thể xử lý xong, chấp nhận broker có thể **redeliver** delivery chưa ACK sau connection loss và thiết kế idempotency.
+- Stop accepting new deliveries (`basicCancel` or listener container stop).
+- Wait for running handlers to finish within a timeout.
+- Send ACK/NACK on a **valid channel** before closing the channel.
+- If work cannot complete, accept that the broker may **redeliver** unacked deliveries after connection loss and rely on idempotency.
 
-Đóng connection đột ngột có thể làm message đang unacked được giao lại; đó không phải lý do để đặt auto-ack cho toàn bộ consumer.
+Abruptly dropping connections causes unacked messages to be redelivered; that is no reason to set auto-ack on all consumers.
 
-### 14.3. Giữ thứ tự message trong quá trình chuyển
+### 14.3. Preserving Message Order During Migration
 
-Nếu hai queue V1 và V2 đồng thời hoạt động, **không có bảo đảm thứ tự xử lý toàn cục giữa hai queue**. V2 có thể xử lý một event mới trước khi V1 xử lý event cũ của cùng aggregate.
+When both V1 and V2 queues run concurrently, **there is no global processing order across the two queues**. V2 may process a newer event before V1 finishes an older event for the same aggregate.
 
-Nếu nghiệp vụ cần ordering theo `orderId`, hãy đánh giá:
+If business logic needs ordering per `orderId`, consider:
 
-- Giữ một queue duy nhất trong quá trình đổi binding nếu có thể.
-- Chọn thời điểm cutover có điều phối và drain nhóm message liên quan.
-- Ghi version/sequence trong payload và kiểm tra tại consumer.
-- Dùng optimistic concurrency/aggregate version trong database.
-- Tách partition/key-based ordering theo thiết kế riêng.
+- Keeping a single queue during binding changes when possible.
+- Picking a coordinated cutover window and draining related message groups.
+- Including version/sequence numbers in payloads and validating in consumers.
+- Using optimistic concurrency / aggregate versioning in the database.
+- Designing partition/key-based ordering explicitly.
 
-Binding migration không tự duy trì thứ tự xuyên các queue hay across competing consumers.
+Binding migrations do not preserve ordering across queues or across competing consumers.
 
-## 15. Idempotency: chìa khóa khi có thời gian dual-route
+## 15. Idempotency: The Key During Dual-Route Windows
 
-RabbitMQ cung cấp cơ chế delivery và acknowledgement, nhưng không tự thực thi **exactly-once business processing**. Khi một event đi vào hai queue hoặc publisher retry sau mất confirm, side effect có thể được thực hiện nhiều lần.
+RabbitMQ provides delivery and acknowledgement mechanics, not automatic **exactly-once business processing**. When an event enters two queues or a publisher retries after a lost confirm, side effects can run more than once.
 
-### 15.1. Dùng event ID ổn định
+### 15.1. Use a Stable Event ID
 
-Ví dụ body:
+Example body:
 
 ~~~json
 {
@@ -712,57 +712,57 @@ Ví dụ body:
 }
 ~~~
 
-Với cùng một **logical event**, publisher retry/dual-publish nên giữ `eventId` nhất quán. Không tạo event ID hoàn toàn mới chỉ vì gửi lại.
+For the same **logical event**, publisher retries/dual-publishes should preserve a consistent `eventId`. Never mint a brand-new event ID just because of a resend.
 
-### 15.2. Consumer ghi dấu idempotency
+### 15.2. Consumer Idempotency Tracking
 
-Một cách phổ biến trong hệ thống có database:
+A common pattern in database-backed systems:
 
 ~~~text
-Trong transaction:
-  1. INSERT (consumer_name, event_id) vào bảng processed_events
-     có UNIQUE constraint.
-  2. Nếu đã tồn tại: không thực hiện lại side effect.
-  3. Nếu insert thành công: cập nhật nghiệp vụ tương ứng.
+Inside transaction:
+  1. INSERT (consumer_name, event_id) into processed_events table
+     with a UNIQUE constraint.
+  2. If already exists: skip repeating side effects.
+  3. If insert succeeds: apply business updates.
   4. COMMIT transaction.
-Sau khi transaction thành công:
-  5. ACK delivery RabbitMQ.
+After transaction succeeds:
+  5. ACK RabbitMQ delivery.
 ~~~
 
-**Quan trọng:** Bước ghi dấu và cập nhật nghiệp vụ phải nằm trong transaction phù hợp để tránh “đã đánh dấu nhưng nghiệp vụ chưa chạy”. Nếu side effect là gửi email hoặc gọi API ngoài database transaction, cần thêm outbox/định danh yêu cầu và cách đối soát tương ứng.
+**Important:** recording the marker and updating business state must share an appropriate transaction to avoid "marked processed yet business update never ran". If side effects send emails or call external APIs outside DB transactions, add an outbox, target-API idempotency keys, and reconciliation.
 
-### 15.3. Hai queue cùng nhận event nhưng khác service
+### 15.3. Two Queues Receiving the Same Event for Different Services
 
-Idempotency key phải xét **phạm vi consumer nghiệp vụ**. Billing Service và Audit Service đều phải xử lý event của mình; không thể dùng một bảng dedupe toàn hệ thống làm một service đánh dấu event khiến service kia bỏ qua. Thường dùng khóa kết hợp `consumer_name + event_id` hoặc một business operation ID có phạm vi rõ ràng.
+Idempotency keys must be scoped to **the business consumer**. Billing Service and Audit Service must each process their own copy; never use a global dedup table where one service marking an event causes another service to skip it. Typically use `(consumer_name, event_id)` or a clearly scoped business operation ID.
 
-## 16. Publisher confirms, returns và định tuyến trong migration
+## 16. Publisher Confirms, Returns, and Routing During Migration
 
-### 16.1. Ba loại xác nhận cần phân biệt
+### 16.1. Three Confirmations to Distinguish
 
-| Cơ chế | Ai xác nhận? | Cho biết gì? | Không cho biết gì? |
+| Mechanism | Who confirms? | Indicates | Does not indicate |
 | --- | --- | --- | --- |
-| **Publisher confirm** | Broker → publisher | Publish đã được broker xác nhận theo loại queue/cơ chế tương ứng | Consumer đã xử lý nghiệp vụ |
-| **Publisher return** khi `mandatory=true` | Broker → publisher | Message **không được route** tới queue theo quy tắc applicable | Consumer xử lý thành công |
-| **Consumer ACK** | Consumer → broker | Delivery được consumer xác nhận trên channel | Giao dịch nghiệp vụ ngoài broker chắc chắn thành công nếu code sai |
+| **Publisher confirm** | Broker → publisher | Publish accepted by broker per queue/mechanism semantics | Consumer finished business work |
+| **Publisher return** when `mandatory=true` | Broker → publisher | Message **was not routed** to any queue per applicable rules | Consumer succeeded |
+| **Consumer ACK** | Consumer → broker | Delivery acknowledged by consumer on channel | External business transaction succeeded if code is buggy |
 
-Một publish không có queue đích vẫn có thể nhận **publisher confirm ACK** trong một số trường hợp. Vì vậy, khi đổi binding hãy theo dõi cả **returns** chứ không chỉ confirm latency.
+An unrouted publish can still receive a **publisher confirm ACK** in several situations. Therefore, during binding changes monitor **returns** as well as confirm latency.
 
-### 16.2. Những tình huống khó nhận biết
+### 16.2. Subtle Edge Cases
 
-| Tình huống | Rủi ro |
+| Situation | Risk |
 | --- | --- |
-| Publisher chuyển key mới trước khi binding mới được tạo | Unroutable, message bị drop/return tùy cấu hình |
-| Broker confirm ACK nhưng consumer lỗi parse schema mới | Message vào queue nhưng có thể bị requeue/DLQ |
-| Publisher timeout sau khi gửi | Không rõ broker đã nhận chưa; retry có thể gây trùng |
-| Dual-route đến hai queue, một queue bị overflow/reject | Kết quả không đồng nhất giữa hai đích; cần quan sát từng queue và confirms |
-| Binding mới có nhưng queue mới không có consumer | Backlog tăng, không phải migration thành công |
-| Alternate exchange nhận message khi key không match | Không thấy publisher return như kỳ vọng dù message không tới queue nghiệp vụ |
+| Publisher switches to new key before new binding is created | Unroutable; message dropped/returned per config |
+| Broker confirms ACK yet consumer fails parsing new schema | Message enters queue and may requeue/DLQ |
+| Publisher times out after sending | Unclear if broker received; retry may duplicate |
+| Dual-route to two queues, one overflows/rejects | Divergent state across targets; monitor each queue and confirms |
+| New binding exists yet new queue has no consumers | Backlog grows; not a successful migration |
+| Alternate exchange catches unmatched key | No expected publisher return even though business queue missed it |
 
-Khi dùng **alternate exchange**, một message không khớp binding ở exchange chính có thể được route sang exchange thay thế. Điều này có thể che đi lỗ hổng routing nếu chỉ nhìn số return. Hãy kiểm tra cả alternate queue và khả năng xử lý thực tế.
+When using an **alternate exchange**, a message unmatched on the primary exchange can route to the alternate exchange. This can mask a routing gap if you watch only return counts. Inspect alternate queues and actual processing too.
 
-## 17. Retry và dead-letter trong thời gian chuyển topology
+## 17. Retries and Dead-Lettering During Topology Changes
 
-Khi một message bị dead-letter, RabbitMQ publish nó tới **dead-letter exchange** theo các quy tắc và policy liên quan. Routing key của lần dead-letter có thể là key gốc hoặc key được override, ví dụ bằng `x-dead-letter-routing-key`.
+When a message is dead-lettered, RabbitMQ publishes it to the **dead-letter exchange** per relevant rules and policies. The dead-letter routing key can be the original key or an overridden key, e.g., via `x-dead-letter-routing-key`.
 
 ~~~text
 Normal path:
@@ -779,83 +779,83 @@ Retry path:
   inventory.work.v1
 ~~~
 
-Nếu chỉ chuyển publisher/normal binding sang `inventory.work.v2` nhưng quên sửa retry DLX, message đã từng lỗi có thể **quay lại V1 sau vài phút hoặc vài giờ**.
+If you migrate publishers and normal bindings to `inventory.work.v2` yet forget to update the retry DLX, failed messages can **route back into V1 minutes or hours later**.
 
-### 17.1. Checklist cho retry topology
+### 17.1. Checklist for Retry Topologies
 
-- Queue nào phát dead-letter? DLX name và routing key nào được dùng?
-- Queue nào đang chứa message chờ TTL/delay?
-- Retry consumer/dispatcher dùng exchange và routing key cũ hay mới?
-- Có message được quản lý bởi plugin delayed exchange, scheduler hoặc outbox không?
-- DLQ cũ còn message phải xử lý/replay không?
-- Có loop dead-letter giữa hai topology không?
-- Quorum queue dùng delivery limit và metadata redelivery như thế nào?
-- Policies có áp dụng đúng queue mới chưa?
+- Which queues dead-letter? Which DLX names and routing keys are used?
+- Which queues hold messages waiting on TTL/delay?
+- Do retry consumers/dispatchers target old or new exchanges and routing keys?
+- Are messages managed by delayed-exchange plugins, schedulers, or outboxes?
+- Does the old DLQ still hold messages needing processing/replay?
+- Could a dead-letter loop form between the two topologies?
+- How do quorum queues handle delivery limits and redelivery metadata?
+- Are policies applied to the new queues as well?
 
-Đừng xóa DLQ/retry queue cũ như một “bước vệ sinh” trước khi xác định retention và khả năng replay.
+Do not delete old DLQs/retry queues as "housekeeping" before confirming retention and replay needs.
 
-## 18. Giới hạn tải trong thời gian chạy song song
+## 18. Load Limits During Parallel Operation
 
-Dual-route có thể khiến số bản phân phối và dung lượng queue tăng đáng kể. Ví dụ một event body 1 MiB được route đến **cả V1 và V2**:
+Dual-routing can substantially increase delivery counts and queue storage. For example, a 1 MiB body routed to **both V1 and V2**:
 
 ~~~text
-100 event/s × 1 MiB × 2 queue = 200 MiB/s body delivery logic
+100 events/s × 1 MiB × 2 queues = 200 MiB/s logical body delivery
 ~~~
 
-Đó là ước tính dữ liệu logic, chưa tính headers, framing, lưu đĩa, replication hoặc retry. Với quorum queue, chi phí replication có thể tăng thêm.
+That is logical payload alone, excluding headers, framing, disk writes, replication, or retries. Quorum queues add further replication cost.
 
-Các biện pháp:
+Mitigations:
 
-1. Giữ cửa sổ dual-route **ngắn vừa đủ** để test/cutover; không duy trì vô thời hạn.
-2. Chạy V2 ở shadow mode nếu muốn tránh side effect trùng.
-3. Có hạn mức queue depth/bytes và chính sách overflow đã được phê duyệt.
-4. Điều chỉnh consumer `prefetch` và concurrency theo bộ nhớ/CPU/downstream.
-5. Theo dõi publisher blocked/flow state, memory/disk alarms và confirm latency.
-6. Duy trì đủ disk để chứa backlog V1 **và** V2 trong lúc migration.
-7. Khi rollback, tránh để producer đồng thời phát lại event lịch sử mà không có deduplication.
+1. Keep dual-route windows **as short as needed** for testing/cutover; never leave them indefinitely.
+2. Run V2 in shadow mode to avoid duplicate side effects.
+3. Enforce approved queue depth/byte limits and overflow policies.
+4. Tune consumer `prefetch` and concurrency to memory/CPU/downstream limits.
+5. Watch publisher blocked/flow states, memory/disk alarms, and confirm latency.
+6. Provision enough disk for both V1 **and** V2 backlogs during migration.
+7. During rollback, avoid letting producers replay historical events simultaneously without deduplication.
 
-Không chỉnh `max_message_size`, RAM watermark hoặc prefetch quá cao chỉ để che đi việc binding mới đang nhận quá rộng.
+Do not crank up `max_message_size`, RAM watermarks, or prefetch merely to hide an overly broad new binding.
 
-## 19. Bảo mật và vận hành cụm
+## 19. Security and Cluster Operations
 
-### 19.1. Phân quyền thay đổi topology
+### 19.1. Authorizing Topology Changes
 
-Người dùng RabbitMQ có quyền **configure**, **write**, **read** theo vhost/resource. Không phải publisher nào cũng nên được phép tự tạo/xóa queue hoặc binding production.
+RabbitMQ users hold **configure**, **write**, and **read** permissions per vhost/resource. Not every publisher should be permitted to create/delete production queues or bindings.
 
-Một kế hoạch migration nên:
+A migration plan should:
 
-- Dùng identity riêng cho tác vụ quản lý topology, với quyền tối thiểu đủ dùng.
-- Hạn chế số nhóm/người có thể xóa queue/exchange hoặc chỉnh DLX.
-- Không ghi password/secret vào file migration hay log công khai.
-- Bật TLS cho các kết nối qua mạng không tin cậy.
-- Audit thay đổi topology và có change record/rollback instructions.
+- Use a dedicated identity for topology management with least-privilege permissions.
+- Restrict who can delete queues/exchanges or edit DLX policies.
+- Never place passwords/secrets in migration scripts or public logs.
+- Enable TLS for connections over untrusted networks.
+- Audit topology changes and record change/rollback instructions.
 
-### 19.2. Cluster và quorum
+### 19.2. Clusters and Quorum
 
-Trong cluster RabbitMQ, thay đổi topology có thể có hiệu lực và quan sát theo thời điểm khác nhau ở các client/nodes trong lúc có sự cố hoặc partition; ứng dụng không nên giả định mọi thành phần nhìn thấy chuyển đổi tức thời tuyệt đối.
+In a RabbitMQ cluster, topology changes may take effect and be observed at slightly different times across clients/nodes during faults or partitions; applications should not assume instantaneous global visibility.
 
-Với quorum queue, ngoài queue depth cần quan sát **leader/replica health**, replication, disk I/O và publisher confirm latency. Migration queue type có thể tăng chi phí khi V1/V2 cùng sống.
+For quorum queues, monitor **leader/replica health**, replication, disk I/O, and publisher confirm latency alongside queue depth. Migrating queue types raises load while V1 and V2 coexist.
 
-### 19.3. Không dùng queue auto-delete làm nơi chuyển backlog
+### 19.3. Never Use Auto-Delete Queues to Hold Migration Backlogs
 
-Queue **exclusive/auto-delete** gắn với vòng đời consumer/connection, không phù hợp để giữ message quan trọng trong lúc chuyển topology dài. Dùng queue có tên ổn định và properties phù hợp cho work queue, retry queue và DLQ.
+**Exclusive/auto-delete** queues are tied to consumer/connection lifecycles and are unfit for holding critical messages during lengthy topology migrations. Use stably named queues with proper attributes for work queues, retry queues, and DLQs.
 
-## 20. Giám sát từ Management UI, CLI và ứng dụng
+## 20. Monitoring via Management UI, CLI, and Applications
 
 ### 20.1. Management UI
 
-Nếu broker bật Management Plugin:
+If the broker has the Management Plugin enabled:
 
-1. Mở `http://localhost:15672`.
-2. Tại **Exchanges**, kiểm tra exchange type và tất cả bindings trước/sau đổi.
-3. Tại **Queues and Streams**, theo dõi cả queue V1/V2: Ready, Unacked, consumer count, publish/deliver/ack rate.
-4. Kiểm tra **Connections/Channels**: application name, blocked/flow, số channel, lỗi.
-5. Kiểm tra DLQ/retry/alternate queue; không chỉ nhìn queue chính.
-6. Ghi lại snapshot hoặc các metrics trước khi remove binding cũ.
+1. Open `http://localhost:15672`.
+2. Under **Exchanges**, verify exchange type and all bindings before/after changes.
+3. Under **Queues and Streams**, monitor both V1/V2 queues: Ready, Unacked, consumer count, publish/deliver/ack rates.
+4. Check **Connections/Channels**: application names, blocked/flow state, channel counts, errors.
+5. Check DLQ/retry/alternate queues; do not watch only the primary queue.
+6. Capture snapshots or metrics before removing the old binding.
 
-### 20.2. Lệnh RabbitMQ CLI
+### 20.2. RabbitMQ CLI Commands
 
-Nếu service tên `rabbitmq` trong Docker Compose:
+If the service is named `rabbitmq` in Docker Compose:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_exchanges name type durable
@@ -864,175 +864,175 @@ docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready message
 docker compose exec rabbitmq rabbitmq-diagnostics status
 ~~~
 
-Đảm bảo lệnh đang chạy trên **đúng virtual host**; một service dùng vhost khác có thể nhìn thấy topology hoàn toàn khác. Một số cột/lệnh có thể khác tùy phiên bản, xem trợ giúp của CLI broker đang chạy.
+Ensure commands run against the **right virtual host**; a service in another vhost sees an entirely different topology. Columns/commands may vary by version; consult your broker's CLI help.
 
-### 20.3. Các chỉ số quan trọng
+### 20.3. Key Metrics
 
-| Nhóm | Metric / tín hiệu | Dùng để quyết định |
+| Category | Metric / signal | Decision supported |
 | --- | --- | --- |
-| Publisher | Publish rate theo old/new exchange/key, confirms/returns/nacks | Producer đã thật sự cutover chưa? |
-| Routing | Số binding, queue đích thực tế, alternate route | Message có đường đi phù hợp không? |
-| Queue V1 | `messages_ready`, `messages_unacknowledged`, queue bytes | Đã drain chưa? |
-| Queue V2 | Ingress/delivery rate, lag, consumer count | Đường mới có xử lý tốt không? |
-| Consumer | ACK rate, failures, parse errors, processing latency | Có xử lý message đúng không? |
-| Reliability | Redelivery, dedup hits, DLQ size/age, retry attempts | Có message trùng hoặc poison không? |
-| Broker | CPU, RAM/disk alarms, network, confirm latency | Dual-route có gây quá tải không? |
-| Application | Event ID, schema version, routing key, service version | Có thể đối soát theo từng event không? |
+| Publisher | Publish rate by old/new exchange/key, confirms/returns/nacks | Have producers truly cut over? |
+| Routing | Binding count, actual target queues, alternate routes | Do messages have valid paths? |
+| Queue V1 | `messages_ready`, `messages_unacknowledged`, queue bytes | Is V1 drained? |
+| Queue V2 | Ingress/delivery rate, lag, consumer count | Is the new path healthy? |
+| Consumer | ACK rate, failures, parse errors, processing latency | Are messages processed cleanly? |
+| Reliability | Redeliveries, dedup hits, DLQ size/age, retry attempts | Are duplicates or poison pills occurring? |
+| Broker | CPU, RAM/disk alarms, network, confirm latency | Is dual-route overloading the broker? |
+| Application | Event ID, schema version, routing key, service version | Can individual events be reconciled? |
 
-**Lưu ý về return:** Khi bạn đã gắn alternate exchange, việc không thấy `basic.return` có thể do message được route sang exchange thay thế. Phải theo dõi **đích nghiệp vụ**, không chỉ một chỉ số đơn lẻ.
+**Note on returns:** When an alternate exchange is attached, seeing no `basic.return` may mean messages routed to the alternate exchange. Monitor **business destinations**, not a single metric in isolation.
 
-## 21. Rollback: chuẩn bị trước khi remove binding
+## 21. Rollback: Preparing Before Removing Bindings
 
-### 21.1. Rollback theo giai đoạn
+### 21.1. Rollback by Phase
 
-| Giai đoạn đang chạy | Cách rollback có thể thực hiện | Điều kiện |
+| Current phase | Possible rollback | Precondition |
 | --- | --- | --- |
-| Chỉ vừa add binding mới | Gỡ binding mới nếu chưa có producer cần nó | Consumer cũ vẫn hoạt động |
-| Đã chuyển một phần publisher | Chuyển publisher về key cũ | Binding cũ và schema consumer cũ vẫn được hỗ trợ |
-| Đã chuyển toàn bộ publisher nhưng chưa xóa binding cũ | Đổi feature flag/cấu hình publisher về cũ | Có test confirm/return và idempotency |
-| Đã unbind key cũ | **Re-bind key cũ trước**, rồi rollback publisher | Topology owner không tự xóa/recreate sai |
-| Đang dual-route V1/V2 | Ngừng tăng traffic V2, giữ V1 xử lý | Có cách tránh side effect trùng và đối soát |
-| Queue V1 đã bị xóa | Không thể chỉ rollback binding để lấy lại message V1 | Cần recovery/backup/replay/outbox tùy hệ thống |
+| Only added new binding | Remove new binding if no producer relies on it | Old consumer still running |
+| Partially switched publishers | Revert publishers to old key | Old binding and old consumer schema still supported |
+| Fully switched publishers, old binding intact | Toggle feature flag/config back to old key | Confirms/returns and idempotency tested |
+| Already unbound old key | **Re-bind old key first**, then roll back publishers | Topology owner does not clash/recreate wrongly |
+| Dual-routing V1/V2 | Stop ramping V2 traffic, keep V1 processing | Duplicate side effects prevented and reconciled |
+| Queue V1 already deleted | Cannot roll back bindings alone to restore V1 messages | Requires recovery/backup/replay/outbox per system |
 
-### 21.2. Khi nào nên dừng rollout?
+### 21.2. When to Halt a Rollout?
 
-Ví dụ các điều kiện **stop/rollback**:
+Example **stop/rollback** triggers:
 
-- Publisher returns hoặc NACK tăng vượt ngưỡng đã định.
-- Consumer V2 lỗi parse/validation, số redelivery hoặc DLQ tăng bất thường.
-- Ready/Unacked V2 tăng liên tục dù V1 vẫn ổn.
-- Backend downstream quá tải, trùng side effect vượt khả năng idempotency.
-- Publisher confirm latency tăng mạnh hoặc RabbitMQ có memory/disk alarms.
-- Một phần cluster/consumer không có quyền truy cập topology mới.
+- Publisher returns or NACKs exceed thresholds.
+- Consumer V2 parse/validation errors, redeliveries, or DLQs spike abnormally.
+- V2 Ready/Unacked climbs steadily while V1 stayed healthy.
+- Downstream backends overload, or duplicate side effects bypass idempotency.
+- Publisher confirm latency spikes or RabbitMQ raises memory/disk alarms.
+- Part of the cluster/consumers lacks permissions for the new topology.
 
-Ngưỡng cụ thể cần dựa trên SLO của hệ thống, không có một con số chung cho mọi RabbitMQ deployment.
+Exact thresholds must match system SLOs; no single number fits every RabbitMQ deployment.
 
-## 22. Bài lab: đổi binding không ngắt xử lý
+## 22. Lab: Non-Disruptive Binding Migration
 
-Thực hành trên broker RabbitMQ **cục bộ**, không dùng dữ liệu production. Chạy RabbitMQ có Management Plugin bằng Docker/Compose, có user có quyền quản lý topology.
+Practice on a **local** RabbitMQ broker without production data. Run RabbitMQ with the Management Plugin via Docker/Compose using a user with topology management permissions.
 
-### 22.1. Dựng topology ban đầu
+### 22.1. Set Up Initial Topology
 
-- Exchange: `lab.orders.events`, loại **topic**, durable.
+- Exchange: `lab.orders.events`, type **topic**, durable.
 - Queue: `lab.billing.orders`, durable, non-exclusive, non-auto-delete.
-- Binding cũ: `order.created`.
-- Consumer V1 đọc queue với manual ACK hoặc Spring listener ACK theo kết quả xử lý.
-- Publisher phát 5 message dạng `{"eventId":"evt-old-N","schemaVersion":1}` với routing key `order.created`.
+- Old binding: `order.created`.
+- Consumer V1 reads the queue with manual ACK or Spring listener ACK based on processing result.
+- Publisher emits 5 messages like `{"eventId":"evt-old-N","schemaVersion":1}` with routing key `order.created`.
 
-Kiểm tra tất cả 5 message được consumer xử lý đúng và ACK, hoặc còn trong Ready/Unacked nếu bạn cố ý làm chậm consumer.
+Verify all 5 messages are processed cleanly and ACKed by the consumer, or remain in Ready/Unacked if you intentionally slow the consumer down.
 
-### 22.2. Expand binding và thử message mới
+### 22.2. Expand Bindings and Test the New Message
 
-1. Deploy consumer xử lý được schema 1 và schema 2.
-2. Thêm binding `order.v2.created` mà **không bỏ `order.created`**.
-3. Publish ba message mẫu qua key mới, body có `schemaVersion=2`.
-4. Xác minh Management UI cho thấy queue vẫn chỉ có **một** tên, với **hai binding**.
-5. Confirm mọi message test đến queue và consumer đã xử lý đúng.
+1. Deploy a consumer handling both schema 1 and schema 2.
+2. Add binding `order.v2.created` **without removing `order.created`**.
+3. Publish three sample messages via the new key with `schemaVersion=2`.
+4. Verify in the Management UI that the queue still has **one** name with **two bindings**.
+5. Confirm all test messages reached the queue and were processed cleanly.
 
-### 22.3. Chuyển publisher
+### 22.3. Switch Publishers
 
-1. Bật feature flag/config cho một phần publisher gửi key mới.
-2. Theo dõi `messageId/eventId`, publish confirms, returns và lỗi consumer.
-3. Khi mọi instance publisher đã cập nhật, kiểm tra còn outbox/retry nào phát key cũ không.
-4. Chờ cửa sổ đủ dài cho các tác vụ lịch cũ; không dựa vào một snapshot Ready=0.
+1. Enable a feature flag/config for a subset of publishers to send the new key.
+2. Track `messageId`/`eventId`, publish confirms, returns, and consumer errors.
+3. Once all publisher instances are updated, verify no outbox/retry still emits the old key.
+4. Wait a long enough window for legacy scheduled jobs; do not trust a single `Ready=0` snapshot.
 
-### 22.4. Finalize có kiểm soát
+### 22.4. Controlled Finalization
 
-1. Gỡ khai báo binding cũ khỏi **mọi** instance Spring/RabbitAdmin (nếu có).
-2. Gỡ binding cũ `order.created` ở broker bằng automation/CLI/API hoặc `BindingMigrationTool finalize`.
-3. Publish một message test với key mới; kiểm tra routing và consumer ACK.
-4. Publish key cũ với `mandatory=true` trong **lab** để quan sát nó không tới queue nghiệp vụ (trừ khi có một binding khác hoặc alternate exchange).
-5. Cập nhật tài liệu, dashboard, feature flags và rollback plan.
+1. Remove the old binding declaration from **all** Spring/RabbitAdmin instances (if applicable).
+2. Remove the old binding `order.created` on the broker via automation/CLI/API or `BindingMigrationTool finalize`.
+3. Publish a test message with the new key; verify routing and consumer ACK.
+4. Publish the old key with `mandatory=true` in the **lab** to observe it no longer reaches the business queue (unless another binding or alternate exchange exists).
+5. Update docs, dashboards, feature flags, and rollback plans.
 
-### 22.5. Lab mở rộng: chuyển queue
+### 22.5. Extended Lab: Migrating Queues
 
-1. Tạo `lab.billing.orders.v2` (classic hoặc quorum phù hợp).
-2. Tạo consumer V2, bind queue mới và chạy **shadow mode** trước.
-3. Giữ consumer V1 xử lý backlog trong khi producer chuyển dần.
-4. Quan sát việc dual binding tới hai queue làm **hai queue cùng nhận** một event.
-5. Bật side effect V2 chỉ khi đã có idempotency hoặc đã chuyển hẳn đường xử lý.
-6. Chờ V1 ready/unacked về 0 ổn định, kiểm tra retry/outbox.
-7. Chỉ xóa queue V1 khi đã đối soát xong.
+1. Create `lab.billing.orders.v2` (classic or quorum as appropriate).
+2. Start consumer V2, bind the new queue, and run in **shadow mode** first.
+3. Keep consumer V1 draining backlog while producers switch gradually.
+4. Observe that dual-binding two queues sends the event to **both queues**.
+5. Enable V2 side effects only after idempotency is verified or processing fully shifts.
+6. Wait until V1 ready/unacked stabilizes at 0, checking retries/outbox.
+7. Delete queue V1 only after full reconciliation.
 
-### 22.6. Phiếu ghi kết quả
+### 22.6. Results Log Sheet
 
-| Thời điểm | Binding cũ? | Binding mới? | Key publish | Queue đích | Return? | Consumer ACK? |
+| Timestamp | Old binding? | New binding? | Publish key | Destination queue | Return? | Consumer ACK? |
 | --- | :---: | :---: | --- | --- | --- | --- |
-| T0 | Có | Không | `order.created` | `lab.billing.orders` | … | … |
-| T1 | Có | Có | `order.created` | `lab.billing.orders` | … | … |
-| T2 | Có | Có | `order.v2.created` | `lab.billing.orders` | … | … |
-| T3 | Không | Có | `order.v2.created` | `lab.billing.orders` | … | … |
-| T4 thử key cũ | Không | Có | `order.created` | Không có nếu không binding khác | … | — |
+| T0 | Yes | No | `order.created` | `lab.billing.orders` | … | … |
+| T1 | Yes | Yes | `order.created` | `lab.billing.orders` | … | … |
+| T2 | Yes | Yes | `order.v2.created` | `lab.billing.orders` | … | … |
+| T3 | No | Yes | `order.v2.created` | `lab.billing.orders` | … | … |
+| T4 test old key | No | Yes | `order.created` | None unless other binding exists | … | — |
 
-Các cột cần được ghi từ **kết quả thật**, không tự điền rằng tất cả test đều thành công. Nếu có lỗi, ghi cả exchange, routing key, binding, trạng thái queue và exception.
+Fill columns from **real test results**, never pre-filling everything as passing. If errors occur, record exchange, routing key, binding, queue state, and exception.
 
-## 23. Các sai lầm cần tránh
+## 23. Mistakes to Avoid
 
-| Sai lầm | Tác động | Cách đúng |
+| Mistake | Impact | Right approach |
 | --- | --- | --- |
-| Unbind cũ rồi mới bind mới | Có cửa sổ unroutable | **Bind trước, unbind sau** |
-| Chuyển publisher trước khi consumer hỗ trợ schema mới | Lỗi deserialize, requeue/DLQ | **Consumer-first** và thử v2 |
-| Đổi tên queue rồi xóa queue cũ ngay | Mất backlog/unacked | **Drain** và đối soát |
-| Tin rằng `queueBind` chuyển message cũ sang queue mới | Backlog vẫn mắc ở V1 | Giữ V1 consumer hoặc re-publish có kiểm soát |
-| Dual-route hai queue mà không có idempotency | Có thể tính tiền/gửi email hai lần | Shadow mode/dedupe/business key |
-| Tự dual-publish hai lần vào cùng queue rồi nghĩ broker loại trùng | Hai message riêng được nhận | Giữ event ID, consumer dedupe |
-| Chỉ nhìn publisher confirm ACK | Không biết consumer có xử lý không | Quan sát returns, queue, ACK |
-| Chỉ nhìn Ready=0 trước khi xóa | Bỏ qua Unacked/retry/outbox | Kiểm tra đầy đủ và ổn định |
-| Remove Spring Binding bean rồi nghĩ broker tự unbind | Binding cũ còn tồn tại | Thực hiện explicit unbind |
-| Gỡ binding thủ công khi app cũ tự khai báo lại | Topology đổi đi đổi lại | Đồng bộ topology owner/deploy order |
-| Declare classic queue cùng tên thành quorum | `PRECONDITION_FAILED` | Tạo queue mới, migrate |
-| Bỏ quên DLX/retry routing key | Message quay lại tuyến cũ hoặc mất đường đi | Migrate cả retry/DLQ topology |
-| Dùng `#` để “khỏi lo thiếu binding” | Fanout quá rộng, tải tăng | Pattern đúng phạm vi |
-| Dùng routing key để phân quyền tenant | Không có isolation bảo mật | Authn/authz/vhost/identity riêng |
-| Xóa exchange/queue để “dọn” khi chưa audit | Không thể rollback backlog | Đợi retention, backup/replay plan |
+| Unbind old first, then bind new | Unroutable window | **Bind first, unbind later** |
+| Switch publisher before consumer supports new schema | Deserialization errors, requeue/DLQ | **Consumer-first** and test v2 |
+| Rename queue and immediately delete old queue | Loses backlog/unacked | **Drain** and reconcile |
+| Believe `queueBind` moves old messages to new queue | Backlog stays stuck in V1 | Keep V1 consumer or controlled republish |
+| Dual-route two queues without idempotency | Risk of double-charging/double-emailing | Shadow mode/dedup/business key |
+| Dual-publish twice to same queue expecting broker dedup | Two separate messages received | Keep event ID, consumer deduplicates |
+| Watch only publisher confirm ACK | No idea if consumer processed it | Monitor returns, queues, ACKs |
+| Check only `Ready=0` before deletion | Misses Unacked/retry/outbox | Thorough, sustained check |
+| Remove Spring `Binding` bean thinking broker unbinds | Old binding remains active | Perform explicit unbind |
+| Manually delete binding while old app still declares it | Topology keeps flip-flopping | Sync topology owner/deploy order |
+| Declare existing classic queue name as quorum | `PRECONDITION_FAILED` | Create new queue, migrate |
+| Forget DLX/retry routing keys | Messages loop to old path or get lost | Migrate retry/DLQ topology too |
+| Use `#` "so we never miss bindings" | Overly broad fan-out, higher load | Scope patterns accurately |
+| Use routing key for tenant access control | No security isolation | Separate authn/authz/vhost/identity |
+| Delete exchange/queue to "clean up" before auditing | Impossible to roll back backlog | Respect retention, backup/replay plan |
 
-## 24. Câu hỏi ôn tập và checklist
+## 24. Review Questions and Checklist
 
-### 24.1. Câu hỏi
+### 24.1. Questions
 
-1. Vì sao `queueBind` phải diễn ra trước `queueUnbind` trong một thay đổi binding liên tục?
-2. Hai binding trên **cùng queue** đều khớp một publish có tạo hai message không? Vậy hai queue cùng khớp thì sao?
-3. Vì sao chuyển publisher sang key mới trước khi consumer hỗ trợ v2 có thể làm ứng dụng gián đoạn?
-4. Khi đổi từ queue V1 sang queue V2, message đã nằm trong V1 có tự di chuyển không?
-5. Tại sao chỉ thấy `messages_ready=0` là chưa đủ để xóa queue cũ?
-6. Trong giai đoạn dual-route, làm thế nào ngăn Billing Service tính phí hai lần?
-7. Publisher confirm ACK có chứng minh message vào queue nghiệp vụ và consumer ACK không?
-8. Vì sao một ứng dụng Spring vẫn có thể khai báo lại binding cũ dù người vận hành đã xóa nó?
-9. Có thể đổi classic thành quorum tại chỗ bằng `queueDeclare` với `x-queue-type=quorum` không?
-10. Khi message retry qua DLX có key khác với key ban đầu, binding đích cần kiểm tra gì?
-11. Nếu source exchange có alternate exchange, làm sao biết message đã tới queue nghiệp vụ thật?
-12. Nếu phải rollback sau khi đã xóa queue V1, những dữ liệu và cơ chế phục hồi nào cần có?
+1. Why must `queueBind` happen before `queueUnbind` during a zero-downtime binding change?
+2. Do two bindings on **the same queue** matching one publish create two messages? What about two separate queues both matching?
+3. Why can switching publishers to a new key before consumers support v2 disrupt the application?
+4. When moving from queue V1 to queue V2, do messages already inside V1 move automatically?
+5. Why is seeing `messages_ready=0` insufficient before deleting an old queue?
+6. During dual-routing, how do you prevent Billing Service from charging twice?
+7. Does a publisher confirm ACK prove a message entered the business queue and a consumer ACKed it?
+8. Why can a Spring app re-declare an old binding even after an operator deleted it?
+9. Can you switch classic to quorum in-place via `queueDeclare` with `x-queue-type=quorum`?
+10. When messages retry via DLX with a different key than the initial publish, what destination bindings must you check?
+11. If the source exchange has an alternate exchange, how do you know a message actually reached the real business queue?
+12. If you must roll back after deleting queue V1, what data and recovery mechanisms are needed?
 
-### 24.2. Checklist trước cutover
+### 24.2. Pre-Cutover Checklist
 
-- [ ] Đã ghi rõ topology **trước** và **sau**: exchange, queue, binding, type, vhost, policies.
-- [ ] Consumer có thể xử lý schema cũ/mới; đã kiểm tra idempotency.
-- [ ] Binding/queue/exchange mới được khai báo và xác nhận có hiệu lực **trước** khi producer đổi.
-- [ ] Có test publish–route–consume–ACK, không chỉ kiểm tra exchange tồn tại.
-- [ ] Publisher xử lý confirms, returns, timeout và retry theo hợp đồng.
-- [ ] Có kế hoạch chống trùng khi chạy dual-route/dual-publish.
-- [ ] Có đủ disk/RAM/network cho cả topology cũ và mới hoạt động song song.
-- [ ] Theo dõi Ready/Unacked, DLQ/retry, outbox và message age của queue cũ.
-- [ ] Đã tính tới topology được RabbitAdmin/client tự khai báo lại.
-- [ ] Có feature flag hoặc kế hoạch rollback publisher và binding.
-- [ ] Chỉ bỏ/xóa tài nguyên cũ khi backlog và in-flight đã được đối soát.
-- [ ] Có quyền tối thiểu, audit trail và kế hoạch backup/replay cho dữ liệu quan trọng.
-- [ ] Đã đánh giá riêng các ràng buộc của quorum queue/cluster.
+- [ ] Documented topology **before** and **after**: exchanges, queues, bindings, types, vhosts, policies.
+- [ ] Consumers handle both old/new schemas; idempotency verified.
+- [ ] New bindings/queues/exchanges declared and verified active **before** switching producers.
+- [ ] Tested publish–route–consume–ACK end-to-end, not just exchange existence.
+- [ ] Publishers handle confirms, returns, timeouts, and retries per contract.
+- [ ] Deduplication plan ready for dual-route/dual-publish phases.
+- [ ] Sufficient disk/RAM/network capacity for both old and new topologies running in parallel.
+- [ ] Monitoring Ready/Unacked, DLQ/retry, outbox, and old queue message age.
+- [ ] Accounted for `RabbitAdmin`/client automatic topology re-declaration.
+- [ ] Feature flags or rollback procedures prepared for publishers and bindings.
+- [ ] Old resources removed/deleted only after backlogs and in-flight work are reconciled.
+- [ ] Least-privilege permissions, audit trail, and backup/replay plans in place for critical data.
+- [ ] Evaluated quorum queue/cluster constraints separately.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Thay đổi binding và chuyển topology RabbitMQ **không chỉ là sửa một chuỗi routing key**. Đó là việc chuyển một hệ thống đang có publisher, queue lưu message, consumer đang xử lý, retry/DLQ và các phụ thuộc vận hành.
+Changing bindings and migrating RabbitMQ topology **is not just editing a routing key string**. It means transitioning a live system with active publishers, queued messages, running consumers, retry/DLQ flows, and operational dependencies.
 
-Một quy trình đáng tin cậy gồm:
+A reliable process consists of:
 
-1. **Expand:** tạo đường mới trong khi giữ đường cũ.
-2. **Migrate:** triển khai consumer tương thích và chuyển publisher có kiểm soát.
-3. **Drain:** xử lý hết backlog/unacked và các đường retry/outbox liên quan.
-4. **Contract:** gỡ binding, consumer và queue cũ sau khi xác minh; luôn chuẩn bị rollback.
+1. **Expand:** create new paths while keeping old paths intact.
+2. **Migrate:** deploy compatible consumers and cut over publishers in controlled steps.
+3. **Drain:** finish remaining backlogs/unacked messages and related retry/outbox paths.
+4. **Contract:** remove old bindings, consumers, and queues after verification; always keep a rollback plan ready.
 
-Với **cùng queue**, `bind-before-unbind` giảm nguy cơ khoảng trống routing. Với **queue/exchange mới**, phải đối diện với split traffic, message lặp và backlog không tự di chuyển. Publisher confirms, mandatory returns, consumer acknowledgements, idempotency, monitoring và chính sách bảo mật/bảo vệ tải là những điều kiện giúp migration an toàn hơn — không phải tính năng mà một lệnh `queueBind` có thể thay thế.
+For the **same queue**, `bind-before-unbind` eliminates routing gaps. For **new queues/exchanges**, expect split traffic, potential duplicates, and non-moving backlogs. Publisher confirms, mandatory returns, consumer acknowledgements, idempotency, monitoring, and security/load policies make migrations safe—guarantees no single `queueBind` call can provide on its own.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — AMQP 0-9-1 Model](https://www.rabbitmq.com/tutorials/amqp-concepts)

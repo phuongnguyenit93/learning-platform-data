@@ -1,32 +1,32 @@
-# Đặt sync option theo Application hoặc theo từng tài nguyên
+# Setting Sync Options at the Application Level or Per Resource
 
-Một sync option có thể thay đổi cách Argo CD áp dụng, xác thực, tạo namespace hoặc xử lý việc xóa resource. Đặt option ở đâu quyết định phạm vi tác động: một cấu hình trên Application có thể trở thành hành vi chung của nhiều resource, còn annotation trên một resource chỉ có ý nghĩa khi cơ chế tương ứng đọc nó cho object ấy.
+A sync option can alter how Argo CD applies, validates, creates namespaces, or handles resource deletion. Where you place the option determines its blast radius: a setting on the Application can become shared behavior for many resources, whereas an annotation on a resource only applies when the corresponding mechanism reads it for that object.
 
-Chọn đúng vị trí giúp ý định dễ kiểm tra và tránh biến một ngoại lệ nhỏ thành thay đổi cho toàn Application. Bài này hướng dẫn hai dạng cấu hình, cách xác định option hiệu lực và một bài lab chứng minh phạm vi bằng ConfigMap.
+Choosing the right location makes intent easy to inspect and avoids turning a small exception into a change for the entire Application. This lesson covers both configuration forms, how to determine effective options, and a lab proving scope using ConfigMaps.
 
-## 1. Bắt đầu từ yêu cầu thay vì tên option
+## 1. Start from the Requirement Instead of the Option Name
 
-Trước khi sửa YAML, viết rõ hành vi cần thay đổi:
+Before editing YAML, state clearly which behavior needs to change:
 
-| Yêu cầu | Phạm vi dự kiến |
+| Requirement | Expected Scope |
 | --- | --- |
-| Tạo namespace đích khi triển khai | Application và destination của nó |
-| Giữ một ConfigMap khi bỏ khỏi nguồn | Resource cụ thể |
-| Dùng server-side apply cho phần lớn resource | Application, kèm ngoại lệ nếu được hỗ trợ |
-| Bỏ schema check cho một CR đã xác minh | Resource cụ thể |
-| Tái tạo một Job thử nghiệm | Job đó, có đánh giá vòng đời riêng |
-| Không áp dụng resource không có diff | Cách lập kế hoạch operation |
-| Chờ prune tới giai đoạn sau | Chính sách thứ tự đồng bộ |
+| Create destination namespace on deploy | Application and its destination |
+| Keep one ConfigMap when removed from source | Specific resource |
+| Use server-side apply for most resources | Application, with exceptions if supported |
+| Bypass schema check for one verified CR | Specific resource |
+| Recreate a test Job | That Job, with separate lifecycle evaluation |
+| Skip applying resources with no diff | How the operation is planned |
+| Defer pruning to a later stage | Sync ordering policy |
 
-Không đặt option rộng chỉ vì lỗi xuất hiện khi sync Application. Thông báo tổng hợp có thể đến từ duy nhất một resource.
+Do not set a broad option simply because an error appeared while syncing an Application. An aggregated message can originate from a single resource.
 
-Ví dụ, một custom resource cần `Validate=false` không phải lý do tắt validation cho mọi Deployment và Service đi cùng. Một Job cần chạy lại không phải lý do force toàn bộ resource của Application.
+For example, one custom resource needing `Validate=false` is no reason to disable validation for all accompanying Deployments and Services. One Job needing a re-run is no reason to force all resources in the Application.
 
-Ngược lại, một yêu cầu thuộc cấp Application như tạo namespace đích cần được đặt ở nơi điều khiển Application; thêm chuỗi vào annotation Pod không tự mở rộng phạm vi của option.
+Conversely, an Application-level requirement like creating the destination namespace must be placed where the Application is controlled; adding a string to a Pod annotation does not expand the option's scope.
 
-## 2. Hai vị trí cấu hình chính
+## 2. Two Primary Configuration Locations
 
-Cấp Application dùng danh sách chuỗi:
+Application-level uses a list of strings:
 
 ~~~yaml
 spec:
@@ -36,7 +36,7 @@ spec:
       - "PruneLast=true"
 ~~~
 
-Cấp resource dùng annotation chứa chuỗi option:
+Resource-level uses an annotation containing an option string:
 
 ~~~yaml
 metadata:
@@ -44,7 +44,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ~~~
 
-Nếu resource có nhiều option, dùng một key với các mục phân cách bằng dấu phẩy:
+If a resource has multiple options, use a single key with comma-separated entries:
 
 ~~~yaml
 metadata:
@@ -52,20 +52,20 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,PruneLast=true
 ~~~
 
-Đó là hai cấu trúc dữ liệu khác nhau:
+These are two distinct data structures:
 
-| Vị trí | Kiểu giá trị |
+| Location | Value Type |
 | --- | --- |
-| `Application.spec.syncPolicy.syncOptions` | Danh sách chuỗi |
-| `metadata.annotations["argocd.argoproj.io/sync-options"]` | Một chuỗi |
+| `Application.spec.syncPolicy.syncOptions` | List of strings |
+| `metadata.annotations["argocd.argoproj.io/sync-options"]` | Single string |
 
-Tài liệu Argo CD mô tả cả hai vị trí và cách ghép nhiều option trong annotation. Không phải mọi option đều hỗ trợ cả hai vị trí. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+Argo CD documentation describes both locations and how multiple options are combined in an annotation. Not every option supports both locations. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-Giữ đúng tên và chữ hoa/thường, chẳng hạn `ServerSideApply=true`. Không biến thành `serverSideApply: true` bên trong syncOptions rồi kỳ vọng controller hiểu cùng một cấu hình.
+Preserve exact spelling and casing, such as `ServerSideApply=true`. Do not turn it into `serverSideApply: true` inside `syncOptions` and expect the controller to interpret the same configuration.
 
-## 3. Cấp Application là phạm vi chung, không phải mọi hành vi của cluster
+## 3. Application Level Is Shared Scope, Not Arbitrary Cluster Behavior
 
-Ví dụ đầy đủ minh họa:
+Complete illustrative example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -87,17 +87,17 @@ spec:
       - "CreateNamespace=true"
 ~~~
 
-Repository trên là địa chỉ mẫu, phải thay bằng nguồn thật. `CreateNamespace=true` hướng tới namespace trong `spec.destination.namespace` nếu cần tạo; nó không tạo tùy ý mọi namespace xuất hiện trong manifest.
+The repository above is a sample address and must be replaced with a real source. `CreateNamespace=true` targets the namespace in `spec.destination.namespace` when creation is needed; it does not arbitrarily create every namespace appearing in manifests.
 
-Một option trên Application không tự cấp thêm quyền cho controller. Project, quyền cluster và admission vẫn giới hạn thao tác.
+An option on an Application does not grant extra permissions to the controller. Project rules, cluster permissions, and admission still constrain actions.
 
-Phạm vi Application cũng không phải một namespace tuyệt đối. Application có thể quản lý resource cấp cluster hoặc manifest có namespace cụ thể khác, tùy định nghĩa và ràng buộc. Vì vậy, khi bật một phương thức áp dụng rộng, đọc toàn bộ danh sách resource thay vì chỉ tên namespace đích.
+Application scope is also not strictly bounded to a single namespace. An Application can manage cluster-scoped resources or manifests specifying other namespaces, depending on definitions and constraints. Thus, when enabling a broad apply method, read the entire resource list rather than just the destination namespace name.
 
-Không suy ra rằng mọi resource thuộc namespace scope-lab đều bị option của Application này điều khiển. Quan hệ quản lý và kế hoạch sync của Application mới là phạm vi cần đối chiếu.
+Do not assume every resource in namespace `scope-lab` is governed by this Application's options. The Application's management relationship and sync plan define the scope to verify.
 
-## 4. Annotation phải đặt trên đúng object
+## 4. Annotations Must Be Placed on the Right Object
 
-Giả sử muốn bảo vệ một ConfigMap khỏi prune:
+Suppose you want to protect a ConfigMap from pruning:
 
 ~~~yaml
 apiVersion: v1
@@ -111,9 +111,9 @@ data:
   mode: lab
 ~~~
 
-Annotation nằm trên ConfigMap. Đặt nó trong Pod template của một Deployment sẽ không làm ConfigMap được bảo vệ.
+The annotation sits on the ConfigMap. Putting it in a Deployment's Pod template will not protect the ConfigMap.
 
-Một lỗi khác là đặt annotation ở metadata của Application rồi kỳ vọng nó được truyền xuống workload:
+Another mistake is putting the annotation in the `Application`'s `metadata` and expecting it to propagate down to workloads:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -124,62 +124,62 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=false
 spec:
-  # Cấu hình Application...
+  # Application configuration...
 ~~~
 
-Đoạn trên không tương đương `spec.syncPolicy.syncOptions` cho workload mà scope-lab quản lý. Nếu chính Application là resource của một Application cha, annotation có thể có ý nghĩa khi cha xử lý việc prune resource Application đó. Đây là một quan hệ khác.
+The snippet above is not equivalent to `spec.syncPolicy.syncOptions` for the workloads managed by `scope-lab`. If that Application itself is a resource managed by a parent Application, the annotation may take effect when the parent handles pruning that child `Application` resource. That is a different relationship.
 
-Cần đọc object theo hai vai trò:
+Read the object according to its two roles:
 
-| Object Application | Cơ chế liên quan |
+| `Application` Object | Related Mechanism |
 | --- | --- |
-| Là controller input quản lý workload | Policy trong spec của chính nó |
-| Là một resource được Application cha triển khai | Annotation mà cha đọc trên resource Application |
+| As controller input managing workloads | Policy inside its own `spec` |
+| As a resource deployed by a parent Application | Annotations the parent reads on the `Application` resource |
 
-Không có cơ chế mặc định tự sao chép mọi annotation của Application xuống từng Deployment, Service hoặc ConfigMap của nó.
+There is no default mechanism automatically copying every annotation from an Application down to its Deployments, Services, or ConfigMaps.
 
-## 5. Một số option thường đặt ở đâu
+## 5. Where Common Options Are Typically Placed
 
-Bảng dưới là hướng dẫn đọc các trường hợp phổ biến, không thay thế tham chiếu của phiên bản đang chạy:
+The table below is a guide for reading common cases, not a substitute for your running version's reference:
 
-| Option | Vị trí cần xem xét | Lý do chọn phạm vi |
+| Option | Location to Consider | Reason for Scope Choice |
 | --- | --- | --- |
-| `CreateNamespace=true` | syncOptions của Application | Gắn với destination namespace |
-| `RespectIgnoreDifferences=true` | syncOptions của Application | Liên quan cấu hình ignore và bước sync |
-| `FailOnSharedResource=true` | syncOptions của Application | Kiểm soát operation khi gặp resource dùng chung |
-| `Validate=false` | Annotation của resource có ngoại lệ | Hạn chế phạm vi bỏ kiểm tra |
-| `SkipDryRunOnMissingResource=true` | Annotation hoặc cấp Application theo tài liệu | Phụ thuộc loại resource chưa được discovery |
-| `Prune=false` | Resource cần giữ; có default cấp Application ở bản hỗ trợ | Mô tả ngoại lệ xóa |
-| `ServerSideApply=true` | Cấp Application hoặc từng resource được hỗ trợ | Chọn phương thức áp dụng |
-| `Replace=true` | Thường thu hẹp vào resource đã đánh giá | Có tác động tới cách cập nhật/vòng đời |
+| `CreateNamespace=true` | Application `syncOptions` | Tied to destination namespace |
+| `RespectIgnoreDifferences=true` | Application `syncOptions` | Related to ignore rules and sync step |
+| `FailOnSharedResource=true` | Application `syncOptions` | Controls operation when shared resources are hit |
+| `Validate=false` | Annotation on resource with exception | Limits scope of validation bypass |
+| `SkipDryRunOnMissingResource=true` | Annotation or Application level per docs | Depends on resource type missing from discovery |
+| `Prune=false` | Resource to keep; Application default in supported versions | Expresses deletion exception |
+| `ServerSideApply=true` | Application level or supported individual resources | Chooses apply method |
+| `Replace=true` | Typically narrowed to evaluated resource | Affects update/lifecycle behavior |
 
-Một option được tài liệu hỗ trợ ở cấp resource không có nghĩa mọi option khác cùng nhận được bằng cách đặt vào cùng chuỗi.
+One option being supported at the resource level by documentation does not mean every other option works by placing it into the same string.
 
-Ví dụ, đặt `CreateNamespace=true` trên một ConfigMap không phải cách yêu cầu Argo CD tạo namespace cho nó. Nếu namespace cần được tạo, cấu hình Application tương ứng hoặc quản lý Namespace bằng manifest phù hợp với thiết kế.
+For instance, placing `CreateNamespace=true` on a ConfigMap is not a way to tell Argo CD to create a namespace for it. If a namespace needs creating, configure the Application accordingly or manage the `Namespace` via an appropriate manifest per design.
 
-Khi phiên bản không hỗ trợ một dạng cấu hình cấp rộng mới, không dùng việc API vẫn lưu chuỗi làm bằng chứng controller thực thi chuỗi đó.
+When a version does not support a newer broad configuration form, do not treat the API persisting the string as proof the controller executes it.
 
-## 6. Không có quy tắc ưu tiên chung cho mọi option
+## 6. There Is No Universal Precedence Rule for All Options
 
-Câu “resource annotation luôn thắng cấu hình Application” quá rộng. Mỗi option có logic kết hợp riêng.
+The statement "resource annotations always win over Application configuration" is overly broad. Each option has its own combination logic.
 
-Các trường hợp đáng phân biệt:
+Cases worth distinguishing:
 
-| Trường hợp | Cách đọc |
+| Case | How to Read |
 | --- | --- |
-| ServerSideApply=true cấp Application và ServerSideApply=false trên resource | Tài liệu hỗ trợ ngoại lệ tắt SSA cho resource đó |
-| Prune default cấp Application và Prune trên resource | Bản hỗ trợ default có quy tắc resource cụ thể ghi đè default |
-| Validate=false cấp Application và Validate=true trên resource | Không tự suy ra resource khôi phục được kiểm tra đã tắt ở cấp chung |
-| Replace/Force ở nhiều nơi | Phụ thuộc phương thức, tổ hợp option, phiên bản và có thể cả live annotation |
-| Replace=true cùng ServerSideApply=true | Replace được ưu tiên theo cơ chế tài liệu mô tả |
+| `ServerSideApply=true` at Application level and `ServerSideApply=false` on resource | Docs support disabling SSA as an exception for that resource |
+| `Prune` default at Application level and `Prune` on resource | Versions supporting defaults have rules where specific resource overrides default |
+| `Validate=false` at Application level and `Validate=true` on resource | Do not assume resource restores validation disabled globally |
+| `Replace`/`Force` in multiple places | Depends on method, option combination, version, and potentially live annotations |
+| `Replace=true` alongside `ServerSideApply=true` | `Replace` takes precedence per documented mechanism |
 
-Với SSA, nhánh xử lý hiện tại kiểm tra annotation tắt ở target trước khi xét giá trị bật chung hoặc bật cục bộ. [Cách chọn server-side apply](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+For SSA, the current handling branch checks for a disable annotation on the target before evaluating the shared enable or local enable value. [How server-side apply is selected](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-Với validation, controller đưa lựa chọn chung vào sync context, sau đó annotation tắt trên resource có thể làm giảm phạm vi kiểm tra tiếp. Một chuỗi Validate=true không tự đảo logic đó. [Cấu hình sync context](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go)
+For validation, the controller passes the shared option into the sync context, after which a disable annotation on a resource can reduce checking further. A `Validate=true` string does not automatically reverse that logic. [Sync context configuration](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go)
 
-Cách làm rõ nhất là tránh các khai báo trái nhau không cần thiết. Nếu chỉ một resource cần ngoại lệ, bỏ option rộng rồi khai báo ngoại lệ đúng chỗ.
+The clearest approach is avoiding unnecessary conflicting declarations. If only one resource needs an exception, remove the broad option and declare the exception in the right place.
 
-## 7. Ví dụ default SSA và ngoại lệ cục bộ
+## 7. Example: SSA Default with a Local Exception
 
 Application:
 
@@ -190,7 +190,7 @@ spec:
       - "ServerSideApply=true"
 ~~~
 
-Một ConfigMap cần giữ phương thức khác theo thiết kế đã kiểm chứng:
+A ConfigMap that must retain a different method per verified design:
 
 ~~~yaml
 apiVersion: v1
@@ -204,17 +204,17 @@ data:
   mode: legacy
 ~~~
 
-Trong cấu hình được hỗ trợ, resource này có ngoại lệ SSA=false, còn các resource khác vẫn theo lựa chọn chung khi được đưa vào xử lý.
+In supported configurations, this resource receives the `SSA=false` exception while other resources follow the shared selection when processed.
 
-Đây là ví dụ về phạm vi, không phải đề nghị tắt SSA cho mọi ConfigMap. Chọn phương thức phải dựa vào ownership, migration và đặc điểm API của môi trường.
+This is a scope illustration, not a recommendation to disable SSA for every ConfigMap. Method selection must rely on ownership, migration, and environment API characteristics.
 
-Kiểm tra cả Replace: nếu cùng object có Replace=true hiệu lực, việc thảo luận SSA true/false chưa đủ mô tả nhánh áp dụng. Cũng không xem managedFields có một manager nào đó là bằng chứng duy nhất của operation vừa chạy; trạng thái có thể có lịch sử từ những lần trước.
+Also check `Replace`: if the same object has `Replace=true` effective, discussing SSA true/false is insufficient to describe the apply branch. Nor should you treat a particular manager existing in `managedFields` as sole proof of the last operation run; state may carry history from earlier runs.
 
-Bằng chứng nên gồm policy nguồn, manifest render, option operation và thông báo/log của đường thực thi khi cần.
+Evidence should include source policy, rendered manifests, operation options, and execution-path messages/logs when needed.
 
-## 8. Phân biệt sync option với automated policy
+## 8. Distinguishing Sync Options from Automated Policy
 
-Hai cấu hình dưới khác nhau:
+These two sections of configuration differ:
 
 ~~~yaml
 spec:
@@ -227,62 +227,62 @@ spec:
       - "CreateNamespace=true"
 ~~~
 
-`automated` điều khiển chính sách tự khởi động sync và các lựa chọn tương ứng. `syncOptions` điều chỉnh các khía cạnh của quá trình xử lý.
+`automated` controls auto-sync triggering policy and related behaviors. `syncOptions` tunes aspects of processing.
 
-Những mục không phải sync option cùng kiểu danh sách:
+Items that are not sync options in the same list:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| `automated.enabled` | Bật/tắt chính sách tự đồng bộ |
-| `automated.selfHeal` | Tự sửa drift theo cơ chế self-heal |
-| `automated.prune` | Prune trong automated sync |
-| `retry` | Giới hạn và backoff thử lại |
-| `managedNamespaceMetadata` | Metadata của namespace theo cơ chế tương ứng |
-| Annotation sync-wave | Thứ tự wave của resource |
-| Annotation hook | Phase/vòng đời hook |
+| `automated.enabled` | Enables/disables automatic sync policy |
+| `automated.selfHeal` | Auto-remediates drift per self-heal mechanism |
+| `automated.prune` | Pruning during automated sync |
+| `retry` | Retry limits and backoff |
+| `managedNamespaceMetadata` | Namespace metadata per corresponding mechanism |
+| `sync-wave` annotation | Resource wave ordering |
+| `hook` annotation | Hook phase/lifecycle |
 
-Không thêm `SelfHeal=true` vào chuỗi sync-options để thay cho trường selfHeal của automated policy.
+Do not add `SelfHeal=true` to the `sync-options` string as a replacement for `selfHeal` under `automated` policy.
 
-Tương tự, `Prune=false` trên resource và việc một operation chưa bật prune là hai điều kiện khác nhau. Resource không thể được prune chỉ vì một annotation cho phép nếu operation không thực hiện pruning; resource được bảo vệ có thể vẫn được giữ dù operation có prune.
+Similarly, `Prune=false` on a resource and an operation not having prune enabled are two separate conditions. A resource cannot be pruned simply because an annotation permits it if the operation does not perform pruning; a protected resource can still be kept even when the operation has prune enabled.
 
-## 9. Phân biệt cấu hình lâu dài với cờ operation
+## 9. Distinguishing Persistent Configuration from Operation Flags
 
-Có ba nhóm cần đọc khi đánh giá hành vi:
+Three groups must be read when evaluating behavior:
 
 ~~~text
-Application spec hiện hành
+Current Application spec
           +
-Annotation resource trong manifest/live tương ứng
+Resource annotations in corresponding manifest/live object
           +
-Lựa chọn của operation
+Operation-level choices
           |
           v
-Hành vi hiệu lực cho resource được xử lý
+Effective behavior for the processed resource
 ~~~
 
-Một cờ CLI có thể chỉ ảnh hưởng lần sync đang gửi. Một lệnh app set thay đổi Application spec. Hai loại lệnh cần được ghi khác nhau trong kế hoạch.
+A CLI flag may affect only the outgoing sync run. An `app set` command modifies the Application spec. Both types of commands must be documented differently in plans.
 
-Ví dụ thay đổi spec bằng CLI:
+Example modifying spec via CLI:
 
 ~~~shell
 argocd app set scope-lab --app-namespace argocd --sync-option CreateNamespace=true
 ~~~
 
-Gỡ mục cụ thể:
+Removing a specific entry:
 
 ~~~shell
 argocd app set scope-lab --app-namespace argocd --sync-option '!CreateNamespace=true'
 ~~~
 
-Dấu `!` ở đây là cú pháp gỡ option trong lệnh app set, không phải giá trị đưa vào YAML syncOptions. Quote chuỗi khi dùng shell để giữ nguyên ký tự. [Tham chiếu app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
+The `!` here is option-removal syntax in the `app set` command, not a value to put into YAML `syncOptions`. Quote the string in shells to preserve characters literally. [`app set` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
 
-Đọc trợ giúp của đúng lệnh và phiên bản. Không suy ra một cờ tồn tại ở app set thì cũng là cờ cùng nghĩa ở app sync.
+Read help output for your exact command and version. Do not assume a flag available on `app set` shares the same meaning on `app sync`.
 
-Khi cần cấu hình tái lập được, đưa thay đổi vào nguồn quản lý Application. Nếu Application do ApplicationSet hoặc cha quản lý, sửa trực tiếp bằng CLI có thể bị ghi đè.
+When reproducible configuration is required, place changes in the source managing the Application. If the Application is managed by an `ApplicationSet` or parent, direct CLI edits may be overwritten.
 
-## 10. Giữ cú pháp không mâu thuẫn
+## 10. Keeping Syntax Conflict-Free
 
-Cấu hình rõ ràng:
+Clear configuration:
 
 ~~~yaml
 syncOptions:
@@ -290,7 +290,7 @@ syncOptions:
   - "ServerSideApply=true"
 ~~~
 
-Cấu hình cần sửa:
+Configuration needing cleanup:
 
 ~~~yaml
 syncOptions:
@@ -298,46 +298,46 @@ syncOptions:
   - "ServerSideApply=false"
 ~~~
 
-Không dùng vị trí đầu/cuối của các chuỗi trái nhau như một quy tắc ưu tiên tự đặt. Cách code tìm option có thể không coi chúng là map có key duy nhất.
+Do not treat the first/last position of conflicting strings as an implicit precedence rule. Option lookup code may not treat them as a unique-key map.
 
-Với annotation, không lặp key YAML:
+With annotations, do not repeat YAML keys:
 
 ~~~yaml
-# Không viết hai key cùng tên để chứa hai option
+# Do not write two keys with the same name to hold two options
 annotations:
   argocd.argoproj.io/sync-options: Prune=false
   argocd.argoproj.io/sync-options: PruneLast=true
 ~~~
 
-Dùng một chuỗi kết hợp:
+Use a single combined string:
 
 ~~~yaml
 annotations:
   argocd.argoproj.io/sync-options: Prune=false,PruneLast=true
 ~~~
 
-Cũng không dùng danh sách YAML làm giá trị annotation. Kubernetes annotation là cặp key/value chuỗi; Argo CD mới diễn giải nội dung chuỗi theo cơ chế option.
+Also do not use a YAML list as the annotation value. Kubernetes annotations are string key/value pairs; Argo CD parses the string contents per its option syntax.
 
-Duy trì một cách biểu diễn ổn định để diff dễ đọc. Khi thu hồi, bỏ đúng mục không còn cần thiết và giữ các mục khác có chủ đích.
+Maintain consistent representation so diffs stay readable. When revoking, remove only the no-longer-needed item and keep other intentional items.
 
-## 11. Đặt option tại nguồn render đúng
+## 11. Placing Options at the Right Rendering Source
 
-Manifest mà Argo CD nhận có thể được sinh từ nhiều lớp:
+Manifests received by Argo CD can be generated across multiple layers:
 
-| Nguồn | Vị trí có thể cần sửa |
+| Source | Where Edits May Be Needed |
 | --- | --- |
-| YAML thông thường | metadata.annotations của resource |
-| Helm chart | Template hoặc values được chart dùng để sinh annotation |
-| Kustomize | Patch trúng group/kind/name/namespace hoặc cấu hình nguồn phù hợp |
-| Nhiều nguồn | Object cuối cùng sau khi ghép nguồn |
-| ApplicationSet | Template/đầu vào sinh Application spec |
-| App-of-apps | Manifest hoặc values của cha sinh Application con |
+| Plain YAML | Resource `metadata.annotations` |
+| Helm chart | Templates or values used by the chart to emit annotations |
+| Kustomize | Patch targeting exact group/kind/name/namespace or matching source config |
+| Multiple sources | Final object after merging sources |
+| `ApplicationSet` | Template/inputs generating the Application spec |
+| App-of-apps | Manifests or values of the parent generating child Applications |
 
-Không giả định một key values tên `annotations` sẽ tự được mọi chart đưa lên đúng resource. Đọc template hoặc output render.
+Do not assume a values key named `annotations` is automatically propagated by every chart onto the intended resource. Read the template or rendered output.
 
-Với Kustomize, dùng patch có target rõ nếu chỉ một resource cần option. Đặt common annotation cho toàn bộ overlay có thể mở rộng ngoại lệ sang nhiều object không được đánh giá.
+With Kustomize, use a targeted patch if only one resource needs the option. Setting common annotations across an entire overlay can broaden an exception to many unassessed objects.
 
-Ví dụ ý định cần đạt sau render là:
+For example, the desired post-render intent is:
 
 ~~~yaml
 apiVersion: v1
@@ -348,11 +348,11 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ~~~
 
-Cách tạo ra đoạn đó tùy công cụ; kiểm chứng cuối cùng vẫn là manifest target của Application đúng revision.
+How that snippet is generated depends on the tooling; final verification remains the Application's target manifests at the right revision.
 
-## 12. Đọc trạng thái hiệu lực trước sync
+## 12. Reading Effective State Before Sync
 
-Các lệnh đọc thông dụng:
+Common inspection commands:
 
 ~~~shell
 argocd app get scope-lab --app-namespace argocd -o yaml
@@ -361,52 +361,52 @@ argocd app diff scope-lab --app-namespace argocd
 argocd app resources scope-lab --app-namespace argocd
 ~~~
 
-Nếu điều tra một operation cụ thể:
+If investigating a specific operation:
 
 ~~~shell
 argocd app get scope-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Cần phân biệt spec hiện tại với snapshot/lựa chọn của operation đang xem. Sửa policy sau khi operation đã bắt đầu không tự chứng minh operation đó đổi mọi lựa chọn theo spec mới.
+Distinguish the current spec from the snapshot/options of the operation under inspection. Editing policy after an operation has begun does not prove that operation switches all options to the new spec.
 
-Resource bị bỏ khỏi desired chỉ còn live object để đọc một số annotation liên quan prune. Đây là lý do phải đưa annotation bảo vệ xuống trước khi bỏ manifest khỏi nguồn.
+Resources removed from desired state leave only the live object for reading certain prune-related annotations. This is why protective annotations must be synced down before removing the manifest from source.
 
-Với Replace/Force, mã một số phiên bản còn xét annotation live. Gỡ khỏi target chưa đủ để dự đoán lần kế tiếp nếu lựa chọn vẫn còn tại nơi code đọc. Đối chiếu phiên bản khi thu hồi phương thức có khả năng tái tạo.
+With `Replace`/`Force`, code in some versions also inspects live annotations. Removing from target is not enough to predict the next run if the option remains where the code reads it. Cross-check version behavior when revoking potentially recreating methods.
 
-Lưu ý quyền: đọc hoặc sửa Application qua Argo CD API và đọc/sửa workload qua kubectl dùng các luồng quyền/context khác nhau.
+Permission note: reading or modifying Applications via the Argo CD API and reading/modifying workloads via `kubectl` use different permission paths and contexts.
 
-## 13. Thiết kế bài lab hai phạm vi
+## 13. Designing a Two-Scope Lab
 
-Bài lab dùng một Application riêng và ba ConfigMap:
+The lab uses a dedicated Application and three ConfigMaps:
 
 ~~~text
 Application: scope-lab
-Namespace chứa Application: argocd
-Namespace workload: scope-lab
+Namespace containing Application: argocd
+Workload namespace: scope-lab
 
-anchor: luôn còn trong nguồn
-retained-settings: có Prune=false
-temporary-settings: không có ngoại lệ prune
+anchor: always remains in source
+retained-settings: has Prune=false
+temporary-settings: has no prune exception
 ~~~
 
-Application dùng `CreateNamespace=true` ở syncOptions để minh họa cấu hình cấp Application. Chỉ retained-settings có annotation để minh họa phạm vi resource.
+The Application uses `CreateNamespace=true` in `syncOptions` to illustrate Application-level config. Only `retained-settings` carries an annotation to illustrate resource scope.
 
-Điều kiện:
+Conditions:
 
-- Repository và branch thử nghiệm riêng.
-- Sync thủ công, không auto-sync/CI khác cùng thao tác.
-- Project cho phép tạo namespace và ConfigMap đúng phạm vi.
-- Không có Prune=false hoặc Prune=confirm cấp rộng ngoài ý định.
-- Không có Force/Replace, hook hoặc resource dữ liệu.
-- File định nghĩa Application nằm ngoài path mà chính nó render.
+- Dedicated test repository and branch.
+- Manual sync, no auto-sync or other CI acting concurrently.
+- Project permits creating the namespace and ConfigMaps within scope.
+- No unintended broad `Prune=false` or `Prune=confirm`.
+- No `Force`/`Replace`, hooks, or data resources.
+- The Application definition file sits outside the path it renders.
 
-Không dùng Namespace, PVC, CRD hoặc Secret nghiệp vụ cho phép thử prune. Bài chỉ xóa ConfigMap lab không được ứng dụng nào sử dụng.
+Do not use `Namespace`, `PVC`, `CRD`, or business `Secret` resources to test prune. This lesson deletes only a lab ConfigMap unused by any application.
 
-Giữ anchor trong desired để không biến bài scope thành bài empty application/allowEmpty.
+Keep `anchor` in desired state so this scope exercise does not turn into an empty-application/`allowEmpty` exercise.
 
-## 14. Baseline nguồn của bài lab
+## 14. Lab Baseline Source
 
-File ConfigMap nguồn:
+Source ConfigMap file:
 
 ~~~yaml
 apiVersion: v1
@@ -436,7 +436,7 @@ data:
   lifecycle: disposable-in-lab
 ~~~
 
-Application có cấu hình:
+Application configuration:
 
 ~~~yaml
 spec:
@@ -448,9 +448,9 @@ spec:
       - "CreateNamespace=true"
 ~~~
 
-Đây là phần bổ sung vào Application đầy đủ đã trỏ đúng nguồn. Không bỏ các trường project/source hiện có khi cập nhật.
+This adds onto a complete Application already pointing to the right source. Do not omit existing `project`/`source` fields when updating.
 
-Commit/push baseline, ghi revision rồi đọc manifest và sync trong lab:
+Commit/push baseline, record revision, then inspect manifests and sync in the lab:
 
 ~~~shell
 argocd app manifests scope-lab --app-namespace argocd
@@ -458,11 +458,11 @@ argocd app sync scope-lab --app-namespace argocd --prune=false --dry-run=false
 kubectl -n scope-lab get configmaps
 ~~~
 
-Lệnh sync bắt đầu thao tác thật. Kiểm tra mã thoát và kết quả operation trước khi coi baseline hoàn tất.
+The sync command initiates a real operation. Check exit codes and operation results before treating the baseline as complete.
 
-## 15. Xác minh annotation đã có trên live
+## 15. Verify the Annotation Is Present on Live
 
-Trước khi thử bỏ resource khỏi Git, đọc:
+Before trying to remove resources from Git, inspect:
 
 ~~~shell
 kubectl -n scope-lab get configmap retained-settings -o yaml
@@ -470,28 +470,28 @@ kubectl -n scope-lab get configmap temporary-settings -o yaml
 argocd app get scope-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Baseline cần có:
+Baseline should verify:
 
-| Đối tượng | Kết quả cần kiểm tra |
+| Object | Result to Check |
 | --- | --- |
-| Application | CreateNamespace=true ở spec.syncPolicy.syncOptions |
-| Namespace | Tồn tại theo cách tạo được phép của lab |
-| Anchor | Đã tạo và sẽ còn trong desired |
-| retained-settings | Live annotation Prune=false đã hiện diện |
-| temporary-settings | Không có ngoại lệ bảo vệ ngoài ý định |
-| Operation | Đúng revision baseline, không dry-run |
+| Application | `CreateNamespace=true` in `spec.syncPolicy.syncOptions` |
+| Namespace | Exists via the lab's permitted creation method |
+| `anchor` | Created and will remain in desired |
+| `retained-settings` | Live annotation `Prune=false` is present |
+| `temporary-settings` | No unintended protective exception |
+| Operation | Right baseline revision, not dry-run |
 
-Có thể lưu UID của hai ConfigMap để phân biệt resource được giữ với một resource khác cùng tên được tạo lại sau đó.
+You can record UIDs of both ConfigMaps to distinguish a retained resource from a newly recreated resource with the same name later.
 
-Không chỉ nhìn manifest Git rồi xóa file ngay. Nếu annotation chưa được đồng bộ xuống live, khi resource không còn trong desired thì cơ chế prune không có annotation live như bạn dự kiến.
+Do not merely check the Git manifest and delete the file immediately. If the annotation has not been synced down to live, when the resource disappears from desired state the prune mechanism will not see the live annotation you expected.
 
-Bài cần chứng minh pipeline nguồn → manifest render → live annotation đã hoàn tất trước khi kiểm tra hành vi xóa.
+The lesson must prove the pipeline source → rendered manifest → live annotation completed before testing deletion behavior.
 
-## 16. Bỏ hai resource khỏi desired rồi xem trước
+## 16. Remove Two Resources from Desired and Preview
 
-Sửa nguồn chỉ còn anchor. Loại bỏ manifest retained-settings và temporary-settings khỏi path được Application render; không xóa namespace hoặc object Application.
+Edit the source to contain only `anchor`. Remove the manifests for `retained-settings` and `temporary-settings` from the path rendered by the Application; do not delete the namespace or the `Application` object.
 
-Commit/push revision mới rồi đọc:
+Commit/push the new revision and read:
 
 ~~~shell
 argocd app get scope-lab --app-namespace argocd --refresh
@@ -499,23 +499,23 @@ argocd app manifests scope-lab --app-namespace argocd
 argocd app diff scope-lab --app-namespace argocd
 ~~~
 
-Xác nhận manifest target chỉ còn anchor. Nếu vẫn còn một trong hai ConfigMap, kiểm tra chart, kustomization, directory recursion hoặc nguồn thứ hai.
+Confirm target manifests contain only `anchor`. If either ConfigMap still appears, check charts, `kustomization`, directory recursion, or secondary sources.
 
-Desired không còn hai object nhưng live vẫn có chúng. Operation chưa prune có thể chưa xóa gì. Không kết luận Prune=false hiệu lực chỉ vì bạn mới bỏ file trong Git và chưa chạy một operation có pruning.
+Desired no longer has the two objects, while live still has them. An operation without prune will not delete anything. Do not conclude `Prune=false` is working just because you removed files in Git without running a pruning operation.
 
-Trước bước thực thi, ghi danh tính hai ứng viên prune. Kiểm tra chúng đúng resource lab, không có người dùng ngoài bài và không có namespace/cluster khác trùng tên gây nhầm.
+Before execution, record the identities of both prune candidates. Confirm they are the exact lab resources, have no consumers outside this lesson, and share no confusing names in other namespaces/clusters.
 
-## 17. Prune có chủ đích và so sánh kết quả
+## 17. Prune Intentionally and Compare Outcomes
 
-Trong Application lab đã xác định phạm vi, chạy:
+In the scoped lab Application, run:
 
 ~~~shell
 argocd app sync scope-lab --app-namespace argocd --prune --dry-run=false
 ~~~
 
-Đọc kết quả từng resource và mã thoát. CLI có thể báo trạng thái chưa Synced hoặc vẫn cần prune do resource được giữ có chủ đích; không bật thêm Force để làm mất thông báo đó.
+Read per-resource results and exit code. The CLI may report not yet `Synced` or still needing prune due to the intentionally retained resource; do not enable `Force` to silence that status.
 
-Kiểm tra:
+Inspect:
 
 ~~~shell
 kubectl -n scope-lab get configmap anchor -o yaml
@@ -524,60 +524,60 @@ kubectl -n scope-lab get configmap temporary-settings -o yaml
 argocd app get scope-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Đối tượng | Kỳ vọng |
+| Object | Expectation |
 | --- | --- |
-| Anchor | Vẫn được quản lý và tồn tại |
-| retained-settings | Được giữ vì annotation Prune=false có hiệu lực |
-| temporary-settings | Bị prune khi thao tác xóa thành công |
-| Application | Có thể OutOfSync do resource vẫn cần prune theo so sánh |
-| Operation/resource message | Cho biết phần nào được giữ và lý do |
+| `anchor` | Remains managed and present |
+| `retained-settings` | Kept because annotation `Prune=false` is effective |
+| `temporary-settings` | Pruned when deletion succeeds |
+| Application | May remain `OutOfSync` due to resource still needing prune under comparison |
+| Operation/resource message | Indicates which item was kept and why |
 
-Thông báo NotFound cho temporary-settings là bằng chứng mong đợi sau khi prune thành công. Nếu vẫn có object cùng tên, so UID/timestamp để biết có thành phần khác tái tạo nó không.
+A `NotFound` message for `temporary-settings` is expected proof after a successful prune. If an object with the same name still exists, compare UID/timestamp to see if another component recreated it.
 
-Tài liệu giải thích rằng giữ object khỏi prune có thể làm Application tiếp tục OutOfSync. Không ignore mọi khác biệt chỉ để bài có màu xanh; trước hết giải thích đúng vòng đời mà policy đang yêu cầu.
+Documentation explains that keeping an object from pruning can leave the Application `OutOfSync`. Do not ignore all differences just to turn the lesson green; first explain the lifecycle your policy is requesting.
 
-## 18. Vì sao ca thử chứng minh đúng phạm vi
+## 18. Why the Test Case Proves Scope Correctly
 
-Hai ConfigMap cùng thuộc Application, cùng namespace và cùng bị bỏ khỏi desired. Điểm khác có chủ đích là retained-settings có annotation Prune=false đã được áp dụng trước đó.
+Both ConfigMaps belong to the same Application, same namespace, and were removed from desired together. The intentional difference is `retained-settings` carried the `Prune=false` annotation applied earlier.
 
-Nếu chỉ retained-settings được giữ, đó là bằng chứng phù hợp rằng ngoại lệ resource đã tác động hẹp trong ca thử. CreateNamespace ở Application lại có vai trò khác: tạo namespace đích để các resource có nơi tồn tại.
+If only `retained-settings` is kept, that is consistent evidence the resource exception acted narrowly in the test case. `CreateNamespace` on the Application served a different role: creating the destination namespace so resources have a place to exist.
 
-Nếu cả hai đều được giữ, các giả thuyết cần kiểm tra là:
+If both are kept, hypotheses to check include:
 
-- Operation chưa bật prune hoặc chưa thực hiện.
-- Application có default Prune=false.
-- Có Prune=confirm đang chờ xác nhận.
-- Quyền xóa hoặc API bị lỗi.
-- Cả hai thực ra vẫn tồn tại trong target.
-- Bạn đang đọc sai cluster hoặc namespace.
+- The operation did not enable prune or did not execute.
+- The Application has a default `Prune=false`.
+- `Prune=confirm` is awaiting confirmation.
+- Deletion permissions or API failed.
+- Both actually still exist in target.
+- You are reading the wrong cluster or namespace.
 
-Nếu cả hai bị xóa, kiểm tra annotation retained-settings có thực sự ở live trước khi xóa nguồn, đúng key/giá trị và resource có được xóa bởi operation này hay bởi một actor khác.
+If both were deleted, check whether the annotation on `retained-settings` was genuinely on live before deleting from source, had the exact key/value, and whether the resource was deleted by this operation or another actor.
 
-Không dùng một quan sát sau cùng để bỏ qua các điều kiện trước đã nêu.
+Do not use a final observation alone to skip the prerequisite checks listed earlier.
 
-## 19. Trả bài lab về trạng thái nhất quán
+## 19. Returning the Lab to a Consistent State
 
-Có thể đưa retained-settings trở lại desired cùng annotation có chủ đích. Sau sync, nó không còn là resource thừa chỉ vì trước đó được giữ.
+You can restore `retained-settings` back into desired state with its intentional annotation. After sync, it is no longer an excess resource just because it was previously retained.
 
-Nếu mục tiêu là thu hồi ngoại lệ và xóa ConfigMap lab, thực hiện hai giai đoạn rõ ràng:
+If the goal is to revoke the exception and delete the lab ConfigMap, follow two explicit stages:
 
-1. Đưa retained-settings trở lại nguồn, bỏ Prune=false, đồng bộ khi resource vẫn còn trong desired.
-2. Đọc live để xác nhận option bảo vệ đã được thu hồi.
-3. Bỏ resource khỏi nguồn lần nữa.
-4. Xem danh sách ứng viên và thực hiện prune trong lab.
-5. Kiểm tra object đã vắng mặt.
+1. Return `retained-settings` to source, remove `Prune=false`, and sync while the resource is still in desired state.
+2. Read live to confirm the protective option has been revoked.
+3. Remove the resource from source again.
+4. Inspect the candidate list and perform prune in the lab.
+5. Verify the object is absent.
 
-Nếu annotation key còn chứa option khác, chỉ bỏ mục Prune=false. Trong bài key chỉ có một mục nên việc không còn key là kết quả dễ quan sát.
+If the annotation key holds other options, remove only `Prune=false`. In this lesson the key held only one item, so the absence of the key is easy to observe.
 
-Không xóa cả namespace để thay cho việc chứng minh scope. Cách đó xóa nhiều object qua vòng đời namespace và không kiểm tra được hành vi prune từng resource.
+Do not delete the whole namespace as a substitute for proving scope. That deletes many objects via namespace lifecycle and does not test per-resource prune behavior.
 
-Nguồn sau cùng cần thể hiện trạng thái lab muốn giữ; không để patch live hoặc một ngoại lệ không ghi nhận làm người thực hành sau nhầm.
+The final source should reflect the lab state you intend to keep; do not leave live patches or undocumented exceptions that could confuse later practitioners.
 
-## 20. Khi đặt default Prune ở Application
+## 20. When Setting a `Prune` Default on the Application
 
-Trong phiên bản hỗ trợ, có thể đặt mặc định:
+In supported versions, a default can be set:
 
 ~~~yaml
 spec:
@@ -586,9 +586,9 @@ spec:
       - "Prune=false"
 ~~~
 
-Điều này có phạm vi khác với một annotation trên retained-settings. Các resource không có override được xét theo default tương ứng.
+This has a different scope from an annotation on `retained-settings`. Resources without an override are evaluated under the corresponding default.
 
-Một ngoại lệ được hỗ trợ khác có thể yêu cầu xác nhận:
+Another supported exception can require confirmation:
 
 ~~~yaml
 metadata:
@@ -596,47 +596,47 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=confirm
 ~~~
 
-Không xem ví dụ này là yêu cầu thực hiện thêm ca xóa. Nó minh họa phải đọc ý nghĩa từng giá trị và cách override được thiết kế. Việc có prune trong operation, chính sách giữ/xác nhận và kết quả resource vẫn là những phần khác nhau.
+Do not treat this example as requiring another deletion exercise. It illustrates reading each value's meaning and how overrides are designed. Whether an operation has prune enabled, keep/confirm policies, and resource outcomes remain distinct parts.
 
-Phần mặc định Prune cấp Application và cách ưu tiên có thể khác giữa các thế hệ Argo CD. Nếu bản đang chạy không hỗ trợ, giữ cách annotation resource đã kiểm chứng; đừng thêm một chuỗi không được thực thi rồi xem nó như lớp bảo vệ.
+Application-level `Prune` defaults and precedence can differ across Argo CD generations. If your running version does not support it, stick to verified resource annotations; do not add an unexecuted string and treat it as a protective layer.
 
-Mã hiện tại đọc option resource trước rồi mới dùng default nếu chưa có giá trị cục bộ. [Xử lý default và annotation Prune](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+Current code checks the resource option first before falling back to the default if no local value is present. [Handling `Prune` defaults and annotations](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-## 21. Thu hồi một option rộng cần đánh giá resource mới
+## 21. Revoking a Broad Option Requires Assessing New Resources
 
-Một option cấp Application có thể đã tồn tại trước khi nhóm thêm một loại resource mới. Sau thời gian dài, scope thực tế có thể rộng hơn lúc viết cấu hình.
+An Application-level option may have existed before the team added a new resource type. Over time, actual scope can become broader than when the configuration was first written.
 
-Khi rà soát, hỏi:
+When reviewing, ask:
 
-| Câu hỏi | Tác động |
+| Question | Impact |
 | --- | --- |
-| Resource mới nào đã được thêm? | Có đang nhận option chưa được đánh giá không |
-| Ngoại lệ còn cần không? | Có thể thu hẹp hoặc thu hồi |
-| Công cụ/API đã nâng cấp chưa? | Semantics và khả năng tương thích có thể đổi |
-| Có option mâu thuẫn không? | Kế hoạch khó dự đoán |
-| Live còn annotation cũ không? | Một số hành vi có thể còn hiệu lực |
-| ApplicationSet/cha quản lý cấu hình ở đâu? | Sửa đúng nguồn để không bị trả lại |
-| Operation đang chạy dùng gì? | Không nhầm spec hiện tại với lựa chọn đã gửi |
+| Which new resources were added? | Are they receiving an unevaluated option? |
+| Is the exception still needed? | Can it be narrowed or revoked? |
+| Have tools/APIs been upgraded? | Semantics and compatibility may have changed |
+| Are there conflicting options? | Plans become hard to predict |
+| Do old live annotations remain? | Some behaviors may still be active |
+| Where does the `ApplicationSet`/parent manage config? | Fix the authoritative source so it is not reverted |
+| What is an in-flight operation using? | Do not confuse current spec with already-sent choices |
 
-Khi chuyển từ cấp Application xuống resource, liệt kê những object thật sự cần giữ option, render lại và kiểm tra những object còn lại theo phương thức bình thường.
+When moving from Application level down to resources, list the objects that genuinely need the option, re-render, and test remaining objects under normal methods.
 
-Khi chuyển từ resource lên Application, coi đó là mở rộng phạm vi. Đánh giá đầy đủ nhóm resource thay vì chỉ sao chép chuỗi từ object từng dùng thành công.
+When moving from resource up to Application level, treat it as expanding scope. Evaluate the full set of resources rather than copying a string from one object where it worked.
 
-## 22. Chẩn đoán theo vị trí cấu hình
+## 22. Diagnosing by Configuration Location
 
-| Hiện tượng | Kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Option không có tác dụng | Đúng key, giá trị, vị trí và phiên bản hỗ trợ chưa |
-| Chỉ một resource cần nhưng nhiều resource bị ảnh hưởng | Option cấp Application hoặc cờ operation rộng |
-| Annotation Application không đổi workload | Có đang nhầm metadata của Application với spec.syncPolicy không |
-| Ngoại lệ bị ghi lại | Nguồn Helm/Kustomize, ApplicationSet hoặc cha |
-| Resource false không phủ nhận default true | Quy tắc của chính option, không dùng ưu tiên chung |
-| Gỡ source nhưng object còn | Prune option, operation, quyền và live annotation |
-| Gỡ option nhưng hành vi cũ còn | Lựa chọn operation, live annotation hoặc nguồn khác |
-| App vẫn OutOfSync sau sync | Resource được giữ có chủ đích, drift hoặc lỗi còn lại |
-| Các resource nhận annotation không đúng | Patch target quá rộng hoặc template annotation chung |
-| Cấu hình API lưu được nhưng controller bỏ qua | Chuỗi không hợp lệ hoặc tính năng chưa được phiên bản hỗ trợ |
+| Option has no effect | Are key, value, location, and supporting version right? |
+| Only one resource needed it yet many were affected | Application-level option or broad operation flag |
+| Application annotation did not change workloads | Are you confusing Application `metadata` with `spec.syncPolicy`? |
+| Exception got overwritten | Helm/Kustomize source, `ApplicationSet`, or parent |
+| Resource `false` did not override default `true` | Rule of that specific option, not a generic precedence |
+| Removed from source yet object remains | Prune option, operation, permissions, and live annotations |
+| Removed option yet old behavior persists | Operation options, live annotations, or another source |
+| App remains `OutOfSync` after sync | Intentionally retained resource, drift, or remaining error |
+| Wrong resources received annotation | Overly broad patch target or shared annotation template |
+| Config saved by API yet ignored by controller | Invalid string or feature unsupported by version |
 
-Bắt đầu bằng đọc Application và manifest render đúng revision. Sau đó đọc live resource và operation tương ứng. Giữ bốn nguồn bằng chứng đó theo cùng ngữ cảnh giúp tránh nhiều kết luận sai.
+Start by reading the Application and rendered manifests at the exact revision. Then read the live resource and corresponding operation. Keeping those four sources of evidence in the same context prevents many wrong conclusions.
 
-Bài hoàn thành khi bạn có thể giải thích option nằm ở đâu, actor nào quản lý nó, resource nào chịu tác động và cách kiểm chứng sau sync. Chọn phạm vi rõ cùng quy tắc riêng của từng option giúp cấu hình có thể duy trì khi Application và môi trường tiếp tục thay đổi.
+The lesson is complete when you can explain where an option lives, which actor manages it, which resources are affected, and how to verify after sync. Choosing clear scopes along with per-option rules keeps configuration maintainable as Applications and environments continue evolving.

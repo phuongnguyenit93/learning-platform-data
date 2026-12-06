@@ -1,54 +1,54 @@
-# Chia công việc thành `Callable` và nhận kết quả qua `Future`
+# Splitting Work into `Callable` Tasks and Receiving Results via `Future`
 
-Trong chương **Java bất đồng bộ** của module **DATA_PROCESSING**, ta học cách chia một tập dữ liệu thành nhiều phần độc lập, xử lý các phần đó trên một nhóm luồng và thu kết quả để tổng hợp. Kỹ thuật này đặc biệt hữu ích với các bước chuẩn hóa, lọc, biến đổi, kiểm tra dữ liệu và tính toán theo lô. Nó cũng đặt nền tảng để hiểu việc điều phối tác vụ, trạng thái, lỗi và điều tiết tải trong các pipeline xử lý dữ liệu phức tạp hơn.
+In the **Java Async** chapter of the **DATA_PROCESSING** module, we learn how to split a dataset into independent parts, process them on a thread pool, and collect results for aggregation. This technique is especially effective for normalization, filtering, transformation, data validation, and batch computations. It also lays the foundation for understanding task orchestration, state, error handling, and load control in more complex data processing pipelines.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Runnable`, `Callable<V>`, `ExecutorService` và `Future<V>`.
-- Chia một batch thành các tác vụ độc lập, gửi tác vụ vào thread pool và gom kết quả một cách an toàn.
-- Xử lý `InterruptedException`, `ExecutionException`, `TimeoutException` và việc hủy tác vụ.
-- Nhận ra trường hợp `Future.get()` làm luồng gọi bị chặn, cách đặt timeout và cách đóng executor.
-- Đánh giá giới hạn của cách làm này khi dữ liệu lớn, tải không ổn định hoặc cần xử lý streaming/phân tán.
+- Distinguish `Runnable`, `Callable<V>`, `ExecutorService`, and `Future<V>`.
+- Split a batch into independent tasks, submit them to a thread pool, and safely gather results.
+- Handle `InterruptedException`, `ExecutionException`, `TimeoutException`, and task cancellation.
+- Recognize when `Future.get()` blocks the calling thread, how to apply timeouts, and how to shut down an executor.
+- Evaluate the limits of this approach when data is large, load is unstable, or streaming/distributed processing is required.
 
-## 1. Vì sao cần chia tác vụ?
+## 1. Why Split Work into Tasks?
 
-Giả sử một dịch vụ nhận 100.000 giao dịch mỗi giờ. Mỗi giao dịch phải được kiểm tra dữ liệu, chuẩn hóa, tính giá trị và sau đó gộp thành báo cáo. Cách tuần tự có thể đơn giản:
+Suppose a service receives 100,000 transactions per hour. Each transaction must be validated, normalized, computed, and then combined into a report. A sequential approach is simple:
 
 ```text
-Đọc dữ liệu → kiểm tra từng giao dịch → tính toán từng giao dịch → cộng tổng → xuất báo cáo
+Read data → validate each transaction → compute each transaction → sum totals → export report
 ```
 
-Khi các giao dịch độc lập, ta có thể chia danh sách thành nhiều lô nhỏ. Mỗi lô được xử lý bởi một tác vụ, trả về kết quả cục bộ; luồng điều phối chỉ cần nhận các kết quả và gộp chúng:
+When transactions are independent, we can split the list into smaller batches. Each batch is processed by a task returning a local result; the coordinator thread simply collects and merges those results:
 
 ```mermaid
 flowchart LR
-    A["Batch đầu vào"] --> B["Chia thành các lô"]
-    B --> C1["Callable lô 1"]
-    B --> C2["Callable lô 2"]
-    B --> C3["Callable lô 3"]
-    C1 --> F1["Future kết quả 1"]
-    C2 --> F2["Future kết quả 2"]
-    C3 --> F3["Future kết quả 3"]
-    F1 --> R["Tổng hợp"]
+    A["Input batch"] --> B["Split into sub-batches"]
+    B --> C1["Callable batch 1"]
+    B --> C2["Callable batch 2"]
+    B --> C3["Callable batch 3"]
+    C1 --> F1["Result Future 1"]
+    C2 --> F2["Result Future 2"]
+    C3 --> F3["Result Future 3"]
+    F1 --> R["Aggregate"]
     F2 --> R
     F3 --> R
-    R --> O["Kết quả cuối"]
+    R --> O["Final result"]
 ```
 
-**Điều kiện quan trọng:** Các tác vụ phải có ranh giới dữ liệu rõ ràng. Nếu hai tác vụ cùng cập nhật một biến đếm hoặc cùng sửa một danh sách, chúng có thể gây race condition. Để bắt đầu, hãy cho mỗi tác vụ **đọc dữ liệu bất biến** và **trả về kết quả riêng**, sau đó chỉ gộp kết quả trên một luồng.
+**Crucial condition:** Tasks must have clear data boundaries. If two tasks increment a shared counter or mutate a shared list together, they can cause race conditions. To start safely, let each task **read immutable data** and **return its own result**, then merge results on a single thread.
 
-Xử lý đồng thời không luôn nhanh hơn: tạo nhiều tác vụ có chi phí, và phần tổng hợp vẫn có thể trở thành nút thắt. Việc chia lô phát huy tác dụng khi khối lượng xử lý đủ lớn và các phần thực sự độc lập.
+Concurrent processing is not always faster: creating many tasks incurs overhead, and the aggregation step can still become a bottleneck. Batch splitting pays off when processing volume is large enough and the parts are genuinely independent.
 
-## 2. Bốn thành phần cần hiểu
+## 2. Four Core Components to Understand
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | Key Detail |
 | --- | --- | --- |
-| `Runnable` | Mô tả công việc không trả về giá trị qua phương thức `run()` | `run()` không khai báo checked exception |
-| `Callable<V>` | Mô tả công việc có kết quả kiểu `V` qua `call()` | `call()` có thể khai báo `throws Exception` |
-| `ExecutorService` | Nhận, xếp lịch và chạy tác vụ bằng các worker thread | Cần quản lý số luồng và vòng đời executor |
-| `Future<V>` | Đại diện cho kết quả có thể xuất hiện trong tương lai | `get()` chờ kết quả; có thể kiểm tra, hủy hoặc đặt timeout |
+| `Runnable` | Describes work with no return value via `run()` | `run()` cannot declare checked exceptions |
+| `Callable<V>` | Describes work producing a result of type `V` via `call()` | `call()` may declare `throws Exception` |
+| `ExecutorService` | Accepts, schedules, and runs tasks on worker threads | Thread count and executor lifecycle must be managed |
+| `Future<V>` | Represents a result that may become available in the future | `get()` waits for completion; supports inspection, cancellation, and timeouts |
 
-Định nghĩa tối giản:
+Minimal definition:
 
 ```java
 @FunctionalInterface
@@ -57,7 +57,7 @@ public interface Callable<V> {
 }
 ```
 
-Ví dụ một phép tính:
+Example computation:
 
 ```java
 Callable<Integer> calculate = () -> 20 + 22;
@@ -71,47 +71,47 @@ try {
 }
 ```
 
-Đoạn mã này nằm bên trong một phương thức có khai báo `throws InterruptedException, ExecutionException`, hoặc có khối `catch` tương ứng. `submit` trả về `Future` gần như ngay lập tức; còn `get` chờ tác vụ hoàn thành nếu kết quả chưa sẵn sàng.
+This snippet resides inside a method declaring `throws InterruptedException, ExecutionException` or wrapping it in appropriate `catch` blocks. `submit` returns a `Future` almost immediately, whereas `get` waits for the task to complete if the result is not yet ready.
 
-**Phân biệt `execute` và `submit`:**
+**Distinguishing `execute` and `submit`:**
 
-- `execute(Runnable)` gửi tác vụ để chạy và không trả `Future`.
-- `submit(Callable<V>)` trả `Future<V>`, cho phép lấy giá trị hoặc nhận lỗi của tác vụ.
-- `submit(Runnable)` trả `Future<?>`, nhưng `get()` thường trả `null` nếu tác vụ thành công; quá tải nhận lỗi vẫn phải qua `get()`.
+- `execute(Runnable)` submits a task for execution and returns no `Future`.
+- `submit(Callable<V>)` returns `Future<V>`, enabling retrieval of the value or exception.
+- `submit(Runnable)` returns `Future<?>`, where `get()` normally returns `null` upon success; observing failures still requires calling `get()`.
 
-`Callable` không tự tạo luồng mới. Một tác vụ chỉ bắt đầu chạy khi được gọi trực tiếp hoặc được một executor tiếp nhận. Trong bài này ta dùng executor để kiểm soát số luồng và tránh tạo một `Thread` mới cho mỗi bản ghi.
+`Callable` does not create a new thread by itself. A task runs only when invoked directly or accepted by an executor. In this lesson we use an executor to bound thread count and avoid creating a new `Thread` per record.
 
-## 3. `Future` hoạt động như thế nào?
+## 3. How Does `Future` Work?
 
-`Future` là một *handle* theo dõi kết quả của tác vụ đã gửi. Các thao tác thường dùng:
+`Future` is a *handle* for tracking the result of a submitted task. Common operations:
 
-| Phương thức | Ý nghĩa | Lưu ý |
+| Method | Meaning | Note |
 | --- | --- | --- |
-| `get()` | Chờ cho đến khi có kết quả hoặc lỗi | Có thể chặn vô thời hạn |
-| `get(timeout, unit)` | Chờ tối đa một khoảng thời gian | Ném `TimeoutException` khi hết hạn; **không tự hủy** tác vụ |
-| `isDone()` | Đã kết thúc theo nghĩa thành công, thất bại hoặc bị hủy | Không có nghĩa kết quả chắc chắn thành công |
-| `isCancelled()` | Yêu cầu hủy đã được chấp nhận | Không bảo đảm phần xử lý đang chạy đã dừng tức thì |
-| `cancel(true)` | Yêu cầu hủy, có thể ngắt luồng đang chạy | Tác vụ cần hợp tác với cơ chế interruption |
+| `get()` | Waits until a result or error is available | Can block indefinitely |
+| `get(timeout, unit)` | Waits up to a bounded duration | Throws `TimeoutException` when expired; **does not cancel** the task |
+| `isDone()` | Finished via success, failure, or cancellation | Does not mean the outcome succeeded |
+| `isCancelled()` | Cancellation request was accepted | Does not guarantee running code stopped immediately |
+| `cancel(true)` | Requests cancellation, optionally interrupting the running thread | Task must cooperate with interruption |
 
-Trình tự thường gặp:
+Typical lifecycle:
 
 ```text
 submit(task)
-    └─ Future chưa hoàn tất
-         ├─ tác vụ thành công → get() trả giá trị
-         ├─ tác vụ ném lỗi → get() ném ExecutionException
-         └─ hủy thành công → get() ném CancellationException
+    └─ Future not yet complete
+         ├─ task succeeds → get() returns value
+         ├─ task throws error → get() throws ExecutionException
+         └─ cancelled successfully → get() throws CancellationException
 ```
 
-`isDone() == false` không cho biết tác vụ đang chờ trong hàng đợi hay đang chạy. `isDone() == true` cũng không xác định nguyên nhân kết thúc; muốn lấy giá trị hoặc lỗi phải gọi `get()` (hoặc xem `isCancelled()` trước nếu cần).
+`isDone() == false` does not tell whether the task is queued or actively running. `isDone() == true` likewise does not indicate the cause of termination; to retrieve the value or exception, call `get()` (or check `isCancelled()` first if needed).
 
-Khi `Future.get()` trả về thành công, các thay đổi bộ nhớ mà tác vụ thực hiện trước khi hoàn tất có quan hệ *happens-before* với các thao tác của luồng gọi sau `get()`. Tuy vậy, điều này không biến các cập nhật đồng thời lên một đối tượng chia sẻ thành an toàn; vẫn cần thiết kế tránh chia sẻ hoặc cơ chế đồng bộ phù hợp.
+When `Future.get()` returns normally, memory writes made by the task before completion have a *happens-before* relationship with actions in the calling thread after `get()`. However, this does not make concurrent updates to a shared object safe; you still need to avoid sharing mutable state or apply proper synchronization.
 
-## 4. Ví dụ đầy đủ: xử lý doanh thu theo lô
+## 4. Complete Example: Batch Revenue Processing
 
-Giả sử pipeline đã chuẩn hóa giao dịch thành các bản ghi có `id` và `amountVnd`. Ta chia danh sách thành các lô có hai phần tử, mỗi `Callable<Long>` tính tổng một lô. Tất cả kết quả được gộp tại luồng chính bằng `Math.addExact` để phát hiện tràn số nguyên.
+Suppose the pipeline has normalized transactions into records with `id` and `amountVnd`. We split the list into batches of two elements, each `Callable<Long>` summing one batch. All partial totals are combined on the main thread using `Math.addExact` to detect integer overflow.
 
-Mã dưới đây chạy với **JDK 17 trở lên** và chỉ dùng Java standard library:
+The code below runs on **JDK 17 or higher** using only the Java standard library:
 
 ```java
 import java.util.ArrayList;
@@ -151,11 +151,11 @@ public class BatchRevenueExample {
                     long batchTotal = 0L;
                     for (Transaction transaction : batch) {
                         if (Thread.currentThread().isInterrupted()) {
-                            throw new InterruptedException("Tác vụ bị yêu cầu dừng");
+                            throw new InterruptedException("Task was requested to stop");
                         }
                         if (transaction.amountVnd() < 0) {
                             throw new IllegalArgumentException(
-                                "Số tiền âm tại " + transaction.id()
+                                "Negative amount at " + transaction.id()
                             );
                         }
                         batchTotal = Math.addExact(
@@ -175,14 +175,14 @@ public class BatchRevenueExample {
             }
 
             completed = true;
-            System.out.println("Tổng doanh thu = " + grandTotal + " VND");
+            System.out.println("Total revenue = " + grandTotal + " VND");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Luồng thu thập kết quả bị ngắt");
+            System.err.println("Result collection thread interrupted");
         } catch (TimeoutException e) {
-            System.err.println("Hết thời gian chờ kết quả của một lô");
+            System.err.println("Timed out waiting for a batch result");
         } catch (ExecutionException e) {
-            System.err.println("Lô xử lý thất bại: " + e.getCause());
+            System.err.println("Batch processing failed: " + e.getCause());
         } finally {
             if (!completed) {
                 for (Future<Long> future : futures) {
@@ -204,40 +204,40 @@ public class BatchRevenueExample {
 }
 ```
 
-Với dữ liệu mẫu, chương trình in:
+With the sample data, the program prints:
 
 ```text
-Tổng doanh thu = 490000 VND
+Total revenue = 490000 VND
 ```
 
-Quá trình thực hiện:
+Execution flow:
 
-1. `newFixedThreadPool(3)` tạo executor có tối đa ba worker đang chạy đồng thời.
-2. Vòng lặp chia 5 giao dịch thành 3 lô: hai lô gồm 2 giao dịch và một lô gồm 1 giao dịch.
-3. `List.copyOf` tạo danh sách lô không thể sửa bằng các thao tác trên danh sách, giúp tác vụ chỉ đọc đầu vào. Các bản ghi `Transaction` là `record` có trường bất biến.
-4. `submit(task)` gửi ba `Callable` vào executor và lưu từng `Future<Long>`.
-5. Mỗi tác vụ tự cộng tổng: `200000`, `250000` và `40000`. Các tác vụ có thể hoàn thành theo thứ tự bất kỳ.
-6. Luồng chính gọi `get` cho từng `Future` để lấy đủ kết quả, rồi cộng thành `490000`. Việc đọc theo thứ tự danh sách `futures` **không** có nghĩa các tác vụ chạy tuần tự.
-7. Nếu thành công, executor được đóng có kiểm soát; nếu lỗi hoặc timeout, các `Future` được yêu cầu hủy trước khi đóng.
+1. `newFixedThreadPool(3)` creates an executor with up to three concurrently running workers.
+2. The loop partitions 5 transactions into 3 batches: two batches of 2 transactions and one batch of 1 transaction.
+3. `List.copyOf` produces an unmodifiable batch list so tasks only read their input. The `Transaction` record has immutable fields.
+4. `submit(task)` submits three `Callable` tasks to the executor and stores each `Future<Long>`.
+5. Each task computes its own subtotal: `200000`, `250000`, and `40000`. Tasks can complete in any order.
+6. The main thread calls `get` on each `Future` to gather all results, summing them to `490000`. Reading `futures` in list order does **not** mean the tasks ran sequentially.
+7. On success, the executor is shut down cleanly; on error or timeout, `Future` instances are requested to cancel before shutdown.
 
-**Điểm thiết kế:** Không dùng biến `grandTotal` chung để các worker cùng cập nhật. Mỗi tác vụ trả về kết quả riêng, còn bước gộp chạy trên một luồng. Đây là mô hình *map (mỗi lô) → reduce (gộp kết quả)* rất phù hợp với xử lý batch.
+**Design point:** Do not use a shared `grandTotal` variable mutated concurrently by workers. Each task returns its own result, and the merge step runs on a single thread. This *map (per batch) → reduce (merge results)* pattern fits batch processing well.
 
-**Lưu ý về ngoại lệ:** Trong ví dụ, lỗi thực thi của `Callable` được bọc trong `ExecutionException` và lấy nguyên nhân bằng `getCause()`. Các lỗi không kiểm tra khác, ví dụ `ArithmeticException` khi tổng bị tràn, vẫn có thể lan ra luồng chính. Hệ thống thực tế nên ghi log có mã lô, đánh dấu batch thất bại và quyết định retry hoặc đưa vào luồng xử lý lỗi; không dùng tổng một phần làm kết quả chính thức.
+**Exception note:** In this example, execution errors inside `Callable` are wrapped in `ExecutionException`, with the cause obtained via `getCause()`. Other unchecked errors, such as `ArithmeticException` when summing overflows on the main thread, can still propagate directly. Real systems should log batch IDs, mark the batch failed, and decide whether to retry or route to an error handler; never treat a partial sum as the official result.
 
-## 5. Timeout, hủy và ngắt luồng
+## 5. Timeouts, Cancellation, and Thread Interruption
 
-### `get()` có thể chặn luồng gọi
+### `get()` Can Block the Calling Thread
 
-`Future` giúp chạy công việc ở luồng khác, nhưng `future.get()` **vẫn là lời gọi blocking**. Nếu gọi ngay sau từng `submit` trong cùng vòng lặp, bạn vô tình hạn chế sự đồng thời:
+`Future` lets work run on another thread, yet `future.get()` **is still a blocking call**. Calling it immediately after each `submit` in the same loop unintentionally eliminates concurrency:
 
 ```java
-// Kém hiệu quả: chờ xong tác vụ thứ nhất mới gửi tác vụ thứ hai.
+// Inefficient: waits for the first task to finish before submitting the second.
 for (Callable<Long> task : tasks) {
     Future<Long> future = executor.submit(task);
     process(future.get());
 }
 
-// Tốt hơn khi các tác vụ độc lập: gửi hết trước, rồi mới thu kết quả.
+// Better for independent tasks: submit all first, then collect results.
 List<Future<Long>> futures = new ArrayList<>();
 for (Callable<Long> task : tasks) {
     futures.add(executor.submit(task));
@@ -247,11 +247,11 @@ for (Future<Long> future : futures) {
 }
 ```
 
-Đây là các đoạn minh họa trong một phương thức có sẵn `executor`, `tasks`, `process` và xử lý các ngoại lệ bắt buộc.
+These illustrative snippets belong inside a method where `executor`, `tasks`, `process`, and required exception handling are already present.
 
-### Timeout của từng tác vụ khác timeout cho toàn batch
+### Per-Task Timeout Differs from Whole-Batch Timeout
 
-Trong ví dụ đầy đủ, mỗi `future.get(2, TimeUnit.SECONDS)` được giới hạn 2 giây **tính từ lúc gọi `get`**. Nếu cần giới hạn **tổng thời gian thu kết quả của batch**, hãy dùng một deadline chung:
+In the full example, each `future.get(2, TimeUnit.SECONDS)` allows up to 2 seconds **from the moment `get` is called**. If you need to bound **the total result-collection time for the whole batch**, use a shared deadline:
 
 ```java
 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
@@ -260,7 +260,7 @@ long grandTotal = 0L;
 for (Future<Long> future : futures) {
     long remaining = deadline - System.nanoTime();
     if (remaining <= 0) {
-        throw new TimeoutException("Batch vượt quá 2 giây");
+        throw new TimeoutException("Batch exceeded 2 seconds");
     }
     grandTotal = Math.addExact(
         grandTotal, future.get(remaining, TimeUnit.NANOSECONDS)
@@ -268,47 +268,47 @@ for (Future<Long> future : futures) {
 }
 ```
 
-`System.nanoTime()` thích hợp để đo khoảng thời gian trôi qua, tránh phụ thuộc việc chỉnh đồng hồ hệ thống. Với thời hạn thực tế ngắn như ví dụ, phép cộng và trừ này đáp ứng mục đích tính thời gian tương đối.
+`System.nanoTime()` is suitable for measuring elapsed intervals without being affected by wall-clock adjustments. For short practical deadlines like this example, this addition and subtraction serves relative timing properly.
 
-### Hủy là yêu cầu hợp tác
+### Cancellation Is Cooperative
 
-`future.cancel(true)` có thể gửi tín hiệu interrupt đến thread đang thực thi; nó không cưỡng bức dừng mã Java tùy ý. Tác vụ tính toán dài nên kiểm tra `Thread.currentThread().isInterrupted()` hoặc đáp ứng `InterruptedException` từ các phương thức blocking. Nếu bắt `InterruptedException` nhưng chưa thể ném tiếp, hãy khôi phục trạng thái bằng `Thread.currentThread().interrupt()` và thoát phù hợp.
+`future.cancel(true)` can send an interrupt signal to the executing thread; it does not forcibly kill arbitrary Java code. Long-running compute tasks should check `Thread.currentThread().isInterrupted()` or handle `InterruptedException` from blocking calls. If you catch `InterruptedException` and cannot rethrow it, restore the flag via `Thread.currentThread().interrupt()` and exit cleanly.
 
-Với tác vụ gọi I/O, thời gian ngắt và khả năng hủy còn phụ thuộc vào thư viện, loại I/O và timeout của chính thao tác đó. `Future.cancel` không thay thế timeout cho kết nối mạng, cơ sở dữ liệu hoặc API ngoài.
+For I/O tasks, interrupt latency and cancellability depend on the library, I/O type, and timeouts on the operation itself. `Future.cancel` does not replace timeouts for network, database, or external API calls.
 
-## 6. Đọc và xử lý lỗi đúng cách
+## 6. Reading and Handling Errors Properly
 
-| Tình huống | Biểu hiện khi gọi `get` | Hướng xử lý |
+| Situation | Behavior on `get` | Handling Approach |
 | --- | --- | --- |
-| Tác vụ thành công | Trả về `V` | Kiểm tra kết quả, gộp vào batch |
-| `Callable.call()` ném ngoại lệ | `ExecutionException` | Xem `getCause()`, gắn mã lô, ghi nhận lỗi, cân nhắc retry |
-| Luồng chờ kết quả bị interrupt | `InterruptedException` | Khôi phục cờ interrupt, ngừng chờ và hủy phần việc cần thiết |
-| Chờ vượt thời hạn | `TimeoutException` | Xử lý SLA, chủ động `cancel(true)` nếu không cần kết quả nữa |
-| `Future` đã bị hủy | `CancellationException` (unchecked) | Xem như kết quả không sử dụng được; xử lý chính sách hủy |
+| Task succeeds | Returns `V` | Validate result, merge into batch |
+| `Callable.call()` throws exception | `ExecutionException` | Inspect `getCause()`, attach batch ID, record failure, consider retry |
+| Waiting thread is interrupted | `InterruptedException` | Restore interrupt flag, stop waiting, cancel remaining work as needed |
+| Wait exceeds timeout | `TimeoutException` | Handle SLA violation, proactively call `cancel(true)` if result is no longer needed |
+| `Future` was cancelled | `CancellationException` (unchecked) | Treat result as unusable; apply cancellation policy |
 
-Một số nguyên tắc:
+Key principles:
 
-- Không bắt `Exception` rồi trả mặc định `0` hoặc danh sách rỗng: lỗi thật có thể biến thành dữ liệu báo cáo sai.
-- Retry cần có giới hạn số lần, khoảng chờ và điều kiện lỗi có thể khôi phục. Khi tác vụ có side effect như ghi DB, hãy tính đến idempotency để tránh ghi trùng.
-- Nếu một lô lỗi, quyết định rõ cả batch thất bại hay có chính sách cho phép kết quả một phần. Không được ngầm coi tổng thiếu lô là tổng hợp lệ.
-- Không bỏ qua `InterruptedException`: luồng điều phối có thể đang được yêu cầu dừng do hệ thống shutdown hoặc hủy request.
-- Với `Future` bị hủy, `isDone()` vẫn có thể trả `true`; không dùng một mình nó để kết luận xử lý thành công.
+- Do not catch `Exception` and return a default `0` or empty list: real errors can silently turn into incorrect report data.
+- Retries need bounded attempt counts, backoff intervals, and recoverable error conditions. When tasks have side effects such as DB writes, account for idempotency to avoid duplicate writes.
+- If one batch fails, explicitly decide whether the entire batch fails or partial results are permitted by policy. Never silently treat a sum missing batches as a valid total.
+- Do not ignore `InterruptedException`: the coordinator thread may be receiving a stop signal due to system shutdown or request cancellation.
+- For a cancelled `Future`, `isDone()` still returns `true`; never use it alone to conclude successful completion.
 
-## 7. Thu kết quả theo thứ tự nào?
+## 7. In What Order Should Results Be Collected?
 
-Khi thu bằng vòng lặp trên `List<Future<V>>`, bạn **chờ theo thứ tự đã gửi**, dù thực tế tác vụ B có thể xong trước A. Điều này thuận tiện khi kết quả cần giữ đúng vị trí tương ứng với dữ liệu đầu vào, nhưng có thể làm chậm việc xử lý các kết quả đã sẵn sàng.
+When collecting via a loop over `List<Future<V>>`, you **wait in submission order**, even if task B actually finishes before task A. This is convenient when results must align positionally with input data, though it can delay processing results that are already ready.
 
-Java có những cách khác:
+Java offers alternatives:
 
-| API | Đặc điểm | Dùng khi nào |
+| API | Characteristic | When to Use |
 | --- | --- | --- |
-| `submit` + danh sách `Future` | Gửi từng tác vụ, tự quản lý từng kết quả | Cần gắn tác vụ với ID, chính sách hủy riêng |
-| `invokeAll(tasks)` | Gửi cả nhóm, chờ tất cả hoàn tất rồi trả danh sách `Future` theo thứ tự đầu vào | Batch cần kết thúc đầy đủ trước khi gộp; cần đọc từng `get()` để thấy lỗi |
-| `invokeAll(tasks, timeout, unit)` | Chờ tối đa thời hạn nhóm; yêu cầu hủy các tác vụ chưa hoàn tất khi hết hạn | Muốn giới hạn thời gian chạy của cả nhóm |
-| `ExecutorCompletionService<V>` | Lấy `Future` theo **thứ tự hoàn tất** qua `take()`/`poll()` | Muốn xử lý kết quả lô nhanh ngay khi từng lô xong |
-| `CompletableFuture<V>` | Hỗ trợ kết hợp và tạo chuỗi các bước xử lý kết quả | Pipeline có các bước phụ thuộc và cần mô hình composition |
+| `submit` + list of `Future` | Submit individually, manage each result directly | Need to associate tasks with IDs and per-task cancellation policies |
+| `invokeAll(tasks)` | Submit entire group, wait for all to finish, return `Future` list in input order | Batch must finish completely before merging; inspect each `get()` to see errors |
+| `invokeAll(tasks, timeout, unit)` | Wait up to a group deadline; request cancellation for unfinished tasks on expiration | Want to bound total runtime of the entire group |
+| `ExecutorCompletionService<V>` | Retrieve `Future` in **completion order** via `take()`/`poll()` | Want to process fast batch results as soon as each finishes |
+| `CompletableFuture<V>` | Supports composing and chaining result-processing stages | Pipelines with dependent steps needing composition |
 
-Ví dụ dùng `invokeAll` trong một phương thức có sẵn executor và tập jobs:
+Example using `invokeAll` inside a method with an existing executor and job list:
 
 ```java
 List<Callable<Long>> jobs = List.of(
@@ -325,9 +325,9 @@ for (Future<Long> future : results) {
 // total = 400
 ```
 
-`invokeAll` chờ các tác vụ trong nhóm hoàn tất hoặc bị hủy; nó không tự ném lỗi mà từng `Callable` đã phát sinh. Lỗi ấy vẫn xuất hiện khi gọi `get()` trên `Future` tương ứng.
+`invokeAll` waits for all tasks in the group to complete or be cancelled; it does not directly throw exceptions raised inside individual `Callable` tasks. Those failures still surface when calling `get()` on the corresponding `Future`.
 
-Nếu cần nhận kết quả ngay khi hoàn tất, có thể dùng `ExecutorCompletionService`:
+To process results as soon as each finishes, use `ExecutorCompletionService`:
 
 ```java
 ExecutorCompletionService<Long> completion =
@@ -342,19 +342,19 @@ for (int i = 0; i < jobs.size(); i++) {
 }
 ```
 
-`take()` chặn đến khi có một tác vụ hoàn thành. Cách này không đảm bảo thứ tự đầu vào; nếu cần ghép lại theo giao dịch hay lô, hãy để kết quả chứa `batchId` và dùng ID để đối chiếu.
+`take()` blocks until one task completes. This does not preserve input order; if you need to correlate back to transactions or batches, include a `batchId` in the result and reconcile by ID.
 
-## 8. Thiết kế cho xử lý dữ liệu ở quy mô lớn
+## 8. Designing for Large-Scale Data Processing
 
-### Chọn kích thước lô và thread pool
+### Choosing Batch Size and Thread Pool Size
 
-Một tác vụ cho mỗi bản ghi thường tạo quá nhiều đối tượng và áp lực điều phối. Ngược lại, chia thành quá ít lô khiến nhiều worker rảnh. Hãy bắt đầu bằng kích thước lô có ý nghĩa (ví dụ vài trăm hoặc vài nghìn bản ghi tùy chi phí xử lý), đo thời gian rồi điều chỉnh.
+One task per record usually creates excessive object allocation and scheduling overhead. Conversely, splitting into too few batches leaves workers idle. Start with a meaningful batch size (e.g., hundreds or thousands of records depending on per-record cost), benchmark, and tune.
 
-- **CPU-bound** (parse, chuẩn hóa, tính toán nặng): số worker thường nên gần số lõi CPU có thể dùng, rồi đo thực tế.
-- **I/O-bound** (gọi dịch vụ, truy vấn DB): có thể cần nhiều tác vụ chờ I/O hơn số lõi, nhưng phải tôn trọng giới hạn của DB/API và connection pool.
-- **Memory-bound**: tăng số tác vụ đồng thời có thể làm tốn bộ nhớ hoặc tăng GC; hãy quan sát kích thước dữ liệu giữ trong các `Future` và hàng đợi.
+- **CPU-bound** (parsing, normalization, heavy math): worker count should generally stay near usable CPU cores, tuned by real measurements.
+- **I/O-bound** (service calls, DB queries): may need more concurrent waiting tasks than cores, while respecting DB/API and connection pool limits.
+- **Memory-bound**: increasing concurrency can increase memory usage or GC pressure; monitor data retained across `Future` objects and queues.
 
-`Executors.newFixedThreadPool(n)` giới hạn số worker nhưng sử dụng hàng đợi công việc không giới hạn dung lượng theo cấu hình mặc định. Nếu producer gửi nhanh hơn tốc độ xử lý trong thời gian dài, hàng đợi có thể phình to. Trong ứng dụng production, cân nhắc `ThreadPoolExecutor` với queue có giới hạn, chính sách từ chối hoặc backpressure:
+`Executors.newFixedThreadPool(n)` bounds worker threads, yet uses an unbounded task queue by default. If the producer submits faster than workers drain over a long period, the queue can grow uncontrollably. In production, consider `ThreadPoolExecutor` with a bounded queue, rejection policy, or backpressure:
 
 ```java
 ExecutorService boundedExecutor = new ThreadPoolExecutor(
@@ -365,39 +365,39 @@ ExecutorService boundedExecutor = new ThreadPoolExecutor(
 );
 ```
 
-Đoạn trên cần import `java.util.concurrent.ThreadPoolExecutor` và `java.util.concurrent.ArrayBlockingQueue`. `CallerRunsPolicy` cho phép luồng gửi tự chạy tác vụ khi pool và queue bão hòa (nếu executor còn hoạt động), giúp làm chậm producer. Cũng có thể chọn chính sách từ chối tường minh để tầng gọi xử lý quá tải. Luôn đóng executor khi không dùng nữa.
+This snippet requires importing `java.util.concurrent.ThreadPoolExecutor` and `java.util.concurrent.ArrayBlockingQueue`. `CallerRunsPolicy` lets the submitting thread execute the task itself when both pool and queue are saturated (while the executor is still running), slowing the producer. You can also choose an explicit rejection policy so the caller handles overload. Always shut down the executor when finished.
 
-### Giữ dữ liệu và trạng thái rõ ràng
+### Keeping Data and State Explicit
 
-- Chuẩn hóa và kiểm tra đầu vào trước khi chia lô, hoặc để mỗi lô trả riêng cả dữ liệu hợp lệ lẫn danh sách lỗi theo một cấu trúc kết quả.
-- Không cho nhiều `Callable` cùng thêm vào một `ArrayList` hoặc cập nhật một `HashMap` thông thường nếu chưa đồng bộ hóa.
-- Gắn `batchId`/`partitionId` và số bản ghi đã xử lý vào kết quả để kiểm tra tính đầy đủ, phát hiện thiếu hoặc xử lý lặp.
-- Nếu phải ghi kết quả xuống DB hoặc queue, xác định rõ ranh giới transaction, cơ chế retry và khả năng thực hiện lại an toàn.
-- Không gửi công việc con vào cùng một pool nhỏ rồi chờ `get()` ngay trong worker nếu toàn bộ worker đều có thể bị chiếm bởi tác vụ đang chờ; thiết kế đó có nguy cơ **thread starvation deadlock**.
+- Validate and normalize input before batching, or have each batch return both valid records and error records in a structured result object.
+- Never let multiple `Callable` tasks append to a shared `ArrayList` or update a plain `HashMap` without synchronization.
+- Attach `batchId`/`partitionId` and processed record counts to results to verify completeness and detect missing or duplicate processing.
+- When writing results to a DB or queue, define clear transaction boundaries, retry rules, and safe re-execution semantics.
+- Never submit child tasks to the same small pool and immediately wait via `get()` inside a worker if all workers could end up blocked waiting; that design risks **thread starvation deadlock**.
 
-`Callable` và `Future` trong ví dụ chỉ thực thi trên các thread của **cùng một JVM**. Chúng không tự giải quyết phân vùng giữa nhiều máy, bảo đảm truyền nhận thông điệp, checkpoint, xử lý window/event time hay khôi phục trạng thái của hệ thống streaming và phân tán. Những khả năng đó đòi hỏi kiến trúc hoặc framework tương ứng.
+`Callable` and `Future` in these examples execute only on threads within **a single JVM**. They do not solve cross-machine partitioning, message delivery guarantees, checkpointing, window/event-time processing, or state recovery in streaming and distributed systems. Those capabilities require corresponding architectures or frameworks.
 
-## 9. Kiểm chứng kết quả và các lỗi thường gặp
+## 9. Verifying Results and Common Pitfalls
 
-Khi triển khai xử lý song song, hãy đối chiếu kết quả với thuật toán tuần tự trên cùng dữ liệu và kiểm tra những tình huống sau:
+When implementing parallel processing, reconcile results against a sequential baseline on the same data and test these scenarios:
 
-| Tình huống kiểm thử | Kỳ vọng |
+| Test Scenario | Expected Behavior |
 | --- | --- |
-| Dữ liệu rỗng | Tổng bằng 0, không treo, vẫn đóng executor |
-| Một phần tử / số phần tử không chia hết kích thước lô | Không bỏ sót lô cuối |
-| Giá trị lớn gây tràn `long` | Phát hiện lỗi, không âm thầm trả kết quả sai |
-| Bản ghi không hợp lệ | Lô lỗi, batch tuân theo chính sách lỗi đã định |
-| Một lô chậm hơn timeout | Có tín hiệu timeout và hủy/thu hồi tài nguyên phù hợp |
-| Luồng điều phối bị interrupt | Không nuốt tín hiệu; khôi phục interrupt và kết thúc hợp lý |
-| Nhiều tác vụ cùng chạy | Kết quả đúng bất kể thứ tự hoàn tất |
-| Tải vào vượt năng lực xử lý | Queue/memory có giới hạn hoặc có cơ chế backpressure |
+| Empty input | Total equals 0, no hang, executor still shuts down |
+| Single element / count not divisible by batch size | Final partial batch is not dropped |
+| Large values causing `long` overflow | Error detected, never silently returns wrong result |
+| Invalid record | Batch fails and follows defined error policy |
+| One batch slower than timeout | Timeout signaled and resources cancelled/reclaimed appropriately |
+| Coordinator thread interrupted | Signal not swallowed; interrupt restored and exits cleanly |
+| Multiple tasks running concurrently | Correct result regardless of completion order |
+| Input rate exceeds processing capacity | Queue/memory bounded or backpressure applied |
 
-Các sai lầm đáng tránh là gọi `get()` quá sớm, tưởng `isDone()` nghĩa là thành công, coi `cancel(true)` là dừng tức thì, bỏ `shutdown()`, chia tác vụ quá nhỏ, và gộp kết quả bằng biến mutable chia sẻ.
+Mistakes to avoid include calling `get()` too early, assuming `isDone()` means success, treating `cancel(true)` as an instant kill, omitting `shutdown()`, splitting tasks too finely, and merging results via shared mutable variables.
 
-## 10. Bài tập tự thực hành
+## 10. Practice Exercises
 
-1. **Thống kê giao dịch:** Thay giá trị trả về `Long` bằng một `record BatchStats(long count, long total, long rejected)`. Mỗi `Callable<BatchStats>` kiểm tra giao dịch, trả số dòng hợp lệ, số bị từ chối và tổng tiền. Gộp kết quả, xác minh `count + rejected` bằng số dòng đầu vào.
-2. **Lô chậm và timeout:** Thêm một tác vụ mô phỏng chậm bằng `TimeUnit.SECONDS.sleep(3)`. Đặt timeout 1 giây, quan sát `TimeoutException`, yêu cầu hủy tác vụ rồi kiểm tra tài nguyên đã được thu hồi.
-3. **Thứ tự hoàn tất:** Cho các lô ngủ những khoảng khác nhau, so sánh thu kết quả theo `List<Future<?>>` với `ExecutorCompletionService`. Ghi `batchId` để đảm bảo kết quả vẫn gắn đúng nguồn, dù thứ tự nhận thay đổi.
+1. **Transaction statistics:** Replace the `Long` return type with `record BatchStats(long count, long total, long rejected)`. Each `Callable<BatchStats>` validates transactions, returning valid count, rejected count, and total amount. Merge results and verify `count + rejected` equals input row count.
+2. **Slow batch and timeout:** Add a task simulating delay with `TimeUnit.SECONDS.sleep(3)`. Set a 1-second timeout, observe `TimeoutException`, request task cancellation, and verify resources are cleaned up.
+3. **Completion order:** Have batches sleep for varying durations and compare collecting via `List<Future<?>>` versus `ExecutorCompletionService`. Include `batchId` to ensure results still map back to the right source even when arrival order changes.
 
-**Ghi nhớ:** `Callable<V>` định nghĩa công việc có kết quả, `ExecutorService` điều phối việc chạy và `Future<V>` quản lý việc chờ, lấy hoặc hủy kết quả. Với pipeline xử lý dữ liệu, nên chia thành các lô độc lập, trả kết quả cục bộ, gộp có kiểm chứng và quản lý đầy đủ timeout, lỗi, tài nguyên cùng khả năng điều tiết tải.
+**Key takeaway:** `Callable<V>` defines value-returning work, `ExecutorService` orchestrates execution, and `Future<V>` manages waiting, retrieval, or cancellation. For data processing pipelines, split work into independent batches, return local results, merge with verification, and properly manage timeouts, errors, resources, and load control.

@@ -1,46 +1,46 @@
-# Xuất kết quả về kho image cục bộ, registry hoặc hệ thống tệp
+# Exporting Results to Local Image Store, Registry, or Filesystem
 
-## 1. Build thành công chưa chắc image đã có trong Docker Engine
+## 1. A Successful Build Does Not Guarantee the Image Is in Docker Engine
 
-Trong Docker Engine truyền thống, nhiều người quen với quy trình:
+With traditional Docker Engine, many users are accustomed to:
 
 ```bash
 docker build -t demo/web:1 .
 docker run --rm demo/web:1
 ```
 
-Kết quả build thường được đưa vào **kho image của Docker Engine đang kết nối**, cho phép dùng ngay bằng `docker run`. Nhưng khi sử dụng **BuildKit** qua **Docker Buildx**, nhất là builder với driver `docker-container` hoặc builder từ xa, việc build thành công **không mặc nhiên đồng nghĩa** image đã được nạp vào image store của Docker Engine cục bộ.
+Build results are normally placed into the **image store of the connected Docker Engine**, allowing immediate use with `docker run`. However, when using **BuildKit** through **Docker Buildx**—especially builders using the `docker-container` driver or remote builders—a successful build **does not automatically mean** the image has been loaded into the local Docker Engine image store.
 
-Buildx hỗ trợ nhiều cách **export kết quả build**:
+Buildx supports multiple ways to **export build results**:
 
-1. **Kho image cục bộ:** nạp một image vào Docker Engine để `docker images`, `docker inspect` và `docker run` sử dụng.
-2. **Container registry:** đẩy image/manifest đến registry để CI/CD hoặc các host khác pull bằng tên, tag và digest.
-3. **Hệ thống tệp:** xuất root filesystem thành thư mục/tar, hoặc đóng gói image thành tar theo định dạng Docker/OCI để lưu trữ, bàn giao, kiểm tra.
+1. **Local image store:** load an image into Docker Engine so `docker images`, `docker inspect`, and `docker run` can use it.
+2. **Container registry:** push images/manifests to a registry so CI/CD or other hosts can pull by name, tag, and digest.
+3. **Filesystem:** export the root filesystem as a directory or tar, or package the image as a Docker/OCI tar archive for storage, handoff, or inspection.
 
-Đích xuất là một phần của quy trình phát hành; chọn sai đích có thể dẫn đến tình huống builder báo `DONE` nhưng `docker run` báo không tìm thấy image, hoặc chỉ có artifact tệp thay vì image có metadata khởi chạy.
+The export destination is part of the release workflow; choosing the wrong destination can result in a builder reporting `DONE` while `docker run` reports image not found, or producing plain files instead of a runnable image with launch metadata.
 
 ```mermaid
 flowchart TD
-    A["Dockerfile + build context"] --> B["Buildx điều phối BuildKit builder"]
-    B --> C["Build cache / kết quả nội bộ builder"]
-    C --> D{"Chọn output exporter"}
-    D -->|"--load / type=docker"| E["Docker image store cục bộ"]
+    A["Dockerfile + build context"] --> B["Buildx orchestrates BuildKit builder"]
+    B --> C["Build cache / builder internal result"]
+    C --> D{"Choose output exporter"}
+    D -->|"--load / type=docker"| E["Local Docker image store"]
     D -->|"--push / type=registry"| F["Container registry"]
-    D -->|"type=local / type=tar"| G["Thư mục hoặc tar của root filesystem"]
-    D -->|"type=oci / type=docker,dest"| H["Tệp archive của image"]
+    D -->|"type=local / type=tar"| G["Directory or tar of root filesystem"]
+    D -->|"type=oci / type=docker,dest"| H["Image archive file"]
     E --> I["docker run, docker image inspect"]
     F --> J["docker pull, buildx imagetools inspect"]
-    G --> K["Đọc/copy artifact như tệp thông thường"]
-    H --> L["Lưu trữ, chuyển giao hoặc import phù hợp"]
+    G --> K["Read/copy artifacts as ordinary files"]
+    H --> L["Store, transfer, or import appropriately"]
 ```
 
-**Tách biệt hai khái niệm:** *build cache* dùng để tái sử dụng các bước build; *output artifact* là kết quả được cung cấp cho Docker Engine, registry hoặc hệ thống tệp. `--cache-to` không thay thế `--push`, và một bản build nằm trong cache không tự trở thành image có thể chạy từ Docker Engine khác.
+**Separate two concepts:** *build cache* is used to reuse build steps; *output artifact* is the result delivered to Docker Engine, a registry, or the filesystem. `--cache-to` does not replace `--push`, and a build sitting in cache does not automatically become a runnable image on another Docker Engine.
 
-## 2. Vai trò BuildKit, Buildx, builder driver và image store
+## 2. Roles of BuildKit, Buildx, Builder Drivers, and Image Stores
 
-**BuildKit** là thành phần thực hiện việc giải quyết các bước build, quản lý cache, dữ liệu layer và exporter. **Buildx** là giao diện mở rộng của Docker CLI để chọn builder, platform và kiểu output.
+**BuildKit** is the component that resolves build steps, manages cache, layer data, and exporters. **Buildx** is the Docker CLI extension for selecting builders, platforms, and output types.
 
-Các lệnh khởi đầu:
+Starting inspection commands:
 
 ```bash
 docker buildx version
@@ -50,25 +50,25 @@ docker context show
 docker info
 ```
 
-Thông tin cần kiểm tra:
+Information to check:
 
-| Khái niệm | Câu hỏi cần trả lời | Vì sao quan trọng? |
+| Concept | Question to answer | Why does it matter? |
 |---|---|---|
-| **Docker context** | Docker CLI đang kết nối Docker Engine nào? | `docker image ls` có thể đang truy vấn một daemon khác với máy bạn nghĩ. |
-| **Builder** | Buildx đang sử dụng builder nào? | Các builder có thể lưu cache riêng và hỗ trợ output khác nhau. |
-| **Driver** | `docker`, `docker-container` hay driver từ xa? | Ảnh hưởng đến hành vi xuất mặc định và khả năng sử dụng exporter. |
-| **Image store** | Engine sử dụng kiểu kho image nào? | Ảnh hưởng khả năng lưu manifest/index đa nền tảng. |
-| **Platform** | Build cho `linux/amd64`, `linux/arm64` hay nhiều nền tảng? | Định dạng và đích xuất phải phù hợp với tập platform được tạo. |
+| **Docker context** | Which Docker Engine is the Docker CLI connected to? | `docker image ls` may be querying a different daemon than you think. |
+| **Builder** | Which builder is Buildx using? | Different builders maintain separate caches and support different outputs. |
+| **Driver** | `docker`, `docker-container`, or a remote driver? | Determines default export behavior and available exporters. |
+| **Image store** | Which image store type does Engine use? | Affects ability to store multi-platform manifests/indexes. |
+| **Platform** | Building for `linux/amd64`, `linux/arm64`, or multiple platforms? | Format and destination must match the generated platform set. |
 
-### 2.1. Driver `docker`
+### 2.1. The `docker` Driver
 
-Builder dùng driver `docker` được tích hợp với Docker Engine, nên quá trình build image thường tự đưa kết quả về image store của Engine đó. Nhiều lệnh `docker build` hoạt động theo kiểu này. Tuy nhiên, hỗ trợ exporter và multi-platform còn phụ thuộc phiên bản Docker Engine và kiểu image store; **không nên suy luận chỉ từ tên driver**.
+A builder using the `docker` driver is integrated with Docker Engine, so builds typically put results directly into that Engine's image store. Many `docker build` commands behave this way. Still, exporter and multi-platform support depend on the Docker Engine version and image store type; **do not infer capabilities from the driver name alone**.
 
-### 2.2. Driver `docker-container`
+### 2.2. The `docker-container` Driver
 
-Driver `docker-container` chạy BuildKit daemon trong một container riêng. Build cache thuộc môi trường builder; nếu không chọn exporter, kết quả có thể chỉ ở trong cache builder và **không thấy dưới `docker image ls`**. Buildx thường cảnh báo khi build với driver này mà không chỉ định output.
+The `docker-container` driver runs the BuildKit daemon inside a separate container. Build cache lives in the builder environment; without selecting an exporter, results may stay solely in the builder cache and **will not appear under `docker image ls`**. Buildx typically warns when building with this driver without specifying an output.
 
-Ví dụ cách tạo builder có chủ đích cho lab (chỉ chạy khi cần, tránh đặt tên trùng builder đang có):
+Example of deliberately creating a lab builder (run only when needed, avoiding name collisions with existing builders):
 
 ```bash
 docker buildx create --name export-lab --driver docker-container --use
@@ -76,40 +76,40 @@ docker buildx inspect --bootstrap
 docker buildx ls
 ```
 
-Lệnh tạo builder làm thay đổi lựa chọn builder hiện tại của Buildx; hãy ghi lại lựa chọn trước khi đổi, đặc biệt trên máy dùng chung. Với các phiên bản hỗ trợ tùy chọn driver `default-load=true`, một builder `docker-container` có thể tự nạp kết quả theo cấu hình; do đó vẫn cần kiểm tra builder thực tế. Khi thực hành xong, có thể chọn lại builder cũ bằng `docker buildx use TEN_BUILDER_CU`.
+Creating a builder with `--use` changes Buildx's active builder selection; record the previous selection before switching, especially on shared machines. In versions supporting the `default-load=true` driver option, a `docker-container` builder can be configured to auto-load results; always inspect the actual builder configuration. When finished practicing, switch back to your original builder via `docker buildx use PREVIOUS_BUILDER_NAME`.
 
-### 2.3. Kho image của Engine khác kho cache của builder
+### 2.3. Engine Image Store vs. Builder Cache Store
 
-Giả sử chạy:
+Suppose you run:
 
 ```bash
 docker buildx build -t demo/web:lab .
 docker image ls demo/web
 ```
 
-Nếu builder đang dùng là `docker-container` với cấu hình xuất mặc định không nạp image, dòng đầu có thể build thành công nhưng dòng sau không thấy tag. **Không nên kết luận build thất bại hoặc cache bị mất.** Cách giải quyết là xác định đích xuất mong muốn rồi chọn `--load`, `--push` hoặc `--output` phù hợp.
+If the active builder is `docker-container` without auto-load enabled, the first command succeeds yet the second shows no tag. **Do not conclude the build failed or cache was lost.** Determine the desired export destination and pass `--load`, `--push`, or `--output` accordingly.
 
-## 3. Ba nhóm đích xuất và cách chọn
+## 3. Three Export Categories and How to Choose
 
-| Mục tiêu | Cách gọi thường dùng | Kết quả | Kiểm chứng |
+| Goal | Common invocation | Result | Verification |
 |---|---|---|---|
-| Chạy thử image trên Docker Engine cục bộ | `docker buildx build --load -t demo/app:dev .` | Nạp image vào image store của Engine | `docker image inspect`, `docker run` |
-| Phát hành image cho nhiều host | `docker buildx build --push -t registry.example.com/team/app:1 .` | Push image/index lên registry | `docker buildx imagetools inspect`, pull từ host khác |
-| Lấy riêng file đã build | `--output type=local,dest=./out` | Thư mục chứa filesystem kết quả | Xem nội dung thư mục `out` |
-| Xuất filesystem dưới dạng tar | `--output type=tar,dest=./rootfs.tar` | Tar của root filesystem, không phải docker image archive | `tar -tf rootfs.tar` |
-| Bàn giao image kiểu Docker archive | `--output type=docker,dest=./image.tar` | Tar lưu image và metadata phù hợp với Docker loader | `docker load -i image.tar` (với artifact tương thích) |
-| Bàn giao image kiểu OCI layout | `--output type=oci,dest=./image.oci.tar` | Tar của OCI image layout | Kiểm tra `oci-layout`, `index.json` và blobs |
-| Xuất image với thông số chi tiết | `--output type=image,name=...,push=true` | Image exporter có lựa chọn push | Kiểm tra registry/image store theo cấu hình |
+| Test image on local Docker Engine | `docker buildx build --load -t demo/app:dev .` | Loads image into Engine's image store | `docker image inspect`, `docker run` |
+| Release image to multiple hosts | `docker buildx build --push -t registry.example.com/team/app:1 .` | Pushes image/index to registry | `docker buildx imagetools inspect`, pull from another host |
+| Extract built files only | `--output type=local,dest=./out` | Directory containing resulting filesystem | Inspect contents of `out` directory |
+| Export filesystem as tar | `--output type=tar,dest=./rootfs.tar` | Tar of root filesystem, not a Docker image archive | `tar -tf rootfs.tar` |
+| Handoff Docker image archive | `--output type=docker,dest=./image.tar` | Tar holding image and metadata for Docker loader | `docker load -i image.tar` (for compatible artifacts) |
+| Handoff OCI image layout | `--output type=oci,dest=./image.oci.tar` | Tar of an OCI image layout | Inspect `oci-layout`, `index.json`, and blobs |
+| Export image with explicit options | `--output type=image,name=...,push=true` | Image exporter with optional push | Inspect registry/image store per configuration |
 
-`--load` là cách viết thuận tiện tương ứng với output kiểu **`docker` nạp vào image store**, còn `--push` tương ứng với output kiểu **`registry`** (về cơ bản là image exporter với `push=true`). Hai flag không phải những chế độ “build khác nhau” về source; chúng chọn **nơi chuyển kết quả** sau khi builder hoàn tất.
+`--load` is convenient shorthand for **`docker`-type output loaded into the image store**, while `--push` corresponds to **`registry`-type output** (essentially the image exporter with `push=true`). These two flags are not different "source build modes"; they select **where results go** after the builder finishes.
 
-**Chú ý:** Không phải mọi driver, kiểu image store hoặc tổ hợp exporter/platform đều hỗ trợ mọi ví dụ. Hãy kiểm tra `docker buildx inspect --bootstrap` và thông báo của Buildx đang chạy trước khi điều chỉnh builder hoặc chuyển sang xuất theo registry.
+**Caution:** Not every driver, image store type, or exporter/platform combination supports every example. Run `docker buildx inspect --bootstrap` and read Buildx notices before adjusting builders or switching to registry exports.
 
-## 4. Thực hành thống nhất: một Dockerfile, nhiều đầu ra
+## 4. Unified Hands-On Practice: One Dockerfile, Multiple Outputs
 
-Ví dụ này dùng một Dockerfile có **ba stage** để cùng một build graph tạo được cả image chạy HTTP và một artifact tệp nhỏ. Không cần source code hoặc dependency ngoài image nền. Docker Engine và Buildx cần hoạt động, và registry cần truy cập được để tải base image nếu chưa có trong cache.
+This example uses a **three-stage** Dockerfile so a single build graph produces both an HTTP-serving image and a small file artifact. No source code or dependencies outside base images are needed. Docker Engine and Buildx must be running, and a registry reachable to pull base images if uncached.
 
-Tạo thư mục `export-lab`:
+Create directory `export-lab`:
 
 ```text
 export-lab/
@@ -117,21 +117,21 @@ export-lab/
 └── .dockerignore
 ```
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: tạo nội dung bằng một bước RUN.
+# Stage 1: generate content via a RUN step.
 FROM alpine:3.20 AS prepare
 RUN mkdir -p /out \
     && printf 'Hello from Buildx export\n' > /out/index.html
 
-# Stage 2: stage chỉ có artifact, không mang toàn bộ hệ điều hành.
+# Stage 2: artifact-only stage without an entire OS.
 FROM scratch AS artifact
 COPY --from=prepare /out/index.html /index.html
 
-# Stage cuối: image chạy được, phục vụ file từ stage artifact.
+# Final stage: runnable image serving the file from artifact stage.
 FROM python:3.13-alpine AS runtime
 WORKDIR /site
 COPY --from=artifact /index.html /site/index.html
@@ -140,10 +140,10 @@ EXPOSE 8080
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0", "--directory", "/site"]
 ```
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ```dockerignore
-# Không gửi output của những lần build trước vào context.
+# Avoid sending previous build outputs back into context.
 exported/
 *.tar
 *.oci.tar
@@ -152,15 +152,15 @@ exported/
 **/.env
 ```
 
-Tác dụng từng stage:
+Role of each stage:
 
-1. `prepare` sinh nội dung HTML tại thời điểm build. Kết quả file không thay đổi theo môi trường nếu base và toolchain được kiểm soát.
-2. `artifact` dùng `FROM scratch`, sao chép riêng `index.html`. Khi export bằng `type=local` hoặc `type=tar`, filesystem đầu ra chỉ chứa artifact cần thiết, không có bộ công cụ của Alpine.
-3. `runtime` dùng Python chạy HTTP server và sao chép cùng một file từ `artifact`. Đây là **stage mặc định** vì nó ở cuối Dockerfile.
+1. `prepare` generates HTML content at build time. File output does not vary across runs if base image and toolchain are controlled.
+2. `artifact` starts `FROM scratch` and copies solely `index.html`. Exporting with `type=local` or `type=tar` yields only the needed artifact without Alpine's OS files.
+3. `runtime` runs a Python HTTP server and copies the exact same file from `artifact`. It is the **default target stage** because it appears last in the Dockerfile.
 
-Trong các ví dụ sau, chạy lệnh trong thư mục `export-lab` và thay đổi tên/dest phù hợp với môi trường. Tag base image ở đây dùng cho lab; một pipeline production nên pin base theo digest và kiểm soát platform, dependency, metadata.
+In the examples below, run commands from inside `export-lab` and adapt names/destinations to your environment. Base image tags here are for lab use; a production pipeline should pin base images by digest and control platforms, dependencies, and metadata.
 
-## 5. Đích 1: nạp image vào Docker Engine cục bộ bằng `--load`
+## 5. Destination 1: Loading an Image into Local Docker Engine with `--load`
 
 ```bash
 docker buildx build \
@@ -170,9 +170,9 @@ docker buildx build \
   .
 ```
 
-Lệnh trên thực hiện build stage cuối cùng (`runtime`), rồi **nạp image vào image store của Docker Engine được Buildx kết nối**. Nó thích hợp cho vòng phát triển: build → test bằng Docker CLI → sửa source/Dockerfile → build lại.
+This builds the final stage (`runtime`) and **loads the image into the image store of the Docker Engine connected to Buildx**. It suits the dev loop: build → test via Docker CLI → edit source/Dockerfile → rebuild.
 
-Kiểm chứng:
+Verify:
 
 ```bash
 docker image ls demo/buildx-export
@@ -184,41 +184,41 @@ curl http://127.0.0.1:8080/
 docker stop buildx-export-web
 ```
 
-Kết quả HTTP mong đợi:
+Expected HTTP output:
 
 ```text
 Hello from Buildx export
 ```
 
-`-p 127.0.0.1:8080:8080` giới hạn cổng host vào loopback cho bài lab. Nếu dùng Windows PowerShell, có thể thử bằng `curl.exe` hoặc `Invoke-WebRequest`; các dấu `\` cuối dòng trong ví dụ là cú pháp nối dòng của POSIX shell, không phải PowerShell.
+`-p 127.0.0.1:8080:8080` binds the host port to loopback for the lab. On Windows PowerShell, test with `curl.exe` or `Invoke-WebRequest`; trailing `\` line continuations in examples are POSIX shell syntax, not PowerShell.
 
-### 5.1. Điều gì xảy ra với build multi-platform?
+### 5.1. What Happens with Multi-Platform Builds?
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
   --load -t demo/buildx-export:multi .
 ```
 
-Lệnh này **có thể thất bại** trên Docker Engine sử dụng kiểu image store cổ điển không hỗ trợ nạp một manifest list/index đa nền tảng theo exporter đang dùng. Một số cấu hình Docker Engine với **containerd image store** hỗ trợ khả năng này.
+This command **can fail** on a Docker Engine using the classic image store that cannot load a multi-platform manifest list/index via this exporter. Docker Engine configurations using the **containerd image store** can support this capability.
 
-Với môi trường chưa xác minh hỗ trợ multi-platform local load:
+On environments where local multi-platform loading is unverified:
 
-- Chọn **một platform** phù hợp host khi dùng `--load`.
-- Dùng `--push` để đưa index cùng các manifest con lên registry có hỗ trợ multi-platform.
-- Hoặc export theo định dạng phù hợp và nạp vào hệ thống có image store hỗ trợ.
+- Pick **a single platform** matching the host when using `--load`.
+- Use `--push` to send the index and per-platform manifests to a multi-platform-capable registry.
+- Or export to a compatible archive format and import into a supporting image store.
 
-Đừng cho rằng chỉ vì BuildKit có thể **build** nhiều platform thì Docker Engine cục bộ chắc chắn có thể **nạp và chạy** mọi biến thể.
+Do not assume that because BuildKit can **build** multiple platforms, the local Docker Engine can automatically **load and run** all variants.
 
-### 5.2. Không nhầm Docker context khi nạp image
+### 5.2. Do Not Confuse the Docker Context When Loading Images
 
-`docker image ls` và `docker run` truy vấn Engine của Docker context hiện tại. Nếu vừa chuyển `docker context use ...` hoặc builder có điểm kết nối riêng, image có thể nằm ở Engine khác. Kiểm tra `docker context show`, `docker buildx ls` và `docker image inspect` trên đúng endpoint trước khi tìm lỗi.
+`docker image ls` and `docker run` query the Engine of the active Docker context. If you switched `docker context use ...` or the builder points elsewhere, the image may live on another Engine. Check `docker context show`, `docker buildx ls`, and `docker image inspect` against the exact endpoint before assuming an error.
 
-## 6. Đích 2: xuất image lên registry bằng `--push`
+## 6. Destination 2: Exporting Images to a Registry with `--push`
 
-Registry là nơi phân phối image cho CI/CD, máy triển khai và các môi trường khác. Ví dụ cú pháp sau dùng **tên registry minh họa**, không phải lệnh có thể push thành công nếu chưa có registry và quyền truy cập phù hợp.
+A registry distributes images for CI/CD, deployment hosts, and other environments. The syntax example below uses a **fictional registry hostname** and will not push successfully without a real registry and valid permissions.
 
 ```bash
-# Chỉ đăng nhập vào registry do bạn quản trị hoặc được cấp quyền.
+# Log in only to registries you administer or are authorized to use.
 docker login registry.example.com
 
 docker buildx build \
@@ -228,15 +228,15 @@ docker buildx build \
   .
 ```
 
-Builder cần có cách build các platform tương ứng (native node, cross-compilation hoặc cơ chế emulation đã cấu hình). Khi thành công, exporter tạo/push các blob, manifest và có thể cả image index theo định dạng được hỗ trợ. Một tag ở registry có thể trỏ đến index chứa nhiều kiến trúc.
+The builder must be able to build each platform (native nodes, cross-compilation, or configured emulation). On success, the exporter creates/pushes blobs, manifests, and optionally an image index in the supported format. A single registry tag can point to an index spanning multiple architectures.
 
-Kiểm chứng từ registry:
+Verify from the registry:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/buildx-export:1
 ```
 
-Sau khi đã phát hành một bản được phép truy cập, một host khác có thể pull đúng platform:
+Once an accessible release is published, another host can pull the matching platform:
 
 ```bash
 docker pull --platform linux/amd64 \
@@ -245,15 +245,15 @@ docker image inspect registry.example.com/team/buildx-export:1 \
   --format 'ID={{.Id}} Architecture={{.Architecture}}'
 ```
 
-### 6.1. `--push` không bắt buộc nạp image vào local Docker Engine
+### 6.1. `--push` Does Not Load the Image into Local Docker Engine
 
-Một build chỉ dùng `--push` có thể hoàn tất mà không để lại tag tương ứng ở image store của Docker Engine local. Điều này bình thường: **đích xuất đang là registry**. Muốn chạy thử local có thể pull lại từ registry (sau khi đã xác nhận nội dung) hoặc thực hiện một build riêng với `--load`.
+A build with `--push` alone finishes without leaving that tag in the local Docker Engine image store. That is normal: **the export target is the registry**. To run it locally, pull it back from the registry (after verifying contents) or run a separate build with `--load`.
 
-Với image production, nên ghi nhận **digest thực** mà registry trả về, kết hợp provenance/SBOM và chính sách kiểm tra; không chỉ dựa vào tên tag có thể được cập nhật. Việc sử dụng một digest đã duyệt làm điểm tham chiếu giúp các môi trường triển khai cùng artifact thay vì build lại từ tag trôi nổi.
+For production images, record the **actual digest** returned by the registry alongside provenance/SBOM and verification policies, rather than relying solely on mutable tags. Referencing an approved digest ensures every environment deploys the exact same artifact instead of rebuilding from a floating tag.
 
-### 6.2. Cấu hình exporter chi tiết
+### 6.2. Explicit Exporter Configuration
 
-Hai cách thể hiện cùng ý định push image:
+Two equivalent ways to express pushing an image:
 
 ```bash
 docker buildx build \
@@ -266,13 +266,13 @@ docker buildx build \
   .
 ```
 
-`type=registry` là cách viết tiện lợi tương đương image exporter có `push=true` trong trường hợp thông thường. Khi cần thêm tuỳ chọn exporter và làm việc với hạ tầng riêng, dùng dạng `--output=type=image,...` có thể giúp cấu hình tường minh.
+`type=registry` is convenient shorthand equivalent to the image exporter with `push=true` in normal usage. When additional exporter options or custom infrastructure settings are needed, `--output=type=image,...` makes the configuration explicit.
 
-**Đừng push lên repository không thuộc quyền sử dụng của mình.** Bài này chỉ minh họa câu lệnh; không có registry thực hoặc credentials nào được cung cấp.
+**Never push to repositories you are not authorized to use.** This lesson only illustrates commands; no live registry or credentials are provided.
 
-## 7. Đích 3: xuất root filesystem thành thư mục bằng `type=local`
+## 7. Destination 3: Exporting Root Filesystem to a Directory with `type=local`
 
-Đây là lựa chọn khi mục tiêu là **tệp được tạo ra trong bản dựng**, không phải image để chạy trực tiếp.
+Use this when the goal is **files produced during the build**, rather than a runnable container image.
 
 ```bash
 docker buildx build \
@@ -281,33 +281,33 @@ docker buildx build \
   .
 ```
 
-Vì stage `artifact` được xây từ `scratch` và chỉ có một file `/index.html`, kết quả thường là:
+Because stage `artifact` builds `FROM scratch` with only `/index.html`, the output is typically:
 
 ```text
 exported/
 └── index.html
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 cat ./exported/index.html
 ```
 
-Kết quả dự kiến là `Hello from Buildx export`. File được xuất **ra filesystem mà Buildx client/đích exporter có quyền ghi**, không biến thành một Docker image có thể dùng bằng `docker run demo/buildx-export:...`.
+Expected output is `Hello from Buildx export`. The file is written **to the filesystem writable by the Buildx client/exporter**, and does not create a Docker image runnable with `docker run demo/buildx-export:...`.
 
-**Khác biệt quan trọng:** `type=local` xuất **filesystem đã hợp nhất của stage được chọn**, không chỉ riêng các file được tạo bởi lệnh `RUN` cuối cùng. Nếu dùng `--target runtime` với base image Python, thư mục export có thể chứa cả filesystem của image Python; đó thường không phải điều mong muốn khi chỉ cần artifact.
+**Important difference:** `type=local` exports the **merged root filesystem of the selected stage**, not only files created by the final `RUN` instruction. Using `--target runtime` on a Python base image would export Python's entire OS filesystem into the destination directory—rarely what you want when extracting an artifact.
 
-### 7.1. Bảo vệ thư mục đích
+### 7.1. Protecting the Destination Directory
 
-- Chọn thư mục đích không chứa dữ liệu quan trọng; exporter có thể ghi/ghi đè đường dẫn trùng tên.
-- Đặt output **ngoài build context** hoặc thêm đường dẫn output vào `.dockerignore` để tránh bản dựng sau lại lấy output cũ làm đầu vào.
-- Không xuất root filesystem của image chứa secrets hoặc dữ liệu độc quyền ra thư mục chia sẻ công khai.
-- Nếu build multi-platform với local exporter, xác minh cách builder sắp xếp file theo platform; các output có thể nằm trong thư mục con platform để tránh trùng tên, tùy cấu hình exporter.
+- Pick a destination directory containing no important files; the exporter can write or overwrite matching paths.
+- Place outputs **outside the build context** or list the output directory in `.dockerignore` so subsequent builds do not pull prior outputs back in as inputs.
+- Never export a stage filesystem holding secrets or proprietary files into a publicly shared directory.
+- When doing multi-platform builds with the local exporter, verify how the builder structures files per platform; outputs may be nested inside platform subdirectories to avoid collisions, depending on exporter settings.
 
-## 8. Xuất filesystem thành tar với `type=tar`
+## 8. Exporting Filesystem as a Tarball with `type=tar`
 
-`type=tar` tạo **một tar archive của root filesystem**, phù hợp khi bàn giao file tree cho hệ thống khác:
+`type=tar` creates **a tar archive of the root filesystem**, suited for handing off a file tree to another tool:
 
 ```bash
 docker buildx build \
@@ -318,21 +318,21 @@ docker buildx build \
 tar -tf ./artifact-rootfs.tar
 ```
 
-Kết quả tar chứa `index.html` (cách hiển thị đường dẫn phụ thuộc công cụ tar). Đây **không phải** định dạng Docker image archive có metadata `CMD`, `ENTRYPOINT`, config và layers cho `docker load`.
+The tarball contains `index.html` (exact path display depends on the `tar` tool). This is **not** a Docker image archive containing `CMD`, `ENTRYPOINT`, config metadata, and layers for `docker load`.
 
-Phân biệt:
+Distinguish:
 
-- `type=local`: dữ liệu xuất thành **thư mục**.
-- `type=tar`: dữ liệu xuất thành **tar của filesystem**.
-- Cả hai không tự biến filesystem thành image mà Docker Engine hiểu đầy đủ.
+- `type=local`: writes output as a **directory**.
+- `type=tar`: writes output as a **filesystem tarball**.
+- Neither automatically creates an image archive understood by Docker Engine.
 
-Nếu mục tiêu là chuyển một image để chạy, dùng `type=docker` hoặc `type=oci` theo khả năng importer đích, chứ không dùng `type=tar` rồi kỳ vọng `docker load` nhận diện được image.
+If the goal is transporting a runnable image, use `type=docker` or `type=oci` matching your target importer rather than `type=tar` expecting `docker load` to accept it.
 
-## 9. Xuất Docker image archive và OCI image layout
+## 9. Exporting Docker Image Archives and OCI Image Layouts
 
-Đôi khi quy trình phải vận chuyển image qua hệ thống không nối trực tiếp registry, kiểm tra offline hoặc lưu artifact trong kho CI. Hai exporter cung cấp **định dạng image**, khác với rootfs tar.
+Sometimes pipelines must transport images across air-gapped environments, inspect them offline, or store them as CI artifacts. Two exporters emit **image formats**, distinct from rootfs tarballs.
 
-### 9.1. Docker image archive: `type=docker,dest=...`
+### 9.1. Docker Image Archive: `type=docker,dest=...`
 
 ```bash
 docker buildx build \
@@ -346,11 +346,11 @@ docker image inspect demo/buildx-export:archive \
   --format 'ImageID={{.Id}}'
 ```
 
-Ở đây, `dest` yêu cầu exporter **ghi image archive ra tệp** thay vì nạp trực tiếp qua `--load`. Sau khi dùng `docker load -i`, Docker Engine nhận image và có thể chạy theo cấu hình metadata nếu archive phù hợp.
+Here, `dest` instructs the exporter to **write the image archive to a file** rather than loading it directly via `--load`. After `docker load -i`, Docker Engine registers the image and can run it with its configured metadata if the archive is compatible.
 
-Docker image archive không phải rootfs tar từ `type=tar`. Với hệ thống dùng image store cổ điển, tính năng nạp **multi-platform** qua Docker exporter có giới hạn; ví dụ này chọn một platform cho an toàn và dễ dự đoán.
+A Docker image archive is not a `type=tar` rootfs tarball. On engines using the classic image store, loading **multi-platform** archives via the Docker exporter has limitations; this example picks a single platform for safety and predictability.
 
-### 9.2. OCI image layout: `type=oci,dest=...`
+### 9.2. OCI Image Layout: `type=oci,dest=...`
 
 ```bash
 docker buildx build \
@@ -362,7 +362,7 @@ docker buildx build \
 tar -tf ./image.oci.tar
 ```
 
-Một OCI image layout archive thường chứa các thành phần như:
+An OCI image layout archive typically contains entries such as:
 
 ```text
 oci-layout
@@ -370,20 +370,20 @@ index.json
 blobs/sha256/...
 ```
 
-Đây là bố cục OCI với manifest/index, config và content-addressed blobs. Không nên giả định `docker load` trên **mọi phiên bản Docker Engine/image store** đều hỗ trợ nạp trực tiếp OCI layout tar. Khi cần nhập hoặc chuyển đổi, dùng công cụ/importer hỗ trợ OCI phù hợp và kiểm chứng format/manifest của artifact.
+This follows the OCI layout with manifests/indexes, configs, and content-addressed blobs. Do not assume `docker load` across **every Docker Engine/image store version** can directly import OCI layout tarballs. Use an OCI-compatible importer/converter when ingesting or inspecting, and verify the artifact's format and manifests.
 
-### 9.3. So sánh bốn loại output hệ thống tệp
+### 9.3. Comparing the Four Filesystem-Written Outputs
 
-| Exporter | Nội dung đầu ra | Có metadata image để chạy? | Cách kiểm tra |
+| Exporter | Output contents | Contains runnable image metadata? | How to inspect |
 |---|---|---|---|
-| `type=local` | File tree/root filesystem dưới thư mục đích | Không theo định dạng image | Liệt kê và đọc file trong thư mục |
-| `type=tar` | Tar của root filesystem | Không theo định dạng image | `tar -tf`, giải nén có kiểm soát |
-| `type=docker,dest=...` | Archive image theo định dạng Docker | Có | `docker load`, `docker image inspect` |
-| `type=oci,dest=...` | OCI image layout trong tar | Có | Xem `oci-layout`/`index.json`, dùng OCI-aware importer |
+| `type=local` | Directory tree / root filesystem under `dest` | Not in image format | List and read files in the directory |
+| `type=tar` | Tarball of root filesystem | Not in image format | `tar -tf`, controlled extraction |
+| `type=docker,dest=...` | Docker-format image archive | Yes | `docker load`, `docker image inspect` |
+| `type=oci,dest=...` | OCI image layout inside a tar | Yes | Inspect `oci-layout`/`index.json`, use OCI-aware importer |
 
-## 10. Multi-platform: quyết định cách xuất trước khi build
+## 10. Multi-Platform: Decide the Export Strategy Before Building
 
-Buildx có thể build nhiều platform trong một lệnh:
+Buildx can build multiple platforms in one command:
 
 ```bash
 docker buildx build \
@@ -393,29 +393,29 @@ docker buildx build \
   .
 ```
 
-Đây là tình huống điển hình để tạo **image index/manifest list** trên registry. Nhưng việc build cho nhiều platform không có nghĩa:
+This is the standard pattern for publishing an **image index/manifest list** to a registry. Building for multiple platforms does not imply:
 
-- Docker image store cục bộ nào cũng tải được mọi biến thể.
-- Root filesystem exporter tự biết cách gộp các hệ điều hành/kiến trúc thành một cây file duy nhất có thể chạy.
-- File tar OCI/Docker hay registry manifest sẽ giống nhau ở mọi cấu hình exporter.
+- Every local Docker image store can load all variants.
+- Root filesystem exporters automatically merge multiple OS/architectures into one runnable file tree.
+- OCI/Docker tarballs or registry manifests look identical across exporter settings.
 
-Khi xuất file tree cho nhiều platform, hãy phân tách đích hoặc kiểm tra hành vi tạo thư mục con platform. Khi xuất image đa nền tảng, cần builder, base image và công cụ chạy phù hợp, đồng thời kiểm tra từng manifest con/kiến trúc trong registry hoặc OCI layout.
+When exporting file trees across multiple platforms, separate destinations or inspect platform subdirectory behavior. When exporting multi-platform images, ensure suitable builders, base images, and runtime tooling, and inspect each per-architecture manifest inside the registry or OCI layout.
 
-Với ứng dụng có binary biên dịch, ngay cả khi Dockerfile giống nhau, `linux/amd64` và `linux/arm64` có thể chứa binary khác. **Digest của index** và **digest manifest từng platform** là các đối tượng khác nhau; nếu pin image ở môi trường triển khai, phải hiểu đang pin cấp nào.
+For compiled applications, even with the same Dockerfile, `linux/amd64` and `linux/arm64` produce different binaries. The **index digest** and **individual platform manifest digests** are distinct objects; when pinning images in deployment environments, know which level you are pinning.
 
-## 11. Cache export khác với export artifact
+## 11. Cache Export Is Different from Artifact Export
 
-BuildKit có những tùy chọn riêng cho **cache**:
+BuildKit has dedicated flags for **caching**:
 
 ```bash
-# Ví dụ cú pháp cache local, không tạo một image chạy được trong thư mục này.
+# Local cache syntax example; does not create a runnable image in ./build-cache.
 docker buildx build \
   --cache-to=type=local,dest=./build-cache \
   -t demo/buildx-export:cache-test \
   --load \
   .
 
-# Dùng lại cache local ở lần build tiếp theo.
+# Reuse local cache on the next build.
 docker buildx build \
   --cache-from=type=local,src=./build-cache \
   -t demo/buildx-export:cache-test2 \
@@ -423,9 +423,9 @@ docker buildx build \
   .
 ```
 
-`--cache-to=type=local,dest=...` lưu dữ liệu **cache build** cho lần sau, khác với `--output=type=local,dest=...` xuất filesystem kết quả. Hai thư mục có cấu trúc và mục tiêu hoàn toàn khác nhau.
+`--cache-to=type=local,dest=...` stores **build cache** for future builds, unlike `--output=type=local,dest=...` which exports the resulting filesystem. Both directories have completely different structures and purposes.
 
-Tương tự, cache có thể xuất lên registry trong CI khi builder hỗ trợ:
+Similarly, cache can be exported to a registry in CI when supported by the builder:
 
 ```bash
 docker buildx build \
@@ -436,27 +436,27 @@ docker buildx build \
   .
 ```
 
-Ở đây **ref cache** phục vụ việc tái sử dụng bước build; **ref image** là artifact sẽ triển khai. Đừng dùng cùng một ref cho cache và image phát hành nếu không có cơ chế quản lý rõ ràng, vì chúng có định dạng/vòng đời riêng.
+Here the **cache ref** accelerates future builds, while the **image ref** is the deployable artifact. Avoid sharing the same ref between cache and release images unless managed explicitly, as they have separate formats and lifecycles.
 
-Cache có thể chứa metadata và nội dung build cần được bảo vệ. Secret mount của BuildKit được thiết kế để không đưa nội dung secret vào layer mặc định, nhưng nếu lệnh `RUN` chủ động ghi secret vào filesystem, log hoặc artifact, việc export cache/image có thể làm lộ dữ liệu. Kiểm soát quyền truy cập cache registry cũng quan trọng như quyền truy cập kho image.
+Caches can store metadata and build contents that require protection. BuildKit secret mounts keep secret values out of layers by default, yet if a `RUN` command deliberately writes a secret into the filesystem, logs, or artifacts, exporting caches or images can expose it. Securing registry cache ACLs is just as important as securing image repositories.
 
-## 12. Kiểm tra đầu ra và truy vết build
+## 12. Verifying Outputs and Build Traceability
 
-Quy trình CI/CD nên xác minh **đúng đích xuất** chứ không chỉ kiểm tra process `docker buildx build` trả exit code 0.
+CI/CD pipelines should verify the **actual export destination**, not merely that `docker buildx build` exited with code 0.
 
-| Sau kiểu export | Bằng chứng nên thu thập | Không nên suy luận |
+| After export type | Evidence to collect | Do not assume |
 |---|---|---|
-| `--load` | `docker image inspect`, chạy smoke test bằng `docker run` | Không mặc định image đã push tới registry |
-| `--push` | Registry manifest/index, digest xuất bản, pull test theo platform | Không mặc định image đã nạp vào daemon local |
-| `type=local` | Tên file, nội dung, hash/checksum artifact | Không coi thư mục này là image archive |
-| `type=tar` | Danh sách file/tar checksum | Không dùng `docker load` nếu đây chỉ là rootfs tar |
-| `type=docker` | Kiểm tra archive, `docker load` vào môi trường thích hợp | Không giả định multi-platform luôn được hỗ trợ |
-| `type=oci` | OCI layout/index, manifest và digest, importer tương thích | Không mặc định importer Docker nào cũng đọc được |
-| `--cache-to` | Cache tồn tại và `--cache-from` dùng lại được | Không coi cache ref là image deploy |
+| `--load` | `docker image inspect`, smoke test with `docker run` | Do not assume image was pushed to registry |
+| `--push` | Registry manifest/index, published digest, pull test per platform | Do not assume image was loaded into local daemon |
+| `type=local` | Filenames, contents, artifact hashes/checksums | Do not treat directory as an image archive |
+| `type=tar` | File listing / tar checksum | Do not pass to `docker load` if it is only a rootfs tar |
+| `type=docker` | Archive verification, `docker load` in target environment | Do not assume multi-platform load is always supported |
+| `type=oci` | OCI layout/index, manifest and digest, compatible importer | Do not assume every Docker importer reads it directly |
+| `--cache-to` | Cache exists and `--cache-from` reuses it | Do not treat cache ref as a deployable image |
 
-### 12.1. Ghi metadata build
+### 12.1. Recording Build Metadata
 
-Buildx có thể xuất metadata về kết quả qua `--metadata-file`:
+Buildx can emit result metadata via `--metadata-file`:
 
 ```bash
 docker buildx build \
@@ -465,13 +465,13 @@ docker buildx build \
   --load -t demo/buildx-export:metadata .
 ```
 
-Tùy phiên bản Buildx, exporter và cấu hình, JSON metadata có thể chứa digest hoặc thông tin bổ sung. Cần **đọc các trường thực sự tồn tại**, không tự giả định digest này luôn là digest manifest ở registry khi chỉ xuất local.
+Depending on Buildx version, exporter, and configuration, the JSON metadata may include digests and additional fields. Always **inspect the fields actually emitted**, rather than assuming a local-only export yields a registry manifest digest.
 
-Nếu quy trình yêu cầu kiểm chứng chuỗi cung ứng, hãy kết hợp source commit, Dockerfile/build args, base image digest, platform, builder version, SBOM, provenance/attestations và digest của artifact đã phát hành. Việc bật attestations hoặc thay đổi cấu hình export có thể ảnh hưởng image index/digest ở registry; điều đó cần được ghi nhận khi so sánh build.
+For supply-chain verification, combine source commit, Dockerfile/build args, base image digest, platform, builder version, SBOM, provenance/attestations, and the released artifact digest. Enabling attestations or changing export settings can alter the registry image index/digest; account for this when comparing builds.
 
-### 12.2. Hướng dẫn kiểm chứng file export
+### 12.2. Guidelines for Verifying Exported Files
 
-Với artifact có thể phân phối, nên tính checksum trên **tệp xuất thực tế** thay vì tính từ log:
+For distributable file artifacts, compute checksums directly on the **actual exported file** rather than inferring from logs:
 
 ```bash
 sha256sum ./artifact-rootfs.tar
@@ -479,28 +479,27 @@ sha256sum ./docker-image.tar
 sha256sum ./image.oci.tar
 ```
 
-Lệnh `sha256sum` thuộc môi trường POSIX phổ biến; trên PowerShell có thể dùng `Get-FileHash`. Hash file archive sẽ phụ thuộc chính byte archive được tạo, bao gồm metadata/format và cách export; hash giống nhau có ý nghĩa so sánh **archive**, không tự chứng minh binary bên trong đáp ứng yêu cầu bảo mật.
+`sha256sum` is standard on POSIX systems; on PowerShell use `Get-FileHash`. An archive hash depends on the exact archive bytes produced, including metadata, formatting, and exporter behavior; matching hashes compare **archives**, not whether internal binaries satisfy security requirements.
 
-## 13. Lỗi phổ biến và cách xử lý
+## 13. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/giải quyết |
+| Symptom | Possible cause | Verification / fix |
 |---|---|---|
-| Build báo thành công nhưng `docker image ls` không thấy image | Builder `docker-container` không có output nạp vào Engine | Kiểm tra `docker buildx ls`; build với `--load` hoặc pull image đã push |
-| Buildx cảnh báo không chỉ định output | Builder không tự load, kết quả nằm trong build cache | Chọn `--load`, `--push` hoặc `--output` đúng mục đích |
-| `--load` multi-platform thất bại | Image store/exporter không hỗ trợ nhập multi-platform | Dùng single platform local, containerd image store hỗ trợ hoặc push index lên registry |
-| `--push` báo unauthorized/denied | Chưa login, sai repository, token không có quyền | Kiểm tra registry hostname, `docker login` và permission |
-| `--push` thất bại vì platform | Builder không build được target, thiếu runtime/emulation hoặc base image không có platform | `docker buildx inspect --bootstrap`; kiểm tra `imagetools inspect`, builder node |
-| `--output=type=local` làm xuất hiện rất nhiều file | Stage xuất có cả filesystem base image | Tạo stage `FROM scratch AS artifact` và export bằng `--target artifact` |
-| Output directory gây cache/context phình to | Thư mục output nằm trong build context và bị `COPY . .` kéo vào | Đưa dest ra ngoài context hoặc thêm vào `.dockerignore` |
-| `docker load -i rootfs.tar` thất bại | `type=tar` là filesystem tar, không có metadata Docker image | Dùng `type=docker,dest=...` để tạo Docker archive |
-| `docker load` không nhận OCI archive | Importer/image store không hỗ trợ định dạng này | Dùng công cụ OCI-aware hoặc exporter Docker khi phù hợp |
-| Pull tag được nhưng architecture sai | Đang dùng manifest/platform khác với đích build | Kiểm tra index và `--platform`, pin digest phù hợp |
-| `docker run` không tìm thấy image sau `--push` | Push không tự load vào Engine cục bộ | `docker pull` từ registry hoặc build riêng với `--load` |
-| Dùng `--cache-to` nhưng không có image để chạy | Cache export không phải output artifact | Thêm output exporter phù hợp và kiểm chứng qua image store/registry |
-| `docker images` hiển thị tag cũ | CLI đang dùng daemon/context khác hoặc không ghi đè tag tại đó | Kiểm tra `docker context show`, builder, `image inspect`, digest |
-| Khác digest dù cùng Dockerfile | Platform, base image, metadata, compression, attestation hoặc dữ liệu động khác | So sánh input, output format, layer/config và provenance |
+| Build succeeds yet `docker image ls` shows no image | `docker-container` builder had no Engine-loading output | Check `docker buildx ls`; build with `--load` or pull pushed image |
+| Buildx warns no output was specified | Builder does not auto-load; result stays in build cache | Specify `--load`, `--push`, or `--output` for your goal |
+| Multi-platform `--load` fails | Image store/exporter lacks multi-platform load support | Use single platform locally, containerd image store, or `--push` to registry |
+| `--push` fails with unauthorized/denied | Not logged in, wrong repository, insufficient token scope | Verify registry hostname, `docker login`, and permissions |
+| `--push` fails due to platform | Builder cannot execute target, lacks runtime/emulation, or base lacks platform | `docker buildx inspect --bootstrap`; check `imagetools inspect`, builder nodes |
+| `--output=type=local` writes huge OS file tree | Exported stage includes full base image filesystem | Add `FROM scratch AS artifact` stage and export `--target artifact` |
+| Output directory bloats cache/context | Destination sits inside build context and `COPY . .` reads it | Move `dest` outside context or add to `.dockerignore` |
+| `docker load -i rootfs.tar` fails | `type=tar` is filesystem tar without Docker image metadata | Use `type=docker,dest=...` to produce a Docker archive |
+| `docker load` rejects OCI archive | Importer/image store lacks support for that format | Use OCI-aware tooling or Docker exporter as appropriate |
+| Tag pulls cleanly yet wrong architecture runs | Manifest/platform mismatch with target host | Check index and `--platform`, pin proper digest |
+| `docker run` cannot find image after `--push` | Push does not auto-load into local Engine | `docker pull` from registry or build separately with `--load` |
+| `docker images` shows stale tag | CLI connected to another daemon/context or didn't overwrite there | Check `docker context show`, builder, `image inspect`, digest |
+| Different digest from identical Dockerfile | Different platform, base image, metadata, compression, attestation, or timestamps | Compare inputs, output format, layers/config, and provenance |
 
-### 13.1. Bộ lệnh chẩn đoán ưu tiên
+### 13.1. Priority Diagnostic Commands
 
 ```bash
 docker context show
@@ -511,52 +510,52 @@ docker image ls
 docker system df -v
 ```
 
-Nếu vấn đề thuộc registry, tiếp tục bằng `docker buildx imagetools inspect REF`; nếu thuộc tệp export, kiểm tra loại file và cấu trúc nội dung; nếu thuộc Docker Engine local, kiểm tra `docker image inspect` và chạy container thử trên đúng daemon.
+If the issue is registry-side, continue with `docker buildx imagetools inspect REF`; if file-export-side, inspect file type and layout; if local-Engine-side, run `docker image inspect` and test a container on the exact daemon.
 
-## 14. Lựa chọn exporter trong quy trình DevOps
+## 14. Choosing Exporters in DevOps Workflows
 
-Một quy trình thực tế có thể dùng các exporter khác nhau qua từng giai đoạn:
+A real workflow often uses different exporters across stages:
 
 ```mermaid
 flowchart LR
     A["Developer build"] --> B["--load"]
-    B --> C["Smoke test bằng docker run"]
-    C --> D["CI build đa nền tảng"]
-    D --> E["--push vào registry"]
-    D --> F["type=local: artifact/coverage"]
-    E --> G["Deploy bằng digest đã kiểm tra"]
-    F --> H["Lưu artifact CI"]
+    B --> C["Smoke test with docker run"]
+    C --> D["Multi-platform CI build"]
+    D --> E["--push to registry"]
+    D --> F["type=local: artifacts/coverage"]
+    E --> G["Deploy via verified digest"]
+    F --> H["Store CI artifact"]
 ```
 
-- **Phát triển local:** ưu tiên `--load` để chạy thử image; cố định một platform phù hợp máy.
-- **Pipeline phát hành:** dùng `--push` với registry có phân quyền, kiểm tra manifest/digest, ký/attest theo chính sách và triển khai bằng digest.
-- **Build tạo static artifact:** dùng `--target artifact --output=type=local,dest=...` hoặc `type=tar` để lấy file, tránh đóng gói cả runtime image khi không cần.
-- **Bàn giao offline:** chọn `type=docker` hoặc `type=oci` theo importer và chính sách lưu trữ; kiểm chứng checksum/tính tương thích.
-- **Tối ưu tốc độ:** cấu hình cache riêng, không lẫn cache output với image/artifact output.
+- **Local development:** prefer `--load` for quick container tests; pick a single platform matching your machine.
+- **Release pipelines:** use `--push` to an access-controlled registry, verify manifests/digests, sign/attest per policy, and deploy by digest.
+- **Static artifact builds:** use `--target artifact --output=type=local,dest=...` or `type=tar` to extract files without bundling an unnecessary runtime image.
+- **Offline handoff:** pick `type=docker` or `type=oci` matching the target importer and retention policy; verify checksums and compatibility.
+- **Speed optimization:** configure caching separately; never mix cache output with image/artifact output.
 
-Với Docker Compose, `docker compose build` và `docker compose up` thường hướng tới việc build image để chạy các service ở Docker Engine liên quan; điều này khác workflow xuất artifact `type=local` hoặc image index đa nền tảng tới registry qua Buildx. Khi xây pipeline có nhiều đích xuất, nên chạy các lệnh `docker buildx build` riêng và nêu rõ exporter thay vì suy luận Compose sẽ lưu kết quả theo ý định của CI.
+With Docker Compose, `docker compose build` and `docker compose up` target building images to run services on the associated Docker Engine; that differs from Buildx workflows exporting `type=local` artifacts or multi-platform registry image indexes. For pipelines with multiple export targets, invoke explicit `docker buildx build` commands stating the exact exporter rather than assuming Compose will save artifacts where CI expects.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Tại sao `docker buildx build -t demo/app:1 .` có thể báo thành công nhưng `docker image ls` không thấy tag?
-2. `--load` và `--push` khác nhau ở nơi lưu kết quả và cách kiểm chứng thế nào?
-3. Khi nào `--target artifact --output=type=local,dest=./out` hợp lý hơn xuất một image Docker?
-4. Vì sao `type=tar` không tương đương `type=docker,dest=image.tar`?
-5. Trong một OCI image layout có những file/đường dẫn nền tảng nào? Vì sao `docker load` không phải lúc nào cũng nhập được?
-6. Khi build đa nền tảng, điều kiện nào khiến `--load` gặp giới hạn? Cách phân phối phù hợp thay thế là gì?
-7. `--cache-to=type=local,dest=...` khác `--output=type=local,dest=...` ở điểm nào?
-8. Vì sao một image được push lên registry nhưng không xuất hiện trong image store local có thể là hành vi đúng?
-9. Khi cần đo tính tái lập, digest của image config, layer và manifest/index có nhất thiết giống nhau không?
-10. Vì sao nên đưa thư mục output Buildx ra ngoài build context hoặc thêm vào `.dockerignore`?
-11. Bản build chỉ xuất `type=local` root filesystem của stage `runtime` có thể mang theo những tệp không mong đợi nào?
-12. Trước khi triển khai image từ registry, cần kiểm chứng thông tin nào ngoài việc lệnh `--push` đã trả exit code 0?
+1. Why can `docker buildx build -t demo/app:1 .` report success while `docker image ls` shows no tag?
+2. How do `--load` and `--push` differ in storage destination and verification?
+3. When does `--target artifact --output=type=local,dest=./out` make more sense than exporting a Docker image?
+4. Why is `type=tar` not equivalent to `type=docker,dest=image.tar`?
+5. What fundamental files/paths exist in an OCI image layout? Why can `docker load` not always import it?
+6. During multi-platform builds, when does `--load` hit limitations? What is the standard alternative distribution path?
+7. How does `--cache-to=type=local,dest=...` differ from `--output=type=local,dest=...`?
+8. Why is an image pushed to a registry not appearing in the local image store expected behavior?
+9. When measuring reproducibility, must image config, layer, and manifest/index digests all match?
+10. Why should Buildx output directories sit outside the build context or inside `.dockerignore`?
+11. What unwanted files might exporting `type=local` of a `runtime` stage include?
+12. Before deploying an image from a registry, what must be verified beyond `--push` exiting 0?
 
-### Gợi ý đối chiếu
+### Comparison Hints
 
-- **Câu 1–2:** Driver/exporter quyết định nơi xuất; `--load` đưa vào image store của Docker Engine, `--push` đưa lên registry.
-- **Câu 3–5:** `local`/`tar` là root filesystem; `docker`/`oci` có metadata image. Tính tương thích importer phải được kiểm tra.
-- **Câu 6–8:** Local classic store có giới hạn đa nền tảng; registry là đích phổ biến cho image index. Cache export khác output image.
-- **Câu 9–10:** Config, filesystem layers và manifest/index là những đối tượng khác nhau; output trong context có thể ảnh hưởng cache và bloat.
-- **Câu 11–12:** Export rootfs của runtime stage có thể mang theo cả base filesystem; phát hành cần xác minh digest, platform, quyền registry và provenance.
+- **Questions 1–2:** Driver/exporter governs destination; `--load` targets Docker Engine's image store, `--push` targets a registry.
+- **Questions 3–5:** `local`/`tar` are root filesystems; `docker`/`oci` carry image metadata. Importer compatibility must be verified.
+- **Questions 6–8:** Classic local stores restrict multi-platform loading; registries are standard for image indexes. Cache export differs from image output.
+- **Questions 9–10:** Configs, filesystem layers, and manifests/indexes are distinct objects; outputs inside context can bust cache and cause bloat.
+- **Questions 11–12:** Exporting a runtime stage's rootfs carries the entire base OS filesystem; releases require verifying digest, platform, registry ACLs, and provenance.
 
-**Nguyên tắc kết luận:** BuildKit quyết định cách xây kết quả, còn **exporter quyết định kết quả được gửi đi đâu và ở định dạng gì**. Chọn đúng `--load`, `--push`, `type=local`, `type=tar`, `type=docker` hoặc `type=oci`, rồi kiểm chứng tại chính đích xuất đó, sẽ giúp bản dựng Docker trở thành artifact có thể chạy thử, phân phối và truy vết rõ ràng trong quy trình triển khai.
+**Concluding principle:** BuildKit determines how results are built, while **the exporter determines where results go and in what format**. Selecting the right `--load`, `--push`, `type=local`, `type=tar`, `type=docker`, or `type=oci` and verifying at that exact destination turns Docker builds into testable, distributable, and traceable deployment artifacts.

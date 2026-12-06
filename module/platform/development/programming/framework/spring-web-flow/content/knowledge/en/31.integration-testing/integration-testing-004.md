@@ -1,80 +1,80 @@
-# Kiểm tra binding, conversion và validation từ dữ liệu form
+# Testing Binding, Conversion, and Validation from Form Data
 
-Trong **Spring Web Flow**, một màn hình nhập liệu là một phần của hành trình gồm nhiều **state, event, transition và subflow**. Người dùng có thể nhập thông tin giao hàng ở `view-state`, nhấn **Tiếp tục** để xem lại đơn, rồi xác nhận để hệ thống gọi `action-state` thực hiện nghiệp vụ. Muốn hành trình an toàn, dữ liệu HTTP phải được **bind** vào đúng model, **convert** sang kiểu Java thích hợp và **validate** trước khi được phép chuyển sang bước tiếp theo.
+In **Spring Web Flow**, an input screen is part of a journey made up of multiple **states, events, transitions, and subflows**. Users can enter shipping details in a `view-state`, click **Continue** to review the order, and then confirm so the system invokes an `action-state` to execute business logic. For the journey to be safe, HTTP data must be **bound** to the right model, **converted** to appropriate Java types, and **validated** before being allowed to advance to the next step.
 
-Bài học thuộc chương **Kiểm thử tích hợp**, tập trung vào việc **kiểm tra binding, conversion và validation từ dữ liệu form trong chuỗi HTTP thực tế**, không chỉ gọi trực tiếp một validator hoặc một converter. Mục tiêu là chứng minh rằng Spring MVC chuyển request vào đúng flow execution, dữ liệu người dùng đến được Web Flow binder, lỗi được trả về đúng màn hình và action nghiệp vụ không chạy khi form chưa hợp lệ.
+This lesson belongs to the **Integration Testing** chapter and focuses on **testing binding, conversion, and validation from form data across the real HTTP chain**, rather than merely calling a validator or converter directly. The goal is to prove that Spring MVC routes requests into the right flow execution, user data reaches the Web Flow binder, errors are returned to the right screen, and business actions do not run when the form is invalid.
 
-Các ví dụ dùng phong cách cấu hình **Spring Web Flow 2.x** và Spring MVC. Hãy kiểm tra khả năng tương thích của API, dependency, phiên bản Spring, JSP/Thymeleaf và cơ chế validator thực tế trước khi đưa trực tiếp vào dự án.
+Examples use **Spring Web Flow 2.x** and Spring MVC configuration style. Check API compatibility, dependencies, Spring versions, JSP/Thymeleaf setup, and actual validator wiring before adopting snippets directly in a project.
 
-## 1. Vì sao cần kiểm thử tích hợp thay vì chỉ unit test?
+## 1. Why Integration Tests Are Needed Instead of Just Unit Tests
 
-Một unit test có thể xác minh `Integer.valueOf("3")` thành công, hoặc `OrderFormValidator` từ chối số lượng âm. Nhưng hai kết quả đó **không chứng minh**:
+A unit test can verify that `Integer.valueOf("3")` succeeds, or that `OrderFormValidator` rejects negative quantities. However, those two results **do not prove**:
 
-- HTTP form gửi đúng tên property và đúng event của Web Flow.
-- `FlowHandlerMapping` và `FlowHandlerAdapter` đưa request tới **execution đang chạy**, thay vì khởi động một flow mới.
-- Web Flow binder chỉ cập nhật những field được cho phép.
-- Conversion service dùng trong **Web Flow** thực sự biết cách chuyển giá trị request sang kiểu Java.
-- Validator được cấu hình và được gọi vào đúng thời điểm.
-- Binding hoặc validation thất bại **chặn transition** sang bước xử lý nghiệp vụ.
-- Thông báo lỗi và giá trị người dùng đã nhập xuất hiện ở đúng view.
-- Request tiếp theo giữ session, execution key và model đúng.
+- The HTTP form sends the exact property names and Web Flow event names.
+- `FlowHandlerMapping` and `FlowHandlerAdapter` route the request to **the active execution**, rather than starting a new flow.
+- The Web Flow binder only updates permitted fields.
+- The conversion service used inside **Web Flow** actually knows how to convert request values to Java types.
+- The validator is wired and invoked at the right moment.
+- Binding or validation failures **block transitions** to the business processing step.
+- Error messages and user-entered values appear on the right view.
+- Subsequent requests preserve the session, execution key, and model properly.
 
-Đây là khác biệt giữa kiểm tra **một hàm** với kiểm tra **toàn bộ đường đi của dữ liệu và điều hướng**.
+This is the difference between testing **a single function** and testing **the full pipeline of data and navigation**.
 
-| Mức kiểm thử | Điều chứng minh tốt | Điều chưa chứng minh |
+| Testing Level | What It Proves Well | What It Does Not Prove |
 | --- | --- | --- |
-| Unit test converter | Phép chuyển kiểu hoạt động với input đã cho | Web Flow thực sự sử dụng converter đó |
-| Unit test validator | Một model có lỗi bị đánh dấu đúng | Validator được kích hoạt khi submit event |
-| Flow-execution test | Engine xử lý event, binding, validation và state theo test context | HTTP routing, form action, cookie/session và render template thực |
-| MockMvc + Web Flow | Spring MVC mapping/adapter, request parameter, session, response/view chọn đúng | JSP engine và trình duyệt thực có thể chưa được chạy đầy đủ |
-| Servlet-container/browser test | Form HTML, cookie, redirect, CSRF, template và chuỗi request thực | Không thay thế các test nhánh chi tiết ở tầng engine |
+| Converter unit test | Type conversion works for given inputs | Web Flow actually uses that converter |
+| Validator unit test | An invalid model is flagged properly | The validator triggers on event submission |
+| Flow-execution test | Engine handles events, binding, validation, and states in test context | HTTP routing, form actions, cookies/sessions, real template rendering |
+| MockMvc + Web Flow | Spring MVC mapping/adapter, request parameters, session, selected response/view | JSP engine and real browser behavior may not execute fully |
+| Servlet-container/browser test | HTML forms, cookies, redirects, CSRF, templates, real request chain | Does not replace fine-grained branch tests at the engine layer |
 
-Nên dùng **unit test** để kiểm tra nhiều biến thể dữ liệu, **flow-execution test** để kiểm tra chuyển trạng thái và **một tập integration test HTTP** để chứng minh các lớp làm việc cùng nhau.
+Use **unit tests** for numerous data variations, **flow-execution tests** for state transitions, and **a focused set of HTTP integration tests** to prove the layers work together.
 
-## 2. Chuỗi xử lý form trong một view-state
+## 2. Form Processing Pipeline in a view-state
 
-Giả sử flow `checkout` đang ở state `enterOrder`, có model `orderForm` và transition `next` tới `reviewOrder`. Người dùng gửi form:
+Suppose the `checkout` flow is in the `enterOrder` state, with model `orderForm` and a `next` transition to `reviewOrder`. The user submits the form:
 
 ```http
-POST /checkout?execution=<key-do-framework-cap>
+POST /checkout?execution=<framework-issued-key>
 Content-Type: application/x-www-form-urlencoded
 
 quantity=3&addressLine=12+Nguyen+Hue&deliveryMethod=STANDARD&_eventId_next=
 ```
 
-Mô hình trách nhiệm:
+Responsibility model:
 
 ```mermaid
 flowchart TD
     A["Browser POST<br/>event + form fields + execution key"] --> B["Spring MVC<br/>FlowHandlerMapping / FlowHandlerAdapter"]
-    B --> C["FlowExecutor<br/>resume đúng execution"]
-    C --> D{"Transition có cho phép binding?"}
-    D -->|Có| E["Binder đọc field được phép<br/>conversion sang kiểu Java"]
-    D -->|Không| I["Chọn đường điều hướng được phép"]
-    E --> F{"Lỗi binding/conversion?"}
-    F -->|Có| J["Ghi lỗi, render lại form"]
-    F -->|Không| G{"Transition yêu cầu validation?"}
-    G -->|Có| H["Validator kiểm tra model"]
-    G -->|Không| I
-    H -->|"Có lỗi"| J
-    H -->|"Hợp lệ"| I
-    I --> K["Chuyển tới reviewOrder<br/>hoặc state đích"]
+    B --> C["FlowExecutor<br/>resume active execution"]
+    C --> D{"Does transition allow binding?"}
+    D -->|Yes| E["Binder reads allowed fields<br/>converts to Java types"]
+    D -->|No| I["Select allowed navigation path"]
+    E --> F{"Binding/conversion error?"}
+    F -->|Yes| J["Record errors, re-render form"]
+    F -->|No| G{"Does transition require validation?"}
+    G -->|Yes| H["Validator checks model"]
+    G -->|No| I
+    H -->|"Has errors"| J
+    H -->|"Valid"| I
+    I --> K["Transition to reviewOrder<br/>or target state"]
 ```
 
-Đây là **sơ đồ logic của đường submit thông thường**. Chi tiết vòng đời nội bộ, thời điểm callback và hành vi với lỗi có thể phụ thuộc phiên bản, validator và transition. Đặc biệt, không nên suy rằng mọi lỗi chuyển kiểu đều khiến mọi validator không được gọi; test cần tập trung vào **kết quả người dùng nhìn thấy** và **việc transition không vượt qua điều kiện kiểm tra**.
+This is a **logical diagram of the typical submit path**. Internal lifecycle details, callback timing, and error behavior can depend on version, validator, and transition configuration. In particular, do not assume every conversion error prevents every validator from running; tests should focus on **user-visible outcomes** and **transitions not bypassing checks**.
 
-Trong toàn bộ chuỗi, có bốn khái niệm khác nhau:
+Across the chain, there are four distinct concepts:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Event** | Người dùng muốn làm gì? | `_eventId_next` → `next` |
-| **Binding** | Field này có được gán vào model không? | Gán `quantity`, không cho sửa `approved` |
-| **Conversion** | Chuỗi từ HTTP chuyển được sang kiểu Java không? | `"3"` → `Integer(3)` |
-| **Validation** | Dữ liệu có đáp ứng quy tắc không? | Số lượng phải lớn hơn 0 |
+| **Event** | What does the user want to do? | `_eventId_next` → `next` |
+| **Binding** | Should this field be assigned onto the model? | Assign `quantity`, forbid modifying `approved` |
+| **Conversion** | Can the HTTP string convert to a Java type? | `"3"` → `Integer(3)` |
+| **Validation** | Does the data satisfy business/input rules? | Quantity must be greater than 0 |
 
-## 3. Ví dụ form model và quy tắc kiểm tra
+## 3. Sample Form Model and Validation Rules
 
-Dùng model tách biệt khỏi entity cơ sở dữ liệu:
+Use a model separate from database entities:
 
 ```java
 package com.example.checkout;
@@ -112,16 +112,16 @@ public class OrderForm implements Serializable {
 }
 ```
 
-Ví dụ quy tắc:
+Example rules:
 
-1. `quantity` phải là số nguyên dương.
-2. `addressLine` không được `null`, rỗng hoặc chỉ gồm khoảng trắng.
-3. `deliveryMethod` phải là `STANDARD` hoặc `EXPRESS`.
-4. Giao nhanh (`EXPRESS`) không cho phép số lượng lớn hơn 10.
+1. `quantity` must be a positive integer.
+2. `addressLine` cannot be `null`, empty, or whitespace only.
+3. `deliveryMethod` must be `STANDARD` or `EXPRESS`.
+4. Express delivery (`EXPRESS`) does not allow quantity greater than 10.
 
-Ràng buộc cuối là **cross-field validation** vì cần so sánh hai field. Việc tồn kho thực tế còn đủ hay không là **business rule** phụ thuộc dữ liệu thay đổi ở service, không chỉ là validation form.
+The last constraint is **cross-field validation** because it compares two fields. Whether actual stock is sufficient is a **business rule** depending on changing service data, not merely form validation.
 
-### Spring Validator minh họa
+### Illustrative Spring Validator
 
 ```java
 package com.example.checkout;
@@ -144,41 +144,41 @@ public class OrderFormValidator implements Validator {
 
         if (form.getQuantity() == null) {
             errors.rejectValue("quantity", "order.quantity.required",
-                "Cần nhập số lượng.");
+                "Quantity is required.");
         } else if (form.getQuantity() <= 0) {
             errors.rejectValue("quantity", "order.quantity.positive",
-                "Số lượng phải lớn hơn 0.");
+                "Quantity must be greater than 0.");
         }
 
         String address = form.getAddressLine();
         if (address == null || address.trim().isEmpty()) {
             errors.rejectValue("addressLine", "order.address.required",
-                "Cần nhập địa chỉ giao hàng.");
+                "Shipping address is required.");
         }
 
         String method = form.getDeliveryMethod();
         if (!"STANDARD".equals(method) && !"EXPRESS".equals(method)) {
             errors.rejectValue("deliveryMethod", "order.method.invalid",
-                "Phương thức giao hàng không hợp lệ.");
+                "Invalid delivery method.");
         }
 
         if ("EXPRESS".equals(method)
                 && form.getQuantity() != null
                 && form.getQuantity() > 10) {
             errors.rejectValue("quantity", "order.express.limit",
-                "Giao nhanh chỉ hỗ trợ tối đa 10 sản phẩm.");
+                "Express delivery supports at most 10 items.");
         }
     }
 }
 ```
 
-Tên bean `orderFormValidator` là tên theo convention tương ứng với model `orderForm`. **Việc đặt `@Component` chưa đủ để chứng minh Web Flow đang gọi validator đó**: cần bảo đảm cơ chế tìm/đăng ký validator phù hợp với phiên bản Web Flow, Spring context và cấu hình validation của ứng dụng. Integration test phải kiểm tra điều này bằng cách submit dữ liệu sai và khẳng định flow không chuyển state.
+The bean name `orderFormValidator` follows the convention matching the `orderForm` model. **Annotating `@Component` alone does not prove Web Flow is calling that validator**: you must ensure the validator discovery/registration mechanism matches your Web Flow version, Spring context, and validation setup. Integration tests must prove this by submitting invalid data and confirming the flow does not transition.
 
-Trong validator, kiểm tra `null` trước khi so sánh số lượng. Khi field `quantity=abc` không thể convert thành `Integer`, model có thể không nhận được giá trị mới; không được giả định luôn có một `Integer` hợp lệ để so sánh.
+Inside the validator, check for `null` before comparing quantity. When `quantity=abc` fails conversion to `Integer`, the model may not receive a new value; never assume a valid `Integer` is always present for comparison.
 
-## 4. Định nghĩa flow để test toàn bộ đường đi
+## 4. Flow Definition to Test the Entire Path
 
-Một định nghĩa `checkout.xml` rút gọn:
+A concise `checkout.xml` definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,15 +224,15 @@ Một định nghĩa `checkout.xml` rút gọn:
 </flow>
 ```
 
-Các lớp `OrderForm`, `checkoutAction`, validator, view và cơ chế xử lý lỗi được ứng dụng cung cấp. Ví dụ `checkoutAction.place` phải trả event `placed` hoặc `outOfStock` đúng hợp đồng; nếu ném exception, exception không mặc nhiên biến thành event `outOfStock`.
+`OrderForm`, `checkoutAction`, the validator, views, and error handling are provided by the application. For instance, `checkoutAction.place` must return `placed` or `outOfStock` per contract; if it throws an exception, that exception does not automatically become an `outOfStock` event.
 
-Test cần phân biệt hai đường:
+Tests should distinguish two paths:
 
-**Đường form hợp lệ:**
+**Valid form path:**
 
 ```text
 enterOrder
-  -- POST next, quantity=3, addressLine có giá trị,
+  -- POST next, quantity=3, non-empty addressLine,
      deliveryMethod=STANDARD -->
 reviewOrder
   -- POST confirm -->
@@ -241,23 +241,23 @@ placeOrder
 completed
 ```
 
-**Đường dữ liệu form sai:**
+**Invalid form data path:**
 
 ```text
 enterOrder
   -- POST next, quantity=abc -->
 binding/conversion error
-  → vẫn ở enterOrder, hiển thị lỗi, chưa gọi checkoutAction.place
+  → stays on enterOrder, displays error, checkoutAction.place not called
 
 enterOrder
   -- POST next, quantity=-3 -->
 validation error
-  → vẫn ở enterOrder, hiển thị lỗi, chưa vào reviewOrder
+  → stays on enterOrder, displays error, does not reach reviewOrder
 ```
 
-## 5. Kiểm tra binder chỉ nhận field được cho phép
+## 5. Testing That the Binder Only Accepts Permitted Fields
 
-`<binder>` trong `view-state` khai báo danh sách property mà request có thể gán vào model:
+`<binder>` in a `view-state` declares the list of properties a request may bind onto the model:
 
 ```xml
 <binder>
@@ -267,7 +267,7 @@ validation error
 </binder>
 ```
 
-Giả sử domain có một thuộc tính `approved` hoặc `unitPrice` do server kiểm soát. Client tự gửi thêm:
+Suppose the domain has a server-controlled property `approved` or `unitPrice`. The client extra-submits:
 
 ```text
 quantity=3
@@ -278,76 +278,76 @@ unitPrice=0
 _eventId_next=
 ```
 
-Test phải xác nhận **các property không được khai báo không bị cập nhật từ HTTP**. Hành vi cụ thể của binder đối với tham số ngoài danh sách (bỏ qua hay ghi nhận lỗi) cần được xác nhận theo cấu hình và phiên bản; không ép test vào một phản hồi HTTP cố định khi mục tiêu là chống mass assignment.
+Tests must confirm **undeclared properties are not updated from HTTP**. Exact binder behavior for unlisted parameters (ignoring or recording an error) should be verified according to configuration and version; do not lock tests to a single HTTP status when the goal is preventing mass assignment.
 
-**Không dùng entity JPA trực tiếp làm form model nếu chứa field nhạy cảm không nên bind.** Một DTO riêng với những trường thực sự được phép nhập, kết hợp binder whitelist và kiểm tra quyền ở service, tạo nhiều lớp bảo vệ hơn.
+**Never use a JPA entity directly as a form model if it contains sensitive fields that must not be bound.** A dedicated DTO containing only permitted input fields, combined with binder whitelisting and service-layer authorization checks, builds defense in depth.
 
-### Trường bắt buộc không đồng nghĩa giá trị hợp lệ
+### Required Field Does Not Mean Valid Value
 
-`required="true"` thể hiện yêu cầu binding của một property nhưng không thay thế kiểm tra nội dung. Chuỗi `"   "` có thể là một giá trị chuỗi được bind thành công mà vẫn phải bị validator xem là địa chỉ rỗng. Chuỗi `"abc"` đối với `Integer` là lỗi conversion trước khi có giá trị số để kiểm tra quy tắc `> 0`.
+`required="true"` expresses a property binding requirement, not content validation. The string `"   "` may bind successfully as a string yet still be rejected by the validator as a blank address. The string `"abc"` for an `Integer` triggers a conversion error before any numeric value exists to check the `> 0` rule.
 
-Trong test, nên tách ít nhất ba tình huống:
+In tests, separate at least three scenarios:
 
-| Input | Điều cần kiểm tra |
+| Input | What to Verify |
 | --- | --- |
-| Bỏ hẳn `quantity` | Báo thiếu input/binding theo cấu hình |
-| `quantity=abc` | Báo lỗi chuyển kiểu |
-| `quantity=-3` | Báo lỗi validation sau khi chuyển kiểu thành công |
+| Omit `quantity` completely | Missing input/binding error reported per configuration |
+| `quantity=abc` | Type conversion error reported |
+| `quantity=-3` | Validation error reported after successful type conversion |
 
-## 6. Conversion từ form string sang kiểu Java
+## 6. Conversion from Form Strings to Java Types
 
-Dữ liệu của form HTML thường là **chuỗi**. Nếu model khai báo `Integer quantity`, cần conversion `String → Integer`. Nếu model khai báo `LocalDate deliveryDate`, cần bảo đảm conversion cho ngày theo format mà người dùng gửi. Các kiểu `BigDecimal`, enum, UUID hay value object nghiệp vụ cũng có thể yêu cầu quy tắc chuyển kiểu phù hợp.
+HTML form data arrives as **strings**. If the model declares `Integer quantity`, `String → Integer` conversion is needed. If the model declares `LocalDate deliveryDate`, ensure date conversion matches the user-submitted format. Types like `BigDecimal`, enums, UUIDs, or domain value objects may also require appropriate conversion rules.
 
-| Tham số HTTP | Kiểu đích | Kết quả | Lỗi thường gặp |
+| HTTP Parameter | Target Type | Outcome | Common Pitfall |
 | --- | --- | --- | --- |
-| `quantity=3` | `Integer` | `Integer(3)` | Không |
-| `quantity=abc` | `Integer` | Không convert được | Sai định dạng số nguyên |
-| `quantity=2.5` | `Integer` | Thường lỗi conversion | Có phần thập phân |
-| `deliveryDate=2026-12-25` | `LocalDate` | Phụ thuộc converter/formatter | Không có hỗ trợ ngày hoặc format không khớp |
-| `amount=1250.50` | `BigDecimal` | Phụ thuộc quy tắc số/locale | Dấu phân cách thập phân khác dự kiến |
-| `deliveryMethod=EXPRESS` | Enum ứng dụng | Chuyển thành enum nếu converter hỗ trợ | Giá trị không trùng enum hoặc có format khác |
+| `quantity=3` | `Integer` | `Integer(3)` | None |
+| `quantity=abc` | `Integer` | Cannot convert | Invalid integer format |
+| `quantity=2.5` | `Integer` | Usually conversion error | Contains decimal part |
+| `deliveryDate=2026-12-25` | `LocalDate` | Depends on converter/formatter | No date support or format mismatch |
+| `amount=1250.50` | `BigDecimal` | Depends on numeric/locale rules | Unexpected decimal separator |
+| `deliveryMethod=EXPRESS` | App enum | Converts to enum if supported | Value mismatches enum or casing/format differs |
 
-Trong các phiên bản Web Flow sử dụng **Spring Binding**, cần phân biệt hai interface:
+In Web Flow versions using **Spring Binding**, distinguish two interfaces:
 
-- `org.springframework.binding.convert.service.ConversionService` thuộc Spring Binding/Web Flow.
-- `org.springframework.core.convert.ConversionService` thuộc Spring Core, thường dùng cùng hạ tầng binding/formatting của Spring MVC.
+- `org.springframework.binding.convert.service.ConversionService` from Spring Binding/Web Flow.
+- `org.springframework.core.convert.ConversionService` from Spring Core, commonly used with Spring MVC binding/formatting infrastructure.
 
-Chúng **không mặc nhiên là cùng một interface**. Việc đăng ký formatter hoặc converter cho Spring MVC không bảo đảm converter đó đã được Web Flow dùng trong `view-state`. Cần kiểm tra `FlowBuilderServices`, `ConversionService` thích hợp và cơ chế tích hợp của phiên bản đang chạy.
+They are **not automatically the same interface**. Registering a formatter or converter for Spring MVC does not guarantee Web Flow uses that converter inside a `view-state`. Check `FlowBuilderServices`, the appropriate `ConversionService`, and the integration mechanism of your running version.
 
-### Trường ngày tháng và locale
+### Date Fields and Locale
 
-Giả sử người dùng nhập ngày bằng `25/12/2026`. Nếu converter chỉ nhận ISO-8601 `2026-12-25`, dữ liệu sẽ lỗi dù về mặt lịch là ngày hợp lệ. Integration test nên có cả:
+Suppose a user enters a date as `25/12/2026`. If the converter only accepts ISO-8601 `2026-12-25`, the input fails even though it is a valid calendar date. Integration tests should include:
 
-1. Ngày đúng format mà UI yêu cầu.
-2. Ngày sai format.
-3. Ngày không tồn tại (`31/02/2026`).
-4. Các locale cần hỗ trợ, nếu hệ thống chấp nhận nhiều kiểu hiển thị.
+1. A date matching the format required by the UI.
+2. A date in the wrong format.
+3. A nonexistent calendar date (`31/02/2026`).
+4. Supported locales, if the system accepts multiple display formats.
 
-Không nên lặng lẽ chuyển một chuỗi ngày lỗi thành hôm nay hoặc một số tiền lỗi thành `0`. Người dùng cần biết giá trị bị từ chối để sửa, còn service phải nhận dữ liệu đã có kiểu và đã được kiểm tra.
+Never silently coerce an invalid date string to today or an invalid money amount to `0`. Users need to see rejected values to correct them, and services must receive typed, validated data.
 
-## 7. Validation sau conversion: kiểm tra cả kết quả điều hướng
+## 7. Validation After Conversion: Checking Navigation Outcomes Too
 
-Khi conversion thành công, validator có thể kiểm tra field và các quan hệ giữa field:
+Once conversion succeeds, the validator checks individual fields and cross-field relationships:
 
-| Dữ liệu đã bind | Quy tắc | Kết quả mong đợi |
+| Bound Data | Rule | Expected Outcome |
 | --- | --- | --- |
-| `quantity=3`, `STANDARD`, địa chỉ hợp lệ | Hợp lệ | Transition `next` có thể sang `reviewOrder` |
-| `quantity=-3` | Số lượng phải dương | Ở `enterOrder`, lỗi `quantity` |
-| `addressLine="   "` | Không được chỉ có khoảng trắng | Ở `enterOrder`, lỗi `addressLine` |
-| `deliveryMethod=OTHER` | Chỉ nhận `STANDARD`/`EXPRESS` | Ở `enterOrder`, lỗi `deliveryMethod` |
-| `quantity=15` và `EXPRESS` | Giao nhanh tối đa 10 | Ở `enterOrder`, lỗi liên trường |
+| `quantity=3`, `STANDARD`, valid address | Valid | `next` transition advances to `reviewOrder` |
+| `quantity=-3` | Quantity must be positive | Stays on `enterOrder`, error on `quantity` |
+| `addressLine="   "` | Must not be whitespace only | Stays on `enterOrder`, error on `addressLine` |
+| `deliveryMethod=OTHER` | Accepts only `STANDARD`/`EXPRESS` | Stays on `enterOrder`, error on `deliveryMethod` |
+| `quantity=15` and `EXPRESS` | Express max 10 items | Stays on `enterOrder`, cross-field error |
 
-**Validator phải được kích hoạt trong flow execution**, chứ không chỉ được gọi bằng unit test. Một lỗi cấu hình phổ biến là test unit `OrderFormValidator` đạt nhưng submit `quantity=-3` vẫn chuyển tới `reviewOrder`, vì flow không tìm thấy hoặc không gọi validator.
+**The validator must be triggered during flow execution**, not merely invoked in a unit test. A common configuration bug is that `OrderFormValidator` unit tests pass, yet submitting `quantity=-3` still advances to `reviewOrder` because the flow cannot find or never invokes the validator.
 
-Nếu dự án dùng **Bean Validation** với `@NotNull`, `@Min` hay `@NotBlank`, phải có Bean Validation provider và cơ chế tích hợp được kích hoạt. Tùy thế hệ Spring, package annotation có thể là `javax.validation.*` hoặc `jakarta.validation.*`; không nên trộn hai nhóm dependency và mặc định mọi annotation sẽ chạy.
+If the project uses **Bean Validation** (`@NotNull`, `@Min`, `@NotBlank`), a Bean Validation provider and integration wiring must be enabled. Depending on the Spring generation, annotation packages may be `javax.validation.*` or `jakarta.validation.*`; never mix both dependency families and assume all annotations will execute.
 
-### Không trùng lặp thông báo
+### Avoiding Duplicate Messages
 
-Một điều kiện như `quantity > 0` có thể được viết cả trong Spring `Validator` lẫn Bean Validation. Nếu cả hai cùng được chạy mà không phối hợp, người dùng có thể nhận hai thông báo cho cùng một lỗi. Integration test nên kiểm tra **mã lỗi, field được gắn và số lượng thông báo phù hợp**.
+A constraint like `quantity > 0` might be written in both a Spring `Validator` and Bean Validation. If both run uncoordinated, the user may receive two messages for the same error. Integration tests should check **error codes, bound fields, and the expected message count**.
 
-## 8. Event next, back, cancel và chính sách binding/validation
+## 8. `next`, `back`, `cancel` Events and Binding/Validation Policies
 
-Không phải transition nào cũng thể hiện ý định chấp nhận form hiện tại. Đối với event `next`, cần bind/validate trước khi chuyển đến bước xác nhận. Đối với `cancel`, thường không nên bắt người dùng sửa dữ liệu để được hủy hành trình.
+Not every transition expresses intent to accept the current form. For `next`, bind/validate before moving to confirmation. For `cancel`, users usually should not be forced to fix data just to abandon the journey.
 
 ```xml
 <transition on="next" to="reviewOrder" />
@@ -356,59 +356,59 @@ Không phải transition nào cũng thể hiện ý định chấp nhận form h
             bind="false" validate="false" />
 ```
 
-So sánh:
+Comparison:
 
-| Event | Mục đích | Binding | Validation | Điều cần test |
+| Event | Purpose | Binding | Validation | What to Test |
 | --- | --- | --- | --- | --- |
-| `next` | Chấp nhận dữ liệu và đi tiếp | Có | Có | Form sai không được chuyển state |
-| `back` | Quay về bước trước | Tùy nghiệp vụ | Thường không bắt buộc | Không bị kẹt vì form chưa hoàn chỉnh |
-| `cancel` | Hủy hành trình | Thường không | Thường không | Có thể hủy ngay cả khi field không parse được |
-| `saveDraft` | Lưu bản nháp | Có thể có | Quy tắc riêng | Không yêu cầu mọi trường hoàn chỉnh |
-| `confirm` | Xác nhận giao dịch | Tùy state chứa form | Bảo vệ mọi điều kiện còn cần thiết | Action không chạy với dữ liệu không đạt |
+| `next` | Accept data and advance | Yes | Yes | Invalid form cannot change state |
+| `back` | Return to previous step | Depends on domain | Usually optional | Not stuck due to incomplete form |
+| `cancel` | Abandon journey | Usually no | Usually no | Can cancel even with unparseable fields |
+| `saveDraft` | Save draft | Maybe | Custom rules | Does not require every field complete |
+| `confirm` | Confirm transaction | Depends on form state | Guards all remaining conditions | Action never runs with insufficient data |
 
-**`bind="false"` và `validate="false"` không tương đương nhau.** Nếu tắt validation nhưng vẫn bind, converter vẫn có thể gặp lỗi khi người dùng gửi `quantity=abc`. Nếu mục tiêu là hủy và bỏ dữ liệu nhập dở, thường cần bỏ cả binding lẫn validation.
+**`bind="false"` and `validate="false"` are not equivalent.** If you disable validation while keeping binding enabled, the converter can still fail when a user submits `quantity=abc`. When the intent is to cancel and discard incomplete edits, usually disable both binding and validation.
 
-Không nên tắt validation trên transition tạo đơn chỉ để làm test “xanh”. Khi vượt qua bước form, tầng service vẫn phải kiểm tra quyền, bất biến giao dịch và dữ liệu cập nhật theo thời gian thực.
+Never disable validation on an order-submission transition just to make tests "green." Once past the form step, the service layer must still enforce permissions, transaction invariants, and real-time data checks.
 
-## 9. JSP form: tên trường, event và execution URL
+## 9. JSP Forms: Field Names, Events, and Execution URL
 
-Với view `checkout/order` được giải quyết thành JSP, biểu mẫu có thể có cấu trúc:
+With `checkout/order` resolved to a JSP, the form might look like:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <input id="quantity" name="quantity" type="text" />
 
-    <label for="addressLine">Địa chỉ</label>
+    <label for="addressLine">Address</label>
     <input id="addressLine" name="addressLine" type="text" />
 
-    <label for="deliveryMethod">Giao hàng</label>
+    <label for="deliveryMethod">Delivery</label>
     <select id="deliveryMethod" name="deliveryMethod">
-        <option value="STANDARD">Tiêu chuẩn</option>
-        <option value="EXPRESS">Giao nhanh</option>
+        <option value="STANDARD">Standard</option>
+        <option value="EXPRESS">Express</option>
     </select>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-Trong thực tế, cần dùng form tag/view technology tương ứng để **hiển thị thông báo lỗi và giữ giá trị bị từ chối**. Đoạn HTML chỉ làm rõ tên field, event và URL submit. Ký hiệu `flowExecutionUrl` là URL tiếp tục execution được Web Flow cung cấp trong môi trường render tương ứng; không thay thế nó bằng một URL cố định khi ứng dụng cần execution key.
+In practice, use the appropriate form tags/view technology to **render error messages and retain rejected values**. The HTML snippet above clarifies field names, events, and the submit URL. `flowExecutionUrl` is the continuation URL provided by Web Flow in the rendering environment; do not replace it with a static URL when the app requires an execution key.
 
-Các lỗi thường gặp mà integration test cần phát hiện:
+Common mistakes that integration tests should catch:
 
-- Input HTML viết `name="qty"` nhưng model/binder chờ `quantity`.
-- Nút gửi `_eventId_continue` trong khi XML khai báo `on="next"`.
-- Form action trỏ về `/checkout` **không có execution key**, khiến POST không resume đúng lần chạy.
-- Giao diện disable input và không gửi field bắt buộc, nhưng binder vẫn yêu cầu field đó.
-- Select gửi giá trị ngoài tập hợp cho phép.
-- JSP/Thymeleaf không render thông báo field error dù binder đã ghi nhận lỗi.
+- HTML input uses `name="qty"` while the model/binder expects `quantity`.
+- Button submits `_eventId_continue` while the XML declares `on="next"`.
+- Form action points to `/checkout` **without an execution key**, causing POST not to resume the right execution.
+- UI disables an input and omits a required field, while the binder still requires it.
+- `<select>` sends a value outside the allowed set.
+- JSP/Thymeleaf fails to render field error messages even though the binder recorded errors.
 
-**Giới hạn MockMvc đối với JSP:** MockMvc có thể khẳng định handler, status, view name và forward URL, nhưng không nhất thiết thực thi đầy đủ JSP/Servlet engine. Muốn kiểm tra HTML thực sự được tạo ra và giá trị field được render đúng, cần test chạy với servlet container hoặc browser phù hợp.
+**MockMvc limitation with JSP:** MockMvc can assert handler, status, view name, and forward URL, but does not necessarily run the full JSP/Servlet engine. To verify generated HTML and rendered field values, use tests running inside a servlet container or an appropriate browser.
 
-## 10. Tích hợp Spring MVC: xác minh request đến đúng flow
+## 10. Spring MVC Integration: Verifying Requests Reach the Right Flow
 
-Ở tầng web, Spring MVC thường dùng `FlowHandlerMapping` để nhận diện flow URL, `FlowHandlerAdapter` để giao tiếp với `FlowExecutor` và registry để tra cứu định nghĩa flow.
+At the web tier, Spring MVC typically uses `FlowHandlerMapping` to recognize flow URLs, `FlowHandlerAdapter` to communicate with `FlowExecutor`, and the registry to look up flow definitions.
 
 ```mermaid
 flowchart LR
@@ -417,72 +417,72 @@ flowchart LR
     C --> D["FlowHandlerAdapter"]
     D --> E["FlowExecutor"]
     E --> F["enterOrder<br/>binder + validator"]
-    F --> G{"Có lỗi?"}
-    G -->|Có| H["checkout/order<br/>render với errors"]
-    G -->|Không| I["reviewOrder"]
+    F --> G{"Any errors?"}
+    G -->|Yes| H["checkout/order<br/>render with errors"]
+    G -->|No| I["reviewOrder"]
 ```
 
-Một cấu hình test phải nạp **đúng WebApplicationContext** chứa những thành phần trên; nếu chỉ tạo một mock controller trả `checkout/order`, test không chạy qua binding của Web Flow.
+A test setup must load **the right `WebApplicationContext`** containing those components; creating only a mock controller that returns `checkout/order` will not exercise Web Flow binding.
 
-Kiểm tra mapping cơ bản bằng MockMvc:
+Basic mapping check with MockMvc:
 
 ```java
-// Phác thảo assertion; setup Spring TestContext và bean thực
-// cần được cung cấp bởi ứng dụng.
+// Assertion sketch; Spring TestContext setup and real beans
+// must be supplied by the application.
 MvcResult result = mvc.perform(get("/checkout")).andReturn();
 
 assertNotNull(result.getHandler());
 assertTrue(result.getHandler() instanceof FlowHandler);
 ```
 
-Điều này chỉ xác nhận **routing bước đầu**. Kiểm thử tích hợp binding phải tiếp tục POST đến URL/key hiện hành của execution cùng với request parameters, rồi kiểm tra state và thông báo.
+This only confirms **initial routing**. Binding integration tests must continue POSTing to the execution's current URL/key along with request parameters, then verify state and messages.
 
-## 11. Thiết kế integration test nhiều request
+## 11. Designing Multi-Request Integration Tests
 
-Một harness kiểm thử HTTP tốt nên quản lý **session**, **URL tiếp tục execution** và **dữ liệu model**. Đừng hard-code `execution=e1s1` vì cách sinh key phụ thuộc repository và state hiện tại.
+A solid HTTP test harness manages the **session**, **execution continuation URL**, and **model data**. Do not hardcode `execution=e1s1`, as key generation depends on the repository and current state.
 
 ```text
 Given:
-  WebApplicationContext có flow registry, executor, mapping, adapter,
-  view factory, conversion service, validator và action bean/fake.
+  WebApplicationContext with flow registry, executor, mapping, adapter,
+  view factory, conversion service, validator, and action bean/fake.
 
 Request 1:
   GET /checkout
-  → xác nhận FlowHandler xử lý
-  → ghi nhận session/cookie và flow execution URL hiện hành
+  → confirm FlowHandler handles request
+  → capture session/cookie and current flow execution URL
 
 Request 2:
-  POST <URL tiếp tục hiện hành>
-  session giống Request 1
+  POST <current continuation URL>
+  same session as Request 1
   _eventId_next=
   quantity=abc
   addressLine=12 Nguyen Hue
   deliveryMethod=STANDARD
-  → xác nhận vẫn ở enterOrder, có lỗi quantity
-  → checkoutAction.place chưa được gọi
+  → confirm still on enterOrder, error on quantity
+  → checkoutAction.place not called
 
 Request 3:
-  POST <URL/key hợp lệ hiện hành>
-  quantity=-2, các field còn lại hợp lệ
-  → xác nhận lỗi validation trên quantity
-  → vẫn ở enterOrder
+  POST <current valid URL/key>
+  quantity=-2, other fields valid
+  → confirm validation error on quantity
+  → still on enterOrder
 
 Request 4:
-  POST <URL/key hợp lệ hiện hành>
-  quantity=3, các field còn lại hợp lệ
-  → xác nhận chuyển tới reviewOrder
+  POST <current valid URL/key>
+  quantity=3, other fields valid
+  → confirm transition to reviewOrder
   → flowScope.orderForm.quantity = Integer(3)
 ```
 
-Không giả định mọi request trả HTTP 200: Web Flow có thể dùng **redirect** ở một số thời điểm. Test cần đi theo response phù hợp để quan sát view hoặc state, đồng thời giữ session/cookie và dùng key mới nếu repository tạo key mới.
+Do not assume every request returns HTTP 200: Web Flow may issue **redirects** at certain points. Tests must follow responses appropriately to observe views or states, while keeping the session/cookie and using updated keys if the repository issues new ones.
 
-### Mẫu helper test cho HTTP submit
+### Sample Test Helper for HTTP Submit
 
-Ví dụ dưới đây minh họa cách truyền parameter và giữ session bằng `MockMvc`; `resumeUrl` phải được lấy từ response/view của lần trước theo cơ chế ứng dụng:
+The snippet below shows passing parameters and keeping the session with `MockMvc`; `resumeUrl` must be obtained from the previous response/view per the application's mechanism:
 
 ```java
-// Các biến mvc, resumeUrl và session phải được khởi tạo
-// bởi setup của bài integration test trong WebApplicationContext thật.
+// mvc, resumeUrl, and session must be initialized
+// by integration test setup within a real WebApplicationContext.
 MvcResult submit = mvc.perform(
         post(resumeUrl)
             .session(session)
@@ -492,15 +492,15 @@ MvcResult submit = mvc.perform(
             .param("deliveryMethod", "STANDARD"))
     .andReturn();
 
-// Tiếp tục xác nhận handler/status/redirect, view-state,
-// MessageContext hoặc thông báo hiển thị và service không được gọi.
+// Continue asserting handler/status/redirect, view-state,
+// MessageContext or rendered messages, and that the service was not called.
 ```
 
-Đây là **trích đoạn bên trong một test**, không phải class Java độc lập. Các static import cho `post` đến từ `MockMvcRequestBuilders`. Khi Web Flow dùng URL chứa query `execution`, phải dùng đúng URL/parameter do framework tạo; tùy cấu hình, `post(resumeUrl)` có thể cần dùng một URI được giữ nguyên query và mã hóa phù hợp.
+This is an **excerpt inside a test**, not a standalone Java class. Static imports for `post` come from `MockMvcRequestBuilders`. When Web Flow uses URLs containing an `execution` query parameter, pass the exact URL/parameters generated by the framework; depending on configuration, `post(resumeUrl)` may need a URI preserving query parameters and proper encoding.
 
-## 12. Unit test validator để cô lập quy tắc
+## 12. Unit Testing the Validator to Isolate Rules
 
-Dù trọng tâm là integration test, unit test giúp xác định lỗi xuất phát từ chính quy tắc hay cách Web Flow tích hợp quy tắc đó.
+Although the focus is integration testing, unit tests help isolate whether a bug comes from a rule itself or how Web Flow integrates it.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -544,69 +544,69 @@ class OrderFormValidatorTest {
 }
 ```
 
-Hai test này chứng minh validator hoạt động với object Java đã có kiểu. Chúng **không kiểm tra** conversion `quantity=abc`, không chạy binder Web Flow và không chứng minh transition `next` bị chặn. Cần bổ sung test ở các lớp bên trên.
+These two tests prove the validator works on already typed Java objects. They **do not test** `quantity=abc` conversion, do not run Web Flow's binder, and do not prove the `next` transition is blocked. Tests at the upper layers must still be added.
 
-## 13. Ma trận test tích hợp cần bao phủ
+## 13. Integration Test Matrix to Cover
 
-Các case dưới đây nên được chạy với một flow execution mới hoặc trạng thái được kiểm soát rõ. Khi tiếp tục cùng execution để kiểm tra submit lại, phải theo dõi URL/key hiện hành.
+Each case below should run with a fresh flow execution or clearly controlled state. When resuming the same execution to test re-submission, track the active URL/key.
 
-| Mã | Input / event | Điều cần chứng minh |
+| Code | Input / Event | What Must Be Proven |
 | --- | --- | --- |
-| F01 | `next`, quantity=3, STANDARD, địa chỉ hợp lệ | Bind `Integer(3)`, sang `reviewOrder` |
-| F02 | `next`, quantity=abc | Lỗi conversion gắn vào `quantity`; ở `enterOrder` |
-| F03 | `next`, quantity=2.5 | Xử lý sai kiểu số nguyên theo converter đang dùng |
-| F04 | `next`, quantity=-2 | Lỗi validation `quantity`; không chuyển state |
-| F05 | `next`, quantity thiếu hẳn | Bị chặn do required/binding/validation |
-| F06 | `next`, địa chỉ chỉ gồm khoảng trắng | Lỗi `addressLine` |
-| F07 | `next`, deliveryMethod=OTHER | Lỗi `deliveryMethod` |
-| F08 | `next`, quantity=15 + EXPRESS | Lỗi cross-field trên `quantity` |
-| F09 | `next`, quantity=10 + EXPRESS | Đạt quy tắc giao nhanh nếu các field khác hợp lệ |
-| F10 | `next`, gửi thêm field `approved=true` | Field ngoài whitelist không làm đổi model/domain |
-| F11 | `cancel`, quantity=abc | Hủy được, bỏ binding/validation theo transition |
-| F12 | Submit sai rồi sửa thành quantity=3 | Lần mới dùng dữ liệu mới; lỗi cũ không tồn tại sai |
-| F13 | `edit` từ review, sửa 3 thành 5 | Model liên bước nhận 5; giá trị phụ thuộc được cập nhật |
-| F14 | `confirm` khi tồn kho thay đổi | Service trả `outOfStock`; flow sang `stockProblem` |
-| F15 | POST bằng key cũ/hết hạn | Xử lý đúng chính sách repository/session |
-| F16 | Request POST thiếu CSRF token khi bảo vệ đang bật | Security từ chối trước khi đánh giá logic form |
+| F01 | `next`, quantity=3, STANDARD, valid address | Binds `Integer(3)`, moves to `reviewOrder` |
+| F02 | `next`, quantity=abc | Conversion error on `quantity`; stays on `enterOrder` |
+| F03 | `next`, quantity=2.5 | Non-integer handling per active converter |
+| F04 | `next`, quantity=-2 | Validation error on `quantity`; no state change |
+| F05 | `next`, missing quantity entirely | Blocked by required/binding/validation |
+| F06 | `next`, whitespace-only address | Error on `addressLine` |
+| F07 | `next`, deliveryMethod=OTHER | Error on `deliveryMethod` |
+| F08 | `next`, quantity=15 + EXPRESS | Cross-field error on `quantity` |
+| F09 | `next`, quantity=10 + EXPRESS | Passes express rule if other fields are valid |
+| F10 | `next`, extra `approved=true` field | Non-whitelisted field does not alter model/domain |
+| F11 | `cancel`, quantity=abc | Cancels cleanly, skipping binding/validation per transition |
+| F12 | Submit invalid then fix to quantity=3 | Retry uses new data; stale errors do not persist wrongly |
+| F13 | `edit` from review, change 3 to 5 | Cross-step model gets 5; dependent values recalculated |
+| F14 | `confirm` when inventory changes | Service returns `outOfStock`; flow moves to `stockProblem` |
+| F15 | POST with stale/expired key | Handled per repository/session policy |
+| F16 | POST missing CSRF token when protection enabled | Security rejects before evaluating form logic |
 
-Với mỗi case, nên quan sát **active state hoặc outcome**, **message code/field**, **giá trị đã bind**, **status/redirect** và **số lần gọi service nghiệp vụ**.
+For every case, observe **active state or outcome**, **message code/field**, **bound values**, **status/redirect**, and **business service call count**.
 
-### Những assertion có giá trị cao
+### High-Value Assertions
 
-- Với `quantity=abc`, assert lỗi thuộc **conversion/binding**, không chỉ có trang lỗi chung.
-- Với `quantity=-2`, assert lỗi thuộc **validation**, không nhầm với parse error.
-- Với submit thất bại, assert **vẫn ở state nhập liệu** và `checkoutAction.place` chưa chạy.
-- Với submit hợp lệ, assert `flowScope.orderForm.quantity` đúng kiểu và giá trị.
-- Với field ngoài whitelist, assert **không ghi đè thuộc tính server-controlled**.
-- Với cancel, assert flow kết thúc `cancelled` dù form hiện tại chứa giá trị không parse được.
-- Với một chuỗi request sửa dữ liệu, assert state và model hiện tại thay đổi đúng, không dùng giá trị trước đó.
+- For `quantity=abc`, assert the error belongs to **conversion/binding**, not merely a generic error page.
+- For `quantity=-2`, assert the error belongs to **validation**, not confused with a parse error.
+- For failed submissions, assert the flow **stays on the input state** and `checkoutAction.place` has not executed.
+- For valid submissions, assert `flowScope.orderForm.quantity` has the expected type and value.
+- For non-whitelisted fields, assert **no overwriting of server-controlled properties**.
+- For cancel, assert the flow ends in `cancelled` even if the form currently holds unparseable values.
+- For a multi-request edit sequence, assert the state and current model update properly rather than using stale values.
 
-## 14. Trình bày và kiểm thử thông báo lỗi
+## 14. Presenting and Testing Error Messages
 
-Web Flow cung cấp hạ tầng thông báo (thường qua `MessageContext` của Spring Binding) để đưa lỗi binding và validation tới view. Một thông báo tốt cần:
+Web Flow provides messaging infrastructure (typically via Spring Binding's `MessageContext`) to surface binding and validation errors to the view. Good error messages should:
 
-1. Gắn với field cụ thể như `quantity`, `addressLine` hoặc `deliveryMethod`.
-2. Phân biệt lỗi nhập định dạng với lỗi ràng buộc nghiệp vụ.
-3. Có mã lỗi để hỗ trợ i18n (ví dụ `order.quantity.positive`).
-4. Giữ lại giá trị người dùng cần sửa, kể cả giá trị bị từ chối khi conversion thất bại nếu view/binder hỗ trợ.
-5. Không lộ stack trace, tên class nội bộ hoặc câu lệnh SQL.
-6. Không để thông báo của lần submit sai trước tiếp tục hiển thị sau khi người dùng đã sửa hợp lệ.
+1. Attach to a specific field such as `quantity`, `addressLine`, or `deliveryMethod`.
+2. Distinguish formatting/parse errors from business constraint violations.
+3. Have message codes supporting i18n (for example, `order.quantity.positive`).
+4. Retain user input needing correction, including rejected values on conversion failure when supported by the view/binder.
+5. Never leak stack traces, internal class names, or SQL queries.
+6. Avoid displaying error messages from an earlier failed submit after the user corrects them.
 
-Ví dụ bundle tiếng Việt:
+Example Vietnamese message bundle:
 
 ```properties
-order.quantity.required=Cần nhập số lượng.
-order.quantity.positive=Số lượng phải lớn hơn 0.
-order.address.required=Cần nhập địa chỉ giao hàng.
-order.method.invalid=Phương thức giao hàng không hợp lệ.
-order.express.limit=Giao nhanh chỉ hỗ trợ tối đa 10 sản phẩm.
+order.quantity.required=Quantity is required.
+order.quantity.positive=Quantity must be greater than 0.
+order.address.required=Shipping address is required.
+order.method.invalid=Invalid delivery method.
+order.express.limit=Express delivery supports at most 10 items.
 ```
 
-Ở tầng HTTP, test kiểm tra message đã render, còn ở tầng flow-execution, test có thể quan sát message context nếu API hỗ trợ. **MessageContext của Web Flow không nên được giả định giống hệt `BindingResult` trong mọi cấu hình Spring MVC**; việc tương thích với form tags cần được xác minh qua integration test thực.
+At the HTTP layer, tests verify rendered messages; at the flow-execution layer, tests can inspect the message context if supported by the API. **Web Flow's `MessageContext` must not be assumed identical to `BindingResult` in every Spring MVC configuration**; compatibility with form tags must be verified via real integration tests.
 
-## 15. Scope, session và dữ liệu qua các lần submit
+## 15. Scopes, Sessions, and Data Across Submissions
 
-Trong flow XML, `<var name="orderForm" .../>` tạo model tồn tại trong phạm vi flow và được sử dụng ở nhiều state. Nhờ đó người dùng có thể:
+In flow XML, `<var name="orderForm" .../>` creates a flow-scoped model used across multiple states. As a result, users can:
 
 ```text
 enterOrder(quantity=3)
@@ -618,91 +618,91 @@ enterOrder(quantity=3)
     → placeOrder(quantity=5)
 ```
 
-Test phải xác nhận lần xác nhận cuối sử dụng **5**, không phải **3**. Nếu tổng tiền đã tính từ quantity=3, quy tắc nghiệp vụ cần đảm bảo nó được tính lại trước khi đặt hàng.
+Tests must confirm the final confirmation uses **5**, not **3**. If a total price was computed when quantity=3, business logic must ensure it is recomputed before placing the order.
 
-| Dữ liệu | Scope hoặc nơi quản lý điển hình | Cần kiểm tra |
+| Data | Typical Scope or Storage | What to Verify |
 | --- | --- | --- |
-| Giá trị form theo nhiều bước | `flowScope` | Cập nhật sau khi người dùng sửa |
-| Thông tin tạm một request | `requestScope` | Không được kỳ vọng tồn tại mãi |
-| Trạng thái riêng của màn hình | `viewScope` | Vòng đời khi rời/quay lại view |
-| Thông báo ngắn hạn | `flashScope` hoặc message mechanism phù hợp | Không lưu lỗi cũ quá lâu |
-| Khóa execution | `FlowExecutionRepository`/HTTP URL | Resume đúng execution và session |
-| Dữ liệu kho và thanh toán | Service/DB | Không tin snapshot form cũ là dữ liệu cuối cùng |
+| Multi-step form values | `flowScope` | Updated after user edits |
+| Single-request temporary info | `requestScope` | Not expected to persist indefinitely |
+| Screen-specific UI state | `viewScope` | Lifecycle when leaving/returning to view |
+| Short-lived messages | `flashScope` or appropriate message mechanism | Stale errors do not linger too long |
+| Execution key | `FlowExecutionRepository`/HTTP URL | Resumes the right execution and session |
+| Inventory and payment data | Service/DB | Do not trust stale form snapshots as final truth |
 
-Một lỗi test phổ biến là tạo **session mới** khi POST hoặc dùng lại execution key của request trước dù key hiện hành đã thay đổi. Khi đó Web Flow có thể không tìm được execution, khiến test báo lỗi session thay vì lỗi binding. Cần kiểm tra điều này trước khi sửa validator.
+A common test mistake is creating a **new session** on POST or reusing the previous request's execution key even though the current key changed. Web Flow then fails to locate the execution, making the test fail with a session error instead of testing binding. Rule this out before modifying the validator.
 
-## 16. Sự khác biệt giữa lỗi form và lỗi nghiệp vụ sau form
+## 16. Difference Between Form Errors and Post-Form Business Errors
 
-Nếu `quantity=3`, địa chỉ hợp lệ và phương thức giao hàng phù hợp, form có thể qua validation nhưng hệ thống kho vẫn chỉ còn hai sản phẩm. Lỗi này thuộc **business validation**, xảy ra khi `checkoutAction.place` gọi service nghiệp vụ.
+Even with `quantity=3`, a valid address, and a valid delivery method, the form passes validation while inventory might hold only two items. This is **business validation**, occurring when `checkoutAction.place` calls the business service.
 
 ```mermaid
 flowchart LR
-    A["enterOrder"] -->|"form sai"| B["enterOrder + field errors"]
-    A -->|"form hợp lệ"| C["reviewOrder"]
+    A["enterOrder"] -->|"invalid form"| B["enterOrder + field errors"]
+    A -->|"valid form"| C["reviewOrder"]
     C -->|confirm| D["placeOrder"]
     D -->|"placed"| E["completed"]
     D -->|"outOfStock"| F["stockProblem"]
     F -->|edit| A
 ```
 
-Test nên kiểm tra cả hai loại lỗi:
+Tests should cover both error categories:
 
-- **Form error:** người dùng sửa dữ liệu ngay tại form, không gọi service tạo đơn.
-- **Business outcome:** dữ liệu form đã hợp lệ; service kiểm tra kho/quyền/giao dịch theo trạng thái hiện tại rồi trả event phù hợp để flow điều hướng.
+- **Form error:** user fixes data directly on the form; order creation service is never called.
+- **Business outcome:** form data is valid; the service checks live stock/permissions/transactions and returns an event so the flow routes accordingly.
 
-Không đưa mọi exception service về lỗi `quantity` chỉ vì người dùng đang đặt hàng. Ngược lại, không chuyển mọi lỗi nhập liệu sang trang “Hệ thống gặp sự cố” khi có thể hiển thị thông báo tại trường cần sửa.
+Do not map every service exception to a `quantity` error simply because the user is placing an order. Conversely, do not route every input mistake to a "System Error" page when a field-level message can be shown.
 
-## 17. Chẩn đoán khi kiểm thử tích hợp thất bại
+## 17. Diagnosing Failed Integration Tests
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to Inspect | Resolution Path |
 | --- | --- | --- |
-| GET flow URL trả 404 | Mapping/registry | Flow ID và cấu hình `FlowHandlerMapping` |
-| Submit form khởi động một flow mới | HTTP/session/execution key | Dùng URL tiếp tục và session hiện hành |
-| `quantity=abc` không tạo lỗi | Binder/conversion | Kiểm tra tên field, kiểu property và conversion service Web Flow |
-| `quantity=-2` vẫn sang review | Validation integration | Kiểm tra validator thực sự được gọi và transition có validate |
-| Form hợp lệ vẫn bị chặn | Required binding/validator | Kiểm tra field thiếu, khoảng trắng, message context |
-| Field `approved` bị đổi từ request | Binder/DTO | Whitelist property và tránh bind trực tiếp entity |
-| Nút cancel bị lỗi chuyển kiểu | Transition config | Kiểm tra cả `bind="false"` và `validate="false"` |
-| State đúng nhưng không thấy lỗi | View rendering | Message codes, view resolver, template, form tag integration |
-| Sau back, model là giá trị cũ | Scope hoặc binding | Xem thời điểm update `flowScope` và tính lại dữ liệu phụ thuộc |
-| HTTP 403 ngay khi POST | Security/CSRF | Test dùng đúng filter chain và token |
-| Unit validator đạt, integration thất bại | Test context/Web Flow config | Xem cấu hình bean, validation lifecycle và engine thực |
-| Chỉ lỗi với ngày/số ở locale khác | Formatting/conversion | Test format, locale và converter được đăng ký |
+| GET flow URL returns 404 | Mapping/registry | Check flow ID and `FlowHandlerMapping` config |
+| Form submit starts a new flow | HTTP/session/execution key | Use active continuation URL and session |
+| `quantity=abc` produces no error | Binder/conversion | Check field names, property types, Web Flow conversion service |
+| `quantity=-2` still reaches review | Validation integration | Verify validator is actually invoked and transition validates |
+| Valid form gets blocked | Required binding/validator | Check missing fields, whitespace, message context |
+| `approved` field changed by request | Binder/DTO | Whitelist properties and avoid binding entities directly |
+| Cancel button hits type conversion error | Transition config | Check both `bind="false"` and `validate="false"` |
+| Right state but error missing from screen | View rendering | Check message codes, view resolver, templates, form tag integration |
+| After back, model shows old values | Scope or binding | Check when `flowScope` updates and recalculate derived values |
+| HTTP 403 immediately on POST | Security/CSRF | Ensure test uses the right filter chain and token |
+| Validator unit test passes, integration fails | Test context/Web Flow config | Inspect bean wiring, validation lifecycle, real engine |
+| Fails only on dates/numbers in another locale | Formatting/conversion | Test formats, locales, and registered converters |
 
-### Trình tự xác minh hữu ích
+### Useful Verification Sequence
 
 ```text
-1. URL và execution key có đúng không?
-2. DispatcherServlet chọn FlowHandlerMapping/Adapter chưa?
-3. Request đang ở view-state nào và nhận event nào?
-4. Binder cho phép những field nào?
-5. ConversionService có xử lý được giá trị sang kiểu đích không?
-6. Validator có được thực thi không, với model nào?
-7. MessageContext/field errors có đúng không?
-8. Transition có bị chặn khi lỗi và được phép khi hợp lệ không?
-9. Dữ liệu flowScope và side effect sau request có đúng không?
-10. ViewResolver/template có hiển thị kết quả cho người dùng không?
+1. Are the URL and execution key correct?
+2. Did DispatcherServlet select FlowHandlerMapping/Adapter?
+3. Which view-state is the request in, and what event did it receive?
+4. Which fields does the binder allow?
+5. Can ConversionService convert values to the target types?
+6. Is the validator executed, and on which model?
+7. Are MessageContext/field errors right?
+8. Is the transition blocked on error and permitted when valid?
+9. Are flowScope data and post-request side effects right?
+10. Do ViewResolver/templates display the result to the user?
 ```
 
-Việc tách lớp như vậy giúp không sửa logic flow chỉ vì test HTTP mất session hoặc không sửa converter khi lỗi thật sự nằm ở validation bean chưa được tích hợp.
+Separating layers this way prevents tweaking flow logic just because an HTTP test dropped its session, or tweaking converters when the real bug is an unwired validator bean.
 
-## 18. Bài thực hành: kiểm thử toàn bộ form checkout
+## 18. Practice Exercise: Testing the Full Checkout Form
 
-Hãy xây dựng một flow `checkout` tương tự mục 4, có form `OrderForm`, `OrderFormValidator` và fake service tạo đơn. Bộ test cần đáp ứng:
+Build a `checkout` flow similar to Section 4, with `OrderForm`, `OrderFormValidator`, and a fake order-creation service. The test suite should satisfy:
 
-1. Khởi động flow bằng URL thực qua Spring MVC; lưu session và URL tiếp tục execution hiện hành.
-2. Submit `quantity=3`, địa chỉ hợp lệ, `STANDARD`; assert sang `reviewOrder` và model giữ đúng `Integer(3)`.
-3. Submit `quantity=abc`; assert có lỗi conversion tại `quantity`, view vẫn là `enterOrder`.
-4. Submit `quantity=-2`; assert có lỗi validation tại `quantity`, không gọi action tạo đơn.
-5. Submit địa chỉ chỉ gồm khoảng trắng; assert lỗi `addressLine`.
-6. Submit `quantity=15` với `EXPRESS`; assert lỗi cross-field; thử lại với `quantity=10` và xác nhận hợp lệ.
-7. Gửi thêm `approved=true` hoặc một field không có trong binder; assert không sửa dữ liệu server-controlled.
-8. Nhấn `cancel` khi `quantity=abc`; xác nhận hủy được và không gọi action nghiệp vụ.
-9. Đi tới review, quay lại sửa số lượng từ 3 thành 5, rồi xác nhận service nhận 5.
-10. Giả lập kho hết hàng sau khi form đã hợp lệ; assert flow tới `stockProblem` thay vì gắn lỗi chuyển kiểu.
-11. Kiểm tra message tiếng Việt và giá trị nhập bị từ chối qua một test render HTML thật.
-12. Kiểm tra key sai/hết hạn, session/cookie và CSRF trong trường hợp ứng dụng có bật bảo vệ.
+1. Launch the flow via a real Spring MVC URL; capture the session and active continuation URL.
+2. Submit `quantity=3`, valid address, `STANDARD`; assert transition to `reviewOrder` and model holds `Integer(3)`.
+3. Submit `quantity=abc`; assert conversion error on `quantity`, view remains `enterOrder`.
+4. Submit `quantity=-2`; assert validation error on `quantity`, order-creation action not called.
+5. Submit whitespace-only address; assert error on `addressLine`.
+6. Submit `quantity=15` with `EXPRESS`; assert cross-field error; retry with `quantity=10` and confirm valid.
+7. Submit extra `approved=true` or an unmapped field; assert server-controlled data is untouched.
+8. Click `cancel` when `quantity=abc`; confirm clean cancellation without invoking business actions.
+9. Advance to review, go back to edit quantity from 3 to 5, then confirm the service receives 5.
+10. Simulate out-of-stock after valid form submission; assert flow reaches `stockProblem` rather than showing a conversion error.
+11. Verify Vietnamese messages and retained invalid inputs via a real HTML rendering test.
+12. Test invalid/expired keys, session/cookie handling, and CSRF when security protection is enabled.
 
-Với mỗi test, mô tả **Given–When–Then** và kiểm chứng đồng thời **state, errors, model, HTTP response và số lần gọi service**. Chỉ khi các kiểm tra này cùng đạt mới có cơ sở nói rằng binding, conversion và validation từ dữ liệu form đã được tích hợp đúng với hành vi điều hướng của Spring Web Flow.
+For each test, describe **Given–When–Then** and simultaneously verify **state, errors, model, HTTP response, and service call count**. Only when all these checks pass together is there evidence that binding, conversion, and validation from form data are properly integrated with Spring Web Flow navigation.
 
-Trong **Spring Web Flow**, dữ liệu form không chỉ cần trở thành object Java hợp lệ, mà còn phải làm flow **đi đúng hoặc dừng đúng state**. Kiểm thử tích hợp nối Spring MVC, `FlowExecutor`, binder, conversion service, validator, message context và view thành một chuỗi có thể quan sát. Kiểm tra đủ dữ liệu hợp lệ, sai kiểu, vi phạm quy tắc, thao tác cancel/back và nhiều request sẽ bảo vệ hành trình web nhiều bước khỏi những lỗi mà unit test riêng lẻ khó phát hiện.
+In **Spring Web Flow**, form data must not only become valid Java objects, it must also make the flow **advance to or stay at the right state**. Integration tests connect Spring MVC, `FlowExecutor`, the binder, conversion service, validator, message context, and views into an observable pipeline. Testing valid inputs, type mismatches, rule violations, cancel/back actions, and multi-request sequences protects multi-step web journeys from defects that isolated unit tests struggle to catch.

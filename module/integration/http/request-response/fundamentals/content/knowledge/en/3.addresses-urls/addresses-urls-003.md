@@ -1,68 +1,68 @@
-# HTTP và HTTPS: cách chọn giao thức và cổng truy cập
+# HTTP and HTTPS: How to Choose the Protocol and Access Port
 
-Khi nhìn thấy **http://example.com** hoặc **https://example.com**, bạn đang nhìn thấy hai URL có **scheme khác nhau**. Chỉ một chữ **s** đã thay đổi cách client thiết lập kết nối, cơ chế bảo vệ dữ liệu và cổng mặc định. Đối với ứng dụng web và API, chọn sai scheme hoặc port có thể dẫn đến lỗi kết nối, lỗi TLS, gọi nhầm dịch vụ hoặc làm lộ dữ liệu truyền qua mạng.
+When you see **http://example.com** or **https://example.com**, you are looking at two URLs with **different schemes**. Just one letter **s** changes how the client establishes a connection, the data protection mechanism, and the default port. For web applications and APIs, choosing the wrong scheme or port can lead to connection errors, TLS failures, calling the wrong service, or exposing data transmitted over the network.
 
-Bài học này thuộc chương **Địa chỉ và URL** của module HTTP request-response fundamentals. Mục tiêu không chỉ là nhớ **HTTP thường dùng cổng 80, HTTPS thường dùng cổng 443**, mà còn hiểu toàn bộ đường đi từ URL đến kết nối và request: client xác định đích thế nào, TLS có vai trò gì, HTTP/1.1–HTTP/3 dùng kết nối ra sao, và cách chẩn đoán lỗi bằng thông tin cụ thể.
+This lesson belongs to the **Addresses and URLs** chapter of the HTTP request-response fundamentals module. The goal is not merely to memorize that **HTTP typically uses port 80 and HTTPS typically uses port 443**, but to understand the entire path from URL to connection and request: how the client determines the destination, what role TLS plays, how HTTP/1.1–HTTP/3 use connections, and how to diagnose errors with concrete information.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **HTTP** với **HTTPS** ở mức URL, kết nối, bảo mật và ý nghĩa giao thức.
-- Xác định **effective port** khi URL có hoặc không chỉ rõ cổng.
-- Mô tả các bước DNS, kết nối, TLS, chọn phiên bản HTTP, gửi request và nhận response.
-- Giải thích quan hệ giữa **scheme, host, port** với **origin**, redirect, cookie và mixed content.
-- Phân biệt lỗi mạng/TLS với lỗi HTTP status code.
-- Dùng **curl** và **Java HttpClient** để kiểm tra URL, scheme, port và hành vi kết nối.
+- Distinguish **HTTP** from **HTTPS** at the URL, connection, security, and protocol semantics levels.
+- Determine the **effective port** when a URL does or does not specify a port explicitly.
+- Describe the steps of DNS, connection, TLS, HTTP version selection, sending a request, and receiving a response.
+- Explain the relationship between **scheme, host, port** and **origin**, redirects, cookies, and mixed content.
+- Distinguish network/TLS errors from HTTP status code errors.
+- Use **curl** and **Java HttpClient** to inspect URLs, schemes, ports, and connection behavior.
 
-## 1. Điểm xuất phát: scheme trong URL
+## 1. Starting point: scheme in the URL
 
-Hai URL sau có cùng tên miền và đường dẫn:
+The following two URLs share the same domain name and path:
 
 ~~~text
 http://api.example.com/v1/orders/42
 https://api.example.com/v1/orders/42
 ~~~
 
-Tuy nhiên, chúng **không phải cùng URL hoặc cùng origin**, vì scheme khác nhau.
+However, they are **not the same URL or the same origin**, because their schemes differ.
 
-Trong cấu trúc URL HTTP(S):
+In HTTP(S) URL structure:
 
 ~~~text
 scheme://host[:port]/path?query#fragment
   |       |      |    |
-  |       |      |    +-- Đích yêu cầu trên HTTP server
-  |       |      +------- Cổng chỉ định tường minh (nếu có)
-  |       +-------------- Host cần liên hệ
-  +---------------------- Cơ chế truy cập: http hoặc https
+  |       |      |    +-- Request target on the HTTP server
+  |       |      +------- Explicitly specified port (if any)
+  |       +-------------- Host to contact
+  +---------------------- Access mechanism: http or https
 ~~~
 
-**Scheme** nằm trước dấu hai chấm, cho biết ứng dụng cần dùng cơ chế truy cập nào. Với URL thông dụng:
+The **scheme** precedes the colon and indicates which access mechanism the application should use. For common URLs:
 
-| URL scheme | Nghĩa thông thường | Port mặc định | Bảo vệ đường truyền |
+| URL scheme | Typical meaning | Default port | Transport protection |
 |---|---|---|---|
-| **http** | Gửi thông điệp HTTP qua kết nối phù hợp, thông thường là TCP | **80** | Không được HTTP tự mã hóa, xác thực hoặc bảo vệ toàn vẹn |
-| **https** | Truy cập HTTP qua cơ chế kết nối bảo mật bằng TLS | **443** | TLS bảo vệ dữ liệu và xác thực server khi được cấu hình, xác minh đúng |
+| **http** | Send HTTP messages over a suitable connection, typically TCP | **80** | Not encrypted, authenticated, or integrity-protected by HTTP itself |
+| **https** | Access HTTP over a secure connection using TLS | **443** | TLS protects data and authenticates the server when properly configured and verified |
 
-Với HTTP/3, HTTPS có thể vận chuyển qua **QUIC sử dụng UDP**, thay vì mô hình HTTP/1.1 hoặc HTTP/2 qua TCP. Điều này không làm URL đổi từ **https:** sang một scheme khác.
+With HTTP/3, HTTPS can be transported over **QUIC using UDP**, rather than the HTTP/1.1 or HTTP/2 over TCP model. This does not change the URL from **https:** to another scheme.
 
-**Phân biệt:** HTTP là bộ quy tắc về request, response, method, status, header và body; HTTPS là cách dùng HTTP cùng tầng truyền tải bảo mật. “HTTPS” không có một bộ method hay status code hoàn toàn khác HTTP.
+**Distinction:** HTTP is the set of rules for requests, responses, methods, statuses, headers, and bodies; HTTPS is using HTTP with a secure transport layer. “HTTPS” does not have a completely different set of methods or status codes from HTTP.
 
-### Khi nào client chọn HTTP, khi nào chọn HTTPS?
+### When does a client choose HTTP vs. HTTPS?
 
-Client căn cứ trước hết vào **scheme trong URL được cung cấp**:
+The client relies first on the **scheme in the provided URL**:
 
-- **http://**: client chọn cơ chế HTTP không bắt buộc TLS.
-- **https://**: client phải dùng cơ chế bảo mật phù hợp với HTTPS; nếu thiết lập bảo mật thất bại thì không được âm thầm xem kết nối thường là “HTTPS thành công”.
-- Nếu URL được thay đổi qua **redirect**, người dùng nhập lại, chính sách bảo mật trình duyệt như **HSTS**, hoặc logic cấu hình của client, client có thể chuyển sang URL có scheme khác.
+- **http://**: the client chooses the HTTP mechanism without requiring TLS.
+- **https://**: the client must use the security mechanism appropriate for HTTPS; if establishing security fails, it must not silently treat a plain connection as “HTTPS succeeded.”
+- If the URL is changed via a **redirect**, user re-entry, browser security policies such as **HSTS**, or client configuration logic, the client may switch to a URL with a different scheme.
 
-Với website và API trên Internet, lựa chọn mặc định hợp lý là **HTTPS**. HTTP vẫn có thể xuất hiện trong môi trường thử nghiệm cục bộ, các hệ thống cũ hoặc những mô hình được kiểm soát, nhưng phải hiểu rõ giới hạn bảo mật.
+For websites and APIs on the Internet, the sensible default choice is **HTTPS**. HTTP may still appear in local testing environments, legacy systems, or controlled setups, but its security limitations must be clearly understood.
 
-> Không suy scheme từ đuôi tên miền, đường dẫn hay response body. **example.com/api** tự nó chưa chỉ rõ HTTP hay HTTPS; ứng dụng cần một URL đầy đủ hoặc có base URL/scheme do môi trường quy định.
+> Do not infer the scheme from the domain suffix, path, or response body. **example.com/api** by itself does not specify HTTP or HTTPS; the application needs a full URL or an environment-defined base URL/scheme.
 
-## 2. Port là gì, và vì sao 80/443 chỉ là mặc định?
+## 2. What is a port, and why are 80/443 only defaults?
 
-**Port** là số nhận diện một điểm truy cập của dịch vụ trên host. Một máy có thể chạy nhiều dịch vụ cùng lúc nếu chúng lắng nghe ở các tổ hợp địa chỉ, giao thức truyền tải và cổng phù hợp.
+A **port** is a number identifying a service endpoint on a host. A single machine can run multiple services simultaneously if they listen on appropriate combinations of address, transport protocol, and port.
 
-Ví dụ:
+Examples:
 
 ~~~text
 http://localhost:8080/health
@@ -70,59 +70,59 @@ https://api.example.com:8443/v1/books
 https://api.example.com/v1/books
 ~~~
 
-- URL đầu chọn **HTTP**, host **localhost**, port **8080**.
-- URL thứ hai chọn **HTTPS**, host **api.example.com**, port **8443**.
-- URL thứ ba không chỉ rõ port, nên dùng **443** theo scheme HTTPS.
+- The first URL selects **HTTP**, host **localhost**, port **8080**.
+- The second URL selects **HTTPS**, host **api.example.com**, port **8443**.
+- The third URL specifies no port, so it uses **443** per the HTTPS scheme.
 
-Port mạng được biểu diễn bởi số trong khoảng **0–65535**; một số cổng có ý nghĩa đặc biệt hoặc bị giới hạn bởi hệ điều hành. Với HTTP client thực tế, đừng nhầm “có thể viết một số port trong URL” với “chắc chắn có server đang nghe ở port đó”.
+Network ports are represented by numbers in the range **0–65535**; some ports have special meanings or are restricted by the operating system. With a real HTTP client, do not confuse “being able to write a port number in a URL” with “a server definitely listening on that port.”
 
-### Effective port: cổng thực sự được chọn từ URL
+### Effective port: the port actually selected from the URL
 
-Nếu URL có port, dùng **port tường minh**. Nếu không, dùng **port mặc định của scheme**.
+If the URL has a port, use the **explicit port**. If not, use the **scheme's default port**.
 
-| URL | Scheme | Port tường minh | Effective port |
+| URL | Scheme | Explicit port | Effective port |
 |---|---|---|---|
-| http://example.com/ | http | Không | **80** |
+| http://example.com/ | http | No | **80** |
 | http://example.com:80/ | http | 80 | **80** |
 | http://example.com:8080/ | http | 8080 | **8080** |
-| https://example.com/ | https | Không | **443** |
+| https://example.com/ | https | No | **443** |
 | https://example.com:443/ | https | 443 | **443** |
 | https://example.com:8443/ | https | 8443 | **8443** |
-| http://example.com:443/ | http | 443 | **443**, nhưng scheme vẫn là HTTP |
-| https://example.com:80/ | https | 80 | **80**, nhưng scheme vẫn là HTTPS |
+| http://example.com:443/ | http | 443 | **443**, yet the scheme is still HTTP |
+| https://example.com:80/ | https | 80 | **80**, yet the scheme is still HTTPS |
 
-Hai hàng cuối rất quan trọng: **số cổng không tự quyết định có TLS hay không**. Một client dùng URL **http://example.com:443/** vẫn đang muốn truy cập theo scheme HTTP; nếu dịch vụ ở cổng 443 chỉ chấp nhận TLS, kết nối hoặc trao đổi thông điệp có thể thất bại. Tương tự, URL **https://example.com:80/** cố dùng HTTPS ở cổng 80, dù cổng đó thường phục vụ HTTP thường.
+The last two rows are crucial: **the port number does not decide on its own whether TLS is used**. A client using **http://example.com:443/** still intends to access via the HTTP scheme; if the service on port 443 only accepts TLS, the connection or message exchange may fail. Likewise, **https://example.com:80/** attempts to use HTTPS on port 80, even though that port usually serves plain HTTP.
 
-Quy tắc dễ nhớ:
+Rule of thumb:
 
 ~~~text
-URL có :port?  Có  -> dùng số port đó
-                 Không -> http dùng 80, https dùng 443
+URL has :port?  Yes -> use that port number
+                No  -> http uses 80, https uses 443
 
-Scheme chọn cơ chế giao tiếp; port chọn điểm truy cập.
+Scheme selects the communication mechanism; port selects the access endpoint.
 ~~~
 
-### Cổng ngoài và cổng trong có thể khác nhau
+### External and internal ports can differ
 
-Ví dụ về triển khai:
+Deployment example:
 
 ~~~text
 Client -- HTTPS :443 --> Reverse proxy -- HTTP :8080 --> Backend
 ~~~
 
-Client truy cập **https://api.example.com** trên cổng công khai **443**, còn backend chỉ nghe ở **8080** trên mạng nội bộ. Proxy có thể kết thúc TLS rồi chuyển tiếp HTTP hoặc tiếp tục dùng TLS đến backend tùy cấu hình.
+The client accesses **https://api.example.com** on public port **443**, while the backend listens only on **8080** on the internal network. The proxy can terminate TLS and forward HTTP, or continue using TLS to the backend depending on configuration.
 
-Vì vậy, không nên suy cổng mà client phải gọi từ cổng ứng dụng dùng ở bên trong container, JVM hoặc cluster. Với client bên ngoài, cần dùng **địa chỉ công khai được cấp phát** bởi reverse proxy, load balancer hay API gateway.
+Therefore, do not infer the port a client should call from the port an application uses inside a container, JVM, or cluster. External clients must use the **public address exposed** by the reverse proxy, load balancer, or API gateway.
 
-## 3. Một URL HTTPS trở thành HTTP request qua các bước nào?
+## 3. Through which steps does an HTTPS URL become an HTTP request?
 
-Giả sử ứng dụng gọi:
+Suppose an application calls:
 
 ~~~text
 https://api.example.com:8443/v1/books/42?lang=vi
 ~~~
 
-Luồng xử lý điển hình:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -130,52 +130,52 @@ sequenceDiagram
     participant D as DNS
     participant S as API server
     C->>C: Parse https, host, port 8443, path, query
-    C->>D: Tra cứu địa chỉ api.example.com khi cần
-    D-->>C: Địa chỉ IP khả dụng
-    C->>S: Mở kết nối tới cổng 8443
-    C->>S: Thiết lập TLS, xác thực server
-    C->>S: Gửi HTTP request trong kết nối bảo mật
-    S-->>C: Trả status, headers, body HTTP
+    C->>D: Look up address for api.example.com when needed
+    D-->>C: Usable IP address
+    C->>S: Open connection to port 8443
+    C->>S: Establish TLS, authenticate server
+    C->>S: Send HTTP request inside secure connection
+    S-->>C: Return HTTP status, headers, body
 ~~~
 
-Sơ đồ mô tả luồng trực tiếp phổ biến của HTTP/1.1 hoặc HTTP/2 qua TLS. Với HTTP/3, phần kết nối và bảo mật được tích hợp trong QUIC; trong các hệ thống có proxy, resolver hoặc kết nối đã được tái sử dụng, một số bước có thể khác.
+The diagram depicts the common direct flow of HTTP/1.1 or HTTP/2 over TLS. With HTTP/3, connection and security are integrated into QUIC; in systems with proxies, resolvers, or reused connections, some steps may differ.
 
-### Bước 1 — Phân tích URL
+### Step 1 — Parse the URL
 
-Từ URL ví dụ, client xác định:
+From the example URL, the client identifies:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Scheme | https |
 | Host | api.example.com |
 | Port | 8443 |
 | Path | /v1/books/42 |
 | Query | lang=vi |
-| Fragment | Không có |
+| Fragment | None |
 
-**Path và query** sẽ tạo phần mục tiêu của HTTP request. Host/authority xác định tên dịch vụ. Scheme và port giúp chọn cách liên hệ.
+**Path and query** form the target portion of the HTTP request. Host/authority identifies the service name. Scheme and port help choose how to connect.
 
-### Bước 2 — Xác định điểm kết nối
+### Step 2 — Determine the connection endpoint
 
-Thông thường, tên miền được phân giải để tìm địa chỉ IP phù hợp. Client sau đó mở kết nối đến cổng đích, trừ những trường hợp như dùng proxy hoặc tái sử dụng kết nối hiện có.
+Typically, the domain name is resolved to find a suitable IP address. The client then opens a connection to the target port, except in cases such as using a proxy or reusing an existing connection.
 
-**DNS không tự nói URL là HTTP hay HTTPS**, và bản ghi địa chỉ IP thường không thay thế scheme/port trong URL. Một tên miền có thể dùng chung nhiều địa chỉ IP hoặc IP có thể phục vụ nhiều tên miền.
+**DNS does not tell whether a URL is HTTP or HTTPS**, and IP address records do not replace scheme/port in the URL. One domain name may resolve to multiple IP addresses, or an IP may serve multiple domain names.
 
-### Bước 3 — Thiết lập bảo mật khi dùng HTTPS
+### Step 3 — Establish security when using HTTPS
 
-Ở HTTP/1.1 và HTTP/2 qua TLS, client thực hiện **TLS handshake** trước khi trao đổi HTTP ứng dụng. Handshake giúp:
+In HTTP/1.1 and HTTP/2 over TLS, the client performs a **TLS handshake** before exchanging application HTTP traffic. The handshake helps:
 
-1. Thỏa thuận các tham số bảo mật và khóa mã hóa.
-2. Chứng thực danh tính endpoint theo chuỗi tin cậy của chứng chỉ và tên host được yêu cầu.
-3. Thiết lập kênh có tính bí mật và toàn vẹn chống sửa đổi trên đường truyền.
+1. Negotiate security parameters and encryption keys.
+2. Verify endpoint identity against the certificate trust chain and requested hostname.
+3. Establish a channel with confidentiality and tamper-detecting integrity over the wire.
 
-Khi hỗ trợ, **SNI** cho phép client gửi tên server mong muốn trong quá trình bắt tay TLS để máy chủ lựa chọn cấu hình/chứng chỉ phù hợp. **ALPN** có thể dùng để thỏa thuận giao thức ứng dụng như **http/1.1** hoặc **h2**. Những cơ chế này không thay thế việc kiểm tra chứng chỉ và tên host.
+When supported, **SNI** allows the client to send the desired server name during the TLS handshake so the server can select the appropriate configuration/certificate. **ALPN** can be used to negotiate the application protocol such as **http/1.1** or **h2**. These mechanisms do not replace certificate and hostname verification.
 
-Nếu client không tin cậy chứng chỉ, tên host không khớp chứng chỉ, TLS handshake bị từ chối hoặc giao thức bảo mật không tương thích, lời gọi thường **thất bại trước khi có HTTP response hợp lệ**. Đừng biến lỗi TLS thành “200” hoặc “404”: đó là các status HTTP chỉ tồn tại sau khi xử lý một HTTP request phù hợp.
+If the client does not trust the certificate, the hostname does not match the certificate, the TLS handshake is rejected, or security protocols are incompatible, the call typically **fails before any valid HTTP response exists**. Do not turn a TLS error into “200” or “404”: those are HTTP statuses that only exist after a valid HTTP request is processed.
 
-### Bước 4 — Gửi HTTP request
+### Step 4 — Send the HTTP request
 
-Một biểu diễn HTTP/1.1 có thể như sau:
+An HTTP/1.1 representation might look like:
 
 ~~~http
 GET /v1/books/42?lang=vi HTTP/1.1
@@ -183,7 +183,7 @@ Host: api.example.com:8443
 Accept: application/json
 ~~~
 
-Server xử lý method, request target và headers, rồi có thể trả:
+The server processes the method, request target, and headers, and may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -193,25 +193,25 @@ Content-Length: 24
 {"id":42,"title":"HTTP"}
 ~~~
 
-Đây là ví dụ minh họa; nội dung và header thực tế phụ thuộc ứng dụng. **URL không quyết định một mình status code, content type hay response body**.
+This is an illustrative example; actual content and headers depend on the application. **A URL alone does not determine status code, content type, or response body**.
 
-## 4. HTTP và HTTPS bảo vệ những gì?
+## 4. What do HTTP and HTTPS protect?
 
-HTTP thường không cung cấp mã hóa và xác thực máy chủ ở tầng kết nối. Một bên có khả năng quan sát hoặc can thiệp vào đường truyền có thể đọc hoặc sửa nội dung HTTP không được bảo vệ bởi tầng khác.
+Plain HTTP does not provide connection-level encryption and server authentication. Any party able to observe or intercept the network path can read or modify HTTP content not protected by another layer.
 
-HTTPS dùng TLS để bảo vệ trao đổi HTTP giữa những điểm kết thúc của kết nối bảo mật. Khi cấu hình đúng, TLS cung cấp:
+HTTPS uses TLS to protect HTTP exchanges between the endpoints of the secure connection. When configured properly, TLS provides:
 
-- **Tính bí mật:** kẻ nghe lén trên đường truyền không đọc được plaintext HTTP application data.
-- **Tính toàn vẹn:** dữ liệu truyền không thể bị sửa đổi mà không bị phát hiện theo cơ chế bảo vệ của TLS.
-- **Xác thực server:** client có thể kiểm tra chứng chỉ và mối liên hệ của chứng chỉ với tên host được yêu cầu.
+- **Confidentiality:** eavesdroppers on the wire cannot read plaintext HTTP application data.
+- **Integrity:** transmitted data cannot be modified without detection by TLS's protection mechanisms.
+- **Server authentication:** the client can check the certificate and its association with the requested hostname.
 
-Tuy nhiên, HTTPS **không tự bảo đảm** server có dữ liệu đúng, API không có lỗi, tài khoản đã được ủy quyền, hoặc backend phía sau proxy luôn được mã hóa. TLS thường bảo vệ **từng chặng kết nối**; tại điểm kết thúc TLS, server hoặc proxy cần có quyền truy cập nội dung để xử lý.
+However, HTTPS **does not automatically guarantee** that the server has correct data, that the API is bug-free, that the account is authorized, or that the backend behind a proxy is always encrypted. TLS normally protects **each connection hop**; at the TLS termination point, the server or proxy needs access to the content to process it.
 
-Một số thông tin như địa chỉ IP đích và đặc điểm kết nối có thể vẫn lộ ra ở các tầng bên dưới. Không nên nói “HTTPS che giấu toàn bộ mọi metadata” hay “HTTPS làm client ẩn danh”.
+Certain information such as destination IP address and connection characteristics may remain visible at lower layers. Do not say “HTTPS hides all metadata” or “HTTPS makes the client anonymous.”
 
-### Vì sao không nên gửi thông tin đăng nhập qua HTTP thường?
+### Why should credentials not be sent over plain HTTP?
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /login HTTP/1.1
@@ -221,80 +221,80 @@ Content-Type: application/json
 {"username":"alice","password":"secret"}
 ~~~
 
-Nếu truyền trực tiếp bằng HTTP thường trên mạng không đáng tin, body và nhiều thông tin header có thể bị quan sát hoặc sửa đổi. HTTPS cần được dùng cùng kiểm tra chứng chỉ, quản lý session/cookie và cơ chế xác thực/ủy quyền đúng.
+If sent directly over plain HTTP on an untrusted network, the body and many header details can be observed or altered. HTTPS must be used together with certificate verification, proper session/cookie management, and sound authentication/authorization mechanisms.
 
-**Không tắt xác minh TLS để “sửa” lỗi chứng chỉ trong môi trường thực tế.** Cách đó làm mất ý nghĩa quan trọng của xác thực server và mở cửa cho tấn công xen giữa.
+**Do not disable TLS verification to “fix” certificate errors in production.** Doing so defeats the essential purpose of server authentication and opens the door to man-in-the-middle attacks.
 
-## 5. HTTPS không đồng nghĩa với một phiên bản HTTP duy nhất
+## 5. HTTPS does not mean a single HTTP version
 
-Scheme URL và phiên bản HTTP là **hai quyết định liên quan nhưng khác nhau**.
+URL scheme and HTTP version are **two related but distinct decisions**.
 
-| Phiên bản | Cách truyền phổ biến | Có thể dùng HTTPS? | Ghi chú |
+| Version | Common transport | Can use HTTPS? | Notes |
 |---|---|---|---|
-| **HTTP/1.1** | TCP; TLS nếu HTTPS | Có | Request line, header dạng văn bản trong biểu diễn thường thấy |
-| **HTTP/2** | TCP; thường qua TLS với web | Có | Frames nhị phân, multiplexing, pseudo-headers |
-| **HTTP/3** | QUIC trên UDP, với TLS 1.3 tích hợp | Có | Không dùng kết nối TCP cho HTTP/3 |
+| **HTTP/1.1** | TCP; TLS if HTTPS | Yes | Text-based request line and headers in common representations |
+| **HTTP/2** | TCP; usually over TLS on the web | Yes | Binary frames, multiplexing, pseudo-headers |
+| **HTTP/3** | QUIC over UDP, with integrated TLS 1.3 | Yes | Does not use TCP connections for HTTP/3 |
 
-Đối với HTTPS dùng HTTP/1.1/2, **ALPN** trong TLS có thể giúp chọn phiên bản được cả hai bên hỗ trợ. HTTP/3 có cơ chế phát hiện, thông báo và thương lượng riêng trên QUIC; một server có thể quảng bá hỗ trợ HTTP/3, ví dụ qua **Alt-Svc** hoặc DNS HTTPS records trong các triển khai phù hợp.
+For HTTPS using HTTP/1.1/2, **ALPN** in TLS can help select a version supported by both sides. HTTP/3 has its own discovery, advertisement, and negotiation mechanisms over QUIC; a server may advertise HTTP/3 support, for example via **Alt-Svc** or DNS HTTPS records in appropriate deployments.
 
-Cùng URL:
+The same URL:
 
 ~~~text
 https://api.example.com/v1/books
 ~~~
 
-có thể được truy cập bằng HTTP/1.1, HTTP/2 hoặc HTTP/3 tùy client, server, mạng và cơ chế thương lượng. URL vẫn dùng **https://**.
+can be accessed using HTTP/1.1, HTTP/2, or HTTP/3 depending on the client, server, network, and negotiation mechanisms. The URL still uses **https://**.
 
-### Cổng 443 với TCP và UDP
+### Port 443 with TCP and UDP
 
-HTTPS thường dùng **443** làm effective port, nhưng phương thức vận chuyển có thể khác:
+HTTPS normally uses **443** as the effective port, though the transport protocol can differ:
 
 ~~~text
-HTTPS + HTTP/1.1 hoặc HTTP/2 -> thường TCP 443 + TLS
-HTTPS + HTTP/3              -> QUIC trên UDP 443 + TLS 1.3 tích hợp
+HTTPS + HTTP/1.1 or HTTP/2 -> typically TCP 443 + TLS
+HTTPS + HTTP/3             -> QUIC over UDP 443 + integrated TLS 1.3
 ~~~
 
-Một tường lửa có thể cho phép TCP 443 nhưng chặn UDP 443. Trong trường hợp này, HTTP/3 có thể không hoạt động dù HTTP/2 hoặc HTTP/1.1 qua HTTPS vẫn dùng được, tùy khả năng fallback của client. Việc có cùng số cổng **không có nghĩa** dùng cùng giao thức truyền tải.
+A firewall might allow TCP 443 while blocking UDP 443. In that case, HTTP/3 may not work even though HTTP/2 or HTTP/1.1 over HTTPS still works, depending on client fallback capabilities. Sharing the same port number **does not mean** using the same transport protocol.
 
-Trường hợp HTTP/2 không mã hóa qua TCP (thường gọi **h2c**) có tồn tại trong những bối cảnh cụ thể, nhưng không nên suy ra rằng mọi URL **http://** sẽ tự động dùng HTTP/2. Với trình duyệt và dịch vụ công khai, HTTPS thường là lựa chọn chuẩn.
+Unencrypted HTTP/2 over TCP (often called **h2c**) exists in specific contexts, but you should not infer that every **http://** URL automatically uses HTTP/2. For browsers and public services, HTTPS is the standard choice.
 
-## 6. Scheme + host + port quyết định origin
+## 6. Scheme + host + port determine the origin
 
-Trong mô hình bảo mật web, **origin** được xác định bởi bộ ba:
+In the web security model, an **origin** is defined by the tuple:
 
 ~~~text
 (scheme, host, effective port)
 ~~~
 
-Ví dụ:
+Examples:
 
-| URL | Origin xét theo bộ ba | So với https://example.com |
+| URL | Origin as a tuple | Compared to https://example.com |
 |---|---|---|
-| https://example.com/a | (https, example.com, 443) | **Cùng origin** |
-| https://example.com:443/b | (https, example.com, 443) | **Cùng origin** |
-| https://example.com:8443/a | (https, example.com, 8443) | **Khác origin** |
-| http://example.com/a | (http, example.com, 80) | **Khác origin** |
-| https://api.example.com/a | (https, api.example.com, 443) | **Khác origin** |
+| https://example.com/a | (https, example.com, 443) | **Same origin** |
+| https://example.com:443/b | (https, example.com, 443) | **Same origin** |
+| https://example.com:8443/a | (https, example.com, 8443) | **Different origin** |
+| http://example.com/a | (http, example.com, 80) | **Different origin** |
+| https://api.example.com/a | (https, api.example.com, 443) | **Different origin** |
 
-Hai path khác nhau **không làm origin khác nhau**; chỉ riêng việc đổi scheme, host hoặc effective port đã có thể tạo origin mới.
+Two different paths **do not create different origins**; changing scheme, host, or effective port alone can create a new origin.
 
-Origin quan trọng khi xét các cơ chế trình duyệt như **same-origin policy** và **CORS**. Nhưng **cookie không sử dụng đúng nguyên tắc phân vùng bằng origin cho mọi thuộc tính**: quy tắc domain, path và thuộc tính **Secure**, **SameSite**, **HttpOnly** có vai trò riêng. Vì vậy, không nên suy diễn “khác port thì cookie chắc chắn bị tách” theo cách CORS tách origin.
+Origin matters when evaluating browser mechanisms like **same-origin policy** and **CORS**. However, **cookies do not strictly follow origin-based scoping for all attributes**: domain rules, path rules, and attributes **Secure**, **SameSite**, and **HttpOnly** have their own roles. Therefore, do not assume “different port means cookies are definitely isolated” the way CORS isolates origins.
 
-### Cookie Secure và mixed content
+### Secure cookies and mixed content
 
-- Cookie có thuộc tính **Secure** được thiết kế để gửi qua kết nối an toàn, chủ yếu HTTPS; các tình huống đặc biệt liên quan localhost còn tùy user agent.
-- Trang HTTPS tải tài nguyên con qua HTTP thường là tình huống **mixed content**. Trình duyệt có thể chặn hoặc tự nâng cấp một số loại nội dung theo chính sách bảo mật hiện hành.
-- Đổi một API từ HTTP sang HTTPS có thể làm thay đổi origin và ảnh hưởng CORS, redirect, cookie, cấu hình frontend hoặc callback URL.
+- A cookie with the **Secure** attribute is designed to be sent over a secure connection, primarily HTTPS; special cases involving localhost depend on the user agent.
+- An HTTPS page loading subresources over HTTP is usually a **mixed content** situation. Browsers may block or automatically upgrade certain content types according to current security policies.
+- Switching an API from HTTP to HTTPS can change its origin and affect CORS, redirects, cookies, frontend configuration, or callback URLs.
 
-**Ví dụ:** Frontend chạy ở **https://app.example.com** gọi **https://api.example.com** vẫn là lời gọi **cross-origin** vì host khác, dù cả hai đều dùng HTTPS cổng 443.
+**Example:** A frontend running at **https://app.example.com** calling **https://api.example.com** is still a **cross-origin** call because the hosts differ, even though both use HTTPS on port 443.
 
-## 7. HTTP chuyển sang HTTPS: redirect, HSTS và các giới hạn
+## 7. Moving from HTTP to HTTPS: redirects, HSTS, and limits
 
-Nhiều website muốn client sử dụng HTTPS ngay cả khi người dùng gõ địa chỉ HTTP.
+Many websites want clients to use HTTPS even when a user types an HTTP address.
 
-### Chuyển hướng bằng HTTP response
+### Redirecting via an HTTP response
 
-Server ở cổng HTTP có thể phản hồi:
+A server on the HTTP port can respond:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -302,39 +302,39 @@ Location: https://www.example.com/docs
 Content-Length: 0
 ~~~
 
-Client hỗ trợ redirect có thể đọc **Location** và thực hiện request mới tới URL HTTPS. **307 Temporary Redirect** và **308 Permanent Redirect** giữ nguyên method khi redirect; với **301/302**, lịch sử và ngữ nghĩa xử lý một số method khác biệt, nên cần chú ý hợp đồng API.
+A redirect-capable client can read **Location** and make a new request to the HTTPS URL. **307 Temporary Redirect** and **308 Permanent Redirect** preserve the method during redirect; with **301/302**, historical behavior and semantics for certain methods differ, so pay attention to the API contract.
 
-Redirect là một **HTTP response**, tức client đã phải giao tiếp với endpoint HTTP ban đầu để nhận được chỉ thị chuyển hướng. Nếu kẻ tấn công có thể can thiệp vào lượt truy cập HTTP đầu tiên, chỉ redirect thôi không bảo đảm chống mọi kiểu tấn công hạ cấp.
+A redirect is an **HTTP response**, meaning the client already had to communicate with the initial HTTP endpoint to receive the redirect instruction. If an attacker can intercept that first HTTP visit, a redirect alone does not guarantee protection against all downgrade attacks.
 
-### HSTS: chính sách nâng cấp ở phía user agent
+### HSTS: upgrade policy on the user agent side
 
-Với các user agent hỗ trợ, **HTTP Strict Transport Security (HSTS)** cho phép một site khai báo yêu cầu dùng HTTPS trong một thời hạn.
+For supporting user agents, **HTTP Strict Transport Security (HSTS)** lets a site declare that HTTPS is required for a specified duration.
 
-Ví dụ header khi trả qua HTTPS hợp lệ:
+Example header when returned over valid HTTPS:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-- **max-age** quy định thời gian hiệu lực chính sách theo giây.
-- **includeSubDomains** mở rộng quy tắc đến các subdomain phù hợp.
-- Với tên miền có trạng thái HSTS đã biết hoặc được preload, trình duyệt có thể tự nâng cấp yêu cầu trước khi truy cập qua HTTP.
+- **max-age** specifies the policy validity duration in seconds.
+- **includeSubDomains** extends the rule to matching subdomains.
+- For domains with a known HSTS state or preloaded status, browsers can automatically upgrade requests before accessing over HTTP.
 
-**Không phải mọi HTTP client tự động có hành vi HSTS giống trình duyệt.** Khi dùng thư viện Java, curl, script hoặc service-to-service, cần kiểm tra cơ chế chính sách cụ thể. Header HSTS nhận từ HTTP thường không đáng tin để thiết lập chính sách HSTS.
+**Not every HTTP client automatically exhibits browser-like HSTS behavior.** When using Java libraries, curl, scripts, or service-to-service calls, check the specific policy mechanism. An HSTS header received over plain HTTP is generally not trusted to establish an HSTS policy.
 
-### Tránh chuyển ngược sang HTTP
+### Avoid redirecting back to HTTP
 
-Một API trả redirect từ HTTPS về HTTP có thể làm mất bảo vệ dữ liệu ở request tiếp theo. Với request mang token, cookie hoặc dữ liệu nhạy cảm, ứng dụng cần chính sách redirect rõ ràng; không tự động xem mọi Location là an toàn.
+An API returning a redirect from HTTPS back to HTTP can strip data protection on the subsequent request. For requests carrying tokens, cookies, or sensitive data, the application needs a clear redirect policy; do not automatically treat every Location as safe.
 
-## 8. Host header và request target không giống URL đầy đủ
+## 8. Host header and request target are not the same as the full URL
 
-Với URL:
+For the URL:
 
 ~~~text
 https://api.example.com:8443/orders/42?view=full#history
 ~~~
 
-Trong trường hợp phổ biến khi client HTTP/1.1 kết nối trực tiếp origin server, nội dung yêu cầu có thể là:
+In the common case where an HTTP/1.1 client connects directly to the origin server, the request content may be:
 
 ~~~http
 GET /orders/42?view=full HTTP/1.1
@@ -342,15 +342,15 @@ Host: api.example.com:8443
 Accept: application/json
 ~~~
 
-Có ba điểm cần phân biệt:
+There are three points to distinguish:
 
-1. **Scheme** chọn cơ chế kết nối; trong origin-form request target, không viết **https://** vào đầu request line.
-2. **Host** header chứa authority phù hợp, trong ví dụ có port **8443**.
-3. **Fragment** **#history** không được đưa vào HTTP request target.
+1. **Scheme** selects the connection mechanism; in an origin-form request target, **https://** is not written at the start of the request line.
+2. The **Host** header contains the appropriate authority, in this example with port **8443**.
+3. The **#history** **fragment** is not placed in the HTTP request target.
 
-Một số trường hợp như request qua forward proxy dùng **absolute-form** trong HTTP/1.1, có thể thấy URL tuyệt đối trong request target. Vì vậy, nhận định “HTTP/1.1 request line không bao giờ chứa scheme” là sai.
+Some cases such as requests through a forward proxy use **absolute-form** in HTTP/1.1, where an absolute URL can appear in the request target. Therefore, claiming “an HTTP/1.1 request line never contains a scheme” is false.
 
-Với HTTP/2, biểu diễn tương đương thường dùng pseudo-header:
+With HTTP/2, the equivalent representation typically uses pseudo-headers:
 
 ~~~http
 :method: GET
@@ -360,11 +360,11 @@ Với HTTP/2, biểu diễn tương đương thường dùng pseudo-header:
 accept: application/json
 ~~~
 
-HTTP/3 dùng pseudo-header với ngữ nghĩa tương tự. **:scheme** là một trường mô tả target URI, không có nghĩa HTTP/2/3 nhất thiết tạo request qua URL đã được viết dưới dạng văn bản thô.
+HTTP/3 uses pseudo-headers with similar semantics. **:scheme** is a field describing the target URI; it does not mean HTTP/2/3 necessarily builds requests via a raw text URL.
 
-## 9. Cách kiểm tra HTTP/HTTPS và cổng bằng curl
+## 9. How to inspect HTTP/HTTPS and ports with curl
 
-Các lệnh sau minh họa thao tác; kết quả thực tế phụ thuộc DNS, server, proxy và môi trường:
+The following commands illustrate usage; actual output depends on DNS, server, proxy, and environment:
 
 ~~~bash
 curl -v http://example.com/
@@ -372,41 +372,41 @@ curl -v https://example.com/
 curl -v https://example.com:8443/health
 ~~~
 
-Tham số **-v** hiển thị thông tin chẩn đoán về kết nối, yêu cầu, phản hồi, và khi áp dụng có thể gồm thông tin TLS. Không nên sao chép output có cookie, token hay dữ liệu nhạy cảm vào nơi công khai.
+The **-v** flag displays diagnostic information about the connection, request, response, and where applicable, TLS details. Do not copy output containing cookies, tokens, or sensitive data into public places.
 
-Để xem header response mà không tải body cho một yêu cầu HEAD:
+To view response headers without downloading a body for a HEAD request:
 
 ~~~bash
 curl -I https://example.com/
 ~~~
 
-Lưu ý, **-I** gửi HEAD, không giống hoàn toàn GET trong mọi ứng dụng. Nếu cần xem header của GET, có thể dùng chế độ hiển thị header cùng request GET tương ứng.
+Note that **-I** sends HEAD, which is not completely identical to GET in every application. If you need to see headers for GET, use a header-display option together with the corresponding GET request.
 
-Để quan sát redirect:
+To observe redirects:
 
 ~~~bash
 curl -I http://example.com/
 curl -L -v http://example.com/
 ~~~
 
-**-L** cho phép curl theo redirect theo chính sách riêng của công cụ. Một server có thể trả **301**, **302**, **307**, **308** hoặc không redirect; không thể đoán chỉ từ URL. Khi kiểm tra API chứa bí mật, nên thận trọng với URL đích và chính sách gửi lại thông tin xác thực.
+**-L** allows curl to follow redirects according to the tool's own policy. A server may return **301**, **302**, **307**, **308**, or not redirect; you cannot guess from the URL alone. When testing APIs with secrets, be careful with destination URLs and credential-forwarding policies.
 
-### Đọc triệu chứng thay vì đoán port
+### Read symptoms instead of guessing ports
 
-Giả sử:
+Suppose:
 
 ~~~text
 http://localhost:8080/health   -> 200 OK
-https://localhost:8080/health  -> TLS handshake thất bại
+https://localhost:8080/health  -> TLS handshake failure
 ~~~
 
-Khả năng cao server trên cổng **8080** chỉ lắng nghe HTTP thường, không nói HTTPS. Thay đổi scheme khiến client gửi handshake TLS vào một dịch vụ không hỗ trợ TLS. Cách khắc phục đúng là dùng URL HTTP trong môi trường được cho phép hoặc cấu hình TLS ở cổng phù hợp, không tắt xác minh chứng chỉ để ép kết nối.
+Most likely the server on port **8080** only listens for plain HTTP, not HTTPS. Changing the scheme causes the client to send a TLS handshake to a service that does not support TLS. The right fix is to use the HTTP URL in an allowed environment or configure TLS on an appropriate port—not disabling certificate verification to force a connection.
 
-## 10. Phân tích và gọi URL trong Java
+## 10. Parsing and calling URLs in Java
 
-Java có **java.net.URI** để tách thành phần URL và **java.net.http.HttpClient** để gửi request. Hai API này không mặc định coi mọi URL là khả dụng; vẫn cần kiểm tra scheme, host, port và xử lý lỗi.
+Java provides **java.net.URI** to extract URL components and **java.net.http.HttpClient** to send requests. Neither API assumes every URL is reachable by default; you still need to validate scheme, host, port, and handle errors.
 
-### 10.1. Đọc scheme, host và effective port mà không kết nối mạng
+### 10.1. Reading scheme, host, and effective port without a network connection
 
 ~~~java
 import java.net.URI;
@@ -443,13 +443,13 @@ public class EffectivePortDemo {
 }
 ~~~
 
-Đặc điểm quan trọng: **URI.getPort()** trả **-1** khi port không xuất hiện tường minh. Giá trị này **không có nghĩa** client kết nối vào cổng -1; chương trình phải xét scheme để xác định effective port, hoặc giao việc đó cho HTTP client.
+Key detail: **URI.getPort()** returns **-1** when no port is explicitly present. This value **does not mean** the client connects to port -1; the program must inspect the scheme to determine the effective port, or leave that to the HTTP client.
 
-Đối với URL đến từ người dùng, cần xác thực thêm quy tắc cho phép truy cập host, port, IP đích và redirect theo yêu cầu của ứng dụng. Ví dụ trên chỉ minh họa cách lấy **effective port** từ một URI HTTP(S) cơ bản, không phải bộ kiểm tra URL cho mọi tình huống bảo mật.
+For user-supplied URLs, also validate allowlist rules for host, port, destination IP, and redirects according to application requirements. The example above only illustrates how to derive the **effective port** from a basic HTTP(S) URI, not a complete URL validator for all security scenarios.
 
-### 10.2. Tạo HTTP client và gửi HTTPS request
+### 10.2. Creating an HTTP client and sending an HTTPS request
 
-Ví dụ Java 11+:
+Java 11+ example:
 
 ~~~java
 import java.net.URI;
@@ -484,57 +484,57 @@ public class HttpsRequestDemo {
 }
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-- **https://** yêu cầu HTTPS; port mặc định sẽ là **443** vì URL không có **:port**.
-- **followRedirects(NEVER)** giúp quan sát response redirect ban đầu và tự quyết định có gọi URL trong **Location** hay không.
-- **response.version()** phản ánh phiên bản HTTP được sử dụng trong trao đổi theo API client; không suy ra phiên bản chỉ từ scheme HTTPS.
-- **connectTimeout** và **timeout** kiểm soát các giai đoạn chờ khác nhau; DNS/TLS và mạng vẫn có thể phát sinh lỗi trước khi có status code.
-- Tên miền **api.example.com** là tên minh họa; ví dụ chỉ chạy thành công khi có endpoint thực sự phù hợp.
+- **https://** requires HTTPS; the default port will be **443** because the URL has no **:port**.
+- **followRedirects(NEVER)** lets you inspect the initial redirect response and decide explicitly whether to call the URL in **Location**.
+- **response.version()** reflects the HTTP version used in the exchange per the client API; do not infer the version solely from the HTTPS scheme.
+- **connectTimeout** and **timeout** govern different wait phases; DNS/TLS and network issues can still throw errors before any status code exists.
+- The domain **api.example.com** is an illustrative name; the example only succeeds when an actual matching endpoint exists.
 
-Không nên thêm cơ chế “bỏ qua chứng chỉ TLS” để làm một endpoint sai cấu hình trông có vẻ hoạt động.
+Do not add a “skip TLS certificate check” mechanism to make a misconfigured endpoint appear to work.
 
-## 11. Những lỗi thường gặp theo tầng
+## 11. Common errors by layer
 
-| Triệu chứng | Tầng cần xem trước | Điều cần kiểm tra |
+| Symptom | Layer to check first | What to verify |
 |---|---|---|
-| Không phân giải được tên miền | DNS / tên host | Sai host, cấu hình DNS, môi trường mạng |
-| Connection refused hoặc timeout | Kết nối / port | Server có lắng nghe cổng đó không, firewall, định tuyến |
-| TLS handshake failed | TLS / scheme / port | Có đang dùng HTTPS vào cổng chỉ hỗ trợ HTTP không; cấu hình TLS |
-| Certificate mismatch | TLS / host | Tên host yêu cầu có được chứng chỉ bao phủ không |
-| HTTPS hoạt động nhưng HTTP/3 không dùng được | QUIC / UDP | Hỗ trợ phía client-server, quảng bá HTTP/3, UDP bị chặn |
-| **301/308** | HTTP response / redirect | Giá trị **Location**, chính sách chuyển HTTP sang HTTPS |
-| **404** | HTTP application | Path, query, router, tài nguyên, quyền/logic ứng dụng |
-| **401/403** | HTTP application / xác thực | Header Authorization, session, quyền truy cập |
-| CORS error trên trình duyệt | Web security / origin | Scheme, host, effective port, CORS response headers |
-| Mixed content warning | Web security / scheme | Trang HTTPS đang tham chiếu tài nguyên HTTP |
+| Cannot resolve domain name | DNS / hostname | Wrong host, DNS configuration, network environment |
+| Connection refused or timeout | Connection / port | Is the server listening on that port, firewall, routing |
+| TLS handshake failed | TLS / scheme / port | Are you using HTTPS against a port that only supports HTTP; TLS configuration |
+| Certificate mismatch | TLS / host | Does the certificate cover the requested hostname |
+| HTTPS works but HTTP/3 cannot be used | QUIC / UDP | Client-server support, HTTP/3 advertisement, blocked UDP |
+| **301/308** | HTTP response / redirect | **Location** value, HTTP-to-HTTPS redirect policy |
+| **404** | HTTP application | Path, query, router, resource, permissions/application logic |
+| **401/403** | HTTP application / auth | Authorization header, session, access permissions |
+| CORS error in browser | Web security / origin | Scheme, host, effective port, CORS response headers |
+| Mixed content warning | Web security / scheme | HTTPS page referencing an HTTP resource |
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
 ~~~text
-1) Không thiết lập được kết nối TLS
-   -> Thường không có HTTP status code từ origin.
+1) Cannot establish TLS connection
+   -> Typically no HTTP status code from the origin.
 
-2) Kết nối HTTPS thành công rồi nhận HTTP/1.1 404
-   -> TLS đã hoạt động; lỗi thuộc xử lý request hoặc ứng dụng.
+2) HTTPS connection succeeds, then receives HTTP/1.1 404
+   -> TLS already worked; the error belongs to request processing or the application.
 ~~~
 
-### Quy trình chẩn đoán gợi ý
+### Recommended diagnostic workflow
 
-1. Ghi lại **URL đầy đủ** đã dùng: scheme, host, port tường minh, path, query. Loại bỏ thông tin bí mật khi chia sẻ.
-2. Xác định **effective port** từ scheme và port trong URL.
-3. Kiểm tra host/DNS và khả năng kết nối tới endpoint đúng cổng.
-4. Nếu là HTTPS, kiểm tra lỗi **TLS handshake** và chứng chỉ trước khi suy luận về ứng dụng HTTP.
-5. Nếu đã nhận status HTTP, mới phân tích status, redirect, request method, headers, body và log phía server.
-6. Nếu client là trình duyệt, kiểm tra thêm origin, CORS, HSTS, mixed content và cookie; nếu là Java/curl, xem riêng cách công cụ xử lý redirect và TLS.
+1. Record the **full URL** used: scheme, host, explicit port, path, query. Strip secrets before sharing.
+2. Determine the **effective port** from the scheme and port in the URL.
+3. Verify host/DNS and reachability to the endpoint on the right port.
+4. If using HTTPS, check for **TLS handshake** and certificate errors before jumping to conclusions about the HTTP application.
+5. Once an HTTP status is received, analyze the status, redirects, request method, headers, body, and server logs.
+6. If the client is a browser, also inspect origin, CORS, HSTS, mixed content, and cookies; if it is Java/curl, check how that specific tool handles redirects and TLS.
 
-Đừng quy mọi lỗi URL về **404** hoặc “sai API endpoint”. Chỉ cần sai scheme/port, request có thể chưa từng đến được HTTP handler.
+Do not blame every URL issue on **404** or “wrong API endpoint.” A wrong scheme or port alone can prevent the request from ever reaching an HTTP handler.
 
-## 12. Bài tập thực hành có đáp án
+## 12. Practice exercises with answers
 
-### Bài 1 — Xác định cổng truy cập
+### Exercise 1 — Determine the access port
 
-Hãy điền effective port của các URL:
+Fill in the effective port for each URL:
 
 ~~~text
 A. http://example.com/products
@@ -544,9 +544,9 @@ D. http://localhost:3000/health
 E. http://example.com:443/products
 ~~~
 
-**Đáp án:** A = **80**; B = **443**; C = **9443**; D = **3000**; E = **443**, nhưng E vẫn sử dụng scheme HTTP. Cổng 443 không tự tạo ra HTTPS.
+**Answer:** A = **80**; B = **443**; C = **9443**; D = **3000**; E = **443**, though E still uses the HTTP scheme. Port 443 does not create HTTPS on its own.
 
-### Bài 2 — Hai URL nào cùng origin?
+### Exercise 2 — Which two URLs share the same origin?
 
 ~~~text
 A. https://api.example.com/orders
@@ -555,69 +555,69 @@ C. http://api.example.com/orders
 D. https://api.example.com:8443/orders
 ~~~
 
-**Đáp án:** **A và B** cùng origin vì có cùng scheme HTTPS, host và effective port 443. C khác scheme; D khác port.
+**Answer:** **A and B** share the same origin because they share the HTTPS scheme, host, and effective port 443. C has a different scheme; D has a different port.
 
-### Bài 3 — Sửa lỗi khi nâng cấp HTTPS
+### Exercise 3 — Fixing an error when upgrading to HTTPS
 
-Một backend lắng nghe HTTP thường tại **localhost:8080**. Developer thử đổi URL từ **http://localhost:8080/health** thành **https://localhost:8080/health** nhưng nhận lỗi TLS.
+A backend listens for plain HTTP at **localhost:8080**. A developer tries changing the URL from **http://localhost:8080/health** to **https://localhost:8080/health** and gets a TLS error.
 
-**Giải thích:** Đổi scheme khiến client mong đợi TLS, trong khi service trên 8080 chưa được cấu hình nói HTTPS. Có thể giữ HTTP cho thử nghiệm cục bộ theo chính sách môi trường, hoặc cấu hình TLS/reverse proxy phù hợp và gọi đúng endpoint HTTPS. Đổi scheme không tự bật TLS.
+**Explanation:** Changing the scheme makes the client expect TLS, whereas the service on 8080 is not configured to speak HTTPS. Either keep HTTP for local testing per environment policy, or configure TLS/a reverse proxy properly and call the right HTTPS endpoint. Changing the scheme does not enable TLS by itself.
 
-### Bài 4 — URL và request HTTP/1.1
+### Exercise 4 — URL and HTTP/1.1 request
 
-Với URL **https://api.example.com:8443/orders/42?lang=vi#history**, hãy viết request line và header Host khi GET trực tiếp origin server.
+For the URL **https://api.example.com:8443/orders/42?lang=vi#history**, write the request line and Host header for a GET directly to the origin server.
 
-**Đáp án:**
+**Answer:**
 
 ~~~http
 GET /orders/42?lang=vi HTTP/1.1
 Host: api.example.com:8443
 ~~~
 
-Fragment **#history** không được gửi trong request target.
+The **#history** fragment is not sent in the request target.
 
-### Bài 5 — HTTP/3 dùng cổng và giao thức nào?
+### Exercise 5 — Which port and protocol does HTTP/3 use?
 
-Một server hỗ trợ HTTP/2 và HTTP/3 qua HTTPS với effective port 443. Nếu firewall chặn UDP 443 nhưng cho phép TCP 443, có phải HTTPS chắc chắn hoàn toàn không hoạt động?
+A server supports HTTP/2 and HTTP/3 over HTTPS with effective port 443. If a firewall blocks UDP 443 while allowing TCP 443, is it true that HTTPS definitely stops working completely?
 
-**Đáp án:** **Không.** HTTP/3 dùng QUIC trên UDP và có thể bị ảnh hưởng, còn HTTP/1.1 hoặc HTTP/2 qua TCP 443 vẫn có thể hoạt động nếu client và server hỗ trợ, cấu hình hợp lệ. Việc fallback phụ thuộc khả năng của client và server.
+**Answer:** **No.** HTTP/3 uses QUIC over UDP and may be affected, while HTTP/1.1 or HTTP/2 over TCP 443 can still work if client and server support it and are properly configured. Fallback behavior depends on client and server capabilities.
 
-### Bài 6 — Redirect có bảo đảm kết nối an toàn không?
+### Exercise 6 — Does a redirect guarantee a secure connection?
 
-Một website trả **301 Moved Permanently** ở URL HTTP, với Location trỏ sang HTTPS. Có thể kết luận lượt truy cập HTTP ban đầu đã được mã hóa không?
+A website returns **301 Moved Permanently** on an HTTP URL, with Location pointing to HTTPS. Can we conclude that the initial HTTP visit was already encrypted?
 
-**Đáp án:** **Không.** Client có thể phải gửi request HTTP ban đầu để nhận response 301. Chuyển hướng là một bước ở tầng HTTP; các cơ chế như HSTS hoặc trình duyệt tự nâng cấp HTTPS có thể giảm rủi ro, nhưng không nên gọi request HTTP ban đầu là kết nối TLS.
+**Answer:** **No.** The client may have had to send the initial plain HTTP request to receive the 301 response. A redirect is an HTTP-layer step; mechanisms like HSTS or browser HTTPS upgrades can reduce risk, but the initial HTTP request should not be called a TLS connection.
 
-### Bài 7 — Lỗi HTTP hay lỗi TLS?
+### Exercise 7 — HTTP error or TLS error?
 
-Client nhận **HTTP 403 Forbidden** khi gọi **https://example.com/private**. Một bạn kết luận do “cổng 443 bị chặn nên không bắt tay TLS được”.
+A client receives **HTTP 403 Forbidden** when calling **https://example.com/private**. Someone concludes that “port 443 is blocked so the TLS handshake failed.”
 
-**Đáp án:** Nếu **403** thực sự được trả qua kết nối HTTPS đã thiết lập thành công thì TCP/QUIC, TLS và HTTP đã đi đủ xa để có response từ một HTTP component. Cần kiểm tra quyền truy cập, xác thực hoặc chính sách server. Nếu TLS handshake thất bại hoàn toàn thì thường không có HTTP 403 từ origin.
+**Answer:** If **403** was genuinely returned over a successfully established HTTPS connection, then TCP/QUIC, TLS, and HTTP progressed far enough to receive a response from an HTTP component. Check access permissions, authentication, or server policy. If the TLS handshake had failed completely, there would normally be no HTTP 403 from the origin.
 
-## 13. Ghi nhớ và ứng dụng
+## 13. Takeaways and application
 
-Hãy dùng quy tắc sau để đọc mọi URL HTTP(S):
+Use the following rule to read any HTTP(S) URL:
 
 ~~~text
-scheme  -> chọn HTTP hay HTTPS
-host    -> chọn tên máy / authority đích
-port    -> nếu không có, HTTP = 80; HTTPS = 443
-path    -> tài nguyên / route
-query   -> thông tin bổ sung trong request target
-fragment -> phần tham chiếu ở client, không gửi trong request target
+scheme   -> choose HTTP or HTTPS
+host     -> choose target machine name / authority
+port     -> if omitted, HTTP = 80; HTTPS = 443
+path     -> resource / route
+query    -> additional target parameters in request target
+fragment -> client-side reference, not sent in request target
 ~~~
 
-Trong hệ thống thực tế, **HTTPS** là lựa chọn tiêu chuẩn để bảo vệ dữ liệu và xác thực server; **HTTP và HTTPS khác origin**, ngay cả khi host/path giống nhau. **Cổng không quyết định scheme**: port 80/443 chỉ là mặc định, còn port tường minh là thông tin phải tôn trọng. Phiên bản HTTP/1.1, HTTP/2 và HTTP/3 được chọn dựa trên khả năng giao tiếp và cơ chế thương lượng, không bằng cách đổi URL thành một scheme “http2” hay “http3”.
+In real systems, **HTTPS** is the standard choice to protect data and authenticate the server; **HTTP and HTTPS have different origins**, even when host and path match. **Port does not dictate scheme**: ports 80/443 are only defaults, while an explicit port is information that must be respected. HTTP/1.1, HTTP/2, and HTTP/3 are selected via communication capabilities and negotiation mechanisms, not by changing the URL to an “http2” or “http3” scheme.
 
-Khi debug, trước tiên hãy xác định lỗi xảy ra **trước khi có HTTP response** (DNS, kết nối, TLS) hay **sau khi HTTP handler xử lý** (status, headers, body, cache, redirect, content negotiation). Sự phân biệt này giúp tránh sửa nhầm router hoặc business logic khi nguyên nhân thực chất nằm ở scheme hay port.
+When debugging, first determine whether the failure happened **before an HTTP response** (DNS, connection, TLS) or **after an HTTP handler processed it** (status, headers, body, cache, redirect, content negotiation). This distinction prevents you from modifying the wrong router or business logic when the root cause actually lies in the scheme or port.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): cú pháp URI, scheme, authority và port.
+- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI syntax, scheme, authority, and port.
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP/HTTPS target URI, method, status, representation, redirect.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target và Host.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2 và các pseudo-header.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 qua QUIC.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): bảo mật kết nối.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target and Host.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2 and pseudo-headers.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 over QUIC.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): connection security.
 - [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS.
-- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client trong Java.
+- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client in Java.

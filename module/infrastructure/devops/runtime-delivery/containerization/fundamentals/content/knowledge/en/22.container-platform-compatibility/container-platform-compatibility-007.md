@@ -1,58 +1,58 @@
-# Windows containers và yêu cầu tương thích với kernel hoặc chế độ cô lập
+# Windows Containers and Compatibility Requirements for Kernel or Isolation Modes
 
-Windows container không phải là một máy Linux được đổi tên thành Windows. Image Windows cần môi trường kernel Windows tương thích, đúng kiến trúc CPU và chế độ cô lập được host hỗ trợ. Khi dùng process isolation, container chia sẻ kernel của host nên phiên bản hệ điều hành và build phải nằm trong ma trận tương thích. Khi dùng Hyper-V isolation, mỗi container chạy trong một utility virtual machine có kernel Windows riêng, nhờ đó mở rộng phạm vi tương thích và tăng ranh giới cô lập. Chọn sai image base, OS build hoặc isolation mode có thể khiến pull thành công nhưng container không tạo hoặc không khởi chạy được.
+A Windows container is not a Linux machine renamed to Windows. Windows images require a compatible Windows kernel environment, the right CPU architecture, and an isolation mode supported by the host. When using process isolation, containers share the host kernel, so OS versions and builds must fall within the compatibility matrix. When using Hyper-V isolation, each container runs inside a utility virtual machine with its own Windows kernel, expanding compatibility options and strengthening isolation boundaries. Choosing the wrong base image, OS build, or isolation mode can allow an image pull to succeed while container creation or startup fails.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này giải thích Windows containers, quan hệ giữa image và kernel host, sự khác nhau giữa process isolation và Hyper-V isolation, cùng quy trình kiểm tra tương thích trước khi build, pull và run.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lesson explains Windows containers, the relationship between images and the host kernel, the differences between process isolation and Hyper-V isolation, and compatibility checks prior to building, pulling, and running.
 
-## 1. Windows container là gì?
+## 1. What Is a Windows Container?
 
-Windows container đóng gói ứng dụng Windows cùng các dependency và cấu hình cần thiết trong một image. Khi chạy, container dùng các cơ chế cô lập do Windows cung cấp để giới hạn process, filesystem, registry, network và tài nguyên.
+A Windows container packages a Windows application together with its dependencies and required configurations inside an image. At runtime, the container uses Windows-provided isolation mechanisms to restrict processes, filesystems, registry views, networking, and resources.
 
-Container vẫn dùng kernel Windows của host hoặc kernel Windows bên trong utility VM tùy isolation mode. Image không mang theo một kernel độc lập như máy ảo đầy đủ.
+Containers still rely on the host's Windows kernel or a Windows kernel inside a utility VM depending on the isolation mode. An image does not carry an independent kernel like a full virtual machine.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Windows container image:** các layer filesystem và metadata cần để chạy ứng dụng Windows.
-- **Windows host:** máy vật lý hoặc máy ảo chạy hệ điều hành Windows tương thích.
-- **Host Compute Service (HCS):** thành phần Windows quản lý việc tạo và vận hành container/compute system.
-- **Container runtime:** điều phối lifecycle container và giao tiếp với các thành phần hệ thống.
-- **Process isolation:** process container dùng chung kernel host.
-- **Hyper-V isolation:** container chạy trong một utility VM có kernel riêng.
+- **Windows container image:** filesystem layers and metadata required to run a Windows application.
+- **Windows host:** physical or virtual machine running a compatible Windows operating system.
+- **Host Compute Service (HCS):** the Windows component managing the creation and operation of containers/compute systems.
+- **Container runtime:** orchestrates container lifecycles and interacts with system components.
+- **Process isolation:** container processes share the host kernel.
+- **Hyper-V isolation:** containers run inside a utility VM with their own kernel.
 
-Windows containers phù hợp với ứng dụng cần Windows API, Windows Server Core, .NET Framework hoặc dependency chỉ có trên Windows. Nếu ứng dụng được build cho Linux và cần Linux kernel, phải chạy Linux container trên môi trường Linux phù hợp.
+Windows containers fit applications requiring Windows APIs, Windows Server Core, .NET Framework, or Windows-only dependencies. If an application is built for Linux and requires the Linux kernel, it must run as a Linux container in a suitable Linux environment.
 
-## 2. Phân biệt Windows container và Linux container
+## 2. Distinguishing Windows Containers and Linux Containers
 
-Image container gắn với loại hệ điều hành mà ứng dụng và runtime cần. Việc chạy container không chuyển đổi kernel của image.
+A container image is tied to the operating system type required by its application and runtime. Running a container does not convert the image's kernel.
 
-| Thuộc tính | Windows container | Linux container |
+| Property | Windows Container | Linux Container |
 |---|---|---|
-| Kernel cần dùng | Windows kernel | Linux kernel |
-| Image base phổ biến | Windows Server Core, Nano Server | Alpine, Debian, Ubuntu, distroless |
-| Binary ứng dụng | Windows executable và Windows API | Linux ELF executable và Linux ABI |
-| Cơ chế cô lập | Windows kernel, silo/job object, HCS và Hyper-V | Linux namespaces, cgroups và OCI runtime |
-| Process isolation | Chia sẻ Windows kernel host | Chia sẻ Linux kernel host |
-| Hypervisor isolation | Hyper-V utility VM cho container | Có thể chạy trong VM Linux hoặc môi trường ảo hóa của nền tảng |
+| Kernel used | Windows kernel | Linux kernel |
+| Common base images | Windows Server Core, Nano Server | Alpine, Debian, Ubuntu, distroless |
+| Application binaries | Windows executables and Windows APIs | Linux ELF executables and Linux ABI |
+| Isolation mechanisms | Windows kernel, silo/job objects, HCS, and Hyper-V | Linux namespaces, cgroups, and OCI runtime |
+| Process isolation | Shares host Windows kernel | Shares host Linux kernel |
+| Hypervisor isolation | Hyper-V utility VM for containers | Can run inside a Linux VM or platform virtualization layer |
 
-Windows container image không thể chạy trực tiếp trên Linux kernel. Linux image cũng không thể chạy trực tiếp trên Windows kernel.
+Windows container images cannot run directly on a Linux kernel. Linux images cannot run directly on a Windows kernel either.
 
-Docker Desktop trên Windows có thể cung cấp môi trường Linux container thông qua WSL 2 hoặc backend Linux VM. Chế độ Linux containers của Docker Desktop không biến image Linux thành Windows container; workload vẫn chạy trên Linux kernel trong môi trường backend.
+Docker Desktop on Windows can provide a Linux container environment via WSL 2 or a Linux VM backend. Docker Desktop's Linux containers mode does not turn a Linux image into a Windows container; the workload still runs on a Linux kernel inside the backend environment.
 
-Khi cần Windows container, Docker Desktop phải ở chế độ Windows containers và host phải đáp ứng yêu cầu của phiên bản Docker Desktop/Windows đang dùng. Windows Home không phải môi trường được hỗ trợ chung cho Windows containers trên Docker Desktop; cần kiểm tra edition và ma trận hỗ trợ hiện hành trước khi thiết kế máy phát triển.
+When Windows containers are needed, Docker Desktop must be switched to Windows containers mode and the host must meet the requirements of the active Docker Desktop/Windows version. Windows Home is not generally supported for Windows containers on Docker Desktop; verify your edition and current support matrix before designing developer workstations.
 
-## 3. Image Windows gồm những gì?
+## 3. What Is Inside a Windows Image?
 
-Windows image được tạo từ các layer. Base image cung cấp phần hệ điều hành và thư viện nền; các layer sau bổ sung runtime, ứng dụng, file cấu hình và metadata.
+Windows images are composed of layers. The base image supplies OS components and core libraries; subsequent layers add runtimes, application files, configuration files, and metadata.
 
-Một số base image phổ biến:
+Common base images include:
 
-- **Windows Server Core:** cung cấp tập API và thành phần Windows Server rộng hơn, phù hợp nhiều ứng dụng server truyền thống.
-- **Nano Server:** image nhỏ hơn, tối giản hơn, dành cho workload tương thích với tập API của Nano Server.
-- **Windows:** image nền có tập thành phần hệ điều hành rộng, kích thước lớn hơn và chỉ nên dùng khi ứng dụng thực sự cần.
+- **Windows Server Core:** provides a broader set of Windows Server APIs and components, suitable for many traditional server applications.
+- **Nano Server:** smaller, more minimal image designed for workloads compatible with the Nano Server API surface.
+- **Windows:** base image with a wide set of OS components, larger in size, used only when an application genuinely requires them.
 
-Không phải ứng dụng Windows nào cũng chạy được trên Nano Server. Ứng dụng có thể phụ thuộc GUI, Windows PowerShell, COM, .NET Framework hoặc thành phần không có trong Nano Server. Chọn base image dựa trên dependency thực tế và kiểm thử.
+Not every Windows application runs on Nano Server. Apps may depend on GUI components, Windows PowerShell, COM, .NET Framework, or features absent from Nano Server. Pick base images based on actual dependencies and testing.
 
-Ví dụ Dockerfile dùng Server Core:
+Example Dockerfile using Server Core:
 
 ~~~dockerfile
 FROM mcr.microsoft.com/windows/servercore:ltsc2022
@@ -63,27 +63,27 @@ COPY . C:\app
 ENTRYPOINT ["cmd", "/S", "/C", "app.exe"]
 ~~~
 
-Tag ltsc2022 chỉ ra dòng phát hành Windows Server LTSC tương ứng. Khi chọn base image, cần kiểm tra tag, OS version, architecture, digest và chính sách servicing.
+The ltsc2022 tag indicates the corresponding Windows Server LTSC release line. When choosing a base image, check the tag, OS version, architecture, digest, and servicing policy.
 
-## 4. Kernel compatibility là điều kiện nền tảng
+## 4. Kernel Compatibility Is Fundamental
 
-Container image Windows chứa các file hệ điều hành ở user mode, còn kernel được cung cấp bởi host hoặc utility VM. Khi container dùng process isolation, kernel host phải tương thích với các thành phần hệ điều hành trong image.
+Windows container images contain user-mode OS files, while the kernel is provided by the host or utility VM. When a container uses process isolation, the host kernel must be compatible with the OS components inside the image.
 
-Tương thích phụ thuộc vào:
+Compatibility depends on:
 
-- Phiên bản Windows Server hoặc Windows client của host.
-- OS build và revision/patch level.
-- Phiên bản Windows mà image được build từ đó.
-- Base image và tag LTSC cụ thể.
-- Kiến trúc CPU.
-- Process isolation hay Hyper-V isolation.
-- Phiên bản Docker Engine/container runtime và tính năng host.
+- Host Windows Server or Windows client version.
+- OS build and revision/patch level.
+- Windows version from which the image was built.
+- Specific base image and LTSC tag.
+- CPU architecture.
+- Process isolation vs. Hyper-V isolation.
+- Docker Engine/container runtime version and host features.
 
-Không thể suy ra tương thích chỉ từ việc cả host và image đều ghi Windows Server. Hai hệ điều hành có thể thuộc release hoặc build khác nhau và không được hỗ trợ chạy process isolation cùng nhau.
+Compatibility cannot be inferred solely because both host and image state Windows Server. Two systems can belong to different releases or builds that are unsupported for process isolation together.
 
-## 5. Process isolation: dùng chung kernel host
+## 5. Process Isolation: Sharing the Host Kernel
 
-Với process isolation, container Windows chạy process trực tiếp trên kernel Windows của host. Windows tạo ranh giới cô lập cho process và tài nguyên nhưng không khởi động một kernel Windows riêng cho từng container.
+With process isolation, Windows containers run processes directly on the host's Windows kernel. Windows establishes isolation boundaries for processes and resources without booting a separate Windows kernel per container.
 
 ~~~text
 Windows host
@@ -99,19 +99,19 @@ Windows host
   +-- HCS / container runtime
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Mức tiêu thụ tài nguyên thường thấp hơn Hyper-V isolation.
-- Khởi động thường nhanh hơn vì không cần boot utility VM riêng.
-- Container chia sẻ kernel host.
-- Yêu cầu tương thích OS image và host chặt hơn.
-- Lỗi hoặc lỗ hổng ở kernel host có thể ảnh hưởng ranh giới của nhiều container cùng host.
+- Lower resource consumption than Hyper-V isolation.
+- Faster startup since no separate utility VM needs to boot.
+- Containers share the host kernel.
+- Stricter OS image and host compatibility requirements.
+- Host kernel bugs or vulnerabilities can affect isolation boundaries across co-located containers.
 
-Process isolation thường phù hợp khi host và image nằm trong tổ hợp phiên bản được Microsoft hỗ trợ, cần mật độ container cao và workload tin cậy theo cùng miền kernel.
+Process isolation typically fits scenarios where host and image fall within Microsoft-supported version combinations, high container density is desired, and workloads are trusted within the same kernel domain.
 
-## 6. Hyper-V isolation: kernel riêng trong utility VM
+## 6. Hyper-V Isolation: Separate Kernel in a Utility VM
 
-Với Hyper-V isolation, Windows khởi chạy container bên trong một utility virtual machine nhẹ. Utility VM cung cấp kernel Windows riêng cho container, trong khi HCS quản lý lifecycle và tích hợp với host.
+With Hyper-V isolation, Windows launches containers inside lightweight utility virtual machines. The utility VM supplies a dedicated Windows kernel for the container, while HCS manages lifecycle and host integration.
 
 ~~~text
 Windows host
@@ -129,98 +129,98 @@ Windows host
                +-- Container B processes
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Container có kernel riêng trong utility VM.
-- Ranh giới cô lập mạnh hơn so với việc chia sẻ kernel host.
-- Có thể hỗ trợ một số tổ hợp host/image khác phiên bản mà process isolation không hỗ trợ.
-- Cần Hyper-V và phần cứng/host hỗ trợ ảo hóa.
-- Có overhead tài nguyên và thời gian khởi động cao hơn process isolation.
+- Containers have their own kernel inside a utility VM.
+- Stronger isolation boundary compared to sharing the host kernel.
+- Can support certain cross-version host/image combinations unsupported by process isolation.
+- Requires Hyper-V and hardware/host virtualization support.
+- Higher resource overhead and startup latency than process isolation.
 
-Hyper-V isolation không có nghĩa container trở thành một VM đầy đủ do người vận hành tự quản trị. Utility VM được runtime quản lý để cung cấp kernel và ranh giới cô lập cho container.
+Hyper-V isolation does not make a container a full operator-managed VM. The utility VM is managed by the runtime solely to provide a kernel and isolation boundary for the container.
 
-Không được giả định Hyper-V isolation làm mọi cặp Windows host/image đều tương thích. Vẫn phải kiểm tra ma trận hỗ trợ của Microsoft, host build, image release và runtime.
+Never assume Hyper-V isolation makes every Windows host/image pair compatible. You still must check Microsoft's support matrix, host build, image release, and runtime.
 
-## 7. So sánh hai chế độ cô lập
+## 7. Comparing Both Isolation Modes
 
-| Tiêu chí | Process isolation | Hyper-V isolation |
+| Criterion | Process Isolation | Hyper-V Isolation |
 |---|---|---|
-| Kernel | Dùng chung kernel host | Kernel riêng trong utility VM |
-| Mức cô lập kernel | Chia sẻ kernel | Có ranh giới hypervisor |
-| Tương thích OS version | Chặt hơn | Linh hoạt hơn trong tổ hợp được hỗ trợ |
-| Overhead | Thấp hơn | Cao hơn |
-| Mật độ container | Thường cao hơn | Thường thấp hơn |
-| Startup | Thường nhanh hơn | Có thêm thời gian khởi tạo VM |
-| Yêu cầu host | Windows container support | Thêm Hyper-V/virtualization support |
-| Use case | Workload tương thích, cần hiệu quả | Workload cần kernel riêng hoặc tương thích khác version được hỗ trợ |
+| Kernel | Shared host kernel | Dedicated kernel in utility VM |
+| Kernel isolation level | Shared kernel | Hypervisor boundary |
+| OS version compatibility | Stricter | More flexible within supported combinations |
+| Overhead | Lower | Higher |
+| Container density | Typically higher | Typically lower |
+| Startup | Typically faster | Adds VM initialization time |
+| Host requirements | Windows container support | Adds Hyper-V/virtualization support |
+| Use case | Compatible workloads needing efficiency | Workloads needing separate kernels or supported cross-version compatibility |
 
-Isolation mode là một lựa chọn kiến trúc. Cần cân nhắc compatibility, security boundary, hiệu năng và năng lực vận hành trước khi quyết định.
+Isolation mode is an architectural choice. Weigh compatibility, security boundaries, performance, and operational capacity before deciding.
 
-## 8. Quy tắc tương thích phiên bản Windows
+## 8. Windows Version Compatibility Rules
 
-Windows container compatibility không đơn giản là so sánh số phiên bản lớn/nhỏ. Cần dùng bảng tương thích chính thức theo host OS, container image OS version và isolation mode.
+Windows container compatibility is not merely comparing major/minor version numbers. Consult the official compatibility matrix for host OS, container image OS version, and isolation mode.
 
-Một số nguyên tắc:
+Key principles:
 
-- Windows Server 2016 có yêu cầu tương thích build chặt hơn; process-isolated container thường cần khớp build host theo hướng dẫn cho release đó.
-- Với Windows Server 2019 và các release mới hơn, Microsoft có quy định tương thích giữa một số host/image version nhất định; không phải mọi cặp đều được hỗ trợ.
-- Image mới hơn host không mặc nhiên chạy được bằng process isolation.
-- Hyper-V isolation mở rộng lựa chọn phiên bản nhưng vẫn chịu giới hạn của ma trận hỗ trợ và host capability.
-- Patch/revision của host và image có thể ảnh hưởng đến compatibility và security servicing.
+- Windows Server 2016 has stricter build compatibility requirements; process-isolated containers generally must match the host build per guidance for that release.
+- For Windows Server 2019 and later releases, Microsoft defines compatibility rules between specific host/image versions; not every pairing is supported.
+- An image newer than the host cannot automatically run under process isolation.
+- Hyper-V isolation expands version choices yet remains bound by the support matrix and host capabilities.
+- Host and image patches/revisions can affect compatibility and security servicing.
 
-Ví dụ tag base image:
+Example base image tags:
 
-| Tag minh họa | Dòng image |
+| Illustrative Tag | Image Line |
 |---|---|
 | ltsc2019 | Windows Server 2019 LTSC |
 | ltsc2022 | Windows Server 2022 LTSC |
 | ltsc2025 | Windows Server 2025 LTSC |
 
-Các tag trên minh họa release family. Trước khi triển khai, tra tài liệu Windows container version compatibility cho đúng host build và isolation mode. Không dùng bảng ví dụ này thay cho compatibility matrix chính thức.
+These tags illustrate release families. Before deploying, look up Windows container version compatibility documentation for your exact host build and isolation mode. Do not use this illustrative table as a substitute for the official compatibility matrix.
 
-## 9. Vì sao xảy ra lỗi OS mismatch?
+## 9. Why Do OS Mismatch Errors Occur?
 
-Khi host và image không tương thích, thao tác tạo hoặc khởi chạy container có thể trả lỗi tương tự:
+When host and image are incompatible, creating or starting a container may return an error such as:
 
 ~~~text
 The container operating system does not match the host operating system.
 ~~~
 
-Hoặc lỗi từ HCS/OCI runtime khi tạo compute system.
+Or errors from HCS/OCI runtime when creating the compute system.
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Image được build từ Windows Server release khác.
-- Host build không nằm trong tổ hợp được hỗ trợ cho process isolation.
-- Tag image trỏ tới release khác với dự kiến.
-- Pipeline build image Windows mới hơn host production.
-- Host đã cập nhật patch nhưng image/host combination chưa được xác minh.
-- Đang dùng sai isolation mode hoặc host chưa bật tính năng cần thiết.
+- Image was built from a different Windows Server release.
+- Host build is outside supported combinations for process isolation.
+- Image tag points to a different release than expected.
+- Pipeline built a Windows image newer than the production host.
+- Host received patches while the image/host combination was not yet verified.
+- Wrong isolation mode selected or host lacks required enabled features.
 
-Không nên sửa lỗi bằng cách đổi tag tùy ý sang latest. Xác định image OS version và host build trước, sau đó chọn image hoặc isolation mode nằm trong ma trận hỗ trợ.
+Do not fix this error by arbitrarily switching tags to latest. Identify the image OS version and host build first, then pick an image or isolation mode inside the support matrix.
 
-## 10. Kiểm tra hệ điều hành và build của host
+## 10. Checking Host Operating System and Build
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture
 ~~~
 
-Để xem build và revision từ registry:
+To view build and revision from the registry:
 
 ~~~powershell
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR
 ~~~
 
-Trong đó:
+Where:
 
-- ProductName cho biết tên sản phẩm Windows.
-- DisplayVersion cho biết release hiển thị.
-- CurrentBuild cho biết build nền.
-- UBR là update build revision.
+- ProductName shows the Windows product name.
+- DisplayVersion shows the displayed release.
+- CurrentBuild shows the base build number.
+- UBR is the Update Build Revision.
 
-Kiểm tra Docker:
+Check Docker:
 
 ~~~powershell
 docker version
@@ -228,119 +228,119 @@ docker info
 docker context show
 ~~~
 
-Xác nhận Docker daemon thực sự chạy trên host cần triển khai. Nếu CLI trỏ tới remote context, thông tin Windows local không mô tả host remote.
+Confirm that the Docker daemon is actually running on the target deployment host. If the CLI points to a remote context, local Windows info does not describe the remote host.
 
-## 11. Kiểm tra OS version của image
+## 11. Checking an Image's OS Version
 
-Sau khi pull image:
+After pulling the image:
 
 ~~~powershell
 docker image inspect mcr.microsoft.com/windows/servercore:ltsc2022
 ~~~
 
-Lấy các trường cần thiết:
+Extract key fields:
 
 ~~~powershell
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.OsVersion}}' mcr.microsoft.com/windows/servercore:ltsc2022
 ~~~
 
-Xác nhận:
+Verify:
 
-- Os là windows.
-- Architecture khớp host hoặc platform được hỗ trợ.
-- OsVersion tương ứng với release/build dự kiến.
-- Tag và digest đúng với artifact đã kiểm thử.
+- Os is windows.
+- Architecture matches the host or supported platform.
+- OsVersion matches the expected release/build.
+- Tag and digest match the tested artifact.
 
-Nếu inspect không cung cấp đủ thông tin để đối chiếu, kiểm tra manifest trong registry và metadata image theo công cụ hỗ trợ. Không tự suy OS version từ tên tag nếu tag có thể được thay đổi hoặc mirror nội bộ dùng quy ước khác.
+If inspect lacks sufficient details for comparison, inspect manifests in the registry and image metadata via supported tools. Do not infer OS version from tag names if tags can be updated or internal mirrors use different conventions.
 
-## 12. Kiểm tra loại container OS mà Docker daemon hỗ trợ
+## 12. Checking Which Container OS Type the Docker Daemon Supports
 
-Docker daemon trên Windows có thể ở chế độ Windows containers hoặc kết nối tới Linux daemon.
+A Docker daemon on Windows may be in Windows containers mode or connected to a Linux daemon.
 
-Kiểm tra:
+Check:
 
 ~~~powershell
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Kết quả có thể là:
+Output may be:
 
 ~~~text
 windows/amd64
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 linux/amd64
 ~~~
 
-Nếu daemon báo linux, các lệnh docker run đang thao tác với Linux container backend. Để chạy Windows container, phải chuyển sang Windows containers mode trên môi trường Docker Desktop được hỗ trợ hoặc dùng Windows container host/daemon phù hợp.
+If the daemon reports linux, docker run commands are interacting with a Linux container backend. To run Windows containers, switch to Windows containers mode in a supported Docker Desktop environment or use a matching Windows container host/daemon.
 
-Trên Docker Desktop, thao tác chuyển chế độ có thể thực hiện từ menu Switch to Windows containers. Chuyển mode làm thay đổi daemon/backend đang hoạt động; image local và container thuộc backend còn lại có thể không xuất hiện trong chế độ hiện tại.
+On Docker Desktop, switching modes can be done from the Switch to Windows containers menu option. Switching modes changes the active daemon/backend; local images and containers belonging to the other backend may not appear in the active mode.
 
-## 13. Yêu cầu host để chạy Windows containers
+## 13. Host Requirements for Running Windows Containers
 
-Yêu cầu cụ thể phụ thuộc phiên bản Windows, Docker runtime và isolation mode. Trước khi triển khai, xác minh:
+Specific requirements depend on Windows version, Docker runtime, and isolation mode. Before deploying, verify:
 
-- Host OS thuộc phiên bản/edition được hỗ trợ.
-- Windows Containers feature đã được cài hoặc bật.
-- Docker Engine/container runtime có hỗ trợ Windows containers.
-- Hyper-V feature và hardware virtualization được bật nếu dùng Hyper-V isolation.
-- Nếu host là VM, hypervisor bên ngoài hỗ trợ nested virtualization khi cần.
-- CPU architecture và image platform tương thích.
-- Host có đủ memory, CPU và disk cho base image và workload.
-- Patch/security update của host nằm trong baseline được hỗ trợ.
+- Host OS belongs to a supported version/edition.
+- The Windows Containers feature is installed or enabled.
+- Docker Engine/container runtime supports Windows containers.
+- Hyper-V feature and hardware virtualization are enabled if using Hyper-V isolation.
+- If the host is a VM, the outer hypervisor supports nested virtualization when required.
+- CPU architecture and image platform are compatible.
+- Host has sufficient memory, CPU, and disk for base images and workloads.
+- Host patches/security updates fall within a supported baseline.
 
-Trên Windows Server, Windows Containers feature có thể được cài bằng PowerShell với quyền quản trị:
+On Windows Server, the Windows Containers feature can be installed via PowerShell with administrative privileges:
 
 ~~~powershell
 Install-WindowsFeature -Name Containers -IncludeManagementTools
 ~~~
 
-Nếu cần Hyper-V isolation, host còn phải đáp ứng yêu cầu Hyper-V. Cài hoặc bật role/feature có thể cần restart và thay đổi host; thực hiện theo quy trình quản trị của môi trường, không chạy như một bước ứng dụng thông thường.
+If Hyper-V isolation is needed, the host must also meet Hyper-V requirements. Installing or enabling roles/features may require a reboot and modify host state; follow environment administrative procedures rather than running it as a routine application step.
 
-Không phải mọi Windows client edition hoặc mọi môi trường ảo hóa đều hỗ trợ các tính năng giống nhau. Kiểm tra tài liệu cho đúng phiên bản Windows và Docker Desktop/runtime đang sử dụng.
+Not all Windows client editions or virtualization environments support identical features. Check documentation for your exact Windows version and Docker Desktop/runtime release.
 
-## 14. Chọn isolation mode khi chạy
+## 14. Selecting Isolation Mode at Runtime
 
-Với Docker CLI trên Windows container host, có thể chỉ định isolation:
+With the Docker CLI on a Windows container host, you can specify isolation:
 
 ~~~powershell
 docker run --rm --isolation=process mcr.microsoft.com/windows/servercore:ltsc2022 cmd /S /C ver
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 docker run --rm --isolation=hyperv mcr.microsoft.com/windows/servercore:ltsc2022 cmd /S /C ver
 ~~~
 
-Lệnh minh họa cần chạy trên Windows container host tương thích và có image đã pull hoặc truy cập registry. Nếu host không hỗ trợ mode đã chọn, Docker sẽ báo lỗi khi tạo container.
+These illustrative commands must run on a compatible Windows container host with the image pulled or registry access available. If the host does not support the chosen mode, Docker returns an error when creating the container.
 
-Nếu bỏ qua isolation option, runtime dùng default theo cấu hình host/platform. Không nên giả định default luôn giống nhau giữa Windows Server, Windows client và các phiên bản runtime.
+If the isolation option is omitted, the runtime uses the default according to host/platform configuration. Do not assume the default is identical across Windows Server, Windows client editions, and runtime versions.
 
-## 15. Kiểm tra isolation mode của container
+## 15. Inspecting a Container's Isolation Mode
 
-Sau khi tạo container, kiểm tra cấu hình:
+After creating a container, check its configuration:
 
 ~~~powershell
 docker inspect --format '{{.HostConfig.Isolation}}' windows-test
 ~~~
 
-Xem đầy đủ:
+Inspect full details:
 
 ~~~powershell
 docker inspect windows-test
 ~~~
 
-Đối chiếu isolation mode với yêu cầu của image và host. Nếu container không tạo được, xem daemon/runtime logs để xác định HCS có từ chối do thiếu Hyper-V, OS mismatch hay cấu hình khác.
+Cross-check the isolation mode against image and host requirements. If container creation fails, inspect daemon/runtime logs to determine whether HCS rejected it due to missing Hyper-V, OS mismatch, or other configuration errors.
 
-## 16. Dockerfile cho Windows container
+## 16. Dockerfiles for Windows Containers
 
-Dockerfile Windows cần dùng base image Windows và cú pháp phù hợp với shell Windows.
+Windows Dockerfiles must use Windows base images and syntax suited for Windows shells.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM mcr.microsoft.com/windows/servercore:ltsc2022
@@ -354,135 +354,135 @@ COPY config\ C:\app\config\
 ENTRYPOINT ["C:\app\app.exe"]
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Cần bảo đảm executable và dependency được build cho Windows, đường dẫn đúng và base image có các API mà ứng dụng yêu cầu.
+This example illustrates structure only. Ensure executables and dependencies are compiled for Windows, paths are accurate, and the base image contains APIs required by the application.
 
-Khi build:
+When building:
 
 ~~~powershell
 docker build --platform=windows/amd64 -t example/windows-app:ci .
 ~~~
 
-Builder phải hỗ trợ Windows container build. Không phải builder Linux hoặc BuildKit configuration nào cũng build được Windows image. Xác nhận builder/daemon và platform support trước khi thiết kế pipeline.
+The builder must support Windows container builds. Not all Linux builders or BuildKit configurations can build Windows images. Confirm builder/daemon and platform support before designing pipelines.
 
-## 17. Chọn Windows Server Core hay Nano Server
+## 17. Choosing Windows Server Core vs. Nano Server
 
-| Tiêu chí | Server Core | Nano Server |
+| Criterion | Server Core | Nano Server |
 |---|---|---|
-| Kích thước | Thường lớn hơn | Nhỏ hơn |
-| API và thành phần | Rộng hơn | Tối giản |
-| Tương thích ứng dụng cũ | Thường tốt hơn | Hạn chế hơn |
-| Use case | Ứng dụng Windows server cần nhiều thành phần hệ điều hành | Workload server hiện đại, dependency gọn |
-| Surface area | Lớn hơn Nano Server | Nhỏ hơn |
+| Size | Typically larger | Smaller |
+| APIs and components | Broader | Minimal |
+| Legacy app compatibility | Typically better | More limited |
+| Use case | Windows Server apps needing extensive OS components | Modern server workloads with lean dependencies |
+| Surface area | Larger than Nano Server | Smaller |
 
-Không chọn Nano Server chỉ vì image nhỏ. Hãy kiểm tra API, runtime, native dependency, service và cách ứng dụng khởi chạy.
+Do not choose Nano Server purely for smaller image size. Verify APIs, runtimes, native dependencies, services, and how the application launches.
 
-Nếu ứng dụng cần .NET Framework đầy đủ hoặc thành phần Windows không có trong Nano Server, chọn base image phù hợp hơn và kiểm thử trong môi trường tương ứng.
+If the application needs full .NET Framework or Windows components absent from Nano Server, choose a suitable base image and test in the matching environment.
 
-## 18. Windows container và .NET
+## 18. Windows Containers and .NET
 
-Phân biệt:
+Distinguish between:
 
-- **.NET Framework:** gắn với Windows và thường cần Windows base image có runtime/API tương thích.
-- **.NET hiện đại (.NET 6/8/9/...):** có thể chạy trên Windows hoặc Linux tùy target và dependency.
+- **.NET Framework:** tied to Windows and typically requires a Windows base image with compatible runtime/APIs.
+- **Modern .NET (.NET 6/8/9/...):** can run on Windows or Linux depending on target and dependencies.
 
-Một ứng dụng .NET hiện đại được publish cho linux-x64 không thể chạy trực tiếp trong Windows container chỉ vì source code giống nhau. Cần publish/build target Windows phù hợp và dùng Windows runtime image tương ứng.
+A modern .NET application published for linux-x64 cannot run directly inside a Windows container simply because the source code is identical. Publish/build for the matching Windows target and use the corresponding Windows runtime image.
 
-Ví dụ Dockerfile Windows cho ứng dụng .NET cần được chọn theo phiên bản .NET, target framework và Windows Server release. Kiểm tra compatibility giữa .NET runtime, base image và host isolation mode.
+Windows Dockerfile examples for .NET apps must match the .NET version, target framework, and Windows Server release. Verify compatibility across .NET runtime, base image, and host isolation mode.
 
-## 19. Windows container image và servicing
+## 19. Windows Container Images and Servicing
 
-Windows base image nhận cập nhật bảo mật và servicing theo lịch phát hành của Microsoft. Image cũ có thể chứa bản vá thiếu dù host đã được cập nhật.
+Windows base images receive security updates and servicing per Microsoft's release schedule. Older images can still lack patches even if the host has been updated.
 
-Quy trình cập nhật:
+Update workflow:
 
-1. Theo dõi bản cập nhật Windows base image.
-2. Pull/build lại từ tag hoặc digest đã xác minh.
-3. Chạy test trên host/isolation mode mục tiêu.
-4. Quét image và lưu SBOM.
-5. Push image mới với tag/digest mới.
-6. Triển khai theo digest và theo dõi workload.
+1. Monitor Windows base image updates.
+2. Pull/rebuild from verified tags or digests.
+3. Run tests on target host/isolation modes.
+4. Scan images and record SBOMs.
+5. Push updated images with new tags/digests.
+6. Deploy by digest and monitor workloads.
 
-Không chỉ patch host rồi giả định container image đã được vá. Container image mang user-mode components riêng và cần được rebuild/pull bản cập nhật theo chính sách image servicing.
+Do not patch only the host and assume container images are patched. Container images carry their own user-mode components and must be rebuilt/pulled per image servicing policy.
 
-## 20. Networking và storage vẫn phụ thuộc host
+## 20. Networking and Storage Still Depend on the Host
 
-Windows containers có các cơ chế network và storage riêng theo runtime, nhưng vẫn cần kiểm tra khả năng host và driver.
+Windows containers have runtime-specific networking and storage mechanisms, yet host capabilities and drivers still matter.
 
-Trước khi chạy:
+Before running:
 
-- Xác nhận network driver được host hỗ trợ.
-- Kiểm tra NAT/transparent/overlay theo topology.
-- Xác nhận firewall và port mapping.
-- Kiểm tra volume driver và filesystem.
-- Kiểm tra quyền file theo Windows ACL và tài khoản/container identity.
-- Xác nhận ổ đĩa có đủ dung lượng.
+- Confirm network drivers are supported by the host.
+- Check NAT/transparent/overlay modes per topology.
+- Verify firewall rules and port mappings.
+- Check volume drivers and filesystems.
+- Check file permissions via Windows ACLs and container/account identities.
+- Ensure disk capacity is sufficient.
 
-Không áp dụng máy móc các lệnh Linux như ip, mount, chown hoặc getfacl bên trong Windows container. Dùng công cụ Windows và cơ chế ACL phù hợp.
+Do not mechanically apply Linux commands such as ip, mount, chown, or getfacl inside Windows containers. Use Windows tools and proper ACL mechanisms.
 
-## 21. Windows ACL và danh tính trong container
+## 21. Windows ACLs and Identities Inside Containers
 
-Windows dùng security identifier (SID) và access control list (ACL) để kiểm soát truy cập. Cách biểu diễn danh tính và quyền khác với UID/GID và POSIX mode bits của Linux.
+Windows uses security identifiers (SIDs) and access control lists (ACLs) to enforce access control. Identity and permission models differ from Linux UID/GID and POSIX mode bits.
 
-Khi mount thư mục host vào Windows container, cần xác định:
+When mounting host directories into Windows containers, identify:
 
-- Tài khoản hoặc identity mà process trong container sử dụng.
-- SID/ACL trên source path.
-- Quyền đọc/ghi/traverse trên thư mục và file.
-- Cơ chế chia sẻ volume của runtime.
-- Chính sách host và domain.
+- Which account or identity container processes run under.
+- SIDs/ACLs on the source path.
+- Read/write/traverse permissions on directories and files.
+- The runtime's volume-sharing mechanism.
+- Host and domain policies.
 
-Kiểm tra ACL trên Windows host:
+Inspect ACLs on a Windows host:
 
 ~~~powershell
 Get-Acl C:\data\app | Format-List
 icacls C:\data\app
 ~~~
 
-Không dùng lệnh chown của Linux để xử lý quyền Windows volume. Cấp ACL đúng identity và phạm vi cần thiết, tránh cấp Full Control cho Everyone.
+Do not attempt Linux chown commands to fix Windows volume permissions. Grant ACLs to the exact required identity and scope, avoiding Full Control for Everyone.
 
-## 22. So sánh isolation với máy ảo đầy đủ
+## 22. Comparing Isolation with Full Virtual Machines
 
-Windows container với Hyper-V isolation dùng utility VM để cung cấp kernel riêng, nhưng lifecycle và mục tiêu vẫn là container:
+A Windows container with Hyper-V isolation uses a utility VM to supply a dedicated kernel, yet its lifecycle and purpose remain container-oriented:
 
-| Tiêu chí | Process-isolated container | Hyper-V-isolated container | VM đầy đủ |
+| Criterion | Process-Isolated Container | Hyper-V-Isolated Container | Full VM |
 |---|---|---|---|
-| Kernel | Host kernel | Kernel trong utility VM | Kernel trong guest OS |
-| Hệ điều hành guest do người dùng quản trị | Không | Không theo mô hình VM đầy đủ | Có |
-| Image/layer sharing | Có | Có thể dùng chung image layers qua runtime | Thường quản lý disk image riêng |
-| Startup | Nhanh | Có overhead utility VM | Thường nặng hơn |
-| Mật độ | Cao hơn | Thấp hơn process isolation | Thường thấp hơn |
-| Use case | Workload tương thích và tin cậy | Cần kernel boundary tốt hơn | Cần OS/kernel và lifecycle độc lập |
+| Kernel | Host kernel | Kernel in utility VM | Kernel in guest OS |
+| User-managed guest OS | No | No (not a full VM model) | Yes |
+| Image/layer sharing | Yes | Can share image layers via runtime | Typically manages separate disk images |
+| Startup | Fast | Utility VM overhead | Typically heavier |
+| Density | Higher | Lower than process isolation | Typically lower |
+| Use case | Compatible, trusted workloads | Stronger kernel boundary needed | Independent OS/kernel and lifecycle needed |
 
-Hyper-V isolation thu hẹp chia sẻ kernel giữa container và host, nhưng không thay thế toàn bộ yêu cầu quản lý VM, network, storage, identity và patching của nền tảng.
+Hyper-V isolation narrows kernel sharing between containers and the host, yet does not replace full platform requirements around VM, network, storage, identity, and patch management.
 
-## 23. Quy trình kiểm tra tương thích trước khi triển khai
+## 23. Pre-Deployment Compatibility Verification Workflow
 
-Thực hiện theo thứ tự:
+Follow this sequence:
 
-1. Xác định ứng dụng cần Windows hay Linux API.
-2. Xác định image base, tag, digest và architecture.
-3. Lấy Windows edition, release, build và revision của host.
-4. Xác định Docker daemon đang ở Windows containers mode.
-5. Kiểm tra host có hỗ trợ Windows Containers feature.
-6. Chọn process hoặc Hyper-V isolation.
-7. Đối chiếu host/image/isolation với compatibility matrix chính thức.
-8. Kiểm tra Hyper-V và virtualization nếu cần.
-9. Pull image và inspect OS version/platform.
-10. Chạy container thử với isolation mode đã chọn.
-11. Kiểm tra ứng dụng, volume, network, logs và resource.
-12. Chỉ sau khi đạt mới đưa image vào pipeline phát hành/production.
+1. Determine whether the application needs Windows or Linux APIs.
+2. Identify base image, tag, digest, and architecture.
+3. Gather the host's Windows edition, release, build, and revision.
+4. Confirm the Docker daemon is in Windows containers mode.
+5. Verify the host supports the Windows Containers feature.
+6. Choose process or Hyper-V isolation.
+7. Cross-check host/image/isolation against the official compatibility matrix.
+8. Verify Hyper-V and virtualization support if needed.
+9. Pull the image and inspect OS version/platform.
+10. Test-run the container with the selected isolation mode.
+11. Verify application behavior, volumes, networking, logs, and resources.
+12. Only after passing, promote the image to release/production pipelines.
 
-Ghi lại kết quả kiểm tra cùng host build, image digest và isolation mode để có thể tái hiện.
+Record test results alongside the exact host build, image digest, and isolation mode for reproducibility.
 
-## 24. Ví dụ kiểm tra host và image
+## 24. Host and Image Inspection Examples
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
-# Thông tin host
+# Host info
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture
 
-# Build và revision
+# Build and revision
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select-Object ProductName, DisplayVersion, CurrentBuild, UBR
 
 # Docker daemon
@@ -490,157 +490,157 @@ docker version
 docker info --format '{{.OSType}}/{{.Architecture}}'
 docker context show
 
-# Pull và inspect image
+# Pull and inspect image
 docker pull mcr.microsoft.com/windows/servercore:ltsc2022
 docker image inspect --format '{{.Os}} {{.Architecture}} {{.OsVersion}}' mcr.microsoft.com/windows/servercore:ltsc2022
 ~~~
 
-Sau khi xác nhận compatibility matrix, thử process isolation:
+After confirming the compatibility matrix, test process isolation:
 
 ~~~powershell
 docker run --rm --isolation=process mcr.microsoft.com/windows/servercore:ltsc2022 cmd /S /C ver
 ~~~
 
-Nếu host hỗ trợ Hyper-V isolation và tổ hợp image/host được hỗ trợ, thử:
+If the host supports Hyper-V isolation and the image/host pairing is supported, test:
 
 ~~~powershell
 docker run --rm --isolation=hyperv mcr.microsoft.com/windows/servercore:ltsc2022 cmd /S /C ver
 ~~~
 
-Không coi một lệnh test thành công là bằng chứng đầy đủ cho production. Cần kiểm thử ứng dụng thực, network, volume, resource và security policy.
+Do not treat a single successful command as sufficient proof for production. Test real application behavior, networking, volumes, resources, and security policies.
 
-## 25. Chẩn đoán lỗi tương thích thường gặp
+## 25. Troubleshooting Common Compatibility Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Container OS does not match host OS | Image OS version/build không tương thích với host ở process isolation | Đối chiếu compatibility matrix; chọn image phù hợp hoặc Hyper-V isolation được hỗ trợ |
-| no matching manifest | Registry không có image cho platform/architecture yêu cầu | Kiểm tra manifest và build đúng platform |
-| Docker daemon báo linux | CLI đang trỏ tới Linux backend | Chuyển sang Windows containers mode hoặc Windows host phù hợp |
-| Hyper-V isolation không khởi tạo | Hyper-V/virtualization chưa bật hoặc host không hỗ trợ | Kiểm tra feature, firmware và nested virtualization |
-| Pull thành công nhưng create thất bại | HCS từ chối OS version/isolation/config | Xem daemon/HCS logs và image metadata |
-| Ứng dụng báo thiếu DLL/API | Base image không có thành phần cần thiết | Chọn Server Core hoặc image phù hợp, kiểm thử dependency |
-| exec format hoặc process không chạy | Binary sai kiến trúc/OS target | Build lại cho Windows target và platform đúng |
-| Volume access denied | Windows ACL hoặc identity không phù hợp | Kiểm tra SID/ACL và mount semantics |
+| Container OS does not match host OS | Image OS version/build incompatible with host under process isolation | Check compatibility matrix; choose compatible image or supported Hyper-V isolation |
+| no matching manifest | Registry lacks image for requested platform/architecture | Check manifest and build for the right platform |
+| Docker daemon reports linux | CLI points to Linux backend | Switch to Windows containers mode or suitable Windows host |
+| Hyper-V isolation fails to initialize | Hyper-V/virtualization disabled or unsupported by host | Check feature, firmware, and nested virtualization |
+| Pull succeeds yet create fails | HCS rejected OS version/isolation/config | Inspect daemon/HCS logs and image metadata |
+| App reports missing DLL/API | Base image lacks required components | Pick Server Core or suitable image, test dependencies |
+| exec format or process fails to run | Binary targets wrong architecture/OS | Rebuild for Windows target and right platform |
+| Volume access denied | Incompatible Windows ACL or identity | Check SIDs/ACLs and mount semantics |
 
-Không dùng latest để thử liên tục vì tag có thể trỏ tới release khác. Chốt image tag/digest trước khi điều tra.
+Avoid repeatedly testing with latest since tags can shift to different releases. Lock image tags/digests before investigating.
 
-## 26. Lỗi cấu hình và lựa chọn sai isolation mode
+## 26. Configuration Mistakes and Wrong Isolation Mode Choices
 
-### Dùng process isolation cho image không tương thích
+### Using Process Isolation for Incompatible Images
 
-Nếu host và image không nằm trong tổ hợp process isolation được hỗ trợ, runtime có thể từ chối tạo container. Cần:
+If the host and image do not form a supported process isolation pair, the runtime may refuse to create the container. Options:
 
-- Chọn base image tương thích với host.
-- Cập nhật host theo kế hoạch đã kiểm thử.
-- Hoặc chuyển sang Hyper-V isolation nếu tổ hợp được hỗ trợ và host đáp ứng yêu cầu.
+- Pick a base image compatible with the host.
+- Upgrade the host following a tested plan.
+- Or switch to Hyper-V isolation if the pairing is supported and the host meets requirements.
 
-### Dùng Hyper-V isolation nhưng host không có virtualization
+### Using Hyper-V Isolation Without Virtualization Support
 
-Nếu host chạy trong VM, cần xác nhận hypervisor ngoài có hỗ trợ nested virtualization. Nếu không, utility VM có thể không khởi tạo được.
+If the host runs inside a VM, confirm the outer hypervisor enables nested virtualization. Otherwise, utility VMs may fail to start.
 
-### Chọn Nano Server cho ứng dụng cần API không có
+### Picking Nano Server for Apps Needing Absent APIs
 
-Container có thể start nhưng ứng dụng lỗi vì thiếu DLL, COM component hoặc API. Xác minh dependency và chọn base image phù hợp.
+The container may start while the app fails due to missing DLLs, COM components, or APIs. Verify dependencies and pick an appropriate base image.
 
-### Build Windows image trên builder Linux không hỗ trợ
+### Building Windows Images on Unsupported Linux Builders
 
-Một builder Linux thông thường không thể thực hiện mọi bước build Windows image. Dùng Windows-capable builder/runner hoặc kiến trúc build được tài liệu nền tảng hỗ trợ.
+A standard Linux builder cannot execute all Windows image build steps. Use Windows-capable builders/runners or a build architecture supported by platform documentation.
 
-## 27. Bảo mật Windows container
+## 27. Windows Container Security
 
-Isolation mode là một phần của bảo mật, không phải toàn bộ mô hình.
+Isolation mode is part of security, not the entire model.
 
-Thực hành:
+Practices:
 
-- Chọn process isolation chỉ khi kernel sharing phù hợp với trust boundary.
-- Dùng Hyper-V isolation khi cần kernel boundary mạnh hơn và host hỗ trợ.
-- Không chạy service bằng quyền cao nếu không cần.
-- Giới hạn volume, device, port và network.
-- Không mount host path hoặc tài nguyên quản trị rộng.
-- Cập nhật host và Windows base image.
-- Quét image và theo dõi dependency.
-- Bảo vệ registry credential.
-- Ghi nhận image digest và nguồn build.
-- Giám sát process, logs và resource.
+- Choose process isolation only when kernel sharing aligns with trust boundaries.
+- Use Hyper-V isolation when a stronger kernel boundary is needed and supported by the host.
+- Avoid running services with elevated privileges unnecessarily.
+- Restrict volumes, devices, ports, and networks.
+- Do not mount host paths or broad administrative resources.
+- Keep hosts and Windows base images updated.
+- Scan images and track dependencies.
+- Protect registry credentials.
+- Record image digests and build provenance.
+- Monitor processes, logs, and resources.
 
-Hyper-V isolation có thể giảm phạm vi ảnh hưởng của lỗi kernel container so với process isolation, nhưng ứng dụng vẫn có thể bị xâm nhập và truy cập tài nguyên được cấp cho nó.
+Hyper-V isolation reduces the blast radius of container kernel bugs compared to process isolation, yet compromised applications can still access resources granted to them.
 
-## 28. Windows containers trong CI/CD
+## 28. Windows Containers in CI/CD
 
-Pipeline Windows image cần runner và builder có khả năng xử lý Windows container:
+Windows image pipelines require runners and builders capable of handling Windows containers:
 
-1. Checkout đúng commit.
-2. Chạy unit/static tests trên môi trường phù hợp.
-3. Build image với Windows base image đã chọn.
-4. Kiểm tra OS version, architecture và image metadata.
-5. Chạy smoke/integration test trên host/isolation mode tương thích.
-6. Quét image và tạo SBOM theo công cụ hỗ trợ.
-7. Push image lên registry.
-8. Ghi nhận digest và pipeline provenance.
-9. Triển khai trên host có compatibility đã xác minh.
+1. Check out the exact commit.
+2. Run unit/static tests in a suitable environment.
+3. Build the image using the chosen Windows base image.
+4. Check OS version, architecture, and image metadata.
+5. Run smoke/integration tests on compatible host/isolation modes.
+6. Scan the image and generate an SBOM using supported tools.
+7. Push the image to the registry.
+8. Record the digest and pipeline provenance.
+9. Deploy onto hosts with verified compatibility.
 
-Nếu build runner dùng Windows Server 2022 nhưng production host dùng release khác, test trên runner không đủ để kết luận process isolation production sẽ chạy được. Cần có test matrix trên đúng host/isolation combination hoặc dùng Hyper-V isolation phù hợp.
+If the build runner runs Windows Server 2022 while production hosts run another release, runner tests alone cannot prove production process isolation will work. Maintain a test matrix covering exact host/isolation combinations or use supported Hyper-V isolation.
 
-Không để pipeline pull request không tin cậy truy cập registry write token hoặc signing key.
+Do not expose registry write tokens or signing keys to untrusted pull request pipelines.
 
-## 29. Chọn image tag và cập nhật theo release
+## 29. Selecting Image Tags and Updating by Release
 
-Tag theo LTSC giúp chọn dòng Windows Server base image:
+LTSC tags select Windows Server base image lines:
 
 - ltsc2019.
 - ltsc2022.
 - ltsc2025.
 
-Tag này không thay thế digest. Registry có thể cập nhật nội dung tag khi nhà phát hành phát hành servicing update.
+Tags do not replace digests. Registries can update tag pointers when Microsoft releases servicing updates.
 
-Quy trình nên:
+Recommended workflow:
 
-- Theo dõi base image release và security update.
-- Pull image mới và ghi nhận digest.
-- Build lại ứng dụng.
-- Test trên các host/isolation mode mục tiêu.
-- Scan và tạo SBOM mới.
-- Push image mới với tag truy vết.
-- Triển khai bằng digest.
+- Monitor base image releases and security updates.
+- Pull updated images and record digests.
+- Rebuild the application.
+- Test across target host/isolation modes.
+- Scan and generate new SBOMs.
+- Push new images with traceable tags.
+- Deploy by digest.
 
-Không cố giữ image cũ chỉ để né compatibility. Cần lập kế hoạch nâng host/image đồng bộ và kiểm thử trước khi chuyển production.
+Do not cling to old images solely to avoid compatibility checks. Plan synchronized host/image upgrades and test before promoting to production.
 
-## 30. Checklist Windows container compatibility
+## 30. Windows Container Compatibility Checklist
 
-### Workload và image
+### Workload and Image
 
-- Ứng dụng thực sự cần Windows container.
-- Binary và dependency được build cho Windows.
-- Đã chọn Server Core/Nano Server/Windows base image phù hợp.
-- Đã xác định image tag, digest, OS version và architecture.
-- Image được cập nhật theo servicing policy.
+- Application genuinely requires a Windows container.
+- Binaries and dependencies are built for Windows.
+- Suitable Server Core/Nano Server/Windows base image selected.
+- Image tag, digest, OS version, and architecture verified.
+- Image updated per servicing policy.
 
-### Host và runtime
+### Host and Runtime
 
-- Host OS edition/release/build/revision đã được ghi nhận.
-- Docker daemon đang ở Windows containers mode.
-- Windows Containers feature và runtime được hỗ trợ.
-- CPU architecture tương thích.
-- Hyper-V/virtualization sẵn sàng nếu dùng Hyper-V isolation.
-- Nếu host là VM, nested virtualization đã được xác minh khi cần.
+- Host OS edition/release/build/revision recorded.
+- Docker daemon is in Windows containers mode.
+- Windows Containers feature and runtime supported.
+- CPU architecture compatible.
+- Hyper-V/virtualization ready if using Hyper-V isolation.
+- If host is a VM, nested virtualization verified when needed.
 
-### Isolation và compatibility
+### Isolation and Compatibility
 
-- Đã chọn process hoặc Hyper-V isolation có chủ đích.
-- Đã đối chiếu host/image/mode với compatibility matrix chính thức.
-- Không giả định mọi Windows Server release đều tương thích với nhau.
-- Đã test container trên host tương ứng.
-- Đã lưu isolation mode và image digest.
+- Intentionally selected process or Hyper-V isolation.
+- Cross-checked host/image/mode against the official compatibility matrix.
+- Did not assume all Windows Server releases are mutually compatible.
+- Tested container on matching hosts.
+- Recorded isolation mode and image digest.
 
-### Vận hành và bảo mật
+### Operations and Security
 
-- Network, port và firewall phù hợp.
-- Volume, ACL và storage đã được kiểm tra.
-- Resource limits đáp ứng workload.
-- Logs và health check hoạt động.
-- Image scan/SBOM và provenance được lưu nếu policy yêu cầu.
-- Có kế hoạch cập nhật host, image và rollback.
+- Networking, ports, and firewalls configured appropriately.
+- Volumes, ACLs, and storage verified.
+- Resource limits match workload needs.
+- Logs and health checks working.
+- Image scan/SBOM and provenance stored if required by policy.
+- Host/image upgrade and rollback plans established.
 
-## Kết luận
+## Conclusion
 
-Windows container cần Windows kernel tương thích và image được build đúng hệ điều hành, release và kiến trúc. Process isolation chia sẻ kernel host nên yêu cầu compatibility chặt; Hyper-V isolation cung cấp kernel riêng trong utility VM, tăng ranh giới cô lập và hỗ trợ một số tổ hợp phiên bản khác nhau nhưng cần host có virtualization và vẫn phải theo compatibility matrix. Trước khi triển khai, xác minh host build, image OS version/digest, Docker daemon mode, isolation mode và yêu cầu Hyper-V; sau đó test trên đúng môi trường đích. Việc gắn kết quả kiểm thử với host/image/isolation cụ thể giúp tránh lỗi OS mismatch và bảo đảm Windows workload chạy trên nền tảng được hỗ trợ.
+Windows containers require a compatible Windows kernel and images built for the right OS, release, and architecture. Process isolation shares the host kernel and therefore imposes stricter compatibility rules; Hyper-V isolation supplies a dedicated kernel in a utility VM, strengthening isolation boundaries and supporting certain cross-version combinations, yet requires virtualization on the host and still obeys the compatibility matrix. Before deploying, verify the host build, image OS version/digest, Docker daemon mode, isolation mode, and Hyper-V requirements; then test on the exact target environment. Tying test results to specific host/image/isolation combinations prevents OS mismatch errors and ensures Windows workloads run on supported foundations.

@@ -1,6 +1,6 @@
-# Quét dữ liệu nhạy cảm trong ngữ cảnh dựng và lịch sử layer
+# Scanning for Sensitive Data in Build Context and Layer History
 
-Một nhóm phát triển đóng gói ứng dụng bằng Dockerfile:
+A development team packages an application using a Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -8,77 +8,77 @@ COPY . /app
 RUN rm -f /app/.env
 ```
 
-Họ cho rằng file `.env` không còn trong container nên không bị rò rỉ. Nhưng file có thể **đã nằm trong layer do `COPY` tạo ra**, còn lệnh `RUN rm` chỉ ghi nhận việc xóa ở một layer phía sau. Khi image được lưu thành archive, chia sẻ qua registry hoặc bị người có quyền truy cập artifact phân tích, dữ liệu ban đầu vẫn có nguy cơ bị khôi phục. Tương tự, truyền mật khẩu qua `ARG`, `ENV` hoặc command của `RUN` có thể để lại thông tin trong image config, metadata, lịch sử dựng, cache, provenance hay build logs.
+They assume the `.env` file is no longer in the container, so nothing leaked. Yet the file may **already reside in the layer created by `COPY`**, while `RUN rm` merely records a deletion in a subsequent layer. When the image is saved as an archive, shared via a registry, or inspected by someone with artifact access, the original data remains at risk of recovery. Likewise, passing passwords through `ARG`, `ENV`, or `RUN` commands can leave data behind in image config, metadata, build history, caches, provenance, or build logs.
 
-Đây là bài học thuộc chương **An toàn chuỗi cung ứng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Trong quá trình học Docker Engine, image/layer, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên và vận hành bảo mật, người học cần bảo vệ không chỉ container đang chạy mà cả **tất cả đầu vào và đầu ra của pipeline tạo image**.
+This lesson belongs to the **Supply Chain Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. While working with Docker Engine, images/layers, Dockerfiles, BuildKit, Compose, resource limits, and security operations, learners must protect not only running containers, but also **all inputs and outputs of the image-creation pipeline**.
 
-Mục tiêu: nhận diện nguồn dữ liệu nhạy cảm, giải thích chính xác vì sao một secret có thể tồn tại ngoài final filesystem, tổ chức quét build context và image/history/cache, áp dụng `.dockerignore` và BuildKit secret mounts đúng cách, đồng thời biết **thu hồi credential và tái tạo artifact sạch** khi xảy ra rò rỉ.
+Objectives: identify sources of sensitive data, explain accurately why a secret can persist outside the final filesystem, organize scanning of build contexts and images/history/caches, apply `.dockerignore` and BuildKit secret mounts properly, and know how to **revoke credentials and regenerate clean artifacts** when a leak occurs.
 
-**Nguyên tắc quan trọng:** việc không tìm thấy secret trong filesystem cuối cùng, trong `docker history`, hoặc trong kết quả của một công cụ quét **không chứng minh** secret chưa từng đi vào build context, layer, cache, build log hay registry.
+**Key principle:** failing to find a secret in the final filesystem, in `docker history`, or in a single scanner's output **does not prove** the secret never entered the build context, layers, caches, build logs, or registry.
 
-## 1. “Dữ liệu nhạy cảm” trong quy trình Docker build gồm những gì?
+## 1. What constitutes “sensitive data” in a Docker build pipeline?
 
-Secret không chỉ là mật khẩu trong `.env`. Trong build context, repository, CI workspace hoặc artifact có thể xuất hiện:
+Secrets are not limited to passwords inside `.env`. Inside a build context, repository, CI workspace, or artifact, you may encounter:
 
-| Nhóm | Ví dụ | Rủi ro nếu lọt vào image/build cache |
+| Category | Examples | Risk if leaked into image/build cache |
 | --- | --- | --- |
-| Mật khẩu và token | Database password, OAuth token, API key | Truy cập trái phép dịch vụ |
-| Khóa riêng | SSH private key, TLS private key, signing key | Mạo danh, giải mã hoặc ký artifact |
-| Cloud credentials | IAM access keys, service account JSON, kubeconfig | Chiếm tài nguyên cloud/cluster |
-| Package registry credentials | `.npmrc`, `.pypirc`, `.netrc`, Maven settings có credential | Tải/publish package trái phép |
-| Tài khoản CI/CD | Deploy token, registry push credential | Thay image/tag hoặc pipeline |
-| Dữ liệu khách hàng | Database dump, báo cáo, file backup, PII | Lộ thông tin và vi phạm tuân thủ |
-| Cấu hình nội bộ | Internal URLs, sơ đồ mạng, endpoint admin | Tăng khả năng trinh sát/tấn công |
-| Artifact ký/phát hành | Certificate bundles có private key, signing material | Giả mạo nguồn gốc release |
-| Tập tin tạm | Shell history, debug logs, crash dumps | Chứa secret vô tình được in ra |
+| Passwords and tokens | Database passwords, OAuth tokens, API keys | Unauthorized access to services |
+| Private keys | SSH private keys, TLS private keys, signing keys | Impersonation, decryption, or artifact signing |
+| Cloud credentials | IAM access keys, service account JSON, kubeconfig | Cloud/cluster takeover |
+| Package registry credentials | `.npmrc`, `.pypirc`, `.netrc`, credential-bearing Maven settings | Unauthorized package downloads/publishes |
+| CI/CD accounts | Deploy tokens, registry push credentials | Altering images/tags or pipelines |
+| Customer data | Database dumps, reports, backup files, PII | Data exposure and compliance violations |
+| Internal configuration | Internal URLs, network diagrams, admin endpoints | Aids reconnaissance/attacks |
+| Signing/release artifacts | Certificate bundles with private keys, signing materials | Forging release provenance |
+| Temporary files | Shell history, debug logs, crash dumps | Accidentally printed secrets |
 
-Một file tên `config.json` không tự là secret; một file `.txt` có thể chứa private key. Vì vậy quét theo **tên file**, **nội dung**, **định dạng**, **mẫu credential**, **entropy** và **bối cảnh sử dụng** phải kết hợp.
+A file named `config.json` is not automatically a secret; a `.txt` file can hold a private key. Therefore, scanning must combine **filename**, **content**, **format**, **credential patterns**, **entropy**, and **usage context**.
 
-**Lưu ý:** secret scanners có false positives và false negatives. Cần có quy trình xác minh, không mặc định mọi chuỗi khớp regex là một credential còn hoạt động.
+**Note:** secret scanners produce false positives and false negatives. A verification workflow is needed rather than assuming every regex match is a live credential.
 
-## 2. Build context là bề mặt rò rỉ đầu tiên
+## 2. The build context is the first leakage surface
 
-Lệnh:
+The command:
 
 ```bash
 docker build -t example/app:dev .
 ```
 
-dùng `.` làm **build context**. Với local filesystem context, Docker/BuildKit xem các file được phép bởi ignore rules làm đầu vào để builder sử dụng cho các chỉ thị như `COPY` và `ADD`.
+uses `.` as the **build context**. With a local filesystem context, Docker/BuildKit treats files permitted by ignore rules as inputs available to instructions like `COPY` and `ADD`.
 
 ```mermaid
 flowchart TD
-    REPO["Working tree / CI workspace"] --> IGN["Lọc theo .dockerignore và quy tắc context"]
-    IGN --> CONTEXT["Build context có thể cung cấp cho builder"]
+    REPO["Working tree / CI workspace"] --> IGN["Filter by .dockerignore and context rules"]
+    IGN --> CONTEXT["Build context accessible to builder"]
     CONTEXT --> COPY["COPY / ADD"]
-    CONTEXT --> RUN["Build steps, tools và package managers"]
+    CONTEXT --> RUN["Build steps, tools, and package managers"]
     COPY --> LAYERS["Image layers"]
     RUN --> LAYERS
     RUN --> CACHE["Build cache / intermediate stages"]
     LAYERS --> IMAGE["Final image, archive, registry"]
-    CACHE --> EXPORT["Local hoặc remote cache export"]
-    IMAGE --> DEPLOY["Container được triển khai"]
+    CACHE --> EXPORT["Local or remote cache export"]
+    IMAGE --> DEPLOY["Deployed container"]
 ```
 
-Nếu developer chạy:
+If a developer runs:
 
 ```bash
 docker build -f docker/Dockerfile .
 ```
 
-thì context vẫn là **dấu chấm ở cuối**, không phải tự động là thư mục `docker/` chứa Dockerfile. Một file `secrets/prod.env` dưới repository root có thể nằm trong context nếu không được loại trừ, dù Dockerfile ở thư mục con.
+the context is still **the trailing dot**, not automatically the `docker/` subdirectory containing the Dockerfile. A file `secrets/prod.env` under the repository root can enter the context if unexcluded, even though the Dockerfile sits in a subfolder.
 
-### Build context không đồng nghĩa mọi file đều xuất hiện trong final image
+### Build context presence does not mean every file appears in the final image
 
-Cần phân biệt ba điều:
+Distinguish three facts:
 
-1. Một file **có mặt trong context**: builder có khả năng truy cập nó theo cơ chế context.
-2. Một file được **`COPY`/`ADD` vào layer**: nội dung có thể trở thành một phần lịch sử artifact.
-3. Một file còn **hiển thị trong filesystem của final container**: chỉ thể hiện trạng thái sau khi các layers được áp dụng.
+1. A file **present in the context**: the builder can access it via context mechanisms.
+2. A file **`COPY`/`ADD`ed into a layer**: its contents can become part of artifact history.
+3. A file still **visible in the final container filesystem**: shows only the state after all layers are applied.
 
-Đây là ba mốc khác nhau. Với BuildKit, cơ chế truyền file có thể tối ưu theo nhu cầu thay vì luôn gửi mọi byte của context ngay từ đầu; tuy nhiên **không được dùng tối ưu hóa truyền tải như một ranh giới bảo mật**. Tốt nhất là không đặt secret trong context nếu không cần.
+These are three distinct checkpoints. BuildKit can optimize file transfers on demand rather than always shipping every byte of the context upfront; however, **never rely on transfer optimizations as a security boundary**. Keep secrets out of the context altogether unless strictly required.
 
-### Compose cũng có build context
+### Compose also has a build context
 
 ```yaml
 services:
@@ -88,15 +88,15 @@ services:
       dockerfile: docker/Dockerfile
 ```
 
-Ở ví dụ này, context là project directory theo các quy tắc Compose về đường dẫn. Vì vậy một cấu hình Compose hợp lệ **không bảo đảm** builder chỉ nhận file thuộc thư mục `docker/`.
+Here, context is the project directory per Compose path rules. Thus a valid Compose config **does not guarantee** the builder receives only files inside `docker/`.
 
-## 3. Các đường rò rỉ từ context tới artifact
+## 3. Leakage paths from context to artifact
 
-Có nhiều cơ chế dẫn tới lộ dữ liệu:
+Data leaks happen through multiple mechanisms:
 
 ```mermaid
 flowchart LR
-    S["Secret trong source / CI"] --> A["COPY/ADD"]
+    S["Secret in source / CI"] --> A["COPY/ADD"]
     S --> B["ARG/ENV"]
     S --> C["RUN command / scripts"]
     S --> D["Build logs"]
@@ -105,31 +105,31 @@ flowchart LR
     C --> L
     C --> H["Build cache / outputs"]
     D --> LOG["CI logs/artifacts"]
-    L --> REG["Registry và image archives"]
+    L --> REG["Registry and image archives"]
     M --> REG
-    H --> RC["Cache exports và builder store"]
+    H --> RC["Cache exports and builder store"]
 ```
 
-| Đường rò rỉ | Ví dụ | Nơi cần kiểm tra |
+| Leak path | Example | Where to inspect |
 | --- | --- | --- |
-| `COPY . .` | Copy cả `.env`/`.npmrc` vào image | Layers, final FS, archive |
-| `ADD` local artifact | Thêm archive chứa config nhạy cảm | Extracted files, các layers |
-| `ARG SECRET=...` | Build arg chứa token thật | History, metadata/provenance, logs/cache |
-| `ENV TOKEN=...` | Bền trong image config | `docker image inspect`, container env |
-| `RUN echo ...` | In secret vào stdout hoặc ghi ra file | Build logs, layer, caches |
-| `RUN curl -u user:pass` | Credentials có trong command/arguments | Build command/history, process/logs |
-| Package manager config | Registry token trong `.npmrc` | Intermediate layer, cache, package logs |
-| Multi-stage builder | Stage build giữ credential | Local/remote build cache, export sai target |
-| CI debug output | In env/build args toàn bộ | CI log/artifact retention |
-| Registry/cache exporter | Đẩy artifact hoặc intermediate cache ra remote | Registry ACL, retention, access logs |
+| `COPY . .` | Copies `.env`/`.npmrc` into image | Layers, final FS, archives |
+| `ADD` local artifact | Adds an archive holding sensitive configs | Extracted files, layers |
+| `ARG SECRET=...` | Build arg holds a real token | History, metadata/provenance, logs/caches |
+| `ENV TOKEN=...` | Persists in image config | `docker image inspect`, container env |
+| `RUN echo ...` | Prints secret to stdout or writes to file | Build logs, layers, caches |
+| `RUN curl -u user:pass` | Credentials embedded in command/arguments | Build commands/history, processes/logs |
+| Package manager config | Registry token in `.npmrc` | Intermediate layers, caches, package logs |
+| Multi-stage builder | Build stage retains credentials | Local/remote build caches, wrong export target |
+| CI debug output | Prints full env/build args | CI log/artifact retention |
+| Registry/cache exporter | Pushes artifacts or intermediate caches remotely | Registry ACLs, retention, access logs |
 
-Dù final container chạy non-root và rootfs readonly, **secret đã rò vào image** vẫn là sự cố chuỗi cung ứng. Hardening runtime không tự tẩy dữ liệu của artifact.
+Even if the final container runs non-root with a read-only rootfs, a **secret leaked into the image** remains a supply-chain incident. Runtime hardening does not scrub data out of the artifact.
 
-## 4. Docker image layer lưu gì? Vì sao `RUN rm` không xóa dấu vết trước đó?
+## 4. What do Docker image layers store? Why doesn't `RUN rm` erase prior traces?
 
-Một image container thông thường được tạo từ **các filesystem layers** cùng image configuration và metadata. Mỗi lệnh Dockerfile có thể sinh ra thay đổi filesystem hoặc config tùy cách build.
+A typical container image consists of **filesystem layers** plus image configuration and metadata. Each Dockerfile instruction can generate filesystem or config changes depending on the build.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -138,64 +138,64 @@ RUN rm -f /tmp/lab-token.txt
 CMD ["sh"]
 ```
 
-Diễn giải:
+Interpretation:
 
 ```text
 Base image
   ↓
-Layer A: thêm /tmp/lab-token.txt, có nội dung
+Layer A: adds /tmp/lab-token.txt with contents
   ↓
-Layer B: ghi nhận việc xóa /tmp/lab-token.txt (whiteout)
+Layer B: records deletion of /tmp/lab-token.txt (whiteout)
   ↓
-Final filesystem: /tmp/lab-token.txt không hiển thị
+Final filesystem: /tmp/lab-token.txt is not visible
 ```
 
-Khi áp dụng các layer từ dưới lên, file đã bị xóa không còn xuất hiện ở **merged view**. Tuy nhiên **layer A vẫn mang byte của file gốc** nếu nó được xuất vào final image. Người có image archive hoặc quyền đọc layer blobs có thể phân tích dữ liệu còn lưu trong layer.
+When layers are applied bottom-up, the deleted file no longer shows in the **merged view**. However, **Layer A still carries the original file bytes** if exported into the final image. Anyone holding the image archive or read access to layer blobs can inspect data remaining in that layer.
 
-**Vì sao?** Các layer là đối tượng theo nội dung được tái sử dụng, không phải một ổ đĩa chung được sửa trực tiếp. Bước `RUN rm` không quay lại ghi đè nội dung layer đã tạo trước đó.
+**Why?** Layers are reusable content-addressed objects, not a single mutable disk edited in place. The `RUN rm` step does not go back and overwrite the contents of an earlier layer.
 
-### Cần phân biệt trường hợp khác
+### Distinguish another case
 
-Nếu file chỉ được tạo rồi xóa **trong cùng một lệnh RUN trước khi layer filesystem được ghi nhận**, nội dung đó có thể không xuất hiện trong resulting filesystem layer. Nhưng đừng xem đây là cách an toàn để xử lý secret:
+If a file is created and deleted **within the exact same `RUN` instruction before the layer filesystem is committed**, its contents might not appear in the resulting filesystem layer. Still, never treat this as a safe way to handle secrets:
 
-- Command text và build logs vẫn có thể chứa dữ liệu.
-- Build cache, intermediate outputs hoặc công cụ trong bước RUN có thể ghi secret ở nơi khác.
-- Một thay đổi Dockerfile sau này có thể vô tình tách lệnh hoặc tạo file mới.
-- CI/attestation/provenance có thể ghi nhận một số tham số build.
-- Secret có thể đã nằm trong source context hoặc một intermediate stage.
+- Command text and build logs can still retain the data.
+- Build caches, intermediate outputs, or tools inside `RUN` can write secrets elsewhere.
+- A future Dockerfile edit can accidentally split commands or create a new file.
+- CI/attestations/provenance can record certain build parameters.
+- The secret might already sit in the source context or an intermediate stage.
 
-**Cách đúng:** không đưa secret vào layers ngay từ đầu; dùng cơ chế cấp secret riêng của builder khi thật sự cần.
+**Right approach:** keep secrets out of layers from the start; use dedicated builder secret mechanisms when truly needed.
 
-## 5. `docker history` cho thấy gì và không cho thấy gì?
+## 5. What `docker history` shows and does not show
 
-Để quan sát lịch sử image:
+To inspect image history:
 
 ```bash
 docker image history example/app:dev
 ```
 
-Có thể dùng:
+You can pass:
 
 ```bash
 docker image history --no-trunc example/app:dev
 ```
 
-`--no-trunc` giúp xem đầy đủ hơn biểu diễn command/history được lưu trong image metadata. Đây là nguồn bằng chứng hữu ích để phát hiện những dấu hiệu như:
+`--no-trunc` reveals more of the command/history strings stored in image metadata. This is useful evidence for catching signs such as:
 
-- `RUN echo ...` chứa chuỗi cấu hình nhạy cảm.
-- Build commands có `--password=...` hoặc URL kèm credentials.
-- Những bước `COPY` quá rộng, `ADD` archive không rõ nguồn.
-- Một lệnh `RUN rm` xuất hiện sau bước copy có rủi ro.
+- `RUN echo ...` containing sensitive config strings.
+- Build commands containing `--password=...` or credential-bearing URLs.
+- Overly broad `COPY` steps or `ADD` archives of unclear origin.
+- A `RUN rm` instruction appearing right after a risky copy step.
 
-**Giới hạn quan trọng:** history **không phải bản liệt kê đầy đủ nội dung file của mọi layer**. Nếu history chỉ hiện `COPY . /app`, nó có thể không nêu tên `lab-token.txt` dù nội dung file đã nằm trong layer. Vì vậy kiểm tra history sạch **không chứng minh** artifact không có secret.
+**Important limitation:** history **is not a full file listing of every layer**. If history only shows `COPY . /app`, it may never mention `lab-token.txt` even though that file's bytes sit inside the layer. Thus, a clean history check **does not prove** the artifact is secret-free.
 
-### Image configuration cũng quan trọng
+### Image configuration matters too
 
 ```bash
 docker image inspect example/app:dev
 ```
 
-Các trường cần xem trong phạm vi được phép:
+Fields to inspect where authorized:
 
 ```text
 .Config.Env
@@ -206,19 +206,19 @@ Các trường cần xem trong phạm vi được phép:
 .RootFS.Layers
 ```
 
-Ví dụ dùng thông tin cấu hình để tìm dấu hiệu lộ secret qua `ENV`:
+Example using config inspection to catch `ENV` secret leaks:
 
 ```dockerfile
 ENV API_TOKEN=TRAINING_ONLY_NOT_A_REAL_SECRET
 ```
 
-Token giả trong ví dụ sẽ tồn tại dưới dạng biến môi trường của image và có thể hiển thị qua inspect, dù không hề có file `.env` nào.
+The dummy token in this example persists as an image environment variable and appears via inspect, even though no `.env` file exists.
 
-**Không chạy `docker image inspect` của artifact production rồi in toàn bộ output ra CI log công khai.** Nó có thể chứa credentials hoặc thông tin nội bộ chưa được redacted.
+**Never run `docker image inspect` on a production artifact and print the full output to public CI logs.** It may contain unredacted credentials or internal information.
 
-## 6. `.dockerignore`: giảm những file được đưa vào build context
+## 6. `.dockerignore`: shrinking which files enter the build context
 
-Với local build context, đặt file `.dockerignore` ở **root của build context** theo cấu hình Docker được dùng:
+For a local build context, place `.dockerignore` at the **root of the build context** per Docker configuration:
 
 ```text
 project/
@@ -231,7 +231,7 @@ project/
 └── secrets/
 ```
 
-Một mẫu `.dockerignore` khởi đầu:
+A starter `.dockerignore` template:
 
 ```dockerignore
 .git
@@ -254,59 +254,59 @@ __pycache__
 dist
 ```
 
-Mẫu này **phải được điều chỉnh cho project**: đôi khi `dist` là output chính cần copy, hoặc `.sql` là migration script hợp lệ. Tuyệt đối không copy nguyên ignore rules rồi làm hỏng build mà không xem tác động.
+This template **must be tailored to the project**: sometimes `dist` is the primary output to copy, or `.sql` holds legitimate migration scripts. Never blindly copy ignore rules and break builds without assessing impact.
 
-### `.dockerignore` không phải secret scanner
+### `.dockerignore` is not a secret scanner
 
-Nó dựa vào **quy tắc file pattern**, không đánh giá nội dung thực. Một token có thể nằm trong `config.txt`, source `.js`, README hoặc file nhúng trong archive mà pattern không loại trừ.
+It relies on **filename pattern rules**, without inspecting actual file content. A token could sit inside `config.txt`, `.js` source, a README, or inside an archive unmatched by patterns.
 
-Ngoài ra `.dockerignore` không xóa secret đã:
+Furthermore, `.dockerignore` does not erase secrets that:
 
-- Được commit trong Git history.
-- Từng được dùng trong một build trước.
-- Được đưa qua `ARG`, `ENV`, CI debug output.
-- Xuất hiện trong image layer/cache đã push.
-- Bị copy bởi context khác hoặc quá trình sinh file của pipeline.
+- Were already committed in Git history.
+- Were used in an earlier build.
+- Were supplied via `ARG`, `ENV`, or CI debug output.
+- Already appear in pushed image layers/caches.
+- Were copied via a different context or pipeline-generated files.
 
-Vì vậy phải dùng **ignore + scan + review + artifact verification**, không chỉ ignore.
+Therefore, combine **ignore rules + scanning + reviews + artifact verification**, never ignore rules alone.
 
 ### Dockerfile-specific ignore files
 
-Docker hỗ trợ cơ chế file ignore riêng theo Dockerfile trên môi trường/version phù hợp, ví dụ một Dockerfile tên `build.Dockerfile` có thể có file `build.Dockerfile.dockerignore` ở cùng thư mục. Quy tắc ưu tiên và nơi đặt file cần được kiểm tra theo builder/version được chuẩn hóa.
+Docker supports per-Dockerfile ignore files on compatible environments/versions—for example, a Dockerfile named `build.Dockerfile` can have `build.Dockerfile.dockerignore` in the same directory. Precedence and file placement rules must be checked against your standardized builder/version.
 
-Đừng giả định `.dockerignore` ở repository root luôn điều khiển mọi `docker build -f ... CONTEXT`. Điều quyết định là **build context được chỉ định** và các ignore rules thực sự áp dụng.
+Do not assume a root `.dockerignore` always governs every `docker build -f ... CONTEXT`. What decides is the **specified build context** and the ignore rules actually applied.
 
-## 7. Không được nhầm “secret không có trong context” với “secret không có trong Git”
+## 7. Do not confuse “secret absent from context” with “secret absent from Git”
 
-Một file `.env` bị ignore khỏi build context vẫn có thể:
+An `.env` file ignored from the build context can still:
 
-- Bị commit trong một commit trước và còn trong lịch sử Git.
-- Nằm trong CI workspace hoặc artifact cache.
-- Được in ra trong pipeline khi debug.
-- Được cấp vào build qua môi trường hoặc CLI flags.
-- Được chứa trong dependency source tải ở bước build.
+- Have been committed in a prior commit and remain in Git history.
+- Sit in the CI workspace or artifact cache.
+- Be printed in pipeline debug logs.
+- Be injected into the build via environment variables or CLI flags.
+- Be bundled inside dependency sources downloaded at build time.
 
-Do đó cần hai góc nhìn quét:
+Hence two scanning perspectives are needed:
 
-| Phạm vi | Câu hỏi | Công cụ/phương pháp |
+| Scope | Question | Tools/methods |
 | --- | --- | --- |
-| Working tree và build context | Có file nhạy cảm hoặc token trong nội dung hiện tại không? | Filesystem secret scanner, kiểm tra ignore rules |
-| Repository history | Credential từng được commit chưa? | Git-aware secret scanner, commit diff review |
-| Dockerfile/CI config | Build args, ENV, commands có mang secret không? | Policy/lint, review |
-| Final image filesystem | Secret có xuất hiện trong file còn nhìn thấy không? | Image secret scanner |
-| Layer archive và metadata | Secret có tồn tại trong layer cũ, config hoặc history không? | Layer-aware/offline inspection, history |
-| Build cache và intermediate stages | Secret có từng được ghi vào cache/export không? | Cache inventory, access review, targeted audit |
-| Registry/CI outputs | Artifact hoặc log nào đã được publish? | Registry/CI inventory, audit logs |
+| Working tree and build context | Are sensitive files or tokens in current content? | Filesystem secret scanners, ignore rule checks |
+| Repository history | Was a credential ever committed? | Git-aware secret scanners, commit diff reviews |
+| Dockerfile/CI config | Do build args, `ENV`, or commands carry secrets? | Policy/linting, reviews |
+| Final image filesystem | Do secrets appear in visible files? | Image secret scanners |
+| Layer archives and metadata | Do secrets exist in old layers, config, or history? | Layer-aware/offline inspection, history |
+| Build caches and intermediate stages | Were secrets ever written to caches/exports? | Cache inventory, access reviews, targeted audits |
+| Registry/CI outputs | Which artifacts or logs were published? | Registry/CI inventories, audit logs |
 
-Không có một công cụ duy nhất luôn bao phủ đầy đủ tất cả các phạm vi này.
+No single tool automatically covers all of these scopes completely.
 
-## 8. Vòng đời một credential trong build pipeline
+## 8. Lifecycle of a credential inside a build pipeline
 
-Một secret có thể đi qua nhiều nơi hơn tưởng tượng:
+A secret can pass through more places than expected:
 
 ```mermaid
 flowchart TD
-    CREDS["Credential trong secret store / local workspace"] --> CI["CI runner"]
+    CREDS["Credential in secret store / local workspace"] --> CI["CI runner"]
     CI --> CONTEXT["Build context"]
     CI --> ARGS["Build arguments / scripts / env"]
     CONTEXT --> BUILD["Dockerfile build"]
@@ -320,42 +320,42 @@ flowchart TD
     LOGS --> OBS["Log retention / artifacts"]
 ```
 
-Cần biết **vị trí lưu**, **ai có quyền đọc**, **retention**, **cách thu hồi credential** và **cách hủy artifact bị ảnh hưởng** cho từng bước.
+For every step, know **where it is stored**, **who has read access**, **retention**, **how to revoke credentials**, and **how to destroy affected artifacts**.
 
-Một secret **chỉ tồn tại vài giây lúc build** vẫn có thể trở thành sự cố dài hạn nếu bước build viết nó ra image layer rồi image được đẩy lên registry lưu nhiều năm.
+A secret **active for only a few seconds at build time** can still become a long-term incident if a build step writes it into an image layer that gets pushed to a registry retaining images for years.
 
-## 9. Scanning trước khi build: càng sớm càng tốt
+## 9. Scanning before building: the earlier, the better
 
-Đưa kiểm tra dữ liệu nhạy cảm vào ít nhất ba vị trí:
+Integrate sensitive-data checks at a minimum of three points:
 
-1. **Developer workstation/pre-commit:** tránh commit nhầm.
-2. **Pull request/CI:** quét working tree, Git history/diff và cấu hình build trước khi cấp registry credentials.
-3. **Trước push image:** quét artifact, metadata và những vùng có thể lưu secrets sau build.
+1. **Developer workstation/pre-commit:** avoid accidental commits.
+2. **Pull request/CI:** scan working trees, Git history/diffs, and build configs before granting registry credentials.
+3. **Before image push:** scan artifacts, metadata, and potential post-build secret locations.
 
-### Những kiểu kiểm tra cơ bản
+### Basic check types
 
-- Tên file nhạy cảm: `.env`, `.npmrc`, `id_rsa`, backup, dump.
-- Regex cho private key PEM, token/credential format phổ biến.
-- High-entropy strings với ngữ cảnh đủ mạnh.
-- Credential detector có hỗ trợ provider-specific rules.
-- Kiểm tra Dockerfile không dùng `ARG`/`ENV` cho secret.
-- Kiểm tra `COPY . .` hoặc context quá rộng.
-- Kiểm tra source được loại trừ đúng bởi `.dockerignore`.
-- Kiểm tra dependency/package manager configuration không ghi token ra output.
+- Sensitive filenames: `.env`, `.npmrc`, `id_rsa`, backups, dumps.
+- Regexes for PEM private keys and common token/credential formats.
+- High-entropy strings with strong contextual signals.
+- Credential detectors supporting provider-specific rules.
+- Checking Dockerfiles for `ARG`/`ENV` carrying secrets.
+- Checking for `COPY . .` or overly broad contexts.
+- Verifying sources are properly excluded by `.dockerignore`.
+- Checking dependency/package manager configs do not write tokens to outputs.
 
-**False positive**: một chuỗi giả trong unit test hoặc documentation có thể giống API key.
+**False positive**: a dummy string in a unit test or documentation that resembles an API key.
 
-**False negative**: một token được mã hóa, tách chuỗi, nén trong archive hoặc có định dạng lạ có thể qua mắt detector.
+**False negative**: an encoded, split, archived, or non-standard token evading detectors.
 
-Không coi hai kết quả là lỗi của công cụ; phải thiết kế quy trình triage và thêm rule phù hợp.
+Do not dismiss either as simply a broken tool; design triage workflows and tuned rules accordingly.
 
-## 10. Dùng công cụ secret scanning: chọn đúng chế độ quét
+## 10. Using secret scanning tools: choosing the right scan mode
 
-Các công cụ phổ biến trong thực hành gồm **Gitleaks**, **Trivy secret scanning**, **TruffleHog** và những công cụ theo chính sách nội bộ. CLI flags, detector set và khả năng quét archive/layers có thể thay đổi theo phiên bản.
+Common practical tools include **Gitleaks**, **Trivy secret scanning**, **TruffleHog**, and internal policy tools. CLI flags, detector sets, and archive/layer scanning capabilities vary by version.
 
-### Ví dụ quét Git history bằng Gitleaks
+### Example: scanning Git history with Gitleaks
 
-Trên phiên bản hỗ trợ lệnh `git`:
+On versions supporting the `git` subcommand:
 
 ```bash
 gitleaks version
@@ -363,40 +363,40 @@ gitleaks git --help
 gitleaks git --redact .
 ```
 
-`--redact` là lựa chọn cần cân nhắc để giảm việc in giá trị bí mật trong output trên các phiên bản hỗ trợ. Với phiên bản cũ, cách gọi có thể dùng `detect` hoặc option khác, vì vậy hãy xem `--help` của bản **được tổ chức pin** trước khi đưa vào CI.
+`--redact` is worth considering to suppress printing raw secret values in output on supporting versions. Older versions may use `detect` or other options, so check `--help` on your **organizationally pinned version** before placing it in CI.
 
-### Ví dụ quét filesystem với Trivy
+### Example: scanning the filesystem with Trivy
 
 ```bash
 trivy version
 trivy fs --scanners secret --exit-code 1 .
 ```
 
-Theo cơ chế/version hỗ trợ, exit code khác 0 giúp pipeline dừng khi công cụ phát hiện vấn đề theo policy. **Phải kiểm tra version, severity/rule settings và behavior chính xác**, vì không phải mọi finding đều có cùng mức rủi ro.
+Depending on version/mechanism, a non-zero exit code halts the pipeline when findings match policy. **Verify exact version, severity/rule settings, and behavior**, as not all findings carry identical risk.
 
-### Ví dụ quét image
+### Example: scanning an image
 
 ```bash
 trivy image --scanners secret --exit-code 1 example/app:dev
 ```
 
-Câu lệnh có ý nghĩa kiểm tra dữ liệu nhạy cảm ở phạm vi image mà công cụ/version đó hỗ trợ. **Không mặc định rằng lệnh này đã quét mọi layer cũ, mọi cache, mọi intermediate stage hoặc mọi registry artifact**. Một số scanner chú trọng filesystem hợp nhất; vì vậy cần **layer-aware audit** riêng khi có nghi ngờ secret được `COPY` rồi `RUN rm`.
+This command checks for sensitive data within the image scope supported by that tool/version. **Do not assume it scanned every old layer, every cache, every intermediate stage, or every registry artifact.** Some scanners focus on the merged filesystem; add dedicated **layer-aware auditing** when suspecting secrets were `COPY`ed and `RUN rm`ed.
 
-### Quy tắc xử lý kết quả scan
+### Rules for handling scan results
 
-- Không in raw credentials vào PR comments hoặc public CI logs.
-- Ghi **file path, loại detector, rule ID, mức nghiêm trọng và fingerprint được bảo vệ**, không phát tán giá trị token.
-- Quét lại sau khi khắc phục.
-- Không tự thêm allowlist rộng chỉ để chuyển pipeline thành xanh.
-- Nếu phát hiện credential thật, thực hiện **revoke/rotate ngay theo quy trình** trước khi chỉ xóa dòng source.
+- Never print raw credentials in PR comments or public CI logs.
+- Record **file path, detector type, rule ID, severity, and a protected fingerprint**, never distributing the token value.
+- Re-scan after remediation.
+- Never add broad allowlists just to turn the pipeline green.
+- If a real credential is found, **revoke/rotate immediately per incident workflow** rather than merely deleting the source line.
 
-**Ghi chú:** các công cụ trên là ví dụ; bài học không yêu cầu cài hay chạy chúng trên host production chưa được phê duyệt.
+**Note:** the tools above are examples; this lesson does not require installing or running them on unapproved production hosts.
 
-## 11. Đọc Dockerfile như một security review
+## 11. Reading a Dockerfile as a security review
 
-Khi xem Dockerfile, không chỉ hỏi “image có build được không?” mà cần hỏi **bước nào có khả năng mang secret vào artifact**.
+When reviewing a Dockerfile, ask not only “does the image build?” but **which step could carry secrets into the artifact**.
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -409,34 +409,34 @@ RUN echo "$REGISTRY_TOKEN" > /app/token.txt
 RUN rm -f /app/token.txt
 ```
 
-Các vấn đề:
+Issues:
 
-1. `ARG REGISTRY_TOKEN` được dùng để truyền secret qua cơ chế **không dành cho secret**.
-2. `ENV` đưa giá trị vào **image configuration**, có thể còn ở final image.
-3. `COPY .` có thể mang theo `.env`/credentials nếu context không được lọc.
-4. Lệnh ghi file tạo secret trong filesystem layer; xóa sau đó không xóa layer cũ.
-5. Command/metadata/logs/cache cũng có thể lưu dấu vết giá trị.
-6. Người có quyền đọc artifact/registry có thể thu được thông tin ngoài ý muốn.
+1. `ARG REGISTRY_TOKEN` passes a secret via a mechanism **not intended for secrets**.
+2. `ENV` puts the value into **image configuration**, potentially surviving into the final image.
+3. `COPY .` can bring along `.env`/credentials if the context is unfiltered.
+4. Writing the file places the secret in a filesystem layer; deleting it afterward leaves the old layer intact.
+5. Commands/metadata/logs/caches can also preserve traces of the value.
+6. Anyone authorized to read the artifact/registry can extract unintended data.
 
-**Không chạy Dockerfile này với token thật.** Nó là một phản ví dụ để nhận diện nguy cơ.
+**Do not run this Dockerfile with a real token.** It is an anti-pattern illustrating risk.
 
-### Một tập câu hỏi khi review
+### Review checklist questions
 
-| Vị trí | Cần hỏi |
+| Location | What to ask |
 | --- | --- |
-| `FROM` | Base image có nguồn/digest được tin cậy không? |
-| `ARG` | Có truyền credential/token/private key không? |
-| `ENV` | Giá trị này có an toàn để người có image đọc không? |
-| `COPY`/`ADD` | Nguồn có đúng một tập file nhỏ và đã được scan không? |
-| `RUN` | Script có viết/in secret, cài package với auth không? |
-| Build stage | Stage nào có quyền truy cập secret, output đi đâu? |
-| Cache | Có export `mode=max`/intermediate layers chứa dữ liệu không? |
-| Log | Build step có bật verbose/debug và in headers/token không? |
-| Final image | Image config, filesystem và archive đã được kiểm tra chưa? |
+| `FROM` | Does the base image come from a trusted source/digest? |
+| `ARG` | Does it pass credentials/tokens/private keys? |
+| `ENV` | Is this value safe for anyone holding the image to read? |
+| `COPY`/`ADD` | Is the source a small, scanned subset of files? |
+| `RUN` | Do scripts write/print secrets or install packages with auth? |
+| Build stages | Which stages access secrets, and where do outputs go? |
+| Caches | Are `mode=max`/intermediate layers holding sensitive data exported? |
+| Logs | Do build steps turn on verbose/debug and print headers/tokens? |
+| Final image | Have image config, filesystem, and archive been checked? |
 
-## 12. Build arguments không phải secret mounts
+## 12. Build arguments are not secret mounts
 
-Một thói quen không an toàn:
+An unsafe habit:
 
 ```bash
 docker build \
@@ -444,45 +444,45 @@ docker build \
   -t example/app:dev .
 ```
 
-Không đưa secret thật trực tiếp vào CLI arguments như trên. Giá trị có thể lộ qua shell history, process arguments, CI debug output và thông tin build metadata theo tool/version.
+Never pass real secrets directly as CLI arguments like this. Values can leak via shell history, process arguments, CI debug outputs, and build metadata depending on tool/version.
 
-Trong Dockerfile:
+In the Dockerfile:
 
 ```dockerfile
 ARG TOKEN
 RUN echo "$TOKEN" > /tmp/token
 ```
 
-thì việc ghi `TOKEN` ra filesystem càng khiến nguy cơ rõ ràng.
+writing `TOKEN` to the filesystem makes the risk even clearer.
 
-### Khi nào `ARG` phù hợp?
+### When is `ARG` appropriate?
 
-Dùng cho **cấu hình không nhạy cảm**:
+Use for **non-sensitive configuration**:
 
 ```dockerfile
 ARG APP_VERSION=dev
 LABEL org.opencontainers.image.version=$APP_VERSION
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 docker build --build-arg APP_VERSION=1.4.2 -t example/app:1.4.2 .
 ```
 
-Một version string thường là metadata hợp lệ. **Không đánh tráo secret thành “build arg tạm”** chỉ vì nó được dùng trong một stage và không còn ở final command.
+A version string is typically legitimate metadata. **Never disguise a secret as a “temporary build arg”** just because it is used in one stage and absent from the final command.
 
-## 13. `ENV` có thể để lại dấu vết ngay cả khi không có file secret
+## 13. `ENV` can leave traces even without a secret file
 
-Ví dụ:
+Example:
 
 ```dockerfile
 ENV SERVICE_TOKEN=TRAINING_ONLY_NOT_A_REAL_SECRET
 ```
 
-Giá trị của `ENV` là một phần image config và có thể được thừa hưởng khi tạo container.
+`ENV` values form part of the image config and can be inherited when containers are created.
 
-Khi inspect:
+When inspecting:
 
 ```bash
 docker image inspect --format \
@@ -490,17 +490,17 @@ docker image inspect --format \
   example/app:dev
 ```
 
-**Đây là cấu hình image, không phải kho chứa secret.** `ENV` thích hợp cho các giá trị như `PORT=8080`, `LOG_FORMAT=json`, nhưng không phù hợp để đóng gói token hoặc password cần bảo mật.
+**This is image configuration, not a secret vault.** `ENV` fits values like `PORT=8080` or `LOG_FORMAT=json`, not tokens or passwords requiring confidentiality.
 
-### Runtime environment cũng cần cân nhắc
+### Runtime environments also need care
 
-Nếu credential được cấp qua `docker run -e`, Compose `environment` hay `env_file`, nó không tự nằm trong image layer được build trước đó. Tuy nhiên giá trị runtime có thể hiển thị qua container inspect cho người có quyền Docker API, logs, process environment hoặc crash dumps. Với production, secret managers/file-based secrets có quyền kiểm soát phù hợp thường tốt hơn plain environment khi khả thi.
+If a credential is passed via `docker run -e`, Compose `environment`, or `env_file`, it does not automatically enter the previously built image layers. However, runtime values can be exposed via container inspect to users with Docker API access, logs, process environments, or crash dumps. For production, properly permissioned secret managers/file-based secrets are generally better than plain environment variables when feasible.
 
-**Phân biệt hai ranh giới:** bí mật không đi vào **image artifact** chưa có nghĩa bí mật runtime đã được quản lý an toàn.
+**Distinguish two boundaries:** keeping secrets out of the **image artifact** does not mean runtime secrets are securely managed.
 
-## 14. Multi-stage build giúp thu nhỏ final image, nhưng không phải giấy phép để làm rò secret
+## 14. Multi-stage builds shrink the final image, not a license to leak secrets
 
-Một Dockerfile multi-stage có thể có:
+A multi-stage Dockerfile might have:
 
 ```dockerfile
 FROM alpine:3.21 AS builder
@@ -511,9 +511,9 @@ COPY --from=builder /out.txt /out.txt
 CMD ["cat", "/out.txt"]
 ```
 
-Final image chỉ lấy file được copy từ stage `builder` theo cấu hình này; nó không tự chứa toàn bộ filesystem của stage build.
+The final image takes only files copied from `builder` per this configuration; it does not automatically include the build stage's entire filesystem.
 
-Nhưng nếu builder stage dùng secret không đúng cách:
+Yet if the builder stage mishandles secrets:
 
 ```dockerfile
 FROM alpine:3.21 AS builder
@@ -521,21 +521,21 @@ COPY lab-token.txt /tmp/lab-token.txt
 RUN rm /tmp/lab-token.txt
 ```
 
-thì secret có thể vẫn tồn tại trong **intermediate stage layers/cache**, ngay cả khi final stage không copy secret. Một remote cache export hoặc quyền truy cập builder có thể khiến dữ liệu lộ ra.
+the secret can still persist in **intermediate stage layers/caches**, even if the final stage never copies the secret. A remote cache export or builder access can expose that data.
 
-### Giới hạn bảo vệ của multi-stage
+### Protection limits of multi-stage builds
 
-- Nó giúp tách toolchain/build output khỏi final runtime image.
-- Nó giảm phạm vi những file được đưa vào final artifact.
-- Nó **không tự làm sạch builder cache và các layers đã tạo**.
-- Nó **không tự bảo vệ secret trong command text, logs hoặc provenance**.
-- Một `COPY --from=builder` quá rộng vẫn có thể mang nhầm secret sang final image.
+- Separates toolchains/build outputs from the final runtime image.
+- Narrows files copied into the final artifact.
+- **Does not automatically scrub builder caches and already-created layers.**
+- **Does not protect secrets in command text, logs, or provenance.**
+- An overly broad `COPY --from=builder` can still accidentally pull secrets into the final image.
 
-**Cách an toàn hơn:** không đưa secret vào filesystem layer của stage nào; chỉ cấp nó trong lúc cần qua BuildKit secret mount.
+**Safer approach:** never put secrets into filesystem layers of any stage; supply them temporarily via BuildKit secret mounts only when needed.
 
-## 15. BuildKit secret mounts: cấp secret mà không tạo file secret trong image layer
+## 15. BuildKit secret mounts: supplying secrets without creating secret files in image layers
 
-BuildKit cung cấp cơ chế secret mount cho một bước `RUN`. Ví dụ:
+BuildKit provides secret mounts for individual `RUN` steps. Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -547,17 +547,17 @@ RUN --mount=type=secret,id=demo_token,required=true \
 CMD ["sh", "-c", "echo image built"]
 ```
 
-Cơ chế:
+Mechanism:
 
-1. Builder nhận một secret input ngoài Dockerfile.
-2. Trong bước `RUN`, secret được mount ở path mặc định như `/run/secrets/demo_token`.
-3. Build command có thể đọc secret khi cần.
-4. Secret mount không được đưa vào resulting filesystem layer theo thiết kế BuildKit, **nếu command không tự ghi/copy nội dung nó ra nơi khác**.
-5. Secret cũng không nên được in vào logs/command arguments.
+1. Builder receives a secret input outside the Dockerfile.
+2. Inside `RUN`, the secret is mounted at a default path such as `/run/secrets/demo_token`.
+3. Build commands can read the secret as needed.
+4. The secret mount is excluded from the resulting filesystem layer by BuildKit design, **provided the command does not write/copy its contents elsewhere**.
+5. The secret must also never be printed to logs or command arguments.
 
-### Ví dụ gọi build với dữ liệu giả
+### Example build invocation with dummy data
 
-Trên POSIX shell:
+On a POSIX shell:
 
 ```bash
 export DEMO_TOKEN=TRAINING_ONLY_NOT_A_REAL_SECRET
@@ -570,31 +570,31 @@ docker build \
 unset DEMO_TOKEN
 ```
 
-Đây là **marker giả** cho lab, không phải credential thật. Nếu tên `Dockerfile.secret` khác, phải thay bằng file thực. Cách `export/unset` khác trong PowerShell; không sao chép nguyên lệnh vào terminal Windows mà không điều chỉnh.
+This is a **dummy marker** for the lab, not a real credential. If `Dockerfile.secret` has another name, use the real filename. `export/unset` syntax differs in PowerShell; do not copy verbatim into a Windows terminal without adapting.
 
-### Cảnh báo quan trọng
+### Important warning
 
-BuildKit secret mount **không tự ngăn lập trình viên làm điều này**:
+BuildKit secret mounts **do not stop a developer from doing this**:
 
 ```dockerfile
 RUN --mount=type=secret,id=demo_token \
     cp /run/secrets/demo_token /app/token.txt
 ```
 
-Nếu secret được copy vào layer, scanner vẫn có thể phát hiện rò rỉ. Cũng cần tránh:
+If copied into a layer, scanners can still detect the leak. Also avoid:
 
-- In secret ra stdout/stderr.
-- Đưa secret vào URL/command line có thể được log.
-- Viết secret vào package manager config được giữ trong image/cache.
-- Đưa secret vào build output files, SBOM hoặc test artifacts.
-- Đẩy remote cache không được kiểm soát.
-- Dùng BuildKit secret như một runtime secret store.
+- Printing secrets to stdout/stderr.
+- Putting secrets into loggable URLs/command lines.
+- Writing secrets into package manager configs kept inside images/caches.
+- Putting secrets into build output files, SBOMs, or test artifacts.
+- Pushing uncontrolled remote caches.
+- Using BuildKit secrets as a runtime secret store.
 
-**Kết luận đúng:** secret mounts giảm rủi ro **đưa giá trị secret vào artifact trong quá trình build**, nhưng yêu cầu build script xử lý dữ liệu đúng cách.
+**Right conclusion:** secret mounts reduce the risk of **baking secret values into artifacts during builds**, yet still require build scripts to handle data properly.
 
-## 16. Secret trong Compose build và SSH mounts
+## 16. Secrets in Compose builds and SSH mounts
 
-Với Docker Compose hỗ trợ Build Specification:
+With Docker Compose supporting the Build Specification:
 
 ```yaml
 services:
@@ -610,56 +610,56 @@ secrets:
     environment: PRIVATE_REGISTRY_TOKEN
 ```
 
-Khi Dockerfile dùng:
+When the Dockerfile uses:
 
 ```dockerfile
 RUN --mount=type=secret,id=private_registry_token,required=true \
     sh -c 'test -s /run/secrets/private_registry_token'
 ```
 
-Compose có thể cấp secret từ biến môi trường của **CLI/build** cho bước `RUN`, theo mức hỗ trợ phiên bản. Biến `PRIVATE_REGISTRY_TOKEN` phải được cấp qua cơ chế CI secret manager, không commit vào YAML.
+Compose can pass the secret from the **CLI/build** environment variable to that `RUN` step, depending on version support. `PRIVATE_REGISTRY_TOKEN` must come from a CI secret manager—never commit it into YAML.
 
-**Phân biệt:** top-level `secrets` được service dùng ở runtime và `build.secrets` phục vụ builder là những phạm vi sử dụng khác nhau; cần khai báo đúng đường đi của dữ liệu.
+**Distinction:** top-level `secrets` attached to a service at runtime and `build.secrets` serving the builder have different usage scopes; declare each data path accurately.
 
-### SSH agent forwarding cho build
+### SSH agent forwarding for builds
 
-BuildKit cũng có SSH mount để build step truy cập SSH agent khi cần fetch private dependency theo cách được hỗ trợ:
+BuildKit also provides SSH mounts so build steps can access an SSH agent to fetch private dependencies where supported:
 
 ```dockerfile
 RUN --mount=type=ssh \
     sh -c 'echo "SSH mount configured for this build step"'
 ```
 
-Đây là ví dụ về cú pháp, chưa thực hiện SSH thực sự. Để fetch từ Git host, cần cấu hình `--ssh`, `known_hosts`, network access và builder policy đúng. **Không `COPY ~/.ssh` hoặc private key vào image** chỉ để clone source private.
+This is a syntax example without performing an actual SSH operation. To fetch from a Git host, configure `--ssh`, `known_hosts`, network access, and builder policies properly. **Never `COPY ~/.ssh` or private keys into an image** just to clone private sources.
 
-Secret mounts và SSH mounts là **inputs được cấp có chủ đích**: chỉ bật ở những build steps và runners cần chúng, theo nguyên tắc đặc quyền tối thiểu.
+Secret mounts and SSH mounts are **explicitly granted inputs**: enable them only on the build steps and runners that need them, following least privilege.
 
-## 17. Build cache và remote cache là một phần của chuỗi cung ứng
+## 17. Build caches and remote caches are part of the supply chain
 
-Khi Docker/BuildKit cache một bước build, có thể lưu trạng thái filesystem hoặc metadata của bước đó. Các cache exporters có thể làm dữ liệu rời khỏi máy CI/builder.
+When Docker/BuildKit caches a build step, it can store filesystem state or metadata from that step. Cache exporters can cause data to leave the CI/builder machine.
 
-Ví dụ mô hình:
+Model:
 
 ```text
 Developer / CI runner
     ↓ docker buildx build
 Builder local cache
-    ↓ --cache-to (nếu cấu hình)
+    ↓ --cache-to (if configured)
 Registry / object storage cache
     ↓ --cache-from
-Builder khác
+Another builder
 ```
 
-Với workflow dùng `--cache-to`/`--cache-from`, cần đánh giá:
+For workflows using `--cache-to`/`--cache-from`, assess:
 
-- Registry/cache store có riêng tư và ACL tối thiểu không?
-- Có cho phép export intermediate cache stages rộng hơn cần thiết không?
-- Những bước build nào từng có secret file trong filesystem layer?
-- Cache key/metadata có xuất hiện đường dẫn hoặc giá trị nhạy cảm không?
-- Ai có quyền pull cache và retention bao lâu?
-- Có cơ chế rotate/retire cache sau incident không?
+- Are registry/cache stores private with least-privilege ACLs?
+- Is exporting intermediate cache stages permitted more broadly than necessary?
+- Which build steps ever held secret files in filesystem layers?
+- Do cache keys/metadata reveal sensitive paths or values?
+- Who has permission to pull caches, and what is the retention?
+- Is there a mechanism to rotate/retire caches after an incident?
 
-Ví dụ Buildx có thể hỗ trợ cache exporter registry:
+Buildx example supporting registry cache exporters:
 
 ```bash
 docker buildx build \
@@ -668,42 +668,42 @@ docker buildx build \
   -t registry.example.com/team/app:demo .
 ```
 
-**Đây chỉ là ví dụ cú pháp**, registry/image phải thay bằng địa chỉ có thật và không chạy push/export nếu chưa được phép. `mode=max` có thể xuất nhiều cache intermediate hơn; không dùng trên pipeline có nguy cơ tạo layer chứa secret không kiểm soát.
+**This is syntax illustration only**—replace registry/image with real addresses and never run push/export without authorization. `mode=max` exports more intermediate caches; avoid on pipelines risking uncontrolled secret-bearing layers.
 
-### Sau khi thu hồi credential, cache cũ vẫn là một đối tượng cần xử lý
+### After revoking credentials, old caches still need cleanup
 
-Nếu secret đã ghi vào một cached layer, việc sửa Dockerfile và build lại final image không tự đảm bảo cache blob cũ bị xóa khỏi mọi builder/remote registry. Cần inventory, hạn chế quyền, hết hạn/xóa theo policy và kiểm tra bản sao.
+If a secret entered a cached layer, editing the Dockerfile and rebuilding the final image does not guarantee old cache blobs vanished from every builder/remote registry. Inventory, restrict permissions, and expire/delete per policy, checking all copies.
 
-## 18. Lab an toàn: dùng marker giả, không dùng token thật
+## 18. Safe lab: use a dummy marker, never real tokens
 
-Bài thực hành sẽ tạo **hai image thử nghiệm** từ thư mục nhỏ:
+This lab creates **two test images** from a small directory:
 
-- `scanlab:unsafe`: cố ý copy một file chứa **marker giả**, sau đó xóa file ở layer tiếp theo.
-- `scanlab:safe`: loại file khỏi context bằng `.dockerignore` và chỉ copy những file public.
+- `scanlab:unsafe`: intentionally copies a file holding a **dummy marker**, then deletes the file in the next layer.
+- `scanlab:safe`: excludes the file from context via `.dockerignore` and copies only public files.
 
-Sau đó kiểm tra:
+Then verify:
 
-1. File không còn trong merged filesystem của image unsafe.
-2. Marker vẫn có thể hiện diện trong một layer của image unsafe khi xem archive.
-3. Image safe không chứa marker trong các layers do lab tạo ra.
-4. `docker history` đơn thuần không phải công cụ tìm mọi file secret.
-5. Bài lab không yêu cầu credential thật, registry login hoặc push image ra ngoài.
+1. The file is absent from the merged filesystem of the unsafe image.
+2. The marker can still be found inside a layer of the unsafe image when inspecting the archive.
+3. The safe image contains no marker in any lab-created layer.
+4. `docker history` alone is not a complete scanner for all secret files.
+5. The lab requires no real credentials, registry logins, or pushing images externally.
 
-### Điều kiện
+### Prerequisites
 
-- Docker Engine/Docker Desktop ở Linux containers mode.
-- Có thể pull `alpine:3.21`.
-- Máy có Python 3 để chạy script **phân tích archive lab**; script nằm ngoài container và chỉ đọc file `docker save` do lab tạo.
-- Có shell kiểu Bash/sh để chạy phần lệnh minh họa. PowerShell cần điều chỉnh quoting/file creation.
-- Chọn thư mục mới không chứa dữ liệu quan trọng; không dùng Docker context production.
-- Không push images của lab lên registry công khai.
-- Không dùng `docker system prune` hoặc xóa build cache toàn host khi dọn lab.
+- Docker Engine/Docker Desktop in Linux containers mode.
+- Ability to pull `alpine:3.21`.
+- Python 3 installed to run the **lab archive-analysis script**; the script runs outside containers and only reads `docker save` files created by the lab.
+- Bash/sh-like shell for illustrative commands. PowerShell requires adjusting quoting/file creation.
+- Choose a fresh directory with no critical data; never use a production Docker context.
+- Never push lab images to public registries.
+- Never run `docker system prune` or wipe host-wide build caches when cleaning up the lab.
 
-**An toàn dữ liệu:** mọi chuỗi “secret” trong lab đều là `TRAINING_ONLY_NOT_A_REAL_SECRET`, một marker công khai không thể dùng để xác thực.
+**Data safety:** every “secret” string in this lab is `TRAINING_ONLY_NOT_A_REAL_SECRET`, a public marker incapable of authenticating anything.
 
-## 19. Lab bước 1: cấu trúc context và file thử nghiệm
+## 19. Lab step 1: context structure and test files
 
-Tạo cấu trúc:
+Create the layout:
 
 ```text
 secret-scan-lab/
@@ -719,7 +719,7 @@ secret-scan-lab/
 └── scan_layers.py
 ```
 
-Trên Bash/sh ở thư mục `secret-scan-lab`:
+In Bash/sh inside `secret-scan-lab`:
 
 ```bash
 mkdir -p unsafe safe
@@ -731,9 +731,9 @@ printf 'TRAINING_ONLY_NOT_A_REAL_SECRET\n' > unsafe/lab-token.txt
 printf 'TRAINING_ONLY_NOT_A_REAL_SECRET\n' > safe/lab-token.txt
 ```
 
-Hai file `lab-token.txt` có cùng marker giả để so sánh ảnh hưởng của Dockerfile và `.dockerignore`.
+Both `lab-token.txt` files hold the same dummy marker to compare the impact of Dockerfiles and `.dockerignore`.
 
-### Dockerfile không an toàn
+### Unsafe Dockerfile
 
 File `unsafe/Dockerfile`:
 
@@ -745,9 +745,9 @@ RUN rm -f /app/lab-token.txt
 CMD ["cat", "/app/public.txt"]
 ```
 
-Điểm rủi ro là **`COPY . /app` chạy trước khi xóa**. File marker từng được copy vào một filesystem layer của image.
+The risk point is **`COPY . /app` running before deletion**. The marker file was copied into a filesystem layer of the image.
 
-### Dockerfile an toàn hơn
+### Safer Dockerfile
 
 File `safe/Dockerfile`:
 
@@ -759,9 +759,9 @@ USER 10001:10001
 CMD ["cat", "/app/public.txt"]
 ```
 
-Nó copy **đúng file công khai cần thiết**, không copy cả context. Việc dùng UID không phải root hữu ích cho runtime, nhưng yếu tố chính ngăn leak ở đây là **không copy marker**.
+It copies **only the exact public file needed**, not the entire context. Running with a non-root UID helps at runtime, yet the key factor preventing the leak here is **never copying the marker**.
 
-### Ignore rules cho safe context
+### Ignore rules for the safe context
 
 File `safe/.dockerignore`:
 
@@ -776,35 +776,35 @@ lab-token.txt
 *.log
 ```
 
-Đây là bảo vệ bổ sung: nếu ai đó sau này sửa Dockerfile thành `COPY . /app`, marker giả vẫn được loại trừ khỏi **build context an toàn** theo rules thông dụng.
+This is an extra safeguard: if someone later changes the Dockerfile to `COPY . /app`, the dummy marker remains excluded from the **safe build context** under common rules.
 
-**Cảnh báo:** không dựa vào `.dockerignore` như cơ chế duy nhất. Một token có thể xuất hiện trong `public.txt`, source code hoặc file không khớp patterns.
+**Warning:** never rely on `.dockerignore` as the sole control. A token could appear inside `public.txt`, source code, or filenames unmatched by patterns.
 
-## 20. Lab bước 2: build hai image và quan sát final filesystem
+## 20. Lab step 2: build both images and inspect final filesystems
 
-Từ thư mục `secret-scan-lab`:
+From `secret-scan-lab`:
 
 ```bash
 docker build --pull -t scanlab:unsafe ./unsafe
 docker build --pull -t scanlab:safe ./safe
 ```
 
-`--pull` yêu cầu builder cân nhắc cập nhật base image theo tag; với quy trình phát hành thật nên pin digest và test platform. Hai image này **không chứa credential thật**.
+`--pull` asks the builder to check for updated base images by tag; real release workflows should pin digests and test platforms. Neither image **contains real credentials**.
 
-### Cả hai image đều chạy
+### Both images run
 
 ```bash
 docker run --rm scanlab:unsafe
 docker run --rm scanlab:safe
 ```
 
-Output dự kiến cho từng image:
+Expected output for each image:
 
 ```text
 public application data
 ```
 
-### File marker không hiện ở final filesystem unsafe
+### Marker file is absent from the unsafe image's final filesystem
 
 ```bash
 docker run --rm --entrypoint sh scanlab:unsafe \
@@ -817,53 +817,53 @@ Output:
 not visible in merged filesystem
 ```
 
-Điều này **không chứng minh image không rò secret**. Ta mới chỉ nhìn filesystem sau khi Docker áp dụng cả layer `COPY` và layer `RUN rm`.
+This **does not prove the image did not leak a secret**. We only inspected the filesystem after Docker applied both the `COPY` layer and the `RUN rm` layer.
 
-### Xem lịch sử image
+### Inspect image history
 
 ```bash
 docker image history --no-trunc scanlab:unsafe
 docker image history --no-trunc scanlab:safe
 ```
 
-Với unsafe image, cần nhận diện những bước mang ý nghĩa:
+For the unsafe image, note the meaningful steps:
 
 ```text
 COPY . /app
 RUN rm -f /app/lab-token.txt
 ```
 
-Lịch sử có thể hiển thị command dưới dạng biểu diễn khác tùy BuildKit. Một dòng `COPY . /app` thường **không liệt kê mọi file được copy**, nên history không nói trực tiếp marker nằm trong layer nào.
+History may format commands differently depending on BuildKit. A `COPY . /app` line usually **does not list every copied file**, so history does not directly reveal which layer holds the marker.
 
-## 21. Lab bước 3: lưu image archive để kiểm tra layer cũ
+## 21. Lab step 3: save image archives to inspect old layers
 
-Docker cung cấp:
+Docker provides:
 
 ```bash
 docker image save --output unsafe-image.tar scanlab:unsafe
 docker image save --output safe-image.tar scanlab:safe
 ```
 
-Đây là **Docker image archives**, không phải OCI layout cố định. Format cụ thể có thể thay đổi theo Docker version/image store, nhưng cơ chế thông dụng của `docker save` có `manifest.json` tham chiếu tới layer tar entries.
+These are **Docker image archives**, not a fixed OCI layout. Exact formatting can vary across Docker versions/image stores, though the common `docker save` structure includes `manifest.json` referencing layer tar entries.
 
-Có thể xem tên entries:
+List entry names:
 
 ```bash
 tar -tf unsafe-image.tar
 tar -tf safe-image.tar
 ```
 
-**Không mở image production chứa secret bằng công cụ sẽ tự in toàn bộ file vào terminal/CI logs.** Trong lab chỉ có marker giả.
+**Never inspect production images holding secrets with tools that dump full file contents to terminals/CI logs.** This lab contains only a dummy marker.
 
-### Vì sao cần xem từng layer?
+### Why inspect each layer?
 
-Final container filesystem là kết quả **hợp nhất** layer. Một artifact archive lại chứa các **thành phần layer**; bước xóa ở layer sau không làm bytes cũ biến mất khỏi layer trước.
+The final container filesystem is the result of **merging** layers. An artifact archive preserves individual **layer components**; deleting in a later layer never removes old bytes from earlier layers.
 
-Có thể dùng một scanner hỗ trợ layer-aware analysis hoặc script lab phía sau. Một kết quả “không có secret” từ scanner chỉ xem merged filesystem không đủ để loại trừ rò rỉ lịch sử.
+You can use a scanner supporting layer-aware analysis or the lab script below. A “no secrets” result from a scanner checking only the merged filesystem is insufficient to rule out historical leaks.
 
-## 22. Lab bước 4: script Python nhỏ để tìm marker trong các layer
+## 22. Lab step 4: small Python script to locate the marker across layers
 
-File `scan_layers.py` sau đây chỉ dùng **Python standard library**, không cài package. Nó đọc manifest của một archive do `docker save` tạo, lặp qua từng layer và tìm **marker giả** trong `app/lab-token.txt`.
+`scan_layers.py` below uses only the **Python standard library**, requiring no package installs. It reads the manifest of a `docker save` archive, iterates through every layer, and looks for the **dummy marker** inside `app/lab-token.txt`.
 
 ```python
 import json
@@ -937,26 +937,26 @@ if __name__ == "__main__":
     print("PASS: expected layer result")
 ```
 
-### Các quyết định an toàn của script
+### Safety design choices in the script
 
-- **Không in nội dung marker hoặc file**; chỉ in số layers khớp.
-- Chỉ kiểm một **tên file cụ thể** và một **marker giả**, không phải scanner tổng quát.
-- Không extract các layer files ra filesystem host bằng tên path từ archive, giảm rủi ro path traversal khi kiểm thử.
-- Dùng streaming mode cho từng layer để tránh cần lưu toàn bộ layer tar vào RAM.
-- Thất bại nếu `manifest.json` hoặc layer entry cần thiết không tồn tại, thay vì ngộ nhận “không phát hiện” nghĩa là sạch.
+- **Never prints marker or file contents**; prints only the count of matching layers.
+- Checks only one **specific filename** and one **dummy marker**—not a general-purpose scanner.
+- Never extracts layer files onto the host filesystem by archive paths, eliminating path traversal risks during testing.
+- Uses streaming mode per layer to avoid buffering entire layer tarballs in RAM.
+- Fails if `manifest.json` or a required layer entry is missing, rather than falsely reporting “not found” as clean.
 
-**Giới hạn:** script giả định kiểu manifest của Docker archive có `Layers`; nếu Docker/exporter trả format khác, phải điều chỉnh parser hoặc dùng một công cụ hỗ trợ artifact format ấy. Nó không tìm credentials thật, Git history, image config, build logs hoặc remote cache. Không dùng script này để đưa ra security attestation cho production.
+**Limitations:** the script assumes a Docker archive manifest structure containing `Layers`; if Docker/exporters emit a different format, adapt the parser or use a tool supporting that artifact format. It does not detect real credentials, Git history, image config, build logs, or remote caches. Never use this script to make production security attestations.
 
-## 23. Lab bước 5: chứng minh rò rỉ và bản an toàn hơn
+## 23. Lab step 5: demonstrating the leak vs. the safer build
 
-Chạy:
+Run:
 
 ```bash
 python3 scan_layers.py unsafe-image.tar present
 python3 scan_layers.py safe-image.tar absent
 ```
 
-Với Docker archive format đúng như mô tả và các bước build thành công, kết quả kỳ vọng:
+With the described Docker archive format and successful builds, expected output:
 
 ```text
 archive=unsafe-image.tar
@@ -965,7 +965,7 @@ marker_present=True
 PASS: expected layer result
 ```
 
-và:
+and:
 
 ```text
 archive=safe-image.tar
@@ -974,24 +974,24 @@ marker_present=False
 PASS: expected layer result
 ```
 
-Số layer khớp có thể khác nếu artifact được export khác hoặc cấu hình build thay đổi; điều quan trọng là **unsafe có marker trong layer, safe không có marker**.
+Matching layer counts may vary if artifacts are exported differently or build configs change; the key takeaway is that **unsafe has the marker in a layer, while safe does not**.
 
-### Bài học thu được
+### Lessons learned
 
-| Phép kiểm | Unsafe | Safe |
+| Check | Unsafe | Safe |
 | --- | --- | --- |
-| `docker run` đọc public file | Thành công | Thành công |
-| Final filesystem còn `lab-token.txt`? | Không | Không |
-| Image history có dấu hiệu copy nguồn rộng? | Có `COPY .` | Chỉ copy public file |
-| Layer archive còn marker giả? | **Có**, ở layer trước thao tác xóa | **Không**, theo test |
-| Có credential thật trong lab? | Không | Không |
-| Có đủ bằng chứng để chứng nhận image production sạch? | Không | Không; cần pipeline scan/attestation riêng |
+| `docker run` reads public file | Succeeds | Succeeds |
+| Final filesystem keeps `lab-token.txt`? | No | No |
+| Image history shows broad source copy? | Has `COPY .` | Copies public file only |
+| Layer archive keeps dummy marker? | **Yes**, in layer before deletion | **No**, per test |
+| Any real credentials in the lab? | No | No |
+| Sufficient proof to certify production image clean? | No | No; requires separate scan/attestation pipeline |
 
-Không đưa image unsafe lên registry; một image chứa **marker giả** không có tác động như token thật, nhưng bài tập nên giữ hoàn toàn trong môi trường thử nghiệm.
+Do not push the unsafe image to a registry; an image holding a **dummy marker** carries no impact like a real token, yet exercises should stay strictly inside test environments.
 
-## 24. Lab bước 6: minh họa secret mount đúng cách
+## 24. Lab step 6: demonstrating proper secret mounts
 
-Tạo thêm một thư mục lab nhỏ `secret-mount-lab/` với file `Dockerfile`:
+Create another small lab folder `secret-mount-lab/` with `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -1003,13 +1003,13 @@ RUN --mount=type=secret,id=demo_token,required=true \
 CMD ["sh", "-c", "echo training app"]
 ```
 
-Đặt một biến chứa **marker giả** trong shell POSIX:
+Set a variable containing the **dummy marker** in a POSIX shell:
 
 ```bash
 export DEMO_TOKEN=TRAINING_ONLY_NOT_A_REAL_SECRET
 ```
 
-Từ thư mục `secret-mount-lab`:
+From `secret-mount-lab`:
 
 ```bash
 docker build \
@@ -1019,157 +1019,157 @@ docker build \
 unset DEMO_TOKEN
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker run --rm scanlab:buildkit-secret
 docker image history --no-trunc scanlab:buildkit-secret
 ```
 
-Trong Dockerfile không có lệnh nào ghi secret ra filesystem hoặc logs. Vì vậy marker **không nên xuất hiện trong resulting image layer theo cơ chế BuildKit secret mounts**. Tuy nhiên với một pipeline thật, phải quét image/config/history và kiểm tra build scripts thực tế — đặc biệt nếu lệnh dùng token để tải dependency.
+Nothing in the Dockerfile writes the secret to the filesystem or logs. Thus the marker **should not appear in resulting image layers under BuildKit secret mount semantics**. Still, in real pipelines, scan images/configs/history and audit real build scripts—especially if commands use tokens to fetch dependencies.
 
-### Vì sao đây không phải là một bài kiểm thử chứng minh mọi secret được bảo vệ?
+### Why is this not a test proving all secrets are protected?
 
-- Bước `RUN` của lab chỉ kiểm tra sự tồn tại của file, không dùng registry thật.
-- Một script có lỗi vẫn có thể copy hoặc log giá trị.
-- Runtime image/cache khác có thể có secret từ bước build khác.
-- Shell history/CI output có thể làm lộ secret nếu operator dùng cách cấp biến sai.
-- BuildKit secret mount không bảo vệ token đã lộ trong Git hoặc registry trước đó.
+- The lab's `RUN` step only checks file existence without hitting a real registry.
+- A buggy script can still copy or log values.
+- Other runtime images/caches could hold secrets from other build steps.
+- Shell history/CI outputs can leak secrets if operators supply variables unsafely.
+- BuildKit secret mounts do not protect tokens already leaked into Git or registries beforehand.
 
-Với credentials thật, cấp qua **secret manager của CI** và chỉ cho builder/job có nhu cầu sử dụng.
+For real credentials, supply them via your **CI secret manager** and only to builders/jobs needing them.
 
-## 25. Quy trình quét thực tế trong CI/CD
+## 25. Practical scanning workflow in CI/CD
 
-Một pipeline có thể chia thành **năm cổng**:
+A pipeline can be divided into **five gates**:
 
 ```mermaid
 flowchart TD
-    A["Source code được review"] --> B["Gate 1: scan Git + working tree"]
-    B --> C{"Có finding nghiêm trọng?"}
-    C -->|Có| STOP1["Chặn build / triage / rotate nếu thật"]
-    C -->|Không| D["Gate 2: policy Dockerfile + .dockerignore"]
-    D --> E["Build bằng BuildKit và inputs có kiểm soát"]
+    A["Reviewed source code"] --> B["Gate 1: scan Git + working tree"]
+    B --> C{"Critical finding?"}
+    C -->|Yes| STOP1["Block build / triage / rotate if real"]
+    C -->|No| D["Gate 2: Dockerfile + .dockerignore policy"]
+    D --> E["Build with BuildKit and controlled inputs"]
     E --> F["Gate 3: image FS + metadata/history + layer audit"]
-    F --> G{"Artifact đạt policy?"}
-    G -->|Không| STOP2["Không push / điều tra cache, logs"]
-    G -->|Có| H["Gate 4: SBOM/provenance, scan dependency"]
-    H --> I["Gate 5: approve, record digest rồi push/promote"]
+    F --> G{"Artifact meets policy?"}
+    G -->|No| STOP2["Do not push / inspect caches, logs"]
+    G -->|Yes| H["Gate 4: SBOM/provenance, dependency scan"]
+    H --> I["Gate 5: approve, record digest, then push/promote"]
 ```
 
-### Gate 1: trước khi cấp credentials cho builder
+### Gate 1: before granting credentials to the builder
 
 ```bash
 gitleaks git --redact .
 trivy fs --scanners secret --exit-code 1 .
 ```
 
-Đây là **các ví dụ phụ thuộc phiên bản công cụ**. Pipeline nên pin versions, xác minh help/options và dùng report redaction. Nếu một công cụ thất bại vì lỗi cài đặt/network, không diễn giải nó thành “không có finding”.
+These are **tool-version-dependent examples**. Pipelines should pin versions, verify help/options, and enforce report redaction. If a tool fails due to setup/network errors, never interpret that as “no findings”.
 
-### Gate 2: cấu hình build
+### Gate 2: build configuration
 
-Kiểm tra:
+Check:
 
-- Build context có giới hạn.
-- `.dockerignore` đúng vị trí và được review.
-- `COPY`/`ADD` chỉ nhận file cần thiết.
-- Không có `ARG`/`ENV` dùng cho password/token.
-- Bí mật phục vụ build được cấp qua BuildKit secrets/SSH mounts.
-- Không có debug `set -x`, `env`, `printenv` hoặc script in request headers chứa secret.
-- Builder chỉ có quyền pull/push tới registry cần thiết.
-- Git clone và package dependency theo lockfile/nguồn được phê duyệt.
+- Build context is constrained.
+- `.dockerignore` is in the right location and reviewed.
+- `COPY`/`ADD` take only required files.
+- No `ARG`/`ENV` used for passwords/tokens.
+- Build secrets supplied via BuildKit secret/SSH mounts.
+- No debug `set -x`, `env`, `printenv`, or scripts printing secret-bearing request headers.
+- Builder holds pull/push permissions only for required registries.
+- Git clones and package dependencies follow lockfiles/approved sources.
 
-### Gate 3: artifact sau build
+### Gate 3: post-build artifact
 
 ```bash
 docker image history --no-trunc example/app:ci
 trivy image --scanners secret --exit-code 1 example/app:ci
 ```
 
-History inspection có thể để lộ chuỗi nhạy cảm; pipeline cần **redaction và quyền đọc logs**. Đối với release quan trọng hoặc nghi ngờ secret từng bị copy rồi xóa, thêm **layer-aware scan** đúng artifact format và không để raw credentials xuất hiện trong output.
+History inspection can reveal sensitive strings; pipelines need **redaction and log read permissions**. For critical releases or suspected copy-then-delete leaks, add **layer-aware scans** matching the artifact format while preventing raw credentials from appearing in outputs.
 
-Đừng chỉ quét image tag local nếu release thực push lên registry digest khác; cần xác minh **đúng artifact được xuất và triển khai**.
+Never scan only a local tag if releases push a different registry digest; verify the **exact exported and deployed artifact**.
 
-### Gate 4: bảo mật chuỗi cung ứng rộng hơn
+### Gate 4: broader supply-chain security
 
-Secret scanning bổ sung, nhưng **không thay**:
+Secret scanning complements, yet **does not replace**:
 
 - Dependency/vulnerability scanning.
-- SBOM cho phần mềm và OS packages.
-- Provenance/attestation khi pipeline hỗ trợ.
-- Ký/xác minh artifact và registry authorization.
-- Reproducibility/traceability của image build.
-- Kiểm thử runtime và policy admission.
+- SBOMs for software and OS packages.
+- Provenance/attestations where supported by the pipeline.
+- Artifact signing/verification and registry authorization.
+- Image build reproducibility/traceability.
+- Runtime testing and admission policies.
 
-### Gate 5: phát hành có thể truy vết
+### Gate 5: traceable release
 
-Ghi lại:
+Record:
 
 ```text
 Source commit
 Dockerfile/build context identifier
 Builder/BuildKit version
-Base image digest và target platform
-Secret scan results (đã redacted)
+Base image digest and target platform
+Secret scan results (redacted)
 Artifact image digest
-Cache exporter/ref và access scope
+Cache exporter/ref and access scope
 Release approval / owner
 ```
 
-Khi phát hiện rò rỉ, danh sách này giúp xác định **artifact nào cần chặn, quyền nào cần thu hồi và người nào phải thông báo**.
+When a leak occurs, this record identifies **which artifacts to block, which permissions to revoke, and whom to notify**.
 
-## 26. Phân biệt scan source, scan final image và scan layer history
+## 26. Distinguishing source scan, final image scan, and layer history scan
 
-Một số nhóm chỉ chạy:
+Some teams run only:
 
 ```bash
 trivy image --scanners secret example/app:latest
 ```
 
-rồi cho rằng mọi build materials đã được kiểm tra. Điều đó có thể bỏ sót những nguồn sau:
+and assume all build materials were checked. That can miss:
 
-| Rủi ro | Vì sao image scan đơn lẻ có thể không đủ? |
+| Risk | Why a single image scan can fall short |
 | --- | --- |
-| Token đã commit rồi xóa khỏi working tree | Git history vẫn còn |
-| Secret có mặt trong context nhưng không COPY | Không nhất thiết hiện trong final image |
-| Secret được COPY rồi RUN rm | Layer cũ có thể còn nội dung |
-| Secret chỉ nằm trong builder stage | Final stage sạch, cache có thể vẫn chứa |
-| Build arg được đưa vào metadata/provenance | Không nhất thiết xuất hiện trong filesystem |
-| Secret được in trong CI logs | Không nằm trong image |
-| Secret trong registry cache exporter | Không phải final image tag |
-| Image được push là digest khác local image scan | Đã kiểm tra sai artifact |
-| Secret nằm trong compressed archive trong image | Scanner có thể không unpack đủ định dạng |
-| Secret được mã hóa/obfuscate trong file | Detector không nhận diện được |
+| Token committed then deleted from working tree | Still present in Git history |
+| Secret present in context yet not `COPY`ed | Not necessarily shown in final image |
+| Secret `COPY`ed then `RUN rm`ed | Old layer may still retain contents |
+| Secret only inside builder stage | Final stage clean, caches may still retain it |
+| Build arg placed in metadata/provenance | Not necessarily present in filesystem |
+| Secret printed in CI logs | Absent from the image |
+| Secret in registry cache exporter | Not the final image tag |
+| Pushed image has a different digest than local scan | Checked the wrong artifact |
+| Secret inside compressed archive within image | Scanner may fail to unpack all formats |
+| Secret encoded/obfuscated in files | Detectors fail to recognize it |
 
-Vì vậy tiêu chí đúng là **phạm vi quét phù hợp với đường đi dữ liệu**, không chỉ số lượng công cụ.
+Thus, the right criterion is **scan coverage matching the data flow**, not simply tool count.
 
-## 27. Khi có finding: phân loại trước, nhưng không trì hoãn bảo vệ credential thật
+## 27. When a finding occurs: classify first, yet never delay protecting real credentials
 
-Một finding có thể là:
+A finding may be:
 
-1. Marker/test fixture giả.
-2. Chuỗi định danh công khai trông giống secret.
-3. Credential cũ đã bị thu hồi.
-4. Credential còn hiệu lực.
-5. Private key/DB dump hoặc dữ liệu nhạy cảm không có khái niệm “revoke” đơn giản.
+1. A dummy marker/test fixture.
+2. A public identifier resembling a secret.
+3. An old already-revoked credential.
+4. A still-active credential.
+5. A private key/DB dump or sensitive data without a simple “revoke” concept.
 
-### Ma trận xử lý
+### Handling matrix
 
-| Phát hiện | Hành động ưu tiên |
+| Finding | Priority action |
 | --- | --- |
-| Marker giả trong lab | Xác nhận fixture, giữ rule/allowlist hẹp nếu cần |
-| False positive có bằng chứng | Ghi quyết định triage, không tắt rule toàn repository |
-| Credential active trong source | **Revoke/rotate ngay theo incident process**, điều tra mọi nơi đã publish |
-| Credential active trong image layer | Ngăn push/deploy, thu hồi credential, inventory registry/cache/artifacts |
-| Secret trong logs | Hạn chế truy cập log, rotate, điều tra retention/backups |
-| Private key đã publish | Thu hồi/thay key và chứng chỉ liên quan khi có thể, kiểm tra chữ ký |
-| Data dump/PII | Phân loại mức độ, khoanh vùng, xử lý theo quy định và quy trình privacy |
-| Secret ở intermediate cache | Chặn export/cache reuse, điều tra remote cache và quyền truy cập |
+| Dummy marker in lab | Confirm fixture; maintain narrow rules/allowlists if needed |
+| Substantiated false positive | Record triage decision; never disable rules repo-wide |
+| Active credential in source | **Revoke/rotate immediately per incident process**; investigate all published locations |
+| Active credential in image layer | Block push/deploy, revoke credential, inventory registries/caches/artifacts |
+| Secret in logs | Restrict log access, rotate, investigate retention/backups |
+| Published private key | Revoke/replace key and related certificates where possible; audit signatures |
+| Data dump/PII | Classify severity, contain, handle per regulations and privacy procedures |
+| Secret in intermediate cache | Block cache export/reuse; audit remote caches and access rights |
 
-**Xóa file khỏi commit hiện tại không vô hiệu hóa credential đã lộ.** Nếu một token còn hoạt động, ưu tiên thu hồi nó, đồng thời phối hợp xử lý repository/history/artifact.
+**Deleting a file from the current commit does not invalidate a leaked credential.** If a token is live, revoke it first while coordinating repository/history/artifact remediation.
 
-### Không in giá trị raw secret để “chứng minh”
+### Never print raw secret values as “proof”
 
-Khi báo lỗi:
+When reporting errors:
 
 ```text
 Finding: generic-token detector
@@ -1180,110 +1180,110 @@ Location: layer/file path
 Status: triage pending
 ```
 
-Không nên kèm:
+Never include:
 
 ```text
 TOKEN=<actual full credential>
 ```
 
-Điều này chỉ nhân bản rò rỉ sang issue, chat, CI log hoặc hệ thống ticket.
+That only duplicates the leak into issues, chats, CI logs, or ticketing systems.
 
-## 28. Nếu secret đã nằm trong image: vì sao “rebuild” một mình không đủ?
+## 28. If a secret entered an image: why “rebuilding” alone is insufficient
 
-Một quy trình xử lý đúng thường có các bước:
+A proper response workflow typically includes:
 
-1. **Đóng băng phát hành:** ngăn image/tag/cache liên quan được promote hoặc deploy thêm.
-2. **Phân loại mức độ:** secret gì, còn active không, người nào có thể đọc.
-3. **Revoke/rotate:** đổi credential hoặc key theo quy trình owner.
-4. **Xác định phạm vi:** commits, CI runs, builder caches, image archives, registries, replicas, backups và downstream pulls.
-5. **Sửa nguyên nhân:** Dockerfile, context, `.dockerignore`, BuildKit secret mounts, scripts và log redaction.
-6. **Rebuild artifact sạch** từ nguồn đã được kiểm soát; không reuse caches nghi ngờ khi cần bảo đảm.
-7. **Scan lại** source, Git history/diffs, final artifact và layer/history; review cache/export scopes.
-8. **Publish artifact mới** dưới digest mới, cập nhật deployment/rollout.
-9. **Thu hồi hoặc hạn chế truy cập artifact cũ** theo policy registry/retention, nhưng không giả định bản đã pull trên máy khác biến mất.
-10. **Ghi audit trail** và cập nhật pipeline gates để ngăn lặp lại.
+1. **Freeze releases:** block related images/tags/caches from further promotion or deployment.
+2. **Assess severity:** what secret, still active, who could read it.
+3. **Revoke/rotate:** replace credentials or keys per owner procedures.
+4. **Scope impact:** commits, CI runs, builder caches, image archives, registries, replicas, backups, and downstream pulls.
+5. **Fix root cause:** Dockerfile, context, `.dockerignore`, BuildKit secret mounts, scripts, and log redaction.
+6. **Rebuild a clean artifact** from controlled source; avoid reusing suspected caches when assurance is needed.
+7. **Re-scan** source, Git history/diffs, final artifact, and layers/history; review cache/export scopes.
+8. **Publish the new artifact** under a new digest and roll out updates.
+9. **Revoke or restrict access to old artifacts** per registry/retention policies, never assuming copies pulled onto other machines vanished.
+10. **Record the audit trail** and update pipeline gates to prevent recurrence.
 
-### `docker image rm` không “xóa Internet”
+### `docker image rm` does not “erase the Internet”
 
-Lệnh:
+The command:
 
 ```bash
 docker image rm IMAGE_REFERENCE
 ```
 
-chỉ thao tác với image store của Docker Engine được chọn. Nó **không tự xóa** mọi layer copy trong registry, cache exporter, CI artifact, máy developer hay backup.
+acts only on the selected Docker Engine's image store. It **does not delete** layer copies in registries, cache exporters, CI artifacts, developer laptops, or backups.
 
-Tương tự:
+Similarly:
 
 ```bash
 docker builder prune
 ```
 
-không phải giải pháp mặc định hoặc đủ để xử lý sự cố. Nó có thể ảnh hưởng cache của nhiều dự án trên host chia sẻ và không tự xóa remote cache. Chỉ dùng cleanup có mục tiêu, sau khi xác định đối tượng và có phê duyệt.
+is neither a default nor sufficient incident fix. It can disrupt caches for other projects on shared hosts and does not delete remote caches. Use targeted cleanup only after identifying objects and securing approval.
 
-**Một token đã bị xem là lộ phải được xử lý như token đã lộ**, kể cả khi đã làm sạch image mới.
+**A token considered leaked must be handled as leaked**, even after producing a clean new image.
 
-## 29. Sai lầm phổ biến khi cố “sửa nhanh” Dockerfile
+## 29. Common mistakes when trying a “quick fix” on a Dockerfile
 
-| Sai lầm | Vì sao chưa đủ | Hướng đúng |
+| Mistake | Why insufficient | Right approach |
 | --- | --- | --- |
-| `COPY . .` rồi `RUN rm .env` | Layer trước vẫn có dữ liệu | Exclude trước build, explicit `COPY` |
-| Thêm `.dockerignore` sau khi image đã push | Không xóa artifact cũ | Rotate, rebuild, thay registry artifact, audit cache |
-| Đổi `ENV TOKEN=...` thành `ARG TOKEN` | Build arg không phải secret mechanism | BuildKit secrets |
-| Dùng multi-stage và cho secret vào builder layer | Intermediate cache vẫn có thể lộ | Secret mount trong từng bước cần |
-| In `docker history --no-trunc` công khai | Có thể lan truyền raw metadata nhạy cảm | Xem offline/redacted và hạn chế logs |
-| Chỉ quét final image filesystem | Có thể bỏ sót deleted layer/cache | Scan đa phạm vi, layer-aware |
-| Chỉ quét repository hiện tại | Có thể bỏ sót Git history/CI logs | Git-aware scan và inventory pipeline |
-| Dùng allowlist rộng cho mọi token | Che findings thật | Suppress cụ thể, có lý do/expiry |
-| Sửa source nhưng không rotate credential | Token cũ vẫn có thể hoạt động | Revoke/rotate là ưu tiên |
-| Xóa local image rồi cho rằng đã giải quyết | Registry/remote cache vẫn tồn tại | Inventory tất cả bản sao |
-| Tắt build logs để “che” secret | Dữ liệu vẫn có thể ở layers/cache | Không đưa secret vào artifact, redaction bổ sung |
-| Tin `.dockerignore` là sandbox hoàn chỉnh | Có thể còn secret ở context khác hoặc CLI args | Thiết kế supply-chain controls end-to-end |
-| Đưa secret vào image khi build để runtime dùng | Artifact trở thành kho chứa credential | Runtime secret manager/short-lived credentials |
-| Dùng `RUN rm -rf` trên host/registry để dọn | Không đúng đối tượng, nguy cơ xóa dữ liệu | Incident/cleanup plan có phê duyệt |
+| `COPY . .` then `RUN rm .env` | Prior layer still holds data | Exclude before build, explicit `COPY` |
+| Add `.dockerignore` after pushing image | Does not erase old artifacts | Rotate, rebuild, replace registry artifacts, audit caches |
+| Change `ENV TOKEN=...` to `ARG TOKEN` | Build args are not a secret mechanism | BuildKit secrets |
+| Use multi-stage and put secret in builder layer | Intermediate caches can still leak | Secret mount only in required steps |
+| Print `docker history --no-trunc` publicly | Can spread sensitive raw metadata | Inspect offline/redacted and restrict logs |
+| Scan only final image filesystem | Misses deleted layers/caches | Multi-scope, layer-aware scanning |
+| Scan only current repository | Misses Git history/CI logs | Git-aware scans and pipeline inventories |
+| Broad allowlist for all tokens | Masks real findings | Suppress specifically with rationale/expiry |
+| Fix source without rotating credential | Old token may still work | Revoke/rotate as top priority |
+| Delete local image and assume fixed | Registry/remote caches persist | Inventory all copies |
+| Disable build logs to “hide” secrets | Data can still sit in layers/caches | Keep secrets out of artifacts, add redaction |
+| Trust `.dockerignore` as a complete sandbox | Secrets may sit in other contexts or CLI args | Design end-to-end supply-chain controls |
+| Bake secrets into image for runtime use | Artifact becomes a credential store | Runtime secret managers/short-lived credentials |
+| Run `RUN rm -rf` on host/registry to clean | Wrong target, data-loss risk | Approved incident/cleanup plan |
 
-## 30. Các tình huống vận hành và chẩn đoán
+## 30. Operational and diagnostic scenarios
 
-### Tình huống A: scan source báo `.npmrc` chứa token
+### Scenario A: source scan flags `.npmrc` containing a token
 
-- Xác minh token có còn active không mà **không in ra log**.
-- Revoke/rotate nếu thực.
-- Kiểm tra Git history và nơi `.npmrc` đã được copy.
-- Đưa file này ra ngoài build context hoặc loại trừ, dùng BuildKit secret mount/package manager auth tạm khi cần.
-- Chạy lại scan source và image artifact, theo dõi cache.
+- Verify whether the token is active **without printing it to logs**.
+- Revoke/rotate if real.
+- Check Git history and where `.npmrc` was copied.
+- Move the file outside the build context or exclude it; use BuildKit secret mounts/temporary package manager auth when needed.
+- Re-run source and image artifact scans; check caches.
 
-### Tình huống B: scan image merged FS sạch nhưng layer audit báo marker
+### Scenario B: merged FS image scan is clean, yet layer audit flags marker
 
-- Xác nhận Dockerfile có `COPY`/`ADD` trước bước xóa.
-- Không coi file đã xóa ở runtime là đã được loại khỏi blob trước.
-- Sửa context và Dockerfile; build image mới.
-- Nếu marker là credential thật, revoke/rotate và kiểm tra registry/cache cũ.
+- Confirm Dockerfile had `COPY`/`ADD` before deletion.
+- Do not treat runtime-deleted files as removed from earlier blobs.
+- Fix context and Dockerfile; build a new image.
+- If the marker was a real credential, revoke/rotate and audit old registries/caches.
 
-### Tình huống C: history không thấy token nhưng secret scanner báo
+### Scenario C: history shows no token, yet secret scanner alerts
 
-- Token có thể nằm trong **file layer**, không nằm ở text command.
-- Tìm source path và bước copy tương ứng.
-- Kiểm tra image ID/digest để tránh phân tích sai artifact.
-- Hạn chế output chứa token khi điều tra.
+- Token may sit inside a **file layer**, not in command text.
+- Locate the source path and corresponding copy step.
+- Verify image ID/digest to avoid analyzing the wrong artifact.
+- Restrict outputs containing tokens during investigation.
 
-### Tình huống D: Dockerfile dùng BuildKit secret nhưng scanner vẫn báo
+### Scenario D: Dockerfile uses BuildKit secret, yet scanner still alerts
 
-- Kiểm tra script có `cp`/`echo`/debug log secret không.
-- Kiểm tra tool package manager có lưu file `.npmrc`/auth config vào layer không.
-- Kiểm tra build output, test reports và cache.
-- Kiểm tra có path đưa secret qua `ARG` hoặc `ENV` song song không.
-- Với token thật, rotate theo incident process.
+- Check whether scripts run `cp`/`echo`/debug-log the secret.
+- Check whether package managers save `.npmrc`/auth configs into layers.
+- Check build outputs, test reports, and caches.
+- Check whether another path passes secrets via `ARG` or `ENV` simultaneously.
+- For real tokens, rotate per incident process.
 
-### Tình huống E: scan local pass nhưng production image khác
+### Scenario E: local scan passes, yet production image differs
 
-- Tag mutable hoặc pipeline đã build/push image khác.
-- Kiểm tra registry manifest digest, platform và CI artifact record.
-- Quét **artifact theo digest sẽ được deploy**, không chỉ local tag.
-- Nếu multi-platform, kiểm tra từng platform artifact và index/provenance.
+- Mutable tags or the pipeline built/pushed another image.
+- Check registry manifest digest, platform, and CI artifact records.
+- Scan the **exact digest artifact to be deployed**, not only a local tag.
+- If multi-platform, check each platform artifact and index/provenance.
 
-## 31. Mô hình “nguồn sạch → artifact sạch → registry được kiểm soát”
+## 31. Model: “clean source → clean artifact → controlled registry”
 
-Quét dữ liệu nhạy cảm phải là một phần của chương trình supply-chain assurance liên tục.
+Sensitive-data scanning must be part of a continuous supply-chain assurance program.
 
 ```mermaid
 flowchart LR
@@ -1297,105 +1297,105 @@ flowchart LR
     REG --> DP["Deploy + verify runtime digest"]
 ```
 
-**Những ranh giới cần tách:**
+**Boundaries to enforce:**
 
-- Build credentials chỉ dành cho **builder**; runtime không cần nhận lại chúng.
-- Runtime credentials chỉ dành cho **service**; không cần được đóng gói vào image.
-- Người dùng image không cần quyền đọc **builder logs/caches**.
-- Registry push credentials chỉ dành cho release job; deploy thường chỉ cần pull.
-- Cache exporter phải có ownership/ACL riêng, không coi là vùng “nội bộ vô hạn”.
-- Artifact digest là đối tượng cần scan/approve; tag chỉ là tên có thể thay đổi.
+- Build credentials belong only to the **builder**; runtime does not need them back.
+- Runtime credentials belong only to the **service**; never bake them into images.
+- Image consumers do not need read access to **builder logs/caches**.
+- Registry push credentials belong only to release jobs; deployment usually needs pull only.
+- Cache exporters require dedicated ownership/ACLs; never treat them as “unbounded internal zones”.
+- Artifact digests are what must be scanned/approved; tags are mutable names.
 
-### Tính tái lập và truy vết
+### Reproducibility and traceability
 
-Khi cần điều tra rò rỉ, phải trả lời được:
+When investigating leaks, you must be able to answer:
 
 ```text
-Artifact digest nào?
-Source commit/context nào?
-Dockerfile và .dockerignore phiên bản nào?
-Builder/cache exporter nào?
-Credential scope nào được cấp?
-Layer hoặc metadata nào chứa dấu vết?
-Artifact/log/cache đã tới những môi trường nào?
+Which artifact digest?
+Which source commit/context?
+Which Dockerfile and .dockerignore version?
+Which builder/cache exporter?
+Which credential scope was granted?
+Which layer or metadata held traces?
+Which environments received the artifact/log/cache?
 ```
 
-Không có record này, kể cả khi đã rotate token, việc đánh giá phạm vi sự cố có thể rất khó.
+Without this record, even after rotating tokens, scoping an incident can be very difficult.
 
-## 32. Checklist trước khi phê duyệt image
+## 32. Checklist before approving an image
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Build context đã được giới hạn? | `docker build CONTEXT` và Compose `build.context` |
-| `.dockerignore` đúng vị trí? | Rules áp dụng cho context thực |
-| Có scan working tree? | Report secret scanner đã redacted |
-| Có scan Git history/diff? | Git-aware scan của phạm vi phù hợp |
-| Có kiểm tra file nhạy cảm theo tên và nội dung? | Policy patterns + detector findings |
-| Có dùng `COPY`/`ADD` hẹp? | Dockerfile review, không copy toàn source nếu không cần |
-| Có `ARG`/`ENV` mang secret? | Dockerfile policy phải chặn |
-| Có shell commands in secrets? | Build scripts/log redaction review |
-| Build secrets được cấp đúng cơ chế? | BuildKit `--mount=type=secret`/SSH mount |
-| Script dùng secret có lưu config không? | Test output/layer review |
-| Intermediate stages có được kiểm soát? | Cache inventory và exporter ACL |
-| Có remote cache nhạy cảm? | Cache ref/access/retention policy |
-| Final image filesystem đã scan? | Report theo artifact digest |
-| History/config đã kiểm tra? | Docker inspect/history review có quyền hạn |
-| Có layer-aware scan khi cần? | Archive/diff review hoặc scanner đủ coverage |
-| Có scan đúng platform artifacts? | AMD64/ARM64 artifact records |
-| Có quét log và CI artifacts? | Retention và redaction controls |
-| Image base/dependencies được kiểm tra? | Digest, CVE scan, SBOM |
-| Có kiểm chứng provenance/ký? | Attestation/signature policy |
-| Artifact đã được test? | Integration, functional, runtime security tests |
-| Registry có quyền tối thiểu? | Push/pull ACL, access logs |
-| Build credentials có vòng đời ngắn? | CI secret manager, rotation policy |
-| Findings được xử lý có bằng chứng? | Triage, expiry, owner, không allowlist rộng |
-| Có cơ chế chặn push khi scan fail? | CI gate với exit code/approval |
-| Có kế hoạch incident response? | Rotate, quarantine, inventory caches/registries |
-| Đã lưu digest và source commit? | Release record có thể truy vết |
+| Build context constrained? | `docker build CONTEXT` and Compose `build.context` |
+| `.dockerignore` in the right place? | Rules apply to actual context |
+| Working tree scanned? | Redacted secret scanner report |
+| Git history/diffs scanned? | Git-aware scan covering appropriate scope |
+| Sensitive files checked by name and content? | Policy patterns + detector findings |
+| Narrow `COPY`/`ADD` used? | Dockerfile review, avoiding full-source copies unless needed |
+| Any `ARG`/`ENV` carrying secrets? | Dockerfile policy must block |
+| Shell commands printing secrets? | Build script/log redaction review |
+| Build secrets passed properly? | BuildKit `--mount=type=secret`/SSH mounts |
+| Secret-using scripts saving configs? | Test output/layer review |
+| Intermediate stages controlled? | Cache inventory and exporter ACLs |
+| Sensitive remote caches present? | Cache ref/access/retention policy |
+| Final image filesystem scanned? | Report bound to artifact digest |
+| History/config inspected? | Authorized Docker inspect/history review |
+| Layer-aware scan run when needed? | Archive/diff review or sufficient-coverage scanner |
+| Exact platform artifacts scanned? | AMD64/ARM64 artifact records |
+| Logs and CI artifacts scanned? | Retention and redaction controls |
+| Base image/dependencies checked? | Digest, CVE scan, SBOM |
+| Provenance/signatures verified? | Attestation/signature policy |
+| Artifact tested? | Integration, functional, runtime security tests |
+| Registry least-privilege enforced? | Push/pull ACLs, access logs |
+| Build credentials short-lived? | CI secret manager, rotation policy |
+| Findings handled with evidence? | Triage, expiry, owner, no broad allowlists |
+| Push blocked on scan failure? | CI gate via exit code/approval |
+| Incident response plan ready? | Rotate, quarantine, inventory caches/registries |
+| Digest and source commit saved? | Traceable release record |
 
-**Tiêu chí đạt:** không có secret thật trong những phạm vi artifact được kiểm tra, build context được giảm thiểu, credentials build được cấp tạm qua cơ chế thích hợp, CI không phát tán dữ liệu nhạy cảm và có bằng chứng gắn với **đúng image digest** đã phát hành. Kết quả quét cần được hiểu theo **giới hạn công cụ và phạm vi coverage**, không biến thành cam kết “không thể có rò rỉ”.
+**Pass criteria:** no real secrets in inspected artifact scopes, build context minimized, build credentials supplied temporarily via proper mechanisms, CI prevents sensitive data dissemination, and evidence binds to the **exact published image digest**. Scan results must be interpreted within **tool limits and coverage scopes**, never turned into a promise of “zero possibility of leaks”.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-1. Build context là gì, và vì sao vị trí Dockerfile không nhất thiết là gốc context?
-2. File có mặt trong context khác gì file đã được `COPY` vào image?
-3. Vì sao một file không còn trong final container vẫn có thể tồn tại trong image layers?
-4. Whiteout/deletion layer giải thích thế nào cho `COPY` rồi `RUN rm`?
-5. `docker history --no-trunc` cho thấy những gì và không cho thấy điều gì?
-6. Vì sao secret có thể xuất hiện trong image config dù không có một file secret?
-7. `.dockerignore` nằm ở đâu đối với local build context?
-8. Vì sao ignore rule theo tên file không thay secret-content scanning?
-9. Một secret bị xóa khỏi working tree có thể còn trong Git history không?
-10. Vì sao không dùng `ARG`/`ENV` để đưa registry password vào Dockerfile?
-11. Multi-stage build có tự xóa secret khỏi builder cache không?
-12. BuildKit `RUN --mount=type=secret` khác `COPY secret.txt` thế nào?
-13. Vì sao một script có thể làm rò secret dù đã dùng secret mount đúng cú pháp?
-14. Trường hợp nào nên dùng BuildKit SSH mount?
-15. Tại sao không copy private SSH key vào image để clone private repository?
-16. Remote cache exporter có thể làm tăng phạm vi người đọc dữ liệu như thế nào?
-17. Vì sao `mode=max` trong cache export cần được cân nhắc khi build có dữ liệu nhạy cảm?
-18. Image scanner chỉ xem merged filesystem có thể bỏ sót điều gì?
-19. Vì sao cần layer-aware audit khi nghi ngờ `COPY` rồi `RUN rm`?
-20. Trong lab, tại sao `scanlab:unsafe` có marker trong layer dù `docker run` không thấy file?
-21. Trong lab, những khác biệt nào khiến `scanlab:safe` không copy marker?
-22. Script `scan_layers.py` chứng minh điều gì và không chứng minh điều gì?
-23. Vì sao scanner/report không nên in raw secret values?
-24. Một kết quả false positive nên được xử lý thế nào để không che finding thật?
-25. Một kết quả scan pass có đủ chứng minh mọi cache, logs và registry artifact an toàn không?
-26. Nếu token thật xuất hiện trong image layer, việc đầu tiên cần ưu tiên là gì?
-27. Vì sao chỉ xóa file hoặc image local không đủ để xử lý secret đã publish?
-28. Những bản sao nào cần được kiểm tra khi secret đã xuất hiện trong remote cache?
-29. Vì sao artifact digest quan trọng hơn tag khi liên kết scan với deployment?
-30. Nếu registry chứa multi-platform image index, cần kiểm tra phạm vi platform nào?
-31. Vì sao build credential không nên xuất hiện trong runtime image hoặc container environment?
-32. CI nên đặt secret scanning ở những cổng nào trước và sau build?
-33. Vì sao cần xem cả Dockerfile, `.dockerignore` và build scripts để review?
-34. Lệnh `docker image inspect` có thể làm lộ thông tin nhạy cảm khi in ra log như thế nào?
-35. Tại sao một Docker image chạy non-root/rootfs readonly vẫn có thể bị rò secret ở build time?
-36. Một package manager có thể làm rò auth token vào layer theo những cơ chế nào?
-37. Vì sao không dùng `docker builder prune` diện rộng như phản ứng mặc định khi có leak?
-38. Cần lưu thông tin gì để xác định chính xác những release bị ảnh hưởng?
-39. Trong pipeline, lỗi scanner không chạy được nên được coi là pass hay cần được xử lý riêng?
-40. Những thành phần nào ngoài secret scanning cần có trong chương trình supply-chain security?
+1. What is the build context, and why isn't the Dockerfile's directory necessarily the context root?
+2. How does a file present in the context differ from a file `COPY`ed into the image?
+3. Why can a file absent from the final container still exist inside image layers?
+4. How do whiteout/deletion layers explain `COPY` followed by `RUN rm`?
+5. What does `docker history --no-trunc` reveal and what does it omit?
+6. Why can a secret appear in image config even without any secret file?
+7. Where does `.dockerignore` sit for a local build context?
+8. Why do filename ignore rules not replace secret-content scanning?
+9. Can a secret deleted from the working tree still remain in Git history?
+10. Why avoid using `ARG`/`ENV` to pass registry passwords into a Dockerfile?
+11. Does a multi-stage build automatically erase secrets from builder caches?
+12. How does BuildKit `RUN --mount=type=secret` differ from `COPY secret.txt`?
+13. Why can a script still leak a secret even when using secret mount syntax properly?
+14. When should BuildKit SSH mounts be used?
+15. Why never copy private SSH keys into an image to clone a private repository?
+16. How can remote cache exporters widen the audience able to read data?
+17. Why must `mode=max` in cache exports be weighed carefully when builds touch sensitive data?
+18. What can an image scanner inspecting only the merged filesystem miss?
+19. Why is a layer-aware audit needed when suspecting `COPY` followed by `RUN rm`?
+20. In the lab, why did `scanlab:unsafe` have the marker in a layer even though `docker run` didn't see the file?
+21. In the lab, what differences kept `scanlab:safe` from copying the marker?
+22. What does `scan_layers.py` prove and what does it not prove?
+23. Why should scanners/reports never print raw secret values?
+24. How should a false positive be handled without masking real findings?
+25. Does a passing scan result suffice to prove all caches, logs, and registry artifacts are safe?
+26. If a real token appears in an image layer, what should take top priority?
+27. Why is deleting a file or local image insufficient when handling a published secret?
+28. Which copies must be inspected once a secret appears in a remote cache?
+29. Why is artifact digest more important than tag when linking scans to deployments?
+30. If a registry holds a multi-platform image index, which platform scopes must be checked?
+31. Why shouldn't build credentials appear in runtime images or container environments?
+32. At which gates before and after builds should CI place secret scanning?
+33. Why must Dockerfiles, `.dockerignore`, and build scripts all be reviewed together?
+34. How can printing `docker image inspect` output into logs expose sensitive info?
+35. Why can a Docker image running non-root/read-only rootfs still suffer build-time secret leaks?
+36. Through what mechanisms can a package manager leak auth tokens into layers?
+37. Why avoid running broad `docker builder prune` as the default reaction to a leak?
+38. What information must be stored to pinpoint affected releases accurately?
+39. In a pipeline, should a scanner failure to execute count as a pass or be handled separately?
+40. Besides secret scanning, what other components belong in a supply-chain security program?
 
-**Ghi nhớ:** **Dữ liệu nhạy cảm phải được chặn trước khi đi vào build context hoặc image layer**, không phải copy vào rồi xóa. `.dockerignore` và `COPY` hẹp giúp thu nhỏ bề mặt; **secret scanning cần chạy trên working tree, Git history, Dockerfile/scripts, final image, history/metadata, layer archives khi cần, cache và CI outputs theo mức rủi ro**. `ARG`/`ENV` không phải kênh vận chuyển secret; dùng **BuildKit secret/SSH mounts** với script không log/copy giá trị. Nếu đã lộ secret thật, **revoke/rotate và xử lý artifact/cache/registry cũ** trước khi coi một bản build sạch là kết thúc sự cố. Mọi báo cáo bảo mật phải gắn với **đúng image digest và phạm vi đã quét**, không khẳng định tuyệt đối dựa trên một kết quả `PASS`.
+**Key takeaway:** **Sensitive data must be blocked before entering the build context or image layers**, not copied in and deleted afterward. `.dockerignore` and narrow `COPY` shrink surface area; **secret scanning must run across working trees, Git history, Dockerfiles/scripts, final images, history/metadata, layer archives when needed, caches, and CI outputs proportional to risk**. `ARG`/`ENV` are not secret transport channels; use **BuildKit secret/SSH mounts** with scripts that neither log nor copy values. If a real secret leaks, **revoke/rotate and remediate old artifacts/caches/registries** before considering a clean rebuild the end of the incident. Every security report must bind to the **exact image digest and scanned scope**, never making absolute claims from a single `PASS`.

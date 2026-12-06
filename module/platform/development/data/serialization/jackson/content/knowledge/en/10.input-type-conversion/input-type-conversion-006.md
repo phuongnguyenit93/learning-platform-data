@@ -1,6 +1,6 @@
-# Xử lý mảng một phần tử và giá trị đơn theo chính sách
+# Handling Single-Element Arrays and Single Values by Policy
 
-Trong JSON, một giá trị đơn và một mảng chứa đúng một phần tử là hai cấu trúc khác nhau:
+In JSON, a single value and an array containing a single element are two different structures:
 
 ```json
 "urgent"
@@ -10,7 +10,7 @@ Trong JSON, một giá trị đơn và một mảng chứa đúng một phần t
 ["urgent"]
 ```
 
-Tương tự, object đơn và mảng chứa một object cũng khác nhau:
+Similarly, a single object and an array containing one object also differ:
 
 ```json
 {"id": 10, "name": "An"}
@@ -20,37 +20,37 @@ Tương tự, object đơn và mảng chứa một object cũng khác nhau:
 [{"id": 10, "name": "An"}]
 ```
 
-Một số API hoặc nguồn dữ liệu không nhất quán: lúc gửi giá trị đơn, lúc gửi mảng một phần tử. Jackson có các chính sách để chấp nhận hoặc tạo ra những dạng này. Cần chọn chính sách theo hợp đồng dữ liệu, xác định phạm vi áp dụng và hiểu rõ tác động khi mảng rỗng hoặc có nhiều phần tử.
+Some APIs or data sources are inconsistent: sometimes sending a single value, and other times sending a one-element array. Jackson provides policies to accept or produce these shapes. Choose the policy based on the data contract, define its scope of application, and understand the impact when arrays are empty or have multiple elements.
 
-Các ví dụ trong bài sử dụng Jackson 2.x với package `com.fasterxml.jackson`. Những feature được trình bày là cấu hình Databind phổ biến; nếu dự án dùng version khác, hãy kiểm tra Javadoc đúng version trước khi áp dụng.
+The examples in this article use Jackson 2.x with the `com.fasterxml.jackson` package. The features presented are common Databind configurations; if a project uses a different version, check the Javadoc for that exact version before applying.
 
-## 1. Phân biệt bốn cấu trúc đầu vào
+## 1. Distinguishing Four Input Structures
 
-Trước khi cấu hình mapper, cần xác định JSON nào thực sự được gửi:
+Before configuring the mapper, identify what JSON is actually being sent:
 
-| JSON | Cấu trúc | Ví dụ target Java |
+| JSON | Structure | Example Java target |
 |---|---|---|
-| `"urgent"` | Giá trị chuỗi đơn | `String` |
-| `["urgent"]` | Mảng có một phần tử | `List<String>` hoặc `String[]` |
-| `[]` | Mảng rỗng | Collection rỗng |
-| `null` | Giá trị JSON null | Tham chiếu Java null, nếu được phép |
+| `"urgent"` | Single string value | `String` |
+| `["urgent"]` | One-element array | `List<String>` or `String[]` |
+| `[]` | Empty array | Empty collection |
+| `null` | JSON null value | Java null reference, if permitted |
 
-Một mảng có một phần tử không phải là một scalar. Số lượng phần tử bằng một không làm thay đổi kiểu JSON của nó. Tương tự, `[]` không phải `null`, và chuỗi rỗng `""` không phải mảng rỗng.
+A one-element array is not a scalar. Having an element count of one does not change its JSON type. Likewise, `[]` is not `null`, and the empty string `""` is not an empty array.
 
-Mặc định, Jackson giữ ranh giới kiểu này:
+By default, Jackson maintains this type boundary:
 
-- Collection/array Java được đọc từ JSON array.
-- Property scalar được đọc từ JSON scalar.
-- JSON array không tự động trở thành một object scalar chỉ vì mảng chỉ có một phần tử.
-- JSON scalar không tự động trở thành collection một phần tử.
+- Java collections/arrays are read from JSON arrays.
+- Scalar properties are read from JSON scalars.
+- A JSON array does not automatically become a scalar object just because the array contains only one element.
+- A JSON scalar does not automatically become a one-element collection.
 
-Nếu API quy định một shape cố định, hãy giữ đúng shape đó. Các feature linh hoạt chỉ nên bật khi hệ thống cần tương thích với nguồn dữ liệu thực tế.
+If an API specifies a fixed shape, preserve that shape. Flexible features should only be enabled when the system needs compatibility with real-world data sources.
 
-## 2. Nhận giá trị đơn thành collection một phần tử
+## 2. Accepting a Single Value as a One-Element Collection
 
-Trường hợp thường gặp là API khai báo một danh sách nhưng đôi khi gửi một giá trị đơn khi danh sách chỉ có một phần tử.
+A common scenario is an API declaring a list, yet occasionally sending a single value when the list has only one element.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class SearchRequest {
@@ -66,7 +66,7 @@ public class SearchRequest {
 }
 ```
 
-JSON theo hợp đồng thông thường:
+JSON following the standard contract:
 
 ```json
 {
@@ -74,7 +74,7 @@ JSON theo hợp đồng thông thường:
 }
 ```
 
-Nhưng một client có thể gửi:
+However, a client might send:
 
 ```json
 {
@@ -82,7 +82,7 @@ Nhưng một client có thể gửi:
 }
 ```
 
-Nếu không cấu hình, Jackson thường báo lỗi vì đang cố gắng ánh xạ một chuỗi thành `List<String>`. Có thể cho phép scalar trở thành collection một phần tử bằng `ACCEPT_SINGLE_VALUE_AS_ARRAY`:
+Without configuration, Jackson normally throws an error because it is trying to map a string into `List<String>`. You can allow scalars to become one-element collections using `ACCEPT_SINGLE_VALUE_AS_ARRAY`:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -95,11 +95,11 @@ SearchRequest request = mapper.readValue(json, SearchRequest.class);
 System.out.println(request.getTags()); // [urgent]
 ```
 
-Feature này áp dụng cho quá trình deserialize collection hoặc array: khi gặp một giá trị đơn ở vị trí cần collection, Jackson xử lý nó như collection có đúng một phần tử.
+This feature applies during collection or array deserialization: when encountering a single value where a collection is expected, Jackson treats it as a collection containing exactly one element.
 
-### 2.1. Áp dụng chỉ cho một property bằng `@JsonFormat`
+### 2.1. Applying only to a single property with `@JsonFormat`
 
-Nếu chỉ một vài field cần tương thích với scalar input, không nhất thiết bật feature cho toàn mapper. Có thể dùng `@JsonFormat` ngay trên property:
+If only a few fields need compatibility with scalar input, enabling the feature across the entire mapper is unnecessary. You can use `@JsonFormat` directly on the property:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -128,13 +128,13 @@ public class SearchRequest {
 }
 ```
 
-Trong ví dụ này, `tags` chấp nhận cả chuỗi đơn và mảng; `categories` vẫn tuân theo cấu trúc collection thông thường. Đây là cách phù hợp khi một đối tác cụ thể gửi dữ liệu không nhất quán nhưng những field khác phải giữ hợp đồng chặt chẽ.
+In this example, `tags` accepts both a single string and an array; `categories` continues to follow standard collection structure. This approach is appropriate when a specific partner sends inconsistent data while other fields must maintain a strict contract.
 
-### 2.2. Collection có kiểu phần tử vẫn phải được khai báo đầy đủ
+### 2.2. Collections still need full element type declarations
 
-`ACCEPT_SINGLE_VALUE_AS_ARRAY` giải quyết sự khác nhau giữa scalar và collection. Nó không thay thế thông tin generic của phần tử.
+`ACCEPT_SINGLE_VALUE_AS_ARRAY` resolves the difference between a scalar and a collection. It does not replace generic element type information.
 
-Khi đọc trực tiếp một list:
+When reading a list directly:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -145,13 +145,13 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Nếu JSON là một object đơn thay vì array, `ACCEPT_SINGLE_VALUE_AS_ARRAY` có thể cho phép object đó trở thành list một phần tử, với phần tử được deserialize thành `User`. Nếu truyền `List.class`, Jackson không có đủ thông tin để biết phần tử cần là `User`.
+If the JSON is a single object instead of an array, `ACCEPT_SINGLE_VALUE_AS_ARRAY` can allow that object to become a one-element list, with the element deserialized into `User`. If you pass `List.class`, Jackson lacks enough information to know that elements must be `User`.
 
-## 3. Nhận mảng một phần tử thành giá trị scalar
+## 3. Accepting a One-Element Array as a Scalar Value
 
-Chiều ngược lại cũng có thể xảy ra: API trả về một field scalar, nhưng một nguồn dữ liệu lại bọc giá trị trong array có đúng một phần tử.
+The reverse direction can also happen: an API defines a scalar field, yet a data source wraps the value inside an array containing exactly one element.
 
-Ví dụ target Java:
+Example Java target:
 
 ```java
 public class UserResponse {
@@ -167,7 +167,7 @@ public class UserResponse {
 }
 ```
 
-JSON theo hợp đồng:
+JSON per contract:
 
 ```json
 {
@@ -175,7 +175,7 @@ JSON theo hợp đồng:
 }
 ```
 
-Nguồn dữ liệu không nhất quán có thể gửi:
+An inconsistent data source might send:
 
 ```json
 {
@@ -183,7 +183,7 @@ Nguồn dữ liệu không nhất quán có thể gửi:
 }
 ```
 
-Để cho phép một array có đúng một phần tử được đọc thành scalar, Jackson có `UNWRAP_SINGLE_VALUE_ARRAYS`:
+To allow an array with exactly one element to be read as a scalar, Jackson provides `UNWRAP_SINGLE_VALUE_ARRAYS`:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -196,18 +196,18 @@ UserResponse response = mapper.readValue(json, UserResponse.class);
 System.out.println(response.getDisplayName()); // An
 ```
 
-Feature này khác với `ACCEPT_SINGLE_VALUE_AS_ARRAY`:
+This feature differs from `ACCEPT_SINGLE_VALUE_AS_ARRAY`:
 
-| Feature | JSON đầu vào | Kiểu Java đích | Kết quả |
+| Feature | Input JSON | Target Java type | Result |
 |---|---|---|---|
-| `ACCEPT_SINGLE_VALUE_AS_ARRAY` | `"An"` | `List<String>` | List chứa `"An"` |
+| `ACCEPT_SINGLE_VALUE_AS_ARRAY` | `"An"` | `List<String>` | List containing `"An"` |
 | `UNWRAP_SINGLE_VALUE_ARRAYS` | `["An"]` | `String` | Scalar `"An"` |
 
-Tên feature mô tả hai hướng khác nhau. Không bật một feature rồi kỳ vọng nó xử lý cả hai dạng.
+The feature names describe two opposite directions. Do not enable one feature expecting it to handle both shapes.
 
-### 3.1. Mảng có nhiều hơn một phần tử không được tự chọn phần tử đầu
+### 3.1. Arrays with more than one element do not automatically pick the first element
 
-`UNWRAP_SINGLE_VALUE_ARRAYS` chỉ dành cho array có đúng một giá trị. Ví dụ sau không phải input hợp lệ cho scalar target:
+`UNWRAP_SINGLE_VALUE_ARRAYS` applies only to arrays with exactly one value. The following example is not a valid input for a scalar target:
 
 ```json
 {
@@ -215,13 +215,13 @@ Tên feature mô tả hai hướng khác nhau. Không bật một feature rồi 
 }
 ```
 
-Jackson báo lỗi mapping thay vì âm thầm lấy phần tử đầu hoặc cuối. Đây là hành vi quan trọng: tự bỏ phần tử có thể làm mất dữ liệu và che giấu lỗi hợp đồng.
+Jackson throws a mapping error instead of silently picking the first or last element. This is important behavior: dropping elements automatically can cause data loss and hide contract violations.
 
-Mảng rỗng cũng không phải mảng một phần tử. Không nên giả định `[]` sẽ tự biến thành `null` hoặc giá trị mặc định khi bật `UNWRAP_SINGLE_VALUE_ARRAYS`.
+An empty array is not a single-element array either. Do not assume `[]` will automatically become `null` or a default value when `UNWRAP_SINGLE_VALUE_ARRAYS` is enabled.
 
-## 4. Ghi collection một phần tử thành scalar
+## 4. Writing a One-Element Collection as a Scalar
 
-Khi serialize, Jackson mặc định giữ kiểu collection. Một list có một phần tử vẫn được ghi thành JSON array:
+During serialization, Jackson preserves collection types by default. A single-element list is still written as a JSON array:
 
 ```java
 List<String> tags = List.of("urgent");
@@ -229,7 +229,7 @@ String json = mapper.writeValueAsString(tags);
 // ["urgent"]
 ```
 
-Nếu hợp đồng của một hệ thống cũ yêu cầu ghi collection có đúng một phần tử thành scalar, có thể bật `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`:
+If a legacy system's contract requires writing a collection with exactly one element as a scalar, you can enable `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`:
 
 ```java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -247,11 +247,11 @@ String empty = mapper.writeValueAsString(List.of());
 // []
 ```
 
-Feature này chỉ unwrap khi collection/array có đúng một phần tử. Collection rỗng vẫn là array rỗng; collection có từ hai phần tử trở lên vẫn là array.
+This feature unwraps only when the collection/array has exactly one element. An empty collection remains an empty array; a collection with two or more elements remains an array.
 
-### 4.1. Áp dụng theo property
+### 4.1. Applying per property
 
-Có thể cấu hình output riêng cho một property bằng `@JsonFormat`:
+You can configure output separately for a property using `@JsonFormat`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -262,23 +262,23 @@ public class LegacyResponse {
 
     private List<String> permissions;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-`warnings` có thể được ghi thành scalar khi có đúng một phần tử; `permissions` tiếp tục được ghi thành array. Cách cấu hình cục bộ giúp hạn chế ảnh hưởng đến những payload không liên quan.
+`warnings` can be written as a scalar when it has one element; `permissions` continues to be written as an array. Local configuration helps limit the impact on unrelated payloads.
 
-## 5. Đừng nhầm ba chính sách với nhau
+## 5. Do Not Confuse the Three Policies
 
-Jackson có ba feature quan trọng cho tình huống này:
+Jackson has three key features for this scenario:
 
-| Feature | Chiều xử lý | Khi nào tác động |
+| Feature | Processing direction | When it takes effect |
 |---|---|---|
-| `DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY` | Đọc | Scalar JSON vào collection/array Java |
-| `DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS` | Đọc | JSON array đúng một phần tử vào scalar Java |
-| `SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` | Ghi | Collection/array Java đúng một phần tử thành scalar JSON |
+| `DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY` | Read | JSON scalar into Java collection/array |
+| `DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS` | Read | Single-element JSON array into Java scalar |
+| `SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` | Write | Single-element Java collection/array into JSON scalar |
 
-Ví dụ luồng dữ liệu:
+Example data flow:
 
 ```text
 JSON scalar "urgent"
@@ -300,23 +300,23 @@ Java List<String> ["urgent"]
 JSON scalar "urgent"
 ```
 
-Ba chính sách có thể dùng riêng hoặc phối hợp tùy hợp đồng. Không nên bật tất cả theo thói quen vì việc chấp nhận nhiều hình dạng hơn có thể làm ứng dụng khó phát hiện client gửi sai schema.
+These three policies can be used individually or combined depending on the contract. Do not enable all of them out of habit, as accepting more shapes makes it harder for the application to detect clients sending incorrect schemas.
 
-## 6. Mảng rỗng, `null` và chuỗi rỗng là các trường hợp riêng
+## 6. Empty Arrays, `null`, and Empty Strings Are Separate Cases
 
-Các feature single-value không nên được dùng để suy luận cách xử lý empty input. Hãy quyết định rõ chính sách cho từng trường hợp:
+Single-value features should not be used to infer how empty inputs are handled. Decide the policy explicitly for each case:
 
-| JSON | Ý nghĩa | Collection target thường nhận |
+| JSON | Meaning | What a collection target typically receives |
 |---|---|---|
-| `[]` | Không có phần tử | Collection rỗng |
-| `["urgent"]` | Một phần tử | Collection có một phần tử |
-| `"urgent"` | Một giá trị scalar | Lỗi mặc định; thành list một phần tử nếu bật `ACCEPT_SINGLE_VALUE_AS_ARRAY` |
-| `null` | Giá trị null | `null` nếu cho phép; nếu không thì validation/configuration xử lý |
-| `""` | Chuỗi rỗng | Một chuỗi rỗng nếu target là String; không đồng nghĩa với list rỗng |
+| `[]` | No elements | Empty collection |
+| `["urgent"]` | One element | One-element collection |
+| `"urgent"` | One scalar value | Error by default; one-element list if `ACCEPT_SINGLE_VALUE_AS_ARRAY` is enabled |
+| `null` | Null value | `null` if allowed; otherwise handled by validation/configuration |
+| `""` | Empty string | An empty string if target is String; not synonymous with empty list |
 
-Jackson còn có `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` trong `DeserializationFeature`. Feature này có thể cho phép một JSON array rỗng được xem như `null` khi target là một POJO/object phù hợp. Nó không phải cách tổng quát để biến mọi collection rỗng thành null và không thay thế `UNWRAP_SINGLE_VALUE_ARRAYS`.
+Jackson also has `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` in `DeserializationFeature`. This feature can allow an empty JSON array to be treated as `null` when the target is an eligible POJO/object. It is not a general way to turn every empty collection into null and does not replace `UNWRAP_SINGLE_VALUE_ARRAYS`.
 
-Ví dụ:
+For example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -325,15 +325,15 @@ ObjectMapper mapper = new ObjectMapper()
 User user = mapper.readValue("[]", User.class);
 ```
 
-Nếu bật chính sách này, một mảng rỗng ở vị trí object target có thể được đọc thành null. Chỉ bật khi hợp đồng cũ yêu cầu chính xác hành vi đó. Với field collection, thông thường `[]` nên tiếp tục có nghĩa collection rỗng.
+When this policy is enabled, an empty array at an object target position can be read as null. Only enable it when a legacy contract requires that exact behavior. For collection fields, `[]` should normally continue to mean an empty collection.
 
-Tương tự, `ACCEPT_EMPTY_STRING_AS_NULL_OBJECT` liên quan đến chuỗi rỗng và một số object target; nó không phải chính sách array. Không gộp các trường hợp `[]`, `null` và `""` thành một khái niệm “không có dữ liệu” nếu nghiệp vụ cần phân biệt chúng.
+Similarly, `ACCEPT_EMPTY_STRING_AS_NULL_OBJECT` relates to empty strings and certain object targets; it is not an array policy. Do not merge `[]`, `null`, and `""` into a single "no data" concept if business logic needs to distinguish them.
 
-## 7. Cấu hình toàn mapper hay từng property?
+## 7. Mapper-Wide or Per-Property Configuration?
 
-Có hai mức cấu hình chính.
+There are two main configuration levels.
 
-### 7.1. Cấu hình toàn mapper
+### 7.1. Mapper-wide configuration
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -342,9 +342,9 @@ ObjectMapper mapper = new ObjectMapper()
         .enable(SerializationFeature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED);
 ```
 
-Ưu điểm là cấu hình đơn giản và nhất quán cho một nhóm dữ liệu. Nhược điểm là tất cả property phù hợp đều chịu ảnh hưởng, kể cả DTO của những API có schema nghiêm ngặt.
+The advantage is simple and consistent configuration for a data group. The disadvantage is that all matching properties are affected, including DTOs of APIs with strict schemas.
 
-### 7.2. Cấu hình theo property
+### 7.2. Per-property configuration
 
 ```java
 public class PartnerPayload {
@@ -354,17 +354,17 @@ public class PartnerPayload {
     @JsonFormat(with = JsonFormat.Feature.WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED)
     private List<String> legacyCodes;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Cấu hình theo property phù hợp khi chỉ một field hoặc một đối tác có quy ước đặc biệt. Riêng việc unwrap một JSON array thành scalar khi deserialize thường được điều khiển bằng `UNWRAP_SINGLE_VALUE_ARRAYS` ở mức `DeserializationFeature`; `@JsonFormat` có feature `ACCEPT_SINGLE_VALUE_AS_ARRAY` cho chiều scalar thành collection và `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` cho chiều ghi.
+Per-property configuration fits when only a single field or partner has a special convention. Note that unwrapping a JSON array into a scalar during deserialization is typically controlled via `UNWRAP_SINGLE_VALUE_ARRAYS` at the `DeserializationFeature` level; `@JsonFormat` provides `ACCEPT_SINGLE_VALUE_AS_ARRAY` for scalar-to-collection and `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` for writing.
 
-Nếu các DTO của nhiều đối tác có chính sách khác nhau, có thể tạo `ObjectReader`/`ObjectWriter` hoặc mapper riêng theo ranh giới tích hợp. Hãy hoàn tất cấu hình trước khi chia sẻ các object này giữa nhiều luồng.
+If DTOs from different partners have different policies, create separate `ObjectReader`/`ObjectWriter` instances or mappers at integration boundaries. Finish configuring these objects before sharing them across threads.
 
-## 8. Ví dụ tổng hợp với DTO và hai nguồn JSON
+## 8. Combined Example with DTO and Two JSON Sources
 
-Giả sử một đối tác gửi danh sách `roles`, nhưng đôi lúc gửi một role dạng scalar:
+Suppose a partner sends a list of `roles`, but occasionally sends a single role as a scalar:
 
 ```json
 {
@@ -373,7 +373,7 @@ Giả sử một đối tác gửi danh sách `roles`, nhưng đôi lúc gửi m
 }
 ```
 
-hoặc:
+or:
 
 ```json
 {
@@ -415,7 +415,7 @@ public class PartnerUser {
 }
 ```
 
-Deserialize cả hai payload:
+Deserialize both payloads:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -427,11 +427,11 @@ System.out.println(first.getRoles());  // [editor]
 System.out.println(second.getRoles()); // [editor, reviewer]
 ```
 
-Code nghiệp vụ phía sau luôn làm việc với `List<String>`, bất kể đối tác gửi scalar hay array. Tuy vậy, ứng dụng vẫn nên ghi nhận nguồn nào đang gửi sai shape để có thể thống nhất hợp đồng về sau.
+Downstream business code always works with `List<String>`, regardless of whether the partner sent a scalar or an array. Even so, the application should still track which sources send non-conforming shapes so contracts can be unified over time.
 
-## 9. Ví dụ kiểm tra array một phần tử vào scalar
+## 9. Example Testing a One-Element Array into a Scalar
 
-Giả sử một hệ thống cũ trả về `id` dưới dạng array dù domain chỉ có một ID:
+Suppose a legacy system returns `id` as an array even though the domain has only a single ID:
 
 ```json
 {
@@ -455,7 +455,7 @@ public class LegacyRecord {
 }
 ```
 
-Đọc với chính sách unwrap:
+Reading with the unwrap policy:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -465,39 +465,39 @@ LegacyRecord record = mapper.readValue(json, LegacyRecord.class);
 System.out.println(record.getId()); // 42
 ```
 
-Nếu đối tác gửi `"id": [42, 43]`, Jackson báo lỗi vì không thể chọn một giá trị scalar duy nhất. Nếu nghiệp vụ thực sự cho phép nhiều ID, kiểu Java đích phải là collection và cần xử lý như danh sách.
+If the partner sends `"id": [42, 43]`, Jackson throws an error because it cannot choose a single scalar value. If the business actually allows multiple IDs, the target Java type must be a collection and handled as a list.
 
-## 10. Ảnh hưởng đến tính ổn định của JSON output
+## 10. Impact on JSON Output Stability
 
-`WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` có thể khiến cùng một property thay đổi kiểu JSON tùy số lượng phần tử:
+`WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` can cause the same property to change JSON type depending on element count:
 
-| Số phần tử trong Java list | JSON khi bật unwrapped |
+| Elements in Java list | JSON when unwrapped is enabled |
 |---:|---|
 | 0 | `[]` |
 | 1 | `"urgent"` |
 | 2 | `["urgent", "review"]` |
 
-Đây là một hợp đồng không ổn định về kiểu: client phải xử lý cả scalar lẫn array cho cùng một field. Nếu API được thiết kế mới, thông thường nên giữ collection luôn là JSON array, kể cả khi có một phần tử. Điều này làm schema rõ ràng và client đơn giản hơn.
+This produces a type-unstable contract: clients must handle both scalars and arrays for the same field. For newly designed APIs, collections should generally remain JSON arrays even when containing one element. This keeps the schema clear and clients simpler.
 
-Chỉ dùng unwrapped output khi cần tương thích với một hợp đồng đã tồn tại và client yêu cầu đúng định dạng đó. Khi đã bật, hãy kiểm tra chiều đọc của phía nhận: nó cần chấp nhận scalar vào collection, thường bằng `ACCEPT_SINGLE_VALUE_AS_ARRAY`.
+Use unwrapped output only when compatibility with an existing contract requires that exact format. When enabled, verify the receiving side's read path: it must accept scalars into collections, typically via `ACCEPT_SINGLE_VALUE_AS_ARRAY`.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Cannot deserialize String from Array | JSON gửi `[...]` nhưng target là `String` | Nếu hợp đồng cho phép đúng một phần tử, bật `UNWRAP_SINGLE_VALUE_ARRAYS` |
-| Cannot deserialize ArrayList from String | JSON gửi scalar nhưng target là `List` | Bật `ACCEPT_SINGLE_VALUE_AS_ARRAY` hoặc sửa nguồn gửi đúng array |
-| Array có hai phần tử không đọc được vào scalar | `UNWRAP_SINGLE_VALUE_ARRAYS` chỉ cho phép đúng một phần tử | Đổi target thành collection nếu nghiệp vụ cho phép nhiều giá trị |
-| Một field được chấp nhận scalar ngoài dự kiến | Feature được bật toàn mapper | Chuyển sang `@JsonFormat` ở property cần thiết hoặc mapper riêng |
-| Output lúc là scalar, lúc là array | Bật `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` | Giữ array ổn định hoặc xác nhận client chấp nhận cả hai dạng |
-| Array rỗng biến thành null | Bật `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` cho object target | Xác định lại chính sách empty và null; tắt feature nếu không cần |
-| List phần tử sai kiểu | Dùng raw `List.class` hoặc target generic không đầy đủ | Truyền `TypeReference<List<T>>` hoặc `JavaType` |
+| Cannot deserialize String from Array | JSON sends `[...]` but target is `String` | If contract allows strictly one element, enable `UNWRAP_SINGLE_VALUE_ARRAYS` |
+| Cannot deserialize ArrayList from String | JSON sends scalar but target is `List` | Enable `ACCEPT_SINGLE_VALUE_AS_ARRAY` or fix sender to send proper array |
+| Two-element array cannot be read into scalar | `UNWRAP_SINGLE_VALUE_ARRAYS` allows strictly one element | Change target to a collection if business allows multiple values |
+| A field accepts scalars unexpectedly | Feature enabled mapper-wide | Move to `@JsonFormat` on the needed property or use a dedicated mapper |
+| Output alternates between scalar and array | `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED` enabled | Keep array output stable or confirm client accepts both shapes |
+| Empty array becomes null | `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` enabled for object target | Revisit empty and null policy; disable feature if unneeded |
+| List elements have wrong type | Raw `List.class` or incomplete generic target used | Pass `TypeReference<List<T>>` or `JavaType` |
 
-Không nên bắt mọi `JsonMappingException` rồi mặc định dùng phần tử đầu. Cách đó che giấu input sai shape và có thể làm mất dữ liệu mà không có dấu hiệu.
+Do not catch every `JsonMappingException` and default to picking the first element. That conceals malformed input shapes and can silently drop data.
 
-## 12. Kiểm thử chính sách với các trường hợp biên
+## 12. Testing Policies with Edge Cases
 
-Khi bật một trong các feature trên, cần kiểm tra ít nhất các hình dạng liên quan đến hợp đồng:
+When enabling any of these features, test at least the shapes relevant to the contract:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -537,21 +537,21 @@ class SingleValueArrayTest {
 }
 ```
 
-Trong test thực tế, nên thay `assertThrows(Exception.class, ...)` bằng exception mapping cụ thể phù hợp với Jackson version đang dùng, chẳng hạn `JsonMappingException` hoặc subtype cụ thể. Có thể bổ sung test cho `[]`, `null`, chuỗi rỗng, collection có nhiều phần tử và serialization một phần tử để xác nhận đầy đủ hợp đồng.
+In real tests, replace `assertThrows(Exception.class, ...)` with the specific mapping exception appropriate for the Jackson version in use, such as `JsonMappingException` or a specific subtype. Add tests for `[]`, `null`, empty strings, multi-element collections, and single-element serialization to fully verify the contract.
 
-## 13. Chọn chính sách theo hợp đồng dữ liệu
+## 13. Choosing Policies by Data Contract
 
-| Nhu cầu | Chính sách nên cân nhắc |
+| Need | Policy to consider |
 |---|---|
-| Một property `List<T>` đôi khi nhận scalar | `@JsonFormat(with = ACCEPT_SINGLE_VALUE_AS_ARRAY)` |
-| Nhiều collection trong một nguồn cũ đều nhận scalar | `DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY` trên mapper dành riêng cho nguồn đó |
-| Một property scalar đôi khi nhận array đúng một phần tử | `DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS` trên reader/mapper phù hợp |
-| Output legacy yêu cầu list một phần tử thành scalar | `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`, tốt nhất giới hạn theo property |
-| Object target cần xem `[]` là null | Cân nhắc `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` sau khi xác nhận hợp đồng |
-| API mới cần kiểu dữ liệu rõ ràng | Giữ scalar là scalar và collection luôn là array |
+| One `List<T>` property occasionally receives a scalar | `@JsonFormat(with = ACCEPT_SINGLE_VALUE_AS_ARRAY)` |
+| Multiple collections from a legacy source receive scalars | `DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY` on a mapper dedicated to that source |
+| A scalar property occasionally receives a single-element array | `DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS` on the appropriate reader/mapper |
+| Legacy output requires one-element lists as scalars | `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`, preferably scoped per property |
+| Object target needs `[]` treated as null | Consider `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` after confirming the contract |
+| New API needs unambiguous data types | Keep scalars as scalars and collections always as arrays |
 
-Nếu nguồn dữ liệu không nhất quán, hãy coi chính sách linh hoạt là lớp tương thích tại biên tích hợp. Phần nghiệp vụ bên trong nên nhận một kiểu Java ổn định: field danh sách luôn là `List<T>`, field đơn luôn là kiểu scalar. Ghi log/metric về các payload sai shape khi phù hợp để có thể loại bỏ dần tương thích cũ.
+If a data source is inconsistent, treat flexible policies as a compatibility layer at the integration boundary. Internal business logic should receive stable Java types: list fields are always `List<T>`, and single fields are always scalar types. Log or record metrics on off-shape payloads where appropriate so legacy compatibility can be phased out over time.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Jackson cho phép kiểm soát riêng ba tình huống: scalar JSON thành collection bằng `ACCEPT_SINGLE_VALUE_AS_ARRAY`, array đúng một phần tử thành scalar bằng `UNWRAP_SINGLE_VALUE_ARRAYS`, và collection một phần tử thành scalar JSON khi ghi bằng `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`. Các feature này có hướng tác động khác nhau; array rỗng, `null` và chuỗi rỗng vẫn cần chính sách riêng. Hãy áp dụng ở phạm vi nhỏ nhất phù hợp với hợp đồng, giữ kiểu dữ liệu ổn định trong phần nghiệp vụ và kiểm thử cả trường hợp một phần tử lẫn mảng rỗng/nhiều phần tử.
+Jackson enables separate control over three scenarios: JSON scalars into collections with `ACCEPT_SINGLE_VALUE_AS_ARRAY`, single-element arrays into scalars with `UNWRAP_SINGLE_VALUE_ARRAYS`, and single-element collections written as JSON scalars with `WRITE_SINGLE_ELEM_ARRAYS_UNWRAPPED`. These features operate in different directions; empty arrays, `null`, and empty strings still require separate policies. Apply them at the smallest scope matching the contract, keep data types stable inside business logic, and test both single-element cases and empty/multi-element arrays.

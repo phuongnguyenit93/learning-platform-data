@@ -1,32 +1,32 @@
-# Khai báo build context và đường dẫn Dockerfile trong Docker Compose
+# Declaring Build Context and Dockerfile Path in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Xây dựng image  
-> **Bài học:** Khai báo build context và đường dẫn Dockerfile
+> **Chapter:** Image Builds  
+> **Lesson:** Declaring Build Context and Dockerfile Path
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Docker **build context** là gì và vì sao nó quyết định tệp nào có thể được đưa vào image.
-2. Khai báo `build: ./app` và dạng đầy đủ `build.context`/`build.dockerfile` trong một service của `compose.yaml`.
-3. Phân biệt đường dẫn tương đối của **context**, **Dockerfile** và nguồn của lệnh **`COPY`/`ADD`**.
-4. Tổ chức dự án một hoặc nhiều service có Dockerfile ở những vị trí khác nhau mà vẫn dễ tái tạo.
-5. Sử dụng `.dockerignore`, cache và các lệnh `docker compose build`, `docker compose up --build`, `docker compose config` để kiểm tra quá trình build.
-6. Chẩn đoán các lỗi như Dockerfile không tìm thấy, file nằm ngoài context, cache khiến thay đổi chưa xuất hiện, và nhầm giữa biến build-time với runtime.
+1. Explain what a Docker **build context** is and why it determines which files can be included in an image.
+2. Declare `build: ./app` and the long syntax `build.context`/`build.dockerfile` in a `compose.yaml` service.
+3. Distinguish relative paths for the **context**, the **Dockerfile**, and the source paths of **`COPY`/`ADD`** instructions.
+4. Structure single-service or multi-service projects with Dockerfiles in different locations while keeping builds reproducible.
+5. Use `.dockerignore`, caching, and commands such as `docker compose build`, `docker compose up --build`, and `docker compose config` to inspect the build process.
+6. Diagnose errors such as Dockerfile not found, files outside the context, cache preventing changes from appearing, and confusing build-time variables with runtime variables.
 
-## 1. Tại sao Docker Compose cần `build`?
+## 1. Why Does Docker Compose Need `build`?
 
-Docker Compose quản lý ứng dụng nhiều container. Một stack có thể gồm:
+Docker Compose manages multi-container applications. A stack might include:
 
-- `api`: mã nguồn của nhóm, cần **build image riêng**.
-- `db`: PostgreSQL dùng một image có sẵn.
-- `worker`: chương trình xử lý nền, cũng có thể cần build.
-- `proxy`: reverse proxy dùng image sẵn hoặc image có cấu hình riêng.
+- `api`: your team's source code, requiring a **custom image build**.
+- `db`: PostgreSQL using a pre-built image.
+- `worker`: a background processing program, which may also need to be built.
+- `proxy`: a reverse proxy using an existing image or an image with custom configuration.
 
-Mỗi service có thể khai báo `image` để dùng image đã tồn tại hoặc `build` để chỉ cho Compose cách tạo image từ mã nguồn và Dockerfile. Compose điều phối các service, network, volume, biến môi trường, secret và healthcheck; phần `build` cung cấp **image chạy ứng dụng** trước khi container được tạo.
+Each service can declare `image` to use an existing image or `build` to tell Compose how to create an image from source code and a Dockerfile. Compose orchestrates services, networks, volumes, environment variables, secrets, and healthchecks; the `build` section provides the **application image** before containers are created.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -44,31 +44,31 @@ volumes:
   db_data: {}
 ~~~
 
-Ở đây, Compose cần build image của `api` từ thư mục `./api`, còn service `db` sử dụng image `postgres:17-alpine` từ registry hoặc cache cục bộ.
+Here, Compose needs to build the `api` image from the `./api` directory, while the `db` service uses the `postgres:17-alpine` image from a registry or local cache.
 
-### Phân biệt bốn đối tượng
+### Distinguishing Four Concepts
 
-| Đối tượng | Chức năng | Ví dụ |
+| Concept | Function | Example |
 | --- | --- | --- |
-| **Build context** | Tập file và thư mục có thể cung cấp cho quá trình build | `./api` |
-| **Dockerfile** | Công thức tạo image, gồm `FROM`, `WORKDIR`, `COPY`, `RUN`, `CMD`... | `./api/Dockerfile` |
-| **Image** | Kết quả build, chứa filesystem và metadata để chạy chương trình | `compose-build-lab-api:dev` |
-| **Container** | Thực thể được chạy từ image, có network, volume và env riêng | Container service `api` |
+| **Build context** | Set of files and directories that can be provided to the build process | `./api` |
+| **Dockerfile** | Recipe for creating an image, containing `FROM`, `WORKDIR`, `COPY`, `RUN`, `CMD`, etc. | `./api/Dockerfile` |
+| **Image** | Build artifact containing the filesystem and metadata to run a program | `compose-build-lab-api:dev` |
+| **Container** | Running instance created from an image, with its own network, volumes, and env | The `api` service container |
 
-**Build không phải chạy container.** Lệnh `docker compose build` chuẩn bị image; `docker compose up` tạo và vận hành container. Việc build thành công chưa chứng minh API kết nối database, secret được cấp đúng hoặc healthcheck báo healthy.
+**Building is not running a container.** `docker compose build` prepares the image; `docker compose up` creates and runs containers. A successful build does not prove that the API connects to the database, that secrets are mounted properly, or that the healthcheck reports healthy.
 
-## 2. Build context là gì?
+## 2. What Is a Build Context?
 
-**Build context** là nguồn nội dung mà Docker builder được phép đọc để thực hiện build, thường là một thư mục trong máy chứa source code. Khi gặp:
+A **build context** is the content source that the Docker builder is permitted to read during a build, typically a local directory containing source code. When encountering:
 
 ~~~dockerfile
 COPY package.json ./
 COPY src/ ./src/
 ~~~
 
-builder tìm `package.json` và `src/` **từ gốc build context**, chứ không mặc nhiên từ thư mục chứa Dockerfile.
+the builder looks for `package.json` and `src/` **relative to the build context root**, not automatically from the directory containing the Dockerfile.
 
-Ví dụ:
+Example:
 
 ~~~text
 compose-build-lab/
@@ -80,7 +80,7 @@ compose-build-lab/
         └── server.js
 ~~~
 
-Nếu Compose khai báo:
+If Compose declares:
 
 ~~~yaml
 services:
@@ -90,21 +90,21 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-thì gốc context là `compose-build-lab/api`. Tại bước `COPY package.json ./`, builder lấy file `compose-build-lab/api/package.json`; với `COPY src/ ./src/`, builder lấy thư mục `compose-build-lab/api/src`.
+then the context root is `compose-build-lab/api`. At the `COPY package.json ./` step, the builder grabs `compose-build-lab/api/package.json`; with `COPY src/ ./src/`, it grabs the `compose-build-lab/api/src` directory.
 
-### Tại sao lựa chọn context quan trọng?
+### Why Does Context Selection Matter?
 
-1. **Đúng nội dung:** `COPY` chỉ lấy được những file thuộc context hoặc một nguồn build được cho phép khác.
-2. **Hiệu năng:** context quá lớn khiến builder phải xử lý nhiều dữ liệu không cần thiết, dù BuildKit có các tối ưu về truyền dữ liệu.
-3. **Bảo vệ thông tin:** file bí mật không nên nằm trong context nếu không phục vụ build; `.dockerignore` giúp loại các file không cần thiết khỏi context.
-4. **Cache:** thay đổi các file nằm trong những nguồn của lệnh `COPY`/`RUN` có thể khiến các bước build liên quan phải thực hiện lại.
-5. **Khả năng tái tạo:** nhóm và CI cần thấy cùng cấu trúc nguồn và tệp khóa dependency để tạo image nhất quán.
+1. **Correct content:** `COPY` can only access files inside the context or another permitted build source.
+2. **Performance:** an overly large context forces the builder to process unnecessary data, even though BuildKit includes data transfer optimizations.
+3. **Information protection:** sensitive files should not reside in the context if not needed for the build; `.dockerignore` helps exclude unnecessary files from the context.
+4. **Caching:** modifying files referenced by `COPY`/`RUN` sources can invalidate and re-run the corresponding build steps.
+5. **Reproducibility:** team members and CI need to see the same source structure and dependency lockfiles to produce consistent images.
 
-**Không chọn context là cả repository chỉ vì Dockerfile nằm ở thư mục gốc.** Hãy chọn phạm vi file mà từng image thực sự cần, sau đó đặt Dockerfile phù hợp với phạm vi ấy.
+**Do not set the entire repository as the context just because a Dockerfile sits in the root directory.** Choose the scope of files each image actually needs, then place or reference the Dockerfile to match that scope.
 
-## 3. Cú pháp `build` dạng ngắn và dạng đầy đủ
+## 3. Short and Long `build` Syntax
 
-### 3.1. Dạng ngắn
+### 3.1. Short Syntax
 
 ~~~yaml
 services:
@@ -112,11 +112,11 @@ services:
     build: ./api
 ~~~
 
-Đường dẫn `./api` là build context. Builder sẽ sử dụng Dockerfile mặc định của context, thường là file tên `Dockerfile` ở gốc `./api`.
+The `./api` path is the build context. The builder uses the default Dockerfile for that context, typically named `Dockerfile` at the root of `./api`.
 
-Dạng ngắn phù hợp khi Dockerfile nằm ngay ở gốc context và không cần thêm tùy chọn build.
+The short syntax is suitable when the Dockerfile is located right at the context root and no extra build options are required.
 
-### 3.2. Dạng đầy đủ
+### 3.2. Long Syntax
 
 ~~~yaml
 services:
@@ -126,7 +126,7 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Đây là một cách diễn đạt tương ứng với ví dụ ngắn nếu `./api/Dockerfile` là file mặc định. Dạng đầy đủ cho phép chọn Dockerfile khác và khai báo các tùy chọn build:
+This is equivalent to the short example if `./api/Dockerfile` is the default file. The long syntax lets you select a different Dockerfile and declare additional build options:
 
 ~~~yaml
 services:
@@ -139,25 +139,25 @@ services:
       target: runtime
 ~~~
 
-Đoạn trên chỉ mang tính **minh họa cấu trúc**: file `Dockerfile.dev` phải tồn tại, Dockerfile phải có stage tên `runtime` nếu dùng `target: runtime`, và `APP_MODE` chỉ có tác dụng khi Dockerfile sử dụng `ARG APP_MODE`.
+The snippet above is **structural illustration only**: `Dockerfile.dev` must exist, the Dockerfile must define a stage named `runtime` if `target: runtime` is used, and `APP_MODE` only takes effect if the Dockerfile uses `ARG APP_MODE`.
 
-### So sánh
+### Comparison
 
-| Khai báo | Gốc context | Dockerfile được chọn |
+| Declaration | Context Root | Selected Dockerfile |
 | --- | --- | --- |
-| `build: .` | Thư mục project | `Dockerfile` mặc định trong context |
+| `build: .` | Project directory | Default `Dockerfile` in context |
 | `build: ./api` | `./api` | `./api/Dockerfile` |
 | `build: { context: ./api, dockerfile: Dockerfile.dev }` | `./api` | `./api/Dockerfile.dev` |
-| `build: { context: ., dockerfile: docker/api.Dockerfile }` | Thư mục project | `./docker/api.Dockerfile` |
-| `build: { context: ./api, dockerfile: ../docker/api.Dockerfile }` | `./api` | File `docker/api.Dockerfile` bên cạnh thư mục `api` theo đường dẫn tương đối từ context |
+| `build: { context: ., dockerfile: docker/api.Dockerfile }` | Project directory | `./docker/api.Dockerfile` |
+| `build: { context: ./api, dockerfile: ../docker/api.Dockerfile }` | `./api` | `docker/api.Dockerfile` next to `api`, resolved relative to the context |
 
-**Quy tắc quan trọng:** `context` (với đường dẫn thư mục tương đối) được Compose phân giải theo **thư mục cơ sở của project/Compose file**; còn `dockerfile` được phân giải **tương đối với build context**. Không lấy thư mục chứa Dockerfile làm gốc của các nguồn `COPY`.
+**Key rule:** `context` (when given as a relative directory path) is resolved by Compose relative to the **base directory of the project/Compose file**, whereas `dockerfile` is resolved **relative to the build context**. Do not use the directory containing the Dockerfile as the root for `COPY` sources.
 
-Trong cấu hình nhiều file `-f`, các đường dẫn tương đối thông thường được phân giải dựa theo **file Compose đầu tiên**, trừ khi có thay đổi thích hợp qua `--project-directory`. Vì vậy khi ghép file override, cần xem kết quả `docker compose config` trước khi build.
+In multi-file `-f` configurations, relative paths are normally resolved based on the **first Compose file**, unless explicitly changed via `--project-directory`. Therefore, when merging override files, inspect the output of `docker compose config` before building.
 
-## 4. Đường dẫn `context`, `dockerfile` và `COPY`: ba hệ quy chiếu
+## 4. `context`, `dockerfile`, and `COPY` Paths: Three Frames of Reference
 
-Giả sử repo như sau:
+Suppose the repository looks like this:
 
 ~~~text
 my-project/
@@ -171,7 +171,7 @@ my-project/
     └── db_password.txt
 ~~~
 
-### Trường hợp A: context nằm ở thư mục `api`
+### Case A: Context Is the `api` Directory
 
 ~~~yaml
 services:
@@ -181,16 +181,16 @@ services:
       dockerfile: ../docker/api.Dockerfile
 ~~~
 
-Lúc này:
+In this case:
 
-- Compose lấy context từ `my-project/api`.
-- Compose tìm Dockerfile theo đường dẫn `../docker/api.Dockerfile` **tính từ `my-project/api`**.
-- Một lệnh trong Dockerfile như `COPY package.json ./` lấy `my-project/api/package.json`.
-- Một lệnh `COPY ../secrets/db_password.txt ...` là sai hướng: nội dung `../secrets` nằm ngoài context và không được builder truy cập như nguồn `COPY` thông thường.
+- Compose takes the context from `my-project/api`.
+- Compose looks for the Dockerfile at `../docker/api.Dockerfile` **relative to `my-project/api`**.
+- An instruction like `COPY package.json ./` in the Dockerfile grabs `my-project/api/package.json`.
+- `COPY ../secrets/db_password.txt ...` is invalid in direction: `../secrets` is outside the context and cannot be accessed by the builder as a regular `COPY` source.
 
-Tệp Dockerfile **có thể nằm ngoài context**, nếu toolchain chấp nhận đường dẫn Dockerfile mà bạn chỉ định. Nhưng điều đó **không mở rộng** phạm vi `COPY`. Đây là bẫy thường gặp nhất khi chuyển Dockerfile sang thư mục dùng chung.
+The Dockerfile **can live outside the context**, as long as the toolchain accepts the specified Dockerfile path. However, that **does not expand** the scope of `COPY`. This is the most common pitfall when moving Dockerfiles into a shared folder.
 
-### Trường hợp B: context là toàn repo
+### Case B: Context Is the Entire Repository
 
 ~~~yaml
 services:
@@ -200,7 +200,7 @@ services:
       dockerfile: docker/api.Dockerfile
 ~~~
 
-Giờ gốc của nguồn `COPY` là `my-project`. Muốn sao chép `api/package.json` vào image, Dockerfile phải viết:
+Now the root for `COPY` sources is `my-project`. To copy `api/package.json` into the image, the Dockerfile must specify:
 
 ~~~dockerfile
 WORKDIR /app
@@ -208,9 +208,9 @@ COPY api/package.json ./
 COPY api/server.js ./
 ~~~
 
-Nếu trước đó Dockerfile dùng `COPY package.json ./`, lệnh này **không còn đúng** vì builder sẽ tìm file ở gốc repo. Trong trường hợp B, thư mục `secrets` cũng có thể nằm trong context trừ khi được loại trừ qua `.dockerignore`; tuy nhiên không nên `COPY` secret vào image.
+If the Dockerfile previously used `COPY package.json ./`, that instruction **is no longer valid** because the builder will look for the file at the repository root. In Case B, the `secrets` directory may also fall inside the context unless excluded via `.dockerignore`; however, secrets should not be copied into the image with `COPY`.
 
-### Trường hợp C: Dockerfile nằm ngay trong context
+### Case C: Dockerfile Resides Inside the Context
 
 ~~~yaml
 services:
@@ -220,7 +220,7 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Dockerfile ở `api/Dockerfile`. Có thể dùng:
+The Dockerfile is at `api/Dockerfile`. You can write:
 
 ~~~dockerfile
 WORKDIR /app
@@ -228,27 +228,27 @@ COPY package.json ./
 COPY server.js ./
 ~~~
 
-Đây thường là lựa chọn dễ bảo trì nhất cho service độc lập có đầy đủ source nằm trong `api`.
+This is usually the easiest option to maintain for a standalone service whose complete source code resides inside `api`.
 
-### Một sơ đồ để ghi nhớ
+### A Diagram to Remember
 
 ~~~mermaid
 flowchart TB
-    C["Compose file trong project"] -->|"build.context: ./api"| B["Gốc build context: api/"]
-    C -->|"build.dockerfile: ../docker/api.Dockerfile"| D["Đường dẫn Dockerfile: docker/api.Dockerfile"]
+    C["Compose file in project"] -->|"build.context: ./api"| B["Build context root: api/"]
+    C -->|"build.dockerfile: ../docker/api.Dockerfile"| D["Dockerfile path: docker/api.Dockerfile"]
     D -->|"COPY package.json ."| B
     B --> P["api/package.json"]
     B --> S["api/server.js"]
-    X["secrets/ bên ngoài context"] -.->|"Không thể COPY trực tiếp bằng ../"| D
+    X["secrets/ outside context"] -.->|"Cannot COPY directly via ../"| D
 ~~~
 
-Trong sơ đồ, mũi tên `COPY` chỉ ý nghĩa tìm tệp nguồn: builder dùng **gốc context**, bất kể Dockerfile nằm ở đâu.
+In this diagram, the `COPY` arrow indicates source lookup: the builder uses the **context root**, regardless of where the Dockerfile is located.
 
-## 5. `.dockerignore`: kiểm soát file đi vào context
+## 5. `.dockerignore`: Controlling Files Entering the Context
 
-Tạo file `.dockerignore` ở **gốc build context** để loại những nội dung không cần đưa vào quá trình build.
+Create a `.dockerignore` file at the **build context root** to exclude content that does not belong in the build process.
 
-Ví dụ nếu context là `./api`, đặt `api/.dockerignore`:
+For example, if the context is `./api`, place `api/.dockerignore`:
 
 ~~~dockerignore
 node_modules
@@ -261,37 +261,37 @@ dist/
 coverage/
 ~~~
 
-Các mẫu trong `.dockerignore` được dùng để loại file khỏi context, giúp tránh sao chép dữ liệu phát triển hoặc secret không cần thiết và giảm chi phí xử lý context.
+Patterns in `.dockerignore` exclude files from the context, helping avoid copying development data or unnecessary secrets and reducing context processing overhead.
 
-**Phải đặt đúng chỗ:** Nếu context là `./api`, file `.dockerignore` ở thư mục gốc repo không phải file mặc định điều khiển context `./api`. Nếu context là `.`, file `.dockerignore` ở gốc repo sẽ được áp dụng.
+**Place it in the right location:** If the context is `./api`, a `.dockerignore` at the repository root is not the default file governing the `./api` context. If the context is `.`, the `.dockerignore` at the repository root applies.
 
-Docker cũng hỗ trợ quy tắc ignore riêng theo Dockerfile trong những cấu hình phù hợp, với tên dạng `Dockerfile.dev.dockerignore` đặt cạnh Dockerfile; không cần tính năng này cho ví dụ cơ bản. Hãy nắm quy tắc context trước.
+Docker also supports Dockerfile-specific ignore rules in supported setups, named `<Dockerfile>.dockerignore` (such as `Dockerfile.dev.dockerignore`) placed alongside the Dockerfile; this feature is not needed for the basic example. Master the context rules first.
 
-### `.dockerignore` khác `.gitignore`
+### `.dockerignore` vs. `.gitignore`
 
-| File | Bộ phận sử dụng | Mục đích |
+| File | Consumer | Purpose |
 | --- | --- | --- |
-| `.gitignore` | Git | Tránh theo dõi/commit file vào repository |
-| `.dockerignore` | Docker builder | Tránh đưa file vào build context |
-| `compose.yaml` | Compose | Khai báo service và cách build/chạy container |
+| `.gitignore` | Git | Avoid tracking/committing files into the repository |
+| `.dockerignore` | Docker builder | Avoid including files in the build context |
+| `compose.yaml` | Compose | Declare services and how to build/run containers |
 
-Một file đã nằm trong `.gitignore` **không tự động** bị loại khỏi Docker build context. Hãy quản lý cả hai nơi theo nhu cầu. Ngược lại, loại file khỏi context không có nghĩa file đó được bảo vệ hay mã hóa trên host.
+A file listed in `.gitignore` is **not automatically** excluded from the Docker build context. Manage both files according to your needs. Conversely, excluding a file from the context does not mean the file is protected or encrypted on the host.
 
-### Đừng đưa secret vào image
+### Do Not Bake Secrets Into Images
 
-Nếu Dockerfile có:
+If a Dockerfile contains:
 
 ~~~dockerfile
 COPY .env /app/.env
 ~~~
 
-mật khẩu và token trong `.env` có thể nằm trong layer của image và bị lộ khi chia sẻ image. Đối với secrets dùng lúc chạy, hãy cấp qua Compose `secrets` hoặc cơ chế secret của môi trường. Với bí mật **cần thiết trong lúc build**, phải dùng cơ chế build secrets/SSH mount phù hợp của builder thay vì `ARG` hay `COPY`.
+passwords and tokens in `.env` may end up in an image layer and leak when the image is shared. For runtime secrets, provide them via Compose `secrets` or your environment's secret mechanism. For secrets **required during the build**, use the builder's appropriate build secrets or SSH mount mechanism rather than `ARG` or `COPY`.
 
-## 6. Thực hành đầy đủ: build API và chạy cùng PostgreSQL
+## 6. Full Hands-On Practice: Build an API and Run It with PostgreSQL
 
-Ví dụ này minh họa cách Compose build **một service từ source** và chạy cùng một service dùng **image có sẵn**. API Node.js truy vấn PostgreSQL để chứng minh image được build có thể tham gia network Compose, nhận secret runtime và đáp ứng healthcheck.
+This example demonstrates how Compose builds **one service from source** and runs it alongside a service using a **pre-built image**. The Node.js API queries PostgreSQL to verify that the built image can join a Compose network, receive runtime secrets, and satisfy a healthcheck.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ~~~text
 compose-build-lab/
@@ -306,14 +306,14 @@ compose-build-lab/
     └── db_password.txt
 ~~~
 
-Để tránh giữ mật khẩu trong Git, tạo `.gitignore` ở gốc:
+To avoid storing passwords in Git, create `.gitignore` at the root:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Tạo secret dành riêng cho môi trường demo.
+Create a secret dedicated to the demo environment.
 
 **Bash/Zsh:**
 
@@ -336,7 +336,7 @@ Set-Location compose-build-lab
 )
 ~~~
 
-Đây là mật khẩu minh họa để chạy cục bộ. Không dùng lại cho hệ thống thật và không commit file secret.
+This is an illustrative password for local execution. Do not reuse it in real systems and do not commit secret files.
 
 ### 6.2. `compose.yaml`
 
@@ -405,17 +405,17 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đọc các phần liên quan tới bài:
+Reading the sections relevant to this lesson:
 
-- `build.context: ./api`: chỉ cấp nội dung `api/` cho quá trình build image API.
-- `build.dockerfile: Dockerfile`: tìm `api/Dockerfile`, tính từ context.
-- `image: compose-build-lab-api:dev`: tên/tag image kết quả mà Compose có thể sử dụng cho service. Khi kết hợp `build` và `image`, hành vi pull/build còn phụ thuộc `pull_policy` và lệnh gọi; dùng `docker compose build api` để chủ động build từ source.
-- `db.image: postgres:17-alpine`: PostgreSQL được chạy từ image có sẵn, không cần Dockerfile trong project.
-- `ports`: API công bố cổng 8080 trên loopback host, còn container lắng nghe cổng 3000.
-- `DB_HOST: db`: API truy cập database qua tên service trong network `backend`; `localhost` bên trong API không phải PostgreSQL.
-- `secrets`: mật khẩu được cấp dưới dạng tệp runtime tại `/run/secrets/db_password` cho cả API và database.
-- `depends_on` với `service_healthy`: Compose đợi healthcheck DB báo healthy trước khi khởi tạo API, nhưng ứng dụng vẫn phải xử lý sự cố DB sau khi đã chạy.
-- `db_data`: named volume giữ dữ liệu PostgreSQL khi container được tạo lại.
+- `build.context: ./api`: supplies only the contents of `api/` to the API image build.
+- `build.dockerfile: Dockerfile`: looks for `api/Dockerfile`, resolved from the context.
+- `image: compose-build-lab-api:dev`: target image name/tag that Compose can use for the service. When combining `build` and `image`, pull/build behavior also depends on `pull_policy` and the invoked command; use `docker compose build api` to explicitly build from source.
+- `db.image: postgres:17-alpine`: PostgreSQL runs from an existing image, requiring no Dockerfile in the project.
+- `ports`: the API publishes port 8080 on the host loopback interface, while the container listens on port 3000.
+- `DB_HOST: db`: the API accesses the database via the service name on the `backend` network; `localhost` inside the API container is not PostgreSQL.
+- `secrets`: the password is provided as a runtime file at `/run/secrets/db_password` for both the API and the database.
+- `depends_on` with `service_healthy`: Compose waits for the DB healthcheck to report healthy before starting the API, though the application must still handle DB failures after startup.
+- `db_data`: named volume that preserves PostgreSQL data when containers are recreated.
 
 ### 6.3. `api/Dockerfile`
 
@@ -435,20 +435,20 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ~~~
 
-Trong Dockerfile:
+In the Dockerfile:
 
-1. `FROM` chọn base image Node.js.
-2. `WORKDIR /app` xác định thư mục làm việc bên trong image.
-3. `COPY package.json ./` sao chép từ **gốc build context `api/`** vào `/app`.
-4. `RUN npm install` cài dependency tại build-time.
-5. `COPY server.js ./` đưa mã nguồn vào image.
-6. `USER node` chạy tiến trình bằng tài khoản không phải root.
-7. `EXPOSE 3000` là metadata về cổng mà ứng dụng dự kiến lắng nghe; **không tự publish cổng** ra máy host.
-8. `CMD` là lệnh mặc định khi container được chạy.
+1. `FROM` selects the Node.js base image.
+2. `WORKDIR /app` sets the working directory inside the image.
+3. `COPY package.json ./` copies from the **build context root `api/`** into `/app`.
+4. `RUN npm install` installs dependencies at build time.
+5. `COPY server.js ./` adds the application source code into the image.
+6. `USER node` runs the process as a non-root user.
+7. `EXPOSE 3000` is metadata indicating the port the app intends to listen on; it **does not publish the port** to the host.
+8. `CMD` specifies the default command when a container runs.
 
-Dockerfile tách `COPY package.json` và `COPY server.js` để bước cài dependency có cơ hội tái sử dụng cache khi mã ứng dụng thay đổi nhưng dependency chưa đổi.
+The Dockerfile separates `COPY package.json` and `COPY server.js` so the dependency installation step can reuse the cache when application code changes while dependencies remain unchanged.
 
-**Để tái tạo dependency chính xác trong dự án thật**, hãy commit `package-lock.json` và dùng `COPY package*.json ./` kết hợp `RUN npm ci --omit=dev`. Ví dụ nhập môn này dùng `npm install` để có thể chạy chỉ với các file đã liệt kê.
+**For exact dependency reproducibility in real projects**, commit `package-lock.json` and use `COPY package*.json ./` combined with `RUN npm ci --omit=dev`. This introductory example uses `npm install` so it can run with only the listed files.
 
 ### 6.4. `api/package.json`
 
@@ -466,7 +466,7 @@ Dockerfile tách `COPY package.json` và `COPY server.js` để bước cài dep
 }
 ~~~
 
-Thư viện `pg` cung cấp PostgreSQL client cho Node.js. Tất cả dependency này được cài **trong quá trình build image**, không cần cài Node.js trực tiếp trên máy host để chạy API.
+The `pg` library provides a PostgreSQL client for Node.js. All these dependencies are installed **during the image build**, so Node.js does not need to be installed directly on the host machine to run the API.
 
 ### 6.5. `api/server.js`
 
@@ -523,12 +523,12 @@ process.on('SIGTERM', () => {
 });
 ~~~
 
-Đoạn API này có hai endpoint:
+This API provides two endpoints:
 
-- `/` truy vấn `SELECT NOW()` trong PostgreSQL và trả JSON.
-- `/health` truy vấn `SELECT 1` rồi trả `ok` nếu database hoạt động; nếu truy vấn lỗi, trả HTTP 503.
+- `/` queries `SELECT NOW()` in PostgreSQL and returns JSON.
+- `/health` queries `SELECT 1` and returns `ok` if the database is working; if the query fails, it returns HTTP 503.
 
-Nhờ vậy, sau khi build image từ `api/`, ta kiểm tra được **code + dependency + kết nối service + secret runtime** trong một stack.
+As a result, after building the image from `api/`, we can verify **code + dependencies + service connectivity + runtime secret** in a single stack.
 
 ### 6.6. `api/.dockerignore`
 
@@ -542,11 +542,11 @@ dist/
 .git
 ~~~
 
-Vì context là `./api`, file này điều khiển những thứ bị loại trong thư mục `api/`. Thư mục `secrets/` ở **gốc project** vốn đã nằm ngoài context, nên không được gửi cho builder ngay từ đầu. Dòng `secrets/` trong `api/.dockerignore` giúp ngăn việc vô tình thêm một thư mục secrets **bên trong api/** vào context sau này.
+Because the context is `./api`, this file controls what is excluded inside the `api/` directory. The `secrets/` directory at the **project root** is already outside the context, so it is not sent to the builder in the first place. The `secrets/` line in `api/.dockerignore` helps prevent accidentally adding a secrets directory **inside `api/`** to the context later.
 
-### 6.7. Build và chạy
+### 6.7. Building and Running
 
-Trong thư mục `compose-build-lab`:
+Inside the `compose-build-lab` directory:
 
 ~~~bash
 docker compose config --quiet
@@ -556,30 +556,30 @@ docker compose ps
 docker compose logs --tail=50 api
 ~~~
 
-Giải thích:
+Explanation:
 
-- `config --quiet` kiểm tra cấu hình Compose đọc được; lệnh này **không chạy Dockerfile**.
-- `build api` chủ động build image của service `api` từ source, sử dụng `context` và `dockerfile` đã khai báo.
-- `up -d` tạo và khởi động cả `api` và `db`. Service `db` dùng image có sẵn; `api` chạy từ image đã build.
-- `ps` cho biết trạng thái container và healthcheck.
-- `logs` hỗ trợ chẩn đoán lỗi build đã qua nhưng ứng dụng chưa chạy đúng.
+- `config --quiet` validates that the Compose configuration can be parsed; this command **does not execute the Dockerfile**.
+- `build api` explicitly builds the `api` service image from source using the declared `context` and `dockerfile`.
+- `up -d` creates and starts both `api` and `db`. The `db` service uses the pre-built image; `api` runs from the built image.
+- `ps` shows container status and healthcheck state.
+- `logs` helps diagnose cases where the build succeeded but the application is not running properly.
 
-Để buộc Compose build lại các service có `build` trong một lệnh khi khởi chạy:
+To force Compose to rebuild services that have `build` configured in a single startup command:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Khi sửa `server.js`, cần **build lại image** vì ví dụ dùng `COPY` tại build-time, không bind mount source code. Chỉ khởi động lại container chưa chắc đưa code mới vào image cũ.
+When editing `server.js`, you must **rebuild the image** because this example uses build-time `COPY` rather than bind-mounting the source code. Merely restarting the container will not load new code into the old image.
 
-Kiểm tra từ host:
+Test from the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Ví dụ JSON trả về từ `/`:
+Example JSON returned from `/`:
 
 ~~~json
 {
@@ -588,19 +588,19 @@ Ví dụ JSON trả về từ `/`:
 }
 ~~~
 
-Thời điểm `db_time` là dữ liệu PostgreSQL trả về lúc truy vấn nên thay đổi theo thời gian.
+The `db_time` timestamp comes from PostgreSQL at query time, so it changes over time.
 
-Dọn container và network sau bài:
+Clean up containers and networks after the lesson:
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` mặc định **giữ named volume** `db_data`. Không dùng `down -v` khi còn cần dữ liệu; tùy chọn đó có thể xóa named volume của project.
+By default, `down` **preserves the named volume** `db_data`. Do not run `down -v` while you still need the data; that flag deletes the project's named volumes.
 
-## 7. Cấu trúc nhiều image: build context riêng cho từng service
+## 7. Multi-Image Structure: Dedicated Build Context per Service
 
-Trong repo nhiều thành phần, mỗi service có thể có context và Dockerfile riêng:
+In a multi-component repository, each service can have its own context and Dockerfile:
 
 ~~~text
 workspace/
@@ -634,37 +634,37 @@ services:
       dockerfile: docker/proxy.Dockerfile
 ~~~
 
-- `api` chỉ thấy file trong `services/api` thông qua context của nó.
-- `worker` chỉ thấy file trong `services/worker`.
-- `proxy` có context là cả repo; các lệnh `COPY` trong `docker/proxy.Dockerfile` phải dùng đường dẫn **tính từ root workspace**, chẳng hạn `COPY docker/nginx.conf ...` nếu file đó thực sự tồn tại.
+- `api` only sees files inside `services/api` through its context.
+- `worker` only sees files inside `services/worker`.
+- `proxy` uses the entire repository as its context; `COPY` instructions in `docker/proxy.Dockerfile` must use paths **relative to the workspace root**, such as `COPY docker/nginx.conf ...` if that file exists.
 
-**Lưu ý:** snippet này mô tả vị trí build, không phải một stack thực thi hoàn chỉnh: các Dockerfile và file nguồn phải tồn tại. Các service có thể thêm `networks`, `volumes`, `environment`, `secrets` và `healthcheck` theo nhu cầu.
+**Note:** This snippet illustrates build locations, not a complete runnable stack: the Dockerfiles and source files must exist. Services can also add `networks`, `volumes`, `environment`, `secrets`, and `healthcheck` as needed.
 
-### Khi nhiều service cần thư viện chung
+### When Multiple Services Need Shared Libraries
 
-Nếu `api` và `worker` cùng dùng thư viện ở `packages/common`, bạn cần chọn chiến lược rõ ràng:
+If `api` and `worker` share a library in `packages/common`, choose a clear strategy:
 
-1. Dùng context ở cấp repo để cả hai image có thể truy cập `packages/common`; viết `COPY` theo đường dẫn từ repo và dùng `.dockerignore` phù hợp.
-2. Đóng gói thư viện chung thành package/dependency có phiên bản rồi cài trong mỗi image.
-3. Trong môi trường builder hỗ trợ, cân nhắc **additional build contexts** có tên rõ ràng, thay vì mở rộng toàn bộ context chính.
+1. Use a repository-level context so both images can access `packages/common`; write `COPY` paths relative to the repo root and configure `.dockerignore` appropriately.
+2. Package the shared library as a versioned package/dependency and install it in each image.
+3. In environments where the builder supports it, consider named **additional build contexts** instead of widening the entire primary context.
 
-Không sử dụng `COPY ../packages/common ...` để vượt ra khỏi context: đó không phải đường tắt hợp lệ. Khi context chung là cả repo, bạn cần cẩn thận tránh đưa dữ liệu của những service khác và secret vào quá trình build.
+Do not use `COPY ../packages/common ...` to escape the context: that is not a valid shortcut. When sharing the whole repo as the context, be careful to avoid leaking files from other services or secrets into the build.
 
-### Chọn context theo nhu cầu
+### Choosing Context by Requirement
 
-| Tình huống | Context phù hợp | Lý do |
+| Scenario | Suitable Context | Reason |
 | --- | --- | --- |
-| API độc lập trong `api/` | `./api` | Phạm vi nhỏ, dễ hiểu, dễ cache |
-| Worker độc lập trong `worker/` | `./worker` | Tránh gửi mã không liên quan |
-| Image cần file chung ở repo | `.` hoặc nguồn context bổ sung | Cho phép Dockerfile truy cập đúng tập file cần thiết |
-| Dockerfile đặt trong `docker/`, source trong `api/` | `./api` và `dockerfile: ../docker/api.Dockerfile` | Có thể quản lý Dockerfile tập trung mà không mở context toàn repo |
-| Source chỉ tồn tại ngoài máy builder | Git/remote context nếu workflow hỗ trợ | Cần xác định rõ version/commit để tái tạo |
+| Standalone API in `api/` | `./api` | Small scope, easy to reason about, easy to cache |
+| Standalone worker in `worker/` | `./worker` | Avoids sending unrelated code |
+| Image needs shared repo files | `.` or additional context sources | Grants the Dockerfile access to the exact needed files |
+| Dockerfile in `docker/`, source in `api/` | `./api` and `dockerfile: ../docker/api.Dockerfile` | Centralizes Dockerfiles without opening the whole repo context |
+| Source only exists outside builder host | Git/remote context if workflow supports it | Must specify exact version/commit for reproducibility |
 
-Không có một context tốt nhất cho mọi dự án. Tiêu chí là **đủ file cần thiết, ít file thừa, rõ đường dẫn và dễ tái tạo**.
+There is no single best context for every project. The criteria are **sufficient required files, minimal extra files, clear paths, and reproducibility**.
 
-## 8. `image` kết hợp `build`: tên image, chính sách pull và build
+## 8. Combining `image` with `build`: Image Name, Pull Policy, and Build
 
-Một service có thể khai báo đồng thời:
+A service can declare both simultaneously:
 
 ~~~yaml
 services:
@@ -675,32 +675,32 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-- `build` mô tả **cách tạo image từ source**.
-- `image` cung cấp **tên/tag image** cho service khi build và chạy.
-- Việc Compose có pull image hay build phụ thuộc lệnh và `pull_policy`. Đừng giả định chỉ cần có `build` thì mọi lần `up` đều tự build lại source mới.
+- `build` describes **how to create the image from source**.
+- `image` supplies the **image name/tag** for the service when building and running.
+- Whether Compose pulls or builds the image depends on the command and `pull_policy`. Do not assume that having `build` means every `up` automatically rebuilds new source code.
 
-Các thao tác chủ động:
+Explicit operations:
 
 ~~~bash
 docker compose build api
 docker compose up -d api
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 docker compose up -d --build api
 ~~~
 
-Nếu cần cập nhật base image khi build, có thể dùng:
+If you need to update the base image during a build, you can use:
 
 ~~~bash
 docker compose build --pull api
 ~~~
 
-Tùy chọn `--pull` yêu cầu builder cố gắng lấy các base image mới hơn theo tag; việc dùng image tag không đổi vẫn có thể nhận nội dung khác nếu tag được cập nhật. Để build nghiêm ngặt và kiểm soát supply chain, có thể pin base image theo digest đã được kiểm thử.
+The `--pull` option instructs the builder to try fetching newer base images matching the tag; using an unchanged image tag can still yield different content if the tag has been updated. For strict builds and supply-chain control, pin base images by a tested digest.
 
-### Không nhầm `build.args` với biến runtime
+### Do Not Confuse `build.args` with Runtime Variables
 
 ~~~yaml
 services:
@@ -713,18 +713,18 @@ services:
       APP_ENV: development
 ~~~
 
-- `args` truyền tham số cho Dockerfile `ARG APP_VERSION` lúc **build image**.
-- `environment` cấp biến cho tiến trình trong container lúc **runtime**.
+- `args` passes parameters to Dockerfile `ARG APP_VERSION` at **image build time**.
+- `environment` supplies variables to the container process at **runtime**.
 
-Nếu Dockerfile không tham chiếu `ARG APP_VERSION`, build arg không làm thay đổi hành vi của image. Nếu ứng dụng cần `APP_VERSION` khi chạy, cần thiết kế cách chuyển nó thành image metadata hoặc biến runtime có chủ đích.
+If the Dockerfile does not reference `ARG APP_VERSION`, the build arg has no effect on the image behavior. If the application needs `APP_VERSION` at runtime, intentionally design how to pass it into image metadata or a runtime variable.
 
-**Không truyền mật khẩu hay access token qua `build.args`.** Giá trị có thể bị ghi lại trong metadata hoặc dấu vết build. Dùng build secrets với BuildKit cho secret chỉ cần trong lúc build; dùng Compose runtime secrets cho secret chỉ cần trong container đang chạy.
+**Do not pass passwords or access tokens via `build.args`.** Values may be recorded in build metadata or build traces. Use BuildKit build secrets/SSH mounts for secrets needed only during build; use Compose runtime secrets for secrets needed only in the running container.
 
-## 9. Build cache, dependency và tái tạo kết quả
+## 9. Build Cache, Dependencies, and Reproducible Results
 
-Khi chạy `docker compose build`, builder có thể dùng cache của các bước trước để không làm lại toàn bộ. Thứ tự lệnh trong Dockerfile ảnh hưởng mức độ tái sử dụng cache.
+When running `docker compose build`, the builder can reuse cache from previous steps instead of redoing everything. Instruction order in the Dockerfile affects cache reuse.
 
-Ví dụ Node.js:
+Node.js example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -737,11 +737,11 @@ COPY server.js ./
 CMD ["node", "server.js"]
 ~~~
 
-- Thay `server.js` thường chỉ khiến các bước sau lệnh `COPY server.js` phải cập nhật.
-- Thay `package.json` có thể khiến bước cài dependencies chạy lại.
-- Thay base image `node:22-alpine` hoặc ép pull image mới có thể ảnh hưởng nhiều lớp cache hơn.
+- Changing `server.js` usually only forces steps after `COPY server.js` to re-run.
+- Changing `package.json` invalidates and re-runs the dependency installation step.
+- Changing the `node:22-alpine` base image or forcing a new image pull can invalidate many more cached layers.
 
-Với dự án có lockfile, khuyến nghị:
+For projects with a lockfile, the recommendation is:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -755,61 +755,61 @@ USER node
 CMD ["node", "server.js"]
 ~~~
 
-`npm ci` sử dụng lockfile để cài đặt dependency nhất quán hơn. File `package-lock.json` phải tồn tại trong context; nếu không, bước `COPY` thất bại.
+`npm ci` uses the lockfile for more consistent dependency installation. `package-lock.json` must exist in the context; otherwise, the `COPY` step fails.
 
-### Khi nào dùng `--no-cache`?
+### When to Use `--no-cache`?
 
 ~~~bash
 docker compose build --no-cache api
 ~~~
 
-Lệnh này yêu cầu không dùng cache build cho `api`, hữu ích khi điều tra lỗi do cache. Nhưng nó không tự sửa lỗi path, cũng không tự bảo đảm dùng base image mới nhất. Nếu cần kiểm tra cập nhật base image, cân nhắc `--pull` cùng các kiểm soát phiên bản phù hợp.
+This command tells the builder not to use the build cache for `api`, which is useful when investigating cache-related issues. However, it does not automatically fix path errors, nor does it guarantee the latest base image is used. To check for base image updates, consider `--pull` along with appropriate version controls.
 
-### Build context và tính tái tạo trong CI
+### Build Context and Reproducibility in CI
 
-Đối với pipeline kiểm thử tích hợp:
+For integration test pipelines:
 
-- Commit `compose.yaml`, Dockerfile và dependency lockfile vào Git.
-- Pin phiên bản image, hoặc digest khi cần mức tái tạo cao.
-- Dùng `.dockerignore` để ngăn dữ liệu thừa và file nhạy cảm trong context.
-- Chọn tên project riêng khi chạy nhiều stack cùng Engine; tách host port hoặc dùng mạng nội bộ.
-- Đảm bảo secret được cung cấp qua CI secrets, không đi vào image.
-- Chạy `docker compose config --quiet`, build image rồi kiểm thử service/healthcheck thật. Build thành công không thay cho test tích hợp.
+- Commit `compose.yaml`, Dockerfiles, and dependency lockfiles to Git.
+- Pin image versions, or digests when high reproducibility is required.
+- Use `.dockerignore` to exclude redundant data and sensitive files from the context.
+- Choose a distinct project name when running multiple stacks on the same Engine; isolate host ports or use internal networks.
+- Ensure secrets are provided via CI secrets and do not enter the image.
+- Run `docker compose config --quiet`, build the images, and then run real service/healthcheck tests. A successful build is not a substitute for integration tests.
 
-## 10. Kiểm tra đúng đường dẫn trước khi build
+## 10. Verifying Paths Before Building
 
-### 10.1. `docker compose config` kiểm tra cấu hình
+### 10.1. `docker compose config` to Validate Configuration
 
 ~~~bash
 docker compose config --quiet
 docker compose config
 ~~~
 
-`config --quiet` phát hiện nhiều lỗi về cấu trúc Compose và nội suy biến. `config` hiển thị cấu hình được Compose chuẩn hóa, giúp quan sát `build.context` và `build.dockerfile` mà Compose đọc. Lưu ý đầu ra có thể chứa các giá trị cấu hình nhạy cảm nếu dự án đặt chúng trực tiếp trong environment.
+`config --quiet` catches many Compose structural and variable interpolation errors. `config` outputs the normalized Compose configuration, letting you inspect the `build.context` and `build.dockerfile` that Compose resolves. Note that the output may contain sensitive configuration values if the project places them directly in `environment`.
 
-**Giới hạn:** `config` không nhất thiết kiểm tra mọi file `COPY`, nội dung Dockerfile hay việc registry có thể truy cập. Cần chạy build thật để phát hiện những lỗi ở giai đoạn builder.
+**Limitation:** `config` does not necessarily validate every `COPY` file, Dockerfile contents, or registry reachability. You must run an actual build to catch errors at the builder stage.
 
-### 10.2. Build từng service và quan sát log
+### 10.2. Building Individual Services and Inspecting Logs
 
 ~~~bash
 docker compose build api
 docker compose build --progress=plain api
 ~~~
 
-Tùy chọn `--progress=plain` (khi được builder hỗ trợ) giúp hiện log theo bước rõ hơn để xác định lệnh `COPY` hoặc `RUN` nào đang thất bại. Nếu Compose/plugin của bạn không nhận tùy chọn, dùng `docker compose build api` và xem output mặc định.
+The `--progress=plain` option (when supported by the builder) shows step-by-step logs more clearly to pinpoint which `COPY` or `RUN` instruction is failing. If your Compose/plugin version does not recognize the option, run `docker compose build api` and inspect the default output.
 
-Các thông tin hữu ích:
+Useful indicators:
 
-| Dấu hiệu trong log | Gợi ý điều tra |
+| Log Symptom | Investigation Hint |
 | --- | --- |
-| Không tìm thấy Dockerfile | Kiểm tra `dockerfile` tương đối với `context` |
-| `COPY ... not found` | Tìm file theo **gốc context**, kiểm tra `.dockerignore` |
-| Build context quá lớn | Context có quá nhiều file; cần thu nhỏ hoặc điều chỉnh `.dockerignore` |
-| `RUN npm ci` thất bại | Lockfile không tồn tại/không khớp hoặc lỗi mạng/dependency |
-| Pull base image thất bại | Tag, registry, DNS, proxy hoặc quyền truy cập registry |
-| Code đổi nhưng container chưa đổi | Image chưa build lại hoặc container vẫn dùng image cũ |
+| Dockerfile not found | Check `dockerfile` relative to `context` |
+| `COPY ... not found` | Check files relative to the **context root**, check `.dockerignore` |
+| Build context too large | Context contains too many files; narrow it or adjust `.dockerignore` |
+| `RUN npm ci` failed | Missing/mismatched lockfile or network/dependency error |
+| Base image pull failed | Tag, registry, DNS, proxy, or registry permissions |
+| Code changed but container unchanged | Image was not rebuilt or container is still using old image |
 
-### 10.3. Xác định project và Docker context
+### 10.3. Identifying the Project and Docker Context
 
 ~~~bash
 docker context show
@@ -817,38 +817,38 @@ docker compose config --services
 docker compose ps
 ~~~
 
-Docker context quyết định Engine hiện hành. Nếu CLI kết nối đến Engine từ xa, file source của **local build context** được Compose/builder xử lý và truyền theo cơ chế build, còn bind mount lúc runtime lại chịu các ràng buộc của Engine nơi container chạy. Không nên lấy kết quả `ls` trên laptop để kết luận một đường dẫn runtime bind mount có trên máy Engine từ xa.
+The Docker context determines the active Engine. If the CLI connects to a remote Engine, **local build context** source files are processed and transferred by Compose/builder according to build mechanics, whereas runtime bind mounts are subject to constraints of the remote Engine host where the container runs. Do not rely on `ls` output on your laptop to assume a runtime bind-mount path exists on a remote Engine host.
 
-## 11. Những lỗi phổ biến về `context` và `dockerfile`
+## 11. Common `context` and `dockerfile` Errors
 
-| Lỗi / triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Error / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `failed to read dockerfile` / `no such file or directory` | `dockerfile` trỏ sai, tưởng đường dẫn tương đối từ `compose.yaml` | Tính đường dẫn Dockerfile **từ context**, xác nhận file có thật |
-| `COPY ... not found` hoặc `failed to calculate checksum` | File không nằm trong context hoặc bị `.dockerignore` loại | Kiểm tra gốc context, đường dẫn `COPY` và quy tắc ignore |
-| `COPY ../shared ...` không hoạt động | Cố lấy file nằm ngoài context | Chuyển context lên phạm vi thích hợp hoặc dùng cơ chế additional context hợp lệ |
-| Build gửi quá nhiều dữ liệu | Dùng `context: .` cho cả repo có log, artifact, dependency | Thu nhỏ context và thêm `.dockerignore` |
-| Chuyển context từ `./api` sang `.` làm build lỗi | Các lệnh `COPY` vẫn dùng đường dẫn cũ | Viết lại nguồn `COPY` theo **context mới** |
-| Có `Dockerfile.dev` nhưng builder vẫn dùng `Dockerfile` | Chưa khai báo `dockerfile: Dockerfile.dev` | Chọn Dockerfile rõ ràng trong long syntax |
-| `npm ci` báo thiếu lockfile | Chưa có `package-lock.json` hoặc ignore nhầm | Tạo/commit lockfile, đảm bảo nằm trong context |
-| Thay source nhưng API vẫn cũ | Container chạy image chưa build lại hoặc không mount code | Dùng `docker compose up -d --build`; kiểm tra image và service |
-| API build được nhưng không kết nối DB | Lỗi runtime: hostname, secret, healthcheck, network | Kiểm tra `docker compose logs`, `ps`, `DB_HOST: db` và secret |
-| Build arg không xuất hiện trong container | `ARG` chỉ có hiệu lực build-time | Khai báo runtime `environment` hoặc thiết kế chuyển giá trị có chủ đích |
-| Image chứa file nhạy cảm | Secret nằm trong context và bị `COPY` vào image | Bỏ khỏi build context, sửa Dockerfile, cấp secret đúng giai đoạn; không chỉ xóa secret ở layer sau |
-| Hai stack build/chạy cùng lúc xung đột | Cùng project name/tag/host port hoặc dùng cache/output chung | Đặt tên project/tag rõ ràng và phân bổ cổng riêng; quản lý build CI có kiểm soát |
+| `failed to read dockerfile` / `no such file or directory` | `dockerfile` points to the wrong file, mistakenly written relative to `compose.yaml` | Resolve Dockerfile path **from the context**, confirm the file exists |
+| `COPY ... not found` or `failed to calculate checksum` | File is outside the context or excluded by `.dockerignore` | Check context root, `COPY` path, and ignore rules |
+| `COPY ../shared ...` does not work | Attempting to access a file outside the context | Move context up to an appropriate scope or use a valid additional context mechanism |
+| Build sends too much data | Using `context: .` for an entire repo containing logs, artifacts, dependencies | Narrow the context and add `.dockerignore` |
+| Switching context from `./api` to `.` breaks the build | `COPY` instructions still use old paths | Rewrite `COPY` sources relative to the **new context** |
+| `Dockerfile.dev` exists but builder still uses `Dockerfile` | `dockerfile: Dockerfile.dev` not declared | Explicitly specify the Dockerfile in long syntax |
+| `npm ci` reports missing lockfile | Missing `package-lock.json` or accidentally ignored | Generate/commit lockfile and ensure it is in the context |
+| Source changed but API remains old | Container runs an unbuilt image or lacks code mount | Use `docker compose up -d --build`; inspect image and service |
+| API builds fine but fails to connect to DB | Runtime error: hostname, secret, healthcheck, network | Check `docker compose logs`, `ps`, `DB_HOST: db`, and secrets |
+| Build arg does not appear in container | `ARG` is effective at build-time only | Declare runtime `environment` or intentionally pass the value |
+| Image contains sensitive files | Secret was in context and copied via `COPY` into image | Remove from build context, fix Dockerfile, supply secrets at the right stage; do not just delete in a later layer |
+| Two stacks building/running simultaneously conflict | Shared project name/tag/host port or shared cache/output | Use distinct project names/tags and allocate separate ports; manage CI builds carefully |
 
-### Quy trình chẩn đoán ngắn
+### Short Diagnostic Workflow
 
 ~~~text
-Xác định file Compose thực sự được dùng
+Identify the actual Compose file being used
                  │
                  ▼
 docker compose config --quiet
                  │
                  ▼
-Kiểm tra context từ project và Dockerfile từ context
+Check context relative to project and Dockerfile relative to context
                  │
                  ▼
-Soát đường dẫn COPY/ADD + .dockerignore
+Review COPY/ADD paths + .dockerignore
                  │
                  ▼
 docker compose build api
@@ -857,11 +857,11 @@ docker compose build api
 docker compose up -d + ps + logs + healthcheck
 ~~~
 
-Trong bước đầu, nếu dùng nhiều file `-f`, hãy xét thứ tự merge và cơ sở đường dẫn, không tự suy từ vị trí của file override. Khi builder báo lỗi, xác định lỗi thuộc **context/Dockerfile**, **dependency**, hay **runtime**, rồi sửa đúng lớp.
+In the first step, when using multiple `-f` files, consider the merge order and path base rather than assuming paths resolve from an override file's location. When the builder reports an error, determine whether it belongs to **context/Dockerfile**, **dependencies**, or **runtime**, then fix the appropriate layer.
 
-## 12. Câu hỏi tự kiểm tra và bài tập thực hành
+## 12. Self-Check Questions and Hands-On Exercises
 
-**Bài 1 — Đường dẫn từ context.** Với cấu trúc:
+**Exercise 1 — Path from Context.** Given the structure:
 
 ~~~text
 repo/
@@ -873,11 +873,11 @@ repo/
     └── server.js
 ~~~
 
-Viết `build.context` và `build.dockerfile` sao cho context là `./src` và Dockerfile ở `./docker/Api.Dockerfile`. Giải thích vì sao trong Dockerfile, `COPY package.json ./` đúng, còn `COPY src/package.json ./` sai cho context này.
+Write `build.context` and `build.dockerfile` so that the context is `./src` and the Dockerfile is `./docker/Api.Dockerfile`. Explain why in the Dockerfile, `COPY package.json ./` is correct while `COPY src/package.json ./` is wrong for this context.
 
-**Bài 2 — Đổi context.** Chuyển context từ `./src` sang `.` trong cùng repo. Cần đổi lệnh `COPY package.json ./` thành lệnh nào để vẫn lấy đúng file? Thư mục nào lúc này có nguy cơ bị đưa vào build context nhiều hơn?
+**Exercise 2 — Changing Context.** Switch the context from `./src` to `.` in the same repo. How must `COPY package.json ./` be updated to still grab the right file? Which directory is now at higher risk of being pulled into the build context unnecessarily?
 
-**Bài 3 — Phân biệt build và runtime.** Giải thích sự khác nhau giữa:
+**Exercise 3 — Build vs. Runtime.** Explain the difference between:
 
 ~~~yaml
 services:
@@ -890,20 +890,20 @@ services:
       APP_MODE: development
 ~~~
 
-Tham số nào có mặt trong bước Dockerfile `ARG APP_MODE`? Biến nào được tiến trình trong container nhận tại runtime?
+Which parameter is available during the Dockerfile `ARG APP_MODE` step? Which variable does the process inside the container receive at runtime?
 
-**Bài 4 — Chẩn đoán `COPY`.** `api/.dockerignore` có dòng `package-lock.json`, còn Dockerfile dùng `COPY package.json package-lock.json ./`. Vì sao build thất bại dù file lock có trên disk? Sửa ở đâu?
+**Exercise 4 — Diagnosing `COPY`.** `api/.dockerignore` contains `package-lock.json`, while the Dockerfile uses `COPY package.json package-lock.json ./`. Why does the build fail even though the lockfile exists on disk? Where should this be fixed?
 
-**Bài 5 — Tạo stack thực tế.** Tạo đủ các file ở mục 6, chạy `docker compose config --quiet`, `build api` và `up -d`. Gọi `/health`, rồi đổi giá trị `service` trong `server.js`, build lại để kiểm tra thay đổi xuất hiện.
+**Exercise 5 — Build a Real Stack.** Create all the files from Section 6, run `docker compose config --quiet`, `build api`, and `up -d`. Call `/health`, then change the `service` value in `server.js` and rebuild to verify the change appears.
 
-**Bài 6 — Nhiều service.** Với repo gồm `services/api` và `services/worker`, hãy viết cấu hình `build` riêng cho mỗi service. Giải thích tại sao không nên để cả hai vô tình dùng cùng một context quá lớn.
+**Exercise 6 — Multiple Services.** Given a repo with `services/api` and `services/worker`, write separate `build` configurations for each service. Explain why both should not accidentally share an overly broad context.
 
-**Bài 7 — Dockerfile ngoài context.** Đặt Dockerfile của API ở `docker/api.Dockerfile`, vẫn giữ `context: ./api`. Cấu hình `dockerfile` là gì? File `COPY package.json` được lấy ở đâu? Vì sao Dockerfile ngoài context không có nghĩa `COPY ../secrets/...` được phép?
+**Exercise 7 — Dockerfile Outside Context.** Place the API Dockerfile at `docker/api.Dockerfile` while keeping `context: ./api`. What is the `dockerfile` setting? Where is `COPY package.json` read from? Why does having the Dockerfile outside the context not permit `COPY ../secrets/...`?
 
-**Bài 8 — Quy trình CI.** Hãy thiết kế các bước kiểm tra cho service build từ source: xác thực Compose YAML, build image, khởi động API + PostgreSQL, chờ healthcheck, gọi endpoint và dọn stack. Nêu cách giữ secret ngoài image và volume database không bị xóa nhầm.
+**Exercise 8 — CI Workflow.** Design the verification steps for a service built from source: validate Compose YAML, build the image, start API + PostgreSQL, wait for healthcheck, call endpoints, and clean up the stack. Describe how to keep secrets out of the image and ensure the database volume is not accidentally deleted.
 
-**Tiêu chí hoàn thành:** Bạn xác định được gốc build context và đường dẫn Dockerfile trong ít nhất hai cấu trúc repo, giải thích đúng nguồn `COPY`, viết `build` dạng ngắn/dài, sử dụng `.dockerignore`, chủ động build image và phân biệt lỗi build-time với lỗi runtime trong Compose.
+**Completion Criteria:** You can identify the build context root and Dockerfile path in at least two repository structures, explain `COPY` sources accurately, write short/long `build` syntax, use `.dockerignore`, explicitly build images, and distinguish build-time errors from runtime errors in Compose.
 
-## Kết luận
+## Conclusion
 
-`build.context` quyết định **file nào builder có thể nhìn thấy**, `build.dockerfile` quyết định **bản hướng dẫn build nào được dùng**, còn `COPY`/`ADD` lấy nguồn theo **gốc context**. Phân biệt ba hệ quy chiếu này giúp tránh phần lớn lỗi “file not found” và giữ image gọn, có thể tái tạo. Trong một stack Docker Compose, xây dựng image đúng chỉ là bước đầu: sau đó service vẫn phải được chạy với network, volume, biến môi trường, secrets và healthcheck thích hợp. Kết hợp cấu trúc thư mục rõ ràng, ignore file, lệnh build và kiểm tra runtime là nền tảng để dựng môi trường phát triển hoặc kiểm thử tích hợp đáng tin cậy.
+`build.context` determines **which files the builder can see**, `build.dockerfile` determines **which build instructions are used**, and `COPY`/`ADD` resolve sources from the **context root**. Separating these three frames of reference prevents most "file not found" errors and keeps images lean and reproducible. In a Docker Compose stack, building the image properly is only the first step: the service must still run with the proper networks, volumes, environment variables, secrets, and healthchecks. Combining a clear directory layout, ignore files, build commands, and runtime verification forms the foundation for reliable development and integration testing environments.

@@ -1,44 +1,44 @@
-# Phân tích ảnh hưởng của số tài nguyên, data source và đồ thị phụ thuộc
+# Analyzing the impact of resource counts, data sources, and the dependency graph
 
-Thời gian chạy Terraform phụ thuộc vào nhiều yếu tố hơn số dòng HCL. Một cấu hình có vài resource block nhưng mỗi block tạo hàng trăm instance vẫn có thể cần nhiều lần đọc và ghi qua provider. Một cấu hình có ít resource nhưng nhiều data source truy vấn API từ xa cũng có thể chậm. Ngược lại, một cấu hình lớn với nhiều nhánh độc lập đôi khi chạy nhanh hơn cấu hình nhỏ có chuỗi phụ thuộc dài.
+Terraform execution time depends on more than HCL line count. A configuration with just a few resource blocks—where each block creates hundreds of instances—can still require many provider reads and writes. A configuration with few resources but many data sources querying remote APIs can also be slow. Conversely, a large configuration with many independent branches sometimes runs faster than a small one with a long dependency chain.
 
-Để tối ưu đúng chỗ, cần xem Terraform như một đồ thị công việc. Resource và data source tạo ra các thao tác cần thực hiện; dependency edge quy định thao tác nào phải chờ thao tác nào; provider và API cloud quyết định độ trễ, giới hạn tốc độ và khả năng chạy song song. State, backend, module boundary và cách khai báo input cũng ảnh hưởng đến phạm vi công việc.
+To optimize effectively, view Terraform as a graph of operations. Resources and data sources generate the operations to execute; dependency edges dictate which operations must wait for others; providers and cloud APIs determine latency, rate limits, and concurrency capacity. State, backend, module boundaries, and input declarations also shape the scope of work.
 
-Bài này giải thích tác động của số lượng resource, data source và cấu trúc dependency graph; hướng dẫn đọc dấu hiệu nghẽn, giảm truy vấn dư thừa, kiểm soát concurrency, thiết kế module/state và đo hiệu năng trước sau khi tối ưu. Mục tiêu là rút ngắn plan/apply mà vẫn giữ tính chính xác, khả năng truy vết và an toàn của thay đổi.
+This lesson explains the impact of resource counts, data sources, and dependency graph structure; shows how to spot bottlenecks, eliminate redundant queries, control concurrency, design modules/state, and measure performance before and after optimization. The goal is to shorten plan/apply cycles while preserving accuracy, traceability, and change safety.
 
-## 1. Mô hình thời gian của một lần chạy Terraform
+## 1. Timing model of a Terraform run
 
-Một lần chạy Terraform thường trải qua nhiều giai đoạn:
+A Terraform run typically goes through several stages:
 
-1. Khởi tạo working directory, backend và provider.
-2. Đọc cấu hình HCL, module và dependency.
-3. Đọc state hiện tại.
-4. Refresh resource và đánh giá data source khi cần.
-5. Xây dựng graph và tính toán thay đổi.
-6. Thực hiện các thao tác có trong plan khi apply.
-7. Ghi state và hoàn tất backend operation.
+1. Initialize the working directory, backend, and providers.
+2. Read HCL configuration, modules, and dependencies.
+3. Read current state.
+4. Refresh resources and evaluate data sources as needed.
+5. Build the graph and compute changes.
+6. Execute planned operations during apply.
+7. Write state and complete backend operations.
 
-Không phải mọi lệnh đều thực hiện toàn bộ các bước với cùng mức độ. `terraform init` chủ yếu chuẩn bị backend, provider và module; `terraform plan` đọc state, gọi provider để refresh/đọc dữ liệu và tạo kế hoạch; `terraform apply` thực hiện thay đổi rồi cập nhật state.
+Not every command executes all steps to the same degree. `terraform init` mainly prepares the backend, providers, and modules; `terraform plan` reads state, calls providers to refresh/read data, and builds the plan; `terraform apply` performs changes and updates state.
 
-Thời gian có thể bị chi phối bởi:
+Runtime can be dominated by:
 
-| Thành phần | Công việc có thể tốn thời gian |
+| Component | Potentially expensive work |
 | --- | --- |
-| Số resource instance | Refresh, đọc thuộc tính, tính diff và thực hiện create/update/delete |
-| Data source | Truy vấn API, phân trang, lọc và chờ dependency |
-| Dependency graph | Chờ các thao tác tiền nhiệm và giới hạn song song |
-| Provider/API | Độ trễ mạng, throttling, retry và timeout |
-| State/backend | Đọc, khóa, ghi state và truyền dữ liệu |
-| Init/dependency | Tải provider, module và kiểm tra version |
-| Biểu thức/cấu hình | Đánh giá locals, expressions, dynamic blocks và output |
+| Resource instance count | Refreshing, reading attributes, computing diffs, and running create/update/delete |
+| Data sources | API queries, pagination, filtering, and waiting on dependencies |
+| Dependency graph | Waiting on upstream operations and concurrency limits |
+| Provider/API | Network latency, throttling, retries, and timeouts |
+| State/backend | Reading, locking, writing state, and data transfer |
+| Init/dependencies | Downloading providers, modules, and checking versions |
+| Expressions/configuration | Evaluating locals, expressions, dynamic blocks, and outputs |
 
-Vì vậy, số resource chỉ là một chỉ báo. Muốn biết nguyên nhân, hãy đo riêng thời gian init, plan, apply, số lần gọi API, số lần retry và hình dạng dependency graph.
+Therefore, resource count is only one indicator. To identify the root cause, measure init, plan, and apply times separately alongside API call counts, retries, and dependency graph shape.
 
-## 2. Resource block không đồng nghĩa với số resource instance
+## 2. A resource block does not equal a single resource instance
 
-Một resource block có thể tạo một hoặc nhiều instance. Số instance phụ thuộc `count` hoặc `for_each`.
+One resource block can create one or multiple instances. The instance count depends on `count` or `for_each`.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -48,24 +48,24 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Một block trên tạo 20 resource instance. Khi Terraform quản lý nhiều instance, nó phải theo dõi từng địa chỉ trong state và có thể phải gọi provider để refresh từng đối tượng. Số lần gọi API thực tế phụ thuộc provider, loại resource và cách API của dịch vụ hoạt động; không nên giả định mỗi instance luôn tương ứng đúng một HTTP request.
+This single block creates 20 resource instances. When Terraform manages many instances, it tracks every address in state and may call the provider to refresh each object. The actual number of API calls depends on the provider, resource type, and how the service API works; do not assume every instance always corresponds to exactly one HTTP request.
 
-Số lượng resource instance lớn có thể làm tăng:
+Large resource instance counts can increase:
 
-- Thời gian refresh và số lần đọc trạng thái từ cloud.
-- Kích thước state và lượng dữ liệu backend phải xử lý.
-- Số node trong graph và lượng diff cần đánh giá.
-- Số thao tác create/update/delete trong apply.
-- Khả năng chạm quota hoặc rate limit của provider/API.
-- Thời gian review plan và nguy cơ bỏ sót thay đổi quan trọng.
+- Refresh time and status reads from the cloud.
+- State size and data volume handled by the backend.
+- Graph node count and diffs to evaluate.
+- Create/update/delete operations during apply.
+- Likelihood of hitting provider/API quotas or rate limits.
+- Plan review time and risk of overlooking important changes.
 
-Các nested block như `ebs`, `network_interface` hoặc `ingress` thường là thuộc tính nằm trong một resource, không tự tạo resource instance độc lập. `dynamic` block giúp sinh cấu hình nested block; nó không tự tạo một Terraform resource graph node cho mỗi phần tử.
+Nested blocks like `ebs`, `network_interface`, or `ingress` are typically attributes within a single resource and do not create independent resource instances. `dynamic` blocks generate nested block configurations; they do not create a separate Terraform resource graph node per element.
 
-## 3. Chọn count hay for_each để quản lý tập tài nguyên
+## 3. Choosing count or for_each to manage resource collections
 
-`count` phù hợp khi các instance có thể được nhận diện ổn định bằng chỉ số hoặc khi số lượng là mục tiêu chính. `for_each` phù hợp khi mỗi đối tượng có một khóa ổn định và dữ liệu riêng.
+`count` is appropriate when instances can be stably identified by index or when quantity is the primary goal. `for_each` is appropriate when each object has a stable key and distinct configuration data.
 
-Ví dụ dùng map với `for_each`:
+Example using a map with `for_each`:
 
 ```hcl
 variable "workers" {
@@ -84,29 +84,29 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Địa chỉ instance sẽ có dạng `aws_instance.worker["batch-a"]`. Khóa map giúp nhận diện đối tượng theo ý nghĩa. Nếu xóa một phần tử khỏi giữa danh sách dùng `count`, chỉ số của các phần tử phía sau có thể thay đổi và dẫn tới diff hoặc replacement ngoài dự kiến. Với `for_each`, các phần tử còn lại giữ nguyên địa chỉ nếu khóa không đổi.
+Instance addresses look like `aws_instance.worker["batch-a"]`. Map keys identify objects meaningfully. If an item is removed from the middle of a list using `count`, subsequent element indices shift and can cause unexpected diffs or replacements. With `for_each`, remaining elements keep their addresses as long as their keys stay unchanged.
 
-Tối ưu địa chỉ resource chủ yếu giảm churn và làm plan dễ hiểu hơn; nó không làm biến mất chi phí refresh của các instance đang được quản lý. Tránh tạo map key từ dữ liệu không ổn định hoặc giá trị chỉ biết sau apply.
+Optimizing resource addressing mainly reduces churn and makes plans easier to understand; it does not eliminate the refresh cost of managed instances. Avoid building map keys from unstable data or values only known after apply.
 
-## 4. Số lượng resource và chi phí refresh
+## 4. Resource count and refresh cost
 
-Khi plan, Terraform thường refresh các resource được quản lý để so sánh state với trạng thái từ xa. Một resource có thể cần một hoặc nhiều thao tác đọc tùy provider. Một số provider gom nhiều thuộc tính vào cùng API call; một số khác cần truy vấn bổ sung.
+During plan, Terraform normally refreshes managed resources to compare state against remote infrastructure. A resource may require one or multiple read operations depending on the provider. Some providers batch attributes into a single API call; others require supplemental queries.
 
-Khi số resource tăng, hãy quan sát:
+As resource counts grow, monitor:
 
-- Resource nào có API read chậm.
-- Loại resource nào được refresh nhiều nhất.
-- API nào trả về nhiều dữ liệu hoặc cần phân trang.
-- Có nhiều resource cùng đọc một đối tượng dùng chung không.
-- Có resource không còn cần quản lý nhưng vẫn tồn tại trong state không.
+- Which resources have slow read APIs.
+- Which resource types are refreshed most frequently.
+- Which APIs return large payloads or require pagination.
+- Whether multiple resources read the same shared object.
+- Whether resources exist in state that no longer need management.
 
-Không xóa resource khỏi cấu hình chỉ để làm plan nhanh hơn nếu Terraform vẫn cần quản lý vòng đời của nó. Nếu resource không còn thuộc phạm vi quản lý, thực hiện quy trình chuyển giao hoặc loại khỏi state có kiểm soát theo thiết kế ownership.
+Do not remove resources from configuration just to speed up plans if Terraform still needs to manage their lifecycle. If a resource falls out of scope, follow a controlled handoff or state removal workflow per ownership design.
 
-## 5. Data source tạo thêm công việc đọc dữ liệu
+## 5. Data sources add read work
 
-Data source cho phép Terraform truy vấn thông tin từ provider, ví dụ tìm VPC, subnet, AMI, image, IAM policy hoặc thông tin tài khoản. Data source thường được đọc trong plan khi các đối số đã biết. Nếu đối số phụ thuộc giá trị chỉ có sau apply hoặc có dependency cần chờ, Terraform có thể trì hoãn việc đọc tới apply.
+Data sources let Terraform query information from providers, such as looking up VPCs, subnets, AMIs, images, IAM policies, or account details. Data sources are usually read during plan when their arguments are known. If arguments depend on values only available after apply or on pending dependencies, Terraform may defer reading until apply.
 
-Ví dụ:
+Example:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -122,17 +122,17 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Data source cần gọi provider để tìm kết quả. Filter càng rộng thì API có thể phải trả về nhiều đối tượng hơn; provider có thể cần phân trang hoặc thực hiện thêm bước chọn kết quả. Một data source tìm kiếm theo tên chung có thể chậm và dễ trả về nhiều kết quả không mong muốn.
+Data sources call providers to locate results. Broader filters can cause the API to return more objects; the provider may need to paginate or perform extra filtering steps. A data source searching by a generic name can be slow and risk matching unintended results.
 
-Hãy giới hạn truy vấn bằng owner, ID, tag, region, trạng thái và các thuộc tính có ý nghĩa. Nếu đã biết ID ổn định và phù hợp với quy trình, cân nhắc truyền ID đã được phê duyệt thay vì tìm kiếm rộng ở mỗi plan.
+Narrow queries using owner, ID, tags, region, status, and meaningful attributes. When a stable ID is already known and fits the workflow, consider passing the approved ID rather than running a broad search on every plan.
 
-## 6. Phân biệt số lần tham chiếu với số lần truy vấn
+## 6. Distinguishing reference count from query count
 
-Khi một data source được khai báo một lần, nhiều resource hoặc module có thể tham chiếu cùng kết quả của nó. Việc dùng cùng một thuộc tính data source ở nhiều chỗ không có nghĩa mỗi lần tham chiếu lại tạo một truy vấn API mới.
+When a data source is declared once, multiple resources or modules can reference its result. Using the same data source attribute in multiple places does not mean each reference triggers a new API query.
 
-Ngược lại, nếu nhiều module con tự khai báo các data source giống nhau, Terraform có thể phải đánh giá nhiều block và tạo thêm các lần đọc từ provider. Điều này thường xảy ra khi mỗi module tự tìm VPC, subnet, zone hoặc image dù root module đã có thông tin đó.
+Conversely, if multiple child modules each declare identical data sources, Terraform may evaluate multiple blocks and trigger extra provider reads. This commonly occurs when every module looks up the VPC, subnet, zone, or image even though the root module already holds that information.
 
-Một cách tổ chức rõ ràng là đọc dữ liệu dùng chung ở root module rồi truyền kết quả qua input:
+A clean pattern is to read shared data in the root module and pass results via inputs:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -150,30 +150,30 @@ module "service_b" {
 }
 ```
 
-Ví dụ cho thấy hai module nhận cùng một VPC ID từ một data source. Chỉ tập trung truy vấn ở root khi các module thực sự dùng cùng một đối tượng và cùng một phạm vi quyền. Nếu mỗi module cần dữ liệu khác nhau, giữ data source riêng với filter cụ thể thay vì tạo một lookup tổng quát khó kiểm soát.
+This example shows two modules receiving the same VPC ID from a single data source. Centralize queries at the root only when modules truly share the same object and permission scope. If each module needs different data, keep separate data sources with specific filters rather than building a hard-to-control generic lookup.
 
-## 7. Data source có thể làm giá trị plan trở thành unknown
+## 7. Data sources can make plan values unknown
 
-Nếu data source chỉ có thể đọc sau khi một resource thay đổi, giá trị trả về có thể chưa biết trong plan. Terraform sẽ thể hiện một số thuộc tính là unknown cho tới apply.
+If a data source can only be read after a resource changes, its return values may be unknown during plan. Terraform will display affected attributes as unknown until apply.
 
-Ví dụ, một data source phụ thuộc vào một resource vừa được tạo hoặc có `depends_on` tới một nhóm resource. Khi đó, Terraform có thể trì hoãn truy vấn vì cần đợi resource đó được tạo/cập nhật trước.
+For example, a data source depending on a newly created resource or having `depends_on` pointing to a resource group may be deferred because it must wait for that resource to be created/updated first.
 
-Điều này có thể làm:
+This can cause:
 
-- Plan hiển thị nhiều giá trị chưa xác định.
-- Một số diff chỉ rõ sau apply.
-- Thêm bước chờ trong dependency graph.
-- Khó review tác động trước khi triển khai.
+- Plans displaying many unknown values.
+- Certain diffs only becoming clear after apply.
+- Extra wait steps in the dependency graph.
+- Harder impact review before deployment.
 
-Không thêm dependency cho data source nếu không có quan hệ thực sự. Nếu truy vấn chỉ cần một input đã biết, truyền input trực tiếp để Terraform có thể đọc sớm trong plan.
+Do not add dependencies to a data source unless a real relationship exists. If a query only requires a known input, pass that input directly so Terraform can read it early during plan.
 
-## 8. Hiểu dependency graph
+## 8. Understanding the dependency graph
 
-Terraform xây dựng đồ thị có hướng để xác định thứ tự các thao tác. Các node đại diện cho resource, data source, module expansion, provider configuration và các bước xử lý liên quan. Các edge thể hiện một thao tác cần kết quả hoặc phải chờ thao tác khác.
+Terraform constructs a directed graph to determine operation ordering. Nodes represent resources, data sources, module expansions, provider configurations, and related steps. Edges represent that one operation needs the result of or must wait for another.
 
-Khi không có dependency giữa hai nhánh, Terraform có thể thực hiện chúng song song trong giới hạn concurrency. Khi có dependency, node phía sau phải đợi các node tiền nhiệm hoàn tất.
+When two branches have no dependency, Terraform can execute them in parallel up to concurrency limits. When a dependency exists, downstream nodes must wait for upstream nodes to finish.
 
-Ví dụ graph:
+Graph example:
 
 ```mermaid
 flowchart TD
@@ -187,15 +187,15 @@ flowchart TD
   L --> T
 ```
 
-VPC là tiền nhiệm của subnet và security group. Hai nhánh này có thể chạy độc lập sau khi VPC sẵn sàng. Instance và load balancer lại phụ thuộc vào các đầu vào tương ứng. Target registration phải chờ cả instance lẫn load balancer.
+The VPC is upstream of subnets and security groups. Those two branches can run independently once the VPC is ready. Instances and the load balancer depend on their respective inputs. Target registration must wait for both instances and the load balancer.
 
-Graph giúp giải thích tại sao một thao tác chưa bắt đầu dù provider có thể xử lý nhiều thao tác song song: nó có thể đang chờ dependency.
+The graph explains why an operation has not started even when the provider can run more tasks concurrently: it may be waiting on a dependency.
 
-## 9. Độ sâu graph và đường găng
+## 9. Graph depth and the critical path
 
-Độ sâu của graph là chiều dài của chuỗi phụ thuộc dài nhất. Chuỗi dài tạo ra một đường găng mà các thao tác phía sau phải chờ.
+Graph depth is the length of the longest dependency chain. A long chain forms a critical path that downstream operations must wait through.
 
-Ví dụ chuỗi tuần tự:
+Sequential chain example:
 
 ```mermaid
 flowchart LR
@@ -206,9 +206,9 @@ flowchart LR
   E --> F[Verification]
 ```
 
-Dù mỗi thao tác riêng lẻ nhanh, tổng thời gian vẫn phải cộng dồn vì mỗi bước chờ bước trước. Tăng `-parallelism` không rút ngắn được một chuỗi phụ thuộc bắt buộc như vậy.
+Even if each individual operation is fast, total time accumulates because each step waits on the previous one. Increasing `-parallelism` cannot speed up a mandatory sequential chain like this.
 
-Ngược lại, graph có nhiều nhánh độc lập có thể tận dụng concurrency:
+In contrast, a graph with many independent branches can leverage concurrency:
 
 ```mermaid
 flowchart TD
@@ -221,11 +221,11 @@ flowchart TD
   D --> F
 ```
 
-Database, cache, queue và monitoring có thể được triển khai song song sau khi network sẵn sàng. Application phải chờ các dịch vụ mà nó thực sự sử dụng.
+Database, cache, queue, and monitoring can be deployed in parallel once the network is ready. The application must wait for the services it actually uses.
 
-## 10. Dùng reference để tạo dependency chính xác
+## 10. Using references to create precise dependencies
 
-Khi resource sử dụng output hoặc thuộc tính của resource khác, Terraform tự suy ra dependency.
+When a resource uses an output or attribute of another resource, Terraform infers the dependency automatically.
 
 ```hcl
 resource "aws_subnet" "private" {
@@ -240,13 +240,13 @@ resource "aws_instance" "application" {
 }
 ```
 
-Resource instance tham chiếu subnet ID, nên Terraform biết instance phải chờ subnet. Đây là dependency hẹp và chính xác: instance không cần chờ mọi resource khác trong module network nếu không sử dụng chúng.
+The instance references the subnet ID, so Terraform knows the instance must wait for the subnet. This is a narrow, accurate dependency: the instance does not have to wait on every other resource in the network module if it does not use them.
 
-Ưu tiên reference rõ ràng thay cho `depends_on` khi có thể. Reference vừa truyền dữ liệu vừa thể hiện quan hệ thực tế trong graph.
+Prefer explicit attribute references over `depends_on` whenever possible. References both pass data and express the actual relationship in the graph.
 
-## 11. Dùng depends_on khi dependency không thể suy ra từ dữ liệu
+## 11. Using depends_on when dependencies cannot be inferred from data
 
-`depends_on` phù hợp khi có quan hệ thứ tự nhưng không có thuộc tính đầu ra nào được tham chiếu trực tiếp. Ví dụ, một workload cần đợi policy hoặc cấu hình quyền được tạo trước, dù HCL không sử dụng output của resource policy.
+`depends_on` is appropriate when an ordering requirement exists but no output attribute is referenced directly. For example, a workload may need an IAM policy or permission configuration created first, even if HCL does not reference the policy attachment's attributes.
 
 ```hcl
 resource "aws_iam_role_policy_attachment" "application" {
@@ -265,15 +265,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ thể hiện một quan hệ thứ tự bổ sung: instance chỉ được tạo sau khi policy attachment hoàn tất. Hãy xác nhận resource thực sự cần chờ policy; dependency không nên được thêm chỉ để làm plan trông có thứ tự.
+This example shows an additional ordering constraint: the instance is created only after the policy attachment completes. Verify that the resource genuinely needs to wait on the policy; dependencies should not be added just to make plans look tidy.
 
-`depends_on` quá rộng có thể làm nhiều node phải chờ dù chúng không cần nhau. Điều này giảm số nhánh độc lập và làm đường găng dài hơn.
+Overly broad `depends_on` declarations can force many nodes to wait unnecessarily. This reduces independent branches and lengthens the critical path.
 
-## 12. Tránh depends_on ở cấp module nếu không cần
+## 12. Avoiding module-level depends_on when unnecessary
 
-Module-level `depends_on` tạo quan hệ giữa module với module và có thể khiến nhiều resource/data source bên trong module bị trì hoãn. Nếu module ứng dụng chỉ cần subnet ID và security group ID, truyền đúng các output đó thường tạo graph chính xác hơn việc bắt cả module ứng dụng chờ toàn bộ module network.
+A module-level `depends_on` creates a dependency between entire modules and can delay many resources and data sources inside the dependent module. If an application module only needs subnet IDs and a security group ID, passing those specific outputs usually builds a much cleaner graph than making the whole application module wait on the entire network module.
 
-Thiết kế tốt:
+Good design:
 
 ```hcl
 module "network" {
@@ -288,87 +288,87 @@ module "application" {
 }
 ```
 
-Trong ví dụ, các input output tạo dependency cụ thể. Không cần thêm `depends_on = [module.network]` nếu những reference này đã thể hiện đủ quan hệ cần thiết.
+In this example, input/output bindings create specific dependencies. Adding `depends_on = [module.network]` is unnecessary when those references already express the required ordering.
 
-Chỉ dùng module-level `depends_on` khi có dependency thực sự không thể biểu diễn qua input/output. Sau đó kiểm tra graph để chắc chắn không trì hoãn các data source hoặc resource không liên quan.
+Use module-level `depends_on` only when a real dependency cannot be expressed via inputs/outputs. Afterward, inspect the graph to verify unrelated data sources or resources are not being delayed.
 
-## 13. Phát hiện và xử lý dependency cycle
+## 13. Detecting and resolving dependency cycles
 
-Graph phải có thể sắp xếp theo thứ tự thực thi. Nếu A cần B và B cũng cần A, Terraform không thể xác định node nào chạy trước.
+A graph must be sortable into an execution order. If A needs B and B also needs A, Terraform cannot determine which node runs first.
 
-Ví dụ về thiết kế gây vòng lặp:
+Design example that creates a cycle:
 
 ```text
-Module A cần output từ Module B
-Module B cần output từ Module A
+Module A requires an output from Module B
+Module B requires an output from Module A
 ```
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Hai module tham chiếu output của nhau.
-- `depends_on` được thêm theo cả hai chiều.
-- Một module tạo resource mà module kia cần để khởi tạo provider, trong khi provider lại cần module đầu tiên.
-- Data source được buộc chờ resource mà chính resource đó phụ thuộc vào data source.
+- Two modules reference each other's outputs.
+- `depends_on` is added in both directions.
+- One module creates a resource the other needs to initialize its provider, while that provider is needed by the first module.
+- A data source is forced to wait on a resource that itself depends on that data source.
 
-Cách xử lý:
+How to resolve:
 
-1. Xác định hai node và edge tạo vòng lặp từ thông báo Terraform.
-2. Tìm input/output đang khiến hai module phụ thuộc lẫn nhau.
-3. Tách phần dùng chung thành module hoặc resource nền thứ ba.
-4. Đưa dependency về một chiều.
-5. Truyền dữ liệu qua input rõ ràng.
-6. Tạo plan trong môi trường phù hợp để xác nhận graph đã hợp lệ.
+1. Identify the two nodes and edges forming the cycle from Terraform's error message.
+2. Locate the inputs/outputs causing mutual dependency between modules.
+3. Extract shared components into a third base module or resource.
+4. Make dependencies strictly unidirectional.
+5. Pass data via explicit inputs.
+6. Run plan in an appropriate environment to confirm the graph is valid.
 
-Không giải quyết cycle bằng cách xóa tùy tiện một dependency nếu resource thực sự cần thứ tự đó. Cần sửa thiết kế để quan hệ phụ thuộc phản ánh đúng thứ tự vận hành.
+Do not break cycles by arbitrarily deleting a dependency if the resource genuinely requires that ordering. Fix the design so dependencies accurately reflect operational order.
 
-## 14. Module không tự làm Terraform nhanh hơn
+## 14. Modules do not automatically make Terraform faster
 
-Module giúp tái sử dụng và đóng gói giao diện cấu hình. Nó không tự làm giảm số resource instance, số lần gọi API hoặc số dependency edge. Một module tạo 200 instance vẫn tạo ra công việc tương ứng.
+Modules provide reuse and encapsulate configuration interfaces. They do not automatically reduce resource instance counts, API calls, or dependency edges. A module creating 200 instances still creates the corresponding workload.
 
-Module tốt giúp hiệu năng dễ kiểm soát hơn khi:
+Well-designed modules make performance easier to manage when:
 
-- Input/output có phạm vi rõ và chỉ truyền dữ liệu cần thiết.
-- Không lặp lại data source lookup giống nhau.
-- Không dùng module-level `depends_on` rộng nếu không cần.
-- Mỗi module có lifecycle và owner rõ.
-- Resource cardinality được dự đoán từ input.
-- Output không xuất quá nhiều dữ liệu không cần thiết.
+- Inputs/outputs are clearly scoped and pass only needed data.
+- Identical data source lookups are not duplicated.
+- Broad module-level `depends_on` is avoided unless required.
+- Each module has a clear lifecycle and owner.
+- Resource cardinality is predictable from inputs.
+- Outputs do not export excessive unnecessary data.
 
-Không tách một module thành nhiều module nhỏ chỉ vì nghĩ Terraform sẽ chạy nhanh hơn. Nếu các module mới vẫn phụ thuộc lẫn nhau, graph có thể lớn và phức tạp hơn mà không tăng concurrency.
+Do not split a single module into many small modules thinking Terraform will run faster. If the new modules still depend on each other, the graph can grow larger and more complex without increasing concurrency.
 
-## 15. Chọn ranh giới state theo lifecycle
+## 15. Choosing state boundaries by lifecycle
 
-Một state lớn có thể làm tăng thời gian đọc/ghi, refresh và review. Tách state có thể giảm phạm vi mỗi plan, nhưng tạo thêm giao diện phụ thuộc giữa các stack.
+A large state can increase read/write, refresh, and review times. Splitting state can shrink the scope of each plan, but introduces cross-stack dependency interfaces.
 
-Các ranh giới hợp lý thường là:
+Sensible boundaries typically follow:
 
-- Môi trường độc lập như development, staging và production.
-- Hạ tầng nền có lifecycle khác workload.
-- Team hoặc miền vận hành có quyền và lịch thay đổi khác nhau.
-- Thành phần có chu kỳ destroy/restore riêng.
-- Phạm vi bảo mật hoặc backend cần tách biệt.
+- Independent environments such as development, staging, and production.
+- Foundational infrastructure with a different lifecycle than workloads.
+- Teams or operational domains with distinct permissions and change schedules.
+- Components with separate destroy/restore cycles.
+- Security or backend isolation requirements.
 
-Không chia state chỉ để giảm số resource một cách máy móc. Khi tách, cần quản lý:
+Do not split state mechanically just to reduce resource counts. When splitting, you must manage:
 
-- Output contract giữa các state.
-- Thứ tự pipeline khi stack phụ thuộc nhau.
-- Quyền đọc remote state.
-- Khả năng output chứa dữ liệu nhạy cảm.
-- Version/snapshot của state được tiêu thụ.
-- Quy trình migration và rollback.
+- Output contracts between states.
+- Pipeline ordering when stacks depend on each other.
+- Remote state read permissions.
+- Potential exposure of sensitive data in outputs.
+- Versions/snapshots of consumed states.
+- Migration and rollback procedures.
 
-Data source `terraform_remote_state` đọc output của một state khác; nó không tạo một dependency graph chung giữa hai lần chạy Terraform. Pipeline hoặc orchestration phải điều phối thứ tự giữa các stack.
+The `terraform_remote_state` data source reads outputs from another state; it does not create a shared dependency graph across two Terraform runs. Pipelines or orchestration must coordinate execution order across stacks.
 
-## 16. Không tạo state boundary theo cách gây phụ thuộc vòng
+## 16. Avoiding state boundaries that create circular dependencies
 
-Ví dụ thiết kế không tốt:
+Example of poor design:
 
-- Network state đọc output từ application state.
-- Application state lại đọc subnet output từ network state.
+- Network state reads outputs from application state.
+- Application state in turn reads subnet outputs from network state.
 
-Hai state phụ thuộc vòng khiến pipeline không có thứ tự triển khai rõ ràng. Tách phần dùng chung thành network/platform state độc lập, rồi để application state đọc output của nó.
+Circularly dependent states leave pipelines with no clear deployment order. Separate shared pieces into an independent network/platform state, and have the application state consume its outputs.
 
-Mô hình một chiều:
+Unidirectional model:
 
 ```mermaid
 flowchart TD
@@ -377,225 +377,225 @@ flowchart TD
   C --> A
 ```
 
-Trong thực tế, cluster state có thể phụ thuộc network state; application state phụ thuộc cluster và network output. Không để network state cần dữ liệu từ application.
+In practice, cluster state may depend on network state, while application state depends on cluster and network outputs. Never make network state depend on data from applications.
 
-## 17. Kiểm soát concurrency bằng parallelism
+## 17. Controlling concurrency with parallelism
 
-Terraform chạy các thao tác độc lập song song trong giới hạn `-parallelism`. Giá trị mặc định của Terraform CLI là 10 thao tác đồng thời. Có thể điều chỉnh khi provider hoặc API có giới hạn đặc biệt.
+Terraform runs independent operations concurrently up to the `-parallelism` limit. The Terraform CLI default is 10 concurrent operations. This can be tuned when providers or APIs have special limits.
 
-Ví dụ giảm concurrency:
+Example lowering concurrency:
 
 ```bash
 terraform plan -parallelism=5 -out=tfplan
 terraform apply -parallelism=5 tfplan
 ```
 
-Giảm parallelism có thể hữu ích khi:
+Lowering parallelism can help when:
 
-- Provider/API trả lỗi throttling.
-- API có quota thấp.
-- Nhiều thao tác ghi vào cùng dịch vụ.
-- Provider có timeout hoặc retry khi tải cao.
-- Dịch vụ đích cần giới hạn tốc độ thay đổi.
+- Providers/APIs return throttling errors.
+- APIs have low quotas.
+- Many writes hit the same service.
+- Providers hit timeouts or retries under high load.
+- Target services require paced change rates.
 
-Tăng parallelism có thể hữu ích khi graph có nhiều nhánh độc lập và provider/API chịu được tải. Tuy nhiên, tăng giá trị không làm nhanh một chuỗi dependency dài và có thể làm tăng số request đồng thời vượt quota.
+Increasing parallelism can help when the graph has many independent branches and providers/APIs can handle the load. However, raising the setting will not accelerate a long dependency chain and can push simultaneous requests past quotas.
 
-Chọn giá trị dựa trên đo đạc. Bắt đầu từ mức mặc định, ghi nhận thời gian, lỗi throttling và retry, sau đó thay đổi từng bước. Không tăng đồng loạt trong mọi môi trường.
+Choose values based on measurements. Start from the default, record durations, throttling errors, and retries, then adjust incrementally. Do not raise it uniformly across all environments.
 
-## 18. Provider/API rate limit và retry
+## 18. Provider/API rate limits and retries
 
-Provider gọi API của cloud để đọc hoặc thay đổi resource. Dịch vụ có thể giới hạn số request theo account, region, API hoặc loại resource. Khi vượt giới hạn, API có thể trả throttling hoặc rate-limit response; provider thường có cơ chế retry với backoff tùy implementation.
+Providers call cloud APIs to read or modify resources. Services may enforce request limits per account, region, API, or resource type. When limits are exceeded, APIs may return throttling or rate-limit responses; providers often implement retry with backoff depending on their implementation.
 
-Tăng concurrency trong tình huống này có thể khiến:
+Increasing concurrency in such situations can cause:
 
-- Nhiều request bị từ chối hơn.
-- Retry kéo dài thời gian tổng.
-- Plan/apply có thời gian không ổn định.
-- Một số resource timeout trong khi các thao tác khác vẫn chạy.
+- More rejected requests.
+- Retries extending total runtime.
+- Unstable plan/apply durations.
+- Some resources timing out while others continue running.
 
-Khi thấy lỗi throttling:
+When throttling appears:
 
-1. Xác định API và resource type gây lỗi.
-2. Xem số request, retry và thời gian chờ trong log provider.
-3. Giảm `-parallelism` để xác nhận quan hệ với tải.
-4. Giảm truy vấn dư thừa và thu hẹp data source filter.
-5. Chia đợt triển khai nếu dịch vụ có quota thấp.
-6. Làm việc với owner cloud/quota nếu tải hợp lệ vượt mức được cấp.
+1. Identify the API and resource type causing errors.
+2. Inspect request counts, retries, and wait times in provider logs.
+3. Lower `-parallelism` to confirm correlation with load.
+4. Cut redundant queries and tighten data source filters.
+5. Batch deployments if the service has low quotas.
+6. Work with cloud/quota owners if legitimate load exceeds allocated limits.
 
-Không che lỗi bằng cách tăng timeout một cách mặc định. Timeout dài hơn có thể chỉ làm pipeline chờ lâu hơn nếu nguyên nhân là rate limit hoặc dependency chưa sẵn sàng.
+Do not mask errors by blindly increasing timeouts. Longer timeouts may just make pipelines wait longer if the root cause is rate limiting or unready dependencies.
 
-## 19. Hiểu tác động của refresh và các tùy chọn plan
+## 19. Understanding refresh impact and plan options
 
-Plan thường refresh trạng thái resource để phát hiện thay đổi ngoài Terraform. Điều này có thể chiếm phần lớn thời gian khi state có nhiều resource hoặc API chậm.
+Plans typically refresh resource state to detect out-of-band changes. This can take up most of the runtime when state holds many resources or APIs are slow.
 
-`terraform plan -refresh-only` tạo kế hoạch chỉ cập nhật state theo trạng thái thực tế; nó hữu ích khi cần xem drift và đồng bộ state theo quy trình, không phải tùy chọn tối ưu tốc độ thông thường.
+`terraform plan -refresh-only` generates a plan solely to update state to match live infrastructure; it is useful for inspecting drift and syncing state formally, not as a routine speed optimization.
 
-`terraform plan -refresh=false` bỏ qua refresh trong lần plan. Nó có thể giảm API read nhưng dựa trên state hiện có, do đó có nguy cơ dùng dữ liệu cũ và bỏ sót drift. Chỉ dùng trong tình huống chẩn đoán hoặc workflow đã có cơ chế xác nhận state mới; không coi plan đó là bằng chứng đầy đủ để phê duyệt thay đổi production.
+`terraform plan -refresh=false` skips refresh during plan. It can reduce API reads but relies on existing state, risking stale data and missed drift. Use it only for diagnostics or in workflows that already verify state freshness; do not treat such a plan as sufficient evidence to approve production changes.
 
-`-target` giới hạn phạm vi graph cho một số resource/address. Nó hữu ích trong tình huống phục hồi hoặc xử lý đặc biệt, nhưng không nên dùng thường xuyên để làm plan nhanh hơn. Targeted apply có thể để lại thay đổi chưa được áp dụng ở các resource liên quan.
+`-target` restricts graph scope to specific resources/addresses. It is useful for recovery or special interventions, but should not be used routinely to speed up plans. Targeted applies can leave related resources unapplied.
 
-## 20. Đọc graph để tìm điểm nghẽn
+## 20. Reading the graph to locate bottlenecks
 
-Terraform có thể xuất dependency graph ở định dạng DOT:
+Terraform can export the dependency graph in DOT format:
 
 ```bash
 terraform graph -type=plan > plan.dot
 dot -Tsvg plan.dot -o plan-graph.svg
 ```
 
-Lệnh thứ hai dùng Graphviz để chuyển DOT thành SVG. Graph lớn có thể khó đọc; hãy tập trung vào:
+The second command uses Graphviz to convert DOT to SVG. Large graphs can be hard to read; focus on:
 
-- Chuỗi dependency dài nhất.
-- Node có nhiều nhánh phụ thuộc phía sau.
-- Data source bị trì hoãn tới apply.
-- Module-level dependency khiến nhiều node chờ cùng lúc.
-- Các nhánh độc lập có thể chạy song song.
-- Dependency cycle hoặc edge không cần thiết.
+- The longest dependency chain.
+- Nodes with many downstream dependent branches.
+- Data sources deferred until apply.
+- Module-level dependencies forcing many nodes to wait together.
+- Independent branches capable of running in parallel.
+- Dependency cycles or unnecessary edges.
 
-Graph thể hiện thứ tự phụ thuộc, không trực tiếp cho biết thời gian API thực tế. Kết hợp graph với log và thời gian từng thao tác để xác định node nào vừa nằm trên đường găng vừa chậm.
+The graph shows dependency order, not actual API execution time. Combine the graph with logs and per-operation timings to identify which nodes are both on the critical path and slow.
 
-## 21. Đo hiệu năng trước khi tối ưu
+## 21. Measuring performance before optimizing
 
-Thiết lập baseline bằng một commit, input, workspace, state và runner tương đương. Ghi lại:
+Establish a baseline using matching commits, inputs, workspaces, state, and runners. Record:
 
-| Chỉ số | Cách dùng |
+| Metric | How to use it |
 | --- | --- |
-| Init duration | Phân biệt tải provider/module với thời gian plan |
-| Plan duration | Theo dõi refresh, data source và graph evaluation |
-| Apply duration | Theo dõi API write và dependency wait |
-| Resource instance count | Hiểu quy mô state và refresh |
-| Data source count | Phát hiện lookup trùng hoặc truy vấn rộng |
-| API throttling/retry | Nhận diện giới hạn dịch vụ |
-| Critical path | Xác định chuỗi dependency bắt buộc |
-| State size | Theo dõi tải backend và xử lý state |
-| Change count | Phân biệt plan lớn do drift hay do thay đổi dự kiến |
+| Init duration | Separate provider/module downloads from plan time |
+| Plan duration | Track refresh, data sources, and graph evaluation |
+| Apply duration | Track API writes and dependency waits |
+| Resource instance count | Understand state scale and refresh load |
+| Data source count | Spot duplicate lookups or overly broad queries |
+| API throttling/retries | Identify service limits |
+| Critical path | Locate mandatory dependency chains |
+| State size | Track backend load and state processing |
+| Change count | Distinguish large plans due to drift from intended changes |
 
-Đo nhiều lần nếu thời gian API biến động. So sánh median hoặc phân vị phù hợp thay vì kết luận từ một lần chạy. Không thay đồng thời nhiều yếu tố; thay một biến, chạy lại và ghi nhận kết quả.
+Measure multiple times if API times fluctuate. Compare medians or appropriate percentiles rather than concluding from a single run. Do not change multiple variables at once; change one variable, re-run, and record results.
 
-## 22. Tối ưu data source và dữ liệu dùng chung
+## 22. Optimizing data sources and shared data
 
-Các biện pháp có thể giảm truy vấn không cần thiết:
+Actions to cut unnecessary queries:
 
-- Dùng filter chính xác thay vì tìm kiếm theo tên rộng.
-- Pin ID đã được phê duyệt khi đối tượng ổn định và có quy trình cập nhật.
-- Khai báo một data source dùng chung ở nơi phù hợp rồi truyền output xuống module.
-- Không để từng module con lặp lại lookup cùng một VPC, subnet hoặc image.
-- Tránh `depends_on` không cần thiết làm data source bị trì hoãn.
-- Chỉ truy vấn các thuộc tính mà cấu hình thực sự cần.
-- Tách dữ liệu theo region/account để không truy vấn nhầm phạm vi.
+- Use precise filters instead of broad name searches.
+- Pin approved IDs when targets are stable and have an update process.
+- Declare a single shared data source where appropriate and pass outputs to modules.
+- Prevent child modules from repeating lookups for the same VPC, subnet, or image.
+- Avoid unnecessary `depends_on` that defers data sources.
+- Query only attributes the configuration actually needs.
+- Scope queries by region/account to avoid scanning the wrong scope.
 
-Không lưu cache thủ công cho dữ liệu có thể thay đổi nhanh như IP động hoặc trạng thái dịch vụ nếu không có cơ chế invalidation rõ ràng. Giá trị cũ có thể khiến plan sai hoặc triển khai vào đối tượng không còn phù hợp.
+Do not manually cache rapidly changing data like dynamic IPs or service states without a clear invalidation mechanism. Stale values can produce incorrect plans or deploy to obsolete targets.
 
-## 23. Tối ưu cấu trúc resource và module
+## 23. Optimizing resource and module structure
 
-Một số nguyên tắc giúp graph và state dễ kiểm soát:
+Principles that keep graphs and state manageable:
 
-- Dùng `for_each` với khóa ổn định cho tập đối tượng có danh tính riêng.
-- Hạn chế tạo resource không cần thiết bằng input và điều kiện rõ ràng.
-- Không dùng một module khổng lồ chứa nhiều lifecycle độc lập nếu việc tách giúp quyền và triển khai rõ hơn.
-- Không chia module quá nhỏ nếu chúng tạo thêm dependency và giao diện không cần thiết.
-- Dùng output hẹp, không trả về toàn bộ object nếu caller chỉ cần một ID.
-- Thay `depends_on` rộng bằng reference dữ liệu chính xác khi có thể.
-- Đưa các thay đổi độc lập thành nhánh graph song song, nhưng giữ nguyên các dependency thật.
+- Use `for_each` with stable keys for collections of uniquely identified objects.
+- Limit unnecessary resource creation with clear inputs and conditions.
+- Avoid monolithic modules mixing independent lifecycles when splitting clarifies permissions and deployment.
+- Avoid splitting modules too finely if they add extra dependencies and unnecessary interfaces.
+- Keep outputs narrow; do not return entire objects if callers only need an ID.
+- Replace broad `depends_on` with exact data references where possible.
+- Structure independent changes into parallel graph branches while preserving genuine dependencies.
 
-Ví dụ output hẹp:
+Example narrow output:
 
 ```hcl
 output "private_subnet_ids" {
-  description = "Subnet ID dành cho workload nội bộ"
+  description = "Subnet IDs for internal workloads"
   value       = aws_subnet.private[*].id
 }
 ```
 
-Output chỉ công bố thông tin caller cần. Interface rõ giúp module phụ thuộc đúng dữ liệu thay vì phụ thuộc vào cả module hoặc truy vấn lại từ provider.
+The output exposes only what callers require. Clean interfaces help modules depend on exact data rather than an entire module or re-querying providers.
 
-## 24. Tình huống minh họa: plan chậm khi triển khai nhiều dịch vụ
+## 24. Case study: slow plan when deploying multiple services
 
-Một nhóm có 12 module ứng dụng. Mỗi module tự tìm VPC và subnet theo tag; một số module thêm `depends_on` tới toàn bộ module network; tất cả tạo nhiều instance qua `count`. Plan chậm và đôi lúc gặp throttling.
+A team has 12 application modules. Each module independently looks up the VPC and subnets by tag; some modules add `depends_on` pointing to the entire network module; all create many instances via `count`. Plans are slow and occasionally hit throttling.
 
-Điều tra cho thấy:
+Investigation reveals:
 
-1. Mỗi module khai báo data source tìm cùng VPC.
-2. Một số filter tìm theo tên rộng nên API trả nhiều kết quả.
-3. Module-level `depends_on` khiến data source chờ các resource network không liên quan.
-4. Resource count tạo nhiều instance cần refresh.
-5. Parallelism cao làm API bị throttling và retry.
+1. Every module declares a data source searching for the same VPC.
+2. Some filters search broadly by name, causing the API to return many objects.
+3. Module-level `depends_on` forces data sources to wait for unrelated network resources.
+4. Resource `count` creates many instances requiring refresh.
+5. High parallelism triggers API throttling and retries.
 
-Hướng cải thiện:
+Improvements:
 
-1. Đọc VPC và subnet ở root module một lần với filter rõ ràng.
-2. Truyền VPC ID và subnet IDs xuống các module qua input.
-3. Bỏ dependency rộng; dùng reference đúng resource/output.
-4. Dùng `for_each` với khóa ổn định để quản lý các instance có danh tính riêng.
-5. Đo lại và điều chỉnh parallelism theo quota API.
-6. Chỉ tách state nếu các nhóm dịch vụ có lifecycle, quyền và lịch triển khai độc lập.
+1. Read the VPC and subnets once in the root module with precise filters.
+2. Pass the VPC ID and subnet IDs into modules via inputs.
+3. Remove broad dependencies; use exact resource/output references.
+4. Use `for_each` with stable keys to manage uniquely identified instances.
+5. Re-measure and tune parallelism to match API quotas.
+6. Split state only if service groups have independent lifecycles, permissions, and deployment schedules.
 
-Sau mỗi thay đổi, so sánh thời gian plan, số lần lookup, throttling và nội dung plan. Không coi việc plan nhanh hơn là thành công nếu diff đã thay đổi ngoài dự kiến.
+After each change, compare plan duration, lookup counts, throttling, and plan contents. Never treat a faster plan as a success if the diff changed unexpectedly.
 
-## 25. Những anti-pattern thường gặp
+## 25. Common anti-patterns
 
-| Anti-pattern | Tác động | Hướng xử lý |
+| Anti-pattern | Impact | Fix |
 | --- | --- | --- |
-| Mỗi module tự tìm cùng một VPC | Tăng lookup và độ trễ API | Truy vấn ở root rồi truyền ID |
-| Filter data source quá rộng | Trả nhiều kết quả, phân trang hoặc chọn nhầm | Dùng owner, ID, tag và region rõ |
-| Dùng `depends_on` ở cấp module cho mọi thứ | Tạo edge thừa, làm graph tuần tự hơn | Dùng reference chính xác |
-| Tăng parallelism khi API đang throttling | Tăng retry và thời gian tổng | Giảm concurrency, xử lý quota và lookup |
-| Dùng `count` với thứ tự danh sách không ổn định | Địa chỉ instance dịch chuyển | Dùng `for_each` với key ổn định |
-| Tách state tùy tiện | Tăng remote-state contract và pipeline dependency | Tách theo lifecycle, quyền và owner |
-| Dùng `-refresh=false` như mặc định | Plan có thể bỏ sót drift | Refresh trong workflow phê duyệt |
-| Dùng `-target` để chạy pipeline thường xuyên | Có thể bỏ sót dependency và thay đổi liên quan | Plan toàn phạm vi state |
-| Tạo module quá nhỏ hoặc quá lớn | Tăng graph/interface hoặc gom lifecycle không liên quan | Chọn boundary theo trách nhiệm |
+| Every module looks up the same VPC | Increases lookups and API latency | Query at root and pass ID |
+| Overly broad data source filters | Returns many objects, triggers pagination, or matches wrong target | Use clear owner, ID, tag, and region filters |
+| Using module-level `depends_on` everywhere | Creates extra edges, serializes graph | Use exact references |
+| Raising parallelism while API is throttling | Increases retries and total runtime | Lower concurrency, address quotas and lookups |
+| Using `count` with unstable list ordering | Shifts instance addresses | Use `for_each` with stable keys |
+| Splitting state arbitrarily | Multiplies remote-state contracts and pipeline dependencies | Split by lifecycle, permissions, and owner |
+| Using `-refresh=false` by default | Plans may miss drift | Refresh in approval workflows |
+| Using `-target` routinely in pipelines | May skip dependencies and related changes | Plan across full state scope |
+| Making modules too tiny or too huge | Bloats graph/interfaces or mixes unrelated lifecycles | Choose boundaries by responsibility |
 
-## 26. Quy trình tối ưu có kiểm soát
+## 26. Controlled optimization workflow
 
-Thực hiện theo chuỗi:
+Follow this sequence:
 
-1. Chọn một lần chạy đại diện và ghi baseline.
-2. Xác định giai đoạn chậm: init, refresh/data source, graph/plan, apply hay backend.
-3. Đếm resource instance và phân loại theo provider/resource type.
-4. Xác định data source lookup trùng, filter rộng hoặc bị trì hoãn.
-5. Xuất graph và tìm đường găng, dependency edge thừa, cycle.
-6. Kiểm tra throttling, retry và giới hạn concurrency.
-7. Chọn một thay đổi thiết kế có phạm vi nhỏ.
-8. Tạo plan và so sánh cả thời gian lẫn nội dung thay đổi.
-9. Đo lại với cùng điều kiện và ghi kết quả.
-10. Chỉ đưa tối ưu vào quy trình chung khi tính đúng đắn và khả năng vận hành vẫn được bảo đảm.
+1. Select a representative run and record a baseline.
+2. Identify the slow phase: init, refresh/data sources, graph/plan, apply, or backend.
+3. Count resource instances and categorize by provider/resource type.
+4. Identify duplicate data source lookups, broad filters, or deferred reads.
+5. Export the graph and find the critical path, redundant dependency edges, and cycles.
+6. Inspect throttling, retries, and concurrency limits.
+7. Pick one small, scoped design change.
+8. Generate a plan and compare both timing and change content.
+9. Re-measure under identical conditions and record results.
+10. Roll out the optimization into shared workflows only after correctness and operability are verified.
 
-Nếu cần tách state, hãy thiết kế output contract và thứ tự pipeline trước khi di chuyển resource. Nếu cần thay đổi `count` sang `for_each`, xác định mapping địa chỉ để tránh Terraform hiểu nhầm thành xóa và tạo lại tài nguyên.
+If state splitting is needed, design output contracts and pipeline ordering before moving resources. If converting `count` to `for_each`, plan address mappings carefully so Terraform does not treat the migration as destroying and recreating resources.
 
-## 27. Checklist review hiệu năng
+## 27. Performance review checklist
 
-- [ ] Đã đo riêng thời gian init, plan và apply.
-- [ ] Đã biết số resource instance thực tế, không chỉ số block HCL.
-- [ ] Đã phân loại resource refresh chậm hoặc gọi API nhiều.
-- [ ] Data source có filter cụ thể và đúng region/account.
-- [ ] Không lặp lookup dữ liệu dùng chung trong nhiều module.
-- [ ] Data source không bị trì hoãn bởi dependency không cần thiết.
-- [ ] Graph không có dependency cycle.
-- [ ] `depends_on` chỉ được dùng cho quan hệ thứ tự thực sự.
-- [ ] Module boundary phản ánh lifecycle và ownership.
-- [ ] State boundary có output contract và pipeline dependency một chiều.
-- [ ] Parallelism phù hợp với graph và API quota.
-- [ ] Throttling/retry đã được kiểm tra trước khi tăng concurrency.
-- [ ] Không dùng `-refresh=false` hoặc `-target` làm cách tối ưu mặc định.
-- [ ] Plan sau tối ưu vẫn thể hiện đúng thay đổi mong muốn.
-- [ ] Có baseline và kết quả đo sau tối ưu để đối chiếu.
+- [ ] Measured init, plan, and apply durations separately.
+- [ ] Identified actual resource instance counts, not just HCL block counts.
+- [ ] Categorized resources with slow refreshes or heavy API calls.
+- [ ] Data sources use specific filters and correct region/account scopes.
+- [ ] Shared data lookups are not duplicated across multiple modules.
+- [ ] Data sources are not delayed by unnecessary dependencies.
+- [ ] The graph contains no dependency cycles.
+- [ ] `depends_on` is used only for genuine ordering requirements.
+- [ ] Module boundaries reflect lifecycle and ownership.
+- [ ] State boundaries have unidirectional output contracts and pipeline dependencies.
+- [ ] Parallelism aligns with the graph and API quotas.
+- [ ] Throttling/retries were checked before raising concurrency.
+- [ ] `-refresh=false` and `-target` are not used as default optimizations.
+- [ ] Post-optimization plan still reflects the exact intended changes.
+- [ ] Baseline and post-optimization measurements exist for comparison.
 
-## 28. Tự kiểm tra mức độ hiểu bài
+## 28. Self-check questions
 
-1. Vì sao số resource block không phản ánh đầy đủ số resource instance?
-2. Refresh resource và đọc data source ảnh hưởng thời gian plan như thế nào?
-3. Vì sao khai báo một data source dùng chung rồi truyền output có thể giảm lookup?
-4. Khi nào data source bị trì hoãn tới apply?
-5. Dependency graph ảnh hưởng concurrency ra sao?
-6. Độ sâu graph và số nhánh độc lập tác động thời gian khác nhau như thế nào?
-7. Vì sao reference thường tốt hơn `depends_on` rộng?
-8. Khi nào cần dùng `depends_on`?
-9. Nguyên nhân nào tạo dependency cycle và cách tách cycle?
-10. `-parallelism` có thể làm plan/apply chậm hơn trong trường hợp nào?
-11. Vì sao tách state không tự động làm tổng thời gian triển khai ngắn hơn?
-12. Khi nào `-refresh=false` và `-target` có thể gây rủi ro?
-13. Những chỉ số nào cần ghi trước và sau một lần tối ưu?
-14. Làm thế nào chứng minh plan nhanh hơn mà vẫn đúng?
+1. Why does HCL resource block count fail to fully reflect resource instance count?
+2. How do resource refreshes and data source reads affect plan duration?
+3. Why does declaring one shared data source and passing its outputs reduce lookups?
+4. When is a data source deferred until apply?
+5. How does the dependency graph affect concurrency?
+6. How do graph depth and independent branch count affect runtime differently?
+7. Why are attribute references usually better than broad `depends_on`?
+8. When is `depends_on` necessary?
+9. What causes dependency cycles and how are they broken?
+10. In what situations can `-parallelism` make plan/apply slower?
+11. Why does splitting state not automatically shorten total deployment time?
+12. When can `-refresh=false` and `-target` introduce risk?
+13. Which metrics should be recorded before and after an optimization?
+14. How do you prove a faster plan is still accurate?
 
-Khi trả lời được các câu hỏi này, người học có thể phân tích nguyên nhân Terraform chạy chậm dựa trên resource instance, data source, graph và provider API; lựa chọn cách tối ưu có đo lường và giữ được tính đúng đắn của plan/apply.
+Being able to answer these questions equips learners to diagnose Terraform slowdowns across resource instances, data sources, the graph, and provider APIs; select measurable optimizations; and preserve plan/apply correctness.

@@ -1,19 +1,19 @@
-# Chọn vòng lặp hoặc Stream cho dữ liệu vừa bộ nhớ
+# Choosing Loops or Streams for In-Memory Data
 
-Một pipeline **DATA_PROCESSING** có thể đọc một lô vài nghìn đến vài trăm nghìn bản ghi vào Java Collections, rồi thực hiện **chuẩn hóa → lọc → biến đổi → ghép dữ liệu tham chiếu → gom nhóm → tổng hợp**. Khi tất cả dữ liệu của một công đoạn nằm vừa trong RAM, Java cho phép viết phần xử lý bằng vòng lặp `for`/`for-each` hoặc Java **Stream API**. Hai cách có thể cho **cùng một kết quả**, nhưng khác nhau ở cách diễn đạt logic, kiểm soát trạng thái, debug, sử dụng bộ nhớ, xử lý lỗi, đặc tính thực thi và khả năng bảo trì.
+A **DATA_PROCESSING** pipeline may read a batch of a few thousand to hundreds of thousands of records into Java Collections, then perform **normalization → filtering → transformation → reference-data joining → grouping → aggregation**. When all data for a stage fits in RAM, Java allows writing the processing logic using `for`/`for-each` loops or the Java **Stream API**. Both approaches can produce **the exact same result**, yet they differ in how logic is expressed, state control, debugging, memory usage, error handling, execution characteristics, and maintainability.
 
-Ví dụ, muốn tính tổng tiền theo `(tenant,category)` từ một `List<Order>`, ta có thể dùng `for` với `HashMap.merge`, hoặc `stream().filter(...).map(...).collect(...)`. Câu hỏi quan trọng không phải *“cú pháp nào hiện đại hơn?”* mà là **hợp đồng dữ liệu nào cần được giữ, phiên bản nào dễ kiểm chứng hơn và công cụ nào phù hợp với dữ liệu/đội ngũ đang có**.
+For example, to sum amounts by `(tenant,category)` from a `List<Order>`, we can use a `for` loop with `HashMap.merge`, or `stream().filter(...).map(...).collect(...)`. The critical question is not *"which syntax is more modern?"* but **which data contract must be preserved, which version is easier to verify, and which tool fits the current data and team**.
 
-Trong chương **Công cụ xử lý**, bài này tập trung vào **dữ liệu vừa bộ nhớ** trong Java 17, dựa trên **Collections và Stream API**, đồng thời đặt các lựa chọn vào bối cảnh batch, incremental, streaming và xử lý phân tán. Những phần về checkpoint, watermark, backpressure, owner epoch và sink được giới thiệu **để giới hạn đúng phạm vi**, không nhầm Java `Stream<T>` với hệ thống streaming qua mạng.
+Within the **Processing Tools** chapter, this lesson focuses on **in-memory data** in Java 17 using **Collections and the Stream API**, while situating these choices within batch, incremental, streaming, and distributed processing contexts. Discussions of checkpoints, watermarks, backpressure, owner epochs, and sinks are introduced **to scope things accurately**, without confusing Java `Stream<T>` with networked streaming engines.
 
-> **Nguyên tắc:** chọn vòng lặp khi cần luồng điều khiển rõ, trạng thái cập nhật từng bước, xử lý lỗi có phân nhánh hoặc tối ưu hóa một hot path đã đo. Chọn Stream khi chuỗi phép biến đổi thuần `filter/map/collect` rõ ràng, đầu vào ổn định và collector diễn đạt đúng nghiệp vụ. **Cả hai cách đều phải giữ identity, thứ tự, độ chính xác số học, giới hạn tài nguyên và hợp đồng kết quả.**
+> **Principle:** choose a loop when you need explicit control flow, step-by-step state updates, branched error handling, or optimization of a measured hot path. Choose a Stream when a pure `filter/map/collect` chain is clear, inputs are stable, and a collector expresses business semantics cleanly. **Both approaches must preserve identity, ordering, arithmetic accuracy, resource bounds, and the output contract.**
 
-## 1. “Dữ liệu vừa bộ nhớ” nghĩa là gì?
+## 1. What Does "In-Memory Data" Mean?
 
-Ở đây, nguồn đầu vào có thể là một `List`/`Map`/mảng đã sẵn sàng trong RAM và **có thể duyệt nhiều lần** nếu cần. Nhưng điều đó **không** đồng nghĩa có đủ RAM cho mọi bản sao, mọi nhóm, mọi đối tượng trung gian hoặc mọi output tương lai.
+Here, the input source may be a `List`/`Map`/array already ready in RAM that **can be traversed multiple times** if needed. However, that does **not** mean there is enough RAM for every copy, every group, every intermediate object, or every future output.
 
 ```text
-Source snapshot S1 (List<RawOrder> trong RAM)
+Source snapshot S1 (List<RawOrder> in RAM)
                  |
            validate/normalize
                  |
@@ -30,55 +30,55 @@ Source snapshot S1 (List<RawOrder> trong RAM)
        sink + commit/checkpoint
 ```
 
-Để đánh giá có “vừa” thật hay không, cần tính **working set**:
+To judge whether data truly "fits", calculate the **working set**:
 
-- Đầu vào và các object được tham chiếu bởi input.
-- Index tham chiếu, tập dedup ID hoặc bảng tra cứu dùng cho join.
-- Collection trung gian do `toList`, `groupingBy`, `sorted`, `distinct` tạo ra.
-- Accumulator cho từng group/window và output cần giữ sau công đoạn.
-- Các lô/chunks đang xử lý đồng thời và vùng đệm I/O.
-- Overhead object, GC, phần dữ liệu giữ lại bởi cache, logging, debugger hoặc callback.
+- The input and objects referenced by the input.
+- Reference indexes, dedup ID sets, or lookup tables used for joins.
+- Intermediate collections created by `toList`, `groupingBy`, `sorted`, or `distinct`.
+- Accumulators for each group/window and outputs retained after the stage.
+- Concurrently processed batches/chunks and I/O buffers.
+- Object overhead, GC, and data retained by caches, logging, debuggers, or callbacks.
 
-**Ví dụ:** một danh sách 100.000 record có thể vừa heap, nhưng `groupingBy` theo một khóa gần như duy nhất tạo gần 100.000 entry nữa; hai bước `toList` liên tiếp có thể giữ cả input, normalized list và enriched list cùng lúc. `Stream` không tự giải phóng những dữ liệu mà collector phải materialize.
+**Example:** a list of 100,000 records may fit in heap, yet `groupingBy` on a nearly unique key creates almost 100,000 more entries; two consecutive `toList` steps can hold the input, normalized list, and enriched list simultaneously. `Stream` does not magically free data that a collector must materialize.
 
-### Phân biệt ba dạng “stream”
+### Distinguishing Three Forms of "Stream"
 
-| Từ khóa | Ý nghĩa chính | Có tự xử lý checkpoint/backpressure không? |
+| Term | Primary Meaning | Automatically Handles Checkpoints/Backpressure? |
 |---|---|---|
-| Java `Stream<T>` | API xử lý một chuỗi phần tử, lazy intermediate operations | Không |
-| Java `IntStream` / `LongStream` / `DoubleStream` | Stream specialized cho kiểu nguyên thủy | Không |
-| Event streaming / distributed stream processor | Hệ xử lý dòng sự kiện có source/sink/state | Tùy framework, topology và cấu hình |
+| Java `Stream<T>` | API for processing a sequence of elements with lazy intermediate operations | No |
+| Java `IntStream` / `LongStream` / `DoubleStream` | Streams specialized for primitive types | No |
+| Event streaming / distributed stream processor | Event-stream processing system with source/sink/state | Depends on framework, topology, and configuration |
 
-`list.stream()` không tự chạy liên tục khi dữ liệu mới đến, không cung cấp watermark và không biến `parallel()` thành cluster. Trong phần còn lại, “Stream” nếu không nói khác là **Java Stream API**.
+`list.stream()` does not run continuously as new data arrives, does not provide watermarks, and does not turn `parallel()` into a cluster. Throughout the rest of this lesson, "Stream" unless stated otherwise means the **Java Stream API**.
 
-## 2. Tiêu chí chọn công cụ trước khi viết code
+## 2. Tool Selection Criteria Before Writing Code
 
-| Câu hỏi | Nghiêng về vòng lặp | Nghiêng về Stream |
+| Question | Favors Loop | Favors Stream |
 |---|---|---|
-| Một chuỗi `filter → map → collect` thuần, ngắn? | Có thể dùng | Thường đọc rất rõ |
-| Nhiều nhánh `break/continue`, return sớm, error routing? | Rõ ràng, dễ đặt breakpoint | Có thể dùng `anyMatch`/`findFirst`, nhưng phức tạp nếu nhiều đường ra |
-| Một mutable accumulator với nhiều cập nhật có quan hệ? | Dễ kiểm soát thứ tự và trạng thái | Collector/custom reduction có thể dài và khó đọc |
-| Group N:1/aggregate đơn giản? | `Map.merge` khá gọn | `groupingBy`/`toMap` diễn đạt tốt |
-| Validation cần báo nhiều loại lỗi? | Dễ tách accepted/rejected và counters | `partitioningBy`/`teeing` hoặc typed result |
-| Cần biết vị trí và thoát khi lỗi đầu tiên? | `for (int i=...)` rất rõ | `IntStream.range`/`findFirst` phù hợp một số trường hợp |
-| Cần tối ưu allocations ở đường nóng? | Thường dễ kiểm soát | Primitive streams/collector có thể tốt; phải benchmark |
-| Có kế hoạch parallel hóa phép tính thuần? | Cần executor/chunk logic tự viết | `parallelStream` có thể hữu ích khi collector đúng, **không phải mặc định** |
-| Làm việc với I/O và commit theo từng record? | Có thể quản lý transaction/retry cụ thể hơn | Không đặt side effect bắt buộc trong `peek` |
-| Đội ngũ mới học API? | Một vòng lặp rõ thường dễ bảo trì | Stream ngắn cũng dễ đọc; tránh pipeline lồng quá sâu |
+| A short, pure `filter → map → collect` chain? | Usable | Usually very readable |
+| Multiple `break/continue` branches, early returns, error routing? | Clear, easy to place breakpoints | `anyMatch`/`findFirst` work, but gets complex with multiple exit paths |
+| One mutable accumulator with interdependent updates? | Easy to control ordering and state | Custom collectors/reductions can get verbose and hard to read |
+| Simple N:1 grouping / aggregation? | `Map.merge` is quite concise | `groupingBy`/`toMap` express it well |
+| Validation reporting multiple error types? | Easy to split accepted/rejected and counters | `partitioningBy`/`teeing` or typed results |
+| Need item index and exit on first error? | `for (int i=...)` is very clear | `IntStream.range`/`findFirst` fit some cases |
+| Need to optimize allocations on a hot path? | Usually easier to control | Primitive streams/collectors can be good; must benchmark |
+| Planning to parallelize pure computation? | Requires custom executor/chunk logic | `parallelStream` can help with proper collectors, **not as default** |
+| Working with I/O and per-record commits? | Explicit transaction/retry management | Never put mandatory side effects inside `peek` |
+| Team new to the API? | A clear loop is often easier to maintain | Short streams are readable too; avoid deeply nested pipelines |
 
-**Không chọn theo số dòng code.** Một biểu thức stream 12 tầng với lambda lồng nhau có thể khó hiểu hơn vòng lặp 30 dòng. Ngược lại, ba vòng lặp tách biệt để `filter/map/group` có thể dài và tăng cơ hội giữ nhầm dữ liệu trung gian so với một pipeline stream rõ nghĩa.
+**Do not choose by line count.** A 12-stage stream expression with nested lambdas can be harder to understand than a 30-line loop. Conversely, three separate loops for `filter/map/group` can be verbose and increase the chance of retaining intermediate data accidentally compared to a clear stream pipeline.
 
-### Một quy tắc khởi đầu thực dụng
+### A Pragmatic Starting Rule
 
-1. Viết **hợp đồng đầu vào/đầu ra**: grain, identity, null policy, version, ordering và xử lý lỗi.
-2. Chọn cách có **ít trạng thái ẩn** và dễ chứng minh tính đúng nhất.
-3. Tạo **test đối soát** trên cùng snapshot.
-4. Đo CPU, memory, throughput, GC nếu có nhu cầu tối ưu.
-5. Chuyển công cụ khi đã có bằng chứng về readability/performance, không vì phong cách.
+1. Write the **input/output contract**: grain, identity, null policy, version, ordering, and error handling.
+2. Choose the approach with the **least hidden state** that is easiest to prove correct.
+3. Build **reconciliation tests** on the same snapshot.
+4. Measure CPU, memory, throughput, and GC if optimization is needed.
+5. Switch tools only with evidence of improved readability/performance, not for style.
 
-## 3. Cùng một phép lọc và biến đổi: `for` so với Stream
+## 3. Same Filtering and Transformation: `for` vs. Stream
 
-Từ một danh sách mã SKU, muốn loại dòng trống, chuẩn hóa theo `Locale.ROOT` và giữ mã bắt đầu bằng `SKU-`:
+From a list of SKU codes, strip blank lines, normalize using `Locale.ROOT`, and keep codes starting with `SKU-`:
 
 ```java
 import java.util.ArrayList;
@@ -104,7 +104,7 @@ if (!result.equals(List.of("SKU-A", "SKU-B"))) {
 }
 ```
 
-Phiên bản Stream:
+Stream version:
 
 ```java
 import java.util.List;
@@ -117,31 +117,31 @@ List<String> result = input.stream()
     .toList(); // Java 17: unmodifiable list
 ```
 
-Hai cách có thể cho cùng giá trị, nhưng **hợp đồng về mutability khác nhau**: `ArrayList` trong ví dụ vòng lặp cho sửa sau đó, còn `Stream.toList()` trả list unmodifiable. Khi xuất qua ranh giới công đoạn, hãy chủ động chọn snapshot bất biến:
+Both produce the same values, yet their **mutability contracts differ**: `ArrayList` in the loop example permits later mutation, whereas `Stream.toList()` returns an unmodifiable list. When passing across stage boundaries, actively choose an immutable snapshot:
 
 ```java
 List<String> publishedFromLoop = List.copyOf(result);
 ```
 
-Nếu đầu vào có `null`, cả hai ví dụ trên sẽ lỗi khi gọi `strip`. Đừng tự ý `filter(Objects::nonNull)` nếu mỗi null record cần được **quarantine và đếm**. Validation/rejected policy phải được định nghĩa độc lập với sở thích cú pháp.
+If the input contains `null`, both examples fail when calling `strip`. Never blindly add `filter(Objects::nonNull)` if each null record must be **quarantined and counted**. Validation/rejection policies must be defined independently of syntax preferences.
 
-### Khi nào `map` trước `filter`?
+### When Does `map` Come Before `filter`?
 
-Trường hợp ví dụ cần **chuẩn hóa trước khi lọc** để `" sku-a "` trở thành `"SKU-A"`. Đổi thứ tự:
+This example needs **normalization before filtering** so `" sku-a "` becomes `"SKU-A"`. Reversing the order changes behavior:
 
 ```java
-// KHÁC NGỮ NGHĨA: chưa strip/uppercase mà đã kiểm prefix.
+// DIFFERENT SEMANTICS: checks prefix before strip/uppercase.
 var filteredTooEarly = input.stream()
     .filter(s -> s.startsWith("SKU-"))
     .map(s -> s.strip().toUpperCase(Locale.ROOT))
     .toList();
 ```
 
-Chỉ một phần tử đã có prefix nguyên dạng được giữ lại. Trong DATA_PROCESSING, **thứ tự công đoạn** quan trọng hơn việc dùng for hay Stream.
+Only an element already bearing the raw prefix survives. In DATA_PROCESSING, **stage ordering** matters far more than choosing `for` or Stream.
 
-## 4. Lazy evaluation: Stream không giống vòng lặp đã thực thi
+## 4. Lazy Evaluation: A Stream Is Not an Already-Executed Loop
 
-Vòng `for` thông thường thực hiện ngay khi chạy qua câu lệnh. Với Stream, `map` và `filter` là **intermediate operations lazy**; phép duyệt thực sự diễn ra khi có **terminal operation** như `toList`, `count`, `reduce`, `collect`, `findFirst`.
+A standard `for` loop executes immediately when control reaches the statement. With Streams, `map` and `filter` are **lazy intermediate operations**; actual traversal happens only when a **terminal operation** such as `toList`, `count`, `reduce`, `collect`, or `findFirst` runs.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -162,12 +162,12 @@ int first = lazy.findFirst().orElseThrow();
 if (first != 0) {
     throw new AssertionError("Wrong first element");
 }
-// findFirst có thể xử lý ít hơn 5 phần tử.
+// findFirst may process fewer than 5 elements.
 ```
 
-**Tuyệt đối không dùng `peek` hoặc side effect trong `map` để ghi DB, phát event hoặc xác nhận source progress**: terminal có thể short-circuit, một số operation có thể được tối ưu không đi qua từng phần tử, và `parallel()` còn thay đổi thời điểm/thứ tự callback.
+**Never use `peek` or side effects inside `map` to write to a DB, emit events, or confirm source progress**: terminal operations can short-circuit, some operations can optimize away per-element passes, and `parallel()` alters callback timing and ordering.
 
-### Stream là single-use
+### Streams Are Single-Use
 
 ```java
 import java.util.stream.LongStream;
@@ -175,15 +175,15 @@ import java.util.stream.LongStream;
 LongStream values = LongStream.of(100L, 200L, 300L);
 long total = values.sum();
 
-// SAI: values đã được tiêu thụ.
+// WRONG: values has already been consumed.
 // long count = values.count();
 ```
 
-Nếu input là `List` ổn định, có thể tạo **một stream mới từ list** để đo chỉ số khác. Nếu nguồn chỉ mở được một lần, hãy dùng `summaryStatistics` hoặc một collector tính đủ số liệu trong **một terminal**; không đếm hai lần bằng cách tái sử dụng biến stream.
+If the input is a stable `List`, create **a new stream from the list** to compute another metric. If the source can only be opened once, use `summaryStatistics` or a single collector computing all metrics in **one terminal operation**; never try to count twice by reusing a stream variable.
 
-## 5. Thoát sớm: `break`/`return` và `findFirst`/`anyMatch`
+## 5. Early Exit: `break`/`return` vs. `findFirst`/`anyMatch`
 
-Vòng lặp dễ thể hiện **tìm bản đầu tiên không hợp lệ**:
+A loop clearly expresses **finding the first invalid record**:
 
 ```java
 import java.util.List;
@@ -205,7 +205,7 @@ for (Row row : rows) {
 }
 ```
 
-Phiên bản Stream:
+Stream version:
 
 ```java
 Optional<Row> firstInvalidByStream = rows.stream()
@@ -217,20 +217,20 @@ if (!firstInvalid.equals(firstInvalidByStream)) {
 }
 ```
 
-`findFirst` giữ **first theo encounter order** của ordered stream. Với `HashSet` hoặc `unordered()`, khái niệm “đầu tiên” không được xác định theo thứ tự nghiệp vụ. `findAny` có thể phù hợp nếu **bất kỳ** phần tử nào cũng được, đặc biệt khi song song.
+`findFirst` preserves **first in encounter order** of an ordered stream. On a `HashSet` or `unordered()`, "first" has no defined business order. `findAny` suits cases where **any** matching element works, especially in parallel.
 
-### Tìm có tồn tại, không cần materialize list
+### Checking Existence Without Materializing a List
 
 ```java
 boolean hasInvalid = rows.stream()
     .anyMatch(row -> row.amountCents() < 0);
 ```
 
-Nếu mục tiêu là **cần mọi lỗi để trả report**, `findFirst` sẽ bỏ những lỗi phía sau — đây là thay đổi hợp đồng. Dùng một vòng lặp tích lũy danh sách errors hoặc một collector trả **accepted/rejected** có kiểm soát, không thay chỉ để code ngắn.
+If the goal is to **collect every error for a report**, `findFirst` drops subsequent errors — changing the contract. Use a loop accumulating an error list or a controlled collector returning **accepted/rejected**, rather than swapping just to shorten code.
 
-### `continue` nhiều nhánh so với `filter`
+### Multi-Branch `continue` vs. `filter`
 
-Một vòng lặp có nhiều `continue` thường dễ quan sát lý do reject:
+A loop with multiple `continue` statements makes rejection reasons easy to inspect:
 
 ```java
 for (Row row : rows) {
@@ -246,13 +246,13 @@ for (Row row : rows) {
 }
 ```
 
-Stream `filter` cũng lọc được, nhưng để **lưu từng lý do reject**, hãy cho validation trả một **typed decision/result** rồi tách nhánh, thay vì gán tác động bên ngoài vào predicate hoặc xóa bản ghi sai âm thầm.
+Stream `filter` can filter too, but to **preserve each rejection reason**, have validation return a **typed decision/result** and branch on it, rather than putting external side effects inside predicates or silently dropping bad records.
 
-## 6. Tổng hợp bằng `Map.merge` hoặc `Collectors.toMap`
+## 6. Aggregation via `Map.merge` or `Collectors.toMap`
 
-Khi tính `count` và `sum` theo nhóm, một vòng lặp dùng `HashMap` cục bộ là lựa chọn đơn giản. Stream có thể dùng `groupingBy` hoặc `toMap` kèm merge function. Cả hai đều **cần một khóa nhóm đúng nghiệp vụ**, một kiểu accumulator có phép kết hợp đúng và cơ chế chống tràn.
+When computing `count` and `sum` per group, a loop with a local `HashMap` is straightforward. A Stream can use `groupingBy` or `toMap` with a merge function. Both **require a business-accurate group key**, an accumulator with proper associativity, and overflow protection.
 
-Giả sử dữ liệu đã chuẩn hóa và đã xác nhận mỗi event hợp lệ chỉ xuất hiện một lần:
+Assuming data is normalized and each valid event appears once:
 
 ```java
 import java.util.List;
@@ -291,7 +291,7 @@ Map<GroupKey, Totals> loopSnapshot =
     Map.copyOf(loopResult);
 ```
 
-Phiên bản Stream:
+Stream version:
 
 ```java
 import java.util.stream.Collectors;
@@ -313,11 +313,11 @@ if (!loopSnapshot.equals(streamSnapshot)
 }
 ```
 
-**Lưu ý:** các snippet tiếp theo trong bài đôi khi tái sử dụng kiểu record đã khai báo ở đoạn trước; mỗi khối mã được đặt trong ngữ cảnh ví dụ của phần tương ứng, còn mục 13 có một chương trình Java 17 hoàn chỉnh để chạy độc lập.
+**Note:** subsequent snippets in this lesson occasionally reuse record types declared earlier; each code block is scoped to its section's context, while section 13 provides a complete standalone Java 17 program.
 
-### Khi nào `groupingBy` dễ đọc hơn?
+### When Is `groupingBy` More Readable?
 
-`Collectors.groupingBy(key, downstream)` diễn đạt trực tiếp cấu trúc nhóm. Ví dụ:
+`Collectors.groupingBy(key, downstream)` directly expresses grouping structure. Example:
 
 ```java
 import static java.util.stream.Collectors.*;
@@ -332,17 +332,17 @@ Map<GroupKey, Long> totals = sales.stream().collect(
 );
 ```
 
-Ở đây kết quả chỉ chứa **sum**, chưa có count. Nếu cần count, sum, min, max của một cột, xem xét `summarizingLong`; nếu muốn hai kết quả khác dạng, có thể dùng `teeing(counting(),summingLong(...),...)`. Đừng dùng collector phức tạp hơn khi một vòng lặp `Map.merge` đã dễ hiểu và có kiểm overflow rõ.
+Here the result holds only **sum**, without count. If you need count, sum, min, and max of one column, consider `summarizingLong`; for two differently shaped results, `teeing(counting(),summingLong(...),...)` works. Do not build a convoluted collector when a `Map.merge` loop is already clear and checks overflow explicitly.
 
-### Sự khác biệt giữa bất biến và accumulator
+### Difference Between Immutability and Accumulators
 
-`loopResult` là `HashMap` mutable **riêng của công đoạn**; bên nhận chỉ nên nhận `Map.copyOf` với `Totals` immutable. Stream `Collectors.toMap` mặc định không bảo đảm map đã unmodifiable, vì vậy khi chuyển qua ranh giới công đoạn cũng cần chủ động snapshot.
+`loopResult` is a mutable `HashMap` **private to the stage**; receivers should only get `Map.copyOf` holding immutable `Totals`. Stream `Collectors.toMap` does not guarantee an unmodifiable map by default, so explicitly snapshot when crossing stage boundaries.
 
-**Không** copy một `HashMap` đang bị thread khác sửa đồng thời mà mặc định đã có consistent snapshot. Đóng băng trong cùng owner hoặc dùng synchronization/state backend snapshot phù hợp.
+**Never** copy a `HashMap` being concurrently mutated by another thread and assume you got a consistent snapshot. Freeze within the same owner or use proper synchronization / state backend snapshots.
 
-## 7. Join N:1: vòng lặp hay `map` đều cần hợp đồng tham chiếu
+## 7. N:1 Joins: Both Loops and `map` Need a Reference Contract
 
-Ví dụ mỗi payment có `tenantId` và `sku`; Catalog ánh xạ `(tenantId,sku) → category`. Trong cả hai cách, **khóa join phải gồm tenant** để tránh nối chéo dữ liệu.
+Suppose each payment has `tenantId` and `sku`; Catalog maps `(tenantId,sku) → category`. In both approaches, **the join key must include tenant** to avoid cross-tenant joins.
 
 ```java
 import java.util.ArrayList;
@@ -375,7 +375,7 @@ for (Payment payment : payments) {
 }
 ```
 
-Phiên bản Stream:
+Stream version:
 
 ```java
 List<Enriched> enrichedStream = payments.stream()
@@ -395,25 +395,25 @@ if (!enrichedLoop.equals(enrichedStream)) {
 }
 ```
 
-### Chọn cú pháp không sửa được dimension bị trùng
+### Syntax Choice Cannot Fix a Duplicated Dimension
 
-Nếu Catalog đáng lẽ N:1 nhưng có hai dòng cùng `ProductKey`, kết quả join có thể bị nhân hoặc mất dòng tùy cách tạo index. Khi xây `Map` tham chiếu, cần **kiểm duplicate key** và quyết định:
+If Catalog is supposed to be N:1 yet has two rows for the same `ProductKey`, join output can multiply or drop rows depending on how the index is built. When building a reference `Map`, **check for duplicate keys** and decide:
 
-- Lỗi dữ liệu → fail/quarantine catalog;
-- Nhiều revision hợp lệ → chọn version theo `effectiveTime`/tie-break được quy định;
-- N:M thật sự → dùng `Map<ProductKey,List<Reference>>` và công bố fan-out đúng.
+- Data error → fail/quarantine catalog;
+- Multiple valid revisions → pick version by specified `effectiveTime`/tie-break;
+- True N:M → use `Map<ProductKey,List<Reference>>` and publish accurate fan-out.
 
-Một vòng lặp `put` có thể **âm thầm overwrite** value trước; `Collectors.toMap` không có merge function sẽ ném lỗi khi key trùng. Trong một hợp đồng N:1 nghiêm ngặt, fail khi duplicate thường an toàn hơn “last writer wins” không xác định.
+A loop calling `put` can **silently overwrite** the earlier value; `Collectors.toMap` without a merge function throws on duplicate keys. Under a strict N:1 contract, failing on duplicates is usually safer than arbitrary "last writer wins".
 
-### Một điểm dễ mất dữ liệu
+### An Easy Way to Lose Data
 
-Nếu chỉ gọi `payments.stream().mapToLong(Payment::amountCents).sum()` trước join, ta đánh mất category/tenant khi cần tổng theo nhóm. Dùng số nguyên thủy khi đúng lúc tính số học; giữ **identity và join key** cho tới khi chúng không còn cần thiết.
+Calling `payments.stream().mapToLong(Payment::amountCents).sum()` before joining loses category/tenant when group totals are needed. Drop down to primitives only when performing final arithmetic; keep **identity and join keys** until they are no longer needed.
 
-## 8. Khử trùng và replay không phụ thuộc cú pháp vòng lặp
+## 8. Deduplication and Replay Do Not Depend on Loop Syntax
 
-Hai event có **cùng số tiền** chưa chắc là duplicate. Dedup phải theo một khóa nghiệp vụ được quy định, ví dụ `(tenantId,eventId)`, và kiểm trường hợp cùng key nhưng payload khác.
+Two events with **the same amount** are not necessarily duplicates. Deduplication must follow a defined business key, such as `(tenantId,eventId)`, and detect same-key different-payload conflicts.
 
-### Vòng lặp với `LinkedHashMap`
+### Loop with `LinkedHashMap`
 
 ```java
 import java.util.LinkedHashMap;
@@ -444,7 +444,7 @@ for (Event event : received) {
 List<Event> uniqueLoop = List.copyOf(unique.values());
 ```
 
-Phiên bản collector Stream có thể dùng `toMap` kèm merge:
+A Stream collector version can use `toMap` with a merge function:
 
 ```java
 import java.util.function.Function;
@@ -475,32 +475,32 @@ if (!uniqueLoop.equals(uniqueStream)
 }
 ```
 
-Ở **sequential ordered stream**, `LinkedHashMap` giữ thứ tự chèn của những event đầu tiên trong ví dụ. Nếu stream trở thành `parallel`/`unordered`, đừng dựa vào tình cờ của iteration order để xác định bản nào “đầu tiên” theo thời gian nghiệp vụ. Nếu cần canonical order, **sort theo stable source position/event key** trước khi công bố.
+In a **sequential ordered stream**, `LinkedHashMap` preserves insertion order of first arrivals in the example. If the stream becomes `parallel`/`unordered`, never rely on incidental iteration order to decide which record came "first" in business time. If canonical ordering is required, **sort by stable source position/event key** before publishing.
 
-### Không đặt một `HashSet` bên ngoài vào `filter`
+### Never Put an External `HashSet` Inside `filter`
 
 ```java
-// Nguy hiểm khi chạy parallel hoặc tái sử dụng shared state:
+// Dangerous in parallel runs or reused shared state:
 // Set<EventKey> seen = new HashSet<>();
 // received.parallelStream().filter(e ->
 //     seen.add(new EventKey(e.tenantId(), e.eventId()))
 // ).toList();
 ```
 
-Predicate có side effect trên `seen` không phù hợp với đặc tính stateless/non-interfering của Stream; với parallel còn có race. Dùng collector đúng hợp đồng, một stage dedup có owner hoặc store ID bền để xử lý replay.
+A predicate with side effects on `seen` violates Stream's stateless/non-interfering contract, and causes race conditions in parallel. Use a contract-compliant collector, an owned dedup stage, or durable ID storage to handle replays.
 
-**Hạn chế của cả hai phiên bản:** chỉ dedup **trong collection hiện tại**. Khi nguồn gửi lại một event ở batch khác sau restart, cần dedup/unique marker, entity revision hoặc idempotent sink **trong thời hạn replay**, không phải chỉ thêm một vòng lặp hoặc chuyển sang Stream.
+**Limitation of both versions:** they only deduplicate **within the current collection**. When the source resends an event in another batch after a restart, you need durable dedup/unique markers, entity revisions, or an idempotent sink **covering the replay horizon**, not just another loop or switching to Stream.
 
-## 9. Thứ tự: `List`, `Map`, `sorted` và tie-break
+## 9. Ordering: `List`, `Map`, `sorted`, and Tie-Breaks
 
-Một `List` có **encounter order**; `stream()` trên list giữ thứ tự đó trong nhiều terminal có yêu cầu ordering, như `toList()`. Nhưng:
+A `List` has **encounter order**; `stream()` on a list preserves that order in ordering-aware terminal operations like `toList()`. However:
 
-- `HashMap` và `Map.copyOf` không cam kết iteration order để làm thứ tự báo cáo.
-- `Collectors.groupingBy`/`toMap` không mặc nhiên trả `LinkedHashMap`.
-- `Set.copyOf` không phải công cụ giữ thứ tự xuất bản.
-- `forEach` trên parallel stream không bảo đảm thứ tự action; `forEachOrdered` có thể giữ encounter order nhưng không biến side effect thành transaction.
+- `HashMap` and `Map.copyOf` do not promise iteration order for report ordering.
+- `Collectors.groupingBy`/`toMap` do not return `LinkedHashMap` by default.
+- `Set.copyOf` is not a tool for preserving publication order.
+- `forEach` on a parallel stream does not guarantee action order; `forEachOrdered` can preserve encounter order but does not make side effects transactional.
 
-### Sắp xếp nhiều tiêu chí với tie-break rõ
+### Multi-Criteria Sorting with Explicit Tie-Breaks
 
 ```java
 import java.util.ArrayList;
@@ -530,19 +530,19 @@ if (!sortedLoop.equals(sortedStream)
 }
 ```
 
-Hai kết quả cùng thứ tự vì comparator xác định **amount giảm dần**, rồi **eventId tăng dần** khi hòa. Nếu `eventId` chỉ unique trong tenant, comparator phải tính thêm tenant/source key khi kết quả gom nhiều tenant. Với dữ liệu phân tán, không dựa vào arrival order làm tie-break.
+Both results match because the comparator specifies **descending amount**, then **ascending eventId** on ties. If `eventId` is only unique per tenant, the comparator must include tenant/source key when combining across tenants. In distributed data, never rely on arrival order as a tie-breaker.
 
-### Chỉ cần Top-K thì sao?
+### What If Only Top-K Is Needed?
 
-`stream().sorted(comparator).limit(k)` sắp xếp toàn bộ tập trước khi lấy k (thường O(n log n) so sánh và có buffer). Nếu n lớn nhưng k rất nhỏ, một vòng lặp với **`PriorityQueue` bounded** có thể giảm công việc xuống xấp xỉ O(n log k) và bộ nhớ O(k), với comparator/tie-break đúng. Nếu n nhỏ và code cần dễ đọc, `sorted().limit(k)` có thể đủ. Hãy chọn sau khi đo.
+`stream().sorted(comparator).limit(k)` sorts the entire set before taking k (typically O(n log n) comparisons plus buffering). When n is large and k is very small, a loop with a **bounded `PriorityQueue`** can cut work down to roughly O(n log k) and memory to O(k), using the same tie-break comparator. When n is small and readability matters, `sorted().limit(k)` may suffice. Choose after measuring.
 
-### Canonical serialization
+### Canonical Serialization
 
-Nếu đầu ra được hash/so sánh giữa hai run, phải **sort keys và records theo thứ tự được định nghĩa** rồi mới serialize, đồng thời chuẩn hóa null, timestamp, currency, numeric precision và schema. `Map.copyOf` tạo map unmodifiable, **không** tạo thứ tự canonical.
+If outputs are hashed or compared across runs, **sort keys and records in a defined order** before serializing, while normalizing nulls, timestamps, currencies, numeric precision, and schemas. `Map.copyOf` creates an unmodifiable map, **not** canonical ordering.
 
-## 10. Số học: `sum` không bảo đảm không tràn
+## 10. Arithmetic: `sum` Does Not Guarantee Overflow Safety
 
-Với số tiền đơn vị **cent**, việc dùng `long` tránh sai số dấu phẩy động nhưng vẫn có miền giới hạn:
+For monetary amounts in **cents**, `long` avoids floating-point errors yet remains bounded:
 
 ```java
 import java.util.List;
@@ -563,9 +563,9 @@ if (loopSum != 6000L || streamSum != loopSum) {
 }
 ```
 
-`LongStream.sum()` và `Collectors.summingLong` **không tự báo overflow**. `Math.addExact` ném `ArithmeticException` khi một phép cộng `long` vượt phạm vi. Lưu ý với các giá trị âm/dương cực lớn, việc nhóm cộng theo thứ tự khác nhau trong parallel stream có thể gây **overflow ở partial sum** dù tổng toán học cuối nằm trong `long`. Khi cần kết quả chính xác độc lập thứ tự, dùng `BigInteger` hoặc chứng minh bounds của mọi partial sum.
+`LongStream.sum()` and `Collectors.summingLong` **do not automatically report overflow**. `Math.addExact` throws `ArithmeticException` when a `long` addition overflows. Note that with huge positive and negative values, regrouping additions differently in a parallel stream can trigger **overflow in a partial sum** even when the final mathematical sum fits in `long`. When order-independent exactness is required, use `BigInteger` or prove bounds on all partial sums.
 
-### Đơn giá và số lượng
+### Unit Price and Quantity
 
 ```java
 long units = 3_000_000L;
@@ -574,28 +574,28 @@ long amountCents =
     Math.multiplyExact(units, unitPriceCents);
 ```
 
-Không nhân `int * int` rồi **mới gán vào `long`**, vì phép nhân có thể tràn trước khi widen. Cả vòng lặp và Stream cần cùng chính sách bounds, đơn vị tiền và rejected branch khi dữ liệu sai.
+Never multiply `int * int` and **only then assign to `long`**, because multiplication can overflow before widening. Both loops and Streams need identical bounds rules, currency units, and rejection branches for bad data.
 
-### Không thay `long` bằng `double` cho tiền
+### Never Substitute `double` for `long` with Money
 
-`double` có sai số biểu diễn và có thể mất độ chính xác đối với số nguyên lớn. Khi cần decimal precision hoặc vượt `long`, dùng `BigDecimal` với scale/rounding policy, hoặc `BigInteger` cho các đơn vị tiền nguyên. Trong Stream, `map(BigDecimal::new).reduce(...)` có thể hợp lý hơn `mapToDouble(...).sum()`, dù tốn allocations hơn.
+`double` has representation errors and loses precision on large integers. When decimal precision is needed or `long` overflows, use `BigDecimal` with explicit scale/rounding policies, or `BigInteger` for integer currency units. In Streams, `map(BigDecimal::new).reduce(...)` is more accurate than `mapToDouble(...).sum()`, albeit with higher allocations.
 
-### Trung bình của nhóm
+### Average of Group Averages
 
-Nếu một nhóm có 1 event và nhóm khác có 9 event, lấy trung bình của **hai trung bình nhóm** là sai với trung bình trên 10 event. Khi gom partial results, giữ **`(count,sum)`**, hợp nhất theo trọng số rồi chia cuối; dù dùng `for` hay `Collectors.averagingLong`, không bỏ `count` khi báo cáo cần đối soát.
+If one group has 1 event and another has 9 events, averaging the **two group averages** does not equal the average across all 10 events. When combining partial results, retain **`(count,sum)`**, merge by weights, and divide only at the end; whether using `for` or `Collectors.averagingLong`, never discard `count` when reports need reconciliation.
 
-## 11. Null, dữ liệu không hợp lệ và chính sách lỗi
+## 11. Nulls, Invalid Data, and Error Policies
 
-Một stream ngắn như:
+A short stream like:
 
 ```java
-// KHÔNG mặc định là hành vi hợp lệ của bài toán:
+// NOT a valid default for business behavior:
 // input.stream().filter(java.util.Objects::nonNull).toList();
 ```
 
-có thể âm thầm bỏ record null trong khi nguồn yêu cầu **đếm, lưu nhánh lỗi và xử lý theo nguồn gốc**. Tương tự, vòng lặp `if (row == null) continue;` cũng có cùng nguy cơ — khác cú pháp không giải quyết nghĩa vụ.
+can silently drop null records when the source requires **counting, saving to an error branch, and tracking provenance**. Likewise, `if (row == null) continue;` in a loop carries the same risk — changing syntax does not resolve the obligation.
 
-### Tạo typed validation result trước khi xử lý
+### Create a Typed Validation Result Before Processing
 
 ```java
 record Validated<T>(T value, String errorCode) {
@@ -612,34 +612,34 @@ Validated<String> validateSku(String raw) {
 }
 ```
 
-Đây là **minh họa chữ ký method**, đặt trong một class hoặc viết thành `static` method khi dùng trong class demo; không phải mã standalone để copy trực tiếp vào top-level file. Một implementation production có thể dùng sealed result types `Accepted/Rejected` để tránh null nội bộ.
+This is a **method signature illustration** intended inside a class or written as a `static` helper in a demo class; it is not standalone top-level file code. A production implementation can use sealed result types `Accepted/Rejected` to avoid internal nulls.
 
-Khi đã có `Validated<T>`:
+Once you have `Validated<T>`:
 
-- Vòng lặp có thể `switch` hoặc `if` để chuyển accepted/rejected sang **hai collections**.
-- Stream có thể `partitioningBy(Validated::isValid)` hoặc `teeing(filtering(valid,...),filtering(invalid,...),merger)`.
-- Nếu rejected records phải lưu bền, **`List.copyOf(rejected)` chỉ là snapshot trong RAM**; phải lưu/ack theo contract.
-- Nếu nguồn sai vĩnh viễn thì retry vô hạn không sửa được; nếu reference tạm thiếu thì có thể giữ pending/đợi, không gộp mọi exception thành reject.
+- A loop can `switch` or `if` to route accepted/rejected into **two collections**.
+- A Stream can use `partitioningBy(Validated::isValid)` or `teeing(filtering(valid,...),filtering(invalid,...),merger)`.
+- If rejected records must be stored durably, **`List.copyOf(rejected)` is only an in-RAM snapshot**; persist/ack per contract.
+- If a source record is permanently invalid, infinite retries will not fix it; if a reference is temporarily missing, hold pending/wait rather than lumping every exception into a reject.
 
-### Ngoại lệ trong pipeline
+### Exceptions in the Pipeline
 
-Với vòng lặp, dễ thêm context:
+With a loop, adding context is easy:
 
 ```java
 for (int i = 0; i < rows.size(); i++) {
     try {
         // validate and transform row i
     } catch (IllegalArgumentException badInput) {
-        // record source position i và error code theo policy
+        // record source position i and error code per policy
     }
 }
 ```
 
-Stream cũng có thể `map` trả result type; nhưng nhét `try/catch` sâu trong nhiều lambda rồi bỏ context có thể khó debug hơn. Nếu chính sách là **fail-fast toàn chunk**, một exception trong `map` có thể hợp lý; nếu cần **thu thập toàn bộ lỗi**, hãy thiết kế output validation riêng trước phép tổng hợp.
+Streams can also `map` to a result type; however, burying `try/catch` deep inside nested lambdas and losing context makes debugging harder. If the policy is **fail-fast on the whole chunk**, throwing inside `map` can make sense; if you need to **collect all errors**, design a separate validation output before aggregation.
 
-## 12. Snapshot dữ liệu và quyền sở hữu mutable state
+## 12. Data Snapshots and Mutable State Ownership
 
-Đầu vào “nằm trong RAM” không chắc **ổn định suốt thời gian xử lý**. Nếu một thread khác tiếp tục thêm/xóa phần tử của `ArrayList` trong lúc loop hoặc stream đang duyệt, kết quả có thể không nhất quán hoặc gây exception. Không dựa vào `ConcurrentModificationException` để làm cơ chế điều phối hay bảo vệ dữ liệu.
+Input "already in RAM" is not guaranteed to remain **stable throughout processing**. If another thread keeps adding/removing elements from an `ArrayList` while a loop or stream iterates, results can become inconsistent or throw exceptions. Never rely on `ConcurrentModificationException` as a coordination or data-protection mechanism.
 
 ```java
 import java.util.ArrayList;
@@ -654,41 +654,41 @@ if (!snapshot.equals(List.of("e1", "e2"))) {
 }
 ```
 
-`List.copyOf` **chụp cấu trúc**, không deep copy object bên trong. Nếu list chứa `MutableOrder`, sửa `amountCents` của cùng object sau khi copy vẫn làm cả vòng lặp và Stream nhìn thấy giá trị đổi. Trước khi chuyển stage, nên chuyển bản ghi thành **immutable record** và chụp collection.
+`List.copyOf` **snapshots the structure**, not deep copies of inner objects. If the list holds `MutableOrder`, modifying `amountCents` on the same object after copying still makes both loops and Streams observe the changed value. Before crossing stages, convert records into **immutable records** and snapshot the collection.
 
-### Những điều vòng lặp có thể làm tốt
+### What Loops Do Well
 
-Một vòng lặp dùng `HashMap` nội bộ:
+A loop using a local `HashMap`:
 
 ```text
 owner thread
   ├─ mutable Map<Key,Totals> working
-  ├─ for mỗi event: validate, lookup, merge
-  └─ sau khi xong: Map.copyOf(working) -> immutable output
+  ├─ for each event: validate, lookup, merge
+  └─ when finished: Map.copyOf(working) -> immutable output
 ```
 
-Cách này tránh copy map mỗi lần xử lý event và cho phép xác định chính xác **khi nào công đoạn hoàn tất**. Với Stream, collector cũng có accumulator mutable nội bộ, nhưng không nên để lambda cập nhật một map **bên ngoài** được thread khác quan sát trước khi terminal hoàn tất.
+This avoids copying the map per event and cleanly pinpoints **when the stage finishes**. In Streams, collectors also use internal mutable accumulators, but lambdas must never mutate an **external** map observed by other threads before the terminal operation finishes.
 
-### Thứ tự chuẩn hóa và xác định phiên bản
+### Normalization Order and Version Pinning
 
-Nếu bước enrich dùng Catalog `R7`, một batch retry phải đọc lại đúng **reference snapshot** hoặc coi sự khác biệt là run/correction mới. Chỉ chọn vòng lặp hay Stream không tự pin Catalog. Bản báo cáo nên ghi `sourceSnapshotId`, `referenceSnapshotId`, `transformVersion`, units và output grain để có thể đối soát.
+If enrichment uses Catalog `R7`, a batch retry must re-read the exact same **reference snapshot** or treat changes as a new run/correction. Choosing a loop or Stream does not pin the Catalog automatically. The report should record `sourceSnapshotId`, `referenceSnapshotId`, `transformVersion`, units, and output grain for auditability.
 
-## 13. Java 17 hoàn chỉnh: hai cách viết cho cùng một pipeline
+## 13. Complete Java 17: Two Implementations for the Same Pipeline
 
-Ví dụ có thể lưu nguyên khối thành file **`LoopVsStreamPipelineDemo.java`** rồi biên dịch/chạy với Java 17. Bộ dữ liệu cố định có tám raw rows:
+This full example can be saved as **`LoopVsStreamPipelineDemo.java`** and compiled/run with Java 17. The fixed fixture contains eight raw rows:
 
-| Loại | Bản ghi | Cách xử lý |
+| Category | Records | Handling |
 |---|---|---|
-| Hợp lệ | `e1..e5` | Năm giao dịch được đưa vào báo cáo |
-| Replay | `e1` lặp lại cùng payload | Bỏ đúng một delivery lặp |
-| Không hợp lệ | `bad` với `units=-1` | Ghi vào kết quả rejected trong RAM |
-| Bị hủy | `e6` hợp lệ nhưng `cancelled=true` | Không đưa vào doanh thu |
+| Valid | `e1..e5` | Five transactions included in the report |
+| Replay | Repeated `e1` with identical payload | Drop exactly one duplicate delivery |
+| Invalid | `bad` with `units=-1` | Recorded in RAM rejected list |
+| Cancelled | Valid `e6` with `cancelled=true` | Excluded from revenue |
 
-Mục tiêu: tạo **4 nhóm** theo `(tenant,category,giờ UTC)`, **5 giao dịch đóng góp** và tổng doanh thu **5.300 cent**. Hai phương án thực thi cùng các bước xử lý sau khi một stage chung đã chuẩn hóa, kiểm business event identity và phân loại lỗi nguồn.
+Goal: produce **4 groups** by `(tenant,category,UTC hour)`, **5 contributing transactions**, and total revenue of **5,300 cents**. Both approaches run the exact same logic after a shared preparation stage normalizes inputs, verifies business event identity, and classifies source errors.
 
-**Vì sao dùng stage chuẩn bị chung?** Để phép so sánh công bằng, hai cách nhận **chính xác cùng tập facts bất biến và cùng Catalog**. Việc lựa chọn vòng lặp hay Stream ở bước aggregation không nên bị lẫn với khác biệt policy của validator/dedup. Bài cũng nêu rõ mọi hàm trong demo mới chạy trong RAM, **không có commit/checkpoint bền**.
+**Why use a shared preparation stage?** To compare fairly, both approaches receive **the exact same set of immutable facts and the exact same Catalog**. Choosing between a loop or Stream in aggregation should not be muddled by differences in validator/dedup policies. Note also that all functions in this demo run purely in RAM, **with no durable commits or checkpoints**.
 
-### 13.1. Mã độc lập
+### 13.1. Standalone Code
 
 ```java
 import java.time.Instant;
@@ -847,7 +847,7 @@ public final class LoopVsStreamPipelineDemo {
                 ));
                 continue;
             }
-            // Có thể ném ArithmeticException nếu amount vượt long.
+            // May throw ArithmeticException if amount exceeds long.
             CanonicalSale sale = normalize(raw);
             EventKey key = new EventKey(
                 sale.product().tenantId(), sale.eventId()
@@ -881,7 +881,7 @@ public final class LoopVsStreamPipelineDemo {
         return new Enriched(sale, category);
     }
 
-    // CÁCH A: Vòng lặp quản lý accumulator trực tiếp.
+    // APPROACH A: Loop managing accumulator directly.
     static Report byLoop(Prepared prepared, Catalog catalog,
                          long inputCount) {
         Map<GroupKey, Totals> working = new HashMap<>();
@@ -911,7 +911,7 @@ public final class LoopVsStreamPipelineDemo {
         );
     }
 
-    // CÁCH B: filter/map/toList rồi collector group.
+    // APPROACH B: filter/map/toList then grouping collector.
     static Report byStream(Prepared prepared, Catalog catalog,
                            long inputCount) {
         List<Enriched> included = prepared.uniqueSales()
@@ -964,7 +964,7 @@ public final class LoopVsStreamPipelineDemo {
                 new RawSale("e5", "T1", "SKU-B",
                             4L, 100L,
                             ten.plusSeconds(2400), false),
-                first, // Retry cùng eventId và payload.
+                first, // Retry with same eventId and payload.
                 new RawSale("bad", "T1", "SKU-Z",
                             -1L, 100L, ten, false),
                 new RawSale("e6", "T1", "SKU-A",
@@ -1034,7 +1034,7 @@ public final class LoopVsStreamPipelineDemo {
             );
         }
 
-        // Cùng snapshot/ref/version -> cùng computed values.
+        // Same snapshot/ref/version -> same computed values.
         if (!stream.equals(
                 byStream(prepared, catalog, input.rows().size())
             )) {
@@ -1047,44 +1047,44 @@ public final class LoopVsStreamPipelineDemo {
 }
 ```
 
-### 13.2. Đối chiếu kết quả theo hợp đồng
+### 13.2. Reconciling Output Against the Contract
 
-| Metric | Giá trị mong đợi | Ý nghĩa |
-|---|---:|---|
-| Input deliveries | 8 | Số raw rows trong snapshot |
-| Rejected rows | 1 | `units=-1`; hiện mới lưu danh sách trong RAM |
-| Replay deliveries | 1 | `e1` cùng key/payload |
-| Unique valid events | 6 | Bao gồm một event `cancelled` |
-| Included events | 5 | Chỉ các bản không bị hủy |
-| Số nhóm | 4 | Tách tenant, category và giờ |
-| T1/BOOK 10h | 1 event, 1000 cent | Không nhận e6 đã hủy |
-| T1/BOOK 11h | 1 event, 500 cent | Không gộp hai giờ |
-| T1/OFFICE 10h | 2 events, 2900 cent | Hai SKU-B khác event ID |
-| T2/DEVICE 10h | 1 event, 900 cent | Không join chéo T1 |
-| Tổng | 5 events, 5300 cent | Đối soát từ bốn nhóm |
-
-**Điều chương trình chứng minh:** trên cùng tập `CanonicalSale` bất biến, cùng Catalog snapshot, cùng phép lọc và phép cộng số nguyên kiểm overflow, **vòng lặp và Stream tạo cùng value output**. `Report` giữ provenance nguồn/catalog và một `Map.copyOf` của các `Totals` immutable.
-
-**Điều chương trình chưa chứng minh:** không có DB/broker, commit marker, checkpoint, streaming watermark, recovery across process, outbox hay bảo vệ business event ID qua nhiều batch. `replayCount` trong RAM chỉ cho biết duplicate **trong snapshot hiện tại**. Một output được tính giống nhau sau restart vẫn có thể bị ghi **hai lần** nếu sink không idempotent.
-
-### 13.3. So sánh hai cách triển khai trong mã
-
-| Chi tiết | `byLoop` | `byStream` |
+| Metric | Expected Value | Meaning |
 |---|---|---|
-| Duyệt facts | Một vòng `for` | Một `filter/map/toList` rồi `collect` |
-| Collection trung gian | Không tạo enriched list | Có `List<Enriched>` |
-| Mutable state | `HashMap` riêng và `included` counter | Collector có map accumulator mutable nội bộ |
-| Thoát/lọc | `continue` | `filter` |
-| Làm giàu | Gọi `enrich` trực tiếp | `map(sale -> enrich(...))` |
-| Nhóm và tổng | `working.merge` | `Collectors.toMap` |
-| Output | `Report` đóng băng map | `Report` đóng băng map |
-| Test | `Report.equals` với stream | `Report.equals` với loop |
+| Input deliveries | 8 | Number of raw rows in the snapshot |
+| Rejected rows | 1 | `units=-1`; currently held only in RAM list |
+| Replay deliveries | 1 | `e1` with identical key/payload |
+| Unique valid events | 6 | Includes one `cancelled` event |
+| Included events | 5 | Non-cancelled records only |
+| Group count | 4 | Split by tenant, category, and hour |
+| T1/BOOK 10h | 1 event, 1000 cents | Excludes cancelled e6 |
+| T1/BOOK 11h | 1 event, 500 cents | Does not merge two hours |
+| T1/OFFICE 10h | 2 events, 2900 cents | Two SKU-B records with distinct event IDs |
+| T2/DEVICE 10h | 1 event, 900 cents | No cross-join with T1 |
+| Total | 5 events, 5300 cents | Reconciled across four groups |
 
-Với tập dữ liệu lớn hơn, phiên bản Stream có thể **không cần enriched list trung gian** bằng cách viết `.filter(...).map(...).collect(Collectors.toMap(...))` trực tiếp. Điều này có thể giảm peak memory. Việc có trung gian trong ví dụ là để dễ quan sát và minh họa **chi phí materialization**, không phải quy tắc mọi Stream đều tạo nhiều list.
+**What the program proves:** over the same immutable `CanonicalSale` set, same Catalog snapshot, same filters, and overflow-checked integer addition, **loop and Stream produce identical output values**. `Report` retains source/catalog provenance and a `Map.copyOf` of immutable `Totals`.
 
-## 14. Tránh tạo collection trung gian khi không cần
+**What the program does not prove:** there is no DB/broker, commit marker, checkpoint, streaming watermark, cross-process recovery, outbox, or business event ID protection across batches. In-RAM `replayCount` only detects duplicates **within the current snapshot**. Identical outputs recomputed after a restart can still be written **twice** if the sink is not idempotent.
 
-Một ưu điểm của Stream API là các intermediate operations `filter/map` thường **lazy và được phối hợp** khi terminal operation tiêu thụ, nên chuỗi phép biến đổi không nhất thiết tạo nhiều list:
+### 13.3. Comparing Both Implementations in Code
+
+| Detail | `byLoop` | `byStream` |
+|---|---|---|
+| Fact traversal | Single `for` loop | `filter/map/toList` then `collect` |
+| Intermediate collection | Does not allocate enriched list | Allocates `List<Enriched>` |
+| Mutable state | Local `HashMap` and `included` counter | Collector owns internal mutable accumulator map |
+| Exit/filtering | `continue` | `filter` |
+| Enrichment | Direct `enrich` call | `map(sale -> enrich(...))` |
+| Grouping & summing | `working.merge` | `Collectors.toMap` |
+| Output | `Report` freezes map | `Report` freezes map |
+| Testing | `Report.equals` against stream | `Report.equals` against loop |
+
+For larger datasets, the Stream version can **avoid the intermediate enriched list** by writing `.filter(...).map(...).collect(Collectors.toMap(...))` directly, reducing peak memory. Keeping the intermediate list in the example makes it easy to inspect and illustrates **materialization cost**, not a rule that all Streams allocate multiple lists.
+
+## 14. Avoiding Unnecessary Intermediate Collections
+
+An advantage of the Stream API is that intermediate `filter/map` operations are **lazy and fused** when consumed by a terminal operation, so chains of transformations do not automatically allocate intermediate lists:
 
 ```java
 Map<GroupKey, Totals> direct = prepared.uniqueSales()
@@ -1100,31 +1100,31 @@ Map<GroupKey, Totals> direct = prepared.uniqueSales()
     ));
 ```
 
-Trong đoạn này, `map` tạo các object `Enriched` khi xử lý, nhưng không có `List<Enriched>` trung gian. Collector vẫn cần một map có kích thước tỷ lệ với số nhóm.
+Here `map` allocates `Enriched` objects transiently as items flow, without holding a `List<Enriched>`. The collector still maintains a map sized proportionally to the group count.
 
-### Các thao tác có thể phải giữ dữ liệu
+### Operations That Must Buffer or Retain Data
 
-| Thao tác | Trạng thái/bộ nhớ thường cần | Điều cần kiểm |
+| Operation | Typical State / Memory Needed | What to Check |
 |---|---|---|
-| `filter`/`map` thuần | Có thể xử lý từng phần tử, không materialize cả list | Mapper có tạo object lớn không? |
-| `limit(n)` | Short-circuit khi đủ n trong điều kiện thích hợp | Có đúng vị trí trước/sau sort không? |
-| `sorted` | Cần sắp thứ tự, thường giữ buffer phần tử | Chi phí O(n log n) và heap |
-| `distinct` | Cần thông tin các giá trị đã thấy | Cardinality, equality và memory |
-| `toList` | Materialize tất cả phần tử đầu ra | Không phù hợp nguồn rất lớn |
-| `groupingBy` | State cho từng group/key | Hot key, key cardinality |
-| `toMap` | Map cho mỗi key | Collision policy và giá trị mutable |
-| `collect(toSet())` | Set các giá trị duy nhất | Có đang mất multiplicity hợp lệ? |
-| `parallel` | Thêm task/buffer/combiner | Không mặc định ít bộ nhớ hơn |
+| Pure `filter`/`map` | Processes element by element without materializing a list | Does mapper allocate huge objects? |
+| `limit(n)` | Short-circuits after n under suitable conditions | Placed properly before/after sort? |
+| `sorted` | Must sort, typically buffering elements | O(n log n) cost and heap usage |
+| `distinct` | Tracks previously seen values | Cardinality, equality semantics, and memory |
+| `toList` | Materializes all output elements | Unsuitable for very large sources |
+| `groupingBy` | State per group/key | Hot keys, key cardinality |
+| `toMap` | Map entry per key | Collision policy and mutable values |
+| `collect(toSet())` | Set of unique values | Accidentally collapsing valid multiplicity? |
+| `parallel` | Adds tasks/buffers/combiners | Not lower memory by default |
 
-**Không kết luận Stream là không tốn bộ nhớ chỉ vì `map/filter` lazy.** Một terminal `toList` hoặc collector `groupingBy` có thể giữ gần toàn bộ dữ liệu đến cuối.
+**Never conclude a Stream uses negligible memory just because `map/filter` are lazy.** A terminal `toList` or `groupingBy` collector can retain nearly the entire dataset until completion.
 
-### Khi vòng lặp có lợi
+### When Loops Have an Advantage
 
-Một vòng `for` duy nhất có thể lọc, join và aggregate vào một `HashMap` cục bộ mà không tạo list enriched. Khi cần kiểm chi tiết từng nhánh lỗi và tối ưu hot path, cấu trúc này có thể rất rõ. Nhưng nếu code bắt đầu chứa nhiều biến mutable có thể thay đổi từ xa hoặc hàng chục nhánh logic xen kẽ, hãy tách thành **các hàm thuần** để giữ readability; không biến “tối ưu một pass” thành một phương thức khổng lồ khó kiểm chứng.
+A single `for` loop can filter, join, and aggregate directly into a local `HashMap` without creating enriched lists. When fine-grained error branches and hot-path optimization matter, this structure is very clear. However, if the code accumulates remotely mutated variables or dozens of tangled branches, extract **pure helper functions** to preserve readability rather than turning "one-pass optimization" into an unverifiable monolith.
 
-## 15. Primitive Streams, boxing và dữ liệu số
+## 15. Primitive Streams, Boxing, and Numeric Data
 
-`Stream<Long>` và `LongStream` khác nhau ở wrapper object `Long` so với `long`. Khi tính các phép số học thuần, chuyển sang `mapToLong` có thể giảm overhead boxing:
+`Stream<Long>` and `LongStream` differ by boxed `Long` wrappers vs. primitive `long`. For pure arithmetic, switching to `mapToLong` reduces boxing overhead:
 
 ```java
 import java.util.List;
@@ -1136,7 +1136,7 @@ long total = amounts.stream()
     .reduce(0L, Math::addExact);
 ```
 
-Với một `List<Payment>`, có thể lấy trường số mà không tạo `List<Long>`:
+On a `List<Payment>`, numeric fields can be extracted without creating `List<Long>`:
 
 ```java
 long totalFromRecords = payments.stream()
@@ -1144,15 +1144,15 @@ long totalFromRecords = payments.stream()
     .reduce(0L, Math::addExact);
 ```
 
-Đoạn trên là ví dụ khi `Payment` có phương thức `amountCents()`. Một vòng lặp cũng tránh boxing khi giữ biến `long total` và cập nhật bằng `Math.addExact`. Không được suy rằng Stream luôn nhanh hơn/nhẹ hơn vòng lặp chỉ vì `mapToLong`.
+This assumes `Payment` has `amountCents()`. A loop likewise avoids boxing by keeping a primitive `long total` updated with `Math.addExact`. Never assume Streams are automatically faster/lighter than loops solely due to `mapToLong`.
 
-### Đừng mất ngữ nghĩa khi chuyển sang primitive
+### Do Not Lose Semantics When Dropping to Primitives
 
-Chuyển một `Stream<Payment>` thành `LongStream` làm mất `tenantId, eventId, sourcePosition` trong các phần tử tiếp theo. Nếu cần dedup, join, grouping hoặc output version theo entity, phải thực hiện trước khi chỉ còn dãy số hoặc giữ quan hệ key/value bằng record riêng.
+Converting `Stream<Payment>` into a `LongStream` drops `tenantId`, `eventId`, and `sourcePosition` from subsequent stages. If deduplication, joining, grouping, or entity-versioned output is required, perform those steps before only a sequence of numbers remains, or carry key/value pairs in a dedicated record.
 
-### Array và indexing
+### Arrays and Indexing
 
-Với một `int[]` hoặc `long[]`, vòng `for (int i=0;...)` cho phép kiểm trực tiếp vị trí và dữ liệu. `Arrays.stream(int[])` hoặc `IntStream.range(0,n)` phù hợp khi muốn reduce số hoặc tạo sequence:
+For `int[]` or `long[]`, `for (int i=0;...)` gives direct index and element control. `Arrays.stream(int[])` or `IntStream.range(0,n)` fit numeric reductions or index sequences:
 
 ```java
 import java.util.Arrays;
@@ -1180,24 +1180,24 @@ if (loopTotal != 20L || streamTotal != 20L
 }
 ```
 
-**Lưu ý:** `IntStream.range` duyệt chỉ số, `Arrays.stream` duyệt giá trị. Không dùng `rangeClosed(0,values.length)` vì index cuối vượt mảng. Với offset nguồn `long`, phải dùng kiểu `long`/`LongStream` và giữ một snapshot/range contract rõ.
+**Note:** `IntStream.range` iterates indexes, while `Arrays.stream` iterates values. Never use `rangeClosed(0,values.length)` because the upper bound goes out of array bounds. For `long` source offsets, use `long`/`LongStream` with an explicit snapshot/range contract.
 
-## 16. Phân tích chi phí và chọn trường hợp cần đo
+## 16. Cost Analysis and Picking What to Measure
 
-Từ góc nhìn thuật toán, vòng lặp và Stream thường đều có:
+Algorithmically, loops and Streams usually share the same complexity:
 
-- Duyệt/biến đổi từng record một lần: O(n).
-- Lookup bằng `HashMap` trung bình kỳ vọng O(1) mỗi record, nhưng phụ thuộc hash/collision/load.
-- Nhóm theo khóa: tổng chi phí kỳ vọng O(n), bộ nhớ O(g) với g là số group.
-- Sắp xếp toàn bộ: O(n log n) so sánh và vùng nhớ tùy implementation.
-- Dedupe dùng set/map: bộ nhớ O(u) với u là số unique keys.
-- Join N:M: output có thể tăng theo số matches; không còn giới hạn O(n) nếu fan-out lớn.
+- Traverse/transform each record once: O(n).
+- `HashMap` lookup averages O(1) expected per record, depending on hashing, collisions, and load factor.
+- Grouping by key: O(n) expected time, O(g) memory where g is group count.
+- Full sort: O(n log n) comparisons and buffer memory per implementation.
+- Set/map deduplication: O(u) memory where u is unique key count.
+- N:M join: output grows with match count; no longer O(n) under large fan-out.
 
-**Cùng độ phức tạp không có nghĩa cùng tốc độ.** Chi phí thực có thể khác do cấp phát lambda/object, khả năng JIT inline, locality/cache, GC, collector/combiner, boxing, memory bandwidth và latency của các phép tra cứu.
+**Same asymptotic complexity does not imply same runtime speed.** Real cost varies by lambda/object allocation, JIT inlining, cache locality, GC, collector/combiner overhead, boxing, memory bandwidth, and lookup latency.
 
-### Đừng đo sai bài toán
+### Do Not Benchmark the Wrong Thing
 
-Một microbenchmark:
+A naive microbenchmark:
 
 ```java
 long start = System.nanoTime();
@@ -1205,39 +1205,39 @@ long sum = values.stream().mapToLong(x -> x).sum();
 long elapsed = System.nanoTime() - start;
 ```
 
-**chưa đủ để kết luận** Stream hay vòng lặp nhanh hơn. Một phép đo đơn lẻ dễ bị nhiễu bởi JIT warmup, GC, CPU frequency scaling, dead-code elimination và dữ liệu không đại diện. Nếu compiler thấy kết quả không được dùng, một số phép tính có thể bị tối ưu; nếu vòng lặp bị chạy hàng triệu lần trong cùng JVM nóng còn Stream mới chạy một lần, so sánh không công bằng.
+is **insufficient to prove** whether Stream or loop is faster. A single timing measurement is distorted by JIT warmup, GC, CPU frequency scaling, dead-code elimination, and unrepresentative inputs. If the compiler sees an unused result, computations may be eliminated; if the loop ran millions of times in a hot JVM while the Stream ran once, the comparison is unfair.
 
-### Quy trình benchmark đáng tin hơn
+### A More Reliable Benchmarking Process
 
-1. Dùng **cùng input snapshot** và **cùng kết quả xác minh được** cho hai implementation.
-2. Tách số đo **normalize, join, aggregate** hoặc đo end-to-end theo mục tiêu rõ.
-3. Tạo dữ liệu thực tế về số keys, tỷ lệ rejected, fan-out và string lengths.
-4. Warmup đủ trước các lần đo chính; tránh gộp việc load data vào một phương án.
-5. Với microbenchmark Java, ưu tiên framework như **JMH** và blackhole/consumer đúng cách để giảm lỗi đo lường.
-6. Đo nhiều lần: throughput, latency distribution, allocation rate, GC và peak heap.
-7. Đo cả **cold/restart** nếu nhiệm vụ có SLA khởi động ngắn, không chỉ steady-state.
-8. Khi hệ có I/O, đo **thông lượng output đã commit** chứ không chỉ `sum` trong heap.
-9. Giữ JDK version, hardware, heap/GC settings và concurrency tương ứng.
-10. Chỉ tối ưu nếu chênh lệch có ý nghĩa và không làm giảm tính đúng/bảo trì.
+1. Use the **same input snapshot** and **verifiable identical outputs** for both implementations.
+2. Measure **normalize, join, aggregate** separately or end-to-end according to a clear goal.
+3. Generate realistic distributions for key counts, rejection rates, fan-out, and string lengths.
+4. Warm up sufficiently before measured iterations; never fold data loading into only one candidate.
+5. For Java microbenchmarks, prefer a framework like **JMH** with proper blackholes/consumers to prevent measurement artifacts.
+6. Measure across multiple runs: throughput, latency distribution, allocation rate, GC, and peak heap.
+7. Also measure **cold/restart** times if tasks have tight startup SLAs, not steady state alone.
+8. When I/O is involved, measure **committed output throughput**, not just an in-heap `sum`.
+9. Hold JDK version, hardware, heap/GC flags, and concurrency constant.
+10. Optimize only when the difference is significant and preserves correctness and maintainability.
 
-Không cần tự động chuyển hết code sang vòng lặp chỉ vì một benchmark đơn giản cho thấy nhanh hơn vài phần trăm; cũng không kết luận Stream “miễn phí” vì JIT có thể inline các lambda. Hiệu năng cần được đánh giá trên **workload cụ thể**.
+Do not rewrite all Streams to loops over a few percent difference in a toy benchmark, nor assume Streams are "free" because JIT can inline lambdas. Performance must be judged on the **specific workload**.
 
-### Một mẫu bảng kết quả benchmark cần ghi
+### Sample Benchmark Matrix to Record
 
-| Trường hợp | Điều kiện | Điều phải kiểm cùng số đo |
+| Scenario | Condition | What to Verify Alongside Timings |
 |---|---|---|
-| 10.000 rows, 50 group keys | Group nhỏ, input vừa | Output count/sum tương đương |
-| 500.000 rows, 450.000 keys | High cardinality | Peak heap/GC và group key đúng |
-| 200.000 rows, một hot key | Key skew | CPU, memory, long-tail và overflow |
-| 100.000 rows, join N:M fan-out 10 | Output lớn hơn input | Allocation và cardinality |
-| 50.000 rows, 30% rejected | Validation nhiều nhánh | Rejected count và logging overhead |
-| 100.000 rows, sorted Top-20 | Chỉ cần k nhỏ | `sorted().limit` vs bounded heap |
+| 10,000 rows, 50 group keys | Few groups, moderate input | Equivalent output counts/sums |
+| 500,000 rows, 450,000 keys | High cardinality | Peak heap/GC and group key accuracy |
+| 200,000 rows, one hot key | Key skew | CPU, memory, long-tail latency, and overflow |
+| 100,000 rows, N:M join fan-out 10 | Output larger than input | Allocations and cardinality |
+| 50,000 rows, 30% rejected | Multi-branch validation | Rejected count and logging overhead |
+| 100,000 rows, sorted Top-20 | Small k only | `sorted().limit` vs. bounded heap |
 
-Đây là **các kịch bản thử nghiệm**, không phải số đo hiệu năng được báo trước; không được bịa tốc độ hoặc sử dụng chúng như chứng minh một công cụ thắng.
+These are **test scenarios**, not pre-reported benchmark numbers; never fabricate speeds or cite them as proof one tool wins.
 
-## 17. `parallelStream`: chỉ dùng sau khi xác minh phép tính song song an toàn
+## 17. `parallelStream`: Use Only After Verifying Safe Parallel Computation
 
-`collection.parallelStream()` hoặc `stream.parallel()` cho phép thực thi một số công đoạn **song song trong một JVM**; nó không cung cấp checkpoint, distributed ownership, broker offsets hoặc bảo đảm exactly-once.
+`collection.parallelStream()` or `stream.parallel()` executes certain stages **in parallel within a single JVM**; it provides no checkpoints, distributed ownership, broker offsets, or exactly-once guarantees.
 
 ```java
 import java.util.List;
@@ -1252,31 +1252,31 @@ if (parallelTotal != 1000L) {
 }
 ```
 
-Đây là phép cộng số nguyên chính xác nếu tổng/partial sums nằm trong bounds. Khi dữ liệu có số cực lớn trái dấu, reduction song song `Math.addExact` có thể báo overflow ở một partial sum dù tổng cuối vẫn nằm trong `long`; dùng `BigInteger` khi cần bảo đảm độc lập thứ tự.
+This integer addition is exact as long as total and partial sums stay within bounds. With extreme opposite-signed values, parallel `Math.addExact` reduction can overflow in a partial sum even when the final sum fits in `long`; use `BigInteger` when order-independent correctness is required.
 
-### Không dùng shared mutable map trong `parallel().forEach`
+### Never Mutate a Shared Map in `parallel().forEach`
 
 ```java
-// KHÔNG LÀM: HashMap không đồng bộ, race + data loss.
+// DO NOT DO THIS: HashMap is unsynchronized -> races + data loss.
 // Map<GroupKey, Totals> shared = new HashMap<>();
 // rows.parallelStream().forEach(row -> shared.merge(...));
 ```
 
-Stream collector `groupingBy` hoặc `toMap` có thể quản lý accumulator/combiner hợp lý cho parallel stream. Nếu muốn đồng bộ theo key, `groupingByConcurrent` có hợp đồng riêng và không mặc nhiên giữ encounter order; cần kiểm collector characteristics, data skew và semantics. Không “chữa” bằng cách bọc một `synchronized` toàn cục quanh mọi event rồi mong parallel sẽ nhanh hơn.
+Stream collectors `groupingBy` or `toMap` manage accumulators/combiners cleanly for parallel streams. For concurrent key merging, `groupingByConcurrent` has its own contract and does not preserve encounter order by default; inspect collector characteristics, data skew, and semantics. Never "fix" a shared map by wrapping every event in a global `synchronized` block and expecting parallel speedups.
 
-### Tác dụng phụ bên ngoài không được song song hóa tùy tiện
+### External Side Effects Must Not Be Parallelized Blindly
 
-Nếu mỗi lambda gọi HTTP/DB, `parallelStream` không đảm bảo số remote operations tối đa, deadline, idempotency, retry budget, transaction ordering hoặc xử lý outcome không rõ. Đây thường là bài toán **bounded asynchronous I/O** với semaphore/executor/queue và source backpressure, không phải chỉ thay `stream()` bằng `parallelStream()`.
+If each lambda calls HTTP or a DB, `parallelStream` fails to enforce max concurrent remote operations, deadlines, idempotency, retry budgets, transaction ordering, or ambiguous outcomes. This is typically a **bounded asynchronous I/O** problem using semaphores/executors/queues and source backpressure, not swapping `stream()` for `parallelStream()`.
 
-### Thử parallel phải tính tới thứ tự
+### Testing Parallel Must Account for Ordering
 
-Với ordered stream, các collector có thể giữ encounter order khi contract yêu cầu; nhưng `forEach` trong parallel không giữ thứ tự thực thi. Nếu cần một **output report có thứ tự canonical**, hãy sort theo khóa/tie-break rõ hoặc chọn collector giữ encounter order phù hợp. Đừng dựa vào lịch chạy thread.
+On ordered streams, collectors can preserve encounter order when required by contract; `forEach` in parallel does not preserve execution order. If a **canonical output order** is needed, sort by explicit keys/tie-breaks or use an order-preserving collector. Never depend on thread scheduling.
 
-## 18. Khi nào vòng lặp tốt hơn một collector quá phức tạp?
+## 18. When Is a Loop Better Than an Overly Complex Collector?
 
-Hãy xét một công đoạn cần **đếm accepted, đếm rejected theo reason, cộng tiền từng tenant, giữ lần lỗi đầu tiên, và tạo danh sách source positions để retry**. Có thể ghép nhiều `teeing(groupingBy(...),partitioningBy(...))` vào một cây collector, nhưng kiểu generic và state/merger sẽ khó đọc.
+Consider a stage needing to **count accepted items, count rejected items by reason, sum amounts per tenant, retain the first error, and build a list of source positions to retry**. You could nest multiple `teeing(groupingBy(...),partitioningBy(...))` collectors, but generic types, state containers, and mergers quickly become unreadable.
 
-Một vòng lặp rõ:
+A clear loop:
 
 ```java
 Map<String, Long> rejectedByCode = new HashMap<>();
@@ -1302,11 +1302,11 @@ for (Decision decision : decisions) {
 }
 ```
 
-Đoạn trên là **pseudocode Java trong ngữ cảnh `Decision` đã được định nghĩa** với các accessor tương ứng. Nó làm rõ **ba nhánh loại trừ lẫn nhau**; khi tạo implementation thật, cần lưu rejected/retryable theo giao thức bền nếu bắt buộc, và tránh để `null` trong các map/objects nếu không được phép.
+This snippet is **Java pseudocode assuming `Decision` is defined** with matching accessors. It clearly expresses **three mutually exclusive branches**; in a real implementation, persist rejected/retryable records durably if required and guard against disallowed `null` values in maps/objects.
 
-### Khi Stream tốt hơn vòng lặp dài
+### When a Stream Beats a Long Loop
 
-Nếu xử lý chỉ là:
+If processing is simply:
 
 ```text
 valid canonical orders
@@ -1315,15 +1315,15 @@ valid canonical orders
   -> collect totals by group
 ```
 
-thì một Stream pipeline với 3-4 bước thường trực quan hơn vòng lặp có nhiều biến tạm. Nếu predicate/mapper được đặt thành **hàm có tên** và thuần, test có thể kiểm từng bước. Không cần một custom collector nếu `groupingBy` hoặc `toMap` đã diễn đạt đúng nghiệp vụ.
+then a 3–4 step Stream pipeline is usually clearer than a loop managing temporary variables. If predicates/mappers are extracted as **named pure functions**, unit tests can verify each step independently. No custom collector is needed when `groupingBy` or `toMap` already expresses the business rule.
 
-**Ngưỡng lựa chọn không phải số lượng thao tác**, mà là độ phức tạp **của trạng thái và mối quan hệ giữa các nhánh**. Một cây collector khó giải thích là tín hiệu để chuyển về vòng lặp/accumulator riêng, hoặc tách pipeline thành các stage nhỏ có hợp đồng rõ.
+**The decision threshold is not operator count**, but the **complexity of state and inter-branch dependencies**. An unexplainable tree of collectors signals that you should switch to an explicit loop/accumulator or split the pipeline into smaller stages with clear contracts.
 
-## 19. Giới hạn RAM, chunking và thời điểm materialize
+## 19. RAM Limits, Chunking, and When to Materialize
 
-Ngay cả khi dữ liệu **vừa bộ nhớ**, pipeline cần có **giới hạn batch size và concurrency**. Một `List` 200.000 phần tử với 1.000 group khác một `List` 200.000 phần tử với 200.000 group; số lượng map entries, strings, lists và references có thể chiếm phần lớn heap.
+Even when data **fits in memory**, pipelines need **batch size and concurrency bounds**. A 200,000-element `List` with 1,000 groups differs vastly from a 200,000-element `List` with 200,000 groups; map entries, strings, lists, and object references can dominate heap.
 
-### Một pipeline dùng vòng lặp
+### A Loop-Based Pipeline
 
 ```text
 input List<CanonicalSale> (~n records)
@@ -1336,7 +1336,7 @@ local Map<GroupKey,Totals> (~g groups)
 Map.copyOf + output snapshot
 ```
 
-Nó vẫn giữ input và map, nhưng không bắt buộc giữ enriched list trung gian. Một Stream có `filter/map/collect` trực tiếp cũng có mô hình tương tự:
+This keeps the input and the group map without allocating an intermediate enriched list. A direct `filter/map/collect` Stream follows a similar footprint:
 
 ```text
 input List<CanonicalSale> (~n records)
@@ -1350,9 +1350,9 @@ collector Map<GroupKey,Totals> (~g groups)
 Map.copyOf + output snapshot
 ```
 
-Tuy nhiên, nếu thêm `.toList().stream()` giữa hai bước, một `List` trung gian ~k phần tử có thể được giữ trong lúc aggregate; làm vậy **khi cần một snapshot rõ/kiểm thử stage** thì hợp lý, nhưng không miễn phí.
+However, inserting `.toList().stream()` between two steps retains an intermediate `List` of ~k elements during aggregation; doing so **when you need an explicit stage snapshot or test boundary** is reasonable, but not free.
 
-### Một batch lớn chia thành chunks
+### Splitting a Large Batch into Chunks
 
 ```text
 Source immutable snapshot S1
@@ -1362,31 +1362,31 @@ Source immutable snapshot S1
   -> merge P0/P1/P2 each once -> result
 ```
 
-Chunk giúp giới hạn working set và phạm vi retry. Nhưng khi **merge partial summaries**, phải giữ `(runId,chunkId,sourceSnapshot,transformVersion)` và nhận biết replay. Một partial đã commit có thể được gửi lại nếu worker crash sau commit nhưng trước checkpoint.
+Chunking bounds the working set and retry blast radius. Yet when **merging partial summaries**, track `(runId,chunkId,sourceSnapshot,transformVersion)` and detect replays. An already-committed partial may be re-emitted if a worker crashes after commit but before checkpointing.
 
-### Một con số memory là chưa đủ
+### A Single Memory Number Is Not Enough
 
-Hãy đặt nhiều quota nếu cần:
+Enforce multiple quotas as needed:
 
-- `maxBatchRows` và `maxBatchBytes`.
-- `maxGroupKeys` hoặc `maxMapBytes`.
-- `maxJoinMatchesPerFact` để tránh fan-out vượt ngưỡng.
-- `maxConcurrentChunks`/`maxInFlightSinkWrites`.
-- `maxQueuedBytes` và `maxRetryAge`.
-- Retention của staging/output snapshots và dedup markers.
+- `maxBatchRows` and `maxBatchBytes`.
+- `maxGroupKeys` or `maxMapBytes`.
+- `maxJoinMatchesPerFact` to prevent runaway fan-out.
+- `maxConcurrentChunks` / `maxInFlightSinkWrites`.
+- `maxQueuedBytes` and `maxRetryAge`.
+- Retention limits for staging/output snapshots and dedup markers.
 
-Nếu vượt quota, dùng **bounded backpressure, spill/chunk/reject an toàn** theo hợp đồng. Không tự `clear` một map pending join/window chỉ để giảm RAM nếu các event ấy còn nghĩa vụ nghiệp vụ.
+When quotas are exceeded, apply **bounded backpressure, safe spilling/chunking/rejection** per contract. Never arbitrarily `clear` a pending join/window map just to free RAM if those events still carry business obligations.
 
-## 20. Batch processing: công cụ tính toán không phải giao thức commit
+## 20. Batch Processing: Computation Tools Are Not Commit Protocols
 
-Trong batch, cả vòng lặp và Stream thường thao tác trên một nguồn hữu hạn. Điều quan trọng là **input snapshot cố định** và output **được công bố sau khi hoàn tất**.
+In batch processing, both loops and Streams typically operate over a finite source. What matters is a **fixed input snapshot** and outputs **published only after completion**.
 
 ```text
 Read immutable input snapshot S1
     |
     v
 Normalize/filter/join/aggregate
-    |  (vòng lặp hoặc Stream trong worker)
+    |  (loop or Stream inside worker)
     v
 Staging artifact + checksum/manifest
     |
@@ -1397,32 +1397,32 @@ Sink commit/active pointer
 Checkpoint/progress confirmed
 ```
 
-Nếu code gọi `list.stream().collect(...)` xong, kết quả mới chỉ nằm trong RAM. Nó chưa được ghi bền vào DB hay file. Ngược lại, `for` ghi database từng row trong thân vòng lặp có thể tạo **partial side effects** nếu hỏng giữa chừng; điều này không tốt hơn chỉ vì sử dụng vòng lặp.
+Once `list.stream().collect(...)` finishes, the result lives only in RAM — it is not durably written to DB or disk yet. Conversely, a `for` loop writing row-by-row to a database inside the loop body can leave **partial side effects** on mid-run failure; using a loop does not automatically make that safer.
 
-### Ba thời điểm khác nhau
+### Three Distinct Milestones
 
-| Mốc | Có nghĩa gì? | Có thể checkpoint nguồn chưa? |
+| Milestone | Meaning | Safe to Checkpoint Source Yet? |
 |---|---|---|
-| Tính xong trong RAM | Đã tạo Map/List kết quả | Chưa, nếu output còn nghĩa vụ ghi bền |
-| Artifact/output đã commit | Sink đã ghi và có evidence theo contract | Có thể, theo consistency design |
-| Source progress đã commit | Offset/range đã ghi bền | Phải phản ánh phần output hoặc nhánh lỗi đã giải quyết |
+| Computed in RAM | Result Map/List created in memory | No, if output still has persistence obligations |
+| Artifact/output committed | Sink persisted and issued evidence per contract | Yes, depending on consistency design |
+| Source progress committed | Offset/range durably recorded | Must reflect resolved output or required error branches |
 
-Một nguyên tắc phục hồi phổ biến: **sink commit trước checkpoint**, và sink phải xử lý replay lũy đẳng nếu crash giữa hai bước. Nếu output và progress nằm trong cùng DB, có thể commit chúng **trong một transaction** khi thiết kế phù hợp. Không quy thuộc các bảo đảm này cho `for` hay `Stream.collect`.
+A common recovery rule: **commit sink before checkpointing**, and ensure the sink handles replays idempotently if a crash occurs between the two steps. If output and progress live in the same DB, commit them **in one transaction** where design allows. Never attribute these durability guarantees to `for` or `Stream.collect`.
 
-### Output nhiều file
+### Multi-File Output
 
-Nếu batch xuất 20 part, một stream đã xử lý hết input không có nghĩa 20 part đều sẵn sàng. Cần staging + manifest/commit marker và reader chỉ đọc **snapshot hoàn chỉnh**. Nếu hai run cùng xuất một dataset, dùng versioned output và conditional publish để tránh “last finisher overwrites” — không liên quan việc nội bộ run tính bằng vòng lặp hay Stream.
+If a batch writes 20 part files, finishing input stream processing does not mean all 20 parts are ready for consumers. Use staging + manifest/commit markers so readers only see a **complete snapshot**. If two runs write the same dataset, use versioned outputs and conditional publishing to prevent "last finisher overwrites" — independent of whether internal math used loops or Streams.
 
-## 21. Incremental/CDC: nguồn có thay đổi và event đến trễ
+## 21. Incremental/CDC: Mutating Sources and Late Events
 
-Incremental processing không chỉ là “mỗi lần chạy một List nhỏ”. Một lô tiếp theo có thể chứa:
+Incremental processing is not just "running a small List each time". A subsequent batch can contain:
 
-- Event mới chưa từng thấy.
-- Replay của event đã xử lý trước đó.
-- Sửa đổi entity với revision mới.
-- Revision cũ đến muộn.
-- DELETE/tombstone.
-- Một event làm **đổi group** từ BOOK sang MEDIA.
+- Brand-new unseen events.
+- Replays of previously processed events.
+- Entity updates with newer revisions.
+- Late-arriving older revisions.
+- DELETE/tombstone records.
+- Events that **move a group** from BOOK to MEDIA.
 
 ```java
 record EntityChange(
@@ -1431,11 +1431,11 @@ record EntityChange(
 ) {}
 ```
 
-Với bản ghi `entityId=O9` có revision 7 rồi sau đó revision 6, cả hai cách viết đều phải kiểm **version guard** để không ghi lùi state. Nếu có DELETE revision 7, UPSERT revision 6 không được làm entity hồi sinh. Chỉ áp dụng `stream().map(...).toList()` trên lô hiện tại không cung cấp state của các lô trước.
+If `entityId=O9` receives revision 7 and later revision 6, both loop and Stream implementations must enforce **version guards** so state never regresses. If a DELETE at revision 7 occurred, a late UPSERT at revision 6 must not resurrect the entity. Calling `stream().map(...).toList()` on the current batch alone provides no prior batch state.
 
-### Sửa group không chỉ cộng after-image
+### Changing Groups Requires More Than Adding After-Images
 
-Ví dụ `O9` từ `BOOK,1000` đổi thành `MEDIA,1500`:
+Suppose `O9` changes from `BOOK,1000` to `MEDIA,1500`:
 
 ```text
 before-image: BOOK  +1000
@@ -1444,39 +1444,39 @@ transition:  BOOK  -1000; MEDIA +1500
              entity revision = new revision
 ```
 
-Nếu đơn thuần gọi `groupingBy(...,summingLong(...))` trên các after-image rồi cộng vào total cũ, có thể **đếm cả giá trị cũ**. Nếu vòng lặp trừ BOOK rồi crash trước khi cộng MEDIA, có thể tạm thiếu kết quả. Cần atomic state transition hoặc effect ledger idempotent, snapshot và checkpoint theo consistency boundary.
+Simply running `groupingBy(...,summingLong(...))` over after-images and adding to old totals **double-counts the old value**. If a loop subtracts BOOK and crashes before adding MEDIA, totals temporarily undercount. You need atomic state transitions or an idempotent effect ledger, snapshots, and checkpoints aligned with consistency boundaries.
 
-### Khi nào chọn vòng lặp trong CDC?
+### When to Choose a Loop in CDC?
 
-Với logic chuyển trạng thái nhiều bước, cần kiểm:
+For multi-step state transitions, inspect:
 
-1. `oldRevision` và event ID.
-2. Trạng thái deleted/tombstone.
-3. Before-image hoặc snapshot khi cần retraction.
+1. `oldRevision` and event ID.
+2. Deleted/tombstone status.
+3. Before-image or snapshot when retractions are needed.
 4. New contribution.
-5. Outbox/output intent và checkpoint.
+5. Outbox/output intent and checkpoints.
 
-một vòng lặp với hàm `applyChange` có **state owner rõ ràng** thường dễ theo dõi hơn một chuỗi `map/peek/reduce` có side effect ẩn. Tuy vậy, có thể dùng Stream để **chuẩn hóa một micro-batch bất biến** trước bước state transition. Kết hợp hai kiểu ở đúng nơi là hợp lệ.
+A loop calling an `applyChange` function with an **explicit state owner** is usually easier to follow than a `map/peek/reduce` chain hiding side effects. Still, a Stream can **normalize an immutable micro-batch** prior to the state transition step. Combining both in the right places is completely valid.
 
-## 22. Event-time và streaming: Java Stream API không có watermark
+## 22. Event Time and Streaming: Java Stream API Has No Watermarks
 
-Một lô 1.000 event trong RAM có thể được nhóm theo `Instant` bằng cả vòng lặp và Stream. Nhưng một hệ streaming thực tế cần biết **khi nào window được trigger, kết thúc và sửa khi event muộn**.
+A batch of 1,000 events in RAM can be grouped by `Instant` with either loops or Streams. Yet a real streaming system must know **when a window triggers, finalizes, and revises for late events**.
 
 ```text
 Window [10:00,10:05)
   e1 at 10:01 -> +1000
   e2 at 10:04 -> +2000
 watermark 10:05 -> emit INITIAL v1 (2 events, 3000)
-late e3 at 10:03 -> +500 (còn allowed lateness)
+late e3 at 10:03 -> +500 (within allowed lateness)
 watermark 10:06 -> emit UPDATE v2 (3 events, 3500)
 watermark 10:07 -> emit FINAL v3 (3 events, 3500)
 ```
 
-Một lần `collect` trên các event đã có chỉ tính **trạng thái tại thời điểm đọc nguồn**. Nó không tự duy trì state qua các lần gọi, đặt timer, tạo watermark, giữ pending join hoặc phát retraction. Một vòng lặp chạy liên tục cũng **không tự** làm các việc ấy nếu thiếu protocol.
+A single `collect` over available events computes only **state as of read time**. It does not maintain cross-invocation state, register timers, track watermarks, hold pending joins, or emit retractions. A continuously running loop **cannot** do those automatically either without a protocol.
 
-### Snapshot kết quả không được bị mutate
+### Published Result Snapshots Must Not Be Mutated
 
-Output `v1=(2,3000)` phải giữ nguyên sau khi keyed state tiến tới `v2=(3,3500)`. Có thể dùng immutable record `WindowResult`:
+Output `v1=(2,3000)` must remain immutable after keyed state advances to `v2=(3,3500)`. Use an immutable record `WindowResult`:
 
 ```java
 record WindowResult(
@@ -1485,15 +1485,15 @@ record WindowResult(
 ) {}
 ```
 
-Trong operator, dùng mutable state có owner để xử lý event, tạo **new immutable result** tại mỗi trigger; sink dùng `(tenant,group,windowStart,windowEnd,resultVersion)` hoặc versioned UPSERT theo hợp đồng. Không cộng `3000+3500+3500` rồi nói doanh thu window là 10.000: đó là ba **phiên bản kết quả** chứ không phải ba sự kiện đóng góp mới.
+Inside the operator, update owner-confined mutable state per event and emit a **new immutable result** on each trigger; the sink keys on `(tenant,group,windowStart,windowEnd,resultVersion)` or versioned UPSERT per contract. Never sum `3000+3500+3500` and report 10,000 window revenue: those are three **result revisions**, not three new contributing events.
 
-### Late-event policy
+### Late-Event Policy
 
-Với allowed lateness, phải giữ state cần thiết đến đúng thời hạn event-time. Event quá hạn có thể được đưa vào late side output, quarantine hoặc backfill/reconciliation. Vòng lặp `if (eventTime < now) continue` hoặc Stream `filter(e -> e.time().isAfter(Instant.now()))` **không phải** định nghĩa watermark/late policy chuẩn và có thể bỏ data tùy lịch chạy.
+With allowed lateness, retain necessary state until the event-time cutoff. Events past the cutoff go to a late side output, quarantine, or backfill/reconciliation. A loop `if (eventTime < now) continue` or Stream `filter(e -> e.time().isAfter(Instant.now()))` is **not** a proper watermark/late policy and can drop data arbitrarily based on run timing.
 
-## 23. Phân tán: local for/Stream chỉ là một phần của hệ thống
+## 23. Distributed Processing: Local Loops/Streams Are Only One Piece
 
-Trong distributed processing, các worker thường xử lý **partition hoặc chunk**:
+In distributed processing, workers typically handle **partitions or chunks**:
 
 ```text
 Source snapshot S1
@@ -1503,129 +1503,129 @@ Source snapshot S1
   partition P2 -> Worker C (for/Stream) -> partial C
                                          |
                                          v
-                               verify commit receipts
+                              verify commit receipts
                                          |
                                          v
                               merge each partial once
                                          |
                                          v
-                                    publish output
+                                   publish output
 ```
 
-**Không cần một công cụ duy nhất cho mọi nơi.** Worker A có thể dùng `for`, B dùng Stream; nếu cùng snapshot, cùng transform và merge contract, đầu ra phải đối soát được. Những bảo đảm cấp cluster cần thiết:
+**Every worker does not need identical syntax.** Worker A can use `for`, Worker B can use Stream; given the same snapshot, transform, and merge contract, outputs must reconcile cleanly. Cluster-level guarantees required:
 
-- Partition ownership/lease/fencing để worker cũ không ghi sau rebalance.
-- Stable source snapshot, offset range và transform/reference version.
-- Checkpoint/commit receipts để nhận diện partial đã hoàn tất.
-- Exactly-once *effect* hoặc idempotent sink trong phạm vi được cam kết.
-- Bounded in-flight jobs, queue bytes và điều tiết khi downstream chậm.
-- Recovery khi timeout không rõ commit, không tự coi timeout là rollback.
+- Partition ownership/leases/fencing so stale workers cannot write after rebalance.
+- Stable source snapshots, offset ranges, and transform/reference versions.
+- Checkpoint/commit receipts identifying completed partials.
+- Exactly-once *effects* or idempotent sinks within committed boundaries.
+- Bounded in-flight jobs, queue bytes, and throttling when downstream slows.
+- Recovery for ambiguous commit timeouts without blindly assuming rollback.
 
-### Cùng một chunk được tính lại
+### When the Same Chunk Is Recomputed
 
 ```text
 Worker A: chunk C1 -> partial(sum=500) -> sink COMMIT
                               |
-                         mất ACK
+                         lost ACK
                               |
 Worker B: chunk C1 -> partial(sum=500) -> retry send
 ```
 
-Nếu reducer cộng cả hai partial, tổng sai dù **cả A và B đều tính chính xác** bằng bất kỳ cú pháp nào. Phải có `(runId,chunkId,sourceSnapshot,transformVersion)` hoặc stable business effect key và kiểm same-key/same-payload khi merge. Khi same key nhưng payload khác, cần conflict/reconciliation chứ không blind overwrite.
+If the reducer sums both partials, the total is wrong even though **both A and B computed accurately** regardless of syntax. Enforce `(runId,chunkId,sourceSnapshot,transformVersion)` or stable business effect keys and verify same-key/same-payload during merges. On same-key different-payload, raise a conflict/reconciliation rather than blindly overwriting.
 
-### Thứ tự chunk được xác nhận
+### Confirmed Chunk Order
 
-Chunk `[0,100)` và `[200,300)` đã commit, còn `[100,200)` chưa: không nâng **contiguous confirmed frontier** qua `100`. Một `LongStream.range` tạo đủ số chunk chỉ có nghĩa **đã sinh định nghĩa chunk**, không chứng minh chúng đã hoàn tất. Tiến độ phải dựa trên evidence từ sink hoặc các nhánh lỗi bắt buộc.
+If chunks `[0,100)` and `[200,300)` committed while `[100,200)` has not, do not advance the **contiguous confirmed frontier** past `100`. Generating chunk ranges with `LongStream.range` only means **chunk definitions were created**, not that chunks completed. Progress must rest on sink receipts or required error-branch persistence.
 
-## 24. Ma trận quyết định nhanh theo tình huống
+## 24. Quick Situation-Based Decision Matrix
 
-| Tình huống cụ thể | Lựa chọn bắt đầu | Vì sao? | Khi nào đổi hướng? |
+| Specific Situation | Starting Choice | Why? | When to Pivot? |
 |---|---|---|---|
-| Chuẩn hóa chuỗi rồi lọc mã hợp lệ | `stream().map().filter().toList()` | Phép biến đổi thuần, rõ ý định | Nếu cần báo nhiều lỗi/nhánh |
-| Tìm phần tử lỗi đầu tiên | `for + break` hoặc `findFirst` | Thoát sớm, không duyệt hết | Nếu cần tất cả lỗi thì collect đầy đủ |
-| Tính tổng một cột `long` | `mapToLong().reduce(Math::addExact)` | Không cần list wrapper | Khi cần `BigInteger`/decimal |
-| Group count/sum theo khóa | `Map.merge` hoặc `toMap` | Một map accumulator nhỏ | Khi cần nhiều metric, `groupingBy/teeing` |
-| Join N:1 theo map tra cứu | `for` hoặc `stream().map(enrich)` | Hai cách có lookup giống nhau | Nếu fan-out hoặc error routing phức tạp |
-| Khử trùng với payload conflict | `LinkedHashMap`/`toMap` merge | Cần cùng key cùng content | Khi state phải bền qua nhiều batch |
-| Chia accepted/rejected theo nhiều mã lỗi | `for` với typed result | Phân nhánh/audit dễ quan sát | `partitioningBy` khi chỉ hai nhánh rõ |
-| Sorted report toàn bộ | `List.sort` hoặc `stream().sorted()` | Comparator dùng chung | Chỉ Top-K lớn thì bounded heap |
-| Chọn Top-10 trong 1 triệu records | `PriorityQueue` bounded | Giảm việc sort toàn bộ | Nếu n nhỏ, `sorted().limit` dễ đọc hơn |
-| Cập nhật keyed state qua CDC | `for`/single-owner state function | Revision, tombstone, before/after | Stream cho preprocessing thuần |
-| Mỗi micro-batch 10.000 events | Chia stage rõ; loop/Stream đều được | Batch hữu hạn, dễ test tương đương | Khi bộ nhớ/throughput không đạt |
-| Một triệu HTTP requests async | **Không dùng unbounded `parallelStream`** | Cần bounded concurrency/backpressure | Dùng queue/executor/async protocol |
-| Aggregation phân tán | Local loop/Stream + durable merge | Cluster semantics nằm ngoài Java Stream | Chọn framework theo state/checkpoint |
-| Dòng dữ liệu có window/late events | Runtime event-time + keyed state | Watermark, timer, retraction | Dùng Stream cho phép tính trong stage |
+| Normalize strings then filter valid codes | `stream().map().filter().toList()` | Pure transformation, clear intent | If multi-branch error reporting is needed |
+| Find first invalid element | `for + break` or `findFirst` | Short-circuits without scanning everything | Collect fully if all errors are required |
+| Sum a `long` column | `mapToLong().reduce(Math::addExact)` | Avoids list/wrapper allocations | When `BigInteger`/decimal is needed |
+| Group count/sum by key | `Map.merge` or `toMap` | Compact single-map accumulator | When needing multiple metrics, `groupingBy/teeing` |
+| N:1 join against lookup map | `for` or `stream().map(enrich)` | Identical lookup semantics | Complex fan-out or error routing |
+| Dedup with payload conflict check | `LinkedHashMap`/`toMap` merge | Enforces same-key same-content | When state must persist across batches |
+| Split accepted/rejected across many error codes | `for` with typed result | Branching/auditing easy to follow | `partitioningBy` for strictly two clean branches |
+| Fully sorted report | `List.sort` or `stream().sorted()` | Shared comparator | Bounded heap if only small Top-K is needed |
+| Top-10 out of 1M records | Bounded `PriorityQueue` | Avoids sorting entire dataset | If n is small, `sorted().limit` is cleaner |
+| Update keyed state via CDC | `for` / single-owner state function | Revisions, tombstones, before/after | Stream for pure batch preprocessing |
+| Micro-batches of 10,000 events each | Clear stages; loop or Stream | Bounded batch, easy equivalence tests | When memory/throughput misses targets |
+| 1M async HTTP requests | **Do not use unbounded `parallelStream`** | Needs bounded concurrency/backpressure | Use queues/executors/async protocols |
+| Distributed aggregation | Local loop/Stream + durable merge | Cluster semantics live outside Java Stream | Pick framework by state/checkpoint needs |
+| Stream with windows/late events | Event-time runtime + keyed state | Watermarks, timers, retractions | Use Stream only for intra-stage math |
 
-**Không phải bảng “chân lý hiệu năng”.** Đây là các lựa chọn khởi đầu dựa vào độ rõ của code và hợp đồng. Khi dữ liệu có cardinality/size khác, khi đặt yêu cầu latency chặt hoặc khi runtime/JDK thay đổi, cần benchmark và kiểm chứng lại.
+**Not a "universal performance truth" table.** These are starting choices emphasizing code clarity and contracts. When data cardinality/size changes, latency SLAs tighten, or JDK/runtime shifts, benchmark and re-verify.
 
-### Ba câu hỏi giúp chọn nhanh
+### Three Questions for Quick Selection
 
-1. **“Đang biến đổi dữ liệu hay điều phối trạng thái?”** Biến đổi thuần thường hợp Stream; state machine nhiều bước thường hợp vòng lặp/hàm rõ.
-2. **“Có phải giữ nhiều kết quả trung gian không?”** Nếu chỉ cần một map aggregate, hãy tránh `toList` thừa trong cả hai cách.
-3. **“Đầu ra có thể phát lại hay bị trộn phiên bản không?”** Nếu có, thiết kế snapshot/version/commit trước; không chọn công cụ chỉ dựa vào code đẹp.
+1. **"Am I transforming data or orchestrating state?"** Pure transformations suit Streams; multi-step state machines suit explicit loops/functions.
+2. **"Am I retaining unnecessary intermediates?"** If you only need one aggregated map, skip redundant `toList` calls in both approaches.
+3. **"Can outputs replay or mix versions?"** If so, design snapshots/versions/commits first; never pick tools based on syntax aesthetics.
 
-## 25. Ma trận kiểm thử hai implementation
+## 25. Test Matrix Comparing Two Implementations
 
-Kiểm thử so sánh `for` và Stream nên chạy **trên cùng snapshot** và đối chiếu **ý nghĩa dữ liệu**, không chỉ kiểm hai collection có kích thước bằng nhau. Đặc biệt, nên thử các trường hợp mà code trông tương đương nhưng khác do thứ tự, collector, null hoặc lỗi overflow.
+Tests comparing `for` and Stream should run **against the same snapshot** and verify **data semantics**, not merely equal collection sizes. Specifically test cases where code looks equivalent yet diverges on ordering, collectors, nulls, or overflow.
 
-| Ca kiểm thử | Đầu vào / fault injection | Kết quả mong đợi |
+| Test Case | Input / Fault Injection | Expected Result |
 |---|---|---|
-| Tập rỗng | `List.of()` | Count=0, Map rỗng, average/no-data đúng |
-| Một dòng hợp lệ | Một event với amount=100 | Một group, count=1,sum=100 |
-| Hai event cùng amount | e1=100, e2=100 | Hai giao dịch được tính, không dedup theo amount |
-| Replay cùng event | e1 lặp lại cùng payload | Dedup đúng một lần theo `EventKey` |
-| Same ID khác payload | e1=100 và e1=200 | Conflict, không chọn last-writer |
-| Duplicate khác tenant | T1/e1 và T2/e1 | Hai event hợp lệ theo namespace |
-| Raw null/thiếu ID | Schema đầu vào sai | Rejected theo policy; không bỏ âm thầm |
-| Amount âm do invalid | units=-1 khi chỉ bán hàng | Lưu reject (nếu contract không cho âm) |
-| Refund hợp lệ | Adjustment amount âm theo policy khác | Không bị reject vì dùng sai schema |
-| Amount overflow | units×unitPrice > `long` | `ArithmeticException`/validated reject, không publish wrap |
-| Sum overflow | Nhiều amount cộng vượt `long` | Checked sum hoặc `BigInteger` |
-| Missing Catalog row | N:1 reference không tồn tại | Fail/reject/pending theo contract |
-| Duplicate Catalog N:1 key | Hai rows cùng product key | Phát conflict thay vì overwrite ngầm |
-| Join N:M | Một fact khớp hai references | Fan-out đúng grain, không coi fact revenue gấp đôi |
-| Trùng SKU khác tenant | T1/SKU-A, T2/SKU-A | Không join chéo tenant |
-| Khác case/space SKU | `" sku-a "` và `"SKU-A"` | Canonical match giống nhau |
-| Cancelled event | Giao dịch hủy | Có trong accepted unique, không đóng góp KPI |
-| Boundary 10:59/11:00 | Hai event ở hai giờ UTC | Hai `GroupKey` riêng |
-| Cùng amount, khác giờ | e1 và e2 có cùng tiền nhưng khác window | Không gộp window |
-| Comparator tie | Cùng tiền nhưng khác event ID | Output deterministic |
-| Group map iteration | `HashMap`/`Map.copyOf` | Không lấy iteration order làm checksum |
-| `Stream.toList` mutability | Thử `add/clear` | Unmodifiable; snapshot rõ ràng |
-| Nested mutable record | Record chứa `byte[]`/list mutable | Phải defensive-copy, tránh alias |
-| Producer sửa input | Sau khi tạo snapshot | Snapshot không đổi khi source thay |
-| Stream single-use | Gọi hai terminal trên cùng biến stream | Không reuse; tạo stream mới từ source |
-| Short-circuit | `findFirst` khi có lỗi đầu | Không giả định đã duyệt mọi event |
-| `parallelStream` có shared state | `forEach(sharedMap::merge)` | Bác bỏ thiết kế không thread-safe |
-| Sequential vs parallel exact sum | Nhiều partition không overflow | Giá trị đúng theo associativity |
-| Parallel double aggregate | Nhiều thứ tự combine | Tolerance/precision policy rõ |
-| High cardinality | Gần mỗi record một group | Giới hạn heap/GC, không OOM vô kiểm soát |
-| Top-K lớn | n lớn, k nhỏ | Bounded heap vs sorted cho cùng Top-K |
-| Chunk out-of-order | Chunk 0,2 xong; chunk 1 chưa | Frontier không bỏ lỗ hổng |
-| Retry sau sink commit | Crash trước checkpoint | Idempotent replay không nhân output |
-| Backfill source mới | Catalog/reference version thay đổi | Không merge kết quả không tương thích |
-| Window late update | INITIAL v1 rồi UPDATE v2 | Sink giữ version đang có hiệu lực |
-| CDC stale revision | DELETE v7 trước UPSERT v6 | Không phục hồi entity đã xóa |
-| Downstream chậm | Queue/in-flight tăng | Backpressure/giới hạn concurrency |
+| Empty set | `List.of()` | Count=0, empty Map, no-data average handled properly |
+| Single valid row | One event with amount=100 | One group, count=1, sum=100 |
+| Two events with same amount | e1=100, e2=100 | Both counted; never dedup by amount |
+| Same event replay | Repeated e1 with identical payload | Deduplicated to once per `EventKey` |
+| Same ID, different payload | e1=100 and e1=200 | Conflict raised, never last-writer-wins |
+| Duplicate across tenants | T1/e1 and T2/e1 | Two valid events under distinct namespaces |
+| Raw null / missing ID | Malformed input schema | Rejected per policy; never silently dropped |
+| Negative amount invalid | units=-1 when sales-only | Stored as reject (if negative disallowed by contract) |
+| Valid refund | Negative adjustment under separate policy | Not rejected due to wrong schema |
+| Amount overflow | units×unitPrice > `long` | `ArithmeticException`/validated reject, never wrap silently |
+| Sum overflow | Multiple amounts exceeding `long` | Checked sum or `BigInteger` |
+| Missing Catalog row | Missing N:1 reference | Fail/reject/pending per contract |
+| Duplicate Catalog N:1 key | Two rows with same product key | Conflict detected instead of silent overwrite |
+| N:M join | One fact matching two references | Fan-out at proper grain without doubling fact revenue |
+| Same SKU across tenants | T1/SKU-A, T2/SKU-A | No cross-tenant joins |
+| Case/whitespace SKU variance | `" sku-a "` and `"SKU-A"` | Match identically after canonicalization |
+| Cancelled event | Cancelled transaction | Counted in accepted unique, excluded from KPI revenue |
+| Boundary 10:59/11:00 | Two events in adjacent UTC hours | Two separate `GroupKey`s |
+| Same amount, different hour | e1 and e2 equal money in different windows | Not merged across windows |
+| Comparator tie | Equal amount, distinct event IDs | Deterministic output order |
+| Group map iteration | `HashMap`/`Map.copyOf` | Never hash/checksum iteration order directly |
+| `Stream.toList` mutability | Attempt `add/clear` | Unmodifiable; explicit snapshot |
+| Nested mutable record | Record wrapping `byte[]`/mutable list | Defensive copy to prevent aliasing |
+| Producer mutates input | After snapshot creation | Snapshot unchanged when source mutates |
+| Single-use Stream | Two terminal calls on same stream variable | Never reuse; create fresh stream from source |
+| Short-circuit | `findFirst` on first error | Do not assume all events were scanned |
+| `parallelStream` shared state | `forEach(sharedMap::merge)` | Reject non-thread-safe design |
+| Sequential vs. parallel exact sum | Multiple partitions without overflow | Identical value by associativity |
+| Parallel double aggregate | Different combine orders | Explicit tolerance/precision policy |
+| High cardinality | Nearly one group per record | Bounded heap/GC, no uncontrolled OOM |
+| Large Top-K | Large n, small k | Bounded heap and sorted yield identical Top-K |
+| Out-of-order chunks | Chunks 0,2 done; chunk 1 pending | Frontier does not skip the gap |
+| Retry after sink commit | Crash before checkpoint | Idempotent replay does not multiply output |
+| New backfill source | Catalog/reference version changed | Never merge incompatible results |
+| Window late update | INITIAL v1 then UPDATE v2 | Sink retains active effective version |
+| CDC stale revision | DELETE v7 before UPSERT v6 | Never resurrect deleted entity |
+| Slow downstream | Queues/in-flight growing | Backpressure/concurrency limits engaged |
 
-### Test tính tương đương không chỉ dựa vào `Map.equals`
+### Equivalence Testing Goes Beyond `Map.equals`
 
-`Map.equals` bỏ qua iteration order, thường phù hợp để so **giá trị nhóm**. Nhưng đối với kết quả công bố:
+`Map.equals` ignores iteration order, making it handy for comparing **group values**. However, for published outputs:
 
-- Nếu output file yêu cầu **sorted order**, phải kiểm thứ tự serialization riêng.
-- Nếu aggregate dùng `double`, cần một sai số được công bố hoặc cách tính deterministic; `equals` có thể không thích hợp.
-- Nếu kết quả có list mutable, equality có thể thay đổi theo alias sau khi test.
-- Nếu một bản thiếu rejected rows mà cả hai cùng bỏ, `loop.equals(stream)` vẫn đúng nhưng **cùng sai so với nguồn**.
-- Nếu cả hai cùng join sai key, so hai cách không phát hiện lỗi; cần **bản chuẩn nghiệp vụ** và fixture có tenant trùng SKU.
+- If output files require **sorted order**, verify serialization order separately.
+- If aggregates use `double`, declare an explicit error tolerance or deterministic calculation; exact `equals` may fail.
+- If results contain mutable lists, equality can change via aliasing after tests.
+- If both implementations mistakenly drop rejected rows, `loop.equals(stream)` passes yet **both disagree with the source**.
+- If both join on the wrong key, comparing them misses the bug; test against a **business oracle** and fixtures with overlapping tenant SKUs.
 
-Vì vậy kết hợp ba loại bằng chứng: **đối chiếu hai cách viết**, **expected domain values**, và **bất biến theo nguồn/snapshot**.
+Therefore combine three kinds of evidence: **cross-checking both implementations**, **expected domain values**, and **source/snapshot invariants**.
 
-### Thử thêm cho ví dụ Java 17
+### Additional Check for the Java 17 Example
 
-Trong `main` của `LoopVsStreamPipelineDemo`, sau khi có `loop` và `stream`, có thể kiểm:
+In `main` of `LoopVsStreamPipelineDemo`, after computing `loop` and `stream`, verify:
 
 ```java
-// Report được snapshot; caller không được sửa trực tiếp.
+// Report is snapshotted; callers cannot mutate it directly.
 try {
     stream.groups().clear();
     throw new AssertionError("Expected immutable output");
@@ -1633,13 +1633,13 @@ try {
     // PASS.
 }
 
-// Replay trong cùng snapshot chỉ bị tính một lần.
+// Replays within the same snapshot are counted once.
 if (stream.replayCount() != 1L
         || stream.includedCount() != 5L) {
     throw new AssertionError("Duplicate was counted");
 }
 
-// Đối chiếu với cùng snapshot và cùng Catalog version.
+// Reconcile against the same snapshot and Catalog version.
 if (!byLoop(prepared, catalog, input.rows().size())
         .equals(byStream(
             prepared, catalog, input.rows().size()
@@ -1648,62 +1648,62 @@ if (!byLoop(prepared, catalog, input.rows().size())
 }
 ```
 
-**Phân biệt:** những test này chạy **trong RAM**; để xác minh durable recovery cần integration tests với DB/object store/broker, inject mất ACK và restart process, so kết quả sau replay trên cùng source/reference/transform versions. Không tuyên bố exactly-once chỉ từ một `assertEquals` trong JVM.
+**Distinction:** these tests run **in RAM**; verifying durable recovery requires integration tests with DB/object store/broker, injecting lost ACKs and process restarts, and comparing outputs after replay across identical source/reference/transform versions. Never claim exactly-once from a single in-JVM `assertEquals`.
 
-## 26. Bài tập suy luận trước khi tối ưu
+## 26. Reasoning Exercises Before Optimizing
 
-### Tình huống A — kiểm tra nhanh
+### Scenario A — Quick Existence Check
 
-Bạn có `List<Payment>` 10.000 phần tử. Cần biết **có** khoản thanh toán âm hay không, chưa cần chi tiết tất cả lỗi. Một vòng `for` với `break` hoặc `stream().anyMatch(...)` đều hợp lý. Nếu muốn lấy **eventId của lỗi đầu tiên theo source order**, dùng `findFirst` trên ordered source hoặc `for` trả vị trí. Nếu cần **mọi** lỗi, không dùng phép short-circuit.
+You have a `List<Payment>` of 10,000 items and need to know **whether** any negative payment exists, without detailing every error yet. Either a `for` loop with `break` or `stream().anyMatch(...)` works cleanly. If you need the **eventId of the first error in source order**, use `findFirst` on an ordered source or a `for` loop returning position. If you need **every** error, do not short-circuit.
 
-### Tình huống B — báo cáo theo group
+### Scenario B — Grouped Report
 
-Bạn có 100.000 `CanonicalSale` và 100 nhóm `(tenant,category)`; không cần giữ enriched rows sau khi tính. Một vòng lặp `Map.merge` hoặc `stream().filter().map().collect(toMap)` **không có `toList` trung gian** đều hợp lý. Chọn phương án dễ bảo trì hơn, rồi benchmark allocations nếu cần.
+You have 100,000 `CanonicalSale` records and 100 `(tenant,category)` groups, and do not need enriched rows afterward. Either a `Map.merge` loop or `stream().filter().map().collect(toMap)` **without an intermediate `toList`** is suitable. Pick the easier one to maintain, then benchmark allocations if needed.
 
-### Tình huống C — cửa sổ với late correction
+### Scenario C — Window with Late Correction
 
-Bạn có một micro-batch 500 event đến trễ cho một window đã xuất v1. Có thể dùng Stream để chuẩn hóa/nhóm **chỉ micro-batch này**, nhưng phải đưa delta qua keyed state/revision/allowed lateness. Không được tạo một `GroupTotal` mới và append như một cửa sổ thứ hai. Công cụ Java không quyết định update semantics.
+You receive a micro-batch of 500 late events for a window that already emitted v1. You can use a Stream to normalize/group **just this micro-batch**, but deltas must flow through keyed state, revisions, and allowed lateness. Never create a second `GroupTotal` and append it as a new window. Java syntax does not define update semantics.
 
-### Tình huống D — Top-20 trong vài triệu kết quả
+### Scenario D — Top-20 Out of Millions of Results
 
-Nếu data vẫn nằm vừa RAM nhưng chỉ cần 20 bản ghi cao nhất, `stream().sorted(...).limit(20)` dễ đọc nhưng có thể tốn sort toàn bộ; bounded `PriorityQueue` trong vòng lặp có thể tiết kiệm. Cả hai phải có **comparator tie-break deterministic** để danh sách Top-20 ổn định sau replay.
+If data still fits in RAM and only the top 20 records are needed, `stream().sorted(...).limit(20)` is readable but may sort everything; a bounded `PriorityQueue` inside a loop saves work. Both require a **deterministic tie-break comparator** so Top-20 remains stable across replays.
 
-### Tình huống E — ghi API cho mỗi event
+### Scenario E — Calling an API per Event
 
-Một `for` tuần tự rất dễ điều tiết nhưng có thể chậm; `parallelStream().forEach(api::send)` có vẻ nhanh nhưng khó kiểm soát in-flight, retry và timeout. Hãy dùng **bounded asynchronous workflow** có idempotency key, progress/ACK đúng, error classification và backpressure. Vòng lặp/Stream chỉ là một phần kiến trúc đó.
+A sequential `for` loop is easy to throttle yet can be slow; `parallelStream().forEach(api::send)` looks fast yet loses control over in-flight count, retries, and timeouts. Use a **bounded asynchronous workflow** with idempotency keys, proper progress/ACK tracking, error classification, and backpressure. Loops and Streams are only parts of that architecture.
 
-## 27. Checklist chọn vòng lặp hoặc Stream
+## 27. Checklist for Choosing Loops or Streams
 
-1. **Đầu vào đã chốt chưa?** Có `sourceSnapshotId`, List immutable hoặc owner được xác định trước khi duyệt không?
-2. **Có thực sự vừa bộ nhớ?** Input + index + groups + intermediate list + concurrent batches có trong quota không?
-3. **Đơn vị xử lý là gì?** Event, row, group, chunk hay window; có bị đổi grain giữa chừng không?
-4. **Identity đã rõ chưa?** Event ID/tenant/source position khác nhau với content equality và amount equality ra sao?
-5. **Null/rejected policy** có lưu reason và nhánh lỗi bắt buộc trước khi checkpoint không?
-6. **Các hàm transform** có thuần, deterministic và không sửa shared state không?
-7. **Có nhiều nhánh break/continue/retry?** Vòng lặp có dễ hiểu hơn một cây collector lồng nhau không?
-8. **Chuỗi filter/map/collect** có thể diễn đạt thành vài hàm có tên thay vì lambda dài không?
-9. **Đã loại `toList` trung gian không cần thiết?** Nếu giữ nó, có lý do về API/test/serialization không?
-10. **Collector/map merge** có kết hợp associative theo representation và kiểm overflow không?
-11. **Tập rỗng** có ý nghĩa gì: count 0, average missing hay group không tồn tại?
-12. **Thứ tự output** có được quy định? Map iteration/parallel order có làm lệch checksum không?
-13. **Join key** có đủ tenant/version và uniqueness/fan-out policy chưa?
-14. **Dedup** có kiểm same-key/same-payload; không dùng `distinct(amount)` để xóa giao dịch hợp lệ?
-15. **Số học** dùng đơn vị/currency và `Math.addExact/multiplyExact` hoặc kiểu lớn hơn đúng chưa?
-16. **Source mutable elements** có được defensive copy khi bàn giao qua thread/stage không?
-17. **Parallelism** có thật sự cần và đã benchmark? Có shared mutable accumulator hoặc I/O không giới hạn không?
-18. **Resource-backed Stream** có được đóng bằng `try-with-resources` và không tái sử dụng sau terminal không?
-19. **Batch chunk** có stable ID, confirmed range/frontier và output receipt trước checkpoint không?
-20. **CDC/streaming** có revision guard, late-event policy, watermark và immutable output version không?
-21. **Distributed worker** có ownership/fencing, source/reference snapshot và retry idempotency không?
-22. **Memory/backpressure** có quota group keys, queue bytes, in-flight requests và retry budget không?
-23. **Tests** đã so vòng lặp/Stream trên same fixture và kiểm **expected values**, không chỉ `equals` chưa?
-24. **Benchmark** có warmup, đo allocation/GC/throughput thực và workload đại diện chưa?
-25. **Bảo trì**: một người khác có thể chỉ ra thứ tự xử lý, nhánh lỗi và điều kiện hoàn tất bằng cách đọc code không?
+1. **Are inputs frozen?** Are `sourceSnapshotId`, immutable `List`, or ownership defined before iteration?
+2. **Does it truly fit memory?** Are input + indexes + groups + intermediate lists + concurrent batches within quota?
+3. **What is the processing grain?** Event, row, group, chunk, or window; does grain ever shift unintentionally?
+4. **Is identity clear?** How do event ID/tenant/source position differ from content equality and amount equality?
+5. **Does null/rejected policy** record reasons and required error outputs before checkpointing?
+6. **Are transform functions** pure, deterministic, and free of shared-state mutations?
+7. **Are there many break/continue/retry branches?** Is a loop clearer than a nested tree of collectors?
+8. **Can filter/map/collect chains** be written as short named functions instead of long lambdas?
+9. **Are redundant `toList` intermediates removed?** If kept, is there a valid API/test/serialization reason?
+10. **Are collectors/map merges** associative under the numeric representation and overflow-checked?
+11. **What do empty sets mean?** Zero count, missing average, or absent group?
+12. **Is output order specified?** Could map iteration or parallel order skew checksums?
+13. **Do join keys** include tenant/version and uniqueness/fan-out policies?
+14. **Does deduplication** verify same-key/same-payload rather than dropping valid payments via `distinct(amount)`?
+15. **Does arithmetic** enforce currency/units and `Math.addExact/multiplyExact` or larger types?
+16. **Are mutable source elements** defensively copied before crossing threads or stages?
+17. **Is parallelism** genuinely needed and benchmarked, free of shared mutable accumulators or unbounded I/O?
+18. **Are resource-backed Streams** closed via `try-with-resources` and never reused after terminal operations?
+19. **Do batch chunks** have stable IDs, contiguous confirmed frontiers, and output receipts before checkpoints?
+20. **Does CDC/streaming** have revision guards, late-event policies, watermarks, and immutable output versions?
+21. **Do distributed workers** enforce ownership/fencing, source/reference snapshots, and retry idempotency?
+22. **Do memory/backpressure controls** cap group keys, queue bytes, in-flight requests, and retry budgets?
+23. **Do tests** compare loop vs. Stream on the same fixture and assert **expected values**, not `equals` alone?
+24. **Do benchmarks** include warmup, allocation/GC/real throughput, and representative workloads?
+25. **Maintainability:** can another engineer trace processing order, error branches, and completion criteria just by reading the code?
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Chọn vòng lặp hoặc Stream cho dữ liệu vừa bộ nhớ** là quyết định về **độ rõ của thuật toán, hợp đồng dữ liệu và chi phí thực thi**, không phải cuộc thi phong cách Java. Vòng `for` phù hợp khi cần kiểm soát các bước, cập nhật một accumulator cục bộ, xử lý lỗi nhiều nhánh hoặc tối ưu hot path đã đo. `Stream` thường rất rõ cho các phép biến đổi thuần `filter/map` và tổng hợp bằng `collect/groupingBy/toMap`; nhờ lazy intermediate operations, nó không bắt buộc tạo collection ở từng bước, nhưng các terminal `sorted/toList/groupingBy` vẫn có chi phí CPU/bộ nhớ.
+**Choosing loops or Streams for in-memory data** is a decision about **algorithmic clarity, data contracts, and execution cost**, not a Java style contest. `for` loops shine when controlling steps explicitly, updating a local accumulator, handling multi-branch errors, or tuning a measured hot path. `Stream` often shines for pure `filter/map` chains and `collect/groupingBy/toMap` aggregations; thanks to lazy intermediate operations, it avoids allocating collections per step, though terminals like `sorted/toList/groupingBy` still carry CPU and memory costs.
 
-Đối với module **DATA_PROCESSING**, trước khi chọn cú pháp hãy xác định **source snapshot, event identity, null/reject policy, join key/cardinality, group grain, numeric precision, ordering và kết quả cần công bố**. Viết hai implementation cho cùng một fixture, so expected values cùng source/reference versions và đo khi thật sự cần tối ưu. Vòng lặp lẫn Stream chỉ xử lý **dữ liệu và accumulator trong một công đoạn**; batch, incremental, streaming và phân tán còn cần **checkpoint, watermark, bounded concurrency, idempotent sink, owner fencing và đối soát** ở các ranh giới thích hợp.
+For the **DATA_PROCESSING** module, before picking syntax, define **source snapshot, event identity, null/reject policy, join keys/cardinality, group grain, numeric precision, ordering, and publication contract**. Write both implementations for one fixture, compare expected values alongside source/reference versions, and measure when optimization is truly needed. Both loops and Streams only handle **data and accumulators inside a single stage**; batch, incremental, streaming, and distributed pipelines still require **checkpoints, watermarks, bounded concurrency, idempotent sinks, owner fencing, and reconciliation** at appropriate boundaries.
 
-**Kết quả tốt nhất là pipeline mà cả người viết và người kiểm chứng đều giải thích được dữ liệu đi qua những bước nào, vì sao kết quả đúng và cách phục hồi khi lỗi xảy ra** — cho dù đoạn code trung tâm được viết bằng `for` hay Java Stream API.
+**The best result is a pipeline where both author and verifier can explain every step data passes through, why results are accurate, and how it recovers on failure** — whether the core logic uses a `for` loop or the Java Stream API.

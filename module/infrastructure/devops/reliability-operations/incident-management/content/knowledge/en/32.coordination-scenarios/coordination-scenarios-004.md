@@ -1,140 +1,140 @@
-# Khách hàng báo lỗi nhưng dashboard tổng hợp vẫn bình thường
+# Customers Report Errors While the Aggregate Dashboard Looks Normal
 
-Một khách hàng báo không thể hoàn tất thanh toán. Dashboard tổng hợp của dịch vụ vẫn xanh: availability 99,99%, error rate thấp, latency p95 trong ngưỡng. On-call xem dashboard và chưa thấy dấu hiệu bất thường. Support tiếp tục nhận thêm phản ánh tương tự từ một nhóm khách hàng, nhưng số lượng chưa đủ lớn để làm thay đổi metric toàn hệ thống.
+A customer reports being unable to complete payment. The service's aggregate dashboard is still green: 99.99% availability, low error rate, p95 latency within threshold. On-call checks the dashboard and sees no anomalies. Support continues receiving similar reports from a group of customers, though not enough in volume to move system-wide metrics.
 
-Nếu đội vận hành kết luận “dashboard bình thường nên dịch vụ không lỗi”, họ có thể bỏ qua một sự cố đang ảnh hưởng nghiêm trọng tới một tenant, region, client version, payment method hoặc một bước cụ thể trong user journey. Nếu lập tức declare incident diện rộng chỉ dựa trên một báo cáo chưa xác minh, đội có thể huy động quá mức và gây nhiễu. Năng lực cần có là phối hợp để xác minh nhanh, bảo vệ khách hàng, tìm đúng phạm vi và điều chỉnh mức ứng phó theo bằng chứng.
+If operations concludes "the dashboard is normal so the service has no error," they may miss an incident severely affecting a specific tenant, region, client version, payment method, or step in the user journey. Conversely, if they immediately declare a broad incident based on a single unverified report, the team may over-mobilize and create noise. The needed capability is coordinating to verify quickly, protect customers, pinpoint the true scope, and calibrate the response based on evidence.
 
-Bài **“Khách hàng báo lỗi nhưng dashboard tổng hợp vẫn bình thường”** thuộc chương **Tình huống phối hợp**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài mô phỏng cách Support, On-call, SRE, Product, Data, Security và Incident Command làm việc cùng nhau khi customer signal mâu thuẫn với aggregate dashboard. Người học thực hành tiếp nhận báo cáo, kiểm tra tín hiệu theo cohort, bảo toàn evidence, phân cấp ảnh hưởng, tổ chức workstream, truyền thông có trách nhiệm và xác nhận phục hồi.
+The lesson **"Customers Report Errors While the Aggregate Dashboard Looks Normal"** belongs to the **Coordination Scenarios** chapter, **DEVOPS_INCIDENT_MANAGEMENT** module. It simulates how Support, On-call, SRE, Product, Data, Security, and Incident Command work together when customer signals conflict with aggregate dashboards. Learners practice receiving reports, inspecting signals by cohort, preserving evidence, classifying impact, organizing workstreams, communicating responsibly, and verifying recovery.
 
-**Nguyên tắc cốt lõi:** Dashboard tổng hợp bình thường là một evidence point, không phải bằng chứng rằng mọi khách hàng đều hoạt động bình thường. Trải nghiệm của khách hàng là một tín hiệu cần được kiểm tra bằng dữ liệu có phân đoạn, không phải điều cần bác bỏ hoặc mặc định chấp nhận nguyên nhân.
+**Core principle:** A normal aggregate dashboard is one evidence point, not proof that every customer is operating normally. Customer experience is a signal to verify with segmented data—neither to dismiss nor to accept uncritically as to cause.
 
-Các tên service, ngưỡng, số liệu và mốc thời gian trong tình huống là giả định đào tạo. Áp dụng severity policy, privacy/security controls và customer communication policy thực tế của tổ chức.
+Service names, thresholds, numbers, and timestamps in this scenario are fictional for training. Apply your organization's actual severity policy, privacy/security controls, and customer communication policy.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tiếp nhận customer report mà không kết luận sớm dựa trên dashboard tổng hợp.
-2. Phân biệt aggregate health với trải nghiệm theo cohort và user journey.
-3. Xây dựng giả thuyết có thể kiểm tra từ symptom cụ thể.
-4. Phối hợp Support, On-call, Product, SRE, Data và Security theo vai trò rõ ràng.
-5. Thu thập evidence có timestamp, scope và provenance mà không lộ dữ liệu nhạy cảm.
-6. Quyết định khi nào cần declare incident hoặc mở investigation có timebox.
-7. Phân cấp severity theo impact, breadth, criticality và risk.
-8. Dùng workstream song song để xác minh customer impact và technical cause.
-9. Cập nhật khách hàng và stakeholder khi root cause chưa rõ.
-10. Xác nhận mitigation và recovery bằng customer outcome cùng telemetry.
-11. Tránh các anti-pattern như dismiss report, overreact hoặc cherry-pick metric.
-12. Chuyển phát hiện thành action cải thiện monitoring, support intake và runbook.
+1. Intake customer reports without drawing premature conclusions from aggregate dashboards.
+2. Distinguish aggregate health from cohort-level and user-journey experience.
+3. Formulate testable hypotheses from specific symptoms.
+4. Coordinate Support, On-call, Product, SRE, Data, and Security with clear roles.
+5. Collect evidence with timestamps, scope, and provenance without exposing sensitive data.
+6. Decide when to declare an incident or open a time-boxed investigation.
+7. Classify severity by impact, breadth, criticality, and risk.
+8. Use parallel workstreams to verify customer impact and technical cause.
+9. Update customers and stakeholders while root cause remains unknown.
+10. Verify mitigation and recovery using customer outcomes alongside telemetry.
+11. Avoid anti-patterns such as dismissing reports, overreacting, or cherry-picking metrics.
+12. Turn findings into actions improving monitoring, support intake, and runbooks.
 
-## 2. Bối cảnh tình huống
+## 2. Scenario Context
 
-### 2.1. Dịch vụ và triệu chứng
+### 2.1. Service and Symptoms
 
-Công ty vận hành một nền tảng thương mại điện tử. Khách hàng doanh nghiệp A báo rằng một số người mua không hoàn tất được checkout. Thông báo hiển thị là “Không thể xử lý yêu cầu, vui lòng thử lại”. Khách hàng cho biết vấn đề bắt đầu khoảng 09:10 và tập trung ở người dùng mobile.
+The company operates an e-commerce platform. Enterprise customer A reports that some buyers cannot complete checkout. The displayed message is "Unable to process request, please try again." The customer states the issue started around 09:10 and is concentrated among mobile users.
 
-Thông tin ban đầu:
-- Một khách hàng doanh nghiệp báo lỗi.
-- Có 7 ticket từ 5 người dùng trong 12 phút.
-- Tất cả báo cáo liên quan tới mobile app version 8.4.2.
-- Web checkout vẫn có vẻ bình thường.
-- Dashboard aggregate cho thấy availability 99,99%.
-- Error rate toàn hệ thống vẫn dưới alert threshold.
-- p95 latency tổng thể không thay đổi đáng kể.
-- Chưa rõ payment provider, app release hay cấu hình tenant có liên quan.
+Initial information:
+- One enterprise customer reported the error.
+- 7 tickets from 5 users within 12 minutes.
+- All reports reference mobile app version 8.4.2.
+- Web checkout still appears normal.
+- Aggregate dashboard shows 99.99% availability.
+- System-wide error rate remains below alert thresholds.
+- Overall p95 latency shows no significant change.
+- Unclear whether a payment provider, app release, or tenant configuration is involved.
 
-### 2.2. Những gì đã biết và chưa biết
+### 2.2. Knowns and Unknowns
 
-| Loại | Nội dung |
+| Type | Content |
 |---|---|
-| Fact | Có báo cáo checkout thất bại từ khách hàng A |
-| Fact | Ticket được ghi nhận trong một time window ngắn |
-| Fact | Các báo cáo hiện có nhắc tới mobile app 8.4.2 |
-| Fact | Aggregate dashboard chưa vượt threshold |
-| Unknown | Tỷ lệ người dùng bị ảnh hưởng trong cohort |
-| Unknown | Các tenant khác có cùng symptom không |
-| Unknown | Request có tới backend/payment provider không |
-| Unknown | Có giao dịch bị charge nhưng app báo thất bại không |
-| Hypothesis | Một thay đổi ở app version hoặc API compatibility gây lỗi |
-| Hypothesis | Một payment method hoặc region cụ thể bị ảnh hưởng |
+| Fact | Checkout failure reported by customer A |
+| Fact | Tickets logged within a short time window |
+| Fact | Existing reports mention mobile app 8.4.2 |
+| Fact | Aggregate dashboard has not breached thresholds |
+| Unknown | Proportion of affected users in the cohort |
+| Unknown | Whether other tenants experience the same symptom |
+| Unknown | Whether requests reach backend/payment provider |
+| Unknown | Whether any transaction was charged while the app reported failure |
+| Hypothesis | A change in app version or API compatibility is causing the error |
+| Hypothesis | A specific payment method or region is affected |
 
-Không nâng hypothesis thành fact chỉ vì nhiều người cùng nhắc một nguyên nhân. Không xem số ticket là số người dùng duy nhất nếu chưa deduplicate.
+Do not promote a hypothesis to a fact merely because multiple people mention the same cause. Do not treat ticket count as unique user count before deduplicating.
 
-### 2.3. Vì sao aggregate dashboard có thể vẫn xanh?
+### 2.3. Why Can an Aggregate Dashboard Stay Green?
 
-- Một cohort nhỏ bị lỗi nhưng traffic tổng thể rất lớn.
-- Một region hoặc tenant có impact, các region khác vẫn khỏe.
-- Một payment method hoặc client version bị lỗi.
-- Chỉ một bước trong journey thất bại, nhưng health check và endpoint availability vẫn xanh.
-- Request thất bại trước khi tới backend nên server-side error rate không tăng.
-- Retry che giấu lỗi đầu tiên nhưng làm tăng latency hoặc tạo duplicate risk.
-- Metric được tổng hợp theo service, không theo tenant, app version hoặc journey step.
-- Alert threshold được đặt theo volume tuyệt đối, không theo tỷ lệ cohort.
+- A small cohort fails while overall traffic is very large.
+- One region or tenant is impacted while other regions remain healthy.
+- One payment method or client version is broken.
+- Only one step in the journey fails while health checks and endpoint availability stay green.
+- Requests fail before reaching the backend, so server-side error rates do not rise.
+- Retries mask initial failures while increasing latency or creating duplicate risk.
+- Metrics are aggregated by service rather than by tenant, app version, or journey step.
+- Alert thresholds are set on absolute volume rather than cohort rate.
 
-Dashboard có thể chính xác trong phạm vi nó đo. Khoảng trống nằm ở phạm vi đo và cách phân đoạn.
+The dashboard may be accurate within what it measures. The gap lies in measurement scope and segmentation.
 
-## 3. Tiếp nhận customer signal
+## 3. Receiving Customer Signals
 
-### 3.1. Không tranh luận về tính hợp lệ của trải nghiệm
+### 3.1. Do Not Argue with the Validity of the Experience
 
-Câu trả lời ban đầu nên ghi nhận trải nghiệm và bắt đầu thu thập thông tin:
-- Cảm ơn khách hàng đã báo cáo.
-- Xác nhận symptom và khoảng thời gian.
-- Hỏi phạm vi ảnh hưởng một cách tôn trọng.
-- Cho biết đội đang kiểm tra.
-- Đưa ra thời điểm cập nhật tiếp theo.
-- Không hứa ETA hoặc nguyên nhân khi chưa có evidence.
+Initial responses should acknowledge the experience and begin gathering details:
+- Thank the customer for reporting.
+- Confirm the symptom and timeframe.
+- Ask about the scope of impact respectfully.
+- State that the team is checking.
+- Provide the next update time.
+- Do not promise an ETA or state a cause before having evidence.
 
-Tránh các phản hồi như:
-- “Dashboard vẫn xanh nên hệ thống không có lỗi.”
-- “Chắc do mạng của khách hàng.”
-- “Chưa có nhiều ticket nên không phải incident.”
-- “Hãy thử lại nhiều lần” khi chưa kiểm tra side effect.
+Avoid responses such as:
+- "The dashboard is green so the system has no error."
+- "It's probably the customer's network."
+- "There aren't enough tickets yet for an incident."
+- "Try again several times" before checking side effects.
 
-### 3.2. Intake data tối thiểu
+### 3.2. Minimum Intake Data
 
-Support hoặc người tiếp nhận cần thu thập, theo policy:
-- Thời điểm xảy ra và timezone.
-- User journey/step gặp lỗi.
-- Service, tenant hoặc account reference phù hợp.
-- Region/country nếu liên quan.
+Support or intake responders should collect, per policy:
+- Time of occurrence and timezone.
+- Failing user journey/step.
+- Relevant service, tenant, or account reference.
+- Region/country if relevant.
 - Client platform, app version, browser version.
-- Request/correlation ID nếu có.
-- Error code/message và screenshot đã loại bỏ dữ liệu nhạy cảm.
-- Hành động trước khi lỗi xuất hiện.
-- Kết quả khi thử một phương thức hoặc kênh khác, nếu an toàn.
-- Số lần thử và kết quả mỗi lần.
-- Giao dịch có bị charge, tạo order hoặc thay đổi trạng thái không?
+- Request/correlation ID if available.
+- Error code/message and screenshots with sensitive data redacted.
+- Actions taken before the error appeared.
+- Outcome when trying an alternate method or channel, if safe.
+- Number of attempts and outcome of each.
+- Did the transaction charge, create an order, or change state?
 
-Không yêu cầu khách hàng gửi password, OTP, token, full card number, secret hoặc raw personal data qua ticket/chat. Dùng secure channel và data minimization.
+Do not ask customers to send passwords, OTPs, tokens, full card numbers, secrets, or raw personal data over tickets/chat. Use secure channels and data minimization.
 
-### 3.3. Phân biệt symptom với cause
+### 3.3. Distinguish Symptom from Cause
 
-Ví dụ:
-- Symptom: app báo checkout failed.
-- Observation: request không xuất hiện trong backend access log.
-- Hypothesis: client validation hoặc network path ngăn request.
-- Cause: chỉ được kết luận sau khi evidence xác nhận.
+For example:
+- Symptom: app reports checkout failed.
+- Observation: request does not appear in backend access logs.
+- Hypothesis: client validation or network path blocked the request.
+- Cause: concluded only after evidence confirms.
 
-Support không cần tự chẩn đoán root cause. Giá trị của intake là ghi symptom chính xác và cung cấp reference để kỹ thuật truy vết.
+Support does not need to diagnose root cause. The value of intake is recording symptoms accurately and supplying references for engineering to trace.
 
-### 3.4. Deduplicate nhưng không làm mất breadth
+### 3.4. Deduplicate Without Losing Breadth
 
-Gộp các ticket có cùng incident reference để giảm nhiễu, nhưng vẫn giữ:
-- Số khách hàng/tenant duy nhất.
-- Số user/session duy nhất nếu có thể đo an toàn.
-- Cohort và region.
+Group tickets sharing the same incident reference to reduce noise, while retaining:
+- Number of unique customers/tenants.
+- Number of unique users/sessions if measurable safely.
+- Cohorts and regions.
 - First seen/last seen.
-- Các symptom khác nhau.
-- Customer tier hoặc business criticality theo policy.
+- Distinct symptoms.
+- Customer tier or business criticality per policy.
 
-Một ticket có thể đại diện hàng nghìn người dùng; nhiều ticket có thể chỉ là một người thử lại nhiều lần. Đếm ticket không thay thế impact assessment.
+One ticket may represent thousands of users; many tickets may be one user retrying repeatedly. Counting tickets does not replace impact assessment.
 
-## 4. Đọc dashboard theo cohort và user journey
+## 4. Reading Dashboards by Cohort and User Journey
 
-### 4.1. Bắt đầu từ journey
+### 4.1. Start from the Journey
 
-Vẽ đường đi mà khách hàng thực hiện:
+Map the path the customer takes:
 
 ~~~mermaid
 flowchart LR
@@ -147,14 +147,14 @@ flowchart LR
     G --> H[Show confirmation]
 ~~~
 
-Xác định chính xác bước nào thất bại. Một dashboard chỉ đo API availability có thể bỏ qua lỗi ở app, SDK, validation, provider callback hoặc confirmation UI.
+Pinpoint exactly which step fails. A dashboard measuring only API availability can miss errors in the app, SDK, validation, provider callback, or confirmation UI.
 
-### 4.2. Phân đoạn metric
+### 4.2. Segment Metrics
 
-Kiểm tra các chiều có ý nghĩa:
+Check meaningful dimensions:
 - Tenant/account.
 - Region/country/availability zone.
-- Client platform và app version.
+- Client platform and app version.
 - Browser/device class.
 - User journey step.
 - Payment method/provider.
@@ -162,114 +162,114 @@ Kiểm tra các chiều có ý nghĩa:
 - Feature flag/config version.
 - Release/build.
 - New versus returning session.
-- Customer tier nếu policy cho phép.
+- Customer tier if policy permits.
 
-Không tạo quá nhiều dimension tùy tiện. Chọn dimension dựa trên symptom và giả thuyết có thể kiểm tra.
+Do not create arbitrary excessive dimensions. Select dimensions based on symptoms and testable hypotheses.
 
-### 4.3. So sánh cohort bị ảnh hưởng và cohort đối chứng
+### 4.3. Compare Affected Cohort vs. Control Cohort
 
-Ví dụ:
-- App 8.4.2 so với 8.4.1.
-- Region A so với region B.
-- Tenant A so với tenant B.
-- Payment method X so với Y.
-- Mobile so với web.
-- Trước và sau thời điểm release.
+For example:
+- App 8.4.2 vs. 8.4.1.
+- Region A vs. region B.
+- Tenant A vs. tenant B.
+- Payment method X vs. Y.
+- Mobile vs. web.
+- Before vs. after release time.
 
-So sánh cần cùng time window và định nghĩa event. Kiểm tra sample size để tránh kết luận từ một cohort quá nhỏ.
+Comparisons need matching time windows and event definitions. Check sample size to avoid drawing conclusions from an overly small cohort.
 
-### 4.4. Kiểm tra numerator và denominator
+### 4.4. Check Numerator and Denominator
 
-Tỷ lệ lỗi phải có denominator đúng:
+Error rates must have the right denominator:
 
 Cohort failure rate = failed eligible attempts / all eligible attempts × 100%
 
-Ví dụ: 12 lần thất bại trên 40 lần checkout đủ điều kiện trong cohort là 30%. Nếu toàn hệ thống có 20.000 attempt và 12 lỗi, aggregate failure rate chỉ 0,06%. Cả hai con số đều đúng nhưng trả lời câu hỏi khác nhau.
+Example: 12 failures out of 40 eligible checkouts in a cohort is 30%. If the whole system has 20,000 attempts and 12 errors, the aggregate failure rate is only 0.06%. Both numbers are true, yet they answer different questions.
 
-Ghi rõ:
-- Eligible attempt là gì?
-- Retry có được tính riêng không?
-- User/session có được deduplicate không?
-- Timeout, cancel và unknown outcome được phân loại thế nào?
-- Client-side failure có xuất hiện trong backend telemetry không?
+Explicitly note:
+- What counts as an eligible attempt?
+- Are retries counted separately?
+- Are users/sessions deduplicated?
+- How are timeouts, cancels, and unknown outcomes classified?
+- Do client-side failures appear in backend telemetry?
 
-### 4.5. Kiểm tra các tín hiệu ngoài error rate
+### 4.5. Check Signals Beyond Error Rate
 
-- Conversion/drop-off theo journey step.
+- Conversion/drop-off by journey step.
 - Payment authorization success.
 - Order creation success.
-- Client crash/exception.
-- API request volume và status.
-- Queue age, callback delay và provider latency.
-- Transaction UNKNOWN hoặc pending.
+- Client crashes/exceptions.
+- API request volume and status.
+- Queue age, callback delay, and provider latency.
+- UNKNOWN or pending transactions.
 - Support contact rate.
-- Synthetic journey theo region/client version.
+- Synthetic journeys by region/client version.
 
-Một service có thể trả HTTP 200 nhưng vẫn không hoàn tất business outcome. Dùng business invariant để kiểm tra kết quả cuối cùng.
+A service can return HTTP 200 and still fail to complete the business outcome. Use business invariants to verify final results.
 
-## 5. Đặt giả thuyết và phân công kiểm tra
+## 5. Formulating Hypotheses and Assigning Verification
 
-### 5.1. Hypothesis register
+### 5.1. Hypothesis Register
 
-Mỗi giả thuyết cần:
+Each hypothesis needs:
 - ID.
-- Statement có thể bác bỏ hoặc xác nhận.
-- Evidence hiện có.
-- Evidence còn thiếu.
+- Falsifiable or verifiable statement.
+- Existing evidence.
+- Missing evidence.
 - Owner.
 - Test/next step.
-- Kết quả và confidence.
-- Thời điểm review.
+- Result and confidence.
+- Review time.
 
-Không để nhiều nhóm kiểm tra cùng một giả thuyết mà không biết nhau. Không coi hypothesis chưa kiểm chứng là quyết định triển khai.
+Do not let multiple teams test the same hypothesis unaware of one another. Do not treat an unverified hypothesis as a deployment decision.
 
-### 5.2. Ví dụ hypothesis register
+### 5.2. Sample Hypothesis Register
 
-| ID | Giả thuyết | Cách kiểm tra | Owner |
+| ID | Hypothesis | How to Test | Owner |
 |---|---|---|---|
-| H1 | App 8.4.2 gửi payload không tương thích | So sánh request schema giữa 8.4.1 và 8.4.2 | Mobile Engineering |
-| H2 | Một payment provider suy giảm | Đối chiếu provider response và payment method | Payments |
-| H3 | Feature flag chỉ bật cho tenant A | Kiểm tra effective config theo tenant | Platform |
-| H4 | Lỗi nằm ở client trước backend | So sánh client telemetry với backend correlation ID | SRE + Mobile |
-| H5 | Order đã tạo nhưng confirmation bị lỗi | Đối soát payment/order state | Data + Payments |
+| H1 | App 8.4.2 sends an incompatible payload | Compare request schemas between 8.4.1 and 8.4.2 | Mobile Engineering |
+| H2 | A payment provider is degraded | Cross-check provider responses and payment methods | Payments |
+| H3 | Feature flag is enabled only for tenant A | Check effective config per tenant | Platform |
+| H4 | Error occurs client-side before backend | Compare client telemetry with backend correlation IDs | SRE + Mobile |
+| H5 | Order created but confirmation fails | Reconcile payment/order state | Data + Payments |
 
-### 5.3. Chọn test ít rủi ro
+### 5.3. Choose Low-Risk Tests
 
-Ưu tiên:
-1. Đọc log/metric có sẵn.
-2. Truy vấn dữ liệu đã được phê duyệt.
-3. So sánh cohort và release.
-4. Tạo synthetic test trong môi trường an toàn.
-5. Reproduce có kiểm soát.
-6. Thay đổi production chỉ khi có approval, scope và rollback plan.
+Prioritize:
+1. Reading existing logs/metrics.
+2. Querying approved datasets.
+3. Comparing cohorts and releases.
+4. Running synthetic tests in safe environments.
+5. Controlled reproduction.
+6. Production changes only with approval, scope, and a rollback plan.
 
-Không yêu cầu khách hàng lặp lại thao tác có thể tạo charge/order trùng lặp.
+Do not ask customers to repeat actions that could create duplicate charges/orders.
 
-## 6. Quyết định incident hay investigation
+## 6. Deciding Between Incident and Investigation
 
-### 6.1. Không dùng dashboard xanh làm điều kiện từ chối declare
+### 6.1. Do Not Use a Green Dashboard to Refuse Declaration
 
-Có thể declare incident hoặc kích hoạt quy trình triage khi:
-- Có evidence về business journey quan trọng bị lỗi.
-- Có nguy cơ charge/order/data inconsistency.
-- Nhiều khách hàng độc lập báo cùng symptom.
-- Một cohort có failure rate vượt threshold.
-- Security, privacy hoặc safety risk xuất hiện.
-- Impact chưa rõ nhưng hậu quả tiềm năng nghiêm trọng.
+Declare an incident or trigger triage when:
+- Evidence shows a critical business journey is failing.
+- There is risk of charge/order/data inconsistency.
+- Multiple independent customers report the same symptom.
+- A cohort's failure rate breaches threshold.
+- Security, privacy, or safety risk emerges.
+- Impact is unclear but potential consequences are severe.
 
-Tùy severity policy, có thể mở incident với severity tạm thời và tiếp tục xác minh.
+Depending on severity policy, open an incident with provisional severity and continue verifying.
 
-### 6.2. Khi nào dùng investigation có timebox?
+### 6.2. When to Use a Time-Boxed Investigation
 
-Nếu tín hiệu còn yếu, chưa có impact rõ và không có risk nghiêm trọng:
-- Chỉ định một triage owner.
-- Đặt timebox ngắn theo policy.
-- Xác định evidence cần thu thập.
-- Ghi rõ trigger để declare/escalate.
-- Giữ đường liên hệ với Support.
-- Không để investigation kéo dài vô hạn khi báo cáo tiếp tục tăng.
+If signals are still weak, impact is unclear, and no critical risk exists:
+- Assign a triage owner.
+- Set a short timebox per policy.
+- Specify evidence to collect.
+- Explicitly define triggers to declare/escalate.
+- Maintain contact with Support.
+- Do not let an investigation drag on indefinitely while reports keep climbing.
 
-### 6.3. Decision tree
+### 6.3. Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -286,221 +286,221 @@ flowchart TD
     D --> J[Assign IC and parallel workstreams]
 ~~~
 
-### 6.4. Severity provisional
+### 6.4. Provisional Severity
 
-Ghi rõ severity là provisional nếu impact chưa đầy đủ. Đánh giá theo:
+Mark severity as provisional if impact is incomplete. Assess based on:
 - Business/customer impact.
-- Criticality của journey.
-- Breadth: số tenant, user, region và cohort.
-- Duration và trend.
+- Journey criticality.
+- Breadth: number of tenants, users, regions, and cohorts.
+- Duration and trend.
 - Data/payment/security risk.
 - Workaround availability.
-- Khả năng mở rộng ảnh hưởng.
+- Potential for impact expansion.
 
-Tăng hoặc giảm severity theo evidence và ghi lại rationale. Không hạ severity chỉ vì aggregate dashboard vẫn xanh.
+Upgrade or downgrade severity per evidence and log the rationale. Never downgrade severity merely because the aggregate dashboard stays green.
 
-## 7. Tổ chức Incident Command
+## 7. Organizing Incident Command
 
-### 7.1. Khi nào cần IC?
+### 7.1. When Is an IC Needed?
 
-Khi có nhiều nhóm cùng điều tra hoặc cần quyết định ảnh hưởng khách hàng, chỉ định Incident Commander (IC) để:
-- Duy trì mục tiêu và situational awareness chung.
-- Xác định severity và phạm vi đang biết.
-- Chỉ định owner cho workstream.
-- Giải quyết xung đột ưu tiên và dependency.
-- Đưa ra hoặc điều phối quyết định theo authority.
-- Đặt nhịp cập nhật nội bộ và bên ngoài.
-- Theo dõi risk, next checkpoint và điều kiện stand down.
+When multiple teams investigate together or customer-impacting decisions are required, assign an Incident Commander (IC) to:
+- Maintain shared objectives and situational awareness.
+- Define severity and known scope.
+- Assign workstream owners.
+- Resolve priority and dependency conflicts.
+- Make or coordinate decisions per authority.
+- Set internal and external update cadences.
+- Track risks, next checkpoints, and stand-down criteria.
 
-IC không cần tự điều tra mọi giả thuyết. IC bảo đảm mỗi câu hỏi quan trọng có owner, evidence và thời hạn.
+The IC does not need to investigate every hypothesis personally. The IC ensures every key question has an owner, evidence, and a deadline.
 
-### 7.2. Vai trò gợi ý
+### 7.2. Suggested Roles
 
-| Vai trò | Trách nhiệm trong tình huống |
+| Role | Responsibilities in This Scenario |
 |---|---|
-| Incident Commander | Điều phối, severity, quyết định và escalation |
-| Technical Lead | Tổng hợp technical findings, điều phối engineering |
-| Customer/Support Lead | Thu thập report, deduplicate và duy trì customer contact |
-| Mobile Engineering | Kiểm tra app version, client telemetry và release |
-| SRE/Platform | Telemetry, backend, config, routing và mitigation |
-| Payments | Provider status, authorization, idempotency và transaction state |
-| Data/Analytics | Cohort analysis, denominator và business outcome |
-| Product Owner | Journey priority, customer impact và trade-off |
-| Communications Lead | Internal/customer update theo audience |
-| Scribe | Timeline, decisions, actions, evidence và next checkpoints |
-| Security/Privacy | Tham gia khi có data exposure, abuse hoặc privacy concern |
+| Incident Commander | Coordination, severity, decisions, and escalation |
+| Technical Lead | Synthesizes technical findings, coordinates engineering |
+| Customer/Support Lead | Collects reports, deduplicates, and maintains customer contact |
+| Mobile Engineering | Checks app versions, client telemetry, and releases |
+| SRE/Platform | Telemetry, backend, config, routing, and mitigation |
+| Payments | Provider status, authorization, idempotency, and transaction state |
+| Data/Analytics | Cohort analysis, denominators, and business outcomes |
+| Product Owner | Journey priorities, customer impact, and trade-offs |
+| Communications Lead | Internal/customer updates tailored to audience |
+| Scribe | Timeline, decisions, actions, evidence, and next checkpoints |
+| Security/Privacy | Joins when data exposure, abuse, or privacy concerns arise |
 
-Trong incident nhỏ, một người có thể kiêm nhiều vai trò. Các trách nhiệm vẫn phải được nêu rõ.
+In small incidents, one person may cover multiple roles. Responsibilities must still be stated explicitly.
 
-### 7.3. Mẫu phân công workstream
+### 7.3. Sample Workstream Assignment
 
-| Workstream | Câu hỏi chính | Owner | Deliverable |
+| Workstream | Core Question | Owner | Deliverable |
 |---|---|---|---|
-| Customer impact | Ai bị ảnh hưởng, bắt đầu khi nào, mức độ ra sao? | Support Lead | Deduplicated cohort/ticket summary |
-| Client/release | Có liên quan app version/build không? | Mobile Lead | Version comparison và reproduction |
-| Backend/API | Request có tới backend? Route nào lỗi? | SRE/Platform | Correlated traces và segmented metrics |
-| Payment/data | Có charge/order/UNKNOWN state không? | Payments + Data | Transaction reconciliation evidence |
-| Configuration | Tenant/feature flag có khác biệt? | Platform | Effective config comparison |
-| Communications | Ai cần biết, update kế tiếp khi nào? | Comms Lead | Approved update và distribution record |
+| Customer impact | Who is affected, since when, how severely? | Support Lead | Deduplicated cohort/ticket summary |
+| Client/release | Related to app version/build? | Mobile Lead | Version comparison and reproduction |
+| Backend/API | Do requests reach backend? Which route fails? | SRE/Platform | Correlated traces and segmented metrics |
+| Payment/data | Any charge/order/UNKNOWN states? | Payments + Data | Transaction reconciliation evidence |
+| Configuration | Any tenant/feature flag differences? | Platform | Effective config comparison |
+| Communications | Who needs to know, when is next update? | Comms Lead | Approved update and distribution record |
 
-### 7.4. Single source of truth
+### 7.4. Single Source of Truth
 
-Tạo incident record chung chứa:
-- Incident ID, severity và status.
-- Summary symptom và customer impact.
-- Timeline và source.
+Create one shared incident record containing:
+- Incident ID, severity, and status.
+- Summary of symptoms and customer impact.
+- Timeline and sources.
 - Workstream owners.
 - Hypothesis register.
-- Decisions và rationale.
-- Actions, owners và checkpoints.
+- Decisions and rationale.
+- Actions, owners, and checkpoints.
 - Customer/stakeholder updates.
-- Risks, unknowns và next update time.
+- Risks, unknowns, and next update time.
 
-Không để mỗi nhóm duy trì một kết luận riêng mà IC không nhìn thấy. Nếu công cụ incident chính không sẵn sàng, dùng phương án ghi nhận dự phòng đã được phê duyệt.
+Do not let each team maintain separate conclusions invisible to the IC. If the primary incident tool is unavailable, use the approved backup recording method.
 
-## 8. Điều phối điều tra song song
+## 8. Coordinating Parallel Investigation
 
-### 8.1. Không để mọi nhóm cùng đào một dashboard
+### 8.1. Do Not Have Every Team Dig Into the Same Dashboard
 
-IC phân câu hỏi thành workstream độc lập nhưng có điểm giao:
-- Support xác định breadth và customer evidence.
-- Data xác định cohort failure rate và funnel drop-off.
-- Mobile kiểm tra release/client-side event.
-- SRE kiểm tra backend correlation và service health.
-- Payments đối soát provider response và transaction outcome.
-- Platform kiểm tra effective config và feature flag.
+The IC splits questions into independent workstreams with clear handoffs:
+- Support determines breadth and customer evidence.
+- Data measures cohort failure rate and funnel drop-off.
+- Mobile inspects release/client-side events.
+- SRE inspects backend correlation and service health.
+- Payments reconciles provider responses and transaction outcomes.
+- Platform checks effective config and feature flags.
 
-Mỗi workstream cần owner, hypothesis, test, expected evidence và checkpoint.
+Each workstream needs an owner, hypothesis, test, expected evidence, and checkpoint.
 
-### 8.2. Đồng bộ bằng timeline
+### 8.2. Synchronize via Timeline
 
-Ghi một timeline thống nhất:
+Maintain one unified timeline:
 - First customer report.
 - First observed failure.
-- App/config/release change.
-- Alert evaluation.
+- App/config/release changes.
+- Alert evaluations.
 - Incident declared.
-- Workstream activated.
+- Workstreams activated.
 - Mitigation proposed/approved/applied.
 - Customer update published.
 - Recovery verification.
 - Incident stood down.
 
-Ghi timezone và nguồn của mỗi mốc. Phân biệt event time với lúc ticket/log được nhập.
+Record timezone and source for each entry. Distinguish event time from when a ticket or log was entered.
 
-### 8.3. Correlation theo request và journey
+### 8.3. Correlate by Request and Journey
 
-Nếu có request ID hoặc correlation ID:
-- Nối client event với API gateway.
-- Nối API call với backend trace.
-- Nối payment intent với provider reference theo access policy.
-- Nối order state với confirmation response.
-- Kiểm tra các bước có missing telemetry.
+When request IDs or correlation IDs exist:
+- Link client events to API gateway.
+- Link API calls to backend traces.
+- Link payment intents to provider references per access policy.
+- Link order state to confirmation response.
+- Check for steps with missing telemetry.
 
-Nếu request không tới backend, điều đó không chứng minh khách hàng không gặp lỗi. Kiểm tra client-side event, network path và SDK telemetry.
+If requests do not reach the backend, that does not prove customers experienced no error. Check client-side events, network paths, and SDK telemetry.
 
-### 8.4. Phân biệt sự cố theo cohort với lỗi riêng lẻ
+### 8.4. Distinguish Cohort Incidents from Isolated Errors
 
-Tìm:
-- Cùng app version nhưng nhiều tenant?
-- Cùng tenant nhưng mọi app version?
-- Chỉ một region hoặc payment method?
-- Chỉ người dùng mới hay session cũ?
-- Chỉ sau release/config change?
-- Có user journey khác cũng bị ảnh hưởng?
+Look for:
+- Same app version across multiple tenants?
+- Same tenant across all app versions?
+- Only one region or payment method?
+- Only new users or older sessions?
+- Only after a release/config change?
+- Are other user journeys also affected?
 
-Cohort có thể giao nhau. Tránh chọn một chiều duy nhất rồi bỏ qua các pattern khác.
+Cohorts can overlap. Avoid picking a single dimension and ignoring other patterns.
 
-### 8.5. Chốt giả thuyết bằng evidence
+### 8.5. Resolve Hypotheses with Evidence
 
-Mỗi workstream báo cáo theo cấu trúc:
+Each workstream reports in structure:
 - Hypothesis.
-- Evidence supporting.
-- Evidence contradicting.
+- Supporting evidence.
+- Contradicting evidence.
 - Scope tested.
 - Limitations.
 - Confidence.
 - Recommendation/next step.
 
-IC tổng hợp, không chọn kết luận chỉ vì một nhóm báo cáo trước.
+The IC synthesizes; do not pick a conclusion merely because one team reported first.
 
-## 9. Quản lý quyết định và mitigation
+## 9. Managing Decisions and Mitigation
 
-### 9.1. Các quyết định cần có authority
+### 9.1. Decisions Requiring Authority
 
-Ví dụ:
-- Pause rollout app hoặc config.
-- Tắt feature flag cho một cohort.
-- Chuyển traffic sang provider/route khác.
-- Hạn chế một payment method.
+Examples:
+- Pause app or config rollout.
+- Turn off a feature flag for a cohort.
+- Shift traffic to another provider/route.
+- Restrict a payment method.
 - Revert client/API contract.
-- Bật workaround cho một tenant.
-- Ngừng retry/replay nếu transaction state chưa rõ.
+- Enable a tenant workaround.
+- Pause retries/replays while transaction states are unclear.
 
-Ghi decision owner, approver, scope, expected effect, risk, rollback condition và verification.
+Record decision owner, approver, scope, expected effect, risk, rollback condition, and verification.
 
-### 9.2. Mitigation theo phạm vi nhỏ nhất an toàn
+### 9.2. Mitigate at the Narrowest Safe Scope
 
-Nếu chỉ app 8.4.2 bị ảnh hưởng:
-- Cân nhắc pause rollout hoặc ngăn thêm adoption.
-- Xác minh rollback compatibility.
-- Có thể đưa hướng dẫn workaround đã được phê duyệt.
-- Không tắt toàn bộ checkout nếu chỉ một cohort lỗi và có cách cô lập an toàn.
+If only app 8.4.2 is affected:
+- Consider pausing rollout or preventing further adoption.
+- Verify rollback compatibility.
+- Issue approved workaround guidance if available.
+- Do not shut down all checkout if only one cohort fails and safe isolation exists.
 
-Nếu payment outcome UNKNOWN:
-- Không yêu cầu khách hàng thử lại liên tục.
-- Không replay giao dịch khi chưa reconcile.
-- Kiểm tra idempotency và provider final state.
-- Có quy trình hỗ trợ khách hàng theo policy.
+If payment outcomes are UNKNOWN:
+- Do not ask customers to retry repeatedly.
+- Do not replay transactions before reconciling.
+- Verify idempotency and provider final state.
+- Follow customer support procedures per policy.
 
-### 9.3. Canary và stop condition
+### 9.3. Canary and Stop Conditions
 
-Trước khi triển khai mitigation:
-- Chọn cohort/tenant/region thử nghiệm.
-- Xác định baseline và target.
-- Theo dõi customer outcome và technical signals.
-- Đặt stop condition.
-- Có rollback plan.
-- Ghi người phê duyệt và người quan sát.
+Before deploying a mitigation:
+- Select a test cohort/tenant/region.
+- Define baseline and target.
+- Monitor customer outcomes and technical signals.
+- Set stop conditions.
+- Have a rollback plan.
+- Record the approver and observer.
 
-### 9.4. Không tối ưu một metric đơn lẻ
+### 9.4. Do Not Optimize a Single Metric
 
-Một workaround có thể làm giảm app error nhưng tăng abandoned checkout hoặc payment UNKNOWN. Đánh giá:
+A workaround might reduce app errors while increasing abandoned checkouts or UNKNOWN payments. Evaluate:
 - Checkout success.
 - Payment authorization.
 - Order creation.
-- Duplicate/unknown transaction.
-- Latency và support contact.
+- Duplicate/unknown transactions.
+- Latency and support contacts.
 - Customer experience.
 
-Mitigation chỉ được xem là có hiệu quả khi mục tiêu và side effects được kiểm tra.
+A mitigation is considered effective only when both its goal and side effects are verified.
 
-## 10. Phối hợp truyền thông với khách hàng và stakeholder
+## 10. Coordinating Customer and Stakeholder Communications
 
-### 10.1. Customer update khi chưa rõ nguyên nhân
+### 10.1. Customer Updates When Cause Is Unclear
 
-Thông điệp nên:
-- Ghi nhận symptom đã nhận.
-- Mô tả scope hiện đã xác minh.
-- Nói rõ điều gì chưa biết.
-- Cho biết đội đang làm gì.
-- Nêu workaround an toàn nếu có.
-- Cam kết thời điểm cập nhật tiếp theo.
-- Tránh đổ lỗi hoặc suy đoán.
+Messages should:
+- Acknowledge reported symptoms.
+- Describe verified scope so far.
+- Explicitly state what is unknown.
+- State what the team is doing.
+- Provide a safe workaround if available.
+- Commit to a next update time.
+- Avoid blame or speculation.
 
-Không nói “toàn hệ thống bình thường” khi chỉ aggregate dashboard bình thường.
+Do not say "the entire system is normal" when only the aggregate dashboard looks normal.
 
-### 10.2. Mẫu customer update ban đầu
+### 10.2. Initial Customer Update Template
 
 ~~~text
-Chúng tôi đã nhận được báo cáo rằng một số người dùng gặp lỗi khi hoàn tất checkout trên ứng dụng di động. Đội kỹ thuật đang kiểm tra phạm vi ảnh hưởng theo phiên bản ứng dụng và hành trình thanh toán.
+We have received reports that some users are encountering errors when completing checkout on the mobile app. Our engineering team is checking the scope of impact by app version and payment journey.
 
-Hiện tại, chúng tôi chưa xác nhận được nguyên nhân hoặc mức độ ảnh hưởng đầy đủ. Nếu có giao dịch đang ở trạng thái chưa rõ kết quả, vui lòng không thực hiện lại nhiều lần cho tới khi trạng thái được xác minh.
+At this time, we have not yet confirmed the cause or full extent of impact. If a transaction is in an undetermined state, please do not retry multiple times until its status is verified.
 
-Chúng tôi sẽ cập nhật tiếp theo trước [thời điểm, múi giờ] hoặc sớm hơn nếu có thay đổi đáng kể.
+We will provide our next update by [time, timezone] or earlier if there is a significant change.
 ~~~
 
-### 10.3. Internal update cho Support
+### 10.3. Internal Update for Support
 
 ~~~text
 INCIDENT SUPPORT BRIEF
@@ -517,174 +517,174 @@ Next update due:
 Customer-facing wording:
 ~~~
 
-### 10.4. Executive update
+### 10.4. Executive Updates
 
-Tập trung vào:
+Focus on:
 - Customer/business impact.
-- Severity và confidence.
-- Phạm vi đã xác minh.
-- Mitigation và risk.
-- Quyết định cần hỗ trợ.
+- Severity and confidence.
+- Verified scope.
+- Mitigation and risks.
+- Decisions needing support.
 - Next checkpoint.
 
-Không đưa raw trace, customer identifier hoặc giả thuyết kỹ thuật chưa kiểm chứng vào executive summary.
+Do not include raw traces, customer identifiers, or unverified technical hypotheses in executive summaries.
 
-### 10.5. Nhịp cập nhật
+### 10.5. Update Cadence
 
-Đặt cadence theo severity và audience. Ngoài update định kỳ, phát update khi:
-- Phạm vi ảnh hưởng tăng hoặc giảm đáng kể.
-- Có nguy cơ payment/data inconsistency.
-- Mitigation được áp dụng hoặc rollback.
-- Có thay đổi về workaround.
-- Recovery được xác minh.
-- ETA/next checkpoint thay đổi.
+Set cadence by severity and audience. Beyond scheduled updates, send updates when:
+- Impact scope expands or shrinks significantly.
+- Payment/data inconsistency risk arises.
+- Mitigation is applied or rolled back.
+- Workarounds change.
+- Recovery is verified.
+- ETA/next checkpoint changes.
 
-### 10.6. Khi phải sửa thông tin đã gửi
+### 10.6. When Correcting Previous Information
 
-- Nêu rõ nội dung nào được correction/supersede.
-- Giải thích evidence mới ở mức phù hợp.
-- Gửi tới audience đã nhận thông tin cũ.
-- Giữ lịch sử communication.
-- Không âm thầm sửa status page hoặc xóa message cũ nếu policy yêu cầu audit.
+- State clearly what is being corrected/superseded.
+- Explain new evidence at an appropriate level.
+- Send to the audience that received the prior message.
+- Preserve communication history.
+- Do not silently edit status pages or delete old messages if policy requires an audit trail.
 
-## 11. Xác nhận recovery theo customer outcome
+## 11. Verifying Recovery by Customer Outcome
 
-### 11.1. Technical health chưa đủ
+### 11.1. Technical Health Is Insufficient
 
-Không chỉ xác nhận:
-- API availability xanh.
-- Error rate giảm.
-- p95 latency trở lại bình thường.
+Do not check only:
+- Green API availability.
+- Lower error rate.
+- Normalized p95 latency.
 
-Cần xác nhận:
-- Cohort bị ảnh hưởng có checkout thành công lại không?
-- Payment authorization và order creation khớp nhau?
-- Transaction UNKNOWN đã được reconcile?
-- Confirmation UI hiển thị đúng?
-- Support ticket mới có giảm?
-- Không phát sinh duplicate charge/order?
+Must verify:
+- Is the affected cohort completing checkout again?
+- Do payment authorizations and order creations match?
+- Have UNKNOWN transactions been reconciled?
+- Does the confirmation UI display properly?
+- Have new support tickets declined?
+- Have no duplicate charges/orders occurred?
 
-### 11.2. Recovery verification matrix
+### 11.2. Recovery Verification Matrix
 
-| Lớp | Evidence cần có |
+| Layer | Required Evidence |
 |---|---|
-| Client | Error/crash rate theo app version trở về baseline |
-| API | Request success theo route/cohort |
-| Payment | Authorization/capture state được xác minh |
-| Order | Order creation và idempotency không tạo duplicate |
-| Journey | Synthetic và real-user checkout thành công |
-| Customer | Support xác nhận symptom ngừng tăng và case được xử lý |
-| Data | UNKNOWN/pending state được reconcile |
-| Operations | Alert/monitoring và owner trở về trạng thái bình thường |
+| Client | Error/crash rate by app version returns to baseline |
+| API | Request success by route/cohort |
+| Payment | Authorization/capture states verified |
+| Order | Order creation and idempotency create no duplicates |
+| Journey | Synthetic and real-user checkout succeed |
+| Customer | Support confirms symptoms stopped rising and cases are handled |
+| Data | UNKNOWN/pending states reconciled |
+| Operations | Alerts/monitoring and owners return to normal state |
 
-### 11.3. Chỉ tuyên bố recovered khi điều kiện đạt
+### 11.3. Declare Recovered Only When Criteria Are Met
 
-Phân biệt:
-- **Mitigated:** tác động đã giảm hoặc được giới hạn.
-- **Service restored:** service path hoạt động lại.
-- **Business outcome verified:** giao dịch/order/customer journey đạt yêu cầu.
-- **Incident resolved:** các điều kiện resolution theo policy đã đạt.
-- **Follow-up open:** còn action hoặc residual risk sau incident.
+Distinguish:
+- **Mitigated:** impact has been reduced or bounded.
+- **Service restored:** service path is functioning again.
+- **Business outcome verified:** transactions/orders/customer journeys meet requirements.
+- **Incident resolved:** policy resolution conditions are met.
+- **Follow-up open:** post-incident actions or residual risks remain.
 
-Không tuyên bố “fully recovered” chỉ vì aggregate dashboard đã xanh trở lại.
+Do not declare "fully recovered" merely because the aggregate dashboard turned green again.
 
-### 11.4. Theo dõi sau mitigation
+### 11.4. Post-Mitigation Monitoring
 
-Tiếp tục quan sát trong window phù hợp:
+Continue observing over an appropriate window:
 - Cohort failure rate.
 - New customer reports.
 - Payment/order reconciliation.
 - Rollback/feature flag state.
-- Delayed callback/queue.
-- Side effects của workaround.
+- Delayed callbacks/queues.
+- Side effects of workarounds.
 
-IC ghi rõ điều kiện stand down và người tiếp nhận follow-up.
+The IC documents stand-down criteria and the owner taking over follow-up.
 
-## 12. Diễn biến mô phỏng theo thời gian
+## 12. Simulated Timeline Progression
 
-### 12.1. 09:12 — Support tiếp nhận báo cáo đầu tiên
+### 12.1. 09:12 — Support Receives First Report
 
-Support nhận ticket từ khách hàng A. Người dùng mobile không hoàn tất checkout.
+Support receives a ticket from customer A. Mobile users cannot complete checkout.
 
-Hành động:
-- Ghi symptom, timestamp và app version.
-- Xin request/correlation ID qua kênh an toàn.
-- Kiểm tra giao dịch có thể đã tạo order/charge không.
-- Tạo incident candidate và báo On-call.
-- Hẹn customer update tiếp theo.
+Actions:
+- Record symptom, timestamp, and app version.
+- Request request/correlation ID via secure channel.
+- Check whether the transaction might have created an order/charge.
+- Create an incident candidate and notify On-call.
+- Commit to a next customer update time.
 
-Không kết luận đây là lỗi phía khách hàng.
+Do not conclude this is a customer-side issue.
 
-### 12.2. 09:18 — Có thêm báo cáo, dashboard vẫn xanh
+### 12.2. 09:18 — More Reports Arrive, Dashboard Still Green
 
-Support deduplicate 7 ticket thành 5 user report. On-call xác nhận aggregate metrics bình thường.
+Support deduplicates 7 tickets into 5 user reports. On-call confirms aggregate metrics look normal.
 
-Quyết định:
-- Không dismiss customer signal.
-- Mở triage có timebox.
-- Data/SRE phân đoạn theo app version và journey.
-- Mobile Engineering kiểm tra release 8.4.2.
-- Payments kiểm tra transaction outcome.
-- Support tiếp tục thu thập report mới.
+Decisions:
+- Do not dismiss customer signals.
+- Open a time-boxed triage.
+- Data/SRE segment by app version and journey.
+- Mobile Engineering inspects release 8.4.2.
+- Payments inspects transaction outcomes.
+- Support continues collecting new reports.
 
-### 12.3. 09:24 — Cohort analysis tìm thấy tín hiệu
+### 12.3. 09:24 — Cohort Analysis Finds Signal
 
-Data phát hiện 12/40 checkout attempt trên app 8.4.2 trong tenant A thất bại ở bước tạo payment intent. Cohort app 8.4.1 có 1/120 failure trong cùng time window. Backend aggregate error rate vẫn dưới alert threshold vì tenant A chiếm tỷ lệ traffic nhỏ.
+Data discovers 12/40 checkout attempts on app 8.4.2 in tenant A failed at the create-payment-intent step. The app 8.4.1 cohort had 1/120 failures in the same time window. Backend aggregate error rate stayed below alert threshold because tenant A accounts for a small share of traffic.
 
-Đây là evidence về cohort impact, chưa đủ kết luận root cause.
+This is evidence of cohort impact, not yet enough to conclude root cause.
 
-Quyết định:
-- Declare incident theo policy, severity provisional.
-- Chỉ định IC và workstream owners.
-- Ghi rõ phạm vi hiện đã xác minh.
-- Cập nhật customer rằng đội đã xác định một cohort bị ảnh hưởng và đang kiểm tra.
+Decisions:
+- Declare incident per policy, provisional severity.
+- Assign IC and workstream owners.
+- Document currently verified scope.
+- Update customers that the team identified an affected cohort and is investigating.
 
-### 12.4. 09:31 — Các nhóm đưa ra evidence khác nhau
+### 12.4. 09:31 — Teams Present Different Evidence
 
-Mobile Engineering thấy app 8.4.2 thay đổi request field. SRE không thấy backend 5xx. Payments không thấy provider decline tăng. Data cho thấy request từ cohort lỗi thường không có payment intent ID.
+Mobile Engineering sees app 8.4.2 changed a request field. SRE sees no backend 5xx. Payments sees no rise in provider declines. Data shows requests from the failing cohort often lack a payment intent ID.
 
-IC yêu cầu:
-- Mobile kiểm tra client validation và payload.
-- SRE xác minh request có tới gateway không.
-- Payments kiểm tra transaction state và duplicate risk.
-- Support xác định thêm tenant/app version.
-- Scribe ghi các giả thuyết chưa được xác nhận.
+IC directs:
+- Mobile checks client validation and payload.
+- SRE verifies whether requests reach the gateway.
+- Payments checks transaction state and duplicate risk.
+- Support identifies any additional affected tenants/app versions.
+- Scribe logs unconfirmed hypotheses.
 
-Không nhóm nào tự tuyên bố cause đã được xác định.
+No team unilaterally declares the cause confirmed.
 
-### 12.5. 09:40 — Tìm được phạm vi và mitigation
+### 12.5. 09:40 — Scope and Mitigation Found
 
-Reproduction trong môi trường an toàn cho thấy một nhánh client gửi field không tương thích khi feature flag bật. Chỉ app 8.4.2 của tenant A đang nhận flag này.
+Safe-environment reproduction shows a client branch sends an incompatible field when a feature flag is enabled. Only app 8.4.2 for tenant A receives this flag.
 
-Platform xác minh effective config. Product và IC đánh giá workaround: tắt flag cho cohort bị ảnh hưởng trong khi Mobile chuẩn bị fix.
+Platform verifies effective config. Product and IC evaluate a workaround: disable the flag for the affected cohort while Mobile prepares a fix.
 
-Quyết định ghi rõ:
-- Scope: tenant A, app 8.4.2, checkout path cụ thể.
-- Approval: người có quyền theo change policy.
-- Expected effect: client dùng flow tương thích.
-- Risk: cohort khác có thể chịu side effect nếu flag scope sai.
-- Stop condition: checkout success giảm hoặc payment state bất thường.
-- Verification: synthetic và real-user outcome.
+Decision recorded explicitly:
+- Scope: tenant A, app 8.4.2, specific checkout path.
+- Approval: authorized role per change policy.
+- Expected effect: client uses compatible flow.
+- Risk: other cohorts could suffer side effects if flag scope is wrong.
+- Stop condition: checkout success drops or payment state becomes anomalous.
+- Verification: synthetic and real-user outcomes.
 
-### 12.6. 09:52 — Mitigation được áp dụng
+### 12.6. 09:52 — Mitigation Applied
 
-Feature flag được tắt đúng cohort. Synthetic test thành công; Data theo dõi checkout success; Payments đối soát các attempt trước đó. Support nhận talking points mới.
+The feature flag is disabled for the targeted cohort. Synthetic tests pass; Data monitors checkout success; Payments reconciles earlier attempts. Support receives updated talking points.
 
-IC không tuyên bố resolved ngay. Trạng thái là mitigated, đang theo dõi.
+The IC does not declare resolved immediately. Status is mitigated, monitoring.
 
-### 12.7. 10:20 — Customer outcome được xác minh
+### 12.7. 10:20 — Customer Outcome Verified
 
-- Checkout success của cohort trở về baseline.
-- Không có duplicate charge được phát hiện trong reconciliation window.
-- Transaction UNKNOWN đã được xử lý theo quy trình.
-- Ticket mới giảm, nhưng Support vẫn theo dõi các case đã mở.
-- Mobile fix dài hạn vẫn là follow-up.
+- Cohort checkout success returns to baseline.
+- No duplicate charges detected in the reconciliation window.
+- UNKNOWN transactions processed per procedure.
+- New tickets decline, while Support monitors open cases.
+- Long-term mobile fix remains a follow-up.
 
-IC thông báo recovery theo policy, ghi residual action và chuyển incident sang resolved/monitoring tùy tiêu chí tổ chức.
+IC communicates recovery per policy, logs residual actions, and transitions the incident to resolved/monitoring per organizational criteria.
 
-## 13. Timeline và decision log
+## 13. Timeline and Decision Log
 
-### 13.1. Mẫu timeline
+### 13.1. Sample Timeline
 
 | Time (UTC) | Event | Source | Owner | Confidence |
 |---|---|---|---|---|
@@ -697,9 +697,9 @@ IC thông báo recovery theo policy, ghi residual action và chuyển incident s
 | 09:52 | Flag disabled for affected cohort | Change record | Platform | High |
 | 10:20 | Customer outcome verified | Journey metrics/reconciliation | Data + Payments | High |
 
-Các mốc trong bảng là ví dụ giả định. Ghi nguồn và timezone thật khi thực hiện.
+Timestamps in this table are fictional examples. Record real sources and timezones in practice.
 
-### 13.2. Mẫu decision record
+### 13.2. Sample Decision Record
 
 ~~~yaml
 incident_decision:
@@ -731,7 +731,7 @@ incident_decision:
   status: approved
 ~~~
 
-### 13.3. Mẫu hypothesis register
+### 13.3. Sample Hypothesis Register
 
 ~~~yaml
 hypotheses:
@@ -758,94 +758,94 @@ hypotheses:
     confidence: low
 ~~~
 
-Hypothesis status có thể là investigating, supported, weakened, rejected hoặc confirmed. Chỉ dùng confirmed khi evidence đủ theo tiêu chuẩn review của nhóm.
+Hypothesis status may be investigating, supported, weakened, rejected, or confirmed. Only use confirmed when evidence meets the team's review standard.
 
-## 14. Kịch bản phối hợp khi các nhóm không đồng ý
+## 14. Coordination Scenarios When Teams Disagree
 
-### 14.1. Mobile nói không phải app; SRE nói backend bình thường
+### 14.1. Mobile Says Not the App; SRE Says Backend Is Normal
 
-IC không yêu cầu hai nhóm chọn một kết luận. Chia câu hỏi:
-- Request có được tạo ở client không?
-- Request có đi qua network/gateway không?
-- Payload có hợp lệ theo contract không?
-- Backend có nhận và xử lý request không?
-- Business outcome có hoàn tất không?
+The IC does not force the two teams to pick one conclusion. Split the questions:
+- Was the request created on the client?
+- Did the request traverse network/gateway?
+- Is the payload valid per contract?
+- Did the backend receive and process the request?
+- Did the business outcome complete?
 
-Mỗi nhóm cung cấp evidence ở ranh giới mình sở hữu.
+Each team provides evidence at the boundary it owns.
 
-### 14.2. Support nói nhiều khách hàng bị ảnh hưởng; Data chỉ thấy ít event
+### 14.2. Support Says Many Customers Affected; Data Sees Few Events
 
-Kiểm tra:
-- Ticket có trùng user/session?
-- Event telemetry có bị mất ở client?
-- Khách hàng có dùng nhiều account/tenant?
-- Denominator có bao gồm attempt không đi tới backend?
-- Timezone/time window có khớp?
-- Support report có symptom giống nhau hay đang gộp nhiều lỗi?
+Check:
+- Do tickets duplicate users/sessions?
+- Is event telemetry dropped on the client?
+- Do customers use multiple accounts/tenants?
+- Does the denominator include attempts that never reached the backend?
+- Do timezones/time windows align?
+- Do support reports share one symptom or combine multiple errors?
 
-Không chọn nguồn dữ liệu chỉ vì nó dễ truy vấn. Ghi limitation và confidence.
+Do not pick a data source merely because it is easy to query. Record limitations and confidence.
 
-### 14.3. Product muốn giữ feature; Operations muốn tắt
+### 14.3. Product Wants to Keep Feature; Operations Wants to Disable
 
-IC điều phối quyết định theo:
-- Severity và customer impact.
-- Evidence về failure mode.
-- Risk nếu tiếp tục.
-- Blast radius của disable/rollback.
-- Workaround và recovery options.
+The IC coordinates the decision based on:
+- Severity and customer impact.
+- Evidence of failure mode.
+- Risk of continuing.
+- Blast radius of disabling/rolling back.
+- Workarounds and recovery options.
 - Authority/approval.
-- Stop condition và verification.
+- Stop conditions and verification.
 
-Ghi trade-off và approver. Không để tranh luận kéo dài trong khi impact tiếp tục tăng.
+Log trade-offs and approver. Do not let debate drag on while impact grows.
 
-### 14.4. Executive muốn ETA trước khi có evidence
+### 14.4. Executive Wants an ETA Before Evidence Exists
 
-Communications Lead đưa:
-- Trạng thái hiện tại.
-- Việc đang được kiểm tra.
-- Decision checkpoint kế tiếp.
-- Thời điểm cập nhật tiếp theo.
+The Communications Lead provides:
+- Current status.
+- What is being checked.
+- Next decision checkpoint.
+- Next update time.
 
-Không bịa ETA. Có thể nêu estimate range nếu có cơ sở, gắn confidence và giả định.
+Do not invent an ETA. Provide an estimate range if grounded, tagged with confidence and assumptions.
 
-### 14.5. Vendor khẳng định không có lỗi
+### 14.5. Vendor Asserts No Error
 
-Ghi nhận statement của vendor như một input, rồi kiểm tra:
-- Provider reference/trace.
-- Contractual status signal.
+Record the vendor's statement as one input, then verify:
+- Provider references/traces.
+- Contractual status signals.
 - Regional behavior.
-- Timeout/retry pattern.
-- Customer journey outcome.
+- Timeout/retry patterns.
+- Customer journey outcomes.
 
-Không chuyển trách nhiệm cho vendor chỉ vì provider dashboard xanh.
+Do not shift accountability to the vendor merely because their provider dashboard is green.
 
-## 15. Ranh giới và quyền quyết định
+## 15. Boundaries and Decision Authority
 
-### 15.1. Ai quyết định điều gì?
+### 15.1. Who Decides What?
 
-| Quyết định | Người/role chịu trách nhiệm | Tham vấn |
+| Decision | Accountable Person/Role | Consulted |
 |---|---|---|
-| Declare incident và severity | IC hoặc authority theo policy | On-call, Support, SRE |
-| Xác nhận customer impact | IC tổng hợp | Support, Data, Product |
-| Kết luận technical finding | Technical owner | Các workstream liên quan |
-| Production mitigation | Change authority/service owner theo policy | IC, Technical Lead, Security khi cần |
-| Customer-facing update | Communications/authorized owner | IC, Support, Legal nếu cần |
-| Payment/data reconciliation | Payments/Data owner | IC, Finance/Support nếu cần |
-| Stand down/resolution | IC theo exit criteria | Service owner và workstream owners |
+| Declare incident and severity | IC or policy authority | On-call, Support, SRE |
+| Confirm customer impact | IC synthesizes | Support, Data, Product |
+| Conclude technical finding | Technical owner | Relevant workstreams |
+| Production mitigation | Change authority/service owner per policy | IC, Technical Lead, Security as needed |
+| Customer-facing update | Communications/authorized owner | IC, Support, Legal as needed |
+| Payment/data reconciliation | Payments/Data owner | IC, Finance/Support as needed |
+| Stand down/resolution | IC per exit criteria | Service owner and workstream owners |
 
-### 15.2. Không nhầm IC với technical approver
+### 15.2. Do Not Confuse IC with Technical Approver
 
-IC điều phối và giữ situational awareness. Người có authority theo change/security/data policy vẫn phê duyệt hành động tương ứng. Khi cần quyết định khẩn cấp, escalation path phải rõ và có audit.
+The IC coordinates and maintains situational awareness. Roles holding authority under change/security/data policy still approve corresponding actions. When urgent decisions are needed, the escalation path must be clear and audited.
 
-### 15.3. Escalation khi authority vắng mặt
+### 15.3. Escalation When Authority Is Absent
 
-- Dùng fallback approver đã được chỉ định.
-- Ghi thời điểm yêu cầu và thời hạn cần quyết định.
-- Escalate theo severity.
-- Dùng safe containment đã được phê duyệt nếu có.
-- Không tự tạo quyền hoặc bypass control.
+- Use the designated fallback approver.
+- Log request time and decision deadline.
+- Escalate per severity.
+- Use approved safe containment if available.
+- Do not self-grant authority or bypass controls.
 
-## 16. Runbook: customer report nhưng aggregate dashboard bình thường
+## 16. Runbook: Customer Reports with Green Aggregate Dashboard
 
 ~~~text
 RUNBOOK — Customer-reported failure with green aggregate dashboard
@@ -910,342 +910,342 @@ TRIGGER
     - Review why aggregate metrics missed the cohort signal.
 ~~~
 
-Runbook này là khung phối hợp; áp dụng severity, change, privacy, security và customer communication policy của tổ chức.
+This runbook is a coordination framework; apply your organization's severity, change, privacy, security, and customer communication policies.
 
-## 17. Bản đồ thông tin và nhịp điều phối
+## 17. Information Map and Coordination Cadence
 
-### 17.1. Những gì IC cần biết ở mọi thời điểm
+### 17.1. What the IC Needs to Know at All Times
 
-- Impact hiện tại và trend theo cohort.
-- Fact, hypothesis và unknown đang mở.
-- Workstream owner và checkpoint kế tiếp.
-- Mitigation state: proposed, approved, applied hay verified.
-- Risk về payment, data, security và customer experience.
-- Quyết định đang chờ authority.
-- Customer/support/executive update gần nhất.
-- Thời điểm update kế tiếp.
-- Exit criteria và residual follow-up.
+- Current impact and trend by cohort.
+- Open facts, hypotheses, and unknowns.
+- Workstream owners and next checkpoints.
+- Mitigation state: proposed, approved, applied, or verified.
+- Payment, data, security, and customer experience risks.
+- Decisions awaiting authority.
+- Latest customer/support/executive update.
+- Next update time.
+- Exit criteria and residual follow-ups.
 
-### 17.2. Nhịp điều phối gợi ý
+### 17.2. Suggested Coordination Cadence
 
-| Hoạt động | Khi nào | Nội dung |
+| Activity | When | Content |
 |---|---|---|
-| IC sync ngắn | Theo cadence severity | Impact, evidence mới, blocker, decision |
-| Workstream update | Theo checkpoint | Hypothesis, test, finding, next step |
-| Support sync | Theo lượng report hoặc cadence | Ticket breadth, customer concern, safe wording |
-| Communications review | Trước update trọng yếu | Accuracy, audience, next update |
-| Decision checkpoint | Khi có mitigation/approval | Option, risk, owner, stop condition |
-| Recovery check | Sau mitigation | Cohort outcome, data reconciliation, side effects |
+| Brief IC sync | Per severity cadence | Impact, new evidence, blockers, decisions |
+| Workstream update | Per checkpoint | Hypotheses, tests, findings, next steps |
+| Support sync | By report volume or cadence | Ticket breadth, customer concerns, safe wording |
+| Communications review | Before major updates | Accuracy, audience, next update |
+| Decision checkpoint | When mitigation/approval arises | Options, risks, owner, stop conditions |
+| Recovery check | After mitigation | Cohort outcomes, data reconciliation, side effects |
 
-Không biến mọi sync thành cuộc họp dài. Dùng update async khi phù hợp; gọi live sync khi cần quyết định liên nhóm.
+Do not turn every sync into a long meeting. Use async updates when suitable; call live syncs when cross-team decisions are needed.
 
-### 17.3. Handoff giữa IC
+### 17.3. IC Handoff
 
-Handoff cần:
-- Severity và customer impact hiện tại.
-- Vì sao incident được declare dù aggregate dashboard xanh.
-- Cohort đã xác minh và giới hạn của phân tích.
-- Hypothesis đã supported/weakened/rejected.
-- Mitigation, approval và verification.
-- Payment/data/security risk.
-- Pending decisions và owner.
-- Customer update đã gửi và cam kết tiếp theo.
-- Điều kiện escalate/stand down.
+Handoff requires:
+- Current severity and customer impact.
+- Why the incident was declared despite a green aggregate dashboard.
+- Verified cohorts and analysis limitations.
+- Supported/weakened/rejected hypotheses.
+- Mitigation, approvals, and verification.
+- Payment/data/security risks.
+- Pending decisions and owners.
+- Sent customer updates and upcoming commitments.
+- Escalation/stand-down triggers.
 
-Người nhận phải read-back các risk và action critical, rồi explicit accept ownership.
+The incoming IC must read back critical risks and actions, then explicitly accept ownership.
 
-## 18. Các metric giúp cải thiện tình huống này
+## 18. Metrics to Improve Handling of This Scenario
 
-### 18.1. Customer signal to triage
+### 18.1. Customer Signal to Triage
 
 Time to triage = triage_owner_assigned_at − first_customer_report_at
 
-Đo thời gian từ report đầu tiên tới khi có người sở hữu triage. Cần ghi report channel và timezone.
+Measures time from first report to assigning a triage owner. Record report channel and timezone.
 
-### 18.2. Time to cohort identification
+### 18.2. Time to Cohort Identification
 
 Time to cohort identification = cohort_scope_confirmed_at − first_customer_report_at
 
-Cần định nghĩa “confirmed” là có evidence đủ dùng để mô tả cohort, không phải root cause đã biết.
+Define "confirmed" as having sufficient evidence to describe the cohort, not knowing the root cause.
 
-### 18.3. Cohort detection coverage
+### 18.3. Cohort Detection Coverage
 
-Đo tỷ lệ user journey quan trọng có telemetry đủ để phân tích theo dimension phù hợp.
+Measures the share of critical user journeys with sufficient telemetry to segment along relevant dimensions.
 
 Coverage = critical journeys with required cohort signals / critical journeys in scope × 100%
 
-Không chỉ đo có dashboard; phải kiểm tra metric có numerator, denominator và event completeness.
+Do not merely check whether a dashboard exists; verify metrics have valid numerators, denominators, and event completeness.
 
-### 18.4. Customer impact estimation latency
+### 18.4. Customer Impact Estimation Latency
 
-Đo thời gian từ report đầu tiên tới estimate có scope và confidence. Ghi rõ estimate được cập nhật khi có evidence mới.
+Measures time from first report to an estimate with scope and confidence. Note that estimates update as new evidence arrives.
 
-### 18.5. Communication timeliness
+### 18.5. Communication Timeliness
 
-Đo tỷ lệ update phát hành đúng cadence và tỷ lệ update cần correction trọng yếu. Tách timeliness khỏi accuracy.
+Measures the rate of updates published on cadence and the rate requiring material correction. Separate timeliness from accuracy.
 
-### 18.6. Recovery verification coverage
+### 18.6. Recovery Verification Coverage
 
-Đo tỷ lệ cohort bị ảnh hưởng có recovery evidence ở business journey và data/payment state trước khi declare resolved.
+Measures the share of affected cohorts having recovery evidence across both business journeys and data/payment state before declaring resolved.
 
-### 18.7. Tránh metric gaming
+### 18.7. Avoiding Metric Gaming
 
-Không dùng “time to declare” để khuyến khích declare càng sớm càng tốt mà không đánh giá evidence; không dùng “ticket count” để đo breadth; không dùng “dashboard green time” thay customer recovery. Kết hợp timeline, cohort outcome, quality review và decision rationale.
+Do not use "time to declare" to incentivize declaring as fast as possible without evaluating evidence; do not use "ticket count" to measure breadth; do not use "dashboard green time" in place of customer recovery. Combine timelines, cohort outcomes, quality reviews, and decision rationales.
 
-## 19. Những lỗi phối hợp thường gặp
+## 19. Common Coordination Mistakes
 
-| Anti-pattern | Hậu quả | Cách sửa |
-|---|---|---|
-| Bác bỏ report vì dashboard xanh | Bỏ sót cohort failure | Xác minh theo journey và cohort |
-| Chỉ đếm ticket | Đánh giá sai số user/impact | Deduplicate nhưng giữ unique customer/session |
-| Support tự kết luận root cause | Tạo narrative không có evidence | Support ghi symptom, kỹ thuật xác minh cause |
-| Mỗi team dùng time window khác | Kết quả mâu thuẫn | Thống nhất incident window/timezone |
-| Nhiều nhóm truy vấn cùng dữ liệu không phối hợp | Lãng phí và kết luận lệch | Workstream owner, query scope và shared timeline |
-| Chỉ nhìn backend 5xx | Bỏ sót client/business failure | Đo client event và business outcome |
-| Mitigation quá rộng | Tạo impact mới | Chọn cohort nhỏ nhất an toàn và canary |
-| Replay giao dịch UNKNOWN | Duplicate charge/order | Reconcile trước khi retry/replay |
-| Customer update nói chắc root cause | Mất niềm tin khi phải sửa | Nêu fact, unknown, action và next update |
-| Declared resolved khi API xanh | Journey/data còn lỗi | Verify end-to-end customer outcome |
-| Không có decision owner | Tranh luận kéo dài | IC điều phối và authority rõ |
-| Handoff không explicit accept | Ownership gap | Read-back và acceptance |
+| Anti-Pattern | Consequence | Fix |
+| --- | --- | --- |
+| Dismissing reports because dashboard is green | Missed cohort failure | Verify by journey and cohort |
+| Only counting tickets | Misjudged user/impact count | Deduplicate while keeping unique customers/sessions |
+| Support diagnosing root cause | Narrative without evidence | Support logs symptoms; engineering verifies cause |
+| Teams using different time windows | Conflicting findings | Align incident window/timezone |
+| Multiple teams querying same data uncoordinated | Wasted effort and diverging conclusions | Workstream owner, query scope, and shared timeline |
+| Looking only at backend 5xx | Missed client/business failures | Measure client events and business outcomes |
+| Overly broad mitigation | Creates new impact | Choose narrowest safe cohort and canary |
+| Replaying UNKNOWN transactions | Duplicate charges/orders | Reconcile before retrying/replaying |
+| Customer updates claiming certain root cause | Loss of trust when corrected | State facts, unknowns, actions, and next update |
+| Declaring resolved when API is green | Journey/data still failing | Verify end-to-end customer outcomes |
+| No decision owner | Prolonged debate | IC coordinates with clear authority |
+| Handoff without explicit acceptance | Ownership gap | Read-back and acceptance |
 
-## 20. Checklist cho IC và các workstream
+## 20. Checklist for IC and Workstreams
 
-### 20.1. Intake và triage
+### 20.1. Intake and Triage
 
-- [ ] Customer report được ghi nhận và có response owner.
-- [ ] Symptom, timestamp, journey step và safe references được lưu.
-- [ ] Sensitive data không bị yêu cầu qua kênh không an toàn.
-- [ ] Ticket được deduplicate mà không làm mất breadth.
-- [ ] Fact, unknown và hypothesis được tách.
-- [ ] Dashboard được phân đoạn theo cohort liên quan.
-- [ ] Business/payment/data/security risk được xem xét.
-- [ ] Có timebox và declare trigger rõ nếu chưa declare.
+- [ ] Customer report acknowledged and assigned a response owner.
+- [ ] Symptom, timestamp, journey step, and safe references saved.
+- [ ] Sensitive data not requested over insecure channels.
+- [ ] Tickets deduplicated without losing breadth.
+- [ ] Facts, unknowns, and hypotheses separated.
+- [ ] Dashboard segmented by relevant cohorts.
+- [ ] Business/payment/data/security risks evaluated.
+- [ ] Timebox and clear declare trigger set if not yet declared.
 
-### 20.2. Incident coordination
+### 20.2. Incident Coordination
 
-- [ ] IC và severity provisional/confirmed rõ.
-- [ ] Technical Lead, Scribe, Communications Lead được chỉ định.
-- [ ] Workstream có owner, question, deliverable và checkpoint.
-- [ ] Timeline và decision log dùng chung.
-- [ ] Authority cho production change được xác định.
-- [ ] Conflict được giải quyết bằng evidence và risk.
-- [ ] Customer/support update có owner và cadence.
+- [ ] IC and provisional/confirmed severity clear.
+- [ ] Technical Lead, Scribe, and Communications Lead assigned.
+- [ ] Workstreams have owners, questions, deliverables, and checkpoints.
+- [ ] Shared timeline and decision log in use.
+- [ ] Authority for production changes identified.
+- [ ] Conflicts resolved via evidence and risk.
+- [ ] Customer/support updates have owners and cadence.
 
-### 20.3. Mitigation và recovery
+### 20.3. Mitigation and Recovery
 
-- [ ] Mitigation có scope nhỏ nhất an toàn.
-- [ ] Approval, risk, stop condition và rollback rõ.
-- [ ] Customer outcome được kiểm tra theo cohort.
-- [ ] Payment/order/data state được reconcile.
-- [ ] Side effects và support reports được theo dõi.
-- [ ] Recovery claim chỉ đưa ra khi evidence đạt.
-- [ ] Residual action có owner và checkpoint.
+- [ ] Mitigation uses narrowest safe scope.
+- [ ] Approval, risks, stop conditions, and rollback clear.
+- [ ] Customer outcomes checked by cohort.
+- [ ] Payment/order/data state reconciled.
+- [ ] Side effects and support reports monitored.
+- [ ] Recovery claims made only when evidence meets gates.
+- [ ] Residual actions have owners and checkpoints.
 
-### 20.4. Sau incident
+### 20.4. Post-Incident
 
-- [ ] Timeline, hypotheses và decisions được hoàn chỉnh.
-- [ ] Vì sao aggregate dashboard không phát hiện cohort được phân tích.
-- [ ] Monitoring/alert gap có action.
-- [ ] Support intake và customer wording được cập nhật.
-- [ ] Release/config guardrail được review.
-- [ ] Action có owner, priority, due date và effectiveness test.
+- [ ] Timeline, hypotheses, and decisions finalized.
+- [ ] Analyzed why aggregate dashboards missed the cohort signal.
+- [ ] Monitoring/alert gaps have action items.
+- [ ] Support intake and customer wording updated.
+- [ ] Release/config guardrails reviewed.
+- [ ] Actions have owners, priority, due dates, and effectiveness tests.
 
-## 21. Bài tập áp dụng có lời giải
+## 21. Applied Exercises with Solutions
 
-### Bài A — Một report, dashboard xanh
+### Exercise A — One Report, Green Dashboard
 
-Một khách hàng báo lỗi checkout; aggregate availability là 99,99%.
+One customer reports a checkout error; aggregate availability is 99.99%.
 
-**Câu hỏi:** Phản ứng đầu tiên?
+**Question:** First reaction?
 
-**Gợi ý:** Ghi nhận report, lấy symptom/time window/journey step và safe reference; phân công triage owner. Không bác bỏ dựa trên aggregate dashboard.
+**Hint:** Acknowledge the report, capture symptom/time window/journey step and safe references; assign a triage owner. Do not dismiss based on the aggregate dashboard.
 
-### Bài B — Bảy ticket, một người dùng
+### Exercise B — Seven Tickets, One User
 
-Support thấy 7 ticket nhưng cùng một user/session retry.
+Support sees 7 tickets, all from the same user/session retrying.
 
-**Câu hỏi:** Báo cáo breadth thế nào?
+**Question:** How to report breadth?
 
-**Gợi ý:** Deduplicate thành một user/session, giữ 7 attempt và kết quả từng lần. Không đếm ticket như 7 khách hàng độc lập.
+**Hint:** Deduplicate to one user/session while preserving 7 attempts and each attempt's outcome. Do not count tickets as 7 independent customers.
 
-### Bài C — Một tenant bị ảnh hưởng
+### Exercise C — One Tenant Affected
 
-Cohort tenant A có 30% failure, toàn hệ thống 0,05%.
+Tenant A cohort has 30% failures; overall system is 0.05%.
 
-**Câu hỏi:** Có thể mở incident?
+**Question:** Can an incident be opened?
 
-**Gợi ý:** Đánh giá business criticality, scope và risk theo policy. Aggregate thấp không loại trừ incident ở tenant trọng yếu.
+**Hint:** Assess business criticality, scope, and risk per policy. A low aggregate rate does not preclude an incident on a critical tenant.
 
-### Bài D — Request không có trong backend log
+### Exercise D — Requests Absent from Backend Logs
 
-Customer report lỗi nhưng backend không có request.
+Customer reports errors, yet backend logs show no requests.
 
-**Câu hỏi:** Kết luận gì?
+**Question:** What can be concluded?
 
-**Gợi ý:** Chỉ kết luận request chưa được quan sát ở backend log trong phạm vi/time window đã kiểm tra. Kiểm tra client telemetry, gateway, DNS/network và logging completeness.
+**Hint:** Only conclude that requests were not observed in backend logs within the inspected scope/time window. Check client telemetry, gateway, DNS/network, and logging completeness.
 
-### Bài E — Payments nói provider bình thường
+### Exercise E — Payments Says Provider Is Normal
 
-Provider status page xanh, khách hàng vẫn không checkout được.
+Provider status page is green, yet customers still cannot check out.
 
-**Câu hỏi:** Cần kiểm tra gì?
+**Question:** What needs checking?
 
-**Gợi ý:** Correlate provider reference, authorization outcome, payment method, tenant, region và transaction state. Status page aggregate không đại diện mọi request.
+**Hint:** Correlate provider references, authorization outcomes, payment methods, tenants, regions, and transaction states. Aggregate status pages do not represent every request.
 
-### Bài F — App release và feature flag
+### Exercise F — App Release and Feature Flag
 
-Chỉ app 8.4.2 với flag bật bị lỗi.
+Only app 8.4.2 with a flag enabled fails.
 
-**Câu hỏi:** Workstream nào phối hợp?
+**Question:** Which workstreams coordinate?
 
-**Gợi ý:** Mobile xác minh payload/release; Platform xác minh effective flag; Data đo cohort; Product/IC đánh giá scope mitigation; Payments kiểm tra side effects.
+**Hint:** Mobile verifies payload/release; Platform verifies effective flags; Data measures cohort; Product/IC evaluates mitigation scope; Payments checks side effects.
 
-### Bài G — Một giao dịch UNKNOWN
+### Exercise G — An UNKNOWN Transaction
 
-App báo thất bại nhưng khách hàng có thể đã bị charge.
+The app reports failure, yet the customer may have been charged.
 
-**Câu hỏi:** Có hướng dẫn thử lại?
+**Question:** Instruct them to retry?
 
-**Gợi ý:** Không. Reconcile provider/payment/order state trước; dùng idempotency và support procedure phù hợp.
+**Hint:** No. Reconcile provider/payment/order state first; use idempotency and appropriate support procedures.
 
-### Bài H — Hai nhóm bất đồng
+### Exercise H — Two Teams Disagree
 
-Mobile cho rằng backend lỗi; SRE cho rằng client không gửi request.
+Mobile claims backend is failing; SRE claims client is not sending requests.
 
-**Câu hỏi:** IC nên làm gì?
+**Question:** What should the IC do?
 
-**Gợi ý:** Chia trace boundary: client creation, network, gateway, API contract, backend processing và business outcome. Giao owner cho từng evidence.
+**Hint:** Split trace boundaries: client creation, network, gateway, API contract, backend processing, and business outcome. Assign owners for each piece of evidence.
 
-### Bài I — Không biết severity
+### Exercise I — Unknown Severity
 
-Có báo cáo nhưng chưa biết số user bị ảnh hưởng.
+Reports exist, but affected user count is unknown.
 
-**Câu hỏi:** Chờ biết đủ mới declare?
+**Question:** Wait until enough is known to declare?
 
-**Gợi ý:** Dùng severity provisional theo risk/criticality; đặt timebox và trigger escalation. Không để uncertainty làm trì hoãn ứng phó với payment/data/security risk.
+**Hint:** Use provisional severity based on risk/criticality; set a timebox and escalation triggers. Do not let uncertainty delay responding to payment/data/security risks.
 
-### Bài J — Product phản đối tắt flag
+### Exercise J — Product Opposes Disabling Flag
 
-Product lo mất conversion; Operations muốn disable flag.
+Product fears losing conversion; Operations wants to disable the flag.
 
-**Câu hỏi:** Cách ra quyết định?
+**Question:** How to decide?
 
-**Gợi ý:** So sánh impact tiếp tục, blast radius, workaround, scope disable, stop condition và approval. Ghi rationale và verification.
+**Hint:** Weigh continuing impact, blast radius, workarounds, disable scope, stop conditions, and approval. Record rationale and verification.
 
-### Bài K — Customer muốn ETA
+### Exercise K — Customer Demands an ETA
 
-Root cause chưa xác định nhưng khách hàng yêu cầu thời điểm sửa.
+Root cause is unknown, yet the customer demands a fix time.
 
-**Câu hỏi:** Trả lời thế nào?
+**Question:** How to respond?
 
-**Gợi ý:** Nêu trạng thái đã xác minh, việc đang làm, checkpoint tiếp theo và thời điểm update. Không bịa ETA; chỉ đưa estimate có confidence và giả định.
+**Hint:** State verified status, ongoing work, next checkpoint, and next update time. Do not invent an ETA; give an estimate only with confidence and assumptions.
 
-### Bài L — Dashboard xanh sau mitigation
+### Exercise L — Dashboard Green After Mitigation
 
-Aggregate metrics xanh, nhưng cohort app 8.4.2 vẫn fail.
+Aggregate metrics are green, yet app 8.4.2 cohort still fails.
 
-**Câu hỏi:** Đã recovered?
+**Question:** Recovered?
 
-**Gợi ý:** Chưa. Theo dõi cohort outcome và journey end-to-end; không dùng aggregate recovery thay cho affected cohort recovery.
+**Hint:** No. Track cohort outcomes and end-to-end journeys; do not substitute aggregate recovery for affected cohort recovery.
 
-### Bài M — Ticket mới giảm
+### Exercise M — New Tickets Drop
 
-Support không nhận ticket mới trong 10 phút.
+Support receives no new tickets for 10 minutes.
 
-**Câu hỏi:** Đủ bằng chứng stand down?
+**Question:** Enough evidence to stand down?
 
-**Gợi ý:** Chưa đủ nếu không có telemetry, synthetic/customer outcome và reconciliation. Xem window phù hợp và delayed reports.
+**Hint:** Not without telemetry, synthetic/customer outcomes, and reconciliation. Consider an appropriate window and delayed reports.
 
-### Bài N — Workstream không có owner
+### Exercise N — Ownerless Workstream
 
-Data và Support đều nghĩ nhóm kia đang phân tích cohort.
+Data and Support each assumed the other team was analyzing the cohort.
 
-**Câu hỏi:** Xử lý?
+**Question:** How to handle?
 
-**Gợi ý:** IC chỉ định một accountable owner, deliverable và checkpoint; ghi vào incident record.
+**Hint:** IC assigns one accountable owner, deliverable, and checkpoint; records it in the incident record.
 
-### Bài O — Update nói đã fix
+### Exercise O — Update Claims Fixed
 
-Feature flag đã tắt nhưng chưa kiểm tra payment reconciliation.
+The feature flag was disabled, but payment reconciliation has not run yet.
 
-**Câu hỏi:** Cần sửa wording?
+**Question:** Does wording need correction?
 
-**Gợi ý:** Nói mitigation đã áp dụng và đang xác minh business/data outcome; không tuyên bố fully recovered.
+**Hint:** State mitigation is applied and business/data outcomes are under verification; do not declare fully recovered.
 
-### Bài P — Customer gửi screenshot chứa dữ liệu nhạy cảm
+### Exercise P — Customer Sends Screenshot Containing Sensitive Data
 
-Ticket có card data hoặc PII.
+A ticket contains card data or PII.
 
-**Câu hỏi:** Làm gì?
+**Question:** What to do?
 
-**Gợi ý:** Hạn chế truy cập, xử lý theo privacy/security policy, không sao chép sang incident chat; xin reference đã redacted và secure evidence handling.
+**Hint:** Restrict access, handle per privacy/security policy, do not copy into incident chat; request redacted references and use secure evidence handling.
 
-### Bài Q — Hai tenant có symptom khác nhau
+### Exercise Q — Two Tenants with Different Symptoms
 
-Một tenant gặp timeout, tenant khác gặp order confirmation missing.
+One tenant experiences timeouts; another experiences missing order confirmations.
 
-**Câu hỏi:** Có nên gộp một incident?
+**Question:** Merge into one incident?
 
-**Gợi ý:** Dùng shared incident khi có dependency/failure mode chung được nghi ngờ, nhưng giữ symptom/cohort/workstream riêng. Tách incident nếu nguyên nhân/phạm vi độc lập theo policy.
+**Hint:** Use a shared incident when a common dependency/failure mode is suspected, keeping symptoms/cohorts/workstreams separate. Split incidents per policy if causes/scopes are independent.
 
-### Bài R — Sau incident chỉ tăng alert threshold coverage
+### Exercise R — Post-Incident Only Raises Aggregate Alert Coverage
 
-Đội thêm alert aggregate nhưng không thêm cohort signal.
+The team adds aggregate alerts without adding cohort signals.
 
-**Câu hỏi:** Gap còn lại?
+**Question:** What gap remains?
 
-**Gợi ý:** Cần business journey metrics, dimension phù hợp, denominator, client-side telemetry và synthetic journey. Test bằng cohort nhỏ để chứng minh alert phát hiện được.
+**Hint:** Need business journey metrics, relevant dimensions, denominators, client-side telemetry, and synthetic journeys. Test with a small cohort to prove alerts detect it.
 
-## 22. Debrief: điều gì làm phối hợp hiệu quả?
+## 22. Debrief: What Made Coordination Effective?
 
-Sau tabletop hoặc incident thật, hỏi:
-- Customer report đầu tiên có được ghi nhận đúng và nhanh?
-- Team có nhầm aggregate health với universal health?
-- Cohort nào được xác định và cohort nào chưa quan sát được?
-- Có điểm mù telemetry ở client hoặc business journey?
-- Ai chịu trách nhiệm customer impact assessment?
-- Workstream có bị trùng hoặc bỏ sót?
-- IC có authority và situational awareness đầy đủ?
-- Mitigation có quá rộng hoặc tạo side effect?
-- Customer update có trung thực về uncertainty?
-- Recovery có được xác nhận bằng customer outcome?
-- Action nào giảm khả năng lặp lại?
+After a tabletop or real incident, ask:
+- Was the first customer report acknowledged accurately and promptly?
+- Did the team confuse aggregate health with universal health?
+- Which cohorts were identified and which remained unobservable?
+- Were there telemetry blind spots in the client or business journey?
+- Who owned customer impact assessment?
+- Were workstreams duplicated or omitted?
+- Did the IC have full authority and situational awareness?
+- Was mitigation too broad or did it create side effects?
+- Were customer updates honest about uncertainty?
+- Was recovery verified by customer outcome?
+- Which actions reduce recurrence likelihood?
 
-## 23. Chỉ số theo dõi cải tiến
+## 23. Improvement Tracking Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Time to triage owner | Từ customer report tới owner triage |
-| Time to cohort identification | Từ report tới scope cohort có evidence |
-| Customer report acknowledgement | Tỷ lệ report được phản hồi theo target |
-| Cohort telemetry coverage | Journey/cohort có signal đủ để phân tích |
-| Time to incident declaration | Từ trigger đủ điều kiện tới declare |
-| Workstream ownership coverage | Tỷ lệ workstream có owner accept |
-| Hypothesis checkpoint adherence | Tỷ lệ giả thuyết được review đúng checkpoint |
-| Customer update timeliness | Tỷ lệ update đúng cadence |
-| Recovery verification coverage | Tỷ lệ cohort có business outcome verification |
-| Post-incident action completion | Action cải thiện có owner và effectiveness evidence |
+| Time to triage owner | From customer report to triage owner |
+| Time to cohort identification | From report to evidenced cohort scope |
+| Customer report acknowledgement | Share of reports acknowledged within target |
+| Cohort telemetry coverage | Journeys/cohorts with signals adequate for analysis |
+| Time to incident declaration | From meeting declare trigger to declaration |
+| Workstream ownership coverage | Share of workstreams with accepted owners |
+| Hypothesis checkpoint adherence | Share of hypotheses reviewed on checkpoint |
+| Customer update timeliness | Share of updates sent on cadence |
+| Recovery verification coverage | Share of cohorts with verified business outcomes |
+| Post-incident action completion | Improvement actions with owners and effectiveness evidence |
 
-Không dùng một chỉ số để xếp hạng Support hoặc On-call. Kết hợp metric, sample review, customer feedback và incident context.
+Do not use a single metric to rank Support or On-call. Combine metrics, sample reviews, customer feedback, and incident context.
 
-## 24. Những điều không nên làm
+## 24. What Not to Do
 
-- Không bác bỏ report chỉ vì dashboard aggregate xanh.
-- Không khẳng định mọi report là cùng một incident khi chưa kiểm tra symptom.
-- Không dùng số ticket thay cho số user/attempt.
-- Không đòi khách hàng lặp lại giao dịch có thể tạo charge/order.
-- Không gửi raw customer data qua kênh không an toàn.
-- Không để mỗi team tự tuyên bố root cause.
-- Không thay đổi production khi chưa có scope, authority và rollback.
-- Không tuyên bố resolved chỉ dựa trên API health.
-- Không che giấu uncertainty hoặc sửa customer update âm thầm.
-- Không đóng incident khi transaction/data state còn chưa rõ.
+- Do not dismiss reports merely because the aggregate dashboard is green.
+- Do not assert all reports belong to one incident without checking symptoms.
+- Do not use ticket count as user/attempt count.
+- Do not ask customers to repeat transactions that could create duplicate charges/orders.
+- Do not send raw customer data over insecure channels.
+- Do not let individual teams unilaterally declare root cause.
+- Do not make production changes without scope, authority, and rollback.
+- Do not declare resolved based solely on API health.
+- Do not hide uncertainty or silently edit customer updates.
+- Do not close incidents while transaction/data states remain unclear.
 
-## 25. Kết luận thực hành
+## 25. Practical Conclusion
 
-Customer report là một tín hiệu vận hành có giá trị, kể cả khi dashboard tổng hợp chưa thay đổi. Việc cần làm là chuyển trải nghiệm thành evidence có thể kiểm tra: symptom, time window, journey step, cohort, denominator và business outcome. Sau đó tổ chức các workstream để xác minh ở từng ranh giới client, network, backend, provider, configuration và data.
+Customer reports are valuable operational signals even when aggregate dashboards have not moved. The task is converting experience into testable evidence: symptom, time window, journey step, cohort, denominator, and business outcome. Then organize workstreams to verify each boundary—client, network, backend, provider, configuration, and data.
 
-Incident Command giúp các nhóm cùng làm việc trên một timeline, hypothesis register và decision log. Support bảo đảm tiếng nói khách hàng không bị mất; Data làm rõ cohort; Engineering và SRE xác minh technical path; Product cân nhắc customer trade-off; Payments/Data bảo vệ transaction integrity; Communications duy trì thông tin chính xác. Mọi mitigation cần scope, authority, risk, stop condition và verification.
+Incident Command keeps teams working off one timeline, hypothesis register, and decision log. Support ensures the customer's voice is not lost; Data clarifies cohorts; Engineering and SRE verify technical paths; Product weighs customer trade-offs; Payments/Data protect transaction integrity; Communications maintains accurate messaging. Every mitigation requires scope, authority, risk assessment, stop conditions, and verification.
 
-**Một dashboard xanh không thể thay thế việc xác minh trải nghiệm khách hàng. Một incident được phối hợp tốt là incident mà tín hiệu nhỏ được lắng nghe, bằng chứng được kiểm tra, trách nhiệm được phân công và recovery được xác nhận ở đúng hành trình đã bị ảnh hưởng.**
+**A green dashboard cannot replace verifying the customer experience. A well-coordinated incident is one where small signals are heard, evidence is checked, accountability is assigned, and recovery is verified on the exact journey that was affected.**

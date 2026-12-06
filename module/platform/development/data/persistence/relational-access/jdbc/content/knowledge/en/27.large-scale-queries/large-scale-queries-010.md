@@ -1,58 +1,58 @@
-# Hủy quá trình đọc và đóng tài nguyên khi bên gọi dừng sớm
+# Canceling Reads and Closing Resources When the Caller Stops Early
 
-Một truy vấn **JDBC** có thể trả hàng trăm nghìn hoặc hàng triệu hàng. Ứng dụng Java thường duyệt `ResultSet` và xử lý từng hàng thay vì nạp tất cả vào `List`. Nhưng điều gì xảy ra khi người dùng đóng trang tải báo cáo, client HTTP ngắt kết nối, một tác vụ chỉ cần 100 hàng đầu tiên, hoặc bộ xử lý phát hiện dữ liệu không hợp lệ ngay ở hàng thứ 7?
+A **JDBC** query can return hundreds of thousands or millions of rows. Java applications normally iterate over a `ResultSet` and process row by row instead of loading everything into a `List`. But what happens when a user closes a report download page, an HTTP client disconnects, a task needs only the first 100 rows, or a processor detects invalid data at row 7?
 
-Nếu không được thiết kế trước, vòng lặp đọc có thể tiếp tục đến cuối tập kết quả, giữ `Connection` từ pool, `PreparedStatement`, cursor phía server, bộ nhớ đệm và các tài nguyên mạng. Ở tải cao, nhiều thao tác bị bỏ dở có thể khiến pool cạn dù chẳng còn ai chờ kết quả. Ngược lại, nếu một thread tự ý đóng connection mà thread JDBC khác đang dùng, lỗi có thể lan sang transaction đang chạy và làm kết quả `commit()` trở nên khó xác định.
+Without upfront design, the read loop can continue to the end of the result set, holding onto a pooled `Connection`, `PreparedStatement`, server-side cursor, memory buffers, and network resources. Under high load, abandoned reads can exhaust the connection pool even though no caller is waiting anymore. Conversely, if another thread arbitrarily closes a connection currently in use by a JDBC thread, errors can leak into active transactions and leave `commit()` outcomes indeterminate.
 
-Bài này thuộc chương **Truy vấn quy mô lớn** của module **JDBC**. Mục tiêu là xây dựng **quyền sở hữu tài nguyên rõ ràng, đường dừng sớm và đường hủy có kiểm soát** qua `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`; phân biệt thoát vòng lặp với `Statement.cancel()`, kết hợp timeout và tín hiệu hủy, tránh rò rỉ connection, bảo toàn ngoại lệ, và kiểm thử tình huống người gọi không còn cần dữ liệu.
+This lesson belongs to the **Large-scale Queries** chapter of the **JDBC** module. The goal is to establish **clear resource ownership, early-stop paths, and controlled cancellation** via `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`; distinguish loop exit from `Statement.cancel()`; combine timeouts and cancel signals; prevent connection leaks; preserve primary exceptions; and test scenarios where callers stop needing data.
 
-## 1. Ba tình huống “dừng sớm” khác nhau
+## 1. Three distinct "early stop" scenarios
 
-Không phải mọi yêu cầu dừng đều cần gọi cùng một API.
+Not every stop request calls for the same API.
 
-| Tình huống | Ví dụ | Mục tiêu đúng | Công cụ chủ đạo |
+| Scenario | Example | Right goal | Primary tool |
 | --- | --- | --- | --- |
-| **Dừng tiêu thụ bình thường** | Chỉ cần hàng đầu tiên khớp điều kiện, hoặc caller muốn tối đa 100 hàng | Thoát vòng lặp và giải phóng cursor/statement/connection | `break` hoặc `return` **bên trong** `try-with-resources` |
-| **Yêu cầu hủy từ bên ngoài** | Client HTTP disconnect khi worker còn đang đọc | Báo cho worker dừng và, nếu đang bị chặn trong JDBC, yêu cầu driver hủy lệnh | Tín hiệu cancellation + `Statement.cancel()` (nếu hỗ trợ) + cleanup |
-| **Vượt deadline hoặc sự cố** | Truy vấn chạy quá lâu, network treo, request timeout | Giới hạn thời gian và giải phóng tài nguyên ngay khi có thể | `setQueryTimeout()`, deadline, cancel, timeout mạng/driver phù hợp |
+| **Normal consumption stop** | Only the first matching row is needed, or the caller wants at most 100 rows | Exit the loop and release cursor/statement/connection | `break` or `return` **inside** `try-with-resources` |
+| **External cancellation request** | HTTP client disconnects while the worker is still reading | Signal the worker to stop and, if blocked in JDBC, ask the driver to cancel the command | Cancellation signal + `Statement.cancel()` (if supported) + cleanup |
+| **Deadline exceeded or fault** | Query runs too long, network stalls, request times out | Bound wait time and free resources as soon as possible | `setQueryTimeout()`, deadlines, cancel, appropriate network/driver timeouts |
 
-**Không gọi `cancel()` cho mọi lần `break` một cách máy móc.** Một lần dừng đọc có chủ đích có thể chỉ cần đóng `ResultSet`; `cancel()` dành cho tình huống cần yêu cầu hủy một statement đang thực thi hoặc đang bị chặn, và driver có thể phản ứng bằng một lỗi SQL. Đồng thời **không cho rằng `ResultSet.close()` luôn cắt đứt ngay truy vấn đang chạy trên server**: hành vi và độ trễ hủy phụ thuộc DB/driver.
+**Do not call `cancel()` mechanically on every `break`.** An intentional read stop may only need to close the `ResultSet`; `cancel()` is meant for requesting cancellation of an executing or blocked statement, and drivers may respond with a SQL error. At the same time, **never assume `ResultSet.close()` immediately aborts a query running on the server**: cancellation behavior and latency depend on the DB and driver.
 
-## 2. Vòng đời tài nguyên khi duyệt một tập kết quả lớn
+## 2. Resource lifecycle when traversing a large result set
 
-Các tài nguyên JDBC tạo thành chuỗi sở hữu:
+JDBC resources form an ownership chain:
 
 ```text
 DataSource / connection pool
-  └─ mượn Connection
-       └─ tạo PreparedStatement
-            └─ thực thi và lấy ResultSet
-                 └─ duyệt từng hàng
-                      └─ kết thúc / dừng sớm / lỗi / yêu cầu hủy
+  └─ borrow Connection
+       └─ create PreparedStatement
+            └─ execute and obtain ResultSet
+                 └─ iterate row by row
+                      └─ finish / early stop / error / cancel request
 
-Đóng theo thứ tự ngược:
+Close in reverse order:
 ResultSet.close() -> PreparedStatement.close() -> Connection.close()
 ```
 
-`Connection.close()` với connection do pool quản lý thường **trả logical connection về pool** chứ không tắt cả pool. Việc đóng `PreparedStatement` thường đóng `ResultSet` đang gắn với nó, nhưng vẫn nên khai báo **từng tài nguyên** trong `try-with-resources` để code thể hiện rõ quyền sở hữu và đảm bảo đóng trong cả đường lỗi.
+For pooled connections, `Connection.close()` normally **returns the logical connection to the pool** rather than shutting down the pool. Closing `PreparedStatement` usually closes its active `ResultSet`, yet declaring **each resource** in `try-with-resources` makes ownership explicit and ensures cleanup on failure paths.
 
-Phân biệt các thao tác:
+Distinguishing the operations:
 
-| Thao tác | Tác dụng chính | Không nên suy luận |
+| Operation | Primary effect | What NOT to infer |
 | --- | --- | --- |
-| `break` / `return` | Ngừng vòng lặp Java | Tự động đóng cursor/connection nếu không có scope quản lý tài nguyên |
-| `ResultSet.close()` | Giải phóng tài nguyên JDBC liên quan đến result set | Bảo đảm đã hủy mọi công việc DB trên server lập tức |
-| `Statement.close()` | Đóng statement và các result set gắn với nó | Một cách portable để hủy statement đang chạy trong thread khác |
-| `Connection.close()` | Kết thúc vòng đời connection logic của caller | Bảo đảm transaction chưa commit sẽ rollback theo mọi pool/driver |
-| `Statement.cancel()` | Yêu cầu hủy thực thi statement, khi driver/DB hỗ trợ | Bảo đảm hủy tức thì, đã rollback transaction hoặc có thể dùng lại statement |
-| `Thread.interrupt()` | Đặt tín hiệu interrupt của thread Java | Driver JDBC đang block chắc chắn dừng |
-| `Statement.setQueryTimeout(seconds)` | Đặt giới hạn thời gian thực thi statement theo khả năng driver | Deadline tuyệt đối bao phủ toàn bộ quá trình stream/serialize dữ liệu |
+| `break` / `return` | Exits the Java loop | Automatically closes cursors/connections without a resource-management scope |
+| `ResultSet.close()` | Releases JDBC resources tied to the result set | Guarantees all server-side DB work stopped instantly |
+| `Statement.close()` | Closes the statement and its associated result sets | A portable way to cancel a statement running in another thread |
+| `Connection.close()` | Ends the caller's logical connection lifecycle | Guarantees uncommitted transactions roll back identically across all pools/drivers |
+| `Statement.cancel()` | Requests canceling statement execution, when supported by driver/DB | Guarantees instant abort, rolled-back transactions, or reusable statement state |
+| `Thread.interrupt()` | Sets the Java thread's interrupt flag | Guarantees a blocked JDBC driver stops immediately |
+| `Statement.setQueryTimeout(seconds)` | Sets a statement execution time limit per driver capability | An absolute deadline covering the entire streaming/serialization pass |
 
-Nguyên tắc quan trọng: **thread sở hữu vòng đời phải kết thúc scope `try-with-resources`**. Thread nhận tín hiệu hủy có thể gọi `cancel()` vào statement đang chạy như một cơ chế đặc biệt của JDBC, nhưng không nên tự ý đọc hoặc đóng `ResultSet` thay cho worker khi chưa có một giao thức đồng bộ/ownership được kiểm chứng.
+Key rule: **the thread owning the lifecycle must exit the `try-with-resources` scope**. A thread receiving a cancel signal may invoke `cancel()` on an active statement as a targeted JDBC mechanism, yet should not arbitrarily read or close the `ResultSet` on the worker's behalf without a verified synchronization/ownership protocol.
 
-## 3. Mẫu căn bản: dừng ở hàng N và tự động đóng tài nguyên
+## 3. Baseline pattern: stopping at row N and auto-closing resources
 
-Ví dụ tìm tối đa 100 đơn hàng có `id` lớn hơn một mốc. Sử dụng tham số `?` thay vì nối dữ liệu đầu vào vào SQL:
+Example finding up to 100 orders whose `id` exceeds a threshold. Use `?` parameters instead of concatenating input into SQL:
 
 ```sql
 CREATE TABLE orders (
@@ -79,7 +79,7 @@ public final class LimitedOrderReader {
 
     @FunctionalInterface
     public interface OrderVisitor {
-        // true: còn muốn đọc tiếp; false: đã đủ dữ liệu.
+        // true: keep reading; false: enough data received.
         boolean accept(OrderSummary order);
     }
 
@@ -90,7 +90,7 @@ public final class LimitedOrderReader {
             OrderVisitor visitor) throws SQLException {
 
         if (maxRows <= 0) {
-            throw new IllegalArgumentException("maxRows phải > 0");
+            throw new IllegalArgumentException("maxRows must be > 0");
         }
         String sql = """
                 SELECT id, customer_id, amount
@@ -106,8 +106,8 @@ public final class LimitedOrderReader {
                      ResultSet.CONCUR_READ_ONLY)) {
 
             ps.setLong(1, afterId);
-            ps.setFetchSize(256);    // Hint, không phải cam kết streaming.
-            ps.setQueryTimeout(30);  // Số giây, tùy driver/DB.
+            ps.setFetchSize(256);    // Hint, not a streaming guarantee.
+            ps.setQueryTimeout(30);  // Seconds, driver/DB dependent.
 
             try (ResultSet rs = ps.executeQuery()) {
                 long consumed = 0;
@@ -128,7 +128,7 @@ public final class LimitedOrderReader {
 }
 ```
 
-Caller có thể dùng:
+Callers can use it as:
 
 ```java
 long count = LimitedOrderReader.readUntilStopped(
@@ -138,30 +138,30 @@ long count = LimitedOrderReader.readUntilStopped(
         });
 ```
 
-**Vì sao mẫu này an toàn hơn việc trả `ResultSet`?**
+**Why is this pattern safer than returning `ResultSet`?**
 
-1. `ResultSet`, `PreparedStatement` và `Connection` đều được khai báo trong `try-with-resources`.
-2. Khi `visitor` trả `false` hoặc đã đọc đủ `maxRows`, `break`/`return` vẫn đi qua cleanup của tất cả tài nguyên.
-3. Khi mapper/callback ném `RuntimeException` hoặc getter ném `SQLException`, cleanup vẫn chạy; lỗi `close()` bổ sung được Java gắn bằng `getSuppressed()` nếu đã có lỗi chính.
-4. `OrderSummary` là Java record độc lập với JDBC; callback không cần giữ `ResultSet` hay connection sau khi hàm trả.
-5. `PreparedStatement` chỉ đọc các cột cần thiết và có `ORDER BY id` để kết quả dễ dự đoán.
+1. `ResultSet`, `PreparedStatement`, and `Connection` are all declared in `try-with-resources`.
+2. When `visitor` returns `false` or `maxRows` is reached, `break`/`return` still runs cleanup for all resources.
+3. If the mapper/callback throws `RuntimeException` or a getter throws `SQLException`, cleanup still executes; any secondary `close()` exception is attached by Java via `getSuppressed()` when a primary exception exists.
+4. `OrderSummary` is a JDBC-detached Java record; the callback never holds onto `ResultSet` or the connection after returning.
+5. `PreparedStatement` projects only needed columns and specifies `ORDER BY id` for predictable output.
 
-**Giới hạn:** đây là dừng tiêu thụ ở tầng Java; driver có thể đã tải trước hoặc đệm nhiều hàng trước lần `break`. `setFetchSize(256)` chỉ là gợi ý, không phải bảo đảm mỗi lần lấy đúng 256 hàng hoặc chỉ giữ 256 hàng trong RAM. Nếu caller biết trước chỉ cần 100 hàng, nên thêm **`LIMIT ?`/`FETCH FIRST ... ROWS ONLY` theo cú pháp của DB** để giới hạn công việc ngay trên server.
+**Limitation:** this stops consumption at the Java layer; the driver may already have prefetched or buffered many rows prior to `break`. `setFetchSize(256)` is only a hint, not a guarantee of fetching exactly 256 rows per trip or holding only 256 rows in RAM. When the caller knows upfront it only needs 100 rows, add **`LIMIT ?`/`FETCH FIRST ... ROWS ONLY` per DB syntax** to bound work on the server.
 
-Đoạn code còn giả định callback là tác vụ **đồng bộ, ngắn hạn**. Không lưu `OrderSummary` chứa giá trị tham chiếu JDBC ngoài phạm vi, không bắt đầu một công việc async dùng lại `ResultSet`, và tránh gọi HTTP hoặc thực hiện tính toán rất chậm trong callback khi đang giữ connection.
+The code also assumes the callback is **synchronous and short-lived**. Never retain JDBC-backed references in `OrderSummary` outside scope, never launch async jobs reusing `ResultSet`, and avoid slow HTTP calls or heavy computation inside the callback while holding the connection.
 
-## 4. Đưa giới hạn xuống SQL thay vì chỉ dừng ở vòng lặp Java
+## 4. Push limits down to SQL instead of stopping only in Java loops
 
-Cho hai câu truy vấn:
+Compare two queries:
 
 ```sql
--- Tầng Java tự dừng sau 100 hàng:
+-- Java layer stops on its own after 100 rows:
 SELECT id, customer_id, amount
 FROM orders
 WHERE id > ?
 ORDER BY id;
 
--- PostgreSQL/MySQL, DB biết trước giới hạn:
+-- PostgreSQL/MySQL, DB knows the limit upfront:
 SELECT id, customer_id, amount
 FROM orders
 WHERE id > ?
@@ -169,9 +169,9 @@ ORDER BY id
 LIMIT ?;
 ```
 
-Giới hạn ngay trong SQL giúp database có cơ hội chọn kế hoạch thực thi phù hợp và giảm lượng dữ liệu truyền tới client. Không phải mọi DB có cú pháp `LIMIT`; SQL chuẩn có `FETCH FIRST` theo phiên bản/hỗ trợ, còn SQL Server có `TOP` hoặc `OFFSET ... FETCH`. Chọn cú pháp đúng nhà cung cấp và **đặt giới hạn bằng bind parameter khi driver cho phép**.
+Limiting in SQL lets the database choose a suitable execution plan and cuts data transferred to the client. Not every DB supports `LIMIT`; SQL standard uses `FETCH FIRST` depending on version/support, while SQL Server uses `TOP` or `OFFSET ... FETCH`. Pick your vendor's syntax and **supply the limit via a bind parameter where the driver allows**.
 
-Với dữ liệu quy mô lớn, ưu tiên **keyset pagination** khi duyệt nhiều lượt:
+For large datasets, prefer **keyset pagination** across multiple turns:
 
 ```sql
 SELECT id, customer_id, amount
@@ -181,56 +181,56 @@ ORDER BY id
 LIMIT ?;
 ```
 
-Sau khi xử lý thành công một trang, lưu `lastProcessedId` và dùng làm mốc trang tiếp. Cách này giảm phải bỏ qua hàng triệu bản ghi như khi `OFFSET` lớn, nhưng có các yêu cầu:
+After successfully processing a page, save `lastProcessedId` as the starting mark for the next page. This avoids skipping millions of records like large `OFFSET`s, subject to these requirements:
 
-- `id` phải là khóa sắp xếp duy nhất, ổn định và có chỉ mục phù hợp; nếu sắp theo nhiều cột thì checkpoint phải gồm **đủ** các cột tạo thứ tự.
-- Chỉ lưu checkpoint **sau khi đơn vị xử lý tương ứng hoàn tất**. Nếu đã gửi email hay ghi vào hệ thống khác trước checkpoint, phải có idempotency để tránh tác động lặp.
-- Bản ghi mới được chèn, thay đổi hoặc xóa giữa các trang có thể làm phạm vi quét khác với snapshot ban đầu; quyết định isolation/snapshot theo nghiệp vụ.
-- Khi caller dừng sớm, phải đóng ResultSet của trang hiện tại trước khi trả về, dù còn các trang chưa đọc.
+- `id` must be a unique, immutable, properly indexed sort key; for multi-column sorts, checkpoints must store **all** ordering columns.
+- Save checkpoints **only after the corresponding processing unit finishes**. If emails were sent or external systems updated before checkpointing, ensure idempotency to avoid duplicate effects.
+- Rows inserted, updated, or deleted between pages can alter the scanned set relative to the initial snapshot; pick isolation/snapshots per business needs.
+- When the caller stops early, close the current page's `ResultSet` before returning, even if unread pages remain.
 
-Với chức năng “chỉ cần có hàng nào khớp không”, thay vì tải nhiều hàng rồi `break`, cân nhắc `SELECT EXISTS(...)` hoặc truy vấn lấy một hàng. Dừng sớm tốt nhất là **không yêu cầu server tạo quá nhiều kết quả ngay từ đầu**.
+For "does any matching row exist?" checks, rather than fetching rows and calling `break`, consider `SELECT EXISTS(...)` or a single-row query. The best early stop is **not asking the server to produce excess results in the first place**.
 
-## 5. Khi nào thực sự cần `Statement.cancel()`?
+## 5. When is `Statement.cancel()` actually needed?
 
-`Statement.cancel()` là API JDBC để **yêu cầu hủy việc thực thi một SQL statement** nếu driver và DB hỗ trợ. Theo thiết kế JDBC, một thread có thể gọi `cancel()` lên statement đang được thread khác thực thi. Đây là ngoại lệ có mục đích đối với khuyến nghị chung “không dùng JDBC object đồng thời tùy tiện”.
+`Statement.cancel()` is the JDBC API to **request canceling an executing SQL statement** if supported by the driver and DB. By JDBC design, one thread can call `cancel()` on a statement currently executing in another thread. This is an intentional exception to the general rule against concurrent access to JDBC objects.
 
-Các tình huống thực tế:
+Real-world situations:
 
-- Worker đang bị chặn trong `ps.executeQuery()` vì DB đang chạy query nặng và caller hủy request.
-- Worker bị chặn ở `rs.next()` khi driver đang fetch thêm dữ liệu và client đã ngắt kết nối.
-- Một job đã vượt deadline và không thể chờ riêng vòng lặp Java tự kiểm tra cờ hủy.
+- A worker is blocked in `ps.executeQuery()` on a heavy query when the caller cancels the request.
+- A worker is blocked in `rs.next()` while the driver fetches more data and the client disconnects.
+- A job exceeds its deadline and cannot wait solely for the Java loop to poll a cancellation flag.
 
-Tuy nhiên, `cancel()` là **lời yêu cầu**, không phải một xác nhận rằng database đã ngừng tất cả công việc:
+However, `cancel()` is a **request**, not a confirmation that the database has halted all work:
 
-- Driver có thể không hỗ trợ, ném `SQLFeatureNotSupportedException` hoặc một `SQLException` khác.
-- Lệnh hủy có thể đến **sau khi query đã hoàn thành**, hoặc quá sớm khi query chưa thực sự bắt đầu.
-- Truy vấn đang chạy có thể trả lỗi SQL, thường với SQLState/vendor code riêng; không được suy luận mã lỗi giống nhau trên mọi driver.
-- Statement/transaction sau khi hủy có thể không còn ở trạng thái phù hợp để tiếp tục; phải đánh giá lại connection và rollback khi cần.
-- Tín hiệu hủy không chứng minh transaction ghi đã rollback hay `commit()` trước đó chưa thành công.
+- The driver may not support it, throwing `SQLFeatureNotSupportedException` or another `SQLException`.
+- The cancel command may arrive **after the query has finished**, or too early before execution starts.
+- The running query may throw a SQL error, often with vendor-specific SQLState/error codes; never assume identical error codes across drivers.
+- After cancellation, the statement/transaction may no longer be in a clean state; evaluate the connection and roll back when needed.
+- A cancel signal does not prove write transactions rolled back or an earlier `commit()` failed.
 
-Nên phân tách:
+Separate the flow cleanly:
 
 ```text
-Caller ngừng cần dữ liệu
+Caller stops needing data
    |
-   +-- Gửi tín hiệu "stop requested" cho worker
+   +-- Set "stop requested" flag for worker
    |
-   +-- Nếu có statement đang chạy:
-   |      yêu cầu Statement.cancel() (best effort)
+   +-- If a statement is active:
+   |      call Statement.cancel() (best effort)
    |
-   +-- Worker quan sát cờ dừng / lỗi cancel
+   +-- Worker observes stop flag / cancel error
           |
-          +-- Thoát scope try-with-resources
+          +-- Exit try-with-resources scope
                  -> close ResultSet
                  -> close PreparedStatement
                  -> close Connection
 ```
 
-**Không** đóng cùng một `Connection` từ thread khác chỉ vì có tín hiệu cancel, trừ khi hệ thống có giao thức hủy/abort và pool/driver hỗ trợ rõ ràng. Nơi nhận cancel chỉ nên yêu cầu hủy; worker vẫn chịu trách nhiệm đóng tài nguyên mà nó đang sở hữu.
+**Never** close the shared `Connection` from another thread solely upon a cancel signal unless your system uses an explicit abort protocol supported by the pool and driver. The canceling thread should only request cancellation; the worker remains responsible for closing the resources it owns.
 
-## 6. Ví dụ tín hiệu hủy từ thread khác
+## 6. Example: cancellation signal from another thread
 
-Mẫu dưới đây phân biệt **cờ dừng** với **statement đang hoạt động**. Nó dùng `AtomicBoolean` để lưu tín hiệu dừng và `AtomicReference<Statement>` để bên nhận cancel có thể gửi yêu cầu `Statement.cancel()`.
+The pattern below separates the **stop flag** from the **active statement**. It uses `AtomicBoolean` for the stop signal and `AtomicReference<Statement>` so the canceler can issue `Statement.cancel()`.
 
 ```java
 import java.sql.SQLException;
@@ -245,7 +245,7 @@ public final class JdbcStopSignal {
     private final AtomicReference<SQLException> cancelFailure =
             new AtomicReference<>();
 
-    // Có thể gọi từ thread xử lý HTTP disconnect hoặc timeout.
+    // Safe to call from an HTTP disconnect or timeout thread.
     public void requestStop() {
         requested.set(true);
         Statement statement = active.get();
@@ -254,7 +254,7 @@ public final class JdbcStopSignal {
         }
     }
 
-    // Worker đăng ký Statement do chính nó tạo, trước executeQuery().
+    // Worker registers its own Statement before executeQuery().
     public void attach(Statement statement) {
         active.set(statement);
         if (requested.get()) {
@@ -262,7 +262,7 @@ public final class JdbcStopSignal {
         }
     }
 
-    // Worker gỡ tham chiếu trước khi rời scope/đóng Statement.
+    // Worker clears reference before leaving scope / closing Statement.
     public void detach(Statement statement) {
         active.compareAndSet(statement, null);
     }
@@ -270,7 +270,7 @@ public final class JdbcStopSignal {
     public void throwIfStopped() {
         if (requested.get()) {
             CancellationException cancelled =
-                    new CancellationException("Caller đã dừng đọc");
+                    new CancellationException("Caller stopped reading");
             SQLException extra = cancelFailure.get();
             if (extra != null) {
                 cancelled.addSuppressed(extra);
@@ -287,15 +287,15 @@ public final class JdbcStopSignal {
         try {
             statement.cancel();
         } catch (SQLException failure) {
-            // Không ném SQLException trên thread phát tín hiệu.
-            // Giữ lại để logging/giám sát ở tầng điều phối.
+            // Do not throw SQLException on the signaling thread.
+            // Keep it for logging/monitoring in the coordinator layer.
             cancelFailure.compareAndSet(null, failure);
         }
     }
 }
 ```
 
-Sau đó tích hợp với vòng lặp đọc:
+Integrating it with the read loop:
 
 ```java
 import java.sql.Connection;
@@ -344,58 +344,58 @@ public static long scanUntilCancelled(
 }
 ```
 
-Hàm `scanUntilCancelled(...)` là một phương thức ví dụ cần đặt trong một lớp với các import tương ứng; tham số `JdbcStopSignal stop` là cùng đối tượng mà bên điều phối giữ để gọi `requestStop()`. `LongConsumer` chỉ chạy đồng bộ; nếu callback làm I/O lâu, nó cũng phải có đường dừng hoặc timeout riêng. Không truyền `ResultSet` hay `PreparedStatement` vào callback.
+`scanUntilCancelled(...)` is an example method placed inside a class with matching imports; `JdbcStopSignal stop` is the shared instance on which the coordinator calls `requestStop()`. `LongConsumer` runs synchronously; if the callback performs long I/O, it needs its own stop or timeout path. Never pass `ResultSet` or `PreparedStatement` into the callback.
 
-### Tại sao mã vẫn cần timeout?
+### Why does code still need timeouts?
 
-`stop.throwIfStopped()` chỉ chạy khi thread Java **quay lại được** từ `executeQuery()` hoặc `rs.next()`. Nếu JDBC driver đang chờ mạng/DB và không tôn trọng `cancel()`, vòng lặp không thể kiểm tra cờ ngay. `setQueryTimeout(30)` là một lớp giới hạn bổ sung nhưng **khả năng timeout bao phủ lần fetch ở `rs.next()` hay không tùy driver**, vì thế cần cấu hình socket/network timeout thích hợp theo tài liệu driver/DB và deadline tổng của request.
+`stop.throwIfStopped()` only runs when the Java thread **returns** from `executeQuery()` or `rs.next()`. If the JDBC driver is blocked waiting on network/DB and ignores `cancel()`, the loop cannot check the flag promptly. `setQueryTimeout(30)` adds another safety layer, though **whether it covers subsequent fetches in `rs.next()` depends on the driver**; therefore configure appropriate socket/network timeouts per driver/DB docs and overall request deadlines.
 
-Mã mẫu cũng có **race không tránh được chỉ bằng AtomicReference**: cancel có thể đến ngay trước lúc `executeQuery()` bắt đầu, khi `cancel()` chưa hủy được công việc nào, rồi query vẫn chạy. Một hệ thống đòi deadline nghiêm ngặt phải kết hợp driver timeout, deadline và chính sách loại bỏ connection khi không thể hủy; không được mô tả mẫu như một cơ chế hủy tức thời tuyệt đối.
+The sample also has an **unavoidable race with `AtomicReference` alone**: cancel may arrive right before `executeQuery()` starts, when `cancel()` had nothing running to abort yet, allowing the query to execute. Systems requiring strict deadlines must combine driver timeouts, deadlines, and connection-eviction policies when cancellation fails; never describe this pattern as an instantaneous hard-abort guarantee.
 
-Nếu `cancel()` được gọi sát lúc `Statement` được đóng, implementation có thể ném `SQLException`; mã lưu lỗi để chẩn đoán chứ không biến nó thành bằng chứng rằng truy vấn đang chạy thất bại. `cancelFailure()` là thông tin phụ: nếu truy vấn ném `SQLException` chính, giữ lỗi chính, gắn/log lỗi hủy phụ khi phù hợp.
+If `cancel()` runs right as `Statement` closes, the implementation may throw `SQLException`; the code captures it for diagnostics rather than treating it as proof the query failed. `cancelFailure()` is secondary info: if the query throws a primary `SQLException`, preserve the primary failure and attach/log secondary cancel failures where helpful.
 
-## 7. Thread interrupt, Future cancellation và HTTP disconnect
+## 7. Thread interrupts, Future cancellation, and HTTP disconnects
 
-Trong Java, các tín hiệu hủy phổ biến gồm:
+Common cancellation signals in Java include:
 
-- `Thread.currentThread().isInterrupted()` hoặc `Thread.interrupted()`: trạng thái interrupt của Java thread.
-- `Future.cancel(true)`: yêu cầu hủy tác vụ và có thể interrupt thread đang chạy.
-- Callback hủy request của HTTP framework, gRPC hoặc reactive subscriber.
-- Deadline đã hết theo đồng hồ monotonic/timeout của ứng dụng.
+- `Thread.currentThread().isInterrupted()` or `Thread.interrupted()`: Java thread interrupt state.
+- `Future.cancel(true)`: requests task cancellation and may interrupt the running thread.
+- Request-cancellation callbacks from HTTP frameworks, gRPC, or reactive subscribers.
+- Elapsed deadlines measured against an application monotonic clock/timeout.
 
-**Chúng không tự đồng nghĩa với `Statement.cancel()`.** Nhiều JDBC driver không bảo đảm việc interrupt một thread đang block trong socket I/O sẽ lập tức kết thúc SQL. Trong `CompletableFuture`, `cancel(true)` cũng không thể được coi là giao thức chắc chắn để interrupt đúng thread JDBC.
+**None of these automatically equals `Statement.cancel()`.** Many JDBC drivers do not guarantee that interrupting a thread blocked in socket I/O immediately aborts SQL. With `CompletableFuture`, `cancel(true)` also cannot be relied upon to interrupt the underlying JDBC thread.
 
-Vì vậy kiến trúc thường là:
+Typical architecture:
 
-1. Khi request bắt đầu, tạo một **cancellation context** sở hữu cờ dừng và, nếu thích hợp, tham chiếu tạm thời tới statement đang chạy.
-2. Worker kiểm tra cờ ở những điểm hợp lý trước/giữa các lần fetch.
-3. Khi framework báo disconnect/cancel, callback gọi `requestStop()` và không giữ kết nối cho một request đã bị bỏ.
-4. Nếu đang bị block, callback yêu cầu `Statement.cancel()`; worker khi thức dậy chịu trách nhiệm đóng `ResultSet`, `Statement`, `Connection`.
-5. Deadline và chính sách driver bảo vệ tình huống `cancel()` không có tác dụng; hệ thống đo độ trễ release connection.
+1. When a request begins, create a **cancellation context** owning a stop flag and, where appropriate, a temporary reference to the active statement.
+2. The worker polls the flag at sensible points before/between fetches.
+3. When the framework reports disconnect/cancel, its callback calls `requestStop()` rather than leaving a connection held for an abandoned request.
+4. If blocked, the callback requests `Statement.cancel()`; once unblocked, the worker closes `ResultSet`, `Statement`, and `Connection`.
+5. Deadlines and driver policies protect against cases where `cancel()` has no effect; monitor connection release latency.
 
-Đừng gắn mỗi request với một thread trơ trọi chạy mãi sau khi caller đã rời đi. Với API phục vụ dữ liệu từng phần, việc **ngừng gửi dữ liệu ra network** và việc **ngừng đọc DB** phải được nối với nhau: ngắt output stream không tự dừng thread JDBC nếu không có tín hiệu điều phối.
+Never leave an unmonitored thread running indefinitely for an abandoned request. For streaming APIs, **stopping network writes** and **stopping DB reads** must be wired together: closing the output stream does not stop the JDBC thread unless coordinated via a stop signal.
 
-## 8. Timeout: query, network và deadline không phải một thứ
+## 8. Timeouts: query, network, and deadlines are not the same thing
 
-JDBC có một số công cụ giới hạn chờ:
+JDBC offers several wait limits:
 
-| Giới hạn | API hoặc nơi cấu hình | Phạm vi và giới hạn |
+| Limit | API or config location | Scope and limitations |
 | --- | --- | --- |
-| Query timeout | `Statement.setQueryTimeout(int seconds)` | Driver áp dụng giới hạn thực thi statement; không mặc định bao phủ mọi lần fetch/serialize |
-| Network timeout | `Connection.setNetworkTimeout(Executor, int milliseconds)` | Giới hạn chờ I/O mạng theo hợp đồng driver; có thể khiến connection bị đánh dấu không còn dùng được |
-| Timeout khi mượn connection | Cấu hình pool, ví dụ `connectionTimeout` | Thời gian chờ lấy connection, **không** giới hạn thời gian chạy SQL |
-| Socket/read timeout | Thuộc tính driver/vendor | Có thể cắt chờ mạng; phải kiểm tra tài liệu và failure mode |
-| Deadline tổng | Request/job framework và ứng dụng | Gộp thời gian mượn connection, chạy SQL, fetch, xử lý và trả kết quả |
+| Query timeout | `Statement.setQueryTimeout(int seconds)` | Driver-enforced statement execution limit; does not by default cover all fetches/serialization |
+| Network timeout | `Connection.setNetworkTimeout(Executor, int milliseconds)` | Limits network I/O waits per driver contract; may mark the connection unusable afterward |
+| Connection borrow timeout | Pool config, e.g., `connectionTimeout` | Wait time to acquire a connection, **does not** limit SQL runtime |
+| Socket/read timeout | Driver/vendor properties | Can sever stalled network reads; check docs and failure modes |
+| Overall deadline | Request/job framework and application | Covers borrowing connection, running SQL, fetching, processing, and responding |
 
-`setQueryTimeout(0)` theo JDBC có ý nghĩa **không đặt giới hạn thời gian**; không nên vô tình dùng `0` khi cần khống chế query lâu. Tùy driver, `SQLTimeoutException` hoặc `SQLException` khác có thể xuất hiện. `Connection.setNetworkTimeout(...)` cần một `Executor` phù hợp và driver hỗ trợ; không đặt bừa lên connection lấy từ pool rồi trả về mà không xem xét việc reset trạng thái.
+Under JDBC, `setQueryTimeout(0)` means **no time limit**; avoid accidentally setting `0` when long queries must be capped. Depending on the driver, `SQLTimeoutException` or another `SQLException` may be thrown. `Connection.setNetworkTimeout(...)` requires a suitable `Executor` and driver support; never alter it carelessly on a pooled connection without considering pool state resets.
 
-**Không có một timeout đơn lẻ nào tự bảo đảm “đã hết deadline thì mọi tài nguyên được giải phóng ngay”.** Nếu DB mất mạng đúng lúc đang fetch, phải tính đến trình điều khiển socket, thông tin pool và đường cảnh báo. Cũng cần phân biệt timeout **trước khi chạy DML** với timeout xảy ra sau khi câu SQL ghi hoặc `commit()` có thể đã thành công.
+**No single timeout guarantees "once the deadline expires, all resources are instantly freed."** If the DB loses network connectivity mid-fetch, account for socket settings, pool validation, and alerting paths. Also distinguish timeouts **before DML runs** from timeouts happening after a write statement or `commit()` may already have succeeded.
 
-## 9. Chọn fetchSize và hiểu giới hạn streaming của driver
+## 9. Choosing fetchSize and understanding driver streaming limits
 
-`PreparedStatement.setFetchSize(n)` là một **hint** để driver điều chỉnh cách lấy hàng; nó không có nghĩa ResultSet chắc chắn chỉ giữ `n` hàng trong bộ nhớ. Có driver buffer kết quả, có driver dùng server-side cursor; một số yêu cầu cấu hình riêng.
+`PreparedStatement.setFetchSize(n)` is a **hint** letting the driver tune how rows are retrieved; it does not mean the ResultSet holds at most `n` rows in memory. Some drivers buffer results; some use server-side cursors; some require special configuration.
 
-Chẳng hạn với **PostgreSQL JDBC**, một mô hình server-side cursor thường cần `autoCommit=false`, result set phù hợp và `fetchSize > 0`. Ví dụ **chỉ minh họa các thao tác cần cân nhắc**, không phải code transaction production đầy đủ:
+For example, with **PostgreSQL JDBC**, a server-side cursor setup typically needs `autoCommit=false`, matching result set types, and `fetchSize > 0`. This snippet **only illustrates settings to consider**, not complete production transaction code:
 
 ```java
 Connection con = dataSource.getConnection();
@@ -406,25 +406,25 @@ PreparedStatement ps = con.prepareStatement(
         ResultSet.CONCUR_READ_ONLY);
 ps.setFetchSize(500);
 ResultSet rs = ps.executeQuery();
-// Duyệt dữ liệu, đóng rs và ps, sau đó kết thúc transaction
-// bằng commit/rollback đúng cách, khôi phục autoCommit nếu cần,
-// cuối cùng đóng connection.
+// Iterate data, close rs and ps, then end transaction properly
+// with commit/rollback, restore autoCommit if needed,
+// and finally close connection.
 ```
 
-**Đoạn trên cố ý là pseudocode về cấu hình, không phải mẫu để copy nguyên xi**: thiếu `try-with-resources` và nhánh cleanup. Không sử dụng trực tiếp ở production. Với connection thực từ pool, phải quản lý transaction và rollback/restore trạng thái an toàn cả khi callback dừng sớm hoặc ném lỗi. Trường hợp driver/DB khác không có cùng yêu cầu `autoCommit=false`.
+**This snippet is intentionally pseudocode about configuration, not a copy-paste template**: it lacks `try-with-resources` and cleanup branches. Never deploy it verbatim in production. On real pooled connections, manage transactions, rollback, and state restoration safely even when callbacks stop early or throw. Other drivers/DBs do not share the same `autoCommit=false` requirement.
 
-Lựa chọn:
+Guidance:
 
-- Nếu kết quả nhỏ hoặc được chặn bằng SQL `LIMIT`, query bình thường và `try-with-resources` có thể đã đủ.
-- Nếu kết quả rất lớn và cần đọc tất cả, kiểm tra streaming thật trên **driver và DB đang deploy**, đo memory, số round-trip, cursor server và connection usage time.
-- Nếu caller có thể dừng sớm thường xuyên, dùng SQL có giới hạn, keyset pagination hoặc tính năng cursor có khả năng đóng sớm; tránh dựa vào fetch size như một cơ chế cancel.
-- Nếu giữ transaction đọc dài, xem xét isolation level, snapshot retention, tài nguyên MVCC, khóa và áp lực connection pool.
+- If results are small or bounded by SQL `LIMIT`, a normal query with `try-with-resources` may suffice.
+- If results are huge and must be read completely, verify true streaming on the **deployed driver and DB**, measuring memory, round trips, server cursors, and connection hold time.
+- If callers frequently stop early, prefer SQL limits, keyset pagination, or cursors supporting early close; never rely on fetch size as a cancellation mechanism.
+- If holding long read transactions, check isolation levels, snapshot retention, MVCC resources, locks, and connection pool pressure.
 
-Khi một truy vấn đọc có `autoCommit=false` chỉ vì yêu cầu streaming, lúc dừng sớm vẫn phải **kết thúc transaction** đúng cách, không chỉ đóng `ResultSet` rồi để transaction treo. Nếu rollback thất bại, không tùy tiện bật lại `autoCommit(true)` để tránh vô tình commit phần công việc khác trên connection.
+When a read query sets `autoCommit=false` solely for streaming, an early stop must still **end the transaction** cleanly rather than closing `ResultSet` and leaving a dangling transaction. If rollback fails, never blindly toggle `autoCommit(true)` lest pending work be implicitly committed.
 
-## 10. Đọc BLOB/CLOB hoặc stream lớn: đóng từng lớp
+## 10. Reading BLOBs/CLOBs or large streams: closing every layer
 
-Đọc một hàng có cột dữ liệu lớn (BLOB/CLOB) có thể tạo thêm `InputStream`/`Reader` ngoài `ResultSet`. Ví dụ:
+Reading a row with a large column (BLOB/CLOB) can open an `InputStream`/`Reader` alongside `ResultSet`. Example:
 
 ```java
 import java.io.InputStream;
@@ -448,7 +448,7 @@ public static void copyAttachment(
             }
             try (InputStream input = rs.getBinaryStream("content")) {
                 if (input == null) {
-                    return; // Cột content là SQL NULL.
+                    return; // content column is SQL NULL.
                 }
                 byte[] buffer = new byte[8192];
                 for (int read; (read = input.read(buffer)) >= 0; ) {
@@ -462,18 +462,18 @@ public static void copyAttachment(
 }
 ```
 
-Ở đây `DataSource` có import `javax.sql.DataSource`, output stream do **caller sở hữu** nên helper không tự đóng `out`. Khi caller đóng kết nối HTTP, `out.write(...)` có thể ném `IOException`; `try-with-resources` vẫn đóng `InputStream`, `ResultSet`, `PreparedStatement`, `Connection` theo thứ tự.
+Here `DataSource` imports `javax.sql.DataSource`, and `out` is **caller-owned** so the helper does not close `out`. If the caller closes an HTTP socket, `out.write(...)` throws `IOException`; `try-with-resources` still closes `InputStream`, `ResultSet`, `PreparedStatement`, and `Connection` in order.
 
-Một số driver cho phép mở stream gắn với cột chỉ trong khi cursor còn ở hàng hiện tại. Không gọi `rs.next()` hoặc đóng `rs` trước khi đọc xong stream của hàng đó. Với stream hàng gigabyte, không dùng `getBytes()` để tải toàn bộ dữ liệu khi không có đủ bộ nhớ.
+Some drivers keep column streams valid only while the cursor remains on the current row. Never call `rs.next()` or close `rs` before finishing the row's stream. For multi-gigabyte streams, never call `getBytes()` when memory cannot hold the whole payload.
 
-Mẫu trên thể hiện **cleanup khi output lỗi**, không có cơ chế cancel chủ động cho một `input.read(...)` đang block. Với API streaming ra mạng, cần kết hợp request cancellation, timeout và chính sách driver như các mục trước. Đừng tự ý tạo thread khác để `close()` input/ResultSet trong lúc worker đang đọc nếu driver không công bố hành vi đồng thời an toàn.
+This pattern handles **cleanup on output error**, without active cancellation of a blocked `input.read(...)`. For network streaming APIs, combine request cancellation, timeouts, and driver policies as above. Never spawn another thread to call `close()` on an input/ResultSet while the worker is reading unless the driver documents safe concurrent behavior.
 
-## 11. Tránh bẫy trả về Stream hoặc Iterable bọc ResultSet
+## 11. Avoiding the trap of returning Stream or Iterable wrapping ResultSet
 
-Một API có vẻ tiện:
+A seemingly convenient API:
 
 ```java
-// Phản mẫu: trả cursor JDBC ra khỏi phạm vi sở hữu.
+// Anti-pattern: leaking a JDBC cursor outside its ownership scope.
 public ResultSet findMany() throws SQLException {
     Connection con = dataSource.getConnection();
     PreparedStatement ps = con.prepareStatement("SELECT ...");
@@ -481,57 +481,57 @@ public ResultSet findMany() throws SQLException {
 }
 ```
 
-Caller chỉ nhận `ResultSet` mà không biết phải đóng cả `PreparedStatement` lẫn `Connection`. Khi caller dừng sớm, connection có thể bị mượn mãi. Trả `Iterator<T>` hoặc `Stream<T>` được tạo từ ResultSet cũng có nguy cơ tương tự.
+The caller receives only `ResultSet` without knowing it must close `PreparedStatement` and `Connection`. When the caller stops early, the connection can remain leased forever. Returning an `Iterator<T>` or `Stream<T>` backed by `ResultSet` carries the exact same hazard.
 
-Ví dụ:
+Example:
 
 ```java
 Stream<Order> orders = repository.streamOrders();
 orders.limit(10).forEach(this::consume);
-// Không có bảo đảm một terminal operation sẽ tự close Stream.
+// No guarantee a terminal operation calls close() automatically.
 ```
 
-Java `Stream` có cơ chế `onClose(...)` và hỗ trợ `AutoCloseable`, nhưng **terminal operations như `findFirst()`, `limit(...).forEach(...)` không tự động gọi `close()`**. Nếu thật sự trả Stream, API repository phải sở hữu một close handler giải phóng **ResultSet → Statement → Connection**, định nghĩa hành vi khi stream không được tiêu thụ hết và yêu cầu caller viết:
+Java `Stream` has `onClose(...)` and implements `AutoCloseable`, yet **terminal operations such as `findFirst()` and `limit(...).forEach(...)` do not invoke `close()` automatically**. If you truly return a Stream, the repository API must attach a close handler releasing **ResultSet → Statement → Connection**, define behavior when unconsumed, and require callers to write:
 
 ```java
 try (Stream<Order> orders = repository.streamOrders()) {
     orders.limit(10).forEach(this::consume);
-} // Gọi Stream.close() để kích hoạt close handler.
+} // Invokes Stream.close() to trigger the close handler.
 ```
 
-Vẫn có rủi ro caller quên đóng. Với code nghiệp vụ chung, **mẫu callback `withRows(visitor)`** hoặc phương thức trả DTO/`List` có giới hạn như mục 3 thường ít rủi ro hơn vì vòng đời JDBC ở một scope.
+Callers can still forget to close it. For general business code, **scoped callbacks like `withRows(visitor)`** or methods returning bounded DTOs/`List`s as in section 3 carry far less risk because JDBC lifetimes stay inside one scope.
 
-Nếu cần đưa stream vào HTTP response, phải xác định ai chịu trách nhiệm gọi close khi response lỗi hoặc client disconnect. Không chỉ gắn `onClose` rồi giả định framework sẽ kích hoạt nó trong mọi đường hủy; hãy kiểm chứng contract và viết integration test tương ứng.
+If streaming into an HTTP response, clarify who calls close when the response fails or the client disconnects. Never attach `onClose` assuming the framework automatically triggers it on every abort path; verify the contract and write integration tests.
 
-## 12. Ngoại lệ chính và lỗi cleanup: không được mất nguyên nhân
+## 12. Primary exceptions vs. cleanup failures: never lose the root cause
 
-Giả sử `rs.next()` bị lỗi mạng (`SQLException A`), khi thoát scope thì `rs.close()` ném `SQLException B` và `con.close()` ném `SQLException C`. Với `try-with-resources`, **A được giữ làm ngoại lệ chính**, còn B/C nằm trong `A.getSuppressed()`.
+Suppose `rs.next()` hits a network error (`SQLException A`), then exiting scope causes `rs.close()` to throw `SQLException B` and `con.close()` to throw `SQLException C`. With `try-with-resources`, **A is preserved as the primary exception**, while B and C appear in `A.getSuppressed()`.
 
 ```text
-rs.next()                 -> SQLException A (lỗi chính)
+rs.next()                 -> SQLException A (primary failure)
 ResultSet.close()         -> SQLException B
-PreparedStatement.close() -> có thể thành công hoặc lỗi bổ sung
+PreparedStatement.close() -> succeeds or adds suppressed failure
 Connection.close()        -> SQLException C
 
-Caller nhận A
+Caller receives A
   ├─ suppressed: B
   └─ suppressed: C
 ```
 
-Không viết mã `finally` tự gọi `close()` và để lỗi đóng thay thế ngoại lệ ban đầu:
+Never write manual `finally` blocks calling `close()` where a cleanup error overwrites the original failure:
 
 ```java
-// Không nên:
+// Avoid:
 try {
     readRows();
 } finally {
-    connection.close(); // SQLException mới có thể che lỗi đọc.
+    connection.close(); // A new SQLException can mask the read failure.
 }
 ```
 
-Nếu tự gọi `cancel()` rồi nó ném `SQLException`, ứng dụng cần phân biệt lỗi hủy phụ và lỗi từ SQL chính. Đừng đổi mọi `SQLException` xảy ra sau yêu cầu dừng thành “canceled” mà không giữ `cause`, `SQLState` và `vendor error code`. Điều đó có thể che lỗi kết nối hoặc lỗi DB thực sự.
+If `cancel()` throws `SQLException`, distinguish secondary cancel errors from primary SQL failures. Never rewrite every `SQLException` after a stop signal into a generic "canceled" error while discarding `cause`, `SQLState`, and `vendor error code`. That hides real connection drops or DB faults.
 
-Ví dụ ghi log:
+Logging example:
 
 ```java
 import java.sql.SQLException;
@@ -553,19 +553,19 @@ public static void logReadFailure(
 }
 ```
 
-Logger với throwable thường cho thấy stack trace, cause và suppressed; `getNextException()` là chuỗi lỗi SQL bổ sung cần xem riêng khi có. Không log dữ liệu người dùng, nội dung file, token hay mật khẩu từ connection string. Với hủy do caller ngừng bình thường, không nhất thiết ghi mức lỗi nghiêm trọng như với DB outage, nhưng vẫn nên lưu metric “cancel requested”, “cancel failed” và thời gian giải phóng connection.
+Logging a throwable typically captures stack trace, cause, and suppressed exceptions; `getNextException()` is the chained SQL error list to inspect when present. Never log user data, file payloads, tokens, or connection-string passwords. For normal caller-requested stops, you need not log severe errors like a DB outage, though metrics for "cancel requested," "cancel failed," and connection release latency remain valuable.
 
-## 13. Nếu transaction đang mở thì hủy đọc có ảnh hưởng gì?
+## 13. What if a transaction is open when canceling a read?
 
-Ngay cả một truy vấn chỉ đọc có thể đang nằm trong một transaction `autoCommit=false`:
+Even a read-only query may sit inside an `autoCommit=false` transaction:
 
-- Đóng `ResultSet` **không đồng nghĩa kết thúc transaction**. Transaction có thể tiếp tục giữ snapshot/lock hoặc chờ commit/rollback.
-- Nếu transaction chỉ đọc được ứng dụng mở riêng để stream, khi dừng sớm phải kết thúc transaction theo thiết kế (thường là `rollback()` hoặc `commit()` có kiểm soát), khôi phục trạng thái connection và trả về pool.
-- Nếu cùng transaction có các câu ghi trước đó, yêu cầu dừng đọc **không tự cho phép commit** những thay đổi này; lớp transaction owner phải quyết định có rollback toàn bộ đơn vị công việc hay không.
-- Một lệnh cancel có thể làm transaction chuyển sang trạng thái lỗi, tùy DB (ví dụ một số lỗi trên PostgreSQL khiến transaction không thể chạy tiếp trước khi rollback).
-- Nếu `rollback()` thất bại, connection có thể không còn an toàn; không gọi `setAutoCommit(true)` một cách mù quáng vì việc chuyển chế độ có thể xác nhận những thay đổi còn chờ theo hợp đồng JDBC.
+- Closing `ResultSet` **does not end the transaction**. The transaction may still retain snapshots/locks or await commit/rollback.
+- If the read-only transaction was opened purely to stream, early stopping must end the transaction per design (typically `rollback()` or controlled `commit()`), restore connection state, and return it to the pool.
+- If earlier writes exist in the same transaction, stopping a read **does not automatically permit committing** those writes; the transaction owner must decide whether to roll back the entire unit of work.
+- Canceling a statement can put the transaction into an aborted state depending on the DB (for instance, certain errors in PostgreSQL prevent running further commands before rollback).
+- If `rollback()` fails, the connection may be unsafe; never blindly call `setAutoCommit(true)` since toggling auto-commit can commit pending changes under the JDBC contract.
 
-**Ví dụ về ý định quản lý transaction, không phải skeleton để bỏ qua lỗi:**
+**Conceptual transaction-management outline, not a template that ignores errors:**
 
 ```text
 borrow Connection
@@ -575,163 +575,163 @@ try:
     execute query, consume rows
     if caller stopped early: stop reading
     close ResultSet + PreparedStatement
-    finish read transaction (commit/rollback theo hợp đồng)
+    finish read transaction (commit/rollback per contract)
 catch failure:
-    rollback nếu transaction đã bắt đầu
-    nếu rollback lỗi: thêm suppressed, connection cần được loại khi cần
+    rollback if transaction started
+    if rollback fails: attach suppressed, evict connection if needed
 finally:
-    restore connection state chỉ khi transaction đã kết thúc an toàn
-    close Connection (trả pool nếu an toàn)
+    restore connection state only when transaction ended safely
+    close Connection (return to pool if safe)
 ```
 
-Nếu thao tác là xuất báo cáo dài, thường an toàn và dễ vận hành hơn khi dùng các **trang/transaction ngắn**, thay vì giữ một transaction đọc hàng chục phút. Chọn isolation level và checkpoint để cân bằng snapshot consistency với áp lực DB.
+For long report exports, **short pages/transactions** are usually safer and easier to operate than holding one read transaction for tens of minutes. Balance isolation levels and checkpoints against DB pressure.
 
-**Không đồng nhất** `cancel()` của một truy vấn `SELECT` với việc hủy một API tạo đơn hàng hoặc ghi tiền. Nếu caller dừng sau khi `commit()` đã gửi đi và ứng dụng mất phản hồi, trạng thái dữ liệu có thể không xác định; cần idempotency và đối soát trước khi retry.
+**Never equate** `cancel()` on a `SELECT` with canceling an order-creation or money-transfer API. If a caller stops after `commit()` has been sent and the app loses the response, data state may be indeterminate; use idempotency and reconciliation before retrying.
 
-## 14. Backpressure: consumer chậm thì producer phải chậm
+## 14. Backpressure: if the consumer is slow, the producer must slow down
 
-Nếu dữ liệu được đẩy từ ResultSet tới một HTTP stream hoặc queue, có hai nhịp:
+When pushing rows from a `ResultSet` to an HTTP stream or queue, two rates interact:
 
-1. **Producer:** DB/driver cung cấp hàng qua `rs.next()`.
-2. **Consumer:** client nhận, serialize hoặc lưu một hàng.
+1. **Producer:** DB/driver supplying rows via `rs.next()`.
+2. **Consumer:** client receiving, serializing, or storing each row.
 
-Nếu producer chạy nhanh hơn consumer và ứng dụng tạo một queue không giới hạn, hàng triệu DTO có thể nằm trong bộ nhớ dù JDBC đang đọc theo fetch size nhỏ.
+If the producer outpaces the consumer and the app puts rows into an unbounded queue, millions of DTOs can fill memory even with a small JDBC fetch size.
 
 ```mermaid
 flowchart LR
     DB[(Database)] --> RS[ResultSet]
-    RS --> MAP[Map một hàng]
+    RS --> MAP[Map one row]
     MAP --> B[Bounded buffer]
     B --> OUT[HTTP / consumer]
-    OUT -. Cancel .-> STOP[Cờ dừng]
-    STOP -. Yêu cầu cancel .-> RS
+    OUT -. Cancel .-> STOP[Stop flag]
+    STOP -. Request cancel .-> RS
 ```
 
-Các cách quản lý:
+Ways to manage this:
 
-- Duyệt đồng bộ theo nhịp “đọc một hàng → serialize/gửi → đọc hàng tiếp”; khi output chậm, không đọc tiếp hoặc xử lý thêm khi không có nhu cầu.
-- Nếu có queue bất đồng bộ, dùng **capacity giới hạn** và thao tác put/get tôn trọng cancellation; không dùng queue vô hạn.
-- Kiểm tra tín hiệu dừng trước lần fetch tiếp theo và khi trả lại từ thao tác I/O.
-- Đặt deadline và giải phóng connection khi client ngắt; không giữ DB cursor qua thời gian chờ người dùng.
-- Khi chỉ cần một phần dữ liệu, ưu tiên SQL limit/keyset pagination để giảm việc tạo dữ liệu thừa.
+- Iterate synchronously as "read one row → serialize/send → read next row"; when output stalls, reading pauses naturally or halts if unwanted.
+- If using an async queue, use a **bounded capacity** with cancellation-aware put/get operations; never use unbounded queues.
+- Check the stop signal before the next fetch and after returning from blocking I/O.
+- Set deadlines and release connections on client disconnect; never keep DB cursors open waiting indefinitely on users.
+- When only part of the data is needed, prefer SQL limits/keyset pagination to avoid generating wasted work.
 
-Trong framework reactive, dùng `Flux`/`Publisher` không tự biến driver JDBC đồng bộ thành non-blocking I/O. Nếu áp dụng adapter vào worker pool, phải định nghĩa rõ cancel signal sẽ dừng vòng lặp JDBC và ai đóng tài nguyên. Không chạy I/O JDBC blocking tùy tiện trên event-loop của HTTP framework.
+In reactive frameworks, wrapping JDBC in `Flux`/`Publisher` does not turn synchronous JDBC drivers into non-blocking I/O. When offloading to a worker pool, explicitly wire cancel signals to stop the JDBC loop and assign resource-cleanup ownership. Never run blocking JDBC I/O arbitrarily on an HTTP framework's event loop.
 
-## 15. Theo dõi những gì để phát hiện đọc bị bỏ dở
+## 15. What to monitor to detect abandoned reads
 
-Một hệ thống có connection pooling nên theo dõi ít nhất:
+A pooled system should track at least:
 
-| Metric / log | Ý nghĩa |
+| Metric / log | Meaning |
 | --- | --- |
-| `jdbc_read_started`, `jdbc_read_finished` | Truy vấn bắt đầu và kết thúc đúng vòng đời |
-| `jdbc_read_rows_consumed` | Số hàng thực sự được xử lý, **không** phải số hàng DB đã quét |
-| `jdbc_read_stop_early` | Caller ngừng cần dữ liệu khi chưa đọc hết |
-| `jdbc_cancel_requested` / `jdbc_cancel_failed` | Tần suất hủy và lỗi khi yêu cầu hủy |
-| `jdbc_read_close_duration_ms` | Thời gian dọn `ResultSet`/`Statement`/`Connection` |
-| `jdbc_read_total_duration_ms` | Thời gian borrow + query + fetch + xử lý |
-| Pool active / idle / pending | Số connection đang mượn, rảnh và chờ cấp |
-| Connection usage duration | Một connection bị giữ lâu sau khi caller đã dừng chưa? |
-| DB active query / open cursors | Truy vấn trên server có tiếp tục sau request cancel không? |
-| SQLState/vendor code | Phân biệt timeout, cancel, mất kết nối và lỗi truy vấn |
+| `jdbc_read_started`, `jdbc_read_finished` | Queries starting and completing full lifecycles |
+| `jdbc_read_rows_consumed` | Rows actually processed, **not** rows scanned by DB |
+| `jdbc_read_stop_early` | Caller stopped needing data before exhaustion |
+| `jdbc_cancel_requested` / `jdbc_cancel_failed` | Cancel frequency and cancel-call errors |
+| `jdbc_read_close_duration_ms` | Time spent closing `ResultSet`/`Statement`/`Connection` |
+| `jdbc_read_total_duration_ms` | Total borrow + query + fetch + processing duration |
+| Pool active / idle / pending | Connections currently leased, idle, and waiting |
+| Connection usage duration | Whether connections stay held long after callers stopped |
+| DB active queries / open cursors | Whether server queries keep running after request cancel |
+| SQLState/vendor code | Distinguishes timeouts, cancellations, disconnects, and query errors |
 
-Khi metric “caller canceled” tăng nhưng pool active không giảm, có thể worker đang block trong `next()`, adapter không chuyển cancellation, callback không thoát, hoặc connection leak. Cần kiểm tra stack/thread dump, query đang chạy trên DB (theo quyền truy cập phù hợp), số cursor và thời gian giữ connection.
+If "caller canceled" metrics spike while active pool connections stay high, workers may be blocked in `next()`, adapters may not forward cancellation, callbacks may fail to exit, or connections may be leaking. Inspect thread/stack dumps, active DB queries (with proper authorization), open cursors, and connection hold durations.
 
-Đừng suy từ “HTTP response đã đóng” rằng JDBC đã giải phóng tài nguyên. Hai vòng đời phải được **liên kết bằng cơ chế dừng và cleanup**.
+Never deduce from "HTTP response closed" that JDBC already freed its resources. Both lifecycles must be **explicitly linked via stop signals and cleanup**.
 
-## 16. Các phản mẫu cần tránh
+## 16. Anti-patterns to avoid
 
-| Phản mẫu | Hậu quả | Cách thay thế |
+| Anti-pattern | Consequence | Alternative |
 | --- | --- | --- |
-| `return rs` từ repository và quên statement/connection | Không rõ ai phải đóng, pool bị giữ | Callback scoped hoặc Stream có `close` bắt buộc |
-| `break` khỏi vòng lặp nhưng không có `try-with-resources` | Cursor/connection có thể còn mở | Đóng đầy đủ ResultSet, Statement, Connection |
-| Caller disconnect nhưng worker tiếp tục `while (rs.next())` | Lãng phí DB/network, pool cạn | Nối cancellation từ caller vào worker |
-| Chỉ dùng `Future.cancel(true)` để dừng JDBC | Interrupt có thể không hủy blocking SQL | Kết hợp `Statement.cancel()`, timeout và cleanup |
-| Gọi `Connection.close()` từ thread nhận cancel | Race với thread đang dùng connection | Chỉ gửi tín hiệu và `Statement.cancel()` khi hỗ trợ |
-| Coi `cancel()` luôn thành công và đồng bộ | Dẫn tới tài nguyên còn hoạt động sau deadline | Timeout/monitor, xử lý lỗi cancel và điều kiện driver |
-| Coi `setFetchSize(100)` là tải tối đa 100 hàng | Driver có thể buffer tất cả | SQL `LIMIT`, keyset, kiểm thử streaming |
-| Đọc hàng triệu hàng vào `List` rồi mới lọc 10 hàng | OOM, lãng phí xử lý | Giới hạn SQL hoặc xử lý từng hàng |
-| `Stream.limit(10)` nhưng không đóng Stream chứa JDBC | Terminal không tự gọi `close()` | `try (Stream<T> ... )` hoặc API scoped |
-| Bọc callback async rồi thoát khỏi scope JDBC | Async dùng tài nguyên đã đóng | Xử lý đồng bộ trong scope hoặc quản lý lifetime rõ |
-| `SELECT *` với BLOB lớn không dùng đến | Tải dữ liệu dư thừa | Chọn cột cần thiết, đọc stream trong scope |
-| Đóng ResultSet rồi giả định transaction đã kết thúc | Snapshot/lock còn giữ | Kết thúc commit/rollback đúng policy |
-| `cancel()` xong tự retry DML | Có thể ghi trùng hoặc transaction ở trạng thái lạ | Phân loại lỗi, idempotency/đối soát |
-| Nuốt `SQLException` khi đọc, trả list rỗng | Che lỗi DB thành “không có dữ liệu” | Giữ và báo lỗi chính, suppressed cleanup |
-| Dùng queue vô hạn để nối JDBC với HTTP stream | Producer làm tràn bộ nhớ khi consumer chậm | Backpressure/bounded queue và cancel |
+| Returning `rs` from repository and forgetting statement/connection | Unclear close ownership, pool leaks | Scoped callback or `Stream` requiring `close` |
+| `break` out of loop without `try-with-resources` | Cursors/connections stay open | Properly close ResultSet, Statement, Connection |
+| Caller disconnects while worker keeps running `while (rs.next())` | Wastes DB/network, exhausts pool | Wire caller cancellation into worker |
+| Relying solely on `Future.cancel(true)` to stop JDBC | Interrupts may not abort blocking SQL | Combine `Statement.cancel()`, timeouts, and cleanup |
+| Calling `Connection.close()` from cancel-receiving thread | Races with thread using connection | Signal stop and call `Statement.cancel()` when supported |
+| Treating `cancel()` as synchronous and guaranteed | Leaves resources active past deadlines | Timeouts/monitors, handle cancel failures and driver rules |
+| Treating `setFetchSize(100)` as loading at most 100 rows | Driver may buffer everything | SQL `LIMIT`, keyset, streaming verification |
+| Loading millions of rows into `List` then filtering 10 | OOM, wasted work | Filter/limit in SQL or process row by row |
+| `Stream.limit(10)` without closing JDBC-backed Stream | Terminal ops do not call `close()` | `try (Stream<T> ... )` or scoped API |
+| Launching async callback and exiting JDBC scope | Async tasks touch closed resources | Process synchronously in scope or manage explicit lifetimes |
+| `SELECT *` with unused large BLOBs | Transfers unnecessary data | Project needed columns, stream within scope |
+| Closing ResultSet and assuming transaction ended | Snapshots/locks stay held | Finish commit/rollback per policy |
+| Retrying DML blindly after `cancel()` | Duplicate writes or weird transaction state | Classify errors, idempotency/reconciliation |
+| Swallowing `SQLException` during reads and returning empty list | Masks DB failure as "no data" | Propagate primary failure, preserve suppressed cleanup |
+| Unbounded queue bridging JDBC to HTTP stream | Producer blows memory when consumer lags | Backpressure/bounded queue and cancellation |
 
-## 17. Kiểm thử tình huống dừng sớm và lỗi đồng thời
+## 17. Testing early stops and concurrency failures
 
-Cần kiểm thử ở hai cấp: **unit test** cho giao thức đóng/ra tín hiệu, và **integration test** với driver, pool và DB thật để xác nhận `cancel`, streaming, transaction và release connection.
+Test at two levels: **unit tests** for close/signaling protocols, and **integration tests** against a real driver, pool, and DB to confirm `cancel`, streaming, transactions, and connection release.
 
-### 17.1. Ma trận unit test
+### 17.1. Unit test matrix
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Truy vấn rỗng | `rs.next() == false`, mọi tài nguyên được đóng |
-| Visitor trả false ở hàng 7 | Chỉ 7 hàng được chuyển cho visitor, đóng ResultSet/Statement/Connection |
-| `maxRows = 100` và DB có nhiều hơn | Không gọi callback quá 100 lần, giải phóng connection |
-| Visitor ném `RuntimeException A` | A là ngoại lệ chính, mọi tài nguyên đóng |
-| `rs.next()` ném `SQLException A`, `rs.close()` lỗi B | Người gọi nhận A, B nằm trong suppressed |
-| `Connection.close()` lỗi C khi đang xử lý A | A vẫn là ngoại lệ chính, C suppressed |
-| Caller gửi stop **trước** khi attach statement | Worker thấy cờ và không thực thi SQL |
-| Caller gửi stop khi `executeQuery()` đang block | `cancel()` được yêu cầu, worker đóng tài nguyên khi thoát |
-| Caller gửi stop khi đang chờ `rs.next()` | Không tiếp tục duyệt sau khi nhận stop, có timeout dự phòng |
-| `Statement.cancel()` ném `SQLException` | Lỗi được lưu/ghi nhận, không che nguyên nhân SQL chính |
-| Caller gửi stop ngay khi statement đóng | Không crash/đóng lặp vô kiểm soát, giữ thông tin lỗi race |
-| Callback output ném `IOException` | Input/resultset/statement/connection vẫn được đóng |
-| Dừng sớm khi stream BLOB chưa đọc hết | Đóng input stream trước khi đóng ResultSet |
-| Stop sau khi thao tác đã hoàn tất | Không làm hỏng tài nguyên của request khác |
+| Empty query | `rs.next() == false`, all resources closed |
+| Visitor returns false at row 7 | Only 7 rows passed to visitor; ResultSet/Statement/Connection closed |
+| `maxRows = 100` when DB has more | Callback invoked at most 100 times; connection released |
+| Visitor throws `RuntimeException A` | A is primary exception; all resources closed |
+| `rs.next()` throws `SQLException A`, `rs.close()` throws B | Caller receives A with B in suppressed |
+| `Connection.close()` throws C while handling A | A remains primary exception, C suppressed |
+| Caller sends stop **before** attaching statement | Worker sees flag and never executes SQL |
+| Caller sends stop while `executeQuery()` blocks | `cancel()` requested; worker closes resources on exit |
+| Caller sends stop while waiting in `rs.next()` | Stops iterating after signal; fallback timeout present |
+| `Statement.cancel()` throws `SQLException` | Error captured/logged without masking primary SQL cause |
+| Caller sends stop right as statement closes | No crash or double-close chaos; race error captured |
+| Output callback throws `IOException` | InputStream/ResultSet/Statement/Connection still close |
+| Early stop mid-BLOB stream | Closes input stream before closing ResultSet |
+| Stop after operation completed | Never corrupts resources reused by another request |
 
-Với mock/fake JDBC objects, có thể đếm số lần gọi `close()` và kiểm soát điểm block bằng `CountDownLatch`. **Không dùng `Thread.sleep()` để giả định thứ tự thread**; race giữa cancel và close rất khó lặp lại nếu test không có đồng bộ có chủ đích.
+With mock/fake JDBC objects, count `close()` invocations and coordinate blocking points using `CountDownLatch`. **Never use `Thread.sleep()` to fake thread ordering**; cancel-vs-close races are flaky unless tests synchronize deterministically.
 
-### 17.2. Ma trận integration test
+### 17.2. Integration test matrix
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Query trả rất nhiều hàng, visitor dừng ở hàng 10 | Pool active trở lại bình thường sau khi hàm trả |
-| Query dài bị cancel từ thread khác | Driver phản ứng thế nào, mã lỗi gì, DB có dừng query không |
-| `next()` phải fetch thêm hàng từ server | Cancel và timeout có tác dụng hay không trong lúc fetch |
-| Đọc server-side cursor với `fetchSize > 0` | Memory, round-trip, `autoCommit`, cursor và transaction thực tế |
-| Connection đứt mạng khi đang đọc | Không leak, phân loại SQLState, pool loại connection hỏng |
-| HTTP client disconnect giữa stream | Response dừng và JDBC worker kết thúc theo deadline |
-| Request canceled nhưng statement đã hoàn tất | Không cancel nhầm một statement được tái sử dụng cho request khác |
-| Đóng BLOB stream giữa chừng | Driver giải phóng cursor/connection mà không kẹt |
-| Rollback của transaction đọc thất bại | Lỗi chính/suppressed được giữ, connection không an toàn không phát lại |
-| Large result với SQL `LIMIT` và keyset | Không tải dữ liệu không cần, checkpoint không bỏ sót/trùng theo policy |
+| Query returns huge rows, visitor stops at row 10 | Pool active count returns to baseline after method exits |
+| Long query canceled from another thread | How driver responds, error code, whether DB halts query |
+| `next()` must fetch additional batches from server | Whether cancel and timeouts take effect mid-fetch |
+| Server-side cursor read with `fetchSize > 0` | Actual memory, round trips, `autoCommit`, cursor, and transaction |
+| Network drop mid-read | No leak, SQLState classification, pool evicts broken connection |
+| HTTP client disconnects mid-stream | Response stops and JDBC worker finishes within deadline |
+| Cancel arrives after statement already finished | Never cancels a statement reused by another request |
+| Closing BLOB stream mid-transfer | Driver releases cursor/connection without hanging |
+| Read-transaction rollback fails | Primary/suppressed errors preserved; unsafe connection not reused |
+| Large result with SQL `LIMIT` and keyset | No excess data fetched; checkpoints do not skip/duplicate per policy |
 
-Đo thời gian **từ lúc caller phát tín hiệu đến lúc pool active giảm**; chỉ đo thời gian hàm `requestStop()` trả về là chưa đủ. Các test gây mất kết nối hoặc hủy query dài phải chạy trong môi trường DB thử nghiệm, không làm gián đoạn hệ thống production.
+Measure **time from caller stop signal until pool active drops**; timing how fast `requestStop()` returns is not enough. Tests simulating dropped connections or canceling long queries must run against test DB environments without disrupting production.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-**Bài 1 — Dừng sau N hàng.** Viết hàm dùng `DataSource` và `PreparedStatement` đọc `orders` theo `id` tăng dần. Visitor trả `false` ở hàng thứ 25. Dùng fake JDBC hoặc integration test xác nhận ba tài nguyên đều đóng, ngay cả khi visitor ném lỗi.
+**Exercise 1 — Stop after N rows.** Write a method using `DataSource` and `PreparedStatement` reading `orders` in ascending `id` order. Have the visitor return `false` at row 25. Using fake JDBC or an integration test, confirm all three resources close even if the visitor throws.
 
-**Bài 2 — HTTP disconnect.** Một endpoint stream hàng triệu giao dịch tới client. Thiết kế đường chuyển tín hiệu disconnect vào `JdbcStopSignal` và worker đọc dữ liệu. Chỉ rõ vì sao `Future.cancel(true)` một mình chưa đủ.
+**Exercise 2 — HTTP disconnect.** An endpoint streams millions of transactions to a client. Design wiring from the disconnect event into `JdbcStopSignal` and the read worker. Explain why `Future.cancel(true)` alone is insufficient.
 
-**Bài 3 — Sửa API rò rỉ.** Repository đang trả về `Stream<Order>` bọc `ResultSet`; caller dùng `findFirst()` và không đóng stream. Viết lại thành API callback hoặc quy định `try-with-resources` với close handler, giải thích ai sở hữu tài nguyên.
+**Exercise 3 — Fix a leaky API.** A repository returns `Stream<Order>` wrapping a `ResultSet`; the caller invokes `findFirst()` without closing the stream. Rewrite it as a callback API or `try-with-resources` with a close handler, explaining who owns resources.
 
-**Bài 4 — Query timeout và fetch size.** Thử `setFetchSize(500)`, `setQueryTimeout(15)` trên driver thực tế. Đo sự khác nhau giữa timeout khi `executeQuery()` và timeout khi `rs.next()` đang fetch; ghi nhận giới hạn hỗ trợ thay vì suy đoán.
+**Exercise 4 — Query timeout and fetch size.** Test `setFetchSize(500)` and `setQueryTimeout(15)` on a real driver. Measure differences between timeouts during `executeQuery()` versus mid-fetch `rs.next()`; document actual support limits rather than guessing.
 
-**Bài 5 — Đọc file lớn.** Viết hàm dùng `getBinaryStream` để truyền BLOB sang `OutputStream`. Cho output giả lập ném `IOException` sau 1 MiB. Xác nhận stream, resultset, statement và connection đều được đóng.
+**Exercise 5 — Large file streaming.** Write a method using `getBinaryStream` to copy a BLOB to an `OutputStream`. Have a simulated output throw `IOException` after 1 MiB. Verify the stream, result set, statement, and connection all close.
 
-**Bài 6 — Transaction đọc.** Với PostgreSQL JDBC và server-side cursor, giải thích tại sao một cách cấu hình streaming có thể cần `autoCommit=false`; thiết kế cleanup khi caller dừng sớm mà không để transaction treo trong pool.
+**Exercise 6 — Read transaction.** With PostgreSQL JDBC and server-side cursors, explain why certain streaming setups require `autoCommit=false`; design cleanup when callers stop early so no dangling transaction returns to the pool.
 
-**Bài 7 — Race cancel và close.** Tạo test có hai thread, một thread đang đọc và thread còn lại gửi cancel đúng lúc statement sắp đóng. Trình bày những kết quả hợp lệ (cancel có hiệu lực, query đã xong, lỗi cancel do statement đóng) và cách code giữ nguyên lỗi SQL chính.
+**Exercise 7 — Cancel vs. close race.** Write a two-thread test where one thread reads while the other sends cancel right as the statement closes. List all valid outcomes (cancel takes effect, query already finished, cancel fails on closed statement) and how the code preserves the primary SQL error.
 
-## 19. Checklist triển khai
+## 19. Implementation checklist
 
-- [ ] Có giới hạn lượng dữ liệu ở SQL khi biết trước yêu cầu (`LIMIT`/pagination) thay vì luôn quét toàn bộ?
-- [ ] `ResultSet`, `PreparedStatement`, `Connection` được quản lý bằng `try-with-resources` theo đúng scope?
-- [ ] Khi caller dừng sớm, đường `break`/`return` thực sự đi qua cleanup?
-- [ ] Không trả ResultSet/Connection ra khỏi scope đã đóng hoặc dùng lại từ công việc async?
-- [ ] Có tín hiệu cancellation tới worker, đặc biệt khi client HTTP ngắt kết nối?
-- [ ] Có `Statement.cancel()` khi cần và driver hỗ trợ, nhưng không coi cancel là kết quả chắc chắn?
-- [ ] Có query timeout, network timeout/driver timeout và deadline tổng phù hợp?
-- [ ] Worker không chỉ dựa vào `Thread.interrupt()` để hủy một lời gọi JDBC blocking?
-- [ ] `setFetchSize()` được xem là hint; streaming thực được kiểm thử trên DB/driver tương ứng?
-- [ ] Đọc BLOB/CLOB bằng stream trong vòng đời của hàng và ResultSet, đóng stream đúng thứ tự?
-- [ ] Nếu trả Stream, caller có `try-with-resources` và close handler đóng đầy đủ tài nguyên?
-- [ ] Transaction của connection đọc được kết thúc rõ ràng, không để trạng thái transaction treo khi trả pool?
-- [ ] Ngoại lệ SQL chính được giữ, lỗi close/cancel/rollback phụ không che mất nguyên nhân?
-- [ ] Có metrics cho cancel, early-stop, thời gian giải phóng connection và các truy vấn còn chạy trên DB?
-- [ ] Có integration test cho cancel trong `executeQuery()`, `rs.next()`, BLOB và trường hợp DB/network lỗi?
+- [ ] Is data bounded in SQL upfront (`LIMIT`/pagination) when requirements are known rather than scanning everything?
+- [ ] Are `ResultSet`, `PreparedStatement`, and `Connection` managed with `try-with-resources` in proper scope?
+- [ ] When callers stop early, do `break`/`return` paths cleanly run resource cleanup?
+- [ ] Are ResultSets/Connections never returned outside closed scopes or handed to async tasks?
+- [ ] Are cancellation signals wired to the worker, especially on HTTP client disconnects?
+- [ ] Is `Statement.cancel()` used where needed and supported, without treating it as guaranteed?
+- [ ] Are query timeouts, network/driver timeouts, and overall deadlines properly set?
+- [ ] Does the worker avoid relying solely on `Thread.interrupt()` to abort blocking JDBC calls?
+- [ ] Is `setFetchSize()` treated as a hint, with real streaming verified on the target DB/driver?
+- [ ] Are BLOBs/CLOBs streamed within row/ResultSet lifecycles and closed in proper order?
+- [ ] If returning `Stream`, do callers use `try-with-resources` backed by full resource-closing handlers?
+- [ ] Are read-connection transactions ended explicitly, never returned dangling to the pool?
+- [ ] Are primary SQL exceptions preserved without secondary close/cancel/rollback errors masking root causes?
+- [ ] Are metrics collected for cancellations, early stops, connection release time, and active DB queries?
+- [ ] Do integration tests cover cancellation in `executeQuery()`, `rs.next()`, BLOBs, and DB/network faults?
 
-Trong **JDBC**, **dừng tiêu thụ dữ liệu** và **hủy công việc SQL đang thực thi** là hai hoạt động liên quan nhưng khác nhau. `break`/`return` trong `try-with-resources` xử lý việc ngừng đọc có chủ đích; `Statement.cancel()`, timeout và tín hiệu từ caller giúp xử lý công việc còn đang block; còn `ResultSet.close()`, `PreparedStatement.close()` và `Connection.close()` hoàn tất vòng đời tài nguyên. Khi thiết kế cả ba phần ngay từ đầu, ứng dụng có thể xử lý truy vấn quy mô lớn mà không giữ kết nối chỉ vì người gọi đã rời đi.
+In **JDBC**, **stopping data consumption** and **canceling active SQL work** are related yet distinct actions. `break`/`return` inside `try-with-resources` handles intentional read termination; `Statement.cancel()`, timeouts, and caller signals handle blocked execution; and `ResultSet.close()`, `PreparedStatement.close()`, and `Connection.close()` complete resource lifecycles. Designing all three upfront lets applications handle large-scale queries without holding connections hostage once callers leave.

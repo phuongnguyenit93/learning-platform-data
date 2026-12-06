@@ -1,17 +1,17 @@
-# Khai báo MIME type cho data và metadata trong SETUP
+# Declaring Data and Metadata MIME Types in SETUP
 
-Khi hai ứng dụng mở một kết nối RSocket, chúng cần thống nhất cách diễn giải phần dữ liệu và metadata được gửi qua kết nối đó. RSocket thực hiện việc khai báo này trong frame `SETUP` bằng hai MIME type: một cho data và một cho metadata. Khai báo đúng giúp hai phía chọn đúng codec, giải mã payload nhất quán và hiểu được các thông tin điều khiển như route, correlation ID hoặc thông tin xác thực.
+When two applications open an RSocket connection, they need to agree on how to interpret the data and metadata sent over that connection. RSocket performs this declaration in the `SETUP` frame using two MIME types: one for data and one for metadata. Declaring them properly helps both sides select the right codecs, decode payloads consistently, and understand control information such as routes, correlation IDs, or authentication credentials.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, client và server Java thường dùng Spring Boot cùng Reactor để trao đổi payload qua TCP hoặc WebSocket. Vì vậy, cần hiểu `SETUP` mô tả định dạng ở cấp kết nối như thế nào, MIME type của data khác metadata ra sao và khi nào nên dùng composite metadata để mang nhiều loại metadata trong cùng một payload.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Java clients and servers typically use Spring Boot with Reactor to exchange payloads over TCP or WebSocket. Therefore, it is important to understand how `SETUP` describes formats at the connection level, how data MIME types differ from metadata MIME types, and when to use composite metadata to carry multiple types of metadata within the same payload.
 
-## 1. Payload RSocket gồm data và metadata
+## 1. An RSocket Payload Consists of Data and Metadata
 
-Một payload RSocket có thể chứa hai phần độc lập:
+An RSocket payload can contain two independent parts:
 
-- **Data:** nội dung chính của thông điệp, chẳng hạn một đối tượng yêu cầu, kết quả truy vấn, sự kiện cảm biến hoặc lệnh điều khiển.
-- **Metadata:** thông tin mô tả hoặc điều khiển cách xử lý data, chẳng hạn route, correlation ID, thông tin xác thực, tracing hoặc phiên bản giao thức ứng dụng.
+- **Data:** the main content of the message, such as a request object, a query result, a sensor event, or a control command.
+- **Metadata:** information describing or controlling how data is processed, such as a route, correlation ID, authentication info, tracing, or application protocol version.
 
-Ví dụ, một request có thể mang data là thông tin tìm đơn hàng và metadata là route `orders.find` cùng mã tương quan để ghép phản hồi với request:
+For example, a request can carry order lookup information as data and the route `orders.find` plus a correlation ID to match the response to the request as metadata:
 
 ```text
 Payload
@@ -23,59 +23,59 @@ Payload
       correlationId: trace-123
 ```
 
-Data và metadata có thể dùng các định dạng khác nhau. Data thường được mã hóa thành JSON, CBOR hoặc byte nhị phân. Metadata có thể là một chuỗi đơn giản, một cấu trúc nhị phân hoặc một container chứa nhiều mục metadata với các MIME type riêng.
+Data and metadata can use different formats. Data is often encoded as JSON, CBOR, or binary bytes. Metadata can be a simple string, a binary structure, or a container holding multiple metadata entries with distinct MIME types.
 
-RSocket truyền payload dưới dạng byte. Giao thức không tự biến một đối tượng Java thành JSON và cũng không tự biết một chuỗi byte là `OrderQuery` hay `DeviceEvent`. Ứng dụng và thư viện codec chịu trách nhiệm mã hóa, giải mã và kiểm tra cấu trúc nội dung.
+RSocket transmits payloads as bytes. The protocol does not automatically convert a Java object into JSON, nor does it automatically know whether a byte sequence represents `OrderQuery` or `DeviceEvent`. The application and codec libraries are responsible for encoding, decoding, and validating content structure.
 
-## 2. Vai trò của frame SETUP
+## 2. Role of the SETUP Frame
 
-`SETUP` là frame khởi tạo kết nối RSocket. Bên chủ động mở kết nối gửi frame này để thông báo các tham số ban đầu cho peer. Trong mô hình client/server thông dụng, client gửi `SETUP` đến server; về mặt giao thức, RSocket có tính hai chiều nên bên khởi tạo kết nối mới là bên gửi frame này.
+`SETUP` is the frame that initializes an RSocket connection. The peer that actively opens the connection sends this frame to announce initial parameters to the other peer. In the common client/server model, the client sends `SETUP` to the server; at the protocol level, RSocket is bidirectional, so whichever side initiates the connection is the one that sends this frame.
 
-`SETUP` là frame ở cấp kết nối và dùng stream ID bằng `0`. Nó được gửi ở giai đoạn bắt đầu kết nối, trước khi các tương tác ứng dụng trên những stream riêng được sử dụng. Ngoài các tham số thời gian sống và keepalive, frame còn khai báo MIME type cho data và metadata.
+`SETUP` is a connection-level frame and uses stream ID `0`. It is sent at the beginning of the connection, before application interactions on separate streams are used. In addition to lifetime and keepalive parameters, the frame declares MIME types for data and metadata.
 
 ```mermaid
 sequenceDiagram
     participant I as Connection initiator
     participant R as Responder
     I->>R: SETUP (stream ID 0)
-    Note over I,R: Khai báo data MIME type và metadata MIME type
-    Note over I,R: Nếu setup hợp lệ, kết nối sẵn sàng nhận tương tác
-    I->>R: REQUEST_RESPONSE hoặc REQUEST_STREAM
-    R-->>I: PAYLOAD theo MIME type đã khai báo
+    Note over I,R: Declare data MIME type and metadata MIME type
+    Note over I,R: If setup is valid, connection is ready for interactions
+    I->>R: REQUEST_RESPONSE or REQUEST_STREAM
+    R-->>I: PAYLOAD per declared MIME types
 ```
 
-Các trường quan trọng trong `SETUP` gồm:
+Important fields in `SETUP` include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Protocol version | Phiên bản giao thức RSocket mà bên khởi tạo sử dụng. |
-| Keepalive interval | Khoảng thời gian mà bên khởi tạo đề xuất giữa các frame `KEEPALIVE`. |
-| Max lifetime | Ngưỡng thời gian tối đa để peer xem kết nối là không còn hoạt động nếu không nhận được keepalive theo lịch. |
-| Metadata MIME type | Định dạng hoặc container được dùng để diễn giải metadata của payload trên kết nối. |
-| Data MIME type | Định dạng được dùng để diễn giải phần data của payload trên kết nối. |
-| Setup payload | Payload tùy chọn mang data và metadata ngay trong quá trình thiết lập kết nối, ví dụ thông tin khởi tạo hoặc thông tin nhận diện client. |
+| Protocol version | The RSocket protocol version used by the initiator. |
+| Keepalive interval | The interval proposed by the initiator between `KEEPALIVE` frames. |
+| Max lifetime | The maximum duration before a peer considers the connection dead if no scheduled keepalive is received. |
+| Metadata MIME type | The format or container used to interpret payload metadata on the connection. |
+| Data MIME type | The format used to interpret the data portion of payloads on the connection. |
+| Setup payload | An optional payload carrying data and metadata right during connection setup, such as initialization info or client identification. |
 
-MIME type trong `SETUP` là khai báo cấp kết nối. Data MIME type áp dụng cho phần data của payload theo cả hai chiều trao đổi; metadata MIME type mô tả cách diễn giải phần metadata. Khai báo metadata MIME type vẫn cần thiết ngay cả khi setup payload không mang metadata. Đây không phải một lần thương lượng mà server tự chọn định dạng thay cho client: bên khởi tạo gửi lựa chọn của mình, còn peer cần hỗ trợ và xử lý tương thích. Nếu hai phía không thể dùng chung định dạng, kết nối có thể bị từ chối hoặc payload không thể giải mã đúng, tùy thời điểm và cách triển khai phát hiện vấn đề.
+MIME types in `SETUP` are connection-level declarations. The data MIME type applies to the data portion of payloads in both exchange directions; the metadata MIME type describes how the metadata portion is interpreted. Declaring a metadata MIME type is still required even if the setup payload carries no metadata. This is not a negotiation where the server chooses formats on behalf of the client: the initiator sends its choice, and the peer must support it and handle it compatibly. If the two sides cannot share a common format, the connection may be rejected or payloads may fail to decode properly, depending on when and how the implementation detects the mismatch.
 
-## 3. Data MIME type
+## 3. Data MIME Type
 
-Data MIME type mô tả định dạng của phần data trong payload. Ví dụ phổ biến:
+The data MIME type describes the format of the data portion of a payload. Common examples:
 
-| MIME type | Nội dung thường dùng |
+| MIME Type | Typical Content |
 | --- | --- |
-| `application/json` | Đối tượng hoặc cấu trúc dữ liệu JSON. |
-| `application/cbor` | Dữ liệu CBOR dạng nhị phân, thường gọn hơn JSON trong một số trường hợp. |
-| `application/octet-stream` | Byte nhị phân không gắn với một cấu trúc cấp ứng dụng cụ thể. |
-| `text/plain` | Văn bản thuần. |
-| `application/protobuf` | Thông điệp Protocol Buffers theo quy ước của ứng dụng. |
+| `application/json` | JSON objects or data structures. |
+| `application/cbor` | Binary CBOR data, often more compact than JSON in some cases. |
+| `application/octet-stream` | Raw binary bytes not tied to a specific application-level structure. |
+| `text/plain` | Plain text. |
+| `application/protobuf` | Protocol Buffers messages per application convention. |
 
-Ví dụ, nếu bên khởi tạo khai báo `application/json`, cả hai phía cần dùng codec phù hợp để mã hóa và giải mã data theo JSON. Nếu client gửi byte JSON nhưng server giải mã như CBOR, nội dung sẽ không được diễn giải đúng dù kết nối transport vẫn hoạt động.
+For example, if the initiator declares `application/json`, both sides must use matching codecs to encode and decode data as JSON. If the client sends JSON bytes while the server decodes them as CBOR, the content will not be interpreted correctly even though the transport connection remains active.
 
-MIME type chỉ mô tả định dạng nội dung. Nó không tự thực hiện serialization, không xác minh schema và không bảo đảm dữ liệu hợp lệ. Một payload có MIME type `application/json` vẫn có thể chứa JSON sai cú pháp hoặc thiếu trường bắt buộc. Ứng dụng cần kiểm tra dữ liệu sau khi giải mã.
+A MIME type only describes the content format. It does not perform serialization itself, does not validate schemas, and does not guarantee valid data. A payload with MIME type `application/json` can still contain malformed JSON or miss required fields. The application must validate data after decoding.
 
-Nếu một kết nối có nhiều loại đối tượng nghiệp vụ, thường nên dùng chung một định dạng data như JSON hoặc CBOR rồi biểu diễn loại thông điệp trong cấu trúc dữ liệu, route hoặc trường discriminator. Không nên gửi byte theo nhiều định dạng tùy ý mà không có quy ước để bên nhận biết cách giải mã.
+If a connection handles multiple business object types, it is usually best to use one common data format such as JSON or CBOR and represent the message type in the data structure, route, or a discriminator field. Do not send bytes in arbitrary formats without a convention for the receiver to know how to decode them.
 
-Ví dụ data JSON:
+Example JSON data:
 
 ```json
 {
@@ -85,35 +85,35 @@ Ví dụ data JSON:
 }
 ```
 
-Đối tượng này có thể được mã hóa thành byte UTF-8 bằng JSON encoder. Bên nhận chọn JSON decoder dựa trên cấu hình MIME type và chuyển nội dung thành kiểu Java tương ứng.
+This object can be encoded into UTF-8 bytes by a JSON encoder. The receiver selects a JSON decoder based on the MIME type configuration and converts the content into the corresponding Java type.
 
-## 4. Metadata MIME type
+## 4. Metadata MIME Type
 
-Metadata MIME type mô tả cách diễn giải phần metadata của payload. Metadata thường chứa thông tin điều khiển hoặc ngữ cảnh để định tuyến và xử lý data, ví dụ:
+The metadata MIME type describes how the metadata portion of a payload is interpreted. Metadata typically contains control or contextual information for routing and processing data, such as:
 
-- Route để chọn handler như `inventory.lookup`.
-- Correlation ID để ghép request và response.
-- Thông tin xác thực hoặc danh tính đã được xác minh.
-- Trace context để theo dõi một request qua nhiều dịch vụ.
-- Tenant ID hoặc phiên bản hợp đồng dữ liệu theo quy ước của hệ thống.
+- A route to select a handler, such as `inventory.lookup`.
+- A correlation ID to match requests and responses.
+- Authentication credentials or a verified identity.
+- Trace context to track a request across multiple services.
+- A tenant ID or data contract version according to system conventions.
 
-Nếu metadata chỉ có một định dạng, kết nối có thể khai báo MIME type tương ứng cho toàn bộ phần metadata. Tuy nhiên, trong ứng dụng RSocket thực tế, một payload có thể cần nhiều mục metadata với mục đích và định dạng khác nhau. Khi đó, composite metadata là lựa chọn phổ biến.
+If metadata only has a single format, the connection can declare the corresponding MIME type for the entire metadata portion. However, in real-world RSocket applications, a payload often needs multiple metadata items with different purposes and formats. In such cases, composite metadata is a common choice.
 
-### Metadata đơn
+### Single Metadata
 
-Với metadata đơn, toàn bộ phần metadata được diễn giải theo MIME type đã khai báo trong `SETUP`. Ví dụ, nếu metadata MIME type là `text/plain`, ứng dụng có thể dùng một chuỗi làm metadata. Nếu dùng một MIME type tùy chỉnh, cả hai phía phải hiểu cùng cấu trúc và quy tắc mã hóa.
+With single metadata, the entire metadata section is interpreted according to the MIME type declared in `SETUP`. For example, if the metadata MIME type is `text/plain`, the application can use a string as metadata. If a custom MIME type is used, both sides must understand the same structure and encoding rules.
 
-Kiểu này phù hợp khi ứng dụng có đúng một khối metadata đơn giản. Nó trở nên hạn chế khi cần đồng thời route, authentication, tracing và correlation ID mà mỗi loại có cấu trúc riêng.
+This style works well when the application has exactly one simple metadata block. It becomes limiting when route, authentication, tracing, and correlation ID must all be carried simultaneously, each with its own structure.
 
-### Composite metadata
+### Composite Metadata
 
-Composite metadata cho phép một phần metadata chứa nhiều entry. Mỗi entry có MIME type và nội dung riêng. MIME type của container composite là:
+Composite metadata allows one metadata section to contain multiple entries. Each entry has its own MIME type and content. The MIME type of the composite container is:
 
 ```text
 message/x.rsocket.composite-metadata.v0
 ```
 
-Trong `SETUP`, bên khởi tạo khai báo MIME type container này làm metadata MIME type của kết nối. Bên trong composite metadata, mỗi entry có thể biểu diễn một loại metadata riêng, chẳng hạn routing metadata hoặc một mục metadata tùy chỉnh.
+In `SETUP`, the initiator declares this container MIME type as the connection's metadata MIME type. Inside composite metadata, each entry can represent a separate metadata type, such as routing metadata or a custom metadata item.
 
 ```text
 Composite metadata
@@ -130,53 +130,53 @@ Composite metadata
       Value: { "tenant": "north" }
 ```
 
-Sơ đồ trên mô tả cấu trúc ở mức khái niệm. Trong wire format, composite metadata có quy tắc đóng khung và mã hóa entry riêng; nên dùng encoder/decoder của thư viện RSocket thay vì tự ghép byte theo ví dụ minh họa.
+The diagram above illustrates the conceptual structure. On the wire, composite metadata has specific framing and entry-encoding rules; use the RSocket library's encoder/decoder instead of manually assembling bytes after the illustration.
 
-Một số MIME type metadata thường gặp:
+Some common metadata MIME types:
 
-| MIME type | Mục đích |
+| MIME Type | Purpose |
 | --- | --- |
-| `message/x.rsocket.composite-metadata.v0` | Container chứa nhiều entry metadata. |
-| `message/x.rsocket.routing.v0` | Metadata định tuyến, thường mang route. |
-| `message/x.rsocket.authentication.v0` | Metadata phục vụ cơ chế xác thực theo quy ước RSocket. |
-| `text/plain` | Metadata văn bản đơn giản theo quy ước ứng dụng. |
-| `application/json` | Metadata có cấu trúc JSON theo quy ước ứng dụng. |
+| `message/x.rsocket.composite-metadata.v0` | Container holding multiple metadata entries. |
+| `message/x.rsocket.routing.v0` | Routing metadata, typically carrying the route. |
+| `message/x.rsocket.authentication.v0` | Metadata for authentication mechanisms per RSocket conventions. |
+| `text/plain` | Simple text metadata per application convention. |
+| `application/json` | JSON-structured metadata per application convention. |
 
-Composite metadata đặc biệt hữu ích khi route và các thông tin ngữ cảnh khác cùng xuất hiện trong một request. Việc có nhiều entry không có nghĩa mọi entry đều được mọi handler sử dụng; mỗi thành phần chỉ nên đọc các loại metadata mà nó hiểu và có quyền xử lý.
+Composite metadata is especially useful when routes and other contextual information appear together in a single request. Having multiple entries does not mean every entry is used by every handler; each component should only read the metadata types it understands and is authorized to process.
 
-## 5. Phân biệt MIME type trong SETUP với MIME type của từng entry
+## 5. Distinguishing MIME Types in SETUP from Entry MIME Types
 
-Một điểm dễ nhầm là MIME type container và MIME type của entry bên trong composite metadata có vai trò khác nhau:
+A common point of confusion is that the container MIME type and the MIME type of an entry inside composite metadata serve different roles:
 
-| Vị trí | Ví dụ | Vai trò |
+| Location | Example | Role |
 | --- | --- | --- |
-| Data MIME type trong SETUP | `application/json` | Chọn cách diễn giải phần data của payload. |
-| Metadata MIME type trong SETUP | `message/x.rsocket.composite-metadata.v0` | Báo rằng phần metadata là một container composite. |
-| MIME type của entry composite | `message/x.rsocket.routing.v0` | Chỉ định định dạng và ý nghĩa của một mục metadata bên trong container. |
+| Data MIME type in SETUP | `application/json` | Selects how the payload's data portion is interpreted. |
+| Metadata MIME type in SETUP | `message/x.rsocket.composite-metadata.v0` | Indicates that the metadata portion is a composite container. |
+| Composite entry MIME type | `message/x.rsocket.routing.v0` | Specifies the format and meaning of a single metadata item inside the container. |
 
-Ví dụ, một request có thể dùng JSON cho data và composite metadata cho metadata. Trong composite metadata, route được mã hóa theo routing MIME type, còn correlation ID được mã hóa theo quy ước văn bản. Không nên đặt metadata MIME type trong `SETUP` thành `message/x.rsocket.routing.v0` nếu ứng dụng muốn gửi nhiều entry composite; khi đó peer sẽ diễn giải toàn bộ phần metadata như một loại routing metadata đơn.
+For example, a request can use JSON for data and composite metadata for metadata. Inside composite metadata, the route is encoded using the routing MIME type, while the correlation ID is encoded using a text convention. Do not set the metadata MIME type in `SETUP` to `message/x.rsocket.routing.v0` if the application intends to send multiple composite entries; otherwise, the peer will interpret the entire metadata section as a single routing metadata block.
 
-## 6. Setup payload và metadata của từng request
+## 6. Setup Payload and Per-Request Metadata
 
-`SETUP` có thể mang một payload khởi tạo tùy chọn. Data của payload này được mã hóa theo data MIME type đã khai báo; metadata được diễn giải theo metadata MIME type đã khai báo. Ứng dụng có thể dùng setup payload để gửi thông tin cần thiết ngay khi kết nối bắt đầu, chẳng hạn phiên bản client hoặc thông tin khởi tạo đã được thỏa thuận.
+`SETUP` can carry an optional initial payload. This payload's data is encoded according to the declared data MIME type; its metadata is interpreted according to the declared metadata MIME type. Applications can use the setup payload to send information needed as soon as the connection starts, such as client version or agreed initialization details.
 
-Setup metadata chỉ được gửi trong giai đoạn thiết lập kết nối. Nó không thay thế metadata riêng của từng request. Ví dụ, client có thể gửi danh tính hoặc ngữ cảnh phiên trong setup payload, sau đó mỗi request vẫn mang route, correlation ID và thông tin nghiệp vụ riêng.
+Setup metadata is only sent during connection establishment. It does not replace per-request metadata. For example, a client can send its identity or session context in the setup payload, and then each request still carries its own route, correlation ID, and business data.
 
-| Loại metadata | Thời điểm | Ví dụ |
+| Metadata Type | Timing | Examples |
 | --- | --- | --- |
-| Setup metadata | Khi tạo kết nối | Thông tin client, thông tin xác thực ban đầu, capability theo quy ước ứng dụng. |
-| Request metadata | Với từng tương tác | Route, correlation ID, trace context, tenant hoặc quyền truy cập theo request. |
-| Metadata Push | Trong vòng đời kết nối | Thông tin metadata cấp kết nối được gửi riêng theo cơ chế Metadata Push của RSocket. |
+| Setup metadata | When creating the connection | Client info, initial authentication info, application-agreed capabilities. |
+| Request metadata | With each interaction | Route, correlation ID, trace context, tenant, or per-request access permissions. |
+| Metadata Push | During connection lifecycle | Connection-level metadata sent separately via RSocket's Metadata Push mechanism. |
 
-Metadata Push là frame cấp kết nối, khác với metadata gắn vào payload của một stream. MIME type metadata cấp kết nối đã khai báo trong `SETUP` giúp peer biết cách diễn giải metadata được gửi theo cơ chế này. Không nên dùng Metadata Push như cách thay thế cho dữ liệu nghiệp vụ có thứ tự hoặc metadata cần gắn chính xác với từng request.
+Metadata Push is a connection-level frame, distinct from metadata attached to a stream's payload. The connection-level metadata MIME type declared in `SETUP` tells the peer how to interpret metadata sent via this mechanism. Do not use Metadata Push as a substitute for ordered business data or metadata that must be accurately tied to individual requests.
 
-## 7. Cấu hình MIME type trong Spring Boot
+## 7. Configuring MIME Types in Spring Boot
 
-Spring cung cấp `RSocketRequester` để tạo client và `RSocketStrategies` để quản lý encoder/decoder. Khi xây dựng requester, cần đặt data MIME type và metadata MIME type tương ứng với quy ước của server.
+Spring provides `RSocketRequester` to build clients and `RSocketStrategies` to manage encoders/decoders. When building a requester, set the data MIME type and metadata MIME type to match the server's conventions.
 
-Ví dụ dùng JSON cho data và composite metadata cho metadata:
+Example using JSON for data and composite metadata for metadata:
 
-Giả sử biến `rsocketStrategies` đã được cấu hình với encoder/decoder phù hợp cho JSON và các kiểu metadata mà ứng dụng sử dụng.
+Assume the `rsocketStrategies` variable has already been configured with suitable encoders/decoders for JSON and the metadata types used by the application.
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -195,15 +195,15 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Trong ví dụ, `dataMimeType` chọn định dạng data. `metadataMimeType` chọn container composite để metadata của request có thể chứa nhiều entry. `rsocketStrategies` cung cấp codec tương ứng để chuyển đổi đối tượng Java thành byte và ngược lại. `connectTcp` mở kết nối TCP; nếu dùng WebSocket, hãy chọn phương thức kết nối WebSocket tương ứng với phiên bản Spring đang sử dụng.
+In this example, `dataMimeType` selects the data format. `metadataMimeType` selects the composite container so request metadata can hold multiple entries. `rsocketStrategies` provides the corresponding codecs to convert Java objects to bytes and back. `connectTcp` opens a TCP connection; if using WebSocket, choose the WebSocket connection method corresponding to your Spring version.
 
-Lệnh `.block()` ở đây minh họa việc chờ hoàn tất tạo requester trong một đoạn khởi tạo đơn giản. Không nên gọi `block()` trên event loop hoặc trong đường xử lý reactive của request, vì thao tác blocking có thể làm giảm khả năng phục vụ các stream khác.
+Calling `.block()` here illustrates waiting for requester creation to complete in a simple startup snippet. Do not call `block()` on an event loop or inside a reactive request-processing path, because blocking operations can degrade throughput for other streams.
 
-Nếu cần cấu hình codec riêng, hãy bảo đảm encoder và decoder tương thích với MIME type. Ví dụ, `application/json` cần JSON encoder/decoder; `application/cbor` cần codec CBOR. Cấu hình MIME type mà không có codec tương ứng không làm Spring tự biết cách chuyển đổi đối tượng.
+If configuring custom codecs, ensure the encoder and decoder match the MIME type. For instance, `application/json` requires a JSON encoder/decoder; `application/cbor` requires CBOR codecs. Configuring a MIME type without a matching codec does not make Spring automatically know how to convert objects.
 
-## 8. Gửi request có route và metadata bổ sung
+## 8. Sending Requests with a Route and Additional Metadata
 
-Khi metadata MIME type là composite, một request có thể mang route và metadata tùy chỉnh cùng lúc. Ví dụ:
+When the metadata MIME type is composite, a request can carry a route and custom metadata at the same time. For example:
 
 ```java
 import org.springframework.util.MimeTypeUtils;
@@ -216,66 +216,66 @@ Mono<ProductView> result = requester
     .retrieveMono(ProductView.class);
 ```
 
-Trong ví dụ:
+In this example:
 
-- `.route("inventory.lookup")` thêm routing metadata để chọn handler tương ứng.
-- `.metadata("trace-123", MimeTypeUtils.TEXT_PLAIN)` thêm một entry metadata văn bản.
-- `.data(new ProductQuery(...))` cung cấp data được mã hóa theo data MIME type đã cấu hình.
-- `.retrieveMono(ProductView.class)` yêu cầu tối đa một response và giải mã response thành `ProductView`.
+- `.route("inventory.lookup")` adds routing metadata to select the corresponding handler.
+- `.metadata("trace-123", MimeTypeUtils.TEXT_PLAIN)` adds a plain-text metadata entry.
+- `.data(new ProductQuery(...))` provides data encoded according to the configured data MIME type.
+- `.retrieveMono(ProductView.class)` requests at most one response and decodes it into `ProductView`.
 
-Route và metadata bổ sung là hai entry metadata khác nhau. Khi sử dụng composite metadata, các entry có thể được mã hóa riêng và được peer đọc theo MIME type của từng entry. Cả client và server cần dùng cùng quy ước cho tên route, kiểu metadata và cách diễn giải giá trị.
+The route and additional metadata are two distinct metadata entries. When using composite metadata, entries can be encoded separately and read by the peer according to each entry's MIME type. Both client and server must follow the same conventions for route names, metadata types, and value interpretation.
 
-## 9. Tính tương thích giữa hai phía
+## 9. Compatibility Between Peers
 
-Một kết nối có thể mở thành công ở tầng TCP hoặc WebSocket nhưng vẫn gặp lỗi khi giải mã payload. Nguyên nhân thường là hai phía không thống nhất MIME type, codec hoặc cấu trúc dữ liệu.
+A connection can open successfully at the TCP or WebSocket layer and still fail when decoding payloads. The root cause is usually that the two sides do not agree on MIME types, codecs, or data structures.
 
-Hãy kiểm tra các điểm sau khi thiết kế hợp đồng kết nối:
+Check the following points when designing the connection contract:
 
-1. Bên khởi tạo khai báo data MIME type mà server hỗ trợ.
-2. Hai phía thống nhất metadata MIME type là một định dạng đơn hay composite metadata.
-3. Nếu dùng composite metadata, cả hai phía hiểu MIME type và cấu trúc của từng entry cần thiết.
-4. JSON, CBOR hoặc định dạng nhị phân có encoder/decoder tương thích ở cả hai phía.
-5. Các trường trong DTO có quy tắc tương thích phiên bản, giá trị mặc định và xử lý trường không nhận diện.
-6. Setup payload và request metadata không bị nhầm lẫn về thời điểm và phạm vi áp dụng.
+1. The initiator declares a data MIME type supported by the server.
+2. Both sides agree on whether the metadata MIME type is a single format or composite metadata.
+3. If using composite metadata, both sides understand the MIME type and structure of every required entry.
+4. JSON, CBOR, or binary formats have compatible encoders/decoders on both sides.
+5. DTO fields have version compatibility rules, default values, and handling for unrecognized fields.
+6. Setup payloads and request metadata are not confused in terms of timing and scope.
 
-MIME type là một phần của hợp đồng kết nối. Nếu cần thay đổi định dạng data hoặc cách đóng gói metadata, hãy triển khai thay đổi có kiểm soát ở cả hai phía. Không nên chỉ thay encoder ở một dịch vụ rồi kỳ vọng peer tự phát hiện định dạng mới.
+MIME types are part of the connection contract. If you need to change the data format or metadata packaging, roll out the change in a controlled manner on both sides. Do not change an encoder in just one service and expect the peer to auto-detect the new format.
 
-### Xử lý khi không tương thích
+### Handling Incompatibility
 
-Nếu peer không chấp nhận setup hoặc không thể sử dụng các tham số trong `SETUP`, kết nối có thể bị từ chối bằng lỗi setup. Nếu setup được chấp nhận nhưng một payload về sau không thể giải mã, lỗi có thể xuất hiện ở tầng xử lý payload hoặc ứng dụng. Vì vậy, cần ghi log thông tin chẩn đoán như data MIME type, metadata MIME type, route và loại lỗi; tránh ghi toàn bộ payload nhạy cảm hoặc token xác thực.
+If a peer rejects setup or cannot use the parameters in `SETUP`, the connection may be rejected with a setup error. If setup is accepted but a later payload cannot be decoded, the error may surface at the payload-processing or application layer. Therefore, log diagnostic information such as data MIME type, metadata MIME type, route, and error type; avoid logging full sensitive payloads or authentication tokens.
 
-Khi thay đổi hợp đồng, có thể dùng version trong DTO hoặc metadata để hỗ trợ nhiều phiên bản trong giai đoạn chuyển tiếp. Version ứng dụng không thay thế MIME type: MIME type cho biết cách giải mã byte, còn version nghiệp vụ cho biết cấu trúc và ý nghĩa của dữ liệu sau khi giải mã.
+When evolving contracts, you can use a version in the DTO or metadata to support multiple versions during a transition period. An application version does not replace a MIME type: the MIME type tells how to decode bytes, whereas the business version specifies the structure and meaning of the data after decoding.
 
-## 10. Bảo mật và dữ liệu nhạy cảm trong metadata
+## 10. Security and Sensitive Data in Metadata
 
-Metadata thường được dùng cho thông tin xác thực, tenant, tracing hoặc định tuyến nên có thể chứa dữ liệu nhạy cảm. MIME type chỉ mô tả định dạng; nó không mã hóa, ký hoặc xác thực nội dung metadata.
+Metadata is often used for authentication info, tenant context, tracing, or routing, so it can contain sensitive data. A MIME type only describes format; it does not encrypt, sign, or authenticate metadata content.
 
-Một số nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Dùng TLS khi kết nối qua mạng không đáng tin cậy để bảo vệ dữ liệu truyền tải.
-- Chỉ đưa vào metadata những trường cần thiết cho định tuyến hoặc xử lý; tránh nhét toàn bộ hồ sơ người dùng hay bí mật ứng dụng vào metadata.
-- Không ghi token, mật khẩu hoặc nội dung xác thực đầy đủ vào log.
-- Xác minh metadata ở phía server; không xem tenant ID, user ID hoặc role do client gửi là bằng chứng quyền truy cập.
-- Giới hạn kích thước metadata và kiểm tra giá trị đầu vào để tránh lạm dụng bộ nhớ hoặc parser.
+- Use TLS when connecting over untrusted networks to protect data in transit.
+- Include only fields necessary for routing or processing in metadata; avoid stuffing full user profiles or application secrets into metadata.
+- Do not log tokens, passwords, or full authentication payloads.
+- Verify metadata on the server; do not treat client-sent tenant IDs, user IDs, or roles as proof of access rights.
+- Limit metadata size and validate input values to prevent memory or parser abuse.
 
-Thông tin xác thực gửi trong setup metadata có phạm vi gắn với lần tạo kết nối. Nếu thông tin hết hạn hoặc quyền thay đổi, ứng dụng cần có quy tắc làm mới, tạo kết nối mới hoặc xác minh quyền ở từng request tùy mô hình bảo mật. Không nên giả định metadata setup tự cập nhật theo phiên người dùng.
+Authentication credentials sent in setup metadata are scoped to connection creation. If credentials expire or permissions change, the application needs rules to refresh them, open a new connection, or verify permissions per request depending on the security model. Do not assume setup metadata automatically updates with the user session.
 
-## 11. Kiểm thử MIME type và codec
+## 11. Testing MIME Types and Codecs
 
-Kiểm thử không chỉ xác nhận kết nối được tạo thành công. Cần xác nhận data và metadata thực sự được mã hóa, giải mã theo MIME type đã khai báo.
+Testing should not only confirm that a connection opens successfully. You must verify that data and metadata are actually encoded and decoded according to the declared MIME types.
 
-Các trường hợp nên có:
+Test cases should include:
 
-- Client và server cùng dùng `application/json`, gửi và nhận DTO đúng giá trị.
-- Data MIME type không tương thích được phát hiện và tạo lỗi có thể chẩn đoán.
-- Metadata đơn được giải mã theo đúng MIME type.
-- Composite metadata có nhiều entry; route và metadata tùy chỉnh được đọc đúng.
-- Setup payload được giải mã theo MIME type đã khai báo trong `SETUP`.
-- Request metadata khác setup metadata về phạm vi và thời điểm.
-- Dữ liệu sai schema hoặc metadata thiếu trường bắt buộc được xử lý an toàn.
-- Log không để lộ token hoặc dữ liệu nhạy cảm khi có lỗi giải mã.
+- Client and server both using `application/json`, sending and receiving DTOs with expected values.
+- Incompatible data MIME types detected and producing diagnosable errors.
+- Single metadata decoded according to the correct MIME type.
+- Composite metadata with multiple entries; route and custom metadata read properly.
+- Setup payload decoded according to the MIME types declared in `SETUP`.
+- Request metadata differing from setup metadata in scope and timing.
+- Schema-invalid data or metadata missing required fields handled safely.
+- Logs not exposing tokens or sensitive data when decoding errors occur.
 
-Ví dụ kiểm thử một pipeline JSON bằng Reactor có thể kiểm tra giá trị sau giải mã:
+For example, testing a JSON pipeline with Reactor can verify values after decoding:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -299,31 +299,31 @@ class ProductQueryTest {
 }
 ```
 
-Đây là ví dụ kiểm tra ở tầng client sau khi codec đã giải mã response. Với kiểm thử tích hợp, nên chạy cả RSocket server và requester để xác nhận MIME type trong `SETUP`, codec và composite metadata tương thích xuyên suốt.
+This is an example checking at the client layer after the codec has decoded the response. For integration tests, run both an RSocket server and requester to verify that MIME types in `SETUP`, codecs, and composite metadata are compatible end-to-end.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Nhầm MIME type với codec.** Khai báo `application/json` chỉ mô tả định dạng. Cần encoder/decoder thực hiện chuyển đổi byte và đối tượng.
+**Confusing MIME types with codecs.** Declaring `application/json` only describes the format. An encoder/decoder is still required to convert between bytes and objects.
 
-**Dùng metadata MIME type đơn nhưng gửi composite metadata.** Nếu toàn bộ metadata được khai báo là một loại đơn, peer sẽ diễn giải theo loại đó và không tự phân tích các entry composite.
+**Using a single metadata MIME type while sending composite metadata.** If the whole metadata section is declared as a single type, the peer will interpret it as that type and will not automatically parse composite entries.
 
-**Nhầm MIME type container với MIME type entry.** `message/x.rsocket.composite-metadata.v0` là định dạng của container; `message/x.rsocket.routing.v0` mô tả một entry routing bên trong container.
+**Confusing the container MIME type with an entry MIME type.** `message/x.rsocket.composite-metadata.v0` is the container format; `message/x.rsocket.routing.v0` describes a routing entry inside the container.
 
-**Cho rằng MIME type được thương lượng tự động.** Bên khởi tạo khai báo trong `SETUP`; hai phía phải tương thích theo hợp đồng đã thống nhất.
+**Assuming MIME types are auto-negotiated.** The initiator declares them in `SETUP`; both sides must be compatible according to the agreed contract.
 
-**Đưa mọi thông tin vào setup metadata.** Setup metadata có phạm vi cấp kết nối. Route và correlation ID thường thuộc từng request và cần được gửi ở metadata của request tương ứng.
+**Putting everything into setup metadata.** Setup metadata is connection-scoped. Routes and correlation IDs usually belong to individual requests and should be sent in the corresponding request's metadata.
 
-**Xem metadata là đáng tin cậy.** Metadata đến từ client vẫn phải được xác thực và phân quyền ở server. MIME type không cung cấp bảo mật.
+**Treating metadata as trusted.** Metadata coming from the client must still be authenticated and authorized on the server. MIME types do not provide security.
 
-**Chỉ kiểm tra kết nối TCP mở thành công.** Transport hoạt động không chứng minh codec, schema và metadata đều tương thích. Cần kiểm thử payload thực tế.
+**Only testing that a TCP connection opens successfully.** A working transport does not prove codecs, schemas, and metadata are compatible. Actual payloads must be tested.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `SETUP` là frame cấp kết nối, stream ID bằng `0`, do bên khởi tạo gửi khi bắt đầu kết nối RSocket.
-- Data MIME type mô tả định dạng phần data; metadata MIME type mô tả cách diễn giải phần metadata.
-- MIME type không tự serialize, deserialize, xác thực schema hoặc bảo vệ nội dung.
-- `application/json`, `application/cbor` và `application/octet-stream` là các ví dụ data MIME type thường dùng.
-- `message/x.rsocket.composite-metadata.v0` cho phép một phần metadata chứa nhiều entry có MIME type riêng.
-- Setup payload được gửi khi tạo kết nối; request metadata được gửi theo từng tương tác; Metadata Push là frame cấp kết nối riêng.
-- Trong Spring Boot, `RSocketRequester.Builder` cấu hình data MIME type và metadata MIME type; `RSocketStrategies` cung cấp encoder/decoder tương thích.
-- Hai phía cần thống nhất MIME type, codec, cấu trúc DTO và quy tắc metadata; cần kiểm thử cả trường hợp không tương thích và bảo vệ thông tin nhạy cảm.
+- `SETUP` is a connection-level frame with stream ID `0`, sent by the initiator at the start of an RSocket connection.
+- Data MIME type describes the format of the data portion; metadata MIME type describes how the metadata portion is interpreted.
+- MIME types do not automatically serialize, deserialize, validate schemas, or protect content.
+- `application/json`, `application/cbor`, and `application/octet-stream` are commonly used data MIME type examples.
+- `message/x.rsocket.composite-metadata.v0` allows a metadata section to hold multiple entries with separate MIME types.
+- Setup payloads are sent when creating a connection; request metadata is sent per interaction; Metadata Push is a separate connection-level frame.
+- In Spring Boot, `RSocketRequester.Builder` configures data MIME type and metadata MIME type; `RSocketStrategies` supplies compatible encoders/decoders.
+- Both sides must agree on MIME types, codecs, DTO structures, and metadata rules; test incompatibility cases as well as protection of sensitive data.

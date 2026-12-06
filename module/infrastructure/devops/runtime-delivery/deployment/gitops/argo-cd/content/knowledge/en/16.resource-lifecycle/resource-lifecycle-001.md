@@ -1,78 +1,78 @@
-# Xác định quyền sở hữu tài nguyên bằng resource tracking
+# Identifying Resource Ownership via Resource Tracking
 
-Resource tracking là cơ chế Argo CD liên kết những resource live với Application quản lý chúng. Liên kết này giúp hệ thống đối chiếu desired/live, nhận diện tài nguyên không còn trong nguồn và xử lý vòng đời theo cấu hình.
+Resource tracking is the mechanism Argo CD uses to associate live resources with the Application managing them. This association enables the system to compare desired/live state, detect resources that are no longer in the source, and handle their lifecycle according to configuration.
 
-Trước khi sửa, chuyển giao hoặc prune một object, người vận hành cần xác định Application nào đang theo dõi nó và bằng chứng nào làm cơ sở cho kết luận đó. Một namespace đích, tên file hoặc label ứng dụng thông thường chưa đủ để chứng minh ownership theo Argo CD.
+Before modifying, handing over, or pruning an object, an operator must identify which Application is tracking it and what evidence supports that conclusion. A target namespace, filename, or ordinary application label alone is not enough to prove ownership under Argo CD.
 
-Bài học thuộc chương **Vòng đời tài nguyên** của module **DEVOPS_ARGO_CD**, tập trung vào cách đọc tracking metadata và nối nó với nguồn Git, trạng thái Application cùng trách nhiệm vận hành.
+This lesson belongs to the **Resource Lifecycle** chapter of the **DEVOPS_ARGO_CD** module, focusing on how to read tracking metadata and connect it to the Git source, Application state, and operational responsibilities.
 
-## 1. Phân biệt bốn loại quan hệ quản lý
+## 1. Distinguishing Four Types of Management Relationships
 
-| Quan hệ | Câu hỏi | Dữ liệu thường xem |
+| Relationship | Question | Data Typically Inspected |
 |---|---|---|
-| Argo CD resource tracking | Object live được liên kết với Application nào? | Tracking annotation/label theo cấu hình |
-| Kubernetes owner/dependent | Object này do resource cha nào sở hữu theo API? | `metadata.ownerReferences` |
-| Field management | Workflow nào quản lý từng nhóm field? | `metadata.managedFields` |
-| Quyền truy cập | Danh tính nào được phép đọc/ghi/xóa? | RBAC và credential thực thi |
+| Argo CD resource tracking | Which Application is the live object linked to? | Configured tracking annotation/label |
+| Kubernetes owner/dependent | Which parent resource owns this object via the API? | `metadata.ownerReferences` |
+| Field management | Which workflow manages each group of fields? | `metadata.managedFields` |
+| Access permissions | Which identity is allowed to read/write/delete? | RBAC and execution credentials |
 
-Những quan hệ có thể cùng tồn tại nhưng không thay thế nhau. Ví dụ Deployment thuộc Application, ReplicaSet có ownerReference tới Deployment, còn replica count có thể do một workflow autoscaling duy trì.
+These relationships can coexist, but they do not replace one another. For example, a Deployment belongs to an Application, a ReplicaSet has an ownerReference to the Deployment, and the replica count may be maintained by an autoscaling workflow.
 
-OwnerReferences phục vụ quan hệ owner/dependent của Kubernetes; resource tracking không phải việc Argo CD tạo ownerReference từ mọi workload tới Application. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+OwnerReferences serve Kubernetes owner/dependent relationships; resource tracking does not mean Argo CD creates an ownerReference from every workload to the Application. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
 
-### Theo dõi một object không có nghĩa quyết định mọi field
+### Tracking an Object Does Not Mean Controlling Every Field
 
-ManagedFields ghi nhận quản lý field theo workflow, đặc biệt trong server-side apply. Nó có vai trò khác với liên kết object/Application. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+ManagedFields records field management per workflow, especially in server-side apply. It serves a different role from the object/Application association. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Tương tự, tracking không cấp quyền RBAC và không ngăn một danh tính khác có quyền API ghi vào cùng resource. Cần thiết kế phạm vi quản lý ngoài việc đọc metadata.
+Similarly, tracking does not grant RBAC permissions and does not prevent another identity with API permissions from writing to the same resource. Management scope must be designed beyond reading metadata.
 
-## 2. Bắt đầu bằng định danh resource đầy đủ
+## 2. Starting with the Full Resource Identity
 
-Trước khi tìm Application, chốt đối tượng đang điều tra:
+Before searching for an Application, pin down the object under investigation:
 
 ```text
 Cluster
 API group + kind
-Namespace nếu resource có phạm vi namespace
+Namespace if the resource is namespaced
 Name
-UID nếu cần phân biệt những lần tạo lại
+UID if needed to distinguish recreations
 ```
 
-Hai ConfigMap cùng tên ở hai namespace không phải cùng object. Hai resource cùng tên trên hai cluster cũng không phải cùng object. UID giúp nhận ra object cũ đã bị xóa và tên đó được tạo lại.
+Two ConfigMaps with the same name in two namespaces are not the same object. Two resources with the same name on two clusters are not the same object either. The UID helps detect when an old object was deleted and that name was recreated.
 
-Bản ghi ví dụ:
+Example record:
 
 ```text
 Cluster: staging-cluster
 Group/kind: apps/Deployment
 Namespace/name: catalog-staging/catalog-api
-UID: giá trị đọc từ object live
+UID: value read from the live object
 ```
 
-Nếu chỉ gửi ảnh cây resource không có cluster hoặc namespace, người nhận có thể gắn ownership với sai môi trường.
+If you only share a resource tree screenshot without the cluster or namespace, the recipient may associate ownership with the wrong environment.
 
-### Desired là một bằng chứng khác với live tracking
+### Desired State Is Different Evidence from Live Tracking
 
-Resource đang xuất hiện trong nguồn Application cho biết ý định khai báo hiện tại. Tracking metadata trên live cho biết liên kết đang được hệ thống nhận diện.
+A resource appearing in an Application's source indicates the current declarative intent. Tracking metadata on the live object indicates the association currently recognized by the system.
 
-Resource mới chưa có live, resource vừa chuyển nguồn hoặc object bị công cụ khác sửa metadata cần được đọc cả hai phía. Đừng kết luận “không có tracking nên Argo CD không bao giờ chạm tới” nếu một Application vẫn đang khai báo cùng danh tính đó.
+New resources not yet live, recently migrated resources, or objects whose metadata was modified by another tool must be checked on both sides. Do not conclude "there is no tracking so Argo CD will never touch it" if an Application is still declaring that same identity.
 
-## 3. Ba phương pháp tracking chính
+## 3. Three Primary Tracking Methods
 
-Argo CD hỗ trợ các phương pháp:
+Argo CD supports the following methods:
 
-| Phương pháp | Dữ liệu dùng để nhận diện liên kết |
+| Method | Data Used to Identify the Association |
 |---|---|
-| `annotation` | Annotation tracking có thông tin resource |
-| `annotation+label` | Annotation dùng cho tracking, label bổ sung phục vụ thông tin/tích hợp |
-| `label` | Label theo key được cấu hình |
+| `annotation` | Tracking annotation containing resource information |
+| `annotation+label` | Annotation used for tracking; additional label for informational/integration purposes |
+| `label` | Label under the configured key |
 
-Tài liệu hiện hành mô tả annotation là phương pháp mặc định. Tuy nhiên, hệ thống đã cài có thể dùng cấu hình tường minh hoặc hành vi mặc định theo phiên bản trước. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Current documentation describes annotation as the default method. However, an installed instance may use an explicit configuration or the default behavior from an earlier version. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Đọc cấu hình hiệu lực trước khi suy từ một key quen thuộc. Trong `annotation+label`, label có mặt không có nghĩa nó là nguồn quyết định tracking.
+Read the effective configuration before inferring from a familiar key. In `annotation+label`, the presence of a label does not mean it is the authoritative source for tracking.
 
-### Cấu hình thuộc instance, không chỉ một Application
+### Configuration Belongs to the Instance, Not Just One Application
 
-Những key liên quan trong Argo CD ConfigMap gồm:
+Relevant keys in the Argo CD ConfigMap include:
 
 ```yaml
 data:
@@ -80,11 +80,11 @@ data:
   application.instanceLabelKey: app.kubernetes.io/instance
 ```
 
-Đây là đoạn minh họa vị trí cấu hình, không phải yêu cầu thay toàn bộ ConfigMap của một instance đang hoạt động. Đối chiếu tài liệu cấu hình cùng phiên bản. [argocd-cm reference](https://raw.githubusercontent.com/argoproj/argo-cd/stable/docs/operator-manual/argocd-cm.yaml).
+This snippet illustrates where the configuration lives, not a request to replace the entire ConfigMap of a running instance. Cross-check the configuration documentation for the matching version. [argocd-cm reference](https://raw.githubusercontent.com/argoproj/argo-cd/stable/docs/operator-manual/argocd-cm.yaml).
 
-## 4. Đọc tracking annotation theo danh tính nó tham chiếu
+## 4. Reading the Tracking Annotation by the Identity It References
 
-Annotation thường gặp:
+A common annotation:
 
 ```yaml
 metadata:
@@ -92,71 +92,71 @@ metadata:
     argocd.argoproj.io/tracking-id: catalog-staging:apps/Deployment:catalog-staging/catalog-api
 ```
 
-Có thể đọc ví dụ thành:
+This example can be read as:
 
 ```text
-Application được tham chiếu: catalog-staging
-Group/kind:                 apps/Deployment
-Namespace/name:             catalog-staging/catalog-api
+Referenced Application: catalog-staging
+Group/kind:             apps/Deployment
+Namespace/name:         catalog-staging/catalog-api
 ```
 
-Đối với core API group, phần group có thể trống:
+For the core API group, the group portion may be empty:
 
 ```yaml
 argocd.argoproj.io/tracking-id: tracking-lab:/ConfigMap:gitops-tracking-lab/tracking-owned
 ```
 
-Đây là ví dụ để đọc, không phải hướng dẫn tự đóng dấu nhận quyền lên object đang dùng chung. Tracking ID nên được đối chiếu với metadata do đường sync thật tạo ra và cấu hình instance.
+This is an example for reading, not an instruction to manually stamp ownership onto a shared object. The tracking ID should be cross-checked against metadata produced by a real sync path and the instance configuration.
 
-Cơ chế build/parse tracking ID ghi nhận Application, group, kind, namespace và name. [Resource tracking implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/util/argo/resource_tracking.go).
+The tracking ID build/parse mechanism records the Application, group, kind, namespace, and name. [Resource tracking implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/util/argo/resource_tracking.go).
 
-### Không suy API version từ annotation
+### Do Not Infer API Version from the Annotation
 
-Tracking ID không phải bản ghi toàn bộ nguồn triển khai hoặc cấu hình API. Để biết version nguồn/manifest, đọc Application và operation tương ứng.
+A tracking ID is not a record of the entire deployment source or API configuration. To know the source/manifest version, read the corresponding Application and operation.
 
-Với resource cấp cluster hoặc Application được cấu hình ở namespace khác mặc định, đừng tự dựng chuỗi theo trí nhớ. Đọc giá trị hệ thống thực sự tạo và quy tắc của phiên bản đang vận hành.
+For cluster-scoped resources or Applications configured in a non-default namespace, do not construct the string from memory. Read the value the system actually generates and the rules of the running version.
 
-## 5. Label tracking và label nghiệp vụ có thể khác nhau
+## 5. Tracking Labels and Business Labels Can Differ
 
-Trong mode label, key mặc định quen thuộc là:
+In label mode, the familiar default key is:
 
 ```text
 app.kubernetes.io/instance
 ```
 
-Instance có thể chọn key khác, chẳng hạn:
+An instance can choose a different key, such as:
 
 ```yaml
 data:
   application.instanceLabelKey: argocd.argoproj.io/instance
 ```
 
-Một chart hoặc operator cũng có thể dùng instance label cho mục đích riêng. Nếu trùng key có ý nghĩa tracking, việc đổi label có thể ảnh hưởng liên kết mà Argo CD nhận diện.
+A chart or operator may also use the instance label for its own purposes. If it collides with the key that has tracking meaning, changing the label can affect the association recognized by Argo CD.
 
-### Label có ràng buộc của Kubernetes
+### Labels Have Kubernetes Constraints
 
-Label value có giới hạn và cú pháp riêng, gồm giới hạn độ dài 63 ký tự. Do đó, không mặc định tên Application dài sẽ luôn được biểu diễn nguyên vẹn trong label. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Label values have specific limits and syntax rules, including a 63-character length limit. Therefore, do not assume a long Application name will always be represented intact in a label. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Hành vi validation hoặc rút gọn cần được đối chiếu theo mode/phiên bản; đừng dùng prefix bị cắt làm định danh duy nhất. Annotation+label có thể cung cấp label thông tin nhưng vẫn dùng annotation làm nguồn tracking.
+Validation or truncation behavior must be checked against the specific mode and version; do not use a truncated prefix as a unique identifier. `annotation+label` can provide an informational label while still using the annotation as the tracking source.
 
-### Tách key theo mục đích vận hành
+### Separate Keys by Operational Purpose
 
-Một key như `learning.example.com/application` có thể phục vụ phân loại trong lab. Nó không trở thành tracking key chỉ vì giá trị trùng tên Application.
+A key like `learning.example.com/application` may serve for classification in a lab. It does not become a tracking key just because its value matches an Application name.
 
-Khi thay instance label key trong hệ thống thật, cần review những selector của Service, workload, NetworkPolicy hoặc tích hợp đang tham chiếu key cũ. Không sửa key tracking toàn instance như một cách xử lý cục bộ chưa được kiểm kê.
+When changing the instance label key in a real system, review selectors on Services, workloads, NetworkPolicies, or integrations that reference the old key. Do not modify an instance-wide tracking key as an uninventoried local fix.
 
-## 6. Nhiều Argo CD instance cần ngữ cảnh installation
+## 6. Multiple Argo CD Instances Require Installation Context
 
-Hai instance có thể cùng kết nối một cluster. Tên Application giống nhau ở hai nơi chưa đủ để xác định ai quản lý một object.
+Two instances can connect to the same cluster. An identical Application name in two places is not enough to determine who manages an object.
 
-Cấu hình liên quan:
+Relevant configuration:
 
 ```yaml
 data:
   installationID: staging-delivery
 ```
 
-Resource được quản lý theo cơ chế tương ứng có thể mang annotation:
+Resources managed under the corresponding mechanism may carry the annotation:
 
 ```yaml
 metadata:
@@ -164,113 +164,113 @@ metadata:
     argocd.argoproj.io/installation-id: staging-delivery
 ```
 
-Installation ID giúp phân biệt phạm vi nhận diện giữa các cài đặt. Nó vẫn không phải khóa ngăn mọi API write từ instance khác hoặc công cụ ngoài.
+Installation ID helps distinguish recognition scope across installations. It is still not a lock preventing API writes from another instance or external tool.
 
-Khi điều tra, ghi:
+When investigating, record:
 
 ```text
 Argo CD instance → installation ID → Application → resource identity
 ```
 
-Nếu không có quyền xem cấu hình instance, phối hợp với bên vận hành Argo CD để xác nhận. Đừng suy một instance là owner chỉ vì nó có thể kết nối cluster hoặc hiển thị object trên một màn hình.
+If you lack permission to view the instance configuration, coordinate with the Argo CD operators to confirm. Do not infer an instance is the owner just because it can connect to the cluster or displays the object on a screen.
 
-### Không đổi installation ID để chuyển giao âm thầm
+### Do Not Change the Installation ID for a Silent Handover
 
-Thay ID là thay đổi ở phạm vi hệ thống nhận diện. Cần kiểm kê resource hiện hữu, kế hoạch metadata mới và việc đối chiếu sau chuyển đổi.
+Changing the ID is a system-wide recognition change. You need an inventory of existing resources, a plan for new metadata, and post-transition reconciliation.
 
-Khi nhiều instance vẫn cùng khai báo một object, đổi cách nhận diện chưa sửa việc nguồn desired đang cạnh tranh.
+When multiple instances still declare the same object, changing how they identify it does not fix competing desired states.
 
-## 7. Annotation được sao chép có thể không tham chiếu chính object
+## 7. A Copied Annotation May Not Reference the Object Itself
 
-Giả sử một công cụ sao chép ConfigMap từ namespace nguồn sang namespace khác và giữ nguyên annotation:
+Suppose a tool copies a ConfigMap from a source namespace to another namespace and preserves the annotation:
 
 ```text
-Object gốc: namespace-a/settings
-Tracking:   app-a:/ConfigMap:namespace-a/settings
+Original object: namespace-a/settings
+Tracking:        app-a:/ConfigMap:namespace-a/settings
 
-Object sao chép: namespace-b/settings
-Tracking còn nguyên: app-a:/ConfigMap:namespace-a/settings
+Copied object: namespace-b/settings
+Preserved tracking: app-a:/ConfigMap:namespace-a/settings
 ```
 
-Với annotation-based tracking, tracking trên bản sao không khớp danh tính bản sao. Tài liệu mô tả trường hợp này không tác động sync status và không được đánh dấu prune như một resource tự tham chiếu hợp lệ của Application gốc.
+With annotation-based tracking, the tracking on the copy does not match the copy's identity. Documentation notes that this case does not affect sync status and is not marked for pruning as a valid self-referencing resource of the original Application.
 
-Điều này hỗ trợ những công cụ sao chép resource giữa namespace. Tuy nhiên, quan sát được annotation không tự đủ để gọi bản sao là resource được Application gốc quản lý theo cách giống bản gốc.
+This supports tools that replicate resources across namespaces. However, observing the annotation alone is not enough to call the copy a resource managed by the original Application in the same way as the original.
 
-### Đối chiếu đủ group/kind/namespace/name
+### Cross-Check Full group/kind/namespace/name
 
-Nếu chỉ tách tên Application từ đầu chuỗi rồi bỏ phần resource phía sau, bạn có thể bỏ sót điểm quan trọng nhất trong trường hợp sao chép.
+If you only extract the Application name from the start of the string and ignore the resource portion after it, you can miss the most important point in a replication scenario.
 
-Trong controller có logic xác định resource tự tham chiếu trước khi đưa vào những quyết định đối chiếu liên quan. [Resource state processing](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/state.go).
+The controller contains logic to verify self-referencing resources before feeding them into related reconciliation decisions. [Resource state processing](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/state.go).
 
-Không tạo annotation sai danh tính để cố tránh prune. Nó làm mất độ tin cậy của bằng chứng và chưa xác định ai chịu trách nhiệm cập nhật object.
+Do not craft an annotation with a mismatched identity to try to avoid pruning. It undermines the reliability of evidence and fails to establish who is responsible for updating the object.
 
-## 8. Cây resource không chỉ chứa resource được khai báo trực tiếp
+## 8. The Resource Tree Contains More Than Directly Declared Resources
 
-Một Application có thể khai báo Deployment nhưng UI còn hiển thị ReplicaSet và Pod nhờ quan hệ của Kubernetes:
+An Application may declare a Deployment, yet the UI also displays ReplicaSets and Pods through Kubernetes relationships:
 
 ```mermaid
 flowchart TD
-    A[Application] -->|tracking và desired| B[Deployment]
+    A[Application] -->|tracking and desired| B[Deployment]
     B -->|ownerReferences| C[ReplicaSet]
     C -->|ownerReferences| D[Pod]
 ```
 
-Những cạnh không có cùng nghĩa. Argo CD có thể quan sát resource con mà không có manifest Git riêng cho từng Pod đó.
+The edges do not have the same meaning. Argo CD can observe child resources without having a separate Git manifest for each Pod.
 
-Trước khi sửa hoặc đưa resource con vào repository, hỏi:
+Before editing or adding a child resource to the repository, ask:
 
-- Nó do controller nào tạo?
-- Desired nên nằm ở resource cha hay ở object con?
-- Nếu sửa con, controller cha có tạo lại hoặc ghi đè không?
-- Nó có tracking riêng hay chỉ xuất hiện qua quan hệ cha/con?
+- Which controller created it?
+- Should the desired state live on the parent resource or on the child object?
+- If the child is modified, will the parent controller recreate or overwrite it?
+- Does it have its own tracking, or does it only appear via a parent/child relationship?
 
-### Operator và tài sản được sinh
+### Operators and Generated Assets
 
-Với custom resource, operator có thể tạo Deployment, Secret hoặc tài nguyên ngoài cluster. Tracking CR không tự là bản kê đầy đủ mọi tài sản hoặc hiệu ứng do operator thực hiện.
+For custom resources, an operator may create Deployments, Secrets, or off-cluster resources. Tracking the CR is not automatically a complete inventory of every asset or effect performed by the operator.
 
-Muốn xử lý lifecycle, nối Application với CR, CR với controller/tài nguyên sinh ra và hợp đồng cleanup của operator. Không dùng hình cây làm bằng chứng rằng mọi đối tượng có cùng cách prune.
+To handle the lifecycle, connect the Application to the CR, the CR to the controller/generated resources, and the operator's cleanup contract. Do not use the tree view as proof that every object follows the same pruning behavior.
 
-## 9. Từ tracking tới quyết định prune có thêm điều kiện
+## 9. From Tracking to a Prune Decision Involves Additional Conditions
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Object live được nhận diện thuộc Application
+Live object identified as belonging to the Application
                  +
-Không còn danh tính tương ứng trong desired hiện tại
+No matching identity remaining in current desired state
                  ↓
-Ứng viên cần đánh giá pruning
+Candidate for pruning evaluation
 ```
 
-Còn phải xét quyền, lựa chọn prune, scope operation, options giữ resource, yêu cầu xác nhận và lifecycle Kubernetes. Tracking không phải lệnh xóa ngay lập tức.
+You must still evaluate permissions, prune options, operation scope, resource retention options, confirmation requirements, and the Kubernetes lifecycle. Tracking is not an immediate delete command.
 
-Ngược lại, object không được Application này theo dõi và không thuộc desired của nó không tự trở thành đối tượng prune chỉ vì ở cùng namespace đích.
+Conversely, an object not tracked by this Application and not in its desired state does not automatically become a prune target simply by residing in the same target namespace.
 
-### Tracking sai có hai kiểu hệ quả
+### Incorrect Tracking Has Two Types of Consequences
 
-| Hệ quả | Ví dụ điều tra |
+| Consequence | Investigation Example |
 |---|---|
-| Nhận sai phạm vi | Label do công cụ khác sao chép bị hiểu như ownership |
-| Mất liên kết cần có | Metadata bị xóa/đổi khiến resource cũ khó được nhận diện |
+| Misidentified scope | A label copied by another tool is misinterpreted as ownership |
+| Missing required association | Deleted/altered metadata makes old resources hard to identify |
 
-Cả hai đều cần sửa nguồn gốc metadata và phạm vi quản lý. Không chỉ làm cho màu sync chuyển xanh rồi bỏ những object chưa có bên chịu trách nhiệm.
+Both require fixing the root cause of metadata and management scope. Do not simply turn the sync status green and leave objects without an accountable owner.
 
-### Ownership dùng cho quyết định lifecycle cần thêm con người
+### Ownership Used for Lifecycle Decisions Still Requires Humans
 
-Báo cáo “được Application A tracking” là kết luận kỹ thuật. Trước xóa một resource có dữ liệu hoặc dùng chung, vẫn cần biết ai đang sử dụng và ai có trách nhiệm chuyển giao/khôi phục.
+Reporting "tracked by Application A" is a technical conclusion. Before deleting a resource with data or shared usage, you still need to know who is using it and who is responsible for handover or recovery.
 
-## 10. Một resource có hai Application cùng khai báo
+## 10. One Resource Declared by Two Applications
 
-Nếu hai source render cùng cluster/group/kind/namespace/name, có thể hình thành cạnh tranh trên cùng object dù tên Application khác nhau.
+If two sources render the same cluster/group/kind/namespace/name, contention over the same object can occur even if the Application names differ.
 
-Triệu chứng có thể gồm:
+Symptoms may include:
 
-- Tracking metadata đổi qua lại.
-- Cấu hình live thay đổi sau những operation khác nhau.
-- Hai Application có diff khó giải thích.
-- Một Application thấy resource đang liên kết với Application khác.
+- Tracking metadata toggling back and forth.
+- Live configuration changing after different operations.
+- Two Applications showing hard-to-explain diffs.
+- One Application seeing the resource linked to another Application.
 
-Có thể dùng cơ chế bảo vệ phù hợp:
+An appropriate safeguard can be used:
 
 ```yaml
 spec:
@@ -279,76 +279,76 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Tùy chọn này giúp thất bại sync khi Argo CD phát hiện resource đã được Application khác áp dụng. Nó không thay toàn bộ việc thiết kế ownership hoặc bảo vệ khỏi công cụ ngoài Argo CD. [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+This option causes sync to fail when Argo CD detects the resource has already been applied by another Application. It does not replace ownership design or protect against tools outside Argo CD. [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-### Chuyển giao cần sửa cả hai đầu
+### Handover Requires Updating Both Ends
 
-Không chỉ đổi annotation từ tên A sang tên B. Một kế hoạch chuyển giao nên xác định nguồn nào ngừng khai báo, thao tác nào có thể prune, nguồn nào tiếp nhận và cách xác minh dữ liệu/live identity được giữ theo mục tiêu.
+Do not simply change the annotation from name A to name B. A handover plan should specify which source stops declaring the resource, which operations might prune, which source takes over, and how data/live identity preservation is verified against the goal.
 
-Hai bên tiếp tục reconcile desired trái nhau sẽ còn cạnh tranh dù đã từng patch một giá trị metadata đúng trong chốc lát.
+Two sides continuing to reconcile conflicting desired states will still compete even if a metadata value was briefly patched correctly.
 
-## 11. Orphaned resource là tín hiệu điều tra, không phải lệnh xóa
+## 11. Orphaned Resources Are an Investigation Signal, Not a Delete Command
 
-Orphaned resources monitoring của Argo CD giúp phát hiện những top-level resource namespaced không thuộc Application theo phạm vi tính năng. Cấu hình nằm ở AppProject và có những ngoại lệ/bộ lọc riêng. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
+Argo CD's orphaned resources monitoring helps detect namespaced top-level resources not belonging to an Application within the feature's scope. Configuration lives on the AppProject and has its own exceptions and filters. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/).
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Resource chưa được Argo CD quản lý
-Resource được một công cụ khác quản lý có chủ đích
-Resource dư thừa sau một lần migration sai
+Resource not yet managed by Argo CD
+Resource intentionally managed by another tool
+Leftover resource after a flawed migration
 ```
 
-Cả ba có thể cần cách xử lý khác nhau. Không có tracking Argo CD không đồng nghĩa không có chủ sở hữu vận hành.
+All three may require different handling. Having no Argo CD tracking does not mean having no operational owner.
 
-### Điều cần hỏi trước khi nhận quản lý
+### Questions to Ask Before Adopting Management
 
-- Resource có nằm trong nguồn Git mong muốn không?
-- Giá trị hiện tại có khác nội dung định áp dụng không?
-- Một controller/công cụ khác còn ghi vào nó không?
-- Có dữ liệu, địa chỉ hoặc danh tính cần giữ không?
-- Khi nhận tracking, lifecycle prune/delete sẽ thay đổi thế nào?
+- Does the resource belong in the desired Git source?
+- Do current values differ from the content intended to be applied?
+- Is another controller/tool still writing to it?
+- Is there data, an address, or an identity that must be preserved?
+- Once tracking is adopted, how will prune/delete lifecycles change?
 
-Adoption nên đi qua khai báo và thao tác được kiểm chứng. Không biến việc gắn một key metadata thành toàn bộ quy trình nhận quyền.
+Adoption should go through declarative configuration and verified operations. Do not turn attaching a metadata key into the entire ownership adoption process.
 
-## 12. Đổi tracking method là thay đổi phạm vi instance
+## 12. Changing the Tracking Method Is an Instance-Wide Change
 
-Ví dụ chuyển từ label sang annotation cần một kế hoạch cập nhật metadata của resource đang có, không chỉ đổi một dòng cấu hình rồi giả định mọi object đã chuyển xong.
+For example, switching from label to annotation requires a plan to update metadata on existing resources, rather than changing one config line and assuming every object has migrated.
 
-Tài liệu nâng cấp Argo CD 3.0 mô tả thay đổi mặc định sang annotation và những tình huống resource có thể bị bỏ lại nếu lần chuyển chưa cập nhật đầy đủ, đặc biệt khi có tối ưu chỉ apply resource lệch. [v2.14 to 3.0: annotation tracking](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#use-annotation-based-tracking-by-default).
+The Argo CD 3.0 upgrade guide describes the default switch to annotation and scenarios where resources can be left behind if the transition does not update them completely, especially when optimizations only apply out-of-sync resources. [v2.14 to 3.0: annotation tracking](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#use-annotation-based-tracking-by-default).
 
-Kế hoạch nên gồm:
+A plan should include:
 
-1. Ghi phương pháp/label key/installation ID đang dùng.
-2. Kiểm kê Application và resource có liên quan.
-3. Đối chiếu hướng dẫn đúng phiên bản chuyển đổi.
-4. Thực hiện những bước sync/migration cần thiết có phạm vi rõ.
-5. Xác nhận tracking mới trên mẫu đại diện và kiểm tra phần dư thừa.
-6. Giữ bằng chứng trước khi cho phép các quyết định xóa tiếp theo.
+1. Record the current method, label key, and installation ID.
+2. Inventory affected Applications and resources.
+3. Cross-check the upgrade guide for the exact target version.
+4. Execute required sync/migration steps with a clear scope.
+5. Verify new tracking on a representative sample and check for leftovers.
+6. Retain evidence before allowing subsequent deletion decisions.
 
-Không lấy việc app đang Synced làm bằng chứng mọi object đã được gắn metadata theo cơ chế mới. Trạng thái so sánh nội dung và quá trình chuyển tracking cần được kiểm tra riêng.
+Do not treat an app showing `Synced` as proof that every object has received metadata under the new mechanism. Content comparison status and the tracking migration process must be verified separately.
 
-## 13. Lab: cùng namespace và label nghiệp vụ chưa phải cùng ownership
+## 13. Lab: Same Namespace and Business Label Does Not Mean Same Ownership
 
-Lab dùng namespace `gitops-tracking-lab` đã tồn tại, một Application riêng và ConfigMap mới chưa có bên quản lý khác. Giữ tracking mode của instance hiện hành; không đổi cấu hình toàn hệ thống để làm bài.
+The lab uses an existing `gitops-tracking-lab` namespace, a dedicated Application, and a new ConfigMap with no other manager. Keep the current instance's tracking mode; do not change system-wide settings for this exercise.
 
-### 13.1. Ghi cấu hình tracking hiệu lực
+### 13.1. Record the Effective Tracking Configuration
 
-Nếu có quyền, chỉ đọc những field liên quan. Ví dụ PowerShell:
+If permitted, read only the relevant fields. PowerShell example:
 
 ```powershell
 $settings = kubectl get configmap argocd-cm -n argocd -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được cấu hình Argo CD' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Argo CD configuration' }
 $settings.data.'application.resourceTrackingMethod'
 $settings.data.'application.instanceLabelKey'
 $settings.data.installationID
 ```
 
-Field trống cần được giải thích bằng default của phiên bản đang cài, không tự suy nó luôn là label hoặc luôn là annotation. Nếu không có quyền, lấy xác nhận từ bên quản lý instance trước khi diễn giải lab.
+Empty fields must be interpreted using the defaults of the installed version; do not assume they are always label or always annotation. If you lack read permissions, get confirmation from the instance administrators before interpreting the lab.
 
-### 13.2. Nguồn ConfigMap được Application quản lý
+### 13.2. Source of the ConfigMap Managed by the Application
 
-Trong path `labs/resource-tracking`, tạo `kustomization.yaml`:
+In path `labs/resource-tracking`, create `kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -371,7 +371,7 @@ data:
   origin: git
 ```
 
-Không tự điền tracking annotation/label dành riêng cho Argo CD. Để đường sync của hệ thống tạo metadata tương ứng.
+Do not manually populate Argo CD-specific tracking annotations or labels. Let the system's sync path generate the corresponding metadata.
 
 Application:
 
@@ -392,9 +392,9 @@ spec:
     namespace: gitops-tracking-lab
 ```
 
-Thay repository, kiểm tra project/quyền và tạo Application theo quy trình lab. Ví dụ không bật automated sync để có thể ghi mốc từng thao tác.
+Substitute the repository, verify project/permissions, and create the Application following lab procedures. The example leaves automated sync disabled so each action's milestone can be recorded.
 
-Commit/push rồi review/sync:
+Commit/push, then review/sync:
 
 ```bash
 argocd app diff tracking-lab
@@ -403,11 +403,11 @@ kubectl get configmap tracking-owned -n gitops-tracking-lab -o yaml --show-manag
 argocd app get tracking-lab -o tree
 ```
 
-Đọc metadata dựa trên mode thực tế; ghi Application ID, resource identity, installation nếu có và UID.
+Read the metadata based on the actual mode; record the Application ID, resource identity, installation if present, and UID.
 
-### 13.3. Tạo ConfigMap ngoài desired có cùng label nghiệp vụ
+### 13.3. Create an Out-of-Desired ConfigMap with the Same Business Label
 
-Xác minh tên `tracking-outside` chưa tồn tại rồi tạo resource lab:
+Verify the name `tracking-outside` does not exist yet, then create the lab resource:
 
 ```bash
 kubectl create configmap tracking-outside -n gitops-tracking-lab --from-literal=origin=manual-lab
@@ -415,22 +415,22 @@ kubectl label configmap tracking-outside -n gitops-tracking-lab learning.example
 kubectl get configmap tracking-outside -n gitops-tracking-lab -o yaml
 ```
 
-Key `learning.example.com/application` ở đây chỉ là label nghiệp vụ của bài. Trước thực hành, bảo đảm instance không được cấu hình dùng chính key này cho tracking.
+The key `learning.example.com/application` here is only a business label for the exercise. Before practicing, ensure the instance is not configured to use this exact key for tracking.
 
-So sánh hai object:
+Compare the two objects:
 
-| Thuộc tính | tracking-owned | tracking-outside |
+| Attribute | tracking-owned | tracking-outside |
 |---|---|---|
-| Namespace | Giống nhau | Giống nhau |
-| Label nghiệp vụ mẫu | tracking-lab | tracking-lab |
-| Nằm trong desired của Application | Có | Không |
-| Tracking do sync Application tạo | Cần đọc theo mode | Không được giả định chỉ từ label nghiệp vụ |
+| Namespace | Same | Same |
+| Sample business label | tracking-lab | tracking-lab |
+| In Application's desired state | Yes | No |
+| Tracking created by Application sync | Read according to mode | Must not be assumed from business label alone |
 
-Nếu orphan monitoring đã bật, resource ngoài có thể được hiển thị theo tính năng đó. Nếu chưa bật, không dùng việc thiếu dòng UI để kết luận object không tồn tại.
+If orphan monitoring is enabled, the outside resource may be displayed under that feature. If not enabled, do not use the absence of a UI row to conclude the object does not exist.
 
-### 13.4. Quan sát ứng viên prune từ resource từng được quản lý
+### 13.4. Observe Prune Candidate from a Previously Managed Resource
 
-Sửa `kustomization.yaml` trong Git thành:
+Edit `kustomization.yaml` in Git to:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -438,7 +438,7 @@ kind: Kustomization
 resources: []
 ```
 
-Commit/push revision mới và xác nhận render rỗng thành công. File owned.yaml có thể còn trong repository nhưng không còn được build vào desired.
+Commit/push the new revision and confirm the empty render succeeds. The `owned.yaml` file may remain in the repository but is no longer built into desired state.
 
 ```bash
 argocd app get tracking-lab --refresh --show-operation
@@ -447,7 +447,7 @@ argocd app diff tracking-lab
 argocd app sync tracking-lab --prune --dry-run
 ```
 
-Chỉ trong lab riêng này, sau khi xác minh ứng viên xóa đúng là tracking-owned và không có tài nguyên dùng chung, thực hiện:
+Only within this dedicated lab, after verifying the deletion candidate is indeed `tracking-owned` and no shared resources are involved, execute:
 
 ```bash
 argocd app sync tracking-lab --prune
@@ -455,47 +455,47 @@ kubectl get configmap tracking-owned -n gitops-tracking-lab
 kubectl get configmap tracking-outside -n gitops-tracking-lab -o yaml
 ```
 
-Resource từng được Application theo dõi và không còn desired là đối tượng cần được đánh giá prune; ConfigMap ngoài không tự nằm trong tập đó vì chung namespace/label nghiệp vụ.
+A resource previously tracked by the Application and no longer in desired state is an object to be evaluated for pruning; the outside ConfigMap does not automatically fall into that set due to sharing a namespace or business label.
 
-Phân biệt NotFound của object đã xóa với lỗi quyền hoặc kết nối. Ghi kết quả operation và trạng thái hai object cùng thời điểm.
+Distinguish `NotFound` for the deleted object from permission or connection errors. Record the operation result and the state of both objects at the same timestamp.
 
-### 13.5. Hoàn tất lab có trách nhiệm
+### 13.5. Finish the Lab Responsibly
 
-Đưa nguồn về trạng thái muốn giữ sau bài thực hành. Nếu dọn ConfigMap tạo ngoài Application, làm theo phạm vi lab đã xác minh; đừng trông chờ Application tự nhận/xóa nó chỉ vì tên label giống nhau.
+Return the source to the state you want to keep after the exercise. If cleaning up the ConfigMap created outside the Application, do so within the verified lab scope; do not expect the Application to automatically adopt or delete it just because the label value matches.
 
-Điểm cần chứng minh là cách xác định ownership bằng nhiều bằng chứng, không phải khả năng xóa mọi object trong namespace.
+The point to demonstrate is determining ownership using multiple pieces of evidence, not the ability to delete every object in a namespace.
 
-## 14. Một quy trình đọc ownership trên hệ thống thật
+## 14. An Ownership Reading Workflow on Real Systems
 
 ```text
-Chốt resource identity
+Pin down resource identity
         ↓
-Đọc tracking method/key/installation của instance
+Read the instance's tracking method/key/installation
         ↓
-Đọc metadata live và đối chiếu tham chiếu chính object
+Read live metadata and verify self-reference to the object
         ↓
-Tìm Application/nguồn/manifest liên quan
+Locate the related Application/source/manifest
         ↓
-Đọc ownerReferences và managedFields theo mục tiêu điều tra
+Read ownerReferences and managedFields per investigation goal
         ↓
-Xác nhận chủ sở hữu vận hành trước quyết định lifecycle
+Confirm operational owner before lifecycle decisions
 ```
 
-Những chẩn đoán cần tránh:
+Diagnoses to avoid:
 
-| Kết luận vội | Kiểm tra còn thiếu |
+| Hasty Conclusion | Missing Check |
 |---|---|
-| Có instance label nên chắc thuộc app | Mode tracking và key hiệu lực |
-| Ở namespace đích nên app quản lý | Desired và tracking của object |
-| Tracking nói app A nên A quyết định mọi field | Field management và controller khác |
-| Pod trong cây app có manifest Git riêng | Quan hệ owner/dependent |
-| Bản sao có annotation nên sẽ prune cùng bản gốc | Annotation có khớp danh tính bản sao không? |
-| Không có tracking nên không ai dùng | Chủ sở hữu ngoài Argo CD |
-| Đổi metadata là chuyển giao xong | Hai nguồn còn reconcile và lifecycle xóa |
-| Đổi tracking mode xong mọi object đã cập nhật | Bằng chứng migration/sync trên live |
+| Has instance label so must belong to app | Effective tracking mode and key |
+| In target namespace so app manages it | Desired state and object tracking |
+| Tracking says app A so A controls every field | Field management and other controllers |
+| Pod in app tree has its own Git manifest | Owner/dependent relationship |
+| Copy has annotation so it will prune with original | Does the annotation match the copy's identity? |
+| No tracking so nobody uses it | Owner outside Argo CD |
+| Changing metadata completes handover | Two sources still reconciling and deletion lifecycle |
+| Changing tracking mode updated all objects | Migration/sync evidence on live objects |
 
-## 15. Kết quả cần đạt khi xác định ownership
+## 15. Desired Outcomes When Determining Ownership
 
-Bạn nên trả lời được instance nào nhận diện resource, Application nào liên quan, metadata nào có ý nghĩa tracking và resource nằm ở đâu trong nguồn desired.
+You should be able to answer which instance recognizes the resource, which Application is involved, which metadata carries tracking meaning, and where the resource resides in the desired source.
 
-Khi tách tracking khỏi ownerReferences, field management và quyền API, quyết định sửa/chuyển giao/xóa có cơ sở rõ hơn. Git giữ ý định quản lý, còn metadata live cùng trạng thái Application giúp kiểm chứng phạm vi đó trong vòng đời tài nguyên Kubernetes.
+When you separate tracking from ownerReferences, field management, and API permissions, decisions to modify, hand over, or delete have a clearer basis. Git holds the management intent, while live metadata and Application state verify that scope within the Kubernetes resource lifecycle.

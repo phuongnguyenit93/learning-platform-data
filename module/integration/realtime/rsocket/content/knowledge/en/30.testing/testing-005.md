@@ -1,35 +1,35 @@
-# Tạo nguồn kiểm thử bằng TestPublisher
+# Creating Test Sources with TestPublisher
 
-Khi kiểm thử một luồng reactive, chỉ kiểm tra giá trị đầu ra đôi khi chưa đủ. Ta còn cần chủ động quyết định khi nào nguồn phát phần tử, khi nào hoàn tất, khi nào phát lỗi và subscriber đã yêu cầu bao nhiêu phần tử. Một nguồn dữ liệu thật như database change stream hoặc message broker khó điều khiển chính xác các thời điểm này trong unit test.
+When testing a reactive stream, checking output values alone is sometimes not enough. We also need to control exactly when the source emits elements, when it completes, when it emits an error, and how many elements the subscriber has requested. Real data sources such as a database change stream or a message broker are hard to drive with that level of precision in unit tests.
 
-Reactor Test cung cấp **TestPublisher** để tạo một Publisher do bài kiểm thử điều khiển. Test có thể phát dữ liệu theo từng bước, kết thúc bằng complete hoặc error, rồi kiểm tra subscriber đã yêu cầu dữ liệu hay đã hủy subscription. Kết hợp TestPublisher với StepVerifier giúp kiểm tra pipeline reactive một cách xác định mà không cần mở kết nối RSocket hoặc chạy broker thật.
+Reactor Test provides **TestPublisher** to create a Publisher controlled by the test. A test can emit data step by step, terminate with completion or an error, and then assert whether the subscriber requested data or cancelled the subscription. Combining TestPublisher with StepVerifier lets you test reactive pipelines deterministically without opening RSocket connections or running a real broker.
 
-Trong module RSocket, cách làm này hữu ích khi kiểm thử service tạo request-stream, request-channel, xử lý event, áp dụng backpressure hoặc dọn tài nguyên khi client hủy stream.
+In the RSocket module, this approach is useful when testing services that produce request-stream or request-channel flows, process events, enforce backpressure, or release resources when a client cancels a stream.
 
-## 1. TestPublisher giải quyết vấn đề gì?
+## 1. What Problem Does TestPublisher Solve?
 
-Giả sử một service theo dõi trạng thái đơn hàng bằng Flux<OrderEvent>. Nguồn event đến từ repository hoặc broker. Một bài kiểm thử cần xác minh:
+Suppose a service tracks order status via Flux<OrderEvent>. The event source comes from a repository or broker. A test needs to verify:
 
-- Service chuyển tiếp đúng các event và giữ thứ tự.
-- Event chỉ được xử lý khi có demand.
-- Lỗi từ nguồn được truyền hoặc chuyển đổi theo hợp đồng.
-- Khi client hủy stream, service hủy subscription upstream.
-- Khi nguồn complete, luồng đầu ra cũng kết thúc đúng cách.
+- The service forwards the right events and preserves order.
+- Events are processed only when demand exists.
+- Source errors are propagated or mapped according to the contract.
+- When the client cancels the stream, the service cancels the upstream subscription.
+- When the source completes, the output stream terminates cleanly.
 
-Nếu dùng nguồn thật, bài test phải phụ thuộc vào database, broker, timing hoặc thread khác. TestPublisher cho phép test phát tín hiệu ngay tại bước mong muốn và quan sát hành vi của pipeline.
+If you use a real source, the test depends on a database, broker, timing, or background threads. TestPublisher lets the test emit signals at the exact desired step and observe how the pipeline reacts.
 
-Phân biệt ba công cụ thường dùng:
+Distinguishing the two common tools:
 
-| Công cụ | Vai trò |
+| Tool | Role |
 |---|---|
-| TestPublisher | Nguồn phát tín hiệu do test điều khiển |
-| StepVerifier | Subscriber kiểm tra tín hiệu, demand, lỗi, complete và cancellation |
+| TestPublisher | Test-controlled signal source |
+| StepVerifier | Subscriber verifying signals, demand, errors, completion, and cancellation |
 
-TestPublisher không tự xác minh kết quả của pipeline. Nó chỉ tạo nguồn; StepVerifier mới đăng ký vào publisher đầu ra và mô tả chuỗi hành vi mong đợi.
+TestPublisher does not verify pipeline results by itself. It only acts as the source; StepVerifier subscribes to the output publisher and defines the expected sequence of behaviors.
 
-## 2. Thêm dependency Reactor Test
+## 2. Adding the Reactor Test Dependency
 
-Trong dự án dùng Gradle, thư viện Reactor Test thường được khai báo ở test scope:
+In a Gradle project, the Reactor Test library is normally declared in test scope:
 
 ~~~groovy
 dependencies {
@@ -37,13 +37,13 @@ dependencies {
 }
 ~~~
 
-Nếu dự án quản lý phiên bản bằng Spring Boot dependency management hoặc Reactor BOM, không cần tự đặt version riêng trừ khi dự án có quy định khác. Với Maven, dùng dependency reactor-test có scope test.
+If the project manages versions via Spring Boot dependency management or the Reactor BOM, do not specify a separate version unless project policy requires it. With Maven, declare the reactor-test dependency with test scope.
 
-Các ví dụ dưới đây dùng JUnit 5, Reactor Core và Reactor Test. Tên lớp domain như OrderEvent hoặc OrderEventService là ví dụ do ứng dụng định nghĩa.
+The examples below use JUnit 5, Reactor Core, and Reactor Test. Domain class names such as OrderEvent or OrderEventService are application-defined examples.
 
-## 3. Tạo TestPublisher và lấy Flux
+## 3. Creating a TestPublisher and Obtaining a Flux
 
-Tạo một nguồn test bằng TestPublisher.create(), sau đó lấy Flux mà service sẽ tiêu thụ:
+Create a test source with TestPublisher.create(), then obtain the Flux that the service consumes:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -54,29 +54,29 @@ TestPublisher<String> source = TestPublisher.create();
 Flux<String> events = source.flux();
 ~~~
 
-TestPublisher cũng có thể cung cấp Mono qua phương thức mono() khi bài test cần mô phỏng nguồn tối đa một phần tử:
+TestPublisher can also provide a Mono via the mono() method when the test needs to simulate a source of at most one element:
 
 ~~~java
 TestPublisher<String> source = TestPublisher.create();
 Mono<String> result = source.mono();
 ~~~
 
-TestPublisher có thể được truyền trực tiếp như một Publisher, hoặc chuyển thành Flux/Mono để dùng các toán tử Reactor. Trong code production, không để TestPublisher xuất hiện trong service; hãy inject interface Publisher/Flux từ dependency và chỉ tạo TestPublisher ở test.
+TestPublisher can be passed directly as a Publisher, or converted to a Flux/Mono to use Reactor operators. In production code, never let TestPublisher appear inside a service; inject a Publisher/Flux interface from dependencies and instantiate TestPublisher only in tests.
 
-## 4. Điều khiển tín hiệu next, complete và error
+## 4. Controlling next, complete, and error Signals
 
-TestPublisher cung cấp các thao tác chính:
+TestPublisher provides these main operations:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 |---|---|
-| next(value...) | Phát một hoặc nhiều phần tử, chưa kết thúc nguồn |
-| complete() | Phát tín hiệu hoàn tất |
-| error(exception) | Kết thúc nguồn bằng lỗi |
-| emit(value...) | Phát các phần tử rồi hoàn tất nguồn |
-| flux() | Trả view Flux của nguồn |
-| mono() | Trả view Mono của nguồn |
+| next(value...) | Emits one or more elements without terminating the source |
+| complete() | Emits the completion signal |
+| error(exception) | Terminates the source with an error |
+| emit(value...) | Emits elements and then completes the source |
+| flux() | Returns a Flux view of the source |
+| mono() | Returns a Mono view of the source |
 
-Ví dụ phát dữ liệu theo từng bước:
+Example emitting data step by step:
 
 ~~~java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -86,23 +86,23 @@ source.next(20, 30);
 source.complete();
 ~~~
 
-Nếu muốn phát các phần tử rồi complete trong một thao tác, dùng emit:
+To emit elements and complete in a single operation, use emit:
 
 ~~~java
 source.emit(10, 20, 30);
 ~~~
 
-Không gọi emit khi bài test cần giữ stream mở để phát thêm dữ liệu hoặc kiểm tra cancellation. Khi muốn kiểm tra lỗi, dùng error:
+Do not call emit when the test needs to keep the stream open to emit more items or verify cancellation. To test an error, use error:
 
 ~~~java
 source.error(new IllegalStateException("source unavailable"));
 ~~~
 
-Complete và error là tín hiệu kết thúc. Sau khi một nguồn đã kết thúc, không tiếp tục phát thêm dữ liệu như thể đó là stream bình thường.
+Complete and error are terminal signals. Once a source has terminated, do not continue emitting items as if it were still a live stream.
 
-## 5. Viết test đầu tiên với StepVerifier
+## 5. Writing Your First Test with StepVerifier
 
-StepVerifier đăng ký vào publisher khi verify được thực thi. Dùng then để phát tín hiệu từ TestPublisher sau khi subscription của verifier đã bắt đầu:
+StepVerifier subscribes to the publisher when verify executes. Use then to emit signals from TestPublisher after the verifier's subscription has started:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -126,19 +126,19 @@ class TestPublisherBasicsTest {
 }
 ~~~
 
-Trình tự trên có ý nghĩa:
+This sequence means:
 
-1. StepVerifier đăng ký vào Flux.
-2. then gọi source.next(10).
-3. expectNext xác nhận phần tử đầu tiên.
-4. Test phát thêm hai phần tử và verifier xác nhận đúng thứ tự.
-5. Test phát complete và verifyComplete xác nhận không còn phần tử nào.
+1. StepVerifier subscribes to the Flux.
+2. then invokes source.next(10).
+3. expectNext verifies the first element.
+4. The test emits two more elements and the verifier checks their exact order.
+5. The test emits complete and verifyComplete confirms no further elements remain.
 
-Đặt thao tác phát tín hiệu trong then giúp bài test không phát dữ liệu quá sớm trước khi subscriber được đăng ký.
+Placing signal emission inside then prevents the test from emitting data prematurely before the subscriber is registered.
 
-## 6. Dùng TestPublisher làm dependency của service
+## 6. Using TestPublisher as a Service Dependency
 
-Ví dụ service nhận event từ repository và chỉ giữ các event hợp lệ:
+Example of a service receiving events from a repository and keeping only valid events:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -162,7 +162,7 @@ public class OrderEventService {
 }
 ~~~
 
-Trong test, mock repository trả về Flux từ TestPublisher:
+In the test, mock the repository to return the Flux from TestPublisher:
 
 ~~~java
 import static org.mockito.Mockito.mock;
@@ -195,13 +195,13 @@ class OrderEventServiceTest {
 }
 ~~~
 
-mock, visibleEvent và hiddenEvent là helper của test. TestPublisher giúp phát một chuỗi event đã biết, còn StepVerifier kiểm tra service chỉ chuyển tiếp event thỏa điều kiện.
+mock, visibleEvent, and hiddenEvent are test helpers. TestPublisher emits a known sequence of events, while StepVerifier verifies the service forwards only matching events.
 
-## 7. Hot và cold TestPublisher
+## 7. Hot and Cold TestPublisher
 
-TestPublisher.create() tạo nguồn kiểu hot: tín hiệu được phát tới các subscriber hiện có. Nếu phát tín hiệu trước khi có subscriber, không nên kỳ vọng một subscriber đăng ký sau sẽ nhận lại các tín hiệu đó.
+TestPublisher.create() creates a hot source: signals are delivered to currently active subscribers. If signals are emitted before any subscriber exists, do not expect a subscriber that registers later to receive those earlier signals.
 
-TestPublisher.createCold() tạo nguồn kiểu cold để giữ tín hiệu được phát trước khi có subscriber và cung cấp chúng khi có subscriber. Chế độ này hữu ích khi cần chuẩn bị dữ liệu trước khi bắt đầu verify:
+TestPublisher.createCold() creates a cold source that buffers signals emitted before subscription and delivers them once a subscriber attaches. This mode is useful when preparing data before starting verification:
 
 ~~~java
 TestPublisher<String> source = TestPublisher.createCold();
@@ -213,16 +213,16 @@ StepVerifier.create(source.flux())
     .verifyComplete();
 ~~~
 
-Chọn loại nguồn theo hành vi cần mô phỏng. Dùng create() khi muốn điều khiển một nguồn nóng và phát tín hiệu sau khi subscriber đã sẵn sàng. Dùng createCold() khi bài test cần buffer các tín hiệu được chuẩn bị trước. Không suy ra rằng createCold mô phỏng đầy đủ mọi hành vi replay/cache của một broker; nếu cần kiểm tra replay cho nhiều subscriber, hãy kiểm tra rõ semantics của nguồn thực tế và viết test riêng.
+Choose the source mode matching the behavior you want to simulate. Use create() to drive a hot source and emit signals after the subscriber is ready. Use createCold() when the test needs to buffer pre-staged signals. Do not assume createCold fully models every replay/caching semantic of a broker; if you need to test multi-subscriber replay, check the real source's exact semantics and write dedicated tests.
 
-## 8. Kiểm tra demand và backpressure
+## 8. Testing Demand and Backpressure
 
-StepVerifier có thể bắt đầu với demand bằng 0. Điều này giúp xác minh service chưa yêu cầu upstream phát dữ liệu trước khi downstream có nhu cầu:
+StepVerifier can start with zero demand. This lets you confirm the service has not requested data upstream before downstream expresses demand:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -237,26 +237,26 @@ StepVerifier.create(service.watch("ORD-42"), 0)
 source.assertWasRequested();
 ~~~
 
-Ví dụ này giả định service truyền demand trực tiếp qua các toán tử không tạo prefetch. Nếu pipeline dùng publishOn, flatMap hoặc một operator có prefetch, upstream có thể nhận request trước khi downstream yêu cầu phần tử đầu tiên. Khi đó cần kiểm tra demand theo semantics của operator, không kết luận pipeline sai chỉ vì source đã được request.
+This example assumes the service passes demand straight through operators that do not prefetch. If the pipeline uses publishOn, flatMap, or a prefetching operator, upstream may receive a request before downstream asks for the first item. In that case, test demand according to the operator's semantics rather than concluding the pipeline is broken just because the source was requested.
 
-Có thể dùng các assertion của TestPublisher để quan sát demand:
+You can use TestPublisher assertions to observe demand:
 
-- assertWasRequested(): nguồn đã nhận ít nhất một request.
-- assertWasNotRequested(): nguồn chưa nhận request.
-- assertMinRequested(n): tổng demand đã nhận ít nhất n.
-- assertMaxRequested(n): tổng demand không vượt quá n.
-- assertNoRequestOverflow(): không có dấu hiệu phát vượt demand theo chế độ tuân thủ của nguồn.
+- assertWasRequested(): the source received at least one request.
+- assertWasNotRequested(): the source has not received any request.
+- assertMinRequested(n): total demand received is at least n.
+- assertMaxRequested(n): total demand does not exceed n.
+- assertNoRequestOverflow(): no sign of emitting beyond demand under the source's compliant mode.
 
-Demand thường được cộng dồn. Khi kiểm tra một con số chính xác, cần xét request ban đầu, request bổ sung và prefetch của các operator ở giữa.
+Demand is cumulative. When checking an exact count, account for the initial request, subsequent requests, and any prefetching from intermediate operators.
 
-## 9. Kiểm tra cancellation
+## 9. Testing Cancellation
 
-Khi client hủy subscription, cancellation cần được truyền ngược về nguồn nếu pipeline không chủ động tách subscription. TestPublisher cho phép xác minh nguồn đã nhận cancel:
+When a client cancels a subscription, cancellation should propagate back to the source unless the pipeline deliberately decouples subscriptions. TestPublisher lets you verify the source received cancel:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -270,18 +270,18 @@ StepVerifier.create(service.watch("ORD-42"), 0)
 source.assertCancelled();
 ~~~
 
-Đây là kiểm thử quan trọng với RSocket request-stream. Khi client gửi CANCEL hoặc hủy subscription ở phía ứng dụng, server cần dừng publisher tương ứng và giải phóng listener, consumer hoặc tài nguyên đang được giữ.
+This is a critical check for RSocket request-stream. When a client sends CANCEL or cancels the application subscription, the server needs to stop the corresponding publisher and free listeners, consumers, or held resources.
 
-Nếu service dùng cache hoặc chia sẻ một upstream giữa nhiều subscriber, việc một subscriber cancel không nhất thiết hủy nguồn dùng chung. Khi đó cần kiểm tra chính sách ref-count/share của pipeline thay vì mong source luôn bị cancel sau khi một subscriber rời đi.
+If the service caches or shares a single upstream across multiple subscribers, one subscriber cancelling will not necessarily cancel the shared source. In that case, test the pipeline's ref-count/sharing policy instead of expecting the source to be cancelled whenever one subscriber leaves.
 
-## 10. Kiểm tra complete và error
+## 10. Testing Completion and Errors
 
-Một nguồn có thể kết thúc bình thường:
+A source can terminate normally:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -291,12 +291,12 @@ StepVerifier.create(service.watch("ORD-42"))
     .verifyComplete();
 ~~~
 
-Hoặc kết thúc bằng lỗi:
+Or terminate with an error:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 RuntimeException failure = new RuntimeException("event source failed");
@@ -309,12 +309,12 @@ StepVerifier.create(service.watch("ORD-42"))
     .verify();
 ~~~
 
-Nếu service có onErrorResume để chuyển lỗi thành fallback, kiểm tra đúng fallback theo hợp đồng:
+If the service uses onErrorResume to turn an error into a fallback, verify the exact fallback per the contract:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -324,19 +324,19 @@ StepVerifier.create(service.watchWithFallback("ORD-42"))
     .verifyComplete();
 ~~~
 
-Không nên chỉ kiểm tra rằng có lỗi. Hãy kiểm tra loại lỗi, thông điệp hoặc domain error code cần thiết, và xác nhận service có chuyển đổi lỗi đúng tầng hay không.
+Do not merely assert that an error occurred. Check the error type, message, or domain error code as required, and verify whether the service translates errors at the right layer.
 
-## 11. Dùng TestPublisher để kiểm tra toán tử và thứ tự
+## 11. Using TestPublisher to Test Operators and Ordering
 
-Nguồn do test điều khiển giúp tạo các tình huống cụ thể:
+A test-controlled source helps construct targeted scenarios:
 
-- Phần tử hợp lệ xen giữa phần tử không hợp lệ để kiểm tra filter.
-- Nhiều phần tử liên tiếp để kiểm tra thứ tự.
-- Nguồn phát chậm theo từng bước để kiểm tra concatMap hoặc flatMap.
-- Lỗi xuất hiện sau một số phần tử để kiểm tra hành vi partial result.
-- Nguồn không complete để kiểm tra stream dài và cancellation.
+- Valid items interleaved with invalid items to verify filters.
+- Multiple consecutive items to verify ordering.
+- Step-by-step slow emissions to test concatMap or flatMap.
+- Errors occurring after several elements to verify partial-result behavior.
+- Non-completing sources to test long-lived streams and cancellation.
 
-Ví dụ kiểm tra rằng service chỉ phát response khi từng tác vụ bất đồng bộ hoàn tất:
+Example verifying that a service emits responses only as each asynchronous task completes:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -354,13 +354,13 @@ StepVerifier.create(service.process(commands.flux()))
     .verify();
 ~~~
 
-Ví dụ là phác thảo cho service dùng concatMap; test thực tế cần cấu hình processor cho từng command và xác nhận command tiếp theo chỉ được xử lý khi semantics của pipeline cho phép.
+This example is an outline for a service using concatMap; an actual test must stub the processor for each command and assert the next command is processed only when pipeline semantics permit.
 
-## 12. Kiểm tra publisher không tuân thủ Reactive Streams
+## 12. Testing Publishers That Violate Reactive Streams
 
-Theo Reactive Streams, Publisher phải tôn trọng demand và không phát null. Trong một số bài kiểm thử phòng thủ, có thể cần mô phỏng nguồn vi phạm hợp đồng để xem pipeline hoặc adapter xử lý thế nào.
+Under Reactive Streams, a Publisher must respect demand and must not emit null. In certain defensive tests, you may need to simulate a contract-violating source to see how a pipeline or adapter behaves.
 
-TestPublisher.createNoncompliant(...) tạo nguồn với một hoặc nhiều Violation được chọn. Ví dụ REQUEST_OVERFLOW cho phép test phát onNext vượt demand:
+TestPublisher.createNoncompliant(...) creates a source with one or more selected Violations. For example, REQUEST_OVERFLOW allows the test to emit onNext beyond demand:
 
 ~~~java
 TestPublisher<Integer> source =
@@ -369,29 +369,29 @@ TestPublisher<Integer> source =
     );
 ~~~
 
-Chỉ dùng nguồn non-compliant khi bài test cố ý kiểm tra hành vi với upstream lỗi hợp đồng. Với test nghiệp vụ thông thường, dùng TestPublisher.create() tuân thủ quy tắc để không tạo ra tín hiệu mà publisher thật không được phép phát.
+Use a non-compliant source only when the test intentionally verifies behavior against a misbehaving upstream. For normal business tests, use compliant TestPublisher.create() so you do not emit signals that a real compliant publisher is forbidden from producing.
 
-Một test non-compliant cần ghi rõ điều đang mô phỏng, phản ứng mong đợi và giới hạn của kết luận. Không dùng nó để khẳng định một pipeline xử lý đúng mọi loại publisher vi phạm.
+A non-compliant test should state clearly what violation is simulated, the expected reaction, and the limits of the conclusion. Do not use it to claim a pipeline handles every possible class of broken publisher.
 
-## 13. Kiểm tra subscription và trạng thái nguồn
+## 13. Checking Subscription and Source State
 
-TestPublisher có các assertion để kiểm tra vòng đời subscription:
+TestPublisher provides assertions to inspect subscription lifecycle:
 
-| Assertion | Mục đích |
+| Assertion | Purpose |
 |---|---|
-| assertSubscribers() | Xác nhận nguồn có subscriber |
-| assertNoSubscribers() | Xác nhận không còn subscriber |
-| assertCancelled() | Xác nhận subscription đã bị cancel |
-| assertNotCancelled() | Xác nhận chưa có cancellation |
-| assertWasRequested() | Xác nhận nguồn đã nhận demand |
-| assertWasNotRequested() | Xác nhận nguồn chưa nhận demand |
+| assertSubscribers() | Confirms the source has subscribers |
+| assertNoSubscribers() | Confirms no subscribers remain |
+| assertCancelled() | Confirms the subscription was cancelled |
+| assertNotCancelled() | Confirms no cancellation occurred |
+| assertWasRequested() | Confirms the source received demand |
+| assertWasNotRequested() | Confirms the source has not received demand |
 
-Ví dụ xác nhận service đăng ký vào nguồn trong lúc verify:
+Example verifying the service subscribes to the source during verification:
 
 ~~~java
 import static org.mockito.Mockito.when;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -403,13 +403,13 @@ StepVerifier.create(service.watch("ORD-42"))
 source.assertCancelled();
 ~~~
 
-Sau khi terminal signal hoặc cancellation, trạng thái subscriber có thể được dọn theo semantics của TestPublisher. Nên đặt assertion tại đúng thời điểm cần quan sát, thường là bên trong then trước khi kết thúc verifier.
+After a terminal signal or cancellation, subscriber state may be cleared according to TestPublisher semantics. Place assertions at the exact point you want to observe, usually inside then before the verifier finishes.
 
-## 14. Kết hợp TestPublisher với virtual time
+## 14. Combining TestPublisher with Virtual Time
 
-TestPublisher điều khiển tín hiệu dữ liệu; nó không tự điều khiển đồng hồ. Khi cần kiểm tra timeout, delay, retry backoff hoặc interval, kết hợp TestPublisher với StepVerifier.withVirtualTime và scheduler ảo.
+TestPublisher controls data signals; it does not control the clock by itself. When testing timeouts, delays, retry backoff, or intervals, combine TestPublisher with StepVerifier.withVirtualTime and a virtual scheduler.
 
-Ví dụ service đặt timeout cho stream:
+Example of a service applying a timeout to a stream:
 
 ~~~java
 import java.time.Duration;
@@ -420,7 +420,7 @@ public Flux<OrderEvent> watchWithTimeout(String orderId) {
 }
 ~~~
 
-Test dùng virtual time và một TestPublisher chưa phát tín hiệu:
+Test using virtual time and an unemitting TestPublisher:
 
 ~~~java
 import java.time.Duration;
@@ -430,7 +430,7 @@ import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 import reactor.test.publisher.TestPublisher;
 
-// Giả định repository và service đã được tạo trong test fixture.
+// Assumes repository and service are already initialized in the test fixture.
 TestPublisher<OrderEvent> source = TestPublisher.create();
 when(repository.watch("ORD-42")).thenReturn(source.flux());
 
@@ -440,50 +440,50 @@ StepVerifier.withVirtualTime(() -> service.watchWithTimeout("ORD-42"))
     .verify();
 ~~~
 
-Nếu service phụ thuộc vào TestPublisher, hãy tạo nguồn trước hoặc trong supplier theo đúng thời điểm subscription, rồi phát tín hiệu trong then. Đảm bảo operator thời gian được tạo sau khi virtual scheduler được cài đặt; nếu tạo publisher có timer trước supplier, nó có thể giữ scheduler thật và làm test không chạy theo virtual time.
+If the service depends on TestPublisher, create the source before or inside the supplier according to subscription timing, then emit signals inside then. Ensure timed operators are constructed after the virtual scheduler is installed; creating a timed publisher before the supplier may capture a real scheduler and prevent the test from using virtual time.
 
-Không dùng Thread.sleep trong test reactive để chờ event. Điều khiển tín hiệu bằng TestPublisher và thời gian bằng StepVerifier virtual time giúp bài test nhanh, xác định và ít phụ thuộc môi trường.
+Do not use Thread.sleep in reactive tests to wait for events. Driving signals with TestPublisher and time with StepVerifier virtual time keeps tests fast, deterministic, and independent of the environment.
 
-## 15. Những giới hạn của TestPublisher
+## 15. Limitations of TestPublisher
 
-TestPublisher là công cụ unit test cho Reactive Streams, không thay thế integration test:
+TestPublisher is a unit-testing tool for Reactive Streams, not a replacement for integration tests:
 
-- Nó không kiểm tra RSocket frame, transport TCP/WebSocket hoặc codec serialization.
-- Nó không mô phỏng đầy đủ latency, packet loss, reconnect hay connection resumption.
-- Nó không tự xác nhận Spring route hoặc authentication metadata.
-- Nó không chứng minh broker/database có semantics giống nguồn test.
-- Nó không thay thế test tải hoặc test race thực tế.
+- It does not test RSocket frames, TCP/WebSocket transport, or codec serialization.
+- It does not fully model latency, packet loss, reconnects, or connection resumption.
+- It does not verify Spring routing or authentication metadata.
+- It does not prove a broker or database shares the exact semantics of the test source.
+- It does not replace load testing or real concurrency race tests.
 
-Với RSocket, có thể kiểm tra logic handler/service bằng TestPublisher trước. Sau đó dùng RSocketRequester và server thật trong integration test để xác minh route, metadata, cancellation và transport.
+With RSocket, test handler/service reactive logic with TestPublisher first. Then use RSocketRequester and a real server in integration tests to verify routes, metadata, cancellation, and transport.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| StepVerifier không nhận phần tử | Test phát tín hiệu trước khi subscriber được đăng ký hoặc nguồn hot đã bỏ tín hiệu | Phát trong then sau khi verify bắt đầu |
-| Test treo chờ complete | Đã gọi next nhưng quên complete hoặc error | Phát terminal signal hoặc dùng thenCancel |
-| Assertion demand không như mong đợi | Operator trung gian prefetch hoặc yêu cầu theo batch | Kiểm tra semantics request của từng operator |
-| Không thấy cancellation ở source | Pipeline dùng shared source hoặc subscription tách rời | Kiểm tra ownership và compose publisher đúng cách |
-| Test lỗi không ổn định | Dùng delay/sleep hoặc thread ngoài không đồng bộ | Điều khiển tín hiệu bằng then và virtual time |
-| Dùng non-compliant publisher cho test thường | Nguồn phát tín hiệu trái Reactive Streams | Dùng create() trừ khi đang kiểm tra lỗi hợp đồng |
-| Nghĩ TestPublisher kiểm tra được transport | Test chỉ chạy trong cùng tiến trình | Bổ sung integration test RSocket |
+| StepVerifier receives no items | Test emitted signals before subscription or hot source dropped signals | Emit inside then after verify starts |
+| Test hangs waiting for complete | Called next but forgot complete or error | Emit a terminal signal or use thenCancel |
+| Demand assertion differs from expected | Intermediate operator prefetches or requests in batches | Check the request semantics of each operator |
+| Source shows no cancellation | Pipeline uses a shared source or detached subscription | Check ownership and compose publishers properly |
+| Flaky test failures | Used delay/sleep or unsynchronized background threads | Drive signals with then and virtual time |
+| Non-compliant publisher in normal tests | Source emits signals forbidden by Reactive Streams | Use create() unless specifically testing contract violations |
+| Assuming TestPublisher tests transport | Test runs purely in-process | Add RSocket integration tests |
 
-## 17. Checklist viết test với TestPublisher
+## 17. Checklist for Writing Tests with TestPublisher
 
-Trước khi hoàn tất bài test, xác nhận:
+Before finalizing a test, confirm:
 
-- TestPublisher được tạo trong test và không lọt vào production code.
-- Chọn hot hoặc cold source theo đúng tình huống cần mô phỏng.
-- Tín hiệu được phát sau khi subscriber sẵn sàng, trừ khi đang kiểm tra cold buffering.
-- Test xác minh cả next và terminal signal.
-- Demand và cancellation được kiểm tra khi có ý nghĩa với pipeline.
-- Lỗi được kiểm tra theo domain contract.
-- Non-compliant mode chỉ dùng trong test phòng thủ có chủ đích.
-- Không dùng sleep để đồng bộ bài test.
-- Test transport và serialization được thực hiện ở integration test riêng.
+- TestPublisher is created in tests and never leaks into production code.
+- Hot or cold mode matches the scenario being simulated.
+- Signals are emitted after the subscriber is ready, unless testing cold buffering.
+- Tests verify both next and terminal signals.
+- Demand and cancellation are checked wherever relevant to the pipeline.
+- Errors are asserted against the domain contract.
+- Non-compliant mode is used only in deliberate defensive tests.
+- No sleep calls are used for test synchronization.
+- Transport and serialization are verified in separate integration tests.
 
-## 18. Kết luận
+## 18. Conclusion
 
-TestPublisher tạo nguồn dữ liệu reactive có thể điều khiển từ bài kiểm thử. Test có thể phát next, complete hoặc error đúng thời điểm, kiểm tra demand và xác nhận cancellation. TestPublisher.create() phù hợp với nguồn hot; createCold() hỗ trợ giữ tín hiệu trước khi có subscriber. Khi kết hợp với StepVerifier, ta kiểm tra được thứ tự dữ liệu, backpressure, lỗi và vòng đời subscription một cách rõ ràng.
+TestPublisher provides a reactive data source controllable from tests. Tests can emit next, complete, or error signals at exact moments, inspect demand, and verify cancellation. TestPublisher.create() fits hot sources; createCold() buffers signals prior to subscription. Paired with StepVerifier, it clearly validates data ordering, backpressure, errors, and subscription lifecycle.
 
-Đối với hệ thống RSocket, hãy dùng TestPublisher để kiểm tra logic reactive trong service và handler, sau đó dùng integration test để xác nhận hành vi qua transport thực. Phân chia đúng hai lớp kiểm thử giúp bài test nhanh, xác định và vẫn bao phủ được những vấn đề riêng của kết nối realtime.
+For RSocket systems, use TestPublisher to test reactive logic in services and handlers, then use integration tests to verify behavior over a real transport. Splitting these two test layers properly keeps tests fast and deterministic while covering the distinct concerns of real-time connections.

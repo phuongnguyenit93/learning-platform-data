@@ -1,22 +1,22 @@
-# Security scheme, requirement và mô tả scope trong OpenAPI
+# Security Schemes, Requirements, and Scope Descriptions in OpenAPI
 
-## 1. Vì sao hợp đồng bảo mật API phải mô tả ba lớp khác nhau?
+## 1. Why Must an API Security Contract Describe Three Distinct Layers?
 
-Một REST API đơn hàng có thể công khai danh mục sản phẩm, yêu cầu người dùng đăng nhập để xem đơn, và chỉ cho dịch vụ nội bộ chạy tác vụ đối soát. Việc đặt một biểu tượng ổ khóa trong Swagger UI không đủ để mô tả những ràng buộc đó.
+An order REST API might expose a public product catalog, require user login to view orders, and allow only internal services to run reconciliation jobs. Putting a padlock icon in Swagger UI is not enough to describe those constraints.
 
-Trong **OpenAPI 3.1**, cần phân biệt:
+In **OpenAPI 3.1**, distinguish:
 
-| Thành phần | Nằm ở đâu? | Trả lời câu hỏi gì? |
+| Component | Where It Lives | Question It Answers |
 | --- | --- | --- |
-| **Security Scheme Object** | `components.securitySchemes` | API nhận thông tin xác thực bằng **cơ chế nào**: Bearer, API key, OAuth 2.0, OpenID Connect, mTLS...? |
-| **Security Requirement Object** | `security` ở root hoặc từng operation | Operation này **yêu cầu scheme nào**, kết hợp **AND/OR** ra sao, cần scope nào? |
-| **Scope và mô tả scope** | Khai báo trong `flows.*.scopes`; sử dụng trong `security` | Một quyền được đặt tên có **ý nghĩa và giới hạn** gì, operation cần quyền nào? |
+| **Security Scheme Object** | `components.securitySchemes` | **Which mechanism** does the API accept for credentials: Bearer, API key, OAuth 2.0, OpenID Connect, mTLS...? |
+| **Security Requirement Object** | `security` at root or per operation | **Which schemes** does this operation require, how are they combined via **AND/OR**, and which scopes are needed? |
+| **Scopes & Scope Descriptions** | Declared in `flows.*.scopes`; referenced in `security` | What **meaning and boundary** does a named permission have, and which permissions does an operation require? |
 
-Đây là chương **Hợp đồng OpenAPI** thuộc module **INTEGRATION_API_REST**: học xây dựng REST API theo resource, URI, phương thức và mã HTTP, phân trang/cache/idempotency, xác thực/phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+This is the **OpenAPI Contracts** chapter of the **INTEGRATION_API_REST** module: learning to build REST APIs around resources, URIs, HTTP methods and statuses, pagination/caching/idempotency, authentication/authorization, error handling, and testing with Java/Spring or equivalent technology.
 
-**Mục tiêu bài học:** đọc và viết đúng `securitySchemes`, `security`, OAuth scopes; phân biệt authentication với authorization; thiết kế yêu cầu bảo mật cho endpoint công khai, người dùng và máy–máy; triển khai chính sách tương ứng trong Spring Security và kiểm thử để đặc tả không xa rời runtime.
+**Lesson objectives:** accurately read and write `securitySchemes`, `security`, and OAuth scopes; distinguish authentication from authorization; design security requirements for public, user-facing, and machine-to-machine endpoints; implement the matching policy in Spring Security; and test so the spec never drifts from runtime.
 
-Ví dụ khởi đầu:
+Starter example:
 
 ```yaml
 openapi: 3.1.0
@@ -33,24 +33,24 @@ security:
   - accessToken: []
 ```
 
-Khối `accessToken` **định nghĩa** một cơ chế gửi bearer token; `security` **áp dụng** cơ chế ấy mặc định cho các operation. Dấu `[]` sau `accessToken` không có nghĩa “endpoint công khai”; nó là **danh sách scope rỗng** của một scheme kiểu HTTP. Nếu muốn yêu cầu scope như `orders:read` theo ngữ nghĩa OpenAPI, cần khai báo một scheme **OAuth 2.0 hoặc OpenID Connect** phù hợp, thay vì tự ghi scope vào `http` bearer scheme.
+The `accessToken` block **defines** a bearer token delivery mechanism; `security` **applies** that mechanism by default to operations. The `[]` after `accessToken` does not mean "public endpoint"; it is an **empty scope list** for an `http` scheme. If you want to require scopes like `orders:read` under OpenAPI semantics, declare an appropriate **OAuth 2.0 or OpenID Connect** scheme rather than putting scopes on an `http` bearer scheme.
 
-## 2. Security scheme: khai báo cách trình bày thông tin xác thực
+## 2. Security Schemes: Declaring How Credentials Are Presented
 
-### 2.1. Các loại scheme thường gặp
+### 2.1. Common Scheme Types
 
-| `type` | Thuộc tính cần chú ý | Dùng khi | Lưu ý an toàn |
+| `type` | Notable Properties | Use When | Safety Notes |
 | --- | --- | --- | --- |
-| `http` | `scheme: bearer` (có thể `bearerFormat: JWT`) | API nhận `Authorization: Bearer ...` | `bearerFormat` chỉ là gợi ý tài liệu; không xác minh JWT |
-| `http` | `scheme: basic` | Hệ thống đặc thù dùng HTTP Basic | Chỉ qua HTTPS, cân nhắc rủi ro mật khẩu lâu dài |
-| `apiKey` | `name`, `in: header/query/cookie` | Khóa API do ứng dụng quản lý | Ưu tiên header khi phù hợp; hạn chế key trong URL/query |
-| `oauth2` | `flows` với URL và `scopes` | API dùng OAuth 2.0, yêu cầu quyền theo scope | Resource server phải xác minh access token và scopes |
-| `openIdConnect` | `openIdConnectUrl` | Dùng thông tin OIDC Discovery để mô tả cơ chế | Không dùng ID token thay access token khi gọi API |
-| `mutualTLS` | Scheme kiểu mTLS (OpenAPI 3.1) | Xác thực client bằng chứng chỉ TLS | Cần cấu hình TLS/mTLS và trust chain thực tế |
+| `http` | `scheme: bearer` (optionally `bearerFormat: JWT`) | API accepts `Authorization: Bearer ...` | `bearerFormat` is a doc hint only; does not verify JWTs |
+| `http` | `scheme: basic` | Legacy/special systems using HTTP Basic | HTTPS only; weigh risks of long-lived passwords |
+| `apiKey` | `name`, `in: header/query/cookie` | Application-managed API keys | Prefer headers when suitable; avoid keys in URLs/queries |
+| `oauth2` | `flows` with URLs and `scopes` | API uses OAuth 2.0 and scope-based permissions | Resource server must verify access tokens and scopes |
+| `openIdConnect` | `openIdConnectUrl` | Uses OIDC Discovery to describe the mechanism | Never send an ID token instead of an access token to APIs |
+| `mutualTLS` | mTLS scheme (OpenAPI 3.1) | Authenticates clients via TLS certificates | Requires real TLS/mTLS and trust-chain configuration |
 
-Tên scheme (`accessToken`, `ordersOAuth`, `internalMtls`) là **tên tham chiếu cục bộ** trong tài liệu, không phải protocol token hoặc scope. Mọi tham chiếu từ Security Requirement Object phải trỏ đúng tên scheme đã định nghĩa.
+Scheme names (`accessToken`, `ordersOAuth`, `internalMtls`) are **local reference keys** inside the document, not protocol tokens or scopes. Every reference in a Security Requirement Object must match a defined scheme name.
 
-### 2.2. HTTP Bearer và API key
+### 2.2. HTTP Bearer and API Key
 
 ```yaml
 components:
@@ -60,20 +60,20 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Gửi access token trong Authorization: Bearer <token>.
-        Token phải hợp lệ theo issuer, audience, thời hạn và chính sách API.
+        Send the access token in Authorization: Bearer <token>.
+        Token must be valid for issuer, audience, expiry, and API policy.
     partnerApiKey:
       type: apiKey
       in: header
       name: X-Partner-Key
-      description: Khóa đối tác được cấp và xoay vòng theo chính sách.
+      description: Partner key issued and rotated per policy.
 ```
 
-Bearer đi qua `Authorization: Bearer <synthetic-access-token>`; API key trong ví dụ đi qua `X-Partner-Key: <synthetic-key>`. Với `apiKey`, OpenAPI dùng danh sách scope **rỗng**; quyền key nếu có phải được giải thích và thực thi riêng, không ghi `partnerApiKey: [orders:read]`. Tránh đặt key trong query string vì URL dễ rò vào logs/history.
+Bearer travels in `Authorization: Bearer <synthetic-access-token>`; the API key in this example travels in `X-Partner-Key: <synthetic-key>`. With `apiKey`, OpenAPI uses an **empty** scope list; any key permissions must be explained and enforced separately rather than writing `partnerApiKey: [orders:read]`. Avoid putting keys in query strings because URLs easily leak into logs and browser history.
 
-### 2.3. OAuth 2.0: flows và scope catalog
+### 2.3. OAuth 2.0: Flows and Scope Catalog
 
-Ví dụ Authorization Code flow (với PKCE theo chính sách hiện đại) dành cho client tương tác thay mặt người dùng:
+Example Authorization Code flow (with PKCE per modern policy) for interactive clients acting on behalf of a user:
 
 ```yaml
 components:
@@ -81,23 +81,23 @@ components:
     ordersOAuth:
       type: oauth2
       description: |
-        Access token do Authorization Server phát hành cho Orders API.
-        Scope là quyền tối thiểu của token, không thay quyền sở hữu đơn.
+        Access token issued by the Authorization Server for Orders API.
+        Scopes represent minimum token permissions, not order ownership.
       flows:
         authorizationCode:
           authorizationUrl: https://auth.example.test/oauth2/authorize
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            orders:read: Đọc đơn hàng mà chủ thể được phép truy cập.
-            orders:write: Tạo hoặc cập nhật đơn thuộc phạm vi được phép.
-            orders:reconcile: Yêu cầu đối soát đơn với quyền vận hành riêng.
+            orders:read: Read orders the subject is permitted to access.
+            orders:write: Create or update orders within permitted scope.
+            orders:reconcile: Request order reconciliation with dedicated operational privileges.
 ```
 
-`scopes` là **mapping tên scope → mô tả**, không phải danh sách `true/false`; quyền thật do Authorization Server cấp và Resource Server kiểm tra.
+`scopes` is a **map from scope name → description**, not a `true/false` list; real permissions are granted by the Authorization Server and verified by the Resource Server.
 
-Authorization Code mô tả cách **lấy token**; browser/mobile cần PKCE, redirect URI, state và quản lý token an toàn. Resource Server vẫn phải xác minh token.
+Authorization Code describes how to **obtain a token**; browser/mobile clients need PKCE, redirect URIs, `state`, and secure token handling. The Resource Server must still verify tokens.
 
-Đối với dịch vụ máy–máy, có thể mô tả `clientCredentials`:
+For machine-to-machine services, you can describe `clientCredentials`:
 
 ```yaml
 components:
@@ -108,15 +108,15 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            inventory:read: Đọc tồn kho được cấp cho service principal.
-            inventory:reserve: Đặt giữ tồn kho theo phạm vi dịch vụ.
+            inventory:read: Read inventory assigned to the service principal.
+            inventory:reserve: Reserve inventory within service scope.
 ```
 
-`clientCredentials` đại diện **service principal**, không phải người mua; không tự cấp quyền đọc mọi tenant.
+`clientCredentials` represents a **service principal**, not a buyer; do not automatically grant read access across all tenants.
 
-Không ưu tiên OAuth Implicit hoặc Resource Owner Password Credentials cho thiết kế mới; chọn flow theo client và Authorization Server, không theo giao diện Swagger UI.
+Do not favor OAuth Implicit or Resource Owner Password Credentials for new designs; choose flows based on the client and Authorization Server, not Swagger UI convenience.
 
-### 2.4. OpenID Connect và mTLS
+### 2.4. OpenID Connect and mTLS
 
 ```yaml
 components:
@@ -126,23 +126,23 @@ components:
       openIdConnectUrl: https://auth.example.test/.well-known/openid-configuration
     internalMtls:
       type: mutualTLS
-      description: Yêu cầu chứng chỉ client từ CA được doanh nghiệp tin cậy.
+      description: Requires a client certificate from a trusted enterprise CA.
 ```
 
-OIDC Discovery cung cấp metadata; API vẫn phải xác minh access token đúng issuer/audience/quyền. **ID token không thay thế access token**.
+OIDC Discovery supplies metadata; the API must still verify access tokens for issuer/audience/permissions. **An ID token does not replace an access token.**
 
-Khai báo `mutualTLS` không tự cấu hình TLS, trust chain hay certificate rotation. Không tin `X-Client-Cert` từ client nếu gateway chưa xác minh certificate và loại header giả.
+Declaring `mutualTLS` does not configure TLS, trust chains, or certificate rotation. Never trust `X-Client-Cert` from a client unless the gateway validates the certificate and strips spoofed headers.
 
-## 3. Security requirement: ghép scheme theo AND và OR
+## 3. Security Requirements: Combining Schemes with AND and OR
 
-Security Requirement Object là một **mapping tên scheme → danh sách scope yêu cầu**. Trường `security` là **mảng các object**. Quy tắc cốt lõi của OpenAPI:
+A Security Requirement Object is a **map from scheme name → list of required scopes**. The `security` field is an **array of objects**. Core OpenAPI rules:
 
-- **Nhiều phần tử trong mảng `security`** là các phương án **OR**: chỉ cần đáp ứng **một** Security Requirement Object.
-- **Nhiều scheme trong cùng một object** là quan hệ **AND**: phải đáp ứng **tất cả**.
-- **Nhiều scope trong danh sách của một OAuth2/OIDC scheme** đều phải được đáp ứng trong requirement đó.
-- Với scheme khác OAuth2/OIDC, danh sách scope phải là **`[]`**, không dùng scope giả để ngụy trang phân quyền.
+- **Multiple elements in the `security` array** represent **OR** alternatives: satisfying **one** Security Requirement Object suffices.
+- **Multiple schemes within the same object** represent **AND**: **all** of them must be satisfied.
+- **Multiple scopes in the list of an OAuth2/OIDC scheme** must all be satisfied within that requirement.
+- For non-OAuth2/OIDC schemes, the scope list must be **`[]`**; never invent fake scopes to disguise authorization.
 
-### 3.1. Một cơ chế được yêu cầu
+### 3.1. One Required Mechanism
 
 ```yaml
 security:
@@ -150,9 +150,9 @@ security:
       - orders:read
 ```
 
-Operation yêu cầu OAuth token có scope `orders:read`. Tài liệu không tự động bảo đảm token hợp lệ; server phải xác minh chữ ký/issuer/audience/thời hạn/scopes và quyền tài nguyên.
+The operation requires an OAuth token with scope `orders:read`. Documentation alone does not guarantee token validity; the server must check signature/issuer/audience/expiry/scopes and resource permissions.
 
-### 3.2. OR: một trong hai cơ chế
+### 3.2. OR: Either of Two Mechanisms
 
 ```yaml
 security:
@@ -160,9 +160,9 @@ security:
   - partnerApiKey: []
 ```
 
-Ý nghĩa: có thể dùng **OAuth token có `orders:read`** **hoặc** một **partner API key** hợp lệ, nếu chính sách API thực sự cho phép cả hai. Đây **không phải** “phải có cả key và OAuth token”.
+Meaning: accept either an **OAuth token with `orders:read`** **or** a valid **partner API key**, if API policy genuinely allows both. This is **not** "must present both a key and an OAuth token".
 
-### 3.3. AND: đồng thời nhiều cơ chế
+### 3.3. AND: Multiple Mechanisms Simultaneously
 
 ```yaml
 security:
@@ -170,19 +170,19 @@ security:
     machineOAuth: [inventory:reserve]
 ```
 
-Ý nghĩa: cần **mTLS** **và** OAuth token có `inventory:reserve`. Có thể dùng cho một endpoint máy–máy nhạy cảm, nếu server/gateway thật sự kiểm tra cả hai, gồm certificate identity và token scope.
+Meaning: requires **mTLS** **and** an OAuth token with `inventory:reserve`. Suitable for sensitive machine-to-machine endpoints when the server/gateway actually checks both, including certificate identity and token scopes.
 
-**Sai lầm phổ biến:** ghi `security: [{ordersOAuth: [orders:read]}, {ordersOAuth: [orders:write]}]` khi thực ra muốn cả hai scope. Cấu trúc đó là **OR**: token chỉ cần một trong hai scope. Đúng phải là **một object** với `ordersOAuth: [orders:read, orders:write]`.
+**Common mistake:** writing `security: [{ordersOAuth: [orders:read]}, {ordersOAuth: [orders:write]}]` when both scopes are intended. That structure is **OR**: a token only needs one of the two. The right form is **a single object** with `ordersOAuth: [orders:read, orders:write]`.
 
-## 4. Phạm vi áp dụng: root, operation và endpoint công khai
+## 4. Application Scope: Root, Operation, and Public Endpoints
 
-OpenAPI cho phép đặt `security` tại **OpenAPI Object (root)** và tại **Operation Object**. Khi một operation có trường `security` riêng, nó **ghi đè toàn bộ** yêu cầu bảo mật ở root cho operation đó, không tự gộp thêm.
+OpenAPI allows `security` on the **OpenAPI Object (root)** and on an **Operation Object**. When an operation has its own `security` field, it **completely overrides** root security for that operation rather than merging with it.
 
-Ví dụ ở mục 6 đặt root `security: [{ordersOAuth: [orders:read]}]`. `GET /api/orders/{id}` kế thừa yêu cầu này; `POST /api/orders` khai báo riêng `orders:write` nên **không tự kèm** `orders:read`; `GET /api/catalog/products` đặt `security: []` để công khai.
+In section 6's example, root sets `security: [{ordersOAuth: [orders:read]}]`. `GET /api/orders/{id}` inherits this requirement; `POST /api/orders` explicitly declares `orders:write` and therefore does **not automatically inherit** `orders:read`; `GET /api/catalog/products` sets `security: []` to be public.
 
-### 4.1. `security: []` khác `security: [{}]`
+### 4.1. `security: []` vs. `security: [{}]`
 
-`security: []` nghĩa là không có security requirements cho operation, dùng để loại bỏ yêu cầu authentication kế thừa.
+`security: []` means no security requirements for the operation, removing inherited authentication requirements.
 
 ```yaml
 security:
@@ -190,73 +190,73 @@ security:
   - bearerAccess: []
 ```
 
-Đây là **OR**, trong đó `{}` cho phép caller **không có credentials**; Bearer là phương án tùy chọn. Dùng cho nội dung công khai có thể cá nhân hóa nếu middleware hỗ trợ optional auth; `security: [{}]` cũng cho phép anonymous.
+This is **OR**, where `{}` permits callers **without credentials** while Bearer is optional. Useful for public content that can personalize responses when middleware supports optional auth; `security: [{}]` also permits anonymous callers.
 
-Không khai báo `security` ở cả root và operation nghĩa là OpenAPI không nêu yêu cầu bảo mật; nếu backend có auth thì hợp đồng đang thiếu.
+Omitting `security` at both root and operation levels means OpenAPI states no security requirement; if the backend enforces auth, the contract is incomplete.
 
-### 4.2. Một operation có nhiều quyền
+### 4.2. An Operation Requiring Multiple Permissions
 
-`security: [{ordersOAuth: [orders:read, orders:reconcile]}]` yêu cầu **cả hai scope**, nhưng chỉ chọn khi nghiệp vụ thực sự cần cả hai; không yêu cầu `read` chỉ vì path có chữ `orders`.
+`security: [{ordersOAuth: [orders:read, orders:reconcile]}]` requires **both scopes**, but only do this when business logic truly needs both; do not require `read` merely because the path includes `orders`.
 
-### 4.3. Đừng dùng schema để thay security
+### 4.3. Do Not Replace Security with a Schema/Parameter
 
-Khai báo `Authorization` như một `parameters` header thông thường **không thay thế** Security Scheme/Requirement Object. Dùng `security` để công cụ tài liệu, SDK và kiểm thử hiểu đúng authentication contract.
+Declaring `Authorization` as an ordinary `parameters` header **does not replace** Security Scheme/Requirement Objects. Use `security` so docs tools, SDKs, and tests understand the authentication contract properly.
 
-## 5. Mô tả scope có ích cho người sử dụng API
+## 5. Writing Useful Scope Descriptions for API Consumers
 
-### 5.1. Scope không đồng nghĩa “quyền sở hữu tài nguyên”
+### 5.1. Scopes Do Not Equal "Resource Ownership"
 
-Một token có `orders:read` có thể chỉ cấp khả năng **thử đọc** đơn hàng, nhưng đơn `ord-123` thuộc tenant nào, người gọi có được xem không và dữ liệu nào có thể tiết lộ vẫn phụ thuộc vào **authorization ở resource**.
+A token with `orders:read` may only grant capability to **attempt reading** orders; which tenant owns `ord-123`, whether the caller may see it, and which fields may be disclosed still depend on **resource-level authorization**.
 
 ```text
-Có access token hợp lệ?
-  -> Issuer, audience, signature, exp/nbf đúng?
-  -> Có scope orders:read?
-  -> Chủ thể/token có quyền xem tenant và order cụ thể?
-  -> Có chính sách ẩn/trả field theo vai trò và trạng thái?
+Valid access token?
+  -> Issuer, audience, signature, exp/nbf valid?
+  -> Has scope orders:read?
+  -> Principal/token permitted to view that tenant and specific order?
+  -> Policy for hiding/returning fields by role and status?
 ```
 
-Scope là một **mệnh đề quyền được cấp cho token**, không phải chứng thư cho toàn bộ đối tượng mà client đoán được URI. Nếu service chỉ kiểm tra `orders:read` rồi `findById(id)` mà bỏ qua tenant/owner, lỗi **Broken Object Level Authorization (BOLA/IDOR)** vẫn xảy ra dù OpenAPI khai báo rất đẹp.
+A scope is a **permission claim granted to a token**, not a blanket pass for every object whose URI a client can guess. If a service only checks `orders:read` and calls `findById(id)` without checking tenant/owner, **Broken Object Level Authorization (BOLA/IDOR)** still occurs no matter how clean the OpenAPI file looks.
 
-### 5.2. Cách viết mô tả scope
+### 5.2. How to Write Scope Descriptions
 
-Mô tả nên nêu **thao tác, tài nguyên, phạm vi và ngoại lệ**.
+Descriptions should state **action, resource, boundary, and exceptions**.
 
-| Scope | Mô tả có phạm vi |
+| Scope | Scoped Description |
 | --- | --- |
-| `orders:read` | Đọc đơn thuộc tenant/phạm vi được cấp |
-| `orders:write` | Tạo/sửa đơn được phép; không tự cho phép hoàn tiền |
-| `orders:reconcile` | Đối soát đơn được phân công với quyền vận hành và audit riêng |
-| `payments:refund` | Yêu cầu hoàn tiền trong hạn mức được cấp |
+| `orders:read` | Read orders belonging to the granted tenant/scope |
+| `orders:write` | Create/modify permitted orders; does not grant refund rights |
+| `orders:reconcile` | Reconcile assigned orders with dedicated operational privilege and audit |
+| `payments:refund` | Request refunds within allocated limits |
 
-Một scope nên có **tên ổn định** và ngữ nghĩa hẹp đủ để kiểm soát. Không tùy tiện đổi `orders:read` từ “đọc đơn của tenant mình” thành “đọc mọi đơn toàn hệ thống” mà giữ nguyên tên.
+A scope should have a **stable name** and narrow enough semantics to govern. Never silently widen `orders:read` from "read own tenant's orders" to "read every order system-wide" under the same name.
 
-### 5.3. Scope trong OpenAPI và scope trong token
+### 5.3. Scopes in OpenAPI vs. Scopes in Tokens
 
-`security: [{ordersOAuth: [orders:read]}]` chỉ thông báo **yêu cầu** scope. Nó không tự đăng ký scope ở Authorization Server, phát token hay xác minh JWT. Resource Server phải kiểm tra token **đúng cho API** và trích xuất quyền theo hợp đồng của provider.
+`security: [{ordersOAuth: [orders:read]}]` only announces the **requirement**. It does not register scopes on the Authorization Server, issue tokens, or verify JWTs. The Resource Server must validate tokens **intended for this API** and extract permissions per the provider's contract.
 
-Với Spring Security, JWT scope từ claim `scope` hoặc `scp` thường được ánh xạ sang authorities tiền tố `SCOPE_` bằng cấu hình mặc định của converter. Nếu nhà cung cấp dùng claim khác, định dạng khác hoặc cần phân tách tenant, **phải cấu hình converter và kiểm thử rõ ràng**. Không mặc định một JWT bất kỳ có `scp=orders:read` là hợp lệ nếu issuer/audience/signature sai.
+In Spring Security, JWT scopes from `scope` or `scp` claims are commonly mapped to `SCOPE_`-prefixed authorities by default converter settings. If a provider uses a different claim, format, or tenant separation, **configure and test the converter explicitly**. Never accept an arbitrary JWT carrying `scp=orders:read` if issuer/audience/signature are wrong.
 
-**OIDC lưu ý:** OIDC `openid` thường là scope về **quy trình đăng nhập/danh tính**, không tự cấp quyền truy cập tài nguyên đơn hàng. Với `openIdConnect` scheme, danh sách scope trong Security Requirement Object cần được đối chiếu metadata và chính sách thực của provider.
+**OIDC note:** OIDC `openid` is normally a **login/identity workflow** scope, not a permission to access order resources. With `openIdConnect` schemes, scope lists in Security Requirement Objects must match provider metadata and real policies.
 
-### 5.4. Phân biệt scope, role và business policy
+### 5.4. Distinguishing Scope, Role, and Business Policy
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Access token hợp lệ cho API?}
-    B -->|Không| C[401 và challenge phù hợp]
-    B -->|Có| D{Có scope yêu cầu?}
-    D -->|Không| E[403: insufficient scope]
-    D -->|Có| F{Đúng tenant, owner, role, trạng thái và hạn mức?}
-    F -->|Không| G[403 hoặc 404 theo chính sách]
-    F -->|Có| H[Thực thi thao tác]
+    A[HTTP request] --> B{Access token valid for this API?}
+    B -->|No| C[401 with appropriate challenge]
+    B -->|Yes| D{Has required scope?}
+    D -->|No| E[403: insufficient scope]
+    D -->|Yes| F{Valid tenant, owner, role, state, and limits?}
+    F -->|No| G[403 or 404 per policy]
+    F -->|Yes| H[Execute operation]
 ```
 
-Scope thường được kiểm tra ở gateway hoặc SecurityFilterChain, còn quyền sở hữu và business state được kiểm tra ở service có dữ liệu có thẩm quyền. Với luồng nhiều dịch vụ, phải quyết định service nào chịu trách nhiệm kiểm tra quyền và không tin một claim do caller tự gửi trong body.
+Scopes are often checked at the gateway or `SecurityFilterChain`, whereas ownership and business state are checked in the service holding authoritative data. In multi-service flows, decide which service owns authorization checks and never trust a claim self-asserted by the caller in the body.
 
-## 6. Ví dụ OpenAPI 3.1 hoàn chỉnh ở mức một API nhỏ
+## 6. Complete Small-API OpenAPI 3.1 Example
 
-Ví dụ thiết kế ba nhóm thao tác: **catalog công khai**, **đơn hàng cho người dùng** và **đối soát nội bộ**. Tài liệu dưới đây có thể dùng làm nền để phát triển hợp đồng; các URL `.example.test` chỉ là giá trị minh họa.
+This example models three operation groups: **public catalog**, **user orders**, and **internal reconciliation**. The document serves as a contract foundation; `.example.test` URLs are illustrative only.
 
 ```yaml
 openapi: 3.1.0
@@ -270,21 +270,21 @@ components:
   securitySchemes:
     ordersOAuth:
       type: oauth2
-      description: Access token dành cho Order Service.
+      description: Access token for Order Service.
       flows:
         authorizationCode:
           authorizationUrl: https://auth.example.test/oauth2/authorize
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            orders:read: Đọc đơn thuộc phạm vi được phép.
-            orders:write: Tạo đơn hoặc sửa đơn theo quy tắc nghiệp vụ.
+            orders:read: Read orders within permitted scope.
+            orders:write: Create or update orders per business rules.
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            orders:reconcile: Đối soát đơn theo quyền vận hành được cấp.
+            orders:reconcile: Reconcile orders under granted operational privilege.
     internalMtls:
       type: mutualTLS
-      description: Chứng chỉ client tin cậy cho endpoint nội bộ.
+      description: Trusted client certificate for internal endpoints.
 security:
   - ordersOAuth: [orders:read]
 
@@ -292,7 +292,7 @@ paths:
   /api/catalog/products:
     get:
       operationId: listCatalog
-      security: [] # Công khai, ghi đè yêu cầu ở root
+      security: [] # Public, overrides root requirement
       responses:
         '200': { description: Public product catalog }
   /api/orders/{id}:
@@ -330,7 +330,7 @@ paths:
   /api/internal/orders/reconcile:
     post:
       operationId: reconcileOrders
-      description: Chỉ dịch vụ vận hành được ủy quyền mới được gọi.
+      description: Only authorized operations services may call this endpoint.
       security:
         - internalMtls: []
           ordersOAuth: [orders:reconcile]
@@ -339,25 +339,25 @@ paths:
         '403': { description: Not permitted }
 ```
 
-Đọc đúng logic:
+Reading the logic accurately:
 
-1. Mặc định operation yêu cầu `ordersOAuth` với `orders:read`.
-2. `GET /api/catalog/products` dùng `security: []`, **không yêu cầu** token.
-3. `POST /api/orders` ghi đè bằng scope `orders:write` (không tự kèm `orders:read`).
-4. `POST /api/internal/orders/reconcile` yêu cầu **mTLS AND OAuth** có `orders:reconcile`.
+1. By default, operations require `ordersOAuth` with `orders:read`.
+2. `GET /api/catalog/products` uses `security: []`, **requiring no** token.
+3. `POST /api/orders` overrides with `orders:write` (does not automatically include `orders:read`).
+4. `POST /api/internal/orders/reconcile` requires **mTLS AND OAuth** with `orders:reconcile`.
 
-Mặc dù tài liệu có `mutualTLS`, ví dụ **chưa triển khai ingress mTLS hoặc chính sách ủy quyền dịch vụ**. Một bản đặc tả hợp lệ chỉ là điểm khởi đầu; bắt buộc kiểm chứng runtime và các lộ trình truy cập trực tiếp bỏ qua gateway.
+Even though the spec includes `mutualTLS`, this example **does not yet implement ingress mTLS or service delegation policies**. A valid spec is only the starting point; verify runtime and any direct paths bypassing the gateway.
 
-## 7. Lỗi xác thực và phân quyền trong hợp đồng HTTP
+## 7. Authentication and Authorization Errors in the HTTP Contract
 
-Với Bearer/OAuth, cần phân biệt thiếu hoặc sai credential với token hợp lệ nhưng không đủ quyền:
+With Bearer/OAuth, distinguish missing/invalid credentials from a valid token with insufficient permissions:
 
 ```http
 GET /api/orders/ord-123 HTTP/1.1
 Authorization: Bearer <invalid-synthetic-token>
 ```
 
-Kết quả điển hình khi token không hợp lệ:
+Typical result for an invalid token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -369,12 +369,12 @@ Cache-Control: no-store
   "type": "about:blank",
   "title": "Unauthorized",
   "status": 401,
-  "detail": "Cần thông tin xác thực hợp lệ.",
+  "detail": "Valid authentication credentials are required.",
   "code": "AUTHENTICATION_REQUIRED"
 }
 ```
 
-Token hợp lệ nhưng thiếu `orders:write` khi POST có thể nhận:
+A valid token lacking `orders:write` on POST can receive:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -386,20 +386,20 @@ Cache-Control: no-store
   "type": "about:blank",
   "title": "Forbidden",
   "status": 403,
-  "detail": "Không đủ quyền thực hiện thao tác.",
+  "detail": "Insufficient permission to perform this operation.",
   "code": "ACCESS_DENIED"
 }
 ```
 
-`WWW-Authenticate` tuân theo Bearer Token Usage (RFC 6750); chỉ công bố `scope` khi an toàn. API nhạy cảm có thể dùng `404` để che resource theo policy nhất quán.
+`WWW-Authenticate` follows Bearer Token Usage (RFC 6750); only advertise `scope` when safe. Sensitive APIs may return `404` to conceal resources under a consistent policy.
 
-Không trả access token, JWT claims nhạy cảm, thông tin cấu hình xác minh chữ ký hoặc stack trace trong body/header. `bearerFormat: JWT` trong OpenAPI **không biến JWT chưa được xác minh thành credential đáng tin**.
+Never return access tokens, sensitive JWT claims, signature verification internals, or stack traces in bodies/headers. `bearerFormat: JWT` in OpenAPI **does not turn an unverified JWT into a trusted credential**.
 
-## 8. Java/Spring Security: thực thi chứ không chỉ mô tả
+## 8. Java/Spring Security: Enforce, Don't Just Describe
 
-Đoạn cấu hình sau minh họa **Java 17+, Spring Boot 3 và Spring Security 6**, dùng JWT Bearer của OAuth2 Resource Server. Nó thực thi **catalog công khai, đọc đơn với scope đọc, tạo đơn với scope ghi** trong đặc tả mục 6. Đường đối soát mTLS cần được cấu hình riêng và **bị từ chối theo mặc định** trong ví dụ này.
+The configuration below illustrates **Java 17+, Spring Boot 3, and Spring Security 6** using OAuth2 Resource Server JWT Bearer tokens. It enforces the **public catalog, order read with read scope, and order create with write scope** from section 6. The mTLS reconciliation route must be configured separately and is **denied by default** in this example.
 
-### 8.1. Cấu hình Resource Server
+### 8.1. Resource Server Configuration
 
 ```yaml
 spring:
@@ -410,7 +410,7 @@ spring:
           issuer-uri: https://auth.example.test
 ```
 
-Resource Server cần cấu hình nhà phát hành đáng tin, kiểm tra signature, thời hạn và issuer theo cơ chế được chọn. **Audience dành cho Order Service cũng phải được xác minh theo hợp đồng token**, có thể bằng JWT validator tùy biến hoặc cấu hình phù hợp phiên bản Spring Boot đang chạy; không coi chỉ có `issuer-uri` là đủ để chống token cấp cho API khác. Với opaque token, có thể dùng introspection thay vì giải mã JWT, theo hợp đồng của Authorization Server.
+The Resource Server must configure a trusted issuer and verify signature, expiry, and issuer via the chosen mechanism. **The audience for Order Service must also be verified per the token contract**, e.g., with a custom JWT validator or configuration matching your Spring Boot version; do not treat `issuer-uri` alone as sufficient to reject tokens issued for other APIs. For opaque tokens, use introspection instead of JWT decoding per the Authorization Server contract.
 
 ```java
 package example.orders.security;
@@ -450,16 +450,16 @@ public class ApiSecurityConfig {
 }
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Cấu hình tắt CSRF **chỉ thích hợp khi API thuần stateless Bearer không dựa vào cookie/session để xác thực**. Nếu dùng cookie hoặc authentication theo browser, phải đánh giá lại CSRF.
-- Đường `/api/internal/orders/reconcile` hiện bị `denyAll()`: để triển khai yêu cầu **mTLS AND OAuth** phải bổ sung kiểm tra chứng chỉ ở ingress/server đáng tin và ràng buộc service identity **đồng thời** với scope trong policy runtime. Không chỉ thêm `hasAuthority("SCOPE_orders:reconcile")` rồi tuyên bố mTLS đã được xác thực.
-- Matcher HTTP cần khớp **mọi route thật** (cả version/prefix và endpoint phát sinh); Spring authorization không tự đọc trường `security` trong OpenAPI.
-- Tên authority `SCOPE_orders:read` phụ thuộc converter và claims của provider. Phải kiểm tra token thực tế và cấu hình để tránh bỏ qua scope hoặc vô tình chấp nhận role sai.
+- Disabling CSRF is **only appropriate when the API is purely stateless Bearer and does not rely on cookies/sessions for authentication**. If using cookies or browser-session auth, re-evaluate CSRF.
+- `/api/internal/orders/reconcile` is currently `denyAll()`: implementing **mTLS AND OAuth** requires adding certificate verification at a trusted ingress/server and binding service identity **together with** scopes in runtime policy. Never add `hasAuthority("SCOPE_orders:reconcile")` alone and claim mTLS is verified.
+- HTTP matchers must match **all real routes** (including versions/prefixes and generated endpoints); Spring authorization does not read `security` from OpenAPI automatically.
+- Authority names like `SCOPE_orders:read` depend on converters and provider claims. Test real tokens and configs to avoid skipping scopes or accidentally accepting wrong roles.
 
-### 8.2. Phân quyền đối tượng trong service
+### 8.2. Object-Level Authorization in the Service
 
-Sau lớp filter, controller/service vẫn phải kiểm tra **order cụ thể**:
+After the filter layer, controllers/services must still check the **specific order**:
 
 ```java
 package example.orders.api;
@@ -487,8 +487,8 @@ public class OrderReadController {
             @PathVariable("id") String id,
             @AuthenticationPrincipal Jwt jwt) {
 
-        // Service tự xác định phạm vi được cấp từ identity đáng tin.
-        // Không tin tenantId do caller tự gửi trong body/query.
+        // Service derives permitted scope from trusted identity.
+        // Never trust tenantId supplied by caller in body/query.
         OrderView view = service.findVisibleTo(
                 jwt.getSubject(), jwt.getClaimAsString("tenant_id"), id);
         return ResponseEntity.ok(view);
@@ -502,30 +502,30 @@ interface OrderQueryService {
 record OrderView(String id, String status) {}
 ```
 
-`tenant_id` trong ví dụ là **claim theo hợp đồng riêng của provider**, không phải claim bắt buộc của JWT/OAuth. Cần kiểm tra issuer và cách gắn tenant với quyền thực tế; service không chỉ dựa vào giá trị claim để thay thế mọi chính sách dữ liệu.
+`tenant_id` in this example is a **provider-specific contract claim**, not a mandatory JWT/OAuth claim. Verify the issuer and how tenants map to actual permissions; services should not rely solely on a claim value to replace all data policies.
 
-Ví dụ filter đã kiểm tra `orders:read`, còn `findVisibleTo` thực hiện object-level authorization. Một resource thuộc người khác phải bị từ chối/ẩn theo policy dù token có scope đọc.
+Here, the filter checks `orders:read` while `findVisibleTo` enforces object-level authorization. Another user's resource must be denied/hidden per policy even when the token carries the read scope.
 
-## 9. Kiểm thử sự nhất quán giữa OpenAPI và runtime
+## 9. Testing Consistency Between OpenAPI and Runtime
 
-### 9.1. Checklist kiểm tra đặc tả
+### 9.1. Specification Verification Checklist
 
-| Kiểm tra tĩnh (lint/contract review) | Lỗi phát hiện |
+| Static Check (lint/contract review) | Bug Caught |
 | --- | --- |
-| Mọi tên ở `security` trỏ tới `components.securitySchemes` | Tham chiếu scheme không tồn tại |
-| `http`/`apiKey`/`mutualTLS` có danh sách scope `[]` | Gán scope OAuth vào scheme không phù hợp |
-| Scope dùng trong requirement có định nghĩa/được provider hỗ trợ | Sai chính tả hoặc yêu cầu scope không phát hành |
-| Các operation public dùng `security: []` rõ ràng khi root có auth | Vô tình kế thừa yêu cầu xác thực |
-| Operation override root đã bao gồm **đủ** phương án cần thiết | Vô tình bỏ mất mTLS hoặc scope thứ hai |
-| AND/OR dùng đúng vị trí của list và object | Cho phép một trong hai khi đáng ra cần cả hai |
-| `401`, `403` và các mã lỗi nghiệp vụ được mô tả | SDK/client không xử lý lỗi đúng |
-| URLs OAuth/OIDC dùng HTTPS, không chứa bí mật | Lộ credential trong spec hoặc flow không an toàn |
+| Every name in `security` points to `components.securitySchemes` | Referencing a nonexistent scheme |
+| `http`/`apiKey`/`mutualTLS` have scope list `[]` | Assigning OAuth scopes to an incompatible scheme |
+| Scopes used in requirements are defined/supported by the provider | Typos or requiring unissued scopes |
+| Public operations explicitly set `security: []` when root has auth | Accidentally inheriting authentication requirements |
+| Operation overriding root includes **all** needed options | Accidentally dropping mTLS or a second scope |
+| AND/OR uses the right list vs. object placement | Allowing either of two when both are required |
+| `401`, `403`, and business error codes documented | SDKs/clients mishandling errors |
+| OAuth/OIDC URLs use HTTPS and contain no secrets | Credential leaks in specs or insecure flows |
 
-Linter chỉ phát hiện cấu trúc/hợp đồng; nó **không chứng minh** cơ chế quyền đã hoạt động. Không đưa API key, client secret hoặc access token thật vào file OpenAPI, ví dụ request, CI logs và Swagger UI demo.
+Linters only catch structural/contract issues; they **do not prove** permission checks work. Never put real API keys, client secrets, or access tokens into OpenAPI files, request examples, CI logs, or Swagger UI demos.
 
-### 9.2. Kiểm thử Spring Security bằng MockMvc
+### 9.2. Testing Spring Security with MockMvc
 
-Ví dụ sau dùng `spring-security-test`, JUnit 5 và ứng dụng Spring Boot có `SecurityFilterChain` ở mục 8. `jwt()` giúp tạo security principal **giả lập** để kiểm tra mapping scope/HTTP policy, nhưng **không kiểm tra chữ ký hay audience của JWT thật**.
+The example below uses `spring-security-test`, JUnit 5, and a Spring Boot app with section 8's `SecurityFilterChain`. `jwt()` creates a **mock** security principal to verify scope/HTTP policy mappings, **without verifying real JWT signatures or audiences**.
 
 ```java
 package example.orders.security;
@@ -566,18 +566,18 @@ class OrderSecurityContractTest {
 }
 ```
 
-Đoạn test giả định ứng dụng có cấu hình và dependencies thích hợp; `jwt()` không ký token thật. Cần bổ sung test access token do Authorization Server test cấp (chữ ký, `iss`, `aud`, `exp`), test quyền tenant/owner bằng fixture thực, và test mTLS qua ingress/TLS termination thật. Đồng thời test:
+This test assumes matching app configuration and dependencies; `jwt()` does not sign real tokens. Supplement it with tests using access tokens issued by a test Authorization Server (checking signature, `iss`, `aud`, `exp`), tenant/owner permission tests with real fixtures, and mTLS tests through real ingress/TLS termination. Also test:
 
-- **Catalog không có token** vẫn truy cập được.
-- Token có `orders:read` nhưng **không sở hữu** `ord-123` vẫn bị từ chối.
-- POST tạo đơn có `orders:read` nhưng thiếu `orders:write` bị `403`.
-- Operation yêu cầu **mTLS AND OAuth** thất bại nếu chỉ có một trong hai.
-- Một token thuộc issuer khác hoặc audience khác không được chấp nhận dù chứa scope đúng.
-- `WWW-Authenticate` và Problem Details của `401`/`403` không rò token/stack trace.
+- **Catalog without a token** remains accessible.
+- A token with `orders:read` that **does not own** `ord-123` is still rejected.
+- POST creating an order with `orders:read` but lacking `orders:write` returns `403`.
+- Operations requiring **mTLS AND OAuth** fail when only one is supplied.
+- Tokens from another issuer or audience are rejected even if they have the right scope.
+- `WWW-Authenticate` and Problem Details for `401`/`403` never leak tokens or stack traces.
 
-### 9.3. Kiểm thử OR và optional authentication
+### 9.3. Testing OR and Optional Authentication
 
-Với một operation có:
+For an operation with:
 
 ```yaml
 security:
@@ -585,11 +585,11 @@ security:
   - partnerApiKey: []
 ```
 
-Test **mỗi nhánh độc lập**: OAuth hoặc API key hợp lệ thành công, cả hai đều thiếu/sai bị từ chối. Với `security: [{}, {ordersOAuth: []}]`, caller ẩn danh được phép; token sai có được hạ xuống anonymous hay không phải do middleware/policy quyết định rõ.
+Test **each branch independently**: valid OAuth or valid API key succeeds; missing/invalid on both is rejected. For `security: [{}, {ordersOAuth: []}]`, anonymous callers are allowed; whether an invalid token falls back to anonymous or fails must be explicitly decided by middleware/policy.
 
-## 10. Bài tập: phát hiện yêu cầu bảo mật bị đặt sai
+## 10. Practice Exercise: Spotting Misplaced Security Requirements
 
-Cho đặc tả rút gọn:
+Given an abbreviated spec:
 
 ```yaml
 components:
@@ -603,8 +603,8 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            orders:read: Đọc đơn được phép.
-            orders:write: Ghi đơn được phép.
+            orders:read: Read permitted orders.
+            orders:write: Write permitted orders.
 security:
   - ordersOAuth: [orders:read]
 paths:
@@ -621,22 +621,19 @@ paths:
         '201': { description: Created }
 ```
 
-**Câu hỏi:** (1) `/api/catalog` có thật sự công khai theo contract không? (2) `POST /api/orders` đang yêu cầu cả hai scope hay một trong hai? (3) Nếu cần Bearer hợp lệ không kèm điều kiện OAuth scope, dùng scheme nào và requirement ra sao? (4) Bổ sung test cho token chỉ có `orders:read`, token chỉ có `orders:write`, token thiếu quyền và đơn thuộc tenant khác.
+**Questions:** (1) Is `/api/catalog` truly public under this contract? (2) Does `POST /api/orders` currently require both scopes or either one? (3) If a valid Bearer token without OAuth scope conditions is needed, which scheme and requirement should be used? (4) Add tests for a read-only token, a write-only token, a token missing permissions, and an order belonging to another tenant.
 
-**Đáp án:** (1) Không; nó kế thừa root `orders:read`, cần `security: []` ở GET catalog. (2) Đang là **OR**, một trong hai scope là đủ; nếu thật sự cần cả hai thì dùng **một object** `ordersOAuth: [orders:read, orders:write]`. (3) Dùng `bearerAccess: []`, nhưng phải thực thi xác thực Bearer ở runtime và không được nhận bừa JWT từ issuer khác. (4) Test mỗi trường hợp theo logic AND/OR đã chọn, và luôn test object-level authorization dù scope thỏa mãn.
+**Answers:** (1) No; it inherits root `orders:read` and needs `security: []` on GET catalog. (2) It is currently **OR**, so either scope suffices; if both are truly required, use **one object** `ordersOAuth: [orders:read, orders:write]`. (3) Use `bearerAccess: []`, while enforcing Bearer validation at runtime and never accepting arbitrary JWTs from other issuers. (4) Test each case according to the chosen AND/OR logic, and always test object-level authorization even when scopes match.
 
-## 11. Kết luận và checklist
+## 11. Conclusion and Checklist
 
-- [ ] Định nghĩa mỗi cơ chế một lần trong `components.securitySchemes`; tham chiếu đúng tên.
-- [ ] Dùng scheme **OAuth2/OIDC** khi muốn yêu cầu scope theo mô hình OpenAPI; scheme khác dùng `[]`.
-- [ ] Phân biệt OR giữa các object trong mảng `security` với AND trong **cùng object** và danh sách scopes.
-- [ ] Hiểu operation `security` **ghi đè** root; dùng `security: []` cho public và `{}` khi thực sự cho phép anonymous như một phương án.
-- [ ] Mô tả scope theo thao tác và phạm vi thực, tách khỏi quyền sở hữu, tenant và business invariants.
-- [ ] Xác minh token theo issuer, audience, signature/thời hạn; không dùng ID token làm access token API.
-- [ ] Phân biệt `401` với `403`, giữ challenge hợp lệ và không tiết lộ bí mật.
-- [ ] Bảo đảm Spring Security, ingress mTLS, service authorization và các test cùng phản ánh OpenAPI.
+- [ ] Define each mechanism once in `components.securitySchemes`; reference exact names.
+- [ ] Use **OAuth2/OIDC** schemes when requiring scopes in OpenAPI; other schemes use `[]`.
+- [ ] Distinguish OR across objects in `security` array from AND within the **same object** and scope list.
+- [ ] Remember operation `security` **overrides** root; use `security: []` for public and `{}` when anonymous access is genuinely an option.
+- [ ] Describe scopes by operation and real boundary, separate from ownership, tenant checks, and business invariants.
+- [ ] Verify tokens for issuer, audience, signature/expiry; never treat ID tokens as API access tokens.
+- [ ] Distinguish `401` from `403`, include valid challenges, and never leak secrets.
+- [ ] Ensure Spring Security, ingress mTLS, service authorization, and tests all match OpenAPI.
 
-**Ghi nhớ:** `securitySchemes` mô tả **cơ chế**, `security` mô tả **điều kiện để gọi operation**, còn scope mô tả **quyền được cấp trong cơ chế phù hợp**. OpenAPI là hợp đồng có thể kiểm tra, không phải bộ máy thực thi phân quyền: một endpoint chỉ an toàn khi **runtime thực sự kiểm tra đủ scheme, scope và quyền trên từng tài nguyên**.
-
-
-
+**Takeaway:** `securitySchemes` describes **mechanisms**, `security` describes **conditions to invoke an operation**, and scopes describe **permissions granted under an applicable mechanism**. OpenAPI is an inspectable contract, not an authorization engine: an endpoint is only safe when **runtime actually verifies the required schemes, scopes, and per-resource permissions**.

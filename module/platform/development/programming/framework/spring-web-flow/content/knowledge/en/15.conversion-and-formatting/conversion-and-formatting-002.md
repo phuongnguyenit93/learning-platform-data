@@ -1,23 +1,23 @@
-# Tích hợp cơ chế chuyển kiểu và định dạng của Spring
+# Integrating Spring's Type Conversion and Formatting Mechanism
 
-Một hành trình nhiều bước trong **Spring Web Flow (SWF)** thường bắt đầu từ HTTP form: trình duyệt gửi toàn chuỗi như `"2026-12-15"`, `"2"` hoặc `"A12"`, nhưng model Java lại sử dụng `LocalDate`, `Integer` hay kiểu nghiệp vụ `RoomCode`. Khi flow điều hướng từ `view-state` nhập liệu sang `view-state` xem lại, các giá trị ấy cần được chuyển kiểu chính xác và hiển thị lại đúng định dạng. Nếu một controller Spring MVC và một Web Flow dùng **hai bộ quy tắc chuyển đổi khác nhau**, cùng một chuỗi có thể hợp lệ ở endpoint này nhưng lỗi ở endpoint kia.
+A multi-step journey in **Spring Web Flow (SWF)** typically starts from an HTTP form: the browser sends only strings such as `"2026-12-15"`, `"2"`, or `"A12"`, while the Java model uses `LocalDate`, `Integer`, or a domain type `RoomCode`. As the flow navigates from an input `view-state` to a review `view-state`, those values must be accurately converted and rendered back in the proper format. If a Spring MVC controller and a Web Flow use **two different conversion rule sets**, the exact same string might succeed at one endpoint and fail at the other.
 
-Bài thuộc chương **Chuyển đổi và định dạng** của module `SPRING_WEB_FLOW`. Trọng tâm là kết nối **Spring Core ConversionService**, **Spring Formatting/FormatterRegistry** và **Spring Binding ConversionService** của Web Flow, dùng được cho form binding, validation, state/transition, tích hợp Spring MVC và việc giữ dữ liệu qua các request. Ví dụ dựa trên Spring MVC và Web Flow 3.x (Java 17/Spring Framework 6); khi dùng SWF 2.x hoặc 4.x cần kiểm tra API, namespace và cấu hình tương ứng với dòng phiên bản.
+This lesson belongs to the **Conversion and Formatting** chapter of the `SPRING_WEB_FLOW` module. The focus is connecting **Spring Core ConversionService**, **Spring Formatting/FormatterRegistry**, and Web Flow's **Spring Binding ConversionService**, applicable to form binding, validation, states/transitions, Spring MVC integration, and preserving data across requests. Examples are based on Spring MVC and Web Flow 3.x (Java 17/Spring Framework 6); when using SWF 2.x or 4.x, check the APIs, namespaces, and configuration corresponding to that version line.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác nhau giữa **chuyển kiểu** (`Converter`), **định dạng** (`Formatter`), **binding** và **validation**.
-2. Nhận diện đường đi của giá trị `String` trong HTTP request tới property Java và chiều ngược từ Java tới HTML.
-3. Sử dụng `@DateTimeFormat`, `@NumberFormat`, `Converter`, `Formatter` và `FormatterRegistrar` đúng nhu cầu.
-4. Cấu hình **một Spring FormattingConversionService dùng chung** cho Spring MVC và Spring Web Flow qua lớp cầu nối `DefaultConversionService`.
-5. Xử lý lỗi `typeMismatch`, parse/print không đối xứng, khác locale hoặc converter không được đăng ký.
-6. Viết kiểm thử chuyển đổi và kiểm thử flow để xác nhận người dùng nhập sai sẽ ở lại bước hiện tại, còn dữ liệu đúng được giữ qua các state.
+1. Explain the differences between **type conversion** (`Converter`), **formatting** (`Formatter`), **binding**, and **validation**.
+2. Trace the path of a `String` value in an HTTP request to a Java property and the reverse direction from Java to HTML.
+3. Use `@DateTimeFormat`, `@NumberFormat`, `Converter`, `Formatter`, and `FormatterRegistrar` appropriately.
+4. Configure **a shared Spring FormattingConversionService** for Spring MVC and Spring Web Flow via the `DefaultConversionService` bridge class.
+5. Handle `typeMismatch` errors, asymmetric parse/print behavior, locale differences, or unregistered converters.
+6. Write conversion tests and flow tests to confirm that invalid user input remains on the current step while valid data is preserved across states.
 
-## 2. Chuỗi xử lý thực tế từ form tới flow
+## 2. Real-World Processing Chain from Form to Flow
 
-Giả sử flow đặt phòng gồm:
+Suppose a booking flow consists of:
 
 ~~~mermaid
 stateDiagram-v2
@@ -28,47 +28,47 @@ stateDiagram-v2
     finished --> [*]
 ~~~
 
-Tại `details`, form có ba trường:
+At `details`, the form has three fields:
 
-| Field trong form | Giá trị HTTP gửi lên | Kiểu Java đích | Ý nghĩa |
+| Form field | Submitted HTTP value | Target Java type | Meaning |
 | --- | --- | --- | --- |
-| `checkInDate` | `2026-12-15` | `LocalDate` | Ngày nhận phòng |
-| `guests` | `2` | `Integer` | Số khách |
-| `roomCode` | `a12` | `RoomCode` | Mã phòng được chuẩn hóa thành `A12` |
+| `checkInDate` | `2026-12-15` | `LocalDate` | Check-in date |
+| `guests` | `2` | `Integer` | Number of guests |
+| `roomCode` | `a12` | `RoomCode` | Room code normalized to `A12` |
 
-Luồng xử lý tổng quát:
+Overall processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP POST: String parameters"] --> B["Web Flow nhận event next"]
-    B --> C["Binder kiểm tra field được phép nhận"]
-    C --> D["ConversionService: parse String thành kiểu Java"]
-    D --> E{"Có lỗi conversion/binding?"}
-    E -->|"Có"| F["Gắn thông báo lỗi; giữ view-state theo cấu hình"]
-    E -->|"Không"| G["Validation: constraint + business rule"]
-    G --> H{"Dữ liệu hợp lệ?"}
-    H -->|"Không"| F
-    H -->|"Có"| I["Transition sang review"]
+    A["HTTP POST: String parameters"] --> B["Web Flow receives event next"]
+    B --> C["Binder checks allowed fields"]
+    C --> D["ConversionService: parse String into Java type"]
+    D --> E{"Conversion/binding error?"}
+    E -->|"Yes"| F["Attach error messages; stay in view-state per config"]
+    E -->|"No"| G["Validation: constraints + business rules"]
+    G --> H{"Data valid?"}
+    H -->|"No"| F
+    H -->|"Yes"| I["Transition to review"]
     I --> J["FormattingConversionService: print Java value"]
     J --> K["Render view / form"]
 ~~~
 
-Sơ đồ thể hiện vai trò từng cơ chế. Thứ tự chi tiết còn phụ thuộc cấu hình `view-state`, các action và chính sách validation. **Không có chuyện tự động chuyển tới state tiếp theo chỉ vì đã parse được chuỗi**: conversion mới kiểm tra cách biểu diễn, validation và quy tắc nghiệp vụ quyết định dữ liệu có thể được chấp nhận hay không.
+The diagram illustrates the role of each mechanism. Exact step ordering depends on `view-state` configuration, actions, and validation policies. **A flow never automatically transitions to the next state merely because a string parsed successfully**: conversion only checks representation, while validation and business rules decide whether the data can be accepted.
 
-## 3. Bốn khái niệm cần phân biệt
+## 3. Four Concepts to Distinguish
 
-| Cơ chế | Trả lời câu hỏi | API thường dùng | Ví dụ |
+| Mechanism | Question answered | Common APIs | Example |
 | --- | --- | --- | --- |
-| **Binding** | Chuỗi từ request được gán vào property nào? | Binder của Web Flow, Spring `DataBinder` | `checkInDate` → `booking.checkInDate` |
-| **Conversion** | Đối tượng kiểu A được đổi sang kiểu B ra sao? | `Converter<S,T>`, `ConverterFactory`, `GenericConverter` | `String` → `RoomCode` |
-| **Formatting** | Giá trị được **parse/print** thế nào theo kiểu field và locale? | `Formatter<T>`, `Printer`, `Parser` | `"15/12/2026"` ↔ ngày, tùy locale |
-| **Validation** | Giá trị đã có kiểu có hợp lệ không? | Bean Validation, `Validator`, service | Không cho ngày trong quá khứ; số khách từ 1–4 |
+| **Binding** | Which property should a request string be mapped to? | Web Flow binder, Spring `DataBinder` | `checkInDate` → `booking.checkInDate` |
+| **Conversion** | How is an object of type A converted to type B? | `Converter<S,T>`, `ConverterFactory`, `GenericConverter` | `String` → `RoomCode` |
+| **Formatting** | How is a value **parsed/printed** by field type and locale? | `Formatter<T>`, `Printer`, `Parser` | `"15/12/2026"` ↔ date, locale-dependent |
+| **Validation** | Is the typed value valid? | Bean Validation, `Validator`, service | Disallow past dates; guests between 1–4 |
 
-Một converter có thể đổi `"2"` thành số nguyên `2`. Điều đó không đảm bảo khách được phép đặt cho 2 người, hay phòng còn chỗ trống. Validation và nghiệp vụ phải thực hiện các kiểm tra ấy.
+A converter can turn `"2"` into the integer `2`. That does not guarantee the customer is allowed to book for 2 guests, or that a room is available. Validation and business logic must enforce those checks.
 
-### 3.1. `Converter<S,T>` dùng cho chuyển đổi tổng quát
+### 3.1. `Converter<S,T>` for General-Purpose Conversion
 
-Interface `org.springframework.core.convert.converter.Converter<S,T>` có một phương thức cốt lõi:
+The `org.springframework.core.convert.converter.Converter<S,T>` interface has one core method:
 
 ~~~java
 public interface Converter<S, T> {
@@ -76,11 +76,11 @@ public interface Converter<S, T> {
 }
 ~~~
 
-Nó phù hợp khi quy tắc chuyển đổi giữa hai kiểu **không phụ thuộc locale**, ví dụ `String` → giá trị mã nghiệp vụ, `Long` → mã định danh nội bộ, hoặc `String` → enum theo tập giá trị đã định nghĩa.
+It is suitable when the conversion rule between two types is **locale-independent**, such as `String` → business code value, `Long` → internal identifier, or `String` → enum from a defined value set.
 
-### 3.2. `Formatter<T>` dành cho giao diện người dùng
+### 3.2. `Formatter<T>` for the User Interface
 
-`org.springframework.format.Formatter<T>` kết hợp hai chiều:
+`org.springframework.format.Formatter<T>` combines both directions:
 
 ~~~java
 public interface Formatter<T> extends Printer<T>, Parser<T> {
@@ -89,26 +89,26 @@ public interface Formatter<T> extends Printer<T>, Parser<T> {
 }
 ~~~
 
-Nó phù hợp cho biểu diễn của người dùng: ngày, số, tiền tệ, phần trăm hoặc kiểu miền cần hiển thị lại trong form. Điểm quan trọng là **hai chiều parse/print** và khả năng dùng `Locale`.
+It fits human-facing representations: dates, numbers, currency, percentages, or domain types that need to be rendered back into forms. The key feature is **bidirectional parse/print** and support for `Locale`.
 
-### 3.3. `ConversionService` và `FormatterRegistry`
+### 3.3. `ConversionService` and `FormatterRegistry`
 
-`org.springframework.core.convert.ConversionService` cung cấp API tra cứu và thực hiện conversion, như `canConvert` và `convert`. `FormattingConversionService` vừa là `ConversionService` vừa triển khai `FormatterRegistry` để đăng ký formatter, converter và các quy tắc annotation. Cấu hình ở một nơi giúp MVC và Web Flow dùng cùng quy tắc.
+`org.springframework.core.convert.ConversionService` provides lookup and conversion APIs, such as `canConvert` and `convert`. `FormattingConversionService` is both a `ConversionService` and an implementation of `FormatterRegistry` for registering formatters, converters, and annotation rules. Configuring it in one place allows MVC and Web Flow to share the same rules.
 
-`FormatterRegistrar` là điểm gom đăng ký nhiều converter/formatter; `AnnotationFormatterFactory` dùng khi cần annotation định dạng riêng, ví dụ một annotation chỉ định cách diễn giải mã bưu chính cho từng field.
+`FormatterRegistrar` is a grouping point for registering multiple converters/formatters; `AnnotationFormatterFactory` is used when custom formatting annotations are needed, such as an annotation specifying how postal codes are interpreted per field.
 
-## 4. Kiến trúc tích hợp: có hai ConversionService mang tên tương tự
+## 4. Integration Architecture: Two Similarly Named ConversionServices
 
-Một điểm dễ sai khi đọc API:
+An easy mistake when reading the API:
 
-| Thành phần | Package | Vai trò |
+| Component | Package | Role |
 | --- | --- | --- |
-| Spring ConversionService | `org.springframework.core.convert.ConversionService` | API chuyển kiểu chung của Spring |
-| FormattingConversionService | `org.springframework.format.support.FormattingConversionService` | Spring conversion + formatter, phục vụ binding/formatting |
-| Web Flow ConversionService | `org.springframework.binding.convert.service.ConversionService` | Hợp đồng chuyển kiểu mà FlowBuilderServices/Web Flow sử dụng |
-| DefaultConversionService của Web Flow | `org.springframework.binding.convert.service.DefaultConversionService` | Lớp Web Flow có thể **delegate** sang Spring ConversionService |
+| Spring ConversionService | `org.springframework.core.convert.ConversionService` | Spring's general type conversion API |
+| FormattingConversionService | `org.springframework.format.support.FormattingConversionService` | Spring conversion + formatters, serving binding/formatting |
+| Web Flow ConversionService | `org.springframework.binding.convert.service.ConversionService` | Conversion contract used by FlowBuilderServices/Web Flow |
+| Web Flow DefaultConversionService | `org.springframework.binding.convert.service.DefaultConversionService` | Web Flow class that can **delegate** to a Spring ConversionService |
 
-Các tên gần giống nhau nhưng **không được xem là cùng một interface**. Theo reference của Spring Web Flow, kể từ SWF 2.1, phần lớn conversion dựa vào cơ chế Spring. Mặc định Web Flow tạo `DefaultConversionService` của Spring Binding, chuyển việc chuyển kiểu thông dụng sang một Spring `FormattingConversionService` bên dưới; Spring MVC cũng có conversion service riêng. **Khi thêm formatter tùy chỉnh, phải cấu hình rõ để hai bên dùng chung quy tắc**.
+The names look similar, yet **they must not be treated as the same interface**. According to the Spring Web Flow reference, since SWF 2.1, most conversion relies on Spring's mechanism. By default Web Flow creates Spring Binding's `DefaultConversionService`, delegating general type conversion to an underlying Spring `FormattingConversionService`; Spring MVC also has its own conversion service. **When adding custom formatters, you must configure them explicitly so both sides share the same rules**.
 
 ~~~mermaid
 flowchart TD
@@ -121,11 +121,11 @@ flowchart TD
     C --> D["Default formatters: date, number, enum..."]
 ~~~
 
-Mô hình mong muốn là **cùng một `applicationConversionService`** hoặc một registry có đúng cùng converter/formatter, để cả hai lối đi thống nhất với nhau. Chỉ đặt `WebMvcConfigurer.addFormatters` trong ứng dụng Spring Boot **không chứng minh** Web Flow đang dùng cùng instance; phải kiểm tra dây nối ở FlowBuilderServices.
+The desired architecture is **the same `applicationConversionService`** or a registry holding the exact same converters/formatters so both paths stay consistent. Merely implementing `WebMvcConfigurer.addFormatters` in a Spring Boot application **does not prove** Web Flow is using the same instance; you must verify the wiring in `FlowBuilderServices`.
 
-## 5. Ví dụ model nhiều bước với kiểu Java rõ ràng
+## 5. Multi-Step Model Example with Explicit Java Types
 
-Giả sử có kiểu bất biến đại diện cho mã phòng; mã chỉ gồm một chữ cái và hai chữ số:
+Suppose we have an immutable type representing a room code; the code consists of one letter followed by two digits:
 
 ~~~java
 package com.example.booking;
@@ -135,15 +135,15 @@ import java.util.Locale;
 public record RoomCode(String value) {
     public RoomCode {
         if (value == null || !value.matches("[A-Z][0-9]{2}")) {
-            throw new IllegalArgumentException("Mã phòng phải có dạng A12");
+            throw new IllegalArgumentException("Room code must match format A12");
         }
     }
 }
 ~~~
 
-Ví dụ dùng Java `record`, phù hợp nền Java 17+ của Spring Framework 6/SWF 3. Với ứng dụng SWF 2.5 đang dùng Java 8, thay `record` bằng class immutable thông thường.
+The example uses a Java `record`, fitting the Java 17+ baseline of Spring Framework 6/SWF 3. For SWF 2.5 applications running on Java 8, replace the `record` with a regular immutable class.
 
-Model form:
+Form model:
 
 ~~~java
 package com.example.booking;
@@ -172,17 +172,17 @@ public class BookingForm {
 }
 ~~~
 
-Các annotation thể hiện **định dạng**, chưa thiết lập tính hợp lệ về nghiệp vụ. `@DateTimeFormat(iso = ISO.DATE)` dùng biểu diễn ISO như `2026-12-15`. `@NumberFormat(pattern = "#,##0")` cho phép formatter số có dấu phân nhóm theo locale; người dùng ở những locale khác nhau có thể thấy ký hiệu phân nhóm khác nhau. Chỉ dùng pattern được kiểm soát và thử với các locale thực tế.
+The annotations express **formatting**, not business validity. `@DateTimeFormat(iso = ISO.DATE)` uses ISO representation such as `2026-12-15`. `@NumberFormat(pattern = "#,##0")` enables a number formatter with locale-aware grouping separators; users in different locales may see different grouping symbols. Only use controlled patterns and test with real locales.
 
-Hãy lưu ý:
+Keep in mind:
 
-- `LocalDate` biểu diễn **ngày lịch** không kèm múi giờ; đặt phòng theo ngày có thể phù hợp, còn thời điểm check-in cụ thể liên quan múi giờ cần thiết kế khác.
-- `Integer` có thể nhận `null` khi field không nhập; cần validation cho bắt buộc và phạm vi.
-- `RoomCode` là kiểu miền đơn giản. Việc phòng có tồn tại, còn trống hay thuộc quyền truy cập của người dùng là quyết định **service**, không nên tự kiểm tra database trong formatter.
+- `LocalDate` represents a **calendar date** without a timezone; daily room booking may fit well, whereas an exact check-in instant involving timezones requires a different design.
+- `Integer` can be `null` when the field is left blank; validation is required for requiredness and range.
+- `RoomCode` is a simple domain type. Whether the room exists, is available, or belongs to the user's permissions is a **service** decision and should not query the database inside a formatter.
 
-## 6. Tạo một Formatter tùy chỉnh có đủ hai chiều
+## 6. Building a Custom Bidirectional Formatter
 
-Formatter cho `RoomCode` nhận `a12` hoặc ` A12 `, chuẩn hóa chữ hoa và in ra `A12`:
+A formatter for `RoomCode` accepts `a12` or ` A12 `, normalizes to uppercase, and prints `A12`:
 
 ~~~java
 package com.example.booking;
@@ -196,7 +196,7 @@ public final class RoomCodeFormatter implements Formatter<RoomCode> {
     public RoomCode parse(String text, Locale locale) throws ParseException {
         String normalized = text.trim().toUpperCase(Locale.ROOT);
         if (!normalized.matches("[A-Z][0-9]{2}")) {
-            throw new ParseException("Mã phòng phải có dạng A12", 0);
+            throw new ParseException("Room code must match format A12", 0);
         }
         return new RoomCode(normalized);
     }
@@ -208,28 +208,28 @@ public final class RoomCodeFormatter implements Formatter<RoomCode> {
 }
 ~~~
 
-Formatter **không chia sẻ trạng thái mutable** và dùng `Locale.ROOT` khi chuẩn hóa mã kỹ thuật để tránh hiện tượng chữ hoa/thường phụ thuộc ngôn ngữ như tiếng Thổ Nhĩ Kỳ. Không dùng `Locale.ROOT` cho mọi nội dung: với số tiền hoặc ngày tháng hiển thị cho con người, `locale` của request có thể cần được tôn trọng.
+The formatter **shares no mutable state** and uses `Locale.ROOT` when normalizing technical codes to avoid locale-sensitive case issues such as Turkish casing. Do not use `Locale.ROOT` for everything: for human-displayed monetary amounts or dates, the request's `locale` often must be respected.
 
-Vì formatter triển khai cả `parse` và `print`, dữ liệu nhận ở form và biểu diễn trả về trang review dùng cùng quy tắc:
+Because the formatter implements both `parse` and `print`, input received from the form and the representation rendered on the review page follow the same rules:
 
-| Đầu vào | `parse` | `print` | Kỳ vọng |
+| Input | `parse` | `print` | Expectation |
 | --- | --- | --- | --- |
-| `a12` | `RoomCode("A12")` | `A12` | Hợp lệ |
-| ` A12 ` | `RoomCode("A12")` | `A12` | Hợp lệ, chuẩn hóa |
-| `B07` | `RoomCode("B07")` | `B07` | Hợp lệ |
-| `12A` | `ParseException` | — | Ghi lỗi binding/formatting |
-| `B999` | `ParseException` | — | Ghi lỗi vì sai dạng |
+| `a12` | `RoomCode("A12")` | `A12` | Valid |
+| ` A12 ` | `RoomCode("A12")` | `A12` | Valid, normalized |
+| `B07` | `RoomCode("B07")` | `B07` | Valid |
+| `12A` | `ParseException` | — | Records binding/formatting error |
+| `B999` | `ParseException` | — | Records error due to wrong format |
 
-Một nguyên tắc kiểm thử quan trọng là **round-trip**: với các giá trị hợp lệ, `parse(print(value, locale), locale)` phải giữ nguyên ý nghĩa của `value`. Tính đối xứng này đặc biệt quan trọng với form nhiều bước, nơi dữ liệu được render rồi submit lại.
+An important testing principle is **round-trip**: for valid values, `parse(print(value, locale), locale)` must preserve the meaning of `value`. This symmetry is especially critical for multi-step forms where data is rendered and then re-submitted.
 
-## 7. Đăng ký formatter vào Spring FormattingConversionService
+## 7. Registering Formatters in Spring FormattingConversionService
 
-Có hai lựa chọn:
+There are two options:
 
-- **Quy tắc dùng chung theo kiểu:** đăng ký `RoomCodeFormatter` cho mọi field `RoomCode`.
-- **Quy tắc theo annotation:** dùng `@DateTimeFormat` hoặc `@NumberFormat` cho các field cụ thể; tạo `AnnotationFormatterFactory` nếu dự án cần định dạng riêng.
+- **Shared type-based rule:** register `RoomCodeFormatter` for every `RoomCode` field.
+- **Annotation-based rule:** use `@DateTimeFormat` or `@NumberFormat` on specific fields; create an `AnnotationFormatterFactory` if the project needs custom formatting annotations.
 
-Một ví dụ **XML dùng chung cho MVC và SWF** minh họa chính xác điểm nối:
+A **shared XML configuration example for MVC and SWF** illustrates the exact integration point:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -245,7 +245,7 @@ Một ví dụ **XML dùng chung cho MVC và SWF** minh họa chính xác điể
          http://www.springframework.org/schema/webflow-config
          https://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
 
-    <!-- Spring conversion + formatter dùng chung -->
+    <!-- Shared Spring conversion + formatter -->
     <bean id="applicationConversionService"
           class="org.springframework.format.support.FormattingConversionServiceFactoryBean">
         <property name="formatters">
@@ -255,10 +255,10 @@ Một ví dụ **XML dùng chung cho MVC và SWF** minh họa chính xác điể
         </property>
     </bean>
 
-    <!-- Spring MVC binding và formatter -->
+    <!-- Spring MVC binding and formatters -->
     <mvc:annotation-driven conversion-service="applicationConversionService"/>
 
-    <!-- Web Flow registry dùng FlowBuilderServices được cấu hình riêng -->
+    <!-- Web Flow registry using configured FlowBuilderServices -->
     <webflow:flow-registry id="flowRegistry"
                            flow-builder-services="flowBuilderServices">
         <webflow:flow-location path="/WEB-INF/flows/booking/booking.xml"/>
@@ -267,7 +267,7 @@ Một ví dụ **XML dùng chung cho MVC và SWF** minh họa chính xác điể
     <webflow:flow-builder-services id="flowBuilderServices"
          conversion-service="webFlowConversionService"/>
 
-    <!-- Adapter từ Web Flow conversion API sang Spring ConversionService -->
+    <!-- Adapter from Web Flow conversion API to Spring ConversionService -->
     <bean id="webFlowConversionService"
           class="org.springframework.binding.convert.service.DefaultConversionService">
         <constructor-arg ref="applicationConversionService"/>
@@ -275,17 +275,17 @@ Một ví dụ **XML dùng chung cho MVC và SWF** minh họa chính xác điể
 </beans>
 ~~~
 
-Ví dụ giả định ứng dụng đã có hạ tầng `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, ViewResolver, Spring Security nếu cần và các view thực tế. Nó trình bày **đoạn cấu hình conversion liên quan**, chưa đủ để một ứng dụng Web Flow khởi động độc lập. Nếu dự án dùng Java Config/`AbstractFlowConfiguration` hoặc Spring Boot, hãy cấu hình các bean tương đương bằng API của đúng version và tránh đăng ký trùng cấu hình MVC.
+The example assumes the application already has `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, `ViewResolver`, Spring Security if needed, and actual views configured. It presents **the relevant conversion configuration snippet** and is not sufficient for a standalone Web Flow application to boot on its own. If your project uses Java Config/`AbstractFlowConfiguration` or Spring Boot, configure the equivalent beans using the API for your exact version and avoid duplicate MVC configuration registration.
 
-### 7.1. Vì sao không đưa thẳng Spring ConversionService vào Web Flow?
+### 7.1. Why Not Pass Spring ConversionService Directly into Web Flow?
 
-Trong XML, thuộc tính `conversion-service` của `webflow:flow-builder-services` nhận hợp đồng **Spring Binding ConversionService** của Web Flow. `applicationConversionService` lại là Spring Core `ConversionService`. Lớp `org.springframework.binding.convert.service.DefaultConversionService` có constructor nhận Spring Core `ConversionService` để **delegate**. Điều đó giải thích vì sao cần bean `webFlowConversionService` làm cầu nối trong ví dụ.
+In XML, the `conversion-service` attribute of `webflow:flow-builder-services` expects Web Flow's **Spring Binding ConversionService** contract. `applicationConversionService` is a Spring Core `ConversionService`. `org.springframework.binding.convert.service.DefaultConversionService` has a constructor accepting a Spring Core `ConversionService` to **delegate** to it. That explains why the `webFlowConversionService` bean is needed as a bridge in the example.
 
-Nếu cố truyền sai interface, ứng dụng có thể lỗi khi nạp context, bean type mismatch hoặc chuyển kiểu dùng rule mặc định khác. Tên bean không quyết định loại API: cần kiểm tra **kiểu Java mà FlowBuilderServices thực sự đòi hỏi**.
+If you attempt to pass the wrong interface, the application may fail on context load, fail with a bean type mismatch, or fall back to different default conversion rules. Bean names do not determine the API type: inspect the **Java type that `FlowBuilderServices` actually requires**.
 
-### 7.2. Nếu dự án dùng Spring Boot và `WebMvcConfigurer`
+### 7.2. If the Project Uses Spring Boot and `WebMvcConfigurer`
 
-Trong Spring MVC thuần, có thể đăng ký formatter bằng:
+In plain Spring MVC, you can register a formatter via:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -301,9 +301,9 @@ public class MvcFormattingConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Đoạn này hữu ích để tùy chỉnh **MVC ConversionService**. Tuy nhiên **không nên coi đây là toàn bộ cấu hình SWF**: nếu Web Flow tạo conversion service riêng, formatter vừa đăng ký ở MVC chưa chắc hiện diện ở flow. Khi cần một logic thống nhất, cấu hình rõ Spring `FormattingConversionService` được dùng chung và bridge nó trong `FlowBuilderServices` như ví dụ XML, hoặc bảo đảm cả hai registry được đăng ký qua cùng một `FormatterRegistrar` rồi kiểm thử.
+This snippet is useful for customizing the **MVC ConversionService**. However, **do not treat this as the full SWF configuration**: if Web Flow builds its own conversion service, a formatter registered in MVC might not be present in the flow. When unified logic is required, explicitly configure a shared Spring `FormattingConversionService` and bridge it in `FlowBuilderServices` as in the XML example, or ensure both registries are populated through the same `FormatterRegistrar` and test it.
 
-### 7.3. Gom nhiều quy tắc bằng FormatterRegistrar
+### 7.3. Grouping Multiple Rules with FormatterRegistrar
 
 ~~~java
 import org.springframework.format.FormatterRegistrar;
@@ -313,16 +313,16 @@ public final class BookingFormatters implements FormatterRegistrar {
     @Override
     public void registerFormatters(FormatterRegistry registry) {
         registry.addFormatter(new RoomCodeFormatter());
-        // Có thể đăng ký thêm formatter/converter khác cho module booking.
+        // Additional formatters/converters for the booking module can be registered here.
     }
 }
 ~~~
 
-Một `FormatterRegistrar` cho phép lắp đặt bộ chuyển kiểu nhất quán ở nhiều cấu hình, giảm sai sót khi duy trì ứng dụng có controller MVC và các flow. Nếu dùng đồng thời nhiều cách đăng ký, cần kiểm tra rule nào được ưu tiên khi chúng cùng áp dụng cho một cặp kiểu.
+A `FormatterRegistrar` lets you install a consistent conversion suite across multiple configurations, reducing drift when maintaining an app with both MVC controllers and flows. If multiple registration mechanisms are used together, verify which rule takes precedence when they apply to the same type pair.
 
-## 8. Kết nối vào view-state và binding
+## 8. Connecting to view-state and Binding
 
-Trong flow định nghĩa model kiểu `BookingForm`:
+In a flow defining a `BookingForm` model:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -351,102 +351,102 @@ Trong flow định nghĩa model kiểu `BookingForm`:
 </flow>
 ~~~
 
-Đây là **định nghĩa flow minh họa**; class, bean `bookingService`, các view và cấu hình registry/executor phải được cung cấp. Service cần kiểm tra lại quyền, trạng thái phòng, transaction và submit lặp trước khi ghi.
+This is an **illustrative flow definition**; classes, the `bookingService` bean, views, and registry/executor configuration must be supplied. The service must still verify permissions, room availability, transactions, and duplicate submissions before persisting.
 
-Trong ví dụ:
+In the example:
 
-1. Khi form gửi `roomCode=a12`, binder tìm property `booking.roomCode` kiểu `RoomCode`.
-2. Web Flow gọi conversion service đã cấu hình; `RoomCodeFormatter.parse` tạo `RoomCode("A12")`.
-3. `checkInDate=2026-12-15` được định dạng theo `@DateTimeFormat(iso = ISO.DATE)`; `guests` được parse theo cấu hình số.
-4. Nếu có lỗi parse hoặc field bắt buộc bị thiếu, Web Flow thu thập lỗi binding; theo cấu hình view-state, người dùng ở lại màn hình để sửa.
-5. Nếu validation thành công, event `next` dẫn tới `review`. Khi render, formatter in `RoomCode("A12")` thành `A12`.
-6. `back` quay lại `details` mà không cần biến chuỗi `A12` thành `RoomCode` lần nữa nếu model đã giữ object trong flow. Nhưng mỗi lần client gửi lại field thì binder vẫn cần conversion.
+1. When the form submits `roomCode=a12`, the binder looks up property `booking.roomCode` of type `RoomCode`.
+2. Web Flow invokes the configured conversion service; `RoomCodeFormatter.parse` creates `RoomCode("A12")`.
+3. `checkInDate=2026-12-15` is formatted via `@DateTimeFormat(iso = ISO.DATE)`; `guests` is parsed according to numeric configuration.
+4. If a parse error occurs or a required field is missing, Web Flow collects binding errors; depending on `view-state` configuration, the user remains on the screen to correct them.
+5. If validation succeeds, the `next` event leads to `review`. On render, the formatter prints `RoomCode("A12")` as `A12`.
+6. `back` returns to `details` without needing to parse `"A12"` into `RoomCode` again if the model already holds the object in the flow. However, whenever the client re-submits fields, the binder runs conversion again.
 
-`<binder>` tạo **danh sách field được phép bind**; ngoài conversion, đây còn là biện pháp chống mass assignment. Không để client tự bind các property như `ownerId`, `price`, `approved` hoặc `role`. Conversion chỉ chuyển kiểu; nó không xác nhận người dùng được phép chỉnh thuộc tính.
+`<binder>` creates a **list of allowed bindable fields**; beyond conversion, this also prevents mass assignment. Never let clients bind properties like `ownerId`, `price`, `approved`, or `role`. Conversion only transforms types; it does not verify that a user is permitted to modify an attribute.
 
-## 9. Chuyển đổi trong action, expression và input/output
+## 9. Conversion in Actions, Expressions, and Input/Output
 
-Type conversion không chỉ xuất hiện khi submit form. Trong một flow còn có:
+Type conversion does not happen only during form submission. Within a flow it also appears in:
 
-| Vị trí | Ví dụ | Điểm cần nhớ |
+| Location | Example | Key point |
 | --- | --- | --- |
-| Binding request | `String` từ form → `LocalDate` | Dựa trên kiểu property, annotation và formatter |
-| Flow input | Tham số vào một flow hoặc subflow | Kiểm tra kiểu khai báo và giá trị thực tế |
-| `<evaluate>` result | Giá trị trả từ service được đưa vào model/scope | Có thể cần `result-type` hoặc conversion khi loại khác nhau |
-| Hiển thị view | `RoomCode` → chuỗi `A12` | Cần formatter/print theo locale |
-| Gọi service qua expression | Expression cần coercion tham số theo kiểu Java | Phải hiểu conversion service và lỗi expression |
+| Request binding | `String` from form → `LocalDate` | Relies on property type, annotations, and formatters |
+| Flow input | Parameter passed into a flow or subflow | Verify declared type and actual runtime value |
+| `<evaluate>` result | Return value from service placed into model/scope | May require `result-type` or conversion when types differ |
+| View rendering | `RoomCode` → string `A12` | Needs locale-aware formatter/printer |
+| Service invocation via expression | Expression needs argument coercion to Java types | Must understand conversion service and expression errors |
 
-Ví dụ khai báo flow input có type:
+Example of declaring a typed flow input:
 
 ~~~xml
 <input name="guestCount" type="java.lang.Integer" required="true"/>
 ~~~
 
-Hoặc chỉ định kiểu cho kết quả evaluate khi cần:
+Or specifying a type for an evaluate result when needed:
 
 ~~~xml
 <evaluate expression="bookingService.findAvailableRooms(booking)"
           result="flowScope.rooms"/>
 ~~~
 
-Phần tử `evaluate` hỗ trợ các thuộc tính kết quả và kiểu kết quả theo schema của phiên bản SWF. Không cố đưa mọi conversion vào biểu thức EL bằng cách gọi static parser thủ công; tốt hơn là đăng ký converter/formatter ở tầng framework để dễ dùng lại và kiểm thử.
+The `evaluate` element supports result and result-type attributes per the SWF version schema. Do not try to stuff all conversions into EL expressions by calling manual static parsers; it is better to register converters/formatters at the framework level for reusability and testability.
 
-**Phân biệt với flow scope:** `flowScope` giữ object đã chuyển kiểu xuyên qua các state theo vòng đời execution, còn conversion service là thành phần ứng dụng dùng chung. Không lưu formatter, locale resolver mutable hoặc service instance tùy biến vào `flowScope` của mỗi người dùng.
+**Distinction from flow scope:** `flowScope` holds converted objects across states for the execution lifecycle, whereas the conversion service is a shared application component. Do not store formatters, mutable locale resolvers, or custom service instances inside each user's `flowScope`.
 
-## 10. Ngày, số và Locale: điểm phát sinh bug phổ biến
+## 10. Dates, Numbers, and Locale: Common Sources of Bugs
 
-### 10.1. Ngày theo chuẩn ISO và ngày hiển thị địa phương
+### 10.1. ISO Dates vs. Locally Displayed Dates
 
-Ví dụ `<input type="date">` trong HTML thường gửi ngày theo ISO `yyyy-MM-dd` (giá trị form mà trình duyệt gửi), dù giao diện người dùng có thể hiển thị theo ngôn ngữ hệ điều hành. `@DateTimeFormat(iso = ISO.DATE)` cho model `LocalDate` là lựa chọn rõ ràng cho giá trị HTML này.
+For example, HTML `<input type="date">` normally submits dates in ISO format `yyyy-MM-dd` (the form value submitted by the browser), even if the UI displays it according to the OS language. `@DateTimeFormat(iso = ISO.DATE)` on a `LocalDate` field is a clear fit for this HTML value.
 
-Nếu ứng dụng dùng text input định dạng `dd/MM/uuuu`, phải dùng formatter hay annotation với pattern được định nghĩa rõ. **Đừng trộn** một control gửi ISO với formatter kỳ vọng ngày kiểu địa phương mà không có quy tắc nhất quán.
+If the application uses a text input formatted as `dd/MM/uuuu`, you must use a formatter or annotation with an explicitly defined pattern. **Do not mix** a control sending ISO with a formatter expecting local-style dates without a consistent rule.
 
-Khi xử lý **thời điểm** có múi giờ, `LocalDateTime` không tự mang timezone. Chọn `OffsetDateTime`/`ZonedDateTime` hoặc chuẩn UTC khi nghiệp vụ cần thời điểm tuyệt đối và quy tắc múi giờ cụ thể. Conversion không tự giải quyết múi giờ doanh nghiệp.
+When handling **instants** with timezones, `LocalDateTime` does not carry a timezone itself. Choose `OffsetDateTime`/`ZonedDateTime` or UTC standards when business logic requires exact points in time and explicit timezone rules. Conversion alone does not solve enterprise timezone logic.
 
-### 10.2. Số và ký hiệu phân nhóm/thập phân
+### 10.2. Numbers and Grouping/Decimal Separators
 
-| Locale ví dụ | Chuỗi thường thấy | Nguy cơ |
+| Sample locale | Common string | Risk |
 | --- | --- | --- |
-| `en_US` | `1,234.50` | Dùng dấu phẩy phân nhóm và dấu chấm thập phân |
-| `de_DE` | `1.234,50` | Vai trò của dấu chấm và dấu phẩy bị đảo |
-| `vi_VN` | Có thể dùng `1.234,50` tùy formatter/CLDR/JDK | Cần kiểm thử trên JDK và locale production |
+| `en_US` | `1,234.50` | Uses comma for grouping and dot for decimal |
+| `de_DE` | `1.234,50` | Roles of dot and comma are swapped |
+| `vi_VN` | May use `1.234,50` depending on formatter/CLDR/JDK | Must be tested on production JDK and locale |
 
-Không được dùng `String.replace(",", ".")` đơn giản cho mọi loại tiền/số: chuỗi có dấu phân nhóm có thể bị diễn giải sai nghiêm trọng. Với dữ liệu trao đổi **giữa các hệ thống**, hãy dùng biểu diễn chuẩn, ví dụ JSON number hoặc decimal string nhất quán; với form **dành cho người dùng**, sử dụng formatter có locale được xác định.
+Never use naive `String.replace(",", ".")` for arbitrary money/number values: strings with grouping separators can be severely misinterpreted. For data exchanged **between systems**, use canonical representations such as JSON numbers or consistent decimal strings; for **user-facing forms**, use a formatter with a well-defined locale.
 
-Các pattern định dạng dựa trên locale có thể thay đổi khi cập nhật JDK/CLDR; với dữ liệu cần ổn định giữa các môi trường, dùng **ISO hoặc pattern tường minh** và kiểm thử hồi quy sau nâng JDK.
+Locale-based formatting patterns can change across JDK/CLDR updates; for data requiring cross-environment stability, use **ISO or explicit patterns** and run regression tests after JDK upgrades.
 
-### 10.3. Locale được chọn ở đâu?
+### 10.3. Where Is Locale Chosen?
 
-Spring MVC thường xác định locale qua `LocaleResolver` hoặc `LocaleContextResolver`. Khi Spring Formatter được gọi, request locale có thể ảnh hưởng `parse`/`print`. Trong Web Flow, cần xác minh cơ chế truyền locale của view integration; đừng giả định mọi request trong cùng một execution luôn dùng cùng locale.
+Spring MVC typically resolves the locale via `LocaleResolver` or `LocaleContextResolver`. When a Spring Formatter is called, the request locale can affect `parse`/`print`. In Web Flow, verify how the view integration propagates the locale; do not assume every request in the same execution always uses the same locale.
 
-Nếu người dùng đổi ngôn ngữ trong lúc flow đang chạy, những field đã lưu là object Java vẫn giữ giá trị; chỉ **cách in lại** có thể thay đổi. Test quan trọng: giá trị format ở locale A không được tự động phân tích như locale B nếu form cũ được submit sau khi đổi locale.
+If a user switches languages mid-flow, fields already stored as Java objects keep their values; only **how they are re-printed** may change. An important test: a value formatted in locale A must not be misparsed as locale B if an older form is submitted after a locale change.
 
-## 11. Conversion, validation và thông báo lỗi
+## 11. Conversion, Validation, and Error Messages
 
-Khi `checkInDate=không-phải-ngày`, conversion không tạo được `LocalDate`. Khi `checkInDate=2026-12-15` nhưng lịch hẹn thuộc ngày đã bị khóa, conversion vẫn thành công nhưng **validation hoặc business rule** phải từ chối.
+When `checkInDate=not-a-date`, conversion fails to produce a `LocalDate`. When `checkInDate=2026-12-15` falls on a blocked date, conversion still succeeds, but **validation or business rules** must reject it.
 
-| Tình huống | Tầng phát hiện | Kết quả mong muốn |
+| Scenario | Detection layer | Expected outcome |
 | --- | --- | --- |
-| `guests=abc` | Conversion (`String` → `Integer`) | Lỗi type mismatch, form không chuyển bước |
-| `roomCode=C123` | `RoomCodeFormatter.parse` | Lỗi parse, trả về màn hình nhập |
-| `guests=0` | Bean/business validation | Không hợp lệ dù chuyển được sang số 0 |
-| `checkInDate` trước ngày được phép | Validation | Thông báo rõ quy tắc ngày |
-| Phòng không còn trống | Service/database | Không xác nhận dù mã phòng đúng định dạng |
-| Client gửi `ownerId=someoneElse` | Binder whitelist / authorization | Không bind trường nhạy cảm; service kiểm tra quyền |
+| `guests=abc` | Conversion (`String` → `Integer`) | Type mismatch error, form does not advance |
+| `roomCode=C123` | `RoomCodeFormatter.parse` | Parse error, returns to input screen |
+| `guests=0` | Bean/business validation | Invalid even though it converted to number 0 |
+| `checkInDate` before allowed date | Validation | Clear message stating the date rule |
+| Room no longer available | Service/database | Does not confirm even though room code format is valid |
+| Client sends `ownerId=someoneElse` | Binder allowlist / authorization | Sensitive field not bound; service verifies authorization |
 
-Để hiển thị lỗi tốt:
+For good error reporting:
 
-1. Cấu hình message bundle của ứng dụng, gồm thông báo cho field bắt buộc, type mismatch và lỗi nghiệp vụ.
-2. Giữ **giá trị nhập gốc và thông báo tương ứng** khi conversion thất bại; tránh buộc người dùng nhập lại toàn bộ form.
-3. Khi binding lỗi, không gọi action xác nhận nghiệp vụ.
-4. Không ghi stack trace hoặc nội dung nhạy cảm trong lỗi người dùng thấy.
-5. Kiểm tra trường nào được bind/validate trên event `next`; các event như `cancel` có thể dùng `bind="false"` để tránh yêu cầu chuyển kiểu dữ liệu không liên quan.
+1. Configure the application's message bundle, including messages for required fields, type mismatches, and business errors.
+2. Preserve **the original input value and corresponding message** when conversion fails; avoid forcing the user to re-enter the entire form.
+3. When binding fails, do not invoke business confirmation actions.
+4. Do not expose stack traces or sensitive internal details in user-facing errors.
+5. Check which fields are bound/validated on the `next` event; events like `cancel` can use `bind="false"` to avoid requiring conversion on unrelated data.
 
-**Lưu ý:** `@DateTimeFormat` và `@NumberFormat` là annotation về định dạng, **không thay thế** `@NotNull`, `@Min`, `@Max` hay validator riêng. Trong SWF 3+/Spring 6, Bean Validation thuộc namespace `jakarta.validation.*`; trên ứng dụng SWF 2.5/Spring 5 thường gặp `javax.validation.*`.
+**Note:** `@DateTimeFormat` and `@NumberFormat` are formatting annotations and **do not replace** `@NotNull`, `@Min`, `@Max`, or custom validators. In SWF 3+/Spring 6, Bean Validation belongs to the `jakarta.validation.*` namespace; on SWF 2.5/Spring 5 applications you will usually see `javax.validation.*`.
 
-## 12. Hướng dẫn kiểm thử độc lập conversion service
+## 12. Guide to Standalone Conversion Service Testing
 
-Trước khi gắn Web Flow, thử quy tắc parse và print trực tiếp:
+Before wiring Web Flow, test parse and print rules directly:
 
 ~~~java
 import java.util.Locale;
@@ -479,9 +479,9 @@ class RoomCodeFormattingTest {
 }
 ~~~
 
-Ví dụ dành cho **JUnit Jupiter** và Java 17. Kiểu exception được assert theo nhóm `RuntimeException` để không phụ thuộc vào cách Spring bọc `ParseException`; trong dự án thực, nên kiểm tra exception cụ thể, message và mã lỗi binding mà phiên bản Spring đang sử dụng trả về.
+This example targets **JUnit Jupiter** and Java 17. The exception type is asserted against `RuntimeException` to avoid coupling to how Spring wraps `ParseException`; in a real project, verify the specific exception, message, and binding error codes produced by your Spring version.
 
-Kiểm thử riêng `Formatter` với locale:
+Testing `Formatter` separately with a locale:
 
 ~~~java
 import java.util.Locale;
@@ -502,113 +502,113 @@ class RoomCodeFormatterTest {
 }
 ~~~
 
-Sau đó bổ sung test `@DateTimeFormat(ISO.DATE)` và `@NumberFormat` với các locale trong ứng dụng. Với ngày, bao gồm **năm nhuận, ngày không tồn tại, giá trị trống và định dạng không đúng**.
+Then add tests for `@DateTimeFormat(ISO.DATE)` and `@NumberFormat` across the application's locales. For dates, include **leap years, non-existent dates, empty values, and malformed formats**.
 
-## 13. Kiểm thử tích hợp với Spring MVC và Web Flow
+## 13. Integration Testing with Spring MVC and Web Flow
 
-Kiểm thử converter độc lập **không chứng minh nó đã được đăng ký** ở cả hai integration. Cần kiểm thử thêm:
+Standalone converter tests **do not prove the converter is registered** in both integrations. You also need to test:
 
-| Lớp kiểm thử | Hành động | Bằng chứng cần có |
+| Test layer | Action | Evidence needed |
 | --- | --- | --- |
-| Unit formatter | Parse/print `a12` và `B07` | Không có lỗi, kết quả nhất quán |
-| Unit conversion service | `convert(" a12 ", RoomCode.class)` | Registry đã nhận formatter |
-| Spring MVC integration | Gửi `roomCode=a12` vào controller/form | MVC bind thành `RoomCode("A12")` |
-| Web Flow integration | POST `_eventId=next` tại `details` | Web Flow bind vào `BookingForm` cùng kết quả |
-| Validation | Gửi `guests=0` | Không qua `review` nếu rule cấm |
-| Conversion error | Gửi `roomCode=123` hoặc ngày sai | Vẫn ở form, có thông báo |
-| Round-trip view | Từ `details` → `review` → `back` | Mã phòng và ngày không biến dạng |
-| Locale | Thử `vi-VN` và `en-US` | Ngày/số được xử lý theo format chủ đích |
-| Session/flow | Tạm dừng và quay lại flow trong cùng execution | Object đã chuyển kiểu vẫn đúng, không trộn tab |
+| Formatter unit | Parse/print `a12` and `B07` | No errors, consistent results |
+| Conversion service unit | `convert(" a12 ", RoomCode.class)` | Registry accepted the formatter |
+| Spring MVC integration | Send `roomCode=a12` to controller/form | MVC binds to `RoomCode("A12")` |
+| Web Flow integration | POST `_eventId=next` at `details` | Web Flow binds into `BookingForm` with the same result |
+| Validation | Send `guests=0` | Does not reach `review` if rule forbids it |
+| Conversion error | Send `roomCode=123` or invalid date | Remains on form with error message |
+| View round-trip | `details` → `review` → `back` | Room code and date do not get distorted |
+| Locale | Try `vi-VN` and `en-US` | Dates/numbers handled per intended format |
+| Session/flow | Pause and resume flow within same execution | Converted objects remain valid, tabs do not mix |
 
-Một bộ test Web Flow nên tạo context có đúng `flowRegistry`, `flowBuilderServices` và `webFlowConversionService`; một bộ test MVC có `applicationConversionService`. Nếu Spring Boot auto-config tạo MVC conversion service riêng, integration test phải chỉ rõ **bean nào được dùng**.
+A Web Flow test suite should load a context containing the exact `flowRegistry`, `flowBuilderServices`, and `webFlowConversionService`; an MVC test suite should include `applicationConversionService`. If Spring Boot auto-configuration creates a separate MVC conversion service, integration tests must explicitly verify **which bean is being used**.
 
-Ví dụ kịch bản thủ công ở trình duyệt:
+Example manual browser test script:
 
-1. Mở `/booking` và chọn `15/12/2026` ở UI nếu hiển thị địa phương; kiểm tra request body thực sự gửi định dạng nào.
-2. Gửi `roomCode=a12`; trang review phải hiển thị `A12`.
-3. Bấm `back`; form vẫn hiển thị đúng ngày, số khách, mã phòng.
-4. Gửi ngày sai hoặc mã phòng sai; flow không xác nhận nghiệp vụ và hiện lỗi có thể hiểu.
-5. Thử hai tab/flow executions; dữ liệu bản nháp của hai hành trình không bị trộn.
+1. Open `/booking` and select `15/12/2026` in the UI if displayed locally; inspect the actual format sent in the request body.
+2. Submit `roomCode=a12`; the review page must display `A12`.
+3. Click `back`; the form still displays the correct date, guest count, and room code.
+4. Submit an invalid date or invalid room code; the flow does not execute business confirmation and shows an understandable error.
+5. Try two tabs/flow executions; draft data from the two journeys must not mix.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common Issues and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to inspect |
 | --- | --- | --- |
-| MVC nhận `roomCode` nhưng flow báo type mismatch | Formatter chỉ đăng ký ở MVC | Kiểm tra `flow-builder-services` và bridge `DefaultConversionService` |
-| Application context không khởi tạo được | Nhầm Spring Core `ConversionService` với Spring Binding `ConversionService` | Xem bean type, constructor, namespace và stack trace |
-| `ClassNotFoundException` với `jakarta`/`javax` | Trộn version Java EE/Jakarta | Soát Spring/SWF/Servlet/Validation dependency tree |
-| Không parse được `LocalDate` | Thiếu formatter, sai pattern, trình duyệt gửi ISO khác dự kiến | Đọc HTTP payload và annotation `@DateTimeFormat` |
-| Ngày bị đảo tháng/ngày | Locale thay đổi hoặc pattern nhập không khớp | Test các locale, dùng ISO/pattern rõ |
-| Số `1,234` có nghĩa khác giữa hai môi trường | Locale, DecimalFormat hoặc JDK/CLDR khác | Ghi locale/JDK, test round-trip |
-| `parse` thành công nhưng view in sai | Chỉ đăng ký converter một chiều | Dùng formatter hai chiều hoặc bổ sung chiều reverse |
-| Event `cancel` cũng báo lỗi parse field không liên quan | Binder/validation vẫn chạy trên transition | Kiểm tra `bind="false"`/`validate="false"` theo semantics |
-| Model lưu được nhưng xem lại mất giá trị | Scope/flow execution hoặc view rendering sai | Kiểm tra `flowScope`, view-state, model binding |
-| Chuỗi bất kỳ đổi thành entity nhạy cảm | Converter gọi repository và bỏ qua quyền | Chuyển kiểm tra quyền và tải entity về service |
-| Lỗi sau khi nâng JDK | Localized date/number behavior thay đổi | Test formatter theo locale; ưu tiên ISO/pattern tường minh |
+| MVC accepts `roomCode` but flow reports type mismatch | Formatter only registered in MVC | Check `flow-builder-services` and `DefaultConversionService` bridge |
+| Application context fails to start | Confused Spring Core `ConversionService` with Spring Binding `ConversionService` | Check bean type, constructor, namespace, and stack trace |
+| `ClassNotFoundException` on `jakarta`/`javax` | Mixed Java EE/Jakarta versions | Audit Spring/SWF/Servlet/Validation dependency tree |
+| Fails to parse `LocalDate` | Missing formatter, wrong pattern, browser sends unexpected ISO | Inspect HTTP payload and `@DateTimeFormat` annotation |
+| Month/day swapped in date | Locale changed or input pattern mismatch | Test locales, use explicit ISO/patterns |
+| Number `1,234` means different values across environments | Different locale, DecimalFormat, or JDK/CLDR | Log locale/JDK, test round-trip |
+| `parse` succeeds but view prints wrongly | Only one-way converter registered | Use bidirectional formatter or add reverse converter |
+| `cancel` event also fails parsing unrelated fields | Binder/validation still running on transition | Check `bind="false"`/`validate="false"` semantics |
+| Model saves but loses values on review | Wrong scope/flow execution or view rendering | Check `flowScope`, view-state, model binding |
+| Arbitrary string resolves to sensitive entity | Converter calls repository and bypasses permissions | Move permission checks and entity loading to service |
+| Failures after JDK upgrade | Localized date/number behavior changed | Test formatters per locale; prefer explicit ISO/patterns |
 
-### 14.1. Tránh ba cách xử lý “chữa cháy”
+### 14.1. Avoid Three Quick-Fix Anti-Patterns
 
-**Một là:** không parse thủ công cùng một field ở nhiều controller/flow bằng `LocalDate.parse(...)` với pattern khác nhau. Đăng ký quy tắc chung và test.
+**First:** do not manually parse the same field across multiple controllers/flows with `LocalDate.parse(...)` using inconsistent patterns. Register a shared rule and test it.
 
-**Hai là:** không “sửa” lỗi bằng cách ép tất cả property form thành `String` rồi chuyển kiểu sâu trong service không kiểm soát. Điều này làm khó hiển thị lỗi field và khiến business service phải xử lý cả cú pháp giao diện.
+**Second:** do not “fix” errors by turning all form properties into `String` and converting deeply inside uncontrolled service code. This makes field-level error display hard and forces business services to deal with UI syntax.
 
-**Ba là:** không để converter quyết định **quyền truy cập, giá phòng, trạng thái thanh toán hoặc tính hợp lệ nghiệp vụ** chỉ từ input của client. Formatter có thể xác định `RoomCode("A12")` đúng cú pháp; service mới quyết định tài khoản có được đặt phòng `A12` hay không.
+**Third:** never let a converter decide **access permissions, room pricing, payment status, or business validity** solely from client input. A formatter can verify `RoomCode("A12")` is syntactically valid; only a service decides whether the account is allowed to book room `A12`.
 
-## 15. Bài tập tự thực hành
+## 15. Practice Exercises
 
-### Bài A — phân loại trách nhiệm
+### Exercise A — Classify Responsibilities
 
-Với một form có `checkInDate`, `guests`, `roomCode`, `ownerId`, hãy gán mỗi việc vào đúng lớp:
+Given a form with `checkInDate`, `guests`, `roomCode`, `ownerId`, assign each task to the right layer:
 
-1. Phân tích ngày `2026-12-15` thành `LocalDate`.
-2. Giới hạn không nhận `ownerId` do client gửi.
-3. Kiểm tra `guests >= 1`.
-4. Xác định người đăng nhập có quyền đặt phòng không.
-5. In mã `RoomCode("B07")` thành `B07` khi render form.
+1. Parse date `2026-12-15` into `LocalDate`.
+2. Prevent receiving `ownerId` sent by the client.
+3. Check `guests >= 1`.
+4. Determine whether the signed-in user is permitted to book the room.
+5. Print `RoomCode("B07")` as `B07` when rendering the form.
 
-**Đáp án:** (1) conversion/formatting; (2) binding whitelist; (3) validation; (4) authorization ở service; (5) formatter `print`.
+**Answers:** (1) conversion/formatting; (2) binding allowlist; (3) validation; (4) authorization in service; (5) formatter `print`.
 
-### Bài B — tự cấu hình hai conversion service
+### Exercise B — Configure Both Conversion Services Yourself
 
-Viết cấu hình sao cho Spring MVC và Web Flow dùng chung `applicationConversionService` có `RoomCodeFormatter`. Chứng minh bằng hai integration tests gửi `roomCode=a12` qua:
+Write configuration so Spring MVC and Web Flow share `applicationConversionService` with `RoomCodeFormatter`. Prove it with two integration tests sending `roomCode=a12` through:
 
-- controller MVC dùng `@ModelAttribute`;
-- Web Flow `details` khi nhận event `next`.
+- an MVC controller using `@ModelAttribute`;
+- Web Flow `details` upon receiving event `next`.
 
-**Điều kiện đạt:** cả hai đều tạo `RoomCode("A12")`; nhập `roomCode=xx` đều trả lỗi đúng field mà không chuyển state/khởi động nghiệp vụ.
+**Acceptance criteria:** both produce `RoomCode("A12")`; submitting `roomCode=xx` returns a field-level error without transitioning states or starting business processing.
 
-### Bài C — thử khác locale
+### Exercise C — Test Locale Differences
 
-Thêm một field tiền gửi `BigDecimal` và đánh giá `@NumberFormat` với `en-US` và `vi-VN`. So sánh giá trị hiển thị, chuỗi submit, kết quả parse và kiểm tra có giữ chính xác giá trị số ban đầu không. Không dùng formatter thay cho quy tắc tính tiền hoặc cho phép client tự quyết định giá.
+Add a `BigDecimal` deposit field and evaluate `@NumberFormat` with `en-US` and `vi-VN`. Compare rendered values, submitted strings, parse results, and verify whether exact numeric precision is preserved. Do not use a formatter in place of pricing rules or let the client dictate prices.
 
-### Bài D — phát hiện lỗi khi nâng framework
+### Exercise D — Diagnosing a Framework Upgrade Issue
 
-Ứng dụng Spring 5/SWF 2.5 đang dùng `javax.validation` và custom `PropertyEditor`. Sau nâng Spring 6/SWF 3, MVC form vẫn chạy nhưng Web Flow chuyển kiểu sai.
+A Spring 5/SWF 2.5 app used `javax.validation` and a custom `PropertyEditor`. After upgrading to Spring 6/SWF 3, MVC forms still work, but Web Flow converts types incorrectly.
 
-Hãy kiểm tra theo thứ tự: version JDK/Spring/SWF/Jakarta; bean MVC conversion service; bean Web Flow `DefaultConversionService`; formatter/converter registration; binding whitelist; validation provider; integration tests. Tránh suy rằng chỉ đổi namespace `javax` sang `jakarta` là đã di chuyển xong toàn bộ quy tắc chuyển đổi.
+Check in order: JDK/Spring/SWF/Jakarta versions; MVC conversion service bean; Web Flow `DefaultConversionService` bean; formatter/converter registration; binding allowlist; validation provider; integration tests. Avoid assuming that merely switching the `javax` namespace to `jakarta` completes the migration of all conversion rules.
 
-## 16. Checklist khi đưa conversion vào flow thật
+## 16. Checklist Before Taking Conversion to Production Flows
 
-- [ ] Đã xác định kiểu Java đích của từng form field.
-- [ ] Đã phân biệt rõ binding, conversion, formatting, validation và authorization.
-- [ ] Đã chọn `Converter` cho chuyển đổi tổng quát, `Formatter` cho parse/print dạng người dùng.
-- [ ] `@DateTimeFormat`/`@NumberFormat` được khai báo đúng kiểu field và dữ liệu HTTP thực tế.
-- [ ] Có chính sách locale nhất quán, kiểm thử các locale và JDK được hỗ trợ.
-- [ ] MVC và Web Flow cùng dùng quy tắc chuyển kiểu, được kết nối qua bridge phù hợp.
-- [ ] Không nhầm `org.springframework.core.convert.ConversionService` với interface conversion service của Spring Binding.
-- [ ] `view-state` binder chỉ nhận các field được phép và xử lý lỗi parse đúng cách.
-- [ ] Các transition nhạy cảm kiểm tra validation và service/business rule trước commit.
-- [ ] `flowScope` chỉ giữ dữ liệu hành trình cần thiết; không trộn dữ liệu giữa phiên/tab.
-- [ ] Có unit test parse/print/round-trip và integration test ở cả MVC/Web Flow.
-- [ ] Lỗi chuyển kiểu không gây commit nghiệp vụ, không làm lộ dữ liệu nhạy cảm.
+- [ ] Identified target Java type for every form field.
+- [ ] Clearly separated binding, conversion, formatting, validation, and authorization.
+- [ ] Chose `Converter` for general conversion and `Formatter` for user-facing parse/print.
+- [ ] Declared `@DateTimeFormat`/`@NumberFormat` matching field types and actual HTTP payloads.
+- [ ] Established a consistent locale policy and tested supported locales and JDKs.
+- [ ] MVC and Web Flow share conversion rules via an appropriate bridge.
+- [ ] Did not confuse `org.springframework.core.convert.ConversionService` with Spring Binding's conversion service interface.
+- [ ] `view-state` binder only accepts allowed fields and handles parse errors properly.
+- [ ] Sensitive transitions enforce validation and service/business rules before committing.
+- [ ] `flowScope` only holds necessary journey data; data does not bleed between sessions/tabs.
+- [ ] Have parse/print/round-trip unit tests and integration tests across both MVC and Web Flow.
+- [ ] Type conversion failures never trigger business commits or leak sensitive data.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Spring Web Flow 3.0.2 — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — mục **13.6**, đặc biệt cấu hình `DefaultConversionService` delegate tới Spring `FormattingConversionService`, named converter legacy và annotation formatting.
-2. [Spring Web Flow 3.0.2 — System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — mục **18.3.7** về `FlowBuilderServices` và conversion service tùy chỉnh.
+1. [Spring Web Flow 3.0.2 — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — section **13.6**, especially configuring `DefaultConversionService` to delegate to Spring `FormattingConversionService`, legacy named converters, and annotation formatting.
+2. [Spring Web Flow 3.0.2 — System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — section **18.3.7** on `FlowBuilderServices` and custom conversion services.
 3. [Spring Framework — Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) — `ConversionService`, `Converter`, `ConverterFactory`, `GenericConverter`.
-4. [Spring Framework — Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html) — `Formatter`, `FormatterRegistry`, annotation, quy tắc locale và `FormatterRegistrar`.
-5. [Spring Boot — Servlet Web Applications / Spring MVC Conversion Service](https://docs.spring.io/spring-boot/reference/web/servlet.html) — `WebMvcConfigurer.addFormatters`, MVC conversion service và cấu hình format.
-6. [Spring Web Flow 2.5.1 — Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — đối chiếu integration cũ khi cần migrate.
+4. [Spring Framework — Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html) — `Formatter`, `FormatterRegistry`, annotations, locale rules, and `FormatterRegistrar`.
+5. [Spring Boot — Servlet Web Applications / Spring MVC Conversion Service](https://docs.spring.io/spring-boot/reference/web/servlet.html) — `WebMvcConfigurer.addFormatters`, MVC conversion service, and format configuration.
+6. [Spring Web Flow 2.5.1 — Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — reference for older integrations when migrating.
 
-**Điểm cần nhớ:** Dữ liệu form chỉ là `String` tại ranh giới HTTP; Spring `FormattingConversionService` cung cấp quy tắc chuyển kiểu/định dạng dùng lại được. Spring Web Flow có **lớp conversion service riêng** để tích hợp, vì vậy phải nối rõ ràng với service của Spring MVC khi muốn form trong controller và trong flow hành xử nhất quán. Conversion làm dữ liệu có đúng **kiểu**, validation và service mới quyết định dữ liệu có được **chấp nhận và ghi lại**.
+**Key takeaway:** Form data is merely `String` at the HTTP boundary; Spring `FormattingConversionService` supplies reusable conversion and formatting rules. Spring Web Flow has **its own conversion service layer** for integration, so it must be explicitly wired to Spring MVC's service when controller forms and flow forms need consistent behavior. Conversion ensures data has the right **type**; validation and services decide whether data is **accepted and persisted**.

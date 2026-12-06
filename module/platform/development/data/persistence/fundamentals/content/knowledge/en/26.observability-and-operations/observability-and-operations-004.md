@@ -1,39 +1,39 @@
-# Theo dõi dung lượng, tốc độ tăng trưởng và tài nguyên còn lại
+# Tracking Storage Capacity, Growth Rate, and Remaining Headroom
 
-Trong chương **Quan sát và vận hành** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một hệ thống Java không chỉ phải ghi dữ liệu đúng trong từng transaction mà còn phải **duy trì khả năng ghi, đọc, phục hồi và mở rộng theo thời gian**. Database có thể vận hành ổn định với độ trễ thấp hôm nay nhưng ngừng ghi vào tuần sau vì dung lượng đĩa, WAL, bảng tạm hoặc tài nguyên kết nối cạn kiệt. Tình huống này thường không được phát hiện nếu dashboard chỉ theo dõi CPU và thời gian SQL.
+In the **Observability and Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a Java system must not only write data accurately inside each transaction—it must also **sustain the ability to write, read, recover, and scale over time**. A database can run smoothly with low latency today and stop accepting writes next week because disk space, WAL, temporary files, or connection capacity ran out. Such failures go unnoticed if dashboards monitor only CPU and SQL duration.
 
-Chủ đề **“Theo dõi dung lượng, tốc độ tăng trưởng và tài nguyên còn lại”** yêu cầu trả lời ba nhóm câu hỏi: **đang dùng bao nhiêu**, **đang tăng/giảm theo cơ chế nào**, và **còn bao lâu hoặc bao nhiêu dư địa trước khi một giới hạn trở thành rủi ro**. Muốn trả lời, cần kết hợp số liệu của ứng dụng Java, hệ quản trị cơ sở dữ liệu, hệ điều hành, lưu trữ, hệ thống backup và các thành phần phân tán.
+The topic **"Tracking storage capacity, growth rate, and remaining headroom"** answers three groups of questions: **how much is currently used**, **by what mechanism is it growing or shrinking**, and **how much time or margin remains before a limit becomes an outage risk**. Answering these requires combining metrics from the Java application, DBMS, operating system, storage layer, backup system, and distributed components.
 
-Điểm quan trọng nhất: **kích thước dữ liệu logic, kích thước file database và dung lượng trống của thiết bị không phải cùng một đại lượng**. Tương tự, “còn 30% disk” không đảm bảo hệ thống đủ tài nguyên cho một lần tạo index, failover, restore hoặc chiến dịch marketing làm số đơn tăng đột biến. Bài học xây dựng cách đo có ý nghĩa, tính dự báo với giả định rõ ràng, đặt cảnh báo theo thời gian còn lại và thực hiện runbook mà không phá vỡ tính bền vững của dữ liệu.
+The most important distinction: **logical data size, database file size, and free device space are not the same quantity**. Likewise, "30% disk free" does not guarantee enough headroom for an index build, failover, restore, or marketing campaign causing order spikes. This lesson builds meaningful measurements, forecasts with explicit assumptions, time-to-threshold alerts, and runbooks that never compromise data durability.
 
-## 1. Bắt đầu từ câu hỏi vận hành chứ không từ một biểu đồ
+## 1. Start from Operational Questions, Not a Random Chart
 
-Giả sử dịch vụ đơn hàng Java sử dụng PostgreSQL. Hôm nay API có p95 latency tốt và các câu SQL đều chạy đúng. Tuy nhiên:
+Suppose a Java order service uses PostgreSQL. Today the API has good p95 latency and all SQL queries run cleanly. However:
 
-- Bảng sự kiện tăng nhanh do mỗi đơn phát ra nhiều bản ghi.
-- Index mới được tạo cho chức năng tìm kiếm làm dung lượng tăng.
-- WAL archive bị trễ khi object storage chập chờn.
-- Một replication slot ngừng được consume, giữ lại WAL.
-- Lượng dữ liệu xóa logic lớn nhưng dung lượng file chưa giảm.
-- Connection pool trên nhiều pod đồng thời tiến gần giới hạn `max_connections` của PostgreSQL.
+- An events table grows rapidly because each order emits many records.
+- A newly added index for search increases storage footprint.
+- WAL archiving lags whenever object storage flickers.
+- A replication slot stops being consumed, retaining WAL.
+- Large amounts of logically deleted data have not reduced file sizes on disk.
+- Connection pools across multiple pods simultaneously approach PostgreSQL's `max_connections` limit.
 
-Một dashboard “database CPU 25%” không phát hiện được các rủi ro đó. Cần định nghĩa **capacity signals** theo từng mục tiêu:
+A "database CPU 25%" dashboard detects none of these risks. Define **capacity signals** around concrete operational questions:
 
-| Câu hỏi của người vận hành | Chỉ số/bằng chứng cần xem | Hậu quả nếu bỏ qua |
+| Operator question | Metrics / evidence to check | Consequence if ignored |
 | --- | --- | --- |
-| Còn bao nhiêu chỗ để ghi dữ liệu? | Dung lượng khả dụng thực của từng filesystem/volume, quota và autoscaling giới hạn. | Ghi thất bại, WAL/checkpoint gặp lỗi, downtime. |
-| Dữ liệu nghiệp vụ đang tăng nhanh đến đâu? | Kích thước DB/bảng/index theo thời gian, số hàng và lưu lượng ghi. | Dự báo sai ngày chạm giới hạn. |
-| WAL có tích lũy bất thường không? | Kích thước/tuổi WAL, archive backlog, replication slot, replica lag. | Đĩa đầy dù bảng không tăng nhiều. |
-| Có đủ RAM/CPU/I/O cho tải tương lai? | CPU, RSS, buffer hit, IOPS/throughput/latency, queue/wait. | p95/p99 tăng trước khi disk đầy. |
-| Còn bao nhiêu kết nối? | DB active/idle, pool pending, giới hạn phía DB và tổng các replica ứng dụng. | Connection storm, từ chối kết nối. |
-| Backup và restore còn nằm trong năng lực hạ tầng? | Dung lượng backup, thời gian backup/restore, WAL retention, RPO/RTO đo được. | Có bản sao nhưng không phục hồi kịp. |
-| Biểu đồ thay đổi vì workload hay do sự cố? | Deployment, migration, bulk job, vacuum, index build, failover, tăng traffic. | Xử lý nhầm nguyên nhân, làm rủi ro lớn hơn. |
+| How much room remains to write data? | Real available space on each filesystem/volume, quotas, and autoscaling ceiling. | Write failures, WAL/checkpoint errors, downtime. |
+| How fast is business data growing? | DB/table/index sizes over time, row counts, and write throughput. | Mispredicting the date limits are hit. |
+| Is WAL accumulating abnormally? | WAL size/age, archive backlog, replication slots, replica lag. | Disk fills even while table sizes barely grow. |
+| Is there enough RAM/CPU/I/O for future load? | CPU, RSS, buffer hits, IOPS/throughput/latency, queues/waits. | p95/p99 spikes before disk fills up. |
+| How many connections remain? | DB active/idle, pool pending, DB limit, and total app replicas. | Connection storms, rejected connections. |
+| Are backups and restores within infrastructure capacity? | Backup size, backup/restore duration, WAL retention, measured RPO/RTO. | Backups exist but cannot be restored in time. |
+| Did charts shift from workload or an incident? | Deployments, migrations, bulk jobs, vacuum, index builds, failovers, traffic spikes. | Fixing the wrong cause and increasing risk. |
 
-Không nên chọn một con số “% dung lượng đã dùng” rồi coi đó là toàn bộ bài toán capacity.
+Never pick a single "% disk used" figure and treat it as the entire capacity problem.
 
-## 2. Những lớp lưu trữ cần được phân biệt
+## 2. Storage Layers That Must Be Distinguished
 
-Một đường ghi phổ biến:
+A typical write path:
 
 ```text
 HTTP / Message
@@ -54,48 +54,48 @@ Java Service --Connection pool---> PostgreSQL
       +-- Logs/traces         +-- Replica / DR region
 ```
 
-Mỗi lớp có đơn vị, chính sách retention và giới hạn khác nhau:
+Each layer has distinct units, retention policies, and limits:
 
-| Lớp | Dung lượng được tính cho | Nguồn tăng trưởng điển hình |
+| Layer | Space accounted for | Typical growth sources |
 | --- | --- | --- |
-| **Bảng và TOAST** | Dữ liệu lưu ở relation của PostgreSQL. | Hàng mới, cập nhật tạo phiên bản, giá trị lớn. |
-| **Index** | Cấu trúc tìm kiếm của bảng/index phụ trợ. | Bản ghi mới, index mới, fragmentation. |
-| **WAL tại primary** | Log phục hồi/replication trong `pg_wal`. | Lưu lượng ghi, checkpoint, archiving/slot giữ WAL. |
-| **Temporary files** | Sort, hash, thao tác SQL dùng disk tạm. | Query lớn, `work_mem`/plan không phù hợp. |
-| **Backup và WAL archive** | Bản sao, log phục hồi ở kho riêng. | Tần suất backup, retention, độ biến động dữ liệu. |
-| **Cache** | RAM/disk của Redis, JVM hoặc DB buffer. | Tập key nóng, TTL, số session, dữ liệu mapping. |
-| **Log ứng dụng** | Log/traces, audit, file diagnostics. | Tăng traffic, lỗi lặp, bật SQL logging quá chi tiết. |
-| **Bộ nhớ/CPU/connections** | Tài nguyên xử lý, không phải dung lượng data file. | Tăng request, query nặng, tăng số pod/pool. |
+| **Tables and TOAST** | Data stored in PostgreSQL relations. | New rows, updates creating row versions, large values. |
+| **Indexes** | Search structures on tables and auxiliary indexes. | New records, new indexes, fragmentation. |
+| **WAL on primary** | Recovery/replication logs in `pg_wal`. | Write volume, checkpoints, archiving/slots retaining WAL. |
+| **Temporary files** | Sorts, hashes, SQL operations spilling to disk. | Large queries, insufficient `work_mem`/poor plans. |
+| **Backups and WAL archive** | Copies and recovery logs in external store. | Backup frequency, retention, data churn rate. |
+| **Caches** | RAM/disk of Redis, JVM, or DB buffers. | Hot key sets, TTLs, session counts, mapped data. |
+| **Application logs** | Logs/traces, audits, diagnostic files. | Traffic growth, repeated errors, verbose SQL logging enabled. |
+| **Memory/CPU/connections** | Processing resources, not data-file size. | Request growth, heavy queries, scaling pods/pools. |
 
-Với hệ thống có nhiều tablespace hoặc volume khác nhau, bảng/index có thể nằm trên một thiết bị, WAL/log/backup trên thiết bị khác. **Đĩa nào đầy mới quyết định sự cố**; không thể cộng tất cả phần trống rồi suy ra có một kho dùng chung.
+In systems using multiple tablespaces or volumes, tables/indexes may sit on one device while WAL, logs, or backups sit on another. **Whichever disk fills first triggers the outage**; you cannot add free space across separate devices and treat them as a shared pool.
 
-## 3. Dung lượng logic và dung lượng vật lý không tăng giống nhau
+## 3. Logical Size and Physical Size Do Not Grow Identically
 
-Một bảng 100 triệu bản ghi không nhất thiết có cùng kích thước file ở hai thời điểm hoặc hai cluster. Kích thước phụ thuộc:
+A 100-million-row table does not necessarily occupy the same file size at two points in time or on two clusters. Size depends on:
 
-1. Độ dài hàng, độ rộng cột, các giá trị `NULL` và TOAST.
-2. Số/chủng loại index và kích thước key.
-3. Mức độ cập nhật/xóa, các phiên bản hàng mà MVCC đang giữ.
-4. Vacuum, khả năng tái sử dụng trang, free space và fragmentation.
-5. Fillfactor, pattern insert/update, partitioning và version engine.
-6. Compression, lưu trữ tệp/volume, snapshot và provisioning của hạ tầng.
+1. Row width, column widths, `NULL` values, and TOAST usage.
+2. Number/types of indexes and key sizes.
+3. Update/delete churn and old row versions retained under MVCC.
+4. Vacuum effectiveness, page reuse, free space, and fragmentation.
+5. Fillfactor, insert/update patterns, partitioning, and engine version.
+6. Compression, filesystem/volume layout, snapshots, and infrastructure provisioning.
 
-Ví dụ nếu mỗi ngày có một triệu `UPDATE` trên các hàng cũ, **số hàng sống** gần như không đổi nhưng database vẫn tạo thêm phiên bản hàng/index tùy mô hình cập nhật. Autovacuum có thể thu hồi không gian cho **tái sử dụng bên trong relation**, nhưng thường không làm file ở filesystem nhỏ ngay. Một bộ đếm “số hàng tăng 0%” không chứng minh dung lượng vật lý không tăng.
+For instance, if one million `UPDATE`s hit existing rows daily, **live row counts** barely change while the database still creates new row/index versions depending on the update pattern. Autovacuum reclaims space for **reuse inside the relation**, usually without shrinking the file on the filesystem immediately. A "0% row growth" chart does not prove physical storage is flat.
 
-Ngược lại, xóa hàng triệu hàng cũng không bảo đảm filesystem lập tức có thêm nhiều GiB khả dụng. Bởi vậy cần đo **kích thước file và dung lượng hệ lưu trữ**, không chỉ đếm dòng.
+Conversely, deleting millions of rows does not guarantee the filesystem immediately gains gigabytes of free space. Track **both file sizes and storage-layer capacity**, not just row counts.
 
-## 4. PostgreSQL: đo kích thước database và các bảng lớn
+## 4. PostgreSQL: Measuring Database and Large Table Sizes
 
-PostgreSQL cung cấp các hàm trả về dung lượng theo byte. Ví dụ:
+PostgreSQL provides byte-level sizing functions. Example:
 
 ```sql
--- Tổng kích thước của database hiện tại.
+-- Total size of the current database.
 SELECT current_database() AS database_name,
        pg_database_size(current_database()) AS size_bytes,
        pg_size_pretty(pg_database_size(current_database())) AS size_display;
 ```
 
-Những bảng chiếm nhiều dung lượng:
+Largest tables by footprint:
 
 ```sql
 SELECT
@@ -111,72 +111,72 @@ ORDER BY total_bytes DESC
 LIMIT 30;
 ```
 
-Ở đây:
+Here:
 
-- `pg_relation_size` mặc định báo kích thước **main fork** của relation, không phải toàn bộ heap + index + TOAST.
-- `pg_table_size` giúp nhìn kích thước của bảng cùng các phần liên quan theo định nghĩa PostgreSQL, gồm TOAST (nếu có) nhưng **không tính index thông thường của bảng**.
-- `pg_indexes_size` phản ánh dung lượng index liên quan.
-- `pg_total_relation_size` gồm bảng, index và các phần liên quan theo định nghĩa của PostgreSQL.
-- View thống kê `pg_stat_user_tables` chủ yếu liệt kê relation người dùng; với partitioned tables cần xem **các partition vật lý**. Kích thước của một parent partitioned table không tự bằng tổng mọi partition con.
+- `pg_relation_size` by default reports the **main fork** of the relation, not heap + indexes + TOAST combined.
+- `pg_table_size` measures the table plus associated parts per PostgreSQL's definition, including TOAST (if present) while **excluding regular indexes on the table**.
+- `pg_indexes_size` reflects the size of associated indexes.
+- `pg_total_relation_size` combines table, indexes, and associated components per PostgreSQL's definition.
+- `pg_stat_user_tables` primarily lists user relations; for partitioned tables, inspect **physical leaf partitions**. A parent partitioned table's size does not automatically equal the sum of all child partitions.
 
-**Cẩn trọng:** các hàm kích thước mô tả những file mà PostgreSQL thống kê ở phạm vi object/database. Chúng **không trả dung lượng trống thực của filesystem**, và không tự bao gồm mọi WAL/archive, OS logs, backup hoặc khối volume bị snapshot giữ lại.
+**Caution:** these sizing functions reflect files PostgreSQL accounts for at object/database scope. They **do not return real filesystem free space**, and omit external WAL/archives, OS logs, backups, or volume blocks pinned by snapshots.
 
-### Khi đọc kích thước theo thời gian
+### Reading Sizes Over Time
 
-Để đo tăng trưởng, cần lấy mẫu định kỳ và lưu ngoài một câu query tức thời:
+To measure growth, sample periodically and persist time series outside a single point-in-time query:
 
 ```text
 2026-11-20 00:00Z: orders total = 210 GiB
 2026-11-21 00:00Z: orders total = 219 GiB
 2026-11-22 00:00Z: orders total = 228 GiB
 
-Mức tăng trung bình quan sát: khoảng 9 GiB/ngày trong 2 ngày.
+Observed average growth: ~9 GiB/day over 2 days.
 ```
 
-Đây là số liệu **minh họa**. Nếu chỉ có hai điểm đo, không đủ kết luận 9 GiB/ngày sẽ giữ nguyên trong 6 tháng. Cần xem chu kỳ cuối tuần, batch cuối tháng, index build, backfill và thay đổi retention.
+These numbers are **illustrative**. Two days of data cannot prove 9 GiB/day holds for 6 months. Account for weekend cycles, month-end batches, index builds, backfills, and retention changes.
 
-## 5. Dung lượng trống phải lấy từ lớp filesystem/volume hoặc provider
+## 5. Free Space Must Come from the Filesystem, Volume, or Provider Layer
 
-Một sai lầm nguy hiểm là dùng:
+A dangerous mistake is computing:
 
 ```text
 free_space = provisioned_volume_size - pg_database_size(...)
 ```
 
-Phép tính đó thường **sai** vì file system còn chứa WAL, logs, dữ liệu DB khác, temp file, metadata và các file không thuộc `pg_database_size`. Bên cạnh đó, tablespace có thể nằm trên volume khác; filesystem có block dành riêng, quota hoặc đặc tính thin provisioning.
+That formula is routinely **wrong** because the filesystem also holds WAL, logs, other databases, temp files, metadata, and files outside `pg_database_size`. Furthermore, tablespaces may live on separate volumes, and filesystems have reserved blocks, quotas, or thin-provisioning semantics.
 
-Số liệu dung lượng trống nên đến từ:
+Free space metrics must come from:
 
-- OS/host metrics: `node_filesystem_avail_bytes`, `node_filesystem_size_bytes` hoặc chỉ số tương đương.
-- Volume/bucket metrics do cloud provider/managed DB cung cấp, gồm quota, autoscaling ceiling.
-- Thông tin filesystem và mountpoint thật chứa `PGDATA`, `pg_wal`, tablespace, temp và logs.
-- Với container/Kubernetes: giới hạn và chính sách PersistentVolume/StorageClass, không nhầm dung lượng root filesystem của container với PV chứa dữ liệu.
+- OS/host metrics: `node_filesystem_avail_bytes`, `node_filesystem_size_bytes`, or equivalent.
+- Volume/bucket metrics from your cloud provider or managed DB, including quotas and autoscaling ceilings.
+- Filesystem and mountpoint metrics for actual mounts hosting `PGDATA`, `pg_wal`, tablespaces, temp, and logs.
+- For containers/Kubernetes: PersistentVolume/StorageClass limits and policies—never confuse the container's root filesystem with the data PV.
 
-Trên máy Linux được phép quan sát, kiểm tra minh họa:
+On an authorized Linux host, illustrative checks:
 
 ```bash
-# Chỉ dùng trên hệ thống được phép vận hành.
+# Use only on systems you are authorized to operate.
 df -h /var/lib/postgresql/data
 df -i /var/lib/postgresql/data
 ```
 
-`df -h` trả mức dùng block theo filesystem; `df -i` kiểm tra inode (có thể cạn dù còn GiB, tùy filesystem). Nếu `pg_wal` hoặc tablespace là mount khác, phải kiểm tra chính mount đó. Trên managed DB, có thể không có shell; sử dụng metric của provider.
+`df -h` reports block usage per filesystem; `df -i` checks inodes (which can exhaust even with GiB free, depending on filesystem). If `pg_wal` or a tablespace uses a separate mount, check that specific mount. On managed DBs without shell access, use provider metrics.
 
-**Phân biệt:** available bytes, free bytes, usable quota và remaining autoscale headroom có thể khác nhau; nên dùng đại lượng thực sự quyết định liệu tiến trình database còn **có thể ghi file**.
+**Distinction:** available bytes, free bytes, usable quota, and remaining autoscale headroom can differ; alert on whichever metric determines whether the database process can **still write files**.
 
-## 6. Theo dõi WAL, checkpoint và sự cố giữ log
+## 6. Monitoring WAL, Checkpoints, and Log-Retention Incidents
 
-PostgreSQL dùng **write-ahead log (WAL)** để hỗ trợ durability, recovery và replication. WAL phát sinh từ các thao tác ghi và maintenance; tốc độ WAL **không đồng nghĩa tốc độ tăng kích thước bảng**.
+PostgreSQL uses **write-ahead logs (WAL)** for durability, recovery, and replication. WAL grows from writes and maintenance; WAL generation rate **does not equal table size growth rate**.
 
-Các tình huống khiến WAL tích lũy:
+Situations causing WAL accumulation:
 
-- Replication slot không được consumer xử lý, khiến WAL cần giữ lại.
-- WAL archiving lỗi hoặc chạy chậm, làm WAL đã sẵn sàng chưa được lưu/giải phóng theo chính sách.
-- Replica lag hoặc workload ghi lớn tạo backlog.
-- Checkpoint, full-page writes và hoạt động bulk làm tốc độ sinh WAL tăng.
-- Cấu hình retention, slot/archiving, sự cố mạng và hệ lưu trữ không đáp ứng.
+- A replication slot is unconsumed, forcing WAL retention.
+- WAL archiving fails or runs slowly, leaving ready WAL segments unarchived/unreleased per policy.
+- Replica lag or heavy write bursts create a backlog.
+- Checkpoints, full-page writes, and bulk operations increase WAL generation.
+- Retention settings, slot/archiving misconfigurations, network outages, or slow storage.
 
-Kiểm tra thông tin archiver:
+Checking archiver status:
 
 ```sql
 SELECT archived_count,
@@ -189,7 +189,7 @@ SELECT archived_count,
 FROM pg_stat_archiver;
 ```
 
-Kiểm tra các replication slot và **ước lượng WAL đã phát sinh kể từ vị trí restart của slot**:
+Checking replication slots and **estimating WAL generated since each slot's restart position**:
 
 ```sql
 SELECT
@@ -209,24 +209,24 @@ WHERE restart_lsn IS NOT NULL
 ORDER BY pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) DESC;
 ```
 
-**Không diễn giải con số ở cột cuối là chính xác số byte WAL đang chiếm disk vì slot đó.** Nó là khoảng cách LSN ước lượng, có thể chưa phản ánh segmentation, chia sẻ retention giữa nhiều slot, archiving, config giới hạn slot hoặc tổng file vật lý trong `pg_wal`. Để xác định nguy cơ đầy disk, vẫn phải đo **dung lượng mount WAL thực tế**.
+**Do not interpret the last column as the exact physical bytes of WAL on disk caused solely by that slot.** It is an estimated LSN distance that may not reflect segmentation, retention shared across multiple slots, archiving, slot size limits, or total physical files in `pg_wal`. To assess disk-full risk, measure **actual WAL mount capacity**.
 
-### Không can thiệp bằng cách xóa WAL thủ công
+### Never Intervene by Manually Deleting WAL
 
-**Không xóa file trong `pg_wal` để giải phóng dung lượng.** Việc đó có thể phá crash recovery, replica hoặc PITR. Cách xử lý phụ thuộc nguyên nhân: kiểm tra archive destination, sửa consumer, phục hồi replication, điều chỉnh retention/slot theo runbook và đánh giá tác động dữ liệu. Xóa/drop replication slot cũng có thể làm replica/consumer không tiếp tục từ vị trí cũ; cần phê duyệt và kế hoạch resync.
+**Never delete files in `pg_wal` to free disk space.** Doing so can break crash recovery, replicas, or PITR. Remediation depends on root cause: inspect the archive destination, repair the consumer, restore replication, or adjust retention/slots per runbook with impact assessment. Dropping a replication slot can also force replicas/consumers to resync from scratch; require approval and a resync plan.
 
-## 7. Theo dõi tablespace, index, TOAST và partition
+## 7. Tracking Tablespaces, Indexes, TOAST, and Partitions
 
-Dung lượng database có thể tăng do những đối tượng ít xuất hiện trong API:
+Database size can grow in objects rarely visible at the API layer:
 
-- Index mới hoặc index phình do cập nhật.
-- Bảng có cột JSONB/text lớn chuyển dữ liệu sang TOAST.
-- Partition cũ chưa được drop theo retention.
-- Materialized view được refresh hoặc tăng số dòng.
-- Bảng audit/inbox/outbox/event ngày càng lớn.
-- Temporary relation và index build tạm ở thời điểm migration.
+- New indexes or index bloat from updates.
+- Tables with large JSONB/text columns spilling data into TOAST.
+- Old partitions not yet dropped per retention schedule.
+- Refreshed or growing materialized views.
+- Ever-growing audit, inbox, outbox, and event tables.
+- Temporary relations and concurrent index builds during migrations.
 
-Kiểm tra kích thước tablespace:
+Checking tablespace sizes:
 
 ```sql
 SELECT spcname,
@@ -236,21 +236,21 @@ FROM pg_tablespace
 ORDER BY size_bytes DESC;
 ```
 
-Đây là dung lượng nội dung tablespace theo cách PostgreSQL tính, **không phải capacity hoặc available bytes của volume chứa tablespace**. Khi so sánh với filesystem, phải lập bản đồ tablespace → mountpoint đúng.
+This reports tablespace content size as PostgreSQL accounts for it, **not the capacity or available bytes of the underlying volume**. When comparing against filesystem metrics, map each tablespace to its exact mountpoint.
 
-Để xem partition lớn, có thể truy vấn metadata cây partition rồi đo các **leaf relation** thực tế. Đừng cộng cả parent (đặc biệt partitioned table thường không chứa heap data) rồi cho rằng kết quả chính xác nếu query đã bao gồm tất cả leaf, TOAST và index theo định nghĩa khác nhau.
+To inspect large partitions, query the partition tree metadata and measure actual **leaf relations**. Never blindly sum parent tables alongside leaves (especially since partitioned parent tables normally hold no heap data) or mix differing inclusion rules for TOAST and indexes.
 
-### Dung lượng index không phải “dữ liệu thừa”
+### Index Space Is Not "Wasted Data"
 
-Một index 100 GiB có thể cần thiết để giữ p99 query thấp; xóa bừa sẽ làm query chậm, tăng CPU/I/O hoặc lock contention. Khi đề xuất giảm index phải xem query plan, workload đọc/ghi, index usage, unique constraint và chi phí maintenance.
+A 100 GiB index may be essential for low query p99; dropping it carelessly spikes CPU/I/O, latency, or lock contention. Before removing indexes, review query plans, read/write workloads, index usage stats, unique constraints, and maintenance costs.
 
-Thêm index cũng không miễn phí: ngoài dung lượng lâu dài còn có **dung lượng tạm/đỉnh**, WAL và tải I/O khi xây. Mỗi migration lớn cần ước lượng headroom trước khi chạy.
+Adding indexes isn't free either: besides steady-state space, index creation requires **peak temporary space**, WAL, and I/O bandwidth. Every large migration must verify headroom beforehand.
 
-## 8. MVCC, dead tuples và bloat: vì sao xóa hàng chưa làm đĩa trống?
+## 8. MVCC, Dead Tuples, and Bloat: Why Deleting Rows Does Not Free Disk Immediately
 
-PostgreSQL dùng MVCC. Khi `UPDATE` hoặc `DELETE`, các phiên bản hàng cũ không nhất thiết biến mất khỏi file ngay; vacuum xử lý việc thu hồi không gian có thể tái sử dụng theo điều kiện.
+PostgreSQL uses MVCC. On `UPDATE` or `DELETE`, old row versions do not vanish from data files immediately; vacuum handles reclaiming reusable space under MVCC visibility rules.
 
-Thống kê hữu ích:
+Useful statistics:
 
 ```sql
 SELECT
@@ -267,23 +267,23 @@ ORDER BY n_dead_tup DESC
 LIMIT 30;
 ```
 
-**Các bộ đếm `n_live_tup` và `n_dead_tup` là ước lượng thống kê**, không phải một phép đo bloat chính xác theo byte. Một giá trị n_dead_tup lớn cần được đặt cạnh tỷ lệ update/delete, thời điểm vacuum, transaction dài, replication/retention và số trang relation.
+**`n_live_tup` and `n_dead_tup` are statistical estimates**, not an exact byte measurement of bloat. Interpret high `n_dead_tup` alongside update/delete rates, vacuum timestamps, long transactions, replication/retention settings, and relation page counts.
 
-Các điểm cần hiểu:
+Key points:
 
-1. Vacuum thông thường thường giúp **tái sử dụng không gian trong relation** hơn là trả toàn bộ GiB cho OS.
-2. Một transaction lâu hoặc điều kiện giữ phiên bản cũ có thể cản cleanup theo cơ chế MVCC.
-3. `VACUUM FULL` hoặc các thao tác rewrite có thể thu hồi file vật lý nhưng có chi phí khóa, I/O, WAL và **cần dung lượng trống để tạo bản mới**.
-4. Reindex cũng có thể đòi thêm không gian, không phù hợp khi disk đã gần 100%.
-5. Xóa dữ liệu không đúng chính sách retention có thể vi phạm pháp lý/kiểm toán.
+1. Regular `VACUUM` generally enables **space reuse inside the relation** rather than returning gigabytes to the OS.
+2. Long-running transactions or old horizon holders can block MVCC cleanup.
+3. `VACUUM FULL` or table-rewriting operations can shrink physical files, but incur heavy locks, I/O, WAL, and **require free disk space to build the new copy**.
+4. `REINDEX` can also demand extra space, making it unsuitable when disk is near 100%.
+5. Deleting data outside approved retention rules can violate legal or audit compliance.
 
-**Sai lầm:** “Disk gần đầy, chạy VACUUM FULL toàn DB ngay”. Đây có thể là thao tác làm sự cố tệ hơn. Trước tiên cần xác định object nào tăng và còn đủ headroom cho maintenance hay không.
+**Common mistake:** "Disk is nearly full—run `VACUUM FULL` across the whole DB immediately." That can worsen the outage. First determine which object grew and whether sufficient maintenance headroom exists.
 
-## 9. Đừng quên temporary files và workload đột biến
+## 9. Do Not Overlook Temporary Files and Burst Workloads
 
-Một query phân tích hoặc sort lớn có thể làm hệ thống tạo file tạm trên disk. Mức dùng tạm có thể tăng rất nhanh rồi biến mất sau khi query kết thúc, nên sampling một lần mỗi ngày dễ bỏ lỡ.
+An analytical query or large sort can spill temporary files to disk. Temp usage can spike abruptly and disappear once the query finishes, meaning daily sampling misses it completely.
 
-Trong PostgreSQL, có thể xem tổng bộ đếm temp ở mức database:
+In PostgreSQL, inspect database-level cumulative temp counters:
 
 ```sql
 SELECT
@@ -296,20 +296,20 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-`temp_bytes` là **bộ đếm tích lũy dung lượng file tạm được ghi theo thống kê**, không phải số byte file tạm đang chiếm disk ngay lúc query chạy. Muốn phát hiện đỉnh, cần metric filesystem/temp directories với khoảng sampling phù hợp, log temp file theo policy và phân tích query plan.
+`temp_bytes` is a **cumulative counter of temporary file bytes written**, not the bytes currently occupying disk at this instant. To catch peaks, monitor filesystem/temp-directory metrics at fine intervals, enable temp-file logging per policy, and analyze query plans.
 
-Các nguyên nhân:
+Common causes:
 
-- Sort hoặc hash aggregate lớn so với bộ nhớ khả dụng.
-- Join thiếu index hoặc dữ liệu skew gây temp spill.
-- Reporting query chạy đồng thời quá nhiều.
-- Migration/index build/batch sử dụng vùng tạm.
+- Large sorts or hash aggregates exceeding available memory.
+- Joins missing indexes or skewed data causing disk spills.
+- Too many concurrent reporting queries.
+- Migrations, index builds, or batches consuming temp space.
 
-Tăng `work_mem` cho mọi session không phải giải pháp đơn giản: đây là cấu hình có thể áp dụng **theo thao tác trong query và nhiều session song song**, nên tổng RAM tiêu thụ có thể tăng rất mạnh. Cần đo workload, giới hạn concurrency và thay đổi có kiểm soát.
+Raising `work_mem` globally is not a free fix: it applies **per query operation across multiple concurrent sessions**, so peak RAM consumption can multiply rapidly. Measure workloads, bound concurrency, and change settings methodically.
 
-## 10. Tốc độ tăng trưởng: đo bằng delta theo khoảng thời gian
+## 10. Growth Rate: Measure Deltas Over Windows
 
-Một số liệu dung lượng tức thời không cho biết khi nào cần mở rộng. Phải lưu chuỗi thời gian:
+A single capacity snapshot cannot tell you when you need to scale. Persist time series:
 
 ```text
 time                 used_bytes   available_bytes   wal_used_bytes
@@ -319,117 +319,117 @@ time                 used_bytes   available_bytes   wal_used_bytes
 2026-11-22 00:00Z     634 GiB        366 GiB          35 GiB
 ```
 
-Các con số giả định này cho thấy:
+These hypothetical numbers reveal:
 
-- Phần dữ liệu đang tăng khoảng 11–12 GiB/ngày theo cửa sổ ngắn.
-- WAL có thể tăng đột biến 19 GiB trong một ngày; cần xem archive/replication và workload.
-- Sự khác biệt giữa used và available còn chịu tác động của logs, filesystem overhead, volume quota và các thành phần khác.
+- Data is growing ~11–12 GiB/day over the short window.
+- WAL jumped 19 GiB in one day; investigate archiving/replication and write bursts.
+- Differences between used and available bytes also reflect logs, filesystem overhead, volume quotas, and other files.
 
-Với chuỗi điểm `S(t)` đo bằng **byte trên cùng phạm vi**, tăng trưởng trung bình trong cửa sổ \(\Delta t\) là:
-
-\[
-g_{\text{bytes/day}} = \frac{S(t_2)-S(t_1)}{(t_2-t_1)\ \text{tính theo ngày}}
-\]
-
-Nếu dung lượng giảm vì retention/cleanup, `g` có thể âm; cần kiểm tra đó là hành vi bình thường hay do xóa dữ liệu bất thường. Khi muốn dự báo capacity, nên dùng **xu hướng dùng thực tế của volume**, không chỉ tốc độ tăng bảng. Dữ liệu DB logical tăng trong khi available bytes giảm còn nhanh hơn có thể do WAL hoặc backup cùng disk.
-
-### Chọn cửa sổ đo
-
-- **5–15 phút:** phát hiện đột biến, disk sụt nhanh, WAL tăng bất thường.
-- **24 giờ:** so với chu kỳ ngày, batch ban đêm.
-- **7–30 ngày:** đánh giá xu hướng tuần, tăng trưởng bền vững.
-- **Quý/năm:** lập ngân sách, retention và mở rộng hạ tầng.
-
-Tần suất là **gợi ý theo loại workload**, không phải chuẩn chung. Các đối tượng lớn có thể đo ít thường xuyên để giảm chi phí; filesystem free và alert cần quan sát đủ nhanh theo tốc độ có thể đầy thực tế.
-
-## 11. Dự báo ngày chạm ngưỡng và dành khoảng an toàn
-
-Một dự báo đơn giản khi tốc độ tăng gần tuyến tính:
+Given a series `S(t)` measured in **bytes over the same scope**, average growth over window \(\Delta t\) is:
 
 \[
-\text{ngày tới ngưỡng} = \frac{\text{dung lượng khả dụng}-\text{dự trữ an toàn}}{\text{tốc độ tăng GiB/ngày}}
+g_{\text{bytes/day}} = \frac{S(t_2)-S(t_1)}{(t_2-t_1)\ \text{in days}}
 \]
 
-Chỉ dùng công thức khi tốc độ tăng dương và đã thống nhất **đơn vị, phạm vi filesystem và ngưỡng**.
+When retention or cleanup removes data, `g` may turn negative; verify whether that is expected maintenance or unintended deletion. For capacity forecasting, use **actual volume consumption trends**, not just table growth rates. Logical DB size growing steadily while available bytes drop faster can indicate WAL or backups sharing the same disk.
 
-Ví dụ minh họa:
+### Choosing Measurement Windows
 
-**Một volume có usable capacity 1.000 GiB**, đã dùng 620 GiB, còn 380 GiB. Nhóm chủ động chừa **100 GiB dự trữ** cho peak WAL, maintenance và vận hành. Dung lượng dùng đang tăng **12 GiB/ngày**.
+- **5–15 minutes:** catch sudden bursts, rapid disk drops, and WAL spikes.
+- **24 hours:** capture daily cycles and nightly batches.
+- **7–30 days:** assess weekly patterns and sustained growth trends.
+- **Quarterly/yearly:** plan budgets, retention policies, and infrastructure expansion.
+
+These intervals are **workload-based guidelines**, not rigid rules. Large catalog queries can run less frequently to save overhead; filesystem free space and alerts must sample fast enough relative to how quickly the disk could fill.
+
+## 11. Forecasting Time-to-Threshold and Reserving Safety Margin
+
+A simple linear forecast when growth is roughly steady:
+
+\[
+\text{days to threshold} = \frac{\text{available space}-\text{safety reserve}}{\text{growth rate in GiB/day}}
+\]
+
+Use this formula only when growth rate is positive and **units, filesystem scope, and thresholds** are aligned.
+
+Illustrative example:
+
+**A volume has 1,000 GiB usable capacity**, with 620 GiB used and 380 GiB available. The team reserves a **100 GiB safety buffer** for peak WAL, maintenance, and operations. Usage is growing at **12 GiB/day**.
 
 ```text
-Capacity theo mức cần quản lý:   1.000 GiB
-Đang sử dụng:                     620 GiB
-Available:                         380 GiB
-Phần dự trữ an toàn:               100 GiB
-Headroom có thể tiêu thụ:          280 GiB
-Growth dự kiến:                    12 GiB/ngày
+Managed capacity:             1,000 GiB
+Used:                           620 GiB
+Available:                      380 GiB
+Safety reserve:                 100 GiB
+Consumable headroom:            280 GiB
+Expected growth:                 12 GiB/day
 
-Days to safety threshold = 280 / 12 ≈ 23,3 ngày
+Days to safety threshold = 280 / 12 ≈ 23.3 days
 ```
 
-Điều này **không có nghĩa disk sẽ đầy chính xác sau 23,3 ngày**. Đó là thời gian ước tính tới ngưỡng an toàn với giả định tốc độ tăng không đổi. Nếu workload tăng gấp đôi, WAL bị giữ lại hoặc có maintenance tạo dữ liệu tạm, thời gian sẽ ngắn hơn.
+This **does not mean the disk will fill in exactly 23.3 days**. It estimates time to the safety buffer assuming constant growth. If traffic doubles, WAL backs up, or maintenance creates temp files, time shrinks.
 
-Ngược lại, với volume còn 380 GiB nhưng autoscaling storage có trần và mở rộng không tức thời, cần xem **mốc phải quyết định** trước cả ngày chạm ngưỡng.
+Conversely, if a volume has 380 GiB free but autoscaling storage has a hard ceiling or takes days to expand, track the **decision lead time** well before the threshold date.
 
-### Dự báo với nhiều kịch bản
+### Multi-Scenario Forecasting
 
-| Kịch bản | Tốc độ tăng giả định | Ngày tới ngưỡng 100 GiB từ ví dụ |
+| Scenario | Assumed growth rate | Days to 100 GiB reserve in example |
 | --- | ---: | ---: |
-| Thấp | 8 GiB/ngày | 35 ngày |
-| Cơ sở | 12 GiB/ngày | 23,3 ngày |
-| Cao | 20 GiB/ngày | 14 ngày |
-| Đột biến tạm thời | +80 GiB ngay hôm nay, sau đó 12 GiB/ngày | Khoảng 16,7 ngày |
+| Low | 8 GiB/day | 35 days |
+| Baseline | 12 GiB/day | 23.3 days |
+| High | 20 GiB/day | 14 days |
+| Step spike | +80 GiB today, then 12 GiB/day | ~16.7 days |
 
-Số ngày trên chỉ là **phép tính theo giả định**, không phải dự báo quan sát một hệ thống thật. Dùng nhiều kịch bản giúp quyết định trước khi thiếu thời gian mua thêm dung lượng, điều chỉnh quota hoặc di chuyển dữ liệu.
+These day counts are **hypothetical calculations**, not measurements of a real production cluster. Using multiple scenarios helps teams act before running out of lead time to provision storage, raise quotas, or migrate data.
 
-## 12. Đừng bỏ qua tính mùa vụ và thay đổi kiến trúc
+## 12. Do Not Ignore Seasonality and Architectural Changes
 
-Một đường xu hướng thẳng có thể sai khi:
+A straight-line trend fails when:
 
-- Traffic cuối tuần/tháng/quý khác ngày bình thường.
-- Chiến dịch bán hàng làm số đơn và log tăng đột biến.
-- Migration backfill thêm 40% dữ liệu hoặc tạo index lớn.
-- Retention chạy hàng tuần, khiến dung lượng giảm theo bậc.
-- Sharding/partitioning chuyển dữ liệu sang volume khác.
-- Compression, schema change hoặc TOAST làm byte/record thay đổi.
-- Cấu hình WAL archiving/replication thay đổi khiến tốc độ giữ log tăng.
+- Weekend, month-end, or quarter-end traffic differs from weekdays.
+- Sales campaigns cause order and log spikes.
+- Backfill migrations add 40% more data or build large indexes.
+- Weekly retention jobs drop space in steps.
+- Sharding or partitioning moves data to new volumes.
+- Compression, schema changes, or TOAST alter bytes per record.
+- WAL archiving or replication changes increase log retention.
 
-Một dự báo đủ tốt nên có **mốc thay đổi**: triển khai version nào, thêm index nào, cleanup lúc nào, số lượng khách hàng dự kiến ra sao. Khi thay đổi kiến trúc lớn, cần **tái hiệu chỉnh baseline**, không lấy tốc độ tăng cũ như chân lý.
+A good forecast annotates **change milestones**: version deploys, new indexes, cleanup schedules, and expected customer growth. After major architectural changes, **re-baseline** rather than treating historical growth rates as permanent truth.
 
-Có thể dùng percentile của tốc độ tăng theo ngày, hồi quy tuyến tính theo nhiều cửa sổ, hoặc mô hình có mùa vụ. Nhưng mô hình phức tạp vẫn cần dữ liệu chính xác và **giải thích được giới hạn**.
+You can use percentiles of daily growth, multi-window linear regression, or seasonal models. Even sophisticated models still require clean input data and **explicitly stated limits**.
 
-Một biểu đồ dự báo nên hiển thị **khoảng bất định**, không chỉ một ngày cụ thể. Cần phân biệt “đến ngưỡng 80%”, “đến ngưỡng dự trữ an toàn”, “đến quota cứng” và “đến giới hạn autoscaling”.
+Forecast charts should display **uncertainty bands**, not a single exact date. Distinguish "reaching 80% used", "reaching safety reserve", "reaching hard quota", and "reaching autoscaling ceiling".
 
-## 13. Headroom không chỉ là dung lượng trống
+## 13. Headroom Is More Than Free Disk Space
 
-Một database có thể hết khả năng phục vụ trước khi disk đầy:
+A database can lose capacity before disk fills up:
 
-| Tài nguyên | Đơn vị/metric | Giới hạn có thể chạm | Tác động điển hình |
+| Resource | Units / metrics | Limit that can be hit | Typical impact |
 | --- | --- | --- | --- |
-| Disk/data volume | bytes available, inode, quota. | Quota/volume/filesystem. | Không thể mở rộng file hoặc ghi mới. |
-| WAL volume/archive | WAL bytes, tốc độ archive, retention. | Disk, archive quota, lag. | Commit hoặc replication gặp rủi ro. |
-| CPU | Sử dụng, run queue, CPU throttling. | CPU cores/throttling. | Query và commit latency tăng. |
-| RAM | RSS, available memory, cache, swap. | RAM/cgroup limit. | OOM, swap, hệ thống chậm. |
-| Storage I/O | IOPS, throughput, latency, queue depth. | Giới hạn volume/device. | Query, WAL fsync và checkpoint chậm. |
-| DB connections | session count, active/idle, waiting. | `max_connections` và slot dự trữ. | Từ chối connection mới. |
-| Connection pool | active, idle, pending, acquire latency. | Pool size và số instance. | Request xếp hàng hoặc timeout. |
-| Transaction ID/maintenance | `age(datfrozenxid)`, vacuum progress. | Ngưỡng bảo vệ chống wraparound. | Rủi ro từ chối ghi nếu không bảo trì kịp. |
-| Replication lag | lag bytes/time, slot lag. | Lag tối đa theo sản phẩm/retention. | Stale read hoặc giữ WAL. |
-| Backup/restore | backup time, size, restore speed. | RTO, băng thông, DR capacity. | Không phục hồi đúng mục tiêu. |
+| Disk / data volume | available bytes, inodes, quota. | Quota / volume / filesystem limit. | Cannot extend files or write new rows. |
+| WAL volume / archive | WAL bytes, archive rate, retention. | Disk, archive quota, lag. | Commits or replication endangered. |
+| CPU | utilization, run queue, CPU throttling. | CPU cores / throttling. | Query and commit latency spike. |
+| RAM | RSS, available memory, cache, swap. | RAM / cgroup limit. | OOM kills, swapping, severe slowdowns. |
+| Storage I/O | IOPS, throughput, latency, queue depth. | Volume / device limits. | Slow queries, WAL `fsync`, and checkpoints. |
+| DB connections | session count, active/idle, waiting. | `max_connections` and reserved slots. | New connections rejected. |
+| Connection pool | active, idle, pending, acquire latency. | Pool size and instance count. | Requests queue or time out. |
+| Transaction ID / maintenance | `age(datfrozenxid)`, vacuum progress. | Wraparound protection limit. | Risk of write refusal if maintenance falls behind. |
+| Replication lag | lag bytes/time, slot lag. | Max lag per product/retention. | Stale reads or WAL retention buildup. |
+| Backup / restore | backup time, size, restore speed. | RTO, bandwidth, DR capacity. | Unable to recover within objective. |
 
-**Capacity là khả năng duy trì các SLO và cam kết dữ liệu trong điều kiện tải**, không phải một chiều dung lượng ổ đĩa. Tăng disk không chữa được CPU bão hòa; tăng connection pool không chữa được lock contention.
+**Capacity means sustaining SLOs and data guarantees under load**, not just disk utilization. Adding disk space will not fix saturated CPU; enlarging connection pools will not fix lock contention.
 
-## 14. Kết nối: tính cả nhiều pod và khoảng tăng khi rollout
+## 14. Connections: Account for Multiple Pods and Rollout Surges
 
-Trong Java, mỗi instance có thể sử dụng một connection pool, ví dụ HikariCP. Nếu có `N` pod và mỗi pod cho phép `P` kết nối tối đa, nhu cầu lý thuyết có thể lên tới:
+In Java, each instance typically runs a connection pool such as HikariCP. With `N` pods each allowing up to `P` connections, theoretical demand reaches:
 
 \[
-\text{connection budget ứng dụng} = N \times P
+\text{application connection budget} = N \times P
 \]
 
-Ví dụ 12 pod, mỗi pod tối đa 20 connection tạo ra khả năng cần **240 connection**, chưa kể worker, report, migration, admin và connection dự trữ. Trong rolling deployment, số pod cũ và mới có thể **cùng tồn tại**, làm nhu cầu tăng tạm thời.
+For example, 12 pods with max 20 connections each can demand **240 connections**, before counting workers, reports, migrations, admin tasks, and reserved slots. During rolling deployments, old and new pods **overlap simultaneously**, creating temporary connection surges.
 
-Kiểm tra phía PostgreSQL:
+Checking PostgreSQL side:
 
 ```sql
 SHOW max_connections;
@@ -450,48 +450,48 @@ ORDER BY sessions DESC
 LIMIT 30;
 ```
 
-Các nhóm session cần được diễn giải thận trọng: session `idle` vẫn chiếm kết nối, nhưng `idle in transaction` còn có thể giữ transaction/snapshot/lock; session `active` chưa chắc đang sử dụng CPU thay vì chờ I/O/lock.
+Interpret session groups carefully: `idle` sessions still occupy a connection slot, `idle in transaction` sessions may also pin transactions/snapshots/locks, and `active` sessions might be waiting on I/O or locks rather than burning CPU.
 
-Đừng lấy số session hiện tại trừ `max_connections` rồi coi toàn bộ chênh lệch là khả dụng cho mọi role. PostgreSQL có thể dự trữ kết nối cho quyền quản trị/role ưu tiên tùy phiên bản/cấu hình; pool proxy như PgBouncer cũng làm số client session khác backend connection.
+Never subtract current sessions from `max_connections` and assume all remaining slots are available to application roles. PostgreSQL reserves connections for superusers/privileged roles depending on version and config, and connection poolers like PgBouncer decouple client sessions from backend connections.
 
-### Khi pool gần đầy
+### When Pools Near Saturation
 
-Trước khi tăng `maximumPoolSize`, cần hỏi: số query/request có N+1 không? Transaction có giữ connection khi gọi HTTP không? Có lock wait không? DB CPU/I/O có đang bão hòa? Pool quá lớn có thể chỉ tạo **hàng đợi bên trong database** thay vì tăng throughput.
+Before raising `maximumPoolSize`, ask: do requests have N+1 queries? Do transactions hold connections during HTTP calls? Are there lock waits? Is DB CPU/I/O already saturated? Overly large pools often just move the **queue inside the database** instead of increasing throughput.
 
-## 15. CPU, RAM và I/O: biết loại tài nguyên nào đang thiếu
+## 15. CPU, RAM, and I/O: Knowing Which Resource Is Scarce
 
 ### CPU
 
-CPU cao có thể do query plan kém, sort/hash, quá nhiều SQL nhỏ, chức năng JSON, autovacuum hoặc replication. Đo:
+High CPU can stem from poor query plans, sorts/hashes, excessive tiny SQL calls, JSON processing, autovacuum, or replication. Measure:
 
-- CPU sử dụng theo process và host/cgroup.
-- Thời gian chạy SQL, số executions, query plan.
-- CPU throttling trên container.
-- Kích thước hàng đợi và p95/p99 khi tải tăng.
+- Process and host/cgroup CPU usage.
+- SQL duration, execution counts, and query plans.
+- Container CPU throttling.
+- Queue depth and p95/p99 as load increases.
 
 ### RAM
 
-RAM dùng cho shared buffers, OS page cache, backend memory, sort/hash, kết nối và tiến trình khác. **Không cộng các cấu hình bộ nhớ như thể mọi thành phần luôn dùng đúng một mức cố định**, nhưng cũng không bỏ qua khả năng nhiều session cùng sử dụng memory tạm thời.
+RAM serves shared buffers, OS page cache, backend memory, sorts/hashes, connections, and other processes. **Do not add memory settings as if every component always consumes a fixed peak simultaneously**, yet never ignore peak memory when many sessions allocate temporary work memory concurrently.
 
-Ví dụ PostgreSQL có `shared_buffers` và `work_mem` với ý nghĩa khác nhau: một là vùng buffer chung; cái còn lại ảnh hưởng các thao tác query và có thể nhân theo số operation/session. Nếu tăng `work_mem` mà không kiểm soát concurrency, peak RSS có thể vượt RAM.
+For example, PostgreSQL `shared_buffers` and `work_mem` work differently: one is a shared memory pool, while the other applies per query operator across concurrent sessions. Raising `work_mem` without bounding concurrency can push peak RSS past physical RAM.
 
 ### I/O
 
-I/O thường là giới hạn quan trọng của persistence. Phân biệt:
+I/O is frequently the decisive persistence bottleneck. Distinguish:
 
-- **IOPS:** số thao tác I/O/giây.
-- **Throughput:** byte/giây.
-- **Latency:** thời gian hoàn tất I/O.
-- **Queue depth/wait:** số yêu cầu đang chờ thiết bị.
-- **WAL fsync/checkpoint:** ghi và đồng bộ liên quan commit/recovery.
+- **IOPS:** I/O operations per second.
+- **Throughput:** bytes per second.
+- **Latency:** time to complete each I/O operation.
+- **Queue depth / wait:** requests queued at the device.
+- **WAL `fsync` / checkpoints:** durable writes tied to commits and recovery.
 
-Một thiết bị có 30% dung lượng trống nhưng IOPS đã chạm trần vẫn làm giao dịch chậm. Ngược lại, buffer hit ratio cao không loại bỏ WAL fsync và query CPU.
+A device with 30% free space can still stall transactions if IOPS are maxed out. Similarly, a high buffer hit ratio does not eliminate WAL `fsync` or query CPU costs.
 
-## 16. Theo dõi transaction ID age và sức khỏe autovacuum
+## 16. Monitoring Transaction ID Age and Autovacuum Health
 
-Ở PostgreSQL, theo dõi dung lượng **không thể tách rời khả năng housekeeping**. Nếu vacuum bị chậm hoặc transaction kéo dài, dead tuples tích lũy, bộ nhớ và file quan hệ phình; ngoài ra còn có rủi ro liên quan transaction ID wraparound.
+In PostgreSQL, capacity tracking **cannot be separated from housekeeping health**. If vacuum falls behind or long transactions linger, dead tuples accumulate and relation files bloat, alongside transaction ID wraparound risks.
 
-Một truy vấn quan sát:
+Observational queries:
 
 ```sql
 SELECT
@@ -512,13 +512,13 @@ ORDER BY xact_start ASC
 LIMIT 20;
 ```
 
-`age(datfrozenxid)` chỉ là **một tín hiệu**; việc đánh giá rủi ro còn phụ thuộc ngưỡng cấu hình, version PostgreSQL, tuổi multixact và hoạt động vacuum. Không đặt một ngưỡng cố định cho mọi cluster mà không xem cấu hình `autovacuum_freeze_max_age` và các thông số liên quan.
+`age(datfrozenxid)` is **one signal**; risk assessment depends on configured thresholds, PostgreSQL version, multixact age, and vacuum progress. Never apply one rigid cutoff across every cluster without checking `autovacuum_freeze_max_age` and related settings.
 
-Nếu phát hiện transaction rất lâu, không mặc định dùng lệnh kill ngay. Cần xác định session đó là backup, migration, job hay giao dịch người dùng; hủy session có thể gây rollback tốn thời gian hoặc làm gián đoạn xử lý.
+If you spot an extremely old transaction, do not blindly kill it. Determine whether it is a backup, migration, batch job, or user transaction; terminating a session can trigger an expensive rollback or disrupt critical work.
 
-## 17. Java: lấy số liệu kích thước DB mà không biến monitoring thành tải lớn
+## 17. Java: Sampling DB Size Without Turning Monitoring into Heavy Load
 
-Ứng dụng Java có thể bổ sung một số metric ở ranh giới persistence. Ví dụ Spring JDBC và Micrometer: đọc `pg_database_size` theo lịch, lưu vào gauge; không thực hiện query trực tiếp trên **mỗi lần Prometheus scrape**.
+Java applications can expose supplemental persistence boundary metrics. For instance, with Spring JDBC and Micrometer, sample `pg_database_size` on a schedule into a gauge rather than executing SQL on **every Prometheus scrape**:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -562,23 +562,23 @@ public final class DatabaseSizeSampler {
 }
 ```
 
-Đây là mã minh họa cho ứng dụng có Spring Scheduling đã bật (ví dụ `@EnableScheduling`), Micrometer và datasource PostgreSQL phù hợp. Giá trị khởi đầu `-1` là trạng thái **chưa có mẫu**; dashboard phải xử lý nó như unknown, không xem là “dung lượng âm”. Khi query lỗi, scheduler/monitoring phải ghi nhận lỗi và độ cũ của mẫu; metric cũ **không có nghĩa là DB vẫn khỏe**. Trên môi trường chạy nhiều pod, nếu mỗi pod cùng query size mỗi 5 phút, có thể tạo truy vấn lặp; thường nên chọn collector tập trung hoặc giới hạn tần suất.
+This illustrative code assumes Spring Scheduling is enabled (e.g., `@EnableScheduling`), with Micrometer and a PostgreSQL datasource configured. The initial value `-1` marks an **unsampled state**; dashboards must treat it as unknown rather than "negative capacity". When the query fails, monitoring must track failures and sample staleness—a stale metric **does not mean the DB is healthy**. In multi-pod deployments, having every pod query DB size every 5 minutes causes duplicate queries; prefer a centralized collector or coordinated polling.
 
-**Điều Java không thể tự suy ra từ `pg_database_size`:** số byte khả dụng trên volume, dung lượng WAL ở mount khác, quota thực và ngưỡng cloud autoscaling. Những thông số đó phải do OS/provider/storage monitoring cung cấp.
+**What Java cannot infer from `pg_database_size`:** available bytes on the underlying volume, WAL size on another mount, real quotas, and cloud autoscale limits. Those must come from OS, provider, or storage monitoring.
 
-### Nên instrument những gì ở application?
+### What Should Be Instrumented in the Application?
 
-- HikariCP: active/idle/pending, thời gian mượn connection, timeout.
-- JDBC/ORM: thời gian SQL, số câu SQL/request, retries, commit/rollback/error.
-- Application: số request/giây, tỉ lệ ghi/đọc, kích thước batch, số event/outbox đang pending.
-- Business: số đơn, số dòng ghi, dung lượng payload trung bình hoặc số tài liệu đính kèm.
-- Ghi lại deployment/migration để giải thích thay đổi tốc độ tăng.
+- HikariCP: active/idle/pending, connection borrow times, timeouts.
+- JDBC/ORM: SQL duration, SQL calls/request, retries, commits/rollbacks/errors.
+- Application: requests/s, read/write ratio, batch sizes, pending events/outbox depth.
+- Business: orders, rows written, average payload sizes, or attachment counts.
+- Deployment/migration annotations to explain inflection points in growth curves.
 
-Tránh gắn `customerId`, `requestId` hoặc SQL nguyên văn làm label metric vì cardinality sẽ bùng nổ và có thể lộ dữ liệu. Dùng metric ổn định với nhãn như environment, service, cluster, database được kiểm soát.
+Never put `customerId`, `requestId`, or verbatim SQL into metric labels, as cardinality will explode and data can leak. Use stable metrics with controlled labels like environment, service, cluster, and database.
 
-## 18. Prometheus/Grafana: ghép số liệu app, DB và filesystem
+## 18. Prometheus/Grafana: Combining App, DB, and Filesystem Metrics
 
-Trong hệ giám sát sử dụng Prometheus, có thể quan sát dung lượng filesystem theo metric của node exporter hoặc metric tương đương. Ví dụ truy vấn minh họa cho mount phù hợp:
+In Prometheus-based stacks, inspect filesystem capacity via node exporter or equivalent metrics. Illustrative query for the target mount:
 
 ```promql
 node_filesystem_avail_bytes{
@@ -587,7 +587,7 @@ node_filesystem_avail_bytes{
 }
 ```
 
-Phần trăm dung lượng có thể sử dụng còn lại:
+Percentage of available capacity remaining:
 
 ```promql
 100 *
@@ -600,11 +600,11 @@ node_filesystem_size_bytes{
 }
 ```
 
-Đây là biểu thức ví dụ khi hai series **có cùng bộ label để đối chiếu** và mountpoint đúng. Trong môi trường có nhiều label, device, filesystem ảo hoặc bind mount, cần lọc/ghép series tương ứng; không nên lấy một bản sao mount trùng làm nhiều volume khác nhau. Với managed DB, nên dùng metric provider và không tự giả định exporter này tồn tại.
+This example assumes both series share **matching label sets** and the exact mountpoint. In environments with multiple labels, virtual filesystems, or bind mounts, filter/join carefully so duplicate mounts are not double-counted as separate volumes. On managed DBs, use provider metrics instead of assuming node exporter exists.
 
-### Nhìn xu hướng thời gian
+### Looking at Time Trends
 
-Một biểu thức như:
+An expression like:
 
 ```promql
 predict_linear(
@@ -616,280 +616,280 @@ predict_linear(
 )
 ```
 
-ước lượng available bytes sau **24 giờ tới** bằng hồi quy tuyến tính trên bảy ngày quan sát. Nó **không biết** trước lịch chạy VACUUM FULL, rollback lớn, thêm disk hay retention theo ngày; vì vậy chỉ là tín hiệu dự báo, không phải kết luận chắc chắn.
+estimates available bytes **24 hours ahead** using linear regression over seven days of history. It **cannot anticipate** scheduled `VACUUM FULL` runs, huge rollbacks, disk expansions, or daily retention drops—treat it as a forecasting signal, not certainty.
 
-Nếu muốn cảnh báo theo dự trữ an toàn, so kết quả dự báo với một ngưỡng byte được đội vận hành thiết lập theo volume. Cũng nên cảnh báo theo tốc độ giảm **rất nhanh** dù tổng còn nhiều, để phát hiện WAL/temp files đột biến.
+To alert against a safety reserve, compare the prediction against a byte threshold calibrated to that volume. Also alert on **rapid drop rates** even when total free space seems high, to catch runaway WAL or temp files early.
 
-### Ví dụ dashboard nhiều tầng
+### Multi-Layer Dashboard Example
 
-| Biểu đồ | Phạm vi | Câu hỏi |
+| Panel | Scope | Question answered |
 | --- | --- | --- |
-| Available GiB / % per mount | Filesystem/volume. | Volume nào có nguy cơ đầy trước? |
-| DB size, top 20 tables/indexes | PostgreSQL. | Object nào tạo tăng trưởng lâu dài? |
-| WAL generation/retention/archiver failures | PostgreSQL + storage. | Có log tồn đọng bất thường không? |
-| Temp bytes delta, temp file spikes | PostgreSQL + filesystem. | Query nào tạo disk spill? |
-| Connection pool + DB sessions | Java + PostgreSQL. | Có đủ khả năng nhận kết nối? |
-| IOPS, latency, CPU, memory | Host/provider. | Thiếu tài nguyên xử lý trước khi disk đầy? |
-| Backup size/duration và DR restore time | Backup platform. | Có đáp ứng RPO/RTO khi dữ liệu lớn lên? |
-| Forecast / days-to-safety-threshold | Dữ liệu chuỗi thời gian. | Khi nào phải hành động? |
+| Available GiB / % per mount | Filesystem/volume. | Which volume is at risk of filling first? |
+| DB size, top 20 tables/indexes | PostgreSQL. | Which objects drive long-term growth? |
+| WAL generation/retention/archiver failures | PostgreSQL + storage. | Is log retention piling up abnormally? |
+| Temp bytes delta, temp file spikes | PostgreSQL + filesystem. | Which queries are spilling to disk? |
+| Connection pool + DB sessions | Java + PostgreSQL. | Is connection headroom sufficient? |
+| IOPS, latency, CPU, memory | Host/provider. | Will processing resources run out before disk? |
+| Backup size/duration and DR restore time | Backup platform. | Can RPO/RTO still be met as data grows? |
+| Forecast / days-to-safety-threshold | Time-series data. | When must we act? |
 
-**Không ghép metric khác scope vào một phép tính mà không giải thích.** Ví dụ size của một database không thể được trừ trực tiếp khỏi disk tổng của cluster nhiều database; đó không phải “free space của database”.
+**Never combine metrics of mismatched scope in one arithmetic expression without explanation.** For example, a single database's size cannot be subtracted from a shared multi-database cluster disk to represent "database free space".
 
-## 19. Thiết kế cảnh báo theo hành động và thời gian còn lại
+## 19. Designing Actionable Time-Remaining Alerts
 
-Cảnh báo tốt trả lời **ai cần làm gì và còn bao lâu trước khi rủi ro xảy ra**, không chỉ một giá trị cao.
+Good alerts specify **who must act and how much time remains before impact**, rather than just firing on a raw high percentage.
 
-Một chính sách minh họa:
+Illustrative policy:
 
-| Tình huống | Mức phản ứng | Hành động |
+| Condition | Response level | Action |
 | --- | --- | --- |
-| Dự báo chạm ngưỡng an toàn trong 30 ngày | Planning/ticket. | Xem growth trend, dự trù capacity, retention và roadmap. |
-| Dự báo chạm ngưỡng trong 14 ngày | Cảnh báo chủ động. | Kiểm tra phương án tăng dung lượng, quy trình phê duyệt. |
-| Dự báo chạm ngưỡng trong 7 ngày | Ưu tiên cao theo hệ thống. | Lập lịch triển khai, đo lại và chuẩn bị contingency. |
-| Available giảm rất nhanh trong 15 phút | Cảnh báo sự cố. | Kiểm tra WAL, temp, backup/log, migration và process bất thường. |
-| Archive liên tục thất bại, slot lag tăng | Cảnh báo phục hồi dữ liệu. | Điều tra archiver/consumer, theo dõi WAL disk và RPO. |
-| Pool pending tăng và query latency cao | Cảnh báo năng lực xử lý. | Kiểm tra N+1, lock, pool, server CPU/I/O. |
-| Query sampling/telemetry ngừng báo dữ liệu | Cảnh báo thiếu quan sát. | Kiểm tra exporter/credentials; không suy ra hệ thống khỏe. |
+| Forecast hits safety reserve within 30 days | Planning / ticket. | Review growth trend, capacity budget, retention, and roadmap. |
+| Forecast hits reserve within 14 days | Proactive alert. | Prepare storage expansion plan and change approvals. |
+| Forecast hits reserve within 7 days | High-priority operational alert. | Schedule expansion, re-measure, and prepare contingencies. |
+| Available space drops sharply within 15 minutes | Incident alert. | Check WAL, temp files, backups/logs, migrations, and runaway processes. |
+| Continuous archive failures or rising slot lag | Data-recoverability alert. | Investigate archiver/consumer; monitor WAL disk and RPO. |
+| Rising pool pending and query latency | Capacity/performance alert. | Check N+1 queries, locks, pools, and server CPU/I/O. |
+| Size/telemetry sampling stops reporting | Observability-loss alert. | Inspect exporter/credentials; never assume healthy. |
 
-Các mốc 30/14/7 ngày là **ví dụ**, không phải quy định chung. Một hệ thống có thể mở rộng volume trong vài phút; hệ thống khác cần hai tuần để mua thêm storage, đồng bộ replica hoặc xin change window. Ngưỡng cảnh báo phải tính **thời gian thực hiện biện pháp + thời gian kiểm thử + dự phòng**.
+These 30/14/7-day marks are **examples**, not universal rules. One platform may resize volumes in minutes; another may need two weeks for procurement, replica sync, or change windows. Alert lead times must cover **execution time + testing time + safety margin**.
 
-### Hạn chế báo động giả
+### Reducing False Alarms
 
-- Dùng cửa sổ đủ dài tránh spike từ một mẫu lỗi.
-- Tách cảnh báo tốc độ tăng bất thường khỏi forecast dài hạn.
-- Chú ý time series reset, metric missing và volume vừa được mở rộng.
-- Đặt nhãn owner/runbook link rõ thay vì chỉ `DiskUsageHigh`.
-- Tránh nhiều cảnh báo trùng cùng nguyên nhân (ví dụ cả bảng, DB, WAL đều alert vì một migration).
+- Use windows long enough to avoid single-sample spikes.
+- Separate sudden growth-rate alerts from long-term forecasts.
+- Account for time-series resets, missing metrics, and recently expanded volumes.
+- Attach clear owner and runbook links instead of generic `DiskUsageHigh` titles.
+- Avoid duplicate alerts for one root cause (e.g., table, DB, and WAL all paging during one known migration).
 
-**Không tắt cảnh báo dài hạn chỉ vì hôm nay disk còn 25%.** Nếu tốc độ tăng cao, 25% vẫn có thể không đủ cho một sự kiện lớn.
+**Never silence long-term growth alerts just because disk is 25% free today.** Under high write growth, 25% may not cover a single major event.
 
-## 20. Dữ liệu retention, archival và partition: giảm tăng trưởng có kiểm soát
+## 20. Data Retention, Archival, and Partitioning: Controlled Growth Reduction
 
-Một cách mở rộng bền vững là quản lý vòng đời dữ liệu:
+Sustainable scaling relies on data lifecycle management:
 
-- Giữ dữ liệu giao dịch chính theo chính sách nghiệp vụ/pháp lý.
-- Đưa audit/log/event cũ sang storage phù hợp nếu cho phép.
-- Partition bảng lớn theo thời gian hoặc khóa phù hợp, tạo khả năng xóa/archival theo partition.
-- Cấu hình retention cho inbox/outbox, events và job history **sau khi đảm bảo không còn cần cho retry/đối soát**.
-- Giới hạn kích thước payload, tránh lưu JSON/blob không cần trong bảng nóng.
-- Kiểm tra index trùng/không còn phục vụ query trước khi đề xuất loại bỏ.
+- Retain core transactional data per business and legal policies.
+- Move aging audit/log/event records to cold storage where permitted.
+- Partition large tables by time or suitable keys to enable partition drops/archival.
+- Apply retention to inbox/outbox, events, and job histories **only after confirming they are no longer needed for retries or reconciliation**.
+- Bound payload sizes; avoid storing unnecessary JSON/blobs in hot tables.
+- Audit redundant or unused indexes before proposing removals.
 
-### Cẩn trọng với outbox và idempotency
+### Caution with Outbox and Idempotency Tables
 
-Xóa bản ghi idempotency quá sớm có thể khiến một request cũ được gửi lại và **tác động nghiệp vụ lần thứ hai**. Tương tự, xóa outbox chưa publish, inbox chưa xử lý hoặc event chưa được các consumer quan trọng xác nhận sẽ làm mất khả năng phục hồi.
+Purging idempotency records too early can allow a replayed old request to **execute its business effect a second time**. Similarly, deleting unpublished outbox rows, unprocessed inbox rows, or unacknowledged events breaks recoverability.
 
-Retention không chỉ dựa trên câu hỏi “bảng này đã 60 ngày tuổi chưa?” mà còn trên:
+Retention cannot rely solely on "is this table 60 days old?"—it must also reflect:
 
-1. Thời hạn có thể retry hoặc nhận message trễ.
-2. Yêu cầu audit, thanh toán, pháp lý và hỗ trợ khách hàng.
-3. Khả năng đối soát khi mất ACK sau commit.
-4. Backup/PITR và chính sách hủy dữ liệu.
-5. Trạng thái consumer, replication và downstream.
+1. Retry windows and maximum late-message arrival bounds.
+2. Audit, billing, legal, and customer support requirements.
+3. Reconciliation needs after commit ACK losses.
+4. Backup/PITR and data destruction policies.
+5. Consumer, replication, and downstream progress.
 
-**Giảm dung lượng mà làm mất bằng chứng kết quả giao dịch không phải tối ưu an toàn.**
+**Reclaiming storage by destroying transaction outcome evidence is not a safe optimization.**
 
-## 21. Lập kế hoạch cho migration, maintenance và đỉnh dung lượng
+## 21. Planning for Migrations, Maintenance, and Peak Footprints
 
-Đừng thiết kế capacity chỉ dựa trên kích thước ở trạng thái bình thường. Một hoạt động bảo trì có thể cần **nhiều dung lượng đồng thời**:
+Never size capacity solely for steady-state usage. Maintenance operations often require **concurrent extra space**:
 
-| Hoạt động | Rủi ro tăng đỉnh | Cần kiểm tra |
+| Operation | Peak spike risk | What to verify |
 | --- | --- | --- |
-| `CREATE INDEX` hoặc reindex | Index mới, WAL, sort temp, cạnh tranh I/O. | Headroom, khóa, version/option, thời gian chạy. |
-| Thêm cột có backfill lớn | Thêm dữ liệu, WAL, bloat và replication lag. | Chia batch, tốc độ, rollback và slot lag. |
-| `VACUUM FULL` hoặc table rewrite | Bản mới song song với file cũ trong giai đoạn rewrite. | Dung lượng trống, lock, outage budget. |
-| Thay kiểu cột có rewrite | File/index mới và log. | Tương thích rolling deployment và phương án rollback. |
-| Restore một database lớn | Dung lượng dữ liệu + index/temp/WAL và file hệ thống. | Kích cỡ vùng DR, RTO và mạng. |
-| Thêm replica | Dữ liệu gần đầy đủ và WAL catch-up. | Storage, bandwidth, slot và khả năng failover. |
-| Chạy báo cáo lớn | Temporary files và memory. | Query plan, concurrency và quota. |
+| `CREATE INDEX` or reindex | New index, WAL, sort temp files, I/O contention. | Headroom, locks, version/options, duration. |
+| Adding column with large backfill | Row versions, WAL, bloat, and replication lag. | Batching, throttling, rollback, and slot lag. |
+| `VACUUM FULL` or table rewrite | New copy exists alongside old file during rewrite. | Free space, locks, outage budget. |
+| Column type change requiring rewrite | New files/indexes and WAL. | Rolling deployment compatibility and rollback path. |
+| Restoring a large database | Data + indexes/temp/WAL and system files. | DR volume size, RTO, and network bandwidth. |
+| Adding a replica | Full base data copy plus WAL catch-up. | Storage, bandwidth, slots, and failover readiness. |
+| Running large reports | Temporary files and memory. | Query plans, concurrency, and quotas. |
 
-**Capacity plan phải tính peak headroom**, không chỉ mức tăng ổn định. Với hạ tầng có autoscale, cần xác nhận có thể scale đủ nhanh và chưa chạm **trần cấu hình**; không được mặc định hệ thống tự tăng vô hạn.
+**Capacity plans must include peak headroom**, not just steady daily growth. On autoscaling storage, verify expansion speed and confirm you are nowhere near the **configured ceiling**; never assume infinite automatic scaling.
 
-## 22. Lập runbook khi volume gần đầy
+## 22. Runbook When a Volume Approaches Full
 
-Khi dung lượng tiến tới ngưỡng nguy hiểm, cách xử lý phải ưu tiên **bảo toàn dữ liệu và khả năng phục hồi**.
+When space nears critical thresholds, prioritize **preserving data integrity and recoverability**.
 
-**Bước 1 — Xác nhận tín hiệu:** metric nào tăng? Mount nào đầy? Có lỗi metric hay sai nhãn không? Phân biệt data volume, WAL, temp, backup, OS logs.
+**Step 1 — Confirm the signal:** which metric rose? Which mount is filling? Check for metric bugs or mislabeled mounts. Separate data volumes, WAL, temp, backups, and OS logs.
 
-**Bước 2 — Đo tốc độ và thời gian còn lại:** available bytes, tốc độ thay đổi 5–15 phút gần nhất, ngưỡng dự trữ và thời điểm có nguy cơ ghi thất bại.
+**Step 2 — Measure rate and time remaining:** available bytes, drop rate over the last 5–15 minutes, safety reserve, and estimated time until writes fail.
 
-**Bước 3 — Tìm nguyên nhân gần:** deployment, index build, batch, query temp spill, replication slot, archiving thất bại, transaction dài, backup/job lưu sai chỗ.
+**Step 3 — Find the immediate cause:** recent deploy, index build, batch, query temp spill, replication slot, failing archive, long transaction, or misdirected backup/job output.
 
-**Bước 4 — Chọn hành động an toàn:** tăng volume theo quy trình, tạm dừng job ghi không thiết yếu khi được phê duyệt, khắc phục archiver/consumer, dọn log hoặc dữ liệu **được xác nhận có thể xóa**.
+**Step 4 — Take safe mitigations:** expand the volume via approved procedures, pause non-essential write jobs if approved, fix archivers/consumers, or clean logs/files **verified safe to delete**.
 
-**Bước 5 — Bảo vệ recovery:** không xóa WAL thủ công, không drop slot khi chưa biết replica/consumer cần gì, không xóa backup chưa đủ retention, không hủy dữ liệu idempotency/outbox không rõ trạng thái.
+**Step 5 — Protect recovery:** never manually delete WAL, never drop slots without knowing consumer/replica needs, never delete backups needed for retention, and never purge uncertain idempotency/outbox records.
 
-**Bước 6 — Theo dõi hậu quả:** connection, lock, WAL archive, replica lag, p95/p99, trạng thái backup, tính nhất quán và recovery capability.
+**Step 6 — Monitor aftermath:** connections, locks, WAL archive, replica lag, p95/p99, backup status, consistency, and recovery capability.
 
-**Bước 7 — Ghi kết quả:** nguyên nhân gốc, số liệu trước/sau, quyết định thay đổi retention/capacity và lịch thử phục hồi.
+**Step 7 — Document outcome:** root cause, before/after measurements, retention/capacity updates, and scheduled restore drills.
 
-### Những thao tác không nên “chữa cháy” một cách mù quáng
+### Actions You Must Not Use as Blind "Firefighting"
 
-- Xóa trực tiếp file trong thư mục dữ liệu PostgreSQL hoặc `pg_wal`.
-- Chạy `VACUUM FULL` toàn bộ database khi không đủ disk hoặc chưa đánh giá lock.
-- Drop replication slot chỉ vì `restart_lsn` cũ.
-- `TRUNCATE` bảng audit, outbox, ledger, idempotency để lấy chỗ.
-- Tăng pool/concurrency để “đẩy nhanh xử lý” khi DB đang nghẽn.
-- Xóa bản backup hoặc key giải mã mà không kiểm tra retention/RPO.
+- Manually deleting files inside PostgreSQL's data directory or `pg_wal`.
+- Running database-wide `VACUUM FULL` when disk is tight or locks haven't been assessed.
+- Dropping replication slots solely because `restart_lsn` looks old.
+- Running `TRUNCATE` on audit, outbox, ledger, or idempotency tables just to free space.
+- Increasing pools/concurrency to "push work through faster" while the DB is bottlenecked.
+- Deleting backups or decryption keys without verifying retention and RPO.
 
-Nếu cần thao tác quyền cao, phải thực hiện theo runbook có xác nhận trạng thái và phê duyệt phù hợp. Một sự cố capacity có thể nhanh chóng biến thành sự cố **mất dữ liệu** nếu xử lý sai.
+High-privilege actions must follow tested runbooks with state verification and proper approval. A capacity incident can rapidly turn into a **data loss** incident if mishandled.
 
-## 23. Đo capacity cho backup và disaster recovery
+## 23. Capacity Sizing for Backups and Disaster Recovery
 
-Dữ liệu chính tăng từ 1 TiB lên 2 TiB không chỉ làm tốn thêm đĩa primary. Nó có thể:
+Primary data doubling from 1 TiB to 2 TiB affects more than primary disk:
 
-- Tăng thời gian truyền backup lên object storage.
-- Tăng dung lượng lưu nhiều bản backup theo retention.
-- Tăng thời gian restore, tạo index hoặc replay WAL.
-- Làm DR region thiếu dung lượng/IOPS.
-- Tăng WAL archive và chi phí lưu trữ liên vùng.
-- Khiến RTO từng đạt trước đây không còn khả thi.
+- Longer backup upload times to object storage.
+- Larger retained backup storage footprint across retention windows.
+- Longer restore, index rebuild, and WAL replay times.
+- DR regions potentially running out of space or IOPS.
+- Higher WAL archive volume and cross-region transfer costs.
+- Previously achieved RTO targets becoming unreachable.
 
-Vì vậy, dashboard capacity cần có:
+Accordingly, capacity dashboards should track:
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it is needed |
 | --- | --- |
-| Dung lượng backup gần nhất và xu hướng | Dự trù kho backup, retention và chi phí. |
-| Thời gian tạo backup | Phát hiện backup window ngày càng dài. |
-| WAL archive backlog và độ mới | Đánh giá nguy cơ không đạt RPO. |
-| Thời gian restore thử và throughput | Đánh giá RTO thực tế. |
-| Headroom của DR storage | Có đủ nơi nhận dữ liệu khi production mất không? |
-| Tuổi lần restore drill gần nhất | Biết độ mới của bằng chứng phục hồi. |
-| KMS/key accessibility trong DR | Tránh bản sao còn nguyên nhưng không giải mã được. |
+| Latest backup size and trend | Budget backup repository, retention, and cost. |
+| Backup duration | Detect lengthening backup windows. |
+| WAL archive backlog and freshness | Assess risk of missing RPO. |
+| Restore drill duration and throughput | Measure realistic RTO. |
+| DR storage headroom | Ensure enough capacity if primary region fails. |
+| Age of last restore drill | Know how fresh recovery evidence is. |
+| KMS/key accessibility in DR | Avoid having intact backups that cannot be decrypted. |
 
-**Một backup có checksum khớp không đủ bảo đảm restore trong 60 phút.** Capacity planning phải kết hợp drill khôi phục thật, bao gồm provisioning, lấy dữ liệu, replay, validation và cutover theo hợp đồng RTO.
+**A backup with matching checksums does not prove a 60-minute restore.** Capacity planning must include real restore drills covering provisioning, download, replay, validation, and cutover against RTO commitments.
 
-## 24. Dung lượng theo tenant, dịch vụ và chi phí
+## 24. Capacity by Tenant, Service, and Cost Attribution
 
-Trong hệ thống dùng chung database, tăng trưởng có thể không đều:
+In shared databases, growth is rarely uniform:
 
-- Một tenant lưu rất nhiều file/blob lớn.
-- Một API mới thêm index hoặc cột JSON.
-- Một job báo cáo tạo nhiều kết quả tạm.
-- Một dịch vụ giữ event dài hơn các dịch vụ khác.
+- One tenant stores massive files/blobs.
+- One API adds an index or JSON column.
+- One reporting job generates heavy temporary results.
+- One service keeps events longer than others.
 
-Hệ thống cần khả năng **quy trách nhiệm** nhưng không làm lộ dữ liệu:
+Systems need **attribution** without exposing sensitive data:
 
-- Gắn ownership cho database/schema/partition/object.
-- Với dữ liệu multi-tenant, đo số hàng/byte ước lượng theo tenant **ở mức tổng hợp được phép**, không thêm tenant ID thành nhãn metric công khai có cardinality cực cao.
-- Có quota hoặc admission control nghiệp vụ khi phù hợp.
-- Phân biệt **chi phí lưu data chính, index, WAL, backup, replica và network**.
-- Cân nhắc chargeback/showback theo phương pháp đo rõ ràng; kích thước dùng chung của index/heap không phải lúc nào phân bổ chính xác theo tenant được.
+- Assign ownership at database, schema, partition, or object level.
+- In multi-tenant datasets, measure estimated rows/bytes per tenant **at authorized aggregate levels**, never adding raw tenant IDs to public high-cardinality metric labels.
+- Enforce business quotas or admission controls where appropriate.
+- Separate **storage costs for primary data, indexes, WAL, backups, replicas, and network**.
+- Design chargeback/showback around clear measurement rules; shared index/heap overhead cannot always be apportioned cleanly per tenant.
 
-Một cách dự báo từ nghiệp vụ là:
+A business-driven forecast model:
 
 ```text
-số đơn mới/ngày
-  × byte lưu trữ trung bình mỗi đơn (data + index + audit)
-  × hệ số retention/phiên bản thay đổi
-  + dữ liệu phục vụ truy vấn và dự phòng
+new orders/day
+  × average storage bytes per order (data + index + audit)
+  × retention / update-churn multiplier
+  + query-serving overhead and safety buffer
 ```
 
-Đây là mô hình ước lượng, phải hiệu chỉnh bằng **kích thước relation/volume thực đo** vì MVCC, index, fillfactor, compression và WAL không tăng tuyến tính đơn giản theo số đơn.
+This is an estimation model and must be calibrated against **measured relation/volume sizes**, because MVCC, indexes, fillfactor, compression, and WAL do not scale linearly with order count alone.
 
-## 25. Kiểm thử cảnh báo và kịch bản tăng trưởng
+## 25. Testing Alerts and Growth Scenarios
 
-Một hệ thống monitoring tốt phải được kiểm thử, không chỉ cấu hình dashboard:
+Monitoring must be tested, not merely configured:
 
-| Kịch bản thử trong môi trường cô lập | Kỳ vọng |
+| Isolated test scenario | Expected outcome |
 | --- | --- |
-| Sinh thêm dữ liệu với tốc độ được kiểm soát | Metric tăng; forecast điều chỉnh; alert đúng ngưỡng. |
-| Tăng nhanh WAL nhưng bảng hầu như không tăng | Cảnh báo WAL/storage phát hiện trước khi hết disk. |
-| Archive tạm lỗi | Metric lỗi/backlog tăng, có runbook; không xóa WAL thủ công. |
-| Replication slot ngừng consume | Quan sát LSN lag/retention và dung lượng volume liên quan. |
-| Temp query tạo spill lớn | Alert dung lượng ngắn hạn và metric temp ghi nhận. |
-| Collector mất kết nối | Hệ thống báo telemetry stale/missing, không hiển thị xanh giả. |
-| Volume được mở rộng | Forecast có thể reset baseline và phát hiện capacity mới. |
-| Retention job chạy | Phân biệt giảm dung lượng hợp lệ với xóa dữ liệu bất thường. |
-| Tăng gấp đôi pod khi rolling deployment | Connection budget vẫn dưới ngưỡng DB cho workload thực. |
-| Mô phỏng restore DB tăng gấp đôi | DR storage và RTO có đủ theo mục tiêu không? |
+| Generate data at a controlled rate | Metrics rise; forecast updates; alert fires at threshold. |
+| Spike WAL while table size stays flat | WAL/storage alert triggers before disk fills. |
+| Temporarily break archiving | Error/backlog metrics rise with runbook link; no manual WAL deletion. |
+| Stop consuming a replication slot | LSN lag/retention and associated volume alerts fire. |
+| Run query causing large temp spill | Short-term capacity alert and temp metrics record spike. |
+| Disconnect collector | System flags telemetry stale/missing instead of showing false green. |
+| Expand volume | Forecast resets baseline and detects new capacity. |
+| Run retention cleanup job | Valid space drop distinguished from abnormal deletion. |
+| Double pod count during rolling deploy | Connection budget remains within DB limits under real load. |
+| Simulate restore of doubled DB size | Verify DR storage and RTO still meet objectives. |
 
-Chỉ tạo dữ liệu/fault ở **môi trường thử được phép**, tránh cố tình làm đầy volume production. Với test alert, có thể dùng series synthetic vào hệ thống kiểm thử rule hoặc replay metric thay vì tạo sự cố thật.
+Generate synthetic load/faults only in **authorized test environments**, never deliberately filling production volumes. To test alert rules, inject synthetic time series or replay metrics instead of inducing live outages.
 
-### Ví dụ bài tập capacity
+### Capacity Exercise Example
 
-Bạn có dữ liệu quan sát (giả định):
+Suppose you observe (hypothetical):
 
 ```text
-Primary data volume usable: 2 TiB
-Available hôm nay:           480 GiB
-Ngưỡng an toàn:              160 GiB
-Growth 7 ngày:               14 GiB/ngày
-Growth cao điểm:             28 GiB/ngày
-Migration tuần sau:          có thể cần thêm 100 GiB tạm
-Thời gian mở rộng:           10 ngày gồm review và triển khai
+Primary usable data volume: 2 TiB
+Available today:            480 GiB
+Safety reserve:             160 GiB
+7-day growth:               14 GiB/day
+Peak growth:                28 GiB/day
+Next week's migration:      may need 100 GiB temporary space
+Expansion lead time:        10 days including review and rollout
 ```
 
-Phân tích:
+Analysis:
 
-1. Headroom trước ngưỡng an toàn: `480 - 160 = 320 GiB`.
-2. Nếu chỉ tăng 14 GiB/ngày: `320 / 14 ≈ 22,9 ngày`.
-3. Nếu tăng 28 GiB/ngày: `320 / 28 ≈ 11,4 ngày`.
-4. Nếu migration dùng thêm 100 GiB tạm thì headroom giảm, kể cả khi sau đó phần tạm được giải phóng.
-5. Với thời gian mở rộng 10 ngày, tình huống cao điểm và migration có thể **không còn đủ dư địa**; nên chuẩn bị mở rộng hoặc đổi lịch migration trước khi chạm ngưỡng.
+1. Headroom above safety reserve: `480 - 160 = 320 GiB`.
+2. At 14 GiB/day: `320 / 14 ≈ 22.9 days`.
+3. At 28 GiB/day: `320 / 28 ≈ 11.4 days`.
+4. If the migration consumes 100 GiB temporarily, usable headroom drops while running, even if reclaimed afterward.
+5. With a 10-day expansion lead time, peak growth plus the migration could **exhaust margin**; initiate expansion or reschedule the migration before hitting the limit.
 
-Không được lấy 22,9 ngày làm lời hứa. Cần kiểm tra tốc độ sử dụng của từng mount, độ tin cậy của forecast, thời gian restore/rollout và khả năng thay đổi quota.
+Never treat 22.9 days as a guarantee. Verify per-mount consumption rates, forecast confidence, restore/rollout times, and quota expansion constraints.
 
-## 26. Checklist capacity trước mỗi lần phát hành
+## 26. Pre-Release Capacity Checklist
 
-1. **Dung lượng thực:** đo available bytes/quota trên mọi volume/mount quan trọng, không chỉ `pg_database_size`.
-2. **Dữ liệu tăng:** có chuỗi thời gian kích thước DB, top tables/indexes, partition và retention?
-3. **WAL:** archive/slot/replica lag có thể giữ log quá lâu không?
-4. **Temp files:** có query/batch/migration gây spill hoặc đỉnh tạm được dự báo không?
-5. **MVCC/vacuum:** có bloat, transaction dài hoặc transaction ID age cần quan tâm?
-6. **CPU/RAM/I/O:** có đủ dư địa ở p95/p99 và các thời điểm cao điểm?
-7. **Connections:** tổng pool của mọi instance, job và rollout có dưới khả năng DB không?
-8. **Forecast:** có tốc độ tăng 7/30 ngày, kịch bản cao điểm và khoảng bất định?
-9. **Lead time:** thời gian mở rộng có ngắn hơn thời gian tới ngưỡng an toàn trong kịch bản xấu hợp lý?
-10. **Migration headroom:** có đủ không gian cho index/rewrite/WAL/temp và rollback?
-11. **Backup/DR:** backup retention, archive, restore time, DR storage có đáp ứng RPO/RTO?
-12. **Observability:** metric đủ mới, labels không sai scope, có alert khi telemetry bị mất?
-13. **Runbook:** ai chịu trách nhiệm, thao tác nào an toàn/cấm, khi nào phải escalation?
-14. **Data safety:** retention/xóa dữ liệu đã được phê duyệt và không phá idempotency/ledger/audit?
+1. **Real space:** Are available bytes/quotas measured on every critical volume/mount, not just `pg_database_size`?
+2. **Data growth:** Are time series tracked for DB size, top tables/indexes, partitions, and retention?
+3. **WAL:** Could archiving, slots, or replica lag retain WAL longer than expected?
+4. **Temp files:** Can queries, batches, or migrations cause temp spills or transient spikes?
+5. **MVCC/vacuum:** Are bloat, long transactions, and transaction ID age monitored?
+6. **CPU/RAM/I/O:** Is there sufficient headroom at p95/p99 and peak periods?
+7. **Connections:** Does total pool capacity across all instances, jobs, and rollout surges fit DB limits?
+8. **Forecasts:** Are 7/30-day growth rates, peak scenarios, and uncertainty ranges tracked?
+9. **Lead time:** Is storage expansion lead time shorter than time-to-safety-reserve under reasonable worst-case growth?
+10. **Migration headroom:** Is there enough room for index builds, table rewrites, WAL, temp files, and rollbacks?
+11. **Backup/DR:** Do backup retention, archiving, restore time, and DR storage meet RPO/RTO?
+12. **Observability:** Are metrics fresh, properly scoped, and covered by missing-telemetry alerts?
+13. **Runbooks:** Are owners, safe/prohibited actions, and escalation criteria documented?
+14. **Data safety:** Are retention/deletions approved and safe for idempotency, ledgers, and audit trails?
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**Câu 1.** PostgreSQL báo `pg_database_size('shopdb') = 600 GiB` trên volume 1 TiB. Có chắc còn 424 GiB cho database ghi không?
+**Question 1.** PostgreSQL reports `pg_database_size('shopdb') = 600 GiB` on a 1 TiB volume. Does the database definitely have 424 GiB left for writes?
 
-**Không.** Volume còn WAL, log, temp, dữ liệu DB khác, filesystem metadata, quota và có thể tablespace nằm ở volume khác. Cần đo available thực trên mount liên quan.
+**No.** The volume may also hold WAL, logs, temp files, other databases, filesystem metadata, quotas, or separate tablespace mounts. Measure real available space on the target mount.
 
-**Câu 2.** Bảng chỉ tăng 1 GiB/ngày nhưng `pg_wal` tăng 30 GiB trong buổi sáng. Nên kiểm tra gì?
+**Question 2.** Tables grow only 1 GiB/day, yet `pg_wal` grew 30 GiB this morning. What should you inspect?
 
-Kiểm tra archiving, replication slots, replica lag, WAL generation và workload ghi/migration. Không xóa WAL thủ công để giải phóng dung lượng.
+Inspect archiving, replication slots, replica lag, WAL generation rate, and write/migration workloads. Never manually delete WAL files to free space.
 
-**Câu 3.** Sau khi xóa 10 triệu hàng, `df -h` gần như không đổi. Đây có chắc là database bị lỗi không?
+**Question 3.** After deleting 10 million rows, `df -h` barely changed. Is the database definitely broken?
 
-**Không.** MVCC/vacuum có thể thu hồi chỗ để tái sử dụng trong relation mà không thu nhỏ file trên filesystem. Cần xem retention, vacuum, kích thước relation và khả năng bloat.
+**No.** MVCC/vacuum typically frees space for reuse inside the relation without shrinking filesystem files. Check retention, vacuum progress, relation sizes, and bloat.
 
-**Câu 4.** Có 500 GiB available và tăng 10 GiB/ngày; nhóm cần giữ 200 GiB dự phòng. Còn bao lâu tới ngưỡng dự phòng theo mô hình tuyến tính?
+**Question 4.** A volume has 500 GiB available, grows at 10 GiB/day, and keeps a 200 GiB safety buffer. How many days until reaching the buffer under a linear model?
 
-\((500 - 200) / 10 = 30\) ngày, **nếu** tốc độ tăng và phạm vi đo không đổi. Đây không phải ngày chắc chắn disk đầy.
+\((500 - 200) / 10 = 30\) days, **assuming** growth rate and scope stay unchanged. This is not a guaranteed date the disk hits 100%.
 
-**Câu 5.** Một connection pool có 20 kết nối/pod và 15 pod. Vì sao không chỉ so 300 với `max_connections`?
+**Question 5.** A pool has 20 connections/pod across 15 pods. Why shouldn't you simply compare 300 against `max_connections`?
 
-Vì còn worker/report/admin, giới hạn dự trữ theo role, số pod khi rollout, proxy và cách database chịu được số backend đồng thời. Ngoài số lượng còn phải xem SQL latency, lock và tài nguyên.
+You must also account for workers, reports, admin connections, role-reserved slots, surge pods during rollouts, proxies, and how much concurrency the DB's CPU, RAM, and lock behavior can actually sustain.
 
-**Câu 6.** `temp_bytes` trong `pg_stat_database` có phải dung lượng file temp đang chiếm disk không?
+**Question 6.** Does `temp_bytes` in `pg_stat_database` show how much disk temp files currently occupy?
 
-**Không.** Đây là bộ đếm tích lũy; cần đo filesystem/temporary file trong thời gian thực để biết đỉnh dung lượng.
+**No.** It is a cumulative counter; measure live filesystem/temp-directory usage to observe current spikes.
 
-**Câu 7.** Tại sao xóa bản ghi outbox hoặc idempotency để giải phóng disk có thể làm sai nghiệp vụ?
+**Question 7.** Why can deleting outbox or idempotency records to free disk cause business correctness bugs?
 
-Vì có thể mất sự kiện chưa publish, bằng chứng chống duplicate hoặc thông tin đối soát sau timeout/commit không rõ. Retention phải dựa trên giao thức retry và yêu cầu lưu lịch sử.
+It can erase unpublished events, duplicate-detection markers, or reconciliation evidence needed after timeouts/uncertain commits. Retention must align with retry windows and audit requirements.
 
-**Câu 8.** Nếu buffer hit ratio 99%, có thể kết luận database còn đủ năng lực không?
+**Question 8.** If the buffer hit ratio is 99%, can we conclude the database has plenty of capacity?
 
-**Không.** CPU, WAL fsync, I/O write, lock waits, connection và dung lượng volume vẫn có thể là nút nghẽn.
+**No.** CPU, WAL `fsync`, write I/O, lock waits, connections, and disk space can still bottleneck the system.
 
-**Câu 9.** Database tăng gấp đôi nhưng RTO đã thử một năm trước vẫn đạt 40 phút. Có thể tiếp tục báo RTO 40 phút không?
+**Question 9.** The database doubled in size since a restore drill a year ago that took 40 minutes. Can we still report a 40-minute RTO?
 
-**Không có cơ sở chắc chắn.** Cần đo lại restore drill với backup và dung lượng mới, gồm truyền file, replay WAL, kiểm tra và cutover.
+**No.** Re-run restore drills with current backup sizes and data volume, measuring file transfer, WAL replay, verification, and cutover.
 
-**Câu 10.** Vì sao nên cảnh báo theo “ngày tới ngưỡng an toàn” bên cạnh “disk dùng trên 80%”?
+**Question 10.** Why alert on "days to safety reserve" alongside "disk > 80% used"?
 
-Vì một hệ thống tăng trưởng nhanh có thể mất khả năng mở rộng trước khi tới 80%; hệ thống tăng trưởng chậm có thể chưa cần hành động khẩn. Time-to-threshold kết hợp tốc độ tăng và lead time đưa ra quyết định chủ động hơn.
+Fast-growing systems can exceed scaling lead time well before 80%, while slow-growing systems may not need urgent action at 80%. Time-to-threshold pairs growth velocity with operational lead time for proactive decisions.
 
-## Kết luận
+## Conclusion
 
-**Theo dõi dung lượng, tốc độ tăng trưởng và tài nguyên còn lại** là công việc quan sát khả năng tiếp tục vận hành của toàn bộ đường persistence, từ các relation và index trong PostgreSQL đến WAL, filesystem, connection pool, CPU/RAM/I/O, backup và môi trường DR. Chỉ số size tức thời phải được đặt cạnh tốc độ tăng theo nhiều cửa sổ, mức dự phòng cho đỉnh tải/maintenance và thời gian cần để mở rộng.
+**Tracking storage capacity, growth rate, and remaining headroom** means monitoring the ongoing operability of the entire persistence path—from PostgreSQL relations and indexes to WAL, filesystems, connection pools, CPU/RAM/I/O, backups, and DR sites. Point-in-time sizes must be paired with multi-window growth rates, peak/maintenance reserves, and expansion lead times.
 
-Trong ứng dụng Java, hãy kết hợp instrument của application/JDBC/pool với metric DBMS và storage thực, phân biệt phạm vi của từng đại lượng, xây forecast có giả định, cảnh báo có hành động và kiểm thử runbook. **Một kế hoạch capacity tốt không chỉ tránh đầy đĩa; nó duy trì được transaction đúng, tính bền vững, khả năng khôi phục và trải nghiệm người dùng khi dữ liệu và tải tiếp tục phát triển.**
+In Java applications, combine app/JDBC/pool instrumentation with DBMS and real storage metrics, keep each metric's scope distinct, build forecasts with explicit assumptions, write actionable alerts, and rehearse runbooks. **Good capacity planning prevents more than full disks—it preserves transaction correctness, durability, recoverability, and user experience as data and load continue to grow.**

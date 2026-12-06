@@ -1,46 +1,46 @@
-# Phân biệt cache cục bộ với cache cấp hai
+# Distinguishing Local Cache from Second-Level Cache
 
-Trong MyBatis, cùng một lệnh `SELECT` được gọi nhiều lần không nhất thiết tạo ra nhiều lượt truy vấn cơ sở dữ liệu. Kết quả có thể được lấy từ cache cục bộ của `SqlSession` hoặc cache cấp hai của namespace mapper. Hai lớp này có phạm vi sống, thời điểm chia sẻ và quy tắc vô hiệu hóa khác nhau.
+In MyBatis, invoking the same `SELECT` statement multiple times does not necessarily result in multiple database queries. Results may be served from the local cache of `SqlSession` or from the second-level cache of the mapper namespace. These two layers differ in their lifetime, sharing scope, and invalidation rules.
 
-Phân biệt đúng hai lớp cache giúp giải thích ba hiện tượng thường gặp: gọi mapper nhưng không thấy SQL trong log; hai lần đọc trả về cùng một đối tượng Java; hoặc dữ liệu ở một mapper vẫn cũ sau khi mapper khác đã cập nhật bảng. Đây cũng là cơ sở để chọn cách cấu hình, kiểm thử và tối ưu truy vấn mà vẫn kiểm soát được tính nhất quán.
+Properly distinguishing these two cache layers helps explain three common phenomena: calling a mapper without seeing SQL in the logs; two reads returning the exact same Java object; or data in one mapper remaining stale after another mapper has updated the table. This also forms the basis for choosing how to configure, test, and optimize queries while maintaining control over consistency.
 
-## 1. Cache đang lưu điều gì?
+## 1. What Does the Cache Store?
 
-Cache truy vấn của MyBatis lưu kết quả gắn với một khóa truy vấn. Khóa này bao gồm các thành phần như:
+MyBatis's query cache stores results associated with a cache key. This key includes components such as:
 
-- ID của mapped statement, gồm namespace và tên statement.
-- SQL thực tế sau khi xử lý SQL động.
-- Giá trị tham số được đưa vào SQL.
-- Phân trang bằng `RowBounds` và thông tin môi trường khi được cấu hình.
+- The mapped statement ID, including the namespace and statement name.
+- The actual SQL after processing dynamic SQL.
+- The parameter values passed into the SQL.
+- Pagination via `RowBounds` and environment information when configured.
 
-Vì vậy, hai statement có cùng chuỗi SQL nhưng khác ID không tự động dùng chung một mục cache. Hai lần gọi cùng statement với hai giá trị `id` khác nhau cũng tạo hai khóa khác nhau.
+Therefore, two statements with the same SQL string but different IDs do not automatically share a cache entry. Two invocations of the same statement with different `id` values also produce two different keys.
 
-Cache không phải cơ chế theo dõi toàn bộ đối tượng theo khóa chính như một persistence context của ORM. MyBatis cũng không tự phát hiện một thuộc tính Java đã bị sửa để phát lệnh `UPDATE`. Muốn thay đổi dữ liệu trong cơ sở dữ liệu, ứng dụng vẫn phải gọi mapped statement tương ứng.
+The cache is not a mechanism for tracking every object by primary key like an ORM persistence context. Nor does MyBatis automatically detect that a Java property has been modified to issue an `UPDATE` statement. To change data in the database, the application must still invoke the corresponding mapped statement.
 
-Ngoài hai lớp này, cơ sở dữ liệu, trình điều khiển hoặc tầng ứng dụng có thể có cache riêng. Việc một truy vấn SQL chạy nhanh không đủ chứng minh MyBatis đã lấy kết quả từ cache.
+Beyond these two layers, the database, driver, or application tier may have their own caches. A fast SQL query alone is not sufficient proof that MyBatis retrieved the result from its cache.
 
-## 2. Bảng so sánh
+## 2. Comparison Table
 
-| Tiêu chí | Cache cục bộ, thường gọi là cấp một | Cache cấp hai |
+| Criterion | Local Cache (commonly called First-Level Cache) | Second-Level Cache |
 |---|---|---|
-| Phạm vi thông thường | Một `SqlSession` | Namespace mapper có cấu hình cache |
-| Có dùng chung giữa hai session độc lập? | Không | Có, nếu cùng truy cập cache đã được công bố |
-| Trạng thái mặc định | Hoạt động; `localCacheScope` mặc định là `SESSION` | Hạ tầng được cho phép bởi `cacheEnabled=true`, nhưng từng namespace phải khai báo cache |
-| Cấu hình chính | `localCacheScope=SESSION` hoặc `STATEMENT` | `<cache/>`, `<cache-ref/>`, `@CacheNamespace` và các thuộc tính liên quan |
-| Thời điểm kết quả có thể được dùng lại | Trong phạm vi cache cục bộ hiện hành | Sau khi dữ liệu cache chờ được công bố theo vòng đời giao dịch/session |
-| Ảnh hưởng của `useCache=false` trên `select` | Không tắt cache cục bộ | Bỏ qua việc đọc/ghi cache cấp hai cho statement đó |
-| Khi mapper chạy lệnh ghi | Cache cục bộ bị xóa khi thực hiện lệnh ghi | Cache namespace được đánh dấu xóa theo `flushCache`, việc công bố gắn với giao dịch |
-| Khi `commit` hoặc `rollback` session | Cache cục bộ bị xóa | Hoàn tất hoặc hủy các thay đổi cache đang chờ theo cách xử lý giao dịch |
-| Khi `close` session | Cache cục bộ kết thúc cùng session | Cache đã công bố không bị xóa chỉ vì một session đóng |
-| Tác động của SQL chạy ngoài MyBatis | Không tự nhận biết | Không tự nhận biết |
+| Typical scope | A single `SqlSession` | Mapper namespace with cache configured |
+| Shared between two independent sessions? | No | Yes, if accessing the same published cache |
+| Default state | Active; `localCacheScope` defaults to `SESSION` | Infrastructure enabled via `cacheEnabled=true`, but each namespace must declare a cache |
+| Main configuration | `localCacheScope=SESSION` or `STATEMENT` | `<cache/>`, `<cache-ref/>`, `@CacheNamespace`, and related attributes |
+| When results can be reused | Within the current local cache scope | After pending cache data is published according to the transaction/session lifecycle |
+| Effect of `useCache=false` on `select` | Does not disable local cache | Skips reading/writing second-level cache for that statement |
+| When mapper runs a write statement | Local cache is cleared when executing the write | Namespace cache is marked for flushing per `flushCache`; publishing is tied to the transaction |
+| On session `commit` or `rollback` | Local cache is cleared | Commits or discards pending cache changes according to transaction handling |
+| On session `close` | Local cache ends with the session | Published cache is not cleared merely because one session closes |
+| Impact of SQL run outside MyBatis | Not automatically aware | Not automatically aware |
 
-“Cache cấp hai dùng chung” cần được hiểu trong phạm vi triển khai cache cụ thể. Với `<cache/>` mặc định, đây là cache trong bộ nhớ của cấu hình MyBatis đang dùng; nó không tự trở thành cache phân tán giữa nhiều JVM hoặc nhiều `SqlSessionFactory` độc lập.
+“Shared second-level cache” must be understood within the scope of the specific cache implementation. With the default `<cache/>`, it is an in-memory cache of the active MyBatis configuration; it does not automatically become a distributed cache across multiple JVMs or independent `SqlSessionFactory` instances.
 
-## 3. Cache cục bộ: tái sử dụng bên trong một SqlSession
+## 3. Local Cache: Reuse Within a Single SqlSession
 
-### 3.1. Phạm vi SESSION mặc định
+### 3.1. Default SESSION Scope
 
-Với `localCacheScope=SESSION`, kết quả truy vấn được giữ trong cache cục bộ của executor gắn với session. Hai lần chạy cùng statement, SQL, tham số và các thành phần khóa khác trong một session có thể dùng lại kết quả.
+With `localCacheScope=SESSION`, query results are kept in the local cache of the executor bound to the session. Two executions of the same statement, SQL, parameters, and other key components within one session can reuse the result.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -49,39 +49,39 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
     Product first = mapper.findByIdWithoutL2(10L);
     Product second = mapper.findByIdWithoutL2(10L);
 
-    System.out.println(first == second); // Thường là true trong ví dụ này.
+    System.out.println(first == second); // Typically true in this example.
 }
 ```
 
-Ở đây `findByIdWithoutL2` sẽ được khai báo với `useCache=false` để loại cache cấp hai khỏi phép quan sát. Nếu không có sự kiện xóa cache ở giữa, lần thứ hai không cần chạy SQL và có thể trả lại chính đối tượng ở lần đầu.
+Here, `findByIdWithoutL2` is declared with `useCache=false` to exclude the second-level cache from observation. If there is no cache-clearing event in between, the second call does not need to execute SQL and can return the exact same object from the first call.
 
-Hệ quả cần chú ý:
+A notable consequence:
 
 ```java
 Product first = mapper.findByIdWithoutL2(10L);
-first.setName("Tên chỉ sửa trong bộ nhớ");
+first.setName("Name modified only in memory");
 
 Product second = mapper.findByIdWithoutL2(10L);
 System.out.println(second.getName());
 ```
 
-Lần đọc thứ hai có thể thấy tên vừa sửa, mặc dù ứng dụng chưa gọi `UPDATE`. Đó là thay đổi trên cùng đối tượng Java được tái sử dụng, không phải bằng chứng dữ liệu đã được lưu xuống cơ sở dữ liệu. Tránh sửa tùy tiện đối tượng truy vấn khi nó vẫn được dùng lại trong cùng session; có thể chuyển sang DTO riêng khi cần biến đổi dữ liệu để trình bày.
+The second read may see the modified name, even though the application never called `UPDATE`. That is a modification on the same reused Java object, not proof that the data was persisted to the database. Avoid arbitrarily mutating queried objects while they may still be reused in the same session; convert to a separate DTO when transforming data for presentation.
 
-### 3.2. Những sự kiện xóa cache cục bộ
+### 3.2. Events That Clear Local Cache
 
-Các thao tác thường gặp gồm:
+Common operations include:
 
-- Thực hiện mapped statement ghi dữ liệu qua executor, chẳng hạn `insert`, `update`, `delete`.
-- Gọi `commit()` hoặc `rollback()` trên session.
-- Gọi `session.clearCache()`.
-- Đóng session.
-- Chạy statement có yêu cầu `flushCache=true`.
+- Executing a write mapped statement through the executor, such as `insert`, `update`, or `delete`.
+- Calling `commit()` or `rollback()` on the session.
+- Calling `session.clearCache()`.
+- Closing the session.
+- Running a statement configured with `flushCache=true`.
 
-`session.clearCache()` chỉ xóa cache cục bộ. Nó không phải lệnh xóa cache cấp hai của tất cả mapper.
+`session.clearCache()` only clears the local cache. It is not a command to clear the second-level cache of all mappers.
 
-Nếu hệ thống khác cập nhật dữ liệu trực tiếp trong cơ sở dữ liệu, session hiện hành không tự được thông báo. Một lần đọc tiếp theo vẫn có thể dùng cache cục bộ, dù giao dịch trong cơ sở dữ liệu cho phép nhìn thấy dữ liệu mới.
+If another system updates data directly in the database, the current session is not automatically notified. A subsequent read may still use the local cache, even if the database transaction would allow seeing the new data.
 
-### 3.3. Phạm vi STATEMENT
+### 3.3. STATEMENT Scope
 
 ```xml
 <settings>
@@ -89,15 +89,15 @@ Nếu hệ thống khác cập nhật dữ liệu trực tiếp trong cơ sở d
 </settings>
 ```
 
-Cấu hình này giới hạn việc chia sẻ cache cục bộ trong quá trình thực thi một statement; các lần gọi mapper độc lập sau đó không dùng lại kết quả cục bộ của lần trước. MyBatis vẫn cần cơ chế cache cục bộ trong xử lý truy vấn, trong đó có các trường hợp ánh xạ và truy vấn lồng nhau.
+This configuration limits local cache sharing to the execution of a single statement; subsequent independent mapper calls do not reuse the previous call's local result. MyBatis still needs the local cache mechanism during query processing, including nested mappings and nested queries.
 
-`STATEMENT` không tắt cache cấp hai. Nếu namespace có cache và statement có `useCache=true`, lần gọi tiếp theo vẫn có thể nhận kết quả từ cache cấp hai. Vì vậy, chỉ đổi `localCacheScope` rồi kết luận “mỗi lần gọi đều chạy SQL” là chưa đủ.
+`STATEMENT` does not disable the second-level cache. If the namespace has a cache and the statement has `useCache=true`, the next call can still receive results from the second-level cache. Therefore, changing only `localCacheScope` and concluding that “every call executes SQL” is insufficient.
 
-## 4. Cache cấp hai: chia sẻ theo namespace
+## 4. Second-Level Cache: Shared by Namespace
 
-### 4.1. Cho phép toàn cục và bật ở mapper
+### 4.1. Global Enablement and Mapper-Level Activation
 
-Cấu hình sau cho phép các mapper sử dụng cache cấp hai:
+The following configuration allows mappers to use the second-level cache:
 
 ```xml
 <settings>
@@ -106,29 +106,29 @@ Cấu hình sau cho phép các mapper sử dụng cache cấp hai:
 </settings>
 ```
 
-`cacheEnabled` mặc định là `true`, nhưng điều đó không tạo cache cho mọi mapper. Với XML, namespace cần có khai báo:
+`cacheEnabled` defaults to `true`, but that does not create a cache for every mapper. In XML, the namespace needs the declaration:
 
 ```xml
 <mapper namespace="example.product.ProductMapper">
     <cache/>
-    <!-- resultMap và các statement -->
+    <!-- resultMaps and statements -->
 </mapper>
 ```
 
-Khi đặt `cacheEnabled=false`, cache cấp hai của MyBatis không được sử dụng; cache cục bộ vẫn có vai trò riêng. Với mapper dùng annotation, `@CacheNamespace` là một cách khai báo cache tương ứng. Cần kiểm tra cách cấu hình thực tế nếu ứng dụng kết hợp XML và annotation.
+When `cacheEnabled=false`, MyBatis's second-level cache is not used; the local cache still retains its own role. For annotation-based mappers, `@CacheNamespace` is a corresponding way to declare a cache. Check the actual configuration if the application mixes XML and annotations.
 
-### 4.2. Namespace là ranh giới vô hiệu hóa
+### 4.2. Namespace Is the Invalidation Boundary
 
-Cache cấp hai được gắn với namespace, không tự phân tích quan hệ phụ thuộc giữa các bảng trong SQL.
+The second-level cache is bound to the namespace and does not automatically analyze table dependencies across SQL statements.
 
-Giả sử:
+Suppose:
 
-- `ProductMapper.findById` đọc bảng `product` và dùng cache của `ProductMapper`.
-- `InventoryMapper.updateProductPrice` cũng cập nhật bảng `product`, nhưng thuộc namespace khác.
+- `ProductMapper.findById` reads from the `product` table and uses `ProductMapper`'s cache.
+- `InventoryMapper.updateProductPrice` also updates the `product` table, but belongs to a different namespace.
 
-Lệnh ghi ở `InventoryMapper` không tự tìm và xóa cache của `ProductMapper` chỉ vì cả hai cùng dùng bảng `product`. Lần đọc tiếp theo qua `ProductMapper` có thể nhận kết quả cũ.
+A write statement in `InventoryMapper` does not automatically find and flush `ProductMapper`'s cache just because both touch the `product` table. The next read through `ProductMapper` may receive stale results.
 
-Một lựa chọn thiết kế là tập trung các truy vấn liên quan vào cùng namespace. Nếu nhiều mapper thực sự cần dùng chung một cache, có thể tham chiếu cache của namespace sở hữu:
+One design option is to group related queries into the same namespace. If multiple mappers truly need to share one cache, a mapper can reference the owning namespace's cache:
 
 ```xml
 <mapper namespace="example.inventory.InventoryMapper">
@@ -142,37 +142,37 @@ Một lựa chọn thiết kế là tập trung các truy vấn liên quan vào 
 </mapper>
 ```
 
-Khi đó hai namespace dùng chung cache và cùng phạm vi vô hiệu hóa. Cách này cũng làm phạm vi xóa rộng hơn, nên cần đánh giá tần suất ghi, số lượng truy vấn bị ảnh hưởng và cấu trúc phụ thuộc. Không nên gắn tất cả mapper vào một cache chỉ để tránh phân tích dữ liệu.
+Both namespaces then share the cache and the same invalidation scope. This approach also widens the flush scope, so write frequency, the number of affected queries, and dependency structure must be evaluated. Avoid tying all mappers to one cache just to skip data dependency analysis.
 
-### 4.3. Công bố cache gắn với giao dịch
+### 4.3. Cache Publishing Is Tied to Transactions
 
-Cache cấp hai không đơn giản được cập nhật ngay tại thời điểm mỗi `SELECT` trả về. MyBatis quản lý các mục cache chờ và việc xóa cache theo cơ chế cache giao dịch.
+The second-level cache is not simply updated at the moment each `SELECT` returns. MyBatis manages pending cache entries and cache flushes through a transactional cache mechanism.
 
-Một luồng đọc dễ quan sát là:
+An easily observed read flow is:
 
-1. Session A chạy truy vấn và nhận dữ liệu từ cơ sở dữ liệu khi cache chưa có mục phù hợp.
-2. Kết quả được giữ để có thể đưa vào cache cấp hai.
-3. A hoàn tất việc công bố cache, chẳng hạn bằng `commit()`.
-4. Session B đọc cùng khóa và có thể lấy dữ liệu từ cache cấp hai.
+1. Session A runs a query and retrieves data from the database when no matching entry exists in the cache.
+2. The result is held so it can be placed into the second-level cache.
+3. A completes cache publishing, for example via `commit()`.
+4. Session B reads the same key and can retrieve the data from the second-level cache.
 
-Đóng một session chỉ đọc theo đường kết thúc bình thường cũng có thể công bố các mục cache đang chờ. Tuy nhiên, không nên thay thế quy tắc quản lý giao dịch của ứng dụng bằng giả định “cứ gọi `close` là dữ liệu chắc chắn được commit”. Session có thay đổi chưa hoàn tất cần được xử lý đúng theo giao dịch, và đường rollback có thể hủy các mục cache đang chờ.
+Closing a read-only session along a normal completion path can also publish pending cache entries. However, do not replace application transaction management rules with the assumption that “calling `close` guarantees data is committed.” A session with unfinished changes must be handled properly by transaction semantics, and a rollback path can discard pending cache entries.
 
-Trong các ví dụ kiểm tra bên dưới, ta gọi `commit()` rõ ràng ở session nguồn để tránh phụ thuộc vào chi tiết đường đóng session. Với Spring, hãy để transaction manager quản lý commit và rollback.
+In the test examples below, we call `commit()` explicitly on the source session to avoid depending on session-closing path details. With Spring, let the transaction manager handle commit and rollback.
 
-Với lệnh ghi, cache namespace thường được đánh dấu cần xóa; việc xóa ở cache dùng chung được xử lý khi giao dịch cache hoàn tất. Không nên diễn giải thành “lệnh `UPDATE` vừa được gọi thì mọi session khác đã lập tức mất cache”.
+For write statements, the namespace cache is typically marked to be flushed; clearing the shared cache is handled when the cache transaction completes. Do not interpret this as “the moment `UPDATE` is called, every other session immediately loses its cache.”
 
-### 4.4. Cấu hình mặc định của `<cache/>`
+### 4.4. Default Configuration of `<cache/>`
 
-Với cache XML mặc định, các đặc điểm quan trọng gồm:
+With the default XML cache, key characteristics include:
 
-- Chính sách loại bỏ LRU.
-- Kích thước mặc định 1.024 mục cache, không phải 1.024 byte hay 1.024 hàng dữ liệu.
-- Không có chu kỳ xóa theo thời gian nếu không khai báo `flushInterval`.
-- Chế độ đọc/ghi mặc định sử dụng tuần tự hóa để trả bản sao đối tượng, vì vậy đối tượng kết quả và những đối tượng liên quan được tuần tự hóa phải hỗ trợ `Serializable`.
+- LRU eviction policy.
+- Default size of 1,024 cache entries, not 1,024 bytes or 1,024 rows.
+- No timed flush interval unless `flushInterval` is declared.
+- Default read/write mode uses serialization to return object copies, so result objects and serialized related objects must support `Serializable`.
 
-Một mục cache của truy vấn danh sách có thể chứa nhiều hàng, nên chỉ nhìn `size` chưa đủ để ước tính bộ nhớ.
+A cache entry for a list query can contain many rows, so looking at `size` alone is not enough to estimate memory usage.
 
-Ví dụ tùy chỉnh:
+Customization example:
 
 ```xml
 <cache eviction="LRU"
@@ -181,47 +181,47 @@ Ví dụ tùy chỉnh:
        readOnly="false"/>
 ```
 
-`flushInterval` có đơn vị mili giây. Đây là cơ chế xóa cache theo khoảng thời gian của triển khai cache, không phải cam kết dữ liệu luôn mới trong đúng 60 giây dưới mọi điều kiện giao dịch và đồng thời.
+`flushInterval` is specified in milliseconds. It is a timed flush mechanism of the cache implementation, not a guarantee that data is always fresh within 60 seconds under all transactional and concurrent conditions.
 
-Nếu dùng `readOnly=true`, cache có thể chia sẻ trực tiếp cùng các đối tượng kết quả mà không tạo bản sao theo cách mặc định. Chỉ chọn khi đối tượng thực sự được dùng như dữ liệu bất biến và bên gọi không sửa chúng. Việc gán `readOnly=true` không tự làm một JavaBean trở nên bất biến.
+If `readOnly=true` is used, the cache can share the same result objects directly without creating copies by default. Only choose this when the objects are truly used as immutable data and callers do not modify them. Setting `readOnly=true` does not automatically make a JavaBean immutable.
 
-## 5. Thứ tự tra cứu: cấp hai trước, cục bộ sau
+## 5. Lookup Order: Second-Level First, Local Second
 
-Trong cấu hình executor có cache cấp hai, một truy vấn phù hợp thường đi theo luồng:
+In an executor configuration with second-level caching, an eligible query typically follows this flow:
 
 ```text
-Gọi mapped statement SELECT
+Invoke SELECT mapped statement
            |
            v
-Có cache cấp hai và statement cho phép dùng?
+Second-level cache exists and statement allows it?
            |
-           +-- Có, trúng cache --> Trả kết quả từ cache cấp hai
-           |
-           v
-Executor kiểm tra cache cục bộ
-           |
-           +-- Trúng cache -----> Trả kết quả cục bộ
+           +-- Yes, cache hit --> Return result from second-level cache
            |
            v
-Chạy SQL qua JDBC
+Executor checks local cache
+           |
+           +-- Cache hit -------> Return local result
            |
            v
-Lưu kết quả cục bộ; ghi nhận mục cache cấp hai chờ nếu áp dụng
+Execute SQL via JDBC
+           |
+           v
+Store in local cache; record pending second-level cache entry if applicable
 ```
 
-Điều kiện sử dụng cache còn tùy loại statement và cách gọi, chẳng hạn truy vấn có `ResultHandler` tùy chỉnh không đi qua cơ chế cache cấp hai thông thường như truy vấn trả về danh sách.
+Cache eligibility also depends on the statement type and invocation method; for example, a query with a custom `ResultHandler` does not go through the regular second-level cache mechanism like a list-returning query.
 
-Điểm cần nhớ là cấp hai được kiểm tra ở lớp bao ngoài executor. Không nên dùng mô hình “lúc nào cũng hỏi cấp một rồi mới hỏi cấp hai” để suy luận hành vi thực tế.
+The key point to remember is that the second-level cache is checked in a wrapper around the executor. Do not use the mental model “always check first-level then check second-level” to reason about actual behavior.
 
-## 6. `useCache` và `flushCache` kiểm soát hai việc khác nhau
+## 6. `useCache` and `flushCache` Control Two Different Things
 
-| Thuộc tính | Ý nghĩa chính | Mặc định thường gặp |
+| Attribute | Primary Meaning | Typical Default |
 |---|---|---|
-| `useCache` trên `select` | Cho phép statement đọc và ghi cache cấp hai | `true` |
-| `flushCache` trên `select` | Yêu cầu xóa cache liên quan khi thực thi statement | `false` |
-| `flushCache` trên `insert`, `update`, `delete` | Yêu cầu vô hiệu hóa cache namespace liên quan | `true` |
+| `useCache` on `select` | Allows the statement to read from and write to the second-level cache | `true` |
+| `flushCache` on `select` | Requests flushing related caches when executing the statement | `false` |
+| `flushCache` on `insert`, `update`, `delete` | Requests invalidating the related namespace cache | `true` |
 
-Ví dụ bỏ qua cấp hai:
+Example bypassing the second-level cache:
 
 ```xml
 <select id="findByIdWithoutL2"
@@ -233,9 +233,9 @@ Ví dụ bỏ qua cấp hai:
 </select>
 ```
 
-Statement này vẫn có thể trúng cache cục bộ khi được gọi lặp lại trong cùng session với `localCacheScope=SESSION`.
+This statement can still hit the local cache when called repeatedly within the same session under `localCacheScope=SESSION`.
 
-Nếu một statement đặc biệt cần bỏ qua cấp hai và làm mới cache liên quan khi gọi, có thể khai báo:
+If a special statement needs to bypass the second-level cache and flush related caches when called, it can be declared as:
 
 ```xml
 <select id="findByIdAndFlush"
@@ -248,13 +248,13 @@ Nếu một statement đặc biệt cần bỏ qua cấp hai và làm mới cach
 </select>
 ```
 
-Cách này có tác động rộng tới cache namespace và không nên đặt đại trà cho mọi truy vấn. Khi mục tiêu chỉ là bỏ việc tái sử dụng cục bộ giữa các lần gọi, hãy đánh giá `localCacheScope=STATEMENT`; khi mục tiêu là không dùng cấp hai cho một truy vấn, hãy đánh giá `useCache=false`.
+This has a broad impact on the namespace cache and should not be applied indiscriminately to every query. When the goal is only to avoid local reuse across calls, evaluate `localCacheScope=STATEMENT`; when the goal is to skip the second-level cache for a query, evaluate `useCache=false`.
 
-Không đặt `flushCache=false` cho lệnh ghi chỉ để tăng tỷ lệ cache hit. Nếu lệnh ghi thay đổi dữ liệu mà truy vấn đã lưu, việc giữ cache có thể làm ứng dụng đọc dữ liệu cũ. Ngoài ra, lệnh ghi qua executor vẫn xóa cache cục bộ; thuộc tính này không biến thao tác ghi thành một thao tác không ảnh hưởng cache cấp một.
+Do not set `flushCache=false` on a write statement just to increase the cache hit rate. If the write modifies data that a query has cached, keeping the cache can cause the application to read stale data. Furthermore, a write through the executor still clears the local cache; this attribute does not turn a write operation into one that leaves the first-level cache untouched.
 
-## 7. Ví dụ hoàn chỉnh để quan sát hai lớp cache
+## 7. Complete Example to Observe Both Cache Layers
 
-### 7.1. Dữ liệu mẫu
+### 7.1. Sample Data
 
 ```sql
 CREATE TABLE product (
@@ -267,7 +267,7 @@ INSERT INTO product(id, name, price)
 VALUES (10, 'Ban phim', 350000.00);
 ```
 
-Bean kết quả:
+Result bean:
 
 ```java
 package example.product;
@@ -326,7 +326,7 @@ public interface ProductMapper {
 }
 ```
 
-Mapper XML, được đăng ký trong cấu hình MyBatis:
+Mapper XML, registered in the MyBatis configuration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -364,54 +364,54 @@ Mapper XML, được đăng ký trong cấu hình MyBatis:
 </mapper>
 ```
 
-Các đoạn Java sau giả định `sqlSessionFactory` đã được tạo đúng với datasource và mapper trên. Khi thử nghiệm, dùng `localCacheScope=SESSION`, bật cache cấp hai, không có tiến trình khác sửa dữ liệu, và bắt đầu phép kiểm tra cấp hai với cache chưa có dữ liệu. Có thể tạo lại `SqlSessionFactory` riêng cho mỗi phép thử để các lần chạy không ảnh hưởng nhau.
+The following Java snippets assume `sqlSessionFactory` has been properly created with the datasource and mapper above. When testing, use `localCacheScope=SESSION`, enable the second-level cache, ensure no other process modifies the data, and start the second-level cache test with an empty cache. You can recreate a separate `SqlSessionFactory` for each test so runs do not affect one another.
 
-### 7.2. Quan sát cache cục bộ
+### 7.2. Observing the Local Cache
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
 
-    Product first = mapper.findByIdWithoutL2(10L);  // SELECT lần 1.
-    Product second = mapper.findByIdWithoutL2(10L); // Dùng cache cục bộ.
+    Product first = mapper.findByIdWithoutL2(10L);  // 1st SELECT.
+    Product second = mapper.findByIdWithoutL2(10L); // Uses local cache.
 
-    System.out.println(first == second); // true trong thiết lập này.
+    System.out.println(first == second); // true in this setup.
 
     session.clearCache();
 
-    Product third = mapper.findByIdWithoutL2(10L);  // SELECT lần 2.
-    System.out.println(first == third); // false với ánh xạ bean này.
+    Product third = mapper.findByIdWithoutL2(10L);  // 2nd SELECT.
+    System.out.println(first == third); // false with this bean mapping.
 }
 ```
 
-Kết quả cần quan sát là có hai lượt thực thi `SELECT`, mặc dù mapper được gọi ba lần. Vì statement không dùng cấp hai, việc giảm số lượt SQL ở đây đến từ cache cục bộ.
+The expected observation is two `SELECT` executions, even though the mapper was called three times. Because the statement does not use the second-level cache, the reduction in SQL executions here comes from the local cache.
 
-### 7.3. Quan sát cache cấp hai giữa hai session
+### 7.3. Observing Second-Level Cache Across Two Sessions
 
 ```java
 Product first;
 
 try (SqlSession sessionA = sqlSessionFactory.openSession()) {
     ProductMapper mapperA = sessionA.getMapper(ProductMapper.class);
-    first = mapperA.findById(10L); // SELECT nếu cache cấp hai đang rỗng.
-    sessionA.commit();            // Công bố mục cache đang chờ.
+    first = mapperA.findById(10L); // SELECT if second-level cache is empty.
+    sessionA.commit();            // Publishes pending cache entry.
 }
 
 try (SqlSession sessionB = sqlSessionFactory.openSession()) {
     ProductMapper mapperB = sessionB.getMapper(ProductMapper.class);
-    Product second = mapperB.findById(10L); // Có thể trúng cache cấp hai.
+    Product second = mapperB.findById(10L); // Can hit second-level cache.
 
     System.out.println(first.getPrice().equals(second.getPrice()));
 }
 ```
 
-Session B không thể sử dụng cache cục bộ đã kết thúc của A. Nếu B không phát SQL trong thiết lập này, nguồn tái sử dụng là cache cấp hai.
+Session B cannot use A's ended local cache. If B does not issue SQL in this setup, the source of reuse is the second-level cache.
 
-Không dùng phép so sánh `first == second` để kết luận cấp hai có hoạt động hay không. Với `<cache/>` mặc định, cơ chế tuần tự hóa có thể trả bản sao khác tham chiếu nhưng cùng dữ liệu.
+Do not use `first == second` to conclude whether the second-level cache is active. With the default `<cache/>`, serialization may return a copy with a different reference but identical data.
 
-### 7.4. Quan sát vô hiệu hóa sau ghi
+### 7.4. Observing Invalidation After a Write
 
-Bắt đầu với mục cache của `findById(10L)` đã được công bố từ phép thử trước:
+Starting with the cache entry for `findById(10L)` published from the previous test:
 
 ```java
 try (SqlSession writer = sqlSessionFactory.openSession()) {
@@ -429,13 +429,13 @@ try (SqlSession reader = sqlSessionFactory.openSession()) {
 }
 ```
 
-Vì lệnh ghi và lệnh đọc thuộc cùng namespace, `updatePrice` có `flushCache=true` mặc định. Sau khi giao dịch ghi hoàn tất, mục cache cũ bị vô hiệu hóa; truy vấn ở session đọc mới phải nạp lại dữ liệu nếu chưa có mục phù hợp khác được công bố.
+Because the write and read statements belong to the same namespace, `updatePrice` has `flushCache=true` by default. After the write transaction completes, the old cache entry is invalidated; the query in the new reader session must reload the data if no other matching entry has been published.
 
-Nếu một session khác đã đọc dữ liệu cũ vào cache cục bộ trước khi writer commit, session đó có thể tiếp tục tái sử dụng kết quả cục bộ. Việc xóa cache cấp hai không phải cơ chế phát thông báo để xóa cache cục bộ của mọi session đang mở. Khi có nhiều giao dịch đồng thời, cần đánh giá cả thứ tự thao tác và mức cô lập của cơ sở dữ liệu.
+If another session had already read the old data into its local cache before the writer committed, that session could continue reusing its local result. Clearing the second-level cache is not a broadcast mechanism to clear the local cache of all open sessions. When multiple concurrent transactions exist, both operation order and database isolation level must be evaluated.
 
-## 8. Khi tích hợp Spring Boot
+## 8. When Integrating with Spring Boot
 
-Với MyBatis-Spring, mapper thường được gọi qua `SqlSessionTemplate`. Session thực tế được quản lý theo giao dịch Spring và cấu hình tích hợp, nên không thể suy ra phạm vi cache cục bộ từ tuổi thọ của bean mapper.
+With MyBatis-Spring, mappers are typically invoked through `SqlSessionTemplate`. The actual session is managed according to Spring transactions and integration configuration, so local cache scope cannot be inferred from the mapper bean's lifetime.
 
 ```java
 @Service
@@ -455,9 +455,9 @@ public class ProductService {
 }
 ```
 
-Trong một giao dịch Spring có cấu hình MyBatis tham gia đúng, hai lời gọi thường dùng cùng session, nên có thể dùng lại cache cục bộ. Nếu gọi mapper bên ngoài giao dịch, các lời gọi riêng lẻ thường không giữ chung session để tái sử dụng cache cấp một.
+Within a properly configured Spring transaction that MyBatis participates in, the two calls typically share the same session and can reuse the local cache. If the mapper is called outside a transaction, individual calls generally do not share a single session to reuse the first-level cache.
 
-Ví dụ cấu hình qua starter:
+Example configuration via the starter:
 
 ```yaml
 mybatis:
@@ -466,59 +466,59 @@ mybatis:
     local-cache-scope: SESSION
 ```
 
-Cấu hình này không thay cho `<cache/>` hoặc khai báo cache tương ứng ở mapper. Đồng thời, `@Transactional(readOnly=true)` biểu đạt thuộc tính giao dịch; nó không tự bật cache cấp hai và không bảo đảm mọi đối tượng kết quả là bất biến.
+This configuration does not replace `<cache/>` or the corresponding cache declaration on the mapper. Likewise, `@Transactional(readOnly=true)` expresses a transaction attribute; it does not enable the second-level cache or guarantee that all result objects are immutable.
 
-Trong code do Spring quản lý, không gọi `commit()`, `rollback()` hoặc `close()` thủ công trên `SqlSessionTemplate`. Các thao tác này thuộc trách nhiệm của transaction manager và hạ tầng tích hợp.
+In Spring-managed code, do not manually call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate`. Those operations are the responsibility of the transaction manager and integration infrastructure.
 
-## 9. Kiểm thử đúng cách
+## 9. Testing Properly
 
-Nên quan sát số lượt JDBC thực sự thực thi thay vì chỉ đo thời gian hoặc đếm số lần gọi mapper. Có thể dùng log SQL khi phát triển, hoặc bộ đếm quanh datasource trong kiểm thử tích hợp.
+Observe the actual number of JDBC executions instead of merely measuring timing or counting mapper calls. You can use SQL logging during development or a counter wrapping the datasource in integration tests.
 
-Một ma trận kiểm tra có ích:
+A useful test matrix:
 
-| Tình huống | Thiết lập | Kỳ vọng cần kiểm tra |
+| Scenario | Setup | Expectation to Verify |
 |---|---|---|
-| Gọi cùng truy vấn hai lần trong một session | `SESSION`, `useCache=false` | Một lượt SQL khi không có xóa cache ở giữa |
-| Gọi lại sau `clearCache()` | `SESSION`, `useCache=false` | Có thêm lượt SQL |
-| Hai lần gọi độc lập trong cùng session | `STATEMENT`, `useCache=false` | Hai lượt SQL |
-| Hai session đọc cùng khóa, A đã công bố cache | Có `<cache/>`, `useCache=true` | B không cần SQL nếu mục cache còn hợp lệ |
-| Hai session nhưng không khai báo cache namespace | Cấu hình mặc định còn lại | Mỗi session phải tự truy vấn |
-| Lệnh ghi cùng namespace rồi commit | `flushCache=true` | Session đọc mới không dùng mục cache cũ |
-| Lệnh ghi bị rollback | Giao dịch được điều khiển rõ ràng | Không công bố dữ liệu chưa commit vào cache |
-| Ghi qua namespace khác không dùng chung cache | Cùng tác động dữ liệu đã cache | Có thể tái hiện kết quả cũ |
-| SQL ghi chạy ngoài MyBatis | Cache chưa hết hạn hoặc bị xóa | Không có vô hiệu hóa tự động |
+| Calling the same query twice in one session | `SESSION`, `useCache=false` | One SQL execution when no cache clear happens in between |
+| Calling again after `clearCache()` | `SESSION`, `useCache=false` | An additional SQL execution occurs |
+| Two independent calls in the same session | `STATEMENT`, `useCache=false` | Two SQL executions |
+| Two sessions reading the same key, A published cache | `<cache/>` present, `useCache=true` | B needs no SQL if the cache entry is still valid |
+| Two sessions without namespace cache declared | Remaining default settings | Each session must query on its own |
+| Write statement in same namespace then commit | `flushCache=true` | A new reader session does not use the old cache entry |
+| Write statement rolled back | Explicitly controlled transaction | Uncommitted data is not published into cache |
+| Write through another namespace not sharing cache | Affects the same cached data | Stale result can be reproduced |
+| Write SQL run outside MyBatis | Cache not expired or cleared | No automatic invalidation |
 
-Để kết quả có ý nghĩa, hãy cô lập dữ liệu, cache và giao dịch của từng phép thử. Đặc biệt, kiểm thử cấp hai cần hai session thực sự khác nhau và cần hoàn tất bước công bố cache của session đầu. Một bài kiểm thử Spring luôn rollback toàn bộ giao dịch ở cuối có thể không đi qua ranh giới commit cần quan sát.
+For meaningful results, isolate the data, cache, and transactions of each test. In particular, second-level cache tests need two genuinely different sessions and must complete the cache-publishing step of the first session. A Spring test that always rolls back the entire transaction at the end may never cross the commit boundary you need to observe.
 
-Không kết luận rollback “không hoạt động” chỉ từ số lượt SQL. Hãy kiểm tra cả trạng thái dữ liệu trong cơ sở dữ liệu và dữ liệu đọc lại qua session mới.
+Do not conclude that rollback “does not work” solely from the SQL execution count. Check both the data state in the database and the data re-read through a new session.
 
-## 10. Chọn chiến lược theo đặc điểm dữ liệu
+## 10. Choosing a Strategy Based on Data Characteristics
 
-Cache cục bộ phù hợp với việc tránh lặp truy vấn trong một đơn vị công việc ngắn. Giữ session quá lâu vừa làm tăng bộ nhớ vừa kéo dài thời gian có thể đọc lại dữ liệu cũ. `SqlSession` cũng không phải đối tượng để dùng chung tùy ý giữa các luồng.
+The local cache is well suited to avoiding repeated queries within a short unit of work. Keeping a session open too long both increases memory usage and extends the window during which stale data may be read. `SqlSession` is also not an object meant to be shared arbitrarily across threads.
 
-Cache cấp hai có thể hữu ích với dữ liệu được đọc nhiều, cập nhật ít, và có đường ghi được kiểm soát rõ. Trước khi bật, cần trả lời:
+The second-level cache can be useful for data that is read frequently, updated infrequently, and has well-controlled write paths. Before enabling it, answer:
 
-1. Những mapper nào đọc và ghi cùng tập dữ liệu?
-2. Có tác vụ nền, ứng dụng khác hoặc người vận hành sửa trực tiếp cơ sở dữ liệu không?
-3. Ứng dụng chạy bao nhiêu instance và cache có đồng bộ giữa các instance không?
-4. Kết quả chứa bao nhiêu đối tượng, tốn bao nhiêu bộ nhớ và chi phí tuần tự hóa ra sao?
-5. Khi dữ liệu cũ xuất hiện, nghiệp vụ có chấp nhận được không?
+1. Which mappers read and write the same dataset?
+2. Do background jobs, other applications, or operators modify the database directly?
+3. How many instances does the application run, and is the cache synchronized across instances?
+4. How many objects do results contain, how much memory do they consume, and what is the serialization cost?
+5. If stale data appears, can the business tolerate it?
 
-Với dữ liệu thay đổi thường xuyên, truy vấn phụ thuộc nhiều bảng hoặc nhiều nguồn ghi độc lập, có thể chọn không bật cấp hai cho mapper đó. Cache riêng ở tầng ứng dụng cũng là một lựa chọn khi cần khóa nghiệp vụ và chính sách vô hiệu hóa rõ ràng hơn, nhưng vẫn phải thiết kế tính nhất quán tương ứng.
+For frequently changing data, queries spanning many tables, or multiple independent write sources, you may choose not to enable the second-level cache for that mapper. An application-level cache is also an option when clearer business keys and invalidation policies are needed, though consistency must still be designed accordingly.
 
-Cache MyBatis không thay thế chỉ mục, SQL hiệu quả, giới hạn số hàng trả về hoặc phân tích kế hoạch thực thi. Một truy vấn chậm vẫn cần được tối ưu vì mọi lần cache miss đều phải thực hiện truy vấn đó.
+MyBatis caching does not replace indexes, efficient SQL, row limits, or execution plan analysis. A slow query still needs optimization because every cache miss must execute that query.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 |---|---|
-| “MyBatis mặc định cache cấp hai cho mọi mapper.” | `cacheEnabled=true` cho phép hạ tầng; namespace vẫn cần khai báo cache. |
-| “`useCache=false` bảo đảm chạy SQL.” | Thuộc tính này bỏ qua cấp hai; cache cục bộ vẫn có thể trả kết quả. |
-| “`clearCache()` xóa mọi dữ liệu cache.” | Nó xóa cache cục bộ của session được gọi. |
-| “Cùng bảng thì mọi mapper cùng được vô hiệu hóa.” | MyBatis không tự suy luận phụ thuộc theo bảng; ranh giới cache là namespace/cache được tham chiếu. |
-| “Hai session khác nhau thì chắc chắn truy vấn hai lần.” | Session sau có thể trúng cache cấp hai. |
-| “Cùng giá trị nhưng khác tham chiếu nghĩa là cache miss.” | Cache cấp hai mặc định có thể trả bản sao qua tuần tự hóa. |
-| “Bật `STATEMENT` là tắt toàn bộ cache.” | Cấu hình này giới hạn cache cục bộ; cấp hai vẫn có thể hoạt động. |
-| “Có cache thì giao dịch tự có tính nhất quán mạnh.” | Cache không tạo khóa nghiệp vụ hay mức cô lập; phải xét cả giao dịch cơ sở dữ liệu và các nguồn ghi. |
+| “MyBatis enables second-level cache for all mappers by default.” | `cacheEnabled=true` enables the infrastructure; each namespace still needs a cache declaration. |
+| “`useCache=false` guarantees SQL will run.” | This attribute skips the second-level cache; the local cache can still return results. |
+| “`clearCache()` clears all cached data.” | It clears the local cache of the session on which it is called. |
+| “Using the same table invalidates all related mappers together.” | MyBatis does not infer table dependencies; the cache boundary is the namespace/referenced cache. |
+| “Two different sessions will definitely query twice.” | The later session may hit the second-level cache. |
+| “Same values but different references means a cache miss.” | The default second-level cache may return a copy via serialization. |
+| “Setting `STATEMENT` disables all caching.” | This setting limits the local cache; the second-level cache can still operate. |
+| “Having a cache gives transactions strong consistency automatically.” | Cache does not create business locks or isolation levels; database transactions and all write sources must be considered. |
 
-Khi chẩn đoán một kết quả đọc bất ngờ, hãy xác định statement, namespace, session thực tế và ranh giới giao dịch trước. Từ đó mới kiểm tra khóa cache, `useCache`, `flushCache` và đường cập nhật dữ liệu. Cách tiếp cận này giúp phân biệt lỗi ánh xạ, lỗi quản lý giao dịch và hành vi cache mà không phải tắt mọi cơ chế một cách thiếu căn cứ.
+When diagnosing an unexpected read result, identify the statement, namespace, actual session, and transaction boundaries first. Only then inspect cache keys, `useCache`, `flushCache`, and data update paths. This approach helps separate mapping bugs, transaction management issues, and cache behavior without blindly disabling every mechanism.

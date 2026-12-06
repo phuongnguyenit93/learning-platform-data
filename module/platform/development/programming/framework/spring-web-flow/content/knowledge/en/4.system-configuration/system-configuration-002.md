@@ -1,23 +1,23 @@
-# AbstractFlowConfiguration và các phương thức @Bean cần khai báo
+# AbstractFlowConfiguration and the @Bean Methods to Declare
 
-Trong **Spring Web Flow**, việc đăng ký một file flow XML chưa đủ để trình duyệt thực thi hành trình nhiều bước. Ứng dụng còn cần một registry chứa định nghĩa flow, một executor điều khiển từng lần chạy và cơ chế tích hợp với `DispatcherServlet` của Spring MVC. Với cấu hình Java, lớp `AbstractFlowConfiguration` cung cấp các phương thức hỗ trợ xây dựng những thành phần đó.
+In **Spring Web Flow**, registering a flow XML file is not enough for a browser to execute a multi-step journey. The application also needs a registry holding flow definitions, an executor controlling each run, and integration with Spring MVC's `DispatcherServlet`. With Java configuration, the `AbstractFlowConfiguration` class provides helper methods for building those components.
 
-Bài học thuộc chương **Cấu hình hệ thống** này hướng dẫn tự khai báo các bean bằng `@Configuration` và `@Bean`, từ đó tạo nền tảng cho state, event, transition, subflow, form binding, validation, quản lý scope/phiên và khôi phục flow khi lỗi. Ví dụ sử dụng Spring MVC với JSP để người học nhìn được toàn bộ đường đi từ HTTP request tới flow; những ứng dụng dùng Thymeleaf hoặc công nghệ view khác có thể thay `ViewResolver` tương ứng.
+This lesson in the **System Configuration** chapter guides you through declaring the beans manually with `@Configuration` and `@Bean`, establishing the foundation for states, events, transitions, subflows, form binding, validation, scope/session management, and flow error recovery. The examples use Spring MVC with JSP so you can trace the entire path from HTTP request to flow; applications using Thymeleaf or another view technology can substitute the corresponding `ViewResolver`.
 
-> **Phạm vi phiên bản:** `AbstractFlowConfiguration` và các builder được giới thiệu từ Spring Web Flow 2.4 và tiếp tục có trong dòng 3.x. Cần chọn phiên bản Spring Web Flow phù hợp với Spring Framework, Servlet API (`javax.*` hoặc `jakarta.*`) và Java của dự án. Các snippet tập trung vào API cấu hình Web Flow; không tự động biến ứng dụng MVC thành Spring Boot.
+> **Version scope:** `AbstractFlowConfiguration` and its builders were introduced in Spring Web Flow 2.4 and continue into the 3.x line. Choose a Spring Web Flow version compatible with your project's Spring Framework, Servlet API (`javax.*` or `jakarta.*`), and Java versions. These snippets focus on the Web Flow configuration API; they do not automatically turn an MVC application into Spring Boot.
 
-## 1. AbstractFlowConfiguration thực sự cung cấp những gì?
+## 1. What Does AbstractFlowConfiguration Actually Provide?
 
-Lớp `org.springframework.webflow.config.AbstractFlowConfiguration` là một lớp cơ sở cho cấu hình Java. Nó triển khai `ApplicationContextAware` và cho lớp con gọi các phương thức `protected` sau:
+`org.springframework.webflow.config.AbstractFlowConfiguration` is a base class for Java configuration. It implements `ApplicationContextAware` and lets subclasses call the following `protected` methods:
 
-| Phương thức thừa kế | Kiểu builder trả về | Dùng để tạo |
+| Inherited Method | Returned Builder Type | Used to Create |
 | --- | --- | --- |
-| `getFlowDefinitionRegistryBuilder()` | `FlowDefinitionRegistryBuilder` | Registry chứa các định nghĩa flow với dịch vụ mặc định |
-| `getFlowDefinitionRegistryBuilder(flowBuilderServices)` | `FlowDefinitionRegistryBuilder` | Registry dùng bộ dịch vụ build flow tùy chỉnh |
-| `getFlowExecutorBuilder(flowRegistry)` | `FlowExecutorBuilder` | Bộ máy khởi chạy, tiếp tục và kết thúc flow |
-| `getFlowBuilderServicesBuilder()` | `FlowBuilderServicesBuilder` | Bộ dịch vụ dựng flow, tích hợp view, binding, validation và chuyển đổi |
+| `getFlowDefinitionRegistryBuilder()` | `FlowDefinitionRegistryBuilder` | A registry containing flow definitions with default services |
+| `getFlowDefinitionRegistryBuilder(flowBuilderServices)` | `FlowDefinitionRegistryBuilder` | A registry using a customized flow-building service bundle |
+| `getFlowExecutorBuilder(flowRegistry)` | `FlowExecutorBuilder` | The engine that launches, resumes, and terminates flows |
+| `getFlowBuilderServicesBuilder()` | `FlowBuilderServicesBuilder` | Services for building flows, integrating views, binding, validation, and conversion |
 
-**Điểm dễ nhầm:** `AbstractFlowConfiguration` **không tự khai báo các bean** `flowRegistry`, `flowExecutor` hoặc `flowBuilderServices`. Các phương thức trên trả về *builder*; lớp con phải gọi `build()` trong các phương thức có `@Bean` thì Spring mới có bean tương ứng. Chỉ viết `extends AbstractFlowConfiguration` chưa khiến URL flow hoạt động.
+**Common pitfall:** `AbstractFlowConfiguration` **does not automatically declare the beans** `flowRegistry`, `flowExecutor`, or `flowBuilderServices`. The methods above return *builders*; your subclass must call `build()` inside `@Bean` methods so Spring registers the corresponding beans. Simply writing `extends AbstractFlowConfiguration` will not make flow URLs work.
 
 ```java
 @Configuration
@@ -38,11 +38,11 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Đây là **lõi Web Flow tối thiểu**: một định nghĩa được đăng ký dưới ID `registration` và một executor để thực thi. Tuy nhiên, muốn gọi `GET /registration` qua Spring MVC, phải bổ sung `FlowHandlerMapping` và `FlowHandlerAdapter`. Muốn tái sử dụng resolver JSP của MVC, nên khai báo `MvcViewFactoryCreator` và `FlowBuilderServices` rồi truyền chúng cho registry.
+This is the **minimal Web Flow core**: one definition registered under ID `registration` and an executor to run it. However, to handle `GET /registration` through Spring MVC, you must add `FlowHandlerMapping` and `FlowHandlerAdapter`. To reuse MVC's JSP resolver, declare `MvcViewFactoryCreator` and `FlowBuilderServices` and pass them into the registry.
 
-## 2. Ví dụ cấu hình Java đầy đủ cho Spring MVC
+## 2. Complete Java Configuration Example for Spring MVC
 
-Giả sử dự án chạy một ứng dụng Servlet có Spring MVC `DispatcherServlet`. Cấu trúc thư mục minh họa:
+Assume the project runs a Servlet application with Spring MVC `DispatcherServlet`. Illustrative directory structure:
 
 ```text
 src/main/
@@ -61,9 +61,9 @@ src/main/
             └── complete.jsp
 ```
 
-### 2.1. Cấu hình WebFlowConfig
+### 2.1. Configuring WebFlowConfig
 
-Đặt lớp này trong `com.example.config`, và **nạp nó vào WebApplicationContext của DispatcherServlet**. Phương pháp tiêm phụ thuộc qua tham số `@Bean` giúp xác định rõ các quan hệ giữa bean và tránh gọi nhầm một instance khác.
+Place this class in `com.example.config`, and **load it into the DispatcherServlet WebApplicationContext**. Injecting dependencies via `@Bean` method parameters makes bean relationships explicit and avoids accidentally calling a separate instance.
 
 ```java
 package com.example.config;
@@ -86,8 +86,8 @@ import org.springframework.webflow.mvc.servlet.FlowHandlerMapping;
 @Configuration
 public class WebFlowConfig extends AbstractFlowConfiguration {
 
-    // Spring MVC chuyển tên view "registration/enter"
-    // thành "/WEB-INF/views/registration/enter.jsp".
+    // Spring MVC resolves view name "registration/enter"
+    // to "/WEB-INF/views/registration/enter.jsp".
     @Bean
     public ViewResolver jspViewResolver() {
         InternalResourceViewResolver resolver = new InternalResourceViewResolver();
@@ -96,7 +96,7 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
         return resolver;
     }
 
-    // Cho Web Flow sử dụng ViewResolver của Spring MVC.
+    // Allows Web Flow to use Spring MVC's ViewResolver.
     @Bean
     public MvcViewFactoryCreator mvcViewFactoryCreator(
             @Qualifier("jspViewResolver") ViewResolver jspResolver) {
@@ -105,7 +105,7 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
         return creator;
     }
 
-    // Các dịch vụ được dùng khi dựng định nghĩa flow.
+    // Services used when building flow definitions.
     @Bean
     public FlowBuilderServices flowBuilderServices(
             MvcViewFactoryCreator mvcViewFactoryCreator) {
@@ -114,7 +114,7 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
                 .build();
     }
 
-    // Đăng ký file flow với ID rõ ràng.
+    // Register the flow file with an explicit ID.
     @Bean
     public FlowDefinitionRegistry flowRegistry(
             FlowBuilderServices flowBuilderServices) {
@@ -125,13 +125,13 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
                 .build();
     }
 
-    // Điều khiển vòng đời các flow execution.
+    // Controls the lifecycle of flow executions.
     @Bean
     public FlowExecutor flowExecutor(FlowDefinitionRegistry flowRegistry) {
         return getFlowExecutorBuilder(flowRegistry).build();
     }
 
-    // Ánh xạ đường dẫn HTTP tới ID flow trong registry.
+    // Maps HTTP paths to flow IDs in the registry.
     @Bean
     public FlowHandlerMapping flowHandlerMapping(
             FlowDefinitionRegistry flowRegistry) {
@@ -141,7 +141,7 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
         return mapping;
     }
 
-    // Cầu nối cho DispatcherServlet chạy FlowExecutor.
+    // Bridge allowing DispatcherServlet to run FlowExecutor.
     @Bean
     public FlowHandlerAdapter flowHandlerAdapter(FlowExecutor flowExecutor) {
         FlowHandlerAdapter adapter = new FlowHandlerAdapter();
@@ -151,23 +151,23 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Các tên `flowRegistry` và `flowExecutor` ở đây xuất phát từ tên phương thức `@Bean`. Có thể dùng tên khác, miễn là dependency được nối đúng. `@Qualifier("jspViewResolver")` làm rõ bean cần dùng khi ứng dụng có nhiều `ViewResolver`.
+The bean names `flowRegistry` and `flowExecutor` here come from the `@Bean` method names. You can choose other names as long as dependencies are wired properly. `@Qualifier("jspViewResolver")` disambiguates which bean to use when the application defines multiple `ViewResolver` beans.
 
-| `@Bean` | Cần cho | Điều gì xảy ra nếu thiếu? |
+| `@Bean` | Needed For | What Happens If Missing? |
 | --- | --- | --- |
-| `flowRegistry` | Lưu định nghĩa `registration` và các subflow khác | Executor không có flow definition để tìm theo ID |
-| `flowExecutor` | Chạy các state, event, transition | MVC không thể khởi chạy hoặc tiếp tục execution |
-| `flowHandlerMapping` | Nhận dạng URL flow trong Spring MVC | `GET /registration` có thể rơi vào 404 hoặc handler khác |
-| `flowHandlerAdapter` | Điều phối request từ MVC sang executor | Handler đã tìm thấy nhưng không có adapter xử lý |
-| `jspViewResolver` | Resolve JSP theo tên logic | View có thể không được tìm thấy đúng vị trí |
-| `mvcViewFactoryCreator` | Cầu nối view của Web Flow với MVC | Không tái sử dụng được resolver JSP đã định nghĩa |
-| `flowBuilderServices` | Gắn view factory và các dịch vụ build flow vào registry | Registry phải dùng bộ dịch vụ mặc định, không có cấu hình view tùy chỉnh ở trên |
+| `flowRegistry` | Storing the `registration` definition and any subflows | Executor has no flow definition to look up by ID |
+| `flowExecutor` | Running states, events, and transitions | MVC cannot launch or resume executions |
+| `flowHandlerMapping` | Recognizing flow URLs in Spring MVC | `GET /registration` may fall through to 404 or another handler |
+| `flowHandlerAdapter` | Dispatching requests from MVC to the executor | Handler is found, but no adapter can process it |
+| `jspViewResolver` | Resolving JSPs by logical view name | Views may not be located at the expected path |
+| `mvcViewFactoryCreator` | Bridging Web Flow views to MVC | Cannot reuse the configured JSP resolver |
+| `flowBuilderServices` | Attaching the view factory and builder services to the registry | Registry falls back to default services without the custom view config above |
 
-Các thành phần `jspViewResolver`, `mvcViewFactoryCreator` và `flowBuilderServices` là phần **mở rộng minh họa cho JSP**; cấu hình tối thiểu của Web Flow engine là registry/executor, cộng mapping/adapter khi nhận request qua MVC. Nếu ứng dụng đã có resolver MVC, sử dụng bean hiện hữu thay vì tạo bản trùng.
+The `jspViewResolver`, `mvcViewFactoryCreator`, and `flowBuilderServices` components are **extensions shown for JSP rendering**; the minimal Web Flow engine setup is registry/executor, plus mapping/adapter when receiving requests via MVC. If the application already has an MVC resolver, use the existing bean instead of creating a duplicate.
 
-### 2.2. Đảm bảo DispatcherServlet nạp được cấu hình
+### 2.2. Ensuring DispatcherServlet Loads the Configuration
 
-Trong một ứng dụng Servlet truyền thống dùng Java initializer, có thể khai báo:
+In a traditional Servlet application using a Java initializer, you can declare:
 
 ```java
 package com.example.config;
@@ -179,7 +179,7 @@ public class WebAppInitializer
 
     @Override
     protected Class<?>[] getRootConfigClasses() {
-        return null; // Cấu hình service/application riêng nếu cần.
+        return null; // Separate service/application config if needed.
     }
 
     @Override
@@ -194,7 +194,7 @@ public class WebAppInitializer
 }
 ```
 
-Ví dụ `WebMvcConfig` tối giản:
+Minimal `WebMvcConfig` example:
 
 ```java
 package com.example.config;
@@ -205,13 +205,13 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 @Configuration
 @EnableWebMvc
 public class WebMvcConfig {
-    // Bổ sung interceptors, formatters hoặc resource handlers nếu cần.
+    // Add interceptors, formatters, or resource handlers if needed.
 }
 ```
 
-Nếu dự án đã có `DispatcherServlet` hoặc sử dụng Spring Boot, chỉ cần bảo đảm `WebFlowConfig` được quét hoặc `@Import` vào **đúng Spring MVC application context**. Không tạo thêm `DispatcherServlet` chỉ để dùng Web Flow. Một số ứng dụng dùng context cha/con; `FlowHandlerMapping` và `FlowHandlerAdapter` phải nhìn thấy được từ context của DispatcherServlet xử lý URL đó.
+If the project already has a `DispatcherServlet` or uses Spring Boot, simply make sure `WebFlowConfig` is component-scanned or `@Import`ed into **the right Spring MVC application context**. Do not create an extra `DispatcherServlet` just for Web Flow. Some applications use parent/child contexts; `FlowHandlerMapping` and `FlowHandlerAdapter` must be visible to the `DispatcherServlet` context handling that URL.
 
-## 3. Flow mẫu để xác nhận wiring
+## 3. Sample Flow to Verify Wiring
 
 **`/WEB-INF/flows/registration/registration-flow.xml`**:
 
@@ -236,36 +236,36 @@ Nếu dự án đã có `DispatcherServlet` hoặc sử dụng Spring Boot, ch�
 </flow>
 ```
 
-Flow bắt đầu ở `enter`; nút **Tiếp tục** phát event `continue`, chuyển sang `review`; từ đây người dùng có thể quay lại hoặc kết thúc. Trong ví dụ này chưa binding dữ liệu để tách bạch bài toán cấu hình bean với nghiệp vụ.
+The flow begins at `enter`; the **Continue** button fires event `continue` and moves to `review`; from there the user can go back or finish. This example omits data binding so the bean configuration problem remains separate from business logic.
 
 **`/WEB-INF/views/registration/enter.jsp`**:
 
 ```jsp
-<h1>Đăng ký - bước nhập</h1>
+<h1>Registration - Enter Step</h1>
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
 </form>
 ```
 
 **`/WEB-INF/views/registration/review.jsp`**:
 
 ```jsp
-<h1>Đăng ký - bước xác nhận</h1>
+<h1>Registration - Review Step</h1>
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_back">Quay lại</button>
-    <button type="submit" name="_eventId_finish">Hoàn tất</button>
+    <button type="submit" name="_eventId_back">Back</button>
+    <button type="submit" name="_eventId_finish">Finish</button>
 </form>
 ```
 
 **`/WEB-INF/views/registration/complete.jsp`**:
 
 ```jsp
-<h1>Đăng ký hoàn tất</h1>
+<h1>Registration Complete</h1>
 ```
 
-Biến `flowExecutionUrl` do Web Flow đưa vào view giúp request quay lại **đúng execution hiện tại**. Tên nút bắt đầu bằng `_eventId_` cho biết event cần phát; ví dụ `_eventId_finish` tương ứng với `on="finish"` trong XML. Ở ứng dụng có Spring Security, mọi form POST cần mang CSRF token theo cấu hình bảo mật thực tế.
+The `flowExecutionUrl` variable supplied by Web Flow routes the request back to **the exact current execution**. Button names starting with `_eventId_` indicate which event to fire; for example, `_eventId_finish` matches `on="finish"` in the XML. In applications using Spring Security, every POST form must also carry a CSRF token according to your security setup.
 
-### Từ HTTP request đến flow execution
+### From HTTP Request to Flow Execution
 
 ```mermaid
 flowchart LR
@@ -281,41 +281,41 @@ flowchart LR
     I --> J["JSP ViewResolver"]
 ```
 
-Mở `GET /registration` (cộng context path nếu ứng dụng có) để khởi chạy flow. `FlowHandlerMapping` tìm ID `registration`; `FlowHandlerAdapter` gọi `FlowExecutor`; executor lấy định nghĩa từ registry, tạo execution và render view `registration/enter`. Khi người dùng gửi event, adapter tiếp tục execution tương ứng, engine áp dụng transition và hiển thị state đích.
+Open `GET /registration` (plus the context path if configured) to launch the flow. `FlowHandlerMapping` resolves the ID `registration`; `FlowHandlerAdapter` invokes `FlowExecutor`; the executor retrieves the definition from the registry, creates an execution, and renders `registration/enter`. When the user submits an event, the adapter resumes the corresponding execution, the engine applies the transition, and the target state is rendered.
 
-Đừng nhầm **flow ID** (`registration`, định danh loại hành trình) với **flow execution key** (định danh một lần chạy cụ thể, đi kèm URL/phiên của người dùng). Nhiều phiên có thể cùng chạy định nghĩa `registration` nhưng lưu các trạng thái đang thực hiện khác nhau.
+Do not confuse the **flow ID** (`registration`, identifying the type of journey) with the **flow execution key** (identifying a specific in-progress run, tied to the user's URL/session). Multiple sessions can run the same `registration` definition concurrently while holding different in-progress states.
 
-## 4. Mở rộng các @Bean cho ứng dụng thực tế
+## 4. Extending @Beans for Real-World Applications
 
-Một hành trình nhiều bước thường phát triển thêm điều kiện rẽ nhánh, binding/validation và subflow. Không cần chuyển toàn bộ logic điều hướng vào controller; cấu hình các dịch vụ dùng chung ở Java và khai báo state/transition tại flow.
+A multi-step journey typically grows to include branching conditions, binding/validation, and subflows. You do not need to move all navigation logic into controllers; configure shared services in Java and declare states/transitions in the flow.
 
-### 4.1. Form binding và validation
+### 4.1. Form Binding and Validation
 
-`FlowBuilderServices` hỗ trợ cấu hình dịch vụ chuyển đổi kiểu, parser biểu thức, validator và view factory. Ví dụ trong builder có các phương thức:
+`FlowBuilderServices` supports configuring type conversion services, expression parsers, validators, and the view factory. For example, the builder provides:
 
-| Mở rộng | Mục đích |
+| Extension | Purpose |
 | --- | --- |
-| `setViewFactoryCreator(mvcViewFactoryCreator)` | Dùng resolver/view của Spring MVC |
-| `setConversionService(customConversionService)` | Xử lý dữ liệu kiểu ngày, tiền tệ, enum hoặc kiểu miền nghiệp vụ |
-| `setValidator(customValidator)` | Thay validator chung nếu ứng dụng có yêu cầu riêng |
-| `setValidationHintResolver(customHintResolver)` | Tùy biến cách xác định nhóm validation cho từng thao tác |
-| `setDevelopmentMode(true)` | Tự nhận thay đổi định nghĩa flow trong môi trường phát triển |
+| `setViewFactoryCreator(mvcViewFactoryCreator)` | Use Spring MVC resolvers/views |
+| `setConversionService(customConversionService)` | Handle dates, currencies, enums, or domain types |
+| `setValidator(customValidator)` | Supply a custom validator if the application has specific needs |
+| `setValidationHintResolver(customHintResolver)` | Customize how validation groups are resolved per action |
+| `setDevelopmentMode(true)` | Automatically detect flow definition changes during development |
 
-Khi thêm validator, đưa `Validator` hoặc conversion service thực sự của dự án vào tham số `@Bean` rồi truyền cho builder trước `build()`. Đối với model form, flow có thể khai báo biến thuộc `flowScope` và gắn với `view-state model="..."`; khi có event chuyển bước, binding và validation được thực hiện theo cấu hình. Validation chỉ nên kiểm tra dữ liệu; thao tác ghi dữ liệu nghiệp vụ thường nằm ở service bean được gọi bởi action thích hợp.
+When adding a validator, pass your project's actual `Validator` or conversion service into the `@Bean` method parameter and set it on the builder before calling `build()`. For form models, a flow can declare a `flowScope` variable and bind it with `view-state model="..."`; when a transition event arrives, binding and validation run according to configuration. Validation should only check input data; writing business data typically belongs in a service bean called by an appropriate action.
 
-Không bật `setDevelopmentMode(true)` mặc định trong môi trường production; tính năng này dành cho giai đoạn phát triển khi cần nhận thay đổi flow XML.
+Do not leave `setDevelopmentMode(true)` enabled by default in production; that setting is intended for development when you want flow XML edits picked up automatically.
 
-### 4.2. FlowExecutor và phạm vi phiên
+### 4.2. FlowExecutor and Session Scope
 
-`FlowExecutor` chịu trách nhiệm khởi chạy/khôi phục execution; hệ thống Web Flow quản lý trạng thái execution qua repository, conversation và session thích hợp. Nếu người dùng đóng trang, quay lại sau khi session hết hạn hoặc dùng một execution key cũ, request tiếp tục có thể không khôi phục được như dự tính.
+`FlowExecutor` is responsible for launching and resuming executions; Web Flow manages execution state through the appropriate repository, conversation, and session mechanisms. If a user closes the page, returns after session expiration, or uses an old execution key, a resume request may fail to restore as expected.
 
-Một số tùy chọn executor nâng cao nằm ở `FlowExecutorBuilder`, ví dụ đăng ký `FlowExecutionListener` để quan sát vòng đời hoặc tinh chỉnh chính sách lưu execution/snapshot. Các tùy chọn này không phải bean bắt buộc của ví dụ đầu tiên. Khi muốn ghi log hay tích hợp persistence, cần cấu hình dựa trên yêu cầu nghiệp vụ và kiểm tra hành vi nhiều tab/Back/Refresh.
+Advanced executor options live on `FlowExecutorBuilder`, such as registering a `FlowExecutionListener` to observe lifecycle events or tuning execution/snapshot storage policies. These options are not required beans for the initial example. When adding logging or persistence integration, configure them based on business requirements and test multi-tab, Back-button, and Refresh behavior.
 
-Tránh giữ dữ liệu biểu mẫu đang thay đổi trong field của singleton `@Bean`. Những dữ liệu thuộc một hành trình nên đặt vào scope phù hợp của Web Flow như `flowScope`; dữ liệu chỉ thuộc màn hình có thể dùng `viewScope`, còn dữ liệu kéo dài toàn phiên thì cân nhắc `sessionScope` cùng giới hạn thời gian và khả năng xung đột.
+Avoid storing mutable form data in fields of singleton `@Bean`s. Data belonging to a journey should be placed in an appropriate Web Flow scope such as `flowScope`; screen-only data can use `viewScope`, while session-wide data should weigh `sessionScope` lifetime and concurrency conflicts carefully.
 
-### 4.3. Đăng ký nhiều flow và subflow
+### 4.3. Registering Multiple Flows and Subflows
 
-Nếu quy trình đăng ký gọi luồng xác minh thông tin như một subflow, **định nghĩa subflow cũng phải được registry tìm thấy**:
+If the registration process calls an information verification flow as a subflow, **the subflow definition must also be discoverable by the registry**:
 
 ```java
 @Bean
@@ -332,42 +332,42 @@ public FlowDefinitionRegistry flowRegistry(
 }
 ```
 
-Định nghĩa flow cha có thể dùng `<subflow-state subflow="verification">` và khai báo chuyển tiếp từ kết quả luồng con. `flowRegistry` là nơi định vị flow; lời gọi subflow, đầu vào/đầu ra và các transition vẫn được định nghĩa trong XML của hành trình.
+The parent flow definition can then use `<subflow-state subflow="verification">` and declare transitions based on subflow outcomes. `flowRegistry` is where flows are located; subflow invocation, inputs/outputs, and transitions remain defined in the journey's XML.
 
-### 4.4. Thứ tự HandlerMapping
+### 4.4. HandlerMapping Order
 
-Giá trị `mapping.setOrder(0)` của `FlowHandlerMapping` ảnh hưởng thứ tự tìm handler trong Spring MVC. Nếu `@RequestMapping("/registration")` của controller cũng dùng đường dẫn này, hai cơ chế có thể tranh cùng URL. Chọn đường dẫn duy nhất cho flow và kiểm tra ưu tiên mapping; không dựa vào một thứ tự mặc định không được kiểm chứng.
+The `mapping.setOrder(0)` value on `FlowHandlerMapping` affects handler lookup order in Spring MVC. If a controller's `@RequestMapping("/registration")` also uses this path, the two mechanisms can compete for the same URL. Choose unique paths for flows and verify mapping precedence rather than relying on an untested default order.
 
-## 5. Tự kiểm tra cấu hình và tìm nguyên nhân lỗi
+## 5. Self-Checking Configuration and Troubleshooting
 
-Sau khi ứng dụng khởi động, kiểm tra theo chiều phụ thuộc:
+After the application starts, check along the dependency chain:
 
-1. **Context:** `WebFlowConfig` được nạp trong vùng nhìn thấy của `DispatcherServlet`; các bean của nó tạo thành công.
-2. **Registry:** `flowRegistry` tải được file `/WEB-INF/flows/registration/registration-flow.xml` với ID `registration`.
-3. **Executor:** bean `flowExecutor` tham chiếu đúng registry và không có lỗi khởi tạo.
-4. **MVC:** `FlowHandlerMapping` và `FlowHandlerAdapter` có mặt, đường dẫn `/registration` thuộc servlet mapping.
-5. **View:** resolver trả về đúng JSP trong `/WEB-INF/views/registration/`; cả ba view đều tồn tại.
-6. **Hành trình:** event `continue → review`, `back → enter` và `finish → complete` hoạt động; thử mở tab mới và khôi phục từ URL cũ.
+1. **Context:** `WebFlowConfig` is loaded within `DispatcherServlet`'s visibility; all of its beans are created successfully.
+2. **Registry:** `flowRegistry` loads `/WEB-INF/flows/registration/registration-flow.xml` under ID `registration`.
+3. **Executor:** the `flowExecutor` bean references the right registry and initializes without error.
+4. **MVC:** `FlowHandlerMapping` and `FlowHandlerAdapter` are present, and `/registration` falls under the servlet mapping.
+5. **View:** the resolver resolves to the JSPs in `/WEB-INF/views/registration/`; all three views exist.
+6. **Journey:** events `continue → review`, `back → enter`, and `finish → complete` work; test opening a new tab and resuming from an older URL.
 
-| Triệu chứng | Nguồn lỗi cần kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| `NoSuchBeanDefinitionException` cho registry/executor | Thiếu `@Bean`, chưa nạp `WebFlowConfig` hoặc bean ngoài phạm vi context |
-| Registry không tìm ra flow | Đường dẫn file, tên file, vị trí deploy trong WAR, ID gán qua `addFlowLocation` |
-| `GET /registration` trả 404 | `DispatcherServlet` chưa nhận URL, thiếu `FlowHandlerMapping` hoặc flow ID không khớp |
-| MVC không tìm được adapter xử lý handler | Thiếu `FlowHandlerAdapter` hoặc bean nằm trong context khác |
-| Không hiển thị được JSP | Sai tên view, `jspViewResolver`, `MvcViewFactoryCreator` hoặc đường dẫn file JSP |
-| Bấm nút vẫn ở state cũ | Sai event `_eventId_*`, không có transition tương ứng, form không POST về `flowExecutionUrl` |
-| Không tiếp tục được phiên trước | Flow execution key cũ, session timeout, flow đã kết thúc, vấn đề repository hoặc chính sách snapshot |
-| Có nhiều handler cho cùng URL | Xung đột controller và flow hoặc thứ tự `HandlerMapping` chưa đúng |
+| `NoSuchBeanDefinitionException` for registry/executor | Missing `@Bean`, `WebFlowConfig` not loaded, or beans in the wrong context scope |
+| Registry cannot find the flow | File path, filename, WAR deployment location, or ID passed to `addFlowLocation` |
+| `GET /registration` returns 404 | `DispatcherServlet` not mapped to the URL, missing `FlowHandlerMapping`, or mismatched flow ID |
+| MVC cannot find an adapter for the handler | Missing `FlowHandlerAdapter` or bean placed in a different context |
+| JSP fails to render | Wrong view name, `jspViewResolver`, `MvcViewFactoryCreator`, or JSP file path |
+| Button click stays on the same state | Wrong `_eventId_*` name, missing matching transition, or form not POSTing to `flowExecutionUrl` |
+| Cannot resume a previous session | Stale flow execution key, session timeout, flow already ended, or repository/snapshot policy issue |
+| Multiple handlers match the same URL | Conflict between controller and flow or incorrect `HandlerMapping` order |
 
-**Thử nghiệm phân lớp:** trước tiên xác nhận registry nạp được definition; tiếp đến kiểm tra `DispatcherServlet` có chọn đúng handler/adapter; cuối cùng mới phân tích event, model binding, validation, trạng thái phiên và exception recovery. Thứ tự này giúp tránh sửa flow XML khi lỗi thực chất là một bean chưa được nạp.
+**Layered testing:** first confirm the registry loads definitions; next verify `DispatcherServlet` selects the right handler and adapter; only then inspect events, model binding, validation, session state, and exception recovery. This order keeps you from editing flow XML when the real problem is an unloaded bean.
 
-## 6. Ghi nhớ và tài liệu tra cứu
+## 6. Summary and Reference Documentation
 
-`AbstractFlowConfiguration` là **bộ công cụ tạo cấu hình**, không phải một cấu hình hoàn chỉnh tự kích hoạt. Với Java config, hai `@Bean` cơ bản là `FlowDefinitionRegistry` và `FlowExecutor`; khi tích hợp HTTP qua Spring MVC cần thêm `FlowHandlerMapping` và `FlowHandlerAdapter`. `FlowBuilderServices` cùng `MvcViewFactoryCreator` giúp tùy biến view, binding, validation và tích hợp trình bày. Sau khi các bean được nối đúng, hành trình nhiều bước có thể tiếp tục phát triển thành flow nhiều state, transition và subflow mà không phải phân tán điều hướng sang các controller độc lập.
+`AbstractFlowConfiguration` is a **configuration toolkit**, not an auto-enabled complete setup. With Java config, the two foundational `@Bean`s are `FlowDefinitionRegistry` and `FlowExecutor`; integrating HTTP via Spring MVC adds `FlowHandlerMapping` and `FlowHandlerAdapter`. `FlowBuilderServices` and `MvcViewFactoryCreator` let you customize views, binding, validation, and presentation integration. Once the beans are wired properly, a multi-step journey can grow into multiple states, transitions, and subflows without scattering navigation across standalone controllers.
 
-Nguồn tham khảo chính thức:
+Official references:
 
-- [Spring Web Flow Reference Guide – System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#system-setup) – cấu hình Java, registry, executor và dịch vụ build flow.
-- [Spring Web Flow Reference Guide – Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration) – cơ chế mapping, adapter và xử lý view.
-- [JavaDoc AbstractFlowConfiguration](https://docs.spring.io/spring-webflow/docs/3.0.x/api/org/springframework/webflow/config/AbstractFlowConfiguration.html) – các phương thức builder của lớp cơ sở.
+- [Spring Web Flow Reference Guide – System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#system-setup) – Java configuration, registry, executor, and flow-building services.
+- [Spring Web Flow Reference Guide – Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration) – mapping, adapter, and view handling mechanisms.
+- [JavaDoc AbstractFlowConfiguration](https://docs.spring.io/spring-webflow/docs/3.0.x/api/org/springframework/webflow/config/AbstractFlowConfiguration.html) – builder methods of the base class.

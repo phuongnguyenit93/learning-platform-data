@@ -1,62 +1,62 @@
-# Phân biệt thông điệp đang chờ, đang giao và đã được xác nhận
+# Distinguishing Pending, In-Flight, and Acknowledged Messages
 
-> **Chương:** Kiến trúc broker  
-> **Phạm vi:** Apache ActiveMQ Classic và ActiveMQ Artemis trong hệ thống bất đồng bộ dùng queue, topic và JMS. Bài học tập trung vào vòng đời message, quy tắc acknowledgment/transaction, redelivery, DLQ và cách đọc số liệu vận hành.
+> **Chapter:** Broker Architecture  
+> **Scope:** Apache ActiveMQ Classic and ActiveMQ Artemis in asynchronous systems using queues, topics, and JMS. This lesson focuses on message lifecycle, acknowledgment/transaction rules, redelivery, DLQ, and reading operational metrics.
 
-## 1. Vì sao cần phân biệt ba trạng thái?
+## 1. Why Distinguish These Three States?
 
-Hãy xét một hệ thống thanh toán:
+Consider a payment system:
 
-1. `order-service` gửi thông điệp `OrderCreated` vào queue `orders.in`.
-2. Broker lưu hoặc giữ thông điệp và phân phối cho `payment-worker`.
-3. Worker gọi API thanh toán, ghi kết quả vào cơ sở dữ liệu.
-4. Worker xác nhận đã nhận/xử lý message để broker có thể kết thúc trách nhiệm phân phối của lần đó.
+1. `order-service` sends an `OrderCreated` message to queue `orders.in`.
+2. The broker stores or holds the message and dispatches it to `payment-worker`.
+3. The worker calls the payment API and writes the result to the database.
+4. The worker acknowledges receipt/processing of the message so the broker can end its delivery responsibility for that attempt.
 
-Giữa các bước có nhiều khả năng: worker đang bận, broker đã đẩy message vào bộ đệm của client nhưng ứng dụng chưa xử lý, API thanh toán lỗi, worker bị tắt giữa chừng hoặc broker chưa nhận được acknowledgment (ACK). Vì vậy, **“producer đã gửi”, “consumer đã nhận” và “message đã được xác nhận” là ba sự kiện khác nhau**.
+Many things can happen between steps: the worker is busy, the broker pushed the message into the client buffer before the app processed it, the payment API fails, the worker terminates mid-flight, or the broker never receives the acknowledgment (ACK). Therefore, **“producer sent,” “consumer received,” and “message acknowledged” are three distinct events**.
 
-Nếu không tách chúng ra, người vận hành có thể nhầm rằng queue rỗng nghĩa là toàn bộ đơn hàng đã xử lý xong, hoặc message vẫn tồn tại nghĩa là broker phân phối thất bại. Những kết luận đó có thể sai do cơ chế prefetch, transaction và cách từng broker tính metric.
+Without separating them, operators may wrongly assume an empty queue means all orders are processed, or that a message still existing means broker delivery failed. Those conclusions can be wrong due to prefetch, transactions, and how each broker calculates metrics.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đúng **đang chờ (pending/ready)**, **đang giao (dispatched/in-flight)** và **đã được xác nhận (acknowledged/committed)**.
-- Giải thích mối liên hệ giữa bộ đệm client, acknowledgment, rollback, recover, timeout và redelivery.
-- Phân biệt thời điểm broker xử lý ACK với thời điểm nghiệp vụ thực sự hoàn tất.
-- Đọc đúng các metric liên quan trong ActiveMQ Classic và Artemis, tránh đánh đồng `queue size`, `delivering` và `dequeue`.
-- Thực hành producer/consumer Java JMS với transaction và cố tình rollback để quan sát vòng đời message.
+- Accurately describe **pending/ready**, **dispatched/in-flight**, and **acknowledged/committed** states.
+- Explain the relationship between client buffers, acknowledgment, rollback, recover, timeouts, and redelivery.
+- Distinguish when the broker processes an ACK from when business work actually completes.
+- Correctly read related metrics in ActiveMQ Classic and Artemis without conflating `queue size`, `delivering`, and `dequeue`.
+- Practice Java JMS producer/consumer code with transactions and deliberate rollbacks to observe the message lifecycle.
 
-## 2. Mô hình vòng đời cơ bản
+## 2. Basic Lifecycle Model
 
-Xét **một bản sao logic của message gắn với một queue**. Trong JMS queue thông thường, message thường đi qua các trạng thái:
+Consider **one logical copy of a message associated with a single queue**. In a standard JMS queue, a message typically moves through these states:
 
-| Trạng thái | Ý nghĩa ở broker | Consumer nhìn thấy gì? | Có thể chuyển tiếp |
+| State | Meaning at the broker | What does the consumer see? | Possible transitions |
 |---|---|---|---|
-| **Đang chờ** (*pending / ready / available*) | Message đã được định tuyến đến queue, chưa nằm trong lượt giao chưa xác nhận của consumer | Chưa được client nhận trong lượt giao này | Broker dispatch khi có consumer và credit/prefetch |
-| **Đang giao** (*dispatched / in-flight / delivering*) | Broker đã chọn hoặc gửi message cho consumer nhưng còn thiếu acknowledgment/commit hoàn tất | Có thể đã vào bộ đệm client, đang nằm trong `receive()` hoặc đang được xử lý | ACK/commit; rollback/recover; đứt kết nối; retry/DLQ |
-| **Đã được xác nhận** (*acknowledged*) | Broker đã áp dụng xác nhận hợp lệ cho lần giao của queue/subscription | Consumer không cần nhận lại message từ queue đó | Message được loại khỏi trách nhiệm phân phối của queue; bộ nhớ/storage có thể được dọn sau |
+| **Pending** (*pending / ready / available*) | Message routed to the queue, not currently in an unacknowledged delivery attempt to a consumer | Not yet received by a client in this delivery attempt | Broker dispatches when a consumer and credit/prefetch are available |
+| **In-flight** (*dispatched / in-flight / delivering*) | Broker has selected or sent the message to a consumer, but final acknowledgment/commit is still missing | May already be in the client buffer, inside `receive()`, or being processed | ACK/commit; rollback/recover; connection loss; retry/DLQ |
+| **Acknowledged** (*acknowledged*) | Broker has applied a valid acknowledgment for that queue/subscription delivery | Consumer does not need to receive the message again from that queue | Message is removed from the queue's delivery responsibility; memory/storage may be reclaimed later |
 
-**Điểm cốt lõi:** ba nhãn trên biểu diễn **trạng thái giao nhận của một queue/subscription**, không bắt buộc là ba giá trị của một enum tồn tại nguyên xi trong tất cả broker.
+**Core point:** these three labels represent **delivery states of a queue/subscription**, not necessarily three literal values of a single enum across all brokers.
 
 ```mermaid
 flowchart TD
-    P["Producer gửi / commit"] --> Q["ĐANG CHỜ<br/>pending / ready"]
-    Q -->|"dispatch / prefetch"| F["ĐANG GIAO<br/>in-flight / delivering"]
-    F -->|"ACK hoặc commit thành công"| A["ĐÃ XÁC NHẬN<br/>acknowledged"]
-    F -->|"rollback / recover / mất consumer"| R{"Chính sách redelivery"}
-    R -->|"còn lượt thử"| W["Chờ retry / delay"]
+    P["Producer sends / commits"] --> Q["PENDING<br/>pending / ready"]
+    Q -->|"dispatch / prefetch"| F["IN-FLIGHT<br/>in-flight / delivering"]
+    F -->|"ACK or commit succeeds"| A["ACKNOWLEDGED<br/>acknowledged"]
+    F -->|"rollback / recover / consumer lost"| R{"Redelivery policy"}
+    R -->|"attempts remaining"| W["Wait retry / delay"]
     W --> Q
-    R -->|"hết lượt thử"| DLQ["Dead-letter queue"]
-    Q -->|"hết hạn TTL"| EX["Expired / expiry destination"]
+    R -->|"attempts exhausted"| DLQ["Dead-letter queue"]
+    Q -->|"TTL expired"| EX["Expired / expiry destination"]
 ```
 
-Sơ đồ là giản lược để học trạng thái. Trên thực tế, message còn có thể ở trạng thái **scheduled**, **delayed redelivery**, **paged to disk**, **expired**, **moved to DLQ** hoặc ở trong transaction chưa commit. Chúng không được gộp vào “đã xác nhận” chỉ vì đã biến mất khỏi danh sách ready.
+This diagram is simplified for learning the states. In practice, a message can also be **scheduled**, in **delayed redelivery**, **paged to disk**, **expired**, **moved to DLQ**, or inside an uncommitted transaction. Do not lump messages into “acknowledged” merely because they disappeared from the ready list.
 
-### 2.1. Trạng thái gắn với queue reference, không nhất thiết gắn với một bản tin toàn cục
+### 2.1. State Belongs to a Queue Reference, Not Necessarily One Global Message
 
-Với **queue**, thường có một nhóm competing consumers cùng chia việc từ một queue. Consumer A ACK một message thì message đó hoàn tất đối với queue đó.
+For a **queue**, there is typically a group of competing consumers sharing work from one queue. Once Consumer A ACKs a message, that message is finished for that queue.
 
-Với **topic**, một lần publish có thể được sao chép logic vào nhiều subscription queue:
+For a **topic**, a single publish can be logically replicated into multiple subscription queues:
 
 ```mermaid
 flowchart LR
@@ -64,50 +64,50 @@ flowchart LR
     T --> NQ["Subscription notification<br/>pending 1"]
     T --> AQ["Subscription audit<br/>pending 1"]
     NQ -->|"deliver + ACK"| ND["Notification<br/>acknowledged"]
-    AQ -->|"consumer offline"| AP["Audit<br/>vẫn pending"]
+    AQ -->|"consumer offline"| AP["Audit<br/>still pending"]
 ```
 
-Một subscriber đã ACK **không** có nghĩa mọi subscriber đã ACK. Trong Artemis, điều này thể hiện rõ qua address dùng multicast và các queue subscription. Trong Classic, có thể quan sát qua destination/topic subscription. Với **non-durable topic subscription**, khi không còn subscriber hoạt động thì broker thường không giữ backlog cho lần đăng ký đã kết thúc; durable subscription giữ tin phù hợp điều kiện của subscription khi consumer ngắt kết nối.
+One subscriber ACKing **does not** mean every subscriber has ACKed. In Artemis, this is visible through multicast addresses and subscription queues. In Classic, it is observable via destination/topic subscriptions. For a **non-durable topic subscription**, when no active subscriber remains, the broker typically does not retain backlog for the ended subscription; a durable subscription retains matching messages while the consumer is disconnected.
 
-## 3. Đang chờ (*pending*): đã vào queue, chưa được giao trong lượt chưa ACK
+## 3. Pending (*pending*): In the Queue, Not Yet Delivered in an Unacked Attempt
 
-Một message có thể đang chờ vì:
+A message may remain pending because:
 
-- Chưa có consumer khả dụng hoặc consumer bị dừng.
-- Consumer đã nhận đủ số message được cho phép theo prefetch/credit.
-- Message đang xếp sau message khác; broker dùng selector, priority hoặc chính sách dispatch.
-- Message đã được rollback và đang đợi đến lượt giao tiếp theo.
+- No consumer is available or consumers are stopped.
+- Consumers have already received as many messages as allowed by prefetch/credit.
+- The message is queued behind others; the broker applies selectors, priority, or dispatch policies.
+- The message was rolled back and is waiting for its next delivery turn.
 
-Ví dụ:
+Example:
 
 ```text
 Queue orders.in:
   M001 M002 M003 M004 M005
 
-Consumer A: chưa kết nối
-Consumer B: chưa kết nối
+Consumer A: not connected
+Consumer B: not connected
 
-=> 5 message đang chờ được giao.
+=> 5 messages pending delivery.
 ```
 
-Sau khi consumer A kết nối, broker có thể dispatch một hoặc nhiều message ngay lập tức. **Không được mặc định consumer chỉ có một message đang giao ở mọi thời điểm.**
+Once Consumer A connects, the broker may dispatch one or more messages immediately. **Never assume a consumer only holds one in-flight message at a time.**
 
-### 3.1. “Đang chờ” không đồng nghĩa “nằm trong RAM”
+### 3.1. “Pending” Does Not Mean “In RAM”
 
-ActiveMQ Classic và Artemis đều có các cơ chế lưu trữ/bộ nhớ và giới hạn tài nguyên. Một message đang chờ có thể đang được giữ trong RAM, nằm trên persistent store hoặc tham gia cơ chế paging. Vị trí vật lý không quyết định một mình trạng thái nghiệp vụ.
+Both ActiveMQ Classic and Artemis have storage/memory mechanisms and resource limits. A pending message may sit in RAM, in the persistent store, or participate in paging. Physical placement alone does not dictate business state.
 
-Đối với Artemis, cần phân biệt thêm:
+For Artemis, further distinguish:
 
-- **Ready/available:** message đã đến hạn có thể dispatch.
-- **Scheduled:** message được hẹn giờ; chưa đủ điều kiện giao.
-- **Delayed redelivery:** message chờ qua khoảng trễ retry sau lỗi.
-- **Paged:** một phần dữ liệu message được chuyển ra paging store để quản lý tải; paging không tự đồng nghĩa message đã ACK.
+- **Ready/available:** message is eligible for immediate dispatch.
+- **Scheduled:** message has a scheduled time; not yet eligible for delivery.
+- **Delayed redelivery:** message is waiting out a retry delay after failure.
+- **Paged:** part of the message data is moved to the paging store to manage load; paging does not mean the message is ACKed.
 
-Do đó, “có message trên ổ đĩa” không chứng minh “đang chờ”; một số bản ghi storage vẫn tồn tại cho tới khi quá trình cleanup/compaction chạy.
+Thus, “message exists on disk” does not prove “pending”; some storage records persist until cleanup/compaction runs.
 
-### 3.2. Producer đã gọi `send()` chưa chắc đã có một message chờ
+### 3.2. Calling `send()` Does Not Guarantee a Pending Message Yet
 
-Cần tách thời điểm **producer gửi**, **broker chấp nhận** và **transaction commit**:
+Separate the moments of **producer sending**, **broker accepting**, and **transaction committing**:
 
 ```java
 Session session = connection.createSession(
@@ -118,72 +118,72 @@ MessageProducer producer = session.createProducer(queue);
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.send(session.createTextMessage("OrderCreated: O-101"));
 
-// Với session transacted, gửi mới chỉ thuộc transaction.
-session.commit(); // Giao dịch gửi được commit tại đây.
+// In a transacted session, send only belongs to the transaction so far.
+session.commit(); // The send transaction commits here.
 ```
 
-Trước `commit()`, không nên báo cho nghiệp vụ rằng message đã được broker commit bền vững. Ngay cả khi đã commit, **persistent delivery** cũng phải đặt trong ngữ cảnh cấu hình storage, độ bền phần cứng và HA của broker. Không có một lời hứa “không bao giờ mất message” chỉ dựa vào một lệnh `send()`.
+Before `commit()`, do not report to business logic that the broker has durably committed the message. Even after commit, **persistent delivery** must still be interpreted within the context of storage configuration, hardware durability, and broker HA. No single `send()` call promises “zero message loss.”
 
-## 4. Đang giao (*in-flight*): broker đã dispatch nhưng chưa nhận ACK hợp lệ
+## 4. In-Flight (*in-flight*): Dispatched by Broker, Valid ACK Not Yet Received
 
-Đây là trạng thái dễ nhầm nhất.
+This is the easiest state to misunderstand.
 
-Một broker có thể dispatch message cho client JMS theo **prefetch**. Khi đó, message đã rời tập ready của broker nhưng nằm trong **bộ đệm phía client**, chưa chắc callback xử lý nghiệp vụ đã bắt đầu.
+A broker can dispatch messages to a JMS client via **prefetch**. At that point, the message has left the broker's ready set and sits in the **client-side buffer**, with no guarantee that business processing callback logic has started.
 
-Ví dụ consumer A có prefetch 3:
+Example where Consumer A has prefetch 3:
 
 ```text
 Broker queue:
   Ready: M004, M005, M006
 
 Consumer A (local buffer):
-  M001, M002, M003  <-- đã dispatch, chưa ACK
+  M001, M002, M003  <-- dispatched, not ACKed
 
-Ứng dụng:
-  Đang xử lý M001
-  Chưa hề chạy logic cho M002/M003
+Application:
+  Currently processing M001
+  Has not run logic for M002/M003 yet
 
-=> In-flight có thể bằng 3, trong khi nghiệp vụ chỉ đang xử lý 1.
+=> In-flight can be 3, while business logic is only processing 1.
 ```
 
-Vì vậy:
+Therefore:
 
-> **In-flight ≠ số request nghiệp vụ đang chạy.** Nó phản ánh các message đang ở trong vòng giao chưa được xác nhận, bao gồm cả message đã prefetch.
+> **In-flight ≠ number of business requests actively executing.** It reflects messages currently in an unacknowledged delivery cycle, including prefetched messages.
 
-Prefetch/consumer credit, tối ưu dispatch và khả năng xử lý song song đều ảnh hưởng con số này. Client có nhiều session/consumer sẽ khiến tổng in-flight tăng, nhưng không tự làm tăng số message được commit thành công.
+Prefetch/consumer credits, dispatch optimizations, and concurrency all affect this number. A client with many sessions/consumers raises total in-flight counts without necessarily increasing the rate of successfully committed messages.
 
-### 4.1. Điều gì xảy ra nếu consumer biến mất?
+### 4.1. What Happens If the Consumer Disappears?
 
-Một message đang giao nhưng chưa được ACK có thể cần được giao lại khi:
+A message that is in-flight but not yet ACKed may need redelivery when:
 
-- Consumer gọi `session.rollback()` trong session transacted.
-- Consumer gọi `session.recover()` trong session không transacted.
-- Kết nối/session mất trước khi broker hoàn tất acknowledgment.
-- Transaction thất bại hoặc bị hủy.
-- Broker phát hiện consumer không còn hợp lệ.
+- The consumer calls `session.rollback()` in a transacted session.
+- The consumer calls `session.recover()` in a non-transacted session.
+- The connection/session drops before the broker completes acknowledgment.
+- A transaction fails or is aborted.
+- The broker detects the consumer is no longer valid.
 
-Broker sẽ đưa message vào luồng **redelivery** theo chính sách. Nó có thể lập tức sẵn sàng, chờ delay rồi thử lại, hoặc đi tới DLQ nếu vượt số lần giao cho phép.
+The broker routes the message into the **redelivery** flow per policy. It may become immediately ready, wait for a delay before retrying, or move to a DLQ if delivery limits are exceeded.
 
-**Không mặc định message quay lại ngay vị trí đầu queue** hay cùng consumer sẽ nhận lại. Thứ tự có thể thay đổi khi có nhiều consumer, priority, prefetch, selector và retry delay.
+**Do not assume the message goes right back to the head of the queue** or that the same consumer will receive it again. Ordering can change when multiple consumers, priorities, prefetch, selectors, and retry delays are involved.
 
-### 4.2. Redelivery khác với producer gửi một message mới
+### 4.2. Redelivery Differs from a Producer Sending a New Message
 
-Khi broker redeliver, message cũ được gửi lại do lần giao trước chưa hoàn tất; nó không nhất thiết tương ứng một lần `producer.send()` mới. Vì vậy, các metric **dispatch/delivery** có thể tăng trong khi tổng số message producer gửi không tăng.
+When a broker redelivers, the old message is re-sent because the previous delivery did not finish; it does not correspond to a new `producer.send()`. Consequently, **dispatch/delivery** metrics can increase while total messages sent by producers stay flat.
 
-Ngược lại, nếu producer không chắc lần gửi trước đã thành công sau sự cố mạng và tự gửi lại, **hai message vật lý khác nhau** có thể cùng biểu diễn một `eventId` nghiệp vụ. Hệ thống cần khóa idempotency hoặc cơ chế phát hiện trùng lặp ở mức business key.
+Conversely, if a producer is unsure whether a previous send succeeded after a network failure and resends on its own, **two different physical messages** can represent the same business `eventId`. The system needs an idempotency key or duplicate detection at the business-key level.
 
-## 5. Đã được xác nhận (*acknowledged*): kết thúc nghĩa vụ giao của lượt nhận
+## 5. Acknowledged (*acknowledged*): Ending Delivery Responsibility for That Attempt
 
-ACK là tín hiệu từ client/JMS session để broker biết message đã được nhận/xử lý theo **điều kiện acknowledgment mode hoặc transaction**.
+ACK is a signal from the client/JMS session informing the broker that the message was received/processed under the **conditions of the acknowledgment mode or transaction**.
 
-Với queue, sau khi ACK có hiệu lực:
+For a queue, once an ACK takes effect:
 
-- Broker không còn cần giao tiếp message đó cho consumer khác trong queue.
-- Trạng thái số message **outstanding** của queue giảm.
-- Bộ đếm acknowledged/dequeued có thể tăng, theo định nghĩa của broker và metric cụ thể.
-- Dữ liệu vật lý có thể được xóa/dọn bất đồng bộ; **“đã ACK” là trạng thái logic**, không đồng nhất với mọi byte đã xóa khỏi storage.
+- The broker no longer needs to deliver that message to other consumers on that queue.
+- The queue's **outstanding** message count decreases.
+- Acknowledged/dequeued counters can increment, depending on the broker and specific metric definitions.
+- Physical data may be deleted/reclaimed asynchronously; **“ACKed” is a logical state**, not identical to every byte being wiped from storage immediately.
 
-Cần phân biệt **ACK của JMS** và **xác nhận nghiệp vụ**. Broker chỉ biết một cơ chế xác nhận giao nhận; nó không tự xác minh lệnh chuyển khoản đã được ghi đúng, email đã gửi hay database đã commit.
+Distinguish **JMS ACK** from **business confirmation**. The broker only understands a delivery acknowledgment mechanism; it does not verify that a bank transfer was recorded properly, an email was sent, or a database committed.
 
 ```mermaid
 sequenceDiagram
@@ -191,25 +191,25 @@ sequenceDiagram
     participant C as JMS consumer
     participant D as Database
     B->>C: Dispatch M001
-    Note over B: M001 đang giao / unacked
-    C->>D: Ghi kết quả đơn hàng
-    D-->>C: Commit thành công
-    C->>B: ACK hoặc JMS commit
-    Note over B: M001 đã xác nhận
+    Note over B: M001 in-flight / unacked
+    C->>D: Write order result
+    D-->>C: Commit succeeded
+    C->>B: ACK or JMS commit
+    Note over B: M001 acknowledged
 ```
 
-Trong khoảng giữa database commit và broker ACK, nếu consumer gặp lỗi, broker có thể phát lại M001. Đây là lý do các handler giao dịch quan trọng cần **idempotency** hoặc **transactional outbox/inbox**, chứ không chỉ dựa vào cờ `JMSRedelivered`.
+In the window between database commit and broker ACK, if the consumer fails, the broker can redeliver M001. This is why critical transactional handlers need **idempotency** or **transactional outbox/inbox**, rather than relying solely on the `JMSRedelivered` flag.
 
-### 5.1. Các acknowledgment mode của JMS
+### 5.1. JMS Acknowledgment Modes
 
-| Cách tạo session | Khi nào/như thế nào xác nhận | Rủi ro và cách dùng |
+| Session creation | When/how it acknowledges | Risks and usage |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider tự xác nhận khi `receive()` kết thúc thành công hoặc callback listener hoàn thành thành công theo JMS semantics | Với `receive()`, nghiệp vụ xử lý sau khi hàm trả về nên có thể thất bại **sau khi đã ACK** |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` | Trong JMS session thông thường, lời gọi ACK xác nhận **toàn bộ các message đã được consume trong session** đến thời điểm đó; không phải ACK riêng đúng một message |
-| `DUPS_OK_ACKNOWLEDGE` | Provider được phép xác nhận theo lô/chậm | Có thể gặp giao lặp trong trường hợp failure; không thích hợp nếu ứng dụng suy diễn exactly-once |
-| `SESSION_TRANSACTED` | Gọi `session.commit()` để commit nhận/gửi; `rollback()` để hủy transaction | Phù hợp kiểm soát ranh giới xử lý message; không tự làm transaction database và JMS thành một giao dịch chung |
+| `AUTO_ACKNOWLEDGE` | Provider automatically acknowledges when `receive()` completes successfully or listener callback finishes normally per JMS semantics | With `receive()`, business work done after the call returns can fail **after ACK already occurred** |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` | In a standard JMS session, acknowledging confirms **all messages consumed so far in that session**, not just one specific message |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may acknowledge lazily/in batches | Can encounter duplicates on failure; unsuitable if the application assumes exactly-once |
+| `SESSION_TRANSACTED` | Call `session.commit()` to commit receives/sends; `rollback()` to abort transaction | Suitable for controlling message-processing boundaries; does not merge DB and JMS transactions into one atomic transaction |
 
-**Ví dụ bẫy của `CLIENT_ACKNOWLEDGE`:**
+**Trap example with `CLIENT_ACKNOWLEDGE`:**
 
 ```java
 Session session = connection.createSession(
@@ -221,15 +221,15 @@ Message first = consumer.receive(5_000);
 Message second = consumer.receive(5_000);
 
 if (second != null) {
-    // Theo semantics CLIENT_ACKNOWLEDGE của JMS session,
-    // xác nhận cả first (nếu đã consume) và second.
+    // Per JMS session CLIENT_ACKNOWLEDGE semantics,
+    // acknowledges both first (if consumed) and second.
     second.acknowledge();
 }
 ```
 
-Nếu ứng dụng muốn xác nhận độc lập từng nghiệp vụ, thiết kế số session/transaction phù hợp; không giả định gọi `acknowledge()` trên một instance chỉ xác nhận instance đó.
+If an application wants to acknowledge each business item independently, design the number of sessions/transactions appropriately; never assume calling `acknowledge()` on one instance only acknowledges that instance.
 
-### 5.2. Consumer transaction và thời điểm thật sự rời queue
+### 5.2. Consumer Transactions and When Messages Truly Leave the Queue
 
 ```java
 Session session = connection.createSession(
@@ -240,21 +240,21 @@ MessageConsumer consumer = session.createConsumer(queue);
 Message message = consumer.receive(5_000);
 if (message != null) {
     try {
-        processOrder(message); // Logic nghiệp vụ của ứng dụng
-        session.commit();      // Broker xử lý commit receive.
+        processOrder(message); // Application business logic
+        session.commit();      // Broker processes receive commit.
     } catch (Exception failure) {
-        session.rollback();    // Message có thể được giao lại.
+        session.rollback();    // Message may be redelivered.
     }
 }
 ```
 
-Ở đây, lời gọi `processOrder` là pseudocode. Nếu nó ghi database qua một transaction riêng thì **JMS commit và DB commit không nguyên tử**. Ứng dụng phải xử lý tình huống database commit rồi JMS rollback, hoặc cân nhắc XA khi hệ thống thực sự yêu cầu và các thành phần đều hỗ trợ.
+Here, `processOrder` is pseudocode. If it writes to a database in a separate transaction, then **JMS commit and DB commit are not atomic**. The application must handle the case where the DB commits and JMS rolls back, or evaluate XA when the system truly requires it and all components support it.
 
-## 6. Thực hành Java: nhìn thấy chuyển trạng thái và redelivery
+## 6. Java Practice: Observing State Transitions and Redelivery
 
-Thí nghiệm này dùng **ActiveMQ Classic JMS client** qua OpenWire, có thể chạy với ActiveMQ Classic hoặc Artemis có cấu hình OpenWire acceptor và quyền tạo/ghi/đọc queue. Chọn broker thử nghiệm không có consumer khác tranh cùng queue.
+This experiment uses the **ActiveMQ Classic JMS client** over OpenWire and can run against ActiveMQ Classic or Artemis configured with an OpenWire acceptor and permissions to create/write/read queues. Choose a test broker with no other consumers competing on the same queue.
 
-### 6.1. Dependency Maven
+### 6.1. Maven Dependency
 
 ```xml
 <dependencies>
@@ -266,11 +266,11 @@ Thí nghiệm này dùng **ActiveMQ Classic JMS client** qua OpenWire, có thể
 </dependencies>
 ```
 
-Đây là phiên bản minh họa; trong dự án thực tế dùng dependency được phê duyệt theo Java/JMS version và ma trận hỗ trợ. `activemq-client` 5.x sử dụng các kiểu `javax.jms` trong ví dụ.
+This is an illustrative version; in real projects, use the dependency approved for your Java/JMS version and support matrix. `activemq-client` 5.x uses the `javax.jms` types shown in the example.
 
-### 6.2. Chương trình hoàn chỉnh
+### 6.2. Complete Program
 
-Tạo `MessageLifecycleDemo.java`:
+Create `MessageLifecycleDemo.java`:
 
 ```java
 import java.util.UUID;
@@ -303,14 +303,14 @@ public final class MessageLifecycleDemo {
                 : factory.createConnection(username, password);
 
         try {
-            // Đặt prefetch = 1 trong URL để dễ quan sát một message.
+            // Set prefetch = 1 in URL to easily observe a single message.
             Session sender = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             Session receiver = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
 
             try {
-                // Tên queue riêng để tránh dữ liệu từ các lần chạy trước.
+                // Unique queue name to avoid leftover data from prior runs.
                 String queueName = "demo.lifecycle."
                         + UUID.randomUUID().toString();
                 Queue sendQueue = sender.createQueue(queueName);
@@ -325,7 +325,7 @@ public final class MessageLifecycleDemo {
 
                 producer.send(outgoing);
                 sender.commit();
-                System.out.println("1. SEND COMMIT: message đã vào queue.");
+                System.out.println("1. SEND COMMIT: message entered the queue.");
 
                 MessageConsumer consumer =
                         receiver.createConsumer(receiveQueue);
@@ -334,22 +334,22 @@ public final class MessageLifecycleDemo {
                 Message first = consumer.receive(15_000L);
                 if (first == null) {
                     throw new IllegalStateException(
-                            "Không nhận được message lần đầu");
+                            "Did not receive message on first attempt");
                 }
 
                 logDelivery("2. FIRST RECEIVE", first);
                 receiver.rollback();
-                System.out.println("3. ROLLBACK: chưa ACK, cần redelivery.");
+                System.out.println("3. ROLLBACK: not ACKed, redelivery needed.");
 
                 Message second = consumer.receive(15_000L);
                 if (second == null) {
                     throw new IllegalStateException(
-                            "Không nhận được message sau rollback");
+                            "Did not receive message after rollback");
                 }
 
                 logDelivery("4. SECOND RECEIVE", second);
                 receiver.commit();
-                System.out.println("5. RECEIVE COMMIT: đã ACK.");
+                System.out.println("5. RECEIVE COMMIT: ACKed.");
 
                 Message third = consumer.receive(1_000L);
                 System.out.println("6. QUEUE EMPTY FOR TEST: "
@@ -386,130 +386,130 @@ public final class MessageLifecycleDemo {
 }
 ```
 
-Chạy với broker Classic mặc định (hoặc truyền URL Artemis OpenWire tương ứng):
+Run against a default Classic broker (or pass the corresponding Artemis OpenWire URL):
 
 ```bash
 java -cp "target/classes:target/dependency/*" \
     MessageLifecycleDemo "tcp://localhost:61616?jms.prefetchPolicy.queuePrefetch=1"
 ```
 
-Lệnh trên minh họa **classpath kiểu Unix** khi các dependency đã được sao chép vào `target/dependency`; trên Windows dùng dấu `;` phân cách classpath, hoặc chạy trực tiếp bằng Maven Exec Plugin nếu dự án đã cấu hình. Chương trình yêu cầu broker đang chạy, cho phép tạo queue theo quyền được cấp.
+The command shows **Unix-style classpath** syntax assuming dependencies have been copied into `target/dependency`; on Windows use `;` as the classpath separator, or run directly via the Maven Exec Plugin if configured. The program requires a running broker that permits creating queues under the granted credentials.
 
-**Diễn biến mong đợi:**
+**Expected progression:**
 
-| Bước | Trạng thái message | Hành động cần quan sát |
+| Step | Message state | Action to observe |
 |---|---|---|
-| `sender.commit()` | Ready/pending (nếu chưa có consumer) | Queue nhận 1 message persistent |
-| `receiver.receive()` | In-flight, chưa xác nhận | Broker có lượt dispatch chưa ACK |
-| `receiver.rollback()` | Không ACK; đi vào retry/redelivery | Broker cần giao lại theo policy |
-| `receiver.receive()` lần 2 | In-flight lần tiếp theo | Thường `JMSRedelivered=true`; `JMSXDeliveryCount` có thể tăng nếu provider hỗ trợ |
-| `receiver.commit()` | Acknowledged | Message không còn cần được giao từ queue thử nghiệm |
-| `receive()` lần 3 trả `null` | Queue không còn message để giao trong cửa sổ kiểm tra | Chỉ chứng minh đối với queue riêng của thí nghiệm |
+| `sender.commit()` | Ready/pending (if no consumer yet) | Queue holds 1 persistent message |
+| `receiver.receive()` | In-flight, unacknowledged | Broker has an unacked dispatch |
+| `receiver.rollback()` | Not ACKed; enters retry/redelivery | Broker must redeliver per policy |
+| 2nd `receiver.receive()` | In-flight on next attempt | Typically `JMSRedelivered=true`; `JMSXDeliveryCount` may increment if supported by provider |
+| `receiver.commit()` | Acknowledged | Message no longer needs delivery from the test queue |
+| 3rd `receive()` returns `null` | Queue has no message to deliver within check window | Proves this only for the isolated test queue |
 
-**Cảnh báo đo đạc:** `JMSXDeliveryCount` là header/property liên quan lần giao mà mức hỗ trợ có thể khác giữa client/broker; không tự dùng nó làm chuẩn duy nhất cho kết luận dữ liệu đã được xử lý chính xác. Khi không có thuộc tính, ví dụ in `n/a`.
+**Measurement warning:** `JMSXDeliveryCount` is a delivery-related header/property whose level of support varies across clients/brokers; do not use it as the sole basis for concluding data was processed accurately. When the property is absent, the example prints `n/a`.
 
-Không nên biến bước cuối thành khẳng định broker đã ngay lập tức xóa sạch mọi record trên đĩa. Nó chỉ thể hiện không còn message sẵn sàng được nhận ở thời điểm đó.
+Do not turn the final step into a claim that the broker immediately erased every record from disk. It only shows no messages are ready to be received at that moment.
 
-### 6.3. Bài tập nâng cao: cố tình để consumer chết trước ACK
+### 6.3. Advanced Exercise: Intentionally Kill the Consumer Before ACK
 
-Sửa chương trình để chỉ gửi một lần, lưu lại tên queue cố định phục vụ bài thực hành và **đóng kết nối hoặc dừng tiến trình sau khi nhận nhưng trước khi commit**. Chạy một consumer mới để nhận lại message. Cần theo dõi broker và log:
+Modify the program to send only once, keep a fixed queue name for the exercise, and **close the connection or terminate the process after receiving but before committing**. Start a new consumer to receive the message again. Watch the broker and logs:
 
-- Message đã dispatch bao nhiêu lần?
-- Nó được giao lại ngay hay chậm một khoảng?
-- `JMSRedelivered` có được đánh dấu?
-- Nếu nhiều consumer, consumer mới có được chọn không?
-- Khi bật giới hạn retry, message đi đâu sau nhiều lần rollback?
+- How many times was the message dispatched?
+- Was it redelivered immediately or after a delay?
+- Was `JMSRedelivered` marked?
+- With multiple consumers, could the other consumer be chosen?
+- When a retry limit is enabled, where does the message go after repeated rollbacks?
 
-Trên môi trường production, chỉ thực hiện failure injection bằng queue và data giả lập.
+In production environments, only perform failure injection using dedicated test queues and synthetic data.
 
-## 7. Đọc metric trong ActiveMQ Classic và Artemis
+## 7. Reading Metrics in ActiveMQ Classic and Artemis
 
 ### 7.1. ActiveMQ Classic
 
-Classic thường cung cấp các bộ đếm qua JMX, Web Console và công cụ monitoring:
+Classic typically exposes counters via JMX, the Web Console, and monitoring tools:
 
-| Metric thường gặp | Cách diễn giải | Cần tránh nhầm |
+| Common metric | How to interpret | Pitfalls to avoid |
 |---|---|---|
-| `QueueSize` | Độ sâu destination/queue theo định nghĩa của Classic | Không mặc định hoàn toàn trùng số pending-ready hoặc bao gồm mọi in-flight ở mọi phiên bản |
-| `InFlightCount` | Số message đã dispatch nhưng đang đợi acknowledgment | Có thể bao gồm message nằm trong prefetch buffer |
-| `DispatchCount` | Tổng số lượt dispatch | Có thể tăng khi redelivery, không phải số message nghiệp vụ duy nhất |
-| `DequeueCount` | Số message đã rời queue theo cơ chế dequeue/ack | Không được đồng nhất với số nghiệp vụ thành công trong DB |
-| `EnqueueCount` | Tổng lượt enqueue vào destination | Không phản ánh trực tiếp số message còn tồn |
-| `ConsumerCount` | Số consumer hiện có | Không nói lên consumer đang xử lý được bao nhiêu message/giây |
+| `QueueSize` | Destination/queue depth per Classic's definition | Do not assume it always equals pending-ready or includes every in-flight in all versions |
+| `InFlightCount` | Messages dispatched but awaiting acknowledgment | Can include messages sitting in the prefetch buffer |
+| `DispatchCount` | Total dispatch attempts | Can rise during redeliveries; not unique business messages |
+| `DequeueCount` | Messages removed from the queue via dequeue/ack mechanisms | Do not equate with successful business operations in the DB |
+| `EnqueueCount` | Total enqueues into the destination | Does not directly reflect remaining message count |
+| `ConsumerCount` | Current number of consumers | Does not indicate how many messages/sec consumers can process |
 
-**Quan trọng:** Các MBean/metric có thể được tổng hợp hoặc định nghĩa khác nhau tùy phiên bản và loại destination. Để kết luận chính xác, nên so khớp số liệu với bài kiểm thử có xác định message ID, kiểm tra broker version và documentation tương ứng.
+**Important:** MBeans/metrics can be aggregated or defined differently depending on version and destination type. To draw accurate conclusions, cross-check numbers against a test using known message IDs, verify the broker version, and check the corresponding documentation.
 
 ### 7.2. ActiveMQ Artemis
 
-Artemis quản lý message theo **address/queue** và cung cấp qua management API/JMX/console:
+Artemis manages messages by **address/queue** and exposes metrics via its management API/JMX/console:
 
-| Queue metric thường gặp | Ý nghĩa thực dụng |
+| Common queue metric | Practical meaning |
 |---|---|
-| `MessageCount` | Tổng số message thuộc queue theo định nghĩa management của Artemis; khi vận hành cần kiểm tra thành phần delivering/scheduled có được tính trong phiên bản đang chạy |
-| `DeliveringCount` | Số message đang được delivery, chưa hoàn tất acknowledgment của queue |
-| `MessagesAdded` | Bộ đếm message được thêm vào queue |
-| `MessagesAcknowledged` | Bộ đếm message được acknowledgment |
-| `ScheduledCount` | Message đang được lập lịch, chưa tới hạn giao |
-| `ConsumerCount` | Số consumer kết nối với queue |
+| `MessageCount` | Total messages belonging to the queue per Artemis management definition; in operations, verify whether delivering/scheduled items are included in the running version |
+| `DeliveringCount` | Messages currently being delivered, awaiting queue acknowledgment |
+| `MessagesAdded` | Counter of messages added to the queue |
+| `MessagesAcknowledged` | Counter of acknowledged messages |
+| `ScheduledCount` | Messages scheduled for later, not yet due for delivery |
+| `ConsumerCount` | Number of consumers connected to the queue |
 
-Đừng xây công thức chung kiểu **`pending = MessageCount - DeliveringCount`** rồi áp dụng cho mọi dashboard, vì `MessageCount`, scheduled messages, paging, expiry, DLQ và thống kê của client có phạm vi định nghĩa khác nhau. Phép trừ chỉ có ý nghĩa khi **đã xác minh rõ** metric tổng chứa đúng tập in-flight cần trừ, không bị trùng và cùng thời điểm lấy mẫu.
+Do not build a universal formula like **`pending = MessageCount - DeliveringCount`** and apply it across every dashboard, because `MessageCount`, scheduled messages, paging, expiry, DLQs, and client statistics have different scopes. Subtraction is only meaningful once you **explicitly verify** that the total metric includes the exact in-flight set being subtracted, with no overlap, sampled at the same instant.
 
-### 7.3. Ví dụ số liệu có thể giải thích đúng
+### 7.3. Example of Correctly Interpreting Numbers
 
-Giả sử quan sát 10 message riêng biệt đi vào một queue thử nghiệm trong một khoảng ngắn:
+Suppose you observe 10 distinct messages entering a test queue over a short window:
 
-- 10 message đã được broker tiếp nhận/commit.
-- 4 message được dispatch tới consumer.
-- Trong 4 message đó, 3 message đã nhận ACK/commit; 1 message vẫn chưa ACK.
-- 6 message chưa được dispatch.
+- 10 messages were accepted/committed by the broker.
+- 4 messages were dispatched to consumers.
+- Out of those 4, 3 received ACK/commit; 1 remains unacked.
+- 6 messages have not yet been dispatched.
 
-Ở **mô hình logic đơn giản, không có retry/TTL/DLQ**, kết quả là:
+In a **simple logical model without retries/TTL/DLQ**, the breakdown is:
 
-| Nhóm | Số lượng |
+| Group | Count |
 |---|---:|
-| Đang chờ sẵn sàng | 6 |
-| Đang giao, chờ ACK | 1 |
-| Đã ACK | 3 |
-| Tổng message từng được gửi thành công | 10 |
-| Tổng message chưa hoàn tất tại queue | 7 |
+| Pending ready | 6 |
+| In-flight, awaiting ACK | 1 |
+| ACKed | 3 |
+| Total messages ever sent successfully | 10 |
+| Total messages incomplete on the queue | 7 |
 
-Không có lý do gì để diễn giải “đã dispatch 4” thành “đã xử lý xong 4”. Cũng không nên lấy bảng logic này làm định nghĩa mặc định của tất cả metric có tên `QueueSize` hoặc `MessageCount`.
+There is no reason to interpret “4 dispatched” as “4 processed.” Nor should this logical table be treated as the default definition of every metric named `QueueSize` or `MessageCount`.
 
-### 7.4. Công thức giám sát nên dùng đúng ngữ cảnh
+### 7.4. Monitoring Formulas Used in Proper Context
 
-**Mức logic đối với một queue và một khoảng thử không có expiry/DLQ/rollback:**
+**At the logical level for one queue over a test window without expiry/DLQ/rollback:**
 
 \[
 N_{\text{accepted}} = N_{\text{ready}} + N_{\text{in-flight}} + N_{\text{acknowledged}}
 \]
 
-**Khi có retry, expiration, DLQ, subscription và nhiều snapshot**, công thức này không đủ vì các event khác nhau có thể tăng bộ đếm dispatch nhiều lần và message có thể rời queue theo nhiều lý do. Muốn dựng luồng đối soát đáng tin cậy, hãy lưu `eventId` và phân nhóm kết quả nghiệp vụ theo **ID duy nhất**, đồng thời đối chiếu các event `sent / delivered / committed / moved-to-DLQ / expired`.
+**When retries, expiration, DLQs, subscriptions, and multiple snapshots exist**, this formula is insufficient because different events can increment dispatch counters multiple times and messages can leave the queue for various reasons. To build reliable reconciliation, store `eventId`, group business outcomes by **unique ID**, and cross-reference `sent / delivered / committed / moved-to-DLQ / expired` events.
 
-Để đo **tốc độ ACK**, có thể lấy chênh lệch của một counter acknowledgment tăng dần trong hai lần lấy mẫu:
+To measure **ACK rate**, take the difference of a monotonically increasing acknowledgment counter across two samples:
 
 \[
 \text{ACK rate} \approx \frac{\Delta \text{AcknowledgedCount}}{\Delta t}
 \]
 
-Nhưng phải chắc counter không vừa reset khi broker restart và phép đo không trộn queue khác hoặc một loại dequeue khác.
+However, ensure the counter did not just reset on a broker restart and that the measurement does not mix different queues or other dequeue types.
 
-## 8. Khi acknowledgment thất bại: redelivery, DLQ và timeout
+## 8. When Acknowledgment Fails: Redelivery, DLQ, and Timeouts
 
-Hãy xét một payment consumer:
+Consider a payment consumer:
 
 ```text
-M101 -> dispatch -> xử lý thất bại -> rollback
-     -> chờ retry 1 giây -> dispatch lại
-     -> xử lý thất bại -> rollback
-     -> chờ retry 2 giây -> dispatch lại
-     -> vượt giới hạn -> chuyển sang DLQ
+M101 -> dispatch -> processing fails -> rollback
+     -> wait retry 1 second -> redeliver
+     -> processing fails -> rollback
+     -> wait retry 2 seconds -> redeliver
+     -> limit exceeded -> move to DLQ
 ```
 
-**DLQ không phải trạng thái “ACK thành công”.** Message rời khỏi queue nguồn theo chính sách dead-letter vì không thể xử lý sau một số lần thử; một queue DLQ khác vẫn giữ message chờ điều tra hoặc phát lại thủ công.
+**DLQ is not a “successful ACK” state.** The message leaves the source queue per dead-letter policy because it could not be processed after a set number of attempts; a separate DLQ queue retains the message for investigation or manual replay.
 
-### 8.1. Ví dụ cấu hình Artemis
+### 8.1. Example Artemis Configuration
 
-Trong `broker.xml`, có thể định nghĩa riêng address/queue DLQ và retry policy:
+In `broker.xml`, you can define a DLQ address/queue and retry policy:
 
 ```xml
 <address-settings>
@@ -536,65 +536,65 @@ Trong `broker.xml`, có thể định nghĩa riêng address/queue DLQ và retry 
 </addresses>
 ```
 
-Đây là **hai phần cấu hình cần đặt vào đúng phần tử cha tương ứng** của `broker.xml`. Trong ví dụ, queue `orders.in` nhận message nghiệp vụ và queue `DLQ` nhận message quá số lần giao theo policy. Hệ thống thực tế có thể dùng dead-letter address/queue riêng cho từng nhóm nghiệp vụ, nhưng phải xác định rõ naming, quyền đọc, khả năng quan sát và cách redrive.
+These are **two configuration sections that must be placed inside their respective parent elements** in `broker.xml`. In the example, queue `orders.in` receives business messages and queue `DLQ` receives messages exceeding delivery attempts per policy. Production systems may use separate dead-letter addresses/queues per business domain, but naming, read permissions, observability, and redrive procedures must be clearly defined.
 
-Các mục cần kiểm thử:
+Items to test:
 
-1. Một message lỗi được giao lại bao nhiêu lần (kể cả lượt đầu)?
-2. Thời gian giữa các lần giao có đúng policy?
-3. Khi hết số lần thử, message biến mất khỏi queue nguồn và xuất hiện đúng queue DLQ chưa?
-4. Message có giữ được business key, lý do lỗi và đủ dữ liệu để xử lý lại không?
-5. Nếu worker restart, bộ đếm delivery có được duy trì theo cấu hình và phiên bản đang dùng không?
+1. How many times is a failing message delivered (including the first attempt)?
+2. Does the delay between attempts match the policy?
+3. Once attempts are exhausted, does the message disappear from the source queue and appear in the right DLQ?
+4. Does the message retain its business key, failure reason, and enough data for reprocessing?
+5. If the worker restarts, is the delivery counter preserved per your configuration and broker version?
 
-Classic có chính sách redelivery và dead-letter riêng, có thể phụ thuộc vào client/`RedeliveryPolicy` và `deadLetterStrategy`. Không sao chép XML Artemis sang Classic hoặc giả định cùng một tham số có hiệu lực giống nhau.
+Classic has its own redelivery and dead-letter policies, which may depend on client/`RedeliveryPolicy` and `deadLetterStrategy`. Do not copy Artemis XML to Classic or assume identical parameters have identical effects.
 
-### 8.2. “Timeout” nào có thể dẫn tới phát lại?
+### 8.2. Which “Timeout” Can Trigger Redelivery?
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Timeout chờ nhận**: `consumer.receive(5000)` trả `null` nếu không có message; không có nghĩa một message đã giao bị rollback.
-- **Timeout nghiệp vụ**: lời gọi HTTP/DB của consumer hết giờ; chỉ khi ứng dụng rollback/recover/để session mất thì nó mới ảnh hưởng acknowledgment.
-- **Phát hiện connection bị hỏng**: broker/client nhận biết kết nối không hợp lệ qua cơ chế transport/heartbeat và quản lý lại lượt giao.
-- **Transaction timeout** (nếu được quản lý): một transaction có thể bị hủy, kéo theo redelivery theo policy.
+- **Receive wait timeout**: `consumer.receive(5000)` returns `null` when no message arrives; it does not mean a delivered message was rolled back.
+- **Business timeout**: the consumer's HTTP/DB call times out; it only affects acknowledgment if the application rolls back, recovers, or lets the session drop.
+- **Broken connection detection**: broker/client detects an invalid connection via transport/heartbeat mechanisms and re-manages the delivery.
+- **Transaction timeout** (if managed): a transaction can be aborted, triggering redelivery per policy.
 
-Nếu chỉ thấy log “timeout” mà không biết nó thuộc loại nào thì chưa thể kết luận trạng thái message đã thay đổi.
+Seeing only “timeout” in a log without knowing which kind it is does not prove that message state changed.
 
-## 9. Thiết kế xử lý nghiệp vụ để trạng thái đáng tin
+## 9. Designing Business Processing for Reliable State
 
-### 9.1. Tình huống một: ACK quá sớm dẫn tới mất cơ hội retry
+### 9.1. Scenario One: ACKing Too Early Loses Retry Opportunities
 
-Một consumer đồng bộ có thể viết:
+A synchronous consumer might be written as:
 
 ```java
 Session s = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 Message m = consumer.receive(5_000L);
 
-// Nếu receive trả thành công, ACK tự động có thể đã hoàn tất.
-// Bước sau mới gọi database:
-savePaymentToDatabase(m); // Có thể lỗi, nhưng broker không còn retry.
+// If receive returns normally, automatic ACK may already be complete.
+// Only afterward does it call the database:
+savePaymentToDatabase(m); // May fail, yet the broker will no longer retry.
 ```
 
-Ví dụ này diễn giải **thứ tự nghiệp vụ** và giả định `consumer` đã được tạo từ `s`. Nếu có rủi ro lỗi sau khi nhận, ưu tiên chiến lược ack/transaction gắn với thời điểm handler hoàn tất và có cơ chế khôi phục/idempotency.
+This example illustrates **business ordering** and assumes `consumer` was created from `s`. If failure risk exists after receiving, prefer an ack/transaction strategy tied to handler completion along with recovery/idempotency mechanisms.
 
-### 9.2. Tình huống hai: DB commit xong nhưng broker chưa nhận ACK
+### 9.2. Scenario Two: DB Committed, Broker Has Not Received ACK
 
 ```text
-Broker dispatch M501
-  -> Worker ghi DB, COMMIT DB thành công
-  -> Worker crash trước JMS COMMIT
-  -> Broker redeliver M501
-  -> Worker khác thấy M501 lần nữa
+Broker dispatches M501
+  -> Worker writes DB, DB COMMIT succeeds
+  -> Worker crashes before JMS COMMIT
+  -> Broker redelivers M501
+  -> Another worker sees M501 again
 ```
 
-Nếu handler thực hiện lại một khoản thanh toán không kiểm tra trùng, nguy cơ bị tính tiền hai lần. Giải pháp thông dụng:
+If the handler executes a payment again without checking for duplicates, it risks double charging. Common solution:
 
-1. Gắn `eventId` hoặc transaction ID duy nhất và ổn định.
-2. Lưu dấu đã xử lý bằng unique constraint/index trong DB; đặt thay đổi nghiệp vụ và cập nhật trạng thái inbox trong **cùng DB transaction**.
-3. Nếu `eventId` đã được ghi nhận thành công, bỏ qua side effect và ACK JMS cho lần giao hiện tại.
-4. Theo dõi DLQ và chủ động redrive có kiểm soát; không replay mù các message có side effect.
+1. Attach a unique, stable `eventId` or transaction ID.
+2. Record processed status using a unique constraint/index in the DB; keep business changes and inbox state updates in the **same DB transaction**.
+3. If `eventId` was already recorded as successful, skip side effects and ACK JMS for the current delivery.
+4. Monitor the DLQ and perform controlled redrives proactively; never blindly replay messages with side effects.
 
-Một kiểu triển khai inbox đơn giản:
+A simple inbox pattern:
 
 ```sql
 CREATE TABLE processed_events (
@@ -603,9 +603,9 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong DB transaction, handler chèn `event_id` duy nhất và chỉ áp dụng side effect nếu chèn thành công. **Đây là phác thảo nguyên tắc**, cần xử lý isolation/concurrency, duplicate-key và tương tác với hệ thống ngoài như payment gateway tùy use case.
+Inside the DB transaction, the handler inserts the unique `event_id` and applies side effects only if the insert succeeds. **This is a conceptual outline**; isolation/concurrency, duplicate-key errors, and external interactions like payment gateways must be handled per use case.
 
-### 9.3. Tình huống ba: topic có nhiều subscription khác trạng thái
+### 9.3. Scenario Three: Topic With Subscriptions in Different States
 
 ```text
 Topic = orders.events
@@ -614,90 +614,90 @@ Subscription billing:
   Event E1 -> ACK
 
 Subscription analytics:
-  Event E1 -> IN-FLIGHT, chưa ACK
+  Event E1 -> IN-FLIGHT, unacked
 
 Subscription audit (durable, offline):
   Event E1 -> PENDING
 ```
 
-Một dashboard chỉ xem subscription billing sẽ đưa ra kết luận thiếu về “toàn bộ topic đã xử lý”. Khi đánh giá pub/sub, **monitor từng subscription queue**, không chỉ address/topic tổng.
+A dashboard checking only the billing subscription would draw the incomplete conclusion that “the entire topic has finished processing.” When evaluating pub/sub, **monitor each subscription queue**, not just the aggregate address/topic.
 
-### 9.4. Tình huống bốn: queue depth thấp nhưng độ trễ vẫn cao
+### 9.4. Scenario Four: Low Queue Depth Yet High Latency
 
-Nếu consumer có prefetch lớn, broker đã dispatch nhiều message vào client buffer. Queue ready giảm, nhưng message chờ trong local buffer và chưa được xử lý nghiệp vụ. Cần đồng thời quan sát:
+If a consumer has a large prefetch, the broker has already dispatched many messages into the client buffer. The ready queue drops, yet messages sit in the local buffer awaiting business execution. Observe simultaneously:
 
 - ready/pending;
 - delivering/in-flight;
-- tốc độ ACK hoặc dequeue;
-- thời gian xử lý thực tế của handler;
-- tuổi của message lâu nhất và tốc độ tăng backlog;
-- số consumer và prefetch/credit;
-- redelivery, DLQ, scheduled và paging.
+- ACK or dequeue rate;
+- actual handler processing duration;
+- age of oldest message and backlog growth rate;
+- consumer count and prefetch/credit;
+- redelivery, DLQ, scheduled, and paging.
 
-Một metric riêng lẻ không cho thấy toàn bộ bức tranh.
+No single metric shows the complete picture.
 
-## 10. Checklist chẩn đoán theo triệu chứng
+## 10. Symptom-Based Diagnostic Checklist
 
-| Triệu chứng | Khả năng liên quan đến trạng thái | Kiểm tra tiếp |
+| Symptom | Likely state-related cause | What to check next |
 |---|---|---|
-| Queue ready tăng liên tục | Message đến nhanh hơn khả năng dispatch/consume | Consumer count, filter/selector, flow control, lỗi connect, throughput |
-| Ready thấp nhưng in-flight cao | Message đã dispatch, nằm ở buffer hoặc handler chậm | Prefetch, xử lý DB/HTTP, transaction chưa commit |
-| Dispatch tăng nhanh, ACK tăng ít | Retry hoặc consumer không xác nhận | Rollback/error logs, dead-letter policy, processing time |
-| Message lặp lại sau restart | Lượt giao trước chưa được commit/ACK hoặc producer gửi lại | `JMSRedelivered`, `eventId`, log commit, connection failover |
-| Queue nguồn giảm nhưng nghiệp vụ chưa thành công | Có thể ACK quá sớm, expiry hoặc chuyển sang DLQ | ACK mode, DLQ, expiry address, application audit |
-| Topic có subscriber nhận, subscriber khác không | Mỗi subscription có queue/vòng đời riêng | Durable subscription, selector, online/offline, multicast routing |
-| Broker hiển thị message count khác phép trừ thủ công | Metric có phạm vi khác nhau; scheduled/paging và snapshot cạnh tranh | Tài liệu version, JMX/management definition, snapshot cùng thời điểm |
+| Ready queue grows continuously | Messages arrive faster than dispatch/consume rate | Consumer count, filter/selector, flow control, connect errors, throughput |
+| Ready is low, but in-flight is high | Messages dispatched, sitting in buffer or slow handler | Prefetch, DB/HTTP processing, uncommitted transactions |
+| Dispatch rises fast, ACK rises little | Retries or consumer failing to acknowledge | Rollback/error logs, dead-letter policy, processing time |
+| Message repeats after restart | Previous delivery not committed/ACKed or producer re-sent | `JMSRedelivered`, `eventId`, commit logs, connection failover |
+| Source queue drops, yet business work did not succeed | Early ACK, expiry, or moved to DLQ | ACK mode, DLQ, expiry address, application audit |
+| On a topic, one subscriber receives while another does not | Each subscription has its own queue/lifecycle | Durable subscription, selector, online/offline, multicast routing |
+| Broker shows a different message count from manual subtraction | Metrics have different scopes; scheduled/paging and racing snapshots | Version docs, JMX/management definitions, synchronized snapshots |
 
-## 11. Bài thực hành quan sát có cấu trúc
+## 11. Structured Observation Lab
 
-Thiết lập một queue `demo.states`, một producer và một consumer, rồi thực hiện từng kịch bản. Lưu `eventId` cho mỗi message và ghi snapshot quản trị trước/sau từng bước.
+Set up a queue `demo.states`, one producer, and one consumer, then run each scenario. Save the `eventId` for every message and capture management snapshots before and after each step.
 
-| Kịch bản | Kết quả trạng thái cần chứng minh |
+| Scenario | State outcome to demonstrate |
 |---|---|
-| Gửi 5 message, chưa chạy consumer | Các message đang chờ, chưa có ACK từ consumer |
-| Khởi động một consumer, prefetch 1, nhận nhưng không ACK | Một message chuyển sang in-flight; các message khác chờ |
-| Rollback message đang giao | Message không hoàn tất; broker lên lịch hoặc thực hiện redelivery |
-| Receive lại và commit | Message được ACK; không nhận lại từ queue đó trong điều kiện bình thường |
-| Đóng kết nối trước khi ACK | Lượt giao chưa xác nhận phải được xử lý lại theo chính sách và tình trạng broker |
-| Chạy hai consumer với prefetch lớn | Có thể có nhiều in-flight hơn số handler đang thực thi thực tế |
-| Dùng message lỗi luôn rollback đến ngưỡng DLQ | Message rời queue nguồn, xuất hiện trong DLQ; không được gọi là xử lý nghiệp vụ thành công |
-| Durable topic có hai subscription, một offline | Một subscription đã ACK trong khi subscription khác vẫn giữ backlog |
+| Send 5 messages with no consumer running | Messages are pending, no consumer ACK yet |
+| Start one consumer with prefetch 1, receive without ACK | One message enters in-flight; the rest remain pending |
+| Roll back the in-flight message | Message does not complete; broker schedules or executes redelivery |
+| Receive again and commit | Message is ACKed; not redelivered from that queue under normal conditions |
+| Close connection before ACK | Unacknowledged delivery must be reprocessed per broker policy and state |
+| Run two consumers with large prefetch | More in-flight messages can exist than actively executing handlers |
+| Use a failing message that always rolls back up to DLQ limit | Message leaves source queue and appears in DLQ; never marked as business success |
+| Durable topic with two subscriptions, one offline | One subscription ACKs while the other retains backlog |
 
-**Cách ghi kết quả:** với mỗi `eventId`, lưu thời điểm publish, dispatch, xử lý nghiệp vụ, rollback/commit, redelivery, chuyển DLQ và tên consumer. So sánh event log với metric broker để hiểu chính xác định nghĩa metric trong môi trường của mình.
+**How to log results:** for each `eventId`, record timestamps for publish, dispatch, business processing, rollback/commit, redelivery, DLQ move, and consumer name. Compare the event log against broker metrics to learn the exact metric definitions in your environment.
 
-## 12. Những ngộ nhận cần loại bỏ
+## 12. Misconceptions to Eliminate
 
-**“Producer `send()` xong nghĩa là consumer đã xử lý.”** Không đúng: message có thể mới nằm ở queue, hoặc transaction gửi còn chưa commit.
+**“Producer finished `send()` means the consumer processed it.”** False: the message may only be in the queue, or the send transaction may not even be committed yet.
 
-**“Queue ready = 0 nghĩa là mọi message đã ACK.”** Không đúng: nhiều message có thể đang in-flight, scheduled, expired hoặc đã vào DLQ.
+**“Ready queue = 0 means all messages are ACKed.”** False: many messages could be in-flight, scheduled, expired, or already moved to the DLQ.
 
-**“Broker dispatch nghĩa là callback `onMessage` đã chạy.”** Không đúng: message có thể vẫn nằm trong prefetch buffer.
+**“Broker dispatched means the `onMessage` callback ran.”** False: the message may still be sitting in the prefetch buffer.
 
-**“ACK chắc chắn chứng minh database đã commit.”** Không đúng: JMS không tự biết kết quả nghiệp vụ bên ngoài broker.
+**“ACK proves the database committed.”** False: JMS has no automatic knowledge of business outcomes outside the broker.
 
-**“Rollback sẽ luôn lập tức giao lại cho cùng consumer.”** Không đúng: phụ thuộc policy, delay, topology, session, prefetch và lựa chọn consumer.
+**“Rollback always immediately redelivers to the same consumer.”** False: it depends on policy, delay, topology, sessions, prefetch, and consumer selection.
 
-**“Message đã ACK thì mọi byte trên ổ đĩa biến mất tức thì.”** Không đúng: trách nhiệm giao nhận được kết thúc về mặt logic; việc tái sử dụng/xóa storage có thể diễn ra sau đó.
+**“Once a message is ACKed, all bytes disappear from disk instantly.”** False: delivery responsibility ends logically; storage reuse/cleanup may occur later.
 
-**“Cùng metric name ở Classic và Artemis là cùng công thức.”** Không nên giả định; cần kiểm tra chính xác broker version, phạm vi queue và ý nghĩa mỗi counter.
+**“The same metric name in Classic and Artemis uses the same formula.”** Never assume this; verify exact broker version, queue scope, and each counter's meaning.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khi `QueueSize` giảm và `InFlightCount` tăng, có thể kết luận đơn hàng đã thanh toán xong chưa? Vì sao?
-2. Với một session `CLIENT_ACKNOWLEDGE` đã nhận hai message, `acknowledge()` trên message thứ hai có ý nghĩa gì?
-3. Vì sao một producer commit thành công và một consumer có `JMSRedelivered=false` vẫn chưa đủ để khẳng định “exactly once business processing”?
-4. Với topic có ba durable subscriber, một subscriber đã ACK và hai subscriber offline, hãy mô tả trạng thái message tương ứng cho từng subscription.
-5. Consumer update DB thành công rồi crash trước JMS commit. Bạn sẽ sử dụng `eventId`, unique constraint và logic ACK thế nào để tránh tác dụng phụ lặp lại?
-6. Hãy thiết kế một bảng giám sát dùng cả ready, delivering, ACK rate, DLQ và tuổi message để phát hiện consumer nghẽn.
+1. When `QueueSize` drops and `InFlightCount` rises, can you conclude orders have finished paying? Why?
+2. With a `CLIENT_ACKNOWLEDGE` session that received two messages, what does calling `acknowledge()` on the second message do?
+3. Why are a successful producer commit and a consumer seeing `JMSRedelivered=false` still insufficient to guarantee “exactly once business processing”?
+4. On a topic with three durable subscribers—one ACKed and two offline—describe the corresponding message state for each subscription.
+5. A consumer updates the DB successfully then crashes before JMS commit. How will you use `eventId`, a unique constraint, and ACK logic to prevent duplicate side effects?
+6. Design a monitoring dashboard combining ready, delivering, ACK rate, DLQ, and message age to detect a stalled consumer.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — semantics của message delivery, acknowledgment và session transaction; đối chiếu phiên bản API đang dùng (`javax.jms` hay `jakarta.jms`).
-- [ActiveMQ Classic – What is the prefetch limit for?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — cơ chế prefetch và message đã dispatch.
-- [ActiveMQ Classic – Redelivery Policy](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — redelivery, poison ACK và DLQ.
-- [ActiveMQ Classic – JMX](https://activemq.apache.org/components/classic/documentation/jmx) — quản trị destination và queue metrics.
-- [ActiveMQ Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html) — address, anycast, multicast và subscription queue.
-- [ActiveMQ Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — rollback, redelivery delay, delivery count và DLQ.
-- [ActiveMQ Artemis – Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html) — quan sát queue, management API và counters.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — message delivery, acknowledgment, and session transaction semantics; check against the API edition in use (`javax.jms` or `jakarta.jms`).
+- [ActiveMQ Classic – What is the prefetch limit for?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for) — prefetch mechanism and dispatched messages.
+- [ActiveMQ Classic – Redelivery Policy](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — redelivery, poison ACK, and DLQ.
+- [ActiveMQ Classic – JMX](https://activemq.apache.org/components/classic/documentation/jmx) — destination management and queue metrics.
+- [ActiveMQ Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html) — addresses, anycast, multicast, and subscription queues.
+- [ActiveMQ Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — rollback, redelivery delay, delivery count, and DLQ.
+- [ActiveMQ Artemis – Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html) — inspecting queues, management API, and counters.
 
-**Ghi nhớ:** Đang chờ là **message chưa được phân phối trong một lượt giao chưa ACK**; đang giao là **đã dispatch nhưng broker chưa hoàn tất xác nhận**; đã ACK là **lượt nhận đã được xác nhận theo JMS/transaction**. Khi đánh giá sức khỏe hệ thống, luôn kết hợp trạng thái broker với kết quả nghiệp vụ, từng subscription và chính sách retry/DLQ.
+**Takeaway:** Pending means **not yet distributed in an unacked delivery attempt**; in-flight means **dispatched, awaiting final broker confirmation**; ACKed means **the receive attempt was confirmed per JMS/transaction rules**. When evaluating system health, always combine broker state with business outcomes, individual subscriptions, and retry/DLQ policies.

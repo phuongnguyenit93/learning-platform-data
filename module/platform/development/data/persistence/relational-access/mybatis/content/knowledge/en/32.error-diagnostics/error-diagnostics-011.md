@@ -1,56 +1,56 @@
-# Thiếu commit hoặc cấu hình sai transaction manager
+# Missing Commit or Misconfigured Transaction Manager
 
-Một lệnh `INSERT` chạy không báo lỗi chưa đủ để kết luận dữ liệu đã được commit. Số dòng tác động chỉ cho biết kết quả của câu lệnh trong giao dịch hiện tại; việc lưu bền vững còn phụ thuộc ai sở hữu giao dịch, ranh giới commit và kết quả cuối cùng của toàn bộ giao dịch đó.
+An `INSERT` statement running without errors is not enough to conclude data has been committed. The affected row count only indicates the statement's outcome within the current transaction; durable persistence also depends on who owns the transaction, commit boundaries, and the final outcome of that entire transaction.
 
-Trong MyBatis thuần, ứng dụng thường chủ động gọi `SqlSession.commit()` khi dùng session không tự động commit. Khi tích hợp MyBatis với Spring, transaction manager của Spring thường sở hữu commit và rollback; thêm lời gọi commit thủ công không phải cách sửa đúng. Nếu transaction manager quản lý sai datasource, phương thức trông như có giao dịch nhưng các thao tác Mapper cần bảo vệ lại không nằm trong giao dịch đó.
+In plain MyBatis, applications normally call `SqlSession.commit()` explicitly when using non-auto-commit sessions. When integrating MyBatis with Spring, Spring's transaction manager typically owns commit and rollback; adding manual commit calls is not the right fix. If the transaction manager manages the wrong datasource, a method can look transactional while the Mapper operations needing protection run outside that transaction.
 
-Bài này hướng dẫn phân biệt thiếu commit, rollback ngoài dự kiến và sai liên kết transaction manager trong ứng dụng Java sử dụng MyBatis.
+This lesson guides distinguishing missing commits, unexpected rollbacks, and miswired transaction managers in Java applications using MyBatis.
 
-## 1. Trước hết xác định ai sở hữu giao dịch
+## 1. First determine who owns the transaction
 
-Có ba mô hình cần phân biệt:
+There are three models to distinguish:
 
-| Mô hình | Thành phần sở hữu ranh giới giao dịch | Cách hoàn tất thông thường |
+| Model | Component owning transaction boundaries | Typical completion |
 | --- | --- | --- |
-| MyBatis thuần, session không auto-commit | Mã ứng dụng sử dụng `SqlSession` | `commit()` khi thành công, `rollback()` khi thất bại |
-| MyBatis thuần, session auto-commit | JDBC connection theo chế độ auto-commit | Các statement được hoàn tất theo chế độ JDBC; không tạo một giao dịch nhiều bước như session thủ công |
-| MyBatis Spring qua Mapper/`SqlSessionTemplate` | Giao dịch Spring khi có ranh giới giao dịch phù hợp | Transaction manager commit hoặc rollback khi kết thúc ranh giới |
+| Plain MyBatis, non-auto-commit session | Application code using `SqlSession` | `commit()` on success, `rollback()` on failure |
+| Plain MyBatis, auto-commit session | JDBC connection in auto-commit mode | Statements complete per JDBC mode; does not form a multi-step transaction like a manual session |
+| MyBatis Spring via Mapper/`SqlSessionTemplate` | Spring transaction when within a matching transaction boundary | Transaction manager commits or rolls back at boundary end |
 
-Ngoài ra, môi trường container hoặc JTA có thể sở hữu giao dịch. Trong trường hợp đó, phải theo mô hình quản lý của môi trường; không suy ra mọi `SqlSession` đều tự quản lý commit theo cùng một cách.
+Additionally, container or JTA environments may own transactions. In those cases, follow the environment's management model; do not assume all `SqlSession` instances manage commits identically.
 
-Một quy tắc điều tra hữu ích là viết rõ:
+A useful investigation rule is to trace explicitly:
 
 ```text
-Lời gọi nghiệp vụ
-    -> Mapper / SqlSession nào?
-    -> SqlSessionFactory nào?
-    -> DataSource nào?
-    -> Transaction manager nào sở hữu connection đó?
-    -> Commit hoặc rollback ở thời điểm nào?
+Business call
+    -> Which Mapper / SqlSession?
+    -> Which SqlSessionFactory?
+    -> Which DataSource?
+    -> Which Transaction manager owns that connection?
+    -> Commit or rollback at what point?
 ```
 
-Nếu chưa trả lời được chuỗi này, việc đổi `autoCommit`, thêm `@Transactional` hay gọi commit ở nhiều chỗ thường chỉ làm hành vi khó quan sát hơn.
+Without answering this chain, toggling `autoCommit`, scattering `@Transactional`, or calling commit in extra places usually only obscures behavior.
 
-## 2. Các biểu hiện dễ bị gom nhầm thành thiếu commit
+## 2. Symptoms easily mistaken for a missing commit
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| MyBatis thuần báo cập nhật một dòng, mở session khác không thấy | Chưa commit, đã rollback khi đóng, hoặc đang đọc sai database/schema |
-| Spring method trả về bình thường nhưng một bước trước vẫn bị rollback | Giao dịch bị đánh dấu rollback-only, exception đã bị bắt hoặc ranh giới ngoài rollback |
-| Bước một vẫn lưu khi bước hai thất bại | Không có giao dịch chung, giao dịch tách biệt hoặc dùng sai transaction manager |
-| Trong kiểm thử thấy dữ liệu, sau kiểm thử không thấy | Kiểm thử giao dịch có thể tự rollback theo cấu hình framework |
-| Đọc ngay từ cùng session thấy dữ liệu nhưng client khác không thấy | Chưa commit hoặc client khác đang đọc snapshot/replica khác |
-| Có `@Transactional` nhưng log cho thấy session không gắn giao dịch | Annotation chưa được áp dụng, sai proxy, thread khác hoặc sai tài nguyên quản lý |
-| Dữ liệu không đổi nhưng không có exception | `UPDATE` có thể tác động `0` dòng; chưa chắc liên quan commit |
-| Đã commit nhưng màn hình vẫn hiển thị bản cũ | Read replica, cache, transaction đọc cũ hoặc ứng dụng đang trỏ môi trường khác |
+| Plain MyBatis reports 1 row updated, another session does not see it | Not committed, rolled back on close, or reading wrong database/schema |
+| Spring method returns normally yet an earlier step rolled back | Transaction marked rollback-only, exception caught, or outer boundary rolled back |
+| Step one remains saved when step two fails | No shared transaction, separate transactions, or wrong transaction manager |
+| Data visible inside test, missing after test | Test transaction may auto-rollback per framework config |
+| Immediately reading on same session sees data, other clients do not | Uncommitted, or other clients read another snapshot/replica |
+| `@Transactional` present yet logs show session not bound to transaction | Annotation not applied, proxy bypassed, different thread, or wrong managed resource |
+| Data unchanged with no exception | `UPDATE` may have affected `0` rows; not necessarily commit-related |
+| Committed yet UI still shows old data | Read replica lag, cache, stale read transaction, or app pointing to another environment |
 
-Đừng dùng duy nhất một câu `SELECT` trên cùng connection làm bằng chứng commit. Một giao dịch thường nhìn thấy thay đổi do chính nó thực hiện trước khi commit.
+Do not use a single `SELECT` on the same connection as proof of commit. A transaction normally sees its own uncommitted changes prior to commit.
 
-## 3. MyBatis thuần: hoàn tất giao dịch đúng vòng đời session
+## 3. Plain MyBatis: completing transactions with proper session lifecycle
 
-### 3.1. `openSession()` không mặc định tự commit
+### 3.1. `openSession()` does not auto-commit by default
 
-Trong cách dùng thông thường với MyBatis tự quản lý giao dịch JDBC, `openSession()` tạo session không tự động commit. Một mẫu sử dụng rõ ràng:
+In normal plain MyBatis usage managing JDBC transactions, `openSession()` creates a non-auto-commit session. A clean usage pattern:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -79,18 +79,18 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Ví dụ giả định hai Mapper và bảng tương ứng sử dụng cùng session và cùng database. Nếu ứng dụng có các checked exception trong khối nghiệp vụ, phải thiết kế đường rollback và khai báo ngoại lệ phù hợp cho chúng.
+This example assumes both Mappers and their tables use the same session and database. If business code uses checked exceptions, design rollback paths and throws declarations for them as well.
 
-Các điểm cần giữ:
+Points to preserve:
 
-- Chỉ commit sau khi toàn bộ đơn vị công việc thành công.
-- Khi một bước thất bại, rollback đơn vị công việc trước khi kết thúc.
-- Đóng session để giải phóng tài nguyên dù thành công hay thất bại.
-- Không chia sẻ một `SqlSession` thông thường cho nhiều thread.
+- Commit only after the entire unit of work succeeds.
+- When any step fails, roll back the unit of work before exiting.
+- Close the session to release resources regardless of success or failure.
+- Do not share a normal `SqlSession` across threads.
 
-Đóng session không thay cho commit. Với session có thay đổi chưa hoàn tất, vòng đời thông thường của MyBatis sẽ không coi việc đóng là một yêu cầu lưu thành công; thay đổi có thể bị rollback khi giải phóng session.
+Closing a session does not substitute for committing. With uncommitted changes on a session, MyBatis's standard lifecycle does not treat closing as a request to persist changes; changes may be rolled back when releasing the session.
 
-### 3.2. `openSession(true)` có hợp đồng khác
+### 3.2. `openSession(true)` has a different contract
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(true)) {
@@ -99,34 +99,34 @@ try (SqlSession session = sqlSessionFactory.openSession(true)) {
 }
 ```
 
-Chế độ này bật auto-commit cho session theo mô hình JDBC tương ứng. Nó có thể phù hợp với thao tác độc lập, nhưng không cung cấp tính nguyên tử cho hai statement nghiệp vụ liên tiếp như một giao dịch thủ công.
+This mode enables auto-commit on the session under the corresponding JDBC model. It may fit an independent single operation, yet it does not provide atomicity across two consecutive business statements like a manual transaction.
 
-Nếu statement đầu đã được auto-commit rồi statement sau thất bại, gọi rollback sau đó không hoàn tác statement đầu như thể chúng cùng một giao dịch.
+If the first statement auto-commits and the second fails, calling rollback afterward cannot undo the first statement as if both shared one transaction.
 
-Không bật auto-commit như cách chữa chung cho hiện tượng dữ liệu không lưu. Trước tiên phải quyết định đơn vị công việc cần bao gồm những thao tác nào.
+Do not enable auto-commit as a blanket cure for unsaved data. Decide first which operations belong to a single unit of work.
 
-### 3.3. Kiểm tra loại transaction trong cấu hình MyBatis thuần
+### 3.3. Checking transaction type in plain MyBatis configuration
 
-Ví dụ quản lý JDBC trực tiếp:
+Example of direct JDBC management:
 
 ```xml
 <environment id="local">
   <transactionManager type="JDBC"/>
   <dataSource type="POOLED">
-    <!-- Các thuộc tính kết nối của môi trường. -->
+    <!-- Environment connection properties. -->
   </dataSource>
 </environment>
 ```
 
-`JDBC` và `MANAGED` không có cùng trách nhiệm. `MANAGED` được dùng khi môi trường bên ngoài quản lý giao dịch; các lời gọi commit/rollback của MyBatis không đóng vai trò tự hoàn tất giao dịch như khi MyBatis quản lý JDBC trực tiếp.
+`JDBC` and `MANAGED` do not share the same responsibilities. `MANAGED` is used when an external environment manages transactions; MyBatis's commit/rollback calls do not drive transaction completion the way direct JDBC management does.
 
-Nếu ứng dụng Java độc lập không có thành phần bên ngoài hoàn tất giao dịch nhưng lại cấu hình theo mô hình managed, thêm `session.commit()` có thể không tạo tác dụng mong đợi. Cần sửa mô hình quản lý, không chỉ thêm lời gọi API.
+If a standalone Java application has no external coordinator yet is configured as managed, adding `session.commit()` may have no effect. Fix the management model rather than merely adding API calls.
 
-Khi dùng connection được cấp từ bên ngoài, cũng phải xác định rõ bên nào sở hữu connection, auto-commit và vòng đời giao dịch. Tránh hai tầng cùng tự ý commit một connection.
+When using externally supplied connections, also establish clearly who owns the connection, auto-commit mode, and transaction lifecycle. Avoid two layers independently committing the same connection.
 
-## 4. MyBatis Spring: đặt giao dịch ở ranh giới nghiệp vụ
+## 4. MyBatis Spring: placing transactions at business boundaries
 
-Với Mapper do MyBatis Spring quản lý, dùng giao dịch Spring cho một đơn vị công việc gồm nhiều thao tác:
+For Mappers managed by MyBatis Spring, use Spring transactions around a multi-operation unit of work:
 
 ```java
 package com.example.order;
@@ -159,27 +159,27 @@ public class OrderService {
 }
 ```
 
-Ở đây cả hai Mapper phải được liên kết với factory sử dụng datasource mà `ordersTransactionManager` quản lý. Lời gọi tới `create` đi qua bean Spring có cơ chế giao dịch được kích hoạt.
+Here both Mappers must be bound to the factory using the datasource managed by `ordersTransactionManager`. Calls to `create` must pass through the Spring bean with transaction interception enabled.
 
-Nếu bước ghi audit ném lỗi làm giao dịch rollback, bản ghi order cũng phải rollback trong mô hình giao dịch chung này. Đó là điều cần kiểm thử, không chỉ việc hai lời gọi đều không báo lỗi trong trường hợp thuận lợi.
+If the audit write throws and rolls back the transaction, the order record must also roll back under this shared transaction model. That is what tests must verify, not merely that both calls succeed on the happy path.
 
-### Không commit thủ công qua `SqlSessionTemplate`
+### Do not manually commit through `SqlSessionTemplate`
 
-`SqlSessionTemplate` quản lý session theo ngữ cảnh Spring. Các thao tác commit, rollback và đóng session do người dùng tự gọi không phải giao thức sử dụng được hỗ trợ theo cách session thủ công; chúng có thể bị từ chối.
+`SqlSessionTemplate` manages sessions per Spring context. Calling commit, rollback, or close manually on it is not supported as in manual session usage; those calls can be rejected.
 
-Không inject thêm raw `SqlSession` hoặc tự mở session khác chỉ để gọi commit sau khi Mapper Spring đã thực hiện thao tác. Việc đó có thể tạo ra một vòng đời session khác và không hoàn tất đúng đơn vị công việc đang điều tra.
+Do not inject a raw `SqlSession` or open a separate session just to call commit after a Spring Mapper ran. Doing so creates a separate session lifecycle and does not complete the unit of work under investigation.
 
-### Gọi Mapper ngoài giao dịch Spring có nghĩa gì?
+### What does calling a Mapper outside a Spring transaction mean?
 
-Trong tích hợp chuẩn qua `SqlSessionTemplate`, lời gọi Mapper ngoài một giao dịch Spring được quản lý bằng session cho lần gọi đó; thay đổi được commit khi lần gọi hoàn tất thành công. Vì vậy, thiếu `@Transactional` trong mô hình này thường thể hiện thành việc nhiều lần gọi không rollback cùng nhau, thay vì mọi câu ghi đều không được lưu.
+In standard integration through `SqlSessionTemplate`, a Mapper call outside a Spring transaction uses a session for that single call; changes are committed when that call completes successfully. Thus, missing `@Transactional` in this model typically manifests as multiple calls failing to roll back together, rather than every write vanishing.
 
-Đây là điểm khác với việc mở `SqlSession` thủ công không auto-commit rồi quên gọi commit. Cần xác định đúng mô hình trước khi dùng kết luận từ mô hình còn lại.
+This differs from opening a manual non-auto-commit `SqlSession` and forgetting to commit. Identify the exact model before applying conclusions from the other model.
 
-## 5. Transaction manager và factory phải quản lý cùng tài nguyên
+## 5. Transaction manager and factory must manage the same resource
 
-Với một database JDBC cục bộ, cấu hình thường dùng `DataSourceTransactionManager` hoặc `JdbcTransactionManager` phù hợp với phiên bản Spring của dự án.
+For a local JDBC database, configuration typically uses `DataSourceTransactionManager` or `JdbcTransactionManager` matching the project's Spring version.
 
-Nguyên tắc quan trọng:
+Key principle:
 
 ```text
 OrderMapper
@@ -190,11 +190,11 @@ ordersTransactionManager
     -> ordersDataSource
 ```
 
-Nên sử dụng cùng bean datasource cho factory và transaction manager. Hai pool khác nhau cùng trỏ một URL database vẫn là hai nguồn connection khác nhau; việc chúng có cùng URL không làm các connection tự thuộc cùng một giao dịch cục bộ.
+Use the exact same datasource bean for both the factory and the transaction manager. Two distinct pools pointing at the same database URL are still two separate connection sources; sharing a URL does not put their connections into the same local transaction.
 
-### Ví dụ cấu hình một nhóm Mapper
+### Example configuration for a Mapper group
 
-Ví dụ dưới đây giả định bean `ordersDataSource` đã được cấu hình và ứng dụng đã bật hạ tầng giao dịch Spring:
+The example below assumes bean `ordersDataSource` is configured and Spring transaction infrastructure is enabled:
 
 ```java
 package com.example.config;
@@ -241,32 +241,32 @@ public class OrdersPersistenceConfig {
 }
 ```
 
-`SqlSessionFactoryBean` trong tích hợp MyBatis Spring sử dụng cơ chế giao dịch phù hợp để làm việc với Spring theo cấu hình mặc định của thành phần này. Nếu dự án đã tùy chỉnh transaction factory, phải kiểm tra tùy chỉnh đó có còn tương thích với giao dịch Spring không.
+`SqlSessionFactoryBean` in MyBatis Spring uses a transaction factory compatible with Spring transactions by default. If the project customized the transaction factory, verify that customization still integrates with Spring transactions.
 
-Không sao chép nguyên cấu hình thủ công vào một ứng dụng đã được Starter cấu hình đúng chỉ để thử chữa lỗi. Trước tiên xem bean nào đang được dùng, rồi chỉnh đúng bean hoặc cấu hình hiện có.
+Do not copy a full manual configuration into an application already auto-configured by the Starter just to try fixing a bug. First inspect which beans are active, then adjust the right bean or existing setup.
 
-### Nếu có JPA hoặc JTA trong cùng ứng dụng
+### If JPA or JTA exists in the same application
 
-Không kết luận một transaction manager sai chỉ vì tên lớp không phải `DataSourceTransactionManager`. Một số cấu hình JPA có thể phối hợp truy cập JDBC trên cùng datasource; JTA phục vụ một mô hình quản lý khác.
+Do not conclude a transaction manager is wrong solely because its class name is not `DataSourceTransactionManager`. Certain JPA setups can coordinate JDBC access on the same datasource; JTA serves a different management model.
 
-Điều cần chứng minh là transaction manager thực tế có quản lý đúng tài nguyên và connection mà MyBatis sử dụng hay không. Với MyBatis truy cập JDBC cục bộ, một cấu hình JDBC transaction manager rõ ràng thường giúp quan hệ này dễ kiểm tra hơn.
+What must be proved is whether the active transaction manager actually manages the resource and connection MyBatis uses. For local JDBC access with MyBatis, an explicit JDBC transaction manager configuration makes this relationship straightforward to verify.
 
-## 6. Vì sao `@Transactional` có mặt nhưng không tạo giao dịch mong đợi?
+## 6. Why is `@Transactional` present yet not creating the expected transaction?
 
-### 6.1. Đối tượng không do Spring quản lý
+### 6.1. Object is not Spring-managed
 
 ```java
 OrderService service = new OrderService(orderMapper, auditMapper);
 service.create(orderId, orderCode);
 ```
 
-Tạo đối tượng bằng `new` như trên không tự đưa nó qua proxy giao dịch của Spring. Annotation là metadata cần hạ tầng đọc và áp dụng, không phải một lời gọi commit được chèn trực tiếp vào thân method.
+Instantiating with `new` does not route the object through Spring's transaction proxy. The annotation is metadata requiring infrastructure to read and apply it, not a commit call injected directly into the method body.
 
-Dùng bean do Spring quản lý qua cơ chế injection của ứng dụng.
+Obtain Spring-managed beans via application dependency injection.
 
-### 6.2. Tự gọi method trong cùng đối tượng
+### 6.2. Self-invocation within the same object
 
-Trong cơ chế giao dịch dựa trên proxy thông thường:
+In standard proxy-based transaction management:
 
 ```java
 public void importOne(long id, String code) {
@@ -275,23 +275,23 @@ public void importOne(long id, String code) {
 
 @Transactional(transactionManager = "ordersTransactionManager")
 public void create(long id, String code) {
-    // Nhiều thao tác Mapper.
+    // Multiple Mapper operations.
 }
 ```
 
-Nếu `importOne` không có giao dịch ngoài và được gọi qua bean, lời gọi nội bộ tới `create` không đi lại qua proxy. Annotation trên `create` vì thế không tự mở giao dịch như một lời gọi từ bean bên ngoài.
+If `importOne` has no active outer transaction and is called on the bean, the internal call to `create` does not pass back through the proxy. Thus, the annotation on `create` does not start a transaction the way an external bean call would.
 
-Nếu đã có giao dịch ở method ngoài, lời gọi nội bộ có thể vẫn chạy trong giao dịch ngoài đó; vấn đề là các thuộc tính riêng trên method bên trong không được áp dụng qua một lần chặn proxy mới.
+If an outer method already has a transaction, the internal call still runs inside that outer transaction; the problem is that custom attributes on the inner method are not applied via a fresh proxy interception.
 
-Cách sửa thường là đặt ranh giới giao dịch ở method nghiệp vụ được gọi từ bên ngoài hoặc tách thao tác có ranh giới riêng thành một bean khác. Không cần tự thêm commit vào Mapper.
+Typical fixes place the transaction boundary on the externally called business method or extract the separately bounded operation into another bean. There is no need to add manual commits to the Mapper.
 
-### 6.3. Method không được cơ chế proxy hiện tại chặn
+### 6.3. Method not intercepted by the current proxy mechanism
 
-Khả năng áp dụng annotation còn phụ thuộc loại proxy, visibility và cấu trúc lớp. Một lựa chọn dễ kiểm chứng là đặt `@Transactional` trên một public method của service và gọi qua bean từ thành phần khác.
+Annotation application also depends on proxy mode, visibility, and class structure. An easily verifiable convention is placing `@Transactional` on a public service method and invoking it through the bean from another component.
 
-Nếu dự án dùng AspectJ hoặc cơ chế khác, kiểm tra theo mô hình đó thay vì áp dụng nguyên kết luận về self-invocation của proxy thông thường.
+If the project uses AspectJ or another weaving mechanism, inspect according to that model rather than blindly applying conclusions about standard proxy self-invocation.
 
-### 6.4. Công việc chuyển sang thread khác
+### 6.4. Work dispatched onto another thread
 
 ```java
 @Transactional
@@ -300,13 +300,13 @@ public void createAsync() {
 }
 ```
 
-Giao dịch gắn với thread gọi không tự đi theo công việc vừa được đưa vào một thread mới. Khi method ngoài kết thúc, công việc bên trong thậm chí có thể chưa chạy xong.
+The transaction bound to the calling thread does not automatically follow work submitted to a new thread. By the time the outer method exits, the background task may not even have finished.
 
-Thiết kế ranh giới giao dịch cho chính công việc chạy bất đồng bộ, qua thành phần được quản lý thích hợp, và xử lý kết quả/thất bại của nó. Không xem một annotation ở thread ban đầu là giao dịch chung cho cả hai thread.
+Design a dedicated transaction boundary for the async task via an appropriately managed component, and handle its outcome/failures explicitly. Do not treat an annotation on the originating thread as a shared transaction across threads.
 
-### 6.5. Chọn nhầm transaction manager
+### 6.5. Picking the wrong transaction manager
 
-Trong ứng dụng nhiều manager:
+In a multi-manager application:
 
 ```java
 @Transactional(transactionManager = "reportingTransactionManager")
@@ -315,17 +315,17 @@ public void createOrder() {
 }
 ```
 
-Nếu Mapper dùng `ordersDataSource` nhưng manager chỉ quản lý `reportingDataSource`, việc method có một giao dịch đang hoạt động chưa chứng minh câu ghi đơn hàng thuộc giao dịch đó.
+If the Mapper uses `ordersDataSource` while the manager only manages `reportingDataSource`, having an active transaction on the method does not mean the order insert belongs to that transaction.
 
-Chỉ rõ manager phù hợp và kiểm tra lại đường Mapper → factory → datasource. Đừng chỉ thêm `@Primary` ngẫu nhiên để hết lỗi chọn bean mà chưa xác định tài nguyên nghiệp vụ.
+Specify the right manager explicitly and verify the Mapper → factory → datasource chain. Do not randomly add `@Primary` to silence bean-selection errors without confirming the underlying business resource.
 
-## 7. Commit không xảy ra vì giao dịch đã rollback
+## 7. Commit does not happen because the transaction rolled back
 
-### 7.1. Exception và quy tắc rollback
+### 7.1. Exceptions and rollback rules
 
-Với quy tắc mặc định thông thường của giao dịch khai báo Spring, `RuntimeException` và `Error` làm rollback, còn checked exception không tự động có cùng hành vi. Dự án có thể tùy chỉnh các quy tắc này.
+Under standard Spring declarative transaction defaults, `RuntimeException` and `Error` trigger rollback, whereas checked exceptions do not automatically behave the same way. Projects may customize these rules.
 
-Nếu checked exception biểu thị thất bại phải hoàn tác toàn bộ đơn vị công việc:
+If a checked exception signals a failure that must undo the entire unit of work:
 
 ```java
 @Transactional(
@@ -338,52 +338,52 @@ public void importOrder(OrderImportRequest request)
 }
 ```
 
-Chọn quy tắc theo hợp đồng nghiệp vụ; không thêm `rollbackFor` rộng chỉ để một kiểm thử hết lỗi mà chưa biết exception nào cần hoàn tác.
+Pick rules according to the business contract; do not add broad `rollbackFor` clauses just to make a test pass without knowing which exceptions must roll back.
 
-### 7.2. Bắt exception rồi trả về thành công
+### 7.2. Catching exceptions and returning normally
 
-Nếu exception bị bắt hoàn toàn bên trong method giao dịch và không có thành phần nào đánh dấu rollback-only, interceptor bên ngoài có thể thấy method kết thúc bình thường và commit.
+If an exception is caught completely inside the transactional method and nothing marked the transaction rollback-only, the outer interceptor may see normal return and commit.
 
-Ngược lại, nếu một lời gọi transactional bên trong đã đánh dấu giao dịch chung rollback-only, bắt exception ở bên ngoài không xóa dấu đó. Method ngoài có thể trả về như thành công nhưng lúc hoàn tất vẫn gặp rollback hoặc `UnexpectedRollbackException`.
+Conversely, if an inner transactional call marked the shared transaction rollback-only, catching the exception outside does not clear that mark. The outer method may return as if successful yet hit rollback or `UnexpectedRollbackException` at completion.
 
-Khi đó, điều tra exception đầu tiên và nơi đặt rollback-only. Không giải quyết bằng cách commit cưỡng bức một giao dịch đã được đánh dấu thất bại.
+In that case, investigate the first exception and where rollback-only was set. Do not try to force-commit a transaction already marked failed.
 
-### 7.3. Giao dịch ngoài quyết định kết quả cuối cùng
+### 7.3. Outer transaction decides the final outcome
 
-Với propagation `REQUIRED`, method bên trong thường tham gia giao dịch đang có. Việc method bên trong kết thúc không đồng nghĩa đã commit vật lý xuống database; giao dịch ngoài còn có thể rollback sau đó.
+With `REQUIRED` propagation, an inner method typically joins the existing transaction. Finishing the inner method does not mean changes are physically committed to the database; the outer transaction can still roll back afterward.
 
-Với `REQUIRES_NEW`, một giao dịch riêng được tạo theo khả năng của transaction manager. Giao dịch riêng có thể commit trước rồi giao dịch ngoài rollback, làm xuất hiện dữ liệu từng phần theo thiết kế propagation.
+With `REQUIRES_NEW`, a separate transaction is created as supported by the transaction manager. The inner transaction can commit first while the outer one rolls back later, leaving partial data per propagation design.
 
-Đừng chuyển sang `REQUIRES_NEW` chỉ để dữ liệu “luôn được lưu”. Hành vi đó thay đổi tính nguyên tử của nghiệp vụ và nhu cầu sử dụng connection.
+Do not switch to `REQUIRES_NEW` just so data is "always saved". That alters business atomicity and connection pool usage.
 
-### 7.4. `readOnly` không phải một nút commit
+### 7.4. `readOnly` is not a commit switch
 
-`readOnly=true` là chỉ dẫn có tác động tùy transaction manager, driver và database. Nó không phải một quy tắc phổ quát rằng mọi câu ghi đều bị chặn, cũng không phải nguyên nhân mặc định cho mọi hiện tượng thiếu dữ liệu.
+`readOnly=true` is a hint whose enforcement varies across transaction managers, drivers, and databases. It is neither a universal rule blocking all writes nor the default cause of every missing-data symptom.
 
-Đối chiếu cấu hình giao dịch thực tế và lỗi từ database. Nếu method thực hiện ghi, nên khai báo ranh giới phù hợp với mục đích đó thay vì dựa vào hành vi không nhất quán giữa môi trường.
+Check the active transaction configuration and database errors. If a method writes data, declare a boundary matching that purpose rather than relying on inconsistent cross-environment behavior.
 
-## 8. Batch: flush khác commit
+## 8. Batch: flush is not commit
 
-Với `ExecutorType.BATCH`, câu lệnh có thể được xếp lại để thực thi theo lô. Khi chẩn đoán, cần tách:
+With `ExecutorType.BATCH`, statements can be queued for batch execution. When diagnosing, separate:
 
 ```text
-Gọi Mapper
-    -> gom thao tác batch
-    -> flush gửi lệnh và nhận kết quả JDBC
-    -> commit giao dịch
+Mapper call
+    -> queue batch operations
+    -> flush sends commands and receives JDBC results
+    -> commit transaction
 ```
 
-`flushStatements()` không đồng nghĩa commit. Sau khi flush thành công, giao dịch vẫn có thể rollback. Một lỗi constraint cũng có thể chỉ lộ ra ở thời điểm flush hoặc commit thay vì ngay tại lời gọi Mapper đầu tiên.
+`flushStatements()` does not mean commit. After a successful flush, the transaction can still roll back. A constraint error may also surface only at flush or commit time rather than on the first Mapper call.
 
-Trong MyBatis thuần, quản lý flush và commit theo session và đơn vị công việc đã thiết kế. Trong Spring, để transaction manager hoàn tất giao dịch; không tự thêm commit vào template để xử lý batch.
+In plain MyBatis, manage flush and commit according to the session and designed unit of work. In Spring, let the transaction manager complete the transaction; do not add manual commits on the template to handle batching.
 
-Khi đang điều tra số dòng tác động của batch, không diễn giải mọi giá trị trả về sớm từ Mapper như số dòng đã lưu bền vững. Kiểm tra kết quả batch và lỗi thực tế ở thời điểm thực thi.
+When inspecting batch affected row counts, do not interpret early Mapper return values as durably committed row counts. Inspect batch results and real errors at execution time.
 
-## 9. Quan sát giao dịch mà không thay đổi nghiệp vụ
+## 9. Observing transactions without altering business logic
 
-### 9.1. Bật log có mục tiêu trong môi trường chẩn đoán
+### 9.1. Enable targeted logging in a diagnostic environment
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```yaml
 logging:
@@ -393,18 +393,18 @@ logging:
     org.mybatis.spring.SqlSessionUtils: DEBUG
 ```
 
-Chọn logger phù hợp nếu dùng transaction manager khác. Tên câu log cụ thể phụ thuộc phiên bản, nhưng cần quan sát các sự kiện:
+Pick matching loggers if using a different transaction manager. Exact log wording varies by version, yet look for events showing:
 
-- Method nào bắt đầu hoặc tham gia giao dịch.
-- Session có đăng ký đồng bộ với giao dịch Spring không.
-- Khi nào commit hoặc rollback được yêu cầu.
-- Exception hoặc dấu rollback-only nào xuất hiện trước lúc hoàn tất.
+- Which method started or joined a transaction.
+- Whether the session registered synchronization with the Spring transaction.
+- When commit or rollback was requested.
+- Which exception or rollback-only mark appeared before completion.
 
-Log transaction không cần kèm toàn bộ tham số SQL hoặc dữ liệu cá nhân. Giữ mức log chi tiết trong phạm vi chẩn đoán cần thiết.
+Transaction logs do not need full SQL parameters or personal data. Keep verbose logging scoped to diagnostic needs.
 
-### 9.2. Kiểm tra thread và tài nguyên đang liên kết
+### 9.2. Inspect bound thread and resource state
 
-Trong một điểm kiểm tra tạm thời của service:
+In a temporary diagnostic checkpoint inside a service:
 
 ```java
 boolean transactionActive =
@@ -417,82 +417,82 @@ boolean ordersResourceBound =
     TransactionSynchronizationManager.hasResource(ordersDataSource);
 ```
 
-Kiểu trên thuộc `org.springframework.transaction.support`. `ordersDataSource` cần là bean/tài nguyên phù hợp với cấu hình đang kiểm tra.
+This type belongs to `org.springframework.transaction.support`. `ordersDataSource` must be the bean/resource matching the configuration under inspection.
 
-Các cờ này giúp định hướng, nhưng `transactionActive=true` không chứng minh mọi datasource đều đã tham gia. Resource cũng có thể được gắn ở thời điểm khác nhau tùy cách lấy connection. Kết hợp chúng với log và sơ đồ bean, không coi một cờ đơn lẻ là kết luận cuối cùng.
+These flags are directional clues, yet `transactionActive=true` does not prove every datasource joined. Resources may also be bound at different moments depending on when connections are acquired. Combine them with logs and the bean graph rather than treating a single flag as final proof.
 
-### 9.3. Xác nhận đúng đích đọc và ghi
+### 9.3. Confirm read and write targets match
 
-Đối chiếu datasource, database, schema và vai trò primary/replica ở hai phía quan sát. Tránh ghi mật khẩu hoặc URL chứa bí mật ra log.
+Compare datasource, database, schema, and primary/replica roles on both observation sides. Avoid logging passwords or URLs containing secrets.
 
-Sau commit, một client đọc đang giữ snapshot cũ hoặc một read replica có độ trễ vẫn có thể chưa thấy thay đổi. Để kiểm chứng, mở một giao dịch đọc mới trên đúng primary sau khi giao dịch ghi đã hoàn tất.
+After commit, a reading client holding an old snapshot or a lagging read replica may still miss changes. To verify, open a new read transaction directly on the primary after the write transaction finishes.
 
-Nếu cùng database đã xác nhận dữ liệu đúng nhưng ứng dụng vẫn hiển thị cũ, điều tra cache hoặc đường đọc tiếp theo. Không tiếp tục thêm commit vào một giao dịch đã được chứng minh hoàn tất.
+If the same database confirms data is present while the application still shows old data, investigate caches or downstream read paths. Do not keep adding commits to a transaction already proved complete.
 
-## 10. Kiểm thử chứng minh giao dịch đúng
+## 10. Tests proving transactions work properly
 
-Một kiểm thử tốt cần có cả đường thành công và đường rollback có chủ đích.
+A good test covers both the success path and an intentional rollback path.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Hai bước ghi thành công | Cả hai hiện diện sau khi giao dịch hoàn tất |
-| Bước hai ném lỗi thuộc quy tắc rollback | Cả hai không hiện diện sau rollback |
-| `UPDATE` tác động `0` dòng | Nghiệp vụ xử lý đúng điều kiện này, không gán nhầm cho commit |
-| Checked exception cần rollback | Hành vi khớp `rollbackFor` hoặc quy tắc đã cấu hình |
-| Nhiều datasource | Kiểm tra riêng tài nguyên mà từng manager bảo vệ |
-| Batch lỗi khi flush | Không có phần dữ liệu được commit ngoài ý muốn trong cùng giao dịch |
+| Two writes succeed | Both exist after transaction completes |
+| Second step throws a rollback-triggering error | Neither exists after rollback |
+| `UPDATE` affects `0` rows | Business logic handles that case properly, not blamed on commit |
+| Checked exception requiring rollback | Behavior matches `rollbackFor` or configured rules |
+| Multiple datasources | Test each resource protected by its respective manager separately |
+| Batch fails on flush | No partial data committed unintentionally within the same transaction |
 
-Một kịch bản tối thiểu cho service tạo đơn hàng:
+Minimal scenario for an order-creation service:
 
-1. Chuẩn bị schema và dữ liệu trên database kiểm thử.
-2. Gọi service qua bean Spring để ghi order và audit thành công.
-3. Sau khi service trả về và giao dịch hoàn tất, dùng một giao dịch đọc mới để kiểm tra cả hai.
-4. Tạo tình huống bước audit thất bại có kiểm soát.
-5. Kiểm tra bằng giao dịch đọc mới rằng order cũng không được lưu.
-6. Dọn dữ liệu kiểm thử theo cơ chế cô lập của bộ test.
+1. Prepare schema and fixtures on the test database.
+2. Call the service through the Spring bean so order and audit writes succeed.
+3. After the service returns and the transaction completes, open a new read transaction to check both records.
+4. Trigger a controlled failure in the audit step.
+5. Verify via a new read transaction that the order was not persisted either.
+6. Clean up test data according to the test suite's isolation strategy.
 
-Đừng chỉ kiểm tra rằng một exception đã được ném. Một cấu hình sai manager vẫn có thể ném exception ở bước hai nhưng đã commit bước một ngoài giao dịch mong đợi.
+Do not assert only that an exception was thrown. A miswired manager can still throw on step two while already having committed step one outside the expected transaction.
 
-### Lưu ý kiểm thử có `@Transactional`
+### Caution with `@Transactional` tests
 
-Nhiều kiểm thử tích hợp Spring có ranh giới giao dịch dành riêng cho test và mặc định rollback sau khi test hoàn tất. Việc thấy dữ liệu trong test rồi không thấy khi kiểm tra thủ công sau đó có thể là hành vi đúng.
+Many Spring integration tests wrap tests in a transaction that rolls back by default when the test ends. Seeing data inside the test and missing it afterward during manual checks can be expected behavior.
 
-Nếu cần kiểm chứng commit thực sự, thiết kế test với ranh giới hoàn tất rõ ràng và một lần đọc sau commit, trên database kiểm thử cô lập. Không thay đổi toàn bộ bộ test sang commit chỉ để quan sát dữ liệu; điều đó dễ tạo phụ thuộc dữ liệu giữa các test.
+To verify real commits, design tests with an explicit completion boundary and a post-commit read on an isolated test database. Do not switch the whole test suite to commit mode just to inspect data; that easily introduces cross-test data coupling.
 
-## 11. Nhiều datasource không tự có giao dịch nguyên tử chung
+## 11. Multiple datasources do not form a shared atomic transaction automatically
 
-Hai datasource với hai local transaction manager không tự tạo thành một giao dịch phân tán. Một annotation chọn một manager không có nghĩa mọi thao tác tới các database còn lại đều được bảo vệ nguyên tử.
+Two datasources with two local transaction managers do not automatically form a distributed transaction. Specifying one manager on an annotation does not atomically protect writes to other databases.
 
-Nếu nghiệp vụ phải phối hợp nhiều tài nguyên, cần chọn thiết kế phù hợp: điều phối giao dịch như JTA/XA khi môi trường hỗ trợ, hoặc một cơ chế nhất quán sau có khả năng xử lý thất bại. Chẳng hạn, transactional outbox đặt dữ liệu nghiệp vụ và sự kiện chờ gửi trong cùng một database/giao dịch rồi xử lý việc gửi sau đó.
+If business logic must coordinate multiple resources, choose an appropriate architecture: transaction coordination such as JTA/XA where supported, or an eventual-consistency pattern capable of handling failures—for instance, a transactional outbox storing business data and pending events in the same database/transaction and dispatching afterward.
 
-Đây là quyết định kiến trúc. Không nên chữa bằng cách gọi commit lần lượt trên hai session rồi giả định nếu bước sau thất bại thì có thể rollback cả bước trước đã commit.
+This is an architectural decision. Do not work around it by calling commit sequentially on two sessions and assuming step one can be rolled back if step two fails after step one committed.
 
-## 12. Quy trình chẩn đoán theo thứ tự
+## 12. Ordered diagnostic workflow
 
 ```text
-Dữ liệu không lưu hoặc lưu từng phần
+Data not saved or partially saved
                 |
                 v
-Xác định mô hình quản lý giao dịch
-       | MyBatis thuần        | MyBatis Spring
+Identify transaction management model
+       | Plain MyBatis        | MyBatis Spring
        v                      v
-Session có auto-commit?   Method có đi qua ranh giới Spring?
-Có commit/rollback rõ?    Đúng thread, proxy và manager?
+Is session auto-commit?   Did method cross Spring boundary?
+Explicit commit/rollback? Right thread, proxy, and manager?
        |                      |
        +-----------+----------+
                    v
-Mapper -> factory -> datasource có đúng tài nguyên?
+Mapper -> factory -> datasource match target resource?
                    |
                    v
-Có exception, rollback-only, propagation hoặc test rollback?
+Exception, rollback-only, propagation, or test rollback?
                    |
                    v
-Batch đã flush? Câu lệnh thực sự tác động bao nhiêu dòng?
+Batch flushed? How many rows did statement affect?
                    |
                    v
-Quan sát sau hoàn tất bằng giao dịch đọc mới, đúng primary
+Observe after completion via new read transaction on primary
 ```
 
-Mỗi thay đổi phải có một bằng chứng đi kèm. Nếu sửa thiếu commit trong MyBatis thuần, kiểm tra dữ liệu qua session mới sau commit. Nếu sửa transaction manager, kiểm tra tình huống bước hai thất bại khiến bước một rollback. Nếu sửa đường đọc replica, chứng minh primary đã có dữ liệu trước khi thay đổi thêm tầng ghi.
+Every change must be backed by matching evidence. If fixing a missing commit in plain MyBatis, verify data through a fresh session post-commit. If fixing a transaction manager, test that failing step two rolls back step one. If fixing a replica read path, prove the primary has the data before altering write layers.
 
-Cấu hình được coi là đúng khi có một chủ thể sở hữu giao dịch rõ ràng, mọi thao tác cần nguyên tử dùng đúng tài nguyên của giao dịch đó, và cả commit lẫn rollback đều được kiểm chứng qua ranh giới quan sát độc lập.
+Configuration is sound when a single clear owner controls the transaction, all operations needing atomicity share that transaction's resource, and both commit and rollback are verified across an independent observation boundary.

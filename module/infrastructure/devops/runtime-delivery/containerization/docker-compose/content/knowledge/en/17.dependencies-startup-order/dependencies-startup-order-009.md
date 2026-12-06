@@ -1,23 +1,23 @@
-# Thiết kế retry trong ứng dụng khi dependency mất kết nối sau khi đã khởi động
+# Designing Application Retries When a Dependency Loses Connectivity After Startup
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **thứ tự khởi động** do Docker Compose quản lý với **khả năng tự phục hồi kết nối lúc runtime** mà ứng dụng phải đảm nhận.
-- Giải thích vì sao `depends_on`, `condition: service_healthy`, `healthcheck`, `restart: unless-stopped` hoặc `depends_on.<service>.restart: true` **không thay thế** cơ chế retry/reconnect trong ứng dụng.
-- Nhận diện các lỗi tạm thời khi PostgreSQL, Redis, message broker, API ngoài hoặc DNS bị gián đoạn; phân loại những lỗi **không nên retry**.
-- Thiết kế retry có **timeout**, **exponential backoff**, **jitter**, giới hạn tổng thời gian/attempt cho từng loại thao tác và cơ chế dừng hợp lý.
-- Xử lý connection pool bị lỗi, kết nối TCP cũ, thay IP sau recreate, retry transaction, idempotency và nguy cơ thực thi nghiệp vụ trùng lặp.
-- Xây dựng một stack Compose với Redis và Python client có khả năng reconnect sau khi Redis bị dừng rồi khởi động lại, **không cần restart client**.
-- Kiểm tra hành vi qua logs, healthcheck, fault injection và các tiêu chí phục hồi đo được, đồng thời biết giới hạn của bài kiểm tra.
-- Đề xuất quy trình áp dụng cho môi trường development, integration test/CI và production có nhiều service, volume và secrets.
+- Distinguish **startup ordering** managed by Docker Compose from **runtime connection recovery** that the application must handle itself.
+- Explain why `depends_on`, `condition: service_healthy`, `healthcheck`, `restart: unless-stopped`, or `depends_on.<service>.restart: true` **do not replace** application-level retry/reconnect mechanisms.
+- Identify transient errors when PostgreSQL, Redis, a message broker, an external API, or DNS is interrupted; classify errors that **should not be retried**.
+- Design retries with **timeouts**, **exponential backoff**, **jitter**, bounded total duration/attempts per operation type, and clean termination.
+- Handle broken connection pools, stale TCP sockets, IP changes after recreate, transaction retries, idempotency, and duplicate execution risks.
+- Build a Compose stack with Redis and a Python client capable of reconnecting after Redis is stopped and started again, **without restarting the client**.
+- Verify behavior via logs, healthchecks, fault injection, and measurable recovery criteria while recognizing the limits of the test.
+- Propose a workflow applicable to development, integration testing/CI, and production across multiple services, volumes, and secrets.
 
-Bài thuộc chương **Phụ thuộc và thứ tự chạy** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn khai báo và vận hành ứng dụng nhiều container bằng service, network, volume, biến môi trường, healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố vận hành. Bài này tập trung vào điều **xảy ra sau khi startup thành công**: một dependency từng healthy có thể đột ngột mất kết nối, và ứng dụng phải quyết định nên retry, giảm chức năng, báo lỗi hay dừng.
+This lesson belongs to the **Dependencies and Startup Order** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches declaring and operating multi-container applications using services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks; and handling dependencies, secrets, persistent data, and operational incidents. This lesson focuses on what **happens after startup succeeds**: a once-healthy dependency can suddenly lose connectivity, and the application must decide whether to retry, degrade functionality, fail, or exit.
 
-## 1. Khởi động đúng thứ tự không bảo đảm hệ thống luôn kết nối
+## 1. Starting in Order Does Not Guarantee Persistent Connectivity
 
-Xét ứng dụng API phụ thuộc PostgreSQL:
+Consider an API application depending on PostgreSQL:
 
 ```yaml
 services:
@@ -36,173 +36,173 @@ services:
       retries: 10
 ```
 
-Đây chỉ là ví dụ minh họa cấu trúc: `example/api:1.0` là image giả định, PostgreSQL còn cần biến khởi tạo và secret phù hợp trước khi chạy được.
+This is merely a structural illustration: `example/api:1.0` is a placeholder image, and PostgreSQL still needs initialization variables and proper secrets before it can run.
 
-`depends_on.db.condition: service_healthy` giúp Compose chờ service `db` đạt trạng thái healthy tại **thời điểm bắt đầu service `api`**. Nó hữu ích để giảm lỗi “API khởi động nhanh hơn database”. Tuy nhiên, sau khi API đã chạy:
+`depends_on.db.condition: service_healthy` tells Compose to wait for `db` to reach healthy status at the **moment `api` starts**. It helps prevent "API starting faster than the database." Once the API is running, however:
 
-- PostgreSQL có thể restart do crash, cập nhật cấu hình hoặc thao tác vận hành.
-- Network có thể mất gói, reset kết nối hoặc bị phân vùng tạm thời.
-- Database có thể từ chối kết nối mới do quá tải, bảo trì hoặc hết connection slots.
-- Container database có thể được **recreate** và nhận IP mới trong network Compose.
-- Một kết nối cũ trong pool có thể bị server đóng, dù hostname `db` vẫn phân giải được.
+- PostgreSQL can restart due to a crash, configuration update, or maintenance action.
+- The network can drop packets, reset connections, or suffer temporary partitions.
+- The database can reject new connections due to overload, maintenance, or exhausted connection slots.
+- The database container can be **recreated** and receive a new IP on the Compose network.
+- An idle connection in the pool can be closed by the server even though hostname `db` still resolves.
 
-**Kết luận:** điều kiện startup chỉ kiểm tra một **thời điểm**, còn độ bền kết nối là một vấn đề **liên tục suốt vòng đời ứng dụng**.
+**Conclusion:** startup conditions check a single **point in time**, whereas connection resilience is an **ongoing concern across the application's entire lifecycle**.
 
-### 1.1. Minh họa dòng thời gian
+### 1.1. Timeline Illustration
 
 ```text
 t0                 t1                t2                 t3
 |                  |                 |                  |
 DB healthy --------+                 |        DB restart +--- healthy
                    |                 |                  |
-API start ----------+---- xử lý OK --X---- retry/backoff ------+--- OK
+API start ----------+---- serves OK --X---- retry/backoff ------+--- OK
                                      ^
-                                     Kết nối cũ bị đóng hoặc timeout
+                                     Existing connection closed or timed out
 
-depends_on hữu ích tại t1.
-Ứng dụng tự phục hồi trong khoảng t2 -> t3.
+depends_on helps at t1.
+The application recovers itself during t2 -> t3.
 ```
 
-Một ứng dụng không có retry có thể crash tại `t2`, tiếp tục giữ pool hỏng hoặc trả lỗi mãi dù DB đã phục hồi. Một ứng dụng có reconnect phù hợp phát hiện lỗi, bỏ kết nối hỏng, thử lại theo chính sách và đưa hệ thống về trạng thái hoạt động khi dependency có thể phục vụ.
+An application without retries may crash at `t2`, keep holding a broken pool, or return errors forever even after the DB recovers. An application with proper reconnect detects the fault, discards the broken connection, retries per policy, and restores normal operation once the dependency can serve again.
 
-## 2. Ai có trách nhiệm gì: Compose hay ứng dụng?
+## 2. Who Is Responsible for What: Compose or the Application?
 
-| Cơ chế | Làm gì? | **Không** bảo đảm điều gì? |
+| Mechanism | What Does It Do? | What Does It **Not** Guarantee? |
 | --- | --- | --- |
-| `depends_on: [db]` | Khởi động dependency trước service phụ thuộc. | Không chờ DB sẵn sàng xử lý truy vấn theo nghiệp vụ. |
-| `depends_on.db.condition: service_healthy` | Chờ healthcheck DB thành công khi khởi tạo service phụ thuộc. | Không tự giám sát và tái kết nối trong suốt runtime. |
-| `depends_on.db.restart: true` | Cho Compose restart service phụ thuộc sau **một số thao tác Compose tường minh** cập nhật/restart dependency. | Không phải listener tự restart API mỗi khi DB crash hoặc bị Docker runtime tự khởi động lại. |
-| `healthcheck` | Cung cấp tín hiệu trạng thái health cho container. | Đánh dấu `unhealthy` không tự đồng nghĩa Docker Compose restart container hoặc sửa kết nối. |
-| `restart: on-failure` | Restart **tiến trình container** sau khi nó thoát lỗi theo chính sách. | Không phục hồi một tiến trình vẫn chạy nhưng chỉ giữ kết nối hỏng; không làm thao tác nghiệp vụ an toàn để retry. |
-| `restart: unless-stopped` | Chính sách restart container khi process dừng, trừ khi đã dừng chủ động. | Không ngăn lỗi truy vấn hoặc giúp ứng dụng reconnect ngay nếu process vẫn sống. |
-| Retry/reconnect trong ứng dụng | Thử lại kết nối hoặc thao tác với timeout/backoff, xử lý pool và trạng thái. | Không tự sửa credential sai, schema lỗi, permission thiếu hoặc outage vô thời hạn. |
+| `depends_on: [db]` | Starts dependency before dependent service. | Does not wait for DB readiness to run business queries. |
+| `depends_on.db.condition: service_healthy` | Waits for DB healthcheck to pass when creating dependent service. | Does not continuously monitor or reconnect during runtime. |
+| `depends_on.db.restart: true` | Lets Compose restart dependent service after **certain explicit Compose operations** updating/restarting dependency. | Not a listener auto-restarting API whenever DB crashes or Docker runtime auto-restarts it. |
+| `healthcheck` | Supplies container health status signal. | Turning `unhealthy` does not automatically make Docker Compose restart the container or fix connections. |
+| `restart: on-failure` | Restarts the **container process** after it exits with an error per policy. | Does not heal a still-running process holding broken connections; does not make business operations safe to retry. |
+| `restart: unless-stopped` | Container restart policy on process exit unless explicitly stopped. | Does not prevent query failures or force immediate reconnect while the process stays alive. |
+| Application-level retry/reconnect | Retries connections or operations with timeouts/backoff, manages pool and state. | Does not fix wrong credentials, broken schemas, missing privileges, or indefinite outages. |
 
-**Cẩn trọng với hai trường tên `restart` khác nhau:**
+**Be careful with the two different `restart` fields:**
 
 ```yaml
 services:
   api:
-    restart: unless-stopped      # Chính sách của container runtime
+    restart: unless-stopped      # Container runtime policy
     depends_on:
       db:
         condition: service_healthy
-        restart: true             # Liên kết restart khi có thao tác Compose tường minh
+        restart: true             # Restart linkage on explicit Compose operations
 ```
 
-Trường `services.api.restart` và `services.api.depends_on.db.restart` **không cùng ý nghĩa**. Docker Docs mô tả `depends_on ... restart: true` áp dụng khi Compose điều khiển cập nhật/restart dependency, không bao gồm trường hợp runtime tự restart container sau crash.
+`services.api.restart` and `services.api.depends_on.db.restart` **do not share the same meaning**. Docker Docs state `depends_on ... restart: true` applies when Compose controls dependency updates/restarts, excluding cases where the runtime auto-restarts a container after a crash.
 
-Ngay cả khi cấu hình cả hai, client vẫn phải xử lý **lỗi trong phiên kết nối đang hoạt động**. Việc restart toàn bộ API mỗi khi DB tạm mất kết nối làm tăng downtime và gây ảnh hưởng các request không cần DB.
+Even when both are configured, the client must still handle **errors on active sessions**. Restarting the entire API every time the DB briefly drops increases downtime and disrupts requests that do not even need the DB.
 
-Nguồn: [Docker Docs — Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/) và [Compose Specification — depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on).
+Sources: [Docker Docs — Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/) and [Compose Specification — depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on).
 
-## 3. Phân loại lỗi trước khi retry
+## 3. Classify Errors Before Retrying
 
-Một vòng retry đúng không nên coi **mọi exception** là như nhau.
+A proper retry loop must not treat **every exception** identically.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Strategy |
 | --- | --- | --- |
-| **Kết nối tạm mất** | `connection refused`, `connection reset by peer`, TCP timeout, EOF trong khi đọc phản hồi. | Bỏ socket hỏng, re-resolve hostname nếu cần và reconnect với backoff/jitter. |
-| **Dependency tạm quá tải** | DB từ chối connection mới, HTTP 503, 429 kèm `Retry-After`, broker unavailable. | Retry có giới hạn, tôn trọng backpressure/`Retry-After`, giới hạn concurrency. |
-| **Lỗi giao dịch có thể thử lại** | Deadlock hoặc serialization conflict theo mã lỗi DB/driver. | Rollback rồi retry **toàn bộ transaction an toàn**, với giới hạn; không retry tùy tiện từng câu lệnh. |
-| **Tên/địa chỉ thay đổi** | Container DB bị recreate, IP cũ ngừng hoạt động. | Dùng hostname service, tạo kết nối mới và để resolver tìm IP hiện tại. |
-| **Authentication/authorization** | Mật khẩu sai, token hết quyền, HTTP 401/403 khi không có cơ chế refresh hợp lệ. | **Fail fast** hoặc làm mới credential qua cơ chế được thiết kế; không lặp request vô hạn. |
-| **Sai cấu hình** | Hostname sai, port không đúng, thiếu secret, TLS CA không hợp lệ. | Sửa cấu hình và quan sát lỗi; không dùng retry để che lỗi cố định. |
-| **Lỗi nghiệp vụ hoặc input** | HTTP 400, SQL constraint violation, query sai schema. | Trả lỗi rõ ràng hoặc xử lý nghiệp vụ, không retry nguyên trạng. |
-| **Lỗi tài nguyên liên tục** | CPU/memory cạn, disk full, giới hạn kết nối kéo dài. | Giảm tải, cảnh báo và thay chính sách phục vụ; không tăng tốc vòng lặp. |
+| **Transient connection loss** | `connection refused`, `connection reset by peer`, TCP timeout, EOF while reading response. | Discard broken socket, re-resolve hostname if needed, reconnect with backoff/jitter. |
+| **Temporary dependency overload** | DB rejects new connections, HTTP 503, 429 with `Retry-After`, broker unavailable. | Bounded retries, honor backpressure/`Retry-After`, limit concurrency. |
+| **Retryable transaction errors** | Deadlock or serialization conflict per DB/driver error codes. | Roll back and retry the **entire safe transaction** with a cap; never blindly retry single statements. |
+| **Address/endpoint changes** | DB container recreated, old IP stopped working. | Use service hostname, open fresh connections so resolver finds current IP. |
+| **Authentication/authorization** | Wrong password, expired/revoked token, HTTP 401/403 without valid refresh path. | **Fail fast** or refresh credentials via a designed mechanism; never loop requests infinitely. |
+| **Misconfiguration** | Wrong hostname, wrong port, missing secret, invalid TLS CA. | Fix configuration and surface the error; do not use retries to hide static bugs. |
+| **Business or input errors** | HTTP 400, SQL constraint violation, invalid query schema. | Return clear errors or handle in business logic; do not retry verbatim. |
+| **Sustained resource exhaustion** | Exhausted CPU/memory, full disk, long-lived connection limits. | Shed load, alert, adjust serving policy; do not speed up retry loops. |
 
-**Không retry vô điều kiện toàn bộ lỗi `Exception`.** Điều đó có thể khiến bug lập trình, thiếu bảng SQL hoặc credentials bị thu hồi trở thành một tiến trình treo và ghi log không ngừng. Trong ứng dụng thật, cách phân nhóm cụ thể phải dựa trên exception type, mã lỗi driver, SQLSTATE, HTTP status và protocol.
+**Never blindly retry every `Exception`.** Doing so turns coding bugs, missing SQL tables, or revoked credentials into hung processes spamming logs endlessly. In real applications, classification must inspect exception types, driver error codes, SQLSTATE, HTTP status codes, and protocol semantics.
 
-### 3.1. Các câu hỏi cần trả lời trước khi lập vòng retry
+### 3.1. Questions to Answer Before Adding a Retry Loop
 
-1. Lỗi này có khả năng **tự hết khi chờ** không?
-2. Hành động được retry là **kết nối** hay **nghiệp vụ**?
-3. Nếu request trước đã thành công nhưng **mất phản hồi**, thực hiện lại có gây trùng giao dịch không?
-4. Mỗi lần thử có timeout? Tổng thời gian xử lý có deadline?
-5. Số request đồng thời có thể tạo ra **retry storm** làm dependency quá tải hơn không?
-6. Khi hết ngân sách retry, ứng dụng trả lỗi gì, đưa message vào hàng chờ hay chuyển trạng thái readiness ra sao?
-7. Nếu mất kết nối kéo dài, tiến trình có nên còn sống để tự hồi phục hay cần báo lỗi đến hệ thống giám sát?
+1. Is this error likely to **resolve itself simply by waiting**?
+2. Is the retried action **establishing a connection** or **a business mutation**?
+3. If the prior request succeeded yet the **response was lost**, will repeating it cause duplicate transactions?
+4. Does every attempt have a timeout? Does total handling have a deadline?
+5. Could concurrent requests cause a **retry storm** worsening dependency overload?
+6. When the retry budget runs out, does the app return an error, enqueue to a dead-letter/retry queue, or update readiness status?
+7. During prolonged disconnection, should the process stay alive to self-recover or exit/alert monitoring?
 
-## 4. Bộ thành phần của một retry policy đáng tin cậy
+## 4. Building Blocks of a Reliable Retry Policy
 
-### 4.1. Connection timeout và operation timeout
+### 4.1. Connection Timeouts and Operation Timeouts
 
-Một request có thể treo không phải vì dependency “down” mà vì socket đã kết nối nhưng đọc phản hồi mãi không xong. Cần phân biệt:
+A request can hang not because a dependency is "down," but because a connected socket stalls indefinitely waiting on a response. Distinguish:
 
-- **Connect timeout:** giới hạn thời gian thiết lập TCP/TLS kết nối.
-- **Read/operation timeout:** giới hạn thời gian chờ một truy vấn hoặc phản hồi sau khi đã kết nối.
-- **Overall deadline:** thời gian tối đa ứng dụng hoặc request được phép dành cho toàn bộ chuỗi thử lại.
-- **Shutdown/cancellation:** khi service đang dừng, các vòng retry nên ngừng theo tín hiệu và không giữ container treo vô hạn.
+- **Connect timeout:** time limit for establishing the TCP/TLS connection.
+- **Read/operation timeout:** time limit waiting for a query or response once connected.
+- **Overall deadline:** maximum time the app or request may spend across the entire retry sequence.
+- **Shutdown/cancellation:** when the service is stopping, retry loops should abort cleanly on signal instead of hanging container shutdown.
 
-Ví dụ nguyên tắc: request HTTP từ người dùng có tổng deadline 3 giây **không thể** hợp lý thực hiện 10 lần retry, mỗi lần timeout 5 giây. Chính sách retry phải tính theo thời gian còn lại của request.
+Principle example: a user HTTP request with a 3-second overall deadline **cannot** reasonably run 10 retries with 5-second timeouts each. Retry policy must respect remaining request budget.
 
-Đối với **background worker** có thể chờ dependency trở lại nhiều phút, vòng reconnect có thể chạy lâu hơn nhưng cần backoff, log/metric và cách dừng sạch. Không bê nguyên chính sách retry của worker sang request/response API.
+For a **background worker** that can wait several minutes for a dependency to return, the reconnect loop may run longer yet still needs backoff, logs/metrics, and clean shutdown. Never copy a worker's retry policy directly onto a request/response API.
 
-### 4.2. Exponential backoff
+### 4.2. Exponential Backoff
 
-Thay vì thử lại đều đặn mỗi 10 ms, tăng khoảng nghỉ sau mỗi lỗi liên tiếp:
+Instead of retrying steadily every 10 ms, increase the wait interval after each consecutive failure:
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `d_0`: thời gian chờ cơ bản, ví dụ 0,5 giây.
-- `n`: số lần thất bại liên tiếp của đợt reconnect, bắt đầu từ 1.
-- `d_max`: giới hạn chờ tối đa, ví dụ 8 giây.
+- `d_0`: base wait duration, e.g., 0.5 seconds.
+- `n`: consecutive failure count for this reconnect episode, starting at 1.
+- `d_max`: maximum delay cap, e.g., 8 seconds.
 
-Ví dụ với `d_0 = 0,5s`, `d_max = 8s`:
+Example with `d_0 = 0.5s`, `d_max = 8s`:
 
-| Lần thất bại liên tiếp | Thời gian backoff tối đa trước jitter |
+| Consecutive Failure | Max Backoff Before Jitter |
 | --- | --- |
-| 1 | 0,5 giây |
-| 2 | 1 giây |
-| 3 | 2 giây |
-| 4 | 4 giây |
-| 5 | 8 giây |
-| 6 trở đi | 8 giây |
+| 1 | 0.5 seconds |
+| 2 | 1 second |
+| 3 | 2 seconds |
+| 4 | 4 seconds |
+| 5 | 8 seconds |
+| 6 onward | 8 seconds |
 
-Sau lần kết nối và xử lý thành công, thường **reset bộ đếm thất bại**, để một outage cũ không khiến mọi lỗi đơn lẻ về sau chịu delay cực lớn.
+After a successful connection and operation, typically **reset the failure counter**, so an old outage does not impose massive delays on isolated future hiccups.
 
-### 4.3. Jitter chống các client retry cùng nhịp
+### 4.3. Jitter Prevents Synchronized Client Retries
 
-Nếu 100 container mất DB cùng lúc và cùng retry sau 1, 2, 4, 8 giây, hệ thống có thể nhận **hàng trăm yêu cầu đúng cùng khoảnh khắc** khi DB vừa hồi phục.
+If 100 containers lose the DB simultaneously and all retry at exactly 1, 2, 4, and 8 seconds, the system can receive **hundreds of requests at the exact same instant** the moment the DB recovers.
 
-*Jitter* chọn delay ngẫu nhiên trong một khoảng quanh backoff. Hai cách phổ biến:
+*Jitter* picks a randomized delay within a window around the backoff. Two common variants:
 
-- **Full jitter:** chọn ngẫu nhiên từ `0` tới `d_n`.
-- **Equal jitter:** chọn từ `d_n/2` tới `d_n` để giữ một khoảng nghỉ tối thiểu.
+- **Full jitter:** random between `0` and `d_n`.
+- **Equal jitter:** random between `d_n/2` and `d_n` to guarantee a minimum pause.
 
-Bài lab dùng equal jitter vì dễ quan sát và tránh các đợt retry sát nhau quá mức. Không nên mô tả jitter là “chờ đúng 2 giây”; nó khiến thời gian thực giữa các attempt **thay đổi có chủ đích**.
+The lab uses equal jitter because it is easy to observe and prevents overly tight retry bursts. Never describe jitter as "wait exactly 2 seconds"; it intentionally makes actual intervals between attempts **vary**.
 
-### 4.4. Giới hạn attempt và tổng thời gian
+### 4.4. Attempt Limits and Total Duration
 
-**Không có một con số retry chuẩn cho mọi tác vụ.**
+**There is no single standard retry count for all workloads.**
 
-- Với **HTTP request của người dùng**, thường cần một **overall deadline** ngắn và một số attempt nhỏ. Nếu vẫn lỗi, trả 503/504 phù hợp và cung cấp thông tin vận hành hữu ích, không trả dữ liệu sai.
-- Với **consumer/worker dài hạn**, có thể reconnect liên tục sau khi dependency lỗi tạm, nhưng backoff phải có trần và trạng thái degraded phải được quan sát.
-- Với **kết nối khởi tạo bắt buộc** của một job chạy một lần, có thể retry trong một khoảng hữu hạn rồi thoát non-zero để CI báo fail.
-- Với **message queue**, cần chính sách retry/delay/dead-letter theo message, **khác** với vòng reconnect socket.
+- For **user-facing HTTP requests**, typically use a short **overall deadline** and few attempts. If still failing, return 503/504 appropriately with useful operational telemetry rather than wrong data.
+- For **long-lived consumers/workers**, you can reconnect continuously during transient dependency outages, provided backoff is capped and degraded status is observable.
+- For **mandatory startup connections** in a one-shot job, retry within a bounded window and then exit non-zero so CI flags the failure.
+- For **message queues**, use message-level retry/delay/dead-letter policies—**distinct** from socket reconnect loops.
 
-Một thư viện retry tốt thường hỗ trợ số attempt, deadline, backoff, jitter, stop condition và callback logging. Chỉ chọn thư viện sau khi biết **thao tác nào được phép retry**, thay vì thêm decorator retry cho mọi function.
+A good retry library supports attempt caps, deadlines, backoff, jitter, stop conditions, and logging callbacks. Pick a library only after deciding **which operations are safe to retry**, rather than slapping a retry decorator on every function.
 
-### 4.5. Retry budget, circuit breaker và giới hạn tải
+### 4.5. Retry Budgets, Circuit Breakers, and Load Limits
 
-Ngay cả khi mỗi request chỉ retry 2 lần, hệ thống có 10.000 request/giây có thể tạo thêm 20.000 lời gọi/giây lên dependency đang quá tải.
+Even if each request retries only twice, a system handling 10,000 requests/sec can generate an extra 20,000 calls/sec against an already overloaded dependency.
 
-Một lớp bảo vệ bổ sung:
+Additional protective layers:
 
-- **Retry budget:** giới hạn tỷ lệ/tổng số request retry so với lưu lượng bình thường.
-- **Circuit breaker:** sau nhiều lỗi, tạm dừng gọi dependency một thời gian và cho một lượng kiểm tra có kiểm soát khi thử phục hồi.
-- **Bulkhead/concurrency limit:** giới hạn số kết nối và request đồng thời tới dependency.
-- **Queue/backpressure:** chờ hoặc từ chối có kiểm soát thay vì tạo hàng nghìn request đợi mở kết nối.
-- **Load shedding:** trả lỗi sớm cho các chức năng không thiết yếu khi hệ thống quá tải.
+- **Retry budget:** caps the ratio/volume of retry requests relative to normal traffic.
+- **Circuit breaker:** after repeated failures, temporarily pauses calls to the dependency and allows controlled probes when testing recovery.
+- **Bulkhead/concurrency limit:** caps simultaneous connections and in-flight requests to a dependency.
+- **Queue/backpressure:** waits or rejects cleanly instead of letting thousands of requests pile up awaiting connections.
+- **Load shedding:** fails non-essential features early under overload.
 
-Đây là biện pháp ở **tầng ứng dụng/SDK hoặc proxy**, không phải tác dụng tự động của `depends_on`.
+These live at the **application/SDK or proxy layer**, not as automatic effects of `depends_on`.
 
-## 5. Reconnect phải xử lý socket cũ và DNS mới
+## 5. Reconnects Must Handle Stale Sockets and New DNS
 
-Trong Compose network, service thường được nhận diện bằng tên:
+On a Compose network, services are typically addressed by name:
 
 ```yaml
 services:
@@ -215,90 +215,90 @@ services:
     image: postgres:16-alpine
 ```
 
-Hai service trên cùng network có thể kết nối qua `db:5432`. Không dùng `localhost:5432` trong API để tìm PostgreSQL ở container `db`, cũng không nên hardcode IP container.
+Two services on the same network connect via `db:5432`. Do not use `localhost:5432` inside the API to reach PostgreSQL in container `db`, and never hardcode container IPs.
 
-Docker có thể **cấp IP mới khi container bị recreate**, trong khi tên service `db` được giữ ổn định. Những kết nối TCP cũ tới IP cũ sẽ bị đóng; ứng dụng phải nhận diện lỗi và tạo **kết nối mới** để resolver tìm địa chỉ hiện tại.
+Docker can **assign a new IP when a container is recreated**, while keeping the `db` service name stable. Old TCP connections to the old IP will close; the app must catch the error and open a **new connection** so the resolver looks up the current address.
 
-### 5.1. Vòng đời một kết nối cần được quản lý
+### 5.1. Connection Lifecycle Management
 
-Một client bền vững thường làm như sau:
+A resilient client generally follows this flow:
 
 ```text
-Tạo kết nối -> thực hiện thao tác -> thành công?
-     |                                 |
-     |                                 +---- Có: tiếp tục và reset lỗi
+Create connection -> run operation -> succeeded?
+     |                                    |
+     |                                    +---- Yes: continue and reset errors
      v
-Có exception mất kết nối?
+Connection-loss exception?
      |
-     +-- Không: phân loại lỗi vĩnh viễn, trả lỗi thích hợp
+     +-- No: classify permanent error, return appropriate failure
      |
-     +-- Có:
-            1. Bỏ/đóng socket hoặc connection object lỗi
-            2. Ghi nhận sự kiện và cập nhật metric
-            3. Backoff + jitter trong ngân sách đã chọn
-            4. Tạo connection mới tới hostname service
-            5. Thử lại thao tác an toàn hoặc tiếp tục vòng xử lý
+     +-- Yes:
+            1. Close/discard broken socket or connection object
+            2. Log event and update metrics
+            3. Backoff + jitter within chosen budget
+            4. Create fresh connection to service hostname
+            5. Retry safe operation or continue processing loop
 ```
 
-Chỉ gọi lại `send()` trên **cùng socket bị reset** thường không phải reconnect. Với PostgreSQL/Redis/AMQP, hãy sử dụng khả năng **pool invalidation**, auto-reconnect hoặc connection lifecycle mà driver hỗ trợ; đồng thời kiểm tra các giới hạn và hành vi của driver đó.
+Simply calling `send()` again on the **same reset socket** is not reconnecting. For PostgreSQL/Redis/AMQP, use the **pool invalidation**, auto-reconnect, or connection lifecycle features supported by the driver, and verify their limits and behavior.
 
-### 5.2. Connection pool cần health/pre-ping và invalidation
+### 5.2. Connection Pools Need Health/Pre-Ping and Invalidation
 
-Trong ứng dụng có pool:
+In pooled applications:
 
-- Pool có thể giữ các kết nối đã bị database đóng lúc idle hoặc restart.
-- **Pre-ping/validation** trước khi cấp một kết nối từ pool giúp phát hiện stale connection; nó không thay thế xử lý lỗi giữa transaction đang chạy.
-- Khi một kết nối thực sự lỗi, cần **invalidate/evict** nó để request sau không sử dụng lại.
-- Có thể cấu hình **max lifetime**, idle timeout và pool size theo đặc tính database/proxy.
-- Sau reconnect, phiên giao dịch hoặc session state cũ **không tự được khôi phục**: transaction, prepared statements, lock và temporary tables có thể đã mất.
+- Pools can retain connections closed by the database while idle or during restarts.
+- **Pre-ping/validation** before checking out a pooled connection catches stale connections; it does not replace mid-transaction error handling.
+- When a connection actually fails, **invalidate/evict** it so later requests do not reuse it.
+- Tune **max lifetime**, idle timeout, and pool size to database/proxy characteristics.
+- After reconnect, prior session or transaction state **is not preserved automatically**: transactions, prepared statements, locks, and temporary tables may all be gone.
 
-Không dùng các thiết lập pool làm cách né lỗi vì database liên tục quá tải; cần xem giới hạn kết nối và hiệu năng ở cả server.
+Never use pool settings as a workaround for a persistently overloaded database; inspect server connection limits and performance too.
 
-### 5.3. Tránh cache IP cứng
+### 5.3. Avoid Hard-Caching IPs
 
-Không lưu IP của service `db` từ `getent hosts db` lúc startup rồi tiếp tục sử dụng IP đó mãi. Dùng hostname, và để driver hoặc code thực hiện lookup mới khi reconnect. Nếu thư viện cache DNS riêng, cần tìm hiểu TTL và chính sách làm mới của nó.
+Never resolve `db`'s IP via `getent hosts db` at startup and reuse that IP forever. Use the hostname, letting the driver or code perform fresh lookups on reconnect. If a library caches DNS on its own, inspect its TTL and refresh policy.
 
-Docker Docs mô tả rõ: khi Compose thay container sau cập nhật, service mới có IP khác; **tên service vẫn như cũ**, còn những kết nối tới container cũ không hoạt động, và **client phải tự phát hiện rồi kết nối lại**.
+Docker Docs explicitly state: when Compose replaces a container during an update, the new container receives a different IP; **the service name remains unchanged**, connections to the old container stop working, and **clients must detect this and reconnect**.
 
-Nguồn: [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/).
+Source: [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/).
 
-## 6. Retry kết nối không đồng nghĩa retry nghiệp vụ
+## 6. Retrying a Connection Is Not Retrying Business Logic
 
-Đây là phân biệt cực kỳ quan trọng khi API xử lý giao dịch, thanh toán hoặc ghi database.
+This distinction is critical whenever an API processes transactions, payments, or database writes.
 
-### 6.1. Tình huống “thành công nhưng mất phản hồi”
+### 6.1. The "Succeeded but Lost Response" Scenario
 
-Giả sử API gửi lệnh tạo đơn hàng:
+Suppose an API sends an order-creation command:
 
 ```text
-API ---- POST create-order ----> DB / service order
-API <--- mất kết nối trước khi thấy kết quả
+API ---- POST create-order ----> DB / order service
+API <--- connection drops before response arrives
 ```
 
-Có hai khả năng:
+Two possibilities exist:
 
-1. Lệnh **chưa** được server xử lý.
-2. Lệnh **đã commit thành công** nhưng phản hồi bị mất trên đường về.
+1. The command was **not** processed by the server.
+2. The command **committed successfully**, yet the response was lost in transit.
 
-Nếu API retry nguyên yêu cầu mà không có cơ chế chống trùng, có thể tạo **hai đơn hàng**, trừ tiền hai lần hoặc gửi hai thông báo. Đây không phải lỗi mà `depends_on`, `restart: always` hoặc exponential backoff tự giải quyết.
+If the API retries the exact request without deduplication, it can create **two orders**, charge twice, or send two notifications. Neither `depends_on`, `restart: always`, nor exponential backoff solves this.
 
-### 6.2. Idempotency và deduplication
+### 6.2. Idempotency and Deduplication
 
-Một thao tác **idempotent** có kết quả mong muốn như nhau khi thực hiện một hoặc nhiều lần với cùng dữ liệu/khóa. Ví dụ:
+An **idempotent** operation produces the same desired outcome whether executed once or multiple times with the same payload/key. For instance:
 
-- Đọc dữ liệu không gây side effect thường có thể retry nếu policy cho phép.
-- `PUT` cập nhật một resource tới một trạng thái xác định có thể thiết kế idempotent.
-- `POST` tạo payment/đơn hàng **không tự idempotent** chỉ vì dùng HTTP.
-- SQL `INSERT` không có khóa nghiệp vụ/constraint chống trùng có thể tạo bản ghi mới mỗi lần.
+- Side-effect-free reads can usually be retried when policy permits.
+- `PUT` updating a resource to a target state can be designed idempotently.
+- `POST` creating a payment/order **is not automatically idempotent** just by using HTTP.
+- SQL `INSERT` without a business key/uniqueness constraint can insert a new row every time.
 
-Một cách thiết kế:
+One design pattern:
 
-1. Client tạo `idempotency_key` duy nhất cho **một yêu cầu nghiệp vụ**.
-2. Server lưu khóa đó cùng kết quả trong DB có unique constraint/transaction phù hợp.
-3. Khi nhận lại cùng khóa, server trả kết quả trước đó hoặc kiểm tra trạng thái, không thực hiện side effect thứ hai.
-4. Nếu kết quả lần đầu không rõ, client có thể kiểm tra trạng thái theo khóa thay vì tạo lệnh mới.
+1. Client generates a unique `idempotency_key` for **one business request**.
+2. Server persists that key alongside the result in a DB with an appropriate unique constraint/transaction.
+3. Upon receiving the same key again, the server returns the prior outcome or checks status without executing a second side effect.
+4. If the first outcome is unknown, the client can query status by key rather than creating a new command.
 
-Ví dụ mô hình SQL **minh họa**, không phải migration hoàn chỉnh:
+**Illustrative** SQL model (not a complete migration):
 
 ```sql
 CREATE TABLE payment_requests (
@@ -308,24 +308,24 @@ CREATE TABLE payment_requests (
 );
 ```
 
-Thiết kế thực tế phải xử lý concurrency, transaction boundary, trạng thái pending và lỗi giữa các bước. Unique constraint là một thành phần, **không đủ** để xây dựng hệ thống payment đúng chỉ bằng một bảng ví dụ.
+Real implementations must handle concurrency, transaction boundaries, pending states, and mid-step failures. A unique constraint is one building block, **not enough** to build a complete payment system from a single sample table.
 
-### 6.3. Retry toàn transaction khi driver báo lỗi có thể retry
+### 6.3. Retrying Entire Transactions When Drivers Report Retryable Errors
 
-Với database:
+For databases:
 
-- Nếu transaction lỗi do deadlock/serialization conflict theo mã lỗi DB có thể retry, cần **rollback** và bắt đầu **transaction mới**.
-- Không đơn giản retry câu lệnh cuối của transaction đã bị đánh dấu failed.
-- Mọi side effect ngoài DB trong transaction logic (gửi email, gọi API khác) cần cơ chế như outbox hoặc idempotency để tránh tác động trùng.
-- Nếu mất kết nối **trong khi commit**, kết quả có thể không chắc chắn. Không giả định rollback đã xảy ra; dùng khóa nghiệp vụ/đối soát trạng thái.
+- When a transaction fails due to deadlock/serialization conflict with a retryable DB error code, **roll back** and start a **new transaction**.
+- Never simply retry the last statement inside an already-aborted transaction.
+- Any external side effects inside transaction logic (sending email, calling another API) need patterns like outbox or idempotency to avoid duplicate actions.
+- If connectivity drops **during commit**, the result can be uncertain. Do not assume rollback happened; use business keys/state reconciliation.
 
-Với message broker, consumer có thể nhận lại message sau crash. Nên thiết kế handler idempotent, acknowledgment đúng thời điểm và dead-letter policy, không chỉ retry vòng connect.
+For message brokers, consumers can receive redelivered messages after crashes. Design idempotent handlers, proper acknowledgment timing, and dead-letter policies rather than only retrying socket connections.
 
-## 7. Healthcheck, readiness và liveness nên phản ánh đúng điều gì?
+## 7. What Should Healthchecks, Readiness, and Liveness Reflect?
 
-### 7.1. Healthcheck của dependency
+### 7.1. Dependency Healthchecks
 
-Ví dụ Redis:
+Redis example:
 
 ```yaml
 services:
@@ -339,9 +339,9 @@ services:
       start_period: 10s
 ```
 
-Healthcheck cho biết Redis có trả lời `PING` hay không từ bên trong container theo cấu hình trên. Nó không bảo đảm mọi chức năng Redis hoặc thao tác nghiệp vụ thực sự thành công.
+The healthcheck indicates whether Redis replies `PING` inside the container per that config. It does not guarantee all Redis operations or business logic will succeed.
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -351,45 +351,45 @@ services:
         condition: service_healthy
 ```
 
-Compose chờ Redis healthy **lúc khởi động client**. Khi Redis sau đó xuống hoặc unhealthy, Compose **không tự biến** healthcheck này thành vòng retry nghiệp vụ trong client.
+Compose waits for Redis healthy **when starting `client`**. If Redis later stops or turns unhealthy, Compose **does not convert** this healthcheck into a business retry loop inside `client`.
 
-### 7.2. Readiness của API
+### 7.2. API Readiness
 
-Một ứng dụng có thể cung cấp:
+An application can expose:
 
-- `/live`: tiến trình còn chạy và không deadlock nghiêm trọng hay không?
-- `/ready`: ứng dụng có đang **sẵn sàng xử lý loại request quan trọng** không?
-- `/health`: tổng hợp cho quan sát, cần định nghĩa rõ thay vì dùng cho mọi mục đích.
+- `/live`: is the process running without a fatal deadlock?
+- `/ready`: is the app **ready to serve critical request paths**?
+- `/health`: summary for observability; define clearly instead of overloading for everything.
 
-Không nên để mọi dependency tạm mất làm liveness fail và khiến API restart liên tục. Nếu dependency phục hồi nhanh, client có thể báo degraded/not-ready cho tuyến nghiệp vụ cần DB, trong khi tiến trình vẫn sống để retry.
+Avoid letting transient dependency blips fail liveness and trigger constant API restarts. If a dependency recovers quickly, the client can report degraded/not-ready for routes requiring the DB while staying alive to reconnect.
 
-**Giới hạn của Compose:** một container bị đánh dấu `unhealthy` **không tự được restart chỉ vì trạng thái health** bởi chính sách `restart: unless-stopped`. Restart policy chủ yếu liên quan việc **process container thoát**. Orchestrator khác có thể dùng health/liveness để tự chữa theo cơ chế riêng; không suy luận đó là hành vi sẵn có của Compose.
+**Compose limitation:** a container marked `unhealthy` **is not automatically restarted solely due to health status** by `restart: unless-stopped`. Restart policies react mainly to **container process exit**. Other orchestrators may use health/liveness for self-healing via their own rules; do not assume Compose does this natively.
 
-### 7.3. Giữ log và metric hữu ích, không spam
+### 7.3. Keep Logs and Metrics Useful Without Spamming
 
-Nên ghi:
+Log:
 
-- Thời điểm bắt đầu outage và thời điểm phục hồi.
-- Dependency và thao tác bị ảnh hưởng (ví dụ Redis cache đọc, DB write).
-- Loại lỗi đã phân nhóm, số attempt, delay/backoff dự kiến.
-- Thời gian phục hồi và lượng request thất bại.
-- Trạng thái degraded/circuit breaker và queue depth nếu có.
+- Outage start time and recovery time.
+- Affected dependency and operation (e.g., Redis cache read, DB write).
+- Classified error type, attempt number, planned delay/backoff.
+- Recovery duration and failed request counts.
+- Degraded/circuit-breaker states and queue depth if applicable.
 
-Không nên ghi:
+Avoid logging:
 
-- Password/token trong database URL, headers hoặc exception string có chứa credential.
-- Toàn bộ environment/secrets của container.
-- Log mỗi 10 ms trong một outage kéo dài hàng giờ.
+- Passwords/tokens inside database URLs, headers, or exception strings containing credentials.
+- Entire container environments/secrets.
+- Log entries every 10 ms throughout a multi-hour outage.
 
-Dùng log có cấu trúc, rate limiting hoặc log **khi trạng thái thay đổi**; bổ sung metric như `dependency_connect_failures_total`, `dependency_recovery_seconds` và `retry_attempts_total`. Tên metric chỉ là gợi ý và nên thống nhất với hệ thống giám sát của tổ chức.
+Use structured logging, rate limiting, or log **on state transitions**; add metrics like `dependency_connect_failures_total`, `dependency_recovery_seconds`, and `retry_attempts_total`. Metric names are suggestions and should align with your organization's monitoring standards.
 
-## 8. Bài thực hành: client tiếp tục chạy khi Redis bị dừng rồi phục hồi
+## 8. Hands-On Lab: Client Keeps Running When Redis Stops and Recovers
 
-Bài lab dùng **Redis 7** và **Python 3** với thư viện chuẩn. Client giữ một kết nối TCP lâu dài, định kỳ gửi Redis `PING`, nhận biết kết nối bị đóng, đợi exponential backoff + jitter rồi tạo kết nối mới. Không cần cài `redis-py` hoặc dùng database thật; bài lab chỉ kiểm chứng **reconnect tầng kết nối/protocol**.
+This lab uses **Redis 7** and **Python 3** standard library. The client holds a long-lived TCP connection, periodically sends Redis `PING`, detects closed connections, waits with exponential backoff + jitter, and opens a fresh connection. No `redis-py` or real database is needed; the lab verifies **connection/protocol-layer reconnection**.
 
-### 8.1. Cấu trúc dự án
+### 8.1. Project Structure
 
-Tạo thư mục riêng:
+Create a dedicated directory:
 
 ```text
 compose-retry-lab/
@@ -397,14 +397,14 @@ compose-retry-lab/
 └── client.py
 ```
 
-Điều kiện:
+Prerequisites:
 
-- Có Docker CLI với Compose plugin, Docker Engine/Desktop hoạt động.
-- Có thể tải `redis:7-alpine` và `python:3.13-alpine`.
-- Thực hiện trên Docker context dùng cho lab, không dùng shared production daemon.
-- Không đặt credential thật trong Compose hoặc script; bài lab chỉ dùng Redis không có auth trong **network riêng của project**, không publish port Redis ra host.
+- Docker CLI with Compose plugin and active Docker Engine/Desktop.
+- Ability to pull `redis:7-alpine` and `python:3.13-alpine`.
+- Run on a lab Docker context, not a shared production daemon.
+- Never put real credentials in Compose or scripts; the lab runs unauthenticated Redis on an **isolated project network** without publishing Redis ports to the host.
 
-### 8.2. File `compose.yaml`
+### 8.2. `compose.yaml` File
 
 ```yaml
 name: retry-lab
@@ -439,16 +439,16 @@ services:
     restart: unless-stopped
 ```
 
-Các ý chính:
+Key notes:
 
-1. Không có `ports` cho Redis. `client` gọi `redis:6379` qua network Compose mặc định.
-2. `healthcheck` cho Compose chờ Redis sẵn sàng **trước lần start client đầu tiên**.
-3. `restart: unless-stopped` là chính sách khi **tiến trình client chết**; trong kịch bản thử, mục tiêu là client **không chết** khi Redis bị dừng.
-4. `./client.py` được bind read-only vào container Python; tệp phải tồn tại trên host. `create_host_path: false` tránh Docker tạo thư mục sai kiểu nếu file bị thiếu.
-5. Không đặt `depends_on.redis.restart: true` trong lab, để thao tác Compose start/stop Redis **không có cơ chế cố ý restart client** gây nhiễu kết quả.
-6. Các giá trị port và hostname là cấu hình không nhạy cảm; bài không có database password, token hoặc named volume cần giữ.
+1. No `ports` on Redis. `client` reaches `redis:6379` over the default Compose network.
+2. `healthcheck` lets Compose wait for Redis readiness **before the initial `client` start**.
+3. `restart: unless-stopped` applies when the **`client` process dies**; in the test scenario, the goal is for client **not to die** when Redis stops.
+4. `./client.py` is bind-mounted read-only into the Python container; the file must exist on the host. `create_host_path: false` stops Docker from creating a wrong directory if the file is missing.
+5. `depends_on.redis.restart: true` is omitted in the lab so Compose start/stop operations on Redis **do not intentionally restart the client** and skew results.
+6. Port and hostname values are non-sensitive config; no database passwords, tokens, or named volumes are required.
 
-### 8.3. File `client.py`: reconnect với backoff + jitter
+### 8.3. `client.py`: Reconnect with Backoff + Jitter
 
 ```python
 import os
@@ -465,7 +465,7 @@ BASE_DELAY_SECONDS = 0.5
 MAX_DELAY_SECONDS = 8.0
 PING_INTERVAL_SECONDS = 2.0
 
-# Giao thức Redis RESP cho lệnh PING không có argument.
+# Redis RESP protocol for argument-free PING command.
 PING_COMMAND = b"*1\r\n$4\r\nPING\r\n"
 PONG_REPLY = b"+PONG\r\n"
 
@@ -475,13 +475,13 @@ def log(message: str) -> None:
 
 
 def retry_delay(failures: int) -> float:
-    # Chặn số mũ để không tạo số rất lớn.
+    # Cap exponent to avoid huge numbers.
     exponent = min(max(failures - 1, 0), 6)
     maximum = min(
         MAX_DELAY_SECONDS,
         BASE_DELAY_SECONDS * (2 ** exponent),
     )
-    # Equal jitter: nghỉ ngẫu nhiên từ 50% đến 100% mức trần.
+    # Equal jitter: sleep randomly between 50% and 100% of cap.
     return random.uniform(maximum / 2, maximum)
 
 
@@ -491,7 +491,7 @@ def main() -> None:
 
     while True:
         try:
-            # Mỗi lần vào đây thực hiện lookup hostname và mở TCP mới.
+            # Each pass resolves the hostname and opens a fresh TCP connection.
             with socket.create_connection(
                 (HOST, PORT), timeout=CONNECT_TIMEOUT_SECONDS
             ) as conn:
@@ -515,7 +515,7 @@ def main() -> None:
                         time.sleep(PING_INTERVAL_SECONDS)
 
         except OSError as exc:
-            # Chỉ retry lỗi kết nối/IO; lỗi code bất ngờ không bị nuốt.
+            # Retry only connection/IO errors; unexpected code bugs are not swallowed.
             failures += 1
             delay = retry_delay(failures)
             log(
@@ -529,22 +529,22 @@ if __name__ == "__main__":
     main()
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `socket.create_connection((HOST, PORT), timeout=...)` tạo một TCP connection **mới** và giải quyết lại hostname `redis` trong lần kết nối đó.
-- `conn.settimeout` giới hạn thời gian chờ I/O. Nếu không có timeout, thao tác đọc có thể treo quá lâu khi mất mạng một phần.
-- `PING_COMMAND` sử dụng RESP để gửi `PING`, `PONG_REPLY` là phản hồi hợp lệ. Đây không phải Redis client library hoàn chỉnh; chỉ phục vụ lab kết nối.
-- Kết nối TCP được giữ qua nhiều lần `PING`. Khi Redis dừng, thao tác đọc/ghi sẽ bị lỗi hoặc thấy EOF, thoát khỏi `with` và đóng connection cũ.
-- Chỉ `except OSError`, bao gồm các lỗi socket/connection thông thường trong Python. Lỗi lập trình bất ngờ sẽ không bị che bằng vòng retry vô hạn.
-- `retry_delay` tăng thời gian chờ tới 8 giây, thêm jitter, tránh vòng lặp CPU và giảm retry storm.
-- `failures = 0` sau khi kết nối thành công; nếu lỗi trở lại sau thời gian hoạt động ổn định, backoff bắt đầu lại.
-- Thời gian backoff trong log có thể khác nhau qua mỗi lần thử vì có jitter.
+- `socket.create_connection((HOST, PORT), timeout=...)` opens a **new** TCP connection and re-resolves hostname `redis` on each connection attempt.
+- `conn.settimeout` bounds I/O waits. Without a timeout, reads can hang indefinitely during partial network drops.
+- `PING_COMMAND` uses RESP to send `PING`, and `PONG_REPLY` checks the valid reply. This is not a full Redis client library, just enough for connection testing.
+- The TCP connection is reused across multiple `PING`s. When Redis stops, reads/writes fail or hit EOF, exiting the `with` block and closing the old connection.
+- Only `except OSError` is caught, covering standard Python socket/connection errors. Unexpected programming bugs are not masked by infinite retries.
+- `retry_delay` caps delays at 8 seconds and adds jitter, preventing CPU spin loops and reducing retry storms.
+- `failures = 0` resets after a successful connection; if failures recur after stable operation, backoff starts fresh.
+- Backoff times in logs vary from attempt to attempt because of jitter.
 
-**Giới hạn mẫu code:** không có graceful shutdown handler, metric chuyên dụng, tổng deadline hoặc cơ chế xử lý nghiệp vụ có idempotency. Những thành phần đó cần thêm trong ứng dụng production. Ví dụ này chỉ kiểm chứng behavior reconnect của **một client TCP và lệnh Redis PING an toàn để retry**.
+**Code sample limits:** lacks graceful shutdown handlers, dedicated metrics, overall deadlines, or idempotent business handling. Add those in production applications. This example strictly verifies reconnect behavior for **a TCP client and a retry-safe Redis PING command**.
 
-### 8.4. Bước 1 — Kiểm tra cấu hình và startup
+### 8.4. Step 1 — Validate Config and Startup
 
-Trong thư mục `compose-retry-lab`:
+In `compose-retry-lab`:
 
 ```bash
 docker compose version
@@ -555,22 +555,22 @@ docker compose up -d
 docker compose ps
 ```
 
-Kỳ vọng:
+Expect:
 
-- `config --quiet` thành công và hai service `redis`, `client` được nhận diện.
-- Redis đạt healthy trước khi Compose start client lần đầu.
-- `client` có trạng thái running.
-- Không có yêu cầu port Redis trên host; test chỉ diễn ra trong network riêng.
+- `config --quiet` succeeds and recognizes `redis` and `client`.
+- Redis becomes healthy before Compose starts `client` the first time.
+- `client` status is running.
+- No Redis host port required; testing occurs on the isolated network.
 
-Lưu ý: `config --quiet` không chứng minh chương trình Python đúng hoặc image tải thành công; cần kiểm tra runtime.
+Note: `config --quiet` does not prove Python syntax is valid or images pulled properly; verify at runtime.
 
-### 8.5. Bước 2 — Quan sát khi mọi thứ đang hoạt động
+### 8.5. Step 2 — Observe Normal Operation
 
 ```bash
 docker compose logs --tail=30 client
 ```
 
-Bạn sẽ thấy log tương đương:
+You will see logs similar to:
 
 ```text
 12:00:01 starting client; Redis endpoint=redis:6379
@@ -580,52 +580,52 @@ Bạn sẽ thấy log tương đương:
 12:00:05 PING OK
 ```
 
-Giờ trong log chỉ là ví dụ. Muốn theo dõi liên tục, mở **terminal thứ nhất**:
+Timestamps are illustrative. To follow live logs, open a **first terminal**:
 
 ```bash
 docker compose logs -f --tail=20 client
 ```
 
-Để chứng minh client không bị restart trong bài thử, ghi nhận **container ID** và thông tin process trước khi dừng Redis:
+To prove the client never restarts during the test, record its **container ID** and status before stopping Redis:
 
 ```bash
 docker compose ps -q client
 docker compose ps
 ```
 
-Tên container có thể giống nhau sau recreate, nên **container ID** là dấu hiệu đáng tin hơn để so sánh.
+Container names can stay identical across recreates, so **container ID** is the more reliable identifier to compare.
 
-### 8.6. Bước 3 — Gây gián đoạn dependency sau startup
+### 8.6. Step 3 — Disrupt the Dependency After Startup
 
-Giữ terminal theo dõi log của client. Trong **terminal thứ hai** cùng thư mục lab:
+Keep the first terminal tailing client logs. In a **second terminal** in the lab directory:
 
 ```bash
 docker compose stop redis
 docker compose ps
 ```
 
-Dự kiến:
+Expected:
 
-1. Redis bị dừng.
-2. Client vẫn chạy, không bị Compose tự dừng vì `depends_on`.
-3. Một vòng `PING` có thể thấy `ConnectionError`/`BrokenPipeError`, `ConnectionResetError` hoặc timeout.
-4. Client ghi `DISCONNECTED ... retry #...`, chờ ngẫu nhiên rồi cố kết nối lại.
-5. Khi Redis còn dừng, các lần tạo socket có thể trả `ConnectionRefusedError` hoặc lỗi DNS tùy trạng thái mạng.
+1. Redis stops.
+2. Client stays running, not stopped automatically by Compose because of `depends_on`.
+3. A `PING` iteration hits `ConnectionError`/`BrokenPipeError`, `ConnectionResetError`, or timeout.
+4. Client logs `DISCONNECTED ... retry #...`, sleeps a randomized backoff, and tries reconnecting.
+5. While Redis stays down, socket creation attempts return `ConnectionRefusedError` or DNS errors depending on network state.
 
-**Kết quả quan trọng:** client không phải restart chỉ để tiến hành retry; tiến trình tiếp tục hoạt động và giữ trạng thái chờ phục hồi. Nếu client thoát do lỗi Python, xem `docker compose logs client` và kiểm tra source file; đó là lỗi khác với Redis outage dự kiến.
+**Key result:** client did not need to restart just to retry; the process stays alive waiting to recover. If client exits with a Python traceback, inspect `docker compose logs client` and check the source file—that is a bug, not the expected Redis outage behavior.
 
-Không dùng `docker compose down` để gây lỗi vì lệnh đó có thể dọn cả client/network, khiến phép thử không còn kiểm chứng reconnect độc lập.
+Do not use `docker compose down` to induce the outage, as that removes the client and network too, preventing independent reconnect verification.
 
-### 8.7. Bước 4 — Phục hồi Redis và quan sát kết nối tự khôi phục
+### 8.7. Step 4 — Restore Redis and Observe Automatic Connection Recovery
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ```bash
 docker compose start redis
 docker compose ps
 ```
 
-Trong terminal log client, sau khi Redis nhận kết nối lại và hết delay đang chờ, bạn sẽ thấy:
+In the client log terminal, once Redis accepts connections again and the active sleep expires, you will see:
 
 ```text
 12:03:20 DISCONNECTED (ConnectionRefusedError); retry #4 in 3.28s
@@ -634,18 +634,18 @@ Trong terminal log client, sau khi Redis nhận kết nối lại và hết dela
 12:03:26 PING OK
 ```
 
-Các giá trị thời gian/attempt chỉ minh họa; chúng thay đổi theo jitter, hệ điều hành và tốc độ khởi động Redis. Kết quả cần kiểm tra:
+Timings and attempt counts are illustrative; they vary with jitter, OS, and Redis boot speed. Verify:
 
-- Client **không** phải chạy lại `docker compose restart client`.
-- Container ID của client **vẫn giữ nguyên** trong thí nghiệm `stop redis`/`start redis`.
-- Sau outage, log xuất hiện `CONNECTED` và `PING OK` mới.
-- Không có dữ liệu bí mật trong log.
+- You **did not** run `docker compose restart client`.
+- Client's container ID **remained unchanged** across `stop redis`/`start redis`.
+- After the outage, logs show new `CONNECTED` and `PING OK` lines.
+- No secrets appear in logs.
 
-Lệnh `start redis` chỉ phục hồi dependency đã dừng; nó không chứng minh mọi nghiệp vụ database hoặc broker có thể tiếp tục sau một outage phức tạp. Bài lab minh họa **tầng TCP/Redis PING**.
+`start redis` only recovers a stopped dependency; it does not prove every database or broker workflow resumes seamlessly after complex outages. The lab demonstrates the **TCP/Redis PING layer**.
 
-### 8.8. Bước 5 — Tái tạo Redis để quan sát kết nối cũ
+### 8.8. Step 5 — Recreate Redis to Observe Stale Connections
 
-Tùy chọn, từ terminal thứ hai:
+Optionally, from the second terminal:
 
 ```bash
 docker compose up -d --force-recreate redis
@@ -653,13 +653,13 @@ docker compose ps
 docker compose logs --tail=30 client
 ```
 
-Mục tiêu là mô phỏng trường hợp dependency bị **recreate**, có thể nhận IP container mới. Đường kết nối TCP cũ bị đóng, client phát hiện lỗi rồi tạo socket mới tới hostname `redis`. Tên service không đổi nên ứng dụng không cần hardcode IP.
+This simulates a dependency being **recreated** and possibly assigned a new container IP. The old TCP stream closes; client detects the error and opens a new socket to hostname `redis`. Because the service name stays constant, the app never needs hardcoded IPs.
 
-**Lưu ý:** tùy điều kiện runtime, việc recreate có thể diễn ra nhanh và client chỉ ghi một lần disconnect ngắn. Không cần ép thời gian lỗi dài để kết luận cơ chế hoạt động; kiểm tra ID Redis thay đổi và các `PING OK` sau recreate.
+**Note:** depending on runtime speed, recreate can happen fast enough that client logs only one brief disconnect. Do not try to force a long outage just to observe the mechanism; check that Redis's container ID changed and `PING OK` resumed afterward.
 
-### 8.9. Bước 6 — Phân biệt healthcheck với reconnect
+### 8.9. Step 6 — Distinguish Healthchecks from Reconnects
 
-Khi Redis đang dừng hoặc chưa sẵn sàng, kiểm tra:
+While Redis is stopped or not yet ready, check:
 
 ```bash
 docker compose ps
@@ -667,25 +667,25 @@ docker compose logs --tail=30 redis
 docker compose logs --tail=30 client
 ```
 
-Bạn sẽ thấy health trạng thái của Redis thay đổi theo thời gian; điều đó là **tín hiệu về dependency**. Trong khi đó client có vòng retry riêng.
+You see Redis's health status changing over time; that is a **signal about the dependency**. Meanwhile, client runs its own retry loop.
 
-**Không kết luận** từ một healthcheck rằng client đang xử lý mọi request thành công. Healthcheck `PING` chỉ xác minh Redis trả lời lệnh đơn giản; nghiệp vụ như transaction hoặc stream consumer vẫn cần kiểm tra riêng.
+**Never conclude** from a healthcheck that the client is successfully processing all requests. A `PING` healthcheck only verifies Redis responds to a simple command; operations like transactions or stream consumers still need separate verification.
 
-### 8.10. Dọn project
+### 8.10. Clean Up the Project
 
-Dừng lệnh `docker compose logs -f` trong terminal đầu bằng Ctrl+C (lệnh theo dõi log thoát, không nhất thiết dừng service). Trong terminal thứ hai:
+Stop `docker compose logs -f` in the first terminal using Ctrl+C (exits log tailing without stopping services). In the second terminal:
 
 ```bash
 docker compose down
 ```
 
-Bài lab không khai báo named volume cho Redis; dữ liệu bài học không cần giữ. Không dùng `down -v` làm thói quen trong stack khác có database/volume cần bảo toàn.
+The lab declares no named volume for Redis; lesson data does not need preserving. Avoid making `down -v` a habit in other stacks holding databases/volumes you must protect.
 
-## 9. Áp dụng cho PostgreSQL, Redis và message broker thật
+## 9. Applying to Real PostgreSQL, Redis, and Message Brokers
 
-### 9.1. PostgreSQL: pool, transaction và readiness
+### 9.1. PostgreSQL: Pools, Transactions, and Readiness
 
-Một stack PostgreSQL thường có:
+A PostgreSQL stack typically includes:
 
 ```yaml
 services:
@@ -727,91 +727,91 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Đây là cấu hình **minh họa**, không phải ứng dụng có thể chạy ngay vì image `example/api` và file secret phải được cung cấp, đồng thời API phải hỗ trợ `DB_PASSWORD_FILE`. Những điểm vận hành cần chú ý:
+This is an **illustrative** configuration, not runnable immediately because `example/api` and the secret file must be supplied, and the API must support `DB_PASSWORD_FILE`. Operational points to keep in mind:
 
-- `pg_isready` báo PostgreSQL chấp nhận kết nối, không xác thực đầy đủ truy vấn nghiệp vụ hoặc quyền của API.
-- API cần driver/pool có timeout, nhận diện lỗi kết nối, invalidate pool connection và reconnect bằng hostname `db`.
-- Khi một transaction đang chạy bị đứt, không cố tiếp tục dùng transaction object cũ.
-- Khi database restart, app phải nhận biết các phiên session/transaction cũ đã mất.
-- Named volume `db_data` giữ dữ liệu qua recreate nhưng không bảo đảm dữ liệu tương thích khi đổi major version PostgreSQL.
-- Password trong file secret không tự xoay vòng credential đã lưu trong PostgreSQL sau khi volume đã khởi tạo.
+- `pg_isready` reports PostgreSQL accepts connections, without fully validating business queries or API privileges.
+- API needs drivers/pools with timeouts, connection-error detection, pool connection invalidation, and reconnection via hostname `db`.
+- When an in-flight transaction disconnects, never keep reusing the broken transaction object.
+- When the database restarts, the app must recognize old session/transaction state was lost.
+- Named volume `db_data` persists data across recreates, yet does not guarantee data compatibility across PostgreSQL major version upgrades.
+- Editing a password in the secret file does not automatically rotate credentials already persisted inside an initialized PostgreSQL volume.
 
-### 9.2. Redis: cache và dữ liệu có thể tái tạo
+### 9.2. Redis: Cache vs. Durable Data
 
-Với Redis dùng làm cache:
+When Redis serves as a cache:
 
-- Đọc cache thất bại tạm có thể được thiết kế để **fallback sang nguồn dữ liệu chính**, có timeout phù hợp.
-- Ghi cache thất bại không nhất thiết phải làm request chính thất bại nếu cache không phải hệ lưu trữ dữ liệu gốc.
-- Không để retry cache kéo dài làm mọi request API chờ hàng chục giây.
-- Nếu Redis dùng làm **hàng đợi hoặc nguồn dữ liệu quan trọng**, không coi nó chỉ là cache có thể bỏ qua; cần thiết kế persistence, ack và data consistency riêng.
+- Transient cache read failures can be designed to **fall back to the primary data source**, with suitable timeouts.
+- Cache write failures do not necessarily have to fail the primary request if the cache is not the source of truth.
+- Never let cache retries stall every API request for tens of seconds.
+- If Redis acts as a **queue or critical data store**, do not treat it like a disposable cache; design dedicated persistence, acknowledgments, and data consistency.
 
-### 9.3. Message broker: reconnect và at-least-once delivery
+### 9.3. Message Brokers: Reconnect and At-Least-Once Delivery
 
-Với RabbitMQ/Kafka hoặc broker tương tự:
+With RabbitMQ/Kafka or similar brokers:
 
-- Vòng **reconnect network** không thay thế việc **đăng ký lại subscription/consumer** nếu phiên cũ mất.
-- Acknowledgment, offset commit và message redelivery có thể làm một message được xử lý **hơn một lần**.
-- Consumer handler nên idempotent hoặc có deduplication.
-- Retry message lỗi nghiệp vụ nên có delay và dead-letter/quarantine policy thay vì giữ một message kẹt vô hạn.
-- Chỉ ack sau khi đạt điểm xử lý bền vững phù hợp, không giả định client đã nhận message là nghiệp vụ đã hoàn thành.
+- A **network reconnect loop** does not replace **re-registering subscriptions/consumers** when an old session drops.
+- Acknowledgments, offset commits, and message redeliveries can cause a message to be processed **more than once**.
+- Consumer handlers should be idempotent or include deduplication.
+- Retrying business-failed messages needs delays and dead-letter/quarantine policies rather than blocking one poison message forever.
+- Only acknowledge after reaching an appropriate durable checkpoint; never assume receiving a message means business work finished.
 
-Các chi tiết về ack/offset phụ thuộc broker và thư viện sử dụng; cần đọc tài liệu cụ thể trước khi triển khai thật.
+Exact ack/offset semantics depend on the broker and client library; read their specific documentation before deploying.
 
-### 9.4. External API không thuộc Compose
+### 9.4. External APIs Outside Compose
 
-Nếu ứng dụng gọi dịch vụ internet hoặc API nằm trên host:
+If an app calls internet services or APIs running on the host:
 
-- `depends_on` **không quản lý** một dependency không phải service trong Compose.
-- Thiết lập timeout, retry HTTP theo status/method và chính sách của provider.
-- Tuân thủ `Retry-After`, rate limit và idempotency keys.
-- Chọn DNS, TLS CA, proxy và secret được cấp phù hợp với môi trường chạy.
-- Không biến các lỗi 401/403 do credential thành retry storm.
+- `depends_on` **does not manage** dependencies that are not Compose services.
+- Set timeouts and HTTP retries matching status codes/methods and provider policies.
+- Honor `Retry-After`, rate limits, and idempotency keys.
+- Configure DNS, TLS CAs, proxies, and secrets appropriate for the runtime environment.
+- Never turn 401/403 credential errors into retry storms.
 
-## 10. Chiến lược lỗi dài hạn: fail fast, degrade hay tiếp tục chờ?
+## 10. Long-Term Failure Strategy: Fail Fast, Degrade, or Keep Waiting?
 
-Đặc điểm sản phẩm quyết định cách hành xử khi dependency không hồi phục.
+Product requirements dictate behavior when a dependency does not recover.
 
-| Kiểu ứng dụng | Khi dependency mất ngắn hạn | Khi mất kéo dài | Ví dụ tiêu chí |
+| Application Type | Short Dependency Outage | Prolonged Outage | Example Metrics / Criteria |
 | --- | --- | --- | --- |
-| HTTP API yêu cầu DB cho phần lớn endpoint | Retry có budget nhỏ, trả 503 cho request không thể hoàn thành. | Mark not-ready/degraded, tiếp tục quan sát, có thể tạm ngừng nhận lưu lượng. | P95 latency, tỷ lệ 503, DB reconnect time. |
-| API có cache không thiết yếu | Timeout ngắn, fallback cache miss sang DB nếu DB khỏe. | Giảm chức năng cache, giới hạn tải lên DB. | Cache failure rate, DB saturation. |
-| Background worker nhận message | Ngừng poll hoặc reconnect với backoff, bảo toàn offset/ack. | Chờ có giới hạn tài nguyên, cảnh báo và kiểm tra queue lag. | Consumer lag, time since last successful ack. |
-| Một job import dữ liệu chạy một lần | Retry hữu hạn cho lỗi mạng, rollback work unit. | Exit non-zero để scheduler/CI báo fail hoặc lập lịch lại. | Số record xử lý, checkpoint, job timeout. |
-| Gateway gọi external API | Timeout + retry ít lần cho phương thức an toàn. | Circuit breaker và trả lỗi rõ ràng. | Upstream error/latency, retry amplification. |
+| HTTP API requiring DB for most endpoints | Small retry budget; return 503 for uncompletable requests. | Mark not-ready/degraded, keep observing, optionally shed/pause traffic. | P95 latency, 503 rate, DB reconnect time. |
+| API with non-essential cache | Short timeout; fall back cache misses to DB if DB is healthy. | Bypass cache gracefully, limit DB load. | Cache failure rate, DB saturation. |
+| Background worker pulling messages | Pause polling or reconnect with backoff, preserve offsets/acks. | Wait within resource limits, alert, monitor queue lag. | Consumer lag, time since last successful ack. |
+| One-shot data import job | Bounded retries for network errors, roll back work unit. | Exit non-zero so scheduler/CI fails or reschedules. | Records processed, checkpoint, job timeout. |
+| Gateway calling external API | Timeout + few retries on safe methods. | Circuit breaker and clear error responses. | Upstream error/latency, retry amplification. |
 
-**Không có mâu thuẫn** giữa “retry” và “fail fast”: phải chọn ở **đúng cấp**. Một background worker có thể chờ reconnect vô hạn với delay được kiểm soát, trong khi mỗi công việc đơn lẻ phải có timeout và chính sách retry hữu hạn. Ngược lại, một HTTP handler không nên giữ request của người dùng mở vô thời hạn chỉ vì background pool đang cố kết nối lại.
+There is **no contradiction** between "retry" and "fail fast": apply them at the **right layer**. A background worker can keep waiting to reconnect with controlled delays while each individual task has a timeout and finite retry policy. Conversely, an HTTP request handler should never hold a user's request open indefinitely just because a background pool is trying to reconnect.
 
-## 11. Quan sát và kiểm thử có hệ thống
+## 11. Systematic Observability and Testing
 
-### 11.1. Những sự cố cần mô phỏng
+### 11.1. Faults to Simulate
 
-Sau khi ứng dụng chạy ổn định, một bộ integration test tốt nên thử:
+Once an app runs stably, a solid integration test suite should exercise:
 
-1. **Dependency stopped:** `docker compose stop redis`, sau đó `start redis`.
+1. **Dependency stopped:** `docker compose stop redis`, then `start redis`.
 2. **Dependency recreated:** `docker compose up -d --force-recreate redis`.
-3. **DNS thay đổi theo recreate:** bảo đảm client không hardcode IP và kết nối mới qua hostname.
-4. **Dependency chậm/timeout:** kiểm tra request không treo quá deadline; nên dùng proxy test hoặc cơ chế fault injection phù hợp thay vì sửa production network.
-5. **Sai credential cố định:** xác minh ứng dụng **không** retry vô hạn một lỗi authentication.
-6. **Nhiều client cùng reconnect:** xem backoff+jitter và giới hạn số request sau phục hồi.
-7. **Trong lúc commit/gửi message bị mất phản hồi:** kiểm tra idempotency/dedup, không tạo side effect trùng.
-8. **Shutdown giữa retry:** khi container bị dừng, ứng dụng dừng sạch, không treo chờ delay dài không thể ngắt.
+3. **DNS change on recreate:** ensure client never hardcodes IPs and reconnects by hostname.
+4. **Slow/timed-out dependency:** verify requests never hang past deadlines; use a test proxy or proper fault-injection tool rather than breaking production networks.
+5. **Permanent credential error:** confirm the app **does not** infinitely retry authentication failures.
+6. **Concurrent client reconnects:** observe backoff+jitter and rate-limiting after recovery.
+7. **Lost response mid-commit/publish:** verify idempotency/dedup prevents duplicate side effects.
+8. **Shutdown mid-retry:** when stopped, the app exits cleanly without hanging on long uninterruptible sleep delays.
 
-Các thử nghiệm số 4–8 cần logic ứng dụng và công cụ fault injection riêng; bài lab Redis ở phần 8 chỉ bao phủ một phần (1–3).
+Tests 4–8 require application logic and dedicated fault-injection tooling; the Redis lab in section 8 covers only a subset (1–3).
 
-### 11.2. Tiêu chí nghiệm thu cụ thể
+### 11.2. Concrete Acceptance Criteria
 
-Ví dụ một nhóm có thể đặt mục tiêu **minh họa**, không phải SLA chung:
+Illustrative team targets (not universal SLAs):
 
-- Client giữ cùng container ID qua phép thử `stop redis` rồi `start redis`.
-- Khi Redis mất kết nối, client ghi log trạng thái bị gián đoạn nhưng không chết do exception chưa xử lý.
-- Sau khi Redis phục hồi, client ghi `CONNECTED` và `PING OK` mới.
-- Có backoff giới hạn tối đa 8 giây trong lab, không tạo vòng retry dày đặc.
-- Không có credential hoặc nội dung request nhạy cảm trong log.
-- Khi dependency lỗi vĩnh viễn trong bài test riêng, lỗi được phân loại và báo rõ chứ không retry im lặng.
+- Client keeps the same container ID across `stop redis` followed by `start redis`.
+- When Redis disconnects, client logs the interruption without crashing on unhandled exceptions.
+- After Redis recovers, client logs new `CONNECTED` and `PING OK` lines.
+- Backoff is capped at 8 seconds in the lab without tight CPU retry loops.
+- No credentials or sensitive request payloads appear in logs.
+- In a dedicated permanent-failure test, errors are classified and reported clearly rather than retried silently.
 
-Trong hệ thống thật, hãy đo thời gian phục hồi bằng metric, kiểm tra SLO và tạo cảnh báo nếu outage kéo dài vượt mức chấp nhận. Không đặt mục tiêu “mọi request luôn thành công” trong lúc dependency bắt buộc thực sự không hoạt động; cách tốt hơn là **thất bại có kiểm soát và phục hồi tự động**.
+In real systems, measure recovery times via metrics, track SLOs, and alert if outages exceed acceptable thresholds. Never set a goal that "every request always succeeds" while a mandatory dependency is genuinely down; a better goal is **controlled failure and automatic recovery**.
 
-### 11.3. Kiểm tra cấu hình và runtime không thay thế nhau
+### 11.3. Config Checks and Runtime Checks Do Not Replace Each Other
 
 ```bash
 docker compose config --quiet
@@ -820,41 +820,41 @@ docker compose logs --tail=50 client
 docker compose logs --tail=50 redis
 ```
 
-- `config --quiet` giúp kiểm tra cấu trúc Compose, không biết ứng dụng có reconnect hay không.
-- `ps` cho biết container và health hiện tại, không biết một request nghiệp vụ đã thành công hay không.
-- `logs` cung cấp dấu hiệu reconnect, nhưng test thực tế cần xác minh chức năng sau outage.
-- `docker inspect` có thể giúp kiểm tra restart count và container ID khi cần, nhưng không thay phép thử end-to-end.
+- `config --quiet` validates Compose structure, without knowing if the app reconnects.
+- `ps` reports current container and health states, without proving business requests succeed.
+- `logs` reveals reconnect signals, yet real tests must verify functionality after outages.
+- `docker inspect` can inspect restart counts and container IDs when needed, without replacing end-to-end tests.
 
-## 12. Các lỗi thiết kế retry thường gặp
+## 12. Common Retry Design Mistakes
 
-| Thiết kế/lỗi | Vì sao sai hoặc thiếu? | Cách cải thiện |
+| Design / Mistake | Why Is It Wrong or Incomplete? | How to Improve |
 | --- | --- | --- |
-| Chỉ dùng `depends_on: service_healthy` | Chỉ xử lý thời điểm start, không xử lý sự cố sau đó. | Thêm reconnect, timeout, backoff, health/readiness phù hợp. |
-| `restart: always` và hy vọng tự hết lỗi | Process có thể vẫn chạy nhưng giữ connection hỏng; restart liên tục có thể tăng downtime. | Để app quản lý lỗi kết nối, chỉ dùng restart policy cho lỗi process không phục hồi. |
-| Mỗi 10 ms thử lại một lần | Lãng phí CPU, bão log, quá tải dependency khi hồi phục. | Exponential backoff + jitter + giới hạn concurrency. |
-| Mỗi request retry 10 lần, mỗi lần 5 s | Độ trễ vượt deadline người dùng; giữ tài nguyên và tăng tải. | Overall deadline, retry budget và số attempt nhỏ. |
-| Retry mọi exception | Che bug lập trình, sai secret hoặc schema mismatch. | Phân loại lỗi transient/permanent theo driver/protocol. |
-| Reuse connection object đã bị đóng | Gửi lại trên socket không hợp lệ không làm kết nối mới. | Close/invalidate, tạo connection mới, re-resolve DNS. |
-| Hardcode IP container DB | IP thay sau recreate. | Dùng tên service `db` và lookup mới khi reconnect. |
-| Retry một lệnh thanh toán sau mất ACK | Server có thể đã commit; tạo giao dịch trùng. | Idempotency key, dedup/đối soát, transaction boundary phù hợp. |
-| Retry một câu SQL trong transaction failed | Transaction đã lỗi, không thể tiếp tục tùy tiện. | Rollback và retry toàn transaction khi mã lỗi cho phép. |
-| Healthcheck trả fail và mong Compose tự restart | Compose không mặc định restart theo health state. | Tách liveness/readiness và chọn cơ chế phục hồi phù hợp. |
-| Không reset backoff sau hồi phục | Lỗi nhẹ xảy ra sau nhiều giờ vẫn bị delay rất lớn. | Reset counter khi đạt điểm thành công đã định nghĩa. |
-| Không có signal handling | Worker có thể kéo dài shutdown hoặc bỏ dở message. | Xử lý SIGTERM/cancel, close connection và flush/checkpoint có kiểm soát. |
-| Ghi password vào URL/log khi retry | Tiết lộ credential trong trace/CI logs. | Redact metadata và dùng runtime secrets/secret manager. |
-| Retry đồng loạt sau outage | Hàng loạt client đánh vào DB vừa hồi phục. | Jitter, circuit breaker, giới hạn connection/pool. |
+| Only using `depends_on: service_healthy` | Only handles startup time, not subsequent outages. | Add reconnects, timeouts, backoff, appropriate health/readiness. |
+| `restart: always` hoping errors clear up | Process can stay running holding broken connections; repeated restarts increase downtime. | Let the app handle connection errors; reserve restart policies for unrecoverable process exits. |
+| Retrying every 10 ms | Wastes CPU, floods logs, overloads recovering dependency. | Exponential backoff + jitter + concurrency limits. |
+| Retrying 10 times per request, 5s each | Latency exceeds user deadlines; ties up resources and amplifies load. | Overall deadline, retry budget, small attempt count. |
+| Retrying every exception | Masks coding bugs, wrong secrets, or schema mismatches. | Classify transient vs. permanent errors per driver/protocol. |
+| Reusing a closed connection object | Resending on an invalid socket does not reconnect. | Close/invalidate, open fresh connection, re-resolve DNS. |
+| Hardcoding DB container IP | IP changes on recreate. | Use service name `db` and fresh lookup on reconnect. |
+| Retrying a payment command after lost ACK | Server may have committed; creates duplicate transaction. | Idempotency keys, dedup/reconciliation, proper transaction boundaries. |
+| Retrying an SQL statement inside an aborted transaction | Transaction is already failed and cannot continue arbitrarily. | Roll back and retry the whole transaction when error codes allow. |
+| Failing healthcheck expecting Compose to auto-restart | Compose does not restart by default on health state. | Separate liveness/readiness and choose suitable recovery mechanisms. |
+| Failing to reset backoff after recovery | Minor hiccup hours later suffers huge delay. | Reset counter once a defined success milestone is reached. |
+| Missing signal handling | Worker delays shutdown or drops messages mid-flight. | Handle SIGTERM/cancellation, close connections, flush/checkpoint cleanly. |
+| Logging passwords in URLs/logs during retries | Leaks credentials in traces/CI logs. | Redact metadata and use runtime secrets/secret managers. |
+| Synchronized retries after outage | All clients slam the newly recovered DB simultaneously. | Jitter, circuit breakers, connection/pool caps. |
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-### Câu 1 — `service_healthy` có đủ không?
+### Question 1 — Is `service_healthy` Enough?
 
-API start sau khi PostgreSQL healthy, dùng `depends_on.db.condition: service_healthy`. Sau 20 phút DB được restart, API không thể query nữa dù DB đã sẵn sàng trở lại.
+An API starts after PostgreSQL is healthy via `depends_on.db.condition: service_healthy`. Twenty minutes later, DB is restarted and the API can no longer run queries even after DB is back up.
 
-**Đáp án:** Không đủ. `service_healthy` xử lý startup, không tự sửa các TCP connections/connection pool đã hỏng. API phải phát hiện lỗi, invalidate connection, reconnect bằng tên service và thực hiện lại thao tác **an toàn** theo timeout/backoff.
+**Answer:** Not enough. `service_healthy` handles startup, not repairing broken TCP connections or pools later. The API must detect errors, invalidate connections, reconnect by service name, and retry operations **safely** with timeouts/backoff.
 
-### Câu 2 — Hai loại `restart`
+### Question 2 — Two Kinds of `restart`
 
-Compose có:
+Compose has:
 
 ```yaml
 services:
@@ -866,66 +866,66 @@ services:
         restart: true
 ```
 
-**Hỏi:** Nếu DB process chết và Docker runtime tự restart DB, có chắc Compose sẽ restart API vì `depends_on.db.restart: true`?
+**Question:** If the DB process dies and Docker runtime auto-restarts DB, is Compose guaranteed to restart API because of `depends_on.db.restart: true`?
 
-**Đáp án:** Không. Trường `restart: true` trong `depends_on` gắn với các thao tác Compose tường minh điều khiển dependency, không phải cơ chế tự giám sát mọi runtime crash. `restart: unless-stopped` của API áp dụng khi chính process API thoát theo chính sách, không bảo đảm reconnect khi API vẫn running.
+**Answer:** No. `restart: true` inside `depends_on` ties to explicit Compose operations controlling the dependency, not continuous monitoring of runtime crashes. API's `restart: unless-stopped` triggers when the API process itself exits per policy, not to force reconnects while API stays running.
 
-### Câu 3 — IP của container thay sau recreate
+### Question 3 — Container IP Changes After Recreate
 
-Worker lưu IP của `redis` lúc startup. Redis bị `--force-recreate` và nhận IP khác. Worker tiếp tục gọi IP cũ.
+A worker caches `redis`'s IP at startup. Redis gets recreated with `--force-recreate` and receives a new IP. The worker keeps calling the old IP.
 
-**Đáp án:** Thiết kế chưa bền vững. Worker nên kết nối bằng hostname `redis`, phát hiện connection error, đóng kết nối cũ, lookup lại tên và tạo socket/driver connection mới.
+**Answer:** Fragile design. The worker should connect via hostname `redis`, detect connection errors, close old sockets, re-resolve the name, and open fresh socket/driver connections.
 
-### Câu 4 — Chọn backoff
+### Question 4 — Choosing Backoff
 
-Một job có 100 container cùng mất kết nối Redis. Mọi container retry đúng mỗi giây.
+A job has 100 containers losing Redis simultaneously. Every container retries every 1 second on the dot.
 
-**Đáp án:** Dễ gây retry storm. Dùng exponential backoff có giới hạn và jitter, đặt timeout và giới hạn số kết nối/attempt. Trong hệ thống lớn cân nhắc circuit breaker và retry budget.
+**Answer:** Likely to trigger a retry storm. Use capped exponential backoff with jitter, enforce timeouts, and limit connection/attempt counts. In large systems consider circuit breakers and retry budgets.
 
-### Câu 5 — Lỗi nào không nên retry?
+### Question 5 — Errors That Should Not Be Retried
 
-Một API gửi request tới dịch vụ thanh toán và nhận HTTP 401 do token sai. Có nên retry 100 lần?
+An API calls a payment service and receives HTTP 401 due to an invalid token. Should it retry 100 times?
 
-**Đáp án:** Không. Đây là lỗi authentication không tự hết khi retry y nguyên. Cần kiểm tra/rotate credential qua cơ chế an toàn hoặc trả lỗi có kiểm soát, tránh spam provider.
+**Answer:** No. That is an authentication error that will not clear up by repeating identical requests. Verify/rotate credentials safely or return a controlled error instead of spamming the provider.
 
-### Câu 6 — Mất phản hồi sau khi tạo đơn hàng
+### Question 6 — Lost Response After Order Creation
 
-API gọi một service khác để tạo đơn hàng. Server đã ghi DB nhưng kết nối hỏng trước khi client nhận response. Client retry request tạo đơn hàng.
+An API calls another service to create an order. The server writes to the DB, yet the connection drops before the client gets the response. The client retries the order-creation request.
 
-**Đáp án:** Có thể tạo đơn trùng. Cần idempotency key/unique constraint, cơ chế trả lại kết quả đã thực hiện và đối soát trạng thái. Retry network không tự bảo đảm exactly-once.
+**Answer:** Can create duplicate orders. Requires idempotency keys/unique constraints, returning previously recorded results, and state reconciliation. Network retries do not guarantee exactly-once execution.
 
-### Câu 7 — Client lab còn chạy nhưng dependency đã dừng
+### Question 7 — Lab Client Stays Running While Dependency Stops
 
-Sau `docker compose stop redis`, client log `DISCONNECTED` và tiếp tục retry với delay tăng dần. Sau `start redis`, client log `CONNECTED` và `PING OK` mới; container ID client không đổi.
+After `docker compose stop redis`, client logs `DISCONNECTED` and retries with increasing delays. After `start redis`, client logs new `CONNECTED` and `PING OK` lines; client's container ID stays unchanged.
 
-**Đáp án:** Đây là bằng chứng cơ chế reconnect tầng TCP trong lab hoạt động. Tuy nhiên chưa chứng minh hệ thống xử lý giao dịch database/message broker an toàn, cũng chưa đo SLA trong mọi điều kiện mạng.
+**Answer:** This proves the lab's TCP-layer reconnect mechanism works. However, it does not prove safe database/broker transaction handling or measure SLAs under all network conditions.
 
-### Câu 8 — Readiness hay liveness?
+### Question 8 — Readiness or Liveness?
 
-API chỉ cần Redis để cache, còn chức năng chính vẫn xử lý được từ DB. Redis tạm mất kết nối. Có nên cho `/live` fail để restart API liên tục?
+An API only uses Redis for caching, while core business features still work from the DB. Redis briefly disconnects. Should `/live` fail so the API restarts constantly?
 
-**Đáp án:** Thường không. Nếu cache là dependency không thiết yếu, API có thể degrade và tiếp tục xử lý bằng đường dự phòng, trong khi retry cache. Phân biệt liveness (process còn đủ khỏe để chạy) với readiness/khả năng phục vụ tác vụ quan trọng; không lạm dụng restart.
+**Answer:** Generally no. If cache is non-essential, the API can degrade and keep serving via fallback while retrying Redis. Distinguish liveness (is the process healthy enough to stay running?) from readiness/critical-task capability; never overuse restarts.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi hiểu `depends_on` và `healthcheck` chỉ giải quyết startup/health signal, không tự chữa kết nối bị hỏng sau đó.
-- Tôi phân biệt restart policy của container với `depends_on.<dependency>.restart: true`.
-- Tôi biết phân loại lỗi transient/permanent và đặt timeout/deadline cho thao tác.
-- Tôi dùng exponential backoff có jitter, reset bộ đếm lỗi khi phục hồi và giới hạn retry storm.
-- Tôi biết xử lý socket/pool cũ, dùng hostname service và re-resolve DNS sau recreate.
-- Tôi phân biệt retry kết nối với retry transaction/nghiệp vụ, hiểu idempotency và mất ACK.
-- Tôi có thể tạo fault injection bằng `stop redis` / `start redis` mà client vẫn sống và tự reconnect.
-- Tôi biết xem logs/metrics/health, không làm lộ secrets hoặc tin rằng unhealthy sẽ tự động restart.
-- Tôi biết chọn chế độ degrade, fail fast hoặc chờ có kiểm soát tùy loại ứng dụng.
+- I understand `depends_on` and `healthcheck` only handle startup/health signals, not healing broken connections afterward.
+- I distinguish container restart policies from `depends_on.<dependency>.restart: true`.
+- I know how to classify transient vs. permanent errors and set operation timeouts/deadlines.
+- I use exponential backoff with jitter, reset error counters on recovery, and mitigate retry storms.
+- I handle stale sockets/pools, use service hostnames, and re-resolve DNS after recreates.
+- I distinguish connection retries from transaction/business retries, understanding idempotency and lost ACKs.
+- I can inject faults via `stop redis` / `start redis` while keeping the client alive and self-reconnecting.
+- I inspect logs/metrics/health without leaking secrets or expecting `unhealthy` to trigger automatic restarts.
+- I choose degradation, fail-fast, or controlled waiting based on application type.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/) — giới hạn của `depends_on`, các điều kiện và `restart: true` khi thao tác Compose tường minh.
-- [Docker Docs — Compose Specification, depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) — `service_started`, `service_healthy`, `service_completed_successfully` và dependent restart.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — service DNS và trách nhiệm tự phát hiện mất kết nối/reconnect khi container được recreate, IP thay đổi.
-- [Docker Docs — Healthchecks](https://docs.docker.com/reference/compose-file/services/#healthcheck) — các trường healthcheck và tín hiệu trạng thái health.
-- [Docker Docs — Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/) — chính sách restart container và giới hạn.
-- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/) — restart container và việc không áp dụng thay đổi cấu hình qua `restart`.
-- [Docker Docs — Docker Compose Quickstart](https://docs.docker.com/compose/gettingstarted/) — ví dụ Redis healthcheck và ứng dụng phụ thuộc.
-- [Docker Docs — docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) — quan sát hành vi lúc runtime và theo dõi client reconnect.
-- [AWS Builders' Library — Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) — nguyên tắc timeout, retry budget, exponential backoff và jitter để tránh quá tải.
+- [Docker Docs — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/) — limits of `depends_on`, conditions, and `restart: true` on explicit Compose operations.
+- [Docker Docs — Compose Specification, depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) — `service_started`, `service_healthy`, `service_completed_successfully`, and dependent restarts.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — service DNS and client responsibility to detect disconnects and reconnect when containers are recreated with new IPs.
+- [Docker Docs — Healthchecks](https://docs.docker.com/reference/compose-file/services/#healthcheck) — healthcheck fields and health status signals.
+- [Docker Docs — Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/) — container restart policies and limits.
+- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/) — restarting containers and why config changes are not applied via `restart`.
+- [Docker Docs — Docker Compose Quickstart](https://docs.docker.com/compose/gettingstarted/) — Redis healthcheck and dependent app example.
+- [Docker Docs — docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) — observing runtime behavior and client reconnects.
+- [AWS Builders' Library — Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) — principles of timeouts, retry budgets, exponential backoff, and jitter to prevent overload.

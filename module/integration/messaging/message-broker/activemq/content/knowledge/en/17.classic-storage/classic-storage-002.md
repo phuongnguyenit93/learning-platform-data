@@ -1,19 +1,19 @@
-# MultiKahaDB và tách vùng lưu trữ theo destination
+# MultiKahaDB and Partitioning Storage by Destination
 
-> **Chương:** Lưu trữ Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic** với persistence adapter `KahaDB`/`MultiKahaDB`. Trọng tâm là cách ánh xạ **destination → store**, lợi ích giới hạn ảnh hưởng của backlog lên journal cleanup, cấu hình `activemq.xml`, kiểm chứng bằng JMS và các lưu ý chuyển đổi/vận hành. Đây **không phải** cơ chế lưu trữ của Artemis.
+> **Chapter:** Classic Storage  
+> **Scope:** Apache ActiveMQ **Classic** with `KahaDB`/`MultiKahaDB` persistence adapters. Focuses on mapping **destination → store**, isolating the impact of backlogs on journal cleanup, `activemq.xml` configuration, JMS verification, and migration/operational considerations. This is **not** the storage mechanism of Artemis.
 
-## 1. Bài toán: một queue tồn đọng giữ chân dữ liệu của queue khác
+## 1. Problem: a backed-up queue pins data of other queues
 
-Giả sử broker Classic phục vụ:
+Suppose a Classic broker serves:
 
-- `orders.fast`: lượng message lớn nhưng consumer thường xử lý ngay.
-- `reports.slow`: consumer có thể ngừng nhiều giờ, tích backlog dài.
-- `orders.audit`: yêu cầu lưu bền và cần phục hồi khi broker restart.
+- `orders.fast`: high message volume, but consumers usually process immediately.
+- `reports.slow`: consumers may stop for many hours, accumulating a deep backlog.
+- `orders.audit`: requires durable storage and recovery across broker restarts.
 
-Với **một KahaDB store dùng chung**, journal chứa dữ liệu/metadata cho nhiều destination. Dù message của `orders.fast` đã được tiêu thụ, broker không thể tùy tiện xóa một journal segment nếu còn bản ghi sống hoặc tham chiếu cần thiết cho `reports.slow` trong segment đó. Hệ quả có thể là disk tăng, dọn journal chậm và các queue không liên quan tác động lẫn nhau.
+With a **single shared KahaDB store**, the journal contains data/metadata for multiple destinations. Even though `orders.fast` messages have already been consumed, the broker cannot arbitrarily delete a journal segment if it still holds live records or references needed for `reports.slow`. The consequence can be disk growth, delayed journal cleanup, and unrelated queues interfering with one another.
 
-**MultiKahaDB** cho phép broker Classic định tuyến *storage của message* tới **nhiều KahaDB persistence adapter**, dựa trên destination, ví dụ một store cho từng queue:
+**MultiKahaDB** lets a Classic broker route *message storage* to **multiple KahaDB persistence adapters** based on destination — for example, one store per queue:
 
 ```mermaid
 flowchart TB
@@ -27,57 +27,57 @@ flowchart TB
     S3 --> C3["Consumer audit"]
 ```
 
-Khi `reports.slow` tồn backlog, các journal segment thuộc **store riêng của `orders.fast`** không bị giữ lại chỉ vì message trong store của `reports.slow`. Đây là **cách ly vòng đời lưu trữ và dọn journal**, không phải tạo broker mới hay chia cluster.
+When `reports.slow` builds up a backlog, journal segments belonging to the **separate store of `orders.fast`** are not pinned merely by messages in the `reports.slow` store. This is **isolation of storage and journal cleanup lifecycles**, not creating new brokers or splitting a cluster.
 
-**Giới hạn rất quan trọng:** Tất cả store vẫn thuộc **một tiến trình broker**, có thể cùng JVM, filesystem, ổ đĩa và hạn mức tổng. MultiKahaDB không tự đem lại HA, replication, chống hỏng cùng ổ đĩa hoặc cam kết tăng throughput.
+**Critical limitation:** All stores still belong to **one broker process**, potentially sharing the same JVM, filesystem, disk, and aggregate quotas. MultiKahaDB does not automatically provide HA, replication, protection against single-disk failure, or guaranteed throughput increases.
 
-## 2. MultiKahaDB hoạt động ở tầng nào?
+## 2. At what layer does MultiKahaDB operate?
 
-Một message đi theo đường logic:
+A message follows this logical path:
 
 ```text
 Producer
    |
    v
-Broker nhận message
+Broker receives message
    |
    +-- Destination = orders.fast (queue)
-   |      -> Filter queue tương ứng
-   |      -> KahaDB instance cho orders.fast
+   |      -> Matching queue filter
+   |      -> KahaDB instance for orders.fast
    |
    +-- Destination = reports.slow (queue)
-          -> Filter queue tương ứng
-          -> KahaDB instance cho reports.slow
+          -> Matching queue filter
+          -> KahaDB instance for reports.slow
 ```
 
-### 2.1. Các thành phần
+### 2.1. Components
 
-| Thành phần | Vai trò | Điều **không** nên hiểu nhầm |
+| Component | Role | What **not** to misunderstand |
 | --- | --- | --- |
-| `<mKahaDB>` | Adapter cha quản lý nhiều persistence adapters con | Không phải broker hoặc network transport khác |
-| `<filteredPersistenceAdapters>` | Danh sách luật ánh xạ destination | Không phải JMS selector lọc body/property |
-| `<filteredKahaDB queue="...">` | Chọn store theo **tên queue** khớp pattern | Không quyết định consumer nào nhận message |
-| `<filteredKahaDB topic="...">` | Chọn store cho **topic** khớp pattern | Không biến topic thành queue |
-| `perDestination="true"` | Tạo một KahaDB con cho từng destination khớp luật | Không có nghĩa mỗi message hoặc mỗi consumer một store |
-| `<kahaDB>` lồng bên trong | Template/cấu hình của store con như journal file size | Không tự tạo thư mục storage độc lập nếu mọi instance trỏ nhầm cùng path |
+| `<mKahaDB>` | Parent adapter managing multiple child persistence adapters | Not a separate broker or network transport |
+| `<filteredPersistenceAdapters>` | List of destination mapping rules | Not a JMS selector filtering body/properties |
+| `<filteredKahaDB queue="...">` | Selects a store by **queue name** matching pattern | Does not decide which consumer receives the message |
+| `<filteredKahaDB topic="...">` | Selects a store for **topics** matching pattern | Does not turn a topic into a queue |
+| `perDestination="true"` | Creates one child KahaDB per destination matching the rule | Does not mean one store per message or per consumer |
+| Nested `<kahaDB>` | Template/configuration for child stores such as journal file size | Does not create independent storage directories if all instances erroneously point to the same path |
 
-KahaDB thông thường lưu thông tin bền vững bằng **append-only journal** và **index** để truy xuất message/queue. Journal chứa nhiều segment; index cần checkpoint/recovery nhất quán. MultiKahaDB áp dụng cùng cơ chế đó cho **nhiều store con** thay vì một journal/index toàn cục cho mọi destination.
+Standard KahaDB stores durable state using an **append-only journal** and an **index** to retrieve messages/queues. The journal spans multiple segments; the index requires consistent checkpoint/recovery. MultiKahaDB applies that same mechanism across **multiple child stores** instead of one global journal/index for all destinations.
 
-### 2.2. Phân vùng lưu trữ khác với phân vùng routing
+### 2.2. Storage partitioning differs from routing partitioning
 
-| Hoạt động | Ai quyết định? | MultiKahaDB ảnh hưởng thế nào? |
+| Activity | Who decides? | How does MultiKahaDB affect it? |
 | --- | --- | --- |
-| Producer gửi vào queue `orders.fast` | Destination JMS và routing của Classic | Không đổi đường gửi |
-| Broker giao message cho consumer A/B | Queue, dispatch policy, prefetch, consumer | Không thay đổi semantics nhận |
-| Broker lưu persistent message của `orders.fast` | Persistence adapter được chọn bởi filter | **Chọn store KahaDB con** |
-| Broker chuyển poison message sang `DLQ.orders.fast` | DeadLetterStrategy / destination policy | DLQ là **destination khác**, có thể ánh xạ sang store khác |
-| Durable topic subscription giữ message offline | Topic/subscription và persistence | Store topic tương ứng quản lý dữ liệu subscription |
+| Producer sends to queue `orders.fast` | JMS destination and Classic routing | Does not change the send path |
+| Broker delivers message to consumer A/B | Queue, dispatch policy, prefetch, consumer | Does not change receive semantics |
+| Broker persists message of `orders.fast` | Persistence adapter selected by filter | **Selects the child KahaDB store** |
+| Broker moves poison message to `DLQ.orders.fast` | DeadLetterStrategy / destination policy | DLQ is a **different destination** and may map to a different store |
+| Durable topic subscription retains offline messages | Topic/subscription and persistence | The corresponding topic store manages subscription data |
 
-Điểm cuối đặc biệt quan trọng: một topic có nhiều durable subscribers **không mặc nhiên tạo một KahaDB store cho từng subscriber**. Nếu bật `perDestination` cho topic, ranh giới là **topic destination** theo filter, trong khi dữ liệu subscription vẫn liên quan đến cùng topic/store và có thể ảnh hưởng tốc độ thu hồi journal.
+The last point is especially important: a topic with multiple durable subscribers **does not automatically create one KahaDB store per subscriber**. With `perDestination` enabled for topics, the boundary is the **topic destination** per filter, while subscription data remains tied to that same topic/store and can still affect journal reclamation speed.
 
-## 3. Cấu hình tối thiểu: một KahaDB store cho mỗi queue và topic
+## 3. Minimal configuration: one KahaDB store per queue and topic
 
-Ví dụ cấu hình trong phần `<broker>` của `activemq.xml`, thay thế **persistence adapter đang dùng** bằng một adapter MultiKahaDB:
+Example configuration inside `<broker>` of `activemq.xml`, replacing the **active persistence adapter** with a MultiKahaDB adapter:
 
 ```xml
 <persistenceAdapter>
@@ -99,61 +99,61 @@ Ví dụ cấu hình trong phần `<broker>` của `activemq.xml`, thay thế **
 </persistenceAdapter>
 ```
 
-**Chú giải:**
+**Notes:**
 
-- `directory="${activemq.data}/mKahaDB"` là **thư mục gốc** cho MultiKahaDB. Đảm bảo nó nằm trên volume persistent và được broker process cấp quyền ghi.
-- `queue=">"` và `topic=">"` dùng wildcard `>` của ActiveMQ Classic để khớp lần lượt tất cả queue/topic trong phạm vi pattern.
-- `perDestination="true"` khiến mỗi queue hoặc topic khớp rule dùng **store KahaDB con riêng**.
-- `journalMaxFileLength="32mb"` giới hạn kích thước mục tiêu của **một file journal segment**, **không** phải dung lượng tối đa của queue hoặc tổng store.
-- Đoạn trên là **trích đoạn cấu hình**: cần giữ các cấu hình broker khác (connectors, destination policies, security, management) trong file gốc và bảo đảm chỉ có **một** `<persistenceAdapter>` có hiệu lực.
+- `directory="${activemq.data}/mKahaDB"` is the **root directory** for MultiKahaDB. Ensure it resides on a persistent volume and the broker process has write permissions.
+- `queue=">"` and `topic=">"` use ActiveMQ Classic's `>` wildcard to match all queues/topics respectively within the pattern scope.
+- `perDestination="true"` causes each matching queue or topic to use its **own child KahaDB store**.
+- `journalMaxFileLength="32mb"` limits the target size of **a single journal segment file**, **not** the maximum capacity of the queue or the total store.
+- The snippet above is a **configuration excerpt**: preserve other broker configurations (connectors, destination policies, security, management) in the original file and ensure only **one** `<persistenceAdapter>` is active.
 
-Trong chế độ per-destination, nên để MultiKahaDB tự quản lý thư mục con theo destination. **Đừng hardcode cùng một `directory` trên mọi `<kahaDB>` con**: các store không được chia sẻ bừa bãi một bộ file journal/index. Kiểm tra tên/thư mục thực tế do phiên bản Classic tạo thay vì giả định đường dẫn con chính xác từ ví dụ.
+In per-destination mode, let MultiKahaDB automatically manage subdirectories per destination. **Do not hardcode the same `directory` across all child `<kahaDB>` elements**: stores must not arbitrarily share one set of journal/index files. Inspect the actual names/directories created by your Classic version instead of assuming exact subdirectory paths from examples.
 
-### 3.1. Ánh xạ kỳ vọng
+### 3.1. Expected mapping
 
-Với cấu hình trên:
+With the configuration above:
 
-| Destination phát sinh message bền vững | Loại | Store được mong đợi |
+| Destination generating persistent messages | Type | Expected store |
 | --- | --- | --- |
-| `orders.fast` | Queue | Store riêng dành cho `orders.fast` |
-| `reports.slow` | Queue | Store riêng dành cho `reports.slow` |
-| `orders.audit` | Queue | Store riêng dành cho `orders.audit` |
-| `events.orders` | Topic | Store riêng dành cho topic `events.orders` |
-| `DLQ.orders.fast` | Queue | Nếu tồn tại và rule `queue=">"` khớp, có store riêng **của DLQ** |
+| `orders.fast` | Queue | Dedicated store for `orders.fast` |
+| `reports.slow` | Queue | Dedicated store for `reports.slow` |
+| `orders.audit` | Queue | Dedicated store for `orders.audit` |
+| `events.orders` | Topic | Dedicated store for topic `events.orders` |
+| `DLQ.orders.fast` | Queue | If it exists and matches `queue=">"`, gets its own store **for the DLQ** |
 
-**Store có thể được tạo lười (lazy)** khi destination thực sự sử dụng persistence, tùy phiên bản và đường đi message. Chỉ việc khai báo tên queue trong mã Java chưa đủ chứng minh một journal con đã được khởi tạo và ghi dữ liệu.
+**Stores may be created lazily** when a destination actually uses persistence, depending on version and message path. Merely declaring a queue name in Java code is not enough proof that a child journal has been initialized and written to.
 
-**Không nhầm tên queue với tên thư mục**: path thực tế có thể được escape/sanitize và chứa metadata nội bộ; nên đối chiếu cấu hình, broker startup logs và số liệu store để xác nhận mapping.
+**Do not confuse queue name with directory name**: actual paths may be escaped/sanitized and contain internal metadata; cross-check configuration, broker startup logs, and store metrics to confirm the mapping.
 
-## 4. Khi không muốn mỗi queue là một store: nhóm theo pattern
+## 4. When you do not want one store per queue: grouping by pattern
 
-Mỗi destination một store giúp cô lập retention, nhưng nếu có hàng nghìn queue ngắn hạn hoặc tên queue sinh động theo tenant/request, số journal/index có thể tăng rất lớn.
+One store per destination isolates retention, but if you have thousands of short-lived queues or queue names dynamically generated per tenant/request, the number of journals/indexes can grow very large.
 
-Lựa chọn khác là **gom nhiều queue có cùng tính chất vận hành vào một store**, đồng thời giữ một số queue quan trọng ở store khác:
+Another option is to **group multiple queues with similar operational characteristics into one store**, while keeping critical queues in separate stores:
 
 ```text
-Queue                        KahaDB store mong muốn
+Queue                        Desired KahaDB store
 orders.import                orders-group
 orders.enrich                orders-group
 billing.capture              billing-group
 billing.refund               billing-group
-logs.temporary               general / per-destination tùy policy
+logs.temporary               general / per-destination per policy
 ```
 
-### 4.1. Ví dụ tách hai nhóm queue
+### 4.1. Example splitting two queue groups
 
-Đây là trích đoạn các luật dành cho queue. Khi áp dụng, cần **bổ sung mapping cho các destination khác** (đặc biệt topic và queue không khớp), đồng thời đối chiếu policy matching thực tế:
+This is an excerpt of queue rules. When applying it, you must **add mappings for other destinations** (especially topics and non-matching queues) and verify actual policy matching:
 
 ```xml
 <filteredPersistenceAdapters>
-    <!-- Các queue orders.* cùng dùng một store. -->
+    <!-- orders.* queues share one store. -->
     <filteredKahaDB queue="orders.>" perDestination="false">
         <persistenceAdapter>
             <kahaDB journalMaxFileLength="64mb"/>
         </persistenceAdapter>
     </filteredKahaDB>
 
-    <!-- Các queue billing.* cùng dùng store khác. -->
+    <!-- billing.* queues share another store. -->
     <filteredKahaDB queue="billing.>" perDestination="false">
         <persistenceAdapter>
             <kahaDB journalMaxFileLength="32mb"/>
@@ -162,66 +162,66 @@ logs.temporary               general / per-destination tùy policy
 </filteredPersistenceAdapters>
 ```
 
-Trong một rule `perDestination="false"`, các destination **khớp cùng rule** dùng chung một persistence adapter con. Việc `orders.import` và `orders.enrich` cùng store giúp giảm số store, nhưng backlog của một queue có thể ảnh hưởng cleanup journal của queue còn lại **trong nhóm đó**.
+In a `perDestination="false"` rule, destinations **matching the same rule** share a single child persistence adapter. Sharing a store between `orders.import` and `orders.enrich` reduces store count, but a backlog on one queue can affect journal cleanup for the other queue **in that group**.
 
-**Quan trọng về fallback:** Đừng đưa đúng trích đoạn hai rule này vào production khi broker còn queue/topic khác. Phải có luật/default store bao phủ các destination còn lại và thử kiểm chứng mapping. Khi cấu hình rule rộng như `queue=">"` cùng rule hẹp `queue="orders.>"`, thứ tự/ưu tiên chọn luật cần được xác minh theo phiên bản; đừng giả định rule rộng sẽ không che mất rule hẹp.
+**Important note on fallback:** Do not deploy just this two-rule snippet to production when the broker has other queues/topics. You must include a fallback/default rule covering remaining destinations and test/verify the mapping. When configuring a broad rule like `queue=">"` alongside a narrow rule like `queue="orders.>"`, verify rule selection order/precedence for your version; do not assume the broad rule will not shadow the narrow one.
 
-### 4.2. Chọn per-destination hay theo nhóm?
+### 4.2. Choosing per-destination or grouped?
 
-| Tình huống | Cấu hình đáng cân nhắc | Vì sao |
+| Scenario | Configuration to consider | Why |
 | --- | --- | --- |
-| Ít queue, backlog rất lệch nhau | `perDestination="true"` | Tránh queue chậm giữ journal của queue nhanh |
-| Nhiều queue cùng team và SLA, backlog tương tự | Nhóm theo pattern | Giảm số store/file handle |
-| Hàng nghìn queue động | Tránh per-destination bừa bãi | Nhiều store làm tăng overhead/khó backup và recovery |
-| Một queue cần quan sát disk/cleanup độc lập | Rule/store riêng | Dễ khoanh vùng journal growth |
-| Topic có nhiều durable subscriptions lâu offline | Cân nhắc store riêng cho topic | Backlog subscriber của topic vẫn có thể giữ dữ liệu trong cùng store topic |
-| Virtual Topic có consumer queues | Kiểm tra **tên queue vật lý** thực tế | `Consumer.X.VirtualTopic.Y` là queue; có thể match rule queue, không phải rule topic |
+| Few queues, sharply different backlogs | `perDestination="true"` | Prevents slow queues from pinning fast queues' journals |
+| Many queues owned by same team and SLA, similar backlogs | Group by pattern | Reduces store/file handle count |
+| Thousands of dynamic queues | Avoid indiscriminate per-destination | Too many stores increase overhead and complicate backup/recovery |
+| One queue needs independent disk/cleanup visibility | Dedicated rule/store | Easier to isolate journal growth |
+| Topic with many long-offline durable subscriptions | Consider dedicated topic store | Topic subscriber backlogs can still pin data in that topic's store |
+| Virtual Topic with consumer queues | Check **actual physical queue names** | `Consumer.X.VirtualTopic.Y` is a queue; it may match queue rules, not topic rules |
 
-Không có một cách tách store tối ưu cho mọi broker. Mục tiêu là **cô lập tài nguyên phát sinh bởi backlog** nhưng giữ số lượng store trong khả năng vận hành.
+There is no single optimal store split for every broker. The goal is to **isolate resources consumed by backlogs** while keeping store count operationally manageable.
 
-## 5. Journal cleanup: MultiKahaDB giải quyết chuyện gì và không giải quyết chuyện gì?
+## 5. Journal cleanup: what does MultiKahaDB solve and what doesn't it solve?
 
-KahaDB sử dụng journal segment và index. Một segment chỉ có thể được dọn khi dữ liệu/metadata liên quan không còn cần giữ để phục hồi. Nếu segment chứa nhiều destination, một message tồn lâu có thể làm segment không đủ điều kiện thu hồi dù phần lớn message khác đã được ACK.
+KahaDB uses journal segments and an index. A segment can only be cleaned up when its associated data/metadata is no longer needed for recovery. If a segment contains multiple destinations, a long-lived message can keep the segment ineligible for reclamation even when most other messages have been ACKed.
 
-### Trường hợp chỉ một store
+### Single-store case
 
 ```text
 Journal segment J42 (single KahaDB)
-  - orders.fast: M1  (đã ACK)
-  - orders.fast: M2  (đã ACK)
-  - reports.slow: N1 (chưa ACK)
-  - orders.fast: M3  (đã ACK)
+  - orders.fast: M1  (ACKed)
+  - orders.fast: M2  (ACKed)
+  - reports.slow: N1 (un-ACKed)
+  - orders.fast: M3  (ACKed)
 
-N1 còn sống → J42 có thể chưa được dọn.
+N1 is still live -> J42 may not be cleaned up yet.
 ```
 
-### Trường hợp hai store riêng
+### Two-separate-stores case
 
 ```text
 Store orders.fast:
-  J1: M1, M2, M3 (đã ACK) → đủ điều kiện cleanup theo cơ chế KahaDB
+  J1: M1, M2, M3 (ACKed) -> eligible for cleanup per KahaDB mechanism
 
 Store reports.slow:
-  J1: N1 (chưa ACK) → vẫn phải giữ
+  J1: N1 (un-ACKed) -> must still be retained
 ```
 
-Đây là mô hình minh họa vòng đời journal, **không** phải mô tả chính xác từng byte hay mọi điều kiện cleanup. KahaDB còn checkpoint/index, transaction metadata và timing scheduler; file không nhất thiết biến mất ngay khi ACK cuối cùng được gửi.
+This model illustrates journal lifecycle, **not** an exact byte-level description or every cleanup condition. KahaDB also has checkpoints/indexes, transaction metadata, and scheduler timing; files do not necessarily disappear the instant the final ACK is sent.
 
-### Vì sao MultiKahaDB không đồng nghĩa tăng tốc?
+### Why MultiKahaDB does not automatically mean higher speed?
 
-- **Có thể cải thiện:** giảm ảnh hưởng của backlog ở queue khác lên khả năng reclaim file, giúp khoanh vùng disk growth và kiểm soát recovery theo store.
-- **Có thể tệ hơn:** mỗi store có index/journal và công việc checkpoint riêng, số file/handle lớn, startup/recovery phức tạp hơn, I/O nhỏ lẻ hơn.
-- **Vẫn là tài nguyên chung:** disk space, IOPS, filesystem, JVM heap, broker store usage, thread scheduling và HA topology vẫn có thể là điểm nghẽn chung.
-- **Không đổi semantics JMS:** transactional send/receive, persistent delivery, DLQ, redelivery và ordering vẫn do broker/provider điều khiển; không tự bảo đảm "exactly once".
+- **Can improve:** reduces the impact of another queue's backlog on file reclamation, helps isolate disk growth, and scopes recovery per store.
+- **Can worsen:** each store has its own index/journal and checkpoint work, more files/handles, more complex startup/recovery, and more fragmented I/O.
+- **Still shares resources:** disk space, IOPS, filesystem, JVM heap, broker store usage, thread scheduling, and HA topology can still be shared bottlenecks.
+- **Does not change JMS semantics:** transactional send/receive, persistent delivery, DLQ, redelivery, and ordering remain governed by the broker/provider; it does not automatically guarantee "exactly once".
 
-Cân nhắc **số store** và **sự phân bố message còn sống trong từng store**, không chỉ kích thước message trung bình.
+Consider both **the number of stores** and **the distribution of live messages across stores**, not just average message size.
 
-## 6. Transaction có thể chạm nhiều store
+## 6. Transactions can touch multiple stores
 
-Một session JMS transacted có thể gửi tới nhiều queue trong cùng broker:
+A transacted JMS session can send to multiple queues within the same broker:
 
 ```java
-// session: javax.jms.Session ở chế độ SESSION_TRANSACTED
+// session: javax.jms.Session in SESSION_TRANSACTED mode
 MessageProducer producer = session.createProducer(null);
 Queue fast = session.createQueue("orders.fast");
 Queue slow = session.createQueue("reports.slow");
@@ -231,20 +231,20 @@ producer.send(slow, session.createTextMessage("slow-1"));
 session.commit();
 ```
 
-Về mặt API, đó là **một local JMS transaction**. Khi MultiKahaDB phân message của hai destination vào hai store con, broker cần điều phối commit/recovery qua nhiều persistence adapters. Điều này khác một transaction chỉ chạm một KahaDB store.
+At the API level, that is **one local JMS transaction**. When MultiKahaDB places messages of the two destinations into two child stores, the broker must coordinate commit/recovery across multiple persistence adapters. This differs from a transaction touching only a single KahaDB store.
 
-**Khuyến nghị vận hành:**
+**Operational recommendations:**
 
-1. Không tự cho rằng transaction chạm hai store là hai transaction độc lập; quan sát và kiểm thử theo **hợp đồng JMS mà broker phiên bản đang dùng cung cấp**.
-2. Test các ca broker crash **trước commit, trong commit, sau commit** với transaction gửi tới nhiều destination.
-3. Không coi JMS local transaction là giao dịch chung với database nghiệp vụ ngoài broker; vẫn cần outbox/idempotency nếu yêu cầu.
-4. Khi backup và restore, phải bảo toàn **toàn bộ trạng thái MultiKahaDB**, kể cả phần metadata/transaction coordination ở thư mục gốc, không chỉ sao chép một queue store.
+1. Do not assume a transaction touching two stores is two independent transactions; observe and test according to the **JMS contract provided by your broker version**.
+2. Test broker crash cases **before commit, during commit, and after commit** with multi-destination transactions.
+3. Do not treat a JMS local transaction as atomic with an external business database; outbox/idempotency is still required if needed.
+4. When backing up and restoring, preserve the **entire MultiKahaDB state**, including any root-level metadata/transaction coordination, not just a single queue store copy.
 
-Nếu ứng dụng vốn không cần atomicity giữa nhiều queue, có thể tổ chức transaction theo luồng nghiệp vụ để giảm sự phụ thuộc nhiều store; nhưng không tự ý tách transaction nếu làm mất invariant nghiệp vụ.
+If the application does not fundamentally require atomicity across multiple queues, transactions can be organized per business flow to reduce multi-store dependencies; however, do not split transactions arbitrarily if doing so breaks business invariants.
 
-## 7. Java JMS: tạo tải hai queue để kiểm chứng tách store
+## 7. Java JMS: generating load on two queues to verify store separation
 
-Ví dụ dành cho **ActiveMQ Classic 5.x**, dùng `javax.jms` và OpenWire. Không dùng client Artemis `jakarta.jms` cho code này.
+Example for **ActiveMQ Classic 5.x**, using `javax.jms` and OpenWire. Do not use the Artemis `jakarta.jms` client for this code.
 
 Maven dependency:
 
@@ -256,7 +256,7 @@ Maven dependency:
 </dependency>
 ```
 
-Giả sử broker Classic đã bật persistence và nạp XML MultiKahaDB ở mục 3. Cần chạy trên **broker test** và đảm bảo queue test chưa có dữ liệu quan trọng.
+Assume the Classic broker has persistence enabled and loads the MultiKahaDB XML from section 3. Run against a **test broker** and ensure the test queues contain no important data.
 
 File `MultiKahaDbProducer.java`:
 
@@ -291,7 +291,7 @@ public final class MultiKahaDbProducer {
                 try {
                     producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 
-                    // Lô 1: gửi rồi commit 30 message vào queue nhanh.
+                    // Batch 1: send and commit 30 messages to fast queue.
                     for (int i = 1; i <= 30; i++) {
                         TextMessage m =
                                 session.createTextMessage("fast-" + i);
@@ -300,7 +300,7 @@ public final class MultiKahaDbProducer {
                     }
                     session.commit();
 
-                    // Lô 2: tạo backlog lớn hơn ở queue chậm.
+                    // Batch 2: build larger backlog on slow queue.
                     for (int i = 1; i <= 300; i++) {
                         TextMessage m =
                                 session.createTextMessage("slow-" + i);
@@ -330,14 +330,14 @@ public final class MultiKahaDbProducer {
 }
 ```
 
-**Giải thích liên quan MultiKahaDB:**
+**Explanation related to MultiKahaDB:**
 
-- Hai destination vẫn là các queue JMS thông thường. Java không cần biết đường dẫn KahaDB; **broker chọn store** dựa trên filter của `MultiKahaDB`.
-- `DeliveryMode.PERSISTENT` và `session.commit()` làm ví dụ có dữ liệu cần persistence. Với `NON_PERSISTENT` hoặc chưa commit, quan sát thư mục journal có thể không phản ánh bài thử như dự định.
-- Hai lần `commit()` tách các transaction; mục tiêu ở đây là tạo backlog khác nhau, **không** kiểm thử cross-store atomicity. Kiểm chứng loại transaction đó được đề xuất riêng ở mục 6.
-- Giá trị 30/300 khá nhỏ để xác minh mapping và restart. Muốn thấy journal cleanup hoặc paging cần tải lớn hơn **có kiểm soát**, nhưng không tăng tùy tiện trên broker production.
+- Both destinations remain ordinary JMS queues. Java needs no awareness of KahaDB paths; **the broker selects the store** based on `MultiKahaDB` filters.
+- `DeliveryMode.PERSISTENT` and `session.commit()` ensure the example generates data requiring persistence. With `NON_PERSISTENT` or uncommitted sessions, inspecting journal directories may not reflect the intended test.
+- Two `commit()` calls separate the transactions; the goal here is creating different backlogs, **not** testing cross-store atomicity. Testing that transaction type is addressed separately in section 6.
+- Counts of 30/300 are small for verifying mapping and restart. Observing journal cleanup or paging requires larger **controlled** load, but do not raise counts arbitrarily on a production broker.
 
-### 7.1. Consumer chỉ rút queue nhanh
+### 7.1. Consumer draining only the fast queue
 
 File `DrainFastQueue.java`:
 
@@ -374,7 +374,7 @@ public final class DrainFastQueue {
                             break;
                         }
 
-                        // Chỉ mô phỏng xử lý thành công rồi ACK bằng commit.
+                        // Simulate successful processing then ACK via commit.
                         session.commit();
                         count++;
                     }
@@ -392,70 +392,70 @@ public final class DrainFastQueue {
 }
 ```
 
-Kỳ vọng với môi trường test sạch: `orders.fast` về backlog gần `0`, còn `reports.slow` giữ khoảng `300` message vì chưa có consumer. **Không nên kỳ vọng disk usage giảm ngay**: journal cleanup phụ thuộc điều kiện checkpoint và bản ghi sống; dùng log/metrics và theo dõi qua nhiều chu kỳ.
+Expected in a clean test environment: `orders.fast` backlog drops near `0`, while `reports.slow` retains around `300` messages because no consumer is attached. **Do not expect disk usage to drop immediately**: journal cleanup depends on checkpoint conditions and live records; use logs/metrics and monitor over multiple cycles.
 
-### 7.2. Quan sát store một cách có bằng chứng
+### 7.2. Observing the store with evidence
 
-Sau khi gửi message:
+After sending messages:
 
-1. Xem Classic broker log lúc khởi tạo adapters, xác minh có **KahaDB con tương ứng với các queue đã sử dụng**.
-2. Quan sát thư mục MultiKahaDB: có các **thư mục store độc lập**, mỗi store có journal/index riêng. Không sửa, di chuyển hay xóa file khi broker đang chạy.
-3. Dùng Classic web console hoặc JMX kiểm tra `QueueSize`, `EnqueueCount`, `DequeueCount` của `orders.fast` và `reports.slow`.
-4. Sau khi drain `orders.fast`, chờ các vòng cleanup thích hợp và so sánh disk growth giữa các store dưới tải được kiểm soát.
-5. Restart broker một cách có trật tự rồi xác minh backlog `reports.slow` vẫn có thể được nhận, với điều kiện persistence/storage hoạt động đúng.
+1. Check Classic broker logs during adapter initialization to confirm there are **child KahaDB instances corresponding to the used queues**.
+2. Inspect the MultiKahaDB directory: there are **independent store directories**, each with its own journal/index. Do not edit, move, or delete files while the broker is running.
+3. Use the Classic web console or JMX to check `QueueSize`, `EnqueueCount`, and `DequeueCount` of `orders.fast` and `reports.slow`.
+4. After draining `orders.fast`, wait for appropriate cleanup cycles and compare disk growth across stores under controlled load.
+5. Orderly restart the broker and confirm the `reports.slow` backlog can still be received, assuming persistence/storage is working properly.
 
-Một ví dụ bảng kiểm chứng (số liệu **minh họa**):
+An example verification table (**illustrative** figures):
 
-| Thời điểm | `orders.fast` backlog | `reports.slow` backlog | Điều chứng minh được |
+| Point in time | `orders.fast` backlog | `reports.slow` backlog | What it proves |
 | --- | ---: | ---: | --- |
-| Trước test | 0 | 0 | Môi trường sạch |
-| Sau producer | 30 | 300 | Hai queue đã nhận dữ liệu |
-| Sau drain fast | 0 | 300 | Consumer chỉ xử lý queue nhanh |
-| Sau broker restart | 0 | 300 | Message slow persistent còn tồn tại |
-| Sau cleanup | 0 | 300 | Cần kiểm tra log/journal để đánh giá khả năng thu hồi *theo store* |
+| Before test | 0 | 0 | Clean environment |
+| After producer | 30 | 300 | Both queues received data |
+| After draining fast | 0 | 300 | Consumer only processed the fast queue |
+| After broker restart | 0 | 300 | Slow persistent messages survived |
+| After cleanup | 0 | 300 | Check logs/journals to evaluate reclamation *per store* |
 
-**Không thể chứng minh MultiKahaDB đang partition đúng chỉ từ queue backlog.** Cấu hình single KahaDB cũng cho cùng kết quả backlog. Bằng chứng phân vùng là **mapping/log và journal/index con** trên broker.
+**You cannot prove MultiKahaDB is partitioning properly from queue backlogs alone.** A single KahaDB configuration produces the exact same backlog counts. Evidence of partitioning is the **broker mapping/logs and child journals/indexes**.
 
-## 8. Dung lượng, số lượng store và cách chọn ranh giới hợp lý
+## 8. Capacity, store count, and choosing sensible boundaries
 
-Nếu có `N` destination được gán `perDestination=true`, số store con có thể tăng theo số destination **thực sự cần persistence**. Mỗi store tạo chi phí metadata, index, journal segment, file descriptors và checkpoint/recovery.
+If `N` destinations are assigned `perDestination=true`, the number of child stores can grow with the number of destinations that **actually require persistence**. Each store incurs metadata, index, journal segment, file descriptor, and checkpoint/recovery overhead.
 
-| Quy mô | Rủi ro chính | Hướng xử lý |
+| Scale | Main risk | Mitigation |
 | --- | --- | --- |
-| Vài queue backlog lớn khác nhau | Bị giữ journal chéo nếu gom chung | Dùng store riêng cho queue có vòng đời dữ liệu khác biệt |
-| Hàng trăm queue ổn định | Overhead cho mỗi store nhưng có thể quản lý | Benchmark recovery, file count, disk IOPS |
-| Hàng nghìn queue động | Bùng nổ store, file handle, startup/backup | Gom nhóm, thay đổi naming/queue lifecycle |
-| Một queue rất lớn | Store của queue đó vẫn có thể tăng không giới hạn | Retention, consumer capacity, disk alarm; MultiKahaDB không tự giới hạn size |
-| Nhiều store cùng ổ đĩa | Disk full ảnh hưởng toàn broker | Dự phòng dung lượng, giới hạn producer, alert theo toàn volume |
+| Few queues with vastly different backlogs | Cross-pinning journals if combined | Use separate stores for queues with distinct data lifecycles |
+| Hundreds of stable queues | Per-store overhead, yet manageable | Benchmark recovery, file count, disk IOPS |
+| Thousands of dynamic queues | Store, file handle, startup/backup explosion | Group by pattern, adjust queue naming/lifecycle |
+| One very large queue | That queue's store can still grow unbounded | Retention, consumer capacity, disk alarms; MultiKahaDB does not cap size |
+| Multiple stores on same disk | Disk full impacts the whole broker | Reserve capacity, limit producers, alert on whole volume |
 
-**Ví dụ dung lượng** (ước lượng, không phải công thức broker):
+**Capacity example** (rough estimate, not a broker formula):
 
 ```text
 orders.fast   10 GiB backlog
 reports.slow  80 GiB backlog
 audit.events  15 GiB backlog
-overhead/journal/index + dự phòng recovery
++ journal/index overhead + recovery headroom
 
-Tổng storage vẫn phải đủ cho tất cả store + phần tăng trưởng.
-Tách MultiKahaDB không làm 80 GiB của reports.slow “biến mất”.
+Total storage must still accommodate all stores + growth.
+Splitting with MultiKahaDB does not make reports.slow's 80 GiB "disappear".
 ```
 
-`journalMaxFileLength="32mb"` chỉ là cách chia file journal; việc hạ giá trị này không bảo đảm giảm tổng disk usage, và quá nhiều segment nhỏ có thể làm metadata/recovery nặng hơn.
+`journalMaxFileLength="32mb"` only controls how journal files are split; lowering this value does not guarantee reduced total disk usage, and too many small segments can increase metadata/recovery overhead.
 
-### Các chỉ số nên theo dõi
+### Metrics to monitor
 
-- Broker `StorePercentUsage` / tổng disk còn trống và tốc độ tăng storage.
-- Số store con đang tồn tại, số directory/file descriptors và thời gian startup.
-- Queue backlog, dequeue rate, tuổi message cũ nhất, số durable subscribers offline.
-- KahaDB journal files theo store, checkpoint/cleanup latency, lỗi I/O.
-- Thời gian full restart và khả năng nhận lại message persistent.
-- Độ lệch giữa tốc độ producer và consumer; MultiKahaDB không thay thế backpressure.
+- Broker `StorePercentUsage` / total free disk and storage growth rate.
+- Number of existing child stores, directory/file descriptor counts, and startup duration.
+- Queue backlog, dequeue rate, oldest message age, and offline durable subscriber count.
+- KahaDB journal files per store, checkpoint/cleanup latency, and I/O errors.
+- Full restart duration and ability to re-receive persistent messages.
+- Divergence between producer and consumer rates; MultiKahaDB does not replace backpressure.
 
-**Tách thư mục không đồng nghĩa phân quyền truy cập hoặc hạn ngạch độc lập**. Quyền file vẫn theo tài khoản chạy broker; quyền JMS theo security plugin/policy. Không cho các broker instance khác nhau cùng mở một thư mục KahaDB đang hoạt động.
+**Separating directories does not imply independent access permissions or quotas.** File permissions still follow the broker service account; JMS permissions follow the security plugin/policy. Never let different broker instances open the same active KahaDB directory simultaneously.
 
-## 9. Chuyển từ KahaDB đơn sang MultiKahaDB: tránh “broker rỗng” sau restart
+## 9. Migrating from single KahaDB to MultiKahaDB: avoiding an "empty broker" after restart
 
-Giả sử broker đang chạy:
+Suppose a broker is currently running:
 
 ```xml
 <persistenceAdapter>
@@ -463,7 +463,7 @@ Giả sử broker đang chạy:
 </persistenceAdapter>
 ```
 
-Bạn đổi trực tiếp thành:
+And you change it directly to:
 
 ```xml
 <persistenceAdapter>
@@ -473,110 +473,110 @@ Bạn đổi trực tiếp thành:
 </persistenceAdapter>
 ```
 
-**Không được giả định** MultiKahaDB sẽ tự đọc, tự chia và chuyển dữ liệu lịch sử từ thư mục KahaDB đơn. Hai cấu trúc lưu trữ khác nhau; broker có thể khởi động với những store mới **không chứa backlog cũ**, dù file KahaDB cũ vẫn nằm trên disk.
+**Do not assume** MultiKahaDB will automatically read, split, and migrate historical data from the single KahaDB directory. The two storage layouts differ; the broker may start with new stores **containing none of the old backlog**, even though the old KahaDB files still sit on disk.
 
-### Quy trình cutover an toàn
+### Safe cutover procedure
 
-1. **Kiểm kê:** đo queue depth, số durable subscriptions, message persistent chưa xử lý, journal size và giao dịch đang mở. Chốt nguồn nào có thể replay/outbox.
-2. **Đóng băng topology:** dừng producer hoặc chuyển ingress, drain các queue có thể drain. Không hứa “drain hết” với queue cần lưu dữ liệu offline; lập danh sách chuyển dữ liệu cụ thể.
-3. **Backup nhất quán:** dừng broker hoặc dùng phương pháp snapshot được hỗ trợ để giữ snapshot đầy đủ và nhất quán của **store cũ**.
-4. **Lập kế hoạch migration:** dùng công cụ/đường chuyển message được hỗ trợ cho phiên bản Classic, hoặc phương án replay có kiểm soát từ nguồn bền vững. Không copy từng `db-*.log` hay index file qua store mới một cách thủ công.
-5. **Cấu hình MultiKahaDB mới:** directory khác biệt, quyền filesystem phù hợp, mappings bao phủ **mọi** queue/topic cần persistence, bổ sung monitoring/backup cho toàn bộ store con.
-6. **Kiểm chứng dữ liệu:** so sánh số message, business IDs, durable subscriptions và selector; có thể cần chấp nhận gửi trùng và áp dụng idempotency khi replay.
-7. **Canary/restart:** gửi/nhận message mới, restart broker có trật tự, xác nhận backlog và journal con tồn tại đúng mapping.
-8. **Rollback plan:** giữ backup cũ nguyên vẹn cho tới khi nghiệm thu; không để producer ghi tiếp vào store cũ và mới cùng lúc mà không có cơ chế đồng bộ/reconcile.
+1. **Inventory:** measure queue depths, durable subscriptions, unprocessed persistent messages, journal size, and open transactions. Identify which sources can replay/outbox.
+2. **Freeze topology:** stop producers or divert ingress, drain drainable queues. Do not promise "drain everything" for queues holding offline data; create a concrete data migration list.
+3. **Consistent backup:** stop the broker or use a supported snapshot method to preserve a complete, consistent snapshot of the **old store**.
+4. **Plan migration:** use a tool/message-transfer path supported for your Classic version, or a controlled replay from a durable source. Never manually copy individual `db-*.log` or index files into new stores.
+5. **Configure new MultiKahaDB:** distinct directory, proper filesystem permissions, mappings covering **every** queue/topic needing persistence, plus monitoring/backups for all child stores.
+6. **Verify data:** compare message counts, business IDs, durable subscriptions, and selectors; you may need to accept duplicate deliveries and apply idempotency during replay.
+7. **Canary/restart:** send/receive new messages, orderly restart the broker, and confirm backlog and child journals exist under the expected mapping.
+8. **Rollback plan:** keep the old backup intact until sign-off; do not allow producers to write to both the old and new stores simultaneously without a sync/reconciliation mechanism.
 
-Không mở **hai broker** cùng lúc trỏ vào cùng thư mục KahaDB/MultiKahaDB. Lock file của store là cơ chế bảo vệ, không phải giải pháp chia sẻ lưu trữ giữa các broker active-active.
+Never open **two brokers** simultaneously pointing to the same KahaDB/MultiKahaDB directory. The store lock file is a safeguard, not a solution for sharing storage across active-active brokers.
 
-### Backup/restore sau khi đã dùng MultiKahaDB
+### Backup/restore after adopting MultiKahaDB
 
-- Backup **toàn bộ thư mục gốc MultiKahaDB và tất cả store con**, cùng metadata điều phối transaction/recovery nếu có; không chỉ lấy queue store đang lớn nhất.
-- Ưu tiên broker shutdown sạch hoặc snapshot filesystem nhất quán theo quy trình được hỗ trợ; copy file journal đang thay đổi có thể không tạo được restore point hợp lệ.
-- Khôi phục với phiên bản broker và cấu hình mapping tương thích; kiểm tra quyền thư mục, mount path và dung lượng.
-- Thử khôi phục sang môi trường **cách ly** rồi consume một message test; đừng xem “copy backup thành công” là đã kiểm thử recovery.
-- Khi đổi `perDestination` hoặc pattern grouping lần nữa, xem đây là **thay đổi bố cục dữ liệu**, không phải một option tuning vô hại.
+- Back up **the entire MultiKahaDB root directory and all child stores**, along with transaction/recovery coordination metadata if present; do not grab only the largest queue store.
+- Prefer a clean broker shutdown or a consistent filesystem snapshot following a supported procedure; copying changing journal files may not yield a valid restore point.
+- Restore with a compatible broker version and mapping configuration; verify directory permissions, mount paths, and capacity.
+- Test restoring into an **isolated** environment and consume a test message; do not treat "backup copy succeeded" as tested recovery.
+- When changing `perDestination` or grouping patterns again, treat it as a **data layout change**, not a harmless tuning option.
 
-## 10. Các bẫy cấu hình và vận hành
+## 10. Configuration and operational pitfalls
 
-| Hiện tượng | Khả năng cao | Bước kiểm tra |
+| Symptom | Likely cause | Check step |
 | --- | --- | --- |
-| Sau đổi `kahaDB` → `mKahaDB` broker nhìn như queue rỗng | Dữ liệu cũ chưa được migrate sang store mới | Giữ store cũ, kiểm tra migration/restore plan |
-| MultiKahaDB vẫn chỉ có một journal store | Rule không bật `perDestination`, pattern gộp hoặc chưa có message bền vững | Xem XML hiệu lực, startup logs, thư mục store con |
-| Queue chậm vẫn làm queue nhanh giữ journal | Hai queue đang match **cùng** filtered store | Kiểm tra filter mapping và `perDestination` |
-| DLQ tạo thêm store ngoài dự kiến | DLQ là một queue khác, match `queue=">"` | Quản trị DLQ lifecycle và giám sát store count |
-| Hàng nghìn thư mục con xuất hiện | Per-destination trên queue động | Gom nhóm queue, dọn destination theo quy trình an toàn |
-| Store folder tự tên khó đọc | Classic tạo/escape tên path nội bộ | Không suy tên directory; đọc log/metadata broker |
-| Disk không giảm ngay sau ACK | Chưa đủ điều kiện checkpoint/cleanup, còn message/reference sống | Theo dõi journal trong nhiều chu kỳ, không xóa tay |
-| Broker restart rất lâu | Nhiều store con, index/journal recovery lớn | Đo startup, giảm store cardinality, benchmark disk |
-| Producer bị block dù queue của mình ít backlog | Tổng disk/store usage hoặc broker flow control đã chạm ngưỡng | Kiểm tra usage broker/volume, không chỉ một queue |
-| Topic durable offline giữ journal | Subscriber chưa nhận message hợp lệ | Kiểm tra backlog durable subscriber/topic store |
-| Giao dịch gửi tới hai queue lỗi khi crash | Transaction liên quan nhiều store, cần recovery kiểm chứng | Thử crash quanh commit, giữ full snapshot khi recovery |
-| Một broker khác không mở được store directory | KahaDB lock hoặc đang có broker sử dụng | Không chia sẻ writable store giữa broker instances |
+| After changing `kahaDB` → `mKahaDB`, broker shows empty queues | Old data was not migrated to new stores | Keep old store, review migration/restore plan |
+| MultiKahaDB still has only one journal store | Rule lacks `perDestination`, uses a grouped pattern, or has no persistent messages yet | Inspect effective XML, startup logs, child store directories |
+| Slow queue still pins fast queue's journal | Both queues match the **same** filtered store | Check filter mapping and `perDestination` |
+| DLQ creates unexpected extra stores | DLQ is a separate queue matching `queue=">"` | Manage DLQ lifecycle and monitor store count |
+| Thousands of subdirectories appear | Per-destination on dynamic queues | Group queues, clean up destinations safely |
+| Store folder names look unreadable | Classic generates/escapes internal path names | Do not guess directory names; check broker logs/metadata |
+| Disk does not drop right after ACK | Checkpoint/cleanup criteria not met yet, live messages/references remain | Monitor journals across multiple cycles, do not delete manually |
+| Broker takes very long to restart | Many child stores, large index/journal recovery | Measure startup, reduce store cardinality, benchmark disk |
+| Producer blocks despite small queue backlog | Total disk/store usage or broker flow control hit threshold | Check broker/volume usage, not just one queue |
+| Offline durable topic pins journal | Subscriber has not received valid messages | Check durable subscriber backlog/topic store |
+| Two-queue transaction fails on crash | Multi-store transaction needing verified recovery | Test crash around commit, keep full snapshot for recovery |
+| Another broker fails to open store directory | KahaDB lock or another broker already using it | Do not share writable stores across broker instances |
 
-## 11. Lab kiểm chứng phân vùng và cleanup
+## 11. Partitioning and cleanup verification lab
 
-**Chuẩn bị:** ActiveMQ Classic test instance có disk riêng/backup, OpenWire client, hai queue `orders.fast` và `reports.slow`; không thao tác trên dữ liệu production.
+**Preparation:** ActiveMQ Classic test instance with dedicated disk/backup, OpenWire client, two queues `orders.fast` and `reports.slow`; do not operate on production data.
 
-### Lab A — Bằng chứng store riêng
+### Lab A — Evidence of separate stores
 
-1. Bật XML `mKahaDB` với `perDestination=true` cho queue và topic, restart broker test.
-2. Chạy `MultiKahaDbProducer`, ghi lại message count 30/300.
-3. Xác định hai store con riêng qua **startup logs + thư mục journal/index**, không chỉ theo tên folder.
-4. Dừng broker sạch, khởi động lại, xác nhận 30/300 persistent message vẫn được nhận diện.
-5. Chạy `DrainFastQueue`, xác nhận backlog fast giảm, slow giữ nguyên.
+1. Enable `mKahaDB` XML with `perDestination=true` for queues and topics, restart test broker.
+2. Run `MultiKahaDbProducer`, record 30/300 message counts.
+3. Identify two separate child stores via **startup logs + journal/index directories**, not folder names alone.
+4. Cleanly stop the broker, restart it, and verify the 30/300 persistent messages are still recognized.
+5. Run `DrainFastQueue`, confirm fast backlog drops while slow stays intact.
 
-**PASS** nếu mapping store là riêng, backlog sống qua restart, và consumer fast không ăn message slow. Đừng kết luận chỉ bằng sự tồn tại hai thư mục trống.
+**PASS** if store mappings are separate, backlog survives restart, and the fast consumer does not consume slow messages. Do not conclude pass merely from the existence of two empty directories.
 
-### Lab B — So sánh cleanup khi một queue bị tồn backlog
+### Lab B — Comparing cleanup when one queue has a backlog
 
-1. Trên môi trường test riêng, cấu hình **single KahaDB**; gửi lưu lượng xen kẽ qua fast/slow với payload và tốc độ đã ghi.
-2. Drain fast, giữ slow không có consumer; quan sát total journal size và các segment có thể thu hồi sau checkpoint.
-3. Lặp lại với **MultiKahaDB per-destination**, giữ nguyên workload/TTL/ack mode.
-4. Đo **journal files theo store** và tốc độ dọn sau các chu kỳ được hỗ trợ. So sánh tổng disk, CPU, IOPS, heap, startup/recovery duration.
-5. Nếu kết quả không cải thiện, kiểm tra workload có tạo các segment chứa message còn sống ở single store hay không; MultiKahaDB không có lợi ích lớn trong mọi phân bố dữ liệu.
+1. In an isolated test environment, configure **single KahaDB**; send interleaved traffic to fast/slow with recorded payload and rate.
+2. Drain fast while leaving slow with no consumer; observe total journal size and reclaimable segments after checkpoints.
+3. Repeat with **per-destination MultiKahaDB**, keeping workload/TTL/ack mode identical.
+4. Measure **journal files per store** and cleanup speed after supported cycles. Compare total disk, CPU, IOPS, heap, and startup/recovery duration.
+5. If results do not improve, check whether the workload actually creates segments pinned by live messages in the single store; MultiKahaDB does not provide large gains for every data distribution.
 
-**PASS** khi chứng minh được backlog `reports.slow` không giữ journal **của store `orders.fast`**; không yêu cầu tổng disk luôn nhỏ hơn vì MultiKahaDB có overhead.
+**PASS** when it is proven that `reports.slow` backlog does not pin the journal **of the `orders.fast` store**; total disk is not required to always be smaller because MultiKahaDB has overhead.
 
-### Lab C — Nhóm queue và kiểm tra mapping
+### Lab C — Queue grouping and mapping verification
 
-1. Chuyển sang policy nhóm queue `orders.>` và `billing.>` trên broker test có **dữ liệu đã được xử lý/migrate đúng**.
-2. Gửi vào `orders.import`, `orders.enrich` và `billing.capture`.
-3. Xác định hai queue orders dùng chung store mong muốn và billing nằm ở store khác.
-4. Gửi tới queue **ngoài các pattern**; xác minh có fallback phù hợp thay vì message bị lỗi hoặc xuất hiện store không mong muốn.
-5. Thêm một destination DLQ và một topic durable subscription; kiểm chứng rule queue/topic tương ứng.
+1. Switch to a grouping policy `orders.>` and `billing.>` on a test broker with **properly handled/migrated data**.
+2. Send to `orders.import`, `orders.enrich`, and `billing.capture`.
+3. Confirm the two `orders` queues share the intended store and `billing` resides in a different store.
+4. Send to a queue **outside those patterns**; verify an appropriate fallback exists instead of message errors or unwanted stores appearing.
+5. Add a DLQ destination and a topic durable subscription; verify the corresponding queue/topic rules.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **MultiKahaDB chia message theo consumer hay destination?** — Theo **destination** đã match filter; có thể gom nhiều destination vào cùng store.
-2. **`perDestination=true` trên queue tạo store riêng cho từng message không?** — Không, cho từng queue destination khớp.
-3. **Vì sao backlog queue A có thể giữ journal queue B khi dùng một KahaDB chung?** — Journal segment có thể còn tham chiếu tới message sống của A.
-4. **`journalMaxFileLength=32mb` có giới hạn queue tối đa 32 MB không?** — Không; chỉ điều chỉnh kích thước một journal file.
-5. **Tách store có tránh full disk nếu mọi store cùng volume không?** — Không.
-6. **Đổi single KahaDB sang MultiKahaDB có tự động migrate backlog không?** — Không nên giả định; phải có phương án migration/restore được kiểm chứng.
-7. **Durable topic subscription có tương đương một store cho mỗi subscriber?** — Không; per-destination store ở tầng topic.
-8. **Queue DLQ có được lưu trong store của queue gốc không?** — Không mặc nhiên; nó là destination riêng, mapping theo filter.
-9. **Vì sao cần backup cả thư mục gốc thay vì một store con?** — Cần trạng thái nhất quán của tất cả store và thông tin điều phối recovery.
-10. **Giá trị chính của MultiKahaDB là gì?** — Tách lifecycle journal/index theo destination/nhóm nhằm giảm ảnh hưởng cleanup chéo và dễ khoanh vùng vận hành.
+1. **Does MultiKahaDB partition messages by consumer or by destination?** — By **destination** matching a filter; multiple destinations can be grouped into the same store.
+2. **Does `perDestination=true` on queues create a separate store per message?** — No, per matching queue destination.
+3. **Why can a queue A backlog pin queue B's journal when using a single shared KahaDB?** — Journal segments can still contain references to live messages of A.
+4. **Does `journalMaxFileLength=32mb` cap a queue at 32 MB maximum?** — No; it only tunes the size of one journal file.
+5. **Does splitting stores prevent disk full if all stores share the same volume?** — No.
+6. **Does switching single KahaDB to MultiKahaDB automatically migrate backlogs?** — Never assume so; a verified migration/restore plan is required.
+7. **Is a durable topic subscription equivalent to one store per subscriber?** — No; per-destination stores operate at the topic level.
+8. **Is a DLQ queue stored inside the original queue's store?** — Not automatically; it is a separate destination, mapped by filters.
+9. **Why back up the entire root directory rather than one child store?** — Consistent state across all stores and recovery coordination info are required.
+10. **What is the primary value of MultiKahaDB?** — Separating journal/index lifecycles by destination/group to reduce cross-cleanup interference and isolate operations.
 
-## 12. Checklist triển khai MultiKahaDB
+## 12. MultiKahaDB deployment checklist
 
-- [ ] Đã xác định destination nào có backlog/retention khác biệt, cần store riêng.
-- [ ] Phân biệt **single KahaDB** với **mKahaDB có filtered persistence adapters**.
-- [ ] Cấu hình queue/topic filter bao phủ các destination thực tế; kiểm tra fallback.
-- [ ] Chỉ bật `perDestination=true` khi store cardinality có thể quản lý.
-- [ ] Không hardcode cùng một đường dẫn journal cho nhiều KahaDB stores con.
-- [ ] Hiểu `journalMaxFileLength` không phải dung lượng tối đa của queue.
-- [ ] Đã thử producer persistent + commit + broker restart + consumer ACK.
-- [ ] Đã quan sát mapping store, journal cleanup, checkpoint/recovery, IOPS và file count.
-- [ ] Đã kiểm thử transaction nhiều queue/store nếu ứng dụng phụ thuộc atomicity đó.
-- [ ] Có backup nhất quán và quy trình restore **tất cả store + metadata**.
-- [ ] Nếu chuyển từ KahaDB đơn, có kế hoạch migration và rollback; **không** coi thay XML là di chuyển dữ liệu.
-- [ ] Đã phân bổ disk capacity và cảnh báo store usage ở cấp broker/volume.
-- [ ] Không nhầm MultiKahaDB với clustering, replication, HA hay cơ chế lưu trữ Artemis.
+- [ ] Identified which destinations have distinct backlogs/retentions needing separate stores.
+- [ ] Distinguished **single KahaDB** from **mKahaDB with filtered persistence adapters**.
+- [ ] Configured queue/topic filters covering actual destinations; verified fallback.
+- [ ] Enabled `perDestination=true` only when store cardinality is manageable.
+- [ ] Did not hardcode the same journal path across multiple child KahaDB stores.
+- [ ] Understood `journalMaxFileLength` is not the maximum queue capacity.
+- [ ] Tested persistent producer + commit + broker restart + consumer ACK.
+- [ ] Observed store mapping, journal cleanup, checkpoint/recovery, IOPS, and file counts.
+- [ ] Tested multi-queue/multi-store transactions if the application depends on such atomicity.
+- [ ] Have consistent backups and a restore procedure for **all stores + metadata**.
+- [ ] If migrating from single KahaDB, have a migration and rollback plan; **do not** treat editing XML as data migration.
+- [ ] Allocated disk capacity and store usage alerts at broker/volume level.
+- [ ] Did not confuse MultiKahaDB with clustering, replication, HA, or Artemis storage mechanisms.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache ActiveMQ Classic — Multi KahaDB Persistence Adapter](https://activemq.apache.org/components/classic/documentation/multi-kahadb-persistence-adapter): cấu hình `mKahaDB`, `filteredKahaDB` và phân vùng theo destination.
-- [Apache ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal/index và các tùy chọn persistence.
-- [Apache ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): phạm vi và lựa chọn persistence adapter.
-- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): phân biệt destination policy/routing với persistence filter.
+- [Apache ActiveMQ Classic — Multi KahaDB Persistence Adapter](https://activemq.apache.org/components/classic/documentation/multi-kahadb-persistence-adapter): configuring `mKahaDB`, `filteredKahaDB`, and destination partitioning.
+- [Apache ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal/index and persistence options.
+- [Apache ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): scope and selection of persistence adapters.
+- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): distinguishing destination policies/routing from persistence filters.

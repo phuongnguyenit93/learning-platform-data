@@ -1,30 +1,30 @@
-# Các thành phần của một request và một response
+# Components of a Request and a Response
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**. Để thiết kế và sử dụng hợp đồng này đúng cách, trước tiên cần đọc được một HTTP request và HTTP response: bên gọi đang yêu cầu thao tác gì, gửi dữ liệu nào, bên nhận trả kết quả ra sao, và khi có sự cố thì thông tin nào thực sự đến được bên gọi. Đây cũng là nền tảng để bàn tiếp về lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng trong tích hợp.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**. To design and use this contract properly, you first need to be able to read an HTTP request and an HTTP response: what operation the caller is requesting, what data it sends, how the receiver returns the result, and what information actually reaches the caller when an incident occurs. This is also the foundation for further discussion on errors, versioning, compatibility, security, reliability, and performance in integration.
 
-Giả sử **hệ thống bán hàng** cần tạo đơn xuất kho trong **hệ thống kho**. Bên bán hàng đóng vai trò *client* gửi request; API kho là *server* nhận, xử lý và gửi response. Mọi ví dụ bên dưới đều sử dụng tình huống này.
+Suppose a **sales system** needs to create a warehouse fulfillment order in a **warehouse system**. The sales side acts as the *client* sending the request; the warehouse API is the *server* receiving, processing, and sending the response. All examples below use this scenario.
 
-## 1. Request và response là hai nửa của một cuộc trao đổi
+## 1. Request and response are two halves of an exchange
 
-Một HTTP request mô tả **hành động mà client muốn server thực hiện**. Một HTTP response mô tả **kết quả xử lý yêu cầu ở tầng HTTP**, có thể kèm dữ liệu hoặc thông tin lỗi. HTTP hoạt động theo mô hình request–response; một lần gọi có thể đi qua nhiều thành phần trung gian trước khi có response cuối cùng.
+An HTTP request describes **the action that the client wants the server to perform**. An HTTP response describes **the processing result of the request at the HTTP layer**, possibly accompanied by data or error information. HTTP operates on a request–response model; a single call may pass through multiple intermediate components before a final response is obtained.
 
 ```text
-Hệ thống bán hàng (client)                   API hệ thống kho (server)
+Sales system (client)                        Warehouse system API (server)
          |                                             |
-         |  Request: POST /v1/orders + JSON           |
+         |  Request: POST /v1/orders + JSON            |
          | ------------------------------------------> |
-         |                                             | Xác thực, kiểm tra,
-         |                                             | xử lý và lưu đơn
-         |  Response: 201 Created + JSON              |
+         |                                             | Authenticate, validate,
+         |                                             | process and save order
+         |  Response: 201 Created + JSON               |
          | <------------------------------------------ |
          |                                             |
 ```
 
-**Phân biệt hai cấp độ kết quả:** HTTP cho biết yêu cầu được tiếp nhận và xử lý như thế nào; nghiệp vụ cho biết đơn hàng đang ở trạng thái nào. Chẳng hạn, `201 Created` có thể nghĩa là bản ghi đơn đã được tạo, trong khi trường `status: "received"` cho biết kho **chưa chắc đã hoàn tất xuất hàng**. Hai thông tin này không thay thế cho nhau.
+**Distinguish two levels of results:** HTTP indicates how the request was received and processed; business logic indicates what state the order is in. For example, `201 Created` might mean the order record has been created, while the field `status: "received"` indicates the warehouse **has not necessarily completed shipping**. These two pieces of information do not replace each other.
 
-## 2. Các thành phần của một HTTP request
+## 2. Components of an HTTP request
 
-Ở dạng HTTP/1.1 để dễ đọc, một request thường được trình bày như sau:
+In HTTP/1.1 format for readability, a request is usually presented as follows:
 
 ```http
 POST /v1/orders?source=pos HTTP/1.1
@@ -44,36 +44,36 @@ X-Request-Id: req-7f2a
 }
 ```
 
-Đây là biểu diễn minh họa: thư viện HTTP sẽ tự bổ sung một số thông tin đóng khung thông điệp, chẳng hạn `Content-Length` khi cần. Các tên miền, mã đơn và token trong ví dụ đều là dữ liệu giả định.
+This is an illustrative representation: HTTP libraries automatically add certain message-framing details, such as `Content-Length` when needed. The domain names, order codes, and tokens in the example are all fictional data.
 
-| Thành phần | Xuất hiện ở đâu | Vai trò trong hợp đồng API |
+| Component | Where it appears | Role in the API contract |
 | --- | --- | --- |
-| **Method** | `POST` ở đầu request | Cho biết ý định thao tác với tài nguyên. |
-| **Request target** | `/v1/orders?source=pos` | Chỉ tài nguyên cần thao tác và tham số truy vấn. |
-| **HTTP version** | `HTTP/1.1` | Xác định cách biểu diễn thông điệp ở ví dụ này. |
-| **Headers** | Các dòng `Tên: giá trị` | Truyền thông tin điều khiển, định dạng, xác thực và theo dõi. |
-| **Dòng trống** | Giữa headers và body | Đánh dấu kết thúc phần headers trong cách biểu diễn HTTP/1.1. |
-| **Body** | Khối JSON cuối request | Chứa dữ liệu nghiệp vụ được gửi để server xử lý, nếu thao tác cần. |
+| **Method** | `POST` at the beginning of the request | Indicates the intended operation on the resource. |
+| **Request target** | `/v1/orders?source=pos` | Specifies the target resource and query parameters. |
+| **HTTP version** | `HTTP/1.1` | Specifies how the message is represented in this example. |
+| **Headers** | `Name: value` lines | Carry control, formatting, authentication, and tracking information. |
+| **Blank line** | Between headers and body | Marks the end of the headers section in the HTTP/1.1 representation. |
+| **Body** | The JSON block at the end of the request | Contains the business data sent for the server to process, if the operation requires it. |
 
-### 2.1. Method: client muốn làm gì?
+### 2.1. Method: what does the client want to do?
 
-Method mang ý nghĩa HTTP; endpoint và tài liệu API phải nói rõ hành vi cụ thể.
+The method carries HTTP semantics; the endpoint and API documentation must specify the exact behavior.
 
-| Method | Cách dùng điển hình | Tính chất cần nhớ |
+| Method | Typical usage | Properties to remember |
 | --- | --- | --- |
-| `GET` | Đọc chi tiết hoặc danh sách đơn | *Safe* (không chủ đích thay đổi trạng thái nghiệp vụ) và *idempotent*. |
-| `POST` | Tạo đơn hoặc khởi tạo một thao tác | Không mặc nhiên *idempotent*: gửi hai lần có thể tạo hai kết quả. |
-| `PUT` | Đặt/thay thế biểu diễn tài nguyên tại URI xác định | *Idempotent* về tác động mong muốn lên tài nguyên. |
-| `PATCH` | Cập nhật một phần tài nguyên | Có thể *idempotent* hoặc không, tùy phép cập nhật và hợp đồng. |
-| `DELETE` | Yêu cầu xóa tài nguyên | *Idempotent* về trạng thái đích; hai lần gọi có thể trả status khác nhau. |
-| `HEAD` | Lấy metadata như `GET` nhưng không nhận response body | *Safe*, *idempotent*. |
-| `OPTIONS` | Hỏi các tùy chọn giao tiếp được hỗ trợ | *Safe*, *idempotent*; thường xuất hiện trong trao đổi CORS. |
+| `GET` | Read order details or an order list | *Safe* (does not intentionally alter business state) and *idempotent*. |
+| `POST` | Create an order or initiate an operation | Not *idempotent* by default: sending twice can create two results. |
+| `PUT` | Set/replace the resource representation at a specified URI | *Idempotent* with respect to the intended effect on the resource. |
+| `PATCH` | Partially update a resource | May or may not be *idempotent*, depending on the update operation and contract. |
+| `DELETE` | Request deletion of a resource | *Idempotent* with respect to target state; two calls may return different statuses. |
+| `HEAD` | Retrieve metadata like `GET` without receiving a response body | *Safe*, *idempotent*. |
+| `OPTIONS` | Query supported communication options | *Safe*, *idempotent*; often appears in CORS exchanges. |
 
-*Safe* nghĩa là client không yêu cầu thay đổi trạng thái; server vẫn có thể ghi log hoặc thống kê. *Idempotent* nghĩa là **lặp lại cùng yêu cầu có tác động dự kiến giống một lần**, không có nghĩa response bắt buộc giống nhau. Ví dụ, `DELETE /v1/orders/123` có thể trả `204` ở lần đầu và `404` ở lần sau nếu đơn đã mất; trạng thái cuối vẫn là không còn đơn đó.
+*Safe* means the client does not request a state change; the server may still record logs or statistics. *Idempotent* means **repeating the same request has the same intended effect as a single request**, which does not mean the responses must be identical. For example, `DELETE /v1/orders/123` might return `204` on the first call and `404` on the next if the order is already gone; the final state is still that the order no longer exists.
 
-### 2.2. URI: yêu cầu nhắm tới tài nguyên nào?
+### 2.2. URI: which resource is the request targeting?
 
-Một URL đầy đủ có dạng:
+A full URL has the form:
 
 ```text
 https://api.warehouse.example/v1/orders/ord_123?include=items
@@ -81,41 +81,41 @@ https://api.warehouse.example/v1/orders/ord_123?include=items
 scheme           host                path              query
 ```
 
-- **Scheme** `https`: chỉ cách truy cập, với HTTP được bảo vệ bằng TLS.
-- **Host** `api.warehouse.example`: máy chủ/dịch vụ đích; trong HTTP/1.1 thường xuất hiện ở header `Host`.
-- **Path** `/v1/orders/ord_123`: định danh tài nguyên; `ord_123` có thể là một *path parameter*.
-- **Query** `include=items`: điều chỉnh việc lấy dữ liệu, lọc, phân trang, sắp xếp... tùy hợp đồng API.
+- **Scheme** `https`: indicates the access mechanism, using HTTP protected by TLS.
+- **Host** `api.warehouse.example`: the target host/service; in HTTP/1.1, this typically appears in the `Host` header.
+- **Path** `/v1/orders/ord_123`: identifies the resource; `ord_123` can be a *path parameter*.
+- **Query** `include=items`: adjusts data retrieval, filtering, pagination, sorting, etc., depending on the API contract.
 
-**Fragment** trong URL, chẳng hạn `#details`, thuộc xử lý phía client và **không được gửi như một phần request target HTTP**. Query string thường xuất hiện trong lịch sử, log và hệ thống trung gian, vì vậy không đặt mật khẩu, access token hoặc bí mật vào URL. Cũng không nên mặc định query dùng để mang toàn bộ dữ liệu cần tạo mới; với ví dụ tạo đơn, JSON nằm trong body rõ nghĩa hơn.
+A **fragment** in a URL, such as `#details`, is handled client-side and **is not sent as part of the HTTP request target**. The query string often appears in history, logs, and intermediary systems, so do not put passwords, access tokens, or secrets in the URL. Nor should you assume by default that the query should carry all the data needed to create a new resource; in the order creation example, placing JSON in the body is clearer.
 
-### 2.3. Headers: thông tin để hai bên hiểu và kiểm soát cuộc gọi
+### 2.3. Headers: information for both sides to understand and control the call
 
-| Header request | Ý nghĩa | Điểm cần tránh nhầm |
+| Request header | Meaning | Common misconceptions to avoid |
 | --- | --- | --- |
-| `Host` | Xác định host đích trong HTTP/1.1. | Không phải mã định danh người dùng. |
-| `Authorization: Bearer ...` | Mang thông tin chứng thực theo cơ chế API công bố. | Có token chưa đồng nghĩa đủ quyền. Không ghi token nguyên văn vào log. |
-| `Content-Type: application/json` | Kiểu dữ liệu của **body đang gửi**. | Không nói server phải trả về JSON. |
-| `Accept: application/json` | Kiểu representation mà client mong muốn **nhận về**. | Không mô tả định dạng body request. |
-| `Idempotency-Key` | Khóa để server có thể nhận diện lần gửi lại cùng thao tác, nếu API hỗ trợ. | Không phải header tự động khiến mọi server chống trùng. |
-| `X-Request-Id` hoặc `traceparent` | Hỗ trợ liên kết log/tracing giữa các hệ thống. | Quy ước và cơ chế lan truyền phải được hai bên thống nhất. |
-| `If-Match` | Chỉ thực hiện cập nhật khi phiên bản tài nguyên khớp ETag. | Giúp tránh ghi đè thay đổi đồng thời. |
+| `Host` | Identifies the target host in HTTP/1.1. | Not a user identifier. |
+| `Authorization: Bearer ...` | Carries authentication credentials according to the published API mechanism. | Having a token does not automatically mean having sufficient permissions. Do not log raw tokens. |
+| `Content-Type: application/json` | The data type of the **body being sent**. | Does not tell the server it must return JSON. |
+| `Accept: application/json` | The representation type the client wishes to **receive back**. | Does not describe the request body format. |
+| `Idempotency-Key` | Key allowing the server to recognize retries of the same operation, if the API supports it. | Not a header that automatically makes every server deduplicate requests. |
+| `X-Request-Id` or `traceparent` | Supports log/tracing correlation across systems. | Conventions and propagation mechanisms must be agreed upon by both sides. |
+| `If-Match` | Executes an update only when the resource version matches the ETag. | Helps prevent overwriting concurrent changes. |
 
-Headers có tên không phân biệt chữ hoa/chữ thường theo HTTP; ví dụ `Content-Type` và `content-type` cùng chỉ một trường. Server có thể yêu cầu headers khác tùy chính sách xác thực, giới hạn truy cập hoặc định dạng trao đổi. Header tự đặt như `X-Request-Id` hay `Idempotency-Key` cần được ghi rõ trong hợp đồng và không nên mặc định rằng mọi API đều hiểu.
+Header names are case-insensitive in HTTP; for example, `Content-Type` and `content-type` refer to the same field. The server may require other headers depending on authentication policies, rate limits, or exchange formats. Custom headers such as `X-Request-Id` or `Idempotency-Key` must be explicitly specified in the contract and should not be assumed to be understood by every API.
 
-### 2.4. Body: dữ liệu cần trao đổi
+### 2.4. Body: the data to be exchanged
 
-Với `POST /v1/orders`, body là đối tượng JSON có hai trường:
+For `POST /v1/orders`, the body is a JSON object with two fields:
 
-- `externalOrderId`: mã đơn từ hệ thống bán hàng để đối chiếu nghiệp vụ.
-- `items`: mảng dòng hàng gồm `sku` (mã hàng) và `quantity` (số lượng).
+- `externalOrderId`: the order code from the sales system for business reconciliation.
+- `items`: an array of line items containing `sku` (item code) and `quantity`.
 
-Body của HTTP là một dãy byte; JSON chỉ là một cách mã hóa phổ biến. API cũng có thể nhận biểu diễn khác như form, multipart hoặc dữ liệu nhị phân. Hợp đồng cần định nghĩa **kiểu dữ liệu, trường bắt buộc, ràng buộc, đơn vị và cách xử lý trường không nhận diện**. Ví dụ, `quantity` phải là số nguyên dương; tên `externalOrderId` không tự nói rõ mã có duy nhất theo cửa hàng hay theo toàn hệ thống, nên tài liệu phải quy định.
+An HTTP body is a sequence of bytes; JSON is simply one common encoding. An API may also accept other representations such as form, multipart, or binary data. The contract needs to define **data types, required fields, constraints, units, and how unrecognized fields are handled**. For example, `quantity` must be a positive integer; the name `externalOrderId` does not by itself make clear whether the code is unique per store or system-wide, so the documentation must specify it.
 
-`GET` thường mang bộ lọc ở URI và không dùng request body; body của `GET` không có ý nghĩa chung được đảm bảo trong HTTP và có thể bị bên trung gian từ chối. Đừng dựa vào nó để triển khai API tích hợp phổ thông.
+`GET` typically carries filters in the URI and does not use a request body; a `GET` body has no universally guaranteed semantics in HTTP and may be rejected by intermediaries. Do not rely on it for general integration APIs.
 
-## 3. Các thành phần của một HTTP response
+## 3. Components of an HTTP response
 
-Sau khi kiểm tra và tạo đơn thành công, API kho có thể trả:
+After validating and successfully creating the order, the warehouse API may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -135,57 +135,57 @@ X-Request-Id: req-7f2a
 }
 ```
 
-| Thành phần | Trong ví dụ | Câu hỏi được trả lời |
+| Component | In the example | Question answered |
 | --- | --- | --- |
-| **HTTP version** | `HTTP/1.1` | Thông điệp được trình bày theo phiên bản giao thức nào? |
-| **Status code** | `201` | Yêu cầu đã được xử lý ở mức HTTP như thế nào? |
-| **Reason phrase** | `Created` | Mô tả dễ đọc của status trong HTTP/1.1; chương trình nên dựa vào mã số. |
-| **Response headers** | `Content-Type`, `Location`... | Dữ liệu trả về có kiểu gì, tài nguyên mới ở đâu, lưu cache ra sao? |
-| **Response body** | JSON chứa `id`, `status`... | Client nhận được dữ liệu gì để tiếp tục luồng nghiệp vụ? |
+| **HTTP version** | `HTTP/1.1` | Under which protocol version is the message presented? |
+| **Status code** | `201` | How was the request processed at the HTTP level? |
+| **Reason phrase** | `Created` | Human-readable status description in HTTP/1.1; programs should rely on the numeric code. |
+| **Response headers** | `Content-Type`, `Location`, etc. | What type is the returned data, where is the new resource, and how should it be cached? |
+| **Response body** | JSON containing `id`, `status`, etc. | What data does the client receive to continue the business flow? |
 
-Header `Location` trỏ đến tài nguyên vừa tạo; `id` là mã nội bộ của kho, còn `externalOrderId` là mã phía bán hàng. Trường `status: "received"` là **trạng thái nghiệp vụ** do API định nghĩa, không phải HTTP status code. Đối với `201`, server có thể trả `Location` là URI tuyệt đối hoặc tương đối hợp lệ.
+The `Location` header points to the newly created resource; `id` is the warehouse's internal code, while `externalOrderId` is the code on the sales side. The field `status: "received"` is a **business status** defined by the API, not an HTTP status code. For `201`, the server may return `Location` as a valid absolute or relative URI.
 
-### 3.1. Status code: kết quả của lần gọi ở tầng HTTP
+### 3.1. Status code: the outcome of the call at the HTTP layer
 
-| Nhóm/mã thường gặp | Diễn giải trong tích hợp |
+| Common group/code | Interpretation in integration |
 | --- | --- |
-| `2xx` | Yêu cầu đã được xử lý thành công theo ngữ nghĩa của từng mã. |
-| `200 OK` | Thành công, thường trả tài nguyên hoặc kết quả. |
-| `201 Created` | Đã tạo một hoặc nhiều tài nguyên. |
-| `202 Accepted` | Đã nhận để xử lý, **chưa cam kết hoàn tất nghiệp vụ**; cần cơ chế xem tiến độ/webhook nếu có. |
-| `204 No Content` | Thành công và **không có response body**. |
-| `3xx` | Chuyển hướng hoặc liên quan đến lựa chọn representation/cache. |
-| `400 Bad Request` | Request không hợp lệ ở mức cú pháp hoặc điều kiện đầu vào theo hợp đồng. |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ thông tin xác thực theo cơ chế áp dụng. |
-| `403 Forbidden` | Đã hiểu yêu cầu nhưng từ chối cấp quyền. |
-| `404 Not Found` | Không tìm thấy tài nguyên, hoặc server không muốn tiết lộ nó. |
-| `409 Conflict` | Yêu cầu xung đột với trạng thái hiện tại, ví dụ trùng mã đơn theo quy tắc. |
-| `412 Precondition Failed` | Điều kiện như `If-Match` không còn đúng. |
-| `422 Unprocessable Content` | Cú pháp được hiểu nhưng nội dung không thể xử lý theo quy tắc; cách phân biệt với `400` do hợp đồng quy định. |
-| `429 Too Many Requests` | Vượt giới hạn tốc độ; có thể kèm `Retry-After`. |
-| `500 Internal Server Error` | Server gặp lỗi không mong đợi. |
-| `502 Bad Gateway` / `503 Service Unavailable` / `504 Gateway Timeout` | Thành phần trung gian gặp vấn đề với upstream, dịch vụ tạm không sẵn sàng, hoặc gateway hết thời gian chờ. |
+| `2xx` | The request was processed successfully according to the semantics of each code. |
+| `200 OK` | Success, typically returning a resource or result. |
+| `201 Created` | One or more resources were created. |
+| `202 Accepted` | Accepted for processing, **business completion not yet guaranteed**; requires a mechanism to check progress/webhook if available. |
+| `204 No Content` | Success and **no response body**. |
+| `3xx` | Redirection or related to representation/cache selection. |
+| `400 Bad Request` | Request is invalid at the syntax level or input conditions per the contract. |
+| `401 Unauthorized` | Missing or invalid authentication credentials according to the applied mechanism. |
+| `403 Forbidden` | Request understood but authorization refused. |
+| `404 Not Found` | Resource not found, or the server does not want to disclose it. |
+| `409 Conflict` | Request conflicts with the current state, e.g., duplicate order code according to rules. |
+| `412 Precondition Failed` | A precondition such as `If-Match` is no longer true. |
+| `422 Unprocessable Content` | Syntax is understood, but content cannot be processed according to rules; distinction from `400` is defined by the contract. |
+| `429 Too Many Requests` | Rate limit exceeded; may include `Retry-After`. |
+| `500 Internal Server Error` | The server encountered an unexpected error. |
+| `502 Bad Gateway` / `503 Service Unavailable` / `504 Gateway Timeout` | An intermediary had an issue with the upstream, the service is temporarily unavailable, or the gateway timed out. |
 
-**Không đánh đồng `2xx` với thành công nghiệp vụ cuối cùng.** Ví dụ `202 Accepted` chỉ báo đã tiếp nhận tác vụ. Ngược lại, một response lỗi HTTP cũng là **response hợp lệ của giao thức**; nó khác với mất kết nối khiến client không nhận được response nào.
+**Do not equate `2xx` with final business success.** For example, `202 Accepted` only reports that the task has been accepted. Conversely, an HTTP error response is still a **valid protocol response**; it differs from a connection loss where the client receives no response at all.
 
-### 3.2. Response headers và body
+### 3.2. Response headers and body
 
-Các response headers thường hữu ích:
+Commonly useful response headers:
 
-| Header | Công dụng |
+| Header | Purpose |
 | --- | --- |
-| `Content-Type` | Giúp client giải mã body; JSON thường là `application/json`, lỗi theo Problem Details có thể là `application/problem+json`. |
-| `Location` | URI được tạo hoặc URI chuyển hướng tùy status code. |
-| `ETag` | Mã định danh phiên bản representation, hỗ trợ kiểm tra cập nhật và cache có điều kiện. |
-| `Cache-Control` | Khai báo chính sách cache, ví dụ `no-store` với dữ liệu không nên lưu ở cache. |
-| `Retry-After` | Gợi ý thời gian chờ trước khi gọi lại trong một số response như `429` hoặc `503`. |
-| `X-Request-Id` | Giúp đối chiếu request với log server khi xử lý sự cố, nếu hai bên sử dụng cùng quy ước. |
+| `Content-Type` | Helps the client decode the body; JSON is usually `application/json`, errors following Problem Details may be `application/problem+json`. |
+| `Location` | The created URI or redirect URI depending on the status code. |
+| `ETag` | Representation version identifier, supporting conditional updates and conditional caching. |
+| `Cache-Control` | Declares caching policy, e.g., `no-store` for data that should not be stored in caches. |
+| `Retry-After` | Suggests how long to wait before calling again in certain responses such as `429` or `503`. |
+| `X-Request-Id` | Helps correlate the request with server logs when troubleshooting, if both sides use the same convention. |
 
-Response body có thể là một tài nguyên, danh sách tài nguyên, kết quả thao tác hoặc biểu diễn lỗi. **Body có thể không tồn tại**: một response `204` không được kèm nội dung, còn response của `HEAD` không mang body. Client nên xử lý mã trạng thái và `Content-Type` trước khi cố đọc body thành JSON, tránh lỗi khi response hợp lệ nhưng trống hoặc mang định dạng khác.
+The response body can be a single resource, a list of resources, an operation result, or an error representation. **A body may not exist:** a `204` response must not include content, and a `HEAD` response carries no body. The client should handle the status code and `Content-Type` before attempting to parse the body as JSON, avoiding failures when a response is valid yet empty or in a different format.
 
-### 3.3. Body lỗi nên có cấu trúc ổn định
+### 3.3. Error bodies should have a stable structure
 
-Chỉ trả `500` không đủ để client biết nên sửa dữ liệu hay thử lại. Một cách mô tả lỗi có cấu trúc là **Problem Details for HTTP APIs (RFC 9457)**:
+Returning only `500` is not enough for the client to know whether to fix the data or retry. One structured way to describe errors is **Problem Details for HTTP APIs (RFC 9457)**:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -202,76 +202,76 @@ X-Request-Id: req-7f2a
 }
 ```
 
-Trong đó `type` định danh loại lỗi, `title` mô tả ngắn, `status` lặp lại HTTP status để hỗ trợ xử lý, `detail` giải thích tình huống cụ thể, `instance` tham chiếu lần xảy ra lỗi và `requestId` là trường mở rộng theo thỏa thuận. **Problem Details là một lựa chọn thiết kế, không mặc nhiên là định dạng mọi API sử dụng**. Dù chọn cấu trúc nào, nên giữ schema lỗi nhất quán, không đưa stack trace, token hoặc dữ liệu cá nhân nhạy cảm vào phản hồi.
+Here, `type` identifies the error category, `title` provides a short summary, `status` repeats the HTTP status to aid handling, `detail` explains the specific situation, `instance` references the occurrence, and `requestId` is an extension field by agreement. **Problem Details is a design choice, not the default format used by every API**. Whichever structure is chosen, keep the error schema consistent and do not expose stack traces, tokens, or sensitive personal data in responses.
 
-## 4. Một request đi qua những đâu trước khi có response?
+## 4. Where does a request go before a response arrives?
 
-Trong thực tế, server ứng dụng thường không phải điểm mạng đầu tiên mà client gặp. Một đường đi khả dĩ:
+In practice, the application server is rarely the first network point the client encounters. A possible path:
 
 ```text
-Client bán hàng
+Sales client
    |
-   | 1. Chuẩn bị URI, method, headers, body
+   | 1. Prepare URI, method, headers, body
    v
-Mạng / kết nối bảo mật (DNS nếu cần, TCP + TLS hoặc QUIC + TLS)
+Network / secure connection (DNS if needed, TCP + TLS or QUIC + TLS)
    |
    v
-Gateway / proxy / bộ cân bằng tải (nếu có)
+Gateway / proxy / load balancer (if any)
    |
-   | 2. Định tuyến, giới hạn tốc độ, chính sách truy cập
+   | 2. Routing, rate limiting, access policies
    v
-Ứng dụng API kho
-   | 3. Đọc và giải mã request
-   | 4. Xác thực, phân quyền, kiểm tra dữ liệu
-   | 5. Thực thi nghiệp vụ và truy cập cơ sở dữ liệu
-   | 6. Tạo HTTP status, headers, body
+Warehouse API application
+   | 3. Read and decode request
+   | 4. Authenticate, authorize, validate data
+   | 5. Execute business logic and access database
+   | 6. Build HTTP status, headers, body
    v
-Gateway / mạng ---------------> Client nhận và phân tích response
+Gateway / network --------------> Client receives and parses response
 ```
 
-Với HTTP/1.1 và HTTP/2, HTTP thường chạy trên TCP; HTTPS dùng TLS. HTTP/3 sử dụng QUIC và cũng được bảo vệ bằng TLS. DNS hoặc bắt tay kết nối có thể được bỏ qua ở lần gọi cụ thể do cache/kết nối tái sử dụng. HTTP/2 và HTTP/3 có thể truyền nhiều request đồng thời trên cùng một kết nối; sơ đồ trên mô tả **luồng logic của một lần gọi**.
+With HTTP/1.1 and HTTP/2, HTTP typically runs over TCP; HTTPS uses TLS. HTTP/3 uses QUIC and is also protected by TLS. DNS lookup or connection handshakes may be skipped on a given call due to caching or connection reuse. HTTP/2 and HTTP/3 can transmit multiple concurrent requests over the same connection; the diagram above illustrates the **logical flow of a single call**.
 
-Ở mỗi chặng, sự cố có cách biểu hiện khác nhau:
+At each hop, failures manifest differently:
 
-| Vị trí sự cố | Client có thể quan sát | Điều có thể kết luận |
+| Failure point | What the client may observe | What can be concluded |
 | --- | --- | --- |
-| Không phân giải được tên miền, không kết nối được hoặc lỗi TLS trước khi gửi request | Lỗi DNS, kết nối, chứng chỉ; không có HTTP response | Chưa có bằng chứng rằng request đã đến ứng dụng. |
-| Gateway từ chối do xác thực, quota hoặc giới hạn tốc độ | Nhận `401`, `403` hoặc `429` cùng headers/body nếu gateway cung cấp | Đã nhận một HTTP response; ứng dụng phía sau có thể chưa chạy. |
-| Ứng dụng nhận JSON sai hoặc vi phạm quy tắc | Thường nhận `400`/`422` kèm chi tiết lỗi | Request đã đến một thành phần có khả năng kiểm tra đầu vào. |
-| Gateway không lấy được phản hồi phù hợp từ upstream | Có thể nhận `502` hoặc `504` | Không thể tự suy ra upstream đã xử lý nghiệp vụ hay chưa. |
-| Client hết thời gian chờ sau khi gửi request | Ngoại lệ timeout, có thể không có HTTP status | **Trạng thái xử lý ở server là chưa biết**; response có thể đã bị mất. |
+| Cannot resolve domain name, cannot connect, or TLS error before sending request | DNS, connection, or certificate error; no HTTP response | No evidence that the request reached the application. |
+| Gateway rejects due to authentication, quota, or rate limit | Receives `401`, `403`, or `429` with headers/body if provided by the gateway | An HTTP response was received; the backend application may not have run. |
+| Application receives malformed JSON or rule violation | Typically receives `400`/`422` with error details | The request reached a component capable of input validation. |
+| Gateway cannot obtain a valid response from upstream | May receive `502` or `504` | Cannot automatically infer whether upstream processed the business logic or not. |
+| Client times out after sending the request | Timeout exception, possibly with no HTTP status | **Server processing state is unknown**; the response may have been lost. |
 
-Ví dụ khó nhất là **response bị mất sau khi server đã tạo đơn**:
+The hardest case is **the response being lost after the server has already created the order**:
 
-1. Client gửi `POST /v1/orders` với mã đơn và `Idempotency-Key`.
-2. Kho lưu đơn thành công rồi gửi `201 Created`, nhưng kết nối hỏng trước khi client nhận được.
-3. Client báo timeout. Nếu gửi lại `POST` một cách mù quáng, một API không chống trùng có thể tạo đơn thứ hai.
-4. Nếu API **có hỗ trợ khóa idempotency**, client gửi lại **cùng khóa và cùng payload**, và server xử lý theo chính sách chống lặp đã công bố (chẳng hạn trả kết quả của lần đầu). Client cũng có thể tra cứu bằng `externalOrderId` nếu API thiết kế cơ chế đối chiếu đó.
+1. The client sends `POST /v1/orders` with an order code and `Idempotency-Key`.
+2. The warehouse successfully saves the order and sends `201 Created`, but the connection breaks before the client receives it.
+3. The client reports a timeout. If it blindly resends `POST`, an API without deduplication may create a second order.
+4. If the API **supports idempotency keys**, the client resends **the same key and the same payload**, and the server handles it according to its published deduplication policy (for example, returning the result of the first call). The client can also look up the order by `externalOrderId` if the API provides such a reconciliation mechanism.
 
-Do vậy, **timeout là kết quả quan sát từ phía client, không phải bằng chứng server đã hủy thao tác**. Việc có thể retry hay không phụ thuộc method, tính chất thao tác, khóa idempotency và hợp đồng với server. Cần xác định cả thời gian chờ kết nối, thời gian đọc response và giới hạn thời gian tổng thể để tránh các request bị treo vô hạn.
+Therefore, **a timeout is a client-side observation, not proof that the server canceled the operation**. Whether a retry is safe depends on the method, the nature of the operation, idempotency keys, and the contract with the server. Connection timeout, response read timeout, and overall deadline should all be defined to prevent requests from hanging indefinitely.
 
-## 5. Cách phối hợp các thành phần để thiết kế API đáng tin cậy
+## 5. Coordinating components to design a reliable API
 
-Một API tốt tạo quan hệ rõ ràng giữa **yêu cầu**, **kết quả HTTP** và **trạng thái nghiệp vụ**.
+A well-designed API establishes a clear relationship between the **request**, the **HTTP outcome**, and the **business state**.
 
-| Nhu cầu thiết kế | Thành phần liên quan | Cách áp dụng |
+| Design need | Related components | How to apply |
 | --- | --- | --- |
-| Xác định tài nguyên và hành động | Method, path, query | Dùng `GET /v1/orders/{id}` để đọc đơn; `POST /v1/orders` để tạo đơn; tài liệu hóa ý nghĩa tham số. |
-| Tránh hiểu nhầm dữ liệu | `Content-Type`, `Accept`, schema body | Quy định JSON fields, kiểu, trường bắt buộc, đơn vị, cách biểu diễn ngày giờ và mã lỗi validation. |
-| Bảo vệ truy cập | HTTPS, `Authorization`, kiểm tra quyền | Xác thực và phân quyền ở server; chỉ trả dữ liệu thuộc phạm vi được phép. |
-| Chịu lỗi mạng | Timeout, status, `Retry-After`, `Idempotency-Key` | Retry có giới hạn, giãn cách phù hợp; bảo vệ thao tác có tác dụng phụ trước khi cho phép gửi lại. |
-| Tránh ghi đè khi hai hệ thống cùng sửa | `ETag` và request header `If-Match` | Chỉ cập nhật khi phiên bản đang có khớp; xử lý `412` bằng cách tải lại và giải quyết xung đột. |
-| Chẩn đoán lỗi | Mã HTTP, body lỗi, request ID | Trả mã phù hợp, cấu trúc lỗi nhất quán, đối chiếu log bằng mã request; không làm lộ bí mật. |
-| Giữ hiệu năng | Query phân trang, cache headers, nén | Giới hạn kích thước trang, tránh body quá lớn, chọn cache theo tính chất dữ liệu. |
-| Duy trì tương thích | URI `/v1`, schema request/response, OpenAPI | Mô tả hợp đồng rõ ràng; đánh giá tác động trước khi đổi tên/xóa field, đổi kiểu hay thay ý nghĩa status. |
+| Identify resources and actions | Method, path, query | Use `GET /v1/orders/{id}` to read an order; `POST /v1/orders` to create an order; document parameter semantics. |
+| Avoid data misunderstandings | `Content-Type`, `Accept`, body schema | Specify JSON fields, types, required fields, units, date-time representations, and validation error codes. |
+| Protect access | HTTPS, `Authorization`, permission checks | Authenticate and authorize on the server; only return data within the permitted scope. |
+| Tolerate network errors | Timeout, status, `Retry-After`, `Idempotency-Key` | Retry with limits and appropriate backoff; protect operations with side effects before allowing retries. |
+| Prevent overwrites during concurrent edits | `ETag` and request header `If-Match` | Update only when the held version matches; handle `412` by reloading and resolving the conflict. |
+| Diagnose errors | HTTP code, error body, request ID | Return appropriate codes, consistent error structure, correlate logs with request IDs; do not expose secrets. |
+| Maintain performance | Pagination queries, cache headers, compression | Limit page sizes, avoid oversized bodies, choose caching based on data characteristics. |
+| Maintain compatibility | URI `/v1`, request/response schema, OpenAPI | Describe the contract clearly; assess impact before renaming/removing fields, changing types, or altering status meanings. |
 
-Ví dụ kiểm soát cập nhật đồng thời: client đọc đơn và nhận `ETag: "v3"`; khi sửa, nó gửi `If-Match: "v3"`. Nếu tài nguyên đã chuyển thành `"v4"`, server có thể trả `412 Precondition Failed` để client không âm thầm ghi đè dữ liệu mới. Cần phân biệt **version của API** trong `/v1` với **version của một tài nguyên** biểu thị qua ETag: hai khái niệm giải quyết hai vấn đề khác nhau.
+Example of concurrency control: the client reads an order and receives `ETag: "v3"`; when updating, it sends `If-Match: "v3"`. If the resource has already moved to `"v4"`, the server can return `412 Precondition Failed` so the client does not silently overwrite newer data. Distinguish the **API version** in `/v1` from the **resource version** expressed via ETag: the two concepts solve two different problems.
 
-Khi thay đổi API, việc bổ sung trường response có thể tương thích với client vốn bỏ qua trường lạ, nhưng không nên mặc định tất cả client đều như vậy. Các thay đổi như đổi tên field, đổi kiểu `quantity`, khiến trường tùy chọn thành bắt buộc hoặc thay ý nghĩa status có thể phá vỡ bên tích hợp. Hợp đồng nên chỉ rõ kỳ vọng client khi gặp trường chưa biết và quy trình phát hành phiên bản.
+When evolving an API, adding a response field can be compatible with clients that ignore unknown fields, but you should not assume all clients behave that way. Changes such as renaming fields, changing the type of `quantity`, making an optional field required, or changing the meaning of a status can break integrators. The contract should specify client expectations when encountering unknown fields as well as the versioning and release process.
 
-## 6. Thực hành đọc thông điệp
+## 6. Practice reading messages
 
-Xem request:
+Consider the request:
 
 ```http
 GET /v1/orders/ord_8472?include=items HTTP/1.1
@@ -280,7 +280,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Và response:
+And the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -297,14 +297,14 @@ ETag: "v3"
 }
 ```
 
-Thử tự trả lời trước khi xem phần giải thích:
+Try answering these yourself before reading the explanations:
 
-1. **Method, path và query là gì?** — Method là `GET`; path là `/v1/orders/ord_8472`; query là `include=items`. `ord_8472` định danh đơn cụ thể.
-2. **Request có gửi JSON không?** — Không. `Accept: application/json` nói client mong **nhận** JSON; request không có body trong ví dụ này.
-3. **`200` và `"picking"` có cùng nghĩa không?** — Không. `200` là status HTTP của lần đọc thành công; `"picking"` là trạng thái xử lý đơn do kho định nghĩa.
-4. **Dùng gì để cập nhật mà không ghi đè phiên bản mới?** — Nếu server hỗ trợ, gửi `If-Match: "v3"` trong request cập nhật và xử lý tình huống nhận `412`.
-5. **Nếu client gọi `POST` tạo đơn rồi timeout, có kết luận đơn chưa tạo không?** — Không. Phải kiểm tra trạng thái hoặc retry theo cơ chế idempotency đã được API cam kết.
+1. **What are the method, path, and query?** — Method is `GET`; path is `/v1/orders/ord_8472`; query is `include=items`. `ord_8472` identifies the specific order.
+2. **Does the request send JSON?** — No. `Accept: application/json` tells the server the client wants to **receive** JSON; the request has no body in this example.
+3. **Do `200` and `"picking"` mean the same thing?** — No. `200` is the HTTP status of a successful read; `"picking"` is the order processing status defined by the warehouse.
+4. **What is used to update without overwriting a newer version?** — If supported by the server, send `If-Match: "v3"` in the update request and handle the `412` case.
+5. **If the client calls `POST` to create an order and times out, can it conclude the order was not created?** — No. It must check the status or retry according to the idempotency mechanism committed to by the API.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Request = method + đích tài nguyên + headers + body (nếu có). Response = status code + headers + body (nếu có).** Cả hai cùng tạo thành hợp đồng giao tiếp, nhưng mạng có thể đứt ở bất kỳ điểm nào. Khi thiết kế tích hợp, hãy xác định rõ dữ liệu gửi/nhận, ý nghĩa từng status, cách nhận diện một lần gọi, và hành vi khi không nhận được response. Chính các chi tiết đó quyết định hệ thống có thể phối hợp an toàn và tin cậy hay không.
+**Request = method + resource target + headers + body (if any). Response = status code + headers + body (if any).** Together they form the communication contract, but the network can break at any point. When designing integrations, clearly specify the sent/received data, the meaning of each status, how a call is identified, and the behavior when no response is received. Those exact details determine whether systems can coordinate safely and reliably.

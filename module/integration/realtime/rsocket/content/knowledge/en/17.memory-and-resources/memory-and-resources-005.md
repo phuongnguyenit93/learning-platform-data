@@ -1,20 +1,20 @@
-# Giải phóng payload khi lỗi, hủy hoặc loại bỏ phần tử
+# Releasing Payloads on Error, Cancellation, or Item Discard
 
-Trong RSocket Java, một payload có thể chứa dữ liệu nằm ngoài heap của JVM thông qua Netty `ByteBuf`. Cách này giảm sao chép và tăng hiệu suất, nhưng bộ nhớ không được thu hồi chỉ bằng garbage collector. Ứng dụng phải quản lý vòng đời của payload đúng cách: giải phóng khi đã dùng xong, giữ tham chiếu khi xử lý bất đồng bộ và dọn những phần tử bị loại bỏ trước khi tới consumer.
+In RSocket Java, a payload can hold data residing off the JVM heap through Netty `ByteBuf`. This approach reduces copying and boosts performance, but memory is not reclaimed solely by the garbage collector. The application must manage the payload lifecycle properly: release when done, retain references during asynchronous processing, and clean up items discarded before reaching the consumer.
 
-Các lỗi thường gặp có hai dạng đối lập. Nếu quên `release()`, bộ nhớ direct/off-heap bị giữ lại và có thể dẫn tới memory leak hoặc hết direct memory. Nếu gọi `release()` quá sớm hoặc nhiều lần, ứng dụng có thể gặp `IllegalReferenceCountException`, đọc dữ liệu sau khi buffer đã được giải phóng hoặc làm hỏng xử lý đang chạy.
+Common errors take two opposite forms. If `release()` is forgotten, direct/off-heap memory remains held and can cause memory leaks or direct memory exhaustion. If `release()` is called too early or multiple times, the application may hit `IllegalReferenceCountException`, read data after the buffer has been freed, or corrupt running processing.
 
-## 1. Vì sao Payload cần được giải phóng?
+## 1. Why Does Payload Need to Be Released?
 
-`io.rsocket.Payload` trong RSocket Java triển khai `ReferenceCounted`. Một payload có thể giữ các vùng nhớ cho data và metadata. Bộ đếm tham chiếu cho biết còn bao nhiêu quyền sở hữu đang giữ vùng nhớ đó.
+`io.rsocket.Payload` in RSocket Java implements `ReferenceCounted`. A payload can hold memory regions for data and metadata. The reference count indicates how many ownerships are currently holding that memory.
 
-Ba thao tác quan trọng:
+Three key operations:
 
-- `retain()`: tăng reference count khi cần giữ thêm một quyền sở hữu.
-- `release()`: giảm reference count khi một quyền sở hữu đã dùng xong. Khi bộ đếm về 0, vùng nhớ được thu hồi hoặc trả về pool.
-- `refCnt()`: quan sát reference count để chẩn đoán trong test hoặc debug; không dùng nó làm cơ chế đồng bộ ownership giữa nhiều thread.
+- `retain()`: increments the reference count when an additional ownership must be held.
+- `release()`: decrements the reference count when an ownership finishes using it. When the count reaches 0, memory is reclaimed or returned to the pool.
+- `refCnt()`: observes the reference count for diagnostics in tests or debugging; do not use it as an ownership synchronization mechanism across multiple threads.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 Payload payload = DefaultPayload.create("sensor=temperature;value=28.5");
@@ -26,55 +26,55 @@ try {
 }
 ```
 
-`finally` bảo đảm payload được giải phóng cả khi việc đọc hoặc xử lý phát sinh exception. Không truy cập `payload`, `payload.data()` hoặc `payload.getData()` sau khi đã release hết quyền sở hữu.
+`finally` ensures the payload is released even if reading or processing throws an exception. Do not access `payload`, `payload.data()`, or `payload.getData()` after releasing all ownerships.
 
-## 2. Phân biệt PayloadDecoder.DEFAULT và ZERO_COPY
+## 2. Distinguishing PayloadDecoder.DEFAULT and ZERO_COPY
 
-Đây là khác biệt quan trọng nhất khi quyết định có cần tự release payload nhận từ RSocket hay không.
+This is the most important distinction when deciding whether you need to manually release payloads received from RSocket.
 
-| Decoder | Cách tạo payload nhận | Trách nhiệm giải phóng |
+| Decoder | How Inbound Payload Is Created | Release Responsibility |
 | --- | --- | --- |
-| `PayloadDecoder.DEFAULT` | Sao chép data và metadata thành vùng nhớ độc lập với frame đầu vào | RSocket Java ghi rõ không cần theo dõi và release các payload nhận theo chế độ mặc định |
-| `PayloadDecoder.ZERO_COPY` | Data và metadata là các retained slice của `ByteBuf` gốc | Ứng dụng phải release payload khi hoàn tất sử dụng |
+| `PayloadDecoder.DEFAULT` | Copies data and metadata into memory independent of the inbound frame | RSocket Java specifies there is no need to track and release payloads received under the default mode |
+| `PayloadDecoder.ZERO_COPY` | Data and metadata are retained slices of the original `ByteBuf` | Application must release the payload once finished using it |
 
-Ví dụ bật zero-copy ở client:
+Example enabling zero-copy on the client:
 
 ```java
 RSocketConnector connector = RSocketConnector.create()
         .payloadDecoder(PayloadDecoder.ZERO_COPY);
 ```
 
-Và ở server:
+And on the server:
 
 ```java
 RSocketServer server = RSocketServer.create(acceptor)
         .payloadDecoder(PayloadDecoder.ZERO_COPY);
 ```
 
-Zero-copy giúp giảm cấp phát và sao chép dữ liệu, nhưng chuyển trách nhiệm quản lý vòng đời buffer sang code tiêu thụ payload. Nếu ứng dụng chưa có quy tắc ownership rõ ràng cho mọi đường đi thành công, lỗi, hủy và discard, hãy dùng decoder mặc định.
+Zero-copy reduces allocations and data copying, but shifts buffer lifecycle responsibility to the payload-consuming code. If the application does not yet have clear ownership rules for every success, error, cancellation, and discard path, use the default decoder.
 
-Lưu ý: `Payload` vẫn có API `retain()` và `release()` kể cả khi dùng decoder mặc định. Khác biệt ở đây là payload nhận bởi decoder mặc định đã được copy và RSocket Java không yêu cầu ứng dụng theo dõi, release chúng như các retained slice của `ZERO_COPY`.
+Note: `Payload` still exposes `retain()` and `release()` APIs even when using the default decoder. The difference here is that payloads received by the default decoder have already been copied and RSocket Java does not require the application to track and release them like `ZERO_COPY` retained slices.
 
-## 3. Xác định ai sở hữu payload
+## 3. Identifying Who Owns the Payload
 
-Trước khi thêm `release()`, hãy xác định payload đang thuộc quyền sở hữu của thành phần nào. Một quy tắc dễ áp dụng là mỗi quyền sở hữu được tạo ra phải có đúng một lần release tương ứng.
+Before adding `release()`, identify which component owns the payload. An easy-to-follow rule is that every created ownership must have exactly one corresponding release.
 
-| Tình huống | Quy tắc thực hành |
+| Scenario | Practical Rule |
 | --- | --- |
-| Nhận `Payload` raw với `ZERO_COPY` | Consumer chịu trách nhiệm release sau khi xử lý xong |
-| Nhận `Payload` raw với `DEFAULT` | Không cần release để thu hồi frame buffer theo hướng dẫn của RSocket Java |
-| Tạo payload rồi truyền vào API gửi của `RSocket` | Để RSocket runtime tiêu thụ payload; không release cạnh tranh trong lúc runtime còn encode/send |
-| Payload bị filter hoặc drop trước khi gửi/tiêu thụ | Thành phần đã sở hữu payload phải giải phóng nó |
-| Cần giữ payload qua một ranh giới bất đồng bộ | Giữ quyền sở hữu đến khi tác vụ thực sự không còn đọc buffer; dùng `retain()` nếu tạo thêm một quyền sở hữu độc lập |
-| Dùng `ByteBuf` slice hoặc `ByteBuffer` view từ payload | View không tự tạo bản sao; không dùng sau khi payload hoặc buffer gốc đã được release |
+| Receiving raw `Payload` with `ZERO_COPY` | Consumer is responsible for releasing after processing finishes |
+| Receiving raw `Payload` with `DEFAULT` | No need to release to reclaim the original frame buffer per RSocket Java guidance |
+| Creating a payload and passing it into an `RSocket` send API | Let the RSocket runtime consume the payload; do not release concurrently while the runtime is still encoding/sending |
+| Payload filtered or dropped before sending/consuming | The component that owned the payload must release it |
+| Keeping a payload across an asynchronous boundary | Keep ownership until the task truly stops reading the buffer; call `retain()` if creating an additional independent ownership |
+| Using a `ByteBuf` slice or `ByteBuffer` view from a payload | Views do not create copies; do not use after the payload or original buffer has been released |
 
-Với payload outbound, hãy tạo payload mới cho mỗi request hoặc mỗi lần subscribe. Không dùng chung một `DefaultPayload` cho nhiều request đồng thời; implementation `DefaultPayload` không thread-safe. Khi đã chuyển payload cho API gửi, không tự release nó ngay sau lời gọi hoặc trong một callback chạy song song với quá trình encode.
+For outbound payloads, create a new payload for each request or each subscription. Do not share a single `DefaultPayload` across multiple concurrent requests; the `DefaultPayload` implementation is not thread-safe. Once a payload has been passed to a send API, do not manually release it right after the call or in a callback running concurrently with encoding.
 
-Với API mức cao như Spring `RSocketRequester` và codec ánh xạ object Java sang payload, hãy để framework quản lý payload nội bộ. Ứng dụng chỉ cần tự quản lý khi trực tiếp nhận hoặc tạo raw `Payload`/`ByteBuf` và ownership thuộc về code của mình.
+For high-level APIs like Spring `RSocketRequester` and codecs mapping Java objects to payloads, let the framework manage payloads internally. The application only needs to manage them directly when receiving or creating raw `Payload`/`ByteBuf` instances where ownership belongs to its own code.
 
-## 4. Giải phóng ngay sau khi xử lý đồng bộ
+## 4. Releasing Immediately After Synchronous Processing
 
-Nếu chỉ cần đọc nội dung rồi chuyển thành kiểu dữ liệu heap như `String`, `byte[]` hoặc DTO độc lập, hãy đọc/copy dữ liệu và release payload trong cùng một khối `try/finally`.
+If you only need to read the content and convert it into a heap data type such as `String`, `byte[]`, or an independent DTO, read/copy the data and release the payload within the same `try/finally` block.
 
 ```java
 private static String decodeAndRelease(Payload payload) {
@@ -86,7 +86,7 @@ private static String decodeAndRelease(Payload payload) {
 }
 ```
 
-Áp dụng trong một stream nhận raw payload ở chế độ `ZERO_COPY`:
+Applied to a stream receiving raw payloads in `ZERO_COPY` mode:
 
 ```java
 Flux<String> messages = socket
@@ -94,9 +94,9 @@ Flux<String> messages = socket
         .map(MyPayloadDecoder::decodeAndRelease);
 ```
 
-`getDataUtf8()` tạo `String` độc lập, vì vậy sau khi phương thức trả về, chuỗi không còn phụ thuộc vào buffer của payload. Nếu cần đọc cả data và metadata, hãy đọc/copy cả hai trước khi release.
+`getDataUtf8()` creates an independent `String`, so once the method returns, the string no longer depends on the payload's buffer. If both data and metadata must be read, read/copy both before releasing.
 
-Ví dụ copy sang `byte[]`:
+Example copying to `byte[]`:
 
 ```java
 private static byte[] copyDataAndRelease(Payload payload) {
@@ -111,13 +111,13 @@ private static byte[] copyDataAndRelease(Payload payload) {
 }
 ```
 
-Không trả `ByteBuffer` view hoặc `ByteBuf` slice ra khỏi phương thức này rồi release payload ngay. View có thể vẫn trỏ tới vùng nhớ đã được thu hồi. Nếu consumer phía sau cần buffer gốc, hãy chuyển giao ownership hoặc retain đúng cách thay vì chỉ trả view.
+Do not return a `ByteBuffer` view or `ByteBuf` slice out of this method and immediately release the payload. The view could still point to reclaimed memory. If a downstream consumer needs the original buffer, transfer ownership or retain properly rather than merely returning a view.
 
-## 5. Giữ payload trong lúc xử lý bất đồng bộ
+## 5. Holding Payloads During Asynchronous Processing
 
-Một lỗi phổ biến là release payload ngay khi callback `onNext` kết thúc, trong khi một tác vụ database, file I/O hoặc scheduler khác vẫn đang đọc `ByteBuf`.
+A common mistake is releasing a payload as soon as the `onNext` callback finishes, while a database operation, file I/O, or another scheduler is still reading the `ByteBuf`.
 
-Nếu publisher xử lý bất đồng bộ có thể biểu diễn toàn bộ thời gian sử dụng payload, dùng `Mono.using` để gắn cleanup với vòng đời của tác vụ:
+If an asynchronous processing publisher can express the entire duration of payload usage, use `Mono.using` to bind cleanup to the task's lifecycle:
 
 ```java
 Flux<StoredReading> stored = socket
@@ -131,11 +131,11 @@ Flux<StoredReading> stored = socket
         .doOnDiscard(OwnedPayload.class, OwnedPayload::releaseOnce);
 ```
 
-Ví dụ này áp dụng khi đang dùng `PayloadDecoder.ZERO_COPY` và `sensorService.store` chỉ hoàn tất sau khi đã đọc xong data/metadata cần thiết. Trong ví dụ, service mượn payload để đọc và không tự release; `Mono.using` giữ quyền sở hữu và gọi cleanup khi publisher con hoàn tất, phát lỗi hoặc bị hủy. `doOnDiscard` xử lý các wrapper còn nằm trong queue và bị bỏ trước khi inner publisher bắt đầu. Concurrency được giới hạn ở 8 để tránh giữ quá nhiều payload đồng thời. `OwnedPayload` được định nghĩa ở phần tiếp theo.
+This example applies when using `PayloadDecoder.ZERO_COPY` and `sensorService.store` only completes after finishing reading the required data/metadata. In the example, the service borrows the payload for reading and does not release it itself; `Mono.using` retains ownership and calls cleanup when the inner publisher completes, errors, or is cancelled. `doOnDiscard` handles wrappers still sitting in the queue that are dropped before the inner publisher starts. Concurrency is capped at 8 to avoid holding too many payloads at once. `OwnedPayload` is defined in the next section.
 
-Nếu tác vụ bên dưới không dừng đọc buffer ngay khi bị cancel, không được release buffer trong khi tác vụ đó vẫn có thể truy cập nó. Hãy phối hợp hủy tác vụ nền và chỉ release khi tác vụ đã ngừng sử dụng dữ liệu. Nếu tác vụ cần một quyền sở hữu độc lập, gọi `retain()` trước khi chuyển giao và release đúng một lần ở callback hoàn tất hoặc callback hủy của tác vụ đó.
+If the underlying task does not stop reading the buffer immediately upon cancellation, do not release the buffer while the task may still access it. Coordinate cancellation of the background task and only release once the task has stopped using the data. If the task requires independent ownership, call `retain()` before handoff and release exactly once in that task's completion or cancellation callback.
 
-Khi một worker bên ngoài pipeline cần giữ payload riêng, hãy `retain()` trước khi chuyển giao và để worker release quyền sở hữu đó bằng callback chỉ chạy sau lần đọc cuối cùng. Ví dụ hợp đồng minh họa:
+When a worker outside the pipeline needs to hold a payload separately, `retain()` before handoff and let the worker release that ownership via a callback that runs only after the last read. Illustrative contract example:
 
 ```java
 Payload backgroundReference = payload.retain();
@@ -143,29 +143,29 @@ try {
     backgroundWorker.submit(
             backgroundReference,
             backgroundReference::release
-    ); // Worker gọi callback sau khi dừng đọc buffer, kể cả khi task lỗi/hủy.
+    ); // Worker invokes callback after stopping buffer reads, even if task fails/cancels.
 } catch (RuntimeException error) {
-    backgroundReference.release(); // submit thất bại trước khi nhận ownership.
+    backgroundReference.release(); // submit failed before taking ownership.
     throw error;
 } finally {
-    payload.release(); // Kết thúc quyền sở hữu ban đầu của handler.
+    payload.release(); // End handler's initial ownership.
 }
 ```
 
-`submit` ở đây là API giả định của worker: khi nhận thành công, nó chịu trách nhiệm gọi callback đúng một lần sau khi không còn truy cập payload; nếu từ chối đồng bộ, nó không nhận ownership. Không thay callback này bằng `doFinally` của subscriber nếu cancellation không bảo đảm worker đã dừng đọc buffer. Nếu worker không thể dừng hoặc báo thời điểm dừng thực tế, hãy copy dữ liệu sang heap trước khi gửi nó đi.
+`submit` here is a hypothetical worker API: upon successful acceptance, it is responsible for invoking the callback exactly once after it stops accessing the payload; if it rejects synchronously, it does not take ownership. Do not replace this callback with the subscriber's `doFinally` if cancellation does not guarantee the worker has stopped reading the buffer. If the worker cannot stop or signal when it actually stops, copy the data to the heap before submitting it.
 
-## 6. Release payload bị filter hoặc loại bỏ
+## 6. Releasing Filtered or Discarded Payloads
 
-Trong Reactor, một phần tử có thể bị loại bỏ mà không tới subscriber cuối cùng. Ví dụ:
+In Reactor, an item may be discarded without reaching the final subscriber. Examples:
 
-- `filter` loại phần tử không thỏa điều kiện.
-- `skip` bỏ các phần tử đầu.
-- `onBackpressureDrop` loại phần tử khi consumer không theo kịp.
-- Operator có prefetch giữ phần tử trong queue rồi phải bỏ chúng khi downstream cancel hoặc upstream lỗi.
+- `filter` rejects items not matching a condition.
+- `skip` drops initial items.
+- `onBackpressureDrop` drops items when the consumer cannot keep up.
+- Prefetching operators hold items in a queue and must drop them when downstream cancels or upstream errors.
 
-Với object cần cleanup như retained `Payload`, Reactor cung cấp `doOnDiscard`. Hook này có phạm vi cục bộ và chỉ được các operator hỗ trợ discard ở phía upstream nhìn thấy. Vì vậy cần đặt hook sau các operator có thể discard phần tử cần dọn. Reactor yêu cầu discard hook phải idempotent vì cùng một object có thể đi qua nhiều đường cleanup; `release()` trực tiếp không tự idempotent, nên ví dụ dưới đây bọc ownership bằng `AtomicBoolean`.
+For objects needing cleanup like retained `Payload`, Reactor provides `doOnDiscard`. This hook is locally scoped and visible only to upstream operators that support discard. Therefore, place the hook after operators that may discard items needing cleanup. Reactor requires discard hooks to be idempotent because the same object may pass through multiple cleanup paths; direct `release()` is not idempotent by itself, so the example below wraps ownership with an `AtomicBoolean`.
 
-Một lớp ownership nhỏ giúp release an toàn đúng một lần:
+A small ownership class enabling safe single release:
 
 ```java
 final class OwnedPayload {
@@ -177,7 +177,7 @@ final class OwnedPayload {
     }
 
     Payload payload() {
-        // Chỉ truy cập trong lúc wrapper vẫn đang giữ ownership.
+        // Access only while the wrapper still holds ownership.
         return payload;
     }
 
@@ -197,7 +197,7 @@ final class OwnedPayload {
 }
 ```
 
-Sử dụng wrapper trong pipeline:
+Using the wrapper in a pipeline:
 
 ```java
 Flux<String> messages = socket
@@ -209,11 +209,11 @@ Flux<String> messages = socket
         .doOnDiscard(OwnedPayload.class, OwnedPayload::releaseOnce);
 ```
 
-Nếu `filter` loại một phần tử, `doOnDiscard` release wrapper đó. Nếu `publishOn` đã prefetch payload nhưng bị hủy trước khi phát xuống, operator có hỗ trợ discard có thể chuyển phần tử đang giữ tới hook. Nếu `readUtf8AndRelease` phát sinh lỗi khi đọc, `finally` giải phóng phần tử đang được xử lý. `releaseOnce()` ngăn cùng wrapper bị release hai lần khi có nhiều đường cleanup.
+If `filter` rejects an item, `doOnDiscard` releases that wrapper. If `publishOn` prefetched payloads but gets cancelled before emitting downstream, discard-supporting operators can forward retained items to the hook. If `readUtf8AndRelease` throws an error while reading, `finally` releases the item currently being processed. `releaseOnce()` prevents the same wrapper from being released twice when multiple cleanup paths trigger.
 
-Đừng mặc định mọi operator đều hỗ trợ discard. Kiểm tra mục *Discard Support* trong Javadoc của operator đang dùng. Một số operator có callback drop riêng; trong trường hợp đó, dùng callback đó để giải phóng phần tử bị drop.
+Do not assume every operator supports discard. Check the *Discard Support* section in the Javadoc of the operator you use. Some operators have dedicated drop callbacks; in that case, use that callback to release dropped items.
 
-Ví dụ với `onBackpressureDrop`:
+Example with `onBackpressureDrop`:
 
 ```java
 Flux<OwnedPayload> bounded = source
@@ -221,82 +221,82 @@ Flux<OwnedPayload> bounded = source
         .onBackpressureDrop(OwnedPayload::releaseOnce);
 ```
 
-Callback drop được gọi cho phần tử bị loại theo chính sách của operator. Nếu pipeline còn các operator prefetch/filter khác, vẫn cần `doOnDiscard` đặt đúng vị trí cho những operator có hỗ trợ discard.
+The drop callback is invoked for items discarded under the operator's policy. If the pipeline also has other prefetch/filter operators, `doOnDiscard` is still needed in the right position for those discard-supporting operators.
 
-## 7. Cleanup khi pipeline phát lỗi
+## 7. Cleanup When the Pipeline Errors
 
-Khi một operator phát sinh lỗi trong lúc xử lý `onNext`, có hai nhóm tài nguyên cần nghĩ tới:
+When an operator throws an error while processing `onNext`, there are two groups of resources to consider:
 
-1. Phần tử hiện tại đang được operator xử lý.
-2. Các phần tử khác đang nằm trong queue hoặc buffer chờ xử lý.
+1. The current item actively being processed by the operator.
+2. Other items sitting in queues or buffers waiting to be processed.
 
-`doOnDiscard` chủ yếu xử lý nhóm thứ hai khi operator upstream hỗ trợ discard. Nó không thay thế cleanup cho phần tử hiện tại nếu hàm `map`, predicate hoặc callback đang xử lý phần tử đó ném exception.
+`doOnDiscard` primarily handles the second group when upstream operators support discard. It does not replace cleanup for the current item if the `map` function, predicate, or callback processing that item throws an exception.
 
-Với phần tử hiện tại, dùng `try/finally` như `readUtf8AndRelease()` ở trên, hoặc dùng một scope như `Mono.using` để cleanup khi inner publisher kết thúc. Với các phần tử đang chờ trong queue, kết hợp `doOnDiscard` để operator có thể release chúng khi lỗi làm pipeline dừng.
+For the current item, use `try/finally` like `readUtf8AndRelease()` above, or use a scope like `Mono.using` to clean up when the inner publisher terminates. For items waiting in queues, combine with `doOnDiscard` so operators can release them when an error stops the pipeline.
 
-Reactor còn có các hook toàn cục:
+Reactor also has global hooks:
 
-- `Hooks.onOperatorError`: xử lý lỗi phát sinh trong operator; nếu phần tử gây lỗi cần cleanup, hook có thể nhận phần tử đó.
-- `Hooks.onNextDropped`: xử lý phần tử đến muộn từ một Publisher vi phạm tín hiệu, ví dụ phát `onNext` sau `onError` hoặc `onComplete`.
+- `Hooks.onOperatorError`: handles errors occurring inside operators; if the item causing the error needs cleanup, the hook can receive that item.
+- `Hooks.onNextDropped`: handles late items arriving from a Publisher violating the spec, such as emitting `onNext` after `onError` or `onComplete`.
 
-Hai hook này có phạm vi toàn cục, vì vậy chỉ cài đặt ở cấp ứng dụng khi thật sự cần và phải lọc đúng kiểu tài nguyên. Không dùng `onNextDropped` để thay cho `doOnDiscard`: phần tử bị `filter` loại là discard bình thường, không phải tín hiệu bất hợp lệ.
+These two hooks are global in scope, so only install them at the application level when genuinely necessary and filter strictly by resource type. Do not use `onNextDropped` as a substitute for `doOnDiscard`: items rejected by `filter` are normal discards, not invalid signals.
 
-## 8. Cleanup khi subscriber hủy
+## 8. Cleanup When the Subscriber Cancels
 
-Khi downstream gọi `cancel()`, upstream ngừng phát thêm dữ liệu theo hợp đồng Reactive Streams. Tuy nhiên, operator có prefetch có thể đang giữ các payload chưa phát trong queue. Nếu các payload đó là retained slice, chúng cần được release.
+When downstream calls `cancel()`, upstream stops emitting further data per the Reactive Streams contract. However, prefetching operators may still hold un-emitted payloads in their queues. If those payloads are retained slices, they must be released.
 
-`doOnDiscard` có thể dọn các phần tử trong queue khi operator hỗ trợ discard. Đối với payload hiện đang được xử lý trong một tác vụ bất đồng bộ, tác vụ phải có cơ chế hủy và cleanup riêng. Đừng cho rằng `doFinally` ở cuối pipeline tự động release mọi payload đã từng đi qua stream.
+`doOnDiscard` can clean up queued items when operators support discard. For a payload currently being processed inside an asynchronous task, that task must have its own cancellation and cleanup mechanism. Do not assume `doFinally` at the end of a pipeline automatically releases every payload that has passed through the stream.
 
-Phân biệt các callback:
+Distinguishing callbacks:
 
-| Callback / operator | Mục đích | Không thay thế cho |
+| Callback / Operator | Purpose | Not a Substitute For |
 | --- | --- | --- |
-| `doOnDiscard` | Cleanup phần tử bị operator upstream loại hoặc bỏ khỏi queue | Cleanup phần tử hiện tại đang xử lý và ném lỗi |
-| `doOnCancel` | Phản ứng khi subscription bị hủy | Release từng payload đang nằm trong buffer |
-| `doFinally` | Chạy một hành động khi complete, error hoặc cancel | Theo dõi ownership của từng phần tử |
-| `onOperatorError` | Hook toàn cục cho lỗi trong operator, có thể cleanup phần tử gây lỗi | Discard bình thường do filter/skip |
-| `onNextDropped` | Hook toàn cục cho tín hiệu onNext đến sai thời điểm | Cleanup các phần tử bị loại có chủ đích |
+| `doOnDiscard` | Cleans up items rejected or drained from queues by upstream discard-supporting operators | Cleaning up the current item being processed that throws an error |
+| `doOnCancel` | Reacts when the subscription is cancelled | Releasing individual payloads sitting in buffers |
+| `doFinally` | Runs an action on complete, error, or cancel | Tracking ownership of individual elements |
+| `onOperatorError` | Global hook for errors in operators, can clean up the faulting item | Normal discards from filter/skip |
+| `onNextDropped` | Global hook for out-of-spec late onNext signals | Cleaning up intentionally dropped items |
 
-Ví dụ hủy một nguồn stream khi view đóng:
+Example cancelling a stream source when a view closes:
 
 ```java
 Disposable subscription = messages
         .subscribe(this::render, this::showError);
 
-// Khi view đóng:
+// When the view closes:
 subscription.dispose();
 ```
 
-Lệnh `dispose()` hủy subscription. Các payload đang nằm trong queue cần được xử lý qua discard hook mà operator hỗ trợ; payload đang được xử lý phải được cleanup trong scope của tác vụ đó.
+`dispose()` cancels the subscription. Payloads sitting in queues must be handled by discard hooks supported by the operators; payloads actively being processed must be cleaned up within that task's scope.
 
-## 9. Tránh double-release và use-after-release
+## 9. Avoiding Double-Release and Use-After-Release
 
-Những lỗi ownership thường gặp:
+Common ownership bugs:
 
-**Release hai lần:** hai callback cùng nghĩ mình sở hữu payload và cùng gọi `release()`. Reference count giảm quá mức và có thể phát sinh `IllegalReferenceCountException`.
+**Releasing twice:** two callbacks both assume they own the payload and both call `release()`. The reference count drops past valid bounds and may throw `IllegalReferenceCountException`.
 
-**Release quá sớm:** payload được release ngay sau khi tạo `ByteBuffer` view, nhưng một tác vụ khác vẫn đọc view đó.
+**Releasing too early:** the payload is released right after creating a `ByteBuffer` view, yet another task still reads that view.
 
-**Quên release khi filter:** phần tử không được phát xuống consumer nên đoạn `doOnNext` ở phía sau không bao giờ chạy.
+**Forgetting to release on filter:** items are not emitted downstream, so a trailing `doOnNext` block never runs.
 
-**Chỉ cleanup khi complete:** pipeline kết thúc bằng error hoặc cancel, nên cleanup nằm trong `doOnComplete` không được gọi.
+**Cleaning up only on complete:** the pipeline ends with error or cancel, so cleanup inside `doOnComplete` is skipped.
 
-**Dùng chung payload giữa nhiều subscription:** một subscription release payload trong khi subscription khác vẫn đang sử dụng nó.
+**Sharing payloads across multiple subscriptions:** one subscription releases the payload while another subscription is still using it.
 
-Để tránh các lỗi này:
+To avoid these bugs:
 
-- Ghi rõ ai nhận ownership và ai chịu trách nhiệm release ở mỗi ranh giới API.
-- Mỗi quyền sở hữu có một cleanup path duy nhất; nếu chia sẻ tài nguyên, `retain()` cho quyền sở hữu bổ sung và release từng quyền đúng một lần.
-- Dùng `try/finally`, `Mono.using` hoặc wrapper có `AtomicBoolean` để gắn cleanup với vòng đời thật.
-- Không truy cập `ByteBuf`, `ByteBuffer` view hoặc `Payload` sau khi quyền sở hữu tương ứng đã release.
-- Không đặt nhiều hook độc lập cùng release trực tiếp một `Payload` mà không có cơ chế phối hợp idempotent.
-- Không dùng `refCnt() > 0` như một khóa đồng bộ; kiểm tra rồi release có thể race với thread khác.
+- Explicitly state who receives ownership and who is responsible for releasing at each API boundary.
+- Each ownership has a single cleanup path; if sharing a resource, call `retain()` for the extra ownership and release each ownership once.
+- Use `try/finally`, `Mono.using`, or an `AtomicBoolean`-backed wrapper to tie cleanup to real lifecycles.
+- Do not access `ByteBuf`, `ByteBuffer` views, or `Payload` after the corresponding ownership has been released.
+- Do not attach multiple independent hooks directly releasing a single `Payload` without idempotent coordination.
+- Do not use `refCnt() > 0` as a synchronization lock; checking then releasing can race with another thread.
 
-`AtomicBoolean` trong `OwnedPayload` chỉ ngăn cleanup gọi `release()` lặp lại. Nó không làm cho việc đọc `ByteBuf` đồng thời với release trở nên an toàn; pipeline vẫn phải bảo đảm không còn tác vụ nào đọc buffer khi `releaseOnce()` chạy.
+`AtomicBoolean` in `OwnedPayload` only prevents cleanup from calling `release()` repeatedly. It does not make reading the `ByteBuf` concurrently with releasing safe; the pipeline must still ensure no task is reading the buffer when `releaseOnce()` runs.
 
-## 10. Khi dùng Spring RSocket và codec
+## 10. When Using Spring RSocket and Codecs
 
-Với cách dùng thông thường:
+With standard usage:
 
 ```java
 Mono<SensorReading> reading = requester
@@ -304,35 +304,35 @@ Mono<SensorReading> reading = requester
         .retrieveMono(SensorReading.class);
 ```
 
-Spring sử dụng encoder/decoder để chuyển giữa payload và object nghiệp vụ. Consumer nhận `SensorReading`, không trực tiếp sở hữu raw `Payload`, vì vậy không gọi `release()` trên DTO.
+Spring uses encoders/decoders to convert between payloads and domain objects. Consumers receive `SensorReading` and do not directly own raw `Payload` instances, so do not call `release()` on DTOs.
 
-Nếu controller hoặc custom codec làm việc trực tiếp với `Payload`, `ByteBuf` hoặc decoder zero-copy, cần xác định rõ ai sở hữu tài nguyên và cleanup ở đâu. Đặc biệt, không giữ `ByteBuffer` view từ payload rồi đưa vào executor khác mà không giữ reference count của buffer gốc.
+If a controller or custom codec works directly with `Payload`, `ByteBuf`, or a zero-copy decoder, clearly determine who owns the resources and where cleanup lives. In particular, do not extract a `ByteBuffer` view from a payload and hand it off to another executor without retaining the original buffer's reference count.
 
-## 11. Kiểm thử và phát hiện memory leak
+## 11. Testing and Detecting Memory Leaks
 
-Một bài kiểm thử chỉ xác nhận kết quả dữ liệu là chưa đủ. Cần kiểm tra các nhánh cleanup:
+A test verifying only data output is insufficient. Cleanup branches must also be tested:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Xử lý thành công | Payload zero-copy được release sau khi đọc xong |
-| Decode ném exception | Payload hiện tại vẫn được release nhờ `finally` |
-| `filter` loại phần tử | Discard hook release payload bị loại |
-| Downstream cancel khi queue còn phần tử | Các phần tử được operator hỗ trợ discard được release |
-| Inner async publisher lỗi | `Mono.using` chạy cleanup |
-| Inner async publisher bị cancel | Cleanup chạy sau khi tác vụ không còn truy cập buffer |
-| `onBackpressureDrop` loại phần tử | Callback drop release payload |
-| Hai nhánh cleanup cùng thấy một wrapper | `releaseOnce()` chỉ release một lần |
-| DEFAULT decoder | Không thêm release thủ công không cần thiết |
+| Successful processing | Zero-copy payload is released after reading |
+| Decoder throws exception | Current payload is still released via `finally` |
+| `filter` rejects item | Discard hook releases rejected payload |
+| Downstream cancels while queue still has items | Items in discard-supporting operators are released |
+| Inner async publisher errors | `Mono.using` runs cleanup |
+| Inner async publisher is cancelled | Cleanup runs once the task no longer accesses the buffer |
+| `onBackpressureDrop` drops item | Drop callback releases payload |
+| Two cleanup paths see one wrapper | `releaseOnce()` releases only once |
+| DEFAULT decoder | No unnecessary manual releases added |
 
-Có thể bật Netty leak detector ở mức nghiêm ngặt trong test:
+Netty leak detection can be set to strict mode in tests:
 
-```java
+```text
 ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.PARANOID);
 ```
 
-Mức `PARANOID` có overhead lớn, phù hợp với test hoặc môi trường điều tra leak hơn là cấu hình production lâu dài. Kết hợp với test cancel/error có payload được prefetch để tìm đường cleanup bị thiếu.
+`PARANOID` has high overhead and suits tests or leak investigation environments rather than long-term production settings. Combine it with cancel/error tests involving prefetched payloads to uncover missing cleanup paths.
 
-Ví dụ kiểm tra phần tử bị `filter` loại đã được release:
+Example testing that an item rejected by `filter` is released:
 
 ```java
 Payload raw = DefaultPayload.create("discard-me");
@@ -346,28 +346,28 @@ StepVerifier.create(Flux.just(owned)
 assertThat(raw.refCnt()).isZero();
 ```
 
-Test cần static import `Assertions.assertThat`. Có thể tạo thêm test với `publishOn` có prefetch, rồi cancel trước khi queue được drain để xác nhận các phần tử còn lại cũng được dọn.
+The test requires a static import of `Assertions.assertThat`. You can also add a test with `publishOn` prefetching items and then cancel before the queue drains to verify remaining items are cleaned up.
 
-Khi test trực tiếp một payload do test tạo và tự sở hữu, có thể kiểm tra `refCnt()` sau cleanup. Không gọi `getData()`, `data()` hoặc `getMetadata()` sau khi reference count đã về 0.
+When directly testing a payload created and owned by the test itself, you can inspect `refCnt()` after cleanup. Do not call `getData()`, `data()`, or `getMetadata()` once the reference count reaches 0.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Xác định decoder đang dùng là `DEFAULT` hay `ZERO_COPY`.
-- [ ] Với `ZERO_COPY`, ghi rõ ownership của từng raw `Payload`.
-- [ ] Release payload sau xử lý đồng bộ bằng `try/finally`.
-- [ ] Với xử lý bất đồng bộ, giữ payload đến khi tác vụ ngừng truy cập buffer.
-- [ ] Dùng `retain()` khi chuyển giao một quyền sở hữu bổ sung và release quyền đó đúng một lần.
-- [ ] Đặt `doOnDiscard` sau các operator upstream có thể discard payload.
-- [ ] Dùng callback drop riêng cho operator như `onBackpressureDrop`.
-- [ ] Cleanup phần tử hiện tại khi transform ném lỗi; không chỉ dựa vào discard hook.
-- [ ] Dọn các phần tử đã prefetch khi cancel/error nếu operator hỗ trợ discard.
-- [ ] Không nhầm `doFinally` hoặc `doOnCancel` với cleanup cho từng payload.
-- [ ] Tránh double-release, use-after-release và chia sẻ payload không an toàn giữa subscriptions.
-- [ ] Kiểm thử thành công, lỗi, cancel, filter, overflow và zero-copy leak.
+- [ ] Identify whether the configured decoder is `DEFAULT` or `ZERO_COPY`.
+- [ ] With `ZERO_COPY`, clearly document ownership of each raw `Payload`.
+- [ ] Release payloads after synchronous processing via `try/finally`.
+- [ ] For asynchronous processing, keep the payload alive until the task stops accessing the buffer.
+- [ ] Use `retain()` when transferring an additional ownership and release that ownership once.
+- [ ] Place `doOnDiscard` after upstream operators that may discard payloads.
+- [ ] Use dedicated drop callbacks for operators like `onBackpressureDrop`.
+- [ ] Clean up the current item when a transform throws an error; do not rely solely on discard hooks.
+- [ ] Clean up prefetched items on cancel/error when operators support discard.
+- [ ] Do not confuse `doFinally` or `doOnCancel` with per-payload cleanup.
+- [ ] Avoid double-release, use-after-release, and unsafe payload sharing across subscriptions.
+- [ ] Test success, error, cancel, filter, overflow, and zero-copy leaks.
 
-Quản lý payload đúng cách là quản lý ownership, không phải thêm `release()` ở mọi nơi. Hãy xác định rõ ai đang giữ buffer, khi nào công việc cuối cùng đọc xong và những operator nào có thể loại bỏ phần tử. Khi các quy tắc đó được thể hiện bằng `try/finally`, `retain/release`, `using` và discard hook đúng vị trí, RSocket có thể tận dụng zero-copy mà vẫn giải phóng tài nguyên an toàn khi lỗi, hủy hoặc drop.
+Proper payload management is ownership management, not sprinkling `release()` everywhere. Clearly establish who holds the buffer, when the final read completes, and which operators may drop elements. When those rules are expressed via `try/finally`, `retain/release`, `using`, and properly positioned discard hooks, RSocket can leverage zero-copy while safely freeing resources on error, cancellation, or drop.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Java — Zero Copy](https://github.com/rsocket/rsocket-java#zero-copy)
 - [RSocket Java 1.1.5 — RSocketConnector](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)

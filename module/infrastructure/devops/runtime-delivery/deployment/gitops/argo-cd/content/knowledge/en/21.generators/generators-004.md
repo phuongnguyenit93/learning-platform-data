@@ -1,14 +1,14 @@
-# Sử dụng Git file generator theo tệp dữ liệu cấu hình
+# Using the Git File Generator with Configuration Data Files
 
-Git file generator tạo tham số cho ApplicationSet từ nội dung các file JSON hoặc YAML trong Git. Nhờ đó, template triển khai dùng chung có thể giữ ổn định, còn từng đăng ký ứng dụng hoặc môi trường được quản lý bằng dữ liệu có lịch sử review riêng.
+The Git file generator creates parameters for an ApplicationSet from the contents of JSON or YAML files in Git. As a result, the shared deployment template can remain stable, while each application or environment registration is managed as data with its own review history.
 
-Điểm cần phân biệt là **file dữ liệu đầu vào của generator** và **nguồn manifest workload của Application**. Generator đọc file để biết cần sinh Application nào; Argo CD sau đó mới dùng source của Application để render và đối soát ứng dụng với cluster.
+What must be distinguished is **the generator's input data file** versus **the Application's workload manifest source**. The generator reads the file to know which Applications to generate; Argo CD then uses each Application's source to render and reconcile the application against the cluster.
 
-Bài thuộc chương **Generators** của module **DEVOPS_ARGO_CD**, hướng dẫn thiết kế file dữ liệu, chọn file, tham chiếu tham số, kiểm tra thay đổi và thực hành vận hành Git file generator.
+This lesson belongs to the **Generators** chapter of the **DEVOPS_ARGO_CD** module, covering how to design data files, select files, reference parameters, test changes, and operate the Git file generator.
 
-## 1. Luồng xử lý từ file dữ liệu tới workload
+## 1. Processing flow from data file to workload
 
-Ví dụ một repository chứa hai nhóm nội dung:
+Example repository containing two groups of content:
 
 ```text
 registrations/
@@ -24,31 +24,31 @@ workloads/
       configmap.yaml
 ```
 
-`registrations` mô tả ứng dụng cần đăng ký. `workloads` chứa tài nguyên Kubernetes được app tương ứng triển khai.
+`registrations` describes the applications to register. `workloads` contains the Kubernetes resources deployed by the corresponding apps.
 
 ```mermaid
 flowchart LR
-    A[File JSON hoặc YAML trong Git] --> B[Git file generator chọn và đọc file]
-    B --> C[Bộ tham số dữ liệu và path]
+    A[JSON or YAML file in Git] --> B[Git file generator selects and reads file]
+    B --> C[Data and path parameter set]
     C --> D[ApplicationSet template]
-    D --> E[Application cụ thể]
-    E --> F[Đọc source workload]
-    F --> G[Render và sync vào cluster]
+    D --> E[Specific Application]
+    E --> F[Read workload source]
+    F --> G[Render and sync to cluster]
 ```
 
-### File dữ liệu không bắt buộc là manifest Kubernetes
+### Data files do not have to be Kubernetes manifests
 
-Một file có key application, environment và target có thể dùng làm đầu vào mà không có apiVersion hoặc kind. Nó không được áp dụng vào cluster như một ConfigMap chỉ vì có đuôi JSON/YAML.
+A file with keys `application`, `environment`, and `target` can serve as input without `apiVersion` or `kind`. It is not applied to the cluster like a ConfigMap just because it has a JSON/YAML extension.
 
-Ngược lại, một manifest Kubernetes bị glob chọn nhầm có thể bị generator đọc như dữ liệu không phù hợp với template. Vì vậy cần phân tách rõ thư mục và pattern.
+Conversely, a Kubernetes manifest mistakenly matched by a glob can be read by the generator as data that does not fit the template. Directories and patterns must therefore be cleanly separated.
 
-### Trong bài, một file object tương ứng một đăng ký
+### In this lesson, one object file corresponds to one registration
 
-Thiết kế lab dùng mỗi file là một object chứa đủ dữ liệu để sinh một Application. Đây là hợp đồng của ví dụ để dễ kiểm tra số lượng và ownership.
+The lab design uses one file per object containing enough data to generate one Application. This is the example's contract to make counts and ownership easy to check.
 
-Không chia các field bắt buộc của cùng đăng ký thành nhiều file rồi mong generator tự hợp nhất chúng. Những file độc lập được chọn không tự trở thành các lớp override của cùng một object.
+Do not split required fields of the same registration across multiple files expecting the generator to merge them automatically. Independently selected files do not become override layers for the same object.
 
-## 2. Thiết kế hợp đồng dữ liệu trước khi viết template
+## 2. Designing the data contract before writing the template
 
 File `registrations/dev/catalog.json`:
 
@@ -84,26 +84,26 @@ File `registrations/stage/catalog.json`:
 }
 ```
 
-Hợp đồng mẫu:
+Sample contract:
 
-| Field | Ý nghĩa | Kiểm tra cần có |
+| Field | Meaning | Required checks |
 |---|---|---|
-| application.name | Tên logic của ứng dụng | Đúng định dạng và thuộc đăng ký được cấp |
-| application.path | Path workload trong source repo | Tồn tại và phù hợp app/môi trường |
-| application.revision | Revision workload | Tồn tại và đủ điều kiện sử dụng |
-| environment | Môi trường được khai báo | Giá trị được phép, khớp path/đích |
-| target.namespace | Namespace workload | Đã cấp và thuộc phạm vi project |
-| owner | Owner để theo dõi | Được quản lý theo quy tắc của tổ chức |
+| application.name | Logical name of the application | Valid format and belongs to an authorized registration |
+| application.path | Workload path in source repo | Exists and matches app/environment |
+| application.revision | Workload revision | Exists and eligible for use |
+| environment | Declared environment | Allowed value, matches path/target |
+| target.namespace | Workload namespace | Provisioned and within project scope |
+| owner | Owner for tracking | Governed according to organization rules |
 
-### Parse được JSON chưa có nghĩa dữ liệu đúng nghiệp vụ
+### Being valid JSON does not mean the data is business-valid
 
-Template có thể tìm được application.path nhưng path ấy trỏ tới một ứng dụng khác. Một namespace có định dạng hợp lệ vẫn có thể chưa được cấp.
+The template may find `application.path`, yet that path points to a different application. A syntactically valid namespace may still not be provisioned.
 
-Schema/CI cần kiểm tra field bắt buộc, kiểu, field lạ và các quan hệ như dev phải đi cùng namespace/path dev. Git file generator không tự hiểu toàn bộ hợp đồng nghiệp vụ này.
+Schema/CI must verify required fields, types, unknown fields, and relationships such as `dev` pairing with a `dev` namespace/path. The Git file generator does not automatically understand this full business contract.
 
-### YAML có thể biểu diễn cùng dữ liệu
+### YAML can represent the same data
 
-Nếu chọn YAML thay JSON, cấu trúc tương ứng là:
+If choosing YAML instead of JSON, the equivalent structure is:
 
 ```yaml
 application:
@@ -116,13 +116,13 @@ target:
 owner: platform-lab
 ```
 
-Pattern cần chọn đúng phần mở rộng đang dùng. Nếu cùng giữ cả JSON và YAML cho một đăng ký và chọn cả hai, phải kiểm tra chúng có tạo kết quả trùng hay không.
+The pattern must select the exact extension in use. If both JSON and YAML are kept for a registration and both are selected, check whether they produce duplicate results.
 
-Không đặt Secret, bearer token hoặc kubeconfig vào những file cấu hình này. Credential đọc nguồn/triển khai được quản trị bằng cơ chế riêng của bản cài.
+Do not place Secrets, bearer tokens, or kubeconfigs in these configuration files. Source/deployment credentials are governed through the installation's dedicated mechanism.
 
-## 3. ApplicationSet đầy đủ dùng Git file generator
+## 3. Complete ApplicationSet using Git file generator
 
-Ví dụ dùng một repository cho cả dữ liệu đăng ký và workload để lab gọn:
+The example uses one repository for both registration data and workloads to keep the lab concise:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -161,30 +161,30 @@ spec:
         namespace: '{{.target.namespace}}'
 ```
 
-Thay URL bằng repository thật; chuẩn bị project/namespace và credential phù hợp. Lab không bật automated sync để tách bước sinh Application khỏi bước triển khai workload.
+Replace URLs with real repositories; prepare the project/namespaces and appropriate credentials. The lab does not enable automated sync so Application generation stays separate from workload deployment.
 
-Git file generator hỗ trợ đọc nội dung JSON/YAML từ các file được chọn trong repository. [Git Generator — Files](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-generator-files).
+Git file generator supports reading JSON/YAML content from selected files in a repository. [Git Generator — Files](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-generator-files).
 
-### Hai revision dù cùng một repository
+### Two revisions even within one repository
 
-| Field | Nguồn mà nó điều khiển |
+| Field | Source it controls |
 |---|---|
-| generators.git.revision: main | Revision để tìm và đọc file registrations |
-| template.spec.source.targetRevision | Revision để Application đọc workload |
+| `generators.git.revision: main` | Revision to find and read `registrations` files |
+| `template.spec.source.targetRevision` | Revision for the Application to read workloads |
 
-Hai giá trị không tự đồng bộ với nhau. File đăng ký ở main có thể yêu cầu workload tại một commit cụ thể khác.
+The two values do not automatically stay in sync with each other. A registration file on `main` can request a workload at another specific commit.
 
-Nếu cần truy vết hoặc tái tạo kết quả, ghi cả revision dữ liệu generator và revision workload. Chỉ ghi “đã deploy main” là chưa phân biệt được hai tầng.
+If traceability or reproducibility is needed, record both the generator data revision and the workload revision. Simply stating "deployed main" does not distinguish the two layers.
 
-### Project/repo/server được cố định có chủ đích
+### Project/repo/server are intentionally fixed
 
-Ví dụ cho dữ liệu chọn path, revision và namespace trong một phạm vi lab. Nó không nhận project hoặc repo tùy ý từ từng file.
+The example lets data choose path, revision, and namespace within a lab scope. It does not accept arbitrary projects or repos from individual files.
 
-Nếu cần project động, cần đánh giá thêm quyền quản trị nguồn generator, credential và giới hạn API theo phiên bản. Không biến field project thành dữ liệu tự phục vụ chỉ bằng thêm một biểu thức template.
+If a dynamic project is needed, evaluate governance permissions on the generator source, credentials, and version API limits. Do not turn `project` into self-service data merely by adding a template expression.
 
-## 4. Đọc tham số lồng nhau với Go template
+## 4. Reading nested parameters with Go template
 
-Trong ví dụ, application là object. Với Go template, đọc bằng:
+In the example, `application` is an object. With Go template, read it via:
 
 ```gotemplate
 {{.application.name}}
@@ -192,11 +192,11 @@ Trong ví dụ, application là object. Với Go template, đọc bằng:
 {{.target.namespace}}
 ```
 
-Không mặc định phải tạo một key JSON literal tên `application.name`. Object lồng nhau và key có dấu chấm là hai cấu trúc dữ liệu khác nhau.
+Do not assume you must create a literal JSON key named `application.name`. A nested object and a key containing a dot are two different data structures.
 
-Mã kiểm chứng upstream thể hiện nhánh Go template giữ object lồng nhau cùng metadata path; nhánh fasttemplate có cách biểu diễn key phẳng khác. [Git generator parameter tests](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/git_test.go).
+Upstream tests show the Go template branch preserves nested objects alongside path metadata; the fasttemplate branch uses a different flattened-key representation. [Git generator parameter tests](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/git_test.go).
 
-### Bật kiểm tra key thiếu
+### Enable missing key checks
 
 ```yaml
 goTemplate: true
@@ -204,66 +204,66 @@ goTemplateOptions:
   - missingkey=error
 ```
 
-Nếu một đăng ký thiếu target.namespace mà template tra field đó, hãy sửa dữ liệu theo hợp đồng. Không tắt kiểm tra để tiếp tục với một đích rỗng ngoài ý định.
+If a registration omits `target.namespace` while the template looks up that field, fix the data per the contract. Do not turn off the check to proceed with an unintended empty destination.
 
-Với field thực sự tùy chọn, dùng cách lookup có fallback phù hợp, ví dụ `dig`, và định nghĩa rõ ý nghĩa của giá trị mặc định. Các giới hạn và cách sử dụng được mô tả trong [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+For truly optional fields, use a lookup with an appropriate fallback, such as `dig`, and clearly define the meaning of the default value. Limits and usage are described in [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### Kiểu dữ liệu còn phải khớp field Application
+### Data types must still match Application fields
 
-Một giá trị number/boolean trong JSON không tự phù hợp mọi chỗ dùng. Label/annotation cần giá trị chuỗi; field boolean của Application không nhận một biểu thức chuỗi chỉ vì dữ liệu input là boolean.
+A number or boolean value in JSON does not automatically suit every usage site. Labels/annotations require string values; boolean Application fields do not accept a string expression simply because the input data is boolean.
 
-Khi cần tạo danh sách hoặc object có điều kiện, dùng cơ chế templating phù hợp như templatePatch và kiểm tra Application cuối. Không cần thêm cơ chế đó cho dữ liệu lab đang chỉ ánh xạ các field chuỗi.
+When conditional lists or objects are needed, use an appropriate templating mechanism such as `templatePatch` and verify the final Application. There is no need to add that mechanism for lab data that only maps string fields.
 
-### Tránh tên key trùng metadata của generator
+### Avoid key names colliding with generator metadata
 
-Trong hợp đồng, không dùng `path` làm dữ liệu nghiệp vụ riêng vì generator cung cấp metadata path. Dùng tên rõ như `application.path` như trong ví dụ.
+In the contract, do not use `path` as custom business data because the generator provides `path` metadata. Use a clear name such as `application.path` as in the example.
 
-Tương tự, nếu dùng `git.values` hoặc pathParamPrefix, thống nhất tên để dữ liệu file không tranh cùng vùng tham số với metadata/giá trị bổ sung.
+Likewise, if using `git.values` or `pathParamPrefix`, standardize names so file data does not compete in the same parameter namespace with metadata/extra values.
 
-## 5. Metadata path giúp biết file nào sinh app
+## 5. Path metadata shows which file generated the app
 
-Với file:
+For the file:
 
 ```text
 registrations/dev/catalog.json
 ```
 
-những biểu thức Go template thường dùng:
+common Go template expressions:
 
-| Biểu thức | Giá trị theo ví dụ |
+| Expression | Value for the example |
 |---|---|
-| .path.path | registrations/dev |
-| .path.basename | dev |
-| .path.filename | catalog.json |
-| index .path.segments 0 | registrations |
-| index .path.segments 1 | dev |
-| .path.basenameNormalized | dev |
-| .path.filenameNormalized | catalog.json theo quy tắc chuẩn hóa được hỗ trợ |
+| `.path.path` | `registrations/dev` |
+| `.path.basename` | `dev` |
+| `.path.filename` | `catalog.json` |
+| `index .path.segments 0` | `registrations` |
+| `index .path.segments 1` | `dev` |
+| `.path.basenameNormalized` | `dev` |
+| `.path.filenameNormalized` | `catalog.json` per supported normalization rules |
 
-`basename` là tên thư mục cuối chứa file; `filename` mới là tên file. Không dùng basename để lấy catalog khi file nằm trong thư mục dev.
+`basename` is the name of the final directory containing the file; `filename` is the file name. Do not use `basename` expecting `catalog` when the file resides in directory `dev`.
 
-### Path dữ liệu không tự là source path workload
+### Data path is not automatically the workload source path
 
-Nếu đặt:
+If you set:
 
 ```yaml
 source:
   path: '{{.path.path}}'
 ```
 
-Application sẽ trỏ vào `registrations/dev` theo ví dụ, nơi chứa dữ liệu đăng ký. Nó không tự tìm tới `workloads/catalog/dev`.
+the Application will point to `registrations/dev` in the example, where registration data lives. It will not automatically locate `workloads/catalog/dev`.
 
-Bài dùng `.application.path` để chỉ workload và dùng `.path.path/.path.filename` cho annotation truy vết. Hai nhiệm vụ được biểu đạt riêng.
+The lesson uses `.application.path` to point to the workload and uses `.path.path`/`.path.filename` for the traceability annotation. The two roles are expressed separately.
 
-### pathParamPrefix thay vùng metadata path
+### pathParamPrefix shifts the path metadata namespace
 
-Nếu Git generator có:
+If the Git generator has:
 
 ```yaml
 pathParamPrefix: registration
 ```
 
-thì với Go template, metadata path được đọc qua dạng:
+then with Go template, path metadata is read via:
 
 ```gotemplate
 {{.registration.path.path}}
@@ -271,11 +271,11 @@ thì với Go template, metadata path được đọc qua dạng:
 {{.registration.path.filename}}
 ```
 
-Các field application/environment trong nội dung file vẫn được dùng theo hợp đồng của chúng. Prefix hữu ích khi kết hợp nhiều Git generator để tránh đụng metadata path; không cần thêm nếu chỉ có một nguồn và chưa có xung đột.
+The `application`/`environment` fields inside file contents are still used per their contract. The prefix is useful when combining multiple Git generators to avoid colliding path metadata; there is no need to add it when there is only one source and no collision.
 
-### git.values là dữ liệu bổ sung có prefix values
+### git.values provides extra data under the values prefix
 
-Ví dụ bổ sung tên thư mục môi trường:
+Example adding the environment directory name:
 
 ```yaml
 git:
@@ -287,30 +287,30 @@ git:
     directoryEnvironment: '{{.path.basename}}'
 ```
 
-Template đọc `.values.directoryEnvironment`. Đây không tự là Helm values; chỉ là dữ liệu generator được ánh xạ vào nơi cần dùng.
+The template reads `.values.directoryEnvironment`. This is not automatically Helm values; it is only generator data mapped where needed.
 
-Nếu dữ liệu file cũng có environment, kiểm tra hai nguồn có khớp nhau. Không tự ưu tiên tên thư mục rồi che việc nội dung file ghi sai môi trường.
+If file data also has `environment`, verify the two sources match. Do not blindly prioritize directory name and mask a file recording the wrong environment.
 
-## 6. Chọn file bằng pattern và exclude
+## 6. Selecting files with patterns and exclude
 
-Trong lab:
+In the lab:
 
 ```yaml
 files:
   - path: registrations/*/*.json
 ```
 
-ý định là chọn các file đăng ký dưới thư mục môi trường. Tuy nhiên, phải đối chiếu hành vi glob thực tế của phiên bản/cấu hình đang chạy.
+the intent is to select registration files under environment directories. However, you must verify actual glob behavior for your running version/configuration.
 
-### Globbing cũ có thể khớp sâu hơn dự kiến
+### Legacy globbing can match deeper than expected
 
-Tài liệu nêu cách glob cũ có tính tham lam: một pattern có `*` có thể lấy file ở những cấp sâu hơn cách người viết hiểu. Cơ chế glob mới dùng doublestar và được điều khiển bằng tham số của ApplicationSet controller. Không giả định mặc định giống nhau ở mọi bản cài. [Git File Generator Globbing](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git-File-Globbing/).
+Documentation notes that legacy globbing is greedy: a pattern with `*` may pick up files at deeper levels than the author intended. Newer globbing uses doublestar and is controlled by an ApplicationSet controller parameter. Do not assume the same default across all installations. [Git File Generator Globbing](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git-File-Globbing/).
 
-Vì vậy, thêm một file archive hoặc nested config có thể làm số app thay đổi nếu nó bị chọn. Kiểm tra tập file/đầu ra, nhất là khi đổi pattern hoặc nâng cấp cấu hình globbing.
+Therefore, adding an archive file or nested config can alter app counts if it gets picked up. Check the file/output set, especially when changing patterns or upgrading globbing configuration.
 
-### Bắt đầu bằng path cụ thể nếu cần giảm phạm vi
+### Start with explicit paths if you need to narrow scope
 
-Trong lab chỉ có hai đăng ký, có thể khai báo tường minh:
+In a lab with only two registrations, you can declare explicitly:
 
 ```yaml
 files:
@@ -318,11 +318,11 @@ files:
   - path: registrations/stage/catalog.json
 ```
 
-Cách này làm tập chọn ban đầu dễ đánh giá. Khi mở rộng sang pattern, preview sự khác biệt trước khi dùng cho tập app đang chạy.
+This makes the initial selection easy to evaluate. When expanding to patterns, preview the diff before using on active apps.
 
-### Exclude phải được đọc như thay đổi tập đầu vào
+### Exclude must be read as an input set change
 
-Ví dụ loại đăng ký stage:
+Example excluding the stage registration:
 
 ```yaml
 files:
@@ -331,30 +331,30 @@ files:
     exclude: true
 ```
 
-Xác minh stage không còn trong kết quả chọn theo bản cài. Không dùng exclude để “ẩn” app khỏi UI mà quên nó có thể rời tập Application mong muốn.
+Verify that stage is gone from the selection result per your installation. Do not use `exclude` to "hide" an app from the UI while forgetting it may leave the desired Application set.
 
-Tách cấu hình nháp/archive ra ngoài vùng được generator quét thường dễ hiểu hơn một mạng pattern bao gồm/loại trừ chồng nhau.
+Keeping draft/archive configs outside the directory scanned by the generator is usually clearer than a web of overlapping include/exclude patterns.
 
-## 7. Một file dữ liệu không phải lớp merge tự động
+## 7. Data files are not automatic merge layers
 
-Giả sử repository có:
+Suppose the repository contains:
 
 ```text
 registrations/dev/catalog.json
 registrations/dev/catalog-overrides.json
 ```
 
-Nếu cả hai được chọn, không suy file thứ hai sẽ bổ sung field cho file thứ nhất. Trong mô hình bài, mỗi object đăng ký cần đủ dữ liệu theo hợp đồng; một file chỉ chứa vài field override có thể làm template lỗi hoặc tạo danh tính không mong muốn.
+If both are selected, do not infer that the second file supplements fields for the first file. In this lesson's model, each registration object must have complete data per contract; a file containing only a few override fields can break the template or create an unwanted identity.
 
-### Nếu cần defaults dùng một cơ chế rõ ràng
+### If defaults are needed, use an explicit mechanism
 
-Có thể đặt giá trị ổn định trong template, dùng fallback cho field tùy chọn hoặc thiết kế nguồn dữ liệu/kết hợp generator phù hợp. Chọn một cơ chế rồi kiểm tra kết quả; đừng dựa vào thứ tự tên file như thứ tự áp dụng override.
+You can place stable values in the template, use fallbacks for optional fields, or design a data source / combining generator suited to the need. Choose one mechanism and verify the output; do not rely on filename ordering as an override application order.
 
-Không coi `catalog-01.json` và `catalog-02.json` là workflow triển khai hai bước.
+Do not treat `catalog-01.json` and `catalog-02.json` as a two-step deployment workflow.
 
-### Kiểm tra tên Application trên toàn bộ tập
+### Check Application names across the entire set
 
-Hai file khác tên có thể cùng chứa:
+Two differently named files can both contain:
 
 ```json
 {
@@ -365,53 +365,53 @@ Hai file khác tên có thể cùng chứa:
 }
 ```
 
-Nếu công thức tên dùng app/environment, chúng muốn sinh cùng một Application. Generator không tự làm tên duy nhất bằng cách thêm filename.
+If the naming formula uses app/environment, they will try to generate the same Application. The generator does not automatically make names unique by appending the filename.
 
-Ngược lại, nếu tên app phụ thuộc filename hoặc thư mục, rename file có thể đổi danh tính Application. Chốt công thức tên ổn định và đánh giá tác động trước khi sắp xếp repository.
+Conversely, if the app name depends on filename or directory, renaming a file can change Application identity. Lock in a stable naming formula and assess impact before reorganizing the repository.
 
-### Kiểm tra cả danh tính workload
+### Also check workload identities
 
-Hai Application có tên khác nhau vẫn có thể trỏ cùng source và namespace, cùng render một ConfigMap/Deployment. Kiểm tra resource identity sau render để tránh nhiều nguồn cùng muốn quản lý một object.
+Two differently named Applications can still point to the same source and namespace, both rendering the same ConfigMap/Deployment. Check rendered resource identities to avoid multiple sources trying to manage one object.
 
-Metadata file và label owner giúp điều tra nhưng không tự là khóa ngăn xung đột.
+File metadata and owner labels aid investigation, not as a conflict-prevention lock.
 
-## 8. Phát hiện thay đổi: revision, polling, cache và webhook
+## 8. Change detection: revision, polling, cache, and webhooks
 
-Generator đọc file tại `git.revision` đã cấu hình. Nếu revision là một commit cố định, commit mới trên main không tự trở thành dữ liệu của bộ sinh cho tới khi cấu hình revision đổi.
+The generator reads files at the configured `git.revision`. If `revision` is a fixed commit, new commits on `main` do not automatically become generator data until the `revision` configuration changes.
 
-Nếu theo dõi nhánh, thay đổi cần được push/merge vào đúng nhánh ấy. Một file mới ở working tree local hoặc ở nhánh PR khác chưa phải input của ApplicationSet đang chạy.
+If tracking a branch, changes must be pushed/merged to that exact branch. A new file in a local working tree or on another PR branch is not yet input to the running ApplicationSet.
 
-### Polling không phải cam kết thời gian triển khai
+### Polling is not a deployment latency SLA
 
-Git generator có khoảng requeue và dùng repo-server để lấy danh sách/file. Tài liệu mô tả mặc định thường là ba phút, có thể được cấu hình toàn cục hoặc qua requeueAfterSeconds; cache giải quyết revision còn ảnh hưởng việc nhìn thấy thay đổi.
+The Git generator has a requeue interval and uses repo-server to fetch file lists/contents. Documentation describes a typical default of three minutes, configurable globally or via `requeueAfterSeconds`; revision resolution cache also affects when changes become visible.
 
-Giá trị `180` trong ví dụ chỉ đặt khoảng kiểm tra theo thiết kế, không bảo đảm workload sẽ cập nhật trong đúng 180 giây. Còn bước sinh app, đọc nguồn workload, điều kiện sync và tải hệ thống.
+`180` in the example only sets the configured check interval; it does not guarantee workloads will update in exactly 180 seconds. There are still app generation, workload source fetching, sync conditions, and system load.
 
-Mã cấu hình requeue của Git generator ở [Git generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/git.go).
+Git generator requeue code is in [Git generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/git.go).
 
-### Refresh ApplicationSet khác refresh một Application
+### Refreshing ApplicationSet differs from refreshing an Application
 
-Khi cần refresh có chủ đích trong lab:
+When an intentional refresh is needed in the lab:
 
 ```bash
 kubectl annotate applicationset file-generator-lab -n argocd argocd.argoproj.io/application-set-refresh=true --overwrite
 ```
 
-Annotation refresh của ApplicationSet kích hoạt làm mới bộ sinh theo cơ chế tài liệu; controller gỡ annotation sau reconcile. Nó không phải lệnh sync workload.
+The ApplicationSet refresh annotation triggers refreshing the generator per documented behavior; the controller removes the annotation after reconciliation. It is not a workload sync command.
 
-Refresh/hard refresh Application con phục vụ vòng xử lý app đó, không thay việc kiểm tra phạm vi file mà ApplicationSet đang đọc.
+Refreshing/hard-refreshing a child Application serves that app's processing loop; it does not replace checking the file scope read by the ApplicationSet.
 
-### Webhook của ApplicationSet có cấu hình riêng
+### ApplicationSet webhooks have separate configuration
 
-Có thể cấu hình webhook cho bộ sinh để giảm chờ polling. Endpoint/service webhook ApplicationSet cần được đánh giá riêng với webhook API server dùng cho Application.
+You can configure webhooks for the generator to reduce polling wait. The ApplicationSet webhook endpoint/service must be evaluated separately from the API server webhook used for Applications.
 
-Không chỉ thấy Git provider báo gửi event thành công rồi kết luận đúng controller đã nhận, đúng revision đã được đọc và workload đã được sync. Nối bằng chứng theo từng bước của luồng.
+Do not see a Git provider report successful event delivery and conclude the right controller received it, the right revision was read, and the workload synced. Connect evidence step by step across the flow.
 
-## 9. Chuẩn bị quyền và project cho lab
+## 9. Preparing permissions and project for the lab
 
-Dùng instance Argo CD thực hành riêng có ApplicationSet controller, CLI/CRD tương thích. Chuẩn bị namespace `file-lab-dev` và `file-lab-stage` trước; không đặt nguồn thật đang phục vụ người dùng vào lab.
+Use a dedicated hands-on Argo CD instance with a compatible ApplicationSet controller and CLI/CRD. Prepare namespaces `file-lab-dev` and `file-lab-stage` beforehand; do not put real user-facing sources into the lab.
 
-Project mẫu:
+Sample project:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -433,23 +433,23 @@ spec:
       kind: ConfigMap
 ```
 
-Thay URL thống nhất với generator và Application source. Project cho phép loại resource mà lab dùng, không dành cho mọi manifest tùy ý.
+Replace URLs consistently with the generator and Application sources. The project allows the resource kind used by the lab, not arbitrary manifests.
 
-### Credential đọc repository là điều kiện riêng
+### Repository read credentials are a separate precondition
 
-Nếu dùng private repository, cấu hình quyền đọc qua cơ chế quản trị credential của Argo CD. Trong mô hình có repository generator và workload khác nhau, xác minh cả hai đường đọc.
+If using private repositories, configure read access via Argo CD's credential management mechanism. In a model where the generator repository and workload repository differ, verify both read paths.
 
-Một template hợp lệ không tạo credential. Một repo đọc được cũng không tự chứng minh Application được project cho phép dùng source/destination ấy.
+A valid template does not create credentials. A readable repo also does not prove the Application is permitted by the project to use that source/destination.
 
-### Quyền sửa file có thể tác động triển khai
+### Permission to edit files can impact deployments
 
-Người sửa registrations có thể đổi path, revision hoặc namespace tùy hợp đồng/template. Quản trị quyền Git và review theo mức ảnh hưởng của các field được mở.
+Anyone editing `registrations` can change path, revision, or namespace depending on the contract/template. Govern Git permissions and reviews according to the impact level of the exposed fields.
 
-Giữ project/repo/cluster cố định khi không có nhu cầu cho biến thiên. Tài liệu nhấn mạnh kiểm soát nguồn mà ApplicationSet generator tiêu thụ. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+Keep project/repo/cluster fixed when there is no need for them to vary. Documentation emphasizes controlling sources consumed by ApplicationSet generators. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-## 10. Lab: từ hai file đăng ký tới hai ConfigMap
+## 10. Lab: from two registration files to two ConfigMaps
 
-### 10.1. Chuẩn bị workload
+### 10.1. Prepare workloads
 
 File `workloads/catalog/dev/configmap.yaml`:
 
@@ -477,30 +477,30 @@ data:
   release: v1
 ```
 
-Commit/push workload cùng hai JSON đăng ký ở phần 2 tới revision mà generator theo dõi. Các thư mục workload của lab là YAML thường, không cần Kustomize file.
+Commit/push workloads alongside the two registration JSON files from section 2 to the revision tracked by the generator. Lab workload directories are plain YAML; no Kustomize file is needed.
 
-### 10.2. Preview ApplicationSet
+### 10.2. Preview the ApplicationSet
 
-Lưu manifest phần 3 vào file lab, ví dụ `file-generator-lab.yaml`. Với phiên bản, kết nối và quyền hỗ trợ:
+Save the manifest from section 3 to a lab file, e.g. `file-generator-lab.yaml`. With a supported version, connection, and permissions:
 
 ```bash
 argocd appset generate file-generator-lab.yaml -o yaml
 ```
 
-Lệnh tạo đầu ra Application từ template; không mặc định đây là bộ render offline không cần API/credential. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+The command renders Application output from the template; do not assume it is an offline renderer independent of API or credentials. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Kết quả cần đối chiếu:
+Results to verify:
 
-| Application | Source path | Destination | Annotation file |
+| Application | Source path | Destination | File annotation |
 |---|---|---|---|
 | file-catalog-dev | workloads/catalog/dev | file-lab-dev | registrations/dev/catalog.json |
 | file-catalog-stage | workloads/catalog/stage | file-lab-stage | registrations/stage/catalog.json |
 
-Cả hai dùng project file-generator-lab và repo workload đã thay đúng URL. Không có app từ file nháp hoặc thư mục ngoài ý định.
+Both use project `file-generator-lab` and the workload repo with the real URL substituted. No apps come from draft files or unintended directories.
 
-### 10.3. Tạo và đọc Application thực tế
+### 10.3. Create and inspect actual Applications
 
-Đưa ApplicationSet vào cluster bằng nguồn quản trị lab đã được cấp. Sau reconcile, đọc:
+Deliver the ApplicationSet into the cluster via the assigned lab governance source. After reconciliation, read:
 
 ```bash
 kubectl get applicationset file-generator-lab -n argocd -o yaml
@@ -508,11 +508,11 @@ kubectl get application file-catalog-dev -n argocd -o yaml
 kubectl get application file-catalog-stage -n argocd -o yaml
 ```
 
-Kiểm tra condition, spec cuối, annotation nguồn file và ownerReferences. Không tạo Application con thủ công để che việc generator chưa sinh đúng.
+Check conditions, final specs, file-source annotations, and `ownerReferences`. Do not manually create child Applications to mask a generator that has not produced them properly.
 
-### 10.4. Sync baseline có chủ đích
+### 10.4. Intentionally sync the baseline
 
-Với danh tính có quyền đúng phạm vi, xem source/diff trước khi đồng bộ:
+With a suitably scoped identity, inspect source/diff before syncing:
 
 ```bash
 argocd app get file-catalog-dev --refresh
@@ -523,30 +523,30 @@ argocd app sync file-catalog-stage
 argocd app wait file-catalog-stage --sync --health --timeout 180
 ```
 
-Đọc ConfigMap bằng quyền Kubernetes phù hợp:
+Inspect the ConfigMaps with appropriate Kubernetes permissions:
 
 ```bash
 kubectl get configmap catalog-settings -n file-lab-dev -o yaml
 kubectl get configmap catalog-settings -n file-lab-stage -o yaml
 ```
 
-Đối chiếu environment, release và metadata tracking. Hai object cùng tên nhưng khác namespace vẫn là hai danh tính resource riêng.
+Cross-check `environment`, `release`, and tracking metadata. Two identically named objects in different namespaces remain two distinct resource identities.
 
-Nếu wait hết thời gian, đọc lỗi thực tế thay vì coi timeout tự chứng minh generator đã hoặc chưa hoạt động.
+If `wait` times out, read the actual error instead of treating a timeout as proof the generator did or did not work.
 
-## 11. Lab thay đổi dữ liệu và kiểm chứng tập file
+## 11. Lab: changing data and verifying the file set
 
-### 11.1. Đổi revision workload trong một file
+### 11.1. Change workload revision in one file
 
-Tạo commit workload mới và ghi lại SHA thật. Sửa `application.revision` của riêng đăng ký dev sang SHA ấy, merge vào nhánh dữ liệu đang được theo dõi.
+Create a new workload commit and record the real SHA. Edit `application.revision` on only the dev registration to that SHA and merge into the tracked data branch.
 
-Sau khi generator nhận thay đổi, tên Application và destination cần giữ nguyên, source revision dev đổi đúng ý định. Stage không tự nhận cùng SHA chỉ vì cùng dùng template.
+After the generator picks up the change, Application names and destinations must stay unchanged, while the dev source revision changes as intended. Stage must not automatically adopt the same SHA just because it shares the template.
 
-Vì lab manual sync, việc Application đã cập nhật revision chưa có nghĩa ConfigMap live đã đổi. Đồng bộ có chủ đích để hoàn tất vòng kiểm chứng.
+Because the lab uses manual sync, the Application having an updated revision does not mean the live ConfigMap has changed. Sync intentionally to complete the verification loop.
 
-### 11.2. Thêm một đăng ký billing/dev
+### 11.2. Add a billing/dev registration
 
-Chuẩn bị `workloads/billing/dev` với ConfigMap `billing-settings` trong `file-lab-dev`, rồi thêm `registrations/dev/billing.json` theo cùng hợp đồng:
+Prepare `workloads/billing/dev` with ConfigMap `billing-settings` in `file-lab-dev`, then add `registrations/dev/billing.json` following the same contract:
 
 ```json
 {
@@ -563,70 +563,70 @@ Chuẩn bị `workloads/billing/dev` với ConfigMap `billing-settings` trong `f
 }
 ```
 
-Nếu đang dùng pattern registrations/*/*.json, tập dự kiến tăng thành ba app với `file-billing-dev`. Nếu đang dùng hai path tường minh, file mới chưa thuộc tập chọn; cần sửa phạm vi có chủ đích.
+If using pattern `registrations/*/*.json`, the expected set grows to three apps with `file-billing-dev`. If using two explicit paths, the new file is not yet in the selection set; the scope must be expanded intentionally.
 
-Đối chiếu cả hai tình huống trong preview để thấy dữ liệu và cơ chế chọn file đều quyết định đầu vào.
+Compare both situations in preview to see that both data and file selection mechanism determine input.
 
-### 11.3. Thử lỗi ngoài baseline
+### 11.3. Test errors outside the baseline
 
-Dùng branch/file thử chưa áp dụng để kiểm tra JSON lỗi cú pháp, thiếu field bắt buộc và trùng tên Application. Lưu kết quả từng lớp: parse, render hay kiểm tra tập danh tính.
+Use an unapplied test branch/file to test invalid JSON syntax, missing required fields, and duplicate Application names. Save results per layer: parse, render, or identity-set validation.
 
-Thử một file nested ở vị trí ngoài ý định trong môi trường preview để đối chiếu hành vi glob. Không thêm dữ liệu thử vào nhánh đang được controller dùng nếu nó có thể tạo app thật ngoài phạm vi lab.
+Test a nested file in an unintended location in a preview environment to verify glob behavior. Do not add test data to a branch actively watched by the controller if it could create real apps outside lab scope.
 
-### 11.4. Rename và xóa file cần được xem riêng
+### 11.4. Renaming and deleting files need separate review
 
-Công thức tên hiện tại dùng nội dung application.name/environment, không trực tiếp dùng filename. Rename trong phạm vi vẫn được chọn và giữ nguyên nội dung có thể giữ tên app; nhưng annotation nguồn file đổi.
+The current naming formula uses the contents `application.name`/`environment`, not directly the filename. Renaming within the selected scope while keeping contents unchanged can preserve app name; however, the file-source annotation changes.
 
-Nếu rename làm file rời pattern, hoặc công thức tên dùng path/filename, tác động có thể khác. So sánh tập trước/sau thay vì cho rằng một thao tác tổ chức thư mục không ảnh hưởng triển khai.
+If a rename moves the file outside the pattern, or the naming formula uses path/filename, impact can differ. Compare before/after sets instead of assuming directory reorganization does not affect deployments.
 
-## 12. Xóa file, exclude và lifecycle của Application
+## 12. Deleting files, exclude, and Application lifecycle
 
-File biến mất khỏi revision/phạm vi generator có thể làm Application rời tập mong muốn. Controller có xóa/cập nhật Application hay không còn phụ thuộc chính sách của ApplicationSet.
+A file disappearing from the generator's revision/scope can cause an Application to leave the desired set. Whether the controller deletes/updates the Application depends on the ApplicationSet's policy.
 
-Workload được giữ hoặc bị dọn khi Application/ApplicationSet bị xóa còn liên quan ownerReferences, finalizer và cách xóa. Manual sync hoặc prune false không tự là cam kết bảo vệ mọi tài nguyên trong các đường xóa ấy. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Whether workloads are preserved or cleaned up when an Application/ApplicationSet is deleted also involves `ownerReferences`, finalizers, and deletion method. Manual sync or `prune: false` does not automatically guarantee protecting all resources across those deletion paths. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### Không dùng xóa registration để tạm dừng app
+### Do not delete a registration to pause an app
 
-Nếu muốn ngừng đồng bộ, dùng cơ chế sync phù hợp với nguồn quản lý. Xóa file là thay đổi tập đăng ký, không phải một thao tác pause tương đương.
+If you want to stop syncing, use a sync mechanism appropriate to the management source. Deleting a file changes the registration set, not an equivalent pause action.
 
-Cũng không dùng exclude để giấu lỗi app khỏi danh sách mà chưa xét tác động lifecycle.
+Also do not use `exclude` to hide a broken app from the list without reviewing lifecycle effects.
 
-### Thu hồi theo danh tính đã kiểm kê
+### Retire by inventoried identity
 
-Trước khi bỏ một đăng ký, ghi Application, workload/data, consumer và owner tương ứng. Chọn cách dọn/giữ tài nguyên theo yêu cầu rồi xác nhận nguồn không sinh lại app ngoài ý định.
+Before dropping a registration, record its Application, workloads/data, consumers, and owner. Choose cleanup/preservation actions per requirements and confirm the source does not recreate the app unintentionally.
 
-Khôi phục file không tự khôi phục dữ liệu đã bị xóa hoặc undo side effect của workload. Dữ liệu ứng dụng cần có phương án phục hồi riêng khi phù hợp.
+Restoring a file does not automatically restore deleted data or undo workload side effects. Application data needs its own recovery plan when appropriate.
 
-## 13. Điều tra lỗi theo từng bước của luồng
+## 13. Troubleshooting step by step along the flow
 
-| Quan sát | Điều nên kiểm tra |
+| Observation | What to check |
 |---|---|
-| File mới không được phát hiện | Đã push đúng revision, pattern/exclude, globbing, polling/cache |
-| Repo không đọc được | URL, quyền credential, kết nối và project scope phù hợp |
-| JSON/YAML parse lỗi | Nội dung file thực ở revision controller đọc và schema mong muốn |
-| Thiếu key khi render | Cấu trúc lồng nhau, tên field, Go template và dữ liệu từng đăng ký |
-| App trỏ vào thư mục đăng ký | Có dùng path metadata thay workload path không? |
-| Hai file thành cùng tên app | Công thức metadata.name và toàn bộ bộ tham số |
-| Lấy nhiều file ngoài ý định | Glob cũ/mới, thư mục nested và phạm vi include/exclude |
-| Annotation file đúng nhưng namespace sai | target trong dữ liệu và namespace thật của workload |
-| Application có nhưng workload chưa đổi | Revision/source cuối, manual/auto-sync, policy và operation |
-| Webhook thành công nhưng app không đổi | Event tới đúng webhook ApplicationSet, ref, pattern và reconcile |
-| Xóa/rename file làm app biến mất | Tập kết quả và chính sách lifecycle |
+| New file not discovered | Pushed to right revision, pattern/exclude, globbing, polling/cache |
+| Repo unreadable | URL, credential permissions, connectivity, and appropriate project scope |
+| JSON/YAML parse error | Actual file content at controller-read revision and expected schema |
+| Missing key during render | Nested structure, field names, Go template, and each registration's data |
+| App points to registration directory | Was path metadata used instead of workload path? |
+| Two files produce same app name | `metadata.name` formula and full parameter sets |
+| Unintended files picked up | Legacy/new globbing, nested directories, and include/exclude scope |
+| File annotation right but namespace wrong | `target` in data and workload's actual namespace |
+| Application exists but workload unchanged | Final revision/source, manual/auto-sync, policy, and operation |
+| Webhook succeeds but app unchanged | Event reached right ApplicationSet webhook, ref, pattern, and reconcile |
+| Deleting/renaming file makes app vanish | Resulting set and lifecycle policy |
 
-### Không kết luận từ một lỗi không cùng lớp
+### Do not draw conclusions from an unrelated layer's error
 
-Credential lỗi không chứng minh pattern đã loại file đúng. AppProject chặn sync không chứng minh dữ liệu generator sai. Application chưa sync không chứng minh file chưa được đọc.
+A credential error does not prove the pattern excluded a file properly. An AppProject blocking sync does not prove generator data is wrong. An unsynced Application does not prove the file was not read.
 
-Chọn một đăng ký rồi lần theo Git revision → file được chọn → dữ liệu → Application spec → workload render → resource live. Giữ bằng chứng ở đúng lớp để sửa đúng nguyên nhân.
+Pick one registration and trace Git revision → selected file → data → Application spec → rendered workload → live resource. Keep evidence at the right layer to fix the true root cause.
 
-### Không in dữ liệu nhạy cảm vào bản debug
+### Do not print sensitive data in debug output
 
-Dù file đăng ký không chứa Secret theo thiết kế, log/manifest liên quan có thể chứa thông tin nội bộ hoặc nội dung nguồn. Chỉ thu thập phần cần thiết và dùng quyền truy cập phù hợp cho artifact điều tra.
+Even though registration files do not contain Secrets by design, related logs/manifests can contain internal details or source contents. Collect only what is needed and apply appropriate access controls to investigation artifacts.
 
-Không khắc phục bằng cách nới wildcard project/repo/destination hàng loạt trước khi hiểu lỗi.
+Do not fix issues by broadly loosening project/repo/destination wildcards before understanding the error.
 
-## 14. Kết quả cần đạt
+## 14. Expected outcomes
 
-Bạn cần chỉ ra được file nào được generator chọn, key nào đến từ nội dung file, key nào là metadata path và field nào trong Application sử dụng chúng. Đồng thời phải phân biệt revision dữ liệu với revision workload và kiểm tra cả số lượng lẫn danh tính app được sinh.
+You must be able to show which files were selected by the generator, which keys come from file contents, which keys are path metadata, and which Application fields consume them. You must also distinguish the data revision from the workload revision and verify both the count and identities of generated apps.
 
-Git file generator hiệu quả khi dữ liệu cấu hình có hợp đồng rõ, pattern có phạm vi được kiểm chứng, template dễ đọc và thay đổi đi qua review theo mức quyền. Khi thêm, sửa, rename hoặc xóa file, hãy đánh giá tập Application cuối cùng và vòng đời workload mà tập ấy quản lý.
+The Git file generator is effective when configuration data follows a clear contract, patterns have verified scope, templates are easy to read, and changes go through permission-appropriate review. When adding, editing, renaming, or deleting files, evaluate the final Application set and the lifecycle of workloads that set manages.

@@ -1,21 +1,21 @@
-# Quản lý kết quả theo luồng và tránh giữ toàn bộ đồ thị trong bộ nhớ
+# Managing Results as a Stream and Avoiding Holding the Entire Graph in Memory
 
-Một ứng dụng Java có endpoint xuất lịch sử quan hệ giữa khách hàng, đơn hàng và sản phẩm từ Neo4j. Trên dữ liệu thử với vài chục node, đoạn mã `tx.run(cypher).list()` hoạt động bình thường. Khi production có hàng triệu kết quả, cùng một cách viết có thể đưa toàn bộ `Record`, `Node`, `Relationship` và các `Path` vào heap của JVM, gây GC kéo dài, `OutOfMemoryError` hoặc giữ transaction quá lâu. Nếu câu Cypher còn dùng `collect(p)` hay duyệt đường đi không giới hạn, bộ nhớ **phía database** cũng có thể cạn, ngay cả khi Java đọc `Result` từng record.
+A Java application has an endpoint that exports customer, order, and product relationship history from Neo4j. On test data with a few dozen nodes, `tx.run(cypher).list()` works fine. In production with millions of results, the same code can load every `Record`, `Node`, `Relationship`, and `Path` into the JVM heap, causing long GC pauses, `OutOfMemoryError`, or holding transactions open too long. If the Cypher query also uses `collect(p)` or unbounded path traversals, **database-side memory** can also run out, even if Java reads `Result` one record at a time.
 
-Bài học **“Quản lý kết quả theo luồng và tránh giữ toàn bộ đồ thị trong bộ nhớ”** thuộc chương **Java và Neo4j**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách ứng dụng Java truy cập các mô hình NoSQL document, key–value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j; thực hành lựa chọn driver, thiết kế đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Ở đây, chúng ta tập trung vào **Neo4j Java Driver** và toàn bộ đường dữ liệu từ Cypher tới JVM, HTTP response hoặc job xuất dữ liệu.
+The lesson **"Managing Results as a Stream and Avoiding Holding the Entire Graph in Memory"** belongs to the **Java and Neo4j** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module explores how Java applications access NoSQL document, key–value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j; practicing driver selection, read/write design, indexing, consistency, transactions, scaling, and error handling. Here we focus on the **Neo4j Java Driver** and the full data path from Cypher to JVM, HTTP responses, or export jobs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **server-side query processing**, luồng `Result/Record` qua Bolt, **fetch size**, **buffering ở client** và bộ nhớ của DTO/application.
-- Hiểu khi nào `Result.hasNext()/next()` phù hợp, khi nào `list()` hoặc `collect()` nguy hiểm và cách giữ `Session`/transaction mở trong đúng phạm vi tiêu thụ kết quả.
-- Thiết kế API trả trang có giới hạn, thứ tự ổn định, cursor/keyset; không dùng `LIMIT` hoặc `SKIP` sai ngữ nghĩa.
-- Ánh xạ từng `Record` sang DTO gọn, không giữ toàn bộ object graph và không trả nhầm thuộc tính nhạy cảm.
-- Tổ chức batch export, checkpoint, idempotent sink, timeout/cancellation, reactive backpressure và xử lý lỗi khi đọc hàng triệu record.
-- Kiểm thử giới hạn heap, số record đã đọc, trường hợp khách hàng có hàng triệu cạnh, retry/failover và việc API chỉ xem được dữ liệu tenant đã xác thực.
+- Distinguish **server-side query processing**, `Result/Record` streaming over Bolt, **fetch size**, **client-side buffering**, and DTO/application memory.
+- Know when `Result.hasNext()/next()` fits, when `list()` or `collect()` is dangerous, and how to keep `Session`/transaction open strictly across the result-consumption scope.
+- Design APIs returning bounded pages with deterministic ordering and cursor/keyset pagination, avoiding misusing `LIMIT` or `SKIP`.
+- Map each `Record` to compact DTOs without retaining the whole object graph or accidentally returning sensitive properties.
+- Organize batch exports, checkpoints, idempotent sinks, timeouts/cancellations, reactive backpressure, and error handling when reading millions of records.
+- Test heap limits, record counts read, customers with millions of edges, retries/failover, and strict tenant isolation.
 
-## 1. “Streaming” trong Neo4j có nhiều tầng
+## 1. "Streaming" in Neo4j Involves Multiple Layers
 
-Có ít nhất bốn chỗ có thể giữ dữ liệu:
+Data can accumulate in at least four places:
 
 ```text
 Neo4j storage / indexes
@@ -38,23 +38,23 @@ Neo4j Java Driver Result
        +--> bounded List<Page> / output stream / checkpointed worker
 ```
 
-**Không có mệnh đề “đọc từng Record nên query dùng O(1) bộ nhớ” cho mọi trường hợp.** Chi phí bộ nhớ phụ thuộc cả query plan: `ORDER BY` trên tập lớn, `collect`, `DISTINCT`, `Eager`, một số loại aggregation hoặc variable-length traversal có thể phải giữ trạng thái trung gian tại server trước khi trả record đầu tiên. Bên Java, method `Result.list()` hoặc việc lưu mỗi `Record` vào `ArrayList` sẽ giữ lại dữ liệu, dù Bolt truyền theo batch.
+**There is no universal rule that "reading one Record at a time makes a query O(1) memory."** Memory cost also depends on the query plan: `ORDER BY` over large sets, `collect`, `DISTINCT`, `Eager`, certain aggregations, or variable-length traversals may buffer intermediate state on the server before emitting the first record. On the Java side, `Result.list()` or storing every `Record` in an `ArrayList` retains all data in memory even though Bolt transmits in batches.
 
-| Lớp | Có thể làm phình bộ nhớ | Cách kiểm soát |
+| Layer | What Can Inflate Memory | How to Control |
 | --- | --- | --- |
-| **Cypher execution** | Traversal nổ số đường đi, sort/aggregation/grouping, `collect` | Query shape, index, bounded paths, filter sớm, phân trang |
-| **Driver/Bolt** | Batch quá lớn, nhiều query in-flight, connection buffers | Fetch size, giới hạn concurrency, deadline |
-| **Java mapping** | Giữ `Record`/`Node`/`Path` dài hạn, eager `list()` | DTO scalar nhỏ, xử lý từng record, bounded pages |
-| **Business application** | Cache không giới hạn, tập dedup/merge khổng lồ, JSON response lớn | Cursor, stream sink có backpressure, checkpoint |
-| **HTTP/messaging** | Buffer toàn response, retry khiến dữ liệu trùng, client chậm | Streaming có giới hạn, timeout, idempotent consumer, disconnect handling |
+| **Cypher execution** | Path-exploding traversals, sorts/aggregations/grouping, `collect` | Query shape, indexes, bounded paths, early filters, pagination |
+| **Driver/Bolt** | Oversized batches, too many in-flight queries, connection buffers | Fetch size, concurrency limits, deadlines |
+| **Java mapping** | Long-lived `Record`/`Node`/`Path`, eager `list()` | Small scalar DTOs, per-record processing, bounded pages |
+| **Business application** | Unbounded caches, huge dedup/merge sets, huge JSON responses | Cursors, backpressured stream sinks, checkpoints |
+| **HTTP/messaging** | Buffering full responses, retries duplicating data, slow clients | Bounded streaming, timeouts, idempotent consumers, disconnect handling |
 
-**Hai khái niệm cần tách:** “Driver cung cấp khả năng đọc Result từng record” là tính chất API; “end-to-end streaming với bộ nhớ có giới hạn và backpressure” là một thuộc tính **của toàn pipeline**, phải được thiết kế và kiểm chứng.
+**Two concepts to separate:** "The driver lets you read Result record by record" is an API property; "end-to-end streaming with bounded memory and backpressure" is a **pipeline-wide property** that must be designed and verified.
 
-## 2. Result, Record, Value: API nào làm gì?
+## 2. Result, Record, Value: Which API Does What?
 
-Neo4j Java Driver có `Result` đại diện cho các dòng Cypher còn chờ được tiêu thụ. Mỗi `Record` là **một dòng**; mỗi cột được truy cập qua `Value`. Một record có thể chứa scalar, list, map, node, relationship hoặc path.
+In the Neo4j Java Driver, `Result` represents Cypher rows awaiting consumption. Each `Record` is **one row**; each column is accessed via `Value`. A record may hold scalars, lists, maps, nodes, relationships, or paths.
 
-Ví dụ truy vấn lấy các trường thật sự cần:
+Example query selecting only needed fields:
 
 ```cypher
 MATCH (c:Customer {
@@ -71,7 +71,7 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT $limit;
 ```
 
-Cách đọc tuần tự:
+Sequential consumption:
 
 ```java
 Result result = tx.run(cypher, params);
@@ -83,32 +83,32 @@ while (result.hasNext()) {
     long timestamp = record.get("createdAtMs").asLong();
     String status = record.get("status").asString();
 
-    // Ánh xạ / xử lý, không giữ lại Record vô hạn.
+    // Map / process; never retain Records unboundedly.
 }
 ```
 
-Đây là **snippet nằm trong callback transaction**, nơi `tx`, `cypher` và `params` đã được khai báo; cần import `org.neo4j.driver.Result` và `org.neo4j.driver.Record` trong file Java thực tế. Quan trọng là vòng lặp **tiêu thụ một record tại một thời điểm**. Nhưng nếu trong vòng lặp liên tục `records.add(record)` thì toàn bộ kết quả lại tồn tại trong bộ nhớ ứng dụng.
+This is a **snippet inside a transaction callback** where `tx`, `cypher`, and `params` are already defined; import `org.neo4j.driver.Result` and `org.neo4j.driver.Record` in real Java files. Crucially, the loop **consumes one record at a time**. However, if the loop keeps calling `records.add(record)`, the entire result set still ends up in application memory.
 
-### Những API cần chọn theo cardinality
+### Choosing APIs by Cardinality
 
-| API | Hành vi | Khi nào phù hợp |
+| API | Behavior | When Appropriate |
 | --- | --- | --- |
-| `hasNext()/next()` | Tiêu thụ từng record | Kết quả nhiều dòng cần xử lý có giới hạn |
-| `single()` | Kỳ vọng **đúng một** record | Lookup bằng unique key hoặc aggregate luôn có một dòng |
-| `list()` / `list(mapper)` | Tiêu thụ và gom **toàn bộ** dòng còn lại vào List | Query có giới hạn nhỏ, hoặc kết quả đã biết bounded |
-| `consume()` | Tiêu thụ phần kết quả còn lại và lấy summary | Không cần trả từng record; không phải “bỏ query chưa chạy” |
-| `stream()` | Dạng Java Stream đọc các record theo driver | Chỉ dùng trong scope session/transaction sống, không `collect(toList())` không giới hạn |
-| `keys()` | Danh sách tên cột | Kiểm tra alias/mapper, không phải dữ liệu row |
+| `hasNext()/next()` | Consumes one record at a time | Multi-row results needing bounded processing |
+| `single()` | Expects **exactly one** record | Lookup by unique key or single-row aggregate |
+| `list()` / `list(mapper)` | Consumes and collects **all** remaining rows into a List | Queries with small `LIMIT` or known bounded output |
+| `consume()` | Consumes remaining results and returns summary | No need to return rows; does not mean "skip running query" |
+| `stream()` | Java Stream reading records from driver | Only within an active session/transaction scope; never unbounded `collect(toList())` |
+| `keys()` | List of column names | Verifying aliases/mappers, not row data |
 
-`list()` **không xấu** khi query chỉ có tối đa 20 hoặc 100 record nhỏ. Nó nguy hiểm khi thiếu `LIMIT`, có hàng triệu rows, mỗi record chứa một path lớn hoặc được gọi trong vòng lặp tải tất cả các trang.
+`list()` is **not bad** when a query returns at most 20 or 100 small records. It becomes dangerous without `LIMIT`, with millions of rows, when each record holds a huge path, or when called in a loop loading every page.
 
-### Có cần `Record` sống sau transaction?
+### Should `Record` Outlive the Transaction?
 
-Nên **trả DTO scalar bất biến** ra khỏi transaction. Không để một `Result`/Java Stream còn đang pull records vượt ra khỏi callback mà transaction manager đã kết thúc hoặc session đã đóng. Dù một `Record` đơn lẻ đã được materialize có thể được giữ như một object Java, lưu một triệu `Record` để xử lý sau vẫn là sai mục tiêu bộ nhớ và làm lộ hình dạng dữ liệu Neo4j lên tầng API.
+Return **immutable scalar DTOs** out of transactions. Never pass a `Result` or Java Stream still pulling records outside a callback after the transaction manager finishes or the session closes. Even though a materialized `Record` is a Java object, storing one million `Record` objects for later processing still defeats memory bounds and leaks Neo4j shapes up into the API layer.
 
-## 3. Quản lý vòng đời Driver, Session và transaction khi đọc dài
+## 3. Managing Driver, Session, and Transaction Lifecycles During Long Reads
 
-Một `Driver` thường được tạo một lần theo cấu hình database/identity, quản lý pool và routing. Một `Session` là ngữ cảnh theo **đơn vị công việc**; không chia sẻ nó tùy ý giữa nhiều request/thread đồng thời. Với Java Driver 5.x/6.x theo API sync:
+A `Driver` is typically created once per database/cluster configuration, managing pools and routing. A `Session` is context for a **unit of work**; never share it across concurrent requests/threads. Using the sync API in Java Driver 5.x/6.x:
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -131,7 +131,7 @@ public final class Neo4jDriverFactory {
 }
 ```
 
-Một service có thể inject `Driver` singleton được Spring quản lý và tạo `Session` cho mỗi request hoặc mỗi page/job chunk:
+A service can inject a Spring-managed singleton `Driver` and open a `Session` per request or per page/job chunk:
 
 ```java
 import org.neo4j.driver.AccessMode;
@@ -162,12 +162,12 @@ try (Session session = driver.session(
 }
 ```
 
-Đoạn mã này là **một đoạn bên trong class/method** đã có `driver`, `database` và `tenantId`. Nó trả tối đa 50 ID, đã ánh xạ **trong callback**. `withFetchSize(128)` là cấu hình hướng dẫn cách driver lấy kết quả theo batch, **không phải** giới hạn tổng số records trả hoặc giới hạn kích thước heap tuyệt đối.
+This snippet belongs **inside a class/method** providing `driver`, `database`, and `tenantId`. It returns at most 50 IDs, mapped **inside the callback**. `withFetchSize(128)` guides how the driver fetches result batches; it is **not** a total record limit or an absolute heap cap.
 
-### Điều không nên làm
+### What Not to Do
 
 ```java
-// SAI: trả Result còn phụ thuộc transaction/session đã hết vòng đời.
+// WRONG: returning a Result tied to an expired transaction/session.
 public Result unsafeQuery() {
     try (Session session = driver.session()) {
         return session.executeRead(tx ->
@@ -176,13 +176,13 @@ public Result unsafeQuery() {
 }
 ```
 
-Về mặt lifecycle, transaction callback đã kết thúc; `Result` chưa được tiêu thụ hết và session sẽ đóng. Driver có thể cần pull thêm records từ server khi caller gọi `next()`; hành vi không có hợp đồng streaming an toàn ngoài scope này. Query còn quét toàn graph, không tenant scope và không có giới hạn.
+Life-cycle-wise, the transaction callback has ended, `Result` has not been fully consumed, and the session is closing. The driver may need to pull additional records from the server when the caller invokes `next()`; there is no safe streaming contract outside that scope. The query also scans the entire graph without tenant scoping or bounds.
 
-**Một ranh giới giao dịch phải sở hữu vòng đời tiêu thụ kết quả.** Với API list, đọc một trang bounded rồi đóng session. Với export dài, cân nhắc nhiều transaction/read pages nối bằng cursor thay vì giữ một transaction mở qua hàng triệu record và qua từng thao tác mạng chậm.
+**A transaction boundary must own the result-consumption lifecycle.** For list APIs, read one bounded page and close the session. For long exports, prefer multiple cursor-chained transactions/read pages over keeping one transaction open across millions of records and slow network I/O.
 
-## 4. Fetch size không phải LIMIT, cũng không phải backpressure toàn hệ thống
+## 4. Fetch Size Is Neither LIMIT Nor System-Wide Backpressure
 
-Neo4j Driver dùng cơ chế pull/fetch theo protocol và cấu hình như `SessionConfig.withFetchSize(...)` trên những phiên bản hỗ trợ. Giả sử:
+The Neo4j Driver uses a protocol pull/fetch mechanism configured via options such as `SessionConfig.withFetchSize(...)` in supporting versions. Suppose:
 
 ```text
 Cypher query returns 1,000,000 rows
@@ -190,28 +190,28 @@ Fetch size configured: 128
 Java code calls hasNext()/next()
 ```
 
-Driver có thể yêu cầu/nhận các nhóm record cỡ phù hợp với cấu hình, thay vì cần giữ 1 triệu record trong JVM trước khi đọc. Nhưng:
+The driver can request/receive record chunks matching the fetch size rather than buffering 1 million records in the JVM up front. However:
 
-1. **Số record của query không giảm**: muốn chỉ lấy 50 dòng phải dùng `LIMIT 50` với query shape đúng.
-2. **Mỗi record vẫn có thể lớn**: một path dài có hàng nghìn phần tử có thể nặng hơn 128 DTO nhỏ.
-3. **Bộ nhớ server không được giới hạn bởi fetch size**: `Sort`, aggregation hoặc `collect` có thể cần state trung gian rất lớn.
-4. **Fetch size rất nhỏ** có thể tăng số vòng trao đổi và overhead; rất lớn có thể tăng client buffering.
-5. **Nhiều query song song** có thể đồng thời giữ nhiều batch và làm tải heap vượt dự kiến.
-6. **Network/application buffering** ở các tầng tiếp theo vẫn có thể phá mục tiêu end-to-end streaming.
+1. **Total query rows do not shrink**: to return only 50 rows, use `LIMIT 50` with an appropriate query shape.
+2. **Each individual record can still be huge**: one long path with thousands of elements can outweigh 128 small DTOs.
+3. **Server memory is not bounded by fetch size**: `Sort`, aggregation, or `collect` can still retain massive intermediate state.
+4. **Tiny fetch sizes** increase round trips and overhead; huge fetch sizes increase client buffering.
+5. **Concurrent queries** can simultaneously hold many in-flight batches and exceed heap expectations.
+6. **Network/application buffering** downstream can still break end-to-end streaming goals.
 
-Ví dụ minh họa:
+Illustrative comparison:
 
-| Fetch size | Số row toàn query | Kết luận phù hợp |
+| Fetch Size | Total Query Rows | Appropriate Conclusion |
 | --- | ---: | --- |
-| 32 | 1.000.000 | Driver có thể lấy từng nhóm nhỏ nhưng tổng kết quả vẫn rất lớn |
-| 128 | 1.000.000 | Cân bằng phải đo theo RTT, payload và mức đồng thời |
-| 2.000 | 1.000.000 | Giảm số lượt fetch nhưng mỗi batch có thể tốn nhiều RAM |
-| 128 + `LIMIT 50` | ≤ 50 | Tổng records có giới hạn ở query layer |
-| 128 + `collect(allPaths)` | Có thể một record cực lớn | Fetch size không sửa được kích thước value server trả |
+| 32 | 1,000,000 | Driver pulls small batches, yet total result work stays huge |
+| 128 | 1,000,000 | Balance must be measured against RTT, payload, and concurrency |
+| 2,000 | 1,000,000 | Fewer fetch round trips, though each batch consumes more RAM |
+| 128 + `LIMIT 50` | ≤ 50 | Total records bounded at the query layer |
+| 128 + `collect(allPaths)` | Possibly one giant record | Fetch size cannot shrink the single giant value returned by server |
 
-**Không có một fetch size tối ưu chung**. Đo P95/P99, heap, GC pauses, số row/record bytes, network RTT, pool wait và tải server; định nghĩa concurrency và SLO rồi chọn.
+**There is no universally optimal fetch size.** Measure P95/P99, heap, GC pauses, row/record bytes, network RTT, pool waits, and server load; define concurrency and SLOs, then tune.
 
-### Fetch size trong kết quả có một record lớn
+### Fetch Size When a Query Returns One Huge Record
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, customerId: $customerId})
@@ -219,15 +219,15 @@ MATCH (o:Order)-[:PLACED_BY]->(c)
 RETURN collect(o) AS everyOrder;
 ```
 
-Dù chỉ có **một `Record`**, cột `everyOrder` là list chứa mọi order. Driver vẫn phải materialize list value lớn; server cũng phải thu thập nó. **Một record không đồng nghĩa một lượng bộ nhớ nhỏ.**
+Even with **one `Record`**, column `everyOrder` is a list holding every order. The driver still materializes that huge list value, and the server still collects it. **One record does not mean small memory usage.**
 
-## 5. Query shape: tránh tạo toàn đồ thị trong một kết quả
+## 5. Query Shape: Avoid Materializing the Entire Graph in One Result
 
-Một query có thể nổ dữ liệu ngay từ server trước khi Java có cơ hội “stream”.
+A query can explode data on the server before Java ever gets to "stream."
 
-### 5.1. Trả scalar thay vì node/path khi không cần
+### 5.1. Return Scalars Instead of Nodes/Paths When Unneeded
 
-**Nên cho danh sách đơn:**
+**Good for an order list:**
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, customerId: $customerId})
@@ -241,7 +241,7 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT 50;
 ```
 
-**Không nên cho cùng API:**
+**Bad for the same API:**
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, customerId: $customerId})
@@ -249,9 +249,9 @@ MATCH p=(o:Order)-[:PLACED_BY]->(c)
 RETURN collect(p) AS allPaths;
 ```
 
-Query thứ hai có thể gom một số lượng path rất lớn và trả về những node/relationship properties mà client không cần. Với graph projection từ MongoDB hoặc Cassandra, đừng biến Neo4j thành cách tải toàn bộ read model vào một Java object duy nhất.
+The second query can collect massive paths and return node/relationship properties the client does not need. For a graph projection fed from MongoDB or Cassandra, never turn Neo4j into a way to dump the entire read model into one Java object.
 
-### 5.2. Variable-length paths cần giới hạn số hop và loại quan hệ
+### 5.2. Variable-Length Paths Must Bound Hops and Relationship Types
 
 ```cypher
 MATCH p=(start:Customer {
@@ -263,30 +263,30 @@ RETURN p
 LIMIT 50;
 ```
 
-Đã giới hạn 1–3 hops và 50 paths trả về. Nhưng nếu một node có degree cực lớn, số path tiềm năng vẫn tăng nhanh; `LIMIT` **không bảo đảm** server chỉ duyệt 50 paths hoặc không tốn memory. Những intermediate nodes cũng có thể thuộc tenant khác nếu graph tồn tại cross-tenant edges; cần policy kiểm tra **cả đường đi**, không chỉ điểm đầu/cuối.
+This bounds hops to 1–3 and output to 50 paths. Yet if a node has huge degree, potential paths grow rapidly; `LIMIT` **does not guarantee** the server touches only 50 paths or uses little memory. Intermediate nodes could also belong to other tenants if cross-tenant edges exist; enforce policies checking **the entire path**, not just endpoints.
 
-Nếu use case chỉ cần ID của node đích, trả `other.customerId` thay vì `p`. Nếu cần thống kê độ dài đường đi, có thể trả scalar `length(p)` theo query phù hợp. Cần đánh giá index cho node bắt đầu, cardinality của quan hệ và giới hạn thời gian.
+If the use case only needs target node IDs, return `other.customerId` instead of `p`. If it needs path lengths, return scalar `length(p)` with an appropriate query. Evaluate start-node indexes, relationship cardinality, and timeouts.
 
-### 5.3. Các operator có thể làm streaming bớt hiệu quả
+### 5.3. Operators That Can Hurt Streaming Efficiency
 
-| Cypher pattern/operator | Rủi ro cần lưu ý |
+| Cypher Pattern / Operator | Risk to Watch |
 | --- | --- |
-| `ORDER BY` trên hàng triệu rows | Sort có thể giữ nhiều dữ liệu trước khi trả trang |
-| `DISTINCT` trên tập lớn | Dedup có thể cần state đáng kể |
-| `collect(...)` | Tập hợp nhiều giá trị vào một list |
-| `count(...)`/aggregation | Có thể cần duyệt lượng lớn dữ liệu trước khi trả một dòng |
-| `UNWIND` từ list tham số quá lớn | Client đã phải tạo list lớn trước khi gửi; server xử lý nhiều rows |
-| `MATCH p=(a)-[*]->(b)` | Tổ hợp paths có thể nổ nếu thiếu bound |
-| `OPTIONAL MATCH` nhiều nhánh 1:N | Nhân số dòng trung gian nếu join shape không kiểm soát |
-| `RETURN n` | Chuyển toàn bộ properties thay vì DTO field được whitelist |
+| `ORDER BY` over millions of rows | Sorting may buffer vast data before yielding a page |
+| `DISTINCT` over large sets | Deduplication can require significant state |
+| `collect(...)` | Aggregates many values into a single list |
+| `count(...)` / aggregation | May scan large subgraphs before emitting one row |
+| `UNWIND` from a huge list parameter | Client already allocates a huge list; server processes many rows |
+| `MATCH p=(a)-[*]->(b)` | Combinatorial path explosion without bounds |
+| Multiple 1:N `OPTIONAL MATCH` branches | Multiplies intermediate row cardinality on unguarded joins |
+| `RETURN n` | Transfers all properties instead of whitelisted DTO fields |
 
-Dùng `EXPLAIN` trên query và `PROFILE` ở môi trường thích hợp để xem plan, rows, dbHits và memory. `PROFILE` **thực thi query**; không áp dụng vô tư cho câu viết/xóa dữ liệu production.
+Use `EXPLAIN` on queries and `PROFILE` in appropriate environments to inspect plans, rows, dbHits, and memory. `PROFILE` **executes the query**; never run it carelessly on production write/delete statements.
 
-## 6. Trang kết quả bounded: ví dụ Java đọc Record rồi trả DTO
+## 6. Bounded Result Pages: Java Reading Records into DTOs
 
-Với API web, lựa chọn an toàn thường là trả một **trang nhỏ**, chẳng hạn 20–100 đơn, thay vì mở stream vô hạn nối trực tiếp vào response của từng client.
+For web APIs, the safe choice is usually returning a **small page**, such as 20–100 orders, instead of piping an unbounded stream directly into every client response.
 
-Schema dự kiến có:
+Expected schema includes:
 
 ```cypher
 CREATE CONSTRAINT order_key IF NOT EXISTS
@@ -294,7 +294,7 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ```
 
-Đọc một trang danh sách trong tenant:
+Reading one tenant-scoped page:
 
 ```java
 import java.util.ArrayList;
@@ -367,22 +367,22 @@ public final class Neo4jOrderPageReader {
 }
 ```
 
-Đặc điểm của ví dụ:
+Key characteristics:
 
-- `Result` được tiêu thụ hoàn toàn **bên trong** transaction callback và session scope.
-- Kết quả đã ánh xạ thành `OrderRow` chỉ có ba trường scalar, không trả node/relationship thô.
-- `LIMIT` được giới hạn ở server; `ArrayList` có dung lượng tối đa theo trang nếu query đúng.
-- `authorizedTenant` là tenant backend xác thực/ủy quyền, không phải giá trị được tin trực tiếp từ client.
-- `createdAtMs` là một **integer timestamp** có hợp đồng thống nhất giữa nguồn và graph; nếu dữ liệu dùng Neo4j `datetime`, phải đổi mapper/kiểu cho phù hợp.
-- Kết quả một trang không tự chứng minh query nhanh; `ORDER BY` có thể sort nhiều order nếu index/plan không phù hợp.
+- `Result` is consumed completely **inside** the transaction callback and session scope.
+- Results are mapped into `OrderRow` with just three scalar fields, returning no raw nodes/relationships.
+- `LIMIT` is enforced at the server; `ArrayList` capacity is bounded by page size.
+- `authorizedTenant` comes from backend authentication/authorization, never trusted directly from client input.
+- `createdAtMs` is an **integer timestamp** agreed between source and graph; if stored as Neo4j `datetime`, adapt the mapper/type accordingly.
+- Returning one page does not prove the query is fast; `ORDER BY` can still sort many orders without an appropriate index/plan.
 
-**Không biến đoạn mã thành export nhiều triệu bản ghi** bằng cách đổi `LIMIT 100` thành `LIMIT 10000000` hoặc gọi `list()` không bound. Nếu API cần chuyển trang, bổ sung cursor/keyset.
+**Never turn this into a multi-million-record export** by changing `LIMIT 100` to `LIMIT 10000000` or calling unbounded `list()`. If the API needs paging, add cursor/keyset pagination.
 
-## 7. Phân trang: SKIP/LIMIT và keyset/cursor
+## 7. Pagination: SKIP/LIMIT vs. Keyset/Cursor
 
-### 7.1. Vì sao SKIP lớn không phải giải pháp dài hạn?
+### 7.1. Why Is Large SKIP Not a Long-Term Solution?
 
-Một API có thể dùng:
+An API might use:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId})
@@ -392,11 +392,11 @@ SKIP $offset
 LIMIT $limit;
 ```
 
-Khi `offset=1_000_000`, server có thể phải xử lý/loại bỏ rất nhiều hàng trước khi trả 20 hàng. Hơn nữa, nếu đơn mới được thêm vào giữa hai lần request, thứ tự theo offset có thể dịch chuyển dẫn đến lặp/thiếu record. `SKIP` phù hợp cho các trang nông với dữ liệu nhỏ, không phải cursor ổn định cho lịch sử lớn.
+At `offset=1_000_000`, the server may process and discard huge numbers of rows before returning 20. Moreover, if new orders arrive between requests, offset positions shift, causing duplicate or skipped records. `SKIP` suits shallow pages on small datasets, not stable cursors over large histories.
 
-### 7.2. Keyset theo thứ tự có khóa phụ duy nhất
+### 7.2. Keyset Pagination with a Unique Tie-Breaker
 
-Dùng thứ tự `(createdAtMs DESC, orderId ASC)`. Nếu trang trước kết thúc ở `(1700001000000, "O-017")`, trang sau cần các bản ghi đứng **sau** tuple đó:
+Use ordering `(createdAtMs DESC, orderId ASC)`. If the previous page ended at `(1700001000000, "O-017")`, the next page needs records coming **after** that tuple:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId})
@@ -414,13 +414,13 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT $fetchLimit;
 ```
 
-Vì thứ tự ngày giảm dần, record có timestamp **nhỏ hơn** nằm sau cursor; với timestamp bằng nhau, `orderId` **lớn hơn** nằm sau do orderId tăng dần. Đây là một bất biến cần test, nhất là ở ranh giới timestamp trùng.
+Because timestamps are descending, records with **smaller** timestamps follow the cursor; on equal timestamps, **larger** `orderId` values follow because `orderId` is ascending. Test this invariant carefully, especially on equal-timestamp boundaries.
 
-**Điều kiện đúng:** `orderId` phải duy nhất trong tenant và cùng collation/kiểu so sánh có quy ước ổn định. Nếu `createdAtMs` có null hoặc thay đổi sau khi tạo, cần sửa mô hình/cursor. Nếu query còn lọc theo `status` hay customer, cursor phải gắn với chính filter đó; đổi filter giữa các trang sẽ thay đổi tập kết quả.
+**Correctness prerequisites:** `orderId` must be unique within the tenant with consistent collation/comparison semantics. If `createdAtMs` can be null or mutated after creation, adjust the model/cursor. If the query also filters by `status` or customer, bind the cursor to that exact filter; changing filters mid-pagination alters the result set.
 
-### 7.3. Java repository có next cursor và lookahead
+### 7.3. Java Repository with Next Cursor and Lookahead
 
-Ví dụ đầy đủ, tạo **hai query shape cố định** để trang đầu không phải nhét một điều kiện `$cursor IS NULL` vào mọi request:
+Complete example using **two fixed query shapes** so page one never mixes `$cursor IS NULL` checks into every request:
 
 ```java
 import java.util.ArrayList;
@@ -526,22 +526,22 @@ public final class Neo4jKeysetOrders {
 }
 ```
 
-Trong ví dụ, query trả không quá `pageSize+1` record, do đó object Java trong một lần đọc có giới hạn. `Cursor` ở đây là **đối tượng nội bộ**; khi đưa cursor ra HTTP, phải mã hóa/ký và gắn với tenant, filter, thứ tự, thời hạn. Không cho client sửa cursor để vượt quyền hoặc trộn cursor giữa các truy vấn.
+In this example, the query returns at most `pageSize+1` records, keeping Java allocations per read bounded. `Cursor` here is an **internal type**; when exposing cursors over HTTP, encrypt/sign them and bind them to tenant, filters, ordering, and expiration. Never let clients alter cursors to bypass permissions or cross queries.
 
-**Lưu ý:** ví dụ giả định tất cả `Order` có `orderId`, `createdAtMs`, `status` đúng kiểu và `orderId` bất biến. Với dữ liệu legacy thiếu field, mapper cần xử lý lỗi/đối soát; không ngầm bỏ hàng rồi báo số liệu đầy đủ.
+**Note:** the example assumes all `Order` nodes have valid `orderId`, `createdAtMs`, `status` types and an immutable `orderId`. For legacy data missing fields, handle/reconcile mapping errors rather than silently skipping rows and reporting complete totals.
 
-### 7.4. Keyset không tự tạo snapshot nhất quán qua nhiều request
+### 7.4. Keyset Pagination Does Not Automatically Create a Multi-Request Snapshot
 
-Trang 1 và trang 2 là hai giao dịch đọc ở **hai thời điểm khác nhau**. Nếu một order bị sửa `createdAtMs` hoặc deleted, các trang có thể thiếu/đổi thứ tự; nếu order mới được thêm, nó có thể không nằm trong những trang cũ. Với export cần một “tập dữ liệu cố định”, phải có:
+Page 1 and page 2 are two read transactions at **two different points in time**. If an order has `createdAtMs` modified or is deleted, pages can miss or reorder items; newly inserted orders may not appear in earlier pages. When an export needs a "fixed dataset," enforce:
 
-- Watermark/cutoff ổn định, ví dụ chỉ lấy record được tạo trước `exportStartedAt` và không đổi khóa sort.
-- Chính sách soft delete/update khi đang xuất.
-- Cách chống trùng bằng business key và checkpoint; có thể cần audit/reconcile sau export.
-- Nếu yêu cầu snapshot thực sự bất biến trong thời gian dài, cân nhắc cơ chế snapshot/export hoặc kiến trúc chuyên dụng thay vì giữ một transaction Neo4j suốt hàng giờ.
+- A stable watermark/cutoff, e.g., reading only records created before `exportStartedAt` with immutable sort keys.
+- Soft-delete/update policies during export.
+- Deduplication by business key and checkpoints; possibly post-export audit/reconciliation.
+- If a long-lived immutable snapshot is truly required, use dedicated snapshot/export architectures instead of holding one Neo4j transaction open for hours.
 
-## 8. Pagination với graph traversal nhiều quan hệ
+## 8. Pagination with High-Degree Graph Traversals
 
-Khách hàng có một triệu order relationships. Query:
+Suppose a customer has one million order relationships. Query:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, customerId: $customerId})
@@ -552,17 +552,17 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT $limit;
 ```
 
-Trả ít record cho Java, nhưng database có thể phải **duyệt nhiều relationship và sort** trước khi lấy top-N. Unique constraint trên `Customer(tenantId,customerId)` giúp tìm đúng khách, **không mặc nhiên tối ưu** việc sắp xếp tất cả đơn kề một node degree cao.
+It returns few records to Java, yet the database may have to **traverse many relationships and sort** before picking top-N. A unique constraint on `Customer(tenantId,customerId)` locates the customer fast, **not automatically optimizing** sorting every order adjacent to a high-degree node.
 
-Một số hướng thiết kế:
+Design options:
 
-1. Nếu danh sách đơn theo khách là API trọng yếu, bổ sung **access-path/index/read model** phù hợp (ví dụ khóa customer/tenant và timestamp trên `Order`) nếu nghiệp vụ cho phép.
-2. Bắt đầu từ `Order` đã được index phù hợp thay vì mở rộng toàn bộ cạnh của customer hot rồi sort; thử query shape và kiểm tra plan.
-3. Giữ graph traversal cho use case quan hệ thực sự cần thiết, có giới hạn theo hop/loại cạnh.
-4. Dùng mô hình summary/bucket theo thời gian cho quan hệ lịch sử cực lớn nếu phù hợp.
-5. Đo worst-case khách có degree cao, không chỉ khách trung bình.
+1. If customer order listing is a critical API, add an appropriate **access path / index / read model** (e.g., tenant+customer key and timestamp on `Order`) if business logic allows.
+2. Start from indexed `Order` nodes rather than expanding all edges of a hot customer and sorting; test query shapes and plans.
+3. Reserve graph traversals for genuine relationship queries with hop/type bounds.
+4. Use time-bucketed summary models for massive historical relationships if suitable.
+5. Benchmark worst-case high-degree customers, not just average customers.
 
-Một query bắt đầu từ Order:
+A query starting from Order:
 
 ```cypher
 MATCH (o:Order {
@@ -575,23 +575,23 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT $limit;
 ```
 
-Nó đòi `Order.customerId` được lưu **như property dẫn xuất** và index/query shape phù hợp; đây là trade-off denormalization để phục vụ một đường đọc quan trọng. Đừng copy property tràn lan nếu không có chiến lược cập nhật và kiểm soát dữ liệu lệch. Kiểm tra index bằng `EXPLAIN/PROFILE`; không tự kết luận query thứ hai luôn nhanh hơn.
+This requires storing `Order.customerId` **as a derived property** with matching indexes/query shape; it is a denormalization trade-off to serve a critical read path. Never copy properties broadly without an update strategy and drift checks. Verify index usage via `EXPLAIN/PROFILE` rather than assuming the second query is always faster.
 
-### Mối quan hệ trùng làm tăng số record
+### Duplicate Relationships Inflate Record Counts
 
-Nếu một `Order` có hai relationship `PLACED_BY` tới cùng `Customer`, query traversal có thể trả hai record cho cùng một đơn. `LIMIT 20` khi đó giới hạn **20 dòng kết quả traversal**, không nhất thiết là 20 đơn khác nhau. Cần sửa data integrity ở nguồn; `DISTINCT` có thể giúp hiển thị nhưng có chi phí dedup và không thay thế ràng buộc nghiệp vụ.
+If an `Order` has two `PLACED_BY` relationships to the same `Customer`, a traversal query returns two rows for that single order. `LIMIT 20` then caps **20 traversal rows**, not necessarily 20 distinct orders. Fix data integrity at the source; `DISTINCT` can help display results yet adds dedup cost and does not replace domain invariants.
 
-## 9. Stream ra HTTP hay xuất file: phải giữ backpressure và giới hạn tài nguyên
+## 9. Streaming to HTTP or Exporting Files: Preserve Backpressure and Resource Limits
 
-Một API `GET /orders/export` có thể muốn gửi nhiều bản ghi dạng NDJSON/CSV. Có ba chiến lược chính:
+An `GET /orders/export` API may emit many records as NDJSON/CSV. There are three main strategies:
 
-| Chiến lược | Phù hợp | Rủi ro |
+| Strategy | Best For | Risks |
 | --- | --- | --- |
-| **Trả trang bounded** | API web thông thường | Client phải chuyển trang; cursor semantics cần rõ |
-| **Đọc từng Record trong một transaction rồi ghi stream** | Export ngắn, sink nhanh và được giám sát | Transaction giữ lâu nếu client chậm; disconnect/side effect khó xử lý |
-| **Job export theo các trang có checkpoint** | Hàng triệu record, dễ retry/resume | Cần event ID, watermark, thứ tự, đối soát và nơi lưu checkpoint |
+| **Bounded paginated responses** | Normal web APIs | Client must paginate; cursor semantics must be clear |
+| **Streaming Record-by-Record in one transaction** | Short exports with fast, monitored sinks | Holds transaction open if client is slow; disconnect/side effects hard to handle |
+| **Checkpointed paged export job** | Millions of records, easy retry/resume | Needs event IDs, watermarks, ordering, reconciliation, and checkpoint store |
 
-Với lượng dữ liệu lớn, job theo trang thường là lựa chọn dễ kiểm soát hơn:
+For large volumes, paged jobs are usually easier to control:
 
 ```text
 Export command (exportId, tenant, filter, watermark)
@@ -612,7 +612,7 @@ Read next page ...
                        with dedup/reconciliation
 ```
 
-### Pseudocode Java cho job có checkpoint
+### Java Pseudocode for a Checkpointed Job
 
 ```java
 Cursor cursor = checkpointStore.load(exportId);
@@ -626,11 +626,11 @@ while (true) {
         break;
     }
 
-    // Sink phải định danh dòng theo exportId + businessId/version,
-    // hoặc có một protocol ghi có thể resume mà không nhân bản.
+    // Sink must identify rows by exportId + businessId/version,
+    // or support a resumable write protocol without duplication.
     sink.writeAndConfirm(exportId, page.items());
 
-    // Lưu checkpoint sau khi sink xác nhận.
+    // Save checkpoint after sink confirmation.
     checkpointStore.save(exportId, page.nextCursor());
 
     if (page.nextCursor() == null) {
@@ -641,17 +641,17 @@ while (true) {
 }
 ```
 
-Đây là **pseudocode** minh họa giao thức; `Cursor`, `Page`, `checkpointStore`, `sink` là các abstraction của ứng dụng, không phải class sẵn có trong Java Driver. Nếu worker chết **sau khi sink ghi nhưng trước checkpoint**, trang có thể được ghi lại. Vì vậy cần **idempotent sink**, object names/record IDs ổn định hoặc protocol ghi chunk/commit để chống trùng; thứ tự lưu checkpoint một mình không tạo exactly-once xuyên Neo4j và object storage.
+This is **pseudocode** illustrating the protocol; `Cursor`, `Page`, `checkpointStore`, and `sink` are application abstractions, not built-in Java Driver classes. If the worker crashes **after writing to the sink but before saving the checkpoint**, that page may be written again. Hence you need an **idempotent sink**, stable object names/record IDs, or a chunk/commit protocol; checkpoint ordering alone does not give exactly-once across Neo4j and object storage.
 
-### Vì sao không gửi email/Kafka trong executeRead callback?
+### Why Not Send Emails or Kafka Messages Inside an executeRead Callback?
 
-Managed transaction function như `session.executeRead(tx -> ...)` có thể được driver gọi lại khi gặp một số transient failures. Nếu callback đồng thời phát email hoặc ghi Kafka từng record, một lần retry có thể **phát lại side effect**. Ngoài ra, nếu HTTP client ngắt kết nối giữa một transaction dài, kết quả chưa được nhận trọn nhưng giao dịch có thể đã được thực thi một phần về mặt đọc và sink đã gửi một phần.
+Managed transaction functions like `session.executeRead(tx -> ...)` can be re-invoked by the driver on eligible transient failures. If the callback simultaneously sends emails or writes to Kafka per record, a retry can **replay side effects**. Furthermore, if an HTTP client disconnects mid-transaction, the response is incomplete while the read transaction already ran partially and the sink already emitted partial items.
 
-Hướng an toàn: callback **chỉ đọc và map một trang bounded**, sau khi callback thành công mới đưa trang cho sink có idempotency. Nếu cần streaming trực tiếp vì latency/memory, phải định nghĩa cancellation, retry, partial response và cơ chế tách rời side effects từ transaction.
+Safe approach: let the callback **only read and map one bounded page**, and pass the page to an idempotent sink only after the callback returns cleanly. If direct streaming is truly needed for latency/memory, explicitly design cancellation, retries, partial responses, and separation of side effects from transactions.
 
-## 10. Reactive streaming và backpressure: hiểu hợp đồng, không trộn API
+## 10. Reactive Streaming and Backpressure: Understand the Contract, Do Not Mix APIs
 
-Neo4j Java Driver có các giao diện đồng bộ, async và reactive theo phiên bản driver; Spring Data Neo4j có thể bổ sung repository/reactive abstraction tùy starter và version. **Không** suy ra rằng một method trả `Flux<Record>` luôn giữ bộ nhớ có giới hạn: source phải thực sự hỗ trợ nhu cầu downstream, query phải không materialize khối lớn, và các operators trong Java không được thu thập hết dữ liệu.
+The Neo4j Java Driver provides sync, async, and reactive interfaces depending on driver version; Spring Data Neo4j may add reactive repository abstractions depending on starter/version. **Never** assume a method returning `Flux<Record>` automatically bounds memory: the source must honor downstream demand, the query must not materialize large state, and Java operators must not buffer everything.
 
 ```text
 Reactive Neo4j record publisher
@@ -669,37 +669,37 @@ limitRate / bounded buffering / sink with demand
 HTTP NDJSON or async export consumer
 ```
 
-Các lỗi dễ gặp:
+Common mistakes:
 
-- `collectList()` hoặc `buffer(Integer.MAX_VALUE)` trên stream hàng triệu record làm mất ưu điểm streaming.
-- `flatMap(...)` với concurrency cao có thể tạo hàng nghìn truy vấn Neo4j độc lập (N+1), tăng connection pool pressure.
-- `publishOn(...)`/scheduler không tự làm phép đọc server nhanh hơn; cần đo overhead/chuyển luồng.
-- Ngắt subscription mà không close/terminate session/transaction đúng cách có thể giữ tài nguyên tới timeout.
-- Backpressure ở Reactor **không** giới hạn số intermediate rows mà một `ORDER BY/collect` tại server đã tạo.
-- Nếu dùng imperative `session.executeRead` rồi bọc `Flux.fromIterable(result.list())`, toàn bộ kết quả đã được load vào RAM **trước** khi có backpressure.
+- `collectList()` or `buffer(Integer.MAX_VALUE)` over millions of records defeats streaming.
+- High-concurrency `flatMap(...)` can trigger thousands of independent Neo4j queries (N+1), spiking connection pool pressure.
+- `publishOn(...)`/schedulers do not speed up server reads; measure thread-switching overhead.
+- Cancelling a subscription without properly closing/terminating the session/transaction can hold resources until timeout.
+- Reactor backpressure **does not** bound intermediate rows built by a server-side `ORDER BY/collect`.
+- Wrapping imperative `session.executeRead` with `Flux.fromIterable(result.list())` already loads all results into RAM **before** backpressure engages.
 
-### Vòng đời reactive phải bao quanh subscription
+### Reactive Lifecycles Must Wrap the Subscription
 
-Một design đúng đảm bảo:
+A sound design ensures:
 
-1. Tạo session khi subscription bắt đầu, không mở tại lúc dựng pipeline rồi để đó.
-2. Query, records và DTO mapping nằm trong scope quản lý session/transaction tương ứng.
-3. Khi hoàn tất, lỗi hoặc cancel, đóng/giải phóng session và tài nguyên.
-4. Không subscribe phụ bên trong mapper, không chia sẻ một session giữa nhiều subscription độc lập.
-5. Có giới hạn concurrency, request rate, timeout tổng, retry policy và kích thước buffer.
-6. Với callback có retry, không đưa side effect không idempotent vào trong cùng callback.
+1. Opening the session when subscription begins, not when constructing the pipeline.
+2. Query, records, and DTO mapping stay inside the corresponding session/transaction lifecycle.
+3. On completion, error, or cancellation, closing/releasing the session and resources.
+4. No inner sub-subscriptions inside mappers, and never sharing one session across independent subscriptions.
+5. Bounding concurrency, request rates, overall timeouts, retry policies, and buffer sizes.
+6. With retryable callbacks, placing no non-idempotent side effects inside the callback.
 
-Đây là yêu cầu thiết kế độc lập với cú pháp cụ thể. **Tên API reactive** giữa những nhánh driver/framework có thể khác; khi triển khai hãy dùng đúng dependency/phiên bản đã chọn và integration test cancellation/resource cleanup, không sao chép một snippet không tương thích.
+These design rules are syntax-independent. **Reactive API names** differ across driver/framework lines; when implementing, use your chosen dependency version and integration-test cancellation and resource cleanup rather than copying incompatible snippets.
 
-### Async cũng không tự đồng nghĩa streaming
+### Async Does Not Automatically Mean Streaming
 
-API async có thể trả `CompletionStage` hoặc một result cursor theo version. Nếu callback gọi phương thức materialize mọi record thành list rồi mới hoàn tất future, heap vẫn tăng theo tổng dữ liệu. Kiểm soát **số lượng request đồng thời và mức materialization** quan trọng hơn việc chỉ đổi tên từ sync sang async.
+Async APIs can return `CompletionStage` or a result cursor depending on version. If a callback materializes all records into a list before completing the future, heap usage still scales with total data. Controlling **concurrent requests and materialization depth** matters more than simply renaming sync to async.
 
-## 11. Timeout, cancellation, retry và “đã gửi một phần kết quả”
+## 11. Timeouts, Cancellation, Retries, and "Partial Results Already Sent"
 
-### 11.1. Khi API response mới gửi được một phần
+### 11.1. When an API Response Has Sent Only Part of Its Output
 
-Ví dụ HTTP NDJSON:
+Example HTTP NDJSON:
 
 ```text
 {"orderId":"O-1","status":"PAID"}
@@ -707,60 +707,60 @@ Ví dụ HTTP NDJSON:
 <connection closed before O-3>
 ```
 
-Client chỉ nhận một phần kết quả. Server không thể “thu hồi” hai dòng đã gửi. Vì thế:
+The client received partial results. The server cannot "take back" two lines already transmitted. Therefore:
 
-- Cần có **cursor/continuation token**, `exportId` hoặc offset của hệ thống sink để resume.
-- Không cam kết “trả toàn bộ hoặc không trả gì” khi đã bắt đầu streaming HTTP.
-- Dữ liệu đã gửi có thể được xử lý lặp khi client retry; consumer cần dedup nếu dùng vào nghiệp vụ.
-- Lỗi ở dòng thứ 50 không nên được diễn giải thành một phản hồi 200 đầy đủ mà không có tín hiệu partial response.
-- Với API cần semantics đơn giản và hợp đồng chặt, trả page bounded thường dễ xử lý hơn stream HTTP mở rất lâu.
+- Provide a **cursor/continuation token**, `exportId`, or sink offset to resume.
+- Never promise "all or nothing" once HTTP streaming has started.
+- Already-sent records may be re-processed on client retry; downstream consumers need deduplication for business actions.
+- An error at line 50 must not look like a complete HTTP 200 response without a partial-response signal.
+- For APIs needing simple semantics and strict contracts, bounded paginated responses are far easier to handle than long-lived HTTP streams.
 
-### 11.2. Khi đang chờ Result.next()
+### 11.2. Failures While Waiting on Result.next()
 
-Driver có thể phát sinh network/driver/client exception hoặc query timeout khi fetch batch tiếp theo. Phải phân biệt:
+The driver can raise network/driver/client exceptions or query timeouts when fetching the next batch. Distinguish carefully:
 
-| Tình huống | Kết luận hợp lệ | Chính sách |
+| Situation | Valid Conclusion | Policy |
 | --- | --- | --- |
-| Query đọc không trả record | Không có dữ liệu trong phạm vi filter, hoặc lỗi logic query | Trả trang rỗng nếu query thực sự hoàn tất thành công |
-| Fetch page sau bị timeout | Kết quả trang đang đọc **chưa hoàn chỉnh** | Không trả một trang đã bị cắt như thành công; retry page/checkpoint nếu an toàn |
-| Query bị cancel khi client ngắt | Response chưa hoàn chỉnh; tài nguyên phải đóng | Propagate cancel, close session, dừng xử lý |
-| Managed read callback retry | Có thể đọc lại cùng tập hoặc một trạng thái mới | Callback không side effects; watermark/cursor khi cần |
-| Database failover giữa export | Lịch đọc có thể bị gián đoạn hoặc thay đổi thời điểm quan sát | Resume và đối soát theo business ID/version |
-| Cypher chứa write nhưng bị gọi nhầm qua read path | Routing/permission/transaction semantics không phù hợp | Tách read/write query và API rõ ràng |
+| Read query yields no records | No matching data in scope, or query logic issue | Return empty page if query actually completed cleanly |
+| Fetch of later page times out | Currently read page is **incomplete** | Never return a truncated page as success; retry page/checkpoint if safe |
+| Query cancelled on client disconnect | Incomplete response; resources must close | Propagate cancel, close session, stop processing |
+| Managed read callback retries | May re-read same set or fresher state | Callback has no side effects; use watermarks/cursors if needed |
+| Database failover mid-export | Read stream interrupted or observation point shifts | Resume and reconcile by business ID/version |
+| Write Cypher mistakenly sent on read path | Routing/permission/transaction mismatch | Separate read and write queries and APIs cleanly |
 
-**Không** bắt exception trong `while(result.hasNext())` rồi trả danh sách đã đọc được nếu hợp đồng API yêu cầu một trang đầy đủ. Khi fail, một page có thể phải bị bỏ và đọc lại; nếu đã ghi sang sink, việc đọc lại phải có idempotency.
+**Never** catch an exception inside `while(result.hasNext())` and return the partial list read so far when the API contract promises a complete page. On failure, discard and re-read the page; if writing to a sink, ensure re-reads are idempotent.
 
-### 11.3. Managed transaction retry và mốc nhất quán
+### 11.3. Managed Transaction Retries and Consistency Points
 
-`executeRead` có thể retry callback trong những tình huống driver coi là tạm thời. Nếu tại lần thử đầu đã đọc 100 records và ghi chúng ra bên ngoài, lần retry có thể đọc và ghi lại. Ngoài ra, snapshot giữa các lần thử có thể khác do dữ liệu được cập nhật. Vì vậy:
+`executeRead` can retry the callback on errors the driver treats as temporary. If the first attempt read 100 records and wrote them externally, a retry can read and emit them again. Furthermore, the snapshot across attempts can differ as data updates. Therefore:
 
-- Giữ transaction callback thuần đọc/map trang nhỏ.
-- Chỉ publish/page-ack **sau khi** callback trả thành công.
-- Dùng mốc thời gian/watermark hoặc version nếu cần lịch sử nhất quán.
-- Nếu yêu cầu một snapshot cố định xuyên nhiều ngày, giải pháp thường phải nằm ở thiết kế export/nguồn dữ liệu thay vì chỉ một `Session` dài.
+- Keep transaction callbacks strictly to reading/mapping a small page.
+- Publish/acknowledge pages **only after** the callback returns cleanly.
+- Use timestamps/watermarks or versions when consistent history is required.
+- When an immutable snapshot spanning hours/days is needed, solve it via export/source architecture rather than a single long `Session`.
 
-## 12. Bộ nhớ ngoài List: DTO, bản đồ, cache, JSON và graph object
+## 12. Memory Beyond Lists: DTOs, Maps, Caches, JSON, and Graph Objects
 
-Một số vấn đề RAM đến từ những thứ người lập trình không gọi là “list kết quả”:
+Several RAM issues come from structures developers do not call "a result list":
 
-| Anti-pattern | Vì sao tốn bộ nhớ | Cách sửa |
+| Anti-pattern | Why It Consumes Memory | Fix |
 | --- | --- | --- |
-| `result.list()` không có `LIMIT` | Gom mọi record ở JVM | Trang bounded, iterator trong transaction |
-| `collect(n)` hoặc `collect(p)` ở Cypher | Server tạo list lớn và trả cột value lớn | Trả rows scalar, pagination |
-| Giữ `Node`/`Path` trong cache | Retain properties và references lớn | Cache DTO rất nhỏ theo key/version, có eviction |
-| `objectMapper.writeValueAsString(allRows)` | Tạo một JSON string lớn trước khi gửi | NDJSON/page streaming có giới hạn |
-| `Flux.collectList()` không bound | Tất cả item vẫn vào RAM | Map từng item; bounded buffer |
-| `groupingBy(...)` toàn export | Hash map theo mọi customer/tenant | Group có giới hạn hoặc aggregate ở hệ chuyên dụng |
-| `distinct()` toàn lịch sử tại Java | Set giữ mọi ID | Sửa data integrity, keyset, dedup theo chunk nếu được |
-| N+1 queries trong mapper | Một record tạo nhiều Result mới | Query shape/batch lookup có giới hạn |
-| Không close session sau lỗi | Pool/resource không được giải phóng đúng | try-with-resources hoặc reactive cleanup |
-| Đồng thời 100 export full graph | Mỗi export có batch/transaction/buffer riêng | Job queue, admission control, concurrency cap |
+| `result.list()` without `LIMIT` | Buffers all records in JVM | Bounded pages, iterator inside transaction |
+| `collect(n)` or `collect(p)` in Cypher | Server builds huge lists and returns giant column values | Return scalar rows, paginate |
+| Caching `Node`/`Path` objects | Retains large properties and references | Cache tiny DTOs by key/version with eviction |
+| `objectMapper.writeValueAsString(allRows)` | Builds one giant JSON string before sending | Bounded NDJSON/page streaming |
+| Unbounded `Flux.collectList()` | Loads every item into RAM | Map per item; bounded buffers |
+| `groupingBy(...)` over full export | Hash maps spanning every customer/tenant | Bounded grouping or aggregate in a dedicated store |
+| `distinct()` over full history in Java | Set retains every ID | Fix data integrity, keyset paging, chunked dedup where viable |
+| N+1 queries inside mappers | Each record spawns many new Results | Better query shape / bounded batch lookup |
+| Failing to close sessions on error | Pools/resources leak | try-with-resources or reactive cleanup |
+| 100 concurrent full-graph exports | Each holds batches, transactions, and buffers | Job queues, admission control, concurrency caps |
 
-**Tránh lưu `Result` trong field** của singleton service; nó có trạng thái tiêu thụ theo session/query. Với method mapper, tránh side effect hoặc cache toàn bộ object graph rồi hy vọng GC tự thu hồi ngay.
+**Never store `Result` in a field** of a singleton service; it holds consumption state bound to a session/query. In mapper methods, avoid side effects or caching full object graphs assuming GC will reclaim them instantly.
 
-### Ước lượng bộ nhớ theo worst-case
+### Worst-Case Memory Estimation
 
-Một quy tắc dự toán để review:
+A review estimation rule of thumb:
 
 ```text
 estimated_client_working_set ≈
@@ -773,11 +773,11 @@ server_memory != client_memory
 server_memory depends on query operators and workload
 ```
 
-Đây là **công thức ước lượng**, không phải bảo đảm chính xác của driver. Record có nested list, path hoặc string rất dài có thể làm trung bình đánh lừa; cần test P95/P99 về kích thước record và kịch bản xấu nhất.
+This is an **estimation formula**, not an exact driver guarantee. Records containing nested lists, paths, or very long strings can skew averages; test P95/P99 record sizes and worst-case scenarios.
 
-## 13. Chỉ mục, EXPLAIN và PROFILE: stream không thể sửa query plan sai
+## 13. Indexes, EXPLAIN, and PROFILE: Streaming Cannot Fix a Bad Query Plan
 
-Một query trả 20 record nhưng phải duyệt hàng triệu node/relationships sẽ vẫn chậm dù Java không giữ nhiều dữ liệu. Với lookup theo business key, tạo constraint theo tenant nếu chưa có:
+A query returning 20 records that scans millions of nodes/relationships will still be slow even if Java retains very little data. For business-key lookups, create tenant-scoped constraints if absent:
 
 ```cypher
 CREATE CONSTRAINT customer_key IF NOT EXISTS
@@ -789,7 +789,7 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ```
 
-Với danh sách `Order` theo thời gian, một index có thể đáng thử:
+For time-ordered `Order` listings, a candidate index worth testing:
 
 ```cypher
 CREATE INDEX order_tenant_created_id IF NOT EXISTS
@@ -797,9 +797,9 @@ FOR (o:Order)
 ON (o.tenantId, o.createdAtMs, o.orderId);
 ```
 
-Index này không được xem là phép màu: query planner có thể vẫn cần sort, filter hoặc traversal tùy điều kiện và phiên bản Neo4j. Cần chạy `EXPLAIN`/`PROFILE` và benchmark thật; đồng thời tính chi phí index khi ghi.
+Indexes are not magic: the query planner may still require sorts, filters, or traversals depending on predicates and Neo4j version. Run `EXPLAIN`/`PROFILE` and real benchmarks, and factor in write-time index maintenance costs.
 
-Ví dụ:
+Example:
 
 ```cypher
 EXPLAIN
@@ -809,78 +809,78 @@ ORDER BY o.createdAtMs DESC, o.orderId ASC
 LIMIT $limit;
 ```
 
-Các tín hiệu quan sát:
+Signals to inspect:
 
-- **IndexSeek/NodeUniqueIndexSeek/NodeIndexScan** so với `NodeByLabelScan`, `AllNodesScan`.
-- Số rows dự đoán và rows thực sau `MATCH`, `Expand`, `Filter`, `Sort`.
-- `dbHits`, memory/sort operators và lượng data transfer.
-- Cardinality của node degree cao, số relationships/path trung gian.
-- P95/P99 latency trong Java, heap, GC, pool queue, fetch round-trips.
-- Số row trả về, trung bình và tối đa byte/DTO, concurrency của export jobs.
+- **IndexSeek / NodeUniqueIndexSeek / NodeIndexScan** vs. `NodeByLabelScan`, `AllNodesScan`.
+- Estimated vs. actual rows after `MATCH`, `Expand`, `Filter`, `Sort`.
+- `dbHits`, memory/sort operators, and data transfer volume.
+- High-degree node cardinality and intermediate relationship/path counts.
+- Java P95/P99 latency, heap, GC, pool queueing, and fetch round trips.
+- Returned row counts, average and max bytes/DTO, and export job concurrency.
 
-`PROFILE` thực thi câu query; chỉ dùng trên read query hoặc môi trường kiểm thử khi không muốn đụng dữ liệu. Query plan khác nhau theo server version, data distribution và index state, nên phải kiểm lại sau migration/nâng cấp.
+`PROFILE` executes the query; use it only on read queries or isolated test environments when you do not want to touch data. Query plans vary by server version, data distribution, and index state, so re-verify after migrations and upgrades.
 
-## 14. Cấu hình tài nguyên và observability ở service Java
+## 14. Resource Configuration and Observability in Java Services
 
-Một chính sách vận hành nên có:
+An operational policy should define:
 
-1. **Max page size**: ví dụ 100 cho API tương tác; 500 cho job nếu benchmark chứng minh phù hợp.
-2. **Fetch size**: thử 64/128/512 trên dữ liệu đại diện thay vì dùng một giá trị toàn hệ không đo.
-3. **Max concurrent reads/exports**: queue và backpressure rõ ràng, không để mỗi HTTP request mở một full-graph scan.
-4. **Query timeout/deadline**: ngắn cho API, dài hơn có giới hạn cho batch; không dùng transaction mở vô thời hạn.
-5. **Session lifecycle**: try-with-resources, close khi lỗi/cancel; đảm bảo driver được đóng lúc shutdown.
-6. **Result size budgets**: giới hạn rows, property projection, path hops, depth, bytes/row.
-7. **Retry policy**: chỉ retry khi an toàn, có jitter/deadline và không nhân side effect bên ngoài transaction.
-8. **Checkpoint/watermark**: bắt buộc cho export lâu, kết hợp idempotent sink và đối soát.
-9. **Tenant scope**: kiểm tra authorization trước khi mở query và trong cả hai đầu mút của traversal nếu phù hợp.
-10. **Monitoring**: theo query name, status, size bucket và latency; không log dữ liệu cá nhân hay query parameter nhạy cảm.
+1. **Max page size**: e.g., 100 for interactive APIs; 500 for batch jobs if benchmarks justify it.
+2. **Fetch size**: benchmark 64/128/512 on representative data instead of guessing one global value.
+3. **Max concurrent reads/exports**: explicit queues and backpressure so HTTP requests cannot trigger unbounded full-graph scans.
+4. **Query timeouts/deadlines**: short for APIs, boundedly longer for batches; never leave transactions open indefinitely.
+5. **Session lifecycle**: try-with-resources, cleanup on error/cancel; close the driver cleanly on shutdown.
+6. **Result size budgets**: cap rows, property projections, path hops, depth, and bytes/row.
+7. **Retry policy**: retry only when safe, with jitter/deadlines and zero external side effects inside callbacks.
+8. **Checkpoint/watermark**: mandatory for long exports alongside idempotent sinks and reconciliation.
+9. **Tenant scope**: verify authorization before opening queries and on both ends of traversals where applicable.
+10. **Monitoring**: track by query name, status, size bucket, and latency; never log PII or sensitive query parameters.
 
-### Metrics và logs
+### Metrics and Logs
 
-| Metric / field | Theo dõi gì | Lưu ý |
+| Metric / Field | What It Tracks | Notes |
 | --- | --- | --- |
-| `neo4j_read_page_latency_seconds` | P50/P95/P99 khi đọc một trang | Label theo query type, không theo customerId |
-| `neo4j_records_consumed_total` | Số records đã đọc theo query shape | Không nhầm với records thực sự có nghĩa nghiệp vụ |
-| `neo4j_active_sessions` / pool wait | Mức đồng thời, nghẽn connection | Theo datasource/role đã chuẩn hóa |
-| `neo4j_export_chunks_total` | Số chunk đã xác nhận ở sink | Phân biệt retry và commit |
-| `neo4j_export_retry_total` | Retry theo nguyên nhân | Không che failed/unknown thành success |
-| `neo4j_stream_cancel_total` | Client ngắt hoặc job cancel | Xác minh cleanup tài nguyên |
-| `neo4j_result_mapping_errors_total` | Sai kiểu/null/alias | Có thể cần schema migration |
-| `neo4j_graph_fanout_rows` | Số row trước/sau traversal | Giúp phát hiện node degree bất thường |
-| `jvm_gc_pause_seconds` / heap | Áp lực client memory | Đo chung với query latency |
+| `neo4j_read_page_latency_seconds` | P50/P95/P99 page read latency | Label by query type, never `customerId` |
+| `neo4j_records_consumed_total` | Records read per query shape | Do not confuse with business-meaningful records |
+| `neo4j_active_sessions` / pool wait | Concurrency and connection contention | Grouped by normalized datasource/role |
+| `neo4j_export_chunks_total` | Chunks confirmed at sink | Distinguish retries from commits |
+| `neo4j_export_retry_total` | Retries by cause | Never mask failed/unknown as success |
+| `neo4j_stream_cancel_total` | Client disconnects or job cancellations | Verify resource cleanup |
+| `neo4j_result_mapping_errors_total` | Type mismatches / nulls / bad aliases | May indicate schema migration needed |
+| `neo4j_graph_fanout_rows` | Rows before/after traversal | Helps spot abnormal node degrees |
+| `jvm_gc_pause_seconds` / heap | Client memory pressure | Correlate with query latency |
 
-Không đưa `tenantId`, `customerId`, `orderId` hoặc cursor vào **metric labels có cardinality cao**. Trong structured logs có kiểm soát truy cập, có thể giữ correlation/operation ID đã làm sạch, số records, query fingerprint và mốc checkpoint; không log raw `Record.toString()` hoặc properties chứa PII.
+Never put `tenantId`, `customerId`, `orderId`, or cursors into **high-cardinality metric labels**. In access-controlled structured logs, keep sanitized correlation/operation IDs, record counts, query fingerprints, and checkpoints; never log raw `Record.toString()` or properties containing PII.
 
-## 15. Kiểm thử streaming với dữ liệu lớn, lỗi và concurrency
+## 15. Testing Streaming with Large Data, Failures, and Concurrency
 
-Unit test chỉ map một `Record` không chứng minh streaming giữ RAM có giới hạn. Cần integration test trên Neo4j bản dùng thật, với dữ liệu phân bố gần production và có phương pháp quan sát memory/server plan.
+Unit tests mapping one mocked `Record` do not prove streaming keeps RAM bounded. You need integration tests on the target Neo4j version with production-like distributions and memory/plan observability.
 
-| Kịch bản | Bố trí test | Oracle/kết quả cần xem |
+| Scenario | Test Setup | Oracle / Expected Observation |
 | --- | --- | --- |
-| Trang 20 records | Có ≥ 100 Order trong tenant | JVM chỉ giữ danh sách tối đa 20 record DTO |
-| Lookahead 21 | `pageSize=20`, dữ liệu có 21 bản | Trả 20 và nextCursor; trang hai không lặp bản thứ 20 |
-| Bằng timestamp | Nhiều Order cùng `createdAtMs` | `orderId` tách thứ tự, không mất record ở mép trang |
-| Khác tenant | Hai tenant cùng `orderId` | Không trả đơn tenant khác |
-| Page size quá lớn | Caller gửi 1 triệu | Request bị cap theo chính sách; không cấp phát list một triệu |
-| List không giới hạn | Anti-pattern `result.list()` trên dữ liệu nhiều | Test phát hiện tăng RAM; không dùng ở đường production |
-| Path fan-out | Node có hàng nghìn cạnh/var-length path | Đo số records và dbHits; giới hạn hops/type |
-| Một record rất lớn | `collect(allOrders)` | Phát hiện RAM server/client lớn dù fetch size nhỏ |
-| Fetch size nhỏ/lớn | 32, 128, 2.000 với cùng query | Benchmark throughput, round-trip, memory |
-| Client dừng giữa stream | HTTP disconnect/cancel sau 10 record | Session/transaction được cleanup; response không coi complete |
-| Query lỗi giữa page | Thả network connection sau khi fetch một phần | Không trả partial page thành success |
-| Export crash sau sink | Sink ghi chunk rồi worker chết trước checkpoint | Resume không tạo duplicate nhờ idempotent sink |
-| Export crash trước sink | Worker chết ngay sau đọc page | Resume đọc lại page, không bỏ record |
-| Driver managed retry | Inject transient error đúng loại | Không phát email/Kafka hai lần trong callback |
-| Dữ liệu đến khi phân trang | Thêm Order mới giữa page 1 và page 2 | Cursor/watermark semantics đã công bố |
-| Record thiếu kiểu | `createdAtMs` null/string | Mapper báo lỗi có kiểm soát, không silently skip |
-| Read model lag | Neo4j cập nhật trễ so với MongoDB | Contract dữ liệu mới nhất không bị hứa sai |
-| Pool/concurrency | N job export song song | Không vượt giới hạn heap/pool và SLO |
-| Graph read after failover | Cluster test được cấp phép | Cursor/bookmark/retry/freshness phù hợp, hoặc báo unknown |
+| 20-record page | ≥ 100 Orders in tenant | JVM retains list of at most 20 DTOs |
+| Lookahead 21 | `pageSize=20`, 21 records exist | Returns 20 + `nextCursor`; page 2 does not repeat item 20 |
+| Equal timestamps | Multiple Orders sharing `createdAtMs` | `orderId` breaks ties cleanly, no lost rows at page boundaries |
+| Cross-tenant | Two tenants sharing `orderId` | Never returns another tenant's orders |
+| Oversized page size | Caller sends 1,000,000 | Request capped per policy; never allocates million-item list |
+| Unbounded list | Anti-pattern `result.list()` on large dataset | Test detects RAM spike; banned from production paths |
+| Path fan-out | Node with thousands of edges / var-length path | Measure row count and dbHits; bound hops/types |
+| Single huge record | `collect(allOrders)` | Detects high server/client RAM despite small fetch size |
+| Small vs. large fetch size | 32, 128, 2,000 on identical query | Benchmark throughput, round trips, memory |
+| Client aborts mid-stream | HTTP disconnect/cancel after 10 records | Session/transaction cleaned up; response not marked complete |
+| Query fails mid-page | Drop network connection after partial fetch | Never return partial page as success |
+| Export crash after sink | Sink writes chunk, worker dies before checkpoint | Resume avoids duplicates via idempotent sink |
+| Export crash before sink | Worker dies right after reading page | Resume re-reads page without skipping records |
+| Driver managed retry | Inject eligible transient error | No duplicate email/Kafka emission inside callback |
+| Data changes while paging | Insert new Order between page 1 and page 2 | Documented cursor/watermark semantics hold |
+| Missing/wrong record type | `createdAtMs` null or string | Mapper fails cleanly, never silently skips |
+| Read model lag | Neo4j lags behind MongoDB | Freshness contract is not overpromised |
+| Pool/concurrency | N parallel export jobs | Stays within heap/pool limits and SLOs |
+| Graph read after failover | Authorized cluster test | Cursor/bookmark/retry/freshness behaves properly or reports unknown |
 
-### Một test pagination có thể tái lập
+### A Reproducible Pagination Test
 
 ```text
-Seed vào Neo4j (tenant=T-1):
+Seed in Neo4j (tenant=T-1):
   (createdAtMs=300, orderId=O-1)
   (createdAtMs=300, orderId=O-2)
   (createdAtMs=300, orderId=O-3)
@@ -898,48 +898,47 @@ Assert:
   each returned row belongs to tenant=T-1
 ```
 
-Từng page dùng một query có `LIMIT 3` để lookahead. Test phải xác nhận đúng thứ tự tie-break và pointer; nếu muốn consistency qua cập nhật/xóa/chèn, thêm test với watermark/cursor version và nêu rõ những gì không được bảo đảm.
+Each page uses a query with `LIMIT 3` for lookahead. The test must verify tie-breaking and cursor pointers; if consistency across concurrent updates/deletes/inserts is required, add tests with watermarks/cursor versions and document what is not guaranteed.
 
-### Tiêu chí PASS/FAIL/INCONCLUSIVE
+### PASS / FAIL / INCONCLUSIVE Criteria
 
-- **PASS:** invariant rõ ràng được chứng minh (đúng số dòng, không lộ tenant, bounded heap trong kịch bản đo, retry không nhân effect, cleanup hoàn chỉnh).
-- **FAIL:** thấy memory tăng không giới hạn, duplicate/skip trái hợp đồng, session leak, query không dùng giới hạn hoặc dữ liệu ngoài quyền.
-- **INCONCLUSIVE:** fault injection không mô phỏng đúng lỗi, không đủ dấu vết để biết sink đã ACK chunk hoặc dữ liệu thay đổi giữa các lần đọc mà test không có watermark.
+- **PASS:** Clear invariants verified (exact row counts, no tenant leaks, bounded heap in measured runs, retries do not multiply effects, clean resource release).
+- **FAIL:** Unbounded memory growth, duplicates/skips violating contract, session leaks, unbounded queries, or unauthorized data.
+- **INCONCLUSIVE:** Fault injection failed to simulate the target fault, insufficient evidence of whether the sink ACKed the chunk, or data changed mid-read in a test lacking watermarks.
 
-Không chạy full-graph benchmark hay kill leader trên cluster production dùng chung. Một Neo4j container đơn node có thể kiểm tra mapping/pagination/heap; để xác minh routing, bookmark/causal read và failover cần topology đúng.
+Never run full-graph benchmarks or kill leaders on a shared production cluster. A single-node Neo4j container can test mapping/pagination/heap; verifying routing, bookmarks/causal reads, and failover requires the proper topology.
 
-## 16. Bài tập: xuất đồ thị khách–đơn lớn mà không tràn heap
+## 16. Exercise: Exporting a Large Customer–Order Graph Without Overflowing the Heap
 
-Một hệ thống Java có:
+A Java system has:
 
-- MongoDB làm nguồn chuẩn cho `Order` và outbox, Redis làm cache, Cassandra lưu lịch sử theo partition.
-- Neo4j nhận projection chứa `Customer`, `Order`, `Product`, `PLACED_BY` và `CONTAINS`.
-- Tenant `T-1` có 500.000 Order; một khách cực lớn có 150.000 Order; mỗi Order có nhiều Product relationships.
-- API `GET /customers/{id}/orders` trả 20 đơn mới nhất, có next cursor.
-- Job `exportOrders(exportId, tenantId)` xuất toàn bộ Order metadata của một tenant, có thể bị gián đoạn và phải resume.
-- Một số trường hợp Neo4j projection chậm hơn MongoDB trong vài giây; client có thể ngắt mạng giữa response.
+- MongoDB as the authoritative source for `Order` and outbox, Redis as cache, Cassandra storing partitioned history.
+- Neo4j receiving projections containing `Customer`, `Order`, `Product`, `PLACED_BY`, and `CONTAINS`.
+- Tenant `T-1` has 500,000 Orders; one huge customer has 150,000 Orders; each Order has multiple Product relationships.
+- API `GET /customers/{id}/orders` returns the 20 latest orders with a next cursor.
+- Job `exportOrders(exportId, tenantId)` exports all Order metadata for a tenant, must survive interruptions, and resume cleanly.
+- Sometimes Neo4j projection lags MongoDB by several seconds; clients may drop connections mid-response.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. So sánh bộ nhớ server/client của `RETURN collect(o)` và `RETURN o.orderId, o.status LIMIT 20`. Vì sao fetch size nhỏ không sửa được `collect`?
-2. Viết Java với `Driver` singleton, `SessionConfig.withFetchSize(...)`, `session.executeRead`, vòng `hasNext()/next()` và DTO nhỏ. Không trả `Result` ra khỏi callback.
-3. Thiết kế keyset pagination theo `createdAtMs DESC, orderId ASC`, với lookahead row và next cursor gắn tenant/filter.
-4. Với customer có 150.000 relationships, thử hai query shapes: traversal từ Customer và lookup từ Order có index. Dùng `EXPLAIN/PROFILE` để đo DB hits và sort; không kết luận chỉ từ số DTO trả về.
-5. Định nghĩa giới hạn `maxPageSize`, `maxConcurrentExports`, memory budget, query deadline, maximum path length và mức tải có thể chấp nhận.
-6. Thiết kế export theo từng page/chunk với `exportId`, watermark, cursor, sink idempotent và checkpoint. Phân tích hai điểm crash: sau sink trước checkpoint và sau checkpoint trước khi client nhận ACK.
-7. Đánh giá việc dùng Reactor `Flux` và backpressure: chỉ ra tại sao `collectList()`, unbounded `flatMap` và mở session ngoài subscription có thể làm mất lợi ích.
-8. Thiết kế xử lý khi HTTP trả 10 dòng rồi connection đóng, hoặc khi driver timeout ở lần fetch batch thứ ba. Kết quả API có coi thành công không?
-9. Viết test timestamp trùng, tenant khác, page có đúng 20 item, result mapping null/sai kiểu, client cancel, replay chunk và graph fan-out.
-10. Giải thích vì sao Neo4j streaming không làm MongoDB/Redis/Cassandra commit chung, và làm thế nào xác định sự kiện projection mới nhất qua watermark/event version.
+1. Compare server/client memory of `RETURN collect(o)` vs. `RETURN o.orderId, o.status LIMIT 20`. Why does a small fetch size not fix `collect`?
+2. Write Java using a singleton `Driver`, `SessionConfig.withFetchSize(...)`, `session.executeRead`, a `hasNext()/next()` loop, and small DTOs. Never return `Result` out of the callback.
+3. Design keyset pagination on `createdAtMs DESC, orderId ASC`, with a lookahead row and a next cursor bound to tenant/filters.
+4. For the customer with 150,000 relationships, test two query shapes: traversing from Customer vs. looking up from indexed Order. Use `EXPLAIN/PROFILE` to measure DB hits and sorts; never judge by returned DTO count alone.
+5. Define `maxPageSize`, `maxConcurrentExports`, memory budget, query deadlines, maximum path length, and acceptable load limits.
+6. Design paged/chunked exports with `exportId`, watermarks, cursors, an idempotent sink, and checkpoints. Analyze two crash points: after sink write before checkpoint, and after checkpoint before client ACK.
+7. Evaluate Reactor `Flux` and backpressure: show why `collectList()`, unbounded `flatMap`, and opening sessions outside subscriptions defeat streaming.
+8. Design handling when HTTP sends 10 lines then closes, or when the driver times out on the third fetch batch. Should the API outcome count as success?
+9. Write tests for equal timestamps, multiple tenants, exact 20-item pages, null/wrong-type result mapping, client cancellation, chunk replay, and graph fan-out.
+10. Explain why Neo4j streaming does not make MongoDB/Redis/Cassandra commit together, and how to determine the latest projection state via watermarks/event versions.
 
-**Gợi ý đối chiếu:**
+**Reference Guidance:**
 
-- **Streaming của Driver** giảm nhu cầu giữ toàn bộ `Result` trong JVM khi đọc từng record; **fetch size** điều chỉnh nhóm pull chứ không giới hạn số records hoặc server-side aggregation.
-- **Bounded query/page** là nền tảng cho API web: `MATCH/WHERE` đúng tenant và filter, `ORDER BY` có tie-break, `LIMIT pageSize+1` và cursor ổn định, mapper chỉ nhận scalar DTO.
-- **Export lâu** nên chạy theo chunk/checkpoint với sink chống trùng thay vì giữ một transaction qua nhiều giờ; lưu checkpoint **sau** sink xác nhận và chuẩn bị cho replay do crash.
-- **Reactive backpressure** cần xuyên toàn pipeline; `Flux` bọc một `List` khổng lồ không phải streaming thật, và cancellation phải giải phóng session/transaction.
-- **Query plan** vẫn quan trọng: traversal 1:N, sort và `collect` có thể làm server tốn RAM trước khi Java nhận dòng đầu; test với dữ liệu khách hot chứ không chỉ số trung bình.
-- **Consistency** giữa MongoDB nguồn và Neo4j projection là trách nhiệm của event propagation/reconciliation, không phải của `SessionConfig.withFetchSize`.
+- **Driver streaming** avoids holding the full `Result` in the JVM while reading record by record; **fetch size** tunes pull chunks rather than capping record totals or server-side aggregations.
+- **Bounded queries/pages** anchor web APIs: tenant- and filter-scoped `MATCH/WHERE`, `ORDER BY` with tie-breakers, `LIMIT pageSize+1`, stable cursors, and mappers building only scalar DTOs.
+- **Long exports** should run in checkpointed chunks with deduplicating sinks instead of multi-hour transactions; save checkpoints **after** sink confirmation and prepare for crash replays.
+- **Reactive backpressure** must span the entire pipeline; `Flux` wrapping a giant `List` is not real streaming, and cancellation must release sessions/transactions.
+- **Query plans** still matter: 1:N traversals, sorts, and `collect` can consume heavy server RAM before Java receives the first row; test against hot customers rather than averages alone.
+- **Consistency** between the MongoDB source and Neo4j projection belongs to event propagation and reconciliation, not `SessionConfig.withFetchSize`.
 
-**Điểm cần nhớ:** để tránh giữ toàn bộ đồ thị trong bộ nhớ, phải kiểm soát **từng lớp** từ Cypher query shape, cardinality, traversal và sort đến Bolt fetch size, cách Java tiêu thụ `Result`, DTO buffers, HTTP/sink và lifecycle transaction. `Result.hasNext()/next()` không đủ nếu query trả một `collect` khổng lồ; `LIMIT` không đủ nếu server phải duyệt cả graph; `Flux` không đủ nếu pipeline dùng `collectList()`. Thiết kế đúng là **đường đọc có giới hạn, cursor ổn định, resource cleanup, checkpoint/idempotency và kiểm chứng bằng benchmark/fault test thực tế**.
-
+**Key takeaway:** To avoid holding the entire graph in memory, control **every layer** from Cypher query shape, cardinality, traversals, and sorts through Bolt fetch size, Java `Result` consumption, DTO buffers, HTTP/sinks, and transaction lifecycles. `Result.hasNext()/next()` is insufficient if the query returns a giant `collect`; `LIMIT` is insufficient if the server must traverse the whole graph; `Flux` is insufficient if the pipeline calls `collectList()`. Sound design means **bounded read paths, stable cursors, clean resource release, checkpoint/idempotency, and verification through realistic benchmarks and fault tests**.

@@ -1,35 +1,35 @@
-# Phân biệt khả năng hỗ trợ của client, Spring Data và cấu hình Redis
+# Distinguishing Client Capabilities, Spring Data, and Redis Configuration
 
-## 1. “Có phương thức Java” chưa đủ để kết luận Redis hỗ trợ tính năng
+## 1. “The Java Method Exists” Is Not Enough to Prove Redis Supports a Feature
 
-Trong một dự án Java sử dụng Redis, người phát triển có thể nhìn thấy phương thức `getAndExpire(...)` trong Spring Data Redis, đọc tài liệu Lettuce về `GETEX`, rồi cho rằng có thể dùng tính năng đó ngay. Nhưng khi chạy trên một Redis server cũ, hoặc trên một Redis Cluster với ACL chặn lệnh, thao tác có thể trả lỗi dù mã **biên dịch thành công**.
+In a Java project using Redis, a developer might spot `getAndExpire(...)` in Spring Data Redis, read Lettuce docs for `GETEX`, and assume the feature works immediately. Yet when deployed against an older Redis server, or a Redis Cluster whose ACL blocks the command, the operation throws an error even though the code **compiled cleanly**.
 
-Đây là điểm chính của bài **“Phân biệt khả năng hỗ trợ của client, Spring Data và cấu hình Redis”** thuộc chương **Java và Redis**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách ứng dụng Java truy cập các mô hình NoSQL gồm document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j), đồng thời xem xét lựa chọn driver, thiết kế đọc/ghi, chỉ mục, consistency, transaction, scaling và error handling. Trong bài này ta tập trung vào **khả năng sử dụng Redis từ Java**.
+This is the core theme of **“Distinguishing Client Capabilities, Spring Data, and Redis Configuration”** in the **Java and Redis** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module examines how Java applications access NoSQL models including document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j), covering driver selection, read/write design, indexing, consistency, transactions, scaling, and error handling. Here we focus specifically on **Redis feature availability from Java**.
 
-Một chức năng Redis thật sự khả dụng khi nhiều điều kiện **đồng thời** được đáp ứng:
+A Redis feature works end-to-end only when multiple conditions hold **simultaneously**:
 
-- **Redis engine** triển khai đúng lệnh/ngữ nghĩa cần thiết ở phiên bản đang chạy.
-- **Cấu hình triển khai** cho phép lệnh: ACL, TLS, chế độ standalone/Sentinel/Cluster, module, memory/persistence và các giới hạn dịch vụ managed.
-- **Redis Java client** (ví dụ Lettuce hoặc Jedis) có API hoặc cơ chế gửi lệnh tương ứng, tương thích protocol/topology và được cấu hình đúng.
-- **Spring Data Redis**, nếu đang dùng, hỗ trợ abstraction cần thiết và ánh xạ đúng về client.
-- **Ứng dụng** dùng đúng serializer, key schema, timeout, transaction/retry semantics và bảo đảm nghiệp vụ.
+- **The Redis engine** implements the required command/semantics in the running version.
+- **Deployment configuration** permits the command: ACLs, TLS, standalone/Sentinel/Cluster mode, modules, memory/persistence, and managed-service limits.
+- **The Redis Java client** (e.g. Lettuce or Jedis) provides the matching API or command mechanism, compatible with protocol/topology and properly configured.
+- **Spring Data Redis**, if used, exposes the needed abstraction and maps cleanly down to the client.
+- **The application** applies matching serializers, key schemas, timeouts, transaction/retry semantics, and business invariants.
 
-Mối quan hệ không phải “tầng trên hỗ trợ thì tầng dưới chắc chắn hỗ trợ”. Lệnh có trong server nhưng Spring Data chưa có abstraction tiện dụng; framework có API nhưng server hoặc ACL không cho thực thi; driver hoạt động với Redis standalone nhưng multi-key script không hợp lệ trên Redis Cluster.
+Support does not flow downward automatically: “an upper layer exposes it, so lower layers must support it” is false. A command may exist on the server while Spring Data lacks a convenience wrapper; the framework may expose an API while the server or ACL denies execution; the driver may run fine on standalone Redis while a multi-key script fails on Redis Cluster.
 
-Ví dụ cần phân biệt:
+Claims to distinguish:
 
-| Phát biểu | Có đủ để quyết định triển khai? | Thiếu bằng chứng gì? |
+| Statement | Enough to Greenlight Deployment? | Missing Evidence |
 | --- | --- | --- |
-| “IDE gợi ý `getAndExpire`” | Không | Spring Data version, lệnh thực, server version, ACL, topology |
-| “Redis server trả `PING`” | Không | Lệnh cần dùng, quyền, bộ nhớ, trạng thái replication |
-| “`SET` trả `OK`” | Không | TTL đã gắn? Persistence/replica có bảo đảm yêu cầu? |
-| “Spring Boot đã tạo `RedisTemplate`” | Không | Connection factory, serializer, cấu hình cluster/TLS, transaction |
-| “Lettuce kết nối Cluster được” | Không | Cross-slot, routing, multi-key, failover và quyền thực tế |
-| “Redis Stack có JSON” | Chưa đủ | Phân phối/module/edition, command `JSON.*`, client API và ACL |
+| “IDE autocompletes `getAndExpire`” | No | Spring Data version, actual command, server version, ACLs, topology |
+| “Redis server answers `PING`” | No | Target command support, permissions, memory, replication state |
+| “`SET` returns `OK`” | No | Was TTL set? Does persistence/replica meet requirements? |
+| “Spring Boot created `RedisTemplate`” | No | Connection factory, serializers, cluster/TLS settings, transactions |
+| “Lettuce connects to Cluster” | No | Cross-slot rules, routing, multi-key ops, failover, actual ACLs |
+| “Redis Stack has JSON” | Not yet | Distribution/module/edition, `JSON.*` commands, client API, ACLs |
 
-**Nguyên tắc thực hành:** xác nhận **khả năng xuyên suốt ba tầng** trước khi đưa một feature thành hợp đồng API; có integration test tại đúng loại deployment hoặc một môi trường tương đương.
+**Practical rule:** verify **capability across all three layers** before making a feature part of an API contract, backed by integration tests against the matching deployment type or an equivalent environment.
 
-## 2. Mô hình bốn tầng: ứng dụng → Spring Data → client → Redis
+## 2. Four-Layer Model: Application → Spring Data → Client → Redis
 
 ```mermaid
 flowchart TD
@@ -43,110 +43,110 @@ flowchart TD
     CONFIG --> RESULT[Actual supported behavior]
 ```
 
-Đường đi qua Spring Data là **tùy chọn**. Một ứng dụng dùng Lettuce/Jedis trực tiếp không cần Spring Data. Một ứng dụng Spring Data Redis vẫn phải có client/driver cụ thể và Redis server phù hợp. Spring Boot thường **tự cấu hình các bean** dựa trên dependencies/properties, nhưng Spring Boot không phải Redis server và cũng không phải bản thân giao thức Redis.
+Going through Spring Data is **optional**. Applications using Lettuce or Jedis directly skip Spring Data. Applications using Spring Data Redis still depend on a concrete client driver and matching Redis server. Spring Boot **auto-configures beans** based on dependencies and properties, yet Spring Boot is neither the Redis server nor the Redis protocol.
 
-### 2.1. Vai trò từng thành phần
+### 2.1. Role of Each Component
 
-| Thành phần | Cung cấp gì? | Không tự cung cấp gì? |
+| Component | What It Provides | What It Never Provides Automatically |
 | --- | --- | --- |
-| Redis server | Các lệnh, cấu trúc dữ liệu, ACL, replication, persistence, eviction, cluster behavior | API Java hoặc Spring repositories |
-| Redis Java client: Lettuce | Kết nối, mã hóa RESP, sync/async/reactive API theo phiên bản, routing/topology hỗ trợ | Thay đổi phiên bản Redis server hoặc bảo đảm business idempotency |
-| Redis Java client: Jedis | API Java và quản lý kết nối phù hợp với phiên bản thư viện/topology | RedisJSON/RedisSearch có sẵn trên mọi server |
-| Spring Data Redis | `RedisTemplate`, `StringRedisTemplate`, `ReactiveRedisTemplate`, repositories, serializers, cache abstraction, transaction/pipeline integration | Tự biến tất cả các lệnh thành transaction xuyên kho hoặc kích hoạt module server |
-| Spring Boot | Starter, auto-configuration, properties, metrics/health khi tích hợp tương ứng | Lời hứa server version, ACL grant, HA hay RPO/RTO |
-| Code ứng dụng | Schema key, version, TTL, read/write policy, error classification, retries | Đảm bảo đúng nếu các tầng dưới không đáp ứng |
+| Redis server | Commands, data structures, ACLs, replication, persistence, eviction, cluster behavior | Java APIs or Spring repositories |
+| Redis Java client: Lettuce | Connections, RESP encoding, sync/async/reactive APIs per version, routing/topology | Changing Redis server version or guaranteeing business idempotency |
+| Redis Java client: Jedis | Java APIs and connection/pool management per library version/topology | Ensuring RedisJSON/RedisSearch exist on every server |
+| Spring Data Redis | `RedisTemplate`, `StringRedisTemplate`, `ReactiveRedisTemplate`, repositories, serializers, cache abstraction, transaction/pipeline hooks | Turning arbitrary commands into cross-store transactions or enabling server modules |
+| Spring Boot | Starters, auto-configuration, properties, metrics/health integrations | Server version guarantees, ACL grants, HA, or RPO/RTO |
+| Application code | Key schemas, versioning, TTLs, read/write policies, error classification, retries | Correctness if underlying layers fail requirements |
 
-Có thể dùng Spring Data cho 90% thao tác cache, và dùng trực tiếp Lettuce cho một lệnh mới framework chưa bọc thuận tiện. Nhưng đó phải là **quyết định chủ đích**, có adapter riêng, test và đường xử lý lỗi; đừng vô tình tạo hai pool kết nối lớn cùng quản lý vào một Redis node.
+You can use Spring Data for 90% of cache calls while calling Lettuce directly for a new command lacking framework wrappers. Make that an **intentional choice** inside a dedicated adapter with tests and error handling—never accidentally spin up two large connection pools against the same Redis node.
 
-### 2.2. “Hỗ trợ” có nhiều mức
+### 2.2. “Supported” Has Multiple Levels
 
-Với mỗi feature, nên ghi trạng thái theo các mức:
+Track feature readiness across six levels:
 
-1. **Biên dịch được:** symbol tồn tại trong dependency.
-2. **Kết nối được:** protocol/TLS/auth/topology đã bắt tay thành công.
-3. **Lệnh được phép:** server hiểu command và ACL cho phép.
-4. **Thực thi đúng ở topology:** cluster routing, key slots, replica roles, pipeline hoạt động phù hợp.
-5. **Đúng ngữ nghĩa nghiệp vụ:** TTL, atomicity, durability, retry và consistency đáp ứng hợp đồng.
-6. **Được vận hành:** có metric, cảnh báo, test failover và kịch bản downgrade/rollback.
+1. **Compiles:** the symbol exists in project dependencies.
+2. **Connects:** protocol/TLS/auth/topology handshake succeeds.
+3. **Command permitted:** the server understands the command and ACLs allow it.
+4. **Works under topology:** cluster routing, key slots, replica roles, and pipelines work properly.
+5. **Business semantics hold:** TTL, atomicity, durability, retries, and consistency meet the contract.
+6. **Operable:** metrics, alerts, failover tests, and downgrade/rollback procedures exist.
 
-Chỉ đạt cấp 1 hoặc 2 chưa chứng minh đạt cấp 5.
+Reaching level 1 or 2 never proves level 5.
 
-## 3. Một “capability contract” trước khi chọn API
+## 3. A “Capability Contract” Before Picking APIs
 
-Thay vì viết “ứng dụng hỗ trợ Redis 7” chung chung, hãy lập một **ma trận yêu cầu chức năng**. Từng use case cần tính năng nào và thiếu nó thì làm gì?
+Instead of writing generically “app supports Redis 7”, build a **feature capability matrix**. What does each use case require, and what happens if it is missing?
 
-Ví dụ dịch vụ giao vận:
+Delivery service example:
 
-| Use case | Tính năng tối thiểu | Không có thì xử lý thế nào? |
+| Use Case | Minimum Capability | Handling When Unavailable |
 | --- | --- | --- |
-| Cache trạng thái đơn 3 phút | `SET` kèm `EX/PX`, `GET`, `DEL` | Không ghi cache, đọc nguồn MongoDB hoặc trả lỗi theo chính sách |
-| Session sliding TTL | `GETEX` hoặc cơ chế đọc+đổi TTL nguyên tử tương đương | Dùng Lua phù hợp/phiên bản được kiểm thử, hoặc bỏ chế độ sliding |
-| Đếm lượt truy cập có hạn | `INCR` và expiration được gắn đúng ranh giới | Không thực thi hai lệnh không nguyên tử rồi tự nhận là chính xác |
-| Lock chống cache stampede | `SET NX PX` và release theo token | Có thể bỏ khóa nhưng giới hạn tải refill; không dùng lock đơn giản cho tiền |
-| Consumer sự kiện | Streams: `XADD`, `XREADGROUP`, `XACK` | Chọn transport bền phù hợp, không đổi sang Pub/Sub nếu cần replay |
-| Chạy logic atomically trên nhiều key | `EVAL` / Functions trong điều kiện đúng slot/ACL | Thiết kế lại key schema hoặc đặt thao tác trong một shard |
-| Lưu JSON path | `JSON.GET`/`JSON.SET` nếu deployment có hỗ trợ | Dùng string JSON với app-side parse hoặc mô hình khác; không hứa query JSON path trên Redis core |
-| Xóa key theo mẫu không khóa server | `SCAN` và xóa theo batch, cân nhắc `UNLINK` | Hạn chế kích thước/tiến độ, không dùng `KEYS *` bừa bãi |
+| 3-minute order status cache | `SET` with `EX/PX`, `GET`, `DEL` | Skip cache write, read MongoDB source, or error per policy |
+| Sliding session TTL | `GETEX` or equivalent atomic read+TTL refresh | Use tested Lua on compatible version, or disable sliding mode |
+| Bounded visit counters | `INCR` with expiration bound safely | Never run two non-atomic commands claiming exactness |
+| Cache-stampede guard lock | `SET NX PX` and token-checked release | Drop lock yet cap refill concurrency; never use simple locks for money |
+| Event consumers | Streams: `XADD`, `XREADGROUP`, `XACK` | Pick a durable transport; never swap to Pub/Sub when replay is needed |
+| Atomic multi-key logic | `EVAL` / Functions within valid slot/ACL bounds | Redesign key schema or confine operation to one shard |
+| JSON path storage | `JSON.GET`/`JSON.SET` if deployment supports it | Store String JSON with app-side parsing or another store; never promise JSONPath on core Redis |
+| Non-blocking pattern key deletion | Batched `SCAN` + delete (`UNLINK`) | Cap batch size/rate; never run `KEYS *` recklessly |
 
-Mỗi dòng nên ghi **cách kiểm tra**: command thực tế, server version yêu cầu, quyền ACL, cluster/sentinel test và kết quả mong đợi khi thiếu feature. Không nên đưa `COMMAND INFO` làm bước chặn bắt buộc khi ứng dụng production không có quyền truy cập lệnh này; sử dụng thông tin deployment/manifest được cung cấp và test trong môi trường kiểm soát.
+Each row should state **how to verify**: exact command, minimum server version, ACL permissions, cluster/sentinel tests, and behavior when absent. Never make `COMMAND INFO` a mandatory startup gate when production accounts lack permission to call it; rely on deployment manifests and controlled-environment testing.
 
-### 3.1. Không hứa fallback khi fallback đổi tính đúng
+### 3.1. Never Promise Fallbacks That Alter Correctness
 
-Giả sử use case yêu cầu `GETEX` để **đọc và gia hạn thời gian phiên trong cùng một thao tác**. Fallback bằng:
+Suppose a use case needs `GETEX` to **read and extend session lifetime in one atomic command**. Falling back to:
 
 ```redis
 GET session:S-101
 EXPIRE session:S-101 1800
 ```
 
-không tương đương hoàn toàn: giữa hai lệnh, key có thể bị xóa hoặc cập nhật, client có thể ngắt, và thao tác không được thực hiện như một lần đọc-gia hạn nguyên tử. Nếu nghiệp vụ chấp nhận điều đó, hãy công bố giới hạn. Nếu không, dùng Lua/script atomically khi được hỗ trợ, hoặc từ chối triển khai tính năng tới nơi chưa đáp ứng.
+is not equivalent: between both commands, the key could be deleted or mutated, the client could drop, and the pair is non-atomic. If business rules tolerate that gap, document the limitation explicitly. Otherwise, use an atomic Lua script where supported, or refuse to enable the feature where unsupported.
 
-## 4. Bảng đối chiếu các tính năng Redis thường gặp
+## 4. Cross-Layer Comparison of Common Redis Features
 
-Bảng dưới là **bản đồ kiểm tra**, không phải khẳng định mọi tổ hợp version đều có hoặc mặc định được cấp quyền.
+The table below is a **verification map**, not a claim that every version combination includes or permits every feature by default.
 
-| Tính năng/lệnh | Redis server | Java client | Spring Data Redis | Cần kiểm tra thêm |
+| Feature / Command | Redis Server | Java Client | Spring Data Redis | Additional Checks |
 | --- | --- | --- | --- | --- |
-| `GET`, `SET`, `DEL` | Redis core cơ bản | Lettuce/Jedis thông dụng | `opsForValue`, `delete` | Serializer, timeout, quyền đọc/ghi |
-| `SET ... EX/PX/NX` | Redis core | Client gửi `SET` với options hoặc `setex` | `opsForValue().set(..., Duration)`, `setIfAbsent` với TTL | TTL atomically, key scope, policy |
-| `TTL`, `PTTL`, `PERSIST` | Redis core | API TTL/PTTL | `getExpire`, `persist` | -1/-2, loại dữ liệu, expiration |
-| `GETEX` | Từ Redis 6.2 | API tùy phiên bản client | `ValueOperations.getAndExpire` ở phiên bản hỗ trợ | ACL: đây là command thay đổi TTL; read replica không là writer |
-| `EXPIRE ... NX/XX/GT/LT` | Tùy chọn từ Redis 7.0 | API tùy client | Có thể cần native API nếu abstraction không bọc options | Version và điều kiện thực tế |
-| `HEXPIRE` / hash-field TTL | Từ Redis 7.4 ở deployment hỗ trợ | API tùy release; có thể dùng native command | Không giả định có method trên mọi bản Spring Data | Chỉ field của hash; cluster/module/ACL |
-| `XADD`/`XREADGROUP`/`XACK` | Redis Streams từ Redis 5.0 | Stream command API tùy version | `StreamOperations` và listener container | Consumer group, pending entries, persistence |
-| `EVAL` / Lua script | Redis scripting | EVAL/script API | `RedisTemplate.execute(RedisScript, ...)` | ACL, cross-slot, script cache, no rollback on runtime error |
-| `FUNCTION LOAD`/`FCALL` | Redis Functions từ Redis 7.0 | API tùy version | Không mặc định `RedisTemplate` có API cao cấp cho mọi chức năng | Quản lý library/function, ACL, topology |
-| `JSON.GET`/`JSON.SET` | Phụ thuộc RedisJSON/Redis Stack/edition triển khai | Có thể cần client module API hoặc native command | Không phải tính năng core của `opsForValue` | Module/command discovery, quyền, schema |
-| Redis Search commands | Phụ thuộc phân phối/edition/module Redis Search | Client/module API tùy version | Không có mapping chung tương đương mọi tính năng search | Index lifecycle, planner, phiên bản |
-| Redis Pub/Sub | Redis core | API subscribe/pubsub | `RedisMessageListenerContainer`, reactive subscription | Không có durability/replay mặc định |
-| Transactions `MULTI/EXEC` | Redis core | Transaction API | `SessionCallback` và cấu hình transaction support | Không là ACID transaction xuyên MongoDB/Redis |
-| Pipelining | Redis protocol/client | Client pipeline/async | `executePipelined` | Batch gửi nhiều lệnh; **không** tự atomic |
-| Redis Cluster | Server nodes được cấu hình Cluster | Client hỗ trợ cluster topology | `RedisClusterConfiguration` / connection factory | Hash slots, multi-key, DB 0, failover |
-| Redis Sentinel | Sentinel + Redis master/replicas | Client hỗ trợ discovery/failover | `RedisSentinelConfiguration` | Sai master, retry, replica lag |
-| TLS/ACL | Bật trong Redis hoặc managed service | Driver hỗ trợ TLS/auth | Cấu hình connection factory / Boot properties | Chứng chỉ, credentials, ACL command/key patterns |
-| RESP3 | Redis 6+ và negotiation phù hợp | Client/protocol support tùy release | Phụ thuộc driver và Spring Data version | Negotiation và semantics một số kiểu reply |
+| `GET`, `SET`, `DEL` | Core Redis | Standard Lettuce/Jedis | `opsForValue`, `delete` | Serializers, timeouts, read/write permissions |
+| `SET ... EX/PX/NX` | Core Redis | `SET` with options or `setex` | `opsForValue().set(..., Duration)`, `setIfAbsent` with TTL | Atomic TTL, key scoping, policy |
+| `TTL`, `PTTL`, `PERSIST` | Core Redis | TTL/PTTL APIs | `getExpire`, `persist` | -1/-2 semantics, key types, expiration |
+| `GETEX` | Redis 6.2+ | Version-dependent client API | `ValueOperations.getAndExpire` in supported releases | ACL: mutates TTL; read replicas reject writes |
+| `EXPIRE ... NX/XX/GT/LT` | Redis 7.0+ options | Version-dependent client API | May need native API if abstraction lacks flags | Actual version and flag behavior |
+| `HEXPIRE` / hash-field TTL | Redis 7.4+ in supported deployments | Release-dependent API; native command possible | Do not assume method exists on every Spring Data release | Hash fields only; cluster/module/ACL |
+| `XADD`/`XREADGROUP`/`XACK` | Redis Streams 5.0+ | Version-dependent Stream API | `StreamOperations` and listener containers | Consumer groups, pending entries, persistence |
+| `EVAL` / Lua scripts | Redis scripting | EVAL/script API | `RedisTemplate.execute(RedisScript, ...)` | ACLs, cross-slot, script cache, no runtime-error rollback |
+| `FUNCTION LOAD`/`FCALL` | Redis Functions 7.0+ | Version-dependent API | `RedisTemplate` may lack high-level wrappers for all ops | Library/function lifecycle, ACLs, topology |
+| `JSON.GET`/`JSON.SET` | Depends on RedisJSON/Redis Stack/edition | May require module client API or custom commands | Not core `opsForValue` functionality | Module/command availability, permissions, schema |
+| Redis Search commands | Depends on distribution/edition/Redis Search module | Version-dependent client/module API | No generic built-in mapping for all search features | Index lifecycle, query planner, version |
+| Redis Pub/Sub | Core Redis | Subscribe/pubsub API | `RedisMessageListenerContainer`, reactive subscriptions | No built-in durability or replay |
+| `MULTI/EXEC` transactions | Core Redis | Transaction API | `SessionCallback` and transaction support config | Not ACID across MongoDB and Redis |
+| Pipelining | Redis protocol/client | Client pipeline/async | `executePipelined` | Batches commands; **not** automatically atomic |
+| Redis Cluster | Cluster-enabled server nodes | Cluster-aware client routing | `RedisClusterConfiguration` / connection factory | Hash slots, multi-key rules, DB 0, failover |
+| Redis Sentinel | Sentinel + Redis master/replicas | Sentinel discovery/failover client | `RedisSentinelConfiguration` | Wrong master name, retries, replica lag |
+| TLS/ACL | Enabled on Redis or managed service | Driver TLS/auth support | Connection factory / Boot properties | Certificates, credentials, ACL command/key patterns |
+| RESP3 | Redis 6+ with matching negotiation | Release-dependent protocol support | Depends on driver and Spring Data version | Negotiation and reply type semantics |
 
-Các mốc version mang tính **tối thiểu của tính năng Redis core** nơi nêu; khả năng chạy thực tế còn phụ thuộc product edition, ACL và client. Không sao chép bảng vào deployment manifest mà bỏ qua test với phiên bản đang dùng.
+Version numbers show **minimum Redis core releases** where noted; actual availability also depends on product edition, ACLs, and clients. Never copy this table blindly into deployment manifests without testing your actual versions.
 
-### 4.1. Cấu trúc dữ liệu cũng có phiên bản và giới hạn
+### 4.1. Data Structures Also Have Version and Capability Limits
 
-Redis String, Hash, List, Set, Sorted Set và Stream có lệnh/ngữ nghĩa riêng. **Một object Java** được serialize thành JSON string không tự có truy vấn JSON path, chỉ mục hoặc thao tác update nested field trên Redis core. Cũng vậy, một Redis Hash với fields không tự hỗ trợ transaction nhiều key hoặc tìm kiếm theo mọi field.
+Redis String, Hash, List, Set, Sorted Set, and Stream each have fixed command sets and semantics. **A Java object** serialized to a JSON string gains zero JSONPath queries, secondary indexes, or nested field updates on core Redis. Likewise, a Redis Hash with fields does not gain multi-key transactions or arbitrary search across all fields.
 
-Muốn truy vấn phức tạp theo nhiều thuộc tính, phải đánh giá:
-- Có thực sự cần Redis cho use case đó không?
-- Dữ liệu có thể tổ chức thành key schema/index phụ do ứng dụng duy trì không?
-- Có module/edition hỗ trợ tìm kiếm JSON phù hợp không?
-- Hay MongoDB/Cassandra/Neo4j mới là nguồn/thành phần đọc đúng loại truy vấn?
+When complex multi-attribute queries are needed, ask:
+- Is Redis genuinely the right tool for that use case?
+- Can data be structured via app-maintained secondary indexes/key schemas?
+- Does your deployment include a supported JSON/Search module?
+- Or are MongoDB/Cassandra/Neo4j the proper store for that query class?
 
-**Không ép Redis thành một document database chỉ vì Java có serializer cho POJO.**
+**Never force Redis to act as a document database simply because Java has a POJO serializer.**
 
-## 5. Cấu hình Redis server ảnh hưởng tới những lệnh tưởng như đơn giản
+## 5. Redis Server Configuration Affects Even Simple Commands
 
-Ngay cả `SET` cũng có thể thất bại vì RAM, ACL, replica role hoặc mạng.
+Even `SET` can fail due to RAM, ACLs, replica roles, or networking.
 
-### 5.1. ACL có thể chặn command hoặc key pattern
+### 5.1. ACLs Can Block Specific Commands or Key Patterns
 
-Redis ACL có thể giới hạn theo user, command categories, tên lệnh và key patterns. Ví dụ (minh họa, không chạy trên production khi chưa được phê duyệt):
+Redis ACLs restrict users by command categories, command names, and key patterns. Illustrative commands (never run in production without approval):
 
 ```redis
 ACL WHOAMI
@@ -154,51 +154,51 @@ ACL GETUSER app_user
 COMMAND INFO GETEX
 ```
 
-Tài khoản ứng dụng có thể không được phép gọi `ACL GETUSER` hoặc `COMMAND INFO`. Đó không chứng minh `GETEX` không tồn tại; chỉ chứng minh quyền introspection hạn chế. Trong production, cần **danh sách quyền đã khai báo** và test chính lệnh nghiệp vụ dưới cùng danh tính app.
+Application accounts often lack permission to run `ACL GETUSER` or `COMMAND INFO`. That does not mean `GETEX` is absent; it only shows restricted introspection privileges. In production, rely on **declared permission manifests** and test actual business commands under the app's real identity.
 
-Các lỗi thường gặp:
+Common errors:
 
-- `NOPERM`: command hoặc key pattern không được phép.
-- `NOAUTH` / `WRONGPASS`: xác thực thất bại; không được fallback sang user đặc quyền.
-- `READONLY`: ghi tới replica/read-only endpoint.
-- `CROSSSLOT`: multi-key command/script truy cập các key ở khác hash slots trong Cluster.
-- `OOM command not allowed`: memory policy/giới hạn bộ nhớ không cho ghi thêm.
-- `ERR unknown command`: server/proxy không có command, command bị rename/disable, hoặc khác phiên bản.
-- `MOVED` / `ASK`: trong Cluster, cần client routing/redirect phù hợp.
+- `NOPERM`: command or key pattern forbidden.
+- `NOAUTH` / `WRONGPASS`: authentication failed; never fall back to a privileged admin user.
+- `READONLY`: write sent to a replica/read-only endpoint.
+- `CROSSSLOT`: multi-key command/script spans distinct Cluster hash slots.
+- `OOM command not allowed`: memory policy/limit blocks additional writes.
+- `ERR unknown command`: server/proxy lacks the command, it was renamed/disabled, or versions differ.
+- `MOVED` / `ASK`: Cluster requires client routing/redirect.
 
-Không diễn giải các lỗi này như **cache miss**. `GET` trả `nil` khác với việc server từ chối `GET`; một lỗi mạng cũng không đồng nghĩa key không tồn tại.
+Never interpret these errors as **cache misses**. `GET` returning `nil` differs fundamentally from the server rejecting `GET`; nor does a network failure mean a key is absent.
 
-### 5.2. Memory policy tạo ra “hỗ trợ lệnh nhưng không ghi được”
+### 5.2. Memory Policies Create “Command Supported Yet Writes Fail”
 
 ```conf
 maxmemory 512mb
 maxmemory-policy noeviction
 ```
 
-Redis vẫn **hỗ trợ** `SET`, nhưng khi dataset chạm giới hạn, các lệnh đòi thêm RAM có thể bị từ chối. Nếu dùng `allkeys-lru`, `SET` có thể thành công nhưng một key khác bị evict, kể cả key không có TTL. Nếu dùng `volatile-lru` mà không có key với expiration, cũng có thể gặp OOM vì không có ứng viên evict.
+Redis still **supports** `SET`, yet once memory hits the cap, commands needing RAM fail. Under `allkeys-lru`, `SET` may succeed while evicting another key—even one lacking a TTL. Under `volatile-lru` when no keys have expirations, writes still fail OOM because nothing is eligible for eviction.
 
-Do đó capability contract của cache phải bao gồm:
-- Có chấp nhận mất key trước TTL do eviction không?
-- Nếu lệnh cache `SET` bị từ chối, API có thể trả dữ liệu nguồn mà bỏ qua cache không?
-- Với session, rate limit, idempotency receipt: có thể mất key không, và nếu không thì lưu tại đâu?
-- `maxmemory`, RSS, replication/AOF buffers và giới hạn container đã có headroom chưa?
+Therefore a cache capability contract must answer:
+- Can keys be lost prior to TTL expiry via eviction?
+- If cache `SET` fails, can the API still return source data while skipping caching?
+- For sessions, rate limits, and idempotency receipts: can key loss be tolerated, and if not, where should they live?
+- Do `maxmemory`, RSS, replication/AOF buffers, and container limits leave adequate headroom?
 
-Lệnh hỗ trợ ≠ cam kết dữ liệu sẽ luôn tồn tại.
+Command support ≠ guarantee data stays in memory.
 
-### 5.3. Persistence và replication không được suy từ API Java
+### 5.3. Persistence and Replication Cannot Be Inferred from Java APIs
 
-`SET` trả `OK` nghĩa là command được server xử lý theo mức tương ứng, **không có nghĩa mọi replica đã fsync** hoặc backup chứa dữ liệu. Cần đánh giá:
-- RDB snapshot, AOF và `appendfsync`.
-- Redis replication và thời điểm failover.
-- `WAIT` (replica acknowledgment) và `WAITAOF` ở phiên bản/triển khai hỗ trợ.
-- RPO/RTO và khả năng khôi phục qua restart/mất node/site.
-- TTL, eviction hoặc deletion sau khi ghi được xác nhận.
+`SET` returning `OK` means the server processed the command per its role—**not that all replicas fsynced** or backups captured it. Evaluate:
+- RDB snapshots, AOF, and `appendfsync`.
+- Redis replication and failover timing.
+- `WAIT` (replica acknowledgment) and `WAITAOF` on supported versions/deployments.
+- RPO/RTO and recovery across restarts, node loss, or site outages.
+- TTL, eviction, or deletion occurring post-acknowledgment.
 
-Không dùng `RedisTemplate.opsForValue().set(...)` như một lời hứa transaction durably committed theo nghĩa của một kho khác.
+Never treat `RedisTemplate.opsForValue().set(...)` as a durably committed cross-store transaction.
 
-## 6. Spring Boot, Spring Data Redis và client dependency là ba thứ khác nhau
+## 6. Spring Boot, Spring Data Redis, and Client Dependencies Are Three Distinct Things
 
-Một ứng dụng có thể dùng:
+Typical dependency stack:
 
 ```text
 Spring Boot application
@@ -208,9 +208,9 @@ Spring Boot application
       + Redis server endpoint
 ```
 
-Spring Boot giúp khởi tạo `RedisConnectionFactory`, `RedisTemplate`/`StringRedisTemplate` theo phiên bản và auto-configuration. **Starter không cài Redis server**, không bật cluster hoặc TLS ở bên ngoài, cũng không thay phiên bản server của một managed service.
+Spring Boot auto-configures `RedisConnectionFactory` and `RedisTemplate`/`StringRedisTemplate` based on version and properties. **The starter does not install a Redis server**, configure TLS/Cluster externally, or upgrade a managed service's engine version.
 
-Ví dụ Gradle dependency (không gắn version riêng khi dùng BOM tương thích của Spring Boot):
+Gradle dependency example (omitting explicit versions when managed by Spring Boot's BOM):
 
 ```gradle
 dependencies {
@@ -218,9 +218,9 @@ dependencies {
 }
 ```
 
-Khi chuyển sang Jedis, phải chọn dependency và connection factory tương ứng theo đúng Spring Boot release, tránh tự trộn driver không tương thích với Spring Data. Không chọn ngẫu nhiên “bản Lettuce mới nhất” nếu Spring Data đang sử dụng một API/binary contract cụ thể.
+When switching to Jedis, pick the matching dependency and connection factory aligned with your Spring Boot release rather than mixing incompatible driver versions with Spring Data. Never blindly force “latest Lettuce” if Spring Data targets a specific API/binary contract.
 
-### 6.1. Ví dụ Spring Boot 3.x properties
+### 6.1. Spring Boot 3.x Properties Example
 
 ```yaml
 spring:
@@ -234,31 +234,31 @@ spring:
         enabled: true
 ```
 
-Cấu hình chỉ minh họa **standalone endpoint với TLS**; môi trường thật cần secrets/certificate trust và topology đúng. Với Spring Boot 2.x, prefix properties có thể khác (ví dụ `spring.redis`); hãy đối chiếu tài liệu phiên bản thật sự đang chạy. Không trộn các mảnh ví dụ YAML của nhiều đời Boot rồi mong mọi cấu hình được bind.
+This illustrates a **standalone endpoint with TLS**; real deployments require secrets, certificate trust, and matching topology. On Spring Boot 2.x, property prefixes differ (e.g. `spring.redis`); verify docs for your exact release. Never mix YAML snippets from different Boot generations expecting all properties to bind.
 
-Nếu Redis endpoint **không bật TLS**, cấu hình `ssl.enabled: true` sẽ khiến handshake lỗi; nếu Redis yêu cầu TLS mà client không bật, cũng không thể kết nối thành công. TLS là điều kiện giao tiếp hai phía, không phải một annotation ở Spring service.
+If the Redis endpoint **does not enable TLS**, setting `ssl.enabled: true` breaks handshakes; conversely, if Redis requires TLS and the client disables it, connections fail. TLS is a two-sided transport contract, not a Spring service annotation.
 
-### 6.2. Không phải mọi bean tên `RedisTemplate` đều dùng cùng serializer
+### 6.2. Not Every `RedisTemplate` Bean Shares the Same Serializers
 
-`StringRedisTemplate` thường phù hợp để thao tác key/value dạng chuỗi, trong khi một `RedisTemplate<String, Object>` có thể sử dụng serializer được cấu hình. Nếu hai service chia sẻ key nhưng có serializer khác, một bên có thể đọc ra bytes không hiểu, hoặc thậm chí không tìm đúng key.
+`StringRedisTemplate` works cleanly for text keys/values, while a `RedisTemplate<String, Object>` uses whatever serializers are configured. If two services share keys using mismatched serializers, one reads unreadable bytes or misses the key altogether.
 
-Đối với các cache có schema quan trọng, nên thống nhất:
-- Key prefix và cách encode tenant/ID.
-- Format value và schema version.
-- TTL và cơ chế refresh.
-- Serializer cho key, value, hash key/value.
-- Cách migrate dữ liệu cũ.
-- Đường xử lý invalid format và trường dữ liệu nhạy cảm.
+For caches with meaningful schemas, standardize:
+- Key prefixes and tenant/ID encoding.
+- Value format and schema version.
+- TTL and refresh strategy.
+- Serializers for keys, values, and hash keys/values.
+- Legacy data migration paths.
+- Handling for malformed formats and sensitive fields.
 
-Một key Redis không tự mang thông tin “đây là Java class X”. Chỉ vì Spring Data deserialize được ở một service không có nghĩa Lettuce/Jedis trực tiếp hoặc một service khác hiểu cùng bytes.
+A Redis key carries no metadata saying “this is Java class X”. Just because Spring Data deserializes cleanly in one service does not imply direct Lettuce/Jedis or another service understands those bytes.
 
-## 7. Lettuce, Jedis và abstraction Spring Data: chọn theo nhu cầu
+## 7. Lettuce, Jedis, and Spring Data Abstractions: Choosing by Need
 
 ### 7.1. Lettuce
 
-Lettuce xây trên Netty và cung cấp API sync/async/reactive theo phiên bản. Một `RedisClient` có thể quản lý kết nối; những kết nối thích hợp có thể được dùng lại tùy mô hình concurrency và cách API gọi. Synchronous API vẫn **blocking đối với thread gọi**. Một client có async API không tự làm code Spring MVC blocking thành nonblocking.
+Lettuce builds on Netty and exposes sync/async/reactive APIs per version. A `RedisClient` manages connections; suitable connections can be shared depending on concurrency model and API usage. The synchronous API still **blocks the calling thread**. Having an async API available does not automatically turn blocking Spring MVC code non-blocking.
 
-Ví dụ Lettuce sync:
+Lettuce sync example:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -291,52 +291,52 @@ final class LettuceBasic {
 }
 ```
 
-Ví dụ tạo client cho chương trình ngắn. Trong web service, không tạo/shutdown `RedisClient` mỗi request; quản lý lifecycle trong DI, cùng timeout và connection reuse phù hợp. URI phải đến từ cấu hình/secret management.
+This creates a client for a short-lived script. In web services, never create and shut down `RedisClient` per request; manage its lifecycle via DI with proper timeouts and connection reuse. Obtain URIs from external configuration/secret management.
 
 ### 7.2. Jedis
 
-Jedis cũng cung cấp Redis command API và cách quản lý kết nối/pool theo phiên bản. Khi đánh giá Jedis nên kiểm tra:
-- Kiểu client đang dùng (`JedisPooled`, `JedisCluster` hoặc API tương ứng version).
-- Cách quản lý pool/timeouts.
-- Cluster topology refresh, MOVED/ASK và failover.
-- Tính năng Streams/Functions/module API tại version cụ thể.
-- Cách Spring Data Redis tích hợp Jedis qua `JedisConnectionFactory` nếu sử dụng framework.
+Jedis likewise provides Redis command APIs and connection/pool management varying by version. When evaluating Jedis, check:
+- Client type in use (`JedisPooled`, `JedisCluster`, or version-specific API).
+- Pool sizing and timeout controls.
+- Cluster topology refresh, MOVED/ASK, and failover handling.
+- Streams/Functions/module APIs in your exact Jedis release.
+- Spring Data Redis integration via `JedisConnectionFactory` if using the framework.
 
-Không dựa trên ví dụ API của Jedis 3.x để viết code cho 5.x/6.x, hoặc nhầm một phương thức của Lettuce sang Jedis: **tên lệnh Redis giống nhau không đồng nghĩa tên phương thức Java giống nhau**.
+Do not copy Jedis 3.x snippets directly into 5.x/6.x codebases, or confuse Lettuce method names with Jedis: **identical Redis command names do not imply identical Java method signatures**.
 
-### 7.3. Chọn cấp API nhỏ nhất giải quyết đúng bài toán
+### 7.3. Pick the Smallest API Layer That Solves the Problem
 
-| Bài toán | Gợi ý điểm bắt đầu |
+| Problem | Suggested Starting Point |
 | --- | --- |
-| Cache `GET/SET EX/DEL` thông thường trong Spring Boot | `StringRedisTemplate` hoặc Spring Cache |
-| Đọc/ghi Redis cấu trúc dữ liệu thông thường với typed mapping | `RedisTemplate` + serializer được thiết kế |
-| Thao tác reactive đúng end-to-end | `ReactiveRedisTemplate` + Lettuce connection factory phù hợp |
-| Pub/Sub trong Spring | `RedisMessageListenerContainer` hoặc reactive API theo stack |
-| Streams consumer group trong Spring | `StreamOperations`, listener container theo phiên bản |
-| Lệnh rất mới Spring Data chưa expose | Native Lettuce/Jedis command trong adapter có test, hoặc script/function nếu phù hợp |
-| Điều khiển topology cụ thể / low-level | Client direct/connection factory được cấu hình rõ |
-| Lấy một object bằng ID với nhiều query động | Cân nhắc Redis có thật là kho đọc phù hợp hay nên dùng MongoDB |
+| Standard `GET/SET EX/DEL` caching in Spring Boot | `StringRedisTemplate` or Spring Cache |
+| Typed read/write across Redis data structures | `RedisTemplate` + explicitly designed serializers |
+| True end-to-end reactive operations | `ReactiveRedisTemplate` + compatible Lettuce factory |
+| Pub/Sub in Spring | `RedisMessageListenerContainer` or reactive API matching stack |
+| Streams consumer groups in Spring | `StreamOperations`, listener container per version |
+| Brand-new command lacking Spring Data wrapper | Native Lettuce/Jedis call inside a tested adapter, or script/function |
+| Fine-grained topology / low-level control | Explicitly configured direct client / connection factory |
+| Fetching objects by ID with rich dynamic queries | Re-evaluate whether Redis fits or MongoDB should serve those queries |
 
-Không có lợi ích khi “ép mọi command đi qua repository” nếu `RedisRepository` không biểu diễn được yêu cầu semantic, hoặc khi framework abstraction làm mất các options cần kiểm soát.
+There is zero benefit in “forcing every command through a repository” when `RedisRepository` cannot express the required semantics or hides critical flags.
 
-## 8. Serializer và mapping: API có sẵn vẫn có thể đọc sai dữ liệu
+## 8. Serializers and Mapping: Available APIs Can Still Misread Data
 
-Ví dụ Java gọi:
+Suppose Java runs:
 
 ```java
 redisTemplate.opsForValue().set("shipment:101", shipment);
 ```
 
-Điều gì thực sự được lưu? Phụ thuộc serializer của `RedisTemplate`:
-- Key được encode thành bytes thế nào?
-- Value dùng String, JSON, JDK serialization hoặc codec khác?
-- Class/package rename có phá khả năng đọc dữ liệu cũ không?
-- Có ghi type metadata hoặc thông tin nhạy cảm ngoài ý muốn không?
-- Một service dùng Lettuce trực tiếp có đọc được bytes ấy không?
+What actually gets written? It depends on `RedisTemplate`'s serializers:
+- How are keys encoded to bytes?
+- Does the value use String, JSON, JDK serialization, or another codec?
+- Do class or package renames break reading existing data?
+- Does it embed unwanted type metadata or sensitive fields?
+- Can a service using Lettuce directly read those exact bytes?
 
-### 8.1. Chiến lược an toàn cho cache chia sẻ
+### 8.1. Safe Strategy for Shared Caches
 
-Một format value có version tường minh:
+An explicitly versioned value format:
 
 ```json
 {
@@ -348,19 +348,19 @@ Một format value có version tường minh:
 }
 ```
 
-Các service phải thống nhất JSON keys, charset, time format và quy tắc tương thích ngược. Có `sourceVersion` giúp quyết định một read model có đạt mức tối thiểu không; nhưng JSON field chỉ có ý nghĩa nếu nó được phát ra từ **nguồn có thẩm quyền** và pipeline bảo toàn thứ tự/version.
+Services must agree on JSON keys, charset, timestamp formats, and backward-compatibility rules. Including `sourceVersion` lets readers verify minimum freshness; yet a JSON field is meaningful only when emitted by an **authoritative source** across an order-preserving pipeline.
 
-Không dùng JDK native serialization cho dữ liệu chưa tin cậy hoặc chia sẻ qua nhiều ngôn ngữ: khó kiểm soát schema và có rủi ro bảo mật khi deserialize không an toàn. JSON cũng không tự an toàn nếu một thư viện được cấu hình polymorphic typing không giới hạn; cần chọn schema/allowlist rõ ràng.
+Avoid JDK native serialization for untrusted or polyglot data: schemas are brittle and untrusted deserialization poses security risks. Even JSON becomes unsafe if configured with unrestricted polymorphic typing; enforce explicit schemas/allowlists.
 
-### 8.2. Redis Hash không tự là một relational/document query
+### 8.2. Redis Hashes Are Not Arbitrary Relational/Document Queries
 
-`HashOperations.put("shipments:S-101", "status", "DELIVERED")` ghi field vào hash. Nó không làm Redis hỗ trợ arbitrary `WHERE status = ...` trên mọi hash. Nếu cần tìm theo status, ứng dụng phải duy trì index phụ có transaction/consistency thích hợp hoặc sử dụng hệ truy vấn được thiết kế cho mục đích đó.
+`HashOperations.put("shipments:S-101", "status", "DELIVERED")` writes a Hash field. It does not grant Redis arbitrary `WHERE status = ...` queries across all Hashes. Filtering by status requires app-maintained secondary indexes with matching consistency, or a database built for querying.
 
-Spring Data Redis repositories có mapping cho một số mô hình entity/hash và hỗ trợ cơ chế index theo metadata trong các trường hợp cụ thể. Nhưng khả năng ấy **không đồng nghĩa Redis core đã có query optimizer như MongoDB**, và cập nhật index phụ cần được kiểm tra khi TTL, eviction và thao tác ngoài repository xảy ra.
+Spring Data Redis repositories map certain entity/hash structures and build secondary indexes via metadata in specific cases. Yet that **does not mean core Redis has a MongoDB-style query optimizer**, and index maintenance must be checked under TTL expiry, eviction, and out-of-band updates.
 
-## 9. Feature detection: quan sát server và quyền mà không phụ thuộc introspection quyền cao
+## 9. Feature Detection: Observing Server & Permissions Without Privileged Introspection
 
-Trong môi trường test/quản trị được phép, một số lệnh hữu ích:
+In authorized test/admin environments, diagnostic commands include:
 
 ```redis
 INFO server
@@ -375,21 +375,21 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Chúng có thể bị chặn bởi ACL hoặc giới hạn của managed service. Không để startup ứng dụng **thất bại chỉ vì tài khoản tối thiểu không được phép đọc `CONFIG GET`**, nếu ứng dụng không cần lệnh đó để thực hiện nghiệp vụ.
+These commands are often blocked by ACLs or managed service restrictions. Never let application startup **crash simply because a least-privilege user cannot call `CONFIG GET`** when the app does not need that command for business work.
 
-Cách xây capability verification đáng tin hơn là phối hợp:
+A more reliable capability verification combines:
 
-1. **Deployment contract**: vận hành công bố Redis version/edition, topology, module, memory policy và ACL.
-2. **Client/library BOM**: khóa phiên bản Spring Boot/Spring Data/Lettuce/Jedis và liệt kê API sử dụng.
-3. **Integration test**: chạy đúng lệnh với cùng user/endpoint/topology và kiểm tra semantics.
-4. **Runtime readiness**: kiểm tra kết nối và các điều kiện tối thiểu mà ứng dụng thật sự cần, không đòi quyền admin.
-5. **Observability**: nhận diện rõ lỗi command unsupported, NOPERM, CROSSSLOT, READONLY, OOM và timeouts.
+1. **Deployment contract:** ops declares Redis version/edition, topology, modules, memory policy, and ACLs.
+2. **Client/library BOM:** pin Spring Boot/Spring Data/Lettuce/Jedis versions and inventory used APIs.
+3. **Integration tests:** run real commands using the app's actual user, endpoint, and topology to confirm semantics.
+4. **Runtime readiness:** verify connectivity and minimum operational requirements without demanding admin privileges.
+5. **Observability:** clearly classify unsupported commands, NOPERM, CROSSSLOT, READONLY, OOM, and timeouts.
 
-Một lệnh `COMMAND INFO GETEX` trả metadata cho thấy server hiểu lệnh, **chưa** chứng minh user được phép thực thi nó, command hoạt động đúng qua proxy, hoặc mã Java dùng đúng endpoint. Với một hệ thống điều phối tới nhiều node, việc check chỉ **một node** có thể chưa đủ; đặc biệt khi đang rolling upgrade cluster.
+`COMMAND INFO GETEX` returning metadata proves the server knows the command—it **never** proves the app user has ACL permission, proxies allow it, or Java targets the right endpoint. Across multi-node clusters, probing **one node** may miss inconsistencies during rolling upgrades.
 
-### 9.1. Đừng phát hiện capability bằng cách bắt mọi lỗi rồi downgrade âm thầm
+### 9.1. Never Detect Capabilities by Catching All Errors and Silently Downgrading
 
-Ví dụ sai:
+Broken example:
 
 ```java
 try {
@@ -400,23 +400,23 @@ try {
 }
 ```
 
-Lỗi có thể là `NOPERM`, timeout, network partition, Redis OOM hoặc server command không hỗ trợ. Một fallback chạy hai lệnh có thể **đổi semantics** mà caller không biết, hoặc làm trầm trọng thêm lỗi. Cần phân loại lỗi, xác định trước fallback có được phép và tương đương trong phạm vi hợp đồng hay không; với thao tác quan trọng, fail closed khi không có bảo đảm.
+The exception could be `NOPERM`, timeout, network partition, Redis OOM, or unsupported command. Falling back to two commands **silently changes semantics** or worsens outages. Classify errors first, decide upfront whether a contract-equivalent fallback exists, and fail closed on critical operations lacking guarantees.
 
-## 10. Trường hợp xuyên ba tầng: `GETEX` cho sliding session TTL
+## 10. Cross-Layer Walkthrough: `GETEX` for Sliding Session TTL
 
-Yêu cầu nghiệp vụ: khi người dùng truy cập ứng dụng, đọc token phiên và gia hạn thời gian không hoạt động tới 30 phút; toàn bộ phiên có thể còn bị giới hạn tối đa 24 giờ kể từ đăng nhập.
+Business requirement: whenever a user accesses the app, read their session token and extend idle expiry to 30 minutes, subject to a hard 24-hour maximum lifetime from login.
 
-Ở Redis, `GETEX key EX 1800` đọc và đặt lại expiry **trong cùng một lệnh**. Để sử dụng thành công:
+In Redis, `GETEX key EX 1800` reads and resets expiry **in one atomic command**. To succeed across all layers:
 
-| Tầng | Điều kiện |
+| Layer | Condition |
 | --- | --- |
-| Redis server | Redis hỗ trợ `GETEX` (từ 6.2), endpoint là writable, ACL cho phép |
-| Java client | Phiên bản client có lệnh `GETEX` hoặc native execution phù hợp |
-| Spring Data Redis | Phiên bản hỗ trợ `ValueOperations.getAndExpire`; bean thực thi đúng driver |
-| Application | Session key thuộc người dùng/tenant, TTL nằm trong hạn tuyệt đối, lỗi không bị hiểu là session absent |
-| Deployment | TLS, auth, topology, failover, timeout phù hợp; không cho phép evict key nếu nghiệp vụ cấm |
+| Redis server | Redis supports `GETEX` (6.2+), endpoint is writable, ACL permits it |
+| Java client | Client release exposes `GETEX` or supports native execution |
+| Spring Data Redis | Version supports `ValueOperations.getAndExpire`; bean uses right driver |
+| Application | Key is user/tenant-scoped, TTL honors hard expiry limit, errors are not treated as missing session |
+| Deployment | Proper TLS, auth, topology, failover, timeouts; eviction disabled if policy forbids dropping sessions |
 
-### 10.1. API Spring Data Redis (ở release hỗ trợ)
+### 10.1. Spring Data Redis API (Supported Releases)
 
 ```java
 import java.time.Duration;
@@ -439,7 +439,7 @@ final class SlidingSessionStore {
             throw new IllegalArgumentException("idleTtl");
         }
 
-        // Spring Data Redis versions that support this operation
+        // Spring Data Redis versions supporting this operation
         // delegate to the corresponding server command.
         String token = redis.opsForValue()
             .getAndExpire(opaqueSessionKey, idleTtl);
@@ -449,13 +449,13 @@ final class SlidingSessionStore {
 }
 ```
 
-`Optional.empty()` ở đây chỉ biểu diễn **server đã trả không có value** khi lời gọi thành công; Redis connectivity error, ACL denial, timeout, lỗi serializer hoặc command unsupported phải được xử lý **riêng**, không biến thành `Optional.empty()`.
+Here `Optional.empty()` strictly represents **server confirmed no value exists** on a successful call; Redis connectivity errors, ACL denials, timeouts, serializer faults, or unsupported commands must be handled **separately**, never mapped to `Optional.empty()`.
 
-Mã chưa thực thi hạn tuyệt đối 24 giờ. Trong ứng dụng thật, cần kiểm tra `absoluteExpiresAt` từ session record tin cậy và giới hạn TTL theo thời gian còn lại, hoặc thực hiện kiểm tra/refresh nguyên tử nếu session store cần bảo đảm không vượt hạn khi có concurrent requests.
+This snippet does not yet enforce the 24-hour absolute cap. Production apps must inspect `absoluteExpiresAt` from a trusted session record and clamp TTL to remaining lifetime, or check/refresh atomically so concurrent requests cannot push past the hard cap.
 
-### 10.2. Fallback Lua khi đã chấp nhận và kiểm thử
+### 10.2. Approved and Tested Lua Fallback
 
-Nếu deployment không có `GETEX` nhưng cho phép `EVAL`, một script có thể cung cấp **đọc + đổi TTL nguyên tử ở phạm vi một key**:
+If the deployment lacks `GETEX` yet permits `EVAL`, a script provides **atomic single-key read + TTL update**:
 
 ```lua
 -- KEYS[1] = session key
@@ -469,25 +469,24 @@ redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1]))
 return value
 ```
 
-Tuy nhiên script không tự áp dụng hạn tuyệt đối của session và không giải quyết persistence/failover. Cần kiểm tra `EVAL` ACL, khả năng script chạy trong Redis Cluster, timeout và thư viện Spring Data hỗ trợ `RedisScript`. Nếu callback từ Java gặp network timeout sau khi script chạy, kết quả đọc có thể chưa tới Java; không được coi đó là key không tồn tại.
+Still, the script does not automatically enforce absolute session deadlines or solve persistence/failover. Verify `EVAL` ACLs, Redis Cluster compatibility, timeouts, and Spring Data `RedisScript` support. If Java hits a network timeout after the script executed, the read result was lost—never treat that as a missing key.
 
-**Đừng “fallback” từ `GETEX` sang `GET` rồi `EXPIRE` mà tuyên bố hoàn toàn tương đương**, vì hai command không có ranh giới nguyên tử như một lệnh hoặc một script.
+**Never “fall back” from `GETEX` to `GET` followed by `EXPIRE` claiming full equivalence**, since two separate commands lack single-command or single-script atomicity.
 
+## 11. Pipelining, `MULTI/EXEC`, Lua, and Functions Are Not Interchangeable
 
-## 11. Pipelining, `MULTI/EXEC`, Lua và Functions không thay thế nhau
+These four mechanisms appear in Java clients and Spring Data Redis, yet solve **four distinct problems**.
 
-Bốn cơ chế này có thể xuất hiện trong Java client hoặc Spring Data Redis, nhưng giải quyết **bốn vấn đề khác nhau**.
-
-| Cơ chế | Mục tiêu chính | Có atomic trên tập lệnh không? | Những giới hạn cần hiểu |
+| Mechanism | Primary Goal | Atomic Across the Command Group? | Limits to Understand |
 | --- | --- | --- | --- |
-| **Pipelining** | Giảm round trips khi gửi nhiều command | **Không**; các lệnh không tự thành một transaction | Có thể áp dụng một phần khi lỗi; trả kết quả theo batch |
-| **`MULTI/EXEC`** | Xếp lệnh rồi thực thi tuần tự như một transaction Redis | Không có lệnh client khác xen vào trong `EXEC`; không phải rollback SQL | Lỗi runtime ở một lệnh không tự rollback các lệnh khác |
-| **Lua `EVAL`** | Tính toán và thay đổi dữ liệu atomically trong một lần script chạy | Script được thực thi atomically theo mô hình Redis | Script lỗi giữa chừng không tự rollback các thay đổi trước; có ràng buộc slot |
-| **Redis Functions `FCALL`** | Đăng ký/chạy logic server-side được quản lý như library | Chạy theo ngữ nghĩa atomic execution của function | Cần Redis hỗ trợ Functions, ACL, triển khai library/version, cluster routing |
+| **Pipelining** | Cut RTTs sending multiple commands | **No**; commands do not form a transaction | Partial application on error; batched replies |
+| **`MULTI/EXEC`** | Queue commands and run sequentially as a Redis transaction | No other client interleaves during `EXEC`; not SQL rollback | Runtime error in one command never rolls back others |
+| **Lua `EVAL`** | Compute and mutate atomically in one script execution | Script runs atomically per Redis model | Errors mid-script do not roll back prior writes; slot constraints apply |
+| **Redis Functions `FCALL`** | Register and run managed server-side libraries | Follows function atomic execution semantics | Requires server Functions support, ACLs, library/version ops, cluster routing |
 
-### 11.1. Pipelining của Spring Data Redis
+### 11.1. Spring Data Redis Pipelining
 
-Một ví dụ tối giản:
+Minimal example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -519,11 +518,11 @@ final class RedisPipelineExample {
 }
 ```
 
-`executePipelined` có thể trả danh sách các kết quả theo thứ tự của các lệnh, được giải mã theo serializer tương ứng. Nhưng **nó không bảo đảm nguyên tử**: nếu server nhận lệnh đầu mà kết nối lỗi trước lệnh hai, lệnh đầu có thể đã được áp dụng.
+`executePipelined` returns replies in dispatch order decoded by matching serializers. Yet **it provides zero atomicity**: if the server executes the first command and the connection drops before the second, only the first applied.
 
-Trong Redis Cluster, pipelining qua nhiều slots còn phụ thuộc client phân luồng và routing. Không sao chép cách xử lý pipeline ở standalone sang Cluster mà không kiểm thử key distribution và kết quả từng lệnh.
+In Redis Cluster, pipelining across slots depends on client splitting and routing. Never copy standalone pipeline assumptions straight to Cluster without testing key distribution and per-command outcomes.
 
-### 11.2. Spring `@Transactional` không tự bao Redis trong cùng transaction với MongoDB
+### 11.2. Spring `@Transactional` Does Not Automatically Wrap Redis with MongoDB
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -533,13 +532,13 @@ public void changeOrderAndEvictCache(String id) {
 }
 ```
 
-Code giả định hai adapter tồn tại. Annotation này **không đồng nghĩa** MongoDB update và Redis `DEL` đã tham gia **một distributed transaction**. Ngữ nghĩa `@Transactional` phụ thuộc transaction manager và resource; Spring Data Redis transaction support cũng cần cấu hình riêng cho các thao tác tương ứng, không phải mặc định mọi `RedisTemplate` command được đưa vào `MULTI/EXEC`.
+Assuming both adapters exist, this annotation **never means** MongoDB update and Redis `DEL` share **a distributed transaction**. `@Transactional` behavior depends on the active transaction manager and resource binding; Spring Data Redis transaction support also requires explicit opt-in and understanding rather than automatically wrapping every `RedisTemplate` call in `MULTI/EXEC`.
 
-Nếu cập nhật nguồn xong và cache invalidation lỗi, trạng thái hợp lý có thể là **source committed, cache invalidation pending**. Outbox/change-event với consumer idempotent thường rõ ràng hơn là giả định một annotation làm hai kho commit atomically.
+If the source commit succeeds and cache eviction fails, the true state is **source committed, cache invalidation pending**. Outboxes/change-events with idempotent consumers are far clearer than assuming one annotation commits two datastores atomically.
 
-### 11.3. `MULTI/EXEC` không có rollback giống quan hệ
+### 11.3. `MULTI/EXEC` Has No Relational Rollback
 
-Trong Redis:
+In Redis:
 
 ```redis
 MULTI
@@ -548,13 +547,13 @@ INCR stats:paid-orders
 EXEC
 ```
 
-Các lệnh được enqueue rồi chạy khi `EXEC`; một lỗi runtime ở một lệnh không tự khôi phục các thay đổi trước đó theo cách transaction RDBMS rollback tất cả. `WATCH` hỗ trợ optimistic locking có điều kiện theo key, nhưng cũng cần xử lý retry/expiry/eviction đúng ngữ nghĩa.
+Commands enqueue and run on `EXEC`; a runtime failure in one command never undoes earlier writes like RDBMS rollback. `WATCH` adds optimistic key checks, requiring careful handling of retries, expirations, and evictions.
 
-Nếu Java timeout trong hoặc sau `EXEC`, **kết quả có thể chưa xác định**: server có thể đã thực thi cả batch dù response bị thất lạc. Không retry `INCR` tùy tiện chỉ vì không nhận `EXEC` response.
+If Java times out during or after `EXEC`, **the outcome is indeterminate**: the server may have run the entire batch while the response dropped. Never blindly retry `INCR` just because `EXEC` returned no reply.
 
-### 11.4. Spring Data Redis chạy Lua script
+### 11.4. Running Lua Scripts with Spring Data Redis
 
-Ví dụ script **xóa một lock chỉ khi token chủ sở hữu khớp**, tránh việc một caller xóa lock đã hết hạn và chuyển sang chủ mới:
+Example script **releasing a lock only when the owner token matches**, preventing a stalled worker from deleting a lock re-acquired after expiry:
 
 ```java
 import java.util.List;
@@ -591,36 +590,36 @@ final class RedisLockRelease {
 }
 ```
 
-Ví dụ dùng **Java text blocks** (Java 15+) và Spring Data Redis có `RedisScript` tương ứng. Không đưa `ownerToken` vào log/metric công khai. Lock này phục vụ tối ưu cạnh tranh cache refill; nó không phải cơ chế chứng minh thanh toán hay giữ tồn kho exactly once.
+Uses **Java text blocks** (Java 15+) and Spring Data Redis `RedisScript`. Never log or expose `ownerToken` in public metrics. This lock optimizes cache-refill contention—it is not sufficient proof for payments or exactly-once stock reservations.
 
-Khi script tác động nhiều key trên Redis Cluster, tất cả các key mà script truy cập phải được khai báo và thỏa **same hash slot**, theo các ràng buộc của Redis Cluster. Script cần biết trước phạm vi keys, không dùng cách tạo tên key tùy ý trong script rồi truy cập sang shard khác.
+When a script touches multiple keys on Redis Cluster, all accessed keys must be declared upfront and share the **same hash slot** per Redis Cluster rules. Never construct arbitrary keys inside Lua to reach across shards.
 
-### 11.5. Functions không tương đương “Lua method có sẵn trong Spring”
+### 11.5. Functions Are Not Simply “Pre-Built Lua Methods in Spring”
 
-Redis Functions (từ Redis 7.0 trong các triển khai hỗ trợ) cho phép đăng ký library rồi gọi `FCALL`. Nhưng:
-- Java client phải có API tương ứng hoặc cách gửi native command.
-- Spring Data Redis có thể không expose tất cả thao tác quản trị Functions ở release đang dùng.
-- Quản lý `FUNCTION LOAD`, quyền ACL, rollout và naming/version là trách nhiệm của deployment.
-- Functions chạy trên server và cần cùng quy tắc cluster/atomicity phù hợp; không biến lời gọi sang MongoDB/Neo4j thành một transaction.
-- Tính bền/replication của function libraries chịu cơ chế Redis deployment; cần test restart và failover.
+Redis Functions (Redis 7.0+ where supported) register libraries invoked via `FCALL`. However:
+- The Java client must expose matching APIs or raw command support.
+- Spring Data Redis may lack high-level wrappers for all Functions management operations in your release.
+- `FUNCTION LOAD`, ACLs, rollouts, and naming/versioning are deployment responsibilities.
+- Functions run server-side under the same cluster/atomicity rules; they never turn MongoDB/Neo4j calls into transactions.
+- Persistence/replication of function libraries follows Redis deployment rules; test restarts and failovers.
 
-Không dùng `EVAL` chỉ để né quyền `FUNCTION LOAD` nếu policy của tổ chức yêu cầu vận hành qua library được review; và không đòi tài khoản ứng dụng có quyền nạp code server-side khi nó chỉ cần gọi function đã triển khai.
+Do not fall back to `EVAL` just to bypass `FUNCTION LOAD` restrictions when org policy mandates reviewed libraries; conversely, never grant app accounts permission to load server code if they only need to call pre-deployed functions.
 
-## 12. Redis Cluster: hỗ trợ topology ở driver không giải quyết multi-key semantics
+## 12. Redis Cluster: Driver Topology Support Does Not Fix Multi-Key Semantics
 
-Redis Cluster chia keyspace theo **16.384 hash slots**. Client thường định tuyến key tới node phụ trách slot, theo dõi topology và xử lý redirect `MOVED`/`ASK`. Một Java client có cluster support không đồng nghĩa mọi thao tác đa key từ standalone giữ nguyên ngữ nghĩa.
+Redis Cluster splits the keyspace across **16,384 hash slots**. Clients route keys to slot owners, track topology, and handle `MOVED`/`ASK` redirects. Having cluster support in the Java client does not preserve standalone multi-key semantics.
 
-Ví dụ:
+Example:
 
 ```redis
 MGET customer:101:profile customer:102:profile
 ```
 
-Nếu hai key nằm ở slot khác nhau, lệnh multi-key trên Cluster có thể bị từ chối theo quy tắc cross-slot, trừ khi client có logic **tách thao tác** thành nhiều command; nếu nó tách, kết quả không tự là một snapshot nguyên tử. Đừng suy rằng Spring Data `multiGet` có đảm bảo giao dịch đa shard.
+If both keys land in different slots, Cluster rejects server-side multi-key execution unless the client **splits the operation** into separate commands; if split, the combined output is not an atomic snapshot. Never assume Spring Data `multiGet` provides cross-shard transactional reads.
 
-### 12.1. Hash tags để đặt những key có quan hệ cùng slot
+### 12.1. Hash Tags to Co-Locate Related Keys in One Slot
 
-Ví dụ:
+Example:
 
 ```text
 cart:{TENANT-1:101}:items
@@ -628,67 +627,67 @@ cart:{TENANT-1:101}:version
 cart:{TENANT-1:101}:receipt:OP-101
 ```
 
-Phần trong `{...}` được dùng làm hash tag trong Redis Cluster theo cơ chế xác định slot, nên các key có **cùng tag** được bố trí cùng slot. Điều này giúp một script/transaction thực hiện nhiều key liên quan trong phạm vi hỗ trợ của Redis Cluster.
+The `{...}` substring serves as the hash tag in Redis Cluster slot calculation, placing keys sharing the **same tag** in one slot so scripts/transactions can operate across them within Cluster rules.
 
-Tuy nhiên:
-- Hash tag không tạo distributed transaction giữa các **tenant** khác nhau.
-- Đặt mọi key vào cùng hash tag có thể dồn tải/bộ nhớ vào một slot, phá hiệu quả sharding.
-- Hai key cùng slot nhưng không có kiểm soát key schema/TTL có thể gây mất dữ liệu khi eviction.
-- Nếu Redis Cluster dùng proxy hoặc managed service, cần kiểm tra routing và giới hạn cụ thể.
+However:
+- Hash tags never create distributed transactions across distinct **tenants**.
+- Overusing one tag funnels disproportionate load/RAM into one slot, defeating sharding.
+- Two keys sharing a slot without schema/TTL hygiene remain exposed to eviction losses.
+- Behind proxies or managed services, verify exact routing and supported command constraints.
 
-### 12.2. Spring Data Redis cấu hình Cluster
+### 12.2. Configuring Cluster in Spring Data Redis
 
-Spring Data Redis có `RedisClusterConfiguration` và connection factory tương ứng. Khi Spring Boot được cấu hình dùng cluster nodes, Boot có thể tạo kết nối phù hợp với client đã chọn.
+Spring Data Redis provides `RedisClusterConfiguration` and matching factories. When Spring Boot configures cluster nodes, it wires the appropriate cluster-capable client.
 
-Không sử dụng `RedisStandaloneConfiguration` rồi trỏ vào một cluster node và tin rằng mọi `MOVED` đều được xử lý giống native cluster client. Cần xác minh:
-- Đường kết nối tới **advertised node addresses** (đặc biệt trong Kubernetes/NAT).
-- TLS và ACL áp dụng tới từng node/proxy.
-- Tần suất/điều kiện topology refresh khi failover và resharding.
-- Cách client xử lý multi-key, pipelining, scripting, Pub/Sub và Streams trong cluster.
-- Chỉ dùng database index phù hợp: Redis Cluster thường làm việc với **database 0**, không dùng `SELECT` tới nhiều logical DB như standalone.
+Never point `RedisStandaloneConfiguration` at a single cluster node expecting `MOVED` handling identical to a native cluster client. Verify:
+- Network reachability to **advertised node addresses** (especially under Kubernetes/NAT).
+- TLS and ACLs across every node/proxy.
+- Topology refresh intervals/triggers during failover and resharding.
+- Driver behavior for multi-key ops, pipelining, scripting, Pub/Sub, and Streams on Cluster.
+- Database index limits: Redis Cluster typically supports **database 0** only, never `SELECT` across logical DBs like standalone.
 
-Các API Spring Data có thể chạy được cho standalone nhưng không có cùng chi phí hoặc tính khả dụng ở Cluster. Khi đổi topology, **phải chạy lại integration tests**, không chỉ đổi URL.
+Spring Data APIs working on standalone can carry different costs or fail on Cluster. Switching topology **requires re-running integration tests**, not just swapping URIs.
 
-### 12.3. TTL và eviction theo shard
+### 12.3. Per-Shard TTL and Eviction
 
-`maxmemory` và eviction chịu điều kiện từng node. Một shard nóng có thể evict nhiều key dù các shard khác còn RAM. Nếu key idempotency quan trọng nằm trong một memory pool dùng `allkeys-lru`, cluster routing không bảo vệ nó khỏi eviction.
+`maxmemory` and eviction apply per node. One hot shard can evict keys aggressively while sibling shards have free RAM. If critical idempotency keys sit in an `allkeys-lru` pool, cluster routing never shields them from eviction.
 
-Theo dõi `used_memory`, `evicted_keys`, `expired_keys`, latency và lỗi OOM **trên từng node**, không chỉ dashboard tổng.
+Monitor `used_memory`, `evicted_keys`, `expired_keys`, latency, and OOM errors **per node**, not only via cluster-wide aggregates.
 
-## 13. Redis Sentinel: kết nối được master chưa có nghĩa failover an toàn
+## 13. Redis Sentinel: Discovering Master Does Not Guarantee Failover Safety
 
-Sentinel giúp phát hiện master và chuyển vai trò trong deployment được cấu hình phù hợp. Client kết nối tới các Sentinel endpoints, khám phá master/replicas và có thể theo dõi thay đổi topology.
+Sentinel monitors masters/replicas and orchestrates role promotion in properly configured deployments. Clients query Sentinel endpoints to discover the master/replicas and follow topology transitions.
 
-Spring Data Redis có `RedisSentinelConfiguration`; Lettuce và Jedis có cơ chế hỗ trợ Sentinel theo phiên bản. Nhưng cần kiểm tra:
+Spring Data Redis offers `RedisSentinelConfiguration`; Lettuce and Jedis support Sentinel per version. Verify:
 
-1. Tên master logic và endpoints Sentinel đúng không?
-2. Client có quyền auth tới **Sentinel** và **Redis data nodes** không? Đây có thể là hai lớp credentials khác nhau.
-3. Client có reconnect và tìm master mới sau failover không?
-4. Ghi đang thực hiện ngay lúc failover trả timeout/unknown outcome thế nào?
-5. `readFrom` replica (nếu cấu hình) có gây đọc dữ liệu cũ so với yêu cầu nghiệp vụ không?
-6. TTL, AOF/replication và RPO có phù hợp với những ghi đã được ACK không?
+1. Logical master name and Sentinel endpoints match.
+2. Client holds credentials for both **Sentinel** and **Redis data nodes**, as they can use separate auth layers.
+3. Client reconnects and discovers the newly promoted master post-failover.
+4. Writes in flight during failover surface timeouts/indeterminate outcomes cleanly.
+5. Configured replica reads (`readFrom`) do not serve unacceptable stale data to business paths.
+6. TTL, AOF/replication, and RPO align with acknowledged writes.
 
-Không đánh đồng **Sentinel discovery** với **strong consistency**. Sentinel có thể giúp duy trì đường tới master mới, nhưng không làm async replication tự biến thành commit quorum với disk durability.
+Never confuse **Sentinel discovery** with **strong consistency**. Sentinel keeps clients pointed at the new master, yet never turns asynchronous replication into quorum disk consensus.
 
-## 14. Streams và Pub/Sub: abstraction giống “message” nhưng bảo đảm khác
+## 14. Streams and Pub/Sub: Similar “Messaging” Labels, Different Guarantees
 
-Redis có hai họ cơ chế dễ bị nhầm:
+Redis offers two frequently confused mechanisms:
 
-- **Pub/Sub**: phát thông báo cho subscriber đang kết nối; mặc định không có durable backlog/replay giống message queue.
-- **Redis Streams**: ghi sự kiện có ID vào cấu trúc stream; hỗ trợ consumer groups, pending entries và acknowledgment, với retention/trimming và persistence theo Redis deployment.
+- **Pub/Sub**: broadcasts to currently connected subscribers; no durable backlog or replay by default like a message queue.
+- **Redis Streams**: appends ID-tagged events to a stream structure; supports consumer groups, pending entries, and acknowledgments alongside retention/trimming and deployment persistence.
 
-| Yêu cầu | Pub/Sub | Streams |
+| Requirement | Pub/Sub | Streams |
 | --- | --- | --- |
-| Fan-out realtime khi subscriber online | Phù hợp | Có thể thực hiện theo mô hình consumer |
-| Consumer offline rồi đọc bù | Không có log bền/replay mặc định | Có thể, khi entry còn được giữ |
-| Consumer group chia việc | Không theo cùng mô hình | Có consumer groups |
-| `XACK` xác nhận xử lý | Không | Có |
-| Retention, trimming | Không có stream entry để trim | Phải cấu hình/chủ động quản lý |
-| Exactly-once business effect | Không | **Không tự động**, dù có XACK |
+| Real-time fan-out while subscribers are online | Fits | Can work depending on consumer model |
+| Offline consumer catching up later | No durable log/replay by default | Yes, while entries remain retained |
+| Load-balanced consumer groups | Not the same model | Supports consumer groups |
+| `XACK` processing confirmation | No | Yes |
+| Retention and trimming | No stream entries to trim | Must configure/manage proactively |
+| Exactly-once business effects | No | **Not automatic**, even with XACK |
 
-### 14.1. Dùng Spring Data `StreamOperations`
+### 14.1. Using Spring Data `StreamOperations`
 
-Ví dụ ghi sự kiện với `StringRedisTemplate`:
+Appending an event via `StringRedisTemplate`:
 
 ```java
 import java.util.Map;
@@ -720,24 +719,24 @@ final class RedisEventPublisher {
 }
 ```
 
-Một `RecordId` từ `XADD` là kết quả của Redis stream append theo ngữ nghĩa của lệnh, **không** là bằng chứng sự kiện đã được consumer xử lý, đã `XACK` hay đã sống sót qua mọi crash. Cần cấu hình AOF/replication/backup tương ứng với RPO của event.
+A `RecordId` from `XADD` confirms the stream append per Redis semantics—it **never** proves a consumer processed it, `XACK`ed it, or that it survived every crash. Configure AOF/replication/backups matching event RPO.
 
-Đối với consumer groups, phải xử lý:
-- Tạo group ở trạng thái hợp lệ và quyền command.
-- `XREADGROUP`, `XACK` sau khi effect nghiệp vụ được bảo vệ.
-- Pending entries, consumer crash, reclaim (`XAUTOCLAIM`/`XCLAIM` tùy version) và event trùng.
-- Retention (`XTRIM`) không xóa entry còn cần cho consumer theo hợp đồng.
-- Không phụ thuộc `EXPIRE` trên **cả stream key** để xóa từng event đã xử lý.
+For consumer groups, manage:
+- Group initialization state and ACL command rights.
+- `XREADGROUP`, calling `XACK` only after protecting downstream business effects.
+- Pending entries, consumer crashes, claiming (`XAUTOCLAIM`/`XCLAIM` per version), and duplicate deliveries.
+- Retention (`XTRIM`) that does not delete entries still needed by lagging consumers.
+- Never rely on `EXPIRE` over the **entire stream key** to prune individual processed events.
 
-### 14.2. Abstraction Spring có thể che một số chi tiết cần chọn
+### 14.2. Spring Abstractions Can Hide Crucial Choices
 
-`StreamMessageListenerContainer` và `StreamOperations` rất tiện cho Java/Spring, nhưng ứng dụng vẫn phải xác định commit offset, thời điểm ACK, backpressure, consumer concurrency và poison messages. “Đã có stream listener” không tự là at-least-once đúng trong mọi failure path.
+`StreamMessageListenerContainer` and `StreamOperations` simplify Java/Spring code, yet the application must still choose offset commits, ACK timing, backpressure, concurrency, and poison-message handling. “Using a stream listener” never guarantees at-least-once correctness across all failure paths automatically.
 
-Nếu cần durable events về giao dịch quan trọng, cũng nên so sánh Redis Streams với broker chuyên dụng theo yêu cầu retention, multi-region durability, throughput, replay và vận hành. Không đổi Pub/Sub sang Streams chỉ vì hai API đều dùng từ “message”.
+For critical durable domain events, also weigh Redis Streams against dedicated message brokers on retention, multi-region durability, throughput, replay, and operations. Never swap Pub/Sub for Streams solely because both APIs speak of “messages”.
 
-## 15. Reactive Redis: nonblocking chỉ khi cả luồng không chặn
+## 15. Reactive Redis: Non-Blocking Only When the Whole Pipeline Is Non-Blocking
 
-Spring Data Redis có `ReactiveRedisTemplate` và `ReactiveStringRedisTemplate` trong stack tương ứng. API phản hồi `Mono`/`Flux`, thường dùng với Lettuce trong tích hợp Spring Data.
+Spring Data Redis offers `ReactiveRedisTemplate` and `ReactiveStringRedisTemplate` on reactive stacks, returning `Mono`/`Flux` typically backed by Lettuce.
 
 ```java
 import java.time.Duration;
@@ -766,34 +765,34 @@ final class ReactiveTrackingCache {
 }
 ```
 
-**Không làm thế này trong reactive request pipeline**:
+**Never do this inside a reactive request pipeline**:
 
 ```java
 String status = reactiveRedis.opsForValue()
     .get(key)
-    .block(); // Biến một đoạn reactive thành blocking.
+    .block(); // Turns a reactive step into a blocking call.
 ```
 
-Dùng `block()` trong event-loop làm giảm khả năng xử lý đồng thời và có thể gây nghẽn. Nếu nguồn fallback là một MongoDB client blocking hoặc xử lý CPU nặng, toàn luồng không tự trở nên nonblocking chỉ vì Redis dùng `Mono`; cần chọn kiến trúc và scheduler phù hợp.
+Calling `block()` on an event-loop thread destroys concurrency and risks deadlocks/stalls. Similarly, if the fallback MongoDB client is blocking or CPU work is heavy, using `Mono` for Redis alone does not make the pipeline non-blocking; pick compatible reactive drivers and schedulers.
 
-### 15.1. `Mono.empty()` khác `Mono.error(...)`
+### 15.1. `Mono.empty()` Differs from `Mono.error(...)`
 
-Với `ReactiveStringRedisTemplate`:
-- `Mono.just(value)`: Redis trả giá trị hợp lệ.
-- `Mono.empty()`: Redis báo key/value vắng mặt theo ngữ nghĩa phép đọc.
-- `Mono.error(...)`: lỗi kết nối, ACL, timeout, serializer hoặc server.
+With `ReactiveStringRedisTemplate`:
+- `Mono.just(value)`: Redis returned a value.
+- `Mono.empty()`: Redis confirmed the key/value is absent on read.
+- `Mono.error(...)`: connectivity, ACL, timeout, serializer, or server failure.
 
-Không viết `onErrorResume(error -> Mono.empty())` cho mọi lỗi mà không công bố fallback: nó biến Redis outage thành cache miss và có thể tạo retry storm dồn xuống nguồn chính. Đối với tracking cache có nguồn tái tạo được, có thể chọn fallback có kiểm soát; với session hoặc receipt quan trọng cần **fail closed** theo yêu cầu.
+Never write `onErrorResume(error -> Mono.empty())` across all errors without an explicit fallback policy: that disguises Redis outages as cache misses and risks retry storms against the authoritative store. Regenerable tracking caches may fall back cleanly; critical sessions or receipts should **fail closed** per policy.
 
-### 15.2. Backpressure và pipeline
+### 15.2. Backpressure and Pipelining
 
-`Flux` không tự hạn chế số command được phát tới Redis nếu code dùng `flatMap` concurrency không giới hạn. Với hàng triệu key, phải giới hạn concurrency, batch size, deadline và payload; cần đo mức sử dụng connection buffers. Reactive cũng không làm `KEYS *` trở nên an toàn trên production.
+`Flux` does not cap Redis command concurrency automatically when using unbounded `flatMap`. Across millions of keys, bound concurrency, batch sizes, deadlines, and payloads while monitoring connection buffer memory. Nor does reactive execution make `KEYS *` safe in production.
 
-## 16. Spring Cache: abstraction thuận tiện nhưng không hiểu mọi Redis command
+## 16. Spring Cache: Convenient Abstraction That Does Not Understand All Redis Commands
 
-Spring Cache cung cấp `@Cacheable`, `@CachePut`, `@CacheEvict` và `CacheManager`. Khi dùng `RedisCacheManager`, cache entries được lưu trên Redis theo cấu hình TTL/serializer.
+Spring Cache provides `@Cacheable`, `@CachePut`, `@CacheEvict`, and `CacheManager`. With `RedisCacheManager`, entries persist in Redis per configured TTL and serializers.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -822,9 +821,9 @@ class CacheConfiguration {
 }
 ```
 
-Điều này cung cấp TTL mặc định cho cache dùng manager trên, nhưng **không đồng nghĩa** mọi key do Lettuce trực tiếp hoặc `RedisTemplate` ghi đều có TTL 5 phút. Cũng không tạo read-your-writes: một cache hit có thể trả phiên bản cũ sau khi nguồn MongoDB đã cập nhật.
+This sets a default 5-minute TTL for caches managed by this manager, yet **does not apply** to keys written directly via Lettuce or `RedisTemplate`. Nor does it grant read-your-writes: cache hits can still return stale versions after MongoDB updates.
 
-### 16.1. Một `@Cacheable` không tự bảo đảm đủ mới
+### 16.1. `@Cacheable` Does Not Guarantee Freshness
 
 ```java
 @org.springframework.cache.annotation.Cacheable(
@@ -839,86 +838,85 @@ public ProductCard findProduct(
 }
 ```
 
-`ProductCard` và `productSource` là thành phần ứng dụng minh họa. Vận hành thực tế cần:
-- `tenantId` lấy từ identity được xác thực, không tin vào tham số do caller giả mạo.
-- Không cache giá/ tồn kho để quyết định thanh toán nếu bản cũ có thể gây sai invariant.
-- Invalidate/refresh khi nguồn thay đổi; không chỉ dựa vào TTL như bằng chứng đủ mới.
-- Giới hạn cache size/RAM, định nghĩa eviction và ứng phó khi Redis lỗi.
-- Tránh nhiều instance đồng thời cache-fill gây stampede.
-- Kiểm soát cache key/version/serializer khi thay đổi code.
+`ProductCard` and `productSource` are illustrative app types. Real systems need:
+- `tenantId` derived from authenticated identity rather than caller-spoofable params.
+- Never caching prices/inventory for payment decisions if stale values violate invariants.
+- Invalidating/refreshing on source updates instead of relying purely on TTL for freshness.
+- Capping cache RAM/sizes, defining eviction behavior, and handling Redis failures.
+- Preventing concurrent cache-fill stampedes across instances.
+- Managing cache key/version/serializer evolution across deployments.
 
-### 16.2. Transaction-aware cache không thay distributed transaction
+### 16.2. Transaction-Aware Caches Do Not Replace Distributed Transactions
 
-Spring Cache có những tùy chọn tương tác với transaction synchronization ở tầng framework, nhưng chúng không làm Redis cache mutation và MongoDB transaction commit nguyên tử xuyên database. Cần thiết kế outbox hoặc workflow cập nhật cache sau commit có thể retry, và coi lag của projection/cache là một thuộc tính được công bố.
+Spring Cache offers framework-level transaction synchronization hooks, yet they never make Redis cache writes and MongoDB commits atomic across databases. Design outboxes or retryable post-commit cache syncs, and treat projection/cache lag as an explicit system property.
 
-## 17. RedisJSON, Search và những feature phụ thuộc edition/module
+## 17. RedisJSON, Search, and Edition/Module-Dependent Features
 
-Một lỗi thiết kế là đánh đồng **JSON serialization** với **RedisJSON commands**.
+A common design mistake is confusing **JSON serialization** with **RedisJSON commands**.
 
-- `StringRedisTemplate.opsForValue().set(key, "{\"x\":1}")` ghi **String JSON** vào Redis.
-- `JSON.SET`/`JSON.GET` thao tác **JSON document path** chỉ khả dụng khi Redis deployment hỗ trợ các lệnh tương ứng qua module/distribution/edition.
-- Redis Search có tập lệnh/index/query khác và không phát sinh chỉ vì Java client có một method `search`.
+- `StringRedisTemplate.opsForValue().set(key, "{\"x\":1}")` writes a plain **JSON String** to Redis.
+- `JSON.SET`/`JSON.GET` manipulate **JSON document paths** and work only when the Redis deployment loads that module/distribution/edition.
+- Redis Search introduces separate commands, indexes, and queries that do not materialize simply because a Java client exposes a `search` method.
 
-Ví dụ hai cách:
+Compare:
 
 ```redis
 SET product:42 "{\"id\":42,\"price\":250000}"
 GET product:42
 ```
 
-So với deployment có RedisJSON:
+against a RedisJSON-enabled deployment:
 
 ```redis
 JSON.SET product:42 $ '{"id":42,"price":250000}'
 JSON.GET product:42 $.price
 ```
 
-Câu thứ hai sẽ thất bại trên Redis core không hỗ trợ `JSON.*` hoặc nếu ACL không cho phép; các đường dẫn JSONPath và kết quả trả về còn có ngữ nghĩa riêng.
+The second snippet fails on core Redis lacking `JSON.*` or if ACLs forbid it; JSONPath syntax and return shapes also carry distinct semantics.
 
-### 17.1. Kiểm tra ba tầng cho một module command
+### 17.1. Three-Layer Check for Any Module Command
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Redis server | Distribution/managed service đã bật RedisJSON/Redis Search? Command hiện hữu? |
-| ACL/module | Tài khoản ứng dụng được phép `JSON.GET`/`JSON.SET`, index read/write theo phạm vi? |
-| Java client | Lettuce/Jedis phiên bản này có API module chuyên dụng hay phải gửi custom command? |
-| Spring Data Redis | Có abstraction đủ cho lệnh cần dùng? Nếu không, adapter native có test đúng không? |
-| Application | Dữ liệu là Redis String hay RedisJSON document? Schema, mapping và TTL của key là gì? |
-| Operations | Module index/RAM/quota, backup/restore và rolling upgrade được hỗ trợ không? |
+| Redis server | Does the distribution/managed service enable RedisJSON/Redis Search? Are commands present? |
+| ACL/module | Can the app user execute `JSON.GET`/`JSON.SET` or index reads/writes in scope? |
+| Java client | Does this Lettuce/Jedis version offer module APIs or require custom commands? |
+| Spring Data Redis | Does a matching abstraction exist? If not, is a native adapter properly tested? |
+| Application | Is the data a Redis String or a RedisJSON document? What are schema, mapping, and key TTLs? |
+| Operations | Are module indexes/RAM/quotas, backups/restores, and rolling upgrades supported? |
 
-**Không** giả định mọi Redis managed service hay Redis phiên bản mới đều có bộ lệnh module giống nhau. Các nhà cung cấp có thể gói Redis, Redis Stack hoặc Redis-compatible service với mức hỗ trợ command khác nhau. Cần xác minh hợp đồng sản phẩm và chạy integration test.
+**Never** assume every managed Redis service or new Redis release includes identical module commands. Providers package Redis, Redis Stack, or Redis-compatible engines with differing command coverage. Verify product contracts and run integration tests.
 
-### 17.2. Khi Spring Data không có một API cao cấp
+### 17.2. When Spring Data Lacks a High-Level API
 
-Có thể dùng native Lettuce/Jedis command trong adapter riêng, với các điều kiện:
+You can invoke native Lettuce/Jedis commands inside an isolated adapter, provided:
 
-1. Chính lệnh có mặt ở Redis server.
-2. Client cho phép gửi command với codec/RESP đúng.
-3. ACL và topology cho phép.
-4. Không làm rò rỉ client internals qua domain interface.
-5. Có test mã trả lỗi/timeout và schema decoding.
-6. Có phương án upgrade hoặc disable feature khi deployment khác.
+1. The exact command exists on the Redis server.
+2. The client dispatches it with proper codecs and RESP encoding.
+3. ACLs and topology permit it.
+4. Client internals never leak through domain interfaces.
+5. Error replies, timeouts, and schema decoding are thoroughly tested.
+6. Upgrade or feature-disable paths exist for differing deployments.
 
-Không “dùng `execute(StringRedisTemplate... )` bất kỳ” mà bỏ qua output serialization và thread safety; một native command thiếu codec đúng có thể chạy nhưng nhận dữ liệu sai kiểu.
+Never call arbitrary `execute(...)` helpers ignoring output serialization and thread safety; a raw command lacking proper codecs can run yet return misdecoded data.
 
-### 17.3. Feature được phát hành mới không phải lúc nào cũng phù hợp use case
+### 17.3. Newly Released Features Do Not Always Fit Your Use Case
 
-Hash-field expiration (`HEXPIRE` ở Redis 7.4+ hỗ trợ) có thể giúp giữ TTL riêng cho field của một Redis Hash, nhưng không biến mọi member của List/ZSet/Stream thành đối tượng có TTL riêng. Redis Functions giảm một số vấn đề quản lý scripts nhưng không tự làm callback thanh toán bên ngoài idempotent.
+Hash-field expiration (`HEXPIRE` on supported Redis 7.4+) enables per-field TTLs inside Hashes, yet never adds per-element TTLs to Lists, ZSets, or Streams. Redis Functions ease some script management headaches yet never make external payment callbacks idempotent.
 
-Với những feature mới, ưu tiên thử nghiệm:
-- Lệnh thực, giá trị trả và tình huống lỗi.
-- Compatibility với client và Spring Data version đang dùng.
-- Cluster/Sentinel/failover.
-- Persistence và replication.
-- ACL và observability.
-- Migrations từ mô hình cũ.
+For newer features, test thoroughly:
+- Actual commands, return values, and failure modes.
+- Compatibility with your Java client and Spring Data versions.
+- Cluster/Sentinel/failover behavior.
+- Persistence and replication behavior.
+- ACLs and observability.
+- Migrations from legacy models.
 
-Nếu một feature chỉ giúp giảm vài dòng Java nhưng buộc upgrade toàn bộ Redis Cluster và thay ACL nhạy cảm, cần so sánh lợi ích/chi phí thay vì dùng ngay.
+If a feature saves a few lines of Java yet forces upgrading an entire Redis Cluster and loosening sensitive ACLs, weigh the cost/benefit before adopting it.
 
+## 18. Designing Java Adapters Around Contracts Rather Than Library Names
 
-## 18. Thiết kế adapter Java theo contract thay vì theo tên thư viện
-
-Domain service không nên hỏi “Lettuce có method `getex` không?” tại mỗi request. Nó nên diễn đạt **ngữ nghĩa nghiệp vụ**, còn adapter đảm bảo điều kiện kỹ thuật để thực thi.
+Domain services should not ask “does Lettuce have a `getex` method?” on every call. They express **business semantics**, while the adapter ensures technical preconditions hold.
 
 ```java
 import java.time.Duration;
@@ -928,8 +926,8 @@ record SessionKey(String value) {}
 record SessionValue(String token, long absoluteExpiresAtEpochMs) {}
 
 interface SessionAccessPort {
-    // Bảo vệ sliding timeout và absolute expiry
-    // theo hợp đồng được định nghĩa và kiểm thử.
+    // Protects sliding idle timeout and absolute expiry
+    // per defined and tested contract.
     Optional<SessionValue> readAndRefresh(
         SessionKey key, Duration idleDuration
     );
@@ -944,16 +942,16 @@ interface CachePort {
 }
 ```
 
-Hai port có yêu cầu khác nhau:
+Both ports enforce distinct contracts:
 
-- `CachePort` phục vụ dữ liệu **tái tạo được**: cache miss hợp lệ; Redis outage có thể dẫn tới fallback nguồn.
-- `SessionAccessPort` phục vụ phiên có quy tắc bảo mật: đọc+gia hạn phải đúng hạn và quyền; nếu Redis lỗi có thể phải từ chối tạm thời, không trả “không có session” giả.
+- `CachePort` serves **regenerable** data: cache misses are normal; Redis outages can fall back to the source.
+- `SessionAccessPort` serves security-bound sessions: read+refresh must obey expirations and permissions; Redis failures must reject safely rather than inventing “no session”.
 
-**Adapter không được tự downgrade semantics.** Nếu một deployment không có `GETEX` và cũng không được chạy Lua tương đương, adapter nên từ chối khởi tạo hoặc công bố feature unavailable thay vì dùng hai lệnh không nguyên tử mà vẫn giữ cùng method name.
+**Adapters must never silently downgrade semantics.** If a deployment lacks `GETEX` and forbids equivalent Lua scripts, the adapter should refuse initialization or mark the feature unavailable rather than running two non-atomic commands under the same method name.
 
-### 18.1. Capability manifest để tránh suy đoán theo tên version
+### 18.1. A Capability Manifest Prevents Version-Name Guesswork
 
-Một contract môi trường minh họa (không phải file mới cần tạo trong nhiệm vụ):
+Illustrative environment contract (not a new file to create for this task):
 
 ```yaml
 redisCapabilities:
@@ -975,17 +973,17 @@ redisCapabilities:
     nonEvictableReceiptsStoredElsewhere: true
 ```
 
-Manifest là **contract triển khai**, không tự là cấu hình Redis. Trường `minimumRedisVersion` không thay thế kiểm tra ACL, module, proxy và rollout; nhóm `disabled` có thể xuất phát từ chính sách tổ chức dù server hiểu command.
+The manifest is a **deployment contract**, not Redis configuration itself. `minimumRedisVersion` never replaces checking ACLs, modules, proxies, or rollout status; `disabled` entries may reflect organizational policy even when the server knows the command.
 
-Deployment pipeline nên so khớp manifest với artifact Java (BOM, client driver, Spring Data) và chạy smoke/integration tests cùng permissions. Trong rolling upgrade, không bật tính năng chỉ có trên một phần nodes cho tới khi đủ điều kiện trên toàn tuyến request.
+Deployment pipelines should match manifests against Java artifacts (BOM, client driver, Spring Data) and run smoke/integration tests under real permissions. During rolling upgrades, never enable features present on only a subset of nodes until the entire request path meets requirements.
 
-### 18.2. Không dùng feature flags để bỏ qua bất biến nghiệp vụ
+### 18.2. Never Use Feature Flags to Bypass Business Invariants
 
-Feature flag hữu ích khi tắt optional cache, chuyển serializer hoặc chọn giữa hai read paths. Nhưng nếu nghiệp vụ cần ghi lặp an toàn, **không được tắt idempotency** khi Redis tạm thời không hỗ trợ script. Thiếu capability có thể khiến **use case không khả dụng**; đó đôi khi là lựa chọn đúng hơn một API trả success nhưng phá invariant.
+Feature flags work well to toggle optional caches, swap serializers, or route read paths. Yet when business rules demand safe non-duplicated writes, **never disable idempotency** simply because Redis lacks script support temporarily. Missing capabilities may require making a **use case unavailable**—often the right choice over returning success while breaking invariants.
 
-## 19. Phân loại lỗi xuyên các tầng: tính năng thiếu, key thiếu và kết quả chưa rõ
+## 19. Classifying Errors Across Layers: Missing Feature, Missing Key, and Indeterminate Outcome
 
-Một lỗi Redis có thể đi qua nhiều lớp:
+A Redis error traverses several layers:
 
 ```text
 Redis server -> RESP error reply / network failure
@@ -995,25 +993,25 @@ Redis server -> RESP error reply / network failure
              -> application result / HTTP response
 ```
 
-Tên exception cụ thể có thể thay đổi khi đi qua framework. Phải phân loại theo **bằng chứng**, **lệnh đã gửi**, **mức độ có thể retry** và **ý nghĩa của key**.
+Concrete exception classes change as they cross framework layers. Classify failures by **evidence**, **dispatched command**, **retry safety**, and **key semantics**.
 
-| Lỗi/sự kiện | Kết luận có căn cứ | Hướng xử lý |
+| Error / Event | Justified Conclusion | Action |
 | --- | --- | --- |
-| `GET` trả nil thành công | Key không hiện diện trên đường đọc này | Cache miss hợp lệ; không suy vì sao mất |
-| `ERR unknown command` | Endpoint không hỗ trợ/nhận biết command ở cấu hình này | Xem version, proxy/module, manifest; không retry mù |
-| `NOPERM` | ACL không cho command hoặc key pattern | Sửa quyền tối thiểu, không fallback tài khoản admin |
-| `NOAUTH`/`WRONGPASS` | Xác thực không hợp lệ | Kiểm tra credentials/secret, không trả cache miss |
-| `CROSSSLOT` | Multi-key không đúng slot | Sửa key schema/routing hoặc thay contract |
-| `READONLY` | Ghi tới replica/read-only endpoint | Refresh routing, retry an toàn theo deadline |
-| `OOM` khi ghi | Redis không chấp nhận tăng bộ nhớ | Cache có thể bỏ ghi; state quan trọng phải báo lỗi |
-| Connection timeout | Có thể không đủ bằng chứng về kết quả write | Phân biệt read retry và unknown write outcome |
-| Timeout sau `EVAL`/`EXEC`/`XADD` | Lệnh có thể đã chạy nhưng ACK thất lạc | Idempotency/receipt và đối soát |
-| Lỗi serializer/decode | Dữ liệu khác bytes/schema mong đợi | Báo lỗi dữ liệu, không coi key absent |
-| `MOVED`/`ASK` | Node đang thay đổi ownership slot | Cluster-aware routing, giới hạn redirect/retry |
+| `GET` succeeds returning nil | Key absent on that read path | Valid cache miss; do not guess why it vanished |
+| `ERR unknown command` | Endpoint does not support/recognize command here | Check version, proxy/module, manifest; never retry blindly |
+| `NOPERM` | ACL denies command or key pattern | Fix least-privilege ACLs; never switch to admin credentials |
+| `NOAUTH`/`WRONGPASS` | Invalid authentication | Fix credentials/secrets; never treat as cache miss |
+| `CROSSSLOT` | Multi-key op spans slots | Fix key schema/routing or contract |
+| `READONLY` | Write hit replica/read-only endpoint | Refresh routing; retry safely within deadline |
+| `OOM` on write | Redis refuses further memory allocation | Caches may skip writes; critical state must fail loudly |
+| Connection timeout | Insufficient proof regarding write outcome | Separate read retries from indeterminate write outcomes |
+| Timeout after `EVAL`/`EXEC`/`XADD` | Command may have executed while ACK dropped | Idempotency/receipts and reconciliation |
+| Serializer/decode failure | Stored bytes mismatch expected schema | Report data error; never treat as absent key |
+| `MOVED`/`ASK` | Cluster slot ownership moving | Cluster-aware routing; cap redirects/retries |
 
-### 19.1. Không chuyển mọi exception thành `Optional.empty()`
+### 19.1. Never Turn Every Exception into `Optional.empty()`
 
-Ví dụ sai:
+Broken example:
 
 ```java
 Optional<String> unsafeRead(String key) {
@@ -1027,9 +1025,9 @@ Optional<String> unsafeRead(String key) {
 }
 ```
 
-Redis outage hoặc ACL bị thu hồi sẽ trông giống **cache miss hợp lệ**; nếu nguồn dữ liệu chính cũng chậm, hệ thống có thể tạo cache stampede hoặc báo “không có đơn” sai.
+Redis outages or revoked ACLs get disguised as **valid cache misses**; if the primary store is also slow, this triggers cache stampedes or false “not found” responses.
 
-Với dữ liệu cache có thể tái tạo, có thể chọn fallback:
+For regenerable caches, controlled fallback looks like:
 
 ```java
 String readTracking(String key, String shipmentId) {
@@ -1049,9 +1047,9 @@ String readTracking(String key, String shipmentId) {
 }
 ```
 
-`redis` và `authoritativeStore` là dependencies minh họa. Đường fallback chỉ phù hợp khi **Redis là cache** và nguồn đủ độ mới, có kiểm tra tenant/quyền. Không áp dụng cùng mẫu để bỏ qua lỗi session, OTP, rate limiter bắt buộc hoặc receipt.
+`redis` and `authoritativeStore` are illustrative dependencies. Fallback applies only when **Redis is a cache** and the source enforces freshness, tenant scoping, and authorization. Never apply this pattern to ignore failures on sessions, OTPs, mandatory rate limiters, or receipts.
 
-### 19.2. Write timeout là kết quả chưa xác định, không mặc định thất bại
+### 19.2. Write Timeouts Are Indeterminate, Not Definite Failures
 
 ```text
 t0 Java sends INCRBY counter 1.
@@ -1062,71 +1060,71 @@ t4 Java retries INCRBY counter 1.
 t5 The counter is now incremented twice.
 ```
 
-Không thể sửa bằng “bật retry 3 lần” ở client. Nếu thao tác không idempotent, cần lưu `operationId` và biên nhận cùng hiệu ứng trong ranh giới phù hợp, hoặc thay mô hình dữ liệu.
+You cannot fix this by “enabling 3 client retries”. Non-idempotent operations require persisting `operationId` and receipts alongside the effect in a fitting boundary, or changing the data model.
 
-Một ứng dụng sử dụng Spring Data Redis nhưng còn ghi MongoDB/Cassandra/Neo4j cũng không thể suy toàn bộ workflow thành công chỉ từ một Redis acknowledgment. Cần outbox/Saga/consumer idempotent khi có event và side effect ngoài nguồn.
+An app using Spring Data Redis alongside MongoDB/Cassandra/Neo4j also cannot conclude whole workflows succeeded from one Redis ACK. Use outboxes/sagas/idempotent consumers whenever events and external side effects span stores.
 
-### 19.3. Spring Cache có thể che lỗi hạ tầng nếu error handler quá rộng
+### 19.3. Spring Cache Can Hide Infrastructure Failures If Error Handlers Are Overly Broad
 
-`CacheErrorHandler` cho phép kiểm soát cách cache failures ảnh hưởng ứng dụng. Nhưng “bỏ qua mọi lỗi Redis” chỉ phù hợp cho cache có thể mất mà không sai nghiệp vụ. Với dữ liệu phân quyền, hạn mức hoặc state duy nhất, bỏ qua lỗi ghi/đọc có thể không an toàn. Phải phân loại **theo cache name và use case**, không chỉ exception type.
+`CacheErrorHandler` lets you control how cache errors impact callers. Yet “swallow all Redis errors” fits only droppable caches where business correctness stays intact. For authorization data, quotas, or unique state, ignoring read/write errors can be unsafe. Scope error handling **by cache name and use case**, not merely exception class.
 
-## 20. Kiểm thử tương thích thực tế: ba tầng thay vì mock một API
+## 20. Testing Real Compatibility: Three Layers Instead of Mocking One API
 
-Mock `RedisTemplate` có thể chứng minh code gọi đúng method, nhưng **không chứng minh Redis deployment hiểu command, app ACL cho phép hay Cluster xử lý các key đúng slot**.
+Mocking `RedisTemplate` proves code invokes a method, yet **never proves the Redis deployment knows the command, app ACLs allow it, or Cluster routes keys into compatible slots**.
 
-Các lớp thử nghiệm:
+Testing layers:
 
-1. **Unit tests:** TTL policy, feature fallback, validation, retry budget, mapping lỗi.
-2. **Integration tests server thực:** Redis version/distribution/edition tương ứng, dùng app ACL và client thật.
-3. **Topology tests:** standalone, Sentinel hoặc Cluster theo production, có chuyển vai trò/redirect.
-4. **Contract tests Spring Data:** `RedisTemplate`/`ReactiveRedisTemplate` và direct client xử lý đúng cùng dữ liệu.
-5. **Security tests:** TLS, ACL allow/deny, key patterns, serializer, tenant scope.
-6. **Recovery tests:** restart, replica lag, AOF/RDB, TTL/receipt sau failover.
-7. **Negative tests:** command unsupported, NOPERM, OOM, CROSSSLOT, timeout được phân loại rõ.
+1. **Unit tests:** TTL policies, feature fallbacks, validation, retry budgets, error mapping.
+2. **Real-server integration tests:** matching Redis version/distribution/edition, real app ACLs, real client.
+3. **Topology tests:** standalone, Sentinel, or Cluster matching production, exercising role shifts/redirects.
+4. **Spring Data contract tests:** `RedisTemplate`/`ReactiveRedisTemplate` and direct clients handle shared bytes identically.
+5. **Security tests:** TLS, ACL allow/deny, key patterns, serializers, tenant isolation.
+6. **Recovery tests:** restarts, replica lag, AOF/RDB, TTLs/receipts post-failover.
+7. **Negative tests:** unsupported commands, NOPERM, OOM, CROSSSLOT, and timeouts classified cleanly.
 
-### 20.1. Ma trận test
+### 20.1. Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| C01 | Spring Data ghi `SET EX` trên Redis | Giá trị đúng, `TTL` không phải -1 |
-| C02 | `getAndExpire` trên Redis 6.2+ và ACL cho phép | Đọc và gia hạn TTL |
-| C03 | `getAndExpire` trên Redis thiếu `GETEX` | Lỗi capability hoặc fallback được phê duyệt |
-| C04 | Redis có `GETEX` nhưng ACL từ chối | Phân loại NOPERM, không báo cache miss |
-| C05 | Endpoint là replica read-only | `GET` có thể chạy, `GETEX` có thể bị từ chối |
-| C06 | Plain `SET` thay key có TTL | Test phát hiện TTL bị xóa |
-| C07 | `TTL` trả -1/-2 | Phân biệt no-expiration với missing |
-| C08 | `noeviction` đầy RAM | Lệnh thêm bộ nhớ có thể báo OOM |
-| C09 | `allkeys-lru` thiếu RAM | Có thể mất key không TTL do eviction |
-| C10 | `MULTI/EXEC` gặp command runtime error | Không giả định rollback toàn bộ |
-| C11 | Pipeline mất kết nối sau lệnh đầu | Có thể áp dụng một phần |
-| C12 | Lua với key cùng slot trong Cluster | Chạy đúng theo key schema |
-| C13 | Lua với keys ở slots khác nhau | CROSSSLOT rõ ràng |
-| C14 | Resharding tạo `MOVED`/`ASK` | Client refresh route trong deadline |
-| C15 | Sentinel failover khi `SET` | Unknown outcome được đối soát khi cần |
-| C16 | Stream consumer crash trước `XACK` | Consumer idempotent khi event được giao lại |
-| C17 | Pub/Sub subscriber offline | Không giả định replay khi reconnect |
-| C18 | Server không có RedisJSON | `JSON.GET` unsupported, không nhầm String JSON |
-| C19 | Server có RedisJSON nhưng user thiếu quyền | Phân biệt NOPERM với thiếu module |
-| C20 | Hai service dùng serializer khác nhau | Detect incompatibility, không trả dữ liệu sai |
-| C21 | Reactive `Mono.empty` và `Mono.error` | Lỗi không thành cache miss giả |
-| C22 | Cache fill cũ sau invalidation | Không dùng cache cũ ở use case yêu cầu RYW |
-| C23 | App user không được `COMMAND INFO` | Vẫn hoạt động theo manifest/test |
-| C24 | Rolling upgrade có server versions trộn | Chỉ bật feature sau khi mọi route đủ điều kiện |
-| C25 | Receipt dưới policy eviction | Phát hiện mất marker có thể gây duplicate |
-| C26 | Restart/failover với key TTL | Tách expiration hợp lệ khỏi mất dữ liệu chưa bền |
-| C27 | MongoDB commit, Redis cache update lỗi | Không tuyên bố giao dịch hai kho rollback atomically |
-| C28 | Tenant A và tenant B dùng cache | Không có cross-tenant access |
+| C01 | Spring Data writes `SET EX` on Redis | Value correct, `TTL` is not -1 |
+| C02 | `getAndExpire` on Redis 6.2+ with ACL grant | Reads and refreshes TTL |
+| C03 | `getAndExpire` on Redis lacking `GETEX` | Capability error or approved fallback |
+| C04 | Redis has `GETEX` yet ACL denies it | Classified as NOPERM, not cache miss |
+| C05 | Endpoint is read-only replica | `GET` succeeds, `GETEX` rejected |
+| C06 | Plain `SET` replaces key having TTL | Test catches wiped TTL |
+| C07 | `TTL` returns -1/-2 | Distinguishes no-expiration from missing |
+| C08 | `noeviction` hits RAM cap | Memory-allocating writes fail OOM |
+| C09 | `allkeys-lru` under RAM pressure | Non-TTL keys may be evicted |
+| C10 | `MULTI/EXEC` hits runtime command error | Never assumes full rollback |
+| C11 | Pipeline disconnects after first command | Partial execution possible |
+| C12 | Same-slot Cluster Lua script | Runs per key schema |
+| C13 | Cross-slot Cluster Lua script | Explicit `CROSSSLOT` |
+| C14 | Resharding emits `MOVED`/`ASK` | Client refreshes routes within deadline |
+| C15 | Sentinel failover during `SET` | Indeterminate outcome reconciled when needed |
+| C16 | Stream consumer crashes before `XACK` | Consumer handles redelivery idempotently |
+| C17 | Pub/Sub subscriber offline | Never expects replay upon reconnect |
+| C18 | Server lacks RedisJSON | `JSON.GET` unsupported, distinct from String JSON |
+| C19 | Server has RedisJSON yet user lacks ACL | Distinguishes NOPERM from missing module |
+| C20 | Two services use different serializers | Incompatibility detected instead of returning bad data |
+| C21 | Reactive `Mono.empty` vs `Mono.error` | Errors never turn into fake cache misses |
+| C22 | Stale cache fill after invalidation | Stale cache rejected on RYW paths |
+| C23 | App user denied `COMMAND INFO` | App still runs via manifest/tests |
+| C24 | Rolling upgrade with mixed server versions | New feature stays gated until all paths support it |
+| C25 | Receipts under eviction policy | Exposes lost markers risking duplicates |
+| C26 | Restart/failover with TTL keys | Separates valid expiry from non-durable write loss |
+| C27 | MongoDB commits, Redis cache write fails | Never claims atomic cross-store rollback |
+| C28 | Tenant A and B use cache | Zero cross-tenant access |
 
-### 20.2. Thử nghiệm trên Redis thật của môi trường test
+### 20.2. Testing Against a Real Environment Redis
 
-Có thể dùng Testcontainers hoặc một Redis service disposable phù hợp. Quan trọng hơn việc “đã chạy container” là:
-- Đúng server version/distribution/edition cần kiểm chứng.
-- Đúng Redis user/ACL/TLS và topology, hoặc có test riêng đầy đủ.
-- Kiểm tra kết quả **và lỗi**, không chỉ thao tác trả thành công.
-- Có assertions cho TTL, serializer, script/transaction và failover.
-- Không cần mở `CONFIG SET` hoặc `FLUSHALL` cho user production chỉ để dễ test.
+Testcontainers or a disposable Redis instance works well. More important than “a container ran” is ensuring:
+- Matching server version, distribution, and edition.
+- Matching Redis user/ACL/TLS and topology, or dedicated suites covering them.
+- Assertions on **both outcomes and failures**, not just happy paths.
+- Assertions covering TTL, serializers, scripts/transactions, and failover.
+- Never granting `CONFIG SET` or `FLUSHALL` to production users just to make tests convenient.
 
-Ví dụ assertion với Spring Data Redis:
+Spring Data Redis assertion example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1158,11 +1156,11 @@ class RedisContractTest {
 }
 ```
 
-Đoạn code minh họa assertions; một integration test thật cần test runner/Spring context hoặc constructor injection phù hợp. Key phải riêng theo test run và được dọn; **không chạy trên production**. Dùng TTL đủ dài so với thời gian test để tránh flaky assertions.
+This illustrates the assertions; a real integration test requires a test runner/Spring context or constructor injection. Isolate keys per run and clean up afterward; **never run against production**. Use TTLs comfortably longer than test execution to avoid flaky assertions.
 
-### 20.3. Mock xanh chưa chứng minh endpoint hỗ trợ feature
+### 20.3. Passing Mocks Never Proves Endpoint Support
 
-Một mock có thể khiến `getAndExpire` luôn trả `"session"`, nhưng Redis thật trả `ERR unknown command` hoặc `NOPERM`. Một contract test đúng cần kiểm tra:
+A mock can make `getAndExpire` always return `"session"`, while real Redis throws `ERR unknown command` or `NOPERM`. True contract tests verify:
 
 ```text
 Actual Redis server/distribution
@@ -1173,39 +1171,38 @@ Actual Redis server/distribution
   -> expected behavior of the business operation
 ```
 
-Không dùng một Redis image khác hẳn production rồi tuyên bố đã xác minh Redis Cluster/ACL/proxy production.
+Never test solely against a wildly different Redis image and declare production Cluster/ACL/proxy compatibility verified.
 
+## 21. Upgrading Redis/Spring: Version Alignment Is a System-Wide Problem
 
-## 21. Nâng cấp Redis/Spring: version trùng khớp là bài toán cả hệ thống
+Upgrades involve **independent** moving parts:
 
-Quá trình nâng cấp có thể gồm những thay đổi **độc lập**:
+1. Upgrading Spring Boot / BOM.
+2. Upgrading Spring Data Redis.
+3. Upgrading Lettuce / Jedis.
+4. Upgrading Redis server or switching managed Redis-compatible services.
+5. Switching topology standalone → Sentinel/Cluster.
+6. Changing ACLs, TLS, certificates, or credentials.
+7. Enabling modules, Functions, RESP3, or new commands.
+8. Changing serializers, key schemas, TTLs, or `maxmemory-policy`.
 
-1. Nâng Spring Boot/BOM.
-2. Nâng Spring Data Redis.
-3. Nâng Lettuce/Jedis.
-4. Nâng Redis server hoặc đổi managed Redis-compatible service.
-5. Chuyển topology standalone → Sentinel/Cluster.
-6. Đổi ACL, TLS, certificates hoặc credentials.
-7. Bật module/Functions/RESP3/command mới.
-8. Đổi serializer/schema key, TTL hoặc `maxmemory-policy`.
+Upgrading the Redis server does not give older Spring Data new methods; upgrading the Java client does not upgrade the server. When updating dependencies, follow the compatibility matrix of **your exact Spring Boot release** rather than mixing arbitrary major versions by hand.
 
-Nâng Redis server không tự khiến Spring Data cũ có method mới; nâng client Java không tự nâng server. Khi cập nhật dependency, hãy kiểm tra bảng compatibility của **chính Spring Boot release đang dùng** thay vì ghép thủ công các major versions bất kỳ.
+### 21.1. Verifiable Rollout Process
 
-### 21.1. Quy trình rollout có thể kiểm chứng
+1. Document capability manifests, commands used, and per-key-group RPO/RTO.
+2. Verify Boot–Spring Data–Lettuce/Jedis dependency graphs.
+3. Lock baseline server versions and target topologies; verify ACLs/modules.
+4. Run positive/negative tests in environments mirroring production configuration.
+5. Roll out layer by layer; never invoke new commands until all traffic paths support them.
+6. Monitor command errors, redirects, reconnects, read/write p95/p99, evictions/OOM.
+7. Prepare rollbacks for binaries, serializers, Redis scripts/Functions, and cache schemas.
+8. Test failover and recovery, not just `PING`.
+9. Update deployment contracts and runbooks post-rollout.
 
-1. Ghi lại capability manifest, lệnh đang sử dụng và RPO/RTO của từng nhóm key.
-2. Kiểm tra dependency graph của Boot–Spring Data–Lettuce/Jedis.
-3. Khóa server baseline và topology mục tiêu, kiểm tra ACL/modules.
-4. Chạy positive/negative tests trên môi trường có cấu hình tương đương.
-5. Nâng từng tầng theo kế hoạch; đừng dùng command mới trước khi mọi đường request đáp ứng.
-6. Theo dõi command errors, redirects, reconnects, read/write p95/p99, evictions/OOM.
-7. Xác định rollback cho binaries, serializer, Redis scripts/Functions và cache schema.
-8. Kiểm tra failover/recovery, không chỉ `PING`.
-9. Cập nhật hợp đồng triển khai và runbook sau khi rollout.
+### 21.2. Feature Gates Should Express Capabilities, Not Just Version Strings
 
-### 21.2. Feature gate nên mô tả capability, không chỉ version string
-
-Ví dụ:
+Example:
 
 ```text
 Feature: SESSION_SLIDING_EXPIRY
@@ -1217,124 +1214,124 @@ Business rule: absolute session deadline still enforced
 Fallback: fail closed when atomic expiry cannot be guaranteed
 ```
 
-Một câu “Redis >= 7” **không** chứng minh có RedisJSON, không chứng minh ACL cho `FUNCTION LOAD` và không chứng minh proxy xử lý `GETEX` đúng. Hãy gắn flag với **hành vi đã kiểm thử**.
+Saying “Redis >= 7” **never** proves RedisJSON exists, `FUNCTION LOAD` is permitted by ACL, or a proxy forwards `GETEX` cleanly. Tie feature flags to **tested capabilities**.
 
-### 21.3. Rollback serializer/schema cần chuẩn bị trước
+### 21.3. Prepare Serializer/Schema Rollbacks Upfront
 
-Nếu Java mới ghi cache JSON schema 3 mà Java cũ chỉ đọc schema 2, rollback binary có thể khiến cache không giải mã được. Một chiến lược tương thích:
+If new Java writes cache JSON schema 3 while old Java reads only schema 2, rolling back binaries breaks cache decoding. Safe compatibility steps:
 
-- Reader mới chấp nhận cũ/mới trước khi writer bắt đầu ghi format mới.
-- Có `schemaVersion` hoặc key prefix version khi cần.
-- Giới hạn TTL của cache format cũ để thay đổi diễn ra có kiểm soát.
-- Không `FLUSHALL` toàn hệ chỉ để sửa lỗi serializer; có thể xóa nhầm session/state của workload khác.
-- Nếu Redis là nguồn có thẩm quyền, cần migration/rollback có thể khôi phục, không chỉ thay binary.
+- Deploy readers accepting both old and new formats before writers emit the new format.
+- Include `schemaVersion` or versioned key prefixes where needed.
+- Bound TTLs on old formats so transitions complete predictably.
+- Never `FLUSHALL` an entire shared Redis to fix a serializer bug—you will wipe unrelated sessions/state.
+- When Redis holds authoritative data, plan restorable schema migrations/rollbacks rather than merely reverting binaries.
 
-Với feature mới như hash-field expiration, rollback xuống server không hỗ trợ có thể thay đổi semantics; cần kế hoạch migration riêng hoặc giữ mức server baseline đủ cao.
+For engine-specific features like hash-field expiration, rolling back to an older server alters semantics; keep migration plans or hold server baselines high enough.
 
-## 22. Quan sát trạng thái chạy thực tế, không chỉ health-check
+## 22. Observing Live Runtime State, Not Just Health Checks
 
-Những tín hiệu nên đo:
+Signals to monitor:
 
-| Nhóm | Chỉ số | Mục tiêu |
+| Group | Metrics | Goal |
 | --- | --- | --- |
-| Kết nối | Connect errors, TLS/auth failures, reconnect count | Nhận diện lỗi network/certificate/credentials |
-| Lệnh | Unknown command, NOPERM, CROSSSLOT, READONLY | Phát hiện mismatch server/client/ACL/topology |
-| Topology | MOVED/ASK, topology refresh, failover counts | Giám sát routing chất lượng |
-| Hiệu năng | Command p50/p95/p99, connection wait, timeouts | Phân biệt chậm pool/mạng/server |
-| Bộ nhớ | `used_memory`, `used_memory_rss`, `evicted_keys`, `expired_keys` | Memory pressure và chính sách dữ liệu |
-| Cache | Hit/miss, source fallback rate, cache fill errors | Redis có giảm tải nguồn thực tế không? |
-| Streams | Pending entries, consumer lag/idle, reclaim | Sự kiện chưa được xử lý hoặc ACK |
-| Scripts/Functions | Script errors, latency, unknown outcomes | Phát hiện lỗi tác dụng từng phần hoặc timeout |
-| Durability | Replication, AOF/RDB, restore test | ACK sống qua failure model theo hợp đồng? |
-| Schema | Decode errors theo schema/serializer version | Lỗi tương thích khi rollout |
-| Nghiệp vụ | Duplicate effects, RYW violations, session expiry anomalies | Đo correctness, không chỉ availability |
+| Connectivity | Connect errors, TLS/auth failures, reconnect counts | Spot network/certificate/credential faults |
+| Commands | Unknown command, NOPERM, CROSSSLOT, READONLY | Detect server/client/ACL/topology mismatches |
+| Topology | MOVED/ASK, topology refreshes, failover counts | Track routing stability |
+| Performance | Command p50/p95/p99, connection wait, timeouts | Separate pool, network, and server slowness |
+| Memory | `used_memory`, `used_memory_rss`, `evicted_keys`, `expired_keys` | Track memory pressure and retention policies |
+| Cache | Hit/miss, source fallback rate, cache fill errors | Confirm Redis genuinely relieves source load |
+| Streams | Pending entries, consumer lag/idle, reclaims | Spot stalled consumers or missing ACKs |
+| Scripts/Functions | Script errors, latency, unknown outcomes | Catch partial side effects or timeouts |
+| Durability | Replication, AOF/RDB, restore drills | Confirm ACKs survive contracted failure models |
+| Schema | Decode errors by schema/serializer version | Catch rollout incompatibilities |
+| Business | Duplicate effects, RYW violations, session expiry anomalies | Measure correctness, not merely uptime |
 
-Không đặt raw Redis keys, session tokens, credentials hay operation IDs làm metric labels có cardinality cao. Log đối soát phải có masking, quyền truy cập và retention phù hợp.
+Never attach raw Redis keys, session tokens, credentials, or operation IDs to high-cardinality metric labels. Mask sensitive data in reconciliation logs and restrict access and retention.
 
-### 22.1. Cache miss khác cache error
+### 22.1. Cache Misses Differ from Cache Errors
 
-Một dashboard báo “cache hit ratio giảm” nhưng không có metric lỗi Redis có thể che outage: adapter đang biến mọi exception thành nil. Hãy tách `cache_miss` khi server trả không có key thành công với `cache_error` khi không nhận response hợp lệ.
+A dashboard showing “cache hit ratio dropped” without Redis error metrics often hides an outage: the adapter is converting every exception to nil. Separate `cache_miss` (server successfully returned empty) from `cache_error` (no valid response).
 
-Trong Java cần phân biệt:
-- `missing`: không có dữ liệu trên đường đọc.
-- `expired/evicted`: suy từ metrics/policy/log phù hợp, không chỉ từ `GET=nil`.
-- `rejected`: ACL/command/slot/OOM có bằng chứng.
-- `unavailable`: kết nối hoặc server selection không thành công.
-- `unknown write outcome`: lệnh ghi có thể đã chạy nhưng phản hồi bị mất.
+In Java distinguish:
+- `missing`: confirmed absent on read path.
+- `expired/evicted`: inferred from telemetry/policies/logs, not merely `GET=nil`.
+- `rejected`: proven ACL/command/slot/OOM denial.
+- `unavailable`: connection or server-selection failure.
+- `unknown write outcome`: write may have executed yet reply dropped.
 
-Những trạng thái này dẫn tới hành vi khác nhau tùy use case.
+Each state drives different handling depending on the use case.
 
-## 23. Bài thực hành: cùng ứng dụng Java, ba môi trường Redis
+## 23. Lab Exercise: One Java Application Across Three Redis Environments
 
-Một hệ thống giao vận dùng MongoDB làm nguồn có thẩm quyền cho đơn, Cassandra lưu lịch sử scan và Neo4j làm graph projection. Redis dùng để cache tracking và quản lý session.
+A delivery system uses MongoDB as the authoritative order store, Cassandra for scan history, and Neo4j for graph projections. Redis caches tracking data and manages sessions.
 
-Dịch vụ Java dùng Spring Boot, Spring Data Redis và Lettuce, cần:
-- `opsForValue().getAndExpire` cho session sliding TTL.
-- `@Cacheable` cho product cards.
-- `XADD`/consumer groups cho sự kiện tracking.
-- Lua script thao tác lock/key version.
-- RedisJSON để cập nhật một JSON path khi module có sẵn.
+The Java service uses Spring Boot, Spring Data Redis, and Lettuce, requiring:
+- `opsForValue().getAndExpire` for sliding session TTLs.
+- `@Cacheable` for product cards.
+- `XADD`/consumer groups for tracking events.
+- A Lua script mutating locks/key versions.
+- RedisJSON to update a JSON path where the module is available.
 
-Các môi trường:
+Environments:
 
-| Môi trường | Redis setup | Đặc điểm |
+| Environment | Redis Setup | Characteristics |
 | --- | --- | --- |
-| DEV | Redis standalone mới, user gần quyền admin | Các command đã thử đều hoạt động |
-| STAGING | Redis Cluster, ACL hạn chế, không có RedisJSON | Script với hai key khác slot bị CROSSSLOT, `JSON.GET` thiếu |
-| PROD | Redis Cluster qua managed/proxy, policy `allkeys-lru` | App user không có quyền introspection `COMMAND INFO`; cache và session có nguy cơ dùng chung pool |
+| DEV | Modern standalone Redis, near-admin user | All tested commands succeed |
+| STAGING | Redis Cluster, restricted ACL, no RedisJSON | Two-key cross-slot script throws CROSSSLOT, `JSON.GET` missing |
+| PROD | Managed/proxied Redis Cluster, `allkeys-lru` policy | App user denied `COMMAND INFO` introspection; cache and sessions risk sharing pools |
 
-**Bài tập:**
+**Tasks:**
 
-1. Lập capability matrix cho từng feature trên server/edition, client, Spring Data, ACL và topology.
-2. Giải thích vì sao `PING` ở staging không chứng minh `GETEX` hoặc Lua hai key chạy được.
-3. Viết `SessionAccessPort` và adapter Spring Data dùng `getAndExpire`; khi server thiếu `GETEX` cần fallback nào, giới hạn gì?
-4. Đề xuất hash tag cho các key cùng cart/session, tránh cho mọi tenant dồn một hash slot.
-5. Phân loại dữ liệu được phép `allkeys-lru` evict và dữ liệu idempotency/session không được mất tùy hợp đồng.
-6. Thiết kế Streams consumer với eventId, `XACK` sau khi effect được bảo vệ và logic xử lý lặp.
-7. Phân biệt Redis String chứa JSON với RedisJSON command; đề xuất phương án khi staging không có module.
-8. Tạo tối thiểu 10 integration tests cho GETEX, ACL, CROSSSLOT, serializer, Streams, OOM, failover, JSON/module và timeout.
-9. Nếu production không cho `CONFIG GET` hoặc `COMMAND INFO`, chứng minh contract triển khai bằng cách nào mà không xin thêm admin permission?
-10. Trong rollout Boot mới, làm sao giữ khả năng rollback dữ liệu theo serializer cũ?
-11. Nếu MongoDB đã commit đơn nhưng Redis cache bị OOM, API trả kết quả thế nào và đồng bộ cache sau đó ra sao?
-12. Khi `INCRBY` timeout, cách nào tránh tăng counter hai lần nếu client retry?
+1. Build a capability matrix per feature across server/edition, client, Spring Data, ACL, and topology.
+2. Explain why `PING` succeeding in staging fails to prove `GETEX` or two-key Lua works.
+3. Write `SessionAccessPort` and a Spring Data adapter using `getAndExpire`; what fallback applies if the server lacks `GETEX`, and what are its limits?
+4. Propose hash tags for cart/session keys without collapsing all tenants into one hash slot.
+5. Classify which data tolerates `allkeys-lru` eviction vs session/idempotency data that must not vanish per contract.
+6. Design a Streams consumer with `eventId`, calling `XACK` post-effect protection and handling redeliveries.
+7. Distinguish a Redis String holding JSON from RedisJSON commands; propose an approach when staging lacks the module.
+8. Write at least 10 integration tests covering GETEX, ACL, CROSSSLOT, serializers, Streams, OOM, failover, JSON/modules, and timeouts.
+9. When production blocks `CONFIG GET` and `COMMAND INFO`, how do you verify the deployment contract without requesting admin permissions?
+10. During a Boot upgrade rollout, how do you preserve data rollback compatibility with older serializers?
+11. If MongoDB commits an order while Redis cache hits OOM, what should the API return and how does the cache resync later?
+12. When `INCRBY` times out, how do you prevent double-counting on client retries?
 
-**Tiêu chí đạt:** câu trả lời phải chỉ ra **server command, ACL, topology, Java client, Spring Data abstraction, codec, cấu hình vận hành và ngữ nghĩa nghiệp vụ**. Không được dùng test standalone/admin làm bằng chứng đã kiểm tra Cluster/ACL production.
+**Passing Criteria:** Answers must address **server commands, ACLs, topology, Java client, Spring Data abstractions, codecs, operational config, and business semantics**. Standalone/admin tests never count as proof for production Cluster/ACLs.
 
-## 24. Checklist lựa chọn một tính năng Redis trong ứng dụng Java
+## 24. Checklist for Choosing a Redis Feature in Java Applications
 
-Trước khi phát hành:
+Before release:
 
-1. **Use case:** lệnh nào, độ mới, atomicity, TTL, durability nào thật sự cần?
-2. **Server:** version/edition/distribution/module/managed service hiểu command?
-3. **ACL:** user ứng dụng có đúng quyền command/key pattern theo least privilege?
-4. **Topology:** standalone, Sentinel, Cluster hoặc proxy; có ràng buộc slot/replica/failover?
-5. **Client:** Lettuce/Jedis version, RESP, TLS, timeout, pooling và cluster refresh phù hợp?
-6. **Spring Data Redis:** abstraction hỗ trợ ở bản này chưa; Spring Boot BOM tương thích?
-7. **Codec:** String, JSON, Hash, schema version, key prefix và cách encode tenant/ID?
-8. **Tính nguyên tử:** pipeline, `MULTI/EXEC`, Lua/Functions và `@Transactional` khác nhau như thế nào?
-9. **Fallback:** thiếu lệnh có cách khác **tương đương về contract** hay phải fail closed?
-10. **Memory:** `maxmemory`, eviction, TTL, OOM có thể làm mất key quan trọng không?
-11. **Persistence:** AOF/RDB/replication/backup có đáp ứng RPO/RTO cho dữ liệu không?
-12. **Nhất quán:** Redis là cache hay nguồn có thẩm quyền; có version/watermark và rebuild được?
-13. **Lỗi được phân loại:** nil, NOPERM, unknown command, CROSSSLOT, READONLY, OOM, timeout?
-14. **Write retry:** command không idempotent có operation ID và biên nhận khi ACK bị mất?
-15. **Integration test thực:** đúng ACL/topology/server và mapping framework, không chỉ mock?
-16. **Rollout/rollback:** mixed versions, serializer, schema, scripts/Functions/module có đường quay lại?
-17. **Quan sát:** latency, redirects, memory, expired/evicted keys, Streams lag và domain invariants?
-18. **Bảo mật:** TLS, certificate validation, secrets và key patterns không lộ PII?
-19. **Giới hạn tài nguyên:** batch size, concurrency, backpressure, Lua runtime và deadline?
-20. **Contract triển khai:** khi thiếu feature, ứng dụng tắt optional function, degrade có kiểm soát hay từ chối?
+1. **Use case:** which commands, freshness, atomicity, TTL, and durability are truly required?
+2. **Server:** does the exact version/edition/distribution/module/managed engine support the command?
+3. **ACLs:** does the app user have least-privilege command/key pattern permissions?
+4. **Topology:** standalone, Sentinel, Cluster, or proxy; any slot/replica/failover constraints?
+5. **Client:** compatible Lettuce/Jedis versions, RESP, TLS, timeouts, pooling, and cluster refresh?
+6. **Spring Data Redis:** supported by your abstraction version and compatible with Spring Boot BOM?
+7. **Codec:** String, JSON, Hash, schema version, key prefixes, and tenant/ID encoding?
+8. **Atomicity:** how do pipelining, `MULTI/EXEC`, Lua/Functions, and `@Transactional` differ here?
+9. **Fallback:** if a command is missing, is an alternative **contract-equivalent** or must it fail closed?
+10. **Memory:** can `maxmemory`, eviction, TTLs, or OOM wipe critical keys?
+11. **Persistence:** do AOF/RDB/replication/backups satisfy RPO/RTO for the data?
+12. **Consistency:** is Redis cache or authoritative; are versions/watermarks and rebuilds in place?
+13. **Error classification:** nil, NOPERM, unknown command, CROSSSLOT, READONLY, OOM, timeouts?
+14. **Write retries:** do non-idempotent commands have operation IDs and receipts for lost ACKs?
+15. **Real integration tests:** matching ACL/topology/server and framework mapping, never mocks alone?
+16. **Rollout/rollback:** mixed versions, serializers, schemas, scripts/Functions/modules reversible?
+17. **Observability:** latency, redirects, memory, expired/evicted keys, Streams lag, domain invariants?
+18. **Security:** TLS, cert validation, secrets, and key patterns free of PII leaks?
+19. **Resource bounds:** batch sizes, concurrency, backpressure, Lua runtimes, and deadlines?
+20. **Deployment contract:** when a feature is absent, does the app disable optional paths, degrade safely, or reject?
 
-### 24.1. Tài liệu kỹ thuật tham khảo theo phiên bản
+### 24.1. Versioned Technical Documentation References
 
-- [Redis Commands](https://redis.io/docs/latest/commands/): cú pháp, lịch sử phiên bản và kết quả command.
-- [Redis Configuration](https://redis.io/docs/latest/operate/oss_and_stack/management/config/): memory, persistence, ACL và tùy chọn server.
-- [Redis Cluster Specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, redirects, giới hạn multi-key.
+- [Redis Commands](https://redis.io/docs/latest/commands/): command syntax, version history, and return values.
+- [Redis Configuration](https://redis.io/docs/latest/operate/oss_and_stack/management/config/): memory, persistence, ACLs, and server options.
+- [Redis Cluster Specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, redirects, multi-key restrictions.
 - [Lettuce Reference](https://redis.github.io/lettuce/): sync/async/reactive, cluster, connection behavior.
-- [Jedis Project](https://github.com/redis/jedis): Java client và API theo release.
+- [Jedis Project](https://github.com/redis/jedis): Java client and release-specific APIs.
 - [Spring Data Redis Reference](https://docs.spring.io/spring-data/redis/reference/): RedisTemplate, repositories, Streams, scripting, transactions, cache, reactive.
-- [Spring Boot NoSQL Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): auto-configuration và properties theo Boot release.
+- [Spring Boot NoSQL Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): auto-configuration and properties per Boot release.
 
-Các đường dẫn tài liệu có thể thay đổi; luôn kiểm tra **đúng release** và thử trong môi trường của dự án. Tài liệu không thay thế integration test với endpoint, ACL và topology thực.
+Documentation URLs can evolve; always check your **exact release** and test in your own project environment. Documentation never replaces integration tests against real endpoints, ACLs, and topologies.
 
-**Kết luận:** tính năng Redis khả dụng từ Java là **giao của ba điều kiện: Redis server và cấu hình triển khai, Redis Java client, và Spring Data Redis/Spring Boot nếu dùng**. Một API tồn tại trong IDE chỉ chứng minh một phần; tính năng sẵn sàng khi server cho phép lệnh, client định tuyến/giải mã đúng và ứng dụng giữ được contract về TTL, atomicity, consistency, durability và lỗi. Thiết kế tốt luôn có **capability manifest, integration tests theo topology/ACL và hành vi rõ ràng khi thiếu hỗ trợ**.
+**Conclusion:** Redis feature availability from Java is **the intersection of three conditions: Redis server and deployment config, the Redis Java client, and Spring Data Redis/Spring Boot if used**. An API appearing in your IDE proves only one slice; a feature is truly ready when the server permits the command, the client routes and decodes properly, and the application upholds contracts for TTL, atomicity, consistency, durability, and errors. Strong designs pair **capability manifests, topology/ACL-matched integration tests, and explicit behavior when support is absent**.

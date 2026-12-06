@@ -1,19 +1,19 @@
-# Đánh đổi giữa đếm tổng số bản ghi và chỉ kiểm tra trang tiếp theo
+# Trade-offs Between Counting Total Records and Only Checking for the Next Page
 
-## 1. Hai câu hỏi khác nhau trong cùng một API phân trang
+## 1. Two Distinct Questions Inside One Pagination API
 
-Khi xây dựng danh sách đơn hàng, khách hàng hoặc lịch sử giao dịch trong ứng dụng Java, chúng ta thường muốn hiển thị một số bản ghi giới hạn trên màn hình. Ngoài danh sách bản ghi, API có thể phải trả thêm thông tin về phân trang.
+When building a list of orders, customers, or transaction histories in a Java application, we usually return a bounded slice of records on screen. Alongside the items, the API may need to include pagination metadata.
 
-Có hai câu hỏi rất khác nhau:
+There are two very different questions:
 
-1. **Có bao nhiêu bản ghi thỏa bộ lọc?** Ví dụ: “Có 18.426 đơn `PAID`”.
-2. **Ngay sau trang hiện tại còn bản ghi để xem không?** Ví dụ: “Có thể nhấn *Xem thêm*”.
+1. **How many total records match the filter?** For example: "18,426 `PAID` orders found."
+2. **Are there any more records immediately after the current page?** For example: "Can click *Load more*."
 
-Câu hỏi đầu là **đếm tổng số bản ghi** (*total count*). Câu hỏi thứ hai là **kiểm tra trang tiếp theo** (*has next page*). Cả hai đều có thể được hiện thực bằng SQL, nhưng khác nhau về lượng dữ liệu phải xem xét, thông tin cung cấp và mức độ ổn định khi dữ liệu thay đổi.
+The first question is **total count**. The second is **checking for a next page** (`hasNext`). Both can be implemented in SQL, yet they differ sharply in the amount of data examined, the information provided, and their stability under concurrent writes.
 
-Ví dụ, một API trả 20 đơn của một khách. Giao diện kiểu bảng có ô **“Trang 3/127”** cần tổng số trang; một giao diện cuộn vô hạn có nút **“Xem thêm”** thường chỉ cần biết sau 20 đơn hiện tại còn đơn thứ 21 hay không.
+For instance, an API returns 20 customer orders. A table UI showing **"Page 3/127"** requires the total page count; an infinite-scroll UI with a **"Load more"** button usually only needs to know whether a 21st order exists after the current 20.
 
-Câu SQL dùng để đếm tất cả:
+SQL to count everything:
 
 ```sql
 SELECT count(*)
@@ -22,7 +22,7 @@ WHERE tenant_id = :tenant_id
   AND status = 'PAID';
 ```
 
-Còn để biết có trang tiếp theo với kích thước 20, có thể lấy **21 hàng**:
+To check for a next page with page size 20, you can fetch **21 rows**:
 
 ```sql
 SELECT id, created_at, status
@@ -33,28 +33,28 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21 OFFSET :offset;
 ```
 
-Nếu lấy được 21 hàng, API chỉ trả 20 hàng đầu và đặt `hasNext = true`. Nếu lấy được từ 0 đến 20 hàng, `hasNext = false` tại **mốc truy vấn đó**.
+If 21 rows come back, the API returns only the first 20 and sets `hasNext = true`. If 0 to 20 rows come back, `hasNext = false` at **that query's point in time**.
 
-Chúng ta chưa cần biết tổng là 21, 200 hay 2 triệu. Nhưng ngược lại, chỉ với `hasNext`, chúng ta **không biết chính xác tổng bản ghi** hoặc trang cuối là số bao nhiêu.
+We do not need to know whether the total is 21, 200, or 2 million. Conversely, with `hasNext` alone, we **do not know the exact total record count** or what the last page number is.
 
-> **Tư duy chính:** Chọn cách truy vấn từ **hợp đồng trải nghiệm và nghiệp vụ**. Không chạy `COUNT(*)` chỉ vì thư viện phân trang có trường `totalElements`, và cũng không thay tổng đếm bằng `hasNext` khi một báo cáo thực sự cần con số chính xác.
+> **Core mindset:** Choose the query strategy from the **UX and business contract**. Do not run `COUNT(*)` merely because a pagination library includes a `totalElements` field, and do not replace total counts with `hasNext` when a report genuinely requires an exact number.
 
-Bài học này thuộc chương **Truy vấn và phân trang** trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Việc chọn chiến lược còn liên quan đến schema, chỉ mục, transaction, isolation, khả năng đọc từ replica, bảo mật dữ liệu theo tenant và tối ưu hiệu năng trong Java.
+This lesson belongs to the **Querying and Pagination** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. Strategy choices also connect to schemas, indexes, transactions, isolation, replica reads, tenant data security, and Java performance tuning.
 
-## 2. Thuật ngữ và hợp đồng đầu ra
+## 2. Terminology and Output Contracts
 
-| Thuật ngữ | Ý nghĩa | Thông tin có được |
+| Term | Meaning | Information provided |
 |---|---|---|
-| **Page size** | Số phần tử tối đa trả cho client | Giới hạn kích thước trang |
-| **Offset** | Số hàng bỏ qua theo kết quả hiện tại | Vị trí bắt đầu trong kết quả truy vấn |
-| **Page number** | Chỉ số trang do API quy ước (0-based hoặc 1-based) | Vị trí trang tương đối |
-| **Total count** | Số hàng/đối tượng thỏa điều kiện đếm | Quy mô tập kết quả ở mốc đếm |
-| **Total pages** | Số trang tính từ total count và page size | Có thể hỗ trợ nhảy đến trang cuối |
-| **Has next** | Có ít nhất một phần tử sau các phần tử đang trả ở lần đọc này | Quyết định hiển thị “Xem thêm” |
-| **Cursor** | Dấu mốc tiếp tục truy vấn sau một khóa đã đọc | Tiếp tục duyệt mà không cần vị trí offset sâu |
-| **Snapshot** | Một trạng thái dữ liệu nhất quán theo cơ chế đọc đã chọn | Có thể bảo đảm tính nhất quán trong phạm vi xác định |
+| **Page size** | Maximum elements returned to the client | Caps page payload size |
+| **Offset** | Rows skipped in the current result | Starting position in the query result |
+| **Page number** | API-defined page index (0-based or 1-based) | Relative page position |
+| **Total count** | Number of rows/objects matching the count predicate | Dataset scale at count time |
+| **Total pages** | Pages derived from total count and page size | Enables jumping to the last page |
+| **Has next** | At least one item follows the returned slice at this read | Drives "Load more" visibility |
+| **Cursor** | Continuation marker after a previously read key | Resumes browsing without deep offset scans |
+| **Snapshot** | A consistent data state per the chosen read mechanism | Can guarantee consistency within a defined scope |
 
-Ví dụ response có tổng số:
+Example response with a total count:
 
 ```json
 {
@@ -66,9 +66,9 @@ Ví dụ response có tổng số:
 }
 ```
 
-Đây là **hình dạng minh họa**; mảng `items` được rút gọn. Với dữ liệu không đổi và `page` bắt đầu từ 1, trang 3 sẽ có tối đa 20 phần tử thực.
+This is an **illustrative shape**; the `items` array is abbreviated. With static data and 1-based `page`, page 3 would contain 20 real items.
 
-Response chỉ có `hasNext`:
+Response with `hasNext` only:
 
 ```json
 {
@@ -79,39 +79,39 @@ Response chỉ có `hasNext`:
 }
 ```
 
-Cách thứ hai cố ý **không cam kết tổng số**. Các trường `totalElements` hoặc `totalPages` không nên được điền bằng một giá trị đoán nếu API chưa định nghĩa rõ chúng là ước lượng.
+The second approach deliberately **makes no promise about total counts**. Fields like `totalElements` or `totalPages` should not be filled with guesses unless the API explicitly defines them as estimates.
 
-### 2.1. Thông tin nào được yêu cầu thật sự?
+### 2.1. What Information Is Truly Required?
 
-Hãy hỏi:
+Ask:
 
-- UI có cần hiển thị “Tìm thấy 2.529 kết quả” không?
-- Có cần nhảy trực tiếp đến trang số 120 không?
-- Đây là bảng quản trị có bộ lọc phức tạp, feed cuộn liên tục hay luồng xuất báo cáo?
-- Người dùng có chấp nhận tổng gần đúng hoặc tổng được tính chậm không?
-- Có yêu cầu đối soát hoặc quyết định nghiệp vụ dựa trên **một số đếm chính xác tại mốc xác định** không?
-- Dữ liệu thay đổi thường xuyên trong khi người dùng đang xem không?
+- Does the UI actually need to display "Found 2,529 results"?
+- Do users need to jump straight to page 120?
+- Is this an admin table with complex filters, a continuous scroll feed, or an export workflow?
+- Will users accept approximate or asynchronously calculated counts?
+- Is there an audit or business rule requiring **an exact count at a specific cutoff point**?
+- Does the underlying data change rapidly while users browse?
 
-Nếu giao diện chỉ có nút “Xem thêm”, `totalElements` có thể là một thông tin **tốn kém nhưng không được dùng**. Nếu màn hình kiểm toán phải nêu chính xác số giao dịch trong một kỳ đã chốt, chỉ trả `hasNext` là **thiếu yêu cầu nghiệp vụ**.
+If the UI only has a "Load more" button, `totalElements` may be **expensive yet unused**. If an audit screen must report the exact transaction count for a closed period, returning only `hasNext` **fails the business requirement**.
 
-## 3. Bảng so sánh COUNT và hasNext
+## 3. Comparing COUNT and hasNext
 
-| Tiêu chí | Đếm tổng bằng `COUNT(*)` | Chỉ kiểm tra trang tiếp theo |
+| Criterion | Total count via `COUNT(*)` | Next-page check only |
 |---|---|---|
-| Câu hỏi trả lời | Có tất cả bao nhiêu hàng thỏa bộ lọc? | Sau trang đang trả còn ít nhất một hàng không? |
-| Thông tin API | `totalElements`, `totalPages` và có thể suy `hasNext` theo mốc đếm | `items`, `hasNext`, có thể thêm cursor |
-| Công việc database | Phải tính tổng các hàng thỏa điều kiện theo semantics truy vấn | Có thể dừng sau khi tìm đủ `size + 1` hàng **trong đường truy cập phù hợp** |
-| Khi số hàng tăng mạnh | Count có thể đắt, dù chỉ trả một số | Thường giới hạn số hàng trả, nhưng deep offset/sort/filter vẫn có thể đắt |
-| Khi dữ liệu thay đổi | Total có thể khác giữa các request | `hasNext` cũng có thể khác khi client tải trang kế tiếp |
-| Giao diện phù hợp | Danh sách cần tổng, nhảy trang, một số báo cáo | Infinite scroll, “Load more”, bảng không cần tổng |
-| Giới hạn chính | Chi phí thêm query/tính count; total có thể lệch với items | Không có tổng hoặc trang cuối; không tự giải quyết drift |
-| Cân nhắc bảo mật | Số đếm có thể làm lộ quy mô dữ liệu không được phép xem | Các hàng và thông tin có tiếp hay không vẫn phải theo quyền |
+| Question answered | How many rows match the filter in total? | Does at least one row follow the current page? |
+| API fields | `totalElements`, `totalPages`, and implied `hasNext` at count time | `items`, `hasNext`, optionally cursor |
+| Database work | Must count all qualifying rows per query semantics | Can stop after finding `size + 1` rows **with a suitable access path** |
+| As row counts grow large | Counting can get expensive despite returning one number | Output is bounded, though deep offsets/sorts/filters can still be expensive |
+| When data changes | Total can drift between requests | `hasNext` can also differ when the client loads the next page |
+| Suitable UIs | Lists needing totals, page jumps, certain reports | Infinite scroll, "Load more," tables without totals |
+| Primary limits | Extra query/count cost; total can diverge from items | No total or last-page jump; does not fix drift by itself |
+| Security notes | Counts can leak the scale of restricted data | Rows and continuation signal must still enforce permissions |
 
-**Kết luận của bảng:** Không phải “COUNT chậm, hasNext nhanh” trong mọi hoàn cảnh. Cần xét **kế hoạch truy vấn, chỉ mục, bộ lọc, phân phối dữ liệu, isolation và khả năng của DBMS**. Nhưng nếu UI không cần tổng số, loại bỏ một phép đếm độc lập thường giúp giảm công việc không cần thiết.
+**Table takeaway:** It is not universally "COUNT is slow, hasNext is fast." You must consider **query plans, indexes, filters, data skew, isolation, and DBMS capabilities**. Still, when the UI does not need totals, dropping a separate count query eliminates unnecessary work.
 
-## 4. Cách tính totalElements và totalPages
+## 4. Computing totalElements and totalPages
 
-Một truy vấn count trong PostgreSQL:
+A PostgreSQL count query:
 
 ```sql
 SELECT count(*) AS total_elements
@@ -120,12 +120,12 @@ WHERE tenant_id = :tenant_id
   AND status = :status;
 ```
 
-Khi `pageSize > 0`:
+When `pageSize > 0`:
 
 ```text
 totalPages = ceil(totalElements / pageSize)
 
-Ví dụ:
+Examples:
 totalElements = 101, pageSize = 20
 totalPages    = 6
 
@@ -133,22 +133,22 @@ totalElements = 100, pageSize = 20
 totalPages    = 5
 
 totalElements = 0, pageSize = 20
-totalPages    = 0  (theo hợp đồng API được chọn)
+totalPages    = 0  (per the chosen API contract)
 ```
 
-Một số UI/framework có quy ước khác ở trường hợp **tập rỗng**. Hãy thống nhất API có báo `totalPages = 0`, “trang 1 rỗng” hay một kiểu khác; đừng để frontend tự suy từ hai quy tắc mâu thuẫn.
+Some UIs/frameworks adopt different conventions for **empty sets**. Agree upfront whether the API reports `totalPages = 0`, "1 empty page," or another rule; do not leave the frontend guessing between conflicting rules.
 
-### 4.1. Tránh làm tròn sai và tràn số
+### 4.1. Avoiding Integer Truncation and Overflow
 
-Không nên tính:
+Do not write:
 
 ```java
 int pages = (int) Math.ceil(totalElements / pageSize);
 ```
 
-Nếu cả hai toán hạng là số nguyên, phép chia được thực hiện **trước** `Math.ceil` và phần lẻ đã bị mất.
+If both operands are integers, integer division executes **before** `Math.ceil`, truncating the fractional remainder.
 
-Có thể dùng phép tính nguyên với `long`:
+Use integer arithmetic with `long`:
 
 ```java
 static long totalPages(long totalElements, int pageSize) {
@@ -162,9 +162,9 @@ static long totalPages(long totalElements, int pageSize) {
 }
 ```
 
-Công thức tránh phép cộng `totalElements + pageSize - 1` có thể tràn khi tổng cực lớn. Vẫn cần giới hạn `pageSize`, số trang và khả năng chuyển sang kiểu dữ liệu của framework.
+This formula avoids adding `totalElements + pageSize - 1`, which could overflow on huge totals. Still validate `pageSize`, page numbers, and conversions to framework types.
 
-### 4.2. COUNT là số của tập được chọn, không mặc định là số hàng toàn bảng
+### 4.2. COUNT Measures the Filtered Set, Not Automatically the Whole Table
 
 ```sql
 SELECT count(*)
@@ -173,27 +173,27 @@ WHERE tenant_id = :tenant_id
   AND status = 'PAID';
 ```
 
-Kết quả này **khác**:
+This result **differs from**:
 
 ```sql
 SELECT count(*) FROM orders;
 ```
 
-Nếu API hiển thị đơn theo tenant, chỉ tính count theo tenant và quyền nhìn thấy. Một tổng số toàn bảng, dù không trả chi tiết, vẫn có thể tiết lộ thông tin ngoài phạm vi được phép.
+If the API shows tenant orders, count only within that tenant and visible permissions. Even a table-wide number without row details can leak business activity outside authorized boundaries.
 
-## 5. `COUNT(*)`, `COUNT(column)` và `COUNT(DISTINCT ...)`
+## 5. `COUNT(*)`, `COUNT(column)`, and `COUNT(DISTINCT ...)`
 
-Ngay cả trước khi xét hiệu năng, phải xác định **đang đếm cái gì**.
+Even before analyzing performance, verify **what is being counted**.
 
-| Biểu thức | Ý nghĩa trong SQL | Rủi ro hiểu sai |
+| Expression | Meaning in SQL | Misinterpretation risk |
 |---|---|---|
-| `COUNT(*)` | Đếm số hàng kết quả thỏa điều kiện | Không phải tổng số đối tượng cha nếu JOIN làm nhân hàng |
-| `COUNT(column)` | Đếm số giá trị `column` không `NULL` | Có thể nhỏ hơn `COUNT(*)` |
-| `COUNT(DISTINCT column)` | Đếm số giá trị khác nhau, không NULL | Có thể tốn chi phí distinct/hash/sort |
-| `COUNT(DISTINCT parent.id)` sau JOIN | Đếm số cha khác nhau có trong tập join | Phải khớp semantics filter và đơn vị phân trang |
-| `EXISTS (...)` | Chỉ xác nhận có ít nhất một hàng thỏa điều kiện | Không cho biết tổng count |
+| `COUNT(*)` | Counts qualifying result rows | Not parent object count if JOIN multiplies rows |
+| `COUNT(column)` | Counts non-`NULL` values of `column` | Can be smaller than `COUNT(*)` |
+| `COUNT(DISTINCT column)` | Counts distinct non-NULL values | Can incur extra distinct/hash/sort cost |
+| `COUNT(DISTINCT parent.id)` after JOIN | Counts distinct parents present in joined set | Must align with filter semantics and pagination unit |
+| `EXISTS (...)` | Confirms at least one matching row exists | Does not yield total count |
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT count(*), count(discount_code)
@@ -201,11 +201,11 @@ FROM orders
 WHERE tenant_id = :tenant_id;
 ```
 
-Nếu 100 đơn có 20 đơn không có `discount_code`, biểu thức thứ nhất đếm **100**, biểu thức thứ hai chỉ đếm **80**.
+If 20 out of 100 orders lack a `discount_code`, the first expression returns **100** while the second returns **80**.
 
-### 5.1. JOIN một–nhiều có thể đếm nhầm
+### 5.1. One-to-Many JOINs Can Miscount
 
-Giả sử `orders` có một đơn A với ba dòng hàng và một đơn B với hai dòng:
+Suppose `orders` has order A with three lines and order B with two lines:
 
 ```sql
 SELECT count(*)
@@ -214,9 +214,9 @@ JOIN order_lines l ON l.order_id = o.id
 WHERE o.tenant_id = :tenant_id;
 ```
 
-Kết quả đếm **5 hàng JOIN**, không phải 2 đơn. Nếu giao diện phân trang theo **đơn hàng**, total mong muốn thường là **2**.
+This counts **5 joined rows**, not 2 orders. When the UI paginates **orders**, the intended total is **2**.
 
-Có thể đếm đơn khác nhau:
+You could count distinct orders:
 
 ```sql
 SELECT count(DISTINCT o.id)
@@ -225,7 +225,7 @@ JOIN order_lines l ON l.order_id = o.id
 WHERE o.tenant_id = :tenant_id;
 ```
 
-Nhưng nếu join chỉ nhằm lọc các đơn có SKU nhất định, một truy vấn dùng `EXISTS` có thể trực tiếp thể hiện đơn vị cần đếm:
+Yet if the join exists merely to filter for orders containing a given SKU, `EXISTS` directly expresses the counted unit:
 
 ```sql
 SELECT count(*)
@@ -239,9 +239,9 @@ WHERE o.tenant_id = :tenant_id
   );
 ```
 
-Cách này tránh tạo nhiều hàng cho cùng một đơn ở tập đếm logic. Hiệu năng cuối cùng vẫn phải xem optimizer, dữ liệu, index và `EXPLAIN`.
+This avoids multiplying order rows in the logical count set. Final performance still depends on the optimizer, data, indexes, and `EXPLAIN`.
 
-### 5.2. LEFT JOIN và hàng con vắng mặt
+### 5.2. LEFT JOIN and Missing Child Rows
 
 ```sql
 SELECT count(*)
@@ -250,11 +250,11 @@ LEFT JOIN order_lines l ON l.order_id = o.id
 WHERE o.tenant_id = :tenant_id;
 ```
 
-Một đơn không có dòng hàng vẫn đóng góp **một hàng sau LEFT JOIN** với các cột bên phải là NULL. Nếu một đơn có năm dòng, nó có thể đóng góp năm hàng. Vì vậy, tổng này **không phải count đơn**, và cũng **không phải count dòng hàng thực**. Cần chọn đúng biểu thức hoặc viết lại query.
+An order with zero lines still contributes **one row after LEFT JOIN** with NULLs on the right. An order with five lines contributes five rows. Thus this sum is **neither an order count nor a true line-item count**. Pick the right expression or rewrite the query.
 
-## 6. Truy vấn hasNext bằng `LIMIT size + 1`
+## 6. Checking hasNext via `LIMIT size + 1`
 
-Giả sử trang có kích thước `size = 20`. Thay vì chạy hai câu `SELECT items` và `SELECT count(*)`, repository có thể chạy một câu:
+With page size `size = 20`, instead of running both `SELECT items` and `SELECT count(*)`, the repository can run one query:
 
 ```sql
 SELECT id, status, created_at, total_minor
@@ -265,57 +265,57 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21 OFFSET :offset;
 ```
 
-Xử lý:
+Handling:
 
-1. Đọc tối đa **21** hàng.
-2. Nếu có **21**, trả **20** hàng đầu và đặt `hasNext = true`.
-3. Nếu có **0–20**, trả tất cả và đặt `hasNext = false`.
-4. Không trả hàng thứ 21 trong trang hiện tại; nó là **bằng chứng có hàng phía sau** và có thể thuộc trang tiếp theo.
+1. Read up to **21** rows.
+2. If **21** rows arrive, return the first **20** and set `hasNext = true`.
+3. If **0–20** rows arrive, return all and set `hasNext = false`.
+4. Never return the 21st row in the current page; it serves solely as **proof that more rows follow** and belongs to the next page.
 
 ```text
 pageSize = 3
 
-Trường hợp A: query trả [A, B, C, D]
-API trả        [A, B, C]
-hasNext        true
-D vẫn dành cho trang sau.
+Case A: query returns [A, B, C, D]
+API returns           [A, B, C]
+hasNext               true
+D stays for the next page.
 
-Trường hợp B: query trả [A, B]
-API trả        [A, B]
-hasNext        false
+Case B: query returns [A, B]
+API returns           [A, B]
+hasNext               false
 
-Trường hợp C: query trả []
-API trả        []
-hasNext        false
+Case C: query returns []
+API returns           []
+hasNext               false
 ```
 
-**Đừng đặt `hasNext = (items.size() == pageSize)`.** Một trang có đúng 20 phần tử có thể là trang cuối; muốn biết có hàng thứ 21 hay không, phải kiểm tra thêm hoặc dùng tín hiệu có căn cứ khác.
+**Do not set `hasNext = (items.size() == pageSize)`.** A page containing exactly 20 items could be the final page; to know whether a 21st item exists, probe one extra row or use another verified signal.
 
-### 6.1. HasNext không phải phép tiên đoán tương lai
+### 6.1. HasNext Is Not a Prophecy
 
-Giả sử query hiện tại thấy 21 hàng, đặt `hasNext=true`. Trước khi người dùng bấm tiếp, một số hàng bị xóa hoặc rời filter; request tiếp theo có thể trả trang rỗng.
+Suppose the current query sees 21 rows and sets `hasNext=true`. Before the user clicks next, rows may be deleted or leave the filter; the follow-up request can return an empty page.
 
-Ngược lại, khi `hasNext=false`, một writer mới có thể thêm hàng sau mốc đọc hoặc thay đổi thứ tự. Vì vậy nên mô tả:
+Conversely, when `hasNext=false`, another writer can insert rows after the read point or alter ordering. Therefore describe it accurately:
 
-> `hasNext` cho biết **ở lần đọc này** có ít nhất một hàng tiếp tục sau trang, không phải lời hứa rằng trang sau sẽ giữ nguyên cho đến khi client gọi.
+> `hasNext` indicates that **at this read**, at least one row follows the page—not a promise that the next page will stay intact until the client calls again.
 
-### 6.2. `LIMIT size + 1` cũng có chi phí
+### 6.2. `LIMIT size + 1` Still Has Costs
 
-Không nên cho rằng database chỉ đọc đúng `size + 1` row vật lý rồi dừng:
+Never assume the database touches only `size + 1` physical rows and stops:
 
-- Bộ lọc có thể loại bỏ rất nhiều hàng trước khi tìm đủ 21 kết quả.
-- `ORDER BY` có thể cần sort một tập lớn nếu thiếu index phù hợp.
-- `OFFSET` sâu vẫn cần bỏ qua nhiều hàng trước khi trả trang.
-- JOIN/aggregation có thể cần xử lý nhiều dữ liệu để tạo các phần tử của trang.
-- Query chạy trên replica, search index hoặc storage chậm còn có đặc điểm riêng.
+- Filters may discard many rows before finding 21 matches.
+- `ORDER BY` may sort a huge set if a suitable index is missing.
+- Deep `OFFSET` still skips many rows before returning the page.
+- JOINs/aggregations may process large volumes to build each page item.
+- Running against replicas, search indexes, or slow storage adds its own characteristics.
 
-Điểm tiết kiệm chủ yếu là **không thực hiện truy vấn count toàn bộ tập** khi UI không dùng tổng. Chi phí của chính truy vấn trang vẫn phải tối ưu.
+The primary saving is **skipping a separate full-set count query** when the UI does not use totals. The page query itself must still be optimized.
 
-## 7. Muốn hasNext đúng, phải phân trang đúng đơn vị và thứ tự
+## 7. To Get hasNext Right, Paginate the Right Unit and Order
 
-`LIMIT 21` trên một truy vấn JOIN không mặc nhiên có nghĩa 21 **đơn hàng**.
+`LIMIT 21` on a JOIN query does not automatically mean 21 **orders**.
 
-Ví dụ một đơn có mười dòng, truy vấn:
+For example, if an order has ten lines, the query:
 
 ```sql
 SELECT o.id, l.sku
@@ -326,9 +326,9 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 21;
 ```
 
-giới hạn 21 **hàng JOIN**. `hasNext=true` theo hàng JOIN có thể xuất hiện dù số đơn hiển thị ít hơn 20; một đơn còn có thể bị cắt giữa hai trang.
+caps 21 **joined rows**. `hasNext=true` at the joined-row level can trigger even when fewer than 20 orders are displayed, and one order can be split across pages.
 
-Nếu đơn vị phân trang là đơn, trước tiên hãy chọn **ID đơn**:
+When the pagination unit is orders, select **order IDs** first:
 
 ```sql
 WITH page_ids AS (
@@ -345,48 +345,48 @@ LEFT JOIN order_lines l ON l.order_id = p.id
 ORDER BY p.created_at DESC, p.id DESC, l.line_no;
 ```
 
-Để tính `hasNext` chính xác, repository phải xác định **số ID đơn trong `page_ids`**, không đếm số hàng sau JOIN. Có thể chọn ID ở truy vấn thứ nhất rồi tải chi tiết của các ID được hiển thị ở truy vấn tiếp theo.
+To compute `hasNext` properly, the repository must count **distinct order IDs in `page_ids`**, not post-JOIN rows. Alternatively, pick IDs in query one and load details for only the displayed IDs in query two.
 
-### 7.1. Thứ tự toàn phần
+### 7.1. Total Order
 
-Khi hai đơn có cùng `created_at`, chỉ `ORDER BY created_at DESC` chưa bảo đảm thứ tự giữa chúng. Thêm khóa duy nhất như:
+When two orders share `created_at`, `ORDER BY created_at DESC` alone leaves their relative order unguaranteed. Appending a unique key like:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-giúp thứ tự xác định tại một mốc đọc.
+makes the order deterministic at a read point.
 
-**Thứ tự xác định không đóng băng tập dữ liệu giữa hai request.** `INSERT`, `DELETE` và cập nhật field sort/filter vẫn có thể khiến vị trí offset thay đổi.
+**Deterministic order does not freeze the dataset across requests.** `INSERT`, `DELETE`, and updates to sort/filter fields can still shift offset positions.
 
-### 7.2. HasNext và filter phải sử dụng cùng truy vấn logic
+### 7.2. HasNext and Filters Must Share the Exact Logical Query
 
-Nếu query lấy items lọc `status = 'PAID'` nhưng query count không lọc trạng thái, total và hasNext theo total sẽ sai. Với `LIMIT size+1`, điều kiện filter ở cùng câu query nên thường giảm loại lỗi này.
+If the items query filters `status = 'PAID'` while the count query omits status, totals and count-derived `hasNext` will be wrong. With `LIMIT size+1`, the filter sits in the same query, reducing this class of mismatch.
 
-Cần đảm bảo mọi trang tiếp theo giữ **tenant, filter, sort** theo hợp đồng. Khi người dùng đổi filter, nên trở về trang đầu hoặc tạo cursor mới.
+Ensure subsequent pages preserve **tenant, filters, and sort order** per contract. When the user changes filters, reset to page 1 or start a fresh cursor.
 
-## 8. Chi phí của COUNT trong PostgreSQL
+## 8. Cost of COUNT in PostgreSQL
 
-`SELECT count(*) FROM orders` trông đơn giản nhưng không phải lúc nào cũng là một thao tác O(1) lấy số từ metadata.
+`SELECT count(*) FROM orders` looks simple, yet is not always an O(1) metadata lookup.
 
-PostgreSQL sử dụng MVCC. Mỗi transaction có thể nhìn thấy **một tập phiên bản hàng khác nhau**, nên số hàng hiện diện theo snapshot của nó có thể khác snapshot của transaction khác. Một con số duy nhất trong metadata không đủ để trả **exact count** cho mọi snapshot, đặc biệt khi có nhiều transaction đang ghi.
+PostgreSQL uses MVCC. Each transaction can see **a different set of row versions**, so the visible row count in one transaction's snapshot may differ from another's. A single metadata counter cannot deliver an **exact count** for every snapshot, especially under concurrent writes.
 
-Để tính đúng số hàng nhìn thấy, database phải thực hiện công việc tương ứng với tập dữ liệu theo kế hoạch thực thi. Nó có thể chọn:
+To count visible rows accurately, the database must do work proportional to the dataset per its execution plan. It may choose:
 
-- Sequential scan trên bảng.
-- Index scan, bitmap scan hoặc các kế hoạch truy vấn khác.
-- Index-only scan nếu điều kiện index và thông tin visibility phù hợp.
-- Truy vấn phức tạp hơn khi count đi cùng JOIN, filter, `DISTINCT` hoặc aggregation.
+- A sequential scan over the table.
+- An index scan, bitmap scan, or other plan.
+- An index-only scan if index definitions and visibility allow.
+- More complex plans when counting across JOINs, filters, `DISTINCT`, or aggregations.
 
-**Index-only scan không đồng nghĩa luôn không phải kiểm tra heap.** Với PostgreSQL, visibility map, vacuum và tính mới của dữ liệu có thể ảnh hưởng khả năng tránh heap fetch.
+**Index-only scans do not always avoid heap checks.** In PostgreSQL, the visibility map, vacuum state, and recent writes affect how often heap fetches still occur.
 
-### 8.1. Đếm toàn bảng và đếm có điều kiện
+### 8.1. Full-Table Counts vs. Filtered Counts
 
 ```sql
 SELECT count(*) FROM orders;
 ```
 
-Có thể yêu cầu xem xét một lượng dữ liệu rất lớn. Nhưng với filter chọn lọc:
+may require scanning massive amounts of data. With selective filters:
 
 ```sql
 SELECT count(*)
@@ -395,18 +395,18 @@ WHERE tenant_id = :tenant_id
   AND status = 'PAID';
 ```
 
-một index phù hợp có thể thu hẹp lượng dữ liệu phải xem xét. Không nên kết luận tất cả câu `COUNT(*)` đều chậm hoặc đều nhanh; phải dựa vào dữ liệu và query plan.
+a matching index can narrow the data examined. Never declare every `COUNT(*)` slow or fast universally; evaluate against real data and query plans.
 
-### 8.2. Index phục vụ cả list và count?
+### 8.2. Can One Index Serve Both List and Count?
 
-Một index phục vụ query danh sách:
+An index built for the list query:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_id
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-có thể hữu ích cho:
+can assist:
 
 ```sql
 SELECT id, status, created_at
@@ -417,7 +417,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21;
 ```
 
-và có thể hỗ trợ filter của count:
+and can also support the count filter:
 
 ```sql
 SELECT count(*)
@@ -426,9 +426,9 @@ WHERE tenant_id = :tenant_id
   AND status = 'PAID';
 ```
 
-Nhưng mục tiêu của hai query khác nhau. Query trang thường muốn **đọc nhanh một phần đầu đã sắp**; query count phải **xét toàn bộ tập thỏa điều kiện**. Một index tốt cho query trang không biến count thành phép lấy metadata có thời gian hằng số.
+Yet the two queries have different goals. The page query wants to **quickly read a sorted leading slice**; the count query must **evaluate the entire qualifying set**. An index that makes page 1 fast does not turn counting into a constant-time metadata read.
 
-### 8.3. Dùng EXPLAIN đúng cách
+### 8.3. Using EXPLAIN Properly
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -438,7 +438,7 @@ WHERE tenant_id = '00000000-0000-0000-0000-000000000001'::uuid
   AND status = 'PAID';
 ```
 
-Đồng thời đo:
+Measure alongside:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -450,28 +450,28 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21;
 ```
 
-`EXPLAIN ANALYZE` **thực sự chạy truy vấn**. Dùng môi trường và thời điểm phù hợp, tránh phát sinh tải không cần thiết trên production.
+`EXPLAIN ANALYZE` **actually runs the query**. Pick an appropriate environment and window to avoid unwanted load on production.
 
-Quan sát:
+Observe:
 
-- Execution time và mức biến động qua các lần chạy.
-- Tổng số row được đọc/loại qua filter.
-- Buffer hits, reads và các heap fetch nếu có.
-- Có sort hoặc scan sâu không?
-- Query count hay query list chiếm CPU/IO đáng kể?
-- P95/P99 của endpoint khi nhiều request chạy cùng lúc.
+- Execution time and variance across runs.
+- Total rows read vs. discarded by filters.
+- Buffer hits, reads, and heap fetches if any.
+- Whether deep sorts or scans occur.
+- Whether count or list dominates CPU/IO.
+- Endpoint p95/p99 under concurrent load.
 
-**Chọn chiến lược bằng workload thật**, không chỉ vì `COUNT(*)` nhìn ngắn hơn `SELECT`.
+**Choose the strategy based on real workloads**, not because `COUNT(*)` looks shorter than `SELECT`.
 
-## 9. Deep offset: hasNext không tự cứu truy vấn trang sâu
+## 9. Deep Offset: hasNext Does Not Rescue Deep-Page Scans
 
-Giả sử `size=20`, user nhảy đến trang 10.001 theo quy ước 1-based:
+Suppose `size=20` and a user jumps to page 10,001 (1-based):
 
 ```text
 offset = (10001 - 1) * 20 = 200000
 ```
 
-Dù query chỉ lấy 21 hàng, cơ sở dữ liệu thường vẫn phải xử lý vị trí tương ứng trước khi bỏ qua 200.000 hàng theo thứ tự đã chọn.
+Even though the query returns only 21 rows, the database still normally has to process the matching positions to skip 200,000 ordered rows.
 
 ```sql
 SELECT id, created_at
@@ -481,34 +481,34 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21 OFFSET 200000;
 ```
 
-Việc bỏ count giúp tránh thêm một query tổng, nhưng **không xóa chi phí deep offset**. Nếu người dùng thường duyệt tuần tự, keyset/cursor pagination có thể phù hợp hơn.
+Dropping the count removes the total-count query, yet **does not eliminate deep-offset cost**. If users browse sequentially, keyset/cursor pagination is often a better fit.
 
-### 9.1. Bảng minh họa chi phí vị trí
+### 9.1. Table Illustrating Positional Cost
 
-| Trang, size 20 | Offset | Số hàng đứng trước trang |
+| Page, size 20 | Offset | Rows preceding page |
 |---:|---:|---:|
 | 1 | 0 | 0 |
 | 10 | 180 | 180 |
-| 100 | 1.980 | 1.980 |
-| 1.000 | 19.980 | 19.980 |
-| 10.001 | 200.000 | 200.000 |
+| 100 | 1,980 | 1,980 |
+| 1,000 | 19,980 | 19,980 |
+| 10,001 | 200,000 | 200,000 |
 
-Bảng chỉ minh họa số hàng cần bỏ qua theo logic, không dự báo chính xác IO hoặc thời gian: điều này phụ thuộc engine, plan, index, filter và mức độ cạnh tranh.
+This table only illustrates the logical number of skipped rows, not exact IO or timings: those depend on engine, plan, index, filters, and contention.
 
-### 9.2. Khi nào chấp nhận offset?
+### 9.2. When Is Offset Acceptable?
 
-Offset có giá trị vì:
+Offset has value because it:
 
-- Hỗ trợ nhảy tới một số trang cụ thể.
-- Dễ diễn đạt trong URL và giao diện bảng.
-- Phù hợp danh sách có giới hạn và ít thay đổi.
-- Có thể hiệu quả khi page nhỏ, offset nông và index phù hợp.
+- Supports jumping to specific page numbers.
+- Maps cleanly to URLs and table UIs.
+- Fits bounded, rarely changing lists.
+- Can perform well for small pages, shallow offsets, and matching indexes.
 
-Cần giới hạn `size` và có thể giới hạn offset hoặc số trang tối đa. Một API chỉ trả `hasNext` vẫn không nên cho phép offset hàng triệu mà không có chính sách tài nguyên.
+Bound `size` and consider capping maximum offset or page number. Even an API returning only `hasNext` must not allow offsets in the millions without resource controls.
 
-## 10. Java/JDBC: một repository trả Slice không cần COUNT
+## 10. Java/JDBC: A Repository Returning Slice Without COUNT
 
-Ví dụ PostgreSQL có bảng:
+Suppose PostgreSQL has:
 
 ```sql
 CREATE TABLE orders (
@@ -523,9 +523,9 @@ CREATE INDEX ix_orders_tenant_status_created_id
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Để trả danh sách đơn `PAID`, ta dùng `LIMIT size + 1` và một response chỉ có `hasNext`.
+To return a list of `PAID` orders, we use `LIMIT size + 1` and a response carrying only `hasNext`.
 
-### 10.1. Định nghĩa dữ liệu kết quả
+### 10.1. Result Data Definitions
 
 ```java
 import java.time.Instant;
@@ -547,9 +547,9 @@ record OffsetSlice<T>(
 ) {}
 ```
 
-Ví dụ quy ước `pageNumber` bắt đầu từ **1** ở API. `OffsetSlice` không có `totalElements` vì API này **không tính tổng**.
+The example uses 1-based `pageNumber` in the API. `OffsetSlice` omits `totalElements` because this API **does not compute totals**.
 
-### 10.2. Thực hiện truy vấn
+### 10.2. Query Implementation
 
 ```java
 import javax.sql.DataSource;
@@ -580,7 +580,7 @@ public final class OrderSliceRepository {
         long offset = Math.multiplyExact(
             (long) pageNumber - 1L, (long) pageSize);
 
-        // Chính sách tài nguyên minh họa; điều chỉnh theo workload thực.
+        // Illustrative resource policy; adjust to actual workload.
         if (offset > 10_000L) {
             throw new IllegalArgumentException(
                 "Deep offset is not supported; use a cursor");
@@ -629,25 +629,25 @@ public final class OrderSliceRepository {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- Repository chỉ gọi **một query lấy dữ liệu**; không chạy `COUNT(*)`.
-- `trustedTenantId` phải đến từ xác thực/authorization, không tin input tenant tự khai của client.
-- SQL sử dụng parameter binding và sort với khóa duy nhất.
-- `pageSize` được giới hạn để tránh tải quá nhiều.
-- `long offset` và `Math.multiplyExact` tránh kiểu phép nhân `int` thiếu kiểm soát.
-- Một ngưỡng offset minh họa giúp không có request phân trang quá sâu.
-- Nếu lấy `pageSize + 1` hàng, phần tử cuối chỉ là tín hiệu `hasNext` và **không được trả trong `items`**.
+- The repository runs **one data query**, with no `COUNT(*)`.
+- `trustedTenantId` must come from authentication/authorization, never trusting a client-supplied tenant parameter.
+- SQL uses parameter binding and sorting with a unique tie-breaker.
+- `pageSize` is capped to prevent oversized fetches.
+- `long offset` and `Math.multiplyExact` prevent uncontrolled `int` multiplication overflow.
+- An illustrative offset ceiling prevents overly deep scans.
+- Fetching `pageSize + 1` rows uses the trailing item solely as the `hasNext` signal and **excludes it from `items`**.
 
-**Giới hạn:** `hasNext` mô tả dữ liệu ở thời điểm truy vấn, không đảm bảo trang sau còn như cũ. Thao tác đọc có thể chịu ảnh hưởng replica lag, quyền theo tenant, chính sách soft delete và isolation theo cấu hình.
+**Limitations:** `hasNext` describes data at query time, without guaranteeing the next page remains unchanged. Reads remain subject to replica lag, tenant permissions, soft-delete rules, and configured isolation.
 
-### 10.3. Trường hợp trả ít hơn pageSize
+### 10.3. Returning Fewer Than pageSize Rows
 
-Nếu truy vấn trả 12 hàng khi `pageSize = 20`, `hasNext=false`. Nhưng nếu dữ liệu thay đổi liên tục, không thể từ đó kết luận “đây là 12 hàng cuối của một snapshot tồn tại suốt phiên người dùng”. API phải đặt kỳ vọng rõ.
+If the query returns 12 rows when `pageSize = 20`, `hasNext=false`. Yet on continuously changing data, you cannot infer "these are the last 12 rows of a session-wide snapshot." Set clear API expectations.
 
-## 11. Java/JDBC: khi thực sự phải trả totalCount
+## 11. Java/JDBC: When Returning totalCount Is Genuinely Required
 
-Một dạng response khác:
+Another response shape:
 
 ```java
 record CountedPage<T>(
@@ -659,7 +659,7 @@ record CountedPage<T>(
 ) {}
 ```
 
-Một repository có thể chạy:
+A repository might execute:
 
 ```sql
 SELECT count(*)
@@ -668,7 +668,7 @@ WHERE tenant_id = :tenant_id
   AND status = 'PAID';
 ```
 
-và:
+and:
 
 ```sql
 SELECT id, status, created_at, total_minor
@@ -679,9 +679,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size OFFSET :offset;
 ```
 
-Điều kiện filter/tenant phải giống nhau về **tập dữ liệu nghiệp vụ**, dù query list chọn ít cột hơn. Nếu có các quy tắc hiển thị hoặc soft delete, cả count và list phải áp đúng.
+Filter and tenant conditions must agree on **the exact business dataset**, even if the list query projects fewer columns. Any visibility rules or soft-delete filters must apply identically to both count and list.
 
-### 11.1. Mẫu JDBC count
+### 11.1. JDBC Count Helper
 
 ```java
 long countPaidOrders(
@@ -708,11 +708,11 @@ long countPaidOrders(
 }
 ```
 
-Đây là một hàm minh họa dùng connection do caller quản lý. Phần lấy danh sách có thể dùng cùng connection, nhưng **cùng connection không tự đồng nghĩa cùng snapshot** khi isolation là `READ COMMITTED`.
+This helper uses a caller-managed connection. Fetching the list can share that connection, yet **sharing a connection does not automatically share a snapshot** under `READ COMMITTED`.
 
-### 11.2. Có cần một transaction cho count và list?
+### 11.2. Should Count and List Share One Transaction?
 
-Nếu API cam kết **total và items phản ánh cùng một snapshot**, trên PostgreSQL có thể đặt hai câu `SELECT` trong **một transaction `REPEATABLE READ`**.
+If the API guarantees **total and items reflect the same snapshot**, in PostgreSQL you can place both `SELECT` statements inside **one `REPEATABLE READ` transaction**.
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -727,7 +727,7 @@ try (Connection c = dataSource.getConnection()) {
             loadPaidPage(c, trustedTenantId, pageSize, offset);
 
         c.commit();
-        // Dùng total và items để dựng CountedPage.
+        // Build CountedPage from total and items.
     } catch (SQLException | RuntimeException error) {
         try {
             c.rollback();
@@ -739,49 +739,49 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là phác thảo: `loadPaidPage` phải được triển khai và dùng **đúng connection**; các câu lệnh thiết lập isolation/read-only được gọi trước khi transaction thực thi truy vấn. Phải kiểm tra cấu hình pool/driver và cách reset connection khi trả về pool.
+This is a sketch: `loadPaidPage` must be implemented and use **that exact connection**; isolation and read-only settings are configured before executing queries. Verify pool/driver behavior and how connections reset when returned to the pool.
 
-Ở PostgreSQL `REPEATABLE READ`, nhiều câu đọc trong **cùng transaction** dùng snapshot nhất quán theo ngữ nghĩa của DBMS. Điều này giúp total và items trong **một HTTP response** có cùng mốc đọc. Nó **không** giữ cùng snapshot cho trang 2 trong một HTTP request sau nếu request đó chạy transaction mới.
+In PostgreSQL `REPEATABLE READ`, multiple reads in **the same transaction** share a consistent snapshot per DBMS semantics. This aligns total and items within **one HTTP response**. It does **not** preserve the same snapshot for page 2 in a subsequent HTTP request if that request starts a new transaction.
 
-**Không dùng transaction đọc dài nhiều phút chỉ để giữ tổng số trang luôn cố định trong UI.** Transaction dài làm tăng sử dụng connection và giữ snapshot MVCC, có thể ảnh hưởng vacuum/retention phiên bản hàng cũ.
+**Never keep a read transaction open for minutes across browser clicks just to keep total page counts frozen in the UI.** Long transactions consume connections and retain MVCC snapshots, potentially impairing vacuuming and old-version cleanup.
 
-### 11.3. `READ COMMITTED` có thể khiến total và items không khớp
+### 11.3. `READ COMMITTED` Can Cause Total and Items to Disagree
 
-Trên PostgreSQL, `READ COMMITTED` thường cho **mỗi statement SELECT một snapshot của dữ liệu đã commit** tại lúc bắt đầu statement.
+In PostgreSQL, `READ COMMITTED` typically gives **each SELECT statement its own snapshot of committed data** as of statement start.
 
 ```mermaid
 sequenceDiagram
     participant API as Java API
     participant DB as PostgreSQL
-    participant W as Worker khác
+    participant W as Other worker
 
     API->>DB: COUNT(*) WHERE status='PAID'
     DB-->>API: total = 100
-    W->>DB: INSERT đơn PAID mới
+    W->>DB: INSERT new PAID order
     W->>DB: COMMIT
     API->>DB: SELECT ... LIMIT 20 OFFSET 80
-    DB-->>API: Items theo snapshot mới
-    Note over API,DB: total và items không nhất thiết cùng mốc đọc
+    DB-->>API: Items from newer snapshot
+    Note over API,DB: total and items do not necessarily share a read point
 ```
 
-Không có gì buộc câu count và câu lấy danh sách nhìn thấy cùng trạng thái nếu có commit ở giữa. Dữ liệu ở mỗi statement vẫn có thể nhất quán theo isolation của nó.
+Nothing forces the count and list statements to observe the same state if another commit lands between them, even while each individual statement remains consistent under its isolation level.
 
-**Tính nhất quán của một response** và **tính nhất quán xuyên nhiều trang qua nhiều request** là hai yêu cầu khác nhau. Tránh dùng một cam kết để ngầm suy ra cam kết còn lại.
+**Single-response consistency** and **cross-page consistency across requests** are distinct requirements. Never use one promise to imply the other.
 
-## 12. Spring Data: phân biệt `Page<T>` và `Slice<T>`
+## 12. Spring Data: Distinguishing `Page<T>` and `Slice<T>`
 
-Trong Spring Data, hai kiểu này phản ánh hai nhu cầu API khác nhau:
+In Spring Data, these two return types express different API contracts:
 
-| Kiểu kết quả | Thông tin trả về | Hành vi truy vấn thường gặp |
+| Result type | Returned information | Typical query behavior |
 |---|---|---|
-| `Page<T>` | Items, total elements, total pages, page metadata | Có thể cần query count; framework đôi khi tối ưu bỏ count khi suy ra được |
-| `Slice<T>` | Items, page metadata, `hasNext` | Thường lấy thêm một phần tử để biết có trang sau; không cần total |
-| `Window<T>` với scrolling | Items và vị trí tiếp tục theo cơ chế scrolling tương ứng | Có thể dùng offset hoặc keyset tùy API và kiểu scroll |
-| DTO cursor tùy chỉnh | Items, next cursor, hasNext | Cần query keyset, token và validation do ứng dụng thiết kế |
+| `Page<T>` | Items, total elements, total pages, page metadata | May execute a count query; framework occasionally optimizes count away when deducible |
+| `Slice<T>` | Items, page metadata, `hasNext` | Typically fetches one extra item to determine next page; omits total |
+| `Window<T>` with scrolling | Items and continuation position for scrolling API | Can use offset or keyset depending on API and scroll type |
+| Custom cursor DTO | Items, next cursor, `hasNext` | Requires application-designed keyset queries, tokens, and validation |
 
-Không nên khẳng định **mọi** lời gọi `Page<T>` đều chắc chắn chạy đúng hai SQL. Spring Data có thể áp dụng tối ưu hoặc có cách count riêng tùy repository/query/version. Điều quan trọng là **`Page` có hợp đồng chứa tổng**, nên framework phải có cách lấy/suy ra tổng khi cần.
+Never claim **every** `Page<T>` call always emits exactly two SQL statements. Spring Data can skip or customize counts depending on repository, query, and version. What matters is that **`Page` carries a total-count contract**, forcing the framework to obtain or derive a total when required.
 
-### 12.1. Repository trả `Page`
+### 12.1. Repository Returning `Page`
 
 ```java
 import java.util.UUID;
@@ -814,9 +814,9 @@ int totalPages = page.getTotalPages();
 boolean hasNext = page.hasNext();
 ```
 
-Nếu user thật sự cần total, đây là hợp đồng tiện lợi. Nhưng với truy vấn count đắt, cần đánh giá chi phí trước khi chọn `Page` làm mặc định cho mọi API.
+When users genuinely need totals, this contract is convenient. Yet where count queries are expensive, evaluate the cost before defaulting every API to `Page`.
 
-### 12.2. Repository trả `Slice`
+### 12.2. Repository Returning `Slice`
 
 ```java
 import java.util.UUID;
@@ -832,7 +832,7 @@ interface OrderSliceRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Slice<OrderEntity> slice = repository.findByTenantIdAndStatus(
@@ -842,19 +842,19 @@ List<OrderEntity> items = slice.getContent();
 boolean hasNext = slice.hasNext();
 ```
 
-`Slice` là lựa chọn tự nhiên khi chỉ cần `hasNext` và page metadata mà không cần count tổng.
+`Slice` is a natural fit when only `hasNext` and page metadata are needed without total counts.
 
-**Không nhầm `Slice` với keyset.** Nếu truyền một `PageRequest` dựa trên offset, query lấy `Slice` vẫn có thể dùng `OFFSET` và chịu chi phí/độ lệch của phân trang theo vị trí.
+**Do not confuse `Slice` with keyset.** Passing an offset-based `PageRequest` still causes the `Slice` query to use `OFFSET`, inheriting positional pagination's costs and drift.
 
-### 12.3. Query tùy biến có JOIN
+### 12.3. Custom Queries with JOINs
 
-Nếu một Spring Data repository dùng `@Query` với JOIN hoặc filter phức tạp, count query được suy ra tự động có thể:
+When a Spring Data repository uses `@Query` with JOINs or complex filters, an auto-derived count query can:
 
-- Tốn nhiều công việc hơn dự kiến.
-- Đếm nhầm đơn vị khi JOIN nhân hàng nếu không được xây dựng đúng.
-- Phát sinh lỗi cú pháp với những query phức tạp hoặc không được framework suy ra đúng.
+- Do far more work than expected.
+- Miscount units when JOIN multiplies rows if poorly structured.
+- Trigger syntax errors on complex queries the framework cannot derive cleanly.
 
-Khi đó, định nghĩa `countQuery` phù hợp và đo query plan của nó. Ví dụ với JPQL, danh sách `OrderEntity` có dòng hàng chứa một SKU:
+In those cases, provide an explicit `countQuery` and measure its query plan. For example, in JPQL listing `OrderEntity` instances with a line item matching a SKU:
 
 ```java
 @Query(
@@ -886,25 +886,25 @@ Page<OrderEntity> findBySkuAndTenant(
 );
 ```
 
-Đây là ví dụ rút gọn giả định mapping entity đã tồn tại. Cần áp dụng sort/tenant từ input đã được kiểm tra và xem xét index tương ứng. Query count phải diễn tả **cùng tập đơn** như query lấy items, không chỉ cùng bảng xuất phát.
+This abbreviated example assumes entity mappings exist. Apply validated sort/tenant inputs and check corresponding indexes. The count query must represent **the exact same order set** as the items query, not just the same starting table.
 
-### 12.4. JPA fetch join và pagination
+### 12.4. JPA Fetch Join and Pagination
 
-Nếu fetch join collection một–nhiều rồi phân trang, các hàng join có thể làm sai số **đối tượng cha** trong một trang hoặc khiến ORM phân trang trong bộ nhớ tùy cách triển khai.
+If you fetch-join a one-to-many collection while paginating, joined rows can miscount **parent objects** per page or cause the ORM to paginate in memory depending on implementation.
 
-Cách phổ biến:
+Common pattern:
 
-1. Phân trang **ID cha** bằng filter/sort.
-2. Tải chi tiết/collection cho những ID cần hiển thị.
-3. Ghép lại theo thứ tự trang đã chọn.
-4. Nếu cần count, đếm theo **số cha**, không theo số hàng JOIN.
-5. Nếu cần cùng snapshot giữa hai query, xác định isolation/transaction phù hợp.
+1. Paginate **parent IDs** with filters and sorting.
+2. Fetch details/collections for only those visible IDs.
+3. Reassemble in the chosen page order.
+4. When counting, count **parents**, not joined rows.
+5. If both queries need a shared snapshot, pick appropriate isolation/transactions.
 
-`Page` hay `Slice` không tự sửa thiết kế truy vấn nhân hàng.
+Neither `Page` nor `Slice` fixes a row-multiplying query design automatically.
 
-## 13. `COUNT(*) OVER()`: một SQL có thể lấy cả total và items?
+## 13. `COUNT(*) OVER()`: Can One SQL Query Fetch Both Total and Items?
 
-PostgreSQL hỗ trợ window functions. Có thể viết:
+PostgreSQL supports window functions. You can write:
 
 ```sql
 SELECT id,
@@ -918,38 +918,38 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size OFFSET :offset;
 ```
 
-Như vậy mỗi hàng trả về kèm tổng số hàng sau filter. Vì nằm trong cùng một statement, total và items được tính theo mốc snapshot của statement trong PostgreSQL.
+Every returned row carries the post-filter total count. Because it executes in a single statement, total and items share the statement snapshot in PostgreSQL.
 
-**Nhưng có những đánh đổi:**
+**However, there are trade-offs:**
 
-- Window count có thể phải xử lý toàn bộ tập hàng thỏa điều kiện trước khi trả tổng, làm mất lợi thế “chỉ đọc một số ít hàng đầu”.
-- Có thể lặp cùng một `total_elements` trên mỗi hàng của trang.
-- Nếu `OFFSET` vượt cuối danh sách và query trả **0 hàng**, không có hàng nào để mang giá trị total.
-- Query phức tạp với JOIN/aggregation còn cần xác định đơn vị đếm đúng.
-- Một statement không đồng nghĩa rẻ hơn hai statement; phải xem kế hoạch và latency thực.
+- The window count may force processing the entire qualifying row set before producing the total, losing "early stop after top rows."
+- It repeats the same `total_elements` value on every row in the page.
+- If `OFFSET` goes past the end and the query returns **0 rows**, no row is returned to carry the total.
+- Complex queries with JOINs/aggregations still require getting the counting unit right.
+- One statement is not automatically cheaper than two statements; inspect actual plans and latency.
 
-Vì vậy, không thay mọi cặp `count + list` bằng `count(*) OVER()` mà không đo tải. Phương án này có thể hữu ích khi muốn cùng snapshot và chấp nhận/đã đo được chi phí, nhưng **không phải công thức tối ưu mặc định**.
+Therefore, do not blindly replace every `count + list` pair with `count(*) OVER()` without benchmarking. It can help when a shared snapshot is desired and costs are measured/acceptable, yet it is **not a universal default optimization**.
 
-## 14. Đếm chính xác, gần đúng và đếm được lưu sẵn
+## 14. Exact Counts, Approximate Counts, and Maintained Counters
 
-Ngoài hai lựa chọn chính, đôi khi còn có nhu cầu **con số gần đúng** hoặc **total được tính ở nơi khác**.
+Beyond the two main choices, sometimes **approximate numbers** or **externally maintained totals** fit better.
 
-### 14.1. Total gần đúng từ thống kê
+### 14.1. Approximate Totals from Statistics
 
-Một số nguồn có thể đưa ra ước lượng:
+Estimates can come from:
 
-- Thống kê hàng của database.
-- Kết quả estimate từ query planner.
-- Số đếm cache theo kỳ.
-- Hệ search có chế độ đếm hoặc ngưỡng đếm riêng.
+- Database table statistics.
+- Query planner row estimates.
+- Periodically cached counts.
+- Search engines with configurable hit-counting modes or thresholds.
 
-Ví dụ trên PostgreSQL, `pg_class.reltuples` là một ước lượng số hàng của bảng dựa trên thống kê, **không phải exact count tại snapshot hiện tại**, và đặc biệt không thể trực tiếp đại diện cho một bộ lọc tenant/trạng thái tùy ý.
+For instance, PostgreSQL `pg_class.reltuples` estimates total table rows from statistics—it is **not an exact count at the current snapshot**, and cannot directly reflect arbitrary tenant/status filters.
 
-Không đổi tên trường `estimatedTotal` thành `totalElements` nếu UI/nghiệp vụ sẽ hiểu đó là số chính xác.
+Never label an `estimatedTotal` field as `totalElements` if the UI or business will interpret it as exact.
 
-### 14.2. Counter được duy trì sẵn
+### 14.2. Pre-Maintained Counters
 
-Một hệ thống nhiều truy vấn count có thể tạo bảng tổng hợp:
+A count-heavy system might maintain a summary table:
 
 ```sql
 CREATE TABLE order_status_counts (
@@ -960,22 +960,22 @@ CREATE TABLE order_status_counts (
 );
 ```
 
-Khi tạo đơn `PAID` hoặc chuyển trạng thái, hệ thống có thể cập nhật counter.
+When creating `PAID` orders or changing statuses, the system updates the counter.
 
-Nhưng phải quyết định:
+Decisions required:
 
-- Counter được cập nhật **trong cùng DB transaction** với thay đổi nguồn hay bất đồng bộ?
-- Nếu một thao tác `PAID → CANCELLED`, đã giảm một nhóm và tăng nhóm khác đúng một lần chưa?
-- Khi một event bị gửi lặp hoặc đến lệch thứ tự, counter có bị cộng nhiều lần không?
-- Có đường backfill/đối soát từ nguồn và phát hiện lệch số không?
-- Một counter trên một hàng tenant lớn có tạo **hot row/lock contention** không?
-- Nếu cache counter, có chấp nhận độ trễ và TTL không?
+- Is the counter updated **in the same DB transaction** as the source mutation, or asynchronously?
+- On a `PAID → CANCELLED` transition, is one bucket decremented and the other incremented atomically once?
+- If an event arrives twice or out of order, can the counter double-count?
+- Is there a backfill/reconciliation path from source records to detect drift?
+- Does one counter row per large tenant become a **hot row / lock contention** bottleneck?
+- If caching counters, are staleness and TTL acceptable?
 
-**Counter duy trì sẵn không miễn phí.** Nó chuyển chi phí từ thời điểm đọc sang thời điểm ghi và vận hành nhất quán. Nếu count là điều kiện quyết định tiền/quyền, cần thiết kế transaction và invariant tương ứng thay vì tin một metric cache gần đúng.
+**Pre-maintained counters are not free.** They shift cost from read time to write time and consistency operations. If counts govern money or permissions, enforce proper transactions and invariants rather than trusting an eventually consistent metric cache.
 
-### 14.3. Đếm theo lịch hoặc on-demand
+### 14.3. Scheduled or On-Demand Counting
 
-Có thể trả items/hasNext ngay, rồi tính tổng ở một request riêng hoặc job bất đồng bộ:
+You can return items/`hasNext` immediately, then compute the total via a separate request or asynchronous job:
 
 ```json
 {
@@ -987,7 +987,7 @@ Có thể trả items/hasNext ngay, rồi tính tổng ở một request riêng 
 }
 ```
 
-Sau khi job hoàn thành:
+Once the job completes:
 
 ```json
 {
@@ -999,57 +999,57 @@ Sau khi job hoàn thành:
 }
 ```
 
-API trên là ví dụ ý tưởng; phải định nghĩa rõ `PENDING`, `ESTIMATE`, `EXACT`, mốc `asOf`, quyền và TTL. Không được giả vờ một total tính hôm qua là total của danh sách đang thay đổi hôm nay.
+This API is conceptual; clearly define `PENDING`, `ESTIMATE`, `EXACT`, `asOf` timestamps, permissions, and TTLs. Never pass off yesterday's total as the live total of a currently mutating list.
 
-## 15. Vấn đề dữ liệu thay đổi giữa các trang
+## 15. Data Changing Between Pages
 
-Dù chọn count hay hasNext, **OFFSET qua nhiều HTTP request** vẫn có thể trùng hoặc bỏ sót bản ghi khi tập dữ liệu thay đổi.
+Whether you choose total count or `hasNext`, **OFFSET across multiple HTTP requests** can still duplicate or skip records when the dataset mutates.
 
-Giả sử page size bằng 3:
+Assume page size 3:
 
 ```text
-Thời điểm T1:
+At time T1:
 [A, B, C, D, E, F]
-Trang 1 -> [A, B, C]
+Page 1 -> [A, B, C]
 hasNext -> true
 
-Thời điểm T2: INSERT X ở đầu
+At time T2: INSERT X at head
 [X, A, B, C, D, E, F]
 
-Trang 2 (OFFSET 3):
+Page 2 (OFFSET 3):
 [C, D, E]
 ```
 
-C xuất hiện hai lần. Việc tính `COUNT(*)` hoặc bỏ count **không làm thay đổi lỗi này**.
+C appears twice. Computing `COUNT(*)` or skipping it **does not prevent this bug**.
 
-Khi xóa A giữa hai lần gọi:
+Deleting A between requests:
 
 ```text
 T1: [A, B, C, D, E, F]
-Trang 1 -> [A, B, C]
+Page 1 -> [A, B, C]
 
 T2: [B, C, D, E, F]
-Trang 2 (OFFSET 3) -> [E, F]
+Page 2 (OFFSET 3) -> [E, F]
 
-D bị bỏ sót.
+D is skipped.
 ```
 
-### 15.1. Total và hasNext đều chỉ phản ánh mốc đọc
+### 15.1. Both Total and hasNext Reflect Only the Read Point
 
-Trong một ứng dụng dữ liệu sống:
+In a live-data application:
 
-- `totalElements = 100` có thể đúng tại T1 và thành 99 tại T2.
-- `hasNext = true` có thể đúng tại T1 nhưng trang kế tiếp rỗng tại T2.
-- `hasNext = false` có thể đúng tại T1 nhưng có dữ liệu mới ngay sau đó.
-- Cả hai đều có thể nhìn thấy tập dữ liệu khác nhau nếu query chạy trên replica khác nhau.
+- `totalElements = 100` may hold at T1 and become 99 at T2.
+- `hasNext = true` may hold at T1 while the next page is empty at T2.
+- `hasNext = false` may hold at T1 while new data arrives moments later.
+- Both can observe different datasets if queries hit different replicas.
 
-Vì vậy hợp đồng phải nêu rõ **có cần một snapshot hay không**. Thay đổi chiến lược count không tự nâng mức isolation.
+Therefore, the contract must specify **whether a snapshot is required**. Changing how counts work does not raise isolation levels.
 
-## 16. Keyset pagination kết hợp hasNext
+## 16. Combining Keyset Pagination with hasNext
 
-Với feed hoặc lịch sử đơn hàng, nhu cầu thường là “đọc tiếp sau bản ghi cuối đã thấy”, không phải “nhảy đến trang số 500”. Keyset pagination có thể dùng **cặp khóa sắp xếp** thay cho offset.
+For feeds or order histories, the goal is usually "read after the last seen record," not "jump to page 500." Keyset pagination substitutes **sort key pairs** for offset.
 
-Trang đầu:
+First page:
 
 ```sql
 SELECT id, status, created_at
@@ -1060,7 +1060,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size_plus_one;
 ```
 
-Giả sử hàng cuối được trả cho client là `(created_at=T, id=I)`. Trang tiếp theo:
+Suppose the last row returned to the client is `(created_at=T, id=I)`. Next page:
 
 ```sql
 SELECT id, status, created_at
@@ -1072,51 +1072,51 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size_plus_one;
 ```
 
-Với PostgreSQL, hai trường sort cùng **giảm dần**, không NULL và cặp khóa duy nhất, điều kiện tuple trên diễn tả các hàng đứng **sau** khóa cuối đã thấy.
+In PostgreSQL, with both sort columns **descending**, non-NULL, and unique as a pair, the tuple predicate selects rows **after** the last seen key.
 
-Quy trình:
+Workflow:
 
-1. Đọc `size + 1` hàng.
-2. Chỉ trả `size` hàng.
-3. `hasNext = true` nếu có hàng dư.
-4. Tạo `nextCursor` từ **hàng cuối cùng đã trả**, không phải hàng dư.
-5. Khi client gửi cursor, validate token, tenant, filter và sort trước khi thực hiện query tiếp.
+1. Read `size + 1` rows.
+2. Return only `size` rows.
+3. Set `hasNext = true` if the probe row exists.
+4. Build `nextCursor` from **the last returned row**, not the extra probe row.
+5. When the client sends the cursor, validate token, tenant, filters, and sort order before running the next query.
 
 ```mermaid
 flowchart TD
-    A["Truy vấn keyset LIMIT size+1"]
-    B{"Có nhiều hơn size hàng?"}
-    C["Trả size hàng và hasNext=true"]
-    D["Tạo cursor từ hàng cuối đã trả"]
-    E["Trả tất cả hàng và hasNext=false"]
-    F["Không cần truy vấn COUNT toàn bộ"]
+    A["Keyset query LIMIT size+1"]
+    B{"More than size rows?"}
+    C["Return size rows and hasNext=true"]
+    D["Build cursor from last returned row"]
+    E["Return all rows and hasNext=false"]
+    F["No full COUNT query needed"]
     A --> B
-    B -->|Có| C --> D --> F
-    B -->|Không| E --> F
+    B -->|Yes| C --> D --> F
+    B -->|No| E --> F
 ```
 
-### 16.1. Lợi ích
+### 16.1. Benefits
 
-- Không cần chạy `COUNT(*)` cho nút “Xem thêm”.
-- Không phải bỏ qua N hàng theo `OFFSET` sâu.
-- Khi có bản ghi mới nằm **trước** cursor, trang tiếp theo vẫn bắt đầu sau khóa đã thấy.
-- Hợp với feed, timeline và danh sách sắp theo khóa ổn định.
+- No need to run `COUNT(*)` for "Load more."
+- No need to skip N rows via deep `OFFSET`.
+- When new records arrive **ahead** of the cursor, the next page still resumes cleanly after the seen key.
+- Suits feeds, timelines, and lists ordered by stable keys.
 
-### 16.2. Những giới hạn phải nói rõ
+### 16.2. Limitations That Must Be Stated Clearly
 
-Keyset **không** tạo snapshot bất biến:
+Keyset **does not** create an immutable snapshot:
 
-- Nếu một hàng thay đổi trường sort và di chuyển qua cursor, nó có thể bị bỏ sót hoặc lặp.
-- Nếu một hàng rời bộ lọc, nó biến mất khỏi tập đang duyệt.
-- Dữ liệu ghi muộn nhưng có khóa sort nằm **sau cursor** vẫn có thể xuất hiện.
-- Nếu các trường có NULL, sort khác chiều hoặc collation phức tạp, predicate tuple mẫu có thể sai.
-- Không hỗ trợ nhảy tùy ý đến trang N bằng một phép nhân như offset.
+- If a row mutates its sort key and crosses the cursor, it can be skipped or duplicated.
+- If a row leaves the filter, it disappears from traversal.
+- Late-written data with sort keys **behind the cursor** can still appear.
+- With nullable fields, mixed sort directions, or complex collations, the simple tuple predicate fails.
+- Does not support arbitrary page-N jumps via multiplication like offset.
 
-Một thứ tự **tổng quát, duy nhất và càng bất biến càng tốt** giúp keyset hoạt động dự đoán được. Nếu cần chính xác toàn bộ tập tại mốc chốt, phải thiết kế snapshot/export riêng.
+A **total, unique, and maximally immutable** order keeps keyset predictable. For an exact point-in-time dataset, build a dedicated snapshot/export mechanism.
 
-## 17. Cursor cũng là một phần hợp đồng bảo mật
+## 17. Cursors Are Also Part of the Security Contract
 
-Một cursor có thể mang:
+A cursor may contain:
 
 ```json
 {
@@ -1129,57 +1129,57 @@ Một cursor có thể mang:
 }
 ```
 
-Đây là payload minh họa, **chưa phải token an toàn**. Khi triển khai:
+This is an illustrative payload, **not yet a secure token**. When implementing:
 
-- Không tin cursor do client tự thay đổi.
-- Dùng HMAC/chữ ký hoặc opaque token tra cứu server-side để bảo vệ tính toàn vẹn.
-- Bind cursor với phạm vi tenant, filter, sort và version hợp đồng.
-- Kiểm tra authorization lại ở mỗi request; token không thay thế quyền.
-- Đặt TTL, giới hạn kích thước, xử lý token sai/hết hạn.
-- Không đưa bí mật vào token chỉ mã hóa `base64`: base64 không phải encryption.
-- Nếu dùng token chứa dữ liệu nhạy cảm, cần cân nhắc mã hóa thực sự hoặc opaque state.
+- Never trust client-modified cursors.
+- Use HMAC/signatures or server-side opaque tokens to protect integrity.
+- Bind cursors to tenant scope, filters, sort order, and contract version.
+- Re-check authorization on every request; tokens do not substitute for permissions.
+- Enforce TTLs, length caps, and error handling for invalid/expired tokens.
+- Never place secrets in plain `base64`-encoded tokens: base64 is not encryption.
+- If tokens contain sensitive metadata, encrypt them properly or keep state server-side.
 
-**HasNext không có nghĩa API được phép lộ sự tồn tại của bản ghi không thuộc quyền người gọi.** Một `LIMIT size+1` để kiểm tra trang sau phải dùng chính xác cùng filter phân quyền như query lấy items.
+**HasNext never permits leaking the existence of unauthorized records.** A `LIMIT size+1` probe must apply the exact same authorization filters as the items query.
 
-## 18. Khi cần đếm chính xác theo một mốc đã chốt
+## 18. When Exact Counting at a Cutoff Is Required
 
-Một số quy trình không chỉ muốn UI biết tổng:
+Some workflows need more than UI totals:
 
-- Báo cáo đối soát số giao dịch trong một kỳ.
-- Xác nhận tổng số bản ghi được nhập/xuất.
-- Tính điều kiện “đã xử lý tất cả hồ sơ thuộc lô này”.
-- Lập dữ liệu phục vụ kiểm toán.
-- Xuất danh sách có cam kết không bỏ sót/trùng theo mốc đã chọn.
+- Period transaction reconciliation reports.
+- Verifying total imported/exported record counts.
+- Checking "all records in this batch have been processed."
+- Generating audit trails.
+- Exporting lists committed to zero skips or duplicates as of a chosen cutoff.
 
-Trong những trường hợp này, không thể thay `COUNT(*)` bằng `hasNext` và kết luận đã đáp ứng nghiệp vụ.
+In these cases, you cannot replace `COUNT(*)` with `hasNext` and claim the business requirement is met.
 
-### 18.1. Snapshot cho tác vụ ngắn
+### 18.1. Snapshot for Short Jobs
 
-Nếu một batch server-side có thể chạy trong transaction ngắn, PostgreSQL `REPEATABLE READ` hoặc một cơ chế snapshot phù hợp giúp count và tập dữ liệu được đọc theo cùng một mốc.
+If a server-side batch fits in a short transaction, PostgreSQL `REPEATABLE READ` or an equivalent snapshot mechanism lets counts and data reads share one point in time.
 
-Nhưng transaction dài có thể gây áp lực connection/MVCC/vacuum và tăng thời gian xử lý lỗi. Không nên giữ transaction mở trong suốt phiên người dùng bấm nhiều trang trên web.
+Yet long transactions strain connections/MVCC/vacuum and complicate failure handling. Never hold transactions open across multi-page web user sessions.
 
-### 18.2. Materialize danh sách cần xử lý
+### 18.2. Materializing the Processing List
 
-Một phương án cho export lớn:
+An approach for large exports:
 
-1. Ghi `job_id`, filter, tenant, người tạo, mốc dữ liệu và quyền sử dụng.
-2. Tạo danh sách **ID và thứ tự** theo một snapshot/chiến lược nhất quán.
-3. Nếu cần chính xác **giá trị tại mốc T0**, lưu snapshot nội dung hoặc cơ chế đọc phiên bản tương ứng, không chỉ ID.
-4. Ghi `expectedCount` từ tập job đã cố định, không từ count động của bảng nguồn ở các thời điểm khác nhau.
-5. Xuất hoặc xử lý theo `job_id`, có idempotency và dấu mốc tiến độ.
-6. Đối soát `processedCount` và `expectedCount`, phân loại lỗi/skipped.
-7. Áp quyền, mã hóa và retention cho chính dữ liệu job/export.
+1. Record `job_id`, filters, tenant, creator, cutoff marker, and access permissions.
+2. Materialize **IDs and ordering** using a consistent snapshot/strategy.
+3. If exact **T0 field values** are needed, snapshot contents or versioned reads too, not IDs alone.
+4. Record `expectedCount` from the fixed job set, not from live table counts at varying times.
+5. Export or process by `job_id`, with idempotency and progress checkpoints.
+6. Reconcile `processedCount` against `expectedCount`, categorizing errors/skips.
+7. Enforce authorization, encryption, and retention on job/export artifacts.
 
-**Đếm chính xác một tập chưa cố định không tự bảo đảm từng bản ghi được xử lý đúng một lần.** Vẫn phải thiết kế transaction, khóa, idempotency và đối soát.
+**Counting an unfixed set accurately does not guarantee every record is processed once.** You still need proper transactions, locking, idempotency, and reconciliation.
 
-### 18.3. Một snapshot không phải lúc nào cũng là “dữ liệu hiện tại”
+### 18.3. A Snapshot Is Not Always "Current Data"
 
-Nếu người dùng chốt báo cáo tại T0, dữ liệu phát sinh T1 không nên tự chui vào báo cáo. Ngược lại, trang danh sách vận hành có thể muốn thấy dữ liệu mới nhất. Đó là **hai sản phẩm/hợp đồng khác nhau**, nên không ép mọi trang web dùng snapshot xuất báo cáo.
+When a user freezes a report at T0, events occurring at T1 should not sneak into the report. Conversely, an operational list screen typically wants the latest data. Those are **two different products/contracts**, so do not force every web page onto report-style snapshots.
 
-## 19. Đếm tổng với hệ thống phân tán và replica
+## 19. Total Counts with Distributed Systems and Replicas
 
-Khi truy vấn list và count đi qua các nguồn khác nhau:
+When list and count queries hit different sources:
 
 ```mermaid
 flowchart LR
@@ -1191,37 +1191,37 @@ flowchart LR
     API --> R2
 ```
 
-Các nguồn có thể quan sát các commit khác nhau vì:
+Sources can observe different commits because:
 
-- Replica bất đồng bộ chưa nhận thay đổi mới.
-- Count cache được tính theo lịch và chưa làm mới.
-- Phân phối request đưa list tới R1 nhưng count tới R2.
-- Search index chưa refresh một số tài liệu.
-- TTL/soft delete/retention được áp dụng ở các nguồn theo thời điểm khác nhau.
+- Asynchronous replicas have not replayed recent writes.
+- Count caches update on a schedule and are stale.
+- Load balancing routes list to R1 and count to R2.
+- Search indexes have not refreshed recent documents.
+- TTL/soft delete/retention sweeps run across stores at different times.
 
-Một response có thể hiển thị `totalElements = 100` từ cache 10 phút trước và list gồm 20 hàng mới nhất từ primary. Điều này có thể **chấp nhận được nếu được ghi rõ là gần đúng/có độ trễ**, nhưng không nên được mô tả là exact count tại snapshot của list.
+A response could display `totalElements = 100` from a 10-minute-old cache alongside 20 brand-new primary rows. This may be **acceptable if explicitly marked approximate/lagged**, yet must never be misrepresented as an exact count matching the list snapshot.
 
-Khi dữ liệu quan trọng cần read-your-writes hoặc báo cáo tài chính, chọn nguồn và mức consistency phù hợp thay vì dùng total cache không kiểm chứng.
+When critical flows need read-your-writes or financial reporting, pick appropriate sources and consistency levels instead of trusting unverified count caches.
 
-## 20. Quyền riêng tư và giới hạn thông tin của count
+## 20. Privacy and Information Disclosure via Counts
 
-Số tổng đôi khi tiết lộ thông tin ngay cả khi API không trả chi tiết:
+Totals sometimes reveal sensitive information even when item details are withheld:
 
-- Có bao nhiêu hồ sơ của một khách/nhóm.
-- Có bao nhiêu đơn đang bị điều tra, tạm khóa hoặc chờ duyệt.
-- Một người dùng có tồn tại trong tập lọc nhạy cảm hay không.
-- Quy mô hoạt động của tenant khác.
-- Số lượng tài khoản trong một phân khúc cần bảo vệ.
+- How many cases exist for a customer or group.
+- How many orders are under investigation, frozen, or pending review.
+- Whether a user exists inside a sensitive filtered cohort.
+- Activity scale of another tenant.
+- Account counts within a protected segment.
 
-**Đếm tổng cũng là một thao tác đọc dữ liệu.** Nó phải áp dụng cùng quy tắc quyền và tenant như truy vấn lấy items. Với nhóm nhỏ nhạy cảm, có thể cần giới hạn hoặc không công bố tổng tùy chính sách.
+**Counting is also a data read.** It must enforce the same tenant and authorization rules as item queries. For small sensitive cohorts, policies may require suppressing or rounding totals.
 
-Thay count bằng `hasNext` có thể giảm lượng thông tin công bố nhưng **không miễn trừ kiểm tra quyền**. Một boolean “còn dữ liệu không” vẫn có thể là tín hiệu về sự tồn tại của dữ liệu.
+Replacing counts with `hasNext` reduces exposed magnitude yet **does not waive permission checks**. A boolean "does more data exist?" still leaks existence signals.
 
-Nếu API không cho người gọi đọc tài nguyên X, không được vô tình cho count hoặc hasNext tính cả X bằng một query filter rộng hơn.
+If a caller is barred from reading resource X, ensure neither count nor `hasNext` accidentally includes X via a broader filter.
 
-## 21. Cache tổng số và nguy cơ stale/không nhất quán
+## 21. Caching Totals and Staleness/Inconsistency Risks
 
-Một cách tối ưu thường gặp là cache count:
+A common optimization caches counts:
 
 ```text
 Key: count:orders:tenant-42:status-PAID
@@ -1229,62 +1229,62 @@ Value: 18426
 TTL: 60 seconds
 ```
 
-Cách này có thể giảm tải khi cùng bộ lọc được yêu cầu nhiều lần, nhưng cần xét:
+This cuts load for repeated filter combinations, yet requires checking:
 
-- Key có mã hóa đủ **tenant/filter/scope/quyền** không?
-- Nếu quyền người dùng khác nhau, có thể dùng chung một count cache không?
-- Invalidation xảy ra khi insert/delete/update status?
-- Nếu một thay đổi từ `PAID → CANCELLED`, count nào cần giảm/tăng?
-- TTL 60 giây có chấp nhận được về nghiệp vụ không?
-- Khi cache miss đồng loạt, database có chịu được count query hàng loạt không?
-- Có chống stampede, timeout và fallback không?
+- Does the cache key encode full **tenant/filter/scope/permissions**?
+- If user permissions differ, can they safely share one count cache?
+- How is invalidation handled on insert, delete, or status change?
+- On `PAID → CANCELLED`, are both buckets decremented/incremented properly?
+- Is a 60-second TTL acceptable to the business?
+- On synchronized cache misses, can the DB survive a stampede of count queries?
+- Are stampede protection, timeouts, and fallbacks implemented?
 
-Không cache mọi tổ hợp filter động tùy ý nếu cardinality quá lớn hoặc cache trở thành nơi lưu thông tin nhạy cảm quá lâu. Với những trường hợp cần exact tại T0, một cache với TTL không thể tự bảo đảm độ chính xác.
+Do not cache arbitrary dynamic filter combinations if key cardinality explodes or caches retain sensitive counts too long. When exact T0 accuracy is mandatory, TTL caching cannot guarantee correctness.
 
-### 21.1. Tùy biến giao diện
+### 21.1. UI Adaptations
 
-Có thể hiển thị:
+UI can display:
 
-- “Đang có **nhiều hơn 1.000** kết quả”.
-- “**Khoảng 18 nghìn** đơn”, kèm nhãn “ước lượng”.
-- “**Không hiển thị tổng**; cuộn để xem thêm”.
-- “**Đã chốt 18.426** đơn tại 09:00” cho một báo cáo snapshot.
+- "**More than 1,000** results found."
+- "**About 18k** orders," labeled "estimated."
+- "**Total hidden**; scroll to load more."
+- "**18,426 orders finalized** as of 09:00" on snapshot reports.
 
-Các nhãn trên là **hợp đồng sản phẩm**, không phải chỉ thay đổi kỹ thuật API. Đội nghiệp vụ phải đồng ý khi chuyển từ tổng chính xác sang số gần đúng hoặc không trả tổng.
+These labels are **product contracts**, not purely technical API tweaks. Product stakeholders must sign off when switching from exact totals to estimates or omitting totals.
 
-## 22. Đo lường đúng chi phí giữa hai chiến lược
+## 22. Measuring Costs Accurately Between the Two Strategies
 
-Thay vì tranh luận “Page hay Slice tốt hơn”, đo thực tế:
+Instead of debating "Page vs. Slice in the abstract," measure in practice:
 
-| Metric | Dùng để hiểu điều gì? |
+| Metric | What it reveals |
 |---|---|
-| `count_query_latency_p95/p99` | Phép đếm đang tốn bao nhiêu thời gian dưới tải |
-| `list_query_latency_p95/p99` | Truy vấn lấy trang đang chậm ở đâu |
-| `count_queries_per_request` | API có chạy count dù không cần hay không |
-| `rows_examined_vs_returned` | DB phải xử lý bao nhiêu hàng để trả một trang |
-| `buffer_reads`, CPU, IO | Count/list ảnh hưởng tài nguyên như thế nào |
-| `offset_depth_distribution` | Người dùng có thường mở trang rất sâu không |
-| `page_size_distribution` | Có request lấy quá nhiều kết quả không |
-| `cache_hit_ratio` cho total | Cache count có thật sự giúp giảm tải không |
-| `replica_lag` | Count và items có thể lệch do nguồn đọc không |
-| `has_next_disagreement` trong test/drift telemetry | UI có phát hiện danh sách thay đổi giữa các request không |
-| `export_reconciliation_failures` | Tác vụ cần count chính xác có đối soát đúng không |
+| `count_query_latency_p95/p99` | How much time counting costs under load |
+| `list_query_latency_p95/p99` | Where page queries slow down |
+| `count_queries_per_request` | Whether API runs unneeded counts |
+| `rows_examined_vs_returned` | How many rows the DB touches per returned page |
+| `buffer_reads`, CPU, IO | Resource footprint of counts vs. lists |
+| `offset_depth_distribution` | Whether users frequently open very deep pages |
+| `page_size_distribution` | Whether requests fetch oversized slices |
+| `cache_hit_ratio` for totals | Whether count caching actually helps |
+| `replica_lag` | Whether read-source lag splits counts from items |
+| `has_next_disagreement` in tests/telemetry | Signals that lists shift between user requests |
+| `export_reconciliation_failures` | Whether exact-count jobs reconcile cleanly |
 
-Đo ít nhất các trường hợp:
+Measure at minimum:
 
-1. Page đầu với filter chọn lọc.
-2. Page đầu với filter khớp hàng triệu dòng.
-3. Page sâu dùng offset.
-4. Query có JOIN/EXISTS.
-5. Tỷ lệ ghi đồng thời như production.
-6. Cache lạnh/ấm và replica có lag.
-7. Nhiều tenant có quy mô dữ liệu khác nhau.
+1. Page 1 with selective filters.
+2. Page 1 with filters matching millions of rows.
+3. Deep pages using offset.
+4. Queries with JOINs/`EXISTS`.
+5. Production-like concurrent write rates.
+6. Cold/warm caches and lagging replicas.
+7. Tenants spanning tiny to massive data sizes.
 
-**Benchmark phải so cùng workload và mức bảo đảm.** Một query chỉ trả hasNext nhanh hơn query exact count không có nghĩa chúng tương đương về chức năng.
+**Benchmarks must compare matching workloads and guarantees.** A `hasNext`-only query beating an exact-count query does not mean they are functionally equivalent.
 
-## 23. Hiệu năng với filter phức tạp và tìm kiếm
+## 23. Performance with Complex Filters and Search
 
-Trong một API tìm kiếm, filter có thể gồm nhiều điều kiện:
+In a search API, filters may combine many conditions:
 
 ```sql
 SELECT id, created_at
@@ -1297,7 +1297,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21;
 ```
 
-Count tương ứng:
+Matching count:
 
 ```sql
 SELECT count(*)
@@ -1308,30 +1308,30 @@ WHERE tenant_id = :tenant_id
   AND created_at >= :from_time;
 ```
 
-Hai query cùng filter, nhưng query count phải tính tổng **mọi hàng thỏa**, còn query list có thể dừng sớm khi tìm đủ 21 phần tử theo đường truy cập phù hợp. Với một filter đòi hỏi quét nhiều dữ liệu trước khi tìm ra hàng, ngay cả `LIMIT 21` có thể đắt.
+Both queries share identical predicates, yet count must total **every matching row**, whereas the list query can stop early once it finds 21 matches along a suitable access path. For a filter forcing a wide scan before finding matches, even `LIMIT 21` can be expensive.
 
-Với search engine, độ chính xác và chi phí total hits có thể có quy ước/giới hạn riêng. Phải hiểu hợp đồng của engine cụ thể: count có thể là exact, lower bound hoặc estimate tùy tham số. Khi ánh xạ sang API Java, **đừng đặt cùng một tên `totalElements` mà bỏ thông tin độ chính xác**.
+In search engines, accuracy and cost of total hits follow engine-specific rules and thresholds. Understand your engine's contract: total hits may be exact, lower-bounded, or estimated depending on parameters. When mapping to a Java API, **never reuse the `totalElements` name while discarding accuracy metadata**.
 
-### 23.1. Pagination làm phát sinh query đắt do sort
+### 23.1. Pagination Triggering Expensive Sorts
 
-Ngay cả không chạy `COUNT(*)`, nếu `ORDER BY` không có index phù hợp, database có thể phải sắp một lượng lớn kết quả mới chọn top 21. Một plan có `Sort` hoặc `Top-N heapsort` vẫn có thể đọc nhiều hàng nguồn.
+Even without `COUNT(*)`, if `ORDER BY` lacks a supporting index, the database may sort a huge intermediate set to pick the top 21. A plan showing `Sort` or `Top-N heapsort` can still examine many source rows.
 
-Vì vậy, **bỏ count là một đòn bẩy**, không phải thay thế cho thiết kế index, schema và điều kiện truy vấn.
+Hence **dropping counts is one optimization lever**, not a replacement for proper indexes, schemas, and query predicates.
 
-## 24. Đếm trước khi thực hiện thao tác ghi là một bài toán khác
+## 24. Counting Before Writing Is a Different Problem
 
-Một lập trình viên có thể viết:
+A developer might write:
 
 ```text
 SELECT COUNT(*) FROM sessions WHERE state='EXPIRED';
-Sau đó: DELETE FROM sessions WHERE state='EXPIRED';
+Then: DELETE FROM sessions WHERE state='EXPIRED';
 ```
 
-và tin rằng số hàng xóa sẽ **bằng** count vừa lấy.
+and assume the deleted row count **equals** the earlier count.
 
-Điều đó không được bảo đảm nếu có concurrent writers hoặc nếu transaction/isolation không giữ đúng tập dữ liệu mục tiêu. Trong PostgreSQL `READ COMMITTED`, mỗi statement có thể nhìn trạng thái đã commit khác nhau.
+That is unguaranteed under concurrent writers unless transactions/isolation lock down the target set. In PostgreSQL `READ COMMITTED`, each statement sees a separate committed state.
 
-Đặc biệt với job xóa:
+Especially in deletion jobs:
 
 ```java
 for (int page = 0; ; page++) {
@@ -1341,9 +1341,9 @@ for (int page = 0; ; page++) {
 }
 ```
 
-Sau khi xóa 100 session ở trang đầu, những session còn lại dịch lên; `OFFSET 100` ở vòng sau có thể **bỏ qua** một nhóm hàng.
+After deleting 100 sessions on page 0, remaining rows shift up; `OFFSET 100` on the next iteration **skips** a batch of rows.
 
-Cách an toàn hơn thường là **lấy lặp batch đầu tiên** của dữ liệu còn đủ điều kiện, có khóa/idempotency và transaction:
+A safer pattern usually **repeatedly grabs the leading batch** of qualifying rows, with locking, idempotency, and transactions:
 
 ```sql
 WITH candidates AS (
@@ -1360,163 +1360,163 @@ WHERE s.id = c.id
 RETURNING s.id;
 ```
 
-Với job destructive, **row count của thao tác DELETE thực tế**, các lỗi và số hàng còn tồn là dữ liệu cần đối soát; count trước đó chỉ là một mốc tham khảo. Hãy phân biệt:
+For destructive jobs, **actual DELETE row counts**, errors, and remaining rows are what must be reconciled; prior counts serve only as rough context. Distinguish:
 
-- **COUNT để hiển thị UI**.
-- **COUNT để dự báo khối lượng công việc**.
-- **COUNT để xác minh hoàn tất một tập mục tiêu đã chốt**.
+- **COUNT for UI display.**
+- **COUNT for estimating workload.**
+- **COUNT for verifying completion over a fixed target set.**
 
-Ba mục đích có yêu cầu chính xác, transaction và lưu bằng chứng khác nhau.
+These three goals demand different accuracy, transaction, and audit-trail guarantees.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-**“Mỗi API list đều phải trả totalElements.”** Không. Nếu UI chỉ cần “Xem thêm”, count có thể không cung cấp giá trị tương xứng với chi phí.
+**"Every list API must return `totalElements`."** No. If the UI only needs "Load more," counting may add cost without value.
 
-**“Không trả total thì không cần index.”** Sai. `LIMIT size+1` vẫn phải lọc/sắp; thiếu index có thể tốn kém.
+**"Without totals, indexes aren't needed."** False. `LIMIT size+1` still filters and sorts; missing indexes remain expensive.
 
-**“LIMIT 21 bảo đảm database chỉ xem 21 row vật lý.”** Sai. Filter, sort, join, aggregation và offset vẫn có thể yêu cầu xem nhiều row.
+**"`LIMIT 21` guarantees the database inspects only 21 physical rows."** False. Filters, sorts, joins, aggregates, and offsets can still scan many rows.
 
-**“hasNext=true cam kết lần sau chắc chắn có dữ liệu.”** Sai. Dữ liệu có thể thay đổi trước request sau.
+**"`hasNext=true` guarantees the next call will return items."** False. Data can mutate before the next request.
 
-**“hasNext=false nghĩa là không còn hàng nào trong tương lai.”** Sai. Kết quả chỉ theo mốc đọc hiện tại.
+**"`hasNext=false` means no more rows will ever exist."** False. It applies only to the current read point.
 
-**“Page luôn chạy đúng hai SQL, Slice luôn chạy đúng một SQL.”** Không nên mặc định; phụ thuộc query, framework, lazy-loading và tối ưu.
+**"`Page` always runs two SQL queries, `Slice` always runs one."** Never assume; actual SQL depends on queries, framework versions, lazy loading, and optimizations.
 
-**“Đếm sau JOIN là đếm số đối tượng cha.”** Sai nếu JOIN làm nhân hàng; phải xác định đơn vị phân trang và count phù hợp.
+**"Counting after a JOIN counts parent objects."** False if JOIN multiplies rows; align pagination and counting units.
 
-**“COUNT(*) đọc số hàng trong metadata O(1) ở PostgreSQL.”** Sai với exact count theo MVCC snapshot.
+**"`COUNT(*)` is an O(1) metadata lookup in PostgreSQL."** False for exact MVCC snapshot counts.
 
-**“COUNT(*) OVER() luôn nhanh vì chỉ một query.”** Sai. Window count có thể buộc xử lý toàn bộ tập và còn không trả total nếu trang rỗng.
+**"`COUNT(*) OVER()` is always fast because it is one query."** False. Window counts can force scanning the whole set and return nothing when a page is empty.
 
-**“Cùng connection là cùng snapshot.”** Không nhất thiết; PostgreSQL `READ COMMITTED` có thể tạo snapshot mới cho mỗi statement.
+**"Same connection means same snapshot."** Not necessarily; PostgreSQL `READ COMMITTED` takes a fresh snapshot per statement.
 
-**“Đếm đúng ở trang 1 làm trang 2 không bị trùng/bỏ sót.”** Sai. Offset vẫn dịch khi insert/delete/update.
+**"Accurate counts on page 1 prevent page 2 duplicates/skips."** False. Offsets still shift on inserts, deletes, and updates.
 
-**“Total cache gần đúng có thể dùng để đối soát tài chính.”** Không nếu nghiệp vụ đòi một con số exact tại mốc được chốt.
+**"Cached approximate counts work for financial reconciliation."** Not when business rules require exact point-in-time figures.
 
-**“Không trả total thì không có rủi ro lộ dữ liệu.”** Sai. Items và hasNext vẫn phải bảo vệ tenant/quyền.
+**"Omitting totals removes data-leak risks."** False. Items and `hasNext` must still enforce tenant and permission boundaries.
 
-**“Keyset loại bỏ mọi vấn đề khi dữ liệu thay đổi.”** Sai. Khóa sort/filter có thể đổi; keyset không phải snapshot bất biến.
+**"Keyset eliminates all issues when data changes."** False. Sort/filter values can mutate; keyset is not an immutable snapshot.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài tập A — Chọn hợp đồng API
+### Exercise A — Choosing the API Contract
 
-Một feed hoạt động hiển thị 15 sự kiện và nút “Xem thêm”. Không có chức năng nhảy đến trang N.
+An activity feed displays 15 events and a "Load more" button. There is no jump-to-page-N control.
 
-1. Có cần `COUNT(*)` ở mọi request không?
-2. Viết truy vấn lấy 16 hàng, và mô tả cách tính `hasNext`.
-3. Nếu tập dữ liệu tăng nhanh, offset và keyset khác nhau thế nào?
-4. Cần trả lời người dùng ra sao nếu trang sau rỗng dù trang trước báo `hasNext=true`?
+1. Should `COUNT(*)` run on every request?
+2. Write a query fetching 16 rows and explain how `hasNext` is computed.
+3. As the dataset grows rapidly, how do offset and keyset compare?
+4. What should the UI show if the next page comes back empty despite the previous page saying `hasNext=true`?
 
-### Bài tập B — Bảng quản trị cần trang cuối
+### Exercise B — Admin Table Needing the Last Page
 
-Màn hình quản trị hiển thị “Trang 4/72”, cho phép nhảy đến trang 72.
+An admin screen shows "Page 4/72" and allows jumping straight to page 72.
 
-1. Tại sao chỉ `hasNext` chưa đủ?
-2. Cách tính `totalPages` với `totalElements=1423, pageSize=20`?
-3. Nếu count và list chạy trong hai snapshot khác nhau, UI có thể bất nhất thế nào?
-4. Nên cân nhắc count chính xác, count cache hay giới hạn tính năng theo yêu cầu nào?
+1. Why is `hasNext` alone insufficient?
+2. How is `totalPages` computed for `totalElements=1423, pageSize=20`?
+3. If count and list run against two different snapshots, how can the UI look inconsistent?
+4. When should you consider exact counts, cached counts, or feature limits?
 
-### Bài tập C — JOIN làm phồng total
+### Exercise C — JOIN Inflating the Total
 
-Có 2 đơn: A có 3 dòng, B có 4 dòng. Query `JOIN order_lines` rồi `COUNT(*)`.
+There are 2 orders: A has 3 lines, B has 4 lines. A query joins `order_lines` and runs `COUNT(*)`.
 
-1. Total bằng bao nhiêu nếu đếm hàng JOIN?
-2. Total đúng cho giao diện phân trang theo đơn là bao nhiêu?
-3. Viết `COUNT(DISTINCT o.id)` hoặc dùng `EXISTS` khi cần lọc theo SKU.
-4. Tại sao `LIMIT 21` sau JOIN chưa chắc có 21 đơn?
+1. What is the total if counting joined rows?
+2. What is the right total for an order-paginated UI?
+3. Write `COUNT(DISTINCT o.id)` or use `EXISTS` when filtering by SKU.
+4. Why might `LIMIT 21` after the JOIN not yield 21 orders?
 
-### Bài tập D — So sánh query plan
+### Exercise D — Comparing Query Plans
 
-Với 2 triệu đơn của nhiều tenant, một tenant có 500.000 đơn `PAID`.
+Across 2 million orders spanning many tenants, one tenant has 500,000 `PAID` orders.
 
-1. Viết count query theo tenant và status.
-2. Viết query trang đầu với `LIMIT 21` và sort `created_at DESC, id DESC`.
-3. Đề xuất composite index và giải thích tại sao query list có thể dừng sớm hơn count.
-4. Kiểm tra những gì trong `EXPLAIN (ANALYZE, BUFFERS)`?
+1. Write the tenant-and-status count query.
+2. Write the first-page query with `LIMIT 21` sorted by `created_at DESC, id DESC`.
+3. Propose a composite index and explain why the list query can stop earlier than count.
+4. What should you check in `EXPLAIN (ANALYZE, BUFFERS)`?
 
-### Bài tập E — Consistency của một response
+### Exercise E — Single-Response Consistency
 
-API gọi `COUNT(*)` thấy 100, transaction khác thêm đơn `PAID` rồi API lấy trang bằng `LIMIT/OFFSET`.
+An API runs `COUNT(*)` and gets 100; another transaction commits a new `PAID` order; then the API fetches a page with `LIMIT/OFFSET`.
 
-1. PostgreSQL `READ COMMITTED` có thể để hai query thấy snapshot khác nhau không?
-2. Trong một request, `REPEATABLE READ` giúp gì?
-3. Nó có giữ ổn định trang 2 trong request sau không?
-4. Vì sao không giữ một transaction DB mở suốt 30 phút trong browser?
+1. Can PostgreSQL `READ COMMITTED` let the two queries see different snapshots?
+2. Within one request, how does `REPEATABLE READ` help?
+3. Does it stabilize page 2 on the next HTTP request?
+4. Why avoid holding a DB transaction open for 30 minutes across browser interactions?
 
-### Bài tập F — Counter duy trì sẵn
+### Exercise F — Pre-Maintained Counters
 
-Đội phát triển muốn lưu `order_status_counts` theo tenant để trả total nhanh.
+A team wants to store `order_status_counts` per tenant for fast totals.
 
-1. Những thao tác `INSERT`, `DELETE` và chuyển trạng thái nào phải sửa counter?
-2. Có thể xảy ra lệch counter khi xử lý event lặp không?
-3. Counter transactional khác counter bất đồng bộ ở điểm gì?
-4. Làm sao đối soát và tránh hot row cho tenant lớn?
+1. Which `INSERT`, `DELETE`, and status-transition operations must update the counter?
+2. Can duplicate event processing cause counter drift?
+3. How do transactional counters differ from asynchronous counters?
+4. How do you reconcile drift and avoid hot-row contention for huge tenants?
 
-### Bài tập G — API tìm kiếm có total ước lượng
+### Exercise G — Search API with Estimated Totals
 
-Search service trả “khoảng 10.000 kết quả”, nhưng báo cáo kiểm toán yêu cầu con số chính xác.
+A search service returns "about 10,000 results," yet an audit report requires exact figures.
 
-1. Có nên dùng con số ước lượng để điền `totalElements` không?
-2. Thiết kế metadata thể hiện `EXACT`, `ESTIMATE`, mốc `asOf` thế nào?
-3. Khi cần exact, nguồn và snapshot nào đáng tin cậy?
-4. Làm sao tránh làm lộ số lượng thuộc tenant khác?
+1. Should the estimate populate `totalElements`?
+2. Design metadata distinguishing `EXACT`, `ESTIMATE`, and `asOf` timestamps.
+3. When exact counts are required, which source and snapshot are trustworthy?
+4. How do you avoid leaking counts belonging to other tenants?
 
-### Bài tập H — Keyset + hasNext
+### Exercise H — Keyset + hasNext
 
-Một timeline sắp theo `(created_at DESC, id DESC)`, size 10.
+A timeline sorts by `(created_at DESC, id DESC)`, size 10.
 
-1. Trang đầu lấy bao nhiêu hàng?
-2. Cặp khóa nào trở thành cursor?
-3. Viết predicate tuple cho trang kế tiếp trong PostgreSQL.
-4. Nếu một hàng cũ được đổi `created_at`, keyset có còn bảo đảm không bỏ sót không?
-5. Cần những thành phần bảo vệ nào cho cursor token?
+1. How many rows does page 1 fetch?
+2. Which key pair becomes the cursor?
+3. Write the PostgreSQL tuple predicate for the next page.
+4. If an old row updates `created_at`, does keyset still guarantee no skips?
+5. What protections should wrap the cursor token?
 
-### Bài tập I — Export cần xác minh số hàng
+### Exercise I — Export Requiring Row-Count Verification
 
-Một export cần chính xác 500.000 đơn có trạng thái thỏa điều kiện tại mốc chốt sổ, trong khi hệ thống vẫn có giao dịch mới.
+An export needs the exact 500,000 qualifying orders as of the closing cutoff while new transactions continue arriving.
 
-1. Vì sao `COUNT(*)` chạy trước rồi phân trang offset động có thể cho tổng và tập không khớp?
-2. Thiết kế snapshot/materialized job như thế nào?
-3. Nếu chỉ lưu danh sách ID, nội dung chi tiết có thể bị thay đổi không?
-4. Làm sao đối soát `expectedCount`, `processedCount` và lỗi xử lý?
-5. Retention và quyền truy cập export phải được quản lý ra sao?
+1. Why can running `COUNT(*)` first followed by dynamic offset pagination produce a count/item mismatch?
+2. Design a snapshot/materialized export job.
+3. If only IDs are stored, can row contents still change?
+4. How do you reconcile `expectedCount`, `processedCount`, and processing errors?
+5. How must retention and access control for the export be managed?
 
-## 27. Hướng dẫn trả lời câu hỏi kiến trúc
+## 27. Guide to Answering Architecture Questions
 
-Với một API mới, đi qua các quyết định theo thứ tự:
+For any new API, walk through these decisions in order:
 
-1. **Mục tiêu:** Hiển thị tổng, nhảy trang hay chỉ duyệt tiếp?
-2. **Đơn vị:** Đang phân trang theo đơn, dòng hàng, khách, event hay nhóm tổng hợp?
-3. **Truy vấn:** Filter, tenant, sort, tie-breaker và index có rõ ràng không?
-4. **Thông tin trả về:** Cần `totalElements`/`totalPages`, hay `items`/`hasNext`/cursor?
-5. **Chi phí:** Count có phải quét tập lớn, JOIN hoặc DISTINCT không? Query list có deep offset không?
-6. **Độ mới:** Total và items có phải cùng snapshot? Request sau có được thấy dữ liệu mới không?
-7. **Tính đúng đắn:** Nếu là export/batch, tập mục tiêu có cần chốt mốc và xử lý idempotent không?
-8. **Bảo mật:** Count, items, cursor và cache có dùng đúng quyền/tenant không?
-9. **Vận hành:** Có timeout, giới hạn size/offset, metric, retry và benchmark không?
-10. **Kiểm thử:** Đã mô phỏng insert/delete/update giữa các request và count/list lệch snapshot chưa?
+1. **Goal:** Display totals, jump pages, or simply load next?
+2. **Unit:** Paginating orders, line items, customers, events, or aggregated groups?
+3. **Query:** Are filters, tenant scope, sort order, tie-breaker, and indexes clear?
+4. **Payload:** Do we need `totalElements`/`totalPages`, or `items`/`hasNext`/cursor?
+5. **Cost:** Does counting scan huge sets, JOINs, or DISTINCT? Does listing hit deep offsets?
+6. **Freshness:** Must total and items share a snapshot? Can subsequent requests see new writes?
+7. **Correctness:** For exports/batches, must the target set be frozen and processed idempotently?
+8. **Security:** Do counts, items, cursors, and caches enforce proper permissions and tenant scope?
+9. **Operations:** Are timeouts, size/offset caps, metrics, retries, and benchmarks in place?
+10. **Testing:** Have you simulated cross-request inserts/deletes/updates and count/list snapshot skew?
 
-## 28. Checklist trước khi đưa vào production
+## 28. Pre-Production Checklist
 
-1. Có xác nhận UI **thật sự cần total count** hay chỉ cần nút “Xem thêm” không?
-2. Nếu trả total, tên trường có phân biệt `EXACT` với `ESTIMATE` và mốc thời gian khi cần không?
-3. `COUNT(*)` có đúng filter, tenant, soft delete và quyền như truy vấn items không?
-4. Với JOIN, count có đếm đúng **đơn vị phân trang** chứ không đếm hàng join không?
-5. Query list có `ORDER BY` toàn phần với tie-breaker unique không?
-6. Khi chỉ cần `hasNext`, có lấy `size + 1` và không trả phần tử dư không?
-7. Đã giới hạn page size, offset và kiểm tra overflow trong Java chưa?
-8. Khi dùng Spring, đã chọn `Page` hoặc `Slice` theo hợp đồng và quan sát số SQL thực tế chưa?
-9. Có đánh giá sự khác biệt giữa `Slice` offset và keyset/cursor thật không?
-10. Count và list có cần cùng snapshot trong một HTTP response không? Isolation đã phù hợp chưa?
-11. Có tránh giữ transaction mở qua nhiều lần người dùng nhấn trang không?
-12. Nếu dùng `COUNT(*) OVER()`, đã đo chi phí xử lý toàn tập và xử lý trường hợp trang rỗng chưa?
-13. Nếu cache/duy trì counter, đã xử lý invalidation, concurrency, replay và đối soát chưa?
-14. Có bảo vệ count/hasNext trước nguy cơ lộ dữ liệu ngoài tenant hoặc quyền không?
-15. Đã thử dữ liệu thay đổi giữa trang 1 và trang 2 và hiểu rõ giới hạn của offset/keyset chưa?
-16. Với báo cáo chính xác, đã cố định tập dữ liệu, nội dung snapshot và quy trình đối soát chưa?
-17. Có đo p95/p99, CPU/IO, index scan, deep offset và tỷ lệ query count không?
-18. Có test count 0, count đúng bội size, trang cuối đầy, trang cuối thiếu và trang vượt cuối không?
+1. Have you confirmed the UI **truly needs a total count** rather than just "Load more"?
+2. When returning totals, do fields distinguish `EXACT` from `ESTIMATE` and include timestamps where needed?
+3. Does `COUNT(*)` enforce the exact same filters, tenant scope, soft deletes, and permissions as the items query?
+4. With JOINs, does counting measure the right **pagination unit** rather than joined rows?
+5. Does the list query have a total `ORDER BY` with a unique tie-breaker?
+6. When only `hasNext` is needed, do you fetch `size + 1` and omit the extra probe element?
+7. Are page size, offset, and overflow checks enforced in Java?
+8. When using Spring, did you pick `Page` or `Slice` intentionally and inspect the generated SQL?
+9. Have you distinguished offset `Slice` from genuine keyset/cursor pagination?
+10. Do count and list need the same snapshot within an HTTP response, and is isolation configured accordingly?
+11. Have you avoided holding transactions open across multiple user page clicks?
+12. If using `COUNT(*) OVER()`, have you measured full-set scan costs and handled empty-page cases?
+13. If caching or maintaining counters, have you handled invalidation, concurrency, replays, and reconciliation?
+14. Are count and `hasNext` protected against leaking unauthorized or cross-tenant data?
+15. Have you tested mutations between page 1 and page 2 and understood offset/keyset limitations?
+16. For exact reports, have you pinned the dataset, snapshot contents, and reconciliation pipeline?
+17. Have you measured p95/p99, CPU/IO, index scans, deep offsets, and count query ratios?
+18. Have you tested count 0, exact multiples of size, full last page, partial last page, and past-the-end pages?
 
-**Kết luận:** `COUNT(*)` và `hasNext` không phải hai cách viết SQL tương đương; chúng trả lời **hai câu hỏi sản phẩm khác nhau**. Đếm tổng cung cấp thông tin chính xác theo mốc/truy vấn được chọn nhưng có thể tốn chi phí đáng kể. Kiểm tra trang tiếp theo bằng `LIMIT size + 1` thường đủ cho luồng duyệt tiếp, giảm nhu cầu đếm toàn tập, nhưng không cung cấp tổng số trang và không làm dữ liệu bất biến. Hãy chọn chiến lược từ yêu cầu nghiệp vụ, kết hợp thứ tự xác định, index, phân quyền, isolation, xử lý dữ liệu thay đổi và kiểm thử trên workload thật để thiết kế persistence Java vừa đúng đắn vừa hiệu quả.
+**Conclusion:** `COUNT(*)` and `hasNext` are not two equivalent ways to write SQL; they answer **two different product questions**. Total counts provide exact scale at the chosen query/cutoff at potentially substantial cost. Checking for a next page via `LIMIT size + 1` suffices for sequential browsing, avoiding full-set counting while omitting total page counts and without freezing data. Choose your strategy from business requirements, combining deterministic ordering, indexes, authorization, isolation, mutation handling, and realistic load testing to build Java persistence that is both accurate and efficient.

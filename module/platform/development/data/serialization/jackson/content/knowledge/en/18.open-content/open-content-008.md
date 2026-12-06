@@ -1,14 +1,14 @@
-# Đánh giá rủi ro khi trộn thuộc tính tĩnh với dữ liệu mở rộng
+# Assessing Risks When Mixing Static Properties with Extension Data
 
-Trong nhiều API, một object có một nhóm thuộc tính ổn định và một nhóm thuộc tính có thể thay đổi theo đối tác, phiên bản hoặc loại sự kiện. Ví dụ, một sự kiện luôn có `id`, `type` và `createdAt`, nhưng payload có thể mang thêm những trường riêng như `campaignCode`, `deviceModel` hoặc `partnerRegion`.
+In many APIs, an object has a set of stable properties and a set of properties that can vary by partner, version, or event type. For example, an event always has `id`, `type`, and `createdAt`, while the payload may carry specific extra fields such as `campaignCode`, `deviceModel`, or `partnerRegion`.
 
-Jackson hỗ trợ mô hình này bằng `@JsonAnySetter` và `@JsonAnyGetter`. `@JsonAnySetter` nhận các thuộc tính JSON không khớp với property đã khai báo và đưa chúng vào một cấu trúc mở rộng, thường là `Map`. `@JsonAnyGetter` phát các entry trong map đó thành các thuộc tính JSON cùng cấp với những thuộc tính tĩnh.
+Jackson supports this model with `@JsonAnySetter` and `@JsonAnyGetter`. `@JsonAnySetter` receives JSON properties that do not match declared properties and places them into an extension structure, usually a `Map`. `@JsonAnyGetter` emits entries from that map as JSON properties at the same level as static properties.
 
-Cách làm này linh hoạt, nhưng trộn dữ liệu tĩnh và dữ liệu mở rộng trong cùng một object tạo ra nhiều rủi ro: khóa trùng, thay đổi schema theo thời gian, dữ liệu không được validate, mass assignment, rò rỉ trường lạ, kiểu runtime không ổn định và payload tiêu tốn tài nguyên. Cần thiết kế rõ ranh giới giữa thuộc tính được ứng dụng hiểu và thuộc tính chỉ được giữ lại để tương thích.
+This approach is flexible, yet mixing static data and extension data inside the same object introduces several risks: duplicate keys, schema drift over time, unvalidated data, mass assignment, leakage of unfamiliar fields, unstable runtime types, and resource-consuming payloads. You need to design a clear boundary between properties understood by the application and properties retained solely for compatibility.
 
-## 1. Thuộc tính tĩnh và dữ liệu mở rộng là gì?
+## 1. What Are Static Properties and Extension Data?
 
-**Thuộc tính tĩnh** là những field đã được mô hình Java khai báo, có tên, kiểu và ý nghĩa ổn định. Ví dụ:
+**Static properties** are fields declared in the Java model with stable names, types, and meanings. For example:
 
 ```java
 public class PartnerEvent {
@@ -18,9 +18,9 @@ public class PartnerEvent {
 }
 ```
 
-Ứng dụng biết `id` là định danh, `type` là loại sự kiện và `createdAt` là thời điểm phát sinh. Các field này có thể được validate, dùng trong logic và được compiler hỗ trợ.
+The application knows `id` is the identifier, `type` is the event type, and `createdAt` is the occurrence timestamp. These fields can be validated, used in business logic, and checked by the compiler.
 
-**Dữ liệu mở rộng** là những thuộc tính không nằm trong schema tĩnh nhưng cần được giữ lại hoặc chuyển tiếp. Ví dụ một đối tác gửi thêm:
+**Extension data** consists of properties outside the static schema that still need to be retained or forwarded. For example, a partner also sends:
 
 ```json
 {
@@ -33,11 +33,11 @@ public class PartnerEvent {
 }
 ```
 
-Các trường `partnerRegion`, `campaignCode` và `deviceModel` có thể khác nhau giữa các đối tác. Nếu DTO chỉ khai báo ba field cố định, Jackson thường xem các trường còn lại là không xác định. `@JsonAnySetter` cho phép thu thập chúng vào map thay vì từ chối hoặc bỏ qua.
+The fields `partnerRegion`, `campaignCode`, and `deviceModel` may vary across partners. If the DTO declares only three fixed fields, Jackson typically treats the remaining fields as unknown. `@JsonAnySetter` allows collecting them into a map instead of rejecting or ignoring them.
 
-## 2. Dùng @JsonAnySetter để nhận thuộc tính chưa khai báo
+## 2. Using @JsonAnySetter to Accept Undeclared Properties
 
-Ví dụ DTO có một map lưu các extension:
+Example of a DTO with a map holding extensions:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -86,9 +86,9 @@ public class PartnerEvent {
 }
 ```
 
-Khi Jackson đọc một object, các property đã được nhận diện như `id`, `type` và `createdAt` sẽ được ánh xạ vào field tương ứng. Những property còn lại được chuyển tới phương thức `addExtension(name, value)`.
+When Jackson reads an object, recognized properties such as `id`, `type`, and `createdAt` are mapped to their corresponding fields. Remaining properties are passed to the `addExtension(name, value)` method.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -97,19 +97,19 @@ PartnerEvent event = mapper.readValue(json, PartnerEvent.class);
 Object region = event.getExtensions().get("partnerRegion");
 ```
 
-`@JsonAnySetter` thường được đặt trên một phương thức nhận hai tham số: tên property và giá trị. Jackson gọi phương thức này cho từng property không được xử lý bởi property tĩnh. Có thể dùng `Object` để nhận nhiều loại JSON, hoặc dùng kiểu cụ thể hơn khi extension có schema rõ ràng.
+`@JsonAnySetter` is typically placed on a method taking two parameters: the property name and value. Jackson invokes this method for every property not handled by a static property. You can use `Object` to accept multiple JSON types, or use a more concrete type when extensions have a well-defined schema.
 
-Nếu không khai báo any-setter và mapper đang bật `FAIL_ON_UNKNOWN_PROPERTIES`, một trường không biết có thể làm quá trình deserialize thất bại. Nếu tắt feature đó, trường lạ có thể bị bỏ qua. `@JsonAnySetter` tạo lựa chọn thứ ba: nhận và giữ lại dữ liệu mở rộng.
+Without an any-setter, and when the mapper has `FAIL_ON_UNKNOWN_PROPERTIES` enabled, an unknown field can cause deserialization to fail. If that feature is disabled, unfamiliar fields may be ignored. `@JsonAnySetter` creates a third option: accepting and retaining extension data.
 
-## 3. Dùng @JsonAnyGetter để ghi extension thành property cùng cấp
+## 3. Using @JsonAnyGetter to Write Extensions as Sibling Properties
 
-`@JsonAnySetter` chỉ giải quyết chiều đọc. Nếu muốn các entry trong map xuất hiện thành các khóa JSON ở cùng cấp với field tĩnh, dùng `@JsonAnyGetter`:
+`@JsonAnySetter` only solves the read side. If you want map entries to appear as JSON keys at the same level as static fields, use `@JsonAnyGetter`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 
 public class PartnerEvent {
-    // Các field và getter/setter khác.
+    // Other fields and getters/setters.
 
     private final Map<String, Object> extensions = new LinkedHashMap<>();
 
@@ -125,14 +125,14 @@ public class PartnerEvent {
 }
 ```
 
-Nếu map có:
+If the map contains:
 
 ```java
 event.getExtensions().put("partnerRegion", "south");
 event.getExtensions().put("campaignCode", "NOV26");
 ```
 
-JSON đầu ra có dạng:
+The output JSON looks like:
 
 ```json
 {
@@ -143,7 +143,7 @@ JSON đầu ra có dạng:
 }
 ```
 
-Các entry trong map được ghi như thuộc tính của object ngoài cùng, không nằm dưới một khóa `extensions`. Nếu muốn JSON có dạng:
+Map entries are written as properties of the outermost object, not under an `extensions` key. If you want JSON shaped like:
 
 ```json
 {
@@ -155,20 +155,20 @@ Các entry trong map được ghi như thuộc tính của object ngoài cùng, 
 }
 ```
 
-thì chỉ cần khai báo map như một property bình thường và không dùng `@JsonAnyGetter` cho map đó. Hai hình thức có hợp đồng JSON khác nhau; cần chọn một hình thức nhất quán.
+simply declare the map as a regular property and do not use `@JsonAnyGetter` for that map. The two forms represent different JSON contracts; choose one consistently.
 
-## 4. Rủi ro khóa mở rộng trùng với thuộc tính tĩnh
+## 4. Risk of Extension Keys Colliding with Static Properties
 
-Đây là rủi ro quan trọng khi trộn hai nhóm property. Giả sử DTO có field tĩnh `id`, nhưng map extension cũng chứa khóa `id`:
+This is a major risk when mixing both property groups. Suppose a DTO has a static `id` field, yet the extension map also contains the key `id`:
 
 ```java
 event.setId("evt-1001");
 event.getExtensions().put("id", "attacker-controlled-id");
 ```
 
-Khi `@JsonAnyGetter` phát map, output có thể chứa hai member cùng tên `id` hoặc tạo kết quả phụ thuộc vào cách serializer xử lý property và generator. JSON object không nên có khóa trùng; các parser khác nhau có thể chọn giá trị đầu, giá trị cuối hoặc xử lý theo cách khác. Không được dựa vào hành vi đó.
+When `@JsonAnyGetter` emits the map, the output may contain two members named `id` or yield results dependent on how the serializer processes properties and the generator. A JSON object should not have duplicate keys; different parsers may pick the first value, pick the last value, or handle it differently. Never rely on that behavior.
 
-Ở chiều đọc, nếu JSON có khóa trùng:
+On the read side, if JSON contains duplicate keys:
 
 ```json
 {
@@ -177,11 +177,11 @@ Khi `@JsonAnyGetter` phát map, output có thể chứa hai member cùng tên `i
 }
 ```
 
-parser hoặc databind có thể chấp nhận và giá trị cuối cùng ghi đè giá trị trước, tùy cấu hình. Trường hợp này làm dữ liệu khó kiểm toán và có thể gây khác biệt giữa các thành phần trong hệ thống.
+the parser or databind may accept it and let the last value overwrite the earlier value, depending on configuration. This makes data difficult to audit and can cause discrepancies across system components.
 
-### 4.1. Quy định namespace hoặc prefix cho extension
+### 4.1. Enforcing a Namespace or Prefix for Extensions
 
-Một cách giảm va chạm là yêu cầu extension dùng một namespace riêng:
+One way to reduce collisions is requiring extensions to use a dedicated namespace:
 
 ```json
 {
@@ -192,7 +192,7 @@ Một cách giảm va chạm là yêu cầu extension dùng một namespace riê
 }
 ```
 
-Hoặc đặt toàn bộ extension trong một object riêng:
+Or placing all extensions inside a separate object:
 
 ```json
 {
@@ -205,11 +205,11 @@ Hoặc đặt toàn bộ extension trong một object riêng:
 }
 ```
 
-Object lồng `extensions` tạo ranh giới rõ ràng nhất: khóa bên trong không thể nhầm với field cấp cao nhất. Nếu phải dùng `@JsonAnyGetter` để tương thích một giao thức phẳng, hãy quy định prefix hoặc danh sách khóa được dành riêng.
+A nested `extensions` object creates the clearest boundary: keys inside cannot be mistaken for top-level fields. If you must use `@JsonAnyGetter` for compatibility with a flat protocol, define a prefix or a reserved key list.
 
-### 4.2. Kiểm tra khóa dành riêng
+### 4.2. Checking Reserved Keys
 
-Any-setter có thể từ chối các tên không được phép:
+The any-setter can reject disallowed names:
 
 ```java
 private static final Set<String> RESERVED = Set.of(
@@ -227,11 +227,11 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Trong nhiều trường hợp Jackson sẽ xử lý các property đã biết bằng setter/field tĩnh thay vì gọi any-setter. Việc kiểm tra reserved key vẫn hữu ích khi map được tạo hoặc sửa từ code Java, khi có alias/naming strategy hoặc khi dữ liệu được hợp nhất từ nhiều nguồn. Trước khi serialize, nên kiểm tra map không chứa khóa trùng với property tĩnh.
+In many cases, Jackson handles known properties via static setters/fields instead of calling the any-setter. Checking reserved keys remains useful when the map is constructed or modified in Java code, when aliases/naming strategies exist, or when data is merged from multiple sources. Before serializing, verify that the map contains no keys matching static properties.
 
-## 5. Rủi ro schema evolution: một extension hôm nay có thể thành field tĩnh ngày mai
+## 5. Schema Evolution Risk: Today's Extension May Become Tomorrow's Static Field
 
-Giả sử phiên bản đầu tiên không biết `partnerRegion`, nên lưu nó trong map:
+Suppose version one does not know `partnerRegion`, so it stores it in the map:
 
 ```json
 {
@@ -240,28 +240,28 @@ Giả sử phiên bản đầu tiên không biết `partnerRegion`, nên lưu n�
 }
 ```
 
-Ở phiên bản sau, ứng dụng quyết định `partnerRegion` là thuộc tính chính thức và thêm field:
+In a later version, the application decides `partnerRegion` is an official property and adds a field:
 
 ```java
 private String partnerRegion;
 ```
 
-Những bản ghi cũ trong database có thể vẫn lưu `partnerRegion` trong JSON mở rộng, trong khi object mới có thêm field tĩnh. Nếu code nạp dữ liệu cũ rồi serialize lại, có nguy cơ xuất hiện hai nguồn dữ liệu cho cùng một khái niệm hoặc giá trị trong map che khuất giá trị tĩnh ở một bước merge.
+Older records in the database might still store `partnerRegion` in extension JSON, while newer objects also have the static field. If code loads old data and re-serializes it, there is a risk of having two data sources for the same concept or of the map value shadowing the static value during a merge step.
 
-Khi một extension trở thành field chính thức, cần có kế hoạch chuyển đổi:
+When an extension is promoted to an official field, a transition plan is needed:
 
-1. Chọn nguồn dữ liệu chuẩn khi cả field tĩnh và extension cùng tồn tại.
-2. Đọc dữ liệu cũ và chuyển giá trị extension sang field mới.
-3. Loại khóa đã nâng cấp khỏi map extension trước khi serialize.
-4. Xác định cách xử lý payload chứa cả tên cũ và tên mới.
-5. Gắn phiên bản schema hoặc migration version nếu cần.
-6. Kiểm thử dữ liệu trước và sau migration, bao gồm bản ghi có giá trị xung đột.
+1. Choose the canonical data source when both the static field and extension exist.
+2. Read old data and move the extension value into the new field.
+3. Remove the promoted key from the extension map before serializing.
+4. Define how to handle payloads containing both the old name and the new name.
+5. Attach a schema version or migration version if needed.
+6. Test data before and after migration, including records with conflicting values.
 
-Không nên tự động coi giá trị trong map luôn mới hơn hoặc luôn cũ hơn. Quy tắc ưu tiên phải được xác định theo nguồn dữ liệu và lịch sử hợp đồng.
+Do not automatically assume the value in the map is always newer or always older. Precedence rules must be defined based on data sources and contract history.
 
-## 6. Dữ liệu mở rộng làm suy yếu kiểm tra kiểu
+## 6. Extension Data Weakens Type Checking
 
-Với field tĩnh:
+With static fields:
 
 ```java
 private long quantity;
@@ -269,28 +269,28 @@ private BigDecimal amount;
 private boolean active;
 ```
 
-Jackson biết kiểu đích và có thể báo lỗi nếu dữ liệu không chuyển đổi được theo cấu hình. Ứng dụng cũng có thể dùng Bean Validation hoặc logic miền để kiểm tra giá trị.
+Jackson knows the target types and can report errors if data cannot be converted per configuration. The application can also use Bean Validation or domain logic to validate values.
 
-Với map `Map<String, Object>`, kiểu runtime của giá trị phụ thuộc JSON:
+With `Map<String, Object>`, a value's runtime type depends on JSON:
 
-- JSON string thành `String`.
-- JSON boolean thành `Boolean`.
-- JSON number có thể thành `Integer`, `Long`, `BigInteger` hoặc `Double` tùy giá trị và cấu hình.
-- JSON object thành `Map`.
-- JSON array thành `List`.
-- JSON null thành null Java.
+- JSON string becomes `String`.
+- JSON boolean becomes `Boolean`.
+- JSON number can become `Integer`, `Long`, `BigInteger`, or `Double` depending on value and configuration.
+- JSON object becomes `Map`.
+- JSON array becomes `List`.
+- JSON null becomes Java null.
 
-Vì vậy, code như sau không an toàn:
+Therefore, code like the following is unsafe:
 
 ```java
 String region = (String) event.getExtensions().get("partnerRegion");
 ```
 
-Nếu đối tác gửi `partnerRegion: 12`, phép ép kiểu sẽ gây `ClassCastException`. Tương tự, cast một số thành `Double` có thể thất bại nếu Jackson tạo `Integer` hoặc `Long`.
+If a partner sends `partnerRegion: 12`, the cast will throw `ClassCastException`. Similarly, casting a number to `Double` can fail if Jackson produces an `Integer` or `Long`.
 
-### 6.1. Dùng JsonNode để giữ loại JSON rõ ràng
+### 6.1. Using JsonNode to Preserve Explicit JSON Types
 
-Nếu extension có thể chứa object/array lồng nhau hoặc cần kiểm tra loại trước khi xử lý, `Map<String, JsonNode>` thường rõ ràng hơn `Map<String, Object>`:
+If extensions may contain nested objects/arrays or require type checking prior to processing, `Map<String, JsonNode>` is usually clearer than `Map<String, Object>`:
 
 ```java
 public class PartnerEvent {
@@ -308,7 +308,7 @@ public class PartnerEvent {
 }
 ```
 
-Khi xử lý:
+When processing:
 
 ```java
 JsonNode region = event.getExtensions().get("partnerRegion");
@@ -323,11 +323,11 @@ if (region != null) {
 }
 ```
 
-`JsonNode` giữ rõ kiểu JSON và cấu trúc lồng nhau. Nó không tự làm dữ liệu hợp lệ, nhưng giúp code kiểm tra trước khi chuyển sang kiểu Java. Với số thập phân cần chính xác, cấu hình `USE_BIG_DECIMAL_FOR_FLOATS` trước khi đọc hoặc dùng schema tĩnh có `BigDecimal`.
+`JsonNode` explicitly preserves JSON types and nested structures. It does not automatically make data valid, but it helps code inspect values before converting them to Java types. For decimals requiring precision, configure `USE_BIG_DECIMAL_FOR_FLOATS` before reading or use a static schema with `BigDecimal`.
 
-### 6.2. Dùng kiểu extension cụ thể nếu schema đã biết
+### 6.2. Using Concrete Extension Types When the Schema Is Known
 
-Nếu một số extension được định nghĩa rõ, không nhất thiết phải để chúng ở map tổng quát. Có thể tạo lớp con hoặc DTO chuyên biệt:
+If certain extensions are well defined, they do not have to live in a generic map. You can create a child class or dedicated DTO:
 
 ```java
 public class PartnerAExtensions {
@@ -336,13 +336,13 @@ public class PartnerAExtensions {
 }
 ```
 
-Khi đó, dữ liệu đã biết có kiểu cụ thể, dễ validate và dễ tài liệu hóa. Map mở chỉ nên dành cho phần thực sự không ổn định hoặc cần giữ lại để forward compatibility.
+That way, known data has concrete types, making it easy to validate and document. Open maps should be reserved for parts that are genuinely unstable or need to be retained for forward compatibility.
 
-## 7. Rủi ro validation và dữ liệu không được kiểm soát
+## 7. Validation Risks and Uncontrolled Data
 
-Các annotation như `@NotNull`, `@Size`, `@Pattern` thường được đặt trên field hoặc getter tĩnh. Chúng không tự động áp dụng cho mọi entry trong map extension.
+Annotations such as `@NotNull`, `@Size`, and `@Pattern` are typically placed on static fields or getters. They do not automatically apply to every entry inside an extension map.
 
-Ví dụ:
+Example:
 
 ```java
 public class PartnerEvent {
@@ -353,21 +353,21 @@ public class PartnerEvent {
 }
 ```
 
-`id` có thể được validate bằng Bean Validation, nhưng các extension cần logic riêng:
+`id` can be validated using Bean Validation, whereas extensions need dedicated logic:
 
-- Giới hạn số lượng key.
-- Giới hạn độ dài tên key.
-- Chỉ cho phép ký tự hoặc namespace hợp lệ.
-- Giới hạn độ sâu object lồng nhau.
-- Giới hạn kích thước string, array và object.
-- Giới hạn số và miền giá trị nếu ứng dụng sử dụng chúng.
-- Kiểm tra những extension mà nghiệp vụ thực sự đọc.
+- Limit the number of keys.
+- Limit key name length.
+- Allow only valid characters or namespaces.
+- Limit nested object depth.
+- Limit string, array, and object sizes.
+- Constrain numbers and value ranges if used by the application.
+- Validate any extensions that business logic actually reads.
 
-Không nên tin rằng một trường hợp đã được deserialize thành công nghĩa là extension đó hợp lệ. Jackson chỉ chứng minh nó có thể biểu diễn được dưới kiểu map/node; validation hợp đồng vẫn là trách nhiệm của ứng dụng.
+Do not trust that successful deserialization means an extension is valid. Jackson only proves it can be represented as a map/node; contract validation remains the application's responsibility.
 
-## 8. Rủi ro mass assignment khi dùng extension để cập nhật model
+## 8. Mass Assignment Risk When Updating Models with Extensions
 
-Một lỗi nguy hiểm là lấy toàn bộ extension map rồi áp dụng vào entity hoặc cấu hình bằng reflection:
+A dangerous mistake is taking the entire extension map and applying it to an entity or configuration via reflection:
 
 ```java
 for (Map.Entry<String, Object> entry : extensions.entrySet()) {
@@ -375,9 +375,9 @@ for (Map.Entry<String, Object> entry : extensions.entrySet()) {
 }
 ```
 
-Nếu client gửi các khóa như `role`, `isAdmin`, `balance`, `ownerId` hoặc `status`, code có thể vô tình cho phép thay đổi những thuộc tính nhạy cảm. Đây là dạng mass assignment: dữ liệu đầu vào được gán vào quá nhiều thuộc tính mà không có allowlist và kiểm tra quyền phù hợp.
+If a client sends keys such as `role`, `isAdmin`, `balance`, `ownerId`, or `status`, the code may inadvertently allow modifying sensitive properties. This is a form of mass assignment: input data is bound to too many properties without an allowlist and proper authorization checks.
 
-Không dùng extension map như một tập lệnh cập nhật tùy ý. Hãy chọn rõ các key được phép và chuyển thành command có kiểu:
+Do not use an extension map as an arbitrary update script. Explicitly select permitted keys and translate them into a typed command:
 
 ```java
 Set<String> allowedExtensions = Set.of(
@@ -393,13 +393,13 @@ for (String key : extensions.keySet()) {
 }
 ```
 
-Nếu extension được lưu để chuyển tiếp nhưng không được dùng trong nghiệp vụ, hãy giữ chúng tách biệt khỏi entity và command cập nhật. Chỉ đọc các key đã đăng ký qua một adapter chuyên trách.
+If extensions are stored for forwarding rather than business processing, keep them separated from entities and update commands. Read registered keys only through a dedicated adapter.
 
-## 9. Rủi ro rò rỉ dữ liệu khi echo extension ra response
+## 9. Data Leakage Risk When Echoing Extensions in Responses
 
-Một ứng dụng có thể nhận payload từ đối tác, lưu extension map rồi serialize lại bằng `@JsonAnyGetter`. Cách này tiện cho forward compatibility, nhưng cũng có nghĩa mọi trường lạ được giữ lại có thể xuất hiện trong response sau đó.
+An application may receive a partner payload, save the extension map, and serialize it back using `@JsonAnyGetter`. While convenient for forward compatibility, this also means any retained unfamiliar field may appear in subsequent responses.
 
-Ví dụ client gửi:
+For example, a client sends:
 
 ```json
 {
@@ -409,22 +409,22 @@ Ví dụ client gửi:
 }
 ```
 
-Nếu map được serialize nguyên vẹn, `debugToken` và `internalNote` có thể bị trả cho một client khác hoặc ghi vào log/export. Dữ liệu lạ có thể chứa token, thông tin cá nhân, dữ liệu nội bộ hoặc trường chỉ có ý nghĩa trong phạm vi đối tác ban đầu.
+If the map is serialized intact, `debugToken` and `internalNote` may be returned to another client or written into logs/exports. Unfamiliar data could contain tokens, personal information, internal data, or fields meaningful only within the original partner's scope.
 
-Các biện pháp an toàn:
+Safeguards:
 
-- Không tự động echo tất cả extension vào response công khai.
-- Dùng DTO response riêng hoặc `@JsonAnyGetter` chỉ ở adapter cần forward dữ liệu.
-- Dùng allowlist cho extension được phép xuất ra.
-- Loại bỏ hoặc che các key nhạy cảm trước khi log.
-- Không serialize trực tiếp extension map ra audit/event công khai nếu chưa xác định phân loại dữ liệu.
-- Kiểm thử response không chứa key ngoài hợp đồng.
+- Do not automatically echo all extensions into public responses.
+- Use separate response DTOs or restrict `@JsonAnyGetter` to adapters that must forward data.
+- Use an allowlist for extensions permitted in output.
+- Strip or mask sensitive keys before logging.
+- Do not serialize extension maps directly to public audits/events without data classification.
+- Test that responses contain no out-of-contract keys.
 
-Nếu cần giữ nguyên payload cho mục đích lưu trữ hoặc chuyển tiếp, hãy phân biệt rõ bản payload thô được bảo vệ với DTO response đã lọc.
+If the raw payload must be retained for storage or forwarding, clearly separate the protected raw payload from filtered response DTOs.
 
-## 10. Rủi ro khóa JSON trùng lặp
+## 10. Risk of Duplicate JSON Keys
 
-JSON object nên có tên member duy nhất. Payload có hai khóa giống nhau có thể tạo ra khác biệt giữa parser, gateway, validator và service:
+JSON objects should have unique member names. Payloads with two identical keys can create discrepancies across parsers, gateways, validators, and services:
 
 ```json
 {
@@ -433,9 +433,9 @@ JSON object nên có tên member duy nhất. Payload có hai khóa giống nhau 
 }
 ```
 
-Một thành phần có thể giữ giá trị cuối, thành phần khác giữ giá trị đầu hoặc báo lỗi. Nếu một gateway kiểm tra giá trị đầu nhưng backend dùng giá trị cuối, có thể xuất hiện lỗi kiểm soát truy cập.
+One component might keep the last value while another keeps the first value or raises an error. If a gateway checks the first value while the backend uses the last value, an access-control flaw can arise.
 
-Jackson Core hỗ trợ chế độ phát hiện duplicate field names. Có thể cấu hình factory khi khởi tạo:
+Jackson Core supports duplicate field name detection. You can configure the factory at initialization:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -445,46 +445,46 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-API builder và feature có thể khác theo phiên bản Jackson; hãy dùng API tương ứng với dependency đang có. Với dữ liệu không tin cậy, strict duplicate detection là lựa chọn đáng cân nhắc vì giúp từ chối object có khóa trùng thay vì âm thầm ghi đè.
+Builder APIs and features can vary by Jackson version; use the API matching your dependency. For untrusted data, strict duplicate detection is worth considering because it rejects objects with duplicate keys rather than silently overwriting.
 
-Kiểm tra duplicate ở đầu vào vẫn chưa đủ. Trước khi serialize, cần bảo đảm extension map không chứa key trùng với property tĩnh. Kiểm tra này đặc biệt quan trọng khi map được tạo hoặc cập nhật từ code Java, database cũ hoặc nhiều nguồn hợp nhất.
+Checking duplicates on input is still not enough. Before serializing, ensure the extension map contains no key matching a static property. This check is especially important when the map is constructed or updated from Java code, legacy databases, or merged sources.
 
-## 11. Rủi ro thay đổi schema và forward compatibility
+## 11. Schema Change and Forward Compatibility Risks
 
-Extension map thường được dùng để tương thích khi producer thêm field mới mà consumer cũ chưa biết. Có hai cách xử lý phổ biến:
+Extension maps are often used for compatibility when producers add new fields unknown to older consumers. Three common handling policies exist:
 
-| Chính sách | Hành vi với field lạ | Phù hợp khi |
+| Policy | Behavior with Unfamiliar Fields | Suitable When |
 |---|---|---|
-| Strict schema | Từ chối field lạ | Hợp đồng đóng, dữ liệu cần kiểm soát chặt |
-| Ignore unknown | Bỏ qua field lạ | Consumer chỉ cần phần schema đã biết |
-| Capture unknown | Giữ field lạ trong extension map | Gateway, event relay hoặc hệ thống cần forward field mới |
+| Strict schema | Reject unfamiliar fields | Closed contract, strictly controlled data |
+| Ignore unknown | Discard unfamiliar fields | Consumer only needs the known schema portion |
+| Capture unknown | Keep unfamiliar fields in extension map | Gateways, event relays, or systems needing to forward new fields |
 
-Capture unknown giúp không mất dữ liệu khi producer mở rộng schema, nhưng consumer vẫn phải quyết định có sử dụng, lưu trữ hay phát lại trường đó không. Giữ một field không đồng nghĩa với hiểu ý nghĩa của nó.
+Capturing unknown fields prevents data loss as producers expand schemas, yet consumers still have to decide whether to use, store, or re-emit those fields. Keeping a field does not equate to understanding its meaning.
 
-Nên cân nhắc:
+Consider:
 
-- Có trường version/schemaVersion trong envelope hay không.
-- Extension thuộc namespace của producer nào.
-- Một extension có thể trở thành property tĩnh trong tương lai không.
-- Hệ thống có migration cho dữ liệu đã lưu không.
-- Consumer cũ có được phép phát lại field chưa hiểu không.
-- Có cần giữ nguyên kiểu, thứ tự hoặc văn bản gốc hay chỉ giữ cấu trúc JSON.
+- Whether a version/schemaVersion field exists in the envelope.
+- Which producer namespace owns the extension.
+- Whether an extension might become a static property in the future.
+- Whether the system has migrations for stored data.
+- Whether older consumers are allowed to re-emit fields they do not understand.
+- Whether original types, order, or exact text must be preserved, or only JSON structure.
 
-Nếu cần bảo toàn chính xác văn bản gốc, bao gồm whitespace, cách viết số hoặc thứ tự key, `JsonNode`/Map không đảm bảo giữ nguyên byte đầu vào. Hãy lưu payload gốc riêng nếu yêu cầu kiểm toán hoặc chữ ký số phụ thuộc văn bản nguyên bản.
+If exact original text—including whitespace, numeric formatting, or key ordering—must be preserved, `JsonNode`/Map does not guarantee preserving input bytes. Store the original raw payload separately if audit requirements or digital signatures depend on exact source text.
 
-## 12. Rủi ro về kiểu dữ liệu và độ chính xác số
+## 12. Data Type and Numeric Precision Risks
 
-Với `Map<String, Object>`, một số JSON có thể được ánh xạ thành `Integer`, `Long`, `BigInteger` hoặc `Double` tùy giá trị và cấu hình. Một extension số tiền có thể bị đọc thành `Double`, dẫn đến sai số dấu phẩy động.
+With `Map<String, Object>`, a JSON number may map to `Integer`, `Long`, `BigInteger`, or `Double` depending on value and configuration. A monetary amount extension could be read as `Double`, leading to floating-point precision loss.
 
-Nếu extension có thể chứa số thập phân cần chính xác, hãy dùng `JsonNode` cùng cấu hình `USE_BIG_DECIMAL_FOR_FLOATS`, hoặc chuyển những trường đã biết sang DTO có `BigDecimal`.
+If extensions can contain decimals needing exact precision, use `JsonNode` alongside `USE_BIG_DECIMAL_FOR_FLOATS`, or move known fields into a DTO using `BigDecimal`.
 
-Không nên viết code giả định mọi số là `Integer` hoặc `Double`:
+Do not write code assuming all numbers are `Integer` or `Double`:
 
 ```java
 Double amount = (Double) extensions.get("amount");
 ```
 
-Thay vào đó, kiểm tra kiểu thực tế hoặc dùng node API:
+Instead, check the actual type or use the node API:
 
 ```java
 JsonNode amountNode = extensions.get("amount");
@@ -495,11 +495,11 @@ if (amountNode == null || !amountNode.isNumber()) {
 BigDecimal amount = amountNode.decimalValue();
 ```
 
-Nếu ứng dụng cần giữ kiểu dữ liệu của extension qua nhiều lần serialize/deserialize, hãy kiểm thử round-trip cho string, boolean, số nguyên lớn, số thập phân, null, array và object lồng nhau. Round-trip cấu trúc không nhất thiết giữ nguyên cách viết văn bản gốc.
+If the application must preserve extension data types across multiple serialize/deserialize cycles, test round-tripping for strings, booleans, large integers, decimals, nulls, arrays, and nested objects. Structural round-tripping does not necessarily preserve original text formatting.
 
-## 13. Rủi ro null và giá trị thiếu trong extension map
+## 13. Null and Missing Value Risks in Extension Maps
 
-Một extension có thể không xuất hiện, xuất hiện với null hoặc có giá trị cụ thể:
+An extension may be absent, present with null, or have a concrete value:
 
 ```json
 {}
@@ -513,38 +513,38 @@ Một extension có thể không xuất hiện, xuất hiện với null hoặc 
 {"partnerRegion": "south"}
 ```
 
-Trong any-setter, nếu property xuất hiện với JSON null, phương thức có thể nhận giá trị null hoặc `NullNode` tùy kiểu tham số và cấu hình. Nếu property không xuất hiện, any-setter không được gọi cho key đó.
+In an any-setter, if a property appears with JSON null, the method may receive Java null or `NullNode` depending on parameter type and configuration. If the property does not appear, the any-setter is not invoked for that key.
 
-Với `Map<String, JsonNode>`, JSON null được biểu diễn bằng `NullNode`, còn key không có trong map trả về null Java khi gọi `get(key)`. Điều này giúp phân biệt:
+With `Map<String, JsonNode>`, JSON null is represented by `NullNode`, while a key missing from the map returns Java null on `get(key)`. This helps distinguish them:
 
 ```java
 if (!extensions.containsKey("partnerRegion")) {
-    // Không cung cấp.
+    // Not provided.
 } else if (extensions.get("partnerRegion").isNull()) {
-    // Cung cấp null.
+    // Provided as null.
 } else {
-    // Có giá trị.
+    // Has value.
 }
 ```
 
-Với `Map<String, Object>`, JSON null thường trở thành null Java, nên `containsKey()` cần thiết để phân biệt key thiếu và key có null. Không chỉ dùng `map.get(key) == null` nếu hai trạng thái có ý nghĩa khác nhau.
+With `Map<String, Object>`, JSON null typically becomes Java null, so `containsKey()` is needed to distinguish a missing key from a null key. Do not rely solely on `map.get(key) == null` if the two states carry different meanings.
 
-## 14. Giới hạn kích thước và chống tiêu thụ tài nguyên
+## 14. Size Limits and Preventing Resource Exhaustion
 
-Extension map có thể trở thành một điểm nhận dữ liệu không giới hạn. Một client có thể gửi hàng nghìn key, tên key rất dài, chuỗi lớn, array sâu hoặc object lồng nhau rất nhiều tầng.
+An extension map can become an unbounded data intake point. A client could send thousands of keys, very long key names, huge strings, deep arrays, or deeply nested objects.
 
-Nên giới hạn:
+You should limit:
 
-- Tổng kích thước request/body sau giải nén.
-- Số lượng extension key tối đa.
-- Độ dài tên key.
-- Độ sâu object/array lồng nhau.
-- Độ dài string và number.
-- Kích thước array và object con.
-- Các loại node được phép cho từng extension đã biết.
-- Thời gian xử lý và số request đồng thời.
+- Total request/body size after decompression.
+- Maximum number of extension keys.
+- Key name length.
+- Nested object/array depth.
+- String and number length.
+- Child array and object sizes.
+- Permitted node kinds for known extensions.
+- Processing time and concurrent requests.
 
-Ví dụ kiểm tra giới hạn trong any-setter:
+Example of enforcing limits in an any-setter:
 
 ```java
 private static final int MAX_EXTENSION_KEYS = 100;
@@ -563,11 +563,11 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Giới hạn trong setter chỉ kiểm soát số key sau khi parser đã đọc token và tạo node. Cần kết hợp giới hạn parser như `StreamReadConstraints` và giới hạn request ở tầng HTTP để bảo vệ cả trước khi any-setter được gọi.
+Limits inside the setter only check key counts after the parser has already read tokens and created nodes. Combine them with parser limits like `StreamReadConstraints` and HTTP-layer request limits to protect the system before the any-setter is even called.
 
-## 15. Ví dụ thiết kế extension có kiểm soát
+## 15. Example of Controlled Extension Design
 
-Một DTO có thể giữ field tĩnh, extension node, allowlist và kiểm tra khóa dành riêng:
+A DTO can combine static fields, extension nodes, allowlists, and reserved key checks:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -641,53 +641,53 @@ public class PartnerEvent {
 }
 ```
 
-Ví dụ này dùng prefix `x_` làm quy ước của hợp đồng minh họa. Prefix thực tế cần được thống nhất với producer và consumer. Trả về unmodifiable view giúp caller không thể thêm/xóa entry qua getter, nhưng `JsonNode` con vẫn có thể mutable trong một số implementation; nếu cần bất biến sâu, hãy copy hoặc chuyển thành cấu trúc immutable phù hợp.
+This example uses the `x_` prefix as an illustrative contract convention. The actual prefix should be agreed upon by producers and consumers. Returning an unmodifiable view prevents callers from adding/removing entries via the getter, though child `JsonNode` instances may still be mutable in some implementations; if deep immutability is required, copy or convert into an appropriate immutable structure.
 
-Trong ứng dụng thực tế, không nên chỉ dựa vào exception tổng quát từ any-setter. Hãy chuyển lỗi thành lỗi validation/API phù hợp, kèm tên field nhưng không đưa giá trị nhạy cảm vào message/log.
+In production applications, do not rely solely on generic exceptions from the any-setter. Translate errors into proper validation/API errors, including field names while omitting sensitive values from messages and logs.
 
-## 16. Chọn Map<String, Object> hay Map<String, JsonNode>?
+## 16. Choosing Map<String, Object> or Map<String, JsonNode>?
 
-| Tiêu chí | `Map<String, Object>` | `Map<String, JsonNode>` |
+| Criterion | `Map<String, Object>` | `Map<String, JsonNode>` |
 |---|---|---|
-| Dễ sử dụng với Java code | Thuận tiện cho scalar sau khi kiểm tra kiểu | Cần gọi API node để lấy giá trị |
-| Giữ rõ loại JSON | Kiểu Java tự nhiên thay đổi theo giá trị/cấu hình | Có `isTextual()`, `isNumber()`, `isArray()`… |
-| Object/array lồng nhau | Thường thành Map/List lồng nhau | Thành cây `JsonNode` |
-| Phân biệt JSON null | Thường là null Java; cần `containsKey()` | Có `NullNode` riêng |
-| Kiểm tra kiểu | `instanceof` và kiểm tra Number cụ thể | Các phương thức `isXxx()` |
-| Độ chính xác số | Phụ thuộc untyped mapping và feature | Có thể cấu hình BigDecimal khi đọc tree |
-| Phù hợp | Extension đơn giản, code xử lý Java đã biết các kiểu | Payload động, cần giữ cấu trúc và kiểm tra loại tường minh |
+| Ease of use with Java code | Convenient for scalars after type checks | Requires calling node API to extract values |
+| Preserves explicit JSON kinds | Natural Java type varies by value/config | Provides `isTextual()`, `isNumber()`, `isArray()`, etc. |
+| Nested objects/arrays | Typically becomes nested Map/List | Becomes a `JsonNode` tree |
+| Distinguishing JSON null | Usually Java null; needs `containsKey()` | Has dedicated `NullNode` |
+| Type checking | `instanceof` and concrete `Number` checks | `isXxx()` methods |
+| Numeric precision | Depends on untyped mapping and features | Can configure BigDecimal when reading trees |
+| Best fit | Simple extensions, Java logic knows expected types | Dynamic payloads needing structure preservation and explicit type checks |
 
-Không có một kiểu map đúng cho mọi hệ thống. Nếu extension chỉ là vài scalar đã được kiểm soát, `Object` có thể đơn giản. Nếu cần giữ payload lạ, xử lý lồng nhau hoặc kiểm tra trước khi chuyển đổi, `JsonNode` thường an toàn và rõ ràng hơn.
+There is no single map type suited for every system. If extensions are just a few controlled scalars, `Object` can be simple. If you need to keep unfamiliar payloads, inspect nested structures, or validate types before conversion, `JsonNode` is generally safer and clearer.
 
-## 17. Khi nào không nên dùng @JsonAnySetter/@JsonAnyGetter?
+## 17. When Should You Avoid @JsonAnySetter/@JsonAnyGetter?
 
-Không nên dùng mô hình mở nếu:
+Avoid an open model if:
 
-- Hợp đồng yêu cầu schema đóng và mọi field lạ phải bị từ chối.
-- Dữ liệu có ảnh hưởng đến quyền, tiền, trạng thái hoặc các quy tắc quan trọng mà không có schema/validation cho từng key.
-- Consumer không cần giữ hoặc chuyển tiếp field lạ.
-- Dữ liệu mở rộng có thể chứa secret hoặc thông tin không được phép phát ra ngoài.
-- Các field có cấu trúc đã ổn định và nên được mô hình hóa thành property tĩnh hoặc DTO riêng.
-- Không có giới hạn số lượng key, độ sâu và kích thước payload.
+- The contract requires a closed schema and every unfamiliar field must be rejected.
+- Data affects permissions, money, state, or critical rules without per-key schemas/validation.
+- Consumers do not need to retain or forward unfamiliar fields.
+- Extension data might contain secrets or information that must not be emitted externally.
+- Fields already have stable structures and should be modeled as static properties or dedicated DTOs.
+- There are no limits on key count, nesting depth, or payload size.
 
-Trong các trường hợp đó, strict deserialization, DTO riêng hoặc property `extensions` lồng nhau có schema cụ thể thường phù hợp hơn.
+In those cases, strict deserialization, dedicated DTOs, or a nested `extensions` property with a specific schema is usually more appropriate.
 
-## 18. Kiểm thử hành vi tĩnh và mở
+## 18. Testing Static and Open Behavior
 
-Nên kiểm thử ít nhất các trường hợp:
+Test at least these cases:
 
-- Field tĩnh được ánh xạ đúng.
-- Field không biết được lưu vào extension.
-- Extension được ghi lại bằng `@JsonAnyGetter` theo đúng hình thức hợp đồng.
-- Key reserved hoặc không đúng namespace bị từ chối.
-- Key trùng với property tĩnh không thể xuất hiện trong output.
-- JSON null, scalar, array và object lồng nhau được xử lý đúng.
-- Số nguyên lớn và số thập phân được giữ theo chính sách.
-- Quá số lượng key hoặc vượt giới hạn tên key bị từ chối.
-- Extension nhạy cảm không xuất hiện trong response công khai hoặc log.
-- Payload có duplicate field name bị xử lý theo chính sách đã chọn.
+- Static fields map correctly.
+- Unknown fields are captured into extensions.
+- Extensions are written back via `@JsonAnyGetter` in the exact contract shape.
+- Reserved or out-of-namespace keys are rejected.
+- Keys colliding with static properties cannot appear in output.
+- JSON nulls, scalars, arrays, and nested objects are handled properly.
+- Large integers and decimals are preserved per policy.
+- Exceeding key count or key length limits is rejected.
+- Sensitive extensions do not appear in public responses or logs.
+- Payloads with duplicate field names are handled per the chosen policy.
 
-Ví dụ kiểm thử round-trip cơ bản:
+Basic round-trip test example:
 
 ```java
 class PartnerEventTest {
@@ -716,45 +716,45 @@ class PartnerEventTest {
 }
 ```
 
-Ví dụ trên giả định `PartnerEvent` dùng `Map<String, JsonNode>` và đã cấu hình các field cần thiết. Nếu class yêu cầu `JavaTimeModule` cho `Instant`, đăng ký module trong mapper test giống cấu hình production.
+The example above assumes `PartnerEvent` uses `Map<String, JsonNode>` and has the necessary fields configured. If the class requires `JavaTimeModule` for `Instant`, register the module on the test mapper just like in production configuration.
 
-Không chỉ kiểm tra round-trip. Hãy test riêng các điều kiện từ chối, collision và output allowlist; một round-trip thành công không chứng minh dữ liệu mở rộng an toàn.
+Do not test round-tripping alone. Separately test rejection conditions, collisions, and output allowlists; a passing round-trip does not prove extension data is safe.
 
-## 19. Quy trình thiết kế dữ liệu mở rộng
+## 19. Workflow for Designing Extension Data
 
-Khi một DTO cần vừa có field tĩnh vừa nhận dữ liệu động, hãy xác định rõ:
+When a DTO needs both static fields and dynamic data, clearly define:
 
-1. Field nào thuộc schema chính thức và phải có kiểu Java cụ thể.
-2. Field nào được phép mở rộng, ai là producer sở hữu namespace đó.
-3. Extension được flatten bằng `@JsonAnyGetter` hay nằm trong object `extensions` riêng.
-4. Danh sách khóa tĩnh/reserved và quy tắc xử lý tên trùng.
-5. Kiểu map là `Object`, `JsonNode` hay một extension DTO có kiểu cụ thể.
-6. Giới hạn số key, độ dài tên, kích thước và độ sâu dữ liệu.
-7. Quy tắc validation cho các extension mà nghiệp vụ thực sự sử dụng.
-8. Chính sách mass assignment: extension không được tự động gán vào entity hoặc command.
-9. Chính sách xuất dữ liệu: extension nào được phép xuất ra response, log hoặc event tiếp theo.
-10. Cách nâng cấp extension thành field tĩnh khi schema thay đổi.
-11. Cách xử lý duplicate key, null và kiểu số chính xác.
-12. Kiểm thử deserialize, serialize, collision, dữ liệu biên và bảo vệ dữ liệu.
+1. Which fields belong to the official schema and must have concrete Java types.
+2. Which fields may be extended, and which producer owns that namespace.
+3. Whether extensions are flattened via `@JsonAnyGetter` or placed inside a separate `extensions` object.
+4. The list of static/reserved keys and collision handling rules.
+5. Whether the map type is `Object`, `JsonNode`, or a strongly typed extension DTO.
+6. Limits on key count, name length, payload size, and data depth.
+7. Validation rules for extensions actually consumed by business logic.
+8. Mass assignment policy: extensions must never be auto-assigned to entities or commands.
+9. Output policy: which extensions may be emitted to responses, logs, or downstream events.
+10. How an extension is promoted to a static field when the schema evolves.
+11. How duplicate keys, nulls, and precise numeric types are handled.
+12. Tests covering deserialization, serialization, collisions, boundary data, and data protection.
 
-## 20. Bảng ghi nhớ
+## 20. Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Thu nhận property JSON chưa khai báo | `@JsonAnySetter` |
-| Ghi map thành các property cùng cấp | `@JsonAnyGetter` |
-| Giữ extension trong object con | Property `Map` bình thường, không flatten bằng any-getter |
-| Kiểm tra kiểu và cấu trúc động | `Map<String, JsonNode>` |
-| Xử lý extension đơn giản với kiểu Java tự nhiên | `Map<String, Object>` và kiểm tra `instanceof` |
-| Tránh trùng với field tĩnh | Reserved key, namespace/prefix và kiểm tra trước serialize |
-| Phát hiện duplicate key đầu vào | Strict duplicate detection trên `JsonFactory` |
-| Tránh mass assignment | Allowlist và chuyển thành command có kiểu |
-| Tránh rò rỉ extension | DTO response riêng và allowlist output |
-| Hỗ trợ schema evolution | Versioning, migration và quy tắc nâng extension thành field tĩnh |
-| Chống payload mở quá lớn | Giới hạn body, số key, độ sâu, độ dài và concurrency |
+| Capture undeclared JSON properties | `@JsonAnySetter` |
+| Write map as sibling properties | `@JsonAnyGetter` |
+| Keep extensions in a child object | Regular `Map` property, do not flatten with any-getter |
+| Check dynamic types and structures | `Map<String, JsonNode>` |
+| Handle simple extensions with natural Java types | `Map<String, Object>` with `instanceof` checks |
+| Avoid colliding with static fields | Reserved keys, namespace/prefix, and pre-serialization checks |
+| Detect duplicate input keys | Strict duplicate detection on `JsonFactory` |
+| Prevent mass assignment | Allowlist and translate into typed commands |
+| Prevent extension leakage | Separate response DTOs and output allowlist |
+| Support schema evolution | Versioning, migration, and rules for promoting extensions to static fields |
+| Guard against oversized open payloads | Limit body size, key count, depth, lengths, and concurrency |
 
-## 21. Kết luận
+## 21. Conclusion
 
-`@JsonAnySetter` và `@JsonAnyGetter` cho phép một DTO kết hợp các thuộc tính tĩnh với dữ liệu mở rộng. Chúng hữu ích cho event, webhook, gateway và tích hợp cần forward field mới mà consumer cũ chưa hiểu. Nhưng một map mở cũng làm yếu ranh giới schema: key có thể va chạm với field tĩnh, dữ liệu có thể không được validate, kiểu runtime có thể thay đổi và extension có thể bị phát lại ngoài ý muốn.
+`@JsonAnySetter` and `@JsonAnyGetter` allow a DTO to combine static properties with extension data. They are useful for events, webhooks, gateways, and integrations that need to forward new fields not yet understood by older consumers. However, an open map also weakens schema boundaries: keys can collide with static fields, data may go unvalidated, runtime types can vary, and extensions might be re-emitted unintentionally.
 
-Hãy giữ field nghiệp vụ quan trọng trong DTO có kiểu rõ ràng; đặt extension trong namespace hoặc object riêng; kiểm tra khóa reserved và duplicate; giới hạn kích thước; validate mọi extension được sử dụng; không mass-assign map vào entity; và chỉ xuất những extension được phép. Khi một extension trở thành field chính thức, cần migration và quy tắc ưu tiên dữ liệu rõ ràng. Mô hình mở chỉ an toàn khi phạm vi mở rộng, quyền sở hữu key và vòng đời schema được quản lý có chủ đích.
+Keep critical business fields in strongly typed DTOs; place extensions in a dedicated namespace or separate object; check reserved and duplicate keys; enforce size limits; validate any extensions used; never mass-assign maps onto entities; and emit only permitted extensions. When an extension becomes an official field, establish clear migration and data-precedence rules. An open model is safe only when extension scope, key ownership, and schema lifecycle are intentionally governed.

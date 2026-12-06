@@ -1,49 +1,49 @@
-# Mức SERIALIZABLE và chi phí xử lý xung đột để giữ tính tuần tự tương đương
+# SERIALIZABLE Level and the Conflict-Handling Cost of Maintaining Serial Equivalence
 
-Trong một ứng dụng Java có tầng **persistence**, các giao dịch thường đọc dữ liệu hiện tại, kiểm tra quy tắc nghiệp vụ rồi ghi kết quả. Khi nhiều giao dịch chạy đồng thời, từng giao dịch có thể đúng nếu chạy riêng lẻ nhưng **kết quả tổng thể lại sai**. Mức cô lập **SERIALIZABLE** giải quyết vấn đề này bằng cách yêu cầu các giao dịch đã commit có hiệu ứng tương đương với **một thứ tự chạy tuần tự hợp lệ**.
+In a Java application with a **persistence** layer, transactions typically read current data, verify business rules, and then write the outcome. When multiple transactions run concurrently, each transaction may be correct in isolation yet **the overall outcome becomes wrong**. The **SERIALIZABLE** isolation level addresses this by requiring committed transactions to produce effects equivalent to **some valid serial execution order**.
 
-Yêu cầu đó có giá: cơ sở dữ liệu phải chặn một số thao tác, theo dõi phụ thuộc, hoặc **hủy giao dịch xung đột để ứng dụng thử lại**, tùy cách triển khai. Bài học thuộc chương **Tính cô lập** trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, liên hệ trực tiếp đến cách Java thiết kế ranh giới transaction, xử lý lỗi, tối ưu truy vấn và kiểm soát đồng thời. Ví dụ chuyên sâu dùng PostgreSQL để minh họa một triển khai cụ thể; các DBMS khác có thể dùng chiến lược khác nhau.
+That requirement has a cost: the database must block certain operations, track dependencies, or **abort conflicting transactions so the application can retry**, depending on the implementation. This lesson belongs to the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, connecting directly to how Java designs transaction boundaries, error handling, query optimization, and concurrency control. Detailed examples use PostgreSQL to illustrate one concrete implementation; other DBMSs may use different strategies.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **tương đương tuần tự (serial equivalence/serializability)** và phân biệt nó với “chỉ một giao dịch được chạy tại một thời điểm”.
-2. Nhận diện tình huống **write skew** mà giao dịch ở mức cô lập thấp hơn có thể không ngăn được.
-3. Hiểu vì sao SERIALIZABLE phải xử lý xung đột và vì sao một transaction hợp lệ vẫn có thể bị từ chối lúc commit.
-4. Viết giao dịch **SERIALIZABLE** và triển khai **retry toàn bộ transaction** an toàn trong Java.
-5. Đánh giá chi phí về khóa, theo dõi phụ thuộc, tỷ lệ retry, thời gian giữ tài nguyên và độ trễ đầu cuối.
+1. Explain **serial equivalence / serializability** and distinguish it from "only one transaction can run at a time."
+2. Identify **write skew** scenarios that transactions at lower isolation levels may fail to prevent.
+3. Understand why SERIALIZABLE must resolve conflicts and why a valid transaction can still be rejected at commit time.
+4. Write **SERIALIZABLE** transactions and implement safe **whole-transaction retries** in Java.
+5. Evaluate costs in terms of locking, dependency tracking, retry rates, resource retention time, and end-to-end latency.
 
-## 2. “Tuần tự tương đương” nghĩa là gì?
+## 2. What Does "Serial Equivalence" Mean?
 
-Giả sử **T1** và **T2** là hai giao dịch, mỗi giao dịch gồm nhiều lần đọc/ghi dữ liệu.
+Suppose **T1** and **T2** are two transactions, each consisting of multiple data reads and writes.
 
-- **Thực thi tuần tự (serial execution):** T1 hoàn thành rồi T2 mới chạy, hoặc ngược lại; hai giao dịch không xen kẽ.
-- **Thực thi đồng thời (concurrent execution):** các bước đọc/ghi của T1 và T2 có thể xen kẽ để tận dụng tài nguyên và giảm thời gian chờ.
-- **Lịch chạy tuần tự tương đương (serializable schedule):** dù bước thực thi có xen kẽ, hiệu ứng có thể được giải thích như thể những giao dịch đã commit chạy lần lượt theo **một thứ tự nào đó**.
+- **Serial execution:** T1 completes before T2 starts, or vice versa; the two transactions do not interleave.
+- **Concurrent execution:** the read/write steps of T1 and T2 can interleave to utilize resources and reduce wait times.
+- **Serializable schedule:** even though execution steps interleave, the effects can be explained as if the committed transactions ran one after another in **some order**.
 
-Ví dụ đơn giản: tài khoản có **100 điểm**. T1 cộng 10 điểm, T2 cộng 20 điểm. Nếu hai thao tác tăng đều được thực hiện đúng và ghi nhận như hai transaction, kết quả cuối là 130 điểm, tương thích với thứ tự **T1 → T2** hoặc **T2 → T1**.
+Simple example: an account has **100 points**. T1 adds 10 points, T2 adds 20 points. If both increment operations execute properly and record as two transactions, the final result is 130 points, compatible with **T1 → T2** or **T2 → T1**.
 
-Tuy nhiên, **chỉ so kết quả cuối của một cột là chưa đủ** để kiểm tra tính serializable. Cần xét cả kết quả các lần đọc, quyết định dựa trên dữ liệu đã đọc và mối phụ thuộc giữa các transaction. Một lịch chạy có thể trả ra kết quả đọc **không thể xuất hiện trong bất kỳ thứ tự chạy tuần tự nào**.
+However, **merely comparing the final value of one column is not enough** to check serializability. You must also consider read results, decisions based on read data, and dependencies between transactions. A schedule can return read results **that could never appear in any serial execution order**.
 
 ~~~text
-Thực thi tuần tự A:  [ T1: đọc, xử lý, ghi ] [ T2: đọc, xử lý, ghi ]
+Serial execution A:    [ T1: read, process, write ] [ T2: read, process, write ]
 
-Thực thi tuần tự B:  [ T2: đọc, xử lý, ghi ] [ T1: đọc, xử lý, ghi ]
+Serial execution B:    [ T2: read, process, write ] [ T1: read, process, write ]
 
-Thực thi đồng thời:  T1: đọc ------ xử lý -------- ghi --- commit
-                     T2: --- đọc ------ xử lý --- ghi -------- commit
+Concurrent execution:  T1: read ------ process -------- write --- commit
+                       T2: --- read ------ process --- write -------- commit
 
-SERIALIZABLE chỉ chấp nhận hiệu ứng có thể quy về một thứ tự tuần tự hợp lệ.
+SERIALIZABLE only accepts effects reducible to a valid serial order.
 ~~~
 
-**SERIALIZABLE không bắt buộc mọi transaction phải đứng chờ nhau từ đầu đến cuối.** DBMS có thể để chúng chạy đồng thời và xử lý các tình huống thật sự xung đột. SERIALIZABLE cũng không tự động có nghĩa là **linearizability/strict serializability**: đó là bảo đảm mạnh hơn về thứ tự thời gian thực giữa các thao tác/giao dịch. Khi hệ thống yêu cầu thứ tự thời gian thực hoặc giao dịch phân tán trên nhiều DB, cần xem chính xác bảo đảm của hạ tầng.
+**SERIALIZABLE does not force every transaction to wait for others from start to finish.** The DBMS can let them run concurrently and resolve genuinely conflicting situations. SERIALIZABLE also does not automatically mean **linearizability / strict serializability**: that is a stronger guarantee regarding real-time wall-clock ordering between operations/transactions. When a system requires real-time ordering or distributed transactions across multiple DBs, inspect the exact infrastructure guarantees.
 
-## 3. Ví dụ phản ví dụ: hai bác sĩ cùng rời ca trực
+## 3. Counterexample: Two Doctors Leave the Shift Together
 
-Quy tắc của bệnh viện: **luôn phải có ít nhất một bác sĩ trực**. Có hai người A và B đều đang trực. Mỗi bác sĩ được phép rời ca nếu còn ít nhất một người khác trực.
+Hospital rule: **at least one doctor must always be on call**. Two doctors, A and B, are both on call. Each doctor is allowed to leave the shift if at least one other person remains on call.
 
-Bảng minh họa:
+Sample table:
 
 ~~~sql
 -- PostgreSQL
@@ -56,80 +56,80 @@ INSERT INTO duty_doctors (id, on_call)
 VALUES (101, TRUE), (102, TRUE);
 ~~~
 
-### 3.1. Hai giao dịch hợp lệ khi chạy riêng
+### 3.1. Two Valid Transactions When Run Individually
 
-Giao dịch **T1**: bác sĩ 101 xin nghỉ, thấy hai người đang trực, rồi tắt trạng thái trực của mình.
+Transaction **T1**: doctor 101 requests leave, sees two people on call, and turns off their own on-call status.
 
-Giao dịch **T2**: bác sĩ 102 làm tương tự.
+Transaction **T2**: doctor 102 does the same.
 
-Nếu chạy T1 xong rồi mới chạy T2:
+If T1 finishes completely before T2 runs:
 
-1. T1 đọc số bác sĩ đang trực là **2**, chuyển bác sĩ 101 thành **FALSE**, rồi commit.
-2. T2 đọc số bác sĩ đang trực là **1**, phải từ chối yêu cầu nghỉ, **không được** cập nhật.
-3. Kết quả còn bác sĩ 102 trực, quy tắc vẫn đúng.
+1. T1 reads the count of on-call doctors as **2**, updates doctor 101 to **FALSE**, and commits.
+2. T2 reads the count of on-call doctors as **1**, must reject the leave request, and **must not** update.
+3. Doctor 102 remains on call; the rule still holds.
 
-Thứ tự T2 rồi T1 cho kết quả đối xứng: chỉ một người được nghỉ. **Không có thứ tự tuần tự hợp lệ nào cho phép cả hai cùng nghỉ**, nếu mỗi giao dịch đều thực hiện đúng quy tắc đọc và kiểm tra.
+The order T2 then T1 yields a symmetric outcome: only one person leaves. **There is no valid serial order allowing both to leave**, provided each transaction properly executes its read and check rule.
 
-### 3.2. Lỗi write skew khi hai giao dịch cùng đọc ảnh chụp cũ
+### 3.2. Write Skew Bug When Both Transactions Read the Old Snapshot
 
-Hãy xét lịch chạy sau:
+Consider the following schedule:
 
-| Thời điểm | Giao dịch T1 (bác sĩ 101) | Giao dịch T2 (bác sĩ 102) |
+| Time | Transaction T1 (doctor 101) | Transaction T2 (doctor 102) |
 |---|---|---|
-| 1 | Bắt đầu, đọc **COUNT(on_call) = 2** | |
-| 2 | | Bắt đầu, đọc **COUNT(on_call) = 2** |
-| 3 | Cập nhật bác sĩ **101 → FALSE** | |
-| 4 | | Cập nhật bác sĩ **102 → FALSE** |
+| 1 | Starts, reads **COUNT(on_call) = 2** | |
+| 2 | | Starts, reads **COUNT(on_call) = 2** |
+| 3 | Updates doctor **101 → FALSE** | |
+| 4 | | Updates doctor **102 → FALSE** |
 | 5 | COMMIT | |
 | 6 | | COMMIT |
 
-Hai giao dịch **ghi hai hàng khác nhau**, nên một cơ chế chỉ ngăn cập nhật đồng thời **cùng một hàng** có thể không phát hiện xung đột nghiệp vụ này. Nếu cả hai commit, số người trực trở thành **0**. Mỗi transaction “đọc đúng tại thời điểm của nó”, nhưng kết quả chung vi phạm bất biến “ít nhất một người trực”.
+The two transactions **write to two different rows**, so a mechanism that only blocks concurrent updates to **the same row** may miss this business conflict. If both commit, the on-call count becomes **0**. Each transaction "read accurately at its point in time", yet the combined outcome breaks the invariant "at least one person on call."
 
-Đây là **write skew**: các transaction đọc một tập dữ liệu chung để quyết định rồi ghi các hàng khác nhau, khiến những quyết định đồng thời không còn tương thích.
+This is **write skew**: transactions read a shared dataset to make decisions and then write different rows, rendering concurrent decisions mutually incompatible.
 
 ~~~mermaid
 flowchart LR
-    A["T1 đọc: 2 người trực"] --> B["T1 ghi: bác sĩ 101 nghỉ"]
-    C["T2 đọc: 2 người trực"] --> D["T2 ghi: bác sĩ 102 nghỉ"]
-    B --> E["Nếu cả hai commit: 0 người trực"]
+    A["T1 reads: 2 on call"] --> B["T1 writes: doctor 101 off call"]
+    C["T2 reads: 2 on call"] --> D["T2 writes: doctor 102 off call"]
+    B --> E["If both commit: 0 on call"]
     D --> E
-    E --> F["Vi phạm quy tắc nghiệp vụ"]
+    E --> F["Violates business rule"]
 ~~~
 
-**Ghi chú DBMS:** với PostgreSQL, **REPEATABLE READ** dựa trên snapshot isolation và có thể cho phép lịch chạy kiểu này khi hai transaction cập nhật các hàng khác nhau. Không nên suy rộng kết luận ấy cho mọi cơ sở dữ liệu chỉ từ tên mức cô lập; hiện thực **REPEATABLE READ** giữa các DBMS có thể khác nhau.
+**DBMS note:** in PostgreSQL, **REPEATABLE READ** is based on snapshot isolation and can allow this kind of schedule when two transactions update different rows. Do not generalize that conclusion to every database based only on the isolation level name; **REPEATABLE READ** implementations vary across DBMSs.
 
-## 4. SERIALIZABLE xử lý write skew như thế nào?
+## 4. How Does SERIALIZABLE Handle Write Skew?
 
-Khi cả hai giao dịch ở mức SERIALIZABLE, hệ quản trị phải bảo đảm **những giao dịch được commit** tương đương với một thứ tự tuần tự nào đó. Với ví dụ bác sĩ, nếu cả T1 và T2 cùng đọc số người trực là 2, cùng quyết định nghỉ và cùng thay đổi trạng thái của mình, **không thể để cả hai commit với hiệu ứng ấy**.
+When both transactions run at SERIALIZABLE, the DBMS must ensure **the committed transactions** are equivalent to some serial order. In the doctor example, if both T1 and T2 read 2 on call, decide to leave, and modify their own rows, **both cannot be allowed to commit with that effect**.
 
-Một cách giải quyết là:
+One way to resolve this is:
 
-1. Cả T1 và T2 được phép đọc, kiểm tra và tiến hành công việc.
-2. DBMS nhận ra phụ thuộc đồng thời gây ra lịch không thể tuần tự hóa.
-3. DBMS **hủy một giao dịch**, trả lỗi có thể nhận diện (PostgreSQL thường dùng SQLSTATE **40001**, *serialization_failure*).
-4. Ứng dụng **rollback nếu cần**, rồi **chạy lại từ đầu** giao dịch bị hủy.
-5. Ở lần chạy lại, giao dịch đọc trạng thái mới (chỉ còn một bác sĩ trực) và từ chối yêu cầu nghỉ theo quy tắc nghiệp vụ.
+1. Both T1 and T2 are allowed to read, check, and proceed with work.
+2. The DBMS recognizes a concurrent dependency producing a non-serializable schedule.
+3. The DBMS **aborts one transaction**, returning an identifiable error (PostgreSQL typically uses SQLSTATE **40001**, *serialization_failure*).
+4. The application **rolls back if needed**, then **retries from the beginning** on the aborted transaction.
+5. On the retry, the transaction reads the fresh state (only one doctor remains on call) and rejects the leave request per business rules.
 
-Không có bảo đảm bác sĩ nào “thắng”; kết quả phụ thuộc lịch chạy và cơ chế của DBMS. Lỗi có thể phát sinh trong lúc thực thi câu lệnh hoặc tại **COMMIT**. Một số hệ quản trị cũng dùng khóa để buộc giao dịch chờ, thay vì dựa chủ yếu vào hủy và thử lại.
+There is no guarantee which doctor "wins"; the outcome depends on the schedule and DBMS mechanics. The error can occur during statement execution or at **COMMIT**. Some DBMSs also use locks to force transactions to wait, rather than relying primarily on aborts and retries.
 
-### 4.1. SERIALIZABLE không thay thế kiểm tra nghiệp vụ
+### 4.1. SERIALIZABLE Does Not Replace Business Checks
 
-Chỉ nâng mức cô lập không đủ nếu ứng dụng **không đọc/kiểm tra điều kiện** “ít nhất một người trực”, hoặc một con đường ghi khác cố tình bỏ qua quy tắc này. Transaction có thể hoàn toàn serializable nhưng vẫn thực hiện nghiệp vụ sai.
+Simply raising the isolation level is insufficient if the application **fails to read/check the condition** "at least one person on call", or if another write path deliberately bypasses this rule. A transaction can be completely serializable and still implement wrong business logic.
 
-Mục tiêu là kết hợp:
+The goal is to combine:
 
-- **Bất biến nghiệp vụ:** tối thiểu một bác sĩ trực.
-- **Kiểm tra và cập nhật trong cùng transaction:** đọc COUNT, ra quyết định, cập nhật.
-- **Cơ chế cô lập đủ mạnh cho các transaction liên quan:** ngăn kết quả đồng thời vi phạm bất biến.
-- **Xử lý retry và kết quả nghiệp vụ:** giao dịch bị hủy không được coi là đã hoàn tất.
+- **Business invariant:** at least one doctor on call.
+- **Check and update within the same transaction:** read COUNT, decide, update.
+- **Strong enough isolation for relevant transactions:** prevent concurrent results that violate the invariant.
+- **Retry and business outcome handling:** an aborted transaction must not be treated as completed.
 
-Đối với quy tắc có thể diễn đạt bằng **PRIMARY KEY**, **UNIQUE**, **FOREIGN KEY**, **CHECK** hoặc thao tác UPDATE có điều kiện trên cùng một hàng, hãy tận dụng cơ chế đó trước. SERIALIZABLE có ích đặc biệt khi quy tắc phụ thuộc **nhiều hàng hoặc tập kết quả của truy vấn**, khó diễn đạt bằng một ràng buộc hàng đơn lẻ.
+For rules expressible with **PRIMARY KEY**, **UNIQUE**, **FOREIGN KEY**, **CHECK**, or a conditional UPDATE on the same row, leverage those mechanisms first. SERIALIZABLE is especially helpful when rules depend on **multiple rows or query result sets**, which are difficult to express with a single-row constraint.
 
-## 5. Thực nghiệm SQL trên PostgreSQL
+## 5. SQL Experiment on PostgreSQL
 
-Dùng **hai phiên kết nối SQL riêng biệt** để quan sát cách hai giao dịch xen kẽ. Giả định bảng **duty_doctors** đã được tạo như mục 3 và cả hai hàng có **on_call = TRUE** trước mỗi lượt thử nghiệm.
+Use **two separate SQL sessions/connections** to observe how two transactions interleave. Assume table **duty_doctors** is created as in section 3 and both rows have **on_call = TRUE** before each test run.
 
-### 5.1. Thử dưới REPEATABLE READ
+### 5.1. Testing Under REPEATABLE READ
 
 **Session A:**
 
@@ -139,14 +139,14 @@ BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 SELECT COUNT(*) AS on_call_count
 FROM duty_doctors
 WHERE on_call = TRUE;
--- Mong đợi: 2
+-- Expected: 2
 
--- Chưa COMMIT; chuyển sang Session B để B cũng đọc.
+-- Do not COMMIT yet; switch to Session B so B also reads.
 UPDATE duty_doctors
 SET on_call = FALSE
 WHERE id = 101;
 
--- COMMIT sau khi Session B đã đọc và ghi hàng của mình.
+-- COMMIT after Session B has read and written its own row.
 COMMIT;
 ~~~
 
@@ -158,7 +158,7 @@ BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 SELECT COUNT(*) AS on_call_count
 FROM duty_doctors
 WHERE on_call = TRUE;
--- Khi cả hai đã có snapshot chứa hai bác sĩ: 2
+-- Once both have snapshots containing two doctors: 2
 
 UPDATE duty_doctors
 SET on_call = FALSE
@@ -167,124 +167,124 @@ WHERE id = 102;
 COMMIT;
 ~~~
 
-Để tái hiện lịch chạy, **không chạy hết cả Session A rồi mới tới Session B**; hãy dừng các phiên giữa các bước đọc/ghi như bảng thời gian ở mục 3.2. Trong PostgreSQL REPEATABLE READ, nếu hai transaction sử dụng snapshot thích hợp và cập nhật hai hàng khác nhau, cả hai có thể commit, tạo ra write skew.
+To reproduce the schedule, **do not run all of Session A before starting Session B**; pause the sessions between read/write steps as in the timeline table in section 3.2. In PostgreSQL REPEATABLE READ, when both transactions use appropriate snapshots and update two different rows, both can commit, creating write skew.
 
-### 5.2. Đổi sang SERIALIZABLE
+### 5.2. Switching to SERIALIZABLE
 
-Khôi phục dữ liệu thử nghiệm **sau khi các transaction trước đã kết thúc**:
+Restore the test data **after the previous transactions have ended**:
 
 ~~~sql
 UPDATE duty_doctors SET on_call = TRUE;
 ~~~
 
-Thực hiện cùng lịch chạy nhưng thay câu lệnh bắt đầu giao dịch ở **cả hai session**:
+Run the exact same schedule, changing only the transaction start statement in **both sessions**:
 
 ~~~sql
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 ~~~
 
-Khi hai transaction có mẫu đọc/ghi xung đột như trên, PostgreSQL SSI sẽ ngăn **cả hai cùng commit** thành công. Một bên có thể nhận lỗi tương tự:
+When two transactions exhibit the conflicting read/write pattern above, PostgreSQL SSI prevents **both from committing** successfully. One side will receive an error similar to:
 
 ~~~text
 ERROR: could not serialize access due to read/write dependencies among transactions
 SQLSTATE: 40001
 ~~~
 
-Văn bản lỗi cụ thể và thời điểm phát sinh phụ thuộc tình huống; chương trình **nên phân loại theo SQLSTATE** thay vì khớp nguyên văn chuỗi thông báo.
+Exact error text and timing depend on the situation; programs **should classify by SQLSTATE** rather than matching literal message strings.
 
-Thực nghiệm chỉ thể hiện một lịch chạy. Nếu hai transaction không thật sự chồng lấn, chẳng hạn T2 bắt đầu sau khi T1 đã commit và nhìn thấy một người trực, cả hai có thể hoàn tất **không có serialization error**, vì T2 sẽ tự từ chối việc rời ca theo quy tắc.
+The experiment demonstrates only one schedule. If the two transactions do not genuinely overlap—for example, T2 begins after T1 already committed and sees one doctor on call—both can finish **without a serialization error**, because T2 will reject leaving on its own per the rule.
 
-## 6. Bên trong PostgreSQL: Serializable Snapshot Isolation (SSI)
+## 6. Inside PostgreSQL: Serializable Snapshot Isolation (SSI)
 
-PostgreSQL hiện thực SERIALIZABLE bằng **Serializable Snapshot Isolation (SSI)**. Đây là một ví dụ tiêu biểu cho chiến lược **cho phép thực thi đồng thời, theo dõi phụ thuộc rồi hủy transaction khi cần**. Không phải mọi DBMS dùng SSI; một số triển khai dùng khóa theo dải, khóa đọc/ghi hoặc cơ chế điều phối khác.
+PostgreSQL implements SERIALIZABLE using **Serializable Snapshot Isolation (SSI)**. This is a representative example of the strategy **allow concurrent execution, track dependencies, and abort a transaction when necessary**. Not every DBMS uses SSI; some implementations use range locks, read/write locks, or other coordination mechanisms.
 
-### 6.1. Vì sao “cùng ảnh chụp” chưa đủ?
+### 6.1. Why Is "Same Snapshot" Not Enough?
 
-Snapshot isolation cho transaction thấy một ảnh chụp dữ liệu nhất quán và thường phát hiện xung đột **ghi-ghi** trên cùng hàng. Nhưng write skew ở ví dụ bác sĩ diễn ra qua **đọc-ghi** giữa các hàng:
+Snapshot isolation gives a transaction a consistent data snapshot and typically detects **write-write** conflicts on the same row. However, write skew in the doctor example occurs through **read-write** interactions across rows:
 
-- T1 đọc rằng bác sĩ 102 còn trực; T2 sau đó ghi trạng thái bác sĩ 102 thành FALSE.
-- T2 đọc rằng bác sĩ 101 còn trực; T1 sau đó ghi trạng thái bác sĩ 101 thành FALSE.
+- T1 reads that doctor 102 is still on call; T2 subsequently writes doctor 102's status to FALSE.
+- T2 reads that doctor 101 is still on call; T1 subsequently writes doctor 101's status to FALSE.
 
-Cả hai quyết định đều dựa trên dữ liệu mà transaction còn lại sẽ làm thay đổi. Nếu T1 phải đứng trước T2 để giải thích phụ thuộc thứ nhất, nhưng T2 lại phải đứng trước T1 để giải thích phụ thuộc thứ hai, chúng tạo thành **chu trình phụ thuộc**, không tồn tại thứ tự tuần tự hợp lệ.
+Both decisions rely on data that the other transaction modifies. If T1 must precede T2 to explain the first dependency, yet T2 must precede T1 to explain the second dependency, they form a **dependency cycle**, and no valid serial order exists.
 
 ~~~text
-T1 đọc trạng thái của bác sĩ 102
-    \____ (T2 ghi thay đổi dữ liệu T1 đã đọc) ____> T2
+T1 reads doctor 102's status
+    \____ (T2 writes changes to data T1 read) ____> T2
 
-T2 đọc trạng thái của bác sĩ 101
-    \____ (T1 ghi thay đổi dữ liệu T2 đã đọc) ____> T1
+T2 reads doctor 101's status
+    \____ (T1 writes changes to data T2 read) ____> T1
 
           T1 --------> T2
            ^            |
            |____________|
-          Chu trình: không thể tuần tự hóa cả hai
+          Cycle: cannot serialize both
 ~~~
 
-Trong lý thuyết serializability, đây là dạng **read-write antidependency**. SSI quan sát những quan hệ nguy hiểm và quyết định hủy transaction cần thiết. Mô tả chu trình ở trên giúp hiểu ví dụ; thuật toán SSI thực tế theo dõi **dangerous structures** gồm các phụ thuộc và thông tin commit, phức tạp hơn quy tắc “hễ thấy chu trình trực tiếp thì hủy”.
+In serializability theory, this is a form of **read-write antidependency**. SSI observes dangerous relationships and decides to abort a transaction as needed. The cycle diagram above aids intuition; the actual SSI algorithm tracks **dangerous structures** involving dependencies and commit metadata, which is more nuanced than "abort immediately on any direct cycle."
 
-### 6.2. SIREAD/predicate locking để phát hiện dữ liệu đã đọc
+### 6.2. SIREAD / Predicate Locking to Track Read Data
 
-PostgreSQL dùng dấu vết đọc, thường hiển thị là **SIReadLock**, để biết một transaction đã dựa vào dữ liệu hoặc phạm vi truy vấn nào. Khi transaction khác ghi vào dữ liệu đó, DBMS có cơ sở xác định quan hệ đọc-ghi.
+PostgreSQL uses read tracking markers, often displayed as **SIReadLock**, to know which data or query ranges a transaction relied upon. When another transaction writes to that data, the DBMS has the basis to identify read-write relationships.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **SIReadLock không phải khóa đọc thông thường buộc writer phải chờ**. Nó chủ yếu phục vụ phát hiện xung đột SSI.
-- Dấu vết có thể gắn ở mức hàng, trang hoặc quan hệ; khi hệ thống thiếu tài nguyên theo dõi chi tiết, phạm vi có thể trở nên rộng hơn.
-- Truy vấn quét nhiều hàng hoặc toàn bảng có thể tạo dấu vết đọc rộng và **tăng nguy cơ báo xung đột dư**.
-- PostgreSQL có thể hủy transaction vì một lịch sử xung đột có khả năng nguy hiểm, ngay cả khi ứng dụng cho rằng hai yêu cầu “không thực sự tranh chấp”. Đó là **false positive** trong phát hiện bảo thủ, không phải bằng chứng dữ liệu đã hỏng.
+- **SIReadLock is not a regular read lock that forces writers to wait**. It primarily serves SSI conflict detection.
+- Markers can be attached at row, page, or relation level; when the system runs short of fine-grained tracking memory, granularity can be promoted to broader scopes.
+- Queries scanning many rows or entire tables can create broad read markers and **increase the risk of false-positive conflicts**.
+- PostgreSQL may abort a transaction because of a potentially dangerous conflict history, even if the application believes two requests "did not truly contend." That is a **false positive** in conservative detection, not evidence of data corruption.
 
-SSI giúp tránh việc khóa mọi reader/writer từ đầu nhưng đổi lại cần bộ nhớ, công việc theo dõi xung đột và cơ chế hủy/retry. Dù SIReadLock không chặn ghi theo kiểu shared lock truyền thống, transaction vẫn có thể đợi **khóa ghi, khóa hàng hoặc khóa cấu trúc** vì những lý do khác.
+SSI avoids locking every reader/writer upfront, but in return requires memory, dependency-tracking work, and abort/retry handling. Although SIReadLock does not block writes like a traditional shared lock, transactions can still wait on **write locks, row locks, or relation locks** for other reasons.
 
-### 6.3. Các điều kiện để lập luận SERIALIZABLE có ý nghĩa
+### 6.3. Conditions for SERIALIZABLE Reasoning to Hold
 
-Nếu nhiều đường ghi cùng tác động lên một bất biến, **tất cả các giao dịch liên quan cần dùng cơ chế phối hợp phù hợp**. Trong PostgreSQL, để dựa vào bảo đảm SSI cho ứng dụng, hãy thiết kế các transaction đọc/ghi liên quan cùng sử dụng SERIALIZABLE hoặc có cơ chế bảo vệ khác đủ mạnh. Trộn transaction ở các mức cô lập khác mà không phân tích có thể làm suy yếu giả định nghiệp vụ.
+If multiple write paths act on the same invariant, **all relevant transactions must use a compatible coordination mechanism**. In PostgreSQL, to rely on SSI guarantees for the application, ensure the relevant read/write transactions all use SERIALIZABLE or another sufficiently strong protection mechanism. Mixing transactions at weaker isolation levels without analysis can undermine business assumptions.
 
-Bảo đảm SERIALIZABLE áp dụng cho các thao tác được cơ sở dữ liệu quản lý trong transaction. Nó **không** tự rollback một email đã gửi, một HTTP call đã thực hiện, hay thao tác trên cơ sở dữ liệu khác nếu không có cơ chế giao dịch/phối hợp bên ngoài.
+SERIALIZABLE guarantees apply to operations managed by the database inside the transaction. It **does not** automatically roll back a sent email, an executed HTTP call, or an operation on another database without external transaction/coordination mechanisms.
 
-## 7. Chi phí xử lý xung đột: không có “an toàn miễn phí”
+## 7. Conflict-Handling Costs: There Is No "Free Safety"
 
-SERIALIZABLE có thể rất phù hợp cho nghiệp vụ quan trọng, nhưng yêu cầu tuần tự tương đương tạo ra chi phí cần đo bằng workload thực tế.
+SERIALIZABLE can be an excellent fit for critical business logic, yet requiring serial equivalence introduces costs that must be measured under realistic workloads.
 
-| Loại chi phí | Nguyên nhân | Dấu hiệu quan sát |
+| Cost category | Cause | Observable signs |
 |---|---|---|
-| **Theo dõi phụ thuộc/khóa** | DBMS phải nhớ tập dữ liệu được đọc và quan hệ xung đột | CPU, bộ nhớ quản lý khóa, truy vấn có phạm vi đọc rộng |
-| **Hủy giao dịch** | Một lịch chạy không thể cho phép tất cả commit | Lỗi SQLSTATE **40001**, transaction rollback |
-| **Thử lại** | Ứng dụng phải đọc, tính toán và ghi lại từ đầu | Số lần thực thi SQL tăng, độ trễ lớn hơn |
-| **Thời gian chờ** | Một số chiến lược SERIALIZABLE dùng khóa/chờ; SSI vẫn có khóa ghi thông thường | Lock wait, connection bận, timeout |
-| **Tranh chấp tài nguyên** | Transaction dài giữ snapshot, khóa và connection lâu | Pool cạn, transaction kéo dài, tail latency tăng |
-| **Thông lượng giảm** | Nhiều công việc bị hủy hoặc phải chờ | Giao dịch commit/giây thấp dù số lần thử cao |
+| **Dependency / lock tracking** | DBMS must remember read datasets and conflict relationships | CPU, lock-management memory, queries with wide read scopes |
+| **Transaction aborts** | A schedule cannot allow all transactions to commit | **SQLSTATE 40001** errors, transaction rollbacks |
+| **Retries** | Application must re-read, recompute, and re-write from scratch | Increased SQL execution counts, higher latency |
+| **Wait times** | Some SERIALIZABLE strategies use locks/waits; SSI still has normal write locks | Lock waits, busy connections, timeouts |
+| **Resource contention** | Long transactions hold snapshots, locks, and connections longer | Pool exhaustion, long transactions, rising tail latency |
+| **Reduced throughput** | More work is aborted or waiting | Lower commits/second despite high attempt counts |
 
-Không tồn tại quy tắc “SERIALIZABLE luôn chậm hơn X%”. Một workload gần như chỉ đọc, nhiều giao dịch ngắn và ít chồng lấn có thể chịu chi phí rất nhỏ. Trái lại, nhiều giao dịch cùng đọc một tập dữ liệu nóng rồi cập nhật các hàng liên quan có thể tạo nhiều lỗi serialization.
+There is no universal rule like "SERIALIZABLE is always X% slower." A mostly read workload with short, non-overlapping transactions may incur very small overhead. Conversely, many transactions reading a hot dataset and updating related rows can trigger frequent serialization errors.
 
-### 7.1. Chi phí kỳ vọng của retry
+### 7.1. Expected Cost of Retries
 
-Giả sử để minh họa, mỗi lần thử transaction có xác suất độc lập **p** bị hủy vì xung đột, còn **1 − p** thành công. Nếu thử lại không giới hạn và xác suất không đổi, số lần thử trung bình để có một thành công là:
+For illustration, suppose each transaction attempt has an independent probability **p** of being aborted due to conflict, and **1 − p** of succeeding. With unlimited retries and constant probability, the expected number of attempts per success is:
 
 \[
-E[\text{số lần thử}] = \frac{1}{1-p}
+E[\text{attempts}] = \frac{1}{1-p}
 \]
 
-Ví dụ với **p = 0,2**, trung bình lý tưởng là **1,25 lần thử** cho mỗi transaction thành công. Đây **chỉ là mô hình giải thích**: trong hệ thống thật, các lần thử thường **không độc lập**; retry đồng loạt có thể gây va chạm tiếp, giao dịch dài hơn làm tải tăng, và việc giới hạn số lần retry khiến một số yêu cầu phải trả lỗi.
+For example, with **p = 0.2**, the ideal average is **1.25 attempts** per successful transaction. This is **only an explanatory model**: in real systems, attempts are usually **not independent**; synchronized retries can cause further collisions, longer transactions raise load, and capping retries forces some requests to return errors.
 
-Vì vậy, chỉ nhìn “số transaction cuối cùng thành công” sẽ che giấu nhiều lượt SQL, CPU và I/O đã lãng phí. Cần đo cả **số lần thử**, **tỷ lệ 40001**, **thời gian đến thành công cuối cùng** và **lượng yêu cầu bỏ cuộc sau ngưỡng retry**.
+Therefore, looking only at "count of eventually successful transactions" hides wasted SQL runs, CPU, and I/O. Measure **attempt counts**, **40001 rates**, **time to eventual success**, and **requests exhausted past retry limits**.
 
-### 7.2. Các mẫu truy vấn làm xung đột dễ tăng
+### 7.2. Query Patterns That Easily Amplify Conflicts
 
-- **Đọc toàn bảng trước khi ghi:** ví dụ đếm toàn bộ hàng có trạng thái TRUE, dù nghiệp vụ chỉ liên quan một nhóm nhỏ.
-- **Giao dịch kéo dài:** nhiều thao tác SQL, xử lý Java nặng hoặc gọi dịch vụ mạng trong transaction.
-- **Các khóa nóng (hot keys):** nhiều yêu cầu cùng sửa một hàng kiểm soát trạng thái, ví dụ tài khoản tổng hoặc bộ đếm.
-- **Quyết định trên tập dữ liệu rộng:** đọc một tập lớn để ra quyết định cập nhật nhỏ khiến nhiều transaction có thể phụ thuộc nhau.
-- **Retry ngay và đồng loạt:** tất cả yêu cầu thất bại được gửi lại tức thì, tiếp tục chạm cùng dữ liệu.
+- **Full-table reads before writing:** e.g., counting all rows with status TRUE even when business logic concerns only one small group.
+- **Long-lived transactions:** many SQL operations, heavy Java processing, or network service calls inside the transaction.
+- **Hot keys:** many requests modifying the same state-control row, such as a summary account or global counter.
+- **Decisions over wide datasets:** reading a large set to make a small update makes many transactions mutually dependent.
+- **Immediate, synchronized retries:** all failed requests re-sent instantly, colliding again on the same data.
 
-Cần cân nhắc riêng: thay việc “đếm tất cả bác sĩ” bằng cách đọc **chỉ các bác sĩ của ca trực cần xét**, có chỉ mục phù hợp, sẽ giảm phạm vi dữ liệu liên quan. Dù vậy, tối ưu chỉ mục không phải cách thay thế bảo đảm transaction.
+A specific consideration: replacing "count all doctors" with reading **only the doctors of the target shift**, backed by an appropriate index, narrows the involved data scope. Still, index tuning is not a substitute for transaction guarantees.
 
-## 8. Java JDBC: chạy lại toàn bộ transaction khi nhận SQLSTATE 40001
+## 8. Java JDBC: Re-running the Entire Transaction on SQLSTATE 40001
 
-Lỗi serialization là một kết quả dự kiến trong một hệ thống sử dụng SERIALIZABLE dưới tải đồng thời. Đối với PostgreSQL, **SQLSTATE 40001** là tín hiệu thường được dùng để quyết định retry.
+Serialization errors are an expected outcome in a system using SERIALIZABLE under concurrent load. For PostgreSQL, **SQLSTATE 40001** is the standard signal used to decide on a retry.
 
-**Quy tắc:** sau serialization failure, chạy lại **toàn bộ giao dịch**, gồm **mọi lần đọc dùng để ra quyết định**, không chỉ chạy lại câu UPDATE cuối cùng. Nếu giữ kết quả COUNT cũ, ứng dụng lại ra quyết định dựa trên snapshot đã lỗi thời.
+**Rule:** after a serialization failure, re-run **the entire transaction**, including **every read used to make decisions**, not just the final UPDATE statement. Keeping the old COUNT value would make decisions based on an outdated snapshot.
 
-Dưới đây là ví dụ Java dùng JDBC 4.x. Phương thức **leaveDuty** kiểm tra luôn còn ít nhất một bác sĩ trực sau khi người được yêu cầu rời ca. Mỗi lần thử dùng một connection mới từ DataSource, có transaction SERIALIZABLE riêng và tối đa ba lần thử.
+Below is a Java example using JDBC 4.x. The **leaveDuty** method checks that at least one doctor remains on call after the requested doctor leaves the shift. Each attempt acquires a fresh connection from DataSource, runs its own SERIALIZABLE transaction, and allows up to three attempts.
 
 ~~~java
 import java.sql.Connection;
@@ -314,19 +314,19 @@ public final class DutyService {
                     throw failure;
                 }
 
-                // Một transaction đã thất bại; lần sau mở transaction mới.
-                // Production nên dùng bounded backoff + jitter ở đây.
-                // KHÔNG tái sử dụng kết quả COUNT hay Connection cũ.
+                // One transaction failed; next attempt opens a new transaction.
+                // Production should apply bounded backoff + jitter here.
+                // DO NOT reuse the previous COUNT result or Connection.
             }
         }
     }
 
     private void leaveDutyOnce(long doctorId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Ví dụ này sở hữu transaction mới; không nhận connection
-            // đang nằm trong transaction do một tầng khác quản lý.
+            // This example owns a new transaction; do not accept a connection
+            // already inside a transaction managed by another layer.
             if (!connection.getAutoCommit()) {
-                throw new SQLException("Connection đã có transaction ngoài");
+                throw new SQLException("Connection already has an outer transaction");
             }
 
             int oldIsolation = connection.getTransactionIsolation();
@@ -346,7 +346,7 @@ public final class DutyService {
 
                 if (onCallCount <= 1) {
                     throw new IllegalStateException(
-                            "Không thể để ca trực không có bác sĩ");
+                            "Cannot leave the shift without any doctor");
                 }
 
                 int updated;
@@ -359,7 +359,7 @@ public final class DutyService {
                 }
                 if (updated != 1) {
                     throw new IllegalStateException(
-                            "Bác sĩ không tồn tại hoặc không còn trực");
+                            "Doctor does not exist or is no longer on call");
                 }
 
                 connection.commit();
@@ -373,9 +373,9 @@ public final class DutyService {
                 }
                 throw failure;
             } finally {
-                // Khôi phục khi đã kết thúc giao dịch rõ ràng.
-                // Nếu rollback thất bại, không bật auto-commit để tránh
-                // vô ý commit phần việc chưa xác định trạng thái.
+                // Restore only when the transaction ended cleanly.
+                // If rollback failed, do not re-enable auto-commit to avoid
+                // accidentally committing work in an indeterminate state.
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                     connection.setTransactionIsolation(oldIsolation);
@@ -386,23 +386,23 @@ public final class DutyService {
 }
 ~~~
 
-**Luồng thành công:** transaction đọc số bác sĩ trực, kiểm tra điều kiện, cập nhật đúng một hàng và commit. Nếu một giao dịch đồng thời làm xuất hiện lịch không thể tuần tự hóa, JDBC nhận **SQLException** với SQLSTATE **40001**; code rollback nếu cần, đóng connection ở lượt đó và thử lại từ bước đọc số bác sĩ.
+**Success path:** the transaction reads the on-call doctor count, validates the condition, updates exactly one row, and commits. If a concurrent transaction creates a non-serializable schedule, JDBC receives a **SQLException** with SQLSTATE **40001**; the code rolls back if needed, closes that attempt's connection, and retries starting from reading the doctor count.
 
-**Luồng bị từ chối nghiệp vụ:** nếu chỉ còn một bác sĩ trực thì phương thức ném **IllegalStateException**; đó là một kết quả nghiệp vụ hợp lệ và **không nên retry mù quáng**. Nếu hết ba lần retry vì 40001, lỗi được đưa lên tầng gọi để trả lỗi tạm thời hoặc sắp xếp thử lại theo chính sách.
+**Business rejection path:** if only one doctor remains on call, the method throws **IllegalStateException**; that is a valid business outcome and **must not be retried blindly**. If all three retries are exhausted due to 40001, the error propagates to the caller to return a temporary failure or schedule a retry per policy.
 
-**Phạm vi ví dụ:** mã chủ động quản lý connection, transaction và mức cô lập. Trong production cần thêm **backoff ngẫu nhiên có giới hạn**, đo số lần retry, kiểm soát timeout và bảo đảm connection pool có chính sách **reset/discard** kết nối lỗi. Nếu rollback thất bại hoặc trạng thái commit không rõ, không được xem một connection là an toàn để tái sử dụng. Các lỗi khôi phục cấu hình connection cũng cần được ghi nhận và xử lý theo quy tắc của pool. Đoạn mã tập trung minh họa quyết định retry; hệ thống thực tế nên cấu hình pool/framework tương ứng.
+**Scope of the example:** the code explicitly manages connections, transactions, and isolation levels. Production systems also need **bounded randomized backoff**, retry-count metrics, timeouts, and a connection pool policy that **resets/discards** broken connections. If rollback fails or commit status is unknown, never treat a connection as safe for reuse. Errors restoring connection properties should also be logged and handled per pool rules. The snippet focuses on illustrating the retry decision; real systems should configure pools/frameworks accordingly.
 
-### 8.1. Lỗi COMMIT không rõ trạng thái là trường hợp khác
+### 8.1. Indeterminate COMMIT Errors Are a Different Case
 
-**Serialization failure (40001)** cho biết transaction không được commit như dự kiến, và thích hợp để chạy lại toàn bộ đơn vị công việc sau khi transaction đã được dọn dẹp.
+**Serialization failure (40001)** indicates the transaction did not commit as intended and is suitable for re-running the entire unit of work once the transaction is cleaned up.
 
-**Lỗi kết nối khi gửi COMMIT** có thể khiến client **không biết** DBMS đã commit trước khi phản hồi mất hay chưa. Không nên coi mọi **SQLException** là 40001 và retry vô điều kiện, đặc biệt với chuyển tiền, đặt hàng hoặc thao tác tính phí.
+**A connection failure while sending COMMIT** can leave the client **not knowing** whether the DBMS committed before the response was lost. Do not treat every **SQLException** as 40001 and retry unconditionally, especially for funds transfers, order placement, or billing operations.
 
-Với nghiệp vụ có tác dụng không được nhân đôi, sử dụng **operation_id/idempotency key** ổn định được lưu trong cùng transaction, xác minh trạng thái trước khi lặp lại yêu cầu có kết quả commit không rõ. Bên cạnh đó, các side effect ngoài cơ sở dữ liệu (gửi mail, HTTP, publish message) nên được tách khỏi phần có thể retry, ví dụ qua **transactional outbox**.
+For operations whose effects must not be duplicated, use a stable **operation_id / idempotency key** stored within the same transaction, verifying status before re-issuing a request whose commit result was ambiguous. In addition, side effects outside the database (sending email, HTTP calls, publishing messages) should be separated from the retryable part, such as via a **transactional outbox**.
 
-## 9. Khi dùng Spring: ranh giới retry phải nằm ngoài transaction
+## 9. When Using Spring: The Retry Boundary Must Sit Outside the Transaction
 
-Trong Spring, có thể yêu cầu mức cô lập bằng annotation:
+In Spring, the isolation level can be requested via annotation:
 
 ~~~java
 @Service
@@ -417,82 +417,82 @@ public class DutyCommandService {
     public void leaveDutyOnce(long doctorId) {
         int count = repository.countOnCall();
         if (count <= 1) {
-            throw new IllegalStateException("Phải còn ít nhất một bác sĩ trực");
+            throw new IllegalStateException("At least one doctor must remain on call");
         }
         if (repository.markOffDuty(doctorId) != 1) {
-            throw new IllegalStateException("Không thể cập nhật bác sĩ");
+            throw new IllegalStateException("Unable to update doctor");
         }
     }
 }
 ~~~
 
-Đây là mã minh họa: các import Spring và hai phương thức **DutyRepository** phải được triển khai trong ứng dụng. Transaction manager thường commit khi method kết thúc; vì thế serialization failure cũng có thể xảy ra **sau khi thân method chạy xong**, ngay tại thời điểm interceptor cố gắng commit.
+This is illustrative code: Spring imports and the two **DutyRepository** methods must be implemented in the application. The transaction manager usually commits when the method returns; therefore, a serialization failure can also happen **after the method body finishes**, right when the interceptor attempts to commit.
 
-Do đó:
+Consequently:
 
-1. **Lớp gọi bên ngoài transaction** chịu trách nhiệm giới hạn số lượt retry.
-2. Mỗi lượt gọi lại **method được @Transactional quản lý qua Spring proxy**, tạo một transaction mới; tránh tự gọi một method annotated từ cùng object khi proxy không được áp dụng.
-3. Chỉ retry lỗi được xác định là tạm thời/có thể retry; lớp exception Spring phụ thuộc driver và exception translation. Xác định serialization error bằng mã SQLSTATE/gốc nguyên nhân khi cần.
-4. Bảo đảm side effect ở ngoài DB **không bị thực hiện nhiều lần** nếu transaction phải retry.
+1. **The caller outside the transaction** is responsible for bounding retry attempts.
+2. Each retry calls **the `@Transactional` method through the Spring proxy**, creating a fresh transaction; avoid self-invocation from within the same object where the proxy is bypassed.
+3. Only retry errors identified as transient/retryable; Spring exception classes depend on the driver and exception translation. Inspect SQLSTATE / root cause when identifying serialization errors.
+4. Ensure external non-DB side effects **are not executed multiple times** if the transaction must retry.
 
-Nếu dùng **@Retryable** hoặc retry interceptor khác, cần kiểm tra **thứ tự interceptor** để retry bao ngoài toàn bộ transaction. Không trộn commit/rollback thủ công trên connection do Spring đang quản lý.
+If using **@Retryable** or another retry interceptor, verify **interceptor ordering** so the retry wraps the entire transaction. Never mix manual commit/rollback on a connection managed by Spring.
 
-## 10. Chiến lược giảm xung đột mà vẫn giữ đúng nghiệp vụ
+## 10. Strategies to Reduce Conflicts While Keeping Business Logic Correct
 
-Không có một giải pháp tối ưu cho mọi bài toán. Hãy chọn theo **bất biến dữ liệu, kiểu truy vấn và mức tranh chấp**.
+No single solution is optimal for every problem. Choose based on **data invariants, query patterns, and contention levels**.
 
-### 10.1. Giữ transaction ngắn
+### 10.1. Keep Transactions Short
 
-Bắt đầu transaction gần với SQL đầu tiên cần tính nhất quán; kiểm tra/ghi những điều kiện bắt buộc; commit ngay khi đủ thông tin. Tránh giữ transaction mở để gọi HTTP, render PDF, gửi email, đọc file lớn hoặc tính toán không cần khóa dữ liệu.
+Start the transaction close to the first SQL statement requiring consistency; check/write the mandatory conditions; commit as soon as sufficient information is gathered. Avoid holding a transaction open to make HTTP calls, render PDFs, send emails, read large files, or perform heavy computation that does not need data locks.
 
-Trong Java, điều này cũng giảm thời gian giữ JDBC Connection từ pool, thời gian giữ snapshot và xác suất gặp transaction đồng thời.
+In Java, this also reduces how long a JDBC Connection is checked out from the pool, how long snapshots are retained, and the probability of overlapping concurrent transactions.
 
-### 10.2. Thu hẹp tập đọc và có chỉ mục phù hợp
+### 10.2. Narrow the Read Set and Use Appropriate Indexes
 
-Nếu quy tắc là “ít nhất một bác sĩ trực **trong một ca trực**”, hãy biểu diễn ca trực trong schema và lọc theo **shift_id**, thay vì đếm toàn bệnh viện. Chỉ mục phục vụ truy vấn lọc cụ thể có thể làm giảm số trang cần quét, phạm vi dấu vết đọc và chi phí thực thi.
+If the rule is "at least one doctor on call **per shift**", model the shift in the schema and filter by **shift_id**, rather than counting across the entire hospital. An index serving that specific filter query can reduce scanned pages, read-tracking footprint, and execution cost.
 
-Ví dụ khi schema có thêm **shift_id**:
+Example when the schema includes **shift_id**:
 
 ~~~sql
--- Ví dụ thiết kế cho mô hình ca trực có shift_id:
+-- Design example for a shift model with shift_id:
 SELECT COUNT(*)
 FROM duty_doctors
 WHERE shift_id = :shift_id AND on_call = TRUE;
 
--- Cân nhắc chỉ mục phù hợp, sau khi đo truy vấn và tải ghi:
+-- Consider an appropriate index after measuring queries and write load:
 -- CREATE INDEX ... ON duty_doctors(shift_id) WHERE on_call = TRUE;
 ~~~
 
-Dòng SQL chỉ minh họa biến ràng buộc ở mức ca trực; **shift_id chưa tồn tại trong DDL ở mục 3**, cần cập nhật schema nếu dùng thật. Cú pháp **:shift_id** là named parameter của một số thư viện SQL, không phải cú pháp bind parameter chuẩn của PostgreSQL JDBC; với JDBC thuần sử dụng dấu **?**.
+The SQL lines only illustrate scoping the constraint per shift; **shift_id does not yet exist in the DDL in section 3**, so the schema must be updated if used for real. The **:shift_id** syntax is a named parameter used by some SQL libraries, not standard PostgreSQL JDBC bind parameter syntax; use **?** in plain JDBC.
 
-Không tạo chỉ mục chỉ để “chữa SERIALIZABLE” mà không đo **EXPLAIN**, số trang quét, tải ghi và tỷ lệ lỗi 40001.
+Do not create indexes solely to "fix SERIALIZABLE" without measuring **EXPLAIN**, scanned pages, write overhead, and 40001 rates.
 
-### 10.3. Tận dụng bất biến tại DB và khóa có chủ đích
+### 10.3. Leverage DB-Level Invariants and Intentional Locking
 
-Nhiều quy tắc có thể bảo vệ bằng cách đơn giản hơn:
+Many rules can be protected more simply:
 
-- **UNIQUE** cho yêu cầu mã không được trùng.
-- **CHECK** cho điều kiện trên một hàng, như số dư không âm.
-- **UPDATE có điều kiện** khi kiểm tra và ghi trên cùng một hàng.
-- **Khóa bản ghi điều phối** với **SELECT ... FOR UPDATE**, hoặc cập nhật một hàng tổng đại diện cho tập dữ liệu, nếu được thiết kế để tất cả luồng ghi cùng tuân thủ.
+- **UNIQUE** for requirements that codes must not duplicate.
+- **CHECK** for single-row conditions, such as non-negative balances.
+- **Conditional UPDATE** when checking and writing on the same row.
+- **Locking a coordinating record** with **SELECT ... FOR UPDATE**, or updating a summary row representing the dataset, if designed so every write flow obeys it.
 
-Ví dụ nếu mọi cập nhật ca trực đều phải khóa cùng một hàng đại diện cho ca rồi mới đếm và sửa bác sĩ, các transaction có thể được sắp thứ tự theo khóa đó ngay ở mức cô lập thấp hơn. Cách này có thể **giảm serialization abort nhưng tăng thời gian chờ và điểm nghẽn khóa nóng**. Phải bảo đảm mọi đường ghi đều tuân thủ cùng một giao thức.
+For example, if all shift updates must lock the same representative shift row before counting and modifying doctors, transactions can be ordered by that lock even at a lower isolation level. This approach can **reduce serialization aborts at the cost of increased wait times and hot-lock bottlenecks**. You must ensure every write path follows the exact same protocol.
 
-### 10.4. Chọn mức cô lập theo nghiệp vụ
+### 10.4. Choose Isolation Level by Business Need
 
-| Nhu cầu | Hướng cân nhắc |
+| Need | Direction to consider |
 |---|---|
-| Tra cứu danh mục, đọc thống kê có thể chấp nhận thay đổi trong lúc đọc | Mức cô lập mặc định của DBMS có thể phù hợp; xác định yêu cầu consistency trước |
-| Cập nhật đơn hàng theo id với điều kiện được diễn đạt trong một UPDATE | Thao tác nguyên tử/ràng buộc thường quan trọng hơn việc nâng toàn bộ dịch vụ lên SERIALIZABLE |
-| Quy tắc liên quan nhiều hàng, dễ gặp write skew hoặc phantom ảnh hưởng quyết định | SERIALIZABLE hoặc giao thức khóa được chứng minh đúng |
-| Báo cáo dài, chỉ đọc, cần snapshot nhất quán | Cân nhắc transaction chỉ đọc và mức cô lập phù hợp; tránh giữ snapshot quá lâu |
-| Transaction cập nhật hàng nóng với tần suất lớn | Đo chờ khóa, retry và cân nhắc mô hình dữ liệu, phân vùng tải hoặc điều phối |
+| Catalog lookups, stats reads tolerating changes during read | DBMS default isolation level may fit; define consistency requirements first |
+| Updating an order by ID with condition expressed in one UPDATE | Atomic operations/constraints often matter more than raising the whole service to SERIALIZABLE |
+| Rules spanning multiple rows, prone to write skew or decision-affecting phantoms | SERIALIZABLE or a proven locking protocol |
+| Long, read-only reports needing a consistent snapshot | Consider read-only transactions at an appropriate isolation level; avoid holding snapshots too long |
+| Transactions updating hot rows at high frequency | Measure lock waits, retries, and consider data modeling, load partitioning, or coordination |
 
-Không nên mặc định nâng **mọi transaction của toàn ứng dụng** lên SERIALIZABLE nếu phần lớn nghiệp vụ không yêu cầu; việc này có thể thêm chi phí và rủi ro từ lỗi retry ở những luồng chưa được thiết kế để xử lý.
+Do not raise **every transaction across the entire application** to SERIALIZABLE by default when most workflows do not need it; doing so can add overhead and risk from retry errors in flows not designed to handle them.
 
-### 10.5. Tối ưu riêng cho giao dịch chỉ đọc
+### 10.5. Special Optimization for Read-Only Transactions
 
-PostgreSQL hỗ trợ chế độ **SERIALIZABLE READ ONLY DEFERRABLE**:
+PostgreSQL supports **SERIALIZABLE READ ONLY DEFERRABLE**:
 
 ~~~sql
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE;
@@ -502,27 +502,27 @@ SELECT COUNT(*) FROM duty_doctors WHERE on_call = TRUE;
 COMMIT;
 ~~~
 
-Đối với transaction chỉ đọc, **DEFERRABLE** có thể khiến transaction **đợi một snapshot an toàn** lúc bắt đầu truy vấn để giảm chi phí theo dõi xung đột và tránh serialization failure trong phần đọc sau đó. Cái giá là **thời gian chờ trước khi có thể bắt đầu xử lý**. Đây là tính năng cụ thể của PostgreSQL; không dùng nó cho transaction cần ghi dữ liệu.
+For read-only transactions, **DEFERRABLE** can cause the transaction to **wait for a safe snapshot** at query start to avoid dependency-tracking overhead and prevent serialization failures during subsequent reads. The price is **wait time before processing can begin**. This is a PostgreSQL-specific feature; do not use it for transactions that need to write data.
 
-## 11. Quan sát và đo chi phí trên hệ thống thật
+## 11. Observing and Measuring Costs in Real Systems
 
-Để đánh giá hiệu quả, cần đo **đúng tín hiệu** thay vì xem SERIALIZABLE như một hộp đen.
+To evaluate effectiveness, measure **the right signals** instead of treating SERIALIZABLE as a black box.
 
-### 11.1. Ở tầng ứng dụng Java
+### 11.1. At the Java Application Layer
 
-Ghi nhận các metric theo tên nghiệp vụ/truy vấn:
+Record metrics by business operation / query name:
 
-- **transaction_attempts_total**: tổng số lượt thử, gồm lần đầu và retry.
-- **transaction_serialization_failures_total**: số lỗi **SQLSTATE 40001**.
-- **transaction_retry_exhausted_total**: số yêu cầu hết ngưỡng retry mà chưa thành công.
-- **transaction_duration**: độ trễ mỗi attempt và độ trễ **đầu cuối** của yêu cầu tính cả retry.
-- **transaction_success_total** và mã lỗi nghiệp vụ: để phân biệt từ chối hợp lệ với xung đột hạ tầng.
+- **transaction_attempts_total**: total attempts, including initial attempt and retries.
+- **transaction_serialization_failures_total**: count of **SQLSTATE 40001** errors.
+- **transaction_retry_exhausted_total**: count of requests exhausting retries without succeeding.
+- **transaction_duration**: per-attempt latency and **end-to-end** request latency including retries.
+- **transaction_success_total** and business error codes: to distinguish valid business rejections from infrastructure conflicts.
 
-Đừng log SQL chứa mật khẩu, token hoặc PII không cần thiết. Có thể gắn **correlation ID** và **operation_id** để đối soát mà không rò rỉ dữ liệu nhạy cảm.
+Do not log SQL containing passwords, tokens, or unnecessary PII. Attach **correlation ID** and **operation_id** for reconciliation without leaking sensitive data.
 
-### 11.2. Ở PostgreSQL
+### 11.2. In PostgreSQL
 
-Xem thống kê tổng quát theo database:
+Inspect database-wide summary stats:
 
 ~~~sql
 SELECT
@@ -534,9 +534,9 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ~~~
 
-**xact_rollback** phản ánh tất cả giao dịch rollback được thống kê, **không phải số lỗi 40001**. **deadlocks** đếm deadlock, không tương đương với serialization failure. Cần kết hợp metric SQLSTATE ở ứng dụng hoặc log cơ sở dữ liệu nếu muốn biết chính xác tần suất serialization failure.
+**xact_rollback** reflects all rolled-back transactions tracked in stats, **not the count of 40001 errors**. **deadlocks** counts deadlocks, which are not equivalent to serialization failures. Combine application SQLSTATE metrics or database logs to know the exact frequency of serialization failures.
 
-Theo dõi transaction đang mở lâu:
+Monitor long-running open transactions:
 
 ~~~sql
 SELECT
@@ -551,7 +551,7 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ~~~
 
-Quan sát dấu vết **SIReadLock** khi cần chẩn đoán SSI:
+Inspect **SIReadLock** footprints when diagnosing SSI:
 
 ~~~sql
 SELECT locktype, mode, granted, COUNT(*) AS lock_count
@@ -561,88 +561,88 @@ GROUP BY locktype, mode, granted
 ORDER BY lock_count DESC;
 ~~~
 
-Kết quả **pg_locks** là ảnh chụp tại thời điểm truy vấn; không suy ra tất cả nguyên nhân 40001 chỉ từ số SIReadLock. Quyền truy cập thống kê và mức chi tiết hiển thị còn phụ thuộc quyền người dùng và phiên bản PostgreSQL.
+**pg_locks** output is a point-in-time snapshot at query execution; do not infer all 40001 causes solely from SIReadLock counts. Access to stats views and detail visibility also depend on user privileges and PostgreSQL version.
 
-### 11.3. Thí nghiệm tải có kiểm soát
+### 11.3. Controlled Load Experiments
 
-1. Tạo dữ liệu đại diện và xác định **bất biến nghiệp vụ** cần bảo vệ.
-2. Chạy nhiều luồng Java trên các nhóm dữ liệu ít tranh chấp rồi tăng dần số luồng cùng truy cập nhóm nóng.
-3. Đo cùng lúc **throughput**, tỷ lệ **40001**, số retry/yêu cầu, latency p95/p99 và số kết nối đang bận.
-4. So sánh với giải pháp khóa có chủ đích hoặc UPDATE nguyên tử nếu chúng bảo vệ cùng bất biến.
-5. Kiểm tra tính đúng của dữ liệu **sau test**; kết quả tốc độ tốt nhưng vi phạm bất biến là không đạt.
+1. Create representative data and define the **business invariant** to protect.
+2. Run multiple Java threads across low-contention data groups, then gradually increase threads targeting hot groups.
+3. Measure simultaneously **throughput**, **40001** rate, retries/request, p95/p99 latency, and busy connection count.
+4. Compare against intentional locking or atomic UPDATE solutions if they protect the same invariant.
+5. Verify data correctness **after the test**; high speed with a violated invariant is a failure.
 
-Đối với demo hai bác sĩ, bất biến cần khẳng định là **COUNT(*) WHERE on_call = TRUE >= 1** sau mọi transaction đã hoàn tất. Để kiểm chứng nghiêm túc, các lần chạy cần có lịch đồng thời được điều khiển, đủ số lượt thử và ghi nhận trạng thái cuối.
+For the two-doctor demo, the invariant to assert is **COUNT(*) WHERE on_call = TRUE >= 1** after all transactions complete. For rigorous verification, runs need controlled concurrent schedules, sufficient attempts, and final state verification.
 
-## 12. Các hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “SERIALIZABLE bắt DB chạy từng transaction một.” | Nó đòi hỏi **hiệu ứng như một thứ tự tuần tự**, vẫn có thể chạy đồng thời. |
-| “Không có hai transaction ghi cùng hàng thì không xung đột.” | **Read-write dependency** có thể tạo write skew khi ghi hàng khác nhau. |
-| “Một transaction SQL hợp lệ thì commit chắc chắn thành công.” | Có thể bị hủy bằng **40001** do phụ thuộc với transaction khác. |
-| “Retry câu SQL bị lỗi là đủ.” | Cần chạy lại **toàn bộ transaction**, gồm các lần đọc làm căn cứ quyết định. |
-| “SERIALIZABLE bảo đảm logic ứng dụng đúng.” | Vẫn phải thực hiện kiểm tra nghiệp vụ và ràng buộc dữ liệu đúng. |
-| “Lỗi 40001 chính là deadlock.” | **40001** là serialization failure; PostgreSQL deadlock thường có **40P01**. |
-| “Càng nhiều retry càng bảo đảm thành công.” | Retry không giới hạn có thể gây bão tải; cần giới hạn và backoff. |
-| “Đã dùng SERIALIZABLE thì gửi email trong transaction vẫn an toàn.” | Side effect ngoài DB không tự rollback khi transaction bị hủy. |
-| “SERIALIZABLE ở mọi DBMS có cùng cơ chế và chi phí.” | Bảo đảm và thuật toán triển khai phải kiểm tra theo DBMS cụ thể. |
-| “Tăng index chắc chắn xóa hết lỗi 40001.” | Index có thể giúp giảm phạm vi đọc nhưng không loại bỏ mọi xung đột nghiệp vụ. |
+| "SERIALIZABLE forces the DB to run transactions one by one." | It requires **effects matching a serial order**, while still allowing concurrent execution. |
+| "If two transactions don't write the same row, there's no conflict." | **Read-write dependencies** can create write skew even when writing different rows. |
+| "A valid SQL transaction is guaranteed to commit." | It can be aborted with **40001** due to dependencies with another transaction. |
+| "Retrying only the failed SQL statement is enough." | You must re-run **the entire transaction**, including reads used for decisions. |
+| "SERIALIZABLE guarantees application logic is right." | Proper business checks and data constraints are still required. |
+| "Error 40001 is a deadlock." | **40001** is serialization failure; PostgreSQL deadlocks typically carry **40P01**. |
+| "More retries always guarantee success." | Unbounded retries can cause load storms; limits and backoff are required. |
+| "With SERIALIZABLE, sending email inside a transaction is safe." | External non-DB side effects do not roll back when a transaction aborts. |
+| "SERIALIZABLE has the same mechanism and cost in all DBMSs." | Guarantees and implementation algorithms must be checked per specific DBMS. |
+| "Adding indexes definitely eliminates all 40001 errors." | Indexes can narrow read scopes but do not eliminate all business conflicts. |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Phân tích một lịch chạy
+### Exercise 1 — Analyzing an Execution Schedule
 
-Hai bác sĩ A và B đều đang trực. T1 và T2 cùng đọc COUNT = 2, rồi lần lượt tắt trạng thái trực của A và B. Nếu cả hai commit, lịch chạy có serializable không?
+Two doctors A and B are both on call. T1 and T2 both read COUNT = 2, and then turn off A's and B's on-call status respectively. If both commit, is the schedule serializable?
 
-**Gợi ý đáp án:** Không. Ở mọi thứ tự chạy tuần tự, giao dịch thứ hai phải thấy COUNT = 1 và từ chối nghỉ. Lịch cho cả hai nghỉ không tương đương bất kỳ thứ tự tuần tự hợp lệ nào.
+**Suggested answer:** No. In any serial execution order, the second transaction must see COUNT = 1 and reject the leave. A schedule letting both leave does not match any valid serial order.
 
-### Bài 2 — Tìm phần bắt buộc phải retry
+### Exercise 2 — Finding What Must Be Retried
 
-Giao dịch T1 dùng JDBC:
+Transaction T1 uses JDBC:
 
-1. Đọc số chỗ trống của một lớp học.
-2. Nếu còn chỗ, tạo dòng đăng ký.
-3. Commit nhận **SQLSTATE 40001**.
+1. Reads available seats for a class.
+2. If seats remain, inserts a registration row.
+3. Commit receives **SQLSTATE 40001**.
 
-Khi retry, có được giữ lại “số chỗ trống” đã đọc ở bước 1 không?
+When retrying, can you keep the "available seats" value read in step 1?
 
-**Gợi ý đáp án:** Không. Phải tạo giao dịch mới và đọc lại; kết quả ở bước 1 thuộc snapshot/lịch chạy đã bị từ chối.
+**Suggested answer:** No. You must open a new transaction and re-read; the result in step 1 belonged to a rejected snapshot/schedule.
 
-### Bài 3 — Chọn giải pháp với khóa điều phối
+### Exercise 3 — Choosing a Solution with Coordinating Locks
 
-Một hệ thống có bảng **shift**, mỗi ca trực một hàng, và bảng **duty_doctors**. Mọi thao tác thay đổi bác sĩ trực đều có thể được yêu cầu **SELECT ... FOR UPDATE** trên hàng shift tương ứng trước khi kiểm tra và cập nhật.
+A system has a **shift** table, one row per shift, and a **duty_doctors** table. Every operation changing on-call doctors can be required to run **SELECT ... FOR UPDATE** on the corresponding shift row before checking and updating.
 
-Giải pháp đó khác SERIALIZABLE với SSI thế nào?
+How does that solution differ from SERIALIZABLE with SSI?
 
-**Gợi ý đáp án:** Khóa hàng shift giúp các giao dịch cùng ca **chờ nhau và tuần tự hóa có chủ đích** nếu tất cả đường ghi cùng tuân thủ. SSI có thể cho chạy đồng thời rồi hủy một bên khi phát hiện phụ thuộc nguy hiểm. Khóa có thể tăng thời gian chờ; SSI có thể tăng retry.
+**Suggested answer:** Locking the shift row makes transactions on the same shift **wait for each other and serialize deliberately** if all write paths comply. SSI lets them run concurrently and aborts one side when dangerous dependencies are detected. Locking can increase wait time; SSI can increase retries.
 
-### Bài 4 — Tính chi phí thử lại
+### Exercise 4 — Calculating Retry Cost
 
-Giả định xác suất một lần thử bị hủy bởi xung đột là **20%**, độc lập giữa các lần thử và không giới hạn retry. Số lần thử trung bình theo mô hình đơn giản là bao nhiêu?
+Suppose the probability of a single attempt being aborted by conflict is **20%**, independent across attempts, with unlimited retries. What is the expected number of attempts under the simple model?
 
-**Gợi ý đáp án:** \(1/(1-0,2) = 1,25\) lần thử cho mỗi giao dịch thành công. Trong hệ thống thật phải đo vì retry làm thay đổi mức tranh chấp.
+**Suggested answer:** \(1/(1-0.2) = 1.25\) attempts per successful transaction. In real systems you must measure because retries alter contention levels.
 
-### Bài 5 — Phân biệt lỗi
+### Exercise 5 — Distinguishing Errors
 
-Một service nhận hai lỗi SQLSTATE trong hai tình huống:
+A service receives two SQLSTATE errors in two situations:
 
-- **40001** khi transaction bị từ chối vì lịch chạy đồng thời.
-- **23505** khi chèn một mã đơn hàng trùng ràng buộc UNIQUE.
+- **40001** when a transaction is rejected due to concurrent scheduling.
+- **23505** when inserting an order code duplicates a UNIQUE constraint.
 
-Có nên retry vô điều kiện cả hai?
+Should both be retried unconditionally?
 
-**Gợi ý đáp án:** Không. **40001** thường là trường hợp retry **toàn bộ transaction** phù hợp. **23505** có thể là lỗi nghiệp vụ mã trùng thật; chỉ xử lý/retry nếu thuật toán tạo mã và chính sách nghiệp vụ đã xác định rõ cách giải quyết. Mọi retry cần hữu hạn và bảo vệ idempotency.
+**Suggested answer:** No. **40001** is typically an appropriate case to retry **the entire transaction**. **23505** may be a genuine duplicate-code business error; only handle/retry if the code-generation algorithm and business policy clearly define how to resolve it. All retries must be bounded and protect idempotency.
 
-### Bài 6 — Đọc hiểu số liệu
+### Exercise 6 — Interpreting Metrics
 
-Sau khi bật SERIALIZABLE, metric **xact_rollback** của PostgreSQL tăng. Có được kết luận ngay “mọi rollback là lỗi SSI” không?
+After enabling SERIALIZABLE, PostgreSQL's **xact_rollback** metric rises. Can you immediately conclude "every rollback is an SSI error"?
 
-**Gợi ý đáp án:** Không. xact_rollback bao gồm nhiều nguyên nhân; cần đo **SQLSTATE 40001** tại ứng dụng, xem log và kết hợp các chỉ số khác.
+**Suggested answer:** No. xact_rollback includes many causes; measure **SQLSTATE 40001** in the application, inspect logs, and combine with other metrics.
 
-## 14. Ghi nhớ để áp dụng trong tầng persistence
+## 14. Takeaways to Apply in the Persistence Layer
 
-**SERIALIZABLE** bảo đảm hiệu ứng của các transaction đã commit có thể được giải thích bằng một thứ tự chạy tuần tự hợp lệ. Nó ngăn các lịch chạy gây bất thường như **write skew**, ngay cả khi các transaction ghi **các hàng khác nhau** nhưng quyết định dựa trên dữ liệu của nhau.
+**SERIALIZABLE** guarantees that the effects of committed transactions can be explained by some valid serial execution order. It prevents schedules causing anomalies like **write skew**, even when transactions write **different rows** while making decisions based on each other's data.
 
-Bảo đảm mạnh hơn đi kèm chi phí kiểm soát phụ thuộc, chờ, rollback và **thử lại toàn bộ giao dịch**. Trong PostgreSQL, SSI theo dõi phụ thuộc đọc-ghi và có thể trả **SQLSTATE 40001**; ứng dụng Java phải xem đó là tín hiệu thiết kế retry, không phải chỉ là lỗi SQL ngẫu nhiên.
+Stronger guarantees come with the cost of dependency tracking, waiting, rollbacks, and **retrying entire transactions**. In PostgreSQL, SSI tracks read-write dependencies and can return **SQLSTATE 40001**; Java applications must treat that as a retry-design signal, not merely a random SQL error.
 
-Khi thiết kế persistence cho nghiệp vụ thật, hãy xác định bất biến trước, đặt ranh giới transaction đủ ngắn, sử dụng mức cô lập hoặc khóa phù hợp, bảo đảm mọi luồng ghi cần thiết đều cùng tuân thủ quy tắc, rồi đo tỷ lệ xung đột và độ trễ dưới tải. Với các thao tác có side effect ngoài DB hoặc trạng thái COMMIT không rõ, cần thêm idempotency/outbox và chính sách đối soát. Khi đó, SERIALIZABLE trở thành một công cụ rõ ràng để **giữ tính đúng của dữ liệu khi hệ thống tăng mức đồng thời**, cùng với chi phí vận hành được hiểu và kiểm soát.
+When designing persistence for real business workflows, define invariants first, keep transaction boundaries short, use suitable isolation levels or locks, ensure all relevant write paths obey the rules, and then measure conflict rates and latency under load. For operations with external non-DB side effects or uncertain COMMIT outcomes, add idempotency/outbox mechanisms and reconciliation policies. Done this way, SERIALIZABLE becomes a clear tool for **preserving data correctness as system concurrency grows**, with operational costs understood and controlled.

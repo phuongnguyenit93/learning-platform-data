@@ -1,32 +1,32 @@
-# Ranh giới nhất quán khi một luồng dữ liệu đi qua nhiều dịch vụ
+# Consistency Boundaries When a Data Flow Spans Multiple Services
 
-Một luồng nghiệp vụ thường đi qua nhiều dịch vụ: Order nhận yêu cầu tạo đơn, Inventory giữ hàng, Payment xác nhận thanh toán, rồi Order chuyển đơn sang trạng thái đã xác nhận. Mỗi dịch vụ có cơ sở dữ liệu, tiến trình và vòng đời triển khai riêng. Một transaction cơ sở dữ liệu trong Order không thể tự động bao trùm thao tác ghi dữ liệu trong Inventory và Payment chỉ vì các lời gọi được gửi qua RSocket.
+A business flow often spans multiple services: Order receives an order creation request, Inventory reserves stock, Payment confirms payment, and then Order transitions the order to a confirmed state. Each service has its own database, process, and deployment lifecycle. A database transaction in Order cannot automatically encompass data writes in Inventory and Payment simply because calls are sent over RSocket.
 
-Vì vậy, cần xác định rõ **ranh giới nhất quán**: dữ liệu nào phải thay đổi nguyên tử trong một dịch vụ, bước nào được phép hoàn tất sau, cách biểu diễn trạng thái trung gian, và cách phục hồi khi một dịch vụ lỗi hoặc phản hồi bị mất. RSocket cung cấp các mô hình giao tiếp bất đồng bộ và hai chiều; nó không tự tạo distributed transaction hoặc bảo đảm một chuỗi nghiệp vụ nhiều dịch vụ chỉ chạy đúng một lần.
+Therefore, you must define explicit **consistency boundaries**: which data must change atomically within a single service, which steps are permitted to complete later, how intermediate states are represented, and how to recover when a service fails or a reply is lost. RSocket provides asynchronous and bidirectional communication models; it does not create distributed transactions or guarantee that a multi-service business chain executes strictly once.
 
-Bài học này dùng luồng đặt hàng để phân tích transaction cục bộ, eventual consistency, transactional outbox/inbox, saga, idempotency, retry, timeout và thứ tự sự kiện. Mục tiêu là thiết kế một quy trình có thể tiếp tục hoặc bù trừ khi một bước thất bại, thay vì phụ thuộc vào giả định mọi dịch vụ luôn phản hồi thành công.
+This lesson uses an order-placement flow to analyze local transactions, eventual consistency, transactional outbox/inbox, sagas, idempotency, retries, timeouts, and event ordering. The goal is to design a workflow that can continue or compensate when a step fails, rather than assuming every service always replies successfully.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định ranh giới transaction và quyền sở hữu dữ liệu của từng dịch vụ.
-- Phân biệt consistency trong một dịch vụ với consistency của quy trình liên dịch vụ.
-- Thiết kế trạng thái trung gian và eventual consistency cho workflow.
-- Dùng transactional outbox để ghi thay đổi nghiệp vụ và sự kiện trong cùng transaction.
-- Dùng inbox/idempotency key để xử lý thông điệp gửi lại an toàn.
-- Thiết kế saga theo choreography hoặc orchestration và các hành động bù trừ.
-- Phân tích timeout, retry, duplicate, message ordering và kết quả không xác định.
-- Chọn interaction RSocket phù hợp với yêu cầu xác nhận và độ tin cậy.
-- Kiểm thử lỗi từng bước để xác nhận workflow có thể phục hồi.
+- Define transaction boundaries and data ownership for each service.
+- Distinguish single-service consistency from cross-service workflow consistency.
+- Design intermediate states and eventual consistency for workflows.
+- Use transactional outbox to record business changes and events in the same transaction.
+- Use inbox/idempotency keys to handle redelivered messages safely.
+- Design sagas using choreography or orchestration along with compensating actions.
+- Analyze timeouts, retries, duplicates, message ordering, and uncertain outcomes.
+- Choose the RSocket interaction fitting confirmation and reliability requirements.
+- Test failures step by step to confirm the workflow can recover.
 
-## 1. Một luồng nghiệp vụ đi qua nhiều ranh giới dữ liệu
+## 1. A Business Flow Crossing Multiple Data Boundaries
 
-Xét quy trình tạo đơn hàng:
+Consider an order creation workflow:
 
-1. Order nhận yêu cầu và tạo đơn.
-2. Inventory giữ số lượng sản phẩm.
-3. Payment xác thực hoặc giữ khoản thanh toán.
-4. Order xác nhận đơn khi các bước cần thiết hoàn tất.
-5. Nếu một bước thất bại, hệ thống hủy hoặc bù trừ các bước đã thành công.
+1. Order receives the request and creates the order.
+2. Inventory reserves item quantities.
+3. Payment validates or authorizes the payment.
+4. Order confirms the order once required steps complete.
+5. If a step fails, the system cancels or compensates previously succeeded steps.
 
 ~~~mermaid
 flowchart LR
@@ -38,26 +38,26 @@ flowchart LR
     O -->|Confirm order| C
 ~~~
 
-Mỗi dịch vụ sở hữu dữ liệu riêng:
+Each service owns its own data:
 
-| Dịch vụ | Dữ liệu sở hữu | Invariant cục bộ ví dụ |
+| Service | Owned data | Example local invariant |
 |---|---|---|
-| Order | Đơn hàng, trạng thái workflow | Một orderId chỉ có một đơn; tổng tiền khớp chi tiết đơn |
-| Inventory | Tồn kho, reservation | Không giữ vượt quá số lượng khả dụng |
-| Payment | Payment intent, authorization | Một idempotency key không tạo nhiều khoản charge |
-| Shipping | Shipment và trạng thái giao | Một shipment chỉ gắn với đơn hợp lệ |
+| Order | Orders, workflow state | One `orderId` has only one order; total matches line items |
+| Inventory | Stock, reservations | Cannot reserve beyond available quantity |
+| Payment | Payment intent, authorization | One idempotency key never creates multiple charges |
+| Shipping | Shipments and delivery state | A shipment attaches only to a valid order |
 
-Một dịch vụ có thể dùng transaction cục bộ để bảo vệ invariant của dữ liệu do chính nó sở hữu. Ví dụ Inventory cập nhật số lượng khả dụng và tạo reservation trong cùng transaction. Order không thể mở transaction JPA rồi kỳ vọng transaction đó tự bao gồm thao tác ghi ở Inventory và Payment qua RSocket.
+A service can use a local transaction to protect invariants of data it owns. For instance, Inventory updates available stock and creates a reservation in one transaction. Order cannot open a JPA transaction and expect it to automatically include writes in Inventory and Payment over RSocket.
 
-Điều cần thiết kế là một quy trình nghiệp vụ gồm nhiều transaction cục bộ. Mỗi bước commit độc lập và phát tín hiệu để bước tiếp theo tiếp tục.
+What must be designed is a business workflow composed of multiple local transactions. Each step commits independently and emits signals so the next step proceeds.
 
-## 2. Ranh giới nhất quán nằm ở đâu?
+## 2. Where Are the Consistency Boundaries?
 
-Có thể chia hệ thống thành hai loại invariant:
+A system can be divided into two types of invariants:
 
-**Invariant cục bộ** cần đúng ngay trong một transaction của dịch vụ sở hữu dữ liệu. Ví dụ một reservation không được làm tồn kho âm. Dịch vụ phải kiểm tra và cập nhật bằng transaction, khóa phù hợp hoặc câu lệnh cập nhật có điều kiện.
+**Local invariants** must hold immediately within a single transaction of the data-owning service. For example, a reservation must not drive stock negative. The service must check and update using a transaction, appropriate locking, or a conditional update statement.
 
-**Invariant liên dịch vụ** mô tả kết quả cuối của một workflow. Ví dụ một đơn chỉ được xác nhận khi tồn kho đã được giữ và thanh toán đã được authorize. Quy trình này có thể đi qua nhiều transaction và có trạng thái trung gian như PENDING, STOCK_RESERVED hoặc PAYMENT_PENDING.
+**Cross-service invariants** describe the final outcome of a workflow. For example, an order is confirmed only once stock is reserved and payment is authorized. This workflow can span multiple transactions and pass through intermediate states such as `PENDING`, `STOCK_RESERVED`, or `PAYMENT_PENDING`.
 
 ~~~mermaid
 flowchart TD
@@ -73,22 +73,22 @@ flowchart TD
     F -->|Failure| K[Release reservation]
 ~~~
 
-Không nên cố làm cho mọi bảng ở mọi dịch vụ thay đổi cùng một thời điểm. Hãy định nghĩa:
+Do not try to make every table in every service change at the exact same instant. Define:
 
-- Trạng thái nào là trạng thái hợp lệ trong lúc workflow đang chạy.
-- Dịch vụ nào có quyền quyết định chuyển trạng thái.
-- Sự kiện nào chứng minh một bước đã commit.
-- Thời hạn tối đa cho từng bước.
-- Hành động bù trừ nếu bước tiếp theo không thể hoàn tất.
-- Cách client quan sát trạng thái đang chờ hoặc đã thất bại.
+- Which states are valid while the workflow is running.
+- Which service holds authority to decide state transitions.
+- Which event proves a step committed.
+- Maximum deadline for each step.
+- Compensating actions if a subsequent step cannot complete.
+- How clients observe pending or failed states.
 
-Một đơn PENDING không nhất thiết là dữ liệu sai. Nó là trạng thái nghiệp vụ hợp lệ nếu API và giao diện công bố rõ rằng quá trình xác nhận chưa hoàn tất.
+A `PENDING` order is not invalid data. It is a legitimate business state provided the API and UI communicate clearly that confirmation is not yet complete.
 
-## 3. Vì sao không giữ transaction mở qua RSocket call?
+## 3. Why Not Hold a Transaction Open Across RSocket Calls?
 
-Một cách dễ nghĩ tới là mở transaction ở Order, gọi Inventory và Payment, rồi commit Order nếu tất cả trả thành công. Cách này kéo dài transaction trong lúc chờ network và vẫn không tạo atomic commit giữa các cơ sở dữ liệu.
+An intuitive approach is opening a transaction in Order, calling Inventory and Payment, and committing Order if all succeed. This stretches the transaction across network waits and still fails to achieve an atomic commit across databases.
 
-Ví dụ luồng không nên dùng làm ranh giới nhất quán:
+Example flow that should not be used as a consistency boundary:
 
 ~~~java
 @Transactional
@@ -103,20 +103,20 @@ public Order confirmOrder(CreateOrder command) {
 }
 ~~~
 
-Có một số vấn đề:
+Several issues arise:
 
-- Transaction Order giữ connection, lock hoặc snapshot trong suốt thời gian gọi mạng.
-- Inventory có thể commit thành công nhưng response bị mất.
-- Payment có thể commit trước khi Order rollback.
-- Order rollback không tự hoàn tác reservation hoặc payment.
-- Gọi block trong luồng reactive có thể chiếm thread và làm giảm khả năng phục vụ.
-- Retry toàn bộ method có thể lặp lại thao tác đã thành công ở dịch vụ khác.
+- The Order transaction holds connections, locks, or snapshots throughout the network calls.
+- Inventory may commit successfully yet its response is lost.
+- Payment may commit before Order rolls back.
+- Order rolling back does not automatically undo the reservation or payment.
+- Calling `.block()` in a reactive flow can tie up threads and degrade availability.
+- Retrying the entire method can repeat operations that already succeeded in other services.
 
-Ngay cả khi các lời gọi dùng request-response và đều trả thành công, chúng vẫn là các transaction độc lập. RSocket request-response không phải giao thức two-phase commit.
+Even when calls use request-response and all return success, they remain independent transactions. RSocket request-response is not a two-phase commit protocol.
 
-### Chia thành các bước commit ngắn
+### Splitting into short commit steps
 
-Order nên commit trạng thái ban đầu và ý định phát sự kiện trong một transaction cục bộ. Một worker gửi sự kiện sau commit. Inventory xử lý bằng transaction của nó và trả hoặc phát kết quả; Order tiếp tục workflow khi nhận kết quả.
+Order should commit its initial state and intent to emit an event in a local transaction. A worker dispatches the event after commit. Inventory processes it in its own transaction and returns or emits the result; Order continues the workflow upon receiving the outcome.
 
 ~~~java
 @Transactional
@@ -133,39 +133,39 @@ public Order createOrder(CreateOrder command) {
 }
 ~~~
 
-Order và outbox event được ghi cùng database transaction. Nếu transaction rollback, cả hai thay đổi đều rollback. Nếu commit, worker có thể gửi event sau đó, kể cả khi tiến trình khởi động lại.
+The order and the outbox event are written in the same database transaction. If the transaction rolls back, both changes roll back. If it commits, the worker can send the event afterward, even after a process restart.
 
-## 4. Eventual consistency và trạng thái trung gian
+## 4. Eventual Consistency and Intermediate States
 
-Eventual consistency có nghĩa các bản ghi hoặc projection ở các dịch vụ có thể tạm thời chưa phản ánh cùng một trạng thái, nhưng workflow có cơ chế để tiến tới trạng thái cuối khi các bước được xử lý thành công.
+Eventual consistency means records or projections across services may temporarily reflect different states, while the workflow has mechanisms to converge toward a final state once steps complete.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Order | Inventory | Payment |
+| Time | Order | Inventory | Payment |
 |---|---|---|---|
-| T0 | PENDING | Chưa giữ hàng | Chưa authorize |
-| T1 | PENDING | HELD | Chưa authorize |
+| T0 | PENDING | Not reserved yet | Not authorized |
+| T1 | PENDING | HELD | Not authorized |
 | T2 | PENDING | HELD | AUTHORIZED |
 | T3 | CONFIRMED | HELD | AUTHORIZED |
 
-Trong khoảng T1 đến T2, Order chưa CONFIRMED dù Inventory đã giữ hàng. Đây là trạng thái trung gian có chủ đích.
+Between T1 and T2, Order is not yet `CONFIRMED` even though Inventory already reserved stock. This is an intentional intermediate state.
 
-Nếu Payment từ chối:
+If Payment declines:
 
-| Dịch vụ | Hành động |
+| Service | Action |
 |---|---|
-| Payment | Ghi nhận DECLINED |
-| Order | Chuyển sang PAYMENT_FAILED hoặc CANCELLING |
-| Inventory | Nhận lệnh RELEASE_RESERVATION |
-| Order | Chuyển sang REJECTED/CANCELLED khi bù trừ hoàn tất |
+| Payment | Records DECLINED |
+| Order | Transitions to PAYMENT_FAILED or CANCELLING |
+| Inventory | Receives RELEASE_RESERVATION command |
+| Order | Transitions to REJECTED/CANCELLED once compensation finishes |
 
-Client cần biết cách đọc trạng thái. Có thể trả về orderId cùng trạng thái PENDING, sau đó client subscribe một route RSocket request-stream để nhận cập nhật, hoặc truy vấn lại trạng thái bằng request-response.
+Clients need a way to read state. You can return `orderId` with `PENDING`, then have the client subscribe to an RSocket request-stream route for updates or poll status via request-response.
 
-Không trả về CONFIRMED ngay khi mới ghi đơn PENDING. Hợp đồng API phải phản ánh đúng mức độ hoàn tất thực tế.
+Never return `CONFIRMED` immediately after only writing a `PENDING` order. The API contract must accurately reflect the true completion level.
 
-## 5. Transactional Outbox: ghi dữ liệu và sự kiện cùng transaction
+## 5. Transactional Outbox: Writing Data and Events in the Same Transaction
 
-Một lỗi thường gặp là ghi đơn hàng vào database rồi publish event bằng một lệnh riêng:
+A common mistake is saving an order to the database and publishing an event in a separate call:
 
 ~~~java
 @Transactional
@@ -180,9 +180,9 @@ public Order create(CreateOrder command) {
 }
 ~~~
 
-Nếu database commit nhưng publish thất bại, đơn hàng tồn tại mà không có event để Inventory xử lý. Nếu publish thành công nhưng database rollback, Inventory có thể nhận event của một đơn không tồn tại.
+If the database commits yet publishing fails, the order exists without an event for Inventory to process. If publishing succeeds yet the database rolls back, Inventory can receive an event for a non-existent order.
 
-Transactional Outbox giải quyết khoảng trống này bằng cách ghi event vào bảng outbox trong cùng transaction với dữ liệu nghiệp vụ.
+Transactional Outbox closes this gap by writing the event to an outbox table in the same transaction as the business data.
 
 ~~~mermaid
 flowchart TD
@@ -196,7 +196,7 @@ flowchart TD
     G --> H[Consumer service]
 ~~~
 
-Ví dụ bảng outbox:
+Example outbox table:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -212,7 +212,7 @@ CREATE TABLE outbox_event (
 );
 ~~~
 
-Trong cùng transaction:
+Within the same transaction:
 
 ~~~java
 @Transactional
@@ -236,19 +236,19 @@ public Order createOrder(CreateOrder command) {
 }
 ~~~
 
-Một relay đọc các hàng chưa publish, gửi chúng tới consumer, rồi đánh dấu đã gửi sau khi nhận xác nhận phù hợp. Nếu relay crash sau khi consumer đã xử lý nhưng trước khi cập nhật published_at, event sẽ được gửi lại. Đây là hành vi bình thường của delivery at-least-once; consumer phải idempotent.
+A relay reads unpublished rows, sends them to consumers, and marks them sent after receiving appropriate confirmation. If the relay crashes after the consumer processed the event but before updating `published_at`, the event will be resent. This is normal at-least-once delivery behavior; consumers must be idempotent.
 
-### Vì sao không đánh dấu trước khi gửi?
+### Why not mark sent before sending?
 
-Nếu relay đánh dấu event đã publish rồi mới gửi, crash ở giữa sẽ làm mất event vĩnh viễn. Gửi trước rồi đánh dấu sau có thể tạo duplicate nhưng không mất event do khoảng trống đó. Duplicate có thể được xử lý bằng inbox/idempotency.
+If the relay marks an event published and then sends it, crashing in between loses the event permanently. Sending first and marking afterward can produce duplicates, but never loses events in that gap. Duplicates can be handled via inbox/idempotency.
 
-Nếu dùng nhiều relay, cần claim hàng outbox an toàn để tránh nhiều worker cùng gửi một event. Có thể dùng trạng thái CLAIMED với lease timeout, row locking hoặc cơ chế claim phù hợp database. Không giữ transaction database mở trong suốt network call; claim trong transaction ngắn, gửi bên ngoài transaction, rồi cập nhật trạng thái.
+With multiple relays, claim outbox rows safely so multiple workers do not send the same event simultaneously. Use a `CLAIMED` state with a lease timeout, row locking, or database-appropriate claiming. Never hold a database transaction open across the network call; claim in a short transaction, send outside the transaction, then update status.
 
-## 6. Inbox và idempotent consumer
+## 6. Inbox and Idempotent Consumer
 
-Khi relay gửi lại event, consumer có thể nhận cùng event nhiều lần. Consumer cần nhận diện event đã xử lý để không lặp lại side effect.
+When the relay resends an event, the consumer may receive the same event multiple times. The consumer must recognize already-processed events so it does not repeat side effects.
 
-Một inbox table lưu event ID đã được tiếp nhận:
+An inbox table stores accepted event IDs:
 
 ~~~sql
 CREATE TABLE inbox_message (
@@ -259,7 +259,7 @@ CREATE TABLE inbox_message (
 );
 ~~~
 
-Consumer xử lý trong một local transaction:
+The consumer processes within a local transaction:
 
 ~~~java
 @Transactional
@@ -282,15 +282,15 @@ public ProcessingResult handle(OrderCreated event) {
 }
 ~~~
 
-insertIfAbsent cần dựa vào unique constraint để bảo vệ khi hai bản sao đến đồng thời. Không chỉ gọi exists rồi insert, vì hai transaction có thể cùng thấy chưa tồn tại. Nếu insert conflict, consumer coi đó là duplicate theo chính sách.
+`insertIfAbsent` must rely on a unique constraint to guard against two copies arriving concurrently. Never simply call `exists` then `insert`, as two transactions could both observe absence. On insert conflict, the consumer treats it as a duplicate per policy.
 
-Việc ghi inbox và cập nhật dữ liệu nghiệp vụ phải nằm trong cùng transaction. Nếu inbox commit nhưng cập nhật tồn kho rollback, lần gửi lại sau đó sẽ bị coi là duplicate và thao tác reserve không được chạy. Nếu cập nhật tồn kho commit nhưng inbox rollback, event có thể bị xử lý lần nữa. Cùng transaction giúp hai thay đổi có cùng kết quả commit/rollback.
+Writing the inbox and updating business data must belong to the same transaction. If inbox commits yet the inventory update rolls back, subsequent redeliveries will be treated as duplicates and reservation never runs. If inventory commits yet inbox rolls back, the event may be processed again. Sharing one transaction ensures both share the same commit/rollback outcome.
 
-Với xử lý bất đồng bộ reactive dùng R2DBC, có thể dùng TransactionalOperator để gắn inbox và side effect vào cùng reactive transaction.
+For reactive async processing with R2DBC, use `TransactionalOperator` to bind the inbox and side effects to the same reactive transaction.
 
-### Idempotency key cho command
+### Idempotency keys for commands
 
-Không chỉ event mới cần deduplication. Client có thể retry command tạo đơn khi timeout và vô tình tạo hai đơn. Dùng idempotency key do caller tạo:
+Events are not the only messages needing deduplication. A client may retry an order creation command on timeout and accidentally create two orders. Use a caller-generated idempotency key:
 
 ~~~java
 public record CreateOrderCommand(
@@ -300,24 +300,24 @@ public record CreateOrderCommand(
 ) {}
 ~~~
 
-Order lưu unique key cùng kết quả xử lý. Khi nhận lại cùng key, trả kết quả đã lưu thay vì tạo order mới.
+Order persists the unique key along with the processing outcome. Upon receiving the same key again, it returns the stored outcome instead of creating a new order.
 
-Idempotency key phải ổn định qua các lần retry của cùng một thao tác. Không tạo UUID mới ở mỗi lần retry, nếu không server sẽ xem đó là command mới.
+Idempotency keys must stay stable across retries of the same operation. Never generate a fresh UUID on each retry, or the server will treat it as a new command.
 
-## 7. RSocket request-response có thể làm acknowledgement không?
+## 7. Can RSocket Request-Response Serve as an Acknowledgement?
 
-RSocket hỗ trợ các interaction khác nhau, mỗi loại có ngữ nghĩa khác nhau:
+RSocket supports different interactions, each with distinct semantics:
 
-| Interaction | Có response? | Phù hợp |
+| Interaction | Has response? | Suitable for |
 |---|---|---|
-| REQUEST_RESPONSE | Một response | Command cần xác nhận đã được xử lý/tiếp nhận |
-| REQUEST_FNF | Không có response payload | Telemetry hoặc thông báo không cần ACK |
-| REQUEST_STREAM | Một request, nhiều response | Theo dõi trạng thái hoặc event stream |
-| REQUEST_CHANNEL | Hai luồng payload | Trao đổi dữ liệu hai chiều liên tục |
+| REQUEST_RESPONSE | One response | Commands needing confirmation of processing/acceptance |
+| REQUEST_FNF | No response payload | Telemetry or notifications needing no ACK |
+| REQUEST_STREAM | One request, multiple responses | Tracking status or event streams |
+| REQUEST_CHANNEL | Two payload streams | Continuous bidirectional data exchange |
 
-Với command quan trọng, request-response thường dễ định nghĩa ACK hơn fire-and-forget. Tuy nhiên, ACK chỉ có ý nghĩa nếu server trả sau khi đã commit điều kiện được cam kết.
+For critical commands, request-response makes defining an ACK easier than fire-and-forget. However, an ACK is meaningful only if the server returns it after committing the promised condition.
 
-Ví dụ Inventory nhận lệnh reserve:
+Example of Inventory receiving a reserve command:
 
 ~~~java
 @MessageMapping("inventory.reserve")
@@ -333,7 +333,7 @@ public Mono<ReservationAck> reserve(ReserveCommand command) {
 }
 ~~~
 
-Nếu service sử dụng reactive transaction, response cần được phát ra sau khi transaction hoàn tất commit. Nếu dùng imperative transaction, gọi service trong boundedElastic và chỉ phát ACK sau khi method transactional trả về:
+If the service uses reactive transactions, emit the response after the transaction commits. If using imperative transactions, invoke the service on `boundedElastic` and emit the ACK only after the transactional method returns:
 
 ~~~java
 @MessageMapping("inventory.reserve")
@@ -345,28 +345,28 @@ public Mono<ReservationAck> reserve(ReserveCommand command) {
 }
 ~~~
 
-Ví dụ trên giả định reserveAndCommit là method imperative có transaction cục bộ và trả về sau commit. Với R2DBC, hãy dùng reactive transaction thay vì chuyển sang boundedElastic.
+This example assumes `reserveAndCommit` is an imperative method with a local transaction that returns after commit. With R2DBC, use reactive transactions instead of offloading to `boundedElastic`.
 
-ACK có thể bị mất sau khi server commit. Client khi đó không biết thao tác đã hoàn tất hay chưa. Client phải retry cùng event ID/idempotency key hoặc truy vấn trạng thái; consumer cần idempotent để lần gửi lại không tạo reservation thứ hai.
+An ACK can be lost after the server commits. The client then does not know whether the operation finished. The client must retry with the same event ID/idempotency key or query status; the consumer must be idempotent so resends do not create a second reservation.
 
-Fire-and-forget không trả response payload nên requester không thể biết consumer đã commit hay chưa. Không dùng FNF làm bằng chứng một bước nghiệp vụ quan trọng đã hoàn tất.
+Fire-and-forget returns no response payload, so the requester cannot know whether the consumer committed. Never use FNF as proof that a critical business step completed.
 
-## 8. Saga: điều phối nhiều transaction cục bộ
+## 8. Saga: Coordinating Multiple Local Transactions
 
-Saga là một workflow gồm nhiều transaction cục bộ. Mỗi bước commit ở dịch vụ sở hữu dữ liệu. Nếu bước sau thất bại, saga chạy hành động bù trừ cho các bước trước đó đã thành công.
+A saga is a workflow composed of multiple local transactions. Each step commits in the data-owning service. If a later step fails, the saga runs compensating actions for preceding steps that succeeded.
 
-Ví dụ đặt hàng:
+Order-placement example:
 
-| Bước | Transaction | Hành động bù trừ |
+| Step | Transaction | Compensating action |
 |---|---|---|
-| 1 | Order tạo PENDING | Hủy đơn |
-| 2 | Inventory giữ hàng | Giải phóng reservation |
-| 3 | Payment authorize | Void authorization |
-| 4 | Order xác nhận | Nếu đã confirm thì quy trình hủy riêng |
+| 1 | Order creates PENDING | Cancel order |
+| 2 | Inventory reserves stock | Release reservation |
+| 3 | Payment authorizes | Void authorization |
+| 4 | Order confirms | If already confirmed, run dedicated cancellation flow |
 
-Bù trừ không phải rollback vật lý của transaction cũ. Nó là một hành động nghiệp vụ mới, có thể thất bại và cần retry. Ví dụ nếu hàng đã được đóng gói, không thể đơn giản "rollback" thao tác đóng gói; cần một quy trình hủy shipment hoặc trả hàng.
+Compensation is not a physical rollback of the previous transaction. It is a new business action that can fail and require retries. For example, if goods were already packed, you cannot simply "rollback" packing; a shipment cancellation or return workflow is required.
 
-Một saga cần lưu trạng thái bền vững:
+A saga must persist its state durably:
 
 ~~~java
 public enum OrderSagaState {
@@ -380,15 +380,15 @@ public enum OrderSagaState {
 }
 ~~~
 
-Không chỉ giữ state trong memory của một controller. Nếu process restart, workflow phải tiếp tục từ trạng thái đã commit.
+Never keep state solely in a controller's memory. If the process restarts, the workflow must resume from its committed state.
 
-## 9. Choreography và orchestration
+## 9. Choreography and Orchestration
 
-Có hai cách phổ biến để điều phối saga.
+There are two common ways to coordinate a saga.
 
-### Choreography: dịch vụ phản ứng với event
+### Choreography: services react to events
 
-Mỗi dịch vụ phát event sau khi hoàn thành transaction của nó. Dịch vụ tiếp theo đăng ký nhận event và thực hiện bước kế tiếp.
+Each service emits an event after completing its transaction. The next service subscribes to the event and executes the next step.
 
 ~~~mermaid
 flowchart LR
@@ -400,21 +400,21 @@ flowchart LR
     R --> F
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Các dịch vụ ít phụ thuộc trực tiếp vào coordinator.
-- Có thể mở rộng consumer theo event.
-- Hợp với quy trình đơn giản, số bước ít.
+- Services have minimal direct coupling to a coordinator.
+- Consumers can scale independently per event.
+- Fits simple workflows with few steps.
 
-Hạn chế:
+Limitations:
 
-- Khó nhìn toàn bộ workflow khi số event và nhánh tăng.
-- Quan hệ giữa các dịch vụ có thể trở nên khó theo dõi.
-- Dễ tạo vòng lặp event hoặc logic bù trừ phân tán nếu không có hợp đồng rõ.
+- Hard to visualize the entire workflow as events and branches grow.
+- Service dependencies can become hard to trace.
+- Easy to introduce event loops or scattered compensation logic without clear contracts.
 
-### Orchestration: một coordinator quản lý state
+### Orchestration: a coordinator manages state
 
-Một saga orchestrator lưu state và gửi command đến từng dịch vụ. Khi nhận kết quả, nó quyết định bước tiếp theo hoặc hành động bù trừ.
+A saga orchestrator stores state and sends commands to each service. Upon receiving outcomes, it decides the next step or compensating action.
 
 ~~~mermaid
 sequenceDiagram
@@ -429,18 +429,18 @@ sequenceDiagram
     P-->>S: Payment authorized
     S->>S: Commit saga state
     S-->>C: Order confirmed
-    Note over S: Nếu Payment từ chối,<br/>orchestrator yêu cầu release stock
+    Note over S: If Payment declines,<br/>orchestrator requests stock release
 ~~~
 
-Orchestration phù hợp khi workflow có nhiều bước, timeout, deadline, nhánh điều kiện và hành động bù trừ. Coordinator là một thành phần quan trọng nên state và command phát đi cũng cần outbox/inbox để tránh mất bước khi process restart.
+Orchestration fits workflows with many steps, timeouts, deadlines, conditional branches, and compensating actions. Since the coordinator is critical, its state and outgoing commands also need outbox/inbox to avoid losing steps across restarts.
 
-Không có lựa chọn đúng cho mọi hệ thống. Chọn choreography khi quy trình đơn giản và các event có quan hệ rõ; chọn orchestration khi cần quan sát và điều khiển một workflow nhiều nhánh.
+Neither choice is universally right. Choose choreography when the workflow is simple and event relationships are clear; choose orchestration when visibility and control over a multi-branch workflow are required.
 
-## 10. Hành động bù trừ phải idempotent
+## 10. Compensating Actions Must Be Idempotent
 
-Giả sử Payment authorize thành công nhưng Order không nhận được response. Orchestrator có thể timeout và gửi lại command authorize. Nếu Payment tạo authorization mới mỗi lần, khách hàng có thể bị giữ tiền nhiều lần.
+Suppose Payment authorizes successfully, yet Order never receives the response. The orchestrator may time out and resend the authorize command. If Payment creates a new authorization every time, the customer could have funds held multiple times.
 
-Hãy dùng một operation ID ổn định:
+Use a stable operation ID:
 
 ~~~java
 public record AuthorizePayment(
@@ -451,27 +451,27 @@ public record AuthorizePayment(
 ) {}
 ~~~
 
-Payment lưu operationId với kết quả. Lần nhận lại cùng operationId trả kết quả cũ. Tương tự, lệnh release reservation cần có operationId hoặc reservationId và phải an toàn khi gọi lặp.
+Payment stores `operationId` with its result. Subsequent deliveries with the same `operationId` return the stored result. Likewise, `release reservation` commands need an `operationId` or `reservationId` and must be safe to call repeatedly.
 
-Các hành động bù trừ nên có trạng thái riêng:
+Compensating actions should have their own statuses:
 
-- REQUESTED: đã yêu cầu bù trừ.
-- IN_PROGRESS: đang xử lý.
-- COMPLETED: bù trừ thành công.
-- RETRYABLE_FAILURE: lỗi tạm thời, có thể thử lại.
-- MANUAL_REVIEW: không thể tự động bù trừ an toàn.
+- `REQUESTED`: compensation requested.
+- `IN_PROGRESS`: currently executing.
+- `COMPLETED`: compensation succeeded.
+- `RETRYABLE_FAILURE`: temporary failure, eligible for retry.
+- `MANUAL_REVIEW`: cannot safely compensate automatically.
 
-Nếu bù trừ thất bại vĩnh viễn, đừng đánh dấu saga đã hoàn tất. Giữ trạng thái cần can thiệp và cung cấp công cụ vận hành để xử lý.
+If compensation fails permanently, never mark the saga completed. Keep it in a state needing intervention and provide operational tooling to resolve it.
 
-## 11. Timeout và kết quả không xác định
+## 11. Timeouts and Unknown Outcomes
 
-Timeout không chứng minh server chưa xử lý request. Có thể xảy ra các trường hợp:
+A timeout does not prove the server did not process the request. Any of these may occur:
 
-1. Request chưa đến server.
-2. Request đến server nhưng chưa bắt đầu xử lý.
-3. Server đã commit nhưng response bị mất.
-4. Server đang xử lý và client timeout trước khi hoàn tất.
-5. Server đã trả response nhưng mạng bị ngắt trước khi client nhận.
+1. Request never reached the server.
+2. Request reached the server, but processing has not started.
+3. Server committed, yet the response was lost.
+4. Server is processing, and the client timed out before completion.
+5. Server returned the response, yet the network broke before the client received it.
 
 ~~~mermaid
 sequenceDiagram
@@ -482,29 +482,29 @@ sequenceDiagram
     S->>DB: Commit local transaction
     DB-->>S: Commit OK
     S--xC: Response lost / timeout
-    Note over C: Client không biết server đã commit hay chưa
-    C->>S: Retry cùng operationId
+    Note over C: Client does not know whether server committed
+    C->>S: Retry same operationId
     S->>DB: Check idempotency/inbox
     DB-->>S: Existing result
     S-->>C: Return original result
 ~~~
 
-Vì vậy:
+Therefore:
 
-- Retry cùng command/event ID.
-- Consumer tra cứu kết quả đã xử lý.
-- Không tạo operation ID mới chỉ vì timeout.
-- Cung cấp API truy vấn trạng thái nếu kết quả cần được xác định sau đó.
-- Đặt deadline cho toàn saga, không chỉ từng request.
-- Có chính sách xử lý workflow quá hạn.
+- Retry with the exact same command/event ID.
+- Consumer looks up the processed result.
+- Never generate a new operation ID solely because a timeout happened.
+- Provide a status query API if outcomes must be determined later.
+- Set a deadline for the entire saga, not just individual requests.
+- Have a policy for handling expired workflows.
 
-Không nên retry tất cả lỗi. Validation error, authentication failure và business conflict thường không tự hết khi gửi lại. Retry lỗi tạm thời như network reset, service unavailable hoặc throttling với backoff, jitter và giới hạn số lần.
+Do not retry every error. Validation errors, authentication failures, and business conflicts rarely resolve on resend. Retry transient errors such as network resets, service unavailable, or throttling using backoff, jitter, and attempt caps.
 
-## 12. Thứ tự sự kiện và cạnh tranh cập nhật
+## 12. Event Ordering and Concurrent Updates
 
-Một event có thể đến trễ hoặc sai thứ tự do retry, nhiều relay, nhiều partition hoặc nhiều request song song. Không nên dựa hoàn toàn vào thứ tự thời gian nhận ở consumer.
+An event can arrive late or out of order due to retries, multiple relays, multiple partitions, or parallel requests. Never rely purely on arrival timestamp at the consumer.
 
-Có thể gắn sequence number theo aggregate:
+Attach a per-aggregate sequence number:
 
 ~~~java
 public record OrderEvent(
@@ -517,21 +517,21 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Consumer lưu sequence đã áp dụng. Nếu nhận sequence nhỏ hơn hoặc bằng sequence hiện tại, coi đó là duplicate/stale theo hợp đồng. Nếu sequence nhảy có khoảng trống, có thể tạm hoãn, truy vấn event thiếu hoặc đánh dấu workflow cần phục hồi.
+The consumer stores the last applied sequence. If a sequence less than or equal to the current sequence arrives, treat it as duplicate/stale per contract. If the sequence jumps leaving a gap, defer processing, query missing events, or mark the workflow for recovery.
 
-Một số biện pháp:
+Safeguards:
 
-- Partition event theo aggregateId để giữ thứ tự trong cùng một partition.
-- Dùng optimistic locking/version trên aggregate.
-- Kiểm tra sequence ở consumer.
-- Thiết kế handler idempotent.
-- Không giả định timestamp đồng hồ giữa nhiều máy luôn đồng bộ chính xác.
+- Partition events by `aggregateId` to preserve ordering within each partition.
+- Use optimistic locking/versioning on aggregates.
+- Check sequence numbers on the consumer.
+- Design idempotent handlers.
+- Never assume wall clocks across machines are tightly synchronized.
 
-Nếu hai command cùng cập nhật một reservation, Inventory phải bảo vệ invariant bằng transaction và concurrency control cục bộ. Event ordering ở tầng transport không thay thế kiểm soát cạnh tranh trong database.
+If two commands concurrently update a reservation, Inventory must protect its invariant using local transactions and concurrency control. Transport-level event ordering does not replace database concurrency control.
 
-## 13. Đọc dữ liệu trong khi workflow chưa hoàn tất
+## 13. Reading Data While a Workflow Is Incomplete
 
-Khi workflow eventual consistent, client có thể đọc trạng thái trước khi tất cả dịch vụ cập nhật xong. API nên công bố trạng thái đủ rõ:
+In an eventually consistent workflow, clients may read state before every service finishes updating. The API should expose sufficiently descriptive statuses:
 
 ~~~json
 {
@@ -541,66 +541,66 @@ Khi workflow eventual consistent, client có thể đọc trạng thái trước
 }
 ~~~
 
-Client có thể:
+The client can:
 
-- Nhận orderId và trạng thái PENDING từ request-response.
-- Gọi route orders.status để truy vấn trạng thái.
-- Subscribe route orders.watch để nhận thay đổi.
-- Hiển thị thông báo đang xử lý thay vì báo đơn đã xác nhận.
+- Receive `orderId` and `PENDING` status from request-response.
+- Call route `orders.status` to query status.
+- Subscribe to route `orders.watch` to receive state changes.
+- Display a processing indicator instead of claiming the order is confirmed.
 
-Nếu client cần read-your-writes, hãy trả trạng thái từ dịch vụ sở hữu order hoặc dùng một projection có version để bảo đảm kết quả không cũ hơn command vừa gửi. Không đọc một read model eventual consistent rồi khẳng định transaction mới đã được phản ánh.
+If the client requires read-your-writes, serve status from the order-owning service or use a versioned projection ensuring results are no older than the command just sent. Never read an eventually consistent read model and assert that a brand-new transaction is already reflected.
 
-## 14. Chọn interaction RSocket cho từng bước
+## 14. Choosing RSocket Interactions Per Step
 
-RSocket cung cấp nhiều interaction, nhưng không interaction nào tự thay thế transaction boundary.
+RSocket offers multiple interactions, none of which replaces a transaction boundary.
 
-| Nhu cầu | Interaction gợi ý | Điều cần lưu ý |
+| Need | Suggested interaction | Things to note |
 |---|---|---|
-| Gửi command và cần kết quả tiếp nhận | Request-response | ACK chỉ đáng tin khi được trả sau điều kiện commit đã cam kết |
-| Gửi telemetry có thể bỏ | Fire-and-forget | Không có response để xác nhận |
-| Theo dõi trạng thái saga | Request-stream | Hủy subscription không hủy saga trừ khi nghiệp vụ định nghĩa |
-| Gửi chuỗi dữ liệu và nhận tiến độ | Request-channel | Cần quản lý cancellation, sequence và buffer |
-| Gửi event bền vững | Outbox relay tới broker hoặc RSocket endpoint có ACK | Cần deduplication và retry |
+| Send command and need acceptance result | Request-response | ACK is reliable only when returned after the promised commit condition |
+| Send droppable telemetry | Fire-and-forget | No response to confirm |
+| Monitor saga status | Request-stream | Canceling subscription does not cancel saga unless business rules define it |
+| Send data stream and receive progress | Request-channel | Must manage cancellation, sequences, and buffers |
+| Send durable events | Outbox relay to broker or ACKed RSocket endpoint | Requires deduplication and retries |
 
-Request-stream có thể thông báo trạng thái workflow, nhưng không nên coi việc client subscribe là điều kiện duy nhất để saga tiếp tục. Workflow phải tiến triển độc lập với vòng đời của giao diện hoặc kết nối client.
+Request-stream can report workflow status, but client subscription must not be the sole condition driving saga progression. Workflows must advance independently of UI or client connection lifecycles.
 
-Nếu dùng RSocket trực tiếp làm đường truyền outbox, hãy định nghĩa ACK, timeout, retry, deduplication và lưu trạng thái dispatch. Với yêu cầu replay, retention, consumer group hoặc phân phối nhiều instance, message broker có thể phù hợp hơn. RSocket có thể là API giao tiếp giữa dịch vụ; broker có thể là lớp lưu giữ và phân phối event.
+If using RSocket directly as the outbox transport, define ACKs, timeouts, retries, deduplication, and dispatch state persistence. When replay, retention, consumer groups, or multi-instance fan-out are needed, a message broker may fit better. RSocket can serve as the service-to-service API while a broker handles event retention and distribution.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Cách làm sai | Hậu quả | Cách thiết kế lại |
+| Anti-pattern | Consequence | Redesign |
 |---|---|---|
-| Giữ transaction DB mở trong khi gọi nhiều dịch vụ | Lock lâu, connection pool cạn, vẫn không atomic | Commit local state và tiếp tục bằng workflow |
-| Ghi DB rồi publish riêng | DB commit nhưng event mất | Transactional outbox |
-| Publish event trước khi DB commit | Consumer thấy event của dữ liệu chưa tồn tại | Ghi outbox cùng transaction |
-| Đánh dấu outbox đã gửi trước khi gửi | Crash làm mất event | Gửi trước, đánh dấu sau; consumer dedupe |
-| Consumer chỉ kiểm tra exists rồi insert | Race condition khi duplicate đến đồng thời | Unique constraint và insert-if-absent |
-| Retry với ID mới | Tạo đơn, charge hoặc reservation trùng | Giữ idempotency key ổn định |
-| Xem timeout là chắc chắn thất bại | Lặp lại side effect đã commit | Truy vấn kết quả hoặc retry idempotent |
-| Dùng FNF cho command cần ACK | Không biết command đã được xử lý chưa | Request-response hoặc durable broker ACK |
-| Dùng Sinks trong memory làm outbox | Restart có thể mất event | Lưu event bền vững trong database/broker |
-| Xem compensation là rollback tự động | Bù trừ có thể lỗi hoặc cần nghiệp vụ mới | State machine, retry và manual review |
+| Holding DB transaction open across multiple service calls | Long locks, pool exhaustion, still non-atomic | Commit local state and continue via workflow |
+| Writing DB then publishing separately | DB commits while event is lost | Transactional outbox |
+| Publishing event before DB commits | Consumer sees event for non-existent data | Write outbox in same transaction |
+| Marking outbox sent before sending | Crash loses event | Send first, mark later; consumer dedupes |
+| Consumer checking `exists` then inserting | Race condition on concurrent duplicates | Unique constraint and insert-if-absent |
+| Retrying with a new ID | Duplicate orders, charges, or reservations | Keep idempotency key stable |
+| Treating timeout as guaranteed failure | Repeats already-committed side effects | Query outcome or idempotent retry |
+| Using FNF for commands needing ACK | Unknown whether command processed | Request-response or durable broker ACK |
+| Using in-memory `Sinks` as outbox | Restarts lose events | Persist events durably in DB/broker |
+| Treating compensation as automatic rollback | Compensation can fail or need new business steps | State machine, retries, and manual review |
 
-## 16. Kiểm thử ranh giới nhất quán
+## 16. Testing Consistency Boundaries
 
-Happy-path test chỉ chứng minh mọi dịch vụ hoạt động khi không có lỗi. Độ tin cậy cần được kiểm tra bằng cách cố ý làm gián đoạn từng ranh giới.
+Happy-path tests only prove services work when nothing fails. Reliability must be verified by deliberately disrupting every boundary.
 
-| Tình huống kiểm thử | Kết quả cần xác nhận |
+| Test scenario | Verification needed |
 |---|---|
-| Order commit nhưng relay chưa chạy | Outbox còn pending và được gửi sau restart |
-| Relay gửi thành công rồi crash trước khi mark published | Event có thể gửi lại nhưng consumer không áp dụng side effect lần hai |
-| Consumer commit nhưng ACK bị mất | Retry cùng eventId trả kết quả cũ |
-| Inventory giữ hàng nhưng Payment từ chối | Saga yêu cầu release reservation |
-| Compensation timeout | Trạng thái bù trừ còn pending và được retry |
-| Client timeout sau server commit | Retry cùng idempotency key không tạo duplicate |
-| Hai event cùng aggregate đến sai thứ tự | Sequence/version phát hiện stale hoặc gap |
-| Consumer nhận hai bản sao đồng thời | Unique constraint bảo vệ inbox |
-| Một dịch vụ không khả dụng lâu dài | Saga chuyển trạng thái lỗi hoặc manual review theo deadline |
-| Client hủy request-stream theo dõi | Saga vẫn tiếp tục; chỉ subscription bị hủy |
+| Order commits, relay has not run | Outbox stays pending and sends after restart |
+| Relay sends successfully, crashes before marking published | Event may resend, yet consumer does not apply side effect twice |
+| Consumer commits, ACK is lost | Retry with same `eventId` returns stored result |
+| Inventory holds stock, Payment declines | Saga requests reservation release |
+| Compensation times out | Compensation status stays pending and retries |
+| Client times out after server commit | Retry with same idempotency key creates no duplicate |
+| Two events for same aggregate arrive out of order | Sequence/version detects stale or gap |
+| Consumer receives two concurrent duplicates | Unique constraint protects inbox |
+| A service is unavailable long-term | Saga moves to failed or manual review per deadline |
+| Client cancels monitoring request-stream | Saga continues; only the subscription cancels |
 
-### Kiểm thử duplicate delivery
+### Testing duplicate delivery
 
-Có thể gọi consumer hai lần với cùng event ID:
+You can invoke the consumer twice with the same event ID:
 
 ~~~java
 @Test
@@ -618,46 +618,46 @@ void duplicateEventDoesNotReserveTwice() {
 }
 ~~~
 
-Test này cần chạy với database test thực hoặc test container để xác nhận unique constraint và transaction thực sự hoạt động. Một mock repository đơn giản không thể chứng minh race condition được ngăn ở database.
+This test should run against a real test database or Testcontainers to confirm unique constraints and transactions truly work. A plain mocked repository cannot prove database race conditions are prevented.
 
-### Kiểm thử saga phục hồi
+### Testing saga recovery
 
-Tạo test điều khiển từng bước để mô phỏng Payment timeout sau khi đã commit, sau đó gửi lại cùng operationId. Xác nhận Payment trả lại kết quả cũ, Saga không tạo authorization thứ hai và Order cuối cùng đi đến trạng thái phù hợp.
+Write a step-controlled test simulating a Payment timeout after commit, then resending with the same `operationId`. Confirm Payment returns the old result, Saga does not create a second authorization, and Order eventually reaches the right state.
 
-## 17. Quy trình thiết kế consistency boundary
+## 17. Consistency Boundary Design Process
 
-Khi thiết kế một luồng đi qua nhiều dịch vụ, hãy trả lời theo thứ tự:
+When designing a multi-service flow, answer in order:
 
-1. Dịch vụ nào sở hữu từng dữ liệu và invariant?
-2. Mỗi bước nào cần transaction cục bộ?
-3. Trạng thái trung gian nào là hợp lệ và được công bố cho client?
-4. Thay đổi database và event được ghi nguyên tử bằng outbox như thế nào?
-5. Consumer dedupe bằng inbox/event ID ra sao?
-6. Workflow được điều phối bằng choreography hay orchestration?
-7. Mỗi bước có timeout, retry policy và idempotency key nào?
-8. Khi bước thất bại, compensation nào cần chạy?
-9. Event ordering và version được kiểm soát thế nào?
-10. Nếu compensation không thể tự phục hồi, ai xử lý manual review?
-11. Client quan sát tiến trình qua request-response, request-stream hay truy vấn trạng thái?
-12. Test đã bao phủ crash, duplicate, timeout, reorder và restart chưa?
+1. Which service owns each piece of data and invariant?
+2. Which steps require local transactions?
+3. Which intermediate states are valid and exposed to clients?
+4. How are database changes and events written atomically via outbox?
+5. How do consumers deduplicate via inbox/event ID?
+6. Is the workflow coordinated via choreography or orchestration?
+7. What are each step's timeout, retry policy, and idempotency key?
+8. When a step fails, what compensation must run?
+9. How are event ordering and versions controlled?
+10. If compensation cannot self-recover, who handles manual review?
+11. Does the client observe progress via request-response, request-stream, or status query?
+12. Do tests cover crashes, duplicates, timeouts, reordering, and restarts?
 
-Ranh giới nhất quán tốt làm rõ phần nào phải nguyên tử, phần nào được phép hoàn tất sau và cách hệ thống tự phục hồi. Transaction cục bộ bảo vệ dữ liệu do từng dịch vụ sở hữu; outbox/inbox bảo vệ việc trao đổi event; saga điều phối các bước nghiệp vụ; idempotency làm cho retry an toàn. RSocket là kênh giao tiếp giữa các peer, còn độ tin cậy cuối cùng đến từ các quy tắc dữ liệu và workflow mà ứng dụng thực thi.
+Well-defined consistency boundaries clarify what must be atomic, what can complete eventually, and how the system self-recovers. Local transactions protect each service's owned data; outbox/inbox protect event exchange; sagas coordinate business steps; idempotency makes retries safe. RSocket is the communication channel between peers, while ultimate reliability comes from the data rules and workflows enforced by the application.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Một transaction cục bộ không tự bao trùm các dịch vụ được gọi qua RSocket.
-- Bảo vệ invariant bên trong dịch vụ sở hữu dữ liệu bằng local transaction.
-- Workflow liên dịch vụ thường cần trạng thái trung gian và eventual consistency.
-- Transactional outbox ghi dữ liệu nghiệp vụ và event trong cùng transaction.
-- Outbox relay có thể gửi duplicate; consumer cần inbox/idempotency.
-- Ghi inbox và side effect trong cùng local transaction.
-- Saga gồm các transaction cục bộ và hành động bù trừ; compensation không phải rollback tự động.
-- Timeout tạo kết quả không xác định; retry phải giữ nguyên operation ID.
-- RSocket request-response có thể mang ACK ứng dụng nếu server chỉ trả sau commit; FNF không có response payload.
-- Request-stream theo dõi trạng thái không phải transaction và không nên điều khiển vòng đời saga.
-- Kiểm thử crash, duplicate, timeout, reorder, compensation và restart.
+- A local transaction does not automatically span services called over RSocket.
+- Protect invariants inside the data-owning service with local transactions.
+- Cross-service workflows typically require intermediate states and eventual consistency.
+- Transactional outbox writes business data and events in the same transaction.
+- Outbox relays can send duplicates; consumers need inbox/idempotency.
+- Persist inbox and side effects in the same local transaction.
+- Sagas consist of local transactions and compensating actions; compensation is not automatic rollback.
+- Timeouts create unknown outcomes; retries must preserve the same operation ID.
+- RSocket request-response can carry an application ACK if the server responds only after commit; FNF has no response payload.
+- A status-monitoring request-stream is not a transaction and should not drive the saga lifecycle.
+- Test crashes, duplicates, timeouts, reordering, compensation, and restarts.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
@@ -667,4 +667,3 @@ Ranh giới nhất quán tốt làm rõ phần nào phải nguyên tử, phần 
 - [Microservices.io — Saga Pattern](https://microservices.io/patterns/data/saga.html)
 - [Microservices.io — Idempotent Consumer](https://microservices.io/patterns/communication-style/idempotent-consumer.html)
 - [Martin Fowler — Eventual Consistency](https://martinfowler.com/articles/patterns-of-distributed-systems/eventual-consistency.html)
-

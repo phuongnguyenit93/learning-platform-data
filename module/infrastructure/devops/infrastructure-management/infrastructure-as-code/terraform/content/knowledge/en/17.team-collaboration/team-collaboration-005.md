@@ -1,12 +1,12 @@
-# Liên kết pull request với plan, thay đổi thực tế và yêu cầu công việc
+# Linking Pull Requests to Plans, Actual Changes, and Work Items
 
-## 1. Vì sao cần liên kết các dấu vết thay đổi?
+## 1. Why Link Change Artifacts Together?
 
-Một thay đổi hạ tầng thường bắt đầu từ yêu cầu công việc, được thực hiện trong một nhánh mã nguồn, xem xét qua pull request (PR), đánh giá bằng `terraform plan`, sau đó được phê duyệt và áp dụng vào môi trường. Sau triển khai, nhóm cần xác nhận tài nguyên thực tế đã thay đổi đúng như kế hoạch.
+An infrastructure change typically begins with a work item, is implemented on a source branch, reviewed via a pull request (PR), evaluated with `terraform plan`, and then approved and applied to an environment. After deployment, the team must verify that actual resources changed as planned.
 
-Nếu các bước này không được liên kết, người vận hành khó trả lời những câu hỏi cơ bản: thay đổi này phục vụ yêu cầu nào, ai đề xuất, commit nào tạo ra plan, plan nào đã được duyệt, pipeline nào đã apply và hạ tầng thực tế hiện ra sao. Khi có sự cố, thiếu liên kết khiến việc điều tra và rollback mất nhiều thời gian.
+If these steps are not linked, operators struggle to answer basic questions: which request did this change serve, who proposed it, which commit produced the plan, which plan was approved, which pipeline applied it, and what does live infrastructure look like now? During an incident, missing links make investigation and rollback time-consuming.
 
-Một quy trình cộng tác tốt duy trì chuỗi truy vết từ đầu đến cuối:
+A strong collaboration workflow maintains an end-to-end traceability chain:
 
 ```mermaid
 flowchart LR
@@ -19,54 +19,54 @@ flowchart LR
   E --> W
 ```
 
-Mỗi mắt xích cần có định danh có thể tra cứu và liên kết tới bằng chứng của bước kế tiếp. Mục tiêu là để một người không tham gia triển khai vẫn có thể lần theo lịch sử thay đổi từ yêu cầu ban đầu đến kết quả trên hạ tầng.
+Every link in the chain needs a searchable identifier tied to the evidence of the next step. The goal is for someone who did not participate in the deployment to trace the change history from the original request all the way to the resulting infrastructure state.
 
-## 2. Vai trò của từng thành phần trong chuỗi truy vết
+## 2. Role of Each Component in the Traceability Chain
 
-| Thành phần | Vai trò | Thông tin cần liên kết |
+| Component | Role | Information to link |
 | --- | --- | --- |
-| Work item / ticket | Mô tả nhu cầu, lý do và tiêu chí hoàn thành | ID yêu cầu, người yêu cầu, mức ưu tiên, phạm vi và điều kiện nghiệm thu |
-| Pull request | Đề xuất thay đổi mã nguồn để thực hiện yêu cầu | PR ID/URL, reviewer, quyết định review, commit và ticket liên quan |
-| Commit | Đóng băng nội dung mã nguồn tại một thời điểm | Commit SHA, repository, nhánh và tác giả |
-| Terraform plan | Mô tả thay đổi Terraform dự kiến | Plan artifact, commit nguồn, môi trường, workspace, backend và provider lock |
-| Approval | Xác nhận plan cụ thể được phép triển khai | Danh tính approver, thời điểm, quyết định, lý do và plan hash |
-| Apply run | Thực thi plan đã duyệt | Pipeline run ID, actor, artifact được apply, thời gian và kết quả |
-| Bằng chứng sau triển khai | Xác nhận kết quả thực tế | Resource address/ID, output, kiểm thử, log, health check và ticket cập nhật |
+| Work item / ticket | Describes need, rationale, and completion criteria | Request ID, requester, priority, scope, and acceptance criteria |
+| Pull request | Proposes source code changes to fulfill the request | PR ID/URL, reviewers, review decision, commits, and related ticket |
+| Commit | Freezes source code content at a point in time | Commit SHA, repository, branch, and author |
+| Terraform plan | Describes expected Terraform changes | Plan artifact, source commit, environment, workspace, backend, and provider lock |
+| Approval | Confirms a specific plan is authorized for deployment | Approver identity, timestamp, decision, reason, and plan hash |
+| Apply run | Executes the approved plan | Pipeline run ID, actor, applied artifact, timestamp, and result |
+| Post-deployment evidence | Confirms actual outcome | Resource address/ID, outputs, tests, logs, health checks, and ticket update |
 
-PR mô tả thay đổi mã nguồn, còn plan mô tả tác động Terraform dự kiến đối với state và hạ tầng ở một môi trường cụ thể. Apply run ghi nhận thao tác thực thi, trong khi kiểm tra sau triển khai xác nhận dịch vụ thực tế hoạt động như mong đợi. Không nên xem một trong các thành phần này là thay thế cho những thành phần còn lại.
+The PR describes source code changes, whereas the plan describes expected Terraform impact on state and infrastructure in a specific environment. The apply run records execution, while post-deployment checks confirm the live service behaves as expected. None of these components should be treated as a substitute for the others.
 
-## 3. Bắt đầu từ yêu cầu công việc
+## 3. Starting from the Work Item
 
-Work item hoặc ticket nên mô tả vấn đề và kết quả mong muốn thay vì chỉ ghi tên kỹ thuật của thay đổi. Ví dụ, yêu cầu “tạo subnet private cho dịch vụ báo cáo” cần nêu thêm:
+A work item or ticket should describe the problem and desired outcome rather than merely stating a technical label for the change. For example, a request to “create a private subnet for the reporting service” should also state:
 
-- Môi trường và hệ thống chịu ảnh hưởng.
-- Lý do cần subnet mới và workload sẽ sử dụng nó.
-- CIDR dự kiến, quy tắc định tuyến và yêu cầu kết nối.
-- Điều kiện bảo mật, logging và giám sát.
-- Phụ thuộc vào VPC, NAT gateway, route table hoặc security group.
-- Tác động chi phí và giới hạn địa chỉ IP.
-- Cách kiểm tra sau triển khai và tiêu chí nghiệm thu.
+- Affected environment and system.
+- Reason a new subnet is needed and which workloads will use it.
+- Planned CIDR, routing rules, and connectivity requirements.
+- Security, logging, and monitoring conditions.
+- Dependencies on VPCs, NAT gateways, route tables, or security groups.
+- Cost impact and IP address limits.
+- Post-deployment verification steps and acceptance criteria.
 
-Yêu cầu cần có ID duy nhất, ví dụ `INFRA-482`. Dùng ID này trong tiêu đề hoặc mô tả PR, commit message, pipeline metadata và bản ghi triển khai để các hệ thống có thể liên kết tự động hoặc tra cứu thủ công.
+Requests need a unique ID, such as `INFRA-482`. Include this ID in the PR title or description, commit messages, pipeline metadata, and deployment records so systems can link them automatically or operators can look them up manually.
 
-Một work item tốt cũng xác định người sở hữu dịch vụ và người có quyền chấp thuận nếu thay đổi chạm tới môi trường quan trọng. Nếu phạm vi thay đổi vượt quá yêu cầu ban đầu, cần cập nhật ticket hoặc mở yêu cầu bổ sung trước khi triển khai.
+A good work item also identifies the service owner and authorized approvers if the change touches critical environments. If the scope expands beyond the original request, update the ticket or open a follow-up request before deploying.
 
-## 4. Liên kết pull request với work item
+## 4. Linking the Pull Request to the Work Item
 
-PR là nơi reviewer xem xét thay đổi mã nguồn, lý do, cách triển khai và rủi ro. Phần mô tả PR nên chứa liên kết trực tiếp tới ticket, thay vì chỉ ghi một câu chung chung như “update Terraform”.
+The PR is where reviewers examine source code changes, rationale, implementation approach, and risks. The PR description should contain a direct link to the ticket rather than a vague phrase like “update Terraform”.
 
-Ví dụ mẫu nội dung PR:
+Example PR template content:
 
 ```markdown
 ## Work item
 - Ticket: INFRA-482
-- Mục tiêu: Tạo private subnet cho reporting service
-- Owner dịch vụ: Data Platform
+- Objective: Create private subnet for reporting service
+- Service owner: Data Platform
 
-## Phạm vi thay đổi
-- Thêm subnet private trong VPC hiện tại
-- Cập nhật route table association
-- Gắn tag owner và environment
+## Change scope
+- Add private subnet in existing VPC
+- Update route table association
+- Apply owner and environment tags
 
 ## Terraform plan
 - Environment: staging
@@ -74,26 +74,26 @@ Ví dụ mẫu nội dung PR:
 - Plan artifact: terraform-staging-tfplan
 - Pipeline run: infra-plan-5831
 
-## Rủi ro và kiểm tra
-- Không thay thế VPC hiện tại
-- Xác minh route và CIDR không chồng lấn
-- Kiểm tra kết nối từ reporting service sau apply
+## Risks and checks
+- Does not replace existing VPC
+- Verify routes and non-overlapping CIDR
+- Verify connectivity from reporting service after apply
 
-## Phê duyệt và triển khai
-- Reviewer kỹ thuật: pending
-- Approver môi trường: pending
+## Approval and deployment
+- Technical reviewer: pending
+- Environment approver: pending
 - Apply run: pending
 ```
 
-Các giá trị trên là ví dụ. Khi dùng thực tế, thay bằng ID và liên kết của hệ thống đang vận hành. Không điền trạng thái approve hoặc apply trước khi các hành động đó thực sự hoàn tất.
+These values are examples. In practice, replace them with IDs and links from your operating systems. Never mark approval or apply statuses as complete before those actions have actually finished.
 
-PR nên có các liên kết tới pipeline kiểm tra, plan artifact hoặc trang review plan. Nếu nền tảng hỗ trợ, có thể dùng automation để hiển thị trạng thái plan và approval ngay trong PR.
+PRs should include links to check pipelines, plan artifacts, or plan review pages. If the platform supports it, automation can surface plan and approval statuses directly inside the PR.
 
-## 5. Gắn plan với đúng commit
+## 5. Binding Plans to the Exact Commit
 
-Plan chỉ có ý nghĩa khi biết nó được tạo từ phiên bản cấu hình nào. Pipeline nên ghi nhận ít nhất repository, commit SHA, PR ID, Terraform version, provider lock file, thư mục root module, backend, workspace và bộ biến đầu vào.
+A plan is meaningful only when you know which configuration revision produced it. Pipelines should record at minimum the repository, commit SHA, PR ID, Terraform version, provider lock file, root module directory, backend, workspace, and input variable set.
 
-Ví dụ tạo plan trong pipeline:
+Example plan generation in a pipeline:
 
 ```bash
 terraform init
@@ -102,159 +102,159 @@ terraform plan -out=tfplan
 terraform show -no-color tfplan > plan.txt
 ```
 
-Pipeline lưu `tfplan` như artifact được bảo vệ và liên kết artifact với commit SHA của lần chạy. `plan.txt` giúp reviewer đọc nội dung, còn `tfplan` là saved plan được Terraform dùng ở bước apply.
+The pipeline stores `tfplan` as a protected artifact and associates it with the run's commit SHA. `plan.txt` helps reviewers read the content, while `tfplan` is the saved plan Terraform uses during apply.
 
-Không nên tạo plan từ một commit rồi gắn nó vào PR đã thay đổi thêm commit mới mà không tạo lại plan. Nếu nội dung PR thay đổi sau khi plan được tạo, plan cũ không còn đại diện cho mã nguồn đang được review. Cần chạy lại plan trên commit mới và review artifact mới.
+Do not generate a plan from one commit and keep it attached to a PR that later receives new commits without regenerating the plan. If PR content changes after a plan was generated, the old plan no longer represents the code under review. Re-run plan on the new commit and review the new artifact.
 
-### 5.1. Phân biệt commit của nhánh và commit được triển khai
+### 5.1. Distinguish Branch Commits from Deployed Commits
 
-Một số hệ thống CI tạo plan từ merge commit giả lập giữa nhánh PR và nhánh đích; hệ thống khác tạo plan từ head commit của nhánh PR. Khi PR được merge, commit cuối cùng có thể khác commit đã tạo plan.
+Some CI systems generate plans from a simulated merge commit between the PR branch and target branch; others generate plans from the PR branch's head commit. Once the PR is merged, the resulting commit may differ from the commit that generated the plan.
 
-Quy trình phải ghi rõ plan được tạo từ commit nào và apply artifact đó trong ngữ cảnh nào. Nếu chính sách yêu cầu triển khai đúng commit sau merge, pipeline cần tạo plan cho commit sau merge rồi thực hiện review/approval tương ứng. Không giả định plan từ nhánh PR tự động đại diện cho mã nguồn đã merge.
+The workflow must explicitly record which commit produced the plan and the context in which that artifact is applied. If policy requires deploying the exact post-merge commit, the pipeline must generate a plan for the merged commit and perform the corresponding review/approval. Never assume a plan from a PR branch automatically represents merged code.
 
-### 5.2. Một commit có thể tạo nhiều plan
+### 5.2. One Commit Can Produce Multiple Plans
 
-Cùng một commit có thể tạo các plan khác nhau cho dev, staging và production vì backend, workspace, biến, provider credentials hoặc dữ liệu thực tế khác nhau. Do đó, commit SHA một mình chưa đủ nhận diện plan.
+The same commit can produce different plans for dev, staging, and production because backends, workspaces, variables, provider credentials, or live data differ. Thus, commit SHA alone is insufficient to identify a plan.
 
-Mỗi plan cần gắn với môi trường, workspace, backend/state identity, thời điểm tạo và artifact hash. Approval cho plan staging không mặc nhiên cho phép apply plan production.
+Each plan must be bound to an environment, workspace, backend/state identity, creation timestamp, and artifact hash. Approval for a staging plan does not implicitly authorize applying a production plan.
 
-## 6. Liên kết plan artifact và approval
+## 6. Linking Plan Artifacts and Approvals
 
-Saved plan được tạo bằng `terraform plan -out=tfplan` chứa kế hoạch đã tính toán. Người review có thể xem bằng:
+A saved plan created with `terraform plan -out=tfplan` holds the computed plan. Reviewers can inspect it via:
 
 ```bash
 terraform show -no-color tfplan
 ```
 
-Hoặc xuất JSON để công cụ policy phân tích:
+Or export JSON for policy tools to analyze:
 
 ```bash
 terraform show -json tfplan > tfplan.json
 ```
 
-Approval cần gắn với đúng artifact đã được review. Có thể tính SHA-256 của tệp plan:
+Approvals must be tied to the exact artifact that was reviewed. You can compute the SHA-256 of the plan file:
 
 ```bash
 sha256sum tfplan
 ```
 
-Lưu hash cùng commit SHA, PR ID, pipeline run ID, môi trường và danh tính approver. Bước apply tải đúng artifact, xác minh hash và chạy:
+Record the hash along with commit SHA, PR ID, pipeline run ID, environment, and approver identity. The apply step fetches the exact artifact, verifies the hash, and runs:
 
 ```bash
 terraform apply tfplan
 ```
 
-Nếu hash không khớp, artifact bị thay thế, approval đã hết hạn hoặc plan không còn hợp lệ với state hiện tại, pipeline phải dừng và yêu cầu tạo plan mới. Không tạo plan mới âm thầm rồi áp dụng dưới approval của artifact cũ.
+If the hash mismatches, the artifact was replaced, approval expired, or the plan is no longer valid against current state, the pipeline must stop and require a new plan. Never silently generate a new plan and apply it under the old artifact's approval.
 
-Tệp `tfplan` và JSON plan có thể chứa dữ liệu nhạy cảm. Cần giới hạn quyền tải xuống, tránh đưa vào log công khai, đặt thời hạn lưu giữ và không commit artifact vào repository.
+`tfplan` files and JSON plans can contain sensitive data. Restrict download permissions, avoid printing them in public logs, set retention limits, and never commit artifacts to the repository.
 
-## 7. Review nội dung plan trong ngữ cảnh yêu cầu
+## 7. Reviewing Plan Content in Context of the Request
 
-Reviewer nên so sánh plan với mục tiêu và tiêu chí nghiệm thu của ticket. Ví dụ ticket yêu cầu thêm một subnet private thì plan cần được kiểm tra để xác nhận:
+Reviewers should compare the plan against the ticket's goals and acceptance criteria. For example, if a ticket requests adding a private subnet, verify the plan confirms:
 
-- Đúng VPC và region.
-- CIDR không xung đột với subnet hiện có.
-- Subnet mới không vô tình có route trực tiếp ra Internet.
-- Route table và network ACL đúng yêu cầu.
-- Tag owner, environment và cost center đầy đủ.
-- Không có thao tác thay thế hoặc xóa tài nguyên ngoài phạm vi.
-- Tác động chi phí phù hợp với yêu cầu.
+- Correct VPC and region.
+- CIDR does not conflict with existing subnets.
+- The new subnet does not accidentally have a direct route to the Internet.
+- Route tables and network ACLs match requirements.
+- Owner, environment, and cost center tags are complete.
+- No out-of-scope resource replacements or deletions occur.
+- Cost impact aligns with the request.
 
-Nếu plan chứa thao tác không giải thích được bằng ticket hoặc PR, cần yêu cầu làm rõ trước khi approve. Không nên chấp thuận một plan chỉ vì pipeline xanh hoặc số lượng tài nguyên tạo/xóa có vẻ nhỏ.
+If a plan contains operations unexplained by the ticket or PR, require clarification before approving. Do not approve a plan merely because the pipeline is green or the number of resources created/deleted looks small.
 
-Đối với thay đổi IAM, security group, encryption, database hoặc storage, cần reviewer có chuyên môn phù hợp. Thay đổi rủi ro cao có thể cần người phê duyệt tách biệt với người tạo plan và người viết PR.
+For changes touching IAM, security groups, encryption, databases, or storage, require reviewers with relevant domain expertise. High-risk changes may require an approver independent from both the plan creator and PR author.
 
-## 8. Phân biệt thay đổi dự kiến, thay đổi đã apply và trạng thái thực tế
+## 8. Distinguishing Planned Changes, Applied Changes, and Observed State
 
-Ba giai đoạn cần được ghi nhận riêng:
+Three stages should be recorded separately:
 
-| Giai đoạn | Bằng chứng | Ý nghĩa |
+| Stage | Evidence | Meaning |
 | --- | --- | --- |
-| Planned | Saved plan và nội dung `terraform show` | Terraform dự định thực hiện thao tác nào |
-| Applied | Apply run, log và kết quả lệnh apply | Terraform đã thực thi những thao tác nào và lệnh kết thúc ra sao |
-| Observed | Cloud inventory, health check, output, test và log dịch vụ | Hạ tầng/dịch vụ thực tế đang ở trạng thái nào |
+| Planned | Saved plan and `terraform show` output | What Terraform intends to do |
+| Applied | Apply run, logs, and apply command result | Which actions Terraform executed and how the command ended |
+| Observed | Cloud inventory, health checks, outputs, tests, and service logs | What state the live infrastructure/service is actually in |
 
-Một plan có thể được approve nhưng apply thất bại giữa chừng. Apply có thể thành công nhưng dịch vụ vẫn chưa khỏe do lỗi ứng dụng hoặc phụ thuộc bên ngoài. Ngược lại, một thao tác có thể hoàn tất nhưng trạng thái thực tế sau đó bị thay đổi thủ công.
+A plan can be approved yet fail midway through apply. An apply can succeed while the service remains unhealthy due to application bugs or external dependencies. Conversely, an operation may complete, only for live state to be modified manually afterward.
 
-Vì vậy, không cập nhật ticket thành “hoàn tất” chỉ vì plan được duyệt hoặc pipeline bắt đầu apply. Cần kiểm tra kết quả apply và các tiêu chí nghiệm thu sau triển khai.
+Therefore, do not mark a ticket as “done” merely because the plan was approved or the apply pipeline started. Verify apply results and post-deployment acceptance criteria.
 
-## 9. Ghi nhận thay đổi thực tế sau apply
+## 9. Recording Actual Changes After Apply
 
-Sau khi pipeline áp dụng saved plan, cần lưu lại:
+After the pipeline applies the saved plan, record:
 
-- Apply run ID và liên kết log.
-- Actor hoặc service identity thực hiện apply.
-- Thời gian bắt đầu/kết thúc và trạng thái thành công/thất bại.
-- Commit SHA, PR ID và plan artifact hash đã được apply.
-- Workspace, backend/state identity và môi trường.
-- Các resource address có thay đổi và ID thực tế do provider trả về.
-- Output cần thiết cho hệ thống phụ thuộc, được xử lý theo chính sách bảo mật.
-- Kết quả kiểm thử sau triển khai và ngoại lệ nếu có.
+- Apply run ID and log link.
+- Actor or service identity that executed the apply.
+- Start/end timestamps and success/failure status.
+- Applied commit SHA, PR ID, and plan artifact hash.
+- Workspace, backend/state identity, and environment.
+- Changed resource addresses and actual provider-returned IDs.
+- Outputs required by dependent systems, handled according to security policy.
+- Post-deployment test results and exceptions, if any.
 
-Có thể dùng `terraform output` để đọc các giá trị output đã lưu trong state sau apply:
+You can use `terraform output` to read output values stored in state after apply:
 
 ```bash
 terraform output
 terraform output -json
 ```
 
-Output là bằng chứng hữu ích nhưng không thay thế việc kiểm tra dịch vụ. Ví dụ, lấy được load balancer DNS name không chứng minh ứng dụng đã phục vụ request thành công. Cần bổ sung health check, kiểm thử kết nối hoặc xác nhận từ hệ thống giám sát phù hợp.
+Outputs are useful evidence, but they do not replace service verification. For example, retrieving a load balancer DNS name does not prove the application is successfully serving requests. Add health checks, connectivity tests, or verification from appropriate monitoring systems.
 
-Nếu apply thất bại, ghi nhận phần thao tác đã hoàn tất, thông báo lỗi và trạng thái state. Không giả định toàn bộ plan được rollback tự động; Terraform có thể đã tạo hoặc cập nhật một số tài nguyên trước khi gặp lỗi. Cần chạy plan mới và đánh giá trạng thái hiện tại trước khi tiếp tục.
+If an apply fails, record which operations completed, the error message, and state status. Do not assume the entire plan rolled back automatically; Terraform may have already created or updated some resources before failing. Run a new plan and assess current state before proceeding.
 
-## 10. Đối chiếu plan với thực tế và phát hiện drift
+## 10. Reconciling Plans with Reality and Detecting Drift
 
-Sau triển khai, trạng thái thực tế có thể khác plan vì thay đổi thủ công, automation khác hoặc hành vi của dịch vụ. Nhóm cần có quy trình phát hiện và xử lý drift.
+After deployment, live state can diverge from the plan due to manual edits, other automation, or service behavior. Teams need a process to detect and handle drift.
 
-Một số dấu hiệu cần kiểm tra:
+Signs to watch for include:
 
-- Resource bị sửa trực tiếp trên cloud console hoặc CLI.
-- Có tài nguyên được tạo ngoài Terraform trong phạm vi Terraform quản lý.
-- Có tài nguyên bị xóa hoặc thay đổi thuộc tính sau apply.
-- Output, địa chỉ IP, endpoint hoặc trạng thái dịch vụ khác với kỳ vọng.
-- Lần plan tiếp theo phát hiện thay đổi dù repository không có commit mới.
+- Resources modified directly via the cloud console or CLI.
+- Resources created outside Terraform within a scope managed by Terraform.
+- Resources deleted or having attributes altered after apply.
+- Outputs, IP addresses, endpoints, or service states differing from expectations.
+- The next plan run detecting changes despite no new commits in the repository.
 
-Khi phát hiện drift, không nên tự động apply ngay mà chưa xác định nguồn gốc. Cần phân biệt thay đổi ngoài ý muốn với thay đổi khẩn cấp có chủ đích. Nếu thay đổi là hợp lệ, cập nhật cấu hình hoặc quy trình quản lý để phản ánh trạng thái mong muốn; nếu không hợp lệ, lập kế hoạch đưa hạ tầng về chuẩn và review tác động.
+When drift is detected, do not blindly apply right away without identifying the source. Distinguish unintended changes from intentional emergency changes. If the change is valid, update configurations or management processes to reflect the desired state; if invalid, plan how to bring infrastructure back to standard and review the impact.
 
-Gắn báo cáo drift với ticket hoặc incident mới, đồng thời liên kết commit/PR nếu cần thay đổi mã nguồn. Điều này giúp giữ lịch sử giải thích tại sao hạ tầng thực tế khác với cấu hình trước đó.
+Link drift reports to new tickets or incidents, and link commits/PRs if source code updates are needed. This preserves history explaining why live infrastructure diverged from prior configuration.
 
-## 11. Cập nhật PR và work item sau triển khai
+## 11. Updating PRs and Work Items After Deployment
 
-Sau apply, PR hoặc ticket nên được cập nhật bằng bằng chứng thực tế:
+After apply, update the PR or ticket with actual evidence:
 
-- Plan artifact và hash đã được phê duyệt.
-- Approval record và danh tính người chấp thuận.
-- Apply run ID, actor, thời gian và kết quả.
-- Resource ID hoặc output cần thiết để hệ thống khác sử dụng.
-- Kết quả health check, smoke test hoặc kiểm thử tích hợp.
-- Các cảnh báo, drift hoặc bước theo dõi còn lại.
-- Liên kết tới dashboard, log hoặc change record có liên quan.
+- Approved plan artifact and hash.
+- Approval record and approver identity.
+- Apply run ID, actor, timestamp, and result.
+- Resource IDs or outputs needed by other systems.
+- Health check, smoke test, or integration test results.
+- Remaining warnings, drift, or follow-up steps.
+- Links to relevant dashboards, logs, or change records.
 
-Không đưa secret, state file hoặc toàn bộ plan JSON vào comment PR. Chỉ cung cấp liên kết đến artifact có kiểm soát quyền truy cập và các thông tin cần thiết để reviewer/owner hiểu kết quả.
+Do not paste secrets, state files, or full JSON plans into PR comments. Provide only links to access-controlled artifact stores and information reviewers/owners need to understand the outcome.
 
-Nếu triển khai một phần hoặc cần xử lý tiếp, ticket nên giữ trạng thái đang thực hiện hoặc bị chặn và ghi rõ bước còn lại. Nếu phải mở incident, liên kết incident với PR và pipeline run để bảo toàn chuỗi truy vết.
+If deployment was partial or needs follow-up work, keep the ticket in an in-progress or blocked state and clearly note remaining steps. If an incident must be opened, link the incident to the PR and pipeline run to preserve the traceability chain.
 
-## 12. Phân vai và kiểm soát thay đổi trong nhóm
+## 12. Role Assignment and Change Control in Teams
 
-Để chuỗi truy vết đáng tin cậy, nhóm cần xác định ai chịu trách nhiệm cho từng bước:
+For a trustworthy traceability chain, the team must define who is responsible for each step:
 
-| Hoạt động | Người chịu trách nhiệm chính | Bằng chứng |
+| Activity | Primary owner | Evidence |
 | --- | --- | --- |
-| Mô tả nhu cầu | Requester/service owner | Work item có mục tiêu và tiêu chí nghiệm thu |
-| Viết cấu hình | Engineer | Commit và PR |
-| Tạo plan | CI service identity hoặc operator được cấp quyền | Plan artifact và metadata |
-| Review kỹ thuật | Reviewer | Comment/decision trong PR hoặc hệ thống review |
-| Phê duyệt môi trường | Approver có thẩm quyền | Approval record gắn với artifact |
-| Apply | Deployment pipeline/service identity | Apply run và log |
-| Xác minh sau triển khai | Service owner/operations | Health check, test và cập nhật ticket |
+| Describe need | Requester/service owner | Work item with goal and acceptance criteria |
+| Write configuration | Engineer | Commits and PR |
+| Generate plan | CI service identity or authorized operator | Plan artifact and metadata |
+| Technical review | Reviewer | Comments/decision in PR or review system |
+| Environment approval | Authorized approver | Approval record bound to artifact |
+| Apply | Deployment pipeline/service identity | Apply run and logs |
+| Post-deployment verification | Service owner/operations | Health checks, tests, and ticket update |
 
-Với production, nên tách quyền viết mã, quyền approve và quyền apply theo chính sách. Pipeline có thể tự động apply sau approval nhưng cần bảo đảm approval được xác thực, chưa bị thu hồi và gắn đúng artifact.
+For production, separate code authoring, approval, and apply permissions by policy. Pipelines can auto-apply after approval, provided the approval is verified as authentic, unrevoked, and bound to the exact artifact.
 
-Không chia sẻ credential dùng chung giữa các kỹ sư để “đơn giản hóa” truy vết. Sử dụng danh tính cá nhân cho review và danh tính workload riêng cho pipeline; lưu actor của mỗi thao tác để audit có thể phân biệt người quyết định với hệ thống thực thi.
+Do not share common credentials across engineers to “simplify” tracking. Use individual identities for reviews and dedicated workload identities for pipelines; record the actor of every operation so audits distinguish human decision-makers from executing systems.
 
-## 13. Mẫu manifest liên kết work item, PR, plan và apply
+## 13. Sample Manifest Linking Work Item, PR, Plan, and Apply
 
-Tổ chức có thể lưu metadata triển khai trong hệ thống ticket, CI/CD hoặc kho audit. Ví dụ YAML minh họa:
+Organizations can store deployment metadata in ticketing systems, CI/CD, or audit stores. Illustrative YAML example:
 
 ```yaml
 change:
@@ -292,74 +292,74 @@ verification:
   work_item_updated: true
 ```
 
-Các giá trị là dữ liệu giả lập để minh họa cấu trúc. Trong môi trường thật, dùng định danh và timestamp từ hệ thống; không ghi password, token, access key hoặc giá trị sensitive vào manifest. `backend_ref` chỉ nên chứa định danh an toàn, không chứa thông tin xác thực.
+These values are mock data illustrating the structure. In real environments, use identifiers and timestamps from actual systems; never write passwords, tokens, access keys, or sensitive values into the manifest. `backend_ref` should contain only a safe identifier, never authentication details.
 
-## 14. Các trường hợp cần tạo plan và approval mới
+## 14. Cases Requiring a New Plan and New Approval
 
-Plan đã được review không thể dùng làm sự chấp thuận chung cho mọi thay đổi tiếp theo. Cần tạo plan mới và review lại khi:
+A reviewed plan cannot serve as blanket approval for subsequent changes. Generate a new plan and re-review when:
 
-- Có commit mới làm thay đổi cấu hình Terraform.
-- Provider version hoặc `.terraform.lock.hcl` thay đổi.
-- Bộ biến đầu vào hoặc cấu hình môi trường thay đổi.
-- Backend/workspace hoặc state đích thay đổi.
-- Plan artifact bị thay thế hoặc hash không khớp.
-- Saved plan hết hạn theo chính sách hoặc không còn hợp lệ với state hiện tại.
-- Có thay đổi lớn trong thực tế sau khi plan được tạo.
-- Approval bị thu hồi hoặc phạm vi thay đổi đã được duyệt không còn đúng.
+- A new commit alters Terraform configuration.
+- Provider versions or `.terraform.lock.hcl` change.
+- Input variable sets or environment settings change.
+- Target backend/workspace or state changes.
+- The plan artifact is replaced or its hash mismatches.
+- The saved plan expires per policy or becomes invalid against current state.
+- Significant live changes occur after the plan was generated.
+- Approval is revoked or the approved change scope is no longer accurate.
 
-Nếu chỉ sửa tài liệu PR mà không thay đổi mã nguồn hoặc đầu vào, nhóm có thể giữ nguyên plan nếu chính sách cho phép. Tuy nhiên, cần bảo đảm reviewer vẫn đang xem đúng artifact và nội dung giải thích không che giấu thay đổi kỹ thuật.
+If only PR documentation is edited without changing source code or inputs, teams may keep the existing plan if policy permits. Still, verify reviewers are inspecting the exact artifact and that descriptive text does not mask technical changes.
 
-## 15. Lỗi thường gặp khi liên kết các hệ thống
+## 15. Common Mistakes When Linking Systems
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| PR không có work item ID | Không rõ lý do kinh doanh của thay đổi | Bắt buộc liên kết ticket trong template hoặc policy |
-| Plan không gắn commit SHA | Không biết mã nguồn nào tạo ra plan | Ghi repository, commit và pipeline run vào metadata |
-| Dùng plan của commit cũ | Apply nội dung khác với PR đang review | Tạo plan mới sau mỗi thay đổi mã nguồn liên quan |
-| Chỉ lưu ảnh chụp plan | Thiếu artifact có thể kiểm tra và dùng để apply | Lưu saved plan và bản hiển thị được bảo vệ |
-| Approval không gắn plan hash | Không chứng minh được artifact nào đã được duyệt | Lưu hash và xác minh lại trước apply |
-| Apply tạo plan mới sau approval | Kết quả thực thi có thể khác kế hoạch được review | Apply đúng saved plan đã được phê duyệt |
-| Ticket đóng ngay sau khi plan pass | Chưa chứng minh tài nguyên đã apply và dịch vụ hoạt động | Chỉ hoàn tất sau apply và kiểm tra nghiệm thu |
-| Không lưu apply run ID | Khó truy vết actor và kết quả thực tế | Ghi pipeline run, actor, thời gian và log |
-| Bỏ qua drift | Hạ tầng thực tế lệch khỏi cấu hình mà nhóm không biết | Lập lịch plan/kiểm tra drift và liên kết incident hoặc PR |
-| Đưa plan/state vào comment công khai | Có thể lộ dữ liệu nhạy cảm | Dùng artifact store có kiểm soát quyền và link an toàn |
+| PR lacks a work item ID | Business reason for change is unclear | Require ticket linking via template or policy |
+| Plan is not bound to commit SHA | Unknown which source code generated the plan | Record repository, commit, and pipeline run in metadata |
+| Using a plan from an old commit | Applied content differs from reviewed PR | Regenerate plan after each relevant source change |
+| Saving only a plan screenshot | Lacks inspectable, apply-able artifact | Store protected saved plan and human-readable output |
+| Approval lacks plan hash | Cannot prove which artifact was approved | Record hash and verify before apply |
+| Apply generates a new plan post-approval | Execution result may differ from reviewed plan | Apply the exact approved saved plan |
+| Closing ticket right after plan passes | Does not prove resources applied or service works | Complete only after apply and acceptance checks |
+| Not recording apply run ID | Hard to trace actor and actual outcome | Record pipeline run, actor, timestamp, and logs |
+| Ignoring drift | Live infrastructure diverges from config unnoticed | Schedule drift checks and link incidents or PRs |
+| Pasting plan/state into public comments | Can expose sensitive data | Use access-controlled artifact stores and secure links |
 
-## 16. Quy trình cộng tác thực hành
+## 16. Practical Collaboration Workflow
 
-Một quy trình mẫu cho thay đổi hạ tầng có thể thực hiện như sau:
+A sample workflow for infrastructure changes can proceed as follows:
 
-1. Requester mở work item, mô tả mục tiêu, môi trường, rủi ro và tiêu chí nghiệm thu.
-2. Engineer tạo nhánh, cập nhật HCL và commit với work item ID trong thông điệp hoặc metadata.
-3. Engineer mở PR, liên kết ticket, giải thích phạm vi và nêu các tác động dự kiến.
-4. CI chạy format, validate, policy check và tạo saved plan cho đúng commit/môi trường.
-5. CI lưu plan artifact, bản hiển thị, commit SHA, pipeline run ID và hash.
-6. Reviewer so sánh plan với yêu cầu, kiểm tra security, data, dependency, replacement, destroy và chi phí.
-7. Approver có thẩm quyền chấp thuận đúng artifact; hệ thống lưu danh tính, thời điểm và quyết định.
-8. Pipeline apply tải lại artifact, xác minh hash và chạy `terraform apply tfplan`.
-9. Operations/service owner kiểm tra resource, output, health check và log thực tế.
-10. PR/ticket được cập nhật với apply run ID, kết quả, bằng chứng và các công việc theo dõi.
-11. Nếu phát hiện drift hoặc triển khai một phần, mở incident/ follow-up ticket và liên kết với PR/pipeline gốc.
+1. Requester opens a work item describing the goal, environment, risks, and acceptance criteria.
+2. Engineer creates a branch, updates HCL, and commits with the work item ID in the message or metadata.
+3. Engineer opens a PR, links the ticket, explains scope, and notes expected impacts.
+4. CI runs formatting, validation, policy checks, and generates a saved plan for the exact commit/environment.
+5. CI stores the plan artifact, human-readable output, commit SHA, pipeline run ID, and hash.
+6. Reviewer compares the plan against requirements, checking security, data, dependencies, replacements, destroys, and cost.
+7. Authorized approver approves the exact artifact; the system records identity, timestamp, and decision.
+8. Apply pipeline fetches the artifact, verifies the hash, and runs `terraform apply tfplan`.
+9. Operations/service owner verifies live resources, outputs, health checks, and logs.
+10. PR/ticket is updated with the apply run ID, result, evidence, and follow-up tasks.
+11. If drift or partial deployment occurs, open an incident/follow-up ticket linked to the original PR/pipeline.
 
-Quy trình này có thể được tự động hóa ở các nền tảng khác nhau. Dù công cụ khác nhau, các định danh quan trọng vẫn cần được giữ xuyên suốt và approval phải gắn với plan cụ thể.
+This workflow can be automated across different platforms. Regardless of tooling, key identifiers must be preserved end-to-end and approvals must bind to specific plans.
 
-## 17. Checklist truy vết end-to-end
+## 17. End-to-End Traceability Checklist
 
-- [ ] Work item mô tả mục tiêu, phạm vi, owner và tiêu chí nghiệm thu.
-- [ ] PR liên kết đúng work item và giải thích thay đổi HCL.
-- [ ] Commit SHA của mã nguồn tạo plan được ghi nhận.
-- [ ] Plan gắn với đúng backend, workspace, môi trường và provider lock.
-- [ ] Saved plan và bản hiển thị được lưu ở nơi có kiểm soát quyền.
-- [ ] Reviewer đã kiểm tra thao tác create, update, replace và destroy.
-- [ ] Approval lưu danh tính, thời điểm, quyết định và plan hash.
-- [ ] Apply run sử dụng đúng artifact đã duyệt và xác minh hash.
-- [ ] Apply log lưu actor, thời gian, kết quả và resource liên quan.
-- [ ] Kiểm tra sau triển khai xác nhận trạng thái thực tế và tiêu chí nghiệm thu.
-- [ ] PR/ticket được cập nhật bằng bằng chứng và liên kết tới pipeline.
-- [ ] Drift, lỗi hoặc phần việc còn lại được ghi thành follow-up có liên kết.
-- [ ] Artifact và log nhạy cảm được bảo vệ theo chính sách.
+- [ ] Work item describes goal, scope, owner, and acceptance criteria.
+- [ ] PR links to the exact work item and explains HCL changes.
+- [ ] Commit SHA of the source code generating the plan is recorded.
+- [ ] Plan is bound to the exact backend, workspace, environment, and provider lock.
+- [ ] Saved plan and readable output are stored with access controls.
+- [ ] Reviewers checked create, update, replace, and destroy actions.
+- [ ] Approval records identity, timestamp, decision, and plan hash.
+- [ ] Apply run uses the exact approved artifact and verifies its hash.
+- [ ] Apply logs record actor, timestamp, result, and affected resources.
+- [ ] Post-deployment checks confirm live state and acceptance criteria.
+- [ ] PR/ticket is updated with evidence and pipeline links.
+- [ ] Drift, errors, or remaining work are logged as linked follow-ups.
+- [ ] Sensitive artifacts and logs are protected according to policy.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Liên kết work item, pull request, commit, Terraform plan, approval, apply run và bằng chứng sau triển khai tạo thành chuỗi truy vết đầy đủ cho thay đổi hạ tầng. Ticket giải thích vì sao cần thay đổi; PR cho biết mã nguồn nào được đề xuất; plan cho biết Terraform dự kiến làm gì; approval xác nhận đúng artifact được phép triển khai; apply run và kiểm tra sau triển khai chứng minh điều gì đã xảy ra.
+Linking work items, pull requests, commits, Terraform plans, approvals, apply runs, and post-deployment evidence forms a complete traceability chain for infrastructure changes. The ticket explains why the change is needed; the PR shows the proposed source code; the plan shows what Terraform expects to do; the approval confirms which artifact is authorized to deploy; and the apply run plus post-deployment checks prove what actually happened.
 
-Hãy gắn từng bước với định danh ổn định như ticket ID, PR ID, commit SHA, pipeline run ID và plan hash. Tạo plan lại khi commit hoặc môi trường thay đổi, apply đúng saved plan đã duyệt, ghi nhận actor và kết quả thực tế, đồng thời liên kết drift hoặc sự cố với yêu cầu gốc. Cách làm này giúp nhóm cộng tác minh bạch, điều tra nhanh và kiểm toán được toàn bộ vòng đời của một thay đổi Terraform.
+Tie each step to stable identifiers such as ticket ID, PR ID, commit SHA, pipeline run ID, and plan hash. Regenerate plans when commits or environments change, apply the exact approved saved plan, record actors and actual outcomes, and link drift or incidents back to the original request. Doing so keeps team collaboration transparent, speeds up investigations, and makes the full lifecycle of a Terraform change auditable.

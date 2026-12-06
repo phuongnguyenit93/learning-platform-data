@@ -1,45 +1,45 @@
-# Lựa chọn phạm vi giao dịch theo thao tác nghiệp vụ
+# Choosing transaction scope according to the business operation
 
-Phạm vi giao dịch nên bao quanh những thay đổi dữ liệu phải cùng thành công hoặc cùng thất bại theo nghiệp vụ. Ranh giới này thường nằm tại một thao tác dịch vụ, nơi có đủ ngữ cảnh để phối hợp nhiều mapper call, thay vì được quyết định riêng bởi từng câu SQL.
+A transaction scope should enclose the data changes that must succeed together or fail together according to business rules. This boundary typically sits at a service operation, where there is enough context to coordinate multiple mapper calls, rather than being decided separately by each SQL statement.
 
-Một giao dịch quá hẹp có thể lưu trạng thái dang dở. Một giao dịch quá rộng có thể giữ connection, snapshot hoặc khóa lâu hơn cần thiết. Mục tiêu là xác định đúng đơn vị nguyên tử, rồi giữ phần công việc trong cơ sở dữ liệu tập trung quanh đơn vị đó.
+Too narrow a transaction can persist partial state. Too wide a transaction can hold connections, snapshots, or locks longer than necessary. The goal is to identify the right atomic unit, and then keep database work centered around that unit.
 
-## 1. Bắt đầu từ điều kiện phải luôn đúng
+## 1. Start from the invariant that must always hold
 
-Giả sử hệ thống đăng ký một buổi học có giới hạn chỗ. Một lần đăng ký thành công cần:
+Suppose a system registers enrollments for a course session with limited seats. A successful registration requires:
 
-1. Giảm số chỗ còn lại của buổi học.
-2. Tạo đăng ký cho học viên.
+1. Decreasing remaining seats of the course session.
+2. Creating an enrollment for the student.
 
-Điều kiện cần giữ là:
+The invariant to maintain is:
 
 ```text
-Có đăng ký được xác nhận
-    <-> Phần giữ chỗ tương ứng đã được ghi nhận thành công.
+Confirmed enrollment exists
+    <-> Corresponding seat reservation was successfully recorded.
 ```
 
-Nếu tạo đăng ký thất bại, hệ thống không được giữ việc giảm chỗ. Nếu hết chỗ, hệ thống không được tạo đăng ký xác nhận.
+If creating the enrollment fails, the system must not retain the seat decrement. If no seats remain, the system must not create a confirmed enrollment.
 
-Hai thay đổi này thuộc cùng một đơn vị nguyên tử. Việc chúng nằm ở hai bảng hoặc hai phương thức mapper không phải lý do để chia thành hai transaction.
+These two changes belong to the same atomic unit. The fact that they reside in two tables or two mapper methods is not a reason to split them into two transactions.
 
-Ngược lại, việc tạo một file thống kê sau đó hoặc gửi thông báo xác nhận không mặc nhiên có cùng khả năng rollback với transaction cơ sở dữ liệu. Cần phân loại từng phần việc theo bảo đảm nghiệp vụ thực sự cần.
+Conversely, generating a statistics file afterward or sending a confirmation notification does not inherently share the same rollback capability as the database transaction. Categorize each piece of work according to the business guarantee actually required.
 
-## 2. Những câu hỏi để xác định ranh giới
+## 2. Questions to determine the boundary
 
-| Câu hỏi | Ý nghĩa đối với thiết kế |
+| Question | Design implication |
 | --- | --- |
-| Nếu bước sau thất bại, bước trước có được phép tồn tại không? | Nếu không, chúng cần một cơ chế nguyên tử chung phù hợp |
-| Các thay đổi dùng cùng tài nguyên giao dịch không? | Một local transaction không tự bao phủ các kết nối độc lập hoặc hệ thống khác |
-| Điều kiện nào phải được kiểm tra trên trạng thái hiện tại? | Đặt trong luồng dữ liệu có kiểm soát đồng thời hoặc dựa vào ràng buộc DB |
-| Phần việc nào chỉ là tính toán hoặc kiểm tra định dạng? | Có thể làm trước để rút ngắn thời gian giữ transaction |
-| Có cho phép hoàn tất từng phần không? | Quyết định một transaction lớn hay nhiều đơn vị độc lập |
-| Tác vụ nào diễn ra sau commit? | Cần hợp đồng lỗi/retry riêng cho phần đó |
+| If a later step fails, is the earlier step allowed to remain? | If not, they need an appropriate shared atomic mechanism |
+| Do changes use the same transaction resource? | One local transaction does not automatically cover independent connections or external systems |
+| Which conditions must be checked against current state? | Place inside concurrency-controlled data flow or rely on DB constraints |
+| Which work is purely computation or format validation? | Can be done beforehand to shorten transaction hold time |
+| Is partial completion allowed? | Determines one large transaction vs multiple independent units |
+| Which tasks run after commit? | Requires a separate error/retry contract for that part |
 
-Ranh giới không nên xuất phát từ thói quen “một mapper method một transaction” hoặc “một request HTTP một transaction”. Hai cách đó có thể tình cờ đúng, nhưng không thay việc phân tích điều kiện nghiệp vụ.
+Boundaries should not come from habits like "one mapper method, one transaction" or "one HTTP request, one transaction." Either might happen to be right, but neither replaces analyzing the business conditions.
 
-## 3. Mapper cho thao tác giữ chỗ và tạo đăng ký
+## 3. Mapper for reserving a seat and creating an enrollment
 
-Giả sử bảng `course_session` có `id`, `remaining_seats`; bảng `enrollment` có `id`, `student_id`, `course_session_id`, `status`. Cơ sở dữ liệu có ràng buộc phù hợp, bao gồm tính duy nhất của một đăng ký theo học viên và buổi học nếu nghiệp vụ yêu cầu.
+Suppose table `course_session` has `id`, `remaining_seats`; table `enrollment` has `id`, `student_id`, `course_session_id`, `status`. The database has appropriate constraints, including uniqueness of an enrollment per student and course session if required by business rules.
 
 ```java
 package example.persistence;
@@ -65,11 +65,11 @@ public interface EnrollmentMapper {
 }
 ```
 
-`remaining_seats > 0` nằm trong chính statement giảm chỗ. Điều kiện này giúp thao tác kiểm tra và giảm chỗ diễn ra nguyên tử ở cấp câu lệnh theo cơ chế cơ sở dữ liệu.
+`remaining_seats > 0` sits directly in the seat-decrement statement. This condition lets checking and decrementing happen atomically at statement level under database semantics.
 
-Ràng buộc duy nhất trong DB bảo vệ trường hợp hai yêu cầu đồng thời cùng đăng ký một học viên. Chỉ đặt hai câu lệnh trong transaction không tự làm mọi điều kiện cạnh tranh trở nên đúng; vẫn cần cấu trúc SQL và ràng buộc phù hợp.
+A unique constraint in the DB protects against two concurrent requests enrolling the same student. Putting two statements in a transaction alone does not automatically make all race conditions safe; appropriate SQL structure and constraints are still needed.
 
-## 4. Ranh giới ở service khi dùng Spring
+## 4. Boundary at the service when using Spring
 
 ```java
 package example.service;
@@ -100,15 +100,15 @@ public class EnrollmentService {
 }
 ```
 
-Ví dụ giả định mapper đã được đăng ký, transaction manager và MyBatis dùng data source phù hợp, các bảng hỗ trợ giao dịch và lời gọi đi qua proxy transaction của Spring. Cách kiểm tra số dòng áp dụng cho executor thực thi thông thường.
+The example assumes the mapper is registered, the transaction manager and MyBatis use the appropriate data source, tables support transactions, and calls pass through Spring's transaction proxy. The row-count checks apply to standard execution.
 
-Nếu insert vi phạm ràng buộc duy nhất và ném lỗi runtime qua MyBatis, transaction phải rollback theo cấu hình đang dùng; phần giảm chỗ trước đó không được lưu riêng.
+If insert violates a unique constraint and throws a runtime error through MyBatis, the transaction must roll back per active configuration; the prior seat decrement is not persisted on its own.
 
-Service có đủ ngữ cảnh để biết hai mapper call là một thao tác. Mapper tập trung vào SQL và kiểu dữ liệu, không tự mở một transaction độc lập cho mỗi phần của thao tác này.
+The service has sufficient context to know the two mapper calls form one operation. The mapper focuses on SQL and data types, rather than opening an independent transaction for each part of this operation.
 
-## 5. Cùng ranh giới với MyBatis trực tiếp
+## 5. Same boundary with direct MyBatis
 
-Khi không dùng Spring quản lý transaction, có thể giữ một raw session cho toàn bộ thao tác:
+When not using Spring transaction management, you can hold one raw session for the entire operation:
 
 ```java
 public void enroll(
@@ -136,178 +136,178 @@ public void enroll(
 }
 ```
 
-Đoạn method giả định dùng cơ chế transaction JDBC phù hợp và có import `EnrollmentMapper`. Auto-commit false giữ các thay đổi chờ một quyết định commit chung.
+This method snippet assumes an appropriate JDBC transaction mechanism and an import for `EnrollmentMapper`. Auto-commit false keeps changes pending a single shared commit decision.
 
-Không để `reserveSeat` mở một session riêng và commit, rồi `insertEnrollment` mở session khác. Một method bên ngoài gọi hai helper đó liên tiếp không làm các commit riêng trở lại thành một giao dịch.
+Do not let `reserveSeat` open its own session and commit, and `insertEnrollment` open another session. An outer method calling those two helpers sequentially does not reunite separate commits back into one transaction.
 
-## 6. Phạm vi quá hẹp tạo trạng thái dang dở
+## 6. Too narrow a scope creates partial state
 
-Mẫu sai:
+Incorrect pattern:
 
 ```text
 Transaction A:
-    Giảm chỗ
+    Reserve seat
     Commit
 
 Transaction B:
-    Tạo đăng ký
-    Lỗi
+    Insert enrollment
+    Error
     Rollback
 ```
 
-Kết quả là buổi học mất một chỗ nhưng không có đăng ký mới. Rollback B không hủy được A đã commit.
+The result is that the session loses one seat without a new enrollment. Rolling back B cannot undo A that has already committed.
 
-Các cách vô tình tạo phạm vi hẹp gồm:
+Ways a narrow scope is accidentally created include:
 
-| Cách tổ chức | Nguy cơ |
+| Organization | Risk |
 | --- | --- |
-| Raw session bật auto-commit | Mỗi statement có ranh giới tự động riêng |
-| Mỗi repository/helper tự commit | Service không còn điều khiển được tính nguyên tử chung |
-| Một bước dùng `REQUIRES_NEW` không phù hợp | Bước đó có thể commit dù nghiệp vụ ngoài rollback |
-| Một bước chạy ở worker khác | Không tự tham gia transaction của luồng gọi |
-| Một bước dùng connection/data source khác | Không mặc nhiên thuộc cùng local transaction |
+| Raw session with auto-commit enabled | Each statement has its own automatic boundary |
+| Each repository/helper commits on its own | Service loses control over overall atomicity |
+| A step uses `REQUIRES_NEW` inappropriately | That step can commit even if the outer business operation rolls back |
+| A step runs on another worker | Does not automatically join the calling thread's transaction |
+| A step uses another connection/data source | Does not automatically belong to the same local transaction |
 
-Cần đánh giá ranh giới thực tế, không chỉ nhìn hai câu lệnh có cùng nằm trong một phương thức Java hay không.
+Evaluate the actual boundary, not just whether two statements appear in the same Java method.
 
-## 7. Phạm vi quá rộng giữ tài nguyên lâu
+## 7. Too wide a scope holds resources too long
 
-Một request có thể gồm:
+A request may consist of:
 
 ```text
-Parse dữ liệu
-    -> Kiểm tra định dạng
-    -> Gọi dịch vụ ngoài
-    -> Giữ chỗ và tạo đăng ký
-    -> Tạo tài liệu lớn
-    -> Gửi thông báo
+Parse input
+    -> Validate format
+    -> Call external service
+    -> Reserve seat and insert enrollment
+    -> Generate large document
+    -> Send notification
 ```
 
-Không phải mọi bước đều cần nằm trong transaction DB giữ chỗ. Nếu đặt tất cả vào một method transaction dài, ứng dụng có thể giữ connection và các tài nguyên giao dịch trong khi chờ mạng hoặc thực hiện tính toán nặng.
+Not every step needs to reside inside the DB transaction holding the seat. If all are placed in one long transaction method, the application can hold connections and transaction resources while waiting on the network or performing heavy computation.
 
-Một cách tổ chức rõ hơn:
+A cleaner organization:
 
-1. Trước transaction: kiểm tra định dạng và chuẩn bị dữ liệu thuần tính toán.
-2. Trong transaction: xác nhận những điều kiện phụ thuộc dữ liệu hiện tại và ghi các thay đổi bắt buộc cùng nhau.
-3. Sau transaction: thực hiện phần việc có hợp đồng hoàn tất/retry riêng.
+1. Before the transaction: validate format and prepare purely computational data.
+2. Inside the transaction: verify conditions depending on current data and write required changes together.
+3. After the transaction: execute work that has its own completion/retry contract.
 
-Không chuyển ra ngoài transaction những kiểm tra dữ liệu mà tính đúng đắn phụ thuộc vào việc không bị thay đổi xen kẽ, rồi coi kết quả kiểm tra trước là vẫn hợp lệ. Ví dụ, đọc “còn một chỗ” trước transaction không bảo đảm còn chỗ khi câu insert chạy. Điều kiện cuối cùng phải được bảo vệ bằng SQL, khóa hoặc ràng buộc phù hợp.
+Do not move data checks whose correctness depends on no interleaved modifications outside the transaction and then treat the pre-check result as still valid. For example, reading "one seat left" before the transaction does not guarantee a seat remains when the insert runs. Final conditions must be protected by appropriate SQL, locks, or constraints.
 
-## 8. Side effect ngoài DB cần hợp đồng riêng
+## 8. Off-DB side effects need a separate contract
 
-Nếu gửi xác nhận rồi mới commit, người dùng có thể nhận thông báo cho một đăng ký cuối cùng bị rollback. Nếu commit rồi gửi nhưng việc gửi thất bại, đăng ký vẫn tồn tại dù thông báo chưa hoàn tất.
+If you send confirmation before committing, the user might receive notification for an enrollment that ultimately rolls back. If you commit and then send, yet sending fails, the enrollment exists while notification remains incomplete.
 
-Một transaction cơ sở dữ liệu không tự rollback một yêu cầu mạng đã hoàn thành. Không thể giải quyết điều này chỉ bằng cách kéo dài `@Transactional` quanh lời gọi bên ngoài.
+A database transaction does not automatically roll back an already completed network request. This cannot be solved simply by stretching `@Transactional` around the external call.
 
-Khi việc phát thông báo phải đáng tin cậy, có thể lưu một bản ghi outbox cùng transaction với đăng ký:
+When emitting notifications must be reliable, you can persist an outbox record in the same transaction as the enrollment:
 
 ```text
-Transaction đăng ký:
-    Giảm chỗ
-    Tạo enrollment
-    Ghi ý định phát sự kiện vào outbox
+Enrollment transaction:
+    Decrease seat
+    Insert enrollment
+    Write event emission intent to outbox
     Commit
 
 Worker:
-    Đọc outbox
-    Thực hiện phát sự kiện
-    Theo dõi trạng thái / retry
+    Read outbox
+    Publish event
+    Track status / retry
 ```
 
-Tính nguyên tử ở đây là đăng ký và ý định phát sự kiện cùng được lưu. Worker vẫn cần chính sách retry và xử lý trùng; outbox không mặc nhiên làm hệ thống bên ngoài thực hiện đúng một lần.
+Atomicity here means the enrollment and the intent to emit the event are persisted together. The worker still needs a retry policy and duplicate handling; an outbox does not automatically make external systems execute exactly once.
 
-Nếu chỉ dùng một callback sau commit mà không có ý định được lưu bền vững, vẫn cần hiểu chuyện gì xảy ra khi process dừng trước khi callback hoàn tất. Chọn cơ chế theo yêu cầu nghiệp vụ thực tế.
+If using only a post-commit callback without persisting intent durably, you still need to understand what happens if the process stops before the callback finishes. Choose the mechanism based on actual business requirements.
 
-## 9. Propagation ảnh hưởng phạm vi như thế nào?
+## 9. How does propagation affect scope?
 
-Trong Spring, các chế độ propagation giúp quy định cách một lời gọi tham gia hoặc tạo transaction:
+In Spring, propagation modes govern how a call joins or creates transactions:
 
-| Chế độ | Ý nghĩa thường gặp | Điểm cần cân nhắc |
+| Mode | Common meaning | Considerations |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện có hoặc tạo mới nếu chưa có | Các phần tham gia không có commit độc lập với transaction chung |
-| `REQUIRES_NEW` | Tạo transaction độc lập, tạm ngưng transaction ngoài theo cơ chế quản lý | Có thể commit dù phần ngoài rollback; có thể cần thêm connection |
-| `NESTED` | Có thể dùng savepoint trong transaction hiện có khi manager/tài nguyên hỗ trợ | Không phải một commit độc lập; phụ thuộc khả năng hỗ trợ |
+| `REQUIRED` | Joins existing transaction or creates a new one if none exists | Participants have no commit independent from the shared transaction |
+| `REQUIRES_NEW` | Creates an independent transaction, suspending the outer transaction per manager mechanism | Can commit even if outer part rolls back; may require an extra connection |
+| `NESTED` | Can use savepoints inside an existing transaction when supported by manager/resource | Not an independent commit; depends on support |
 
-Đối với hai bước giữ chỗ và tạo đăng ký cần nguyên tử, tách một bước thành `REQUIRES_NEW` thường phá vỡ yêu cầu đó.
+For the two steps of reserving a seat and creating an enrollment that require atomicity, splitting one step into `REQUIRES_NEW` usually breaks that requirement.
 
-Một log bắt buộc tồn tại ngay cả khi nghiệp vụ chính thất bại có thể có hợp đồng transaction khác. Tuy nhiên, quyết định này phải xuất phát từ yêu cầu lưu log và quan hệ dữ liệu; không dùng `REQUIRES_NEW` như cách mặc định để tránh lỗi rollback ở mọi nơi.
+An audit log that must persist even when the main business operation fails may have a different transaction contract. However, that decision must come from logging requirements and data relationships; do not use `REQUIRES_NEW` as a default workaround to avoid rollback errors everywhere.
 
-Trong chế độ proxy thông thường, một method gọi nội bộ một method khác trên cùng instance không tự bảo đảm annotation transaction ở method được gọi có hiệu lực như khi đi qua proxy. Kiểm thử phải xác nhận hành vi thực tế của luồng gọi.
+In standard proxy mode, a method internally calling another method on the same instance does not guarantee transaction annotations on the target method take effect as they would through the proxy. Tests must verify the actual behavior of the call flow.
 
-## 10. Ngoại lệ và kết quả nghiệp vụ quyết định rollback
+## 10. Exceptions and business outcomes decide rollback
 
-Một thao tác có thể thất bại mà không có SQL exception. `reserveSeat` trả `0` dòng là một ví dụ. Service cần biến kết quả đó thành một kết thúc nghiệp vụ phù hợp và không tiếp tục tạo đăng ký.
+An operation can fail without an SQL exception. `reserveSeat` returning `0` rows is an example. The service must turn that outcome into an appropriate business termination and not proceed to create the enrollment.
 
-Nếu bắt lỗi rồi trả thành công hoặc một giá trị bình thường, transaction manager có thể không nhận tín hiệu rollback như người viết mong muốn. Với Spring mặc định, ngoại lệ runtime và checked exception còn có quy tắc rollback khác nhau; cần cấu hình đúng khi checked exception biểu diễn thất bại cần hủy transaction.
+If catching an error and returning success or a normal value, the transaction manager may not receive the rollback signal the author intended. With Spring defaults, runtime exceptions and checked exceptions also have different rollback rules; configure properly when checked exceptions represent failures requiring transaction cancellation.
 
-Không thêm một khối catch chỉ để ghi log rồi tiếp tục commit phần dữ liệu trước đó. Nếu API cần trả một đối tượng kết quả thay vì ném ngoại lệ, cơ chế đánh dấu/kết thúc transaction phải được thiết kế rõ tương ứng.
+Do not add a catch block just to log and continue committing earlier data. If an API must return a result object instead of throwing an exception, the transaction marking/termination mechanism must be explicitly designed accordingly.
 
-Phạm vi transaction không kết thúc ở một chỗ “không có ngoại lệ”; nó kết thúc khi ứng dụng đã xác nhận mọi điều kiện cần thiết để lưu cả đơn vị công việc.
+A transaction scope does not end at a point with "no exceptions"; it ends when the application has confirmed all conditions required to persist the entire unit of work.
 
-## 11. Nhiều thao tác đọc có cần một transaction không?
+## 11. Do multiple read operations need a transaction?
 
-Với một SELECT đơn lẻ, phạm vi yêu cầu có thể nhỏ. Với báo cáo gồm nhiều SELECT cần phản ánh một trạng thái nhất quán, nên đánh giá giao dịch và isolation cho toàn bộ tập đọc.
+For a single SELECT, the required scope may be small. For a report involving multiple SELECTs that must reflect a consistent state, evaluate a transaction and isolation for the entire read set.
 
-Tuy nhiên, chỉ đặt nhiều SELECT vào một transaction không tự cho chúng cùng snapshot ở mọi mức isolation. Cache MyBatis còn có thể làm một số lần đọc không tới cơ sở dữ liệu.
+However, merely placing multiple SELECTs in a transaction does not automatically give them the same snapshot at every isolation level. MyBatis caching can also prevent some reads from hitting the database.
 
-Cần xác định trước báo cáo có chấp nhận trạng thái thay đổi trong lúc chạy hay không, rồi chọn scope và mức nhất quán phù hợp. `readOnly` thể hiện ý định đọc theo cơ chế transaction manager; nó không thay thế isolation hoặc hợp đồng dữ liệu của báo cáo.
+Determine beforehand whether the report tolerates state changing mid-run, then choose the appropriate scope and consistency level. `readOnly` expresses read intent per transaction manager mechanisms; it does not replace isolation or the report's data contract.
 
-Không mở transaction dài qua nhiều lần người dùng tương tác với giao diện chỉ để giữ một đối tượng “đang chỉnh sửa”. Thay vào đó, thường cần kiểm soát phiên bản hoặc kiểm tra xung đột tại thời điểm lưu.
+Do not hold a transaction open across multiple user UI interactions just to keep an object "under edit." Instead, you typically need version control or conflict detection at save time.
 
-## 12. Tác vụ lớn: một transaction hay chia lô?
+## 12. Large jobs: one transaction or chunked?
 
-Một tác vụ import một triệu dòng đặt ra câu hỏi nghiệp vụ: có cho phép một phần hoàn tất hay không?
+An import job of one million rows raises a business question: is partial completion allowed?
 
-| Yêu cầu | Hướng tổ chức cần cân nhắc |
+| Requirement | Organization to consider |
 | --- | --- |
-| Mỗi bản ghi độc lập, cho phép lỗi từng phần | Transaction theo bản ghi hoặc lô hợp lý, có trạng thái kết quả |
-| Mỗi nhóm dữ liệu phải cùng thành công | Transaction theo nhóm nghiệp vụ |
-| Toàn bộ dữ liệu chỉ được công bố khi hợp lệ | Có thể dùng vùng staging và một bước kích hoạt/công bố có kiểm soát |
-| Tất cả thay đổi trực tiếp phải nguyên tử | Cần một thiết kế transaction đáp ứng yêu cầu, đồng thời đánh giá chi phí và giới hạn |
+| Each record independent, partial errors allowed | Transaction per record or reasonable chunk, with outcome status |
+| Each group of data must succeed together | Transaction per business group |
+| Entire dataset published only when valid | Possibly use staging area and a controlled activation/publish step |
+| All direct changes must be atomic | Needs a transaction design meeting the requirement, while evaluating cost and limits |
 
-Không tự chia nhỏ rồi commit từng lô nếu người dùng yêu cầu “tất cả hoặc không gì” mà chưa có cơ chế giữ đúng ý nghĩa công bố. Chia lô thay đổi hợp đồng rollback.
+Do not unilaterally split and commit per chunk if users require "all or nothing" without a mechanism preserving publication semantics. Chunking changes the rollback contract.
 
-Ngược lại, một transaction rất lớn có thể giữ khóa/tài nguyên lâu và tốn chi phí rollback. Thiết kế staging có thể tách phần nhập vật lý khỏi thời điểm dữ liệu trở thành trạng thái nghiệp vụ được công bố, nhưng cần các quy tắc trạng thái và dọn dữ liệu rõ ràng.
+Conversely, a very large transaction can hold locks/resources for a long time and incur heavy rollback costs. A staging design can separate physical ingestion from when data becomes published business state, but requires clear state rules and cleanup.
 
-`ExecutorType.BATCH` là cách tổ chức thực thi câu lệnh, không tự quyết định đơn vị nghiệp vụ. Flush batch không đồng nghĩa commit; commit từng batch cũng không còn là một transaction nguyên tử cho toàn bộ tác vụ.
+`ExecutorType.BATCH` is a way of organizing statement execution, not automatically determining the business unit. Flushing a batch does not mean committing; committing per batch is no longer one atomic transaction for the entire job.
 
-## 13. Nhiều data source và các bước chạy song song
+## 13. Multiple data sources and parallel steps
 
-Một local transaction thông thường quản lý tài nguyên mà transaction manager được cấu hình cho nó. Hai data source hoặc hai transaction độc lập không tự cùng rollback chỉ vì xuất hiện dưới một annotation ở method ngoài.
+A standard local transaction manages the resource its transaction manager is configured for. Two data sources or two independent transactions do not automatically roll back together just because they appear under an annotation on an outer method.
 
-Nếu nghiệp vụ vượt nhiều tài nguyên, cần chọn một mô hình phối hợp phù hợp, chẳng hạn transaction phân tán khi môi trường hỗ trợ hoặc một workflow có bước bù và trạng thái rõ ràng. Bước bù là một hành động nghiệp vụ mới, không phải khả năng quay thời gian của rollback trên mọi hệ thống.
+If a business operation spans multiple resources, select an appropriate coordination model, such as distributed transactions when supported by the environment or a workflow with compensating steps and explicit state. A compensating step is a new business action, not rollback's time-reversal across all systems.
 
-Tương tự, nhiều worker mỗi người mở một session riêng tạo nhiều đơn vị độc lập. Đợi tất cả future hoàn tất không ghép các commit của chúng thành một commit chung.
+Similarly, multiple workers each opening their own session create multiple independent units. Waiting for all futures to finish does not merge their commits into one shared commit.
 
-Có thể song song hóa tính toán trước khi ghi, nhưng không chia sẻ một raw `SqlSession` giữa worker để cố giữ “cùng transaction”. Raw session không an toàn cho nhiều luồng dùng chung và quyền sở hữu connection/commit sẽ trở nên không rõ ràng.
+You can parallelize computation before writing, but do not share one raw `SqlSession` among workers to try to stay in "the same transaction." A raw session is not thread-safe for sharing and connection/commit ownership becomes ambiguous.
 
-## 14. Giảm thời gian transaction mà vẫn giữ đúng nghiệp vụ
+## 14. Shortening transaction duration while preserving business correctness
 
-Những cách thường có ích:
+Commonly helpful practices:
 
-- Kiểm tra định dạng, parse dữ liệu và tính toán thuần trước khi mở phần truy cập dữ liệu cần nguyên tử.
-- Dùng câu SQL nguyên tử và ràng buộc DB để bảo vệ các điều kiện cạnh tranh.
-- Chỉ lấy và khóa những dữ liệu cần cho quyết định hiện tại.
-- Tránh chờ dịch vụ ngoài trong lúc đang giữ transaction nếu không có lý do nghiệp vụ cụ thể.
-- Khi retry là cần thiết, retry toàn bộ đơn vị công việc với định danh phù hợp.
+- Validate format, parse inputs, and perform pure computations before opening the data-access section requiring atomicity.
+- Use atomic SQL statements and DB constraints to protect race conditions.
+- Fetch and lock only the data needed for the current decision.
+- Avoid waiting on external services while holding a transaction unless there is a specific business reason.
+- When retries are needed, retry the entire unit of work with appropriate identification.
 
-Không rút ngắn bằng cách commit sớm phần bắt buộc phải cùng rollback. Đó là thay đổi tính đúng đắn, không chỉ tối ưu thời gian giữ connection.
+Do not shorten a transaction by committing early parts that must roll back together. That alters correctness, not merely connection hold time.
 
-Cũng không giả định mọi lỗi kết nối lúc commit nghĩa là không có dữ liệu nào được lưu. Thiết kế idempotency và đối chiếu kết quả có thể cần thiết để xử lý yêu cầu lặp sau những kết quả commit chưa rõ với caller.
+Nor should you assume every commit-time connection error means no data was saved. Idempotency design and result reconciliation may be needed to handle repeated requests after outcomes ambiguous to the caller.
 
-## 15. Kiểm thử ranh giới transaction
+## 15. Testing transaction boundaries
 
-Với ví dụ đăng ký, nên có các kiểm thử tích hợp:
+For the enrollment example, integration tests should cover:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Giữ chỗ và insert đều thành công | Có đăng ký và số chỗ giảm đúng một |
-| Hết chỗ | Không có đăng ký mới |
-| Insert lỗi sau khi đã giảm chỗ | Số chỗ được phục hồi nhờ rollback |
-| Đăng ký trùng | Ràng buộc được giữ và không mất thêm chỗ |
-| Hai yêu cầu tranh chỗ cuối | Không tạo quá số đăng ký hợp lệ cho phép |
-| Worker thông báo thất bại | Trạng thái DB và outbox tuân theo hợp đồng đã chọn |
-| Có propagation lồng nhau | Commit/rollback độc lập hoặc chung đúng như thiết kế |
+| Seat reservation and insert both succeed | Enrollment exists and seat count decreased by exactly one |
+| No seats left | No new enrollment |
+| Insert fails after seat decrement | Seat count restored via rollback |
+| Duplicate enrollment | Constraint holds and no extra seat is lost |
+| Two requests contend for last seat | Does not create more valid enrollments than allowed |
+| Notification worker fails | DB state and outbox follow chosen contract |
+| Nested propagation present | Independent or shared commit/rollback matches design |
 
-Đọc kết quả đã lưu bằng một session/transaction khác khi phù hợp để tránh chỉ quan sát local cache. Với Spring, đi qua service proxy thật; gọi trực tiếp một object tự `new` không xác minh được annotation transaction.
+Read persisted results using another session/transaction when appropriate to avoid observing only local cache. With Spring, go through the real service proxy; calling a manually `new`-ed object directly does not verify transaction annotations.
 
-Một đơn vị nghiệp vụ đúng ranh giới phải có kết quả rõ cả khi thành công lẫn khi lỗi xuất hiện giữa các bước. Giữ những thay đổi bắt buộc nguyên tử trong cùng phạm vi, tách phần việc có hợp đồng độc lập và kiểm thử tại các điểm thất bại đó để bảo đảm transaction phản ánh đúng nghiệp vụ.
+A properly bounded business unit must have clear outcomes both on success and when errors appear mid-way. Keep mandatory atomic changes in the same scope, separate work with independent contracts, and test at those failure points to ensure the transaction accurately reflects business rules.

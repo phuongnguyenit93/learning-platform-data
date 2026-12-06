@@ -1,86 +1,86 @@
-# Phản hồi do máy chủ gốc tạo và phản hồi do trung gian tạo
+# Origin-Generated Responses vs. Intermediary-Generated Responses
 
-Client gửi `GET /v1/products/42` và nhận `HTTP/1.1 200 OK`. Ta thường nói “server trả `200`”, nhưng trong hệ thống thật, **server nào** đã quyết định trả mã đó? Đó có thể là **máy chủ gốc** (*origin server*) xử lý tài nguyên, hoặc một **thành phần trung gian** như reverse proxy, API gateway, CDN, HTTP cache hay lớp bảo vệ WAF.
+A client sends `GET /v1/products/42` and receives `HTTP/1.1 200 OK`. People often say "the server returned `200`," yet in real systems, **which server** actually decided to return that code? It could be the **origin server** handling the resource, or an **intermediary** such as a reverse proxy, API gateway, CDN, HTTP cache, or WAF layer.
 
-Phân biệt nguồn tạo phản hồi rất quan trọng khi gặp những tình huống tưởng như mâu thuẫn:
+Distinguishing the source of a response is critical when encountering seemingly contradictory situations:
 
-- API origin hoạt động bình thường, nhưng người dùng nhận `502 Bad Gateway` vì reverse proxy không đọc được phản hồi upstream.
-- Origin có phiên bản dữ liệu mới, nhưng client vẫn nhìn thấy `200 OK` với bản cũ được cache phục vụ.
-- Request bị WAF chặn bằng `403 Forbidden` **trước khi đến origin**, nên log ứng dụng không có request đó.
-- Origin tạo `301 Moved Permanently`, nhưng gateway sửa `Location` sai host khiến client đi nhầm địa chỉ.
-- Origin đã thực hiện `POST`, nhưng gateway hết thời gian chờ rồi trả `504 Gateway Timeout`; client **không được kết luận** thao tác chắc chắn chưa xảy ra.
+- The origin API is healthy, yet users receive `502 Bad Gateway` because the reverse proxy could not read an upstream response.
+- The origin has a newer version of the data, yet clients still see `200 OK` with stale data served from a cache.
+- A request is blocked by a WAF with `403 Forbidden` **before reaching the origin**, so application logs show nothing.
+- The origin emits `301 Moved Permanently`, yet the gateway rewrites `Location` with the wrong host, sending clients to the wrong address.
+- The origin executed a `POST`, yet the gateway timed out and returned `504 Gateway Timeout`; the client **must not conclude** the operation definitely did not happen.
 
-Bài học thuộc chương **Phản hồi HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu là đọc chính xác đường đi request–response từ URL, method, status, headers, body, phiên bản giao thức đến kết nối; phân tích cache, redirect, content negotiation và lỗi truyền tải **qua nhiều chặng**, thay vì mặc định tất cả response đều do ứng dụng cuối cùng tạo.
+This lesson belongs to the **HTTP Responses** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The goal is to trace the request–response path accurately across URL, method, status, headers, body, protocol version, and connections; analyzing caching, redirects, content negotiation, and transport errors **across multiple hops**, rather than assuming every response comes from the final application.
 
-## 1. Các vai trò trong một hành trình HTTP
+## 1. Roles Along an HTTP Journey
 
-Hãy hình dung một website hoặc API chạy sau hạ tầng phân phối:
+Picture a website or API running behind delivery infrastructure:
 
 ```mermaid
 flowchart LR
     C["Client / browser / SDK"] --> E["CDN edge / reverse proxy"]
     E --> W["WAF / API gateway"]
-    W --> O["Origin / ứng dụng"]
-    O --> D["Database / dịch vụ nghiệp vụ"]
+    W --> O["Origin / application"]
+    O --> D["Database / business services"]
     O --> W
     W --> E
     E --> C
 ```
 
-Đường đi thực tế có thể có thêm load balancer, service mesh, forward proxy hoặc một số lớp được gộp lại. Không phải request nào cũng đến đủ mọi chặng; cache hit hoặc WAF block có thể khiến luồng **dừng sớm**.
+Real paths may include extra load balancers, service meshes, forward proxies, or merged layers. Not every request visits every hop; a cache hit or WAF block can **short-circuit** the flow early.
 
-### 1.1. Máy chủ gốc (*origin server*)
+### 1.1. The Origin Server
 
-**Origin** là thành phần chịu trách nhiệm đưa ra phản hồi có thẩm quyền cho tài nguyên đích theo ngữ nghĩa HTTP, ví dụ ứng dụng triển khai `GET /v1/products/42`. Origin có thể:
+The **origin** is the component responsible for producing authoritative responses for the target resource under HTTP semantics—for example, the application implementing `GET /v1/products/42`. The origin can:
 
-- Trả `200 OK` kèm JSON của sản phẩm.
-- Trả `201 Created` sau khi tạo đơn hàng.
-- Trả `404 Not Found` khi tài nguyên không tồn tại hoặc không được tiết lộ.
-- Trả `409 Conflict` khi request xung đột trạng thái.
-- Trả `304 Not Modified` cho conditional GET/HEAD khi validator phù hợp.
+- Return `200 OK` with the product's JSON.
+- Return `201 Created` after creating an order.
+- Return `404 Not Found` when a resource does not exist or must not be disclosed.
+- Return `409 Conflict` when a request conflicts with current state.
+- Return `304 Not Modified` for conditional GET/HEAD when validators match.
 
-Origin không đồng nghĩa với cơ sở dữ liệu. Một ứng dụng có thể đóng vai trò origin dù nó gọi thêm nhiều dịch vụ nội bộ để tạo kết quả.
+Origin does not mean "database." An application acts as the origin even when it calls multiple internal services to build its result.
 
-### 1.2. Thành phần trung gian (*intermediary*)
+### 1.2. Intermediaries
 
-Một số kiểu trung gian phổ biến:
+Common intermediary types:
 
-| Thành phần | Vai trò thường gặp | Có thể tạo response trước khi đến origin không? |
+| Component | Typical role | Can it generate a response before reaching origin? |
 |---|---|---|
-| **Forward proxy** | Đại diện cho client khi truy cập mạng ngoài | Có: ví dụ chính sách truy cập hoặc yêu cầu proxy authentication |
-| **Reverse proxy** | Nhận request bên ngoài rồi chuyển tới origin | Có: `502`, `504`, redirect hoặc trang lỗi cấu hình |
-| **API gateway** | Định tuyến, xác thực, hạn mức, quản lý API | Có: `401`/`403`/`429`/`503` tùy chính sách |
-| **CDN edge** | Phục vụ nội dung gần client, cache và bảo vệ | Có: cache hit, redirect, chặn truy cập hoặc lỗi edge |
-| **HTTP cache** | Lưu và tái sử dụng phản hồi được phép cache | Có thể phục vụ response từ bản lưu hoặc xử lý yêu cầu có điều kiện |
-| **WAF** | Lọc request theo chính sách bảo vệ | Có: thường là `403` hoặc phản hồi chặn riêng |
-| **Service mesh proxy** | Truyền request giữa dịch vụ, quản lý timeout/retry | Có: response lỗi khi không tới được upstream |
+| **Forward proxy** | Acts on behalf of the client accessing external networks | Yes: e.g., access policy blocks or proxy authentication challenges |
+| **Reverse proxy** | Accepts external requests and forwards them to origin | Yes: `502`, `504`, redirects, or configured error pages |
+| **API gateway** | Routing, authentication, rate limiting, API management | Yes: `401`/`403`/`429`/`503` per policy |
+| **CDN edge** | Serves content close to clients, caches, and protects | Yes: cache hits, redirects, access blocks, or edge errors |
+| **HTTP cache** | Stores and reuses cacheable responses | Can serve stored responses or handle conditional requests |
+| **WAF** | Filters requests per security policies | Yes: typically `403` or custom block responses |
+| **Service mesh proxy** | Relays service-to-service traffic, manages timeouts/retries | Yes: error responses when upstream cannot be reached |
 
-Một sản phẩm có thể thực hiện **nhiều vai trò cùng lúc**: CDN vừa là reverse proxy, cache vừa là thành phần bảo vệ. Không phân loại một response chỉ dựa trên tên nhà cung cấp.
+A single product can perform **multiple roles simultaneously**: a CDN can act as reverse proxy, cache, and security layer. Never classify a response based purely on a vendor name.
 
-### 1.3. Đừng nhầm forward, generate và serve from cache
+### 1.3. Do Not Confuse Forwarded, Generated, and Served from Cache
 
-Đối với một phản hồi mà client nhìn thấy, hãy đặt ba câu hỏi khác nhau:
+For any response observed by a client, ask three distinct questions:
 
-1. **Ai tạo status, headers và body ban đầu?** Origin hay một trung gian?
-2. **Ai gửi response cho client ở chặng cuối?** Có thể luôn là proxy gần client, dù nội dung do origin tạo.
-3. **Có liên hệ tới origin trong request này không?** Cache hit có thể không cần; cache miss hoặc revalidation có thể cần.
+1. **Who originally created the status, headers, and body?** The origin or an intermediary?
+2. **Who transmitted the response to the client on the last hop?** This might always be the edge proxy, even for origin-created content.
+3. **Was the origin contacted during this specific request?** A cache hit may skip it; a cache miss or revalidation may contact it.
 
-Ví dụ: CDN trả cho client body JSON được origin tạo hôm trước. CDN là **bên gửi response hiện tại**, nhưng dữ liệu có **nguồn gốc từ origin** và đang được **phục vụ từ cache**. Gọi mọi cache hit là “origin vừa trả 200” là không chính xác; gọi toàn bộ body là “CDN tự tạo dữ liệu nghiệp vụ” cũng sai.
+For example, a CDN sends the client a JSON body generated by the origin yesterday. The CDN is **the sender of the current response**, yet the data **originated at the origin** and is being **served from cache**. Calling every cache hit "the origin just returned 200" is inaccurate; claiming "the CDN invented the business data itself" is also wrong.
 
-## 2. Bốn kiểu đường đi phản hồi cốt lõi
+## 2. Four Core Response Path Patterns
 
-| Tình huống | Origin có được hỏi trong request hiện tại? | Ai quyết định response client nhận? | Ví dụ |
+| Scenario | Was origin contacted on this request? | Who decides the response the client gets? | Example |
 |---|---|---|---|
-| **Origin trực tiếp** | Có | Origin tạo phản hồi, client nhận trực tiếp | `200 application/json` |
-| **Origin được proxy chuyển tiếp** | Có | Origin tạo kết quả, proxy chuyển tiếp và có thể chỉnh một số headers | `201 Created` qua gateway |
-| **Cache hit** | Thường không | Cache phục vụ representation đã lưu theo quy tắc cache | `200 OK` kèm `Age`/`Cache-Status` |
-| **Trung gian tự sinh response** | Có thể không, hoặc đã thử upstream nhưng thất bại | Gateway/proxy/CDN/WAF tự quyết định status và body | `403` do WAF, `502`/`504` do gateway |
+| **Direct origin** | Yes | Origin creates response, client receives directly | `200 application/json` |
+| **Origin forwarded through proxy** | Yes | Origin produces outcome; proxy forwards and may adjust certain headers | `201 Created` via gateway |
+| **Cache hit** | Typically no | Cache serves stored representation per caching rules | `200 OK` with `Age`/`Cache-Status` |
+| **Intermediary-generated response** | Either no, or tried upstream and failed | Gateway/proxy/CDN/WAF decides status and body | `403` from WAF, `502`/`504` from gateway |
 
-Chính vì vậy, **status code đơn lẻ không chứng minh nguồn tạo response**. Một `404` có thể do origin, gateway định tuyến không ra endpoint, WAF chủ động che giấu tài nguyên hoặc cache đang phục vụ bản `404` được phép lưu.
+For this reason, **a status code alone does not prove who generated the response**. A `404` could come from the origin, a gateway failing to match a route, a WAF concealing resources, or a cache serving a cached `404`.
 
-### 2.1. Cùng status 200 nhưng hành trình khác nhau
+### 2.1. Same 200 Status, Different Journeys
 
-Giả sử origin có API:
+Suppose the origin exposes an API:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -96,7 +96,7 @@ Connection: close
 {"id":42,"price":125000}
 ```
 
-Một reverse proxy/cache có thể lưu phản hồi hợp lệ đó. Request tương tự đến sau có thể nhận:
+A reverse proxy/cache can validly store that response. A subsequent identical request may receive:
 
 ```http
 HTTP/1.1 200 OK
@@ -111,13 +111,13 @@ Connection: close
 {"id":42,"price":125000}
 ```
 
-Ở lần sau, origin **có thể không nhận request mới nào**. Body và ETag bắt nguồn từ representation lưu trước; cache gửi response và bổ sung metadata. Hai `200` có cùng dữ liệu và cùng ngữ nghĩa ứng dụng nhưng **khác đường đi vận hành**.
+On the second request, the origin **may receive no new request at all**. The body and ETag stem from the previously stored representation; the cache serves the response and adds metadata. Both `200`s carry the same data and application semantics while taking **different operational paths**.
 
-Các trường `Age`, `Cache-Status` và `Via` trong ví dụ chỉ minh họa **khi tầng cache/proxy được cấu hình cung cấp chúng**. Không phải response qua CDN nào cũng có đủ cả ba.
+`Age`, `Cache-Status`, and `Via` in this example merely illustrate **when the cache/proxy tier is configured to emit them**. Not every CDN response includes all three.
 
-### 2.2. Một lỗi do trung gian sinh ra
+### 2.2. An Error Generated by an Intermediary
 
-Origin có thể đang quá tải hoặc không phản hồi trong thời hạn. Gateway trả:
+If the origin is overloaded or fails to respond in time, the gateway returns:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -135,21 +135,21 @@ Connection: close
 }
 ```
 
-Ở đây gateway là **bên tạo response `504`**. Không thể suy ra origin cũng đã trả `504`, hoặc origin chưa xử lý gì: có thể gateway đã gửi request đi và **chờ quá lâu**. Ngoài ra, không phải gateway nào cũng dùng Problem Details; nhiều sản phẩm trả HTML hoặc body rỗng.
+Here, the gateway **generated the `504` response**. You cannot infer the origin also returned `504`, nor that the origin processed nothing: the gateway may have forwarded the request and **waited too long**. Furthermore, not all gateways use Problem Details; many emit HTML or empty bodies.
 
-## 3. Phản hồi do origin tạo nhưng đi qua trung gian
+## 3. Origin-Generated Responses Passing Through Intermediaries
 
-Khi proxy chuyển tiếp phản hồi origin, nội dung nhìn thấy không nhất thiết giống **từng byte header** ban đầu:
+When a proxy forwards an origin response, what the client sees is not necessarily **byte-for-byte identical in headers** to what the origin emitted:
 
-- Proxy có thể thêm `Via`, thông tin cache, mã correlation hoặc security headers.
-- Proxy có thể loại bỏ/điều chỉnh những **hop-by-hop fields** không phù hợp qua chặng tiếp theo.
-- Gateway có thể chuyển đổi phiên bản HTTP ở hai bên, ví dụ client nói HTTP/2 nhưng upstream nói HTTP/1.1.
-- Một số proxy có thể nén/giải nén hoặc biến đổi representation nếu được phép và cấu hình như vậy.
-- Reverse proxy có thể điều chỉnh URI bên ngoài trong `Location` hoặc cookie attributes theo cấu hình.
+- Proxies may add `Via`, cache status headers, correlation IDs, or security headers.
+- Proxies remove/adjust **hop-by-hop fields** inappropriate across the next leg.
+- Gateways may translate HTTP versions between sides—for instance, HTTP/2 toward the client and HTTP/1.1 toward upstream.
+- Some proxies may compress/decompress or transform representations when permitted and configured.
+- Reverse proxies may rewrite external URIs in `Location` or cookie attributes per configuration.
 
-Tuy nhiên, proxy **không được** tùy tiện thay đổi ngữ nghĩa của response: status, representation metadata, validator và framing phải được xử lý theo quy tắc HTTP. “Chạy qua proxy” không có nghĩa mọi thay đổi đều hợp lệ.
+However, proxies **must not** arbitrarily alter response semantics: status, representation metadata, validators, and framing must obey HTTP rules. "Going through a proxy" does not legitimize arbitrary mutations.
 
-### 3.1. Ví dụ hai chặng HTTP có phiên bản khác nhau
+### 3.1. Example: Two HTTP Hops with Different Versions
 
 ```text
 Client --HTTP/2--> Gateway --HTTP/1.1--> Origin
@@ -165,25 +165,25 @@ Gateway -> Client:
   ...                   (HTTP/2 HEADERS/DATA frames)
 ```
 
-Trong HTTP/1.1 có **status line** và cách xác định content theo framing của phiên bản này. HTTP/2/HTTP/3 có `:status`, truyền các trường qua frames, **không có HTTP/1.1 reason phrase trên wire**. Khác biệt hình thức này **không chứng minh** response do gateway tự sinh; nó có thể chỉ là được chuyển tiếp qua các phiên bản HTTP.
+HTTP/1.1 uses a **status line** and version-specific message framing. HTTP/2 and HTTP/3 use `:status`, send headers/bodies via frames, and **carry no HTTP/1.1 reason phrase on the wire**. This structural difference **does not prove** the gateway generated the response itself; it may simply be forwarding across HTTP versions.
 
-### 3.2. Kết nối mạng không phải nguồn gốc response
+### 3.2. Network Connections Do Not Define Response Origin
 
-Một request đã đi tới gateway có thể không tạo kết nối TCP/TLS mới tới origin vì gateway **tái sử dụng upstream connection**. Ngược lại, gateway cũng có thể mở nhiều kết nối nội bộ. Tương tự, client có thể tái sử dụng một kết nối HTTP/2 với CDN cho nhiều request.
+A request reaching a gateway might not open a new TCP/TLS connection to the origin because the gateway **reuses pooled upstream connections**. Conversely, a gateway might open multiple internal connections. Similarly, a client can reuse one HTTP/2 connection to a CDN across many requests.
 
-Để chẩn đoán, phân biệt:
+For diagnosis, separate:
 
-- **Client ↔ gateway:** DNS/TLS/HTTP version, timeout, status nhận được.
-- **Gateway ↔ origin:** chọn upstream, kết nối, timeout, response từ origin.
-- **Origin ↔ backend:** truy vấn database, gọi service, tính toán nghiệp vụ.
+- **Client ↔ gateway:** DNS/TLS/HTTP version, timeouts, received status.
+- **Gateway ↔ origin:** upstream selection, connection, timeouts, origin response.
+- **Origin ↔ backend:** database queries, service calls, business logic.
 
-Việc client nhận một HTTP status hợp lệ từ gateway chỉ chứng minh rằng **chặng cuối đã đưa ra response**; không bảo đảm chặng origin hoặc backend đã hoàn tất như mong đợi.
+Receiving a valid HTTP status from the gateway only proves **the final hop produced a response**; it does not guarantee the origin or backend finished as expected.
 
-## 4. Phản hồi do trung gian tự tạo: những tình huống phổ biến
+## 4. Intermediary-Generated Responses: Common Cases
 
-### 4.1. Không thể kết nối hoặc đọc phản hồi upstream: 502
+### 4.1. Unable to Connect or Read Upstream Response: 502
 
-`502 Bad Gateway` mô tả tình huống một server đóng vai trò gateway/proxy **nhận phản hồi không hợp lệ từ upstream** khi cố xử lý request. Các lỗi kết nối hoặc lỗi giao thức ở chặng upstream cũng thường được gateway ánh xạ thành 502 theo thiết kế triển khai.
+`502 Bad Gateway` describes a server acting as a gateway/proxy that **received an invalid response from an upstream server** while attempting to fulfill the request. Upstream connection or protocol failures are also commonly mapped to 502 by gateway implementations.
 
 ```mermaid
 sequenceDiagram
@@ -192,17 +192,17 @@ sequenceDiagram
     participant O as Origin
     C->>G: GET /v1/products/42
     G->>O: Forward GET
-    O--xG: Kết nối lỗi / phản hồi không hợp lệ
-    G-->>C: 502 Bad Gateway + body do gateway tạo
+    O--xG: Connection error / invalid response
+    G-->>C: 502 Bad Gateway + gateway-generated body
 ```
 
-Client biết **HTTP response 502 được nhận từ gateway**, nhưng chưa biết chính xác root cause. Cần xem log gateway: DNS upstream, TLS giữa gateway-origin, thời điểm reset stream, phản hồi sai framing hoặc cấu hình route.
+The client knows **HTTP response 502 came from the gateway**, yet does not yet know the exact root cause. Inspect gateway logs: upstream DNS, TLS between gateway and origin, stream reset timing, malformed framing, or routing configuration.
 
-Không suy ra ứng dụng origin đã trả `502` chỉ vì client thấy `502`.
+Never conclude the origin application returned `502` merely because the client saw `502`.
 
-### 4.2. Chờ upstream quá lâu: 504
+### 4.2. Waiting Too Long for Upstream: 504
 
-`504 Gateway Timeout` có nghĩa gateway/proxy **không nhận được phản hồi kịp thời** từ upstream cần thiết để hoàn thành request.
+`504 Gateway Timeout` means the gateway/proxy **did not receive a timely response** from the upstream server needed to complete the request.
 
 ```mermaid
 sequenceDiagram
@@ -211,17 +211,17 @@ sequenceDiagram
     participant O as Origin
     C->>G: POST /v1/payments
     G->>O: POST /v1/payments
-    Note over O: Có thể đã bắt đầu hoặc hoàn tất xử lý
-    O--xG: Không có response kịp timeout
+    Note over O: May have started or completed processing
+    O--xG: No response before timeout
     G-->>C: 504 Gateway Timeout
-    Note over C: Không biết payment đã được thực hiện hay chưa
+    Note over C: Unknown whether payment occurred
 ```
 
-**Đây là điểm đặc biệt quan trọng với request có tác dụng phụ.** `504` không cam kết rằng origin đã rollback hoặc chưa thực hiện thanh toán/đặt hàng. Khi retry `POST`, cần cơ chế **idempotency key**, tra cứu trạng thái và giới hạn retry theo API contract; không đơn giản “thấy 504 thì gửi lại”.
+**This is especially critical for requests with side effects.** `504` does not promise the origin rolled back or never executed the payment/order. Before retrying `POST`, rely on **idempotency keys**, state lookup, and retry caps per API contract—never simply "see 504, resend."
 
-### 4.3. Dịch vụ tạm không khả dụng: 503
+### 4.3. Service Temporarily Unavailable: 503
 
-`503 Service Unavailable` có thể được tạo bởi **origin** đang bảo trì/quá tải hoặc **gateway** từ chối nhận thêm request vì upstream pool đang không khả dụng. Có thể gặp:
+`503 Service Unavailable` can be emitted by an **origin** under maintenance/overload or by a **gateway** rejecting requests because the upstream pool is unhealthy. You might see:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -230,14 +230,14 @@ Content-Type: text/plain; charset=utf-8
 Cache-Control: no-store
 Connection: close
 
-Dịch vụ tạm thời không khả dụng.
+Service temporarily unavailable.
 ```
 
-`Retry-After: 30` gợi ý client chờ **30 giây** trước khi thử lại, không đảm bảo request tiếp theo thành công. `503` **không đủ để xác định origin hay gateway tạo**; cần telemetry và cấu hình các chặng.
+`Retry-After: 30` suggests waiting **30 seconds** before retrying, without guaranteeing the next request will succeed. `503` alone **cannot distinguish origin from gateway generation**; check telemetry and configuration across hops.
 
-### 4.4. WAF, xác thực và rate limit ở edge
+### 4.4. WAF, Authentication, and Rate Limiting at the Edge
 
-Một WAF hoặc API gateway có thể chặn request trước origin:
+A WAF or API gateway can block a request before it reaches the origin:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -254,11 +254,11 @@ Connection: close
 }
 ```
 
-Một gateway khác có thể trả `401 Unauthorized` với `WWW-Authenticate` khi thiếu xác thực, hoặc `429 Too Many Requests` khi vượt giới hạn. Những mã tương tự **cũng có thể do origin tạo**. Hãy đọc thành phần được cấu hình quản lý xác thực/hạn mức, thay vì đoán từ status.
+A gateway might also return `401 Unauthorized` with `WWW-Authenticate` when authentication is missing, or `429 Too Many Requests` when rate-limited. Those same codes **can also be generated by the origin**. Check which component is configured to enforce authentication/quotas rather than guessing from the status code.
 
-### 4.5. Proxy yêu cầu xác thực: 407
+### 4.5. Proxy Authentication Required: 407
 
-Trong tình huống client sử dụng **forward proxy**, một phản hồi đặc trưng là:
+When a client uses a **forward proxy**, a characteristic response is:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -267,11 +267,11 @@ Content-Length: 0
 
 ```
 
-`407` cùng `Proxy-Authenticate` liên quan **xác thực proxy**, khác `401` với `WWW-Authenticate` đối với tài nguyên đích. Header `Proxy-Authorization` nếu được sử dụng thuộc quan hệ với proxy thích hợp, **không phải token để tự chuyển tiếp cho origin**. Trong hệ thống thật cần sử dụng phương pháp xác thực/transport an toàn, không suy ra rằng ví dụ Basic ở đây là khuyến nghị triển khai ngoài môi trường thử nghiệm.
+`407` with `Proxy-Authenticate` pertains to **proxy authentication**, unlike `401` with `WWW-Authenticate` for the target resource. The `Proxy-Authorization` header, when used, applies to the proxy hop and is **not a token to forward to the origin**. In real systems, use secure authentication schemes and transport; do not treat Basic in this example as a production recommendation.
 
-### 4.6. Redirect do edge hoặc gateway
+### 4.6. Redirects Emitted by Edge or Gateway
 
-Một CDN có thể tự tạo:
+A CDN can emit directly:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -280,61 +280,61 @@ Content-Length: 0
 
 ```
 
-Ví dụ chuyển từ domain cũ sang domain mới hoặc chính sách HTTPS. Origin có thể **không nhận request này**. Khi redirect xảy ra ngoài dự kiến, hãy kiểm tra nơi áp dụng quy tắc: CDN page rule, reverse proxy routing, gateway policy hay application handler.
+For example, redirecting an old domain to a new one or enforcing HTTPS. The origin may **never receive this request**. When unexpected redirects occur, inspect where rules live: CDN page rules, reverse proxy routing, gateway policies, or application handlers.
 
-## 5. Những dấu vết trong response headers
+## 5. Clues Inside Response Headers
 
-Không có một header phổ quát, bắt buộc, được bảo mật bằng mật mã để khẳng định “response này do origin tạo” hay “response này do gateway tạo”. Các header sau chỉ là **dấu hiệu để điều tra**, cần đối chiếu log/tracing và cấu hình:
+There is no universal, mandatory, cryptographically verified header declaring "this response came from the origin" vs. "from the gateway." The headers below are **investigative clues** to correlate with logs/traces and configuration:
 
-| Header/dữ liệu | Có thể giúp trả lời | Giới hạn diễn giải |
+| Header / data | Helps answer | Interpretation limits |
 |---|---|---|
-| `Via` | Những proxy trung gian nào đã chuyển tiếp thông điệp? | Có thể bị ẩn/lược bớt ở ranh giới tin cậy; không chứng minh ai tạo body |
-| `Age` | Ước lượng tuổi response trong hệ thống cache theo HTTP | Không phải thời gian trễ mạng; thiếu header không chứng minh cache miss |
-| `Cache-Status` | Cache báo hit/miss, đường đi và metadata khi được cấu hình | Không phải mọi cache đều hỗ trợ; giá trị do hệ thống gửi |
-| `X-Cache`, `CF-Cache-Status` hoặc header vendor | Dấu hiệu cache/edge theo nhà cung cấp | Không phải chuẩn chung; ý nghĩa khác nhau giữa sản phẩm |
-| `Server` | Nhãn phần mềm/server được cấu hình công bố | Có thể bị thay đổi hoặc che; không đáng tin để quy trách nhiệm |
-| `X-Request-ID`, `Traceparent` | Ghép request ở các tầng quan sát | Cần log/trace nội bộ; ID không phải chứng cứ nguồn tạo |
-| `Date` | Thời điểm phát sinh thông điệp theo quy tắc HTTP | Có thể phản ánh thời điểm response gốc; không phải đồng hồ đo trực tiếp end-to-end |
-| `Content-Type` | Body thực nhận là JSON, HTML, ảnh... | Không chỉ ra origin hay gateway; lỗi gateway có thể là HTML |
-| `Location` | URI liên quan theo status (redirect hoặc tài nguyên tạo mới) | Không chứng minh ai đã quyết định redirect |
+| `Via` | Which intermediate proxies forwarded the message? | Can be stripped/anonymized at trust boundaries; does not prove who built the body |
+| `Age` | Estimated age of response in HTTP caches | Not network latency; absence does not prove cache miss |
+| `Cache-Status` | Cache hit/miss, path, and metadata when configured | Not supported by all caches; values set by system |
+| `X-Cache`, `CF-Cache-Status`, or vendor headers | Vendor-specific cache/edge indicators | Non-standard; meanings vary across products |
+| `Server` | Configured software/server banner | Easily altered or masked; unreliable for attribution |
+| `X-Request-ID`, `Traceparent` | Correlating requests across observability tiers | Requires internal logs/traces; an ID does not prove origin |
+| `Date` | Message origination timestamp per HTTP rules | May reflect original response time; not an end-to-end latency clock |
+| `Content-Type` | Actual received body format (JSON, HTML, image...) | Does not identify origin vs. gateway; gateway errors can be HTML |
+| `Location` | Related URI per status (redirect or created resource) | Does not prove who decided the redirect |
 
-### 5.1. Via: dấu vết của chặng chuyển tiếp
+### 5.1. Via: Trail of Forwarding Hops
 
-Ví dụ:
+Example:
 
 ```http
 Via: 1.1 edge.example.test, 1.1 gateway.example.test
 ```
 
-`Via` được quy định cho các proxy chuyển tiếp HTTP để báo thông tin về các chặng nhận/chuyển thông điệp. Tên trong Via có thể là **pseudonym** thay vì hostname thật, và hệ thống có thể thực hiện cơ chế ẩn danh ở ranh giới tin cậy. Khi thấy Via, có lý do để kiểm tra các chặng đó; **không kết luận** chặng cuối trong Via đã tạo status/body.
+`Via` is defined for forwarding HTTP proxies to record hops that received/relayed the message. Names in `Via` can be **pseudonyms** rather than real hostnames, and systems may anonymize them at trust boundaries. Seeing `Via` gives you hops to inspect; **never conclude** the last entry in `Via` generated the status/body.
 
-Đặc biệt, response do gateway tự sinh có thể không có cùng dấu vết Via như một response được chuyển tiếp qua tất cả upstream. Vì vậy cả **có** và **không có** Via đều không đủ để phân loại nguồn gốc tuyệt đối.
+Notably, a response generated directly by a gateway may lack the same `Via` trail as one forwarded through all upstreams. Thus, neither **presence** nor **absence** of `Via` is absolute proof of source.
 
-### 5.2. Age: tuổi cache không phải độ trễ
+### 5.2. Age: Cache Age, Not Latency
 
-`Age: 35` biểu thị số giây ước lượng kể từ khi response được tạo hoặc được origin xác thực lại, theo cách HTTP cache tính tuổi hiện tại. Nó **không có nghĩa request vừa mất 35 giây**, và không bảo đảm nội dung là bản mới nhất ngoài quy tắc cache.
+`Age: 35` indicates the estimated seconds elapsed since the response was generated or revalidated by the origin, as calculated by HTTP caches. It **does not mean the request took 35 seconds**, nor does it guarantee content freshness outside caching rules.
 
-`Age` có thể tăng khi response được phục vụ từ cache ở nhiều chặng. Các cache directives như `max-age`, `s-maxage`, `no-cache` và `must-revalidate` ảnh hưởng khả năng tái sử dụng, cùng các điều kiện khác như authorization và `Vary`.
+`Age` can accumulate as a response is served through multi-tier caches. Directives like `max-age`, `s-maxage`, `no-cache`, and `must-revalidate` affect reuse alongside authorization and `Vary`.
 
-### 5.3. Cache-Status: quan sát cache theo RFC 9211
+### 5.3. Cache-Status: Observing Cache Behavior per RFC 9211
 
-Header `Cache-Status` chuẩn hóa cách cache công bố hoạt động của nó. Ví dụ:
+`Cache-Status` standardizes how caches report their behavior. Example:
 
 ```http
 Cache-Status: EdgeCache; hit; ttl=85
 ```
 
-Trong ngữ cảnh cấu hình minh họa, cache tên `EdgeCache` báo **hit** và TTL còn lại khoảng 85 giây. Nó có thể cho biết thêm thông tin về việc forward/miss theo các tham số chuẩn. Ở nhiều hệ thống, ta sẽ thấy header vendor khác hoặc **không có header cache nào**; không coi chúng là bằng chứng tuyệt đối.
+In this illustrative setup, a cache named `EdgeCache` reports a **hit** with roughly 85 seconds of remaining TTL. It can also report forward/miss details using standard parameters. Many systems use vendor headers or **no cache headers at all**; never treat them as infallible proof.
 
-### 5.4. Trace, correlation và vị trí phát sinh lỗi
+### 5.4. Traces, Correlation, and Where Errors Originate
 
-Mã tương quan do gateway tạo, ví dụ `X-Request-ID: edge-req-92f1`, giúp tìm log tại edge. Origin cũng có thể tạo ID riêng. Nếu muốn điều tra nhiều tầng, cần một cách **truyền hoặc liên kết ngữ cảnh** được thống nhất.
+A gateway-generated correlation ID like `X-Request-ID: edge-req-92f1` helps locate edge logs. The origin may also generate its own ID. To investigate across tiers, establish a consistent way to **propagate or link context**.
 
-Trong hệ thống phân tán, `traceparent` (W3C Trace Context) có thể mang trace ID, parent span ID và cờ lấy mẫu. Tuy nhiên trace có thể không có đủ spans hoặc không được bật, và dữ liệu trace **không được phép mở công khai** chỉ vì client có ID.
+In distributed systems, `traceparent` (W3C Trace Context) carries trace ID, parent span ID, and sampling flags. However, traces can omit spans or be disabled, and trace data **must never be exposed publicly** merely because a client holds an ID.
 
-## 6. Caching làm thay đổi đường đi response
+## 6. How Caching Alters the Response Path
 
-Cache là nơi dễ nhầm nhất giữa **nguồn gốc representation** và **bên gửi response hiện tại**.
+Caching is where **representation origin** and **current response sender** are most easily confused.
 
 ```mermaid
 sequenceDiagram
@@ -345,22 +345,22 @@ sequenceDiagram
     K->>O: GET (cache miss)
     O-->>K: 200 + ETag + Cache-Control + JSON
     K-->>C: 200 + JSON
-    Note over K: Lưu representation nếu hợp lệ
-    C->>K: GET /v1/products/42 (lần sau)
+    Note over K: Store representation if cacheable
+    C->>K: GET /v1/products/42 (later)
     K-->>C: 200 + JSON + Age / Cache-Status
-    Note over O: Có thể không nhận request thứ hai
+    Note over O: May not receive the second request
 ```
 
-### 6.1. Hit, miss, stale và revalidation
+### 6.1. Hit, Miss, Stale, and Revalidation
 
-Các khái niệm nên tách biệt:
+Keep these concepts separate:
 
-- **Cache miss:** không có response lưu phù hợp để dùng; cache có thể chuyển request đến upstream.
-- **Fresh cache hit:** response lưu vẫn còn tươi và phù hợp cache key/headers; có thể phục vụ mà không gọi origin.
-- **Stale response:** bản lưu đã quá hạn tươi; cache chỉ được dùng lại khi các quy tắc HTTP caching và directives cho phép.
-- **Revalidation:** cache gửi request có điều kiện dựa trên validator như `ETag`/`Last-Modified`. Origin có thể trả `304 Not Modified`, cho phép cache cập nhật metadata và dùng lại body cũ.
+- **Cache miss:** no matching stored response is usable; cache may forward the request upstream.
+- **Fresh cache hit:** stored response is still fresh and matches cache key/headers; served without contacting origin.
+- **Stale response:** stored copy has exceeded its freshness lifetime; cache may reuse it only when HTTP caching rules and directives permit.
+- **Revalidation:** cache sends a conditional request using validators like `ETag`/`Last-Modified`. Origin may reply `304 Not Modified`, allowing the cache to refresh metadata and reuse the stored body.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -373,11 +373,11 @@ Cache-Control: public, max-age=120
 
 ```
 
-`304` **không có response body**. Nếu cache đang có representation phù hợp, nó có thể kết hợp metadata mới với bản lưu theo quy tắc RFC 9111 và phục vụ content cho client khi cần. Một client quan sát phía ngoài cache có thể **không nhìn thấy 304 upstream**, vì cache xử lý xác thực nội bộ. Với conditional request từ chính client, cache cũng có thể thực hiện xử lý điều kiện theo quy tắc HTTP khi có bản lưu phù hợp.
+`304` **has no response body**. When a cache holds a matching representation, it combines the refreshed metadata with the stored body per RFC 9111 and serves content to the client when needed. A client outside the cache may **never see the upstream 304**, since the cache performs revalidation internally. When a client sends its own conditional request, a cache with a matching stored copy can also evaluate the precondition per HTTP rules.
 
-### 6.2. Vary và content negotiation
+### 6.2. Vary and Content Negotiation
 
-Cùng URL có thể có nhiều representation:
+The same URL can have multiple representations:
 
 ```http
 GET /guide HTTP/1.1
@@ -393,35 +393,35 @@ Vary: Accept-Language, Accept-Encoding
 Cache-Control: public, max-age=300
 Connection: close
 
-[Các byte HTML đã nén gzip]
+[Gzip-compressed HTML bytes]
 ```
 
-Phần trong ngoặc vuông là **chú thích** cho content binary. Cache cần xem `Vary` và các request headers liên quan khi chọn đúng biến thể. Nếu cache trả nội dung tiếng Anh/gzip cho client cần tiếng Việt/không hỗ trợ gzip, lỗi có thể nằm ở **cache key, Vary hoặc content negotiation của proxy/origin**, không nhất thiết ở business handler.
+The bracketed line is an **annotation** for binary content. Caches must inspect `Vary` and the relevant request headers to pick the right variant. If a cache serves English/gzipped content to a client expecting Vietnamese/uncompressed, the bug likely lies in **cache key, Vary, or proxy/origin content negotiation**, not necessarily the business handler.
 
-### 6.3. Cache và phản hồi lỗi
+### 6.3. Caching and Error Responses
 
-Một số status như `404 Not Found` **có thể được cache** theo HTTP caching rules. Vì thế:
+Certain statuses such as `404 Not Found` **can be cached** under HTTP caching rules. Consequently:
 
-- Một `404` lâu hơn mong đợi có thể đến từ **negative caching**, dù tài nguyên vừa được tạo.
-- Một `200` cũ có thể tồn tại ở edge dù origin đã cập nhật.
-- Một lỗi `503` có thể được gửi từ origin hoặc edge; không mặc định mọi `5xx` đều là phản hồi đang cache.
-- Một response chứa thông tin cá nhân cần chính sách cache đúng, ví dụ `private` hoặc `no-store` khi phù hợp; không dựa vào `Content-Type: application/json` để bảo vệ dữ liệu.
+- A `404` persisting longer than expected may stem from **negative caching**, even after the resource was created.
+- A stale `200` may linger at the edge after the origin updated.
+- A `503` could originate at origin or edge; do not assume every `5xx` is a cached response.
+- Responses containing private user data need proper caching policies—such as `private` or `no-store` where appropriate; never rely on `Content-Type: application/json` to keep data private.
 
-Khi xử lý, xem status, `Cache-Control`, `Age`, `Vary`, `ETag`, dấu vết cache và quyền truy cập. Không yêu cầu “tắt cache toàn bộ” trước khi xác định vấn đề.
+When troubleshooting, inspect status, `Cache-Control`, `Age`, `Vary`, `ETag`, cache traces, and access controls. Do not demand "disable all caching" before identifying the root cause.
 
-### 6.4. Biến đổi nội dung và validator
+### 6.4. Content Transformations and Validators
 
-Một proxy có thể được cấu hình nén response hoặc tối ưu tài nguyên, nhưng việc biến đổi cần tuân thủ HTTP semantics; directive `Cache-Control: no-transform` là một tín hiệu hạn chế các phép biến đổi không được phép.
+A proxy may be configured to compress responses or optimize assets, yet transformations must respect HTTP semantics; `Cache-Control: no-transform` signals restricting unauthorized transformations.
 
-Nếu một representation được chuyển từ không nén sang `Content-Encoding: gzip`, **độ dài byte, Content-Length và strong ETag** của biến thể có thể phải được xử lý lại. Không được giữ `Content-Length` của body chưa nén để mô tả byte gzip đã truyền. Trong HTTP/1.1, `Transfer-Encoding: chunked` là framing theo chặng, khác `Content-Encoding: gzip` của representation.
+If a representation is transformed from uncompressed to `Content-Encoding: gzip`, **byte length, `Content-Length`, and strong `ETag`s** for the variant must be handled appropriately. Never leave the uncompressed body's `Content-Length` attached to gzipped wire bytes. In HTTP/1.1, `Transfer-Encoding: chunked` is hop-by-hop framing, distinct from representation `Content-Encoding: gzip`.
 
-Một response có `Content-Type` hoặc `Content-Encoding` sai có thể do origin tạo sai hoặc proxy chỉnh sai. Cần so sánh hai chặng trước/sau trung gian để xác định lỗi thực tế.
+A wrong `Content-Type` or `Content-Encoding` can come from either the origin or a proxy rewrite. Compare hops before and after the intermediary to pinpoint the culprit.
 
-## 7. Redirect và Location trên đường đi qua gateway
+## 7. Redirects and Location Along Gateway Paths
 
-`Location` không luôn do ứng dụng origin sinh. CDN/reverse proxy có thể tạo redirect vì thay đổi domain, thêm HTTPS, chuẩn hóa đường dẫn, chuyển phiên bản API hoặc thực thi chính sách.
+`Location` is not always generated by the origin application. CDNs and reverse proxies can emit redirects for domain migrations, HTTPS enforcement, path normalization, API versioning, or policy enforcement.
 
-So sánh:
+Compare:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -430,7 +430,7 @@ Content-Length: 0
 
 ```
 
-và:
+and:
 
 ```http
 HTTP/1.1 201 Created
@@ -439,39 +439,39 @@ Content-Length: 0
 
 ```
 
-Ở `301`, Location là **đích cho request chuyển hướng**. Ở `201`, Location xác định **tài nguyên chính vừa tạo**. Dù origin hay trung gian tạo response, **ngữ nghĩa vẫn phụ thuộc status**; không có quy tắc rằng cứ thấy Location là phải tự follow.
+In `301`, `Location` is the **target for a redirected request**. In `201`, `Location` identifies the **primary newly created resource**. Whether emitted by origin or intermediary, **semantics depend on the status code**; there is no rule that seeing `Location` always means auto-following.
 
-### 7.1. Host và scheme bên ngoài có thể khác upstream
+### 7.1. External Host and Scheme Can Differ from Upstream
 
-Ví dụ:
+Example:
 
 ```text
 Client: https://api.example.test/v1/orders
 Gateway -> Origin: http://orders-internal:8080/v1/orders
-Origin trả: Location: http://orders-internal:8080/v1/orders/812
+Origin returns: Location: http://orders-internal:8080/v1/orders/812
 Gateway -> Client: ?
 ```
 
-Nếu origin tạo absolute Location bằng địa chỉ nội bộ không phù hợp, client có thể không truy cập được hoặc bị lộ tên host nội bộ. Hệ thống nên cấu hình ứng dụng biết **public origin URI** hoặc có quy tắc rewrite đáng tin cậy. Các header như `Forwarded` (chuẩn) và `X-Forwarded-Host`/`X-Forwarded-Proto` (phổ biến theo hệ thống) có thể trợ giúp, nhưng **chỉ được tin khi đến từ proxy được kiểm soát**. Tin tùy tiện header do client gửi có thể dẫn đến host-header poisoning, redirect giả và sinh link sai.
+If an origin generates an absolute `Location` using an inappropriate internal address, clients cannot reach it or internal hostnames leak. Configure the app to know its **public origin URI** or apply reliable rewrite rules. Headers like `Forwarded` (standard) and `X-Forwarded-Host`/`X-Forwarded-Proto` (widely used) can help, yet **must only be trusted when received from controlled proxies**. Blindly trusting client-supplied forwarded headers enables host-header poisoning, spoofed redirects, and broken links.
 
-### 7.2. Redirect giữ hay đổi method
+### 7.2. Redirects Preserving vs. Changing Methods
 
-Redirect do gateway tạo vẫn có những quy tắc HTTP như redirect do origin:
+Gateway-generated redirects follow the same HTTP rules as origin-generated redirects:
 
-| Status | Ý nghĩa cần nhớ |
+| Status | Key rule to remember |
 |---|---|
-| `301`, `302` | Với `POST`, một số user agent có thể đổi request tiếp theo thành `GET` vì tương thích lịch sử |
-| `303 See Other` | Thường hướng đến `GET` tài nguyên kết quả, ví dụ mẫu POST/Redirect/GET |
-| `307 Temporary Redirect` | Khi follow, không đổi method |
-| `308 Permanent Redirect` | Khi follow, không đổi method |
+| `301`, `302` | With `POST`, some user agents may switch the next request to `GET` for historical compatibility |
+| `303 See Other` | Typically directs to `GET` a result resource, e.g., POST/Redirect/GET |
+| `307 Temporary Redirect` | When following, do not change method |
+| `308 Permanent Redirect` | When following, do not change method |
 
-Client phải kiểm tra URL đích, origin mới, token/credential, scheme, số hop và khả năng phát lại body nếu có. Một redirect đến domain khác **không cho phép** tự động gửi `Authorization` hoặc payload nhạy cảm sang domain đó.
+Clients must verify the target URL, new origin, tokens/credentials, scheme, hop limit, and body replayability. Redirecting to another domain **must not** automatically forward `Authorization` or sensitive payloads to that domain.
 
-## 8. Content-Type, body lỗi và Problem Details từ trung gian
+## 8. Content-Type, Error Bodies, and Problem Details from Intermediaries
 
-Ứng dụng có thể chuẩn hóa mọi lỗi dưới `application/problem+json` (RFC 9457), nhưng tầng trung gian chưa chắc tuân thủ contract đó.
+Your application may standardize all errors using `application/problem+json` (RFC 9457), yet intermediaries might not follow that contract.
 
-Ví dụ origin dự kiến:
+Expected origin response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -482,7 +482,7 @@ Connection: close
 {"type":"https://api.example.test/problems/invalid-input","title":"Invalid input","status":422}
 ```
 
-Khi origin không truy cập được, gateway có thể trả:
+When the origin is unreachable, the gateway might return:
 
 ```http
 HTTP/1.1 502 Bad Gateway
@@ -493,153 +493,153 @@ Connection: close
 <html><body>Gateway error</body></html>
 ```
 
-**Client phải đọc Content-Type thực nhận**, không bắt buộc parse JSON cho mọi status lỗi. Cần có fallback an toàn khi gặp HTML, plain text hoặc body rỗng, kể cả khi service contract thông thường dùng Problem Details.
+**Clients must check the actual received `Content-Type`**, never forcing JSON parsing on every error status. Provide safe fallbacks for HTML, plain text, or empty bodies, even when the service contract normally uses Problem Details.
 
-### 8.1. Trách nhiệm chuẩn hóa lỗi nhiều tầng
+### 8.1. Multi-Tier Error Standardization Responsibilities
 
-Hệ thống có thể:
+A system may choose to:
 
-1. Để gateway trả các lỗi riêng, và SDK có fallback riêng cho lỗi trung gian.
-2. Cấu hình gateway tạo Problem Details nhất quán khi nó chủ động tạo `4xx`/`5xx`.
-3. Đặt một lớp xử lý lỗi chung, nhưng **phải giữ đúng HTTP status**, headers quan trọng và không che nguyên nhân upstream.
+1. Let the gateway return its own errors, with SDKs implementing safe fallbacks for intermediary errors.
+2. Configure the gateway to emit consistent Problem Details whenever it generates `4xx`/`5xx`.
+3. Use a unified error layer while **preserving accurate HTTP statuses**, key headers, and avoiding masking upstream causes.
 
-Nếu gateway muốn “đổi hết `502`/`504` thành `200 OK` để frontend dễ parse”, đó thường là một thiết kế sai: HTTP observability, retry logic và thành phần trung gian khác sẽ mất ngữ nghĩa thất bại.
+If a gateway attempts to "turn all `502`/`504` into `200 OK` so the frontend parses them easily," that is typically an anti-pattern: HTTP observability, retry logic, and other intermediaries lose failure semantics.
 
-### 8.2. Request ID theo chặng
+### 8.2. Per-Hop Request IDs
 
-Giả sử:
+Suppose:
 
 ```text
-Client thấy: X-Request-ID: edge-req-92f1
+Client sees: X-Request-ID: edge-req-92f1
 Gateway log: edge-req-92f1 -> upstreamRequestId=origin-req-8a41
-Origin log: origin-req-8a41
+Origin log:  origin-req-8a41
 ```
 
-Nếu support chỉ tra `origin-req-8a41` mà request bị WAF chặn trước origin, họ sẽ không tìm được gì. Cần tra **bên có khả năng tạo response** trước, rồi lần theo correlation IDs, log và trace giữa các chặng. Mã ID không tự xác minh ai tạo response; nó chỉ là khóa tra cứu trong hệ thống được phân quyền.
+If support only searches for `origin-req-8a41` when a WAF blocked the request before the origin, they will find nothing. Check **whichever tier likely produced the response** first, then follow correlation IDs, logs, and traces across hops. An ID alone does not prove who generated a response; it is simply a lookup key inside authorized telemetry systems.
 
-## 9. Chẩn đoán lỗi mạng và timeout qua nhiều chặng
+## 9. Diagnosing Network Errors and Timeouts Across Hops
 
-Từ góc nhìn client, có nhiều kết quả khác nhau:
+From the client's perspective, different phenomena occur:
 
-| Hiện tượng client thấy | Điều có thể đã xảy ra | Việc cần tránh |
+| What client observes | What may have happened | What to avoid |
 |---|---|---|
-| HTTP `504` hoàn chỉnh | Gateway đã trả lỗi timeout upstream | Kết luận origin chắc chắn chưa xử lý request |
-| HTTP `502` hoàn chỉnh | Gateway gặp lỗi ở chặng upstream | Nói origin trực tiếp trả 502 mà không có log |
-| HTTP `503` hoàn chỉnh | Origin/gateway tạm không khả dụng | Mặc định chỉ có một nguyên nhân |
-| Không nhận được status do DNS/TLS thất bại | Client chưa kết nối được với chặng được gọi | Tự gán HTTP `500` |
-| Đã nhận status `200`, body bị cắt giữa chừng | Stream/connection lỗi hoặc response sai framing | Đánh dấu tác vụ thành công dù body chưa hoàn chỉnh |
-| `200` nhưng dữ liệu cũ | Cache/nguồn dữ liệu/replica/ứng dụng có thể chưa cập nhật | Khẳng định cache sai khi chưa xem headers và log |
-| `403` cùng request không xuất hiện ở app log | WAF/gateway/cache policy có thể xử lý sớm | Chỉ debug code của endpoint origin |
+| Complete HTTP `504` | Gateway returned an upstream timeout error | Concluding the origin definitely did not process the request |
+| Complete HTTP `502` | Gateway hit an upstream failure | Claiming origin directly returned 502 without checking logs |
+| Complete HTTP `503` | Origin or gateway temporarily unavailable | Assuming a single cause |
+| No status due to DNS/TLS failure | Client failed to connect to the called hop | Synthesizing HTTP `500` |
+| Received `200`, body cut off mid-stream | Stream/connection failed or framing mismatch | Marking the task successful despite an incomplete body |
+| `200` with stale data | Cache, data source, replica, or app may be stale | Blaming the cache before checking headers and logs |
+| `403` with request missing from app logs | WAF/gateway/cache policy likely handled it early | Debugging only origin endpoint code |
 
-Một lỗi HTTP đã nhận **không phải** cùng loại với lỗi kết nối chưa có response. Với client dùng SDK, nên phân biệt các nhóm: **HTTP error**, **representation/contract error** và **transport error**.
+A received HTTP error is **not** the same as a connection error with no response. Client SDKs should distinguish **HTTP errors**, **representation/contract errors**, and **transport errors**.
 
-### 9.1. Timeout phải có ngữ cảnh chặng
+### 9.1. Timeouts Need Per-Hop Context
 
-Ví dụ:
+Example:
 
 ```text
-Client timeout tổng:        12 giây
-Gateway chờ upstream tối đa: 8 giây
-Origin xử lý thực tế:       11 giây
+Total client timeout:            12 seconds
+Gateway max upstream wait:        8 seconds
+Actual origin processing time:   11 seconds
 ```
 
-Gateway có thể chủ động trả `504` sau thời gian chờ, trong khi origin tiếp tục xử lý. Nếu client timeout trước khi nhận response, nó có thể không nhìn thấy `504` dù gateway đã gửi. Các cấu hình timeout này là **ví dụ minh họa**, không phải mặc định của HTTP hoặc của sản phẩm cụ thể.
+The gateway may proactively return `504` after its wait limit while the origin keeps processing. If the client times out before receiving a response, it may never see the `504` even if the gateway sent it. These timeout numbers are **illustrative examples**, not defaults of HTTP or any specific product.
 
-### 9.2. Retry ở tầng trung gian có thể tạo request lặp
+### 9.2. Intermediary Retries Can Cause Duplicate Requests
 
-Gateway hoặc service mesh có thể được cấu hình tự retry request upstream khi gặp lỗi mạng. Nếu retry một thao tác ghi không an toàn, cùng một request logic có thể **được xử lý hơn một lần**.
+A gateway or service mesh may be configured to automatically retry upstream requests on network failures. Retrying an unsafe write operation can cause the same logical request to be **processed more than once**.
 
-Đối với `GET`/`HEAD`, retry thường ít rủi ro về tác dụng phụ hơn nhưng vẫn cần giới hạn tổng số lần thử. Với `POST` thanh toán/tạo đơn, cần contract idempotency rõ ràng, theo dõi request ID và không bật “retry mọi `5xx`” một cách máy móc ở proxy hoặc client.
+For `GET`/`HEAD`, retries carry lower side-effect risk yet still need bounded attempts. For payment/order-creation `POST`s, enforce explicit idempotency contracts, track request IDs, and never blindly enable "retry all `5xx`" in proxies or clients.
 
-## 10. Quy trình điều tra: phản hồi xuất hiện ở đâu?
+## 10. Investigation Workflow: Where Did the Response Originate?
 
-Khi nhận một status lạ, một quy trình khả thi là:
+When encountering an unexpected status, a practical workflow is:
 
 ```mermaid
 flowchart TD
-    A["Client báo status/body bất thường"] --> B["Ghi method, URL, thời điểm, status, headers"]
-    B --> C["Xác định đường đi: CDN/gateway/proxy/origin"]
-    C --> D{"Có request ID/trace liên kết không?"}
-    D -- "Có" --> E["Tra log ở edge rồi lần đến origin"]
-    D -- "Không" --> F["Đối chiếu thời điểm, route, client và access log"]
-    E --> G{"Origin có nhận request?"}
+    A["Client reports unexpected status/body"] --> B["Record method, URL, timestamp, status, headers"]
+    B --> C["Map path: CDN/gateway/proxy/origin"]
+    C --> D{"Correlated request ID/trace exists?"}
+    D -- "Yes" --> E["Check edge logs then trace to origin"]
+    D -- "No" --> F["Correlate by timestamp, route, client, and access logs"]
+    E --> G{"Did origin receive request?"}
     F --> G
-    G -- "Không" --> H["Kiểm tra cache, WAF, gateway routing/auth/rate limit"]
-    G -- "Có" --> I["Đối chiếu origin status/body và gateway upstream result"]
-    I --> J["Tìm nơi status/body bị tạo, thay đổi hoặc mất"]
+    G -- "No" --> H["Check cache, WAF, gateway routing/auth/rate limits"]
+    G -- "Yes" --> I["Compare origin status/body with gateway upstream result"]
+    I --> J["Locate where status/body was created, altered, or lost"]
     H --> J
-    J --> K["Sửa tại chặng sở hữu vấn đề; xác minh lại end-to-end"]
+    J --> K["Fix at owning hop; verify end-to-end"]
 ```
 
-### 10.1. Những gì nên thu thập
+### 10.1. What to Collect
 
-Đối với một request có vấn đề:
+For a problematic request:
 
-- **Thời điểm** và múi giờ khi xảy ra lỗi, đủ để tìm log cùng khoảng.
-- **Method** và URL đã loại bỏ token/PII trong query.
-- **HTTP version**, status, `Content-Type`, `Content-Length` khi có ý nghĩa, và kết quả body hoàn chỉnh hay bị cắt.
-- **Via/Age/Cache-Status** hoặc header CDN/gateway tương ứng nếu có.
-- **Request ID, trace ID** và path/hop redirect đã kiểm soát.
-- **Client gặp tình huống nào:** trình duyệt, cURL, SDK; khác biệt có thể do CORS, cookie, proxy config hoặc cache.
+- **Timestamp** and timezone of failure, precise enough to align logs.
+- **Method** and URL with tokens/PII stripped from queries.
+- **HTTP version**, status, `Content-Type`, `Content-Length` if meaningful, and whether the body completed or truncated.
+- **`Via`/`Age`/`Cache-Status`** or vendor CDN/gateway headers if present.
+- **Request ID, trace ID**, and validated redirect paths/hops.
+- **Client environment:** browser, cURL, SDK; differences may stem from CORS, cookies, proxy config, or caching.
 
-Nếu có log từ origin và gateway, đối chiếu **status upstream** với **status downstream**. Một gateway access log có thể ghi hai trường riêng như `upstream_status` và `status`, nhưng tên trường là cấu hình từng sản phẩm; không mặc định mọi proxy đều có các tên đó.
+When comparing origin and gateway logs, match **upstream status** against **downstream status**. A gateway access log might record separate fields like `upstream_status` and `status`, though field names are product-specific; never assume every proxy uses those exact names.
 
-### 10.2. Dấu hiệu cần kiểm tra ở từng chặng
+### 10.2. Signals to Check at Each Hop
 
-| Chặng | Tình huống cần quan sát |
+| Hop | What to inspect |
 |---|---|
-| Client ↔ CDN | DNS, TLS, redirect, HTTP status, CORS, cache hit |
-| CDN ↔ gateway | WAF/rate limit, route, URL rewrite, cache revalidation |
-| Gateway ↔ origin | Service discovery, kết nối upstream, timeout, retry, status received |
-| Origin | Route/method, auth, lỗi nghiệp vụ, exception, xử lý async |
-| Backend của origin | Database/queue/downstream latency và trạng thái xử lý |
+| Client ↔ CDN | DNS, TLS, redirects, HTTP status, CORS, cache hits |
+| CDN ↔ gateway | WAF/rate limits, routing, URL rewrites, cache revalidation |
+| Gateway ↔ origin | Service discovery, upstream connections, timeouts, retries, received status |
+| Origin | Route/method, auth, business errors, exceptions, async processing |
+| Origin backends | Database/queue/downstream latency and processing status |
 
-Nếu status do CDN/WAF sinh trước origin, **việc origin access log không có request là điều dự kiến**. Nếu origin có log `200` nhưng client thấy `502`, có thể proxy không chuyển tiếp hoàn chỉnh do vấn đề framing/connection hoặc lỗi sau khi origin ghi log. Hãy tìm **thời điểm thực sự gửi hết body** thay vì chỉ dựa vào log “handler đã kết thúc”.
+If a status was generated by CDN/WAF prior to origin, **the origin access log missing that request is expected**. If the origin logged `200` yet the client saw `502`, the proxy may have failed to relay the complete response due to framing/connection issues or errors after the origin wrote its log entry. Look for **when the full body actually finished sending**, not merely when the handler returned.
 
-## 11. Thực hành quan sát với curl
+## 11. Observing in Practice with curl
 
-Các URL dưới đây chỉ là ví dụ với hostname `example.test`; hãy thay bằng dịch vụ thử nghiệm bạn kiểm soát. Không giả định các endpoint hoặc host log đã hoạt động.
+The URLs below are examples using the illustrative hostname `example.test`; substitute a test service you control. Do not assume these endpoints or log hosts exist.
 
 ```bash
-# Xem status, response headers và body thực nhận.
+# View actual status, response headers, and body.
 curl --http1.1 -i https://api.example.test/v1/products/42
 
-# Xem chi tiết trao đổi; có thể thấy các hop/intermediary headers.
+# View exchange details; may reveal hop/intermediary headers.
 curl --http1.1 -v https://api.example.test/v1/products/42
 
-# Yêu cầu không dùng response cache cũ nếu cache tuân thủ request directive.
+# Request not using a stale cached response if cache obeys request directive.
 curl --http1.1 -i \
   -H 'Cache-Control: no-cache' \
   https://api.example.test/v1/products/42
 
-# Gửi conditional GET, quan sát ETag/304 nếu server hỗ trợ.
+# Send conditional GET; observe ETag/304 if supported by server.
 curl --http1.1 -i \
   -H 'If-None-Match: "product-42-v3"' \
   https://api.example.test/v1/products/42
 
-# Không tự follow redirect: giữ nguyên status của request đầu.
+# Do not follow redirects: preserve initial request status.
 curl --http1.1 -i https://api.example.test/old-path
 
-# Theo redirect và xem trao đổi của các chặng.
+# Follow redirects and inspect exchange across hops.
 curl --http1.1 -v -L --max-redirs 5 \
   https://api.example.test/old-path
 
-# HEAD chỉ đọc metadata; không có response body.
+# HEAD reads metadata only; no response body.
 curl --http1.1 -I https://api.example.test/v1/products/42
 ```
 
-Lưu ý:
+Notes:
 
-1. `-i` hiển thị headers và body; `-v` cho thấy chi tiết, nhưng có thể chứa `Authorization`, `Cookie` hoặc bí mật.
-2. `-L` yêu cầu follow redirect và có thể dẫn tới nhiều request; status cuối **không nhất thiết** là status ban đầu.
-3. `Cache-Control: no-cache` trong request thường yêu cầu cache phải xác thực lại trước khi dùng bản lưu theo quy tắc, **không đảm bảo bỏ qua toàn bộ cache hoặc đi thẳng origin**.
-4. `If-None-Match` chỉ có thể dẫn đến `304` khi điều kiện phù hợp; không bắt buộc mọi request đều nhận `304`.
-5. `-I` gửi **HEAD**, không phải GET rồi cố đọc JSON; không dùng nó để chứng minh origin gửi body gì.
-6. Không chạy `curl -v` kèm token thật rồi chia sẻ log chưa làm sạch. Việc xuất header hay đường dẫn có thể chứa thông tin nhạy cảm.
+1. `-i` prints headers and body; `-v` reveals finer details, which may expose `Authorization`, `Cookie`, or secrets.
+2. `-L` follows redirects and can trigger multiple requests; the final status is **not necessarily** the initial status.
+3. `Cache-Control: no-cache` in a request tells caches to revalidate before reusing a stored entry per rules; it **does not guarantee bypassing every cache or hitting the origin directly**.
+4. `If-None-Match` yields `304` only when preconditions match; not every request receives `304`.
+5. `-I` sends **HEAD**, not a GET trying to read JSON; never use it to prove what body the origin sends.
+6. Never run `curl -v` with real tokens and share unsanitized logs. Exposed headers or paths can leak sensitive information.
 
-## 12. Java 11+: phân loại HTTP response và ghi metadata chẩn đoán
+## 12. Java 11+: Classifying HTTP Responses and Logging Diagnostic Metadata
 
-Ví dụ dùng `java.net.http.HttpClient` để nhận phản hồi **như client thực nhìn thấy**, tắt tự động redirect để tránh bỏ qua response 3xx đầu tiên. Mã tập trung vào status, headers và nguồn gốc **có thể** chứ không tuyên bố xác minh tuyệt đối origin.
+This example uses `java.net.http.HttpClient` to read responses **as seen by a real client**, disabling auto-redirects to avoid skipping the first `3xx` response. The code focuses on status, headers, and **probable** sources without claiming cryptographic proof of origin.
 
 ```java
 import java.io.IOException;
@@ -671,71 +671,71 @@ public class InspectResponseHops {
             System.out.println("HTTP status: " + status);
             System.out.println("HTTP version: " + response.version());
             System.out.println("Content-Type: " + response.headers()
-                    .firstValue("Content-Type").orElse("(không có)"));
+                    .firstValue("Content-Type").orElse("(none)"));
             System.out.println("Via: " + response.headers()
                     .allValues("Via"));
             System.out.println("Age: " + response.headers()
-                    .firstValue("Age").orElse("(không có)"));
+                    .firstValue("Age").orElse("(none)"));
             System.out.println("Cache-Status: " + response.headers()
                     .allValues("Cache-Status"));
             System.out.println("Request ID: " + response.headers()
-                    .firstValue("X-Request-ID").orElse("(không có)"));
+                    .firstValue("X-Request-ID").orElse("(none)"));
 
             if (status == 502 || status == 504) {
-                System.out.println("Lỗi thường liên quan gateway/upstream.");
-                System.out.println("Cần xem log các chặng; không kết luận "
-                        + "origin đã trả cùng status.");
+                System.out.println("Error typically involves gateway/upstream.");
+                System.out.println("Inspect logs across hops; do not assume "
+                        + "origin returned the same status.");
             } else if (status == 503) {
-                System.out.println("Dịch vụ tạm không khả dụng; có thể "
-                        + "do origin hoặc trung gian.");
+                System.out.println("Service temporarily unavailable; may "
+                        + "come from origin or intermediary.");
             } else if (status >= 300 && status < 400) {
-                System.out.println("Đọc redirect/cache semantics theo status.");
+                System.out.println("Inspect redirect/cache semantics per status.");
             } else if (status >= 200 && status < 300) {
-                System.out.println("HTTP thành công; chưa chứng minh origin "
-                        + "đã xử lý request hiện tại (có thể là cache hit).");
+                System.out.println("HTTP succeeded; does not prove origin "
+                        + "processed this request (could be a cache hit).");
             } else {
-                System.out.println("Xử lý status theo contract; kiểm tra "
-                        + "gateway/WAF/origin khi cần.");
+                System.out.println("Handle status per contract; inspect "
+                        + "gateway/WAF/origin as needed.");
             }
 
             if (status != 204 && status != 304) {
-                System.out.println("Byte nhận ở body handler: "
+                System.out.println("Bytes received in body handler: "
                         + response.body().length);
             }
         } catch (IOException e) {
-            System.err.println("Lỗi kết nối/truyền tải; chưa chắc có "
+            System.err.println("Connection/transport error; no guaranteed "
                     + "HTTP status: " + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Request bị ngắt.");
+            System.err.println("Request interrupted.");
         }
     }
 }
 ```
 
-**Giới hạn của ví dụ:** `BodyHandlers.ofByteArray()` gom body vào bộ nhớ và chỉ phù hợp với payload nhỏ. Với tài nguyên lớn hãy dùng streaming/handler ghi file; thêm giới hạn kích thước, timeout và xử lý `Content-Encoding` theo hành vi thư viện. Mã không thể tự xác minh nguồn tạo response chỉ từ headers — cần log và trace ở các thành phần bạn quản lý.
+**Limitations of the example:** `BodyHandlers.ofByteArray()` buffers the body in memory and suits only small payloads. For large resources, use streaming or a file-writing handler; add size bounds, timeouts, and `Content-Encoding` handling matching library behavior. Code cannot verify response origin from headers alone—it requires logs and traces across the components you manage.
 
-Client Java/SDK cũng có thể nằm sau proxy được cấu hình riêng, nên một response do ứng dụng nhận có thể khác kết quả gọi trực tiếp origin. Không dùng code ví dụ làm công cụ xác thực bảo mật của nguồn response.
+A Java client/SDK may also sit behind its own configured proxy, so responses seen by the app can differ from direct origin calls. Never treat sample code as a security verifier for response origin.
 
-## 13. Bảo mật và tính tin cậy của dấu vết
+## 13. Security and Reliability of Clues
 
-Khi điều tra các response do trung gian tạo, hãy lưu ý:
+When investigating intermediary-generated responses, keep in mind:
 
-- **Header không phải chữ ký nguồn gốc.** `Server`, `Via`, `X-Cache` hay `X-Request-ID` có thể thiếu, bị cấu hình khác hoặc chịu tác động của trung gian khác.
-- **Không tin `Forwarded`/`X-Forwarded-*` từ mọi client.** Chỉ coi chúng là metadata đáng tin khi được proxy đáng tin kiểm soát và chuẩn hóa.
-- **Bảo vệ cache key.** Cache poisoning có thể xảy ra khi host, query hoặc header dùng để chọn representation không được xử lý đúng.
-- **Không cache nhầm nội dung cá nhân.** Xem `Cache-Control`, `Vary`, cookie, authorization và chính sách riêng tư; cache miss/hit không được làm lộ dữ liệu giữa người dùng.
-- **Không auto-follow Location đến nguồn không tin cậy.** Client/backend cần giới hạn scheme, host, redirect hop và tránh SSRF hoặc gửi token sang origin khác.
-- **Không công bố log nội bộ trong body lỗi.** Gateway trả `502`/`504` có thể kèm request ID, nhưng không nên kèm hostname nội bộ, secrets, stack trace hay thông tin upstream nhạy cảm.
-- **Giới hạn retry tự động.** Retry ở gateway cộng retry ở client có thể nhân số lần xử lý; đặc biệt nguy hiểm cho request có side effect.
+- **Headers are not cryptographic signatures of origin.** `Server`, `Via`, `X-Cache`, or `X-Request-ID` can be absent, misconfigured, or altered by another intermediary.
+- **Never trust `Forwarded`/`X-Forwarded-*` from arbitrary clients.** Trust them as metadata only when controlled and normalized by trusted proxies.
+- **Protect cache keys.** Cache poisoning occurs when host, query, or representation-selecting headers are mishandled.
+- **Never cache personalized content accidentally.** Verify `Cache-Control`, `Vary`, cookies, authorization, and privacy policies; cache hits/misses must never leak data across users.
+- **Never auto-follow `Location` to untrusted sources.** Clients/backends must restrict schemes, hosts, and hop counts to prevent SSRF or leaking tokens to foreign origins.
+- **Never expose internal logs in error bodies.** A gateway returning `502`/`504` can include a request ID, yet should omit internal hostnames, secrets, stack traces, or sensitive upstream details.
+- **Bound automatic retries.** Gateway retries stacked on client retries multiply execution attempts—especially dangerous for side-effecting requests.
 
-Một gateway có thể ẩn chi tiết upstream để bảo mật, do đó **thiếu chỉ dấu** không đồng nghĩa “không có gateway”. Cách xác định đúng là đối chiếu cấu hình định tuyến với telemetry ở các thành phần được phép truy cập.
+A gateway may hide upstream details for security, so **lacking clues** does not mean "no gateway exists." Accurate attribution comes from pairing routing configuration with telemetry at authorized components.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-Đối với mỗi tình huống, hãy trả lời: ai **có khả năng** tạo response, nên xem bằng chứng gì và client phải xử lý thế nào?
+For each scenario, answer: who **likely** generated the response, what evidence should you check, and how should the client handle it?
 
-### A — 200 có cache headers
+### A — 200 with cache headers
 
 ```http
 HTTP/1.1 200 OK
@@ -747,9 +747,9 @@ Connection: close
 {"id":42,"price":125000}
 ```
 
-**Câu hỏi:** Có chắc origin vừa xử lý GET không? `Age` biểu thị thời gian request mất bao lâu?
+**Question:** Did the origin definitely just process this GET? Does `Age` indicate how long the request took?
 
-### B — 504 sau khi gửi POST
+### B — 504 after sending POST
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -759,9 +759,9 @@ Connection: close
 Upstream timeout
 ```
 
-**Câu hỏi:** Có thể kết luận thao tác ghi chưa xảy ra không? Có nên retry ngay với body mới?
+**Question:** Can you conclude the write operation did not occur? Should you immediately retry with a fresh body?
 
-### C — Origin log trống nhưng client nhận 403
+### C — Empty origin logs, yet client received 403
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -770,31 +770,31 @@ Content-Length: 0
 
 ```
 
-**Câu hỏi:** Cần tìm ở tầng nào trước?
+**Question:** Which tier should you investigate first?
 
-### D — Origin trả 200, client thấy 502
+### D — Origin returned 200, client saw 502
 
 ```text
-Origin access log: 200 OK, handler hoàn tất.
+Origin access log: 200 OK, handler finished.
 Gateway access log: 502 Bad Gateway.
-Client nhận: 502 và body HTML từ gateway.
+Client received: 502 with HTML body from gateway.
 ```
 
-**Câu hỏi:** Vì sao cả hai log có thể đúng? Cần so sánh thêm điều gì?
+**Question:** Why can both logs be accurate? What else should you compare?
 
 ### E — Cache revalidation
 
 ```text
 Client GET -> CDN cache
-Cache có ETag "catalog-v5", representation cần revalidate
-Cache gửi If-None-Match: "catalog-v5" -> Origin
-Origin trả 304 Not Modified
-Cache phục vụ body của representation đã lưu
+Cache holds ETag "catalog-v5"; representation needs revalidation
+Cache sends If-None-Match: "catalog-v5" -> Origin
+Origin returns 304 Not Modified
+Cache serves body of stored representation
 ```
 
-**Câu hỏi:** Client bắt buộc phải thấy response 304 không? Có body mới trong 304 không?
+**Question:** Must the client see a `304` response? Is there a new body inside `304`?
 
-### F — Redirect sai host
+### F — Redirect to wrong host
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -803,30 +803,30 @@ Content-Length: 0
 
 ```
 
-**Câu hỏi:** Tại sao địa chỉ này có thể xuất hiện dù người dùng truy cập `https://api.example.test`? Làm sao sửa?
+**Question:** Why could this address appear even though the user accessed `https://api.example.test`? How do you fix it?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **A:** Theo header minh họa, EdgeCache báo hit; origin có thể không nhận request hiện tại. `Age: 75` là thông tin tuổi cache tính theo giây, **không phải độ trễ 75 giây**.
-2. **B:** Không. Origin có thể đã xử lý xong nhưng gateway không nhận response kịp. Với POST có side effect, dùng idempotency key và cơ chế tra cứu trạng thái theo contract; không retry mù.
-3. **C:** Bắt đầu ở edge/WAF/gateway theo `edge-req-7392`, kiểm tra routing/auth/policy và cache trước khi debug origin.
-4. **D:** Origin handler có thể kết thúc nhưng proxy không nhận được response hợp lệ/đầy đủ, bị reset hoặc gặp lỗi framing. So sánh upstream response bytes, stream completion, timestamp, gateway connection errors và request ID.
-5. **E:** Không. CDN có thể xử lý 304 với origin và phục vụ response 200 có body đã cache cho client. 304 không mang body content.
-6. **F:** Origin có thể tạo URL bằng hostname nội bộ vì chưa biết public base URI, hoặc proxy rewrite không đúng. Cấu hình public URL/trusted forwarded metadata và/hoặc rewrite chuẩn tại gateway; kiểm tra không lộ host nội bộ.
+1. **A:** Per the illustrative headers, `EdgeCache` reports a hit; the origin likely did not receive this request. `Age: 75` is cache age in seconds, **not 75 seconds of latency**.
+2. **B:** No. The origin may have finished processing while the gateway failed to receive the response in time. For side-effecting POSTs, use idempotency keys and status lookup per contract; never blindly retry.
+3. **C:** Start at edge/WAF/gateway using `edge-req-7392`, inspecting routing/auth/policies and cache before debugging origin.
+4. **D:** The origin handler may have finished, yet the proxy failed to receive a valid/complete response due to a reset or framing error. Compare upstream response bytes, stream completion, timestamps, gateway connection errors, and request IDs.
+5. **E:** No. The CDN can handle `304` with the origin and serve a `200` response with the cached body to the client. `304` carries no body content.
+6. **F:** The origin likely built the URL using its internal hostname because it did not know the public base URI, or proxy rewriting failed. Configure the public URL / trusted forwarded metadata and/or proper gateway rewriting; verify no internal hostnames leak.
 
-## 15. Checklist áp dụng trong hệ thống thực
+## 15. Checklist for Real-World Systems
 
-1. **Đọc status, method và URL trước:** mã giống nhau có thể được tạo ở nhiều chặng.
-2. **Phân biệt tạo response với chuyển tiếp response:** proxy gửi dữ liệu cho client không có nghĩa proxy đã tạo representation từ đầu.
-3. **Kiểm tra cache:** `Cache-Control`, `Age`, `ETag`, `Vary`, `Cache-Status` nếu có; phân biệt hit, miss và revalidation.
-4. **Tìm chặng tạo lỗi:** `502`/`504` hướng chú ý tới gateway–upstream; `503` có thể ở nhiều tầng; `403`/`429` có thể do edge.
-5. **Đọc Content-Type thực nhận:** lỗi gateway có thể là HTML dù API origin thường trả JSON/Problem Details.
-6. **Không tự gán lỗi mạng thành HTTP status:** DNS/TLS/timeout trước headers không có response HTTP để phân tích.
-7. **Không kết luận thao tác ghi thất bại chỉ vì `504`:** cần trạng thái thực và cơ chế chống lặp.
-8. **Theo dõi từng request trong redirect chain:** `Location` và method của 301/302/303/307/308 có ngữ nghĩa riêng.
-9. **Thu thập telemetry theo chặng:** request ID, trace ID, status downstream/upstream, timeout, completion và số lần retry.
-10. **So sánh HTTP version/framing:** chuyển HTTP/2 ↔ HTTP/1.1 không đồng nghĩa đổi semantics, nhưng xử lý body/content headers phải đúng.
-11. **Bảo vệ trust boundary:** forwarded headers, cache key, credentials, open redirect, SSRF và thông tin cá nhân.
-12. **Xác minh end-to-end sau sửa:** tái hiện một request cụ thể và kiểm tra cả kết quả client nhìn thấy lẫn log ở tầng sở hữu lỗi.
+1. **Read status, method, and URL first:** the same code can originate at multiple hops.
+2. **Separate generating a response from forwarding it:** a proxy sending data to a client does not mean the proxy created the representation from scratch.
+3. **Inspect cache indicators:** `Cache-Control`, `Age`, `ETag`, `Vary`, and `Cache-Status` if present; distinguish hits, misses, and revalidation.
+4. **Locate the error-generating hop:** `502`/`504` point to gateway–upstream; `503` can happen at multiple layers; `403`/`429` may originate at the edge.
+5. **Inspect actual received `Content-Type`:** gateway errors can be HTML even when the origin API returns JSON/Problem Details.
+6. **Never convert network errors into HTTP statuses:** DNS/TLS/timeouts before headers carry no HTTP response to analyze.
+7. **Never assume a write failed just because of `504`:** verify actual state and prevent duplicate side effects.
+8. **Trace every request in a redirect chain:** `Location` and method rules of `301`/`302`/`303`/`307`/`308` have distinct semantics.
+9. **Collect per-hop telemetry:** request IDs, trace IDs, downstream/upstream status, timeouts, completion, and retry counts.
+10. **Compare HTTP version/framing:** translating HTTP/2 ↔ HTTP/1.1 does not change semantics, though body/content headers must stay valid.
+11. **Enforce trust boundaries:** forwarded headers, cache keys, credentials, open redirects, SSRF, and personal data.
+12. **Verify end-to-end after fixing:** reproduce a specific request and inspect both client-visible results and logs at the owning tier.
 
-**Nguyên tắc cốt lõi:** một HTTP response có thể **được tạo ở origin**, **được chuyển tiếp qua trung gian**, **được phục vụ từ cache** hoặc **được một trung gian tự sinh ra**. Status code cho biết kết quả HTTP, **không tự chứng minh ai tạo response**. Muốn hiểu đúng một hành trình request–response, hãy kết hợp **method + status + headers + body + dấu vết cache/proxy + telemetry theo từng chặng**, đồng thời phân biệt lỗi HTTP hoàn chỉnh với sự cố kết nối chưa nhận được phản hồi.
+**Core principle:** an HTTP response may be **generated by the origin**, **forwarded through intermediaries**, **served from cache**, or **synthesized by an intermediary itself**. The status code reports the HTTP outcome; it **does not prove who generated the response**. To understand a request–response journey accurately, combine **method + status + headers + body + cache/proxy clues + per-hop telemetry**, while keeping complete HTTP errors distinct from connection failures where no response arrived.

@@ -1,19 +1,19 @@
-# Lựa chọn kế thừa hoặc kết hợp đối tượng theo yêu cầu nghiệp vụ trong JPA
+# Choosing Inheritance or Composition Based on Business Requirements in JPA
 
-Trong Java Persistence API (JPA), một quan hệ giữa các khái niệm nghiệp vụ có thể được biểu diễn bằng **kế thừa** (*inheritance*) hoặc **kết hợp đối tượng** (*composition*). Lựa chọn này không chỉ ảnh hưởng đến việc thiết kế class Java mà còn quyết định cách JPA ánh xạ đối tượng vào bảng quan hệ, quản lý định danh, tạo truy vấn, xử lý vòng đời và triển khai thay đổi schema.
+In the Java Persistence API (JPA), a relationship between business concepts can be expressed via **inheritance** or **composition**. This choice affects not only Java class design, but also determines how JPA maps objects to relational tables, manages identity, generates queries, handles lifecycles, and deploys schema changes.
 
-Ví dụ, hệ thống có hai loại sản phẩm:
+For example, a system has two product kinds:
 
-- **Sản phẩm vật lý** có khối lượng, thông tin đóng gói và cần vận chuyển.
-- **Sản phẩm số** có tài nguyên tải về, quyền truy cập và không cần vận chuyển hàng hóa vật lý.
+- **Physical products** have weight, packaging info, and require shipping.
+- **Digital products** have downloadable resources, access permissions, and require no physical shipping.
 
-Có thể đặt `PhysicalProduct extends Product` và `DigitalProduct extends Product`. Nhưng nếu một sản phẩm có **cả bản in và bản tải về**, hoặc những lựa chọn giao hàng có thể bật/tắt theo thời gian, thiết kế phân cấp kiểu này sẽ gặp khó khăn. Khi đó, một `Product` có nhiều `FulfillmentOption` có thể phản ánh nghiệp vụ tốt hơn.
+You could define `PhysicalProduct extends Product` and `DigitalProduct extends Product`. Yet if one product has **both a print edition and a downloadable edition**, or delivery options can be toggled on/off over time, this hierarchy design runs into trouble. In that case, a `Product` having multiple `FulfillmentOption`s may reflect business reality better.
 
-**Nguyên tắc trung tâm:** Không bắt đầu bằng câu hỏi “dùng `@Inheritance` nào?”, mà bắt đầu bằng “đối tượng này **là một loại** đối tượng kia, hay **có một thành phần/khả năng** nào đó?”.
+**Central principle:** Do not start with "which `@Inheritance` should I use?", start with "**is this object a kind of** the other object, or **does it have a component/capability**?".
 
-## 1. Phân biệt quan hệ *is-a* và *has-a*
+## 1. Distinguishing *is-a* and *has-a* relationships
 
-### 1.1. Kế thừa biểu diễn *is-a*
+### 1.1. Inheritance expresses *is-a*
 
 ~~~text
                   Product
@@ -22,9 +22,9 @@ Có thể đặt `PhysicalProduct extends Product` và `DigitalProduct extends P
        PhysicalProduct   DigitalProduct
 ~~~
 
-Một `PhysicalProduct` **là một** `Product`. Nếu các hành vi chung của Product áp dụng hợp lý cho mọi subtype, superclass có thể định nghĩa hợp đồng chung và subclass hiện thực phần chuyên biệt.
+A `PhysicalProduct` **is a** `Product`. If shared Product behaviors apply meaningfully to every subtype, the superclass can define a common contract and subclasses implement specialized parts.
 
-Ví dụ:
+Example:
 
 ~~~java
 public abstract class Product {
@@ -34,23 +34,23 @@ public abstract class Product {
 public class PhysicalProduct extends Product {
     @Override
     public String fulfillmentDescription() {
-        return "Giao hàng vật lý";
+        return "Physical shipping";
     }
 }
 
 public class DigitalProduct extends Product {
     @Override
     public String fulfillmentDescription() {
-        return "Cấp quyền tải xuống";
+        return "Grant download access";
     }
 }
 ~~~
 
-Khi dùng một danh sách `List<Product>`, code có thể gọi `fulfillmentDescription()` mà không cần biết subtype cụ thể. Đây là một biểu hiện của **đa hình** (*polymorphism*).
+When using a `List<Product>`, code can call `fulfillmentDescription()` without knowing the specific subtype. This is an expression of **polymorphism**.
 
-Tuy nhiên, nếu hầu hết subtype không thể đáp ứng hợp đồng chung hoặc phải liên tục ném `UnsupportedOperationException`, hệ phân cấp có thể đang mô hình hóa một quan hệ *is-a* không thực sự tồn tại.
+However, if most subtypes cannot fulfill the shared contract or must constantly throw `UnsupportedOperationException`, the hierarchy may be modeling an *is-a* relationship that does not truly exist.
 
-### 1.2. Composition biểu diễn *has-a*
+### 1.2. Composition expresses *has-a*
 
 ~~~text
                    Product
@@ -62,50 +62,50 @@ Tuy nhiên, nếu hầu hết subtype không thể đáp ứng hợp đồng chu
                       +-- FulfillmentOption(PICKUP)
 ~~~
 
-Trong mô hình này, Product **có các phương án phân phối**. Một sản phẩm có thể hỗ trợ nhiều phương án đồng thời; thêm hoặc gỡ một phương án không nhất thiết làm thay đổi class Java của sản phẩm.
+In this model, Product **has fulfillment options**. One product can support multiple options simultaneously; adding or removing an option does not necessarily change the product's Java class.
 
-Composition có thể được hiện thực bằng:
+Composition can be implemented using:
 
-- Một **value object** nhúng vào entity bằng `@Embeddable`/`@Embedded`.
-- Một **entity phụ thuộc** qua `@OneToOne` hoặc `@OneToMany`.
-- Một **entity tham chiếu độc lập** qua `@ManyToOne`.
-- Một **đối tượng thực thi chiến lược** (*strategy*) ở tầng Java/service, không nhất thiết là entity JPA.
+- A **value object** embedded into the entity via `@Embeddable`/`@Embedded`.
+- A **dependent entity** via `@OneToOne` or `@OneToMany`.
+- An **independent referenced entity** via `@ManyToOne`.
+- A **strategy object** at the Java/service layer, not necessarily a JPA entity.
 
-Composition không có nghĩa mọi thành phần đều phải nằm trong một bảng riêng hoặc đều phải là entity.
+Composition does not mean every component must live in its own table or be an entity.
 
-### 1.3. Tiêu chí lựa chọn ban đầu
+### 1.3. Initial selection criteria
 
-| Câu hỏi | Tín hiệu nghiêng về kế thừa | Tín hiệu nghiêng về composition |
+| Question | Signals leaning toward inheritance | Signals leaning toward composition |
 |---|---|---|
-| Các loại có loại trừ nhau không? | Có, mỗi entity chỉ thuộc một subtype ổn định | Không, entity có thể có nhiều đặc điểm cùng lúc |
-| “Loại” có đổi trong vòng đời không? | Hầu như không | Có thể bật/tắt, thêm/bớt hoặc thay đổi |
-| Có hợp đồng hành vi chung không? | Có, và mọi subtype thực hiện được | Khác biệt là dữ liệu, chính sách hoặc khả năng |
-| Có cần truy vấn mọi subtype như entity cha không? | Có nhu cầu đa hình rõ ràng | Có thể dùng một entity chính và các thành phần |
-| Thuộc tính riêng có nhiều và có ràng buộc riêng không? | Có thể là subtype | Cũng có thể là entity thành phần |
-| Có nhiều trục phân loại kết hợp được không? | Dễ phát sinh quá nhiều subclass | Thành phần thường diễn đạt các tổ hợp tốt hơn |
-| Có cần quản lý lịch sử/thời điểm hiệu lực của đặc điểm không? | Ít phù hợp với subclass cố định | Entity liên kết có metadata thường phù hợp |
+| Are the kinds mutually exclusive? | Yes, each entity belongs to one stable subtype | No, an entity can hold multiple traits at once |
+| Does the "kind" change during the lifecycle? | Almost never | Can be toggled, added/removed, or changed |
+| Is there a shared behavioral contract? | Yes, and every subtype fulfills it | Differences are data, policies, or capabilities |
+| Need to query all subtypes as parent entities? | Clear polymorphism need | Can use one main entity and components |
+| Are subtype attributes numerous with distinct constraints? | Can be a subtype | Can also be a component entity |
+| Can multiple classification axes combine? | Easily explodes into too many subclasses | Components usually express combinations better |
+| Need to track history/effective dates of traits? | Poor fit for fixed subclasses | Linked entity with metadata usually fits |
 
-Không nên áp dụng bảng như một thuật toán cứng. Đây là những câu hỏi để hiểu **bất biến nghiệp vụ** trước khi quyết định mapping.
+Do not apply this table like a rigid algorithm. These are questions to uncover **business invariants** before deciding on mappings.
 
-## 2. Kế thừa Java và kế thừa entity JPA khác nhau thế nào?
+## 2. How do Java inheritance and JPA entity inheritance differ?
 
-Trong Java, `extends` chỉ khai báo quan hệ giữa các class. JPA lại cần biết:
+In Java, `extends` only declares a relationship between classes. JPA also needs to know:
 
-- Các class nào được quản lý như entity?
-- Superclass có phải một entity có thể truy vấn không?
-- Những field kế thừa được ánh xạ vào bảng nào?
-- Khóa chính của superclass và subclass có quan hệ gì?
-- Khi query superclass, provider có cần trả về các instance subtype không?
+- Which classes are managed as entities?
+- Is the superclass a queryable entity?
+- Which tables do inherited fields map to?
+- How do primary keys of superclass and subclass relate?
+- When querying the superclass, must the provider return subtype instances?
 
-JPA thường có ba mô hình cần phân biệt:
+JPA usually has three models to distinguish:
 
-| Mô hình | Annotation chủ chốt | Có entity cha truy vấn được không? |
+| Model | Key annotations | Is there a queryable parent entity? |
 |---|---|---|
-| Entity inheritance | `@Entity` trên root và subtype; `@Inheritance` trên root | Có |
-| Mapped superclass | `@MappedSuperclass` | Không, superclass không phải entity |
-| Composition | `@Embedded`, `@OneToOne`, `@OneToMany`... | Không tạo subtype; quan hệ giữa object được ánh xạ riêng |
+| Entity inheritance | `@Entity` on root and subtypes; `@Inheritance` on root | Yes |
+| Mapped superclass | `@MappedSuperclass` | No, superclass is not an entity |
+| Composition | `@Embedded`, `@OneToOne`, `@OneToMany`... | Does not create subtypes; object relations are mapped separately |
 
-Ví dụ entity inheritance:
+Entity inheritance example:
 
 ~~~java
 @Entity
@@ -125,7 +125,7 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Trong mô hình này, JPQL có thể truy vấn cả hierarchy thông qua root entity:
+In this model, JPQL can query the entire hierarchy via the root entity:
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -133,21 +133,21 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Kết quả có thể chứa `PhysicalProduct` và `DigitalProduct`. Đây là **truy vấn đa hình**: một entity root đại diện cho nhiều loại cụ thể.
+Results can contain `PhysicalProduct` and `DigitalProduct`. This is a **polymorphic query**: one root entity represents multiple concrete types.
 
-## 3. Ba chiến lược inheritance của JPA
+## 3. The three JPA inheritance strategies
 
-Đặc tả JPA cung cấp ba giá trị chính của `InheritanceType`:
+The JPA specification provides three main values of `InheritanceType`:
 
-1. `SINGLE_TABLE`: toàn bộ hierarchy trong một bảng.
-2. `JOINED`: bảng chung và các bảng cho subclass.
-3. `TABLE_PER_CLASS`: mỗi concrete entity có một bảng riêng chứa cả trường kế thừa.
+1. `SINGLE_TABLE`: entire hierarchy in one table.
+2. `JOINED`: shared table plus tables for subclasses.
+3. `TABLE_PER_CLASS`: each concrete entity has its own table containing inherited fields too.
 
-Nếu có hierarchy entity nhưng không khai báo `@Inheritance` trên root, chiến lược mặc định là **`SINGLE_TABLE`**.
+If there is an entity hierarchy without `@Inheritance` on the root, the default strategy is **`SINGLE_TABLE`**.
 
-### 3.1. `SINGLE_TABLE` — Một bảng cho mọi subtype
+### 3.1. `SINGLE_TABLE` — One table for all subtypes
 
-Annotation ví dụ:
+Example annotations:
 
 ~~~java
 @Entity
@@ -171,7 +171,7 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE product (
@@ -185,7 +185,7 @@ CREATE TABLE product (
 );
 ~~~
 
-Dữ liệu:
+Data:
 
 ~~~text
 id | product_kind | sku      | shipping_weight_grams | download_location
@@ -194,23 +194,23 @@ id | product_kind | sku      | shipping_weight_grams | download_location
  2 | DIGITAL      | EBOOK-01 | NULL                  | /downloads/book.epub
 ~~~
 
-`@DiscriminatorColumn` giúp provider nhận biết kiểu entity trong hierarchy. `@DiscriminatorValue` đặt giá trị nhận dạng subtype. Discriminator phục vụ phân loại entity trong ORM, không phải khóa chính.
+`@DiscriminatorColumn` helps the provider identify entity types in the hierarchy. `@DiscriminatorValue` sets the subtype-identifying value. The discriminator serves ORM entity classification, not as a primary key.
 
-**Ưu điểm:**
+**Pros:**
 
-- Schema đơn giản, một bảng.
-- Truy vấn chung Product thường không cần JOIN với bảng subtype.
-- Quan hệ FK từ các bảng khác trỏ đến Product thuận tiện vì tất cả ID nằm trong một bảng.
-- Phù hợp với hierarchy nhỏ hoặc số field riêng chưa quá nhiều.
+- Simple schema, one table.
+- General Product queries usually need no JOINs to subtype tables.
+- FK relationships from other tables pointing to Product are convenient because all IDs live in one table.
+- Suitable for small hierarchies or when subtype-specific fields are not excessive.
 
-**Hạn chế:**
+**Limitations:**
 
-- Một bảng có thể nhiều cột nullable do mỗi subtype chỉ dùng một số cột.
-- Không dễ đặt `NOT NULL` vô điều kiện lên một cột chỉ bắt buộc với subtype nhất định.
-- Thêm subtype có thể cần thêm cột và cập nhật constraint theo discriminator.
-- Nếu nhiều loại có bộ field rất khác nhau, bảng trở nên rộng và khó quản lý.
+- One table can have many nullable columns since each subtype uses only certain columns.
+- Not easy to place unconditional `NOT NULL` on a column required only by a certain subtype.
+- Adding a subtype may require adding columns and updating discriminator constraints.
+- If multiple kinds have very different field sets, the table becomes wide and hard to manage.
 
-Ví dụ, `shipping_weight_grams` bắt buộc với PHYSICAL nhưng không có ý nghĩa với DIGITAL. Một ràng buộc DB có điều kiện có thể giúp bảo vệ dữ liệu:
+For instance, `shipping_weight_grams` is required for PHYSICAL yet meaningless for DIGITAL. A conditional DB constraint can help protect data:
 
 ~~~sql
 ALTER TABLE product
@@ -224,9 +224,9 @@ CHECK (
 );
 ~~~
 
-Cú pháp và khả năng áp dụng phụ thuộc database; khi thêm subtype cần cập nhật constraint tương ứng. JPA annotation ở subclass không phải lúc nào cũng đủ để sinh mọi ràng buộc có điều kiện theo nghiệp vụ.
+Syntax and applicability depend on the database; when adding a subtype, update the corresponding constraint. JPA annotations on subclasses are not always sufficient to generate all conditional business constraints.
 
-### 3.2. `JOINED` — Một bảng gốc và bảng riêng cho subtype
+### 3.2. `JOINED` — One root table and separate tables for subtypes
 
 ~~~java
 @Entity
@@ -248,7 +248,7 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE product (
@@ -269,25 +269,25 @@ CREATE TABLE digital_product (
 );
 ~~~
 
-Một `PhysicalProduct` được biểu diễn bằng dòng dữ liệu ở `product` và một dòng ở `physical_product` dùng cùng ID. Nhưng ở phía Java/JPA, chúng là **một entity thuộc subtype PhysicalProduct**, không phải hai entity khác nhau nối nhau bằng `@OneToOne`.
+A `PhysicalProduct` is represented by a data row in `product` and a row in `physical_product` sharing the same ID. Yet on the Java/JPA side, they are **one entity of subtype PhysicalProduct**, not two different entities linked by `@OneToOne`.
 
-**Ưu điểm:**
+**Pros:**
 
-- Field chung nằm ở bảng gốc, field riêng nằm ở bảng subtype.
-- Có thể đặt constraint riêng như `NOT NULL` ở bảng subtype.
-- Tránh phải thêm quá nhiều cột nullable cho mọi loại vào một bảng.
-- Có một bảng Product chung để các quan hệ ngoài hierarchy tham chiếu.
+- Shared fields sit in the root table; subtype-specific fields sit in subtype tables.
+- Can place distinct constraints such as `NOT NULL` on subtype tables.
+- Avoids adding too many nullable columns for every type into one table.
+- Provides a shared Product table for relationships outside the hierarchy to reference.
 
-**Hạn chế:**
+**Limitations:**
 
-- Truy vấn polymorphic có thể cần JOIN đến nhiều bảng con.
-- Insert/remove một entity subtype có thể phải tác động nhiều bảng.
-- Migration thêm subtype thường cần bảng và khóa ngoại mới.
-- FK từ bảng con tới bảng cha chưa đủ để DB tự bảo đảm mọi bất biến về việc mỗi dòng gốc thuộc đúng một subtype; cần xem toàn bộ cơ chế ghi và constraint.
+- Polymorphic queries may need JOINs to multiple child tables.
+- Inserting/removing a subtype entity may touch multiple tables.
+- Migrations adding a subtype usually require a new table and foreign key.
+- FKs from child tables to the parent table alone are not enough for the DB to automatically enforce every invariant that each root row belongs to strictly one subtype; inspect the full write mechanism and constraints.
 
-Chọn JOINED khi hệ thống cần hierarchy thực sự nhưng dữ liệu subtype khá khác nhau và cần schema rõ ràng.
+Choose JOINED when the system needs a true hierarchy yet subtype data differs considerably and requires a clean schema.
 
-### 3.3. `TABLE_PER_CLASS` — Mỗi concrete class có một bảng
+### 3.3. `TABLE_PER_CLASS` — One table per concrete class
 
 ~~~java
 @Entity
@@ -306,7 +306,7 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Schema ý tưởng:
+Conceptual schema:
 
 ~~~text
 physical_product
@@ -324,46 +324,46 @@ digital_product
     download_location
 ~~~
 
-Các field chung bị lặp lại trong mỗi bảng concrete.
+Shared fields are repeated in each concrete table.
 
-**Ưu điểm:** bảng của từng subtype tương đối độc lập, và truy vấn riêng một subtype có thể không cần JOIN bảng gốc.
+**Pros:** each subtype's table is relatively independent, and querying one subtype alone may need no JOIN to a root table.
 
-**Hạn chế:**
+**Limitations:**
 
-- Truy vấn `SELECT p FROM Product p` có thể cần UNION hoặc kỹ thuật tổng hợp từ nhiều bảng.
-- Khó có một FK chuẩn trỏ đến “Product bất kỳ” vì không tồn tại bảng Product chung chứa mọi record.
-- Những cột chung bị lặp và migration thay đổi field chung phải xử lý nhiều bảng.
-- Việc sinh ID cần bảo đảm phù hợp với identity của hierarchy; một số provider hạn chế IDENTITY cho TABLE_PER_CLASS.
-- Tăng số subtype có thể làm truy vấn đa hình phức tạp và tốn kém hơn.
+- `SELECT p FROM Product p` queries may require UNION or multi-table aggregation techniques.
+- Hard to have a standard FK pointing to "any Product" since no shared Product table exists holding all records.
+- Shared columns are duplicated, and migrations changing a shared field must modify multiple tables.
+- ID generation must fit hierarchy identity; some providers restrict IDENTITY for TABLE_PER_CLASS.
+- Increasing subtype counts can make polymorphic queries more complex and costly.
 
-Không nhầm TABLE_PER_CLASS với JOINED: JOINED lưu trường chung **một lần ở bảng cha**; TABLE_PER_CLASS **lặp trường chung ở mỗi bảng con**.
+Do not confuse TABLE_PER_CLASS with JOINED: JOINED stores shared fields **once in the parent table**; TABLE_PER_CLASS **repeats shared fields in each child table**.
 
-### 3.4. So sánh ba chiến lược
+### 3.4. Comparing the three strategies
 
-| Tiêu chí | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Criterion | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Bảng gốc chung | Có, chứa mọi subtype | Có, chứa phần chung | Không bắt buộc có bảng vật lý gốc cho abstract root |
-| Cột chung | Một lần | Một lần | Lặp ở các bảng concrete |
-| Cột riêng | Trong bảng chung | Trong bảng subtype | Trong bảng concrete |
-| Truy vấn đa hình | Thường đơn giản | Có thể nhiều JOIN | Có thể UNION |
-| FK trỏ Product chung | Dễ hơn | Dễ hơn | Khó hơn |
-| Constraint riêng subtype | Khó hơn, thường cần điều kiện | Tự nhiên hơn ở bảng con | Tự nhiên ở bảng concrete |
-| Thêm subtype | Thêm cột/discriminator | Thêm bảng subtype | Thêm bảng concrete |
-| Đánh đổi chính | Bảng rộng, cột nullable | JOIN và SQL nhiều bảng | Trùng cấu trúc, truy vấn đa hình |
+| Shared root table | Yes, holds all subtypes | Yes, holds shared part | No physical root table required for abstract root |
+| Shared columns | Once | Once | Repeated in concrete tables |
+| Subtype-specific columns | In shared table | In subtype table | In concrete table |
+| Polymorphic queries | Usually simple | Potentially many JOINs | Potentially UNION |
+| FK pointing to generic Product | Easier | Easier | Harder |
+| Subtype-specific constraints | Harder, usually conditional | Natural on child table | Natural on concrete table |
+| Adding a subtype | Add columns/discriminator | Add subtype table | Add concrete table |
+| Main trade-off | Wide table, nullable columns | JOINs and multi-table SQL | Duplicated structure, polymorphic queries |
 
-Không thể chọn chiến lược chỉ bằng một quy tắc “JOINED luôn chuẩn hơn” hay “SINGLE_TABLE luôn nhanh hơn”. Phải xét lượng dữ liệu, loại truy vấn chính, index, số subtype và database cụ thể.
+You cannot pick a strategy merely by a rule like "JOINED is always cleaner" or "SINGLE_TABLE is always faster". You must consider data volume, primary query types, indexes, subtype counts, and the specific database.
 
-## 4. Ví dụ JPA inheritance hoàn chỉnh: PhysicalProduct và DigitalProduct
+## 4. Complete JPA inheritance example: PhysicalProduct and DigitalProduct
 
-Giả sử sau phân tích, nghiệp vụ đã xác nhận:
+Suppose after analysis, the business confirms:
 
-- Mỗi Product là **chính xác một loại** vật lý hoặc số.
-- Phân loại đó ổn định, không đổi tùy ý sau khi sản phẩm được tạo.
-- Mọi Product có SKU, tên, giá.
-- Loại vật lý bắt buộc có khối lượng.
-- Loại số bắt buộc có đường dẫn tài nguyên.
-- Các màn hình chung thường truy vấn Product bất kể loại.
-- Các thuộc tính riêng đủ khác nhau để cân nhắc JOINED.
+- Every Product is **strictly one kind**, physical or digital.
+- That classification is stable and does not change arbitrarily after creation.
+- Every Product has SKU, name, price.
+- Physical products require weight.
+- Digital products require resource download path.
+- General screens frequently query Product regardless of kind.
+- Distinct attributes differ enough to consider JOINED.
 
 ### 4.1. Root entity
 
@@ -413,7 +413,7 @@ public abstract class Product {
     private BigDecimal price;
 
     protected Product() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     protected Product(String sku, String name, BigDecimal price) {
@@ -448,9 +448,9 @@ public abstract class Product {
 }
 ~~~
 
-`Product` là một `@Entity` dù có từ khóa `abstract`. `@Id` đặt ở root; tất cả subtype chia sẻ mô hình khóa này. `@Version` là metadata JPA dùng cho optimistic locking, còn `price` chỉ được validate ở constructor làm ví dụ; ứng dụng thực phải bảo vệ invariant khi thay đổi giá ở các phương thức khác.
+`Product` is an `@Entity` despite the `abstract` keyword. `@Id` sits at the root; all subtypes share this key model. `@Version` is JPA metadata for optimistic locking, while `price` is validated in the constructor as an example; real applications must protect invariants when modifying prices in other methods too.
 
-`SEQUENCE` trong ví dụ phù hợp với DB có sequence như PostgreSQL. Khi triển khai trên DB khác, chọn generator và migration tương thích.
+`SEQUENCE` in the example fits sequence-capable DBs like PostgreSQL. When deploying on other DBs, select a compatible generator and migration.
 
 ### 4.2. Subclass PhysicalProduct
 
@@ -546,11 +546,11 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Cả hai subclass không cần `@Id` mới. `@PrimaryKeyJoinColumn(name = "product_id")` chỉ định cột khóa chính ở bảng subtype dùng để join đến khóa của root entity.
+Neither subclass needs a new `@Id`. `@PrimaryKeyJoinColumn(name = "product_id")` specifies the primary key column in the subtype table used to join to the root entity's key.
 
-### 4.4. SQL và persistence
+### 4.4. SQL and persistence
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE SEQUENCE product_seq
@@ -575,12 +575,12 @@ CREATE TABLE digital_product (
 );
 ~~~
 
-Tạo một subtype:
+Creating a subtype:
 
 ~~~java
 PhysicalProduct keyboard = new PhysicalProduct(
     "KEYBOARD-01",
-    "Bàn phím cơ",
+    "Mechanical Keyboard",
     new BigDecimal("1250000.00"),
     950
 );
@@ -588,9 +588,9 @@ PhysicalProduct keyboard = new PhysicalProduct(
 entityManager.persist(keyboard);
 ~~~
 
-Provider sẽ ghi dữ liệu chung vào `product` và dữ liệu riêng vào `physical_product`, trong transaction. Không phải tạo một object Product rồi thêm một object PhysicalProduct khác: một `PhysicalProduct` đã là một Product về mặt Java/JPA.
+The provider writes shared data into `product` and specific data into `physical_product` within the transaction. You do not create a Product object and then add another PhysicalProduct object: a `PhysicalProduct` is already a Product in Java/JPA.
 
-### 4.5. Truy vấn đa hình
+### 4.5. Polymorphic queries
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -606,7 +606,7 @@ for (Product product : products) {
 }
 ~~~
 
-Không cần `instanceof` chỉ để gọi hành vi chung của mọi Product. JPQL cũng có thể lọc theo entity type:
+No `instanceof` is needed just to call behavior shared by all Products. JPQL can also filter by entity type:
 
 ~~~java
 List<Product> physical = entityManager.createQuery(
@@ -616,7 +616,7 @@ List<Product> physical = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Hoặc truy vấn trực tiếp subtype:
+Or query the subtype directly:
 
 ~~~java
 List<PhysicalProduct> heavyProducts =
@@ -629,15 +629,15 @@ List<PhysicalProduct> heavyProducts =
     .getResultList();
 ~~~
 
-Việc root query có cần JOIN các bảng subtype phụ thuộc provider và chiến lược mapping. Với danh sách lớn chỉ cần tên/giá, có thể dùng projection/DTO thay vì luôn tải full entity.
+Whether root queries need to JOIN subtype tables depends on the provider and mapping strategy. For large lists needing only name/price, use a projection/DTO instead of always loading full entities.
 
-## 5. Khi yêu cầu có thể kết hợp: Composition phù hợp hơn
+## 5. When requirements can combine: Composition fits better
 
-Giờ xem yêu cầu khác:
+Now consider a different requirement:
 
-> Một khóa học có thể bán bản ebook, gói tài liệu in hoặc cả hai. Những hình thức phân phối có thể được bật và tắt độc lập.
+> A course can be sold as an ebook, a printed material package, or both. Distribution formats can be enabled and disabled independently.
 
-Nếu dùng subclass loại trừ nhau, sẽ phải phát minh `HybridProduct`. Khi thêm những hình thức khác như nhận hàng tại quầy, gia hạn, thuê bao..., số tổ hợp subtype tăng nhanh:
+If using mutually exclusive subclasses, you would have to invent `HybridProduct`. As other options are added—such as store pickup, renewal, subscription—the number of subtype combinations explodes:
 
 ~~~text
 PhysicalProduct
@@ -648,7 +648,7 @@ PhysicalSubscriptionProduct
 ...
 ~~~
 
-Đây là dấu hiệu hierarchy đang biểu diễn **nhiều trục tính năng độc lập**. Một Product duy nhất có collection phương án phân phối thường rõ ràng hơn:
+This is a sign the hierarchy is representing **multiple independent feature axes**. A single Product holding a collection of fulfillment options is usually clearer:
 
 ~~~text
 Product
@@ -658,20 +658,20 @@ Product
    +-- FulfillmentOption(PICKUP)
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Một Product có nhiều option đồng thời.
-- Bật/tắt option là cập nhật dữ liệu, không phải biến Product từ subclass này sang subclass khác.
-- Có thể thêm metadata cho từng option: trạng thái, thời điểm hiệu lực, khu vực, giá bổ sung.
-- Identity của Product được giữ ổn định.
+- One Product can have multiple options concurrently.
+- Disabling DOWNLOAD is a data update, not converting Product from one subclass to another.
+- Metadata can be added per option: status, effective period, region, surcharge.
+- Product's identity stays stable.
 
-Không phải composition giúp “không bao giờ cần migration”; nếu option mới có dữ liệu chuyên biệt, schema có thể vẫn phải thay đổi. Nhưng mô hình không buộc mọi tổ hợp chức năng trở thành một subtype của Product.
+Composition does not mean "migrations are never needed"; if a new option introduces specialized data, the schema may still change. Still, the model avoids turning every feature combination into a Product subclass.
 
-## 6. Composition với value object: `@Embeddable`
+## 6. Composition with value objects: `@Embeddable`
 
-Một thành phần chỉ chứa dữ liệu và không cần identity có thể được nhúng vào entity.
+A component holding only data and needing no identity can be embedded into an entity.
 
-Ví dụ một kiện hàng có kích thước:
+For example, a parcel has dimensions:
 
 ~~~java
 package com.example.shop.domain;
@@ -713,7 +713,7 @@ public class Dimensions {
 }
 ~~~
 
-Trong entity:
+Inside the entity:
 
 ~~~java
 @Entity
@@ -732,7 +732,7 @@ public class Parcel {
 }
 ~~~
 
-Schema có thể chứa:
+The schema can contain:
 
 ~~~sql
 CREATE TABLE parcel (
@@ -743,11 +743,11 @@ CREATE TABLE parcel (
 );
 ~~~
 
-`Dimensions` không phải entity riêng, không có `@Id` và không được truy vấn như một entity root. Nó là giá trị của Parcel. Điều này tự nhiên hơn `Parcel extends Dimensions`, bởi một kiện hàng **có kích thước**, không **là một kích thước**.
+`Dimensions` is not a separate entity, has no `@Id`, and is not queried as an entity root. It is a value belonging to Parcel. This is much more natural than `Parcel extends Dimensions`, because a parcel **has dimensions**, it **is not dimensions**.
 
-### 6.1. Dùng cùng embeddable nhiều lần
+### 6.1. Using the same embeddable multiple times
 
-Một kiện hàng có kích thước trước và sau đóng gói:
+A parcel has dimensions before and after packing:
 
 ~~~java
 @Embedded
@@ -785,33 +785,33 @@ private Dimensions originalDimensions;
 private Dimensions packedDimensions;
 ~~~
 
-`@AttributeOverride` thay tên cột để tránh hai lần nhúng ghi vào cùng một cột. Đây là cách dùng composition để tái sử dụng một khái niệm giá trị mà không cần class inheritance.
+`@AttributeOverride` renames columns so the two embeddings do not write to the same columns. This is how composition reuses a value concept without class inheritance.
 
-### 6.2. Khi nào embeddable không đủ?
+### 6.2. When is an embeddable not enough?
 
-Khi thành phần cần:
+When the component needs to:
 
-- Có identity riêng để được entity khác tham chiếu.
-- Có quyền truy cập hoặc quy tắc lifecycle riêng.
-- Có nhiều bản ghi theo thời gian.
-- Được quản lý/cập nhật độc lập.
-- Cần nằm ở bảng riêng vì mô hình quan hệ, không chỉ vì số field.
+- Have its own identity to be referenced by other entities.
+- Have independent access controls or lifecycle rules.
+- Have multiple records over time.
+- Be managed/updated independently.
+- Reside in a separate table due to the relational model, not just field count.
 
-Lúc đó, entity liên kết có thể phù hợp hơn value object nhúng.
+In those cases, an associated entity can fit better than an embedded value object.
 
-## 7. Composition bằng `@OneToOne`: Một entity phần mở rộng
+## 7. Composition via `@OneToOne`: An extension entity
 
-Giả sử thông số vật lý là một phần mở rộng riêng của Product:
+Suppose physical specifications are a separate extension of Product:
 
 ~~~text
 product                       physical_details
 -----------------------       -------------------------------
-id (PK)               <-----  product_id (PK và FK)
+id (PK)               <-----  product_id (PK and FK)
 sku                             shipping_weight_grams
 name                            package_description
 ~~~
 
-Nếu mỗi Product có tối đa một PhysicalDetails, một liên kết one-to-one có thể phù hợp.
+If each Product has at most one PhysicalDetails, a one-to-one link can fit.
 
 ### 7.1. Parent entity
 
@@ -848,7 +848,7 @@ public class Product {
 }
 ~~~
 
-### 7.2. Entity phần mở rộng dùng shared PK
+### 7.2. Extension entity using shared PK
 
 ~~~java
 @Entity
@@ -881,29 +881,29 @@ public class PhysicalDetails {
 }
 ~~~
 
-`@MapsId` cho phép entity con lấy ID từ Product. Khóa `physical_details.product_id` vừa là PK vừa là FK, nhưng **Product và PhysicalDetails là hai entity**, khác với `Product` và `PhysicalProduct` trong hierarchy JOINED.
+`@MapsId` lets the child entity take its ID from Product. The `physical_details.product_id` key is both PK and FK, yet **Product and PhysicalDetails are two entities**, unlike `Product` and `PhysicalProduct` in a JOINED hierarchy.
 
-### 7.3. Điểm khác nhau với inheritance JOINED
+### 7.3. Differences from JOINED inheritance
 
-| Tiêu chí | `PhysicalProduct extends Product` + JOINED | `Product` có `PhysicalDetails` |
+| Criterion | `PhysicalProduct extends Product` + JOINED | `Product` with `PhysicalDetails` |
 |---|---|---|
-| Số entity Java | Một entity thuộc subtype | Hai entity riêng |
-| Quan hệ class | *is-a* | *has-a* |
-| PK/FK giữa hai bảng | Phần của chiến lược inheritance | Phần của association |
-| Có thể gỡ phần thông số mà Product vẫn giữ nguyên kiểu? | Không phải thao tác đổi subtype thông thường | Có thể, theo lifecycle/orphanRemoval |
-| Truy vấn chung Product | Polymorphic entity hierarchy | Một entity Product với association |
-| Bộ sinh ID | Ở entity root | Product có ID; Details có thể `@MapsId` |
-| Cascade giữa hai object | Không có association cha–subclass | Có thể cấu hình cascade/orphanRemoval |
+| Number of Java entities | One entity of subtype | Two distinct entities |
+| Class relationship | *is-a* | *has-a* |
+| PK/FK between the two tables | Part of inheritance strategy | Part of association |
+| Can details be removed while Product keeps its type? | Not a normal subtype-change operation | Yes, via lifecycle/orphanRemoval |
+| Shared Product query | Polymorphic entity hierarchy | Single Product entity with association |
+| ID generator | On root entity | Product has ID; Details can `@MapsId` |
+| Cascade between objects | No parent–subclass association | Can configure cascade/orphanRemoval |
 
-**Schema giống không có nghĩa domain model giống.** Cùng có bảng gốc và bảng chứa PK/FK, nhưng inheritance là một entity có subtype, còn composition là các entity có liên kết.
+**Similar schema does not mean identical domain model.** Both have a root table and a table holding PK/FK, yet inheritance is one entity with subtypes, whereas composition is linked entities.
 
-### 7.4. Nếu component không cần bảng riêng?
+### 7.4. What if the component needs no separate table?
 
-Có thể cân nhắc `@Embedded`. Nếu chỉ muốn chia một entity ra nhiều bảng vật lý mà không cần entity thành phần có lifecycle riêng, cân nhắc `@SecondaryTable`. Việc tạo hai entity chỉ vì muốn “tách cột” có thể tăng độ phức tạp không cần thiết.
+Consider `@Embedded`. If you only want to split one entity across multiple physical tables without needing a component entity with its own lifecycle, consider `@SecondaryTable`. Creating two entities just to "split columns" can add unnecessary complexity.
 
-## 8. Composition bằng `@OneToMany`: Một sản phẩm có nhiều khả năng
+## 8. Composition via `@OneToMany`: One product with multiple capabilities
 
-Với nhiều hình thức fulfillment, tạo entity `FulfillmentOption`:
+For multiple fulfillment options, create a `FulfillmentOption` entity:
 
 ~~~java
 public enum FulfillmentType {
@@ -966,7 +966,7 @@ public class FulfillmentOption {
 }
 ~~~
 
-Phía Product:
+On the Product side:
 
 ~~~java
 @OneToMany(
@@ -991,18 +991,18 @@ public void addFulfillmentOption(FulfillmentType type) {
 }
 ~~~
 
-Ưu điểm của mô hình:
+Advantages of this model:
 
-- Một Product có nhiều option cùng lúc.
-- Tắt DOWNLOAD không làm Product đổi class.
-- Quy tắc “mỗi Product chỉ có tối đa một option theo type” được bảo vệ thêm bằng UNIQUE constraint ở DB.
-- Nếu option có metadata riêng theo thời gian, có thể mở rộng entity phụ thuộc.
+- One Product can have multiple options concurrently.
+- Disabling DOWNLOAD does not change Product's class.
+- The rule "each Product has at most one option per type" is additionally protected by a UNIQUE constraint in the DB.
+- If options gain distinct metadata over time, the dependent entity can be extended.
 
-`CascadeType.ALL` và `orphanRemoval = true` chỉ là lựa chọn minh họa khi FulfillmentOption phụ thuộc vòng đời Product. Với entity dùng chung, không tự động cascade REMOVE. Không nên hiểu composition đồng nghĩa luôn phải cascade mọi thao tác.
+`CascadeType.ALL` and `orphanRemoval = true` are only illustrative choices when FulfillmentOption depends on Product's lifecycle. For shared entities, do not automatically cascade REMOVE. Do not interpret composition as always needing to cascade every operation.
 
-## 9. `@MappedSuperclass`: Tái sử dụng field không đồng nghĩa phân loại entity
+## 9. `@MappedSuperclass`: Reusing fields does not mean classifying entities
 
-Một class cha chỉ để chia sẻ metadata và field không nhất thiết phải là entity root.
+A parent class intended only to share metadata and fields does not have to be an entity root.
 
 ~~~java
 package com.example.shop.domain;
@@ -1030,7 +1030,7 @@ public abstract class AuditedRecord {
 }
 ~~~
 
-Hai entity hoàn toàn khác nhau có thể kế thừa các field đó:
+Two completely different entities can inherit those fields:
 
 ~~~java
 @Entity
@@ -1052,40 +1052,40 @@ public class Warehouse extends AuditedRecord {
 }
 ~~~
 
-Cả Product và Warehouse có mapping các cột audit ở bảng của chúng. Nhưng `AuditedRecord` **không phải entity** và **không có một bảng riêng** chỉ vì được gắn `@MappedSuperclass`.
+Both Product and Warehouse have mappings for the audit columns in their own tables. However, `AuditedRecord` **is not an entity** and **does not have a separate table** just because it is annotated with `@MappedSuperclass`.
 
-JPQL sau không hợp lệ trong mô hình đó:
+The following JPQL is invalid in that model:
 
 ~~~java
-// AuditedRecord là @MappedSuperclass, không phải entity root:
+// AuditedRecord is @MappedSuperclass, not an entity root:
 entityManager.createQuery(
     "SELECT x FROM AuditedRecord x", AuditedRecord.class
 );
 ~~~
 
-### 9.1. Entity superclass và mapped superclass
+### 9.1. Entity superclass vs. mapped superclass
 
-| Đặc điểm | `@Entity` root | `@MappedSuperclass` |
+| Characteristic | `@Entity` root | `@MappedSuperclass` |
 |---|---|---|
-| Bản thân là managed entity type | Có | Không |
-| Có thể làm JPQL entity root | Có | Không |
-| Có thể có association trỏ tới superclass | Có, nếu association target là entity | Không như một entity target |
-| Subclass kế thừa field mapping | Có | Có |
-| Có entity inheritance strategy | Có thể dùng `@Inheritance` | Không phải entity hierarchy root |
-| Có bảng riêng | Theo inheritance strategy | Không |
-| Mục tiêu | Phân loại nghiệp vụ/đa hình | Tái sử dụng metadata và field |
+| Is itself a managed entity type | Yes | No |
+| Can act as a JPQL entity root | Yes | No |
+| Can have associations pointing to superclass | Yes, if association target is an entity | Not as an entity target |
+| Subclasses inherit field mappings | Yes | Yes |
+| Has entity inheritance strategy | Can use `@Inheritance` | Not an entity hierarchy root |
+| Has its own table | Per inheritance strategy | No |
+| Goal | Business classification/polymorphism | Reusing metadata and fields |
 
-Nếu chỉ chung `createdAt` và `updatedAt`, tạo một entity cha có polymorphic query có thể không mang ý nghĩa nghiệp vụ. `@MappedSuperclass` thường phù hợp hơn.
+If two entities share only `createdAt` and `updatedAt`, creating a parent entity with polymorphic queries may lack domain meaning. `@MappedSuperclass` usually fits better.
 
-Tuy nhiên, một value object như `Address`, `Money` hoặc `Dimensions` có thể nên dùng `@Embeddable` thay vì kế thừa field, vì “Product có một bộ kích thước” diễn đạt ý nghĩa domain rõ hơn “Product extends Dimensions”.
+However, a value object like `Address`, `Money`, or `Dimensions` should probably use `@Embeddable` rather than field inheritance, because "Product has dimensions" expresses domain meaning more clearly than "Product extends Dimensions".
 
-## 10. Vai trò thay đổi theo thời gian: Đừng ép vào subclass entity
+## 10. Roles changing over time: Do not force them into entity subclasses
 
-Yêu cầu:
+Requirement:
 
-> Một UserAccount có thể vừa là Buyer vừa là Seller; về sau có thể được cấp hoặc thu hồi quyền Admin.
+> A UserAccount can be both Buyer and Seller; later it can be granted or revoked Admin rights.
 
-Thiết kế subclass ban đầu:
+Initial subclass design:
 
 ~~~text
 UserAccount
@@ -1094,9 +1094,9 @@ UserAccount
     +-- AdminAccount
 ~~~
 
-khó biểu diễn khi một tài khoản có nhiều role đồng thời, hoặc role thay đổi mà identity user không thay đổi.
+struggles to express an account holding multiple roles simultaneously, or roles changing while user identity stays unchanged.
 
-Composition phù hợp hơn:
+Composition fits better:
 
 ~~~text
 UserAccount 1 ----- N UserRole N ----- 1 Role
@@ -1106,7 +1106,7 @@ UserAccount 1 ----- N UserRole N ----- 1 Role
                             +-- grantedBy
 ~~~
 
-Ví dụ entity liên kết:
+Example link entity:
 
 ~~~java
 @Entity
@@ -1133,13 +1133,13 @@ public class UserRole {
 }
 ~~~
 
-Đây là một association có metadata riêng của việc cấp quyền. Nếu không cần metadata hoặc entity Role riêng, một tập enum role cũng có thể đủ; quyết định phụ thuộc nghiệp vụ.
+This is an association carrying metadata specific to the role grant. If no metadata or separate Role entity is needed, an enum set of roles can also suffice; the decision depends on the domain.
 
-**Vai trò, trạng thái workflow và tính năng bật/tắt thường thay đổi trong vòng đời entity.** Không nên mặc định biến chúng thành subclass.
+**Roles, workflow statuses, and toggleable features usually change during an entity's lifecycle.** Do not turn them into subclasses by default.
 
-## 11. Chỉ khác một giá trị loại: Có thể chưa cần inheritance
+## 11. Differing only by a type value: Inheritance may not be needed yet
 
-Một hệ thống thông báo có ba kênh EMAIL, SMS, PUSH. Nếu cả ba có cùng cấu trúc lưu trữ và không có hành vi persistence chuyên biệt, một enum trên entity có thể là đủ:
+A notification system has three channels: EMAIL, SMS, PUSH. If all three share the same storage structure and have no specialized persistence behavior, an enum on the entity can suffice:
 
 ~~~java
 public enum NotificationChannel {
@@ -1170,13 +1170,13 @@ public class Notification {
 }
 ~~~
 
-Không cần ngay lập tức tạo `EmailNotification`, `SmsNotification` và `PushNotification` chỉ vì có nhiều giá trị enum. Nếu trong tương lai từng kênh phát triển dữ liệu/behavior khác biệt nhiều, hãy đánh giá lại inheritance hoặc composition ở tầng phù hợp.
+Do not immediately create `EmailNotification`, `SmsNotification`, and `PushNotification` just because there are multiple enum values. If in the future individual channels develop significantly different data/behavior, re-evaluate inheritance or composition at the right layer.
 
-**Phân biệt:** một trường enum `channel` là dữ liệu nghiệp vụ. `@DiscriminatorColumn` của inheritance là metadata dùng để xác định subtype khi provider tải entity. Hai cơ chế có thể có bề ngoài tương tự trong bảng nhưng ý nghĩa ORM khác nhau.
+**Distinction:** an enum field `channel` is business data. `@DiscriminatorColumn` in inheritance is metadata used to determine the subtype when the provider loads an entity. The two mechanisms may look similar in a table, yet their ORM meanings differ.
 
-## 12. Composition với Strategy Pattern khi khác biệt thuộc về hành vi
+## 12. Composition with Strategy Pattern when differences are behavioral
 
-Không phải khác biệt hành vi nào cũng là một loại entity persistent. Ví dụ chính sách tính phí giao hàng thay đổi theo chiến dịch hoặc nhà vận chuyển.
+Not every behavioral difference is a persistent entity kind. For example, shipping fee policies change by campaign or carrier.
 
 ~~~java
 public interface ShippingFeePolicy {
@@ -1228,39 +1228,39 @@ public final class FreeShippingPolicy
 }
 ~~~
 
-Ứng dụng có thể chọn implementation phù hợp bằng dependency injection, cấu hình hoặc một service chuyên trách. Entity Product hoặc Order không cần đổi subclass khi chính sách giao hàng thay đổi.
+The application can choose the right implementation via dependency injection, configuration, or a dedicated service. Product or Order entities do not need to switch subclasses when shipping policies change.
 
-Nếu chính sách cần được lưu ở DB, xác định dữ liệu cấu hình nào là entity hoặc value object; object thực thi thuật toán không bắt buộc phải là entity JPA.
+If policy config must be stored in the DB, identify which config data is an entity or value object; the object executing the algorithm does not have to be a JPA entity.
 
-## 13. Lifecycle và identity: Khác biệt bản chất giữa hai mô hình
+## 13. Lifecycle and identity: Fundamental differences between the two models
 
-### 13.1. Inheritance: Một entity, có thể nhiều bảng
+### 13.1. Inheritance: One entity, possibly multiple tables
 
-Với `PhysicalProduct extends Product` và JOINED:
+With `PhysicalProduct extends Product` and JOINED:
 
-- `PhysicalProduct` là một entity với một identity.
-- Dữ liệu của nó có thể trải qua bảng `product` và `physical_product`.
-- Không có cascade JPA giữa hai class như thể chúng là hai entity có association.
-- Query root `Product` có thể trả instance `PhysicalProduct`.
-- Không thể xử lý một thao tác đổi subtype của managed entity như một setter đơn giản.
+- `PhysicalProduct` is one entity with one identity.
+- Its data can span the `product` and `physical_product` tables.
+- There is no JPA cascade between the two classes as if they were two associated entities.
+- Root query `Product` can return `PhysicalProduct` instances.
+- Changing the subtype of a managed entity cannot be handled like a simple setter.
 
-Nếu một PhysicalProduct phải trở thành DigitalProduct trong một quy trình thường xuyên, đây là tín hiệu cần xem lại mô hình. Đổi discriminator hoặc di chuyển dòng giữa các bảng bằng SQL thủ công có thể ảnh hưởng persistence context, identity, constraint và lịch sử.
+If a PhysicalProduct must become a DigitalProduct in a frequent workflow, that is a signal to revisit the model. Changing discriminators or moving rows across tables via manual SQL can affect the persistence context, identity, constraints, and history.
 
-### 13.2. Composition: Nhiều entity có quan hệ
+### 13.2. Composition: Multiple related entities
 
-Với Product và PhysicalDetails:
+With Product and PhysicalDetails:
 
-- Product và PhysicalDetails là hai entity, dù có thể dùng chung PK qua `@MapsId`.
-- Thêm/bớt thành phần là thay đổi quan hệ và vòng đời component.
-- Có thể định nghĩa cascade, orphanRemoval và fetch.
-- Product giữ nguyên class Java khi thêm thông số vật lý.
-- Có thể thay đổi metadata của component trong transaction phù hợp.
+- Product and PhysicalDetails are two entities, even if sharing a PK via `@MapsId`.
+- Adding/removing a component changes a relationship and component lifecycle.
+- Cascade, orphanRemoval, and fetch modes can be defined.
+- Product keeps its Java class when adding physical details.
+- Component metadata can be changed in appropriate transactions.
 
-Nếu component được dùng chung giữa nhiều aggregate, phải xem lại ownership: xóa Product không nhất thiết xóa entity dùng chung đó.
+If a component is shared across multiple aggregates, re-examine ownership: deleting Product must not necessarily delete that shared entity.
 
-### 13.3. Cascade không được suy ra từ “có quan hệ”
+### 13.3. Cascade cannot be inferred merely from "having a relationship"
 
-Ví dụ:
+For example:
 
 ~~~java
 @OneToOne(
@@ -1271,20 +1271,20 @@ Ví dụ:
 private PhysicalDetails physicalDetails;
 ~~~
 
-Có thể phù hợp khi PhysicalDetails phụ thuộc hoàn toàn Product.
+Can be suitable when PhysicalDetails depends completely on Product.
 
-Nhưng:
+However:
 
 ~~~java
 @ManyToOne
 private Supplier supplier;
 ~~~
 
-không nên mặc định có `cascade = REMOVE` chỉ vì Product “có một Supplier”. Supplier có vòng đời độc lập, có thể được tham chiếu bởi nhiều Product.
+should not default to `cascade = REMOVE` just because Product "has a Supplier". Supplier has an independent lifecycle and may be referenced by many Products.
 
-## 14. Truy vấn và hiệu năng khi chọn inheritance hoặc composition
+## 14. Queries and performance when choosing inheritance or composition
 
-### 14.1. Polymorphic query
+### 14.1. Polymorphic queries
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -1293,26 +1293,26 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Tùy strategy, provider có thể:
+Depending on strategy, the provider may:
 
-- Đọc một bảng với discriminator (`SINGLE_TABLE`).
-- JOIN bảng gốc và bảng subtype (`JOINED`).
-- UNION nhiều bảng (`TABLE_PER_CLASS`).
+- Read one table with a discriminator (`SINGLE_TABLE`).
+- JOIN root table and subtype tables (`JOINED`).
+- UNION multiple tables (`TABLE_PER_CLASS`).
 
-Nếu báo cáo chỉ cần SKU và giá, việc tải đầy đủ entity subtype có thể tốn chi phí không cần thiết. Có thể dùng DTO projection, query subtype cụ thể hoặc query được thiết kế theo màn hình.
+If a report only needs SKU and price, loading full subtype entities can incur unnecessary cost. Use DTO projections, subtype-specific queries, or queries tailored to the screen.
 
-### 14.2. Composition và lazy loading
+### 14.2. Composition and lazy loading
 
-Một Product có collection `fulfillmentOptions`:
+A Product has a `fulfillmentOptions` collection:
 
 ~~~java
 @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
 private List<FulfillmentOption> fulfillmentOptions;
 ~~~
 
-Trong nhiều trường hợp, query Product không cần tải toàn bộ option ngay. Nhưng khi duyệt hàng trăm Product rồi truy cập option từng cái, có thể phát sinh N+1 queries.
+In many cases, querying Product does not need to load all options immediately. Yet iterating over hundreds of Products and accessing options on each can cause N+1 queries.
 
-Khi màn hình cần cả option:
+When a screen needs options too:
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -1322,11 +1322,11 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Fetch join collection có thể nhân số dòng SQL và không phù hợp để phân trang trực tiếp một tập Product lớn. Cần thiết kế truy vấn hai bước hoặc projection theo use case. Không nên đặt mọi association EAGER chỉ để tránh một N+1, vì sẽ kéo theo tải dữ liệu không cần thiết ở các use case khác.
+Collection fetch joins can multiply SQL rows and are unsuitable for directly paginating a large Product set. Two-step queries or use-case-specific projections are needed. Do not set every association to EAGER just to avoid one N+1, as that pulls unneeded data in other use cases.
 
-### 14.3. DTO cho API
+### 14.3. DTOs for APIs
 
-Một API sản phẩm có thể trả:
+A product API can return:
 
 ~~~java
 public record ProductSummaryDto(
@@ -1338,75 +1338,75 @@ public record ProductSummaryDto(
 ) {}
 ~~~
 
-Hợp đồng API không nhất thiết phải bộc lộ hierarchy JPA hoặc toàn bộ đồ thị association. Điều này giúp giảm rủi ro vòng lặp JSON, lazy loading ngoài transaction và payload vượt nhu cầu.
+API contracts do not need to expose the JPA hierarchy or entire association graph. This reduces risks of JSON loops, lazy loading outside transactions, and oversized payloads.
 
-## 15. Constraint của DB cần đi cùng mô hình
+## 15. DB constraints must accompany the model
 
-### 15.1. SINGLE_TABLE và NOT NULL theo subtype
+### 15.1. SINGLE_TABLE and subtype-specific NOT NULL
 
-`PhysicalProduct.shippingWeightGrams` bắt buộc nhưng `DigitalProduct` không có giá trị đó. Nếu mọi subtype cùng một bảng, không thể đặt `NOT NULL` toàn bảng cho cột chỉ có ý nghĩa với một subtype.
+`PhysicalProduct.shippingWeightGrams` is required yet `DigitalProduct` has no such value. If all subtypes share one table, you cannot place table-wide `NOT NULL` on a column meaningful to only one subtype.
 
-Có thể dùng validation domain và constraint có điều kiện theo discriminator. Nếu yêu cầu cột riêng phải NOT NULL cứng ở schema, JOINED có thể thuận tiện hơn.
+Use domain validation and discriminator-conditional constraints. If strict schema-level `NOT NULL` on subtype columns is required, JOINED can be more convenient.
 
-### 15.2. JOINED và toàn vẹn gốc–con
+### 15.2. JOINED and parent–child integrity
 
-FK từ `physical_product.product_id` tới `product.id` ngăn row subtype tham chiếu root không tồn tại. Nhưng chỉ FK chiều con→cha không tự bảo đảm mọi row root luôn có đúng một row subtype trong mọi đường ghi SQL. Provider quản lý hierarchy khi dùng JPA; nếu database được ghi trực tiếp từ hệ thống khác, cần xem thêm constraint và quyền ghi.
+FK from `physical_product.product_id` to `product.id` prevents subtype rows from referencing a non-existent root. Yet child→parent FKs alone do not guarantee every root row has strictly one subtype row across all SQL write paths. The provider manages the hierarchy when using JPA; if the database is written to directly by other systems, consider additional constraints and write permissions.
 
-### 15.3. TABLE_PER_CLASS và identity toàn hierarchy
+### 15.3. TABLE_PER_CLASS and hierarchy-wide identity
 
-Không có bảng gốc chung khiến tham chiếu đến một Product bất kỳ trở nên phức tạp. Sinh ID riêng lẻ có thể cần phối hợp để tránh xung đột ngữ nghĩa identity trong polymorphic query tùy provider. Đừng mặc định mỗi bảng dùng một identity generator riêng luôn phù hợp.
+Lacking a shared root table complicates referencing any Product. Separate ID generation may need coordination to avoid identity-semantics collisions in polymorphic queries depending on provider. Do not assume separate identity generators per table always fit.
 
-### 15.4. Composition và FK/UNIQUE
+### 15.4. Composition and FK/UNIQUE
 
-Một one-to-one dùng FK riêng cần UNIQUE để bảo vệ tối đa một component cho một parent. Một one-to-many cần FK. Nếu mỗi Product có tối đa một FulfillmentOption của mỗi loại:
+A one-to-one using a separate FK needs UNIQUE to enforce at most one component per parent. A one-to-many needs a FK. If each Product has at most one FulfillmentOption of each type:
 
 ~~~sql
 UNIQUE (product_id, fulfillment_type)
 ~~~
 
-là constraint giúp bảo vệ invariant khi nhiều request xử lý đồng thời. `Set` trong Java hoặc kiểm tra danh sách trước khi thêm không thay thế constraint database.
+is the constraint protecting the invariant when concurrent requests run. A `Set` in Java or checking a list before adding does not replace database constraints.
 
-## 16. Tiến hóa schema và migration
+## 16. Schema evolution and migrations
 
-Quyết định inheritance hay composition thường khó thay đổi sau khi dữ liệu đã được lưu lâu dài.
+The inheritance vs. composition decision is usually hard to reverse once data has been persisted long-term.
 
-### 16.1. Thêm subtype trong SINGLE_TABLE
+### 16.1. Adding a subtype in SINGLE_TABLE
 
-Có thể phải:
+You may have to:
 
-1. Thêm giá trị discriminator.
-2. Thêm các cột dành riêng cho subtype mới.
-3. Cập nhật constraint có điều kiện.
-4. Cập nhật query/DTO và logic nghiệp vụ.
-5. Kiểm tra code phiên bản cũ nếu deployment diễn ra theo nhiều bước.
+1. Add a discriminator value.
+2. Add columns dedicated to the new subtype.
+3. Update conditional constraints.
+4. Update queries/DTOs and business logic.
+5. Check older app code if deployment spans multiple steps.
 
-### 16.2. Thêm subtype trong JOINED
+### 16.2. Adding a subtype in JOINED
 
-Thường phải tạo bảng subtype mới với PK/FK tới root, rồi đưa subtype vào persistence unit. Những truy vấn superclass và báo cáo cần hiểu thêm loại mới. SQL SELECT đa hình có thể trở nên phức tạp hơn.
+Usually requires creating a new subtype table with PK/FK to the root, then adding the subtype to the persistence unit. Superclass queries and reports need to recognize the new type. Polymorphic SQL SELECTs can become more complex.
 
-### 16.3. Thêm subtype trong TABLE_PER_CLASS
+### 16.3. Adding a subtype in TABLE_PER_CLASS
 
-Cần thêm bảng concrete mới và xem ảnh hưởng đến truy vấn tổng hợp/UNION, cách cấp ID, các ràng buộc duy nhất toàn hệ và các foreign key tham chiếu.
+Requires adding a new concrete table and checking effects on aggregate/UNION queries, ID assignment, global uniqueness constraints, and referencing foreign keys.
 
-### 16.4. Chuyển từ inheritance sang composition
+### 16.4. Switching from inheritance to composition
 
-Không thể chỉ xóa `extends` rồi thêm `@OneToOne` và giả định dữ liệu tự chuyển. Cần kế hoạch:
+You cannot simply delete `extends`, add `@OneToOne`, and assume data moves automatically. A plan is needed:
 
-- Kiểm kê PK, FK, discriminator và các bảng subtype.
-- Thiết kế các bảng component/association mới.
-- Backfill dữ liệu hiện có.
-- Đổi mapping Java, repository, truy vấn JPQL và DTO.
-- Xử lý optimistic locking, audit và lịch sử.
-- Kiểm tra tương thích khi chạy đồng thời nhiều phiên bản ứng dụng.
-- Thực hiện migration có kiểm soát, có phương án phục hồi khi lỗi.
+- Inventory PKs, FKs, discriminators, and subtype tables.
+- Design new component/association tables.
+- Backfill existing data.
+- Update Java mappings, repositories, JPQL queries, and DTOs.
+- Handle optimistic locking, auditing, and history.
+- Check compatibility while multiple application versions run concurrently.
+- Execute controlled migrations with rollback plans on failure.
 
-### 16.5. Composition cũng có chi phí thay đổi
+### 16.5. Composition also has change costs
 
-Nếu FulfillmentOption có thêm kiểu cần hàng chục field chuyên biệt, có thể phải thêm entity detail hoặc mapping riêng. Composition không bảo đảm loại bỏ mọi migration, nhưng có thể tránh nhu cầu tạo subclass cho từng tổ hợp đặc điểm.
+If FulfillmentOption adds a type needing dozens of specialized fields, you may need to add detail entities or separate mappings. Composition does not guarantee eliminating all migrations, yet avoids creating subclasses for every feature combination.
 
-## 17. Những dấu hiệu hierarchy đang có vấn đề
+## 17. Signs a hierarchy is problematic
 
-### 17.1. Phải ném exception trong subtype cho hành vi superclass
+### 17.1. Having to throw exceptions in a subtype for superclass behavior
 
 ~~~java
 public abstract class Product {
@@ -1423,9 +1423,9 @@ public class DigitalProduct extends Product {
 }
 ~~~
 
-Nếu không phải mọi Product đều có thể vận chuyển vật lý, hợp đồng superclass có thể sai. Có thể tách capability `Shippable` hoặc dùng composition với FulfillmentOption.
+If not every Product can be shipped physically, the superclass contract may be wrong. Separate a `Shippable` capability or use composition with FulfillmentOption.
 
-### 17.2. Class tên theo tổ hợp nhiều cờ
+### 17.2. Class names formed by combining multiple flags
 
 ~~~text
 PremiumPhysicalDiscountedProduct
@@ -1434,9 +1434,9 @@ RegularPhysicalDiscountedProduct
 RegularDigitalFullPriceProduct
 ~~~
 
-Premium, physical/digital và discount là các trục phân loại có thể độc lập. Tổ hợp chúng thành class thường dẫn đến bùng nổ số lượng subtype. Một số trục nên thành property/component/strategy.
+Premium, physical/digital, and discount are potentially independent classification axes. Combining them into classes leads to subtype explosion. Some axes should become properties/components/strategies.
 
-### 17.3. Liên tục kiểm tra `instanceof` ở mọi service
+### 17.3. Repeating `instanceof` checks in every service
 
 ~~~java
 if (product instanceof PhysicalProduct physical) {
@@ -1446,17 +1446,17 @@ if (product instanceof PhysicalProduct physical) {
 }
 ~~~
 
-Một số trường hợp kiểm tra subtype là bình thường. Nhưng nếu mọi service lặp cùng chuỗi ép kiểu, cần xem có thể đặt hành vi đa hình phù hợp, dùng strategy hoặc chuyển đặc điểm sang association hay không.
+Some subtype checks are normal. Yet if every service repeats the same cast chain, examine whether suitable polymorphic behavior, a strategy, or moving the trait to an association makes sense.
 
-Không nên nhồi logic gọi API, gửi email hoặc kết nối thanh toán vào entity chỉ để loại bỏ `instanceof`; ranh giới giữa domain và hạ tầng vẫn cần rõ ràng.
+Do not stuff API calls, email sending, or payment connections into entities just to eliminate `instanceof`; boundaries between domain and infrastructure must stay clear.
 
-### 17.4. Một field trạng thái bị diễn đạt thành subclass
+### 17.4. A status field expressed as subclasses
 
-Ví dụ đơn hàng chuyển từ DRAFT sang CONFIRMED rồi SHIPPED. Nếu dùng subclass `DraftOrder`, `ConfirmedOrder` và `ShippedOrder`, chuyển trạng thái tương đương muốn đổi runtime class của managed entity. Một `Order` có enum status và state transition rule thường tự nhiên hơn.
+For instance, an order transitions from DRAFT to CONFIRMED to SHIPPED. Using subclasses `DraftOrder`, `ConfirmedOrder`, and `ShippedOrder` turns state transitions into trying to change the runtime class of a managed entity. An `Order` with an enum status and state transition rules is usually far more natural.
 
-## 18. Kết hợp cả inheritance và composition trong một hệ thống
+## 18. Combining both inheritance and composition in one system
 
-Hai phương pháp không loại trừ nhau.
+The two approaches are not mutually exclusive.
 
 ~~~text
                       InsurancePolicy
@@ -1469,85 +1469,85 @@ Hai phương pháp không loại trừ nhau.
                  Beneficiary     CoveredVehicle
 ~~~
 
-Nếu LifePolicy và VehiclePolicy thực sự có bản chất, hợp đồng và constraint khác nhau một cách ổn định, entity inheritance có thể hợp lý. Mỗi subtype lại sử dụng composition cho những thành phần riêng có vòng đời, dữ liệu hoặc khả năng thay đổi.
+If LifePolicy and VehiclePolicy genuinely have stable differences in nature, contracts, and constraints, entity inheritance can make sense. Each subtype then uses composition for distinct components with their own lifecycles, data, or mutability.
 
-Mục tiêu là dùng **kế thừa cho trục loại nghiệp vụ thực sự**, và dùng **composition cho các phần cấu thành hoặc các khả năng có thể kết hợp**.
+The goal is using **inheritance for genuine business type axes**, and **composition for constituent parts or combinable capabilities**.
 
-## 19. Quy trình ra quyết định thực hành
+## 19. Practical decision workflow
 
-### Bước 1: Viết câu nghiệp vụ không chứa annotation
+### Step 1: Write business sentences without annotations
 
-Ví dụ: “Một đơn hàng có phương thức vận chuyển có thể đổi trước khi xác nhận.” Đừng viết ngay `ExpressOrder extends Order`.
+For example: "An order has a shipping method that can change before confirmation." Do not jump straight to `ExpressOrder extends Order`.
 
-### Bước 2: Kiểm tra *is-a* và tính thay thế
+### Step 2: Check *is-a* and substitutability
 
-Các loại con có thực sự là biến thể của entity cha với hợp đồng chung không? Một subtype có thể thay thế superclass trong các nghiệp vụ chung không?
+Are child types genuinely variants of the parent entity with a shared contract? Can a subtype substitute the superclass in shared business operations?
 
-### Bước 3: Kiểm tra đặc điểm có thể kết hợp và thay đổi
+### Step 3: Check combinable and mutable traits
 
-Nếu một đối tượng có thể có đồng thời nhiều khả năng, hoặc thay đổi loại theo thời gian, composition hay trạng thái thường phù hợp hơn subclass.
+If an object can hold multiple capabilities concurrently or change kind over time, composition or state usually fits better than subclasses.
 
-### Bước 4: Kiểm tra có cần identity riêng của thành phần không
+### Step 4: Check whether components need their own identity
 
-- Không cần ID: `@Embeddable`.
-- Cần entity phụ thuộc 1:1: `@OneToOne`, có thể `@MapsId`.
-- Cần nhiều entity con: `@OneToMany`.
-- Cần tham chiếu entity độc lập: `@ManyToOne`.
-- Chỉ tái sử dụng field chung: `@MappedSuperclass`.
+- No ID needed: `@Embeddable`.
+- Dependent 1:1 entity needed: `@OneToOne`, possibly `@MapsId`.
+- Multiple child entities needed: `@OneToMany`.
+- Reference to independent entity needed: `@ManyToOne`.
+- Only reusing shared fields: `@MappedSuperclass`.
 
-### Bước 5: Nếu dùng inheritance, chọn strategy bằng schema/query
+### Step 5: If using inheritance, pick strategy via schema/queries
 
-- `SINGLE_TABLE`: ít JOIN, nhưng nhiều cột tùy subtype có thể NULL.
-- `JOINED`: dữ liệu riêng ở bảng con, dễ constraint subtype, có chi phí JOIN.
-- `TABLE_PER_CLASS`: bảng concrete độc lập, có thể tốn chi phí truy vấn polymorphic.
+- `SINGLE_TABLE`: fewer JOINs, yet many subtype-dependent columns can be NULL.
+- `JOINED`: subtype data in child tables, easy subtype constraints, JOIN cost.
+- `TABLE_PER_CLASS`: independent concrete tables, potential polymorphic query costs.
 
-### Bước 6: Thiết kế constraint tại database
+### Step 6: Design constraints in the database
 
-Vẽ PK, FK, UNIQUE, NOT NULL và CHECK cần thiết. Không chỉ dựa vào setter hoặc annotation Java để bảo vệ invariant trước concurrency.
+Sketch needed PK, FK, UNIQUE, NOT NULL, and CHECKs. Do not rely solely on Java setters or annotations to protect invariants under concurrency.
 
-### Bước 7: Xác định cascade, orphanRemoval và transaction
+### Step 7: Determine cascade, orphanRemoval, and transactions
 
-Thành phần có tồn tại độc lập không? Xóa parent có được xóa child không? Entity nào sở hữu FK? Cập nhật cần được thực hiện trong transaction nào?
+Do components exist independently? Should deleting parent delete child? Which entity owns the FK? In which transaction must updates occur?
 
-### Bước 8: Xác định use case đọc dữ liệu
+### Step 8: Identify read use cases
 
-Đọc theo subtype, đọc chung, phân trang, lọc theo field riêng hay truy cập nhiều thành phần? Đo SQL/provider thực tế thay vì đoán từ sơ đồ Java.
+Subtype reads, shared reads, pagination, filtering by subtype fields, or accessing many components? Measure actual SQL/provider behavior rather than guessing from Java diagrams.
 
-### Bước 9: Xem chi phí thay đổi
+### Step 9: Evaluate cost of change
 
-Có thường thêm loại, thêm khả năng, thay đổi role, đổi state hoặc migration giữa các hệ thống không? Hệ mô hình càng thay đổi thường xuyên thì khả năng cập nhật bằng dữ liệu/composition càng đáng chú ý.
+Will types, capabilities, roles, states, or cross-system migrations happen often? The more frequently the model evolves, the more valuable data-driven/composition flexibility becomes.
 
-## 20. Bài tập áp dụng
+## 20. Applied exercises
 
-### Bài 1. User có nhiều vai trò
+### Exercise 1. User with multiple roles
 
-Yêu cầu: một tài khoản vừa là Seller vừa là Buyer, và quyền Admin có thể được cấp/thu hồi.
+Requirement: an account is both Seller and Buyer, and Admin rights can be granted/revoked.
 
-**Câu hỏi:** Nên tạo `SellerUser extends UserAccount`, `BuyerUser extends UserAccount` và `AdminUser extends UserAccount` không?
+**Question:** Should you create `SellerUser extends UserAccount`, `BuyerUser extends UserAccount`, and `AdminUser extends UserAccount`?
 
-**Đáp án gợi ý:** Composition với role/RoleAssignment thường phù hợp hơn, vì role có thể cùng tồn tại và thay đổi mà identity tài khoản không đổi.
+**Suggested answer:** Composition with role/`RoleAssignment` usually fits better, since roles can coexist and change while account identity remains unchanged.
 
-### Bài 2. Kích thước của kiện hàng
+### Exercise 2. Parcel dimensions
 
-Yêu cầu: Parcel có chiều dài, rộng, cao; bộ kích thước không cần truy vấn độc lập.
+Requirement: Parcel has length, width, height; the dimensions do not need independent querying.
 
-**Câu hỏi:** `Parcel extends Dimensions` hay `Parcel has-a Dimensions`?
+**Question:** `Parcel extends Dimensions` or `Parcel has-a Dimensions`?
 
-**Đáp án gợi ý:** `@Embeddable Dimensions` cùng `@Embedded` ở Parcel. Parcel **có một bộ kích thước**, không **là một kích thước**.
+**Suggested answer:** `@Embeddable Dimensions` with `@Embedded` on Parcel. A Parcel **has dimensions**, it **is not dimensions**.
 
-### Bài 3. Chọn `SINGLE_TABLE` hay `JOINED`
+### Exercise 3. Choosing `SINGLE_TABLE` or `JOINED`
 
-Hai subtype có mỗi loại 30 field riêng bắt buộc và chỉ 5 field chung. Hệ thống vừa có truy vấn riêng subtype, vừa có báo cáo chung.
+Two subtypes each have 30 required distinct fields and only 5 shared fields. The system has both subtype-specific queries and shared reports.
 
-**Đáp án gợi ý:** JOINED đáng cân nhắc vì field riêng nhiều và các constraint subtype. SINGLE_TABLE có thể cần nhiều cột nullable và CHECK. Kết luận cuối cùng cần dựa trên query profile, số lượng dữ liệu và chi phí JOIN.
+**Suggested answer:** JOINED is worth considering due to numerous distinct fields and subtype constraints. SINGLE_TABLE may require many nullable columns and CHECKs. Final decision depends on query profile, data volume, and JOIN cost.
 
-### Bài 4. Product có nhiều hình thức phân phối
+### Exercise 4. Product with multiple distribution formats
 
-Một Product vừa có ebook vừa có bản in. Người quản trị có thể tắt một hình thức.
+One Product has both ebook and print editions. Administrators can disable one format.
 
-**Đáp án gợi ý:** Composition với FulfillmentOption thường tự nhiên hơn tạo `HybridProduct`. Thêm/bớt option không đổi subtype của Product.
+**Suggested answer:** Composition with FulfillmentOption is usually more natural than creating `HybridProduct`. Adding/removing options does not change Product's subtype.
 
-### Bài 5. Mapped superclass có query được không?
+### Exercise 5. Can a mapped superclass be queried?
 
 ~~~java
 @MappedSuperclass
@@ -1561,74 +1561,74 @@ class Product extends AuditedRecord {
 }
 ~~~
 
-**Câu hỏi:** JPQL `SELECT x FROM AuditedRecord x` có hợp lệ không?
+**Question:** Is JPQL `SELECT x FROM AuditedRecord x` valid?
 
-**Đáp án:** Không trong mô hình này, vì AuditedRecord không phải entity. Product vẫn kế thừa mapping field từ AuditedRecord.
+**Answer:** No in this model, because AuditedRecord is not an entity. Product still inherits field mappings from AuditedRecord.
 
-### Bài 6. JOINED và shared-PK One-to-One
+### Exercise 6. JOINED and shared-PK One-to-One
 
-Một DB có bảng `product(id)` và `physical_details(product_id PRIMARY KEY REFERENCES product(id))`.
+A DB has `product(id)` and `physical_details(product_id PRIMARY KEY REFERENCES product(id))`.
 
-**Câu hỏi:** Chỉ nhìn schema có khẳng định đó là inheritance JOINED không?
+**Question:** Looking only at the schema, can you assert this is JOINED inheritance?
 
-**Đáp án:** Không. Schema tương tự có thể được dùng cho một subtype JOINED hoặc một entity thành phần qua `@OneToOne`/`@MapsId`. Ý nghĩa khác nhau: **một entity có subtype** hay **hai entity liên kết**.
+**Answer:** No. A similar schema can be used for a JOINED subtype or a component entity via `@OneToOne`/`@MapsId`. Meanings differ: **one entity with subtypes** vs. **two linked entities**.
 
-### Bài 7. Đổi trạng thái đơn hàng
+### Exercise 7. Changing order status
 
-Order đi từ DRAFT → PAID → SHIPPED. Có nên tạo ba entity subtype và “chuyển” từ subclass này sang subclass khác?
+Order progresses DRAFT → PAID → SHIPPED. Should you create three entity subtypes and "convert" from one subclass to another?
 
-**Đáp án gợi ý:** Thường không. Đây là trạng thái thay đổi trong vòng đời cùng Order. Một field status và các quy tắc transition thường phù hợp hơn; đổi subtype của managed entity không phải setter thông thường.
+**Suggested answer:** Usually no. These are lifecycle status changes of the same Order. A status field and transition rules fit better; changing a managed entity's subtype is not a normal setter.
 
-### Bài 8. Cột NOT NULL trong SINGLE_TABLE
+### Exercise 8. NOT NULL columns in SINGLE_TABLE
 
-Bảng Product có `shipping_weight_grams` cho PHYSICAL và `download_location` cho DIGITAL.
+The Product table has `shipping_weight_grams` for PHYSICAL and `download_location` for DIGITAL.
 
-**Câu hỏi:** Có nên đặt cả hai là NOT NULL trên toàn bảng?
+**Question:** Should both be set to NOT NULL across the entire table?
 
-**Đáp án:** Không, vì một hàng thường chỉ sử dụng một nhóm field. Cần validation/constraint có điều kiện theo discriminator hoặc xem xét JOINED để có constraint riêng tại bảng subtype.
+**Answer:** No, because a single row normally uses only one group of fields. Discriminator-conditional validation/constraints are needed, or consider JOINED for separate constraints on subtype tables.
 
-## 21. Nguyên tắc ghi nhớ
+## 21. Guiding principles to remember
 
 ~~~text
-Yêu cầu nghiệp vụ
+Business requirement
         |
         v
-Có thực sự là quan hệ "is-a" ổn định?
+Is it genuinely a stable "is-a" relationship?
         |
-        +-- Có --> Cần truy vấn và xử lý đa hình?
+        +-- Yes --> Polymorphic queries & handling needed?
         |             |
-        |             +-- Có --> @Entity inheritance
+        |             +-- Yes --> @Entity inheritance
         |             |            |
         |             |            +-- SINGLE_TABLE
         |             |            +-- JOINED
         |             |            +-- TABLE_PER_CLASS
         |             |
-        |             +-- Không --> Xem lại mục đích kế thừa:
-        |                          có thể chỉ là chia sẻ mapping
+        |             +-- No  --> Revisit inheritance purpose:
+        |                          may just be sharing mappings
         |
-        +-- Không --> Đây là thành phần/khả năng?
+        +-- No  --> Is it a component/capability?
                         |
                         +-- Value object --> @Embeddable
-                        +-- Entity 1:1 --> @OneToOne
-                        +-- Nhiều thành phần --> @OneToMany
-                        +-- Hành vi thay thế --> Strategy/service
-                        +-- Chỉ là trạng thái --> Enum/field
+                        +-- 1:1 entity   --> @OneToOne
+                        +-- Multiple parts --> @OneToMany
+                        +-- Swappable behavior --> Strategy/service
+                        +-- Merely status --> Enum/field
 
-Chỉ muốn chia sẻ field mapping, không có entity cha nghiệp vụ?
+Only want to share field mappings without a business parent entity?
         --> @MappedSuperclass.
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Kế thừa biểu diễn *is-a***, còn **composition biểu diễn *has-a* hoặc *uses-a***. Hai khái niệm không được thay thế cho nhau chỉ để tái sử dụng code.
-2. **Subtype nên thể hiện loại ổn định, có hợp đồng chung**, không phải trạng thái tạm thời hoặc tập nhiều role có thể kết hợp.
-3. **JPA entity inheritance** dùng `SINGLE_TABLE`, `JOINED` hoặc `TABLE_PER_CLASS`; chiến lược nào cũng tác động tới bảng, constraint và SQL.
-4. **`@MappedSuperclass` tái sử dụng field mapping nhưng không tạo entity root** để truy vấn đa hình.
-5. **`@Embeddable` phù hợp với value object**, còn `@OneToOne`/`@OneToMany` phù hợp với các entity thành phần có identity/vòng đời cần quản lý.
-6. **JOINED khác shared-PK One-to-One:** cùng có PK/FK giữa bảng nhưng một bên là một entity có subtype, một bên là hai entity liên kết.
-7. **Cascade, orphanRemoval, fetching và transaction phải chọn theo vòng đời thực**, không suy ra chỉ từ cú pháp Java.
-8. **Không quên constraint DB và migration.** Một annotation đúng không tự bảo đảm mọi dữ liệu được ghi qua hệ thống khác vẫn tuân thủ invariant.
-9. **Có thể phối hợp kế thừa và composition**, dùng inheritance cho trục phân loại thực sự, composition cho dữ liệu/khả năng có thể thêm bớt.
-10. **Quan sát truy vấn và chi phí thay đổi** trước khi chốt mô hình có dữ liệu tồn tại lâu dài.
+1. **Inheritance expresses *is-a***, while **composition expresses *has-a* or *uses-a***. Neither should substitute the other just for code reuse.
+2. **Subtypes should represent stable kinds with a shared contract**, not temporary statuses or combinable sets of roles.
+3. **JPA entity inheritance** uses `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS`; every strategy impacts tables, constraints, and SQL.
+4. **`@MappedSuperclass` reuses field mappings yet creates no entity root** for polymorphic queries.
+5. **`@Embeddable` fits value objects**, while `@OneToOne`/`@OneToMany` fit component entities with managed identities/lifecycles.
+6. **JOINED differs from shared-PK One-to-One:** both have PK/FK between tables, yet one is a single entity with subtypes while the other is two linked entities.
+7. **Cascade, orphanRemoval, fetching, and transactions must match real lifecycles**, not be inferred merely from Java syntax.
+8. **Do not forget DB constraints and migrations.** A valid annotation does not guarantee data written by other systems obeys invariants.
+9. **Inheritance and composition can be combined**, using inheritance for true classification axes and composition for addable/removable data or capabilities.
+10. **Inspect queries and change costs** before locking in a model for long-lived data.
 
-Một mô hình JPA tốt không phải mô hình có nhiều subclass hay ít bảng nhất, mà là mô hình giữ đúng ý nghĩa nghiệp vụ, bảo vệ được tính toàn vẹn dữ liệu và cho phép hệ thống tiến hóa mà không phải liên tục “đổi loại” các entity đã được lưu.
+A good JPA model is not the one with the most subclasses or the fewest tables, but the one that preserves domain meaning, protects data integrity, and lets the system evolve without constantly having to "change the type" of already persisted entities.

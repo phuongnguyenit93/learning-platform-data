@@ -1,95 +1,95 @@
-# Ý nghĩa `delete` trên engine KV có phiên bản
+# Meaning of `delete` on a Versioned KV Engine
 
-Khi ứng dụng Java dùng **Spring Vault** để đọc hoặc ghi bí mật vào **HashiCorp Vault**, một thao tác mang tên `delete` có thể gây hiểu lầm: xóa một secret có đồng nghĩa với việc dữ liệu biến mất vĩnh viễn không? Với **KV secrets engine phiên bản 2 (KV v2)**, câu trả lời là **không**. Phần lớn thao tác `delete` chỉ *đánh dấu xóa* một phiên bản, giữ lại dữ liệu để có thể khôi phục. Muốn hủy dữ liệu thật sự, phải gọi một thao tác khác với quyền truy cập riêng.
+When a Java application uses **Spring Vault** to read or write secrets in **HashiCorp Vault**, an operation named `delete` can easily be misunderstood: does deleting a secret mean the data vanishes permanently? With the **KV secrets engine version 2 (KV v2)**, the answer is **no**. Most `delete` operations simply *mark a version as deleted*, retaining the data so it can be restored. To genuinely destroy data, you must invoke a different operation with separate permissions.
 
-Bài này thuộc chương **Vault Repository** và giải thích đầy đủ ý nghĩa của `delete` đối với kho KV có version, cách nó ảnh hưởng tới các lần đọc của ứng dụng, cách thao tác qua `VaultTemplate`, cũng như các hệ quả về phân quyền, xử lý lỗi và vận hành.
+This lesson belongs to the **Vault Repository** chapter and explains the full meaning of `delete` on a versioned KV store, how it affects application reads, how to invoke it via `VaultTemplate`, as well as implications for authorization, error handling, and operations.
 
-## 1. Trước tiên: KV v1 và KV v2 khác nhau ở đâu?
+## 1. First: How Do KV v1 and KV v2 Differ?
 
-Vault có hai kiểu KV engine cần phân biệt:
+Vault has two KV engine versions to distinguish:
 
-| Thuộc tính | KV v1 | KV v2 |
+| Attribute | KV v1 | KV v2 |
 |---|---|---|
-| Lưu các phiên bản trước | Không: ghi lại sẽ thay thế giá trị | Có: mỗi lần ghi tạo một version mới |
-| `delete` thông thường | Xóa secret khỏi key, không có cơ chế `undelete` theo version | Soft delete, đánh dấu version không còn đọc được |
-| Khôi phục version đã soft delete | Không hỗ trợ | Có, dùng `undelete` nếu version chưa bị destroy/loại bỏ |
-| Xóa vĩnh viễn một version | Không có khái niệm version | `destroy` |
-| Xóa toàn bộ lịch sử của một key | Xóa key | `metadata delete` |
-| Đường dẫn API dữ liệu | `secret/<path>` | `secret/data/<path>` |
+| Stores prior versions | No: overwriting replaces the value | Yes: every write creates a new version |
+| Standard `delete` | Deletes the secret from the key; no versioned `undelete` | Soft delete; marks the version unreadable |
+| Restoring a soft-deleted version | Not supported | Yes, via `undelete` if not destroyed/pruned |
+| Permanently erasing a version | No version concept | `destroy` |
+| Deleting all history of a key | Deletes the key | `metadata delete` |
+| Data API path | `secret/<path>` | `secret/data/<path>` |
 
-Trong bài, giả sử KV v2 được mount tại `secret/`, còn secret của ứng dụng nằm ở đường dẫn tương đối `apps/payments`. Vì vậy:
+Throughout this lesson, assume KV v2 is mounted at `secret/` and the application's secret resides at relative path `apps/payments`. Therefore:
 
-- **Mount:** `secret` — tên KV engine.
-- **Secret path:** `apps/payments` — key nằm bên trong engine.
-- **API đọc/ghi secret:** `/v1/secret/data/apps/payments`.
-- **API quản lý lịch sử:** những endpoint riêng như `/v1/secret/metadata/apps/payments`.
+- **Mount:** `secret` — KV engine name.
+- **Secret path:** `apps/payments` — key inside the engine.
+- **Data read/write API:** `/v1/secret/data/apps/payments`.
+- **History management APIs:** separate endpoints such as `/v1/secret/metadata/apps/payments`.
 
-Trong `VaultVersionedKeyValueOperations` của Spring Vault, ta truyền `secret` làm tên mount và `apps/payments` làm path. Không tự nối `data/` vào path, bởi API của Spring Vault xử lý tiền tố tương ứng.
+In Spring Vault's `VaultVersionedKeyValueOperations`, pass `secret` as the mount name and `apps/payments` as the path. Never prepend `data/` manually, because Spring Vault's API handles that prefix automatically.
 
-## 2. Version là gì và điều gì xảy ra sau khi delete?
+## 2. What Is a Version and What Happens After Delete?
 
-Giả sử một ứng dụng lưu ba lần giá trị của `apps/payments`:
+Suppose an application writes three values for `apps/payments`:
 
-| Version | Giá trị minh họa | Trạng thái ban đầu |
+| Version | Illustrative Value | Initial State |
 |---|---|---|
-| 1 | `api-key=demo-01` | Còn đọc được |
-| 2 | `api-key=demo-02` | Còn đọc được |
-| 3 | `api-key=demo-03` | Còn đọc được, là version mới nhất |
+| 1 | `api-key=demo-01` | Readable |
+| 2 | `api-key=demo-02` | Readable |
+| 3 | `api-key=demo-03` | Readable; latest version |
 
-Khi thực hiện:
+When executing:
 
 ```bash
 vault kv delete -mount=secret apps/payments
 ```
 
-Vault **soft delete version 3**, tức là version mới nhất tại thời điểm yêu cầu được xử lý. Dữ liệu của version 3 chưa bị hủy khỏi KV v2; nó chỉ bị đánh dấu là đã xóa:
+Vault **soft-deletes version 3**, which is the latest version at the time the request is processed. Version 3's data is not wiped from KV v2; it is only marked deleted:
 
-| Version | Sau lệnh delete | Đọc trực tiếp theo version |
+| Version | After `delete` | Direct Read by Version |
 |---|---|---|
-| 1 | Còn hoạt động | Được |
-| 2 | Còn hoạt động | Được |
-| 3 | Soft deleted | Không được, trừ khi undelete |
+| 1 | Active | Readable |
+| 2 | Active | Readable |
+| 3 | Soft deleted | Fails unless undeleted |
 
-Có bốn điểm dễ nhầm:
+Four common misconceptions:
 
-1. **`delete` không tự chọn version 2 làm `latest` mới.** Metadata vẫn ghi nhận version 3 là `current_version`. Một lần đọc mặc định không âm thầm quay về version 2: phiên bản mới nhất đã bị xóa nên secret không còn đọc được qua đường đọc `latest`.
-2. **Version cũ vẫn tồn tại theo chính sách lưu trữ.** Nếu biết số version và có quyền đọc, ứng dụng vẫn có thể yêu cầu version 1 hoặc 2. Điều này không có nghĩa version cũ sẽ tự thay thế version vừa bị xóa.
-3. **Khôi phục không tạo version mới.** `undelete` version 3 đưa chính version 3 trở lại trạng thái có thể đọc; version number không tăng vì thao tác đó.
-4. **Ghi tiếp tạo một version mới.** Sau khi version 3 bị soft delete, một lần `put` hợp lệ có thể sinh version 4. Version 3 vẫn bị đánh dấu xóa cho tới khi được phục hồi hoặc bị destroy.
+1. **`delete` does not automatically promote version 2 to the new `latest`.** Metadata still records version 3 as `current_version`. A default read does not silently fall back to version 2: because the latest version is deleted, reading `latest` returns nothing.
+2. **Older versions remain subject to retention policy.** If a caller knows the version number and holds read permission, it can still request version 1 or 2. That does not mean older versions replace the deleted latest version automatically.
+3. **Restoring does not create a new version.** Running `undelete` on version 3 makes version 3 itself readable again; the version number does not increment for that operation.
+4. **Subsequent writes create a new version.** After version 3 is soft-deleted, a valid `put` creates version 4. Version 3 remains marked deleted until restored or destroyed.
 
-### Vòng đời một version
+### Lifecycle of a version
 
 ```mermaid
 flowchart LR
-    A["Version N: còn đọc được"] -->|"delete"| B["Version N: soft deleted"]
+    A["Version N: readable"] -->|"delete"| B["Version N: soft deleted"]
     B -->|"undelete"| A
     A -->|"destroy"| C["Version N: destroyed"]
     B -->|"destroy"| C
-    A -->|"metadata delete của key"| D["Key và toàn bộ lịch sử bị xóa"]
-    B -->|"metadata delete của key"| D
-    C -->|"metadata delete của key"| D
+    A -->|"metadata delete of key"| D["Key and all history deleted"]
+    B -->|"metadata delete of key"| D
+    C -->|"metadata delete of key"| D
 ```
 
-`Destroyed` là trạng thái không thể đảo ngược bằng `undelete`. `Metadata delete` còn rộng hơn: xóa metadata của key cùng tất cả version thuộc key. Sơ đồ trên mô tả *trạng thái logic của dữ liệu trong KV v2*, không đại diện cho việc xóa các bản sao mà ứng dụng, backup hoặc hệ thống khác đã lưu ở bên ngoài.
+`Destroyed` is irreversible via `undelete`. `Metadata delete` is even broader: it deletes the key's metadata and every version belonging to it. This diagram describes *logical data state inside KV v2*, not copies already stored externally by applications, backups, or other systems.
 
-## 3. Bốn thao tác phải phân biệt
+## 3. Four Operations That Must Be Distinguished
 
-### 3.1. `delete`: soft delete version mới nhất hoặc các version chỉ định
+### 3.1. `delete`: soft-deleting the latest or specified versions
 
-**Xóa version mới nhất**:
+**Delete the latest version**:
 
 ```http
 DELETE /v1/secret/data/apps/payments
 X-Vault-Token: <token>
 ```
 
-Tương đương CLI:
+CLI equivalent:
 
 ```bash
 vault kv delete -mount=secret apps/payments
 ```
 
-**Xóa cụ thể version 1 và 3**:
+**Delete specific versions 1 and 3**:
 
 ```http
 POST /v1/secret/delete/apps/payments
@@ -105,9 +105,9 @@ CLI:
 vault kv delete -mount=secret -versions=1,3 apps/payments
 ```
 
-Hai endpoint có ý nghĩa khác nhau. `DELETE .../data/...` nhắm vào **latest version tại thời điểm xử lý**, còn `POST .../delete/...` nhắm vào **danh sách số version cụ thể**. Cả hai đều là soft delete; dữ liệu chưa bị hủy vĩnh viễn.
+These two endpoints have distinct meanings. `DELETE .../data/...` targets **the latest version at processing time**, whereas `POST .../delete/...` targets **an explicit list of version numbers**. Both are soft deletes; data is not permanently destroyed.
 
-### 3.2. `undelete`: phục hồi một hoặc nhiều version
+### 3.2. `undelete`: restoring one or more versions
 
 ```http
 POST /v1/secret/undelete/apps/payments
@@ -123,9 +123,9 @@ CLI:
 vault kv undelete -mount=secret -versions=3 apps/payments
 ```
 
-Lệnh này chỉ phục hồi dữ liệu đã **soft delete** và còn được lưu trong KV v2. Nó không phục hồi được version đã `destroy`, phiên bản đã bị loại do giới hạn lưu trữ, hay toàn bộ key đã bị xóa metadata. `undelete` một version cũ cũng không làm version đó trở thành version mới nhất.
+This command restores only **soft-deleted** data still retained in KV v2. It cannot restore `destroy`ed versions, versions evicted by retention limits, or keys whose metadata was deleted. Calling `undelete` on an older version does not make it the latest version either.
 
-### 3.3. `destroy`: xóa vĩnh viễn dữ liệu của version được chọn
+### 3.3. `destroy`: permanently erasing data of selected versions
 
 ```http
 PUT /v1/secret/destroy/apps/payments
@@ -141,9 +141,9 @@ CLI:
 vault kv destroy -mount=secret -versions=1,2 apps/payments
 ```
 
-Sau thao tác này, dữ liệu của version 1 và 2 không còn được khôi phục qua API KV v2. Lịch sử metadata có thể vẫn biểu thị các version đó với trạng thái `destroyed=true`; các version khác của cùng key không bị destroy theo lệnh này.
+After this operation, data for versions 1 and 2 can no longer be recovered through the KV v2 API. Metadata history may still list those versions with `destroyed=true`; other versions of the same key are unaffected.
 
-### 3.4. `metadata delete`: xóa cả key và mọi version
+### 3.4. `metadata delete`: deleting the entire key and all versions
 
 ```http
 DELETE /v1/secret/metadata/apps/payments
@@ -156,63 +156,63 @@ CLI:
 vault kv metadata delete -mount=secret apps/payments
 ```
 
-Đây là thao tác có phạm vi rộng nhất: xóa metadata, lịch sử và dữ liệu của **toàn bộ các version** thuộc `apps/payments`. Sau đó việc đọc metadata hoặc một version cũ của key đều không còn thực hiện được. Nếu key được tạo lại, đó là một chuỗi version mới; không thể dùng `undelete` để hồi phục lịch sử đã xóa.
+This is the broadest operation: it deletes metadata, history, and data for **all versions** of `apps/payments`. Afterward, neither metadata nor any prior version of the key can be read. If the key is recreated later, it starts a fresh version sequence; `undelete` cannot restore deleted history.
 
-### Bảng đối chiếu để chọn đúng thao tác
+### Comparison table to choose the right operation
 
-| Mục tiêu | CLI | API KV v2 | Có thể undo? |
+| Goal | CLI | KV v2 API | Reversible? |
 |---|---|---|---|
-| Tạm ẩn latest | `vault kv delete` | `DELETE /data/:path` | Có, `undelete` version đó |
-| Tạm ẩn version 2, 3 | `vault kv delete -versions=2,3` | `POST /delete/:path` | Có, nếu chưa destroy/loại bỏ |
-| Phục hồi version 2 | `vault kv undelete -versions=2` | `POST /undelete/:path` | Áp dụng cho soft deleted |
-| Hủy dữ liệu version 2 | `vault kv destroy -versions=2` | `PUT /destroy/:path` | Không |
-| Xóa toàn bộ key và lịch sử | `vault kv metadata delete` | `DELETE /metadata/:path` | Không qua KV v2 |
+| Temporarily hide latest | `vault kv delete` | `DELETE /data/:path` | Yes, `undelete` that version |
+| Temporarily hide versions 2, 3 | `vault kv delete -versions=2,3` | `POST /delete/:path` | Yes, if not destroyed/pruned |
+| Restore version 2 | `vault kv undelete -versions=2` | `POST /undelete/:path` | Applies to soft-deleted versions |
+| Destroy version 2 data | `vault kv destroy -versions=2` | `PUT /destroy/:path` | No |
+| Delete entire key and history | `vault kv metadata delete` | `DELETE /metadata/:path` | Not via KV v2 |
 
-Trong cột API, các đường dẫn viết tắt đều nằm dưới `/v1/secret/`. Đường dẫn `:path` là path tương đối `apps/payments`. Đừng nhầm `vault kv delete` với `vault kv metadata delete` chỉ vì cả hai đều có từ `delete`.
+In the API column, abbreviated paths all live under `/v1/secret/`. `:path` is the relative path `apps/payments`. Never confuse `vault kv delete` with `vault kv metadata delete` just because both contain the word `delete`.
 
-## 4. Thực hành kiểm chứng bằng Vault CLI
+## 4. Hands-On Verification with the Vault CLI
 
-Chỉ thực hiện bài lab trên **KV v2 dành riêng cho thử nghiệm**, với token có quyền phù hợp. Những giá trị dưới đây đều là dữ liệu giả; không dùng khóa truy cập thật.
+Run this lab only on a **dedicated test KV v2** with an appropriately scoped token. All values below are dummy data; never use real access keys.
 
-Nếu chưa có mount `secret/` trên Vault thử nghiệm:
+If the `secret/` mount does not exist yet on your test Vault:
 
 ```bash
 vault secrets enable -path=secret -version=2 kv
 ```
 
-Nếu mount đã tồn tại, không chạy lệnh enable lần nữa; hãy kiểm tra cấu hình mount trước khi thao tác. Tiếp theo, tạo hai version:
+If the mount already exists, do not run `enable` again; inspect the mount configuration first. Next, create two versions:
 
 ```bash
 vault kv put -mount=secret apps/payments api-key=demo-01
 vault kv put -mount=secret apps/payments api-key=demo-02
 
-# Kiểm tra version mới nhất và hai version cụ thể
+# Inspect latest and both specific versions
 vault kv get -mount=secret apps/payments
 vault kv get -mount=secret -version=1 apps/payments
 vault kv get -mount=secret -version=2 apps/payments
 vault kv metadata get -mount=secret apps/payments
 ```
 
-Kết quả mong đợi: `current_version` là 2; cả version 1 và version 2 có thể được đọc khi chưa bị xóa.
+Expected output: `current_version` is 2; both version 1 and version 2 are readable before deletion.
 
-**Bước 1 — Soft delete latest (version 2)**:
+**Step 1 — Soft-delete latest (version 2)**:
 
 ```bash
 vault kv delete -mount=secret apps/payments
 
-# Lệnh này không còn lấy được latest v2
+# This command can no longer retrieve latest v2
 vault kv get -mount=secret apps/payments
 
-# Version 1 vẫn có thể đọc theo số version
+# Version 1 can still be read by explicit version number
 vault kv get -mount=secret -version=1 apps/payments
 
-# Kiểm tra deletion_time và destroyed của v2
+# Inspect deletion_time and destroyed on v2
 vault kv metadata get -mount=secret apps/payments
 ```
 
-Kết quả mong đợi: đọc `latest` không thành công, nhưng version 1 còn nguyên. Metadata version 2 có `deletion_time`, trong khi `destroyed` vẫn là `false`.
+Expected result: reading `latest` fails, yet version 1 remains intact. Version 2 metadata shows a `deletion_time`, while `destroyed` remains `false`.
 
-**Bước 2 — Phục hồi version 2**:
+**Step 2 — Restore version 2**:
 
 ```bash
 vault kv undelete -mount=secret -versions=2 apps/payments
@@ -220,9 +220,9 @@ vault kv get -mount=secret apps/payments
 vault kv metadata get -mount=secret apps/payments
 ```
 
-Kết quả mong đợi: latest đọc lại được `demo-02`, `deletion_time` của version 2 được làm trống; không sinh version 3.
+Expected result: reading `latest` returns `demo-02` again, `deletion_time` on version 2 is cleared, and no version 3 is created.
 
-**Bước 3 — Hủy riêng version 1**:
+**Step 3 — Destroy only version 1**:
 
 ```bash
 vault kv destroy -mount=secret -versions=1 apps/payments
@@ -230,9 +230,9 @@ vault kv metadata get -mount=secret apps/payments
 vault kv get -mount=secret -version=1 apps/payments
 ```
 
-Kết quả mong đợi: metadata version 1 có `destroyed=true`; đọc version 1 thất bại. Version 2 vẫn còn.
+Expected result: version 1 metadata shows `destroyed=true`; reading version 1 fails. Version 2 remains intact.
 
-**Bước 4 — Xóa toàn bộ key và lịch sử**:
+**Step 4 — Delete the entire key and history**:
 
 ```bash
 vault kv metadata delete -mount=secret apps/payments
@@ -240,13 +240,13 @@ vault kv metadata get -mount=secret apps/payments
 vault kv get -mount=secret apps/payments
 ```
 
-Kết quả mong đợi: không còn metadata hoặc dữ liệu của key. Hai lệnh kiểm tra sau cùng có thể trả trạng thái lỗi vì key không tồn tại. Đây là bước hủy không thể hoàn tác bằng `undelete`.
+Expected result: neither metadata nor data remains for the key. The final two verification commands return an error status because the key no longer exists. This deletion cannot be undone with `undelete`.
 
-> **Cách quan sát hiệu quả:** Luôn so sánh dữ liệu trả về từ `vault kv get` với `vault kv metadata get`. Việc `get` thất bại **chưa đủ** để kết luận dữ liệu đã bị destroy: nó cũng xảy ra khi latest chỉ đang soft deleted hoặc token không có quyền đọc.
+> **Effective inspection tip:** Always compare `vault kv get` against `vault kv metadata get`. A failing `get` **is not enough** to conclude data was destroyed: it also occurs when `latest` is only soft-deleted or the token lacks read permission.
 
-## 5. Thực hiện cùng thao tác bằng Spring Vault
+## 5. Performing the Same Operations with Spring Vault
 
-Trong Java, nên dùng `VaultOperations`/`VaultTemplate` với **`VaultVersionedKeyValueOperations`** để thao tác rõ ràng theo số version. Mẫu sau áp dụng cho Spring Vault có API versioned KV:
+In Java, use `VaultOperations`/`VaultTemplate` with **`VaultVersionedKeyValueOperations`** to act explicitly by version number. The following pattern applies to Spring Vault versions providing the versioned KV API:
 
 ```java
 import java.util.Map;
@@ -264,7 +264,7 @@ public class PaymentSecretHistoryService {
     private final VaultVersionedKeyValueOperations kv;
 
     public PaymentSecretHistoryService(VaultOperations vaultOperations) {
-        // "secret" là KV v2 mount, PATH không kèm "data/".
+        // "secret" is the KV v2 mount; PATH does not include "data/".
         this.kv = vaultOperations.opsForVersionedKeyValue("secret");
     }
 
@@ -283,7 +283,7 @@ public class PaymentSecretHistoryService {
     }
 
     public void softDeleteLatest() {
-        // Phương thức kế thừa: soft delete version mới nhất.
+        // Inherited method: soft-deletes the latest version.
         kv.delete(PATH);
     }
 
@@ -305,39 +305,39 @@ public class PaymentSecretHistoryService {
 }
 ```
 
-Điều quan trọng nhất trong ví dụ không nằm ở cú pháp `delete` mà là **API mà bạn chọn gọi**:
+The most important aspect of this example is not the `delete` syntax itself, but **which API you choose to invoke**:
 
-- `kv.delete(PATH)`: thao tác trên latest, tương ứng soft delete KV v2.
-- `kv.delete(PATH, Version.from(n))`: soft delete **version n** xác định.
-- `kv.undelete(PATH, Version.from(n))`: phục hồi version n đã bị soft delete.
-- `kv.destroy(PATH, Version.from(n))`: hủy dữ liệu version n.
-- `kv.opsForKeyValueMetadata().delete(PATH)`: xóa **toàn bộ** lịch sử của key.
+- `kv.delete(PATH)`: acts on latest, corresponding to KV v2 soft delete.
+- `kv.delete(PATH, Version.from(n))`: soft-deletes **specific version n**.
+- `kv.undelete(PATH, Version.from(n))`: restores soft-deleted version n.
+- `kv.destroy(PATH, Version.from(n))`: destroys data of version n.
+- `kv.opsForKeyValueMetadata().delete(PATH)`: deletes **the entire** key history.
 
-Khi chỉ cần CRUD đơn giản, `vaultOperations.opsForKeyValue("secret", KeyValueBackend.KV_2)` cũng cung cấp `delete(path)`. Tuy nhiên, với yêu cầu chỉ định số version, phục hồi hoặc destroy, interface `VaultVersionedKeyValueOperations` thể hiện mục đích chính xác hơn.
+When only simple CRUD is needed, `vaultOperations.opsForKeyValue("secret", KeyValueBackend.KV_2)` also provides `delete(path)`. However, whenever specifying version numbers, restoring, or destroying, `VaultVersionedKeyValueOperations` expresses intent far more accurately.
 
-### Tránh hai giả định sai trong code ứng dụng
+### Avoid two false assumptions in application code
 
-**Một là:** sau khi gọi `softDeleteLatest()`, không được giả định `readLatest()` sẽ trả về version cũ còn hoạt động. Nó có thể trả `null` hoặc phát sinh lỗi tùy phản hồi Vault và cách client xử lý; ứng dụng nên có xử lý trường hợp không còn version đọc được.
+**First:** after calling `softDeleteLatest()`, never assume `readLatest()` will fall back to an older active version. It may return `null` or throw depending on Vault's response and client handling; applications should handle having no readable current version.
 
-**Hai là:** đừng tự suy ra số version phải xóa từ một lượt đọc rất lâu trước đó. Nếu hai tiến trình cùng cập nhật secret, việc xóa `latest` có thể tác động tới version do tiến trình khác vừa ghi. Với thao tác vận hành cần kiểm soát chính xác, hãy ghi nhận và truyền **số version xác định**, đồng thời kiểm soát quyền ghi và quản lý tương tranh bằng cơ chế CAS khi cập nhật dữ liệu.
+**Second:** never infer which version number to delete from a stale earlier read. If two processes update the secret concurrently, deleting `latest` may hit a version written by the other process. For operational actions requiring strict precision, record and pass **the explicit version number**, enforce write access controls, and use CAS for concurrent data updates.
 
-### Khi nào một lỗi là bình thường?
+### When is an error expected?
 
-| Tình huống | Cách diễn giải và xử lý |
+| Scenario | Interpretation and Handling |
 |---|---|
-| Đọc latest sau soft delete | Xử lý như secret hiện không khả dụng; không âm thầm sử dụng key cũ |
-| Đọc version đã destroy | Dữ liệu version đó không còn trong KV; đừng lặp `undelete` |
-| HTTP `403` / permission denied | Kiểm tra Vault policy và token đang dùng; không kết luận key không tồn tại |
-| HTTP `404` / không tìm thấy version | Kiểm tra lại path, mount, số version và metadata nếu được cấp quyền |
-| Lệnh destroy hoặc metadata delete thất bại | Ghi nhận lỗi và xác minh trạng thái từ Vault; không đánh dấu thao tác đã thành công trước khi kiểm tra |
+| Reading latest after soft delete | Treat as secret currently unavailable; never silently use an old key |
+| Reading a destroyed version | Data for that version is gone from KV; do not loop `undelete` |
+| HTTP `403` / permission denied | Check Vault policy and active token; do not conclude the key does not exist |
+| HTTP `404` / version not found | Verify path, mount, version number, and metadata if authorized |
+| `destroy` or metadata delete fails | Record error and verify state in Vault; never mark the action succeeded before confirming |
 
-Các thao tác quản lý version chịu ảnh hưởng của token/session Vault và policy tương ứng. Đây **không** phải cùng một khái niệm với thu hồi token hoặc hết hạn lease: xóa version của static KV secret không đồng nghĩa với việc vô hiệu hóa mọi thông tin mà ứng dụng đã lấy ra, và ngược lại.
+Version-management operations are governed by Vault tokens/sessions and their policies. This is **not** the same concept as token revocation or lease expiration: deleting a static KV secret version does not automatically invalidate values an application already retrieved, and vice versa.
 
-## 6. ACL: vì sao delete, undelete và destroy phải có quyền riêng?
+## 6. ACLs: Why Delete, Undelete, and Destroy Need Separate Permissions
 
-Đường dẫn HTTP KV v2 có các tiền tố `data/`, `delete/`, `undelete/`, `destroy/` và `metadata/`. Vì thế policy phải áp cho **endpoint thực** chứ không chỉ cho tên key logic.
+KV v2 HTTP paths use prefixes `data/`, `delete/`, `undelete/`, `destroy/`, and `metadata/`. Policies must therefore target **the actual endpoint** rather than just the logical key name.
 
-Ví dụ policy HCL cho một vai trò vận hành được phép đọc, ghi và soft delete, nhưng **không** được destroy hoặc xóa metadata:
+Sample HCL policy for an operations role allowed to read, write, and soft-delete, while **prohibited** from destroying or deleting metadata:
 
 ```hcl
 path "secret/data/apps/payments" {
@@ -357,10 +357,10 @@ path "secret/metadata/apps/payments" {
 }
 ```
 
-Policy này cố ý **không cấp** quyền `update` trên `secret/destroy/apps/payments` và không cấp quyền `delete` trên `secret/metadata/apps/payments`. Nếu cần cấp quyền hủy vĩnh viễn, nên dành cho vai trò quản trị tách biệt:
+This policy intentionally **omits** `update` on `secret/destroy/apps/payments` and `delete` on `secret/metadata/apps/payments`. If permanent erasure privileges are required, isolate them into a separate administrative role:
 
 ```hcl
-# Chỉ dành cho vai trò được phê duyệt hủy dữ liệu
+# Reserved strictly for roles approved to destroy data
 path "secret/destroy/apps/payments" {
   capabilities = ["update"]
 }
@@ -370,69 +370,69 @@ path "secret/metadata/apps/payments" {
 }
 ```
 
-Ứng dụng runtime chỉ cần đọc secret thường chỉ nên có `read` trên `secret/data/apps/payments`. Việc service thông thường có quyền `destroy` hoặc `metadata delete` làm tăng đáng kể mức độ ảnh hưởng của lỗi lập trình hay token bị lộ.
+Runtime applications that only read secrets should usually hold only `read` on `secret/data/apps/payments`. Granting `destroy` or `metadata delete` to ordinary services dramatically widens the blast radius of coding bugs or leaked tokens.
 
-Lưu ý: các quyền `list` trên cây `metadata/`, nếu cần, phải được cấp riêng theo nhu cầu duyệt key. Không nên cấp wildcard toàn bộ `secret/*` chỉ để thao tác một secret.
+Note: `list` permissions on the `metadata/` tree, if needed, must be granted separately based on key-browsing needs. Never grant a blanket `secret/*` wildcard just to operate on one secret.
 
-## 7. Metadata nói gì về tình trạng bị xóa?
+## 7. What Does Metadata Reveal About Deletion State?
 
-KV v2 lưu các thông tin phục vụ quản lý version. Những trường thường gặp khi đọc metadata gồm:
+KV v2 stores metadata for version management. Common fields seen when reading metadata include:
 
-| Field | Ý nghĩa thực tế |
+| Field | Practical Meaning |
 |---|---|
-| `current_version` | Số version cao nhất được tạo cho key; **không tự giảm** khi latest bị soft delete |
-| `versions[n].deletion_time` | Thời điểm version n bị đánh dấu xóa; rỗng khi chưa bị soft delete hoặc đã được undelete |
-| `versions[n].destroyed` | `true` nếu dữ liệu version n đã bị destroy, không còn khôi phục qua undelete |
-| `oldest_version` | Thông tin về giới hạn/phần lịch sử version cũ hiện được giữ |
-| `max_versions` | Giới hạn lượng version lưu trữ (có thể bị chi phối bởi cấu hình engine) |
-| `delete_version_after` | Thời hạn tự động soft delete phiên bản mới theo cấu hình tương ứng |
+| `current_version` | Highest version number created for the key; **does not decrement** when latest is soft-deleted |
+| `versions[n].deletion_time` | Timestamp when version n was marked deleted; empty if not soft-deleted or after undelete |
+| `versions[n].destroyed` | `true` if version n's data was destroyed and cannot be restored via undelete |
+| `oldest_version` | Info about the oldest retained version boundary currently kept in history |
+| `max_versions` | Cap on retained versions (may be governed by engine-level configuration) |
+| `delete_version_after` | Duration after which new versions are automatically soft-deleted per config |
 
-Hai thiết lập vòng đời rất đáng chú ý:
+Two lifecycle settings stand out:
 
-1. **`delete_version_after`** có thể khiến một version tự chuyển sang trạng thái soft deleted khi hết thời gian quy định. Nó **không** có nghĩa dữ liệu đã bị destroy ngay khi hết hạn.
-2. **`max_versions`** giới hạn lịch sử được giữ lại; các version cũ vượt giới hạn có thể bị loại bỏ vĩnh viễn. Vì vậy, không nên hứa rằng một version đã soft delete sẽ *luôn* có thể khôi phục về sau.
+1. **`delete_version_after`** can transition a version into soft-deleted state automatically after the configured duration. It does **not** mean data is destroyed immediately upon expiration.
+2. **`max_versions`** caps retained history; older versions beyond the limit can be permanently evicted. Therefore, never promise that a soft-deleted version can *always* be recovered later.
 
-Từ góc nhìn ứng dụng, metadata giúp trả lời ba câu hỏi riêng: **version có từng được tạo không, hiện có thể đọc không, và đã bị destroy chưa?** Muốn phân biệt chúng cần có quyền metadata tương ứng và cách xử lý lỗi phù hợp.
+From an application perspective, metadata answers three separate questions: **was the version ever created, is it currently readable, and has it been destroyed?** Distinguishing them requires appropriate metadata permissions and error handling.
 
-## 8. Thiết kế hành vi xóa trong ứng dụng Java
+## 8. Designing Delete Behavior in a Java Application
 
-Trong một hệ thống quản lý cấu hình hoặc bí mật, hành vi mong đợi thường thuộc các tình huống sau:
+In a configuration or secrets management system, expected behaviors generally fall into these cases:
 
-| Nhu cầu nghiệp vụ | Thao tác khuyến nghị | Lý do |
+| Business Need | Recommended Operation | Reason |
 |---|---|---|
-| Tạm vô hiệu một cấu hình và còn cần rollback | `delete` version cụ thể | Có thể `undelete` nếu version còn được lưu |
-| Xử lý sự cố xóa nhầm | `undelete` version xác định | Khôi phục chính dữ liệu cũ, không tạo version mới |
-| Xóa key chứa secret không còn được phép giữ | `destroy` các version liên quan hoặc `metadata delete` theo phạm vi | Hủy dữ liệu thay vì chỉ che nó khỏi `get` |
-| Xóa mọi lịch sử của một secret | `metadata delete` | Loại bỏ toàn bộ key và lịch sử trong KV v2 |
-| Thay giá trị bí mật và vẫn cần lưu lịch sử | `put` tạo version mới, kết hợp CAS khi phù hợp | `delete` không phải cơ chế cập nhật giá trị |
+| Temporarily disable a config while keeping rollback possible | `delete` specific version | Can `undelete` while the version remains retained |
+| Recover from accidental deletion | `undelete` exact version | Restores original data without creating a new version |
+| Remove a key holding secrets no longer permitted to be retained | `destroy` affected versions or `metadata delete` per scope | Destroys data instead of merely hiding it from `get` |
+| Remove all history of a secret | `metadata delete` | Removes the entire key and history in KV v2 |
+| Replace a secret value while preserving history | `put` creates a new version, paired with CAS when appropriate | `delete` is not a value-update mechanism |
 
-Đối với API nội bộ, tránh đặt một endpoint mơ hồ như `DELETE /secrets/{path}` rồi cho phép nó tùy ý thực hiện cả soft delete lẫn xóa metadata. Nên thiết kế hợp đồng rõ ràng: ví dụ "vô hiệu version", "khôi phục version", "hủy version" và "xóa toàn bộ lịch sử", mỗi chức năng có phân quyền, audit và yêu cầu xác nhận phù hợp.
+For internal APIs, avoid exposing a vague `DELETE /secrets/{path}` endpoint that arbitrarily performs either soft delete or metadata deletion. Design explicit contracts—such as "disable version," "restore version," "destroy version," and "delete full history"—each with tailored authorization, audit logging, and confirmation checks.
 
-Khi cần xác minh hành vi của hệ thống tích hợp:
+When verifying integration behavior:
 
-1. Ghi hai version và lưu số version trả về.
-2. Soft delete latest, kiểm tra truy cập latest thất bại nhưng version cũ vẫn có thể đọc trực tiếp.
-3. Undelete latest, kiểm tra dữ liệu cũ trở lại và `current_version` không tăng.
-4. Destroy một version, kiểm tra `destroyed=true` và không thể undelete version đó.
-5. Chỉ trong môi trường thử nghiệm, metadata delete và kiểm tra toàn bộ key không còn.
-6. Chạy các kịch bản bằng hai token: token có quyền thao tác và token bị giới hạn quyền, để phân biệt kết quả do trạng thái dữ liệu với lỗi `403`.
+1. Write two versions and record the returned version numbers.
+2. Soft-delete latest; verify `latest` reads fail while the older version remains directly readable.
+3. Undelete latest; verify the old data returns and `current_version` does not increment.
+4. Destroy one version; verify `destroyed=true` and `undelete` fails on that version.
+5. In a test environment only, run `metadata delete` and confirm the entire key is gone.
+6. Execute scenarios with two tokens: an authorized token and a restricted token, distinguishing data-state outcomes from `403` errors.
 
-**Giới hạn quan trọng:** `destroy` và `metadata delete` diễn đạt hành vi hủy dữ liệu theo API và lưu trữ logic của KV v2. Chúng không tự thu hồi secret đã được ứng dụng đọc vào bộ nhớ, log, cache hoặc lưu trong một bản sao/backup độc lập. Nếu mục tiêu là ứng phó lộ khóa, còn cần luân chuyển hoặc thu hồi khóa tại hệ thống phát hành khóa và kiểm tra đường dẫn lưu trữ khác.
+**Important boundary:** `destroy` and `metadata delete` describe data destruction in KV v2's API and logical storage. They do not automatically purge secrets already loaded by applications into memory, logs, caches, or independent backups/snapshots. If responding to a key compromise, you must also rotate or revoke the credential at its issuing system and audit external storage paths.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Một key có version 1, 2, 3. Sau khi `delete` latest, vì sao `get` không tự trả về version 2?
-2. Nếu gọi `vault kv delete -versions=1,3`, version 2 có bị ảnh hưởng không? Dữ liệu version 1 và 3 đã bị hủy vĩnh viễn chưa?
-3. Vì sao `undelete` không thể cứu version đã `destroy`?
-4. Sự khác nhau giữa `kv.destroy(PATH, Version.from(2))` và `kv.opsForKeyValueMetadata().delete(PATH)` là gì?
-5. Một Java service chỉ cần đọc latest nên có quyền nào trên `secret/data/...`? Có cần quyền `destroy` không?
-6. Sau khi latest bị soft delete, một lần ghi mới có làm version cũ tự động được undelete không?
+1. A key has versions 1, 2, and 3. After `delete` on latest, why doesn't `get` automatically return version 2?
+2. If you run `vault kv delete -versions=1,3`, is version 2 affected? Are versions 1 and 3 permanently destroyed?
+3. Why can't `undelete` rescue a `destroy`ed version?
+4. What is the difference between `kv.destroy(PATH, Version.from(2))` and `kv.opsForKeyValueMetadata().delete(PATH)`?
+5. Which permissions on `secret/data/...` should a Java service that only reads latest hold? Does it need `destroy`?
+6. After latest is soft-deleted, does writing a new version automatically undelete the old version?
 
-**Gợi ý đối chiếu:** `delete` là dấu mốc không đọc được; `undelete` khôi phục dấu mốc đó; `destroy` hủy payload của version được chọn; `metadata delete` xóa cả key và lịch sử. Mỗi thao tác có endpoint, quyền ACL và khả năng phục hồi riêng.
+**Reference summary:** `delete` marks a version unreadable; `undelete` clears that mark; `destroy` erases the selected version's payload; `metadata delete` removes the entire key and its history. Each operation has its own endpoint, ACL permissions, and recoverability guarantees.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [HashiCorp Vault — KV secrets engine, so sánh KV v1/v2](https://developer.hashicorp.com/vault/docs/secrets/kv)
+- [HashiCorp Vault — KV secrets engine, comparing KV v1/v2](https://developer.hashicorp.com/vault/docs/secrets/kv)
 - [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault — `kv delete` CLI](https://developer.hashicorp.com/vault/docs/commands/kv/delete)
 - [HashiCorp Vault — `kv destroy` CLI](https://developer.hashicorp.com/vault/docs/commands/kv/destroy)

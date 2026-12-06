@@ -1,105 +1,105 @@
-# Sử dụng action xuất bản phù hợp với nhà cung cấp repository
+# Choosing the Right Publish Action for Your Repository Provider
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Quy trình Scaffolder** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **Scaffolder Workflows** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Chọn đúng Scaffolder publish action theo GitHub, GitLab, Azure DevOps, Bitbucket Cloud hoặc Bitbucket Server/Data Center.
-2. Phân biệt action tạo repository mới với action tạo Pull Request hoặc Merge Request trên repository đã tồn tại.
-3. Cài đặt backend action module và cấu hình SCM integration tương ứng với host đích.
-4. Dùng RepoUrlPicker để thu thập owner, workspace, project và repository theo đúng định dạng provider.
-5. Chọn credential của backend integration hoặc token do người dùng đăng nhập cung cấp, đồng thời giới hạn quyền publish.
-6. Truyền step output sang các bước tiếp theo, đặc biệt là đăng ký catalog-info.yaml vào Software Catalog.
-7. Điều tra lỗi action không tồn tại, sai host, thiếu quyền, repository đã tồn tại hoặc Catalog không nhận descriptor.
-8. Thiết kế template có thể tái sử dụng mà không trộn lẫn hành vi riêng của từng SCM provider.
+1. Choose the right Scaffolder publish action for GitHub, GitLab, Azure DevOps, Bitbucket Cloud, or Bitbucket Server/Data Center.
+2. Distinguish actions that create a new repository from actions that open a Pull Request or Merge Request on an existing repository.
+3. Install the backend action module and configure the SCM integration matching the target host.
+4. Use `RepoUrlPicker` to collect owner, workspace, project, and repository in the exact provider format.
+5. Choose between backend integration credentials and tokens provided by the signed-in user while restricting publish permissions.
+6. Pass step outputs to subsequent steps, especially registering `catalog-info.yaml` in the Software Catalog.
+7. Troubleshoot missing actions, wrong hosts, insufficient permissions, already-existing repositories, or Catalog descriptor ingestion failures.
+8. Design reusable templates without mixing provider-specific SCM behaviors.
 
-## 1. Vì sao phải chọn đúng publish action?
+## 1. Why Must You Choose the Right Publish Action?
 
-Software Templates trong Backstage thường kết thúc bằng một bước xuất bản mã nguồn. Sau khi Scaffolder render skeleton vào task workspace, action publish khởi tạo Git repository hoặc gửi nội dung tới hệ thống quản lý mã nguồn (SCM). Các hệ thống này có API, cấu trúc namespace, cách xác thực và định dạng URL khác nhau.
+Software Templates in Backstage typically end with a source code publishing step. After Scaffolder renders the skeleton into the task workspace, a publish action initializes a Git repository or sends contents to a Source Control Management (SCM) system. These systems have different APIs, namespace structures, authentication mechanisms, and URL formats.
 
-Một tổ chức có thể dùng GitHub Enterprise cho dịch vụ sản phẩm, GitLab cho project theo subgroup, Azure DevOps cho repository theo organization/project, Bitbucket Cloud cho workspace SaaS hoặc Bitbucket Data Center cho hệ thống tự quản trong mạng nội bộ.
+An organization might use GitHub Enterprise for product services, GitLab for subgroup-organized projects, Azure DevOps for repositories grouped by organization/project, Bitbucket Cloud for SaaS workspaces, or Bitbucket Data Center for self-managed internal systems.
 
-Mỗi nền tảng có action module riêng. Chọn sai action có thể khiến Scaffolder không phân tích được repoUrl, không tìm thấy integration hoặc gửi request tới API sai định dạng.
+Each platform has its own action module. Choosing the wrong action can cause Scaffolder to fail to parse `repoUrl`, fail to find an integration, or send requests to an API in the wrong format.
 
-Trong bài này, **publish** có nghĩa là đưa nội dung trong workspace của task lên một repository đích. Cần phân biệt hai mục đích:
+In this lesson, **publish** means pushing the contents of a task workspace to a target repository. Two goals must be distinguished:
 
-- **Tạo repository mới:** khởi tạo repository/project và push nội dung skeleton đã render. Dùng action như publish:github hoặc publish:gitlab.
-- **Cập nhật repository đã có:** tạo branch và Pull Request/Merge Request để đề xuất thay đổi. Dùng action PR/MR tương ứng nếu provider hỗ trợ.
+- **Creating a new repository:** initialize a repository/project and push the rendered skeleton contents. Use actions such as `publish:github` or `publish:gitlab`.
+- **Updating an existing repository:** create a branch and a Pull Request/Merge Request to propose changes. Use the corresponding PR/MR action if supported by the provider.
 
-Không dùng action tạo repository mới cho tình huống chỉ cần cập nhật một repository đã tồn tại.
+Do not use a new-repository publish action when the goal is only to update an existing repository.
 
-## 2. Chọn action theo SCM provider
+## 2. Choosing an Action by SCM Provider
 
-Các module publish chính thức được Backstage cung cấp:
+Official publish modules provided by Backstage:
 
-| Nhà cung cấp | Backend module | Action tạo repository mới | Action đề xuất thay đổi |
+| Provider | Backend Module | Action to Create New Repository | Action to Propose Changes |
 | --- | --- | --- | --- |
 | GitHub / GitHub Enterprise | @backstage/plugin-scaffolder-backend-module-github | publish:github | publish:github:pull-request |
 | GitLab / GitLab Self-Managed | @backstage/plugin-scaffolder-backend-module-gitlab | publish:gitlab | publish:gitlab:merge-request |
-| Azure DevOps | @backstage/plugin-scaffolder-backend-module-azure | publish:azure | Kiểm tra module/action bổ sung hoặc workflow riêng |
+| Azure DevOps | @backstage/plugin-scaffolder-backend-module-azure | publish:azure | Check additional modules/actions or custom workflows |
 | Bitbucket Cloud | @backstage/plugin-scaffolder-backend-module-bitbucket-cloud | publish:bitbucketCloud | publish:bitbucketCloud:pull-request |
 | Bitbucket Server / Data Center | @backstage/plugin-scaffolder-backend-module-bitbucket-server | publish:bitbucketServer | publish:bitbucketServer:pull-request |
 
-Một số module còn cung cấp action chuyên biệt khác như chạy pipeline, tạo issue, tạo webhook, tạo branch protection hoặc thao tác repository. Những action đó không thay thế publish action nếu mục tiêu là khởi tạo repository từ workspace.
+Some modules also provide specialized actions such as triggering pipelines, creating issues, configuring webhooks, setting branch protection, or manipulating repositories. Those actions do not replace publish actions when the goal is initializing a repository from a workspace.
 
-Backstage cũng có module cho Gerrit và Gitea. Nếu tổ chức dùng các hệ thống này, hãy kiểm tra module tương ứng trong tài liệu Built-in Actions và danh sách action thực tế của backend.
+Backstage also provides modules for Gerrit and Gitea. If your organization uses those systems, check the corresponding module in the Built-in Actions documentation and the backend's actual action list.
 
-### 2.1. Lưu ý tên action Bitbucket
+### 2.1. Note on Bitbucket Action Names
 
-Các phiên bản Backstage cũ có action chung publish:bitbucket. Action này đã được tách thành:
+Older Backstage versions had a generic `publish:bitbucket` action. That action was split into:
 
-- publish:bitbucketCloud cho Bitbucket Cloud.
-- publish:bitbucketServer cho Bitbucket Server/Data Center.
+- `publish:bitbucketCloud` for Bitbucket Cloud.
+- `publish:bitbucketServer` for Bitbucket Server/Data Center.
 
-Khi tạo template mới, hãy dùng đúng action và integration riêng cho từng loại. Không dùng action cũ cho triển khai mới nếu module hiện tại đã cung cấp hai action thay thế.
+When creating new templates, use the exact dedicated action and integration for each type. Do not use the legacy action for new deployments when current modules provide the two replacement actions.
 
-### 2.2. Quy tắc chọn action
+### 2.2. Rules for Selecting an Action
 
-Trước khi viết template, xác định:
+Before writing a template, determine:
 
-1. Repository nằm trên nền tảng nào?
-2. Đích là cloud hay self-hosted?
-3. Repository đã tồn tại hay sẽ được tạo mới?
-4. Repository thuộc organization, workspace, project hoặc group nào?
-5. Backstage backend đã cài module tương ứng chưa?
-6. Credential nào được phép tạo repository ở phạm vi đó?
-7. Sau khi publish, bước nào cần nhận repository URL hoặc ID?
+1. Which platform hosts the repository?
+2. Is the target cloud or self-hosted?
+3. Does the repository already exist or will it be newly created?
+4. Which organization, workspace, project, or group does the repository belong to?
+5. Has the Backstage backend installed the corresponding module?
+6. Which credentials are allowed to create repositories in that scope?
+7. After publishing, which step needs the repository URL or ID?
 
-Tên action là ID backend đã đăng ký, không phải chuỗi có thể tự thay theo tên provider. Action ID trong template phải khớp chính xác với action backend.
+An action name is a registered backend ID, not a string you can substitute freely by provider name. The action ID in the template must match the backend action exactly.
 
-## 3. Luồng publish trong một Scaffolder workflow
+## 3. Publish Flow in a Scaffolder Workflow
 
 ~~~mermaid
 flowchart TD
-    T["Template entity"] --> F["Developer chọn SCM và nhập repoUrl"]
-    F --> V["Validate parameters và quyền"]
-    V --> FETCH["fetch:template<br/>Render skeleton vào workspace"]
+    T["Template entity"] --> F["Developer selects SCM and enters repoUrl"]
+    F --> V["Validate parameters and permissions"]
+    V --> FETCH["fetch:template<br/>Render skeleton into workspace"]
     FETCH --> PUB["Provider-specific publish action"]
-    PUB --> REPO["Repository mới trên SCM"]
+    PUB --> REPO["New repository on SCM"]
     PUB --> OUT["Step outputs"]
     OUT --> REG["catalog:register"]
-    REG --> CAT["Component trong Software Catalog"]
+    REG --> CAT["Component in Software Catalog"]
     OUT --> LINKS["Task output links"]
 ~~~
 
-| Bước | Trách nhiệm |
+| Step | Responsibility |
 | --- | --- |
-| RepoUrlPicker | Chọn host, owner/workspace/project và repository |
-| fetch:template | Render file mẫu vào workspace |
-| publish action | Tạo repository và push nội dung workspace |
-| Step output | Trả URL, ID hoặc metadata của repository |
-| catalog:register | Đăng ký catalog-info.yaml để Catalog ingest |
-| Template output | Hiển thị liên kết repository và Component |
+| RepoUrlPicker | Select host, owner/workspace/project, and repository |
+| fetch:template | Render template files into workspace |
+| publish action | Create repository and push workspace contents |
+| Step output | Return repository URL, ID, or metadata |
+| catalog:register | Register `catalog-info.yaml` for Catalog ingestion |
+| Template output | Display repository and Component links |
 
-Publish thành công không đồng nghĩa Component đã xuất hiện trong Catalog. Nếu muốn Catalog nhận diện dịch vụ mới, repository phải có descriptor hợp lệ và template phải đăng ký đúng đường dẫn.
+A successful publish does not automatically mean the Component has appeared in the Catalog. For the Catalog to recognize the new service, the repository must contain a valid descriptor and the template must register the exact path.
 
-## 4. Cài backend action module
+## 4. Installing Backend Action Modules
 
-Scaffolder backend và module của SCM phải được cài riêng. Chỉ cài integration trong app-config.yaml chưa đủ để action xuất hiện; ngược lại, chỉ cài module mà không cấu hình integration/credential cũng không thể publish.
+The Scaffolder backend and SCM modules must be installed separately. Configuring an integration in `app-config.yaml` alone is not enough for actions to appear; conversely, installing a module without configuring integrations/credentials cannot publish either.
 
-### 4.1. Cài module theo provider
+### 4.1. Installing Modules by Provider
 
-Chạy lệnh tương ứng từ thư mục gốc Backstage:
+Run the corresponding command from the Backstage root directory:
 
 ~~~bash
 # GitHub
@@ -118,11 +118,11 @@ yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-bitb
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-bitbucket-server
 ~~~
 
-Chỉ cài các module mà portal cần hỗ trợ. Nếu ứng dụng có nhiều SCM provider, mỗi module phải được đăng ký trong backend.
+Install only the modules your portal needs to support. If the application supports multiple SCM providers, each module must be registered in the backend.
 
-### 4.2. Đăng ký module trong backend
+### 4.2. Registering Modules in the Backend
 
-Ví dụ backend dùng hệ thống backend hiện đại:
+Example backend using the modern backend system:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -135,7 +135,7 @@ backend.add(
 );
 backend.add(import('@backstage/plugin-scaffolder-backend'));
 
-// Đăng ký các action module mà portal thực sự sử dụng.
+// Register the action modules that the portal actually uses.
 backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-gitlab'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-azure'));
@@ -149,31 +149,31 @@ backend.add(
 backend.start();
 ~~~
 
-Đây là ví dụ khi portal hỗ trợ cả năm loại SCM. Nếu chỉ dùng GitHub, chỉ cần module GitHub và các thành phần nền tảng liên quan.
+This example applies when the portal supports all five SCM types. If you only use GitHub, you only need the GitHub module and related platform components.
 
-### 4.3. Xác minh action đã được đăng ký
+### 4.3. Verifying Registered Actions
 
-Sau khi backend khởi động, mở:
+After the backend starts, open:
 
 ~~~text
 /create/actions
 ~~~
 
-Trang này liệt kê action thực tế đã được backend đăng ký cùng mô tả, input schema và ví dụ. Hãy tìm đúng action ID trước khi viết template.
+This page lists the actions actually registered by the backend along with descriptions, input schemas, and examples. Locate the exact action ID before writing templates.
 
-Nếu action không xuất hiện:
+If an action does not appear:
 
-- Kiểm tra package đã được thêm vào dependencies của packages/backend.
-- Kiểm tra backend index đã import module.
-- Kiểm tra log khởi động để tìm lỗi module.
-- Kiểm tra package tương thích với phiên bản Backstage đang chạy.
-- Khởi động lại backend sau khi thay dependencies hoặc cấu hình.
+- Verify the package was added to `packages/backend` dependencies.
+- Verify the backend entrypoint imports the module.
+- Check startup logs for module loading errors.
+- Verify package compatibility with the running Backstage version.
+- Restart the backend after updating dependencies or configuration.
 
-## 5. Cấu hình SCM integration và credential
+## 5. Configuring SCM Integrations and Credentials
 
-Backstage integrations được khai báo ở cấp gốc app-config.yaml. Integration cung cấp thông tin kết nối và credential để backend đọc hoặc ghi dữ liệu trên SCM.
+Backstage integrations are declared at the root level of `app-config.yaml`. Integrations provide connection details and credentials for the backend to read or write data on SCM systems.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 integrations:
@@ -200,11 +200,11 @@ integrations:
       token: ${BITBUCKET_SERVER_TOKEN}
 ~~~
 
-Đây là ví dụ cho các host phổ biến. Với GitHub Enterprise Server, GitLab Self-Managed hoặc Bitbucket Data Center, hãy khai báo đúng host/API base URL của hệ thống nội bộ.
+These are examples for common hosts. For GitHub Enterprise Server, GitLab Self-Managed, or Bitbucket Data Center, specify the exact internal host/API base URL.
 
 ### 5.1. GitHub
 
-GitHub integration có thể dùng Personal Access Token hoặc GitHub App credential theo cấu hình được hỗ trợ. Trong môi trường doanh nghiệp, GitHub App thường giúp quản lý installation và quyền repository theo tổ chức.
+GitHub integrations can use a Personal Access Token or GitHub App credentials depending on supported configuration. In enterprise environments, a GitHub App often simplifies managing installations and repository permissions across organizations.
 
 ~~~yaml
 integrations:
@@ -213,7 +213,7 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Với GitHub Enterprise Server, host trong integration phải là hostname của instance. RepoUrlPicker và publish action cũng phải chọn đúng host đó.
+For GitHub Enterprise Server, `host` in the integration must be the instance's hostname. `RepoUrlPicker` and publish actions must also select that exact host.
 
 ### 5.2. GitLab
 
@@ -224,7 +224,7 @@ integrations:
       token: ${GITLAB_TOKEN}
 ~~~
 
-Với GitLab Self-Managed, thay host bằng domain nội bộ và cấu hình API endpoint nếu triển khai yêu cầu. Token cần quyền tạo project và ghi repository trong group đích. Quyền đọc repository không đủ để tạo project hoặc push code.
+For GitLab Self-Managed, replace `host` with the internal domain and configure the API endpoint if required by your deployment. The token needs permission to create projects and write repositories in the target group. Read-only repository permissions are insufficient to create projects or push code.
 
 ### 5.3. Azure DevOps
 
@@ -236,7 +236,7 @@ integrations:
         - personalAccessToken: ${AZURE_TOKEN}
 ~~~
 
-Token cần quyền tạo repository và push code trong project đích. Tài khoản token cũng phải có quyền truy cập project. Nếu organization dùng Azure DevOps Server hoặc hostname khác, cấu hình host tương ứng.
+The token needs permission to create repositories and push code within the target project. The token's account must also have access to the project. If the organization uses Azure DevOps Server or a different hostname, configure the corresponding host.
 
 ### 5.4. Bitbucket Cloud
 
@@ -247,7 +247,7 @@ integrations:
       token: ${BITBUCKET_TOKEN}
 ~~~
 
-Trong cấu hình hiện hành, nên dùng API token. App Password là cơ chế cũ: Bitbucket ngừng cho tạo mới từ ngày 09/09/2025 và đã lên lịch loại bỏ ngày 09/06/2026. Không thiết kế cấu hình mới dựa trên App Password.
+In current configurations, use an API token. App Passwords are a legacy mechanism: Bitbucket stopped allowing new App Password creation on 2025-09-09 and scheduled deprecation/removal for 2026-06-09. Do not design new configurations around App Passwords.
 
 ### 5.5. Bitbucket Server / Data Center
 
@@ -259,28 +259,28 @@ integrations:
       token: ${BITBUCKET_SERVER_TOKEN}
 ~~~
 
-Có thể dùng Basic Authentication nếu chính sách và phiên bản tích hợp hỗ trợ, nhưng token thường dễ quản trị vòng đời hơn. Host trong RepoUrlPicker phải trùng hostname của instance đã cấu hình.
+Basic Authentication can be used if policy and integration version support it, though tokens are typically easier to manage over their lifecycle. The host in `RepoUrlPicker` must match the configured instance hostname.
 
-### 5.6. Bảo vệ secret
+### 5.6. Protecting Secrets
 
-Không ghi token trực tiếp vào template.yaml hoặc repository template. Dùng biến môi trường, secret manager hoặc cơ chế credential của người dùng. Không truyền secret vào metadata Component, annotation, output link hay file skeleton.
+Never write tokens directly into `template.yaml` or template repositories. Use environment variables, a secret manager, or user credential mechanisms. Do not pass secrets into Component metadata, annotations, output links, or skeleton files.
 
-Credential cần được cấp quyền tối thiểu cho đúng tổ chức/project/repository. Nếu action chỉ cần tạo repository và push source, không cấp thêm quyền quản trị organization hoặc xóa repository nếu không cần.
+Credentials should be granted least-privilege access scoped to the right organization/project/repository. If an action only needs to create repositories and push source code, do not grant organization admin or repository deletion permissions unnecessarily.
 
-## 6. Chọn repository bằng RepoUrlPicker
+## 6. Selecting a Repository with RepoUrlPicker
 
-RepoUrlPicker là custom field của Scaffolder giúp người dùng chọn host, owner/namespace, project/workspace và tên repository. Nó tạo repoUrl theo định dạng mà integration/action hiểu.
+`RepoUrlPicker` is a Scaffolder custom field that lets users choose a host, owner/namespace, project/workspace, and repository name. It generates a `repoUrl` in a format understood by integrations and actions.
 
-Ví dụ field GitHub:
+GitHub field example:
 
 ~~~yaml
 parameters:
-  - title: Chọn nơi tạo repository
+  - title: Choose repository destination
     required:
       - repoUrl
     properties:
       repoUrl:
-        title: Repository đích
+        title: Target repository
         type: string
         ui:field: RepoUrlPicker
         ui:options:
@@ -290,25 +290,25 @@ parameters:
             - acme
 ~~~
 
-Các tùy chọn quan trọng:
+Important options:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| allowedHosts | Giới hạn host được chọn; host phải có integration tương ứng |
-| allowedOwners | Giới hạn owner, organization hoặc namespace theo provider |
-| allowedOrganizations | Giới hạn organization ở provider hỗ trợ trường này |
-| allowedProjects | Giới hạn project |
-| allowedRepos | Giới hạn tên repository |
-| requestUserCredentials | Yêu cầu credential SCM của người đang đăng nhập |
-| repoLabel / repoDescription | Điều chỉnh nhãn và hướng dẫn cho trường repository |
+| allowedHosts | Restrict selectable hosts; each host must have a matching integration |
+| allowedOwners | Restrict owners, organizations, or namespaces depending on provider |
+| allowedOrganizations | Restrict organizations on providers supporting this field |
+| allowedProjects | Restrict projects |
+| allowedRepos | Restrict repository names |
+| requestUserCredentials | Request SCM credentials of the currently signed-in user |
+| repoLabel / repoDescription | Customize label and helper text for the repository field |
 
-RepoUrlPicker không tự cấp quyền tạo repository. Nó chỉ giúp nhập đúng đích đến và có thể lấy token người dùng nếu được cấu hình; quyền cuối cùng vẫn do SCM API và backend action kiểm tra.
+`RepoUrlPicker` does not grant repository creation permissions by itself. It only helps enter a valid target and optionally acquire user tokens if configured; final authorization is still enforced by the SCM API and backend action.
 
-### 6.1. Chọn host được hỗ trợ
+### 6.1. Selecting Supported Hosts
 
 ~~~yaml
 repoUrl:
-  title: Repository đích
+  title: Target repository
   type: string
   ui:field: RepoUrlPicker
   ui:options:
@@ -319,60 +319,60 @@ repoUrl:
       - acme
 ~~~
 
-Chỉ đưa host vào allowedHosts khi integration đã cấu hình, backend action module đã cài, tổ chức cho phép publish tới host đó và credential có quyền phù hợp.
+Only include a host in `allowedHosts` when the integration is configured, the backend action module is installed, the organization permits publishing to that host, and credentials have proper permissions.
 
-Với nhiều provider, RepoUrlPicker nhận diện loại host để hiển thị các trường phù hợp. Không nên cho phép host tùy ý chỉ vì action có thể nhận một chuỗi URL.
+For multiple providers, `RepoUrlPicker` detects the host type to display appropriate fields. Do not allow arbitrary hosts merely because an action accepts a URL string.
 
-### 6.2. Giới hạn project/workspace/repository
+### 6.2. Restricting Project/Workspace/Repository
 
-Azure DevOps cần người dùng chọn organization, project và repository. Bitbucket Cloud cần workspace và repository; Bitbucket Server cần project/repository theo cấu trúc instance.
+Azure DevOps requires users to choose organization, project, and repository. Bitbucket Cloud requires workspace and repository; Bitbucket Server requires project/repository matching the instance structure.
 
-Có thể giới hạn bằng allowedProjects, allowedOwners hoặc allowedRepos tùy provider. Kiểm tra RepoUrlPicker docs để biết field nào được áp dụng cho loại SCM đang dùng.
+You can restrict selections with `allowedProjects`, `allowedOwners`, or `allowedRepos` depending on the provider. Consult the `RepoUrlPicker` docs to verify which fields apply to your SCM type.
 
-### 6.3. Không tự nối chuỗi repoUrl
+### 6.3. Do Not Manually Concatenate repoUrl Strings
 
-Hãy lấy giá trị từ RepoUrlPicker:
+Consume the value directly from `RepoUrlPicker`:
 
 ~~~yaml
 repoUrl: ${{ parameters.repoUrl }}
 ~~~
 
-Không tự nối query string vào repoUrl khi chưa hiểu parser của provider. Các URL có namespace lồng nhau hoặc owner/project ID có thể cần cách biểu diễn riêng. Tránh thêm tham số owner lần thứ hai nếu RepoUrlPicker đã đưa owner vào URL.
+Do not append query strings to `repoUrl` without understanding the provider's parser. URLs with nested namespaces or owner/project IDs may require specific representations. Avoid adding a second `owner` parameter when `RepoUrlPicker` already embeds the owner in the URL.
 
-## 7. Chọn credential: backend integration hay user token?
+## 7. Choosing Credentials: Backend Integration or User Token?
 
-Có hai mô hình thường gặp:
+Two common models exist:
 
-| Mô hình | Credential | Ai chịu trách nhiệm quyền? | Khi phù hợp |
+| Model | Credential | Who Holds Responsibility for Permissions? | When Appropriate |
 | --- | --- | --- | --- |
-| Backend integration | Token/service credential của Backstage | Tài khoản dịch vụ hoặc GitHub App của Platform | Repository được tạo theo quyền tập trung |
-| User SCM credentials | OAuth/API token do người dùng đăng nhập cung cấp | Danh tính người chạy template | Cần ghi nhận quyền và audit theo từng developer |
+| Backend integration | Backstage token/service credential | Platform service account or GitHub App | Repositories are created under centralized permissions |
+| User SCM credentials | OAuth/API token provided by signed-in user | Identity of the user running the template | Actions and audit trails must be attributed to individual developers |
 
-### 7.1. Dùng credential của backend
+### 7.1. Using Backend Credentials
 
-Khi publish action không nhận token tường minh, module có thể lấy credential từ integration đã cấu hình. Repository được tạo dưới quyền của tài khoản dịch vụ hoặc ứng dụng Backstage.
+When a publish action does not receive an explicit token, the module can fall back to credentials from the configured integration. The repository is created under the permissions of the Backstage service account or app.
 
-Ưu điểm:
+Advantages:
 
-- Developer không phải cấp thêm token.
-- Platform quản lý tập trung quyền tạo repository.
-- Có thể chuẩn hóa owner, visibility và chính sách repository.
-- Phù hợp với quy trình self-service do Platform kiểm soát.
+- Developers do not need to supply additional tokens.
+- Platform manages repository creation permissions centrally.
+- Ownership, visibility, and repository policies can be standardized.
+- Well-suited for Platform-controlled self-service workflows.
 
-Điểm cần quản lý:
+Operational considerations:
 
-- Service token trở thành credential có quyền ghi repository.
-- Cần giới hạn organization/project mà token được phép truy cập.
-- Audit trên SCM có thể ghi nhận service account thay vì người yêu cầu.
-- Cần quy định ai được chạy template có thể tạo repository.
+- The service token becomes a credential with repository write access.
+- Organizations/projects accessible to the token must be tightly scoped.
+- SCM audit logs may record the service account instead of the requester.
+- You must govern who is allowed to run templates capable of creating repositories.
 
-### 7.2. Yêu cầu token của người dùng
+### 7.2. Requesting User Tokens
 
-RepoUrlPicker có thể yêu cầu người dùng xác thực với SCM và lưu token vào secrets context:
+`RepoUrlPicker` can prompt users to authenticate with the SCM and store the token in the `secrets` context:
 
 ~~~yaml
 parameters:
-  - title: Repository đích
+  - title: Target repository
     required:
       - repoUrl
     properties:
@@ -390,7 +390,7 @@ parameters:
                 - workflow
 ~~~
 
-Sau đó truyền token cho publish action:
+Then pass the token to the publish action:
 
 ~~~yaml
 steps:
@@ -403,34 +403,34 @@ steps:
       defaultBranch: main
 ~~~
 
-RepoUrlPicker lấy credential thông qua SCM auth API và lưu dưới key được khai báo ở secretsKey. Template tham chiếu token bằng secrets.USER_OAUTH_TOKEN. Token chỉ dùng trong ngữ cảnh thực thi action; không ghi nó vào file được sinh hoặc output.
+`RepoUrlPicker` obtains credentials via the SCM auth API and stores them under the key declared in `secretsKey`. The template references the token via `secrets.USER_OAUTH_TOKEN`. The token is only used within the action execution context; do not write it to generated files or outputs.
 
-Các provider có scope riêng. Ví dụ GitHub có thể cần quyền ghi repository và workflow nếu skeleton tạo GitHub Actions workflow. Chỉ yêu cầu scope bổ sung thật sự cần thiết.
+Providers have specific scopes. For example, GitHub may require repository write and `workflow` permissions if the skeleton creates GitHub Actions workflows. Request only additional scopes that are genuinely needed.
 
-### 7.3. Bắt buộc user credentials cho mutation actions
+### 7.3. Requiring User Credentials for Mutation Actions
 
-Nếu tổ chức muốn các SCM mutation action phải dùng credential do người dùng cung cấp, có thể bật:
+If an organization wants SCM mutation actions to require user-provided credentials, it can enable:
 
 ~~~yaml
 scaffolder:
   requireScmUserCredentials: true
 ~~~
 
-Khi bật, các built-in mutation actions được hỗ trợ của GitHub, GitLab, Bitbucket Cloud, Bitbucket Server và Azure DevOps sẽ từ chối nếu không nhận token do user cung cấp.
+When enabled, supported built-in mutation actions for GitHub, GitLab, Bitbucket Cloud, Bitbucket Server, and Azure DevOps reject requests without a user-provided token.
 
-Một số fetch actions cũng áp dụng yêu cầu credential cho GitHub/GitLab reads. Custom action hoặc SCM reader không hỗ trợ token người dùng không tự động chịu tác động của cấu hình này.
+Certain fetch actions also enforce user credentials for GitHub/GitLab reads. Custom actions or SCM readers that do not support user tokens are not automatically governed by this setting.
 
-Lưu ý riêng: với GitLab, các input setUserAsOwner và ownerUsername của publish:gitlab không tương thích với requireScmUserCredentials vì chúng cần credential đặc quyền từ GitLab integration.
+Special note: for GitLab, `publish:gitlab`'s `setUserAsOwner` and `ownerUsername` inputs are incompatible with `requireScmUserCredentials` because they require privileged credentials from the GitLab integration.
 
-### 7.4. Chọn mô hình nào?
+### 7.4. Which Model Should You Choose?
 
-Dùng backend integration khi Platform cần sở hữu quy trình tạo repository tập trung. Dùng user token khi tổ chức yêu cầu hành động SCM được thực hiện theo quyền cá nhân. Có thể áp dụng chính sách khác nhau theo loại template, nhưng phải giải thích rõ ai sẽ là actor được ghi nhận trên SCM.
+Use backend integration credentials when the Platform needs centralized ownership of repository creation. Use user tokens when the organization requires SCM actions to execute under individual permissions. You can apply different policies per template type, but it must be clear which actor is recorded on the SCM.
 
-## 8. Publish lên GitHub
+## 8. Publishing to GitHub
 
-GitHub action module cung cấp publish:github để khởi tạo Git repository bằng nội dung workspace và publish lên GitHub. Module còn có action publish:github:pull-request và các action quản lý repository khác.
+The GitHub action module provides `publish:github` to initialize a Git repository with workspace contents and publish it to GitHub. The module also includes `publish:github:pull-request` and other repository management actions.
 
-### 8.1. Cài module
+### 8.1. Installing the Module
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-github
@@ -441,32 +441,32 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 ~~~
 
-### 8.2. Template parameters
+### 8.2. Template Parameters
 
 ~~~yaml
 parameters:
-  - title: Thông tin dịch vụ
+  - title: Service Information
     required:
       - name
       - owner
     properties:
       name:
-        title: Tên dịch vụ
+        title: Service name
         type: string
         pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
       owner:
-        title: Nhóm sở hữu
+        title: Owning group
         type: string
         ui:field: OwnerPicker
         ui:options:
           catalogFilter:
             kind: Group
-  - title: Repository GitHub
+  - title: GitHub Repository
     required:
       - repoUrl
     properties:
       repoUrl:
-        title: Repository đích
+        title: Target repository
         type: string
         ui:field: RepoUrlPicker
         ui:options:
@@ -476,7 +476,7 @@ parameters:
             - acme
 ~~~
 
-### 8.3. Publish action
+### 8.3. Publish Action
 
 ~~~yaml
 steps:
@@ -499,13 +499,13 @@ steps:
       repoVisibility: private
 ~~~
 
-Các input thường dùng gồm repoUrl, description, defaultBranch, repoVisibility và token nếu template dùng credential người dùng. Một số phiên bản còn hỗ trợ metadata commit như gitCommitMessage, gitAuthorName và gitAuthorEmail. Kiểm tra schema của action thực tế trước khi dùng các input bổ sung.
+Common inputs include `repoUrl`, `description`, `defaultBranch`, `repoVisibility`, and `token` if the template uses user credentials. Some versions also support commit metadata such as `gitCommitMessage`, `gitAuthorName`, and `gitAuthorEmail`. Check the actual action schema before using additional inputs.
 
-Tài liệu Backstage hiện hành ghi nhận default branch của publish:github là main. Template vẫn nên khai báo rõ branch để tránh phụ thuộc vào default của phiên bản.
+Current Backstage documentation notes that the default branch of `publish:github` is `main`. Templates should still explicitly declare the branch to avoid relying on version defaults.
 
-### 8.4. Output và đăng ký Catalog
+### 8.4. Outputs and Catalog Registration
 
-Ví dụ output phổ biến của publish:github gồm URL repository và URL nội dung repository:
+Common outputs of `publish:github` include the repository URL and repository contents URL:
 
 ~~~yaml
   - id: register
@@ -519,12 +519,12 @@ output:
   links:
     - title: GitHub repository
       url: ${{ steps.publish.output.remoteUrl }}
-    - title: Component trong Catalog
+    - title: Component in Catalog
       entityRef: ${{ steps.register.output.entityRef }}
       icon: catalog
 ~~~
 
-remoteUrl dùng để mở repository; repoContentsUrl dùng cho bước đăng ký Catalog. Không tráo hai giá trị này.
+`remoteUrl` is used to open the repository; `repoContentsUrl` is used for the Catalog registration step. Do not swap these two values.
 
 ### 8.5. GitHub Enterprise Server
 
@@ -535,13 +535,13 @@ integrations:
       token: ${GITHUB_ENTERPRISE_TOKEN}
 ~~~
 
-Trong RepoUrlPicker, allowedHosts phải dùng github.example.internal. Backend phải cài GitHub action module và credential cần quyền ghi vào organization/repository tương ứng.
+In `RepoUrlPicker`, `allowedHosts` must use `github.example.internal`. The backend must have the GitHub action module installed and credentials must hold write permissions to the corresponding organization/repository.
 
-## 9. Publish lên GitLab
+## 9. Publishing to GitLab
 
-GitLab action module cung cấp publish:gitlab để tạo project/repository và đẩy nội dung workspace. Module còn có action Merge Request và các action hỗ trợ GitLab API.
+The GitLab action module provides `publish:gitlab` to create a project/repository and push workspace contents. The module also includes Merge Request actions and GitLab API helper actions.
 
-### 9.1. Cài module và integration
+### 9.1. Installing the Module and Integration
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-gitlab
@@ -559,11 +559,11 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-gitlab'));
 ~~~
 
-### 9.2. Chọn group và repository
+### 9.2. Selecting Group and Repository
 
 ~~~yaml
 parameters:
-  - title: Repository GitLab
+  - title: GitLab Repository
     required:
       - repoUrl
     properties:
@@ -579,9 +579,9 @@ parameters:
             - acme/payments
 ~~~
 
-Với GitLab, owner có thể là group hoặc subgroup path. Token cần quyền tạo project trong namespace đã chọn. Nếu dùng GitLab Self-Managed, host phải khớp integration.
+With GitLab, `owner` can be a group or subgroup path. The token needs permission to create projects within the selected namespace. If using GitLab Self-Managed, the host must match the integration.
 
-### 9.3. Publish action
+### 9.3. Publish Action
 
 ~~~yaml
 steps:
@@ -595,11 +595,11 @@ steps:
       sourcePath: .
 ~~~
 
-Các input như repoUrl, description, defaultBranch và sourcePath được dùng theo schema của module. Token có thể lấy từ integration hoặc truyền qua secrets nếu template dùng user credentials.
+Inputs such as `repoUrl`, `description`, `defaultBranch`, and `sourcePath` are used according to the module schema. `token` can come from the integration or be passed via `secrets` if the template uses user credentials.
 
-GitLab action có thể trả output như remoteUrl, repoContentsUrl và projectId. projectId hữu ích khi các step tiếp theo cần tạo project variable, deploy token hoặc thao tác GitLab API.
+The GitLab action can return outputs such as `remoteUrl`, `repoContentsUrl`, and `projectId`. `projectId` is useful when subsequent steps need to create project variables, deploy tokens, or interact with the GitLab API.
 
-### 9.4. Đăng ký Component
+### 9.4. Registering the Component
 
 ~~~yaml
   - id: register
@@ -610,17 +610,17 @@ GitLab action có thể trả output như remoteUrl, repoContentsUrl và project
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Nếu project đã tạo nhưng register thất bại, kiểm tra project tồn tại, descriptor đã được push, URL đọc được và đường dẫn catalogInfoPath chính xác trước khi retry.
+If the project was created but registration fails, verify that the project exists, the descriptor was pushed, the URL is readable, and `catalogInfoPath` is accurate before retrying.
 
-### 9.5. Group lồng nhau và project owner
+### 9.5. Nested Groups and Project Owner
 
-Không tự nối thêm query parameter owner vào repoUrl nếu RepoUrlPicker đã tạo owner. Với group/subgroup phức tạp, hãy kiểm tra giá trị repoUrl thực tế và action schema của phiên bản đang dùng. Nếu cần tạo group trước khi publish, dùng action GitLab tương ứng và truyền output group ID theo đúng ví dụ chính thức; tránh tạo query string trùng owner.
+Do not manually append an `owner` query parameter to `repoUrl` if `RepoUrlPicker` has already generated the owner. For complex groups/subgroups, inspect the actual `repoUrl` value and the action schema for your version. If you need to create a group prior to publishing, use the corresponding GitLab action and pass the output group ID per official examples; avoid producing duplicate `owner` query strings.
 
-## 10. Publish lên Azure DevOps
+## 10. Publishing to Azure DevOps
 
-Azure DevOps module cung cấp publish:azure để khởi tạo Git repository trong Azure DevOps và push nội dung workspace.
+The Azure DevOps module provides `publish:azure` to initialize a Git repository in Azure DevOps and push workspace contents.
 
-### 10.1. Cài module và integration
+### 10.1. Installing the Module and Integration
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-azure
@@ -639,21 +639,21 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-azure'));
 ~~~
 
-### 10.2. Định dạng repoUrl
+### 10.2. repoUrl Format
 
-Azure DevOps publish action dùng định dạng:
+The Azure DevOps publish action uses the format:
 
 ~~~text
 dev.azure.com?organization=<organization>&project=<project>&repo=<repository>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
 repoUrl: dev.azure.com?organization=acme&project=payments&repo=payment-api
 ~~~
 
-Trong template thực tế, nên lấy giá trị từ RepoUrlPicker:
+In real templates, obtain the value from `RepoUrlPicker`:
 
 ~~~yaml
 repoUrl:
@@ -669,7 +669,7 @@ repoUrl:
       - payments
 ~~~
 
-### 10.3. Publish action
+### 10.3. Publish Action
 
 ~~~yaml
 steps:
@@ -683,28 +683,28 @@ steps:
       gitCommitMessage: Initial project setup
 ~~~
 
-Theo schema module hiện hành, publish:azure hỗ trợ các input:
+Per the current module schema, `publish:azure` supports these inputs:
 
-- repoUrl: organization, project và repository.
-- description: mô tả repository.
-- defaultBranch: branch mặc định; tài liệu module hiện tại ghi default là master, nên khai báo main nếu tổ chức dùng main.
-- sourcePath: thư mục con trong workspace sẽ được publish; nếu bỏ qua, toàn bộ workspace được dùng.
-- token: Personal Access Token nếu truyền riêng.
-- gitCommitMessage, gitAuthorName, gitAuthorEmail: metadata commit.
-- signCommit: ký commit nếu backend đã cấu hình khóa PGP phù hợp.
+- `repoUrl`: organization, project, and repository.
+- `description`: repository description.
+- `defaultBranch`: default branch; current module docs note the default is `master`, so explicitly specify `main` if your organization uses `main`.
+- `sourcePath`: subdirectory within the workspace to publish; if omitted, the entire workspace is used.
+- `token`: Personal Access Token if passed explicitly.
+- `gitCommitMessage`, `gitAuthorName`, `gitAuthorEmail`: commit metadata.
+- `signCommit`: sign the commit if the backend is configured with an appropriate PGP key.
 
-### 10.4. Output của Azure action
+### 10.4. Outputs of the Azure Action
 
-Module Azure hiện công bố các output:
+The Azure module currently exposes these outputs:
 
-| Output | Ý nghĩa |
+| Output | Meaning |
 | --- | --- |
-| remoteUrl | URL repository |
-| repoContentsUrl | URL web tới root repository |
-| repositoryId | ID repository trong Azure DevOps |
-| commitHash | Commit ban đầu được tạo |
+| remoteUrl | Repository URL |
+| repoContentsUrl | Web URL to the repository root |
+| repositoryId | Repository ID in Azure DevOps |
+| commitHash | Initial commit created |
 
-Ví dụ đăng ký Component:
+Example of registering the Component:
 
 ~~~yaml
   - id: register
@@ -718,16 +718,16 @@ output:
   links:
     - title: Azure DevOps repository
       url: ${{ steps.publish.output.remoteUrl }}
-    - title: Component trong Catalog
+    - title: Component in Catalog
       entityRef: ${{ steps.register.output.entityRef }}
       icon: catalog
 ~~~
 
-## 11. Publish lên Bitbucket Cloud
+## 11. Publishing to Bitbucket Cloud
 
-Bitbucket Cloud có action module riêng và integration key riêng. Không dùng module Server/Data Center cho bitbucket.org.
+Bitbucket Cloud uses a dedicated action module and integration key. Do not use the Server/Data Center module for `bitbucket.org`.
 
-### 11.1. Cài module và integration
+### 11.1. Installing the Module and Integration
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-bitbucket-cloud
@@ -747,13 +747,13 @@ backend.add(
 );
 ~~~
 
-Bitbucket Cloud integration hiện hỗ trợ API token, OAuth client credentials và các cơ chế tương thích. App Password là cơ chế cũ đã bị ngừng theo lộ trình của Atlassian; dùng API token cho cấu hình mới.
+Bitbucket Cloud integration currently supports API tokens, OAuth client credentials, and compatible mechanisms. App Passwords are a legacy mechanism being retired according to Atlassian's schedule; use API tokens for new configurations.
 
 ### 11.2. RepoUrlPicker
 
 ~~~yaml
 parameters:
-  - title: Repository Bitbucket Cloud
+  - title: Bitbucket Cloud Repository
     required:
       - repoUrl
     properties:
@@ -768,9 +768,9 @@ parameters:
             - acme
 ~~~
 
-RepoUrlPicker giúp chọn workspace và repository. Không tự tạo chuỗi repoUrl theo suy đoán; hãy dùng giá trị do picker trả về và kiểm tra action schema của module đang cài.
+`RepoUrlPicker` lets users select the workspace and repository. Do not construct `repoUrl` strings by guesswork; use the value returned by the picker and inspect the action schema of your installed module.
 
-### 11.3. Publish action
+### 11.3. Publish Action
 
 ~~~yaml
 steps:
@@ -781,15 +781,15 @@ steps:
       repoUrl: ${{ parameters.repoUrl }}
 ~~~
 
-Module Cloud còn có action tạo Pull Request và chạy Bitbucket Pipelines. Nếu template cần các thao tác đó, hãy kiểm tra /create/actions để xem input schema và quyền bổ sung.
+The Cloud module also provides actions to create Pull Requests and run Bitbucket Pipelines. If a template requires those operations, check `/create/actions` to review input schemas and additional permissions.
 
-Sau khi publish, đọc output của action theo schema backend đang chạy. Không giả định mọi action module có cùng tập output; dùng output được liệt kê trong /create/actions để nối với catalog:register hoặc task output.
+After publishing, read the action's outputs according to your running backend schema. Do not assume all action modules expose the exact same set of outputs; use the outputs listed in `/create/actions` to connect with `catalog:register` or task outputs.
 
-## 12. Publish lên Bitbucket Server / Data Center
+## 12. Publishing to Bitbucket Server / Data Center
 
-Bitbucket Server/Data Center dùng module và integration riêng. Host thường là domain nội bộ, ví dụ bitbucket.example.internal.
+Bitbucket Server/Data Center uses a separate module and integration. Hosts are typically internal domains, such as `bitbucket.example.internal`.
 
-### 12.1. Cài module và integration
+### 12.1. Installing the Module and Integration
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-bitbucket-server
@@ -810,11 +810,11 @@ backend.add(
 );
 ~~~
 
-### 12.2. Chọn project và repository
+### 12.2. Selecting Project and Repository
 
 ~~~yaml
 parameters:
-  - title: Repository nội bộ
+  - title: Internal Repository
     required:
       - repoUrl
     properties:
@@ -830,9 +830,9 @@ parameters:
             - PLAT
 ~~~
 
-Host phải khớp cấu hình bitbucketServer integration. Project key và repository slug phải tồn tại hoặc được phép tạo theo quyền của token.
+The host must match the `bitbucketServer` integration configuration. The project key and repository slug must exist or be creatable under the token's permissions.
 
-### 12.3. Publish action
+### 12.3. Publish Action
 
 ~~~yaml
 steps:
@@ -843,66 +843,66 @@ steps:
       repoUrl: ${{ parameters.repoUrl }}
 ~~~
 
-Module Server có action tạo Pull Request riêng. Hãy phân biệt Server/Data Center với Bitbucket Cloud khi chọn package, action ID và integration key.
+The Server module has its own Pull Request creation action. Distinguish Server/Data Center from Bitbucket Cloud when choosing the package, action ID, and integration key.
 
-## 13. Tạo repository mới hay cập nhật repository có sẵn?
+## 13. Creating a New Repository or Updating an Existing Repository?
 
-Đây là quyết định quan trọng trước khi chọn action.
+This is a critical decision before selecting an action.
 
-| Mục tiêu | Action điển hình | Hành vi |
+| Goal | Typical Action | Behavior |
 | --- | --- | --- |
-| Tạo repository GitHub mới | publish:github | Tạo repo và push nội dung workspace |
-| Đề xuất thay đổi lên GitHub repo hiện có | publish:github:pull-request | Tạo branch và Pull Request |
-| Tạo GitLab project mới | publish:gitlab | Tạo project và push nội dung |
-| Đề xuất thay đổi lên GitLab project hiện có | publish:gitlab:merge-request | Tạo branch và Merge Request |
-| Tạo Azure DevOps Git repo | publish:azure | Tạo repository và push nội dung |
-| Tạo Bitbucket Cloud repo | publish:bitbucketCloud | Tạo repository và publish nội dung |
-| Đề xuất thay đổi Bitbucket Cloud | publish:bitbucketCloud:pull-request | Tạo Pull Request |
-| Tạo Bitbucket Server/Data Center repo | publish:bitbucketServer | Tạo repository và publish nội dung |
-| Đề xuất thay đổi Bitbucket Server | publish:bitbucketServer:pull-request | Tạo Pull Request |
+| Create a new GitHub repository | publish:github | Creates repo and pushes workspace contents |
+| Propose changes to an existing GitHub repo | publish:github:pull-request | Creates a branch and Pull Request |
+| Create a new GitLab project | publish:gitlab | Creates project and pushes contents |
+| Propose changes to an existing GitLab project | publish:gitlab:merge-request | Creates a branch and Merge Request |
+| Create an Azure DevOps Git repo | publish:azure | Creates repository and pushes contents |
+| Create a Bitbucket Cloud repo | publish:bitbucketCloud | Creates repository and publishes contents |
+| Propose changes to Bitbucket Cloud | publish:bitbucketCloud:pull-request | Creates a Pull Request |
+| Create a Bitbucket Server/Data Center repo | publish:bitbucketServer | Creates repository and publishes contents |
+| Propose changes to Bitbucket Server | publish:bitbucketServer:pull-request | Creates a Pull Request |
 
-Tên action có thể thay đổi theo phiên bản/module. Luôn kiểm tra action registry của backend.
+Action names may vary by version/module. Always check the backend's action registry.
 
-### 13.1. Tạo repository mới
+### 13.1. Creating a New Repository
 
-Dùng publish action khi người dùng muốn tạo một repository độc lập từ skeleton. Action thường khởi tạo Git, tạo repository/project ở SCM và push workspace.
+Use a publish action when the user wants to create a standalone repository from a skeleton. The action typically initializes Git, creates the repository/project on the SCM, and pushes the workspace.
 
-Sau khi action thành công, có thể dùng output để hiển thị liên kết repository, đăng ký catalog-info.yaml, lưu repository ID vào hệ thống quản lý nội bộ hoặc chạy bước cấu hình branch protection/CI nếu template yêu cầu.
+Once the action succeeds, outputs can be used to display the repository link, register `catalog-info.yaml`, record the repository ID in an internal management system, or run branch protection/CI setup steps if the template requires them.
 
-### 13.2. Cập nhật repository hiện có
+### 13.2. Updating an Existing Repository
 
-Nếu mục tiêu là cập nhật một repository đã tồn tại, hãy dùng action Pull Request/Merge Request tương ứng. Workflow thường cần repoUrl, branch mới, title/description cho PR/MR, sourcePath hoặc targetPath nếu chỉ cập nhật một thư mục và token có quyền tạo branch cùng Pull/Merge Request.
+If the goal is to update an existing repository, use the corresponding Pull Request/Merge Request action. The workflow typically needs `repoUrl`, a new branch name, title/description for the PR/MR, `sourcePath` or `targetPath` if updating only a directory, and a token with permissions to create branches and Pull/Merge Requests.
 
-Không chạy publish action tạo repository mới với repoUrl đã tồn tại nếu action không được thiết kế để làm việc đó. Có thể nhận lỗi conflict hoặc repository already exists.
+Do not run a new-repository publish action against an existing `repoUrl` unless the action is specifically designed for it. You may receive a conflict or "repository already exists" error.
 
-### 13.3. Khi provider không có action PR/MR tương ứng
+### 13.3. When a Provider Lacks a Corresponding PR/MR Action
 
-Không phải mọi SCM module đều có cùng bộ action. Azure module tập trung vào publish:azure trong tài liệu action hiện hành. Nếu cần mở Pull Request cho Azure DevOps, hãy xác định module/action phù hợp hoặc xây dựng custom action theo API Azure DevOps. Không giả định action của GitHub/GitLab có thể dùng với Azure chỉ bằng cách đổi repoUrl.
+Not every SCM module ships the same set of actions. The Azure module focuses on `publish:azure` in current action documentation. If you need to open a Pull Request for Azure DevOps, identify an appropriate module/action or build a custom action using the Azure DevOps API. Do not assume GitHub/GitLab actions work with Azure simply by changing `repoUrl`.
 
-## 14. Một Template hỗ trợ nhiều SCM provider
+## 14. One Template Supporting Multiple SCM Providers
 
-Một Template có thể hỗ trợ nhiều SCM provider, nhưng action ID phải được khai báo tĩnh. Không thể truyền chuỗi tùy ý vào trường action và kỳ vọng Scaffolder tự tải module tương ứng.
+A Template can support multiple SCM providers, but action IDs must be declared statically. You cannot pass an arbitrary string into the `action` field and expect Scaffolder to dynamically load the corresponding module.
 
-Có hai cách tổ chức:
+There are two ways to organize this:
 
-### 14.1. Tách Template theo provider
+### 14.1. Separating Templates by Provider
 
-Ví dụ Java Service — GitHub, Java Service — GitLab và Java Service — Azure DevOps.
+For example: `Java Service — GitHub`, `Java Service — GitLab`, and `Java Service — Azure DevOps`.
 
-Ưu điểm:
+Advantages:
 
-- Parameters chỉ chứa field của provider đó.
-- Quyền và credential rõ ràng.
-- Action steps đơn giản.
-- Ít nhánh điều kiện và dễ kiểm thử.
+- Parameters contain only fields relevant to that provider.
+- Permissions and credentials are clear.
+- Action steps are simple.
+- Fewer conditional branches and easier testing.
 
-Nhược điểm là có thể phải duy trì nhiều descriptor và skeleton giống nhau. Có thể dùng repository chung hoặc skeleton dùng lại để tránh sao chép nội dung.
+The downside is maintaining multiple similar descriptors and skeletons. You can use a shared repository or reusable skeleton to avoid duplicating content.
 
-### 14.2. Một Template với các nhánh có điều kiện
+### 14.2. One Template with Conditional Branches
 
-Có thể có parameter provider và các step publish riêng, mỗi step dùng if để chạy đúng provider. Mỗi nhánh cần có bước đăng ký Catalog và output tương ứng; không tham chiếu output của step đã bị skip.
+You can have a `provider` parameter and separate publish steps, each using `if` to execute the right provider. Every branch needs corresponding Catalog registration and output steps; never reference outputs from a skipped step.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~yaml
 steps:
@@ -925,15 +925,15 @@ steps:
       repoUrl: ${{ parameters.repoUrl }}
 ~~~
 
-Đây chỉ là phần publish minh họa. Để hoàn thiện workflow, cần thêm register step/output cho từng nhánh hoặc dùng một bước trung gian có logic rõ ràng để chọn output hợp lệ.
+This illustrates only the publish portion. To complete the workflow, add register steps/outputs per branch or use a well-tested intermediate step with clear logic to select valid outputs.
 
-Nếu provider khác nhau nhiều về namespace, project, visibility, credential và quy trình phê duyệt, tách Template thường dễ vận hành hơn.
+If providers differ significantly in namespaces, projects, visibility, credentials, and approval flows, splitting Templates is usually easier to operate.
 
-## 15. Nối output publish với Catalog và task output
+## 15. Connecting Publish Outputs to Catalog and Task Outputs
 
-Publish action thường trả dữ liệu cần cho step tiếp theo. Các output phổ biến có thể gồm remoteUrl, repoContentsUrl, repositoryId/projectId hoặc commitHash. Tên và tập output khác nhau theo action module. Kiểm tra schema của action đã cài thay vì dựa vào một output chung cho tất cả provider.
+Publish actions typically return data needed by subsequent steps. Common outputs can include `remoteUrl`, `repoContentsUrl`, `repositoryId`/`projectId`, or `commitHash`. Output names and sets vary across action modules. Inspect the installed action's schema instead of assuming a universal output structure across all providers.
 
-Ví dụ với action trả repoContentsUrl:
+Example with an action returning `repoContentsUrl`:
 
 ~~~yaml
 steps:
@@ -957,53 +957,53 @@ output:
       icon: catalog
 ~~~
 
-Không hardcode URL Component nếu register action đã trả entityRef. Entity reference có thể phụ thuộc namespace hoặc cách render catalog-info.yaml.
+Do not hardcode Component URLs if the register action already returns `entityRef`. Entity references can depend on namespaces or how `catalog-info.yaml` was rendered.
 
-### 15.1. catalogInfoPath phải đúng với skeleton
+### 15.1. catalogInfoPath Must Match the Skeleton
 
-Nếu skeleton đặt descriptor ở root:
+If the skeleton places the descriptor at the root:
 
 ~~~text
 catalog-info.yaml
 ~~~
 
-thì catalogInfoPath thường là:
+then `catalogInfoPath` is typically:
 
 ~~~text
 /catalog-info.yaml
 ~~~
 
-Nếu descriptor nằm trong thư mục khác, phải dùng đường dẫn tương ứng. Publish thành công nhưng register sai path sẽ khiến Catalog không tìm thấy file.
+If the descriptor resides in another directory, use the corresponding path. A successful publish followed by a wrong path in register will prevent the Catalog from finding the file.
 
-### 15.2. Đăng ký trước hay sau publish?
+### 15.2. Register Before or After Publish?
 
-Với repository mới, publish phải hoàn tất trước khi catalog:register đọc URL nội dung repository. Nếu register chạy trước khi file được push, Catalog có thể không truy cập được descriptor.
+For a new repository, publish must finish before `catalog:register` reads the repository contents URL. If register runs before files are pushed, the Catalog cannot access the descriptor.
 
-Sau register, Catalog vẫn cần thời gian xử lý location và entity. Task hoàn tất không đảm bảo UI Catalog đã hiển thị entity ngay lập tức.
+After register, the Catalog still takes time to process the location and entity. A completed task does not guarantee the Catalog UI displays the entity instantaneously.
 
-## 16. Quyền repository, branch và commit metadata
+## 16. Repository Permissions, Branches, and Commit Metadata
 
-### 16.1. Repository visibility
+### 16.1. Repository Visibility
 
-Một số publish action hỗ trợ cấu hình visibility như public, private hoặc internal. Không giả định tất cả provider có cùng giá trị hoặc cùng default.
+Some publish actions support configuring visibility such as `public`, `private`, or `internal`. Do not assume all providers share the same allowed values or defaults.
 
-Đối với GitHub, tài liệu action cho phép cấu hình repoVisibility. Nếu không chỉ rõ, module có default riêng; hãy đặt rõ giá trị theo chính sách tổ chức.
+For GitHub, action documentation allows configuring `repoVisibility`. If omitted, the module applies its own default; set it explicitly according to organizational policy.
 
-Với GitLab, Bitbucket và Azure DevOps, kiểm tra action schema và quyền của token. Visibility có thể phụ thuộc loại project, workspace hoặc policy của tổ chức.
+For GitLab, Bitbucket, and Azure DevOps, check the action schema and token permissions. Visibility may depend on project type, workspace, or organizational policy.
 
-### 16.2. Branch mặc định
+### 16.2. Default Branch
 
-Nên khai báo defaultBranch nếu action hỗ trợ. Đừng giả định mọi SCM dùng cùng branch mặc định:
+Explicitly declare `defaultBranch` if the action supports it. Do not assume all SCMs use the same default branch:
 
-- GitHub action hiện hành mặc định main.
-- Azure publish action docs hiện tại ghi master nếu không truyền defaultBranch.
-- Các provider khác có thể phụ thuộc default hoặc cấu hình của nền tảng.
+- Current GitHub action defaults to `main`.
+- Current Azure publish action docs note `master` if `defaultBranch` is omitted.
+- Other providers may depend on platform defaults or settings.
 
-Template của tổ chức nên thống nhất convention, ví dụ main, và truyền rõ vào action khi schema hỗ trợ.
+Organizational templates should standardize a convention, such as `main`, and pass it explicitly to actions when supported by the schema.
 
-### 16.3. Commit author và message
+### 16.3. Commit Author and Message
 
-Một số action cho phép truyền gitCommitMessage, gitAuthorName và gitAuthorEmail. Backstage cũng có cấu hình scaffolder.defaultAuthor và scaffolder.defaultCommitMessage cho publishing defaults được hỗ trợ.
+Some actions accept `gitCommitMessage`, `gitAuthorName`, and `gitAuthorEmail`. Backstage also provides `scaffolder.defaultAuthor` and `scaffolder.defaultCommitMessage` configurations for supported publishing defaults.
 
 ~~~yaml
 scaffolder:
@@ -1013,15 +1013,15 @@ scaffolder:
   defaultCommitMessage: Initial service scaffold
 ~~~
 
-Nếu cần commit được ghi nhận là do developer thực hiện, hãy dùng user credential và author metadata theo chính sách SCM. Không tự điền email của người dùng nếu chưa có nguồn profile đáng tin cậy.
+If commits must be attributed to the developer, use user credentials and author metadata per SCM policy. Do not fabricate a user's email without a trusted profile source.
 
-## 17. Bảo mật credential và đích publish
+## 17. Securing Credentials and Publish Destinations
 
-Publish action có thể tạo repository, ghi source code và thay đổi cấu hình SCM. Vì vậy, cần kiểm soát cả credential và URL đích.
+Publish actions can create repositories, write source code, and alter SCM configurations. Therefore, both credentials and target URLs must be controlled.
 
-### 17.1. Giới hạn host và owner
+### 17.1. Restricting Hosts and Owners
 
-Dùng RepoUrlPicker với allowedHosts và allowedOwners/allowedProjects. Không cho phép người dùng nhập URL tùy ý nếu action có thể gửi credential tới host đó.
+Use `RepoUrlPicker` with `allowedHosts` and `allowedOwners`/`allowedProjects`. Never allow users to enter arbitrary URLs if an action might send credentials to that host.
 
 ~~~yaml
 repoUrl:
@@ -1034,199 +1034,199 @@ repoUrl:
       - acme
 ~~~
 
-Backend integration cũng phải giới hạn host đáng tin cậy. UI restriction không thay thế kiểm tra của backend hoặc SCM API.
+Backend integrations must also restrict trusted hosts. UI restrictions do not replace backend or SCM API checks.
 
-### 17.2. Dùng quyền tối thiểu
+### 17.2. Using Least Privilege
 
-Credential của mỗi provider cần quyền tạo repository/project và push source trong phạm vi dự kiến. Không cấp quyền organization admin nếu chỉ cần tạo repository.
+Credentials for each provider need permissions to create repositories/projects and push source code within the intended scope. Do not grant organization admin rights if only repository creation is needed.
 
-Nếu template tạo thêm webhook, deploy key, repository secret, branch protection hoặc pipeline, những thao tác đó có thể cần quyền bổ sung. Chỉ cấp scope cần thiết cho action được dùng.
+If a template also creates webhooks, deploy keys, repository secrets, branch protection rules, or pipelines, those operations may require additional permissions. Grant only the scopes needed by the actions in use.
 
-### 17.3. Không để lộ token
+### 17.3. Never Expose Tokens
 
-- Không đưa token vào parameters thông thường.
-- Không ghi token vào file skeleton.
-- Không in token trong debug:log.
-- Không trả token qua output.
-- Dùng secrets context hoặc backend environment secrets.
-- Không commit file cấu hình chứa credential thật.
+- Never put tokens in regular parameters.
+- Never write tokens into skeleton files.
+- Never print tokens in `debug:log`.
+- Never return tokens via outputs.
+- Use the `secrets` context or backend environment secrets.
+- Never commit configuration files containing real credentials.
 
-Các secret được truyền qua secrets context chỉ nên được action cần thiết sử dụng. Action tùy chỉnh phải tránh ghi secret vào log và checkpoint state.
+Secrets passed through the `secrets` context should only be consumed by the actions that require them. Custom actions must avoid writing secrets into logs or checkpoint state.
 
-### 17.4. Quyền chạy Template và audit
+### 17.4. Template Execution Permissions and Auditing
 
-Không phải người dùng nào xem được Template cũng nên chạy mọi publish workflow. Dùng Scaffolder permissions để kiểm soát template/task/step/action theo chính sách của tổ chức.
+Not every user who can view a Template should be allowed to run every publish workflow. Use Scaffolder permissions to govern templates/tasks/steps/actions per organizational policy.
 
-Quyết định ai được tạo repository public, ai được tạo repository trong organization production, ai được truyền token và ai được chạy template có quyền deploy. Theo dõi audit event và SCM activity để truy vết người yêu cầu cùng credential thực sự đã dùng.
+Decide who can create public repositories, who can create repositories in production organizations, who can supply tokens, and who can run templates with deployment privileges. Monitor audit events and SCM activity to trace the requester and the credential actually used.
 
-## 18. Troubleshooting theo từng lớp
+## 18. Troubleshooting by Layer
 
-| Triệu chứng | Lớp cần kiểm tra | Nguyên nhân thường gặp |
+| Symptom | Layer to Inspect | Common Cause |
 | --- | --- | --- |
-| Action không xuất hiện trong /create/actions | Backend module | Package chưa cài hoặc module chưa đăng ký |
-| Unknown action: publish:... | Template/backend | Action ID sai hoặc module không được nạp |
-| Repository picker không hiện host | Integration/frontend | Host chưa có integration hoặc không nằm trong allowedHosts |
-| Incomplete repository location | RepoUrlPicker | Thiếu owner/workspace/project/repo hoặc URL format sai |
-| Authentication failed | Credential | Token hết hạn, sai host hoặc không đúng loại credential |
-| Permission denied khi tạo repo | SCM authorization | Token thiếu quyền tạo repository/project hoặc push code |
-| Repository already exists | Publish action | Đang dùng action tạo mới với repository đã tồn tại |
-| Wrong namespace/group | RepoUrlPicker/repoUrl | Owner path hoặc project/workspace không đúng |
-| GitLab project không tạo trong subgroup | GitLab namespace | Namespace path, group ID hoặc owner parameter không khớp |
-| Azure repository không đúng project | Azure repoUrl | Organization/project/repo query fields sai |
-| Bitbucket Cloud không xác thực | Integration | Dùng App Password cũ hoặc token/username không khớp |
-| Push thành công nhưng Component không xuất hiện | Catalog registration | catalog-info.yaml thiếu, sai path hoặc Catalog processing lỗi |
-| Task output không có link | Step outputs | Action output name khác với biểu thức template |
-| Retry lỗi do repo tồn tại | Workflow state | Lần chạy trước đã tạo repository nhưng task thất bại ở step sau |
+| Action does not appear in /create/actions | Backend module | Package not installed or module not registered |
+| Unknown action: publish:... | Template/backend | Wrong action ID or module not loaded |
+| Repository picker does not show host | Integration/frontend | Host lacks integration or is missing from `allowedHosts` |
+| Incomplete repository location | RepoUrlPicker | Missing owner/workspace/project/repo or malformed URL |
+| Authentication failed | Credential | Expired token, wrong host, or wrong credential type |
+| Permission denied creating repo | SCM authorization | Token lacks permission to create repo/project or push code |
+| Repository already exists | Publish action | Using new-repo action against an existing repository |
+| Wrong namespace/group | RepoUrlPicker/repoUrl | Incorrect owner path or project/workspace |
+| GitLab project not created in subgroup | GitLab namespace | Mismatched namespace path, group ID, or owner parameter |
+| Azure repository in wrong project | Azure repoUrl | Incorrect organization/project/repo query fields |
+| Bitbucket Cloud fails authentication | Integration | Using deprecated App Password or mismatched token/username |
+| Push succeeded but Component missing | Catalog registration | Missing `catalog-info.yaml`, wrong path, or Catalog processing error |
+| Task output has no links | Step outputs | Action output name differs from template expression |
+| Retry fails due to existing repo | Workflow state | Previous run created repo before failing at a later step |
 
-### 18.1. Action không tồn tại
+### 18.1. Action Does Not Exist
 
-Kiểm tra /create/actions và backend logs. So sánh action ID trong Template với ID thực tế, đặc biệt các tên Bitbucket Cloud/Server đã tách.
+Check `/create/actions` and backend logs. Compare the action ID in the Template with the actual ID, especially the split Bitbucket Cloud/Server names.
 
-### 18.2. Repository picker báo URL không đầy đủ
+### 18.2. Repository Picker Reports Incomplete URL
 
-Đảm bảo RepoUrlPicker đang dùng đúng host type và có đủ trường theo provider. Với Azure, cần chọn organization, project và repository. Với Bitbucket Cloud, cần workspace và repository. Với Bitbucket Server, cần project và repository.
+Ensure `RepoUrlPicker` uses the correct host type and fills all provider-required fields. For Azure, select organization, project, and repository. For Bitbucket Cloud, select workspace and repository. For Bitbucket Server, select project and repository.
 
-Không tự nối thêm query string nếu picker đã tạo các trường đó. Nếu cần URL mặc định, hãy dùng định dạng mà picker/parser của đúng provider hỗ trợ.
+Do not manually append query strings when the picker already generates those fields. If a default URL is needed, use the exact format supported by the corresponding provider's picker/parser.
 
-### 18.3. Credential hợp lệ nhưng thiếu quyền
+### 18.3. Valid Credentials but Insufficient Permissions
 
-Một token có thể đọc repository nhưng không có quyền tạo repository hoặc push. Kiểm tra permission ở cấp organization, group, project và repository; xác minh token scope hoặc GitHub App installation permissions.
+A token may be able to read repositories without having permission to create repositories or push. Check permissions at the organization, group, project, and repository levels; verify token scopes or GitHub App installation permissions.
 
-Nếu bật requireScmUserCredentials, xác nhận template đã yêu cầu token người dùng và publish action nhận đúng secrets key.
+If `requireScmUserCredentials` is enabled, confirm the template requests user tokens and the publish action receives the right secrets key.
 
-### 18.4. Repository được tạo nhưng Catalog register thất bại
+### 18.4. Repository Created but Catalog Registration Failed
 
-Đây là lỗi nhiều bước. Không chạy lại ngay vì repository có thể đã tồn tại. Hãy kiểm tra:
+This is a multi-step failure. Do not re-run immediately because the repository may already exist. Check:
 
-1. Repository có được tạo không?
-2. Commit đầu tiên có chứa catalog-info.yaml không?
-3. Branch được publish có đúng branch mà URL output trỏ tới không?
-4. repoContentsUrl có đúng host và path không?
-5. catalogInfoPath có đúng vị trí file không?
-6. Backend Catalog có quyền đọc repository không?
-7. Location có bị Catalog rules từ chối hoặc processing error không?
+1. Was the repository created?
+2. Does the initial commit contain `catalog-info.yaml`?
+3. Was the published branch the one pointed to by the output URL?
+4. Does `repoContentsUrl` have the right host and path?
+5. Does `catalogInfoPath` match the file's location?
+6. Does the Catalog backend have permission to read the repository?
+7. Was the Location rejected by Catalog rules or hit by a processing error?
 
-Sau khi xử lý, có thể refresh/register lại location theo quy trình Catalog. Không xóa repository đã tạo chỉ để làm task chạy lại nếu không có lý do rõ ràng.
+After fixing the issue, refresh or re-register the location following Catalog procedures. Do not delete an already-created repository merely to make a task re-run unless there is a clear reason.
 
-## 19. Quy trình kiểm thử trước production
+## 19. Pre-Production Testing Procedure
 
-### Bước 1 — Xác định provider và loại workflow
+### Step 1 — Identify Provider and Workflow Type
 
-Ghi rõ SCM host, cloud/self-hosted, repository mới hay repository hiện có, namespace/project và branch convention.
+Document the SCM host, cloud/self-hosted status, new vs. existing repository, namespace/project, and branch convention.
 
-### Bước 2 — Kiểm tra backend
+### Step 2 — Check Backend
 
-- Scaffolder backend đã được cài.
-- Provider action module đã được cài và đăng ký.
-- Action ID xuất hiện trong /create/actions.
-- Package version tương thích với Backstage app.
+- Scaffolder backend is installed.
+- Provider action module is installed and registered.
+- Action ID appears in `/create/actions`.
+- Package version is compatible with the Backstage app.
 
-### Bước 3 — Kiểm tra integration và credential
+### Step 3 — Check Integrations and Credentials
 
-- Host integration trùng host người dùng chọn.
-- Credential còn hiệu lực.
-- Credential có quyền tạo repository và push.
-- Secret được nạp từ environment/secret manager.
-- Nếu yêu cầu user token, RepoUrlPicker có requestUserCredentials và action nhận secrets đúng key.
+- Host integration matches the host users select.
+- Credentials are valid and unexpired.
+- Credentials have permissions to create repositories and push.
+- Secrets are loaded from environment/secret manager.
+- If user tokens are required, `RepoUrlPicker` enables `requestUserCredentials` and the action consumes the right secrets key.
 
-### Bước 4 — Kiểm tra RepoUrlPicker
+### Step 4 — Check RepoUrlPicker
 
-- allowedHosts chỉ gồm host được phép.
-- Owner/workspace/project được giới hạn phù hợp.
-- Repository name tuân theo quy ước.
-- repoUrl được tạo đúng format provider.
+- `allowedHosts` includes only permitted hosts.
+- Owner/workspace/project values are appropriately restricted.
+- Repository name follows naming conventions.
+- `repoUrl` is generated in the right provider format.
 
-### Bước 5 — Chạy thử trên repository sandbox
+### Step 5 — Test Run on a Sandbox Repository
 
-Dùng organization/project thử nghiệm và visibility riêng tư. Xem từng step trong Scaffolder task log. Không thử lần đầu bằng token production có quyền rộng.
+Use a test organization/project and private visibility. Inspect each step in the Scaffolder task logs. Never run an initial test with a broad production token.
 
-### Bước 6 — Xác minh repository
+### Step 6 — Verify the Repository
 
-Mở SCM trực tiếp và kiểm tra repository/project tồn tại, owner/workspace/project đúng, branch mặc định đúng, commit ban đầu có source code và descriptor, visibility và permission đúng chính sách.
+Open the SCM directly and check that the repository/project exists, owner/workspace/project match, the default branch is correct, the initial commit includes source code and descriptor, and visibility/permissions follow policy.
 
-### Bước 7 — Xác minh Catalog
+### Step 7 — Verify the Catalog
 
-Đọc catalog-info.yaml từ repository, kiểm tra entity name, owner, system, type và lifecycle. Sau đó tìm Component trong Catalog và xác nhận task output link đúng.
+Read `catalog-info.yaml` from the repository and check entity name, owner, system, type, and lifecycle. Then search for the Component in the Catalog and confirm the task output link works.
 
-### Bước 8 — Thử lỗi và retry
+### Step 8 — Test Failures and Retries
 
-Cố ý thử token thiếu quyền, repo đã tồn tại, sai path hoặc register thất bại trong môi trường sandbox. Ghi lại side effect đã xảy ra trước lỗi và xác định cách retry an toàn.
+Intentionally test with an under-privileged token, an existing repository, a wrong path, or a failed registration in a sandbox environment. Record side effects created prior to failure and define safe retry handling.
 
-## 20. Thiết kế chuẩn publish cho DEVOPS_BACKSTAGE
+## 20. Standard Publish Design for DEVOPS_BACKSTAGE
 
-Với portal doanh nghiệp, Platform team nên công bố một quy ước SCM rõ ràng:
+For an enterprise portal, the Platform team should publish clear SCM conventions:
 
-| Quy ước | Giá trị mẫu |
+| Convention | Sample Value |
 | --- | --- |
-| SCM mặc định | GitHub Enterprise hoặc GitLab theo tổ chức |
-| Repository owner | Organization/group đã phê duyệt |
-| Repository naming | Chữ thường, kebab-case |
-| Default branch | main nếu provider/action hỗ trợ |
-| Visibility | private/internal theo policy |
-| Commit author | Service account hoặc user token theo audit policy |
-| Catalog descriptor | /catalog-info.yaml |
-| Component owner | Group do người dùng chọn từ Catalog |
-| Template owner | Group Platform |
-| Publish credentials | Service integration hoặc user token theo loại workflow |
-| Repository creation | Chỉ qua template được phê duyệt |
-| Existing repository updates | PR/MR workflow riêng |
+| Default SCM | GitHub Enterprise or GitLab per organization |
+| Repository owner | Approved organization/group |
+| Repository naming | Lowercase, kebab-case |
+| Default branch | `main` if supported by provider/action |
+| Visibility | `private`/`internal` per policy |
+| Commit author | Service account or user token per audit policy |
+| Catalog descriptor | `/catalog-info.yaml` |
+| Component owner | Group selected by user from Catalog |
+| Template owner | Platform Group |
+| Publish credentials | Service integration or user token per workflow type |
+| Repository creation | Only via approved templates |
+| Existing repository updates | Dedicated PR/MR workflows |
 
-Không nên cung cấp quá nhiều lựa chọn SCM nếu tổ chức không vận hành credential, permissions và support cho các provider đó. Một danh sách ngắn với quy ước rõ ràng giúp developer chọn đúng nơi lưu source code và giảm lỗi.
+Do not offer too many SCM options if the organization does not operate credentials, permissions, and support for all of them. A concise list with clear conventions helps developers store source code in the right place and reduces errors.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercise
 
-Team Platform cần cung cấp một Template Java Service cho hai nhóm Payments và Identity. Tổ chức có GitHub Enterprise và Azure DevOps. Mỗi lần tạo service phải render skeleton vào workspace, tạo repository trên provider người dùng chọn, đặt branch mặc định là main, push catalog-info.yaml với owner do người dùng chọn, đăng ký Component vào Software Catalog và trả link repository cùng Component.
+The Platform team needs to provide a Java Service Template for the Payments and Identity teams. The organization uses both GitHub Enterprise and Azure DevOps. Each service creation run must render the skeleton into the workspace, create a repository on the user-selected provider, set the default branch to `main`, push `catalog-info.yaml` with the user-selected owner, register the Component in the Software Catalog, and return links to the repository and Component.
 
-Hãy thiết kế:
+Design:
 
-1. Backend module cần cài cho GitHub và Azure DevOps.
-2. Integration config và credential tối thiểu cho từng SCM.
-3. RepoUrlPicker parameters với allowedHosts/allowedOwners/allowedProjects.
-4. Hai publish step có điều kiện theo provider, dùng action ID tĩnh.
-5. Cách nối output repoContentsUrl tới catalog:register cho từng nhánh.
-6. Cách chọn backend integration token hoặc user token.
-7. Cách xử lý nếu repository đã được tạo nhưng register thất bại.
-8. Các kiểm thử với token thiếu quyền, sai project, sai branch và repository tồn tại.
-9. Cách xác minh Component cuối cùng trong Catalog.
-10. Vì sao không thể dùng publish:github cho Azure DevOps chỉ bằng cách đổi repoUrl.
+1. Backend modules to install for GitHub and Azure DevOps.
+2. Integration configs and least-privilege credentials for each SCM.
+3. `RepoUrlPicker` parameters with `allowedHosts`/`allowedOwners`/`allowedProjects`.
+4. Two conditional publish steps by provider, using static action IDs.
+5. How to wire `repoContentsUrl` output to `catalog:register` for each branch.
+6. How to decide between backend integration tokens and user tokens.
+7. How to handle the case where the repository was created but registration failed.
+8. Tests for insufficient token permissions, wrong project, wrong branch, and pre-existing repository.
+9. How to verify the final Component in the Catalog.
+10. Why `publish:github` cannot be used for Azure DevOps merely by changing `repoUrl`.
 
-**Gợi ý đối chiếu:**
+**Reference Hints:**
 
-- GitHub dùng @backstage/plugin-scaffolder-backend-module-github và action publish:github.
-- Azure DevOps dùng @backstage/plugin-scaffolder-backend-module-azure và action publish:azure.
-- Azure repoUrl chứa organization, project và repo.
-- Mỗi provider có step publish riêng; action ID không phải biểu thức động.
-- Mỗi nhánh publish cần register step tương ứng hoặc một cơ chế hợp nhất output đã được kiểm tra.
-- Dùng main tường minh thay vì dựa vào default khác nhau giữa provider.
-- repoContentsUrl là đầu vào cho catalog:register; remoteUrl là link repository.
-- Nếu publish đã tạo repo, kiểm tra repository và descriptor trước khi retry.
+- GitHub uses `@backstage/plugin-scaffolder-backend-module-github` and action `publish:github`.
+- Azure DevOps uses `@backstage/plugin-scaffolder-backend-module-azure` and action `publish:azure`.
+- Azure `repoUrl` contains organization, project, and repo.
+- Each provider has its own publish step; action IDs are not dynamic expressions.
+- Each publish branch needs a corresponding register step or a tested output consolidation mechanism.
+- Specify `main` explicitly instead of relying on differing provider defaults.
+- `repoContentsUrl` is the input to `catalog:register`; `remoteUrl` is the repository link.
+- If publish already created a repo, inspect the repository and descriptor before retrying.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- Chọn publish action theo đúng SCM provider và loại triển khai cloud/self-hosted.
-- GitHub dùng publish:github; GitLab dùng publish:gitlab; Azure DevOps dùng publish:azure.
-- Bitbucket Cloud và Bitbucket Server/Data Center có module/action riêng: publish:bitbucketCloud và publish:bitbucketServer.
-- Action publish tạo repository mới; action Pull Request/Merge Request dùng để đề xuất thay đổi trên repository hiện có.
-- RepoUrlPicker tạo repoUrl theo provider và nên giới hạn allowedHosts, owner, project và repository.
-- Backend action module và SCM integration đều phải được cấu hình.
-- Chọn rõ backend integration credential hay user SCM credential; không để token xuất hiện trong parameters, source code hoặc output.
-- requireScmUserCredentials có thể buộc built-in SCM mutation actions dùng token do người dùng cung cấp.
-- Output remoteUrl dùng để mở repository; repoContentsUrl thường được truyền sang catalog:register.
-- Không giả định output/input giống nhau giữa các provider; kiểm tra /create/actions.
-- Publish thành công không đảm bảo Catalog register thành công; xác minh descriptor và Catalog processing.
-- Khi task lỗi sau publish, kiểm tra side effect đã xảy ra trước khi retry.
+- Choose the publish action matching the exact SCM provider and cloud/self-hosted deployment type.
+- GitHub uses `publish:github`; GitLab uses `publish:gitlab`; Azure DevOps uses `publish:azure`.
+- Bitbucket Cloud and Bitbucket Server/Data Center have separate modules/actions: `publish:bitbucketCloud` and `publish:bitbucketServer`.
+- Publish actions create new repositories; Pull Request/Merge Request actions propose changes to existing repositories.
+- `RepoUrlPicker` formats `repoUrl` per provider and should restrict `allowedHosts`, owner, project, and repository.
+- Both backend action modules and SCM integrations must be configured.
+- Decide clearly between backend integration credentials and user SCM credentials; never expose tokens in parameters, source code, or outputs.
+- `requireScmUserCredentials` can force supported built-in SCM mutation actions to require user-provided tokens.
+- `remoteUrl` opens the repository; `repoContentsUrl` is typically passed to `catalog:register`.
+- Do not assume identical inputs/outputs across providers; check `/create/actions`.
+- Publish success does not guarantee Catalog registration success; verify the descriptor and Catalog processing.
+- When a task fails after publish, inspect already-created side effects before retrying.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — danh sách action modules, cách cài backend module và trang /create/actions.
-2. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — RepoUrlPicker, parameters, step inputs, action outputs và user SCM credentials.
-3. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — publishing defaults, default environment, secrets và requireScmUserCredentials.
-4. [Backstage — GitHub Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-github.html) — publish:github, Pull Request và các GitHub actions.
-5. [Backstage — GitLab Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-gitlab.html) — publish:gitlab, Merge Request và các GitLab actions.
-6. [Backstage — Azure DevOps Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-azure.html) — publish:azure, repoUrl format, inputs và outputs.
-7. [Backstage — Bitbucket Cloud Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-bitbucket-cloud.html) — publish:bitbucketCloud và Bitbucket Pipelines action.
-8. [Backstage — Bitbucket Server Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-bitbucket-server.html) — publish:bitbucketServer và Pull Request action.
-9. [Backstage — Integrations](https://backstage.io/docs/integrations/) — cấu hình credential và host của các SCM provider.
-10. [Backstage — RepoUrlPicker Options](https://backstage.io/docs/features/software-templates/ui-options-examples/) — allowedHosts, allowedOwners, allowedProjects, allowedRepos và requestUserCredentials.
-11. [Backstage — Bitbucket Cloud Integration](https://backstage.io/docs/integrations/bitbucketCloud/locations/) — API token, App Password cũ và OAuth credentials.
-12. [Backstage — Azure DevOps Publish Action](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-azure.html) — branch mặc định, sourcePath và commit metadata.
+1. [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — list of action modules, installing backend modules, and the `/create/actions` page.
+2. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — `RepoUrlPicker`, parameters, step inputs, action outputs, and user SCM credentials.
+3. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — publishing defaults, default environment, secrets, and `requireScmUserCredentials`.
+4. [Backstage — GitHub Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-github.html) — `publish:github`, Pull Request, and GitHub actions.
+5. [Backstage — GitLab Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-gitlab.html) — `publish:gitlab`, Merge Request, and GitLab actions.
+6. [Backstage — Azure DevOps Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-azure.html) — `publish:azure`, `repoUrl` format, inputs, and outputs.
+7. [Backstage — Bitbucket Cloud Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-bitbucket-cloud.html) — `publish:bitbucketCloud` and Bitbucket Pipelines actions.
+8. [Backstage — Bitbucket Server Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-bitbucket-server.html) — `publish:bitbucketServer` and Pull Request actions.
+9. [Backstage — Integrations](https://backstage.io/docs/integrations/) — configuring credentials and hosts for SCM providers.
+10. [Backstage — RepoUrlPicker Options](https://backstage.io/docs/features/software-templates/ui-options-examples/) — `allowedHosts`, `allowedOwners`, `allowedProjects`, `allowedRepos`, and `requestUserCredentials`.
+11. [Backstage — Bitbucket Cloud Integration](https://backstage.io/docs/integrations/bitbucketCloud/locations/) — API tokens, legacy App Passwords, and OAuth credentials.
+12. [Backstage — Azure DevOps Publish Action](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-azure.html) — default branch, `sourcePath`, and commit metadata.

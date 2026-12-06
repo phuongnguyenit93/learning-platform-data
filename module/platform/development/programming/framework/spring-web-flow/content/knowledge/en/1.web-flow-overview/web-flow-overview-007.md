@@ -1,19 +1,19 @@
-# Đối chiếu với điều khiển các bước bằng controller và HTTP session
+# Comparing with Controlling Steps Using Controllers and HTTP Session
 
-## 1. Cùng một bài toán, hai cách tổ chức
+## 1. One Problem, Two Ways to Organize
 
-Một ứng dụng đặt lịch có thể yêu cầu người dùng đi qua các bước: chọn ngày và số khách, chọn phòng, xem lại thông tin rồi xác nhận hoặc hủy. Spring MVC có thể triển khai hành trình này bằng nhiều controller endpoint và lưu bản nháp trong **HTTP session**. Spring Web Flow (SWF) cũng giải quyết được bài toán đó, nhưng mô hình hóa hành trình như một **state machine** gồm state, event và transition.
+A booking application may require users to walk through steps: selecting dates and guest count, choosing a room, reviewing details, and then confirming or canceling. Spring MVC can implement this journey using multiple controller endpoints and storing the draft in an **HTTP session**. Spring Web Flow (SWF) solves the same problem, yet models the journey as a **state machine** made of states, events, and transitions.
 
-Hai cách đều có thể đúng. Khác biệt chính nằm ở nơi lưu trạng thái điều hướng và cách mô tả các đường đi:
+Both approaches can work correctly. The main difference lies in where navigation state is stored and how paths are described:
 
-- Với **controller + HTTP session**, lập trình viên tự quyết định endpoint nào được gọi tiếp theo, thuộc tính session nào cần giữ, khi nào xóa và làm sao ngăn người dùng bỏ qua bước.
-- Với **Spring Web Flow**, flow definition khai báo state, event, transition và scope; flow execution giữ ngữ cảnh của một lần chạy, còn execution repository hỗ trợ tiếp tục hành trình qua nhiều request.
+- With **controllers + HTTP session**, the developer manually decides which endpoint comes next, which session attributes to retain, when to clean them up, and how to prevent users from skipping steps.
+- With **Spring Web Flow**, a flow definition declares states, events, transitions, and scopes; a flow execution holds the context of one run, and an execution repository supports continuing the journey across multiple requests.
 
-Bài này đối chiếu hai cách bằng cùng một ví dụ đặt lịch. Mục tiêu không phải chọn một công nghệ cho mọi ứng dụng, mà là nhận diện **độ phức tạp điều phối** nào khiến Web Flow có lợi và khi nào controller thông thường vẫn là giải pháp gọn hơn.
+This lesson compares both approaches using the same booking example. The goal is not to pick one technology for every application, but to recognize what kind of **orchestration complexity** makes Web Flow advantageous and when standard controllers remain the cleaner solution.
 
-## 2. Controller và HTTP session: trạng thái được quản lý thủ công
+## 2. Controllers and HTTP Session: State Managed Manually
 
-Trong mô hình controller, mỗi bước thường tương ứng với một endpoint. Controller đọc dữ liệu từ request, kiểm tra bước hiện tại, cập nhật bản nháp và redirect sang endpoint tiếp theo.
+In the controller model, each step typically corresponds to an endpoint. The controller reads data from the request, checks the current step, updates the draft, and redirects to the next endpoint.
 
 ```text
 GET  /booking/dates
@@ -25,7 +25,7 @@ POST /booking/confirm
 POST /booking/cancel
 ```
 
-Một cách phổ biến là dùng `@SessionAttributes` để giữ form object giữa các request của cùng controller:
+A common approach uses `@SessionAttributes` to keep a form object across requests handled by the same controller:
 
 ```java
 @Controller
@@ -97,32 +97,32 @@ public class BookingWizardController {
 }
 ```
 
-Đây là skeleton để thấy cách tổ chức. Ứng dụng thật cần kiểm tra dữ liệu và quyền sở hữu ở mỗi endpoint, bổ sung CSRF, giới hạn thời gian bản nháp, xử lý lỗi service và tránh xác nhận trùng.
+This is a skeleton illustrating the structure. A real application must verify data and ownership at every endpoint, add CSRF, limit draft lifetimes, handle service errors, and prevent duplicate confirmations.
 
-### 2.1. HTTP session không tự hiểu các bước nghiệp vụ
+### 2.1. An HTTP Session Does Not Understand Business Steps on Its Own
 
-`@SessionAttributes("bookingForm")` giúp Spring MVC giữ model attribute trong session qua các request của controller. `SessionStatus.setComplete()` báo rằng controller đã hoàn thành việc sử dụng các session attributes được quản lý bởi `@SessionAttributes`.
+`@SessionAttributes("bookingForm")` tells Spring MVC to keep the model attribute in the session across requests to that controller. `SessionStatus.setComplete()` signals that the controller has finished using the session attributes managed by `@SessionAttributes`.
 
-Nhưng session attribute chỉ là **dữ liệu**. Nó không tự biết:
+However, a session attribute is only **data**. On its own, it does not know:
 
-- Người dùng đang ở bước nào.
-- Event `next` có hợp lệ ở bước hiện tại không.
-- Có được quay lại bước trước hay không.
-- URL review có được truy cập trước khi chọn phòng hay không.
-- Hai tab có đang chỉnh sửa cùng một bản nháp hay không.
-- Khi nào một nhánh kết thúc và dữ liệu cần được dọn dẹp.
+- Which step the user is currently on.
+- Whether the `next` event is valid at the current step.
+- Whether going back to a previous step is allowed.
+- Whether the review URL may be accessed before selecting a room.
+- Whether two tabs are editing the same draft.
+- When a branch ends and data needs to be cleaned up.
 
-Lập trình viên phải tự mô hình hóa các quy tắc này bằng endpoint, field trạng thái, service và kiểm tra điều kiện.
+The developer must manually model these rules using endpoints, status fields, services, and conditional checks.
 
-### 2.2. Cách thủ công thường phát triển theo thời gian
+### 2.2. Manual Approaches Tend to Grow Over Time
 
-Khi quy trình thêm nhánh, controller có thể cần một thuộc tính `currentStep`/`wizardStatus`, điều kiện xác minh bước trước, endpoint Back/Next/Cancel/Retry, logic khôi phục khi session hết hạn, cơ chế phân biệt hai bản nháp và quy tắc dọn session attribute. Chi phí duy trì tăng theo số nhánh và trạng thái cần phối hợp.
+As a process adds branches, the controller may end up needing a `currentStep`/`wizardStatus` attribute, previous-step verification checks, Back/Next/Cancel/Retry endpoints, recovery logic when the session expires, mechanisms to distinguish two drafts, and session-attribute cleanup rules. Maintenance cost grows with the number of branches and states that must be coordinated.
 
-Đây không phải lỗi của Spring MVC. Controller cho phép lập trình viên tự do xây dựng những quy tắc đó; vấn đề là các quy tắc điều hướng có thể bị phân tán qua nhiều endpoint.
+This is not a flaw in Spring MVC. Controllers give developers freedom to build those rules themselves; the issue is that navigation rules can become scattered across many endpoints.
 
-## 3. Spring Web Flow: trạng thái điều hướng được mô tả trong flow
+## 3. Spring Web Flow: Navigation State Declared in the Flow
 
-Trong Web Flow, hành trình được định nghĩa thành các state. Một state có thể hiển thị view, thực hiện action, rẽ nhánh, gọi subflow hoặc kết thúc flow.
+In Web Flow, a journey is defined as states. A state can display a view, execute an action, branch, call a subflow, or end the flow.
 
 ```mermaid
 flowchart TD
@@ -136,7 +136,7 @@ flowchart TD
     C -->|"cancel"| E
 ```
 
-Flow XML thể hiện trực tiếp các đường đi:
+Flow XML expresses the paths directly:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -181,40 +181,40 @@ Flow XML thể hiện trực tiếp các đường đi:
 </flow>
 ```
 
-Ví dụ giả định flow registry, flow executor, Spring MVC integration, view resolver, `bookingService` và các view đã được cấu hình. Khi event `next` được gửi ở `enterDates`, flow chỉ có transition đã khai báo để đi tới `selectRoom`. Người dùng không tự chọn state đích bằng cách gửi một tham số `step` tùy ý.
+This example assumes the flow registry, flow executor, Spring MVC integration, view resolver, `bookingService`, and views are configured. When `next` is sent at `enterDates`, the flow only has the declared transition to move to `selectRoom`. The user cannot pick an arbitrary destination state by sending a custom `step` parameter.
 
-### 3.1. State machine thay cho bộ điều phối rải trong controller
+### 3.1. A State Machine Replacing Orchestration Scattered Across Controllers
 
-Trong flow definition, `view-state` biểu diễn màn hình cần tương tác; `on` xác định event; `to` xác định state đích; `action-state`/`decision-state` thực hiện xử lý hoặc rẽ nhánh; `subflow-state` gọi flow con; `end-state` xác định điểm kết thúc.
+In a flow definition, `view-state` represents an interactive screen; `on` specifies the event; `to` specifies the target state; `action-state`/`decision-state` perform processing or branching; `subflow-state` calls a child flow; `end-state` marks an endpoint.
 
-Nhờ vậy, đường đi của hành trình tập trung trong một flow definition. Service vẫn đảm nhận nghiệp vụ như kiểm tra tồn kho, tính giá và tạo booking; Web Flow điều phối **khi nào** những service đó được gọi theo state/event.
+As a result, the journey's paths stay centralized in one flow definition. Services still handle business logic such as checking availability, calculating prices, and creating bookings; Web Flow coordinates **when** those services are invoked according to states and events.
 
-## 4. Đối chiếu cùng một bước: nhận dữ liệu và chuyển tiếp
+## 4. Comparing the Same Step: Receiving Data and Advancing
 
-| Việc cần làm | Controller + session | Spring Web Flow |
+| Task | Controller + session | Spring Web Flow |
 | --- | --- | --- |
-| Hiển thị bước nhập ngày | GET endpoint `/booking/dates` | `view-state id="enterDates"` |
-| Nhận submit | POST method trong controller | Event gửi tới flow execution |
-| Kiểm tra dữ liệu | `@Valid`, `BindingResult`, service | Binding/validator của view-state và service |
-| Chuyển tới bước phòng | Redirect URL `/booking/room` | Transition `on="next" to="selectRoom"` |
-| Giữ form qua request | `@SessionAttributes` hoặc session store tự quản | Flow scope của execution |
-| Quay lại | Endpoint Back và kiểm tra trạng thái thủ công | Transition `on="back"` |
-| Kết thúc/hủy | Dọn session attribute bằng quy tắc ứng dụng | End-state và lifecycle của flow execution |
+| Display date-entry step | GET endpoint `/booking/dates` | `view-state id="enterDates"` |
+| Receive submission | POST method in controller | Event sent to flow execution |
+| Validate data | `@Valid`, `BindingResult`, service | View-state binder/validator and service |
+| Move to room step | Redirect URL `/booking/room` | Transition `on="next" to="selectRoom"` |
+| Keep form across requests | `@SessionAttributes` or self-managed session store | Execution's flow scope |
+| Go back | Back endpoint and manual state checks | Transition `on="back"` |
+| Finish/cancel | Clean up session attributes via app rules | End-state and flow execution lifecycle |
 
-Điểm khác biệt không nằm ở việc bên nào “có session”. Cả hai có thể sử dụng HTTP session. Khác biệt là **Web Flow có execution model và repository chuyên biệt cho vòng đời của một hành trình**, trong khi controller thường phải tự kết hợp session data với logic endpoint.
+The difference does not lie in which side "has a session." Both can use the HTTP session. The difference is that **Web Flow provides a dedicated execution model and repository for a journey's lifecycle**, whereas controllers usually must combine session data with endpoint logic manually.
 
-## 5. Execution repository khác với một session attribute tự quản
+## 5. Execution Repository vs. Self-Managed Session Attributes
 
-Khi flow được khởi chạy, Web Flow tạo một **flow execution**. Execution chứa thông tin về flow đang chạy, state hiện tại và dữ liệu trong các scope của flow. Qua mỗi request, trình duyệt tiếp tục execution bằng URL/continuation key do Web Flow cấp.
+When a flow is launched, Web Flow creates a **flow execution**. The execution holds information about the running flow, current state, and data in the flow's scopes. On each request, the browser continues the execution via a URL/continuation key issued by Web Flow.
 
-Repository chịu trách nhiệm lưu và khôi phục execution theo implementation được cấu hình. Với repository dựa trên HTTP session, session của trình duyệt là nơi lưu trạng thái execution; các repository khác có thể có cách lưu trữ khác.
+The repository is responsible for persisting and restoring executions according to the configured implementation. With an HTTP-session-based repository, the browser's session stores execution state; other repositories may use different storage mechanisms.
 
 ```text
-Controller tự quản:
+Self-managed controller:
   HTTP session
     └── bookingForm
     └── currentStep
-    └── flags do ứng dụng tự định nghĩa
+    └── application-defined flags
 
 Spring Web Flow:
   Flow execution repository
@@ -223,67 +223,67 @@ Spring Web Flow:
          ├── active state
          ├── flowScope
          ├── view/conversation context
-         └── thông tin cần để resume
+         └── info needed to resume
 ```
 
-### 5.1. Execution key là gì?
+### 5.1. What Is an Execution Key?
 
-Một continuation URL của Web Flow thường có tham số execution, ví dụ:
+A Web Flow continuation URL typically includes an execution parameter, for example:
 
 ```text
 /booking?execution=e1s2
 ```
 
-`e1s2` chỉ là giá trị minh họa. Ứng dụng phải dùng URL do Web Flow cung cấp trong view, chẳng hạn `flowExecutionUrl`, thay vì tự ghép hoặc tự tăng key.
+`e1s2` is merely an illustrative value. The application must use the URL provided by Web Flow in views, such as `flowExecutionUrl`, instead of constructing or incrementing keys manually.
 
-Execution key giúp repository xác định execution/snapshot cần tiếp tục. Nó không phải booking ID trong database, ID người dùng, bằng chứng xác thực, giá trị step do client được quyền thay đổi hay URL có thể giữ làm bookmark lâu dài sau khi flow kết thúc/session hết hạn.
+The execution key helps the repository identify which execution/snapshot to resume. It is not a database booking ID, user ID, proof of authentication, a client-modifiable step value, or a URL meant for long-term bookmarking after the flow ends or the session expires.
 
-Controller + session có thể tự tạo draft ID/token, nhưng khi đó ứng dụng phải tự triển khai quy tắc tra cứu, quyền truy cập, hết hạn, phiên bản và concurrency.
+A controller + session approach can generate its own draft ID/token, but then the application must implement lookup rules, access control, expiration, versioning, and concurrency itself.
 
-### 5.2. Snapshot và browser Back
+### 5.2. Snapshots and Browser Back
 
-Tùy repository và chính sách retention, Web Flow có thể giữ các mốc execution để hỗ trợ khôi phục một trạng thái trước đó. Browser Back vì vậy có thể tương tác với execution key cũ; khả năng resume còn phụ thuộc snapshot có tồn tại và session còn hợp lệ.
+Depending on the repository and retention policy, Web Flow can keep execution checkpoints to support restoring an earlier state. Browser Back can therefore interact with an older execution key; whether resuming works depends on whether the snapshot still exists and the session remains valid.
 
-Controller + session không tự có snapshot lịch sử. Nếu muốn Back quay lại đúng dữ liệu trước đó, ứng dụng phải lưu bản nháp/version hoặc định nghĩa cách khôi phục trạng thái. Chỉ giữ một mutable object trong session thường có nghĩa các giá trị cũ đã bị ghi đè.
+Controller + session does not provide historical snapshots automatically. If Back must return to exact prior data, the application has to store drafts/versions or define state restoration logic. Keeping a single mutable object in session usually means older values have already been overwritten.
 
-**Không nên coi snapshot Web Flow là transaction database hoặc bản nháp lưu bền vững.** Khôi phục execution không rollback side effect đã commit ở service.
+**Never treat Web Flow snapshots as database transactions or durable drafts.** Restoring an execution does not roll back side effects already committed in a service.
 
-## 6. Scope: dữ liệu thuộc hành trình hay thuộc cả HTTP session?
+## 6. Scope: Does Data Belong to the Journey or the Entire HTTP Session?
 
-Trong controller approach, `@SessionAttributes` hoặc `HttpSession` thường lưu form object theo session. Nếu một người dùng mở hai wizard cùng lúc và cả hai dùng cùng key `bookingForm`, dữ liệu có thể bị dùng chung hoặc ghi đè nếu ứng dụng không phân biệt từng draft.
+In the controller approach, `@SessionAttributes` or `HttpSession` typically stores the form object at the session level. If a user opens two wizards at once and both use the same key `bookingForm`, data can be shared or overwritten unless the application distinguishes each draft.
 
-Web Flow cung cấp các scope có vòng đời khác nhau:
+Web Flow provides scopes with distinct lifecycles:
 
-| Scope | Vòng đời | Ví dụ |
+| Scope | Lifecycle | Example |
 | --- | --- | --- |
-| `requestScope` | Một request | Thông tin tạm khi xử lý request |
-| `viewScope` | Một view-state hiện tại | Danh sách lựa chọn và dữ liệu render riêng cho màn hình |
-| `flowScope` | Một flow execution | `bookingForm`, `bookingId` của một wizard |
-| `conversationScope` | Root flow và các subflow trong conversation | Ngữ cảnh được chia sẻ có chủ đích giữa các flow con |
-| HTTP session | Phiên trình duyệt | Danh tính đăng nhập và dữ liệu session-wide |
+| `requestScope` | One request | Temporary info during request handling |
+| `viewScope` | Current active `view-state` | Option lists and render data specific to one screen |
+| `flowScope` | One flow execution | `bookingForm`, `bookingId` of a single wizard |
+| `conversationScope` | Root flow and subflows within the conversation | Context intentionally shared across child flows |
+| HTTP session | Browser session | Login identity and session-wide attributes |
 
-### 6.1. Nhiều tab và nhiều execution
+### 6.1. Multiple Tabs and Multiple Executions
 
-Giả sử người dùng mở hai lần `/booking` trong cùng browser session:
+Suppose a user opens `/booking` twice in the same browser session:
 
-- Execution A có `flowScope.bookingForm` cho ngày 10/12.
-- Execution B có `flowScope.bookingForm` cho ngày 15/12.
+- Execution A has `flowScope.bookingForm` for December 10.
+- Execution B has `flowScope.bookingForm` for December 15.
 
-Hai form thuộc hai flow execution riêng. Chúng không nên ghi đè nhau chỉ vì cùng tên biến. Khi dùng controller + một session attribute duy nhất, ứng dụng cần tự tạo key theo draft ID hoặc dùng một map có quản lý vòng đời để đạt sự cô lập tương tự.
+The two forms belong to two separate flow executions. They do not overwrite each other just because they share the same variable name. When using a controller with a single session attribute, the application must key by draft ID or manage a lifecycle-controlled map to achieve similar isolation.
 
-Tuy nhiên, không nên đưa toàn bộ entity graph hoặc file lớn vào flow scope. Chọn DTO nhỏ và ID; dữ liệu nghiệp vụ bền vững vẫn nên ở database.
+Still, do not place entire entity graphs or large files into flow scope. Prefer small DTOs and IDs; durable business data still belongs in the database.
 
-### 6.2. Dữ liệu nào nên nằm ở đâu?
+### 6.2. Where Should Each Piece of Data Live?
 
-- Dữ liệu cần qua các bước của một wizard: flow scope hoặc draft record.
-- Dữ liệu chỉ phục vụ một màn hình: view scope.
-- Dữ liệu dùng chung có chủ đích giữa root flow và subflow: conversation scope.
-- Thông tin đăng nhập/thuộc tính phiên dùng chung: HTTP session theo cơ chế bảo mật của ứng dụng.
-- Dữ liệu cần tồn tại sau timeout/deploy: database hoặc kho lưu bền vững, không phải flow scope.
+- Data needed across steps of one wizard: flow scope or a draft record.
+- Data serving only a single screen: view scope.
+- Data intentionally shared between root flow and subflows: conversation scope.
+- Login identity / shared session attributes: HTTP session per the application's security mechanism.
+- Data that must survive timeouts/deployments: database or durable store, not flow scope.
 
-## 7. Back, Next và kiểm soát đường đi
+## 7. Back, Next, and Path Control
 
-Trong controller approach, mỗi endpoint phải tự kiểm tra người dùng đã hoàn tất bước trước hay chưa. Ví dụ:
+In the controller approach, each endpoint must manually check whether the user completed the previous step. For example:
 
 ```java
 @PostMapping("/review")
@@ -302,19 +302,19 @@ public String review(
 }
 ```
 
-Nếu quên kiểm tra ở một endpoint, người dùng có thể truy cập trực tiếp URL và bỏ qua bước. Khi thêm nhánh, nhiều endpoint cần giữ quy tắc nhất quán.
+If you forget the check on one endpoint, a user can visit the URL directly and skip steps. When adding branches, multiple endpoints must keep rules consistent.
 
-Trong Web Flow, event chỉ được xử lý theo transition được khai báo ở active state. Ví dụ `confirm` chỉ tồn tại trong state `review`. Gửi `confirm` khi flow đang ở `enterDates` không tự động làm flow chuyển tới completed.
+In Web Flow, events are only handled according to transitions declared on the active state. For example, `confirm` exists only in the `review` state. Sending `confirm` while the flow is in `enterDates` does not automatically move the flow to completed.
 
-### 7.1. Web Flow không thay thế authorization
+### 7.1. Web Flow Does Not Replace Authorization
 
-Transition giới hạn **đường đi của flow**, không chứng minh người dùng có quyền với booking. Service vẫn phải kiểm tra booking thuộc người dùng hiện tại, quyền thay đổi ngày/số khách, tình trạng phòng và giá/chính sách hủy còn hiệu lực.
+Transitions restrict **paths within the flow**, not proof that a user owns or has rights to the booking. The service must still verify that the booking belongs to the current user, permission to change dates/guest count, room availability, and valid pricing/cancellation policies.
 
-Một người dùng có thể gửi HTTP request thủ công, không nhất thiết phải thao tác theo nút trên giao diện. Vì vậy, kiểm tra quyền và invariant nghiệp vụ luôn phải nằm ở phía server.
+A user can craft HTTP requests manually instead of clicking UI buttons. Therefore, authorization and business invariant checks must always happen on the server.
 
-## 8. Validation và xử lý lỗi
+## 8. Validation and Error Handling
 
-Controller + session có thể dùng Bean Validation:
+Controller + session can use Bean Validation:
 
 ```java
 @PostMapping("/dates")
@@ -328,7 +328,7 @@ public String saveDates(
 }
 ```
 
-Web Flow gắn model với view-state và có thể thực hiện binding/validation trước transition theo cấu hình:
+Web Flow associates a model with a view-state and can execute binding/validation before transitioning per configuration:
 
 ```xml
 <view-state id="enterDates"
@@ -345,228 +345,228 @@ Web Flow gắn model với view-state và có thể thực hiện binding/valida
 </view-state>
 ```
 
-Ở cả hai cách, validation ở form không thay thế kiểm tra nghiệp vụ trong service. Ngày có thể hợp lệ về định dạng nhưng phòng đã hết chỗ; người dùng có thể có quyền xem booking nhưng không có quyền sửa booking đó.
+In both approaches, form validation does not replace business checks in the service. Dates can be syntactically valid while the room is sold out; a user may have permission to view a booking but not modify it.
 
-### 8.1. Khác biệt khi xử lý exception
+### 8.1. Differences in Exception Handling
 
-Controller approach thường dùng `@ExceptionHandler`, `@ControllerAdvice`, redirect/error page hoặc exception resolver. Flow có thể cấu hình exception handler ở flow/state hoặc xử lý lỗi trong action/service rồi đi tới recovery state.
+The controller approach usually uses `@ExceptionHandler`, `@ControllerAdvice`, redirects/error pages, or exception resolvers. A flow can configure exception handlers at the flow/state level or handle errors in actions/services and transition to a recovery state.
 
-Không nên biến mọi lỗi thành validation error:
+Do not turn every error into a validation error:
 
-- Lỗi input: giữ form và chỉ rõ field cần sửa.
-- Xung đột dữ liệu: tải lại dữ liệu mới hoặc yêu cầu người dùng xác nhận lại.
-- Lỗi hạ tầng: hiển thị thông báo an toàn và ghi log có correlation ID.
-- Hủy do người dùng: kết thúc nhánh hủy, không ghi giao dịch.
+- Input errors: stay on the form and highlight which field needs correction.
+- Data conflicts: reload fresh data or ask the user to confirm again.
+- Infrastructure errors: show a safe message and log with a correlation ID.
+- User cancellation: finish the cancel branch without committing a transaction.
 
-## 9. HTTP session, flow execution và transaction là ba vòng đời khác nhau
+## 9. HTTP Session, Flow Execution, and Transaction Are Three Distinct Lifecycles
 
-Một nhầm lẫn thường gặp là cho rằng vì Web Flow giữ execution qua nhiều request nên nó cũng giữ transaction database mở trong cùng khoảng thời gian. Điều đó không đúng.
+A common misconception is assuming that because Web Flow keeps an execution alive across multiple requests, it also keeps a database transaction open across that span. That is false.
 
-| Thành phần | Mục đích | Vòng đời điển hình |
+| Component | Purpose | Typical lifecycle |
 | --- | --- | --- |
-| HTTP session | Gắn request với phiên người dùng | Có thể tồn tại lâu hơn một flow |
-| Flow execution | Giữ state và ngữ cảnh của một hành trình | Từ launch tới end-state hoặc hết hạn |
-| Database transaction | Đảm bảo một nhóm thao tác đọc/ghi nhất quán | Nên ngắn, thường trong một lần gọi service |
+| HTTP session | Associates requests with a user session | Can outlive a single flow |
+| Flow execution | Holds state and context of one journey | From launch until end-state or expiration |
+| Database transaction | Ensures consistency for a group of reads/writes | Should be short, typically within one service call |
 
-Với controller + session, không nên mở transaction ở endpoint đầu rồi giữ nó trong lúc người dùng chuyển trang. Với Web Flow cũng vậy. Dù dùng flow-managed persistence context, không nên giữ database transaction hoặc connection mở qua thời gian người dùng chờ.
+With controller + session, you should never open a transaction on the first endpoint and keep it open while the user switches pages. The same applies to Web Flow. Even when using a flow-managed persistence context, never hold a database transaction or connection open while waiting for user input.
 
-Một mô hình service-layer an toàn cho cả hai cách là:
+A safe service-layer pattern for both approaches is:
 
-1. Load dữ liệu bằng transaction đọc.
-2. Giữ DTO/ID trong session hoặc flow scope.
-3. Khi submit, service mở transaction mới.
-4. Tải lại entity, kiểm tra quyền và version.
-5. Ghi thay đổi và commit.
+1. Load data in a read transaction.
+2. Keep DTOs/IDs in session or flow scope.
+3. On submit, the service opens a new transaction.
+4. Reload the entity, verify permissions and version.
+5. Write changes and commit.
 
-Nếu chọn Flow Managed Persistence Context, phải hiểu rõ listener, persistence context và end-state `commit="true"` theo phiên bản SWF/Hibernate. Đây là một lựa chọn riêng, không phải hệ quả tự động của việc dùng flow execution.
+If you choose Flow Managed Persistence Context, understand its listener, persistence context, and `commit="true"` end-states for your SWF/Hibernate version. That is a specific option, not an automatic consequence of using flow executions.
 
-## 10. Kiểm thử: controller nhiều endpoint và flow execution
+## 10. Testing: Multi-Endpoint Controllers vs. Flow Executions
 
-Hai cách đều cần kiểm thử theo hành vi người dùng, nhưng trọng tâm khác nhau.
+Both approaches require testing against user behavior, though the focus differs.
 
-### 10.1. Controller + session
+### 10.1. Controller + Session
 
-Các ca thử nên bao gồm:
+Test cases should include:
 
-- Gọi trực tiếp URL review khi chưa chọn phòng.
-- Gửi POST hai lần hoặc gửi event sai thứ tự.
-- Hai tab cùng dùng một session attribute.
-- Session hết hạn giữa bước nhập và bước xác nhận.
-- Cancel có dọn đúng session attributes không.
-- Validation lỗi có giữ dữ liệu hợp lệ đã nhập không.
-- Người dùng sửa booking không thuộc sở hữu của mình.
+- Calling the review URL directly before choosing a room.
+- Sending POST twice or sending events out of order.
+- Two tabs sharing a single session attribute.
+- Session expiration between entry and confirmation.
+- Whether `cancel` cleans up session attributes properly.
+- Whether validation failures retain previously entered valid data.
+- A user attempting to modify a booking they do not own.
 
-Test thường dùng MockMvc, MockHttpSession và service mock hoặc database test.
+Tests typically use `MockMvc`, `MockHttpSession`, and mock services or a test database.
 
 ### 10.2. Spring Web Flow
 
-Các ca thử nên bao gồm:
+Test cases should include:
 
-- Launch flow vào đúng initial state.
-- Event next/back đi đúng transition.
-- Event không được khai báo không thể bỏ qua state.
-- Model trong flow scope còn sau nhiều request.
-- Execution key được lấy từ response/view hiện hành.
-- Session timeout hoặc snapshot bị loại được xử lý rõ ràng.
-- Subflow trả đúng outcome cho parent.
-- End-state chỉ gọi commit/ghi dữ liệu ở nhánh thành công.
+- Launching the flow enters the expected initial state.
+- `next`/`back` events follow the expected transitions.
+- Undeclared events cannot bypass states.
+- Models in flow scope survive across multiple requests.
+- Execution keys are read from the current response/view.
+- Session timeouts or evicted snapshots are handled cleanly.
+- Subflows return the expected outcomes to the parent.
+- End-states only trigger commit/write logic on the success branch.
 
-Có thể kết hợp flow-level test support với HTTP integration test qua Spring MVC. Test HTTP cần giữ cookie/session xuyên request; không hardcode execution key.
+You can combine flow-level test support with HTTP integration tests through Spring MVC. HTTP tests must preserve cookies/sessions across requests; never hardcode execution keys.
 
-### 10.3. Ma trận so sánh
+### 10.3. Comparison Matrix
 
-| Tình huống | Controller + session | Spring Web Flow |
+| Situation | Controller + session | Spring Web Flow |
 | --- | --- | --- |
-| Bỏ qua bước bằng URL trực tiếp | Tự kiểm tra progress ở endpoint | Event/transition chỉ hợp lệ tại active state |
-| Hai wizard trong một session | Tự quản lý draft ID/key riêng | Mỗi lần launch có flow execution riêng |
-| Back/Next | Tự viết endpoint và quy tắc | Khai báo transition |
-| Nhiều nhánh nghiệp vụ | Điều kiện rải trong controller/service | State/decision/action/subflow trong flow definition |
-| Session timeout | Tự khôi phục hoặc báo hết hạn | Repository không thể resume execution đã hết hạn; cần recovery |
-| Kiểm thử | Test từng endpoint và session | Test state/event cùng integration request |
-| API stateless | Phù hợp nếu thiết kế theo request/resource | Thường không phải lựa chọn tự nhiên cho API stateless |
+| Skipping steps via direct URL | Manually verify progress per endpoint | Events/transitions only valid in active state |
+| Two wizards in one session | Manually manage draft IDs/keys | Each launch creates a separate flow execution |
+| Back/Next | Manually write endpoints and rules | Declarative transitions |
+| Many business branches | Conditions scattered across controllers/services | States/decisions/actions/subflows in flow definition |
+| Session timeout | Manually recover or report expiration | Repository cannot resume expired execution; requires recovery |
+| Testing | Test each endpoint and session state | Test states/events plus integration requests |
+| Stateless APIs | Fits naturally if resource/request-oriented | Usually not a natural fit for stateless APIs |
 
-## 11. Khi nào controller + HTTP session là lựa chọn tốt?
+## 11. When Is Controller + HTTP Session a Good Choice?
 
-Không phải mọi biểu mẫu nhiều trang đều cần Web Flow. Controller thông thường thường phù hợp khi:
+Not every multi-page form needs Web Flow. Regular controllers usually fit well when:
 
-- Quy trình chỉ có hai hoặc ba bước tuyến tính.
-- Mỗi bước có endpoint độc lập và không có nhiều nhánh.
-- Dữ liệu được lưu ngay sau mỗi thao tác, không cần giữ một conversation tạm.
-- Hành trình là CRUD đơn giản, wizard ngắn hoặc trang cấu hình.
-- Ứng dụng cần API REST stateless, nơi client gửi resource ID và mỗi request có thể xử lý độc lập.
-- Nhóm đã có quy ước controller/service rõ ràng và chi phí state machine lớn hơn lợi ích.
+- The process has only two or three linear steps.
+- Each step has an independent endpoint without heavy branching.
+- Data is persisted immediately after each action, with no need to hold a temporary conversation.
+- The journey is simple CRUD, a short wizard, or a settings page.
+- The application needs stateless REST APIs where the client sends a resource ID and each request can be processed independently.
+- The team already has clear controller/service conventions and state-machine overhead outweighs the benefits.
 
-Trong trường hợp này, dùng `@SessionAttributes` hoặc draft ID có thể đủ. Hãy thiết kế dọn dẹp session rõ ràng và kiểm tra progress ở server.
+In those cases, `@SessionAttributes` or a draft ID may suffice. Design explicit session cleanup and enforce progress checks on the server.
 
-### 11.1. Không nên lưu quá nhiều vào session
+### 11.1. Do Not Store Too Much in the Session
 
-HTTP session thường được giữ lâu hơn một request và có thể được replicate giữa node. Lưu nhiều entity, collection lớn hoặc file bytes vào session làm tăng heap, băng thông replication và rủi ro serialization. Nên giữ ID/DTO nhỏ và tải dữ liệu qua service.
+An HTTP session usually outlives individual requests and may be replicated across nodes. Putting many entities, large collections, or file bytes into the session increases heap usage, replication bandwidth, and serialization risk. Keep small IDs/DTOs and load data through services.
 
-## 12. Khi nào Spring Web Flow đáng cân nhắc?
+## 12. When Is Spring Web Flow Worth Considering?
 
-Web Flow có lợi khi quy trình có **nhiều state và đường đi thực sự cần được quản lý**:
+Web Flow pays off when a process has **many states and paths that genuinely require orchestration**:
 
-- Nhiều nhánh theo kết quả validation hoặc loại hồ sơ.
-- Back/Next/Cancel có semantics rõ ràng.
-- Một màn hình có các event ở cùng state như tìm kiếm/phân trang.
-- Có subflow dùng lại giữa nhiều hành trình.
-- Cần quản lý riêng nhiều flow execution trong cùng HTTP session.
-- Cần kiểm soát resume, browser history và execution lifecycle.
-- Flow có bước tương tác kéo dài nhưng vẫn cần giữ ngữ cảnh của một lần chạy.
+- Multiple branches depending on validation outcomes or application types.
+- Back/Next/Cancel with clear semantics.
+- A single screen handling intra-state events such as search/pagination.
+- Subflows reused across multiple journeys.
+- Needing isolated management of multiple flow executions within the same HTTP session.
+- Controlling resume, browser history, and execution lifecycles.
+- Flows with multi-step interactive journeys that must retain run context.
 
-Ví dụ quy trình cấp tín dụng: nhập hồ sơ, kiểm tra tự động, yêu cầu bổ sung tài liệu, thẩm định thủ công, phê duyệt hoặc từ chối. Khi các nhánh và bước phục hồi nhiều, flow definition giúp nhìn thấy cấu trúc điều phối rõ hơn.
+For example, a credit approval workflow: filing an application, automated checks, requesting supplementary documents, manual underwriting, approval, or rejection. When branches and recovery paths proliferate, a flow definition makes the orchestration structure far easier to inspect.
 
-### 12.1. Chi phí của Web Flow
+### 12.1. Cost of Web Flow
 
-Web Flow thêm các khái niệm cần học và vận hành:
+Web Flow introduces concepts to learn and operate:
 
 - Flow registry, flow executor, handler mapping/adapter.
-- State, event, transition, scope và execution key.
-- Snapshot/retention tùy repository.
-- Cấu hình view integration, binding và validation.
-- Cách xử lý lỗi khi flow/session hết hạn.
+- States, events, transitions, scopes, and execution keys.
+- Snapshots/retention depending on the repository.
+- Configuring view integration, binding, and validation.
+- Error handling when flows/sessions expire.
 
-Nếu quy trình đơn giản, những khái niệm này có thể làm ứng dụng phức tạp hơn mức cần thiết. Chỉ nên chọn Web Flow khi lợi ích từ việc mô hình hóa state machine đủ lớn.
+If a process is simple, these concepts can add unnecessary complexity. Choose Web Flow only when the benefits of modeling a state machine are substantial.
 
-## 13. Bảng quyết định lựa chọn
+## 13. Selection Decision Table
 
-| Câu hỏi | Nghiêng về controller + session | Nghiêng về Spring Web Flow |
+| Question | Leans toward controller + session | Leans toward Spring Web Flow |
 | --- | --- | --- |
-| Có bao nhiêu bước? | Ít, tuyến tính | Nhiều, có nhiều nhánh |
-| Back/Next có quy tắc phức tạp? | Không, chỉ redirect đơn giản | Có, cần ràng buộc theo state |
-| Nhiều flow con dùng lại? | Ít hoặc không có | Có subflow dùng chung |
-| Dữ liệu cần giữ? | Có thể lưu draft/resource ngay | Cần giữ ngữ cảnh một execution qua các state |
-| Nhiều tab/wizard song song? | Tự triển khai draft key/cô lập dữ liệu | Execution riêng cho từng lần launch |
-| API cần stateless? | Phù hợp tự nhiên hơn | Thường không phù hợp bằng |
-| Nhóm muốn điều phối trong XML/state machine? | Không cần | Có |
-| Hệ thống đã có quy ước MVC đơn giản? | Giữ controller nếu đáp ứng tốt | Chỉ bổ sung khi độ phức tạp tăng |
+| How many steps? | Few, linear | Many, with multiple branches |
+| Complex Back/Next rules? | No, simple redirects suffice | Yes, needs state-bound constraints |
+| Reusable sub-flows? | Few or none | Shared subflows exist |
+| What data must persist? | Draft/resource can be saved immediately | Needs one execution's context across states |
+| Parallel tabs/wizards? | Manually implement draft keys/isolation | Separate execution per launch |
+| Must API be stateless? | Fits more naturally | Usually less suitable |
+| Team wants XML/state-machine orchestration? | Not needed | Yes |
+| System already has clean simple MVC conventions? | Keep controllers if sufficient | Add only when complexity grows |
 
-Một nguyên tắc thực tế: **đếm số nhánh và số quy tắc chuyển bước**, không chỉ đếm số trang. Một wizard mười trang tuyến tính có thể vẫn làm tốt bằng controller; một quy trình bốn trang nhưng có nhiều nhánh, subflow và recovery có thể phù hợp với Web Flow hơn.
+A practical rule of thumb: **count branches and step-transition rules**, not just page count. A linear ten-page wizard may still work nicely with controllers; a four-page workflow with multiple branches, subflows, and recovery paths may suit Web Flow better.
 
-## 14. Các lỗi thiết kế thường gặp ở cả hai cách
+## 14. Common Design Mistakes in Both Approaches
 
-| Lỗi | Controller + session | Spring Web Flow |
+| Mistake | Controller + session | Spring Web Flow |
 | --- | --- | --- |
-| Tin dữ liệu client | Tin hidden field `step` hoặc ID | Tin event hoặc execution key như quyền truy cập |
-| Dữ liệu dùng chung giữa tab | Dùng một session attribute mutable | Đặt dữ liệu theo session scope thay vì flow scope |
-| Side effect lặp | POST bị retry tạo booking hai lần | Event/confirm được gửi lặp hoặc resume snapshot cũ |
-| Transaction dài | Giữ transaction qua redirect/request | Nhầm flow execution với transaction |
-| Không dọn dữ liệu | Quên `SessionStatus.setComplete()`/TTL | Flow execution và dữ liệu draft có vòng đời khác nhau |
-| Lỗi quyền truy cập | Chỉ kiểm tra ở trang đầu | Cho rằng transition thay authorization |
-| Bản nháp không bền vững | Chỉ lưu session | Chỉ lưu flow scope/execution snapshot |
+| Trusting client data | Trusting a hidden `step` field or ID | Treating events or execution keys as authorization |
+| Shared data across tabs | Using one mutable session attribute | Putting data in session scope instead of flow scope |
+| Duplicate side effects | Retried POST creates two bookings | Repeated `confirm` event or resuming old snapshot |
+| Long transactions | Holding a transaction across redirects/requests | Confusing flow execution with transaction |
+| Not cleaning up data | Forgetting `SessionStatus.setComplete()`/TTL | Flow execution and draft data have different lifecycles |
+| Access control gaps | Checking only on the first page | Assuming transitions replace authorization |
+| Non-durable drafts | Storing only in session | Storing only in flow scope/execution snapshots |
 
-### 14.1. Nguyên tắc dùng chung
+### 14.1. Shared Principles
 
-- Dùng DTO/form object có các field được phép chỉnh sửa.
-- Kiểm tra quyền sở hữu dữ liệu trong service.
-- Giữ transaction ngắn và xác định rõ điểm commit.
-- Bảo vệ thao tác tạo/cập nhật bằng idempotency hoặc ràng buộc database.
-- Không tin hidden field, URL parameter hay event do client gửi.
-- Dùng database cho dữ liệu cần tồn tại sau session timeout.
-- Kiểm thử nhiều tab, retry, Back/Refresh và session hết hạn.
+- Use DTOs/form objects containing only editable fields.
+- Verify data ownership in services.
+- Keep transactions short and identify commit points clearly.
+- Protect create/update operations with idempotency or database constraints.
+- Never trust hidden fields, URL parameters, or client-sent events.
+- Use a database for data that must outlive session timeouts.
+- Test multiple tabs, retries, Back/Refresh, and session expiration.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Nhận diện trạng thái điều hướng
+### Exercise 1 — Identifying Navigation State
 
-Một controller lưu `bookingForm` trong HTTP session và có các endpoint `/dates`, `/room`, `/review`. Session object tự cho biết người dùng được đi tới bước nào không?
+A controller stores `bookingForm` in the HTTP session and exposes endpoints `/dates`, `/room`, and `/review`. Does the session object itself tell you which step the user is allowed to visit?
 
-**Đáp án:** không. Nó chỉ giữ dữ liệu form. Ứng dụng cần thêm progress/state hoặc kiểm tra điều kiện trong từng endpoint. Trong Web Flow, active state và transition thuộc flow execution.
+**Answer:** No. It only holds form data. The application must add a progress/state tracker or conditional checks in each endpoint. In Web Flow, the active state and transitions belong to the flow execution.
 
-### Bài 2 — Chọn cách triển khai
+### Exercise 2 — Choosing an Implementation Approach
 
-Một form có ba bước tuyến tính, mỗi bước lưu ngay dữ liệu vào database và không có nhánh Back phức tạp.
+A form has three linear steps, each step saves directly to the database, and there are no complex Back branches.
 
-**Gợi ý:** controller + service thường đủ và ít khái niệm hơn. Web Flow vẫn có thể dùng nhưng chưa chắc đem lại lợi ích tương xứng.
+**Hint:** Controller + service is usually enough and involves fewer concepts. Web Flow can still be used, though it may not deliver proportional value.
 
-### Bài 3 — Quy trình nhiều nhánh
+### Exercise 3 — Multi-Branch Workflow
 
-Hồ sơ có thể đi tới duyệt tự động, duyệt thủ công hoặc yêu cầu bổ sung giấy tờ; mỗi nhánh có thể quay lại một bước trước.
+An application can route to automated approval, manual review, or a request for extra documents; each branch can return to an earlier step.
 
-**Gợi ý:** Web Flow đáng cân nhắc vì state machine thể hiện rõ các nhánh và transition. Service vẫn xử lý quyết định nghiệp vụ và authorization.
+**Hint:** Web Flow is worth considering because a state machine clearly expresses branches and transitions. Services still handle business decisions and authorization.
 
-### Bài 4 — Hai tab cùng một session
+### Exercise 4 — Two Tabs in One Session
 
-Người dùng mở hai wizard đặt phòng. Với controller approach chỉ có một session attribute `bookingForm`, chuyện gì có thể xảy ra?
+A user opens two room-booking wizards. With a controller approach having only one `bookingForm` session attribute, what can go wrong?
 
-**Đáp án:** hai wizard có thể ghi đè cùng object. Cần draft ID/key riêng và quản lý map/lifecycle. Web Flow tạo flow execution riêng cho từng lần launch, giúp tách dữ liệu theo flow scope.
+**Answer:** The two wizards can overwrite the same object. Separate draft IDs/keys and lifecycle-managed maps are needed. Web Flow creates a separate flow execution per launch, isolating data in flow scope.
 
-### Bài 5 — Execution key có phải quyền truy cập?
+### Exercise 5 — Is an Execution Key Access Permission?
 
-Người dùng có một URL chứa `execution=...`. Có thể coi họ được phép sửa booking tương ứng không?
+A user holds a URL containing `execution=...`. Can we assume they are authorized to edit the corresponding booking?
 
-**Đáp án:** không. Key chỉ phục vụ tra cứu execution theo repository; service vẫn phải xác thực và kiểm tra quyền sở hữu booking.
+**Answer:** No. The key only serves repository lookup of the execution; the service must still authenticate and check booking ownership.
 
-### Bài 6 — Chọn nơi lưu bản nháp dài hạn
+### Exercise 6 — Choosing Long-Term Draft Storage
 
-Một quy trình phê duyệt có thể mở lại sau một tuần hoặc từ thiết bị khác.
+An approval process may be reopened after a week or from another device.
 
-**Gợi ý:** lưu draft bền vững trong database và giữ draft ID. Không phụ thuộc HTTP session hoặc flow execution còn tồn tại sau timeout/deploy.
+**Hint:** Save durable drafts in the database and keep a draft ID. Do not rely on the HTTP session or a flow execution still existing after timeouts or deployments.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-- [ ] Phân biệt được session attribute với flow execution.
-- [ ] Giải thích được controller phải tự kiểm tra progress/step ở từng endpoint.
-- [ ] Đọc được state, event và transition trong flow XML.
-- [ ] Hiểu execution repository/key dùng để resume một flow execution.
-- [ ] Phân biệt flow scope, view scope, conversation scope và HTTP session.
-- [ ] Biết giới hạn của browser Back, snapshot và session timeout.
-- [ ] Không nhầm flow execution với database transaction.
-- [ ] Biết khi nào controller đơn giản phù hợp hơn và khi nào Web Flow có lợi.
-- [ ] Có thể kiểm thử nhiều tab, retry, quyền truy cập và cleanup.
+- [ ] Can distinguish a session attribute from a flow execution.
+- [ ] Can explain why controllers must manually verify progress/step at each endpoint.
+- [ ] Can read states, events, and transitions in flow XML.
+- [ ] Understands how the execution repository/key resumes a flow execution.
+- [ ] Distinguishes flow scope, view scope, conversation scope, and HTTP session.
+- [ ] Knows the limits of browser Back, snapshots, and session timeouts.
+- [ ] Does not confuse a flow execution with a database transaction.
+- [ ] Knows when a simple controller fits better and when Web Flow brings benefits.
+- [ ] Can test multiple tabs, retries, access control, and cleanup.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Controller + HTTP session là cách tự tổ chức wizard bằng endpoint, session attribute, progress flag và redirect; Spring MVC không tự cung cấp state machine cho toàn bộ hành trình.
-- Spring Web Flow mô hình hóa hành trình bằng **flow execution, state, event, transition và scope**, đồng thời dùng execution repository để tiếp tục qua nhiều request.
-- Cả hai cách có thể dùng HTTP session. Khác biệt là Web Flow quản lý execution của từng hành trình; controller approach phải tự xây dựng cơ chế tương ứng nếu cần.
-- `@SessionAttributes` giữ model attribute cho controller và `SessionStatus.setComplete()` kết thúc việc dùng các attribute được quản lý; nó không tự kiểm soát thứ tự bước.
-- Flow scope tách dữ liệu theo execution; session scope thuộc phiên người dùng. Chọn scope sai có thể làm dữ liệu hai tab bị trộn.
-- Transition giới hạn đường đi trong flow nhưng không thay authorization, validation nghiệp vụ hoặc idempotency ở service.
-- Flow execution không phải database transaction. Hãy giữ transaction ngắn và lưu draft bền vững ở database nếu cần mở lại sau timeout.
-- Chọn công nghệ theo số nhánh và quy tắc điều phối thực tế: controller tốt cho quy trình đơn giản; Web Flow hữu ích khi state machine giúp giảm độ phức tạp.
+- Controller + HTTP session means manually organizing a wizard with endpoints, session attributes, progress flags, and redirects; Spring MVC does not provide a built-in state machine for the whole journey.
+- Spring Web Flow models journeys using **flow executions, states, events, transitions, and scopes**, and uses an execution repository to continue across requests.
+- Both approaches can use the HTTP session. The difference is that Web Flow manages each journey's execution; the controller approach must build an equivalent mechanism manually if needed.
+- `@SessionAttributes` retains model attributes for a controller and `SessionStatus.setComplete()` ends usage of those managed attributes; it does not enforce step ordering itself.
+- Flow scope isolates data per execution; session scope belongs to the user's session. Picking the wrong scope can mix data between two tabs.
+- Transitions constrain paths within the flow, yet do not replace authorization, business validation, or idempotency in services.
+- A flow execution is not a database transaction. Keep transactions short and persist drafts durably in a database if reopening after timeout is required.
+- Choose technology based on actual branching and orchestration rules: controllers excel for simple workflows; Web Flow helps when a state machine reduces complexity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0 Reference Guide — Introduction and Flow Execution](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/)
 - [Spring Web Flow 3.0 Reference Guide — Flow Scope and Other Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/)

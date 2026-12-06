@@ -1,138 +1,138 @@
-# Giữ nhóm thử nghiệm ổn định và tránh một người liên tục đổi phiên bản
+# Keeping Experiment Groups Stable and Preventing Users from Switching Versions
 
-> **Chương:** Thử nghiệm A/B  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** A/B Testing  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practicing traffic shifting, health checks, release observability, data compatibility, and rollback on Kubernetes or in the cloud.
 
-Trong thử nghiệm A/B, một người dùng cần được giữ trong cùng một nhóm đủ lâu để kết quả đo lường có ý nghĩa. Nếu cùng một người thấy phiên bản A ở request đầu, phiên bản B ở request tiếp theo rồi quay lại A sau khi refresh, dữ liệu hành vi sẽ bị trộn lẫn. Người dùng cũng có thể gặp giao diện thay đổi liên tục, mất trạng thái hoặc thực hiện cùng một luồng với hai quy tắc khác nhau.
+In an A/B test, a user must remain in the same group long enough for measurements to be meaningful. If the same person sees version A on the first request, version B on the next request, and switches back to A after refreshing, behavioral data becomes mixed. Users may also encounter a constantly changing UI, lose state, or execute the same flow under two different sets of rules.
 
-Để tránh tình trạng đó, hệ thống phải xác định rõ **đơn vị ngẫu nhiên hóa**, tạo **phân nhóm ổn định**, lưu hoặc tái tạo được assignment qua các request, và giữ nguyên quyết định trong suốt vòng đời thử nghiệm. Việc thay đổi tỷ lệ traffic, deploy phiên bản mới, scale Pod hay khởi động lại service không được vô tình tạo lại nhóm cho người dùng đang tham gia.
+To prevent this, the system must clearly define the **randomization unit**, create **stable grouping**, persist or deterministically reproduce assignments across requests, and preserve the decision throughout the experiment lifecycle. Changing traffic ratios, deploying a new version, scaling Pods, or restarting services must never accidentally regroup participating users.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn đơn vị phân nhóm phù hợp: user, account, device hoặc session.
-- Tạo assignment ổn định bằng deterministic bucketing hoặc assignment store.
-- Giữ nguyên nhóm khi tăng/giảm traffic và khi cấu hình experiment thay đổi.
-- Xử lý đăng nhập, nhiều thiết bị, anonymous user và identity merge.
-- Đồng bộ quyết định giữa gateway, frontend và các backend service.
-- Phân biệt assignment, exposure và sticky session/load-balancer affinity.
-- Phát hiện người dùng bị crossover, sample ratio mismatch và lỗi cache.
-- Thiết kế fallback, dừng thử nghiệm và rollback mà không làm nhóm bị xáo trộn.
+- Choose an appropriate grouping unit: user, account, device, or session.
+- Create stable assignments using deterministic bucketing or an assignment store.
+- Preserve groups when increasing/decreasing traffic and when experiment configuration changes.
+- Handle login, multiple devices, anonymous users, and identity merges.
+- Synchronize decisions across gateways, frontends, and backend services.
+- Distinguish assignment, exposure, and sticky session/load-balancer affinity.
+- Detect user crossover, sample ratio mismatch, and caching bugs.
+- Design fallbacks, experiment stopping, and rollbacks without shuffling groups.
 
-## 1. Vì sao phải giữ assignment ổn định?
+## 1. Why Must Assignments Be Kept Stable?
 
-Giả sử một cửa hàng trực tuyến thử nghiệm hai cách trình bày trang thanh toán:
+Suppose an online store tests two layouts for its checkout page:
 
-- Nhóm A dùng luồng checkout hiện tại.
-- Nhóm B dùng luồng checkout mới.
+- Group A uses the current checkout flow.
+- Group B uses the new checkout flow.
 
-Nếu một người dùng được gán A ở trang giỏ hàng nhưng sang trang thanh toán lại được gán B, họ có thể mất dữ liệu nhập, thấy nút hoặc thông báo khác nhau, hoặc gửi cùng một giao dịch theo hai quy tắc. Khi phân tích, hệ thống không còn biết kết quả thuộc về A hay B.
+If a user is assigned to A on the cart page but assigned to B on the checkout page, they may lose entered data, see different buttons or messages, or submit a single transaction under two conflicting rules. During analysis, the system can no longer determine whether the outcome belongs to A or B.
 
-Assignment ổn định bảo đảm một đơn vị thử nghiệm nhận cùng một variant ở mọi lần đánh giá trong thời gian thử nghiệm. Quyết định này cần độc lập với Pod đang xử lý request, vị trí địa lý, thời điểm request và số lần refresh.
+Stable assignment guarantees that an experiment unit receives the same variant on every evaluation during the experiment window. This decision must be independent of which Pod handles the request, geographic location, request timestamp, and refresh count.
 
-### 1.1. Những dạng không ổn định thường gặp
+### 1.1. Common Forms of Instability
 
-| Nguyên nhân | Hiện tượng | Hậu quả |
+| Cause | Symptom | Consequence |
 |---|---|---|
-| Chọn variant ngẫu nhiên ở mỗi request | Refresh có thể đổi A thành B | Crossover và trải nghiệm không nhất quán |
-| Dùng session ID cho thử nghiệm dài hạn | Người dùng có nhóm mới sau khi session hết hạn | Một người xuất hiện ở nhiều nhóm |
-| Dùng bộ nhớ của từng Pod | Request qua Pod khác có assignment khác | Variant đổi theo load balancing hoặc autoscaling |
-| Thay salt/hash algorithm | Cùng user ID tạo bucket mới | Nhóm cũ bị xáo trộn sau deploy |
-| Thay tỷ lệ và tính lại toàn bộ bucket | User đang ở A có thể chuyển sang B | Kết quả trước/sau không còn cùng population |
-| Cache response không phân biệt variant | Người nhóm A có thể nhận nội dung B | Nhiễm chéo giữa nhóm |
-| Identity thay đổi khi đăng nhập | Anonymous user và account có assignment khác nhau | Variant có thể đổi giữa phiên |
+| Choosing a random variant on every request | Refreshing can switch A to B | Crossover and inconsistent experience |
+| Using session ID for a long-running experiment | User gets a new group after session expires | One person appears in multiple groups |
+| Using per-Pod in-memory state | Requests hitting a different Pod get a different assignment | Variant flips with load balancing or autoscaling |
+| Changing salt/hash algorithm | Same user ID maps to a new bucket | Existing groups get shuffled after deploy |
+| Changing traffic split and recomputing all buckets | Users in A can switch to B | Before/after results no longer share the same population |
+| Caching responses without distinguishing variants | Users in group A may receive content from B | Cross-group contamination |
+| Identity changes upon login | Anonymous user and account have different assignments | Variant may flip mid-session |
 
-### 1.2. Assignment ổn định khác sticky session
+### 1.2. Stable Assignment vs. Sticky Sessions
 
-Sticky session hoặc session affinity cố gắng đưa các request của một client về cùng backend hoặc cùng phiên kết nối. Nó không tự quyết định người dùng thuộc variant A hay B.
+Sticky sessions, or session affinity, attempt to route a client's requests to the same backend or connection session. They do not determine whether a user belongs to variant A or B.
 
-Một hệ thống có thể không dùng sticky session nhưng vẫn giữ assignment ổn định bằng cách tính variant từ user ID hoặc đọc assignment từ kho lưu trữ. Ngược lại, sticky session có thể giữ client ở cùng Pod nhưng variant vẫn đổi nếu ứng dụng randomize lại ở mỗi request.
+A system without sticky sessions can still keep assignments stable by computing the variant from a user ID or reading it from an assignment store. Conversely, sticky sessions can keep a client on the same Pod while the variant still flips if the application re-randomizes on each request.
 
-| Cơ chế | Giữ điều gì ổn định? | Có đủ để làm A/B assignment không? |
+| Mechanism | What does it keep stable? | Is it sufficient for A/B assignment? |
 |---|---|---|
-| Load balancer affinity | Backend hoặc connection được chọn | Không |
-| Cookie session | Định danh phiên trình duyệt | Chỉ phù hợp nếu session là đơn vị thử nghiệm đã chọn |
-| Deterministic bucketing | Variant của một unit ID trong cùng experiment | Có, nếu đầu vào và thuật toán không đổi |
-| Assignment store | Variant đã được ghi nhận cho unit ID | Có, nếu ghi/đọc nguyên tử và khóa đúng |
+| Load balancer affinity | Selected backend or connection | No |
+| Session cookie | Browser session identifier | Only if session is the chosen experiment unit |
+| Deterministic bucketing | Variant of a unit ID within the same experiment | Yes, if inputs and algorithm remain unchanged |
+| Assignment store | Recorded variant for a unit ID | Yes, if read/write operations are atomic and keyed properly |
 
-## 2. Chọn đơn vị ngẫu nhiên hóa trước khi chạy thử nghiệm
+## 2. Choosing the Randomization Unit Before Running an Experiment
 
-Đơn vị ngẫu nhiên hóa (randomization unit) là thực thể được gán vào một variant. Chọn sai đơn vị có thể làm người dùng đổi nhóm hoặc làm các quan sát không độc lập.
+The randomization unit is the entity assigned to a variant. Choosing the wrong unit can cause users to switch groups or render observations non-independent.
 
 ### 2.1. User ID
 
-Gán theo user ID phù hợp khi:
+Assigning by user ID is appropriate when:
 
-- Người dùng đã đăng nhập trước khi tiếp xúc với thử nghiệm.
-- Mục tiêu đo lường là hành vi của từng người.
-- Một người có thể dùng nhiều thiết bị nhưng cần thấy cùng variant.
+- Users log in before encountering the experiment.
+- The measurement goal is individual behavior.
+- One person may use multiple devices and must see the same variant.
 
-Ưu điểm là assignment có thể giữ qua nhiều phiên và thiết bị nếu tất cả client dùng cùng một identity. Hạn chế là người dùng ẩn danh chưa có user ID và có thể tạo nhiều tài khoản.
+The advantage is that assignments persist across sessions and devices if all clients share the same identity. The limitation is that anonymous users lack a user ID and may create multiple accounts.
 
-### 2.2. Account hoặc organization ID
+### 2.2. Account or Organization ID
 
-Gán theo account phù hợp với sản phẩm B2B, workspace hoặc hệ thống nhiều người cùng làm việc trên một tài khoản.
+Assigning by account suits B2B products, workspaces, or systems where multiple people collaborate on a single account.
 
-Ví dụ, tất cả thành viên của một workspace cần thấy cùng quy trình tạo báo cáo. Nếu randomize từng user, một người tạo báo cáo theo variant A và người khác mở cùng báo cáo theo variant B, dữ liệu hoặc thao tác có thể không nhất quán.
+For example, all members of a workspace need to see the same report-generation workflow. If randomized per user, one person might create a report under variant A and another open the same report under variant B, causing data or operational inconsistencies.
 
-Khi chọn account làm unit, kết quả thống kê cũng phải phân tích ở cấp account hoặc dùng phương pháp phù hợp với sự phụ thuộc giữa các thành viên cùng account. Không coi mỗi user trong một account là quan sát độc lập nếu variant được gán ở cấp account.
+When choosing account as the unit, statistical results must also be analyzed at the account level or with methods accounting for dependence among members of the same account. Do not treat each user in an account as an independent observation when the variant is assigned at the account level.
 
-### 2.3. Device ID hoặc anonymous ID
+### 2.3. Device ID or Anonymous ID
 
-Với người chưa đăng nhập, có thể tạo một ID ngẫu nhiên first-party và lưu trong cookie hoặc storage của ứng dụng. ID này giữ variant qua các lần truy cập trên cùng trình duyệt/thiết bị.
+For unauthenticated users, a random first-party ID can be generated and stored in a cookie or application storage. This ID preserves the variant across visits on the same browser/device.
 
-Hạn chế:
+Limitations:
 
-- Xóa cookie hoặc storage có thể tạo ID mới và assignment mới.
-- Trình duyệt riêng tư hoặc thiết bị khác có thể trở thành một unit khác.
-- Khi người dùng đăng nhập, anonymous ID cần được liên kết với identity đã xác thực theo chính sách định trước.
-- Không dùng fingerprinting xâm lấn để cố nhận diện người dùng khi họ đã xóa định danh.
+- Clearing cookies or storage creates a new ID and a new assignment.
+- Private browsing or another device becomes a separate unit.
+- When a user logs in, the anonymous ID must be linked to the authenticated identity under a pre-defined policy.
+- Do not use invasive fingerprinting to identify users after they delete their identifiers.
 
 ### 2.4. Session ID
 
-Session phù hợp khi câu hỏi thử nghiệm chỉ liên quan đến một phiên ngắn, chẳng hạn so sánh cách sắp xếp kết quả trong một lần tìm kiếm. Session không phù hợp nếu người dùng cần thấy cùng variant qua nhiều lần truy cập hoặc nếu metric được đo theo người dùng dài hạn.
+Session is appropriate when the experiment question concerns only a short interaction, such as comparing search-result sorting within a single search visit. Session is unsuitable if users must see the same variant across return visits or if metrics are measured over the long term per user.
 
-Nếu session hết hạn rồi tạo session mới, variant có thể đổi. Đây là hành vi đúng nếu session thực sự là đơn vị thử nghiệm; nếu mục tiêu là user-level experiment, đây là lỗi thiết kế.
+If a session expires and a new session starts, the variant may change. That is expected behavior when session is genuinely the experiment unit; if the goal is a user-level experiment, it is a design flaw.
 
-### 2.5. Bảng chọn đơn vị
+### 2.5. Unit Selection Table
 
-| Mục tiêu thử nghiệm | Unit nên cân nhắc | Lý do |
+| Experiment goal | Unit to consider | Rationale |
 |---|---|---|
-| Thay đổi giao diện cho người dùng đã đăng nhập | User ID | Giữ trải nghiệm qua request và thiết bị |
-| Thay đổi workflow dùng chung trong workspace | Account/organization ID | Tránh thành viên cùng workspace thấy hai quy trình |
-| Tối ưu trang public cho khách chưa đăng nhập | Anonymous device/browser ID | Có thể giữ variant qua refresh và phiên mới |
-| Thử nghiệm chỉ trong một phiên tìm kiếm | Session ID | Phạm vi đo lường kết thúc cùng session |
-| Thay đổi thuật toán cấp tenant hoặc tổ chức | Tenant ID | Giảm nhiễm chéo giữa các thành viên của tenant |
+| UI change for logged-in users | User ID | Preserves experience across requests and devices |
+| Shared workflow change in a workspace | Account/organization ID | Prevents workspace members from seeing two workflows |
+| Optimizing public pages for unauthenticated visitors | Anonymous device/browser ID | Preserves variant across refreshes and new sessions |
+| Experiment strictly within a single search session | Session ID | Measurement scope ends with the session |
+| Tenant- or org-level algorithm change | Tenant ID | Reduces cross-contamination among tenant members |
 
-Chọn một unit chính trước khi bắt đầu. Không đổi từ user sang session hoặc account giữa chừng chỉ để tăng số mẫu; thay đổi unit sẽ thay đổi population và cách diễn giải kết quả.
+Pick one primary unit before starting. Do not switch from user to session or account mid-experiment just to inflate sample size; changing the unit changes the population and how results are interpreted.
 
-## 3. Tạo assignment ổn định bằng deterministic bucketing
+## 3. Creating Stable Assignments with Deterministic Bucketing
 
-Deterministic bucketing tính variant từ các đầu vào ổn định. Cùng experiment ID, unit ID, salt và thuật toán sẽ cho cùng bucket.
+Deterministic bucketing computes the variant from stable inputs. The same experiment ID, unit ID, salt, and algorithm always yield the same bucket.
 
-### 3.1. Công thức cơ bản
+### 3.1. Basic Formula
 
-Có thể dùng hàm băm có khóa (HMAC-SHA256) để tạo giá trị phân bố giả ngẫu nhiên nhưng có thể tái tạo:
+A keyed hash function (HMAC-SHA256) can produce pseudorandom yet reproducible values:
 
-\[
-H = HMAC_{SHA256}(salt, serialize_v1(experiment\_id, unit\_id))
-\]
+$$
+H = HMAC_{SHA256}(salt, serialize\_v1(experiment\_id, unit\_id))
+$$
 
-Lấy một phần đầu của digest để tạo bucket trong khoảng 0–9999:
+Take a leading slice of the digest to compute a bucket in the range 0–9999:
 
-\[
+$$
 bucket = integer(H[0:8]) \bmod 10000
-\]
+$$
 
-Sau đó ánh xạ các khoảng bucket cố định sang variant. Ví dụ:
+Then map fixed bucket ranges to variants. For example:
 
-| Khoảng bucket | Variant | Tỷ lệ |
+| Bucket range | Variant | Share |
 |---|---|---:|
 | 0–4999 | control | 50% |
 | 5000–9999 | treatment | 50% |
 
-Với cùng `experiment_id`, `unit_id` và `salt`, một user luôn nhận cùng variant. Khi cần nhiều variant, chia khoảng thành nhiều đoạn không chồng lấn và tổng độ dài bằng 10.000.
+With the same `experiment_id`, `unit_id`, and `salt`, a user always receives the same variant. For multiple variants, divide the range into non-overlapping intervals summing to 10,000.
 
-### 3.2. Ví dụ triển khai
+### 3.2. Implementation Example
 
 ```python
 import hashlib
@@ -161,65 +161,65 @@ def assign_variant(experiment_id: str, unit_id: str, secret_salt: bytes) -> str:
     return "treatment"
 ```
 
-Đây là ví dụ minh họa. Trong production, cần quản lý salt an toàn, version thuật toán và cách mã hóa unit ID thống nhất giữa các ngôn ngữ. Không log salt hoặc dùng một secret chung cho mọi experiment nếu cần tách miền assignment.
+This is an illustrative example. In production, manage salts securely, version the algorithm, and standardize unit ID encoding across languages. Never log salts or reuse a single secret across all experiments when assignment domains need isolation.
 
-### 3.3. Các đầu vào phải giữ nguyên
+### 3.3. Inputs That Must Remain Unchanged
 
-Để kết quả không đổi qua deploy:
+To keep results consistent across deployments:
 
-- `experiment_id` phải ổn định trong suốt thử nghiệm.
-- `unit_id` phải là định danh canonical theo randomization unit đã chọn.
-- Salt/secret và phiên bản thuật toán phải được pin.
-- Cách chuẩn hóa chuỗi, encoding, phân tách trường và chuyển byte sang integer phải giống nhau giữa các service; dùng serialization không nhập nhằng, chẳng hạn length-prefix hoặc định dạng canonical có version.
-- Bảng ánh xạ bucket sang variant phải được version hóa và không tự thay đổi.
+- `experiment_id` must remain stable throughout the experiment.
+- `unit_id` must be the canonical identifier for the chosen randomization unit.
+- Salt/secret and algorithm version must be pinned.
+- String normalization, encoding, field separation, and byte-to-integer conversion must be identical across services; use unambiguous serialization such as length-prefixing or a versioned canonical format.
+- The bucket-to-variant mapping table must be versioned and not mutated arbitrarily.
 
-Không dùng `hash()` mặc định của một runtime nếu thuật toán có thể thay đổi giữa process, phiên bản ngôn ngữ hoặc lần khởi động. Không dùng timestamp, request ID ngẫu nhiên hoặc Pod name làm đầu vào cho assignment dài hạn.
+Never use a runtime's default `hash()` if the algorithm can change across processes, language versions, or restarts. Never use timestamps, random request IDs, or Pod names as inputs for long-term assignments.
 
-### 3.4. Không thay đổi bucket map của người đang tham gia
+### 3.4. Do Not Change the Bucket Map for Existing Participants
 
-Nếu hệ thống đổi khoảng bucket của control/treatment giữa chừng, cùng một user có thể nhận variant khác dù hash không đổi.
+If the system alters control/treatment bucket ranges mid-experiment, the same user may receive a different variant even though the hash stays unchanged.
 
-Ví dụ ban đầu:
+Initial example:
 
 - 0–4999: control.
 - 5000–9999: treatment.
 
-Nếu sau đó đổi thành 0–7999 control và 8000–9999 treatment, một số người treatment sẽ chuyển sang control. Điều này làm nhiễm chéo và thay đổi cohort đang được đo.
+If later changed to 0–7999 control and 8000–9999 treatment, some treatment users will move to control. This causes cross-contamination and alters the cohort under measurement.
 
-Khi muốn mở rộng số người tham gia, hãy tách **enrollment** khỏi **variant assignment**:
+When scaling up participant count, separate **enrollment** from **variant assignment**:
 
-1. Tính bucket enrollment ổn định cho mỗi unit.
-2. Nếu bucket nằm trong ngưỡng được phép tham gia, unit đủ điều kiện vào experiment.
-3. Tính variant bằng một bucket/khóa riêng với ánh xạ variant cố định.
-4. Khi tăng tỷ lệ enrollment, mở rộng ngưỡng cho những unit chưa tham gia; giữ nguyên assignment đã tạo.
+1. Compute a stable enrollment bucket for each unit.
+2. If the bucket falls within the allowed threshold, the unit enters the experiment.
+3. Compute the variant using a separate bucket/key with a fixed variant mapping.
+4. When increasing the enrollment rate, widen the threshold for unenrolled units while keeping existing assignments intact.
 
-Ví dụ: enrollment ban đầu 10%, sau đó tăng lên 20%. Người đã được enrollment trong 10% đầu vẫn giữ variant cũ; nhóm mới được thêm vào sẽ được chia theo cùng quy tắc control/treatment. Không tính lại variant của người đang tham gia.
+For example, initial enrollment is 10%, then increased to 20%. Users enrolled in the initial 10% keep their old variant; newly added users are split under the same control/treatment rules. Never recompute variants for active participants.
 
-Nếu cần thay tỷ lệ giữa control và treatment, hãy giữ assignment hiện tại cho các unit đã được gán và áp dụng chính sách mới cho unit chưa được enrollment, hoặc kết thúc experiment cũ và tạo experiment mới với định nghĩa rõ ràng. Không âm thầm đổi variant của người đang tham gia.
+If the control/treatment ratio must change, keep existing assignments for already-assigned units and apply the new policy only to unenrolled units, or close the old experiment and create a new one with clear definitions. Never silently change variants for current participants.
 
-## 4. Lưu assignment và xử lý nhiều request đồng thời
+## 4. Storing Assignments and Handling Concurrent Requests
 
-Deterministic bucketing giúp tái tạo quyết định nhưng không thay thế hoàn toàn assignment store. Kho lưu trữ hữu ích để audit, xử lý identity merge, ghi nhận thời điểm tham gia và bảo đảm quyết định không đổi khi cấu hình được cập nhật.
+Deterministic bucketing makes decisions reproducible, but it does not completely replace an assignment store. A store is valuable for auditing, handling identity merges, recording entry timestamps, and ensuring decisions remain fixed across config updates.
 
-### 4.1. Mô hình dữ liệu gợi ý
+### 4.1. Suggested Data Model
 
-Một bảng assignment có thể gồm:
+An assignment table might include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `experiment_id` | Định danh experiment |
-| `unit_type` | user, account, device hoặc session |
-| `unit_key` | ID đã chuẩn hóa hoặc giá trị pseudonymous |
-| `variant` | control, treatment hoặc tên arm |
-| `bucket` | Bucket đã tính khi phân nhóm |
-| `assignment_version` | Version thuật toán/config dùng lúc gán |
-| `assigned_at` | Thời điểm assignment được tạo |
-| `identity_version` | Version quy tắc định danh/merge |
-| `first_exposed_at` | Thời điểm unit thực sự thấy hoặc dùng variant lần đầu |
+| `experiment_id` | Experiment identifier |
+| `unit_type` | user, account, device, or session |
+| `unit_key` | Normalized ID or pseudonymous value |
+| `variant` | control, treatment, or arm name |
+| `bucket` | Bucket computed during grouping |
+| `assignment_version` | Algorithm/config version used at assignment |
+| `assigned_at` | Timestamp when assignment was created |
+| `identity_version` | Version of identity/merge rules |
+| `first_exposed_at` | Timestamp when unit first actually saw or used the variant |
 
-Ràng buộc duy nhất nên là `(experiment_id, unit_type, unit_key)`. Khi hai request đầu tiên đến đồng thời, thao tác tạo assignment phải atomic để chỉ một variant được ghi nhận.
+The unique constraint should be `(experiment_id, unit_type, unit_key)`. When two initial requests arrive concurrently, assignment creation must be atomic so only one variant is persisted.
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ```sql
 CREATE TABLE experiment_assignments (
@@ -235,17 +235,17 @@ CREATE TABLE experiment_assignments (
 );
 ```
 
-Schema production còn cần index, retention, mã hóa hoặc pseudonymization cho unit key, quyền truy cập và chính sách xóa dữ liệu phù hợp.
+A production schema also needs indexes, retention, encryption or pseudonymization for unit keys, access controls, and appropriate data deletion policies.
 
-### 4.2. Quy trình đọc hoặc tạo assignment
+### 4.2. Read-or-Create Assignment Flow
 
-1. Xác định experiment đang active và unit ID canonical.
-2. Tìm assignment hiện có theo khóa duy nhất.
-3. Nếu đã có, trả lại variant đã lưu; không tính lại theo traffic config mới.
-4. Nếu chưa có và unit đủ điều kiện, tính bucket/variant bằng thuật toán ổn định.
-5. Ghi assignment bằng insert-if-absent hoặc upsert có điều kiện.
-6. Nếu request khác đã tạo trước, đọc lại bản ghi đã thắng và dùng variant đó.
-7. Ghi event assignment theo cơ chế idempotent.
+1. Identify the active experiment and canonical unit ID.
+2. Look up an existing assignment by the unique key.
+3. If found, return the stored variant; do not recompute against new traffic configs.
+4. If not found and the unit is eligible, compute bucket/variant using the stable algorithm.
+5. Persist the assignment via insert-if-absent or conditional upsert.
+6. If another request created it first, read back the winning record and use that variant.
+7. Emit the assignment event idempotently.
 
 Pseudo-code:
 
@@ -268,52 +268,52 @@ get_or_create_assignment(experiment, unit):
     return store.get(experiment.id, unit.type, unit.key).variant
 ```
 
-Không dùng thao tác `read → randomize → write` không có ràng buộc duy nhất. Hai request đồng thời có thể tạo hai variant khác nhau và trả hai kết quả cho cùng một người.
+Do not use an unguarded `read → randomize → write` sequence without a unique constraint. Two concurrent requests could generate two different variants and return conflicting results to the same user.
 
-Nếu assignment event được gửi qua message broker, có thể ghi assignment row và outbox event trong cùng transaction database. Một publisher riêng gửi outbox event theo cơ chế retry/idempotent. Cách này tránh trường hợp assignment đã commit nhưng process dừng trước khi phát event, khiến analytics không biết một unit đã được gán.
+If assignment events are sent via a message broker, write the assignment row and an outbox event in the same database transaction. A separate publisher sends the outbox event with retry/idempotency. This avoids committing an assignment while crashing before emitting the event, which would leave analytics unaware that the unit was assigned.
 
-### 4.3. TTL và retention của assignment
+### 4.3. Assignment TTL and Retention
 
-Không đặt TTL assignment ngắn hơn thời gian thử nghiệm cộng cửa sổ đo lường. Nếu assignment hết hạn trong lúc experiment còn active, người dùng có thể được phân nhóm lại.
+Never set an assignment TTL shorter than the experiment duration plus the measurement window. If an assignment expires while the experiment is still active, the user could be regrouped.
 
-Retention nên bao phủ:
+Retention should cover:
 
-- Thời gian người dùng có thể quay lại và tiếp tục luồng.
-- Thời gian attribution/conversion window.
-- Rollback window và thời gian điều tra sau release.
-- Yêu cầu lưu trữ/xóa dữ liệu theo chính sách của tổ chức.
+- The duration over which users may return and resume a flow.
+- The attribution/conversion window.
+- The rollback window and post-release investigation period.
+- Organizational data retention/deletion requirements.
 
-Sau khi experiment kết thúc, có thể archive hoặc xóa assignment theo retention policy. Nếu cần tái sử dụng kết quả lịch sử, giữ dữ liệu phân tích pseudonymous và metadata version cần thiết theo chính sách được duyệt.
+After the experiment ends, assignments can be archived or purged per retention policy. If historical results must be reproducible, retain pseudonymous analysis data and required version metadata under approved policies.
 
-## 5. Giữ nhóm ổn định khi deploy và scale hệ thống
+## 5. Keeping Groups Stable Across Deployments and Scaling
 
-### 5.1. Không lưu assignment trong memory của Pod
+### 5.1. Never Store Assignments in Pod Memory
 
-Nếu Pod A randomize user thành control rồi lưu trong memory, request tiếp theo đến Pod B có thể randomize lại thành treatment. Autoscaling, rolling update, node replacement hoặc restart sẽ làm mất trạng thái.
+If Pod A randomizes a user to control and caches it in memory, the next request hitting Pod B may re-randomize them to treatment. Autoscaling, rolling updates, node replacements, or restarts will wipe local state.
 
-Các cách phù hợp:
+Appropriate approaches:
 
-- Tính variant deterministic từ unit ID và config cố định.
-- Lưu assignment trong database hoặc distributed store dùng chung.
-- Có thể cache assignment ở từng Pod nhưng cache chỉ là bản sao có thể làm mới từ nguồn chuẩn.
+- Compute variants deterministically from unit ID and fixed config.
+- Persist assignments in a shared database or distributed store.
+- Pods may cache assignments locally, provided the cache is strictly a refreshable copy of the source of truth.
 
-Không dùng local memory làm nguồn sự thật cho experiment có nhiều replica.
+Never use local memory as the source of truth for multi-replica experiments.
 
-### 5.2. Truyền assignment giữa các service
+### 5.2. Propagating Assignment Context Across Services
 
-Nếu frontend/gateway gán variant rồi gọi nhiều backend, các service cần nhận cùng một context. Có thể truyền `experiment_id`, `variant`, `assignment_version` và một subject key pseudonymous trong internal request context.
+If a frontend/gateway assigns a variant and calls downstream backends, all services must receive the same context. You can pass `experiment_id`, `variant`, `assignment_version`, and a pseudonymous subject key in internal request context.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ gateway hoặc assignment service đáng tin cậy được tạo context.
-- Xóa header cùng tên do client gửi ở ranh giới vào hệ thống.
-- Ký hoặc xác thực context nội bộ nếu request đi qua mạng không tin cậy.
-- Các service downstream đọc assignment đã có; không tự randomize lại.
-- Nếu thiếu context, dùng fallback đã định nghĩa hoặc gọi assignment service; không randomize độc lập theo từng service.
+- Only trusted gateways or the assignment service may mint context.
+- Strip client-supplied headers with the same names at the system ingress boundary.
+- Sign or authenticate internal context if requests traverse untrusted networks.
+- Downstream services read the existing assignment; they never re-randomize.
+- If context is missing, use a defined fallback or query the assignment service; never randomize independently per service.
 
-Nếu assignment store hoặc assignment service tạm thời không truy cập được, không randomize lại theo từng request. Với unit chưa từng được gán, có thể tạm dùng stable default hoặc giữ enrollment mới cho đến khi dịch vụ phục hồi. Chỉ tái tạo bằng deterministic bucketing khi experiment config, salt, identity và quy tắc assignment đã được xác minh bất biến; với assignment đã lưu hoặc identity đã merge, nguồn dữ liệu chuẩn vẫn là bản ghi assignment.
+If the assignment store or assignment service is temporarily unreachable, do not re-randomize per request. For unassigned units, temporarily fall back to a stable default or hold new enrollment until the service recovers. Only fall back to deterministic bucketing when experiment config, salt, identity, and assignment rules are verified immutable; for stored assignments or merged identities, the persisted assignment record remains the source of truth.
 
-Ví dụ header nội bộ:
+Example internal headers:
 
 ```text
 X-Experiment-Id: checkout-flow-v2
@@ -322,94 +322,94 @@ X-Assignment-Version: 3
 X-Assignment-Token: <signed-internal-context>
 ```
 
-Đây là header minh họa, không phải chuẩn bắt buộc. Không đưa raw user ID, email hoặc thông tin cá nhân vào header chỉ để thuận tiện routing. Nếu dùng token ký, xác minh chữ ký, audience, expiry và quyền phát hành.
+These headers are illustrative, not a mandatory standard. Never place raw user IDs, emails, or personal information in headers merely for routing convenience. When using signed tokens, verify signature, audience, expiry, and issuer authority.
 
-### 5.3. Cache phải phân biệt variant
+### 5.3. Caches Must Distinguish Variants
 
-Một cache trả response theo URL nhưng không xét variant có thể trả nội dung treatment cho người control hoặc ngược lại.
+A cache serving responses by URL without accounting for variant can serve treatment content to control users or vice versa.
 
-Với cache phía ứng dụng, key có thể cần gồm:
+For application-level caches, keys may need to include:
 
 ```text
 cache_key = resource + experiment_id + variant + relevant_config_version
 ```
 
-Với CDN/shared HTTP cache, không cache response cá nhân hóa như response dùng chung nếu cache key không chứa đúng chiều phân biệt. Dùng `Cache-Control: private` hoặc `no-store` khi phù hợp; nếu cần cache theo variant, cấu hình cache key và `Vary` theo cơ chế được CDN hỗ trợ, đồng thời kiểm tra không làm lộ dữ liệu cá nhân.
+For CDNs/shared HTTP caches, do not cache personalized responses as shared responses unless the cache key includes the proper distinguishing dimensions. Use `Cache-Control: private` or `no-store` where appropriate; if caching by variant is needed, configure cache keys and `Vary` headers as supported by the CDN while ensuring no personal data is leaked.
 
-Không thêm raw user ID vào cache key một cách tùy tiện vì cardinality và quyền riêng tư. Chỉ thêm chiều cần thiết để tránh nhiễm chéo giữa variant.
+Do not arbitrarily put raw user IDs in cache keys due to cardinality and privacy concerns. Include only the dimensions needed to prevent cross-variant contamination.
 
-### 5.4. Version hóa cấu hình experiment
+### 5.4. Versioning Experiment Configurations
 
-Mỗi lần thay đổi rule, salt, variant map hoặc eligibility cần có version rõ ràng. Tuy nhiên, tăng config version không có nghĩa được phép gán lại người đang tham gia.
+Every change to rules, salts, variant maps, or eligibility must have a clear version. However, incrementing a config version does not authorize reassigning active participants.
 
-Lưu version assignment để biết một user được gán theo chính sách nào. Nếu thay đổi chỉ là metadata hoặc sửa lỗi không ảnh hưởng assignment, giữ nguyên bucket và variant. Nếu thay đổi làm thay đổi population hoặc variant semantics, nên tạo experiment mới hoặc có migration plan rõ ràng.
+Record the assignment version to track which policy assigned each user. If a change is only metadata or a bug fix that does not alter assignment, preserve buckets and variants. If a change alters the population or variant semantics, create a new experiment or follow a clear migration plan.
 
-## 6. Identity resolution: đăng nhập, nhiều thiết bị và anonymous user
+## 6. Identity Resolution: Login, Multiple Devices, and Anonymous Users
 
-Identity là nguồn gây đổi nhóm phổ biến khi một người truy cập trước lúc đăng nhập rồi tiếp tục sau khi đăng nhập.
+Identity transitions are a common source of group switching when someone visits before logging in and continues after authenticating.
 
-### 6.1. Chọn thời điểm gán
+### 6.1. Choosing When to Assign
 
-Nếu thử nghiệm ảnh hưởng dữ liệu tài khoản hoặc workflow sau đăng nhập, cách đơn giản nhất là chỉ gán sau khi xác thực và dùng user/account ID canonical.
+If the experiment affects account data or post-login workflows, the simplest approach is to assign only after authentication using the canonical user/account ID.
 
-Nếu cần thử nghiệm trang public trước đăng nhập, dùng anonymous ID first-party ổn định. Khi user đăng nhập, cần chính sách liên kết assignment anonymous với identity đã xác thực.
+If testing public pre-login pages, use a stable first-party anonymous ID. When the user logs in, apply a policy linking the anonymous assignment to the authenticated identity.
 
-### 6.2. Chính sách identity merge
+### 6.2. Identity Merge Policies
 
-Có ba hướng phổ biến:
+Three common patterns exist:
 
-| Chính sách | Cách làm | Khi phù hợp |
+| Policy | Approach | When appropriate |
 |---|---|---|
-| Assign after login | Chỉ gán khi đã có user/account ID | Experiment yêu cầu identity ổn định và không cần đo pre-login |
-| Anonymous assignment rồi link | Gán theo anonymous ID; khi đăng nhập, liên kết assignment với account theo quy tắc đã định | Cần trải nghiệm nhất quán từ trang public đến sau đăng nhập |
-| Account-level precedence | Khi đăng nhập, assignment account là nguồn chuẩn; xử lý xung đột với anonymous assignment theo chính sách | Experiment được randomize ở cấp account và có thể chấp nhận một lần chuyển có kiểm soát trước exposure |
+| Assign after login | Assign only once a user/account ID exists | Experiment requires stable identity and does not need pre-login measurement |
+| Anonymous assignment then link | Assign by anonymous ID; on login, link assignment to account per defined rules | Need seamless continuity from public pages through post-login |
+| Account-level precedence | On login, account assignment is authoritative; resolve conflicts with anonymous assignment per policy | Experiment is randomized at account level and a controlled pre-exposure switch is acceptable |
 
-Nếu anonymous user đã nhìn thấy treatment rồi đăng nhập vào account đang ở control, việc đổi ngay sang control có thể tạo crossover. Với experiment yêu cầu trải nghiệm liền mạch, cần chọn unit phù hợp ngay từ đầu hoặc giữ assignment đã được exposure trong luồng hiện tại và ghi nhận identity conflict để xử lý theo quy tắc đã phê duyệt.
+If an anonymous user has already seen treatment and then logs into an account assigned to control, switching immediately to control causes crossover. For experiments requiring seamless continuity, choose the right unit from the outset or preserve the exposed assignment for the active flow and log an identity conflict to be handled per approved rules.
 
-Không tự động ghi đè assignment chỉ vì có identity mới. Cần quyết định trước:
+Never silently overwrite an assignment simply because a new identity appears. Decide upfront:
 
-- Assignment nào được ưu tiên nếu hai identity đã có variant khác nhau?
-- Thời điểm nào được phép merge: trước exposure, sau exposure hay chỉ ở session tiếp theo?
-- Cách ghi nhận xung đột và tránh tính một người hai lần trong phân tích?
-- Người dùng có thể dùng nhiều account hoặc nhiều thiết bị không?
+- Which assignment takes precedence if two identities already hold different variants?
+- When are merges allowed: pre-exposure, post-exposure, or only in the next session?
+- How are conflicts logged and double-counting avoided in analysis?
+- Can users hold multiple accounts or use multiple devices?
 
-### 6.3. Cookie và storage cho anonymous ID
+### 6.3. Cookies and Storage for Anonymous IDs
 
-Nếu dùng cookie first-party để lưu anonymous ID:
+When using a first-party cookie for anonymous IDs:
 
-- Dùng ID ngẫu nhiên, không nhúng PII.
-- Đặt `Secure`, `HttpOnly` nếu JavaScript không cần đọc trực tiếp và `SameSite` phù hợp luồng đăng nhập.
-- Thiết lập thời hạn phù hợp với experiment và chính sách consent/retention.
-- Không dùng cookie làm bằng chứng xác thực; nó chỉ là định danh thử nghiệm pseudonymous.
-- Có chính sách khi cookie bị xóa, hết hạn hoặc bị chặn.
+- Use a random ID without embedded PII.
+- Set `Secure`, `HttpOnly` if JavaScript does not need direct read access, and `SameSite` compatible with login flows.
+- Set an expiration matching the experiment and consent/retention policies.
+- Never use the cookie as proof of authentication; it is solely a pseudonymous experiment identifier.
+- Define behavior when cookies are cleared, expired, or blocked.
 
-Nếu cần đọc ID ở frontend, cân nhắc API server trả assignment thay vì để script truy cập cookie nhạy cảm. Tuân thủ chính sách consent và quyền riêng tư áp dụng cho sản phẩm.
+If the frontend needs the ID, consider an authenticated/server API returning the assignment rather than exposing sensitive cookies to scripts. Comply with applicable consent and privacy policies.
 
-## 7. Assignment, exposure và dữ liệu phân tích
+## 7. Assignment, Exposure, and Analytics Data
 
-Một người được gán vào variant không có nghĩa họ đã nhìn thấy hoặc sử dụng variant đó. Phải phân biệt hai sự kiện.
+Being assigned to a variant does not mean a user has seen or used that variant. Both events must be distinguished.
 
-### 7.1. Assignment event
+### 7.1. Assignment Event
 
-Assignment event ghi nhận unit được phân vào variant nào, khi nào, theo experiment/config version nào. Đây là cơ sở kiểm tra phân phối mẫu và phân tích theo nguyên tắc intention-to-treat (phân tích theo nhóm được gán).
+An assignment event records which variant a unit was assigned to, when, and under which experiment/config version. It forms the basis for checking sample distribution and running intention-to-treat analysis (analyzing by assigned group).
 
-### 7.2. Exposure event
+### 7.2. Exposure Event
 
-Exposure event chỉ ghi khi người dùng thực sự được tiếp xúc với thay đổi theo định nghĩa của experiment, ví dụ component treatment được render thành công hoặc workflow treatment bắt đầu.
+An exposure event is recorded only when the user actually encounters the change as defined by the experiment—for example, when the treatment component renders successfully or the treatment workflow begins.
 
-Không ghi exposure chỉ vì backend đã tính variant nếu nội dung chưa được hiển thị. Ngược lại, nếu variant ảnh hưởng quyết định backend mà không có UI, exposure có thể được định nghĩa tại thời điểm logic đó thực sự được áp dụng.
+Do not record exposure just because the backend computed a variant if the content was never displayed. Conversely, if a variant affects backend behavior with no UI change, exposure can be defined at the moment that logic actually executes.
 
-### 7.3. Ghi event idempotent
+### 7.3. Idempotent Event Logging
 
-Để tránh đếm một người nhiều lần:
+To avoid counting one person multiple times:
 
-- Assignment event có khóa idempotency theo experiment và unit.
-- Exposure event có thể ghi một lần cho unit/experiment hoặc theo lần exposure nếu phân tích cần đo tần suất; phải chọn rõ định nghĩa.
-- Event phải chứa experiment ID, unit type/key pseudonymous, variant, config version, timestamp và source.
-- Gắn correlation ID để đối chiếu request và event.
-- Không gửi raw PII hoặc secret vào analytics event.
+- Assignment events use an idempotency key per experiment and unit.
+- Exposure events can be logged once per unit/experiment or per exposure if frequency analysis is needed; pick one clear definition.
+- Events must include experiment ID, pseudonymous unit type/key, variant, config version, timestamp, and source.
+- Attach a correlation ID to trace requests to events.
+- Never send raw PII or secrets in analytics events.
 
-Ví dụ schema event:
+Example event schema:
 
 ```json
 {
@@ -425,74 +425,74 @@ Ví dụ schema event:
 }
 ```
 
-Đây là dữ liệu minh họa. `unit_key` cần được pseudonymize theo chính sách; `event_id` phải được tạo sao cho retry không tạo bản ghi exposure trùng.
+This is illustrative data. `unit_key` must be pseudonymized per policy; `event_id` must be generated so retries do not create duplicate exposure records.
 
-### 7.4. Phát hiện crossover và Sample Ratio Mismatch
+### 7.4. Detecting Crossover and Sample Ratio Mismatch
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Một unit có nhiều hơn một variant trong cùng experiment.
-- Tỷ lệ control/treatment thực tế khác đáng kể tỷ lệ dự kiến.
-- Assignment event có nhưng exposure event không có theo mức bất thường.
-- Exposure đến từ variant không khớp assignment store.
-- Phân phối variant thay đổi đột ngột sau deploy, cache invalidation hoặc cập nhật config.
+- One unit has more than one variant in the same experiment.
+- Actual control/treatment ratio deviates noticeably from the expected ratio.
+- Assignment events exist without exposure events at an abnormal rate.
+- Exposures report a variant that mismatches the assignment store.
+- Variant distribution shifts abruptly after a deploy, cache invalidation, or config update.
 
-Sample Ratio Mismatch (SRM) là dấu hiệu số lượng quan sát giữa các nhóm không phù hợp với tỷ lệ phân bổ dự kiến. Nguyên nhân có thể là lỗi eligibility, assignment, logging, filtering, identity merge hoặc dữ liệu bị mất. Không vội diễn giải kết quả A/B khi SRM chưa được điều tra.
+Sample Ratio Mismatch (SRM) indicates observed group counts do not match the expected allocation ratio. Causes may include eligibility bugs, assignment bugs, logging drops, filtering discrepancies, identity merges, or lost data. Never rush to interpret A/B results before investigating SRM.
 
-Đếm theo đúng randomization unit. Nếu randomize theo account, không kiểm tra tỷ lệ bằng cách đếm từng user member như các quan sát độc lập.
+Count using the proper randomization unit. If randomized by account, do not check ratios by counting individual user members as independent observations.
 
-## 8. Thay đổi tỷ lệ, dừng thử nghiệm và rollback
+## 8. Changing Ratios, Stopping Experiments, and Rollbacks
 
-### 8.1. Tăng enrollment mà không đổi nhóm cũ
+### 8.1. Increasing Enrollment Without Changing Old Groups
 
-Giả sử experiment ban đầu enroll 10% user, chia 50/50 control và treatment. Sau một ngày, nhóm muốn mở rộng enrollment lên 30%.
+Suppose an experiment initially enrolls 10% of users, split 50/50 between control and treatment. A day later, the team wants to expand enrollment to 30%.
 
-Quy trình:
+Procedure:
 
-1. Giữ nguyên experiment ID, salt, variant map và assignment đã lưu.
-2. Chỉ tăng ngưỡng enrollment cho những unit chưa được enroll.
-3. User đã có assignment tiếp tục nhận đúng variant cũ.
-4. Kiểm tra số unit mới tham gia và tỷ lệ variant trong cohort mới.
-5. Ghi config version và thời điểm thay đổi để phân tích có thể tách cohort theo giai đoạn nếu cần.
+1. Keep the experiment ID, salt, variant map, and stored assignments unchanged.
+2. Raise the enrollment threshold only for unenrolled units.
+3. Users with existing assignments continue receiving their original variant.
+4. Verify newly enrolled unit counts and variant ratios in the new cohort.
+5. Record the config version and change timestamp so analysis can separate cohorts by phase if needed.
 
-Không tính lại toàn bộ user bằng một ngưỡng variant mới. Việc mở rộng population và việc thay đổi tỷ lệ giữa các arm là hai thay đổi khác nhau.
+Do not recompute all users against a new variant threshold. Expanding the population and changing the split ratio between arms are two distinct changes.
 
-### 8.2. Dừng enrollment nhưng giữ assignment để đo lường
+### 8.2. Stopping Enrollment While Preserving Assignments for Measurement
 
-Khi dừng tuyển thêm người tham gia:
+When halting new participant enrollment:
 
-- Tắt eligibility/enrollment cho unit mới.
-- Giữ assignment hiện tại cho người đã tham gia trong thời gian cần thiết để hoàn tất luồng.
-- Tiếp tục ghi exposure và outcome theo định nghĩa.
-- Không xóa assignment ngay khi tắt flag.
+- Disable eligibility/enrollment for new units.
+- Keep existing assignments for enrolled users for the duration needed to complete their flows.
+- Continue recording exposure and outcome events as defined.
+- Do not delete assignments immediately when disabling the flag.
 
-### 8.3. Rollback chức năng mà không randomize lại
+### 8.3. Rolling Back a Feature Without Re-Randomizing
 
-Nếu treatment gây lỗi:
+If treatment causes errors:
 
-1. Dừng enrollment và tắt hoặc chuyển routing/feature flag về hành vi an toàn.
-2. Nếu cần, buộc code path stable cho toàn bộ request để bảo vệ người dùng.
-3. Giữ nguyên assignment lịch sử để phân tích theo nhóm ban đầu.
-4. Ghi rõ thời điểm rollback và exposure cuối cùng.
-5. Đối soát dữ liệu hoặc side effect đã phát sinh ở treatment.
-6. Chỉ tạo experiment ID mới khi bắt đầu một thử nghiệm khác.
+1. Stop enrollment and disable or switch routing/feature flags to a safe behavior.
+2. If needed, force the stable code path for all requests to protect users.
+3. Preserve historical assignments to analyze according to initial groups.
+4. Record the exact rollback timestamp and last exposure.
+5. Reconcile data or side effects generated under treatment.
+6. Create a new experiment ID only when starting a separate experiment.
 
-Việc buộc tất cả request chạy stable trong tình huống khẩn cấp là một fallback vận hành; nó không có nghĩa phải ghi đè assignment gốc. Giữ assignment lịch sử giúp phân tích mức độ phơi nhiễm và tác động của treatment trước khi rollback.
+Forcing all requests onto stable during an emergency is an operational fallback; it does not mean overwriting original assignments. Preserving assignment history enables analyzing exposure scope and treatment impact prior to rollback.
 
-### 8.4. Thay đổi thuật toán hoặc salt
+### 8.4. Changing Algorithms or Salts
 
-Không thay salt hoặc hash algorithm giữa experiment đang chạy. Nếu secret cần rotate vì lý do bảo mật, dùng quy trình version hóa và giữ khả năng đọc assignment cũ; không để rotation tự động tạo variant mới.
+Never change the salt or hash algorithm mid-experiment. If a secret must rotate for security reasons, use a versioned process that preserves the ability to read old assignments; do not let rotation automatically assign new variants.
 
-Nếu cần thay thuật toán:
+If the algorithm must change:
 
-- Giữ assignment store làm nguồn sự thật cho unit đã có bản ghi.
-- Chỉ dùng thuật toán mới cho experiment mới hoặc unit chưa được enrollment theo một migration plan có kiểm soát.
-- Ghi `assignment_version` và test tính nhất quán giữa các service.
-- Không xóa bản ghi cũ cho đến khi experiment và attribution window kết thúc.
+- Keep the assignment store as the source of truth for units with existing records.
+- Apply the new algorithm only to new experiments or unenrolled units under a controlled migration plan.
+- Record `assignment_version` and test consistency across services.
+- Do not delete old records until the experiment and attribution window conclude.
 
-## 9. Ví dụ cấu hình và luồng xử lý
+## 9. Configuration and Processing Flow Examples
 
-### 9.1. Cấu hình experiment có version
+### 9.1. Versioned Experiment Configuration
 
 ```yaml
 experiment:
@@ -515,22 +515,22 @@ experiment:
   assignment_ttl_days: 90
 ```
 
-Ví dụ trên enroll 10% theo bucket enrollment riêng và chia những người được enroll thành hai nhóm 50/50. Cần dùng salt/key riêng cho enrollment và variant, hoặc domain separation trong message để tránh hai phép băm trùng mục đích. Các giá trị phải được lưu version hóa; không thay `variants` khi experiment đang chạy nếu điều đó làm đổi nhóm đã gán.
+This example enrolls 10% via a separate enrollment bucket and splits enrolled users 50/50. Use distinct salts/keys for enrollment and variant, or message domain separation so the two hashes do not collide in purpose. Values must be versioned; do not modify `variants` while an experiment is running if doing so changes assigned groups.
 
-`assignment_ttl_days: 90` chỉ là giá trị minh họa. Thời hạn thực tế phải bao phủ thời gian experiment hoạt động, conversion/attribution window, rollback window và yêu cầu retention; không để assignment hết hạn khi người dùng vẫn đang tham gia.
+`assignment_ttl_days: 90` is purely illustrative. Actual TTL must cover the active experiment period, conversion/attribution window, rollback window, and retention requirements; never let assignments expire while users are still participating.
 
-### 9.2. Domain separation cho enrollment và variant
+### 9.2. Domain Separation for Enrollment and Variant
 
-Để không dùng cùng một hash input cho hai quyết định khác nhau, thêm namespace vào message:
+To avoid reusing the same hash input for two different decisions, add a namespace to the message:
 
 ```text
 HMAC(salt, "checkout-flow-v2:enrollment:" + unit_id)
 HMAC(salt, "checkout-flow-v2:variant:" + unit_id)
 ```
 
-Enrollment quyết định unit có tham gia không. Variant quyết định unit đã tham gia thuộc arm nào. Khi tăng enrollment threshold, variant assignment của người đã tham gia không đổi.
+Enrollment determines whether the unit participates. Variant determines which arm an enrolled unit belongs to. Raising the enrollment threshold leaves existing participants' variant assignments unchanged.
 
-### 9.3. Luồng đánh giá variant ở request
+### 9.3. Request Variant Evaluation Flow
 
 ```mermaid
 sequenceDiagram
@@ -558,59 +558,59 @@ sequenceDiagram
     G-->>C: Response
 ```
 
-Luồng này bảo đảm mọi service downstream dùng cùng assignment. Nếu ứng dụng đánh giá variant ở nhiều tầng, phải thống nhất unit key và experiment config; không để mỗi service tự chọn variant độc lập.
+This flow ensures all downstream services use the same assignment. If the application evaluates variants at multiple layers, standardize the unit key and experiment config; do not let each service select variants independently.
 
-## 10. Bài thực hành: giữ nhóm ổn định qua nhiều request và deploy
+## 10. Practice: Keeping Groups Stable Across Requests and Deployments
 
-Thực hiện trên staging với hai variant giả lập. Không thay đổi trải nghiệm hoặc dữ liệu người dùng production.
+Perform this on staging with two mock variants. Do not alter production user experience or data.
 
-1. **Chọn unit.** Chọn user, account hoặc anonymous ID; giải thích vì sao unit phù hợp với mục tiêu đo lường.
-2. **Tạo experiment.** Định nghĩa experiment ID, salt reference, thuật toán, bucket map, enrollment threshold và variant.
-3. **Gán lần đầu.** Gửi nhiều request từ cùng unit; xác minh mọi request trả cùng variant.
-4. **Kiểm tra nhiều Pod.** Gửi request qua nhiều replica, restart Pod và scale Deployment; xác minh assignment không thay đổi.
-5. **Kiểm tra đồng thời.** Gửi nhiều request đầu tiên cùng lúc cho một unit chưa có assignment; xác minh store chỉ ghi một variant.
-6. **Tăng enrollment.** Mở rộng threshold từ 10% lên 20%; xác minh unit đã được gán không đổi variant và cohort mới được thêm đúng quy tắc.
-7. **Kiểm tra identity.** Thử anonymous user đăng nhập, nhiều thiết bị và account có sẵn assignment; xác minh chính sách merge và ghi nhận xung đột.
-8. **Kiểm tra cache.** Gửi request cho hai variant cùng URL; xác minh cache không trả nội dung chéo nhóm.
-9. **Kiểm tra analytics.** So sánh assignment event, exposure event, crossover count và tỷ lệ variant thực tế.
-10. **Rollback.** Tắt treatment theo runbook, giữ assignment lịch sử và xác minh tất cả request dùng fallback stable.
+1. **Choose unit.** Pick user, account, or anonymous ID; explain why it fits the measurement goal.
+2. **Create experiment.** Define experiment ID, salt reference, algorithm, bucket map, enrollment threshold, and variants.
+3. **Initial assignment.** Send multiple requests from the same unit; verify every request returns the same variant.
+4. **Multi-Pod check.** Send requests across multiple replicas, restart Pods, and scale the Deployment; verify assignment stays unchanged.
+5. **Concurrency check.** Send multiple simultaneous initial requests for an unassigned unit; verify the store persists only one variant.
+6. **Increase enrollment.** Widen threshold from 10% to 20%; verify already-assigned units keep their variants and the new cohort follows the rules.
+7. **Identity check.** Test anonymous user login, multiple devices, and accounts with pre-existing assignments; verify merge policy and conflict logging.
+8. **Cache check.** Send requests for both variants at the same URL; verify cache never serves cross-group content.
+9. **Analytics check.** Compare assignment events, exposure events, crossover count, and actual variant ratio.
+10. **Rollback.** Disable treatment per runbook, preserve assignment history, and verify all requests use the stable fallback.
 
-Bảng ghi nhận:
+Tracking table:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---|
 | Randomization unit | … |
 | Experiment ID / assignment version | … |
-| Variant map và enrollment threshold | … |
-| Số unit được assign theo variant | … |
-| Số unit thực sự exposed theo variant | … |
-| Số unit có nhiều variant (crossover) | … |
-| SRM check và kết quả | … |
-| Assignment consistency qua Pod/restart | … |
-| Kết quả race test khi assign đồng thời | … |
-| Identity merge conflict | … |
+| Variant map and enrollment threshold | … |
+| Assigned units per variant | … |
+| Exposed units per variant | … |
+| Units with multiple variants (crossover) | … |
+| SRM check and result | … |
+| Assignment consistency across Pods/restarts | … |
+| Race test result on concurrent assignment | … |
+| Identity merge conflicts | … |
 | Cache contamination test | … |
-| Thời gian từ rollback đến khi treatment ngừng được phục vụ | … |
-| Assignment lịch sử còn nguyên sau rollback | … |
+| Time from rollback until treatment stops serving | … |
+| Historical assignments intact after rollback | … |
 
-**Tiêu chí hoàn thành:** người học chứng minh một unit nhận cùng variant qua nhiều request, Pod và lần deploy; xử lý được request đồng thời mà không tạo hai assignment; mở rộng enrollment không làm đổi nhóm cũ; phát hiện được crossover/SRM; và rollback chức năng mà vẫn giữ dữ liệu assignment phục vụ phân tích.
+**Completion criteria:** learners demonstrate that a unit receives the same variant across multiple requests, Pods, and deployments; handle concurrent requests without creating duplicate assignments; expand enrollment without altering existing groups; detect crossover/SRM; and roll back the feature while preserving assignment data for analysis.
 
-## 11. Checklist trước khi chạy A/B experiment
+## 11. Pre-Launch A/B Experiment Checklist
 
-- [ ] Đã xác định randomization unit và lý do chọn.
-- [ ] Experiment ID, salt, thuật toán và bucket map được version hóa.
-- [ ] Assignment được lưu bền vững hoặc tái tạo deterministic từ đầu vào ổn định.
-- [ ] Assignment store có khóa duy nhất và thao tác insert-if-absent/upsert nguyên tử.
-- [ ] Không randomize lại ở mỗi request hoặc lưu nguồn sự thật trong memory của Pod.
-- [ ] Enrollment và variant assignment là hai quyết định tách biệt.
-- [ ] Thay đổi tỷ lệ không làm đổi variant của unit đã tham gia.
-- [ ] Có chính sách anonymous ID, login, nhiều thiết bị và identity merge.
-- [ ] Frontend/gateway/backend dùng cùng assignment context đáng tin cậy.
-- [ ] Cache phân biệt variant và không làm nhiễm chéo nội dung.
-- [ ] Assignment event và exposure event có định nghĩa, khóa idempotency và dữ liệu pseudonymous.
-- [ ] Có kiểm tra crossover và Sample Ratio Mismatch.
-- [ ] Rollback có thể buộc stable mà không xóa assignment lịch sử.
-- [ ] TTL/retention bao phủ experiment, conversion window và rollback window.
-- [ ] Có owner, runbook và bằng chứng kiểm thử consistency qua deploy/scale.
+- [ ] Defined the randomization unit and rationale.
+- [ ] Versioned experiment ID, salt, algorithm, and bucket map.
+- [ ] Assignments persisted durably or deterministically reproduced from stable inputs.
+- [ ] Assignment store enforces a unique key and atomic insert-if-absent/upsert.
+- [ ] No re-randomization per request or Pod-local memory as source of truth.
+- [ ] Enrollment and variant assignment are separate decisions.
+- [ ] Ratio changes do not alter variants of existing participants.
+- [ ] Policies defined for anonymous IDs, login, multiple devices, and identity merges.
+- [ ] Frontend/gateway/backend share the same trusted assignment context.
+- [ ] Caches distinguish variants and prevent content cross-contamination.
+- [ ] Assignment and exposure events have clear definitions, idempotency keys, and pseudonymous data.
+- [ ] Monitoring in place for crossover and Sample Ratio Mismatch.
+- [ ] Rollback can force stable without deleting historical assignments.
+- [ ] TTL/retention covers experiment duration, conversion window, and rollback window.
+- [ ] Owner, runbook, and consistency test evidence across deploys/scaling are in place.
 
-**Nguyên tắc vận hành:** chọn đúng đơn vị phân nhóm trước khi thử nghiệm; gán một lần và giữ quyết định bằng assignment store hoặc deterministic bucketing; không thay đổi bucket map của người đã tham gia; truyền cùng context qua mọi service; và tách assignment khỏi exposure để dữ liệu thử nghiệm phản ánh đúng trải nghiệm thực tế.
+**Operational principle:** pick the right grouping unit before the experiment; assign once and persist via an assignment store or deterministic bucketing; never alter the bucket map for existing participants; propagate the same context across all services; and separate assignment from exposure so experiment data accurately reflects real user experience.

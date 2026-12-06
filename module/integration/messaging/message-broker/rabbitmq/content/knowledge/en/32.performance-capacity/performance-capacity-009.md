@@ -1,37 +1,37 @@
-# Tránh tạo connection, channel, queue liên tục trong đường xử lý nóng của RabbitMQ
+# Avoiding Continuous Connection, Channel, and Queue Creation on RabbitMQ's Hot Path
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RabbitMQ giúp hệ thống Java/Spring AMQP trao đổi message bất đồng bộ qua **exchange, routing key, binding và queue**. Để vận hành ở lưu lượng cao, một quy tắc hiệu năng quan trọng là **không tạo và phá hủy connection, channel hoặc queue cho từng message**. Những thao tác này tiêu thụ tài nguyên và có chi phí quản trị; nếu xuất hiện trong *hot path* (đường xử lý của mỗi request/message), chúng có thể trở thành nút thắt dù phần xử lý nghiệp vụ rất nhẹ.
+RabbitMQ lets Java/Spring AMQP systems exchange messages asynchronously via **exchanges, routing keys, bindings, and queues**. At high traffic, a critical performance rule is **never create and destroy connections, channels, or queues per message**. Those operations consume resources and carry management overhead; when placed on the *hot path* (executed for every request or message), they can bottleneck the system even when business logic is tiny.
 
-Bài thuộc chương **Hiệu năng và dung lượng** của module RabbitMQ. Sau khi học, bạn có thể:
+This lesson belongs to the **Performance and Capacity** chapter of the RabbitMQ module. After this lesson, you will be able to:
 
-1. Phân biệt vòng đời **TCP/AMQP connection**, **AMQP channel**, **queue/exchange/binding** và **consumer subscription**; đánh giá chi phí tạo từng loại.
-2. Nhận diện anti-pattern như `newConnection()`, `createChannel()` và `queueDeclare()` trong vòng lặp publish hoặc HTTP request.
-3. Tổ chức **kết nối dài hạn**, channel theo worker hoặc channel cache, không chia sẻ bừa một `Channel` giữa các thread.
-4. Cấu hình `CachingConnectionFactory` và `RabbitTemplate` trong Spring AMQP; hiểu ý nghĩa thật của `channelCacheSize` và `channelCheckoutTimeout`.
-5. Khai báo topology có kiểm soát lúc khởi động/deploy, xử lý queue tạm và RPC reply bằng phương án phù hợp, đặc biệt `amq.rabbitmq.reply-to`.
-6. Đo connection/channel/queue churn, xác định nguyên nhân, ước lượng tác động tài nguyên và kiểm chứng bằng load test.
+1. Distinguish the lifecycles of **TCP/AMQP connections**, **AMQP channels**, **queues/exchanges/bindings**, and **consumer subscriptions**, and evaluate creation costs for each.
+2. Spot anti-patterns such as `newConnection()`, `createChannel()`, and `queueDeclare()` inside publish loops or HTTP request handlers.
+3. Organize **long-lived connections**, per-worker channels, or channel caches—without unsafely sharing one `Channel` across threads.
+4. Configure `CachingConnectionFactory` and `RabbitTemplate` in Spring AMQP, understanding the true meaning of `channelCacheSize` and `channelCheckoutTimeout`.
+5. Declare topology cleanly at startup/deploy, and handle temporary and RPC reply queues properly, especially `amq.rabbitmq.reply-to`.
+6. Measure connection/channel/queue churn, diagnose causes, estimate resource impact, and verify improvements with load tests.
 
-> Ví dụ tập trung vào AMQP 0-9-1, RabbitMQ Java Client và Spring AMQP. Các cấu hình/cú pháp cần được đối chiếu với version thư viện và broker thực tế. Mọi số đo trong bảng tính là **giả định minh họa**, không phải benchmark cam kết.
+> Examples target AMQP 0-9-1, RabbitMQ Java Client, and Spring AMQP. Cross-check configurations/syntax against your exact library and broker versions. Numbers in tables are **illustrative assumptions**, not guaranteed benchmarks.
 
-## 1. Hiểu đúng ba lớp tài nguyên
+## 1. Understanding the Three Resource Layers
 
 ```text
-Một ứng dụng Java / Spring Boot
+A Java / Spring Boot application
         |
-        | 1 hoặc một vài TCP/AMQP connections dài hạn
+        | 1 or a few long-lived TCP/AMQP connections
         v
  RabbitMQ connection
         |
-        +---- Channel publisher worker A ---- basic.publish + confirms
+        +---- Publisher worker A channel ---- basic.publish + confirms
         |
-        +---- Channel publisher worker B ---- basic.publish + confirms
+        +---- Publisher worker B channel ---- basic.publish + confirms
         |
-        +---- Channel consumer ----------- basic.consume + basic.ack
+        +---- Consumer channel ----------- basic.consume + basic.ack
         |
-        +---- Channel quản trị topology -- exchange/queue/binding declare
-                                               (lúc startup / recovery)
+        +---- Topology admin channel ------ exchange/queue/binding declare
+                                               (at startup / recovery)
 
 RabbitMQ vhost "orders-prod"
         |
@@ -41,23 +41,23 @@ RabbitMQ vhost "orders-prod"
         |          v
         +---- Queue "orders.created.q" (durable, quorum)
                    |
-                   +---- consumer deliveries → xử lý DB → ack
+                   +---- consumer deliveries → DB processing → ack
 ```
 
-| Thành phần | Bản chất | Khi nên tạo | Vòng đời thông thường |
+| Component | Nature | When to Create | Typical Lifecycle |
 | --- | --- | --- | --- |
-| **Connection** | Kết nối TCP (thường TLS), xác thực AMQP, heartbeat, socket và tài nguyên client/broker | Khi khởi động service, khi cần thêm kết nối có chủ đích, hoặc sau failover | **Tương đối dài**, có thể tái sử dụng cho nhiều channels |
-| **Channel** | Logical session AMQP multiplex trên một connection, có ID và trạng thái riêng | Khi worker/thread cần một luồng AMQP riêng hoặc qua channel cache | **Tương đối dài** hoặc được cache/pool; không tạo mới cho mọi message |
-| **Exchange** | Tài nguyên routing, có metadata trong vhost | Khi deploy/startup hoặc thay đổi topology | Thường tồn tại lâu, với tên và cấu hình cố định |
-| **Queue** | Tài nguyên có metadata, tiến trình/state, khả năng giữ message và tùy loại có disk/replica | Khi deploy/startup; riêng queue tạm khi thực sự cần scope riêng | **Tương đối dài** với business queue; queue tạm được quản lý theo session/use case |
-| **Binding** | Quan hệ định tuyến từ exchange tới queue/exchange | Khi topology được áp dụng, hoặc khi subscription thực sự thay đổi | Giữ ổn định, tránh bind/unbind theo từng message |
-| **Consumer** | Đăng ký `basic.consume`, nhận deliveries qua channel | Khi listener container khởi động hoặc phục hồi | Chạy dài hạn; được framework quản lý lifecycle |
+| **Connection** | TCP (often TLS) connection, AMQP auth, heartbeats, sockets, broker/client state | Service startup, intentional scaling of connections, or post-failover | **Long-lived**, multiplexed across many channels |
+| **Channel** | Logical AMQP session multiplexed over a connection with its own ID and state | When a worker/thread needs a dedicated AMQP stream or via channel cache | **Long-lived** or cached/pooled; never per message |
+| **Exchange** | Routing resource with metadata inside a vhost | Deploy/startup or topology changes | Long-lived with stable name and config |
+| **Queue** | Stateful resource with processes, buffering, and optional disk/replicas | Deploy/startup; temporary queues only when truly session-scoped | **Long-lived** for business queues; temp queues scoped by use case |
+| **Binding** | Routing rule from exchange to queue/exchange | When topology is applied or subscriptions truly change | Kept stable; avoid bind/unbind per message |
+| **Consumer** | `basic.consume` registration receiving deliveries on a channel | When listener containers start or recover | Long-lived; lifecycle managed by framework |
 
-**Connection không phải channel, channel không phải queue.** Nhiều channel có thể dùng chung một connection; một queue có thể được nhiều connection/channel khác nhau publish/consume mà **không cần được khai báo lại**.
+**A connection is not a channel, and a channel is not a queue.** Multiple channels share one connection; multiple connections/channels can publish to and consume from one queue **without redeclaring it**.
 
-### 1.1. "Hot path" là chỗ nào?
+### 1.1. Where Is the "Hot Path"?
 
-Hot path là đoạn code được chạy cho **mỗi message**, **mỗi HTTP request** hoặc **mỗi sự kiện trong một batch**. Ví dụ:
+The hot path is code running for **every message**, **every HTTP request**, or **every event in a batch**. Example:
 
 ```text
 HTTP POST /orders
@@ -66,77 +66,77 @@ HTTP POST /orders
   ├─ RabbitTemplate.convertAndSend(...)  ← HOT PATH
   └─ Return response
 
-Khởi động Spring Boot / deploy:
+Spring Boot startup / deploy:
   ├─ Create connection factory
   ├─ Declare exchange + queue + binding ← CONTROL PATH
   ├─ Initialize listener container
   └─ Start processing
 ```
 
-Với tốc độ 2.000 request/giây, một thao tác trong hot path được thực hiện **120.000 lần/phút**. Nếu mỗi request tạo một queue, toàn bộ broker có thể chịu 120.000 lần tạo queue/phút ngay cả khi ứng dụng chỉ cần **một queue lâu dài**.
+At 2,000 requests/second, anything on the hot path executes **120,000 times/minute**. Creating a queue per request hits the broker with 120,000 queue creations/minute even though the app needs only **one long-lived queue**.
 
-## 2. Vì sao tạo connection cho từng message tốn kém?
+## 2. Why Creating a Connection per Message Is Expensive
 
-Connection được thiết lập qua TCP, có thể thêm TLS handshake, AMQP protocol handshake, xác thực user/vhost, heartbeat negotiation và đăng ký các tài nguyên liên quan ở broker/client. Trong suốt vòng đời nó còn cần socket/file descriptor, bộ nhớ, Erlang processes và thread/I/O handling tùy Java client.
+Opening a connection incurs TCP setup, often TLS handshakes, AMQP protocol negotiation, user/vhost authentication, heartbeat setup, and broker/client resource registration. Throughout its life it holds a socket/file descriptor, memory, Erlang processes, and I/O threads depending on the Java client.
 
-### 2.1. Anti-pattern: kết nối một lần cho một message
+### 2.1. Anti-Pattern: One Connection per Message
 
-**Không làm trong publisher throughput cao:**
+**Never do this in high-throughput publishers:**
 
 ```java
-// MINH HỌA ANTI-PATTERN: chạy lại cho MỖI message.
-// ConnectionFactory được giả định đã cấu hình host/credentials.
+// ANTI-PATTERN ILLUSTRATION: executes for EVERY message.
+// ConnectionFactory is assumed configured with host/credentials.
 void publishBad(ConnectionFactory factory, byte[] body) throws Exception {
     try (Connection conn = factory.newConnection();
          Channel channel = conn.createChannel()) {
         channel.basicPublish(
             "orders.events", "orders.created", null, body);
-    } // TCP/AMQP connection + channel bị đóng ở mỗi message
+    } // TCP/AMQP connection + channel closed on every message
 }
 ```
 
-Đoạn code có `try-with-resources` nên **không rò rỉ tài nguyên**, nhưng vẫn kém hiệu quả nghiêm trọng: cứ publish một message lại bắt tay mạng/xác thực/tạo channel rồi đóng. Việc đóng sau `basicPublish` cũng **không phải bảo đảm message đã được broker lưu**; ứng dụng còn cần publisher confirms nếu quan trọng dữ liệu.
+Because it uses `try-with-resources`, it **does not leak**, yet efficiency is terrible: every publish pays network handshakes, auth, channel creation, and teardown. Closing right after `basicPublish` also **does not guarantee the broker saved the message**; publisher confirms are still required when durability matters.
 
-Hệ quả có thể thấy:
+Observed consequences:
 
-- **Connection churn** cao: nhiều connections mới rồi đóng liên tục dù số active connections trung bình thấp.
-- Nhiều TCP/TLS handshakes, tăng CPU, network round trips, ephemeral port/TIME_WAIT và file descriptor pressure.
-- Broker phải tạo/giải phóng connection process và báo metrics/management events liên tục.
-- Khi xảy ra network hiccup, hàng loạt request cùng retry kết nối mới, tạo **reconnect storm**.
-- Publisher khó quản lý confirms/pending messages nhất quán vì mỗi lần gửi lại là một connection mới.
+- High **connection churn**: constant opens/closes even while active connection count looks low.
+- Repeated TCP/TLS handshakes raising CPU, network round trips, ephemeral port/`TIME_WAIT` exhaustion, and file descriptor pressure.
+- Broker constantly spawning/freeing connection processes and emitting management events.
+- During a network hiccup, concurrent requests all retry fresh connections, triggering a **reconnect storm**.
+- Difficult to manage publisher confirms/pending messages consistently when every send spins up a brand-new connection.
 
-**Mô hình đúng hơn:** khởi tạo `ConnectionFactory` và connection **một lần ở lifecycle ứng dụng**; sử dụng channel riêng cho mỗi worker hoặc mượn từ cache khi cần.
+**Better pattern:** initialize `ConnectionFactory` and connections **once per application lifecycle**; assign a dedicated channel per worker or borrow from a cache as needed.
 
-### 2.2. Connection sống lâu, không có nghĩa "một connection bất kể hoàn cảnh"
+### 2.2. Long-Lived Connections Do Not Mean "Only One Connection Always"
 
-Một connection dài hạn giúp giảm churn nhưng có thể cần **một số connection riêng**:
+A long-lived connection eliminates churn, yet **a few separate connections** can still make sense:
 
-- Tách publisher và consumer nếu publisher bị **connection.blocked** do memory/disk alarm; consumer-only connection có thể tiếp tục nhận và ack để giảm backlog.
-- Phân tách workload có QoS/latency/độ tin cậy khác nhau hoặc để phân tán connection lên nhiều node cluster.
-- Tránh một connection trở thành bottleneck I/O cho quá nhiều channels/publishers; đo năng lực thực tế trước khi tăng.
-- Dùng connection riêng cho tác vụ quản trị/batch tạm thời hoặc multi-vhost/multi-credential.
+- Separate publisher and consumer connections so if publishers hit **`connection.blocked`** from a memory/disk alarm, consumer-only connections keep receiving and ACKing to drain backlog.
+- Isolate workloads with different QoS/latency/reliability profiles, or spread client connections across cluster nodes.
+- Prevent a single TCP connection from becoming an I/O bottleneck for too many channels/publishers—measure before adding connections.
+- Dedicate separate connections for admin/temporary batch tasks or distinct vhosts/credentials.
 
-Nhưng "mỗi thread một connection" **không** phải mặc định tối ưu. Bắt đầu với một hoặc vài connection dài hạn theo vai trò, rồi đo broker/client trước khi mở rộng.
+Still, "one connection per thread" is **not** a good default. Start with one or a few long-lived connections by role, then measure broker and client behavior before scaling out.
 
-### 2.3. Kết nối dài hạn phải có recovery
+### 2.3. Long-Lived Connections Need Recovery
 
-Network interruption, node restart, TLS cert rotation hoặc load balancer failover khiến connection chết. RabbitMQ Java Client phiên bản hiện đại có **automatic connection/topology recovery** theo cấu hình; Spring AMQP thường **quản lý recovery bằng framework**.
+Network blips, node restarts, TLS cert rotations, and LB failovers drop connections. Modern RabbitMQ Java Client provides configurable **automatic connection/topology recovery**; Spring AMQP **manages recovery within the framework**.
 
-- Java Client tự phục hồi connection/channels/consumer registration khi đủ điều kiện, nhưng **không lưu những message publish trong lúc mất kết nối để tự phát lại**.
-- Nếu lần kết nối **đầu tiên** thất bại, Java Client automatic recovery không tự thay thế bootstrap retry của ứng dụng.
-- Spring AMQP dùng cơ chế recovery riêng; không ghép vòng reconnect tự viết với listener container nếu có nguy cơ đăng ký consumer trùng.
-- Publisher cần **confirms + durable outbox/idempotent retry** để xử lý trường hợp đã gửi mà chưa biết broker xác nhận hay chưa.
+- Java Client auto-recovery restores connections, channels, and consumer registrations when eligible, yet **never buffers messages published while disconnected for automatic resend**.
+- If the **initial** connection attempt at startup fails, Java Client automatic recovery does not replace application bootstrap retries.
+- Spring AMQP runs its own recovery mechanism; avoid bolting a custom reconnect loop onto a listener container where duplicate consumer registrations could arise.
+- Publishers need **confirms + durable outbox/idempotent retries** to resolve sends whose confirmation state became ambiguous during a drop.
 
-Không tạo connection mới ở mọi handler chỉ để "né" trách nhiệm recovery: đó là chuyển một lỗi hiếm thành overhead xảy ra trên **mọi** message.
+Never create a new connection on every handler just to "dodge" recovery responsibilities: that turns a rare fault into overhead on **every single message**.
 
-## 3. Channel: nhẹ hơn connection nhưng không miễn phí
+## 3. Channels: Lighter Than Connections, Still Not Free
 
-Channel được multiplex qua connection; mở channel vẫn là một thao tác giao thức với broker và cần trạng thái riêng. Tài liệu RabbitMQ Java Client nêu rõ **mở channel mới cho mỗi message là anti-pattern**: thường tốn network round trip, làm giảm throughput và tăng churn.
+Channels multiplex over a connection; opening a channel is still a protocol RPC with broker/client state. RabbitMQ Java Client docs explicitly flag **opening a channel per message as an anti-pattern**: it costs network round trips, cuts throughput, and drives churn.
 
-### 3.1. Anti-pattern: mở và đóng channel mỗi lần publish
+### 3.1. Anti-Pattern: Opening and Closing a Channel per Publish
 
 ```java
-// Connection có thể dùng chung; cách này vẫn tốn tạo channel mỗi message.
+// Connection is reused, yet this still pays channel creation per message.
 void publishWithChannelChurn(
         Connection connection, byte[] body) throws Exception {
     try (Channel channel = connection.createChannel()) {
@@ -146,18 +146,18 @@ void publishWithChannelChurn(
 }
 ```
 
-Dù rẻ hơn tạo cả connection, thao tác này vẫn có chi phí. Với hàng nghìn message/giây, nó có thể tạo **hàng nghìn channel opens/closes/giây**, ảnh hưởng broker quản lý metadata, memory và CPU không cần thiết.
+Though cheaper than a full connection, this still adds protocol overhead. At thousands of messages/second, it generates **thousands of channel opens/closes/second**, wasting broker metadata, memory, and CPU.
 
-### 3.2. Không chia sẻ một `Channel` cho nhiều publisher threads
+### 3.2. Never Share One `Channel` Across Concurrent Publisher Threads
 
-Ví dụ sai theo chiều ngược lại:
+The opposite mistake:
 
 ```java
-// ANTI-PATTERN: sharedChannel được nhiều thread publish ĐỒNG THỜI.
+// ANTI-PATTERN: sharedChannel accessed by multiple threads CONCURRENTLY.
 executor.submit(() -> {
     sharedChannel.basicPublish(
         "orders.events", "orders.created", null, payload1);
-    return null; // Callable, nhưng vẫn có race trên sharedChannel
+    return null; // Callable, still races on sharedChannel
 });
 executor.submit(() -> {
     sharedChannel.basicPublish(
@@ -166,18 +166,18 @@ executor.submit(() -> {
 });
 ```
 
-Một `Channel` trong Java Client **không phải một publisher đa luồng mặc định an toàn**. Concurrent `basicPublish` trên cùng channel có thể khiến frames bị xen lẫn trên wire, đóng connection do protocol error; publisher confirms cũng dễ gắn nhầm sequence number. Manual ack dùng delivery tag của channel khác hoặc double-ack có thể gây `PRECONDITION_FAILED`.
+A Java Client `Channel` is **not thread-safe for concurrent publishing by default**. Concurrent `basicPublish` calls on one channel can interleave wire frames, closing the connection with a protocol error, and scramble publisher confirm sequence numbers. Manual ACKs using another channel's delivery tag or double-ACKing trigger `PRECONDITION_FAILED`.
 
-**Quy tắc an toàn:**
+**Safety rules:**
 
-1. Một worker/thread publish dùng một channel của riêng mình trong giai đoạn hoạt động.
-2. Hoặc lấy channel từ **pool/cache**, chỉ một thread sở hữu channel tại một thời điểm, rồi trả lại cache.
-3. Consumer callback ack trên đúng channel/tag của delivery đó. Khi xử lý bất đồng bộ trên thread khác, phải thiết kế đặc biệt cho channel ownership, tránh `multiple=true` nếu có nguy cơ double-ack hoặc ack out-of-order.
-4. Không tăng số channel chỉ vì có hàng chục nghìn message. **Số channel thường liên quan tới concurrency**, không phải số message đang tồn.
+1. Give each publisher worker/thread its own channel while active.
+2. Or check out channels from a **pool/cache**, owned by at most one thread at a time, then return to the cache.
+3. Consumer callbacks ACK on the exact channel/tag of the delivery. Async processing on another thread requires careful channel ownership; avoid `multiple=true` if out-of-order or double ACKs could happen.
+4. Never raise channel count simply because tens of thousands of messages exist. **Channel count tracks concurrency**, not queue backlog size.
 
-### 3.3. Java Client: một connection, channel theo worker
+### 3.3. Java Client: One Connection, Channel per Worker
 
-Ví dụ dưới đây mô tả publisher worker **một luồng**, khởi tạo connection/channel một lần cho một đợt batch thay vì trong vòng lặp từng message. Để đơn giản, ví dụ dùng batch publisher confirms; production throughput cao có thể dùng **asynchronous publisher confirms** và tracking publish sequence number.
+The example below uses a **single-threaded** publisher worker opening one connection and channel for a batch instead of per message. For simplicity it uses batched confirms; high-throughput production pipelines can use **asynchronous publisher confirms** tracking sequence numbers.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -195,7 +195,7 @@ public class BatchPublisher {
         factory.setPassword(System.getenv("RABBITMQ_PASSWORD"));
         factory.setAutomaticRecoveryEnabled(true);
 
-        // Tạo connection/channel MỘT LẦN cho vòng đời worker.
+        // Create connection/channel ONCE for the worker lifecycle.
         try (Connection connection =
                      factory.newConnection("orders-publisher-worker");
              Channel channel = connection.createChannel()) {
@@ -211,7 +211,7 @@ public class BatchPublisher {
                     json.getBytes(StandardCharsets.UTF_8)
                 );
 
-                // Xác nhận theo batch thay vì chờ 1 RTT/message.
+                // Batch confirms instead of 1 RTT/message.
                 if ((i + 1) % 100 == 0) {
                     channel.waitForConfirmsOrDie(10_000);
                 }
@@ -221,97 +221,97 @@ public class BatchPublisher {
 }
 ```
 
-**Điều kiện của ví dụ:** exchange/queue/binding đã tồn tại và worker chỉ sử dụng channel ở **một thread**. Đây là demo batch, không phải publisher production hoàn chỉnh. Khi `waitForConfirmsOrDie` timeout, nack hoặc connection mất, **kết quả publish có thể chưa xác định**; không đơn giản xóa pending events hoặc resend không idempotent. Với throughput lớn và low latency, dùng asynchronous confirms, giới hạn in-flight, outbox và retry có backoff.
+**Preconditions:** exchange/queue/binding already exist, and **only one thread** touches the channel. This is a batch demo, not a full production publisher. If `waitForConfirmsOrDie` times out, NACKs, or disconnects, **publish state is uncertain**; never blindly drop pending events or perform non-idempotent resends. For high throughput and low latency, use async confirms, bounded in-flight, an outbox, and backoff retries.
 
-Trong môi trường production, dùng TLS với CA/hostname verification, credentials ở secret manager và danh sách node hoặc endpoint failover phù hợp.
+In production, enable TLS with CA/hostname verification, load credentials from a secret manager, and provide a failover endpoint list.
 
-### 3.4. Vì sao không `waitForConfirmsOrDie` sau **mỗi message**?
+### 3.4. Why Not `waitForConfirmsOrDie` After **Every Message**?
 
-Một publisher thực hiện:
+A publisher running:
 
 ```text
-publish(M1) -> đợi confirm
-publish(M2) -> đợi confirm
-publish(M3) -> đợi confirm
+publish(M1) -> wait confirm
+publish(M2) -> wait confirm
+publish(M3) -> wait confirm
 ...
 ```
 
-sẽ chịu độ trễ round trip/flush/commit của từng message. Đây là nút cổ chai riêng dù đã tái sử dụng channel. Có thể **publish theo batch** hoặc **asynchronous confirm**, nhưng phải xử lý message pending và thứ tự/định danh của từng confirm đúng cách.
+pays round-trip/flush/commit latency on every individual message—creating a separate bottleneck even when channels are reused. Use **batch confirms** or **asynchronous confirms**, tracking pending messages and confirmation correlation properly.
 
-*Publisher confirms* và *consumer ack* là hai giai đoạn khác nhau: confirm không chứng minh handler của consumer đã commit nghiệp vụ.
+*Publisher confirms* and *consumer acks* are separate stages: confirms never prove consumer business commits.
 
-## 4. Queue và binding không phải đối tượng tạo theo từng event
+## 4. Queues and Bindings Are Not Per-Event Objects
 
-Khi khai báo queue, RabbitMQ tạo metadata và các tài nguyên nội bộ; với quorum queue còn có replica/Raft state. Ở cluster, việc tạo/xóa queue liên tục có thể gây áp lực lên metadata store, management metrics, disk và replication, ngay cả khi queue rất ít message.
+Declaring a queue allocates metadata and internal resources; quorum queues also create replica/Raft state. Across a cluster, rapid creation/deletion pressures the metadata store, management metrics, disk, and replication—even when queues hold very few messages.
 
-### 4.1. Anti-pattern: queue độc nhất cho mỗi request
+### 4.1. Anti-Pattern: Unique Queue per Request
 
 ```java
 void publishBadRpc(Channel channel, String requestId, byte[] payload)
         throws Exception {
     String replyQueue = "reply." + requestId;
 
-    // Sai ở workload RPC cao: tạo queue mới mỗi request.
+    // Bad at high RPC rates: declares a fresh queue per request.
     channel.queueDeclare(replyQueue, false, false, true, null);
     channel.basicPublish(
         "", "orders.rpc.request", null, payload);
 
-    // Vẫn còn việc consume/delete replyQueue, tránh orphan queues.
+    // Still needs replyQueue consumption/deletion to avoid orphan queues.
 }
 ```
 
-Ngoài overhead, code còn có thể không gắn `replyTo`/correlation ID đúng và tạo queue không được dọn nếu request lỗi. Ví dụ là **anti-pattern**, không phải triển khai RPC hợp lệ hoàn chỉnh.
+Beyond overhead, this snippet omits `replyTo`/correlation IDs and leaks unconsumed queues on errors. It is strictly an **anti-pattern**, not a valid RPC implementation.
 
-Giả sử `500 request/giây` và mỗi request tạo một queue rồi xóa sau xử lý:
+At `500 requests/second` creating and deleting one queue per request:
 
 ```text
 500 queue declarations/s
 500 queue deletions/s
-= 30.000 queue create/delete cycles/phút
+= 30,000 queue create/delete cycles/minute
 
-Một ứng dụng chỉ cần một request queue cố định có thể đã đủ.
+When the app may only need one stable request queue.
 ```
 
-Đó là lý do nên chọn **queue ổn định** cho các dòng nghiệp vụ, và giải pháp reply có thể tái sử dụng, thay vì cấp một queue mới theo `orderId` hoặc `requestId`.
+Prefer **stable queues** for business flows and reusable reply patterns instead of allocating a queue per `orderId` or `requestId`.
 
-### 4.2. Khai báo queue trùng tên vẫn có chi phí
+### 4.2. Redeclaring an Identical Queue Still Costs Work
 
-Khai báo queue nhiều lần với **tên và toàn bộ thuộc tính tương đương** thường là **idempotent**: nếu queue đã tồn tại, broker không tạo lại một bản thứ hai. Tuy nhiên, mỗi `queueDeclare` vẫn là **thao tác RPC** đi tới broker, liên quan đến quyền truy cập/kiểm tra metadata và có độ trễ.
+Calling `queueDeclare` repeatedly with **identical name and arguments** is normally **idempotent**: if the queue already exists, the broker will not duplicate it. Still, every `queueDeclare` is a **network RPC** to the broker checking permissions and metadata, adding latency.
 
 ```java
-// Vẫn là anti-pattern nếu gọi trong mỗi HTTP request:
+// Still an anti-pattern if called on every HTTP request:
 channel.queueDeclare(
     "orders.created.q", true, false, false, arguments);
 channel.basicPublish("orders.events", "orders.created", null, body);
 ```
 
-Nếu queue đã tồn tại nhưng `durable`, `exclusive`, `autoDelete`, `x-queue-type` hoặc arguments khác không tương đương, broker có thể trả **`406 PRECONDITION_FAILED` và đóng channel**. Trên nhiều threads, việc liên tục redeclare dễ biến thay đổi topology thành sự cố runtime.
+If the queue already exists with non-equivalent `durable`, `exclusive`, `autoDelete`, `x-queue-type`, or arguments, the broker returns **`406 PRECONDITION_FAILED` and closes the channel**. Across threads, constant redeclaration turns any topology change into a runtime outage.
 
-**Khác nhau quan trọng:**
+**Key distinctions:**
 
-- `queueDeclare`: kiểm tra/tạo queue, tạo mới nếu chưa có; không dùng trong hot path.
-- `queueDeclarePassive`: xác minh queue tồn tại, **không tạo**; vẫn cần tương tác mạng, nếu không tồn tại có thể **đóng channel**.
-- `queueBind`: tạo/cập nhật binding; cũng không nên gọi mỗi publish.
-- `basicPublish`: chỉ định exchange/routing key; **không cần declare lại queue**.
+- `queueDeclare`: checks/creates queue if missing; keep off the hot path.
+- `queueDeclarePassive`: verifies existence **without creating**; still a network RPC, and **closes the channel** if missing.
+- `queueBind`: creates/updates bindings; keep off per-publish paths.
+- `basicPublish`: targets exchange/routing key; **never requires redeclaring queues**.
 
-### 4.3. Topology nên được quản lý khi nào?
+### 4.3. When Should Topology Be Managed?
 
-| Trường hợp | Khuyến nghị |
+| Case | Recommendation |
 | --- | --- |
-| Exchange/queue/binding nghiệp vụ ổn định | Khai báo khi deploy, application startup hoặc qua IaC/Operator |
-| Ứng dụng Spring AMQP | Khai báo `Queue`, `Exchange`, `Binding` như bean; `RabbitAdmin`/auto declaration xử lý lúc phù hợp |
-| Java Client trực tiếp | Startup initializer/topology provisioner dùng channel quản trị có kiểm soát, không gắn vào `publish()` |
-| Queue tạm cho một connection/subscription | Chỉ tạo khi session thật sự cần, ưu tiên server-named/exclusive/auto-delete và lifecycle rõ |
-| Per-tenant queues | Tạo khi **onboarding tenant**, có quota và cleanup, không mỗi message |
-| RPC reply | Ưu tiên Direct Reply-To nếu có thể mất reply, hoặc một reply queue tái sử dụng theo requester |
-| Delayed retry/DLQ | Cấu hình topology/policy ổn định, không tạo queue mới cho mỗi retry attempt |
-| Thay đổi queue type hoặc durability | Triển khai migration có kế hoạch, không chỉnh bằng redeclare trong request handler |
+| Stable business exchanges/queues/bindings | Declare at deploy, startup, or via IaC/Operator |
+| Spring AMQP applications | Define `Queue`, `Exchange`, `Binding` beans; let `RabbitAdmin`/auto-declaration run appropriately |
+| Direct Java Client | Startup initializer/provisioner on a controlled admin channel, never inside `publish()` |
+| Temporary queue per connection/subscription | Create only when a session truly needs it; prefer server-named/exclusive/auto-delete with clear lifecycle |
+| Per-tenant queues | Provision during **tenant onboarding** with quotas and cleanup, never per message |
+| RPC replies | Prefer Direct Reply-To if replies may be lost, or one reusable reply queue per requester |
+| Delayed retry/DLQ | Pre-configure stable topology/policies; never spawn new queues per retry attempt |
+| Changing queue type or durability | Run a planned migration; never mutate via redeclare in request handlers |
 
-**Queue có `durable=true` không có nghĩa tất cả message tự bền vững.** Phải kết hợp message persistence, publisher confirms và semantics queue phù hợp. Ngược lại, tạo hàng nghìn durable queues không tăng durability theo cách tuyến tính mà có thể tạo chi phí lớn cho metadata/queue process.
+**`durable=true` on a queue does not make every message automatically durable.** Combine it with persistent messages, publisher confirms, and matching queue semantics. Conversely, spawning thousands of durable queues does not multiply durability—it inflates metadata and queue-process overhead.
 
-## 5. Thiết kế topology ở giai đoạn khởi động
+## 5. Designing Topology at Startup
 
-### 5.1. Ví dụ khai báo một lần bằng Java Client
+### 5.1. One-Time Provisioning Example with Java Client
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -341,31 +341,31 @@ public final class OrdersTopology {
 }
 ```
 
-**Đây là bước startup/provisioning**, được thực hiện khi bootstrap của service hoặc deployment. Nếu RabbitMQ chưa sẵn sàng, dùng retry có kiểm soát ở startup, kèm timeout/log và chính sách rollback phù hợp. Không tự động reset queue hoặc xóa các queue đã có nếu gặp `406 PRECONDITION_FAILED`; phải điều tra configuration drift.
+**This is a startup/provisioning step**, run during service bootstrap or deployment. If RabbitMQ isn't ready yet, use bounded startup retries with timeouts, logging, and rollback policies. Never automatically delete and recreate existing queues on `406 PRECONDITION_FAILED`—investigate configuration drift.
 
-Trong môi trường nhiều service cùng sở hữu topology, nên phân định rõ **owner** để tránh hai version cùng lúc khai báo những thuộc tính khác nhau. RabbitMQ policies phù hợp cho nhiều thuộc tính vận hành thay đổi được; **không phải mọi thuộc tính queue đều có thể đổi online**.
+When multiple services interact with topology, assign clear **ownership** so two versions never declare conflicting arguments concurrently. RabbitMQ policies handle many mutable operational properties; **not all queue arguments can be changed online**.
 
-### 5.2. Không đồng nhất topology recovery với "declare mỗi message"
+### 5.2. Do Not Confuse Topology Recovery with "Declare Every Message"
 
-Java Client có topology recovery có thể khôi phục exchange/queue/binding/consumer sau network interruption. Spring `RabbitAdmin` cũng có khả năng redeclare infrastructure beans khi connection trở lại. Đây là **recovery event path**, không phải hot path.
+Java Client topology recovery restores exchanges/queues/bindings/consumers after network interruptions, and Spring's `RabbitAdmin` can redeclare infrastructure beans on reconnect. That is a **recovery event path**, not the hot path.
 
-- **Hợp lý:** topology được declaratively quản lý và khôi phục khi thật sự reconnect.
-- **Không hợp lý:** mỗi lần publish đều gọi `exchangeDeclare`, `queueDeclare`, `queueBind`.
-- **Nguy hiểm:** cả Java Client tự động topology recovery và một vòng custom recovery tự viết cùng tạo consumer/binding trùng hoặc đua nhau delete/redeclare.
+- **Healthy:** declarative topology managed once and restored only on actual reconnects.
+- **Wasteful:** calling `exchangeDeclare`, `queueDeclare`, and `queueBind` on every publish.
+- **Dangerous:** running Java Client automatic topology recovery alongside a custom reconnect loop that creates duplicate consumers/bindings or races on deletes/redeclares.
 
-Trường hợp queue exclusive/auto-delete có thể có race khi reconnect; ưu tiên server-generated names và theo dõi semantics lifecycle thay vì cố dùng một tên cố định cho queue được gắn với connection cũ.
+Exclusive/auto-delete queues can race during reconnects; prefer server-generated names and inspect lifecycle semantics rather than pinning fixed names to connection-scoped queues.
 
-## 6. Spring AMQP: dùng `CachingConnectionFactory` và `RabbitTemplate` đúng cách
+## 6. Spring AMQP: Using `CachingConnectionFactory` and `RabbitTemplate` Properly
 
-Spring AMQP có sẵn quản lý connection/channel. Thông thường Spring Boot auto-configure một `CachingConnectionFactory`; `RabbitTemplate` và listener container sử dụng cùng cơ chế này.
+Spring AMQP manages connections and channels out of the box. Spring Boot normally auto-configures a `CachingConnectionFactory` shared by `RabbitTemplate` and listener containers.
 
-`CachingConnectionFactory` với `CacheMode.CHANNEL` (thường là mặc định) tạo connection proxy dùng chung và **cache channel**. Khi `RabbitTemplate` hoàn thành một thao tác, channel được trả về cache phù hợp; ứng dụng không cần mở/đóng TCP socket thủ công.
+`CachingConnectionFactory` in `CacheMode.CHANNEL` (the typical default) maintains a shared connection proxy and **caches channels**. When `RabbitTemplate` finishes an operation, the channel returns to the cache; application code never manually opens/closes TCP sockets.
 
-### 6.1. Anti-pattern trong Spring: tạo factory/template trong từng request
+### 6.1. Spring Anti-Pattern: Creating Factory/Template per Request
 
 ```java
-// ANTI-PATTERN: không tạo CachingConnectionFactory/RabbitTemplate
-// bên trong mỗi HTTP request hoặc mỗi onMessage callback.
+// ANTI-PATTERN: never create CachingConnectionFactory/RabbitTemplate
+// inside an HTTP request or onMessage callback.
 public void handleBad(OrderEvent event) {
     CachingConnectionFactory cf =
         new CachingConnectionFactory("rmq.internal");
@@ -375,11 +375,11 @@ public void handleBad(OrderEvent event) {
 }
 ```
 
-Ngay cả khi `destroy()` giúp dọn tài nguyên, đoạn trên vẫn phá lợi ích cache. Nếu bỏ `destroy()` thì còn có thể **rò rỉ connection**, thread và socket.
+Even though `destroy()` cleans up, this defeats caching completely. Forgetting `destroy()` additionally **leaks connections**, threads, and sockets.
 
-Thay bằng các bean application-scoped do Spring quản lý.
+Inject Spring-managed application-scoped beans instead.
 
-### 6.2. Cấu hình Spring Boot tham khảo
+### 6.2. Reference Spring Boot Configuration
 
 ```yaml
 spring:
@@ -412,52 +412,52 @@ spring:
         prefetch: 50
 ```
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-- `cache.connection.mode: channel`: thường tái sử dụng một connection proxy cho những kênh làm việc, thay vì tạo connection tùy ý.
-- `cache.channel.size: 32`: số lượng **channel nhàn rỗi tối đa được giữ lại** theo cache. Không nhất thiết là hard cap khi `checkout-timeout` bằng `0`.
-- `cache.channel.checkout-timeout: 2s`: khi lớn hơn `0`, channel cache size trở thành giới hạn số channel có thể lấy trên connection; khi hết channel, thread đợi tối đa rồi có thể nhận `AmqpTimeoutException`.
-- `publisher-confirm-type: correlated`: hỗ trợ publisher confirm callback gắn với `CorrelationData`. Không có tác dụng "tự lưu và resend mọi message khi mạng chết".
-- `listener.simple.concurrency` và `max-concurrency`: tác động lên số consumer và số channel dài hạn. Không nâng cache size mà bỏ qua concurrency của consumer/publisher.
-- `prefetch: 50`: giới hạn số delivery chưa ack theo consumer, không tương đương số channel.
-- Các ví dụ dùng port **5672 cho lab/private network**; production nên dùng TLS và kiểm tra CA/hostname, secrets và chính sách truy cập.
+- `cache.connection.mode: channel`: typically reuses one connection proxy for working channels rather than spawning arbitrary connections.
+- `cache.channel.size: 32`: maximum **idle cached channels retained**. Not a hard concurrency cap when `checkout-timeout` is `0`.
+- `cache.channel.checkout-timeout: 2s`: when `> 0`, `channel.size` becomes a hard checkout limit on the connection; once exhausted, callers wait up to the timeout and then receive `AmqpTimeoutException`.
+- `publisher-confirm-type: correlated`: enables confirm callbacks paired with `CorrelationData`. Does not "auto-persist and resend every message if the network drops".
+- `listener.simple.concurrency` and `max-concurrency`: drive consumer count and long-lived channels. Do not size channel cache without counting consumer + publisher concurrency.
+- `prefetch: 50`: caps unacked deliveries per consumer, distinct from channel count.
+- Examples use port **5672 for lab/private networks**; production should enforce TLS with CA/hostname checks, secret-managed credentials, and strict access policies.
 
-**Lưu ý version:** cách diễn giải và các thuộc tính cache dựa theo tài liệu Spring AMQP/Spring Boot hiện hành; cần xác minh bảng properties của release đang chạy.
+**Version note:** property behavior reflects current Spring AMQP/Boot docs; check exact property tables for your target release.
 
-### 6.3. `cache.channel.size` có phải là pool size không?
+### 6.3. Is `cache.channel.size` a Pool Size?
 
-**Khi `checkout-timeout = 0`:** `channelCacheSize` chủ yếu là số **idle channels được giữ**, khi số threads hoạt động lớn hơn cache thì factory vẫn có thể mở thêm channel; channel dư sẽ bị đóng khi trả về. Do đó chỉ tăng cache size nếu đang có churn đáng kể do nhu cầu đồng thời.
+**When `checkout-timeout = 0`:** `channelCacheSize` primarily bounds **idle channels kept in cache**; when active threads exceed it, the factory opens additional channels and closes excess ones upon return. Raise cache size only if high concurrent bursts cause significant channel churn.
 
-**Khi `checkout-timeout > 0`:** `channelCacheSize` trở thành **giới hạn checkout** cho channel trên connection; thread có thể phải đợi hoặc timeout. Đây là cách tạo back-pressure với channel resources nhưng có thể khiến application request latency tăng.
+**When `checkout-timeout > 0`:** `channelCacheSize` becomes a **hard checkout cap** on the connection; excess callers wait or time out. This applies backpressure on channel usage at the risk of raising request latency.
 
-Ví dụ:
+Example:
 
 ```text
 cache.channel.size = 32
 checkout-timeout = 2s
 
-Consumer đang giữ 20 channels hoạt động
-Publisher đang giữ 10 channels
-Tổng 30 đang sử dụng, còn khoảng 2 slots checkout
+Consumers hold 20 active channels
+Publishers hold 10 channels
+Total 30 in use, ~2 checkout slots left
 
-Nếu 20 HTTP threads đồng loạt publish:
-    18 threads có thể chờ channel sẵn sàng
-    >2s không có channel: có thể lỗi AmqpTimeoutException
+If 20 HTTP threads publish simultaneously:
+    18 threads wait for a free channel
+    >2s without a slot: AmqpTimeoutException may be thrown
 ```
 
-Đây là mô hình đơn giản để tư duy; thực tế còn channel transactional/non-transactional caches và connection riêng. **Đừng gán số cache quá thấp** rồi kết luận RabbitMQ throughput kém. Trên hệ thống nhiều publishers, đánh giá số concurrent callers, thời gian mượn channel, pending confirms và listener count.
+This simplified mental model omits separate transactional/non-transactional caches and separate connections. **Never set cache size tiny** and conclude RabbitMQ throughput is slow. On busy publishers, account for concurrent callers, channel checkout duration, pending confirms, and listener counts.
 
-### 6.4. `CacheMode.CONNECTION` không phải cờ "tăng hiệu năng" mặc định
+### 6.4. `CacheMode.CONNECTION` Is Not a Default "Speed Flag"
 
-Spring AMQP cho phép `CacheMode.CONNECTION` để cache cả connection. Nhưng:
+Spring AMQP offers `CacheMode.CONNECTION` to cache connections as well. However:
 
-- `connectionCacheSize` là số **idle connections** được cache, **không tự giới hạn số connection tổng**; muốn giới hạn cần `connectionLimit` và checkout timeout phù hợp.
-- Connection mode hữu ích khi phải phân tán connections lên nhiều cluster nodes hoặc các nhu cầu riêng khác, **không nên bật chỉ vì thấy nhiều messages**.
-- **Automatic declaration qua `RabbitAdmin` không được hỗ trợ với `CacheMode.CONNECTION`** trong cơ chế Spring AMQP nêu tại tài liệu. Nếu topology beans dựa vào auto declaration, thay mode thiếu kiểm tra có thể khiến queue/binding không được khai báo.
+- `connectionCacheSize` caps **idle cached connections**, **not total open connections**; bounding total requires `connectionLimit` and checkout timeout.
+- Connection mode helps when spreading connections across cluster nodes or isolating workloads—**never enable it merely because message volume is high**.
+- **Automatic declarations via `RabbitAdmin` are not supported with `CacheMode.CONNECTION`** as documented in Spring AMQP. Switching modes carelessly on apps relying on auto-declaration can leave queues/bindings undeclared.
 
-Với phần lớn Spring Boot app, **dùng mặc định `CHANNEL` và đo** trước khi thay.
+For most Spring Boot apps, **stick to the default `CHANNEL` mode and measure** before changing.
 
-### 6.5. Spring Bean topology và publisher
+### 6.5. Spring Bean Topology and Publisher
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -497,7 +497,7 @@ class OrdersEventPublisher {
     private final RabbitTemplate template;
 
     OrdersEventPublisher(RabbitTemplate template) {
-        this.template = template;  // dùng bean/caching factory của Spring
+        this.template = template;  // uses Spring's bean / caching factory
     }
 
     void publish(byte[] jsonEvent) {
@@ -507,75 +507,75 @@ class OrdersEventPublisher {
 }
 ```
 
-**Ở đây topology beans chỉ được định nghĩa một lần**, còn `publish()` chỉ thực hiện gửi. `RabbitTemplate` là singleton do Spring quản lý; khâu mượn/trả channel không do từng handler tự xây dựng. Ví dụ chưa trình bày confirm callback/tracking, schema JSON, TLS và outbox; các thành phần đó phải được bổ sung khi nghiệp vụ yêu cầu delivery bền vững và deduplication.
+**Here topology beans are defined once**, while `publish()` only sends. `RabbitTemplate` is a Spring-managed singleton; handlers never manually borrow/return channels. This snippet omits confirm callbacks, JSON schemas, TLS, and outbox—add those when business contracts need durable delivery and deduplication.
 
-### 6.6. Chia sẻ `RabbitTemplate` an toàn khác với chia sẻ `Channel`
+### 6.6. Safe `RabbitTemplate` Sharing vs. Unsafe `Channel` Sharing
 
-Có thể inject/reuse `RabbitTemplate` vào nhiều service/threads vì template sử dụng connection factory, quản lý channel cho các operation. **Không suy luận** rằng ta cũng có thể giữ một `com.rabbitmq.client.Channel` static rồi cho tất cả threads cùng gọi `basicPublish`. Đó là hai cơ chế sở hữu tài nguyên hoàn toàn khác nhau.
+`RabbitTemplate` can be injected and shared safely across services/threads because it leases and returns channels per operation via the connection factory. **Never infer** that you can store a static `com.rabbitmq.client.Channel` and let threads call `basicPublish` concurrently—those are completely different resource ownership models.
 
-Nếu ứng dụng bypass framework và tự gọi `connection.createChannel()` từ `CachingConnectionFactory`, nó phải **trả channel đúng cách**, thường qua `close()` (logical close vào cache khi thích hợp). Nếu không, sẽ có leak hoặc checkout timeout.
+If app code bypasses the template and calls `connection.createChannel()` on a `CachingConnectionFactory`, it must **return the channel properly** via `close()` (a logical return to cache when applicable), or else leak channels and trigger checkout timeouts.
 
-## 7. Consumer: giữ subscription lâu dài và xử lý back-pressure
+## 7. Consumers: Keep Subscriptions Long-Lived and Handle Backpressure
 
-Listener AMQP thường có một hoặc nhiều consumer dài hạn, mỗi consumer liên hệ với channel theo cơ chế listener container. Không nên `basicConsume` → xử lý một message → `basicCancel` → subscribe lại lặp liên tục.
+AMQP listeners normally maintain long-lived consumers tied to channels managed by listener containers. Never run `basicConsume` → process 1 message → `basicCancel` → resubscribe in a loop.
 
-### 7.1. Mẫu Java consumer có channel dài hạn
+### 7.1. Long-Lived Java Consumer Channel Pattern
 
 ```java
 Connection connection = factory.newConnection("orders-consumer");
 Channel channel = connection.createChannel();
 
-channel.basicQos(50);  // prefetch; không phải số queue/channel
+channel.basicQos(50);  // prefetch; not queue/channel count
 
 channel.basicConsume("orders.created.q", false,
     (consumerTag, delivery) -> {
         long tag = delivery.getEnvelope().getDeliveryTag();
 
         try {
-            // processOnceByEventId phải idempotent và commit thành công
+            // processOnceByEventId must be idempotent and commit cleanly
             orderService.processOnceByEventId(delivery.getBody());
             channel.basicAck(tag, false);
         } catch (Exception failure) {
-            // Chỉ phù hợp nếu đã cấu hình DLX/retry.
-            // Nếu không có DLX, requeue=false có thể làm mất message.
+            // Valid only if DLX/retry is configured.
+            // Without a DLX, requeue=false can drop the message.
             channel.basicNack(tag, false, false);
         }
     },
     consumerTag -> { /* cancellation callback */ });
 
-// Đừng đóng channel/connection ngay sau basicConsume.
-// Giữ chúng tới khi application shutdown, để consumer tiếp tục nhận.
+// Never close channel/connection right after basicConsume.
+// Keep them alive until shutdown so the consumer continues receiving.
 ```
 
-Đoạn trên minh họa **lifecycle**, không phải lớp Java biên dịch độc lập; biến `factory` và `orderService` do ứng dụng cung cấp. Đảm bảo ack trên đúng channel/tag, xử lý failure có retry/DLQ/giới hạn attempts và chỉ cleanup resources khi shutdown hoặc recovery được thực hiện có kiểm soát.
+This illustrates **lifecycle**, not a standalone compilable class; `factory` and `orderService` come from the app. Always ACK on the receiving channel/tag, handle failures with bounded retries/DLQ, and close resources cleanly during controlled shutdown or recovery.
 
-### 7.2. Concurrency tăng thì channel count tăng có hợp lý không?
+### 7.2. Does Higher Concurrency Legitimately Mean More Channels?
 
-Có. Ví dụ Spring listener cấu hình 8 consumers, mỗi consumer có thể chiếm một channel lâu dài. Khi tăng thành 32 consumers:
+Yes. A Spring listener configured for 8 consumers typically holds 8 long-lived channels. Scaling to 32 consumers:
 
-- **Số channels đang mở tăng** là kỳ vọng hợp lý.
-- **Channel open/close rate** không nên liên tục tăng cùng số message khi system đã ổn định.
-- Nếu queue/backend vẫn chỉ xử lý 1.000 ack/s, thêm channels/consumers có thể không tăng throughput mà chỉ gây overhead và DB contention.
+- **Higher open channel count** is expected.
+- **Channel open/close churn** should still remain near zero once steady.
+- If the queue/backend still maxes out at 1,000 ACKs/s, extra channels/consumers add overhead and DB contention without raising throughput.
 
-Đừng tối ưu chỉ số "số channel càng thấp càng tốt" mà bỏ qua throughput và latency. Đích là **số tài nguyên ổn định, có giới hạn, phù hợp concurrency**, không phải tuyệt đối chỉ có một channel.
+Do not obsess over "minimizing channel count" at the expense of throughput and latency. Aim for a **stable, bounded resource count matching concurrency**, not an artificial single channel.
 
-## 8. RPC và reply queue: ngoại lệ cần thiết kế đúng
+## 8. RPC and Reply Queues: An Exception That Needs Proper Design
 
-RPC qua RabbitMQ thường có request queue ổn định và cơ chế đưa reply về requester. Anti-pattern truyền thống là **mỗi request tạo một exclusive auto-delete reply queue**, sau đó hủy nó; metadata churn có thể lớn hơn cả xử lý reply.
+AMQP RPC usually pairs a stable request queue with a reply path back to the requester. The classic anti-pattern is **declaring an exclusive auto-delete reply queue per request** and tearing it down immediately; metadata churn can exceed the cost of the RPC itself.
 
-### 8.1. Ba lựa chọn reply
+### 8.1. Three Reply Options
 
-| Cách triển khai | Chi phí quản trị | Độ tin cậy reply | Khi phù hợp |
+| Approach | Admin Overhead | Reply Reliability | When Appropriate |
 | --- | --- | --- | --- |
-| **Một reply queue mới/request** | **Cao**; create/delete liên tục | Có queue thật nhưng rất ngắn hạn, vẫn có race/cleanup | Chỉ cho những tình huống đặc biệt; tránh hot path lớn |
-| **Một reply queue tái sử dụng/requester instance** | Thấp hơn; khai báo khi startup | Có thể buffer, lựa chọn durable/non-durable theo yêu cầu | RPC cần reply bền hơn hoặc lưu nếu requester tạm offline |
-| **Direct Reply-To (`amq.rabbitmq.reply-to`)** | Không tạo queue metadata, không có queue process/disk buffer | **At-most-once replies**: requester mất kết nối thì reply có thể mất | RPC tốc độ cao khi client chịu được timeout và retry |
+| **New reply queue per request** | **High**; constant create/delete | Real queue, short-lived, race/cleanup risk | Rare special cases; avoid on high-rate hot paths |
+| **Reusable reply queue per requester instance** | Lower; declared at startup | Can buffer; durable/non-durable as needed | RPC needing buffered replies or surviving brief requester disconnects |
+| **Direct Reply-To (`amq.rabbitmq.reply-to`)** | Zero queue metadata, zero queue process/disk buffer | **At-most-once replies**: requester disconnect loses reply | High-speed RPC where clients tolerate timeouts and retries |
 
-**Direct Reply-To không tạo queue bền**. RabbitMQ mô tả nó là đường phản hồi ảo, không có buffer và không giữ reply khi requester disconnect. Không dùng khi business contract cần lưu reply đến khi nhận thành công.
+**Direct Reply-To does not create a durable queue.** RabbitMQ implements it as an unbuffered virtual reply mechanism that discards replies if the requester disconnects. Never use it when business contracts require persisting replies until confirmed receipt.
 
-### 8.2. Spring `RabbitTemplate` hỗ trợ Direct Reply-To
+### 8.2. Spring `RabbitTemplate` Support for Direct Reply-To
 
-Spring AMQP dùng Direct Reply-To theo mặc định khi RabbitMQ hỗ trợ và không cấu hình reply queue riêng. `RabbitTemplate.convertSendAndReceive(...)` xử lý correlation và listener cho reply phù hợp; framework có thể tái sử dụng `DirectReplyToMessageListenerContainer`.
+Spring AMQP uses Direct Reply-To by default when supported by RabbitMQ and no explicit reply queue is set. `RabbitTemplate.convertSendAndReceive(...)` manages correlation and reply listening, reusing `DirectReplyToMessageListenerContainer`.
 
 ```java
 @Service
@@ -593,204 +593,204 @@ class PricingRpcClient {
 }
 ```
 
-Ví dụ là lược đồ minh họa: phải cấu hình exchange/queue/binding, message conversion, timeout và xử lý kết quả `null` hoặc exception. Không tạo `RabbitTemplate`, connection và reply queue mới trong `calculatePrice()`.
+This is an illustrative outline: configure exchanges/queues/bindings, message conversion, timeouts, and `null`/exception handling. Never allocate `RabbitTemplate`, connections, or reply queues inside `calculatePrice()`.
 
-### 8.3. RPC không tự đảm bảo exactly-once
+### 8.3. RPC Does Not Automatically Guarantee Exactly-Once
 
-Nếu requester timeout sau khi service đích đã tính xong nhưng reply thất lạc, việc retry request có thể xử lý nghiệp vụ **hai lần**. Phải dùng:
+If a requester times out after the responder already computed the result (reply lost in transit), retrying the RPC can execute business logic **twice**. Pair RPC with:
 
-- `correlationId`/request ID ổn định.
-- Idempotency key và dedup state ở responder.
-- Timeout/retry có backoff và giới hạn.
-- Nếu reply phải được giữ bền, chọn reply queue có lifecycle rõ ràng thay vì Direct Reply-To.
-- Với tác vụ dài, cân nhắc **async command + completion event** hơn là giữ RPC synchronous qua broker.
+- Stable `correlationId` / request ID.
+- Responder-side idempotency keys and deduplication state.
+- Bounded timeouts and retries with backoff.
+- A lifecycle-managed reply queue rather than Direct Reply-To if replies must be buffered durably.
+- For long-running tasks, **async commands + completion events** instead of synchronous broker RPC.
 
-**Tối ưu metadata churn không được đánh đổi mất dữ liệu nghiệp vụ ngoài mong đợi.**
+**Eliminating metadata churn must never sacrifice business correctness.**
 
-## 9. Kết nối, channel và queue ảnh hưởng tới capacity thế nào?
+## 9. How Connections, Channels, and Queues Impact Capacity
 
-### 9.1. Chi phí không chỉ tính bằng số message
+### 9.1. Costs Go Beyond Message Count
 
-| Anti-pattern | Tài nguyên tăng | Dấu hiệu |
+| Anti-Pattern | Resource Burdened | Symptoms |
 | --- | --- | --- |
-| `newConnection()` mỗi message | TLS/TCP handshake, socket/FD, heartbeat, connection processes, CPU | Connections opened/closed liên tục; nhiều TIME_WAIT |
-| `createChannel()` mỗi message | Channel RPC/ID/state, metadata/metrics, CPU | Channel churn cao dù active channels ít |
-| `queueDeclare()` mới mỗi message | Metadata store, queue processes, disk/replica state, queue metrics | Queue count/queue churn tăng, startup/recovery chậm |
-| `queueBind()/queueUnbind()` mỗi message | Routing topology changes, metadata propagation | Bindings thay đổi liên tục, routing latency bất thường |
-| `basicConsume()/basicCancel()` mỗi message | Consumer registration, messages redelivered, channel work | Consumer churn và redeliveries |
-| `waitForConfirmsOrDie()` mỗi message | Một lượt chờ confirm/latency cho từng message | Throughput thấp dù connection/channels ổn |
-| Một `Channel` static shared cho mọi threads | Race frames, publish confirm correlations, channel exceptions | Protocol error, connection closure, messages ambiguous |
+| `newConnection()` per message | TLS/TCP handshakes, sockets/FDs, heartbeats, connection processes, CPU | Constant connections opened/closed; high `TIME_WAIT` |
+| `createChannel()` per message | Channel RPC/ID/state, metadata/metrics, CPU | High channel churn despite few active channels |
+| `queueDeclare()` new queue per message | Metadata store, queue processes, disk/replica state, queue metrics | Queue count/churn climbing, slow startup/recovery |
+| `queueBind()/queueUnbind()` per message | Routing topology mutations, metadata propagation | Constant binding churn, erratic routing latency |
+| `basicConsume()/basicCancel()` per message | Consumer registrations, redeliveries, channel work | Consumer churn and redeliveries |
+| `waitForConfirmsOrDie()` per message | Confirm round-trip stall on every message | Low throughput despite healthy connections/channels |
+| One static `Channel` shared across threads | Interleaved frames, scrambled confirm correlations, channel errors | Protocol errors, dropped connections, ambiguous messages |
 
-Thí nghiệm giả định ứng dụng publish `1.000 msg/s` trong 10 phút:
+Hypothetical calculation for an app publishing `1,000 msg/s` over 10 minutes:
 
 ```text
-Thông lượng  = 1.000 × 600 = 600.000 message
+Total volume = 1,000 × 600 = 600,000 messages
 
-Cách A: connection + channel mới mỗi publish:
-    ≈ 600.000 connection handshakes
-    ≈ 600.000 channel opens
-    ≈ 600.000 connection/channel closes
+Approach A: new connection + channel per publish:
+    ≈ 600,000 connection handshakes
+    ≈ 600,000 channel opens
+    ≈ 600,000 connection/channel closes
 
-Cách B: 1 connection dài hạn + 8 publisher workers/channels:
-    ≈ 1 connection establish (nếu không sự cố)
-    ≈ 8 channel opens lúc startup
-    600.000 basic.publish trên các channels đang mở
+Approach B: 1 long-lived connection + 8 publisher workers/channels:
+    ≈ 1 connection establish (barring incidents)
+    ≈ 8 channel opens at startup
+    600,000 basic.publish calls across open channels
 
-Cách C: 1 connection + CachingConnectionFactory:
-    channels được mở theo concurrency khi cần và trả về cache;
-    churn sau warm-up thấp nếu cache đủ.
+Approach C: 1 connection + CachingConnectionFactory:
+    channels open per concurrency demand and return to cache;
+    post-warmup churn stays low if cache size fits.
 ```
 
-**Đây là so sánh số thao tác**, không phải phép tính tiết kiệm CPU/ms tuyệt đối. Sự cải thiện phụ thuộc TLS, broker node, round-trip latency, connection factory và load. Hãy đo bằng test tương đương trước khi quyết định pool/cache settings.
+**This compares operation counts**, not absolute CPU/millisecond savings. Exact improvements depend on TLS, broker hardware, RTT, connection factory, and load. Measure with comparable tests before locking pool/cache sizes.
 
-### 9.2. Đừng biến cache thành unbounded resource leak
+### 9.2. Do Not Turn a Cache into an Unbounded Leak
 
-Tái sử dụng cần đi kèm **giới hạn và ownership**:
+Reuse requires **limits and clear ownership**:
 
-- Mỗi worker có channel riêng, đóng khi worker kết thúc/shutdown hoặc recovery theo thư viện.
-- Pool size dựa trên **concurrent usage thực** và giới hạn node, không dựa vào tổng message/ngày.
-- Các listener container giữ channel lâu dài; nếu cùng connection factory có hard checkout limit, cần tính cả channel đang bị listener giữ.
-- Khi ứng dụng tăng replica/pod, mỗi replica có connection và channel riêng: `total ≈ pods × resources_per_pod`.
-- Theo dõi connection/channel leak: **open count tăng nhưng close count không theo** khi không có thêm concurrency.
-- Không dùng một pool không giới hạn chỉ để che lỗi không đóng channels hoặc publisher confirmations không bao giờ hoàn tất.
+- Give each worker a dedicated channel closed at worker teardown/shutdown or library recovery.
+- Size pools from **actual concurrent usage** and node limits, never daily message totals.
+- Listener containers hold long-lived channels; if sharing a connection factory with a hard checkout limit, include listener-held channels in the budget.
+- Scaling pods multiplies per-pod resources: `total ≈ pods × resources_per_pod`.
+- Watch for leaks: **open count rising without matching close count** while concurrency hasn't grown.
+- Never use an unbounded pool just to mask unclosed channels or stalled publisher confirms.
 
-Một hệ thống cần 200 concurrent consumers có thể cần nhiều channels; mục tiêu là **ổn định và phù hợp**, không cố ép về 10 channels.
+A system needing 200 concurrent consumers legitimately needs hundreds of channels; the goal is **stable and right-sized**, not forcing everything onto 10 channels.
 
-## 10. Giám sát connection/channel/queue churn và phát hiện leak
+## 10. Monitoring Connection/Channel/Queue Churn and Leaks
 
-RabbitMQ Management UI hiển thị **rate mở/đóng connections/channels** (churn) và số tài nguyên hiện có. RabbitMQ Prometheus exporter cũng có metrics theo phiên bản để theo dõi churn; nên kiểm tra endpoint thực tế trước khi chép tên metric vào alert.
+RabbitMQ Management UI displays **open/close rates** (churn) alongside active totals. RabbitMQ's Prometheus exporter also exposes churn metrics by version—inspect your live endpoint before pasting metric names into alerts.
 
-### 10.1. Nhìn số lượng và tốc độ cùng nhau
+### 10.1. Read Counts and Rates Together
 
-| Nhóm | Chỉ số | Cách diễn giải |
+| Group | Metrics | Interpretation |
 | --- | --- | --- |
-| Connection count | Active connections per node/vhost/app | Tăng theo pod/consumer deployment có thể bình thường |
-| **Connection churn** | Opened connections/s, closed connections/s | Cả hai đều cao trong lúc count ổn định → short-lived connections |
-| Channel count | Open channels/connection, per app | Tăng theo concurrency là hợp lý |
-| **Channel churn** | Opened channels/s, closed channels/s | Cả hai cao mỗi lúc publish → tạo channel theo message |
-| Queue count | Số queue theo vhost/type, metadata changes | Tăng tương ứng user/tenant thực có thể hợp lý; tăng theo request ID là bất thường |
-| Consumer count/churn | Active consumers, subscribe/cancel rate | Consumer lifecycle per message, retry/reconnect loop |
-| Node resource | CPU, Erlang processes, RAM, disk, FD, alarms | Churn gây áp lực thật lên broker tới mức nào |
-| Business | Publish confirm latency/nack, consumer ack/s, p95 request latency | Tối ưu có giúp nghiệp vụ không |
+| Connection count | Active connections per node/vhost/app | Step increases during pod/consumer rollouts are normal |
+| **Connection churn** | Connections opened/s, closed/s | Both high while active count stays flat → short-lived connections |
+| Channel count | Open channels/connection, per app | Scaling with concurrency is expected |
+| **Channel churn** | Channels opened/s, closed/s | Both high during publishing → per-message channel creation |
+| Queue count | Queues per vhost/type, metadata rate | Scaling with real users/tenants may fit; scaling with request IDs is abnormal |
+| Consumer count/churn | Active consumers, subscribe/cancel rates | Per-message consumer lifecycles or reconnect loops |
+| Node resources | CPU, Erlang processes, RAM, disk, FDs, alarms | How heavily churn strains the broker |
+| Business | Publish confirm latency/nack, consumer ack/s, p95 request latency | Whether optimization actually helps the business |
 
-**Điểm cần phân biệt:**
+**Key distinctions:**
 
-- **High churn:** opened/s và closed/s cùng cao, active count có thể thấp.
-- **Leak:** opened/s cao hơn closed/s kéo dài, active count tiếp tục tăng.
-- **Normal scale-up:** active connections tăng một lần theo số pods mới rồi ổn định; không phải lỗi.
+- **High churn:** opened/s and closed/s are both high while active count stays low.
+- **Leak:** opened/s persistently exceeds closed/s and active count climbs steadily.
+- **Normal scale-up:** active connections step up once with new pods and stabilize; not an error.
 
-Tài liệu RabbitMQ xem mức **trên khoảng 100 connection hoặc channel open/close operations mỗi giây kéo dài** là dấu hiệu thường đáng điều tra, **không phải ngưỡng toàn cầu bắt buộc**. Ứng dụng tạo 1.000 messages/s nhưng cũng 1.000 connections/s rất đáng nghi.
+RabbitMQ documentation treats **sustained rates above ~100 connection or channel open/close operations per second** as worth investigating—**not a rigid universal threshold**. An app sending 1,000 messages/s while opening 1,000 connections/s is immediately suspect.
 
-### 10.2. Các lệnh kiểm tra read-only
+### 10.2. Read-Only Diagnostic Commands
 
 ```bash
-# Trạng thái node, FD/memory/disk resource limits
+# Node status, FD/memory/disk resource limits
 rabbitmq-diagnostics -n rabbit@rmq-a status
 rabbitmq-diagnostics -n rabbit@rmq-a alarms
 
-# Liệt kê connection trên node; xem name để định danh client
+# List connections on node; inspect name to identify client
 rabbitmqctl -n rabbit@rmq-a list_connections \
   name user vhost state channels
 
-# Đếm channel và unacked theo channel để tìm concentration
+# Count channels and unacked per channel to spot concentration
 rabbitmqctl -n rabbit@rmq-a list_channels \
   connection number consumer_count messages_unacknowledged
 
-# Queue count/state (vhost ứng dụng)
+# Queue counts/states (application vhost)
 rabbitmqctl -n rabbit@rmq-a -p orders-prod list_queues \
   name type durable auto_delete consumers messages_ready
 
-# Liệt kê consumers dài hạn trong vhost
+# List long-lived consumers in vhost
 rabbitmqctl -n rabbit@rmq-a -p orders-prod list_consumers
 ```
 
-CLI snapshots **không cho biết rate mở/đóng theo thời gian** nếu không có sampling lịch sử. Dùng Management charts hoặc Prometheus time series, phân tích theo **client-provided connection name** và thời điểm deploy để tìm ứng dụng gây churn.
+CLI snapshots **do not show open/close rates over time** unless sampled repeatedly. Use Management charts or Prometheus time series, slicing by **client-provided connection name** and deploy timestamps to pinpoint churning apps.
 
-### 10.3. Định danh connection để khoanh vùng
+### 10.3. Naming Connections for Isolation
 
-RabbitMQ Java Client hỗ trợ **client-provided connection name**. Thay vì tên chung chung, đặt tên mô tả service/instance/role:
+RabbitMQ Java Client supports **client-provided connection names**. Use descriptive service/instance/role identifiers instead of generic defaults:
 
 ```java
 Connection connection = factory.newConnection(
     "orders-api-publisher/instance-3");
 ```
 
-Không đưa password, token hoặc dữ liệu người dùng nhạy cảm vào connection name vì tên này có thể xuất hiện trong management/logs. Khi deploy Kubernetes, có thể kết hợp service name và pod identifier đã được lọc an toàn.
+Never place passwords, tokens, or sensitive user data in connection names because they appear in management UIs and logs. On Kubernetes, combine service name with a sanitized pod identifier.
 
-### 10.4. Cảnh báo nên dùng khi vận hành
+### 10.4. Operational Alerts to Configure
 
-- `connection_open_rate` hoặc `channel_open_rate` tăng kéo dài **cùng** close rate cao, nhất là sau deployment mới.
-- `channel_count` tăng đều trong khi số worker/consumer ổn định → nghi leak.
-- `queue_count` tăng tương ứng request rate và không giảm sau TTL/cleanup → queue-per-request.
-- `CPU` và `FD` cao nhưng business messages/s không tăng → overhead thay vì throughput.
-- `AmqpTimeoutException` khi mượn channel tăng → xem hard checkout limit, long-held channels, pending confirms, leak.
-- `PRECONDITION_FAILED 406` sau thay đổi topology → kiểm tra queue equivalence, không tự động recreate hàng loạt.
+- Sustained spikes in `connection_open_rate` or `channel_open_rate` **paired with** high close rates, especially post-deploy.
+- Steadily climbing `channel_count` while worker/consumer counts stay flat → suspected leak.
+- `queue_count` tracking request rate without dropping after TTL/cleanup → queue-per-request pattern.
+- High `CPU` and `FDs` without rising business messages/s → protocol overhead instead of useful work.
+- Rising `AmqpTimeoutException` on channel checkout → check hard checkout limits, long-held channels, pending confirms, or leaks.
+- `PRECONDITION_FAILED 406` after topology updates → inspect queue equivalence rather than auto-recreating queues.
 
-Metric/label names cụ thể cần được lấy từ exporter/version và dashboard đang chạy; không gắn nhãn "RabbitMQ down" chỉ vì một bảng thống kê mất dữ liệu.
+Verify exact metric/label names from your running exporter and dashboards; never mark "RabbitMQ down" just because one chart panel lost data.
 
-## 11. Kịch bản điều tra: ứng dụng chậm bất thường dù broker còn nhiều CPU
+## 11. Investigation Scenario: App Unusually Slow Despite Idle Broker CPU
 
-### 11.1. Triệu chứng
+### 11.1. Symptoms
 
-Ứng dụng Spring/Java gửi `2.000 message/s`; latency p95 tăng đột ngột sau deploy. Broker Management UI thấy:
+A Spring/Java app sends `2,000 messages/s`; p95 latency spikes after a release. Broker Management UI shows:
 
 ```text
-connections opened/s ≈ 2.000
-connections closed/s ≈ 2.000
+connections opened/s ≈ 2,000
+connections closed/s ≈ 2,000
 active connections   ≈ 5–20
-channel opened/s     ≈ 2.000
+channel opened/s     ≈ 2,000
 queue count          ≈ 20
 ```
 
-**Giả thuyết mạnh:** mỗi lần gửi tạo connection/channel mới. Active count nhỏ **không** có nghĩa không có vấn đề, bởi churn cao gây overhead liên tục.
+**Strong hypothesis:** every publish opens a fresh connection and channel. Low active counts **do not** mean healthy pooling—high churn drives constant handshake overhead.
 
-### 11.2. Quy trình chẩn đoán
+### 11.2. Diagnostic Steps
 
-1. Xác định đúng instance/service theo connection names, thời điểm triển khai và vhost.
-2. Tìm `new ConnectionFactory(...)`, `newConnection()`, `createChannel()`, `new RabbitTemplate(...)` trong request/message handlers.
-3. Kiểm tra profile Java: TLS handshakes, socket creation, thread count, connection exceptions, GC.
-4. Đối chiếu publisher confirm mode; có đang chờ confirm **từng message** không?
-5. Chuyển connection factory và template thành singleton application bean hoặc worker resources; dùng channel cache/pool/thread ownership.
-6. Giữ nguyên workload để benchmark trước/sau, so sánh open/close rates, memory/FD, throughput và p95 latency.
-7. Kiểm tra publisher confirms, redelivery và idempotency trước khi tuyên bố thay đổi an toàn.
+1. Pinpoint the offending service/instance via connection names, deploy timestamps, and vhost.
+2. Search request/message handlers for `new ConnectionFactory(...)`, `newConnection()`, `createChannel()`, and `new RabbitTemplate(...)`.
+3. Profile Java: TLS handshakes, socket allocations, thread counts, connection exceptions, and GC.
+4. Check publisher confirm mode: is code blocking on confirms **per message**?
+5. Convert connection factories and templates into application singleton beans or worker-scoped resources using channel caching/pooling/thread ownership.
+6. Benchmark before/after under identical workload, comparing open/close rates, memory/FD, throughput, and p95 latency.
+7. Verify publisher confirms, redeliveries, and idempotency before signing off on safety.
 
-### 11.3. Trường hợp channel churn nhưng connection churn thấp
+### 11.3. High Channel Churn with Low Connection Churn
 
-Nếu:
+If metrics show:
 
 ```text
 connections opened/s ≈ 0
-channels opened/s    ≈ 5.000
-channels closed/s    ≈ 5.000
+channels opened/s    ≈ 5,000
+channels closed/s    ≈ 5,000
 ```
 
-khả năng cao publisher đã tái sử dụng connection nhưng vẫn **mở channel mỗi publish**, hoặc Spring channel cache quá nhỏ so với concurrency/pending confirms. Tìm `connection.createChannel()` trong loop, cấu hình `channelCacheSize`/`checkoutTimeout` và số active publishers.
+the publisher likely reuses a connection yet **opens a channel per publish**, or Spring's channel cache is undersized for concurrency/pending confirms. Hunt down `connection.createChannel()` inside loops, check `channelCacheSize`/`checkoutTimeout`, and verify active publisher counts.
 
-### 11.4. Trường hợp queue count tăng nhanh
+### 11.4. Rapidly Rising Queue Count
 
-Nếu tên queue có `reply.<UUID>` hoặc `orders.<requestId>`, xem có code `queueDeclare` trong mỗi request/RPC không. Giải pháp:
+If queue names look like `reply.<UUID>` or `orders.<requestId>`, check for `queueDeclare` inside per-request or RPC paths. Fixes:
 
-- Dùng một **request queue cố định**.
-- Chuyển replies sang Direct Reply-To nếu chấp nhận mất reply khi disconnect.
-- Hoặc tạo **reply queue per requester instance** và tái sử dụng.
-- Với temporary queue, đặt lifecycle/expiration phù hợp và quan sát cleanup; **không xóa hàng loạt queue** khi chưa xác minh backlog/message ownership.
+- Use a single **fixed request queue**.
+- Switch replies to Direct Reply-To when reply loss on disconnect is acceptable.
+- Or create a **reusable reply queue per requester instance**.
+- For temporary queues, set proper lifecycle/expiration and monitor cleanup; **never bulk-delete queues** without verifying backlog and ownership.
 
-## 12. Kiểm thử hiệu năng: thay một biến mỗi lần
+## 12. Performance Testing: One Variable at a Time
 
-Để kiểm chứng lợi ích, thực hiện trên **staging độc lập** với topology/dataset phù hợp:
+To quantify improvements, test in **isolated staging** with realistic topology and data:
 
-| Kịch bản | Connection strategy | Channel strategy | Queue strategy | Điều đo |
+| Scenario | Connection Strategy | Channel Strategy | Queue Strategy | What to Measure |
 | --- | --- | --- | --- | --- |
-| A — anti-pattern | Mới mỗi message | Mới mỗi message | Queue ổn định | Baseline churn/latency xấu |
-| B — tái sử dụng connection | Một connection | Mới mỗi message | Queue ổn định | Phần overhead do connection churn |
-| C — tái sử dụng cả hai | Một connection | Channel per worker dài hạn | Queue ổn định | Throughput và latency sau cải thiện |
-| D — Spring cache | `CachingConnectionFactory` | Channel cache phù hợp concurrency | Topology bean startup | Mức churn và khả năng quản lý |
-| E — queue-per-request (lab rất nhỏ) | Connection ổn định | Channel ổn định | Mỗi request một queue | Metadata cost và queue cleanup |
-| F — RPC Direct Reply-To | Connection ổn định | Template/container tái sử dụng | Không tạo reply queue | Giảm queue churn, đo reply timeout/mất reply |
+| A — anti-pattern | New per message | New per message | Stable queue | Worst-case churn/latency baseline |
+| B — reuse connection | One connection | New per message | Stable queue | Isolate connection-churn cost |
+| C — reuse both | One connection | Long-lived channel per worker | Stable queue | Improved throughput and latency |
+| D — Spring cache | `CachingConnectionFactory` | Channel cache sized to concurrency | Startup topology beans | Churn and operational behavior |
+| E — queue-per-request (tiny lab) | Stable connection | Stable channel | One queue per request | Metadata overhead and cleanup |
+| F — RPC Direct Reply-To | Stable connection | Reused template/container | No reply queue created | Cut queue churn; measure reply timeouts/losses |
 
-Cố định biến: message payload, publishers/consumers, routing/binding, queue type (classic/quorum), replica count, persistence, publisher confirms, prefetch, DB/API latency, broker/OS resources.
+Hold constant: message payload, publishers/consumers, routing/bindings, queue type (classic/quorum), replica count, persistence, publisher confirms, prefetch, DB/API latency, and broker/OS resources.
 
-### 12.1. Công thức xác định churn
+### 12.1. Formulas to Quantify Churn
 
 ```text
 connection_churn_rate = delta(total_connections_opened) / delta(seconds)
@@ -800,107 +800,107 @@ connections_per_message ≈ connection_churn_rate / publish_rate
 channels_per_message    ≈ channel_churn_rate / publish_rate
 ```
 
-Khi một service có `connections_per_message ≈ 1` và publish 1.000/s, đây là dấu hiệu gần như trực tiếp của connection-per-message. Mẫu có thể méo nếu cùng node còn workload khác, nên phân tách theo service/connection name hoặc chạy staging chuyên biệt.
+When a service exhibits `connections_per_message ≈ 1` at 1,000/s, that is near-direct proof of connection-per-message publishing. Co-located workloads can skew node totals, so isolate by service/connection name or run in dedicated staging.
 
-### 12.2. Đừng bỏ qua độ tin cậy khi benchmark
+### 12.2. Never Drop Reliability in Benchmarks
 
-Chạy test không bật confirms/auto-ack có thể cho thông lượng cao nhưng **không phản ánh** hệ thống yêu cầu message bền:
+Disabling confirms or using auto-ack inflates numbers while **misrepresenting** durable messaging systems:
 
-- Publisher dùng confirms, kiểm soát pending và retry idempotent.
-- Consumer manual ack sau DB commit, xử lý duplicate.
-- Dùng durable/quorum queue đúng yêu cầu; không đổi loại queue chỉ để có điểm benchmark cao.
-- Đo CPU/RAM/FD/disk, queue backlog, p95/p99 confirm latency, HTTP latency và lỗi.
-- Mô phỏng node failover để chắc chắn cache/recovery không tự tạo duplicate consumers hoặc mất topology.
-- Với response path RPC, đánh giá độ bền replies theo business SLA.
+- Publishers use confirms, bounded pending tracking, and idempotent retries.
+- Consumers manually ACK post-DB commit and handle duplicates.
+- Use durable/quorum queues per requirements; never swap queue types purely for higher scores.
+- Measure CPU/RAM/FD/disk, queue backlogs, p95/p99 confirm latency, HTTP latency, and errors.
+- Test node failover to confirm caches/recovery never spawn duplicate consumers or drop topology.
+- For RPC responses, evaluate reply durability against business SLAs.
 
-**Tái sử dụng tài nguyên chỉ là một tối ưu trong toàn pipeline**. Nếu DB xử lý chậm, tăng pool size/channels không làm tăng tốc DB.
+**Resource reuse optimizes only one slice of the pipeline.** If the database is slow, larger channel pools will not speed up database queries.
 
-## 13. Những trường hợp ngoại lệ hợp lệ
+## 13. Legitimate Exceptions
 
-Không phải mọi việc tạo queue/channel runtime đều là lỗi. Vấn đề là **tần suất và nhu cầu thật**.
+Not all runtime channel or queue creation is a bug; what matters is **frequency and genuine need**.
 
-| Trường hợp | Có thể tạo động? | Điều kiện để an toàn |
+| Case | Safe to Create Dynamically? | Safety Conditions |
 | --- | --- | --- |
-| Queue độc nhất cho một consumer session tạm | **Có** | Ưu tiên server-named, exclusive/auto-delete, hạn chế số lượng, cleanup đúng |
-| Queue per tenant được cấp khi onboarding | **Có** | Số lượng giới hạn, lifecycle và quotas theo tenant, không tạo mỗi message |
-| Channel cho worker thread mới | **Có** | Một lần khi thread/worker bắt đầu, không tạo mỗi message; đóng khi kết thúc |
-| Connection mới sau failover | **Có** | Recovery có backoff, không tạo duplicate listeners, xử lý pending confirms |
-| Kết nối admin cho topology migration | **Có** | Không nằm trong hot path, chạy một lần có giám sát |
-| Exchange/binding thay đổi theo subscription thực | **Có** | Có rate limit, kiểm soát quyền và tránh tạo/vứt topology liên tục |
-| Reply queue riêng do yêu cầu dữ liệu bền | **Có** | Reuse per requester instance; durable/non-durable theo contract, cleanup đúng |
-| Một connection per process trong batch job rất ngắn | **Có thể** | Xem xét overhead và tải, không biến thành pattern mỗi event trên server lâu dài |
+| Dedicated queue for a temporary consumer session | **Yes** | Prefer server-named, exclusive/auto-delete, cap counts, clean up properly |
+| Per-tenant queue provisioned on onboarding | **Yes** | Bounded count, tenant lifecycle and quotas, never per message |
+| Channel for a new worker thread | **Yes** | Once at thread/worker start, never per message; close on teardown |
+| New connection after failover | **Yes** | Recovery with backoff, no duplicate listeners, handle pending confirms |
+| Admin connection for topology migration | **Yes** | Off the hot path, one-shot and monitored |
+| Exchange/binding updates on real subscription changes | **Yes** | Rate-limited, permission-scoped, avoid rapid create/drop loops |
+| Dedicated reply queue for durable reply contract | **Yes** | Reusable per requester instance; durable/non-durable per contract, clean up |
+| One connection per process in short-lived batch jobs | **Maybe** | Check overhead vs. load; never imitate per-event on long-running servers |
 
-RabbitMQ không cấm dynamic queues; chỉ cần tách **control plane có tần suất thấp** khỏi **data plane có thông lượng cao**.
+RabbitMQ does not forbid dynamic queues—just keep the **low-frequency control plane** separate from the **high-throughput data plane**.
 
-## 14. Checklist đưa ứng dụng vào production
+## 14. Production Readiness Checklist
 
-- [ ] `ConnectionFactory` được tạo và quản lý theo vòng đời service/worker, không trong mỗi HTTP request hoặc mỗi message.
-- [ ] Connection được tái sử dụng, có heartbeat, TLS/hostname verification và recovery/reconnect có kiểm soát.
-- [ ] Channel có ownership rõ: riêng theo worker/thread hoặc được lấy từ framework cache/pool, không publish đồng thời trên một `Channel` Java chia sẻ.
-- [ ] `queueDeclare`/`exchangeDeclare`/`queueBind` nằm ở startup/deploy/recovery, không trong hot path.
-- [ ] Topology đã có owner; queue durable/quorum properties tương thích, tránh `406 PRECONDITION_FAILED`.
-- [ ] Spring `RabbitTemplate`/`CachingConnectionFactory` là các bean được tái sử dụng; channel cache sizing gắn với concurrency và confirm behavior.
-- [ ] `channelCheckoutTimeout` được hiểu đúng: hard limit nếu lớn hơn 0, không đặt thấp đến mức listener/publisher thường xuyên timeout.
-- [ ] Consumer subscription chạy dài hạn, prefetch phù hợp, manual ack đúng channel và idempotent handler.
-- [ ] RPC không tạo reply queue cho mỗi request nếu có lựa chọn phù hợp; đánh giá Direct Reply-To at-most-once hoặc reply queue per instance.
-- [ ] Publisher confirms/returns và outbox pending vẫn hoạt động khi connection bị mất; tự động recovery không bị hiểu nhầm là auto replay.
-- [ ] Dashboard theo dõi **connection/channel open-close rates, active counts, queue count, consumers, RAM/FD/CPU, publish confirm latency và redelivery**.
-- [ ] Load test trước/sau với production-like persistence/quorum và retry, không chỉ đo throughput trong lab rỗng.
-- [ ] Có runbook cho reconnect storm, leaked channels, queue churn và policy/topology drift.
+- [ ] `ConnectionFactory` is scoped to service/worker lifecycle, never per HTTP request or message.
+- [ ] Connections are reused with heartbeats, TLS/hostname verification, and controlled reconnect/recovery.
+- [ ] Channels have explicit ownership: per-worker/thread or checked out from a framework cache/pool; never share one Java `Channel` concurrently for publishing.
+- [ ] `queueDeclare`/`exchangeDeclare`/`queueBind` execute at startup/deploy/recovery, never on the hot path.
+- [ ] Topology has a single clear owner; durable/quorum attributes match cleanly to prevent `406 PRECONDITION_FAILED`.
+- [ ] Spring `RabbitTemplate`/`CachingConnectionFactory` are reused beans; channel cache sizes align with concurrency and confirm behavior.
+- [ ] `channelCheckoutTimeout` semantics are understood: acts as a hard limit when `> 0`; avoid setting so low that listeners/publishers time out routinely.
+- [ ] Consumer subscriptions are long-lived, appropriately prefetched, manually ACKed on the right channel, and idempotent.
+- [ ] RPC avoids creating per-request reply queues where alternatives exist; evaluated at-most-once Direct Reply-To vs. per-instance reply queues.
+- [ ] Publisher confirms/returns and outbox pending states survive connection drops; auto-recovery is never mistaken for auto-replay.
+- [ ] Dashboards track **connection/channel open-close rates, active counts, queue counts, consumers, RAM/FD/CPU, publish confirm latency, and redeliveries**.
+- [ ] Before/after load tests include production-like persistence/quorum and retries rather than empty-lab runs.
+- [ ] Runbooks exist for reconnect storms, leaked channels, queue churn, and policy/topology drift.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Mỗi event thực hiện `ConnectionFactory.newConnection()` rồi đóng sau `basicPublish`. Có an toàn khi code dùng `try-with-resources` không?
+**Q1.** An app runs `ConnectionFactory.newConnection()` per event and closes it after `basicPublish`. Because it uses `try-with-resources`, is it safe?
 
-> Có thể không rò rỉ tài nguyên nhưng **rất tốn connection handshakes/churn**, và publish chưa có confirm không được bảo đảm. Nên tái sử dụng connection dài hạn và theo dõi confirms.
+> It avoids leaks yet incurs **severe connection handshakes and churn**, and unconfirmed publishes have no durability guarantee. Reuse long-lived connections and track confirms.
 
-**Câu 2.** Một service chỉ có một TCP connection nhưng có hàng nghìn channel open/close mỗi giây. Lý do thường gặp?
+**Q2.** A service holds just one TCP connection yet logs thousands of channel opens/closes per second. What is the usual cause?
 
-> Gọi `connection.createChannel()` trong mỗi lần publish hoặc cache channel quá nhỏ so với concurrency. Chuyển sang channel theo worker hoặc cache/pool phù hợp.
+> Calling `connection.createChannel()` per publish, or a Spring channel cache too small for concurrency. Switch to per-worker channels or a properly sized cache/pool.
 
-**Câu 3.** Có thể tạo một static `Channel` rồi cho 50 HTTP threads cùng `basicPublish` không?
+**Q3.** Can 50 HTTP threads share one static `Channel` calling `basicPublish` concurrently?
 
-> Không nên. Concurrent publishing trên cùng Java Client `Channel` có thể gây frame interleaving, protocol exception và confirm correlation issues. Dùng channel theo worker hoặc framework-managed cache.
+> No. Concurrent publishing on one Java Client `Channel` risks interleaved frames, protocol exceptions, and broken confirm correlations. Use per-worker channels or framework-managed caches.
 
-**Câu 4.** `channelCacheSize = 25` trong Spring có nhất thiết giới hạn số channel đang mở tối đa là 25 không?
+**Q4.** Does `channelCacheSize = 25` in Spring strictly cap open channels at 25?
 
-> **Không**, nếu `channelCheckoutTimeout = 0` thì giá trị này chủ yếu là giới hạn **idle cached channels**. Khi checkout timeout lớn hơn 0, nó trở thành giới hạn checkout trên connection.
+> **No.** When `channelCheckoutTimeout = 0`, it mainly caps **idle cached channels**. Only when checkout timeout `> 0` does it act as a hard checkout cap on the connection.
 
-**Câu 5.** Queue đã tồn tại, `queueDeclare` với cùng thuộc tính có bị tạo thêm một queue khác không?
+**Q5.** If a queue already exists, does calling `queueDeclare` with identical attributes create a duplicate queue?
 
-> Không. Declaration tương đương là idempotent; nhưng vẫn tốn thao tác giao thức/metadata. Nếu thuộc tính khác, broker có thể trả `406 PRECONDITION_FAILED`, đóng channel.
+> No. Equivalent declarations are idempotent, yet still cost a protocol/metadata RPC. Differing attributes trigger `406 PRECONDITION_FAILED` and close the channel.
 
-**Câu 6.** Spring `RabbitTemplate` có thể được tái sử dụng giữa các service/threads không? Khác gì shared `Channel`?
+**Q6.** Can Spring `RabbitTemplate` be reused across services and threads? How does that differ from a shared `Channel`?
 
-> Có thể dùng bean `RabbitTemplate` chung; framework quản lý channel. Đó không phải chia sẻ trực tiếp một channel vật lý để nhiều thread publish đồng thời.
+> Yes, share the `RabbitTemplate` bean safely; the framework checks channels out/in per operation. That is completely different from concurrent threads writing directly to one physical `Channel`.
 
-**Câu 7.** RPC cần reply, giải pháp nào không tạo reply queue và nhược điểm là gì?
+**Q7.** For RPC replies, which option avoids creating reply queues and what is its drawback?
 
-> `amq.rabbitmq.reply-to` (Direct Reply-To) không tạo queue metadata/buffer nhưng reply **at-most-once**, có thể mất khi requester disconnect. Nếu phải lưu reply, dùng reply queue tái sử dụng.
+> `amq.rabbitmq.reply-to` (Direct Reply-To) creates no queue metadata or buffer, yet delivers **at-most-once replies** that can be lost if the requester disconnects. Use a reusable reply queue if durability is needed.
 
-**Câu 8.** Connection count khoảng 10 nhưng opened/s và closed/s đều 1.000. Có thể kết luận connection management ổn vì count thấp không?
+**Q8.** Connection count stays around 10 while opened/s and closed/s are both 1,000. Does low active count mean connection management is healthy?
 
-> Không. Đây là **high churn**; cần tìm client tạo connection ngắn hạn theo từng message/request.
+> No. That is **high churn**; track down clients opening short-lived connections per message or request.
 
-**Câu 9.** Quorum queue đang chạy, một bản deploy mới redeclare cùng tên nhưng đổi `x-queue-type` sang classic. Điều gì có thể xảy ra?
+**Q9.** A quorum queue is running, and a new deploy calls `queueDeclare` with the same name but `x-queue-type` changed to classic. What happens?
 
-> **`PRECONDITION_FAILED 406`** vì thuộc tính queue không tương đương (tùy cấu hình equivalence/default queue type). Không tự xóa queue để "sửa"; cần migration có kế hoạch.
+> **`PRECONDITION_FAILED 406`** due to non-equivalent queue attributes (per equivalence/default-queue-type rules). Never delete queues hastily to "fix" it; plan a proper migration.
 
-**Câu 10.** Thêm 100 consumer workers thì số channels tăng 100. Đó có phải rò rỉ?
+**Q10.** Adding 100 consumer workers raises open channels by 100. Is that a leak?
 
-> Không nhất thiết. Nếu đó là concurrency chủ ý và channels ổn định, đây là trạng thái hợp lý. Leak thể hiện số channels tăng liên tục khi concurrency không tăng, hoặc không được giải phóng.
+> Not necessarily. If it reflects intentional concurrency and stabilizes, it is normal. Leaks appear as channels climbing continuously without matching concurrency growth or cleanup.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, TCP/TLS handshake, connection churn và monitoring.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifetime, channel churn, concurrency, channel limit và lỗi protocol.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel concurrency safety, automatic recovery, publisher confirms và các anti-pattern.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declare, property equivalence, exclusive/auto-delete và server-named queues.
-- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): giảm queue churn của RPC và giới hạn at-most-once replies.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): active resource counts, connection/channel churn, monitoring overhead và metrics.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, `channelCacheSize`, `channelCheckoutTimeout`, cache mode và publisher confirms.
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate` RPC, Direct Reply-To và reply listener container.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.cache.channel.*` và connection factory configuration.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): tách publisher confirm khỏi consumer ack và tính đúng pending messages.
+- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycles, TCP/TLS handshakes, connection churn, and monitoring.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifetimes, channel churn, concurrency, channel limits, and protocol errors.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel thread safety, automatic recovery, publisher confirms, and anti-patterns.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declarations, property equivalence, exclusive/auto-delete, and server-named queues.
+- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): cutting RPC queue churn and at-most-once reply semantics.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): active resource counts, connection/channel churn, monitoring overhead, and metrics.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, `channelCacheSize`, `channelCheckoutTimeout`, cache modes, and publisher confirms.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate` RPC, Direct Reply-To, and reply listener containers.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.cache.channel.*` and connection factory configuration.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): separating publisher confirms from consumer acks and tracking pending messages.
 
-**Ghi nhớ:** **message là data-plane event, connection/channel/queue là tài nguyên có vòng đời dài hơn.** Đường publish nóng chỉ nên **serialize → publish → theo dõi confirms**, không tự tạo connection, channel hay queue mỗi lần. Giữ connection dài hạn, channel độc quyền theo worker hoặc qua cache/pool, topology khai báo lúc startup, dùng RPC reply phù hợp và đo churn để cải thiện throughput mà không đánh đổi độ tin cậy.
+**Takeaway:** **messages are data-plane events; connections, channels, and queues are longer-lived resources.** The hot publish path should only **serialize → publish → track confirms**, never opening connections, channels, or queues per call. Maintain long-lived connections, thread-owned or pooled channels, startup topology declarations, appropriate RPC reply patterns, and churn monitoring to raise throughput without sacrificing reliability.

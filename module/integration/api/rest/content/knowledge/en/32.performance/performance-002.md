@@ -1,58 +1,58 @@
-# Tối ưu số lượt truy vấn, N+1 và lựa chọn dữ liệu cần trả
+# Optimizing Query Count, N+1 Queries, and Response Data Selection
 
-Một endpoint REST trả đúng dữ liệu nhưng mất 1,5 giây vẫn có thể là một API kém chất lượng. Với hệ thống Java/Spring, nguyên nhân thường không nằm ở một câu SQL đặc biệt chậm mà là **một trang kết quả kéo theo hàng chục hoặc hàng trăm câu truy vấn**; hoặc server đọc cả đồ thị entity, tính tổng, serialize quá nhiều trường trong khi client chỉ cần vài thông tin. Muốn tối ưu đúng, phải xem toàn bộ đường đi: **hợp đồng HTTP → truy vấn dữ liệu → ánh xạ DTO → số byte phản hồi → hành vi client**.
+A REST endpoint that returns accurate data but takes 1.5 seconds is still a poor API. In Java/Spring systems, the cause often is not a single unusually slow SQL statement, but **one result page triggering dozens or hundreds of queries**; or the server loading an entire entity graph, computing aggregates, and serializing too many fields when the client only needs a few values. To optimize properly, inspect the entire path: **HTTP contract → data queries → DTO mapping → response bytes → client behavior**.
 
-Bài này thuộc chương **Hiệu năng** của module `INTEGRATION_API_REST`. Người học sẽ phân biệt N+1 với query chậm đơn lẻ, nhận biết các kiểu tải dữ liệu của JPA/Hibernate, dùng projection và fetch plan phù hợp, phân trang có giới hạn, quan sát query count/latency, kiểm thử hồi quy hiệu năng và bảo đảm rằng tối ưu không làm lộ dữ liệu hoặc đổi hợp đồng REST ngoài ý muốn.
+This lesson belongs to the **Performance** chapter of the `INTEGRATION_API_REST` module. You will distinguish N+1 from single slow queries, recognize JPA/Hibernate loading modes, choose appropriate projections and fetch plans, bound pagination, observe query count/latency, write performance regression tests, and ensure optimizations do not leak data or unintentionally alter the REST contract.
 
-**Thông điệp chính:** giảm số lượt round-trip tới database là quan trọng, nhưng **ít truy vấn hơn không đồng nghĩa luôn nhanh hơn**. Một câu `JOIN` trả hàng trăm nghìn dòng, giữ khóa lâu và truyền dữ liệu dư thừa có thể tệ hơn hai truy vấn hẹp. Mục tiêu là **đúng dữ liệu, đúng quyền, số hàng và số byte vừa đủ, trong giới hạn độ trễ đã xác định**.
+**Key message:** reducing database round-trips matters, yet **fewer queries do not automatically mean faster execution**. A single `JOIN` returning hundreds of thousands of rows, holding locks longer, and transferring redundant data can perform worse than two narrow queries. The goal is **correct data, proper authorization, and just enough rows and bytes within defined latency bounds**.
 
-## 1. Đặt bài toán bằng số liệu trước khi sửa code
+## 1. Frame the Problem with Numbers Before Editing Code
 
-Giả sử `GET /v1/orders?page=0&size=20` trả danh sách 20 đơn hàng. Frontend chỉ hiển thị mã đơn, thời điểm tạo, trạng thái và tổng tiền; khi người dùng mở chi tiết mới cần dòng hàng, địa chỉ, lịch sử thanh toán.
+Suppose `GET /v1/orders?page=0&size=20` returns a list of 20 orders. The frontend only displays order ID, creation timestamp, status, and total amount; line items, addresses, and payment history are only needed when the user opens order details.
 
-Một phiên bản chưa tối ưu có thể thực hiện:
+An unoptimized version might execute:
 
 ~~~text
-1 SQL SELECT danh sách 20 đơn hàng                  18 ms
-20 SQL SELECT khách hàng cho từng đơn            20 × 7 ms
-20 SQL SELECT dòng hàng cho từng đơn             20 × 8 ms
-20 SQL SELECT chi tiết sản phẩm                   20 × 5 ms
-Serialize entity + response body                     35 ms
-Tổng gần đúng (nếu thực hiện tuần tự)                 453 ms
+1 SQL SELECT for the list of 20 orders                  18 ms
+20 SQL SELECTs for each order's customer             20 × 7 ms
+20 SQL SELECTs for each order's line items           20 × 8 ms
+20 SQL SELECTs for product details                   20 × 5 ms
+Serialize entities + response body                      35 ms
+Approximate total (if executed sequentially)            453 ms
 ~~~
 
-Đây là số đo **minh họa**, không phải benchmark tổng quát. Cùng code có thể nhanh khi DB rất gần và cache ấm, nhưng p95 tăng mạnh khi có mạng chéo vùng, connection pool chật hoặc dữ liệu nhiều. Nếu một trang 20 dòng làm 61 query thì khi tăng `size=100` có nguy cơ tạo khoảng 301 query. Tải tăng theo số phần tử trả về, dù endpoint nhìn bên ngoài vẫn chỉ là **một HTTP GET**.
+These are **illustrative measurements**, not a general benchmark. The same code may look fast when the DB is local and caches are warm, yet p95 spikes sharply across regional networks, tight connection pools, or larger datasets. If a 20-row page executes 61 queries, increasing `size=100` risks issuing roughly 301 queries. Load scales with the number of returned items even though externally the endpoint still looks like **a single HTTP GET**.
 
-### Phân rã latency từ góc nhìn người dùng
+### Decomposing Latency from the User's Perspective
 
 ~~~mermaid
 flowchart LR
-    C[Client gửi GET] --> G[Gateway/Ingress]
-    G --> A[Spring MVC + xác thực]
+    C[Client sends GET] --> G[Gateway/Ingress]
+    G --> A[Spring MVC + authentication]
     A --> D[Repository / Database]
     D --> M[Map DTO + serialize]
-    M --> R[Truyền HTTP response]
+    M --> R[Transmit HTTP response]
     R --> C
 ~~~
 
-Thời gian response có thể chứa: chờ request vào server, lấy connection từ pool, truyền query tới DB, DB scan/sort/join, nhận từng row, lazy loading, map DTO, JSON serialization, nén và truyền qua mạng. Vì thế cần tối thiểu:
+Response time can include: waiting for the server to accept the request, acquiring a pool connection, sending queries to the DB, DB scan/sort/join, reading rows, lazy loading, DTO mapping, JSON serialization, compression, and network transfer. Therefore, measure at minimum:
 
-| Chỉ số | Đơn vị/cách phân nhóm | Dấu hiệu |
+| Metric | Unit / Grouping | Signal |
 | --- | --- | --- |
-| `http.server.request.duration` p50/p95/p99 | Route template, method, status | Endpoint có tail latency cao hay không |
-| Số câu SQL mỗi HTTP request | Route, nhóm code/repository | Có N+1 hoặc truy vấn lặp không |
-| DB query duration, rows read/returned | Query fingerprint | Một query đơn lẻ quá nặng |
-| Connection acquisition/wait | Pool, application instance | Tắc tại pool chứ không phải SQL |
-| Response body bytes + serialization time | Route, response shape | DTO quá rộng hoặc collection quá lớn |
-| Heap/GC, CPU, concurrency | Process/container | Tải object/serialize lớn hoặc bị quá tải |
+| `http.server.request.duration` p50/p95/p99 | Route template, method, status | Whether the endpoint has high tail latency |
+| SQL queries per HTTP request | Route, code/repository group | Whether N+1 or repeated queries occur |
+| DB query duration, rows read/returned | Query fingerprint | Whether a single query is overly heavy |
+| Connection acquisition/wait | Pool, application instance | Contention at the pool rather than SQL |
+| Response body bytes + serialization time | Route, response shape | Overly wide DTO or oversized collection |
+| Heap/GC, CPU, concurrency | Process/container | Heavy object/serialization load or saturation |
 
-Một thay đổi chỉ được coi là tối ưu khi cải thiện **độ trễ và tài nguyên trong tải đại diện**, không chỉ khi số query giảm trong unit test.
+A change only counts as an optimization when it improves **latency and resource usage under representative load**, not merely when query count drops in a unit test.
 
-## 2. N+1 query là gì và vì sao xuất hiện?
+## 2. What Is an N+1 Query and Why Does It Happen?
 
-**N+1** là mẫu truy xuất trong đó có một query lấy `N` phần tử gốc, sau đó mỗi phần tử lại kích hoạt một query phụ (hoặc hơn). Đối với Hibernate/JPA, quan hệ lazy là nơi dễ thấy nhất.
+**N+1** is an access pattern where one query fetches `N` root items, and then each item triggers one (or more) secondary queries. In Hibernate/JPA, lazy associations are the most common source.
 
-Ví dụ mô hình tối giản:
+Minimal model example:
 
 ~~~java
 @Entity
@@ -74,11 +74,11 @@ public class OrderEntity {
     @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
     private List<OrderLineEntity> lines = new ArrayList<>();
 
-    // getters và các thuộc tính khác được lược bớt
+    // getters and other fields omitted
 }
 ~~~
 
-Code tạo N+1:
+Code causing N+1:
 
 ~~~java
 List<OrderEntity> orders = repository.findAllByTenantId(tenantId);
@@ -88,36 +88,36 @@ for (OrderEntity order : orders) {
 }
 ~~~
 
-Khi transaction/persistence context đang mở và các `CustomerEntity` chưa được tải, gọi `getDisplayName()` trên proxy có thể khiến Hibernate phát thêm SQL. Dạng SQL thường thấy:
+While the transaction/persistence context is open and `CustomerEntity` instances are not yet loaded, calling `getDisplayName()` on the proxy can cause Hibernate to emit extra SQL. Typical SQL observed:
 
 ~~~sql
--- Một câu truy vấn danh sách.
+-- One query for the list.
 SELECT id, tenant_id, customer_id, status
 FROM orders WHERE tenant_id = ?;
 
--- Sau đó là truy vấn lặp cho từng customer_id chưa có trong context.
+-- Followed by repeated queries for each customer_id not in context.
 SELECT id, display_name FROM customers WHERE id = ?;
 SELECT id, display_name FROM customers WHERE id = ?;
--- ... tiếp tục với các khách hàng khác.
+-- ... continues for remaining customers.
 ~~~
 
-Với 50 order có 50 khách hàng khác nhau, ta có thể thấy **1 + 50 = 51 câu SQL**. Đây không phải con số bất biến: nếu nhiều order cùng khách hàng hoặc cache/persistence context đã có dữ liệu, số query phụ có thể thấp hơn. Không được “chứng minh đã hết N+1” chỉ vì chạy thử trên fixture mà mọi đơn cùng một customer.
+With 50 orders across 50 distinct customers, we can see **1 + 50 = 51 SQL statements**. This is not a fixed number: if multiple orders share a customer or the cache/persistence context already holds the data, fewer secondary queries run. Never "prove N+1 is gone" by testing on a fixture where all orders belong to the same customer.
 
-**N+1 cũng có thể xảy ra khi:**
+**N+1 can also happen when:**
 
-- Serialize entity JPA trực tiếp thành JSON: Jackson đi qua `getLines()`, `getCustomer()` rồi tự kích hoạt lazy load.
-- Mapping DTO trong vòng lặp có `order.getLines().size()` hoặc `line.getProduct().getName()`.
-- Gọi `repository.count...()` hoặc `findBy...()` riêng cho mỗi order để lấy tổng số phần tử.
-- Service gọi HTTP API inventory/pricing từng SKU (`N` remote round-trip), dù không liên quan Hibernate.
-- Resolver/mapper thực hiện truy vấn phụ cho từng đối tượng trong collection hoặc trang kết quả.
+- Serializing JPA entities directly to JSON: Jackson traverses `getLines()`, `getCustomer()`, triggering lazy loads.
+- Mapping DTOs inside a loop containing `order.getLines().size()` or `line.getProduct().getName()`.
+- Calling `repository.count...()` or `findBy...()` separately per order to compute item counts.
+- A service calls an inventory/pricing HTTP API per SKU (`N` remote round-trips), unrelated to Hibernate.
+- A resolver/mapper issues secondary lookups for every item in a collection or result page.
 
-Không phải lỗi chỉ do `FetchType.LAZY`. Một quan hệ `EAGER` cũng có thể được ORM tải bằng **secondary selects** tùy kiểu query/fetch plan; việc chuyển mọi quan hệ thành EAGER thường làm tải dữ liệu thừa và tạo N+1 ở nơi khác.
+It is not solely caused by `FetchType.LAZY`. An `EAGER` association can also be loaded by the ORM via **secondary selects** depending on the query/fetch plan; blindly switching everything to EAGER often loads excess data and creates N+1 elsewhere.
 
-### Nguy cơ của Open Session in View (OSIV)
+### Risks of Open Session in View (OSIV)
 
-Khi JPA persistence context còn mở trong lúc serialize response (ví dụ cấu hình OSIV), việc trả thẳng `List<OrderEntity>` có thể kích hoạt query **sau khi service kết thúc**, khiến query count khó kiểm soát, security/data exposure khó đánh giá và timeouts khó hiểu. Khi OSIV tắt, cùng code có thể nhận `LazyInitializationException`. Cách an toàn hơn là **quyết định fetch plan và ánh xạ DTO bên trong service transaction**, rồi trả một response object đã materialize đầy đủ.
+When the JPA persistence context stays open during response serialization (e.g., OSIV enabled), returning `List<OrderEntity>` directly can trigger queries **after the service finishes**, making query counts hard to control, security/data exposure difficult to audit, and timeouts confusing. When OSIV is off, the same code may throw `LazyInitializationException`. A safer approach is to **decide the fetch plan and map to DTOs inside the service transaction**, then return a fully materialized response object.
 
-Trong Spring Boot, có thể cân nhắc:
+In Spring Boot, consider:
 
 ~~~yaml
 spring:
@@ -125,13 +125,13 @@ spring:
     open-in-view: false
 ~~~
 
-Tắt OSIV không tự sửa N+1; nó buộc ứng dụng xử lý việc tải dữ liệu một cách tường minh ở tầng repository/service. Cần kiểm tra các endpoint cũ trước khi đổi cấu hình.
+Disabling OSIV does not fix N+1 by itself; it forces the application to handle data loading explicitly in the repository/service layer. Test legacy endpoints before changing this setting.
 
-## 3. Thiết kế response dựa trên use case, không dựa trên entity
+## 3. Design Responses Around Use Cases, Not Entities
 
-**Câu hỏi đầu tiên không phải “làm thế nào join mọi bảng?” mà là “client thực sự cần dữ liệu nào?”**
+**The first question is not "how do we join every table?" but "what data does the client actually need?"**
 
-Hai resource/representation khác nhau:
+Two distinct resources/representations:
 
 ~~~http
 GET /v1/orders?page=0&size=20 HTTP/1.1
@@ -160,7 +160,7 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Response của **list** không có `lineItems`, payment history hay customer profile. Khi mở chi tiết:
+The **list** response omits `lineItems`, payment history, and customer profile. When opening details:
 
 ~~~http
 GET /v1/orders/8a47aa2f-3c47-4b18-982e-4486bbac3e21 HTTP/1.1
@@ -187,33 +187,33 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây `totalMinorUnits` là một lựa chọn hợp đồng tiền tệ: dùng số nguyên đơn vị nhỏ nhất theo quy ước tiền tệ, tránh sai số nhị phân. Trường và đơn vị phải được định nghĩa rõ trong OpenAPI; ví dụ VND là đơn vị đồng nên cần nhất quán với quy ước lưu trữ. Dùng `BigDecimal` hoặc chuỗi decimal cũng được nếu schema và serializer được kiểm thử tương thích.
+Here `totalMinorUnits` is a currency contract choice: using an integer in the smallest currency unit avoids binary floating-point rounding errors. Fields and units must be clearly defined in OpenAPI; for example, VND uses the dong unit, so storage conventions must match. Using `BigDecimal` or decimal strings is also valid if schema and serializer compatibility are tested.
 
-### Không serialize entity thẳng ra Internet
+### Do Not Serialize Entities Directly to the Internet
 
 ~~~java
-// Anti-pattern: entity là model nội bộ, không phải hợp đồng API.
+// Anti-pattern: entities are internal models, not API contracts.
 @GetMapping("/v1/orders")
 public List<OrderEntity> list() {
     return orderRepository.findAll();
 }
 ~~~
 
-Đoạn code này có ít nhất năm nguy cơ: không lọc tenant, không phân trang, làm lộ field nội bộ, vòng tham chiếu JSON, và kích hoạt N+1 khi Jackson duyệt quan hệ. Dùng **response DTO/projection riêng**: API list trả ít field; API detail trả dữ liệu đã xác minh và cần thiết.
+This snippet carries at least five risks: no tenant filtering, no pagination, exposing internal fields, JSON reference cycles, and triggering N+1 when Jackson walks relationships. Use **dedicated response DTOs/projections**: list endpoints return few fields; detail endpoints return verified, necessary data.
 
-Những câu hỏi nên có khi thiết kế DTO:
+Questions to ask when designing DTOs:
 
-1. Field nào cần để vẽ màn hình đầu tiên? Field nào chỉ cần khi mở chi tiết?
-2. Field nào có thể nặng như blob, rich text, history hoặc collection rất lớn?
-3. Có nên trả một link/ID tới resource phụ thay vì nhúng toàn bộ không?
-4. Những trường nào thay đổi nhanh khiến cache bị invalidation liên tục?
-5. Field nào thuộc phạm vi quyền khác (địa chỉ, email, số điện thoại, giá vốn)?
+1. Which fields are needed to render the initial screen? Which are only needed on the detail view?
+2. Which fields can be heavy, such as blobs, rich text, histories, or very large collections?
+3. Should we return a link/ID to a sub-resource instead of embedding everything?
+4. Which fields change rapidly and would cause constant cache invalidation?
+5. Which fields belong to a different permission scope (address, email, phone number, cost price)?
 
-Chọn response hẹp **vừa giảm SQL/serialization vừa giảm bề mặt rò rỉ dữ liệu**, nhưng phải luôn kết hợp authorization ở tầng truy vấn/service.
+Choosing narrow responses **both reduces SQL/serialization work and shrinks the data-leakage surface**, though it must always pair with authorization in the query/service layer.
 
-## 4. DTO projection: chỉ đọc đúng cột cần thiết
+## 4. DTO Projection: Read Only the Needed Columns
 
-Với Spring Data JPA, nếu list chỉ cần 5 cột, không cần load cả `OrderEntity` rồi đi qua relationship graph. Có thể dùng **JPQL constructor projection**:
+With Spring Data JPA, if a list only needs 5 columns, there is no reason to load the full `OrderEntity` and traverse its relationship graph. You can use a **JPQL constructor projection**:
 
 ~~~java
 package com.example.orders.api;
@@ -230,7 +230,7 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Tạo repository truy vấn theo tenant đã xác thực:
+Create a repository querying by the authenticated tenant:
 
 ~~~java
 package com.example.orders.persistence;
@@ -258,13 +258,13 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Giả định `OrderEntity` có các field `createdAt` (`Instant`), `totalMinorUnits` (`long`), `currency` (`String`) và enum `OrderStatus`; chúng được lược bớt ở entity ví dụ mục 2 để bài tập trung vào fetch. Tên gói `com.example.orders.api` phải khớp record thực tế vì JPQL constructor expression sử dụng tên class đầy đủ.
+Assume `OrderEntity` has fields `createdAt` (`Instant`), `totalMinorUnits` (`long`), `currency` (`String`), and enum `OrderStatus`; they were omitted from the example entity in section 2 to keep focus on fetching. The package `com.example.orders.api` must match the actual record because JPQL constructor expressions use the fully qualified class name.
 
-**Lợi ích:** Hibernate chỉ chọn các cột cần thiết cho response, không khởi tạo toàn bộ entity và không cần tải `lines/customer`. Không phải toàn bộ hoạt động DB sẽ giảm xuống 0; với mỗi trang vẫn có truy vấn dữ liệu, nhưng loại bỏ một nguồn N+1 rất lớn.
+**Benefits:** Hibernate selects only the columns required for the response, does not instantiate full entities, and avoids loading `lines/customer`. DB work does not drop to zero; each page still runs a query, but a major source of N+1 is eliminated.
 
-**Cẩn trọng:** projection có expression hoặc join vẫn có thể tạo query nặng; việc gọi getter có điều kiện trên một entity bổ sung lại có thể kích hoạt lazy load. Interface-based projection cũng cần kiểm tra SQL thực sinh ra, đặc biệt khi truy cập nested property; không mặc định rằng projection lồng luôn hẹp.
+**Caution:** projections containing expressions or joins can still produce expensive queries; conditionally calling getters on an additional entity can still trigger lazy loading. Interface-based projections should also have their generated SQL inspected, especially when accessing nested properties; do not assume nested projections are always narrow.
 
-### Service và controller có giới hạn trang
+### Service and Controller with Page Bounds
 
 ~~~java
 import java.util.List;
@@ -288,7 +288,7 @@ public class OrderQueryService {
 
     @Transactional(readOnly = true)
     public OrderListResponse list(UUID trustedTenantId, int page, int size) {
-        // Validate trước khi cấp phép cấp phát danh sách rất lớn.
+        // Validate before allowing allocation of a huge list.
         if (trustedTenantId == null || page < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException("invalid paging");
         }
@@ -301,7 +301,7 @@ public class OrderQueryService {
 }
 ~~~
 
-Controller HTTP tương ứng:
+Corresponding HTTP controller:
 
 ~~~java
 @GetMapping("/v1/orders")
@@ -317,21 +317,21 @@ public ResponseEntity<OrderListResponse> list(
 }
 ~~~
 
-Đoạn controller chỉ minh họa luồng; `trustedTenantResolver` phải được hiện thực từ principal/JWT đã xác thực, **không** lấy từ header `X-Tenant-ID` hoặc query parameter do client tự khai. Cần ánh xạ lỗi page/size sang 400/422 theo Problem Details thay vì để `IllegalArgumentException` thành 500. Phải cấu hình authentication và authorization cho endpoint trước khi sử dụng code trong ứng dụng thật.
+This controller snippet illustrates the flow only; `trustedTenantResolver` must be implemented from a verified principal/JWT, **not** taken from a client-supplied `X-Tenant-ID` header or query parameter. Map invalid page/size errors to 400/422 via Problem Details rather than letting `IllegalArgumentException` become 500. Configure authentication and authorization on the endpoint before using code in a real application.
 
-`@Transactional(readOnly = true)` chỉ là gợi ý tối ưu/semantics giao dịch cho tầng persistence, **không** có nghĩa DB sẽ chặn mọi thao tác ghi và **không thay authorization**.
+`@Transactional(readOnly = true)` is only an optimization/transaction-semantics hint for the persistence layer; it **does not** mean the DB blocks all writes and **does not replace authorization**.
 
-### `Slice` và `Page` khác nhau về chi phí
+### `Slice` vs. `Page` Cost Differences
 
-- `Slice<T>` chỉ trả danh sách trang hiện tại và có trang tiếp hay không; triển khai thường lấy thêm **một row** để biết `hasNext`. Thường **không cần COUNT tổng số row**.
-- `Page<T>` thêm `totalElements` và `totalPages`, nên có thể phát thêm câu `COUNT` đắt trên bảng lớn hoặc truy vấn có join/filter phức tạp. Spring Data có các tối ưu khi suy ra được tổng số, nhưng không nên hứa luôn có hoặc luôn không có `COUNT`.
-- Chỉ trả total count khi sản phẩm thực sự cần. UI cuộn vô hạn thường dùng `Slice` hoặc cursor thay vì tính lại tổng số chính xác ở mọi request.
+- `Slice<T>` returns only the current page items and whether a next page exists; implementations typically fetch **one extra row** to determine `hasNext`. It usually **does not need a total-row COUNT**.
+- `Page<T>` adds `totalElements` and `totalPages`, which can emit an expensive `COUNT` query on large tables or queries with complex joins/filters. Spring Data has optimizations when it can infer the total, so do not assume `COUNT` always or never runs.
+- Return total counts only when the product genuinely needs them. Infinite-scroll UIs typically use `Slice` or cursors rather than recomputing exact totals on every request.
 
-Nếu dùng `Page` với JPQL phức tạp, viết/kiểm thử `countQuery` rõ ràng. Đừng dùng `COUNT` trên join to-many rồi quên `DISTINCT` nếu business count là số đơn hàng, vì kết quả có thể bị nhân theo số dòng hàng.
+When using `Page` with complex JPQL, write and test an explicit `countQuery`. Do not run `COUNT` over a to-many join and forget `DISTINCT` if the business count is orders, or the result may be multiplied by the number of line items.
 
-## 5. Fetch join và `@EntityGraph`: dùng đúng quan hệ, đúng ngữ cảnh
+## 5. Fetch Joins and `@EntityGraph`: Use the Right Relationship in the Right Context
 
-Projection rất phù hợp cho list hẹp, nhưng **trang chi tiết một đơn** cần cả tập dòng hàng. Khi đó fetch join là lựa chọn hợp lý:
+Projections fit narrow lists well, whereas **a single order's detail page** needs its set of line items. In that case, a fetch join is a reasonable choice:
 
 ~~~java
 @Query("""
@@ -346,9 +346,9 @@ Optional<OrderEntity> findDetail(
 );
 ~~~
 
-Với **một đơn cụ thể**, fetch `o.lines` trong một lần query có thể tránh query lazy phụ. `distinct` trong JPQL giúp biểu đạt ý định loại kết quả entity gốc trùng; SQL thực tế và cách Hibernate xử lý duplicate phụ thuộc phiên bản/provider. Vẫn phải map sang DTO trong service, không trả entity ra HTTP.
+For **one specific order**, fetching `o.lines` in a single query can avoid secondary lazy queries. `distinct` in JPQL expresses the intent to deduplicate root entities; actual SQL and duplicate handling depend on the provider/version. You must still map to a DTO inside the service and never return the entity over HTTP.
 
-Nếu cần quan hệ *to-one* (ví dụ tên khách hàng cho một trang nhất định), có thể:
+When a *to-one* association is needed (such as customer name for a given page), you can use:
 
 ~~~java
 @EntityGraph(attributePaths = {"customer"})
@@ -363,11 +363,11 @@ Slice<OrderEntity> findWithCustomer(
 );
 ~~~
 
-Entity graph cho quan hệ *to-one* thường dễ kiểm soát cardinality hơn fetch một tập to-many. Tuy nhiên vẫn cần xem SQL, kích thước row và response mapping: có thể projection chọn cột của customer còn hẹp hơn. `@EntityGraph` không phải lời đảm bảo mọi quan hệ được tải bằng đúng một câu SQL trên mọi provider.
+An entity graph for *to-one* relationships usually keeps cardinality easier to control than fetching a to-many collection. Still inspect the generated SQL, row width, and response mapping: a projection selecting only specific customer columns may be narrower. `@EntityGraph` is not a guarantee that every relationship loads in a single SQL statement across all providers.
 
-### Tại sao không fetch join collection rồi phân trang?
+### Why Not Fetch-Join a Collection and Paginate?
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 @Query("""
@@ -378,25 +378,25 @@ Ví dụ nguy hiểm:
 Page<OrderEntity> findOrdersWithLines(Pageable pageable);
 ~~~
 
-Giả sử một order có 100 lines và order kế tiếp có 1 line. SQL join trả **101 row** cho 2 order. Nếu áp `LIMIT 20` trực tiếp lên SQL đã join, có thể cắt giữa collection của order đầu tiên; ORM có thể phải tải rất nhiều row rồi phân trang **trong bộ nhớ**, hoặc ném lỗi tùy cấu hình/phiên bản Hibernate. Vừa tốn dữ liệu vừa có nguy cơ kết quả khó đoán.
+Suppose one order has 100 lines and the next has 1 line. The SQL join returns **101 rows** for 2 orders. Applying `LIMIT 20` directly to the joined SQL would slice right through the first order's collection; the ORM may have to load huge numbers of rows and paginate **in memory**, or throw an error depending on Hibernate configuration/version. This wastes data and risks unpredictable results.
 
-Với Hibernate, cân nhắc bật kiểm tra fail-fast:
+With Hibernate, consider enabling fail-fast checks:
 
 ~~~properties
 spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch=true
 ~~~
 
-Điều này giúp phát hiện sớm một lớp anti-pattern trong test/CI. Đừng gộp nhiều quan hệ `List` to-many bằng fetch join chỉ vì muốn một SQL: có thể gây **cartesian product**, nhân số hàng theo tích kích thước collection, thậm chí lỗi fetch nhiều bag tùy mô hình Hibernate.
+This catches this class of anti-pattern early in tests/CI. Do not combine multiple to-many `List` associations in one fetch join just to get a single SQL statement: that can cause a **cartesian product**, multiplying rows by the product of collection sizes, or even multiple-bag fetch exceptions depending on the Hibernate mapping.
 
-**Quy tắc thực hành:** Trang danh sách dùng projection; chi tiết một resource mới fetch collection có giới hạn; nếu cần “trang đơn hàng + các dòng hàng”, dùng **hai truy vấn batch** thay vì fetch collection với pagination.
+**Rule of thumb:** use projections for list pages; fetch bounded collections only for single-resource details; if you need "a page of orders + their line items", use **two batch queries** instead of paginated collection fetch joins.
 
-## 6. Hai truy vấn batch thay cho một loạt truy vấn trong vòng lặp
+## 6. Two Batch Queries Instead of Loop Queries
 
-Giả sử UI thật sự cần **20 order cùng tối đa vài dòng hàng mỗi order**. Thiết kế:
+Suppose the UI truly needs **20 orders along with up to a few line items per order**. Design:
 
-1. Truy vấn `Slice<OrderSummary>` lấy đúng **ID trang** và thông tin tổng quan.
-2. Một câu `SELECT` lấy tất cả line item có `order_id IN (:ids)`, có lọc tenant.
-3. Group by order ID, map DTO trong memory và trả response đã giới hạn.
+1. Query `Slice<OrderSummary>` to retrieve the exact **page IDs** and summary fields.
+2. Run one `SELECT` fetching all line items with `order_id IN (:ids)`, filtered by tenant.
+3. Group by order ID, map DTOs in memory, and return the bounded response.
 
 ~~~mermaid
 flowchart TD
@@ -406,7 +406,7 @@ flowchart TD
     M --> R[JSON response bounded]
 ~~~
 
-Projection cho dòng hàng:
+Projection for line items:
 
 ~~~java
 package com.example.orders.api;
@@ -418,7 +418,7 @@ public record OrderLineRow(
 ) {}
 ~~~
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 @Query("""
@@ -434,7 +434,7 @@ List<OrderLineRow> findLinesForPage(
 );
 ~~~
 
-Ánh xạ dữ liệu trong service sau khi đã kiểm tra pagination:
+Mapping data in the service after validating pagination:
 
 ~~~java
 Slice<OrderSummary> slice = orderRepository.findSummaries(
@@ -457,26 +457,26 @@ return summaries.stream()
     .toList();
 ~~~
 
-Trong ví dụ, `OrderWithLines` là DTO `record OrderWithLines(OrderSummary summary, List<OrderLineRow> lines) {}`; các import cần có `Map`, `Collectors` và các DTO/repository tương ứng. Đây là phác họa khối service, đặt trong transaction read-only; việc trả `List` chỉ để tập trung vào kỹ thuật batch, API đầy đủ vẫn cần metadata `hasNext`.
+In this example, `OrderWithLines` is a DTO `record OrderWithLines(OrderSummary summary, List<OrderLineRow> lines) {}`; imports include `Map`, `Collectors`, and the corresponding DTOs/repositories. This is a service-block sketch placed inside a read-only transaction; returning `List` keeps focus on the batching technique, while a complete API still needs `hasNext` metadata.
 
-**Ưu điểm:** số câu truy vấn gần như **2** thay vì `1 + N` cho page size đã giới hạn. **Đánh đổi:** số lượng dòng hàng có thể rất lớn nếu mỗi order có hàng nghìn lines; lúc đó cần trần lines, route detail riêng hoặc pagination cho subresource. `IN` với hàng chục nghìn ID cũng có giới hạn tham số/chi phí kế hoạch; đừng bỏ trần `size`.
+**Pros:** query count stays near **2** instead of `1 + N` for a bounded page size. **Trade-off:** line items can still grow huge if each order has thousands of lines; in that case, cap lines, provide a dedicated detail route, or paginate the sub-resource. An `IN` clause with tens of thousands of IDs also hits parameter limits and plan costs; never drop the `size` cap.
 
-### Có thể dùng batch fetching thay vì tự viết IN query?
+### Can Batch Fetching Replace Explicit IN Queries?
 
-Hibernate hỗ trợ batch loading cho lazy associations (ví dụ cấu hình `hibernate.default_batch_fetch_size` hoặc `@BatchSize` theo phiên bản). Khi batch size 32, một trang 100 order có thể cần ít câu SQL hơn so với 100 câu phụ, nhưng vẫn phải đọc dữ liệu entity và có thể sinh nhiều query; số lượng còn tùy entity graph, cache và truy cập thực tế.
+Hibernate supports batch loading for lazy associations (e.g., `hibernate.default_batch_fetch_size` or `@BatchSize` depending on version). With a batch size of 32, a page of 100 orders may emit fewer SQL statements than 100 individual queries, yet it still loads full entities and can generate multiple queries; exact counts depend on the entity graph, caches, and actual access patterns.
 
-Ưu tiên:
+Preferences:
 
-- **DTO projection + explicit batch** khi muốn hợp đồng và SQL rõ ràng, dễ đo.
-- **EntityGraph/fetch join** cho to-one hoặc chi tiết một resource có collection hợp lý.
-- **Batch fetching** khi đã có domain model cần lazy association và đo chứng minh hiệu quả.
-- **Không dùng cache như cách che N+1**: cache ấm có thể che lỗi trong test; cold cache hoặc tenant mới vẫn gặp query storm.
+- **DTO projection + explicit batch** when you want clear, measurable SQL and contracts.
+- **EntityGraph/fetch join** for to-one associations or single-resource details with reasonably sized collections.
+- **Batch fetching** when an existing domain model requires lazy associations and measurements prove it effective.
+- **Never use caching to mask N+1:** a warm cache hides the bug in tests; cold caches or new tenants will still trigger query storms.
 
-## 7. Phân trang, sort ổn định và index
+## 7. Pagination, Stable Sorting, and Indexes
 
-**Giảm query count nhưng trả `findAll()` vài triệu row không phải tối ưu.** List endpoint phải có giới hạn kích thước, điều kiện lọc và thứ tự ổn định.
+**Reducing query count while returning millions of rows via `findAll()` is not optimization.** List endpoints must enforce size caps, filtering conditions, and deterministic ordering.
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 SELECT id, created_at, status, total_minor_units, currency
@@ -486,7 +486,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21 OFFSET 0;
 ~~~
 
-Để trả size=20 và tính `hasNext`, có thể lấy 21 row. Khi filter trạng thái:
+To return `size=20` and compute `hasNext`, fetch 21 rows. When filtering by status:
 
 ~~~sql
 SELECT id, created_at, status, total_minor_units, currency
@@ -496,7 +496,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21 OFFSET 0;
 ~~~
 
-Các index **ứng viên**:
+**Candidate** indexes:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_created_id
@@ -506,16 +506,16 @@ CREATE INDEX idx_orders_tenant_status_created_id
     ON orders (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-Không tạo index theo “công thức chung” cho mọi bảng. Index làm tăng chi phí ghi và dung lượng; selectivity, thống kê bảng, loại workload và thứ tự điều kiện quyết định index nào có ích. Index thứ hai phục vụ query **có filter status**, nhưng không nhất thiết thay thế index thứ nhất cho query **không filter status**. Chọn từ `EXPLAIN`, query log và dữ liệu thật đã ẩn danh.
+Do not create indexes from a "universal recipe" on every table. Indexes increase write cost and storage; selectivity, table statistics, workload mix, and predicate order determine which indexes help. The second index serves queries **filtering by status**, and does not necessarily replace the first for queries **without a status filter**. Choose based on `EXPLAIN`, query logs, and realistic anonymized data.
 
-### Offset pagination và vấn đề trang sâu
+### Offset Pagination and the Deep-Page Problem
 
-`OFFSET 100000 LIMIT 20` có thể buộc DB đi qua nhiều row trước khi lấy 20 row cần thiết. Đồng thời khi dữ liệu được thêm/xóa giữa các lần request, offset có thể làm **trùng hoặc thiếu** một số item.
+`OFFSET 100000 LIMIT 20` can force the DB to scan past many rows before returning the 20 needed. Meanwhile, when rows are inserted or deleted between requests, offset can cause **duplicates or skipped items**.
 
-Với bảng lớn/luồng cuộn dài, cân nhắc **keyset/cursor pagination** theo sort ổn định:
+For large tables or long-scroll feeds, consider **keyset/cursor pagination** on a stable sort:
 
 ~~~sql
--- PostgreSQL: cursor chứa (created_at, id) cuối trang trước.
+-- PostgreSQL: cursor holds the last (created_at, id) from the previous page.
 SELECT id, created_at, status, total_minor_units, currency
 FROM orders
 WHERE tenant_id = :tenant_id
@@ -527,17 +527,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ~~~
 
-Điều kiện `id < :cursor_id` trong ví dụ sử dụng thứ tự UUID được PostgreSQL hỗ trợ; nếu database hoặc kiểu ID khác không hỗ trợ so sánh như vậy, dùng khóa sắp xếp thích hợp. Cursor API nên là token opaque có kiểm tra toàn vẹn, gắn với **tenant/filter/sort/page size** của request và thời hạn nếu cần; không tin một cursor cho phép vượt filter hoặc quyền của người dùng.
+The `id < :cursor_id` comparison uses PostgreSQL's UUID ordering; if another database or ID type does not support such comparison, use an appropriate sort key. API cursors should be integrity-checked opaque tokens bound to the request's **tenant/filter/sort/page size** and an expiration if needed; never trust a cursor to bypass user filters or permissions.
 
-Keyset giảm chi phí bỏ qua row ở trang sâu khi có index phù hợp, nhưng không tự đem lại một **snapshot nhất quán tuyệt đối**: cập nhật sort key hoặc xóa row giữa những lần đọc vẫn ảnh hưởng luồng. Nên dùng khóa sort bất biến (ví dụ createdAt + ID) và xác định rõ hợp đồng về snapshot/consistency khi cần.
+Keyset reduces the cost of skipping rows on deep pages when backed by a matching index, though it does not automatically provide a **strictly consistent snapshot**: updating sort keys or deleting rows between reads still affects the stream. Prefer immutable sort keys (such as `createdAt + ID`) and specify snapshot/consistency semantics explicitly when needed.
 
-### Filter cũng là quyết định hiệu năng và bảo mật
+### Filtering Is Also a Performance and Security Decision
 
-Tránh API cho phép filter/sort theo **bất kỳ field do client tự truyền** rồi nối trực tiếp vào SQL: vừa có thể gây SQL injection vừa phá index. Whitelist filter/sort, giới hạn số điều kiện và dùng parameterized query. Tất cả query phải áp điều kiện **tenant và quyền truy cập resource** server-side, không dựa vào UI chỉ gửi “đơn của tôi”.
+Avoid APIs that allow filtering/sorting on **arbitrary client-supplied field names** concatenated into SQL: this risks both SQL injection and broken index usage. Whitelist filters/sorts, cap predicate count, and use parameterized queries. Every query must enforce **tenant and resource access permissions** server-side rather than relying on the UI to request only "my orders".
 
-## 8. Chỉ gửi dữ liệu cần thiết: sparse fields, include và payload budget
+## 8. Send Only Necessary Data: Sparse Fields, Include, and Payload Budgets
 
-Một số API muốn cho client quyết định biểu diễn:
+Some APIs let clients choose the representation:
 
 ~~~http
 GET /v1/orders?fields=id,status,totalMinorUnits&size=20 HTTP/1.1
@@ -545,7 +545,7 @@ Host: api.example.com
 Authorization: Bearer <token>
 ~~~
 
-Hoặc mở rộng quan hệ có chủ đích:
+Or deliberately expand relationships:
 
 ~~~http
 GET /v1/orders?include=lines&size=20 HTTP/1.1
@@ -553,26 +553,26 @@ Host: api.example.com
 Authorization: Bearer <token>
 ~~~
 
-Đây là **tùy chọn thiết kế**, không phải REST buộc phải có. Nếu sử dụng:
+These are **design options**, not REST requirements. If used:
 
-| Vấn đề | Thiết kế an toàn |
+| Concern | Safe design |
 | --- | --- |
-| Field list do client đưa | Chỉ chấp nhận tập tên field được định nghĩa; từ chối unknown/unauthorized field |
-| `include=lines` | Có trần số quan hệ, số cấp lồng, số item và chi phí; query batch |
-| Truy vấn linh hoạt | Ánh xạ whitelist vào projection/query cố định; không ghép SQL identifier thô |
-| Response cache | Query parameter là phần của cache key URI; không dùng cache chung cho dữ liệu riêng |
-| Client compatibility | Cấu trúc default ổn định, contract mô tả field tùy chọn và nghĩa của field vắng |
-| Tính toán server | Field đắt có thể cần endpoint riêng hoặc tác vụ async; không để client gọi unlimited |
+| Client-supplied field list | Accept only defined field names; reject unknown or unauthorized fields |
+| `include=lines` | Cap relationship count, nesting depth, item count, and cost; batch query |
+| Flexible queries | Map whitelists to fixed projections/queries; never concatenate raw SQL identifiers |
+| Response caching | Query parameters are part of the URI cache key; never share caches for private data |
+| Client compatibility | Keep a stable default shape; document optional fields and the meaning of omitted fields |
+| Server computation | Expensive fields may need separate endpoints or async tasks; do not let clients invoke them unboundedly |
 
-**Không phải cứ trả ít JSON là DB đã làm ít việc.** Nếu repository vẫn tải toàn bộ entity và collection rồi Jackson chỉ loại field lúc serialize, bandwidth giảm nhưng query/heap/CPU có thể không giảm. Hãy kiểm chứng SQL và object mapping. Ngược lại, thêm nhiều lựa chọn fieldset có thể làm số loại truy vấn tăng, khó cache và khó tối ưu plan; khi chỉ có vài màn hình ổn định, **DTO riêng theo use case** thường đơn giản hơn.
+**Returning less JSON does not mean the DB did less work.** If the repository still loads the entire entity and collections and Jackson merely strips fields during serialization, bandwidth drops while queries/heap/CPU may not. Verify both SQL and object mapping. Conversely, supporting too many fieldset combinations multiplies query shapes, hurts caching, and complicates query plans; when there are only a few stable screens, **use-case-specific DTOs** are often simpler.
 
-### Kích thước response và nén
+### Response Size and Compression
 
-Theo dõi `response.size`/bytes, thời gian JSON serialization, CPU nén và network transfer. Với JSON có nhiều field lặp, HTTP compression như gzip/br có thể giảm số byte truyền, nhưng **không giảm số query** và tiêu tốn CPU. Đừng nén mọi payload rất nhỏ một cách máy móc; đo p95 theo thiết bị/network thật. Hợp đồng nên giới hạn cả request `size` lẫn số đối tượng lồng; trường hợp trả file lớn cân nhắc streaming/async download với authorization phù hợp.
+Monitor `response.size`/bytes, JSON serialization time, compression CPU, and network transfer. For JSON with repetitive field names, HTTP compression such as gzip/br can shrink wire bytes, yet **does not reduce query count** and costs CPU. Do not compress tiny payloads mechanically; measure p95 on realistic devices and networks. Contracts should bound both request `size` and nested object counts; for large file exports, consider streaming or async downloads with proper authorization.
 
-## 9. Đo truy vấn bằng `EXPLAIN` thay vì chỉ đếm query
+## 9. Inspect Queries with `EXPLAIN` Instead of Only Counting Them
 
-Sau khi sửa N+1 từ 61 query xuống 2 query, hãy kiểm tra hai query mới có quá nặng không:
+After fixing N+1 from 61 queries down to 2 queries, check whether the two remaining queries are overly heavy:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -583,69 +583,69 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21;
 ~~~
 
-Trên PostgreSQL, `EXPLAIN` cho kế hoạch ước lượng; `EXPLAIN ANALYZE` **thực sự chạy câu SQL** và bổ sung số liệu thời gian thực. Dùng trên môi trường/fixture phù hợp, tránh chạy mutation có side effect trong production khi không kiểm soát. `BUFFERS` giúp thấy block cache/disk; so sánh với dữ liệu thật và thống kê mới, không chỉ đọc `cost` là milliseconds.
+In PostgreSQL, `EXPLAIN` shows the estimated plan; `EXPLAIN ANALYZE` **actually executes the SQL** and adds real timing statistics. Use it on appropriate environments/fixtures, and avoid running side-effecting mutations in production without control. `BUFFERS` reveals cached vs. disk blocks; compare against realistic data and fresh statistics rather than reading `cost` as milliseconds.
 
-Những dấu hiệu cần xem:
+Signals to watch for:
 
-- `Seq Scan` trên bảng lớn thay vì index scan phù hợp (không phải Seq Scan luôn sai; với bảng nhỏ có thể tốt).
-- `Sort` lớn, spill ra disk, lượng row thực đọc lớn so với row trả về.
-- Ước lượng row lệch xa actual; thống kê phân phối tenant/status có thể không phù hợp.
-- Nhiều nested loop với tập lớn; lookup lặp đi lặp lại.
-- Điều kiện tenant/filter được áp sớm hay quá muộn; thực sự scan bao nhiêu row.
-- Truy vấn `COUNT(*)` trên nhiều join dù UI không cần tổng.
+- `Seq Scan` on a large table instead of an appropriate index scan (Seq Scan is not always wrong; on small tables it can be faster).
+- Large `Sort` spilling to disk, or many more rows read than returned.
+- Estimated row counts far off from actuals; statistics for tenant/status skew may be inadequate.
+- Many nested loops over large sets; repeated lookups.
+- Whether tenant/filter predicates are applied early or late; how many rows are actually scanned.
+- `COUNT(*)` across multiple joins when the UI does not need a total.
 
-**Tổng thời gian chờ của API không bằng mỗi “execution time” trong DB.** Query JDBC còn gồm chờ connection pool, round-trip, row transfer và mapping. Với workload concurrent, phải đo cả contention, lock waits và p95/p99, không chỉ một lệnh chạy đơn độc trên laptop.
+**Total API wait time does not equal DB "execution time" alone.** JDBC queries also include connection pool wait, round-trips, row transfer, and mapping. Under concurrent workloads, measure contention, lock waits, and p95/p99 rather than a single isolated run on a laptop.
 
-### Khi nào tăng index chưa phải giải pháp?
+### When Adding an Index Is Not the Answer
 
-Nếu query đã dùng index nhưng vẫn trả 50.000 row để phục vụ 20 item, trước hết phải sửa pagination/selectivity. Nếu 100 query giống nhau được gọi trong vòng lặp, trước hết sửa N+1/batching. Nếu gateway mất 500 ms chờ connection, thêm index có thể không cải thiện. **Đo đúng tầng gây chậm**, rồi mới chọn thay đổi.
+If a query already uses an index yet scans 50,000 rows to serve 20 items, fix pagination/selectivity first. If 100 identical queries run in a loop, fix N+1/batching first. If the gateway waits 500 ms for a connection, adding an index may not help. **Measure the layer causing the slowdown** before choosing a change.
 
-## 10. Bảo đảm tính đúng đắn và security khi tối ưu
+## 10. Ensuring Correctness and Security When Optimizing
 
-Tối ưu dữ liệu dễ gây lỗi nghiệp vụ khi rút bỏ một bước kiểm tra hoặc ghép dữ liệu sai. Các bất biến phải được giữ:
+Data optimizations easily introduce business bugs when checks are skipped or data is merged improperly. Preserve these invariants:
 
-1. **Tenant isolation:** mọi truy vấn list/detail/batch phải lọc tenant từ principal đã xác thực; đừng lấy tenant từ header tự khai hoặc quên filter trên query thứ hai.
-2. **Object-level authorization:** người dùng chỉ được đọc những order họ có quyền; chỉ có `where tenant_id = ...` chưa đủ nếu cùng tenant còn quyền theo role/owner.
-3. **Field-level authorization:** projection không được tự thêm `customerEmail`, giá vốn, token, địa chỉ chi tiết hay dữ liệu thanh toán nếu client không có quyền.
-4. **Không suy ra dữ liệu nhạy cảm qua metadata:** `totalElements`, pagination count hoặc thời gian phản hồi cũng có thể tiết lộ số lượng resource ngoài quyền; count phải theo cùng phạm vi filter/authorization.
-5. **Nhất quán bản đọc:** nếu dùng replica/search projection bất đồng bộ, phân trang có thể trả dữ liệu cũ. Response DTO không tự tạo read-your-writes; cần contract về consistency token, replica lag hoặc đọc từ primary cho luồng cần nhất quán.
-6. **Không thay hành vi API ngoài ý muốn:** thêm projection có thể làm mất field cũ; sửa sort có thể khiến client nhận thứ tự khác. Cập nhật OpenAPI, contract tests và versioning phù hợp.
-7. **Không đưa dữ liệu nhạy cảm vào quan sát:** log query templates/metrics nhưng tránh SQL parameters có email, token, PII; metric label dùng route template thay vì resource ID.
+1. **Tenant isolation:** every list/detail/batch query must filter by the tenant from the verified principal; never trust a self-declared header or forget the filter on the second batch query.
+2. **Object-level authorization:** users may only read orders they are permitted to see; `where tenant_id = ...` alone is insufficient if role/owner restrictions apply within a tenant.
+3. **Field-level authorization:** projections must not expose `customerEmail`, cost price, tokens, detailed addresses, or payment data if the client lacks permission.
+4. **No leaking sensitive data via metadata:** `totalElements`, pagination counts, or response times can disclose out-of-scope resource counts; counts must share the same filter/authorization scope.
+5. **Read consistency:** when using replicas or async search projections, pagination may return stale rows. DTO projections do not create read-your-writes by themselves; define a consistency-token contract, replica lag tolerance, or read from primary when consistency is required.
+6. **No unintended API behavior changes:** adding a projection may drop legacy fields; changing sort order alters client ordering. Update OpenAPI, contract tests, and versioning appropriately.
+7. **Keep sensitive data out of observability:** log query templates/metrics without SQL parameters containing emails, tokens, or PII; use route templates instead of resource IDs as metric labels.
 
-Tạo payload nhỏ hơn không phải lý do trả `200 OK` khi filter không hợp lệ hoặc trả `404` cho resource vẫn tồn tại nhưng query thiếu điều kiện. HTTP status, phân trang, cache và Problem Details phải tiếp tục nhất quán với hợp đồng.
+Shrinking payloads is no excuse to return `200 OK` for invalid filters or `404` for existing resources when a query omits a condition. HTTP statuses, pagination, caching, and Problem Details must remain consistent with the contract.
 
-### Cache để giảm truy vấn: chỉ khi có chiến lược invalidation
+### Caching to Reduce Queries: Only with an Invalidation Strategy
 
-Cache ở service/CDN hoặc second-level Hibernate cache có thể giúp endpoint đọc nhiều, nhưng phải phân biệt:
+Service/CDN caching or Hibernate second-level cache can help read-heavy endpoints, but distinguish carefully:
 
-- **Response cache:** gắn `Cache-Control`/ETag phù hợp; dữ liệu riêng cần `private`/`no-store` hoặc khóa cache đảm bảo không lẫn tenant/user. Cấu hình `Vary` đúng khi nội dung thay đổi theo request header.
-- **Application cache:** key chứa tenant và các filter/page/sort/fieldset liên quan; có TTL/invalidation rõ khi order được cập nhật.
-- **DB/ORM cache:** có thể che N+1 trên cache ấm, nhưng không sửa cách truy vấn; đo cả cold/warm cache và hit ratio.
+- **Response cache:** set appropriate `Cache-Control`/ETag; private data requires `private`/`no-store` or cache keys preventing cross-tenant/user leakage. Configure `Vary` properly when content depends on request headers.
+- **Application cache:** keys include tenant and relevant filters/page/sort/fieldset; enforce clear TTL/invalidation on order updates.
+- **DB/ORM cache:** can hide N+1 on warm caches without fixing query patterns; measure both cold/warm caches and hit ratios.
 
-Nếu nghiệp vụ cần trả dữ liệu hiện tại sau write, cache/replica phải có hợp đồng stale/read-after-write rõ. **Dữ liệu nhanh nhưng sai hoặc lộ quyền là thất bại**, không phải tối ưu.
+If business logic requires current data after writes, caches/replicas need explicit stale/read-after-write contracts. **Fast data that is wrong or leaks permissions is a failure**, not an optimization.
 
-## 11. Kiểm thử hồi quy N+1 và response contract
+## 11. Regression Testing N+1 Queries and Response Contracts
 
-Một bộ kiểm thử tốt phải bắt được cả “query count tăng theo N” lẫn “response không còn đúng”:
+A solid test suite must catch both "query count grows with N" and "the response is no longer valid":
 
-| Ca test | Input / cách dựng | Kết quả cần chứng minh |
+| Test case | Input / setup | Assertion required |
 | --- | --- | --- |
-| Trang 1 order | 1 order, 1 customer, 3 lines | DTO list đúng, không fetch lines |
-| Trang 20 order | 20 order, 20 customer khác nhau, mỗi order nhiều lines | Query count gần hằng số; không tăng theo số order |
-| Batch lines | 20 order, nhiều line và một order không có line | Dữ liệu lines đúng nhóm, không thiếu/nhân dòng |
-| Order nhiều lines | Một order có hàng trăm lines | Detail được giới hạn; list không vô tình trả tất cả |
-| Không có quyền | Order thuộc tenant/owner khác | 403/404 theo hợp đồng, không rò body hoặc count |
-| Page ranh giới | page âm, size 0/101, page rỗng | 400/422 phù hợp, không tạo truy vấn không giới hạn |
-| Trang sâu | Offset lớn so với cursor | Thời gian/rows examined theo kế hoạch; không có dữ liệu trùng ngoài contract |
-| Update xen giữa page | Ghi/xóa order trong lúc phân trang | Hành vi phù hợp semantics đã công bố |
-| Quan hệ lazy/OSIV tắt | Tắt OSIV, serialize DTO | Không `LazyInitializationException`, không SQL khi serialize |
-| Count đắt | Tải cao trên bảng có nhiều row | `Slice` không phát `COUNT` nếu không cần |
-| Cold cache | Xóa cache ORM đã cô lập trong test | N+1 không bị che bởi cache ấm |
-| Response shape | So sánh OpenAPI và payload | Chỉ field cho phép, đúng kiểu, đúng phân trang |
+| 1-order page | 1 order, 1 customer, 3 lines | List DTO accurate, lines not fetched |
+| 20-order page | 20 orders, 20 distinct customers, multiple lines each | Query count near constant; does not grow with order count |
+| Batch lines | 20 orders, multiple lines plus one order with zero lines | Lines grouped properly, no missing or multiplied rows |
+| Order with many lines | One order with hundreds of lines | Detail is bounded; list does not accidentally return all lines |
+| Unauthorized | Order belonging to another tenant/owner | 403/404 per contract, no body or count leakage |
+| Boundary pages | Negative page, size 0/101, empty page | Appropriate 400/422, no unbounded queries |
+| Deep page | Large offset vs. cursor | Planned execution time/rows examined; no duplicates outside contract |
+| Interleaved updates | Writes/deletes occurring during pagination | Behavior aligns with published semantics |
+| Lazy relations / OSIV off | OSIV disabled, serialize DTO | No `LazyInitializationException`, no SQL during serialization |
+| Expensive count | High load on a large table | `Slice` does not emit `COUNT` when unneeded |
+| Cold cache | Clear isolated ORM cache in test | N+1 is not masked by warm cache |
+| Response shape | Compare OpenAPI and payload | Only allowed fields, valid types, valid pagination |
 
-### 11.1. Ví dụ integration test với Hibernate Statistics
+### 11.1. Integration Test Example with Hibernate Statistics
 
-Với Hibernate 6 và Spring Data JPA, có thể dùng thống kê số prepared statement. **Đây là test phác họa**, giả định đã tạo dữ liệu riêng, dependency test JPA, entity/repository như phần trước:
+With Hibernate 6 and Spring Data JPA, prepared statement counts can be inspected. **This is a test sketch**, assuming isolated test data, JPA test dependencies, and entities/repositories from earlier sections:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -671,7 +671,7 @@ class OrderSummaryQueryTest {
     void listOfTwentyOrdersUsesOnePageQuery() {
         UUID tenantId = seedTwentyOrdersWithDistinctCustomers();
         entityManager.flush();
-        entityManager.clear(); // Không để persistence context che query phụ.
+        entityManager.clear(); // Prevent persistence context from hiding extra queries.
 
         Statistics statistics =
             entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
@@ -685,20 +685,20 @@ class OrderSummaryQueryTest {
     }
 
     private UUID seedTwentyOrdersWithDistinctCustomers() {
-        // Tạo 20 order có customer khác nhau và nhiều line mỗi order;
-        // triển khai helper theo entity mapping thực tế của project.
+        // Seed 20 orders with distinct customers and multiple lines per order;
+        // implement helper according to the project's actual entity mappings.
         throw new UnsupportedOperationException("Provide test fixtures");
     }
 }
 ~~~
 
-Để test chạy thực sự, phải hiện thực helper seed fixture và cấu hình entity/repository; ví dụ này cố ý không giả định schema đầy đủ ngoài phạm vi bài học. `Statistics` là bộ đếm **cấp SessionFactory**, có thể bị test khác cùng context làm nhiễu; chạy trong context cô lập/tuần tự hoặc dùng SQL query-count proxy gắn **theo request**. Test này đo prepared statements, không chứng minh query thực hiện tốt trên DB lớn; kết hợp với Testcontainers PostgreSQL và `EXPLAIN`/load test khi phù hợp.
+To run this test in practice, implement the fixture seeding helper and configure the entities/repository; this example intentionally avoids assuming a full schema beyond the lesson scope. `Statistics` is a **SessionFactory-level** counter and can be polluted by concurrent tests sharing the context; run in an isolated/sequential context or use a **per-request** SQL query-count proxy. This test counts prepared statements and does not prove query performance on a large DB; combine with Testcontainers PostgreSQL and `EXPLAIN`/load tests where appropriate.
 
-Để bắt N+1 vững hơn, thêm test với `1, 10, 50` phần tử; nếu query count có dạng `Q(N) = 1 + N` thì báo regression. Tránh assertion cố định tổng số câu SQL của toàn ứng dụng khi authentication, auditing hoặc transaction setup cũng truy vấn DB; cô lập đoạn đo và dùng ngưỡng gắn với mục tiêu.
+To catch N+1 more reliably, test with `1, 10, 50` items; if query count scales as `Q(N) = 1 + N`, fail on regression. Avoid brittle assertions on total application SQL counts when authentication, auditing, or transaction setup also hit the DB; isolate the measured scope and assert against target bounds.
 
-### 11.2. MockMvc và kiểm tra JSON chỉ có trường cần thiết
+### 11.2. MockMvc and Verifying JSON Contains Only Required Fields
 
-Một test HTTP cho list nên xác minh contract và bảo mật:
+An HTTP test for the list endpoint should verify both contract and security:
 
 ~~~java
 @Test
@@ -717,57 +717,57 @@ void listReturnsBoundedSummaryNotInternalEntity() throws Exception {
 }
 ~~~
 
-Test trên giả định đã cấu hình Spring Security Test JWT principal, controller/service mock hoặc fixture trả ít nhất một order, và các import `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.*`, `SecurityMockMvcRequestPostProcessors.jwt`. Đừng dùng một test này làm bằng chứng authorization: phải có test tenant A/B riêng và xác minh query batch cũng áp filter. Với dữ liệu thật cần bảo vệ, kiểm tra response không có field nhạy cảm ở mọi endpoint và đường lỗi.
+This test assumes Spring Security Test JWT principal setup, a controller/service mock or fixture returning at least one order, and imports for `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.*`, and `SecurityMockMvcRequestPostProcessors.jwt`. Do not treat this single test as proof of authorization: write separate tenant A/B tests and verify batch queries also apply tenant filters. For sensitive data, assert that protected fields are absent across all endpoints and error paths.
 
-### 11.3. Benchmark và kiểm thử tải
+### 11.3. Benchmarking and Load Testing
 
-Đo trước và sau với cùng số order, số lines, tỷ lệ cache hit, DB size, concurrency, network và cấu hình JVM. Thu ít nhất:
+Measure before and after with identical order counts, line counts, cache hit rates, DB size, concurrency, network, and JVM settings. Collect at least:
 
 ~~~text
-Trước:
+Before:
   p95 GET /v1/orders:       1.35 s
   SQL statements/request:     61
   response size p95:        180 KB
   DB pool pending:           12
 
-Sau (giá trị mục tiêu minh họa, không phải kết quả đo):
+After (illustrative target values, not measured results):
   p95 GET /v1/orders:       0.20 s
   SQL statements/request:      1
   response size p95:         12 KB
   DB pool pending:            0
 ~~~
 
-**Các số “sau” phải được đo mới được công bố là kết quả thực tế.** Kiểm tra throughput, tỷ lệ lỗi, GC, CPU và DB utilization; một tối ưu giúp p50 nhưng làm p99 tăng dưới tải không nên triển khai vội. Khi query count không đổi nhưng latency tăng, xem kế hoạch SQL, pool, lock và serialization.
+**"After" numbers must actually be measured before being reported as real results.** Inspect throughput, error rates, GC, CPU, and DB utilization; an optimization that improves p50 while worsening p99 under load should not be shipped hastily. If query count stays unchanged while latency rises, examine SQL plans, pools, locks, and serialization.
 
-## 12. Các anti-pattern và cách thay đúng
+## 12. Anti-Patterns and Proper Replacements
 
-| Anti-pattern | Hậu quả | Hướng khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| `findAll()` không giới hạn | Quá nhiều row/heap/bytes | Page hoặc cursor có size cap |
-| Trả entity JPA trực tiếp | N+1 lúc serialize, lộ field, vòng lặp JSON | DTO theo use case, map trong service |
-| `for (order) repository.find...()` | 1+N query và nhiều round-trip | Query batch `IN` hoặc projection |
-| `EAGER` mọi quan hệ | Tải dữ liệu dù không cần, secondary select | Fetch plan theo endpoint |
-| Fetch join collection + `Pageable` | Phân trang trong memory/row explosion | Hai query: page IDs + batch lines |
-| Join nhiều collection to-many | Cartesian product, duplicate, quá nhiều rows | Batch theo collection, tách endpoint |
-| `Page` luôn tính total | Count query đắt | `Slice`/cursor khi chỉ cần hasNext |
-| `OFFSET` rất sâu | Scan/bỏ qua nhiều row | Keyset và index theo sort |
-| `fields=*` hoặc `include=*` không giới hạn | Chi phí và rò dữ liệu | Whitelist field/includes, cap depth/size |
-| Dựa vào cache ấm để “hết N+1” | Cache miss làm tải tăng đột biến | Sửa SQL/fetch plan, rồi cache có chiến lược |
-| Chỉ nhìn số query | Bỏ qua truy vấn quá nặng/serialization | Đo DB rows/time, p95, bytes, CPU |
-| Bỏ filter tenant trong query batch | Rò dữ liệu giữa người dùng | Propagate trusted tenant/authorization mọi tầng |
+| Unbounded `findAll()` | Excessive rows/heap/bytes | Page or cursor with a size cap |
+| Returning JPA entities directly | N+1 during serialization, leaked fields, JSON loops | Use-case DTOs mapped inside the service |
+| `for (order) repository.find...()` | 1+N queries and many round-trips | `IN` batch query or projection |
+| `EAGER` on all relationships | Unneeded data loaded, secondary selects | Endpoint-specific fetch plans |
+| Collection fetch join + `Pageable` | In-memory pagination / row explosion | Two queries: page IDs + batch lines |
+| Joining multiple to-many collections | Cartesian product, duplicates, excessive rows | Batch per collection or split endpoints |
+| `Page` always computing total | Expensive count queries | `Slice`/cursor when only `hasNext` is needed |
+| Very deep `OFFSET` | Scans/skips many rows | Keyset pagination with sort-aligned index |
+| Unbounded `fields=*` or `include=*` | High cost and data leakage | Whitelist fields/includes, cap depth/size |
+| Relying on warm cache to "fix N+1" | Cache misses trigger query storms | Fix SQL/fetch plans first, then cache strategically |
+| Looking only at query count | Overlooks heavy single queries/serialization | Measure DB rows/time, p95, bytes, CPU |
+| Omitting tenant filter in batch query | Cross-user data leakage | Propagate trusted tenant/authorization at every layer |
 
-**Nguyên tắc chọn giải pháp:** (1) loại dữ liệu không cần từ hợp đồng; (2) query projection theo đúng use case; (3) batch các quan hệ cần thiết với page cap; (4) chọn index và pagination theo kế hoạch; (5) đo lại với request/thời gian thực và kiểm thử security/contract.
+**Solution selection principle:** (1) remove unnecessary data from the contract; (2) query projections tailored to the use case; (3) batch needed relationships with page caps; (4) choose indexes and pagination aligned with the plan; (5) re-measure under realistic requests/timings and test security/contracts.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Đếm N+1.** Một list lấy 40 orders; sau đó mỗi order lazy load một customer khác nhau và 3 lần gọi repository để lấy dữ liệu phụ. Giả sử không có cache và mọi lời gọi đều phát đúng một câu SQL, hãy tính số SQL; nếu thời gian network round-trip trung bình 6 ms và các query chạy tuần tự, ước lượng riêng overhead round-trip. Thiết kế một DTO list chỉ gồm `id, createdAt, status, totalMinorUnits` và dự đoán query count sau tối ưu.
+**Exercise 1 — Counting N+1.** A list fetches 40 orders; each order then lazy-loads a distinct customer and makes 3 repository calls for auxiliary data. Assuming no cache and every call emits one SQL query, calculate total SQL count; if average network round-trip time is 6 ms and queries run sequentially, estimate round-trip overhead alone. Design a list DTO containing only `id, createdAt, status, totalMinorUnits` and predict query count after optimization.
 
-**Bài 2 — Trang có lines.** Endpoint cần trả 50 orders cùng dòng hàng, mỗi order có 5 lines. So sánh (a) lazy load lines trong vòng lặp, (b) `JOIN FETCH` collection + `Pageable`, (c) query lấy page IDs rồi batch `IN`. Lập bảng query count, số SQL rows, rủi ro pagination và memory. Nêu vì sao lựa chọn (c) thường dễ kiểm soát hơn.
+**Exercise 2 — Page with Line Items.** An endpoint must return 50 orders with their line items, 5 lines per order. Compare (a) lazy loading lines in a loop, (b) `JOIN FETCH` collection + `Pageable`, and (c) querying page IDs followed by an `IN` batch query. Tabulate query count, SQL row count, pagination risks, and memory impact. Explain why option (c) is typically easier to control.
 
-**Bài 3 — Query plan.** Với bảng 10 triệu order phân theo tenant, endpoint thường query theo `tenant_id`, có thể lọc `status` và sort `created_at DESC, id DESC`. Đề xuất index ứng viên, thử `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu kiểm thử và so sánh offset ở trang 1 với trang 100.000. Đề xuất cursor payload hợp lệ và cách chống cursor dùng sang tenant khác.
+**Exercise 3 — Query Plan.** For a 10-million-row multi-tenant orders table, an endpoint queries by `tenant_id`, optionally filters `status`, and sorts by `created_at DESC, id DESC`. Propose candidate indexes, run `EXPLAIN (ANALYZE, BUFFERS)` on test data, and compare offset page 1 against page 100,000. Propose a valid cursor payload and ways to prevent cross-tenant cursor reuse.
 
-**Bài 4 — Bảo mật dữ liệu.** Một dev tối ưu response list bằng `fields=id,status,customerEmail,internalCost`. Hãy thiết kế whitelist field có phân quyền, test HTTP cho client không được đọc `customerEmail/internalCost`, và test repository chứng minh mọi query đều lọc tenant. Giải thích tại sao `@JsonIgnore` không thay thế authorization.
+**Exercise 4 — Data Security.** A developer optimizes a list response using `fields=id,status,customerEmail,internalCost`. Design an authorized field whitelist, write an HTTP test for a client unauthorized to read `customerEmail/internalCost`, and write a repository test proving every query filters by tenant. Explain why `@JsonIgnore` does not replace authorization.
 
-**Bài 5 — Kiểm chứng hiệu quả.** Tạo fixture với 1/20/100 orders và nhiều customer, lines khác nhau; viết integration test đo Hibernate statements hoặc datasource-proxy theo request, assertion response contract khi OSIV tắt, đo response bytes, p95 dưới tải. Nêu một trường hợp query count giảm nhưng p95 vẫn không tốt, và cách dùng tracing/metrics/EXPLAIN để tìm nguyên nhân.
+**Exercise 5 — Verifying Effectiveness.** Build fixtures with 1/20/100 orders and varying customers and lines; write an integration test counting Hibernate statements or per-request datasource-proxy queries, assert the response contract with OSIV off, and measure response bytes and p95 under load. Describe a case where query count drops yet p95 remains poor, and how tracing/metrics/`EXPLAIN` locate the cause.
 
-**Gợi ý tự kiểm tra:** Bài 1: `1 + 40 + 3×40 = 161 SQL`; overhead lý thuyết `161×6 = 966 ms`, chưa kể DB execution; projection list có thể chỉ còn 1 query nếu không cần count. Bài 2: lazy load dễ thành `1+50`, fetch join collection có nguy cơ row explosion và pagination sai, hai bước thường khoảng 2 query với `IN` đã giới hạn. Bài 3: index theo tenant, filter và sort; cursor cần tie-breaker và liên kết filter/tenant. Bài 4: chỉ server quyết định field/row được phép, `@JsonIgnore` chỉ ảnh hưởng serialization. Bài 5: tối ưu phải xác nhận bằng latency và chi phí thực, không dừng ở số prepared statements.
+**Self-check hints:** Exercise 1: `1 + 40 + 3×40 = 161 SQL`; theoretical overhead `161×6 = 966 ms`, excluding DB execution; a projection list can drop to 1 query if count is unneeded. Exercise 2: lazy loading easily becomes `1+50`, collection fetch join risks row explosion and broken pagination, two-step batching typically takes ~2 queries with bounded `IN`. Exercise 3: index by tenant, filter, and sort; cursors need a tie-breaker and filter/tenant binding. Exercise 4: only the server decides allowed fields/rows, `@JsonIgnore` only affects serialization. Exercise 5: optimizations must be verified by actual latency and resource cost, not stopped at prepared statement counts.

@@ -1,6 +1,6 @@
-# Giới hạn số hàng, fetch size JDBC và kích thước trang không phải một khái niệm
+# Row Limits, JDBC Fetch Size, and Page Size Are Not the Same Concept
 
-Một ứng dụng Hibernate/JPA có thể cùng lúc sử dụng ba con số:
+A Hibernate/JPA application may use three numbers side by side:
 
 ~~~java
 query.setMaxResults(100);
@@ -8,70 +8,70 @@ hibernateQuery.setFetchSize(200);
 PageRequest pageRequest = PageRequest.of(2, 20);
 ~~~
 
-Nhìn bề ngoài, cả ba đều liên quan đến “số hàng được lấy”, nhưng **chúng trả lời ba câu hỏi khác nhau**:
+On the surface, all three relate to "how many rows are fetched", yet **they answer three different questions**:
 
-- **Giới hạn số hàng** (*result limit*, thường dùng `setMaxResults` hoặc SQL `LIMIT`): tối đa **bao nhiêu kết quả** thuộc truy vấn được trả về?
-- **JDBC fetch size** (`Statement.setFetchSize` hoặc Hibernate `Query.setFetchSize`): driver được **gợi ý lấy bao nhiêu hàng trong một đợt truyền dữ liệu** khi đọc `ResultSet`?
-- **Kích thước trang** (*page size*, như `PageRequest.of(pageNumber, pageSize)`): ứng dụng muốn **mỗi trang có tối đa bao nhiêu phần tử**, đồng thời cần xác định trang nào, thứ tự nào và có cần tổng số bản ghi không?
+- **Row limit** (*result limit*, typically `setMaxResults` or SQL `LIMIT`): at most **how many results** should the query return?
+- **JDBC fetch size** (`Statement.setFetchSize` or Hibernate `Query.setFetchSize`): **how many rows is the driver hinted to retrieve per transfer batch** when reading a `ResultSet`?
+- **Page size** (*page size*, such as `PageRequest.of(pageNumber, pageSize)`): **at most how many items should each page hold**, along with which page, which order, and whether a total record count is needed?
 
-Nếu nhầm ba khái niệm này, ứng dụng dễ gặp các lỗi: tưởng `setFetchSize(100)` sẽ chỉ trả 100 kết quả; tưởng phân trang 20 phần tử thì JDBC chắc chắn chỉ lấy 20 hàng mỗi round trip; hoặc dùng fetch join collection với `setMaxResults(20)` và phát hiện Hibernate tải rất nhiều hàng rồi mới phân trang trong bộ nhớ.
+Confusing these three leads to predictable mistakes: assuming `setFetchSize(100)` returns only 100 results; assuming paginating 20 items means JDBC always fetches 20 rows per round trip; or combining a collection fetch join with `setMaxResults(20)` and discovering Hibernate loaded huge row counts before paginating in memory.
 
-Bài học thuộc chương **Kết quả và phân trang** trong module *Data Persistence Relational Access ORM Hibernate*. Ví dụ dùng Java, Jakarta Persistence, Hibernate ORM, JDBC, Spring Data JPA và SQL minh họa trên PostgreSQL. Hành vi driver, SQL dialect và một số API thay đổi theo phiên bản; những chỗ đó được lưu ý riêng.
+This lesson belongs to the **Results and Pagination** chapter of the *Data Persistence Relational Access ORM Hibernate* module. Examples use Java, Jakarta Persistence, Hibernate ORM, JDBC, Spring Data JPA, and illustrative PostgreSQL SQL. Driver behavior, SQL dialects, and certain APIs vary by version; those differences are noted where relevant.
 
-## 1. Sơ đồ tư duy ba tầng
+## 1. Three-Layer Mental Model
 
-Hãy hình dung một truy vấn có thể khớp 100.000 hàng trong bảng `products`.
+Imagine a query matching 100,000 rows in a `products` table.
 
 ~~~text
                            DATABASE
-                     100.000 hàng phù hợp
+                     100,000 matching rows
                                 |
              +------------------+------------------+
              |                                     |
-     Result limit / OFFSET                  Truy vấn không limit
-       (SQL LIMIT 40)                         (100.000 hàng)
+     Result limit / OFFSET                  Unbounded query
+       (SQL LIMIT 40)                       (100,000 rows)
              |                                     |
-       Tập kết quả logic                       Tập kết quả logic
-       tối đa 40 hàng                         100.000 hàng
+       Logical result set                    Logical result set
+        at most 40 rows                       100,000 rows
              |                                     |
              +---------------+---------------------+
                              |
                      JDBC ResultSet
                              |
-                   fetchSize: gợi ý
-                ví dụ 10, 50 hoặc 200
-              hàng mỗi đợt đọc nếu driver
-                hỗ trợ cơ chế tương ứng
+                   fetchSize: hint
+                e.g. 10, 50, or 200
+              rows per read batch if driver
+                supports corresponding mode
                              |
                   Java / Hibernate
                              |
              +---------------+---------------+
              |                               |
       getResultList()                  stream() / scroll()
-       materialize list                 xử lý tăng dần
+       materialize list                 incremental handling
              |
-         Trang UI
+          UI Page
        pageSize = 20
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải cam kết rằng mọi driver luôn phân lô theo đúng fetch size hoặc rằng mọi limit đều được đẩy xuống SQL trong mọi trường hợp. Đặc biệt, collection fetch join có thể khiến giới hạn Hibernate bị áp dụng trong memory.
+This is a **conceptual diagram**, not a guarantee that every driver always batches strictly by fetch size or that every limit is pushed to SQL in every scenario. In particular, collection fetch joins can cause Hibernate to apply limits in memory.
 
-Ba con số tác động đến các tầng khác nhau:
+The three numbers act at different layers:
 
-| Cơ chế | Tầng tác động chính | Có giới hạn tổng kết quả không? | Có định nghĩa trang không? |
+| Mechanism | Primary layer | Limits total query results? | Defines a page? |
 | --- | --- | --- | --- |
-| `setMaxResults(40)` | JPA/Hibernate query và thường SQL | Có, tối đa 40 kết quả truy vấn | Chưa; cần offset/sort nếu muốn trang |
-| SQL `LIMIT 40` | Database SQL | Có, tối đa 40 hàng SQL | Chưa; cần offset/cursor/sort |
-| `Statement.setFetchSize(40)` | JDBC driver/ResultSet | **Không** | **Không** |
-| Hibernate `Query.setFetchSize(40)` | Chuyển hint xuống JDBC | **Không** | **Không** |
-| `PageRequest.of(2, 20)` | Spring Data/API pagination | Có, một trang tối đa 20 phần tử | Có, trang số 2 và page size 20 |
-| SQL `OFFSET 40 LIMIT 20` | Database | Tối đa 20 hàng SQL sau offset | Biểu diễn trang offset nếu có sort ổn định |
+| `setMaxResults(40)` | JPA/Hibernate query and usually SQL | Yes, at most 40 query results | Not alone; needs offset/sort for a page |
+| SQL `LIMIT 40` | Database SQL | Yes, at most 40 SQL rows | Not alone; needs offset/cursor/sort |
+| `Statement.setFetchSize(40)` | JDBC driver/`ResultSet` | **No** | **No** |
+| Hibernate `Query.setFetchSize(40)` | Forwards hint to JDBC | **No** | **No** |
+| `PageRequest.of(2, 20)` | Spring Data/API pagination | Yes, one page of at most 20 elements | Yes, page 2 with page size 20 |
+| SQL `OFFSET 40 LIMIT 20` | Database | At most 20 SQL rows after offset | Represents an offset page with stable sort |
 
-**Quy tắc ngắn gọn:** *Limit quyết định số kết quả; fetch size điều chỉnh cách vận chuyển kết quả; page size quyết định cách ứng dụng chia kết quả thành trang.*
+**Rule of thumb:** *Limit decides how many results; fetch size tunes how results are transported; page size decides how the application divides results into pages.*
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Giả sử bảng sản phẩm:
+Suppose a `products` table:
 
 ~~~sql
 CREATE TABLE products (
@@ -128,9 +128,9 @@ public class Product {
 }
 ~~~
 
-Trong ví dụ, code có import tương ứng từ `jakarta.persistence`, `java.math` và `java.time`. Các field khác, constructor nghiệp vụ hoặc validation không phải trọng tâm bài học.
+Examples assume standard imports from `jakarta.persistence`, `java.math`, and `java.time`. Additional fields, business constructors, and validation are outside this lesson's scope.
 
-Giả sử truy vấn không giới hạn:
+Suppose an unbounded query:
 
 ~~~jpql
 select p
@@ -139,11 +139,11 @@ where p.category = :category
 order by p.createdAt desc, p.id desc
 ~~~
 
-có thể khớp hàng chục nghìn sản phẩm. Tùy mục đích, ta sẽ chọn result limit, fetch size hoặc pagination khác nhau.
+matches tens of thousands of products. Depending on the goal, we choose different result limits, fetch sizes, or pagination strategies.
 
-## 3. Giới hạn số hàng với JPA `setMaxResults`
+## 3. Limiting Rows with JPA `setMaxResults`
 
-Jakarta Persistence có phương thức:
+Jakarta Persistence provides:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -161,9 +161,9 @@ List<Product> products = query
     .getResultList();
 ~~~
 
-`setMaxResults(100)` yêu cầu query trả **tối đa 100 kết quả**. Nếu chỉ có 37 sản phẩm phù hợp, kết quả có thể gồm 37 phần tử. Không có bảo đảm rằng chính xác 100 phần tử sẽ xuất hiện.
+`setMaxResults(100)` asks the query to return **at most 100 results**. If only 37 products match, the list contains 37 elements. There is no guarantee that exactly 100 items appear.
 
-Thông thường, Hibernate chuyển giới hạn này thành cú pháp giới hạn của database như `LIMIT`, `FETCH FIRST` hoặc cơ chế tương đương. Ví dụ SQL minh họa:
+Normally, Hibernate translates this limit into the database's limiting clause such as `LIMIT`, `FETCH FIRST`, or an equivalent construct. Illustrative SQL:
 
 ~~~sql
 SELECT p.*
@@ -173,33 +173,33 @@ ORDER BY p.created_at DESC, p.id DESC
 LIMIT 100;
 ~~~
 
-SQL chính xác phụ thuộc dialect. Không phải Hibernate bắt buộc sinh chuỗi `LIMIT 100` trên mọi database.
+Exact SQL depends on the dialect. Hibernate is not required to emit literal `LIMIT 100` on every database.
 
-### `setMaxResults` không quyết định thứ tự
+### `setMaxResults` Does Not Decide Ordering
 
-Đây là code hợp lệ về cú pháp:
+This is syntactically valid:
 
 ~~~java
 query.setMaxResults(100);
 ~~~
 
-Nhưng nếu query không có `ORDER BY`, 100 sản phẩm nào được trả về có thể phụ thuộc kế hoạch thực thi, index, tình trạng dữ liệu hoặc các thay đổi khác. Không có thứ tự mặc định để dựa vào.
+Without `ORDER BY`, which 100 products come back depends on execution plans, indexes, data layout, or concurrent changes. There is no default order to rely on.
 
-Với kết quả giới hạn dùng trong nghiệp vụ, nên xác định ordering rõ ràng:
+For business-facing limited results, define an explicit order:
 
 ~~~jpql
 order by p.createdAt desc, p.id desc
 ~~~
 
-ID là khóa phụ giúp thứ tự ổn định khi nhiều sản phẩm có cùng `createdAt`.
+ID serves as a tie-breaker making ordering deterministic when products share the same `createdAt`.
 
-### `setMaxResults(100)` có liên quan JDBC fetch size không?
+### Is `setMaxResults(100)` Tied to JDBC Fetch Size?
 
-Không trực tiếp. Nó đặt giới hạn số kết quả. Driver có thể dùng fetch size 0, 50 hoặc 500 theo cấu hình mà result limit vẫn là 100. Fetch size lớn hơn limit không có nghĩa ứng dụng sẽ trả 500 kết quả.
+Not directly. It caps the query's result count. The driver might use fetch size 0, 50, or 500 per configuration while the result limit remains 100. A fetch size larger than the limit does not make the application return 500 results.
 
-## 4. `setFirstResult`: điểm bắt đầu trong danh sách kết quả
+## 4. `setFirstResult`: Starting Position in the Result List
 
-JPA hỗ trợ offset của query result:
+JPA supports offsetting the query result:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -216,13 +216,13 @@ List<Product> products = em.createQuery(
 .getResultList();
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `setFirstResult(40)`: bỏ qua 40 kết quả đầu tiên theo thứ tự query.
-- `setMaxResults(20)`: trả tối đa 20 kết quả tiếp theo.
-- Vị trí kết quả đầu tiên trong JPA được đánh số **0**, không phải 1.
+- `setFirstResult(40)`: skips the first 40 results in query order.
+- `setMaxResults(20)`: returns at most the next 20 results.
+- The first result position in JPA is **0-based**, not 1-based.
 
-Với dialect hỗ trợ LIMIT/OFFSET:
+With a dialect supporting LIMIT/OFFSET:
 
 ~~~sql
 SELECT p.*
@@ -233,15 +233,15 @@ OFFSET 40 ROWS
 FETCH NEXT 20 ROWS ONLY;
 ~~~
 
-Đây là minh họa SQL; PostgreSQL cũng hỗ trợ cú pháp `LIMIT 20 OFFSET 40`.
+This is illustrative SQL; PostgreSQL also supports `LIMIT 20 OFFSET 40`.
 
-Cặp `firstResult + maxResults` thường được dùng để thực hiện offset pagination.
+The `firstResult + maxResults` pair is typically used to implement offset pagination.
 
-## 5. Tính toán trang: page number khác page size
+## 5. Calculating Pages: Page Number vs. Page Size
 
-Giả sử hệ thống hiển thị 20 sản phẩm mỗi trang, đánh số trang từ 0:
+Suppose the system displays 20 products per page, numbered starting at 0:
 
-| Page number | Page size | Offset | Kết quả theo thứ tự 1-based |
+| Page number | Page size | Offset | 1-based result positions |
 | ---: | ---: | ---: | --- |
 | 0 | 20 | 0 | 1–20 |
 | 1 | 20 | 20 | 21–40 |
@@ -249,13 +249,13 @@ Giả sử hệ thống hiển thị 20 sản phẩm mỗi trang, đánh số tr
 | 3 | 20 | 60 | 61–80 |
 | 4 | 20 | 80 | 81–100 |
 
-Công thức:
+Formula:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Với page number 2 và page size 20:
+For page number 2 and page size 20:
 
 \[
 \text{offset} = 2 \times 20 = 40
@@ -278,13 +278,13 @@ List<Product> page = em.createQuery(
 .getResultList();
 ~~~
 
-`Math.multiplyExact` giúp phát hiện overflow khi tính offset trên kiểu `int`. Trong ứng dụng thực, cần validate pageNumber không âm, pageSize dương, giới hạn size tối đa và xử lý offset vượt khả năng JDBC/JPA API.
+`Math.multiplyExact` catches integer overflow when computing `offset` as an `int`. In real applications, validate non-negative `pageNumber`, positive `pageSize`, cap max size, and handle offsets exceeding JDBC/JPA API limits.
 
-**Page size 20 không phải fetch size 20.** Nó chỉ nói một trang cần bao nhiêu kết quả.
+**Page size 20 is not fetch size 20.** It only specifies how many items a page requests.
 
-## 6. Page size trong Spring Data JPA
+## 6. Page Size in Spring Data JPA
 
-Spring Data dùng `Pageable` và `PageRequest` để biểu diễn yêu cầu phân trang:
+Spring Data uses `Pageable` and `PageRequest` to express pagination requests:
 
 ~~~java
 Pageable pageable = PageRequest.of(
@@ -297,14 +297,14 @@ Pageable pageable = PageRequest.of(
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Page index là 2, bắt đầu từ 0.
-- Page size là 20.
-- Sắp xếp theo `createdAt DESC`, rồi `id DESC`.
-- Offset tương ứng là 40.
+- Page index is 2, 0-based.
+- Page size is 20.
+- Sorted by `createdAt DESC`, then `id DESC`.
+- Corresponding offset is 40.
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 public interface ProductRepository
@@ -317,7 +317,7 @@ public interface ProductRepository
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Pageable pageable = PageRequest.of(
@@ -341,27 +341,27 @@ int totalPages = page.getTotalPages();
 boolean hasNext = page.hasNext();
 ~~~
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- `page.getSize()` là **kích thước trang được yêu cầu**.
-- `page.getNumberOfElements()` là **số phần tử thực sự có trong trang này**.
-- `page.getTotalElements()` là **tổng số phần tử phù hợp toàn bộ truy vấn**, không phải số hàng của trang.
-- `page.getTotalPages()` là tổng số trang theo size hiện tại.
-- `page.getContent()` chứa những entity/projection thuộc trang trả về.
+- `page.getSize()` is the **requested page size**.
+- `page.getNumberOfElements()` is the **actual number of items on this page**.
+- `page.getTotalElements()` is the **total matching elements across the full query**, not the row count on this page.
+- `page.getTotalPages()` is total pages given the current size.
+- `page.getContent()` holds the entities/projections returned for this page.
 
-Nếu một trang cuối chỉ còn 7 kết quả, `getSize()` vẫn có thể là 20, còn `getNumberOfElements()` là 7.
+If the final page has only 7 items left, `getSize()` can still be 20 while `getNumberOfElements()` is 7.
 
-## 7. `Page`, `Slice` và `List`: kết quả phân trang không giống nhau
+## 7. `Page`, `Slice`, and `List`: Paginated Return Types Differ
 
-Trong Spring Data, repository có thể trả ba kiểu phổ biến.
+In Spring Data, repositories commonly return three pagination types.
 
-| Kiểu trả về | Dữ liệu | Metadata | Count query |
+| Return type | Data | Metadata | Count query |
 | --- | --- | --- | --- |
-| `Page<T>` | Content trang | Page number, size, total elements/pages, hasNext | Có thể cần query đếm tổng |
-| `Slice<T>` | Content trang | Có trang kế tiếp không, không có total chính xác | Thường không cần đếm tổng |
-| `List<T>` với `Pageable` | Danh sách theo khoảng yêu cầu | Không mang metadata trang | Thường không cần query đếm tổng |
+| `Page<T>` | Page content | Page number, size, total elements/pages, `hasNext` | May require a total count query |
+| `Slice<T>` | Page content | Whether a next page exists, no exact total | Usually avoids counting totals |
+| `List<T>` with `Pageable` | List for requested range | No page metadata | Usually avoids counting totals |
 
-Ví dụ:
+Example:
 
 ~~~java
 Page<Product> findByCategory(
@@ -380,11 +380,11 @@ List<Product> findByPriceGreaterThan(
 );
 ~~~
 
-Đây là ba ví dụ method signature được đặt trong repository interface; khi viết mã thật cần tránh hai overload có cùng tên/signature bất hợp lý và cấu hình Spring Data đúng.
+These three illustrate repository method signatures; in real code, avoid conflicting names/signatures and configure Spring Data properly.
 
-### Vì sao `Page` có thể tốn hơn `Slice`?
+### Why Can `Page` Cost More Than `Slice`?
 
-Để biết tổng số hàng, Spring Data có thể phải thực thi một câu count query:
+To learn the total row count, Spring Data may have to execute a count query:
 
 ~~~sql
 SELECT COUNT(*)
@@ -392,62 +392,62 @@ FROM products
 WHERE category = ?;
 ~~~
 
-Nếu dataset lớn và điều kiện phức tạp, count có thể tốn đáng kể. Spring Data có thể tối ưu bỏ count trong một số tình huống suy ra được tổng, nên không phải mọi `Page` luôn phát đúng hai query.
+With large datasets and complex filters, counting can be quite expensive. Spring Data may optimize away the count when total can be inferred, so not every `Page` always issues exactly two queries.
 
-`Slice` thường kiểm tra có trang kế tiếp bằng cách lấy nhiều hơn page size một phần tử, ví dụ pageSize + 1. Khi pageSize = 20, infrastructure có thể yêu cầu 21 kết quả để xác định `hasNext()`, rồi chỉ trả tối đa 20 trong content.
+`Slice` usually checks if a next page exists by requesting one element more than `pageSize`, i.e., `pageSize + 1`. When `pageSize = 20`, the infrastructure may request 21 results to compute `hasNext()`, returning at most 20 in `content`.
 
-**Page size vẫn là 20**, dù một truy vấn nội bộ có thể đọc thêm một hàng để biết có trang sau.
+**The page size is still 20**, even though the internal query reads one extra row to check for a next page.
 
-## 8. Bản chất của JDBC fetch size
+## 8. The Nature of JDBC Fetch Size
 
-JDBC chuẩn định nghĩa:
+Standard JDBC defines:
 
 ~~~java
 statement.setFetchSize(200);
 ~~~
 
-Phương thức `java.sql.Statement.setFetchSize(int)` chỉ cung cấp **một hint cho JDBC driver**: khi cần thêm dữ liệu cho `ResultSet`, hãy cân nhắc lấy khoảng 200 hàng trong một đợt.
+`java.sql.Statement.setFetchSize(int)` merely gives **the JDBC driver a hint**: when more rows are needed for the `ResultSet`, consider fetching around 200 rows at a time.
 
-Nó **không** có ý nghĩa:
+It **does not** mean:
 
-- Chỉ SELECT tối đa 200 hàng.
-- Ngừng ResultSet sau khi đọc 200 hàng.
-- Tự động chia API response thành các trang 200 phần tử.
-- Tự động thêm `LIMIT 200` vào SQL.
-- Bảo đảm luôn có đúng 200 hàng trong mỗi network packet.
-- Bảo đảm memory consumption bị chặn ở 200 entity.
+- `SELECT` at most 200 rows.
+- Stop the `ResultSet` after reading 200 rows.
+- Automatically split API responses into 200-item pages.
+- Automatically append `LIMIT 200` to SQL.
+- Guarantee exactly 200 rows arrive in each network packet.
+- Cap memory usage to 200 entities.
 
-JDBC cho phép driver quyết định có làm theo hint hay không. Một số driver dùng cursor/server-side fetching; driver khác có thể tải toàn bộ result set vào client trước khi application code bắt đầu duyệt.
+JDBC leaves it to the driver whether to honor the hint. Some drivers use server-side cursor fetching; others pull the whole result set to the client before application code starts iterating.
 
-### Fetch size bằng 0
+### Fetch Size of 0
 
-Theo JDBC API, `setFetchSize(0)` nghĩa là bỏ qua hint, sử dụng hành vi mặc định của driver. Không nên hiểu nó là “lấy 0 hàng”.
+Per the JDBC API, `setFetchSize(0)` means ignore the hint and use the driver's default behavior. Never read it as "fetch 0 rows".
 
-Ví dụ:
+Example:
 
 ~~~java
 statement.setFetchSize(0);
-// Driver dùng fetch policy mặc định.
+// Driver uses its default fetch policy.
 ~~~
 
-Với giá trị âm, hợp đồng `Statement.setFetchSize` chuẩn yêu cầu không hợp lệ; một số driver có extension dùng giá trị đặc biệt cho streaming, nhưng đó không phải quy ước portable của JDBC.
+Negative values violate the standard `Statement.setFetchSize` contract; a few drivers have extensions assigning special meaning to specific values for streaming, which are non-portable JDBC behavior.
 
-### Các yếu tố driver quyết định
+### Factors Governed by the Driver
 
-- Có hỗ trợ server-side cursor không?
-- Có yêu cầu transaction đang hoạt động không?
-- ResultSet có phải forward-only không?
-- Statement có phải prepared statement không?
-- Kết nối có dùng protocol/cấu hình cho cursor không?
-- Driver có cho prefetch nhiều hàng vào client buffer không?
-- Query có phù hợp cursor/streaming không?
-- Độ rộng hàng, network latency và kích thước buffer ra sao?
+- Does it support server-side cursors?
+- Does it require an active transaction?
+- Must the `ResultSet` be forward-only?
+- Must the `Statement` be a prepared statement?
+- Does the connection use protocol/settings enabling cursors?
+- Does the driver prefetch batches into a client buffer?
+- Is the query compatible with cursor/streaming?
+- What are row width, network latency, and buffer sizes?
 
-Vì vậy cần kiểm tra trên **JDBC driver và database thực tế**, không chỉ đọc code có `setFetchSize(200)`.
+Always verify against your **actual JDBC driver and database**, rather than assuming behavior just from seeing `setFetchSize(200)` in code.
 
-## 9. JDBC thực hành: đọc nhiều hàng theo fetch size
+## 9. Practical JDBC: Reading Many Rows with Fetch Size
 
-Ví dụ JDBC thuần:
+Plain JDBC example:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -473,29 +473,29 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Trong code trên, `consumeProduct` được hiểu là hàm xử lý một hàng và không lưu giữ vô hạn dữ liệu. `setFetchSize(200)` không giới hạn tổng số lần vòng lặp `rs.next()`.
+Here `consumeProduct` processes one row without accumulating unbounded state. `setFetchSize(200)` does not cap how many times `rs.next()` loops.
 
-Nếu query khớp 100.000 hàng và driver sử dụng fetch size 200 như kích thước block, vòng lặp vẫn có thể chạy **100.000 lần**. Driver có thể cần nhiều đợt truyền dữ liệu để cung cấp các hàng tiếp theo.
+If the query matches 100,000 rows and the driver fetches in blocks of 200, the loop still executes **100,000 times**. The driver simply makes multiple transfer batches to supply subsequent rows.
 
-Nhưng vì fetch size chỉ là hint, số round trip và buffer thực tế không thể suy ra chính xác bằng cách lấy 100.000 chia cho 200.
+Because fetch size is only a hint, you cannot deduce exact round trips or buffer sizes by dividing 100,000 by 200.
 
-### Vì sao fetch size thường liên quan tới streaming?
+### Why Is Fetch Size Associated with Streaming?
 
-Khi xử lý nhiều hàng, fetch size hợp lý có thể giúp driver tránh materialize toàn bộ result set ở phía client một lần. Tuy nhiên, **streaming chỉ thực sự có lợi nếu cách đọc, transaction và persistence context cũng không tích lũy toàn bộ dữ liệu**.
+When scanning many rows, a sensible fetch size helps the driver avoid materializing the entire result set on the client at once. However, **streaming only saves memory if reading code, transactions, and the persistence context do not accumulate everything either**.
 
-Nếu vòng lặp liên tục thêm từng object vào một `ArrayList` vô hạn, lợi ích bộ nhớ của cursor sẽ bị triệt tiêu ở application layer.
+If the loop pushes every object into an unbounded `ArrayList`, cursor memory savings vanish at the application layer.
 
-## 10. PostgreSQL JDBC: fetch size có điều kiện để mở cursor
+## 10. PostgreSQL JDBC: Fetch Size Requires Conditions to Open a Cursor
 
-Với PostgreSQL JDBC driver (*pgJDBC*), việc fetch tăng dần bằng cursor có các điều kiện quan trọng:
+With the PostgreSQL JDBC driver (*pgJDBC*), incremental cursor fetching has crucial prerequisites:
 
-- Connection phải ở trong transaction phù hợp, thường **auto-commit tắt**.
-- Statement/ResultSet phải cho phép duyệt forward-only.
-- Query phải phù hợp với cursor; ví dụ không phải nhiều statement ghép trong một lời gọi.
-- Fetch size nên là số dương để driver cân nhắc cursor fetching.
-- Driver có thể fallback về lấy toàn bộ result set nếu điều kiện cursor không được đáp ứng.
+- The connection must be inside a suitable transaction, usually with **auto-commit disabled**.
+- The `Statement`/`ResultSet` must allow forward-only traversal.
+- The query must be cursor-compatible—not multiple statements chained in one call.
+- Fetch size must be positive for the driver to consider cursor fetching.
+- The driver can fall back to fetching the entire result set if cursor conditions are unmet.
 
-Ví dụ JDBC thuần, nơi ứng dụng **tự quản lý transaction**:
+Plain JDBC example where the application **manages its own transaction**:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -542,30 +542,30 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đoạn này nhằm minh họa cursor fetching trong JDBC thuần và đơn giản hóa việc phục hồi connection state. Trong ứng dụng production, nếu rollback hoặc connection bị hỏng, phần cleanup có thể phát sinh ngoại lệ bổ sung; cần một connection/transaction management policy đầy đủ.
+This illustrates cursor fetching in plain JDBC with simplified connection state restoration. Production code must handle exceptions during rollback/cleanup with a full connection/transaction management policy.
 
-**Không copy `connection.setAutoCommit(false)` vào trong một Hibernate/Spring transaction đã được quản lý.** Nếu dùng Hibernate Session, hãy bắt đầu transaction bằng `Session.beginTransaction()` hoặc `@Transactional` rồi để Hibernate quản lý JDBC connection.
+**Never copy `connection.setAutoCommit(false)` into an already-managed Hibernate/Spring transaction.** With Hibernate `Session`, start transactions via `Session.beginTransaction()` or `@Transactional` and let Hibernate/Spring manage the JDBC connection.
 
-### Vì sao auto-commit quan trọng?
+### Why Does Auto-Commit Matter?
 
-Trong PostgreSQL, cursor gắn với database transaction. Nếu auto-commit khiến transaction kết thúc ngay khi statement hoàn thành, server-side cursor có thể không còn tồn tại để driver fetch các block tiếp theo. Vì vậy chỉ đặt fetch size mà không có transaction phù hợp thường **không tạo cursor fetching** như mong đợi.
+In PostgreSQL, cursors are scoped to database transactions. If auto-commit closes the transaction immediately when the statement executes, no server-side cursor survives for subsequent block fetches. Thus, setting fetch size without a proper transaction usually **fails to trigger cursor fetching**.
 
-## 11. MySQL Connector/J: fetch size phụ thuộc cấu hình driver
+## 11. MySQL Connector/J: Fetch Size Depends on Driver Configuration
 
-MySQL Connector/J có cơ chế streaming/cursor riêng. Với **cursor-based fetching**, driver có thể cần:
+MySQL Connector/J has its own streaming and cursor mechanisms. For **cursor-based fetching**, the driver may require:
 
 - `useCursorFetch=true`.
-- Fetch size dương trên statement, hoặc cấu hình default fetch size.
-- Server-side prepared statement theo quy tắc Connector/J; driver có thể bật cơ chế cần thiết khi sử dụng cursor fetching.
-- Hành vi đúng theo phiên bản Connector/J và server.
+- A positive fetch size on the statement, or a configured default fetch size.
+- Server-side prepared statements per Connector/J rules; the driver may enable required mechanisms when cursor fetching is active.
+- Exact behavior matching your Connector/J and server version.
 
-Ví dụ cấu hình kết nối minh họa:
+Illustrative connection configuration:
 
 ~~~properties
 jdbc:mysql://localhost:3306/shop?useCursorFetch=true
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -576,29 +576,29 @@ try (PreparedStatement statement = connection.prepareStatement(
 
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Xử lý từng hàng.
+            // Process each row.
         }
     }
 }
 ~~~
 
-Không mặc định rằng chỉ `setFetchSize(200)` là đủ trên mọi cấu hình MySQL. Connector/J còn có những chế độ streaming riêng và các extension giá trị fetch size, nhưng chúng **không phải hành vi chuẩn JDBC**, nên phải xem hướng dẫn đúng driver/version thay vì sao chép các “mẹo” từ dự án khác.
+Never assume `setFetchSize(200)` alone suffices across all MySQL setups. Connector/J also has row-by-row streaming modes and special fetch-size value extensions that are **non-standard JDBC behavior**, so consult documentation for your exact driver version instead of copying "tricks" from other projects.
 
-### Không đặt một quy tắc cho mọi JDBC driver
+### Do Not Assume One Rule Fits Every JDBC Driver
 
-| Driver/database | Điều cần xác nhận |
+| Driver / Database | What to verify |
 | --- | --- |
-| PostgreSQL JDBC | Transaction không auto-commit, forward-only cursor, fetch size dương |
-| MySQL Connector/J | Cấu hình cursor/streaming, prepared statements, driver version |
-| Oracle JDBC | Row prefetch/fetch size và bộ nhớ driver |
+| PostgreSQL JDBC | Non-auto-commit transaction, forward-only cursor, positive fetch size |
+| MySQL Connector/J | Cursor/streaming settings, prepared statements, driver version |
+| Oracle JDBC | Row prefetch/fetch size and driver buffering |
 | SQL Server JDBC | Buffering/streaming behavior, response buffering, cursor support |
-| Driver khác | Hợp đồng driver cụ thể về `setFetchSize` |
+| Other drivers | Specific driver contract for `setFetchSize` |
 
-Tên và khả năng cụ thể có thể thay đổi theo phiên bản; bảng này chỉ là checklist thiết kế, không khẳng định mọi driver hoạt động một cách duy nhất.
+Exact names and capabilities can change across versions; treat this table as a design checklist, not a claim that every driver works identically.
 
-## 12. Hibernate `setFetchSize` là một hint được chuyển xuống JDBC
+## 12. Hibernate `setFetchSize` Is a Hint Forwarded to JDBC
 
-Hibernate cung cấp API trên query:
+Hibernate provides a query API method:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -632,11 +632,11 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-`org.hibernate.query.SelectionQuery.setFetchSize(200)` truyền **JDBC fetch size hint** xuống statement mà Hibernate dùng để chạy query. Nó **không thay thế** `setMaxResults`.
+`org.hibernate.query.SelectionQuery.setFetchSize(200)` passes a **JDBC fetch size hint** down to the statement Hibernate executes. It **does not replace** `setMaxResults`.
 
-Phần lớn ví dụ Hibernate 6.x dùng `SelectionQuery` hoặc `org.hibernate.query.Query`; API cụ thể thay đổi theo phiên bản. Với phiên bản mới, hãy ưu tiên selection-query API phù hợp do provider công bố.
+Most Hibernate 6.x examples use `SelectionQuery` or `org.hibernate.query.Query`; exact APIs differ across versions. In newer releases, prefer the selection-query API published by the provider.
 
-### Giới hạn và fetch size trên cùng query
+### Limit and Fetch Size on the Same Query
 
 ~~~java
 SelectionQuery<Product> query =
@@ -657,20 +657,20 @@ query.setFetchSize(200);
 List<Product> result = query.getResultList();
 ~~~
 
-Trong trường hợp phân trang root thông thường:
+For standard root pagination:
 
 - Offset = 40.
-- Tối đa 20 kết quả được trả trong danh sách.
-- JDBC driver nhận hint fetch size 200.
-- Hint 200 **không mở rộng** result size thành 200.
-- Driver có thể bỏ qua hint nếu điều kiện không phù hợp.
-- Nếu SQL cuối có LIMIT 20, database không cần trả 200 hàng cho trang đó chỉ vì fetch size đặt 200.
+- At most 20 results returned in the list.
+- JDBC driver receives fetch size hint 200.
+- Hint 200 **does not expand** the result size to 200.
+- The driver may ignore the hint if conditions do not fit.
+- When final SQL has `LIMIT 20`, the database does not fetch 200 rows for that page merely because fetch size is 200.
 
-**Đặt fetch size lớn hơn result limit thường không đem lại lợi ích rõ ràng** cho một trang nhỏ. Hãy tối ưu dựa trên workload thay vì dùng một con số cố định cho mọi query.
+**Setting fetch size larger than the result limit rarely provides clear benefits** for small pages. Tune based on workload instead of applying one constant everywhere.
 
-## 13. JPA chuẩn không có `Query.setFetchSize`
+## 13. Standard JPA Lacks `Query.setFetchSize`
 
-Jakarta Persistence chuẩn có:
+Standard Jakarta Persistence provides:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -682,9 +682,9 @@ query.setFirstResult(40);
 query.setMaxResults(20);
 ~~~
 
-Nhưng API `jakarta.persistence.Query` không định nghĩa phương thức `setFetchSize` như Hibernate query API.
+However, `jakarta.persistence.Query` does not define `setFetchSize` as Hibernate's query API does.
 
-Nếu Hibernate là provider, có thể unwrap query:
+When Hibernate is the provider, you can unwrap the query:
 
 ~~~java
 TypedQuery<Product> jpaQuery = em.createQuery(
@@ -701,11 +701,11 @@ jpaQuery.setMaxResults(20);
 List<Product> result = jpaQuery.getResultList();
 ~~~
 
-Đoạn này dùng Hibernate-specific query interface và cần phiên bản hỗ trợ `setFetchSize` phù hợp. `unwrap` phụ thuộc provider; không portable với EclipseLink hoặc provider khác.
+This uses Hibernate's query interface and requires a version supporting `setFetchSize`. `unwrap` is provider-dependent and not portable to EclipseLink or other providers.
 
-### Dùng query hint
+### Using a Query Hint
 
-Hibernate cũng có hint:
+Hibernate also supports a hint:
 
 ~~~java
 List<Product> result = em.createQuery(
@@ -717,53 +717,53 @@ List<Product> result = em.createQuery(
 .getResultList();
 ~~~
 
-Tên hint `org.hibernate.fetchSize` là **Hibernate-specific**, không phải hint chuẩn của JPA. Nên xác nhận với Hibernate version thực tế.
+`org.hibernate.fetchSize` is **Hibernate-specific**, not a standard JPA hint. Confirm against your actual Hibernate version.
 
-### Thiết lập fetch size mặc định
+### Setting a Default Fetch Size
 
-Hibernate cung cấp setting:
+Hibernate offers a global setting:
 
 ~~~properties
 hibernate.jdbc.fetch_size=200
 ~~~
 
-Nó là setting mặc định cho JDBC statement fetch size trong những đường truy vấn mà Hibernate quản lý, không phải số hàng tối đa hay page size mặc định của API.
+This sets the default JDBC statement fetch size hint for Hibernate-managed queries; it is neither a row limit nor a default API page size.
 
-Lưu ý rằng tên setting, giá trị mặc định và phạm vi áp dụng có thể thay đổi theo version/configuration; test driver behavior khi cần cursor fetching.
+Note that property names, defaults, and applicability can vary across versions/configurations; test driver behavior whenever cursor fetching is needed.
 
-## 14. Có thể dùng `setMaxResults` và `setFetchSize` cùng nhau không?
+## 14. Can `setMaxResults` and `setFetchSize` Be Used Together?
 
-Có. Chúng độc lập về ý nghĩa.
+Yes. Their semantics are independent.
 
-Ví dụ:
+Example:
 
 ~~~java
 query.setMaxResults(1000);
 query.setFetchSize(100);
 ~~~
 
-Tình huống phù hợp: một báo cáo cần lấy tối đa 1.000 hàng và driver hỗ trợ fetch theo block 100 hàng để giảm peak buffering.
+Fitting scenario: a report needs at most 1,000 rows, and the driver supports fetching in 100-row blocks to reduce peak buffering.
 
-Tình huống khác:
+Another case:
 
 ~~~java
 query.setMaxResults(20);
 query.setFetchSize(1000);
 ~~~
 
-Về mặt API có thể hợp lệ, nhưng fetch size 1000 thường không mang lại lợi ích nếu result set có tối đa 20 hàng. Driver không phải lấy thêm 980 hàng không nằm trong result limit.
+Syntactically valid, yet fetch size 1000 normally adds no value when the result set has at most 20 rows. The driver will not fetch an extra 980 rows outside the result limit.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 query.setFetchSize(10);
 ~~~
 
-không tự đặt tổng giới hạn 10 hàng. Nếu query khớp 1.000.000 hàng và code gọi `getResultList()`, ứng dụng có thể vẫn nạp 1.000.000 kết quả vào danh sách.
+does not impose a total cap of 10 rows. If the query matches 1,000,000 rows and code calls `getResultList()`, the application can still load 1,000,000 elements into a list.
 
-## 15. `getResultList()` có thể làm đầy bộ nhớ dù fetch size nhỏ
+## 15. `getResultList()` Can Exhaust Memory Despite a Small Fetch Size
 
-Một hiểu nhầm nguy hiểm:
+A dangerous misconception:
 
 ~~~java
 List<Product> products = session.createSelectionQuery(
@@ -774,29 +774,29 @@ List<Product> products = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Nếu query trả 500.000 Product, Hibernate có thể materialize **500.000 phần tử** vào Java `List`. Nếu kết quả là managed entities, persistence context còn giữ state/snapshot và các association/proxy tùy mapping.
+If the query returns 500,000 `Product`s, Hibernate still materializes **500,000 elements** into the Java `List`. For managed entities, the persistence context also holds state, snapshots, and associations/proxies per mapping.
 
-`fetchSize(100)` không giới hạn tổng số entity trong persistence context.
+`fetchSize(100)` does not limit how many entities live in the persistence context.
 
-### Những nơi có thể dùng bộ nhớ
+### Where Memory Can Be Consumed
 
-1. **Database server:** cursor/sort/hash/query execution state.
-2. **JDBC driver:** buffer các hàng đã fetch.
-3. **Hibernate:** materialize entity, identifier, snapshots và collection state.
-4. **Java application:** List, DTO, map, cache hoặc dữ liệu tự tích lũy.
-5. **JSON/API layer:** nội dung response được tạo trước khi gửi.
+1. **Database server:** cursors, sorts, hash tables, execution state.
+2. **JDBC driver:** buffering fetched rows.
+3. **Hibernate:** entity materialization, identifiers, snapshots, collection state.
+4. **Java application:** `List`, DTOs, maps, caches, or accumulated objects.
+5. **JSON/API layer:** response payload built prior to sending.
 
-Giảm driver fetch buffer không có nghĩa mọi tầng khác đều giảm bộ nhớ.
+Shrinking driver fetch buffers does not automatically reduce memory in other layers.
 
-### Khi nào dùng `getResultList()`?
+### When to Use `getResultList()`?
 
-Phù hợp khi tập kết quả được giới hạn hợp lý và cần sử dụng đồng thời danh sách đó. Không thích hợp để xử lý hàng triệu entity nếu chỉ muốn biến đổi từng phần tử rồi bỏ.
+Appropriate when the result set is reasonably bounded and needed in memory at once. Unsuitable for scanning millions of entities if you only transform and discard each row.
 
-## 16. Streaming/scrolling: kết hợp fetch size và cách duyệt kết quả
+## 16. Streaming/Scrolling: Combining Fetch Size and Incremental Iteration
 
-Đối với tập dữ liệu lớn, Hibernate có các API xử lý dần kết quả, chẳng hạn `stream()` hoặc `scroll()` theo version.
+For large datasets, Hibernate provides incremental processing APIs such as `stream()` or `scroll()` depending on version.
 
-Ví dụ với Hibernate 6.x:
+Hibernate 6.x example:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -834,27 +834,27 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Cần import `org.hibernate.ScrollMode`, `org.hibernate.ScrollableResults` và `org.hibernate.query.SelectionQuery` phù hợp version. Với Hibernate 5, API `ScrollableResults` có khác biệt về kiểu trả về; ví dụ trên nhắm đến Hibernate 6.x.
+Import `org.hibernate.ScrollMode`, `org.hibernate.ScrollableResults`, and `org.hibernate.query.SelectionQuery` per your version. In Hibernate 5, `ScrollableResults` differs in return types; this example targets Hibernate 6.x.
 
-Ở đây:
+Here:
 
-- `setFetchSize(200)` cung cấp JDBC hint.
-- `scroll(FORWARD_ONLY)` cho phép ứng dụng xử lý tăng dần.
-- `setReadOnly(true)` giảm overhead dirty checking/snapshots cho entities nạp mới trong query khi provider hỗ trợ.
-- `session.detach(product)` giảm lượng managed entities tích lũy nếu không cần tiếp tục quản lý chúng.
-- `try-with-resources` đóng cursor/scroll resource trước khi transaction kết thúc.
+- `setFetchSize(200)` supplies the JDBC hint.
+- `scroll(FORWARD_ONLY)` enables incremental processing.
+- `setReadOnly(true)` reduces dirty-checking/snapshot overhead for newly loaded entities when supported.
+- `session.detach(product)` stops managed entities from accumulating when no longer needed.
+- `try-with-resources` closes the scroll cursor before the transaction ends.
 
-**Không được cho rằng `setFetchSize` đơn độc đã biến `getResultList()` thành streaming.** Phải chọn API consumption phù hợp.
+**Never assume `setFetchSize` alone turns `getResultList()` into streaming.** You must choose an incremental consumption API.
 
-### Có nên dùng `session.clear()` theo lô?
+### Should You Call `session.clear()` in Batches?
 
-Đôi khi người ta flush/clear theo batch khi xử lý rất nhiều entity. Nhưng `clear()` detach **tất cả** managed entities và có thể làm mất pending changes chưa flush. Nếu đang dùng active scroll/cursor, phải kiểm tra lifecycle và provider semantics trước khi clear giữa lúc duyệt.
+Some jobs flush/clear in batches when processing many entities. Remember `clear()` detaches **all** managed entities and discards unflushed edits. When using an active scroll cursor, verify provider lifecycle semantics before calling `clear()` mid-iteration.
 
-Với thao tác đọc/biến đổi thuần túy, projection DTO và cách xử lý tăng dần thường đơn giản hơn entity + detach. Với thao tác ghi batch, transaction boundaries và flush/clear cần thiết kế riêng.
+For pure read/transform tasks, DTO projections plus incremental consumption are usually simpler than entities + `detach`. For batch writes, design transaction boundaries and flush/clear deliberately.
 
-## 17. `Stream<T>` cũng không mặc định giải quyết mọi vấn đề
+## 17. `Stream<T>` Does Not Solve Everything Automatically Either
 
-Một số Hibernate/JPA API hỗ trợ:
+Some Hibernate/JPA APIs support:
 
 ~~~java
 try (Stream<Product> stream =
@@ -866,37 +866,37 @@ try (Stream<Product> stream =
 }
 ~~~
 
-API streaming có thể giữ JDBC resources trong suốt vòng đời stream. Với Hibernate, `stream()` có thể tận dụng cursor/scrolling theo query implementation. Nhưng **đừng suy ra**:
+Streaming APIs can hold JDBC resources open across the stream's lifetime. In Hibernate, `stream()` can leverage cursor scrolling underneath depending on query implementation. However, **never assume**:
 
-- Bất kỳ JPA provider nào cũng stream từ database thay vì materialize.
-- `stream()` tự detach mọi entity.
-- Không cần transaction cho cursor.
-- Stream có thể dùng an toàn sau khi đóng Session.
-- Stream được phép xử lý song song trên cùng Session/Connection.
+- Every JPA provider streams from the DB instead of materializing.
+- `stream()` detaches entities automatically.
+- Cursors do not need active transactions.
+- Streams are safe to use after closing the `Session`.
+- Streams can run in parallel over the same `Session`/connection.
 
-Hãy đóng Stream đúng scope, tránh gọi network I/O dài trong vòng lặp nếu khiến connection giữ quá lâu, và không chuyển Hibernate Session/ResultSet sang các thread không được quản lý.
+Close `Stream`s in the proper scope, avoid slow network I/O inside loops that hold connections open too long, and never pass a Hibernate `Session` or `ResultSet` across unmanaged threads.
 
-## 18. Pagination khác streaming ở mục tiêu
+## 18. Pagination and Streaming Serve Different Goals
 
-**Pagination** phục vụ việc chọn một phần kết quả rõ ràng cho người dùng, thường theo trang số hoặc cursor.
+**Pagination** selects one bounded slice of results for a user, typically by page number or cursor.
 
-**Streaming** phục vụ việc xử lý liên tục một tập kết quả lớn mà không phải materialize tất cả cùng lúc.
+**Streaming** continuously processes a large result set without materializing everything at once.
 
-| Tiêu chí | Pagination | Streaming |
+| Criterion | Pagination | Streaming |
 | --- | --- | --- |
-| Mục tiêu chính | Chọn một trang có kích thước giới hạn | Xử lý tăng dần nhiều hàng |
-| Thường dùng | UI/API danh sách, tìm kiếm | Export, batch read, migration |
-| Tham số | Page number/size, offset, sort hoặc cursor | Fetch size, scroll/stream, lifecycle |
-| Số hàng tối đa toàn bộ workflow | Có thể chỉ một trang | Có thể rất lớn |
-| Transaction | Tùy query và isolation | Cursor có thể cần transaction mở |
-| Memory | Giới hạn nhờ trang nhỏ | Phụ thuộc driver và việc giữ managed objects |
-| Count query | Có thể cần nếu dùng `Page` | Thường không cần total count |
+| Primary goal | Select one bounded page | Incrementally process many rows |
+| Common uses | UI/API lists, search | Exports, batch reads, migrations |
+| Parameters | Page number/size, offset, sort, or cursor | Fetch size, scroll/stream, lifecycle |
+| Total rows across workflow | Often one page | Often huge |
+| Transaction | Depends on query and isolation | Cursors may require an open transaction |
+| Memory | Bounded by small page | Depends on driver and retained managed objects |
+| Count query | May be needed for `Page` | Usually no total count needed |
 
-Một chức năng export 2 triệu bản ghi có thể dùng cursor/streaming. Một API hiển thị 20 kết quả mỗi trang nên dùng pagination. Nếu export phải ổn định giữa các lần chạy và có thể resume, keyset/chunk pagination đôi khi phù hợp hơn một cursor transaction kéo dài hàng giờ.
+Exporting 2 million records may fit cursor streaming. An API showing 20 results per page fits pagination. If an export must survive restarts and resume cleanly, keyset/chunk pagination often outperforms holding a cursor transaction open for hours.
 
-## 19. Cẩn thận khi phân trang bằng JOIN FETCH collection
+## 19. Watch Out When Paginating with Collection JOIN FETCH
 
-Đây là một ngoại lệ rất quan trọng đối với suy luận “`setMaxResults(20)` nghĩa database chỉ trả 20 hàng”.
+This is a critical exception to "`setMaxResults(20)` means the database returns 20 rows".
 
 Mapping:
 
@@ -928,7 +928,7 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-Một Order có thể có nhiều OrderLine. SQL JOIN nhân số hàng:
+An `Order` can have many `OrderLine`s. The SQL `JOIN` multiplies rows:
 
 | order_id | line_id |
 | ---: | ---: |
@@ -939,25 +939,25 @@ Một Order có thể có nhiều OrderLine. SQL JOIN nhân số hàng:
 | 3 | NULL |
 | ... | ... |
 
-Nếu database giới hạn 20 **hàng SQL đã join**, nó có thể cắt một collection ở giữa, khiến Hibernate không thể trả entity root có collection đầy đủ.
+If the database limited to 20 **joined SQL rows**, it could slice a collection mid-way, preventing Hibernate from returning complete root collections.
 
-Vì vậy Hibernate có thể **bỏ giới hạn SQL cho collection fetch và phân trang kết quả root ở bộ nhớ**. Điều này làm query tải rất nhiều hàng, mặc dù Java result list cuối chỉ có 20 PurchaseOrder.
+Therefore Hibernate may **omit the SQL limit on collection fetches and paginate root results in memory**. The query loads massive row counts even though the resulting Java list holds only 20 `PurchaseOrder`s.
 
-### Cấu hình fail fast
+### Fail-Fast Configuration
 
-Hibernate có setting:
+Hibernate provides:
 
 ~~~properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ~~~
 
-Khi bật trong tình huống phù hợp, Hibernate có thể ném lỗi thay vì âm thầm phân trang collection fetch trong memory. Đây là một kiểm soát hữu ích trong development/test và production khi muốn tránh truy vấn khổng lồ.
+When enabled, Hibernate fails loudly instead of silently paginating collection fetches in memory. This is a great safeguard in dev/test and in production when preventing runaway queries.
 
-Setting này không phải phép tối ưu để biến collection fetch join thành phân trang SQL hợp lệ. **Cần sửa chiến lược truy vấn.**
+This setting does not magically turn collection fetch joins into valid SQL pagination. **Redesign the query strategy.**
 
-### Giải pháp: phân trang root IDs trước
+### Solution: Paginate Root IDs First
 
-Bước 1:
+Step 1:
 
 ~~~java
 List<Long> ids = em.createQuery(
@@ -975,7 +975,7 @@ List<Long> ids = em.createQuery(
 .getResultList();
 ~~~
 
-Bước 2:
+Step 2:
 
 ~~~java
 List<PurchaseOrder> fetched;
@@ -997,19 +997,19 @@ if (ids.isEmpty()) {
 }
 ~~~
 
-`IN :ids` không bảo đảm thứ tự giống trang ID ban đầu. Nếu API cần đúng thứ tự, hãy sắp xếp lại theo vị trí các ID trong `ids` ở Java hoặc áp dụng ORDER BY phù hợp.
+`IN :ids` does not guarantee matching the initial ID page's order. If order matters to the API, reorder in Java by position in `ids` or apply an appropriate `ORDER BY`.
 
-Hai truy vấn có thể quan sát các snapshot khác nhau nếu transaction isolation cho phép dữ liệu thay đổi giữa chúng. Nếu nghiệp vụ cần tính nhất quán cao, dùng transaction/isolation phù hợp hoặc một chiến lược khác.
+The two queries can observe different snapshots if transaction isolation permits mutations between them. When strong consistency is required, use suitable transaction/isolation settings or another strategy.
 
-**Page size 20 là 20 root entities** trong thiết kế này, không phải 20 hàng join của collection.
+**Page size 20 means 20 root entities** in this design, not 20 joined collection rows.
 
-## 20. Có phải giới hạn SQL và giới hạn entity result luôn giống nhau?
+## 20. Are SQL Row Limits and Entity Result Limits Always Identical?
 
-Không. Với projection scalar một-hàng-một-kết-quả, `LIMIT 20` thường tương ứng tối đa 20 phần tử result.
+No. For one-row-per-result scalar projections, `LIMIT 20` normally yields up to 20 result elements.
 
-Với JOIN FETCH collection, một entity root có thể chiếm nhiều hàng SQL. Với DISTINCT, aggregation, multiset/array aggregation hoặc grouping, mối quan hệ giữa SQL rows và Java result objects có thể phức tạp hơn.
+With collection `JOIN FETCH`, one root entity spans multiple SQL rows. With `DISTINCT`, aggregation, multiset/array aggregation, or grouping, the mapping between SQL rows and Java result objects is more subtle.
 
-Ví dụ:
+Example:
 
 ~~~jpql
 select p.category, count(p)
@@ -1017,62 +1017,62 @@ from Product p
 group by p.category
 ~~~
 
-`setMaxResults(10)` ở đây giới hạn **10 nhóm category trong kết quả query**, không phải 10 Product entities.
+`setMaxResults(10)` limits **10 category groups in the query result**, not 10 `Product` entities.
 
-Vì thế khi nói “giới hạn số hàng”, phải hỏi **đơn vị kết quả là gì?** Root entity, DTO row, aggregate group hay raw SQL row? Trong trường hợp ORM collection fetch, giới hạn logic còn cần tránh cắt collection.
+So whenever discussing "row limits", ask **what is the result unit?** Root entity, DTO row, aggregate group, or raw SQL row? For ORM collection fetches, logical limits must also avoid slicing collections.
 
-## 21. Giới hạn JDBC `setMaxRows` là một khái niệm nữa
+## 21. JDBC `setMaxRows` Is Yet Another Concept
 
-JDBC Statement còn có:
+JDBC `Statement` also offers:
 
 ~~~java
 statement.setMaxRows(100);
 ~~~
 
-`Statement.setMaxRows` yêu cầu giới hạn tối đa số hàng trong ResultSet của statement theo API JDBC. Nó **khác** `setFetchSize`:
+`Statement.setMaxRows` asks JDBC to cap the maximum rows returned in the statement's `ResultSet`. It **differs** from `setFetchSize`:
 
 ~~~java
-statement.setMaxRows(100);    // Giới hạn kết quả JDBC.
-statement.setFetchSize(20);   // Hint lấy theo block 20 hàng.
+statement.setMaxRows(100);    // Limits JDBC ResultSet rows.
+statement.setFetchSize(20);   // Hint to fetch in 20-row batches.
 ~~~
 
-Một statement có thể có cả hai setting. `setMaxRows` và JPA `setMaxResults` đều liên quan tới giới hạn kết quả nhưng nằm ở các tầng API khác nhau, và khả năng đẩy giới hạn xuống server có thể khác tùy driver.
+A statement can set both. Both `setMaxRows` and JPA `setMaxResults` cap results, yet operate at different API layers and push limits down to the server differently across drivers.
 
-Trong ứng dụng Hibernate/JPA, nếu mục tiêu là limit query result, thường ưu tiên `setMaxResults` để Hibernate/dialect xử lý. Không cần tự truy cập JDBC statement chỉ để setMaxRows.
+In Hibernate/JPA applications, prefer `setMaxResults` so Hibernate/dialect handles limits cleanly. You do not need to drop down to JDBC `Statement` just to call `setMaxRows`.
 
-## 22. `FetchType.LAZY` không phải JDBC fetch size
+## 22. `FetchType.LAZY` Is Not JDBC Fetch Size
 
-Một nhầm lẫn do cùng chữ “fetch”:
+A common confusion caused by sharing the word "fetch":
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-`FetchType.LAZY` mô tả **khi nào association được tải**.
+`FetchType.LAZY` describes **when an association is loaded**.
 
 ~~~java
 query.setFetchSize(200);
 ~~~
 
-`setFetchSize(200)` mô tả **JDBC driver được gợi ý chuyển bao nhiêu hàng khi cần thêm ResultSet data**.
+`setFetchSize(200)` describes **how many rows the JDBC driver is hinted to transfer when needing more `ResultSet` data**.
 
-Hai cơ chế độc lập:
+Two independent mechanisms:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 | --- | --- |
-| `FetchType.LAZY` | Khi load Product/Order có phải load association ngay không? |
-| `FetchType.EAGER` | Association có phải được fetch như một phần fetch plan không? |
-| JPQL `JOIN FETCH` | Query này có phải nạp association được join không? |
-| `@BatchSize(size = 20)` | Hibernate nên gom tải các association/proxy theo lô bao nhiêu? |
-| JDBC `setFetchSize(200)` | Driver nên lấy ResultSet theo block cỡ bao nhiêu? |
-| `PageRequest.of(0, 20)` | Trang đầu của UI cần tối đa bao nhiêu item? |
+| `FetchType.LAZY` | When loading `Product`/`Order`, should the association load immediately? |
+| `FetchType.EAGER` | Must the association be fetched as part of the fetch plan? |
+| JPQL `JOIN FETCH` | Should this query load the joined association? |
+| `@BatchSize(size = 20)` | In what batch sizes should Hibernate load lazy associations/proxies? |
+| JDBC `setFetchSize(200)` | In what block sizes should the driver fetch `ResultSet` rows? |
+| `PageRequest.of(0, 20)` | At most how many items does UI page 0 need? |
 
-Ví dụ: một trang có 20 đơn, mỗi đơn cần customer. Dùng JDBC fetch size 20 không giải quyết N+1 nếu customer vẫn LAZY và được truy cập riêng. Cần fetch plan như JOIN FETCH to-one hoặc batch fetching. Ngược lại, JOIN FETCH có thể loại N+1 mà không thay đổi JDBC fetch size.
+For example: a page has 20 orders, each needing a customer. Setting JDBC fetch size 20 does not cure N+1 if `customer` stays `LAZY` and is accessed individually. You need a fetch plan such as to-one `JOIN FETCH` or batch fetching. Conversely, `JOIN FETCH` eliminates N+1 without changing JDBC fetch size.
 
-## 23. `@BatchSize` và JDBC batch size cũng khác fetch size
+## 23. `@BatchSize` and JDBC Batch Size Differ from Fetch Size Too
 
-Hibernate có annotation:
+Hibernate provides:
 
 ~~~java
 @BatchSize(size = 32)
@@ -1080,17 +1080,17 @@ Hibernate có annotation:
 private List<OrderLine> lines;
 ~~~
 
-`@BatchSize` liên quan việc Hibernate gom một số lazy associations/collections để tải trong ít query hơn. Nó **không** đặt số hàng được JDBC driver đọc mỗi round trip.
+`@BatchSize` controls how Hibernate batches lazy associations/collections into fewer queries. It **does not** set how many rows the JDBC driver reads per round trip.
 
-Cấu hình:
+Meanwhile:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 ~~~
 
-lại liên quan đến **batching các câu INSERT/UPDATE/DELETE** trong Hibernate. Nó cũng không phải JDBC result-set fetch size.
+controls **batching of `INSERT`/`UPDATE`/`DELETE` statements** in Hibernate. It is not a JDBC result-set fetch size either.
 
-Ba thứ:
+These three properties:
 
 ~~~properties
 hibernate.jdbc.fetch_size=200
@@ -1098,69 +1098,69 @@ hibernate.jdbc.batch_size=50
 hibernate.default_batch_fetch_size=32
 ~~~
 
-khác nhau:
+are completely distinct:
 
-| Setting | Tầng | Mục tiêu |
+| Setting | Layer | Purpose |
 | --- | --- | --- |
-| `hibernate.jdbc.fetch_size` | JDBC SELECT ResultSet | Hint số hàng driver lấy mỗi đợt |
-| `hibernate.jdbc.batch_size` | JDBC DML batching | Gom nhiều lệnh ghi JDBC |
-| `hibernate.default_batch_fetch_size` | Hibernate association loading | Gom tải nhiều entity/collection lazy |
+| `hibernate.jdbc.fetch_size` | JDBC `SELECT` `ResultSet` | Hint for driver row fetch batch size |
+| `hibernate.jdbc.batch_size` | JDBC DML batching | Groups multiple JDBC write statements |
+| `hibernate.default_batch_fetch_size` | Hibernate association loading | Batches lazy entity/collection loading |
 
-Không đổi một setting rồi kỳ vọng nó sửa mọi tình huống có từ “batch” hoặc “fetch”.
+Never change one setting expecting it to fix every issue containing the word "batch" or "fetch".
 
-## 24. Kích thước trang và dung lượng dữ liệu là hai đại lượng khác
+## 24. Page Size and Data Payload Size Are Different Quantities
 
-Hai trang đều có 20 phần tử nhưng dung lượng mạng/bộ nhớ có thể rất khác.
+Two pages can both have 20 items yet wildly different network/memory footprints.
 
-**Trang A:** 20 DTO, mỗi DTO gồm ID và tên.
+**Page A:** 20 DTOs, each containing only ID and name.
 
-**Trang B:** 20 entity Product, mỗi entity có 10 association đã được fetch, cùng một collection lớn.
+**Page B:** 20 `Product` entities, each with 10 fetched associations and a large collection.
 
-Cả hai có `pageSize = 20`, nhưng trang B có thể tải hàng nghìn SQL rows và rất nhiều object.
+Both have `pageSize = 20`, yet Page B can pull thousands of SQL rows and allocate huge object graphs.
 
-Kích thước trang không tự bảo đảm:
+Page size alone does not control:
 
-- Độ rộng mỗi SQL row.
-- Số collection elements được tải kèm.
+- SQL row width.
+- Number of loaded collection elements.
 - JSON response byte size.
 - JDBC round trips.
-- Heap sử dụng của persistence context.
-- Thời gian truy vấn hoặc serialization.
+- Persistence context heap usage.
+- Query or serialization latency.
 
-Để kiểm soát các yếu tố đó, cần query projection, fetch plan phù hợp, chỉ số DB, giới hạn page size ở API và đo thực tế.
+Control those via query projections, thoughtful fetch plans, DB indexes, API page-size caps, and real measurement.
 
-## 25. Fetch size quá nhỏ hoặc quá lớn có thể gây hại
+## 25. Too Small or Too Large Fetch Sizes Can Hurt
 
-Với driver thực sự fetch theo block, fetch size ảnh hưởng trade-off giữa round trip và memory.
+For drivers that genuinely fetch in blocks, fetch size trades off round trips against memory.
 
-### Fetch size quá nhỏ
+### Fetch Size Too Small
 
-Ví dụ `fetchSize = 1` đối với 100.000 hàng:
+For instance, `fetchSize = 1` across 100,000 rows:
 
-- Có thể cần nhiều lần yêu cầu thêm hàng qua network.
-- Latency mỗi round trip có thể cộng dồn đáng kể.
-- CPU/network overhead tăng.
-- Bộ nhớ buffer mỗi block nhỏ hơn.
+- May cause huge numbers of network requests for more rows.
+- Per-round-trip latency compounds dramatically.
+- CPU/network overhead rises.
+- Per-block buffer memory is smaller.
 
-### Fetch size quá lớn
+### Fetch Size Too Large
 
-Ví dụ `fetchSize = 50_000`:
+For instance, `fetchSize = 50_000`:
 
-- Driver có thể buffer lượng dữ liệu lớn.
-- Peak memory tăng, nhất là với hàng rộng hoặc LOB.
-- Client có thể tải nhiều hàng hơn cần thiết nếu dừng đọc sớm.
-- Không cải thiện hiệu năng nếu DB/driver không dùng hint.
-- Một số driver có hạn chế/cơ chế riêng cho cursor.
+- Driver may buffer huge volumes of rows.
+- Peak memory rises, especially with wide rows or LOBs.
+- Client may pull far more rows than used if breaking early.
+- Yields no gain if DB/driver ignores the hint.
+- Certain drivers impose limits or special cursor rules.
 
-### Fetch size vừa phải
+### Moderate Fetch Size
 
-Không có một con số luôn tối ưu. Nhiều dự án bắt đầu đo ở vài chục đến vài trăm hàng mỗi block, rồi điều chỉnh theo row width, latency, throughput và driver behavior.
+No single number is universally optimal. Many teams start measuring between a few dozen and a few hundred rows per block, tuning based on row width, latency, throughput, and driver behavior.
 
-**Con số 200 trong ví dụ là minh họa, không phải cấu hình tối ưu phổ quát.**
+**The number 200 in examples is illustrative, not a universal tuning recommendation.**
 
-## 26. Deep OFFSET pagination có chi phí riêng
+## 26. Deep OFFSET Pagination Has Its Own Cost
 
-Giả sử ứng dụng muốn trang số 20.000 với 20 phần tử mỗi trang:
+Suppose an application wants page 20,000 with 20 items per page:
 
 \[
 \text{offset} = 20{,}000 \times 20 = 400{,}000
@@ -1176,21 +1176,21 @@ OFFSET 400000
 LIMIT 20;
 ~~~
 
-Database có thể phải đi qua lượng lớn dữ liệu trước khi xác định 20 hàng thuộc trang hiện tại, tùy kế hoạch thực thi và index.
+The database may have to traverse vast amounts of data before isolating the 20 rows for the page, depending on execution plan and indexes.
 
-Thay đổi fetch size từ 100 thành 500 **không xử lý chi phí bỏ qua 400.000 kết quả ở database**. Đây là chi phí của offset pagination, không phải vấn đề truyền ResultSet theo block.
+Raising fetch size from 100 to 500 **does not eliminate the database cost of skipping 400,000 rows**. That is an offset pagination cost, not a `ResultSet` block-transfer issue.
 
-Với feed/lịch sử lớn và chức năng “xem tiếp”, có thể dùng **keyset pagination**.
+For large feeds/histories with "load next" navigation, use **keyset pagination**.
 
-## 27. Keyset pagination: lấy tiếp sau khóa sắp xếp
+## 27. Keyset Pagination: Fetching Next After Sort Keys
 
-Giả sử sort:
+Suppose the sort order is:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Với cursor từ phần tử cuối trang trước (`lastCreatedAt`, `lastId`), truy vấn trang kế tiếp:
+Given a cursor from the last item of the previous page (`lastCreatedAt`, `lastId`), the next-page query is:
 
 ~~~sql
 SELECT id, name, created_at
@@ -1204,23 +1204,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Đây là mẫu seek pagination với hai khóa sắp xếp DESC. Cần xác định thứ tự tie-breaker duy nhất, index phù hợp và quy tắc xử lý NULL nếu sort columns có thể null.
+This is seek pagination on two `DESC` sort keys. It requires a unique tie-breaker, matching indexes, and explicit `NULL` handling if sort columns are nullable.
 
-So sánh:
+Comparison:
 
 | Offset pagination | Keyset pagination |
 | --- | --- |
-| Truy cập trang N theo số | Truy cập phần tiếp theo theo cursor |
-| Cần offset lớn khi đi sâu | Tránh bỏ qua N hàng bằng offset sâu |
-| Dễ hỗ trợ “tới trang 100” | Phù hợp nút “Tiếp theo”/infinite scroll |
-| Dễ bị dịch trang khi dữ liệu thêm/xóa | Có thể ổn định hơn theo khóa nhưng vẫn cần concurrency semantics |
-| Cần ORDER BY ổn định | Cần ORDER BY và điều kiện seek tương thích |
+| Accesses page N by number | Accesses next slice by cursor |
+| Requires huge offsets at deep pages | Avoids deep-offset row skipping |
+| Easily supports "jump to page 100" | Fits "Next" / infinite scroll |
+| Prone to page shifts on inserts/deletes | More stable by key, though still needs concurrency semantics |
+| Needs stable `ORDER BY` | Needs compatible `ORDER BY` and seek predicate |
 
-Keyset thay đổi **cách chọn trang**, không phải fetch size. Driver vẫn có thể sử dụng JDBC fetch size độc lập khi đọc ResultSet.
+Keyset changes **how pages are selected**, not fetch size. Drivers can still use JDBC fetch size independently when reading the `ResultSet`.
 
-## 28. Count query không quyết định fetch size
+## 28. Count Queries Do Not Control Fetch Size
 
-Một `Page<Product>` có thể yêu cầu cả data query và count query:
+A `Page<Product>` may execute both a data query and a count query:
 
 ~~~sql
 SELECT id, sku, name, created_at
@@ -1230,7 +1230,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 40;
 ~~~
 
-và:
+and:
 
 ~~~sql
 SELECT COUNT(*)
@@ -1238,20 +1238,20 @@ FROM products
 WHERE category = ?;
 ~~~
 
-Count query thường trả một hàng chứa con số, nhưng database có thể phải quét/index scan rất nhiều dữ liệu để tính count. JDBC fetch size 200 không làm count query chỉ đếm 200 rows.
+The count query normally returns one row containing a number, yet the database may scan large index/table ranges to compute it. A JDBC fetch size of 200 does not make the count query count only 200 rows.
 
-Đây là khác biệt giữa:
+Distinguish clearly between:
 
-- **Khối lượng công việc database phải làm** để tính kết quả.
-- **Số hàng trong ResultSet cuối**.
-- **Số lần driver truyền dữ liệu**.
-- **Số phần tử của trang UI**.
+- **Database work** required to compute results.
+- **Rows in the final `ResultSet`**.
+- **Driver data transfer batches**.
+- **Elements on the UI page**.
 
-Một query chỉ trả một aggregate row vẫn có thể rất đắt. Giảm page size không nhất thiết làm count query rẻ hơn nếu count vẫn phải tính toàn bộ tập kết quả.
+A query returning a single aggregate row can still be very expensive. Shrinking page size does not automatically make the count query cheaper if it still counts the entire filtered set.
 
-## 29. Giới hạn số hàng không phải giới hạn công việc database
+## 29. Result Limits Are Not Limits on Database Work
 
-Ngay cả khi truy vấn có:
+Even when a query specifies:
 
 ~~~sql
 SELECT *
@@ -1260,11 +1260,11 @@ ORDER BY price DESC
 LIMIT 10;
 ~~~
 
-database có thể phải xem xét rất nhiều hàng để sắp xếp/tìm 10 sản phẩm đắt nhất, nếu thiếu index phù hợp.
+the database may have to inspect huge numbers of rows to sort and find the 10 priciest products if a matching index is missing.
 
-Câu lệnh LIMIT giảm số hàng **trả về**, nhưng không có nghĩa engine chỉ đọc đúng 10 hàng từ bảng.
+`LIMIT` caps **returned** rows, not necessarily how many rows the engine reads from the table.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 SELECT DISTINCT category
@@ -1272,13 +1272,13 @@ FROM products
 LIMIT 10;
 ~~~
 
-có thể cần xử lý nhiều hàng để tìm các category duy nhất tùy plan/index.
+may need to scan many rows to locate 10 distinct categories depending on plan and indexes.
 
-Đừng dùng `setMaxResults` như phương án thay thế index, WHERE có chọn lọc, projection hợp lý hoặc EXPLAIN ANALYZE.
+Never treat `setMaxResults` as a substitute for indexes, selective `WHERE` clauses, smart projections, or `EXPLAIN ANALYZE`.
 
-## 30. Tại sao fetch size không làm giảm N+1?
+## 30. Why Doesn't Fetch Size Reduce N+1?
 
-Giả sử một trang có 20 đơn hàng:
+Suppose a page has 20 orders:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1295,11 +1295,11 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu `customer` LAZY và mỗi đơn có customer khác nhau, có thể phát 1 query lấy 20 đơn + 20 query lấy customer.
+If `customer` is `LAZY` and every order belongs to a distinct customer, this can fire 1 query for 20 orders + 20 queries for customers.
 
-JDBC fetch size 200 trên query root **không gộp những query customer riêng**. Nó chỉ ảnh hưởng cách driver lấy rows của từng ResultSet nếu được sử dụng.
+A JDBC fetch size of 200 on the root query **never merges those separate customer queries**. It only affects how the driver fetches rows of each individual `ResultSet` if applicable.
 
-Giải pháp có thể là:
+A possible fix:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1314,25 +1314,25 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-Với fetch join **to-one** có cardinality đúng, pagination trên root thường thuận lợi. Với collection fetch join **to-many**, phải quay lại cảnh báo phân trang trong memory ở phần 19.
+With a to-one `fetch join` of proper cardinality, root pagination stays clean. With a to-many collection fetch join, recall the in-memory pagination warning in section 19.
 
-Để giảm N+1, cần giải quyết **fetch plan và association loading**, không phải chỉ tăng JDBC fetch size.
+To eliminate N+1, fix **the fetch plan and association loading**, not JDBC fetch size.
 
-## 31. Những con số cùng tồn tại trong một request
+## 31. Three Numbers Coexisting in One Request
 
-Giả sử REST endpoint:
+Suppose a REST endpoint receives:
 
 ~~~text
 GET /products?page=2&size=20
 ~~~
 
-Ứng dụng cấu hình:
+The application configures:
 
 ~~~properties
 hibernate.jdbc.fetch_size=200
 ~~~
 
-Repository trả:
+The repository returns:
 
 ~~~java
 Page<Product> result =
@@ -1342,30 +1342,30 @@ Page<Product> result =
     );
 ~~~
 
-Hãy phân tích:
+Break down what happens:
 
-1. Request muốn trang số 2, tối đa 20 sản phẩm.
-2. Framework tính offset = 40.
-3. Data query thường có giới hạn 20 result theo dialect.
-4. Driver có thể nhận fetch size hint 200.
-5. Nếu data query chỉ trả tối đa 20 rows, fetch size 200 không làm result thành 200.
-6. Nếu trả `Page`, framework có thể chạy thêm count query để biết total.
-7. Nếu entity có LAZY associations được truy cập sau đó, các query phụ có thể xuất hiện.
-8. Nếu query fetch join collection, limit có thể không được đẩy xuống SQL như dự kiến.
+1. Request asks for page 2, at most 20 products.
+2. Framework computes offset = 40.
+3. Data query normally limits to 20 results per dialect.
+4. Driver may receive fetch size hint 200.
+5. Since the data query returns at most 20 rows, fetch size 200 never turns the result into 200 items.
+6. Returning `Page` may run an extra count query for total elements.
+7. Accessing `LAZY` associations afterward can trigger extra queries.
+8. If the query fetch-joins a collection, the limit might not be pushed to SQL as expected.
 
-Ba lớp quyết định vẫn tách rời: **API page size 20, Hibernate result limit 20, JDBC fetch hint 200**.
+Three separate layers remain independent: **API page size 20, Hibernate result limit 20, JDBC fetch hint 200**.
 
-## 32. API bảo vệ page size đầu vào
+## 32. Protecting Page Size Input at the API Layer
 
-Không nên cho client yêu cầu page size tùy ý:
+Never let clients pass unbounded page sizes:
 
 ~~~text
 GET /products?page=0&size=10000000
 ~~~
 
-Một request có thể chiếm quá nhiều database/heap/network resources.
+A single request can overwhelm database, heap, and network resources.
 
-Ví dụ service validation:
+Service validation example:
 
 ~~~java
 public PageRequest normalizePage(
@@ -1374,7 +1374,7 @@ public PageRequest normalizePage(
 ) {
     if (pageNumber < 0) {
         throw new IllegalArgumentException(
-            "pageNumber không được âm"
+            "pageNumber must not be negative"
         );
     }
 
@@ -1396,231 +1396,231 @@ public PageRequest normalizePage(
 }
 ~~~
 
-Số 20 và 100 là ví dụ chính sách API. Trong hệ thống thật, cần quy định rõ size=0/âm là lỗi hay dùng default, validate pageNumber lớn gây overflow và giới hạn request theo workload.
+Numbers 20 and 100 are illustrative API policies. Real systems should define explicitly whether `size <= 0` errors or falls back to default, guard against large `pageNumber` overflows, and bound requests per workload.
 
-Điều này là **kiểm soát API page size**. Nó không thay việc chọn JDBC fetch size cho export/streaming query khác.
+This is **API page size control**. It does not replace tuning JDBC fetch size for separate export or streaming queries.
 
-## 33. Đo hiệu năng đúng tầng
+## 33. Measuring Performance at the Right Layer
 
-Để chọn các con số hợp lý, nên quan sát những chỉ số riêng.
+To pick sound numbers, observe layer-specific metrics.
 
-| Câu hỏi | Chỉ số nên đo |
+| Question | Metrics to measure |
 | --- | --- |
-| Query lấy quá nhiều kết quả? | Result row count, maxResults/page size, response size |
-| Driver đọc ResultSet quá chậm? | JDBC round trips, network latency, fetch size, driver buffering |
-| Database tốn CPU? | Execution plan, rows scanned, sort/hash, index usage |
-| Heap tăng khi export? | Peak heap, retained entities, List size, persistence context size |
-| API trang chậm? | Data query, count query, serialization, N+1 |
-| N+1 xảy ra? | Số SQL SELECT, fetch plan, batch fetching |
-| Deep pagination chậm? | Offset depth, index, keyset alternative |
-| Pool cạn? | Connection hold time, stream/cursor lifecycle, transaction duration |
+| Is the query returning too many results? | Result row count, `maxResults`/page size, response size |
+| Is the driver reading the `ResultSet` slowly? | JDBC round trips, network latency, fetch size, driver buffering |
+| Is the database burning CPU? | Execution plan, rows scanned, sort/hash work, index usage |
+| Is heap spiking during exports? | Peak heap, retained entities, `List` size, persistence context size |
+| Is the paged API slow? | Data query, count query, serialization, N+1 |
+| Is N+1 occurring? | SQL `SELECT` count, fetch plan, batch fetching |
+| Is deep pagination slow? | Offset depth, indexes, keyset alternative |
+| Is the pool exhausting? | Connection hold time, stream/cursor lifecycle, transaction duration |
 
-Một thay đổi fetch size có thể giảm round trips nhưng tăng heap. Một thay đổi page size có thể giảm response payload nhưng count query vẫn chậm. Một result limit có thể làm response nhỏ nhưng database vẫn scan/sort nhiều hàng.
+Changing fetch size can lower round trips while raising heap. Shrinking page size trims response payloads while leaving count queries slow. Setting a result limit shrinks outputs while the database may still scan/sort huge inputs.
 
-Để tối ưu hiệu quả, phải xác định **nút thắt nằm ở đâu** trước khi điều chỉnh con số.
+To optimize effectively, identify **where the bottleneck sits** before tweaking numbers.
 
-## 34. Những hiểu nhầm phổ biến
+## 34. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| `setFetchSize(100)` chỉ trả 100 kết quả | Không; chỉ hint cho driver khi đọc ResultSet |
-| `setMaxResults(100)` làm JDBC fetch từng block 100 | Không; nó giới hạn result query, không đặt fetch hint |
-| Page size 20 nghĩa driver luôn lấy 20 hàng mỗi đợt | Không; page size thuộc API, fetch size thuộc JDBC |
-| SQL LIMIT 20 nghĩa database chỉ đọc 20 hàng | Không; có thể scan/sort nhiều hơn |
-| `getResultList()` + fetchSize nhỏ là streaming | Không; List vẫn có thể chứa toàn bộ kết quả |
-| `FetchType.LAZY` và JDBC fetch size là một | Không; một cái tải association, một cái điều khiển ResultSet hint |
-| `@BatchSize(20)` là JDBC fetchSize 20 | Không; BatchSize tối ưu association loading |
-| `hibernate.jdbc.batch_size` ảnh hưởng SELECT ResultSet | Không; chủ yếu cho batching DML |
-| `Page` luôn chỉ chạy một SELECT | Có thể cần count query và association queries |
-| `Slice` biết total elements chính xác | Không; chỉ cần biết có tiếp hay không |
-| `setMaxResults` luôn đẩy limit xuống SQL | Có ngoại lệ như collection fetch pagination |
-| JOIN FETCH collection + LIMIT 20 luôn chỉ tải 20 SQL rows | Có thể Hibernate phân trang trong memory |
-| Fetch size càng lớn càng nhanh | Không; trade-off round trips, memory, driver behavior |
-| Page 0 luôn là trang số 1 | Spring Data PageRequest dùng zero-based index |
-| Fetch size có thể khắc phục deep OFFSET | Không; offset là vấn đề selection/cost database |
-| LIMIT không cần ORDER BY | Không; kết quả trang có thể không ổn định |
-| Stream luôn giải phóng mọi entity state | Không; cần quản lý Session/persistence context |
-| PostgreSQL fetchSize>0 luôn dùng cursor | Cần transaction không auto-commit và điều kiện driver khác |
-| MySQL setFetchSize dương luôn streaming | Cần cấu hình driver/cursor phù hợp |
-| Result limit 20 đồng nghĩa response nhẹ | Không nếu fetch graph rộng hoặc nhiều collection |
+| `setFetchSize(100)` returns only 100 results | No; it only hints the driver when reading the `ResultSet` |
+| `setMaxResults(100)` makes JDBC fetch in 100-row blocks | No; it limits query results without setting fetch hints |
+| Page size 20 means the driver always fetches 20 rows per batch | No; page size is API-level, fetch size is JDBC-level |
+| SQL `LIMIT 20` means the database reads only 20 rows | No; it may still scan/sort far more |
+| `getResultList()` + small fetchSize equals streaming | No; the `List` can still hold all results |
+| `FetchType.LAZY` and JDBC fetch size are the same | No; one controls association loading, one hints `ResultSet` fetching |
+| `@BatchSize(20)` equals JDBC `fetchSize` 20 | No; `BatchSize` batches association loading |
+| `hibernate.jdbc.batch_size` affects `SELECT` `ResultSet`s | No; it primarily batches DML writes |
+| `Page` always executes one `SELECT` | May execute a count query plus association queries |
+| `Slice` knows exact total elements | No; it only checks whether a next slice exists |
+| `setMaxResults` always pushes limits to SQL | Exceptions exist such as collection fetch pagination |
+| Collection `JOIN FETCH` + `LIMIT 20` reads only 20 SQL rows | Hibernate may paginate in memory instead |
+| Larger fetch size is always faster | No; trades off round trips, memory, and driver behavior |
+| Page 0 is always "page 1" | Spring Data `PageRequest` uses 0-based indexes |
+| Fetch size fixes deep `OFFSET` | No; offset is a database selection/cost issue |
+| `LIMIT` needs no `ORDER BY` | No; page results become non-deterministic |
+| Streams automatically release all entity state | No; you must manage `Session`/persistence context |
+| PostgreSQL `fetchSize > 0` always uses a cursor | Requires non-auto-commit transaction and other driver conditions |
+| MySQL positive `setFetchSize` always streams | Requires matching driver/cursor configuration |
+| Result limit 20 guarantees a lightweight response | Not with wide fetch graphs or large collections |
 
-## 35. Cây quyết định chọn cơ chế
+## 35. Decision Tree for Selecting Mechanisms
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần đọc dữ liệu"] --> B{"Có cần UI/API phân trang?"}
-    B -- "Có" --> C["Đặt pageSize và thứ tự rõ"]
-    C --> D{"Cần tổng số kết quả?"}
-    D -- "Có" --> E["Page + count query khi cần"]
-    D -- "Không" --> F["Slice/List/Window nếu phù hợp"]
-    E --> G["Limit/offset hoặc keyset để chọn trang"]
+    A["Application needs to read data"] --> B{"Needs UI/API pagination?"}
+    B -- "Yes" --> C["Set explicit pageSize and order"]
+    C --> D{"Needs total result count?"}
+    D -- "Yes" --> E["Page + count query when needed"]
+    D -- "No" --> F["Slice/List/Window if suitable"]
+    E --> G["Limit/offset or keyset to pick page"]
     F --> G
-    B -- "Không" --> H{"Cần xử lý tập dữ liệu rất lớn?"}
-    H -- "Không" --> I["setMaxResults nếu cần giới hạn nghiệp vụ"]
-    H -- "Có" --> J["Stream/scroll hoặc chunk pagination"]
-    J --> K["JDBC fetchSize theo driver và transaction"]
-    G --> L{"Fetch join collection?"}
-    L -- "Có" --> M["Tránh offset pagination trực tiếp; lấy root ID trước"]
-    L -- "Không" --> N["Đo SQL và response size"]
+    B -- "No" --> H{"Needs to process a very large dataset?"}
+    H -- "No" --> I["setMaxResults if business cap needed"]
+    H -- "Yes" --> J["Stream/scroll or chunk pagination"]
+    J --> K["JDBC fetchSize per driver and transaction"]
+    G --> L{"Collection fetch join?"}
+    L -- "Yes" --> M["Avoid direct offset pagination; fetch root IDs first"]
+    L -- "No" --> N["Measure SQL and response size"]
     M --> N
-    K --> O["Không giữ tất cả managed entities trong memory"]
+    K --> O["Avoid holding all managed entities in memory"]
     O --> N
     I --> N
 ~~~
 
-Sơ đồ nhấn mạnh: **chọn page size dựa trên sản phẩm/UI, chọn result limit dựa trên query contract, chọn fetch size dựa trên driver và cách consume ResultSet**.
+The chart emphasizes: **choose page size from product/UI requirements, choose result limit from the query contract, and choose fetch size from the driver and `ResultSet` consumption pattern**.
 
-## 36. Bài tập tình huống
+## 36. Scenario Exercises
 
-### Bài 1 — Fetch size 50, query trả 10.000 hàng
+### Exercise 1 — Fetch Size 50, Query Returns 10,000 Rows
 
 ~~~java
 query.setFetchSize(50);
 List<Product> list = query.getResultList();
 ~~~
 
-**Câu hỏi:** Danh sách Java có tối đa 50 phần tử không?
+**Question:** Does the Java list contain at most 50 elements?
 
-**Đáp án:** Không. `fetchSize` không giới hạn tổng kết quả. Danh sách có thể chứa 10.000 Product nếu query trả 10.000 và không có result limit.
+**Answer:** No. `fetchSize` does not cap total results. The list can contain 10,000 `Product`s if the query matches 10,000 and has no result limit.
 
-### Bài 2 — setMaxResults 50, fetch size 500
+### Exercise 2 — setMaxResults 50, Fetch Size 500
 
 ~~~java
 query.setMaxResults(50);
 query.setFetchSize(500);
 ~~~
 
-**Câu hỏi:** Có thể trả 500 Product không?
+**Question:** Can it return 500 `Product`s?
 
-**Đáp án:** Không vì result limit là 50. Fetch size 500 chỉ là hint driver.
+**Answer:** No, because the result limit is 50. Fetch size 500 is only a driver hint.
 
-### Bài 3 — PageRequest.of(3, 25)
+### Exercise 3 — PageRequest.of(3, 25)
 
-**Câu hỏi:** Offset và số phần tử tối đa là bao nhiêu?
+**Question:** What are the offset and maximum elements?
 
-**Đáp án:** Offset = 3 × 25 = 75; content tối đa 25 phần tử. Page index là zero-based.
+**Answer:** Offset = 3 × 25 = 75; content has at most 25 items. Page index is zero-based.
 
-### Bài 4 — Page size 20 nhưng chỉ có 7 hàng ở trang cuối
+### Exercise 4 — Page Size 20 with Only 7 Rows on the Last Page
 
-**Câu hỏi:** `getSize()` và `getNumberOfElements()` thường là bao nhiêu?
+**Question:** What are `getSize()` and `getNumberOfElements()` typically?
 
-**Đáp án:** `getSize() = 20`; `getNumberOfElements() = 7`.
+**Answer:** `getSize() = 20`; `getNumberOfElements() = 7`.
 
-### Bài 5 — PostgreSQL không dùng cursor dù fetchSize 100
+### Exercise 5 — PostgreSQL Not Using a Cursor Despite fetchSize 100
 
-**Câu hỏi:** Một nguyên nhân thường gặp là gì?
+**Question:** What is a common cause?
 
-**Đáp án:** Connection còn auto-commit true. Cursor-based fetching trong pgJDBC thông thường cần transaction không auto-commit, forward-only và query phù hợp.
+**Answer:** The connection still has `auto-commit` enabled. Cursor-based fetching in pgJDBC generally requires a non-auto-commit transaction, forward-only mode, and a compatible query.
 
-### Bài 6 — MySQL không stream dù setFetchSize 100
+### Exercise 6 — MySQL Not Streaming Despite setFetchSize 100
 
-**Câu hỏi:** Kiểm tra gì?
+**Question:** What should be checked?
 
-**Đáp án:** Connector/J version và cấu hình như `useCursorFetch=true`, server-side prepared statements và điều kiện cursor của driver.
+**Answer:** Connector/J version and settings such as `useCursorFetch=true`, server-side prepared statements, and driver cursor prerequisites.
 
-### Bài 7 — Dùng `FetchType.LAZY` để giảm ResultSet fetch size
+### Exercise 7 — Using `FetchType.LAZY` to Lower ResultSet Fetch Size
 
-**Câu hỏi:** Có đúng không?
+**Question:** Is this valid?
 
-**Đáp án:** Không. LAZY quyết định association có tải khi cần không; không đặt hint JDBC `Statement.setFetchSize`.
+**Answer:** No. `LAZY` controls whether associations load on demand; it does not set JDBC `Statement.setFetchSize`.
 
-### Bài 8 — Trang đơn hàng có collection JOIN FETCH
+### Exercise 8 — Order Page with Collection JOIN FETCH
 
-**Câu hỏi:** Tại sao limit 20 mà Hibernate vẫn đọc hàng nghìn SQL rows?
+**Question:** Why does Hibernate read thousands of SQL rows despite limit 20?
 
-**Đáp án:** Collection join nhân số hàng và giới hạn SQL có thể cắt collection. Hibernate có thể phân trang root trong memory. Nên phân trang ID trước rồi fetch collection.
+**Answer:** Collection joins multiply rows and SQL limits would slice collections. Hibernate may paginate roots in memory. Paginate IDs first, then fetch collections.
 
-### Bài 9 — Export 1 triệu Product qua getResultList và fetchSize 100
+### Exercise 9 — Exporting 1 Million Products with getResultList and fetchSize 100
 
-**Câu hỏi:** Có chắc dùng ít memory không?
+**Question:** Is low memory usage guaranteed?
 
-**Đáp án:** Không. `getResultList()` materialize toàn bộ danh sách; persistence context có thể giữ nhiều managed entities. Dùng stream/scroll hoặc chunk pagination và quản lý state.
+**Answer:** No. `getResultList()` materializes the whole list; the persistence context can retain huge numbers of managed entities. Use stream/scroll or chunk pagination and manage state.
 
-### Bài 10 — Deep OFFSET chậm
+### Exercise 10 — Slow Deep OFFSET
 
-**Câu hỏi:** Tăng fetch size từ 100 lên 1000 có chắc sửa không?
+**Question:** Will raising fetch size from 100 to 1000 reliably fix it?
 
-**Đáp án:** Không. OFFSET sâu có chi phí chọn/bỏ qua hàng ở database. Cân nhắc keyset pagination và index.
+**Answer:** No. Deep `OFFSET` pays database row-selection/skipping costs. Consider keyset pagination and indexes.
 
-### Bài 11 — Page có tổng 500 phần tử, size 20
+### Exercise 11 — Page with Total 500 Elements, Size 20
 
-**Câu hỏi:** Có bao nhiêu trang?
+**Question:** How many pages exist?
 
-**Đáp án:** 25 trang nếu tổng chính xác là 500 và size = 20.
+**Answer:** 25 pages if the exact total is 500 and size = 20.
 
-### Bài 12 — Slice size 20 nhưng query đọc 21 phần tử
+### Exercise 12 — Slice Size 20 While Query Reads 21 Elements
 
-**Câu hỏi:** Có sai page size không?
+**Question:** Is the page size wrong?
 
-**Đáp án:** Không. Infrastructure có thể đọc thêm một phần tử để biết có trang tiếp theo, nhưng content của Slice vẫn tối đa 20.
+**Answer:** No. Infrastructure may read one extra element to check if a next page exists, while `Slice` content still holds at most 20.
 
-### Bài 13 — Count query chậm dù trang 10 phần tử
+### Exercise 13 — Slow Count Query Despite 10-Item Page
 
-**Câu hỏi:** Giảm fetch size có giúp count nhanh không?
+**Question:** Does lowering fetch size speed up the count?
 
-**Đáp án:** Thường không. Count query trả một scalar nhưng có thể phải scan nhiều hàng. Cần xem execution plan, index và có thật sự cần total count không.
+**Answer:** Usually no. The count query returns one scalar yet may scan many rows. Inspect execution plans, indexes, and whether a total count is truly needed.
 
-### Bài 14 — Truy vấn LIMIT 20 không có ORDER BY
+### Exercise 14 — LIMIT 20 Query Without ORDER BY
 
-**Câu hỏi:** Có ổn định cho pagination không?
+**Question:** Is this stable for pagination?
 
-**Đáp án:** Không được bảo đảm. Thêm ORDER BY với khóa phụ duy nhất.
+**Answer:** Not guaranteed. Add `ORDER BY` with a unique secondary key.
 
-### Bài 15 — Hibernate fetchSize và batchSize
+### Exercise 15 — Hibernate fetchSize vs. batchSize
 
-**Câu hỏi:** `hibernate.jdbc.fetch_size=200` và `hibernate.jdbc.batch_size=50` giống nhau không?
+**Question:** Are `hibernate.jdbc.fetch_size=200` and `hibernate.jdbc.batch_size=50` the same?
 
-**Đáp án:** Không. Fetch size là hint đọc ResultSet; JDBC batch size là cấu hình gom lệnh ghi DML.
+**Answer:** No. Fetch size hints `ResultSet` reading; JDBC batch size configures batching of DML write statements.
 
-### Bài 16 — Query phân trang không có count
+### Exercise 16 — Paginated Query Without Count
 
-**Câu hỏi:** Có buộc phải dùng Page không?
+**Question:** Must you always use `Page`?
 
-**Đáp án:** Không. Có thể trả Slice/List/Window tùy API và yêu cầu, tránh count không cần thiết.
+**Answer:** No. You can return `Slice`/`List`/`Window` depending on API requirements, avoiding unnecessary counts.
 
-## 37. Gợi ý chiến lược theo tình huống
+## 37. Strategy Recommendations by Scenario
 
-| Trường hợp | Result limit | JDBC fetch size | Pagination |
+| Scenario | Result limit | JDBC fetch size | Pagination |
 | --- | --- | --- | --- |
-| Autocomplete tối đa 10 gợi ý | `setMaxResults(10)` | Thường không cần tùy chỉnh | Không cần page number |
-| Trang danh sách 20 sản phẩm | Tối đa 20 | Driver default thường đủ | `PageRequest.of(n,20)` |
-| Trang cuối có 7 sản phẩm | Tối đa 20, thực tế 7 | Độc lập | Page metadata phản ánh 7 content |
-| Báo cáo giới hạn 1000 hàng | `setMaxResults(1000)` | Có thể đo hint phù hợp | Không nhất thiết có page |
-| Export 500.000 hàng | Không dùng List vô hạn | Đo fetch size cho cursor | Stream/scroll/chunk |
-| Infinite scroll | Limit cho mỗi batch | Độc lập | Keyset/Window/Slice |
-| Danh sách đơn kèm customer to-one | Limit theo root | Tùy driver | Có thể kết hợp to-one fetch join |
-| Danh sách đơn kèm collection lines | Paginate root IDs trước | Không sửa được multiplication | Two-phase pagination |
-| Analytics COUNT(*) | Result là một scalar | Không đáng kể | Không cần page |
-| Lazy collection N+1 | Không phải vấn đề chính | Không tự sửa N+1 | Fetch plan/batch fetching |
-| JDBC cursor PostgreSQL | Theo use case | Positive hint + transaction | Không nhất thiết có pagination |
-| MySQL cursor fetching | Theo use case | Hint + Connector/J config | Không nhất thiết có pagination |
+| Autocomplete with at most 10 suggestions | `setMaxResults(10)` | Usually default suffices | No page numbers needed |
+| 20-product list page | At most 20 | Driver default usually suffices | `PageRequest.of(n, 20)` |
+| Last page with 7 products | At most 20, actual 7 | Independent | `Page` metadata reflects 7 content items |
+| Report capped at 1,000 rows | `setMaxResults(1000)` | Measure suitable hint | Not necessarily paged |
+| Exporting 500,000 rows | Avoid unbounded `List` | Measure fetch size for cursor | Stream/scroll/chunk |
+| Infinite scroll | Limit per batch | Independent | Keyset/`Window`/`Slice` |
+| Order list with to-one customer | Limit on roots | Driver-dependent | Can pair with to-one fetch join |
+| Order list with `lines` collection | Paginate root IDs first | Cannot fix multiplication | Two-phase pagination |
+| Analytics `COUNT(*)` | Result is one scalar | Negligible | No page needed |
+| Lazy collection N+1 | Not the primary issue | Does not cure N+1 | Fetch plan / batch fetching |
+| PostgreSQL JDBC cursor | Per use case | Positive hint + transaction | Not necessarily paged |
+| MySQL cursor fetching | Per use case | Hint + Connector/J config | Not necessarily paged |
 
-## 38. Tổng kết
+## 38. Summary
 
-**Giới hạn số hàng, JDBC fetch size và kích thước trang là ba cơ chế độc lập, dù có thể xuất hiện trong cùng một truy vấn.**
+**Row limits, JDBC fetch size, and page size are three independent mechanisms, even when used together on the same query.**
 
-- `setMaxResults(n)` hoặc SQL `LIMIT n`: giới hạn **số kết quả tối đa**, thường nhằm giảm tập dữ liệu trả về. Nó không xác định JDBC row prefetch behavior.
-- `setFetchSize(n)`: cung cấp **gợi ý cho JDBC driver** về số hàng lấy khi cần thêm dữ liệu của ResultSet. Nó không biến query thành LIMIT, không tự tạo trang và không bảo đảm streaming.
-- `PageRequest.of(pageNumber, pageSize)`: diễn đạt **yêu cầu phân trang của ứng dụng**. Framework thường chuyển nó thành offset/limit và có thể thêm count query hoặc đọc dư một hàng nếu cần biết có trang tiếp theo.
+- `setMaxResults(n)` or SQL `LIMIT n`: limits the **maximum number of results**, typically to shrink returned data. It does not configure JDBC row prefetching.
+- `setFetchSize(n)`: provides a **hint to the JDBC driver** on how many rows to retrieve when more `ResultSet` data is needed. It does not convert a query into `LIMIT`, create pages, or guarantee streaming.
+- `PageRequest.of(pageNumber, pageSize)`: expresses the **application's pagination request**. The framework translates it into offset/limit and may add a count query or read one extra row to check for a next page.
 
-Khi thiết kế truy vấn với Hibernate/JPA:
+When designing Hibernate/JPA queries:
 
-1. Xác định use case cần **bao nhiêu kết quả**.
-2. Đặt **ORDER BY ổn định** khi giới hạn hoặc phân trang.
-3. Dùng `setFirstResult/setMaxResults` hoặc pagination abstraction để chọn **đúng phần dữ liệu**.
-4. Đừng lấy `fetchSize` thay cho result limit.
-5. Nếu cần đọc dữ liệu lớn, chọn **streaming/scrolling hoặc chunk pagination**, đồng thời quản lý transaction và persistence context.
-6. Chỉ tối ưu JDBC fetch size theo **driver/database thực tế**.
-7. Tránh **pagination trực tiếp với collection JOIN FETCH** vì giới hạn có thể được áp dụng trong memory.
-8. Phân biệt fetch size với **LAZY/EAGER, batch association loading và JDBC write batching**.
-9. Đo riêng **SQL execution cost, JDBC transport, heap/memory và API response**.
+1. Determine **how many results** the use case needs.
+2. Specify a **stable `ORDER BY`** whenever limiting or paginating.
+3. Use `setFirstResult`/`setMaxResults` or pagination abstractions to select **the exact slice of data**.
+4. Never substitute `fetchSize` for a result limit.
+5. For large reads, choose **streaming/scrolling or chunk pagination**, while managing transactions and the persistence context.
+6. Tune JDBC fetch size only against your **actual driver and database**.
+7. Avoid **direct pagination with collection `JOIN FETCH`**, as limits may execute in memory.
+8. Distinguish fetch size from **`LAZY`/`EAGER`, batch association loading, and JDBC write batching**.
+9. Measure **SQL execution cost, JDBC transport, heap/memory, and API response** separately.
 
-Một hệ thống có thể chọn **pageSize = 20** để phục vụ UI, **setMaxResults = 20** để giới hạn trang, và **JDBC fetchSize = 200** theo cấu hình driver mà không hề mâu thuẫn. Chúng chỉ đang điều khiển các tầng khác nhau của quá trình truy vấn.
+A system can choose **`pageSize = 20`** for the UI, **`setMaxResults = 20`** to limit the page, and **`JDBC fetchSize = 200`** per driver config with zero contradiction. They simply govern different layers of query execution.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM — SelectionQuery API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/SelectionQuery.html)
-- [Hibernate ORM — User Guide, query hints và JDBC fetch size](https://docs.hibernate.org/stable/core/userguide/html_single/)
+- [Hibernate ORM — User Guide, query hints and JDBC fetch size](https://docs.hibernate.org/stable/core/userguide/html_single/)
 - [Java JDBC — Statement.setFetchSize](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html)
 - [PostgreSQL JDBC — Cursor-based fetching](https://jdbc.postgresql.org/documentation/query/#getting-results-based-on-a-cursor)
 - [MySQL Connector/J — JDBC API implementation notes](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-implementation-notes.html)

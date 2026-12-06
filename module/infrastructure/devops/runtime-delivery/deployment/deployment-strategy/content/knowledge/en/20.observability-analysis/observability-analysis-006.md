@@ -1,121 +1,121 @@
-# Phân tích log và trace để tìm lỗi chỉ xuất hiện ở phiên bản mới
+# Analyzing Logs and Traces to Find Errors Exclusive to a New Version
 
-Sau một lần phát hành, có thể chỉ một phần request bắt đầu lỗi: một API trả 500 với một kiểu payload hiếm, một tenant gặp timeout, worker mới không xử lý được message cũ, hoặc một nhánh code chỉ chạy khi feature flag bật. Dashboard tổng thể đôi khi vẫn xanh vì phiên bản cũ tiếp tục phục vụ phần lớn traffic. Muốn tìm đúng nguyên nhân, cần nối dữ liệu quan sát với **phiên bản ứng dụng, lần phát hành, instance, request và các dependency trong cùng một trace**.
+After a release, only a subset of requests may start failing: an API returns 500 on a rare payload shape, a single tenant hits timeouts, new workers fail to process older messages, or a code branch runs only when a feature flag turns on. Overall dashboards sometimes stay green because the old version continues serving most of the traffic. To pinpoint the root cause, you must connect observability data to **application version, release, instance, request, and dependencies within the same trace**.
 
-Log cho biết sự kiện đã xảy ra và ngữ cảnh tại thời điểm đó. Trace cho thấy đường đi của một request qua nhiều service và thời gian tiêu tốn ở từng bước. Metrics cho thấy xu hướng và phạm vi ảnh hưởng trên toàn hệ thống. Kết hợp ba nguồn này giúp so sánh Stable với phiên bản mới, xác định lỗi bắt đầu ở đâu, phân biệt lỗi ứng dụng với lỗi dependency và kiểm chứng hiệu quả của rollback.
+Logs capture what happened and the context at that moment. Traces show a request's path across services and the time spent at each step. Metrics reveal trends and system-wide blast radius. Combining all three lets you compare Stable against the new version, pinpoint where errors originate, distinguish application bugs from dependency issues, and verify rollback effectiveness.
 
-Trong module triển khai, kỹ năng này hỗ trợ Recreate, Rolling Update, Blue-Green và Canary: mỗi chiến lược tạo ra một giai đoạn các phiên bản hoặc môi trường có thể cùng tồn tại. Nếu telemetry không ghi nhận version rõ ràng, log và trace có thể cho thấy một lỗi nhưng không trả lời được lỗi thuộc bản phát hành nào.
+In this deployment module, this skill supports Recreate, Rolling Update, Blue-Green, and Canary: each strategy introduces phases where versions or environments may coexist. If telemetry lacks clear version metadata, logs and traces may show an error without answering which release produced it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Gắn log, trace, metric và deployment metadata với đúng phiên bản đang chạy.
-2. Dùng trace ID/span ID để nối log với trace và theo dõi request qua nhiều service.
-3. So sánh lỗi, latency và dependency behavior giữa Stable và phiên bản mới.
-4. Phân tích trace để xác định span đầu tiên có dấu hiệu bất thường và root cause khả dĩ.
-5. Tách lỗi do code mới khỏi lỗi do traffic mix, client version, tenant, dependency hoặc hạ tầng.
-6. Dùng OpenTelemetry và Kubernetes metadata để tạo telemetry có thể truy vấn.
-7. Chọn sampling, cardinality và retention phù hợp để không mất bằng chứng hoặc làm hệ thống quan sát quá tải.
-8. Lập quy trình điều tra, containment, rollback và xác minh sau rollback.
+1. Attach logs, traces, metrics, and deployment metadata to the exact running version.
+2. Use trace ID/span ID to correlate logs with traces and follow requests across services.
+3. Compare errors, latency, and dependency behavior between Stable and the new version.
+4. Analyze traces to identify the first anomalous span and likely root cause.
+5. Separate bugs in new code from traffic mix, client version, tenant, dependency, or infrastructure factors.
+6. Use OpenTelemetry and Kubernetes metadata to produce queryable telemetry.
+7. Choose sampling, cardinality, and retention appropriately without losing evidence or overloading the observability stack.
+8. Establish a workflow for investigation, containment, rollback, and post-rollback verification.
 
-## 1. Ba tín hiệu bổ trợ nhau
+## 1. Three Complementary Signals
 
-### 1.1. Logs: sự kiện và ngữ cảnh
+### 1.1. Logs: Events and Context
 
-Log ghi lại sự kiện tại một thời điểm: request bị từ chối, truy vấn database timeout, retry được thực hiện, feature flag được đánh giá hoặc worker checkpoint thất bại. Log có cấu trúc giúp lọc theo service, version, trace ID, route và error code.
+Logs record point-in-time events: rejected requests, database query timeouts, retries attempted, feature flags evaluated, or worker checkpoint failures. Structured logs allow filtering by service, version, trace ID, route, and error code.
 
-Một log tốt trả lời được:
+A good log answers:
 
-- Sự kiện gì đã xảy ra?
-- Nó xảy ra ở service, instance và version nào?
-- Request/task nào liên quan?
-- Thành phần nào đang được gọi?
-- Kết quả, error type và thời gian xử lý là gì?
-- Có release, flag hoặc change ID nào liên quan?
+- What event occurred?
+- Which service, instance, and version did it occur in?
+- Which request/task was involved?
+- Which component was being called?
+- What were the outcome, error type, and processing duration?
+- Which release, flag, or change ID was involved?
 
-Log không tự mô tả đầy đủ thứ tự và quan hệ nhân quả giữa các service. Nếu chỉ có message dạng văn bản như `request failed`, rất khó phân biệt lỗi ở phiên bản mới hay một dependency chung.
+Logs do not automatically describe full ordering and causality across services. Plain text messages like `request failed` make it very hard to tell whether a bug lives in the new version or a shared dependency.
 
-### 1.2. Traces: đường đi của một request
+### 1.2. Traces: Request Execution Path
 
-Distributed trace mô tả một operation xuyên qua nhiều service bằng các span có quan hệ cha/con. Một trace có thể gồm gateway, API, cache, database, queue producer và worker consumer. Mỗi span có thời gian bắt đầu/kết thúc, status, attributes và events.
+A distributed trace models an operation spanning multiple services using spans linked in parent/child relationships. A single trace can cover gateway, API, cache, database, queue producer, and worker consumer. Each span holds start/end timestamps, status, attributes, and events.
 
-Trace giúp trả lời:
+Traces answer:
 
-- Request đi qua service nào và theo thứ tự nào?
-- Span nào chiếm phần lớn latency?
-- Lỗi xuất hiện ở service mới hay dependency downstream?
-- Có retry, timeout hoặc fan-out bất thường không?
-- Request lỗi có cùng một đường đi hoặc điều kiện đầu vào không?
+- Which services did the request traverse and in what order?
+- Which span accounted for most of the latency?
+- Did the error originate in the new service or a downstream dependency?
+- Were there abnormal retries, timeouts, or fan-outs?
+- Do failing requests share a common path or input condition?
 
-Trace chỉ phản ánh các thành phần đã được instrument và có truyền context đúng. Một đoạn trace bị đứt có thể do service chưa instrument, context propagation bị mất, sampling hoặc queue boundary không mang trace context.
+Traces only cover instrumented components with proper context propagation. Broken traces can stem from uninstrumented services, dropped context propagation, sampling, or queue boundaries lacking trace context.
 
-### 1.3. Metrics: phạm vi và xu hướng
+### 1.3. Metrics: Scope and Trends
 
-Metrics tổng hợp số lượng và phân bố theo thời gian: request rate, error rate, p50/p95/p99 latency, saturation, queue lag, restart count và số Pod theo version. Metrics giúp nhận ra thời điểm bắt đầu regression và xác định mức độ ảnh hưởng.
+Metrics aggregate counts and distributions over time: request rate, error rate, p50/p95/p99 latency, saturation, queue lag, restart counts, and Pod counts by version. Metrics pinpoint when a regression started and quantify its impact.
 
-Một metric không giải thích đầy đủ nguyên nhân. Ví dụ p99 latency tăng ở phiên bản mới có thể do code mới, nhưng cũng có thể do phiên bản mới nhận nhiều request nặng hơn. Trace và log cung cấp chi tiết để kiểm tra giả thuyết.
+A metric alone does not explain root cause. For example, rising p99 latency on the new version may stem from new code, or from the new version receiving heavier requests. Traces and logs provide the detail to test hypotheses.
 
-### 1.4. Ghép ba tín hiệu
+### 1.4. Combining All Three Signals
 
-| Tín hiệu | Vai trò chính | Ví dụ khi phát hành |
+| Signal | Primary role | Release example |
 | --- | --- | --- |
-| Metrics | Phát hiện xu hướng, phạm vi, mức độ | Error rate của v2 tăng sau khi Canary lên 10% |
-| Traces | Tìm đường đi và span gây lỗi/chậm | Span `inventory.reserve` của v2 timeout |
-| Logs | Xác nhận sự kiện, error code và ngữ cảnh | Log cho thấy v2 gửi giá trị enum mới mà downstream chưa hỗ trợ |
+| Metrics | Detect trends, scope, and severity | v2 error rate rises after Canary hits 10% |
+| Traces | Locate execution path and faulty/slow span | v2's `inventory.reserve` span times out |
+| Logs | Confirm event, error code, and context | Logs show v2 sent a new enum value unsupported downstream |
 
-Một quy trình điều tra hiệu quả thường bắt đầu từ metric hoặc alert, khoanh vùng version/route, mở trace đại diện, rồi dùng trace ID để tìm log liên quan. Sau khi có giả thuyết, kiểm tra thêm các trace thành công và Stable để tránh kết luận từ một mẫu đơn lẻ.
+An effective investigation workflow usually starts from a metric or alert, narrows down version/route, opens a representative trace, and uses trace ID to pull correlated logs. Once a hypothesis forms, inspect successful traces and Stable traces to avoid generalizing from a single sample.
 
 ```mermaid
 flowchart TD
-    A[Alert: error rate hoặc latency tăng] --> B[Khoanh vùng service, route và thời gian]
-    B --> C[Phân đoạn theo version và release ID]
-    C --> D[So sánh Stable với Candidate]
-    D --> E[Chọn trace lỗi và trace đối chứng]
-    E --> F[Tìm span bất thường / dependency]
-    F --> G[Tra log bằng trace ID và span ID]
-    G --> H[Kiểm tra config, flag, client và traffic mix]
-    H --> I[Containment hoặc rollback nếu cần]
-    I --> J[Đo lại metrics và xác minh phục hồi]
+    A[Alert: error rate or latency rises] --> B[Scope service, route, and timeframe]
+    B --> C[Segment by version and release ID]
+    C --> D[Compare Stable vs. Candidate]
+    D --> E[Select failing and control traces]
+    E --> F[Locate anomalous span / dependency]
+    F --> G[Query logs via trace ID and span ID]
+    G --> H[Check config, flags, clients, and traffic mix]
+    H --> I[Contain or rollback if needed]
+    I --> J[Re-measure metrics and verify recovery]
 ```
 
-## 2. Gắn đúng version và release metadata
+## 2. Attaching Accurate Version and Release Metadata
 
-### 2.1. Những thuộc tính nên có
+### 2.1. Essential Attributes
 
-Mỗi telemetry record cần đủ metadata để phân biệt service, version và instance. Với OpenTelemetry, các resource attributes thường dùng gồm:
+Every telemetry record needs enough metadata to distinguish service, version, and instance. With OpenTelemetry, common resource attributes include:
 
-| Attribute | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `service.name` | Tên logical service | `orders-api` |
-| `service.version` | Phiên bản ứng dụng | `2.8.1` hoặc release version |
-| `service.instance.id` | Định danh instance | Pod UID hoặc instance ID |
-| `deployment.environment.name` | Môi trường triển khai | `production`, `staging` |
+| `service.name` | Logical service name | `orders-api` |
+| `service.version` | Application version | `2.8.1` or release version |
+| `service.instance.id` | Instance identifier | Pod UID or instance ID |
+| `deployment.environment.name` | Deployment environment | `production`, `staging` |
 | `k8s.namespace.name` | Kubernetes namespace | `production` |
-| `k8s.pod.name` | Tên Pod | `orders-api-7d9...-abcde` |
+| `k8s.pod.name` | Pod name | `orders-api-7d9...-abcde` |
 | `k8s.deployment.name` | Kubernetes Deployment | `orders-api` |
 | `container.image.name` | Image repository/name | `registry.example.com/orders-api` |
-| `container.image.tag` | Image tag nếu có | `2.8.1` |
+| `container.image.tag` | Image tag if present | `2.8.1` |
 
-Các semantic convention của OpenTelemetry có thể thay đổi theo phiên bản SDK/spec; kiểm tra schema đang dùng. Ngoài các attribute chuẩn, tổ chức có thể thêm `deployment.id`, `release.id`, `git.commit.sha`, `rollout.revision` hoặc `feature.flag.key` làm custom attribute. Dùng tên nhất quán giữa logs, traces, metrics và deployment events.
+OpenTelemetry semantic conventions can evolve across SDK/spec versions; check your active schema. Beyond standard attributes, organizations can add `deployment.id`, `release.id`, `git.commit.sha`, `rollout.revision`, or `feature.flag.key` as custom attributes. Keep naming consistent across logs, traces, metrics, and deployment events.
 
-### 2.2. Phân biệt application version, image tag và rollout revision
+### 2.2. Distinguishing Application Version, Image Tag, and Rollout Revision
 
-Ba giá trị này không đồng nghĩa:
+These three values are not interchangeable:
 
-- **Application version** mô tả code/build được phát hành.
-- **Image digest** xác định chính xác artifact container đã chạy; tag có thể bị ghi đè nếu registry không khóa tag.
-- **Rollout revision** là revision của workload controller, ví dụ Deployment revision trong Kubernetes.
+- **Application version** describes the released code/build.
+- **Image digest** uniquely identifies the exact container artifact running; tags can be overwritten if the registry allows mutable tags.
+- **Rollout revision** is the workload controller revision, such as Kubernetes Deployment revision.
 
-Một image có thể được redeploy nhiều lần với cùng tag nhưng config khác nhau. Một Deployment revision có thể thay đổi vì env/config/probe dù application version không đổi. Để điều tra chính xác, ghi application version, image digest và release/deployment ID nếu có.
+An image can be redeployed repeatedly under the same tag with different configs. A Deployment revision can change due to env/config/probe edits even when application version is unchanged. For accurate investigation, record application version, image digest, and release/deployment ID where available.
 
-### 2.3. Không chỉ gắn version vào log
+### 2.3. Do Not Attach Version Only to Logs
 
-Version nên là resource-level metadata được exporter/collector đính kèm cho toàn bộ log, span và metric. Nếu chỉ thêm `version` vào một số log message, các trace/metric sẽ không thể lọc nhất quán. Nếu collector bổ sung Kubernetes metadata, cần bảo đảm mapping Pod UID/container identity chính xác, tránh gắn nhầm log cũ sang Pod mới khi tên Pod được tái sử dụng.
+Version should be resource-level metadata attached by the exporter/collector across all logs, spans, and metrics. Adding `version` only to select log messages prevents consistent filtering across traces and metrics. When the collector enriches Kubernetes metadata, ensure accurate Pod UID/container identity mapping so old logs are not misattributed to a new Pod if Pod names are reused.
 
-### 2.4. Ví dụ cấu hình resource OpenTelemetry
+### 2.4. Example OpenTelemetry Resource Configuration
 
-Ví dụ biến môi trường cho SDK/auto-instrumentation:
+Example environment variables for SDK/auto-instrumentation:
 
 ```yaml
 env:
@@ -125,32 +125,32 @@ env:
     value: "service.version=2.8.1,deployment.environment.name=production,service.namespace=commerce"
 ```
 
-Ví dụ này giả định SDK hỗ trợ các biến môi trường OpenTelemetry tương ứng. Nên inject version và release ID từ build/deployment pipeline thay vì gõ tay trong manifest để tránh sai khác giữa artifact thực tế và telemetry. Không đưa secret, token hoặc dữ liệu cá nhân vào resource attributes.
+This example assumes the SDK supports the corresponding OpenTelemetry environment variables. Inject version and release ID from the build/deployment pipeline rather than hardcoding in manifests to avoid drift between running artifacts and telemetry. Never place secrets, tokens, or personal data in resource attributes.
 
-### 2.5. Gắn deployment event vào timeline
+### 2.5. Attaching Deployment Events to the Timeline
 
-Ghi lại các mốc:
+Record milestones:
 
-- Bắt đầu rollout và version/image digest mới.
-- Thay đổi tỷ lệ Canary hoặc traffic weight.
-- Bật/tắt feature flag.
-- Migration bắt đầu/kết thúc.
-- Rollback hoặc failback.
-- Thay đổi config, HPA hoặc routing policy.
+- Rollout start and new version/image digest.
+- Canary percentage or traffic weight changes.
+- Feature flag toggles.
+- Migration start/completion.
+- Rollback or failback.
+- Config, HPA, or routing policy updates.
 
-Khi dashboard có deployment annotation, người điều tra có thể so sánh thời điểm error rate tăng với thời điểm version mới nhận traffic. Tương quan thời gian là gợi ý, chưa phải bằng chứng nhân quả; cần tiếp tục kiểm tra traffic mix và dependency.
+When dashboards display deployment annotations, investigators can line up when error rates rose against when the new version began receiving traffic. Temporal correlation is a clue, not proof of causation; continue checking traffic mix and dependencies.
 
-## 3. Structured logging và trace correlation
+## 3. Structured Logging and Trace Correlation
 
-### 3.1. Log dạng cấu trúc
+### 3.1. Structured Logs
 
-Thay vì ghi chuỗi tự do:
+Instead of free-form text:
 
 ```text
 Failed to reserve inventory for order
 ```
 
-Ghi JSON có field ổn định:
+Emit JSON with stable fields:
 
 ```json
 {
@@ -170,21 +170,21 @@ Ghi JSON có field ổn định:
 }
 ```
 
-Đây là schema minh họa. Tên field phải thống nhất với hệ thống log và OpenTelemetry collector đang dùng. Không log raw request body, authorization header, cookie, payment data hoặc PII chỉ để tiện điều tra. Ưu tiên error code, loại dữ liệu, kích thước, trạng thái validation và ID đã được bảo vệ.
+This is an illustrative schema. Field names must align with your logging platform and OpenTelemetry collector. Never log raw request bodies, authorization headers, cookies, payment data, or PII merely for debugging convenience. Prefer error codes, data types, sizes, validation states, and protected IDs.
 
-### 3.2. Trace ID và span ID
+### 3.2. Trace ID and Span ID
 
-- `trace_id` định danh một distributed trace.
-- `span_id` định danh một span trong trace.
-- `parent_span_id` hoặc quan hệ parent-child nối các span trong cùng trace.
+- `trace_id` identifies a distributed trace.
+- `span_id` identifies a span within that trace.
+- `parent_span_id` or parent-child links connect spans within the same trace.
 
-Log trong một request nên ghi `trace_id` và `span_id` hiện tại. Khi mở trace từ log, người vận hành có thể xem toàn bộ call tree. Khi mở log từ trace, có thể đọc chi tiết exception hoặc business event tương ứng.
+Logs emitted during a request should carry the active `trace_id` and `span_id`. Jumping from a log to a trace reveals the full call tree; jumping from a trace to logs exposes detailed exceptions or business events.
 
-### 3.3. Context propagation
+### 3.3. Context Propagation
 
-W3C Trace Context thường truyền trace context qua header `traceparent`; `tracestate` có thể mang thông tin vendor-specific. OpenTelemetry SDK/instrumentation thường xử lý propagation nếu được cấu hình đúng. Với message queue, context cần được inject vào message metadata/headers và extract ở consumer.
+W3C Trace Context typically propagates trace context via the `traceparent` header; `tracestate` can carry vendor-specific details. OpenTelemetry SDKs/instrumentation normally handle propagation when configured properly. For message queues, context must be injected into message metadata/headers and extracted by consumers.
 
-Ví dụ đường đi:
+Example path:
 
 ```text
 Client
@@ -196,59 +196,59 @@ Client
               -> order-worker (consumer span)
 ```
 
-Nếu context bị mất ở gateway hoặc queue, trace có thể tách thành nhiều trace không liên kết. Hãy kiểm tra cả HTTP propagation và messaging instrumentation. Không tự tạo trace ID mới ở mỗi service khi đã có context hợp lệ từ upstream.
+If context drops at the gateway or queue, traces fragment into disconnected traces. Verify both HTTP propagation and messaging instrumentation. Never generate a fresh trace ID at a service when valid upstream context already exists.
 
-### 3.4. Baggage không phải nơi chứa dữ liệu tùy ý
+### 3.4. Baggage Is Not an Arbitrary Data Store
 
-Baggage có thể truyền metadata xuyên service, nhưng không nên dùng để gửi email, user ID thô, token, dữ liệu thanh toán hoặc payload lớn. Baggage có thể được forward tới nhiều dependency và hệ thống log. Chỉ truyền thuộc tính ít nhạy cảm, kích thước nhỏ, có allowlist và kiểm soát propagation.
+Baggage can propagate metadata across services, but should never carry emails, raw user IDs, tokens, payment data, or large payloads. Baggage can be forwarded to many dependencies and logging systems. Propagate only low-sensitivity, compact attributes under an allowlist and strict propagation controls.
 
-### 3.5. Đồng bộ thời gian
+### 3.5. Clock Synchronization
 
-Trace dựa trên timestamp của các process khác nhau. Clock skew có thể khiến span con có vẻ bắt đầu trước span cha hoặc thời lượng tính toán sai. Đồng bộ clock trên node/container host bằng cơ chế thời gian của hạ tầng; ưu tiên quan hệ span và duration do SDK đo bằng clock phù hợp. Không suy luận thứ tự nhân quả chỉ từ timestamp log nếu clock giữa máy không đáng tin.
+Traces rely on timestamps across separate processes. Clock skew can make child spans appear to start before parent spans or distort durations. Synchronize clocks across nodes/container hosts using infrastructure time sync; rely on span relationships and SDK-measured durations where possible. Do not infer causality solely from log timestamps when host clocks are unreliable.
 
-## 4. Instrumentation với OpenTelemetry
+## 4. Instrumentation with OpenTelemetry
 
-### 4.1. Instrument các ranh giới quan trọng
+### 4.1. Instrument Critical Boundaries
 
-Ít nhất nên có span cho:
+At a minimum, create spans for:
 
-- HTTP server request và client call.
-- Database query/transaction ở mức operation phù hợp.
-- Cache get/set và hit/miss nếu có ích.
-- Queue publish, receive, process và ack.
-- External API call.
-- Các bước nghiệp vụ dài hoặc có thể lỗi độc lập.
+- HTTP server requests and client calls.
+- Database queries/transactions at an appropriate operation level.
+- Cache gets/sets and hits/misses where useful.
+- Queue publish, receive, process, and ack.
+- External API calls.
+- Long-running business steps or steps that can fail independently.
 
-Không tạo span cho mọi hàm nhỏ hoặc mỗi vòng lặp. Instrument quá chi tiết làm trace lớn, tăng chi phí export và khiến người xem khó tìm span quan trọng. Bắt đầu từ service boundary, dependency và business operation có ý nghĩa.
+Avoid creating spans for every small function or loop iteration. Over-instrumentation bloats traces, drives up export costs, and buries important spans. Start with service boundaries, dependencies, and meaningful business operations.
 
-### 4.2. Span attributes có ích
+### 4.2. Useful Span Attributes
 
-Attributes giúp lọc trace theo:
+Attributes allow filtering traces by:
 
 - `service.version`, `deployment.environment.name`.
 - HTTP method, route template, status code.
-- Database system/operation, không ghi raw query có dữ liệu nhạy cảm.
-- Messaging system, destination/topic và operation.
-- Error type, retry count, feature variant hoặc release ID khi cần.
-- Region, availability zone hoặc cluster theo mức cardinality cho phép.
+- Database system/operation, omitting raw queries with sensitive data.
+- Messaging system, destination/topic, and operation.
+- Error type, retry count, feature variant, or release ID as needed.
+- Region, availability zone, or cluster within cardinality limits.
 
-Không gắn order ID, email, user ID, session ID hoặc trace ID làm label metric có cardinality cao. Những giá trị định danh từng request phù hợp hơn với log/trace có kiểm soát.
+Do not attach order ID, email, user ID, session ID, or trace ID as high-cardinality metric labels. Per-request identifiers belong in controlled logs/traces.
 
-### 4.3. Ghi exception đúng cách
+### 4.3. Recording Exceptions Properly
 
-Khi operation thất bại:
+When an operation fails:
 
-- Đánh dấu span status là error theo semantics của instrumentation.
-- Ghi exception type và message đã được làm sạch.
-- Ghi error code và dependency liên quan.
-- Ghi retry/timeout nếu đó là một phần quan trọng của hành vi.
-- Giữ nguyên trace context để nối với upstream/downstream.
+- Mark span status as error per instrumentation semantics.
+- Record exception type and sanitized message.
+- Record error code and involved dependency.
+- Record retries/timeouts if central to the behavior.
+- Preserve trace context to link upstream and downstream.
 
-Không bắt exception rồi bỏ qua chỉ để trả span thành công. Ngược lại, không đánh dấu mọi HTTP 4xx là lỗi hệ thống; một số 4xx là kết quả nghiệp vụ bình thường. Phân loại theo service contract và instrumentation policy.
+Do not catch and swallow exceptions only to return a healthy span status. Conversely, do not mark every HTTP 4xx as a system error; some 4xx responses are normal business outcomes. Classify per service contracts and instrumentation policy.
 
-### 4.4. Ví dụ tạo span thủ công
+### 4.4. Manual Span Example
 
-Pseudocode Python minh họa ý tưởng:
+Illustrative Python pseudocode:
 
 ```python
 from opentelemetry import trace
@@ -269,83 +269,83 @@ def reserve_inventory(order):
             raise
 ```
 
-Đây là ví dụ minh họa; import/API có thể khác theo phiên bản OpenTelemetry Python. Không đưa order ID, customer data hoặc payload vào span attribute nếu không có nhu cầu và chính sách bảo vệ phù hợp. Auto-instrumentation nên được ưu tiên cho HTTP/database phổ biến; manual span dùng cho bước nghiệp vụ mà auto-instrumentation không nhìn thấy.
+This is illustrative; imports/APIs vary across OpenTelemetry Python versions. Do not put order IDs, customer data, or payloads into span attributes without clear necessity and protective policies. Prefer auto-instrumentation for common HTTP/database layers; use manual spans for business steps invisible to auto-instrumentation.
 
-## 5. Phân tích lỗi chỉ xuất hiện ở phiên bản mới
+## 5. Analyzing Errors Exclusive to a New Version
 
-### 5.1. Bắt đầu từ một dấu hiệu có thể đo
+### 5.1. Start from a Measurable Signal
 
-Các dấu hiệu thường gặp:
+Common signals:
 
-- Error rate của version mới cao hơn Stable.
-- p95/p99 latency tăng sau khi rollout.
-- Một loại exception chỉ xuất hiện trong image mới.
-- Queue redelivery/dead-letter tăng ở worker version mới.
-- Một route hoặc tenant cụ thể có tỷ lệ lỗi cao.
-- Dependency call từ version mới có timeout/retry nhiều hơn.
-- Pod mới restart hoặc readiness thất bại trong cùng thời điểm.
+- Higher error rate on the new version compared to Stable.
+- p95/p99 latency spike after rollout.
+- An exception type appearing solely in the new image.
+- Rising queue redeliveries/dead-letters on the new worker version.
+- Elevated failure rates on a specific route or tenant.
+- More timeouts/retries on dependency calls from the new version.
+- Concurrent restarts or readiness failures on new Pods.
 
-Chọn một dấu hiệu, khoảng thời gian và phạm vi rõ. Tránh tìm kiếm chung chung toàn bộ log production vì kết quả quá rộng và dễ nhiễu.
+Pick a clear symptom, time window, and scope. Avoid searching vaguely across all production logs, which yields noisy, overly broad results.
 
-### 5.2. Xác định phiên bản thực sự xử lý request
+### 5.2. Verify Which Version Actually Handled the Request
 
-Đừng chỉ lọc theo tên Deployment hoặc image tag được mong đợi. Kiểm tra telemetry của chính request/span và đối chiếu với Pod UID, image digest, rollout revision. Có thể có:
+Do not filter solely by expected Deployment name or image tag. Inspect request/span telemetry directly and cross-check Pod UID, image digest, and rollout revision. Potential issues include:
 
-- Pod cũ vẫn nhận traffic do endpoint chưa được cập nhật.
-- Pod mới chạy image cũ vì tag bị tái sử dụng.
-- Một số Pod nhận config/feature flag khác.
-- Worker xử lý message được tạo bởi producer version khác.
-- Sidecar/gateway có version độc lập với application container.
+- Old Pods still receiving traffic due to stale endpoints.
+- New Pods running old images because tags were reused.
+- Some Pods receiving different configs/feature flags.
+- Workers consuming messages emitted by a different producer version.
+- Sidecars/gateways running versions independent of the application container.
 
-Version trong telemetry phải được inject từ artifact/build metadata hoặc runtime environment đáng tin cậy. Đối chiếu với trạng thái cluster để tránh gắn nhầm lỗi cho release.
+Telemetry versions must be injected from build/artifact metadata or trusted runtime environments. Cross-reference cluster state to avoid blaming the wrong release.
 
-### 5.3. So sánh Stable và Candidate trên cùng điều kiện
+### 5.3. Compare Stable and Candidate Under Equivalent Conditions
 
-Khi có thể, so sánh cùng:
+Whenever possible, compare identical:
 
-- Route và HTTP method.
-- Client version và request type.
-- Region/zone và time window.
-- Tenant tier hoặc cohort đã được phép phân tích.
-- Payload size, số item và dependency mix.
-- Feature flag state và experiment variant.
+- Route and HTTP method.
+- Client version and request type.
+- Region/zone and time window.
+- Authorized tenant tier or cohort.
+- Payload size, item count, and dependency mix.
+- Feature flag state and experiment variant.
 
-Nếu v2 nhận nhiều request phức tạp hơn v1, error rate thô có thể cao hơn dù code không có regression. Dùng phân đoạn và trace để kiểm tra traffic mix. Với Canary, ghi cả backend version và feature variant vì chúng là hai chiều độc lập.
+If v2 handles heavier requests than v1, raw error rates can be higher even without a code regression. Use segmentation and traces to inspect traffic mix. For Canary, log both backend version and feature variant since they are independent dimensions.
 
-### 5.4. Xác định thời điểm regression bắt đầu
+### 5.4. Pinpoint When the Regression Began
 
-Đặt deployment event trên timeline của error rate, latency, restart và dependency health. So sánh:
+Overlay deployment events on error rate, latency, restart, and dependency health timelines. Compare:
 
-1. Trước rollout: baseline Stable.
-2. Sau khi Pod mới Ready nhưng chưa nhận traffic.
-3. Sau khi mở traffic/Canary.
-4. Sau mỗi lần tăng weight hoặc bật feature flag.
-5. Sau rollback hoặc giảm traffic.
+1. Pre-rollout: Stable baseline.
+2. After new Pods are Ready but before receiving traffic.
+3. After opening traffic/Canary.
+4. After each weight increase or feature flag toggle.
+5. After rollback or traffic reduction.
 
-Nếu lỗi bắt đầu trước khi version mới nhận traffic, cần kiểm tra config, migration hoặc dependency thay đổi cùng đợt. Nếu lỗi chỉ xuất hiện khi mở feature flag, nghi ngờ behavior path hơn là binary version đơn thuần.
+If errors start before the new version receives traffic, check concurrent config, migration, or dependency changes. If errors appear only when a feature flag turns on, suspect the feature code path rather than the binary version alone.
 
-## 6. Phân tích trace từng bước
+## 6. Step-by-Step Trace Analysis
 
-### 6.1. Đọc trace waterfall
+### 6.1. Reading a Trace Waterfall
 
-Một trace thường hiển thị span theo timeline. Khi điều tra:
+Traces typically display spans along a timeline. When investigating:
 
-1. Tìm root span của request lỗi hoặc chậm.
-2. Xem status, duration và attributes của từng span con.
-3. Xác định span đầu tiên có error hoặc thời lượng bất thường.
-4. Mở span cha để hiểu caller và span con để xem dependency.
-5. So sánh với trace thành công cùng route/payload class ở Stable.
-6. Nối trace ID sang log để xem exception, retry và business event.
+1. Locate the root span of the failing or slow request.
+2. Inspect status, duration, and attributes of each child span.
+3. Identify the first span showing an error or abnormal duration.
+4. Check the parent span for caller context and child spans for dependencies.
+5. Compare against a successful Stable trace for the same route/payload class.
+6. Follow trace ID into logs to inspect exceptions, retries, and business events.
 
-Span dài nhất chưa chắc là root cause. Ví dụ span HTTP tới inventory mất 2 giây vì service inventory đang chờ database; cần mở trace downstream hoặc log của inventory để tìm bước thực sự chậm.
+The longest span is not always the root cause. For example, an HTTP span to inventory takes 2 seconds because inventory-service is blocked on its database; inspect downstream traces or inventory logs to find the actual slow step.
 
-### 6.2. Parent-child và thời gian chồng lấp
+### 6.2. Parent-Child Relationships and Overlapping Time
 
-Các span con có thể chạy song song. Không cộng tất cả duration của span con để suy ra request latency vì chúng có thể overlap. Xem critical path: chuỗi span phụ thuộc lẫn nhau quyết định thời gian hoàn tất. Một span có duration ngắn nhưng lỗi sớm có thể khiến toàn bộ request fail; một span dài có thể chạy nền không nằm trên critical path.
+Child spans may execute in parallel. Do not sum child span durations to calculate total request latency when they overlap. Inspect the critical path: the chain of dependent spans governing completion time. A short span that fails early can fail the entire request; a long background span off the critical path may not delay the response.
 
-### 6.3. Phân biệt lỗi gốc và lỗi lan truyền
+### 6.3. Distinguishing Root Failures from Propagated Failures
 
-Ví dụ trace:
+Trace example:
 
 ```text
 POST /orders                         1,450 ms  ERROR
@@ -356,29 +356,29 @@ POST /orders                         1,450 ms  ERROR
   orders-api.publish-event            15 ms    SKIPPED
 ```
 
-Ở đây, lỗi thấy tại `orders-api` có thể là hậu quả của truy vấn database trong inventory-service. Cần kiểm tra database error code, lock wait, query plan và phiên bản inventory-service. Đừng chỉ sửa caller để tăng timeout nếu nguyên nhân là query regression ở downstream.
+Here, the failure seen in `orders-api` may stem from a database query in `inventory-service`. Inspect database error codes, lock waits, query plans, and `inventory-service` version. Do not simply raise caller timeouts if the root cause is a downstream query regression.
 
-### 6.4. Retry có thể che giấu hoặc khuếch đại lỗi
+### 6.4. Retries Can Hide or Amplify Failures
 
-Trace có thể cho thấy một request thành công sau ba lần retry. Nếu chỉ nhìn status cuối, error rate có vẻ bình thường nhưng latency và tải downstream đã tăng. Ghi retry count, attempt span và outcome từng attempt. Nếu version mới retry nhiều hơn, kiểm tra timeout, retry policy, idempotency và lỗi gốc.
+A trace may show a request succeeding after three retries. Looking only at the final HTTP status makes error rates look normal while latency and downstream load surge. Record retry counts, attempt spans, and per-attempt outcomes. If the new version retries more frequently, inspect timeouts, retry policies, idempotency, and underlying failures.
 
-### 6.5. Async boundary và queue
+### 6.5. Async Boundaries and Queues
 
-Trace qua queue thường kết thúc ở producer và bắt đầu ở consumer. Để nối hai phần:
+Queue-based traces often end at the producer and resume at the consumer. To bridge the two:
 
-- Inject trace context vào message headers/metadata.
-- Extract context khi consumer nhận message.
-- Ghi message/task ID ở log, không nhất thiết làm metric label.
-- Ghi producer version và consumer version riêng.
-- Theo dõi queue age, retry, dead-letter và processing duration.
+- Inject trace context into message headers/metadata.
+- Extract context when consumers receive messages.
+- Log message/task IDs without making them metric labels.
+- Record producer version and consumer version separately.
+- Monitor queue age, retries, dead-letters, and processing duration.
 
-Một message do producer v2 tạo có thể được worker v1 xử lý. Khi lỗi chỉ xuất hiện ở worker mới, cần biết payload được tạo bởi version nào; khi lỗi do schema mới, cần phân tích cả hai phía.
+A message produced by producer v2 may be consumed by worker v1. When failures appear only in the new worker, identify which version produced the payload; when schema mismatches arise, inspect both sides.
 
-## 7. Truy vấn logs, traces và metrics
+## 7. Querying Logs, Traces, and Metrics
 
-### 7.1. Tìm log lỗi của version mới
+### 7.1. Finding Error Logs for the New Version
 
-Truy vấn dưới đây là pseudocode, cú pháp thực tế phụ thuộc Loki, Elasticsearch, OpenSearch, Splunk, Datadog hoặc hệ thống log khác:
+The query below is pseudocode; actual syntax depends on Loki, Elasticsearch, OpenSearch, Splunk, Datadog, or other log backends:
 
 ```text
 service.name = "orders-api"
@@ -387,20 +387,20 @@ AND severity >= ERROR
 AND timestamp BETWEEN rollout_start AND now()
 ```
 
-Sau đó nhóm theo `error.type`, `event.name`, `route`, `dependency.name` và `release.id`. Xem mẫu log đại diện, không chỉ đếm message. Kiểm tra cả log warning/retry ngay trước lỗi cuối cùng.
+Group results by `error.type`, `event.name`, `route`, `dependency.name`, and `release.id`. Inspect representative log entries rather than just counting messages. Also check warning/retry logs immediately preceding final errors.
 
-### 7.2. Tìm log theo trace ID
+### 7.2. Finding Logs by Trace ID
 
 ```text
 trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
 ORDER BY timestamp ASC
 ```
 
-Đối chiếu span ID để xác định log nào thuộc span gây lỗi. Nếu log không có trace ID, kiểm tra instrumentation hoặc context propagation ở service đó.
+Match span IDs to identify logs belonging to the failing span. If logs lack trace IDs, check logging instrumentation or context propagation in that service.
 
-### 7.3. So sánh error rate theo version
+### 7.3. Comparing Error Rate by Version
 
-Ví dụ PromQL minh họa với metric HTTP server request có label `service_version` và `http_route`:
+Illustrative PromQL using HTTP server request metrics with `service_version` and `http_route` labels:
 
 ```promql
 sum by (service_version) (
@@ -412,11 +412,11 @@ sum by (service_version) (
 )
 ```
 
-Metric name/label thực tế phụ thuộc instrumentation và exporter. Nếu dùng OpenTelemetry Prometheus exporter, tên metric có thể được chuyển đổi. Đừng sao chép truy vấn mà chưa xác minh schema metric.
+Actual metric/label names depend on instrumentation and exporters. OpenTelemetry Prometheus exporters may transform metric names. Never copy queries without verifying your metric schema.
 
-### 7.4. So sánh latency phân vị
+### 7.4. Comparing Latency Percentiles
 
-Với histogram Prometheus có bucket `http_server_duration_seconds_bucket`, có thể tính p95 theo version:
+With a Prometheus histogram exposing `http_server_duration_seconds_bucket`, compute p95 by version:
 
 ```promql
 histogram_quantile(
@@ -427,46 +427,46 @@ histogram_quantile(
 )
 ```
 
-Đảm bảo histogram có đủ bucket và phân bố theo version. p95/p99 từ mẫu quá ít có thể dao động mạnh; hiển thị request count cùng percentile để tránh đọc sai.
+Ensure histograms have sufficient buckets and version breakdown. p95/p99 from tiny sample counts fluctuate widely; display request counts alongside percentiles to avoid misreading.
 
-### 7.5. Tránh cardinality explosion
+### 7.5. Avoiding Cardinality Explosion
 
-Version, service, environment, route template và region thường là chiều phân đoạn hữu ích. Các giá trị gần như duy nhất cho mỗi request như trace ID, user ID, order ID, raw URL có ID động hoặc exception message không nên làm metric label. Cardinality cao làm tăng memory, storage, query cost và có thể khiến metrics pipeline mất ổn định.
+Version, service, environment, route template, and region are useful segmentation dimensions. Near-unique per-request values like trace ID, user ID, order ID, raw URLs containing dynamic IDs, or exception messages must not be metric labels. High cardinality inflates memory, storage, and query costs and can destabilize metrics pipelines.
 
-Đối với route, dùng template `/orders/{order_id}` thay vì URL thực `/orders/123456`. Với tenant, chỉ dùng tier/segment hữu hạn đã được duyệt thay vì tenant ID tùy ý làm label.
+For routes, use templates like `/orders/{order_id}` instead of actual URLs `/orders/123456`. For tenants, use bounded approved tiers/segments rather than arbitrary tenant IDs as labels.
 
-## 8. Sampling và giữ lại bằng chứng lỗi
+## 8. Sampling and Retaining Failure Evidence
 
-### 8.1. Head sampling
+### 8.1. Head Sampling
 
-Head sampling quyết định lấy trace ở đầu request, trước khi biết kết quả cuối. Cách này tiết kiệm tài nguyên và phân phối đều, nhưng có thể bỏ mất trace lỗi hiếm nếu sampling rate thấp.
+Head sampling decides whether to trace at the start of a request before the outcome is known. It saves resources and distributes evenly, yet can miss rare error traces at low sampling rates.
 
-### 8.2. Tail sampling
+### 8.2. Tail Sampling
 
-Tail sampling quyết định sau khi đã quan sát trace hoặc một phần trace, có thể ưu tiên giữ:
+Tail sampling decides after observing a trace or partial trace, allowing prioritization of:
 
-- Trace có span status error.
-- Trace vượt latency threshold.
-- Trace có thuộc tính version mới hoặc route quan trọng.
-- Trace chứa sự kiện retry/timeout cần điều tra.
+- Traces with error span statuses.
+- Traces exceeding latency thresholds.
+- Traces carrying new version attributes or critical routes.
+- Traces containing retry/timeout events under investigation.
 
-Tail sampling cần buffer và năng lực xử lý tập trung; nếu collector thiếu tài nguyên hoặc trace không đến đủ trong thời gian chờ, vẫn có thể mất trace. Cấu hình cần cân nhắc memory, latency, routing và failure mode của collector.
+Tail sampling requires buffering and centralized processing; if collectors lack resources or spans arrive past wait windows, traces can still drop. Plan collector memory, latency, routing, and failure modes.
 
-### 8.3. Sampling theo version trong đợt phát hành
+### 8.3. Version-Specific Sampling During Releases
 
-Trong rollout có rủi ro cao, có thể tăng sampling tạm thời cho candidate version hoặc route mới, trong khi Stable giữ tỷ lệ bình thường. Ghi lại sampling policy và thời điểm thay đổi để khi so sánh không hiểu nhầm số trace được giữ là tỷ lệ request thật.
+During high-risk rollouts, you can temporarily raise sampling for the candidate version or new routes while Stable keeps normal rates. Document sampling policies and change timestamps so retained trace counts are not mistaken for true request proportions.
 
-Không dùng số lượng trace đã lưu làm mẫu số của error rate nếu sampling khác nhau giữa các version. Error rate nên tính từ metrics/request counter không sample; trace dùng để điều tra chi tiết.
+Never use saved trace counts as error rate denominators when sampling differs across versions. Compute error rates from unsampled metrics/request counters; use traces for detailed root-cause analysis.
 
-### 8.4. Bảo vệ dữ liệu và chi phí
+### 8.4. Data Protection and Cost
 
-Trace/log có thể chứa URL, query parameter, exception message hoặc attribute nhạy cảm. Áp dụng redaction, allowlist attribute, quyền truy cập, retention và encryption. Chỉ tăng sampling trong phạm vi cần thiết và có thời hạn; không bật capture toàn bộ payload production chỉ để debug nếu không có kiểm soát dữ liệu phù hợp.
+Traces/logs can contain URLs, query parameters, exception messages, or sensitive attributes. Enforce redaction, attribute allowlists, access controls, retention, and encryption. Raise sampling only within scoped limits and time windows; never turn on full production payload capture for debugging without proper data controls.
 
-## 9. Correlate telemetry với Kubernetes rollout
+## 9. Correlating Telemetry with Kubernetes Rollouts
 
-### 9.1. Xác minh Pod và image đang chạy
+### 9.1. Verifying Running Pods and Images
 
-Các lệnh tham khảo:
+Reference commands:
 
 ```bash
 kubectl -n production get pods -l app=orders-api \
@@ -477,141 +477,141 @@ kubectl -n production rollout status deployment/orders-api
 kubectl -n production get rs -l app=orders-api
 ```
 
-Các lệnh giúp xem Pod, image, ReplicaSet và revision. Để xác minh artifact chính xác, xem image digest trong `status.containerStatuses[].imageID`; image tag không đủ nếu registry cho phép ghi đè tag.
+These commands inspect Pods, images, ReplicaSets, and revisions. To verify the exact artifact, check the image digest in `status.containerStatuses[].imageID`; image tags alone are insufficient if registries allow overwriting tags.
 
-### 9.2. Đối chiếu log với Pod lifecycle
+### 9.2. Matching Logs with Pod Lifecycle
 
-Kiểm tra:
+Check:
 
-- Pod creation time và deletion time.
-- Container restart count và last termination reason.
+- Pod creation and deletion timestamps.
+- Container restart counts and last termination reasons.
 - Readiness/liveness/startup probe events.
-- Image ID, node, namespace và labels.
-- ConfigMap/Secret revision hoặc checksum được inject vào Pod metadata nếu policy cho phép.
-- Deployment revision và rollout event.
+- Image ID, node, namespace, and labels.
+- ConfigMap/Secret revisions or checksums injected into Pod metadata if permitted by policy.
+- Deployment revisions and rollout events.
 
-Không ghi secret value vào annotation hoặc log. Nếu cần xác định config, dùng version/checksum không chứa nội dung bí mật.
+Never write secret values into annotations or logs. To identify configs, use versions/checksums without sensitive contents.
 
-### 9.3. Correlate theo rollout stage
+### 9.3. Correlating by Rollout Stage
 
-Với Canary, lưu traffic weight và version nhận request. Với Blue-Green, ghi slot `blue`/`green` cùng backend version. Với Rolling Update, theo dõi tỷ lệ request đi tới từng ReplicaSet. Với Recreate, đánh dấu khoảng thời gian không có Pod Ready và thời điểm phiên bản mới bắt đầu nhận traffic.
+For Canary, record traffic weights and serving versions. For Blue-Green, record `blue`/`green` slots alongside backend versions. For Rolling Update, track request shares hitting each ReplicaSet. For Recreate, mark the gap with zero Ready Pods and when the new version begins receiving traffic.
 
-Một deployment event nên có release ID và thời gian UTC. Khi hệ thống nhiều cluster/region, ghi cluster/region để phân biệt candidate ở một vùng với Stable ở vùng khác.
+Deployment events should carry release ID and UTC timestamps. In multi-cluster/multi-region systems, include cluster/region to distinguish a regional candidate from Stable elsewhere.
 
-## 10. Phân tích theo deployment strategy
+## 10. Analysis by Deployment Strategy
 
 ### 10.1. Rolling Update
 
-Trong Rolling Update, Pod cũ và mới có thể cùng nhận traffic. Phân tích:
+During Rolling Update, old and new Pods receive traffic concurrently. Analyze:
 
-- Error rate/latency theo `service.version` hoặc image digest.
-- Số request và traffic share của mỗi version.
-- Có lỗi chỉ xuất hiện khi request chuyển giữa hai version hoặc khi schema dùng chung thay đổi không?
-- Pod mới có readiness/restart khác thường không?
-- Downstream có nhận payload/enum mới từ v2 mà chưa hỗ trợ không?
+- Error rate/latency by `service.version` or image digest.
+- Request counts and traffic shares per version.
+- Failures appearing only when requests cross between versions or shared schemas change.
+- Abnormal readiness failures or restarts on new Pods.
+- Downstream errors from unsupported payloads/enums sent by v2.
 
-Không gộp toàn bộ Pod vào một metric trung bình; lỗi ở 1/10 Pod mới có thể bị che bởi 9 Pod cũ.
+Never collapse all Pods into one average metric; failures on 1 of 10 new Pods can be masked by 9 old Pods.
 
 ### 10.2. Blue-Green
 
-Blue và Green có thể chạy song song. Gắn slot và version vào telemetry để so sánh trước và sau cutover. Kiểm tra Green ở trạng thái nhận traffic thật, không chỉ synthetic health check. Nếu rollback về Blue, xác minh Blue còn tương thích với dữ liệu, event và config mà Green đã tạo.
+Blue and Green can run in parallel. Tag telemetry with slot and version to compare before and after cutover. Verify Green under live traffic, not just synthetic health checks. If rolling back to Blue, confirm Blue remains compatible with data, events, and configs written by Green.
 
 ### 10.3. Canary
 
-Canary cần theo dõi traffic share thực tế cùng error rate và latency. Một tỷ lệ 5% được cấu hình không bảo đảm 5% request thực tế nếu routing theo connection, session affinity hoặc cohort. Phân tích theo route, tenant tier, region và client version để phát hiện lỗi chỉ ảnh hưởng nhóm nhỏ.
+Canary requires tracking actual traffic share alongside error rates and latency. A configured 5% weight does not guarantee 5% of actual requests when routing uses connections, session affinity, or cohorts. Slice by route, tenant tier, region, and client version to catch localized regressions.
 
-Nếu Canary nhận ít request, trace sample có thể không đủ để đại diện. Kết hợp metrics không sample, log có cấu trúc và sampling tăng tạm thời cho candidate.
+If Canary receives low request volume, trace samples may be sparse. Pair unsampled metrics and structured logs with temporarily elevated candidate sampling.
 
 ### 10.4. Recreate
 
-Recreate có thể tạo khoảng dừng khi Pod cũ bị thu hồi trước khi Pod mới Ready. So sánh telemetry trước/sau theo deployment event, kiểm tra startup duration, health probes, migration và thời điểm traffic quay lại. Nếu lỗi xuất hiện ngay khi version mới khởi động, kiểm tra config/secret/schema trước khi kết luận request logic sai.
+Recreate introduces a pause when old Pods terminate before new Pods become Ready. Compare telemetry before/after using deployment events, and check startup duration, health probes, migrations, and traffic resumption timing. If errors begin immediately at startup, inspect configs/secrets/schemas before blaming request logic.
 
-## 11. Phân biệt regression do code mới và yếu tố khác
+## 11. Separating New-Code Regressions from Other Factors
 
-### 11.1. Traffic mix thay đổi
+### 11.1. Shifting Traffic Mix
 
-Candidate có thể nhận nhiều request nặng hơn do routing, tenant selection hoặc thời điểm trong ngày. So sánh raw error rate có thể gây kết luận sai. Phân đoạn theo route, payload size bucket, client version, region và tenant tier; so sánh trên cùng nhóm request khi có thể.
+Candidate may receive heavier requests due to routing, tenant selection, or time of day. Comparing raw error rates can mislead. Segment by route, payload size bucket, client version, region, and tenant tier; compare within matching request groups where possible.
 
-### 11.2. Dependency chung suy giảm
+### 11.2. Shared Dependency Degradation
 
-Nếu Stable và Candidate cùng lỗi ở cùng thời điểm và trace cho thấy cùng dependency timeout, nguyên nhân có thể nằm ở dependency. Tuy nhiên, Candidate có thể tạo query nặng hơn khiến dependency chỉ quá tải khi nhận traffic từ version mới. So sánh số lượng call, query duration, payload và concurrency của từng version.
+If Stable and Candidate fail simultaneously and traces point to the same dependency timeouts, the dependency may be at fault. However, Candidate could be generating heavier queries that overload the dependency only under new-version traffic. Compare call counts, query durations, payloads, and concurrency per version.
 
-### 11.3. Config hoặc feature flag khác nhau
+### 11.3. Differing Configs or Feature Flags
 
-Một release thường đi kèm config/flag change. Ghi flag key, variant và config revision vào telemetry ở mức cho phép. Nếu version mới chỉ lỗi khi flag ON, hãy kiểm tra feature path, targeting rule và giá trị config. Đừng gắn mọi lỗi sau deployment cho binary mới nếu có nhiều thay đổi cùng thời điểm.
+Releases frequently bundle config/flag changes. Attach flag keys, variants, and config revisions to telemetry as permitted. If the new version fails only when a flag is ON, inspect the feature path, targeting rules, and config values. Do not blame the new binary automatically when multiple changes ship together.
 
-### 11.4. Database migration và schema
+### 11.4. Database Migrations and Schemas
 
-Trace có thể cho thấy query mới chậm hoặc lỗi unknown column/constraint. Correlate migration ID, schema revision, query latency và application version. Một migration chạy trước khi toàn bộ Pod cũ được thu hồi có thể tạo lỗi chỉ ở một version hoặc chỉ trên một số request.
+Traces may reveal slow new queries or unknown column/constraint errors. Correlate migration ID, schema revision, query latency, and application version. A migration applied before all old Pods drain can cause failures on only one version or specific requests.
 
-### 11.5. Client version và compatibility
+### 11.5. Client Version and Compatibility
 
-Server mới có thể nhận payload từ client cũ hoặc trả enum/field mới cho client cũ. Ghi `client.version` hoặc client platform/version đã được xác thực; không tin header client tự khai báo nếu dùng cho quyết định bảo mật. Phân tích parse error, validation error và response handling theo client version.
+New servers may receive payloads from older clients or return new enums/fields to older clients. Record `client.version` or validated client platform/version; do not trust self-reported client headers for security decisions. Analyze parse errors, validation errors, and response handling by client version.
 
-## 12. Quy trình điều tra sự cố sau phát hành
+## 12. Post-Release Incident Investigation Workflow
 
-### 12.1. Quy trình từng bước
+### 12.1. Step-by-Step Workflow
 
-1. **Khoanh vùng alert:** service, route, region, thời điểm và loại lỗi.
-2. **Xác minh release:** version, image digest, rollout revision, config/flag và traffic share.
-3. **So sánh Stable/Candidate:** error rate, latency, request count và saturation.
-4. **Chọn trace đại diện:** trace lỗi, trace chậm và trace thành công tương tự.
-5. **Tìm span bất thường:** span đầu tiên có error/latency khác thường và dependency liên quan.
-6. **Nối log:** tìm trace ID/span ID, error code, retry và business event.
-7. **Kiểm tra yếu tố gây nhiễu:** traffic mix, client version, config, migration, dependency và region.
-8. **Đưa ra giả thuyết:** nêu bằng chứng ủng hộ và bằng chứng có thể bác bỏ.
-9. **Containment:** giảm Canary, tắt feature flag, pause rollout hoặc rollback theo mức độ ảnh hưởng.
-10. **Xác minh:** theo dõi metrics/traces sau hành động và xác nhận lỗi giảm.
-11. **Ghi nhận:** lưu timeline, release ID, trace/log links, quyết định và action item.
+1. **Scope the alert:** service, route, region, timestamp, and error type.
+2. **Verify release:** version, image digest, rollout revision, config/flags, and traffic share.
+3. **Compare Stable/Candidate:** error rate, latency, request count, and saturation.
+4. **Select representative traces:** failing traces, slow traces, and comparable successful traces.
+5. **Find anomalous spans:** first span with abnormal error/latency and involved dependencies.
+6. **Correlate logs:** query trace ID/span ID, error codes, retries, and business events.
+7. **Check confounders:** traffic mix, client version, config, migrations, dependencies, and region.
+8. **Formulate hypothesis:** list supporting evidence and falsifying evidence.
+9. **Containment:** reduce Canary, disable feature flag, pause rollout, or rollback based on impact.
+10. **Verify:** watch post-action metrics/traces and confirm error reduction.
+11. **Document:** record timeline, release ID, trace/log links, decision, and action items.
 
-### 12.2. Chọn trace đại diện
+### 12.2. Choosing Representative Traces
 
-Đừng chỉ chọn trace chậm nhất. Chọn ít nhất:
+Do not inspect only the single slowest trace. Select at least:
 
-- Một trace lỗi điển hình ở Candidate.
-- Một trace thành công ở Candidate cùng route/điều kiện.
-- Một trace thành công ở Stable tương tự.
-- Nếu có, một trace lỗi ở Stable để xem dependency hoặc lỗi nền.
+- A typical failing trace from Candidate.
+- A successful Candidate trace with matching route/conditions.
+- A comparable successful Stable trace.
+- If present, a failing Stable trace to inspect baseline dependency or background errors.
 
-So sánh span tree, attributes, event và call count. Nếu Candidate có một span thêm, query khác hoặc retry nhiều hơn, đây là manh mối cần kiểm tra.
+Compare span trees, attributes, events, and call counts. Extra spans, different queries, or additional retries in Candidate provide key clues.
 
-### 12.3. Viết giả thuyết có thể kiểm chứng
+### 12.3. Writing a Testable Hypothesis
 
-Ví dụ:
+Example:
 
-> Từ khi release `2.8.1` nhận 10% traffic, `POST /orders` ở Candidate có timeout tăng. Trace lỗi cho thấy `inventory.reserve` chiếm 1,2 giây và downstream DB query có lock wait. Stable cùng route không có query này. Giả thuyết: nhánh code mới bổ sung truy vấn tồn kho theo từng item, làm tăng số query và contention.
+> Since release `2.8.1` reached 10% traffic, `POST /orders` on Candidate shows rising timeouts. Failing traces show `inventory.reserve` taking 1.2s with downstream DB query lock waits. Stable on the same route lacks this query. Hypothesis: the new code path issues per-item inventory queries, increasing query count and lock contention.
 
-Kiểm chứng bằng query count, DB span, log query fingerprint và trace thành công. Nếu query count không tăng hoặc Stable cũng có lock wait cùng thời điểm, cần điều chỉnh giả thuyết.
+Verify with query counts, DB spans, log query fingerprints, and successful traces. If query counts did not rise or Stable hits identical lock waits simultaneously, revise the hypothesis.
 
-## 13. Ví dụ thực tế: lỗi chỉ xuất hiện ở v2
+## 13. Real-World Example: Failure Exclusive to v2
 
-### 13.1. Dấu hiệu ban đầu
+### 13.1. Initial Symptoms
 
-Sau khi Canary `orders-api:2.8.1` tăng từ 5% lên 15%, alert báo p95 của `POST /orders` tăng từ 280 ms lên 900 ms và error rate của Candidate đạt 3%. Stable vẫn ở mức dưới 0,3%.
+After Canary `orders-api:2.8.1` scales from 5% to 15%, alerts report `POST /orders` p95 jumping from 280 ms to 900 ms and Candidate error rate hitting 3%. Stable stays below 0.3%.
 
-### 13.2. Truy vấn metrics
+### 13.2. Querying Metrics
 
-Nhóm vận hành lọc theo `service.version`, route và region. Request count cho thấy Candidate có đủ traffic để so sánh; lỗi tập trung ở một region và một nhóm tenant có nhiều item trong giỏ.
+Operations filters by `service.version`, route, and region. Request counts confirm Candidate has enough traffic for comparison; failures concentrate in one region and among tenants with multi-item carts.
 
-### 13.3. Mở trace
+### 13.3. Inspecting Traces
 
-Trace Candidate cho thấy `inventory.reserve` được gọi một lần cho mỗi item; Stable gọi bulk endpoint một lần. Các span con có latency tăng theo số item. Một số trace kết thúc với timeout từ inventory-service.
+Candidate traces show `inventory.reserve` called once per item; Stable calls a bulk endpoint once. Child span latency scales linearly with item count. Several traces terminate with timeouts from `inventory-service`.
 
-### 13.4. Nối log
+### 13.4. Correlating Logs
 
-Log theo trace ID cho thấy v2 bật code path mới khi `inventory.batch_mode=false`. Config revision được triển khai cùng release. Một số Pod Candidate nhận config khác do rollout ConfigMap chưa đồng bộ.
+Logs by trace ID reveal v2 runs the new code path when `inventory.batch_mode=false`. A config revision shipped alongside the release, and some Candidate Pods received different configs due to an unsynchronized ConfigMap rollout.
 
-### 13.5. Containment và xác minh
+### 13.5. Containment and Verification
 
-Nhóm phát hành giảm Canary về 0%, giữ nguyên Stable và điều tra config/code. Sau khi sửa thành bulk call và xác minh config checksum đồng nhất, Canary được mở lại ở tỷ lệ thấp. Metrics và trace cho thấy query count/request và p95 trở về gần baseline.
+The release team cuts Canary back to 0%, keeps Stable intact, and investigates config/code. After restoring bulk calls and verifying uniform config checksums, Canary resumes at low weight. Metrics and traces confirm queries/request and p95 return near baseline.
 
-Bài học: version là chiều phân tích cần thiết nhưng chưa đủ; phải gắn cả config revision, feature flag và traffic mix để phân biệt lỗi code với thay đổi cấu hình đi kèm.
+Lesson: version is essential for slicing, yet insufficient alone; tag config revisions, feature flags, and traffic mix to separate code bugs from accompanying config changes.
 
-## 14. Công cụ và truy vấn tham khảo
+## 14. Reference Tools and Queries
 
-### 14.1. Log query
+### 14.1. Log Query
 
-Với hệ thống log dạng SQL-like, truy vấn khái niệm:
+For SQL-like log backends, conceptual query:
 
 ```sql
 SELECT
@@ -627,11 +627,11 @@ GROUP BY service_version, route, error_type
 ORDER BY error_count DESC;
 ```
 
-Tên bảng/cột và cú pháp timestamp phụ thuộc log platform. Nếu log được sample hoặc chỉ ghi lỗi, không dùng `COUNT(*)` làm error rate; cần request denominator từ metrics hoặc access log đầy đủ.
+Table/column names and timestamp syntax depend on the log platform. If logs are sampled or error-only, never use `COUNT(*)` as an error rate; pull request denominators from metrics or full access logs.
 
-### 14.2. Trace query
+### 14.2. Trace Query
 
-Trong trace backend, lọc:
+In a trace backend, filter:
 
 ```text
 service.name = "orders-api"
@@ -640,9 +640,9 @@ AND span.status = ERROR
 AND http.route = "/v1/orders"
 ```
 
-Sau đó group theo span name, error type, dependency và region. Lọc trace chậm riêng, ví dụ duration lớn hơn SLO threshold. Cú pháp attribute có thể khác theo backend.
+Then group by span name, error type, dependency, and region. Filter slow traces separately, e.g., duration exceeding the SLO threshold. Attribute syntax varies by backend.
 
-### 14.3. Kubernetes đối chiếu rollout
+### 14.3. Kubernetes Rollout Cross-Checks
 
 ```bash
 kubectl -n production get deployment orders-api -o wide
@@ -652,133 +652,133 @@ kubectl -n production describe deployment orders-api
 kubectl -n production rollout history deployment/orders-api
 ```
 
-Đối chiếu Pod labels, ReplicaSet owner, image và events với `service.instance.id` trong telemetry. Nếu có nhiều container trong Pod, xác định log/trace thuộc application container hay sidecar.
+Cross-check Pod labels, ReplicaSet owners, images, and events against `service.instance.id` in telemetry. If a Pod hosts multiple containers, verify whether logs/traces come from the application container or a sidecar.
 
-## 15. Những lỗi thường gặp khi phân tích telemetry
+## 15. Common Pitfalls in Telemetry Analysis
 
-### 15.1. Version label bị thiếu hoặc sai
+### 15.1. Missing or Wrong Version Labels
 
-Nếu mọi Pod đều ghi `service.version=latest`, không thể phân biệt bản phát hành. Dùng version bất biến từ build metadata và kiểm tra trên Pod thực tế. Nếu version thiếu ở một số service downstream, không kết luận trace đó thuộc candidate chỉ dựa trên root span; ghi rõ ranh giới chưa được xác minh.
+If every Pod emits `service.version=latest`, releases cannot be distinguished. Inject immutable versions from build metadata and verify on live Pods. If downstream services lack versions, do not attribute the trace to candidate solely from the root span; mark unverified boundaries clearly.
 
-### 15.2. Log không có trace ID
+### 15.2. Logs Missing Trace IDs
 
-Nguyên nhân có thể là logger không lấy current span context, context bị mất qua async task hoặc message queue, hoặc log được ghi trước khi trace được khởi tạo. Tích hợp logging với OpenTelemetry context và kiểm tra propagation ở ranh giới thread/process.
+Causes include loggers not reading active span context, context dropping across async tasks or message queues, or logs emitted prior to trace initialization. Integrate logging with OpenTelemetry context and test propagation across thread/process boundaries.
 
-### 15.3. Sampling làm lệch so sánh
+### 15.3. Sampling Skews Comparisons
 
-Nếu Stable sample 1% nhưng Candidate giữ 100% trace lỗi, số trace lỗi được lưu không thể so sánh trực tiếp. Dùng metrics không sample cho tỷ lệ; ghi sampling policy theo version; nếu cần, áp dụng cùng sampling logic hoặc tail sampling có tiêu chí rõ.
+If Stable samples 1% while Candidate retains 100% of error traces, saved error trace counts cannot be compared directly. Use unsampled metrics for rates; document per-version sampling policies; apply uniform sampling logic or well-defined tail sampling criteria where needed.
 
-### 15.4. Cardinality quá cao
+### 15.4. Excessive Cardinality
 
-Đưa `trace_id`, `user_id`, `order_id` hoặc URL có ID vào metric label có thể tạo hàng triệu series. Giữ các ID này trong trace/log; metric dùng dimension hữu hạn như service version, route template, region và error class.
+Putting `trace_id`, `user_id`, `order_id`, or URLs with IDs into metric labels can generate millions of series. Keep these IDs in traces/logs; metrics should use bounded dimensions like service version, route template, region, and error class.
 
-### 15.5. Log timestamp và trace timeline không khớp
+### 15.5. Log Timestamps and Trace Timelines Disagree
 
-Clock skew, buffering hoặc log shipper delay có thể khiến thứ tự log trong kho khác thứ tự sự kiện. Dùng trace span relationship, event timestamp và timestamp ingest riêng nếu có; không dựa duy nhất vào thứ tự hiển thị trong log search.
+Clock skew, buffering, or log shipper delays can make log storage order differ from actual event order. Rely on trace span relationships, event timestamps, and separate ingest timestamps if available; never depend solely on log search display order.
 
-### 15.6. Ghi quá nhiều dữ liệu nhạy cảm
+### 15.6. Logging Excessive Sensitive Data
 
-Raw request/response, authorization header, cookie, token và PII có thể xuất hiện trong exception hoặc span attribute. Áp dụng allowlist, redaction ở SDK/collector và quyền truy cập theo vai trò. Không tăng logging payload production để debug khi chưa có biện pháp bảo vệ.
+Raw requests/responses, authorization headers, cookies, tokens, and PII can leak via exceptions or span attributes. Enforce allowlists, SDK/collector redaction, and role-based access controls. Never crank up production payload logging for debugging without protective safeguards.
 
-## 16. Runbook điều tra lỗi chỉ xuất hiện ở phiên bản mới
+## 16. Runbook for Investigating New-Version-Only Errors
 
-| Bước | Việc cần làm | Kết quả cần lưu |
+| Step | Action | Output to retain |
 | --- | --- | --- |
-| 1. Alert triage | Xác định service, route, region, thời điểm và SLO bị ảnh hưởng | Incident ID và phạm vi |
-| 2. Release mapping | Xác minh app version, image digest, rollout revision, config/flag | Release ID và artifact identity |
-| 3. Version comparison | So sánh request volume, error rate, latency, saturation theo version | Dashboard/query snapshot |
-| 4. Trace selection | Chọn trace lỗi, trace chậm và trace đối chứng | Trace IDs và span đáng chú ý |
-| 5. Log correlation | Tìm log theo trace/span ID và error code | Log links và event timeline |
-| 6. Dependency check | Kiểm tra downstream, DB, queue, cache và region | Dependency metrics và trace child spans |
-| 7. Confounder review | Kiểm tra traffic mix, client, config, migration, feature flag | Các yếu tố đã loại trừ/chưa rõ |
-| 8. Containment | Giảm traffic, pause rollout, tắt flag hoặc rollback theo policy | Trạng thái trước/sau và actor |
-| 9. Verify | So sánh metrics sau hành động, kiểm tra request mới | Bằng chứng lỗi giảm và SLO phục hồi |
-| 10. Learn | Ghi root cause, thiếu sót instrumentation và action item | Post-incident record |
+| 1. Alert triage | Identify service, route, region, time, and impacted SLO | Incident ID and scope |
+| 2. Release mapping | Verify app version, image digest, rollout revision, config/flags | Release ID and artifact identity |
+| 3. Version comparison | Compare request volume, error rate, latency, saturation by version | Dashboard/query snapshots |
+| 4. Trace selection | Pick failing, slow, and control traces | Trace IDs and notable spans |
+| 5. Log correlation | Query logs by trace/span ID and error code | Log links and event timeline |
+| 6. Dependency check | Check downstream, DB, queues, cache, and region | Dependency metrics and child spans |
+| 7. Confounder review | Check traffic mix, clients, config, migrations, feature flags | Ruled-out / open factors |
+| 8. Containment | Cut traffic, pause rollout, toggle flag, or rollback per policy | Before/after states and actor |
+| 9. Verify | Watch post-action metrics, inspect fresh requests | Evidence errors dropped and SLO recovered |
+| 10. Learn | Document root cause, instrumentation gaps, and action items | Post-incident record |
 
-### 16.1. Khi nào nên rollback?
+### 16.1. When to Rollback
 
-Rollback hoặc giảm traffic candidate khi có bằng chứng regression nghiêm trọng, guardrail bị vượt hoặc không thể giới hạn tác động. Không cần chờ xác định toàn bộ root cause mới containment. Tuy nhiên, trước khi rollback code, kiểm tra migration và dữ liệu có tương thích với phiên bản cũ không; nếu không, có thể cần tắt feature flag, forward-fix hoặc giữ traffic ở mức giới hạn trong lúc xử lý.
+Rollback or reduce candidate traffic when evidence shows a severe regression, breached guardrails, or uncontainable impact. Do not wait until every root-cause detail is solved before containing. However, before rolling back code, verify whether migrations and data remain backward-compatible with the old version; if not, you may need to toggle a feature flag, forward-fix, or cap traffic while resolving.
 
-### 16.2. Xác minh sau rollback
+### 16.2. Post-Rollback Verification
 
-- Candidate không còn nhận traffic ngoài phạm vi đã quyết định.
-- Error rate/latency theo version trở về mức chấp nhận được.
-- Stable vẫn khỏe và không bị ảnh hưởng bởi dữ liệu/config mới.
-- Queue backlog, retry và dead-letter không tiếp tục tăng.
-- Không có task/giao dịch đang chạy bị bỏ dở.
-- Deployment event và audit log ghi rõ người thực hiện, thời điểm và revision.
+- Candidate receives no traffic outside the decided boundary.
+- Error rate/latency by version return to acceptable levels.
+- Stable remains healthy and unaffected by new data/configs.
+- Queue backlogs, retries, and dead-letters stop climbing.
+- No in-flight tasks/transactions are left orphaned.
+- Deployment events and audit logs record actor, timestamp, and revision.
 
-## 17. Checklist observability cho mỗi lần phát hành
+## 17. Observability Checklist for Every Release
 
-### Trước release
+### Pre-Release
 
-- [ ] Mỗi service ghi `service.name`, `service.version` và environment.
-- [ ] Có image digest, release/deployment ID và rollout revision để đối chiếu.
-- [ ] Logs là structured và có trace ID/span ID khi nằm trong request context.
-- [ ] HTTP, database, cache, queue và external calls được instrument ở ranh giới quan trọng.
-- [ ] Context propagation hoạt động qua gateway, service và message queue.
-- [ ] Dashboard so sánh version, route, region và traffic share.
-- [ ] Metrics denominator không phụ thuộc trace sampling.
-- [ ] Có redaction, access control, retention và cardinality policy.
+- [ ] Every service emits `service.name`, `service.version`, and environment.
+- [ ] Image digest, release/deployment ID, and rollout revision are available for correlation.
+- [ ] Logs are structured and include trace ID/span ID within request contexts.
+- [ ] HTTP, database, cache, queue, and external calls are instrumented at key boundaries.
+- [ ] Context propagation works across gateways, services, and message queues.
+- [ ] Dashboards compare versions, routes, regions, and traffic shares.
+- [ ] Metric denominators do not depend on trace sampling.
+- [ ] Redaction, access control, retention, and cardinality policies are in place.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Ghi deployment event, traffic weight, flag/config change và migration timeline.
-- [ ] Theo dõi error rate, p95/p99, request count và saturation theo version.
-- [ ] Giữ trace/log đại diện cho error và slow request của candidate.
-- [ ] So sánh cùng route/client/region/traffic class khi có thể.
-- [ ] Kiểm tra downstream spans, retry, timeout và queue lag.
-- [ ] Dừng tăng traffic nếu telemetry stale hoặc version mapping không đáng tin.
+- [ ] Record deployment events, traffic weights, flag/config changes, and migration timelines.
+- [ ] Track error rate, p95/p99, request count, and saturation by version.
+- [ ] Retain representative traces/logs for candidate errors and slow requests.
+- [ ] Compare identical routes/clients/regions/traffic classes where possible.
+- [ ] Inspect downstream spans, retries, timeouts, and queue lag.
+- [ ] Halt traffic increases if telemetry goes stale or version mapping is untrustworthy.
 
-### Sau release hoặc rollback
+### Post-Release or Rollback
 
-- [ ] Xác minh lỗi giảm theo đúng version/route.
-- [ ] Kiểm tra task, message và side effect chưa hoàn tất.
-- [ ] Lưu trace/log links, query, release ID và timeline.
-- [ ] Ghi nhận nguyên nhân, yếu tố gây nhiễu và khoảng trống instrumentation.
-- [ ] Tạo action item có owner để ngăn tái diễn.
+- [ ] Confirm errors drop per target version/route.
+- [ ] Inspect incomplete tasks, messages, and side effects.
+- [ ] Archive trace/log links, queries, release ID, and timeline.
+- [ ] Document root cause, confounders, and instrumentation gaps.
+- [ ] Assign owned action items to prevent recurrence.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập 1 — Tìm version gây lỗi
+### Exercise 1 — Finding the Faulty Version
 
-Sau rollout, error rate tổng của `orders-api` tăng từ 0,4% lên 0,8%. Dashboard theo version cho thấy v1 là 0,3%, v2 là 4% nhưng v2 chỉ nhận 10% traffic. Hãy giải thích vì sao metric tổng che khuất regression và nêu dữ liệu cần kiểm tra tiếp.
+After rollout, total error rate of `orders-api` rises from 0.4% to 0.8%. Version-split dashboards show v1 at 0.3% and v2 at 4%, with v2 receiving only 10% of traffic. Explain why aggregate metrics hid the regression and list follow-up checks.
 
-**Gợi ý:** phân tích riêng theo version, request count, route, region và client version; kiểm tra image digest/rollout revision; mở trace lỗi và trace đối chứng; không dùng số trace sampled làm denominator.
+**Hint:** break down separately by version, request count, route, region, and client version; verify image digest/rollout revision; open failing and control traces; never use sampled trace counts as denominators.
 
-### Bài tập 2 — Đọc trace waterfall
+### Exercise 2 — Reading a Trace Waterfall
 
-Một trace `POST /orders` có root span 1.500 ms. `orders-api` gọi inventory-service 1.250 ms; inventory-service gọi database 1.200 ms và gặp timeout. Hãy xác định span cần điều tra đầu tiên và dữ liệu bổ sung cần lấy.
+A `POST /orders` trace has a 1,500 ms root span. `orders-api` calls `inventory-service` for 1,250 ms; `inventory-service` queries the database for 1,200 ms and times out. Identify which span to investigate first and additional data to gather.
 
-**Gợi ý:** mở span database và log theo trace ID; xem query fingerprint, lock wait, connection pool, DB version và các trace Stable cùng route. Inventory span dài là dấu hiệu, chưa chắc root cause.
+**Hint:** inspect the database span and logs by trace ID; check query fingerprint, lock wait, connection pool, DB version, and Stable traces on the same route. A long inventory span is a symptom, not necessarily the root cause.
 
-### Bài tập 3 — Phân biệt code và config
+### Exercise 3 — Separating Code from Config
 
-Chỉ một nửa Pod Candidate lỗi. Tất cả cùng `service.version=2.8.1` nhưng lỗi tập trung ở Pod có `config.revision=17`; Pod còn lại dùng revision 16. Hãy lập giả thuyết và kế hoạch xác minh.
+Only half of Candidate Pods fail. All share `service.version=2.8.1`, yet errors cluster on Pods with `config.revision=17`; remaining Pods run revision 16. Formulate a hypothesis and verification plan.
 
-**Gợi ý:** so sánh config diff đã được phê duyệt, flag state, trace attributes và request path. Kiểm tra rollout ConfigMap/secret revision; không kết luận binary mới gây lỗi nếu config thay đổi không đồng nhất.
+**Hint:** diff approved configs, flag states, trace attributes, and request paths. Check ConfigMap/secret revision rollouts; do not blame the new binary when config deployment is uneven.
 
-### Bài tập 4 — Sampling làm sai kết luận
+### Exercise 4 — Sampling Distorts Comparisons
 
-Stable giữ 1% trace ngẫu nhiên; Candidate giữ 100% trace có lỗi và 5% trace thành công. Có thể so sánh số trace lỗi lưu trong hai version để tính error rate không?
+Stable retains 1% random traces; Candidate retains 100% of error traces and 5% of successful traces. Can you compare saved error trace counts across both versions to compute error rates?
 
-**Gợi ý:** không. Sampling khác nhau và phụ thuộc kết quả. Dùng request/error metrics không sample làm denominator; ghi sampling policy và dùng trace để phân tích nguyên nhân.
+**Hint:** no. Sampling rates differ and depend on outcome. Use unsampled request/error metrics for denominators; document sampling policies and use traces for root-cause analysis.
 
-### Bài tập 5 — Quyết định containment
+### Exercise 5 — Containment Decision
 
-Canary 5% có lỗi payment timeout tăng gấp 10 lần; trace cho thấy candidate retry ba lần tới payment provider, Stable chỉ gọi một lần. Root cause chưa xác định hoàn toàn. Hãy đề xuất hành động và các bước xác minh sau đó.
+A 5% Canary sees payment timeout errors spike 10x; traces show candidate retrying three times to the payment provider while Stable calls once. Root cause is not yet fully known. Propose immediate actions and follow-up checks.
 
-**Gợi ý:** dừng tăng hoặc đưa Canary về 0 theo safety policy, bảo vệ idempotency và đối soát payment attempt; lưu trace/log, so sánh retry policy/config và dependency health. Sau khi sửa, chạy test và mở lại với tỷ lệ nhỏ, theo dõi error/latency theo version.
+**Hint:** halt expansion or drop Canary to 0 per safety policy, safeguard idempotency, and reconcile payment attempts; save traces/logs, compare retry policies/configs and dependency health. After fixing, test and reopen at low weight while monitoring errors/latency by version.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Metrics phát hiện xu hướng; traces cho thấy đường đi và span bất thường; logs cung cấp sự kiện và ngữ cảnh.
-- Gắn version, image digest, release ID, environment và instance metadata nhất quán vào telemetry.
-- Dùng trace ID/span ID để nối log với trace; truyền context qua HTTP và queue.
-- So sánh Stable/Candidate trên cùng route, traffic class, client, region và feature/config state.
-- Span dài nhất chưa chắc là root cause; tìm span đầu tiên bất thường và theo critical path.
-- Error rate phải dùng request metrics không sample; sampling khác nhau làm số trace lưu không thể so sánh trực tiếp.
-- Tránh cardinality cao và không ghi secret, token, raw payload hoặc PII vào log/trace.
-- Correlate deployment event với metrics, trace, Pod/image digest và config revision.
-- Có thể containment trước khi biết hết root cause; rollback phải kiểm tra migration, dữ liệu và side effect.
-- Sau rollback, xác minh theo version và lưu bằng chứng để cải thiện instrumentation và quy trình phát hành.
+- Metrics detect trends; traces reveal execution paths and anomalous spans; logs provide events and context.
+- Attach version, image digest, release ID, environment, and instance metadata consistently across telemetry.
+- Use trace ID/span ID to link logs with traces; propagate context across HTTP and queues.
+- Compare Stable/Candidate across matching routes, traffic classes, clients, regions, and feature/config states.
+- The longest span is not necessarily the root cause; find the first anomalous span along the critical path.
+- Compute error rates from unsampled request metrics; differing sampling renders raw saved trace counts incomparable.
+- Avoid high cardinality and never log secrets, tokens, raw payloads, or PII into logs/traces.
+- Correlate deployment events with metrics, traces, Pod/image digests, and config revisions.
+- Contain before solving full root cause; rollbacks must verify migration, data, and side-effect compatibility.
+- After rollback, verify recovery by version and archive evidence to improve instrumentation and release processes.

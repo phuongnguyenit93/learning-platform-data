@@ -1,21 +1,21 @@
-# Sử dụng annotation cho thông tin bổ sung và tích hợp công cụ trong Kubernetes
+# Using Annotations for Supplemental Information and Tool Integration in Kubernetes
 
-## Mục tiêu học tập
+## Lesson Objectives
 
-Kubernetes cung cấp hệ thống **metadata** để nhận diện, phân nhóm và bổ sung ngữ cảnh cho đối tượng API. Trong đó, **annotation** là cơ chế gắn thông tin không dùng để lựa chọn đối tượng bằng selector: tài liệu vận hành, dấu vết thay đổi, thông số cho controller hoặc chỉ dẫn tích hợp công cụ. Sử dụng đúng annotation giúp kết nối quy trình triển khai, giám sát và xử lý sự cố workload với các công cụ xung quanh cluster.
+Kubernetes provides a **metadata** system to identify, group, and add context to API objects. Within it, **annotations** are the mechanism for attaching information that is not used to select objects via selectors: operational documentation, change trails, parameters for controllers, or tool integration hints. Using annotations properly connects deployment, monitoring, and troubleshooting workflows with tools surrounding the cluster.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `metadata.name`, `namespace`, `labels` và `annotations`; chọn label hay annotation theo mục đích.
-2. Đọc và viết annotation đúng cú pháp key/value trong YAML; hiểu phạm vi, giới hạn và quy tắc đặt tên.
-3. Xác định annotation nằm ở Namespace, Deployment, Pod hay Pod template; hiểu annotation nào ảnh hưởng rollout.
-4. Thao tác `kubectl annotate`, `apply`, `patch`, `get` và `diff` để quan sát, bổ sung, sửa hoặc xóa annotation.
-5. Giải thích cách các controller/operator có thể tiêu thụ annotation để tích hợp chứng chỉ, giám sát hay service mesh và cách khắc phục lỗi khi annotation không tạo hiệu ứng mong muốn.
-6. Áp dụng các nguyên tắc bảo mật, RBAC, field ownership và GitOps để tránh rò rỉ thông tin hoặc xung đột cấu hình.
+1. Distinguish `metadata.name`, `namespace`, `labels`, and `annotations`; choose labels or annotations according to purpose.
+2. Read and write annotations with valid key/value syntax in YAML; understand scope, limits, and naming conventions.
+3. Determine whether an annotation sits on a Namespace, Deployment, Pod, or Pod template; understand which annotations trigger a rollout.
+4. Use `kubectl annotate`, `apply`, `patch`, `get`, and `diff` to inspect, add, modify, or remove annotations.
+5. Explain how controllers/operators consume annotations to integrate certificates, monitoring, or service meshes, and troubleshoot when an annotation does not produce the expected effect.
+6. Apply security, RBAC, field ownership, and GitOps principles to prevent information leaks or configuration conflicts.
 
-## 1. Annotation nằm ở đâu trong mô hình Kubernetes?
+## 1. Where Do Annotations Fit in the Kubernetes Model?
 
-Đối tượng Kubernetes thông thường có các trường nhận diện và cấu hình:
+A typical Kubernetes object has identifying and configuration fields:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -44,43 +44,43 @@ spec:
           image: nginx:stable
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `metadata.name` xác định tên Deployment là `web`; `metadata.namespace` chỉ ra đối tượng thuộc namespace `demo`.
-- `metadata.labels` chứa các nhãn ngắn dùng để phân nhóm, lọc và lựa chọn đối tượng.
-- `metadata.annotations` chứa thông tin bổ sung mà ta muốn lưu cùng đối tượng, như địa chỉ runbook hoặc nhóm phụ trách.
-- `spec` khai báo trạng thái mong muốn của Deployment. Annotation tự nó **không** tạo Pod hoặc quyết định số replica.
+- `metadata.name` sets the Deployment name to `web`; `metadata.namespace` places the object in namespace `demo`.
+- `metadata.labels` holds short labels for grouping, filtering, and selecting objects.
+- `metadata.annotations` holds supplemental data we want stored with the object, such as a runbook URL or owning team.
+- `spec` declares the Deployment's desired state. Annotations by themselves do **not** create Pods or determine replica counts.
 
-Annotation là một map gồm các cặp **chuỗi khóa → chuỗi giá trị**, được lưu trong metadata của đối tượng Kubernetes API. Kubernetes lưu và trả về dữ liệu này; việc một annotation cụ thể có thay đổi hành vi hệ thống hay không phụ thuộc vào **thành phần biết đọc và xử lý khóa ấy**.
+An annotation is a map of **string key → string value** pairs stored in the Kubernetes API object's metadata. Kubernetes stores and returns this data; whether a specific annotation changes system behavior depends on **a component that knows how to read and interpret that key**.
 
 ~~~mermaid
 flowchart LR
-    M["Manifest YAML<br/>metadata.annotations"]
-    API["kube-apiserver<br/>lưu đối tượng API"]
-    C["Controller / operator / công cụ<br/>theo dõi và diễn giải key"]
-    D["Hành vi tích hợp<br/>chứng chỉ, giám sát, cấu hình"]
+    M["YAML Manifest<br/>metadata.annotations"]
+    API["kube-apiserver<br/>stores API object"]
+    C["Controller / operator / tool<br/>watches and interprets key"]
+    D["Integration behavior<br/>certificates, monitoring, config"]
     M -->|"apply"| API
     API -->|"list / watch"| C
-    C -->|"nếu có hỗ trợ"| D
-    D -.->|"có thể cập nhật tài nguyên qua API"| API
+    C -->|"if supported"| D
+    D -.->|"may update resources via API"| API
 ~~~
 
-Không phải annotation nào cũng được Kubernetes core xử lý. Ví dụ `docs.example.com/runbook` chỉ lưu thông tin tham khảo; nếu không có công cụ sử dụng khóa này, nó không làm thay đổi hành vi Pod, Service hay Deployment.
+Not every annotation is processed by core Kubernetes. For instance, `docs.example.com/runbook` only stores reference info; if no tool consumes this key, it does not alter Pod, Service, or Deployment behavior.
 
-## 2. Chọn label hay annotation?
+## 2. Choose Label or Annotation?
 
-Labels và annotations cùng nằm trong `metadata`, nhưng thiết kế cho mục đích khác nhau.
+Both labels and annotations reside under `metadata`, but they are designed for different purposes.
 
-| Tiêu chí | Label | Annotation |
+| Criterion | Label | Annotation |
 |---|---|---|
-| Chức năng chính | Phân loại, chọn tập đối tượng | Lưu thông tin bổ sung hoặc tham số cho tích hợp |
-| Ví dụ | `app: web`, `environment: lab` | `docs.example.com/runbook: "https://..."` |
-| Label selector | **Có**: `-l app=web`, Service selector, Deployment selector | **Không**: Kubernetes không có annotation selector chuẩn tương đương label selector |
-| Kiểu dữ liệu | Map chuỗi → chuỗi | Map chuỗi → chuỗi |
-| Giá trị | Bị giới hạn cú pháp hơn, phù hợp giá trị ngắn | Có thể chứa văn bản dài hoặc chuỗi được định dạng, nhưng vẫn chịu giới hạn kích thước |
-| Thay đổi giá trị | Có thể ảnh hưởng đối tượng được selector chọn | Chỉ gây hiệu ứng khi thành phần liên quan đọc và xử lý |
+| Primary role | Classify, select sets of objects | Store supplemental info or integration parameters |
+| Example | `app: web`, `environment: lab` | `docs.example.com/runbook: "https://..."` |
+| Label selector | **Yes**: `-l app=web`, Service selector, Deployment selector | **No**: Kubernetes has no standard annotation selector equivalent to label selectors |
+| Data type | Map of string → string | Map of string → string |
+| Values | Stricter syntax limits, suited for short values | Can hold long text or formatted strings, though still size-limited |
+| Changing value | Can affect which objects selectors match | Only produces an effect when a relevant component reads and acts on it |
 
-Ví dụ Service sau dùng **label** để chọn Pod:
+The following Service uses **labels** to select Pods:
 
 ~~~yaml
 apiVersion: v1
@@ -99,21 +99,21 @@ spec:
       targetPort: 80
 ~~~
 
-Service nhìn `spec.selector.app: web` và nhãn trên Pod để xác định backend. Annotation `docs.example.com/owner` ở Service không được dùng để chọn Pod. Nếu cần truy vấn tập đối tượng bằng `kubectl get pods -l ...` hoặc để controller chọn đối tượng, nên dùng label.
+The Service looks at `spec.selector.app: web` and labels on Pods to determine backends. The `docs.example.com/owner` annotation on the Service is not used to select Pods. Whenever you need to query objects with `kubectl get pods -l ...` or let a controller select objects, use labels.
 
-**Quy tắc thực hành:** thông tin cần **lọc và chọn** thì dùng label; thông tin để **giải thích, mô tả nguồn gốc, liên kết tài liệu hoặc cấu hình công cụ** thì cân nhắc annotation. Đừng cố đưa một đoạn JSON dài vào label để tiện lưu trữ.
+**Practical rule:** information for **filtering and selecting** uses labels; information to **explain, describe provenance, link documentation, or configure tools** should consider annotations. Never try to cram a long JSON string into a label for storage convenience.
 
-## 3. Quy tắc key, value và phạm vi của annotation
+## 3. Annotation Key, Value, and Scope Rules
 
-### 3.1. Cấu trúc khóa
+### 3.1. Key Structure
 
-Một annotation key có thể có dạng:
+An annotation key can take the form:
 
 ~~~text
 <dns-subdomain>/<name>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -123,31 +123,31 @@ metadata:
     example.com/owner: "team-platform"
 ~~~
 
-Trong đó:
+Where:
 
-- Tiền tố trước dấu `/` là một DNS subdomain (tối đa 253 ký tự) để nhận diện chủ sở hữu quy ước. Tiền tố là tùy chọn về cú pháp nhưng nên dùng trong tích hợp và quy trình nhóm để tránh trùng tên.
-- Phần tên sau dấu `/` dài tối đa 63 ký tự; phải bắt đầu và kết thúc bằng ký tự chữ hoặc số, ở giữa có thể dùng chữ, số, dấu `-`, `_`, `.`.
-- Các tiền tố `kubernetes.io/` và `k8s.io/` được dành cho các thành phần Kubernetes. Không tự đặt khóa tùy ý dưới những tiền tố này.
-- Không đặt một khóa chung như `owner` nếu nhiều nhóm/công cụ có thể cùng sử dụng; dùng tiền tố do tổ chức kiểm soát để chỉ rõ ai định nghĩa ý nghĩa của nó.
+- The prefix before `/` is a DNS subdomain (up to 253 chars) identifying the convention owner. The prefix is syntactically optional, but should be used in integrations and team workflows to avoid key collisions.
+- The name after `/` is up to 63 chars; it must start and end with an alphanumeric character, with letters, digits, `-`, `_`, `.` allowed in between.
+- The `kubernetes.io/` and `k8s.io/` prefixes are reserved for Kubernetes components. Do not invent arbitrary keys under these prefixes.
+- Avoid generic unprefixed keys like `owner` if multiple teams/tools might use them; use an organization-controlled prefix to make clear who defines its meaning.
 
-Các tên miền `example.com` trong bài chỉ dành cho minh họa. Ở tổ chức thực, dùng miền DNS mà tổ chức sở hữu hoặc quy ước đã được thống nhất.
+The `example.com` domains in this lesson are illustrative only. In a real organization, use a DNS domain owned by your organization or an agreed-upon convention.
 
-### 3.2. Giá trị luôn là chuỗi
+### 3.2. Values Are Always Strings
 
-Ngay cả khi giá trị biểu thị số hoặc boolean, Kubernetes vẫn yêu cầu **annotation value là string**:
+Even when a value represents a number or boolean, Kubernetes requires **annotation values to be strings**:
 
 ~~~yaml
 metadata:
   annotations:
     ops.example.com/revision: "12"
     ops.example.com/enabled: "true"
-    ops.example.com/summary: "Tạo bởi pipeline triển khai"
+    ops.example.com/summary: "Created by deployment pipeline"
     ops.example.com/notes: |
-      Liên hệ đội trực khi có cảnh báo.
-      Xem runbook trước khi thực hiện rollback.
+      Contact the on-call team on alert.
+      Review the runbook before executing a rollback.
 ~~~
 
-Tránh viết `revision: 12` hoặc `enabled: true` mà không có dấu ngoặc kép: YAML parser sẽ hiểu giá trị thành số/boolean, trong khi API schema của annotation yêu cầu chuỗi và có thể từ chối manifest. Nếu cần lưu JSON dưới một annotation, bản thân JSON phải được biểu diễn như **một chuỗi**:
+Avoid writing `revision: 12` or `enabled: true` unquoted: the YAML parser interprets those as a number or boolean, whereas the API schema for annotations requires strings and may reject the manifest. If you need to store JSON in an annotation, the JSON itself must be represented as **a string**:
 
 ~~~yaml
 metadata:
@@ -155,11 +155,11 @@ metadata:
     ops.example.com/routing: '{"tier":"frontend","priority":2}'
 ~~~
 
-Giá trị annotation có thể chứa ký tự và văn bản mở rộng, nhưng nó không thay thế hệ thống lưu trữ tài liệu hoặc cấu hình lớn. Kubernetes đặt giới hạn tổng kích thước annotation trên một đối tượng (thường tối đa **256 KiB**). Giữ annotation gọn để tránh tăng kích thước đối tượng API và áp lực đồng bộ/quan sát.
+Annotation values can contain rich characters and extended text, but they do not replace documentation systems or large configuration stores. Kubernetes limits the total size of annotations on an object (typically max **256 KiB**). Keep annotations concise to avoid bloating API object sizes and straining sync/watch performance.
 
-### 3.3. Một namespace không tự truyền annotation xuống Pod
+### 3.3. A Namespace Does Not Automatically Propagate Annotations to Pods
 
-Annotation trên Namespace:
+An annotation on a Namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -170,13 +170,13 @@ metadata:
     ops.example.com/contact: "platform-team"
 ~~~
 
-Annotation này gắn với **chính đối tượng Namespace**. Kubernetes core **không tự sao chép** `ops.example.com/contact` vào mọi Deployment/Pod/Service của namespace. Một admission webhook hoặc controller được cài đặt thêm có thể chủ động đọc annotation Namespace và tạo/điều chỉnh đối tượng theo quy tắc riêng, nhưng đó là hành vi của tích hợp.
+This annotation attaches to **the Namespace object itself**. Core Kubernetes **does not automatically copy** `ops.example.com/contact` onto every Deployment/Pod/Service in the namespace. An add-on admission webhook or controller can explicitly read a Namespace annotation and create/adjust objects according to its own rules, but that is integration-specific behavior.
 
-Vì vậy, khi một công cụ yêu cầu annotation trên **Pod**, đặt nó ở Namespace hoặc Deployment top-level không mặc nhiên mang lại hiệu ứng tương đương.
+Therefore, when a tool expects an annotation on a **Pod**, putting it on the Namespace or top-level Deployment does not automatically produce the same effect.
 
-## 4. Annotation ở các cấp đối tượng: vì sao vị trí quan trọng?
+## 4. Annotations at Different Object Levels: Why Placement Matters
 
-Cùng một key có thể đặt ở những vị trí rất khác nhau:
+The same key can be placed in very different locations:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -203,51 +203,51 @@ spec:
           image: nginx:stable
 ~~~
 
-| Nơi đặt | Đối tượng mang annotation | Kết quả thực tế |
+| Placement | Object Carrying the Annotation | Practical Effect |
 |---|---|---|
-| `Deployment.metadata.annotations` | Deployment | Bổ sung metadata cho chính Deployment; thông thường không làm đổi Pod template và không tự kích hoạt rollout. |
-| `Deployment.spec.template.metadata.annotations` | **Pod template** của Deployment | Pod mới do Deployment tạo sẽ có annotation đó; thay Pod template là thay đổi dẫn tới rollout Deployment. |
-| `Pod.metadata.annotations` | Pod cụ thể | Áp dụng cho Pod đó; việc sửa Pod live không mặc nhiên làm Deployment thay template. |
-| `Namespace.metadata.annotations` | Namespace | Thông tin mức namespace; chỉ có hiệu ứng lên đối tượng khác nếu thành phần hỗ trợ diễn giải. |
-| `Service.metadata.annotations` | Service | Có thể cung cấp cấu hình cho controller mạng/LoadBalancer tương ứng, nếu triển khai đó hỗ trợ khóa đã dùng. |
-| `Ingress.metadata.annotations` | Ingress | Thường được các Ingress controller hoặc công cụ chứng chỉ đọc, tùy triển khai. |
+| `Deployment.metadata.annotations` | Deployment | Adds metadata to the Deployment itself; normally does not change the Pod template and does not trigger a rollout. |
+| `Deployment.spec.template.metadata.annotations` | Deployment's **Pod template** | New Pods created by the Deployment get this annotation; changing the Pod template triggers a Deployment rollout. |
+| `Pod.metadata.annotations` | Specific Pod | Applies to that Pod; editing a live Pod does not update the Deployment's template. |
+| `Namespace.metadata.annotations` | Namespace | Namespace-level metadata; affects other objects only if a supporting component interprets it. |
+| `Service.metadata.annotations` | Service | Can pass config to network/LoadBalancer controllers if that implementation supports the key used. |
+| `Ingress.metadata.annotations` | Ingress | Commonly read by Ingress controllers or certificate tools, depending on the implementation. |
 
-### Annotation và rollout Deployment
+### Annotations and Deployment Rollouts
 
-Deployment tạo/điều chỉnh ReplicaSet dựa trên **Pod template**. Do đó:
+A Deployment creates/manages ReplicaSets based on its **Pod template**. Therefore:
 
-- Thay `metadata.annotations` ở Deployment top-level chỉ thay metadata của đối tượng Deployment; thường không thay ReplicaSet hoặc Pod đang chạy.
-- Thay `spec.template.metadata.annotations` làm Pod template thay đổi, thường tạo một ReplicaSet mới và triển khai theo `strategy` của Deployment.
-- Annotation ở Pod template được sao chép vào **những Pod mới tạo** từ template đó. Nó không phải lệnh ghi lại annotation lên tất cả Pod cũ ngay lập tức.
+- Changing top-level `metadata.annotations` on a Deployment only updates metadata on the Deployment object; it normally does not change ReplicaSets or running Pods.
+- Changing `spec.template.metadata.annotations` alters the Pod template, usually creating a new ReplicaSet and rolling out according to the Deployment `strategy`.
+- Annotations in the Pod template are copied onto **newly created Pods** from that template. It is not a command that rewrites annotations onto all old Pods in place.
 
-Một ví dụ quen thuộc là lệnh:
+A familiar example is:
 
 ~~~bash
 kubectl -n demo rollout restart deployment/web
 ~~~
 
-`kubectl rollout restart` thay đổi Pod template của Deployment, thường đặt annotation `kubectl.kubernetes.io/restartedAt` vào `spec.template.metadata.annotations`. Chính **sự thay đổi template** khiến Deployment rollout Pod mới; không nên suy rộng rằng một annotation bất kỳ ở mọi cấp luôn khiến container khởi động lại.
+`kubectl rollout restart` modifies the Deployment's Pod template, typically setting the `kubectl.kubernetes.io/restartedAt` annotation in `spec.template.metadata.annotations`. It is **the template change** that causes the Deployment to roll out new Pods; do not generalize that any annotation at any level restarts containers.
 
-## 5. Annotation hỗ trợ tích hợp công cụ như thế nào?
+## 5. How Annotations Support Tool Integrations
 
-Nhiều controller/operator quan sát đối tượng qua Kubernetes API. Khi gặp annotation có key mà chúng hiểu, chúng có thể thay đổi cấu hình, tạo thêm tài nguyên hoặc điều khiển hạ tầng bên ngoài. Đây là **hợp đồng** giữa chủ sở hữu annotation và thành phần tiêu thụ; Kubernetes chỉ cung cấp cơ chế metadata chung.
+Many controllers/operators watch objects through the Kubernetes API. When they see an annotation key they understand, they may alter configuration, create extra resources, or drive external infrastructure. This is a **contract** between the annotation author and the consuming component; Kubernetes only provides the generic metadata mechanism.
 
-### 5.1. Ví dụ tích hợp thường gặp
+### 5.1. Common Integration Examples
 
-| Tích hợp | Annotation minh họa | Đối tượng / ý nghĩa | Điều kiện để có hiệu ứng |
+| Integration | Illustrative Annotation | Target / Meaning | Condition for Effect |
 |---|---|---|---|
-| **Runbook / inventory nội bộ** | `docs.example.com/runbook` | Gắn liên kết xử lý sự cố ở Deployment | Công cụ vận hành hoặc con người phải đọc key này. |
-| **cert-manager ingress-shim** | `cert-manager.io/cluster-issuer` | Gợi ý ClusterIssuer để tạo chứng chỉ cho Ingress tương ứng | cert-manager và cấu hình ingress-shim phải được cài; Ingress/TLS hợp lệ. |
-| **Prometheus discovery kiểu annotation** | `prometheus.io/scrape` | Một số cấu hình scrape đọc key này trên Pod hoặc Service | Prometheus/agent phải **được cấu hình** để diễn giải annotation; đây không phải quy tắc tự động của mọi Prometheus Operator. |
-| **Istio sidecar injection** | `sidecar.istio.io/inject` | Điều khiển injection cho Pod trong những chế độ/cấu hình Istio hỗ trợ | Cần Istio webhook/injection phù hợp và phải áp dụng khi Pod được tạo. |
-| **Helm release metadata** | `meta.helm.sh/release-name` | Thông tin thuộc quyền sở hữu của Helm trên resource do Helm quản lý | Helm ghi và quản lý metadata; không tự sửa thủ công để “nhận” resource khác. |
-| **kubectl chọn container mặc định** | `kubectl.kubernetes.io/default-container` | Gợi ý container mặc định cho thao tác kubectl hỗ trợ trên Pod nhiều container | Dùng key và giá trị theo phiên bản/tài liệu kubectl. |
+| **Internal runbook / inventory** | `docs.example.com/runbook` | Attaches troubleshooting link to a Deployment | Ops tools or humans must read this key. |
+| **cert-manager ingress-shim** | `cert-manager.io/cluster-issuer` | Hints which ClusterIssuer issues a certificate for the Ingress | `cert-manager` and ingress-shim must be installed; Ingress/TLS valid. |
+| **Annotation-based Prometheus discovery** | `prometheus.io/scrape` | Some scrape configs read this key on Pods or Services | Prometheus/agent must be **configured** to interpret annotations; not automatic in all Prometheus Operator setups. |
+| **Istio sidecar injection** | `sidecar.istio.io/inject` | Controls injection for Pods in supported Istio modes/configs | Appropriate Istio webhook/injection must be enabled and evaluated when the Pod is created. |
+| **Helm release metadata** | `meta.helm.sh/release-name` | Ownership metadata managed by Helm on Helm-managed resources | Helm writes and manages this metadata; do not hand-edit to "adopt" other resources. |
+| **`kubectl` default container** | `kubectl.kubernetes.io/default-container` | Suggests default container for supported `kubectl` commands on multi-container Pods | Use key and value matching `kubectl` version/documentation. |
 
-Các ví dụ về cert-manager, Prometheus, Istio và Helm minh họa **quy ước của công cụ**. Khả năng hỗ trợ và cách diễn giải có thể khác theo phiên bản, controller và chính sách cluster. Không sao chép annotation từ một giải pháp Ingress/Service mesh/monitoring sang giải pháp khác mà chưa kiểm tra tài liệu của chính tích hợp.
+Examples for cert-manager, Prometheus, Istio, and Helm illustrate **tool conventions**. Support and interpretation vary by version, controller, and cluster policy. Never copy annotations from one Ingress/Service mesh/monitoring solution to another without checking that integration's documentation.
 
-### 5.2. Tích hợp cert-manager: thông tin cần đặt đúng đối tượng
+### 5.2. cert-manager Integration: Placing Information on the Right Object
 
-Trong một cluster **đã cài cert-manager** và có `ClusterIssuer` tên `letsencrypt-prod` được cấu hình, một Ingress có thể được gắn annotation sau:
+In a cluster **with cert-manager installed** and a `ClusterIssuer` named `letsencrypt-prod` configured, an Ingress can be annotated as follows:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -276,11 +276,11 @@ spec:
                   number: 80
 ~~~
 
-Đây là **ví dụ kiến trúc**, không phải manifest sẵn sàng dùng: tên `ingressClassName`, tên ClusterIssuer, host/DNS, quyền ACME và Service backend phải phù hợp cluster thực tế. Annotation không tự cấp chứng chỉ nếu controller, Issuer hoặc điều kiện chứng thực tên miền còn thiếu. Khi debug cần kiểm tra cả Ingress, Certificate, CertificateRequest, Order/Challenge (nếu dùng ACME), Events và log controller tương ứng.
+This is an **architectural example**, not a ready-to-run manifest: `ingressClassName`, ClusterIssuer name, host/DNS, ACME permissions, and backend Service must match the actual cluster. The annotation will not issue a certificate if the controller, Issuer, or domain validation conditions are missing. When debugging, inspect Ingress, Certificate, CertificateRequest, Order/Challenge (if using ACME), Events, and controller logs.
 
-### 5.3. Tích hợp Prometheus: annotation không tự tạo hệ thống giám sát
+### 5.3. Prometheus Integration: Annotations Do Not Create a Monitoring System
 
-Một quy ước thường thấy:
+A common convention:
 
 ~~~yaml
 metadata:
@@ -290,21 +290,21 @@ metadata:
     prometheus.io/port: "8080"
 ~~~
 
-Các chuỗi trên chỉ có tác dụng **khi** Prometheus hoặc collector đã được cấu hình service discovery/relabeling để đọc chúng. Trong hệ dùng Prometheus Operator, thường có tài nguyên chuyên dụng như ServiceMonitor/PodMonitor; đặt annotation không đảm bảo metric được scrape. Ứng dụng vẫn phải thực sự phục vụ endpoint metrics ở cổng đã khai báo và có đường mạng/ủy quyền phù hợp.
+These strings only take effect **when** Prometheus or a collector is configured with service discovery/relabeling rules that read them. In setups using Prometheus Operator, dedicated resources like ServiceMonitor/PodMonitor are commonly used instead; setting annotations does not guarantee metrics will be scraped. The application must also actually serve the metrics endpoint on the declared port with proper networking and authorization.
 
-### 5.4. Tích hợp admission webhook và sidecar
+### 5.4. Admission Webhook and Sidecar Integration
 
-Một admission webhook có thể đọc annotation trên đối tượng Pod ngay khi yêu cầu tạo Pod đi qua kube-apiserver, sau đó quyết định có thêm container/volume hay không. Với các cơ chế này:
+An admission webhook can read annotations on a Pod object as the Pod creation request passes through `kube-apiserver`, then decide whether to inject containers/volumes. For these mechanisms:
 
-1. Annotation phải đặt ở vị trí được công cụ hỗ trợ (Pod, Pod template hoặc Namespace theo quy ước).
-2. Webhook/controller phải được cài, đang hoạt động và được cấu hình cho namespace liên quan.
-3. Thay annotation trên **Pod đang chạy** thường không thể quay ngược thời điểm admission đã diễn ra. Có thể cần rollout hoặc tạo Pod mới, theo quy trình an toàn.
+1. The annotation must be placed where the tool supports it (Pod, Pod template, or Namespace per convention).
+2. The webhook/controller must be installed, healthy, and configured for the target namespace.
+3. Changing an annotation on an **already-running Pod** usually cannot retroactively trigger admission that already happened. A controlled rollout or Pod recreation may be needed.
 
-Vì vậy khi “thêm annotation nhưng không có sidecar”, cần kiểm tra **tài liệu của integration + vị trí key + thời điểm Pod được tạo + trạng thái webhook**, thay vì kết luận Kubernetes bỏ qua annotation.
+So when "an annotation was added but no sidecar appeared," check **integration docs + key placement + Pod creation timing + webhook status**, rather than concluding Kubernetes ignored the annotation.
 
-## 6. Thao tác annotation bằng kubectl
+## 6. Working with Annotations Using `kubectl`
 
-Các lệnh dưới đây dùng namespace `annotations-lab` làm ví dụ. Trước khi chạy thao tác ghi, luôn xác nhận cluster/context và namespace:
+The commands below use namespace `annotations-lab` as an example. Before running mutating commands, always verify cluster/context and namespace:
 
 ~~~bash
 kubectl config current-context
@@ -313,9 +313,9 @@ kubectl auth can-i patch deployments.apps -n annotations-lab
 kubectl auth can-i patch namespaces
 ~~~
 
-`kubectl auth can-i` kiểm tra quyết định phân quyền liên quan request, nhưng một thao tác vẫn có thể bị từ chối do admission webhook, validation hoặc chính sách khác.
+`kubectl auth can-i` checks authorization decisions for the request, though an operation can still be rejected by admission webhooks, validation, or other policies.
 
-### 6.1. Xem annotation
+### 6.1. Viewing Annotations
 
 ~~~bash
 kubectl -n annotations-lab get deployment web -o yaml
@@ -323,7 +323,7 @@ kubectl -n annotations-lab describe deployment web
 kubectl get namespace annotations-lab -o yaml
 ~~~
 
-Nếu chỉ muốn lấy map annotation bằng JSONPath, trên Bash/zsh:
+To extract only the annotation map using JSONPath in Bash/zsh:
 
 ~~~bash
 kubectl -n annotations-lab get deployment web \
@@ -333,39 +333,39 @@ kubectl -n annotations-lab get deployment web \
   -o jsonpath='{.spec.template.metadata.annotations}'
 ~~~
 
-Hai câu lệnh trả về **hai cấp metadata khác nhau**. Với JSONPath có khóa chứa dấu chấm hoặc dấu gạch chéo, biểu thức truy cập cần escape/quote đúng cách; lấy toàn bộ map hoặc xem YAML thường dễ kiểm tra hơn.
+These two commands return **two different metadata levels**. For JSONPath keys containing dots or slashes, key expressions must be escaped/quoted properly; fetching the whole map or viewing YAML is often easier to inspect.
 
-### 6.2. Thêm, cập nhật và xóa một annotation
+### 6.2. Adding, Updating, and Removing an Annotation
 
-Thêm annotation lên **chính đối tượng Deployment**:
+Add an annotation onto the **Deployment object itself**:
 
 ~~~bash
 kubectl -n annotations-lab annotate deployment web \
   docs.example.com/change-ticket="LAB-1042"
 ~~~
 
-Nếu key đã tồn tại, muốn ghi đè bằng giá trị mới cần chủ động chọn `--overwrite`:
+If the key already exists, overwriting it with a new value requires explicitly passing `--overwrite`:
 
 ~~~bash
 kubectl -n annotations-lab annotate deployment web \
   docs.example.com/change-ticket="LAB-1043" --overwrite
 ~~~
 
-Để xóa một key annotation khỏi đối tượng (dấu gạch ngang **ở cuối key**):
+To remove an annotation key from an object (a trailing hyphen **at the end of the key**):
 
 ~~~bash
 kubectl -n annotations-lab annotate deployment web \
   docs.example.com/change-ticket-
 ~~~
 
-Ba lệnh trên chỉ tác động đến annotation của Deployment top-level; chúng không làm thay đổi `spec.template.metadata.annotations`. Lệnh `annotate` yêu cầu quyền thích hợp; trong một số môi trường policy hoặc actor khác có thể chặn/sửa lại dữ liệu.
+All three commands above only affect the top-level Deployment's annotations; they do not modify `spec.template.metadata.annotations`. The `annotate` command requires appropriate permissions; in some environments policies or other actors may block or revert changes.
 
-### 6.3. Patch annotation ở Pod template
+### 6.3. Patching Annotations in the Pod Template
 
-Muốn đổi `ops.example.com/config-revision` trên Pod template của Deployment:
+To update `ops.example.com/config-revision` on the Deployment's Pod template:
 
 ~~~bash
-# Bash/zsh: JSON Merge Patch, chỉ cập nhật map metadata.annotations trong template
+# Bash/zsh: JSON Merge Patch, updating only metadata.annotations in the template
 kubectl -n annotations-lab patch deployment web --type=merge \
   -p '{"spec":{"template":{"metadata":{"annotations":{"ops.example.com/config-revision":"2"}}}}}'
 
@@ -373,13 +373,13 @@ kubectl -n annotations-lab rollout status deployment/web --timeout=180s
 kubectl -n annotations-lab get replicasets,pods -l app=web
 ~~~
 
-Vì `spec.template` thay đổi, Deployment thường tạo revision/ReplicaSet mới. Nó còn phụ thuộc khả năng schedule, image, readiness và điều kiện cluster để hoàn tất rollout. Không xem lệnh `patch` thành công là bằng chứng các Pod mới đã Ready.
+Because `spec.template` changed, the Deployment typically creates a new revision/ReplicaSet. Completing the rollout still depends on scheduling, images, readiness, and cluster health. Do not treat a successful `patch` command as proof that the new Pods are Ready.
 
-**Lưu ý:** cú pháp trích dẫn JSON mẫu ở trên dành cho Bash/zsh. PowerShell hoặc Windows CMD có quy tắc escape khác; có thể dùng `--patch-file` khi phiên bản kubectl hỗ trợ để tránh sai dấu nháy.
+**Note:** the JSON quoting above is for Bash/zsh. PowerShell or Windows CMD has different escaping rules; you can use `--patch-file` where supported by your `kubectl` version to avoid quoting errors.
 
-### 6.4. Khai báo trong YAML và apply có kiểm soát
+### 6.4. Declaring in YAML and Controlled Applies
 
-Đối với annotation thuộc cấu hình ứng dụng dài hạn, nguồn quản lý nên là manifest được review qua Git/CI-CD/GitOps:
+For annotations belonging to long-term application configuration, the source of truth should be manifests reviewed through Git/CI-CD/GitOps:
 
 ~~~bash
 kubectl apply --dry-run=server -f web.yaml
@@ -387,22 +387,22 @@ kubectl diff -f web.yaml
 kubectl apply -f web.yaml
 ~~~
 
-`kubectl diff` có exit code `1` khi phát hiện khác biệt; đó không đồng nghĩa thao tác thất bại. Với client-side apply, sự khác nhau giữa manifest và resource live **không luôn** dẫn tới cùng một bản cập nhật nếu trường bị tác nhân khác sửa và cấu hình áp dụng trước đó không đổi. Vì vậy, khi thấy annotation “không quay về giá trị trong Git”, hãy kiểm tra field ownership và cách áp dụng, không tự động chạy lại lệnh vô hạn.
+`kubectl diff` exits with code `1` when differences are detected; that does not mean the operation failed. With client-side apply, a difference between a manifest and a live resource does **not always** lead to the same update if another actor modified a field while the previously applied config did not change. Thus, when an annotation "does not revert to the value in Git," inspect field ownership and apply strategy instead of blindly re-running apply in a loop.
 
-## 7. Thực hành hoàn chỉnh: Namespace, Deployment và annotation
+## 7. Complete Hands-On: Namespace, Deployment, and Annotations
 
-**Mục tiêu:** tạo namespace riêng, thêm annotation dạng tài liệu vào Namespace/Deployment, kiểm chứng ảnh hưởng của annotation top-level so với Pod template, và dọn sạch sau lab. Cần một cluster thử nghiệm, kubeconfig đúng, quyền tạo/xóa namespace và triển khai workload. Không dùng các tên dưới đây trên production.
+**Goal:** create a dedicated namespace, add documentation annotations to the Namespace/Deployment, verify the effect of top-level annotations vs. Pod template annotations, and clean up after the lab. Requires a test cluster, valid kubeconfig, and permissions to create/delete namespaces and deploy workloads. Do not use these names in production.
 
-### Bước 1 — Tạo namespace có annotation
+### Step 1 — Create an Annotated Namespace
 
-Xác nhận đúng context trước:
+Verify the right context first:
 
 ~~~bash
 kubectl config current-context
 kubectl auth can-i create namespaces
 ~~~
 
-Lưu thành file `namespace.yaml`:
+Save as `namespace.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -412,11 +412,11 @@ metadata:
   labels:
     purpose: training
   annotations:
-    docs.example.com/purpose: "Thực hành metadata và annotation"
+    docs.example.com/purpose: "Metadata and annotation practice"
     docs.example.com/contact: "platform-team"
 ~~~
 
-Áp dụng và kiểm tra:
+Apply and inspect:
 
 ~~~bash
 kubectl apply --dry-run=server -f namespace.yaml
@@ -424,11 +424,11 @@ kubectl apply -f namespace.yaml
 kubectl get namespace annotations-lab -o yaml
 ~~~
 
-Quan sát metadata của chính Namespace. Không có Pod hay Deployment nào tự được tạo từ các annotation này.
+Inspect the Namespace's own metadata. No Pods or Deployments are automatically created from these annotations.
 
-### Bước 2 — Tạo Deployment/Service
+### Step 2 — Create Deployment/Service
 
-Lưu thành file `web.yaml`:
+Save as `web.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -490,7 +490,7 @@ spec:
       targetPort: http
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 kubectl apply --dry-run=server -f web.yaml
@@ -500,9 +500,9 @@ kubectl -n annotations-lab get deployment,service,pods -o wide
 kubectl -n annotations-lab get pods -l app=web --show-labels
 ~~~
 
-Nếu rollout chưa hoàn tất vì không kéo được image, không có node đủ tài nguyên hoặc readiness chưa đạt, vẫn có thể thực hành **đọc metadata**. Bài học không giả định trạng thái production hay cluster lab luôn khỏe.
+If the rollout has not finished due to image pull issues, insufficient node resources, or unready probes, you can still practice **reading metadata**. This lesson does not assume a production environment or that a lab cluster is always healthy.
 
-### Bước 3 — So sánh ba nơi đặt annotation
+### Step 3 — Compare Three Annotation Locations
 
 ~~~bash
 kubectl get namespace annotations-lab -o yaml
@@ -510,18 +510,18 @@ kubectl -n annotations-lab get deployment web -o yaml
 kubectl -n annotations-lab get pods -l app=web -o yaml
 ~~~
 
-Tìm các key:
+Locate the keys:
 
-| Vị trí | Key dự kiến | Điều cần nhận thấy |
+| Location | Expected Key | Observation |
 |---|---|---|
-| Namespace `metadata.annotations` | `docs.example.com/purpose` | Mô tả namespace, không tự lan sang Pod. |
-| Deployment `metadata.annotations` | `docs.example.com/runbook` | Link runbook gắn với Deployment. |
-| Deployment `spec.template.metadata.annotations` | `ops.example.com/config-revision` | Nội dung Pod template; Pod được tạo từ template có thể mang key này. |
-| Pod `metadata.annotations` | `ops.example.com/config-revision` | Annotation được gắn vào Pod theo template khi Pod được tạo. |
+| Namespace `metadata.annotations` | `docs.example.com/purpose` | Describes the namespace; does not automatically propagate to Pods. |
+| Deployment `metadata.annotations` | `docs.example.com/runbook` | Runbook link attached to the Deployment. |
+| Deployment `spec.template.metadata.annotations` | `ops.example.com/config-revision` | Pod template content; Pods created from the template carry this key. |
+| Pod `metadata.annotations` | `ops.example.com/config-revision` | Annotation copied onto the Pod from the template when the Pod was created. |
 
-Đối với Pod có nhiều controller/webhook, có thể xuất hiện **annotation bổ sung** không nằm trong YAML của bạn; hãy xác định nguồn của từng key trước khi xóa.
+On clusters with multiple controllers/webhooks, Pods may display **additional annotations** not present in your YAML; identify the source of each key before deleting anything.
 
-### Bước 4 — Sửa annotation top-level, kiểm tra không có rollout ngoài ý muốn
+### Step 4 — Edit Top-Level Annotation, Verify No Unintended Rollout
 
 ~~~bash
 kubectl -n annotations-lab annotate deployment web \
@@ -531,9 +531,9 @@ kubectl -n annotations-lab get deployment web -o yaml
 kubectl -n annotations-lab get replicasets -l app=web
 ~~~
 
-Bạn vừa thay đổi `metadata.annotations` của Deployment, không thay `spec.template`. Thông thường sẽ không có ReplicaSet mới chỉ vì thao tác này. Hãy so sánh Pod/ReplicaSet trước và sau để kiểm chứng thay vì giả định từ thông báo `annotated`.
+You just modified `metadata.annotations` on the Deployment without touching `spec.template`. Normally no new ReplicaSet is created solely from this operation. Compare Pods/ReplicaSets before and after to verify rather than assuming from the `annotated` message.
 
-### Bước 5 — Sửa annotation trên Pod template và theo dõi rollout
+### Step 5 — Edit Annotation on Pod Template and Watch Rollout
 
 ~~~bash
 kubectl -n annotations-lab patch deployment web --type=merge \
@@ -544,11 +544,11 @@ kubectl -n annotations-lab get replicasets -l app=web
 kubectl -n annotations-lab get pods -l app=web -o yaml
 ~~~
 
-So sánh tên ReplicaSet, annotation trên Pod và trạng thái rollout. Nếu script GitOps/CI-CD quản lý manifest cũ với revision `"1"` thì nó có thể tạo thay đổi mới khi đồng bộ lại; đó là xung đột **nguồn quản lý**, không phải lỗi cú pháp annotation.
+Compare ReplicaSet names, annotations on Pods, and rollout status. If a GitOps/CI-CD script manages the old manifest with revision `"1"`, it may trigger another change when reconciling; that is a **management-source conflict**, not an annotation syntax error.
 
-### Bước 6 — Dọn dẹp namespace lab
+### Step 6 — Clean Up the Lab Namespace
 
-Xác minh lại context và tài nguyên:
+Re-verify context and resources:
 
 ~~~bash
 kubectl config current-context
@@ -556,65 +556,65 @@ kubectl -n annotations-lab get deployments,services,pods
 kubectl get namespace annotations-lab
 ~~~
 
-Chỉ khi `annotations-lab` do bạn tạo cho bài học và không có dữ liệu hay workload của người khác:
+Only if `annotations-lab` was created by you for this lesson and contains no one else's data or workloads:
 
 ~~~bash
 kubectl delete namespace annotations-lab
 ~~~
 
-Xóa namespace sẽ xóa các tài nguyên namespaced bên trong theo quy trình Kubernetes, có thể chờ finalizer và các thao tác cleanup. Không xóa cưỡng bức finalizer khi chưa hiểu hậu quả, đặc biệt nếu có storage, tài nguyên cloud hoặc controller bổ sung.
+Deleting a namespace deletes namespaced resources inside it via Kubernetes workflows, which may wait on finalizers and cleanup steps. Never force-remove finalizers without understanding the consequences, especially if storage, cloud resources, or extra controllers are involved.
 
-## 8. Bảo mật, quyền ghi và quản trị annotation
+## 8. Security, Write Permissions, and Annotation Governance
 
-Annotation rất tiện nhưng **không phải nơi lưu thông tin bí mật**. Người có quyền đọc tài nguyên API thường có thể đọc cả annotation của tài nguyên đó. Không lưu token, mật khẩu, khóa riêng, chuỗi kết nối chứa credential hoặc thông tin người dùng nhạy cảm. Dùng Secret và các hệ thống quản lý bí mật phù hợp; ngay cả Secret cũng cần RBAC, mã hóa khi lưu và kiểm soát truy cập.
+Annotations are convenient, but **not a place to store secrets**. Anyone permitted to read an API resource can usually read its annotations as well. Never store tokens, passwords, private keys, connection strings with credentials, or sensitive user info. Use Secrets and proper secret management systems; even Secrets need RBAC, encryption at rest, and access control.
 
-Một số quy tắc vận hành quan trọng:
+Key operational rules:
 
-1. **Quy định chủ sở hữu key:** mỗi nhóm/công cụ được cấp namespace khóa dựa trên tên miền hoặc quy ước tập trung; giải thích mục đích, kiểu giá trị và nơi đặt.
-2. **Không giả định annotation vô hại:** admission webhook, controller hạ tầng hoặc công cụ CI/CD có thể coi giá trị annotation là cấu hình có hiệu lực. Thêm/sửa key nhạy cảm có thể kích hoạt thay đổi backend, bảo mật hoặc networking.
-3. **Áp dụng RBAC tối thiểu:** ai được `patch`/`update` tài nguyên có thể thay metadata và ảnh hưởng công cụ tiêu thụ nó. Admission policy có thể chặn các key không được phép hoặc giá trị ngoài chuẩn.
-4. **Quản lý cùng GitOps/Helm:** tránh sửa tay các annotation mà Helm, operator hoặc GitOps đang quản lý. Cập nhật nguồn cấu hình đúng nơi và tránh nhiều manager tranh cùng một field.
-5. **Giới hạn dung lượng và độ phức tạp:** lưu liên kết tới runbook, issue hay hệ thống theo dõi thay vì nhúng log, cấu hình dài hoặc JSON lớn vào annotation.
-6. **Không xem annotation là dữ liệu xác thực:** `ops.example.com/approved: "true"` chỉ là chuỗi; nếu dùng để kích hoạt hành vi nhạy cảm, controller phải tự kiểm tra nguồn tin, quyền và chính sách.
-7. **Không dùng annotation thay selector:** Service, Deployment và lệnh `kubectl -l` dùng labels. Lưu routing metadata trong annotation không làm Service tự chọn Pod theo giá trị đó.
+1. **Assign key ownership:** each team/tool gets a key namespace based on a domain or central convention; document purpose, value type, and placement.
+2. **Never assume annotations are harmless:** admission webhooks, infrastructure controllers, or CI/CD tools may treat annotation values as active config. Adding/editing sensitive keys can alter backends, security, or networking.
+3. **Enforce least-privilege RBAC:** anyone permitted to `patch`/`update` a resource can modify metadata and affect tools consuming it. Admission policies can block disallowed keys or non-compliant values.
+4. **Coordinate with GitOps/Helm:** avoid manually editing annotations managed by Helm, operators, or GitOps. Update the authoritative source and avoid multiple managers fighting over the same field.
+5. **Limit size and complexity:** store links to runbooks, issues, or tracking systems rather than embedding logs, long configs, or large JSON blobs in annotations.
+6. **Never treat annotations as trusted authentication/authorization data:** `ops.example.com/approved: "true"` is just a string; if used to trigger sensitive behavior, the controller must independently verify provenance, permissions, and policy.
+7. **Never use annotations as selectors:** Services, Deployments, and `kubectl -l` use labels. Storing routing metadata in annotations will not make a Service select Pods by that value.
 
-### Field ownership và xung đột cập nhật
+### Field Ownership and Update Conflicts
 
-Trong **server-side apply**, API server theo dõi manager của các trường qua `metadata.managedFields`. Khi hai manager cùng muốn sửa một annotation key với giá trị khác, có thể xảy ra conflict. Trong **client-side apply**, cách so sánh ba chiều và annotation `kubectl.kubernetes.io/last-applied-configuration` có thể khiến kết quả khác trực giác nếu một tác nhân khác đã sửa live.
+In **server-side apply**, the API server tracks field managers via `metadata.managedFields`. When two managers try to modify the same annotation key with different values, a conflict can occur. In **client-side apply**, three-way merge and the `kubectl.kubernetes.io/last-applied-configuration` annotation can yield counterintuitive results if another actor edited the live object.
 
-Không giải quyết bằng cách tự động dùng `--force-conflicts` hoặc chạy `kubectl apply` lặp vô hạn. Trước tiên xác định **ai là nguồn cấu hình đáng tin cậy** cho key, sau đó thống nhất cách ghi và đồng bộ.
+Do not resolve this by blindly passing `--force-conflicts` or re-running `kubectl apply` endlessly. First determine **who is the authoritative configuration source** for that key, then align how writes and syncs occur.
 
-Đồng thời, cập nhật cùng một resource có thể gặp xung đột `resourceVersion` nếu có thay đổi đồng thời. Giá trị `resourceVersion` là mã opaque dùng cho cơ chế đồng bộ API; không tự cộng/trừ hoặc suy ra thời gian từ nó.
+Updating the same resource concurrently can also hit `resourceVersion` conflicts. `resourceVersion` is an opaque concurrency token used by API synchronization; do not add/subtract it or infer timestamps from it.
 
-## 9. Chẩn đoán: annotation đã có nhưng tích hợp không hoạt động
+## 9. Troubleshooting: Annotation Present, Integration Not Working
 
-Một lỗi phổ biến là annotation xuất hiện trong YAML nhưng không tạo ra hiệu ứng mong muốn. Lúc này phải kiểm tra cả **đối tượng có annotation** lẫn **thành phần có trách nhiệm đọc nó**.
+A common issue is an annotation appearing in YAML without producing the desired effect. Inspect both **the annotated object** and **the component responsible for reading it**.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Investigate |
 |---|---|---|
-| `kubectl apply` báo invalid annotation | Value không phải chuỗi, key sai định dạng, tổng kích thước vượt giới hạn | Xem thông báo validation; trích khóa/giá trị trong YAML và kiểm tra kiểu dữ liệu. |
-| Service không chọn được backend theo annotation | Service selector dùng **labels**, không dùng annotations | So sánh `Service.spec.selector` với `Pod.metadata.labels` và EndpointSlice. |
-| Thêm annotation vào Deployment nhưng Pod không đổi | Annotation đặt tại Deployment top-level, trong khi công cụ kỳ vọng Pod hoặc Pod template | Kiểm tra đường dẫn thực tế; chỉ thay Pod template nếu đúng yêu cầu và hiểu rollout. |
-| Đổi annotation Namespace nhưng Pod cũ không được thay đổi | Kubernetes không tự lan metadata; admission xảy ra khi tạo Pod | Kiểm tra controller/injection policy; dùng rollout có kiểm soát nếu được hướng dẫn. |
-| Annotation monitoring không có metrics | Collector không cấu hình đọc key, endpoint metrics lỗi hoặc mạng/RBAC chặn | Xem cấu hình discovery, target status, endpoint, log collector. |
-| Chứng chỉ không được cấp | Thiếu controller, Issuer, quyền DNS hoặc cấu hình Ingress/TLS chưa đúng | Kiểm tra cert-manager resources, Events, log controller, thực thể DNS. |
-| Annotation bị mất hoặc đổi lại sau vài giây | GitOps/Helm/operator hoặc người dùng khác đang reconcile | Xem manifest nguồn, managedFields, audit/event có sẵn và quy trình cập nhật. |
-| Sửa annotation Pod nhưng không có sidecar | Webhook chỉ chạy khi Pod được tạo hoặc config chọn namespace/Pod khác | Kiểm tra vị trí annotation, thời điểm Pod creation, webhook/injector. |
-| Patch annotation gây rollout ngoài dự kiến | Vô tình sửa `spec.template.metadata.annotations` | So sánh Deployment Pod template, ReplicaSet, revision và rollout conditions. |
+| `kubectl apply` reports invalid annotation | Value not a string, malformed key, total size exceeds limit | Read validation error; extract key/value in YAML and check data types. |
+| Service fails to select backends by annotation | Service selectors use **labels**, not annotations | Compare `Service.spec.selector` with `Pod.metadata.labels` and EndpointSlice. |
+| Added annotation to Deployment, Pods unchanged | Annotation placed at Deployment top-level while tool expects Pod or Pod template | Check actual path; modify Pod template only if required and rollout is understood. |
+| Changed Namespace annotation, existing Pods unchanged | Kubernetes does not propagate metadata automatically; admission runs at Pod creation | Check controller/injection policy; run controlled rollout if documented. |
+| Monitoring annotation produces no metrics | Collector not configured to read key, metrics endpoint failing, or network/RBAC blocks | Check discovery config, target status, endpoints, collector logs. |
+| Certificate not issued | Missing controller, Issuer, DNS permissions, or invalid Ingress/TLS config | Inspect cert-manager resources, Events, controller logs, DNS records. |
+| Annotation vanishes or reverts after seconds | GitOps/Helm/operator or another user reconciling | Inspect source manifest, `managedFields`, available audit/events, and update workflow. |
+| Edited Pod annotation, no sidecar appears | Webhook only runs at Pod creation or targets other namespaces/Pods | Check annotation placement, Pod creation time, webhook/injector config. |
+| Annotation patch triggers unexpected rollout | Accidentally modified `spec.template.metadata.annotations` | Compare Deployment Pod template, ReplicaSets, revisions, and rollout conditions. |
 
-Một quy trình kiểm tra ngắn:
+A short checklist:
 
 ~~~text
-1. Key và value có đúng cú pháp, kiểu chuỗi không?
-2. Annotation nằm ở đúng kind và đúng cấp metadata chưa?
-3. Công cụ nào đọc annotation? Công cụ đó đã cài và hoạt động không?
-4. Công cụ có quyền và cấu hình watch namespace/resource phù hợp không?
-5. Tích hợp có áp dụng khi Pod được tạo hay đọc thay đổi liên tục?
-6. Có manager khác ghi lại key hoặc policy từ chối thay đổi không?
-7. Kết quả đã phản ánh vào resource, status, Events và log nào?
+1. Are the key and value syntactically valid and typed as string?
+2. Is the annotation on the right Kind and at the right metadata level?
+3. Which tool reads the annotation? Is it installed and running?
+4. Does the tool have permissions and watch config for the target namespace/resource?
+5. Does the integration act at Pod creation time or continuously watch updates?
+6. Is another manager overwriting the key or a policy rejecting the change?
+7. Which resources, status fields, Events, and logs reflect the outcome?
 ~~~
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 kubectl -n annotations-lab get deployment web -o yaml
@@ -623,31 +623,31 @@ kubectl -n annotations-lab get pods -l app=web -o wide
 kubectl -n annotations-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh trên chỉ giúp thấy phía đối tượng Kubernetes; khi kiểm tra cert-manager/Ingress controller/monitoring, còn cần quyền đọc namespace và tài nguyên của tích hợp tương ứng. Không kết luận lỗi thuộc về Kubernetes core chỉ vì có annotation mà công cụ chưa phản hồi.
+These commands only show the Kubernetes object side; when debugging cert-manager/Ingress controllers/monitoring, you also need read access to the integration's namespace and resources. Never blame core Kubernetes simply because an annotation exists while a tool has not responded.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Annotation là label dài hơn.” | Chúng có cú pháp map tương tự, nhưng label dùng selector còn annotation phục vụ dữ liệu bổ sung/tích hợp. |
-| “Thêm annotation là Kubernetes sẽ thực thi cấu hình đó.” | Phải có thành phần hỗ trợ key và có quyền xử lý. |
-| “Annotation trên Namespace áp dụng tự động cho mọi Pod.” | Kubernetes core không tự sao chép; tích hợp có thể chủ động diễn giải Namespace. |
-| “Annotation top-level ở Deployment sẽ restart Pod.” | Chỉ thay Pod template hoặc thao tác điều phối tương ứng mới thường kích hoạt rollout. |
-| “Giá trị true/8080 trong annotation nên để boolean/số YAML.” | Annotation value trong API luôn là **chuỗi**. |
-| “Annotation không nhạy cảm vì chỉ là ghi chú.” | Annotation được đọc qua API và có thể điều khiển webhook/controller. |
-| “Mỗi công cụ Prometheus đều hiểu prometheus.io/scrape.” | Điều đó phụ thuộc cấu hình discovery và hệ thống giám sát cụ thể. |
-| “Sửa tay key của Helm/GitOps là an toàn.” | Có thể gây tranh chấp quyền sở hữu trường hoặc bị tự động ghi đè. |
+| "Annotations are just longer labels." | They share similar map syntax, but labels serve selectors while annotations serve supplemental info/integrations. |
+| "Adding an annotation makes Kubernetes enforce that config." | A component supporting that key and authorized to act must exist. |
+| "Annotations on a Namespace apply automatically to all Pods." | Core Kubernetes does not copy them; integrations may explicitly read Namespace annotations. |
+| "Top-level Deployment annotations restart Pods." | Only changing the Pod template or equivalent orchestration actions normally triggers a rollout. |
+| "Values `true`/`8080` in annotations should be YAML booleans/numbers." | Annotation values in the API are always **strings**. |
+| "Annotations are non-sensitive because they are just notes." | Annotations are readable via the API and can drive webhooks/controllers. |
+| "Every Prometheus setup understands `prometheus.io/scrape`." | That depends on discovery configuration and the specific monitoring stack. |
+| "Manually editing Helm/GitOps-owned keys is harmless." | It can cause field-ownership conflicts or get overwritten automatically. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Bạn muốn Service chọn tất cả Pod thuộc `app=web`. Nên dùng label hay annotation? Vì sao?
-2. Bạn muốn lưu URL runbook và ID phiếu thay đổi cùng Deployment. Annotation key nào phù hợp và vì sao nên có tiền tố tên miền?
-3. Sự khác nhau giữa `metadata.annotations` và `spec.template.metadata.annotations` của Deployment là gì? Vị trí nào có thể gây rollout?
-4. Thêm `cert-manager.io/cluster-issuer` vào Ingress nhưng không có Certificate. Bạn cần kiểm tra những thành phần nào trước khi kết luận annotation sai?
-5. Vì sao `prometheus.io/scrape: "true"` không bảo đảm có metrics ngay trên cluster?
-6. Một file YAML có `ops.example.com/enabled: true` trong annotations. API server có thể từ chối vì điều gì và sửa như thế nào?
-7. Nếu hai nhóm cùng sửa key `ops.example.com/owner` trên Deployment qua GitOps và `kubectl annotate`, chuyện gì có thể xảy ra? Bạn sẽ xác định nguồn quản lý ra sao?
-8. Sau khi thêm annotation ở Namespace, các Pod hiện có không có annotation đó. Có phải Kubernetes bị lỗi không?
-9. Khi rollout do sửa annotation ở Pod template bị treo, các trường status, Events và đối tượng nào giúp tìm nguyên nhân?
+1. You want a Service to select all Pods with `app=web`. Should you use a label or an annotation? Why?
+2. You want to store a runbook URL and change ticket ID alongside a Deployment. Which annotation keys fit, and why should they have a domain prefix?
+3. What is the difference between `metadata.annotations` and `spec.template.metadata.annotations` on a Deployment? Which location can trigger a rollout?
+4. You added `cert-manager.io/cluster-issuer` to an Ingress, but no Certificate appears. What components should you check before assuming the annotation is wrong?
+5. Why does `prometheus.io/scrape: "true"` not guarantee metrics will immediately appear in a cluster?
+6. A YAML file contains `ops.example.com/enabled: true` under annotations. Why might the API server reject it and how do you fix it?
+7. If two teams edit `ops.example.com/owner` on a Deployment via GitOps and `kubectl annotate`, what can happen? How do you determine the authoritative manager?
+8. After adding an annotation to a Namespace, existing Pods do not have it. Is Kubernetes malfunctioning?
+9. When a rollout triggered by editing a Pod template annotation stalls, which status fields, Events, and objects help find the cause?
 
-**Ghi nhớ:** annotation là **metadata mở rộng theo hợp đồng**: Kubernetes lưu key/value; con người hoặc công cụ được cấu hình mới diễn giải ý nghĩa. Dùng label cho selector, annotation cho thông tin bổ sung và tích hợp; đặt annotation **đúng đối tượng, đúng cấp**, kiểm tra quyền/ownership và xác nhận hiệu ứng thực tế sau thay đổi. Đây là nền tảng cho quản lý Kubernetes nhất quán và an toàn khi triển khai, cập nhật, quan sát và khắc phục sự cố workload.
+**Key takeaway:** annotations are **extensible metadata by contract**: Kubernetes stores keys/values; humans or configured tools interpret their meaning. Use labels for selectors, annotations for supplemental info and integrations; place annotations on **the right object at the right level**, verify permissions/ownership, and confirm actual effects after changes. This is foundational for consistent, safe Kubernetes management when deploying, updating, observing, and troubleshooting workloads.

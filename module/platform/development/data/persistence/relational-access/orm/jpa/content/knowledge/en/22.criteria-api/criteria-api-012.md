@@ -1,10 +1,10 @@
-# Kiểm chứng SQL được sinh từ truy vấn Criteria trong JPA
+# Verifying SQL Generated from Criteria Queries in JPA
 
-**Criteria API** của Jakarta Persistence (JPA) cho phép xây dựng truy vấn bằng các đối tượng Java có kiểu như `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join` và `Predicate`. Tuy nhiên, chương trình **không gửi cây Criteria trực tiếp cho cơ sở dữ liệu**: JPA provider sẽ diễn giải cây truy vấn thành SQL phù hợp với mapping entity, dialect của database, fetch plan, phân trang và trạng thái persistence context.
+Jakarta Persistence (JPA) **Criteria API** lets you construct queries using typed Java objects such as `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, and `Predicate`. However, the program **does not send the Criteria tree directly to the database**: the JPA provider interprets the query tree into SQL tailored to the entity mappings, database dialect, fetch plan, pagination, and persistence context state.
 
-Do đó, khi một truy vấn Criteria trả sai kết quả hoặc chạy chậm, chỉ đọc code Criteria là chưa đủ. Cần **kiểm chứng SQL thực tế được sinh và thực thi**, các giá trị tham số được bind, số lần truy cập database và kế hoạch thực thi của database.
+Therefore, when a Criteria query returns wrong results or runs slowly, reading the Criteria code alone is not enough. You need to **verify the actual SQL generated and executed**, the bound parameter values, the number of database round trips, and the database execution plan.
 
-Ví dụ, code:
+For example, the code:
 
 ~~~java
 query.where(
@@ -12,7 +12,7 @@ query.where(
 );
 ~~~
 
-có thể tạo ý tưởng SQL:
+might suggest SQL like:
 
 ~~~sql
 SELECT ...
@@ -20,31 +20,31 @@ FROM purchase_orders o
 WHERE o.status = ?;
 ~~~
 
-Nhưng câu SQL cuối cùng có thể thêm JOIN, ORDER BY, LIMIT/OFFSET, cột discriminator, điều kiện filter, cách biểu diễn enum và các truy vấn bổ sung tùy mapping/provider. Không nên coi bản dịch SQL viết tay là bằng chứng những gì đã thật sự chạy.
+Yet the final SQL may include additional JOINs, ORDER BY clauses, LIMIT/OFFSET clauses, discriminator columns, filter predicates, enum representations, and secondary queries depending on the mapping and provider. A hand-written SQL mental translation should never be treated as proof of what actually ran.
 
-Bài học này thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Criteria API**, tập trung vào một quy trình có thể thực hiện được:
+This lesson belongs to **Data Persistence Relational Access ORM JPA**, chapter **Criteria API**, focusing on an actionable verification workflow:
 
-1. Xây dựng Criteria có mục tiêu và dữ liệu đầu vào rõ ràng.
-2. Quan sát **SQL và JDBC bind parameters** ở đúng thời điểm thực thi.
-3. Đối chiếu **ý nghĩa truy vấn, JOIN, WHERE, ORDER BY, pagination** với yêu cầu nghiệp vụ.
-4. Phát hiện **SQL dư thừa, N+1, flush trước query, duplicate rows** và hành vi provider/dialect.
-5. Kiểm tra với **database thực**, dùng `EXPLAIN` và integration tests khi cần.
-6. Xác nhận những kết luận nào **portable theo JPA**, những kết luận nào chỉ đúng với **Hibernate, EclipseLink hoặc một phiên bản database**.
+1. Construct Criteria queries with clear intent and test inputs.
+2. Observe **SQL and JDBC bind parameters** at the actual moment of execution.
+3. Cross-check **query semantics, JOIN, WHERE, ORDER BY, and pagination** against business requirements.
+4. Detect **redundant SQL, N+1, pre-query flushes, duplicate rows**, and provider/dialect behaviors.
+5. Verify against a **real database**, using `EXPLAIN` and integration tests when needed.
+6. Distinguish which findings are **JPA-portable** and which apply specifically to **Hibernate, EclipseLink, or a particular database version**.
 
-Mục tiêu không phải ép mọi provider sinh SQL giống hệt nhau. Mục tiêu là biết **đoạn Criteria đang tạo ra hành vi database nào** và hành vi đó có đúng, an toàn, hiệu quả hay không.
+The goal is not to force every provider to emit identical SQL. The goal is to know **what database behavior a Criteria snippet actually produces** and whether that behavior is accurate, safe, and efficient.
 
 ---
 
-## 1. Đường đi từ Criteria đến SQL
+## 1. Path from Criteria to SQL
 
-Sơ đồ tổng quát:
+High-level diagram:
 
 ~~~text
-Ứng dụng Java
+Java Application
     |
     | CriteriaBuilder, CriteriaQuery, Root, Join, Predicate
     v
-Cây truy vấn Criteria (mô hình JPA)
+Criteria Query Tree (JPA model)
     |
     | EntityManager.createQuery(criteria)
     v
@@ -53,14 +53,14 @@ JPA provider / query engine
     +-- Metadata @Entity, @Table, @Column, @ManyToOne...
     +-- Dialect PostgreSQL / MySQL / Oracle / ...
     +-- Mapping enum, ID, converter, inheritance, filters
-    +-- Fetch plan và query hints
+    +-- Fetch plan and query hints
     +-- Pagination / locking / flush mode
     |
     v
 SQL + JDBC PreparedStatement
     |
-    +-- SQL có placeholder ?, $1... tùy tầng hiển thị
-    +-- Giá trị/kiểu tham số được bind riêng
+    +-- SQL with placeholders ?, $1... depending on logging layer
+    +-- Parameter values/types bound separately
     |
     v
 Database
@@ -72,60 +72,60 @@ Database
 ResultSet
     |
     v
-Entity, DTO, scalar hoặc Tuple
+Entity, DTO, scalar, or Tuple
 ~~~
 
-Có **ba tầng** cần kiểm tra riêng:
+There are **three layers** to inspect separately:
 
-| Tầng | Điều cần xác nhận | Công cụ |
+| Layer | What to confirm | Tools |
 | --- | --- | --- |
-| Criteria/JPA | Cây điều kiện đúng, chọn đúng entity/attribute, kết quả đúng kiểu | Đọc biểu thức Criteria, integration test kết quả |
-| Provider/JDBC | SQL nào được phát, bind parameter ra sao, bao nhiêu statement | Logging Hibernate/EclipseLink, JDBC proxy, `StatementInspector` |
-| Database | Execution plan, số hàng xử lý, index và thời gian thực tế | SQL logs, `EXPLAIN`, `EXPLAIN ANALYZE`, monitoring DB |
+| Criteria/JPA | Condition tree is right, correct entity/attribute chosen, expected result types | Reading Criteria expressions, result integration tests |
+| Provider/JDBC | Which SQL is emitted, how parameters are bound, statement count | Hibernate/EclipseLink logging, JDBC proxy, `StatementInspector` |
+| Database | Execution plan, rows processed, index usage, actual latency | SQL logs, `EXPLAIN`, `EXPLAIN ANALYZE`, DB monitoring |
 
-**SQL log và execution plan trả lời hai câu hỏi khác nhau.** Log cho thấy câu SQL nào được provider gửi; plan cho thấy database quyết định thực thi câu đó như thế nào.
+**SQL logs and execution plans answer two different questions.** Logs show which SQL statement the provider sent; plans show how the database chose to execute it.
 
-### 1.1. Truy vấn được tạo không có nghĩa SQL đã chạy
+### 1.1. Creating a query does not mean SQL has executed
 
-Ba thao tác:
+Three operations:
 
 ~~~java
 CriteriaQuery<PurchaseOrder> cq =
     cb.createQuery(PurchaseOrder.class);
 
-// Xây dựng Root, Predicate, Order...
+// Build Root, Predicate, Order...
 TypedQuery<PurchaseOrder> q = em.createQuery(cq);
 
 List<PurchaseOrder> rows = q.getResultList();
 ~~~
 
-có những mốc khác nhau:
+have distinct milestones:
 
-- `cb.createQuery(...)` tạo cấu trúc Criteria.
-- `em.createQuery(cq)` tạo query object; provider có thể xác thực hoặc chuẩn bị kế hoạch truy vấn.
-- `q.getResultList()` thường là nơi truy vấn SELECT được thực thi.
-- Ngoài ra, `getSingleResult()` hoặc `executeUpdate()` cũng là điểm thực thi tương ứng với loại query.
-- Provider có thể phát SQL **trước SELECT** nếu cần flush các thay đổi pending trong transaction.
+- `cb.createQuery(...)` constructs the Criteria structure.
+- `em.createQuery(cq)` creates the query object; the provider may validate or prepare a query plan.
+- `q.getResultList()` is normally where the SELECT query executes.
+- Likewise, `getSingleResult()` or `executeUpdate()` serves as the execution point for the corresponding query type.
+- The provider may emit SQL **before SELECT** if pending changes in the transaction need to be flushed.
 
-Đừng bật SQL logging rồi kết luận Criteria “không tạo SQL” chỉ vì chưa gọi phương thức thực thi.
+Do not turn on SQL logging and conclude Criteria “produces no SQL” simply because an execution method has not yet been invoked.
 
-### 1.2. Không có API JPA chuẩn để lấy toàn bộ SQL đã render
+### 1.2. There is no standard JPA API to retrieve full rendered SQL
 
-`CriteriaQuery` là cấu trúc logic; JPA **không định nghĩa** một lời gọi portable như:
+`CriteriaQuery` is a logical structure; JPA **does not define** a portable call such as:
 
 ~~~java
-String sql = criteriaQuery.toSql(); // Không tồn tại trong JPA chuẩn.
+String sql = criteriaQuery.toSql(); // Does not exist in standard JPA.
 ~~~
 
-`criteriaQuery.toString()` không phải hợp đồng trả SQL thực thi. Một số provider có API nội bộ hoặc cơ chế unwrap/debug để xem query plan, nhưng tên lớp, định dạng và hành vi có thể thay đổi theo phiên bản.
+`criteriaQuery.toString()` is not a contract returning executable SQL. Some providers offer internal APIs or unwrap/debug mechanisms to inspect query plans, but class names, formats, and behaviors can change across versions.
 
-Nếu muốn biết SQL thực chạy trong môi trường cụ thể, nên **quan sát đường JDBC/SQL logging** thay vì dựa vào `toString()`.
+To know the SQL actually executed in a specific environment, **observe the JDBC/SQL logging path** rather than relying on `toString()`.
 
-## 2. Mô hình ví dụ: khách hàng và đơn hàng
+## 2. Example model: customers and orders
 
-Để có tình huống cụ thể, giả sử ứng dụng muốn tìm các đơn **đã xác nhận**, tạo sau một thời điểm, thuộc khách hàng có email bắt đầu bằng một prefix; kết quả được sắp theo thời gian tạo giảm dần và phân trang.
+To ground the discussion in a concrete scenario, suppose the application needs to find **confirmed** orders created after a given timestamp belonging to customers whose email starts with a given prefix, ordered by creation time descending and paginated.
 
-### 2.1. Enum trạng thái
+### 2.1. Status enum
 
 ~~~java
 package com.example.shop.domain;
@@ -137,7 +137,7 @@ public enum OrderStatus {
 }
 ~~~
 
-### 2.2. Entity Customer
+### 2.2. Customer entity
 
 ~~~java
 package com.example.shop.domain;
@@ -181,7 +181,7 @@ public class Customer {
 }
 ~~~
 
-### 2.3. Entity PurchaseOrder
+### 2.3. PurchaseOrder entity
 
 ~~~java
 package com.example.shop.domain;
@@ -258,7 +258,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 2.4. Entity OrderLine
+### 2.4. OrderLine entity
 
 ~~~java
 package com.example.shop.domain;
@@ -293,9 +293,9 @@ public class OrderLine {
 }
 ~~~
 
-Entity `OrderLine` chỉ được dùng để minh họa về fetch và số lượng câu SQL ở phần sau.
+The `OrderLine` entity is used purely to illustrate fetching and SQL statement counts in later sections.
 
-### 2.5. Schema dự kiến
+### 2.5. Intended schema
 
 ~~~sql
 CREATE TABLE customers (
@@ -323,11 +323,11 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Đây là schema **minh họa**, không phải DDL tự động bắt buộc từ provider. DDL thật phụ thuộc database và migration. Khi kiểm chứng SQL, đối chiếu với **schema môi trường đang chạy**, không chỉ với annotation hoặc sơ đồ dự kiến.
+This is an **illustrative** schema, not mandatory provider-generated DDL. Actual DDL depends on your database and migrations. When verifying SQL, check against the **schema of the running environment**, not merely annotations or projected diagrams.
 
-## 3. Xây truy vấn Criteria có điều kiện rõ ràng
+## 3. Building a Criteria query with explicit conditions
 
-Một phương thức tìm kiếm:
+A search method:
 
 ~~~java
 package com.example.shop.repository;
@@ -416,7 +416,7 @@ public class OrderSearchRepository {
 }
 ~~~
 
-Gọi:
+Calling it:
 
 ~~~java
 List<PurchaseOrder> orders = repository.findOrders(
@@ -428,25 +428,25 @@ List<PurchaseOrder> orders = repository.findOrders(
 );
 ~~~
 
-**Lưu ý:** ví dụ giả định input đã được kiểm tra, `offset >= 0` và `limit > 0`; prefix nếu nhập từ người dùng cần xử lý ký tự wildcard `%`, `_` khi yêu cầu tìm chuỗi literal. Đồng thời, quyền truy cập của caller vào dữ liệu khách hàng phải được kiểm tra riêng.
+**Note:** the example assumes inputs have been validated, `offset >= 0`, and `limit > 0`; if the prefix comes from user input, `%` and `_` wildcards must be escaped when literal substring matching is desired. Likewise, caller authorization to access customer data must be checked separately.
 
-### 3.1. Đọc truy vấn ở cấp Criteria
+### 3.1. Reading the query at the Criteria level
 
-Hãy diễn giải từng thành phần trước khi nhìn SQL:
+Interpret each component before looking at SQL:
 
-| Cấu trúc Java | Ý nghĩa query |
+| Java construct | Query meaning |
 | --- | --- |
-| `cq.from(PurchaseOrder.class)` | Entity gốc là `PurchaseOrder` |
-| `order.join("customer", INNER)` | Chỉ lấy order có quan hệ customer phù hợp với inner join |
-| `cb.equal(order.get("status"), statusParam)` | Lọc trạng thái |
-| `cb.greaterThanOrEqualTo(..., fromParam)` | Chỉ lấy order tạo từ mốc thời gian trở đi |
-| `cb.lower(customer.get("email"))` | Chuyển email về chữ thường khi so khớp |
-| `cb.like(..., prefixParam)` | Tìm email theo prefix |
-| `orderBy(createdAt DESC, id DESC)` | Sắp xếp giảm dần, thêm ID để phân biệt thời gian bằng nhau |
-| `setFirstResult(offset)` | Bỏ qua một số kết quả ban đầu |
-| `setMaxResults(limit)` | Giới hạn số kết quả trả về |
+| `cq.from(PurchaseOrder.class)` | Root entity is `PurchaseOrder` |
+| `order.join("customer", INNER)` | Only include orders with a matching customer via inner join |
+| `cb.equal(order.get("status"), statusParam)` | Filter by status |
+| `cb.greaterThanOrEqualTo(..., fromParam)` | Only include orders created at or after the timestamp |
+| `cb.lower(customer.get("email"))` | Lowercase email for matching |
+| `cb.like(..., prefixParam)` | Match email by prefix |
+| `orderBy(createdAt DESC, id DESC)` | Sort descending, using ID as tie-breaker for equal timestamps |
+| `setFirstResult(offset)` | Skip an initial number of results |
+| `setMaxResults(limit)` | Cap the number of returned results |
 
-Có thể viết một JPQL tương đương về **ý nghĩa logic**:
+You can write a **logically equivalent** JPQL query:
 
 ~~~jpql
 SELECT o
@@ -458,11 +458,11 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ~~~
 
-Nhưng **JPQL tương đương không đồng nghĩa SQL provider sẽ trùng hệt** với một bản dịch viết tay.
+However, **equivalent JPQL does not mean provider-generated SQL will match** a hand-written translation identically.
 
-### 3.2. SQL minh họa, chưa phải kết quả quan sát
+### 3.2. Illustrative SQL, not yet observed output
 
-Một hệ quản trị có thể nhận SQL giống:
+A relational database might receive SQL like:
 
 ~~~sql
 SELECT
@@ -482,7 +482,7 @@ OFFSET ? ROWS
 FETCH NEXT ? ROWS ONLY;
 ~~~
 
-Các placeholder `?` sẽ được bind, ví dụ:
+The `?` placeholders would be bound, for example:
 
 ~~~text
 status    = CONFIRMED
@@ -492,49 +492,49 @@ offset    = 0
 limit     = 20
 ~~~
 
-**Đây là hình dung logic, không phải log đã được ghi nhận.** PostgreSQL, MySQL và các dialect khác có thể render phân trang bằng `LIMIT/OFFSET`, `FETCH FIRST`, truy vấn bao ngoài hoặc cách khác. Provider cũng có thể thêm alias, CAST, điều kiện phụ và đổi thứ tự tham số trong SQL.
+**This is a logical visualization, not recorded logs.** PostgreSQL, MySQL, and other dialects may render pagination using `LIMIT/OFFSET`, `FETCH FIRST`, outer wrapper queries, or other forms. The provider may also add aliases, `CAST` expressions, extra conditions, or reorder parameters in the SQL.
 
-Mục đích của bước kiểm chứng là xác nhận những giả định này bằng **SQL thực**.
+The purpose of verification is to confirm these expectations against **actual SQL**.
 
-## 4. Những gì cần ghi nhận từ SQL thực tế
+## 4. What to capture from actual SQL
 
-Khi mở SQL log, đừng chỉ kiểm tra có chữ `SELECT`. Hãy xem:
+When opening SQL logs, do not just check for the word `SELECT`. Inspect:
 
-1. **Bảng gốc** có đúng `purchase_orders` không?
-2. **JOIN** tới `customers` là `INNER JOIN` hay loại khác, điều kiện `ON` đúng không?
-3. **WHERE** có đủ `status`, mốc `created_at` và `LOWER(email) LIKE` không?
-4. **Bind parameters** có đúng giá trị và kiểu không?
-5. **ORDER BY** có đủ `created_at DESC, id DESC` không?
-6. **Pagination** có được chuyển thành giới hạn ở database không?
-7. **SELECT list** có lấy những cột cần thiết hay lấy quá nhiều không?
-8. Có **SELECT phụ** để nạp EAGER/LAZY association không?
-9. Có **INSERT/UPDATE/DELETE bất ngờ** do flush trước query không?
-10. Có phát sinh nhiều statement cho một business operation không?
-11. Cùng câu query được chạy bao nhiêu lần?
-12. Database dùng index và plan như thế nào?
+1. **Root table:** is it actually `purchase_orders`?
+2. **JOIN:** is the join to `customers` an `INNER JOIN` or another type, and is the `ON` condition right?
+3. **WHERE:** are `status`, `created_at` bound, and `LOWER(email) LIKE` all present?
+4. **Bind parameters:** are the bound values and types right?
+5. **ORDER BY:** are both `created_at DESC, id DESC` included?
+6. **Pagination:** was pagination pushed down into database limits?
+7. **SELECT list:** does it select only the needed columns or too much data?
+8. Are there **secondary SELECTs** loading EAGER/LAZY associations?
+9. Are there **unexpected INSERT/UPDATE/DELETE statements** caused by pre-query flushes?
+10. How many total statements are issued for one business operation?
+11. How many times does the same query execute?
+12. Which indexes and execution plan does the database use?
 
-Một query trả kết quả đúng nhưng sinh 101 câu SQL cho 100 record vẫn là điều cần đánh giá. Tương tự, query sinh một SQL nhưng scan toàn bộ bảng lớn cũng có thể kém hiệu năng.
+A query that returns correct rows while emitting 101 SQL statements for 100 records still needs review. Likewise, a query emitting one SQL statement that scans an entire large table can also perform poorly.
 
-## 5. Bật logging SQL với Hibernate
+## 5. Enabling SQL logging with Hibernate
 
-**Hibernate** là một JPA provider phổ biến. Các ví dụ cấu hình sau tập trung vào **Hibernate 6.x** (thường dùng với Jakarta Persistence), đồng thời nêu điểm khác với Hibernate 5.
+**Hibernate** is a widely used JPA provider. The configuration examples below target **Hibernate 6.x** (typically used with Jakarta Persistence), while noting differences from Hibernate 5.
 
-### 5.1. Cấu hình logging trong Spring Boot
+### 5.1. Logging setup in Spring Boot
 
-Trong `application.properties` cho **môi trường development/test**:
+In `application.properties` for **development/test environments**:
 
 ~~~properties
-# Không cần in SQL hai lần qua System.out.
+# Avoid printing SQL twice to System.out.
 spring.jpa.show-sql=false
 
-# Hibernate 6.x: SQL được render.
+# Hibernate 6.x: rendered SQL.
 logging.level.org.hibernate.SQL=DEBUG
 
 # Hibernate 6.x: JDBC bind parameters.
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Ví dụ log có thể trông như:
+Example log output might look like:
 
 ~~~text
 DEBUG org.hibernate.SQL -
@@ -555,19 +555,19 @@ TRACE org.hibernate.orm.jdbc.bind -
     binding parameter (3:VARCHAR) <- [hana@%]
 ~~~
 
-**Log ví dụ chỉ minh họa.** Tên alias, thứ tự parameter và cách format phụ thuộc Hibernate/dialect/version.
+**Sample logs are illustrative only.** Alias names, parameter ordering, and formatting depend on the Hibernate version and dialect.
 
-Với **Hibernate 5.x**, logger thường dùng để quan sát giá trị bind là:
+In **Hibernate 5.x**, the logger commonly used to observe bound values was:
 
 ~~~properties
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ~~~
 
-Không nên áp cấu hình logger của Hibernate 5 cho Hibernate 6 rồi kết luận “Hibernate không bind tham số”; tên logger đã thay đổi theo thế hệ.
+Do not apply Hibernate 5 logger configuration to Hibernate 6 and conclude “Hibernate is not binding parameters”; logger names changed across generations.
 
-### 5.2. Khi không dùng Spring Boot
+### 5.2. Without Spring Boot
 
-Với Logback, có thể đặt logger tương ứng trong `logback.xml`:
+With Logback, you can configure the corresponding loggers in `logback.xml`:
 
 ~~~xml
 <configuration>
@@ -587,11 +587,11 @@ Với Logback, có thể đặt logger tương ứng trong `logback.xml`:
 </configuration>
 ~~~
 
-Đây là cấu hình ví dụ cho project sử dụng Logback/SLF4J. Nếu đang dùng Log4j2, JUL hoặc môi trường Jakarta EE, dùng cơ chế logging thực tế của hệ thống.
+This is a sample configuration for projects using Logback/SLF4J. If you use Log4j2, JUL, or a Jakarta EE server, use your system's actual logging mechanism.
 
-### 5.3. hibernate.show_sql có dùng được không?
+### 5.3. Can `hibernate.show_sql` be used?
 
-Một số cấu hình Hibernate hỗ trợ:
+Some Hibernate configurations support:
 
 ~~~properties
 hibernate.show_sql=true
@@ -599,34 +599,34 @@ hibernate.format_sql=true
 hibernate.highlight_sql=true
 ~~~
 
-Chúng có thể hữu ích cho thử nghiệm nhanh. Tuy nhiên, `show_sql` thường in SQL trực tiếp ra console, không luôn tích hợp tốt với định dạng, level và correlation ID của hệ thống logging. Trong dự án cần quan sát có kiểm soát, nên ưu tiên logger chuyên dụng.
+These can help for quick experiments. However, `show_sql` usually prints directly to standard output and does not integrate cleanly with logging formats, levels, or correlation IDs. In projects requiring controlled observability, prefer dedicated loggers.
 
-`format_sql` giúp câu SQL dễ đọc nhưng **không làm thay đổi ngữ nghĩa SQL**. Không suy luận truy vấn chạy nhanh hơn vì SQL đã được format đẹp.
+`format_sql` improves readability but **does not alter SQL semantics**. Never infer that a query runs faster just because its SQL looks nicely formatted.
 
-### 5.4. Cảnh báo: bind log có thể tiết lộ dữ liệu nhạy cảm
+### 5.4. Warning: bind logs can expose sensitive data
 
-`TRACE` của JDBC bind có thể ghi:
+JDBC bind `TRACE` logs can record:
 
-- Email và số điện thoại.
-- Mã khách hàng, token hoặc thông tin đăng nhập nếu vô tình dùng trong query.
-- Dữ liệu tài chính, nội dung cá nhân.
-- Giá trị tham số tìm kiếm do người dùng nhập.
+- Emails and phone numbers.
+- Customer codes, tokens, or credentials if inadvertently used in queries.
+- Financial figures and personal information.
+- User-entered search parameters.
 
-Vì vậy:
+Therefore:
 
-- Chỉ bật bind logging trong môi trường được kiểm soát.
-- Dùng **dữ liệu test giả lập** khi trình bày log.
-- Không bật TRACE toàn bộ trong production mà không có chính sách bảo mật.
-- Hạn chế thời gian lưu, quyền truy cập và mục đích sử dụng log.
-- Nếu cần theo dõi production, ưu tiên metric/trace đã **ẩn dữ liệu** hoặc summary không chứa tham số nhạy cảm.
+- Enable bind logging only in controlled environments.
+- Use **synthetic test data** when sharing logs.
+- Do not turn on blanket `TRACE` logging in production without a security policy.
+- Restrict log retention, access permissions, and usage scope.
+- When monitoring production, prefer **redacted/masked** metrics/traces or summaries free of sensitive parameter values.
 
-**Quan sát SQL phải đi cùng quản trị dữ liệu trong log.**
+**SQL observability must go hand in hand with log data governance.**
 
-## 6. Bật logging SQL với EclipseLink
+## 6. Enabling SQL logging with EclipseLink
 
-**EclipseLink** là một JPA provider khác. Cấu hình logging của EclipseLink **không giống Hibernate**.
+**EclipseLink** is another JPA provider. Its logging configuration **differs from Hibernate**.
 
-Ví dụ trong `persistence.xml`:
+Example in `persistence.xml`:
 
 ~~~xml
 <persistence-unit name="shopPU">
@@ -649,24 +649,24 @@ Ví dụ trong `persistence.xml`:
 </persistence-unit>
 ~~~
 
-Với cấu hình và logging adapter phù hợp, EclipseLink có thể ghi SQL và parameter values.
+With the appropriate configuration and logging adapter, EclipseLink can log SQL and parameter values.
 
-Lưu ý:
+Notes:
 
-- Thuộc tính `eclipselink.logging.*` là **extension của EclipseLink**, không phải thuộc tính portable của JPA.
-- Cơ chế format log, mức độ chi tiết và logger thực tế tùy phiên bản/cấu hình.
-- `eclipselink.logging.parameters=true` có rủi ro tiết lộ dữ liệu tương tự bind logging của Hibernate.
-- Không sao chép `logging.level.org.hibernate.SQL` vào ứng dụng chỉ dùng EclipseLink rồi kỳ vọng thấy SQL.
+- `eclipselink.logging.*` properties are **EclipseLink extensions**, not portable JPA properties.
+- Log formatting, verbosity, and actual logger routing vary by version and configuration.
+- `eclipselink.logging.parameters=true` carries the same data exposure risk as Hibernate bind logging.
+- Do not copy `logging.level.org.hibernate.SQL` into an EclipseLink-only application and expect to see SQL.
 
-### 6.1. JPA chuẩn có tùy chọn logging chung không?
+### 6.1. Does standard JPA define a universal logging property?
 
-Không có một thuộc tính `jakarta.persistence.show_sql` chuẩn áp dụng giống nhau cho mọi provider. Nếu dự án cần logging đồng nhất giữa các provider, có thể quan sát ở tầng **JDBC DataSource proxy** hoặc database logging thay vì phụ thuộc logger riêng của ORM.
+There is no standard `jakarta.persistence.show_sql` property behaving identically across all providers. If a project needs uniform logging across providers, observe at the **JDBC DataSource proxy** layer or via database logging rather than relying on ORM-specific loggers.
 
-Tuy nhiên một JDBC proxy cũng cần cấu hình phù hợp để không lặp log và không lưu dữ liệu nhạy cảm.
+Even then, a JDBC proxy must be configured carefully to avoid duplicate logging and leaking sensitive values.
 
-## 7. Phân biệt SQL template và bind parameter
+## 7. Distinguishing SQL templates from bind parameters
 
-Câu SQL chuẩn bị thực thi thường có placeholders:
+Prepared SQL statements typically contain placeholders:
 
 ~~~sql
 SELECT *
@@ -675,38 +675,38 @@ WHERE status = ?
   AND created_at >= ?;
 ~~~
 
-JDBC PreparedStatement bind giá trị riêng:
+The JDBC `PreparedStatement` binds values separately:
 
 ~~~text
 parameter 1: VARCHAR    -> "CONFIRMED"
 parameter 2: TIMESTAMP  -> 2026-10-01T00:00:00
 ~~~
 
-### 7.1. Vì sao chỉ xem SQL chưa đủ?
+### 7.1. Why looking at SQL alone is insufficient
 
-Nếu câu SQL là:
+If the SQL is:
 
 ~~~sql
 WHERE status = ?
 ~~~
 
-nhưng API trả dữ liệu không đúng, nguyên nhân có thể không nằm ở cấu trúc SQL mà ở giá trị bind:
+yet the API returns wrong data, the root cause may lie not in SQL structure but in the bound value:
 
 ~~~text
 Expected: CONFIRMED
 Actual:   CANCELLED
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Expected fromTime: 2026-10-01T00:00
 Actual fromTime:   2026-11-01T00:00
 ~~~
 
-Vì vậy cần đối chiếu **placeholder, vị trí, kiểu và giá trị tham số**.
+Hence, check **placeholders, parameter positions, types, and bound values**.
 
-### 7.2. Thứ tự tham số SQL không nhất thiết giống tên Criteria
+### 7.2. SQL parameter order does not necessarily match Criteria names
 
 Criteria:
 
@@ -715,97 +715,97 @@ ParameterExpression<OrderStatus> statusParam =
     cb.parameter(OrderStatus.class, "status");
 ~~~
 
-có tên `status` ở tầng JPA, nhưng JDBC có thể dùng tham số vị trí `1`, `2`, `3`. Provider có quyền tổ chức lại SQL/parameter bindings, ví dụ đưa điều kiện JOIN hoặc pagination vào vị trí khác.
+has the name `status` at the JPA layer, yet JDBC can use positional parameters `1`, `2`, `3`. The provider is free to reorganize SQL and parameter bindings, for instance putting JOIN conditions or pagination parameters in other positions.
 
-**Không giả định parameter SQL thứ 1 luôn ứng với tham số Criteria xuất hiện đầu tiên trong code Java.** Hãy xem log cùng statement cụ thể và binding order thực tế.
+**Never assume SQL parameter #1 always matches the first Criteria parameter appearing in Java code.** Inspect logs alongside the exact statement and actual binding order.
 
-### 7.3. Kiểu SQL có thể khác kiểu Java
+### 7.3. SQL types can differ from Java types
 
-Ví dụ:
+For example:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ~~~
 
-Trong Java, tham số có kiểu `OrderStatus`. Nhưng DB có thể nhận một chuỗi `VARCHAR` hoặc một kiểu enum vendor-specific tùy mapping.
+In Java, the parameter has type `OrderStatus`. However, the DB may receive a `VARCHAR` string or a vendor-specific enum type depending on the mapping.
 
-Ví dụ `LocalDateTime` có thể bind thành `TIMESTAMP`. Với `Instant` hoặc `OffsetDateTime`, xử lý time zone/JDBC type có thể khác tùy provider, driver và database.
+Similarly, `LocalDateTime` may bind as `TIMESTAMP`. With `Instant` or `OffsetDateTime`, time zone/JDBC type handling varies across providers, drivers, and databases.
 
-Một lỗi sai kiểu bind đôi khi chỉ xuất hiện khi kiểm tra SQL-level log hoặc khi database báo type mismatch. Không suy luận từ generic `ParameterExpression<T>` rằng kiểu SQL cuối cùng đã đúng tuyệt đối.
+A bind type mismatch sometimes surfaces only when examining SQL-level logs or when the database rejects a type mismatch. Do not assume from `ParameterExpression<T>` that the final SQL type is guaranteed to be right.
 
-## 8. Thời điểm chạy SQL: getResultList, auto flush và cache
+## 8. When SQL executes: `getResultList`, auto flush, and caches
 
-Một integration test có thể chạy:
+An integration test might run:
 
 ~~~java
 PurchaseOrder managed = em.find(PurchaseOrder.class, orderId);
 
-// Sửa managed entity.
+// Mutate managed entity.
 managed.changeStatus(OrderStatus.CONFIRMED);
 
-// Chạy Criteria SELECT.
+// Run Criteria SELECT.
 List<PurchaseOrder> rows =
     em.createQuery(criteriaQuery).getResultList();
 ~~~
 
-Nếu `FlushModeType.AUTO` được dùng, JPA provider có thể đồng bộ thay đổi pending trước SELECT để bảo đảm semantics truy vấn.
+With `FlushModeType.AUTO`, the JPA provider may synchronize pending changes before executing the SELECT to preserve query semantics.
 
-Log có thể là:
+The log may show:
 
 ~~~text
 UPDATE purchase_orders SET status = ? WHERE id = ?
 SELECT ... FROM purchase_orders WHERE status = ?
 ~~~
 
-Nếu chỉ hỏi “Criteria sinh ra SQL gì?”, cần phân biệt:
+When asking “What SQL does Criteria generate?”, distinguish:
 
-- `UPDATE` do **flush** của thay đổi managed trước query.
-- `SELECT` do **Criteria query**.
-- SELECT bổ sung do **fetching** association.
-- SQL schema/sequence hoặc SQL khác từ cùng transaction.
+- `UPDATE` triggered by **flushing** managed changes before the query.
+- `SELECT` produced by the **Criteria query**.
+- Extra `SELECT` statements caused by **association fetching**.
+- Schema/sequence SQL or unrelated SQL from the same transaction.
 
-### 8.1. Đừng đo truy vấn ngay sau bước ghi fixture mà không tách log
+### 8.1. Do not measure queries right after fixture writes without separating logs
 
-Nếu test:
+If a test runs:
 
 ~~~java
 em.persist(customer);
 em.persist(order);
 
-// Đo SQL ở đây.
+// Measure SQL here.
 List<PurchaseOrder> rows = em.createQuery(cq).getResultList();
 ~~~
 
-thì `SELECT` có thể đi kèm `INSERT` flush tự động. Khi cần đo riêng query SELECT:
+the `SELECT` may be accompanied by automatic `INSERT` flushes. When isolating the `SELECT` query measurement:
 
 ~~~java
 em.flush();
 em.clear();
 
-// Bắt đầu ghi nhận SQL ở đây.
+// Start recording SQL here.
 List<PurchaseOrder> rows = em.createQuery(cq).getResultList();
 ~~~
 
-`flush()` đồng bộ pending changes, `clear()` detach các managed entities trong context. Đây là thao tác phục vụ **phân tách phép đo trong môi trường test**; không có nghĩa production code nên luôn flush/clear trước mọi query.
+`flush()` pushes pending changes, and `clear()` detaches managed entities from the context. This is a technique for **isolating measurements in tests**; it does not mean production code should call flush/clear before every query.
 
-### 8.2. Persistence context cache không đồng nghĩa query cache
+### 8.2. Persistence context cache vs. query cache
 
-Khi `em.find(Entity.class, id)` và entity đã managed, JPA có thể trả entity từ first-level cache mà không SELECT mới. Nhưng một Criteria query dạng SELECT thường vẫn được thực thi theo semantics truy vấn; việc trả về managed instance cho cùng ID không đồng nghĩa query SELECT không chạy.
+When calling `em.find(Entity.class, id)` for an already-managed entity, JPA can return the entity from the first-level cache without issuing a new SELECT. However, a SELECT Criteria query usually still executes according to query semantics; returning managed instances for the same ID does not mean the SELECT query did not run.
 
-Một số provider có query cache hoặc second-level cache, làm quan sát số SQL phụ thuộc cấu hình. Nếu cần phép đo lặp lại được, phải biết:
+Some providers also support a query cache or second-level cache, making observed SQL counts dependent on configuration. For repeatable measurements, you must know:
 
-- Persistence context đã chứa những entity nào?
-- Query cache có bật không?
-- Second-level cache có bật không?
-- Dữ liệu test đã flush/commit chưa?
-- Có transaction khác đang ghi dữ liệu không?
+- Which entities are already in the persistence context?
+- Is the query cache enabled?
+- Is the second-level cache enabled?
+- Has test fixture data been flushed/committed?
+- Are other transactions concurrently modifying data?
 
-Không quy đổi “không thấy SQL” thành “Criteria không hoạt động” khi chưa kiểm tra cache và thời điểm thực thi.
+Do not equate “saw no SQL” with “Criteria is not running” before checking caches and execution timing.
 
-## 9. So sánh Criteria với JPQL tương đương
+## 9. Comparing Criteria against equivalent JPQL
 
-Một cách kiểm chứng hữu ích là viết một JPQL tương đương về mặt ngữ nghĩa:
+A useful verification technique is writing a semantically equivalent JPQL query:
 
 ~~~jpql
 SELECT o
@@ -817,9 +817,9 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ~~~
 
-Sau đó thực thi Criteria và JPQL với cùng tập tham số/dữ liệu, rồi so sánh **kết quả nghiệp vụ**.
+Then execute both Criteria and JPQL with the same parameters and dataset, and compare **business results**.
 
-Ví dụ JPQL:
+JPQL example:
 
 ~~~java
 List<PurchaseOrder> jpqlRows = em.createQuery(
@@ -841,11 +841,11 @@ List<PurchaseOrder> jpqlRows = em.createQuery(
 .getResultList();
 ~~~
 
-Đối chiếu:
+Comparison:
 
-| Tiêu chí | Criteria | JPQL |
+| Criterion | Criteria | JPQL |
 | --- | --- | --- |
-| Entity gốc | `Root<PurchaseOrder>` | `FROM PurchaseOrder o` |
+| Root entity | `Root<PurchaseOrder>` | `FROM PurchaseOrder o` |
 | Join | `root.join("customer")` | `JOIN o.customer c` |
 | Status | `cb.equal(...)` | `o.status = :status` |
 | Time | `cb.greaterThanOrEqualTo(...)` | `o.createdAt >= :fromTime` |
@@ -853,13 +853,13 @@ List<PurchaseOrder> jpqlRows = em.createQuery(
 | Sort | `orderBy(...)` | `ORDER BY ...` |
 | Pagination | `setMaxResults(...)` | `setMaxResults(...)` |
 
-Mục tiêu là xác nhận Criteria không vô tình bỏ một predicate, đảo điều kiện hoặc join sai association.
+The aim is to confirm Criteria did not accidentally omit a predicate, invert a condition, or join the wrong association.
 
-**Không yêu cầu hai query phải render ra SQL byte-for-byte giống nhau.** Provider có thể thay alias, sắp lại biểu thức, chọn join strategy tương đương hoặc đưa filter vào vị trí khác. Kết quả giống nhau cũng chưa chứng minh hiệu năng giống nhau.
+**Do not expect the two queries to render byte-for-byte identical SQL.** The provider may rename aliases, reorder expressions, choose an equivalent join strategy, or place filters differently. Returning identical rows also does not yet prove identical performance.
 
-## 10. JOIN: điểm rất dễ sinh SQL ngoài dự kiến
+## 10. JOIN: a frequent source of unexpected SQL
 
-### 10.1. INNER JOIN có thể loại các entity không có association
+### 10.1. `INNER JOIN` can drop entities lacking the association
 
 Criteria:
 
@@ -868,48 +868,48 @@ Join<PurchaseOrder, Customer> customer =
     root.join("customer", JoinType.INNER);
 ~~~
 
-Ý tưởng SQL:
+Logical SQL:
 
 ~~~sql
 FROM purchase_orders o
 INNER JOIN customers c ON c.id = o.customer_id
 ~~~
 
-Nếu quan hệ nullable, những order không có customer sẽ không xuất hiện trong kết quả.
+If the association is nullable, orders without a customer will not appear in the results.
 
-Trong model ví dụ `@ManyToOne(optional=false)` và FK `NOT NULL`, inner join phản ánh thiết kế domain. Nhưng với association tùy chọn, cần cân nhắc `LEFT JOIN`.
+In our example model, `@ManyToOne(optional=false)` and a `NOT NULL` FK reflect the domain constraint. With optional associations, however, consider `LEFT JOIN`.
 
-### 10.2. LEFT JOIN để giữ bản ghi cha khi không có con
+### 10.2. `LEFT JOIN` to retain parent rows without children
 
-Ví dụ nếu muốn lấy mọi order và dữ liệu customer tùy chọn:
+For example, to fetch all orders along with optional customer data:
 
 ~~~java
 Join<PurchaseOrder, Customer> customer =
     root.join("customer", JoinType.LEFT);
 ~~~
 
-SQL logic:
+Logical SQL:
 
 ~~~sql
 FROM purchase_orders o
 LEFT JOIN customers c ON c.id = o.customer_id
 ~~~
 
-Tuy nhiên, nếu đặt điều kiện bắt buộc trên cột customer trong `WHERE`:
+However, if you put a mandatory condition on a customer column in `WHERE`:
 
 ~~~java
 cb.equal(customer.get("email"), "a@example.com")
 ~~~
 
-thì các row không có customer vẫn bị loại do biểu thức so sánh với `NULL` không thỏa điều kiện. SQL có thể **có LEFT JOIN nhưng kết quả tương đương INNER JOIN đối với filter đó**.
+rows with no customer are still eliminated because comparing against `NULL` does not satisfy the predicate. The SQL may **say `LEFT JOIN` yet behave like `INNER JOIN` for that filter**.
 
-Vì vậy khi kiểm chứng SQL, không chỉ nhìn chữ `LEFT` mà phải đánh giá cả điều kiện ở `WHERE` và `ON`.
+When verifying SQL, do not stop at seeing the keyword `LEFT`; inspect conditions in both `WHERE` and `ON`.
 
-### 10.3. ON và WHERE không luôn tương đương với LEFT JOIN
+### 10.3. `ON` and `WHERE` are not equivalent with `LEFT JOIN`
 
-Ví dụ ứng dụng muốn mọi order, nhưng chỉ join customer có email hợp một điều kiện nào đó.
+Suppose the application wants all orders, while only joining customers whose email satisfies a condition.
 
-Criteria có thể đặt điều kiện trên `Join.on(...)`:
+Criteria can attach the predicate via `Join.on(...)`:
 
 ~~~java
 Join<PurchaseOrder, Customer> customer =
@@ -923,7 +923,7 @@ customer.on(
 );
 ~~~
 
-Ý tưởng SQL:
+Logical SQL:
 
 ~~~sql
 LEFT JOIN customers c
@@ -931,13 +931,13 @@ LEFT JOIN customers c
    AND LOWER(c.email) LIKE ?
 ~~~
 
-Khi đặt điều kiện vào `WHERE` thay vì `ON`, những order không khớp customer có thể biến mất. Đối với outer join, **vị trí đặt điều kiện là một phần của ngữ nghĩa**.
+Putting that predicate in `WHERE` instead of `ON` makes orders without matching customers disappear. With outer joins, **predicate placement is part of query semantics**.
 
-Kiểm chứng SQL phải xác nhận predicate nằm đúng chỗ nếu yêu cầu nghiệp vụ phụ thuộc vào việc giữ bản ghi gốc.
+SQL verification must confirm predicates sit in the right clause whenever retaining root rows matters to the business requirement.
 
-## 11. Join qua collection có thể nhân bản số dòng
+## 11. Joining across collections can multiply rows
 
-Giả sử một order có ba order lines. Criteria:
+Suppose an order has three order lines. Criteria:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -952,7 +952,7 @@ root.join("lines", JoinType.INNER);
 cq.select(root);
 ~~~
 
-SQL logic:
+Logical SQL:
 
 ~~~sql
 SELECT o.*
@@ -960,43 +960,43 @@ FROM purchase_orders o
 JOIN order_lines l ON l.order_id = o.id;
 ~~~
 
-Nếu `Order#1` có ba line, SQL có thể trả ba row cùng `o.id = 1`. Tùy query và provider, danh sách entity từ JPA có thể có duplicate hoặc provider có thể xử lý deduplication theo phiên bản/ngữ nghĩa.
+If `Order#1` has three lines, SQL can return three rows all having `o.id = 1`. Depending on the query and provider, the entity list returned by JPA may contain duplicates or be deduplicated by the provider depending on version/semantics.
 
-### 11.1. Dùng distinct khi yêu cầu root unique
+### 11.1. Use `distinct` when unique roots are required
 
 ~~~java
 cq.select(root).distinct(true);
 ~~~
 
-Có thể yêu cầu loại các kết quả root trùng lặp ở tầng JPA; SQL render có thể chứa `DISTINCT` hoặc provider thực hiện một phần ở bộ nhớ.
+This requests unique root results at the JPA level; rendered SQL may include `DISTINCT` or the provider may deduplicate in memory.
 
-Nhưng cần hiểu:
+Understand the trade-offs:
 
-- `distinct(true)` thay đổi semantics kết quả.
-- SQL `DISTINCT` có thể tốn sort/hash.
-- Khi fetch collection hoặc chọn nhiều cột, SQL `DISTINCT` không luôn xử lý đúng bài toán phân trang.
-- Không dùng distinct để che giấu một join sai đang tạo cardinality ngoài ý muốn.
+- `distinct(true)` changes result semantics.
+- SQL `DISTINCT` can incur sorting/hashing overhead.
+- With collection fetches or multi-column selections, SQL `DISTINCT` does not automatically solve pagination correctly.
+- Do not use `distinct` to hide a broken join creating unintended cardinality.
 
-### 11.2. Test phải kiểm tra cả số phần tử lẫn identity
+### 11.2. Tests must verify both element count and identity
 
-Ví dụ fixture:
+Example fixture:
 
 ~~~text
 Order #101 -> Line #1, #2, #3
 Order #102 -> Line #4
 ~~~
 
-Câu SQL join có thể trả bốn dòng. Nhưng nghiệp vụ muốn **hai đơn hàng**.
+The joined SQL can return four rows. Business logic wants **two orders**.
 
-Một phép kiểm chứng không nên chỉ viết:
+A verification check should not just assert:
 
 ~~~java
 assertFalse(orders.isEmpty());
 ~~~
 
-mà nên kiểm tra số ID duy nhất và danh sách ID theo kết quả mong muốn. Dù database thực thi SQL hợp lệ, query Criteria vẫn có thể sai semantics nếu nhận số phần tử không như yêu cầu.
+but verify the unique ID count and expected list of IDs. Even when the database runs valid SQL, the Criteria query can still have wrong semantics if it returns an unexpected number of elements.
 
-## 12. Join thông thường khác fetch join
+## 12. Regular join vs. fetch join
 
 Criteria:
 
@@ -1004,17 +1004,17 @@ Criteria:
 root.join("customer", JoinType.INNER);
 ~~~
 
-dùng association để lọc/join. Nó **không tự bảo đảm `root.getCustomer()` đã được eager-load** sau khi query trả kết quả.
+uses the association for joining/filtering. It **does not guarantee `root.getCustomer()` is eagerly loaded** once the query returns.
 
-Nếu service cần đọc customer ngay sau query, có thể chọn:
+If the service immediately reads `customer` after the query, you can choose:
 
 ~~~java
 root.fetch("customer", JoinType.INNER);
 ~~~
 
-Điều này thể hiện **fetch join**: provider được yêu cầu tải association trong quá trình truy vấn owner.
+This expresses a **fetch join**: the provider is asked to load the association while querying the owner.
 
-Một ví dụ truy vấn đơn:
+Single-entity fetch example:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1035,11 +1035,11 @@ PurchaseOrder result = em.createQuery(cq)
     .getSingleResult();
 ~~~
 
-Về SQL, provider thường có thể sinh join tới bảng `customers` và chọn thêm cột customer, nhưng cách thực hiện cụ thể có thể khác theo provider/fetch plan.
+In SQL, the provider can typically join `customers` and select customer columns, though exact mechanics depend on the provider and fetch plan.
 
-### 12.1. N+1 khi chỉ dùng join để lọc
+### 12.1. N+1 when joining solely for filtering
 
-Giả sử tìm 100 đơn hàng bằng Criteria, sau đó:
+Suppose you fetch 100 orders via Criteria, then loop:
 
 ~~~java
 for (PurchaseOrder order : orders) {
@@ -1047,9 +1047,9 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu `customer` là lazy và chưa được nạp, provider có thể phát thêm SELECT khi truy cập customer. Số câu SQL phụ thuộc số customer khác nhau, first-/second-level cache và batching; không khẳng định luôn chính xác 101 câu.
+If `customer` is lazy and unloaded, the provider can issue extra SELECT statements when accessing `customer`. The number of statements depends on distinct customers, first-/second-level caches, and batching; do not claim it is always strictly 101 queries.
 
-Điều cần quan sát:
+Watch for this pattern in logs:
 
 ~~~text
 SELECT orders...
@@ -1059,56 +1059,56 @@ SELECT customer WHERE id = ...
 ...
 ~~~
 
-Nếu SQL log có chuỗi SELECT lặp theo customer ID, cần đánh giá fetch strategy:
+If SQL logs show repeated SELECTs by customer ID, review the fetch strategy:
 
-- Fetch join customer khi màn hình cần dữ liệu customer.
-- DTO projection chọn trực tiếp email.
-- Entity graph.
-- Batch fetching theo khả năng provider.
-- Đổi cách truy vấn hoặc dữ liệu trả về.
+- Fetch join `customer` when the view needs customer data.
+- Use a DTO projection selecting email directly.
+- Use an entity graph.
+- Use batch fetching as supported by the provider.
+- Redesign the query or returned payload.
 
-### 12.2. Collection fetch join và pagination là vùng rủi ro
+### 12.2. Collection fetch joins and pagination are a risky area
 
-Ví dụ:
+For example:
 
 ~~~java
 root.fetch("lines", JoinType.LEFT);
 query.setMaxResults(20);
 ~~~
 
-Một order có nhiều lines sẽ tạo nhiều SQL rows. Phân trang 20 **dòng SQL** không tương đương phân trang 20 **entity Order**.
+One order with many lines generates multiple SQL rows. Limiting to 20 **SQL rows** is not equivalent to paginating 20 **Order entities**.
 
-Một số provider có thể:
+Providers may:
 
-- Không áp dụng pagination tại SQL như bạn kỳ vọng.
-- Phân trang ở bộ nhớ sau khi lấy nhiều hàng.
-- Phát cảnh báo hoặc lỗi tùy cấu hình.
-- Thực hiện các kỹ thuật khác để bảo toàn semantics.
+- Not apply SQL pagination the way you expected.
+- Paginate in memory after fetching many rows.
+- Emit warnings or throw errors depending on configuration.
+- Apply alternative techniques to preserve semantics.
 
-Khi kiểm chứng SQL Criteria có fetch collection, cần xem **LIMIT/OFFSET có thực sự giới hạn rows ở database không**, lượng dữ liệu được đọc và số lượng root entity trả về.
+When verifying Criteria SQL with a collection fetch, inspect whether **`LIMIT/OFFSET` actually caps rows at the database**, how much data is read, and how many root entities come back.
 
-Nếu cần phân trang parent có collection, thường dùng:
+When paginating parents with collections, common patterns include:
 
-1. Query ID của parent theo filter/sort, có pagination.
-2. Query parent cùng dữ liệu cần thiết theo tập ID đó.
-3. Ghép lại thứ tự ở tầng ứng dụng nếu cần.
-4. Hoặc dùng projection theo use case thay cho fetch toàn bộ collection.
+1. Query parent IDs with filters, sorting, and pagination.
+2. Query parents along with needed associations for those IDs.
+3. Re-establish ordering in the application layer if necessary.
+4. Or use use-case-specific projections instead of fetching entire collections.
 
-Không nên sửa bằng `distinct(true)` và mặc nhiên kết luận đã giải quyết mọi vấn đề pagination.
+Do not slap on `distinct(true)` and assume all pagination problems are solved.
 
-## 13. ORDER BY và tính ổn định của phân trang
+## 13. `ORDER BY` and pagination stability
 
-Nếu query chỉ sắp:
+If a query sorts only by:
 
 ~~~java
 cq.orderBy(cb.desc(root.get("createdAt")));
 ~~~
 
-hai order có thể có cùng `createdAt`. Database có quyền trả chúng theo thứ tự bất kỳ nếu không có tiêu chí phân biệt.
+two orders can share the exact same `createdAt`. The database may return them in arbitrary order without a tie-breaker.
 
-Khi dùng `setFirstResult` / `setMaxResults`, sự bất định đó có thể khiến một entity xuất hiện ở hai trang hoặc bị bỏ qua giữa các lần truy vấn, ngay cả khi dữ liệu không đổi.
+With `setFirstResult` / `setMaxResults`, that nondeterminism can cause an entity to appear on two pages or get skipped between requests, even when underlying data has not changed.
 
-Nên bổ sung tiêu chí unique:
+Add a unique tie-breaker:
 
 ~~~java
 cq.orderBy(
@@ -1117,45 +1117,45 @@ cq.orderBy(
 );
 ~~~
 
-SQL cần được kiểm chứng là có **đúng hai điều kiện ORDER BY**.
+Verify in SQL that **both `ORDER BY` terms are present**.
 
-### 13.1. LIMIT/OFFSET được render theo dialect
+### 13.1. `LIMIT/OFFSET` is rendered per dialect
 
-JPQL/Criteria không bắt người viết dùng cú pháp phân trang cụ thể của SQL. Tầng JPA:
+JPQL/Criteria do not tie you to a single SQL pagination syntax. At the JPA layer:
 
 ~~~java
 query.setFirstResult(40);
 query.setMaxResults(20);
 ~~~
 
-có thể trở thành:
+can render as:
 
 ~~~sql
 LIMIT ? OFFSET ?
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
 ~~~
 
-hoặc một dạng khác. Điều cần xác nhận là **kết quả đúng trang** và **pagination được đẩy xuống DB khi phù hợp**, không phải câu SQL chứa đúng chữ `LIMIT`.
+or another syntax. Confirm that the **right page of results is returned** and **pagination is pushed down to the DB when appropriate**, rather than asserting literally for the keyword `LIMIT`.
 
-### 13.2. Phân trang offset vẫn có giới hạn
+### 13.2. Offset pagination still has inherent limits
 
-Ngay cả khi SQL đúng, nếu người dùng xem trang 1 rồi dữ liệu mới được chèn trước khi xem trang 2, offset pagination có thể trả item lặp/thiếu giữa các request.
+Even with valid SQL, if a user views page 1 and new records are inserted before page 2 is fetched, offset pagination can still return duplicates or skip rows across requests.
 
-Đó là vấn đề snapshot/transaction và chiến lược pagination, không phải lỗi cú pháp Criteria. Với luồng dữ liệu lớn và thường xuyên thay đổi, cân nhắc **keyset pagination** theo cặp khóa sort phù hợp.
+That is a snapshot/transaction and pagination-strategy issue, not a Criteria syntax bug. For large, rapidly changing datasets, consider **keyset pagination** over an appropriate sort key pair.
 
-## 14. Kiểm chứng Criteria COUNT
+## 14. Verifying Criteria `COUNT` queries
 
-Một API phân trang thường có hai query:
+A paginated API typically runs two queries:
 
-1. Query dữ liệu theo filter, sort và limit.
-2. Query COUNT theo **cùng điều kiện nghiệp vụ**, nhưng không nhất thiết join/fetch giống hệt.
+1. A data query with filters, sorting, and limit.
+2. A COUNT query with the **same business filters**, though not necessarily identical joins or fetches.
 
-Ví dụ:
+Example:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1185,7 +1185,7 @@ Long count = em.createQuery(cq)
     .getSingleResult();
 ~~~
 
-SQL thường có dạng:
+Typical SQL shape:
 
 ~~~sql
 SELECT COUNT(o.id)
@@ -1195,29 +1195,29 @@ WHERE o.status = ?
   AND LOWER(c.email) LIKE ?;
 ~~~
 
-Đây là minh họa. Provider có thể dùng `COUNT(*)` hoặc hình thức khác có cùng semantics.
+This is illustrative; the provider might emit `COUNT(*)` or another form with equivalent semantics.
 
-### 14.1. Khi count bị nhân lên bởi collection join
+### 14.1. When counts get inflated by collection joins
 
-Nếu đếm orders nhưng join `order.lines`, mỗi order có nhiều lines có thể xuất hiện nhiều lần:
+If you count orders while joining `order.lines`, an order with multiple lines can appear multiple times:
 
 ~~~java
 cq.select(cb.count(order));
 ~~~
 
-Khi nghiệp vụ cần đếm **số order duy nhất**, cân nhắc:
+When the business wants the count of **unique orders**, consider:
 
 ~~~java
 cq.select(cb.countDistinct(order));
 ~~~
 
-Hoặc thiết kế lại query để dùng `EXISTS` khi phù hợp, tránh join làm nhân row.
+Or redesign the query to use `EXISTS` when appropriate, avoiding row-multiplying joins altogether.
 
-Ví dụ yêu cầu “đếm đơn có ít nhất một dòng sản phẩm X” thường có thể diễn đạt theo subquery `EXISTS` để không nhân số order.
+For example, “count orders containing at least one line for product X” can often be written with an `EXISTS` subquery so order rows are never multiplied.
 
-### 14.2. Data query và count query phải cùng filter
+### 14.2. Data query and count query must share the same filters
 
-Nếu data query có:
+If the data query has:
 
 ~~~text
 status = CONFIRMED
@@ -1225,17 +1225,17 @@ createdAt >= fromTime
 customer.email LIKE prefix
 ~~~
 
-nhưng count query chỉ có:
+while the count query only checks:
 
 ~~~text
 status = CONFIRMED
 ~~~
 
-thì số trang trả về sẽ sai mặc dù **cả hai SQL đều hợp lệ**.
+the reported page count will be wrong even though **both SQL queries are individually valid**.
 
-Đừng chỉ đối chiếu số query; hãy đối chiếu **tập predicate** và semantics count.
+Do not just count query executions; verify that **predicate sets** and count semantics match.
 
-## 15. SELECT entity khác SELECT DTO/projection
+## 15. Selecting entities vs. selecting DTO/projections
 
 Criteria:
 
@@ -1243,9 +1243,9 @@ Criteria:
 cq.select(root);
 ~~~
 
-yêu cầu provider materialize entity `PurchaseOrder`. SQL có thể cần các cột được mapping để tạo entity và theo dõi managed state.
+instructs the provider to materialize `PurchaseOrder` entities. SQL may need all mapped columns to construct entities and track managed state.
 
-Nếu màn hình chỉ cần ID, ngày tạo và số tiền, có thể dùng DTO projection:
+If a UI view only needs ID, creation timestamp, and amount, use a DTO projection:
 
 ~~~java
 public record OrderPreview(
@@ -1275,24 +1275,24 @@ cq.select(
 );
 ~~~
 
-SQL có thể chỉ cần:
+The SQL may only need:
 
 ~~~sql
 SELECT o.id, o.created_at, o.total_amount
 FROM purchase_orders o;
 ~~~
 
-Một query trả nhiều entity có thể bị chi phí materialization và fetch khác với query chỉ trả DTO, ngay cả khi số hàng giống nhau.
+A query returning full entities can incur different materialization and fetch costs compared to a DTO query, even for the exact same row count.
 
-### 15.1. Đọc SQL để xác nhận projection hiệu quả
+### 15.1. Read SQL to confirm projection efficiency
 
-Khi dùng `cb.construct(...)`, xem SQL có chọn đúng số cột cần thiết hay không. Đừng dùng `SELECT entity` rồi map sang DTO trong Java nếu lượng dữ liệu thừa quá lớn và query có thể projection trực tiếp.
+When using `cb.construct(...)`, check whether the SQL selects only the needed columns. Avoid `SELECT entity` followed by mapping in Java when extra column volume is large and a direct projection works.
 
-Tuy nhiên, DTO không được quản lý bởi JPA, không được dirty checking. Nó phù hợp cho đọc dữ liệu và trả API, không phải thay thế mọi managed entity khi cập nhật domain.
+However, DTOs are unmanaged by JPA and receive no dirty checking. They fit read/API responses rather than domain update workflows.
 
-### 15.2. Tuple và Object[] cần chú ý kiểu dữ liệu
+### 15.2. Watch types with `Tuple` and `Object[]`
 
-Một Criteria multi-select có thể trả `Tuple` hoặc `Object[]`:
+A multi-select Criteria query can return `Tuple` or `Object[]`:
 
 ~~~java
 CriteriaQuery<jakarta.persistence.Tuple> cq =
@@ -1309,13 +1309,13 @@ List<jakarta.persistence.Tuple> rows =
     em.createQuery(cq).getResultList();
 ~~~
 
-Nếu SQL trả kết quả đúng mà Java ném lỗi cast, cần xem **projection type/result mapping**, không phải chỉ xem WHERE.
+If the SQL returns the right data yet Java throws a cast error, inspect **projection types and result mapping**, not just `WHERE`.
 
-Các alias trong `Tuple` là alias logic của selection, không nhất thiết trùng tên SQL alias do provider sinh. Không dựa vào SQL alias nội bộ để đọc `Tuple` nếu đã dùng alias JPA rõ ràng.
+Aliases on `Tuple` are logical selection aliases and do not necessarily match SQL column aliases generated by the provider. Never rely on internal SQL aliases when reading `Tuple` values if explicit JPA aliases are defined.
 
-## 16. Dùng SQL logging để phát hiện flush ngoài dự kiến
+## 16. Using SQL logging to detect unexpected flushes
 
-Một transaction thay đổi managed entity rồi chạy Criteria SELECT:
+A transaction modifies a managed entity and then executes a Criteria SELECT:
 
 ~~~java
 em.getTransaction().begin();
@@ -1323,7 +1323,7 @@ em.getTransaction().begin();
 PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId);
 
-// Giả sử PurchaseOrder có setter/method cập nhật trạng thái.
+// Assume PurchaseOrder has a setter/method updating status.
 order.confirm();
 
 List<PurchaseOrder> matches =
@@ -1332,7 +1332,7 @@ List<PurchaseOrder> matches =
 em.getTransaction().commit();
 ~~~
 
-Với `FlushModeType.AUTO`, provider có thể phải làm thay đổi pending xuất hiện phù hợp trong kết quả SELECT. Vì thế log có thể là:
+Under `FlushModeType.AUTO`, the provider may ensure pending changes are visible to the SELECT query. Logs may therefore show:
 
 ~~~text
 SELECT ... FROM purchase_orders WHERE id = ?
@@ -1341,35 +1341,35 @@ SELECT ... FROM purchase_orders WHERE status = ?
 COMMIT
 ~~~
 
-Trong một bài đo, nếu bạn đếm ba SQL và kết luận “một Criteria tạo ba SELECT”, bạn đã trộn tác vụ:
+If during a measurement you count three SQL statements and conclude “a single Criteria query generates three statements,” you conflated separate operations:
 
-- `find` ban đầu có thể tạo SELECT.
-- Flush trước query có thể tạo UPDATE.
-- Criteria cuối cùng tạo SELECT.
+- The initial `find` can issue a SELECT.
+- Pre-query flush can issue an UPDATE.
+- The final Criteria query issues a SELECT.
 
-Hãy **tách phạm vi đo**, dùng fixture được chuẩn bị trước và giữ trạng thái context biết trước.
+**Isolate the measurement scope**, use pre-prepared fixtures, and maintain known persistence context state.
 
-### 16.1. FlushModeType.COMMIT không phải công cụ bỏ qua tính nhất quán
+### 16.1. `FlushModeType.COMMIT` is not a tool to skip consistency
 
-Có thể cấu hình:
+You can configure:
 
 ~~~java
 em.setFlushMode(jakarta.persistence.FlushModeType.COMMIT);
 ~~~
 
-Nhưng ngữ nghĩa kết quả query khi có pending changes trước commit có thể không được xác định đồng nhất như chế độ AUTO. Không đặt `COMMIT` chỉ để làm log “ít SQL hơn” nếu nghiệp vụ cần query nhìn thấy những thay đổi đang chờ.
+However, query semantics with uncommitted pending changes may not match `AUTO` mode. Do not switch to `COMMIT` merely to make logs look “fewer SQLs” if business logic expects queries to see pending changes.
 
-### 16.2. Native query và Criteria có thể cùng dùng transaction
+### 16.2. Native queries and Criteria may share a transaction
 
-Một transaction có thể chạy Criteria SELECT, native SQL và thao tác entity. Khi theo dõi SQL, cần phân biệt nguồn nào sinh statement nào; nếu có mã gọi native query ở giữa, đừng gán SQL của nó cho Criteria.
+One transaction might run Criteria SELECTs, native SQL, and entity operations. When tracing SQL, trace which caller emitted which statement; if native SQL runs in between, do not attribute its SQL to Criteria.
 
-Dùng correlation ID/span theo request và đặt marker trước/sau đoạn thực thi có thể giúp tách luồng trong log.
+Correlation IDs/spans per request and clear markers before/after execution blocks help separate streams in logs.
 
-## 17. Kiểm chứng ở tầng JDBC bằng DataSource proxy
+## 17. Verifying at the JDBC layer with a DataSource proxy
 
-Nếu cần log SQL của cả Hibernate/EclipseLink/JDBC trực tiếp, có thể dùng một **DataSource proxy** hoặc driver wrapper thích hợp.
+If you need SQL logging across Hibernate, EclipseLink, and direct JDBC, you can use an appropriate **DataSource proxy** or driver wrapper.
 
-Ý tưởng:
+Concept:
 
 ~~~text
 Application
@@ -1377,39 +1377,39 @@ Application
 EntityManager / ORM
     |
 JDBC DataSource proxy
-    |     +-- Ghi statement count
-    |     +-- Thời gian thực thi
+    |     +-- Record statement count
+    |     +-- Execution duration
     |     +-- SQL template
-    |     +-- Bind parameters nếu được phép
+    |     +-- Bind parameters if permitted
     v
 JDBC driver
     |
 Database
 ~~~
 
-Ví dụ các thư viện trong hệ sinh thái Java có thể làm việc này là P6Spy hoặc datasource-proxy (phụ thuộc phiên bản và cấu hình). Đây là công cụ **ngoài JPA chuẩn**, không nên giả định ứng dụng nào cũng đã có.
+Libraries in the Java ecosystem that do this include P6Spy or datasource-proxy (depending on versions and setup). These are **external to standard JPA**, so never assume every application includes them.
 
-Ưu điểm:
+Advantages:
 
-- Quan sát ở ranh giới JDBC nên không phụ thuộc tên logger của provider.
-- Có thể ghi cả SQL do code JDBC khác phát sinh.
-- Có thể lấy thời gian/statement count hoặc kiểm tra truy vấn trong test.
+- Observes at the JDBC boundary, independent of provider-specific logger names.
+- Captures SQL generated by direct JDBC code as well.
+- Supports statement timing/counting or test assertions.
 
-Giới hạn:
+Limitations:
 
-- Không phải lúc nào cũng hiển thị **server-side execution plan**.
-- Một số SQL từ stored procedures hoặc driver-level batching có biểu diễn khác.
-- Cấu hình logging có thể tác động latency, memory và volume.
-- Parameter logging có thể làm lộ dữ liệu nhạy cảm.
-- Không thay thế database profiling khi cần hiểu index và IO.
+- Does not always expose **server-side execution plans**.
+- Stored procedures or driver-level batching may look different.
+- Excessive logging adds latency, memory overhead, and log volume.
+- Parameter logging can leak sensitive data.
+- Does not replace database profiling when inspecting indexes and I/O.
 
-Nếu chỉ cần xác nhận một câu Criteria sinh SQL đúng trong development, logging provider thường đủ. Nếu cần theo dõi **mọi câu SQL trong test** hoặc metric cross-provider, DataSource proxy có thể phù hợp hơn.
+If you just need to check SQL for one Criteria query in development, provider logging is usually sufficient. If you need to track **all SQL in tests** or gather cross-provider metrics, a DataSource proxy may fit better.
 
-## 18. Hibernate StatementInspector: chặn điểm phát SQL để kiểm chứng
+## 18. Hibernate `StatementInspector`: intercepting SQL for verification
 
-Hibernate hỗ trợ interface **`org.hibernate.resource.jdbc.spi.StatementInspector`**. Đây là API **riêng của Hibernate**, không thuộc Jakarta Persistence.
+Hibernate provides **`org.hibernate.resource.jdbc.spi.StatementInspector`**. This is a **Hibernate-specific API**, not part of Jakarta Persistence.
 
-Một inspector đơn giản:
+A simple inspector:
 
 ~~~java
 package com.example.shop.testutil;
@@ -1440,33 +1440,33 @@ public final class RecordingSqlInspector implements StatementInspector {
 }
 ~~~
 
-Quan trọng:
+Key details:
 
-- `inspect(String sql)` được Hibernate gọi khi chuẩn bị statement trong cơ chế phù hợp.
-- Giá trị trả về có thể dùng để thay SQL; trong ví dụ **trả nguyên `sql`** để tránh biến đổi hành vi.
-- Queue lưu SQL template; **không lưu bind values**.
-- Queue tĩnh chỉ được dùng ở đây cho **test chạy tuần tự hoặc có cách cô lập rõ ràng**. Test song song có thể trộn SQL của nhiều request/transaction.
-- Không lưu vô hạn mọi SQL trong production bằng một static queue.
+- `inspect(String sql)` is invoked by Hibernate when preparing statements in supported paths.
+- Returning a different string rewrites SQL; here it **returns `sql` unchanged** to avoid altering behavior.
+- The queue stores SQL templates; **it does not capture bind values**.
+- A static queue should only be used here for **sequential tests or tests with explicit isolation**. Parallel tests will mix SQL across requests/transactions.
+- Never retain unbounded SQL statements in a static queue in production.
 
-### 18.1. Đăng ký Inspector
+### 18.1. Registering the Inspector
 
-Với Hibernate, có thể cấu hình:
+With Hibernate, configure:
 
 ~~~properties
 hibernate.session_factory.statement_inspector=com.example.shop.testutil.RecordingSqlInspector
 ~~~
 
-Ví dụ Spring Boot khi property được chuyển xuống Hibernate:
+In Spring Boot when forwarded to Hibernate:
 
 ~~~properties
 spring.jpa.properties.hibernate.session_factory.statement_inspector=com.example.shop.testutil.RecordingSqlInspector
 ~~~
 
-Cơ chế cấu hình có thể thay đổi theo cách khởi tạo `SessionFactory` và phiên bản Hibernate; kiểm tra môi trường thực tế. Một ứng dụng có thể đăng ký inspector instance thay vì class name trong cấu hình programmatic.
+Configuration keys can vary by `SessionFactory` bootstrap style and Hibernate version; verify in your actual environment. Applications can also register an inspector instance rather than a class name in programmatic setup.
 
-### 18.2. Dùng inspector để quan sát SQL phát ra
+### 18.2. Using the inspector to observe emitted SQL
 
-Trong test đã có fixture:
+In a test with an already-prepared fixture:
 
 ~~~java
 em.flush();
@@ -1474,7 +1474,7 @@ em.clear();
 
 RecordingSqlInspector.clear();
 
-// Thực thi Criteria query được quan tâm.
+// Execute the Criteria query under test.
 List<PurchaseOrder> rows =
     em.createQuery(criteriaQuery).getResultList();
 
@@ -1482,11 +1482,11 @@ List<String> sqlStatements =
     RecordingSqlInspector.snapshot();
 ~~~
 
-Cần đọc các câu SQL đã capture, xác định câu nào thuộc Criteria và câu nào là secondary fetch. `StatementInspector` không tự gắn nhãn “SQL này từ Criteria X” nếu nhiều query chạy cùng lúc.
+Inspect the captured SQL statements to separate the main Criteria statement from secondary fetches. `StatementInspector` does not automatically tag “this SQL came from Criteria X” when multiple queries run.
 
-### 18.3. Không kiểm chứng bằng so khớp nguyên chuỗi SQL
+### 18.3. Do not verify by exact full SQL string matching
 
-Một assertion kiểu:
+An assertion like:
 
 ~~~java
 assertEquals(
@@ -1495,18 +1495,18 @@ assertEquals(
 );
 ~~~
 
-rất dễ hỏng khi:
+breaks easily whenever you:
 
-- Nâng cấp Hibernate.
-- Chuyển PostgreSQL sang MySQL.
-- Đổi naming strategy.
-- Provider đổi alias hoặc whitespace.
-- Dialect thay cú pháp phân trang.
-- Thêm column mapping hoặc điều kiện đa tenant.
+- Upgrade Hibernate.
+- Switch from PostgreSQL to MySQL.
+- Change naming strategies.
+- Experience provider changes in aliases or whitespace.
+- Encounter dialect changes in pagination syntax.
+- Add column mappings or multi-tenant filters.
 
-Nếu mục tiêu test là **kết quả nghiệp vụ**, assert trên kết quả. Nếu mục tiêu test là **hình dạng SQL**, assert thuộc tính bền vững hơn như **có một JOIN cần thiết**, **không xuất hiện truy vấn N+1**, hoặc **không SELECT toàn bộ bảng con** khi không cần.
+If the test goal is **business correctness**, assert on returned results. If the test goal is **SQL shape**, assert durable invariants such as **presence of a required JOIN**, **absence of N+1 queries**, or **not selecting unnecessary child tables**.
 
-Ví dụ assertion định hướng trong test đơn luồng:
+Example directional assertion in a single-threaded test:
 
 ~~~java
 boolean hasOrderQuery = RecordingSqlInspector.snapshot()
@@ -1520,11 +1520,11 @@ org.junit.jupiter.api.Assertions.assertTrue(
 );
 ~~~
 
-Test này **chưa đủ** để chứng minh filter, pagination và bind đúng. Nó chỉ minh họa cách quan sát SQL bằng inspector. Kết luận có độ tin cậy cao cần kết hợp SQL shape, bind values và **assertion dữ liệu đầu ra**.
+This test alone is **not enough** to prove filters, pagination, and bindings are correct. It merely demonstrates capturing SQL with an inspector. High-confidence verification combines SQL shape, bind checks, and **assertions on output data**.
 
-## 19. Hibernate Statistics: đo số statement và truy vấn
+## 19. Hibernate Statistics: counting statements and queries
 
-Hibernate còn có API statistics:
+Hibernate also provides a statistics API:
 
 ~~~java
 org.hibernate.SessionFactory sessionFactory =
@@ -1543,47 +1543,47 @@ long preparedStatements =
     statistics.getPrepareStatementCount();
 ~~~
 
-Một số ý nghĩa:
+Important details:
 
-- `getPrepareStatementCount()` cung cấp số lượng prepared statements được ghi nhận theo thống kê của Hibernate.
-- Statistics có thể đếm theo **SessionFactory**, không tự động cô lập theo request.
-- Query cache, batch, fetch strategy và các thao tác cùng thời điểm có thể ảnh hưởng số liệu.
-- `statistics.clear()` đặt lại số đếm thống kê, không xóa database hay persistence context.
-- Cần bật thống kê đúng cách; tắt/bật trong production phải cân nhắc overhead.
+- `getPrepareStatementCount()` reports the number of prepared statements recorded by Hibernate statistics.
+- Statistics track across the **`SessionFactory`**, not automatically isolated per request.
+- Query cache, batching, fetch strategies, and concurrent operations affect the numbers.
+- `statistics.clear()` resets statistics counters; it does not clear the database or persistence context.
+- Statistics must be enabled properly; enabling/disabling in production requires assessing overhead.
 
-**Đây là Hibernate-specific API**, không chạy nguyên xi trên EclipseLink. Với test yêu cầu di chuyển giữa provider, nên dùng một công cụ thống kê ở tầng JDBC hoặc abstraction riêng.
+**This is a Hibernate-specific API** and will not run unchanged on EclipseLink. For provider-portable tests, use a JDBC-layer counter or dedicated test abstraction.
 
-### 19.1. Kiểm tra N+1 bằng số statement
+### 19.1. Checking for N+1 using statement counts
 
-Ví dụ một test kiểm tra việc tải 20 orders cùng customer:
+For a test loading 20 orders along with customers:
 
 ~~~text
-Trường hợp A: Criteria lấy order, lặp getCustomer()
+Case A: Criteria fetches orders, loop calls getCustomer()
     SELECT orders
     SELECT customer #1
     SELECT customer #2
     ...
-Trường hợp B: Criteria fetch join customer
+Case B: Criteria fetch-joins customer
     SELECT orders JOIN customer
 ~~~
 
-Một test có thể ghi nhận statement count sau mỗi phương án và so sánh, nhưng **không áp đặt số đúng tuyệt đối** nếu first-level cache, batch fetching hoặc cùng customer được tái sử dụng.
+A test can record statement counts for each approach and compare them, while **avoiding brittle exact-number assertions** when first-level cache, batch fetching, or shared customers apply.
 
-Mục tiêu test là ràng buộc đặc tính hiệu năng quan trọng: truy vấn không tăng gần tuyến tính số SQL theo số entity. Nếu muốn giới hạn cứng, cần fixture và cấu hình cache/fetch được kiểm soát.
+The goal is enforcing a vital performance invariant: statement count must not scale linearly with entity count. If strict upper bounds are desired, tightly control fixtures, caches, and fetch settings.
 
-## 20. Một kịch bản integration test có thể tái hiện
+## 20. A reproducible integration test scenario
 
-Để kiểm chứng Criteria có độ tin cậy, cần **dữ liệu đầu vào được xác định** và **kết quả mong đợi**.
+Reliable Criteria verification needs **deterministic test inputs** and **expected outputs**.
 
-Giả sử fixture:
+Suppose the fixture contains:
 
-| ID logic | Email khách hàng | Status | createdAt | Mong muốn |
+| Logical ID | Customer email | Status | createdAt | Expected |
 | --- | --- | --- | --- | --- |
-| A | `hana@example.com` | CONFIRMED | 2026-10-03 09:00 | Có |
-| B | `hana@example.com` | DRAFT | 2026-10-04 10:00 | Không |
-| C | `huy@example.com` | CONFIRMED | 2026-10-05 11:00 | Không |
-| D | `hana@example.com` | CONFIRMED | 2026-09-30 23:59 | Không |
-| E | `hana@example.com` | CONFIRMED | 2026-10-06 08:00 | Có |
+| A | `hana@example.com` | CONFIRMED | 2026-10-03 09:00 | Yes |
+| B | `hana@example.com` | DRAFT | 2026-10-04 10:00 | No |
+| C | `huy@example.com` | CONFIRMED | 2026-10-05 11:00 | No |
+| D | `hana@example.com` | CONFIRMED | 2026-09-30 23:59 | No |
+| E | `hana@example.com` | CONFIRMED | 2026-10-06 08:00 | Yes |
 
 Query:
 
@@ -1596,27 +1596,27 @@ offset = 0
 limit = 10
 ~~~
 
-Kết quả đúng theo business:
+Expected business output:
 
 ~~~text
 E
 A
 ~~~
 
-### 20.1. Tách arrange và act
+### 20.1. Separating arrange and act
 
-Trong integration test:
+In an integration test:
 
 ~~~java
-// Arrange: chuẩn bị fixture theo transaction hợp lệ.
-// Persist Customer và PurchaseOrder có dữ liệu kiểm chứng.
-// Commit hoặc flush dữ liệu, theo test fixture strategy.
+// Arrange: set up fixture in an appropriate transaction.
+// Persist Customer and PurchaseOrder test records.
+// Commit or flush data per test fixture strategy.
 
-// Tách context của bước chuẩn bị khỏi bước đo.
+// Separate setup context from measurement step.
 em.flush();
 em.clear();
 
-// Act: bắt đầu vùng quan sát SQL ở đây.
+// Act: begin SQL observation here.
 RecordingSqlInspector.clear();
 
 List<PurchaseOrder> result =
@@ -1628,14 +1628,14 @@ List<PurchaseOrder> result =
         10
     );
 
-// Assert: business result, sau đó đối chiếu SQL.
+// Assert: business result first, then verify SQL.
 ~~~
 
-Nếu test đã dùng transaction fixture riêng được commit và query bằng EntityManager khác, không gọi `em.flush()` ngoài transaction phù hợp. Quy trình cụ thể phụ thuộc test framework và mô hình persistence unit.
+If the test commits fixture setup in a separate transaction and queries through a fresh `EntityManager`, do not call `em.flush()` outside an active transaction. Exact setup depends on the test framework and persistence unit configuration.
 
-### 20.2. Assertion dữ liệu đầu ra là nền tảng
+### 20.2. Output data assertions are the foundation
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 List<String> codes = result.stream()
@@ -1648,38 +1648,38 @@ org.junit.jupiter.api.Assertions.assertEquals(
 );
 ~~~
 
-Để ví dụ compile, entity thực tế phải có `orderCode` và getter như trong fixture. Nếu model đang dùng ID/field khác, assert theo identifier đã định nghĩa trong domain. **Đây là minh họa cách kiểm chứng result**, không phải code test đã được chạy trong bài.
+For this snippet to compile, the actual entity must define `orderCode` and its getter matching the fixture. If your model uses IDs or another field, assert on the identifier defined in your domain. **This illustrates result verification**, not compiled test code executed in this lesson.
 
-Không nên chỉ assert `result.size() == 2` nếu kết quả có thể chứa nhầm hai bản ghi khác.
+Do not merely assert `result.size() == 2` if two wrong records could slip in.
 
-### 20.3. Assertion SQL riêng biệt
+### 20.3. Separate SQL assertions
 
-Có thể kiểm tra các dấu hiệu như:
+Check structural indicators such as:
 
-- Statement SELECT chính chạm bảng `purchase_orders`.
-- Có JOIN tới `customers` do filter email.
-- Có điều kiện tương ứng `status` và `created_at`.
-- Không có SELECT lặp không cần thiết khi đọc customer.
-- Có phương thức phân trang tương thích dialect.
+- Main `SELECT` touches `purchase_orders`.
+- `JOIN` to `customers` is present for the email filter.
+- Predicates correspond to `status` and `created_at`.
+- No redundant repeated `SELECT` statements fire when reading customers.
+- Dialect-appropriate pagination is applied.
 
-Đừng để assertion dạng “contains string” quá lỏng trở thành chứng cứ duy nhất. Một query thiếu điều kiện vẫn có thể chứa tên bảng và từ `JOIN`, nhưng trả dữ liệu sai.
+Do not let loose `contains("...")` checks serve as the sole proof. A query missing a filter can still contain the table name and `JOIN` while returning incorrect rows.
 
-### 20.4. Tránh test chạy đồng thời làm nhiễu SQL capture
+### 20.4. Avoid parallel test interference during SQL capture
 
-Nếu dùng `RecordingSqlInspector` với queue tĩnh, SQL từ test khác có thể xuất hiện giữa các phép đo. Với suite lớn, cần thiết kế cô lập bằng:
+If `RecordingSqlInspector` uses a static queue, SQL from concurrent tests can leak into your measurements. In larger suites, enforce isolation via:
 
-- Chạy test liên quan đến inspector tuần tự.
-- Gắn correlation ID hoặc session/request context theo cơ chế kiểm soát được.
-- Dùng DataSource proxy với listener theo scope phù hợp.
-- Không dùng shared mutable SQL queue làm nguồn khẳng định tuyệt đối khi chạy song song.
+- Running inspector-based tests sequentially.
+- Attaching correlation IDs or session/request contexts where supported.
+- Using scoped DataSource proxy listeners.
+- Avoiding shared mutable SQL queues as absolute truth during parallel test execution.
 
-Tính lặp lại của phép đo quan trọng hơn việc “bắt được rất nhiều log”.
+Measurement repeatability matters more than “capturing lots of logs.”
 
-## 21. Đánh giá SQL bằng EXPLAIN
+## 21. Evaluating SQL with `EXPLAIN`
 
-Khi đã biết SQL và bind parameters, bước tiếp theo là xem database thực thi như thế nào.
+Once you know the SQL and bind parameters, the next step is seeing how the database executes the query.
 
-Với PostgreSQL, một truy vấn tương đương có thể được phân tích:
+On PostgreSQL, an equivalent query can be analyzed via:
 
 ~~~sql
 EXPLAIN
@@ -1693,7 +1693,7 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-`EXPLAIN` hiển thị execution plan mà optimizer dự kiến, như:
+`EXPLAIN` shows the optimizer's estimated execution plan, such as:
 
 ~~~text
 Limit
@@ -1703,11 +1703,11 @@ Limit
             -> Seq Scan on customers
 ~~~
 
-Đây là một **sơ đồ plan minh họa**, không phải kết quả EXPLAIN thực tế. Database có thể chọn index scan, nested loop, hash join hoặc phương án khác tùy thống kê, index, dữ liệu và tham số.
+This is an **illustrative plan diagram**, not an actual `EXPLAIN` output. The database may choose index scans, nested loops, hash joins, or other operators depending on statistics, indexes, data distribution, and parameters.
 
-### 21.1. EXPLAIN ANALYZE đo thực thi
+### 21.1. `EXPLAIN ANALYZE` measures actual execution
 
-Với PostgreSQL:
+On PostgreSQL:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1716,45 +1716,45 @@ FROM ...
 WHERE ...;
 ~~~
 
-`ANALYZE` **thực thi câu truy vấn** để ghi thời gian và hàng thực tế. Với một SELECT chỉ đọc trong môi trường kiểm thử phù hợp, nó hữu ích để xác nhận:
+`ANALYZE` **actually runs the query** to record real timings and row counts. For read-only SELECT queries in an appropriate test environment, it helps verify:
 
-- Estimated rows vs actual rows.
-- Time của từng node.
-- Số lần loop trong nested loop.
+- Estimated rows vs. actual rows.
+- Time per plan node.
+- Loop iterations in nested loops.
 - Shared buffer hits/reads.
-- Sort strategy và memory.
-- Index scan hay sequential scan.
+- Sort strategy and memory usage.
+- Index scan vs. sequential scan.
 
-**Không chạy `EXPLAIN ANALYZE` tùy tiện trên DML trong production** vì nó có thể thực thi tác dụng ghi của câu lệnh. Ngay cả SELECT cũng có thể gây tải đáng kể nếu quét nhiều dữ liệu, nên cần môi trường và quyền phù hợp.
+**Never run `EXPLAIN ANALYZE` carelessly on DML statements in production** because it executes their write side effects. Even a SELECT can impose significant load if scanning large tables, so use appropriate environments and permissions.
 
-### 21.2. Không copy SQL chứa bí mật vào công cụ ngoài
+### 21.2. Do not paste SQL containing secrets into external tools
 
-Khi chuyển SQL từ log sang công cụ query plan:
+When copying SQL from logs into a query-plan analyzer:
 
-- Dùng giá trị đại diện/fixture không nhạy cảm.
-- Kiểm tra kiểu tham số thực tế, đặc biệt timestamp và enum.
-- Không đẩy email/token/ID riêng tư tới dịch vụ công khai.
-- Giữ điều kiện, sort và giới hạn đủ giống query cần phân tích.
-- Chú ý query plan có thể khác nhau theo giá trị bind thực tế.
+- Substitute representative non-sensitive test values.
+- Keep parameter types accurate, especially timestamps and enums.
+- Never paste private emails, tokens, or IDs into public services.
+- Preserve conditions, sorting, and limits faithfully for accurate analysis.
+- Keep in mind that query plans can vary depending on concrete bind values.
 
-### 21.3. Những chỉ số nên đọc
+### 21.3. Metrics to inspect
 
-| Chỉ số/hiện tượng | Ý nghĩa cần đánh giá |
+| Metric / pattern | What to evaluate |
 | --- | --- |
-| Seq Scan trên bảng rất lớn | Có đang lọc quá nhiều hàng, thiếu index hoặc optimizer chọn hợp lý không? |
-| Index Scan / Bitmap Scan | Có index phù hợp với filter không? |
-| Nested Loop rất nhiều vòng | Join có đang làm tăng số lượt truy cập không? |
-| Hash Join / Merge Join | Có phù hợp với số hàng và bộ nhớ không? |
-| Sort lớn, có spill | ORDER BY có tốn memory/disk không? |
-| Estimated rows lệch actual rows | Thống kê hoặc selectivity estimate có vấn đề không? |
-| LIMIT nằm trên truy vấn lớn | Có thật sự giới hạn sớm hay vẫn phải sort/lấy rất nhiều rows? |
-| Buffers read cao | Có nhiều I/O vật lý hoặc cache miss không? |
+| `Seq Scan` on a very large table | Scanning too many rows, missing index, or justified by selectivity? |
+| `Index Scan` / `Bitmap Scan` | Is there a suitable index for the filters? |
+| `Nested Loop` with many loops | Is the join multiplying lookup operations? |
+| `Hash Join` / `Merge Join` | Appropriate for row counts and work memory? |
+| Large `Sort` with disk spill | Is `ORDER BY` consuming excessive memory/disk? |
+| Estimated rows far off actual rows | Stale statistics or skewed selectivity estimates? |
+| `LIMIT` sitting atop a large subquery | Limiting early, or sorting/scanning massive intermediate rows first? |
+| High buffers read | Heavy physical I/O or cache misses? |
 
-Không nên quy mọi `Seq Scan` là xấu: với bảng nhỏ hoặc điều kiện trả phần lớn dữ liệu, sequential scan có thể là lựa chọn đúng.
+Never label every `Seq Scan` as bad: on small tables or queries matching most rows, a sequential scan can be the optimal choice.
 
-## 22. Index liên quan trực tiếp tới Criteria query
+## 22. Indexes directly related to the Criteria query
 
-Truy vấn ví dụ lọc:
+Our example query filters and sorts:
 
 ~~~text
 status = ?
@@ -1763,14 +1763,14 @@ customer.email LIKE prefix
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Có thể cân nhắc các index tùy workload:
+Depending on workload, consider indexes such as:
 
 ~~~sql
 CREATE INDEX idx_orders_status_created_id
 ON purchase_orders (status, created_at, id);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_status_created_id
@@ -1782,26 +1782,26 @@ ON purchase_orders (
 );
 ~~~
 
-**Không áp dụng cả hai index theo thói quen.** Mỗi index có chi phí disk, write amplification và maintenance. Lựa chọn dựa trên query plan, phân phối dữ liệu và cách join thực tế.
+**Do not blindly create both indexes out of habit.** Every index adds disk usage, write amplification, and maintenance cost. Base choices on query plans, data selectivity, and actual join patterns.
 
-### 22.1. Hàm LOWER có thể ảnh hưởng index
+### 22.1. `LOWER(...)` can prevent standard index usage
 
-Điều kiện:
+Condition:
 
 ~~~sql
 LOWER(c.email) LIKE 'hana@%'
 ~~~
 
-không nhất thiết tận dụng hiệu quả unique index thông thường trên `email`. Với PostgreSQL hoặc database khác, có thể cần:
+may not effectively use a regular unique index on `email`. On PostgreSQL or other databases, consider:
 
-- Expression index thích hợp nếu DB cho phép.
-- Collation/citext hoặc column normalized theo schema.
-- Prefix-search index/operator class phù hợp.
-- Truy vấn đơn giản hơn nếu email đã được chuẩn hóa khi lưu.
+- An appropriate expression index if supported by the DB.
+- Case-insensitive collation/`citext` or a normalized stored column in the schema.
+- Prefix-search operator classes/indexes where appropriate.
+- Simpler equality/prefix predicates if emails are normalized upon storage.
 
-Kiểm chứng SQL cần đi kèm kiểm chứng **khả năng dùng index**. Một truy vấn đúng về kết quả có thể vẫn chậm do biểu thức hàm.
+SQL verification must include checking **index eligibility**. A query returning exact results can still crawl due to function expressions.
 
-### 22.2. Index theo FK
+### 22.2. Foreign-key indexes
 
 Join:
 
@@ -1809,29 +1809,29 @@ Join:
 o.customer_id = c.id
 ~~~
 
-có thể hưởng lợi từ index trên `purchase_orders.customer_id` trong nhiều workload. Nhưng việc chọn composite index hay FK index riêng cần dựa vào truy vấn thực tế.
+benefits from an index on `purchase_orders.customer_id` in many workloads. Still, choosing between a composite index and a standalone FK index should reflect actual query patterns.
 
-Không mặc định rằng database tự tạo index ở mọi cột FK; hành vi phụ thuộc hệ quản trị và schema migration.
+Do not assume the database automatically indexes every FK column; behavior varies by RDBMS and schema migrations.
 
-## 23. Kiểm chứng SQL sinh ra từ CriteriaUpdate và CriteriaDelete
+## 23. Verifying SQL from `CriteriaUpdate` and `CriteriaDelete`
 
-Criteria API không chỉ tạo SELECT. Nó còn có:
+The Criteria API is not limited to SELECT. It also provides:
 
 ~~~java
 CriteriaUpdate<PurchaseOrder> update =
     cb.createCriteriaUpdate(PurchaseOrder.class);
 ~~~
 
-và:
+and:
 
 ~~~java
 CriteriaDelete<PurchaseOrder> delete =
     cb.createCriteriaDelete(PurchaseOrder.class);
 ~~~
 
-### 23.1. CriteriaUpdate
+### 23.1. `CriteriaUpdate`
 
-Ví dụ cập nhật trạng thái tất cả order DRAFT:
+Example updating all `DRAFT` orders:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1849,7 +1849,7 @@ update.set(root.get("status"), OrderStatus.CANCELLED)
 int affected = em.createQuery(update).executeUpdate();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1857,11 +1857,11 @@ SET status = ?
 WHERE status = ?;
 ~~~
 
-Cần **transaction hợp lệ** cho bulk DML. `executeUpdate()` là mốc thực thi, khác với `getResultList()`.
+Bulk DML requires an **active transaction**. `executeUpdate()` is the execution trigger, unlike `getResultList()`.
 
-### 23.2. CriteriaDelete
+### 23.2. `CriteriaDelete`
 
-Ví dụ xóa order DRAFT trước một mốc:
+Example deleting `DRAFT` orders before a cutoff timestamp:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1886,7 +1886,7 @@ int affected = em.createQuery(delete)
     .executeUpdate();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 DELETE FROM purchase_orders
@@ -1894,91 +1894,91 @@ WHERE status = ?
   AND created_at < ?;
 ~~~
 
-### 23.3. Bulk DML khác dirty checking
+### 23.3. Bulk DML differs from dirty checking
 
-CriteriaUpdate/Delete vận hành theo semantics **bulk DML** của JPA:
+`CriteriaUpdate` and `CriteriaDelete` follow JPA **bulk DML** semantics:
 
-- Không tương đương với việc tải từng managed entity rồi gọi setter hoặc `em.remove(...)`.
-- Có thể bỏ qua entity lifecycle callback/cascade và cách quản lý version của entity thông thường.
-- Managed entities đã tải trước bulk update/delete có thể **stale** trong persistence context.
-- Cần kiểm tra FK, transaction isolation và rollback.
-- Không kết luận “UPDATE thành công” chỉ từ SQL text; phải kiểm tra số hàng ảnh hưởng và state sau transaction.
+- Not equivalent to loading each managed entity and calling setters or `em.remove(...)`.
+- May bypass entity lifecycle callbacks, cascades, and standard optimistic version checks.
+- Managed entities already loaded before the bulk update/delete can become **stale** in the persistence context.
+- Must account for FK constraints, transaction isolation, and rollbacks.
+- Never conclude “UPDATE succeeded” solely from SQL text; assert affected row counts and post-transaction state.
 
-Nếu test query CriteriaUpdate trên managed entity đã có trong context, cần chú ý `clear()`/refresh **sau khi đã xử lý pending changes hợp lệ** để tránh đọc lại một object Java cũ rồi tưởng DB chưa cập nhật.
+When testing `CriteriaUpdate` with managed entities already in the context, remember to `clear()`/refresh **after handling any valid pending changes** so you do not read a stale Java instance and mistakenly assume the DB was not updated.
 
-## 24. Ràng buộc về SQL dialect và phiên bản provider
+## 24. Constraints from SQL dialects and provider versions
 
-JPA định nghĩa ngữ nghĩa Criteria, nhưng SQL cuối cùng phụ thuộc:
+JPA defines Criteria semantics, yet final SQL depends on:
 
-| Yếu tố | Ảnh hưởng có thể thấy |
+| Factor | Observable effect |
 | --- | --- |
-| PostgreSQL/MySQL/Oracle/SQL Server | Phân trang, hàm, kiểu boolean, quoting, locking |
-| Hibernate/EclipseLink | Alias, join rendering, fetch, predicate handling, result mapping |
-| Phiên bản provider | Query engine, tối ưu hóa join, cách xử lý distinct |
-| Naming strategy | Tên bảng/cột, chữ hoa/thường, underscore |
-| Inheritance strategy | Discriminator, JOINED tables, UNION |
-| AttributeConverter | Kiểu/giá trị tham số SQL được bind |
-| Entity graph / fetch mode | JOIN hoặc secondary SELECT |
-| Filters/multi-tenancy | WHERE/ON bổ sung điều kiện |
-| Cache | Một số lần tải không phát SELECT mới |
-| JDBC driver | Cách binding/hiển thị kiểu, batching |
-| Database schema | Index, constraints, triggers, generated columns |
+| PostgreSQL/MySQL/Oracle/SQL Server | Pagination syntax, functions, boolean types, quoting, locking |
+| Hibernate/EclipseLink | Aliases, join rendering, fetching, predicate handling, result mapping |
+| Provider version | Query engine, join optimization, distinct handling |
+| Naming strategy | Table/column names, casing, underscores |
+| Inheritance strategy | Discriminators, JOINED tables, UNIONs |
+| `AttributeConverter` | Bound SQL parameter types/values |
+| Entity graph / fetch mode | JOINs vs. secondary SELECTs |
+| Filters / multi-tenancy | Extra `WHERE`/`ON` predicates |
+| Caches | Certain loads omit new SELECTs |
+| JDBC driver | Type binding/formatting, batching |
+| Database schema | Indexes, constraints, triggers, generated columns |
 
-Ví dụ `setMaxResults(10)` không có nghĩa SQL trên mọi DB chứa từ `LIMIT 10`. Câu SQL có thể hợp lệ về semantics nhưng có hình thức khác.
+For instance, `setMaxResults(10)` does not guarantee SQL on every DB literally contains `LIMIT 10`. SQL can have valid semantics while using a different syntax.
 
-### 24.1. Đừng khẳng định “JPA luôn sinh JOIN này”
+### 24.1. Never assert “JPA always emits this exact JOIN”
 
-Provider có thể:
+A provider may:
 
-- Dùng FK trực tiếp khi chỉ cần ID của association.
-- Bỏ JOIN không cần thiết nhờ metadata.
-- Thêm JOIN do fetch plan.
-- Dùng subquery tương đương.
-- Render predicate theo một cách SQL khác mà vẫn cho cùng kết quả.
+- Use the FK column directly when only the association's ID is referenced.
+- Eliminate unnecessary JOINs using mapping metadata.
+- Add JOINs due to a fetch plan.
+- Rewrite using an equivalent subquery.
+- Render predicates in another SQL shape yielding the same results.
 
-Nếu nghiệp vụ phụ thuộc vào hiệu năng hoặc một loại JOIN nhất định, quan sát **provider và phiên bản đang chạy**. Không sử dụng một ảnh chụp SQL từ tutorial khác như bằng chứng cho hệ thống của mình.
+When business requirements depend on performance or a specific join strategy, inspect your **actual provider and version**. Do not use an SQL screenshot from an external tutorial as proof for your own system.
 
-### 24.2. Chuyển database cần chạy lại phép đo
+### 24.2. Switching databases requires re-running measurements
 
-H2 có thể hỗ trợ một phần cú pháp giống PostgreSQL hoặc MySQL, nhưng **không phải bản sao hoàn chỉnh** về optimizer, collation, locking, function và index.
+H2 can emulate a subset of PostgreSQL or MySQL syntax, yet it is **not an exact replica** of their optimizer, collations, locking, functions, or indexes.
 
-Một test chạy đúng ở H2 chỉ chứng minh hành vi trên cấu hình H2 đó. Nếu production dùng PostgreSQL, nên có integration test trên PostgreSQL (có thể qua container) cho các query quan trọng.
+A test passing on H2 only verifies behavior under that H2 configuration. If production runs PostgreSQL, run integration tests against PostgreSQL (e.g., via containers) for important queries.
 
-## 25. Hibernate-specific API không thay thế JPA portable contract
+## 25. Hibernate-specific APIs do not replace the portable JPA contract
 
-Ví dụ:
+For example:
 
 ~~~java
 org.hibernate.Session session =
     em.unwrap(org.hibernate.Session.class);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 org.hibernate.SessionFactory sessionFactory =
     emf.unwrap(org.hibernate.SessionFactory.class);
 ~~~
 
-cho phép truy cập khả năng riêng của Hibernate, nhưng code sẽ phụ thuộc provider.
+expose Hibernate-specific capabilities, coupling code to the provider.
 
-Khi cần tính portable:
+When portability matters:
 
-- Viết Criteria theo `jakarta.persistence.criteria.*`.
-- Xác minh kết quả bằng integration test.
-- Quan sát SQL qua JDBC proxy nếu muốn tránh phụ thuộc logger ORM.
-- Cô lập Hibernate statistics/inspector trong module test hoặc diagnostic adapter.
-- Không để service nghiệp vụ phụ thuộc sâu vào SQL alias, internals hoặc classes của Hibernate.
+- Write Criteria using `jakarta.persistence.criteria.*`.
+- Verify outputs with integration tests.
+- Observe SQL via a JDBC proxy to avoid ORM-specific logger dependencies.
+- Isolate Hibernate statistics/inspectors inside test utilities or diagnostic adapters.
+- Do not let business services depend on Hibernate SQL aliases, internals, or classes.
 
-**Kết quả JPA là hợp đồng chính; SQL text là bằng chứng thực thi của môi trường cụ thể.** Hai việc đều quan trọng nhưng không nên nhầm tầng abstraction.
+**JPA results are the primary contract; SQL text is execution evidence for a specific environment.** Both matter, so keep the abstraction layers distinct.
 
-## 26. Quy trình kiểm chứng có thể áp dụng trong dự án
+## 26. Actionable verification workflow for projects
 
-Một quy trình thực tế cho một query Criteria:
+A practical workflow for any important Criteria query:
 
-### Bước 1: Xác định hợp đồng nghiệp vụ
+### Step 1: Define the business contract
 
-Ví dụ:
+For example:
 
 ~~~text
 Input:
@@ -1989,106 +1989,106 @@ Input:
   limit = 20
 
 Output:
-  Danh sách PurchaseOrder phù hợp
-  Sắp createdAt DESC, id DESC
-  Không chứa order ngoài điều kiện
+  Matching PurchaseOrder list
+  Sorted createdAt DESC, id DESC
+  Excludes out-of-criteria orders
 ~~~
 
-Nêu rõ cách xử lý null, thứ tự và phân trang để tránh “SQL hợp lệ nhưng sai ý định”.
+Specify null handling, ordering, and pagination explicitly to prevent “valid SQL, wrong intent.”
 
-### Bước 2: Chuẩn bị dữ liệu có ca phân biệt
+### Step 2: Prepare discriminating test data
 
-Tạo ít nhất:
+Create at least:
 
-- Một bản ghi khớp mọi điều kiện.
-- Một bản ghi sai status.
-- Một bản ghi trước mốc thời gian.
-- Một bản ghi thuộc customer không khớp prefix.
-- Hai bản ghi có cùng thời gian để kiểm tra tie-breaker ID.
-- Một parent có nhiều child nếu query có to-many join.
+- A record matching all conditions.
+- A record with a non-matching status.
+- A record before the timestamp boundary.
+- A record whose customer does not match the email prefix.
+- Two records with identical timestamps to test the ID tie-breaker.
+- A parent with multiple children when testing to-many joins.
 
-### Bước 3: Cô lập transaction và persistence context
+### Step 3: Isolate the transaction and persistence context
 
-Hoàn tất fixture trong transaction phù hợp, flush/commit, hoặc clear/new context tùy test. Không để SQL fixture làm nhiễu phép đo query.
+Complete fixture setup inside an appropriate transaction, flush/commit, or clear/open a fresh context depending on test structure. Never let fixture SQL pollute query measurements.
 
-### Bước 4: Bật công cụ quan sát
+### Step 4: Enable observation tools
 
-Chọn một:
+Pick one:
 
-- Hibernate SQL + bind logger.
+- Hibernate SQL + bind loggers.
 - EclipseLink SQL logger.
 - JDBC DataSource proxy.
-- Hibernate StatementInspector và Statistics nếu test đã dùng Hibernate.
-- Database statement log/monitoring theo quyền và môi trường.
+- Hibernate `StatementInspector` and `Statistics` if tests already use Hibernate.
+- Database statement logging/monitoring per environment permissions.
 
-Không bật tất cả công cụ nếu gây log lặp mà không thêm thông tin.
+Do not turn on overlapping tools simultaneously if they only duplicate logs without adding insight.
 
-### Bước 5: Thực thi Criteria
+### Step 5: Execute the Criteria query
 
-Gọi `getResultList()`, `getSingleResult()` hoặc `executeUpdate()` theo loại query. Đặt tham số, offset, limit và transaction rõ ràng.
+Invoke `getResultList()`, `getSingleResult()`, or `executeUpdate()` as appropriate. Supply parameters, offset, limit, and transaction boundaries clearly.
 
-### Bước 6: Assert kết quả nghiệp vụ
+### Step 6: Assert business results
 
-Đối chiếu ID, thứ tự, số lượng, giá trị projection và xử lý null theo fixture. Không dừng ở việc “không ném exception”.
+Check IDs, ordering, counts, projection fields, and null handling against the fixture. Do not stop at “no exception thrown.”
 
-### Bước 7: Kiểm tra SQL/JDBC
+### Step 7: Inspect SQL and JDBC
 
-Ghi nhận:
+Verify:
 
-- SQL statement chính.
-- Các statement phụ.
-- Bind values/types.
-- JOIN, WHERE, GROUP BY, ORDER BY, pagination.
-- Số lần statement lặp lại.
-- SQL bất ngờ do flush.
+- Primary SQL statement.
+- Secondary statements.
+- Bind values and types.
+- `JOIN`, `WHERE`, `GROUP BY`, `ORDER BY`, pagination.
+- Repeated statement executions.
+- Unexpected flush SQL.
 
-### Bước 8: Phân tích execution plan khi cần
+### Step 8: Analyze execution plans when needed
 
-Dùng `EXPLAIN` với dữ liệu tương đương trên DB mục tiêu. Đọc row estimates, index, join, sort và IO.
+Run `EXPLAIN` with representative data on the target database. Check row estimates, index usage, joins, sorts, and I/O.
 
-### Bước 9: Tối ưu đúng tầng
+### Step 9: Optimize at the right layer
 
-Nếu sai kết quả: sửa Criteria/predicate/join.
+Wrong results: fix Criteria, predicates, or joins.
 
-Nếu quá nhiều SELECT: sửa fetch plan, projection hoặc batch strategy.
+Too many SELECTs: adjust fetch plan, projections, or batch strategy.
 
-Nếu một SELECT rất chậm: xem index, thống kê, filter, order, plan.
+Slow single SELECT: examine indexes, stats, filters, ordering, and plan.
 
-Nếu bind sai: sửa type, converter, parameter handling.
+Wrong bindings: fix types, converters, or parameter handling.
 
-Nếu SQL khác giữa DB: đánh giá dialect/provider và portability.
+Cross-DB SQL differences: review dialect/provider behavior and portability.
 
-### Bước 10: Ghi lại giả định cần bảo vệ
+### Step 10: Record assumptions worth guarding
 
-Với query quan trọng, nên có integration test thể hiện **hợp đồng nghiệp vụ**, kèm phép đo SQL shape/statement count cho những đặc tính hiệu năng được coi là thiết yếu. Tránh snapshot nguyên SQL dài không ổn định qua mỗi phiên bản.
+For critical queries, write integration tests asserting the **business contract**, paired with SQL shape/statement count checks for vital performance invariants. Avoid brittle snapshots of entire SQL strings across upgrades.
 
-## 27. Những lỗi thường gặp và cách khoanh vùng
+## 27. Common symptoms and how to isolate them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm chứng |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| Không thấy SQL dù đã xây Criteria | Chưa gọi phương thức thực thi; logger sai | Kiểm tra `getResultList()` và cấu hình provider |
-| Có SQL nhưng không thấy giá trị `?` | Chưa bật bind logger hoặc proxy | Bật logger bind đúng phiên bản ở môi trường an toàn |
-| `WHERE` thiếu điều kiện | Predicate chưa được đưa vào `cq.where(...)` | Xem cây Criteria và SQL thực |
-| Trả thiếu parent | INNER JOIN hoặc điều kiện trên LEFT JOIN ở WHERE | Xem JOIN/ON/WHERE và fixture nullable |
-| Parent bị lặp | Join collection to-many nhân row | Đối chiếu SQL rows, `distinct`, countDistinct, EXISTS |
-| Pagination trả ít root hơn dự kiến | To-many fetch join hoặc duplicate rows | Kiểm tra LIMIT/OFFSET ở SQL và số root sau materialize |
-| N+1 | Truy cập lazy association sau query | Ghi log toàn business operation, xem SELECT lặp |
-| SQL nhiều UPDATE trước SELECT | AUTO flush pending changes | Tách fixture/dirty context khỏi query measurement |
-| Không thấy SELECT lần thứ hai | First-level/second-level cache hoặc query cache | Kiểm tra cache/context và loại thao tác |
-| SQL đúng nhưng kết quả sai | Bind values/type hoặc dữ liệu fixture khác | Kiểm tra parameter log và schema |
-| COUNT lớn hơn số entity | Join to-many và COUNT không distinct | Dùng countDistinct/EXISTS phù hợp |
-| DTO nhận sai type | Projection/type mapping không khớp | Xem SELECT columns và constructor/generic type |
-| SQL quá khác tutorial | Dialect, provider version, naming strategy | Đối chiếu môi trường thật |
-| Hibernate logger không in bind | Dùng logger Hibernate 5 trên Hibernate 6 | Xem namespace logger theo phiên bản |
-| Test flakey khi capture SQL | Queue dùng chung, test song song, cache | Cô lập capture và fixture |
-| Query chậm dù SQL hợp lệ | Index/query plan/sort | Chạy `EXPLAIN` trên DB mục tiêu |
-| SQL có dữ liệu nhạy cảm trong log | Bật TRACE bind không kiểm soát | Tắt/redact và dùng dữ liệu test |
-| DML cập nhật DB nhưng entity cũ không đổi | Bulk CriteriaUpdate/Delete bỏ qua managed state | Clear/refresh đúng transaction sau bulk |
-| Query khác nhau giữa PostgreSQL và MySQL | Dialect và SQL-specific capabilities | Integration test trên cả hai DB |
+| No SQL seen despite building Criteria | Execution method not yet called; wrong logger | Verify `getResultList()` call and provider logger setup |
+| SQL visible without `?` values | Bind logger or proxy not enabled | Enable version-appropriate bind logger in safe env |
+| Missing `WHERE` condition | Predicate not passed to `cq.where(...)` | Inspect Criteria tree and actual SQL |
+| Missing parent rows | `INNER JOIN` or `LEFT JOIN` filtered in `WHERE` | Inspect `JOIN`/`ON`/`WHERE` and nullable fixtures |
+| Duplicate parent rows | To-many collection join multiplies rows | Compare SQL rows, `distinct`, `countDistinct`, `EXISTS` |
+| Pagination returns fewer roots than expected | To-many fetch join or duplicate rows | Inspect SQL `LIMIT/OFFSET` and materialized root count |
+| N+1 queries | Lazy association accessed after query | Log entire business operation, spot repeated SELECTs |
+| Multiple UPDATEs before SELECT | AUTO flush of pending changes | Separate fixture/dirty context from query measurement |
+| Second query shows no SELECT | First-level/second-level or query cache | Inspect cache/context state and operation type |
+| SQL right, results wrong | Bind values/types or differing fixture data | Inspect parameter logs and DB schema |
+| COUNT exceeds entity count | To-many join with non-distinct COUNT | Use `countDistinct`/`EXISTS` appropriately |
+| DTO receives wrong type | Projection/type mapping mismatch | Inspect SELECT columns and constructor/generic types |
+| SQL differs wildly from tutorial | Dialect, provider version, naming strategy | Check against your actual environment |
+| Hibernate logger omits bind values | Hibernate 5 logger used on Hibernate 6 | Verify logger namespace for your version |
+| Flaky tests capturing SQL | Shared queue, parallel execution, caching | Isolate capture state and fixtures |
+| Query slow despite valid SQL | Missing index, bad plan, expensive sort | Run `EXPLAIN` on target database |
+| Sensitive data in SQL logs | Uncontrolled bind `TRACE` logging | Disable/redact and use synthetic test data |
+| Bulk DML updates DB yet entity looks stale | Bulk `CriteriaUpdate`/`Delete` skips managed state | Clear/refresh context appropriately in transaction |
+| Behavior differs between PostgreSQL and MySQL | Dialect and SQL capability differences | Run integration tests on both databases |
 
-## 28. Bài tập thực hành có lời giải
+## 28. Practice exercises with answers
 
-### Bài 1. Khi nào Criteria thực sự chạy SELECT?
+### Exercise 1. When does Criteria actually run SELECT?
 
 ~~~java
 CriteriaQuery<Customer> cq =
@@ -2101,31 +2101,31 @@ cq.select(root);
 TypedQuery<Customer> query = em.createQuery(cq);
 ~~~
 
-**Hỏi:** Vì sao chưa thấy SELECT trong SQL log?
+**Question:** Why is there no SELECT in the SQL log yet?
 
-**Đáp án:** Chưa gọi phương thức thực thi. Với SELECT, thường cần `query.getResultList()` hoặc `getSingleResult()` để provider thực hiện truy vấn.
+**Answer:** No execution method has been called. For SELECT queries, you normally need `query.getResultList()` or `getSingleResult()` for the provider to execute the query.
 
-### Bài 2. Sai vị trí điều kiện với LEFT JOIN
+### Exercise 2. Wrong condition placement with `LEFT JOIN`
 
-Criteria dùng `LEFT JOIN` tới association tùy chọn nhưng đặt:
+Criteria uses `LEFT JOIN` to an optional association, then specifies:
 
 ~~~java
 cq.where(cb.equal(join.get("status"), "ACTIVE"));
 ~~~
 
-**Hỏi:** Vì sao bản ghi cha không có association biến mất?
+**Question:** Why do parent records without the association vanish?
 
-**Đáp án:** Điều kiện trên cột phía joined ở `WHERE` loại các row có giá trị NULL. Nếu muốn giữ parent và chỉ hạn chế dữ liệu ở joined side, cần đánh giá dùng `join.on(...)` hoặc cách viết predicate phù hợp.
+**Answer:** A condition on a joined column inside `WHERE` filters out rows where the joined column is NULL. To retain parent rows while restricting the joined side, evaluate using `join.on(...)` or an appropriate predicate rewrite.
 
-### Bài 3. COUNT bị nhân đôi
+### Exercise 3. Inflated COUNT
 
-Có 2 order, mỗi order có 3 lines. Criteria join lines rồi `cb.count(root)`.
+There are 2 orders, each with 3 lines. Criteria joins `lines` and selects `cb.count(root)`.
 
-**Hỏi:** Kết quả COUNT có thể là bao nhiêu và vì sao?
+**Question:** What could COUNT return and why?
 
-**Đáp án:** Có thể là 6 do SQL có 6 hàng join, dù chỉ có 2 order. Muốn đếm order duy nhất, dùng `cb.countDistinct(root)` hoặc truy vấn EXISTS phù hợp.
+**Answer:** It can return 6 because the SQL join produces 6 rows, even though only 2 orders exist. To count distinct orders, use `cb.countDistinct(root)` or an appropriate `EXISTS` subquery.
 
-### Bài 4. Không thấy parameter trong SQL log
+### Exercise 4. No parameters visible in SQL log
 
 SQL:
 
@@ -2133,124 +2133,124 @@ SQL:
 WHERE status = ?
 ~~~
 
-**Hỏi:** Có phải Criteria không binding `status`?
+**Question:** Does this mean Criteria failed to bind `status`?
 
-**Đáp án:** Không. JDBC dùng placeholder. Cần xem bind logger hoặc JDBC proxy để xác nhận giá trị và kiểu.
+**Answer:** No. JDBC uses placeholders. Check the bind logger or a JDBC proxy to verify bound values and types.
 
-### Bài 5. Kiểm chứng enum
+### Exercise 5. Verifying an enum
 
-Entity dùng:
+Entity uses:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ~~~
 
-Criteria binding `OrderStatus.CONFIRMED`.
+Criteria binds `OrderStatus.CONFIRMED`.
 
-**Đáp án:** Kiểm tra SQL-level binding có giá trị tương ứng và kiểu SQL phù hợp. Không mong giá trị Java enum xuất hiện nguyên văn trong SQL template.
+**Answer:** Check SQL-level binding logs to confirm the bound value and matching SQL type. Do not expect the Java enum literal to appear inline in the parameterized SQL template.
 
-### Bài 6. Tại sao có UPDATE trước SELECT?
+### Exercise 6. Why does an UPDATE run before SELECT?
 
-Một managed entity bị sửa, rồi Criteria SELECT chạy trong transaction với flush mode AUTO.
+A managed entity is modified, then a Criteria SELECT runs in a transaction with `FlushModeType.AUTO`.
 
-**Đáp án:** Provider có thể flush pending UPDATE trước SELECT. Tách SQL của flush khỏi SQL chính của Criteria khi phân tích.
+**Answer:** The provider may flush the pending UPDATE before executing SELECT. Separate flush SQL from the Criteria SELECT when analyzing.
 
-### Bài 7. N+1 với Customer
+### Exercise 7. N+1 with Customer
 
-Criteria trả 100 orders, service gọi `order.getCustomer().getEmail()` với relation LAZY.
+Criteria returns 100 orders, and the service calls `order.getCustomer().getEmail()` on a LAZY association.
 
-**Đáp án:** Có thể phát sinh nhiều SELECT để nạp customers chưa có trong persistence context. Kiểm tra statement count và SQL log của toàn vòng lặp; dùng fetch join, DTO hoặc batch fetching khi phù hợp.
+**Answer:** Multiple SELECT statements can fire to load customers not yet in the persistence context. Measure statement counts and inspect SQL logs across the loop; apply a fetch join, DTO projection, or batch fetching when appropriate.
 
-### Bài 8. Vì sao JOIN FETCH collection không tốt cho pagination?
+### Exercise 8. Why is JOIN FETCH on a collection bad for pagination?
 
-Query fetch `order.lines` và gọi `setMaxResults(20)`.
+The query fetches `order.lines` and calls `setMaxResults(20)`.
 
-**Đáp án:** Một order có thể tạo nhiều SQL rows. Provider không thể đơn giản áp giới hạn 20 hàng join để bảo đảm 20 parent đầy đủ. Cần đánh giá SQL thực, thường dùng phân trang ID parent trước rồi tải collection riêng.
+**Answer:** One order can span multiple SQL rows. The provider cannot simply cap at 20 joined SQL rows to guarantee 20 complete parent entities. Inspect the generated SQL, and normally paginate parent IDs first before fetching collections separately.
 
-### Bài 9. Sắp theo createdAt nhưng trang không ổn định
+### Exercise 9. Unstable pages when sorting by `createdAt`
 
-Nhiều orders có cùng createdAt.
+Multiple orders share the same `createdAt`.
 
-**Đáp án:** Thêm ID unique vào ORDER BY, ví dụ `createdAt DESC, id DESC`. Offset vẫn có giới hạn khi dữ liệu thay đổi giữa các lần đọc.
+**Answer:** Add a unique ID tie-breaker to `ORDER BY`, such as `createdAt DESC, id DESC`. Note that offset pagination still has limitations if rows change between reads.
 
-### Bài 10. SQL text khác sau nâng cấp Hibernate
+### Exercise 10. SQL text changes after upgrading Hibernate
 
-Một test snapshot toàn bộ SQL thất bại vì alias `purchase0_` đổi thành `p1_0`.
+A full-SQL snapshot test breaks because alias `purchase0_` changed to `p1_0`.
 
-**Đáp án:** Nếu ngữ nghĩa và kết quả không đổi, đây có thể chỉ là thay đổi renderer. Test nên tập trung kết quả, số SQL và đặc tính SQL quan trọng thay vì alias nội bộ.
+**Answer:** If semantics and results remain identical, this is likely just a renderer change. Tests should assert on business results, statement counts, and essential SQL invariants rather than internal aliases.
 
-### Bài 11. H2 chạy nhanh nhưng PostgreSQL chậm
+### Exercise 11. H2 runs fast while PostgreSQL runs slow
 
-**Đáp án:** Hai DB có optimizer, thống kê, kích thước dữ liệu và index khác nhau. Test kết quả trên H2 không thay thế `EXPLAIN ANALYZE` trên PostgreSQL có dữ liệu gần production.
+**Answer:** The two databases have different optimizers, statistics, data volumes, and indexes. Passing tests on H2 never replace `EXPLAIN ANALYZE` on PostgreSQL with production-like data.
 
-### Bài 12. StatementInspector thấy SQL nhưng không có bind values
+### Exercise 12. `StatementInspector` sees SQL without bind values
 
-**Đáp án:** `StatementInspector` nhận SQL template tại bước chuẩn bị statement; không tự cung cấp mọi giá trị JDBC bind. Dùng logger bind hoặc công cụ JDBC phù hợp nếu cần kiểm tra tham số.
+**Answer:** `StatementInspector` intercepts the SQL template during statement preparation; it does not supply JDBC bind parameters automatically. Use bind logging or JDBC tooling when parameter inspection is needed.
 
-### Bài 13. Dùng isLoaded thay việc đếm SELECT
+### Exercise 13. Using `isLoaded` instead of counting SELECTs
 
-Sau query:
+After querying:
 
 ~~~java
 util.isLoaded(order, "customer")
 ~~~
 
-**Hỏi:** Có xác định được số SELECT đã phát không?
+**Question:** Does this tell you how many SELECTs executed?
 
-**Đáp án:** Không. `isLoaded` quan sát load state của attribute, không đo số SQL hay nguồn dữ liệu cache. Dùng statement logging/statistics để kiểm chứng query count.
+**Answer:** No. `isLoaded` checks whether an attribute is currently loaded, not how many SQL statements ran or whether caches satisfied them. Use statement logging/statistics to verify query counts.
 
-### Bài 14. Bulk CriteriaUpdate không làm object managed đổi trạng thái
+### Exercise 14. Bulk `CriteriaUpdate` leaves managed objects unchanged
 
-Ứng dụng gọi `executeUpdate()`, database đã đổi status, nhưng một managed entity trong context vẫn có giá trị cũ.
+The application calls `executeUpdate()`; the DB status updates, yet a managed entity in the context still holds the old value.
 
-**Đáp án:** Bulk DML bỏ qua cơ chế cập nhật managed instance thông thường. Cần quản lý persistence context (refresh/clear theo tình huống) và transaction phù hợp.
+**Answer:** Bulk DML bypasses standard in-memory managed entity synchronization. Manage the persistence context (refresh/clear as appropriate) and transactions accordingly.
 
-### Bài 15. SELECT entity hoặc DTO?
+### Exercise 15. Select entities or DTO?
 
-Màn hình chỉ cần ID và số tiền của 100.000 orders.
+A screen only needs ID and total amount across 100,000 orders.
 
-**Đáp án:** Cân nhắc Criteria projection `cb.construct(...)` hoặc tuple chọn đúng cột, thay vì materialize toàn bộ entity graph. Kiểm tra SQL SELECT list để xác nhận chỉ lấy dữ liệu cần thiết.
+**Answer:** Consider a Criteria projection using `cb.construct(...)` or a tuple selecting just those columns instead of materializing full entity graphs. Inspect the SQL SELECT list to confirm minimal columns are fetched.
 
-### Bài 16. EXPLAIN có phải kết quả SQL logging không?
+### Exercise 16. Is `EXPLAIN` the same as SQL logging?
 
-**Đáp án:** Không. Logging cho biết SQL/JDBC operation được gửi; EXPLAIN cho biết optimizer dự kiến thực thi (và EXPLAIN ANALYZE đo thực thi). Cần cả hai khi điều tra vấn đề hiệu năng.
+**Answer:** No. Logging shows which SQL/JDBC operations were sent; `EXPLAIN` shows the optimizer's planned execution (and `EXPLAIN ANALYZE` measures actual execution). Both are needed when investigating performance.
 
-### Bài 17. Kiểm tra query filter ở test
+### Exercise 17. Testing query filters
 
-Fixture có một order CONFIRMED trước mốc `fromTime`, và một DRAFT sau mốc.
+A fixture has a `CONFIRMED` order before `fromTime`, and a `DRAFT` order after `fromTime`.
 
-**Đáp án:** Cả hai phải bị loại. Test chỉ chứa dữ liệu khớp điều kiện sẽ không phát hiện Criteria bị thiếu predicate hoặc dùng phép so sánh sai.
+**Answer:** Both must be excluded. A test containing only matching records fails to catch missing predicates or inverted comparison operators.
 
-### Bài 18. Test SQL đang đếm statement của fixture
+### Exercise 18. SQL test counting fixture statements
 
-Test persist 100 orders rồi chạy Criteria, statistics báo nhiều INSERT cùng SELECT.
+A test persists 100 orders and immediately runs Criteria; statistics report many INSERTs alongside SELECT.
 
-**Đáp án:** Cần flush/commit fixture rồi reset vùng quan sát SQL trước khi thực thi Criteria, dùng context rõ ràng. Không gán số INSERT của phần chuẩn bị cho query.
+**Answer:** Flush/commit the fixture and clear/reset SQL counters before executing Criteria in a clean measurement scope. Do not count setup INSERTs against the query.
 
-### Bài 19. SQL JOIN tồn tại nhưng service vẫn N+1
+### Exercise 19. SQL JOIN exists yet service still hits N+1
 
-Criteria có join dùng để lọc email, không có fetch join. Service truy cập customer ở vòng lặp.
+Criteria includes a join used to filter email, without a fetch join. The service iterates and accesses `customer`.
 
-**Đáp án:** JOIN thông thường không tự bảo đảm association đã initialized. Cần xem SQL/fetch semantics, dùng `fetch` hoặc DTO khi nghiệp vụ cần customer.
+**Answer:** A regular JOIN does not automatically initialize the association. Inspect SQL and fetch semantics; use `fetch` or a DTO projection when customer data is needed.
 
-### Bài 20. Tại sao không nên bật bind log trong production?
+### Exercise 20. Why not enable bind logs in production?
 
-**Đáp án:** Bind values có thể bao gồm email, token, dữ liệu cá nhân/tài chính. Chỉ bật trong phạm vi cho phép, cần redaction, quyền truy cập, retention và giới hạn chi phí logging.
+**Answer:** Bind values can expose emails, tokens, and personal/financial records. Only enable them where authorized, with redaction, strict access control, short retention, and controlled logging overhead.
 
-## 29. Mẫu ghi chép một lần kiểm chứng SQL
+## 29. Template for documenting a SQL verification pass
 
-Khi phân tích một query Criteria quan trọng, có thể ghi lại các thông tin sau trong ticket hoặc tài liệu kỹ thuật:
+When analyzing a critical Criteria query, record the details in a ticket or engineering note:
 
 ~~~text
 Use case:
-  Tìm đơn CONFIRMED theo email prefix và mốc thời gian
+  Find CONFIRMED orders by email prefix and time threshold
 
 JPA provider:
-  Hibernate [phiên bản cụ thể]
+  Hibernate [exact version]
 
 Database:
-  PostgreSQL [phiên bản cụ thể]
+  PostgreSQL [exact version]
 
 Criteria:
   PurchaseOrder root
@@ -2262,7 +2262,7 @@ Criteria:
   offset + limit
 
 Fixture:
-  5 orders bao phủ điều kiện đúng/sai
+  5 orders covering matching and non-matching boundaries
 
 Expected result:
   [E, A]
@@ -2271,43 +2271,43 @@ Observed result:
   [E, A]
 
 Observed SQL:
-  (Trích SQL template đã ẩn dữ liệu nhạy cảm)
+  (Sanitized SQL template excerpt)
 
 Bind parameters:
-  (Giá trị test và JDBC types)
+  (Synthetic test values and JDBC types)
 
 Additional statements:
-  (Số SELECT/UPDATE/DELETE ngoài query chính)
+  (Number of SELECT/UPDATE/DELETE statements outside main query)
 
 EXPLAIN summary:
-  (Plan, index/scan, actual rows nếu có)
+  (Plan shape, index/scan types, actual rows if measured)
 
 Conclusion:
-  Đúng semantics / vấn đề cần sửa / rủi ro hiệu năng
+  Correct semantics / defects to fix / performance risks
 
 Environment notes:
   Cache, flush mode, transaction, fetch plan, test isolation
 ~~~
 
-Cách ghi chép này giúp người khác có thể **tái hiện phép kiểm chứng** khi nâng cấp Hibernate, đổi dialect hoặc thay đổi mapping. Nó hữu ích hơn việc lưu một ảnh chụp console không có tham số, dữ liệu đầu vào và phiên bản môi trường.
+Recording this lets others **reproduce the verification** when upgrading Hibernate, switching dialects, or changing mappings. It is far more useful than pasting a console snippet stripped of parameters, fixture inputs, and environment versions.
 
-## 30. Tổng kết
+## 30. Summary
 
-Có ba nguyên tắc lớn:
+Three core principles stand out:
 
-**Thứ nhất, Criteria API mô tả truy vấn ở cấp entity, không phải SQL cuối cùng.** Provider chuyển nó thành SQL dựa trên metadata JPA, database dialect, fetch plan, parameter types và transaction state. Không có lời gọi `CriteriaQuery.toSql()` portable trong JPA.
+**First, the Criteria API describes queries at the entity level, not final SQL.** The provider translates it into SQL using JPA metadata, database dialects, fetch plans, parameter types, and transaction state. There is no portable `CriteriaQuery.toSql()` method in JPA.
 
-**Thứ hai, kiểm chứng SQL phải kết hợp nhiều loại bằng chứng.** SQL log cho biết statement nào được phát; bind log cho biết tham số; assertion trên dữ liệu cho biết semantics; statement count giúp phát hiện N+1; `EXPLAIN` giúp hiểu index và execution plan. Chỉ nhìn một câu SQL chưa đủ để kết luận query đúng và hiệu quả.
+**Second, SQL verification must combine multiple forms of evidence.** SQL logs show which statements ran; bind logs reveal parameters; data assertions verify semantics; statement counts expose N+1 behavior; `EXPLAIN` reveals index usage and execution plans. Looking at SQL text alone never proves correctness and efficiency.
 
-**Thứ ba, hãy kiểm thử đặc tính ổn định thay vì hình thức SQL không ổn định.** Alias, whitespace và cú pháp phân trang có thể thay đổi theo provider/dialect, trong khi hợp đồng nghiệp vụ vẫn giống nhau. Với những điểm phụ thuộc thật sự vào SQL (fetch join, số statement, index, FK, bulk DML), cần đo trong môi trường tích hợp phù hợp.
+**Third, test durable invariants rather than fragile SQL formatting.** Aliases, whitespace, and pagination syntax vary across providers and dialects while the business contract stays constant. For properties that genuinely depend on SQL execution (fetch joins, statement counts, indexes, FKs, bulk DML), measure them in an appropriate integration environment.
 
-Quy trình khuyến nghị là:
+Recommended workflow:
 
 ~~~text
-Criteria -> thực thi query -> capture SQL + binds
-         -> assert kết quả -> đánh giá JOIN/sort/pagination
-         -> đếm SQL phụ -> EXPLAIN khi cần
-         -> sửa đúng tầng -> ghi lại điều kiện tái hiện
+Criteria -> execute query -> capture SQL + binds
+         -> assert results -> inspect JOIN/sort/pagination
+         -> count extra SQL -> EXPLAIN when needed
+         -> fix at the right layer -> document reproducible conditions
 ~~~
 
-**Kiểm chứng SQL được sinh từ truy vấn Criteria không nhằm thay thế abstraction của JPA, mà nhằm bảo đảm abstraction đó thực sự tạo ra hành vi database đúng với yêu cầu nghiệp vụ và hiệu năng của ứng dụng.**
+**Verifying SQL generated from Criteria queries does not aim to bypass JPA's abstraction, but rather to verify that the abstraction actually produces database behavior aligned with your application's business and performance requirements.**

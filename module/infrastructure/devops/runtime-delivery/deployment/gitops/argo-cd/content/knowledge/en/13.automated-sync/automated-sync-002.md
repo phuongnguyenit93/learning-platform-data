@@ -1,66 +1,66 @@
-# Phân biệt tự đồng bộ khi nguồn đổi với selfHeal khi cluster sai lệch
+# Distinguishing auto-sync on source changes from selfHeal on cluster drift
 
-Khi bật automated sync, Argo CD có thể triển khai cấu hình mong muốn mà không cần người dùng bấm Sync cho mỗi lần thay đổi. Tuy nhiên, tự triển khai khi nguồn thay đổi và tự sửa một thay đổi trực tiếp trong cluster là hai tình huống cần phân biệt. `selfHeal` quyết định hành vi quan trọng ở tình huống thứ hai.
+When automated sync is enabled, Argo CD can deploy the desired configuration without requiring users to click Sync for every change. However, automatically deploying when the source changes and automatically fixing a direct change inside the cluster are two situations that must be distinguished. `selfHeal` governs important behavior in the second situation.
 
-Ví dụ, Git yêu cầu ConfigMap có `mode: git-b`. Argo CD đã đồng bộ thành công revision đó, rồi một người sửa trực tiếp thành `mode: manual-drift`. Argo CD có thể phát hiện OutOfSync nhưng chưa tự đưa giá trị về Git nếu selfHeal đang tắt. Ngược lại, một commit mới làm desired state thay đổi có thể khởi động sync tự động và ghi lại giá trị từ nguồn, dù selfHeal vẫn tắt.
+For example, Git requests a ConfigMap with `mode: git-b`. Argo CD successfully synced that revision, and then someone directly edits it to `mode: manual-drift`. Argo CD can detect OutOfSync without automatically reverting the value to Git if `selfHeal` is disabled. Conversely, a new commit that changes the desired state can trigger an automated sync and overwrite the value from the source, even while `selfHeal` remains disabled.
 
-Bài này giúp bạn xác định nguồn của thay đổi, đọc chính sách có hiệu lực và quan sát riêng hai cơ chế bằng một ConfigMap trong môi trường thử nghiệm.
+This lesson helps you identify the source of a change, read the effective policy, and observe the two mechanisms separately using a ConfigMap in a test environment.
 
-## 1. Tách phát hiện sai lệch khỏi hành động sửa
+## 1. Separating drift detection from corrective action
 
-Quá trình vận hành có thể chia thành các câu hỏi nối tiếp:
+The operational flow can be broken down into sequential questions:
 
 ~~~text
-Nguồn được render thành desired state
+Source is rendered into desired state
                  |
                  v
-So sánh desired với live state
+Compare desired against live state
                  |
                  v
-Có sai lệch thuộc phạm vi so sánh không?
+Is there drift within the comparison scope?
                  |
                  v
-Chính sách và điều kiện hiện tại có cho phép sync không?
+Do current policy and conditions permit sync?
                  |
                  v
-Thực hiện operation và quan sát kết quả
+Execute operation and observe outcome
 ~~~
 
-Phát hiện khác biệt không tự đồng nghĩa sửa khác biệt. Một Application ở chế độ thủ công vẫn có thể hiển thị OutOfSync; người dùng quyết định thời điểm chạy operation. Khi tự động hóa được bật, controller còn xét chính sách, revision, nguồn, kết quả trước, ràng buộc và trạng thái operation.
+Detecting a difference does not automatically equate to fixing the difference. An Application in manual mode can still show OutOfSync; the user decides when to run an operation. When automation is enabled, the controller also evaluates policy, revision, source, prior results, constraints, and operation state.
 
-Vì thế, cần ghi riêng:
+Therefore, record separately:
 
-| Bằng chứng | Điều nó cho biết |
+| Evidence | What it indicates |
 | --- | --- |
-| Diff có trường khác nhau | Một sai lệch đang được nhìn thấy theo phép so sánh |
-| Application OutOfSync | Desired và live chưa khớp trong phạm vi đánh giá |
-| Automated policy đang bật | Có cấu hình cho phép controller khởi động tự động |
-| Operation được khởi động | Một hành động sync thực sự đã được yêu cầu |
-| Live trở về giá trị nguồn | Kết quả cụ thể đã được quan sát |
+| Diff shows differing fields | A discrepancy is visible under the comparison rules |
+| Application OutOfSync | Desired and live do not match within the evaluated scope |
+| Automated policy enabled | Configuration exists allowing the controller to initiate automatically |
+| Operation initiated | A sync action was actually requested |
+| Live reverts to source value | A concrete outcome has been observed |
 
-Đừng xem checkbox selfHeal như công tắc bật hoặc tắt khả năng phát hiện drift. Nó liên quan tới việc xử lý sai lệch bằng sync tự động, không phải việc Argo CD có đọc được sự khác nhau hay không.
+Do not view the `selfHeal` checkbox as an on/off switch for drift detection capability. It relates to handling drift via automated sync, not whether Argo CD can read the difference.
 
-## 2. Hai loại thay đổi cần phân biệt
+## 2. Two types of changes to distinguish
 
-Giả sử Application có một nguồn Git và đã Synced ở commit A.
+Suppose an Application has a Git source and is Synced at commit A.
 
-**Thay đổi nguồn:** Nhóm merge commit B, sửa `data.mode` trong ConfigMap từ `git-a` sang `git-b`. Branch mà Application theo dõi chuyển tới B, manifest render thay đổi và live vẫn đang giữ giá trị cũ. Automated sync có thể triển khai B nếu những điều kiện khác cho phép.
+**Source change:** The team merges commit B, changing `data.mode` in the ConfigMap from `git-a` to `git-b`. The branch tracked by the Application moves to B, the rendered manifest changes, and live still holds the old value. Automated sync can deploy B if other conditions permit.
 
-**Thay đổi live:** Git và cấu hình Application vẫn như B, nhưng một người patch ConfigMap trong cluster thành `manual-drift`. Sau lần sync B thành công, desired state vẫn là `git-b`. Để tự động sync lại nhằm sửa sai lệch đó trong tình huống cơ bản, cần selfHeal.
+**Live change:** Git and the Application configuration remain at B, but someone patches the ConfigMap in the cluster to `manual-drift`. After the successful sync of B, the desired state is still `git-b`. To automatically re-sync and correct that drift in the basic case, `selfHeal` is needed.
 
-| Đặc điểm | Nguồn đổi | Live đổi sau khi đã sync |
+| Characteristic | Source change | Live change after sync |
 | --- | --- | --- |
-| Điểm bắt đầu | Git/chart/values hoặc cấu hình render | Kubernetes API, người vận hành hoặc controller khác |
-| Desired state | Có thể thay đổi | Giữ nguyên trong ca thử được kiểm soát |
-| Revision hoặc bộ nguồn | Có thể chuyển sang đầu vào mới | Giữ nguyên trong ca thử được kiểm soát |
-| Mục đích sync | Triển khai trạng thái mong muốn mới | Đưa live trở lại trạng thái đã được xác định |
-| Vai trò của selfHeal | Không phải điều kiện cần để mọi thay đổi nguồn được triển khai | Cho phép sửa drift theo cơ chế tự động tương ứng |
+| Starting point | Git/chart/values or render configuration | Kubernetes API, operator, or another controller |
+| Desired state | Can change | Remains unchanged in the controlled test case |
+| Revision or source set | Can move to new inputs | Remains unchanged in the controlled test case |
+| Sync purpose | Deploy the new desired state | Bring live back to the defined state |
+| Role of selfHeal | Not a prerequisite for deploying source changes | Allows fixing drift via the corresponding automated mechanism |
 
-Đây là cách phân biệt để quan sát, không phải tuyên bố mọi commit đều tạo operation. Nếu commit không làm manifest hay trạng thái cần triển khai thay đổi, Application có thể vẫn Synced và không cần sync.
+This distinction is for observation, not a claim that every commit creates an operation. If a commit does not change the manifests or deployable state, the Application may remain Synced without needing a sync.
 
-## 3. Đọc cấu hình automated, enabled và selfHeal
+## 3. Reading `automated`, `enabled`, and `selfHeal` configuration
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spec:
@@ -71,14 +71,14 @@ spec:
       prune: false
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `automated` cấu hình chính sách tự đồng bộ.
-- `enabled: true` bật automated sync ở phiên bản hỗ trợ trường này.
-- `selfHeal: false` chưa bật tự sửa drift bằng cơ chế self-heal.
-- `prune: false` chưa bật tự xóa resource không còn thuộc desired state trong automated sync.
+- `automated` configures the automated sync policy.
+- `enabled: true` enables automated sync in versions supporting this field.
+- `selfHeal: false` has not enabled automatic drift correction via the self-heal mechanism.
+- `prune: false` has not enabled automatic deletion of resources no longer in the desired state during automated sync.
 
-Cấu hình bật selfHeal:
+Configuration enabling `selfHeal`:
 
 ~~~yaml
 spec:
@@ -89,49 +89,49 @@ spec:
       prune: false
 ~~~
 
-Không đặt `selfHeal` ở cùng cấp với `automated`:
+Do not place `selfHeal` at the same level as `automated`:
 
 ~~~yaml
-# Sai vị trí cho mục đích cấu hình self-heal của automated sync
+# Wrong location for configuring automated sync self-heal
 spec:
   syncPolicy:
     selfHeal: true
 ~~~
 
-Trước khi dùng trường `enabled`, xác nhận CRD và server đang chạy hỗ trợ nó. Với cách cấu hình có `automated: {}`, hoặc có automated nhưng enabled bị bỏ trống/null trong các bản hỗ trợ semantics này, automated sync được xem là bật. Giá trị `enabled: false` mới thể hiện việc vô hiệu hóa rõ ràng theo trường đó. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Before using the `enabled` field, confirm the running CRD and server support it. With `automated: {}`, or `automated` present with `enabled` omitted/null in versions supporting these semantics, automated sync is treated as enabled. Only `enabled: false` expresses explicit disabling via that field. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Đọc YAML hiệu lực của Application thay vì chỉ nhìn một file chưa được áp dụng. Một thay đổi đúng trong Git nhưng chưa tới Application không làm hành vi controller đổi ngay.
+Read the effective YAML of the Application instead of only looking at an unapplied file. A correct change in Git that has not reached the Application does not change controller behavior immediately.
 
-## 4. Ma trận hành vi cơ bản
+## 4. Basic behavior matrix
 
-Bảng sau giả định nguồn đã render được, quyền đầy đủ, không bị sync window chặn, không có operation khác và không có quy tắc ignore che trường đang thử:
+The following table assumes the source renders successfully, permissions are sufficient, no sync window blocks it, no other operation is running, and no ignore rule hides the tested field:
 
-| Automated có hiệu lực | selfHeal | Tình huống | Hành vi cần hiểu |
+| Effective automated | selfHeal | Scenario | Behavior to understand |
 | --- | --- | --- | --- |
-| Tắt | Bất kỳ | Desired đổi hoặc live drift | Không tự khởi động sync theo automated policy này |
-| Bật | Tắt | Desired mới tạo khác biệt cần triển khai | Có thể khởi động automated sync |
-| Bật | Tắt | Live drift sau lần sync thành công cùng đầu vào | Phát hiện OutOfSync nhưng thường không tự sync lại chỉ vì drift đó |
-| Bật | Bật | Live drift sau lần sync thành công cùng đầu vào | Có thể khởi động self-heal để đưa live về desired |
-| Bật | Bật | Application Synced nhưng health lỗi | Không suy ra sẽ sửa được lỗi sức khỏe khi không có drift cần apply |
-| Bật | Bật | Nguồn không render được | Không có manifest hợp lệ để self-heal dựa vào đó |
+| Disabled | Any | Desired changes or live drifts | Does not auto-start sync under this automated policy |
+| Enabled | Disabled | New desired creates difference needing deployment | Can initiate automated sync |
+| Enabled | Disabled | Live drifts after successful sync of same inputs | Detects OutOfSync but generally does not auto-sync solely for that drift |
+| Enabled | Enabled | Live drifts after successful sync of same inputs | Can initiate self-heal to bring live back to desired |
+| Enabled | Enabled | Application Synced but health error | Do not infer it will fix health errors when there is no drift to apply |
+| Enabled | Enabled | Source fails to render | No valid manifest for self-heal to rely on |
 
-Từ “có thể” nhắc rằng policy không thay thế điều kiện thực thi. Một permission error, nguồn không truy cập được hoặc operation đang chạy vẫn cần xử lý.
+The word "can" reminds you that policy does not replace execution conditions. A permission error, unreachable source, or running operation still needs handling.
 
-Tắt selfHeal không phải cơ chế cho phép người dùng giữ thay đổi trực tiếp mãi mãi. Bất kỳ sync phù hợp nào về sau vẫn có thể áp dụng lại desired state.
+Disabling `selfHeal` is not a mechanism that allows users to keep direct edits permanently. Any appropriate future sync can still reapply the desired state.
 
-## 5. Prune là một quyết định khác
+## 5. Prune is a separate decision
 
-Phân biệt ba tình huống:
+Distinguish three situations:
 
-| Trạng thái resource | Hướng xử lý liên quan |
+| Resource state | Relevant handling direction |
 | --- | --- |
-| Desired còn resource, live bị xóa mất | Có thể cần tạo lại resource thiếu |
-| Desired và live cùng có resource nhưng trường khác nhau | Có thể cần cập nhật resource |
-| Live có resource được theo dõi nhưng desired không còn nó | Có thể cần prune |
+| Resource still in desired, deleted from live | May need to recreate the missing resource |
+| Resource in both desired and live, fields differ | May need to update the resource |
+| Tracked resource exists in live, no longer in desired | May need to prune |
 
-`selfHeal` không đồng nghĩa `prune`. Có thể bật selfHeal nhưng giữ prune tắt. Trong cấu hình đó, một resource vẫn nằm trong nguồn nhưng bị xóa trực tiếp có thể được tạo lại theo cơ chế self-heal, còn một resource đã bỏ khỏi nguồn không tự bị prune chỉ vì selfHeal bật.
+`selfHeal` does not mean `prune`. You can enable `selfHeal` while keeping `prune` disabled. In that configuration, a resource still in the source but deleted directly can be recreated by self-heal, whereas a resource removed from the source is not automatically pruned solely because `selfHeal` is enabled.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -142,83 +142,83 @@ spec:
       prune: false
 ~~~
 
-Cấu hình này không phải “mọi thứ trong namespace đều bị ép giống Git”. Argo CD có phạm vi quản lý resource của Application; một ConfigMap bất kỳ do nhóm khác tạo không tự trở thành đối tượng cần xóa.
+This configuration does not mean "everything in the namespace is forced to match Git." Argo CD scopes resource management to the Application; an arbitrary ConfigMap created by another team does not automatically become a deletion target.
 
-Khi xem xét prune, cần đọc thêm quan hệ theo dõi, tùy chọn trên resource và giới hạn bảo vệ đang áp dụng. Không bật prune chỉ để kiểm chứng bài selfHeal; bài lab dưới đây không cần xóa resource khỏi Git.
+When considering prune, read further on tracking relationships, per-resource options, and applied safeguards. Do not enable prune just to verify the `selfHeal` lesson; the lab below does not require deleting resources from Git.
 
-## 6. Tại sao cùng revision không luôn được sync lặp lại
+## 6. Why the same revision is not always synced repeatedly
 
-Nếu Application vẫn OutOfSync sau một operation, tự sync vô hạn cùng đầu vào có thể tạo vòng lặp. Ví dụ chỉ còn resource thừa trong khi prune tắt; áp dụng lại cùng manifest liên tục cũng không xử lý được nguyên nhân.
+If an Application remains OutOfSync after an operation, endlessly auto-syncing the same inputs could create a loop. For example, only leftover resources remain while prune is disabled; reapplying the same manifests continuously would not resolve the cause.
 
-Argo CD vì thế xét thông tin lần thử trước cùng revision và cấu hình nguồn/parameters. Trong trường hợp cơ bản, khi đã sync thành công một bộ đầu vào, selfHeal cho phép thực hiện lại để xử lý drift phát sinh sau đó. Nếu lần thử trước thất bại, không nên suy ra selfHeal biến nó thành vòng thử lại vô hạn.
+Argo CD therefore considers information from the previous attempt with the same revision and source/parameter configuration. In the basic case, once an input set has synced successfully, `selfHeal` allows re-running to handle drift occurring afterward. If the previous attempt failed, do not infer that `selfHeal` turns it into an infinite retry loop.
 
-Cần phân biệt:
+Distinguish:
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 | --- | --- |
-| Automated sync | Khởi động triển khai theo chính sách khi trạng thái cần đối soát |
-| Self-heal | Xử lý drift trong trường hợp đầu vào đã được triển khai thành công |
-| Retry của operation | Thử lại thao tác thất bại theo giới hạn/backoff |
-| Refresh | Cập nhật dữ liệu đánh giá, không tự biến lỗi thành thành công |
+| Automated sync | Initiates deployment per policy when state requires reconciliation |
+| Self-heal | Handles drift when inputs have already been deployed successfully |
+| Operation retry | Retries a failed operation according to limits/backoff |
+| Refresh | Updates evaluation data; does not turn an error into success |
 
-Để hiểu một operation thực tế, đọc phase, retry count, revision và message. Đừng sửa một dòng Git không liên quan chỉ để tạo commit mới rồi coi đó là cách giải quyết lỗi bền vững. Nếu nguồn tạo manifest không đổi và cơ chế tối ưu phát hiện không có thay đổi liên quan, một commit như vậy cũng chưa chắc có tác động mong đợi.
+To understand an actual operation, read its phase, retry count, revision, and message. Do not edit an unrelated Git line just to create a new commit and treat that as a sustainable fix. If the manifest-producing source does not change and optimization detects no relevant change, such a commit may not have the expected effect either.
 
-Các nhánh quyết định về OutOfSync, lần thử trước và selfHeal có thể được đối chiếu trong [mã application-controller](https://github.com/argoproj/argo-cd/blob/master/controller/appcontroller.go).
+Decision branches for OutOfSync, prior attempts, and selfHeal can be referenced in the [application-controller code](https://github.com/argoproj/argo-cd/blob/master/controller/appcontroller.go).
 
-## 7. SelfHeal không phải cơ chế chữa mọi lỗi runtime
+## 7. SelfHeal is not a mechanism to fix every runtime error
 
-Giả sử manifest Deployment trong Git và cluster đều yêu cầu image `catalog:2.0`. Container bị lỗi do thiếu cấu hình từ hệ thống ngoài. Application có thể Synced nhưng Degraded hoặc Progressing.
+Suppose a Deployment manifest in both Git and the cluster specifies image `catalog:2.0`. The container fails due to missing configuration from an external system. The Application may be Synced yet Degraded or Progressing.
 
-Apply lại cùng manifest không tự sửa lỗi image, tạo mật khẩu hợp lệ hoặc mở đường mạng đang bị chặn. SelfHeal tập trung đưa live state về desired state; nếu desired state có lỗi, nó có thể tiếp tục duy trì cấu hình lỗi đó.
+Reapplying the same manifest does not fix image bugs, create valid credentials, or open blocked network paths. SelfHeal focuses on bringing live state to desired state; if the desired state contains a flaw, it may continue maintaining that flawed configuration.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Sự kiện | Thành phần thường chịu trách nhiệm chính |
+| Event | Component usually primarily responsible |
 | --- | --- |
-| Container thoát và được chạy lại | Kubelet cùng chính sách restart |
-| Pod thuộc Deployment bị xóa và có Pod thay thế | Controller quản lý workload |
-| Replicas bị sửa khác Git và được Argo CD ghi lại | Có thể là sync/self-heal, cần bằng chứng operation |
-| Operator tạo lại tài nguyên con | Operator theo spec của custom resource |
-| ConfigMap bị patch rồi trở lại desired | Có thể do Argo CD hoặc thành phần khác, cần xác minh |
+| Container exits and is restarted | Kubelet with restart policy |
+| Pod belonging to Deployment is deleted and replaced | Workload controller |
+| Replicas edited away from Git and overwritten by Argo CD | Could be sync/self-heal; operation evidence needed |
+| Operator recreates child resources | Operator per custom resource spec |
+| ConfigMap patched then reverts to desired | Could be Argo CD or another component; verify |
 
-Việc thấy Pod tự xuất hiện trở lại không đủ chứng minh Argo CD selfHeal đang hoạt động. Cần đọc trạng thái Application, operation và lịch sử thay đổi resource.
+Seeing a Pod reappear automatically is not sufficient proof that Argo CD selfHeal is operating. Read Application status, operations, and resource change history.
 
-SelfHeal cũng không ghi thay đổi live ngược về Git. Muốn giữ một điều chỉnh lâu dài, đưa ý định đó vào nguồn cấu hình có thẩm quyền thay vì chờ Argo CD tự commit hộ.
+SelfHeal also does not write live changes back to Git. To persist an adjustment long-term, put that intent into the authoritative configuration source rather than waiting for Argo CD to commit on your behalf.
 
-## 8. Xác định nguồn quản lý chính sách
+## 8. Identifying the policy-managing source
 
-Một Application có thể được quản lý bởi manifest độc lập, Helm, ApplicationSet hoặc Application cha. Sửa trực tiếp spec con có thể bị controller khác đưa trở lại.
+An Application can be managed by a standalone manifest, Helm, ApplicationSet, or parent Application. Editing a child spec directly can be reverted by another controller.
 
-Trước khi đổi selfHeal, xác định:
+Before changing `selfHeal`, determine:
 
-- Ai tạo và cập nhật Application?
-- Policy nằm ở file hoặc template nào?
-- Có nguồn tự động nào ghi lại `spec.syncPolicy` không?
-- Có cơ chế cho phép tạm đổi ở Application con hay không?
-- Bằng chứng nào cho biết cấu hình mới đã có hiệu lực?
+- Who creates and updates the Application?
+- Which file or template holds the policy?
+- Does any automated source overwrite `spec.syncPolicy`?
+- Is there a mechanism allowing temporary edits on the child Application?
+- What evidence shows the new configuration has taken effect?
 
-Với ApplicationSet, kiểm tra template và quy tắc quản lý sửa đổi của bản cài đặt. Đừng coi một lệnh app set thành công là đủ nếu vài giây sau controller ghi lại giá trị cũ.
+With ApplicationSet, check the template and modification management rules of the installation. Do not consider a successful `app set` command sufficient if a few seconds later the controller overwrites the old value.
 
-CLI có thể cấu hình automated sync và self-heal, nhưng bài này dùng YAML để nhìn rõ hợp đồng. Nếu dùng CLI cho thử nghiệm một Application độc lập, phải ghi nhận thay đổi đó và đưa cấu hình cuối vào nguồn quản lý đúng nơi.
+The CLI can configure automated sync and self-heal, but this lesson uses YAML to make the contract clear. If using the CLI to test a standalone Application, record that change and put the final configuration into the proper managing source.
 
-## 9. Điều kiện để quan sát bài lab rõ ràng
+## 9. Conditions for clear lab observation
 
-Bài thực hành dùng ConfigMap vì thay đổi dữ liệu của nó dễ đọc và không cần giả lập lỗi của workload đang phục vụ.
+The lab uses a ConfigMap because its data changes are easy to read and do not require simulating failures on a serving workload.
 
-Chuẩn bị:
+Preparation:
 
 ~~~text
 Application: autosync-lab
-Namespace chứa Application: argocd
-Namespace workload: autosync-lab
-Nguồn: một Git repository và branch thử nghiệm riêng
+Application namespace: argocd
+Workload namespace: autosync-lab
+Source: a dedicated test Git repository and branch
 Path: autosync-lab
-Resource chính: ConfigMap drift-demo
+Primary resource: ConfigMap drift-demo
 ~~~
 
-Giả định không có HPA, operator hoặc tác vụ khác sửa ConfigMap; không có ignore rule cho data.mode; không có pipeline đồng thời gửi sync. Chỉ một người hoặc một lượt thực hành thay đổi branch.
+Assume no HPA, operator, or other task modifies the ConfigMap; no ignore rule covers `data.mode`; and no concurrent pipeline triggers syncs. Only one person or one exercise session modifies the branch.
 
-Repository dưới đây là địa chỉ mẫu, phải thay bằng nguồn thật và quyền truy cập phù hợp. Project và cluster đích cũng phải được kiểm tra:
+The repository below is a sample address and must be replaced with a real source and appropriate access permissions. Target project and cluster must also be verified:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -244,13 +244,13 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Tạo Application bằng nguồn quản lý của môi trường. Với namespace đã được cấp sẵn, xem lại nhu cầu `CreateNamespace=true` theo chính sách nhóm. Không thêm force, replace, prune hoặc hook cho bài cơ bản.
+Create the Application via the environment's management source. If the namespace is pre-provisioned, review the need for `CreateNamespace=true` per team policy. Do not add force, replace, prune, or hooks for the basic exercise.
 
-Đặt file định nghĩa Application ngoài thư mục manifest mà chính Application này đọc, để tránh biến bài lab thành bài quản lý Application lồng nhau.
+Place the Application definition file outside the manifest directory that this Application itself reads, to avoid turning the lab into a nested Application management exercise.
 
-## 10. Tạo baseline đã đồng bộ
+## 10. Creating a synced baseline
 
-Trong thư mục `autosync-lab` của nguồn Git, tạo:
+In the `autosync-lab` directory of the Git source, create:
 
 ~~~yaml
 apiVersion: v1
@@ -263,7 +263,7 @@ data:
   marker: release-a
 ~~~
 
-Commit và push lên branch thử nghiệm. Ghi lại commit đầy đủ là A. Sau khi Application được tạo, quan sát:
+Commit and push to the test branch. Record the full commit as A. After the Application is created, observe:
 
 ~~~shell
 argocd app get autosync-lab --app-namespace argocd --refresh --show-operation
@@ -271,13 +271,13 @@ argocd app wait autosync-lab --app-namespace argocd --sync --operation --timeout
 kubectl -n autosync-lab get configmap drift-demo -o yaml
 ~~~
 
-Không dùng riêng kết quả wait để khẳng định A đã triển khai. Đọc operationState, revision và dữ liệu ConfigMap. Với một resource như ConfigMap, bài tập trung vào giá trị cấu hình và sync; không dùng health rỗng hoặc mặc định làm bằng chứng ứng dụng phục vụ người dùng.
+Do not rely solely on the wait result to assert A has deployed. Read `operationState`, revision, and ConfigMap data. With a resource like ConfigMap, the lesson focuses on configuration values and sync; do not use empty or default health as proof an application is serving users.
 
-Chỉ bắt đầu ca drift sau khi baseline đã được sync thành công, không còn operation đang chạy và live có `mode: git-a`. Nếu baseline chưa đúng, các thay đổi tiếp theo sẽ trộn lẫn lần triển khai đầu với việc sửa drift.
+Only begin drift cases after the baseline has synced successfully, no operation is running, and live has `mode: git-a`. If the baseline is wrong, subsequent changes will mix initial deployment with drift correction.
 
-## 11. Ca A: nguồn đổi trong khi selfHeal tắt
+## 11. Case A: source changes while selfHeal is disabled
 
-Sửa trong Git:
+Edit in Git:
 
 ~~~yaml
 data:
@@ -285,32 +285,32 @@ data:
   marker: release-b
 ~~~
 
-Commit và push thành B, không chạy `argocd app sync` thủ công. Mục tiêu là quan sát controller khởi động automated sync.
+Commit and push as B; do not run `argocd app sync` manually. The goal is to observe the controller initiating automated sync.
 
-Đọc lại Application và ConfigMap:
+Re-read the Application and ConfigMap:
 
 ~~~shell
 argocd app get autosync-lab --app-namespace argocd --refresh --show-operation -o yaml
 kubectl -n autosync-lab get configmap drift-demo -o yaml
 ~~~
 
-Quan sát các bằng chứng:
+Observe the evidence:
 
-1. Branch theo dõi đã được phân giải tới B.
-2. Desired manifest chứa `mode: git-b`.
-3. Có operation tự động tương ứng, nếu bản cài đặt hiển thị thông tin initiatedBy.
-4. Operation kết thúc thành công.
-5. Live chứa `mode: git-b` và `marker: release-b`.
+1. The tracked branch has resolved to B.
+2. Desired manifest contains `mode: git-b`.
+3. There is a corresponding automated operation, if the installation displays `initiatedBy` details.
+4. The operation finished successfully.
+5. Live contains `mode: git-b` and `marker: release-b`.
 
-Nếu dùng wait, trước đó xác nhận phép so sánh đã nhìn thấy revision B. Nếu gọi wait ngay khi Application vẫn Synced ở A, lệnh có thể hoàn tất theo trạng thái cũ trước khi controller quan sát commit mới.
+If using wait, first confirm the comparison has seen revision B. Calling wait while the Application is still Synced at A may complete based on the old state before the controller observes the new commit.
 
-Kết luận của ca này là automated sync có thể triển khai desired state mới dù selfHeal tắt. Không gọi đây là bằng chứng self-heal chỉ vì không có người bấm nút Sync.
+The conclusion of this case is that automated sync can deploy a new desired state even when `selfHeal` is disabled. Do not call this proof of self-heal merely because no human clicked the Sync button.
 
-## 12. Ca B: live drift sau lần sync B thành công
+## 12. Case B: live drift after successful sync of B
 
-Giữ nguyên nguồn và policy. Xác nhận B đã sync thành công, không có operation đang hoạt động và không có commit mới trên branch.
+Keep the source and policy unchanged. Confirm B synced successfully, no operation is active, and no new commits exist on the branch.
 
-Tạo file patch cục bộ `live-drift.json` nằm ngoài thư mục nguồn được Argo CD render:
+Create a local patch file `live-drift.json` outside the source directory rendered by Argo CD:
 
 ~~~json
 {
@@ -320,15 +320,15 @@ Tạo file patch cục bộ `live-drift.json` nằm ngoài thư mục nguồn đ
 }
 ~~~
 
-Patch trực tiếp ConfigMap lab:
+Patch the lab ConfigMap directly:
 
 ~~~shell
 kubectl -n autosync-lab patch configmap drift-demo --type merge --patch-file ./live-drift.json
 ~~~
 
-Đây là thao tác thay đổi live có chủ đích trong namespace thử nghiệm. Không đặt file patch dưới path ứng dụng rồi commit như một manifest Kubernetes.
+This is an intentional live change inside the test namespace. Do not place the patch file under the application path and commit it as a Kubernetes manifest.
 
-Yêu cầu cập nhật phép so sánh:
+Request a comparison update:
 
 ~~~shell
 argocd app get autosync-lab --app-namespace argocd --refresh --show-operation
@@ -336,34 +336,24 @@ argocd app diff autosync-lab --app-namespace argocd
 kubectl -n autosync-lab get configmap drift-demo -o yaml
 ~~~
 
-Trong điều kiện kiểm soát của bài, quan sát dự kiến:
+Under the controlled conditions of the exercise, expected observations:
 
-| Dữ liệu | Giá trị cần đối chiếu |
+| Data | Value to verify |
 | --- | --- |
 | Desired | `mode: git-b` |
 | Live | `mode: manual-drift` |
-| Revision | Vẫn B |
-| Sync status | OutOfSync sau khi phát hiện |
-| selfHeal hiệu lực | false |
-| Operation mới do riêng drift này | Không được mặc định sẽ có |
+| Revision | Still B |
+| Sync status | OutOfSync after detection |
+| Effective selfHeal | false |
+| New operation solely for this drift | Not expected by default |
 
-Ghi lại thời điểm cùng operation trước và sau. Nếu giá trị tự trở về Git, kiểm tra có manual sync, commit mới, policy đổi hoặc thành phần khác ghi ConfigMap không. Chỉ một ảnh chụp sau cùng không chỉ ra được cơ chế nào đã sửa.
+Record timestamps and operations before and after. If the value reverts to Git on its own, check whether a manual sync, new commit, policy change, or another component wrote to the ConfigMap. A final snapshot alone does not identify which mechanism fixed it.
 
-Không kết luận “live sẽ giữ mãi” từ việc chưa thấy thay đổi trong một khoảng quan sát. Ca này chứng minh tình trạng hiện tại cùng chính sách, không tạo một quyền sở hữu lâu dài cho chỉnh sửa tay.
+Do not conclude "live will stay forever" from seeing no change during an observation window. This case demonstrates current behavior under the policy, not permanent ownership for manual edits.
 
-## 13. Ca C: một thay đổi nguồn sau đó có thể ghi đè drift
+## 13. Case C: a subsequent source change can overwrite drift
 
-Giữ selfHeal tắt và live đang `manual-drift`. Sửa Git để desired vẫn yêu cầu `mode: git-b` nhưng đổi marker:
-
-~~~yaml
-data:
-  mode: git-b
-  marker: release-c
-~~~
-
-Commit và push thành C. ConfigMap mục tiêu hiện có thay đổi nguồn thực sự ở cùng resource. Quan sát automated sync và dữ liệu sau đó.
-
-Khi operation C áp dụng ConfigMap theo cấu hình bài lab, live có thể trở lại:
+Keep `selfHeal` disabled and live at `manual-drift`. Edit Git so desired still specifies `mode: git-b` while changing marker:
 
 ~~~yaml
 data:
@@ -371,17 +361,27 @@ data:
   marker: release-c
 ~~~
 
-Điều này giải thích vì sao selfHeal tắt không bảo đảm thay đổi tay được giữ. Một đợt sync vì nguồn đổi vẫn áp dụng desired state của resource, gồm trường đang bị drift trong ví dụ.
+Commit and push as C. The target ConfigMap now has a real source change on the same resource. Observe automated sync and the resulting data.
 
-Nếu môi trường có ignoreDifferences, RespectIgnoreDifferences hoặc cách áp dụng khác, cần đọc các quy tắc ấy trước khi dự đoán trường cụ thể. Ca cơ bản cố ý không sử dụng chúng.
+When operation C applies the ConfigMap under the lab configuration, live can revert to:
 
-Với một Application nhiều resource, phạm vi apply còn có thể chịu lựa chọn chỉ áp dụng resource OutOfSync hoặc các tùy chọn khác. Dùng thay đổi trên cùng ConfigMap giúp bài thực hành có quan hệ nhân quả dễ kiểm tra hơn thay vì trông chờ mọi resource không đổi đều được apply lại.
+~~~yaml
+data:
+  mode: git-b
+  marker: release-c
+~~~
 
-## 14. Ca D: bật selfHeal rồi tạo drift mới
+This explains why disabling `selfHeal` does not guarantee manual edits are preserved. A sync triggered by a source change still applies the resource's desired state, including the drifted field in this example.
 
-Sau ca C, đưa baseline về trạng thái đã khớp: live có đúng giá trị Git, operation C thành công và không còn thao tác đang chạy.
+If the environment has `ignoreDifferences`, `RespectIgnoreDifferences`, or different apply options, read those rules before predicting specific fields. The basic case intentionally omits them.
 
-Tại nguồn quản lý Application, đổi:
+In a multi-resource Application, apply scope may also depend on options to apply only OutOfSync resources or other settings. Making the change on the same ConfigMap gives the lab clearer causality rather than expecting every unchanged resource to be reapplied.
+
+## 14. Case D: enable selfHeal and create new drift
+
+After Case C, bring the baseline back to a matched state: live has exact Git values, operation C succeeded, and no operation is running.
+
+In the source managing the Application, change:
 
 ~~~yaml
 spec:
@@ -392,16 +392,16 @@ spec:
       prune: false
 ~~~
 
-Đọc YAML Application hiệu lực để xác nhận. Nếu việc cập nhật policy cũng làm revision nguồn di chuyển, đợi trạng thái ổn định và ghi baseline mới trước khi tạo drift. Không dùng một drift đã tồn tại trong lúc đổi policy làm ca chứng minh duy nhất, vì khi đó có nhiều đầu vào thay đổi đồng thời.
+Read the effective Application YAML to confirm. If updating the policy also moves a source revision, wait for a stable state and record the new baseline before introducing drift. Do not use drift that already existed while changing the policy as the sole proof, since multiple inputs changed simultaneously.
 
-Sau khi baseline mới Synced, patch cùng ConfigMap một lần nữa bằng file `live-drift.json`. Giữ nguyên Git và các parameters trong thời gian quan sát:
+Once the new baseline is Synced, patch the same ConfigMap again using `live-drift.json`. Keep Git and parameters unchanged during observation:
 
 ~~~shell
 kubectl -n autosync-lab patch configmap drift-demo --type merge --patch-file ./live-drift.json
 argocd app get autosync-lab --app-namespace argocd --refresh --show-operation
 ~~~
 
-Quan sát cho tới khi thấy giá trị được đưa về desired. Có thể dùng:
+Observe until the value returns to desired. You can use:
 
 ~~~shell
 argocd app wait autosync-lab --app-namespace argocd --sync --operation --timeout 180
@@ -409,106 +409,106 @@ kubectl -n autosync-lab get configmap drift-demo -o yaml
 argocd app get autosync-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Bằng chứng self-heal cần ghi lại:
+Self-heal evidence to record:
 
-- Policy hiệu lực có selfHeal=true và automated đang bật.
-- Drift đã được tạo trên live.
-- Nguồn/revision và parameters liên quan không đổi trong ca thử.
-- Có hành vi đối soát tương ứng và operation được đọc đúng ngữ cảnh.
-- Live được đưa về giá trị mong muốn.
+- Effective policy has `selfHeal=true` and `automated` enabled.
+- Drift was created on live.
+- Relevant source/revision and parameters did not change during the test case.
+- Corresponding reconciliation behavior occurred and the operation was read in context.
+- Live was restored to the desired value.
 
-Sync status có thể chuyển rất nhanh, nên không luôn bắt được OutOfSync trên màn hình. Dữ liệu patch đã thành công, timestamp, operation và giá trị trở lại Git giúp dựng lại diễn biến.
+Sync status can transition very quickly, so OutOfSync is not always caught on screen. Successful patch output, timestamps, operation details, and the value returning to Git help reconstruct the sequence.
 
-## 15. Ca bổ sung: resource thiếu khác resource thừa
+## 15. Bonus case: missing resource vs. extra resource
 
-Nếu muốn mở rộng trong cùng namespace lab, có thể kiểm tra tạo lại ConfigMap còn trong desired. Chỉ thực hiện sau khi đã hoàn thành các ca trước và hiểu đây là hành động xóa resource lab:
+If you want to extend within the same lab namespace, you can test recreating a ConfigMap that is still in desired. Only perform this after finishing the earlier cases and understanding this deletes the lab resource:
 
 ~~~shell
 kubectl -n autosync-lab delete configmap drift-demo
 ~~~
 
-Khi selfHeal đang bật và các điều kiện khác cho phép, quan sát việc resource được tạo lại từ nguồn. Kiểm tra UID và dữ liệu để phân biệt đối tượng được tạo lại với một bản đọc cũ.
+With `selfHeal` enabled and other conditions permitting, observe the resource being recreated from the source. Check UID and data to distinguish a recreated object from a stale read.
 
-Không áp dụng ca xóa này cho PVC, Secret nghiệp vụ hoặc custom resource có tác động ngoài. Mục tiêu bài bổ sung chỉ là hiểu chiều “desired có, live thiếu”.
+Do not apply this deletion case to PVCs, business Secrets, or custom resources with external side effects. The bonus goal is solely to understand the "desired present, live missing" direction.
 
-Ngược lại, bỏ ConfigMap khỏi Git là chiều “live có, desired không còn”. Với prune=false, không kỳ vọng selfHeal tự xóa nó chỉ vì đã bật. Hai ca này có hướng thao tác khác nhau và cần chính sách riêng.
+Conversely, removing the ConfigMap from Git is the "live present, desired gone" direction. With `prune=false`, do not expect `selfHeal` to delete it automatically just because it is enabled. These two cases operate in opposite directions and require separate policies.
 
-Không cần làm ca bổ sung để hoàn thành bài chính; bốn ca trước đã đủ phân biệt triển khai nguồn mới, drift không tự sửa và self-heal.
+You do not need to run the bonus case to complete the main lesson; the first four cases suffice to distinguish deploying a new source, uncorrected drift, and self-heal.
 
-## 16. Tốc độ đối soát không phải lời hứa tức thời
+## 16. Reconciliation speed is not an instant guarantee
 
-Giữa một thay đổi và hành động có thể có thời gian phát hiện, cập nhật cache, phân giải revision, chờ backoff và xử lý operation. Webhook từ Git giúp thông báo thay đổi nguồn; sự kiện resource trong cluster là một luồng quan sát khác.
+Between a change and an action there can be detection time, cache updates, revision resolution, backoff waits, and operation processing. Git webhooks help notify source changes; cluster resource events are a separate observation stream.
 
-Một lần refresh giúp yêu cầu cập nhật đánh giá nhưng không bỏ qua quyền, sync window hay điều kiện operation. Không dùng số giây cố định trong một bản tài liệu làm cam kết mọi drift phải được sửa trong đúng thời gian đó.
+A refresh requests an evaluation update but does not bypass permissions, sync windows, or operation conditions. Do not treat a fixed number of seconds in a document as a guarantee that every drift must be corrected within that exact time.
 
-Nếu cần đo, ghi các mốc:
+If measurement is needed, record milestones:
 
-| Mốc | Ví dụ bằng chứng |
+| Milestone | Evidence example |
 | --- | --- |
-| Thay đổi bắt đầu | Commit được push hoặc patch live thành công |
-| Argo CD quan sát | Revision so sánh hoặc trạng thái OutOfSync |
-| Operation bắt đầu | startedAt, initiatedBy, revision |
-| Apply hoàn tất | Kết quả resource và live data |
-| Trạng thái ổn định | Sync status cùng resource mong muốn |
+| Change started | Commit pushed or live patch succeeded |
+| Argo CD observed | Comparison revision or OutOfSync status |
+| Operation started | `startedAt`, `initiatedBy`, `revision` |
+| Apply completed | Resource result and live data |
+| State stabilized | Sync status and expected resources |
 
-Sync window có thể chặn automated sync dù selfHeal bật; đọc trạng thái cửa sổ và project khi chẩn đoán. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
+A sync window can block automated sync even with `selfHeal` enabled; read window and project status when diagnosing. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
 
-Nếu nguồn có commit mới rất nhanh hoặc nhiều hệ thống cùng ghi resource, cần môi trường tách biệt để đo được đúng cơ chế. Tăng timeout không giải quyết sự mơ hồ về đầu vào.
+If the source receives new commits very rapidly or multiple systems write to the resource, an isolated environment is needed to measure the mechanism accurately. Increasing timeouts does not resolve input ambiguity.
 
-## 17. Ngoại lệ quan trọng với nhiều nguồn
+## 17. Important exception with multiple sources
 
-Application có thể ghép chart từ nguồn thứ nhất với values từ nguồn thứ hai. Khi một nguồn thay đổi, cả tập desired manifest có thể được render lại và một automated sync có thể được khởi động.
+An Application can combine a chart from a first source with values from a second source. When one source changes, the entire desired manifest set can be re-rendered and an automated sync may be initiated.
 
-Giả sử:
+Suppose:
 
 ~~~text
 Source 1: chart version 3.2.0
 Source 2: values commit V1
-Live: một trường đã bị chỉnh tay
+Live: a field was manually edited
 selfHeal: false
 ~~~
 
-Sau đó values chuyển V2 và làm manifest thay đổi. Một sync vì bộ nguồn mới có thể ghi đè thay đổi tay ở resource tương ứng, dù chart vẫn giữ 3.2.0.
+Then values move to V2 and change the manifests. A sync for the new source set can overwrite the manual edit on the corresponding resource, even though the chart remains 3.2.0.
 
-Vì vậy, không coi “source chứa file này không đổi” là bảo đảm resource từ đó không bị tác động. Bộ revision cùng kết quả render mới là đầu vào cần theo dõi. Ghi nguồn, revision và parameters theo cùng lần so sánh hoặc operation, không trộn danh sách từ những thời điểm khác nhau.
+Therefore, do not treat "the source containing this file did not change" as a guarantee that resources from it are untouched. The combined revision set and render output are the inputs to track. Record sources, revisions, and parameters from the same comparison or operation, without mixing lists from different timestamps.
 
-Tắt selfHeal không phải giải pháp tạm dừng đáng tin cậy cho một Application nhiều nguồn trong khi các nguồn khác vẫn tiếp tục phát hành. Nếu cần ngăn tự triển khai trong thời gian can thiệp, quản lý automated policy phù hợp và kiểm chứng tại nguồn điều khiển Application.
+Disabling `selfHeal` is not a reliable pause solution for a multi-source Application while other sources continue releasing. If you need to prevent automated deployments during an intervention, manage the automated policy appropriately and verify at the source controlling the Application.
 
-## 18. Phân chia quyền sở hữu với controller khác
+## 18. Dividing ownership with other controllers
 
-Một số sai lệch là kết quả hợp lệ của controller khác. Ví dụ HPA điều chỉnh replicas theo nhu cầu tải; operator cập nhật một trường mà nó có trách nhiệm quản lý.
+Some discrepancies are valid results of another controller. For example, an HPA adjusts replicas based on load demand; an operator updates a field it is responsible for managing.
 
-Nếu Git liên tục yêu cầu một giá trị trong khi controller khác liên tục ghi giá trị khác, bật selfHeal có thể tạo vòng tranh chấp thay vì làm hệ thống ổn định. HPA là controller điều chỉnh quy mô workload theo các chỉ số được cấu hình. [Horizontal Pod Autoscaling của Kubernetes](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+If Git continuously requests one value while another controller continuously writes another, enabling `selfHeal` can create a contention loop instead of stabilizing the system. An HPA is a controller that scales workloads according to configured metrics. [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
 
-Trước khi bỏ qua drift, xác định:
+Before ignoring drift, determine:
 
-- Trường nào thuộc quyền quản lý của Git?
-- Trường nào được controller khác điều chỉnh hợp lệ?
-- Git có cần khai báo trường đó không?
-- Diff có cần bỏ qua một phạm vi hẹp không?
-- Sync có cần tôn trọng trường được bỏ qua khi resource đã tồn tại không?
+- Which fields belong to Git management?
+- Which fields are legitimately adjusted by another controller?
+- Does Git need to declare that field?
+- Does diff need to ignore a narrow scope?
+- Does sync need to respect ignored fields when the resource already exists?
 
-Argo CD cho phép ignore differences theo đường dẫn hoặc manager. Bỏ qua khi diff và bảo toàn khi sync là hai quyết định khác nhau; `RespectIgnoreDifferences` có mục đích xử lý giai đoạn sync cho resource đã tồn tại. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+Argo CD allows ignoring differences by path or manager. Ignoring during diff and preserving during sync are two distinct decisions; `RespectIgnoreDifferences` is intended to handle the sync phase for existing resources. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-Nếu trường drift bị loại khỏi phép so sánh, nó có thể không làm Application OutOfSync. Khi đó không dùng việc “selfHeal không sửa” để kết luận controller lỗi; trước hết xem trường ấy có nằm trong phạm vi quản lý đã chọn hay không.
+If a drifted field is excluded from comparison, it may not cause the Application to become OutOfSync. In that case, do not use "`selfHeal` did not fix it" to conclude the controller is broken; first check whether that field falls within the chosen management scope.
 
-Tránh ignore toàn bộ spec chỉ để dừng tranh chấp một trường. Điều đó có thể che cả những thay đổi mà Git thực sự cần kiểm soát.
+Avoid ignoring the entire `spec` just to stop contention on one field. Doing so can mask changes that Git genuinely needs to control.
 
-## 19. Chẩn đoán các kết quả trái dự kiến
+## 19. Diagnosing unexpected outcomes
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Nguồn đổi nhưng không auto-sync | Revision được theo dõi, manifest có đổi không, automated có hiệu lực không |
-| Drift không hiện OutOfSync | Quy tắc diff, field bị ignore, đúng Application/resource chưa |
-| OutOfSync nhưng chưa tự sửa | selfHeal, kết quả sync trước, sync window, operation đang chạy |
-| selfHeal=false nhưng live trở về Git | Có source/parameter mới, manual sync, CI hoặc controller khác không |
-| selfHeal=true nhưng nguồn lỗi | Render, quyền repository, dependency và thông báo comparison |
-| Policy vừa đổi bị trả lại | ApplicationSet, Application cha hoặc nguồn quản lý spec |
-| Resource bị ghi qua lại | Hai controller cùng quản lý một trường |
-| Pod lỗi nhưng không có sync mới | Có drift cấu hình hay chỉ lỗi health/runtime |
-| Chỉ còn resource thừa | Prune có đang tắt hoặc bị hạn chế không |
+| Source changes but no auto-sync | Tracked revision, whether manifests changed, whether automated is effective |
+| Drift does not show OutOfSync | Diff rules, ignored fields, correct Application/resource |
+| OutOfSync but does not self-fix | `selfHeal`, previous sync result, sync window, running operation |
+| `selfHeal=false` yet live reverts to Git | New source/parameter, manual sync, CI, or another controller |
+| `selfHeal=true` yet source fails | Rendering, repository permissions, dependencies, comparison message |
+| Newly changed policy reverts | ApplicationSet, parent Application, or source managing spec |
+| Resource written back and forth | Two controllers managing the same field |
+| Pod failing yet no new sync | Configuration drift vs. health/runtime error only |
+| Only extra resources remain | Whether prune is disabled or restricted |
 
-Lệnh đọc thông dụng:
+Common read commands:
 
 ~~~shell
 argocd app get autosync-lab --app-namespace argocd --refresh --show-operation -o yaml
@@ -517,30 +517,30 @@ argocd app resources autosync-lab --app-namespace argocd
 kubectl -n autosync-lab get configmap drift-demo -o yaml
 ~~~
 
-Đối chiếu kube-context trước khi chạy kubectl. Context của Argo CD và Kubernetes client là hai cấu hình riêng.
+Verify kube-context before running `kubectl`. The Argo CD client context and Kubernetes client context are two separate configurations.
 
-Nếu operation thất bại, xử lý lỗi cụ thể thay vì bật thêm selfHeal rồi chờ vô hạn. Nếu live đổi do một hệ thống khác, xác định bên ghi trước khi thay chính sách GitOps.
+If an operation fails, address the specific error rather than enabling `selfHeal` and waiting indefinitely. If live changed due to another system, identify the writer before changing GitOps policy.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion criteria
 
-Sau bài thực hành, lập bảng kết quả thực tế:
+After the exercise, build an actual results table:
 
-| Ca | Policy | Nguồn có đổi? | Live drift? | Operation quan sát được | Kết quả live |
+| Case | Policy | Source changed? | Live drift? | Observed operation | Live result |
 | --- | --- | --- | --- | --- | --- |
-| Nguồn A sang B | Auto bật, heal tắt | Có | Live còn bản trước | Ghi revision và mốc thời gian | Giá trị B |
-| Patch sau B | Auto bật, heal tắt | Không | Có | Ghi có hoặc không, kèm nguyên nhân | Giá trị được quan sát |
-| Nguồn sang C | Auto bật, heal tắt | Có | Có từ ca trước | Ghi revision C | Giá trị từ desired C |
-| Patch baseline mới | Auto bật, heal bật | Không | Có | Ghi bằng chứng đối soát cùng đầu vào | Trở về desired |
+| Source A to B | Auto on, heal off | Yes | Live had prior version | Record revision and timestamp | Value B |
+| Patch after B | Auto on, heal off | No | Yes | Record yes/no with reason | Observed value |
+| Source to C | Auto on, heal off | Yes | Present from prior case | Record revision C | Value from desired C |
+| Patch new baseline | Auto on, heal on | No | Yes | Record reconciliation evidence with same inputs | Reverted to desired |
 
-Hoàn thành khi có thể giải thích bằng chứng cho từng ca, đặc biệt vì sao selfHeal tắt vẫn có thể ghi đè chỉnh sửa tay khi xuất hiện một sync sau đó.
+Completed when you can explain the evidence for each case, especially why `selfHeal` disabled can still overwrite manual edits when a subsequent sync occurs.
 
-Tự trả lời các câu hỏi:
+Self-check questions:
 
-- Drift được phát hiện bởi phép so sánh hay bởi cờ selfHeal?
-- Git không đổi nhưng replicas được sửa lại: có chắc đó là Argo CD không?
-- Vì sao Synced nhưng Degraded chưa chắc kích hoạt một lần tự sửa?
-- Tại sao selfHeal và prune cần được xem như hai lựa chọn riêng?
-- Với nhiều nguồn, phải giữ những revision nào để giải thích một operation?
-- Khi cần can thiệp khẩn cấp, tại sao chỉ tắt selfHeal chưa đủ giữ nguyên live?
+- Is drift detected by comparison or by the `selfHeal` flag?
+- Git did not change yet replicas were overwritten: is it definitely Argo CD?
+- Why might Synced yet Degraded not trigger a self-heal?
+- Why should `selfHeal` and `prune` be treated as two separate options?
+- With multiple sources, which revisions must be kept to explain an operation?
+- During an emergency intervention, why is disabling `selfHeal` alone insufficient to preserve live state?
 
-Cách hiểu đúng là xác định thay đổi bắt đầu ở đâu, desired state lúc đó là gì và chính sách nào cho phép operation. Khi ba điểm này rõ, bạn có thể bật tự động hóa phù hợp và chẩn đoán drift mà không nhầm nó với sự cố runtime hay một lần phát hành từ nguồn mới.
+The right understanding is identifying where the change originated, what the desired state was at that time, and which policy permitted the operation. Once those three points are clear, you can enable appropriate automation and diagnose drift without confusing it with runtime failures or a release from a new source.

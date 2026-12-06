@@ -1,84 +1,84 @@
-# Lab chạy registry cục bộ, push image và pull lại bằng digest
+# Lab Running a Local Registry, Pushing an Image, and Pulling Again by Digest
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Trong quy trình container, build image mới chỉ tạo ra artifact trên máy hoặc builder. Để triển khai ở nhiều môi trường, image cần được đưa vào một registry mà các Docker Engine có thể truy cập. Registry lưu manifest và các layer của image; client có thể push image lên registry, sau đó pull image về máy khác hoặc vào một thời điểm khác.
+In a container workflow, building an image only produces an artifact on the local machine or builder. To deploy across multiple environments, the image must be stored in a registry accessible to Docker Engines. A registry stores image manifests and layers; clients can push images to the registry and then pull them onto another machine or at another time.
 
-Bài lab này dựng một registry cục bộ bằng image chính thức của Docker Distribution, lưu dữ liệu registry trong named volume, build một image thử nghiệm, gắn tag theo địa chỉ registry, push image và pull lại bằng digest. Digest cho phép tham chiếu chính xác nội dung đã phát hành, kể cả khi tag có thể được cập nhật sang image khác.
+This lab sets up a local registry using the official Docker Distribution image, persists registry data in a named volume, builds a test image, tags it with the registry address, pushes the image, and pulls it back by digest. Digests allow referencing the exact published content, even if a tag is later updated to point to another image.
 
-Bài học thuộc chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Registry là mắt xích phân phối image giữa môi trường build và môi trường chạy container.
+This lesson belongs to the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. A registry is the distribution link between the build environment and the container runtime environment.
 
-Sau bài lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Giải thích vai trò của registry, repository, tag, manifest, layer và digest.
-- Chạy registry cục bộ và kiểm tra endpoint API V2.
-- Dùng named volume để giữ dữ liệu registry khi container registry được tạo lại.
-- Build image thử nghiệm và tag theo hostname/port của registry.
-- Push image và đọc digest do registry xác nhận.
-- Pull image bằng tham chiếu repository@sha256:digest.
-- Xác minh digest và chạy image đã pull.
-- Phân biệt tag có thể thay đổi với digest định danh nội dung.
-- Chẩn đoán lỗi kết nối, port, TLS, xác thực và sai repository path.
-- Dọn tài nguyên lab mà vẫn hiểu rõ thao tác nào xóa dữ liệu registry.
+- Explain the roles of registry, repository, tag, manifest, layer, and digest.
+- Run a local registry and verify the V2 API endpoint.
+- Use a named volume to preserve registry data when the registry container is recreated.
+- Build a test image and tag it with the registry's hostname/port.
+- Push an image and read the digest confirmed by the registry.
+- Pull an image using a `repository@sha256:digest` reference.
+- Verify the digest and run the pulled image.
+- Distinguish mutable tags from content-addressable digests.
+- Diagnose connection, port, TLS, authentication, and incorrect repository path errors.
+- Clean up lab resources while understanding which operation deletes registry data.
 
-## 2. Mô hình hoạt động
+## 2. Operating Model
 
-### 2.1. Registry nằm giữa build và runtime
+### 2.1. The Registry Sits Between Build and Runtime
 
-Registry là dịch vụ lưu trữ và phân phối image. Docker Engine hoặc BuildKit đóng vai trò client khi push và pull. Trong lab, registry chạy dưới dạng một container riêng trên cùng Docker host.
+A registry is a service for storing and distributing images. Docker Engine or BuildKit acts as a client when pushing and pulling. In the lab, the registry runs as a separate container on the same Docker host.
 
 ~~~mermaid
 flowchart LR
     A["Dockerfile + build context"] --> B["docker build"]
-    B --> C["Image local"]
+    B --> C["Local image"]
     C --> D["docker tag"]
     D --> E["docker push"]
     E --> F["Local Registry"]
-    F --> G["docker pull bằng digest"]
-    G --> H["Image được xác minh"]
+    F --> G["docker pull by digest"]
+    G --> H["Verified image"]
     H --> I["docker run"]
 ~~~
 
-Registry không chạy ứng dụng thay cho container runtime. Nó lưu và trả về manifest cùng các layer; Docker Engine tải image về rồi mới tạo container.
+A registry does not run applications in place of a container runtime. It stores and serves manifests and layers; Docker Engine downloads the image first and then creates containers.
 
-### 2.2. Các thành phần cần phân biệt
+### 2.2. Components to Distinguish
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Registry | Dịch vụ lưu trữ image | localhost:5000 |
-| Repository | Tên nhóm image trong registry | lab/registry-demo |
-| Tag | Nhãn dễ đọc, có thể được cập nhật | 1.0, stable |
-| Manifest | Mô tả config và các layer của image | Manifest OCI hoặc Docker schema 2 |
-| Manifest index | Trỏ đến nhiều manifest theo platform | Image đa kiến trúc |
-| Layer | Nội dung filesystem được chia sẻ và phân phối | Layer Alpine, layer ứng dụng |
-| Digest | Mã định danh nội dung được tính bằng hash | sha256:... |
+| Registry | Service storing images | `localhost:5000` |
+| Repository | Named group of images in a registry | `lab/registry-demo` |
+| Tag | Human-readable label that can be updated | `1.0`, `stable` |
+| Manifest | Describes image config and layers | OCI or Docker schema 2 manifest |
+| Manifest index | Points to multiple platform manifests | Multi-architecture image |
+| Layer | Shared and distributed filesystem content | Alpine layer, application layer |
+| Digest | Content identifier computed by hashing | `sha256:...` |
 
-Một tham chiếu image theo tag có dạng:
+A tag-based image reference has the form:
 
 ~~~text
 localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Một tham chiếu theo digest có dạng:
+A digest-based reference has the form:
 
 ~~~text
 localhost:5000/lab/registry-demo@sha256:<digest>
 ~~~
 
-Tag thuận tiện cho con người và quy trình release. Digest phù hợp khi cần ghim chính xác artifact đã kiểm thử hoặc phê duyệt.
+Tags are convenient for humans and release workflows. Digests are appropriate when pinning the exact artifact that was tested or approved.
 
-## 3. Chuẩn bị môi trường lab
+## 3. Preparing the Lab Environment
 
-Cần có:
+Requirements:
 
-- Docker Engine đang hoạt động.
-- Docker CLI có quyền kết nối đến daemon.
-- Kết nối mạng để tải image registry và base image lần đầu.
-- Cổng TCP 5000 còn trống trên Docker host.
-- Quyền tạo container, volume và image.
-- Một terminal để chạy lệnh.
+- Running Docker Engine.
+- Docker CLI with permission to connect to the daemon.
+- Network connectivity to pull the registry image and base image initially.
+- Free TCP port 5000 on the Docker host.
+- Permissions to create containers, volumes, and images.
+- A terminal to run commands.
 
-Kiểm tra Docker:
+Check Docker:
 
 ~~~bash
 docker version
@@ -86,33 +86,33 @@ docker info
 docker context show
 ~~~
 
-Xác nhận lệnh client kết nối đúng Docker Engine. Nếu đang dùng remote context, mọi địa chỉ localhost trong lệnh push/pull được hiểu từ phía Docker daemon, không phải nhất thiết từ máy đang mở terminal. Bài lab dùng daemon trên cùng máy để địa chỉ 127.0.0.1:5000 dễ kiểm tra.
+Verify that the CLI connects to the intended Docker Engine. If using a remote context, any `localhost` address in push/pull commands is resolved from the Docker daemon's perspective, not necessarily from the machine running the terminal. This lab uses a local daemon so `127.0.0.1:5000` is straightforward to test.
 
-Kiểm tra cổng 5000 chưa được một dịch vụ khác sử dụng. Nếu cổng đã bận, chọn cổng khác, ví dụ 5001, rồi dùng nhất quán địa chỉ đó trong các lệnh sau.
+Check that port 5000 is not already used by another service. If the port is busy, choose another port such as 5001 and use that address consistently in subsequent commands.
 
-## 4. Tạo vùng lưu trữ bền vững cho registry
+## 4. Creating Persistent Storage for the Registry
 
-Registry lưu manifest và layer trong filesystem của nó. Nếu chỉ chạy registry container mà không gắn vùng lưu trữ riêng, dữ liệu có thể nằm trong writable layer của container và mất khi container bị xóa.
+A registry stores manifests and layers in its filesystem. Running a registry container without attaching separate storage places data inside the container's writable layer, where it is lost when the container is removed.
 
-Tạo named volume:
+Create a named volume:
 
 ~~~bash
 docker volume create registry-data
 ~~~
 
-Kiểm tra volume:
+Inspect the volume:
 
 ~~~bash
 docker volume inspect registry-data
 ~~~
 
-Volume này có vòng đời độc lập với container registry. Khi container registry được thay thế, container mới có thể gắn lại cùng volume để tiếp tục phục vụ các image đã push.
+This volume has a lifecycle independent of the registry container. When the registry container is replaced, the new container can reattach the same volume to continue serving pushed images.
 
-## 5. Chạy registry cục bộ
+## 5. Running the Local Registry
 
-### 5.1. Khởi động registry
+### 5.1. Starting the Registry
 
-Chạy image registry chính thức:
+Run the official registry image:
 
 ~~~bash
 docker run -d \
@@ -123,17 +123,17 @@ docker run -d \
   registry:2
 ~~~
 
-Giải thích:
+Explanation:
 
-- `--name local-registry`: đặt tên container registry.
-- `--restart unless-stopped`: tự khởi động lại container sau khi daemon restart, trừ khi đã được dừng có chủ đích.
-- `-p 127.0.0.1:5000:5000`: chỉ publish cổng registry trên loopback của host.
-- `--mount ...`: gắn named volume vào thư mục dữ liệu registry.
-- `registry:2`: image Docker Distribution Registry v2 dùng cho lab.
+- `--name local-registry`: names the registry container.
+- `--restart unless-stopped`: automatically restarts the container after a daemon restart unless intentionally stopped.
+- `-p 127.0.0.1:5000:5000`: publishes the registry port only on the host loopback interface.
+- `--mount ...`: attaches the named volume to the registry data directory.
+- `registry:2`: Docker Distribution Registry v2 image used for the lab.
 
-Nếu cổng host đã đổi, ví dụ 5001, thay phần publish thành 127.0.0.1:5001:5000 và sử dụng localhost:5001 ở các bước sau.
+If the host port was changed, e.g. to 5001, update the publish flag to `127.0.0.1:5001:5000` and use `localhost:5001` in the following steps.
 
-### 5.2. Xác nhận container đang chạy
+### 5.2. Confirming the Container Is Running
 
 ~~~bash
 docker ps --filter name=local-registry
@@ -141,56 +141,56 @@ docker logs --tail=50 local-registry
 docker inspect local-registry --format '{{json .Mounts}}'
 ~~~
 
-Kiểm tra container có trạng thái running, log không báo lỗi khởi tạo và mount registry-data có destination là /var/lib/registry.
+Confirm the container is in the `running` state, logs show no initialization errors, and the `registry-data` mount has destination `/var/lib/registry`.
 
-### 5.3. Kiểm tra Registry HTTP API V2
+### 5.3. Checking the Registry HTTP API V2
 
-Dùng curl:
+Using `curl`:
 
 ~~~bash
 curl -i http://127.0.0.1:5000/v2/
 ~~~
 
-Registry hoạt động thường trả HTTP 200 với body rỗng hoặc JSON nhỏ. Nếu registry được cấu hình xác thực, endpoint có thể trả HTTP 401 cùng header challenge; điều đó vẫn cho thấy dịch vụ đã phản hồi và yêu cầu đăng nhập.
+A working registry typically returns HTTP 200 with an empty body or small JSON object. If the registry is configured with authentication, the endpoint may return HTTP 401 with an auth challenge header; that still indicates the service is responding and requesting login.
 
-Nếu không có curl, có thể dùng PowerShell:
+If `curl` is unavailable, you can use PowerShell:
 
 ~~~powershell
 Invoke-WebRequest -Uri http://127.0.0.1:5000/v2/ -UseBasicParsing
 ~~~
 
-Không chỉ dựa vào trạng thái container running. Kiểm tra API giúp xác nhận dịch vụ thực sự nhận request tại cổng đã publish.
+Do not rely solely on container `running` status. Checking the API confirms the service is actually accepting requests on the published port.
 
-## 6. Hiểu địa chỉ registry và cách đặt tên repository
+## 6. Understanding Registry Addresses and Repository Naming
 
-Docker nhận diện registry từ phần đầu của image reference khi thành phần đó có hostname hoặc port. Trong bài lab:
+Docker identifies a registry from the leading component of an image reference when that component contains a hostname or port. In this lab:
 
-- Registry host: localhost
-- Registry port: 5000
-- Repository: lab/registry-demo
-- Tag: 1.0
+- Registry host: `localhost`
+- Registry port: `5000`
+- Repository: `lab/registry-demo`
+- Tag: `1.0`
 
-Image reference đầy đủ:
+Full image reference:
 
 ~~~text
 localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Không đặt tên repository có dấu cách hoặc viết hoa. Dùng chữ thường và dấu gạch ngang khi cần. Repository path phải nhất quán giữa tag, push, pull và kiểm tra API.
+Do not use spaces or uppercase letters in repository names. Use lowercase letters and hyphens when needed. The repository path must match consistently across tag, push, pull, and API checks.
 
-Nếu registry nằm trên máy khác, thay localhost bằng hostname hoặc địa chỉ IP mà Docker daemon có thể truy cập, ví dụ:
+If the registry resides on another machine, replace `localhost` with a hostname or IP address reachable by the Docker daemon, for example:
 
 ~~~text
 registry.lab.example:5000/lab/registry-demo:1.0
 ~~~
 
-Khi dùng registry trên mạng, phải cấu hình DNS, firewall, TLS và xác thực theo chính sách môi trường. Không mở registry không xác thực ra mạng công cộng.
+When using a registry over a network, configure DNS, firewalls, TLS, and authentication according to environment policy. Never expose an unauthenticated registry to a public network.
 
-## 7. Tạo image thử nghiệm
+## 7. Creating a Test Image
 
-### 7.1. Tạo Dockerfile
+### 7.1. Creating the Dockerfile
 
-Trong một thư mục lab trống, tạo file Dockerfile:
+In an empty lab directory, create `Dockerfile`:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -201,61 +201,61 @@ LABEL org.opencontainers.image.description="Image used for a local registry lab"
 CMD ["sh", "-c", "echo image-from-local-registry && sleep 3600"]
 ~~~
 
-Image dùng Alpine để nhỏ gọn. Lệnh CMD in một thông báo rồi giữ container chạy trong một khoảng thời gian đủ để quan sát.
+The image uses Alpine to stay compact. The `CMD` prints a message and then keeps the container running long enough to observe.
 
-### 7.2. Build image
+### 7.2. Building the Image
 
-Chạy trong thư mục có Dockerfile:
+Run inside the directory containing `Dockerfile`:
 
 ~~~bash
 docker build -t registry-demo:1.0 .
 ~~~
 
-Kiểm tra image local:
+Inspect the local image:
 
 ~~~bash
 docker image ls registry-demo
 docker image inspect registry-demo:1.0 --format '{{.Id}}'
 ~~~
 
-Lệnh build tạo image trên Docker daemon hiện tại. Image chưa được đưa vào registry cho đến khi thực hiện tag và push.
+The `build` command creates the image on the current Docker daemon. The image is not stored in the registry until tagged and pushed.
 
-## 8. Tag image theo địa chỉ registry
+## 8. Tagging the Image for the Registry Address
 
-Tạo một tag mới trỏ đến cùng image local:
+Create a new tag pointing to the same local image:
 
 ~~~bash
 docker tag registry-demo:1.0 localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Kiểm tra hai tag:
+Check both tags:
 
 ~~~bash
 docker image ls registry-demo
 docker image ls localhost:5000/lab/registry-demo
 ~~~
 
-Tag không tạo một bản sao layer độc lập trên máy. Nó tạo thêm một tham chiếu tên đến image. Phần hostname và port trong tag cho Docker biết image cần được push đến registry nào.
+Tagging does not create an independent copy of layers locally. It creates an additional name reference pointing to the image. The hostname and port portion of the tag tell Docker which registry to push the image to.
 
-Nếu tag sai hostname, port hoặc repository path, lệnh push có thể gửi đến registry khác hoặc báo lỗi không tìm thấy endpoint.
+If tagged with the wrong hostname, port, or repository path, `push` may target the wrong registry or fail with an unreachable endpoint error.
 
-## 9. Push image lên registry
+## 9. Pushing the Image to the Registry
 
-Chạy:
+Run:
 
 ~~~bash
 docker push localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Docker thực hiện các bước chính:
+Docker performs these main steps:
 
-1. Kết nối registry tại localhost:5000.
-2. Kiểm tra các layer đã có trên registry.
-3. Upload những layer registry còn thiếu.
-4. Gửi manifest của image và tag.
-5. Nhận phản hồi xác nhận manifest đã được lưu.
+1. Connects to the registry at `localhost:5000`.
+2. Checks which layers already exist in the registry.
+3. Uploads layers missing from the registry.
+4. Sends the image manifest and tag.
+5. Receives confirmation that the manifest was stored.
 
-Kết quả thường có dạng:
+Output typically looks like:
 
 ~~~text
 The push refers to repository [localhost:5000/lab/registry-demo]
@@ -263,41 +263,41 @@ The push refers to repository [localhost:5000/lab/registry-demo]
 1.0: digest: sha256:0123456789abcdef... size: 856
 ~~~
 
-Digest trong ví dụ là chuỗi minh họa. Hãy dùng digest thực tế do lệnh push trả về trên máy lab của mình.
+The digest in this example is illustrative. Use the actual digest returned by `push` on your lab machine.
 
-### 9.1. Layer đã tồn tại có thể không upload lại
+### 9.1. Existing Layers May Not Be Re-Uploaded
 
-Nếu registry đã có layer cùng nội dung, Docker có thể bỏ qua việc upload layer đó. Đây là lý do push lần thứ hai có thể nhanh hơn. Registry lưu dữ liệu theo nội dung và manifest tham chiếu đến các layer tương ứng.
+If the registry already holds a layer with identical content, Docker can skip uploading that layer. This is why a second push can be faster. The registry stores content-addressable blobs, and manifests reference the corresponding layers.
 
-### 9.2. Push thành công có ý nghĩa gì?
+### 9.2. What Does a Successful Push Mean?
 
-Push thành công cho biết registry đã chấp nhận nội dung được gửi và manifest được gắn với reference/tag. Nó chưa chứng minh image sẽ chạy đúng trên mọi kiến trúc hoặc mọi môi trường. Cần pull lại, xác minh digest và chạy smoke test.
+A successful push means the registry accepted the uploaded content and associated the manifest with the reference/tag. It does not prove the image will run correctly on every architecture or environment. You still must pull it back, verify the digest, and run smoke tests.
 
-## 10. Ghi nhận digest của image
+## 10. Recording the Image Digest
 
-### 10.1. Lấy digest từ kết quả push
+### 10.1. Reading the Digest from Push Output
 
-Ở cuối output của docker push, Docker thường in:
+At the end of `docker push` output, Docker typically prints:
 
 ~~~text
 1.0: digest: sha256:<digest> size: <bytes>
 ~~~
 
-Sao chép đầy đủ giá trị bắt đầu bằng sha256: và lưu cùng release note hoặc log của pipeline. Không tự tạo digest từ tag và không rút ngắn digest khi dùng trong lệnh pull.
+Copy the full value starting with `sha256:` and store it with release notes or pipeline logs. Never invent a digest from a tag, and never truncate a digest when using it in a pull command.
 
-Digest là hash của manifest được registry chấp nhận trong lần push. Với image đơn platform trong bài lab, đây thường là digest manifest của image đó.
+The digest is the hash of the manifest accepted by the registry during that push. For a single-platform image in this lab, this is typically that image's manifest digest.
 
-### 10.2. Kiểm tra tag và digest bằng docker image ls
+### 10.2. Checking Tag and Digest with `docker image ls`
 
 ~~~bash
 docker image ls --digests localhost:5000/lab/registry-demo
 ~~~
 
-Cột DIGEST có thể hiển thị digest nếu Docker đã ghi nhận metadata tương ứng. Tùy phiên bản và trạng thái image local, cột này có thể hiện <none>; khi đó dùng digest trong output push hoặc đọc header Registry API.
+The `DIGEST` column may display the digest if Docker recorded the metadata. Depending on Docker version and local image state, this column may display `<none>`; in that case, use the digest from the `push` output or read the Registry API header.
 
-### 10.3. Đọc digest từ Registry API
+### 10.3. Reading the Digest from the Registry API
 
-Registry Distribution API hỗ trợ lấy manifest theo tag và trả header Docker-Content-Digest. Ví dụ:
+The Registry Distribution API supports fetching a manifest by tag and returns the `Docker-Content-Digest` header. For example:
 
 ~~~bash
 curl -sI \
@@ -305,99 +305,99 @@ curl -sI \
   http://127.0.0.1:5000/v2/lab/registry-demo/manifests/1.0
 ~~~
 
-Tìm header:
+Look for the header:
 
 ~~~text
 Docker-Content-Digest: sha256:<digest>
 ~~~
 
-Digest trong header phải được dùng nguyên vẹn. Nếu registry yêu cầu xác thực, cần gửi credential theo cách an toàn phù hợp với môi trường.
+The digest in the header must be used verbatim. If the registry requires authentication, send credentials securely in a manner appropriate for the environment.
 
-### 10.4. Phân biệt digest manifest và digest index
+### 10.4. Distinguishing Manifest Digest from Index Digest
 
-Bài lab build một image đơn platform. Trong quy trình multi-platform, tag có thể trỏ đến manifest index chứa nhiều manifest con. Digest của index khác digest của từng manifest con. Khi pull theo digest của index, runtime chọn manifest con phù hợp với platform host.
+This lab builds a single-platform image. In multi-platform workflows, a tag can point to a manifest index containing multiple child manifests. The index digest differs from each child manifest's digest. When pulling by index digest, the runtime selects the child manifest matching the host platform.
 
-Khi phát hành image đa kiến trúc, ghi rõ digest đang lưu là digest index hay digest manifest đơn; đừng so sánh hai cấp digest như thể chúng phải giống nhau.
+When releasing multi-architecture images, document clearly whether the recorded digest is an index digest or a single-platform manifest digest; do not compare the two digest levels as if they should match.
 
-## 11. Pull lại image bằng digest
+## 11. Pulling the Image Again by Digest
 
-### 11.1. Tạo tham chiếu bất biến
+### 11.1. Constructing an Immutable Reference
 
-Giả sử lệnh push trả về digest:
+Suppose `push` returned the digest:
 
 ~~~text
 sha256:0123456789abcdef...
 ~~~
 
-Tham chiếu đầy đủ:
+Full reference:
 
 ~~~text
 localhost:5000/lab/registry-demo@sha256:0123456789abcdef...
 ~~~
 
-Thay phần ví dụ bằng toàn bộ digest thực tế. Không đưa tag vào sau dấu @; cú pháp digest reference sử dụng repository@digest.
+Replace the example with the entire actual digest. Do not include a tag after `@`; digest reference syntax uses `repository@digest`.
 
-### 11.2. Pull bằng digest
+### 11.2. Pulling by Digest
 
 ~~~bash
 docker pull localhost:5000/lab/registry-demo@sha256:<digest>
 ~~~
 
-Docker yêu cầu registry trả manifest có digest khớp tham chiếu. Nếu nội dung manifest không khớp digest yêu cầu, thao tác pull sẽ thất bại.
+Docker requests the manifest matching the requested digest from the registry. If the manifest content does not match the requested digest, the pull fails.
 
-Pull bằng digest giúp tái lập chính xác nội dung đã kiểm tra, kể cả khi tag 1.0 sau này được cập nhật để trỏ đến image khác.
+Pulling by digest reproduces the exact tested content, even if tag `1.0` is later updated to point to a different image.
 
-### 11.3. Xác minh image sau pull
+### 11.3. Verifying the Image After Pulling
 
 ~~~bash
 docker image inspect localhost:5000/lab/registry-demo@sha256:<digest> \
   --format '{{.Id}} {{json .RepoDigests}}'
 ~~~
 
-Có thể xem thêm:
+You can also inspect:
 
 ~~~bash
 docker image ls --digests localhost:5000/lab/registry-demo
 ~~~
 
-Kiểm tra repository digest xuất hiện đúng reference. Image ID là định danh config image ở phía Docker; RepoDigest là digest của manifest/index ở registry. Hai giá trị này có thể khác nhau vì chúng định danh những đối tượng khác nhau.
+Verify that the expected reference appears in `RepoDigests`. Image ID identifies the image config locally in Docker; `RepoDigest` is the manifest/index digest in the registry. These two values can differ because they identify different objects.
 
-## 12. Chạy image đã pull và xác minh hoạt động
+## 12. Running the Pulled Image and Verifying Behavior
 
-Chạy container từ digest reference:
+Run a container from the digest reference:
 
 ~~~bash
 docker run --rm \
   localhost:5000/lab/registry-demo@sha256:<digest>
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 image-from-local-registry
 ~~~
 
-Lệnh run xác nhận Docker có thể sử dụng image đã pull và process trong image khởi chạy. Vì CMD có sleep 3600, container sẽ tiếp tục chạy đến khi hết thời gian; tùy chọn --rm tự xóa container khi process kết thúc.
+The `run` command confirms Docker can use the pulled image and launch the process inside it. Because `CMD` runs `sleep 3600`, the container continues running until timeout; `--rm` automatically removes the container when the process exits.
 
-Có thể dùng terminal khác để kiểm tra:
+You can check from another terminal:
 
 ~~~bash
 docker ps --filter ancestor=localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Nếu container kết thúc ngay sau khi in thông báo do đã chỉnh CMD khác, đó có thể là hành vi bình thường. Kiểm tra exit code và log trước khi kết luận image lỗi.
+If the container exits immediately after printing the message because you altered `CMD`, that may be normal behavior. Check exit code and logs before concluding the image is broken.
 
-## 13. Kiểm tra registry đã lưu repository
+## 13. Verifying the Registry Stored the Repository
 
-### 13.1. Liệt kê repository
+### 13.1. Listing Repositories
 
-Với registry lab không bật xác thực:
+With authentication disabled on the lab registry:
 
 ~~~bash
 curl http://127.0.0.1:5000/v2/_catalog
 ~~~
 
-Kết quả có thể dạng:
+Output may look like:
 
 ~~~json
 {
@@ -407,15 +407,15 @@ Kết quả có thể dạng:
 }
 ~~~
 
-Endpoint catalog liệt kê repository mà registry công bố. Với registry lớn, kết quả có thể phân trang và không nhất thiết trả toàn bộ repository trong một response.
+The catalog endpoint lists repositories advertised by the registry. On large registries, results may be paginated and will not necessarily return all repositories in a single response.
 
-### 13.2. Liệt kê tag của repository
+### 13.2. Listing Repository Tags
 
 ~~~bash
 curl http://127.0.0.1:5000/v2/lab/registry-demo/tags/list
 ~~~
 
-Kết quả ví dụ:
+Example output:
 
 ~~~json
 {
@@ -426,11 +426,11 @@ Kết quả ví dụ:
 }
 ~~~
 
-Catalog và tags/list xác nhận tên repository và tag. Để xác định chính xác artifact, vẫn dùng digest reference.
+Catalog and `tags/list` confirm repository names and tags. To pinpoint the exact artifact, continue using the digest reference.
 
-### 13.3. Kiểm tra dữ liệu registry còn sau khi recreate container
+### 13.3. Verifying Registry Data Survives Container Recreation
 
-Có thể dừng và xóa container registry, rồi tạo lại container mới với cùng volume:
+You can stop and remove the registry container, then create a new container with the same volume:
 
 ~~~bash
 docker rm -f local-registry
@@ -443,29 +443,29 @@ docker run -d \
   registry:2
 ~~~
 
-Sau khi registry khởi động, kiểm tra lại:
+Once the registry starts, check again:
 
 ~~~bash
 curl http://127.0.0.1:5000/v2/lab/registry-demo/tags/list
 ~~~
 
-Repository vẫn còn vì dữ liệu được lưu trong named volume registry-data, không phụ thuộc writable layer của container registry.
+The repository remains intact because data is stored in the `registry-data` named volume rather than the registry container's writable layer.
 
-## 14. Tag có thể thay đổi, digest giữ nguyên nội dung
+## 14. Tags Are Mutable; Digests Identify Content
 
-### 14.1. Tag là tên tham chiếu có thể cập nhật
+### 14.1. Tags Are Updatable Reference Names
 
-Một tag như 1.0 hoặc stable có thể được push lại để trỏ đến manifest khác, tùy chính sách registry. Vì vậy, cùng một lệnh pull theo tag ở hai thời điểm có thể nhận nội dung khác nhau.
+A tag such as `1.0` or `stable` can be pushed again to point to a different manifest, depending on registry policy. Consequently, running the same tag-based pull at two different times can yield different content.
 
-### 14.2. Digest định danh nội dung
+### 14.2. Digests Identify Content
 
-Digest được tính từ nội dung manifest. Khi nội dung manifest thay đổi, digest tương ứng cũng thay đổi. Pull theo digest giúp client yêu cầu đúng nội dung đã được định danh.
+A digest is computed from the manifest content. When manifest content changes, the corresponding digest also changes. Pulling by digest ensures the client requests the exact identified content.
 
-Digest không thay thế chữ ký hoặc xác minh nguồn gốc. Nó xác nhận tính toàn vẹn theo hash của nội dung được tham chiếu, nhưng không tự chứng minh ai đã build image hoặc image có an toàn hay không. Với quy trình phát hành thực tế, kết hợp digest với chữ ký, provenance, SBOM và chính sách registry.
+A digest does not replace signatures or provenance verification. It verifies hash integrity of the referenced content, but does not by itself prove who built the image or that the image is safe. In real release workflows, combine digests with signatures, provenance, SBOMs, and registry policies.
 
-### 14.3. Thử cập nhật tag để thấy khác biệt
+### 14.3. Updating a Tag to Observe the Difference
 
-Trong lab, có thể sửa Dockerfile để output thay đổi, build lại cùng tag local, tag và push lại:
+In the lab, you can edit the `Dockerfile` so the output changes, rebuild the same local tag, re-tag, and push again:
 
 ~~~bash
 docker build -t registry-demo:1.0 .
@@ -473,55 +473,55 @@ docker tag registry-demo:1.0 localhost:5000/lab/registry-demo:1.0
 docker push localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Lệnh push lần thứ hai có thể trả digest mới. So sánh digest cũ và mới. Digest cũ vẫn định danh manifest cũ nếu registry còn giữ nội dung đó; việc tag 1.0 chuyển sang manifest mới không làm digest cũ tự biến đổi.
+The second push will return a new digest. Compare the old and new digests. The old digest still identifies the old manifest if the registry still retains that content; moving tag `1.0` to the new manifest does not alter the old digest.
 
-Registry có thể có chính sách garbage collection và retention riêng. Nếu nội dung cũ đã bị thu gom hoặc xóa, pull digest cũ sẽ thất bại dù digest vẫn được ghi trong tài liệu release.
+Registries may have separate garbage collection and retention policies. If old content has been garbage-collected or deleted, pulling the old digest will fail even if the digest remains recorded in release notes.
 
-## 15. Bảo mật và cấu hình registry
+## 15. Registry Security and Configuration
 
-### 15.1. Registry HTTP chỉ dùng cho lab cô lập
+### 15.1. HTTP Registry Is Only for Isolated Labs
 
-Bài lab publish registry trên loopback 127.0.0.1 để giới hạn phạm vi truy cập ở máy host. Không mở registry HTTP không xác thực ra mạng công cộng.
+This lab publishes the registry on loopback `127.0.0.1` to restrict access to the host machine. Never expose an unauthenticated HTTP registry to a public network.
 
-Docker daemon thường yêu cầu HTTPS với registry không thuộc nhóm loopback được xem là an toàn. Nếu dùng registry HTTP trên hostname/IP khác, có thể cần cấu hình insecure registry trong Docker daemon. Chỉ áp dụng trong môi trường thử nghiệm có kiểm soát, ghi rõ host:port và khởi động lại daemon theo quy trình của hệ điều hành.
+Docker daemon generally requires HTTPS for registries not considered safe loopback addresses. When using an HTTP registry on another hostname/IP, configuring an insecure registry in the Docker daemon may be required. Apply this only in controlled test environments, document the exact `host:port`, and restart the daemon per OS procedures.
 
-Trong môi trường dùng chung, cấu hình TLS với certificate được tin cậy và xác thực người dùng. Không truyền credential trong URL hoặc ghi password vào shell history.
+In shared environments, configure TLS with trusted certificates and user authentication. Never pass credentials in URLs or record passwords in shell history.
 
-### 15.2. Khi cần dùng registry từ máy khác
+### 15.2. Using a Registry from Other Machines
 
-Để client khác truy cập, cần:
+To allow other clients to access the registry, you must:
 
-- Publish port trên interface phù hợp, không chỉ loopback.
-- Mở firewall cho nguồn được phép.
-- Cấu hình DNS hoặc hostname ổn định.
-- Bật TLS và xác thực.
-- Cấu hình CA/certificate trên Docker daemon client.
-- Giới hạn quyền push và pull theo repository.
-- Có backup, retention và garbage collection có kế hoạch.
+- Publish the port on an appropriate interface, not just loopback.
+- Open firewall rules for authorized sources.
+- Configure stable DNS or hostname resolution.
+- Enable TLS and authentication.
+- Configure CA/certificates on client Docker daemons.
+- Restrict push and pull permissions per repository.
+- Maintain planned backups, retention, and garbage collection.
 
-Thay đổi publish address thành 0.0.0.0:5000:5000 chỉ làm dịch vụ lắng nghe trên mọi interface; nó không tự cung cấp TLS, xác thực hoặc kiểm soát truy cập.
+Changing the publish address to `0.0.0.0:5000:5000` only makes the service listen on all interfaces; it does not provide TLS, authentication, or access control.
 
-### 15.3. Không xóa volume để xử lý lỗi registry thông thường
+### 15.3. Do Not Delete the Volume to Fix Routine Registry Errors
 
-Khi registry container lỗi, hãy đọc log, inspect mount và kiểm tra filesystem trước. Xóa registry-data sẽ xóa kho image của lab. Nếu cần tạo lại container, gắn lại volume hiện có.
+When the registry container fails, read logs, inspect mounts, and check the filesystem first. Deleting `registry-data` deletes the lab's image store. When recreating the container, reattach the existing volume.
 
-## 16. Xử lý lỗi thường gặp
+## 16. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Resolution |
 |---|---|---|
-| Connection refused | Registry chưa chạy hoặc port mapping sai | docker ps, docker logs, kiểm tra cổng host |
-| Port is already allocated | Cổng 5000 đã được dịch vụ khác sử dụng | Chọn cổng host khác và sửa mọi reference |
-| HTTP response to HTTPS client | Docker daemon đang yêu cầu TLS cho registry HTTP | Dùng loopback cho lab hoặc cấu hình TLS; chỉ cấu hình insecure registry trong lab cô lập |
-| unauthorized: authentication required | Registry bật auth hoặc credential không hợp lệ | Đăng nhập bằng docker login và kiểm tra quyền repository |
-| denied: requested access | Repository path hoặc quyền push không đúng | Kiểm tra namespace/repository và ACL |
-| no basic auth credentials | Client chưa gửi credential cần thiết | docker login vào đúng registry hostname:port |
-| manifest unknown | Tag hoặc digest chưa tồn tại trong repository | Kiểm tra output push, tags/list và reference |
-| name unknown | Repository path sai hoặc chưa được push | Đối chiếu đường dẫn trong tag/push/pull |
-| digest mismatch hoặc pull không tìm thấy | Digest sai, bị cắt hoặc nội dung không còn trong registry | Sao chép toàn bộ digest từ push/API và kiểm tra retention |
-| Registry mất image sau recreate | Dữ liệu chỉ nằm trong writable layer hoặc volume không được gắn lại | Kiểm tra Mounts và gắn lại registry-data |
-| Registry container thoát liên tục | Cấu hình, quyền filesystem hoặc storage lỗi | docker logs, inspect volume, kiểm tra quyền và dung lượng |
+| Connection refused | Registry not running or wrong port mapping | `docker ps`, `docker logs`, check host port |
+| Port is already allocated | Port 5000 already used by another service | Choose another host port and update all references |
+| HTTP response to HTTPS client | Docker daemon requires TLS for HTTP registry | Use loopback for lab or configure TLS; only configure insecure registry in isolated labs |
+| `unauthorized: authentication required` | Registry has auth enabled or invalid credentials | Log in via `docker login` and check repository permissions |
+| `denied: requested access` | Wrong repository path or insufficient push permissions | Verify namespace/repository and ACLs |
+| `no basic auth credentials` | Client has not sent required credentials | Run `docker login` to exact registry `hostname:port` |
+| `manifest unknown` | Tag or digest does not exist in repository | Check `push` output, `tags/list`, and reference |
+| `name unknown` | Wrong repository path or not yet pushed | Compare paths in `tag`/`push`/`pull` |
+| Digest mismatch or pull not found | Wrong/truncated digest or content pruned from registry | Copy full digest from `push`/API and check retention |
+| Registry loses images after recreate | Data resided only in writable layer or volume was not reattached | Check `Mounts` and reattach `registry-data` |
+| Registry container exits repeatedly | Config, filesystem permissions, or storage failure | `docker logs`, inspect volume, check permissions and disk space |
 
-### 16.1. Thu thập thông tin khi push thất bại
+### 16.1. Collecting Information When Push Fails
 
 ~~~bash
 docker ps -a --filter name=local-registry
@@ -531,83 +531,83 @@ curl -i http://127.0.0.1:5000/v2/
 docker context show
 ~~~
 
-Đọc lỗi từ Docker CLI và log registry cùng thời điểm. Lỗi phía client có thể do TLS, DNS hoặc credential; log registry giúp xác định request có đến dịch vụ hay không.
+Examine Docker CLI errors alongside registry logs from the same timestamp. Client-side errors can stem from TLS, DNS, or credentials; registry logs show whether requests actually reached the service.
 
-### 16.2. Kiểm tra dung lượng volume
+### 16.2. Checking Volume Capacity
 
 ~~~bash
 docker volume inspect registry-data
 docker system df -v
 ~~~
 
-Nếu filesystem đầy, registry có thể không ghi được layer hoặc manifest. Kiểm tra host filesystem và storage backend; không xóa file nội bộ trong volume bằng thao tác thủ công khi registry đang chạy.
+If the filesystem is full, the registry cannot write layers or manifests. Check the host filesystem and storage backend; do not manually delete internal files inside the volume while the registry is running.
 
-## 17. Dọn dẹp tài nguyên lab
+## 17. Cleaning Up Lab Resources
 
-### 17.1. Xóa container registry nhưng giữ dữ liệu
+### 17.1. Removing the Registry Container While Keeping Data
 
-Nếu muốn dừng registry và giữ repository cho lần thực hành sau:
+If you want to stop the registry while keeping repositories for later practice:
 
 ~~~bash
 docker rm -f local-registry
 ~~~
 
-Named volume registry-data vẫn tồn tại. Khi cần sử dụng lại, chạy container registry mới và gắn cùng volume.
+The named volume `registry-data` remains intact. When needed again, start a new registry container attaching the same volume.
 
-### 17.2. Xóa image thử nghiệm local
+### 17.2. Removing Local Test Images
 
-Sau khi không cần image local:
+When local images are no longer needed:
 
 ~~~bash
 docker image rm registry-demo:1.0
 docker image rm localhost:5000/lab/registry-demo:1.0
 ~~~
 
-Việc xóa tag local không tự xóa repository trên registry. Registry giữ dữ liệu riêng trong registry-data.
+Removing local tags does not delete the repository from the registry. The registry stores its data separately in `registry-data`.
 
-### 17.3. Xóa toàn bộ dữ liệu registry
+### 17.3. Removing All Registry Data
 
-Chỉ khi chắc chắn không cần các image đã push, có thể xóa volume:
+Only when certain pushed images are no longer needed, you can delete the volume:
 
 ~~~bash
 docker rm -f local-registry
 docker volume rm registry-data
 ~~~
 
-Lệnh xóa volume sẽ xóa dữ liệu registry local. Không chạy lệnh này nếu volume chứa image cần giữ. Trong môi trường dùng chung, chỉ người quản lý registry mới thực hiện cleanup theo retention và garbage collection policy.
+Deleting the volume removes local registry data. Do not run this command if the volume contains images you need to keep. In shared environments, only registry administrators should perform cleanup under retention and garbage collection policies.
 
-## 18. Bài tập củng cố và tiêu chí hoàn thành
+## 18. Practice Exercise and Completion Criteria
 
-Tự thực hiện lại quy trình mà không sao chép digest từ ví dụ:
+Repeat the workflow yourself without copying digests from the examples:
 
-1. Tạo named volume cho registry.
-2. Chạy registry trên loopback port 5000.
-3. Xác nhận endpoint /v2/ phản hồi.
-4. Build image có nội dung nhận diện riêng.
-5. Tag image theo localhost:5000/<repository>:<tag>.
-6. Push image và ghi lại digest thực tế.
-7. Pull bằng repository@sha256:<digest>.
-8. Xác minh RepoDigests bằng docker image inspect.
-9. Chạy image đã pull và xác nhận output.
-10. Xóa container registry, tạo lại với cùng volume và kiểm tra tag vẫn tồn tại.
-11. Giải thích vì sao tag và digest có hành vi khác nhau.
-12. Dọn tài nguyên lab theo lựa chọn giữ hoặc xóa registry data.
+1. Create a named volume for the registry.
+2. Run the registry on loopback port 5000.
+3. Verify the `/v2/` endpoint responds.
+4. Build an image with distinct identifying output.
+5. Tag the image as `localhost:5000/<repository>:<tag>`.
+6. Push the image and record the actual digest.
+7. Pull via `repository@sha256:<digest>`.
+8. Verify `RepoDigests` via `docker image inspect`.
+9. Run the pulled image and confirm output.
+10. Remove the registry container, recreate it with the same volume, and verify the tag still exists.
+11. Explain why tags and digests behave differently.
+12. Clean up lab resources according to your choice of keeping or deleting registry data.
 
-Tiêu chí hoàn thành:
+Completion criteria:
 
-- Registry API V2 phản hồi.
-- Container registry gắn đúng named volume.
-- Image được push thành công.
-- Digest được ghi nhận đầy đủ từ registry.
-- Pull bằng digest thành công.
-- Image sau pull chạy được.
-- Dữ liệu registry vẫn còn sau khi recreate container registry.
-- Người học phân biệt được xóa container registry với xóa volume registry-data.
+- Registry API V2 responds.
+- Registry container attaches the proper named volume.
+- Image pushed successfully.
+- Full digest recorded from the registry.
+- Pull by digest succeeds.
+- Pulled image runs properly.
+- Registry data persists after recreating the registry container.
+- Learner distinguishes removing the registry container from deleting the `registry-data` volume.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Registry cục bộ cung cấp một môi trường thực hành hoàn chỉnh cho luồng phân phối image: build, tag, push, lấy digest, pull lại và chạy image. Named volume gắn tại /var/lib/registry giúp dữ liệu repository tồn tại qua việc thay container registry. Kiểm tra endpoint API V2, log và mount xác nhận dịch vụ hoạt động đúng.
+A local registry provides a complete hands-on environment for the image distribution workflow: build, tag, push, capture digest, pull back, and run. A named volume mounted at `/var/lib/registry` preserves repository data across registry container replacements. Checking the V2 API endpoint, logs, and mounts confirms the service operates properly.
 
-Tag là tên tham chiếu có thể được cập nhật, trong khi digest định danh nội dung manifest cụ thể. Dùng repository@sha256:digest giúp pull đúng artifact đã được kiểm tra và ghi nhận. Với image đa kiến trúc, cần phân biệt digest của manifest index với digest của manifest con theo platform.
+Tags are reference names that can be updated, whereas digests identify specific manifest content. Using `repository@sha256:digest` pulls the exact tested and recorded artifact. For multi-architecture images, distinguish the manifest index digest from individual platform child manifest digests.
 
-Bài lab sử dụng HTTP trên loopback và không bật xác thực để đơn giản hóa môi trường cô lập. Registry dùng chung cần TLS, xác thực, phân quyền, backup và retention. Khi hoàn tất, hãy phân biệt thao tác xóa container registry với thao tác xóa volume registry-data để tránh mất toàn bộ image đã push.
+This lab uses HTTP on loopback without authentication to simplify an isolated environment. Shared registries require TLS, authentication, authorization, backups, and retention. When finishing, distinguish removing the registry container from deleting the `registry-data` volume to avoid losing all pushed images.

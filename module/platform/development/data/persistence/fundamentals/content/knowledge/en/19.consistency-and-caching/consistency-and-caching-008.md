@@ -1,34 +1,34 @@
-# Phân biệt cache của ứng dụng với bộ đệm bên trong hệ quản trị
+# Distinguishing Application Caches from Internal DBMS Buffers
 
-Trong chương **Nhất quán và cache** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, hai cơ chế thường bị gọi chung là “cache” thực chất nằm ở **hai ranh giới khác nhau**: **cache do ứng dụng quản lý** (*application cache*) và **bộ đệm trang dữ liệu do hệ quản trị cơ sở dữ liệu quản lý** (*database buffer pool/page cache*). Cả hai giúp giảm chi phí truy xuất dữ liệu, nhưng khác nhau về nơi lưu, đơn vị dữ liệu, cách làm mới, quan hệ với transaction và rủi ro nhất quán.
+In the **Consistency and Caching** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, two mechanisms often lumped together under the word “cache” actually sit at **two different boundaries**: the **application-managed cache** (*application cache*) and the **data-page buffer managed by the database management system** (*database buffer pool/page cache*). Both reduce data-access costs, yet differ in storage location, data unit, refresh behavior, transaction relationship, and consistency risks.
 
-Điểm mấu chốt: **cache ứng dụng có thể trả về một giá trị cũ mà không hề truy vấn database**, còn **database buffer pool thường chỉ quyết định trang dữ liệu được lấy từ RAM của database hay phải đọc từ tầng lưu trữ**. Một trang có sẵn trong bộ đệm **không có nghĩa** database bỏ qua MVCC, khóa, quy tắc cô lập hoặc xử lý transaction.
+The key point: **an application cache can return a stale value without ever querying the database**, whereas **a database buffer pool usually only determines whether a data page comes from database RAM or must be read from storage**. Having a page present in the buffer **does not mean** the database skips MVCC, locking, isolation rules, or transaction processing.
 
-Bài này giúp lập trình viên Java chọn đúng lớp tối ưu, xác định nguồn dữ liệu có thẩm quyền (*source of truth*), thiết kế vô hiệu hóa cache và tránh nhầm độ trễ thấp với bảo đảm nhất quán hay độ bền dữ liệu.
+This lesson helps Java developers choose the right optimization tier, identify the *source of truth*, design cache invalidation, and avoid confusing low latency with consistency or durability guarantees.
 
-## 1. Hai loại cache giải quyết hai bài toán khác nhau
+## 1. Two Types of Caches Solve Two Different Problems
 
-**Cache của ứng dụng** lưu kết quả có ý nghĩa đối với ứng dụng: một đối tượng `ProductView`, danh sách sản phẩm, cấu hình, kết quả tính toán, token hoặc số liệu tổng hợp. Nó có thể đặt trong RAM của JVM (ví dụ Caffeine), trong một hệ thống dùng chung qua mạng (ví dụ Redis), hoặc ở các lớp trung gian khác. Khi gặp *cache hit*, ứng dụng **có thể không gửi SQL** cho lượt đọc đó.
+An **application cache** stores results meaningful to the application: a `ProductView` object, product list, configuration, computed result, token, or aggregated metrics. It may live in JVM RAM (e.g., Caffeine), in a network-shared store (e.g., Redis), or in intermediate tiers. On a *cache hit*, the application **may send zero SQL** for that read.
 
-**Database buffer pool** lưu các trang (*page/block*) dữ liệu hoặc chỉ mục mà database cần để thực thi SQL. Ví dụ PostgreSQL có `shared_buffers`; InnoDB của MySQL có `buffer pool`. Khi có *buffer hit*, database **vẫn đang thực hiện truy vấn** và sử dụng cơ chế transaction, nhưng không cần lấy trang đó từ tầng lưu trữ chậm hơn.
+A **database buffer pool** stores data or index pages (*page/block*) that the database needs to execute SQL. For example, PostgreSQL has `shared_buffers`; MySQL's InnoDB has `buffer pool`. On a *buffer hit*, the database **still executes the query** and applies transaction mechanics, simply avoiding fetching that page from slower storage.
 
-| Tiêu chí | Cache ứng dụng | Bộ đệm bên trong DBMS |
+| Criterion | Application Cache | Internal DBMS Buffer |
 | --- | --- | --- |
-| **Ai quản lý?** | Mã ứng dụng, thư viện cache hoặc dịch vụ cache ngoài. | Database engine và cơ chế lưu trữ liên quan. |
-| **Đơn vị dữ liệu** | Key-value, DTO, kết quả truy vấn, object, aggregate. | Trang dữ liệu, trang chỉ mục và cấu trúc nội bộ. |
-| **Cache hit có gửi SQL?** | Thường **không**, nếu kết quả được trả trực tiếp từ cache. | **Có**: SQL vẫn được thực thi trong DBMS. |
-| **Làm mới** | TTL, eviction, invalidation, cập nhật key, event, hoặc logic ứng dụng. | Engine tự nạp, thay thế, đánh dấu dirty và ghi trang theo thuật toán của nó. |
-| **Nhất quán** | Do thiết kế ứng dụng quyết định; có thể trả dữ liệu cũ. | Chịu sự quản lý của cơ chế transaction/MVCC/khóa của DBMS. |
-| **Nguồn dữ liệu có thẩm quyền?** | Thường không; cần xác định riêng nếu kiến trúc khác thường. | Cache trang không phải nguồn độc lập; dữ liệu bền vững và log thuộc DBMS. |
-| **Khi mất cache** | Cache miss, cần đọc lại/tính lại; có thể tăng tải DB. | DB đọc lại trang từ hệ lưu trữ, theo cơ chế recovery nếu cần. |
-| **Tối ưu chính** | Giảm request xuống DB, round-trip mạng, CPU truy vấn và xây dựng DTO. | Giảm truy xuất I/O lưu trữ trong lúc DB xử lý SQL. |
-| **Chi phí** | RAM thêm, đồng bộ giữa instance, nguy cơ stale, logic vô hiệu hóa. | RAM máy DB, eviction/dirty page, checkpoint và cạnh tranh bộ nhớ. |
+| **Who manages it?** | Application code, cache library, or external cache service. | Database engine and related storage subsystems. |
+| **Unit of data** | Key-value, DTO, query result, object, aggregate. | Data pages, index pages, and internal structures. |
+| **Does a hit send SQL?** | Usually **no**, if served straight from cache. | **Yes**: SQL still executes inside the DBMS. |
+| **Refresh** | TTL, eviction, invalidation, key update, events, or app logic. | Engine loads, replaces, marks dirty, and flushes pages via its own algorithms. |
+| **Consistency** | Determined by application design; can serve stale data. | Governed by DBMS transaction/MVCC/locking mechanisms. |
+| **Authoritative source?** | Usually no; requires explicit design if architecture differs. | Page cache is not an independent source; durable data and logs belong to DBMS. |
+| **On cache loss** | Cache miss, reload/recompute needed; can spike DB load. | DB re-reads pages from storage, using recovery if needed. |
+| **Primary optimization** | Fewer DB requests, network round-trips, query CPU, DTO building. | Less storage I/O while DB processes SQL. |
+| **Costs** | Extra RAM, multi-instance sync, stale risk, invalidation logic. | DB host RAM, eviction/dirty pages, checkpoints, memory contention. |
 
-Hai lớp cache **không thay thế cho nhau**. Ứng dụng có thể bỏ qua SQL nhờ Redis; khi Redis miss, SQL đi vào DB và DB có thể đọc phần lớn trang dữ liệu từ `shared_buffers`. Một request có thể lần lượt chạm nhiều tầng cache trong cùng đường đi.
+These two layers **do not replace one another**. An app may skip SQL thanks to Redis; when Redis misses, SQL hits the DB, which may read most pages from `shared_buffers`. One request can touch multiple cache tiers along the same path.
 
-## 2. Theo dõi một lượt đọc từ Java đến ổ lưu trữ
+## 2. Tracing One Read from Java to Storage
 
-Giả sử API lấy thông tin công khai của sản phẩm `BOOK-1`:
+Suppose an API fetches public info for product `BOOK-1`:
 
 ```text
 HTTP GET /products/BOOK-1
@@ -36,9 +36,9 @@ HTTP GET /products/BOOK-1
        v
 Java ProductService
        |
-       +-- Tra application cache theo key product:BOOK-1
+       +-- Check application cache by key product:BOOK-1
        |       |
-       |       +-- HIT ----> Trả DTO, không gửi SQL
+       |       +-- HIT ----> Return DTO, send no SQL
        |       |
        |       +-- MISS
        |             |
@@ -48,70 +48,70 @@ Java ProductService
        |             v
        |        Database engine
        |             |
-       |             +-- Trang ở DB buffer: lấy từ RAM DB
+       |             +-- Page in DB buffer: read from DB RAM
        |             |
-       |             +-- Trang không ở buffer:
-       |                     đọc qua OS/filesystem/storage
+       |             +-- Page not in buffer:
+       |                     read via OS/filesystem/storage
        |             |
        |             v
-       |        Thực thi query, ánh xạ DTO
+       |        Execute query, map DTO
        |             |
-       |             +-- Có thể lưu DTO vào app cache
+       |             +-- Optionally store DTO in app cache
        |             |
        v             v
-            Trả HTTP response
+            Return HTTP response
 ```
 
-Trường hợp 1: cache ứng dụng hit, database không nhận lượt đọc đó. Chỉ số DB query count có thể giảm.
+Case 1: application cache hits; the database never receives that read. DB query count metrics drop.
 
-Trường hợp 2: cache ứng dụng miss, database vẫn thực thi câu SQL. Nếu DB buffer hit, query tránh một số lượt đọc từ storage nhưng vẫn phải kiểm tra điều kiện truy vấn, quyền, snapshot MVCC, join/sort và đôi khi chờ khóa.
+Case 2: application cache misses; the database executes SQL. If the DB buffer hits, the query avoids some storage reads yet still checks query predicates, privileges, MVCC snapshots, joins/sorts, and sometimes waits on locks.
 
-Trường hợp 3: cả hai lớp miss, hệ quản trị phải nạp thêm trang dữ liệu hoặc chỉ mục. **Ngay cả lúc này, I/O từ database tới filesystem có thể được phục vụ từ OS page cache**, không nhất thiết biến thành truy cập vật lý tới SSD/HDD.
+Case 3: both layers miss; the DBMS must load data or index pages. **Even then, I/O from the database to the filesystem may be served from the OS page cache**, not necessarily turning into physical SSD/HDD accesses.
 
-Do đó, cần phân biệt **application cache hit ratio**, **database buffer hit ratio**, **OS cache hit** và **physical disk read**. Không có một chỉ số “cache hit 99%” chung đại diện cho tất cả.
+Therefore, distinguish **application cache hit ratio**, **database buffer hit ratio**, **OS cache hit**, and **physical disk reads**. No single “99% cache hit” number represents all of them.
 
-## 3. Bên trong database: trang sạch, trang bẩn và vòng đời ghi
+## 3. Inside the Database: Clean Pages, Dirty Pages, and Write Lifecycle
 
-Database có thể lưu trang dữ liệu/chỉ mục trong bộ nhớ để sử dụng lại. Về khái niệm, trang trong buffer có thể là:
+Databases cache data/index pages in memory for reuse. Conceptually, a page in the buffer can be:
 
-- **Trang sạch (clean page):** bản trong bộ nhớ không có thay đổi cần ghi thêm xuống vị trí lưu trữ chính theo trạng thái engine đang quản lý.
-- **Trang bẩn (dirty page):** nội dung trong bộ nhớ đã được sửa và cần được ghi lại về khu vực lưu trữ phù hợp.
-- **Trang đang được sử dụng:** một query đang đọc hoặc cập nhật, nên engine phải phối hợp việc thay thế/khóa trang và trạng thái truy cập.
+- **Clean page:** an in-memory copy with no pending modifications needing to be written back to primary storage per engine state.
+- **Dirty page:** in-memory contents modified and needing to be flushed back to the appropriate storage area.
+- **Pinned/active page:** a query is currently reading or updating it, so the engine coordinates page replacement/latching and access state.
 
-Một giao dịch ghi thường có đường đi khái quát:
+A write transaction generally follows this outline:
 
 ```text
 UPDATE inventory ...
        |
        v
-DB đọc/tìm các trang (thường qua buffer pool)
+DB reads/locates pages (usually via buffer pool)
        |
        v
-Thay đổi trạng thái trang trong bộ nhớ
+Modifies page state in memory
        |
-       +--> Ghi WAL/redo log theo giao thức của DBMS
+       +--> Writes WAL/redo log per DBMS protocol
        |         |
-       |         +--> Đồng bộ log tới mốc commit theo chính sách
+       |         +--> Syncs log to commit point per policy
        |                       |
-       |                       +--> Trả COMMIT thành công
+       |                       +--> Returns COMMIT success
        |
-       +--> Trang dirty có thể được ghi xuống file dữ liệu SAU ĐÓ
+       +--> Dirty pages may flush to data files LATER
                  (checkpoint/background writer/flush)
 ```
 
-Điều quan trọng là **durability không đòi database phải ghi đồng bộ mọi trang dữ liệu bẩn trước khi xác nhận từng transaction**. Với engine dùng write-ahead logging (WAL/redo), log phục hồi được ghi theo quy tắc cần thiết; các trang dirty có thể được đẩy ra sau, rồi được phục hồi từ log nếu xảy ra crash. Cơ chế chi tiết tùy DBMS và cấu hình.
+Crucially, **durability does not require the database to synchronously flush every dirty data page before confirming each transaction**. In engines using write-ahead logging (WAL/redo), recovery logs are written per required rules; dirty pages can flush later and recover from logs on crash. Exact mechanics depend on the DBMS and configuration.
 
-Điều này khác xa cache ứng dụng: một đối tượng `ProductView` trong Redis không tự trở thành một phần của cơ chế WAL và recovery của PostgreSQL. Cache ứng dụng có thể mất sạch sau restart mà không nhất thiết làm mất dữ liệu nghiệp vụ đã commit ở database.
+This differs vastly from an application cache: a `ProductView` in Redis does not become part of PostgreSQL's WAL and recovery mechanism. An application cache can vanish completely on restart without necessarily losing committed business data in the database.
 
-**Cảnh báo về độ bền:** không suy diễn “trang đang trong RAM của database” là “dữ liệu đã an toàn”. Và cũng không suy diễn “transaction commit rồi nhưng data page chưa flush” là “transaction chắc chắn sẽ mất”. Cần xem bảo đảm của WAL, sync, filesystem, storage và replication theo cấu hình triển khai.
+**Durability warning:** do not assume “page in database RAM” means “data is safe.” Nor assume “transaction committed while data page is not yet flushed” means “transaction will definitely be lost.” Inspect WAL, sync, filesystem, storage, and replication guarantees per deployment config.
 
-## 4. DB buffer không phải cache kết quả truy vấn
+## 4. DB Buffers Are Not Query-Result Caches
 
-Một nhầm lẫn phổ biến là: “Nếu PostgreSQL có `shared_buffers` thì lần chạy lại cùng câu `SELECT` sẽ lấy lại kết quả SQL từ RAM mà không tính toán”.
+A common misconception is: “If PostgreSQL has `shared_buffers`, running the same `SELECT` again pulls the SQL result straight from RAM without computing.”
 
-Thông thường **không phải như vậy**. PostgreSQL buffer cache giữ **block dữ liệu/chỉ mục**, không mặc định lưu toàn bộ bảng kết quả của một `SELECT` để bỏ qua thực thi SQL ở lần gọi sau. SQL vẫn phải đi qua những bước cần thiết để tạo kết quả đúng với snapshot và tham số của lần truy vấn hiện tại.
+Normally **that is not how it works**. PostgreSQL's buffer cache holds **data/index blocks**, not full result tables for a `SELECT` to skip SQL execution next time. SQL still runs through the steps needed to build results matching the current query's snapshot and parameters.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, price, updated_at
@@ -122,102 +122,102 @@ ORDER BY updated_at DESC
 LIMIT 20;
 ```
 
-Khi các trang index/table liên quan đã nằm trong buffer, truy vấn có thể nhanh hơn. Nhưng database vẫn cần xác định 20 hàng đáp ứng điều kiện ở thời điểm đọc, sử dụng execution plan, kiểm tra MVCC và sắp xếp hoặc tận dụng index theo kế hoạch phù hợp.
+When relevant index/table pages sit in the buffer, the query runs faster. Still, the database must identify the 20 matching rows as of read time, follow an execution plan, check MVCC visibility, and sort or leverage indexes accordingly.
 
-Trong khi đó, cache ứng dụng có thể lưu thẳng **20 dòng kết quả** theo key như `products:category:15:active:sort:updated_desc:page:1:v2`. Một lần hit có thể bỏ qua SQL hoàn toàn nhưng có nguy cơ danh sách bị cũ khi sản phẩm đổi trạng thái hoặc giá.
+Meanwhile, an application cache can store **those 20 result rows** directly under a key like `products:category:15:active:sort:updated_desc:page:1:v2`. A hit skips SQL entirely, at the risk of a stale list when products change status or price.
 
-**Query cache của thư viện ORM** hoặc một lớp cache kết quả riêng lại là cơ chế khác. Không nên lấy đặc tính của “query cache ở ứng dụng” để suy ra behavior của “buffer pool trong database”.
+**ORM library query caches** or dedicated result-cache tiers are another mechanism altogether. Do not extrapolate “app-level query cache” behavior to “database buffer pool” behavior.
 
-## 5. Các tầng cache trong hệ sinh thái Java và database
+## 5. Cache Layers Across the Java and Database Ecosystem
 
-Trong một ứng dụng dùng Java/JPA, có thể tồn tại nhiều bộ nhớ trung gian khác nhau:
+In a Java/JPA application, multiple intermediate memory layers can exist:
 
-| Tầng | Ví dụ | Phạm vi điển hình | Nguồn gây cũ dữ liệu |
+| Layer | Example | Typical Scope | Source of Staleness |
 | --- | --- | --- | --- |
-| Cache trong một JVM | Caffeine, map có TTL | Một tiến trình/application instance. | Instance khác ghi DB; không nhận invalidation; TTL chưa hết. |
-| Cache phân tán | Redis hoặc dịch vụ cache dùng chung | Nhiều instance truy cập chung cache. | Ghi DB nhưng key chưa xóa/đổi; event chậm/mất. |
-| JPA first-level cache | Persistence context của `EntityManager` | Một persistence context/transaction tùy cách quản lý. | Entity đang managed có thể chưa phản ánh cập nhật ngoài context. |
-| JPA second-level cache | Cache entity/collection cấu hình trên ORM provider | Có thể chia sẻ giữa nhiều session, phạm vi phụ thuộc provider. | Ghi trực tiếp SQL hoặc các đường không cập nhật cache; cấu hình concurrency strategy. |
-| ORM query cache | Kết quả truy vấn được cache khi kích hoạt/tương thích. | Provider/cache region cụ thể. | Khó xác định mọi tập kết quả bị ảnh hưởng khi dữ liệu thay đổi. |
-| DB buffer pool | PostgreSQL `shared_buffers`, InnoDB buffer pool | Một database instance/engine. | Không phải kiểu stale do quên invalidation ứng dụng; chịu giao thức đồng thời của engine. |
-| OS page cache | Cache tệp của kernel | Hệ điều hành/máy lưu trữ. | Cơ chế nhất quán và flush của OS/filesystem, không phải TTL DTO. |
-| Cache ổ hoặc controller | Cache thiết bị/bộ điều khiển | Phần cứng/storage backend. | Liên quan bảo đảm flush/mất điện, không phải quy tắc API. |
+| In-JVM cache | Caffeine, TTL-backed maps | One process / application instance. | Another instance writes DB; missed invalidation; unexpired TTL. |
+| Distributed cache | Redis or shared cache service | Multiple instances sharing cache. | DB updated without deleting/updating key; delayed/lost events. |
+| JPA first-level cache | `EntityManager` persistence context | One persistence context/transaction per lifecycle setup. | Managed entity may not reflect external commits. |
+| JPA second-level cache | ORM-configured entity/collection cache | Shared across sessions, scope depends on provider. | Direct SQL writes or paths bypassing cache; concurrency strategy config. |
+| ORM query cache | Cached query results when enabled/supported. | Specific provider/cache region. | Hard to determine all affected result sets on mutation. |
+| DB buffer pool | PostgreSQL `shared_buffers`, InnoDB buffer pool | One database instance/engine. | Not application invalidation staleness; governed by engine concurrency protocols. |
+| OS page cache | Kernel file cache | Operating system / storage host. | OS/filesystem coherence and flush mechanics, not DTO TTLs. |
+| Disk or controller cache | Device/controller cache | Hardware/storage backend. | Flush/power-loss guarantees, not API rules. |
 
-Một số lớp thực chất là **cache vật lý**, một số là **identity map/quản lý trạng thái entity**. Chúng khác nhau về API, vòng đời và cam kết. Không nên dùng “cache” như một nhãn để gộp mọi hoạt động bộ nhớ.
+Some layers are **physical caches**, while others are **identity maps/entity state trackers**. They differ in APIs, lifecycles, and guarantees. Avoid using “cache” as a blanket label for every memory structure.
 
-### JPA first-level cache có điểm gì đặc biệt?
+### What Is Special About JPA First-Level Cache?
 
-Trong một persistence context, JPA thường giữ cùng một managed entity cho một định danh, phục vụ identity và dirty checking. Ví dụ:
+Inside one persistence context, JPA typically keeps the same managed entity per identity for object identity and dirty checking. Example:
 
 ```java
 ProductEntity first = entityManager.find(ProductEntity.class, 42L);
 ProductEntity second = entityManager.find(ProductEntity.class, 42L);
 
-// Trong cùng persistence context, thường first == second.
-// Không có nghĩa entity đó luôn tự nhìn thấy thay đổi vừa commit
-// từ một transaction khác.
+// Within the same persistence context, usually first == second.
+// Does not mean that entity automatically sees commits
+// from another transaction.
 ```
 
-JPA cung cấp các thao tác như `refresh()`, `clear()` và chế độ lock để quản lý trạng thái theo nhu cầu. Nhưng việc refresh không tự thay đổi mức cô lập giao dịch: một transaction với snapshot cố định có thể vẫn chịu quy tắc thấy dữ liệu của snapshot đó.
+JPA offers `refresh()`, `clear()`, and lock modes to manage state as needed. Yet refreshing does not alter transaction isolation: a transaction with a fixed snapshot still obeys that snapshot's visibility rules.
 
-Nếu native SQL hoặc batch job sửa DB mà persistence context còn giữ entity cũ, việc đọc lại trong cùng context có thể không phản ánh thay đổi như người viết service mong đợi. Đây là vấn đề **tầng ORM**, không phải “PostgreSQL buffer pool trả sai trang”.
+If native SQL or a batch job updates the DB while a persistence context still holds the old entity, re-reading inside the same context may not reflect the change as expected. That is an **ORM-layer issue**, not “PostgreSQL buffer pool returning a wrong page.”
 
-## 6. Nhất quán của DBMS và độ mới của cache ứng dụng là hai trục khác nhau
+## 6. DBMS Consistency and Application Cache Freshness Are Two Separate Axes
 
-Trong database, tính nhất quán khi đọc phụ thuộc isolation level, snapshot/MVCC, khóa và trạng thái transaction. Cache ứng dụng lại quyết định **có hỏi database để lấy snapshot mới hay không**.
+Inside the database, read consistency depends on isolation level, snapshots/MVCC, locks, and transaction state. The application cache decides **whether the database is even asked for a new snapshot**.
 
-Giả sử giá của sản phẩm ban đầu là 100.000 đồng:
+Suppose a product's initial price is 100,000 VND:
 
 ```text
 T0: Database price = 100.000
-T1: Request A đọc DB và cache product:42 = 100.000, TTL 60s
+T1: Request A reads DB and caches product:42 = 100.000, TTL 60s
 T2: Transaction B UPDATE price = 120.000; COMMIT
-T3: Request C đọc application cache → 100.000 (stale)
-T4: Cache hết hạn; lần đọc tiếp theo lấy DB → 120.000
+T3: Request C reads application cache → 100.000 (stale)
+T4: Cache expires; next read hits DB → 120.000
 ```
 
-Transaction B commit đúng, DB buffer hoàn toàn có thể chứa trang mới, nhưng request C **không gửi truy vấn xuống DB** nên vẫn nhận giá cũ. Thay đổi `shared_buffers` lớn hơn **không sửa được** vấn đề này.
+Transaction B committed cleanly, and the DB buffer can hold the updated page, yet request C **never queried the DB** and got the old price. Enlarging `shared_buffers` **cannot fix** this.
 
-Ngược lại, nếu request C truy vấn DB trong một transaction `REPEATABLE READ` đã được thiết lập từ trước, DB có thể trả dữ liệu theo snapshot cũ **một cách đúng với isolation level**. Đây không phải lỗi cache ứng dụng. Muốn hiểu kết quả đọc, phải hỏi:
+Conversely, if request C queries the DB inside a previously started `REPEATABLE READ` transaction, the DB may return old snapshot data **strictly honoring its isolation level**. That is not an application cache bug. To understand a read result, ask:
 
-1. Lần đọc được phục vụ từ **cache nào**?
-2. Có gửi SQL không?
-3. SQL chạy trên primary hay replica?
-4. Transaction đang ở mức cô lập nào và snapshot có từ khi nào?
-5. Yêu cầu nghiệp vụ đòi độ mới tới mức nào?
+1. Which **cache** served the read?
+2. Was any SQL sent?
+3. Did SQL run on primary or a replica?
+4. What isolation level and snapshot timestamp did the transaction use?
+5. How fresh does the business rule require the data to be?
 
-**Application stale cache**, **replica lag** và **transaction snapshot cũ** là ba nguyên nhân khác nhau có thể tạo dữ liệu “cũ” giống nhau trên giao diện, nhưng cách khắc phục không giống nhau.
+**Application stale cache**, **replica lag**, and **old transaction snapshots** are three distinct causes producing identical-looking “stale” UI data, each requiring a different fix.
 
-## 7. Khi nào nên thêm cache ứng dụng?
+## 7. When Should You Add an Application Cache?
 
-Không nên thêm Redis hoặc cache JVM chỉ vì database có độ trễ đôi lúc cao. Một câu SQL tối ưu, chỉ mục phù hợp và DB buffer được sử dụng hiệu quả có thể đã đủ.
+Do not add Redis or JVM caches just because the database occasionally spikes in latency. Tuned SQL, proper indexes, and effective DB buffer usage may already suffice.
 
-Cache ứng dụng hữu ích nếu:
+An application cache helps when:
 
-- Nhiều request đọc **cùng một tập kết quả** và ít thay đổi.
-- Chi phí truy vấn, join, tổng hợp, serialization hoặc round-trip lớn hơn chi phí quản lý cache.
-- Yêu cầu có thể chấp nhận một độ trễ cập nhật xác định.
-- Hệ thống có đủ RAM và ngân sách vận hành cho cache.
-- Có khả năng mô tả key, TTL, vô hiệu hóa, phân quyền và xử lý cache miss rõ ràng.
+- Many requests read **the same result set** and it changes infrequently.
+- Query, join, aggregation, serialization, or round-trip costs outweigh cache management overhead.
+- Requirements tolerate a defined update lag.
+- Sufficient RAM and operational budget exist for the cache.
+- Keys, TTLs, invalidation, authorization, and cache-miss handling can be cleanly specified.
 
-Những dữ liệu thường hợp cache:
+Data typically suited for caching:
 
-| Dữ liệu | Khả năng cache | Điều kiện |
+| Data | Cache Suitability | Condition |
 | --- | --- | --- |
-| Danh mục, metadata công khai ít đổi | Thường tốt. | TTL hoặc invalidation khi đổi cấu hình. |
-| Thông tin sản phẩm phục vụ trang danh sách | Có thể tốt. | Xác định mức stale cho phép; kiểm soát giá/khuyến mại. |
-| Báo cáo tổng hợp tốn CPU nhưng không cần real-time | Thường tốt. | Có dấu thời điểm dữ liệu và chính sách làm mới. |
-| Tồn kho/giới hạn để **quyết định chấp nhận đơn** | Không nên lấy cache làm thẩm quyền cuối. | Dùng DB transaction/conditional update để quyết định. |
-| Số dư tiền hoặc quyền truy cập có tác dụng an toàn | Cần rất thận trọng. | Đảm bảo đọc nguồn có thẩm quyền khi ra quyết định nhạy cảm. |
-| Token/quyền người dùng | Có thể cần cache đặc biệt. | TTL ngắn, thu hồi quyền, isolation tenant và an toàn thông tin. |
+| Slowly changing public catalogs/metadata | Often good. | TTL or invalidation on config change. |
+| Product info for listing pages | Can be good. | Define acceptable staleness; guard prices/promos. |
+| CPU-heavy non-real-time summary reports | Often good. | Include data cutoff timestamp and refresh policy. |
+| Inventory/limits **deciding order acceptance** | Never use cache as final authority. | Use DB transactions/conditional updates to decide. |
+| Monetary balances or security-critical permissions | Extreme caution required. | Ensure authoritative reads for sensitive decisions. |
+| User tokens/permissions | May need specialized caching. | Short TTL, revocation, tenant isolation, data security. |
 
-Đánh giá cache bằng **đúng đắn nghiệp vụ và chi phí tổng**: giảm vài ms không đáng nếu gây đặt hàng quá số lượng hoặc hiển thị quyền truy cập sai sau khi thu hồi.
+Evaluate caching by **business correctness and total cost**: shaving a few milliseconds is not worth overselling stock or honoring revoked permissions.
 
-## 8. Các chiến lược cache ứng dụng phổ biến
+## 8. Common Application Cache Strategies
 
-### 8.1. Cache-aside (lazy loading)
+### 8.1. Cache-Aside (Lazy Loading)
 
-Ứng dụng đọc cache trước; nếu miss, đọc DB rồi điền cache. Với cập nhật, thường ghi vào DB và **vô hiệu hóa** cache sau khi commit:
+The application reads cache first; on miss, reads DB and fills cache. On updates, typically writes DB and **invalidates** cache after commit:
 
 ```text
 READ:
@@ -234,35 +234,35 @@ WRITE:
   cache.evict(affected keys)    (best effort)
 ```
 
-Ưu điểm: chỉ cache dữ liệu thật sự được đọc, dễ áp dụng. Nhược điểm: phải xác định key bị ảnh hưởng và xử lý tình huống cache còn cũ, event invalidation thất lạc hoặc request đọc đồng thời với write.
+Pros: caches only actively read data, straightforward. Cons: must track affected keys and handle stale entries, lost invalidations, or concurrent reads during writes.
 
-### 8.2. Write-through
+### 8.2. Write-Through
 
-Ứng dụng đi qua một thành phần chịu trách nhiệm ghi cả nguồn dữ liệu và cache theo một giao thức được định nghĩa. Mục tiêu là cache được cập nhật cùng đường ghi, nhưng **không có transaction phân tán tự động** giữa Redis và PostgreSQL. Nếu cập nhật DB thành công nhưng cập nhật cache thất bại, cần cơ chế phục hồi.
+The application goes through a component responsible for writing both the data source and cache under a defined protocol. The goal is updating cache along the write path, yet **there is no automatic distributed transaction** between Redis and PostgreSQL. If DB update succeeds and cache update fails, recovery is required.
 
-Đừng khẳng định “write-through luôn nhất quán mạnh” chỉ từ tên chiến lược. Mức nhất quán phụ thuộc thứ tự thao tác, retry và khả năng phối hợp atomicity.
+Never claim “write-through is always strongly consistent” from its name alone. Consistency depends on operation ordering, retries, and atomicity coordination.
 
-### 8.3. Write-behind / write-back
+### 8.3. Write-Behind / Write-Back
 
-Ứng dụng ghi vào cache hoặc hàng đợi trước; việc ghi DB diễn ra bất đồng bộ sau đó. Có thể giảm độ trễ ghi nhưng làm thay đổi **nguồn có thẩm quyền tạm thời**, độ bền và khả năng mất dữ liệu khi cache/worker lỗi.
+The application writes to a cache or queue first; DB persistence happens asynchronously later. This can lower write latency but alters **the temporary authoritative holder**, durability, and data-loss exposure if the cache/worker fails.
 
-Với đơn hàng, thanh toán, giới hạn tồn kho hoặc nghiệp vụ cần cam kết ghi bền ngay, **không dùng write-behind chỉ để nhanh hơn** nếu không có một log/queue bền vững, giao thức khôi phục và mô hình chấp nhận mất dữ liệu rõ ràng.
+For orders, payments, inventory limits, or operations needing immediate durable writes, **never adopt write-behind just for speed** without a durable log/queue, recovery protocol, and explicit loss model.
 
-### 8.4. Read-through và refresh-ahead
+### 8.4. Read-Through and Refresh-Ahead
 
-Read-through giao trách nhiệm nạp dữ liệu khi miss cho lớp cache/provider; refresh-ahead cố làm mới trước khi TTL hết. Chúng có thể giảm boilerplate hoặc giảm miss, nhưng không tự giải quyết race giữa read và write, eviction event thất lạc hay tranh chấp phiên bản.
+Read-through delegates miss loading to the cache layer/provider; refresh-ahead proactively refreshes before TTL expiry. They reduce boilerplate or misses, yet do not automatically solve read/write races, lost eviction events, or version conflicts.
 
-| Chiến lược | Điểm thuận lợi | Rủi ro chính |
+| Strategy | Advantage | Main Risk |
 | --- | --- | --- |
-| Cache-aside | Minh bạch, linh hoạt, phổ biến. | Stale key, invalidation, cold miss và race điền cache. |
-| Write-through | Cập nhật cache cùng luồng ghi theo giao thức. | Lỗi từng bước, thiếu atomicity DB + cache. |
-| Write-behind | Có thể giảm độ trễ ghi. | Mất dữ liệu trước khi DB ghi; thứ tự và retry khó. |
-| Read-through | Gọn thao tác đọc của application. | Provider ẩn logic nạp; vẫn cần chính sách consistency. |
-| Refresh-ahead | Giảm cache miss trước khi key hết hạn. | Giá trị refresh có thể lỗi thời hoặc gây tải nền. |
+| Cache-aside | Transparent, flexible, widespread. | Stale keys, invalidation, cold misses, fill races. |
+| Write-through | Updates cache on write path per protocol. | Partial-step failures, no DB + cache atomicity. |
+| Write-behind | Can reduce write latency. | Data loss before DB write; hard ordering and retries. |
+| Read-through | Clean application read calls. | Provider hides load logic; still needs consistency rules. |
+| Refresh-ahead | Reduces misses before key expiry. | Refreshed values may go stale or create background load. |
 
-## 9. Ví dụ Java: cache-aside cho ProductView
+## 9. Java Example: Cache-Aside for `ProductView`
 
-Để tránh lẫn logic cache với quyền quyết định nghiệp vụ, coi repository là nguồn đọc authoritative, còn cache chỉ là tối ưu cho dữ liệu hiển thị.
+To avoid mixing caching logic with business authority, treat the repository as the authoritative read source and cache strictly as a display optimization.
 
 ```java
 import java.math.BigDecimal;
@@ -316,37 +316,37 @@ public final class ProductReadService {
 }
 ```
 
-Mã này là **minh họa giao diện**, không yêu cầu sử dụng Caffeine hay Redis cụ thể. Một implementation thật phải chọn:
+This code is an **interface illustration**, not tied to Caffeine or Redis specifically. A real implementation must decide:
 
-- **TTL** và cách đặt tên key có version của **schema cache** (`v1` ở đây), không nhầm với `version` nghiệp vụ của sản phẩm.
-- Có cache kết quả “không tồn tại” (*negative caching*) hay không và trong bao lâu.
-- Lỗi cache có làm fail request hay được bỏ qua để fallback DB.
-- Có cho phép một nghìn request cùng miss đổ xuống DB hay cần cơ chế single-flight/load coalescing.
-- Cách serializer/schema evolution, key namespace theo tenant và cache eviction.
-- Giới hạn dung lượng cache để tránh hết heap JVM hoặc chi phí Redis tăng không kiểm soát.
+- **TTL** and key naming including the **cache schema version** (`v1` here), distinct from the product's business `version`.
+- Whether to cache “not found” (*negative caching*) and for how long.
+- Whether cache errors fail requests or fall back to DB.
+- Whether a thousand concurrent misses hit the DB or use single-flight/load coalescing.
+- Serializer/schema evolution, tenant-scoped key namespaces, and eviction.
+- Cache capacity limits to prevent JVM heap exhaustion or runaway Redis costs.
 
-Ví dụ **không cam kết đọc tuyến tính/linearizable**. TTL 30 giây nghĩa là dữ liệu có thể cũ **ít nhất trong một số tình huống tới gần khoảng này**, và có thể lâu hơn nếu logic refresh, đồng hồ hoặc đường lỗi kéo dài thời gian sống của giá trị sai. TTL không phải một giao thức nhất quán mạnh.
+This example **does not promise linearizable reads**. A 30-second TTL means data can be stale **at least in some situations up to roughly that window**, and longer if refresh logic, clocks, or failure paths prolong old values. TTL is not a strong consistency protocol.
 
-## 10. Khi cập nhật dữ liệu: vì sao phải gắn invalidation với commit?
+## 10. When Updating Data: Why Tie Invalidation to Commit?
 
-Giả sử admin đổi giá sản phẩm. Cách sắp xếp thao tác quan trọng:
+Suppose an admin updates a product price. Operation ordering matters:
 
 ```text
-Sai:
+Wrong:
   1. cache.evict(productKey)
   2. DB UPDATE price ...
-  3. Transaction rollback
-  → cache bị xóa không cần thiết; request khác có thể nạp lại giá cũ.
+  3. Transaction rolls back
+  → cache cleared unnecessarily; another request may reload old price.
 
-Phổ biến hơn:
+More common:
   1. BEGIN
   2. UPDATE price ...
   3. COMMIT
   4. cache.evict(productKey)
-  → Không vô hiệu hóa trước khi DB xác nhận commit.
+  → Do not invalidate before DB confirms commit.
 ```
 
-Trong Spring, có thể gắn hành động **sau khi commit** để tránh evict trước khi giao dịch hoàn tất:
+In Spring, you can attach an action **after commit** to avoid evicting before the transaction finishes:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -370,7 +370,7 @@ public class ProductWriteService {
         if (price == null || price.signum() < 0) {
             throw new IllegalArgumentException("Invalid price");
         }
-        writer.updateDisplayPrice(sku, price); // Chạy trong transaction này.
+        writer.updateDisplayPrice(sku, price); // Runs in this transaction.
 
         TransactionSynchronizationManager.registerSynchronization(
             new TransactionSynchronization() {
@@ -384,121 +384,121 @@ public class ProductWriteService {
 }
 ```
 
-`ProductWriteRepository` là port minh họa. Đoạn code giả định **transaction được Spring quản lý và synchronization đang hoạt động**; cần đảm bảo invocation đi qua transaction proxy/manager phù hợp. Phải kiểm tra việc `UPDATE` có thật sự tác động hàng mong muốn, ràng buộc quyền và version theo yêu cầu của use case.
+`ProductWriteRepository` is an illustrative port. The code assumes **transactions are Spring-managed and synchronization is active**; ensure invocations pass through the proper transaction proxy/manager. Verify that `UPDATE` actually affected the expected row, permissions, and version per use-case requirements.
 
-**Giới hạn rất quan trọng:** `afterCommit()` chỉ là callback trong tiến trình. Nếu database commit thành công nhưng JVM sập trước khi callback chạy, cache vẫn có thể còn giá cũ. Nếu callback ném lỗi, database cũng **không thể rollback một commit đã hoàn tất**. Vì vậy mẫu này thích hợp khi chấp nhận stale có giới hạn và cache TTL/fallback; nó **không bảo đảm đồng bộ nguyên tử** giữa DB và cache.
+**Critical limitation:** `afterCommit()` is only an in-process callback. If the database commits yet the JVM crashes before the callback runs, the cache may still keep the old price. If the callback throws, the database **cannot roll back an already completed commit**. Thus this pattern suits bounded staleness with cache TTL/fallback; it **does not guarantee atomic sync** between DB and cache.
 
-Nếu invalidation bắt buộc có đường phục hồi sau crash, có thể ghi một **outbox event** trong cùng DB transaction, rồi để worker gửi invalidation và retry cho đến khi xử lý. Consumer phải idempotent và có cơ chế nhận diện event trùng. Outbox giảm nguy cơ mất sự kiện, nhưng **không loại bỏ độ trễ giữa commit và cache được làm mới**, và vẫn cần xử lý thứ tự sự kiện.
+If invalidation must survive crashes, write an **outbox event** inside the same DB transaction, then have a worker dispatch invalidation and retry until processed. Consumers must be idempotent and detect duplicate events. Outbox cuts lost-event risk, yet **does not eliminate lag between commit and cache refresh**, and event ordering still needs handling.
 
-## 11. Race condition: xóa cache sau commit vẫn có thể nạp lại dữ liệu cũ
+## 11. Race Condition: Deleting Cache After Commit Can Still Reload Stale Data
 
-Xem lịch sau của mẫu cache-aside:
+Consider this cache-aside timeline:
 
 ```text
 T1: Reader A cache MISS
 T2: A SELECT DB → ProductView(price=100, version=7)
 T3: Writer B UPDATE price=120, version=8; COMMIT
 T4: B EVICT cache key product:42
-T5: A PUT kết quả cũ (price=100, version=7) vào cache
-T6: Reader C cache HIT → price=100 dù DB là 120
+T5: A PUTs old result (price=100, version=7) into cache
+T6: Reader C cache HIT → price=100 even though DB is 120
 ```
 
-Việc “UPDATE rồi DEL Redis” **không đủ ngăn một read miss đang bay** đẩy giá trị cũ vào cache sau bước xóa. Nếu TTL dài, người dùng tiếp tục nhận giá cũ trong một khoảng đáng kể.
+“UPDATE then DEL Redis” **is insufficient to stop an in-flight read miss** from writing stale data back after deletion. With a long TTL, users keep receiving old prices for a considerable time.
 
-Các hướng xử lý tùy yêu cầu nhất quán:
+Options depending on consistency requirements:
 
-1. **Chấp nhận stale có giới hạn:** TTL ngắn và chính sách làm mới rõ; dùng khi dữ liệu chỉ để hiển thị và không quyết định nghiệp vụ quan trọng.
-2. **Bypass cache tại quyết định quan trọng:** đọc/ghi trực tiếp tại nguồn có thẩm quyền trong transaction hoặc dùng thao tác có điều kiện ở DB; không tin giá trị tồn kho cache để chấp nhận đơn hàng.
-3. **Version-aware publication:** mỗi giá trị cache gắn với revision/sequence, chỉ chấp nhận ghi cache nếu không ghi đè revision mới hơn; điều kiện so phiên bản phải **nguyên tử tại cache** và mọi đường ghi phải tuân giao thức.
-4. **Versioned keys với revision đã xác thực:** key chứa version, nhưng cần biết **phiên bản hiện hành từ nguồn đủ mới** hoặc một cơ chế publish revision đáng tin; key có version tự nó chưa loại bỏ stale nếu client vẫn đọc pointer phiên bản cũ.
-5. **Đồng bộ theo event/outbox và xử lý thứ tự:** yêu cầu event có ID/revision, consumer không áp dụng một invalidation hoặc giá trị cũ lên revision mới hơn; có retry và quan sát backlog.
-6. **Đặt một giao thức khóa/điều phối chung** nếu cần điều kiện nhất quán nghiêm ngặt; đánh giá chi phí và failure mode. Với bài toán nhiều trường hợp, bỏ cache trên đường ghi quan trọng có thể đơn giản và an toàn hơn.
+1. **Accept bounded staleness:** short TTL and explicit refresh policy; use when data is display-only and drives no critical decisions.
+2. **Bypass cache on critical decisions:** read/write directly at the authoritative source in a transaction or use conditional DB ops; never trust cached stock to approve orders.
+3. **Version-aware publication:** attach revision/sequence to each cached value and accept writes only if they do not overwrite newer revisions; version checks must be **atomic at the cache** and all writers must comply.
+4. **Versioned keys with verified revision:** keys embed version, yet you need **current version from a sufficiently fresh source** or a reliable revision-publication mechanism; versioned keys alone do not remove staleness if clients read stale version pointers.
+5. **Event/outbox sync with ordering:** events carry ID/revision, consumers never apply older invalidations or values over newer revisions; include retries and backlog monitoring.
+6. **Introduce a shared lock/coordination protocol** if strict consistency is required; weigh overhead and failure modes. In many cases, omitting caching on critical write paths is simpler and safer.
 
-**Không có một lệnh `DEL key` sau `COMMIT` nào tự cung cấp strong consistency cho hai hệ lưu trữ độc lập.** Thiết kế cần ghi rõ chấp nhận stale tới đâu, trong lỗi nào, và làm sao phát hiện trạng thái bị cũ.
+**No `DEL key` after `COMMIT` automatically gives strong consistency across two independent stores.** Designs must state tolerable staleness, failure behaviors, and how stale states are detected.
 
-## 12. TTL, eviction và bất biến nghiệp vụ
+## 12. TTL, Eviction, and Business Invariants
 
-**TTL (time to live)** là giới hạn thời gian sống của entry theo hợp đồng cache. Nó giúp cache tự phục hồi sau trường hợp không nhận được invalidation, nhưng cần hiểu các giới hạn:
+**TTL (time to live)** is the entry lifetime bound under cache contracts. It helps caches self-heal when invalidation is missed, though its limits must be clear:
 
-- **TTL không phải một loại transaction isolation.** Hai client có thể thấy hai giá trị khác nhau trong cùng một thời điểm.
-- **Eviction không đồng nghĩa invalidation.** Eviction có thể do hết RAM hoặc thuật toán LRU/LFU; invalidation là yêu cầu có chủ đích khi dữ liệu thay đổi.
-- **Không nên dựa vào TTL để cưỡng chế bất biến:** nếu chỉ còn 1 sản phẩm, cache nói còn 5 vì chưa hết hạn thì câu SQL giữ hàng vẫn phải kiểm tra `available >= quantity` ngay khi ghi.
-- **TTL ngắn tăng miss và tải DB**, TTL dài tăng cửa sổ stale. Cần đo cả chi phí và mức stale mà sản phẩm cho phép.
-- **Không tồn tại (negative cache)** cũng có thể cũ: sản phẩm mới thêm nhưng key “không có sản phẩm” vẫn tồn tại tới hết TTL.
-- **Khóa dữ liệu nhiều key liên quan** khó hơn một key: ví dụ thay giá phải làm mới cả view chi tiết và nhiều danh sách theo category. Nếu quên một key, các màn hình hiển thị không thống nhất.
+- **TTL is not transaction isolation.** Two clients can see two different values at the same instant.
+- **Eviction is not invalidation.** Eviction can stem from memory pressure or LRU/LFU algorithms; invalidation is an intentional demand when source data changes.
+- **Never rely on TTL to enforce invariants:** if only 1 unit remains while an unexpired cache claims 5, the stock-holding SQL must still enforce `available >= quantity` at write time.
+- **Short TTL raises misses and DB load**, long TTL widens stale windows. Measure both cost and product-tolerable staleness.
+- **Absence (negative caching)** can also go stale: a newly added product can remain hidden behind a “missing” key until TTL expires.
+- **Multi-key dependencies** are harder than single keys: e.g., a price change must refresh detail views and multiple category lists. Missing one key leaves screens inconsistent.
 
-Với dữ liệu đòi thời điểm nhìn thấy rõ như tỷ giá áp dụng để thanh toán, thường cần lưu **snapshot giá/quy tắc đã áp dụng vào giao dịch**, không chỉ đọc cache có thể thay đổi giữa lúc xem trang và lúc thanh toán.
+For time-sensitive pricing such as FX rates applied at checkout, typically persist **the applied price/rule snapshot inside the transaction**, rather than reading a cache that can shift between page view and payment.
 
-## 13. Cache JVM, Redis và quy mô nhiều instance
+## 13. JVM Caches, Redis, and Multi-Instance Scale
 
-Một cache trong JVM nhanh vì không có round-trip mạng tới cache server. Nhưng mỗi instance có một bản độc lập:
+An in-JVM cache is fast because there is no network round-trip to a cache server. However, each instance keeps an independent copy:
 
 ```text
 Pod A: product:42 = version 7
 Pod B: product:42 = version 8
-Pod C: product:42 = chưa cache
+Pod C: product:42 = uncached
 Database: product:42 = version 8
 ```
 
-Người dùng đổi pod có thể nhận kết quả khác nhau. Một event invalidation phải tới **mọi instance liên quan**, hoặc mỗi instance phải dựa trên TTL đủ ngắn/chính sách nhất quán phù hợp. Autoscaling và rolling deployment có thể làm trạng thái cache của các pod khác biệt.
+Users switching pods can get different answers. Invalidation events must reach **every relevant instance**, or instances must rely on short enough TTLs/suitable consistency policies. Autoscaling and rolling deploys can leave pods with divergent caches.
 
-Redis hoặc một hệ thống cache dùng chung giúp nhiều instance đọc cùng key, nhưng bổ sung **mạng, kết nối, độ trễ, bộ nhớ server và một điểm lỗi vận hành mới**. Khi Redis không sẵn sàng, ứng dụng cần xác định: trả dữ liệu lỗi, dùng cache local dự phòng với nguy cơ cũ, hay fallback DB có giới hạn concurrency?
+Redis or a shared cache lets instances read the same key, while adding **networking, connections, latency, server memory, and a new operational failure point**. When Redis is unavailable, decide: return errors, fall back to stale-risk local caches, or fall back to DB with concurrency caps?
 
-| Tình huống | Cache JVM | Cache phân tán |
+| Aspect | JVM Cache | Distributed Cache |
 | --- | --- | --- |
-| Độ trễ lấy key | Thường rất thấp trong một process. | Có round-trip mạng hoặc IPC. |
-| Nhiều pod | Mỗi pod có bản riêng. | Có thể dùng chung trạng thái cache. |
-| Invalidation | Cần fan-out/event cho từng pod hoặc TTL. | Có thể evict một key tập trung, vẫn có race/failure. |
-| Restart một pod | Mất cache của pod đó, tạo cold start. | Cache dùng chung có thể còn. |
-| Mất cache service | Không ảnh hưởng những cache local còn sống. | Có thể gây miss/timeout đồng loạt trên nhiều pod. |
-| Phân quyền và dữ liệu nhạy cảm | Rủi ro trong RAM process/log/snapshot. | Thêm quyền mạng, ACL, TLS và isolation key/tenant. |
+| Key lookup latency | Typically very low inside one process. | Involves network or IPC round-trip. |
+| Multiple pods | Each pod has its own copy. | Shared cache state across pods. |
+| Invalidation | Needs fan-out/events to every pod or TTL. | Central key eviction, still has races/failures. |
+| Pod restart | Loses that pod's cache, cold start. | Shared cache can survive. |
+| Cache service outage | Unaffected for surviving local caches. | Can trigger widespread misses/timeouts across pods. |
+| Auth and sensitive data | Exposure inside process RAM/logs/snapshots. | Adds network auth, ACLs, TLS, key/tenant isolation. |
 
-Một số hệ thống dùng **hai tầng cache**: local L1 và Redis L2. Việc này tăng khả năng hit nhưng cũng tăng yêu cầu về invalidation, thứ tự và quan sát. Nếu dữ liệu yêu cầu nhất quán cao, nhiều tầng cache không tự đem lại bảo đảm tốt hơn.
+Some systems run **two cache layers**: local L1 and Redis L2. This boosts hit rates yet complicates invalidation, ordering, and observability. For high-consistency data, more cache layers do not automatically improve guarantees.
 
-## 14. Cache stampede và cold start: khi tối ưu làm database quá tải
+## 14. Cache Stampede and Cold Start: When Optimization Overloads the Database
 
-Cache ứng dụng thường được thêm để giảm số query. Nhưng khi nhiều key hết hạn cùng lúc, lượng truy vấn có thể tăng đột biến:
+Application caches are added to reduce query counts. Yet when many keys expire simultaneously, queries can spike:
 
 ```text
-10.000 request cùng đọc một key HOT
+10,000 requests reading one HOT key together
                |
-        TTL vừa hết hạn
+        TTL just expired
                |
-      10.000 lần cache MISS
+      10,000 cache MISSes
                |
-        10.000 SQL query?
+        10,000 SQL queries?
                |
-          DB bị quá tải
+          DB overloaded
 ```
 
-Đây là **cache stampede/thundering herd**. Các biện pháp:
+This is **cache stampede/thundering herd**. Countermeasures:
 
-- **Single-flight/load coalescing:** một request nạp key, các request khác chờ cùng kết quả. Khi nhiều pod, cơ chế trong JVM chỉ hợp nhất tải trong từng pod.
-- **Jitter TTL:** phân tán thời điểm hết hạn để tránh nhiều key cùng miss.
-- **Refresh-ahead:** chủ động làm mới dữ liệu hot trước expiry, kèm giới hạn và tránh tranh chấp phiên bản.
-- **Stale-while-revalidate:** có thể trả dữ liệu cũ trong giới hạn cho phép trong khi nền cập nhật; **không dùng cho quyết định tài chính/tồn kho cần giá trị mới nhất**.
-- **Admission control và pool limit:** không để miss đẩy số query vô hạn xuống DB.
-- **Pre-warm dữ liệu thật sự cần thiết:** nạp một phần key trước khi mở traffic, tránh làm nóng toàn bộ dữ liệu không ai đọc.
+- **Single-flight/load coalescing:** one request loads the key while others await the same result. Across pods, JVM-level coalescing only deduplicates within each pod.
+- **TTL jitter:** spread expiration timestamps to avoid synchronized misses.
+- **Refresh-ahead:** proactively refresh hot data before expiry, with caps and version-conflict guards.
+- **Stale-while-revalidate:** return bounded stale data while refreshing in background; **never use for financial/inventory decisions needing latest values**.
+- **Admission control and pool limits:** prevent misses from sending unbounded queries to the DB.
+- **Pre-warm truly needed data:** preload select hot keys before opening traffic, avoiding warming everything nobody reads.
 
-Đặt cache làm phụ thuộc bắt buộc cho mọi request có thể khiến lỗi Redis thành lỗi toàn dịch vụ. Ngược lại, cho mọi request fallback DB không giới hạn có thể gây **cascading failure**. Cần timeout, circuit breaker/backpressure và giới hạn số truy vấn fallback.
+Making cache a hard dependency for every request can turn a Redis outage into a full service outage. Conversely, letting every miss hit DB unchecked can trigger **cascading failures**. Timeouts, circuit breakers/backpressure, and fallback query caps are essential.
 
-## 15. Cấu hình bộ đệm của DBMS: khi nào nên điều chỉnh?
+## 15. Configuring DBMS Buffers: When Should You Tune Them?
 
-Cache của DBMS không phải một hash map mà ứng dụng trực tiếp đặt TTL. Engine quản lý buffer theo thuật toán và workload riêng. Cần hiểu các tham số trong phạm vi engine đang dùng.
+DBMS caches are not hash maps where apps set TTLs directly. Engines manage buffers with specialized algorithms for specific workloads. Understand parameters within your engine's scope.
 
-### 15.1. PostgreSQL: `shared_buffers` và OS page cache
+### 15.1. PostgreSQL: `shared_buffers` and OS Page Cache
 
-Trong PostgreSQL, `shared_buffers` là vùng shared memory chủ yếu dùng để cache block dữ liệu/chỉ mục được truy cập qua buffer manager. PostgreSQL cũng dựa trên OS/filesystem nên dữ liệu có thể nằm trong **OS page cache** bên ngoài vùng này.
+In PostgreSQL, `shared_buffers` is shared memory primarily used to cache data/index blocks accessed via the buffer manager. PostgreSQL also relies on the OS/filesystem, so data may reside in the **OS page cache** outside `shared_buffers`.
 
-Một số điểm:
+Key points:
 
-- Tăng `shared_buffers` có thể cải thiện tỉ lệ hit đối với workload phù hợp, nhưng dùng thêm RAM và thay đổi áp lực checkpoint/ghi trang; không phải cứ càng lớn càng tốt.
-- PostgreSQL và OS cùng cần RAM. Cấp gần như toàn bộ RAM cho `shared_buffers` có thể làm các thành phần khác thiếu bộ nhớ.
-- `effective_cache_size` là **ước lượng để planner đánh giá lượng cache có thể tận dụng**, không phải lệnh cấp phát một buffer mới cùng kích thước.
-- `work_mem` phục vụ những thao tác như sort/hash theo truy vấn/thao tác phù hợp; **không phải cùng một thứ với `shared_buffers`** và tăng nó thiếu kiểm soát có thể khiến nhiều query đồng thời tiêu tốn nhiều RAM.
-- Tăng buffer không sửa được index thiếu, query chạy plan kém, lock contention hay dữ liệu stale ở Redis.
+- Increasing `shared_buffers` can improve hit rates for suitable workloads, while consuming more RAM and altering checkpoint/page-write pressure; bigger is not always better.
+- PostgreSQL and the OS both need RAM. Allocating almost all RAM to `shared_buffers` can starve other components.
+- `effective_cache_size` is **an estimate for the query planner of available caching**, not an allocation of a buffer of that size.
+- `work_mem` serves operations like sorts/hashes per query/operator; **it is not the same as `shared_buffers`**, and raising it carelessly lets concurrent queries exhaust RAM.
+- Enlarging buffers will not fix missing indexes, bad query plans, lock contention, or stale data in Redis.
 
-Có thể xem cấu hình:
+Inspect settings via:
 
 ```sql
 SHOW shared_buffers;
@@ -506,13 +506,13 @@ SHOW effective_cache_size;
 SHOW work_mem;
 ```
 
-Chọn giá trị cuối dựa trên tài nguyên máy, mẫu truy vấn, số kết nối, đặc tính I/O và kết quả đo; tránh dùng một tỷ lệ RAM cố định như chân lý cho mọi hệ thống.
+Pick final values based on host resources, query patterns, connection counts, I/O traits, and benchmarks; avoid treating one fixed RAM percentage as universal truth.
 
-### 15.2. MySQL/InnoDB: buffer pool
+### 15.2. MySQL/InnoDB: Buffer Pool
 
-InnoDB có **buffer pool** để cache trang dữ liệu và chỉ mục. Nó quản lý các trang trong bộ nhớ và thực hiện flush các trang bẩn theo cơ chế redo/checkpoint của engine. Khi đo, cần phân biệt logical read từ buffer với physical read; xem thêm chi phí redo log, flush, áp lực RAM và câu truy vấn có dùng index tốt hay không.
+InnoDB uses its **buffer pool** to cache data and index pages. It manages pages in memory and flushes dirty pages via engine redo/checkpoint mechanics. When measuring, distinguish logical buffer reads from physical reads; also evaluate redo log overhead, flushing, RAM pressure, and index usage.
 
-Các chỉ số/cấu hình thường được kiểm tra gồm:
+Commonly checked settings/metrics include:
 
 ```sql
 SHOW VARIABLES LIKE 'innodb_buffer_pool_size';
@@ -521,28 +521,28 @@ SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_reads';
 SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_pages_dirty';
 ```
 
-Tên và cách xuất metric có thể khác theo phiên bản engine hoặc công cụ giám sát. Đừng suy ra một cache hit ratio cao đồng nghĩa mọi query nhanh: câu SQL có thể tiêu tốn CPU, tạo temp file, chờ khóa hoặc đọc lượng trang khổng lồ ngay cả khi phần lớn trang ở RAM.
+Metric names and reporting vary by engine version and monitoring tools. Never conclude a high cache hit ratio means every query is fast: SQL can still burn CPU, spill temp files, wait on locks, or scan massive page counts even when most pages sit in RAM.
 
-## 16. Đo đúng: hit ratio nào đang tăng và hệ thống được lợi gì?
+## 16. Measuring Correctly: Which Hit Ratio Rose and What Did the System Gain?
 
-Để biết tối ưu ở tầng nào, nên nhìn đồng thời metric ứng dụng, cache service, database và storage.
+To tell which tier is optimized, inspect app, cache service, database, and storage metrics together.
 
-| Chỉ số | Tầng | Câu hỏi |
+| Metric | Layer | Question |
 | --- | --- | --- |
-| Application cache hit/miss ratio | JVM/Redis/ORM cache | Bao nhiêu request được trả từ cache mà không cần hỏi DB? |
-| Cache latency p50/p95/p99 | JVM/Redis | Cache có thực sự nhanh hơn đọc DB không? |
-| Eviction/expiry/invalidation count | Cache | Key mất vì TTL, thiếu RAM hay sự kiện cập nhật? |
-| Cache fill latency và concurrent miss | Cache + repository | Có stampede, stale fill hoặc refresh chậm không? |
-| Số SQL/request và thời gian SQL | Ứng dụng + DB | Cache có giảm round-trip và tải truy vấn không? |
-| DB buffer hit/read | DBMS | Bao nhiêu truy cập block được phục vụ từ buffer manager? |
-| OS/storage read latency, IOPS, throughput | Hệ điều hành/thiết bị | Có thực sự giảm truy cập vật lý và thời gian đợi I/O? |
-| CPU, lock waits, temp files, WAL/flush | DBMS | Nút nghẽn có nằm ngoài việc nạp trang không? |
-| Connection pool active/pending/wait | Java | Nhu cầu DB có giảm hay chỉ chuyển hàng đợi sang tầng khác? |
-| Staleness age, invalidation lag, lỗi consistency | End-to-end | Dữ liệu tới client có đáp ứng SLA độ mới không? |
+| Application cache hit/miss ratio | JVM/Redis/ORM cache | How many requests are answered without asking DB? |
+| Cache latency p50/p95/p99 | JVM/Redis | Is cache actually faster than reading DB? |
+| Eviction/expiry/invalidation count | Cache | Are keys dropped by TTL, memory pressure, or updates? |
+| Cache fill latency and concurrent misses | Cache + repository | Are there stampedes, stale fills, or slow refreshes? |
+| SQL count/request and SQL time | App + DB | Did cache cut round-trips and query load? |
+| DB buffer hit/read | DBMS | How many block accesses are served by the buffer manager? |
+| OS/storage read latency, IOPS, throughput | OS/hardware | Did physical accesses and I/O waits actually drop? |
+| CPU, lock waits, temp files, WAL/flush | DBMS | Is the bottleneck outside page loading? |
+| Connection pool active/pending/wait | Java | Did DB demand fall or just shift queues elsewhere? |
+| Staleness age, invalidation lag, consistency errors | End-to-end | Does client data meet freshness SLAs? |
 
-### PostgreSQL: phân biệt block hit và read
+### PostgreSQL: Distinguishing Block Hits from Reads
 
-Ví dụ truy vấn thống kê mức database:
+Example database-level stats query:
 
 ```sql
 SELECT
@@ -557,7 +557,7 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-Một góc nhìn theo bảng:
+A per-table view:
 
 ```sql
 SELECT
@@ -571,34 +571,34 @@ ORDER BY heap_blks_read DESC
 LIMIT 20;
 ```
 
-Đây là **các bộ đếm tích lũy theo phạm vi thống kê**, không phải độ trễ của một truy vấn riêng. Cần đo theo **delta trong cùng khoảng thời gian**, lưu ý thời điểm reset và các thay đổi do restart. Chúng cũng **không đo application cache hit**.
+These are **cumulative statistical counters**, not latency of a single query. Measure **deltas over matching intervals**, noting counter resets and restarts. They also **do not measure application cache hits**.
 
-Quan trọng: trong PostgreSQL, `blks_read` là số block được đọc vào buffer manager; một phần có thể được OS page cache phục vụ, **không thể đồng nhất `blks_read` với số I/O vật lý từ ổ đĩa**. Phải kết hợp metric OS/storage khi cần xác định thiết bị có thực sự nghẽn hay không.
+Important: in PostgreSQL, `blks_read` counts blocks read into the buffer manager; part of those may be served by the OS page cache, so **never equate `blks_read` with physical disk I/O**. Combine with OS/storage metrics when diagnosing actual hardware bottlenecks.
 
-Nếu mục tiêu là tối ưu một câu SQL, dùng execution plan và metric truy vấn phù hợp, ví dụ `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường được phép. Lưu ý `ANALYZE` thực thi câu lệnh thật; đối với DML có tác dụng phụ, phải kiểm soát transaction/môi trường trước khi chạy.
+To tune a specific SQL query, inspect execution plans and query metrics such as `EXPLAIN (ANALYZE, BUFFERS)` in allowed environments. Note `ANALYZE` actually executes the statement; for DML with side effects, wrap in controlled transactions/environments before running.
 
-### Hit ratio cao vẫn có thể chậm
+### High Hit Ratio Can Still Be Slow
 
-Giả sử buffer hit ratio đạt 99%, nhưng mỗi request quét hàng triệu block để lọc 10 dòng. Tỷ lệ hit đẹp không làm **số công việc** nhỏ đi. Tối ưu index hoặc query plan có thể hữu ích hơn thêm RAM. Tương tự, Redis có hit ratio 95% nhưng key được đọc nhiều nhất thường trả JSON cực lớn; chi phí truyền và deserialize vẫn cao.
+Suppose buffer hit ratio reaches 99%, yet every request scans millions of blocks to filter 10 rows. A pretty hit rate does not shrink **the amount of work**. Fixing indexes or query plans may help far more than adding RAM. Similarly, Redis might have a 95% hit rate while the hottest key returns huge JSON; transfer and deserialization costs stay high.
 
-**Thước đo cuối cùng** là độ trễ, thông lượng, error rate, chi phí tài nguyên và **độ đúng/độ mới dữ liệu** theo yêu cầu nghiệp vụ, không chỉ một tỷ lệ hit đơn lẻ.
+**The ultimate yardstick** is latency, throughput, error rates, resource cost, and **data correctness/freshness** per business rules—not one isolated hit percentage.
 
-## 17. Trường hợp thực tế: hiển thị giá và chốt đơn
+## 17. Real-World Case: Displaying Prices vs. Finalizing Orders
 
-Giả sử hệ thống thương mại điện tử muốn hiển thị giá nhanh nhưng không được chấp nhận đơn dựa trên tồn kho cũ.
+Suppose an e-commerce system wants fast price display yet must never accept orders based on stale inventory.
 
-**Đường đọc hiển thị:**
+**Display read path:**
 
 ```text
 GET /products/BOOK-1
-  -> Cache ProductView (tên, mô tả, giá hiển thị)
-  -> TTL 30s / evict theo sự kiện đổi nội dung
-  -> Trả giá trị và thời điểm cập nhật nếu cần
+  -> ProductView cache (name, description, displayPrice)
+  -> 30s TTL / evict on content-change event
+  -> Return value and update timestamp if needed
 ```
 
-Nếu chính sách cho phép giá hiển thị trễ tối đa khoảng thời gian xác định, cache có thể là lựa chọn hợp lý. Cần ghi rõ điều kiện khi giá thay đổi mà người dùng vừa nhìn thấy giá cũ.
+If policy permits display prices to lag up to a defined window, caching is sensible. Document rules for when prices change just after a user saw the old price.
 
-**Đường ghi chốt đơn:**
+**Order-finalization write path:**
 
 ```sql
 BEGIN;
@@ -609,125 +609,125 @@ SET available = available - :quantity,
 WHERE sku = :sku
   AND status = 'ACTIVE'
   AND available >= :quantity;
--- Bắt buộc kiểm tra đã cập nhật đúng 1 hàng.
+-- Must verify exactly 1 row was updated.
 
--- Chốt giá theo chính sách trên dữ liệu authoritative,
--- ghi order và snapshot giá áp dụng trong cùng transaction.
--- Nếu bước nào thất bại: ROLLBACK.
+-- Lock price per policy on authoritative data,
+-- write order and applied price snapshot in the same transaction.
+-- If any step fails: ROLLBACK.
 
 COMMIT;
 ```
 
-Câu SQL chỉ là **khung minh họa**; `:quantity` và `:sku` là tham số mà code phải bind. Một use case hoàn chỉnh còn cần ngăn trùng `request_id`, quyền truy cập, giao dịch ghi order, xử lý kết quả commit không rõ, và quy định nguồn giá có thẩm quyền.
+The SQL is an **illustrative skeleton**; `:quantity` and `:sku` are parameters code must bind. A complete use case also prevents duplicate `request_id`s, checks permissions, persists order records, handles ambiguous commits, and specifies the authoritative pricing source.
 
-Đường chốt đơn không dựa vào `available` từ cache để quyết định bán; database kiểm tra trực tiếp khi ghi. Nếu giá đã thay đổi so với giá người dùng thấy, ứng dụng phải áp dụng quy tắc sản phẩm: từ chối và yêu cầu xác nhận giá mới, hoặc giữ giá theo chính sách đã cam kết. Không giải quyết quy tắc giá bằng cách “tăng TTL” hoặc “tăng shared_buffers”.
+Order finalization never relies on cached `available` to approve sales; the database checks directly on write. If the price changed since display, the app enforces product policy: reject and request re-confirmation, or honor a committed quote policy. Never solve pricing rules by “raising TTL” or “enlarging `shared_buffers`.”
 
-**Một loại dữ liệu có thể có hai hợp đồng đọc**: hiển thị nhanh và quyết định giao dịch đúng. Điều đó thường hợp lý hơn việc ép toàn bộ hệ thống sử dụng một cache strategy duy nhất.
+**One data type can have two read contracts**: fast display and accurate transactional decision-making. That is usually far saner than forcing the entire system onto one cache strategy.
 
-## 18. Bảo mật và ranh giới tenant trong cache ứng dụng
+## 18. Security and Tenant Boundaries in Application Caches
 
-Database có thể áp dụng quyền người dùng, row-level security hoặc điều kiện `tenant_id` trong SQL. Nhưng nếu ứng dụng trả thẳng DTO từ cache theo một key chỉ gồm `product_id`, nó có thể **bỏ qua hoàn toàn đường kiểm tra quyền của SQL**.
+Databases can enforce user privileges, row-level security, or `tenant_id` predicates in SQL. Yet if an app returns a DTO straight from cache under a key containing only `product_id`, it can **completely bypass SQL permission checks**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Key cache: invoice:123
-Tenant A đọc invoice 123 → cache lưu hóa đơn của A
-Tenant B yêu cầu invoice 123 → cache HIT
-Nếu không kiểm quyền/tenant ở cache boundary:
-  Tenant B có thể nhận dữ liệu của Tenant A
+Cache key: invoice:123
+Tenant A reads invoice 123 → cache stores A's invoice
+Tenant B requests invoice 123 → cache HIT
+Without permission/tenant checks at the cache boundary:
+  Tenant B can receive Tenant A's data
 ```
 
-Biện pháp:
+Safeguards:
 
-- Key hoặc namespace phải bao gồm **phạm vi tenant/quyền cần thiết**; không tin dữ liệu tenant từ client mà chưa xác thực.
-- Dữ liệu nhạy cảm phải có chính sách cache rõ, thời gian sống phù hợp, kiểm soát truy cập, mã hóa khi truyền/lưu và quy trình xóa theo yêu cầu.
-- Không đưa token, mật khẩu, credential hay dữ liệu cá nhân không cần thiết vào key/log/metrics; key có thể xuất hiện trong hệ quan sát.
-- Việc đổi quyền hoặc xóa dữ liệu cần được phản ánh trong chính sách vô hiệu hóa; một TTL dài có thể không đáp ứng yêu cầu thu hồi quyền.
-- Nếu chỉ dùng cache để tăng tốc một dữ liệu có phân quyền phức tạp, có thể chọn **bypass cache** hoặc cache theo security context với kiểm tra bổ sung trước khi trả dữ liệu.
+- Keys or namespaces must include **required tenant/permission scopes**; never trust unverified tenant claims from clients.
+- Sensitive data needs clear caching policies, suitable lifetimes, access controls, encryption in transit/at rest, and deletion compliance.
+- Avoid putting tokens, passwords, credentials, or unnecessary PII into keys/logs/metrics; keys often appear in observability tools.
+- Permission changes or deletions must flow into invalidation policies; a long TTL may violate permission-revocation mandates.
+- If caching complex permission-scoped data, consider **bypassing cache** or keying by security context with extra verification before returning data.
 
-Một cache hit rất nhanh nhưng vượt qua ranh giới phân quyền là lỗi bảo mật, không phải tối ưu hiệu năng.
+A blazing-fast cache hit that crosses permission boundaries is a security bug, not a performance win.
 
-## 19. Kiểm thử các loại lỗi của từng tầng cache
+## 19. Testing Failure Modes of Each Cache Tier
 
-Một phép benchmark 1000 lần `GET` cùng key chỉ chứng minh hit nhanh; nó không chứng minh invalidation và recovery an toàn.
+Benchmarking 1,000 `GET`s on the same key only proves hits are fast; it does not prove invalidation and recovery are safe.
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Cache lạnh, database có dữ liệu | Cache miss đọc DB, điền key, trả đúng dữ liệu. |
-| JVM/Redis cache bị xóa hoặc restart | Có fallback hợp lệ, không mất dữ liệu nghiệp vụ từ database. |
-| Thay giá rồi commit | Request mới đáp ứng chính sách độ mới; invalidation hoặc TTL hoạt động. |
-| Ghi DB thất bại/rollback | Không công bố giá trị mới như thể đã commit. |
-| Reader nạp dữ liệu cũ sau khi writer đã evict | Nhận diện race stale fill và xác nhận cơ chế/giới hạn chấp nhận. |
-| Hai event update tới sai thứ tự | Không để revision cũ ghi đè revision mới nếu hợp đồng yêu cầu monotonic. |
-| Event invalidation bị mất | TTL hoặc cơ chế reconcile làm dữ liệu hết stale trong giới hạn mục tiêu. |
-| Nhiều pod cache các bản khác nhau | Đo mức không nhất quán giữa pod và kiểm tra invalidation fan-out. |
-| Hàng nghìn request đồng thời cache miss | Không làm DB sụp vì stampede; có giới hạn concurrency/backpressure. |
-| Read replica chậm nhưng cache vừa miss | Không xem dữ liệu replica cũ là dữ liệu mới nhất cho nghiệp vụ nhạy cảm. |
-| DB process crash/restart | DB phục hồi dữ liệu đã commit theo policy; cache có thể cold hoặc stale tùy thứ tự sự cố. |
-| Đổi quyền tenant trong khi key còn sống | Không tiết lộ dữ liệu sai tenant hoặc tiếp tục cho phép quyền đã bị thu hồi. |
+| Cold cache, populated DB | Cache miss reads DB, populates key, returns right data. |
+| JVM/Redis cache cleared or restarted | Valid fallback exists, zero business data lost from DB. |
+| Price changed then committed | Fresh requests meet freshness policy; invalidation or TTL works. |
+| DB write fails/rolls back | Never publishes new value as if committed. |
+| Reader loads old data after writer evicted | Identifies stale-fill race and verifies mechanism/acceptable bound. |
+| Two update events arrive out of order | Never lets older revision overwrite newer revision if monotonic contract applies. |
+| Invalidation event dropped | TTL or reconciliation clears staleness within target bound. |
+| Multiple pods cache different copies | Measures cross-pod divergence and verifies invalidation fan-out. |
+| Thousands of concurrent cache misses | DB does not collapse from stampede; concurrency caps/backpressure hold. |
+| Read replica lags right on cache miss | Never treats stale replica data as latest for sensitive workflows. |
+| DB process crash/restart | DB recovers committed data per policy; cache may be cold or stale depending on failure order. |
+| Tenant permissions change while key lives | Never leaks wrong-tenant data or keeps honoring revoked permissions. |
 
-Đối với integration test concurrency, nên dùng **hai kết nối DB độc lập** và các điểm đồng bộ rõ để điều khiển thời điểm read, commit, invalidation, cache put. Test thuần unit với mock có thể xác nhận gọi `evict()`, nhưng **không tái hiện được** lịch xen kẽ tạo stale fill, độ trễ replica hoặc lỗi mất event.
+For concurrency integration tests, use **two independent DB connections** and explicit synchronization points controlling read, commit, invalidation, and cache-put timing. Pure unit tests with mocks verify `evict()` was called, yet **cannot reproduce** interleavings causing stale fills, replica lag, or lost events.
 
-### Kiểm thử độ mới có thể quan sát
+### Testing Observable Freshness
 
-Nếu sản phẩm chấp nhận dữ liệu hiển thị cũ tối đa một khoảng thời gian, hãy ghi một **SLO staleness** đo được: ví dụ “95% lần đọc nhìn thấy cập nhật trong 2 giây; mọi key phải được refresh trong một giới hạn tối đa xác định khi hạ tầng ổn định”. Các con số phải do yêu cầu nghiệp vụ quyết định và cần nêu ngoại lệ, không coi giá trị ví dụ là chuẩn hệ thống.
+If the product allows display data to lag up to a window, write a measurable **staleness SLO**: e.g., “95% of reads reflect updates within 2 seconds; all keys refresh within a defined maximum bound when infrastructure is healthy.” Numbers must come from business requirements with documented exceptions, not treating sample values as universal standards.
 
-Thu thập `updated_at` hoặc revision từ nguồn dữ liệu, so với revision mà client nhận; tránh dùng clock của hai máy không đồng bộ để kết luận chính xác tuyệt đối nếu chưa có chiến lược đồng bộ thời gian.
+Capture `updated_at` or revisions from the data source and compare with revisions received by clients; avoid relying on unsynchronized clocks across two machines for absolute timing assertions.
 
-## 20. Checklist quyết định tối ưu đúng tầng
+## 20. Checklist for Optimizing the Right Layer
 
-Trước khi tăng RAM database hoặc thêm Redis, hãy trả lời:
+Before adding DB RAM or introducing Redis, answer:
 
-1. **Điểm nghẽn thực tế ở đâu?** Round-trip tới DB, CPU truy vấn, I/O physical, lock, serialization, mapping hay cache service?
-2. **Loại dữ liệu nào?** Dữ liệu hiển thị, tổng hợp, quyền truy cập, tồn kho hay số dư? Có được phép stale không?
-3. **Ai là nguồn có thẩm quyền?** Cache ứng dụng hay database, và hành vi khi cache miss/fail là gì?
-4. **Khóa cache thể hiện đủ ngữ cảnh không?** Tenant, locale, bộ lọc, quyền, schema version, chính sách giá?
-5. **Ai có quyền ghi dữ liệu?** Tất cả API/job/consumer có phát invalidation hoặc cập nhật revision theo cùng giao thức không?
-6. **Khi nào coi ghi thành công?** Sau commit DB, sau ghi cache, sau replica ACK hay sau event consumer? Hệ thống hứa gì với client?
-7. **Có thể mất invalidation không?** Có TTL, outbox/retry, kiểm tra revision hoặc quy trình reconcile phù hợp?
-8. **Race stale fill và thứ tự event đã được thử chưa?** Có test nhiều transaction và nhiều pod không?
-9. **Hệ thống sống được khi cache chết không?** Fallback DB được giới hạn để tránh cascading failure?
-10. **Đo chỉ số nào?** Cache hit, số SQL/request, DB buffer hit, physical I/O, p95/p99, độ cũ dữ liệu, tài nguyên và lỗi.
+1. **Where is the real bottleneck?** DB round-trips, query CPU, physical I/O, locks, serialization, mapping, or cache service?
+2. **What kind of data?** Display, aggregates, permissions, inventory, or balances? Is staleness allowed?
+3. **Who is the authoritative source?** App cache or database, and what happens on cache miss/failure?
+4. **Do cache keys capture full context?** Tenant, locale, filters, permissions, schema version, pricing rules?
+5. **Who has write authority?** Do all APIs/jobs/consumers emit invalidations or bump revisions under the same protocol?
+6. **When is a write considered successful?** After DB commit, cache write, replica ACK, or event consumer? What is promised to clients?
+7. **Can invalidations be lost?** Are TTL, outbox/retries, revision checks, or reconciliation in place?
+8. **Have stale-fill races and event ordering been tested?** Across multiple transactions and multiple pods?
+9. **Does the system survive cache outage?** Are DB fallbacks rate-limited to prevent cascading failures?
+10. **What metrics are tracked?** Cache hits, SQL/request, DB buffer hits, physical I/O, p95/p99, staleness age, resources, and errors.
 
-Nếu DB có buffer hit cao nhưng SQL vẫn chậm vì quét nhiều hàng, cần xem truy vấn/index. Nếu DB ít tải nhưng mạng tới DB và serialization là điểm nghẽn trên dữ liệu đọc lặp, cache ứng dụng có thể mang lại lợi ích. Nếu dữ liệu stale làm sai giao dịch, cần sửa **hợp đồng nhất quán**, không chỉ thay thuật toán cache.
+If DB buffer hits are high yet SQL is still slow from scanning many rows, examine queries/indexes. If DB load is light while network round-trips and serialization dominate repeated reads, app caching helps. If stale data corrupts transactions, fix **the consistency contract**, not just the caching algorithm.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Một API có cache Redis hit và trả kết quả mà không gửi SQL. PostgreSQL `shared_buffers` có tham gia vào lượt đọc đó không?
+**Question 1.** An API gets a Redis cache hit and returns the result without sending SQL. Did PostgreSQL's `shared_buffers` participate in that read?
 
-**Không trực tiếp.** Redis trả dữ liệu ở tầng ứng dụng; SQL không được gửi xuống PostgreSQL nên bộ đệm DB không cần phục vụ lượt đọc đó.
+**Not directly.** Redis served the data at the application layer; no SQL reached PostgreSQL, so the DB buffer did not service that read.
 
-**Câu 2.** PostgreSQL báo buffer hit 99%. Có nghĩa 99% HTTP request không truy cập database không?
+**Question 2.** PostgreSQL reports a 99% buffer hit ratio. Does that mean 99% of HTTP requests never touch the database?
 
-**Không.** Đây là tỷ lệ ở tầng buffer manager của DBMS, không phải application cache hit ratio. Nhiều SQL có thể chạy và đọc hàng triệu block từ RAM DB.
+**No.** That ratio measures the DBMS buffer manager layer, not the application cache hit ratio. Many SQL queries may still execute and read millions of blocks from DB RAM.
 
-**Câu 3.** Vì sao `blks_read` trong `pg_stat_database` không đồng nghĩa số lần đọc vật lý từ SSD?
+**Question 3.** Why does `blks_read` in `pg_stat_database` not equal physical SSD reads?
 
-Vì block mà PostgreSQL đọc vào buffer có thể được **OS page cache** phục vụ mà không phải truy cập thiết bị vật lý. Muốn đo I/O thực cần thêm metric OS/storage.
+Because blocks PostgreSQL reads into its buffer may be served by the **OS page cache** without touching physical drives. Measuring real disk I/O requires OS/storage metrics.
 
-**Câu 4.** Transaction B commit đổi giá từ 100 lên 120, nhưng Java vẫn trả 100 trong 20 giây. Có chắc database transaction bị lỗi không?
+**Question 4.** Transaction B committed a price change from 100 to 120, yet Java returns 100 for 20 seconds. Did the database transaction definitely fail?
 
-**Không.** Cache ứng dụng có thể còn giá cũ dù DB đã commit. Cũng cần xét replica lag hoặc snapshot cũ nếu có SQL. Phải xác định tầng phục vụ kết quả trước khi kết luận.
+**No.** The application cache may hold the old price despite DB commit. Also check replica lag or old snapshots if SQL ran. Identify which tier served the result before concluding.
 
-**Câu 5.** Có nên dùng `available` trong Redis để xác nhận đơn mua 4 khi cache nói còn 5?
+**Question 5.** Should `available` in Redis be used to confirm a purchase of 4 items when cache says 5 remain?
 
-**Không dùng làm quyết định cuối** nếu database là nguồn quản lý tồn kho. Phép giữ hàng cần `UPDATE ... WHERE available >= 4` hoặc giao thức concurrency tương đương trong transaction DB.
+**Never as the final decision** if the database is authoritative for inventory. Reservations require `UPDATE ... WHERE available >= 4` or an equivalent concurrency protocol inside a DB transaction.
 
-**Câu 6.** Sau khi `COMMIT` rồi `DEL key`, cache có thể lại chứa dữ liệu cũ không?
+**Question 6.** After `COMMIT` then `DEL key`, can the cache hold stale data again?
 
-**Có.** Một request đã đọc giá cũ từ DB trước commit nhưng điền cache sau khi `DEL` có thể tái tạo entry stale. Cần chính sách stale chấp nhận được hoặc giao thức version/invalidation mạnh hơn.
+**Yes.** A request that read the old price from DB before commit and populated cache after `DEL` can recreate the stale entry. Either bounded staleness must be acceptable or stronger versioning/invalidation protocols are needed.
 
-**Câu 7.** JPA `EntityManager.find()` trả lại cùng managed entity đã đọc trước đó, dù transaction khác đã cập nhật DB. Nên lập tức tăng PostgreSQL `shared_buffers` chứ?
+**Question 7.** JPA `EntityManager.find()` returns the same previously loaded managed entity even though another transaction updated the DB. Should we immediately enlarge PostgreSQL `shared_buffers`?
 
-**Không.** Đây có thể là hành vi persistence context/first-level cache và transaction snapshot. Cần xét `refresh()`, clear context, lock hoặc isolation phù hợp, không chỉnh RAM DB để chữa dữ liệu managed entity cũ.
+**No.** That is likely persistence-context/first-level-cache and transaction-snapshot behavior. Look at `refresh()`, clearing context, locking, or isolation rather than tuning DB RAM to fix stale managed entities.
 
-**Câu 8.** Dữ liệu bị mất khỏi Redis sau restart nhưng hàng đã commit vẫn có ở PostgreSQL. Đây là mất dữ liệu nghiệp vụ không?
+**Question 8.** Data disappears from Redis after a restart while committed rows remain in PostgreSQL. Is this business data loss?
 
-**Không**, nếu PostgreSQL là nguồn có thẩm quyền và Redis chỉ lưu bản sao tính lại được. Đây là cache miss/cold start; cần xem tải DB tăng đột biến và khả năng phục hồi.
+**No**, if PostgreSQL is authoritative and Redis holds only reconstructible copies. It is a cache miss/cold start; watch for DB load spikes and recovery capacity.
 
-## Kết luận
+## Conclusion
 
-**Cache ứng dụng** chủ yếu giúp **tránh thực hiện lại thao tác đọc ở tầng ứng dụng và database** bằng cách lưu DTO hoặc kết quả theo key. **Bộ đệm của DBMS** giúp **thực thi SQL hiệu quả hơn** bằng cách giữ trang dữ liệu/chỉ mục trong RAM nhưng vẫn tuân theo transaction, MVCC, khóa, WAL và cơ chế phục hồi của database. Hai tầng giải quyết vấn đề khác nhau và có những chỉ số đo khác nhau.
+**Application caches** primarily **avoid repeating read work across application and database layers** by storing DTOs or keyed results. **DBMS buffers** **execute SQL more efficiently** by keeping data/index pages in RAM while still obeying transactions, MVCC, locks, WAL, and database recovery. The two layers solve different problems and carry different metrics.
 
-Trong Java, hãy bắt đầu từ **nguồn dữ liệu có thẩm quyền, mức độ mới dữ liệu cần thiết và bất biến nghiệp vụ**, rồi mới quyết định cache JVM, Redis hay tối ưu buffer/index/query của database. Với dữ liệu dùng để chấp nhận giao dịch, phép kiểm tra cuối phải được bảo vệ ở ranh giới ghi có thẩm quyền. Với dữ liệu được phép stale, cần TTL, invalidation, xử lý sự cố, kiểm thử race và metric đủ để chứng minh mức đánh đổi là chấp nhận được.
+In Java, start from **the authoritative data source, required freshness, and business invariants**, before deciding on JVM caches, Redis, or database buffer/index/query tuning. For transaction-approving data, protect final checks at the authoritative write boundary. For data permitted to be stale, combine TTL, invalidation, failure handling, race tests, and metrics to prove the trade-off remains acceptable.

@@ -1,42 +1,42 @@
-# Phân biệt trạng thái trong tiến trình với trạng thái lưu ở dịch vụ bên ngoài
+# Distinguishing In-Process State from State Stored in External Services
 
-> **Chương: Phiên và kết nối.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này giải thích sự khác nhau giữa **trạng thái chỉ tồn tại trong bộ nhớ của một tiến trình** và **trạng thái được lưu tại một dịch vụ bên ngoài**, đồng thời chỉ ra ảnh hưởng của lựa chọn đó tới session, connection, mở rộng nhiều replica và triển khai không gián đoạn.
+> **Chapter: Sessions and Connections.** In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resource usage, and risk level; practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or cloud. This lesson explains the difference between **state that exists only in a single process's memory** and **state stored in an external service**, and shows how that choice affects sessions, connections, multi-replica scaling, and zero-downtime deployment.
 
-## 1. Trạng thái ứng dụng nằm ở đâu?
+## 1. Where does application state live?
 
-Một ứng dụng thường cần nhớ thông tin giữa nhiều thao tác: người dùng đã đăng nhập chưa, giỏ hàng có gì, request đang xử lý tới bước nào, worker đã xử lý message nào, hoặc một kết nối đang theo dõi dữ liệu nào. Những thông tin đó là **state (trạng thái)**.
+An application often needs to remember information across multiple operations: whether a user is logged in, what is in a shopping cart, which step a request is currently processing, which message a worker has processed, or what data a connection is subscribed to. That information is **state**.
 
-Vị trí lưu state ảnh hưởng trực tiếp tới cách ứng dụng hoạt động khi process restart, Pod bị thay thế, traffic chuyển sang replica khác hoặc phiên bản cũ và mới cùng chạy.
+Where state is stored directly affects how an application behaves when a process restarts, a Pod is replaced, traffic shifts to another replica, or old and new versions run concurrently.
 
-Hai nhóm chính:
+Two main categories:
 
-- **In-process state (trạng thái trong tiến trình):** dữ liệu nằm trong RAM hoặc tài nguyên cục bộ của một process, chẳng hạn biến global, object trong heap, local cache, session map hoặc bộ đếm trong bộ nhớ.
-- **Externalized state (trạng thái lưu bên ngoài):** dữ liệu được ghi vào một hệ thống nằm ngoài process, chẳng hạn database, Redis, session store, object storage, message broker hoặc dịch vụ coordination.
+- **In-process state:** data residing in RAM or local resources of a single process, such as global variables, heap objects, local caches, session maps, or in-memory counters.
+- **Externalized state:** data written to a system outside the process, such as a database, Redis, session store, object storage, message broker, or coordination service.
 
-Ví dụ:
+Example:
 
 ```text
 In-process state
-  Client -> Pod A -> RAM của process A
+  Client -> Pod A -> RAM of process A
                        |
                        +-- session, cache, counter
                        |
-                       +-- mất khi process A dừng
+                       +-- lost when process A stops
 
 Externalized state
   Client -> Pod A ----+
                       +----> Session Store / Database
   Client -> Pod B ----+              |
-                                     +-- Pod A và Pod B cùng đọc/ghi
+                                     +-- Pod A and Pod B read/write together
 ```
 
-Trạng thái trong RAM thường nhanh và đơn giản, nhưng gắn với vòng đời của process. Trạng thái lưu bên ngoài có thể được nhiều replica dùng chung và tồn tại lâu hơn process, nhưng thêm network hop, dependency, chính sách nhất quán, bảo mật và chi phí vận hành.
+State in RAM is usually fast and simple, but it is tied to the lifecycle of the process. State stored externally can be shared across multiple replicas and outlive the process, but it adds network hops, dependencies, consistency policies, security considerations, and operational overhead.
 
-Không có quy tắc rằng mọi state phải đưa ra ngoài. Điều quan trọng là phân loại state nào là nguồn dữ liệu chuẩn, state nào chỉ là cache/tạm thời, và điều gì phải xảy ra khi process hoặc kết nối biến mất.
+There is no rule that every piece of state must be externalized. What matters is classifying which state is the source of truth, which state is merely a cache or temporary data, and what must happen when a process or connection disappears.
 
-## 2. Trạng thái trong tiến trình (in-process state)
+## 2. In-process state
 
-In-process state là dữ liệu mà một instance giữ trong bộ nhớ riêng của nó. Ví dụ:
+In-process state is data that an instance keeps in its own memory. Example:
 
 ```typescript
 const sessions = new Map();
@@ -48,32 +48,32 @@ function addToCart(sessionId, itemId) {
 }
 ```
 
-Đoạn code minh họa một session map trong RAM. Nó hoạt động khi mọi request của session luôn tới cùng process và process chưa bị restart. Nhưng nếu load balancer gửi request tiếp theo tới Pod khác, Pod đó không có map này. Nếu Pod A bị thay thế, session trong RAM mất.
+This snippet illustrates an in-RAM session map. It works when every request for a session always goes to the same process and the process has not restarted. However, if the load balancer routes the next request to a different Pod, that Pod does not have this map. If Pod A is replaced, the session in RAM is lost.
 
-### 2.1. Đặc điểm
+### 2.1. Characteristics
 
-- Truy cập trực tiếp trong process, thường có latency thấp.
-- Không cần network round-trip tới state store.
-- Có thể dùng cho dữ liệu tạm, cache, memoization và trạng thái của một request.
-- Không tự chia sẻ giữa các process hoặc Pod.
-- Thường mất khi process restart, container bị thay thế hoặc node gặp sự cố.
-- Có thể tăng memory pressure, garbage collection và nguy cơ OOM.
-- Cần xử lý race condition nếu nhiều thread/coroutine cùng truy cập.
+- Accessed directly within the process, typically with low latency.
+- No network round-trip to a state store required.
+- Useful for temporary data, caches, memoization, and single-request state.
+- Not automatically shared across processes or Pods.
+- Usually lost when the process restarts, the container is replaced, or the node fails.
+- Can increase memory pressure, garbage collection overhead, and OOM risk.
+- Requires handling race conditions if multiple threads/coroutines access it concurrently.
 
-### 2.2. Khi nào in-process state phù hợp?
+### 2.2. When is in-process state appropriate?
 
-- Dữ liệu chỉ cần trong vòng đời một request.
-- Cache có thể tái tạo và mất cache không làm sai nghiệp vụ.
-- Kết quả tính toán trung gian không cần chia sẻ.
-- Bộ đếm/metric cục bộ được tổng hợp sau đó.
-- Connection object hoặc buffer chỉ có ý nghĩa trong process đang sở hữu socket.
-- Worker đang xử lý một message và cần giữ biến tạm cho lần xử lý đó.
+- Data needed only for the lifetime of a single request.
+- Caches that can be regenerated where losing the cache does not corrupt business logic.
+- Intermediate computation results that do not need to be shared.
+- Local counters/metrics that are aggregated later.
+- Connection objects or buffers that only have meaning inside the process owning the socket.
+- A worker processing a message and needing temporary variables for that execution.
 
-Không nên dùng RAM của một Pod làm nguồn duy nhất cho dữ liệu nghiệp vụ quan trọng nếu hệ thống cần chịu restart, scale ngang hoặc rollout.
+A single Pod's RAM should not be used as the sole source for critical business data if the system needs to survive restarts, horizontal scaling, or rollouts.
 
-### 2.3. Rủi ro trong môi trường nhiều replica
+### 2.3. Risks in a multi-replica environment
 
-Giả sử có ba Pod:
+Suppose there are three Pods:
 
 ```text
                  Load Balancer
@@ -83,21 +83,21 @@ Giả sử có ba Pod:
               S1      (none)  (none)
 ```
 
-Session S1 được tạo trên Pod A. Request tiếp theo tới Pod B sẽ không tìm thấy S1. Một số biểu hiện thường gặp:
+Session S1 is created on Pod A. The next request arriving at Pod B will not find S1. Common symptoms include:
 
-- Người dùng bị đăng xuất ngẫu nhiên.
-- Giỏ hàng hoặc wizard bị mất giữa các bước.
-- Bộ đếm giới hạn request khác nhau trên từng Pod.
-- Một request thấy trạng thái “đã xử lý”, request khác lại thấy “chưa xử lý”.
-- Canary/Blue-Green không giữ được trạng thái nếu traffic chuyển sang pool khác.
+- Users being logged out randomly.
+- Shopping carts or multi-step wizards losing progress between steps.
+- Request rate-limit counters differing on each Pod.
+- One request seeing a "processed" state while another sees "unprocessed".
+- Canary/Blue-Green losing state when traffic shifts to another pool.
 
-Đây là lỗi thiết kế state ownership, không phải lỗi ngẫu nhiên của load balancer.
+This is a state ownership design flaw, not a random load balancer bug.
 
-## 3. Trạng thái lưu ở dịch vụ bên ngoài (externalized state)
+## 3. Externalized state
 
-Externalized state được lưu trong hệ thống có vòng đời và địa chỉ truy cập độc lập với process ứng dụng. Các replica có thể đọc/ghi cùng một state theo quyền và hợp đồng đã định nghĩa.
+Externalized state is stored in a system whose lifecycle and access address are independent of the application process. Replicas can read/write the same state according to defined permissions and contracts.
 
-Ví dụ dùng Redis làm session store:
+Example using Redis as a session store:
 
 ```typescript
 async function addToCart(sessionId, itemId) {
@@ -112,72 +112,72 @@ async function getCart(sessionId) {
 }
 ```
 
-Ví dụ này minh họa việc nhiều Pod có thể truy cập cùng một session store. Trong ứng dụng thật, cần thiết kế key, TTL, atomic operation, kiểm soát quyền, xử lý lỗi và cách gia hạn TTL nhất quán.
+This example illustrates how multiple Pods can access the same session store. In a real application, you must design keys, TTL, atomic operations, access control, error handling, and consistent TTL renewal.
 
-### 3.1. Các loại dịch vụ thường dùng
+### 3.1. Common types of external services
 
-| Nơi lưu | State phù hợp | Đặc điểm cần đánh giá |
+| Storage | Suitable state | Characteristics to evaluate |
 | --- | --- | --- |
-| Relational database | Đơn hàng, hồ sơ, trạng thái nghiệp vụ cần transaction | Durability, transaction, lock, schema migration, connection pool |
-| Redis/key-value store | Session, cache, rate limit, ephemeral coordination | TTL, eviction, persistence, replication, failover, memory limit |
-| Distributed cache | Cache chia sẻ giữa nhiều replica | Consistency, invalidation, stale data, cache stampede |
-| Object storage | File, artifact, payload lớn, snapshot | Durability, access control, versioning, lifecycle, latency |
-| Message broker | Công việc chờ xử lý, event, retry state | Ack/offset, retention, ordering, redelivery, DLQ |
-| Coordination service | Lease, leader election, distributed lock | Lease expiry, fencing, quorum, consistency |
+| Relational database | Orders, profiles, business state requiring transactions | Durability, transactions, locking, schema migration, connection pool |
+| Redis/key-value store | Sessions, caches, rate limits, ephemeral coordination | TTL, eviction, persistence, replication, failover, memory limits |
+| Distributed cache | Cache shared across multiple replicas | Consistency, invalidation, stale data, cache stampede |
+| Object storage | Files, artifacts, large payloads, snapshots | Durability, access control, versioning, lifecycle, latency |
+| Message broker | Pending work, events, retry state | Ack/offset, retention, ordering, redelivery, DLQ |
+| Coordination service | Leases, leader election, distributed locks | Lease expiry, fencing, quorum, consistency |
 
-Không phải mọi external store đều có cùng độ bền. Redis có thể được cấu hình chỉ giữ dữ liệu trong RAM và không bật persistence; cache có thể bị eviction. Một message broker có thể giữ message theo retention thay vì lưu vô hạn. Phải chọn durability/consistency theo mục đích state.
+Not every external store provides the same durability. Redis can be configured to hold data in RAM only with persistence disabled; caches can experience eviction. A message broker may retain messages based on retention policies rather than indefinitely. You must choose durability/consistency according to the purpose of the state.
 
-### 3.2. Lợi ích
+### 3.2. Benefits
 
-- Nhiều replica có thể chia sẻ state.
-- Restart/replace Pod không nhất thiết làm mất session hoặc dữ liệu.
-- Scale ngang dễ hơn vì request có thể tới bất kỳ instance nào.
-- Có thể backup, replicate, audit và quản lý vòng đời độc lập với application.
-- Blue-Green/Canary có thể cùng đọc state chung nếu schema tương thích.
+- Multiple replicas can share state.
+- Pod restarts/replacements do not necessarily lose sessions or data.
+- Easier horizontal scaling because requests can reach any instance.
+- Can be backed up, replicated, audited, and lifecycle-managed independently of the application.
+- Blue-Green/Canary can read shared state concurrently if schemas are compatible.
 
-### 3.3. Chi phí và rủi ro
+### 3.3. Costs and risks
 
-- Thêm network latency và dependency bên ngoài.
-- State store có thể trở thành bottleneck hoặc single point of failure nếu thiết kế kém.
-- Phải xử lý timeout, retry, connection pool và circuit breaker.
-- Nhiều replica cùng ghi tạo concurrency/race condition.
-- Cache có thể stale; replication có thể trễ.
-- Cần quản lý credential, encryption, access policy và dữ liệu nhạy cảm.
-- Migration schema/store có thể ảnh hưởng nhiều phiên bản cùng lúc.
+- Adds network latency and external dependencies.
+- The state store can become a bottleneck or single point of failure if poorly designed.
+- Must handle timeouts, retries, connection pools, and circuit breakers.
+- Concurrent writes from multiple replicas create concurrency/race conditions.
+- Caches can become stale; replication can lag.
+- Requires managing credentials, encryption, access policies, and sensitive data.
+- Schema/store migrations can affect multiple versions simultaneously.
 
-Externalizing state chuyển trách nhiệm từ bộ nhớ process sang một hệ thống phân tán; nó không tự động giải quyết concurrency, consistency hoặc durability.
+Externalizing state shifts responsibility from process memory to a distributed system; it does not automatically solve concurrency, consistency, or durability.
 
-## 4. Phân loại state trước khi quyết định nơi lưu
+## 4. Classifying state before choosing where to store it
 
-Trước khi chọn giải pháp, hãy phân loại theo giá trị và vòng đời:
+Before choosing a solution, classify state by value and lifecycle:
 
-| Loại state | Ví dụ | Nơi lưu phù hợp thường gặp | Có thể mất khi restart? |
+| State type | Examples | Common suitable storage | Can it be lost on restart? |
 | --- | --- | --- | --- |
-| Request-local | Biến trung gian, kết quả parse | RAM của request/process | Có |
-| Cache tái tạo được | Product lookup cache | Local cache hoặc shared cache | Thường có thể |
-| User session | Login state, cart draft, wizard progress | Session store hoặc token theo thiết kế | Không nên mất bất ngờ nếu UX yêu cầu giữ |
-| Business state | Order, payment, invoice | Database/transactional store | Không |
-| Connection state | TCP socket, WebSocket, gRPC stream | Socket thuộc process; state phục hồi có thể lưu ngoài | Kết nối thường mất; state resume có thể giữ |
-| Work coordination | Lease, leader, lock, job ownership | Coordination store/broker có semantics phù hợp | Phải có cơ chế hết hạn và khôi phục |
-| Job progress | Checkpoint, offset, retry count | Broker, database hoặc checkpoint store | Tùy semantics; không được mất âm thầm |
+| Request-local | Intermediate variables, parse results | Request/process RAM | Yes |
+| Regenerable cache | Product lookup cache | Local cache or shared cache | Usually yes |
+| User session | Login state, cart draft, wizard progress | Session store or token by design | Should not be lost unexpectedly if UX requires persistence |
+| Business state | Orders, payments, invoices | Database/transactional store | No |
+| Connection state | TCP socket, WebSocket, gRPC stream | Socket owned by process; recovery state can be stored externally | Connection is usually lost; resume state can be kept |
+| Work coordination | Leases, leader, locks, job ownership | Coordination store/broker with appropriate semantics | Must have expiration and recovery mechanisms |
+| Job progress | Checkpoints, offsets, retry counts | Broker, database, or checkpoint store | Depends on semantics; must not be lost silently |
 
-Một số dữ liệu có thể có nhiều bản sao. Ví dụ, database là source of truth, Redis là cache; nếu Redis mất, ứng dụng có thể dựng lại từ database. Khi đó cần nói rõ bản nào là nguồn chuẩn và cách invalidation.
+Some data may have multiple copies. For example, the database is the source of truth and Redis is a cache; if Redis is lost, the application can rebuild it from the database. In such cases, clearly specify which copy is the canonical source and how invalidation works.
 
-## 5. Session là gì và nên lưu ở đâu?
+## 5. What is a session and where should it be stored?
 
-Session là trạng thái liên quan tới một chuỗi tương tác của user hoặc client. Ví dụ:
+A session is state associated with a sequence of interactions by a user or client. Examples:
 
-- User đã xác thực và session còn hiệu lực.
-- Giỏ hàng chưa checkout.
-- Bước hiện tại của quy trình nhiều bước.
-- Ngôn ngữ hoặc preference tạm thời.
-- CSRF state hoặc metadata của phiên.
+- User is authenticated and the session is still valid.
+- Unchecked-out shopping cart.
+- Current step in a multi-step workflow.
+- Language or temporary preferences.
+- CSRF state or session metadata.
 
-Có hai mô hình phổ biến:
+There are two common models:
 
 ### 5.1. Server-side session
 
-Client giữ một session identifier (thường trong cookie được bảo vệ). Server dùng ID để tra session data trong store.
+The client holds a session identifier (usually in a protected cookie). The server uses the ID to look up session data in a store.
 
 ```text
 Browser
@@ -193,145 +193,145 @@ Load Balancer
   +----> Pod C ----+
 ```
 
-Ưu điểm:
+Advantages:
 
-- Thu hồi session tập trung bằng cách xóa/đánh dấu session.
-- Có thể lưu state lớn hơn cookie.
-- Các replica dùng chung session.
-- Không phải gửi toàn bộ state qua mỗi request.
+- Centralized session revocation by deleting or marking the session.
+- Can store larger state than a cookie.
+- Replicas share the session.
+- Avoids sending the full state on every request.
 
-Hạn chế:
+Limitations:
 
-- Mỗi request cần truy cập session store hoặc cache.
-- Store lỗi có thể ảnh hưởng đăng nhập và workflow.
-- Cần TTL, cleanup, rotation ID và chống session fixation.
-- Phải kiểm soát race condition khi nhiều request đồng thời cập nhật cùng session.
+- Every request needs to access the session store or cache.
+- Store failures can impact logins and workflows.
+- Requires TTL, cleanup, ID rotation, and session fixation protection.
+- Must control race conditions when concurrent requests update the same session.
 
 ### 5.2. Client-side token
 
-Một số hệ thống dùng token có chữ ký, chẳng hạn JWT, chứa claim cần thiết để server xác thực mà không phải tra session store cho mỗi request.
+Some systems use signed tokens, such as JWTs, containing the claims needed for the server to authenticate without querying a session store on every request.
 
-Ưu điểm:
+Advantages:
 
-- Có thể xác minh cục bộ bằng key.
-- Giảm phụ thuộc đọc session store trên mỗi request.
-- Dễ phục vụ qua nhiều replica nếu key và policy đồng bộ.
+- Can be verified locally using a key.
+- Reduces read dependency on a session store per request.
+- Easy to serve across multiple replicas if keys and policies are synchronized.
 
-Hạn chế:
+Limitations:
 
-- Khó thu hồi ngay trước khi token hết hạn nếu không có denylist/introspection.
-- Token có thể bị đánh cắp; cần bảo vệ storage, transport, expiry và rotation.
-- Claim có thể cũ sau khi role/permission thay đổi.
-- Token lớn làm tăng header/request size.
-- Không nên đưa dữ liệu nhạy cảm vào payload chỉ vì token được ký; chữ ký bảo vệ tính toàn vẹn, không tự mã hóa nội dung.
+- Difficult to revoke immediately before token expiration without a denylist/introspection.
+- Tokens can be stolen; storage, transport, expiry, and rotation must be protected.
+- Claims can become stale after roles/permissions change.
+- Large tokens increase header/request size.
+- Sensitive data should not be placed in the payload just because the token is signed; signing protects integrity, not confidentiality.
 
-### 5.3. Chọn mô hình session
+### 5.3. Choosing a session model
 
-| Nhu cầu | Hướng cân nhắc |
+| Requirement | Direction to consider |
 | --- | --- |
-| Cần logout/revoke ngay | Server-side session hoặc token kết hợp revocation/introspection |
-| Cần nhiều replica chia sẻ login state | Shared session store hoặc token được thiết kế phù hợp |
-| Cần cập nhật quyền gần thời gian thực | Store/policy lookup có cache TTL ngắn và invalidation |
-| Session chứa workflow state lớn | Server-side store; chỉ để ID ở client |
-| Dịch vụ stateless, claim ít thay đổi | Signed short-lived token có rotation và policy rõ |
+| Need immediate logout/revocation | Server-side session or token combined with revocation/introspection |
+| Need multiple replicas to share login state | Shared session store or appropriately designed token |
+| Need near-real-time permission updates | Store/policy lookup with short cache TTL and invalidation |
+| Session contains large workflow state | Server-side store; keep only the ID on the client |
+| Stateless service with rarely changing claims | Signed short-lived token with clear rotation and policy |
 
-Không có một lựa chọn đúng cho mọi ứng dụng. Hãy cân nhắc threat model, yêu cầu thu hồi, latency, khả năng chịu lỗi và trải nghiệm người dùng.
+There is no single right choice for every application. Consider the threat model, revocation requirements, latency, fault tolerance, and user experience.
 
-## 6. Session store phải có semantics rõ ràng
+## 6. Session stores must have clear semantics
 
-Chỉ đưa session ra Redis/database là chưa đủ. Cần định nghĩa:
+Simply moving sessions into Redis or a database is not enough. You must define:
 
-- **Session ID:** đủ ngẫu nhiên, không chứa PII, không đoán được.
-- **TTL/idle timeout:** hết hạn sau thời gian không hoạt động.
-- **Absolute lifetime:** giới hạn tổng thời gian session tồn tại dù vẫn được gia hạn.
-- **Renewal:** gia hạn khi user hoạt động, nhưng không vô hạn.
-- **Rotation:** thay session ID sau login, nâng quyền hoặc sự kiện nhạy cảm.
-- **Revocation:** logout, thu hồi token/session, disable user.
-- **Concurrency:** hai request cùng sửa session phải tránh ghi đè mất dữ liệu.
-- **Serialization:** schema session có version để nhiều phiên bản app đọc được.
-- **Failure policy:** store timeout thì cho phép, từ chối hay dùng cache còn hiệu lực?
+- **Session ID:** sufficiently random, free of PII, and unpredictable.
+- **TTL/idle timeout:** expires after a period of inactivity.
+- **Absolute lifetime:** caps the total lifetime of a session even if renewed.
+- **Renewal:** extends lifetime when the user is active, but not indefinitely.
+- **Rotation:** replaces the session ID after login, privilege escalation, or sensitive events.
+- **Revocation:** logout, token/session revocation, user disablement.
+- **Concurrency:** two requests modifying the same session concurrently must avoid overwriting and losing data.
+- **Serialization:** versioned session schema so multiple app versions can read it.
+- **Failure policy:** on store timeout, allow, deny, or use a valid cache?
 
-### 6.1. Race condition khi cập nhật session
+### 6.1. Race conditions when updating a session
 
-Giả sử hai request cùng đọc giỏ hàng có 1 item:
+Suppose two requests concurrently read a cart containing 1 item:
 
 ```text
-Request A đọc cart = [item-1]
-Request B đọc cart = [item-1]
-Request A thêm item-2 -> ghi [item-1, item-2]
-Request B thêm item-3 -> ghi [item-1, item-3]
+Request A reads cart = [item-1]
+Request B reads cart = [item-1]
+Request A adds item-2 -> writes [item-1, item-2]
+Request B adds item-3 -> writes [item-1, item-3]
 ```
 
-Kết quả cuối cùng mất item-2. Có thể dùng atomic operation, transaction, optimistic locking/version, compare-and-set hoặc cấu trúc dữ liệu phù hợp để tránh lost update.
+The final result loses `item-2`. You can use atomic operations, transactions, optimistic locking/versioning, compare-and-set, or suitable data structures to prevent lost updates.
 
-Không nên serialize toàn bộ session rồi ghi đè mỗi request nếu nhiều request đồng thời có thể cập nhật cùng session.
+Avoid serializing the entire session and overwriting it on every request if concurrent requests may update the same session.
 
-### 6.2. TTL và gia hạn
+### 6.2. TTL and renewal
 
-Idle timeout và absolute timeout giải quyết hai mục tiêu khác nhau:
+Idle timeout and absolute timeout solve two different goals:
 
-- Idle timeout kết thúc session không còn hoạt động.
-- Absolute timeout giới hạn tổng thời gian session tồn tại, kể cả khi được gia hạn liên tục.
+- Idle timeout terminates sessions that are no longer active.
+- Absolute timeout limits the total duration a session exists, even if continuously renewed.
 
-Gia hạn TTL phải tránh race condition và không được kéo dài session đã bị revoke. Khi session hết hạn, client cần luồng đăng nhập lại hoặc khôi phục thao tác an toàn.
+TTL renewal must avoid race conditions and must not extend a revoked session. When a session expires, the client needs a re-login flow or safe operation recovery.
 
-## 7. Connection state khác session state
+## 7. Connection state differs from session state
 
-Session và connection thường bị nhầm là một:
+Sessions and connections are often confused as one:
 
-- **Session state** mô tả trạng thái logic của người dùng/phiên làm việc, có thể lưu ở database hoặc session store.
-- **Connection state** mô tả một kết nối mạng đang tồn tại, như TCP socket, TLS state, HTTP/2 stream, WebSocket hoặc gRPC stream.
+- **Session state** describes the logical state of a user/working session, which can be stored in a database or session store.
+- **Connection state** describes an active network connection, such as a TCP socket, TLS state, HTTP/2 stream, WebSocket, or gRPC stream.
 
-Một TCP socket đang mở thuộc process và node đang sở hữu connection đó. Không thể chuyển nguyên socket từ Pod A sang Pod B chỉ bằng cách ghi một record vào Redis.
+An open TCP socket belongs to the process and node owning that connection. You cannot transfer an intact socket from Pod A to Pod B simply by writing a record to Redis.
 
-Khi Pod bị thay thế:
+When a Pod is replaced:
 
-- Connection hiện tại có thể bị đóng.
-- Client cần reconnect.
-- Ứng dụng có thể khôi phục session logic từ external store.
-- Với stream, ứng dụng có thể cần cursor/sequence number để tiếp tục từ vị trí an toàn.
+- Existing connections may be closed.
+- The client needs to reconnect.
+- The application can restore logical session state from the external store.
+- For streams, the application may need a cursor/sequence number to resume from a safe position.
 
-Ví dụ: người dùng đang xem dữ liệu realtime qua WebSocket. Khi Pod A restart, WebSocket mất. Pod B có thể xác thực lại session và tiếp tục từ event sequence đã lưu, nhưng không thể tiếp quản socket cũ.
+Example: a user is viewing real-time data over WebSocket. When Pod A restarts, the WebSocket is lost. Pod B can re-authenticate the session and resume from the saved event sequence, but it cannot take over the old socket.
 
-### 7.1. Phân loại theo giao thức
+### 7.1. Classification by protocol
 
-| Giao thức | Trạng thái gắn với connection | Cách xử lý khi rollout |
+| Protocol | State tied to connection | Handling during rollout |
 | --- | --- | --- |
-| HTTP/1.1 keep-alive | TCP/TLS connection và request đang chạy | Drain, đóng keep-alive, client reconnect |
-| HTTP/2 | Connection và nhiều stream | Gửi GOAWAY, hoàn tất stream trong deadline |
-| gRPC streaming | HTTP/2 stream, state ứng dụng | Graceful stop, client reconnect/resume theo protocol |
-| WebSocket | Socket hai chiều và subscription | Gửi close frame, client reconnect và subscribe lại |
-| TCP custom protocol | Socket và protocol state | Thiết kế handshake/reconnect/resume rõ ràng |
+| HTTP/1.1 keep-alive | TCP/TLS connection and in-flight request | Drain, close keep-alive, client reconnects |
+| HTTP/2 | Connection and multiple streams | Send GOAWAY, finish streams within deadline |
+| gRPC streaming | HTTP/2 stream, application state | Graceful stop, client reconnects/resumes per protocol |
+| WebSocket | Bidirectional socket and subscriptions | Send close frame, client reconnects and re-subscribes |
+| Custom TCP protocol | Socket and protocol state | Design explicit handshake/reconnect/resume |
 
-### 7.2. Resume thay vì cố giữ socket
+### 7.2. Resume instead of trying to hold onto sockets
 
-Nếu ứng dụng cần tiếp tục công việc sau reconnect, hãy lưu state có thể phục hồi:
+If the application needs to continue work after reconnecting, store recoverable state:
 
 - User/session identity.
 - Subscription/topic.
-- Last acknowledged event sequence hoặc cursor.
-- Checkpoint của workflow.
-- Idempotency key cho thao tác gửi lại.
-- Version của protocol/state.
+- Last acknowledged event sequence or cursor.
+- Workflow checkpoint.
+- Idempotency key for retried operations.
+- Protocol/state version.
 
-Khi client reconnect, server xác thực lại, kiểm tra quyền và tiếp tục từ checkpoint hợp lệ. Không tin cursor do client gửi nếu chưa xác minh nó thuộc user/session và không vượt quá dữ liệu được phép đọc.
+When the client reconnects, the server re-authenticates, checks permissions, and resumes from a valid checkpoint. Never trust a client-supplied cursor without verifying that it belongs to the user/session and does not exceed permitted data.
 
-## 8. Sticky session không thay thế externalized state
+## 8. Sticky sessions do not replace externalized state
 
-Sticky session (session affinity) cố gắng gửi request từ một client tới cùng backend trong một khoảng thời gian. Nó có thể giảm lỗi khi ứng dụng còn giữ state trong RAM, nhưng không giải quyết đầy đủ vấn đề:
+Sticky sessions (session affinity) attempt to route requests from a client to the same backend for a period of time. They can reduce errors while an application still holds state in RAM, but they do not fully solve the problem:
 
-- Pod có thể restart, reschedule hoặc bị scale down.
-- Node có thể mất kết nối.
-- Client IP thay đổi hoặc nhiều user dùng chung NAT.
-- Canary/Blue-Green có thể định tuyến sang pool khác.
-- Traffic có thể được route qua region khác khi failover.
-- Một Pod có thể quá tải vì giữ quá nhiều session.
+- Pods can restart, reschedule, or scale down.
+- Nodes can lose connectivity.
+- Client IPs can change or multiple users can share a NAT.
+- Canary/Blue-Green can route to a different pool.
+- Traffic can be routed to another region during failover.
+- A single Pod can become overloaded from holding too many sessions.
 
-Sticky session là tối ưu routing/compatibility tạm thời, không phải nơi lưu state bền vững.
+Sticky sessions are a temporary routing/compatibility optimization, not durable state storage.
 
-Kubernetes Service hỗ trợ `sessionAffinity: ClientIP` trong một số trường hợp, nhưng affinity dựa trên client IP, không phải user identity và không bảo đảm session tồn tại khi endpoint mất.
+Kubernetes Service supports `sessionAffinity: ClientIP` in some cases, but affinity is based on client IP rather than user identity and does not guarantee session survival when an endpoint disappears.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -349,47 +349,47 @@ spec:
       targetPort: 8080
 ```
 
-Manifest này chỉ minh họa affinity theo IP. Khi Pod bị thay thế, client có thể được gửi tới Pod khác và state RAM cũ không còn. Không dựa vào cấu hình này để bảo đảm login/session không mất.
+This manifest only demonstrates IP-based affinity. When a Pod is replaced, the client may be sent to another Pod and the old RAM state is gone. Do not rely on this configuration to guarantee logins/sessions will not be lost.
 
-## 9. Tác động tới Recreate, Rolling Update, Blue-Green và Canary
+## 9. Impact on Recreate, Rolling Update, Blue-Green, and Canary
 
-Vị trí lưu state quyết định một deployment strategy có thể chuyển request giữa các instance dễ tới đâu.
+Where state is stored determines how easily a deployment strategy can shift requests between instances.
 
-| Chiến lược | Nếu session/state chỉ ở RAM | Nếu session/state lưu ngoài |
+| Strategy | If session/state is only in RAM | If session/state is externalized |
 | --- | --- | --- |
-| Recreate | Dừng instance có thể làm mất session và connection; user phải đăng nhập/làm lại | Session/business state có thể tồn tại qua restart; connection vẫn cần reconnect |
-| Rolling Update | Request chuyển sang Pod mới có thể không thấy session cũ; nhiều phiên bản có state riêng | Các Pod cùng đọc state store; cần tương thích schema giữa phiên bản |
-| Blue-Green | User chuyển Blue sang Green có thể mất state hoặc tạo hai bản state lệch nhau | Cả hai pool có thể dùng chung state nếu contract tương thích |
-| Canary | Một user có thể vào Pod Canary không có state đã tạo ở Stable | Cohort có thể chuyển giữa replica/version nếu state store tương thích |
+| Recreate | Stopping instances can lose sessions and connections; users must re-login/retry | Session/business state can survive restarts; connections still need to reconnect |
+| Rolling Update | Requests routed to new Pods may miss old sessions; multiple versions hold separate state | Pods read from a shared state store; schema compatibility between versions is required |
+| Blue-Green | Users switching from Blue to Green may lose state or create two diverging state copies | Both pools can share state if contracts are compatible |
+| Canary | A user may hit a Canary Pod lacking state created on Stable | Cohorts can move between replicas/versions if the state store is compatible |
 
 ### 9.1. Recreate
 
-Nếu state quan trọng chỉ nằm trong RAM, Recreate thường gây mất state khi process dừng. Với externalized state, ứng dụng mới có thể đọc lại session hoặc dữ liệu nghiệp vụ, nhưng phải xử lý connection đang mở và compatibility của dữ liệu.
+If critical state lives only in RAM, Recreate usually causes state loss when the process stops. With externalized state, the new application version can read back sessions or business data, though open connections and data compatibility must still be handled.
 
 ### 9.2. Rolling Update
 
-Trong thời gian rollout, Pod cũ và mới cùng chạy. Nếu mỗi Pod giữ session map riêng, cùng một user có thể gặp hành vi khác nhau theo Pod. External session store giúp chia sẻ state, nhưng schema session phải tương thích cả hai phiên bản.
+During a rollout, old and new Pods run concurrently. If each Pod maintains its own session map, the same user can experience inconsistent behavior depending on which Pod serves them. An external session store enables sharing state, but the session schema must be compatible with both versions.
 
 ### 9.3. Blue-Green
 
-Blue và Green có thể cùng truy cập một session store. Điều này giúp chuyển traffic không mất session, nhưng cũng tạo giai đoạn hai phiên bản đọc/ghi cùng dữ liệu. Nếu Green đổi format hoặc semantics, Blue có thể không đọc được state Green ghi sau khi rollback.
+Blue and Green can access the same session store. This allows traffic cutover without losing sessions, but it also creates a phase where two versions read/write the same data. If Green changes the format or semantics, Blue might fail to read state written by Green after a rollback.
 
 ### 9.4. Canary
 
-Nếu Canary dùng cùng external store, cần kiểm tra cả hai phiên bản có thể đọc/ghi cùng session schema. Nếu dùng store riêng, user chuyển cohort có thể không thấy session đã tạo trước đó. Chỉ dùng store riêng khi có cơ chế migration/copy và quy tắc rõ về source of truth.
+If Canary uses the same external store, verify that both versions can read/write the same session schema. If using a separate store, a user switching cohorts might not see previously created sessions. Only use a separate store when there is a migration/copy mechanism and clear rules for the source of truth.
 
-## 10. Thiết kế schema state tương thích nhiều phiên bản
+## 10. Designing multi-version compatible state schemas
 
-Khi nhiều phiên bản cùng chạy, externalized state trở thành hợp đồng chung. Cần quản lý schema như API:
+When multiple versions run concurrently, externalized state becomes a shared contract. Manage the schema like an API:
 
-- Thêm field optional trước khi bắt buộc sử dụng.
-- Giữ parser cũ trong compatibility window.
-- Không đổi semantics âm thầm.
-- Version hóa payload khi cần.
-- Dùng expand-migrate-contract.
-- Chỉ xóa field cũ sau khi mọi consumer/instance đã chuyển.
+- Add new fields as optional before requiring them.
+- Keep old parsers during the compatibility window.
+- Do not silently change semantics.
+- Version payloads when needed.
+- Use expand-migrate-contract.
+- Only remove old fields after all consumers/instances have migrated.
 
-Ví dụ session schema:
+Example session schema:
 
 ```json
 {
@@ -406,94 +406,94 @@ Ví dụ session schema:
 }
 ```
 
-Trong giai đoạn chuyển đổi, phiên bản mới có thể đọc schema v1 và v2; nếu ghi v2, phiên bản cũ vẫn phải hiểu được dữ liệu cần thiết trong rollback window. Nếu không thể giữ tương thích, phải có adapter, dual-read có kiểm soát hoặc quyết định không cho phép rollback binary cũ sau thời điểm chuyển dữ liệu.
+During the transition period, the new version can read v1 and v2 schemas; if it writes v2, the old version must still understand the necessary data within the rollback window. If compatibility cannot be preserved, you must have an adapter, controlled dual-read, or an explicit decision not to allow rolling back to the old binary after data migration.
 
-### 10.1. Expand-migrate-contract cho session
+### 10.1. Expand-migrate-contract for sessions
 
-1. **Expand:** thêm field mới optional, giữ field cũ.
-2. **Deploy compatible code:** phiên bản cũ không bị ảnh hưởng; phiên bản mới đọc cả hai.
-3. **Migrate:** cập nhật session dần khi user hoạt động hoặc chạy batch có kiểm soát.
-4. **Observe:** đo session còn dùng schema cũ và lỗi deserialize.
-5. **Contract:** chỉ bỏ field/parser cũ sau khi hết compatibility và rollback window.
+1. **Expand:** add new optional fields while keeping old fields.
+2. **Deploy compatible code:** the old version is unaffected; the new version reads both.
+3. **Migrate:** gradually update sessions as users are active or run controlled batch jobs.
+4. **Observe:** measure sessions still using the old schema and deserialization errors.
+5. **Contract:** remove old fields/parsers only after the compatibility and rollback windows expire.
 
-Session thường có TTL, vì vậy có thể chờ session cũ tự hết hạn thay vì migrate toàn bộ. Nhưng phải kiểm tra session dài hạn, user ít hoạt động và absolute lifetime.
+Sessions usually have a TTL, so you can wait for old sessions to expire naturally instead of migrating all of them. However, check long-lived sessions, inactive users, and absolute lifetimes.
 
-## 11. External state và consistency
+## 11. External state and consistency
 
-Nhiều Pod cùng đọc/ghi một store tạo ra vấn đề phân tán:
+Multiple Pods reading/writing the same store introduces distributed systems challenges:
 
-- Hai request cập nhật đồng thời.
-- Cache của các Pod không đồng bộ.
-- Replica database có replication lag.
-- Một Pod ghi xong nhưng Pod khác chưa nhìn thấy dữ liệu.
-- Retry sau timeout có thể thực hiện cùng thao tác hai lần.
+- Two requests updating concurrently.
+- Pod caches out of sync.
+- Database read replicas having replication lag.
+- One Pod finishes writing, but another Pod does not see the data yet.
+- Retries after a timeout executing the same operation twice.
 
-Chọn consistency theo nghiệp vụ:
+Choose consistency based on business requirements:
 
-| Yêu cầu | Hướng thiết kế |
+| Requirement | Design approach |
 | --- | --- |
-| Đơn hàng/thanh toán không được mất cập nhật | Transaction, constraint, optimistic/pessimistic locking |
-| Session preference có thể chấp nhận stale rất ngắn | Cache TTL và invalidation |
-| Rate limit toàn hệ thống | Atomic counter/script hoặc dedicated rate-limit service |
-| Job ownership | Lease/lock có expiry và fencing token |
-| Event progress | Broker offset/ack và idempotent processing |
-| Cache dữ liệu tái tạo được | Eventual consistency có giới hạn stale rõ |
+| Orders/payments must not lose updates | Transactions, constraints, optimistic/pessimistic locking |
+| Session preferences can tolerate very brief staleness | Cache TTL and invalidation |
+| System-wide rate limiting | Atomic counter/script or dedicated rate-limit service |
+| Job ownership | Lease/lock with expiry and fencing token |
+| Event progress | Broker offset/ack and idempotent processing |
+| Regenerable data cache | Eventual consistency with clear staleness bounds |
 
-Không dùng distributed lock đơn giản mà thiếu fencing token cho công việc dài. Một worker có thể nghĩ lease vẫn thuộc về mình sau khi lease hết hạn và worker khác đã nhận quyền. Fencing token tăng dần giúp hệ thống đích từ chối thao tác từ owner cũ.
+Do not use a simple distributed lock without a fencing token for long-running work. A worker might think it still holds the lease after the lease has expired and another worker has claimed ownership. Monotonically increasing fencing tokens allow the target system to reject operations from the old owner.
 
-## 12. Cache local và cache chia sẻ
+## 12. Local cache vs. shared cache
 
-Cache có thể ở trong RAM từng Pod hoặc ở một dịch vụ dùng chung:
+Caches can reside in each Pod's RAM or in a shared service:
 
-| Loại | Ưu điểm | Rủi ro |
+| Type | Advantages | Risks |
 | --- | --- | --- |
-| Local in-process cache | Nhanh, không cần network | Mỗi Pod có bản riêng; stale khác nhau; mất khi restart |
-| Shared cache | Nhiều Pod dùng chung; dễ phối hợp invalidation | Thêm latency/dependency; có thể thành bottleneck |
-| L1 + L2 | L1 nhanh, L2 chia sẻ | Cần TTL/invalidation; có thể stale trong thời gian ngắn |
+| Local in-process cache | Fast, no network hop | Each Pod has its own copy; inconsistent staleness; lost on restart |
+| Shared cache | Shared across Pods; easier to coordinate invalidation | Adds latency/dependency; can become a bottleneck |
+| L1 + L2 | Fast L1, shared L2 | Requires TTL/invalidation; can be briefly stale |
 
-Nếu cache là bản sao của database, mất cache phải không làm mất dữ liệu chuẩn. Nếu cache đang giữ dữ liệu duy nhất, nó thực chất là state store và cần durability/backup/consistency phù hợp, không nên gọi đơn giản là cache.
+If a cache is a copy of the database, losing the cache must not lose canonical data. If the cache holds the sole copy of data, it is actually a state store and needs appropriate durability/backup/consistency—it should not simply be called a cache.
 
-### 12.1. Cache stampede khi rollout
+### 12.1. Cache stampede during rollout
 
-Khi rollout hoặc restart đồng loạt, local cache có thể rỗng trên nhiều Pod. Tất cả Pod cùng truy vấn database để dựng lại cache, tạo cache stampede và gây quá tải.
+During a rollout or simultaneous restart, local caches can be empty across many Pods. All Pods query the database at once to rebuild their caches, creating a cache stampede and causing overload.
 
-Biện pháp:
+Mitigations:
 
-- Jitter TTL để key không hết hạn cùng lúc.
-- Request coalescing/singleflight trong process.
-- Giới hạn concurrency khi warm cache.
-- Stale-while-revalidate nếu nghiệp vụ cho phép.
-- Pre-warm cache theo wave.
-- Giới hạn rollout surge để không tạo quá nhiều cold Pod cùng lúc.
+- Jitter TTLs so keys do not expire simultaneously.
+- In-process request coalescing/singleflight.
+- Limit concurrency when warming caches.
+- Stale-while-revalidate if business rules allow.
+- Pre-warm caches in waves.
+- Limit rollout surge so too many cold Pods are not created at once.
 
-## 13. Bảo mật state và session
+## 13. Securing state and sessions
 
-Externalized state thường chứa dữ liệu nhạy cảm hoặc token. Cần:
+Externalized state often contains sensitive data or tokens. You should:
 
-- Chỉ lưu dữ liệu cần thiết, không lưu password dạng rõ hoặc secret không cần thiết.
-- Mã hóa khi truyền và khi lưu theo yêu cầu.
-- Dùng access policy/credential riêng cho từng service.
-- Không để session ID xuất hiện trong URL, log hoặc metric label.
-- Cookie cần cấu hình Secure, HttpOnly, SameSite và domain/path phù hợp.
-- Rotate session ID sau login và nâng quyền để giảm session fixation.
-- Có CSRF protection khi dùng cookie tự động gửi kèm request.
-- Đặt TTL, revocation và audit phù hợp.
-- Không tin session/context do client tự sửa; xác thực và authorization phía server.
+- Store only necessary data; never store plaintext passwords or unnecessary secrets.
+- Encrypt in transit and at rest as required.
+- Use dedicated access policies/credentials per service.
+- Never expose session IDs in URLs, logs, or metric labels.
+- Configure cookies with `Secure`, `HttpOnly`, `SameSite`, and appropriate domain/path.
+- Rotate session IDs after login and privilege escalation to mitigate session fixation.
+- Include CSRF protection when using cookies sent automatically with requests.
+- Set appropriate TTL, revocation, and auditing.
+- Never trust client-modified session/context; enforce server-side authentication and authorization.
 
-Nếu session store bị lộ, attacker có thể chiếm phiên đăng nhập. Vì vậy session ID phải đủ ngẫu nhiên, khó đoán, được bảo vệ như credential và có khả năng thu hồi.
+If the session store is compromised, attackers can hijack login sessions. Therefore, session IDs must be sufficiently random, unpredictable, protected like credentials, and revocable.
 
-## 14. Graceful shutdown và connection draining trên Kubernetes
+## 14. Graceful shutdown and connection draining on Kubernetes
 
-Kubernetes có thể gửi SIGTERM khi Pod bị xóa hoặc rollout. Ứng dụng cần phối hợp:
+Kubernetes can send SIGTERM when a Pod is deleted or rolled out. The application needs to coordinate:
 
-1. Chuyển readiness sang false để ngừng nhận công việc mới.
-2. Đợi routing/EndpointSlice/load balancer cập nhật.
-3. Ngừng accept request hoặc connection mới.
-4. Hoàn tất request/stream đang chạy trong deadline.
-5. Đóng connection pool và tài nguyên.
-6. Thoát trước khi `terminationGracePeriodSeconds` hết; nếu quá hạn, process có thể bị SIGKILL.
+1. Switch readiness to false to stop receiving new work.
+2. Wait for routing/EndpointSlice/load balancer updates.
+3. Stop accepting new requests or connections.
+4. Complete in-flight requests/streams within a deadline.
+5. Close connection pools and resources.
+6. Exit before `terminationGracePeriodSeconds` expires; if exceeded, the process may receive SIGKILL.
 
-Ví dụ manifest cho HTTP service:
+Example manifest for an HTTP service:
 
 ```yaml
 apiVersion: apps/v1
@@ -538,107 +538,107 @@ spec:
                 port: http
 ```
 
-`/internal/drain` là endpoint do ứng dụng triển khai, không phải endpoint Kubernetes có sẵn. Nó cần chuyển trạng thái nội bộ sang DRAINING, readiness false và ngừng nhận request mới. Hook preStop tiêu thụ một phần của grace period, không phải thời gian cộng thêm. Cần căn chỉnh với thời gian propagation và timeout của load balancer.
+`/internal/drain` is an application-implemented endpoint, not a built-in Kubernetes endpoint. It must transition internal state to DRAINING, set readiness to false, and stop accepting new requests. The `preStop` hook consumes part of the grace period rather than adding extra time on top of it. Align it with load balancer propagation times and timeouts.
 
-Với WebSocket/gRPC stream, thời gian drain có thể dài hơn request HTTP thông thường. Cần giới hạn tuổi stream hoặc có cơ chế reconnect/resume để không giữ Pod vô thời hạn.
+For WebSocket/gRPC streams, drain time can be longer than for regular HTTP requests. Cap stream age or implement reconnect/resume mechanisms so Pods are not held indefinitely.
 
-## 15. Chuyển trạng thái giữa hai phiên bản
+## 15. Transitioning state between two versions
 
-Trong Rolling Update/Blue-Green, có thể có hai phiên bản cùng đọc/ghi external store. Một quy trình an toàn:
+During Rolling Update/Blue-Green, two versions may read/write the external store simultaneously. A safe process:
 
-1. Xác định schema state và các version còn hoạt động.
-2. Kiểm thử phiên bản mới đọc state cũ.
-3. Kiểm thử phiên bản cũ đọc state mới nếu cần rollback.
-4. Thêm field theo hướng additive.
-5. Deploy code tương thích tới các instance.
-6. Chuyển traffic theo chiến lược.
-7. Theo dõi lỗi deserialize, conflict, stale read và business invariant.
-8. Chờ rollback window kết thúc.
-9. Chạy contract migration trong release riêng.
+1. Identify state schemas and active versions.
+2. Test the new version reading old state.
+3. Test the old version reading new state if rollback is needed.
+4. Add fields additively.
+5. Deploy compatible code to instances.
+6. Shift traffic according to strategy.
+7. Monitor deserialization errors, conflicts, stale reads, and business invariants.
+8. Wait for the rollback window to close.
+9. Run contract migration in a separate release.
 
-Nếu phiên bản mới ghi state mà phiên bản cũ không thể đọc, phải coi đó là một điểm không thể rollback binary cũ nếu không có transform. Kế hoạch cần ghi rõ thời điểm chuyển qua ranh giới này và phương án forward-fix/data recovery.
+If the new version writes state that the old version cannot read, treat that as a point of no return for binary rollback unless a transform exists. The plan must explicitly mark when this boundary is crossed and define forward-fix/data recovery options.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu session quan trọng trong RAM | Mất session khi Pod restart hoặc request sang Pod khác | Shared session store hoặc token model phù hợp |
-| Coi sticky session là persistence | Mất state khi backend bị thay thế | Lưu state chuẩn bên ngoài; affinity chỉ là tối ưu |
-| Đưa mọi thứ vào Redis nhưng không bật durability | Mất state khi failover/restart theo cấu hình | Chọn persistence/replication/backup theo yêu cầu |
-| Dùng external store mà không có timeout | Request treo khi dependency lỗi | Deadline, timeout, circuit breaker và fallback |
-| Ghi đè toàn bộ session mỗi request | Lost update khi request đồng thời | Atomic operation, transaction hoặc version check |
-| Hai phiên bản ghi schema khác nhau | Rollback không đọc được session/data | Expand-contract và compatibility test |
-| Nghĩ external session giữ WebSocket | Connection vẫn bị ngắt khi Pod dừng | Drain, reconnect và resume protocol |
-| Không rotate session ID sau login | Session fixation | Regenerate ID và revoke session cũ |
-| Cache local được xem là source of truth | Dữ liệu khác nhau giữa Pod | Xác định source of truth và invalidation |
-| Không có idempotency khi retry | Side effect bị thực hiện nhiều lần | Idempotency key và deduplication |
+| Storing critical sessions in RAM | Sessions lost on Pod restart or when requests hit another Pod | Shared session store or suitable token model |
+| Treating sticky sessions as persistence | State lost when backend is replaced | Store canonical state externally; affinity is only an optimization |
+| Putting everything in Redis without durability | State lost on failover/restart depending on configuration | Choose persistence/replication/backup per requirements |
+| Using an external store without timeouts | Requests hang when the dependency fails | Deadlines, timeouts, circuit breakers, and fallbacks |
+| Overwriting the entire session on every request | Lost updates on concurrent requests | Atomic operations, transactions, or version checks |
+| Two versions writing incompatible schemas | Rollback cannot read sessions/data | Expand-contract and compatibility testing |
+| Assuming external sessions keep WebSockets alive | Connections still drop when Pods stop | Drain, reconnect, and resume protocol |
+| Not rotating session IDs after login | Session fixation | Regenerate ID and revoke old session |
+| Treating local cache as source of truth | Data diverges across Pods | Define source of truth and invalidation |
+| No idempotency on retries | Side effects executed multiple times | Idempotency keys and deduplication |
 
-## 17. Bài thực hành: chuyển ứng dụng từ session RAM sang shared store
+## 17. Lab exercise: migrating an application from RAM sessions to a shared store
 
-### Bối cảnh
+### Context
 
-Một ứng dụng web có 4 replicas trên Kubernetes. Session đăng nhập và giỏ hàng được lưu trong một biến `Map` trong RAM của từng Pod. Service dùng load balancing thông thường, không có session affinity.
+A web application runs 4 replicas on Kubernetes. Login sessions and shopping carts are stored in an in-RAM `Map` variable in each Pod. The Service uses standard load balancing without session affinity.
 
-Khi triển khai phiên bản mới bằng Rolling Update:
+When deploying a new version via Rolling Update:
 
-- Một số user bị yêu cầu đăng nhập lại.
-- Giỏ hàng biến mất khi request sang Pod khác.
-- Pod mới và Pod cũ giữ các bản session riêng.
-- Team muốn chuyển session sang Redis nhưng vẫn cần rollback phiên bản cũ trong 7 ngày.
+- Some users are forced to log in again.
+- Shopping carts disappear when requests route to another Pod.
+- New and old Pods hold separate session copies.
+- The team wants to move sessions to Redis while retaining the ability to roll back to the old version for 7 days.
 
-### Nhiệm vụ
+### Tasks
 
-1. Giải thích nguyên nhân session mất và không nhất quán.
-2. Phân loại login state, cart state, cache và connection state.
-3. Thiết kế schema session externalized và TTL.
-4. Xác định cách để phiên bản cũ và mới cùng đọc/ghi schema trong 7 ngày.
-5. Chọn cách xử lý WebSocket đang mở khi Pod bị thay thế.
-6. Xác định Redis failure policy và dữ liệu nào phải lưu ở database.
-7. Đặt metric để xác nhận rollout không làm mất session.
+1. Explain why sessions are lost and inconsistent.
+2. Classify login state, cart state, cache, and connection state.
+3. Design an externalized session schema and TTL.
+4. Determine how old and new versions can read/write the schema concurrently for 7 days.
+5. Choose how to handle open WebSockets when a Pod is replaced.
+6. Define the Redis failure policy and what data must be stored in the database.
+7. Set up metrics to verify the rollout does not lose sessions.
 
-### Gợi ý lời giải
+### Solution hints
 
-Session map nằm riêng trong RAM từng Pod, nên request tới Pod khác không thấy state và restart làm mất dữ liệu. Login state có thể được lưu trong shared session store hoặc token có thời hạn/revocation phù hợp; giỏ hàng chưa checkout nên được lưu ở store có TTL nhưng đơn hàng sau khi tạo phải lưu trong database làm nguồn chuẩn. Cache có thể tái tạo; connection WebSocket không thể chuyển Pod, cần close/reconnect và resume từ cursor.
+The session map lives separately in each Pod's RAM, so requests hitting another Pod do not see the state and restarts lose data. Login state can be stored in a shared session store or a token with appropriate expiry/revocation; unchecked-out carts should be stored in a store with a TTL, while created orders must be persisted in the database as the source of truth. Caches can be regenerated; WebSocket connections cannot be moved across Pods and need close/reconnect and cursor-based resume.
 
-Trong rollback window, schema session cần có version và giữ field cũ. Phiên bản mới đọc v1/v2; nếu ghi v2 thì phiên bản cũ vẫn phải hiểu được state cần thiết, hoặc chưa bật write path mới cho đến khi mọi instance cũ đã được loại bỏ. Redis cần timeout, failover và persistence theo yêu cầu; khi store không truy cập được, không nên âm thầm tạo session RAM riêng vì sẽ tái tạo lỗi phân mảnh. Có thể từ chối thao tác cần session, dùng cache còn hiệu lực trong giới hạn rõ hoặc hiển thị lỗi thử lại.
+During the rollback window, the session schema needs versioning and must retain old fields. The new version reads v1/v2; if it writes v2, the old version must still understand the necessary state, or the new write path must stay disabled until all old instances are removed. Redis needs timeouts, failover, and persistence per requirements; when the store is unreachable, do not silently fall back to creating local RAM sessions, as that reintroduces split-state bugs. You can reject session-dependent operations, use a valid cache within clear bounds, or display a retry error.
 
-Theo dõi session lookup failure, login redirect, cart restore success, Redis latency/error, deserialize failure theo schema version và WebSocket reconnect/resume success.
+Monitor session lookup failures, login redirects, cart restore success, Redis latency/errors, deserialization failures by schema version, and WebSocket reconnect/resume success.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-deployment checklist
 
-### Phân loại state
+### State classification
 
-- [ ] Đã phân biệt request-local, cache, session, business state, connection state và coordination state.
-- [ ] Đã xác định source of truth cho từng loại.
-- [ ] State quan trọng không chỉ nằm trong RAM của một Pod.
-- [ ] Cache mất có thể tái tạo mà không làm sai dữ liệu nghiệp vụ.
+- [ ] Distinguished request-local, cache, session, business state, connection state, and coordination state.
+- [ ] Identified the source of truth for each type.
+- [ ] Critical state does not reside solely in a single Pod's RAM.
+- [ ] Cache loss can be regenerated without corrupting business data.
 
-### Session và connection
+### Sessions and connections
 
-- [ ] Session ID ngẫu nhiên, được bảo vệ và có TTL/absolute lifetime.
-- [ ] Có rotation, revocation và concurrency policy.
-- [ ] Cookie/token được cấu hình và lưu trữ an toàn.
-- [ ] Connection có graceful drain và reconnect/resume plan.
-- [ ] Sticky session không được xem là cơ chế persistence.
+- [ ] Session IDs are random, protected, and have TTL/absolute lifetime.
+- [ ] Rotation, revocation, and concurrency policies are in place.
+- [ ] Cookies/tokens are configured and stored securely.
+- [ ] Connections have graceful drain and reconnect/resume plans.
+- [ ] Sticky sessions are not treated as a persistence mechanism.
 
 ### External store
 
-- [ ] Durability, replication, failover và eviction phù hợp loại state.
-- [ ] Timeout, retry, circuit breaker và fallback được định nghĩa.
-- [ ] Access policy, encryption và audit đã thiết lập.
-- [ ] Schema có version và tương thích với phiên bản cũ/mới.
-- [ ] Có xử lý race condition, idempotency và consistency.
+- [ ] Durability, replication, failover, and eviction match the state type.
+- [ ] Timeouts, retries, circuit breakers, and fallbacks are defined.
+- [ ] Access policies, encryption, and auditing are configured.
+- [ ] Schemas are versioned and compatible across old/new versions.
+- [ ] Race conditions, idempotency, and consistency are handled.
 
 ### Deployment
 
-- [ ] Rolling/Blue-Green/Canary đã kiểm thử khi hai version cùng truy cập state.
-- [ ] Readiness, SIGTERM, preStop và grace period được căn chỉnh.
-- [ ] Request/stream đang mở được drain hoặc resume.
-- [ ] Rollback window có compatibility test.
-- [ ] Có metric theo Pod/version và session store.
+- [ ] Rolling/Blue-Green/Canary tested with two versions accessing state concurrently.
+- [ ] Readiness, SIGTERM, preStop, and grace period are aligned.
+- [ ] In-flight requests/streams are drained or resumed.
+- [ ] Rollback window has compatibility tests.
+- [ ] Metrics exist per Pod/version and for the session store.
 
-## Ghi nhớ
+## Takeaways
 
-In-process state nhanh và đơn giản nhưng gắn với vòng đời một process, không tự chia sẻ giữa replica và có thể mất khi Pod restart. Externalized state cho phép nhiều instance dùng chung dữ liệu và giữ state qua deployment, nhưng cần thiết kế durability, consistency, concurrency, timeout, bảo mật và schema compatibility.
+In-process state is fast and simple, but it is tied to a single process's lifecycle, is not automatically shared across replicas, and can be lost on Pod restarts. Externalized state lets multiple instances share data and preserve state across deployments, but it requires designing durability, consistency, concurrency, timeouts, security, and schema compatibility.
 
-Session logic có thể lưu bên ngoài; socket TCP/WebSocket/gRPC đang mở thì không thể chuyển nguyên vẹn sang Pod khác. Khi rollout, hãy drain connection và thiết kế reconnect/resume. Sticky session chỉ giúp giữ routing trong một khoảng thời gian, không thay thế persistence. Phân loại state, xác định source of truth và kiểm thử hai phiên bản cùng truy cập state là nền tảng để triển khai an toàn.
+Logical sessions can be stored externally; open TCP/WebSocket/gRPC sockets cannot be moved intact to another Pod. During rollouts, drain connections and design reconnect/resume. Sticky sessions only help preserve routing for a period of time—they do not replace persistence. Classifying state, defining the source of truth, and testing concurrent multi-version access form the foundation for safe deployments.

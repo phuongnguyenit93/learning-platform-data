@@ -1,167 +1,167 @@
-# Phân biệt API key, mật khẩu, access token và chứng thư
+# Distinguishing API Keys, Passwords, Access Tokens, and Certificates
 
-## 1. Bốn loại thông tin, bốn vai trò khác nhau trong hợp đồng API
+## 1. Four types of credentials, four different roles in an API contract
 
-Một dịch vụ thương mại điện tử cần đồng bộ đơn hàng với đối tác vận chuyển. Đối tác hỏi: “Chúng tôi phải gửi **API key**, **mật khẩu**, **access token** hay **chứng thư số** khi gọi API?”. Câu trả lời không thể chỉ là “dùng cái nào bảo mật nhất”, bởi mỗi loại phục vụ một mục tiêu, có chủ thể được xác nhận, cách sử dụng và vòng đời khác nhau.
+An e-commerce service needs to synchronize orders with a shipping partner. The partner asks: "Should we send an **API key**, a **password**, an **access token**, or a **digital certificate** when calling the API?" The answer cannot simply be "use whichever is most secure," because each serves a different purpose, authenticates a different subject, and has a distinct usage pattern and lifecycle.
 
-Ví dụ:
+For example:
 
-- **API key** thường là một chuỗi bí mật do nhà cung cấp cấp cho **ứng dụng hoặc tài khoản tích hợp** để nhận diện/xác thực phía gọi, áp dụng quota và chính sách truy cập.
-- **Mật khẩu (password)** thường là bí mật mà **người dùng** biết để chứng minh quyền kiểm soát tài khoản ở bước đăng nhập; không nên biến nó thành thông tin mà mọi request tích hợp đều phải mang theo.
-- **Access token** là credential dùng để truy cập tài nguyên, thường có **phạm vi quyền, đối tượng sử dụng và thời hạn**; nó có thể đại diện cho người dùng hoặc cho chính ứng dụng, tùy luồng cấp token.
-- **Chứng thư số (certificate)** là dữ liệu công khai ràng buộc **khóa công khai với một danh tính/tên** theo một mô hình tin cậy; trong TLS, bên tham gia chứng minh mình sở hữu **khóa riêng** tương ứng. Chứng thư **không phải** chính khóa riêng và thường **không phải** một bearer secret.
+- An **API key** is usually a secret string issued by the provider to an **application or integration account** to identify/authenticate the caller and apply quotas and access policies.
+- A **password** is typically a secret known by a **user** to prove account control during login; it should not be turned into a credential carried on every integration request.
+- An **access token** is a credential for accessing resources, usually carrying **permission scopes, target audience, and an expiration time**; it may represent a user or an application depending on the token-issuance flow.
+- A **digital certificate** is public data binding a **public key to an identity/name** under a trust model; in TLS, the participating party proves possession of the corresponding **private key**. A certificate **is not** the private key itself and is normally **not** a bearer secret.
 
-Mục tiêu của chương **Danh tính, xác thực và thông tin bí mật** là hiểu khi nào mỗi cơ chế thích hợp, phần nào được bảo vệ, bên cung cấp API phải kiểm tra điều gì và điều gì vẫn chưa được bảo đảm. Đây là kiến thức nền để thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và khả năng thay đổi.
+The goal of the **Identity, Authentication, and Secrets** chapter is to understand when each mechanism fits, what it protects, what the API provider must verify, and what remains unguaranteed. This is foundational knowledge for designing APIs as **communication contracts between systems**, balancing security, reliability, performance, and evolvability.
 
-### 1.1. Đừng trộn bốn câu hỏi bảo mật
+### 1.1. Do not mix up the four security questions
 
-| Câu hỏi | Tên thường dùng | Ví dụ |
+| Question | Common term | Example |
 | --- | --- | --- |
-| **Ai hoặc hệ thống nào đang gọi?** | Danh tính (*identity*) | Ứng dụng giao vận `carrier-app-17`, người dùng `USR-42` |
-| **Bên gọi chứng minh danh tính bằng gì?** | Xác thực (*authentication*) | API key, đăng nhập bằng mật khẩu, chữ ký/khóa riêng trong mTLS |
-| **Bên gọi được làm gì với tài nguyên nào?** | Phân quyền (*authorization*) | Chỉ đọc kiện do đối tác được phân công, không được hủy đơn khác |
-| **Dữ liệu có được bảo vệ khi truyền không?** | Bảo mật kênh truyền (*transport security*) | TLS xác thực máy chủ và mã hóa lưu lượng HTTP trên chặng TLS |
+| **Who or which system is calling?** | Identity | Shipping app `carrier-app-17`, user `USR-42` |
+| **How does the caller prove its identity?** | Authentication | API key, password login, signature/private key in mTLS |
+| **What can the caller do with which resources?** | Authorization | Read only shipments assigned to the partner, cannot cancel other orders |
+| **Is data protected in transit?** | Transport security | TLS authenticates the server and encrypts HTTP traffic over the TLS hop |
 
-Một credential hợp lệ **không tự cấp mọi quyền**. Một request có access token đúng chữ ký vẫn có thể bị từ chối vì token không dành cho API này, đã hết hạn, thiếu quyền hoặc truy cập tài nguyên của tenant khác. Một kết nối HTTPS đã xác minh chứng thư máy chủ cũng không chứng minh người gọi có quyền xem đơn hàng.
+A valid credential **does not automatically grant all permissions**. A request with a validly signed access token can still be rejected if the token is not for this API, has expired, lacks permissions, or targets another tenant's resource. An HTTPS connection that verified the server certificate likewise does not prove the caller is allowed to view orders.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | API key | Mật khẩu | Access token | Chứng thư X.509 và khóa riêng |
+| Criterion | API key | Password | Access token | X.509 certificate and private key |
 | --- | --- | --- | --- | --- |
-| Chủ thể thường liên quan | Ứng dụng/đối tác/dự án tích hợp | Người dùng hoặc tài khoản đăng nhập | Người dùng và/hoặc client ứng dụng được cấp quyền | Máy chủ, client ứng dụng hoặc workload |
-| Vật mang điển hình | Chuỗi khó đoán, do dịch vụ cấp | Bí mật do người dùng tạo/quản lý | Chuỗi token do hệ thống cấp quyền phát hành | Certificate mang khóa công khai; phía chứng minh giữ private key |
-| Cách dùng phổ biến | Header riêng hoặc sơ đồ xác thực được công bố | Bước đăng nhập qua kênh bảo mật | `Authorization: Bearer ...` hoặc cơ chế token khác | TLS server authentication; mTLS client authentication |
-| Có được gửi trong từng API request? | Có thể, theo hợp đồng | Thường **không nên** gửi lặp làm credential API nghiệp vụ | Thường có đối với API được bảo vệ bằng token | Certificate được trao đổi trong TLS handshake, không phải một JSON field thông thường |
-| Hạn dùng | Tùy nhà cung cấp; có thể dài nếu không quản lý tốt | Đến khi đổi/thu hồi hoặc tài khoản bị khóa | Thường tương đối ngắn; tùy hệ thống cấp token | Theo hiệu lực certificate, cộng kiểm tra tin cậy/thu hồi theo chính sách |
-| Phạm vi quyền | Có thể được gắn quyền, nhưng không mặc định | Xác thực tài khoản; quyền được đánh giá riêng | Thường có scope/audience hoặc quyền kèm theo | Xác thực peer; quyền API cần ánh xạ/kiểm tra riêng |
-| Nguy cơ khi bị lộ | Người khác dùng key để gọi API | Chiếm tài khoản, dùng lại mật khẩu ở nơi khác | Bị sử dụng như bearer credential trong thời gian còn hiệu lực | Certificate công khai không phải bí mật; lộ **private key** mới là sự cố nghiêm trọng |
-| Thu hồi/luân chuyển | Vô hiệu hóa key, thay key theo chính sách | Đặt lại mật khẩu, khóa phiên/đăng nhập | Hết hạn, thu hồi, đổi quyền, token rotation theo thiết kế | Cấp lại certificate/khóa, ngừng tin cậy khóa cũ, cơ chế thu hồi chứng thư |
+| Commonly associated subject | Application/partner/integration project | User or login account | Authorized user and/or client application | Server, client application, or workload |
+| Typical artifact | Hard-to-guess string issued by the service | User-created/managed secret | Token string issued by an authorization system | Certificate holding public key; prover holds private key |
+| Common usage | Custom header or published authentication scheme | Login step over a protected channel | `Authorization: Bearer ...` or other token scheme | TLS server authentication; mTLS client authentication |
+| Sent on every API request? | Optionally, per contract | Usually **should not** be sent repeatedly as a business API credential | Usually yes for token-protected APIs | Certificate is exchanged during TLS handshake, not as a normal JSON field |
+| Lifetime | Provider-dependent; can be long if poorly managed | Until changed/revoked or account locked | Typically relatively short; depends on token issuer | Per certificate validity, plus trust/revocation checks per policy |
+| Permission scope | Permissions may be attached, though not inherently | Authenticates the account; permissions evaluated separately | Usually includes scope/audience or attached permissions | Authenticates peer; API permissions mapped/checked separately |
+| Exposure risk | Others use the key to call the API | Account takeover, password reuse elsewhere | Reused as a bearer credential while still valid | Public certificate is not secret; leaking the **private key** is a severe incident |
+| Revocation/rotation | Disable key, rotate key per policy | Reset password, lock sessions/login | Expiration, revocation, permission change, token rotation by design | Reissue certificate/key, distrust old key, certificate revocation mechanisms |
 
-**Không có thứ hạng “luôn tốt nhất” cho mọi trường hợp.** Một API key được giới hạn quyền và quản lý nghiêm có thể phù hợp với dịch vụ đơn giản; access token phù hợp khi cần cấp quyền theo thời hạn hoặc ủy quyền; mTLS hữu ích khi cần xác thực workload ở lớp kết nối. Một hệ thống có thể kết hợp nhiều cơ chế, nhưng phải xác định **mỗi cơ chế bảo vệ ranh giới nào**.
+**There is no "always best" ranking for every situation.** A permission-scoped, strictly managed API key may fit a simple service; access tokens fit time-bounded or delegated authorization; mTLS helps when workload authentication is needed at the connection layer. A system can combine mechanisms, provided it specifies **which boundary each mechanism protects**.
 
-## 3. API key: nhận diện và kiểm soát ứng dụng tích hợp
+## 3. API key: identifying and controlling integration applications
 
-### 3.1. API key thực chất là gì?
+### 3.1. What is an API key actually?
 
-API key thường là giá trị do nhà cung cấp API sinh ra và gắn với một bản ghi đăng ký ứng dụng/đối tác. Giá trị này nên đủ khó đoán và được xử lý như một **secret** nếu ai sở hữu cũng có thể dùng nó để xác thực. Bên cung cấp có thể dùng key để:
+An API key is typically a value generated by the API provider and bound to a registered application/partner record. It should be sufficiently unpredictable and handled as a **secret** if anyone possessing it can authenticate with it. The provider can use the key to:
 
-- Nhận diện **ứng dụng gọi** và chủ sở hữu key.
-- Áp dụng quota, rate limit và chính sách chặn/cho phép theo ứng dụng.
-- Gắn quyền đọc/ghi hoặc phạm vi endpoint đã được cấp.
-- Theo dõi việc sử dụng ở cấp consumer.
+- Identify the **calling application** and key owner.
+- Enforce quotas, rate limits, and allow/block policies per application.
+- Attach read/write permissions or granted endpoint scopes.
+- Track usage at the consumer level.
 
-API key **không tự biểu thị danh tính người dùng đang thao tác**. Ví dụ hai nhân viên cùng sử dụng một ứng dụng quản lý đơn có thể gọi bằng cùng key của ứng dụng; từ key đó, phía nhận không tự biết nhân viên nào đang tạo yêu cầu. Nếu cần audit hoặc phân quyền theo người dùng, phải có cơ chế danh tính người dùng thích hợp.
+An API key **does not inherently represent the acting user's identity**. For example, two employees using the same order-management app may call with the same application key; from that key alone, the receiver cannot tell which employee initiated a request. If per-user auditing or authorization is needed, a separate user identity mechanism is required.
 
-### 3.2. Request minh họa dùng API key
+### 3.2. Illustrative request using an API key
 
 ```http
 GET /v1/carriers/CAR-17/shipments HTTP/1.1
 Host: logistics.example.test
 Accept: application/json
-X-API-Key: <api-key-cua-doi-tac>
+X-API-Key: <partner-api-key>
 ```
 
-`X-API-Key` là **tên header do API ví dụ quy định**, không phải header HTTP bắt buộc cho mọi API key. Có dịch vụ dùng `Authorization` với một authentication scheme riêng; client phải thực hiện đúng hợp đồng của nhà cung cấp.
+`X-API-Key` is a **header name defined by this example API**, not a mandatory HTTP header for all API keys. Some services use `Authorization` with a custom authentication scheme; clients must follow the provider's contract.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng đối tác
+    participant A as Partner App
     participant G as API Gateway
-    participant S as Dịch vụ nghiệp vụ
+    participant S as Business Service
     A->>G: GET /shipments + API key
-    G->>G: Kiểm tra key, trạng thái và quota
-    G->>S: Chuyển danh tính ứng dụng đã xác minh
-    S->>S: Kiểm tra quyền trên từng shipment
-    S-->>G: Danh sách được phép trả
-    G-->>A: 200 + dữ liệu
+    G->>G: Verify key, status, and quota
+    G->>S: Forward verified application identity
+    S->>S: Check permissions on each shipment
+    S-->>G: Permitted list returned
+    G-->>A: 200 + data
 ```
 
-Sơ đồ giả định gateway thực sự xác minh key và **truyền danh tính qua kênh được bảo vệ**. Không được để client bên ngoài tự gửi một header như `X-Verified-Client-Id` rồi tin đó là danh tính đã xác thực; gateway phải xóa/ghi đè những header nhạy cảm và backend chỉ tin những nguồn đã xác minh.
+This diagram assumes the gateway genuinely verifies the key and **transmits identity over a protected channel**. External clients must never be able to send a header like `X-Verified-Client-Id` and have it trusted as an authenticated identity; the gateway must strip/overwrite sensitive headers and the backend must trust only verified sources.
 
-### 3.3. Giới hạn của API key
+### 3.3. Limitations of API keys
 
-Một key có thể:
+A key may:
 
-- Bị chia sẻ giữa nhiều worker, khiến không xác định được **ai** thực hiện một thao tác.
-- Có tuổi thọ dài và khó thu hồi nếu nằm trong nhiều bản deploy.
-- Bị lộ qua code, log, CI, ứng dụng mobile hoặc browser nếu lưu sai chỗ.
-- Không có sẵn khái niệm **ủy quyền người dùng**, trừ khi hệ thống xây thêm một lớp quyền riêng.
+- Be shared across multiple workers, obscuring **who** performed an operation.
+- Live too long and be difficult to revoke if deployed widely.
+- Leak through code, logs, CI, mobile apps, or browsers if stored improperly.
+- Lack built-in **user delegation**, unless the system builds a separate permission layer.
 
-Do đó, **không đặt API key bí mật của server trong JavaScript frontend, mobile app có thể trích xuất, URL, query string hoặc tài liệu công khai** rồi giả định nó sẽ được giữ kín. Với ứng dụng browser, cần thiết kế cơ chế xác thực người dùng và backend trung gian phù hợp, hoặc một cơ chế token được dành riêng cho client công khai.
+Therefore, **never embed a server secret API key in browser JavaScript, extractable mobile apps, URLs, query strings, or public docs** assuming it will stay hidden. Browser applications need proper user authentication and a backend intermediary, or a token mechanism designed for public clients.
 
-API key không mặc nhiên kém an toàn hơn mọi token. Nếu được bảo vệ tốt, khóa riêng từng ứng dụng, quyền tối thiểu, hạn dùng, rotation và giám sát, nó có thể là lựa chọn thực tế. Vấn đề là **mức cam kết và vòng đời quản lý**, không phải chỉ tên gọi.
+API keys are not inherently less secure than all tokens. If well protected, issued per application with least privilege, expiration, rotation, and monitoring, they can be a practical choice. What matters is **management discipline and lifecycle**, not just the name.
 
-### 3.4. API key không phải lúc nào cũng là authentication đầy đủ
+### 3.4. An API key is not always complete authentication
 
-Một nhà cung cấp có thể dùng API key **chỉ để nhận diện project/quota**, rồi yêu cầu thêm access token hoặc chữ ký request để xác thực thực sự. Trong trường hợp khác, bản thân key là credential chính. Client không được đoán chỉ từ từ “key”; hợp đồng cần ghi **key được dùng để xác thực, định danh quota hay cả hai**.
+A provider may use an API key **solely to identify a project/quota**, while also requiring an access token or request signature for actual authentication. In other cases, the key itself is the primary credential. Clients must not guess from the word "key"; the contract must state **whether the key is used for authentication, quota identification, or both**.
 
-## 4. Mật khẩu: chứng minh quyền kiểm soát tài khoản ở bước đăng nhập
+## 4. Passwords: proving account control at login
 
-### 4.1. Mật khẩu phục vụ việc gì?
+### 4.1. What do passwords serve?
 
-Một mật khẩu thường là **bí mật dùng để đăng nhập** vào tài khoản. Người dùng cung cấp mật khẩu tại bước xác thực, server kiểm tra rồi có thể tạo **phiên đăng nhập** hoặc cấp token cho các request sau. Mật khẩu không phải một mã định danh; nhiều người có thể vô tình dùng cùng một chuỗi mật khẩu, và một người có thể đổi mật khẩu mà không đổi danh tính tài khoản.
+A password is usually a **secret used to log into** an account. The user provides the password during authentication; the server checks it and can then create a **login session** or issue tokens for subsequent requests. A password is not an identifier; multiple people might accidentally pick the same password string, and someone can change their password without changing their account identity.
 
-Ví dụ tương tác khái niệm:
+Conceptual interaction example:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Ứng dụng đăng nhập
+    participant U as User
+    participant C as Login App
     participant I as Identity Provider
     participant R as Resource API
-    U->>C: Nhập thông tin đăng nhập
-    C->>I: Xác thực qua kênh bảo vệ
-    I->>I: Kiểm tra credential + chính sách
-    I-->>C: Phiên hoặc token phù hợp
-    C->>R: Gọi API với credential dành cho API
-    R-->>C: Kết quả theo quyền
+    U->>C: Enter login credentials
+    C->>I: Authenticate over protected channel
+    I->>I: Verify credentials + policy
+    I-->>C: Appropriate session or token
+    C->>R: Call API with API-specific credential
+    R-->>C: Result per permissions
 ```
 
-Sơ đồ chỉ mô tả **phân tách đăng nhập và gọi API**, không yêu cầu mọi ứng dụng dùng chính luồng trên. Với OAuth/OIDC, nên dùng các luồng được khuyến nghị cho loại client, ví dụ **Authorization Code với PKCE** cho ứng dụng công khai khi phù hợp, thay vì thiết kế API buộc bên thứ ba thu thập mật khẩu người dùng.
+This diagram illustrates **separating login from API calls**, not a requirement that every app follow this exact sequence. With OAuth/OIDC, recommended flows for the client type should be used—such as **Authorization Code with PKCE** for public clients where appropriate—rather than designing APIs that force third parties to collect user passwords.
 
-### 4.2. Không biến mật khẩu người dùng thành “API key dùng vĩnh viễn”
+### 4.2. Do not turn user passwords into "permanent API keys"
 
-Ví dụ có rủi ro:
+Risky example:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
 Host: orders.example.test
 X-Username: user@example.test
-X-Password: <mat-khau-nguoi-dung>
+X-Password: <user-password>
 ```
 
-Nếu gửi mật khẩu trên mọi request, nhiều thành phần hơn phải xử lý bí mật có giá trị cao. Khi mật khẩu đổi hoặc có thêm MFA, luồng tích hợp có thể hỏng. Hình thức header ở ví dụ không phải sơ đồ chuẩn; vấn đề chính là **thiết kế yêu cầu client bên thứ ba giữ mật khẩu gốc**.
+Sending passwords on every request exposes a high-value secret to more components. When the password changes or MFA is added, the integration breaks. The header format in the example is non-standard; the core issue is **a design that requires third-party clients to hold raw user passwords**.
 
-HTTP Basic authentication về mặt giao thức có thể mang cặp username/password trong `Authorization`; nội dung Basic chỉ được mã hóa Base64, **không phải mã hóa bảo mật**. Nếu dùng, phải bảo vệ bằng TLS và đánh giá nguy cơ, nhưng đối với tích hợp hiện đại cần ủy quyền/quyền hẹp thường ưu tiên cơ chế token hoặc workload credential thích hợp.
+HTTP Basic authentication can carry a username/password pair in `Authorization`; the Basic payload is only Base64-encoded, **not encrypted**. If used, it must be protected by TLS and risk-assessed, though modern integrations needing delegation or narrow scopes generally prefer token or appropriate workload credentials.
 
-### 4.3. Server lưu và kiểm tra mật khẩu thế nào?
+### 4.3. How should the server store and verify passwords?
 
-Server **không nên lưu mật khẩu ở dạng văn bản rõ** hoặc trong log. Thông thường, hệ thống xác thực lưu giá trị xác minh mật khẩu qua một hàm dẫn xuất khóa/hàm băm mật khẩu **có salt độc lập** và chi phí tính toán được cấu hình phù hợp, ví dụ **Argon2id**, hoặc các phương án chuyên dụng được chấp nhận tùy môi trường. Không dùng một phép hash nhanh đơn giản như SHA-256 không có cơ chế password hashing thích hợp để thay thế.
+Servers **must not store passwords in plaintext** or write them to logs. Typically, authentication systems store password verifiers using a **per-password salted** key derivation / password-hashing function with appropriately tuned computational cost, such as **Argon2id** or other accepted specialized algorithms depending on the environment. Never substitute a fast plain hash like SHA-256 without proper password hashing.
 
-Mật khẩu cũng cần các biện pháp hỗ trợ:
+Passwords also need supporting controls:
 
-- MFA/phương thức xác thực mạnh khi yêu cầu rủi ro cao.
-- Giới hạn thử đăng nhập và phát hiện tấn công dò mật khẩu.
-- Chính sách khôi phục/đặt lại an toàn và quản lý phiên.
-- Không để mật khẩu xuất hiện trong query string, log, analytics, crash report.
-- Không tự gửi mật khẩu người dùng sang nhiều dịch vụ downstream chỉ để “xác thực hộ”.
+- MFA / strong authentication when risk warrants it.
+- Rate limiting login attempts and detecting brute-force/stuffing attacks.
+- Secure recovery/reset policies and session management.
+- Keeping passwords out of query strings, logs, analytics, and crash reports.
+- Avoiding forwarding user passwords across downstream services just to "authenticate on their behalf."
 
-**Mã băm mật khẩu không phải access token.** Nó là dữ liệu kiểm chứng dành cho hệ thống xác thực; không đưa nó ra cho client để dùng thay mật khẩu.
+**A password hash is not an access token.** It is verification data for the authentication system; never expose it to clients for reuse in place of a password.
 
-## 5. Access token: credential truy cập tài nguyên theo quyền được cấp
+## 5. Access tokens: credentials for accessing resources within granted permissions
 
-### 5.1. Token có thể đại diện cho ai?
+### 5.1. Who can a token represent?
 
-Access token là credential được **authorization server** hoặc thành phần cấp quyền tương ứng phát hành cho client truy cập một API. Tùy luồng:
+An access token is a credential issued by an **authorization server** (or equivalent issuing component) allowing a client to access an API. Depending on the flow:
 
-- **Có người dùng:** người dùng đăng nhập/ủy quyền; token thể hiện quyền mà ứng dụng được cấp để truy cập tài nguyên thay mặt họ.
-- **Không có người dùng tương tác:** ứng dụng server–server có thể dùng luồng **OAuth 2.0 Client Credentials** để xin token cho chính ứng dụng, với quyền đã được cấu hình.
+- **With a user:** the user logs in/authorizes; the token represents the permissions granted to the application to access resources on their behalf.
+- **Without an interactive user:** a server-to-server application can use the **OAuth 2.0 Client Credentials** flow to obtain a token for itself with configured permissions.
 
-Trong cả hai trường hợp, **API tài nguyên** phải xác nhận token là hợp lệ **đối với chính API đó** và đánh giá quyền cụ thể. Token không tự cho phép gọi mọi hệ thống có chung nhà cấp token.
+In both cases, the **resource API** must verify that the token is valid **for that specific API** and evaluate granular permissions. A token does not automatically grant access to every system sharing the same token issuer.
 
-### 5.2. Request dùng bearer access token
+### 5.2. Request using a bearer access token
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -170,18 +170,18 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Với **bearer token**, người nào có token hợp lệ thường có thể sử dụng nó trong phạm vi hiệu lực của token mà không cần chứng minh thêm quyền sở hữu một khóa riêng. Vì vậy, bearer token **là bí mật** và cần được bảo vệ trên đường truyền, nơi lưu và log.
+With a **bearer token**, anyone holding a valid token can generally use it within its validity scope without proving possession of an additional private key. Hence, a bearer token **is a secret** and must be protected in transit, storage, and logs.
 
-Không đưa token vào query string như `?access_token=...`; URL dễ bị ghi vào log, lịch sử duyệt và các hệ thống trung gian. Không chuyển bearer token của API A tới API B chỉ vì hai API có hostname gần giống nhau. **Audience và phạm vi dự định sử dụng** phải được kiểm tra.
+Never place tokens in query strings like `?access_token=...`; URLs are readily logged in server logs, browsing history, and intermediaries. Never pass a bearer token meant for API A to API B just because both APIs have similar hostnames. **Intended audience and scope** must be verified.
 
-### 5.3. Token được kiểm tra như thế nào?
+### 5.3. How are tokens verified?
 
-Tùy định dạng và cách triển khai, API có thể:
+Depending on format and implementation, an API can:
 
-1. Xác thực token qua **introspection/tra cứu trạng thái** với hệ thống cấp token; hoặc
-2. Xác minh **chữ ký và claims** của token tự mô tả, ví dụ JWT, bằng thư viện và bộ khóa/thuật toán được tin cậy, theo hợp đồng bảo mật.
+1. Validate the token via **introspection / status lookup** with the issuing system; or
+2. Verify the **signature and claims** of a self-contained token, such as a JWT, using a trusted library, key set, and algorithm allowlist per the security contract.
 
-Một JWT minh họa khi đã giải mã phần payload có thể chứa:
+An illustrative decoded JWT payload might contain:
 
 ```json
 {
@@ -193,27 +193,27 @@ Một JWT minh họa khi đã giải mã phần payload có thể chứa:
 }
 ```
 
-Đây chỉ là **ví dụ về claims**, không phải một token JWT đầy đủ và không phải mẫu bắt buộc cho mọi access token. `exp` trong JWT là **NumericDate**, số giây tính từ mốc Unix; giá trị cụ thể được dùng để minh họa cấu trúc. Không dùng những giá trị mẫu làm credential thật.
+This is only an **example of claims**, not a complete JWT and not a mandatory template for every access token. `exp` in JWT is a **NumericDate**, seconds since the Unix epoch; specific numbers are for structural illustration. Never use sample values as real credentials.
 
-API cần áp dụng ít nhất những kiểm tra phù hợp với dạng token:
+APIs must apply checks appropriate to the token format:
 
-| Kiểm tra | Vì sao cần |
+| Check | Why it is needed |
 | --- | --- |
-| Chữ ký hoặc trạng thái tại hệ thống cấp | Không chấp nhận token giả/tự sửa |
-| `iss` (issuer) hoặc nguồn cấp tin cậy | Không chấp nhận token từ bên phát hành không được phép |
-| `aud` (audience) | Token cấp cho API khác không mặc định dùng được ở API hiện tại |
-| `exp` và các ràng buộc thời gian | Token hết hạn không được tiếp tục dùng theo chính sách |
-| Scope/quyền được cấp | `orders:read` không đồng nghĩa `orders:cancel` |
-| Danh tính chủ thể/client và chính sách tenant | Không dùng quyền của tenant này để đọc tenant khác |
-| Trạng thái thu hồi hoặc phiên bị vô hiệu | Cần cơ chế theo mô hình token; ký đúng chưa chắc còn được phép sử dụng |
+| Signature or status at the issuer | Reject forged or tampered tokens |
+| `iss` (issuer) or trusted source | Reject tokens from unauthorized issuers |
+| `aud` (audience) | Tokens issued for another API are not valid here |
+| `exp` and time constraints | Expired tokens must not continue to be accepted per policy |
+| Granted scopes/permissions | `orders:read` does not imply `orders:cancel` |
+| Subject/client identity and tenant policy | Prevent using one tenant's permissions to read another tenant's data |
+| Revocation or invalidated session state | Mechanism depends on token model; a valid signature does not guarantee continued authorization |
 
-**JWT không mặc nhiên được mã hóa.** Payload của JWT ký thông thường có thể được giải mã để đọc; chữ ký cung cấp khả năng xác minh tính toàn vẹn và nguồn phát hành, **không che nội dung khỏi người sở hữu token**. Không đưa bí mật hoặc dữ liệu cá nhân không cần thiết vào payload.
+**JWTs are not encrypted by default.** A standard signed JWT's payload can be decoded and read; signatures provide integrity and issuer verification, **not confidentiality from token holders**. Never put secrets or unnecessary personal data in the payload.
 
-**Access token cũng không bắt buộc là JWT.** Một chuỗi token *opaque* có thể được API xác nhận qua introspection. Không viết client dựa vào việc tách token theo dấu chấm, đọc payload hoặc đoán thuật toán.
+**Access tokens do not have to be JWTs.** An *opaque* token string can be verified by the API via introspection. Never write clients that assume splitting tokens by dots, reading payloads, or guessing algorithms will work.
 
-### 5.4. Scope không thay thế phân quyền trên từng đối tượng
+### 5.4. Scope does not replace per-object authorization
 
-Giả sử token có `scope = orders:read` nhưng ứng dụng chỉ được đọc đơn của `ACC-091`. Request:
+Suppose a token has `scope = orders:read` while the application may only read orders for `ACC-091`. Request:
 
 ```http
 GET /v1/orders/ORD-OTHER-TENANT HTTP/1.1
@@ -221,164 +221,164 @@ Host: orders.example.test
 Authorization: Bearer <access-token>
 ```
 
-API vẫn phải từ chối nếu đơn thuộc account khác. Quyền có thể được xác định từ **scope, vai trò, quan hệ chủ thể–tài nguyên và chính sách nghiệp vụ**. Token hợp lệ chỉ là một điều kiện, không phải bằng chứng tất cả đơn hàng đều được phép đọc.
+The API must still reject the request if the order belongs to another account. Permissions may derive from **scope, roles, subject–resource relationships, and business policies**. A valid token is only one condition, not proof that all orders are readable.
 
-### 5.5. Access token, refresh token và ID token khác nhau
+### 5.5. Access tokens, refresh tokens, and ID tokens differ
 
-| Loại token | Vai trò chính | Có nên dùng để gọi resource API? |
+| Token type | Primary role | Should it be used to call a resource API? |
 | --- | --- | --- |
-| **Access token** | Cấp khả năng truy cập API trong phạm vi được phép | Có, nếu token được cấp cho đúng API và đáp ứng chính sách |
-| **Refresh token** | Xin access token mới theo chính sách của nhà cấp | **Không** gửi cho resource API như access token |
-| **ID token** của OpenID Connect | Truyền thông tin về sự kiện xác thực và chủ thể tới client OIDC | **Không** dùng thay access token cho API chỉ vì token có chữ ký |
+| **Access token** | Grants API access within permitted scope | Yes, if issued for the target API and satisfies policy |
+| **Refresh token** | Obtains new access tokens per issuer policy | **Never** send to a resource API as an access token |
+| **OpenID Connect ID token** | Conveys authentication event and subject info to an OIDC client | **Never** use in place of an access token just because it is signed |
 
-Refresh token thường cần bảo vệ **nghiêm ngặt**, có thể có rotation hoặc ràng buộc client tùy hệ thống. Không phải mọi luồng OAuth đều cấp refresh token; đặc biệt **Client Credentials** thường không cần refresh token vì client có thể xin access token mới theo cơ chế của nó.
+Refresh tokens generally require **strict** protection and may use rotation or client binding depending on the system. Not every OAuth flow issues refresh tokens; in particular, **Client Credentials** typically do not need refresh tokens because the client can directly request a new access token.
 
-### 5.6. Bearer token và token bị ràng buộc người sở hữu
+### 5.6. Bearer tokens vs. sender-constrained tokens
 
-Bearer token có nguy cơ bị dùng lại nếu bị lấy cắp. Những mô hình như **mTLS-bound access token** hoặc **DPoP** có thể ràng buộc quyền sử dụng token với một khóa/chứng minh sở hữu khi hệ thống hỗ trợ đúng chuẩn, giảm khả năng dùng token riêng lẻ ở nơi khác.
+Bearer tokens carry the risk of reuse if stolen. Models like **mTLS-bound access tokens** or **DPoP** can bind token usage to a key/proof of possession when properly supported across the system, reducing the ability to reuse a standalone token elsewhere.
 
-Đây là **cơ chế bổ sung có điều kiện**, không tự hình thành chỉ vì API dùng HTTPS hoặc vì token là JWT. Cần kiểm tra toàn bộ chuỗi cấp token, gửi request và xác minh chứng minh sở hữu.
+These are **conditional additional mechanisms**, not automatically enabled simply by using HTTPS or JWTs. You must verify the entire chain of token issuance, request transmission, and proof-of-possession validation.
 
-## 6. Chứng thư: dữ liệu công khai, khóa riêng và mô hình tin cậy
+## 6. Certificates: public data, private keys, and trust models
 
-### 6.1. Một chứng thư số chứa gì?
+### 6.1. What does a digital certificate contain?
 
-Chứng thư X.509 thường chứa **khóa công khai**, danh tính/tên được liên kết với khóa, thông tin tổ chức cấp (*issuer*), số sê-ri, thời hạn hiệu lực và chữ ký của bên cấp. Nó giúp bên kiểm tra xác minh rằng **một khóa công khai được ràng buộc với danh tính theo chính sách tin cậy nhất định**.
+An X.509 certificate typically contains a **public key**, the identity/name bound to that key, **issuer** information, serial number, validity period, and the issuer's signature. It allows a verifier to validate that **a public key is bound to an identity under a specific trust policy**.
 
-Chứng thư **không chứa khóa riêng** tương ứng. Người/thiết bị sở hữu khóa riêng có thể chứng minh điều đó trong một giao thức như TLS thông qua thao tác mật mã. Đưa certificate công khai cho đối tác kiểm tra thường là bình thường; **đưa private key cho đối tác hoặc chép private key vào repository** là rủi ro rất lớn.
+A certificate **does not contain the corresponding private key**. The person/device holding the private key can prove possession in a protocol such as TLS via cryptographic operations. Sharing a public certificate with partners for verification is normal; **giving a private key to a partner or committing a private key to a repository** is a severe risk.
 
-| Thành phần | Bí mật? | Vai trò |
+| Component | Secret? | Role |
 | --- | --- | --- |
-| **Certificate** | Thông thường **không** | Công bố khóa công khai, tên/danh tính và chuỗi tin cậy |
-| **Public key** | Không | Kiểm tra chữ ký hoặc thao tác mật mã theo giao thức |
-| **Private key** | **Có** | Chứng minh sở hữu, ký hoặc tham gia giao thức |
-| **CA trust store** | Chứa dữ liệu tin cậy công khai | Quy định issuer/CA nào được chấp nhận |
-| **CA private key** | **Có, cực kỳ nhạy cảm** | Ký cấp chứng thư; khác với private key của từng server/client |
+| **Certificate** | Normally **no** | Publishes public key, name/identity, and trust chain |
+| **Public key** | No | Verifies signatures or performs protocol cryptography |
+| **Private key** | **Yes** | Proves possession, signs, or participates in handshakes |
+| **CA trust store** | Contains public trust data | Defines which issuers/CAs are accepted |
+| **CA private key** | **Yes, extremely sensitive** | Signs issued certificates; distinct from individual server/client private keys |
 
-### 6.2. HTTPS và chứng thư máy chủ
+### 6.2. HTTPS and server certificates
 
-Khi client gọi `https://api.example.test`, trong TLS handshake, client thường:
+When a client calls `https://api.example.test`, during the TLS handshake the client typically:
 
-1. Nhận chứng thư/chứng thư chuỗi do máy chủ trình bày.
-2. Kiểm tra đường tin cậy tới nguồn tin cậy được cấu hình, thời hạn và các ràng buộc quan trọng.
-3. Kiểm tra tên máy chủ dự định kết nối có phù hợp định danh trong certificate, thường trong **Subject Alternative Name (SAN)**.
-4. Xác minh quá trình TLS chứng minh bên kia có thể sử dụng khóa riêng tương ứng và đàm phán khóa phiên.
-5. Sau handshake thành công, gửi HTTP qua **kênh TLS được bảo vệ**.
+1. Receives the certificate / certificate chain presented by the server.
+2. Verifies the trust path to a configured trust anchor, validity period, and key constraints.
+3. Checks that the intended hostname matches an identity in the certificate, typically in **Subject Alternative Name (SAN)**.
+4. Verifies TLS steps proving the peer can use the matching private key and negotiates session keys.
+5. After a successful handshake, sends HTTP traffic over the **protected TLS channel**.
 
 ```mermaid
 sequenceDiagram
     participant C as API Consumer
     participant S as HTTPS Server
-    C->>S: Bắt đầu TLS handshake
-    S-->>C: Certificate + dữ liệu handshake
-    C->>C: Kiểm tra chain, hostname, hiệu lực/chính sách
-    C->>S: Trao đổi mật mã, xác nhận handshake
-    S-->>C: Hoàn tất TLS handshake
-    C->>S: HTTP request qua TLS
-    S-->>C: HTTP response qua TLS
+    C->>S: Initiate TLS handshake
+    S-->>C: Certificate + handshake data
+    C->>C: Verify chain, hostname, validity/policy
+    C->>S: Cryptographic exchange, confirm handshake
+    S-->>C: Complete TLS handshake
+    C->>S: HTTP request over TLS
+    S-->>C: HTTP response over TLS
 ```
 
-**HTTPS không tự xác thực ứng dụng gọi API.** Ở kết nối TLS thông thường, server trình bày certificate để client xác thực **máy chủ**; server vẫn có thể không biết consumer là ứng dụng nào nếu HTTP request thiếu credential. TLS bảo vệ dữ liệu **trên từng chặng TLS**; nếu gateway giải mã rồi gọi backend bằng một kết nối khác, cần xem cả chặng sau.
+**HTTPS does not automatically authenticate the calling application.** In standard TLS, the server presents a certificate so the client authenticates the **server**; the server still may not know which application is calling if the HTTP request lacks credentials. TLS protects data **per TLS hop**; if a gateway decrypts and calls a backend over a separate connection, the second hop must be protected as well.
 
-**Không tắt kiểm tra certificate hoặc hostname để “cho chạy được” ở production.** Bỏ qua kiểm tra làm suy yếu khả năng biết mình đang trao đổi với máy chủ đúng. Với hệ thống dùng CA nội bộ, phải cấu hình trust store/cơ chế tin cậy thích hợp, không mặc định vô hiệu hóa xác minh TLS.
+**Never disable certificate or hostname verification "just to make it work" in production.** Skipping verification undermines assurance that you are talking to the intended server. For systems using internal CAs, configure the appropriate trust store/trust mechanism rather than disabling TLS verification.
 
-### 6.3. Mutual TLS: hai phía chứng minh danh tính ở lớp kết nối
+### 6.3. Mutual TLS: both sides prove identity at the connection layer
 
-Với **mTLS (mutual TLS)**, ngoài việc client xác minh certificate của server, server cũng yêu cầu certificate của client và xác minh chứng minh sở hữu private key phía client. Điều này hữu ích cho **workload-to-workload** hoặc đối tác B2B có quản lý certificate.
+With **mTLS (mutual TLS)**, in addition to the client verifying the server certificate, the server requests a client certificate and verifies proof of private key possession from the client. This is useful for **workload-to-workload** communication or B2B partners managing certificates.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng đối tác
+    participant A as Partner App
     participant G as mTLS Gateway
     participant B as Backend API
-    A->>G: TLS handshake; kiểm tra certificate máy chủ
-    G->>A: Yêu cầu certificate client
-    A->>G: Certificate client + chứng minh khóa riêng
-    G->>G: Kiểm tra chain/chính sách, ánh xạ danh tính client
-    G->>B: Request + danh tính client đã xác minh qua kênh tin cậy
-    B->>B: Kiểm tra quyền trên tài nguyên
+    A->>G: TLS handshake; verify server certificate
+    G->>A: Request client certificate
+    A->>G: Client certificate + private key proof
+    G->>G: Verify chain/policy, map client identity
+    G->>B: Request + verified client identity over trusted channel
+    B->>B: Check resource permissions
     B-->>G: Response
-    G-->>A: Response qua TLS
+    G-->>A: Response over TLS
 ```
 
-Một certificate client **được tin cậy về danh tính không mặc định được quyền đọc mọi tài nguyên**. Phải ánh xạ certificate hoặc workload identity vào **principal**, policy và quyền cụ thể. Có thể vẫn yêu cầu access token nếu cần biểu diễn ủy quyền người dùng hoặc scope.
+A client certificate **trusted for identity is not automatically permitted to read every resource**. You must map the certificate or workload identity to a **principal**, policies, and specific permissions. An access token may still be required when user delegation or scopes must be represented.
 
-### 6.4. Ranh giới TLS termination tại gateway
+### 6.4. TLS termination boundaries at gateways
 
-Nếu gateway làm TLS termination:
+If a gateway performs TLS termination:
 
 ```text
-Ứng dụng --mTLS--> Gateway --TLS riêng--> Backend
-                         |
-                         +-- danh tính client đã xác minh
+App --mTLS--> Gateway --separate TLS--> Backend
+                  |
+                  +-- verified client identity
 ```
 
-Backend không tự nhìn thấy toàn bộ handshake đầu tiên. Nếu cần dùng danh tính đã xác minh từ gateway, phải có **trust boundary rõ**:
+The backend cannot directly observe the initial handshake. If it needs to use the identity verified by the gateway, a **clear trust boundary** is required:
 
-- Chỉ cho phép backend nhận request từ gateway/kênh được tin cậy.
-- Gateway phải loại bỏ/ghi đè header danh tính do client tự gửi.
-- Truyền identity/authorization context qua cơ chế có bảo vệ tính toàn vẹn.
-- Backend phải tiếp tục kiểm tra **quyền tài nguyên**, không tin certificate hợp lệ là đủ.
-- Nếu gateway và backend nằm ở miền tin cậy khác nhau, cần kiểm soát mã hóa và xác thực **chặng sau**.
+- Allow the backend to accept requests only from trusted gateways/channels.
+- The gateway must strip/overwrite client-supplied identity headers.
+- Propagate identity/authorization context via an integrity-protected mechanism.
+- The backend must continue enforcing **resource permissions**, never trusting a valid certificate alone.
+- If the gateway and backend sit in different trust zones, control encryption and authentication on the **downstream hop**.
 
-Không dùng một header `X-Client-Cert` do Internet client tự gán làm bằng chứng mTLS nếu hạ tầng không có cơ chế xác minh và chuyển tiếp đáng tin cậy.
+Never trust a raw `X-Client-Cert` header set by an Internet client as proof of mTLS unless infrastructure verifies and forwards it securely.
 
-### 6.5. Hạn sử dụng và thu hồi certificate
+### 6.5. Certificate expiration and revocation
 
-Certificate có `notBefore`/`notAfter`, nhưng **chưa hết hạn không tự bảo đảm vẫn được tin cậy**. Tùy chính sách có thể cần kiểm tra thu hồi bằng CRL/OCSP hoặc cơ chế quản lý tin cậy khác. Các môi trường có lựa chọn *fail-open/fail-closed* khi kiểm tra thu hồi không khả dụng; phải xác định theo mức rủi ro, không hứa rằng “có OCSP là lúc nào cũng thu hồi tức thời”.
+Certificates have `notBefore`/`notAfter`, yet **not being expired does not guarantee continued trust**. Depending on policy, revocation checks via CRL/OCSP or other trust management mechanisms may be necessary. Environments choose between *fail-open/fail-closed* when revocation checks are unavailable; decide based on risk, and never promise "having OCSP means instant revocation at all times."
 
-Vận hành certificate cần kế hoạch **cấp phát, phân phối private key, gia hạn trước hạn, thay khóa, ngừng tin cậy khóa cũ và ứng phó lộ khóa**. Với mTLS, hai hệ thống còn phải thống nhất CA được tin, danh tính trong certificate và thời gian chuyển đổi khi thay certificate.
+Operating certificates requires planning for **issuance, private key distribution, pre-expiry renewal, key rollover, distrusting old keys, and leak response**. With mTLS, both systems must also agree on trusted CAs, certificate identities, and transition windows during replacement.
 
-## 7. So sánh luồng xác thực trong kiến trúc tích hợp
+## 7. Comparing authentication flows in integration architectures
 
-### 7.1. Kết nối server–server dùng API key
+### 7.1. Server-to-server connection using an API key
 
 ```text
 Partner Server
   -- HTTPS + API key -->
-API Gateway [xác thực key, quota]
-  --> Business API [kiểm tra quyền trên đơn và kiện]
+API Gateway [verifies key, quota]
+  --> Business API [checks permissions on orders and shipments]
 ```
 
-**Phù hợp khi:** số consumer được quản lý rõ, yêu cầu đơn giản, nhà cung cấp chủ động cấp/revoke key và phân quyền theo key. Cần bảo vệ key, có kế hoạch rotation, không dùng một key chung cho mọi đối tác.
+**Suitable when:** consumers are cleanly managed, requirements are straightforward, and the provider actively issues/revokes keys and scopes per key. Keys must be protected, rotated, and never shared across partners.
 
-### 7.2. Người dùng đăng nhập và ứng dụng gọi API bằng access token
+### 7.2. User logs in and app calls API using an access token
 
 ```text
-Người dùng -- đăng nhập --> Hệ thống xác thực/ủy quyền
-Ứng dụng <-- access token --
-Ứng dụng -- HTTPS + Bearer access token --> Resource API
-Resource API: kiểm tra token, scope, tenant và quyền tài nguyên
+User -- login --> Auth / Authorization System
+App <-- access token --
+App -- HTTPS + Bearer access token --> Resource API
+Resource API: verifies token, scope, tenant, and resource permissions
 ```
 
-**Phù hợp khi:** người dùng hoặc ứng dụng cần quyền khác nhau, cần giới hạn thời gian, audience hoặc các chính sách ủy quyền. Với một client công khai như SPA/mobile, cần luồng OAuth được thiết kế cho client công khai, bảo vệ token/phiên phù hợp, không nhúng client secret không thể giữ bí mật.
+**Suitable when:** users or applications require distinct permissions, time limits, audiences, or delegation policies. For public clients such as SPAs/mobile apps, use OAuth flows designed for public clients, protect tokens/sessions appropriately, and avoid embedding unprotectable client secrets.
 
-### 7.3. Hai workload xác thực nhau bằng mTLS
+### 7.3. Two workloads authenticate each other via mTLS
 
 ```text
 Partner Workload [private key + client cert]
      == mTLS ==
-Gateway [kiểm tra cert client, ánh xạ workload]
-     -- TLS và context tin cậy -->
-Resource API [phân quyền nghiệp vụ]
+Gateway [verifies client cert, maps workload]
+     -- TLS and trusted context -->
+Resource API [business authorization]
 ```
 
-**Phù hợp khi:** có hệ thống quản lý vòng đời certificate, yêu cầu xác thực hai đầu kết nối mạnh, kiểm soát mạng và cấu hình trust tốt. mTLS có thể dùng **cùng access token** khi cần ủy quyền theo scope, user hoặc ràng buộc token vào certificate.
+**Suitable when:** certificate lifecycle management exists, strong mutual connection authentication is desired, and network/trust controls are solid. mTLS can be combined **with access tokens** when scope/user delegation or certificate-bound tokens are needed.
 
-### 7.4. Một request có thể cần nhiều chứng cứ
+### 7.4. A single request may require multiple proofs
 
-Ví dụ API tài chính yêu cầu:
+For example, a financial API might require:
 
-- HTTPS/mTLS xác thực máy khách ở lớp kết nối.
-- Access token có `aud = payments-api` và `scope = payments:create` để thể hiện quyền được cấp.
-- Quyền nghiệp vụ trên `accountId` và kiểm tra số tiền/hạn mức khi thực hiện.
-- `Idempotency-Key` để chống lặp tác dụng phụ khi thử lại request.
+- HTTPS/mTLS authenticating the client at the connection layer.
+- An access token with `aud = payments-api` and `scope = payments:create` representing granted permission.
+- Business authorization on `accountId` plus amount/limit checks during execution.
+- `Idempotency-Key` to prevent duplicate side effects on retries.
 
-**`Idempotency-Key` không phải credential xác thực.** Nó liên kết các lần thử với **cùng một ý định**, không chứng minh danh tính. Tương tự, `X-Request-Id` dùng truy vết, không cấp quyền.
+**`Idempotency-Key` is not an authentication credential.** It links retries of **the same intent**; it does not prove identity. Similarly, `X-Request-Id` supports tracing, not authorization.
 
-## 8. Các ranh giới tin cậy cần thiết trong mỗi request
+## 8. Trust boundaries required in every request
 
-Xem request tạo kiện giao:
+Consider a shipment creation request:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -395,90 +395,90 @@ Idempotency-Key: create-SHP-9027
 }
 ```
 
-Dù token hợp lệ, server cần phân biệt các bước:
+Even with a valid token, the server must distinguish these steps:
 
-| Bước | Câu hỏi | Nếu thất bại |
+| Step | Question | If it fails |
 | --- | --- | --- |
-| Xác thực kênh | Đã thiết lập kết nối TLS tới peer phù hợp chưa? | Lỗi handshake/kết nối, có thể **không** có HTTP response |
-| Nhận credential | Có token/key/certificate theo hợp đồng không? | `401` hoặc lỗi xác thực phù hợp |
-| Xác minh credential | Token/key còn hợp lệ, issuer/audience đúng, certificate được tin cậy? | Từ chối credential |
-| Quyền thao tác | Principal có quyền `shipments:create` không? | Thường `403` khi đã xác thực nhưng không đủ quyền |
-| Quyền đối tượng | Caller có quyền tạo kiện cho đơn `ORD-5831` và carrier `CAR-17` không? | `403` hoặc `404` che giấu theo chính sách |
-| Hợp lệ dữ liệu | `packages` đúng schema, đủ điều kiện nghiệp vụ không? | `400`/`422` hoặc `409` tùy nguyên nhân |
-| Tránh lặp tác dụng phụ | Request retry có trùng ý định đã ghi không? | Trả lại/đối chiếu kết quả theo hợp đồng idempotency |
+| Channel authentication | Has TLS been established with the right peer? | Handshake/connection error, possibly **no** HTTP response |
+| Credential extraction | Is a token/key/certificate present per contract? | `401` or appropriate auth error |
+| Credential verification | Is token/key valid, right issuer/audience, trusted certificate? | Reject credential |
+| Action permission | Does the principal have `shipments:create`? | Typically `403` when authenticated yet unauthorized |
+| Object permission | Is caller allowed to create shipments for `ORD-5831` and `CAR-17`? | `403` or `404` hidden per policy |
+| Data validation | Does `packages` match schema and business preconditions? | `400`/`422` or `409` depending on cause |
+| Duplicate side-effect prevention | Does a retry match a previously recorded intent? | Return/reconcile outcome per idempotency contract |
 
-**Không chọn cơ chế credential thay cho việc kiểm tra object-level authorization** (BOLA/IDOR). Một token có scope đúng hoặc certificate có subject đáng tin vẫn không chứng minh `orderId` trong body thuộc quyền của người gọi.
+**Never choose a credential mechanism in place of object-level authorization checks** (BOLA/IDOR). A token with the right scope or a certificate with a trusted subject still does not prove that `orderId` in the body belongs to the caller.
 
-## 9. Vòng đời của bí mật: từ phát hành tới thu hồi
+## 9. Lifecycle of secrets: from issuance to revocation
 
-### 9.1. Những thứ nào thật sự phải giữ bí mật?
+### 9.1. Which items truly must be kept secret?
 
-| Dữ liệu | Cần bảo vệ như secret? | Ghi chú |
+| Data | Must protect like a secret? | Notes |
 | --- | --- | --- |
-| API key dạng bearer secret | **Có** | Ai sở hữu thường có thể dùng để gọi API |
-| Mật khẩu hoặc recovery secret | **Có** | Không đưa vào log, không lưu plaintext |
-| Bearer access token | **Có** | Hạn ngắn không loại bỏ nguy cơ bị lấy cắp |
-| Refresh token | **Có, nghiêm ngặt** | Có thể cho phép tiếp tục xin token mới |
-| TLS certificate công khai | Thông thường **không** | Có thể chia sẻ để kiểm tra; không cần giấu public key |
-| TLS private key / mTLS client private key | **Có** | Không xuất vào log hoặc repository; dùng kho khóa bảo vệ |
-| Khóa ký token của authorization server | **Có, cực kỳ nhạy cảm** nếu là private/symmetric key | Lộ khóa có thể ảnh hưởng nhiều token, không chỉ một request |
-| Public key/JWKS để kiểm chữ ký | Thông thường **không** | Việc công bố khóa công khai có thể là một phần cơ chế xác minh |
+| Bearer-style API key | **Yes** | Anyone holding it can generally call the API |
+| Password or recovery secret | **Yes** | Never log, never store in plaintext |
+| Bearer access token | **Yes** | Short lifetimes do not eliminate theft risk |
+| Refresh token | **Yes, strictly** | May allow obtaining new access tokens |
+| Public TLS certificate | Normally **no** | Can be shared for verification; no need to hide public keys |
+| TLS private key / mTLS client private key | **Yes** | Never print to logs or commit to repos; use protected key stores |
+| Authorization server token signing key | **Yes, extremely sensitive** if private/symmetric | Key leak can compromise many tokens, not just one request |
+| Public key/JWKS for signature verification | Normally **no** | Publishing public keys can be part of verification |
 
-Vì vậy, câu “hãy giấu certificate bằng mọi giá” dễ làm phân tán trọng tâm. **Cần bảo vệ private key và đường tin cậy**, chứ không nhầm certificate với mật khẩu.
+Hence, "hide certificates at all costs" misdirects focus. **Protect private keys and trust paths**, rather than mistaking public certificates for passwords.
 
-### 9.2. Cấp riêng, dùng quyền tối thiểu, có hạn và dễ thay thế
+### 9.2. Dedicated issuance, least privilege, expiry, and easy replacement
 
-Một quy trình quản lý secret vững nên gồm:
+A solid secret-management process should include:
 
-1. **Cấp riêng từng ứng dụng/đối tác/môi trường** nếu có thể; tránh dùng một credential chung cho production, staging và tất cả consumer.
-2. **Giới hạn quyền** theo API, hành động và dữ liệu cần thiết; không mặc định cấp quyền quản trị.
-3. **Lưu trong secret manager hoặc kho khóa thích hợp**, chỉ cho runtime cần thiết truy cập; không nhúng vào source code, file cấu hình được commit, hình ảnh container hay log.
-4. **Truyền qua kênh bảo vệ** và header theo hợp đồng; không gửi bí mật qua URL/query hoặc email/chat công khai.
-5. **Đặt thời hạn/rotation** và cách cấp token/certificate mới trước khi cái cũ hết hiệu lực.
-6. **Giám sát sử dụng**: bất thường về nguồn gọi, scope, tốc độ, địa điểm hoặc thay đổi hành vi; log đủ để điều tra nhưng không log nguyên secret.
-7. **Thu hồi nhanh khi sự cố** và có cách kiểm chứng credential cũ không còn được chấp nhận.
-8. **Xóa khỏi nơi không cần thiết** (máy phát triển, cache, hệ thống CI cũ), song song xử lý retention theo nghĩa vụ vận hành.
+1. **Issue per application/partner/environment** whenever possible; avoid sharing one credential across production, staging, and all consumers.
+2. **Restrict permissions** to necessary APIs, actions, and data; never grant admin permissions by default.
+3. **Store in a secret manager or proper key store**, granting access only to required runtimes; never embed in source code, committed config files, container images, or logs.
+4. **Transmit over protected channels** and contracted headers; never send secrets in URLs/queries or public emails/chats.
+5. **Enforce lifetimes/rotation** and a way to provision new tokens/certificates before old ones expire.
+6. **Monitor usage**: anomalies in caller source, scope, rate, location, or behavior; log enough to investigate without logging raw secrets.
+7. **Revoke rapidly on incidents** and verify old credentials are no longer accepted.
+8. **Remove from unnecessary locations** (developer machines, caches, old CI systems) while managing retention per operational obligations.
 
-### 9.3. Rotation không nên làm ngắt tích hợp
+### 9.3. Rotation should not break integrations
 
-Với API key, một cơ chế thực tế là **cho hai key hoạt động tạm thời**:
+For API keys, a practical approach is **allowing two keys to be active temporarily**:
 
 ```mermaid
 flowchart LR
-    A["Cấp key mới"] --> B["Phân phối vào secret manager"]
-    B --> C["Chuyển dần worker sang key mới"]
-    C --> D["Xác nhận lưu lượng key mới hoạt động"]
-    D --> E["Thu hồi key cũ"]
-    E --> F["Kiểm tra key cũ bị từ chối"]
+    A["Issue new key"] --> B["Distribute to secret manager"]
+    B --> C["Gradually switch workers to new key"]
+    C --> D["Confirm traffic works with new key"]
+    D --> E["Revoke old key"]
+    E --> F["Verify old key is rejected"]
 ```
 
-Thời gian chồng lấp phải được giới hạn; nếu key cũ **đã bị lộ**, có thể cần thu hồi ngay chứ không chờ chuyển dần. Với certificate, thay khóa và gia hạn cần quản lý trust chain và cấu hình hai bên. Với token, client có thể xin token mới trước khi token cũ hết hạn; một refresh token bị lộ cần cơ chế phát hiện và thu hồi thích hợp.
+Overlap periods must be bounded; if the old key is **already compromised**, immediate revocation may be needed instead of waiting for a gradual transition. For certificates, key rollover and renewal require managing trust chains and dual-side configs. For tokens, clients can fetch a new token before the old one expires; a compromised refresh token needs proper detection and revocation mechanisms.
 
-**Không đưa credential thật vào nội dung bài học, mã ví dụ, kiểm thử hay commit.** Những ví dụ ở đây dùng placeholder như `<access-token>`; chúng không phải key có thể sử dụng.
+**Never put real credentials into lesson content, example code, tests, or commits.** Examples here use placeholders like `<access-token>`; they are not usable keys.
 
-### 9.4. Lưu API key phía server và password hash có khác nhau
+### 9.4. Server-side API key storage differs from password hashing
 
-Với API key được tạo ngẫu nhiên đủ entropy, nhà cung cấp có thể lưu **bản băm/giá trị xác minh** phía server để tránh lưu key gốc, có thể kết hợp mã định danh key công khai giúp tra cứu bản ghi. Cơ chế phụ thuộc cách lookup và chính sách triển khai. Vì API key thường được sinh ngẫu nhiên, mục tiêu xử lý khác mật khẩu do con người đặt; không áp dụng máy móc một cách lưu cho cả hai.
+For randomly generated API keys with sufficient entropy, providers can store a **one-way hash/verifier** server-side to avoid storing raw keys, optionally paired with a public key ID for lookup. The mechanism depends on lookup design and deployment policy. Because API keys are randomly generated, storage goals differ from human-chosen passwords; do not mechanically apply the same storage approach to both.
 
-Đối với mật khẩu con người, cần password hashing có salt và chi phí phù hợp; đối với private key TLS, không thể thay private key bằng một hash rồi vẫn thực hiện được TLS handshake — private key cần được **sử dụng an toàn** trong HSM, KMS hoặc kho khóa thích hợp.
+For human passwords, use salted password hashing with appropriate cost; for TLS private keys, you cannot replace a private key with a hash and still run a TLS handshake—private keys must be **used securely** inside an HSM, KMS, or suitable key store.
 
-## 10. HTTP errors: phân biệt thiếu credential, sai quyền và lỗi khác
+## 10. HTTP errors: distinguishing missing credentials, insufficient permissions, and other errors
 
-Khi API được bảo vệ bằng một authentication scheme, response cần phù hợp với lớp thất bại:
+When an API is protected by an authentication scheme, responses should match the failure category:
 
-| Hiện tượng | Mã/ứng xử thường gặp | Điều cần hiểu |
+| Symptom | Common code/behavior | What to understand |
 | --- | --- | --- |
-| Thiếu hoặc không hợp lệ credential HTTP | `401 Unauthorized`, với `WWW-Authenticate` phù hợp | Client cần có hoặc sửa cách xác thực |
-| Token hết hạn | Thường `401` với thông tin challenge phù hợp | Xin token mới theo luồng cấp quyền; không lặp vô hạn token cũ |
-| Credential hợp lệ nhưng thiếu quyền endpoint | `403 Forbidden` | Không tự giải quyết bằng retry y nguyên |
-| Không có quyền thấy một đối tượng | `403` hoặc `404 Not Found` theo chính sách che giấu | Không suy từ `404` rằng đối tượng chưa từng tồn tại |
-| TLS client certificate không được chấp nhận | Có thể thất bại ở TLS handshake **trước HTTP** | Không mặc định sẽ có `401` và JSON body |
-| Body sai schema | `400` hoặc `422` theo hợp đồng | Không phải “token hết hạn” |
-| Xung đột trạng thái tài nguyên | `409 Conflict` hoặc mã phù hợp | Cần xử lý điều kiện nghiệp vụ |
-| Vượt quota theo key/token | `429 Too Many Requests` | Điều tiết gọi và cân nhắc `Retry-After` |
-| API phụ thuộc tạm không khả dụng | `503 Service Unavailable` hoặc lỗi hạ tầng phù hợp | Không nhầm với xác thực; retry cần xét an toàn thao tác |
+| Missing or invalid HTTP credential | `401 Unauthorized`, with appropriate `WWW-Authenticate` | Client needs to provide or fix authentication |
+| Expired token | Typically `401` with appropriate challenge info | Obtain a new token via authorized flow; do not loop endlessly with the old token |
+| Valid credential lacking endpoint permission | `403 Forbidden` | Not solved by retrying the exact same request |
+| Lacks permission to see a specific object | `403` or `404 Not Found` per hiding policy | Do not infer from `404` that the object never existed |
+| TLS client certificate rejected | May fail at TLS handshake **before HTTP** | Do not assume a `401` and JSON body will always arrive |
+| Body fails schema validation | `400` or `422` per contract | Not an "expired token" |
+| Resource state conflict | `409 Conflict` or appropriate code | Business precondition handling needed |
+| Exceeded key/token quota | `429 Too Many Requests` | Throttle calls and check `Retry-After` |
+| Dependent API temporarily unavailable | `503 Service Unavailable` or appropriate infrastructure error | Do not confuse with auth; retries must consider operation safety |
 
-### 10.1. Ví dụ Bearer challenge
+### 10.1. Bearer challenge example
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -488,140 +488,140 @@ Content-Type: application/json
 {
   "error": {
     "code": "INVALID_ACCESS_TOKEN",
-    "message": "Credential truy cập không hợp lệ"
+    "message": "Invalid access credential"
   }
 }
 ```
 
-`WWW-Authenticate` là cơ chế HTTP để thông báo authentication challenge; với bearer token có quy ước tham số riêng. Một phản hồi `401` theo HTTP cần có challenge thích hợp với tài nguyên được yêu cầu. **Không tiết lộ token nguyên văn, private key, password hoặc chi tiết nhạy cảm** trong response để “giúp debug”.
+`WWW-Authenticate` is the HTTP mechanism for advertising authentication challenges; bearer tokens have specific parameter conventions. An HTTP `401` response should carry a challenge appropriate for the requested resource. **Never leak raw tokens, private keys, passwords, or sensitive internals** in responses "to help debugging."
 
-Nếu token có xác thực hợp lệ nhưng thiếu scope, một resource server theo Bearer scheme có thể trả `403` với thông tin `insufficient_scope` phù hợp, thay vì giả đó là lỗi JSON schema. Hợp đồng nên giữ sự nhất quán giữa status, header và body.
+If a token authenticates validly yet lacks a required scope, a resource server using the Bearer scheme can return `403` with appropriate `insufficient_scope` info, rather than pretending it is a JSON schema error. Contracts should maintain consistency across status codes, headers, and bodies.
 
-### 10.2. Refresh và retry không được tạo vòng lặp đăng nhập
+### 10.2. Refresh and retry must not create login loops
 
-Khi `401` do access token hết hạn, client có thể dùng cơ chế **xin token mới được hỗ trợ** rồi thử lại request nếu hợp đồng cho phép. Nhưng cần giới hạn số vòng refresh/retry, tránh nhiều worker đồng loạt xin token mới và tránh vòng lặp vô hạn khi token mới vẫn bị từ chối.
+When encountering `401` due to an expired access token, the client can use a **supported token-refresh mechanism** and retry the request if permitted by the contract. However, you must bound refresh/retry attempts, prevent multiple workers from thundering-herding token requests simultaneously, and avoid infinite loops when new tokens keep getting rejected.
 
-Với request ghi như `POST /payments`, nếu response bị mất hoặc gateway trả `5xx`, việc tự gửi lại với token mới có thể **tạo tác dụng phụ trùng**; phải xét idempotency và đối chiếu trạng thái. **Cách xác thực và an toàn khi retry là hai vấn đề khác nhau.**
+For write requests like `POST /payments`, if the response is lost or a gateway returns `5xx`, automatically retrying with a new token can **cause duplicate side effects**; idempotency and state reconciliation must be considered. **Authentication handling and retry safety are two separate concerns.**
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “API key, mật khẩu và access token đều là chuỗi nên thay nhau được.” | Hình dạng chuỗi không nói lên **issuer, phạm vi sử dụng, vòng đời và quyền**. |
-| “Có API key là biết người dùng nào nhấn nút.” | Key thường xác định ứng dụng; danh tính/audit người dùng cần cơ chế riêng. |
-| “API key không thể giới hạn quyền.” | Nhiều nhà cung cấp gắn quyền cho key; chỉ không được **mặc định** key có quyền hoặc scope chuẩn. |
-| “Mật khẩu là credential tốt nhất để gửi mỗi request.” | Gửi mật khẩu gốc rộng rãi làm tăng bề mặt lộ bí mật và cản trở ủy quyền hẹp. |
-| “JWT luôn được mã hóa.” | JWT có chữ ký thường chỉ được **mã hóa trình bày Base64URL** ở phần payload; nội dung có thể đọc được. |
-| “Mọi access token đều là JWT.” | Token có thể **opaque**; resource API xác minh theo cơ chế được công bố. |
-| “Có `scope: orders:read` là đọc được đơn của bất kỳ tenant nào.” | Còn phải kiểm tra **quyền trên từng đối tượng**. |
-| “Refresh token và ID token dùng thay access token.” | Chúng có mục đích khác; không gửi cho resource API tùy tiện. |
-| “Certificate là secret nên phải giấu cả public certificate.” | Certificate thường công khai; **private key** mới là bí mật then chốt. |
-| “HTTPS xác thực luôn cả client.” | TLS thường xác thực **server**; mTLS hoặc credential khác mới xác thực client theo thiết kế. |
-| “mTLS thay thế hoàn toàn phân quyền nghiệp vụ.” | mTLS chứng minh danh tính peer, không cấp quyền trên mọi đơn/kiện. |
-| “Token hợp lệ nghĩa là API nào cũng chấp nhận.” | Phải kiểm tra audience, issuer, scope và policy của API đích. |
-| “Để chạy được thì tắt kiểm tra certificate ở môi trường thật.” | Bỏ kiểm tra hostname/chain tạo nguy cơ kết nối sai peer và lộ bí mật. |
-| “Mã `401` luôn là sai mật khẩu.” | Có thể thiếu/không hợp lệ access token hoặc một authentication scheme khác. |
-| “Có idempotency key thì đã xác thực client.” | Idempotency key chống xử lý trùng ý định; **không chứng minh danh tính**. |
+| "API keys, passwords, and access tokens are all strings so they are interchangeable." | String shape reveals nothing about **issuer, usage scope, lifecycle, or permissions**. |
+| "Having an API key identifies which user clicked the button." | Keys typically identify the application; per-user identity/auditing needs its own mechanism. |
+| "API keys cannot restrict permissions." | Many providers attach permissions to keys; just never **assume** keys have standard scopes or permissions. |
+| "Passwords are the best credential to send on every request." | Broadly sending raw passwords expands secret exposure and hinders narrow delegation. |
+| "JWTs are always encrypted." | Signed JWTs normally only **Base64URL-encode** the payload; contents remain readable. |
+| "All access tokens are JWTs." | Tokens can be **opaque**; resource APIs verify them via the published mechanism. |
+| "Having `scope: orders:read` allows reading orders of any tenant." | Must still check **per-object permissions**. |
+| "Refresh tokens and ID tokens can replace access tokens." | They serve different purposes; never send them arbitrarily to resource APIs. |
+| "Certificates are secrets so even public certificates must be hidden." | Certificates are normally public; **private keys** are the critical secrets. |
+| "HTTPS also authenticates the client." | Standard TLS authenticates the **server**; mTLS or other credentials authenticate the client by design. |
+| "mTLS completely replaces business authorization." | mTLS proves peer identity, not permission on every order or shipment. |
+| "A valid token means every API accepts it." | Must check audience, issuer, scope, and policy of the target API. |
+| "Disable certificate checks in production to get things running." | Skipping hostname/chain verification risks connecting to the wrong peer and leaking secrets. |
+| "`401` always means wrong password." | Could be a missing/invalid access token or another authentication scheme. |
+| "Having an idempotency key authenticates the client." | Idempotency keys prevent duplicate intent processing; they **do not prove identity**. |
 
-## 12. Ma trận kiểm thử hợp đồng danh tính và credential
+## 12. Identity and credential contract test matrix
 
-| Mã test | Điều kiện | Kỳ vọng |
+| Test ID | Condition | Expectation |
 | --- | --- | --- |
-| K01 | API key còn hoạt động và đúng ứng dụng | Gateway/identity layer xác định đúng principal ứng dụng |
-| K02 | API key bị thu hồi | Request bị từ chối theo hợp đồng; không thực thi nghiệp vụ |
-| K03 | API key của Partner A dùng vào tài nguyên Partner B | Bị từ chối ở cấp object/tenant, dù key đúng |
-| K04 | Gửi API key trong query thay vì header được yêu cầu | Không mặc nhiên chấp nhận; không làm lộ key trong redirect/log |
-| K05 | Key được luân chuyển, key mới đang hoạt động | Worker chuyển sang key mới thành công, key cũ bị thu hồi đúng hạn |
-| P01 | Mật khẩu sai khi đăng nhập | Không tạo phiên xác thực, không lộ thông tin credential |
-| P02 | Quá nhiều lần nhập mật khẩu sai | Hệ thống áp dụng bảo vệ dò đoán theo chính sách |
-| T01 | Access token hợp lệ với đúng `aud` và scope | Có thể tiếp tục đến bước kiểm tra quyền tài nguyên |
-| T02 | Access token hết hạn | `401` hoặc challenge phù hợp; không nhận token cũ |
-| T03 | Token có chữ ký hợp lệ nhưng `aud` sai | Bị từ chối, không chấp nhận token của API khác |
-| T04 | Token thiếu scope cần thiết | `403`/`insufficient_scope` theo cơ chế và hợp đồng |
-| T05 | Token có `orders:read` nhưng đơn thuộc tenant khác | Từ chối theo quyền đối tượng |
-| T06 | Client gửi ID token thay cho access token | Không chấp nhận như access token chỉ vì chữ ký hợp lệ |
-| T07 | Refresh token bị dùng làm Bearer resource request | Từ chối theo thiết kế, không dùng refresh token sai nơi |
-| T08 | Token JWT có payload bị sửa nhưng chữ ký không còn hợp lệ | Bị từ chối |
-| C01 | Certificate server hợp lệ và tên host khớp | TLS handshake thành công theo policy |
-| C02 | Certificate server không khớp hostname | TLS client từ chối, không bỏ xác minh |
-| C03 | Certificate hết hạn hoặc CA không được tin | TLS handshake bị từ chối theo chính sách |
-| C04 | mTLS client có certificate nhưng không chứng minh khóa riêng | Không được xác thực thành công |
-| C05 | mTLS certificate xác thực được nhưng không có quyền API | Request bị từ chối ở tầng phân quyền |
-| C06 | Backend nhận header identity tự gán từ Internet client | Không tin header giả mạo; gateway phải xác minh/ghi đè |
-| S01 | Secret xuất hiện trong application log | Kiểm thử phát hiện/redaction, không phát tán secret |
-| S02 | Retry lệnh ghi sau mất response | Không tạo tác dụng phụ trùng nếu hợp đồng idempotency yêu cầu |
-| S03 | Thiếu credential khi API yêu cầu auth | Có phản hồi/challenge phù hợp, không xử lý dữ liệu riêng |
+| K01 | Active API key for the right application | Gateway/identity layer resolves the exact app principal |
+| K02 | Revoked API key | Request rejected per contract; business logic not executed |
+| K03 | Partner A's API key used on Partner B's resource | Rejected at object/tenant level, despite valid key |
+| K04 | API key sent in query string instead of required header | Not accepted by default; key not leaked in redirects/logs |
+| K05 | Key rotated, new key active | Workers switch to new key cleanly, old key revoked on schedule |
+| P01 | Wrong password during login | No authenticated session created, no credential details leaked |
+| P02 | Too many failed password attempts | System applies brute-force protections per policy |
+| T01 | Valid access token with matching `aud` and scope | Proceeds to resource permission checks |
+| T02 | Expired access token | `401` or appropriate challenge; old token rejected |
+| T03 | Validly signed token with wrong `aud` | Rejected; tokens for other APIs not accepted |
+| T04 | Token missing required scope | `403`/`insufficient_scope` per mechanism and contract |
+| T05 | Token has `orders:read` but order belongs to another tenant | Rejected per object-level permissions |
+| T06 | Client sends ID token instead of access token | Rejected as an access token even if signature is valid |
+| T07 | Refresh token sent as Bearer on resource request | Rejected by design; refresh tokens misused here fail |
+| T08 | JWT with tampered payload whose signature is no longer valid | Rejected |
+| C01 | Valid server certificate matching hostname | TLS handshake succeeds per policy |
+| C02 | Server certificate does not match hostname | TLS client rejects without disabling verification |
+| C03 | Expired certificate or untrusted CA | TLS handshake rejected per policy |
+| C04 | mTLS client presents certificate without proving private key | Authentication fails |
+| C05 | mTLS certificate authenticates, yet lacks API permissions | Request denied at authorization layer |
+| C06 | Backend receives self-declared identity header from Internet client | Spoofed header ignored; gateway must verify/overwrite |
+| S01 | Secret appears in application logs | Detection/redaction tests catch it; no secret leaked |
+| S02 | Retrying write after lost response | No duplicate side effects when idempotency contract requires |
+| S03 | Missing credentials on auth-protected API | Appropriate response/challenge; private data not processed |
 
-**Chuẩn bị test đúng ranh giới:** tình huống lỗi TLS handshake có thể **không tạo HTTP response**. Đừng viết contract test cứng “mTLS sai phải trả HTTP `401`” nếu kết nối bị đóng ngay trong handshake. Tương tự, test `403` cần một principal **đã xác thực hợp lệ** nhưng thiếu quyền, không chỉ token bị sửa.
+**Write tests at the right boundary:** TLS handshake failures may **produce no HTTP response**. Do not write a rigid contract test saying "bad mTLS must return HTTP `401`" if the connection drops during the handshake. Likewise, a `403` test requires a **validly authenticated** principal lacking permissions, not merely a tampered token.
 
-## 13. Bài tập tình huống: chọn cơ chế cho ba kịch bản
+## 13. Case-study exercises: choosing mechanisms for three scenarios
 
-### 13.1. Kịch bản A: đối tác vận chuyển đồng bộ kiện hàng
+### 13.1. Scenario A: shipping partner syncing shipments
 
-Một đối tác có hai máy chủ riêng, mỗi máy chủ chạy worker đồng bộ. Họ cần đọc danh sách kiện được phân công, không cần danh tính người dùng cuối. Nhà cung cấp muốn có quota theo đối tác và khả năng thu hồi nhanh khi key lộ.
+A partner runs two servers, each running a sync worker. They need to read assigned shipments and do not need end-user identity. The provider wants per-partner quotas and rapid revocation if a key leaks.
 
-**Câu hỏi:**
+**Questions:**
 
-1. API key do nhà cung cấp cấp có thể phù hợp không? Cần gắn key với ứng dụng/đối tác và scope ra sao?
-2. Hai worker có thể dùng cùng key không; có lợi ích gì khi cấp key riêng theo workload?
-3. Nếu key bị lộ, cách luân chuyển và thu hồi thế nào mà không giữ key cũ vĩnh viễn?
-4. Nếu đối tác gửi `carrierId` của một đơn vị khác trong query, API có được tin giá trị đó là quyền không?
+1. Could a provider-issued API key work here? How should the key bind to the app/partner and scope?
+2. Can both workers share one key; what are the benefits of issuing separate keys per workload?
+3. If a key leaks, how can it be rotated and revoked without keeping the old key forever?
+4. If the partner sends another company's `carrierId` in the query, may the API trust that value as authorization?
 
-Gợi ý: API key có thể đủ cho xác thực ứng dụng ở phạm vi đơn giản, kết hợp HTTPS và **object-level authorization**. Cấp riêng key theo workload giúp truy vết/thu hồi hẹp hơn nếu chi phí quản lý cho phép; không dùng key để suy danh tính người dùng.
+Hint: An API key can suffice for simple application authentication combined with HTTPS and **object-level authorization**. Separate keys per workload narrow tracing and revocation if management overhead allows; never use keys to infer user identity.
 
-### 13.2. Kịch bản B: người dùng đăng nhập ứng dụng đa nền tảng
+### 13.2. Scenario B: users logging into cross-platform apps
 
-Ứng dụng web và mobile cho phép người dùng xem đơn của chính họ. Đội tích hợp cân nhắc gửi mật khẩu ở mỗi request, hoặc dùng access token có thời hạn và scope.
+Web and mobile apps allow users to view their own orders. The integration team debates sending passwords on every request vs. using time-limited, scoped access tokens.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao không nên để mọi microservice nhận mật khẩu gốc?
-2. Access token dùng để đại diện quyền truy cập API; tại sao cần kiểm tra audience, scope và quyền từng đơn?
-3. Refresh token có được gửi vào `Authorization: Bearer` của Orders API để “tiết kiệm bước” không?
-4. Dùng JWT có tự mã hóa thông tin người dùng trong token không?
-5. Nếu access token hết hạn giữa một yêu cầu ghi, client cần phân biệt xác thực với retry/idempotency thế nào?
+1. Why should every microservice not receive raw user passwords?
+2. Access tokens represent API access rights; why verify audience, scope, and per-order permissions?
+3. May a refresh token be sent in `Authorization: Bearer` to Orders API "to save a step"?
+4. Does using JWT automatically encrypt user information inside the token?
+5. If an access token expires mid-write, how should the client separate authentication from retry/idempotency?
 
-Gợi ý: hệ thống xác thực chịu trách nhiệm kiểm tra mật khẩu, cấp phiên/token theo luồng phù hợp; API tài nguyên chỉ nhận credential dành cho nó, **không nhận password hoặc refresh token một cách tùy tiện**.
+Hint: The authentication system verifies passwords and issues sessions/tokens via proper flows; resource APIs accept only credentials intended for them, **never accepting raw passwords or refresh tokens arbitrarily**.
 
-### 13.3. Kịch bản C: kết nối B2B yêu cầu mTLS và OAuth
+### 13.3. Scenario C: B2B connection requiring mTLS and OAuth
 
-Một đối tác tài chính có private key được quản lý trong HSM, certificate client do CA được tin cậy cấp, và access token cho `payments:create`. Gateway xác minh mTLS; backend xử lý thanh toán.
+A financial partner stores private keys in an HSM, holds a client certificate issued by a trusted CA, and uses an access token for `payments:create`. The gateway verifies mTLS; the backend processes payments.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Certificate và private key khác nhau ở đâu? Có gửi private key sang gateway không?
-2. Chứng minh peer bằng mTLS đã đủ để biết client được chuyển tiền từ tài khoản nào chưa?
-3. Vì sao backend không nên tin header `X-Client-Cert` từ nguồn Internet?
-4. Nếu gateway trả `503` sau khi backend có thể đã ghi giao dịch, token và mTLS có tự chống thanh toán trùng không?
-5. Khi certificate gần hết hạn, cần chuẩn bị những gì ở cả hai bên?
+1. How do a certificate and a private key differ? Is the private key sent to the gateway?
+2. Is peer verification via mTLS enough to know which account the client may transfer funds from?
+3. Why should the backend not trust an `X-Client-Cert` header from the Internet?
+4. If the gateway returns `503` after the backend may have committed a transaction, do tokens and mTLS automatically prevent duplicate payments?
+5. When the certificate nears expiration, what must both sides prepare?
 
-Gợi ý: mTLS chứng minh danh tính workload tại lớp kết nối; token và policy thể hiện quyền API; business checks bảo vệ tài khoản/giá trị giao dịch; **idempotency** xử lý ý định trùng. Không có một credential duy nhất thay thế toàn bộ các lớp bảo vệ.
+Hint: mTLS proves workload identity at the connection layer; tokens and policies express API permissions; business checks protect accounts/transaction values; **idempotency** handles duplicate intents. No single credential replaces all defense layers.
 
-## 14. Checklist thiết kế và bàn giao hợp đồng xác thực
+## 14. Design and handoff checklist for authentication contracts
 
-**Bên cung cấp API:**
+**API Provider:**
 
-1. Công bố **authentication scheme cụ thể**: header, token type, mTLS requirement, cách lấy credential và môi trường được hỗ trợ.
-2. Xác định **principal** là ứng dụng, người dùng, workload hay một kết hợp được ủy quyền.
-3. Công bố **scope/quyền**, audience, ranh giới tenant và kiểm tra trên từng tài nguyên.
-4. Có cơ chế **cấp phát, hạn dùng, rotation, thu hồi và ứng phó rò rỉ** cho API key, token và certificate.
-5. Không lưu mật khẩu rõ, không ghi bearer token hoặc private key vào log.
-6. Với TLS/mTLS, xác minh certificate, danh tính, trust chain và giới hạn tin cậy khi qua gateway.
-7. Trả mã lỗi/challenge phù hợp; không trộn lỗi xác thực với lỗi schema, rate limit hoặc lỗi nghiệp vụ.
-8. Kiểm thử quyền truy cập chéo tenant, token sai audience, key bị thu hồi, certificate hết hạn và hành vi gateway.
+1. Publish the **exact authentication scheme**: header, token type, mTLS requirements, how credentials are obtained, and supported environments.
+2. Define whether the **principal** is an application, user, workload, or delegated combination.
+3. Publish **scopes/permissions**, audiences, tenant boundaries, and per-resource checks.
+4. Establish **provisioning, expiry, rotation, revocation, and leak response** for API keys, tokens, and certificates.
+5. Never store plaintext passwords or log bearer tokens or private keys.
+6. For TLS/mTLS, verify certificates, identities, trust chains, and trust boundaries through gateways.
+7. Return accurate error codes/challenges; never mix auth errors with schema, rate-limit, or business errors.
+8. Test cross-tenant access, wrong-audience tokens, revoked keys, expired certificates, and gateway behavior.
 
-**Bên tiêu thụ API:**
+**API Consumer:**
 
-1. Chọn cơ chế dành cho **loại client thực tế**; không đặt secret server trong frontend công khai.
-2. Lưu credential trong kho bí mật thích hợp, giới hạn nhân sự/runtime được truy cập.
-3. Gửi credential **đúng kênh/đúng nơi**, không qua query hoặc log.
-4. Không vô hiệu hóa xác minh TLS và không chia sẻ private key cho dịch vụ khác.
-5. Xin/luân chuyển token hoặc key trước khi hết hạn, có giới hạn retry khi `401`.
-6. Giữ nguyên nghĩa **idempotency và phân quyền** khi retry request ghi.
-7. Có kế hoạch phát hiện lộ key/token, thu hồi, cấp lại và xác minh phục hồi.
+1. Choose the mechanism suited to the **actual client type**; never put server secrets in public frontends.
+2. Store credentials in a proper secret store with restricted human/runtime access.
+3. Send credentials via the **correct channel/location**, never via query strings or logs.
+4. Never disable TLS verification or share private keys across services.
+5. Fetch/rotate tokens or keys before expiration, with bounded retries on `401`.
+6. Preserve **idempotency and authorization semantics** when retrying write requests.
+7. Maintain an incident plan to detect leaked keys/tokens, revoke, reissue, and verify recovery.
 
-## 15. Tổng kết
+## 15. Summary
 
-**API key** thường nhận diện và có thể xác thực ứng dụng tích hợp; **mật khẩu** phục vụ chứng minh quyền kiểm soát tài khoản ở bước đăng nhập; **access token** cho phép truy cập tài nguyên trong một phạm vi và thời gian được cấp; **certificate X.509** công bố khóa công khai và danh tính được ràng buộc theo mô hình tin cậy, còn **private key** tương ứng dùng để chứng minh sở hữu trong TLS/mTLS.
+An **API key** typically identifies and can authenticate an integration application; a **password** proves account control during login; an **access token** grants resource access within a specified scope and lifetime; and an **X.509 certificate** publishes a public key and bound identity under a trust model, while its corresponding **private key** proves possession in TLS/mTLS.
 
-Các cơ chế này **không hoán đổi cho nhau chỉ vì đều liên quan đến “bảo mật”**. Một hợp đồng API đáng tin cậy phải nói rõ **ai đang gọi, họ chứng minh danh tính bằng gì, họ được làm gì, kênh truyền được bảo vệ ra sao và credential sẽ được gia hạn/thu hồi thế nào**. Kết hợp đúng authentication, authorization, TLS, quản lý bí mật và kiểm thử hành vi giúp hệ thống tích hợp an toàn mà không gắn chặt consumer vào cấu trúc nội bộ của nhà cung cấp.
+These mechanisms **are not interchangeable merely because all relate to "security."** A reliable API contract must specify **who is calling, how they prove identity, what they are permitted to do, how the transport channel is protected, and how credentials are renewed/revoked**. Combining authentication, authorization, TLS, secret management, and behavioral testing keeps integrations secure without tightly coupling consumers to a provider's internal structure.

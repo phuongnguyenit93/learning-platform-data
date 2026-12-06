@@ -1,32 +1,32 @@
-# Đọc dữ liệu tổng hợp không trùng mô hình bảng gốc
+# Reading Aggregated Data That Does Not Match the Source Table Model
 
-## 1. Khi kết quả truy vấn không còn là một bản ghi của bảng
+## 1. When a query result is no longer a single table record
 
-Trong ứng dụng Java sử dụng **JDBC**, việc ánh xạ một dòng từ `ResultSet` không nhất thiết phải tạo ra đối tượng có cấu trúc giống một hàng của bảng cơ sở dữ liệu. Các màn hình báo cáo, bảng điều khiển và thống kê thường cần **dữ liệu tổng hợp**: số đơn hàng, tổng doanh thu, mức trung bình, số lượng theo trạng thái hoặc kết quả ghép từ nhiều bảng.
+In Java applications using **JDBC**, mapping a `ResultSet` row does not have to produce an object shaped like a row of a database table. Reporting screens, dashboards, and analytics commonly need **aggregated data**: order counts, total revenue, averages, counts by status, or results combined across multiple tables.
 
-Giả sử bảng `orders` có các cột `order_id`, `customer_id`, `status` và `total_amount`. Một câu truy vấn có thể tạo ra kết quả:
+Suppose the `orders` table has columns `order_id`, `customer_id`, `status`, and `total_amount`. A query might produce:
 
 | customer_id | paid_order_count | total_paid_amount | average_paid_amount |
 | ---: | ---: | ---: | ---: |
 | 101 | 2 | 200.75 | 100.375 |
 | 102 | 1 | 50.00 | 50.00 |
 
-Không có cột `paid_order_count` hay `average_paid_amount` trong bảng `orders`. Mỗi dòng kết quả đại diện cho **một nhóm đơn hàng của một khách hàng**, không đại diện cho một đơn hàng cụ thể. Do đó, cố ép kết quả này vào lớp `Order` sẽ gây nhầm lẫn về ý nghĩa dữ liệu.
+There is no `paid_order_count` or `average_paid_amount` column in the `orders` table. Each result row represents **a group of orders for one customer**, not a single specific order. Therefore, forcing this result into an `Order` class causes confusion about what the data means.
 
-Trong JDBC, cách tiếp cận phù hợp là ánh xạ kết quả sang một **đối tượng chỉ đọc dành cho truy vấn**, thường gọi là *projection*, *DTO* hoặc *read model*:
+In JDBC, the right approach is to map the result into a **read-only object tailored to the query**, commonly called a *projection*, *DTO*, or *read model*:
 
 ```mermaid
 flowchart LR
-    A["Bảng orders: nhiều hàng"] --> B["SQL WHERE / GROUP BY / aggregate"]
-    B --> C["ResultSet: một hàng cho mỗi nhóm"]
-    C --> D["CustomerRevenueSummary: đối tượng kết quả"]
+    A["orders table: many rows"] --> B["SQL WHERE / GROUP BY / aggregate"]
+    B --> C["ResultSet: one row per group"]
+    C --> D["CustomerRevenueSummary: result object"]
 ```
 
-Phép ánh xạ này độc lập với thao tác ghi đơn hàng. Lớp dùng để tạo/cập nhật một đơn hàng có thể giữ nguyên mô hình của nó; lớp dùng để đọc báo cáo chỉ chứa những trường mà báo cáo cần.
+This mapping is independent of order write operations. Classes used to create or update a single order can keep their own model; classes used for reading reports hold only the fields the report requires.
 
-## 2. Xây dựng dữ liệu ví dụ
+## 2. Building sample data
 
-Để thấy rõ sự khác biệt giữa bảng gốc và kết quả tổng hợp, xét hai bảng quan hệ đơn giản:
+To make the difference between source tables and aggregated results clear, consider two simple relational tables:
 
 ```sql
 CREATE TABLE customers (
@@ -59,17 +59,17 @@ VALUES
     (4, 102, 'PAID', 50.00);
 ```
 
-Ví dụ dùng SQL phổ biến với `DECIMAL` để biểu diễn tiền theo giá trị thập phân chính xác. Chi tiết cú pháp ràng buộc và định dạng số có thể cần điều chỉnh theo hệ quản trị cơ sở dữ liệu.
+The example uses standard SQL with `DECIMAL` to represent money in exact decimal values. Constraint syntax details and numeric formatting may require adjustments depending on the DBMS.
 
-Từ dữ liệu trên:
+From the data above:
 
-- Khách hàng **101** có hai đơn `PAID` với tổng `200.75`; đơn `CANCELLED` không được tính doanh thu đã thanh toán.
-- Khách hàng **102** có một đơn `PAID` trị giá `50.00`.
-- Khách hàng **103** chưa có đơn; đây là trường hợp quan trọng khi cần thống kê đầy đủ mọi khách hàng.
+- Customer **101** has two `PAID` orders totaling `200.75`; the `CANCELLED` order is excluded from paid revenue.
+- Customer **102** has one `PAID` order worth `50.00`.
+- Customer **103** has no orders yet; this is an important case when statistics must include all customers.
 
-## 3. Tạo một dòng tổng hợp cho mỗi nhóm bằng SQL
+## 3. Producing one summary row per group with SQL
 
-Truy vấn sau trả về số lượng, tổng và giá trị trung bình của các đơn đã thanh toán, nhóm theo khách hàng:
+The following query returns the count, total, and average of paid orders, grouped by customer:
 
 ```sql
 SELECT
@@ -83,25 +83,25 @@ GROUP BY o.customer_id
 ORDER BY total_paid_amount DESC, o.customer_id ASC;
 ```
 
-Với dữ liệu ví dụ, kết quả là hai dòng ở mục 1. Tùy hệ quản trị và công cụ hiển thị, `AVG` có thể được trình bày với số chữ số thập phân khác nhau; giá trị trung bình của khách hàng 101 là `200.75 / 2 = 100.375`.
+With the sample data, the result matches the two rows in section 1. Depending on the DBMS and display tool, `AVG` may be formatted with a different number of decimal places; customer 101's average is `200.75 / 2 = 100.375`.
 
-Mỗi thành phần trong truy vấn có vai trò riêng:
+Each clause in the query serves a distinct role:
 
-| Thành phần | Chức năng |
+| Clause / Expression | Role |
 | --- | --- |
-| `WHERE o.status = 'PAID'` | Chọn các hàng nguồn trước khi tổng hợp |
-| `GROUP BY o.customer_id` | Gom nhiều đơn hàng thành một nhóm theo khách hàng |
-| `COUNT(*)` | Đếm số hàng thuộc nhóm |
-| `SUM(o.total_amount)` | Tính tổng giá trị tiền của nhóm |
-| `AVG(o.total_amount)` | Tính trung bình các giá trị không `NULL` của nhóm |
-| `AS paid_order_count` | Đặt tên cột kết quả để ánh xạ rõ ràng |
-| `ORDER BY ...` | Xác định thứ tự hiển thị ổn định |
+| `WHERE o.status = 'PAID'` | Filters source rows before aggregation |
+| `GROUP BY o.customer_id` | Collapses multiple orders into one group per customer |
+| `COUNT(*)` | Counts rows in each group |
+| `SUM(o.total_amount)` | Sums monetary values in each group |
+| `AVG(o.total_amount)` | Averages non-`NULL` values in each group |
+| `AS paid_order_count` | Names the result column for clear mapping |
+| `ORDER BY ...` | Establishes deterministic output order |
 
-**Hệ quả của `GROUP BY`:** một khách hàng có thể có rất nhiều hàng trong `orders` nhưng chỉ có một hàng trong `ResultSet`. Những cột không nằm trong hàm tổng hợp thường phải thuộc khóa nhóm hoặc được xác định duy nhất theo khóa nhóm mà hệ quản trị nhận diện; không thể tùy ý lấy `order_id` trong truy vấn trên vì một nhóm có thể chứa nhiều `order_id`.
+**Consequence of `GROUP BY`:** a customer can have many rows in `orders`, yet only one row in `ResultSet`. Columns not inside an aggregate function typically must belong to the grouping key or be functionally dependent on it in a way the DBMS recognizes; you cannot arbitrarily select `order_id` in the query above because a group can contain multiple `order_id`s.
 
-### Lọc nhóm bằng `HAVING`
+### Filtering groups with `HAVING`
 
-`WHERE` lọc **hàng trước khi nhóm**, còn `HAVING` lọc **nhóm sau khi tổng hợp**. Ví dụ chỉ trả về khách hàng có ít nhất hai đơn đã thanh toán:
+`WHERE` filters **rows before grouping**, whereas `HAVING` filters **groups after aggregation**. For example, returning only customers with at least two paid orders:
 
 ```sql
 SELECT
@@ -114,11 +114,11 @@ GROUP BY o.customer_id
 HAVING COUNT(*) >= 2;
 ```
 
-Kết quả ví dụ chỉ có khách hàng **101**. Khi giá trị ngưỡng đến từ đầu vào ứng dụng, hãy đưa nó vào tham số `?` của `PreparedStatement` thay vì ghép chuỗi SQL.
+The sample result contains only customer **101**. When the threshold comes from application input, pass it as a `PreparedStatement` `?` parameter instead of concatenating into SQL strings.
 
-## 4. Thiết kế Java record dành riêng cho kết quả tổng hợp
+## 4. Designing a Java record tailored to the aggregated result
 
-Với Java 16 trở lên, có thể dùng `record` để mô tả kết quả thống kê mà không cần viết getter, constructor và phương thức so sánh bằng tay:
+With Java 16 or newer, you can use a `record` to describe summary results without writing getters, constructors, or equality methods manually:
 
 ```java
 import java.math.BigDecimal;
@@ -131,22 +131,22 @@ public record CustomerRevenueSummary(
 ) {}
 ```
 
-Kiểu dữ liệu được chọn theo **cột kết quả truy vấn**, không dựa vào toàn bộ cấu trúc bảng gốc:
+Data types are chosen based on **the query's result columns**, not the full structure of the source table:
 
-| Cột kết quả SQL | Trường trong record | Lý do |
+| SQL result column | Record field | Reason |
 | --- | --- | --- |
-| `customer_id` | `long customerId` | Định danh khách hàng, giả định khóa ngoại không `NULL` |
-| `COUNT(*)` | `long paidOrderCount` | Kết quả đếm có thể lớn hơn phạm vi `int` |
-| `SUM(DECIMAL)` | `BigDecimal totalPaidAmount` | Giữ độ chính xác thập phân của tiền |
-| `AVG(DECIMAL)` | `BigDecimal averagePaidAmount` | Trung bình có thể nhiều chữ số thập phân hơn số tiền gốc |
+| `customer_id` | `long customerId` | Customer identifier, assuming non-`NULL` foreign key |
+| `COUNT(*)` | `long paidOrderCount` | Counts can exceed the `int` range |
+| `SUM(DECIMAL)` | `BigDecimal totalPaidAmount` | Preserves decimal precision of money |
+| `AVG(DECIMAL)` | `BigDecimal averagePaidAmount` | Average can have more decimal digits than original amounts |
 
-Lớp `CustomerRevenueSummary` **không có** `orderId`, `status` hay những cột chỉ thuộc đơn hàng đơn lẻ, vì chúng không có ý nghĩa duy nhất cho mỗi nhóm. Đây là một mô hình chỉ đọc theo nhu cầu màn hình thống kê; không nên triển khai `save(summary)` như thể đối tượng này là một bản ghi của bảng `orders`.
+`CustomerRevenueSummary` **does not contain** `orderId`, `status`, or columns belonging solely to an individual order, because those have no single meaning per group. It is a read-only model shaped for the statistics view; do not implement `save(summary)` as though it were a row of the `orders` table.
 
-`BigDecimal` phù hợp cho giá trị tiền và nhiều phép tổng hợp thập phân. Tránh dùng `double` cho tiền khi cần tính toán chính xác theo thập phân. Việc làm tròn `averagePaidAmount`, nếu cần, phải dựa trên quy tắc nghiệp vụ cụ thể, ví dụ loại phép làm tròn và số chữ số sau dấu phẩy; không âm thầm làm tròn ngay ở lớp ánh xạ.
+`BigDecimal` suits monetary amounts and many decimal aggregations. Avoid `double` for money when exact decimal arithmetic is needed. Rounding `averagePaidAmount`, if required, must follow explicit business rules—such as rounding mode and decimal places—rather than silently rounding inside the mapping layer.
 
-## 5. Ánh xạ `ResultSet` sang record bằng JDBC
+## 5. Mapping `ResultSet` to a record using JDBC
 
-Lớp repository sau dùng `DataSource` lấy kết nối, `PreparedStatement` truyền trạng thái và ngưỡng thống kê, rồi đọc từng hàng kết quả thành `CustomerRevenueSummary`. Ví dụ dùng Java 17+ để hỗ trợ record và SQL text block.
+The following repository class uses `DataSource` to acquire a connection, `PreparedStatement` to bind status and threshold parameters, and reads each result row into a `CustomerRevenueSummary`. The example targets Java 17+ for `record` and SQL text blocks.
 
 ```java
 import java.math.BigDecimal;
@@ -169,7 +169,7 @@ public final class CustomerRevenueRepository {
             int minimumPaidOrders) throws SQLException {
         if (minimumPaidOrders < 1) {
             throw new IllegalArgumentException(
-                    "minimumPaidOrders phải lớn hơn hoặc bằng 1");
+                    "minimumPaidOrders must be greater than or equal to 1");
         }
 
         String sql = """
@@ -215,7 +215,7 @@ public final class CustomerRevenueRepository {
 }
 ```
 
-Ví dụ sử dụng khi đã cấu hình `dataSource` tương ứng:
+Usage example once a matching `dataSource` is configured:
 
 ```java
 CustomerRevenueRepository repository =
@@ -233,34 +233,34 @@ for (CustomerRevenueSummary row : rows) {
 }
 ```
 
-Các nguyên tắc cần giữ khi đọc kết quả:
+Principles to maintain when reading results:
 
-1. **Dùng bí danh cột ổn định.** `rs.getLong("paid_order_count")` đọc tên kết quả do `AS` định nghĩa. Tên này không cần trùng với một cột tồn tại trong bảng. Dùng nhãn cột giúp code dễ hiểu hơn dùng chỉ số vị trí `1`, `2`, `3` khi truy vấn có nhiều biểu thức.
-2. **Đọc đúng kiểu.** `COUNT(*)` nên được đọc bằng `getLong`; `SUM/AVG` của `DECIMAL` thường nên đọc bằng `getBigDecimal`. Kiểu thực tế của biểu thức còn tùy DBMS và driver.
-3. **Không mặc định tất cả kết quả đều có dữ liệu.** Với truy vấn có `GROUP BY`, khi không có nhóm thỏa điều kiện, `ResultSet` rỗng và phương thức trên trả về danh sách rỗng.
-4. **Đóng tài nguyên đầy đủ.** `try-with-resources` đóng `ResultSet`, `PreparedStatement`, `Connection` khi hoàn thành hoặc xảy ra `SQLException`. Nếu dùng connection pool, đóng kết nối theo giao diện `Connection` để trả lại pool.
-5. **Giữ SQL tham số hóa.** `setString` và `setLong` áp dụng cho bộ lọc trạng thái và ngưỡng `HAVING`; không ghép dữ liệu đầu vào thành SQL.
+1. **Use stable column aliases.** `rs.getLong("paid_order_count")` reads the result name defined by `AS`. That name need not match any existing table column. Reading by column label keeps code far clearer than positional indices `1`, `2`, `3` when queries contain many expressions.
+2. **Use the right read types.** `COUNT(*)` should be read with `getLong`; `SUM/AVG` over `DECIMAL` should generally be read with `getBigDecimal`. Exact expression types also depend on DBMS and driver.
+3. **Never assume results always contain rows.** For `GROUP BY` queries, when no group meets the criteria, `ResultSet` is empty and the method above returns an empty list.
+4. **Close all resources.** `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` on completion or when `SQLException` occurs. With a connection pool, closing `Connection` returns it to the pool.
+5. **Keep SQL parameterized.** `setString` and `setLong` handle the status filter and `HAVING` threshold; never concatenate input data into SQL.
 
-Trong ví dụ, `orders.customer_id` và `orders.total_amount` đều `NOT NULL`. Do đó, mỗi nhóm thực sự tồn tại có `SUM` và `AVG` không `NULL`. Nếu schema thực tế cho phép `NULL`, cần xử lý kết quả thiếu bằng kiểu tham chiếu như `Long`/`BigDecimal`, `getObject(...)` phù hợp hoặc kiểm tra `rs.wasNull()` sau phương thức đọc kiểu nguyên thủy.
+In this example, `orders.customer_id` and `orders.total_amount` are both `NOT NULL`. Therefore, every group that exists has non-`NULL` `SUM` and `AVG`. If an actual schema allows `NULL`, handle missing values using reference types such as `Long`/`BigDecimal`, appropriate `getObject(...)` calls, or `rs.wasNull()` checks after primitive getters.
 
-## 6. Phân biệt kết quả của `COUNT`, `SUM` và trường hợp không có hàng
+## 6. Distinguishing `COUNT`, `SUM`, and empty result sets
 
-Trong SQL, các hàm tổng hợp có quy tắc xử lý `NULL` khác nhau:
+In SQL, aggregate functions follow different `NULL` rules:
 
-| Biểu thức | Ý nghĩa | Nếu không có hàng phù hợp |
+| Expression | Meaning | When no rows match |
 | --- | --- | --- |
-| `COUNT(*)` | Đếm tất cả hàng | `0` |
-| `COUNT(total_amount)` | Đếm hàng mà `total_amount` không `NULL` | `0` |
-| `COUNT(DISTINCT customer_id)` | Đếm giá trị khách hàng khác nhau, không `NULL` | `0` |
-| `SUM(total_amount)` | Cộng các giá trị không `NULL` | `NULL` |
-| `AVG(total_amount)` | Trung bình các giá trị không `NULL` | `NULL` |
-| `MIN/MAX(total_amount)` | Nhỏ nhất/lớn nhất trong các giá trị có dữ liệu | `NULL` |
+| `COUNT(*)` | Counts all rows | `0` |
+| `COUNT(total_amount)` | Counts rows where `total_amount` is non-`NULL` | `0` |
+| `COUNT(DISTINCT customer_id)` | Counts distinct non-`NULL` customer values | `0` |
+| `SUM(total_amount)` | Sums non-`NULL` values | `NULL` |
+| `AVG(total_amount)` | Averages non-`NULL` values | `NULL` |
+| `MIN/MAX(total_amount)` | Minimum/maximum among present values | `NULL` |
 
-Điều này cần được hiểu cùng **hình dạng truy vấn**:
+This must be understood alongside **query shape**:
 
 ```sql
--- Không có GROUP BY: vẫn trả về một hàng,
--- kể cả khi bộ lọc không khớp đơn hàng nào.
+-- Without GROUP BY: still returns one row,
+-- even when the filter matches zero orders.
 SELECT
     COUNT(*) AS order_count,
     SUM(total_amount) AS total_amount
@@ -269,16 +269,16 @@ WHERE status = 'UNKNOWN';
 -- order_count = 0, total_amount = NULL
 ```
 
-Ngược lại, cùng bộ lọc nhưng có `GROUP BY customer_id` sẽ **không trả về hàng nào** nếu không có nhóm. Hai trường hợp phải được ánh xạ khác nhau:
+Conversely, the same filter with `GROUP BY customer_id` returns **zero rows** when there are no groups. The two cases must be mapped differently:
 
-- **Một hàng tổng hợp chung:** có thể dùng một `record` chứa số đếm và `BigDecimal` có thể `null`, hoặc cho `SUM` giá trị 0 bằng `COALESCE` nếu nghiệp vụ muốn như vậy.
-- **Nhiều hàng theo nhóm:** trả về `List<CustomerRevenueSummary>`; danh sách rỗng khi không có nhóm thỏa điều kiện.
+- **One overall summary row:** can use a `record` containing a count and a nullable `BigDecimal`, or default `SUM` to 0 via `COALESCE` if the domain desires that.
+- **Multiple rows per group:** return `List<CustomerRevenueSummary>`; an empty list when no group matches.
 
-Không nên biến mọi `NULL` thành 0 một cách máy móc. Ví dụ, doanh thu bằng 0 có thể hợp lý với khách hàng không có đơn, nhưng **giá trị trung bình** của một tập không có phần tử thường nên được thể hiện là “không có dữ liệu” thay vì `0`.
+Do not mechanically convert every `NULL` to 0. For instance, zero revenue makes sense for a customer with no orders, whereas the **average** of an empty set should usually be represented as "no data" rather than `0`.
 
-## 7. Cần cả những nhóm không có dữ liệu: `LEFT JOIN`
+## 7. Including groups with no data: `LEFT JOIN`
 
-Truy vấn ở mục 3 bắt đầu từ `orders` nên khách hàng **103** không xuất hiện. Nếu báo cáo yêu cầu tất cả khách hàng, kể cả người chưa mua hàng, hãy bắt đầu từ `customers` rồi `LEFT JOIN` các đơn hàng:
+The query in section 3 starts from `orders`, so customer **103** does not appear. If a report requires all customers—including those who have not purchased yet—start from `customers` and `LEFT JOIN` orders:
 
 ```sql
 SELECT
@@ -294,7 +294,7 @@ GROUP BY c.customer_id, c.customer_name
 ORDER BY c.customer_id ASC;
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 | customer_id | customer_name | paid_order_count | total_paid_amount |
 | ---: | --- | ---: | ---: |
@@ -302,13 +302,13 @@ Kết quả mong đợi:
 | 102 | Binh | 1 | 50.00 |
 | 103 | Chi | 0 | 0 |
 
-Ba chi tiết quan trọng:
+Three important details:
 
-1. **`COUNT(o.order_id)` thay cho `COUNT(*)`:** `LEFT JOIN` tạo một hàng mở rộng chứa `NULL` khi không có đơn phù hợp. `COUNT(*)` có thể đếm hàng mở rộng đó thành 1; `COUNT(o.order_id)` chỉ đếm đơn thật vì khóa `order_id` không `NULL` trên các hàng khớp.
-2. **`COALESCE(SUM(...), 0)`:** biến tổng `NULL` của nhóm không có đơn thành 0 nếu quy tắc báo cáo muốn hiển thị doanh thu bằng 0.
-3. **Điều kiện trạng thái nằm trong `ON`:** đặt `o.status = 'PAID'` ở `WHERE` của ví dụ này sẽ loại hàng không có đơn, khiến khách hàng 103 biến mất khỏi báo cáo.
+1. **`COUNT(o.order_id)` instead of `COUNT(*)`:** `LEFT JOIN` produces a padded row containing `NULL`s when no matching order exists. `COUNT(*)` would count that padded row as 1; `COUNT(o.order_id)` counts only real orders because `order_id` is non-`NULL` on matched rows.
+2. **`COALESCE(SUM(...), 0)`:** converts a `NULL` sum for a zero-order group to 0 if report rules call for showing zero revenue.
+3. **Status condition inside `ON`:** placing `o.status = 'PAID'` in `WHERE` in this query would discard rows without orders, making customer 103 vanish from the report.
 
-Khi cột kết quả có thêm `customer_name`, ta tạo một kiểu kết quả mới, chẳng hạn:
+When result columns also include `customer_name`, define a new result type, such as:
 
 ```java
 import java.math.BigDecimal;
@@ -321,7 +321,7 @@ public record CustomerPaidOverview(
 ) {}
 ```
 
-Ánh xạ từ `ResultSet` cũng thay đổi tương ứng:
+Mapping from `ResultSet` changes accordingly:
 
 ```java
 CustomerPaidOverview overview = new CustomerPaidOverview(
@@ -331,15 +331,15 @@ CustomerPaidOverview overview = new CustomerPaidOverview(
         rs.getBigDecimal("total_paid_amount"));
 ```
 
-Phần mã trên minh họa phép ánh xạ **bên trong vòng lặp `ResultSet`** của truy vấn `LEFT JOIN`; không phải đoạn chương trình hoàn chỉnh độc lập.
+The snippet above illustrates the mapping **inside the `ResultSet` loop** for the `LEFT JOIN` query; it is not a standalone complete program.
 
-## 8. Cẩn thận khi tổng hợp qua nhiều quan hệ
+## 8. Be careful when aggregating across multiple relationships
 
-Một nguồn lỗi nghiêm trọng của báo cáo là **nhân bản hàng sau JOIN**. Giả sử sau này có thêm bảng `order_items`, trong đó mỗi đơn có thể có nhiều dòng hàng. Truy vấn như sau có nguy cơ nhân đôi hoặc nhân nhiều lần doanh thu:
+A serious source of reporting bugs is **row duplication after JOIN**. Suppose an `order_items` table is added later, where each order can have multiple line items. The following query risks doubling or multiplying revenue:
 
 ```sql
--- KHÔNG đúng nếu tổng doanh thu đang lấy từ orders.total_amount
--- và một đơn có nhiều order_items.
+-- INCORRECT if total revenue is taken from orders.total_amount
+-- and an order has multiple order_items.
 SELECT
     o.customer_id,
     COUNT(*) AS row_count,
@@ -350,9 +350,9 @@ WHERE o.status = 'PAID'
 GROUP BY o.customer_id;
 ```
 
-Nếu một đơn trị giá `120.50` có ba dòng sản phẩm, `SUM(o.total_amount)` trong truy vấn này có thể cộng `120.50` **ba lần**. `COUNT(DISTINCT o.order_id)` có thể sửa số lượng đơn được đếm, nhưng **không** tự sửa phép tính `SUM` bị nhân lên.
+If an order worth `120.50` has three product lines, `SUM(o.total_amount)` in this query can add `120.50` **three times**. `COUNT(DISTINCT o.order_id)` can fix the order count, yet it **does not** automatically fix an inflated `SUM`.
 
-Một cách xử lý là tổng hợp bảng nhiều trước thành **một hàng trên mỗi đơn**, rồi mới nối về `orders`:
+One solution is to pre-aggregate the child table to **one row per order** before joining back to `orders`:
 
 ```sql
 WITH item_counts AS (
@@ -373,22 +373,22 @@ WHERE o.status = 'PAID'
 GROUP BY o.customer_id;
 ```
 
-Ở đây, `item_counts` có tối đa một dòng cho mỗi `order_id`. Vì vậy, `LEFT JOIN` không làm tăng số dòng `orders`; `COUNT(*)` và `SUM(o.total_amount)` vẫn tính theo từng đơn. Đây là ví dụ mở rộng giả định hệ thống có bảng `order_items(order_id, ...)`.
+Here, `item_counts` has at most one row per `order_id`. Thus, the `LEFT JOIN` does not multiply `orders` rows; `COUNT(*)` and `SUM(o.total_amount)` remain computed per order. This extended example assumes the system has an `order_items(order_id, ...)` table.
 
-Nếu cần tính doanh thu từ chi tiết sản phẩm thay vì giá trị đã lưu trong đơn, phải xác định nguồn dữ liệu chính thức, chính sách chiết khấu/thuế/hoàn tiền và tổng hợp khoản tiền chi tiết theo đúng cấp độ trước khi cộng. Một truy vấn tổng hợp cho kết quả sai về mặt nghiệp vụ vẫn có thể được JDBC đọc và ánh xạ mà không phát sinh lỗi.
+If revenue must be calculated from line-item details instead of an order-level stored total, define the authoritative data source, discount/tax/refund policies, and aggregate line amounts at the proper granularity before summing. A query producing business-wrong totals can still be read and mapped by JDBC without raising any error.
 
-## 9. Biệt danh, kiểu kết quả và metadata của cột tính toán
+## 9. Aliases, result types, and metadata of computed columns
 
-Trong các câu truy vấn phức tạp, một `ResultSet` có thể chứa:
+In complex queries, a `ResultSet` may contain:
 
-- **Cột gốc:** ví dụ `o.customer_id`.
-- **Cột tính toán:** `SUM(o.total_amount)`, `COUNT(*)`.
-- **Biểu thức:** `COALESCE(..., 0)`, `CASE WHEN ... END`.
-- **Cột ghép từ bảng khác:** ví dụ `c.customer_name`.
+- **Source columns:** e.g., `o.customer_id`.
+- **Aggregated columns:** `SUM(o.total_amount)`, `COUNT(*)`.
+- **Expressions:** `COALESCE(..., 0)`, `CASE WHEN ... END`.
+- **Joined columns from another table:** e.g., `c.customer_name`.
 
-Không nên suy ra rằng một lớp Java phải trùng tên và số cột của một bảng. Hợp đồng ánh xạ là **danh sách cột của kết quả `SELECT`**, gồm nhãn, kiểu và ý nghĩa dữ liệu.
+Do not assume a Java class must mirror the column names and column count of a single table. The mapping contract is **the `SELECT` result's column list**, including labels, types, and data semantics.
 
-Khi cần kiểm tra hợp đồng này, có thể xem `ResultSetMetaData`:
+When you need to inspect this contract, examine `ResultSetMetaData`:
 
 ```java
 import java.sql.ResultSet;
@@ -412,40 +412,40 @@ public final class ResultSetColumnInspector {
 }
 ```
 
-Đoạn mã này được gọi khi `ResultSet` còn mở, chẳng hạn ngay sau `executeQuery()`. `getColumnLabel` trả về nhãn được đặt bằng `AS` nếu driver hỗ trợ chuẩn đó; `getColumnName` không luôn giống nhãn với các biểu thức. Thông tin kiểu từ driver hữu ích để chẩn đoán, nhưng tên và kiểu chính xác có thể thay đổi giữa các DBMS hoặc cách viết biểu thức, nhất là với `COUNT`, `SUM` và `AVG`.
+This code is called while `ResultSet` is open—for instance, right after `executeQuery()`. `getColumnLabel` returns the label defined with `AS` when the driver supports the standard; `getColumnName` does not always match the label for expressions. Driver type information is useful for diagnostics, yet exact names and types can vary across DBMSs or expressions, especially for `COUNT`, `SUM`, and `AVG`.
 
-Vì thế, với các báo cáo quan trọng, nên đặt **alias rõ ràng** và định nghĩa kiểu Java mong muốn ngay tại điểm ánh xạ, thay vì dựa vào `SELECT *` hay gọi `getObject` rồi ép kiểu tùy tiện.
+Therefore, for important reports, define **explicit aliases** and specify expected Java types right at the mapping boundary instead of relying on `SELECT *` or calling `getObject` with arbitrary casts.
 
-## 10. Kiểm thử kết quả và xem xét hiệu năng
+## 10. Testing results and considering performance
 
-### Kiểm thử chức năng
+### Functional testing
 
-Với dữ liệu ở mục 2, những tình huống sau giúp phát hiện lỗi ánh xạ và lỗi SQL:
+With the data from section 2, these scenarios help catch mapping and SQL bugs:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `findPaidRevenue(1)` | Hai đối tượng: khách hàng 101 có 2 đơn, tổng 200.75; khách hàng 102 có 1 đơn, tổng 50.00 |
-| `findPaidRevenue(2)` | Chỉ còn khách hàng 101 |
-| `findPaidRevenue(3)` | Danh sách rỗng |
-| Truy vấn một tổng chung khi không có đơn phù hợp | `COUNT(*) = 0`, `SUM(...) = NULL` |
-| Truy vấn `LEFT JOIN` toàn bộ khách hàng | Khách hàng 103 xuất hiện với số đơn 0, tổng 0 |
-| Một đơn có nhiều `order_items` | Doanh thu không được cộng lặp vì JOIN |
-| Các số tiền có phần thập phân | `BigDecimal` giữ giá trị chính xác; không đi qua `double` |
+| `findPaidRevenue(1)` | Two objects: customer 101 has 2 orders totaling 200.75; customer 102 has 1 order totaling 50.00 |
+| `findPaidRevenue(2)` | Only customer 101 remains |
+| `findPaidRevenue(3)` | Empty list |
+| Overall summary query with no matching orders | `COUNT(*) = 0`, `SUM(...) = NULL` |
+| `LEFT JOIN` query across all customers | Customer 103 appears with order count 0, total 0 |
+| An order with multiple `order_items` | Revenue is not summed multiple times due to JOIN |
+| Monetary amounts with fractional digits | `BigDecimal` preserves exact values; never goes through `double` |
 
-Khi so sánh `BigDecimal`, cần phân biệt `equals` và `compareTo`: `new BigDecimal("50.0").equals(new BigDecimal("50.00"))` là `false` vì khác scale, còn `compareTo(...) == 0` thể hiện bằng nhau về giá trị số. Việc so sánh scale nào là phù hợp tùy yêu cầu định dạng và nghiệp vụ.
+When comparing `BigDecimal`, distinguish `equals` from `compareTo`: `new BigDecimal("50.0").equals(new BigDecimal("50.00"))` is `false` due to differing scale, whereas `compareTo(...) == 0` tests numerical equality. Which comparison is appropriate depends on formatting and business requirements.
 
-### Hiệu năng và tính nhất quán
+### Performance and consistency
 
-1. **Để DBMS tổng hợp trước khi truyền qua JDBC.** Với báo cáo chỉ cần vài chục nhóm, thường hiệu quả hơn việc lấy toàn bộ hàng `orders` về Java rồi tự cộng dồn. Tuy nhiên, tốc độ còn phụ thuộc bộ lọc, chỉ mục, số nhóm và kế hoạch thực thi.
-2. **Đặt lọc hàng vào `WHERE` khi thích hợp, lọc nhóm vào `HAVING`.** Lọc sớm giúp giảm lượng dữ liệu cần nhóm, nhưng phải giữ đúng ý nghĩa nghiệp vụ và ngữ nghĩa `LEFT JOIN`.
-3. **Cân nhắc chỉ mục dựa trên truy vấn thật.** Ví dụ báo cáo lọc `status` rồi nhóm `customer_id` có thể hưởng lợi từ chỉ mục phù hợp; dùng `EXPLAIN`/kế hoạch thực thi của hệ quản trị để quyết định, không tạo chỉ mục theo suy đoán.
-4. **Phân trang sau khi nhóm và sắp xếp ổn định.** Phân trang dữ liệu gốc trước `GROUP BY` sẽ làm sai tổng; cú pháp `LIMIT/OFFSET`, `FETCH FIRST` hoặc tương đương tùy DBMS. Hãy có tiêu chí phá hòa trong `ORDER BY`, chẳng hạn `customer_id`.
-5. **Chú ý transaction khi báo cáo gồm nhiều truy vấn.** Nếu tổng số nhóm, danh sách nhóm và biểu đồ được đọc trong các câu lệnh khác nhau, dữ liệu có thể thay đổi giữa các lần đọc. Có thể cần một transaction chỉ đọc với mức cô lập thích hợp theo DBMS để bảo đảm ảnh chụp dữ liệu nhất quán.
-6. **Theo dõi giới hạn kiểu số và kích thước kết quả.** Tổng hợp trên rất nhiều hàng có thể làm tràn một kiểu số hoặc tạo tập kết quả lớn. Chọn kiểu SQL/Java đủ sức chứa và cân nhắc xử lý theo lô hoặc streaming nếu thống kê có nhiều nhóm.
+1. **Let the DBMS aggregate before sending over JDBC.** For a report needing only a few dozen groups, letting the DB aggregate is usually far more efficient than pulling all `orders` rows into Java to sum manually. Actual speed still depends on filters, indexes, group counts, and execution plans.
+2. **Put row filters in `WHERE` when appropriate, group filters in `HAVING`.** Filtering early reduces the rows entering aggregation, while preserving business intent and `LEFT JOIN` semantics.
+3. **Design indexes around real queries.** For example, a report filtering by `status` and grouping by `customer_id` may benefit from an appropriate index; use `EXPLAIN`/execution plans from the DBMS to decide rather than guessing.
+4. **Paginate after grouping with deterministic sorting.** Paginating source data before `GROUP BY` corrupts totals; `LIMIT/OFFSET`, `FETCH FIRST`, or equivalent syntax depends on the DBMS. Always include a tie-breaker in `ORDER BY`, such as `customer_id`.
+5. **Watch transactions when reports run multiple queries.** If total group count, the group list, and charts are read in separate statements, data can change between reads. You may need a read-only transaction with an appropriate DBMS isolation level to guarantee a consistent snapshot.
+6. **Watch numeric limits and result sizes.** Aggregating over huge row counts can overflow a numeric type or produce a massive result set. Choose SQL/Java types with sufficient capacity and consider batching or streaming if statistics span many groups.
 
-## 11. Phân biệt `GROUP BY` và hàm cửa sổ
+## 11. Distinguishing `GROUP BY` from window functions
 
-`GROUP BY` gom các hàng nguồn thành **một hàng cho mỗi nhóm**. Ngược lại, hàm cửa sổ như `SUM(...) OVER (PARTITION BY ...)` tính số liệu theo nhóm nhưng **vẫn giữ từng hàng nguồn**:
+`GROUP BY` collapses source rows into **one row per group**. By contrast, a window function such as `SUM(...) OVER (PARTITION BY ...)` computes group metrics while **preserving every source row**:
 
 ```sql
 SELECT
@@ -460,6 +460,6 @@ WHERE o.status = 'PAID'
 ORDER BY o.customer_id, o.order_id;
 ```
 
-Truy vấn này trả về **mỗi đơn hàng một dòng**, kèm tổng tiền đã thanh toán của khách hàng; nó phù hợp với màn hình danh sách đơn có thêm chỉ số tổng hợp. Khi đó nên dùng một projection khác, chẳng hạn `OrderWithCustomerTotal`, vì hình dạng kết quả đã khác `CustomerRevenueSummary`.
+This query returns **one row per order**, accompanied by the customer's total paid amount; it fits an order-list screen displaying an extra summary metric. In that case, define a distinct projection—such as `OrderWithCustomerTotal`—because the result shape differs from `CustomerRevenueSummary`.
 
-**Ghi nhớ:** Với JDBC, đơn vị cần ánh xạ là **mỗi hàng của `ResultSet` do truy vấn tạo ra**, không mặc định là một hàng của bảng gốc. Hãy xác định đúng cấp độ tổng hợp, chọn alias và kiểu trả về phù hợp, tạo DTO/record riêng cho nhu cầu đọc, xử lý `NULL` và JOIN cẩn thận, rồi dùng `PreparedStatement` và `ResultSet` để nhận kết quả chính xác, an toàn và dễ kiểm thử.
+**Takeaway:** In JDBC, the unit to map is **each row of the `ResultSet` produced by the query**, not by default a row of a source table. Determine the right aggregation granularity, choose appropriate aliases and return types, build dedicated DTOs/records for read use cases, handle `NULL`s and JOINs carefully, and use `PreparedStatement` and `ResultSet` to receive results accurately, safely, and testably.

@@ -1,24 +1,24 @@
-# Đường dẫn KV v1, KV v2 và quy ước của abstraction
+# KV v1, KV v2 Paths, and Abstraction Conventions
 
-## 1. Vì sao cùng một secret lại có nhiều kiểu đường dẫn?
+## 1. Why does the same secret have multiple path styles?
 
-Trong **Spring Vault**, ứng dụng Java có thể đọc bí mật của HashiCorp Vault qua `VaultTemplate`/`VaultOperations` hoặc đưa giá trị KV vào Spring `Environment` dưới dạng nguồn cấu hình bằng **Spring Cloud Vault**. Khi kết hợp nhiều lớp API, một lỗi rất phổ biến là chèn thêm hoặc bỏ thiếu phân đoạn `data/` trong đường dẫn.
+In **Spring Vault**, a Java application can read HashiCorp Vault secrets via `VaultTemplate`/`VaultOperations` or bring KV values into Spring `Environment` as configuration sources via **Spring Cloud Vault**. When combining multiple API layers, a very common mistake is inserting an extra `data/` segment or omitting a required `data/` segment in the path.
 
-Hãy xét ứng dụng `order-service` cần đọc cấu hình tại key logic `apps/order-service` trong KV secrets engine được mount ở `secret/`.
+Consider an `order-service` application that needs to read configuration at logical key `apps/order-service` in a KV secrets engine mounted at `secret/`.
 
-- Đối với **KV v1**, HTTP read path là `secret/apps/order-service`.
-- Đối với **KV v2**, HTTP read path là `secret/data/apps/order-service`.
-- Đối với **Vault CLI `vault kv get`** và **Spring Vault `VaultKeyValueOperations`**, ứng dụng thường truyền **mount** `secret` và **logical path** `apps/order-service`. Abstraction chọn HTTP path thích hợp theo phiên bản engine.
-- Đối với **Spring Cloud Vault Config Data/PropertySource**, ứng dụng cấu hình mount và *context* (theo tên ứng dụng, profile hoặc đường dẫn chỉ định). Thành phần cấu hình xử lý việc truy cập KV v1/v2 trước khi xuất các key sang `Environment`.
+- For **KV v1**, the HTTP read path is `secret/apps/order-service`.
+- For **KV v2**, the HTTP read path is `secret/data/apps/order-service`.
+- For **Vault CLI `vault kv get`** and **Spring Vault `VaultKeyValueOperations`**, the application typically passes **mount** `secret` and **logical path** `apps/order-service`. The abstraction selects the appropriate HTTP path based on the engine version.
+- For **Spring Cloud Vault Config Data/PropertySource**, the application configures the mount and *context* (by application name, profile, or explicit path). The configuration integration handles KV v1/v2 access before exposing keys to `Environment`.
 
-**Chốt quy ước ngay từ đầu:** `mount path`, `logical secret path`, `KV HTTP API path` và `Spring configuration property name` là bốn khái niệm khác nhau. Chúng có thể chứa các chuỗi tương tự nhưng không thể thay thế tùy ý.
+**Establish the convention from the start:** `mount path`, `logical secret path`, `KV HTTP API path`, and `Spring configuration property name` are four distinct concepts. They may contain similar strings, yet they are not arbitrarily interchangeable.
 
-### Một hình dung tổng thể
+### An overall picture
 
 ```mermaid
 flowchart TB
     A["Vault mount: secret"] --> B["Logical path: apps/order-service"]
-    B --> C{"Đọc bằng API nào?"}
+    B --> C{"Which API reads it?"}
     C --> D["Vault KV v1 HTTP API"]
     C --> E["Vault KV v2 HTTP API"]
     C --> F["VaultKeyValueOperations"]
@@ -26,27 +26,27 @@ flowchart TB
     D --> H["GET /v1/secret/apps/order-service"]
     E --> I["GET /v1/secret/data/apps/order-service"]
     F --> J["kv.get('apps/order-service')"]
-    G --> K["Tính context, đọc Vault, xuất PropertySource"]
-    J -. chọn KV_1 .-> H
-    J -. chọn KV_2 .-> I
-    K -. theo phiên bản backend .-> H
-    K -. theo phiên bản backend .-> I
+    G --> K["Resolve context, read Vault, expose PropertySource"]
+    J -. select KV_1 .-> H
+    J -. select KV_2 .-> I
+    K -. per backend version .-> H
+    K -. per backend version .-> I
 ```
 
-Trong sơ đồ, `/v1/` là **phiên bản của Vault HTTP API**, có mặt trong cả KV v1 và KV v2. Nó **không nói lên secrets engine đang chạy KV v1**. Sự khác biệt của KV v2 nằm ở các API route như `data/` và `metadata/` phía sau tên mount.
+In the diagram, `/v1/` is the **Vault HTTP API version**, present in both KV v1 and KV v2. It **does not indicate that the secrets engine is running KV v1**. The difference in KV v2 lies in API routes such as `data/` and `metadata/` after the mount name.
 
-## 2. Ba lớp path cần ghi nhớ
+## 2. Three path layers to remember
 
-| Khái niệm | Ví dụ | Đối tượng sử dụng |
+| Concept | Example | Used by |
 | --- | --- | --- |
-| **KV mount** | `secret`, `kv-v1`, `kv-v2` | Vault operator bật secrets engine tại đây; client chọn backend |
-| **Logical secret path / context** | `apps/order-service`, `order-service/prod` | `vault kv` CLI, `VaultKeyValueOperations` và cấu hình context |
-| **HTTP API path** | `secret/data/apps/order-service` | `VaultOperations.read` API thô hoặc HTTP client trực tiếp |
-| **Spring property key** | `payments.timeout`, `database.url` | `@Value`, `@ConfigurationProperties` và `Environment` |
+| **KV mount** | `secret`, `kv-v1`, `kv-v2` | Vault operator enables the secrets engine here; client selects the backend |
+| **Logical secret path / context** | `apps/order-service`, `order-service/prod` | `vault kv` CLI, `VaultKeyValueOperations`, and context configuration |
+| **HTTP API path** | `secret/data/apps/order-service` | Raw `VaultOperations.read` API or direct HTTP client |
+| **Spring property key** | `payments.timeout`, `database.url` | `@Value`, `@ConfigurationProperties`, and `Environment` |
 
-Một mount có thể có tên `secret` nhưng chạy **KV v1 hoặc KV v2**. Không thể suy phiên bản engine từ tên mount. Tên mount cũng có thể khác hoàn toàn giữa development và production; quản trị viên quyết định khi bật engine.
+A mount can be named `secret` and still run **either KV v1 or KV v2**. You cannot infer the engine version from the mount name. Mount names may also differ completely between development and production; administrators decide them when enabling the engine.
 
-Ví dụ để phân biệt:
+Example to distinguish them:
 
 ```text
 Vault server base URL: https://vault.example.internal:8200
@@ -58,24 +58,24 @@ KV v2 HTTP endpoint: GET /v1/secret/data/apps/order-service
 Spring KV abstraction: vault.opsForKeyValue("secret", KV_2).get("apps/order-service")
 ```
 
-Với API KV trừu tượng, **không** viết `.get("secret/data/apps/order-service")` vì abstraction đã gắn mount và phần path của phiên bản engine. Nếu truyền đường dẫn HTTP đầy đủ vào API tương đối, kết quả có thể bị ghép đôi như `secret/data/secret/data/...`.
+With the KV abstraction API, **do not** write `.get("secret/data/apps/order-service")`, because the abstraction already prepends the mount and the engine version path segment. Passing a full HTTP path into a relative API can double the prefix into `secret/data/secret/data/...`.
 
-## 3. Khác biệt giữa KV v1 và KV v2
+## 3. Differences between KV v1 and KV v2
 
-| Khía cạnh | KV v1 | KV v2 |
+| Aspect | KV v1 | KV v2 |
 | --- | --- | --- |
-| Dữ liệu | Key/value không có version history của KV engine | Có nhiều phiên bản của một logical secret |
-| HTTP đọc | `GET /v1/<mount>/<path>` | `GET /v1/<mount>/data/<path>` |
-| HTTP ghi | `POST /v1/<mount>/<path>` | `POST /v1/<mount>/data/<path>` |
-| HTTP liệt kê | `LIST /v1/<mount>/<prefix>` | `LIST /v1/<mount>/metadata/<prefix>` |
-| Dạng response đọc | Trường `data` chứa trực tiếp các giá trị ứng dụng | `data.data` chứa giá trị ứng dụng; `data.metadata` chứa metadata phiên bản |
-| Phiên bản / CAS | Không có API versioned KV tương đương | Có hỗ trợ versioning, compare-and-set và thao tác metadata theo quyền |
-| Policy đọc secret | `<mount>/<path>` | `<mount>/data/<path>` |
-| Policy list/metadata | Cùng cây path KV v1 | Dùng `<mount>/metadata/<prefix>` cho API metadata phù hợp |
+| Data | Key/value pairs with no KV engine version history | Multiple versions of a single logical secret |
+| HTTP read | `GET /v1/<mount>/<path>` | `GET /v1/<mount>/data/<path>` |
+| HTTP write | `POST /v1/<mount>/<path>` | `POST /v1/<mount>/data/<path>` |
+| HTTP list | `LIST /v1/<mount>/<prefix>` | `LIST /v1/<mount>/metadata/<prefix>` |
+| Read response shape | `data` field holds application values directly | `data.data` holds application values; `data.metadata` holds version metadata |
+| Versioning / CAS | No equivalent versioned KV API | Supports versioning, compare-and-set, and permissioned metadata operations |
+| Secret read policy | `<mount>/<path>` | `<mount>/data/<path>` |
+| List/metadata policy | Same KV v1 path tree | Uses `<mount>/metadata/<prefix>` for the corresponding metadata API |
 
-### 3.1. Response JSON cho KV v1
+### 3.1. JSON response for KV v1
 
-Giả sử secret `apps/order-service` chứa `feature.mode` và `db.host`. Một HTTP response minh họa:
+Suppose secret `apps/order-service` contains `feature.mode` and `db.host`. An illustrative HTTP response:
 
 ```json
 {
@@ -86,11 +86,11 @@ Giả sử secret `apps/order-service` chứa `feature.mode` và `db.host`. Mộ
 }
 ```
 
-Dữ liệu ứng dụng nằm trực tiếp ở `data` của response. KV v1 không có metadata cho từng phiên bản secret giống KV v2.
+Application data sits directly under `data` in the response. KV v1 has no per-version secret metadata like KV v2.
 
-### 3.2. Response JSON cho KV v2
+### 3.2. JSON response for KV v2
 
-Với cùng logical path và các key tương tự, Vault KV v2 trả thêm một lớp `data`:
+For the same logical path and keys, Vault KV v2 returns an extra `data` wrapper:
 
 ```json
 {
@@ -109,54 +109,54 @@ Với cùng logical path và các key tương tự, Vault KV v2 trả thêm mộ
 }
 ```
 
-Timestamp và version chỉ là dữ liệu minh họa. Đây là cấu trúc **HTTP API raw** được lược bớt các trường response chung. Trong Spring Vault, API cấp cao `VaultKeyValueOperations.get(...)` xử lý hình dạng KV v2 để người gọi đọc các key ứng dụng bằng `VaultResponse.getData()` thay vì tự bóc `data.data`.
+Timestamps and version numbers are illustrative only. This is the **raw HTTP API** structure with common top-level response fields omitted. In Spring Vault, the higher-level `VaultKeyValueOperations.get(...)` API handles the KV v2 shape so callers read application keys from `VaultResponse.getData()` instead of manually unwrapping `data.data`.
 
-Khi dùng HTTP client thô, phải xử lý lớp dữ liệu lồng nhau; nhưng **không viết logic bóc lớp thứ hai vào mọi service** nếu đã chọn `VaultKeyValueOperations` làm abstraction.
+When using a raw HTTP client, you must handle the nested data layer; however, **do not duplicate second-layer unwrapping logic into every service** once you have chosen `VaultKeyValueOperations` as your abstraction.
 
-### 3.3. Lưu ý về metadata và thao tác xóa
+### 3.3. Notes on metadata and delete operations
 
-KV v2 phân biệt API `data` và `metadata`. Quyền đọc dữ liệu (`read` trên `data/...`) và quyền liệt kê hoặc quản lý metadata (`list`/các quyền khác trên `metadata/...`) có thể tách độc lập. Một ứng dụng chỉ cần đọc đúng một secret không nhất thiết phải được cấp quyền `list` trên toàn mount.
+KV v2 separates the `data` and `metadata` APIs. Permission to read data (`read` on `data/...`) and permission to list or manage metadata (`list`/other capabilities on `metadata/...`) can be granted independently. An application that only needs to read a single secret does not need `list` permission on the entire mount.
 
-KV v2 còn có các thao tác xóa mềm phiên bản, khôi phục phiên bản và hủy vĩnh viễn phiên bản. Chúng có đường dẫn/quyền riêng; đừng nhầm hành vi xóa của KV v1 với lifecycle versioned KV v2.
+KV v2 also provides soft deletion of versions, undelete, and permanent version destruction. These have their own paths and permissions; do not confuse KV v1 delete behavior with the versioned KV v2 lifecycle.
 
-## 4. Thử nghiệm hai mount độc lập bằng Vault CLI
+## 4. Testing two independent mounts with the Vault CLI
 
-Trong Vault **thử nghiệm**, một operator có thể bật hai mount khác nhau để thực hành. Các lệnh dưới đây yêu cầu danh tính có quyền quản trị secrets engine; không đặt root token vào ứng dụng Java.
+In a **test** Vault, an operator can enable two different mounts for practice. The commands below require an identity with permissions to manage secrets engines; never put a root token in a Java application.
 
 ```bash
-# Chạy một lần trên Vault thử nghiệm, nếu các mount chưa tồn tại.
+# Run once on a test Vault if the mounts do not already exist.
 vault secrets enable -path=kv-v1 -version=1 kv
 vault secrets enable -path=kv-v2 -version=2 kv
 
-# Ghi cùng logical path trên hai engine.
+# Write the same logical path on both engines.
 vault kv put -mount=kv-v1 apps/order-service feature.mode=safe db.host=db-v1.test
 vault kv put -mount=kv-v2 apps/order-service feature.mode=safe db.host=db-v2.test
 
-# Lệnh CLI cấp cao chọn đúng HTTP API theo phiên bản mount.
+# High-level CLI commands select the right HTTP API per mount version.
 vault kv get -mount=kv-v1 apps/order-service
 vault kv get -mount=kv-v2 apps/order-service
 
-# Xem metadata/version theo tính năng được hỗ trợ của KV v2.
+# View metadata/versions as supported by KV v2.
 vault kv metadata get -mount=kv-v2 apps/order-service
 ```
 
-`vault kv put` và `vault kv get` nhận tên mount và logical path. Với KV v2, CLI tự thực hiện request bên dưới `kv-v2/data/apps/order-service`. Không ghi `data/` trong logical path CLI:
+`vault kv put` and `vault kv get` accept a mount name and a logical path. With KV v2, the CLI automatically sends requests under `kv-v2/data/apps/order-service`. Do not include `data/` in the CLI logical path:
 
 ```bash
-# SAI khi muốn lưu vào key logic apps/order-service:
+# WRONG when intending to store at logical key apps/order-service:
 vault kv put -mount=kv-v2 data/apps/order-service feature.mode=safe
 
-# ĐÚNG:
+# RIGHT:
 vault kv put -mount=kv-v2 apps/order-service feature.mode=safe
 ```
 
-Lệnh sai có thể tạo một secret có logical path bắt đầu bằng `data/`; điều này khiến ứng dụng đọc nhầm key dù request kỹ thuật vẫn thành công. Đừng chỉ kiểm tra status HTTP; cần xác minh **logical path đúng**.
+The wrong command creates a secret whose logical path starts with `data/`; this causes the application to read the wrong key even though the command technically succeeded. Do not only check HTTP status; verify the **correct logical path**.
 
-## 5. Quy ước khi dùng VaultTemplate và VaultOperations
+## 5. Conventions when using VaultTemplate and VaultOperations
 
-### 5.1. API raw: người gọi chịu trách nhiệm đường dẫn HTTP
+### 5.1. Raw API: the caller owns the HTTP path
 
-`VaultOperations.read(String path)` là thao tác đọc Vault theo **path API**, không tự biết bạn muốn dùng KV v1 hay KV v2:
+`VaultOperations.read(String path)` reads Vault by **API path** and does not automatically know whether you are targeting KV v1 or KV v2:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -180,11 +180,11 @@ public final class RawVaultReader {
 }
 ```
 
-Ở đường đọc KV v2 bằng API raw, `VaultResponse.getData()` có thể mang cả object `data` và `metadata` bên trong. Cách xử lý response cần phù hợp cấu trúc JSON của backend. Nếu mã nghiệp vụ chỉ muốn key ứng dụng, ưu tiên API KV chuyên dụng.
+When reading KV v2 with the raw API, `VaultResponse.getData()` may carry both the nested `data` and `metadata` objects inside. Response handling must match the backend JSON structure. If business code only wants application keys, prefer the dedicated KV API.
 
-### 5.2. VaultKeyValueOperations: đường dẫn tương đối theo mount
+### 5.2. VaultKeyValueOperations: paths relative to the mount
 
-`VaultKeyValueOperations` được thiết kế để che giấu khác biệt các đường dẫn thao tác giữa KV v1/v2. Người lập trình chọn mount và loại backend, rồi truyền **logical secret path tương đối với mount**:
+`VaultKeyValueOperations` is designed to hide operation path differences between KV v1 and v2. The developer chooses the mount and backend type, then passes a **logical secret path relative to the mount**:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -223,38 +223,38 @@ public final class VersionAwareVaultReader {
 }
 ```
 
-Điểm cần nhớ:
+Points to remember:
 
-- `"kv-v1"`/`"kv-v2"` là **mount name**, được truyền một lần vào `opsForKeyValue`.
-- `"apps/order-service"` là **logical path**, không bao gồm mount hoặc `data/`.
-- `KeyValueBackend.KV_1` hay `KV_2` phải khớp **version thật** của mount.
-- Đọc `response.getData().get("db.host")` là thao tác trên **giá trị ứng dụng**, không phải bóc JSON thô từ HTTP.
-- Nếu secret thiếu hoặc key sai kiểu, code trả lỗi có kiểm soát; không ghi secret vào exception hoặc log.
+- `"kv-v1"`/`"kv-v2"` is the **mount name**, passed once to `opsForKeyValue`.
+- `"apps/order-service"` is the **logical path**, excluding both mount and `data/`.
+- `KeyValueBackend.KV_1` or `KV_2` must match the mount's **actual version**.
+- Reading `response.getData().get("db.host")` operates on **application values**, not raw HTTP JSON unwrapping.
+- If a secret is missing or a key has the wrong type, the code fails cleanly; never put secrets into exceptions or logs.
 
-Một số phiên bản Spring Vault hỗ trợ `opsForKeyValue(mount)` tự xác định version bằng truy vấn mount. Điều đó có thể phát sinh nhu cầu truy cập API metadata hệ thống. Khi ứng dụng đã biết chắc version và policy không cho phép kiểm tra mount, lựa chọn overload `opsForKeyValue(mount, KV_1/KV_2)` là cách thể hiện contract rõ ràng hơn.
+Some Spring Vault versions support `opsForKeyValue(mount)`, auto-detecting the version via mount inspection. That may require access to system mount metadata APIs. When the application already knows the exact version and policies disallow mount inspection, choosing the `opsForKeyValue(mount, KV_1/KV_2)` overload expresses a clearer contract.
 
-### 5.3. Khi cần CAS hoặc đọc một phiên bản cụ thể
+### 5.3. When CAS or reading a specific version is needed
 
-KV v2 có version history và compare-and-set (CAS) để giảm nguy cơ ghi đè cạnh tranh. API chung `VaultKeyValueOperations` ưu tiên thao tác cơ bản; đối với workflow phụ thuộc số phiên bản, CAS hoặc metadata, có thể sử dụng `VaultVersionedKeyValueOperations` của Spring Vault:
+KV v2 provides version history and compare-and-set (CAS) to reduce the risk of concurrent overwrites. The general `VaultKeyValueOperations` API focuses on basic operations; for workflows relying on version numbers, CAS, or metadata, use Spring Vault's `VaultVersionedKeyValueOperations`:
 
 ```java
-// Chọn backend versioned của cùng mount (Java minh họa).
+// Select the versioned backend of the same mount (illustrative Java).
 VaultVersionedKeyValueOperations versioned =
         vault.opsForVersionedKeyValue("kv-v2");
 
-// Sau đó dùng API versioned phù hợp với phiên bản thư viện
-// để đọc version, ghi với CAS, và thao tác trên metadata.
+// Then use the versioned API matching your library version
+// to read versions, write with CAS, and operate on metadata.
 ```
 
-Đoạn trên minh họa cách **chọn abstraction** chứ chưa phải một phương thức nghiệp vụ đầy đủ; import cần `org.springframework.vault.core.VaultVersionedKeyValueOperations` và biến `vault` phải là `VaultOperations` đã cấu hình. Khi viết CAS thật, cần đọc tài liệu signature/version tương ứng và xử lý xung đột rõ ràng.
+The snippet above illustrates **choosing the abstraction** rather than a complete business method; imports require `org.springframework.vault.core.VaultVersionedKeyValueOperations` and `vault` must be a configured `VaultOperations`. When writing real CAS logic, consult the exact signature/version docs and handle conflicts explicitly.
 
-## 6. Spring Cloud Vault: KV trở thành nguồn cấu hình
+## 6. Spring Cloud Vault: KV becomes a configuration source
 
-**Spring Cloud Vault** có vai trò khác với service tự gọi `VaultOperations`. Nó có thể đọc các KV context khi ứng dụng khởi động và đưa các cặp key/value vào Spring `Environment` như một hoặc nhiều `PropertySource`.
+**Spring Cloud Vault** serves a different role from a service manually calling `VaultOperations`. It can read KV contexts at startup and place key/value pairs into Spring `Environment` as one or more `PropertySource` entries.
 
-Ví dụ `order-service` chạy Spring Boot, KV v2 mount tên `secret`, Vault lưu key `service.region=ap-southeast-1` ở logical path `order-service`.
+For example, `order-service` runs Spring Boot with a KV v2 mount named `secret`, and Vault stores `service.region=ap-southeast-1` at logical path `order-service`.
 
-Trong một ứng dụng dùng Spring Cloud Vault Config Data, cấu hình minh họa:
+In an application using Spring Cloud Vault Config Data, an illustrative configuration is:
 
 ```yaml
 spring:
@@ -275,10 +275,10 @@ spring:
         default-context: application
         profile-separator: "/"
 
-# Giá trị service.region sẽ được lấy từ Vault context được nạp.
+# The value of service.region will be fetched from the loaded Vault context.
 ```
 
-Khi chạy với `spring.profiles.active=prod`, ứng dụng thường xét các **context logic** sau, theo quy tắc mặc định hoặc giá trị đã cấu hình:
+When running with `spring.profiles.active=prod`, the application typically considers the following **logical contexts**, per default rules or configured values:
 
 ```text
 secret/order-service/prod
@@ -287,15 +287,15 @@ secret/application/prod
 secret/application
 ```
 
-Đây là các **context logic** để mô tả nguồn config. Vì mount `secret` là KV v2, truy cập HTTP tới context `order-service/prod` thực tế dùng `secret/data/order-service/prod`. **Không** khai báo `backend: secret/data` và cũng **không** đặt tên context `data/order-service/prod` để “sửa” URL.
+These are **logical contexts** describing configuration sources. Because the `secret` mount is KV v2, actual HTTP access to context `order-service/prod` uses `secret/data/order-service/prod`. **Do not** declare `backend: secret/data` and **do not** name a context `data/order-service/prod` to "fix" the URL.
 
-Thứ tự ưu tiên thực tế khi các context có cùng property còn phụ thuộc vào Config Data import, profile, thứ tự `PropertySource` và phiên bản; cần xác minh `Environment` tại runtime thay vì coi thứ tự liệt kê ở ví dụ là một cam kết bất biến.
+Actual precedence when multiple contexts share the same property also depends on Config Data imports, profiles, `PropertySource` ordering, and library version; inspect `Environment` at runtime rather than treating the listed order in an example as an immutable guarantee.
 
-### 6.1. Backend-version và cơ chế nhận diện engine
+### 6.1. Backend-version and engine detection
 
-Spring Cloud Vault hỗ trợ KV v1 và KV v2. Cấu hình `spring.cloud.vault.kv.backend-version` biểu diễn version khi dùng các phiên bản hỗ trợ thuộc tính này. Các phiên bản Spring Cloud Vault cũng có cơ chế nhận biết KV mount để ánh xạ sang endpoint tương ứng. Khi triển khai, cần đối chiếu phiên bản thư viện và cấu hình chính thức; **đừng dùng version sai để ép đường dẫn**.
+Spring Cloud Vault supports both KV v1 and KV v2. `spring.cloud.vault.kv.backend-version` specifies the version in versions supporting this property. Spring Cloud Vault versions also include mount-inspection mechanisms to map to the right endpoint. When deploying, cross-check your library version and official documentation; **do not use the wrong version to force a path**.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -306,11 +306,11 @@ spring:
         backend-version: 1
 ```
 
-Nếu Vault thật đang dùng KV v2 tại `kv-v1` (dù tên là `kv-v1`), cấu hình sẽ mâu thuẫn về semantics. Cần sửa version theo mount thật; đặt tên không phải bằng chứng xác thực version.
+If Vault actually runs KV v2 at `kv-v1` (even though it is named `kv-v1`), the configuration has conflicting semantics. Fix the version to match the real mount; a mount name is not proof of its version.
 
-### 6.2. Property key khác logical secret path
+### 6.2. Property keys vs. logical secret paths
 
-Giả sử KV v2 chứa secret tại `secret/order-service/prod` với các key:
+Suppose KV v2 holds a secret at `secret/order-service/prod` with keys:
 
 ```json
 {
@@ -320,7 +320,7 @@ Giả sử KV v2 chứa secret tại `secret/order-service/prod` với các key:
 }
 ```
 
-Sau khi nguồn config được nạp, Spring có thể cung cấp các giá trị đó qua `@Value` hoặc `@ConfigurationProperties`:
+After configuration sources load, Spring can supply those values via `@Value` or `@ConfigurationProperties`:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -341,26 +341,26 @@ public class ServiceRegion {
 }
 ```
 
-`service.region` là **property key** trong `Environment`, không phải path để gọi Vault. Spring Cloud Vault mặc định đưa các property theo đúng tên key lưu trong KV, trừ khi có cấu hình prefix/PropertySource khác. Không nhầm `service.region` với logical context `order-service/prod` hoặc HTTP path `secret/data/order-service/prod`.
+`service.region` is a **property key** in `Environment`, not a path for calling Vault. By default, Spring Cloud Vault exposes properties under the exact key names stored in KV unless another prefix/PropertySource configuration is applied. Do not confuse `service.region` with logical context `order-service/prod` or HTTP path `secret/data/order-service/prod`.
 
-### 6.3. Các context theo profile và default-context
+### 6.3. Profile-based contexts and default-context
 
-Spring Cloud Vault có thể kết hợp tên ứng dụng, profile đang kích hoạt và default context (`application` theo cấu hình phổ biến). Điều này cho phép giữ cấu hình dùng chung tại `secret/application` và giá trị riêng tại `secret/order-service` hoặc `secret/order-service/prod`.
+Spring Cloud Vault can combine application name, active profiles, and default context (`application` in typical configs). This allows keeping shared configuration at `secret/application` and service-specific values at `secret/order-service` or `secret/order-service/prod`.
 
-Ví dụ:
+Example:
 
-| Logical context | Nội dung gợi ý | Đối tượng áp dụng |
+| Logical context | Suggested contents | Applies to |
 | --- | --- | --- |
-| `application` | Feature flags không nhạy cảm dùng chung | Nhiều ứng dụng |
-| `application/prod` | Giá trị chung cho môi trường production | Các app có profile `prod` |
-| `order-service` | Cấu hình riêng ứng dụng | `order-service` mọi môi trường |
-| `order-service/prod` | Cấu hình riêng production của `order-service` | `order-service` profile `prod` |
+| `application` | Shared non-sensitive feature flags | Multiple applications |
+| `application/prod` | Shared values for the production environment | Apps with profile `prod` |
+| `order-service` | Service-specific configuration | `order-service` in all environments |
+| `order-service/prod` | Production-specific configuration for `order-service` | `order-service` with profile `prod` |
 
-Tổ chức path cần đi cùng policy Vault phù hợp. Ví dụ một ứng dụng chỉ được đọc chính context của nó và một số context chung; không cấp `read` trên `secret/data/*` nếu không cần.
+Path organization must align with Vault policies. For instance, an application should only read its own contexts and selected shared contexts; never grant `read` on `secret/data/*` unless required.
 
 ### 6.4. Config Data contextual locations
 
-Bên cạnh `spring.config.import: "vault://"` nạp những nguồn mặc định đã bật, Spring Cloud Vault có thể hỗ trợ **đường dẫn ngữ cảnh chỉ định rõ**, ví dụ dạng `vault:///my/context/path`. Nhờ đó ứng dụng kiểm soát context sẽ được đọc:
+Besides `spring.config.import: "vault://"` which loads default enabled sources, Spring Cloud Vault can support **explicit contextual paths**, such as `vault:///my/context/path`. This lets an application control which contexts are read:
 
 ```yaml
 spring:
@@ -368,50 +368,50 @@ spring:
     import: "vault:///teams/orders/runtime"
 ```
 
-Khi chọn contextual location, cần kiểm tra nghĩa **context path** theo phiên bản Spring Cloud Vault và backend đã cấu hình, cũng như tác động của import đến thứ tự ưu tiên `PropertySource`. Tránh đưa raw HTTP path `data/` vào import nếu integration đã xử lý KV version. Nếu cần nhiều context, cấu hình từng context rõ ràng và kiểm tra key trùng nhau.
+When choosing contextual locations, check the exact meaning of **context path** for your Spring Cloud Vault version and configured backend, as well as the import's effect on `PropertySource` precedence. Avoid putting raw `data/` HTTP paths into imports if the integration already handles KV versioning. If multiple contexts are needed, configure each explicitly and check for key collisions.
 
-## 7. Khi dùng Vault CLI, HTTP API và Spring abstraction song song
+## 7. Using Vault CLI, HTTP API, and Spring abstractions side by side
 
-Một bảng ánh xạ cụ thể giúp nhận diện đúng đường dẫn ở từng nơi. Giả sử:
+A concrete mapping table helps identify the right path in every tool. Suppose:
 
-- **KV mount** tên `secret`.
-- **Logical secret path** là `orders/runtime`.
-- **Property key** bên trong secret là `order.timeout`.
+- **KV mount** is named `secret`.
+- **Logical secret path** is `orders/runtime`.
+- **Property key** inside the secret is `order.timeout`.
 
-| Môi trường thao tác | KV v1 | KV v2 |
+| Environment / tool | KV v1 | KV v2 |
 | --- | --- | --- |
-| Vault CLI | `vault kv get -mount=secret orders/runtime` | Cùng lệnh, CLI tự thêm path API |
+| Vault CLI | `vault kv get -mount=secret orders/runtime` | Same command; CLI adds the API path automatically |
 | HTTP GET | `/v1/secret/orders/runtime` | `/v1/secret/data/orders/runtime` |
 | Spring `VaultOperations.read` | `read("secret/orders/runtime")` | `read("secret/data/orders/runtime")` |
 | Spring `VaultKeyValueOperations.get` | `opsForKeyValue("secret", KV_1).get("orders/runtime")` | `opsForKeyValue("secret", KV_2).get("orders/runtime")` |
-| Spring Cloud Vault (context tùy chọn) | Context logic `orders/runtime` | Context logic `orders/runtime`, HTTP API do integration ánh xạ |
-| Vault policy chỉ đọc dữ liệu | `path "secret/orders/runtime"` | `path "secret/data/orders/runtime"` |
+| Spring Cloud Vault (custom context) | Logical context `orders/runtime` | Logical context `orders/runtime`; HTTP API mapped by integration |
+| Vault read-only data policy | `path "secret/orders/runtime"` | `path "secret/data/orders/runtime"` |
 
-Ví dụ lỗi thường gặp:
+Common mistake example:
 
 ```text
-Mong muốn: KV v2, mount secret, logical key orders/runtime
+Intended: KV v2, mount secret, logical key orders/runtime
 
-SAI ở VaultKeyValueOperations:
+WRONG in VaultKeyValueOperations:
   kv.get("secret/data/orders/runtime")
   kv.get("data/orders/runtime")
   kv.get("secret/orders/runtime")
 
-ĐÚNG:
+RIGHT:
   kv = vault.opsForKeyValue("secret", KV_2)
   kv.get("orders/runtime")
 
-ĐÚNG khi dùng raw VaultOperations:
+RIGHT when using raw VaultOperations:
   vault.read("secret/data/orders/runtime")
 ```
 
-Một abstraction có thể chọn đúng endpoint nhưng truy cập vẫn thất bại `403` vì token thiếu policy. **Sai đường dẫn** và **sai quyền** cần kiểm tra cùng nhau, không tự sửa bằng cấp wildcard policy.
+An abstraction may target the right endpoint yet still fail with `403` because the token lacks policy permissions. **Wrong paths** and **wrong permissions** must be checked together rather than masked with wildcard policies.
 
-## 8. Policy cho KV v1 và KV v2
+## 8. Policies for KV v1 and KV v2
 
-### 8.1. KV v1: path dữ liệu trực tiếp
+### 8.1. KV v1: direct data path
 
-Policy HCL chỉ đọc secret `orders/runtime` trên KV v1 mount `legacy`:
+HCL policy granting read-only access to secret `orders/runtime` on KV v1 mount `legacy`:
 
 ```hcl
 path "legacy/orders/runtime" {
@@ -419,9 +419,9 @@ path "legacy/orders/runtime" {
 }
 ```
 
-### 8.2. KV v2: path data riêng
+### 8.2. KV v2: separate data path
 
-Policy HCL chỉ đọc cùng logical path trên KV v2 mount `secret`:
+HCL policy granting read-only access to the same logical path on KV v2 mount `secret`:
 
 ```hcl
 path "secret/data/orders/runtime" {
@@ -429,7 +429,7 @@ path "secret/data/orders/runtime" {
 }
 ```
 
-Nếu ứng dụng cần liệt kê logical path dưới `orders` bằng API KV v2, có thể cần `list` trên metadata path:
+If an application needs to list logical paths under `orders` via the KV v2 API, it may need `list` on the metadata path:
 
 ```hcl
 path "secret/metadata/orders/*" {
@@ -437,29 +437,29 @@ path "secret/metadata/orders/*" {
 }
 ```
 
-Chỉ thêm quyền metadata nếu nghiệp vụ thực sự cần. Đọc một key `orders/runtime` không đòi hỏi quyền liệt kê toàn bộ `orders/*`. Các quyền quản lý version, delete/destroy/undelete có contract khác, phải xét riêng.
+Only add metadata permissions if the workload genuinely needs them. Reading a single key `orders/runtime` does not require listing all of `orders/*`. Version management, delete, destroy, and undelete operations have separate contracts and must be evaluated individually.
 
-**Lưu ý giới hạn quyền:** Spring Cloud Vault có thể đọc nhiều context của ứng dụng và default-context. Vì vậy policy cần bao phủ đúng những context mà integration thực sự tải, không chỉ một path. Nếu một context không có dữ liệu, hành vi của integration trước lỗi 404/403 có thể khác theo phiên bản và chế độ bootstrap; cần kiểm thử với policy dự kiến, không mở rộng quyền bừa bãi.
+**Permission scope note:** Spring Cloud Vault may read multiple application contexts and the default context. Policies must therefore cover the exact contexts the integration actually loads, not just one path. If a context has no data, how the integration handles `404`/`403` can vary by version and bootstrap mode; test against the intended policy rather than widening permissions indiscriminately.
 
-## 9. Thứ tự PropertySource, refresh và cấu hình ổn định
+## 9. PropertySource ordering, refresh, and stable configuration
 
-Không phải mọi yêu cầu đọc secret đều nên đi qua Spring `Environment`. Hãy tách hai kiểu sử dụng:
+Not every secret read should go through Spring `Environment`. Separate the two usage patterns:
 
-| Nhu cầu | API phù hợp | Cách dữ liệu được cập nhật |
+| Need | Suitable API | How data updates |
 | --- | --- | --- |
-| Cấu hình ứng dụng cần lúc bootstrap | Spring Cloud Vault Config Data/PropertySource | Nạp vào `Environment` theo cơ chế Config Data |
-| Đọc secret chủ động khi chạy | `VaultOperations`/`VaultKeyValueOperations` | Mỗi request đọc theo API, trừ khi ứng dụng tự cache |
-| Quản lý version/CAS của KV v2 | `VaultVersionedKeyValueOperations` | Ghi/đọc version qua API tương ứng |
-| Dynamic credential có TTL/lease | Lease management/secret integration phù hợp | Theo vòng đời lease, không dùng KV context để thay thế |
-| Transit encryption / PKI | Các operations tương ứng | Theo policy và lifecycle riêng của backend |
+| Application config needed at bootstrap | Spring Cloud Vault Config Data/PropertySource | Loaded into `Environment` via Config Data mechanics |
+| Active secret reads at runtime | `VaultOperations`/`VaultKeyValueOperations` | Each API call reads directly unless app caches it |
+| KV v2 version/CAS management | `VaultVersionedKeyValueOperations` | Read/write versions via the versioned API |
+| Dynamic credentials with TTL/lease | Appropriate lease management/secret integration | Follows lease lifecycle; do not use KV context as a substitute |
+| Transit encryption / PKI | Corresponding specialized operations | Follows each backend's own policies and lifecycle |
 
-**Spring Cloud Vault không mặc nhiên đẩy mọi thay đổi KV vào biến `@Value` đang giữ trong singleton bean.** Nguồn config thường được nạp khi khởi động; refresh động cần cơ chế được hỗ trợ và cấu hình/kiểm thử riêng. Nếu ứng dụng đòi hỏi giá trị tức thời sau khi rotate secret, hãy xác định rõ chiến lược đọc lại, refresh và thay thế resource sử dụng secret.
+**Spring Cloud Vault does not automatically push KV updates into `@Value` fields held by singleton beans.** Configuration sources are typically loaded at startup; dynamic refresh requires a supported mechanism that is explicitly configured and tested. If an application requires immediate updates after secret rotation, define clear re-read, refresh, and secret-consumer replacement strategies.
 
-Tương tự, khi nhiều `PropertySource` cùng chứa `order.timeout`, giá trị có hiệu lực phụ thuộc thứ tự ưu tiên trong `Environment`. Không nên để secret/property có cùng tên trùng lặp vô tình giữa `application`, `order-service`, profile và biến môi trường. Có thể tổ chức key rõ ràng hoặc sử dụng prefix cho contextual locations khi cơ chế đó được hỗ trợ.
+Likewise, when multiple `PropertySource` entries contain `order.timeout`, the effective value depends on precedence in `Environment`. Avoid accidental duplicate secret/property names across `application`, `order-service`, profiles, and environment variables. Organize keys clearly or use prefixes on contextual locations where supported.
 
-### Ví dụ kiểm tra nguồn property một cách an toàn
+### Example of safely inspecting property sources
 
-Trong môi trường test, có thể xác minh **tên nguồn và key đã tồn tại** mà không ghi giá trị bí mật:
+In test environments, you can verify **existing source names and order** without logging secret values:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -475,92 +475,91 @@ public final class VaultPropertyInspector {
 
     public void printPropertySourcesOnly() {
         for (PropertySource<?> source : environment.getPropertySources()) {
-            // Chỉ ghi tên nguồn đã được phê duyệt;
-            // KHÔNG in source.getProperty(...) hoặc dump Environment.
+            // Only print approved source names;
+            // DO NOT print source.getProperty(...) or dump Environment.
             System.out.println(source.getName());
         }
     }
 }
 ```
 
-Trong production, ngay cả tên nguồn có chứa path cũng có thể tiết lộ kiến trúc. Chỉ dùng logger có quyền phù hợp và redaction nếu cần. Không bật actuator env/configprops xuất giá trị secret cho người dùng không có quyền.
+In production, even source names containing paths can reveal architecture. Use authorized loggers and redaction as needed. Never expose Actuator `env`/`configprops` endpoints returning secret values to unauthorized users.
 
-## 10. Sự cố thường gặp: tìm lỗi ở tầng nào?
+## 10. Common incidents: which layer is at fault?
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác định |
+| Symptom | Common cause | How to diagnose |
 | --- | --- | --- |
-| `404` khi đọc KV v2 bằng raw API | Thiếu `data/` hoặc sai mount/logical key | So sánh raw API path với `vault kv get -mount=...` |
-| `404` khi dùng `VaultKeyValueOperations` | Đã tự thêm `data/` vào logical path hoặc truyền sai mount | In tên mount/path không nhạy cảm và xem API được sinh ra |
-| `403` khi raw KV v2 đã đúng path | Policy cấp `secret/orders/runtime` thay vì `secret/data/orders/runtime` | So sánh Vault policy với HTTP API path, không dùng root token để che lỗi |
-| `403` khi list KV v2 | Thiếu `list` trên `metadata/...` | Kiểm tra đúng metadata prefix và capability cần thiết |
-| Config Data không thấy property | Không có `spring.config.import`, thiếu starter, backend bị tắt hoặc context sai | Kiểm tra configuration, app name, active profile và property source |
-| Production nạp nhầm giá trị của dev | Context/profile mặc định hoặc nhiều nguồn có key trùng | Kiểm tra profile đang chạy, context được tải và precedence |
-| Đọc được KV bằng CLI nhưng không bằng Spring | CLI dùng token/namespace/mount khác ứng dụng | So sánh identity, Vault URI, namespace và role policy |
-| Spring raw KV v2 trả lớp `data` lồng nhau | Khác response schema giữa v1 và v2 | Dùng `VaultKeyValueOperations` hoặc bóc đúng `data.data` ở raw client |
-| `ClassNotFoundException` / lỗi bean | Thiếu Spring Vault/Cloud Vault dependency hoặc bản không tương thích | Kiểm tra dependency tree, BOM và API của phiên bản thực tế |
-| Thay secret trong Vault nhưng bean không cập nhật | `@Value` giữ giá trị bootstrap, không có refresh | Thiết kế refresh/restart hoặc truy cập Vault chủ động |
-| KV v2 báo xung đột CAS/version | Ghi với version không còn mới hoặc policy CAS bắt buộc | Sử dụng versioned API và xử lý optimistic concurrency |
+| `404` when reading KV v2 with raw API | Missing `data/` or wrong mount/logical key | Compare raw API path against `vault kv get -mount=...` |
+| `404` when using `VaultKeyValueOperations` | Manually added `data/` to logical path or passed wrong mount | Log non-sensitive mount/path names and inspect generated API path |
+| `403` when raw KV v2 path is already right | Policy granted `secret/orders/runtime` instead of `secret/data/orders/runtime` | Compare Vault policy with HTTP API path; never hide errors with root token |
+| `403` when listing KV v2 | Missing `list` on `metadata/...` | Check exact metadata prefix and required capabilities |
+| Config Data finds no properties | Missing `spring.config.import`, missing starter, disabled backend, or wrong context | Check configuration, app name, active profiles, and property sources |
+| Production accidentally loads dev values | Default context/profile or duplicate keys across sources | Check active profiles, loaded contexts, and precedence |
+| Readable via CLI KV but fails in Spring | CLI uses different token/namespace/mount than app | Compare identity, Vault URI, namespace, and role policies |
+| Spring raw KV v2 returns nested `data` layer | Response schema differs between v1 and v2 | Use `VaultKeyValueOperations` or unwrap `data.data` in raw clients |
+| `ClassNotFoundException` / bean errors | Missing or incompatible Spring Vault/Cloud Vault dependency | Check dependency tree, BOM, and exact version APIs |
+| Secret updated in Vault but bean stays unchanged | `@Value` captured bootstrap value with no refresh | Design refresh/restart or active Vault reads |
+| KV v2 reports CAS/version conflict | Write used stale version or CAS is enforced by policy | Use versioned API and handle optimistic concurrency |
 
-Nên bắt đầu bằng **xác minh mount/version/logical path**, sau đó kiểm tra **HTTP path**, **policy**, **auth namespace**, rồi **PropertySource loading**. Tăng quyền token không sửa được code đang truy cập key sai hoặc dùng phiên bản engine không đúng.
+Start by **verifying mount/version/logical path**, then check **HTTP path**, **policy**, **auth namespace**, and finally **PropertySource loading**. Granting broader token permissions cannot fix code querying the wrong key or targeting the wrong engine version.
 
-## 11. Bài thực hành tích hợp
+## 11. Integration lab
 
-Mục tiêu là đọc cùng một logical secret qua cả API đồng bộ và Spring Cloud Vault, đồng thời chứng minh sự khác biệt ở tầng HTTP.
+The goal is to read the same logical secret through both the synchronous operations API and Spring Cloud Vault while observing the HTTP-level difference.
 
-### 11.1. Chuẩn bị môi trường Vault test
+### 11.1. Preparing the test Vault environment
 
-1. Chạy Vault thử nghiệm cô lập; bật `kv-v1` với KV v1 và `kv-v2` với KV v2.
-2. Ghi secret ở logical path `apps/order-service` trên cả hai mount bằng `vault kv put -mount=...`.
-3. Tạo hai policy chỉ đọc đúng key: `kv-v1/apps/order-service` cho KV v1 và `kv-v2/data/apps/order-service` cho KV v2.
-4. Cấu hình một auth method có role dành cho test application, không dùng root token trong Spring.
-5. Xác minh từ Vault CLI rằng cả hai logical key đọc được với quyền dự kiến.
+1. Start an isolated test Vault; enable `kv-v1` with KV v1 and `kv-v2` with KV v2.
+2. Write a secret at logical path `apps/order-service` on both mounts using `vault kv put -mount=...`.
+3. Create two read-only policies for the exact keys: `kv-v1/apps/order-service` for KV v1 and `kv-v2/data/apps/order-service` for KV v2.
+4. Configure an auth method with a role dedicated to the test application; never use a root token in Spring.
+5. Verify via the Vault CLI that both logical keys are readable with the expected permissions.
 
-### 11.2. Kiểm tra Spring Vault operations
+### 11.2. Testing Spring Vault operations
 
-- Dùng `opsForKeyValue("kv-v1", KV_1)` và `opsForKeyValue("kv-v2", KV_2)`, cùng gọi `get("apps/order-service")`.
-- So sánh kết quả `VaultResponse.getData()`: cả hai cung cấp các trường ứng dụng tại cùng tầng abstraction.
-- Dùng raw `read("kv-v1/apps/order-service")` và `read("kv-v2/data/apps/order-service")`; quan sát khác biệt response shape.
-- Cố ý truyền `data/apps/order-service` vào `get(...)` để tái hiện lỗi path; sau đó khôi phục logical path chuẩn.
-- Thu hồi quyền `read` trên `kv-v2/data/...` và xác minh không thể sửa `403` bằng retry vô hạn.
+- Use `opsForKeyValue("kv-v1", KV_1)` and `opsForKeyValue("kv-v2", KV_2)`, calling `get("apps/order-service")` on both.
+- Compare `VaultResponse.getData()`: both expose the application fields at the same abstraction level.
+- Use raw `read("kv-v1/apps/order-service")` and `read("kv-v2/data/apps/order-service")`; observe the difference in response shape.
+- Intentionally pass `data/apps/order-service` to `get(...)` to reproduce the path error; then restore the proper logical path.
+- Revoke `read` permission on `kv-v2/data/...` and confirm `403` cannot be overcome by infinite retries.
 
-### 11.3. Kiểm tra Spring Cloud Vault Config Data
+### 11.3. Testing Spring Cloud Vault Config Data
 
-- Tạo `order-service` profile `prod` và KV v2 mount `secret`.
-- Ghi property giả như `service.region` vào context `order-service/prod` và giá trị chung vào `application`.
-- Cấu hình `spring.config.import: "vault://"`, auth role, KV mount và version đúng.
-- Xác minh ứng dụng nạp nguồn thành công và đọc property qua `Environment`, không log nội dung secret.
-- Thử chuyển sang KV v1 mount độc lập và điều chỉnh đúng cấu hình backend/version.
-- Thay giá trị KV sau khi ứng dụng chạy để quan sát liệu bean hiện tại có refresh hay không; xác minh giải pháp refresh/restart đã chọn.
+- Set up `order-service` with profile `prod` and KV v2 mount `secret`.
+- Write a dummy property like `service.region` to context `order-service/prod` and a shared value to `application`.
+- Configure `spring.config.import: "vault://"`, auth role, KV mount, and matching version.
+- Verify the application loads the sources cleanly and reads the property via `Environment` without logging secret contents.
+- Switch to an independent KV v1 mount and adjust backend/version configuration accordingly.
+- Update the KV value after startup to observe whether existing beans refresh, and verify your chosen refresh/restart strategy.
 
-### 11.4. Các lớp kiểm thử
+### 11.4. Test layers
 
-**Unit test:** mock `VaultKeyValueOperations` để kiểm tra xử lý dữ liệu thiếu/sai kiểu. Đây chỉ chứng minh logic Java, không chứng minh mount/version/policy đã đúng.
+**Unit tests:** mock `VaultKeyValueOperations` to verify missing or malformed data handling. This proves only Java logic, not that mount/version/policy are right.
 
-**Integration test:** dùng Vault instance thật trong môi trường test (chẳng hạn Testcontainers) để kiểm tra KV v1/v2 HTTP route, Vault policy, auth token và Spring Config Data loading. Dùng dummy secret, không đưa dữ liệu production vào test.
+**Integration tests:** use a real Vault instance in tests (such as Testcontainers) to verify KV v1/v2 HTTP routes, Vault policies, auth tokens, and Spring Config Data loading. Use dummy secrets and never put production data in tests.
 
-**Configuration test:** kiểm tra profile, default context, application name, KV mount, backend version, precedence và namespace (nếu có). Không đánh dấu test pass chỉ vì bootstrap không báo exception; xác nhận key dự kiến thực sự đến từ context đúng.
+**Configuration tests:** verify profiles, default context, application name, KV mount, backend version, precedence, and namespace (if used). Do not mark a test passing merely because bootstrap throws no exception; assert the expected key actually came from the intended context.
 
-**Security test:** xác minh token chỉ có quyền những context cần thiết, không list metadata nếu không cần, không đọc được key của ứng dụng khác, và không có secret trong log/Actuator endpoint.
+**Security tests:** verify the token can access only the required contexts, cannot list metadata unnecessarily, cannot read other applications' keys, and leaves no secrets in logs or Actuator endpoints.
 
-## 12. Checklist thiết kế đường dẫn KV
+## 12. KV path design checklist
 
-- Biết chính xác **mount name và KV engine version** từ Vault; không suy từ tên `secret` hay đường dẫn folder.
-- Phân biệt **logical path**, **HTTP API path**, **context nguồn cấu hình** và **Spring property key**.
-- Với KV v2, `data/` thuộc HTTP API đọc/ghi; abstraction `vault kv`, `VaultKeyValueOperations` và Spring Cloud Vault xử lý phần này theo version.
-- Khi dùng `VaultOperations.read` raw, viết đúng `<mount>/data/<logical-path>` cho KV v2 và `<mount>/<logical-path>` cho KV v1.
-- Khi dùng `VaultKeyValueOperations`, truyền mount ở `opsForKeyValue`, logical path ở `get/put/delete`; xác nhận `KV_1`/`KV_2`.
-- Khi cần CAS/version KV v2, dùng API versioned phù hợp và xử lý xung đột có kiểm soát.
-- Với Spring Cloud Vault, xác định `spring.config.import`, application name, profiles, default context, KV backend và version; kiểm tra precedence nếu key trùng.
-- Policy KV v2 đọc dữ liệu cần `read` tại `<mount>/data/<path>`; quyền list/metadata sử dụng API path riêng khi cần.
-- Không coi nguồn Spring `Environment` là tự động refresh; xác định chiến lược cập nhật secret và nơi sử dụng.
-- Không log secret, token hoặc toàn bộ `Environment`; dùng TLS, workload authentication và least privilege.
-- Kiểm thử KV v1/v2 bằng Vault thật trong test, bao gồm sai path, sai quyền, active profile và nguồn cấu hình trùng key.
+- Know the exact **mount name and KV engine version** from Vault; never guess from the name `secret` or folder paths.
+- Distinguish **logical path**, **HTTP API path**, **configuration source context**, and **Spring property key**.
+- For KV v2, `data/` belongs to the read/write HTTP API; `vault kv`, `VaultKeyValueOperations`, and Spring Cloud Vault abstractions handle this per version.
+- When using raw `VaultOperations.read`, write `<mount>/data/<logical-path>` for KV v2 and `<mount>/<logical-path>` for KV v1.
+- When using `VaultKeyValueOperations`, pass mount to `opsForKeyValue` and logical path to `get/put/delete`; confirm `KV_1`/`KV_2`.
+- When KV v2 CAS/versioning is required, use the appropriate versioned API and handle conflicts cleanly.
+- With Spring Cloud Vault, verify `spring.config.import`, application name, profiles, default context, KV backend, and version; check precedence when keys overlap.
+- KV v2 read policies require `read` at `<mount>/data/<path>`; list/metadata permissions use separate API paths when needed.
+- Never assume Spring `Environment` sources auto-refresh; define an explicit strategy for updating secrets and their consumers.
+- Never log secrets, tokens, or the full `Environment`; use TLS, workload authentication, and least privilege.
+- Test KV v1/v2 against a real Vault in tests, covering wrong paths, missing permissions, active profiles, and overlapping config sources.
 
-**Ghi nhớ:** KV v1 và KV v2 khác nhau ở **HTTP route, response shape và API versioned/metadata**, nhưng `VaultKeyValueOperations` và Spring Cloud Vault giúp ứng dụng làm việc bằng **mount + logical path/context**. Giữ đúng ranh giới abstraction sẽ tránh lỗi thêm `data/` hai lần, cấp policy sai path và nạp nhầm property giữa các profile.
+**Key takeaway:** KV v1 and KV v2 differ in **HTTP routes, response shapes, and versioned/metadata APIs**, yet `VaultKeyValueOperations` and Spring Cloud Vault let applications work with **mount + logical path/context**. Respecting abstraction boundaries prevents double `data/` bugs, mis-scoped policies, and accidental property mix-ups across profiles.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault — Vault secrets engines và `VaultKeyValueOperations`: https://docs.spring.io/spring-vault/reference/4.0/vault/vault-secret-engines.html
+- Spring Vault — Vault secrets engines and `VaultKeyValueOperations`: https://docs.spring.io/spring-vault/reference/4.0/vault/vault-secret-engines.html
 - Spring Cloud Vault — Secret Backends / KV contexts: https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html
 - Spring Cloud Vault — Config Data import: https://docs.spring.io/spring-cloud-vault/reference/config-data.html
-

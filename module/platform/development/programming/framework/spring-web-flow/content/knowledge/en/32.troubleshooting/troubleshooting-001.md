@@ -1,44 +1,44 @@
-# Đọc log khởi tạo registry và dựng định nghĩa trong Spring Web Flow
+# Reading Registry Initialization and Definition Building Logs in Spring Web Flow
 
-Khi ứng dụng dùng **Spring Web Flow** không khởi động được hoặc truy cập một flow trả về lỗi, chỉ nhìn dòng cuối như `BeanCreationException` hay HTTP 404 thường không đủ để chẩn đoán. Cần xác định lỗi nằm ở **đăng ký flow trong registry**, **tải tài nguyên XML**, **dựng định nghĩa flow** hay **thực thi flow sau khi đã dựng xong**. Bài này hướng dẫn đọc log theo đúng chuỗi khởi tạo, dùng ví dụ luồng thanh toán (`checkout`) có nhiều bước.
+When an application using **Spring Web Flow** fails to start or returns an error when accessing a flow, looking only at the last line such as `BeanCreationException` or HTTP 404 is usually not enough to diagnose the issue. You need to determine whether the error is in **registering the flow in the registry**, **loading the XML resource**, **building the flow definition**, or **executing the flow after it has been built**. This guide walks through reading logs along the initialization chain using a multi-step `checkout` flow example.
 
-Sau bài học, bạn có thể xác định flow ID và tài nguyên tương ứng, bật log đúng phạm vi, đọc chuỗi ngoại lệ đến nguyên nhân gốc, phân biệt lỗi lúc khởi tạo với lỗi khi chạy, và kiểm tra một bản sửa bằng bằng chứng cụ thể.
+After this lesson, you will be able to identify the flow ID and corresponding resource, enable logging at the right scope, read an exception chain down to its root cause, distinguish startup-time errors from runtime errors, and verify a fix with concrete evidence.
 
-## 1. Hiểu chuỗi khởi tạo trước khi đọc log
+## 1. Understanding the Initialization Chain Before Reading Logs
 
-Trong Spring Web Flow, **flow** là tập hợp state, event và transition mô tả hành trình nhiều bước. **FlowDefinitionRegistry** cung cấp các định nghĩa flow theo ID; **FlowExecutor** dùng các định nghĩa ấy để khởi tạo hoặc tiếp tục một lần thực thi. Với tích hợp Spring MVC, các thành phần như `FlowHandlerMapping` và `FlowHandlerAdapter` giúp chuyển yêu cầu HTTP đến Web Flow.
+In Spring Web Flow, a **flow** is a collection of states, events, and transitions describing a multi-step journey. **FlowDefinitionRegistry** provides flow definitions by ID; **FlowExecutor** uses those definitions to launch or resume an execution. With Spring MVC integration, components such as `FlowHandlerMapping` and `FlowHandlerAdapter` route HTTP requests to Web Flow.
 
-Một cấu hình thông dụng dùng Spring XML namespace tạo registry qua cơ chế của `FlowDefinitionRegistryFactoryBean`. Quá trình có thể hình dung như sau:
+A common configuration uses the Spring XML namespace to create the registry via `FlowDefinitionRegistryFactoryBean`. The process can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Spring ApplicationContext khởi tạo bean"] --> B["Cấu hình flow-registry"]
-    B --> C["Xác định flow-location / flow-location-pattern"]
-    C --> D["Tải tài nguyên XML"]
-    D --> E["Phân tích và dựng FlowDefinition"]
-    E --> F["Đăng ký FlowDefinition theo flow ID"]
-    F --> G["FlowExecutor tra cứu flow"]
-    G --> H["Tiếp nhận sự kiện, chuyển state và hiển thị view"]
+    A["Spring ApplicationContext initializes beans"] --> B["Configure flow-registry"]
+    B --> C["Resolve flow-location / flow-location-pattern"]
+    C --> D["Load XML resource"]
+    D --> E["Parse and build FlowDefinition"]
+    E --> F["Register FlowDefinition by flow ID"]
+    F --> G["FlowExecutor looks up flow"]
+    G --> H["Receive event, transition state, and render view"]
 ```
 
-Mỗi mắt xích cung cấp một hướng điều tra khác nhau:
+Each link provides a different line of investigation:
 
-| Mắt xích | Câu hỏi cần trả lời | Dấu hiệu cần tìm |
+| Link | Question to Answer | Clues to Look For |
 | --- | --- | --- |
-| Bean cấu hình | `flowRegistry` có được Spring khởi tạo thành công không? | Tên bean trong `BeanCreationException`, lỗi cấu hình namespace/bean |
-| Nguồn định nghĩa | Registry tìm XML ở vị trí nào? | `base-path`, `flow-location`, đường dẫn tài nguyên, lỗi không tìm thấy file |
-| Phân tích XML | XML có đúng cú pháp và schema không? | `SAXParseException`, dòng/cột, phần tử hoặc thuộc tính không hợp lệ |
-| Dựng flow | State, transition và các tham chiếu có nhất quán không? | Flow ID, state ID, đích transition, thông điệp từ quá trình dựng/kiểm tra |
-| Tra cứu/thực thi | Flow đã đăng ký có được tìm thấy và chạy đúng không? | `NoSuchFlowDefinitionException`, lỗi expression, lỗi view, HTTP mapping |
+| Configuration bean | Did Spring successfully instantiate `flowRegistry`? | Bean name in `BeanCreationException`, namespace/bean configuration errors |
+| Definition source | Where does the registry look for XML? | `base-path`, `flow-location`, resource path, file-not-found errors |
+| XML parsing | Is the XML well-formed and schema-valid? | `SAXParseException`, line/column numbers, invalid elements or attributes |
+| Flow building | Are states, transitions, and references consistent? | Flow ID, state ID, transition target, build/validation messages |
+| Lookup/execution | Is the registered flow found and running properly? | `NoSuchFlowDefinitionException`, expression errors, view errors, HTTP mapping |
 
-**Lưu ý về thời điểm:** Không phải mọi ứng dụng đều tạo hoặc kiểm tra toàn bộ định nghĩa theo cùng một lịch. Tùy cách cấu hình, phiên bản và cơ chế tải, một lỗi có thể lộ ra khi Spring dựng `ApplicationContext` hoặc khi flow lần đầu được yêu cầu. Vì vậy, trước hết hãy ghi lại **lỗi xuất hiện lúc khởi động hay sau một HTTP request**.
+**Note on timing:** Not all applications create or validate every definition on the exact same schedule. Depending on configuration, version, and loading mechanism, an error may surface when Spring builds the `ApplicationContext` or when the flow is first requested. Therefore, first record **whether the error occurs at startup or after an HTTP request**.
 
-## 2. Cấu hình mẫu để đối chiếu với log
+## 2. Sample Configuration for Cross-Referencing Logs
 
-Giả sử ứng dụng triển khai dưới dạng web application có thư mục `/WEB-INF/flows`. Trong một file cấu hình Spring XML đã khai báo namespace `webflow`, có thể đăng ký flow như sau:
+Suppose the application is deployed as a web application with a `/WEB-INF/flows` directory. In a Spring XML configuration file with the `webflow` namespace declared, you can register the flow as follows:
 
 ```xml
-<!-- Đoạn cấu hình trong Spring XML đã khai báo namespace webflow -->
+<!-- Configuration snippet in Spring XML with the webflow namespace declared -->
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
     <webflow:flow-location
         path="/checkout/checkout-flow.xml"
@@ -50,13 +50,13 @@ Giả sử ứng dụng triển khai dưới dạng web application có thư m�
     flow-registry="flowRegistry" />
 ```
 
-Cấu hình chỉ ra ba dữ kiện quan trọng cho chẩn đoán:
+This configuration reveals three key facts for diagnostics:
 
-- **Bean registry:** `flowRegistry`. Đây là tên cần tìm trong log khởi tạo Spring.
-- **Flow ID:** `checkout`. Đây là khóa định danh mà registry/flow executor tra cứu, không phải tên view.
-- **Nguồn XML:** `/WEB-INF/flows/checkout/checkout-flow.xml`. Đường dẫn phải đúng với cấu trúc tài nguyên của kiểu đóng gói và triển khai đang dùng.
+- **Registry bean:** `flowRegistry`. This is the name to look for in Spring startup logs.
+- **Flow ID:** `checkout`. This is the identifier key looked up by the registry/flow executor, not a view name.
+- **XML source:** `/WEB-INF/flows/checkout/checkout-flow.xml`. The path must match the resource structure of the packaging and deployment model in use.
 
-Một định nghĩa tối giản trong `checkout-flow.xml` có thể là:
+A minimal definition in `checkout-flow.xml` might look like:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -79,55 +79,55 @@ Một định nghĩa tối giản trong `checkout-flow.xml` có thể là:
 </flow>
 ```
 
-Khi kiểm tra sự cố, hãy giữ rõ sự phân biệt:
+When inspecting an incident, keep these distinctions clear:
 
-- `checkout` là **ID của flow** trong registry.
-- `cart`, `review` và `completed` là **ID của các state** bên trong flow.
-- `continue` và `confirm` là **event** gây chuyển trạng thái.
-- `checkout/cart` và `checkout/review` là **tên view** để tầng giao diện phân giải.
+- `checkout` is the **flow ID** in the registry.
+- `cart`, `review`, and `completed` are **state IDs** inside the flow.
+- `continue` and `confirm` are **events** that trigger state transitions.
+- `checkout/cart` and `checkout/review` are **view names** resolved by the view layer.
 
-Chẳng hạn, đổi `id="checkout"` thành `id="payment"` trong đăng ký có thể khiến request vẫn gọi `checkout` không tìm thấy flow, dù file XML hợp lệ. Đổi `view="checkout/review"` chỉ ảnh hưởng phân giải view; đó không phải là đổi flow ID.
+For instance, changing `id="checkout"` to `id="payment"` in the registration can cause requests still calling `checkout` not to find the flow, even though the XML file is valid. Changing `view="checkout/review"` only affects view resolution; it does not change the flow ID.
 
-## 3. Bật log đúng phạm vi
+## 3. Enabling Logging at the Right Scope
 
-Bắt đầu với nhóm logger của Spring Web Flow. Nếu ứng dụng dùng Spring Boot và có hỗ trợ `application.properties`, có thể bật tạm thời:
+Start with the Spring Web Flow logger group. If the application uses Spring Boot and supports `application.properties`, you can temporarily enable:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.beans.factory.support=DEBUG
 ```
 
-Trong ứng dụng sử dụng Logback trực tiếp, cấu hình tương đương có thể là:
+In an application using Logback directly, the equivalent configuration might be:
 
 ```xml
 <configuration>
     <logger name="org.springframework.webflow" level="DEBUG" />
     <logger name="org.springframework.beans.factory.support" level="DEBUG" />
 
-    <!-- Các appender và cấu hình root logger hiện có vẫn được giữ lại. -->
+    <!-- Existing appenders and root logger configuration are preserved. -->
 </configuration>
 ```
 
-`org.springframework.webflow` giúp tìm hoạt động của Web Flow; `org.springframework.beans.factory.support` hỗ trợ xác định bean đang được tạo và quan hệ phụ thuộc khi Spring khởi tạo context. Logger cụ thể và số lượng thông điệp thay đổi theo phiên bản, nên **không được giả định** mọi bước trong sơ đồ đều tạo một dòng log riêng.
+`org.springframework.webflow` helps trace Web Flow activity; `org.springframework.beans.factory.support` helps identify which beans are being created and their dependency relationships as Spring initializes the context. Specific logger names and message counts vary by version, so **do not assume** every step in the diagram produces its own dedicated log line.
 
-Nên thực hiện theo thứ tự:
+Follow this order:
 
-1. Ghi thời điểm khởi động/reproduce, tên môi trường và flow ID gặp lỗi.
-2. Bật `DEBUG` cho phạm vi hẹp, tái hiện đúng một lần, lưu **cả đoạn log trước và sau ngoại lệ**.
-3. Tìm `flowRegistry`, `flowExecutor`, `FlowDefinition`, đường dẫn XML, `Caused by:` và tên flow.
-4. Tắt hoặc giảm mức log sau khi xác định được nguyên nhân; tránh ghi dữ liệu form, session ID hoặc thông tin người dùng vào log chia sẻ.
+1. Record the startup/reproduction timestamp, environment name, and failing flow ID.
+2. Enable `DEBUG` on a narrow scope, reproduce once, and save **both the log lines before and after the exception**.
+3. Search for `flowRegistry`, `flowExecutor`, `FlowDefinition`, XML paths, `Caused by:`, and the flow name.
+4. Disable or lower the log level after identifying the cause; avoid writing form data, session IDs, or user information into shared logs.
 
-Để lọc một file log cục bộ, có thể dùng lệnh sau nếu môi trường đã có `rg`:
+To filter a local log file, you can run the following command if `rg` is available in your environment:
 
 ```bash
 rg -n "flowRegistry|flowExecutor|FlowDefinition|checkout-flow.xml|Caused by:|SAXParseException|NoSuchFlowDefinition" application.log
 ```
 
-Lệnh lọc giúp định vị vùng cần đọc; để hiểu chuỗi ngoại lệ, phải mở thêm các dòng xung quanh, vì kết quả lọc riêng lẻ có thể mất thứ tự và ngữ cảnh.
+Filtering helps locate the region to read; to understand an exception chain, you must open the surrounding lines, because isolated grep matches can lose ordering and context.
 
-## 4. Đọc log theo đường đi của nguyên nhân gốc
+## 4. Reading Logs Along the Root-Cause Path
 
-Một lỗi đăng ký file không tồn tại có thể tạo chuỗi tương tự ví dụ sau. **Đây là log minh họa đã rút gọn, không phải các câu thông điệp nguyên văn được đảm bảo ở mọi bản Spring Web Flow.**
+A missing-file registration error can produce a sequence similar to the example below. **This is an abbreviated illustrative log, not guaranteed verbatim messages across all Spring Web Flow versions.**
 
 ```text
 08:30:14.021 DEBUG ...DefaultListableBeanFactory
@@ -144,63 +144,63 @@ Caused by: java.io.FileNotFoundException:
     [/WEB-INF/flows/checkout/checkout-flow.xml] could not be opened
 ```
 
-Cách đọc:
+How to read it:
 
-1. Dòng `Creating ... 'flowRegistry'` xác định Spring đang xử lý bean registry.
-2. `BeanCreationException` cho biết bean không tạo được. **Nó là lỗi bao ngoài**, chưa đủ để kết luận XML sai hay bean thiếu.
-3. `Caused by: FileNotFoundException` chỉ nguyên nhân cần giải quyết trước: tài nguyên flow không tìm thấy.
-4. Đường dẫn trong exception phải được so với `base-path`, `flow-location` và file thực sự nằm trong bản triển khai. Nếu là ứng dụng đóng gói JAR, không thể mặc định mọi tài nguyên `/WEB-INF` của kiểu WAR đều tồn tại như cũ.
+1. The line `Creating ... 'flowRegistry'` identifies that Spring is processing the registry bean.
+2. `BeanCreationException` indicates the bean could not be created. **It is an outer wrapper error**, not enough by itself to conclude whether the XML is malformed or a bean is missing.
+3. `Caused by: FileNotFoundException` points to the cause that must be resolved first: the flow resource was not found.
+4. The path in the exception must be compared against `base-path`, `flow-location`, and the files actually present in the deployment artifact. If the application is packaged as a JAR, you cannot assume every WAR-style `/WEB-INF` resource exists as before.
 
-Thói quen hữu ích là ghi một dòng chẩn đoán theo mẫu:
+A helpful habit is writing a one-line diagnostic summary using this template:
 
-> `Giai đoạn: tải tài nguyên | Bean: flowRegistry | Flow ID: checkout | Nguồn: /WEB-INF/flows/checkout/checkout-flow.xml | Nguyên nhân sâu nhất: FileNotFoundException`
+> `Stage: resource loading | Bean: flowRegistry | Flow ID: checkout | Source: /WEB-INF/flows/checkout/checkout-flow.xml | Deepest cause: FileNotFoundException`
 
-Nếu lần tái hiện tiếp theo chuyển từ `FileNotFoundException` sang lỗi state/transition, điều đó thường nghĩa là quá trình đã đi xa hơn bước tải file. Hãy xem đó là **lỗi tiếp theo trong chuỗi**, cần phân tích bằng log mới.
+If the next reproduction shifts from `FileNotFoundException` to a state/transition error, that usually means initialization has progressed past file loading. Treat it as **the next error in the chain**, to be analyzed using fresh logs.
 
-### Vì sao đọc từ `Caused by` lại quan trọng?
+### Why Reading from `Caused by` Matters
 
-Spring có nhiều tầng bọc exception: bean factory có thể bọc lỗi lúc tạo registry; registry hoặc builder có thể bọc lỗi lúc xử lý XML. Thông điệp ở đầu stack trace chỉ nêu thành phần thất bại, còn **nguyên nhân ở cuối chuỗi** thường đưa ra đường dẫn, dòng XML, biểu thức hoặc ID sai. Đừng sửa nhiều thành phần chỉ dựa trên chữ `BeanCreationException`.
+Spring has multiple exception-wrapping layers: the bean factory can wrap errors during registry creation; the registry or builder can wrap errors while processing XML. The message at the top of the stack trace only names the failing component, while **the cause at the end of the chain** usually provides the bad path, XML line, expression, or ID. Do not modify multiple components based solely on the word `BeanCreationException`.
 
-## 5. Nhận diện lỗi theo giai đoạn
+## 5. Identifying Errors by Stage
 
-| Hiện tượng trong log hoặc HTTP | Giai đoạn nghi ngờ | Kiểm tra trước |
+| Symptom in Logs or HTTP | Suspected Stage | Check First |
 | --- | --- | --- |
-| `BeanCreationException` có tên bean `flowRegistry` | Khởi tạo registry | Mở toàn bộ chuỗi `Caused by`, kiểm tra cấu hình registry và tài nguyên |
-| `FileNotFoundException` hoặc thông báo không đọc được flow XML | Tải nguồn | Kiểm tra đường dẫn thực sau đóng gói, `base-path`, `flow-location`, phân biệt classpath và servlet context |
-| `SAXParseException` có số dòng/cột | Phân tích XML | Đọc đúng dòng trong flow XML; so namespace, schema, thẻ đóng và thuộc tính |
-| Báo state/transition không hợp lệ hoặc trùng ID | Dựng/kiểm tra định nghĩa hoặc giải quyết transition | So ID state, đích `to`, state khởi đầu và các nhánh chuyển |
-| `NoSuchFlowDefinitionException` khi gọi flow | Tra cứu registry lúc chạy | So flow ID đang được yêu cầu với ID đã đăng ký, và registry được executor sử dụng |
-| Lỗi đánh giá biểu thức, binding, validation hay action | Thực thi flow | Kiểm tra biểu thức, bean/action, scope, dữ liệu input và state đang hoạt động |
-| HTTP 404 nhưng không có lỗi dựng flow | Định tuyến HTTP/MVC | Kiểm tra `FlowHandlerMapping`, URL và context path trước khi quy lỗi cho XML |
+| `BeanCreationException` naming bean `flowRegistry` | Registry initialization | Inspect the full `Caused by` chain; check registry configuration and resources |
+| `FileNotFoundException` or message that flow XML cannot be read | Source loading | Check actual paths after packaging, `base-path`, `flow-location`, and distinguish classpath vs. servlet context |
+| `SAXParseException` with line/column numbers | XML parsing | Inspect the exact line in flow XML; check namespace, schema, closing tags, and attributes |
+| Invalid state/transition or duplicate ID reported | Definition building/validation or transition resolution | Compare state IDs, `to` targets, start state, and transition branches |
+| `NoSuchFlowDefinitionException` when calling flow | Runtime registry lookup | Compare the requested flow ID with registered IDs and check which registry the executor uses |
+| Expression evaluation, binding, validation, or action error | Flow execution | Check expressions, beans/actions, scopes, input data, and active state |
+| HTTP 404 with no flow-building error | HTTP/MVC routing | Check `FlowHandlerMapping`, URL, and context path before blaming XML |
 
-Một dấu hiệu **không chứng minh** lỗi ở nơi có tên gần giống. Ví dụ, lỗi `NoSuchFlowDefinitionException` xảy ra khi tra cứu ID. Nó có thể do flow chưa được đăng ký, đăng ký với ID khác hoặc executor trỏ sang registry khác; không thể suy ra ngay rằng nội dung XML bị hỏng.
+A symptom **does not prove** the error lies in the component with the closest-sounding name. For example, `NoSuchFlowDefinitionException` occurs during ID lookup. It may happen because the flow was not registered, was registered under a different ID, or the executor points to another registry; you cannot immediately infer that the XML content is corrupted.
 
-Tương tự, lỗi phân giải view sau khi chuyển đến `review` chứng tỏ flow đã tiến đến bước hiển thị view. Cần kiểm tra view resolver/template tương ứng thay vì chỉ sửa đăng ký registry.
+Similarly, a view-resolution failure after transitioning to `review` proves the flow already reached the view-rendering step. Inspect the corresponding view resolver/template rather than just editing registry configuration.
 
-## 6. Truy từ flow ID về file, rồi về state
+## 6. Tracing from Flow ID to File, Then to State
 
-Giả sử ứng dụng mở flow `checkout` thành công ở môi trường phát triển nhưng lỗi ở môi trường triển khai. Làm lần lượt ba đối chiếu:
+Suppose the application opens the `checkout` flow successfully in development but fails in deployment. Perform three checks in order:
 
-**Đối chiếu 1 — ID registry:** Tìm cấu hình `<webflow:flow-location ... id="checkout" />` hoặc quy tắc sinh ID từ mẫu đường dẫn. Với cấu hình mẫu ở trên, ID được chỉ rõ là `checkout`; không cần phỏng đoán từ tên `checkout-flow.xml`.
+**Check 1 — Registry ID:** Look for `<webflow:flow-location ... id="checkout" />` or the ID generation rule from a path pattern. With the sample configuration above, the ID is explicitly `checkout`; there is no need to guess from the filename `checkout-flow.xml`.
 
-**Đối chiếu 2 — Vị trí XML:** Xác định tài nguyên mà registry thực sự đọc. Nếu dùng `/WEB-INF/flows`, kiểm tra nội dung web application đã triển khai. Nếu cấu hình là `classpath:`, kiểm tra tài nguyên có nằm trên runtime classpath không. Một file có mặt trong cây mã nguồn không đảm bảo nó xuất hiện trong gói chạy.
+**Check 2 — XML Location:** Determine which resource the registry actually reads. If using `/WEB-INF/flows`, inspect the contents of the deployed web application. If configured with `classpath:`, verify the resource is on the runtime classpath. A file existing in the source tree does not guarantee it is included in the runtime artifact.
 
-**Đối chiếu 3 — Liên kết giữa các state:** Khi XML đã được tải, kiểm tra từng `transition`:
+**Check 3 — Links Between States:** Once the XML is loaded, check each `transition`:
 
 ```xml
 <view-state id="cart" view="checkout/cart">
-    <!-- Sai chính tả: không có state 'reviev' trong flow mẫu -->
+    <!-- Typo: there is no 'reviev' state in the sample flow -->
     <transition on="continue" to="reviev" />
 </view-state>
 ```
 
-Trong ví dụ, state thực sự có ID `review`. Sửa `to="reviev"` thành `to="review"` rồi tái hiện và kiểm tra log. Lỗi tham chiếu có thể xuất hiện khi xây dựng/kiểm tra định nghĩa hoặc khi giải quyết đích chuyển trạng thái, phụ thuộc phiên bản và cách transition được đánh giá. Vì vậy, **mốc thời gian lỗi** vẫn là bằng chứng quan trọng.
+In this example, the actual state ID is `review`. Change `to="reviev"` to `to="review"`, then reproduce and check the logs. Reference errors may surface while building/validating the definition or while resolving the transition target, depending on version and how transitions are evaluated. Therefore, **error timing** remains key evidence.
 
-Không nên sửa lung tung nhiều `id` để làm mất lỗi. Đổi ID state có thể làm các transition, action, subflow hoặc đường đi sau đó mất tính nhất quán.
+Avoid randomly changing multiple `id` attributes just to make an error disappear. Renaming a state ID can break transitions, actions, subflows, or downstream paths.
 
-## 7. Kiểm tra registry có những flow ID nào
+## 7. Checking Which Flow IDs Exist in the Registry
 
-Nếu ứng dụng Spring Boot đã khởi động thành công, có thể đặt một probe tạm thời ở thời điểm sau khi context được tạo để liệt kê ID đăng ký. Ví dụ sau dùng API của Spring Web Flow và cơ chế `ApplicationRunner` của Spring Boot:
+If a Spring Boot application has started successfully, you can place a temporary probe after context creation to list the registered IDs. The following example uses Spring Web Flow's API and Spring Boot's `ApplicationRunner`:
 
 ```java
 import java.util.Arrays;
@@ -231,41 +231,41 @@ public class FlowRegistryProbe implements ApplicationRunner {
 }
 ```
 
-Nếu kết quả chứa `checkout`, bạn biết ID đó đã có trong registry được tiêm vào probe. Tuy nhiên, **ID có mặt chưa chứng minh mọi state, view, action đều chạy đúng**. Probe cũng không chạy được nếu `ApplicationContext` đã thất bại trước đó, nên lúc khởi động lỗi vẫn phải dựa vào stack trace.
+If the output includes `checkout`, you know that ID is present in the registry injected into the probe. However, **the presence of an ID does not prove every state, view, and action works properly**. The probe also will not run if `ApplicationContext` failed earlier, so startup failures still rely on the stack trace.
 
-Trong ứng dụng Spring MVC truyền thống không dùng Boot, có thể thực hiện phép kiểm tương đương bằng một thành phần khởi chạy sau khi context sẵn sàng. Không cần thêm Boot chỉ để chạy probe.
+In a traditional Spring MVC application without Boot, you can run an equivalent check using a component triggered after the context is ready. There is no need to add Boot just to run a probe.
 
-Khi có nhiều registry hoặc nhiều application context, cần kiểm tra đúng **registry mà `FlowExecutor` thực sự dùng**. Một probe được tiêm nhầm registry có thể cho danh sách ID hợp lệ nhưng không giải thích được lỗi của request đang điều tra.
+When multiple registries or multiple application contexts exist, make sure you inspect **the exact registry that `FlowExecutor` actually uses**. A probe injected with the wrong registry can report a valid list of IDs without explaining the error in the request under investigation.
 
-## 8. Tách lỗi lúc khởi tạo và lỗi lúc thực thi
+## 8. Separating Initialization Errors from Execution Errors
 
-Hai tình huống thường bị nhầm:
+Two scenarios are frequently confused:
 
-**Tình huống A — lỗi ngay khi khởi động.** Context không hoàn tất do XML flow không tìm thấy hoặc không đọc được. Hướng xử lý là cấu hình `flowRegistry`, đường dẫn resource và lỗi phân tích/dựng định nghĩa. Khi ứng dụng chưa sẵn sàng phục vụ HTTP, việc thay URL truy cập sẽ không giải quyết gốc.
+**Scenario A — fails immediately at startup.** The context fails to complete because the flow XML cannot be found or read. Focus on `flowRegistry` configuration, resource paths, and parsing/definition-building errors. When the application is not ready to serve HTTP requests, changing the access URL will not address the root cause.
 
-**Tình huống B — khởi động thành công, lỗi khi người dùng nhấn “Tiếp tục”.** Có thể flow đã đăng ký đúng, nhưng sự kiện `continue`, transition, validation, dữ liệu `flowScope` hoặc action đang có vấn đề. Thu thập log ở lần gửi event, xác định state hiện tại và event được gửi; đừng chỉ kiểm tra log boot.
+**Scenario B — starts successfully, fails when the user clicks "Continue".** The flow may already be registered properly, while the `continue` event, transition, validation, `flowScope` data, or action has an issue. Collect logs when the event is submitted, identify the current state and the fired event; do not inspect only boot logs.
 
-Một trình tự điều tra ngắn:
+A short investigation sequence:
 
 ```mermaid
 flowchart TD
-    A{"Lỗi ở thời điểm nào?"}
-    A -->|Khởi động| B["Tìm bean flowRegistry và Caused by"]
-    B --> C{"Tải XML thành công?"}
-    C -->|Không| D["Sửa đường dẫn/đóng gói tài nguyên"]
-    C -->|Có| E["Kiểm tra XML, state và định nghĩa"]
-    A -->|Khi gọi flow| F{"Registry có đúng flow ID?"}
-    F -->|Không| G["So ID, registry và MVC mapping"]
-    F -->|Có| H["Truy state, event, action, view và scope"]
+    A{"When does the error happen?"}
+    A -->|Startup| B["Find flowRegistry bean and Caused by"]
+    B --> C{"XML loaded successfully?"}
+    C -->|No| D["Fix resource path/packaging"]
+    C -->|Yes| E["Check XML, states, and definition"]
+    A -->|Calling flow| F{"Does registry have the right flow ID?"}
+    F -->|No| G["Check ID, registry, and MVC mapping"]
+    F -->|Yes| H["Trace state, event, action, view, and scope"]
 ```
 
-Nếu lỗi là HTTP 404, kiểm tra URL mapping và context path trước. Nếu request đã đến `FlowExecutor` và báo thiếu flow definition, kiểm tra flow ID/registry. Nếu request đã khởi chạy flow và thất bại tại action, xem log của logic nghiệp vụ và binding thay vì mặc định quay về bước tải XML.
+If the error is HTTP 404, check URL mapping and context path first. If the request reached `FlowExecutor` and reports a missing flow definition, check the flow ID/registry. If the request started the flow and failed inside an action, examine business logic and binding logs rather than defaulting back to XML loading.
 
-## 9. Một ca xử lý trọn vẹn
+## 9. A Complete Walkthrough Case
 
-**Bối cảnh:** Nhóm chuyển ứng dụng từ kiểu triển khai có `/WEB-INF/flows` sang một cách đóng gói khác. Khi bật ứng dụng, Spring báo không tạo được `flowRegistry`.
+**Context:** A team migrated an application from a deployment layout with `/WEB-INF/flows` to a different packaging format. On startup, Spring reported that `flowRegistry` could not be created.
 
-**Bằng chứng thu được:**
+**Collected evidence:**
 
 ```text
 BeanCreationException: Error creating bean with name 'flowRegistry'
@@ -274,34 +274,34 @@ Caused by: FileNotFoundException:
     /WEB-INF/flows/checkout/checkout-flow.xml
 ```
 
-**Cách xử lý:** Đầu tiên, xác minh vị trí tài nguyên trong artifact chạy. Giữ nguyên flow ID `checkout` nếu các URL và subflow đang dựa vào nó. Chọn đúng cách khai báo resource tương ứng kiểu triển khai, đưa XML vào đúng vị trí, rồi khởi động lại.
+**Resolution:** First, verify where the resource sits in the runtime artifact. Keep the flow ID `checkout` if URLs and subflows depend on it. Choose the resource declaration appropriate for the deployment model, place the XML in the right location, and restart.
 
-**Kiểm tra sau sửa:**
+**Post-fix verification:**
 
-- Spring context khởi động thành công; lỗi tải XML cũ không còn.
-- Registry được kiểm tra có ID `checkout`.
-- Request khởi tạo flow `checkout` đi đến state `cart`; event `continue` đi đến `review`, rồi `confirm` kết thúc ở `completed`.
-- Nếu một lỗi mới xuất hiện, lưu lại nguyên nhân gốc mới và thời điểm xuất hiện. Thành công của khởi tạo registry chưa thay thế việc kiểm tra luồng thực tế.
+- The Spring context starts successfully; the old XML loading error is gone.
+- The registry is verified to contain the `checkout` ID.
+- A request starting the `checkout` flow reaches the `cart` state; the `continue` event transitions to `review`, and `confirm` finishes at `completed`.
+- If a new error appears, record the new root cause and its timing. Successful registry initialization does not replace testing the actual flow path.
 
-Ví dụ này dùng route và view giả định. URL chính xác trong dự án còn phụ thuộc `FlowHandlerMapping`, servlet mapping, context path và cấu hình giao diện.
+This example uses illustrative routes and views. Exact URLs in your project also depend on `FlowHandlerMapping`, servlet mappings, context path, and view configuration.
 
-## 10. Checklist khi nhận một log lỗi thực tế
+## 10. Checklist When Receiving a Real Error Log
 
-Dùng checklist này để tránh bỏ qua bằng chứng quan trọng:
+Use this checklist to avoid overlooking critical evidence:
 
-1. **Thời điểm:** lỗi xảy ra khi dựng context, khi gọi flow, hay khi gửi event?
-2. **Bean:** stack trace nhắc `flowRegistry`, `flowExecutor` hay một bean khác?
-3. **Nguyên nhân:** chuỗi `Caused by` sâu nhất chỉ ra thiếu file, XML sai, ID không hợp lệ, biểu thức hay view?
-4. **Định danh:** flow ID được yêu cầu có trùng với ID mà registry đăng ký không?
-5. **Đường dẫn:** resource thực nằm ở đâu trong gói triển khai và môi trường chạy?
-6. **Luồng state:** event đang xử lý là gì, state hiện tại và `transition.to` là gì?
-7. **Readback:** sau sửa, log đã vượt qua giai đoạn lỗi cũ chưa, registry có ID đúng chưa, đường đi nhiều bước có chạy được không?
+1. **Timing:** Did the error occur during context creation, when calling the flow, or when submitting an event?
+2. **Bean:** Does the stack trace mention `flowRegistry`, `flowExecutor`, or another bean?
+3. **Cause:** Does the deepest `Caused by` chain point to a missing file, malformed XML, invalid ID, expression, or view?
+4. **Identity:** Does the requested flow ID match the ID registered in the registry?
+5. **Path:** Where does the actual resource reside in the deployment package and runtime environment?
+6. **State flow:** What event is being processed, what is the current state, and what is `transition.to`?
+7. **Readback:** After the fix, have logs moved past the old failure stage, does the registry contain the right ID, and does the multi-step path run?
 
-Không nên dựa vào một dòng thông báo chung hoặc tìm cách “im lặng hóa” log bằng việc giảm mức logger trước khi xác định lỗi. Với những flow dùng giao dịch, dữ liệu phiên hoặc thông tin cá nhân, log cần đủ để nối thời điểm và state/event nhưng không nên ghi toàn bộ dữ liệu nhạy cảm của người dùng.
+Do not rely on a single generic message or try to "silence" logs by lowering logger levels before identifying the cause. For flows handling transactions, session data, or personal information, logs should be detailed enough to correlate timestamps with states/events without dumping sensitive user data.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Exercise
 
-Cho cấu hình:
+Given the configuration:
 
 ```xml
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
@@ -311,7 +311,7 @@ Cho cấu hình:
 </webflow:flow-registry>
 ```
 
-Nhật ký cho biết:
+Logs report:
 
 ```text
 BeanCreationException: Error creating bean with name 'flowRegistry'
@@ -319,8 +319,8 @@ Caused by: java.io.FileNotFoundException:
     /WEB-INF/flows/orders/order-flow.xml
 ```
 
-Hãy xác định (a) flow ID, (b) giai đoạn thất bại, (c) hai thứ cần kiểm tra trước tiên, và (d) bằng chứng cần có sau khi sửa.
+Identify (a) the flow ID, (b) the failing stage, (c) two things to check first, and (d) the evidence required after fixing.
 
-**Gợi ý đáp án:** (a) `order`; (b) tải tài nguyên khi khởi tạo registry; (c) giá trị `base-path`/`flow-location` và vị trí thực của `order-flow.xml` trong artifact triển khai; (d) context tạo được registry, ID `order` xuất hiện khi tra cứu, và request đi vào được state mở đầu của flow. Nếu bước cuối lỗi ở action hoặc view, đó là một phát hiện mới cần đọc log tương ứng.
+**Suggested answer:** (a) `order`; (b) resource loading during registry initialization; (c) the `base-path`/`flow-location` values and the actual location of `order-flow.xml` in the deployment artifact; (d) the context creates the registry, the ID `order` appears on lookup, and a request enters the flow's starting state. If the last step fails in an action or view, that is a new finding requiring inspection of the corresponding logs.
 
-Việc đọc log khởi tạo hiệu quả dựa trên một chuỗi đối chiếu có thể kiểm chứng: **bean registry → flow ID → tài nguyên XML → định nghĩa state/transition → thực thi qua FlowExecutor**. Khi bám chuỗi này và đọc `Caused by` cùng mốc thời gian, bạn sẽ biết chính xác nên sửa cấu hình, file XML hay logic flow đang chạy.
+Effective startup log reading relies on a verifiable chain of checks: **registry bean → flow ID → XML resource → state/transition definition → execution through FlowExecutor**. By following this chain and reading `Caused by` alongside timestamps, you will know precisely whether to fix configuration, the XML file, or runtime flow logic.

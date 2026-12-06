@@ -1,151 +1,151 @@
-# Xây dựng SLI và SLO phản ánh trải nghiệm của bên tiêu thụ
+# Building SLIs and SLOs That Reflect Consumer Experience
 
-## 1. API trả 200 nhanh, nhưng khách hàng vẫn không tạo được đơn
+## 1. The API Returns 200 Fast, Yet Customers Still Cannot Place Orders
 
-Một nhóm vận hành API công bố rằng dịch vụ đạt **99,99% availability** và thời gian xử lý tại application server dưới **100 ms**. Tuy nhiên, đối tác tích hợp thường xuyên gặp tình huống:
+An API operations team announces their service achieved **99.99% availability** with application server processing under **100 ms**. Yet integration partners regularly hit this scenario:
 
 ```text
-POST /v1/orders → gateway trả 202 Accepted sau 70 ms
+POST /v1/orders → gateway returns 202 Accepted after 70 ms
 GET  /v1/operations/op_901 → RUNNING
 GET  /v1/operations/op_901 → RUNNING
-GET  /v1/operations/op_901 → FAILED (không có đơn được tạo)
+GET  /v1/operations/op_901 → FAILED (no order created)
 
-Dashboard server:
+Server dashboard:
   HTTP 2xx: 100%
   Application p95: 80 ms
 
-Trải nghiệm đối tác:
-  Tạo đơn thất bại.
-  Phải chờ 45 giây mới biết không tạo được đơn.
+Partner experience:
+  Order creation failed.
+  Had to wait 45 seconds just to learn the order was not created.
 ```
 
-Ở lần khác, API tạo đơn thành công, nhưng gateway trả `504 Gateway Timeout` vì không nhận response đúng hạn. Client retry với khóa idempotency mới và tạo hai đơn. Dashboard backend vẫn có thể xem hai lần POST là hai yêu cầu thành công, trong khi người dùng phải hủy đơn trùng.
+Another time, the API creates the order successfully, yet the gateway returns `504 Gateway Timeout` because it did not receive the response in time. The client retries with a new idempotency key and creates two orders. Backend dashboards might count both POSTs as two successful requests while users have to cancel duplicate orders.
 
-Vấn đề không nằm ở việc dashboard tính sai số học. **Nó đo sai điều có ý nghĩa đối với người sử dụng API.** Một API có thể “up” theo health check, 2xx cao và CPU thấp nhưng không hỗ trợ consumer hoàn thành tác vụ đáng tin cậy.
+The problem is not wrong arithmetic on the dashboard. **It measures the wrong things relative to what matters to API users.** An API can be "up" by health checks, high 2xx rates, and low CPU while failing to help consumers complete tasks reliably.
 
-Bài **“Xây dựng SLI và SLO phản ánh trải nghiệm của bên tiêu thụ”** thuộc chương **Khả năng quan sát và vận hành API** của module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu module là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, trao đổi dữ liệu và HTTP đến lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng. Một hợp đồng tích hợp tốt phải nêu không chỉ “request có cấu trúc gì”, mà còn **trải nghiệm và mức độ tin cậy nào đang được đo và cam kết vận hành**.
+The lesson **"Building SLIs and SLOs That Reflect Consumer Experience"** belongs to the **API Observability and Operations** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The module's goal is designing APIs as **communication contracts between systems**, from request–response, data exchange, and HTTP to errors, versioning, compatibility, security, reliability, and performance. A sound integration contract must state not only "what structure a request has," but also **what level of experience and reliability is measured and operationally committed**.
 
-**Sau bài học**, bạn có thể:
+**After this lesson**, you will be able to:
 
-1. Phân biệt **SLI**, **SLO**, **SLA**, chỉ số chẩn đoán và **error budget**.
-2. Chuyển một hành trình consumer thành **sự kiện đủ điều kiện**, **sự kiện tốt**, **khoảng quan sát** và **phạm vi đo** cụ thể.
-3. Xây dựng SLI cho availability, latency, correctness, freshness và kết quả tác vụ bất đồng bộ.
-4. Phân loại `4xx`, `5xx`, `429`, timeout, cancel, retry và partial response sao cho không “làm đẹp” số liệu.
-5. Đọc và xây dashboard, burn-rate alert và kiểm thử instrumentation ở gateway, service, queue và client.
-6. Dùng SLO để ưu tiên cải tiến API mà không nhầm **mức tin cậy kỹ thuật** với **cam kết pháp lý**.
+1. Distinguish **SLI**, **SLO**, **SLA**, diagnostic metrics, and **error budgets**.
+2. Translate a consumer journey into concrete **eligible events**, **good events**, **observation windows**, and **measurement boundaries**.
+3. Build SLIs for availability, latency, correctness, freshness, and async task outcomes.
+4. Classify `4xx`, `5xx`, `429`, timeouts, cancellations, retries, and partial responses without "gaming" numbers.
+5. Read and design dashboards, burn-rate alerts, and instrumentation tests across gateways, services, queues, and clients.
+6. Use SLOs to prioritize API improvements without confusing **engineering reliability targets** with **legal commitments**.
 
-## 2. Bắt đầu từ hành trình của consumer, không bắt đầu từ máy chủ
+## 2. Start from the Consumer's Journey, Not from the Server
 
-Giả sử có ba nhóm tích hợp một nền tảng đơn hàng:
+Suppose three groups integrate with an order platform:
 
-| Consumer | Tác vụ cần hoàn tất | Trải nghiệm thành công | Điều họ thấy là lỗi |
+| Consumer | Task to complete | Successful experience | What they experience as failure |
 |---|---|---|---|
-| Ứng dụng bán hàng | Tạo một đơn hợp lệ | Một đơn được tạo và có mã tra cứu trong thời gian chấp nhận | Không rõ outcome, tạo trùng, chờ quá lâu |
-| Nhân viên kho | Xem danh sách đơn cần đóng gói | Danh sách đúng quyền, đủ mới và tải nhanh | Trả 200 nhưng thiếu dữ liệu, sai kho hoặc stale quá giới hạn |
-| Hệ thống đối soát | Xuất báo cáo cho kỳ đã chốt | Job kết thúc thành công, file đủ dữ liệu, tải được trước deadline | 202 nhanh nhưng job thất bại, file lỗi hoặc sai số liệu |
+| Sales application | Create a valid order | One order created with lookup ID within acceptable time | Unclear outcome, duplicate creation, waiting too long |
+| Warehouse staff | View list of orders ready to pack | List matches permissions, fresh enough, loads fast | 200 returned yet missing data, wrong warehouse, or stale beyond limits |
+| Reconciliation system | Export report for a closed period | Job finishes cleanly, file complete, downloadable before deadline | Fast 202 yet job fails, corrupt file, or wrong figures |
 
-Không thể chọn một chỉ số chung “% request trả 2xx” rồi cho rằng nó đại diện tốt như nhau cho cả ba.
+You cannot pick a single generic metric "% of requests returning 2xx" and assume it represents all three equally well.
 
-**Tác vụ của consumer** là đơn vị tư duy trước tiên: người dùng hoặc hệ thống muốn đạt kết quả gì, nhận biết kết quả đó ra sao và trong bao lâu. Sau đó mới chọn ranh giới đo và công cụ.
+**The consumer's task** is the primary unit of thought: what outcome does the user or system want to achieve, how do they observe that outcome, and within how much time? Only then choose measurement boundaries and tooling.
 
-### Bộ câu hỏi khai thác yêu cầu
+### Requirements Discovery Questions
 
-- Consumer là browser, mobile, máy chủ tích hợp hay batch worker?
-- Họ gọi một endpoint hay một chuỗi operations?
-- Họ coi **được tiếp nhận**, **hoàn tất**, **nhìn thấy kết quả** hay **được đối soát** là thành công?
-- Hợp đồng có cho phép dữ liệu trễ, kết quả một phần hoặc xử lý nền không?
-- Consumer có thể retry an toàn không, và sau timeout biết outcome bằng cách nào?
-- Từng nhóm consumer có cùng kỳ vọng về giờ hoạt động, hạn mức và độ mới?
-- Điểm đo nằm ở client, gateway, origin hay hệ thống downstream?
-- Lỗi của caller được phân biệt với lỗi của provider như thế nào?
-- Có cần theo dõi tính đúng đắn, không chỉ thời gian và status?
-- Mỗi nhóm tài nguyên có đủ lưu lượng để đo SLO theo cửa sổ dự kiến không?
+- Is the consumer a browser, mobile app, integration server, or batch worker?
+- Do they call a single endpoint or a sequence of operations?
+- Do they treat **accepted**, **completed**, **visible result**, or **reconciled** as success?
+- Does the contract allow delayed data, partial results, or background processing?
+- Can the consumer safely retry, and after a timeout how do they discover the outcome?
+- Do all consumer cohorts share identical expectations for hours, quotas, and freshness?
+- Does measurement sit at the client, gateway, origin, or downstream system?
+- How are caller errors distinguished from provider errors?
+- Does correctness need monitoring in addition to timing and status?
+- Does each resource group have enough traffic to measure SLOs over the intended window?
 
-### Mục tiêu thiết kế
+### Design Goal
 
-**Chọn một tập SLI nhỏ nhưng phản ánh tốt những thất bại consumer quan tâm**, sau đó dùng các chỉ số thấp tầng để giải thích nguyên nhân. CPU, pool connections, GC, queue depth và số 5xx ở một microservice rất hữu ích để chẩn đoán; chúng **không đương nhiên là SLI trực tiếp của trải nghiệm consumer**.
+**Choose a small set of SLIs that accurately reflect the failures consumers care about**, then use lower-level metrics to explain causes. CPU, pool connections, GC, queue depth, and microservice 5xx counts are great for diagnosis; they **are not automatically direct SLIs of consumer experience**.
 
-## 3. SLI, SLO, SLA và error budget
+## 3. SLI, SLO, SLA, and Error Budget
 
-| Thuật ngữ | Ý nghĩa | Ví dụ minh họa |
+| Term | Meaning | Illustrative example |
 |---|---|---|
-| **SLI — Service Level Indicator** | Phép đo định lượng khía cạnh chất lượng của dịch vụ | Tỷ lệ các lần tạo đơn hợp lệ hoàn tất trong 5 giây |
-| **SLO — Service Level Objective** | Mục tiêu nội bộ hoặc được công bố cho một SLI trong một khoảng thời gian | Ít nhất 99,9% eligible order intents đạt kết quả tốt trong 30 ngày |
-| **SLA — Service Level Agreement** | Thỏa thuận có thể mang hệ quả hợp đồng/chế tài nếu không đạt điều kiện | Điều khoản cung cấp dịch vụ, phạm vi, ngoại lệ và trách nhiệm |
-| **Error budget** | Mức “không tốt” được cho phép bởi một SLO dạng tỷ lệ trong cửa sổ đo | Với SLO 99,9%, budget là 0,1% eligible events |
+| **SLI — Service Level Indicator** | Quantitative measure of a service quality dimension | Fraction of valid order creations completing within 5 seconds |
+| **SLO — Service Level Objective** | Internal or published target for an SLI over a time window | At least 99.9% of eligible order intents achieve a good outcome over 30 days |
+| **SLA — Service Level Agreement** | Agreement that may carry contractual/financial remedies if unmet | Service delivery clauses, scope, exclusions, and liabilities |
+| **Error budget** | Tolerated "unhealthy" level under a ratio-based SLO in the measurement window | For a 99.9% SLO, budget is 0.1% of eligible events |
 
-### 3.1. SLI không phải mục tiêu
+### 3.1. An SLI Is Not a Target
 
-Một SLI có thể báo:
+An SLI might report:
 
 ```text
-Trong 30 ngày:
-  Eligible order intents = 1.000.000
-  Intents completed correctly within 5 s = 998.800
+Over 30 days:
+  Eligible order intents = 1,000,000
+  Intents completed correctly within 5 s = 998,800
 
-SLI = 998.800 / 1.000.000 = 99,88%
+SLI = 998,800 / 1,000,000 = 99.88%
 ```
 
-Một mục tiêu **SLO ≥ 99,9%** sẽ không đạt, vì 1.200 intents không tốt so với ngân sách 1.000 intents. Con số 99,88% không tự nói tốt hay xấu nếu chưa có SLO, định nghĩa eligibility và giá trị nghiệp vụ.
+A target **SLO ≥ 99.9%** would be missed, because 1,200 bad intents exceed the budget of 1,000 intents. The figure 99.88% by itself says neither good nor bad without an SLO, eligibility definition, and business value.
 
-### 3.2. Không đồng nhất SLO với SLA
+### 3.2. Do Not Equate SLO with SLA
 
-SLO thường là công cụ kỹ thuật để ưu tiên độ tin cậy và đánh đổi với tốc độ phát hành. SLA có thể quy định thời điểm đo, thời gian loại trừ, bồi thường và cách giải quyết tranh chấp. **Một SLO nội bộ 99,9% không tự trở thành SLA pháp lý 99,9%.**
+SLOs are typically engineering tools for prioritizing reliability and balancing release velocity. SLAs can specify measurement methods, exclusion windows, credits, and dispute resolution. **An internal 99.9% SLO does not automatically become a 99.9% legal SLA.**
 
-### 3.3. Error budget không phải quyền cố ý gây lỗi
+### 3.3. Error Budgets Are Not Permission to Intentionally Cause Outages
 
-Một budget còn lại không có nghĩa team được tùy tiện gây sự cố hoặc bỏ qua bảo mật. Nó là tín hiệu quản trị rủi ro: nên ưu tiên cải tiến tính ổn định hay có thể tiếp tục phát hành thay đổi với mức bảo vệ phù hợp. **Sự cố lộ dữ liệu hoặc sai tiền** có thể cần ưu tiên khẩn cấp dù SLI request success vẫn cao.
+Remaining budget does not mean a team can carelessly cause incidents or ignore security. It is a risk-governance signal: whether to prioritize stability work or continue shipping changes with proper safeguards. **Data leaks or monetary errors** may require urgent action even when request-success SLIs remain high.
 
-## 4. Công thức SLI dựa trên sự kiện đủ điều kiện
+## 4. Ratio-Based SLI Formula Using Eligible Events
 
-Với một SLI dạng tỷ lệ:
+For a ratio-based SLI:
 
 \[
 \mathrm{SLI} =
-\frac{\text{số sự kiện tốt trong tập đủ điều kiện}}
-{\text{tổng số sự kiện đủ điều kiện}}
+\frac{\text{good events in the eligible set}}
+{\text{total eligible events}}
 \]
 
-Trong đó hai khái niệm cần được định nghĩa trước khi viết PromQL:
+Two concepts must be defined before writing PromQL:
 
-- **Eligible event:** sự kiện thuộc phạm vi dịch vụ và hành vi đã cam kết để đưa vào mẫu số.
-- **Good event:** eligible event đáp ứng đầy đủ tiêu chí thành công đã công bố.
+- **Eligible event:** an event within the committed service scope and behavior to include in the denominator.
+- **Good event:** an eligible event satisfying all published success criteria.
 
-Ví dụ với các GET đọc danh sách đơn theo quyền:
+Example for authorized order-list GETs:
 
 ```text
 Eligible:
   GET /v1/orders?status=READY
-  gửi qua public gateway được hỗ trợ,
-  có credential hợp lệ và request hợp schema,
-  trong cửa sổ đo.
+  sent through a supported public gateway,
+  with valid credentials and schema-valid request,
+  within the measurement window.
 
 Good:
-  Trả response hợp đồng,
-  đúng tenant và projection,
-  kết quả khả dụng trong ≤ 500 ms tại gateway/client boundary.
+  Returns contract-valid response,
+  correct tenant and projection,
+  result available within ≤ 500 ms at the gateway/client boundary.
 
 Bad:
-  Lỗi do provider, timeout, body sai hợp đồng,
-  hoặc quá 500 ms dù HTTP 200.
+  Provider error, timeout, contract-violating body,
+  or > 500 ms even with HTTP 200.
 ```
 
-### 4.1. Tại sao phải viết rõ mẫu số?
+### 4.1. Why Write the Denominator Explicitly?
 
-Nếu chỉ đếm `200` và `500`, có thể vô tình:
+Counting only `200` and `500` can accidentally:
 
-- Bỏ gateway timeout vì request không tới application server.
-- Bỏ client abort/cancellation dù xảy ra do server chậm.
-- Đưa request độc hại/không hợp lệ vào denominator và làm méo SLO.
-- Loại toàn bộ `429`, kể cả khi provider chặn **request hợp lệ dưới quota**.
-- Đếm một intent retry năm lần thành năm thất bại dù consumer cuối cùng thành công, hoặc ngược lại chỉ đếm retry thành công và bỏ lần lỗi đầu.
-- Bỏ giờ không có request, làm hệ thống hoàn toàn mất kết nối có vẻ “không lỗi”.
+- Miss gateway timeouts because requests never reach the application server.
+- Omit client aborts/cancellations even when caused by server slowness.
+- Include malicious/invalid requests in the denominator, skewing the SLO.
+- Exclude all `429`s, even when the provider blocks **valid requests under quota**.
+- Count one intent retried five times as five failures when the consumer ultimately succeeded, or conversely count only the winning retry and ignore earlier failures.
+- Ignore zero-request hours, making a totally disconnected system appear "error-free."
 
-**Mẫu số là một phần của hợp đồng SLI.** Thay đổi eligibility definition có thể làm chỉ số đổi mạnh dù hệ thống không thay đổi.
+**The denominator is part of the SLI contract.** Changing the eligibility definition can swing metrics sharply even while system behavior is unchanged.
 
-## 5. Định nghĩa event: request, attempt, intent hay hoàn tất tác vụ?
+## 5. Defining the Event: Request, Attempt, Intent, or Task Completion?
 
-Một nghiệp vụ có thể tạo nhiều lần gọi HTTP:
+One business workflow can generate multiple HTTP calls:
 
 ```mermaid
 sequenceDiagram
@@ -164,18 +164,18 @@ sequenceDiagram
     G-->>C: 200 SUCCEEDED
 ```
 
-Bạn có thể đo bốn loại khác nhau:
+You can measure four distinct units:
 
-| Đơn vị đo | Câu hỏi nó trả lời |
+| Measurement unit | Question it answers |
 |---|---|
-| **HTTP request attempt** | Mỗi lần truyền tới gateway nhận kết quả thế nào? |
-| **Consumer intent** | Một ý định tạo đơn, kể cả retry, cuối cùng có hoàn tất đúng không? |
-| **Operation/job** | Công việc bất đồng bộ có hoàn tất trước deadline không? |
-| **Full consumer journey** | Người tích hợp có nhận được và dùng được kết quả cuối không? |
+| **HTTP request attempt** | How did each transmission to the gateway fare? |
+| **Consumer intent** | Did one order-creation intent, across retries, ultimately finish accurately? |
+| **Operation/job** | Did the async task finish before its deadline? |
+| **Full consumer journey** | Did the integrator receive and make use of the final outcome? |
 
-Một SLI theo HTTP attempt rất phù hợp để vận hành gateway/API. Một SLI theo intent/job thường gần hơn với trải nghiệm tác vụ. **Không trộn số lượng attempts với intents trong cùng tỷ lệ**; cần định danh để tránh đếm trùng.
+An HTTP-attempt SLI fits gateway/API operations well. An intent/job SLI aligns closer to task experience. **Never mix attempts and intents inside the same ratio**; identify intents properly to avoid double-counting.
 
-### 5.1. Vì sao retry làm méo request success ratio?
+### 5.1. Why Retries Distort Request Success Ratios
 
 ```text
 Intent 901:
@@ -183,21 +183,21 @@ Intent 901:
   Attempt 2 → 504
   Attempt 3 → 201 Created
 
-Theo attempt:
+By attempt:
   good requests = 1 / 3
 
-Theo business intent:
+By business intent:
   successful intent = 1 / 1,
-  nhưng latency và user experience có thể đã rất tệ.
+  yet latency and user experience may already be poor.
 ```
 
-Hai chỉ số đều có giá trị nếu được đặt tên rõ. Không dùng intent success để che dấu bão retry; không dùng attempt error ratio làm bằng chứng mọi consumer intents đều thất bại.
+Both metrics have value when clearly named. Do not use intent success to hide retry storms; do not use attempt error ratios as proof that all consumer intents failed.
 
-### 5.2. Identity của intent phải có giới hạn truy cập
+### 5.2. Intent Identities Must Be Access-Controlled
 
-`Idempotency-Key` hoặc `clientRequestId` có thể giúp tương quan attempts, nhưng không đưa raw token, user ID, order ID hay intent ID vào **metric labels** có cardinality cao. Dùng chúng trong logs/traces được kiểm soát và dùng **aggregated counters** cho SLI.
+`Idempotency-Key` or `clientRequestId` can correlate attempts, yet never put raw tokens, user IDs, order IDs, or intent IDs into high-cardinality **metric labels**. Keep them in controlled logs/traces and use **aggregated counters** for SLIs.
 
-## 6. Ranh giới đo: ở đâu phản ánh điều consumer thật sự thấy?
+## 6. Measurement Boundaries: Where Do We Capture What Consumers Actually Experience?
 
 ```mermaid
 flowchart LR
@@ -213,114 +213,114 @@ flowchart LR
     A -. traces and diagnostics .-> M
 ```
 
-**Server-side latency** có thể chỉ đo từ lúc handler nhận request tới lúc trả response. Consumer còn trải nghiệm:
+**Server-side latency** may measure only from handler entry to returning the response. Consumers also experience:
 
-- DNS và kết nối mạng; TLS handshake khi cần.
-- CDN/gateway, WAF, proxy và queueing.
-- Retry, backoff và mất response.
-- JSON download/decompression và parsing.
-- Thời gian chờ operation/webhook.
-- Dữ liệu stale, thiếu quyền hoặc sai nội dung.
+- DNS and network connections; TLS handshakes when needed.
+- CDN/gateway, WAF, proxies, and queuing.
+- Retries, backoff, and dropped responses.
+- JSON download/decompression and parsing.
+- Operation/webhook waiting times.
+- Stale data, missing permissions, or wrong content.
 
-### 6.1. Đừng dùng một thời điểm cho mọi câu hỏi
+### 6.1. Do Not Use One Measurement Point for Every Question
 
-| Điểm đo | Hữu ích khi | Giới hạn |
+| Measurement point | Useful when | Limitations |
 |---|---|---|
-| **Application handler** | Tìm DB/CPU/serializer chậm | Không thấy lỗi edge, network, client |
-| **Gateway/edge** | Đếm lỗi/thời gian tại ranh giới server public | Không thấy toàn bộ mạng và client parsing |
-| **Client SDK/RUM** | Đo trải nghiệm phía consumer | Có sampling bias, thiếu dữ liệu khi app offline/crash |
-| **Synthetic probe** | Kiểm một tác vụ chuẩn theo lịch, kể cả lúc không có traffic | Không đại diện mọi consumer, region, payload |
-| **Worker/job ledger** | Đo end-to-end completion của tác vụ nền | Không trực tiếp đo tải file và hiển thị kết quả |
+| **Application handler** | Finding slow DB/CPU/serializers | Misses edge, network, and client faults |
+| **Gateway/edge** | Counting errors/timing at public server boundary | Misses wider network and client parsing |
+| **Client SDK/RUM** | Measuring consumer-side experience | Sampling bias, missing data on offline/crash |
+| **Synthetic probe** | Testing a standard task on schedule, even at zero traffic | Does not represent all consumers, regions, payloads |
+| **Worker/job ledger** | Measuring end-to-end completion of background jobs | Does not directly measure file download or UI display |
 
-**Một SLO có thể có ranh giới đo rõ ở gateway**, cộng với SLI bổ sung ở client/job. Không nên ghi “latency từ phía người dùng” khi thực tế chỉ đo application handler.
+**An SLO can set its measurement boundary at the gateway**, complemented by client/job SLIs. Never label metrics "user-perceived latency" when measuring only the application handler.
 
-### 6.2. Lỗi gateway phải được đếm
+### 6.2. Gateway Errors Must Be Counted
 
-Nếu gateway trả `502`/`503`/`504` trước khi handler nhận request, dashboard chỉ dựa trên metrics handler sẽ **bỏ sót những lỗi consumer đang thấy**. Nên dùng quan sát từ public boundary hoặc bổ sung gateway metrics một cách không đếm kép.
+If the gateway returns `502`/`503`/`504` before a request reaches the handler, dashboards built solely on handler metrics **miss errors consumers are seeing**. Measure from the public boundary or supplement with gateway metrics without double-counting.
 
-### 6.3. Không có request không đồng nghĩa hệ thống khỏe
+### 6.3. Zero Requests Does Not Mean Healthy
 
-Nếu API hoàn toàn không thể kết nối, một counter success/error ở handler có thể **không tăng**. Dùng synthetic probes và giám sát telemetry pipeline để nhận biết mất khả dụng hoặc mất dữ liệu đo.
+If the API is completely unreachable, handler success/error counters may **stay at zero**. Use synthetic probes and telemetry pipeline health monitoring to detect outages or lost measurement data.
 
-## 7. Chọn một tập SLI đại diện cho đặc tính người dùng quan tâm
+## 7. Choosing an SLI Set Representing Qualities Users Care About
 
-Các nhóm chỉ số thường có ích:
+Useful indicator groups:
 
-| Loại SLI | Sự kiện tốt minh họa | Ví dụ thất bại cần bắt |
+| SLI type | Illustrative good event | Example failures to catch |
 |---|---|---|
-| **Availability / successful service** | Request hợp lệ nhận response dùng được | 5xx, timeout, không kết nối |
-| **Latency** | Request hợp lệ được giải quyết trong ngưỡng | 200 nhưng mất 8 giây |
-| **Correctness** | Trả đúng tài nguyên, số tiền, quyền và semantics | 200 với dữ liệu tenant khác |
-| **Freshness** | Dữ liệu đọc không trễ quá giới hạn | Read model lệch 15 phút khi cần ≤ 30 giây |
-| **Completeness** | Kết quả gồm đủ những phần bắt buộc | Composite 200 nhưng thiếu dòng hàng |
-| **Durability / async completion** | Intent được commit và có thể tra lại; job hoàn tất trong deadline | 202 nhưng job mất hoặc fail |
-| **Notification delivery** | Webhook thiết yếu tới consumer trong thời gian dự kiến | Producer ghi thành công nhưng webhook bị kẹt |
+| **Availability / successful service** | Valid request receives usable response | 5xx, timeouts, unreachable |
+| **Latency** | Valid request resolved within threshold | 200 taking 8 seconds |
+| **Correctness** | Returns right resource, amounts, permissions, and semantics | 200 with another tenant's data |
+| **Freshness** | Read data no staler than allowed bound | Read model lags 15 min when ≤ 30 s required |
+| **Completeness** | Result contains all required parts | Composite 200 missing order lines |
+| **Durability / async completion** | Intent commits and is queryable; job finishes by deadline | 202 yet job lost or failed |
+| **Notification delivery** | Essential webhook reaches consumer within expected time | Producer commits yet webhook stalls |
 
-Không nhất thiết tạo SLO cho mọi metrics. Một API nhỏ có thể bắt đầu với **availability, latency và correctness guardrail**, sau đó thêm freshness/async khi use case yêu cầu.
+You need not set SLOs for every metric. A small API can start with **availability, latency, and correctness guardrails**, adding freshness/async SLIs as use cases demand.
 
-### Chỉ số chẩn đoán khác SLI trải nghiệm
+### Diagnostic Metrics Differ from Experience SLIs
 
-- CPU utilization, heap, GC pause.
-- DB connection pool, slow query count.
-- Queue depth, retry attempts, lock wait.
-- Cache hit ratio và cache evictions.
-- Number of pods, replication lag.
-- HTTP traffic volume và bytes.
+- CPU utilization, heap, GC pauses.
+- DB connection pools, slow query counts.
+- Queue depth, retry attempts, lock waits.
+- Cache hit ratio and cache evictions.
+- Pod counts, replication lag.
+- HTTP traffic volume and bytes.
 
-Chúng giúp giải thích **vì sao** SLI suy giảm; nhưng một cache hit ratio 95% không tự chứng minh client hài lòng.
+They explain **why** an SLI degraded; yet a 95% cache hit ratio does not by itself prove clients are satisfied.
 
-## 8. Availability: “phục vụ được tác vụ” khác “trả 2xx”
+## 8. Availability: "Serving the Task" Differs from "Returning 2xx"
 
-Định nghĩa đơn giản:
+Simple definition:
 
 \[
 \mathrm{AvailabilitySLI} =
-\frac{\text{eligible requests nhận outcome sử dụng được}}
+\frac{\text{eligible requests receiving a usable outcome}}
 {\text{eligible requests}}
 \]
 
-Nhưng “outcome sử dụng được” phải là contract của operation, **không luôn là 2xx**.
+Yet "usable outcome" must follow the operation's contract, **not always 2xx**.
 
-### 8.1. Một 404 có thể là kết quả hợp lệ
+### 8.1. A 404 Can Be a Valid Result
 
-`GET /v1/orders/ord_does_not_exist` trả `404` có cấu trúc đúng và nhanh khi tài nguyên thật sự không tồn tại. Đây có thể là **response đúng hợp đồng** cho một lookup, không phải service outage.
+`GET /v1/orders/ord_does_not_exist` returning a well-structured, fast `404` when the resource genuinely does not exist can be the **contract-correct response** for a lookup, not a service outage.
 
-Với synthetic probe kiểm một resource đã biết chắc phải tồn tại, cùng `404` là **bad event**. Chính bối cảnh tác vụ quyết định kỳ vọng.
+In a synthetic probe looking up a resource known to exist, that same `404` is a **bad event**. Task context defines expectations.
 
-### 8.2. Một 200 có thể là bad event
+### 8.2. A 200 Can Be a Bad Event
 
-`GET /v1/stock` trả `200` nhưng response chứa số tồn âm do lỗi tính toán. Một metric “non-5xx success” sẽ coi đó là thành công, trong khi tính đúng đắn nghiệp vụ không đạt.
+`GET /v1/stock` returns `200`, yet the body shows negative inventory due to a calculation bug. A "non-5xx success" metric counts it as success while business correctness fails.
 
-### 8.3. Một 202 chưa có business outcome
+### 8.3. A 202 Has No Business Outcome Yet
 
-`202 Accepted` nói server đã chấp nhận request để xử lý tiếp, **không bảo đảm công việc nền đã hoàn tất**. Nó có thể là good event cho **acceptance SLI**, nhưng chưa đủ cho **job completion SLI**.
+`202 Accepted` says the server accepted the request for further processing, **not guaranteeing background work finished**. It can be a good event for an **acceptance SLI**, yet insufficient for a **job completion SLI**.
 
-### 8.4. Không khuyến khích “bỏ hết 4xx” vô điều kiện
+### 8.4. Avoid Unconditionally "Excluding All 4xx"
 
-Bảng diễn giải ví dụ:
+Illustrative interpretation table:
 
-| Kết quả | Có phải provider failure trong SLI? | Câu hỏi phải xét |
+| Outcome | Is it a provider failure in SLI? | Questions to evaluate |
 |---|---|---|
-| `200/201/204` | Thường good nếu body/semantics đúng | Tác vụ thật đã hoàn tất chưa? |
-| `202` | Good cho acceptance nếu hợp đồng cho async | Job cuối cùng đã thành công chưa? |
-| `304` | Có thể good cho conditional GET hợp lệ | Client có cached representation đúng và còn quyền không? |
-| `400/422` | Thường không tính provider fault khi caller gửi sai | Server có reject sai request hợp lệ không? |
-| `401/403` | Thường không tính provider fault nếu thiếu quyền thật | Authn/authz outage hoặc cấu hình sai gây từ chối hợp lệ? |
-| `404` | Có thể là kết quả đúng với lookup tự do | Resource đáng lẽ phải tồn tại, có drift hoặc outage không? |
-| `409/412` | Có thể là conflict hợp lệ | Concurrency được xử lý đúng hay server tranh chấp giả? |
-| `429` | Phụ thuộc quota và điều kiện kích hoạt | Legitimate traffic dưới quota bị throttle do overload? |
-| `500/502/503/504` | Thường bad cho eligible traffic | Từ service, gateway hay upstream? |
-| Timeout/reset/không nhận response | Thường bad cho eligible attempt | Có phải caller chủ động hủy ngoài ý định? |
+| `200/201/204` | Usually good if body/semantics right | Did the actual task complete? |
+| `202` | Good for acceptance if contract specifies async | Did the job ultimately succeed? |
+| `304` | Possibly good for valid conditional GET | Does client hold valid cached copy and still have permission? |
+| `400/422` | Usually not provider fault when caller sent invalid input | Did the server wrongly reject valid requests? |
+| `401/403` | Usually not provider fault if genuinely unauthorized | Authn/authz outage or misconfig rejecting valid callers? |
+| `404` | Can be right result for arbitrary lookup | Should the resource exist; any drift or outage? |
+| `409/412` | Can be valid conflict | Concurrency handled right or spurious server conflicts? |
+| `429` | Depends on quota and trigger conditions | Legitimate under-quota traffic throttled due to overload? |
+| `500/502/503/504` | Usually bad for eligible traffic | From service, gateway, or upstream? |
+| Timeout/reset/no response | Usually bad for eligible attempt | Did caller intentionally cancel? |
 
-**Một bộ quy tắc chỉ dựa trên status class thường quá thô.** Cần xác định eligibility và outcome theo endpoint/task, cùng mã lỗi ổn định hoặc metadata để phân loại.
+**Rules based solely on status class are usually too coarse.** Define eligibility and outcomes per endpoint/task, alongside stable error codes or metadata for classification.
 
-## 9. 4xx: lỗi client, chính sách dự kiến hay lỗi nhà cung cấp?
+## 9. 4xx: Client Error, Expected Policy, or Provider Fault?
 
-Nếu tất cả `4xx` được loại khỏi denominator, team có thể vô tình “cải thiện availability” bằng cách trả `403` cho một lượng lớn request hợp lệ.
+If all `4xx` are excluded from the denominator, a team could accidentally "improve availability" by returning `403` to large numbers of valid requests.
 
-### 9.1. Caller gửi input không hợp lệ
+### 9.1. Caller Sends Invalid Input
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -329,82 +329,82 @@ Content-Type: application/json
 {"quantity":-3}
 ```
 
-Server trả `422` đúng hợp đồng. Đây có thể được loại khỏi **eligible valid request availability SLI** theo định nghĩa, nhưng vẫn nên theo dõi **4xx rate** như một tín hiệu trải nghiệm developer và chất lượng tài liệu.
+The server returns `422` per contract. This can be excluded from the **eligible valid-request availability SLI** by definition, while still tracking the **4xx rate** as a developer-experience and documentation-quality signal.
 
-### 9.2. Service từ chối request hợp lệ
+### 9.2. Service Rejects Valid Requests
 
-Nếu người dùng có quyền và request hợp lệ nhưng permission service outage khiến `403`, đó là **provider-caused failure**. Không được phân loại là caller error chỉ vì status thuộc 4xx.
+If a user has permission and sends a valid request yet a permission service outage causes `403`, that is a **provider-caused failure**. Never classify it as a caller error just because the status starts with 4xx.
 
-### 9.3. 429 hợp lệ và 429 bất thường
+### 9.3. Expected 429 vs. Abnormal 429
 
-Giả sử hợp đồng cho một client 100 requests/phút:
+Suppose a contract grants a client 100 requests/minute:
 
-- Client gửi 500 requests/phút: `429` theo quota có thể là **policy-enforced response**, không phải platform availability failure trong tập request được cam kết.
-- Client gửi 50 requests/phút nhưng gateway overload và trả `429`: đó là **bad event** nếu yêu cầu nằm trong phần capacity đã cam kết.
+- Client sends 500 requests/minute: `429` per quota is a **policy-enforced response**, not a platform availability failure within committed capacity.
+- Client sends 50 requests/minute yet the gateway overloads and returns `429`: that is a **bad event** because the request fell within committed capacity.
 
-Muốn phân biệt cần trusted admission/quota outcome labels từ gateway và hợp đồng rate limit, **không chỉ dựa vào status**. Đừng đổi quota trong production rồi để denominator mới tự làm số đẹp hơn.
+Distinguishing them requires trusted gateway admission/quota outcome labels and rate-limit contracts, **not status codes alone**. Never tighten quotas in production just to shrink the denominator and beautify numbers.
 
-### 9.4. Cancel và 499 (không phải mã HTTP chuẩn)
+### 9.4. Cancellations and 499 (Not a Standard HTTP Code)
 
-Một số proxy dùng **499** để mô tả client đóng kết nối. Đây là mã do sản phẩm cụ thể dùng, **không phải status chuẩn HTTP**. Client có thể hủy vì chuyển màn hình; nhưng cũng có thể vì request mất 30 giây. Loại mọi 499 khỏi SLI có thể che độ trễ hoặc trải nghiệm rất kém.
+Some proxies use **499** to mark client-closed connections. This is a product-specific code, **not a standard HTTP status**. A client may cancel because the user navigated away; yet it may also cancel because the request stalled for 30 seconds. Excluding every 499 from SLIs can hide severe latency or poor experiences.
 
-Cần phân biệt cancellation hợp lệ, deadline của consumer và downstream timeout, với telemetry có giới hạn riêng tư.
+Distinguish valid cancellations, consumer deadlines, and downstream timeouts using privacy-bounded telemetry.
 
-## 10. Latency: đo tới kết quả dùng được, không chỉ tới response headers
+## 10. Latency: Measure to Usable Results, Not Just Response Headers
 
-Một latency SLI có thể định nghĩa:
+A latency SLI can be defined as:
 
 \[
 \mathrm{FastRequestSLI}_{500ms} =
-\frac{\text{eligible requests trả outcome đúng trong } \le 500\,ms}
+\frac{\text{eligible requests returning right outcome within } \le 500\,ms}
 {\text{eligible requests}}
 \]
 
-Điều kiện **đúng và nhanh** rất quan trọng. Nếu đo chỉ thời gian dưới 500 ms mà bỏ qua request lỗi trả 20 ms, một service “fail fast” có thể trông rất tốt.
+The condition **right and fast** is vital. Measuring only duration under 500 ms while counting 20 ms error responses makes a "fail-fast" broken service look great.
 
-### 10.1. Các mốc thời gian khác nhau
+### 10.1. Different Timestamps
 
 ```text
-t0: client bắt đầu request
-t1: gateway nhận
-t2: application handler bắt đầu
-t3: handler tạo kết quả
-t4: gateway gửi xong response
-t5: client nhận đủ body
-t6: client parse JSON và có thể hành động
+t0: client initiates request
+t1: gateway receives
+t2: application handler starts
+t3: handler builds result
+t4: gateway finishes sending response
+t5: client receives full body
+t6: client parses JSON and can act
 ```
 
-Các khoảng:
+Intervals:
 
-- `t3 - t2`: xử lý ở handler.
-- `t4 - t1`: từ gateway nhận tới phục vụ xong response theo ranh giới đo.
-- `t5 - t0`: thời gian request từ client, gồm mạng và body delivery.
-- `t6 - t0`: thời gian client có dữ liệu sử dụng được.
-- Với async job: `job_terminal_time - intent_created_time` là chỉ số khác.
+- `t3 - t2`: handler processing.
+- `t4 - t1`: from gateway receipt to completing response at measurement boundary.
+- `t5 - t0`: client request duration, including network and body delivery.
+- `t6 - t0`: time until client holds usable data.
+- For async jobs: `job_terminal_time - intent_created_time` is a separate metric.
 
-Chọn một ranh giới đo nhất quán, tránh gọi metric `api_latency_seconds` mà không biết đo đến byte đầu tiên hay cuối body.
+Choose a consistent measurement boundary; avoid naming a metric `api_latency_seconds` without knowing whether it stops at first byte or last byte.
 
-### 10.2. Phần trăm vị (percentile) và tỷ lệ dưới ngưỡng
+### 10.2. Percentiles vs. Percentage Below Threshold
 
-`p95 latency = 400 ms` có nghĩa theo phân phối được đo, khoảng 95% quan sát không vượt mức đó. Nó **không nói** các quan sát này có đúng nghiệp vụ hay không.
+`p95 latency = 400 ms` means that in the measured distribution, roughly 95% of observations do not exceed that mark. It **does not state** whether those observations were business-correct.
 
-Một SLO dạng:
+An SLO such as:
 
-> Ít nhất 99% eligible requests có outcome đúng và hoàn tất trong 500 ms trên cửa sổ 30 ngày.
+> At least 99% of eligible requests produce the right outcome and complete within 500 ms over a 30-day window.
 
-là **good-event ratio** và thường dễ gắn với error budget. Percentile vẫn hữu ích cho dashboard và chẩn đoán, nhưng **đừng trung bình các p95 của từng instance** để kết luận p95 toàn hệ thống.
+is a **good-event ratio** and pairs easily with an error budget. Percentiles remain helpful for dashboards and diagnostics, yet **never average per-instance p95s** to deduce system-wide p95.
 
-### 10.3. Phân phối có đuôi dài
+### 10.3. Long-Tailed Distributions
 
-Nếu 99% requests nhanh nhưng 1% mất 30 giây, average có thể che trải nghiệm tệ của một nhóm. Hãy quan sát p50/p95/p99 và tỷ lệ vượt ngưỡng đã chọn; đồng thời tách những thao tác khác hẳn về workload thay vì trộn tất cả endpoints vào một đường p95.
+If 99% of requests are fast while 1% take 30 seconds, averages mask a terrible experience for one segment. Monitor p50/p95/p99 alongside threshold exceedance rates; separate endpoints with starkly different workloads rather than blending all endpoints into one p95 curve.
 
-### 10.4. Kích thước response cũng ảnh hưởng latency
+### 10.4. Response Size Affects Latency Too
 
-Một `GET /orders` trả 20 summaries có thể nhanh, nhưng endpoint khác trả file 100 MB thì không nên dùng chung một latency threshold 500 ms. Chia SLI theo **user journey/operation class**, có giới hạn payload rõ và đo tới mốc phù hợp.
+A `GET /orders` returning 20 summaries may be fast, while another endpoint downloading a 100 MB file should not share the same 500 ms threshold. Split SLIs by **user journey/operation class**, with clear payload bounds and matching completion points.
 
-## 11. Tác vụ bất đồng bộ: đo acceptance và completion riêng
+## 11. Async Tasks: Measure Acceptance and Completion Separately
 
-Với `POST /v1/report-exports`, có hai thời điểm:
+For `POST /v1/report-exports`, there are two moments:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -414,7 +414,7 @@ Content-Type: application/json
 {"operationId":"op_901","state":"QUEUED"}
 ```
 
-và sau đó:
+and later:
 
 ```json
 {
@@ -424,89 +424,89 @@ và sau đó:
 }
 ```
 
-Một **acceptance SLI** có thể đo:
+An **acceptance SLI** might measure:
 
 ```text
-Good: eligible POST được tiếp nhận hợp lệ,
-      có operationId/Location có thể tra,
-      và HTTP response trong ≤ 500 ms.
+Good: eligible POST accepted validly,
+      provides queryable operationId/Location,
+      and HTTP responds within ≤ 500 ms.
 
-Bad: POST timeout hoặc response không có cách theo dõi.
+Bad: POST times out or response lacks tracking info.
 ```
 
-Một **completion SLI** riêng:
+A separate **completion SLI**:
 
 ```text
-Eligible: export jobs hợp lệ đã được tiếp nhận.
+Eligible: valid export jobs that were accepted.
 
-Good: job đạt SUCCEEDED trước 10 phút
-      và file kết quả tồn tại, đọc được,
-      đúng định dạng và phạm vi dữ liệu.
+Good: job reaches SUCCEEDED before 10 minutes
+      and result file exists, is readable,
+      matches format and data scope.
 
-Bad: FAILED, mất job, file không đọc được,
-     hoặc hết deadline chưa hoàn thành.
+Bad: FAILED, lost job, unreadable file,
+     or deadline expired before finishing.
 ```
 
-### 11.1. Đếm theo job, không đếm mỗi lần polling
+### 11.1. Count by Job, Not by Polling Call
 
-Một job có thể được poll 100 lần mà chỉ là một task. Đếm 100 GET `200 RUNNING` làm 100 successes sẽ bóp méo completion SLI. Nên có `operationId` để gắn outcome cuối và timestamp.
+One job may be polled 100 times while still being one task. Counting 100 `200 RUNNING` GETs as 100 successes distorts completion SLIs. Use `operationId` to attach final outcomes and timestamps.
 
-### 11.2. Deadline và nhóm job
+### 11.2. Deadlines and Job Classes
 
-Một export 500 bản ghi và một export 10 triệu bản ghi có mục tiêu thời gian khác nhau. Nếu cả hai đều được hỗ trợ, hãy xác định nhóm job/giới hạn tải/tiêu chí thành công; không dùng một ngưỡng không thực tế rồi loại mọi job lớn khỏi báo cáo **sau khi chúng thất bại**.
+A 500-row export and a 10-million-row export have different time targets. If both are supported, define job classes, size limits, and success criteria; do not set one unrealistic threshold and exclude large jobs from reports **only after they fail**.
 
-### 11.3. Không tạo khoảng “mất khỏi mẫu số”
+### 11.3. Avoid "Disappearing from the Denominator"
 
-Nếu chỉ ghi nhận completed jobs, những job treo mãi không có terminal event sẽ biến mất khỏi chỉ số. Eligible accepted jobs **phải được tính là bad sau deadline** hoặc theo quy tắc xử lý thời gian chưa đủ quan sát. Cần kiểm **right-censoring** ở cuối cửa sổ: job mới tiếp nhận chưa hết deadline không nên được gắn success hay failure tùy ý.
+If only completed jobs are counted, jobs stuck forever without a terminal event vanish from metrics. Eligible accepted jobs **must turn bad once past their deadline** or follow rules for incomplete observation time. Handle **right-censoring** at window ends: newly accepted jobs that have not reached their deadline should not arbitrarily be marked success or failure.
 
-## 12. Correctness: một response hợp schema chưa chắc giúp consumer
+## 12. Correctness: A Schema-Valid Response Does Not Guarantee Helping the Consumer
 
-Một API có thể trả `200` trong 100 ms nhưng:
+An API may return `200` in 100 ms yet:
 
-- Lấy giá tiền sai đơn vị.
-- Trả dữ liệu tenant khác.
-- Không áp filter đúng.
-- Trả trang tiếp có bản ghi trùng/lọt.
-- Báo tác vụ `SUCCEEDED` dù không tạo kết quả.
-- Khi retry POST tạo hai đơn.
-- Trả bản đã bị thu hồi quyền từ cache.
+- Return prices in the wrong currency/unit.
+- Return another tenant's data.
+- Fail to apply filters accurately.
+- Return duplicate or skipped items on the next page.
+- Report a task `SUCCEEDED` without creating the output.
+- Create two orders on a POST retry.
+- Serve permission-revoked records from cache.
 
-Đó là **lỗi đúng đắn**, không phải lỗi availability theo HTTP status.
+These are **correctness failures**, not HTTP-status availability failures.
 
-### 12.1. Correctness SLI cần oracle đáng tin
+### 12.1. Correctness SLIs Need Trustworthy Oracles
 
-Muốn đo “% response đúng”, phải có cách xác minh độc lập:
+To measure "% correct responses," independent verification is required:
 
-- **Synthetic test với fixture** có kết quả kỳ vọng xác định.
-- **Reconciliation** giữa output và authoritative ledger.
-- **Sampling audits** có kiểm soát quyền và dữ liệu.
-- **Business invariant checks**, ví dụ tổng tiền/currency, uniqueness, không oversell.
-- **Cross-tenant negative probes** trong môi trường an toàn.
-- **Consumer-reported invalid outcome** có phân loại và đối chiếu, không tự dùng báo cáo làm chân lý tuyệt đối.
+- **Synthetic tests with fixtures** having deterministic expected outcomes.
+- **Reconciliation** between outputs and authoritative ledgers.
+- **Sampling audits** with controlled permissions and data access.
+- **Business invariant checks**, e.g., totals/currencies, uniqueness, no overselling.
+- **Cross-tenant negative probes** in safe environments.
+- **Categorized consumer-reported invalid outcomes** verified against sources, never treating reports blindly as absolute truth.
 
-Không chỉ đếm “schema validation PASS” như correctness SLI tổng quát; schema không chứng minh số tiền hoặc quyền đúng.
+Do not count "schema validation PASS" as a general correctness SLI; schemas do not prove amounts or permissions are accurate.
 
-### 12.2. Các lỗi rất hiếm nhưng có mức độ nghiêm trọng cao
+### 12.2. Rare Yet High-Severity Errors
 
-Một lỗi lộ dữ liệu hoặc ghi sai tiền có thể chỉ ảnh hưởng vài requests trong một triệu. Nó vẫn cần **security/integrity guardrail và quy trình sự cố riêng**, không được xếp ngang một request chậm 10 ms trong tỷ lệ thành công tổng thể.
+A data exposure or miscalculated money error might affect only a few requests in a million. It still demands **security/integrity guardrails and dedicated incident workflows**, never averaged away against 10 ms latency wins in an overall success rate.
 
-### 12.3. Chỉ số correctness khó có denominator đầy đủ
+### 12.3. Correctness Metrics Rarely Have a Full Denominator
 
-Nếu chỉ audit 1.000 requests trong 1 triệu, bạn đo **sampled correctness**, không được công bố như 100% traffic đã được kiểm. Cần nêu sampling method, coverage, bias và độ tin cậy; nếu không có đủ dữ liệu thì đánh dấu “chưa đủ bằng chứng” thay vì tự điền 100%.
+If only 1,000 requests out of 1 million are audited, you are measuring **sampled correctness**, not 100% verified traffic. State sampling methods, coverage, bias, and confidence; mark "insufficient evidence" when data is lacking instead of filling in 100%.
 
-## 13. Freshness: dữ liệu đúng nhưng quá cũ vẫn là trải nghiệm sai
+## 13. Freshness: Accurate Data That Is Too Old Still Delivers a Bad Experience
 
-Một dashboard kho hiển thị đơn chờ đóng gói từ read model có độ trễ. Trả `200` nhanh với danh sách từ 15 phút trước có thể khiến nhân viên đóng gói sai đơn.
+A warehouse dashboard displays pack-ready orders from a lagging read model. Returning `200` fast with a 15-minute-old list can cause staff to pack cancelled or already-shipped orders.
 
-Một freshness SLI:
+A freshness SLI:
 
 \[
 \mathrm{FreshSLI} =
-\frac{\text{eligible reads có độ trễ dữ liệu trong giới hạn}}
+\frac{\text{eligible reads with data lag within limit}}
 {\text{eligible reads}}
 \]
 
-Để đo, cần định nghĩa **mốc nguồn** và **mốc đọc**. Ví dụ:
+Measuring this requires defining the **source timestamp** and **read timestamp**. Example:
 
 ```json
 {
@@ -517,19 +517,19 @@ Một freshness SLI:
 }
 ```
 
-`asOf` ở đây là mốc dữ liệu của nguồn/read model, còn `generatedAt` là thời điểm tạo response — **không tự chứng minh toàn bộ items cùng một snapshot**. Nếu composite nhiều nguồn, có thể phải công bố mốc riêng cho từng phần.
+Here `asOf` is the source/read-model watermark, while `generatedAt` is response creation time—**not automatically proving all items come from the same snapshot**. Composite multi-source responses may need separate timestamps per section.
 
-### 13.1. Độ trễ replication không phải luôn độ trễ consumer thấy
+### 13.1. Replication Lag Is Not Always Consumer-Observed Lag
 
-Replica lag trung bình 2 giây có thể tốt nhưng một vài warehouse partitions trễ 2 phút. Một freshness SLI theo consumer cần tính tới **các reads thực sự trả dữ liệu**, không chỉ metric replication lag toàn DB.
+Average 2-second replica lag may look fine while certain warehouse partitions lag by 2 minutes. A consumer-focused freshness SLI must reflect **reads actually returning data**, not merely DB-wide replication lag metrics.
 
-### 13.2. Không coi thông tin stale là quyền thực hiện command
+### 13.2. Do Not Treat Stale Information as Authority for Commands
 
-UI có thể chấp nhận read model chậm vài giây, nhưng khi `POST /orders/{id}/start-packing`, service có thẩm quyền phải kiểm version, trạng thái và quyền hiện tại. Freshness target của read không thay concurrency control của write.
+A UI may tolerate a read model lagging by seconds, yet on `POST /orders/{id}/start-packing`, the authoritative service must check current version, state, and permissions. Read freshness targets never replace write concurrency control.
 
-## 14. Partial results và tính đầy đủ: 200 không đủ để gọi là good
+## 14. Partial Results and Completeness: 200 Is Not Enough to Call Good
 
-Một endpoint tổng hợp đơn hàng, trạng thái thanh toán và kho. Nếu Warehouse Service timeout, có thể trả:
+An endpoint aggregates order, payment status, and warehouse info. If Warehouse Service times out, it might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -545,126 +545,125 @@ Content-Type: application/json
 }
 ```
 
-Đây là **hợp đồng JSON minh họa**, không phải cách HTTP mặc định diễn giải partial success. Một API có thể trả `200` với metadata đầy đủ hoặc từ chối toàn request; phải chọn theo tác vụ.
+This is an **illustrative JSON contract**, not a default HTTP interpretation of partial success. An API may return `200` with explicit completeness metadata or reject the whole request; choose according to task semantics.
 
-Nếu consumer chỉ cần order IDs để hiển thị danh sách, kết quả trên có thể vẫn **dùng được**. Nếu cần warehouse để quyết định vận chuyển, nó là **bad event**.
+If the consumer only needs order IDs to render a list, the result above may still be **usable**. If it needs warehouse data to dispatch shipping, it is a **bad event**.
 
-### Định nghĩa quality theo tác vụ
+### Defining Quality by Task
 
-| Tác vụ | Có thể coi partial là good? | Điều kiện |
+| Task | Can partial count as good? | Condition |
 |---|---|---|
-| List đơn để tìm mã đơn | Có thể, nếu trường bị thiếu không bắt buộc | Consumer biết phần bị thiếu và không diễn giải sai |
-| Tính phí vận chuyển | Không, nếu thiếu warehouse/tariff | Không được default một mức phí giả |
-| Dashboard điều hành | Có thể với nhãn “dữ liệu chưa đầy đủ” | Contract không coi KPI thiếu là giá trị chính xác |
-| Xác nhận thanh toán | Không, nếu thiếu kết quả authoritative | Phải reconcile, không giả định success |
+| List orders to find order ID | Possibly, if missing fields are optional | Consumer knows which section is missing and does not misinterpret |
+| Calculate shipping fee | No, if warehouse/tariff missing | Never default a fake fee |
+| Executive dashboard | Possibly, labeled "incomplete data" | Contract does not treat missing KPIs as exact totals |
+| Confirm payment | No, if authoritative outcome missing | Must reconcile; never assume success |
 
-Không dùng `206 Partial Content` để biểu diễn “JSON thiếu một số phần theo nghiệp vụ”; `206` có semantics HTTP byte range. `207 Multi-Status` thuộc ngữ cảnh WebDAV và không tự bắt buộc cho composite API.
+Never use `206 Partial Content` to represent "JSON missing business sections"; `206` carries HTTP byte-range semantics. `207 Multi-Status` belongs to WebDAV and is not automatically required for composite APIs.
 
-## 15. Xác định SLO cụ thể theo từng consumer journey
+## 15. Defining Concrete SLOs per Consumer Journey
 
-SLO tốt phải có **đối tượng, phép đo, tiêu chí good, denominator, cửa sổ, ngưỡng và ngoại lệ** rõ.
+A good SLO states **population, measurement, good criteria, denominator, window, target, and exclusions** explicitly.
 
-| Consumer journey | SLI gợi ý | SLO minh họa |
+| Consumer journey | Suggested SLI | Illustrative SLO |
 |---|---|---|
-| Đọc danh sách đơn của kho | Tỷ lệ eligible list requests trả dữ liệu đúng quyền, đủ field và hoàn tất ≤ 500 ms tại gateway | ≥ 99,0% trong 30 ngày |
-| Tra cứu đơn theo ID đã biết | Tỷ lệ lookup hợp lệ trả representation đúng hoặc error đúng ngữ nghĩa trong ≤ 300 ms | ≥ 99,5% trong 30 ngày |
-| Tạo đơn đồng bộ | Tỷ lệ eligible create intents commit một lần và có kết quả tra cứu ≤ 5 s | ≥ 99,9% trong 30 ngày |
-| Tạo export job | Tỷ lệ eligible submissions có operation ID bền vững ≤ 1 s | ≥ 99,9% trong 30 ngày |
-| Hoàn tất export | Tỷ lệ eligible jobs có file hợp lệ ≤ 10 phút | ≥ 99,0% trong 30 ngày |
-| Đồng bộ thay đổi đơn | Tỷ lệ eligible updates được thấy ở change feed trước 30 s | ≥ 99,5% trong 30 ngày |
-| Webhook sự kiện thiết yếu | Tỷ lệ eligible events tới endpoint consumer trước deadline đã thoả thuận | Phụ thuộc trách nhiệm mạng/client, định nghĩa ranh giới rõ |
+| Read warehouse order queue | Eligible list requests returning authorized, complete data within ≤ 500 ms at gateway | ≥ 99.0% over 30 days |
+| Look up order by known ID | Valid lookups returning accurate representation or semantic error within ≤ 300 ms | ≥ 99.5% over 30 days |
+| Synchronous order creation | Eligible create intents committing once with lookup result ≤ 5 s | ≥ 99.9% over 30 days |
+| Create export job | Eligible submissions receiving durable operation ID ≤ 1 s | ≥ 99.9% over 30 days |
+| Export completion | Eligible jobs producing valid file ≤ 10 min | ≥ 99.0% over 30 days |
+| Order change sync | Eligible updates visible in change feed within 30 s | ≥ 99.5% over 30 days |
+| Essential event webhook | Eligible events reaching consumer endpoint before agreed deadline | Depends on network/client responsibility; boundary clearly defined |
 
-**Các ngưỡng đều là giả định để học thiết kế**, không phải số chuẩn bắt buộc. Nên chọn từ nhu cầu người dùng, quan sát hiện tại, ngân sách và khả năng kỹ thuật, không copy mọi SLO ở bảng sang production.
+**All targets are hypothetical for learning design**, not mandatory standards. Pick targets from user needs, current baselines, budgets, and technical capabilities rather than copying table numbers straight into production.
 
-### 15.1. Tránh biến mọi thứ thành một con số duy nhất
+### 15.1. Avoid Collapsing Everything into One Number
 
-Nếu tạo đơn nhanh và đúng nhưng webhook thất bại, một SLI overall “các POST 2xx” sẽ che lỗi downstream. Với các quality dimensions độc lập, dùng **một số SLO liên quan** hoặc một good-event được định nghĩa chặt (đúng *và* đủ nhanh), không gộp kiểu trung bình tùy ý như 50% latency + 50% availability.
+If order creation is fast and accurate yet webhooks fail, an overall "POST 2xx" SLI masks the downstream outage. For independent quality dimensions, maintain **a small set of related SLIs** or a strict compound good-event definition (accurate *and* fast), rather than arbitrary weighted averages like 50% latency + 50% availability.
 
-### 15.2. Có mục tiêu theo hành động, không chỉ endpoint
+### 15.2. Set Targets by User Action, Not Just Endpoint
 
-Một user journey có thể phụ thuộc GET catalog, POST order, poll operation và nhận webhook. Một SLO theo **“checkout completed”** có thể được đo qua business intent ledger hoặc client telemetry; các endpoint SLO giúp định vị nguồn lỗi. Hai lớp này bổ sung nhau.
+One user journey may span GET catalog, POST order, poll operation, and receive webhook. A **"checkout completed"** SLO can be measured via a business intent ledger or client telemetry, while endpoint SLIs help localize faults. Both layers complement each other.
 
+## 16. Measurement Windows: 5 Minutes, 7 Days, or 30 Days?
 
-## 16. Cửa sổ đo: 5 phút, 7 ngày hay 30 ngày?
-
-Một tỷ lệ thành công không có cửa sổ thời gian là số liệu khó diễn giải:
+A success rate without a time window is hard to interpret:
 
 ```text
-Trong 5 phút:  100 / 100 requests tốt = 100%
-Trong 24 giờ: 9.700 / 10.000 tốt = 97%
-Trong 30 ngày: 299.000 / 300.000 tốt ≈ 99,667%
+Over 5 minutes:     100 / 100 good requests = 100%
+Over 24 hours:    9,700 / 10,000 good = 97%
+Over 30 days:   299,000 / 300,000 good ≈ 99.667%
 ```
 
-Cùng dịch vụ nhưng các cửa sổ cho góc nhìn khác nhau.
+Same service, different windows yield different views.
 
-**Rolling window** như 30 ngày gần nhất phản ánh sự cố mới và tránh ranh giới lịch cố định, nhưng sự cố đã qua có thể tiếp tục ảnh hưởng SLO đến khi bad events rời cửa sổ. **Calendar window** như tháng UTC dễ báo cáo định kỳ nhưng có thời điểm reset, rất ít mẫu ở đầu kỳ.
+**Rolling windows** like the trailing 30 days reflect recent incidents and avoid calendar resets, though past incidents affect the SLO until bad events age out. **Calendar windows** like UTC months align well with periodic reporting, yet reset sharply with tiny sample counts early in the period.
 
-Cần định nghĩa:
+Define:
 
-- Khoảng nhìn lại (rolling 7/28/30 ngày hoặc calendar month).
-- Múi giờ và quy tắc timestamp cho request/job kéo dài qua ranh giới.
-- Cách đếm những job chưa đến deadline ở cuối cửa sổ.
-- Những khoảng bảo trì được loại trừ **đã được thống nhất từ trước**, không tự loại sau sự cố.
-- Các vùng, consumer và môi trường thuộc phạm vi.
-- Giữ version cho định nghĩa SLO khi thay đổi time window/eligibility.
+- Lookback interval (rolling 7/28/30 days or calendar month).
+- Timezone and timestamp rules for requests/jobs spanning window boundaries.
+- How jobs still awaiting deadlines at window close are counted.
+- **Pre-agreed** maintenance exclusions, never added retroactively after an outage.
+- Included regions, consumers, and environments.
+- Versioned SLO definitions when windows or eligibility change.
 
-**Thay cửa sổ đo sẽ thay kết quả ngay cả khi hệ thống không đổi.** Không so hai số như cùng một metric nếu định nghĩa đã khác.
+**Changing the measurement window changes results even when the system is unchanged.** Never compare two figures as the same metric if definitions shifted.
 
-## 17. Error budget: chuyển mục tiêu thành mức không tốt được phép
+## 17. Error Budgets: Translating Targets into Allowed Unhealthy Volume
 
-Với SLO dựa trên tỷ lệ events:
+For an event-ratio SLO:
 
 \[
 \mathrm{AllowedBadEvents} = N \times (1-T)
 \]
 
-Trong đó `N` là số eligible events, `T` là target ở dạng tỷ lệ.
+Where `N` is eligible events and `T` is the target ratio.
 
-Ví dụ:
+Example:
 
 ```text
-SLO: 99,9% over rolling 30 days
-Eligible order intents: 1.000.000
-Allowed bad: 1.000.000 × (1 - 0,999) = 1.000
-Actual bad: 1.200
+SLO: 99.9% over rolling 30 days
+Eligible order intents: 1,000,000
+Allowed bad: 1,000,000 × (1 - 0.999) = 1,000
+Actual bad: 1,200
 Budget consumed: 120%
 Over budget: 200 bad intents
 ```
 
-### 17.1. Request budget khác time-based downtime
+### 17.1. Request Budgets Differ from Time-Based Downtime
 
-Nếu SLO đo **thời gian sẵn sàng** 24/7 trong 30 ngày, 0,1% của 30 × 24 × 60 phút là **43,2 phút**. Nhưng nếu SLO đo **tỷ lệ request**, 0,1% là phần trăm bad requests, **không thể tự đổi thành 43,2 phút outage**. Một phút vào giờ cao điểm có thể ảnh hưởng nhiều người hơn một giờ không có traffic.
+If an SLO measures **24/7 time availability** over 30 days, 0.1% of 30 × 24 × 60 minutes equals **43.2 minutes**. Yet if the SLO measures **request ratio**, 0.1% is a fraction of bad requests, **which cannot automatically convert to 43.2 minutes of outage**. One minute during peak traffic impacts far more users than an hour with zero traffic.
 
-### 17.2. Budget không phải quyền cố tình tạo lỗi
+### 17.2. Budgets Are Not Licenses to Break Things
 
-Một team có budget còn nhiều vẫn phải sửa sự cố security, tính sai tiền hoặc trả dữ liệu ngoài quyền. Error budget dùng để điều phối đánh đổi độ tin cậy và tiến độ phát hành, không miễn trừ trách nhiệm đúng hợp đồng.
+A team with plenty of budget left must still fix security incidents, wrong billing, or unauthorized data returns. Error budgets govern reliability-vs.-velocity trade-offs, never excusing contract breaches.
 
-### 17.3. Không gộp ba loại rủi ro thành một trung bình
+### 17.3. Do Not Average Three Different Risk Types Together
 
-Lỗi catalog chậm, lỗi checkout thất bại và lộ thông tin cá nhân không tương đương. Có thể có SLO theo journey cùng **security/integrity guardrails** có quy trình xử lý riêng.
+Slow catalog reads, failed checkouts, and leaked personal data are not equivalent. Pair journey SLOs with **security/integrity guardrails** governed by separate incident processes.
 
-## 18. Burn rate: phát hiện tốc độ tiêu thụ budget
+## 18. Burn Rate: Detecting Budget Consumption Speed
 
-**Burn rate** so bad-event fraction hiện tại với tỷ lệ lỗi mà SLO cho phép:
+**Burn rate** compares the current bad-event fraction against the error ratio permitted by the SLO:
 
 \[
 \mathrm{BurnRate} =
 \frac{\mathrm{ObservedBadFraction}}{1-\mathrm{SLOTarget}}
 \]
 
-Với SLO 99,9%:
+With a 99.9% SLO:
 
 ```text
-Allowed bad fraction = 0,1% = 0,001
-Observed bad in recent 1h = 0,6% = 0,006
-Burn rate = 0,006 / 0,001 = 6
+Allowed bad fraction = 0.1% = 0.001
+Observed bad in recent 1h = 0.6% = 0.006
+Burn rate = 0.006 / 0.001 = 6
 ```
 
-Burn rate `6` có nghĩa mức lỗi trong cửa sổ đang cao gấp sáu lần mức trung bình mà mục tiêu cho phép. Nó **không có nghĩa đã dùng 600% tổng ngân sách** vì còn thời lượng và phân bố traffic.
+A burn rate of `6` means errors during that window are occurring at six times the sustainable average allowed by the target. It **does not mean 600% of total budget is already spent**, because duration and traffic distribution matter.
 
-### Vì sao dùng nhiều cửa sổ cảnh báo?
+### Why Use Multi-Window Alerts?
 
-Cửa sổ ngắn như 5 phút bắt sự cố mới nhưng nhạy với ít mẫu. Cửa sổ dài như 1 giờ giảm nhiễu nhưng báo trễ hơn. Một chính sách multi-window có thể yêu cầu:
+Short windows like 5 minutes catch new outages quickly yet are noisy with small samples. Long windows like 1 hour reduce noise yet alert slower. A multi-window policy might require:
 
 ```text
 Fast burn for a rolling-30-day 99.9% request SLO:
@@ -676,15 +675,15 @@ Slow burn:
   with lower thresholds chosen for the workload.
 ```
 
-**Các ngưỡng là ví dụ kỹ thuật, không phải mặc định bắt buộc cho mọi API.** Một endpoint chỉ có vài requests mỗi giờ cần quan sát và cách alert khác với một hệ thống có hàng triệu requests/phút.
+**Thresholds are engineering examples, not mandatory defaults for every API.** An endpoint receiving a few requests per hour requires different monitoring and alerting from a system serving millions of requests/minute.
 
-### No traffic khác zero errors
+### Zero Traffic Differs from Zero Errors
 
-Nếu không có eligible events, tỷ lệ có thể không xác định. Không tự hiển thị 100% tốt. Cần thêm synthetic probe, heartbeat/telemetry health và chỉ số phát hiện traffic giảm về zero bất thường.
+If there are no eligible events, the ratio is undefined. Never auto-display 100% good. Add synthetic probes, heartbeat/telemetry health checks, and alerts detecting unexpected drops to zero traffic.
 
-## 19. Một bản định nghĩa SLO hoàn chỉnh nên trông như thế nào?
+## 19. What Should a Complete SLO Definition Look Like?
 
-Ví dụ tài liệu **do ứng dụng tự quy ước**, không phải schema chuẩn của Prometheus/OpenAPI:
+Illustrative **application-defined** specification, not a built-in Prometheus/OpenAPI schema:
 
 ```yaml
 id: warehouse-queue-read-v1
@@ -717,27 +716,27 @@ diagnostics:
   - request_duration_histogram
 ```
 
-Nó làm rõ phạm vi, ranh giới, mẫu số, điều kiện good, target và data sufficiency.
+It specifies scope, boundary, denominator, good conditions, target, and data sufficiency.
 
-**Không phải gateway nào cũng biết response thật sự đúng tenant hoặc tính tiền đúng.** Khi correctness chỉ kiểm được bằng probe/audit, tách thành **online HTTP SLI** và **correctness guardrail**, kèm coverage và thời điểm đo. Không gắn nhãn “correct” cho toàn traffic nếu chỉ kiểm status/latency.
+**Not every gateway knows whether responses actually match tenant isolation or money calculations.** Where correctness can only be verified via probes/audits, separate **online HTTP SLIs** from **correctness guardrails**, documenting coverage and cadence. Never label all traffic "correct" if only status and latency were checked.
 
-### Version của SLO definition
+### Versioning SLO Definitions
 
-Thay cách xử lý `429`, `404` hoặc tính latency từ response headers sang nhận đủ body sẽ làm SLI thay đổi. Lưu `slo_definition_version`, ghi chú đổi và đừng giả định đồ thị trước/sau dùng cùng semantics.
+Changing how `429` or `404` is classified, or shifting latency end-points from response headers to full body receipt, changes the SLI itself. Store `slo_definition_version`, document changes, and avoid assuming pre/post charts share identical semantics.
 
-## 20. Metrics, logs và traces hỗ trợ nhau
+## 20. Metrics, Logs, and Traces Support One Another
 
-Ba nguồn observability chính:
+Three main observability sources:
 
-| Nguồn | Tác dụng | Giới hạn |
+| Source | Role | Limitations |
 |---|---|---|
-| **Metrics** | Counters và histograms tổng hợp cho SLI/alert | Ít thông tin từng request nếu labels được giới hạn đúng |
-| **Logs** | Kết quả, error codes và context điều tra | Có rủi ro PII và chi phí cao nếu ghi raw body |
-| **Distributed traces** | Đường đi qua gateway, service, DB, queue, upstream | Sampling có thể không đại diện toàn traffic |
+| **Metrics** | Aggregated counters and histograms for SLIs/alerts | Little per-request detail when labels are properly bounded |
+| **Logs** | Outcomes, error codes, and investigation context | PII risks and high costs if logging raw bodies |
+| **Distributed traces** | Paths through gateway, services, DBs, queues, upstreams | Sampling may not represent full traffic |
 
-Cho SLI rộng khắp traffic, counters ở đúng boundary thường tốt hơn **đếm trên sampled traces**.
+For broad traffic SLIs, counters at the right boundary generally beat **counting over sampled traces**.
 
-### Ví dụ metrics
+### Metric Examples
 
 ```text
 api_sli_events_total{
@@ -762,21 +761,21 @@ api_job_sli_decisions_total{
 }
 ```
 
-Các tên này là **instrumentation do bài học định nghĩa**, không tự tồn tại trong framework. Counter `api_sli_events_total` chỉ tăng cho eligible attempts khi outcome đã được phân loại; requests không đủ điều kiện đo ở metric khác.
+These names are **lesson-defined instrumentation**, not built into frameworks. `api_sli_events_total` increments only for eligible attempts once outcomes are classified; ineligible requests are tracked in separate metrics.
 
-### 20.1. Một event chỉ được đếm một lần
+### 20.1. One Event Must Be Counted Only Once
 
-Đừng cộng counters ở gateway và origin để đo cùng public request. Cần rõ `boundary=public_gateway` và xác định **điểm nào có thẩm quyền quyết định good/bad**. Nếu metrics bị emit cả lúc bắt đầu và lúc kết thúc, phải tránh double count.
+Never sum counters from both gateway and origin to count the same public request. Specify `boundary=public_gateway` and define **which point holds authority for classifying good/bad**. If metrics emit at both start and end, prevent double-counting.
 
-### 20.2. Labels phải có cardinality có kiểm soát
+### 20.2. Labels Must Maintain Controlled Cardinality
 
-Nên dùng route template, method, region, journey, release tier và result có số lượng hữu hạn. Không dùng raw user ID, tenant ID với cardinality rất cao, order ID, request ID, idempotency key, email, token hoặc URL chứa query bí mật làm labels.
+Use finite route templates, methods, regions, journeys, release tiers, and results. Never use raw user IDs, very high-cardinality tenant IDs, order IDs, request IDs, idempotency keys, emails, tokens, or URLs with secret queries as labels.
 
-Traces/logs có thể lưu correlation IDs theo chính sách an toàn, **không dùng credential hoặc raw PII**.
+Traces/logs can hold correlation IDs under security policies, **never raw credentials or PII**.
 
-## 21. PromQL: SLI từ good events và eligible events
+## 21. PromQL: SLI from Good Events and Eligible Events
 
-Giả sử chỉ các requests đủ điều kiện mới xuất hiện trong `api_sli_events_total`; result là `good` hoặc `bad`.
+Assuming only eligible requests enter `api_sli_events_total` with `result` equal to `good` or `bad`:
 
 ```promql
 sum(
@@ -797,7 +796,7 @@ sum(
 )
 ```
 
-Đếm denominator:
+Denominator count:
 
 ```promql
 sum(
@@ -809,23 +808,23 @@ sum(
 )
 ```
 
-### 21.1. Tránh đo sai khi không có traffic
+### 21.1. Avoiding Misleading Measurements at Zero Traffic
 
-Nếu denominator bằng zero, tỷ lệ là **không xác định**, không phải đạt 100%. Hiển thị `No data` hoặc `Insufficient traffic` theo policy và dùng synthetic availability probe riêng.
+If the denominator is zero, the ratio is **undefined**, not 100%. Display `No data` or `Insufficient traffic` per policy and run a separate synthetic availability probe.
 
-### 21.2. Prometheus counters có giới hạn
+### 21.2. Limits of Prometheus Counters
 
-`increase`/`rate` có logic xử lý counter reset và nội suy theo samples. Kết quả không thay event ledger giao dịch chính xác tuyệt đối. Kiểm tra retention 30 ngày, scrape gaps, label change, duplicate exporters và metric ingestion delay.
+`increase`/`rate` handle counter resets and extrapolate across samples. Results do not replace exact transactional event ledgers. Check 30-day retention, scrape gaps, label changes, duplicate exporters, and metric ingestion delays.
 
-Với SLO đo jobs và dedup theo intent, có thể cần dữ liệu ledger/warehouse bền vững ngoài metrics.
+For SLIs counting jobs and deduplicating by intent, durable ledgers/warehouses may be needed alongside metrics.
 
-### 21.3. Đừng biến event-based SLI thành time-based SLI
+### 21.3. Never Turn an Event-Based SLI into a Time-Based SLI
 
-Query trên đếm requests, không đo số phút online. Nếu có thời gian 30 phút không ai gọi, nó không tự biết endpoint có sẵn sàng trong 30 phút đó không.
+The query above counts requests, not minutes online. If nobody calls for 30 minutes, it cannot automatically tell whether the endpoint was available during those 30 minutes.
 
-## 22. PromQL: p95 để chẩn đoán, tỷ lệ good để cam kết
+## 22. PromQL: p95 for Diagnosis, Good Ratio for Commitments
 
-Một histogram ở public gateway:
+A histogram at the public gateway:
 
 ```promql
 histogram_quantile(
@@ -841,31 +840,31 @@ histogram_quantile(
 )
 ```
 
-Đây là ví dụ **Prometheus classic histogram**. Native histograms có cú pháp/tổ hợp khác. Kết quả p95 từ buckets là ước lượng tùy resolution.
+This is a **Prometheus classic histogram** example. Native histograms use different syntax/aggregation. Bucket-based p95 is an approximation dependent on bucket resolution.
 
-### 22.1. Tại sao cần bucket đúng ngưỡng SLO?
+### 22.1. Why Do Buckets Need to Match SLO Thresholds?
 
-Nếu SLO nói ≤ 500 ms, cần bucket `le="0.5"` hoặc instrument một good-event condition đo được ở thời điểm kết thúc. Nếu histogram chỉ có buckets 0.1, 1.0 và 10.0 seconds, không thể đếm chính xác bao nhiêu request ≤ 0.5 seconds từ những buckets đó.
+If the SLO states ≤ 500 ms, you need an `le="0.5"` bucket or an instrumented good-event condition evaluated at completion. If a histogram has only 0.1, 1.0, and 10.0 second buckets, you cannot accurately count requests ≤ 0.5 seconds from those buckets.
 
-### 22.2. Không lấy trung bình p95 của các pod
+### 22.2. Do Not Average Pod p95s
 
 ```text
 p95 pod A = 100 ms
 p95 pod B = 900 ms
 
 (100 + 900) / 2 = 500 ms
-→ KHÔNG phải p95 của toàn hệ thống.
+→ NOT the system-wide p95.
 ```
 
-Phải tổng hợp **phân phối** trước khi tính quantile hoặc đo good-event ratio trực tiếp. Một 500 trả nhanh không thể là good latency event trong SLO “correct response within deadline”.
+Merge **distributions** before computing quantiles or measure good-event ratios directly. A fast 500 error cannot count as a good latency event under an SLO requiring "correct response within deadline."
 
-### 22.3. Phân biệt đo đến first byte và last byte
+### 22.3. Distinguishing First-Byte from Last-Byte Measurement
 
-Một endpoint streaming/file lớn có thể trả response headers nhanh nhưng tải hết body lâu. Nếu consumer cần toàn file trước khi thao tác, time-to-first-byte không đại diện cho trải nghiệm. Hãy chọn đúng endpoint class và kết thúc đo đã công bố.
+A streaming or large-file endpoint may send response headers quickly yet take long to deliver the body. If consumers need the entire file before acting, time-to-first-byte misrepresents their experience. Pick the right endpoint class and published measurement end-point.
 
-## 23. Prometheus alert theo multi-window burn rate
+## 23. Prometheus Multi-Window Burn-Rate Alerts
 
-Một ví dụ alert dùng SLO 99,9%:
+An alert example for a 99.9% SLO:
 
 ```yaml
 groups:
@@ -901,107 +900,107 @@ groups:
           summary: "Warehouse queue consumer SLO burn is high"
 ```
 
-**Đây là minh họa rule, không phải cấu hình áp mọi nơi.** Cần đúng metric semantics, đầy đủ dữ liệu, minimum-event thresholds ở nơi low traffic, cùng no-data alert. Alert như trên không cho biết lỗi do gateway, auth, DB hay network; dashboard/runbook phải giúp điều tra.
+**This is an illustrative rule, not a universal production config.** Ensure exact metric semantics, complete data, minimum-event thresholds for low traffic, and no-data alerts. The alert above does not tell whether the fault sits in the gateway, auth, DB, or network; dashboards/runbooks must support investigation.
 
-### 23.1. Đừng page mãi vì lỗi đã qua nhưng SLO tháng chưa đạt
+### 23.1. Do Not Keep Paging for Past Errors Just Because the Monthly SLO Is Still Missed
 
-SLO rolling 30 ngày có thể vẫn dưới target sau khi sự cố đã hết. Sử dụng **burn rate** để báo sự cố đang tiêu ngân sách; dùng báo cáo budget cho ưu tiên cải tiến và đánh giá phát hành.
+A rolling 30-day SLO can remain below target after an incident ends. Use **burn rate** to page on active budget consumption; use budget reports for improvement priorities and release reviews.
 
-## 24. Chia nhóm để không che một consumer bị ảnh hưởng nặng
+## 24. Segmenting So Large Groups Do Not Mask Heavily Impacted Consumers
 
-Một overall success ratio có thể che nhóm nhỏ:
+An overall success ratio can hide a small group:
 
 ```text
 Consumer group A:
-  999.000 requests, 99,99% good
+  999,000 requests, 99.99% good
 
 Consumer group B:
-    1.000 requests, 60% good
+    1,000 requests, 60% good
 
 Overall:
-  gần 99,95% good, trong khi group B rất tệ.
+  nearly 99.95% good, while group B suffers severely.
 ```
 
-Những nhóm hữu ích:
+Useful slices:
 
 - Journey: create order, list orders, export.
 - Region/edge POP.
-- Client class hoặc SDK version.
-- Priority tier có hợp đồng riêng.
-- Read/write và sync/async.
+- Client class or SDK version.
+- Priority tiers with separate agreements.
+- Read/write and sync/async.
 - Error source: gateway, policy, storage, partner.
 
-Dùng guardrail/synthetic probes cho một vùng hoặc nhóm khách ít lưu lượng, nhưng **đừng tạo metric label cho từng user/order**. Chọn segmentation có ý nghĩa vận hành và giữ cardinality trong giới hạn.
+Use guardrails/synthetic probes for low-traffic regions or customer groups, while **avoiding per-user/per-order metric labels**. Choose operationally meaningful slices within cardinality bounds.
 
-### Tỷ lệ tổng có thể tốt trong khi rủi ro không chấp nhận được
+### Overall Rates Can Look Good While Risk Is Unacceptable
 
-Một tenant bị sự cố 100% trong 5 phút nhưng nhóm khác hoạt động bình thường có thể không làm overall SLO hạ nhiều. Cần có alert theo phạm vi hoặc incident classification để không bỏ qua tác động cục bộ.
+One tenant experiencing a 100% outage for 5 minutes while others run smoothly barely moves an overall SLO. Maintain scoped alerts or incident classifications so localized impact is not overlooked.
 
-## 25. Low traffic: một bad event có thể làm SLO thấp mạnh
+## 25. Low Traffic: One Bad Event Can Drop an SLO Sharply
 
-Một endpoint nhận 10 requests/ngày, 300 requests/30 ngày. Với target 99,9%:
+An endpoint receives 10 requests/day, or 300 requests/30 days. With a 99.9% target:
 
 ```text
-Allowed bad = 300 × 0,001 = 0,3 events
+Allowed bad = 300 × 0.001 = 0.3 events
 
 1 bad event:
-  success = 299 / 300 ≈ 99,667%
-  under SLO target 99,9%.
+  success = 299 / 300 ≈ 99.667%
+  under SLO target 99.9%.
 ```
 
-Cần xem xét:
+Consider:
 
-- Target có phù hợp với tác vụ không?
-- Synthetic traffic có đại diện được các lỗi khi không ai gọi?
-- Có nên đo scheduled runs/jobs thay vì raw HTTP attempts?
-- Có đủ mẫu để phân biệt tín hiệu với biến thiên nhỏ không?
-- Có cần cửa sổ khác, không phải hạ target sau sự cố?
+- Does the target fit the task?
+- Can synthetic traffic catch failures when nobody is calling?
+- Should scheduled runs/jobs be measured instead of raw HTTP attempts?
+- Are samples large enough to separate real signal from tiny variance?
+- Is a different window needed, rather than lowering targets after incidents?
 
-**Hai attempts thành công không chứng minh dịch vụ đạt độ tin cậy cao.** Cần ghi độ phủ dữ liệu và không mặc định no traffic = 100%.
+**Two successful attempts do not prove high reliability.** Record data coverage and never treat zero traffic as 100%.
 
-## 26. Synthetic probes, client telemetry và real-user monitoring
+## 26. Synthetic Probes, Client Telemetry, and Real-User Monitoring
 
-| Điểm đo | Lợi ích | Hạn chế |
+| Measurement point | Benefits | Limitations |
 |---|---|---|
-| Synthetic HTTP GET | Phát hiện mất kết nối kể cả lúc không có traffic | Chỉ một số path/region đã định nghĩa |
-| Synthetic business journey | Kiểm create→poll→result và kết quả đúng | Có side effects, cần fixture/cleanup |
-| Client SDK telemetry | Thấy retries, deadline, parsing | Không phải mọi đối tác gửi; sampling bias |
-| Browser/mobile RUM | Đo mạng và hành vi thực | Ad blockers/offline/crash có thể mất metrics |
-| Gateway metrics | Có độ phủ requests vào edge | Không biết full journey hoặc mạng trước gateway |
-| Job ledger/reconciliation | Đo terminal outcomes cho intents | Cần lưu trạng thái bền vững và deadline policy |
+| Synthetic HTTP GET | Detects unreachability even at zero traffic | Covers only defined paths/regions |
+| Synthetic business journey | Verifies create→poll→result and data correctness | Causes side effects; needs fixtures/cleanup |
+| Client SDK telemetry | Sees retries, deadlines, parsing | Not sent by all partners; sampling bias |
+| Browser/mobile RUM | Measures real network and behavior | Ad blockers/offline/crashes drop metrics |
+| Gateway metrics | Full coverage of requests entering edge | Misses full journey or pre-gateway network |
+| Job ledger/reconciliation | Measures terminal outcomes for intents | Needs durable state storage and deadline policies |
 
-Synthetic probe có POST hoặc payment phải dùng **test tenant, idempotency keys, cleanup và dependencies giả lập theo chính sách**, không tạo side effect thật trên khách hàng.
+Synthetic probes issuing POSTs or payments must use **test tenants, idempotency keys, cleanup, and simulated dependencies per policy**, causing zero side effects on real customers.
 
-### Đừng coi những client gửi telemetry là toàn bộ consumer
+### Do Not Treat Reporting Clients as All Consumers
 
-Một SDK chỉ gửi telemetry sau response thành công sẽ bỏ mất trường hợp app crash/không có mạng. SLI client-side phải mô tả collection/sampling, những lần mất đo và mức độ đại diện. **Tách user-perceived SLI với provider-attributed SLI** khi có lỗi mạng ngoài phạm vi được cam kết, đừng âm thầm loại tất cả network failures.
+An SDK that reports telemetry only after a successful response misses crashes and offline failures. Client-side SLIs must state collection/sampling rules, lost observations, and representativeness. **Separate user-perceived SLIs from provider-attributed SLIs** when external network errors occur, rather than silently dropping all network failures.
 
-## 27. Distributed tracing giúp giải thích vì sao SLI giảm
+## 27. Distributed Tracing Explains Why an SLI Dropped
 
-Một request mất 2,4 giây:
+A request taking 2.4 seconds:
 
 ```text
 Gateway queueing          250 ms
 Order API logic           150 ms
 Inventory DB               40 ms
-Payment upstream        1.800 ms
+Payment upstream        1,800 ms
 Serialization              30 ms
 Other/network          remaining
 ```
 
-Các spans có thể **chồng lấp**, nên không cộng bừa mọi duration để ra end-to-end latency. Xem critical path và đường retry/upstream.
+Spans can **overlap**, so never blindly add durations to compute end-to-end latency. Inspect the critical path, retries, and upstreams.
 
-`traceparent`/`tracestate` theo W3C Trace Context giúp tương quan cuộc gọi, **không phải chứng cứ quyền**; không tin trace ID do caller cung cấp như xác thực tenant.
+W3C Trace Context `traceparent`/`tracestate` correlates calls, **not authorization proof**; never trust caller-sent trace IDs as tenant authentication.
 
-Một số trace fields an toàn: operation name, route template, status, downstream service, region, deployment version và correlation ID trong hệ truy cập có kiểm soát. Tránh ghi raw token, cookie, URL chứa secrets hoặc request/response body có PII.
+Safe trace fields include operation name, route template, status, downstream service, region, deployment version, and access-controlled correlation IDs. Avoid recording raw tokens, cookies, URLs with secrets, or request/response bodies with PII.
 
-### Sampling caveat
+### Sampling Caveat
 
-Nếu chỉ giữ 1% traces, hoặc dùng tail-based sampling chọn nhiều traces lỗi, tỷ lệ success trong trace store **không đại diện toàn traffic**. SLI nên dùng metrics/ledger đầy đủ hoặc phép ước lượng đã được chứng minh, không dùng sampled traces làm denominator một cách trực tiếp.
+If only 1% of traces are stored, or tail-based sampling retains mostly error traces, success ratios inside the trace store **do not represent total traffic**. SLIs must use full metrics/ledgers or proven estimators, never raw sampled trace counts directly as denominators.
 
-## 28. Logging có cấu trúc và sức khỏe của phép đo
+## 28. Structured Logging and Measurement Health
 
-Một log minh họa:
+An illustrative log:
 
 ```json
 {
@@ -1018,268 +1017,267 @@ Một log minh họa:
 }
 ```
 
-Không cần ghi raw payload, bearer token, cookie, card data, địa chỉ hay signed URLs. Request ID nên được dùng ở log/traces có phân quyền, không phải high-cardinality metric label.
+No raw payloads, bearer tokens, cookies, card data, addresses, or signed URLs needed. Use Request IDs in access-controlled logs/traces, never as high-cardinality metric labels.
 
-### Những lý do metrics có thể sai
+### Reasons Metrics Can Be Wrong
 
-- Gateway mất metrics khi quá tải.
-- Collector/scraper ngừng nhận dữ liệu.
-- Label route đổi giữa release.
-- Counter chỉ tăng trên success path, không tăng khi exception.
-- Worker crash trước khi ghi terminal status.
-- Region mới không có exporter.
-- Job pending bị quên khỏi sample do quá deadline.
-- RUM không gửi được các trải nghiệm tệ.
+- Gateway drops metrics under overload.
+- Collector/scraper stops ingesting data.
+- Route labels change across releases.
+- Counters increment only on success paths, missing exceptions.
+- Workers crash before recording terminal status.
+- New region deployed without exporters.
+- Pending jobs dropped from samples after passing deadlines.
+- RUM fails to transmit poor experiences.
 
-Cần giám sát **ingestion lag, missing series, exporter health, synthetic heartbeat, counter resets và unclassified outcomes**. Monitoring hỏng không nên được hiển thị là API đạt SLO.
+Monitor **ingestion lag, missing series, exporter health, synthetic heartbeats, counter resets, and unclassified outcomes**. Broken monitoring must never display as the API meeting its SLO.
 
+## 29. Using SLOs to Govern Releases and Incident Response
 
-## 29. Dùng SLO để điều hành phát hành và xử lý sự cố
-
-Một SLO hữu ích cần **hành động khi đạt hoặc không đạt**, không chỉ một biểu đồ phần trăm.
+A useful SLO drives **action when met or missed**, not merely a percentage chart.
 
 ```mermaid
 flowchart TD
-    A[Quan sát SLI và error budget] --> B{Consumer đang chịu hại / fast burn?}
-    B -- Có --> C[On-call: giảm tác động trước]
-    C --> D[Rollback / feature gate / phục hồi dependency]
-    D --> E[Xác minh journey hồi phục]
-    E --> F[Phân tích nguyên nhân và thêm regression tests]
-    B -- Không --> G{Budget còn đủ theo policy?}
-    G -- Không --> H[Ưu tiên reliability work / giảm release risk]
-    G -- Có --> I[Tiếp tục phát hành kèm canary guardrail]
+    A[Observe SLI and error budget] --> B{Consumers harmed / fast burn?}
+    B -- Yes --> C[On-call: mitigate impact first]
+    C --> D[Rollback / feature gate / restore dependency]
+    D --> E[Verify journey recovers]
+    E --> F[Root-cause analysis and add regression tests]
+    B -- No --> G{Sufficient budget remaining per policy?}
+    G -- No --> H[Prioritize reliability work / lower release risk]
+    G -- Yes --> I[Continue releasing with canary guardrails]
     H --> A
     I --> A
     F --> A
 ```
 
-### 29.1. Error budget policy phải do tổ chức thống nhất
+### 29.1. Error Budget Policies Must Be Agreed Organization-Wide
 
-Một policy minh họa:
+An illustrative policy:
 
-- **Fast burn tác động tạo đơn:** page on-call và đánh giá rollback/feature flag.
-- **Budget còn rất ít:** xem xét hoãn thay đổi rủi ro cao, ưu tiên sửa các nguyên nhân lặp.
-- **Budget vẫn còn nhưng correctness/security incident:** vẫn xử lý theo mức độ nghiêm trọng, không viện SLO chung để trì hoãn.
-- **Triển khai canary:** so SLI mới và baseline cùng phân nhóm consumer, đồng thời xem các guardrails.
-- **Sau incident:** cập nhật runbook, test, SLI assumptions và phương án giảm thời gian phát hiện/khôi phục.
+- **Fast burn impacting order creation:** page on-call and evaluate rollback/feature flags.
+- **Very low remaining budget:** consider deferring high-risk changes, prioritizing fixes for recurring causes.
+- **Remaining budget yet correctness/security incident:** handle per severity without delaying under general SLO excuses.
+- **Canary rollout:** compare candidate SLIs against baseline per consumer segment while watching guardrails.
+- **Post-incident:** update runbooks, tests, SLI assumptions, and ways to shorten detection/recovery time.
 
-Không có quy tắc bắt buộc “hết budget là ngừng toàn bộ deploy”. Chính sách nên phản ánh rủi ro khách hàng, tính có thể phục hồi và trách nhiệm vận hành.
+There is no mandatory rule "zero budget freezes all deploys." Policies should reflect customer risk, recoverability, and operational accountability.
 
-### 29.2. Alert cần nối tới quyết định cụ thể
+### 29.2. Alerts Must Connect to Specific Decisions
 
-Một alert có giá trị thường ghi:
+A valuable alert states:
 
-1. Consumer journey nào bị ảnh hưởng.
-2. SLO target, recent bad rate và thời lượng cửa sổ cảnh báo.
-3. Region/client cohort bị tác động.
-4. Dashboard và trace filter tương ứng mà không lộ PII.
-5. Dấu hiệu để khoanh vùng: gateway, auth, DB, cache, queue, external service.
-6. Hành động giảm tác động **không làm hỏng correctness**.
+1. Which consumer journey is impacted.
+2. SLO target, recent bad rate, and alert window duration.
+3. Affected regions/client cohorts.
+4. Matching dashboard and trace filters without exposing PII.
+5. Localization clues: gateway, auth, DB, cache, queue, external service.
+6. Impact-reducing actions **that preserve correctness**.
 7. Owner/on-call/escalation.
-8. Cách xác nhận khôi phục bằng **trải nghiệm consumer**, không chỉ health check xanh.
+8. How to verify recovery via **consumer experience**, not merely green health checks.
 
-### 29.3. SLO và release guardrails khác nhau
+### 29.3. SLOs and Release Guardrails Differ
 
-Một deployment làm p95 tăng 30% trong 10 phút có thể chưa làm SLO 30 ngày vi phạm; canary vẫn nên dừng nếu có tín hiệu chắc chắn rằng tail latency/error rate đang xấu đi. Ngược lại, một tháng có SLO thấp do sự cố cũ nhưng release mới cải thiện hệ thống không nhất thiết phải bị chặn. Kết hợp **short-window canary criteria** với **long-window budget policy**.
+A deployment raising p95 by 30% over 10 minutes may not yet breach a 30-day SLO; the canary should still pause if clear signals show tail latency/error rates degrading. Conversely, a month with a low SLO from an older incident should not automatically block a release that actually improves the system. Pair **short-window canary criteria** with **long-window budget policies**.
 
-## 30. Kiểm thử hệ thống đo lường như kiểm thử một API contract
+## 30. Testing Measurement Systems Like Testing an API Contract
 
-Telemetry là một thành phần được dùng để đưa ra quyết định. Nếu người viết chỉ số sai, dashboard có thể đạt 99,99% trong khi khách hàng đang gặp lỗi.
+Telemetry drives decisions. If metrics are wired incorrectly, dashboards can read 99.99% while customers suffer outages.
 
-### 30.1. Test từng trường hợp phân loại
+### 30.1. Testing Each Classification Case
 
-| Input / kết quả | Kỳ vọng trong HTTP-attempt SLI ví dụ |
+| Input / outcome | Expected in illustrative HTTP-attempt SLI |
 |---|---|
-| Request GET hợp lệ, 200 đúng body, 100 ms | Eligible, good |
-| GET hợp lệ, 200 đúng body, 800 ms; target 500 ms | Eligible, bad |
-| GET hợp lệ, 500 trong 10 ms | Eligible, bad |
-| GET hợp lệ, 504 từ gateway | Eligible, bad, dù handler không nhận |
-| Request sai type, 422 đúng validator | Ngoài eligible tập valid requests; theo dõi 4xx riêng |
-| GET ID không tồn tại, 404 hợp contract | Phân loại theo loại lookup và kỳ vọng resource |
-| Request hợp lệ dưới quota bị 429 vì platform overload | Eligible, bad |
-| Request vượt quota đã công bố bị 429 | Policy response; eligibility theo hợp đồng |
-| Client đóng kết nối vì bỏ màn hình | Cần policy cancellation, không tự bỏ toàn bộ |
-| Bị browser mất mạng trước khi đến gateway | Gateway không thấy; client/synthetic có tín hiệu riêng |
-| 202 tạo job nhưng job FAILED | Acceptance có thể good; completion phải bad |
-| 200 partial response thiếu phần bắt buộc | Bad theo completion/correctness SLI |
-| 304 với cached copy hợp lệ, đúng quyền | Có thể good cho conditional GET |
-| 304 khi caller đã mất quyền | Security/contract failure dù response nhanh |
+| Valid GET, 200 right body, 100 ms | Eligible, good |
+| Valid GET, 200 right body, 800 ms; target 500 ms | Eligible, bad |
+| Valid GET, 500 in 10 ms | Eligible, bad |
+| Valid GET, 504 from gateway | Eligible, bad, even if handler never saw it |
+| Wrong-type request, 422 valid validator | Outside valid-request eligible set; track 4xx separately |
+| GET missing ID, 404 per contract | Classified by lookup type and resource expectation |
+| Valid under-quota request gets 429 due to platform overload | Eligible, bad |
+| Over-published-quota request gets 429 | Policy outcome; eligibility per contract |
+| Client closes connection when leaving screen | Needs cancellation policy; do not drop all blindly |
+| Browser loses network before reaching gateway | Unseen by gateway; client/synthetic has separate signals |
+| 202 creates job yet job FAILS | Acceptance may be good; completion must be bad |
+| 200 partial response missing required section | Bad per completion/correctness SLI |
+| 304 with valid cached copy and permissions | Can be good for conditional GET |
+| 304 when caller lost permissions | Security/contract failure despite fast response |
 
-**Đừng mặc định một status luôn tốt/xấu cho tất cả tasks.** Trong test fixture phải biết đó là request hợp lệ, caller có quyền, loại workflow và kỳ vọng output.
+**Never assume a status is always good or bad across all tasks.** Test fixtures must know whether the request is valid, the caller is authorized, the workflow type, and the expected output.
 
-### 30.2. Test logic counter và histogram
+### 30.2. Testing Counter and Histogram Logic
 
-- Mỗi eligible attempt đã kết thúc đóng góp **đúng một event** vào good hoặc bad.
-- Attempts invalid không len lỏi vào denominator qua một code path khác.
-- Counter tăng cả khi exception/gateway rejection, không chỉ khi handler return.
-- Response bị retry được đếm là **nhiều attempts**, nhưng ở intent SLI chỉ có một intent.
-- Duration histogram ghi đúng đơn vị seconds/ms và ranh giới start/stop.
-- Labels route templates không sinh path/raw IDs có cardinality cao.
-- Metric version/labels vẫn nhất quán khi rolling deployment.
-- Nếu collector lỗi, hệ thống ghi missing-data warning/health signal.
-- Worker/job cuối cùng được phân loại một lần, không đếm cả FAILED lẫn SUCCEEDED vì retry event.
-- Canary/synthetic traffic được phân biệt, không vô tình bóp méo production user SLO.
+- Each finished eligible attempt contributes **exactly one event** to good or bad.
+- Invalid attempts do not sneak into the denominator via another code path.
+- Counters increment on exceptions/gateway rejections too, not only handler returns.
+- Retried responses count as **multiple attempts**, yet only one intent in intent SLIs.
+- Duration histograms record accurate seconds/ms units and start/stop boundaries.
+- Route template labels generate no high-cardinality paths/raw IDs.
+- Metric versions/labels stay consistent across rolling deployments.
+- When collectors fail, the system emits missing-data warnings/health signals.
+- Workers/jobs are classified once at terminal state, not counted as both FAILED and SUCCEEDED across retries.
+- Canary/synthetic traffic is separated so it does not skew production user SLIs.
 
-### 30.3. Test những điều không thể chứng minh bằng counter
+### 30.3. Testing What Counters Cannot Prove
 
-Cross-tenant leaks, sai tổng tiền, làm mất một đơn hoặc duplicate charge cần **contract/security/invariant tests**, reconciliation và incident monitoring riêng. Counter `result="good"` do gateway tính từ status không thể tự kiểm business correctness.
+Cross-tenant leaks, wrong monetary totals, lost orders, or duplicate charges require **contract/security/invariant tests**, reconciliation, and dedicated incident monitoring. Gateway `result="good"` counters based on status cannot verify business correctness on their own.
 
-## 31. SLI của tác vụ nền phải xử lý cohort và deadline
+## 31. Background Job SLIs Must Handle Cohorts and Deadlines
 
-Một lỗi thường gặp là chỉ đếm jobs đã kết thúc:
+A common bug is counting only finished jobs:
 
 ```text
-Trong ngày:
+During the day:
   95 jobs SUCCEEDED
    5 jobs FAILED
-  20 jobs RUNNING bị kẹt vô hạn
+  20 jobs RUNNING stuck forever
 
-Nếu chỉ tính terminal jobs:
+If counting only terminal jobs:
   95 / (95 + 5) = 95%
 
-Nhưng 20 jobs kẹt đã bị bỏ ngoài mẫu số.
+Yet 20 stuck jobs vanished from the denominator.
 ```
 
-Với yêu cầu hoàn thành trước deadline, định nghĩa **cohort**:
+For completion-before-deadline requirements, define **cohorts**:
 
-> Mỗi eligible job được tiếp nhận trong khoảng thời gian chọn trước. Sau khi hết deadline cá nhân của job, đánh dấu một lần: good nếu trước deadline đã SUCCEEDED và tạo kết quả dùng được; bad nếu FAILED hoặc chưa đạt kết quả đúng trước deadline.
+> Each eligible job accepted during a chosen interval is scored once after its individual deadline expires: good if before deadline it SUCCEEDED and produced usable output; bad if FAILED or lacking accurate output before deadline.
 
-### 31.1. Job chưa đến hạn không nên bị phân loại tùy ý
+### 31.1. Jobs Not Yet Due Must Not Be Arbitrarily Classified
 
-Giả sử deadline là 10 phút và cửa sổ đo kết thúc lúc 12:00:
+Suppose the deadline is 10 minutes and the measurement window closes at 12:00:
 
-- Job nhận lúc 11:20, đến 12:00 chưa thành công → bad.
-- Job nhận lúc 11:55, đến 12:00 vẫn RUNNING → **chưa đủ thời gian kết luận**, cần pending/cohort lag hoặc chờ đến 12:05.
-- Job nhận lúc 11:20, thành công 11:35 → bad với SLO ≤ 10 phút, dù cuối cùng thành công.
-- Job nhận 11:55, thành công 12:03 → good khi quyết định sau 12:05, nếu nội dung file hợp lệ.
+- Job accepted at 11:20, still unfinished at 12:00 → bad.
+- Job accepted at 11:55, still RUNNING at 12:00 → **insufficient time to judge**, needs pending/cohort lag or wait until 12:05.
+- Job accepted at 11:20, succeeded at 11:35 → bad for an SLO ≤ 10 minutes, even though it eventually succeeded.
+- Job accepted at 11:55, succeeded at 12:03 → good when scored after 12:05, if output file is valid.
 
-Không phải mọi dashboard phải chờ xong toàn bộ ngày để hiển thị, nhưng phải tránh đếm sớm các job mới như success hoặc làm chúng biến mất khỏi mẫu số.
+Dashboards do not have to wait a whole day to render, yet they must avoid prematurely marking fresh jobs as successes or dropping them from denominators.
 
-### 31.2. Khi nào công bố “completion within X”?
+### 31.2. When Publishing "Completion Within X"
 
-Phải định nghĩa:
+Define:
 
-- Start time: khi request hợp lệ được **durably accepted** hay khi worker bắt đầu?
-- End time: khi job ghi `SUCCEEDED` hay khi file có thể **được tải**?
-- Cách tính retries/cancel: một intent hay nhiều executions?
-- Job lớn và job nhỏ có cùng class không?
-- Output checksum/row count/snapshot được xác minh thế nào?
-- Nếu upload downstream bị chậm hoặc notification mất, task đã hoàn thành chưa?
-- Retention của operation/resource có đủ để consumer tra lại không?
+- Start time: when the valid request was **durably accepted** or when the worker began?
+- End time: when the job wrote `SUCCEEDED` or when the file became **downloadable**?
+- How retries/cancellations count: one intent or multiple executions?
+- Do large and small jobs share a class?
+- How are output checksums/row counts/snapshots verified?
+- If downstream upload stalls or notifications drop, is the task complete?
+- Is operation/resource retention long enough for consumers to retrieve results?
 
-### 31.3. Không dùng HTTP 200 của polling làm job success
+### 31.3. Never Use Polling HTTP 200 as Job Success
 
-`GET /operations/{id}` trả `200 RUNNING` là response tốt của **status lookup**, nhưng công việc nền chưa hoàn tất. Đây phải là hai SLI khác nhau nếu cần đo cả availability của poll endpoint và completion của job.
+`GET /operations/{id}` returning `200 RUNNING` is a good **status lookup** response, yet background work is unfinished. Keep these as two distinct SLIs when measuring both poll endpoint availability and job completion.
 
-## 32. Webhook và sự phụ thuộc vào consumer khác
+## 32. Webhooks and Dependency on External Consumers
 
-Một producer có thể cam kết:
+A producer may commit:
 
-> Ít nhất 99,9% events quan trọng được **giao đến endpoint đã đăng ký** trong 60 giây, theo định nghĩa giao thành công của webhook.
+> At least 99.9% of critical events are **delivered to the registered endpoint** within 60 seconds, per webhook delivery success criteria.
 
-Nhưng cần làm rõ **endpoint downstream có do bên tiêu thụ vận hành không** và producer có quyền quan sát kết quả đến đâu.
+Yet clarify that **downstream endpoints are operated by the consumer** and recognize how far the producer can observe results.
 
-| Mốc | Producer có thể đo? | Có đồng nghĩa tác vụ của consumer hoàn tất? |
+| Milestone | Measurable by producer? | Means consumer business task completed? |
 |---|---|---|
-| Event được ghi vào outbox | Có | Chưa |
-| Webhook được đưa vào queue | Có | Chưa |
-| HTTP request tới consumer nhận 2xx | Có theo quan sát delivery | Chưa chắc consumer đã xử lý nghiệp vụ |
-| Consumer ghi event vào inbox bền vững | Chỉ nếu contract có ACK semantics rõ | Gần hơn, nhưng vẫn chưa chắc side effect |
-| Consumer hoàn thành nghiệp vụ | Thường cần callback/ack hoặc đối soát riêng | Có theo hợp đồng outcome |
+| Event written to outbox | Yes | Not yet |
+| Webhook enqueued | Yes | Not yet |
+| HTTP request to consumer returns 2xx | Yes, as delivery observation | Uncertain if consumer processed business logic |
+| Consumer saves event to durable inbox | Only if contract defines clear ACK semantics | Closer, yet side effects still uncertain |
+| Consumer completes business work | Usually needs callback/ack or separate reconciliation | Yes, per outcome contract |
 
-### 32.1. 2xx acknowledgement không phải end-to-end business success
+### 32.1. 2xx Acknowledgment Is Not End-to-End Business Success
 
-Một bên nhận webhook có thể trả 200 ngay khi queue được event nhưng worker của họ sau đó thất bại. Producer không thể đo **business completion** ở consumer nếu không có feedback/contract bổ sung.
+A webhook receiver might return 200 immediately upon queuing an event while its worker fails later. The producer cannot measure consumer-side **business completion** without additional feedback/contracts.
 
-### 32.2. Lỗi do consumer gây ra vẫn là trải nghiệm
+### 32.2. Consumer-Caused Failures Still Affect Experience
 
-Một endpoint webhook của đối tác bị 503 có thể nằm ngoài khả năng sửa của producer, nhưng sự kiện đó vẫn không được giao đúng hạn. Giữ hai quan điểm:
+A partner's webhook endpoint returning 503 may sit outside the producer's control to fix, yet the event still failed timely delivery. Keep two views:
 
-- **Delivery experience SLI:** điều consumer thực sự nhận.
-- **Provider-attributed SLI:** chỉ những lỗi trong phạm vi trách nhiệm đã được xác định.
+- **Delivery experience SLI:** what the consumer actually experienced.
+- **Provider-attributed SLI:** only failures within defined provider responsibility.
 
-Nếu loại lỗi bên ngoài khỏi provider SLO, cần phân loại từ bằng chứng có thể kiểm chứng, không tự bỏ mọi 5xx của external endpoint mà không công bố.
+If excluding external failures from provider SLOs, classify from verifiable evidence rather than dropping all external-endpoint 5xx without disclosure.
 
-### 32.3. Đếm attempts và events riêng
+### 32.3. Count Attempts and Events Separately
 
-Một webhook được retry 10 lần vẫn là **một event cần giao**. Nếu đo successful attempts / total attempts, một event fail nhiều lần có thể khiến tỷ lệ rất thấp; nếu chỉ đếm thành công cuối, bỏ thời gian chậm. Dùng event identity, delivery deadline và dedup để đo đúng mục đích.
+A webhook retried 10 times is still **one event needing delivery**. Measuring successful attempts / total attempts makes heavily retried events look tiny; counting only final success hides slowness. Use event identity, delivery deadlines, and deduplication to measure properly.
 
-## 33. Bảo mật, dữ liệu cá nhân và fairness là guardrail độc lập
+## 33. Security, Personal Data, and Fairness Are Independent Guardrails
 
-Không thể coi SLI tốt là dấu hiệu một API đã bảo vệ privacy.
+A good SLI cannot be treated as proof an API protects privacy.
 
-Một response trong 70 ms, HTTP 200 và đúng JSON schema nhưng trả thông tin tenant A cho tenant B là **sự cố bảo mật**, không phải good event chỉ vì nhanh và 2xx.
+A 70 ms, HTTP 200, schema-valid response returning Tenant A's information to Tenant B is a **security incident**, never a good event just because it was fast and 2xx.
 
-### 33.1. Những kiểm soát cần đi cùng SLO
+### 33.1. Controls That Must Accompany SLOs
 
-- Kiểm object-level và field-level authorization ở tất cả paths, kể cả cache hit/batch/include.
-- Theo dõi tỷ lệ denied requests nhưng không biến mọi `403` thành provider fault.
-- Audit những hành động nhạy cảm theo data classification.
-- Đảm bảo metrics không chứa token, raw user ID hoặc PII như labels.
-- Kiểm logs/traces và dashboards về retention, quyền truy cập và redaction.
-- Giám sát request payload và response size để phòng resource abuse.
-- Không làm đẹp latency bằng cách từ chối lưu lượng hợp lệ của một nhóm tenant.
-- Có synthetic cross-tenant negative tests và chính sách incident riêng cho data exposure.
+- Check object-level and field-level authorization across all paths, including cache hits/batches/includes.
+- Track denied request rates without turning every `403` into a provider fault.
+- Audit sensitive actions per data classification.
+- Ensure metrics never contain tokens, raw user IDs, or PII as labels.
+- Check logs/traces and dashboards for retention, access control, and redaction.
+- Monitor request payloads and response sizes to prevent resource abuse.
+- Never beautify latency by rejecting valid traffic from a tenant group.
+- Maintain synthetic cross-tenant negative tests and dedicated incident policies for data exposure.
 
-### 33.2. Tính công bằng với consumer tải lớn và tải nhỏ
+### 33.2. Fairness Across High-Volume and Low-Volume Consumers
 
-Một SLI gộp theo volume có thể bị nhóm consumer lớn chi phối. Nếu hợp đồng công bố mức dịch vụ theo tenant class hoặc region, phải kiểm riêng các cohort này. Không nên “tối ưu SLO” bằng cách phục vụ tenant lớn tốt và bỏ mặc nhóm ít lưu lượng.
+A volume-weighted SLI can be dominated by large consumers. If contracts promise service levels by tenant class or region, inspect those cohorts separately. Never "optimize SLOs" by serving big tenants well while neglecting low-volume cohorts.
 
-### 33.3. Quyền dữ liệu của bên tiêu thụ telemetry
+### 33.3. Consumer Data Rights in Telemetry
 
-Client SDK có thể thu thời gian request, status, môi trường và phiên bản, nhưng không được tự thu token, customer names hay chi tiết giao dịch ngoài mục đích/cơ sở được phép. Cần công bố chính sách dữ liệu/telemetry phù hợp khi SDK chia sẻ logs về producer.
+Client SDKs may collect request timing, status, environment, and version, yet must not collect tokens, customer names, or transaction details outside permitted purposes/bases. Publish appropriate data/telemetry policies when SDKs share logs back with producers.
 
-## 34. Tình huống tính SLI/SLO từ dữ liệu thật giả lập
+## 34. Scenario: Calculating SLI/SLO from Simulated Real Data
 
-Một API `GET /v1/warehouse-work-queue` được đo từ public gateway với target:
+A `GET /v1/warehouse-work-queue` API is measured from the public gateway with target:
 
-> Ít nhất **99,5% eligible requests** có response hợp đồng và hoàn tất trong **500 ms**, trên rolling 30 ngày.
+> At least **99.5% of eligible requests** receive a contract-valid response and finish within **500 ms**, over a rolling 30 days.
 
-Trong 30 ngày có **100.000 eligible requests**. Phân loại theo những nhóm **không trùng nhau**:
+Over 30 days there are **100,000 eligible requests**, partitioned into **mutually exclusive** groups:
 
-| Nhóm outcome | Số events | Chất lượng |
+| Outcome group | Events | Quality |
 |---|---:|---|
-| Đúng response, ≤ 500 ms | 99.180 | Good |
-| 5xx/timeout phía provider | 300 | Bad |
-| 429 không đúng quota cho requests hợp lệ | 100 | Bad |
-| 2xx đúng response nhưng > 500 ms | 400 | Bad |
-| 2xx nhanh nhưng body thiếu field bắt buộc | 20 | Bad |
-| **Tổng** | **100.000** |  |
+| Valid response, ≤ 500 ms | 99,180 | Good |
+| Provider-side 5xx/timeout | 300 | Bad |
+| Misapplied 429 on valid under-quota requests | 100 | Bad |
+| 2xx valid response yet > 500 ms | 400 | Bad |
+| Fast 2xx yet body missing required field | 20 | Bad |
+| **Total** | **100,000** |  |
 
-Ngoài ra, có 3.000 requests từ caller không hợp lệ bị trả `400`/`422` đúng contract; theo SLI definition đã phê duyệt, **chúng không thuộc denominator 100.000** và có metric riêng.
+Additionally, 3,000 requests from invalid callers received contract-valid `400`/`422`; under the approved SLI definition, **they are excluded from the 100,000 denominator** and tracked in a separate metric.
 
-### 34.1. Tính tỷ lệ
+### 34.1. Calculating the Ratio
 
 \[
 \mathrm{SLI}=\frac{99{,}180}{100{,}000}=99.18\%
 \]
 
-Target là 99,5%, vậy:
+Target is 99.5%, so:
 
 ```text
-Allowed bad = 100.000 × (1 - 0,995) = 500
+Allowed bad = 100,000 × (1 - 0.995) = 500
 Observed bad = 300 + 100 + 400 + 20 = 820
 Budget consumed = 820 / 500 = 164%
 Exceeded by = 320 bad requests
 ```
 
-**Kết luận: SLO không đạt**, dù có thể báo cáo server `2xx rate` cao hơn vì nó không tính các response 2xx chậm/thiếu field là lỗi trải nghiệm.
+**Conclusion: SLO missed**, even though server `2xx rate` reports higher because it ignores slow 2xx or missing-field responses as experience failures.
 
-### 34.2. Tại sao không cộng các lỗi nếu bị chồng lấp?
+### 34.2. Why Not Sum Errors When They Overlap?
 
-Trong ví dụ này, các hàng được tuyên bố **không trùng nhau**. Trong môi trường thực, một response 500 cũng có thể mất 3 giây. Nếu cộng “5xx count” và “slow count” mà không xác định ranh giới, cùng event bị đếm hai lần.
+In this example, rows were declared **mutually exclusive**. In real environments, a 500 response might also take 3 seconds. Adding "5xx count" and "slow count" without clear boundaries double-counts the same event.
 
-**Mỗi eligible event phải có một kết luận good/bad cho good-event ratio**; error categories có thể đa nhãn để chẩn đoán, nhưng tổng bad events phải là **hợp (union)** chứ không phải tổng các tập chồng nhau.
+**Each eligible event must receive a single good/bad verdict for good-event ratios**; error categories can be multi-labeled for diagnosis, yet total bad events must be a **union**, not a sum of overlapping sets.
 
-### 34.3. Bổ sung lát cắt
+### 34.3. Adding Slices
 
-Giả sử phần lớn 400 slow responses đến từ region B. SLI overall phát hiện không đạt, nhưng việc chia theo region giúp khoanh vùng và ngăn nhóm đông ở region A che sự cố của B. Không suy luận root cause chỉ từ slice; dùng traces và dependency metrics để kiểm chứng.
+Suppose most of the 400 slow responses came from Region B. Overall SLI catches the miss, while slicing by region isolates it and stops high volume in Region A from hiding B's outage. Do not infer root cause from a slice alone; verify with traces and dependency metrics.
 
-## 35. Viết contract tests cho SLI instrumentation
+## 35. Writing Contract Tests for SLI Instrumentation
 
-Một test harness có thể gửi traffic có kết quả biết trước và đối chiếu **SLO counter** với response thực. Đây là cách phát hiện những đường ghi metrics bỏ sót exception hoặc đếm nhiều lần.
+A test harness can send traffic with known outcomes and cross-check **SLO counters** against actual responses. This catches metric paths that drop exceptions or double-count.
 
-### 35.1. Một kịch bản test tất định
+### 35.1. A Deterministic Test Scenario
 
 ```text
 Given:
@@ -1287,9 +1285,9 @@ Given:
 
 Outcomes induced:
   6 correct responses under threshold
-  2 responses HTTP 200 but take 800 ms
+  2 responses HTTP 200 yet take 800 ms
   1 gateway 504 before origin handler runs
-  1 response HTTP 200 under threshold but missing required field
+  1 response HTTP 200 under threshold yet missing required field
 
 Expected:
   eligible SLI decisions = 10
@@ -1302,162 +1300,162 @@ Additionally:
   and do NOT appear in this valid-request SLI denominator.
 ```
 
-Test nên chạy với clock/fault injection phù hợp, không cố làm thật 800 ms bằng `sleep` dễ flaky. Dùng mốc thời gian do test harness điều khiển hoặc server test clock.
+Run tests with controlled clocks/fault injection rather than flaky `sleep` calls for 800 ms. Use test-harness-controlled timestamps or server test clocks.
 
-### 35.2. Kiểm metric ở đúng điểm đo
+### 35.2. Verifying Metrics at the Right Measurement Point
 
-1. Kiểm raw HTTP responses qua gateway.
-2. Kiểm counters `good`/`bad` tăng theo kỳ vọng, sau khi cho phép telemetry pipeline cập nhật.
-3. Kiểm API handler không ghi event trùng với gateway.
-4. Kiểm route labels cố định, không chứa ID/PII.
-5. Kiểm no-data/telemetry-error không bị ghi thành good.
-6. Kiểm khi deploy hai phiên bản labels/definitions nhất quán.
-7. Với job SLI, kiểm deadline expiry và terminal event đúng một lần theo cohort.
+1. Check raw HTTP responses through the gateway.
+2. Check `good`/`bad` counters increment as expected after letting the telemetry pipeline flush.
+3. Verify the API handler does not emit duplicate events alongside the gateway.
+4. Verify route labels stay fixed, with no IDs/PII.
+5. Verify no-data/telemetry-errors are never recorded as good.
+6. Verify label/definition consistency across two-version deployments.
+7. For job SLIs, verify deadline expiry and once-only terminal events per cohort.
 
-### 35.3. Client retries và high-cardinality
+### 35.3. Client Retries and High Cardinality
 
-Dùng cùng một `Idempotency-Key` gửi ba HTTP attempts: HTTP SLI có thể có ba outcomes nhưng **business intent SLI chỉ một**. Không dùng bản thân key làm metric label; test harness có thể dùng ID trong một ledger/trace có quyền để đối chiếu kết quả.
+Send three HTTP attempts using the same `Idempotency-Key`: HTTP SLIs can record three outcomes while **business intent SLIs record one**. Never make the key itself a metric label; the test harness can use IDs inside an authorized ledger/trace to verify results.
 
-## 36. Ma trận kiểm thử chất lượng SLI/SLO
+## 36. SLI/SLO Quality Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| 200 body đúng nhưng chậm | Bad cho SLO good-and-fast |
-| 200 body sai schema | Không coi chỉ status 200 là good |
-| 200 với dữ liệu tenant khác | Security incident dù response nhanh |
-| 202 job sau đó FAILED | Acceptance và completion phân biệt |
-| 202 job kẹt quá deadline | Bad sau deadline; không mất khỏi denominator |
-| GET operation 200 RUNNING | Good cho status lookup, chưa good job completion |
-| HTTP 304 với quyền hợp lệ | Đúng conditional response, được phân loại theo contract |
-| 304 dù caller mất quyền | Lỗi authorization/contract |
-| 400 input sai hợp lệ | Không gán provider failure nếu excluded theo định nghĩa |
-| 403 do authz service outage | Được đánh giá như provider-caused failure |
-| 404 với missing resource | Good/bad theo lookup scenario |
-| 429 vượt quota hợp đồng | Policy outcome; metrics riêng |
-| 429 do gateway overload dưới quota | Bad nếu request eligible |
-| 499 do client chủ động hủy | Phân loại theo cancellation policy, không bỏ mọi 499 |
-| Gateway 502/503/504 | SLI thấy lỗi dù handler không nhận |
-| Client mất mạng trước gateway | Client/synthetic SLI thấy, gateway SLI không đo |
-| Một intent retry 5 lần | HTTP attempts và business intent đếm khác |
-| Same key retry tạo 2 resources | Correctness failure dù response 2xx |
-| Partial JSON thiếu phần bắt buộc | Bad theo task semantics |
-| Read model dữ liệu trễ | Freshness SLI có oracle/mốc thời gian |
-| Histogram không có bucket tại 500 ms | Không tuyên bố có thể đo chính xác threshold |
-| Gộp p95 của hai pods bằng trung bình | Phát hiện cách tổng hợp sai |
-| Telemetry collector tắt | No data warning, không hiện đạt 100% |
-| Chỉ lưu sampled error traces | Không dùng chúng làm denominator đại diện |
-| Region B lỗi nặng nhưng A tốt | Dashboard slice/guardrail phát hiện |
-| Một ngày không có traffic | Synthetic probe/coverage xử lý |
-| Tải file hoàn tất chậm | SLI chọn last byte/usable outcome theo task |
-| Quyền tenant thay đổi giữa GET và retry | Không làm lộ dữ liệu từ ledger/cache |
-| Rolling vs calendar 30-day window | Định nghĩa được version và kiểm toán |
-| Unknown error code/server version | Outcome classification không tự coi good |
-| Canary làm 429 tăng trên khách hợp lệ | Guardrail/rollout policy phát hiện |
-| SLI event bị emit hai lần | Tổng eligible count không nhân đôi |
+| 200 right body yet slow | Bad for good-and-fast SLO |
+| 200 wrong-schema body | Status 200 alone not treated as good |
+| 200 with another tenant's data | Security incident despite fast response |
+| 202 job later FAILS | Acceptance and completion separated |
+| 202 job stuck past deadline | Bad after deadline; not lost from denominator |
+| GET operation 200 RUNNING | Good for status lookup, not yet good job completion |
+| HTTP 304 with valid permissions | Valid conditional response, classified per contract |
+| 304 after caller lost permissions | Authorization/contract failure |
+| Valid 400 invalid input | Not attributed as provider failure if excluded by definition |
+| 403 from authz service outage | Scored as provider-caused failure |
+| 404 on missing resource | Good/bad per lookup scenario |
+| 429 exceeding contract quota | Policy outcome; separate metrics |
+| 429 from gateway overload under quota | Bad if eligible request |
+| 499 from client cancellation | Classified per cancellation policy, not dropping all 499s |
+| Gateway 502/503/504 | SLI catches fault even if handler missed it |
+| Client loses network before gateway | Client/synthetic SLI catches it; gateway SLI does not measure it |
+| One intent retried 5 times | HTTP attempts and business intents counted separately |
+| Same-key retry creates 2 resources | Correctness failure despite 2xx responses |
+| Partial JSON missing required part | Bad per task semantics |
+| Stale read-model data | Freshness SLI has oracle/timestamp |
+| Histogram lacks bucket at 500 ms | Cannot claim accurate measurement at threshold |
+| Averaging two pods' p95s | Detects wrong aggregation method |
+| Telemetry collector off | No-data warning, never shows 100% |
+| Storing only sampled error traces | Not used as representative denominator |
+| Region B failing badly while A fine | Dashboard slice/guardrails detect it |
+| One day with zero traffic | Handled via synthetic probes/coverage |
+| Slow file download completion | SLI picks last byte/usable outcome per task |
+| Tenant permissions change between GET and retry | No data leaked from ledger/cache |
+| Rolling vs. calendar 30-day window | Definition versioned and auditable |
+| Unknown error code/server version | Outcome classification does not default to good |
+| Canary increases 429s on valid customers | Guardrail/rollout policy catches it |
+| SLI event emitted twice | Total eligible count not doubled |
 
-## 37. Bài tập tình huống: “API xanh” nhưng đối tác liên tục khiếu nại
+## 37. Case Exercise: "Green API" Yet Partners Keep Complaining
 
-Một đội vận hành một nền tảng tích hợp đặt hàng:
+A team operates an order-integration platform:
 
-- Server dashboard báo `99,99% HTTP 2xx` và `p95=80ms`.
-- Gateway trả 504 cho một số requests không đi đến handler.
-- `POST /orders` trả `202` nhanh, nhưng 3% jobs thất bại sau 15 phút.
-- SDK tự retry tạo khóa idempotency mới, gây một số đơn trùng.
-- Gateway trả 429 khi vượt quota, nhưng cũng trả 429 khi backend quá tải dưới quota.
-- Một số GET orders trả `200` chứa list trễ 10 phút; UI cần độ mới ≤ 30 giây.
-- RUM chỉ báo cáo requests đã thành công.
-- Traces dùng tail-based sampling giữ chủ yếu những request lỗi.
-- Nhóm Asia có 100.000 requests/ngày, nhóm Europe chỉ 200 requests/ngày và đang lỗi 50%.
-- Metrics chỉ thu từ application handler, không từ CDN/gateway.
-- On-call có alert CPU cao nhưng không có alert theo trải nghiệm người dùng.
-- Team muốn công bố “SLO = 99,99%” chỉ dựa vào con số 2xx nội bộ.
+- Server dashboard shows `99.99% HTTP 2xx` and `p95=80ms`.
+- Gateway returns 504 on some requests that never reach the handler.
+- `POST /orders` returns `202` fast, yet 3% of jobs fail 15 minutes later.
+- SDK auto-retries with a new idempotency key, creating occasional duplicate orders.
+- Gateway returns 429 on quota breaches, yet also returns 429 when backend overloads below quota.
+- Some GET orders return `200` with lists 10 minutes stale; UI needs freshness ≤ 30 seconds.
+- RUM reports only successful requests.
+- Traces use tail-based sampling retaining mostly failed requests.
+- Asia group sends 100,000 requests/day; Europe sends only 200 requests/day and is failing 50%.
+- Metrics come only from application handlers, not CDN/gateway.
+- On-call has high-CPU alerts yet no user-experience alerts.
+- The team wants to publish "SLO = 99.99%" based solely on internal 2xx numbers.
 
-### Câu hỏi thực hành
+### Practice Questions
 
-1. Chọn ba **consumer journeys** cần đo riêng, mỗi journey có tiêu chí success cụ thể.
-2. Định nghĩa eligible/good/bad cho `POST /orders` theo HTTP acceptance và theo job completion.
-3. Vì sao một `202` không thể được đếm là tạo đơn thành công cuối cùng?
-4. Vì sao `p95=80ms` của handler không đại diện trải nghiệm client?
-5. Hai loại `429` cần được phân loại khác nhau dựa trên điều gì?
-6. Chọn SLI đúng cho độ mới dữ liệu; mốc nào phải được quan sát?
-7. Làm sao tránh đếm một business intent thành năm tasks vì retry?
-8. Với nhóm Europe chỉ 200 requests/ngày, làm sao vừa có tín hiệu đáng tin vừa tránh overall traffic che lỗi?
-9. Những vấn đề gì xảy ra khi dùng tail-based traces hoặc RUM chỉ từ success làm denominator?
-10. Đề xuất các gateway/worker/consumer metrics cần thiết.
-11. Thiết kế một SLO 30 ngày và một fast-burn alert có hành động cụ thể.
-12. Viết tám test cases chứng minh telemetry đúng khi gateway 504, 202→FAILED, 429, retry, stale read và collector outage.
-13. Nếu consumer timeout nhưng server đã commit, correctness SLI nên đối soát thế nào?
-14. Khi nào sự cố không vi phạm SLO tổng nhưng vẫn phải mở incident nghiêm trọng?
+1. Pick three **consumer journeys** to measure separately, each with explicit success criteria.
+2. Define eligible/good/bad for `POST /orders` for HTTP acceptance and for job completion.
+3. Why cannot a `202` count as final successful order creation?
+4. Why does handler `p95=80ms` fail to represent client experience?
+5. On what basis should the two kinds of `429` be classified differently?
+6. Pick the right SLI for data freshness; which timestamps must be observed?
+7. How do you avoid counting one business intent as five tasks due to retries?
+8. With Europe at only 200 requests/day, how do you get reliable signals while preventing overall traffic from masking its failures?
+9. What issues arise from using tail-sampled traces or success-only RUM as denominators?
+10. Propose the necessary gateway/worker/consumer metrics.
+11. Design a 30-day SLO and an actionable fast-burn alert.
+12. Write eight test cases proving telemetry accuracy on gateway 504, 202→FAILED, 429, retries, stale reads, and collector outages.
+13. If a consumer times out while the server committed, how should correctness SLIs reconcile?
+14. When must a severe incident be opened even without breaching the overall SLO?
 
-### Gợi ý giải quyết
+### Suggested Solutions
 
-- **(1)** Ví dụ list orders, create order intent, export/async completion; mỗi task có ngưỡng và oracle riêng.
-- **(2)** Acceptance là có operation ID bền vững; completion là đơn được commit một lần trước deadline và có thể tra lại.
-- **(3)** 202 chỉ nói tiếp nhận; cần job ledger/terminal outcome.
-- **(4)** Handler không đo edge, mạng, retry, parsing, worker và polling.
-- **(5)** Policy quota đã công bố và request hợp lệ trong mức được hỗ trợ; không phân loại chỉ theo status.
-- **(6)** Mốc cập nhật authoritative và data watermark/asOf, với scope partition cần đo.
-- **(7)** Dùng trusted intent ID/idempotency scope cho job SLI, đo attempts riêng.
-- **(8)** Per-region slice, synthetic journeys, minimum sample awareness và incident guardrails.
-- **(9)** Sampling có bias, không đại diện mọi requests và có thể thiếu hoàn toàn thất bại.
-- **(10)** Edge counters/histograms, job terminal outcome/age, retries, gateway 5xx, freshness, authz, telemetry health.
-- **(11)** Target/chủ sở hữu/cửa sổ/eligibility và alert theo burn rate; có runbook.
-- **(12)** Test HTTP status/body, outcome classification, denominator và job decisions có thể tái hiện.
-- **(13)** Dùng business ledger/correlation ID xác nhận một intent, không đếm POST timeout là business failure tuyệt đối.
-- **(14)** Data exposure, double charge hoặc sai tiền cần xử lý nghiêm trọng ngoài tỷ lệ overall.
+- **(1)** E.g., list orders, create order intent, export/async completion; each task has its own threshold and oracle.
+- **(2)** Acceptance means a durable operation ID returned; completion means the order committed once before deadline and is queryable.
+- **(3)** 202 means intake only; a job ledger/terminal outcome is needed.
+- **(4)** Handler excludes edge, network, retries, parsing, workers, and polling.
+- **(5)** Published quota policy and valid requests within supported limits; never classify by status alone.
+- **(6)** Authoritative update timestamp and data watermark/`asOf`, scoped to partitions measured.
+- **(7)** Use trusted intent ID/idempotency scope for job SLIs, tracking attempts separately.
+- **(8)** Per-region slices, synthetic journeys, minimum-sample awareness, and incident guardrails.
+- **(9)** Sampling bias makes them unrepresentative of all traffic and may omit failures completely.
+- **(10)** Edge counters/histograms, job terminal outcomes/age, retries, gateway 5xx, freshness, authz, telemetry health.
+- **(11)** Target/owner/window/eligibility and burn-rate alerts with runbooks.
+- **(12)** Reproducible tests for HTTP status/body, outcome classification, denominators, and job verdicts.
+- **(13)** Use business ledger/correlation IDs to confirm one intent, not counting POST timeouts as definitive business failures.
+- **(14)** Data exposure, double charges, or wrong amounts demand severe handling outside overall percentages.
 
-**Bài tập mở rộng:** Với dữ liệu của mục 34, tính lại SLI khi 400 requests chậm trở nên nhanh nhưng 20 response sai schema vẫn còn. Xác định phần budget được “khôi phục” trong cửa sổ đo theo phép đếm mới, và giải thích vì sao **cải thiện latency không chữa lỗi correctness hoặc bảo mật**.
+**Extension exercise:** Using Section 34's data, recalculate the SLI if the 400 slow requests become fast while the 20 wrong-schema responses remain. Determine how much budget is "recovered" in the window under the new counts, and explain why **improving latency does not fix correctness or security bugs**.
 
-## 38. Checklist trước khi công bố SLO cho một API
+## 38. Checklist Before Publishing an API SLO
 
-- [ ] Có danh sách consumer journeys và tác vụ thực sự cần hỗ trợ.
-- [ ] Đã định nghĩa SLI, SLO, SLA và error budget không lẫn nhau.
-- [ ] Mỗi SLO có owner, window, boundary, unit, target và version định nghĩa.
-- [ ] Eligible events được giải thích rõ; không thay denominator sau incident để làm số đẹp.
-- [ ] Good event yêu cầu **outcome đúng và trong deadline** nếu đó là kỳ vọng của consumer.
-- [ ] Phân biệt HTTP attempts, business intents và async jobs.
-- [ ] 202 acceptance không được đếm thay terminal completion.
-- [ ] Job SLI xử lý đúng deadline, cohort, pending và jobs kẹt.
-- [ ] 4xx, 429, 404, 304, 499/cancel được phân loại theo bối cảnh hợp đồng.
-- [ ] Gateway errors được quan sát, không chỉ application handler.
-- [ ] Có SLI client/synthetic bổ sung khi network/offline làm edge không thấy sự cố.
-- [ ] Latency ranh giới đo rõ: handler, edge, last byte hoặc usable result.
-- [ ] Histogram buckets đáp ứng threshold, không trung bình p95 giữa các pods.
-- [ ] Correctness/freshness/completeness có oracle hoặc guardrail thật, không giả định từ 2xx.
-- [ ] Các sự cố privacy/integrity có incident policy độc lập với error budget.
-- [ ] Error budget được tính theo event-based hoặc time-based đúng định nghĩa.
-- [ ] Fast/slow burn alerts có windows và ngưỡng phù hợp traffic.
-- [ ] No traffic, low traffic và telemetry outage có trạng thái riêng.
-- [ ] SLI metrics ghi good/bad đúng một lần với labels hữu hạn.
-- [ ] Logs/traces không chứa credentials/PII và có phân quyền/retention.
-- [ ] Tail-sampled traces không bị dùng như thống kê đại diện toàn traffic.
-- [ ] Có segmentation theo journey, region và consumer class để tránh che nhóm nhỏ.
-- [ ] Synthetic tests chạy trong sandbox/test tenants và không gây side effects thật.
-- [ ] Có contract tests xác minh numerator/denominator với outcomes biết trước.
-- [ ] Release canary dùng short-window guardrails kết hợp rolling-window budget.
-- [ ] Mỗi alert dẫn tới dashboard, owner, runbook, escalation và hành động giảm tác động.
-- [ ] Sau incident có phân tích ngữ nghĩa lỗi, test hồi quy và kiểm tra phép đo.
-- [ ] Các ngưỡng đưa ra có bằng chứng phù hợp nhu cầu và tải, không sao chép mù từ ví dụ.
+- [ ] Inventory of consumer journeys and tasks actually needing support.
+- [ ] Defined SLI, SLO, SLA, and error budget without conflating them.
+- [ ] Each SLO has an owner, window, boundary, unit, target, and definition version.
+- [ ] Eligible events clearly explained; denominators are never altered post-incident to look pretty.
+- [ ] Good events require **accurate outcome within deadline** when consumers expect both.
+- [ ] Separated HTTP attempts, business intents, and async jobs.
+- [ ] 202 acceptance is never counted in place of terminal completion.
+- [ ] Job SLIs properly handle deadlines, cohorts, pending work, and stuck jobs.
+- [ ] 4xx, 429, 404, 304, 499/cancellations classified in contract context.
+- [ ] Gateway errors observed, not just application handlers.
+- [ ] Client/synthetic SLIs supplement where network/offline drops prevent edges from seeing faults.
+- [ ] Latency boundaries explicit: handler, edge, last byte, or usable result.
+- [ ] Histogram buckets match thresholds; pod p95s are never averaged.
+- [ ] Correctness/freshness/completeness have real oracles or guardrails, never assumed from 2xx.
+- [ ] Privacy/integrity incidents follow incident policies independent of error budgets.
+- [ ] Error budgets calculated as event-based or time-based per exact definition.
+- [ ] Fast/slow burn alerts have windows and thresholds suited to traffic.
+- [ ] Zero traffic, low traffic, and telemetry outages have explicit states.
+- [ ] SLI metrics record good/bad exactly once with finite labels.
+- [ ] Logs/traces exclude credentials/PII and enforce access controls/retention.
+- [ ] Tail-sampled traces are never used as traffic-wide statistics.
+- [ ] Segmentation by journey, region, and consumer class prevents masking small groups.
+- [ ] Synthetic tests run in sandboxes/test tenants with zero real side effects.
+- [ ] Contract tests verify numerators/denominators against known outcomes.
+- [ ] Release canaries pair short-window guardrails with rolling-window budgets.
+- [ ] Every alert links to dashboards, owner, runbook, escalation, and mitigation actions.
+- [ ] Post-incident reviews cover error semantics, regression tests, and measurement checks.
+- [ ] Thresholds are backed by actual needs and load evidence, never copied blindly from examples.
 
-## 39. Ghi nhớ
+## 39. Key Takeaways
 
-**SLI và SLO phản ánh trải nghiệm của bên tiêu thụ khi chúng được định nghĩa từ tác vụ, chứ không chỉ từ server metrics.** HTTP `200` không chứng minh dữ liệu đúng, `202` không chứng minh tác vụ đã hoàn tất và một p95 nhanh trong handler không đo hết gateway, retry, mạng, polling hoặc downstream. Vì vậy, hãy bắt đầu với câu hỏi: **consumer nhận được kết quả gì, có đúng không và trong bao lâu?**
+**SLIs and SLOs reflect consumer experience only when defined around consumer tasks, rather than server metrics alone.** HTTP `200` does not prove data is right, `202` does not prove a task finished, and a fast handler p95 misses gateways, retries, networks, polling, and downstreams. Start with the question: **what result does the consumer receive, is it right, and how fast?**
 
-**Một SLI có nghĩa phải ghi rõ đơn vị sự kiện, eligibility, tiêu chí good và phạm vi đo.** Phân biệt request attempts với intents/jobs; không loại tất cả `4xx` và `429` vô điều kiện, không coi 0 traffic là 100% availability, không tự lấy sampled traces hoặc RUM chỉ ghi success làm denominator. Với dữ liệu async, cần cohort, deadline và quyết định outcome duy nhất. Với correctness và freshness, cần nguồn kiểm chứng đáng tin ngoài status code.
+**A meaningful SLI explicitly defines event unit, eligibility, good criteria, and measurement scope.** Separate request attempts from intents/jobs; do not exclude all `4xx` and `429` unconditionally, do not treat 0 traffic as 100% availability, and never use sampled traces or success-only RUM as denominators. For async data, use cohorts, deadlines, and single verdicts. For correctness and freshness, use trustworthy verification beyond status codes.
 
-**SLO chỉ hữu ích khi dẫn tới hành động vận hành.** Dùng error budget và burn rate để phát hiện tốc độ mất độ tin cậy, đặt alerts gần trải nghiệm người dùng, bảo vệ các nhóm consumer nhỏ và tích hợp với canary, rollback và runbook. Đồng thời bảo vệ dữ liệu nhạy cảm trong metrics/logs/traces; một security/integrity incident không thể được “bù” bằng những requests 2xx nhanh.
+**SLOs help only when tied to operational action.** Use error budgets and burn rates to detect reliability loss speed, alert close to user experience, protect small consumer cohorts, and integrate with canaries, rollbacks, and runbooks. Simultaneously safeguard sensitive data in metrics/logs/traces; a security or integrity incident can never be "offset" by fast 2xx requests.
 
-Trong module `INTEGRATION_API_FUNDAMENTALS`, xây SLI/SLO đúng giúp biến lời hứa của **hợp đồng tích hợp HTTP và dữ liệu** thành kỳ vọng có thể đo, kiểm thử, quan sát và cải thiện — kể cả khi có retry, partial data, background jobs và các lỗi không xuất hiện trong dashboard application server.
+In the `INTEGRATION_API_FUNDAMENTALS` module, sound SLIs/SLOs turn promises of the **HTTP and data integration contract** into expectations that can be measured, tested, observed, and improved—even across retries, partial data, background jobs, and failures invisible on application server dashboards.
 
-**Tài liệu tham khảo để học thêm:**
+**Further reading references:**
 
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): chọn SLI, SLO, error budgets theo mục tiêu người dùng.
-- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): thực hành xác định sự kiện tốt, ngưỡng và cửa sổ đo.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): burn-rate alerts và multi-window concepts.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): gắn thuộc tính ổn định cho HTTP, RPC và các lớp observability.
-- [Prometheus — Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `histogram_quantile` và xử lý counters/histograms.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): tương quan distributed traces qua `traceparent` và `tracestate`.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa HTTP status, response và conditional requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache freshness, stale behavior và validators.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): lỗi HTTP có cấu trúc giúp phân loại outcome theo hợp đồng.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả operation, request, response, status, schema và error contract.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): choosing SLIs, SLOs, and error budgets around user goals.
+- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): practical guidance on good events, thresholds, and windows.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): burn-rate alerts and multi-window concepts.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): consistent attributes across HTTP, RPC, and observability layers.
+- [Prometheus — Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `histogram_quantile`, and handling counters/histograms.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): correlating distributed traces via `traceparent` and `tracestate`.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status meanings, responses, and conditional requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache freshness, stale behavior, and validators.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured HTTP errors aiding contract-based outcome classification.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing operations, requests, responses, statuses, schemas, and error contracts.

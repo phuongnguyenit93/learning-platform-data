@@ -1,24 +1,24 @@
-# Tránh cuộc đua khi cập nhật bộ tích lũy dùng chung
+# Avoiding Races When Updating Shared Accumulators
 
-> **Chương:** Đồng thời và song song  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Concurrency and Parallelism  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation combined with Java Collections and the Stream API; distinguish batch, streaming, and distributed processing while resolving state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **race condition**, **data race** và **lost update** khi nhiều worker cập nhật cùng một accumulator.
-2. Phân biệt **atomicity, visibility, happens-before, tính xác định và idempotency**; hiểu vì sao `volatile` không biến `count++` thành một phép tăng nguyên tử.
-3. Nhận diện nguy cơ của `HashMap`, `ArrayList`, mutable holder và lambda có side effect khi dùng `parallelStream`.
-4. So sánh **worker-local state rồi merge**, **parallel collector**, **ConcurrentHashMap.merge/compute**, **synchronized/Lock** và **AtomicLong/LongAdder**.
-5. Viết ví dụ **Java 17** chứng minh một lost update có kiểm soát và tính đúng một báo cáo từ ba chiến lược an toàn.
-6. Xác định ranh giới nguyên tử cho **count+sum**, **dedup+aggregate**, **UPDATE chuyển nhóm** và **checkpoint+sink**.
-7. Phân tích **hot key, contention, phân hoạch, bộ nhớ, backpressure và replay** trong batch, streaming và xử lý phân tán.
-8. Kiểm thử việc tăng số worker/đổi chunk size, kiểm tra bất biến và đối soát kết quả theo khóa.
+1. Explain **race conditions**, **data races**, and **lost updates** when multiple workers update the same accumulator.
+2. Distinguish **atomicity, visibility, happens-before, determinism, and idempotency**; understand why `volatile` does not make `count++` an atomic increment.
+3. Identify hazards of `HashMap`, `ArrayList`, mutable holders, and side-effecting lambdas when using `parallelStream`.
+4. Compare **worker-local state then merge**, **parallel collectors**, **`ConcurrentHashMap.merge/compute`**, **`synchronized/Lock`**, and **`AtomicLong/LongAdder`**.
+5. Write a **Java 17** example demonstrating a controlled lost update and computing an accurate report via three safe strategies.
+6. Define atomic boundaries for **count+sum**, **dedup+aggregate**, **group-changing UPDATEs**, and **checkpoint+sink**.
+7. Analyze **hot keys, contention, partitioning, memory, backpressure, and replays** across batch, streaming, and distributed processing.
+8. Test scaling worker counts / changing chunk sizes, verify invariants, and reconcile results by key.
 
-## 2. Bài toán: song song hóa tổng tiền đã thu
+## 2. Problem: Parallelizing Captured Revenue Totals
 
-Pipeline nhận các sự kiện `CAPTURED` đã được validate, cùng đơn vị **VND**, mỗi `eventId` tương ứng **một giao dịch phân biệt**. Cần tính số giao dịch và tổng tiền theo `accountId`.
+The pipeline receives validated `CAPTURED` events in the same currency unit **VND**, where each `eventId` represents **one distinct transaction**. We need transaction counts and total amounts by `accountId`.
 
 | eventId | accountId | amountVnd |
 | --- | --- | ---: |
@@ -31,65 +31,65 @@ Pipeline nhận các sự kiện `CAPTURED` đã được validate, cùng đơn 
 | E07 | A | 20000 |
 | E08 | B | 5000 |
 
-Kết quả **đúng** của cùng tập dữ liệu:
+**Correct** result for this dataset:
 
-| Tài khoản | count | totalVnd |
+| Account | count | totalVnd |
 | --- | ---: | ---: |
 | A | 4 | 200000 |
 | B | 4 | 125000 |
-| **Tổng** | **8** | **325000** |
+| **Total** | **8** | **325000** |
 
-Dùng một vòng lặp tuần tự, ta có thể cập nhật từng tổng theo khóa. Nhưng khi tăng từ một thread lên nhiều thread và cho chúng **cùng sửa một `HashMap<String,MutableSummary>`**, kết quả có thể thiếu tiền dù mọi event đã được đọc đủ và chương trình không ném exception.
+In a sequential loop, we can update each keyed total directly. However, when scaling from one thread to many and letting them **all mutate a shared `HashMap<String,MutableSummary>`**, the result can come up short on money even though every event was read and no exception was thrown.
 
-**Bất biến nghiệp vụ:** tăng số luồng, đổi thứ tự xử lý hoặc chia input thành các chunk khác nhau **không được thay đổi count/sum**, khi input, hợp đồng, trạng thái khởi đầu và phiên bản quy tắc giống nhau.
+**Business invariant:** increasing thread count, reordering processing, or splitting input into different chunks **must not change count/sum**, given the same input, contract, initial state, and rule version.
 
-Lưu ý: ví dụ tập trung vào race khi aggregate **sau validation/dedup**. Trong nguồn có giao nhận at-least-once, phải thêm cơ chế dedup/replay riêng; dùng concurrent map không tự chống cộng lại một sự kiện bị gửi hai lần.
+Note: this example focuses on accumulator races **after validation/dedup**. With at-least-once source delivery, add dedicated dedup/replay protection; using a concurrent map does not prevent adding a twice-delivered event twice.
 
-## 3. Lost update: một dòng Java không đồng nghĩa một thao tác nguyên tử
+## 3. Lost Update: One Line of Java Is Not One Atomic Operation
 
-### 3.1. Hai luồng cùng đọc rồi ghi đè
+### 3.1. Two threads reading and overwriting each other
 
-Giả sử tổng hiện tại của A là 100000 VND. Hai worker nhận thêm:
+Suppose A's current total is 100000 VND. Two workers receive more events:
 
 - Worker 1: +50000 VND.
 - Worker 2: +30000 VND.
 
-Mã dễ viết:
+Easy-to-write code:
 
 ~~~java
 totalVnd += amountVnd;
 ~~~
 
-Nhưng thực chất nó gồm các bước **đọc giá trị cũ, cộng và ghi giá trị mới**. Một lịch xen kẽ có thể là:
+In reality, this comprises **read old value, add, and write new value**. One possible interleaving:
 
-| Bước | Worker 1 | Worker 2 | Giá trị chung |
+| Step | Worker 1 | Worker 2 | Shared value |
 | ---: | --- | --- | ---: |
-| 1 | Đọc 100000 | | 100000 |
-| 2 | | Đọc 100000 | 100000 |
-| 3 | Tính 150000 | | 100000 |
-| 4 | | Tính 130000 | 100000 |
-| 5 | Ghi 150000 | | 150000 |
-| 6 | | Ghi 130000 | **130000** |
+| 1 | Read 100000 | | 100000 |
+| 2 | | Read 100000 | 100000 |
+| 3 | Compute 150000 | | 100000 |
+| 4 | | Compute 130000 | 100000 |
+| 5 | Write 150000 | | 150000 |
+| 6 | | Write 130000 | **130000** |
 
-Tổng đúng là **180000**, nhưng kết quả còn **130000**. Nếu hai lần ghi xảy ra theo thứ tự ngược lại, kết quả có thể là 150000. Đây là **lost update**, không phải lỗi làm tròn hay thiếu dữ liệu nguồn.
+The true total is **180000**, yet **130000** remains. If the writes occur in the reverse order, the result is 150000. This is a **lost update**, not a rounding bug or missing source data.
 
-`count++`, `sum += x` và chuỗi `map.get(key)` → tính mới → `map.put(key,newValue)` cũng có cùng vấn đề khi nhiều thread cùng thao tác trên một state không được đồng bộ đúng phạm vi.
+`count++`, `sum += x`, and `map.get(key)` → compute → `map.put(key,newValue)` all suffer from the same issue when multiple threads touch state without synchronization at the right scope.
 
-### 3.2. Race condition và data race
+### 3.2. Race condition vs. data race
 
-- **Race condition:** tính đúng phụ thuộc vào timing/thứ tự xen kẽ của các hành động cạnh tranh; có thể xảy ra trong bộ nhớ JVM, transaction database hoặc workflow phân tán.
-- **Data race:** các luồng truy cập xung đột tới cùng một vùng bộ nhớ, ít nhất một truy cập ghi, mà không có quan hệ đồng bộ/happens-before phù hợp theo Java Memory Model.
-- **Lost update:** một biểu hiện cụ thể, khi một ghi đè mất hiệu ứng của ghi khác.
-- **Check-then-act race:** hai luồng cùng thấy một điều kiện còn đúng rồi cùng hành động, ví dụ cùng kiểm tra một eventId chưa được xử lý.
+- **Race condition:** correctness depends on the timing/interleaving order of competing actions; can occur in JVM heap, database transactions, or distributed workflows.
+- **Data race:** threads make conflicting accesses to the same memory location, at least one being a write, without an appropriate synchronization/happens-before relationship in the Java Memory Model.
+- **Lost update:** a specific manifestation where one write overwrites another's effect.
+- **Check-then-act race:** two threads both see a condition still hold and both act—for example, both checking that an `eventId` has not been processed yet.
 
-Ngay cả nếu mỗi phép đọc/ghi riêng lẻ có vẻ “nhanh”, một nghiệp vụ gồm **nhiều thao tác** vẫn có thể không nguyên tử.
+Even if each individual read or write seems "fast," a business operation composed of **multiple operations** can still be non-atomic.
 
-### 3.3. HashMap chung và đối tượng mutable cùng gặp rủi ro
+### 3.3. Shared HashMap and mutable value objects share the risk
 
-Phản ví dụ:
+Counterexample:
 
 ~~~java
-// Giả sử totals và payments đã được khai báo.
+// Assumes totals and payments are already declared.
 Map<String, Long> totals = new HashMap<>();
 
 payments.parallelStream().forEach(payment -> {
@@ -103,129 +103,129 @@ payments.parallelStream().forEach(payment -> {
 });
 ~~~
 
-Có hai vấn đề:
+Two problems exist:
 
-1. `HashMap` thông thường **không thread-safe cho việc sửa đồng thời**.
-2. Chuỗi `get–add–put` **không nguyên tử**, nên có thể mất cập nhật cả khi việc đọc và ghi đơn lẻ được bọc đồng bộ một cách chưa đủ.
+1. A plain `HashMap` is **not thread-safe for concurrent modifications**.
+2. The `get–add–put` sequence is **not atomic**, so updates can still be lost even if individual reads and writes were insufficiently wrapped in synchronization.
 
-Không cần có `ConcurrentModificationException` mới chứng minh sai: lỗi có thể chỉ thể hiện qua **số tiền đầu ra không đúng**. Iterator fail-fast không phải cơ chế bảo đảm thread safety.
+A `ConcurrentModificationException` is not required to prove it wrong: failure may show up solely as **wrong output amounts**. Fail-fast iterators are not a thread-safety guarantee.
 
-Nếu map chứa `MutableSummary` với `count` và `sum` có thể thay đổi, ngay cả việc đổi map thành `ConcurrentHashMap` **chưa bảo vệ những trường mutable bên trong value** khi các luồng cùng nhận về một object rồi sửa nó.
+If the map holds a `MutableSummary` with mutable `count` and `sum` fields, even replacing the map with `ConcurrentHashMap` **does not protect the mutable fields inside the value** when threads retrieve the same object and mutate it concurrently.
 
-## 4. Atomicity, visibility, ordering và idempotency
+## 4. Atomicity, Visibility, Ordering, and Idempotency
 
-### 4.1. Atomicity: một thao tác không bị chen vào giữa
+### 4.1. Atomicity: an operation cannot be interleaved mid-way
 
-**Atomicity** phải được hiểu theo **phạm vi**:
+**Atomicity** must be understood by **scope**:
 
-- `AtomicLong.incrementAndGet()` nguyên tử với **một biến đếm**.
-- `ConcurrentHashMap.merge(key,value,fn)` nguyên tử ở phạm vi **cập nhật một key** theo hợp đồng của map.
-- Một đoạn `synchronized` nguyên tử với các luồng **cùng tuân thủ lock/monitor đó**.
-- Hai phép merge cho **hai key** khác nhau không mặc nhiên tạo một transaction chung.
-- Đánh dấu event đã xử lý trong set rồi cập nhật tổng ở map khác cũng không tự nguyên tử.
+- `AtomicLong.incrementAndGet()` is atomic for **one counter variable**.
+- `ConcurrentHashMap.merge(key,value,fn)` is atomic at the scope of **updating one key** per the map's contract.
+- A `synchronized` block is atomic across threads **contending on the same lock/monitor**.
+- Two merges on **two different keys** do not automatically form a joint transaction.
+- Marking an event processed in a set and then updating a total in another map is not automatically atomic either.
 
-Ví dụ:
+Example:
 
 ~~~java
 count.incrementAndGet();
 sum.addAndGet(amount);
 ~~~
 
-Đây là hai thao tác riêng. Một thread khác có thể đọc `count` mới và `sum` cũ. Để xuất một snapshot nhất quán của cặp **(count,sum)**, cần một state object có phiên bản và cập nhật/đọc nguyên tử phù hợp, lock hoặc commit/snapshot protocol.
+These are two separate operations. Another thread can read the new `count` paired with the old `sum`. To expose a consistent snapshot of the **(count,sum)** pair, use a versioned state object with atomic replacement/reads, a lock, or a commit/snapshot protocol.
 
-### 4.2. `volatile` giải quyết visibility, không giải quyết read-modify-write
+### 4.2. `volatile` solves visibility, not read-modify-write
 
 ~~~java
 final class WrongFix {
     private volatile long totalVnd;
 
     void add(long amount) {
-        totalVnd += amount; // VẪN có thể lost update
+        totalVnd += amount; // STILL vulnerable to lost updates
     }
 }
 ~~~
 
-`volatile` giúp quy định visibility/ordering của các lần đọc/ghi trường đó, nhưng **không gom** chuỗi đọc–cộng–ghi thành một thao tác nguyên tử. Nó phù hợp với một số trạng thái đơn giản như cờ dừng, không đủ để cập nhật tổng từ nhiều luồng.
+`volatile` establishes visibility/ordering guarantees for reads and writes of that field, yet **does not fuse** read–add–write into an atomic operation. It fits simple flags such as a stop signal, not multi-threaded total accumulation.
 
-### 4.3. Happens-before cho phép publish kết quả đã hoàn tất
+### 4.3. Happens-before lets completed results be safely published
 
-Java cung cấp quan hệ đồng bộ qua `synchronized`, `Lock`, các lớp atomic/concurrent và task completion. Ví dụ, sau khi gọi `Future.get()` và task hoàn thành, main thread có thể đọc **map kết quả riêng** mà worker tạo ra và đã publish qua `Future`.
+Java provides synchronization edges via `synchronized`, `Lock`, atomic/concurrent classes, and task completion. For instance, after `Future.get()` returns upon task completion, the main thread can read a **separate result map** built by the worker and published through the `Future`.
 
-Tuy nhiên, việc main thread đợi tất cả `Future` **không sửa lại những lost updates đã xảy ra** nếu trước đó các worker cùng sửa một shared `HashMap` không đồng bộ.
+However, waiting for all `Future`s on the main thread **does not undo lost updates that already occurred** if workers mutated an unsynchronized shared `HashMap`.
 
-**Happens-before** giữa điểm hoàn tất và reader không thay thế **atomicity trong lúc cập nhật**.
+**Happens-before** between completion and the reader is no substitute for **atomicity during updates**.
 
-### 4.4. Determinism và idempotency là hai thuộc tính khác nhau
+### 4.4. Determinism and idempotency are distinct properties
 
-- **Determinism:** cùng tập input hợp lệ, hợp đồng và snapshot/rule version, cho cùng **kết quả logic**, không phụ thuộc scheduler trong phạm vi phép tính được phép hoán đổi/kết hợp.
-- **Idempotency:** cùng một event/change được giao lại nhưng **hiệu ứng nghiệp vụ** không cộng lại lần thứ hai.
+- **Determinism:** given the same valid inputs, contract, and snapshot/rule version, produces the same **logical result** regardless of scheduling within permitted commutativity/associativity bounds.
+- **Idempotency:** re-delivering the same event/change does not apply its **business effect** a second time.
 
-Một `ConcurrentHashMap` hoàn toàn thread-safe vẫn có thể cộng hai lần E01 nếu nguồn gửi **E01 hai lần**. Một pipeline dedup theo eventId vẫn có thể mất tiền khi crash sau khi ghi marker dedup nhưng trước khi cập nhật aggregate.
+A completely thread-safe `ConcurrentHashMap` still adds E01 twice if the source sends **E01 twice**. A pipeline deduplicating by `eventId` can still lose money if it crashes after recording the dedup marker and before updating the aggregate.
 
-## 5. Các điểm dễ có race trong pipeline DATA_PROCESSING
+## 5. Race-Prone Spots in a DATA_PROCESSING Pipeline
 
-| Công đoạn | Cách làm rủi ro | Hệ quả |
+| Stage | Risky implementation | Consequence |
 | --- | --- | --- |
-| Global count/sum | Nhiều luồng gọi `count++`, `total += x` | Lost update |
-| Group-by theo key | Shared `HashMap<Key,MutableSummary>` | Sai tổng, thao tác map cạnh tranh |
-| Dedup | `contains(id)` rồi `add(id)` rồi cộng | Hai worker cùng nhận một ID |
-| Exact distinct | Shared `HashSet` không đồng bộ | Sai số lượng, dữ liệu state sai |
-| Top-K | Nhiều luồng sửa chung một `PriorityQueue` | Mất ứng viên, heap không hợp lệ |
-| Join | Hai nhánh thêm/xóa state chờ theo khóa | Missed match hoặc double match |
-| Window | Update cùng keyed state khi timer evict | Mất update hoặc tái tạo state sai |
-| UPDATE/DELETE | Rút ở group cũ và thêm group mới tách transaction | Chỉ cập nhật nửa nghiệp vụ |
-| Sink | Nhiều writer ghi cùng key thiếu version | Stale result ghi đè |
-| Checkpoint | Commit offset trước khi state/sink hoàn tất | Mất event sau restart |
+| Global count/sum | Multiple threads calling `count++`, `total += x` | Lost updates |
+| Group-by by key | Shared `HashMap<Key,MutableSummary>` | Wrong totals, concurrent map corruption |
+| Dedup | `contains(id)` then `add(id)` then accumulate | Two workers accept the same ID |
+| Exact distinct | Unsynchronized shared `HashSet` | Wrong counts, corrupted state |
+| Top-K | Multiple threads mutating one `PriorityQueue` | Lost candidates, broken heap invariants |
+| Join | Two branches adding/removing pending keyed state | Missed matches or double matches |
+| Window | Updating keyed state while timer evicts | Lost updates or bogus window recreation |
+| UPDATE/DELETE | Subtracting from old group and adding to new in separate transactions | Half-applied business update |
+| Sink | Multiple writers updating same key without versions | Stale result overwrites newer one |
+| Checkpoint | Committing offset before state/sink finishes | Lost events after restart |
 
-**Thread safety của từng container là điều kiện chưa đủ** cho một workflow có nhiều state, source offset và sink. Phải xác định đúng **ranh giới được phép quan sát/commit**.
+**Per-container thread safety is insufficient** for a workflow spanning multiple states, source offsets, and sinks. You must define proper **observation/commit boundaries**.
 
-## 6. Nguyên tắc ưu tiên: không chia sẻ mutable accumulator nếu tránh được
+## 6. Preferred Principle: Avoid Sharing Mutable Accumulators When Possible
 
-Nếu phép tổng hợp có thể phân rã thành các kết quả cục bộ rồi hợp nhất, thường nên dùng thiết kế:
+If an aggregation decomposes into local results followed by a merge, prefer this design:
 
 ~~~mermaid
 flowchart TB
-    S["Nguồn đã validate / dedup"] --> P["Chia chunk hoặc partition"]
+    S["Validated / deduplicated source"] --> P["Split into chunks or partitions"]
     P --> A["Worker A: local Map"]
     P --> B["Worker B: local Map"]
     P --> C["Worker C: local Map"]
     A --> M["Merge partial accumulators"]
     B --> M
     C --> M
-    M --> V["Đối soát count/sum theo key"]
-    V --> O["Publish output đã kiểm chứng"]
+    M --> V["Reconcile count/sum per key"]
+    V --> O["Publish verified output"]
 ~~~
 
-Lý do:
+Reasons:
 
-1. Mỗi worker chỉ cập nhật **map cục bộ của riêng mình**.
-2. Không có shared-mutable-state contention giữa các worker trong lúc tính partial summary.
-3. Bộ điều phối đợi task hoàn tất rồi merge tuần tự, hoặc dùng một combiner thuần có tính kết hợp.
-4. Result theo một khóa có thể được xây từ **tổng các partial results**, không dựa vào thứ tự scheduling.
+1. Each worker mutates **only its own local map**.
+2. Zero shared-mutable-state contention across workers while computing partial summaries.
+3. The coordinator awaits task completion and merges sequentially, or uses a pure associative combiner.
+4. Any key's result is built from **the sum of partial results**, independent of scheduling order.
 
-Với trạng thái `Summary(count,sum)`, phép combine đúng là:
+For `Summary(count,sum)`, the valid combine operation is:
 
 \[
 (c_1,s_1)\oplus(c_2,s_2)
 =(c_1+c_2,\;s_1+s_2).
 \]
 
-Phần tử đơn vị là `(0,0)`. Trên `long`, phép cộng cần phát hiện overflow. Với tiền có phần thập phân, dùng kiểu/scale chính xác phù hợp; không coi `double` là lựa chọn mặc định cho tiền.
+The identity element is `(0,0)`. On `long`, addition must detect overflow. For fractional currency, use exact integer minor units or fixed-scale decimals per contract; never treat `double` as the default for money.
 
-**Đánh đổi:** worker-local map có thể cần \(P\times K\) state khi P worker đều thấy K khóa. Số worker lớn hoặc số khóa rất lớn có thể làm tăng peak heap/GC; khi đó cần partitioning, spill, external aggregation hoặc state backend.
+**Trade-off:** worker-local maps can consume \(P\times K\) state when P workers all encounter K keys. Large worker counts or huge key counts inflate peak heap/GC; in that case use key partitioning, spill, external aggregation, or a state backend.
 
-## 7. Java 17: một race có kiểm soát và ba giải pháp đúng
+## 7. Java 17: One Controlled Race and Three Correct Solutions
 
-### 7.1. Phạm vi demo
+### 7.1. Demo scope
 
-Đoạn mã Java 17 dưới đây **độc lập và có thể biên dịch** với một tệp `SafeAccumulatorExample.java`. Nó:
+The Java 17 code below is **standalone and compilable** in a single file `SafeAccumulatorExample.java`. It:
 
-- Dùng `CyclicBarrier` buộc hai task **cùng đọc count=0** trước khi ghi để minh họa lost update **theo lịch được kiểm soát**, không dựa vào may rủi.
-- Tính cùng dữ liệu theo ba cách: **local map + merge sau Future.get**, **parallel collector có combiner đúng**, **ConcurrentHashMap.merge theo key**.
-- Kiểm tra cả ba kết quả bằng `Map.equals` và in output đã sắp theo khóa.
-- Không kết nối broker/sink, không mô phỏng UPDATE/DELETE hay exactly-once across crash. Dữ liệu đã được xem là **hợp lệ và phân biệt eventId**.
+- Uses a `CyclicBarrier` to force two tasks to **both read `count=0`** before writing, demonstrating a lost update **on a controlled schedule** rather than luck.
+- Computes the same dataset via three safe approaches: **local map + merge after `Future.get`**, **parallel collector with valid combiner**, and **per-key `ConcurrentHashMap.merge`**.
+- Verifies all three results with `Map.equals` and prints key-sorted output.
+- Connects to no broker/sink, and does not simulate UPDATE/DELETE or cross-crash exactly-once. Input is treated as **already validated with distinct `eventId`s**.
 
-### 7.2. Code đầy đủ
+### 7.2. Complete code
 
 ~~~java
 import java.util.ArrayList;
@@ -267,7 +267,7 @@ public class SafeAccumulatorExample {
         }
     }
 
-    // Demo có CHỦ ĐÍCH gây lost update.
+    // Demo DELIBERATELY triggering a lost update.
     static long forcedLostUpdate() throws Exception {
         class UnsafeCounter { long value = 0L; }
 
@@ -277,9 +277,9 @@ public class SafeAccumulatorExample {
 
         try {
             Callable<Void> increment = () -> {
-                long before = counter.value; // cả hai đọc 0
-                bothHaveRead.await();         // đợi nhau đọc
-                counter.value = before + 1L; // cả hai ghi 1
+                long before = counter.value; // both read 0
+                bothHaveRead.await();         // wait until both have read
+                counter.value = before + 1L; // both write 1
                 return null;
             };
 
@@ -307,7 +307,7 @@ public class SafeAccumulatorExample {
         return local;
     }
 
-    // Các task chỉ sửa map cục bộ, main thread merge sau get().
+    // Tasks only mutate local maps; main thread merges after get().
     static Map<String, Summary> withLocalMerge(
         List<Payment> source
     ) throws Exception {
@@ -330,7 +330,7 @@ public class SafeAccumulatorExample {
             Map<String, Summary> merged = new HashMap<>();
 
             for (Future<Map<String, Summary>> future : futures) {
-                // get() đợi worker hoàn tất.
+                // get() waits for the worker to finish.
                 for (var entry : future.get().entrySet()) {
                     merged.merge(
                         entry.getKey(),
@@ -346,7 +346,7 @@ public class SafeAccumulatorExample {
         }
     }
 
-    // Collector tạo partial results và combine đúng phép tính.
+    // Collector builds partial results and combines with valid arithmetic.
     static Map<String, Summary> withParallelCollector(
         List<Payment> source
     ) {
@@ -359,7 +359,7 @@ public class SafeAccumulatorExample {
         );
     }
 
-    // Shared map nhưng cập nhật atomic theo key.
+    // Shared map with atomic per-key updates.
     static Map<String, Summary> withConcurrentMerge(
         List<Payment> source
     ) {
@@ -374,7 +374,7 @@ public class SafeAccumulatorExample {
             )
         );
 
-        // Copy sau khi stream đã kết thúc, không có writer.
+        // Copy after stream finishes and no writers remain.
         return Map.copyOf(shared);
     }
 
@@ -448,7 +448,7 @@ public class SafeAccumulatorExample {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 forcedLostUpdate=1; correctCount=2
@@ -459,52 +459,52 @@ localMerge=PASS parallelCollector=PASS concurrentMerge=PASS
 RECONCILIATION=PASS
 ~~~
 
-### 7.3. Tại sao lost update xảy ra chắc chắn trong demo?
+### 7.3. Why does the lost update happen deterministically in the demo?
 
-`CyclicBarrier` chỉ dùng để **điều phối thí nghiệm**: cả hai task phải đọc `counter.value=0` xong mới được đi tới lệnh gán. Do đó mỗi task ghi cùng giá trị `1`. Hai task hoàn thành nhưng đếm còn **1**, cho thấy lỗi read-modify-write không nguyên tử.
+`CyclicBarrier` serves purely as **experiment orchestration**: both tasks must read `counter.value=0` before proceeding to the assignment. Hence both write `1`. Two tasks complete yet count stays **1**, demonstrating a non-atomic read-modify-write bug.
 
-Nếu thay `counter.value` bằng `volatile long` nhưng vẫn giữ cả chuỗi **đọc riêng → barrier → ghi riêng**, vẫn có thể mất cập nhật; visibility không biến phép toán nhiều bước thành atomic.
+Changing `counter.value` to `volatile long` while keeping the **read → barrier → write** sequence still loses updates; visibility does not make a multi-step operation atomic.
 
-### 7.4. Tại sao local merge an toàn?
+### 7.4. Why is local merge safe?
 
-- Mỗi task tạo `HashMap` của riêng mình; không worker khác sửa map đó.
-- `source` là list không sửa, `Payment` và `Summary` là `record` bất biến.
-- `Future.get()` đợi task hoàn tất và publish kết quả để thread chính sử dụng.
-- Thread chính là luồng duy nhất sửa map `merged`; ở đây dùng `HashMap.merge` là hợp lệ.
-- `Summary::combine` có phép cộng đúng count/sum; `Math.addExact` phát hiện overflow.
-- `Map.copyOf` được gọi sau khi merge hoàn tất; nó không phải checkpoint bền vững.
+- Each task creates its own `HashMap`; no other worker mutates that map.
+- `source` is an unmodifiable list, and `Payment` and `Summary` are immutable `record`s.
+- `Future.get()` waits for task completion and publishes results to the main thread.
+- The main thread is the sole writer to `merged`; plain `HashMap.merge` is valid here.
+- `Summary::combine` adds count and sum properly; `Math.addExact` detects overflow.
+- `Map.copyOf` runs after merging finishes; it is not a durable checkpoint.
 
-### 7.5. Tại sao parallel collector phù hợp?
+### 7.5. Why does the parallel collector fit?
 
-`Collectors.toMap` có value mapper và **merge function**. Khi worker hoặc framework kết hợp partial maps, hai summary cùng key được cộng đúng từng trường. Với phép toán kết hợp, kết quả không phụ thuộc cách phân nhóm; không cần chia sẻ mutable accumulator trực tiếp qua lambda `forEach`.
+`Collectors.toMap` takes a value mapper and a **merge function**. When workers or the framework combine partial maps, two summaries for the same key are added field-by-field. With an associative operation, the result does not depend on how chunks were grouped, and no shared mutable accumulator is mutated inside a `forEach` lambda.
 
-**Lưu ý:** `parallelStream()` với tập nhỏ không nhất thiết nhanh hơn `stream()`; mã mẫu dùng nó để giải thích ngữ nghĩa. Parallel collector không cung cấp watermark/checkpoint/distributed state và cũng không tự dedup giao nhận lặp.
+**Note:** `parallelStream()` over a tiny set is not necessarily faster than `stream()`; the sample uses it to illustrate semantics. A parallel collector provides neither watermarks, checkpoints, distributed state, nor replay deduplication.
 
-### 7.6. Tại sao concurrent merge an toàn?
+### 7.6. Why is concurrent merge safe?
 
-`ConcurrentHashMap.merge` bảo vệ **cập nhật của một key** theo thread-safe contract. `Summary` bất biến nên không có thread nào thay từng trường trong object đã lưu.
+`ConcurrentHashMap.merge` protects **single-key updates** per its thread-safety contract. Because `Summary` is immutable, no thread mutates fields inside a stored value object.
 
-Điều cần nhớ:
+Remember:
 
-- Atomic per-key **không phải** transaction nhiều key/map.
-- Merge function nên **thuần, ngắn, không side effect**; tránh gọi HTTP hoặc ghi sink bên trong.
-- `Map.copyOf(shared)` chỉ được gọi **sau** khi terminal operation của parallel stream hoàn tất; một phép duyệt trong lúc writer còn chạy không là snapshot nhất quán toàn cục.
-- Không thể suy ra exactly-once end-to-end từ một concurrent container.
+- Per-key atomicity is **not** a cross-key or cross-map transaction.
+- The merge function should be **pure, short, and side-effect-free**; avoid HTTP calls or sink writes inside it.
+- `Map.copyOf(shared)` is only called **after** the parallel stream's terminal operation completes; iterating while writers are active does not yield a globally consistent snapshot.
+- End-to-end exactly-once cannot be inferred from a concurrent container.
 
-## 8. Chọn công cụ đồng bộ theo phạm vi cần bảo vệ
+## 8. Choosing Synchronization Tools by Scope to Protect
 
-| Cơ chế | Phù hợp khi | Không tự bảo đảm |
+| Mechanism | Suitable when | What it does NOT guarantee by itself |
 | --- | --- | --- |
-| `synchronized` | Một critical section đơn giản, cùng monitor | Không atomic giữa nhiều dịch vụ/sink |
-| `ReentrantLock` | Lock có try/finally, timeout, chính sách riêng | Không tự ngăn deadlock khi lấy nhiều lock |
-| `AtomicLong` | Một count/sum cập nhật nguyên tử | Không cho snapshot atomic của hai trường |
-| `LongAdder` | Metric contention cao, không đòi đọc tức thời chính xác tuyệt đối trong lúc cập nhật | `sum()` không atomic khi writer còn chạy |
-| `ConcurrentHashMap.merge` | Atomic update tại mỗi key | Không atomic multi-key hoặc dedup+sum |
-| `AtomicReference<Summary>` | CAS nguyên tử cho một object bất biến | Có thể retry lambda; không cập nhật sink cùng lúc |
-| Local accumulators | Batch có combiner đúng, tránh shared state | Tốn local memory và merge |
-| Keyed single-writer state | Streaming operator có owner theo key | Cần checkpoint, rebalance, output idempotent |
+| `synchronized` | One simple critical section sharing one monitor | Not atomic across external services/sinks |
+| `ReentrantLock` | Needs try/finally locking, timeouts, or custom fairness | Does not prevent deadlocks when acquiring multiple locks |
+| `AtomicLong` | One counter/sum updated atomically | No atomic snapshot across two fields |
+| `LongAdder` | High-contention metrics not needing exact point-in-time reads mid-write | `sum()` is not atomic while writers run |
+| `ConcurrentHashMap.merge` | Atomic per-key update | Not atomic across multiple keys or dedup+sum |
+| `AtomicReference<Summary>` | Atomic CAS on one immutable object | Lambda may retry; does not update sink atomically |
+| Local accumulators | Batch with valid combiner, avoiding shared state | Uses local memory and merge step |
+| Keyed single-writer state | Streaming operator with per-key owner | Requires checkpoints, rebalances, idempotent outputs |
 
-### 8.1. `synchronized`: cặp count+sum được bảo vệ cùng lúc
+### 8.1. `synchronized`: protecting count+sum together
 
 ~~~java
 final class LockedTotals {
@@ -524,11 +524,11 @@ final class LockedTotals {
 }
 ~~~
 
-`accept` và `snapshot` dùng **cùng monitor**, vì vậy reader không quan sát cặp trường ở giữa hai lần gán. Nhưng một **global lock** dùng cho mọi tài khoản có thể trở thành bottleneck khi tăng worker; cân nhắc shard/key locks hoặc local combine nếu phù hợp.
+`accept` and `snapshot` share **the same monitor**, so a reader never observes the pair halfway between assignments. However, a **global lock** across all accounts can bottleneck as workers scale; consider sharded/keyed locks or local combining when appropriate.
 
-Không giữ lock quá lâu để gọi network/database, trừ khi đặc tả thực sự yêu cầu và đã chấp nhận rủi ro latency/deadlock.
+Never hold a lock for long network/database calls unless the spec truly demands it and latency/deadlock risks are accepted.
 
-### 8.2. `AtomicLong` và tràn số
+### 8.2. `AtomicLong` and overflow
 
 ~~~java
 java.util.concurrent.atomic.AtomicLong total =
@@ -539,17 +539,17 @@ total.updateAndGet(
 );
 ~~~
 
-Đoạn minh họa giả định `amountVnd` hợp lệ. Lambda trong `updateAndGet` có thể bị gọi lại khi compare-and-set bị cạnh tranh: **không đặt side effect trong lambda**. `Math.addExact` giúp phát hiện overflow; `addAndGet` nguyên tử nhưng không tự báo tràn số học.
+This snippet assumes `amountVnd` is valid. The lambda in `updateAndGet` can be retried under compare-and-set contention: **never put side effects inside the lambda**. `Math.addExact` catches overflow; `addAndGet` is atomic but wraps silently on arithmetic overflow.
 
-Hai atomic riêng cho count/sum vẫn không cho snapshot nhất quán của **cặp** trong lúc writer hoạt động. Có thể dùng immutable `Summary` và một atomic reference hoặc keyed lock khi cần.
+Two separate atomics for count and sum still fail to provide a consistent snapshot of **the pair** while writers are active. Use an immutable `Summary` with an atomic reference or keyed lock when needed.
 
-### 8.3. `LongAdder` là công cụ throughput, không phải transaction
+### 8.3. `LongAdder` is a throughput tool, not a transaction
 
-`LongAdder` thích hợp cho các bộ đếm với contention cao. Song `sum()` được gọi **trong lúc các luồng đang update** không phải snapshot atomic tuyệt đối; hai adder riêng càng không phải cặp count/sum cùng version.
+`LongAdder` excels for high-contention counters. Yet `sum()` called **while threads are updating** is not a strict atomic snapshot; two separate adders certainly do not form a co-versioned `(count,sum)` pair.
 
-Nó cũng không dedup event và không lưu bền vững sau crash. Với KPI tiền cần audit, dùng nó chỉ khi đã định nghĩa rõ điểm quiescence/snapshot hoặc có protocol kiểm chứng và ghi bền vững thích hợp.
+Nor does it dedup events or persist across crashes. For auditable monetary KPIs, use it only with well-defined quiescence/snapshot points or proper verification and durable persistence protocols.
 
-### 8.4. `ConcurrentHashMap.compute` và value bất biến
+### 8.4. `ConcurrentHashMap.compute` and immutable values
 
 ~~~java
 ConcurrentHashMap<String, Summary> totals =
@@ -566,19 +566,18 @@ totals.compute(payment.accountId(), (key, previous) -> {
 });
 ~~~
 
-Đây là đoạn minh họa trong phạm vi đã có `Payment` và `Summary`, không phải chương trình độc lập. `compute` của **ConcurrentHashMap** bảo vệ cập nhật tại một key. Hàm mapping cần ngắn, không sửa thêm key khác và không gọi dịch vụ ngoài; kết quả count+sum là **một value object bất biến**.
+This illustrative snippet assumes `Payment` and `Summary` are in scope, and is not a standalone program. `ConcurrentHashMap.compute` guards updates for one key. Keep the mapping function short, never mutate other keys or call external services inside it, and return **an immutable value object** holding count+sum.
 
-Nếu UPDATE chuyển tiền từ tài khoản A sang B, hai lần `compute` riêng **không** tạo một transaction atomic cho hai account.
+If an UPDATE transfers funds from account A to B, two separate `compute` calls **do not** create a two-account atomic transaction.
 
+## 9. Java Stream API: Valid Collectors Beat Side Effects into Shared Maps
 
-## 9. Java Stream API: collector đúng tốt hơn side effect vào map chung
+### 9.1. `parallelStream` does not make an arbitrary lambda thread-safe
 
-### 9.1. `parallelStream` không làm một lambda tùy ý trở nên thread-safe
-
-Một cách viết dễ sai:
+An error-prone pattern:
 
 ~~~java
-// Phản ví dụ: payments là dữ liệu có kiểu đã validate.
+// Counterexample: payments holds validated records.
 Map<String, Long> sums = new HashMap<>();
 
 payments.parallelStream().forEach(payment -> {
@@ -592,11 +591,11 @@ payments.parallelStream().forEach(payment -> {
 });
 ~~~
 
-Các lời gọi `getOrDefault` và `put` có thể xen kẽ; map cũng không thread-safe cho shared writes. Đổi thành `ConcurrentHashMap` nhưng vẫn giữ **`get` rồi `put` riêng** chưa sửa được lost update. Phải dùng **`merge/compute` atomically trên cùng key** hoặc bỏ shared map bằng collector/local state.
+`getOrDefault` and `put` calls can interleave, and `HashMap` is not thread-safe for concurrent writes. Swapping to `ConcurrentHashMap` while keeping **separate `get` then `put`** still leaves lost updates. Use **atomic per-key `merge/compute`** or eliminate the shared map via collectors/local state.
 
-### 9.2. `Collections.synchronizedMap` có giới hạn
+### 9.2. Limitations of `Collections.synchronizedMap`
 
-Một synchronized wrapper có thể làm **từng method** của map được đồng bộ, nhưng chuỗi gồm **nhiều lời gọi** vẫn có thể bị chen ngang:
+A synchronized wrapper synchronizes **each individual method**, yet a sequence of **multiple calls** can still interleave:
 
 ~~~java
 Map<String, Long> sums =
@@ -604,12 +603,12 @@ Map<String, Long> sums =
         new HashMap<>()
     );
 
-// VẪN KHÔNG đủ khi nhiều thread dùng cùng sums:
+// STILL INSUFFICIENT when multiple threads share sums:
 long old = sums.getOrDefault(account, 0L);
 sums.put(account, old + amount);
 ~~~
 
-Nếu cần dùng wrapper, phải đồng bộ cả critical section trên **đúng monitor của wrapper**:
+If using a synchronized wrapper, synchronize the entire critical section on **the wrapper's own monitor**:
 
 ~~~java
 synchronized (sums) {
@@ -618,65 +617,65 @@ synchronized (sums) {
 }
 ~~~
 
-Đây là đoạn minh họa có `account` và `amount` hợp lệ. Kiểu lock toàn map sẽ serialize mọi key, kể cả A và B độc lập. Với yêu cầu throughput cao, cân nhắc `ConcurrentHashMap.merge` hoặc worker-local maps.
+This snippet assumes valid `account` and `amount`. Whole-map locking serializes all keys, even independent A and B. For higher throughput, consider `ConcurrentHashMap.merge` or worker-local maps.
 
-### 9.3. Combiner, identity và tính kết hợp
+### 9.3. Combiners, identity, and associativity
 
-Khi chạy parallel reduce/collect, thứ tự gộp partial results có thể khác tuần tự. Với `(count,sum)` số nguyên:
+During parallel reduce/collect, partial merge order can differ from sequential order. For integer `(count,sum)`:
 
 \[
 (0,0)\oplus x=x,\quad
 (x\oplus y)\oplus z=x\oplus(y\oplus z),
 \]
 
-trong phạm vi không overflow. Vì vậy `Summary::combine` phù hợp.
+within non-overflow bounds. Thus `Summary::combine` works cleanly.
 
-Một số phép **không được tùy tiện gộp lại theo bất cứ thứ tự nào**:
+Operations that **must NOT be merged in arbitrary order**:
 
-| Phép tính | Bẫy | Cách thiết kế |
+| Operation | Pitfall | Design fix |
 | --- | --- | --- |
-| Average | Trung bình của các average không trọng số | Merge `sum,count` rồi chia |
-| Subtraction | `(a-b)-c` khác `a-(b-c)` | Không dùng phép trừ như associative combiner |
-| “Last event” | Phụ thuộc scheduler/encounter order | Max theo event time + tie-breaker/version |
-| Money với `double` | Thứ tự cộng khác gây sai số floating point | Integer units/BigDecimal và quy tắc rounding |
-| Concatenation có side effect | Các worker ghi ngoài thứ tự | Aggregate thuần rồi sort/publish |
-| Top-K khi DELETE | Chỉ giữ K ứng viên không đủ để tìm phần tử thay | Index/changelog hoặc recompute |
-| Distinct exact | Cần state theo ID | Dùng set/sort/partition/dedup store có contract |
-| Min/max có correction | Xóa cực trị không suy ra cực trị kế | Giữ multiset/index hoặc recompute |
+| Average | Unweighted average of averages | Merge `sum,count` then divide |
+| Subtraction | `(a-b)-c` differs from `a-(b-c)` | Never use subtraction as an associative combiner |
+| "Last event" | Depends on scheduler/encounter order | Max by event time + tie-breaker/version |
+| Money with `double` | Different addition order changes rounding error | Integer units/`BigDecimal` and rounding policy |
+| Side-effecting concatenation | Workers write out of order | Aggregate purely then sort/publish |
+| Top-K with DELETEs | Keeping K candidates is insufficient to replace a deleted item | Index/changelog or recompute |
+| Exact distinct | Requires per-ID state | Use sets/sorts/partitioning/contracted dedup store |
+| Min/max with corrections | Removing extremum cannot reveal next extremum | Keep multiset/index or recompute |
 
-Trên số nguyên `long`, `Math.addExact` phát hiện overflow thay vì âm thầm wrap. Trong hệ phân tán, nếu một partial sum tràn miền trong khi kết quả cuối giả định không tràn do có số âm bù nhau, nên chọn miền số/bộ biểu diễn phù hợp **cho mọi partial aggregation**, không chỉ kết quả cuối.
+On `long` integers, `Math.addExact` catches overflow instead of silently wrapping. In distributed runs, if an intermediate partial sum could overflow even though negative offsets keep the final math total in range, pick a numeric range/type safe **for all partial aggregations**, not just the final total.
 
-### 9.4. `groupingByConcurrent` không bảo vệ mọi thứ bên trong
+### 9.4. `groupingByConcurrent` does not protect everything inside
 
-`Collectors.groupingByConcurrent` có thể tạo một concurrent map và hỗ trợ tích lũy đồng thời theo đặc tính collector. Nhưng:
+`Collectors.groupingByConcurrent` creates a concurrent map and supports concurrent accumulation per collector characteristics. Still:
 
-- `CONCURRENT` và `UNORDERED` có ngữ nghĩa riêng; đừng giả định thứ tự output như một list tuần tự.
-- Không được tự ý lấy các `List`/value đang được collector tích lũy để sửa từ thread khác.
-- Hàm classifier/merge không nên có shared mutable side effect.
-- Kết quả chỉ nên được duyệt/xuất bản khi quá trình collect đã hoàn thành hoặc được đồng bộ theo contract.
-- Nếu báo cáo cần thứ tự ổn định, **sort kết quả sau aggregate** thay vì dựa vào iteration của concurrent map.
+- `CONCURRENT` and `UNORDERED` have specific semantics; never assume sequential list output ordering.
+- Never grab `List`/value containers being accumulated by the collector and mutate them from other threads.
+- Classifier/merge functions must avoid shared mutable side effects.
+- Traverse/publish results only after collection completes or under contract synchronization.
+- If reports require deterministic ordering, **sort results after aggregation** instead of relying on concurrent map iteration.
 
-`parallelStream()` cũng không cung cấp checkpoint, watermark, keyed state backend hay transactional sink. Nó là API xử lý luồng dữ liệu Java, không thay thế toàn bộ streaming engine.
+`parallelStream()` also provides no checkpoints, watermarks, keyed state backend, or transactional sink. It is a Java data-stream API, not a full streaming engine.
 
-### 9.5. `forEachOrdered` không phải bản vá kiến trúc
+### 9.5. `forEachOrdered` is not an architecture fix
 
-`forEachOrdered` có ngữ nghĩa thứ tự trên **ordered stream**, nhưng việc đưa cập nhật mutable shared state vào side effect vẫn khó kiểm thử, giảm khả năng song song và dễ sai khi nguồn không có thứ tự. Hãy ưu tiên collector/reduce thuần hoặc stage stateful với owner và ranh giới commit rõ ràng.
+`forEachOrdered` preserves encounter order on **ordered streams**, yet mutating shared external state as a side effect remains hard to test, hurts parallelism, and breaks on unordered sources. Prefer pure collectors/reductions or stateful stages with explicit owners and commit boundaries.
 
-## 10. Dedup và accumulator: hai thao tác đúng riêng lẻ chưa chắc đúng cùng nhau
+## 10. Dedup and Accumulator: Two Separately Correct Steps May Fail Together
 
-### 10.1. Check-then-act race trên event ID
+### 10.1. Check-then-act race on event ID
 
-Một consumer at-least-once có thể nhận cùng E02 ở hai worker. Mã sai:
+An at-least-once consumer can deliver E02 to two workers. Broken pseudocode:
 
 ~~~text
-if eventId chưa có trong seen:
-    thêm eventId vào seen
-    cộng tiền vào summary
+if eventId not in seen:
+    add eventId to seen
+    add amount to summary
 ~~~
 
-Nếu hai worker cùng kiểm tra trước khi bất kỳ worker nào thêm ID, cả hai có thể **cùng cộng**.
+If both workers check before either adds the ID, both can **add the money**.
 
-Dùng concurrent set với atomic `add` có thể tránh việc hai thread cùng đi vào nhánh trên **một tiến trình đang chạy**:
+Using a concurrent set's atomic `add` prevents two threads from entering the branch in **one running process**:
 
 ~~~java
 if (seenEventIds.add(payment.eventId())) {
@@ -688,162 +687,162 @@ if (seenEventIds.add(payment.eventId())) {
 }
 ~~~
 
-Nhưng **đó chưa phải một giao dịch**. Nếu `seenEventIds.add` thành công rồi process crash/trong lúc cập nhật total bị lỗi, sự kiện có thể bị đánh dấu “đã xử lý” mà tiền chưa được cộng. Sau replay, consumer thấy ID đã tồn tại và **bỏ mất đóng góp**.
+Yet **this is still not a transaction**. If `seenEventIds.add` succeeds and the process crashes or errors before updating `totals`, the event is marked "processed" while its money was never added. On replay, the consumer sees the ID already exists and **drops the contribution**.
 
-Ngược lại, nếu cộng trước rồi chưa đánh dấu ID mà crash, replay có thể **cộng hai lần**. Để đúng end-to-end, cần thiết kế cả **dedup state, summary state, source progress và sink commit**.
+Conversely, adding first and crashing before marking the ID causes replay to **add twice**. End-to-end correctness requires coordinating **dedup state, summary state, source progress, and sink commit**.
 
-### 10.2. Những hướng bảo vệ ranh giới nghiệp vụ
+### 10.2. Ways to protect business boundaries
 
-Tùy hệ thống có thể chọn:
+Depending on the system, choose:
 
-1. **Keyed single-owner state:** cùng business key đi đến một owner, việc kiểm tra ID và cập nhật accumulator được xử lý tuần tự; checkpoint đồng bộ với source progress.
-2. **Transaction trên state store/database:** ghi dedup marker và aggregate state trong một giao dịch có isolation và retry phù hợp.
-3. **Event sourcing + replay:** lưu event log bất biến có ID/version rồi tái tính từ snapshot/changelog; dùng output version để tránh ghi trùng khi chạy lại.
-4. **Chunk-local dedup + merge có chứng minh:** chỉ khi có cơ chế bảo đảm một event không được nhiều partition nhận như **hai event độc lập**, hoặc có bước global dedup trước merge.
-5. **Idempotent sink/changelog:** dùng khóa ổn định để ghi tổng phiên bản mới hoặc delta có unique change ID.
+1. **Keyed single-owner state:** same business key routes to one owner, handling ID checks and accumulator updates sequentially; checkpoints stay aligned with source progress.
+2. **State-store/database transaction:** persist dedup marker and aggregate state in one transaction with suitable isolation and retries.
+3. **Event sourcing + replay:** persist an immutable event log with IDs/versions and rebuild from snapshots/changelogs; use output versions to prevent duplicate writes on rerun.
+4. **Chunk-local dedup + proven merge:** only if you guarantee one event cannot hit two partitions as **two independent events**, or perform a global dedup step before merging.
+5. **Idempotent sink/changelog:** use stable keys to write new versioned totals or deltas carrying unique change IDs.
 
-Một `synchronized` trong một JVM không bảo vệ **hai JVM** chạy độc lập cùng ghi database. Trong hệ phân tán, cần owner fencing, database transaction, version precondition hoặc giao thức commit rõ ràng.
+A `synchronized` block in one JVM does not protect **two independent JVMs** writing to a database. Distributed setups need owner fencing, database transactions, version preconditions, or explicit commit protocols.
 
-### 10.3. Revision không phải duplicate
+### 10.3. Revisions are not duplicates
 
-Một thanh toán `paymentId=P1` có thể có:
+A payment `paymentId=P1` can have:
 
 ~~~text
 eventId=E1 paymentId=P1 revision=1 amount=100000
 eventId=E2 paymentId=P1 revision=2 amount=80000
 ~~~
 
-Nếu revision 2 là **trạng thái thay thế**, phép tổng hợp đúng cần rút **100000** rồi cộng **80000** — tác động ròng **−20000**, không phải thêm 80000.
+If revision 2 is a **replacement state**, accurate aggregation must retract **100000** and add **80000**—a net impact of **−20000**, not adding 80000.
 
-Dedup theo eventId chỉ cho biết **E1 và E2 là hai event khác nhau**, không cho biết chúng có phải **hai khoản tiền độc lập**. Phải có contract về snapshot replacement, delta/correction, version ordering và before image.
+Deduplicating by `eventId` only tells you **E1 and E2 are distinct events**, not whether they are **two independent payments**. You need contracts for snapshot replacement, deltas/corrections, version ordering, and before images.
 
-Nếu correction cũng đổi account hoặc cửa sổ event time, có thể phải rút đóng góp khỏi **khóa cũ** rồi thêm vào **khóa mới**. Hai `ConcurrentHashMap.merge` riêng **không làm thao tác này atomic** trên cả hai key.
+If a correction also changes account or event-time window, you may need to retract from **the old key** and add to **the new key**. Two separate `ConcurrentHashMap.merge` calls **do not make that cross-key move atomic**.
 
-### 10.4. Tránh snapshot nửa cập nhật
+### 10.4. Avoiding half-updated snapshots
 
-Ví dụ một UPDATE chuyển `P1` từ A/10:00 50000 VND sang B/10:01 80000 VND:
+Consider an UPDATE moving `P1` from A/10:00 50000 VND to B/10:01 80000 VND:
 
 ~~~text
-Trạng thái đầu:
+Initial state:
     A/10:00 += 50000
     B/10:01 += 0
 
-Cần chuyển:
+Required move:
     A/10:00 -= 50000, count -= 1
     B/10:01 += 80000, count += 1
 ~~~
 
-Nếu reader quan sát giữa hai lệnh, có thể thấy tổng toàn hệ thống bị giảm 50000 hoặc chưa tăng 80000. Nếu worker chết giữa chừng, có thể tồn tại trạng thái hỏng.
+A reader observing between those two statements sees global total drop by 50000 or miss the 80000 increase. If a worker dies mid-way, a broken state persists.
 
-Các chiến lược là transaction nhiều key nếu backend hỗ trợ; phát correction log có idempotency rồi consumer rebuild; hoặc tạo **output revision** chỉ công bố sau khi các nhóm cùng revision được tính/đối soát xong. Cần bảo đảm consumer **không** xem các trạng thái tạm là snapshot hoàn chỉnh.
+Strategies include multi-key transactions where supported; emitting idempotent correction changelogs for consumers to materialize; or building **output revisions** published only after all groups in that revision are computed and reconciled. Ensure consumers **never** read interim states as complete snapshots.
 
-## 11. Song song trong batch, micro-batch và hệ phân tán
+## 11. Parallelism in Batch, Micro-Batch, and Distributed Processing
 
-### 11.1. Chia input chunk không đồng nghĩa chia theo khóa
+### 11.1. Splitting input chunks is not key partitioning
 
-Có hai chiến lược:
+Two strategies:
 
-- **Partition theo file/chunk/source offset:** mỗi worker có một tập record. Cùng account có thể nằm ở nhiều chunk; cuối cùng cần **merge partial summaries**.
-- **Partition theo `GroupKey`:** mọi record cùng khóa được chuyển đến owner của khóa. Worker owner có thể cập nhật state theo thứ tự đã xác định, tránh hai writer heap cùng sửa key.
+- **Partition by file/chunk/source offset:** each worker handles a slice of records. The same account can span multiple chunks; at the end, **merge partial summaries**.
+- **Partition by `GroupKey`:** every record with the same key routes to that key's owner. The owning worker updates state deterministically without two heap writers racing on one key.
 
-Trong batch, local map rồi merge thường đơn giản. Trong streaming, keyed state tồn tại **xuyên micro-batch**; nếu mỗi lô tạo map rỗng rồi công bố như tổng cuối, cùng account ở nhiều lô sẽ bị tách thành nhiều kết quả sai.
+In batch, local maps plus merge are straightforward. In streaming, keyed state persists **across micro-batches**; if each micro-batch starts from an empty map and publishes it as a final total, the same account splits into multiple wrong results.
 
-### 11.2. Aggregate cục bộ rồi shuffle
+### 11.2. Local aggregation then shuffle
 
 ~~~mermaid
 flowchart LR
-    S["Input đã validate"] --> P["Chia source partitions"]
+    S["Validated input"] --> P["Split source partitions"]
     P --> A["Worker 1 local count/sum"]
     P --> B["Worker 2 local count/sum"]
     A --> X["Shuffle by GroupKey"]
     B --> X
     X --> M["Merge partial summaries"]
-    M --> Q["Đối soát count/sum"]
+    M --> Q["Reconcile count/sum"]
     Q --> O["Versioned output sink"]
 ~~~
 
-Nếu event cùng ID có mặt ở hai partition, **local combine không tự dedup toàn cục**. Cần cơ chế dedup/idempotency đúng phạm vi, trước hoặc đồng thời với merge.
+If the same event ID sits in two partitions, **local combining does not globally deduplicate**. You need properly scoped dedup/idempotency before or alongside merging.
 
-### 11.3. Keyed ownership và rescaling
+### 11.3. Keyed ownership and rescaling
 
-Khi tăng số worker từ 2 lên 8, một account có thể chuyển owner. Nếu worker mới bắt đầu cập nhật state trống trong lúc worker cũ vẫn giữ tổng, hệ thống có thể công bố **hai tổng độc lập** cho cùng key.
+When scaling workers from 2 to 8, an account can switch owners. If the new worker starts updating fresh empty state while the old worker still holds prior totals, the system can emit **two independent totals** for the same key.
 
-Quy trình tốt cần:
+A proper procedure must:
 
-1. Chốt một ranh giới nguồn/state hợp lệ.
-2. Checkpoint và chuyển/khôi phục đúng keyed state.
-3. Cập nhật partition ownership và timer.
-4. Chặn writer cũ bằng **epoch/fencing/version** khi đã mất quyền sở hữu.
-5. Tiếp tục từ source progress nhất quán; đối soát output theo key và epoch.
+1. Lock in a valid source/state boundary.
+2. Checkpoint and migrate/restore keyed state accurately.
+3. Update partition ownership and timers.
+4. Block old writers with **epochs/fencing/versions** once ownership is revoked.
+5. Resume from consistent source progress; reconcile outputs by key and epoch.
 
-Không thể thay cơ chế fencing giữa các JVM bằng `synchronized` vì monitor chỉ hoạt động **trong một JVM**.
+You cannot substitute `synchronized` for cross-JVM fencing because monitors only operate **within a single JVM**.
 
-### 11.4. Hot key và lock contention
+### 11.4. Hot keys and lock contention
 
-Nếu tài khoản A tạo 80% event, một `ConcurrentHashMap.merge("A",...)` vẫn bị cạnh tranh cao. Tăng thread có thể chỉ làm tăng thời gian chờ chứ không tăng throughput.
+If account A generates 80% of events, `ConcurrentHashMap.merge("A",...)` still suffers heavy contention. Adding threads may only increase wait time without raising throughput.
 
-Có thể:
+Options:
 
-- **Local combine** nhiều đóng góp A trong một chunk rồi merge một lần.
-- **Sharding/salting tạm thời:** chia partial sum thành subkey, gộp về A ở tầng cuối.
-- **Keyed single-owner actor:** tránh nhiều thread cùng sửa một state, nhưng phải đo throughput của owner.
-- **Batch I/O:** không ghi sink mỗi event.
-- **State backend/spill:** xử lý số khóa lớn hơn heap.
+- **Local combine** multiple contributions for A within a chunk before merging once.
+- **Temporary sharding/salting:** split partial sums across subkeys, merging back into A at the final layer.
+- **Keyed single-owner actor:** avoid multi-thread contention on state, while measuring the owner's throughput ceiling.
+- **Batched I/O:** never write to the sink per individual event.
+- **State backend/spill:** handle key counts exceeding heap.
 
-Chỉ chia subkey nếu phép toán **merge chính xác**. Dedup, min/max sau DELETE, Top-K cập nhật hoặc temporal join cần trạng thái và hợp đồng phức tạp hơn count/sum.
+Only shard by subkey when the operation **merges accurately**. Dedup, min/max with DELETEs, updating Top-K, or temporal joins carry stricter state and contract rules than count/sum.
 
-## 12. Cửa sổ thời gian và các cuộc đua với timer
+## 12. Time Windows and Races with Timers
 
-### 12.1. Cùng key, cùng window, hai worker
+### 12.1. Same key, same window, two workers
 
-Một aggregate theo `(accountId, minuteStartUtc)` có thể nhận:
+An aggregation keyed by `(accountId, minuteStartUtc)` might receive:
 
 ~~~text
 Worker 1: A/10:00 +100000
 Worker 2: A/10:00  +50000
 ~~~
 
-Nếu cả hai tự sửa chung `MutableWindowAggregate` bằng `count++` và `sum += amount`, kết quả có thể thiếu tiền. Nếu chúng gửi **partial states** được merge đúng, tổng phải là **150000**.
+If both directly mutate a shared `MutableWindowAggregate` via `count++` and `sum += amount`, money can be lost. If they emit **partial states** that merge properly, the total must be **150000**.
 
-Ngay cả khi thread-safe, GroupKey vẫn phải đúng: `(tenantId, accountId, windowStartUtc)` có thể cần thiết để tránh trộn hai tài khoản trùng ID từ những tenant khác nhau. **Thread safety không bảo đảm đúng grain.**
+Even when thread-safe, `GroupKey` must still match the grain: `(tenantId, accountId, windowStartUtc)` may be required so two accounts sharing an ID across different tenants never mix. **Thread safety does not guarantee correct grain.**
 
-### 12.2. Eviction là một thao tác cạnh tranh
+### 12.2. Eviction is a competing operation
 
-Một timer muốn chốt/evict window A/10:00 đúng lúc worker nhận sự kiện đến muộn hợp lệ:
+A timer attempts to finalize/evict window A/10:00 right as a worker receives a valid late event:
 
 ~~~text
-Timer: đóng và xóa window A/10:00
-Worker: cộng một khoản vào window A/10:00
+Timer:  close and delete window A/10:00
+Worker: add an amount to window A/10:00
 ~~~
 
-Nếu state update và timer không được phối hợp, event có thể bị mất hoặc tạo lại một window rỗng rồi tính ra tổng sai. Cần:
+If state updates and timers are uncoordinated, the event can be lost or recreate an empty window emitting a bogus total. You must:
 
-- Dùng **event time** đã chuẩn hóa, cùng watermark/allowed lateness policy.
-- Serialize hoặc atomic state update/timer trên cùng keyed state.
-- Xác định rõ khi nào phát **early, on-time, late correction**.
-- Nếu state đã evict, có đường **backfill/quarantine/adjustment** theo nghiệp vụ.
-- Giữ dedup horizon phù hợp replay horizon.
-- Khôi phục timers cùng state khi checkpoint/rebalance.
+- Use normalized **event time** with explicit watermark/allowed-lateness policies.
+- Serialize or atomically coordinate state updates and timers on the same keyed state.
+- Specify when **early, on-time, and late correction** outputs emit.
+- Once state is evicted, route to **backfill/quarantine/adjustment** per business rules.
+- Keep the dedup horizon aligned with the replay horizon.
+- Restore timers alongside state during checkpoints/rebalances.
 
-**Watermark không phải mutex** và không bảo đảm tuyệt đối rằng sẽ không còn sự kiện cũ đến. Nó là cơ chế tiến triển event time phục vụ trigger/retention theo chính sách.
+**Watermarks are not mutexes** and do not strictly guarantee older events will stop arriving. They track event-time progress for policy-driven triggers and retention.
 
-### 12.3. Session merge chạm nhiều state entries
+### 12.3. Session merges touch multiple state entries
 
-Với session window, một event muộn có thể **nối hai phiên**. Ngoài cộng count/sum, phải:
+In session windows, a late event can **bridge two sessions**. Beyond summing count/sum, you must:
 
-- Gộp khoảng thời gian `[start,end)` và state tương ứng.
-- Thay đổi session identity/phiên bản nếu cần.
-- Retract hoặc supersede những kết quả phiên cũ đã công bố.
-- Upsert session hợp nhất đúng revision.
-- Checkpoint/commit các thay đổi này một cách có thể replay.
+- Merge the `[start,end)` intervals and their states.
+- Update session identities/versions if needed.
+- Retract or supersede previously published old session outputs.
+- Upsert the merged session at the right revision.
+- Checkpoint/commit these changes replayably.
 
-Một per-key atomic merge trên map **không tự giải quyết transaction nhiều session IDs và nhiều dòng sink**.
+A per-key atomic map merge **does not handle multi-session-ID and multi-sink-row transactions**.
 
-## 13. Bộ nhớ, backpressure và chi phí tăng parallelism
+## 13. Memory, Backpressure, and the Cost of Increasing Parallelism
 
-### 13.1. Mô hình bộ nhớ đơn giản
+### 13.1. Simple memory model
 
-Gọi \(P\) là số worker, \(C\) là số record/chunk, \(K_p\) là số accumulator trong worker \(p\), \(Q\) là số record trong queue và \(B\) là buffer/state khác.
+Let \(P\) be worker count, \(C\) records/chunk, \(K_p\) accumulators in worker \(p\), \(Q\) queued records, and \(B\) other buffers/state.
 
 \[
 M_{\text{working}}\approx M_{\text{runtime}}
@@ -851,60 +850,60 @@ M_{\text{working}}\approx M_{\text{runtime}}
 +M_{\text{queue}}(Q)+B.
 \]
 
-Điều này chỉ là mô hình khái niệm, không phải công thức tính byte JVM chính xác. `HashMap` bucket, object header, GC, off-heap, codec, checkpoint và serialization đều cần đo thực tế.
+This is a conceptual model, not an exact JVM byte formula. `HashMap` buckets, object headers, GC, off-heap memory, codecs, checkpoints, and serialization all require live measurement.
 
-Tăng P từ 2 lên 16 có thể giữ **nhiều map cục bộ cùng lúc**, và có thể làm heap/RSS tăng dù mỗi chunk vẫn là 1000 dòng.
+Raising P from 2 to 16 holds **many local maps simultaneously**, potentially inflating heap/RSS even when each chunk stays at 1,000 rows.
 
-### 13.2. So sánh các lựa chọn về hiệu năng
+### 13.2. Performance trade-offs across approaches
 
-| Phương án | Điểm mạnh | Rủi ro chính |
+| Option | Strength | Main risk |
 | --- | --- | --- |
-| Một global `synchronized` accumulator | Dễ chứng minh atomicity trên một JVM | Lock nóng, throughput thấp |
-| `ConcurrentHashMap.merge` | Cập nhật song song các key khác nhau | Contention ở hot key |
-| Worker-local accumulator | Không sửa shared state giữa worker | Tốn local memory, merge overhead |
-| Parallel collector | Ngắn gọn, combiner đúng | Scheduling/merge overhead, peak memory |
-| Keyed state backend | State bền vững cho streaming | Shuffle, serialization, checkpoint |
-| Database transaction | Bảo đảm nghiệp vụ theo isolation của DB | Lock contention, random I/O, QPS |
+| Single global `synchronized` accumulator | Easy to prove in-JVM atomicity | Hot lock, low throughput |
+| `ConcurrentHashMap.merge` | Parallel updates across distinct keys | Contention on hot keys |
+| Worker-local accumulators | Zero shared-state mutation across workers | Local memory usage, merge overhead |
+| Parallel collector | Concise, valid combiner | Scheduling/merge overhead, peak memory |
+| Keyed state backend | Durable state for streaming | Shuffle, serialization, checkpoints |
+| Database transactions | Business guarantees per DB isolation | Lock contention, random I/O, QPS limits |
 
-Một benchmark chỉ đo **events/s** không chứng minh báo cáo đúng. Phải đồng thời đo count/sum reconciliation, lock wait, p95/p99 latency, heap/RSS, GC, queue depth và hiệu năng lúc replay.
+A benchmark measuring only **events/s** does not prove the report is right. Measure count/sum reconciliation, lock wait, p95/p99 latency, heap/RSS, GC, queue depth, and replay performance together.
 
-### 13.3. False sharing và contention
+### 13.3. False sharing and contention
 
-**False sharing** có thể xảy ra khi các thread sửa các counter độc lập nhưng dữ liệu nằm trên cùng cache line, gây traffic cache-coherence. Đây chủ yếu là vấn đề **hiệu năng**, không phải lời giải thích cho việc bỏ lock/atomic khi chúng cần cho tính đúng.
+**False sharing** happens when threads update independent counters residing on the same CPU cache line, generating cache-coherence traffic. This is primarily a **performance** issue, never an excuse to remove locks or atomics required for correctness.
 
-Chỉ tối ưu padding, striping, `LongAdder` hoặc số thread sau khi profile chứng minh bottleneck. Không đổi sang phép cập nhật không đồng bộ để lấy benchmark nhanh hơn mà mất tính đúng.
+Tune padding, striping, `LongAdder`, or thread counts only after profiling confirms the bottleneck. Never switch to unsynchronized updates for faster benchmarks at the expense of correctness.
 
-### 13.4. Backpressure khi nguồn nhanh hơn sink
+### 13.4. Backpressure when the source outpaces the sink
 
-Nếu nguồn tạo 12000 event/giây còn downstream/sink xử lý được 9000 event/giây, backlog tăng khoảng **3000 event/giây**. Sau 60 giây là **180000 events chờ** nếu không điều tiết.
+If the source generates 12,000 events/s while downstream/sink processes 9,000 events/s, backlog grows by roughly **3,000 events/s**. After 60 seconds, **180,000 events are waiting** without throttling.
 
-Tăng worker chỉ hữu ích nếu bottleneck **có thể song song hóa**. Nếu sink bị giới hạn QPS hoặc một account nóng phải serial, việc tăng thread có thể tạo thêm queue/lock contention.
+Adding workers only helps if the bottleneck **is parallelizable**. If the sink is QPS-capped or one hot account must run serially, more threads only add queue/lock contention.
 
-Giải pháp:
+Solutions:
 
-- Bounded queues, giới hạn **in-flight tasks/chunks** và record size.
-- Pause/pull từ broker hoặc durable spool khi nguồn không thể chậm lại.
-- Retry có backoff, quản lý connection pool và hạn mức batch I/O.
-- Theo dõi source lag, queue depth, throughput, state size và checkpoint duration.
-- Không âm thầm bỏ **CAPTURED hợp lệ** để tránh OOM.
+- Bounded queues, limits on **in-flight tasks/chunks**, and record size caps.
+- Pause/pull from brokers or durable spooling when sources cannot slow down.
+- Retries with backoff, managed connection pools, and I/O batch quotas.
+- Monitor source lag, queue depth, throughput, state size, and checkpoint duration.
+- Never silently drop **valid CAPTURED events** just to avoid OOM.
 
-Queue giới hạn số phần tử chưa hẳn giới hạn byte nếu một record có thể cực lớn; cần data-size contract rõ.
+Bounding element counts in a queue does not bound bytes if individual records can be huge; enforce explicit data-size contracts.
 
-## 14. Checkpoint, replay và exactly-once end-to-end
+## 14. Checkpoints, Replays, and End-to-End Exactly-Once
 
-### 14.1. Hai nguồn sai số khác nhau
+### 14.1. Two different sources of error
 
-**Race trên heap**: hai worker cùng cập nhật tổng, mất một đóng góp dù nguồn không gửi trùng.
+**Heap race**: two workers update a total concurrently, losing one contribution even though the source sent no duplicates.
 
-**Replay**: cùng event được gửi lại do lỗi mạng/restart, cộng hai lần dù thao tác cập nhật vào state hoàn toàn atomic.
+**Replay**: the same event is redelivered due to network errors/restarts and counted twice even though state updates are fully atomic.
 
-Có thể xảy ra **cả hai** trên cùng pipeline. Sửa race bằng `ConcurrentHashMap` không tự sửa replay; sửa replay bằng dedup không tự sửa race khi nhiều key/state bị cập nhật không nhất quán.
+**Both** can strike the same pipeline. Fixing races with `ConcurrentHashMap` does not fix replays; fixing replays with dedup does not fix races when multiple keys/states update inconsistently.
 
-### 14.2. Phạm vi state phải khôi phục
+### 14.2. State scope to recover
 
 ~~~text
 Source progress:
-    topic / partition / offset hoặc source snapshot / position
+    topic / partition / offset or source snapshot / position
 
 Processing state:
     dedup marker / business revision
@@ -913,74 +912,74 @@ Processing state:
 
 Output:
     output key / revision
-    transaction hoặc commit marker
+    transaction or commit marker
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Đọc E01
-2. Cộng vào tổng A: +100000
-3. Ghi kết quả ra sink
-4. Crash trước checkpoint offset
-5. Broker giao lại E01
+1. Read E01
+2. Add to account A total: +100000
+3. Write result to sink
+4. Crash before offset checkpoint
+5. Broker redelivers E01
 ~~~
 
-Nếu sink chỉ nhận “cộng thêm 100000” không có idempotency, E01 có thể bị cộng **hai lần**. Nếu chỉ đánh dấu ID trong một kho khác trước lúc cộng, crash có thể làm **mất đóng góp**.
+If the sink only accepts "add 100000" without idempotency, E01 can be added **twice**. If the ID is marked in a separate store before adding and a crash hits between them, **the contribution can be lost**.
 
-Cần checkpoint/source progress nhất quán với state, đồng thời sink có transaction/upsert/idempotency key hoặc output changelog được commit theo cơ chế tương ứng.
+Keep checkpoints/source progress consistent with state, while sinks enforce transactions, upserts, idempotency keys, or committed output changelogs accordingly.
 
-### 14.3. Exactly-once không tự có từ lock hoặc atomic
+### 14.3. Exactly-once does not come free from locks or atomics
 
-- `synchronized` bảo vệ critical section trong một JVM.
-- `ConcurrentHashMap.merge` bảo vệ cập nhật theo key trong một map.
-- Checkpoint của streaming engine có thể bảo vệ state và source progress theo cơ chế engine.
-- Sink database/object storage/API có **giao thức commit riêng**.
+- `synchronized` guards a critical section in one JVM.
+- `ConcurrentHashMap.merge` guards per-key updates in one map.
+- Streaming engine checkpoints can protect engine-managed state and source progress.
+- External databases/object stores/APIs each have **their own commit protocols**.
 
-**Exactly-once end-to-end** chỉ có thể khẳng định khi toàn bộ nguồn, state, output visibility và replay được thiết kế/kiểm chứng tương ứng. Không suy kết luận ấy từ một thành phần đơn lẻ.
+**End-to-end exactly-once** can only be claimed when the entire chain—source, state, output visibility, and replay—is designed and verified together. Never infer it from a single component.
 
-### 14.4. Output là delta hay tổng thay thế?
+### 14.4. Is output a delta or a replacement total?
 
-Một sink có thể nhận:
+A sink may receive:
 
 ~~~text
 Delta:
     key=A@10:00, changeId=C101, +50000
 
-Upsert tổng:
+Replacement total upsert:
     key=A@10:00, revision=3, totalVnd=150000
 ~~~
 
-Với **delta**, consumer phải có idempotency theo `changeId` để tránh cộng lại khi retry.
+With **deltas**, consumers need idempotency by `changeId` so retries never add twice.
 
-Với **tổng thay thế**, consumer phải giữ revision hợp lệ mới nhất; **không cộng hai tổng revision cũ và mới** như hai khoản thu. Khi có UPDATE/DELETE hoặc session merge, còn cần retraction/tombstone cho khóa kết quả bị thay thế.
+With **replacement totals**, consumers must keep the latest valid revision; **never sum old and new revisions** as separate revenues. With UPDATE/DELETE or session merges, also emit retractions/tombstones for superseded output keys.
 
-## 15. Ma trận chọn giải pháp
+## 15. Solution Selection Matrix
 
-| Bài toán | Hướng giải quyết | Điều cần kiểm chứng |
+| Problem | Solution direction | What to verify |
 | --- | --- | --- |
-| Batch ít dữ liệu, một tổng | Loop/`stream().reduce` tuần tự | Count/sum, overflow |
-| Batch lớn, nhiều CPU | Local maps + combiner/merge | Peak memory, kết hợp đúng |
-| Parallel Stream theo account | `Collectors.toMap` với merge function thuần | Không side effect, output theo key |
-| Các thread cập nhật cùng map | `ConcurrentHashMap.merge/compute` + immutable value | Atomicity per-key, hot key |
-| Một counter đơn | `AtomicLong` hoặc `LongAdder` tùy yêu cầu | Snapshot chính xác hay metric tạm |
-| Cặp count+sum | Immutable `Summary` dưới lock/atomic per-key update | Reader thấy cặp cùng revision |
-| Dedup và tổng cần commit cùng nhau | Transaction hoặc keyed owner/checkpoint | Không mất/nhân khi crash |
-| UPDATE đổi account/window | Transaction/changelog correction có version | Rút cũ, cộng mới, output nhất quán |
-| Streaming window/session | Keyed state + timers, watermark, checkpoint | Late-event/eviction race |
-| Group-by phân tán | Local combine + shuffle theo GroupKey | Chỉ một kết quả cuối/key |
-| Hot key 80% tải | Pre-aggregation/hai tầng merge | Throughput và tính đúng |
-| Sink QPS thấp | Batch I/O và bounded queue | Replay/idempotency và latency |
+| Small batch, single sum | Sequential loop/`stream().reduce` | Count/sum, overflow |
+| Large batch, multiple CPUs | Local maps + valid combiner/merge | Peak memory, associativity |
+| Parallel Stream by account | `Collectors.toMap` with pure merge function | No side effects, per-key output |
+| Threads updating the same map | `ConcurrentHashMap.merge/compute` + immutable values | Per-key atomicity, hot keys |
+| Single scalar counter | `AtomicLong` or `LongAdder` per requirement | Exact snapshot vs. approximate metric |
+| `(count,sum)` pair | Immutable `Summary` under lock/atomic per-key update | Readers see same-revision pair |
+| Dedup and totals committed together | Transactions or keyed owner/checkpoints | No loss or duplication on crash |
+| UPDATE changing account/window | Versioned transaction/correction changelog | Retract old, add new, consistent output |
+| Streaming windows/sessions | Keyed state + timers, watermarks, checkpoints | Late-event/eviction races |
+| Distributed group-by | Local combine + shuffle by `GroupKey` | Exactly one final output per key |
+| Hot key at 80% load | Pre-aggregation / two-stage merge | Throughput and correctness |
+| Low-QPS sink | Batched I/O and bounded queues | Replay/idempotency and latency |
 
-**Ưu tiên thực tế:** thiết kế ownership và giảm shared mutable state trước; chọn atomic primitive đúng phạm vi; rồi đối soát và benchmark. Song song hóa sai một bộ tích lũy có thể làm KPI “nhanh hơn” bằng cách **bỏ mất đóng góp**, không phải cải thiện hiệu năng.
+**Practical priority:** design ownership and minimize shared mutable state first; pick atomic primitives matching the exact scope; then reconcile and benchmark. Badly parallelizing an accumulator can make KPIs "faster" by **dropping contributions**, not improving performance.
 
-## 16. Kiểm thử, đối soát và phát hiện race
+## 16. Testing, Reconciliation, and Detecting Races
 
-### 16.1. Các bất biến của bài học
+### 16.1. Lesson invariants
 
-**Bất biến 1 — Số lượng:** với tám `eventId` CAPTURED phân biệt, tổng count phải bằng **8**.
+**Invariant 1 — Count:** with eight distinct `CAPTURED` `eventId`s, total count must equal **8**.
 
-**Bất biến 2 — Tổng tiền:**
+**Invariant 2 — Total amount:**
 
 \[
 \sum_{\text{input}}amountVnd
@@ -988,162 +987,162 @@ Với **tổng thay thế**, consumer phải giữ revision hợp lệ mới nh�
 =325000\ \mathrm{VND}.
 \]
 
-**Bất biến 3 — Đúng theo khóa:** A=(4,200000), B=(4,125000); chỉ so tổng toàn tập có thể bỏ sót lỗi chuyển đóng góp giữa nhóm.
+**Invariant 3 — Exact per key:** A=(4,200000), B=(4,125000); checking only the grand total misses errors that shift money between groups.
 
-**Bất biến 4 — Độc lập số worker/chunk:** cùng input và rule phải tạo cùng map với 1, 2, 4, 8 worker hoặc chia chunk `[2,2,2,2]`, `[3,3,2]`, `[5,3]`.
+**Invariant 4 — Worker/chunk independence:** identical input and rules must produce the same map across 1, 2, 4, 8 workers or chunk splits `[2,2,2,2]`, `[3,3,2]`, `[5,3]`.
 
-**Bất biến 5 — Không sửa shared mutable state thiếu đồng bộ:** hoặc worker-local, hoặc operation atomic per-key, hoặc lock/transaction bao đúng phạm vi.
+**Invariant 5 — No unsynchronized shared mutable state mutations:** use worker-local state, per-key atomic operations, or properly scoped locks/transactions.
 
-**Bất biến 6 — Cặp count+sum nhất quán tại điểm công bố:** output sau khi worker hoàn tất hoặc sau commit/snapshot phù hợp, không xuất bản trạng thái giữa hai update.
+**Invariant 6 — Consistent `(count,sum)` pair at publication:** publish only after workers finish or at valid commit/snapshot boundaries, never mid-update.
 
-**Bất biến 7 — Không tràn số:** `Math.addExact` hoặc kiểu số thích hợp báo lỗi thay vì wrap giá trị tiền.
+**Invariant 7 — No silent overflow:** `Math.addExact` or big-number types raise errors instead of wrapping money.
 
-**Bất biến 8 — Replay idempotent:** cùng event/changelog chỉ đóng góp một lần trong phạm vi hợp đồng, kể cả khi crash sau khi ghi sink.
+**Invariant 8 — Idempotent replay:** identical events/changelogs contribute once within contract scope, even after post-sink crashes.
 
-**Bất biến 9 — Đúng phiên bản/đồng hồ:** output của cùng run dùng cùng rule/timezone/reference version; window/late-event policy không phụ thuộc scheduler ngoài hợp đồng.
+**Invariant 9 — Consistent versions/clocks:** outputs of a run share the same rule/timezone/reference versions; windows and late-event policies do not depend on arbitrary scheduling.
 
-**Bất biến 10 — Key ownership hợp lệ khi rebalance:** không có hai worker cũ/mới cùng công bố hai bản tổng cuối cho một logical key.
+**Invariant 10 — Valid key ownership on rebalance:** never let old and new workers emit two final totals for one logical key.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần bắt |
+| Scenario | Expectation | Bug to catch |
 | --- | --- | --- |
-| Hai worker cùng đọc count=0 rồi ghi old+1 | Mô phỏng trả 1, đúng lẽ ra 2 | Lost update |
-| `volatile long count` với `count++` | Không coi là atomic | Nhầm visibility |
-| `HashMap` bị viết trong `parallelStream.forEach` | Bị từ chối ở thiết kế | Shared state race |
-| Worker-local map rồi merge | A=200000, B=125000 | Mất partial result |
-| Parallel collector với `Summary.combine` | Cùng kết quả oracle | Combiner sai |
-| `ConcurrentHashMap.merge` đồng thời cùng key | Đúng một hiệu ứng mỗi input phân biệt | Get-put race |
-| Synchronized wrapper nhưng get-put ngoài lock | Không đủ | Check-then-act |
-| Hai `AtomicLong` riêng count/sum | Không phải atomic pair | Đọc snapshot nửa cập nhật |
-| `LongAdder.sum()` khi writer còn chạy | Chỉ là giá trị quan sát, không là committed snapshot | Nhầm throughput counter |
-| `parallelStream` với nhiều chunk sizes | Cùng logical result | Order-dependent reduce |
-| Average của các partial averages | Phải phát hiện sai | Thiếu count trong combiner |
-| Cùng eventId đến hai worker | Chỉ một đóng góp | Dedup race |
-| Crash sau dedup trước aggregate | Không mất event | Marker và sum lệch |
-| Crash sau sink trước checkpoint | Không cộng trùng | Replay không idempotent |
-| UPDATE chuyển A sang B | Hai nhóm đúng revision | Nửa giao dịch |
-| Timer evict khi late event đến | Theo policy, không mất event hợp lệ | Window state race |
-| Rebalance khi key còn state | Một owner hợp lệ hoặc fencing | Hai kết quả cuối |
-| Hot key chiếm 80% | Có kế hoạch contention/backpressure | Tăng threads làm nghẽn |
-| Tổng vượt `Long.MAX_VALUE` | Báo overflow | Wrap nguyên tiền |
-| Producer nhanh hơn sink | Queue bounded, lag được theo dõi | RAM tăng vô hạn |
+| Two workers read `count=0` then write `old+1` | Simulation yields 1 instead of 2 | Lost update |
+| `volatile long count` with `count++` | Never treated as atomic | Confusing visibility with atomicity |
+| `HashMap` written inside `parallelStream.forEach` | Rejected in design | Shared-state race |
+| Worker-local maps then merge | A=200000, B=125000 | Dropped partial result |
+| Parallel collector with `Summary.combine` | Matches sequential oracle | Broken combiner |
+| Concurrent `ConcurrentHashMap.merge` on same key | Exact single effect per distinct input | Get-put race |
+| Synchronized wrapper with `get-put` outside lock | Insufficient | Check-then-act |
+| Two separate `AtomicLong`s for count/sum | Not an atomic pair | Reading half-updated snapshot |
+| `LongAdder.sum()` while writers run | Observed estimate, not committed snapshot | Misusing throughput counter |
+| `parallelStream` with varied chunk sizes | Same logical result | Order-dependent reduce |
+| Average of partial averages | Must detect error | Missing counts in combiner |
+| Same `eventId` hits two workers | Only one contribution | Dedup race |
+| Crash after dedup before aggregation | No lost event | Divergent marker and sum |
+| Crash after sink before checkpoint | No double-add | Non-idempotent replay |
+| UPDATE moving A to B | Both groups match revision | Half-applied transaction |
+| Timer eviction as late event arrives | Policy applied, no valid event lost | Window state race |
+| Rebalance while key holds state | Single valid owner or fencing | Two final results |
+| Hot key taking 80% load | Contention/backpressure plan exists | Adding threads stalls system |
+| Sum exceeds `Long.MAX_VALUE` | Signals overflow | Silent money wraparound |
+| Producer faster than sink | Bounded queue, lag monitored | Unbounded RAM growth |
 
-### 16.3. Kiểm thử chủ động xen kẽ thay vì chỉ chạy may rủi
+### 16.3. Actively forcing interleavings instead of hoping luck reveals races
 
-Race condition có thể **không xuất hiện** trên môi trường dev, nhưng lại xảy ra dưới JIT, GC, CPU scheduler hoặc throughput lớn.
+Race conditions can **never appear** in dev yet erupt under production JIT, GC, CPU scheduling, or high throughput.
 
-Cách kiểm chứng hiệu quả:
+Effective verification steps:
 
-1. Dùng `CyclicBarrier`/`CountDownLatch` để **ép hai worker đọc cùng giá trị cũ**, tạo lost update có kiểm soát.
-2. Thay giải pháp bằng local merge hoặc atomic per-key update, so với **oracle tuần tự**.
-3. Thay số worker và chunk sizes; so **toàn bộ map count/sum**, không chỉ một grand total.
-4. Thử cùng account nhiều event, nhiều account độc lập và **hot key**.
-5. Thêm duplicate, eventId conflict và out-of-order business revision.
-6. Tiêm crash giữa dedup, aggregate, checkpoint và sink commit.
-7. Thử UPDATE đổi key/window và session merge với output retraction.
-8. Đo lock contention, queue depth, heap/RSS, GC, p95/p99 latency trên tải đại diện.
+1. Use `CountDownLatch`/`CyclicBarrier` to **force two workers to read the same stale value**, reproducing lost updates deterministically.
+2. Replace with local merge or atomic per-key updates and compare against a **sequential oracle**.
+3. Vary worker counts and chunk sizes; compare **entire `(count,sum)` maps**, not just one grand total.
+4. Test multiple events on one account, many independent accounts, and **hot keys**.
+5. Inject duplicates, `eventId` conflicts, and out-of-order business revisions.
+6. Inject crashes between dedup, aggregation, checkpoints, and sink commits.
+7. Test key/window-changing UPDATEs and session merges with output retractions.
+8. Measure lock contention, queue depth, heap/RSS, GC, and p95/p99 latencies under representative load.
 
-**Stress test hữu ích nhưng không chứng minh tuyệt đối không có race**. Thiết kế đúng dựa trên ownership, nguyên tử và hợp đồng có thể giải thích được.
+**Stress tests help, yet never mathematically prove zero races.** Sound design rests on provable ownership, atomicity, and explicit contracts.
 
-### 16.4. Metric vận hành
+### 16.4. Operational metrics
 
-| Metric/metadata | Vai trò |
+| Metric/metadata | Role |
 | --- | --- |
-| `recordsIn/accepted/filtered` | Phạm vi dữ liệu xử lý |
-| `duplicateEventIds`, `conflicts` | Chất lượng dedup/replay |
-| `countByKey`, `sumByKey`, `grandTotal` | Đối soát |
-| `workerCount`, `partitionCount`, `inFlightChunks` | Mức song song |
-| `lockWait`, `mergeDuration`, `contentionRate` | Nút thắt đồng bộ |
-| `hotKeyRate`, `skewRatio` | Phân phối khóa |
-| `heapPeak`, `RSS`, `GCpause` | Bộ nhớ/GC |
+| `recordsIn/accepted/filtered` | Processed data scope |
+| `duplicateEventIds`, `conflicts` | Dedup/replay health |
+| `countByKey`, `sumByKey`, `grandTotal` | Reconciliation |
+| `workerCount`, `partitionCount`, `inFlightChunks` | Parallelism level |
+| `lockWait`, `mergeDuration`, `contentionRate` | Synchronization bottlenecks |
+| `hotKeyRate`, `skewRatio` | Key distribution |
+| `heapPeak`, `RSS`, `GCpause` | Memory/GC |
 | `queueDepth`, `sourceLag`, `sinkLatency` | Backpressure |
-| `checkpointDuration`, `restoreCount` | Khôi phục |
-| `sinkRetries`, `outputRevision` | Publish/idempotency |
-| `schema/rule/referenceVersion` | Tái lập ngữ nghĩa |
-| `reconciliationMismatch` | Cảnh báo số liệu sai |
+| `checkpointDuration`, `restoreCount` | Recovery |
+| `sinkRetries`, `outputRevision` | Publication/idempotency |
+| `schema/rule/referenceVersion` | Semantic reproducibility |
+| `reconciliationMismatch` | Alert on numeric discrepancy |
 
-Đừng ghi payload tài chính nhạy cảm chỉ để tìm race; dùng định danh đã bảo vệ, mã lỗi, key/partition/offset và phiên bản theo chính sách truy cập.
+Never log sensitive financial payloads just to hunt for races; record protected identifiers, error codes, keys/partitions/offsets, and versions under access policies.
 
-## 17. Checklist trước khi triển khai song song
+## 17. Pre-Parallelism Checklist
 
-Với mỗi công đoạn `groupBy/reduce/join/window`, cần trả lời:
+For each `groupBy/reduce/join/window` stage, answer:
 
-1. **Grain là gì?** Event, payment, business revision hay result row; có dedup trước aggregate chưa?
-2. **Shared mutable state nào tồn tại?** `Map`, `Set`, mutable values, cache, timer, output buffer?
-3. **Ranh giới atomic cần tới đâu?** Một field, một key, cặp count+sum, hai key hay dedup+aggregate+sink?
-4. **Có thể tách local state rồi merge không?** Combiner có associative, identity, kiểu tiền/overflow rõ ràng không?
-5. **Nếu phải share, công cụ nào phù hợp?** Lock, atomic, `ConcurrentHashMap.merge`, keyed owner, database transaction?
-6. **Reader có được đọc state đang ghi không?** Nếu có, điểm snapshot/commit nào bảo đảm tính nhất quán?
-7. **Trạng thái có sống qua nhiều micro-batch và worker không?** Rebalance/checkpoint đúng cách?
-8. **Nếu có UPDATE/DELETE/late event?** Làm sao rút đóng góp cũ, timer/evict, correction/output revision?
-9. **Nếu broker giao lại sau crash?** Dedup marker, state, source offset và sink cùng ranh giới?
-10. **Tài nguyên được giới hạn thế nào?** P worker, C record/chunk, K keys, queue, hot key, heap/RSS và sink QPS?
-11. **Có baseline đúng để đối soát không?** Dùng oracle tuần tự/immutable snapshot và so từng key.
-12. **Khi lỗi, có publish sai không?** Fail/quarantine, rollback, retry, backfill/manifest được định nghĩa rõ.
+1. **What is the grain?** Event, payment, business revision, or result row; is dedup run before aggregation?
+2. **Which shared mutable states exist?** `Map`, `Set`, mutable values, caches, timers, output buffers?
+3. **What is the required atomic boundary?** One field, one key, `(count,sum)` pair, two keys, or dedup+aggregate+sink?
+4. **Can local state be split and merged?** Does the combiner have associativity, identity, clear currency types, and overflow checks?
+5. **If sharing is required, which tool fits?** Locks, atomics, `ConcurrentHashMap.merge`, keyed owners, or DB transactions?
+6. **Can readers observe state mid-write?** If yes, what snapshot/commit point guarantees consistency?
+7. **Does state span micro-batches and workers?** Are rebalances and checkpoints handled cleanly?
+8. **Are there UPDATE/DELETE/late events?** How are old contributions retracted, timers/evictions coordinated, and corrections/output revisions handled?
+9. **What if the broker redelivers after a crash?** Are dedup markers, state, source offsets, and sinks aligned at one boundary?
+10. **How are resources bounded?** P workers, C records/chunk, K keys, queues, hot keys, heap/RSS, and sink QPS?
+11. **Is there a golden baseline for reconciliation?** Use a sequential/immutable-snapshot oracle and compare per key.
+12. **On failure, can bogus data publish?** Define fail/quarantine, rollback, retries, backfills, and manifests explicitly.
 
-Một mô tả thiết kế đủ rõ:
+A sufficiently clear design statement:
 
-> “Các payment CAPTURED VND đã validate/dedup được phân chia cho worker batch; mỗi worker chỉ sửa local `Map<GroupKey,Summary>`. Partial summaries được merge bằng phép `(count,sum)` chính xác, phát hiện overflow và đối soát theo key trước publish. Khi chạy streaming, keyed state có một owner hợp lệ cho mỗi key, checkpoint nhất quán với dedup, source progress và sink revision. UPDATE/DELETE có before/after, không chỉ cộng after image. Giám sát hot key, contention, queue lag và kết quả đối chứng.”
+> "Validated/deduplicated VND CAPTURED payments are partitioned across batch workers; each worker mutates only a local `Map<GroupKey,Summary>`. Partial summaries merge with exact `(count,sum)` arithmetic, overflow detection, and per-key reconciliation before publication. In streaming, keyed state has one authoritative owner per key, with checkpoints aligned to dedup, source progress, and sink revisions. UPDATE/DELETE uses before/after images rather than blindly adding after images. Hot keys, contention, queue lag, and reconciliation checks are continuously monitored."
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Lost update.** Tổng ban đầu là 100000 VND. Worker A cộng 50000, worker B cộng 30000 nhưng cả hai đã đọc 100000 trước khi ghi. Có thể còn những giá trị sai nào?
+**Exercise 1 — Lost update.** Initial total is 100000 VND. Worker A adds 50000 and worker B adds 30000, both having read 100000 before writing. Which wrong values can end up stored?
 
-**Đáp án:** **130000** hoặc **150000**, tùy worker ghi sau; tổng đúng phải là **180000 VND**.
+**Answer:** **130000** or **150000**, depending on who writes last; the true total must be **180000 VND**.
 
-**Bài 2 — `volatile`.** Thay `long count` bằng `volatile long count` rồi vẫn dùng `count++` từ nhiều thread có đủ không?
+**Exercise 2 — `volatile`.** Is changing `long count` to `volatile long count` while keeping `count++` across threads enough?
 
-**Đáp án:** Không. Visibility không biến read-modify-write thành atomic operation; dùng atomic increment, lock hoặc local reduction.
+**Answer:** No. Visibility does not turn read-modify-write into an atomic operation; use atomic increments, locks, or local reductions.
 
-**Bài 3 — Shared HashMap.** Chỉ đổi `HashMap` thành `ConcurrentHashMap`, vẫn dùng `get` rồi `put` riêng. Đã hết lost update chưa?
+**Exercise 3 — Shared HashMap.** Only swapping `HashMap` to `ConcurrentHashMap` while keeping separate `get` then `put`—has the lost update been fixed?
 
-**Đáp án:** Chưa. Phải dùng `merge/compute` với thao tác nguyên tử theo key hoặc thiết kế state cục bộ.
+**Answer:** Not yet. You must use `merge/compute` with atomic per-key semantics or worker-local state.
 
-**Bài 4 — Worker-local.** Hai worker có partial A=(2,150000) và A=(2,50000). Merge đúng ra sao?
+**Exercise 4 — Worker-local.** Two workers produce partials A=(2,150000) and A=(2,50000). What is the proper merge?
 
-**Đáp án:** A=(4,200000); không xuất hai partial như hai tổng cuối cùng.
+**Answer:** A=(4,200000); never emit two partials as two separate final totals.
 
-**Bài 5 — Hai atomic.** Một `AtomicLong` cho count, một cho sum. Reader đang đọc trong lúc worker update có bảo đảm cặp nhất quán không?
+**Exercise 5 — Two atomics.** One `AtomicLong` for count, one for sum. If a reader reads while workers update, is the pair guaranteed consistent?
 
-**Đáp án:** Không. Cần snapshot/lock hoặc lưu `Summary` bất biến được cập nhật nguyên tử theo key.
+**Answer:** No. Use a snapshot/lock or store an immutable `Summary` updated atomically per key.
 
-**Bài 6 — Dedup.** Hai worker cùng kiểm tra `!seen.contains(E01)` rồi cùng cộng tiền. Đó là lỗi gì?
+**Exercise 6 — Dedup.** Two workers both check `!seen.contains(E01)` and then both add the money. What bug is this?
 
-**Đáp án:** Check-then-act race; cùng E01 có thể đóng góp hai lần. Cần atomic decision và commit nhất quán với aggregate.
+**Answer:** Check-then-act race; the same E01 can contribute twice. Use atomic decisions committed consistently with the aggregate.
 
-**Bài 7 — Crash.** E01 được thêm vào dedup store rồi crash trước khi cộng tổng. Khi replay, E01 bị coi là đã xử lý. Điều gì sai?
+**Exercise 7 — Crash.** E01 is added to the dedup store, then the process crashes before adding to the total. On replay, E01 is treated as already seen. What went wrong?
 
-**Đáp án:** **Mất đóng góp**. Cần transaction/checkpoint cho dedup và tổng cùng ranh giới.
+**Answer:** **Lost contribution.** Keep dedup and totals inside the same transaction/checkpoint boundary.
 
-**Bài 8 — Average.** Worker 1 có sum=300, count=2; worker 2 sum=100, count=1. Average toàn tập là bao nhiêu?
+**Exercise 8 — Average.** Worker 1 has sum=300, count=2; worker 2 has sum=100, count=1. What is the overall average?
 
-**Đáp án:** \((300+100)/(2+1)=400/3\approx133{,}33\), không phải trung bình hai average.
+**Answer:** \((300+100)/(2+1)=400/3\approx133.33\), not the simple average of the two averages.
 
-**Bài 9 — Hot key.** Tài khoản A chiếm 80% lưu lượng. Tăng worker từ 4 lên 32 có chắc nhanh hơn?
+**Exercise 9 — Hot key.** Account A makes up 80% of traffic. Will scaling workers from 4 to 32 definitely run faster?
 
-**Đáp án:** Không. Key A có thể gây lock contention; cần benchmark và xem local combine/hai tầng aggregate hoặc keyed owner.
+**Answer:** No. Key A can suffer heavy lock contention; benchmark and consider local combining/two-level aggregation or a keyed owner.
 
-**Bài 10 — Chuyển nhóm.** P10 chuyển từ A/10:00 50000 sang B/10:01 80000. Hai lần `ConcurrentHashMap.merge` riêng đã bảo đảm snapshot nhất quán chưa?
+**Exercise 10 — Group move.** P10 moves from A/10:00 50000 to B/10:01 80000. Do two separate `ConcurrentHashMap.merge` calls ensure a consistent snapshot?
 
-**Đáp án:** Chưa. Cần rút khỏi nhóm cũ và thêm vào nhóm mới qua transaction/changelog/revision phù hợp, không công bố trạng thái nửa cập nhật.
+**Answer:** Not yet. Retract from the old group and add to the new group via an appropriate transaction/changelog/revision without exposing half-updated state.
 
-**Bài 11 — Song song và tràn số.** Mọi cập nhật được khóa chính xác nhưng tổng `long` vượt miền giá trị. Kết quả có tự đúng không?
+**Exercise 11 — Parallelism and overflow.** Every update is properly locked, yet the `long` sum exceeds range. Will the result remain right automatically?
 
-**Đáp án:** Không. Đồng bộ chỉ giải quyết race, còn overflow cần `Math.addExact` hoặc một biểu diễn số lớn/chính xác thích hợp.
+**Answer:** No. Synchronization only prevents races; overflow still needs `Math.addExact` or an exact big-number type.
 
-**Bài 12 — Late event.** Timer định xóa window A/10:00 khi worker nhận event hợp lệ muộn cho cùng window. Phải bảo vệ gì?
+**Exercise 12 — Late event.** A timer is about to delete window A/10:00 just as a worker receives a valid late event for that same window. What must be protected?
 
-**Đáp án:** Phối hợp update với timer trên keyed state, áp dụng watermark/allowed-lateness policy, checkpoint/correction đúng; không để evict và update cạnh tranh tự do.
+**Answer:** Coordinate updates and timers on keyed state, apply watermark/allowed-lateness policies, and checkpoint/correct properly; never let eviction and updates race freely.
 
-**Bài 13 — Output.** Một sink nhận tổng A revision 2 là 150000, revision 3 là 180000. Có được cộng cả hai để ra 330000 không?
+**Exercise 13 — Output.** A sink receives total A revision 2 = 150000 and revision 3 = 180000. May both be summed to 330000?
 
-**Đáp án:** Không nếu chúng là **giá trị tổng thay thế**. Phải chọn revision hợp lệ mới nhất hoặc dùng changelog/retraction theo hợp đồng.
+**Answer:** No, if they are **replacement totals**. Select the latest valid revision or use contracted changelogs/retractions.
 
-**Bài 14 — Oracle.** Với tám payment mẫu, kết quả A, B và toàn tập phải là gì?
+**Exercise 14 — Oracle.** With the eight sample payments, what must A, B, and overall totals equal?
 
-**Đáp án:** A=(4,200000 VND), B=(4,125000 VND); tổng **8 khoản, 325000 VND**. Đối soát tất cả key, không chỉ tổng toàn bộ.
+**Answer:** A=(4,200000 VND), B=(4,125000 VND); grand total **8 entries, 325000 VND**. Reconcile every key, not just the grand total.
 
 ---
 
-**Ghi nhớ:** Một bộ tích lũy dùng chung có thể mất cập nhật vì **read–compute–write không nguyên tử**, dù Java chỉ viết một dòng hoặc chương trình chạy không báo lỗi. Trong DATA_PROCESSING, ưu tiên **worker-local state + combiner đúng** hoặc **cập nhật nguyên tử theo khóa với owner/lock rõ ràng**. Khi cần đồng bộ nhiều state, dedup, UPDATE chuyển nhóm, checkpoint và sink, phải mở rộng thiết kế tới **transaction/replay/idempotent output**. Thread safety trong một JVM là bước cần thiết ở đúng phạm vi, **không tự bảo đảm tính đúng nghiệp vụ hay exactly-once end-to-end**.
+**Takeaway:** A shared accumulator can lose updates because **read–compute–write is not atomic**, even if written in one line of Java or executing without exceptions. In DATA_PROCESSING, prefer **worker-local state + valid combiners** or **atomic per-key updates with explicit owners/locks**. When coordinating multiple states, dedup, group-changing UPDATEs, checkpoints, and sinks, extend the design to **transactions/replay/idempotent outputs**. Thread safety inside one JVM is necessary within its scope, yet **never guarantees business correctness or end-to-end exactly-once on its own**.
